@@ -320,7 +320,7 @@ function gimbalBlock(spec:DroneSpec, size:{w:number,h:number,d:number}, lenses:n
 // ---------------------------------------------------------------- FPV 穿越机
 
 // IDOK-458: the FPV breakaway — four ducted props on a wide X frame, nose camera pod tilted up so the
-// pilot sees the props in frame at 198 km/h. The ducts are what make it read as a 穿越机 and not a Mini.
+// pilot sees the props in frame at 270 km/h. The ducts are what make it read as a 穿越机 and not a Mini.
 // IDOK-6xx: 涵道做成真实剖面（内外壁 + 唇口），桨叶带扭转角和桨尖收窄，机臂改上下碳板夹心，
 // 镜头组按「金属圈 + 遮光筒 + 玻璃 + 发光内环」叠，再把天线、排线、散热槽、脚垫补齐。
 function buildFpv(spec:DroneSpec):DroneMesh {

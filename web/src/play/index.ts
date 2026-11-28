@@ -155,16 +155,20 @@ export function play(host:Host) {
   }
   let atlas:import('../map/atlas').Atlas|undefined, map:ReturnType<typeof mapView>|undefined
   // IDOK-588：开图进度——先用本地存的，登录了再跟服务端并一次（离线/未登录只是不同步）。
-  void fogBoot()
+  // IDOK-613: 个人模式全图默认已开，不必再跑开图同步；切回联机时再拉进度。
+  if (getPlayMode() !== 'solo') void fogBoot()
+  onPlayMode(mode => { if (mode !== 'solo') void fogBoot() })
   // 套件用：读已探明格子数/面积，或直接点亮一格（走在路上太慢，验证只看迷雾层对不对）。
   // open/close 也走这里：加载遮罩（.ld-veil）在流式加载期间有 document 级捕获监听，合成点击到不了小地图。
+  let fogProbe = 0
   ;(window as unknown as {mapFog?:unknown}).mapFog = {count:fogCount,area:fogAreaKm2,reveal:fogRevealAt,
+    walkAt:(x:number,z:number,radius=10)=>fogWalk(x,z,radius,performance.now()+fogProbe++*300),
     open:async()=>{const view = await ensureMap(); view?.open()}, close:()=>map?.close()}
   // Atlas loads only after the scene has been running a couple of seconds, never inside the first-frame budget.
   let mapLoading:Promise<ReturnType<typeof mapView>|undefined>|undefined
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
-      onNav:target=>nav.set(target),navPath:()=>nav.path()})
+      onNav:target=>nav.set(target),navPath:()=>nav.path(),droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
@@ -331,6 +335,8 @@ export function play(host:Host) {
     raining:()=>host.clock.weather === 'rain',
     // IDOK-529: 落到水面上也算落水（openWater 没有水时返回 null）。
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
+    // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
+    navigateTo:(x,z,name)=>nav.set({x,z,name}),
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
@@ -403,8 +409,12 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-588：走到哪儿，地图开到哪儿；遥控无人机飞出去的航线不算「走过」。
-    if(!drone.active) fogWalk(p.x,p.z)
+    // IDOK-588/613：个人模式全图直接开，不跑迷雾；联机里走到哪儿开到哪儿，
+    // 遥控无人机飞过的航线也算探索，而且机身视野更大（20 m，步行 10 m）。
+    if(getPlayMode()!=='solo') {
+      const sky = drone.active ? drone.position() : null
+      fogWalk(sky?.x ?? p.x, sky?.z ?? p.z, drone.active ? 20 : 10)
+    }
     // IDOK-238（Rock）：默认空手、手臂跟走路动画；底部物品栏切到「相机」才拿机身、抬到胸前。
     // 每帧都喂一次 setCameraShown：walker 是首帧之后才拿到的，只在状态翻转时调用会漏掉持机姿势。
     const onFoot = walking && !photo.active && !isRackOpen() && !riding()
