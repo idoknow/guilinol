@@ -373,6 +373,27 @@ try {
   await page.keyboard.press('KeyF')
   await page.waitForFunction(() => window.viewer.walk.vehicle === 'bike' && window.viewer.walk.ebike.state !== null, null, {timeout: 8000})
 
+  // IDOK-421: mounting a shared e-bike settles a ¥2 unlock fee against the solo wallet, so this
+  // fixture spends real money (¥380 -> ¥378). Pin that single debit here and carry the fee through
+  // every later balance check; the fee-free ¥680 chain was stale before this (IDOK-448).
+  const unlockFeeCheck = await page.evaluate(() => {
+    const game = window.viewer.game
+    const ledger = game.save.getSnapshot().economy.txHistoryRing
+    return {
+      money: game.getState().money,
+      fee: game.commerce.SHARED_EBIKE_FEE_YUAN,
+      sharedRideTx: ledger.filter(tx => tx.kind === 'fine' && tx.refId === 'shared_ebike_ride'),
+    }
+  })
+  assert.equal(unlockFeeCheck.fee, 2)
+  assert.deepEqual(
+    unlockFeeCheck.sharedRideTx.map(tx => ({kind: tx.kind, delta: tx.delta, balanceAfter: tx.balanceAfter})),
+    [{kind: 'fine', delta: -unlockFeeCheck.fee, balanceAfter: 380 - unlockFeeCheck.fee}],
+    'the crash-ride mount must debit exactly one shared e-bike unlock fee',
+  )
+  assert.equal(unlockFeeCheck.money, 380 - unlockFeeCheck.fee, 'shared e-bike unlock leaves ¥378 (IDOK-421 fee)')
+  const sharedUnlockFee = unlockFeeCheck.fee
+
   const crashSoupCheck = await page.evaluate(async () => {
     const runFrames = async n => {
       for (let i = 0; i < n; i++) await new Promise(r => requestAnimationFrame(r))
@@ -392,7 +413,7 @@ try {
 
   // Dismount if still nearby or abandon -> deliver noodle-01 cleanly -> buy T1 outfit -> repeat scaling
   await page.evaluate(async () => {
-    // Re-pick noodle-01 fresh and walk step 0 & 1 so we earn full ¥300 (¥380 + ¥300 = ¥680)
+    // Re-pick noodle-01 fresh and walk step 0 & 1 so we earn full ¥300 (¥380 - ¥2 unlock + ¥300 = ¥678)
     window.viewer.game.missions.abandon()
     window.viewer.game.missions.start('noodle-01')
     const s0 = window.viewer.game.getState().mission.target
@@ -416,9 +437,9 @@ try {
     })
     return {moneyAfterN1, buyRes, equippedTop: window.viewer.game.getState().wardrobe.equipped.top}
   })
-  assert.equal(outfitAndRepeatCheck.moneyAfterN1, 680)
+  assert.equal(outfitAndRepeatCheck.moneyAfterN1, 380 + 300 - sharedUnlockFee, 'first-clear full-soup noodle-01 pays ¥300 on top of the post-unlock ¥378')
   assert.equal(outfitAndRepeatCheck.buyRes.ok, true)
-  assert.equal(outfitAndRepeatCheck.buyRes.balanceAfter, 200)
+  assert.equal(outfitAndRepeatCheck.buyRes.balanceAfter, 200 - sharedUnlockFee)
   assert.equal(outfitAndRepeatCheck.equippedTop, 'top_guilin_hoodie')
 
   // Repeat noodle-01 verifying payout scales down from ¥300 to ¥180 (¥140 + ¥40)
@@ -434,7 +455,7 @@ try {
   })
   await page.waitForFunction(() => window.viewer.game.getState().mission === null, null, {timeout: 15000})
   const afterRepeat = await page.evaluate(() => window.viewer.game.getState().money)
-  assert.equal(afterRepeat, 380, 'repeat full-soup noodle-01 must pay ¥180 (200 -> 380), not ¥300')
+  assert.equal(afterRepeat, 380 - sharedUnlockFee, 'repeat full-soup noodle-01 must pay ¥180 ((200 - ¥2 unlock) -> ¥378), not ¥300')
 
   // 7. Quiet zone runtime checks (libin_middle, guilin_middle, plus Spot ¥120 idempotency)
   const quietAndSpotCheck = await page.evaluate(async () => {
@@ -455,13 +476,13 @@ try {
   console.log('独秀峰首次打卡',JSON.stringify(quietAndSpotCheck))
   assert.equal(quietAndSpotCheck.libinId, 'libin_middle')
   assert.equal(quietAndSpotCheck.guilinId, 'guilin_middle')
-  assert.equal(quietAndSpotCheck.moneyAfterSpot, 500, '380 + 120 duxiu spot bounty = 500')
+  assert.equal(quietAndSpotCheck.moneyAfterSpot, 500 - sharedUnlockFee, '(380 - ¥2 unlock) + 120 duxiu spot bounty = 498')
   assert.equal(quietAndSpotCheck.secondCode, 'ALREADY_CLAIMED')
 
   await page.reload()
   await waitForWalkReady(page)
   const moneyPostSpotReload = await page.evaluate(() => window.viewer.game.getState().money)
-  assert.equal(moneyPostSpotReload, 500, 'spot bounty must stay at 500 without re-paying after reload')
+  assert.equal(moneyPostSpotReload, 500 - sharedUnlockFee, 'spot bounty must stay at 498 without re-paying after reload')
 
   assert.deepEqual(errors, [], `desktop E2E errors: ${errors.join('; ')}`)
   await ctx.close()
