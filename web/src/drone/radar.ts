@@ -124,12 +124,17 @@ export function createNav(spec:DroneSpec, handlers:NavHandlers):NavView {
       ctx.beginPath(); ctx.arc(half,half,half * ring,0,Math.PI * 2); ctx.stroke()
     }
     ctx.beginPath(); ctx.moveTo(half,half - half); ctx.lineTo(half,half + half); ctx.moveTo(half - half,half); ctx.lineTo(half + half,half); ctx.stroke()
-    // 正北
-    ctx.fillStyle = 'rgba(244,239,226,.7)'
+    // IDOK-606: 四个方位字都写上（IDOK-530 时只有 N），飞行员在陌生地方能立刻对上朝向。
+    ctx.fillStyle = 'rgba(244,239,226,.72)'
     ctx.font = `600 ${Math.round(9)}px ui-sans-serif,system-ui,sans-serif`
     ctx.textAlign = 'center'
-    ctx.textBaseline = 'top'
-    ctx.fillText('N',half,2)
+    ctx.textBaseline = 'middle'
+    const cards:Array<[string,number]> = [['N',0],['E',1],['S',2],['W',3]]
+    for (const [letter, index] of cards) {
+      const angle = index * Math.PI / 2
+      const ring = half - 9
+      ctx.fillText(letter,half + Math.sin(angle) * ring,half - Math.cos(angle) * ring)
+    }
 
     // 扫描扇面（穿越机）
     if (current.radar) {

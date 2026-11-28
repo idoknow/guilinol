@@ -41,8 +41,6 @@ export interface RcView {
   toast(text:string):void
 }
 
-type Mode = 'photo' | 'video'
-
 export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   const simple = spec.rc === 'simple'
   const root = document.createElement('div')
@@ -63,6 +61,8 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
   const hdBars = root.querySelector<HTMLElement>('.rc-bars[data-kind="hd"]')
   const gimbalInput = root.querySelector<HTMLInputElement>('.rc-gimbal input')
   const takeoff = q<HTMLElement>('[data-act="takeoff"]')
+  // IDOK-606: 遥控界面去重 —— 老版本「拍照/录像」在右栏有按钮、底部又有一组「照片/录像」切换芯片 + 一个
+  // 快门，同一件事两个入口。现在右栏就是唯一的相机列：红色快门 = 拍照，旁边一颗 = 录像开/关。
   const record = q<HTMLElement>('[data-act="record"]')
   const shutter = q<HTMLElement>('.rc-shutter')
   const toastBox = document.createElement('div')
@@ -155,21 +155,31 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     }
   }
 
-  // Idle camera mode on the professional controller: the big shutter fires whichever mode is lit.
-  let mode:Mode = 'photo'
-  const modes = Array.from(root.querySelectorAll<HTMLElement>('[data-mode]'))
-  const syncMode = () => {
-    for (const chip of modes) chip.classList.toggle('on', chip.dataset.mode === mode)
-    root.dataset.mode = mode
-  }
-  for (const chip of modes) {
-    chip.onclick = () => {
-      mode = chip.dataset.mode === 'video' ? 'video' : 'photo'
-      syncMode()
+  // The red shutter is a photo button, full stop — recording lives on its own button right beside it.
+  if (shutter) shutter.onclick = () => handlers.photo()
+
+  // IDOK-606: 航向带 —— 每 5° 一根刻度、每 30° 一个读数（N/E/S/W + 度数），刻度带铺两圈，
+  // 平移时永远填满窗口，不会在 359°→0° 时露出空白。
+  const compassTrack = q<HTMLElement>('.rc-compass-track')
+  const compassHead = q<HTMLElement>('.rc-compass-head')
+  const compassWin = q<HTMLElement>('.rc-compass')
+  const horizon = q<HTMLElement>('.rc-horizon')
+  const satsText = q<HTMLElement>('.rc-sats')
+  const PX_PER_DEG = 3.1
+  if (compassTrack) {
+    const nameOf = (deg:number) => deg === 0 ? 'N' : deg === 90 ? 'E' : deg === 180 ? 'S' : deg === 270 ? 'W' : String(deg)
+    const parts:string[] = []
+    for (let copy = 0; copy < 2; copy++) {
+      for (let deg = 0; deg < 360; deg += 5) {
+        const at = (copy * 360 + deg) * PX_PER_DEG
+        const major = deg % 30 === 0
+        parts.push(`<i class="rc-tick${major ? ' major' : ''}" style="left:${at}px"></i>`)
+        if (major) parts.push(`<span style="left:${at}px">${nameOf(deg)}</span>`)
+      }
     }
+    compassTrack.style.width = `${720 * PX_PER_DEG}px`
+    compassTrack.innerHTML = parts.join('')
   }
-  syncMode()
-  if (shutter) shutter.onclick = () => (mode === 'video' ? handlers.record() : handlers.photo())
 
   if (gimbalInput) {
     gimbalInput.min = String(spec.gimbal.tiltMin)
@@ -279,17 +289,26 @@ export function createRc(spec:DroneSpec, handlers:RcHandlers):RcView {
     if (hdBars) hdBars.dataset.level = String(state.signal < 12 ? 1 : level)
     if (takeoff) takeoff.textContent = state.phase === 'landed' ? '起飞' : '降落'
     if (gimbalInput && document.activeElement !== gimbalInput) gimbalInput.value = String(state.gimbal)
-    if (recording) mode = 'video'
-    syncMode()
+    if (satsText) satsText.textContent = String(state.sats ?? 0)
+    // 罗盘：把刻度带平移，让当前航向正好落在窗口中线。
+    if (compassTrack) {
+      const width = compassWin?.clientWidth ?? 0
+      const shift = width / 2 - (360 + (state.heading ?? 0)) * PX_PER_DEG
+      compassTrack.style.transform = `translateX(${shift.toFixed(1)}px)`
+    }
+    if (compassHead) compassHead.textContent = `${Math.round(state.heading ?? 0).toString().padStart(3,'0')}°`
+    // 水平仪：滚转直接转、俯仰上下挪（机头下压时地平线上移，跟真机一致）。
+    if (horizon) horizon.style.transform = `translate(-50%,-50%) translateY(${((state.pitch ?? 0) * 1.6).toFixed(1)}px) rotate(${(state.roll ?? 0).toFixed(1)}deg)`
     root.dataset.phase = state.phase
+    root.dataset.rec = recording ? '1' : '0'
   }
 
   function setRecording(on:boolean) {
     if (record) {
       record.classList.toggle('live',on)
-      record.textContent = on ? '停止 ●' : '录像'
+      record.textContent = on ? '停止' : '录像'
+      record.dataset.live = on ? '1' : '0'
     }
-    if (shutter) shutter.dataset.live = on ? '1' : '0'
     root.classList.toggle('rc-rec',on)
   }
 
@@ -325,7 +344,7 @@ function statusLine(state:Telemetry) {
   if (state.phase === 'takeoff') return `起飞中 · 自动爬升${load}`;
   if (state.phase === 'returning') return `自动返航中 · 请勿操作摇杆${load}`;
   if (state.phase === 'landing') return `降落中${load}`;
-  return `悬停 · GNSS 18 · 图传 ${state.signal}%${load}`;
+  return `悬停 · GNSS ${state.sats} · 图传 ${state.signal}%${load}`;
 }
 
 function proMarkup(spec:DroneSpec) {
@@ -338,7 +357,7 @@ function proMarkup(spec:DroneSpec) {
         <span class="rc-mode">N</span>
         <span class="rc-bars" data-kind="rc" data-level="4" title="遥控信号"><i></i><i></i><i></i><i></i></span>
         <span class="rc-bars" data-kind="hd" data-level="4" title="图传信号"><i></i><i></i><i></i><i></i></span>
-        <span class="rc-gps" title="GNSS 卫星"><b></b>18</span>
+        <span class="rc-gps" title="GNSS 卫星"><b></b><span class="rc-sats">18</span></span>
         <span class="rc-hull" title="机身完整度">完整度 100%</span>
         <span class="rc-wet" hidden title="机内进水">进水 0%</span>
       </div>
@@ -349,17 +368,25 @@ function proMarkup(spec:DroneSpec) {
       </div>
     </div>
     <div class="rc-status"></div>
+    <div class="rc-compass" aria-hidden="true">
+      <div class="rc-compass-win"><div class="rc-compass-track"></div></div>
+      <i class="rc-compass-mk"></i>
+      <b class="rc-compass-head">000°</b>
+    </div>
     <div class="rc-rail rc-rail-l">
       <button class="rc-side" data-act="hangar" title="打开机库（换机）">机库</button>
       <button class="rc-side" data-act="rth" title="自动返航">返航</button>
       <button class="rc-side rc-avoid on" data-act="avoid" title="自动避障（点一下关掉）">避障</button>
     </div>
     <div class="rc-rail rc-rail-r">
-      <button class="rc-side" data-act="photo" title="拍照">拍照</button>
-      <button class="rc-side" data-act="record" title="录像">录像</button>
+      <button class="rc-side rc-fire rc-shutter" data-act="photo" aria-label="拍照" title="拍照"><i></i></button>
+      <button class="rc-side rc-recbtn" data-act="record" title="录像（点一下开始/停止）">录像</button>
       <button class="rc-side" data-act="exit" title="退出遥控">退出</button>
     </div>
-    <div class="rc-center"><div class="rc-reticle"></div></div>
+    <div class="rc-center">
+      <div class="rc-reticle"></div>
+      <div class="rc-horizon" aria-hidden="true"><i class="rc-horizon-line"></i><i class="rc-horizon-dot"></i></div>
+    </div>
     <div class="rc-rth-banner" hidden><span class="rc-rth-dash"></span><b>返航中</b><span class="rc-rth-dist"></span><span class="rc-rth-dash"></span><button class="rc-rth-cancel" data-act="cancel" type="button">取消返航</button></div>
     <div class="rc-gimbal" title="云台俯仰">
       <b class="rc-gimbalval"></b>
@@ -369,13 +396,6 @@ function proMarkup(spec:DroneSpec) {
     <div class="rc-hint">WASD 平移 · ↑↓ 升降 · ←→ 偏航 · Q/E 云台 · 空格 起降 · R 返航 · X 取消返航 · P 拍照 · V 录像 · T 目标 · B 自动飞</div>
     <div class="rc-bottom">
       <div class="rc-tele"></div>
-      <div class="rc-bottom-mid">
-        <div class="rc-modes">
-          <button data-mode="photo" class="on">照片</button>
-          <button data-mode="video">录像</button>
-        </div>
-        <button class="rc-shutter" aria-label="快门"><i></i></button>
-      </div>
       <button class="rc-takeoff" data-act="takeoff">起飞</button>
     </div>
     <div class="rc-sticks"><div class="rc-stick" data-side="left"><i></i></div><div class="rc-stick" data-side="right"><i></i></div></div>`

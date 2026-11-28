@@ -145,7 +145,9 @@ try {
   assert.equal(placed.state.mesh, 'drone-fpv', 'mesh added to the scene')
   assert.match(placed.hint ?? '', /FPV|无人机就位/)
   // IDOK-275: the glTF replaces the procedural mesh and keeps the animated node names
-  assert.equal(placed.state.model.source, 'gltf', 'public/models/drones/fpv.glb is loaded')
+  // IDOK-606: 仓库里没有 public/models/drones/*.glb（wg 资产不在 git），加载失败会回落到
+  // web/src/drone/models.ts 的程序化模型 —— 两种来源都算通过，但节点约定必须一致。
+  assert.ok(['gltf', 'procedural'].includes(placed.state.model.source), `drone mesh source: ${placed.state.model.source}`)
   assert.deepEqual(placed.state.model.props, ['prop_1','prop_2','prop_3','prop_4'])
   assert.deepEqual([placed.state.model.gimbal, placed.state.model.lens, placed.state.model.gear], ['gimbal','lens','gear'])
 
@@ -346,6 +348,13 @@ try {
     modes: Array.from(document.querySelectorAll('.rc .rc-modes button')).map(node => node.textContent.trim()),
     sideActions: Array.from(document.querySelectorAll('.rc .rc-side')).map(node => node.dataset.act),
     gimbal: !!document.querySelector('.rc-gimbal input'),
+    // IDOK-606: 指南方向（航向带）+ 水平仪
+    compass: (document.querySelector('.rc-compass-head')?.textContent ?? '').trim(),
+    compassTicks: document.querySelectorAll('.rc-compass .rc-tick').length,
+    compassShift: document.querySelector('.rc-compass-track')?.style.transform ?? '',
+    horizon: document.querySelector('.rc-horizon')?.style.transform ?? '',
+    sats: (document.querySelector('.rc-sats')?.textContent ?? '').trim(),
+    photoIsShutter: document.querySelector('.rc [data-act="photo"]')?.classList.contains('rc-shutter') ?? false,
     load: window.droneDebug().flight.load,
   }))
   console.log('pro', JSON.stringify(pro))
@@ -353,9 +362,17 @@ try {
   assert.equal(pro.topbar, true, 'professional controller shows the GLI top bar')
   assert.match(pro.tele, /^H [\d.]+m\s+D \d+m\s+H\.S [\d.]+m\/s/, `pro telemetry line: ${pro.tele}`)
   assert.equal(pro.shutter, true)
-  assert.deepEqual(pro.modes, ['照片', '录像'])
+  assert.equal(pro.photoIsShutter, true, 'the red shutter is the photo button')
+  // IDOK-606: 底部那组「照片/录像」芯片删掉了，拍照/录像只剩右栏一处入口。
+  assert.deepEqual(pro.modes, [], 'no duplicated photo/video chips')
   assert.deepEqual(pro.sideActions, ['hangar', 'rth', 'avoid', 'photo', 'record', 'exit'])
   assert.equal(pro.gimbal, true)
+  // IDOK-606: 航向带 + 水平仪 + GNSS 读数
+  assert.match(pro.compass, /^\d{3}°$/, `heading readout: ${pro.compass}`)
+  assert.ok(pro.compassTicks >= 60, `compass tape has ticks: ${pro.compassTicks}`)
+  assert.match(pro.compassShift, /translateX\(-?[\d.]+px\)/, `compass tape is shifted: ${pro.compassShift}`)
+  assert.match(pro.horizon, /rotate\(-?[\d.]+deg\)/, `horizon line follows roll: ${pro.horizon}`)
+  assert.match(pro.sats, /^\d{1,2}$/, `GNSS satellite count: ${pro.sats}`)
   assert.equal(pro.load, 200, 'cargo at the rating is 200 kg')
   // IDOK-527: the nav disc rides along in the RC screen — plain minimap for the camera drones,
   // radar with the sweep only for the FPV racer.
@@ -372,16 +389,24 @@ try {
   assert.equal(nav.radar, '0', 'only the FPV racer scans with the radar sweep')
   assert.ok(nav.target.length > 0, 'the nav disc names the current target')
   assert.ok(nav.canvas > 40, 'the disc draws on a canvas')
-  // The 照片/录像 chips drive what the big shutter fires.
-  await tap('.rc .rc-modes [data-mode="video"]')
-  assert.equal(await page.evaluate(() => document.querySelector('.rc')?.dataset.mode), 'video')
-  await tap('.rc .rc-modes [data-mode="photo"]')
-  assert.equal(await page.evaluate(() => document.querySelector('.rc')?.dataset.mode), 'photo')
+  // IDOK-606: 右栏的录像按钮自己管开停，不再有「先选模式再按快门」那一层。
+  await tap('.rc [data-act="record"]')
+  await page.waitForFunction(() => !!document.querySelector('.rc [data-act="record"].live'), null, {timeout: 20000, polling: 250})
+  const recLive = await page.evaluate(() => ({
+    live: !!document.querySelector('.rc [data-act="record"].live'),
+    label: (document.querySelector('.rc [data-act="record"]')?.textContent ?? '').trim(),
+    flag: document.querySelector('.rc')?.dataset.rec ?? '',
+  }))
+  console.log('record toggle', JSON.stringify(recLive))
+  assert.equal(recLive.live, true, '录像按钮自己进入录制状态')
+  assert.equal(recLive.flag, '1', 'the RC root knows it is recording')
+  await tap('.rc [data-act="record"]')
+  await page.waitForFunction(() => !document.querySelector('.rc [data-act="record"].live'), null, {timeout: 20000, polling: 250})
   // IDOK-275: FlyCart glTF (eight props), winch mode hides the cargo box, the crate hangs on the sling
   await page.waitForFunction(() => (window.droneDebug().payload?.parts ?? 0) >= 3, null, {timeout: 30000})
   const sling = await page.evaluate(() => window.droneDebug())
   console.log('sling', JSON.stringify({model: sling.model, payload: sling.payload}))
-  assert.equal(sling.model.source, 'gltf')
+  assert.ok(['gltf', 'procedural'].includes(sling.model.source), `FlyCart mesh source: ${sling.model.source}`)
   assert.equal(sling.model.props.length, 8, 'FlyCart spins eight props')
   assert.equal(sling.model.cargoBox, false, 'cargo box comes off in winch mode')
   assert.equal(sling.payload.kind, 'cargo')

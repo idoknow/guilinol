@@ -28,6 +28,9 @@ export interface Flight {
   agl:number
   maxAgl:number
   landing:number
+  /** IDOK-606: 机身在水平仪上要显示的姿态（度），0 = 水平。 */
+  roll:number
+  pitch:number
 }
 
 /** DJI caps manual flight at 500 m above the takeoff point; so do we. */
@@ -37,6 +40,7 @@ export function createFlight(spec:DroneSpec, at:THREE.Vector3, yaw = 0):Flight {
   return {
     spec, pos:at.clone(), vel:new THREE.Vector3(), home:at.clone(), yaw,
     gimbal:-12, battery:100, phase:'landed', load:0, signal:1, lostFor:0, elapsed:0, agl:0, maxAgl:0, landing:0,
+    roll:0, pitch:0,
   }
 }
 
@@ -90,6 +94,8 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
     flight.agl = 0
     flight.yaw -= THREE.MathUtils.degToRad(40) * sticks.yaw * dt
     flight.gimbal = THREE.MathUtils.clamp(flight.gimbal + sticks.pitch * -10 * dt, spec.gimbal.tiltMin, spec.gimbal.tiltMax)
+    flight.roll *= 1 - Math.min(1, 4 * dt)
+    flight.pitch *= 1 - Math.min(1, 4 * dt)
     return flight
   }
 
@@ -98,6 +104,8 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
     flight.vel.set(0,spec.ascent * .55,0)
     flight.pos.addScaledVector(flight.vel,dt)
     flight.agl = flight.pos.y - half - groundY
+    flight.roll *= 1 - Math.min(1, 4 * dt)
+    flight.pitch *= 1 - Math.min(1, 4 * dt)
     if (flight.agl > 1.4) { flight.phase = 'flying'; flight.velocityBoost = undefined }
     else if (flight.agl > .2) flight.velocityBoost = 2
     return flight
@@ -125,6 +133,14 @@ export function stepFlight(flight:Flight, dt:number, sticks:Sticks, groundAt:(x:
 
   // Stick right (+1) turns clockwise seen from above, i.e. towards decreasing yaw.
   flight.yaw -= THREE.MathUtils.degToRad(90) * ctrl.yaw * dt
+
+  // IDOK-606: 姿态只服务于遥控界面的水平仪 —— 推前进压机头、横移侧倾、转向再补一点坡度。
+  // 没有真实动力学，用摇杆量近似，松杆后 6/s 的指数回中，画面上不会抖。
+  const ease = Math.min(1, 6 * dt)
+  const wantRoll = THREE.MathUtils.clamp(-ctrl.roll * 30 - ctrl.yaw * 16, -45, 45)
+  const wantPitch = THREE.MathUtils.clamp(-ctrl.pitch * 18, -30, 30)
+  flight.roll += (wantRoll - flight.roll) * ease
+  flight.pitch += (wantPitch - flight.pitch) * ease
 
   // Wind: published resistance is the point where the aircraft holds position, so drift is gentle.
   const wind = Math.sin(flight.elapsed * .21) * spec.wind * .06
@@ -231,5 +247,10 @@ export function telemetry(flight:Flight) {
     minutes:+batteryMinutes(flight).toFixed(1),
     load:flight.load / 1000,
     maxAgl:+flight.maxAgl.toFixed(1),
+    // IDOK-606: 水平仪与罗盘 —— 姿态直接给界面；航向以 -Z 为北顺时针 0→360。
+    roll:+flight.roll.toFixed(1),
+    pitch:+flight.pitch.toFixed(1),
+    heading:+((((360 - THREE.MathUtils.radToDeg(flight.yaw)) % 360) + 360) % 360).toFixed(0),
+    sats:Math.max(0,Math.min(32,Math.round(10 + flight.signal * 22))),
   }
 }
