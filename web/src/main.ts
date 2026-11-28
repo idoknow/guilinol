@@ -5,7 +5,7 @@ import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
 import * as THREE from 'three'
-import {landingWarmBudget,warmShaders,type WarmBudget} from './shader-warmup'
+import {landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
 import {Stream} from './stream'
@@ -21,6 +21,8 @@ import {plazaSpawn} from './helicopter/site'
 import {helicopter} from './helicopter/runtime'
 import {isDeepLink} from './deeplink'
 import {readLastView, saveLastView, consumeRestore, applyLastView} from './lastview'
+import {readMpSpot, saveMpSpot} from './mp-spot'
+import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
 import {prepareMirror, renderMirror, WATER_LAYER} from './look/water'
@@ -28,6 +30,7 @@ import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
 import {skyClock} from './ui/sky'
+import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
 import {loadTiles} from './look/tiles'
@@ -56,6 +59,8 @@ installAtmosphere()
 let paused=false
 let modeReady = Promise.resolve()
 export const waitForMode = () => modeReady
+export let leaveLocation:(remember?:boolean)=>void=()=>{}
+export let enterLocation:()=>Promise<void>=async()=>{}
 export function setPaused(on:boolean){paused=on}
 import {mountDevHud} from './ui/hud-dev'
 import {armOrientationGate} from './ui/orientation'
@@ -77,7 +82,9 @@ import {
   mountShizijieSignalsOverlay,
   openFineTerminal,
   resolveDutyTeleportDeckY,
+  resolveDutyZone,
   sharedCitationLedger,
+  shouldEnableDutyEntryShortcut,
   type DutyTrafficBridge,
   type TrafficDutyController,
 } from './traffic-duty'
@@ -164,7 +171,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // `restoring` is a FeedbackView only when the player picked "回到上次离开的地方" AND a usable view
   // is stored; a stale/cleared record must fall back to pickSpawn(), not the fixed camera.
   const soloStart = getPlayMode() === 'solo'
-  const opening = soloStart ? (!isDeepLink(openParams) ? readLastView() : null) : forcedSlot !== null
+  const opening = soloStart ? null : forcedSlot !== null
     ? spawnPool.find(slot => slot.id === forcedSlot) ?? spawnPool[0]
     : isDeepLink(openParams) ? null : consumeRestore() ? readLastView() ?? pickSpawn() : pickSpawn()
   const hasDowntown = left<=-2304 && top<=-2560 && left+width>=1280 && top+depth>=3328
@@ -228,6 +235,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   resize(); window.addEventListener('resize',resize)
   const clock = skyClock(params)
+  // IDOK-502: start the全服 clock calibration early so the opening frame is already on world time.
+  installWorldClock(params)
   if(!soloStart)setPreset(camera,params.get('cam')??params.get('spawn'),bounds.bbox)
   let previous=0, first=0, frame=0, sum=0, samples=0
   const flightAhead=new THREE.Vector3()
@@ -383,8 +392,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(name&&!parent&&!matchMedia('(prefers-reduced-motion: reduce)').matches)await new Promise(resolve=>setTimeout(resolve,450))
       if(signal.aborted)return false
       cover.progress(.3,'步行模块已就绪')
-      completed=await enterLanding(reason,x,z,()=>{signal.throwIfAborted();return player.enter(x,z,yaw,reason,false,signal,cover.progress)})
+      const desiredY=typeof targetY==='number'&&Number.isFinite(targetY)
+        ? targetY
+        : (reason==='traffic-duty'||reason==='traffic-duty:bridge'||name==='解放桥')&&isOnJiefangBridgeDeck({x,z})
+          ? jiefangDeckWorldY(x,z)
+          : undefined
+      completed=await enterLanding(reason,x,z,()=>{signal.throwIfAborted();return player.enter(x,z,yaw,reason,false,signal,cover.progress,desiredY)})
       if(!completed)return false
+      const activeDutyZoneId=trafficDuty?.getSnapshot().phase==='active'?trafficDuty.getSnapshot().zoneId:null
+      const stillInDuty=
+        activeDutyZoneId==='shizijie'
+          ? resolveDutyZone({x,y:desiredY??151.45,z})?.id==='shizijie'
+          : activeDutyZoneId==='jiefang'
+            ? isOnJiefangBridgeDeck({x,z})
+            : true
+      if(activeDutyZoneId&&!stillInDuty){
+        trafficDuty!.abandonDuty()
+      }
       if(completed&&request){stream.tick(player.position);stream.updateLandmarks?.(player.position);cover.progress(1);return true}
       signal.throwIfAborted()
       if(completed){
@@ -392,6 +416,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         await Promise.race([prepareLandingContent?.(),interrupted]);clearTimeout(deadline)
         stream.tick(player.position)
         stream.updateLandmarks?.(player.position)
+      }
+      if(completed&&shouldWarmLanding(reason,touchUi(),renderer.extensions.has('KHR_parallel_shader_compile'))){
         const budget=landingWarmBudget(start)
         const skipped=new Promise<void>(resolve=>budget.signal.aborted?resolve():budget.signal.addEventListener('abort',()=>resolve(),{once:true}))
         try{
@@ -434,7 +460,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   async function landSolo(initial:boolean) {
     if(walker?.active)return
     const gate = walkConfig.gate
-    const point = initial && !isDeepLink(openParams) ? plazaSpawn : initial && !opening ? gate : {x:camera.position.x,z:camera.position.z,yaw:camera.rotation.y}
+    const fresh = initial && !isDeepLink(openParams)
+    // IDOK-566: 联机模式回到上次站的位置；落不下去再走广场 → 出生门。
+    const resume = !mpEnabled()&&(!initial||fresh)?readMpSpot(localStorage,Date.now(),'glol.soloSpot'):null
+    if(resume&&await walkTo(resume.x,resume.z,resume.yaw,'solo-resume'))return
+    titleTransition?.signal.throwIfAborted()
+    const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
     if(await walkTo(point.x,point.z,point.yaw,'solo'))return
     titleTransition?.signal.throwIfAborted()
     if(await walkTo(gate.x,gate.z,gate.yaw,'solo-fallback'))return
@@ -527,6 +558,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   unstuckButton.onclick=()=>void unstuck()
   unstuckTitle();onPrefs(unstuckTitle)
   ;(document.querySelector('.hud-me')??document.body).append(unstuckButton)
+  registerPageUI(unstuckButton,true)
   window.addEventListener('keydown',event=>{
     if(event.repeat||isGlobalHotkeyBlocked(event.target)||!hits(event.code,'unstuck'))return
     if(!walker?.active||document.body.hasAttribute('data-home')||document.body.dataset.photo==='on')return
@@ -556,15 +588,16 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       else mounted.dispose()
     }
   }
-  onPlayMode((mode,prev)=>{
+  const tourCamera=camera.clone()
+  function saveSolo(){if(!mpEnabled()&&walker?.active&&!switching&&!heli.active&&!szj.isIndoor()&&!xxg.isIndoor())saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},localStorage,Date.now(),'glol.soloSpot')}
+  leaveLocation=(remember=true)=>{
+    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo()}
+    if(walker?.active)walker.leave()
+  }
+  enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
+  onPlayMode(()=>{
     modeReady=(async()=>{
-      if(mode==='solo')await landSolo(false)
-      else if(prev==='solo' && walker?.active){
-        const {x,z}=walker.position
-        takeFlight()
-        camera.position.x=x
-        camera.position.z=z
-      }
+      await enterLocation()
       await syncSolo()
       showMode()
     })()
@@ -648,8 +681,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const shizijieSignals = mountShizijieSignalsOverlay(scene, { groundAt: dutyGroundAt })
   const dutyProjVec = new THREE.Vector3()
   let activeFineTargetActor: import('./traffic/sim').Actor | null = null
+  const walkerFootPos = () => (walker?.active ? (walker.footPosition ?? walker.position) : null)
+  const dutyEntryShortcut = shouldEnableDutyEntryShortcut({ search: location.search })
   trafficDuty = createTrafficDuty({
-    getPlayerPos: () => (walker?.active ? walker.position : null),
+    getPlayerPos: walkerFootPos,
     getPlayerYaw: () => walker?.yaw ?? 0,
     getPlayerObject: () => walker?.figure ?? null,
     isWalking: () => !!walker?.active,
@@ -693,7 +728,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           plateNo: req.plateNo ?? req.plate,
           zoneName: req.zoneName,
           vehicleSubtype: req.vehicleSubtype,
-          getPlayerPos: req.getPlayerPos ?? (() => (walker?.active ? walker.position : null)),
+          getPlayerPos: req.getPlayerPos ?? walkerFootPos,
           ledger: sharedCitationLedger,
           enforceDuplicateCheck: true,
           printerMountMode: 'hand',
@@ -750,10 +785,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     onDutyBoundaryClamp: clamped => walker?.clampPosition?.(clamped),
     onToast: (text, ms) => showToast(text, ms),
-    onTeleportToZone: zoneId => {
-      const z = DUTY_ZONES.find(item => item.id === zoneId) ?? DUTY_ZONES[0]
-      return walkTo(z.teleport.x, z.teleport.z, z.teleport.yaw, 'traffic-duty', z.name, undefined, z.teleport.y)
-    },
+    enableEntryShortcut: dutyEntryShortcut,
+    alwaysShowEntry: dutyEntryShortcut,
+    onTeleportToZone: dutyEntryShortcut
+      ? zoneId => {
+          const z = DUTY_ZONES.find(item => item.id === zoneId) ?? DUTY_ZONES[0]
+          return walkTo(z.teleport.x, z.teleport.z, z.teleport.yaw, 'traffic-duty', z.name, undefined, z.teleport.y)
+        }
+      : undefined,
     arbiterWired: true,
   })
   walker?.setTrafficDuty?.(trafficDuty)
@@ -851,7 +890,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     deriveRangeMetrics,
     setView:(view:unknown)=>host.setView(view),
     async photoSupport(x:number,z:number,bridgeRadius?:number){return (await loadWalker()).photoSupport(x,z,bridgeRadius)},
-    peaksStats:peaks.stats,clock,env,get tour(){return tour},get walk(){return walker},...(params.has('verify')?{heli}:{}),
+    peaksStats:peaks.stats,clock,env,
+    /** IDOK-502: read-only view of the全服 clock, for the HUD and for headless consistency checks.
+     *  `now` is this client's estimate of the server epoch; `hour` is what it is rendering;
+     *  `targetHour` is the authoritative全服 hour from the calibrated clock. */
+    worldClock:()=>{const snap=worldSnapshot()
+      return {now:worldNow(),source:clockSource(),failures:clockFailures(),local:!clock.world,linked:!!clock.linked,
+        anchored:!!clock.anchored,hour:clock.hour,weather:clock.weather,
+        targetHour:snap.hour,targetWeather:snap.weather,remainingMs:snap.remainingMs}},
+    /** IDOK-502: force a calibration now (used by scripts/verify-world-time.mjs). */
+    calibrateWorldClock:()=>calibrateWorldClock({force:true}),
+    get tour(){return tour},get walk(){return walker},...(params.has('verify')?{heli}:{}),
     flight: takeFlight,
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
@@ -916,7 +965,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const write = (force = false) => {
       if (!force && Date.now() - lastWrite < 15000) return
       lastWrite = Date.now()
-      void host.lastView().then(saveLastView).catch(() => {})
+      if(getPlayMode()==='tour')void host.lastView().then(view=>{if(getPlayMode()==='tour')saveLastView(view)}).catch(()=>{})
+      else saveSolo()
     }
     addEventListener('pagehide', () => write(true))
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') write(true) })
@@ -994,11 +1044,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       solo?.step(stepDt)
       mifen.step(stepDt)
       drinks?.step(stepDt)
-      dutyTraffic.step(stepDt, walker?.active ? walker.position : null, {
+      dutyTraffic.step(stepDt, walkerFootPos(), {
         officerActive: trafficDuty?.getSnapshot().phase === 'active',
         officerYaw: walker?.yaw ?? 0,
         officerRunning: Boolean(walker?.active && walker.vehicle === 'foot' && (walker.footSpeed ?? 0) > 4.6),
-        vehiclePos: walker?.active && walker.vehicle !== 'foot' ? walker.position : undefined,
+        vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
       })
       trafficDuty?.step(stepDt)
       dutyOfficers.update(stepDt)
@@ -1063,3 +1113,4 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 }
 export const boot=start
 import {sessionMarkPass} from './session-mark-pass'
+import {registerPageUI} from './capture-page'

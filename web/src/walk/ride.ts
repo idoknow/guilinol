@@ -3,6 +3,7 @@ import * as T from 'three'
 import type {Stream} from '../stream'
 import type {Tile} from '../world'
 import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
+import {headlightPolicyFor} from './vehicle-lights'
 import {
   applyKnockdownPose,
   createKnockdownState,
@@ -38,7 +39,18 @@ import {
   type TwoWheelCrashReason,
 } from './config'
 
+import {
+  clampHeadlightForVehicle,
+  createSharedTurnSlipDetector,
+  isSharedEbike,
+  isSharedEbikeGearLocked,
+  isSharedHeadlightSwitchLocked,
+  type SharedTurnSlipStats,
+} from './shared-ebike-logic'
+
 export type RideKind = 'bike' | 'bicycle'
+export type ExtendedTwoWheelCrashReason = TwoWheelCrashReason | 'slip'
+export type TwoWheelCrashCause = '' | 'shared_turn_slip'
 
 export interface EbikeStepControl {
   wheelie?: boolean | number
@@ -66,7 +78,12 @@ export interface EbikeMountOptions {
   drainEnabled?: boolean
   autoCrash?: boolean
   parkStart?: boolean
+  /** IDOK-502: optional computed night level (0 day … 1 night) so headlights track the sky, not the clock. */
+  envNight?: number
   envHour?: number
+  sharedSlipEnabled?: boolean
+  sharedSlipRng?: (() => number) | null
+  sharedSlipMountGraceSec?: number
 }
 
 export interface TwoWheelSurfaceState {
@@ -98,7 +115,8 @@ export interface TwoWheelPickupResult {
 
 export interface TwoWheelCrashSnapshot {
   phase: TwoWheelCrashPhase
-  reason: TwoWheelCrashReason
+  reason: ExtendedTwoWheelCrashReason
+  cause: TwoWheelCrashCause
   side: -1 | 1
   kind: RideKind
   bikePos: {x: number; y: number; z: number}
@@ -187,7 +205,8 @@ export interface EbikeDynamicTelemetry {
   wetSurface: boolean
   offRoadSurface: boolean
   crashPhase: TwoWheelCrashPhase
-  crashReason: TwoWheelCrashReason
+  crashReason: ExtendedTwoWheelCrashReason
+  crashCause: TwoWheelCrashCause
   crashSide: -1 | 1
   bikeIsDown: boolean
   riderOnFoot: boolean
@@ -474,6 +493,7 @@ export function createBikeControl() {
   let tucking = false
   let braking = false
   let brakeInLeanHold = 0
+  let hardBrakeSlipHold = 0
   let gripLimitRad = bcfg.crash.mandatoryFallLeanRad
   let crashRisk = 0
   let leanRateNow = 0
@@ -504,8 +524,14 @@ export function createBikeControl() {
   let bikePos = {x: 0, y: 0, z: 0}
   let riderPos = {x: 0, y: 0, z: 0}
   let crashPhase: TwoWheelCrashPhase = 'none'
-  let crashReason: TwoWheelCrashReason = ''
+  let crashReason: ExtendedTwoWheelCrashReason = ''
+  let crashCause: TwoWheelCrashCause = ''
   let crashSide: -1 | 1 = 1
+  let sharedSlipEnabled = false
+  let sharedSlipRng: (() => number) | null = null
+  let sharedSlipDetector = createSharedTurnSlipDetector()
+  let lastGearLockToastAt = 0
+  let lastLightLockToastAt = 0
   let crashElapsed = 0
   let phaseElapsed = 0
   let bikeRoll = 0
@@ -527,7 +553,7 @@ export function createBikeControl() {
   }
 
   function defaultGearFor(targetKind: RideKind) {
-    return targetKind === 'bicycle' ? BICYCLE_DEFAULT_GEAR : EBIKE_DEFAULT_GEAR
+    return targetKind === 'bicycle' ? BICYCLE_DEFAULT_GEAR : profile.defaultGear
   }
 
   function currentGearSpec(): EbikeGearProfile {
@@ -617,6 +643,7 @@ export function createBikeControl() {
   function clearCrashState() {
     crashPhase = 'none'
     crashReason = ''
+    crashCause = ''
     crashElapsed = 0
     phaseElapsed = 0
     bikeRoll = 0
@@ -628,6 +655,7 @@ export function createBikeControl() {
     crashRisk = 0
     leanRateNow = 0
     brakeInLeanHold = 0
+    hardBrakeSlipHold = 0
     knockdown.reset()
   }
 
@@ -636,6 +664,7 @@ export function createBikeControl() {
     drainPerSec = wheelie = wheelieVel = wheelieLoad = wheelieTip = wheelieSteerPrev = longPitch = 0
     tucking = braking = false
     brakeInLeanHold = 0
+    hardBrakeSlipHold = 0
     onPavement = wetSurface = offRoadSurface = false
     gripLimitRad = spec().crash.mandatoryFallLeanRad
     kind = 'bike'
@@ -649,6 +678,8 @@ export function createBikeControl() {
     lastBatteryStatus = 'normal'
     drainEnabledOverride = undefined
     autoCrashOverride = undefined
+    sharedSlipEnabled = false
+    sharedSlipDetector.reset(false)
     justRecoveredToRide = false
     parkLocked = false
     kickstandDown = false
@@ -746,27 +777,79 @@ export function createBikeControl() {
     return setKickstand(!kickstandDown, silent)
   }
 
+  function notifySharedGearLocked() {
+    if (isVerifySilentMode()) return
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (now - lastGearLockToastAt < 1800) return
+    lastGearLockToastAt = now
+    emitToast(parkLocked ? 'P 档驻车中，按 S / P / K 解除驻车' : '共享电动车单档运行，无法调档', 1800)
+  }
+
+  function notifyHeadlightPolicyRejected(msg: string) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('walk:headlight-policy', {
+        detail: {kind, vehicleType, rejected: true, reason: msg},
+      }))
+    }
+    if (isVerifySilentMode()) return
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    if (now - lastLightLockToastAt < 1800) return
+    lastLightLockToastAt = now
+    emitToast(msg, 2000)
+  }
+
   function setHeadlight(mode: EbikeHeadlightMode, manual = true) {
+    const policy = headlightPolicyFor(kind, vehicleType)
+    const switchLocked = !policy.switchable || isSharedHeadlightSwitchLocked(kind, vehicleType)
+    if (switchLocked) {
+      if (manual) {
+        notifyHeadlightPolicyRejected(policy.rejectMessage ?? '共享车辆锁定基础车灯，无法切换远近光')
+        return headlight
+      }
+      const clamped = clampHeadlightForVehicle(kind, vehicleType, mode)
+      if (kind === 'bike' && batteryPct <= 0 && clamped !== 'off') {
+        headlight = 'off'
+        return headlight
+      }
+      headlight = policy.maxMode === 'off' ? 'off' : policy.maxMode === 'low' && clamped === 'high' ? 'low' : clamped
+      return headlight
+    }
     if (kind === 'bike' && batteryPct <= 0 && mode !== 'off') {
       headlight = 'off'
       if (manual && !isVerifySilentMode()) emitToast('电量耗尽，无法开启头灯', 1800)
       return headlight
     }
-    headlight = mode
+    const clampedMode: EbikeHeadlightMode =
+      policy.maxMode === 'off' ? 'off' : policy.maxMode === 'low' && mode === 'high' ? 'low' : mode
+    headlight = clampedMode
     if (manual) headlightManual = true
     return headlight
   }
 
   function cycleHeadlight() {
+    const policy = headlightPolicyFor(kind, vehicleType)
+    if (!policy.switchable || isSharedHeadlightSwitchLocked(kind, vehicleType)) {
+      notifyHeadlightPolicyRejected(policy.rejectMessage ?? '共享车辆锁定基础车灯，无法切换远近光')
+      return headlight
+    }
     const order: readonly EbikeHeadlightMode[] = ['off', 'low', 'high']
     const next = order[(order.indexOf(headlight) + 1) % order.length]
     return setHeadlight(next, true)
   }
 
-  function setEnvironmentHour(hour: number) {
-    if (headlightManual || batteryPct <= 0 || crashPhase !== 'none') return
-    const isNight = hour >= 18.5 || hour < 6.0
-    headlight = isNight ? 'low' : 'off'
+  function setEnvironmentHour(hour: number, night?: number) {
+    const policy = headlightPolicyFor(kind, vehicleType)
+    if (policy.maxMode === 'off' || kind === 'bicycle') {
+      headlight = 'off'
+      return
+    }
+    if ((policy.switchable && headlightManual) || batteryPct <= 0 || crashPhase !== 'none') return
+    // IDOK-502: prefer the evaluated night level when the caller has it. `env.night` already folds in the
+    // hour, the weather dimming and the dusk ramp, so an overcast afternoon lights the lamps and the
+    // headlight together — a fixed clock cut left them disagreeing. Falls back to main's fixed-hour rule
+    // (18.2/6.2) for callers that mount with only `envHour`.
+    const isNight = typeof night === 'number' && Number.isFinite(night) ? night >= .45 : hour >= 18.2 || hour < 6.2
+    headlight = clampHeadlightForVehicle(kind, vehicleType, isNight ? 'low' : 'off')
   }
 
   function setTurnSignal(next: EbikeTurnSignal) {
@@ -836,6 +919,11 @@ export function createBikeControl() {
   }
 
   function setGear(nextGear: number) {
+    if (isSharedEbikeGearLocked(kind, vehicleType)) {
+      gear = 1
+      if (Math.round(nextGear) !== 1 || parkLocked) notifySharedGearLocked()
+      return parkLocked ? 0 : gear
+    }
     const list = activeGears()
     gear = T.MathUtils.clamp(Math.round(nextGear), 1, list.length)
     if (parkLocked || kickstandDown) unlockParkIfNeeded(true, true)
@@ -848,6 +936,11 @@ export function createBikeControl() {
   }
 
   function shiftGear(delta: number) {
+    if (isSharedEbikeGearLocked(kind, vehicleType)) {
+      gear = 1
+      if (delta !== 0) notifySharedGearLocked()
+      return parkLocked ? 0 : gear
+    }
     if (kind === 'bike' && parkLocked) {
       // Pressing gear-up (E) from P unlocks safely (clamping D3/S -> D2, keeping D1 -> D1);
       // pressing gear-down (Q) in P keeps P locked (returns 0).
@@ -865,9 +958,12 @@ export function createBikeControl() {
     if (vehicleType === 'shared') {
       mods = null
       modelId = null
+      headlightManual = false
+      headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
     }
     profile = computeActiveProfile()
-    gear = T.MathUtils.clamp(gear, 1, activeGears().length)
+    gear = T.MathUtils.clamp(vehicleType === 'shared' ? 1 : gear, 1, activeGears().length)
+    sharedSlipDetector.reset(false)
     return profile
   }
 
@@ -924,12 +1020,21 @@ export function createBikeControl() {
       || (spd >= s.crash.angledImpactCrashMs && (Math.abs(preLeanRad) >= s.crash.angledImpactLeanRad || preWheelieRad >= .12))
   }
 
-  function triggerCrash(reason: Exclude<TwoWheelCrashReason, ''>, side?: -1 | 1, probe?: TwoWheelCrashWorldProbe): TwoWheelCrashSnapshot {
+  function triggerCrash(
+    reason: Exclude<ExtendedTwoWheelCrashReason, ''>,
+    side?: -1 | 1,
+    probe?: TwoWheelCrashWorldProbe,
+    cause: TwoWheelCrashCause = '',
+  ): TwoWheelCrashSnapshot {
     if (crashPhase !== 'none') return crashSnapshot()
     const resolvedSide: -1 | 1 = side ?? (Math.abs(lean) > .05 ? (lean > 0 ? -1 : 1) : (steerInput >= 0 ? 1 : -1))
-    const entrySpd = Math.max(Math.abs(speed), reason === 'loopout' ? 4.4 : reason === 'lowside' ? 5.0 : 3.4)
+    const isSharedTurnSlip = cause === 'shared_turn_slip'
+    const entrySpd = isSharedTurnSlip
+      ? Math.max(Math.abs(speed), 3.6)
+      : Math.max(Math.abs(speed), reason === 'loopout' ? 4.4 : (reason === 'lowside' || reason === 'slip') ? 5.0 : 3.4)
     crashPhase = 'sliding'
     crashReason = reason
+    crashCause = cause
     crashSide = resolvedSide
     crashElapsed = 0
     phaseElapsed = 0
@@ -941,6 +1046,8 @@ export function createBikeControl() {
     riderStandProgress = 0
     pickupProgress = 0
     justRecoveredToRide = false
+    brakeInLeanHold = 0
+    hardBrakeSlipHold = 0
 
     // Immediately kick rider off to opposite-or-forward separation vector so rider never overlaps fallen bike.
     const fwdX = -Math.sin(bikeYaw), fwdZ = -Math.cos(bikeYaw)
@@ -971,22 +1078,26 @@ export function createBikeControl() {
     const severity = T.MathUtils.clamp((entrySpd - 2.4) / 8.5, 0.32, 1.0)
     const impactDir = reason === 'loopout'
       ? {x: Math.sin(bikeYaw), z: Math.cos(bikeYaw)}
-      : reason === 'lowside'
+      : reason === 'lowside' || reason === 'slip'
         ? {x: Math.cos(bikeYaw) * resolvedSide, z: -Math.sin(bikeYaw) * resolvedSide}
         : {x: Math.sin(bikeYaw), z: Math.cos(bikeYaw)}
-    knockdown.triggerKnockdown('bike_crash', impactDir, severity, {
+    knockdown.triggerKnockdown(reason === 'slip' ? 'ebike_slip' : 'bike_crash', impactDir, severity, {
       yaw: bikeYaw,
       side: resolvedSide,
       reason,
+      impactSpeed: entrySpd,
+      fromRide: true,
     })
 
     const vehicleName = kind === 'bicycle' ? '单车' : '电车'
     const msg = reason === 'lowside'
-      ? `压弯过低打滑摔车！人将先爬起，再走近扶起${vehicleName}`
-      : reason === 'loopout'
-        ? `翘头过度后翻！人将先爬起，再走近扶起${vehicleName}`
-        : `撞击倒地！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
-    if (!isVerifySilentMode()) emitToast(msg, 2800)
+      ? `压弯过低打滑摔车！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+      : reason === 'slip'
+        ? `急刹侧滑摔车！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+        : reason === 'loopout'
+          ? `翘头过度后翻！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+          : `撞击倒地！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+    if (!isVerifySilentMode() && !isSharedTurnSlip) emitToast(msg, 2800)
     return crashSnapshot()
   }
 
@@ -1161,6 +1272,7 @@ export function createBikeControl() {
     return {
       phase: crashPhase,
       reason: crashReason,
+      cause: crashCause,
       side: crashSide,
       kind,
       bikePos: {...bikePos},
@@ -1235,7 +1347,7 @@ export function createBikeControl() {
       effectiveFallLeanRad: effectiveRad,
       effectiveFallDeg: +(effectiveRad * 180 / Math.PI).toFixed(1),
       leanDangerRatio: +leanDanger.toFixed(3),
-      crashRisk: +Math.max(leanDanger, wheelieDanger).toFixed(3),
+      crashRisk: +Math.max(leanDanger, wheelieDanger, hardBrakeSlipHold).toFixed(3),
       wheelieTip: +wheelieDanger.toFixed(3),
       wheelie,
       wheelieVel,
@@ -1263,6 +1375,7 @@ export function createBikeControl() {
       offRoadSurface,
       crashPhase,
       crashReason,
+      crashCause,
       crashSide,
       bikeIsDown: snap.bikeIsDown,
       riderOnFoot: snap.riderOnFoot,
@@ -1326,9 +1439,20 @@ export function createBikeControl() {
       lastBatteryStatus = batteryStatusOf(batteryPct)
       drainEnabledOverride = options?.drainEnabled
       autoCrashOverride = options?.autoCrash
+      sharedSlipEnabled = options?.sharedSlipEnabled ?? false
+      if (options?.sharedSlipRng !== undefined) sharedSlipRng = options.sharedSlipRng
+      if (options?.sharedSlipMountGraceSec !== undefined) {
+        sharedSlipDetector = createSharedTurnSlipDetector({
+          mountGraceSec: options.sharedSlipMountGraceSec,
+          rng: sharedSlipRng ?? undefined,
+        })
+      } else {
+        sharedSlipDetector.reset(false)
+      }
       parkLocked = kind === 'bike' ? (options?.parkStart ?? !isVerifyMode()) : false
       kickstandDown = parkLocked
-      if (options?.envHour !== undefined) setEnvironmentHour(options.envHour)
+      if (options?.envHour !== undefined || options?.envNight !== undefined) setEnvironmentHour(options.envHour ?? 12, options.envNight)
+      headlight = clampHeadlightForVehicle(kind, vehicleType, headlight)
       gripLimitRad = spec().crash.mandatoryFallLeanRad
     },
     setGear,
@@ -1339,6 +1463,17 @@ export function createBikeControl() {
     setUpgrades,
     setBattery,
     setAutoCrash(on: boolean | undefined) { autoCrashOverride = on },
+    setSharedSlipEnabled(on: boolean) { sharedSlipEnabled = on },
+    setSharedSlipRng(rng: (() => number) | null) {
+      sharedSlipRng = rng
+      sharedSlipDetector.setRng(rng)
+    },
+    get sharedSlipStats(): SharedTurnSlipStats { return sharedSlipDetector.getStats() },
+    forceSharedTurnSlip(side?: -1 | 1, probe?: TwoWheelCrashWorldProbe): TwoWheelCrashSnapshot {
+      if (crashPhase !== 'none') return crashSnapshot()
+      const resolvedSide: -1 | 1 = side ?? (Math.abs(lean) > .05 ? (lean > 0 ? -1 : 1) : (steerInput >= 0 ? 1 : -1))
+      return triggerCrash('slip', resolvedSide, probe, 'shared_turn_slip')
+    },
     setPark,
     togglePark,
     setKickstand,
@@ -1358,6 +1493,11 @@ export function createBikeControl() {
     setRiderWorldPos,
     setSurfaceCondition,
     triggerCrash,
+    triggerSlip(opts?: {side?: -1 | 1; reason?: Exclude<ExtendedTwoWheelCrashReason, ''>; probe?: TwoWheelCrashWorldProbe}): TwoWheelCrashSnapshot {
+      if (crashPhase !== 'none') return crashSnapshot()
+      const resolvedSide: -1 | 1 = opts?.side ?? (Math.abs(lean) > .05 ? (lean > 0 ? -1 : 1) : (steerInput >= 0 ? 1 : -1))
+      return triggerCrash(opts?.reason ?? 'slip', resolvedSide, opts?.probe)
+    },
     tryImpactCrash(preSpeedMs: number): boolean {
       if (crashPhase !== 'none' || !shouldImpactCrash(preSpeedMs, lean, wheelie)) return false
       triggerCrash('impact', steerInput >= 0 ? 1 : -1)
@@ -1471,7 +1611,9 @@ export function createBikeControl() {
             if (!isVerifySilentMode()) {
               emitToast(
                 kind === 'bike'
-                  ? 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
+                  ? isSharedEbike(kind, vehicleType)
+                    ? 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 K 解锁出发'
+                    : 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
                   : '边撑已放下 · 按 K 或轻捏刹车(S) 收起边撑',
                 2200,
               )
@@ -1606,6 +1748,23 @@ export function createBikeControl() {
       const frontGripFactor = wheelie > .18 ? T.MathUtils.lerp(1, .52, T.MathUtils.clamp((wheelie - .18) / .35, 0, 1)) : 1
       heading -= steerInput * omega * dirSign * frontGripFactor * cdt
 
+      // Shared e-bike turn-event slip check (1% per deliberate turn, never 60fps re-rolled).
+      if (isSharedEbike(kind, vehicleType)) {
+        const slipCheck = sharedSlipDetector.step({
+          dt: cdt,
+          speed,
+          steerInput,
+          dYaw: shortestAngle(prevHeading, heading),
+          isSharedEbike: true,
+          enabled: sharedSlipEnabled && (canAutoCrash() || sharedSlipRng !== null),
+          rng: sharedSlipRng ?? (isVerifyMode() ? () => 1 : undefined),
+        })
+        if (slipCheck.slipped) {
+          triggerCrash('slip', slipCheck.side, undefined, 'shared_turn_slip')
+          return speed
+        }
+      }
+
       // Wheelie side balance: too much cornering load or a yanked bar while on the back wheel fills the tip meter.
       const lift = T.MathUtils.clamp((wheelie - .1) / (WHEELIE_MAX_RAD - .1), 0, 1)
       if (lift > 0 && Math.abs(speed) > .8 && cdt > 1e-5) {
@@ -1665,6 +1824,14 @@ export function createBikeControl() {
       } else {
         brakeInLeanHold = Math.max(0, brakeInLeanHold - cdt * 3.5)
       }
+      // Sustained high-speed emergency brake while sharply steering triggers rear-wheel slip lowside (0.15s brake taps stay safe).
+      const slipMinSpd = (wetSurface || offRoadSurface) ? 5.4 : 6.8
+      const slipHoldDur = (wetSurface || offRoadSurface) ? .38 : .55
+      if (braking && Math.abs(steerInput) >= .6 && Math.abs(lean) >= .28 && (absSpd >= slipMinSpd || (hardBrakeSlipHold > .08 && absSpd >= 4.2))) {
+        hardBrakeSlipHold = Math.min(1, hardBrakeSlipHold + cdt / slipHoldDur)
+      } else {
+        hardBrakeSlipHold = Math.max(0, hardBrakeSlipHold - cdt * 4.5)
+      }
       let fallAngle = s.crash.mandatoryFallLeanRad
       if (wetSurface) fallAngle -= s.crash.wetGripPenaltyRad
       if (offRoadSurface) fallAngle -= s.crash.offRoadGripPenaltyRad
@@ -1673,11 +1840,15 @@ export function createBikeControl() {
 
       const leanRatio = Math.abs(lean) / gripLimitRad
       const wheelieRatio = wheelieRisk()
-      crashRisk = T.MathUtils.clamp(Math.max(leanRatio, wheelieRatio), 0, 1)
+      crashRisk = T.MathUtils.clamp(Math.max(leanRatio, wheelieRatio, hardBrakeSlipHold), 0, 1)
 
       if (canAutoCrash()) {
         if (wheelieTip >= 1) {
           triggerCrash('lowside', steerInput >= 0 ? 1 : -1)
+          return speed
+        }
+        if (hardBrakeSlipHold >= 1) {
+          triggerCrash('slip', lean >= 0 ? -1 : 1)
           return speed
         }
         if (Math.abs(lean) >= gripLimitRad && absSpd >= 2.2) {
