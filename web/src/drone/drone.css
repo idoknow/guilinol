@@ -480,7 +480,7 @@ body[data-drone="rc"] :is(output,.hint,footer,.sky-ui,.walk-ui,.dock,.toast,.spo
   .rc .rc-mounts-radius{display:none}
 }
 @media (max-width:520px) and (orientation:portrait){
-  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(168px + env(safe-area-inset-top));
+  .rc .rc-mounts{left:calc(178px + env(safe-area-inset-left));top:calc(178px + env(safe-area-inset-top));
     width:calc(100vw - 192px);max-height:200px}
   .rc .rc-mount-current{flex-direction:column;align-items:stretch;gap:5px}
 }

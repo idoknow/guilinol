@@ -1183,26 +1183,25 @@ export function droneMode(host:Host, deps:{
   const mpOnline = () => host.walker()?.net?.status().state === 'online'
   /** 各数据源这一轮读到的候选数，供调试与回归套件核对接线是否通。 */
   let mountSources = {traffic:0,parked:0,cargo:0,players:0}
-  /** 静态挂载点的地面高度缓存：groundAt 按点查一次就够，别每 0.6 s 重算。 */
-  const staticGround = new Map<string,number>()
 
-  function scanMountablesAt(at:THREE.Vector3):MountCandidate[] {
+  function scanMountablesAt(at:THREE.Vector3,limit = 8):MountCandidate[] {
     const cap = flight?.spec.payloadG ?? 0
     const out:MountCandidate[] = []
     mountSources = {traffic:0,parked:0,cargo:0,players:0}
     if (!cap) return out
     const seen = new Set<string>()
     const add = (item:MountCandidate) => {
-      if (seen.has(item.id)) return
+      if (seen.has(item.id)) return false
       const horizontal = Math.hypot(item.x - at.x,item.z - at.z)
-      if (horizontal > MOUNT_SCAN) return
+      if (horizontal > MOUNT_SCAN) return false
       // 允许飞在目标上方往下吊；比飞机还高一截的楼顶物件不算，避免隔着楼列一堆够不着的目标。
       const drop = at.y - (item.y ?? at.y)
-      if (drop < -MOUNT_MAX_ABOVE || drop > MOUNT_MAX_DROP) return
+      if (drop < -MOUNT_MAX_ABOVE || drop > MOUNT_MAX_DROP) return false
       seen.add(item.id)
       item.distance = horizontal
       // 超重的照旧列出来，由面板标「超载」并禁用；以前在这里直接丢掉，玩家根本不知道有车可挂。
       out.push(item)
+      return true
     }
 
     // 1) 动态交通：车 / 电动车 / 行人都在 BatchedMesh 里按 instance 渲染，场景里没有逐车 Object3D，
@@ -1211,42 +1210,31 @@ export function droneMode(host:Host, deps:{
     for (const actor of readActors?.() ?? []) {
       if (!(actor.scale > .5)) continue
       const base = {x:actor.x,y:actor.y,z:actor.z}
+      let listed:boolean
       if (actor.kind === 'person') {
-        add({id:`actor:${actor.id}`,kind:'person',label:'路人',weightG:MOUNT_WEIGHT.person,...base})
+        listed = add({id:`actor:${actor.id}`,kind:'person',label:'路人',weightG:MOUNT_WEIGHT.person,...base})
       } else if (actor.kind === 'scooter') {
         // 稳定地把一部分电动车标成外卖车，让「人 / 电动车 / 外卖 / 轿车」在列表里都看得见。
         const seq = Number.parseInt(actor.id.slice(1),36)
         const delivery = Number.isFinite(seq) && seq % 3 === 0
-        add({id:`actor:${actor.id}`,kind:'ebike',label:delivery ? '外卖电动车' : '电动车',weightG:MOUNT_WEIGHT.ebike,...base})
+        listed = add({id:`actor:${actor.id}`,kind:'ebike',label:delivery ? '外卖电动车' : '电动车',weightG:MOUNT_WEIGHT.ebike,...base})
       } else {
-        add({id:`actor:${actor.id}`,kind:'car',label:'轿车',weightG:MOUNT_WEIGHT.car,...base})
+        listed = add({id:`actor:${actor.id}`,kind:'car',label:'轿车',weightG:MOUNT_WEIGHT.car,...base})
       }
-      mountSources.traffic++
+      if (listed) mountSources.traffic++
     }
 
-    // 2) 路边停放的共享单车 / 电动车：InstancedMesh 矩阵的第 12/13/14 位就是世界坐标。
-    const parked = host.scene.getObjectByName('G2 parked bikes') as THREE.InstancedMesh | undefined
-    if (parked?.visible && parked.count) {
-      const matrices = parked.instanceMatrix.array as Float32Array
-      for (let i = 0;i < parked.count;i++) {
-        const o = i * 16
-        add({id:`parked:${i}`,kind:'ebike',label:'停放电动车',weightG:MOUNT_WEIGHT.ebike,
-          x:matrices[o + 12],y:matrices[o + 13],z:matrices[o + 14]})
-        mountSources.parked++
-      }
+    // 2) 路边停放的共享单车 / 电动车：读瓦片源数据，不受 30 m 渲染筛选影响，id 也稳定。
+    for (const bike of host.stream.batches.bikesWithin(at.x,at.z,MOUNT_SCAN)) {
+      if (add({id:`parked:${bike.id}`,kind:'ebike',label:'停放电动车',weightG:MOUNT_WEIGHT.ebike,x:bike.x,y:bike.y,z:bike.z})) mountSources.parked++
     }
 
     // 3) 静态挂载点：交通系统是懒加载的（低空且瓦片就绪后才起来），冷启动/高空时它还没数据。
     //    观景点、店铺配送口、玩家脚边的行李不依赖那套渲染，保证「附近可挂载」不会永远是空态。
     const boxAt = (id:string,label:string,x:number,z:number,y?:number) => {
-      let ground = y
-      if (!Number.isFinite(ground)) {
-        const cached = staticGround.get(id)
-        ground = cached ?? deps.groundAt(x,z)
-        if (Number.isFinite(ground)) staticGround.set(id,ground)
-      }
-      add({id,kind:'cargo',label,weightG:DELIVERY_BOX_G,x,y:Number.isFinite(ground) ? ground : at.y - 8,z})
-      mountSources.cargo++
+      // 半径外的先跳过；高度不缓存——瓦片没就绪时 groundAt 给的是玩家脚下高度，缓存会一直错下去。
+      if (Math.hypot(x - at.x,z - at.z) > MOUNT_SCAN) return
+      if (add({id,kind:'cargo',label,weightG:DELIVERY_BOX_G,x,y:y ?? deps.groundAt(x,z),z})) mountSources.cargo++
     }
     for (const spot of spots) boxAt(`spot:${spot.id}`,`${spot.name} 行李`,spot.x,spot.z)
     for (const shop of listShops()) {
@@ -1265,12 +1253,19 @@ export function droneMode(host:Host, deps:{
         // 服务端只转发飞手本人 80 m 内的请求，够不着的就别列出来让人白等。
         const pilot = roster().me
         if (!pilot || Math.hypot(player.x - pilot.x,player.z - pilot.z) > 75) continue
-        add({id:`player:${player.id}`,kind:'person',label:player.name,weightG:MOUNT_WEIGHT.person,
-          x:player.x,z:player.z,playerId:player.id})
-        mountSources.players++
+        if (add({id:`player:${player.id}`,kind:'person',label:player.name,weightG:MOUNT_WEIGHT.person,
+          x:player.x,z:player.z,playerId:player.id})) mountSources.players++
       }
     }
-    return out.sort((a,b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0,8)
+    out.sort((a,b) => (a.distance ?? 0) - (b.distance ?? 0))
+    if (out.length <= limit) return out
+    // 整排停放车或一队轿车会占满列表：超载最多 2 个、停放车最多 3 辆先入选，空位再按距离补齐。
+    const over = out.filter(item => item.weightG > cap).slice(0,2)
+    let parked = 0
+    const liftable = out.filter(item => item.weightG <= cap && (!item.id.startsWith('parked:') || parked++ < 3)).slice(0,limit - over.length)
+    const pick = new Set([...over,...liftable])
+    for (const item of out) { if (pick.size >= limit) break; pick.add(item) }
+    return out.filter(item => pick.has(item))
   }
 
   function scanMountables():MountCandidate[] {
@@ -1314,8 +1309,12 @@ export function droneMode(host:Host, deps:{
 
   function requestMount(id:string) {
     if (!flight || pendingMount) { if (pendingMount) rc?.toast('已有挂载请求在等对方确认'); return }
-    const item = mountables.find(candidate => candidate.id === id)
-    if (!item) return
+    const listed = mountables.find(candidate => candidate.id === id)
+    if (!listed) return
+    // 列表 0.6 s 才刷一次，车/人会开走：按下时再扫一遍，走远了就不挂（测试钩子塞的项除外）。
+    // 重扫不受「前 8」限制，否则刚好掉到第 9 名的会被误判成走远。
+    const item = id.startsWith('debug:') ? listed : scanMountablesAt(flight.pos,Infinity).find(candidate => candidate.id === id)
+    if (!item) { rc?.toast(`${listed.label} 已离开挂载范围`); mountScanAt = 0; return }
     const cap = flight.spec.payloadG ?? 0
     if (item.weightG > cap) { rc?.toast(`超重：${kgText(item.weightG)} > ${kgText(cap)} 载荷`); return }
     if (item.playerId) {

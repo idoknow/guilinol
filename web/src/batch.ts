@@ -466,6 +466,22 @@ export class ChunkBatcher {
     return nearest
   }
 
+  /** IDOK-653: every parked bike within `reach` of x/z, from source data (the rendered set stops 30 m from the camera). */
+  bikesWithin(x:number,z:number,reach:number):{id:string;x:number;y:number;z:number}[] {
+    const out:{id:string;x:number;y:number;z:number}[]=[]
+    for(const {tile,parked} of this.items.values()){
+      if(x<tile.x-reach||x>tile.x+256+reach||z<tile.z-reach||z>tile.z+256+reach)continue
+      for(let offset=0;offset<parked.length;offset+=16){
+        const east=parked[offset+12],south=parked[offset+14]
+        if((east-x)**2+(south-z)**2>reach*reach)continue
+        const id=`${tile.x}:${tile.z}:${offset/16}`
+        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isTianyuanExcludedParkedBike(east,south)||isWangchengDrinksExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
+        out.push({id,x:east,y:parked[offset+13],z:south})
+      }
+    }
+    return out
+  }
+
   takeBike(id:string){
     if(this.takenBikes.has(id))return false
     const [east,south,index]=id.split(':').map(Number)
@@ -679,9 +695,6 @@ export class ChunkBatcher {
         if(this.parked){this.scene.remove(this.parked);this.parked.dispose()}
         const bike=vehicleModel('bike',1)
         this.parked=new THREE.InstancedMesh(bike.geometry,bike.material,2**Math.ceil(Math.log2(count)))
-        // IDOK-653: 停放的共享单车/电动车是 InstancedMesh，没有逐车节点；给个名字让遥控画面
-        // 能从 instanceMatrix 里读出世界坐标，作为可挂载目标。
-        this.parked.name='G2 parked bikes'
         this.parked.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(this.parked.instanceMatrix.count*3),3)
         const shared=new THREE.Color(look.streets.sharedBike),privateBike=new THREE.Color(0xffffff)
         for(let index=0;index<this.parked.instanceMatrix.count;index++)this.parked.setColorAt(index,Math.floor(index/3)%3===0?shared:privateBike)
