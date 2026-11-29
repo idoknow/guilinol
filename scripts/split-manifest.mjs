@@ -2,8 +2,8 @@
 // to them need them, so the built site ships them as world/parts/<tile>.<hash>.json.gz, read by web/src/world-parts.ts.
 // Runs on the build output only: public/world keeps the complete manifest for the pipeline and the audits.
 import {createHash} from 'node:crypto'
-import {existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {existsSync,mkdirSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
+import {join,relative} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {gzipSync} from 'node:zlib'
 
@@ -58,6 +58,16 @@ if(import.meta.url===pathToFileURL(process.argv[1]??'').href){
   rmSync(out,{recursive:true,force:true});mkdirSync(out)
   let total=0
   for(const [name,body] of parts){writeFileSync(join(out,name),body);total+=body.length}
+  // sw.js empties its world cache when the manifest changes. Tiles and city-upgrade shards are not revalidated there, so
+  // their content has to show up in the manifest even when their sizes do not change.
+  const digest=createHash('sha256')
+  for(const dir of [directory,join(directory,'../city-upgrade')]){
+    if(!existsSync(dir))continue
+    for(const entry of readdirSync(dir,{recursive:true,withFileTypes:true}).filter(entry=>entry.isFile())
+      .map(entry=>join(entry.parentPath,entry.name)).filter(name=>name!==file).sort())
+      digest.update(relative(directory,entry)).update('\0').update(createHash('sha256').update(readFileSync(entry)).digest())
+  }
+  manifest.content=digest.digest('hex').slice(0,16)
   const text=JSON.stringify(manifest),gz=gzipSync(text,{level:1}).length
   writeFileSync(file,text)
   console.log(`Manifest ${text.length} B (gzip ${gz} B), ${parts.size} tile parts, ${total} B`)

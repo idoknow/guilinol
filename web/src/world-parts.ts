@@ -19,9 +19,10 @@ async function read(name:string):Promise<TilePart>{
   if(head[0]!==0x1f||head[1]!==0x8b)return JSON.parse(new TextDecoder().decode(data))
   return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).json()
 }
-/** Part names carry a content hash: a session older than the last world release looks its tile's current name up. */
+/** Part names carry a content hash: a session older than the last world release looks its tile's current name up.
+ *  no-store also skips the service worker's copy of the manifest, which may be the old one. */
 async function currentName(name:string){
-  const response=await fetch('./world/manifest.json',{cache:'no-cache'})
+  const response=await fetch('./world/manifest.json',{cache:'no-store'})
   if(!response.ok)return
   const file=name.split('.')[0]+'.glc'
   const manifest=await response.json() as {chunks:{file:string;stationPaving?:PartMarker}[]}
