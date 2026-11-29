@@ -253,6 +253,7 @@ export function createFishing(host:Host,verify:boolean){
     // 岸沿走一步、起跳、图块切换都可能让钓区判定断一瞬；连续离开 leaveSeconds 才收竿。
     if(away>0){away+=dt;if((recheck-=dt)<=0){recheck=.2;if(spot())away=0}}
     else if(!spot()){away=dt;recheck=.2}
+    if(away>=castRules.leaveSeconds&&spot())away=0
     if(away>=castRules.leaveSeconds){selectSlot(previous);window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'离水边太远，已收竿',ms:2400}}));return}
     if(chargeStart!==null){const power=chargePower((performance.now()-chargeStart)/1000);signal('charge',{power})
       chargeBox.hidden=false;chargeBox.classList.toggle('full',power>=.95);chargeFill.style.transform=`scaleX(${power.toFixed(3)})`;chargeText.textContent=`${Math.round(6+24*power)} m`;action.textContent='松开抛竿'}
