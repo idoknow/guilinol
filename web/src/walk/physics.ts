@@ -266,12 +266,19 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     ctrl.enableAutostep(cfg.step,cfg.stepWidth,false);ctrl.enableSnapToGround(cfg.snap)
   }
   configureDefaultController(controller)
-  const shape=new R.Capsule(cfg.height/2-cfg.radius,cfg.radius)
+  let shape=new R.Capsule(cfg.height/2-cfg.radius,cfg.radius)
   let body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0,-500,0))
   let capsule=world.createCollider(new R.ColliderDesc(shape),body)
   const regions=new Map<Tile,Region>(), mountains=new Map<PeakColliderData,R.Collider>(), failedPeaks=new Set<PeakColliderData>(), modelMountains=new Map<THREE.Object3D,R.Collider[]>(), kinds=new Map<number,Kind>()
   const lastValidBodyPose={x:0,y:-500,z:0}
+  let trustedPoseSource:(()=>({x:number;y:number;z:number}|null))|null=null
+  const getTrustedPose=()=>{
+    const external=trustedPoseSource?.()
+    if(external&&isFiniteVec3(external.x,external.y,external.z)&&external.y>-400)return {x:external.x,y:external.y,z:external.z}
+    return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}
+  }
   const recoveredListeners=new Set<(count:number,pose:{x:number;y:number;z:number})=>void>()
+  const exhaustedListeners=new Set<(context:string,error:unknown)=>void>()
   const thinDecks=new Set<number>()
   const sources=new Map<number,string>()
   const bridgeSurfaces=new Set<number>()
@@ -281,19 +288,26 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const obstacleVolumeSpecs=new Map<string,ObstacleVolumeSpec>()
   const obstacleColliders=new Map<string,R.Collider[]>()
   let activeTrafficPush:ReturnType<typeof trafficPushGuard>|undefined
+  let nonLockingTrapCount=0
+  let radiusScale=1
   const recovery=createRapierRecoveryController({
+    // Cap to at most 1 World rebuild per session (IDOK-662): a second lockup falls back to debounced reload.
+    maxRecoveriesInWindow:1,
+    windowMs:Number.POSITIVE_INFINITY,
     resetWasm:()=>resetRapierWasm(),
     initWasm:()=>R.init(),
     rebuildWorld(trustedPose){
-      // Poisoned WASM instance must be discarded cleanly; never call removeCollider/free on it.
+      // Locked World / old WASM instance must be discarded cleanly; never call removeCollider/free on it.
       regions.clear();mountains.clear();modelMountains.clear();trunks.clear()
-      landmarks.clear();landmarkBounds.clear();obstacleColliders.clear()
+      landmarks.clear();landmarkBounds.clear();obstacleColliders.clear();hullBoxes.clear()
       kinds.clear();sources.clear();thinDecks.clear();bridgeSurfaces.clear()
+      shape=new R.Capsule(cfg.height/2-cfg.radius,cfg.radius)
       world=new R.World({x:0,y:cfg.gravity,z:0})
       controller=world.createCharacterController(cfg.skin)
       configureDefaultController(controller)
       body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(trustedPose.x,trustedPose.y,trustedPose.z))
       capsule=world.createCollider(new R.ColliderDesc(shape),body)
+      lastValidBodyPose.x=trustedPose.x;lastValidBodyPose.y=trustedPose.y;lastValidBodyPose.z=trustedPose.z
       activeTrafficPush=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
       return world
     },
@@ -305,9 +319,9 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       safeStep('recover')
     },
     onPoison(context,error,poisonCount){
-      console.warn('[physics] Rapier WASM trap detected; rebuilding physics world',{context,poisonCount,colliders:kinds.size},error)
+      console.warn('[physics] Rapier World locked; triggering rebuild',{context,poisonCount,colliders:kinds.size},error)
       fault('error','physics.ts',275,error)
-      captureError(error,{subsystem:'rapier-trap',context,poisonCount,colliders:kinds.size,action:'rebuild-wasm'})
+      captureError(error,{subsystem:'rapier-trap',context,poisonCount,colliders:kinds.size,action:'rebuild-world'})
     },
     onRecovered(_nextWorld,count,pose){
       console.info('[physics] Rapier physics world recovered',{recoveryCount:count,pose})
@@ -319,12 +333,38 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       console.error('[physics] Rapier physics recovery failed',{context},error)
       captureError(error,{subsystem:'rapier-recovery-failed',context})
     },
+    onExhausted(context,error){
+      for(const fn of exhaustedListeners){
+        try{fn(context,error)}catch(err){console.warn('[physics] onLockExhausted listener failed',err)}
+      }
+    },
   })
   const guard=recovery.guard
+  function probeWorldAlive():boolean{
+    if(guard.poisoned)return false
+    try{
+      const pos=body.translation()
+      return isFiniteVec3(pos.x,pos.y,pos.z)
+    }catch{
+      return false
+    }
+  }
+  function noteNonLockingTrap(label:string){
+    nonLockingTrapCount++
+    const nextScale=nonLockingTrapCount>=4?0.5:nonLockingTrapCount>=2?0.7:1
+    if(nextScale<radiusScale){
+      radiusScale=nextScale
+      console.warn('[physics] shrinking collision radius after repeated traps',{label,nonLockingTrapCount,radiusScale,colliders:kinds.size})
+    }
+  }
   function handleTrap(context:string,error:unknown):boolean{
     if(!isRapierWasmTrap(error))return false
+    if(probeWorldAlive()){
+      noteNonLockingTrap(context)
+      return true
+    }
     guard.markPoisoned(context,error)
-    void recovery.recover(context,lastValidBodyPose)
+    void recovery.recover(context,getTrustedPose())
     return true
   }
   function guardQuery<T>(context:string,fallback:T,fn:()=>T):T{
@@ -397,17 +437,24 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const effectiveFlags=recovery.shouldStripFixInternalEdges(label)&&data.flags!==undefined
       ?((data.flags&~fixBit)||undefined)
       :data.flags
-    const hadFix=effectiveFlags!==undefined&&(effectiveFlags&fixBit)!==0
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
       flags:effectiveFlags,
       translate,
       label,
       guard,
+      probeHealth:probeWorldAlive,
       onFallback:(diag,error)=>console.warn('[physics] trimesh FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFailure:(diag,error)=>{
         if(isRapierWasmTrap(error)){
-          recovery.noteLabelTrap(label,hadFix)
-          void recovery.recover(label,lastValidBodyPose)
+          // Quarantine the failing label for the entire session so it never retries and leaks memory again.
+          recovery.quarantineLabel(label)
+          captureError(error,{subsystem:'rapier-trimesh',...diag,colliders:kinds.size,worldLocked:guard.poisoned})
+          if(guard.poisoned){
+            void recovery.recover(label,getTrustedPose())
+          }else{
+            noteNonLockingTrap(label)
+            console.warn('[physics] trimesh trap quarantined; World remains alive',{...diag,colliders:kinds.size,trapCount:nonLockingTrapCount,radiusScale})
+          }
           return
         }
         console.warn('[physics] trimesh collider skipped',{...diag,colliders:kinds.size},error)
@@ -422,17 +469,23 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(guard.poisoned||recovery.shouldSkipLabel(label))return null
     const fixBit=R.HeightFieldFlags.FIX_INTERNAL_EDGES
     const effectiveFlags=recovery.shouldStripFixInternalEdges(label)?undefined:fixBit
-    const hadFix=effectiveFlags!==undefined&&(effectiveFlags&fixBit)!==0
     const coll=createSafeHeightfieldCollider(world,R,data.cells,data.heights,{x:256,y:1,z:256},{
       flags:effectiveFlags,
       translate,
       label,
       guard,
+      probeHealth:probeWorldAlive,
       onFallback:(diag,error)=>console.warn('[physics] heightfield FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFailure:(diag,error)=>{
         if(isRapierWasmTrap(error)){
-          recovery.noteLabelTrap(label,hadFix)
-          void recovery.recover(label,lastValidBodyPose)
+          recovery.quarantineLabel(label)
+          captureError(error,{subsystem:'rapier-heightfield',...diag,colliders:kinds.size,worldLocked:guard.poisoned})
+          if(guard.poisoned){
+            void recovery.recover(label,getTrustedPose())
+          }else{
+            noteNonLockingTrap(label)
+            console.warn('[physics] heightfield trap quarantined; World remains alive',{...diag,colliders:kinds.size,trapCount:nonLockingTrapCount,radiusScale})
+          }
           return
         }
         console.warn('[physics] heightfield collider skipped',{...diag,colliders:kinds.size},error)
@@ -446,7 +499,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function safeStep(context='step'){
     return safeWorldStep(world,body,lastValidBodyPose,context,(ctx,error)=>{
       if(isRapierWasmTrap(error)){
-        void recovery.recover(ctx,lastValidBodyPose)
+        if(guard.poisoned){
+          void recovery.recover(ctx,getTrustedPose())
+        }else{
+          noteNonLockingTrap(ctx)
+        }
         return
       }
       console.error('[physics] world.step failed',{context:ctx,colliders:kinds.size},error)
@@ -594,7 +651,9 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       if(guard.poisoned)return
       if(!obstacleColliders.has(id)){materializeObstacleVolume(spec);changed=true}
     }
-    const collisionRadius=Math.min(cfg.collisionRadius,Math.max(256,stream.radius))
+    const baseCollisionRadius=Math.min(cfg.collisionRadius,Math.max(256,stream.radius))
+    const collisionRadius=Math.max(96,Math.round(baseCollisionRadius*radiusScale))
+    const peakRadius=Math.max(96,Math.round(cfg.peakRadius*radiusScale))
     const nearLandmarks=new Set<THREE.Group>()
     for(const [entry,root] of stream.collisionLandmarks){
       if(guard.poisoned)return
@@ -800,7 +859,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const peak of failedPeaks)if(!peaks.colliders.includes(peak))failedPeaks.delete(peak)
     for(const peak of peaks.colliders){
       if(guard.poisoned)return
-      const near=Math.hypot(east-peak.center[0],south-peak.center[2])<=cfg.peakRadius
+      const near=Math.hypot(east-peak.center[0],south-peak.center[2])<=peakRadius
       if(!near){
         failedPeaks.delete(peak)
         if(mountains.has(peak)){remove(mountains.get(peak)!);mountains.delete(peak);changed=true}
@@ -815,7 +874,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     for(const model of peaks.modelPeaks){
       if(guard.poisoned)return
-      const near=Math.hypot(east-model.position.x,south-model.position.z)<=cfg.peakRadius
+      const near=Math.hypot(east-model.position.x,south-model.position.z)<=peakRadius
       if(!near&&modelMountains.has(model)){modelMountains.get(model)!.forEach(remove);modelMountains.delete(model);changed=true}
       if(near&&!modelMountains.has(model)){
         const list:R.Collider[]=[],pt=new THREE.Vector3()
@@ -1334,20 +1393,44 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     get poisoned(){return guard.poisoned},
     get poisonCount(){return guard.poisonCount},
     get recoveryCount(){return recovery.recoveryCount},
+    get trapCount(){return nonLockingTrapCount},
+    get quarantinedCount(){return recovery.quarantinedLabels.size},
+    get effectiveRadiusScale(){return radiusScale},
     getCachedBodyPose,
     readBodyPose,
     setBodyPose,
     setNextBodyPose,
+    setTrustedPoseSource(fn:(()=>({x:number;y:number;z:number}|null))|null){
+      trustedPoseSource=fn
+    },
     handleTrap,
-    recover:(context='manual')=>recovery.recover(context,lastValidBodyPose),
+    recover:(context='manual')=>recovery.recover(context,getTrustedPose()),
     onRecovered(fn:(count:number,pose:{x:number;y:number;z:number})=>void){
       recoveredListeners.add(fn)
       return ()=>{recoveredListeners.delete(fn)}
     },
+    onLockExhausted(fn:(context:string,error:unknown)=>void){
+      exhaustedListeners.add(fn)
+      return ()=>{exhaustedListeners.delete(fn)}
+    },
+    /** Exercises a non-locking collider construction trap on the live World (IDOK-662 Path 1). */
+    injectBuildTrap(label='verify:build-trap'){
+      const err=new WebAssembly.RuntimeError('unreachable')
+      const alive=probeWorldAlive()
+      recovery.quarantineLabel(label)
+      if(!alive){
+        guard.markPoisoned(label,err)
+        void recovery.recover(label,getTrustedPose())
+      }else{
+        noteNonLockingTrap(label)
+      }
+      return {worldAlive:alive,locked:guard.poisoned,trapCount:nonLockingTrapCount,quarantinedCount:recovery.quarantinedLabels.size,radiusScale}
+    },
+    /** Exercises a locked World (IDOK-662 Path 2): rebuilds at safe pose once; a 2nd lock triggers onLockExhausted. */
     injectTrap(label='injected-trap'){
       const err=new WebAssembly.RuntimeError('unreachable')
       guard.markPoisoned(label,err)
-      return recovery.recover(label,lastValidBodyPose)
+      return recovery.recover(label,getTrustedPose())
     },
     overviewHeightAt,
     kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,

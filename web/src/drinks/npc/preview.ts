@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { isRendererContextLost } from '../../shader-warmup'
 import { buildDrinksShopMesh } from '../shop/mesh.ts'
 import { createDrinksSim, type DrinksSim, type DrinksSimSnapshot } from '../sim/index.ts'
 import { createDrinksNpcRenderer, DRINKS_NPC_MAX_TOTAL } from './renderer.ts'
@@ -145,6 +146,11 @@ export function mountDrinksNpcPreview(
   webgl.setPixelRatio(1)
   webgl.setSize(width, height)
   webgl.outputColorSpace = THREE.SRGBColorSpace
+  webgl.domElement.addEventListener('webglcontextlost', e => { e.preventDefault() })
+  const safeRender = () => {
+    if (isRendererContextLost(webgl)) return
+    try { webgl.render(scene, camera) } catch (err) { if (!isRendererContextLost(webgl)) throw err }
+  }
   container.appendChild(webgl.domElement)
 
   const hemi = new THREE.HemisphereLight('#d6e7f2', '#7d776a', 1.4)
@@ -214,7 +220,7 @@ export function mountDrinksNpcPreview(
     camera.lookAt(0.1, 1.05, 0.3)
     camera.updateMatrixWorld()
     npcRenderer.step(0, camera.position)
-    webgl.render(scene, camera)
+    safeRender()
     return snap
   }
 
@@ -545,7 +551,7 @@ export function mountDrinksNpcPreview(
 
     camera.updateMatrixWorld()
     npcRenderer.step(0, camera.position)
-    webgl.render(scene, camera)
+    safeRender()
     const snap = sim.getSnapshot()
     const kinds = [
       ...snap.clerks.map(c => c.interactionKind).filter(Boolean),
@@ -589,7 +595,7 @@ export function mountDrinksNpcPreview(
       const tFrame0 = performance.now()
       sim.step(dt)
       npcRenderer.step(dt, camera.position)
-      webgl.render(scene, camera)
+      safeRender()
       const tFrame1 = performance.now()
 
       frameTimes.push(tFrame1 - tFrame0)

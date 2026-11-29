@@ -157,3 +157,12 @@ test('FRONTEND-3: missing preloadWalk export throws StaleChunkModuleError and tr
   assert.equal(pills.length, 1)
   assert.equal(toasts.length, 1)
 })
+
+test('FRONTEND-3 root cause: update-check.ts must NOT preventDefault() on vite:preloadError (which resolves import() to undefined)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync('web/src/ui/update-check.ts', 'utf8')
+  const idx = src.indexOf("addEventListener('vite:preloadError'")
+  assert.ok(idx >= 0, 'Expected vite:preloadError listener in update-check.ts')
+  const block = src.slice(idx, idx + 320)
+  assert.equal(/\bevent\.preventDefault\s*\(/.test(block), false, 'vite:preloadError listener must not call event.preventDefault()')
+})

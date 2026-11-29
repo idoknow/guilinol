@@ -168,10 +168,13 @@ export function isRapierWasmTrap(error: unknown): boolean {
 export interface RapierHealthGuard {
   readonly poisoned: boolean
   readonly poisonCount: number
+  readonly consecutiveStepFailures: number
   readonly lastContext: string
   readonly lastError: unknown
   readonly inStep: boolean
   markPoisoned(context: string, error: unknown): boolean
+  noteStepSuccess(): void
+  noteStepFailure(context: string, error: unknown, probeHealth?: () => boolean): boolean
   enterStep(): void
   leaveStep(): void
   reset(): void
@@ -182,28 +185,44 @@ export function createRapierHealthGuard(
 ): RapierHealthGuard {
   let poisoned = false
   let poisonCount = 0
+  let consecutiveStepFailures = 0
   let lastContext = ''
   let lastError: unknown = null
   let stepDepth = 0
+  const markPoisoned = (context: string, error: unknown) => {
+    if (poisoned) return false
+    poisoned = true
+    poisonCount++
+    lastContext = context
+    lastError = error
+    onPoison?.(context, error, poisonCount)
+    return true
+  }
   return {
     get poisoned() { return poisoned },
     get poisonCount() { return poisonCount },
+    get consecutiveStepFailures() { return consecutiveStepFailures },
     get lastContext() { return lastContext },
     get lastError() { return lastError },
     get inStep() { return stepDepth > 0 },
-    markPoisoned(context: string, error: unknown) {
-      if (poisoned) return false
-      poisoned = true
-      poisonCount++
-      lastContext = context
-      lastError = error
-      onPoison?.(context, error, poisonCount)
-      return true
+    markPoisoned,
+    noteStepSuccess() {
+      consecutiveStepFailures = 0
+    },
+    noteStepFailure(context: string, error: unknown, probeHealth?: () => boolean) {
+      consecutiveStepFailures++
+      const alive = probeHealth ? probeHealth() : false
+      if (!alive || consecutiveStepFailures >= 2) {
+        markPoisoned(context, error)
+        return true
+      }
+      return false
     },
     enterStep() { stepDepth++ },
     leaveStep() { stepDepth = Math.max(0, stepDepth - 1) },
     reset() {
       poisoned = false
+      consecutiveStepFailures = 0
       stepDepth = 0
     },
   }
@@ -220,6 +239,7 @@ export interface RapierRecoveryOptions<TWorld> {
   onPoison?: (context: string, error: unknown, poisonCount: number) => void
   onRecovered?: (world: TWorld, recoveryCount: number, trustedPose: { x: number; y: number; z: number }) => void
   onRecoveryFailed?: (context: string, error: unknown) => void
+  onExhausted?: (context: string, error: unknown) => void
 }
 
 export interface RapierRecoveryController<TWorld> {
@@ -228,6 +248,7 @@ export interface RapierRecoveryController<TWorld> {
   readonly recovering: boolean
   readonly noFixLabels: ReadonlySet<string>
   readonly quarantinedLabels: ReadonlySet<string>
+  quarantineLabel(label: string): void
   noteLabelTrap(label: string, hadFixInternalEdges: boolean): 'strip-fix' | 'quarantine'
   shouldSkipLabel(label: string): boolean
   shouldStripFixInternalEdges(label: string): boolean
@@ -253,6 +274,9 @@ export function createRapierRecoveryController<TWorld>(
     get recovering() { return inFlight !== null },
     noFixLabels,
     quarantinedLabels,
+    quarantineLabel(label: string) {
+      quarantinedLabels.add(label)
+    },
     noteLabelTrap(label: string, hadFixInternalEdges: boolean) {
       if (hadFixInternalEdges && !noFixLabels.has(label)) {
         noFixLabels.add(label)
@@ -274,6 +298,7 @@ export function createRapierRecoveryController<TWorld>(
       if (recentRecoveries.length >= maxRecoveries) {
         const err = new Error(`Rapier recovery rate limit exceeded (${maxRecoveries} in ${windowMs}ms)`)
         options.onRecoveryFailed?.(context, err)
+        options.onExhausted?.(context, err)
         return Promise.resolve(null)
       }
       recentRecoveries.push(now)
@@ -290,6 +315,7 @@ export function createRapierRecoveryController<TWorld>(
           return nextWorld
         } catch (error) {
           options.onRecoveryFailed?.(context, error)
+          options.onExhausted?.(context, error)
           return null
         } finally {
           inFlight = null
@@ -311,6 +337,8 @@ export function createSafeHeightfieldCollider(
     translate?: readonly [number, number, number]
     label: string
     guard?: RapierHealthGuard
+    /** Optional health probe (e.g. body.translation()); if provided and returns true, the World is still alive and is NOT marked poisoned. */
+    probeHealth?: () => boolean
     onFallback?: (diag: HeightfieldDiag, error: unknown) => void
     onFailure?: (diag: HeightfieldDiag, error: unknown) => void
   },
@@ -345,9 +373,15 @@ export function createSafeHeightfieldCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
-    if (options.guard && isRapierWasmTrap(firstError)) {
-      // A WASM trap poisons the entire Rapier instance; never retry on the same poisoned instance.
-      options.guard.markPoisoned(options.label, firstError)
+    if (isRapierWasmTrap(firstError)) {
+      // Never retry without FIX_INTERNAL_EDGES on a WASM trap (avoids leaking a second allocation).
+      // Probe World health before declaring lockup: a single construction trap often leaves the World alive.
+      if (options.guard) {
+        const alive = options.probeHealth ? options.probeHealth() : false
+        if (!alive) {
+          options.guard.markPoisoned(options.label, firstError)
+        }
+      }
       options.onFailure?.(baseDiag, firstError)
       return null
     }
@@ -361,7 +395,8 @@ export function createSafeHeightfieldCollider(
         return build(reducedFlags || undefined)
       } catch (secondError) {
         if (options.guard && isRapierWasmTrap(secondError)) {
-          options.guard.markPoisoned(options.label, secondError)
+          const alive = options.probeHealth ? options.probeHealth() : false
+          if (!alive) options.guard.markPoisoned(options.label, secondError)
         }
         options.onFailure?.(retryDiag, secondError)
         return null
@@ -382,6 +417,8 @@ export function createSafeTrimeshCollider(
     translate?: readonly [number, number, number]
     label: string
     guard?: RapierHealthGuard
+    /** Optional health probe (e.g. body.translation()); if provided and returns true, the World is still alive and is NOT marked poisoned. */
+    probeHealth?: () => boolean
     onFallback?: (diag: TrimeshDiag, error: unknown) => void
     onFailure?: (diag: TrimeshDiag, error: unknown) => void
   },
@@ -414,9 +451,15 @@ export function createSafeTrimeshCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
-    if (options.guard && isRapierWasmTrap(firstError)) {
-      // A WASM trap poisons the entire Rapier instance; never retry on the same poisoned instance.
-      options.guard.markPoisoned(options.label, firstError)
+    if (isRapierWasmTrap(firstError)) {
+      // Never retry without FIX_INTERNAL_EDGES on a WASM trap (avoids leaking a second allocation).
+      // Probe World health before declaring lockup: a single construction trap often leaves the World alive.
+      if (options.guard) {
+        const alive = options.probeHealth ? options.probeHealth() : false
+        if (!alive) {
+          options.guard.markPoisoned(options.label, firstError)
+        }
+      }
       options.onFailure?.(baseDiag, firstError)
       return null
     }
@@ -430,7 +473,8 @@ export function createSafeTrimeshCollider(
         return build(reducedFlags || undefined)
       } catch (secondError) {
         if (options.guard && isRapierWasmTrap(secondError)) {
-          options.guard.markPoisoned(options.label, secondError)
+          const alive = options.probeHealth ? options.probeHealth() : false
+          if (!alive) options.guard.markPoisoned(options.label, secondError)
         }
         options.onFailure?.(retryDiag, secondError)
         return null
@@ -473,10 +517,20 @@ export function safeWorldStep(
   guard?.enterStep()
   try {
     world.step()
+    guard?.noteStepSuccess()
     return true
   } catch (error) {
     if (guard && isRapierWasmTrap(error)) {
-      guard.markPoisoned(context, error)
+      const probeAlive = () => {
+        if (!body) return false
+        try {
+          const pos = body.translation()
+          return isFiniteVec3(pos.x, pos.y, pos.z)
+        } catch {
+          return false
+        }
+      }
+      guard.noteStepFailure(context, error, probeAlive)
     }
     onFailure?.(context, error)
     return false

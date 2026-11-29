@@ -303,6 +303,15 @@ export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocke
   return groundGate.active?plane:-Infinity
 }
 
+/** Invalidate cached reflection timestamps after WebGL context restore so the mirror redraws immediately without destroying Three's RT. */
+export function invalidateWaterMirror() {
+  lastReflection = -Infinity
+  lastLevel = NaN
+  lastWaterFrame = 0
+  groundGate.reset(0)
+  waterMaterial.uniforms.uMirrorReady.value = 0
+}
+
 export function resetWaterMirror(skipDispose = false) {
   if (!skipDispose) {
     try { mirrorTarget.dispose() } catch {}
@@ -376,6 +385,10 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
     waterMaterial.uniforms.uMirrorReady.value=0
     if(!isRendererContextLost(renderer))throw error
   }finally{
-    if(!isRendererContextLost(renderer))renderer.setRenderTarget(previous)
+    try{
+      renderer.setRenderTarget(previous)
+    }catch(error){
+      if(!isRendererContextLost(renderer))throw error
+    }
   }
 }

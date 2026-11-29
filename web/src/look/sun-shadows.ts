@@ -24,6 +24,12 @@ const blockerFilter=`
   }`
 // Shared across context-restore rebuilds of mainPass() so existing materials are never double-patched.
 const shadowHigh={value:false},shadowStrength={value:0.5},shadowPatched=new WeakSet<THREE.Material>()
+let shadowRestoreEpoch=0
+
+/** Force shadow map redraw on the very next frame (e.g. after WebGL context restoration). */
+export function invalidateSunShadows(){
+  shadowRestoreEpoch++
+}
 
 export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,light:THREE.DirectionalLight){
   const shadow=light.shadow,anchor=light.target
@@ -31,7 +37,7 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
   Object.assign(shadow.camera,{left:-100,right:100,top:100,bottom:-100,near:1,far:480});shadow.camera.updateProjectionMatrix()
   shadow.normalBias=.18;shadow.bias=-.00035
   const high=shadowHigh,strength=shadowStrength,patched=shadowPatched
-  let frames=Infinity,extent=0,casters=0
+  let frames=Infinity,extent=0,casters=0,lastEpoch=shadowRestoreEpoch
   return (tier:Tier,settings:Options['shadow'],focus:THREE.Vector3,cabin=false)=>{
     if(isRendererContextLost(renderer))return 0
     const active=tier!=='low'&&settings.enabled&&env.sunDir.y>0&&env.night<.99
@@ -41,7 +47,9 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
     if(shadow.mapSize.x!==settings.mapSize){shadow.map?.dispose();shadow.map=null;shadow.mapSize.setScalar(settings.mapSize)}
     const interval=cabin?Math.max(4,settings.updateEvery):tier==='high'?1:settings.updateEvery
     const threshold=cabin?Math.max(settings.moveThreshold,settings.distance*.15):settings.moveThreshold
-    if(++frames<interval&&anchor.position.distanceTo(focus)<threshold&&extent===settings.distance&&shadow.map)return casters
+    const invalidated=lastEpoch!==shadowRestoreEpoch
+    if(!invalidated&&++frames<interval&&anchor.position.distanceTo(focus)<threshold&&extent===settings.distance&&shadow.map)return casters
+    lastEpoch=shadowRestoreEpoch
     frames=0;renderer.shadowMap.needsUpdate=true
     extent=settings.distance;anchor.position.copy(focus);light.position.copy(anchor.position).addScaledVector(env.sunDir,extent)
     Object.assign(shadow.camera,{left:-extent/2,right:extent/2,top:extent/2,bottom:-extent/2,far:extent*2});shadow.camera.updateProjectionMatrix()

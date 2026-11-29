@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {isRendererContextLost} from '../shader-warmup'
 
 // 27 种鱼的程序化模型（IDOK-336）。不下载外部素材：每种鱼按物种照片的轮廓、斑纹、鳍形写成一组参数，
 // 运行时生成。身体 64×40 段（约 5k 三角形），加上鳍、眼、须，检视模型约 6–7k 面；
@@ -249,12 +250,25 @@ const thumbs=new Map<string,string>()
 let thumbRenderer:THREE.WebGLRenderer|undefined,idle=0
 export function fishThumb(id:string){
   const hit=thumbs.get(id);if(hit)return hit
-  if(!thumbRenderer){thumbRenderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});thumbRenderer.setSize(192,96,false);thumbRenderer.outputColorSpace=THREE.SRGBColorSpace}
+  if(!thumbRenderer||isRendererContextLost(thumbRenderer)){
+    try{thumbRenderer?.dispose()}catch{}
+    thumbRenderer=new THREE.WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true})
+    thumbRenderer.setSize(192,96,false);thumbRenderer.outputColorSpace=THREE.SRGBColorSpace
+    thumbRenderer.domElement.addEventListener('webglcontextlost',e=>{e.preventDefault();thumbRenderer=undefined})
+  }
   const scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(22,2,.1,20),fish=buildFish(id)
   scene.add(fish,new THREE.HemisphereLight(0xfff8ec,0x30403c,2.2));const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(.6,1.4,2);scene.add(sun)
   fish.rotation.y=-.22;fish.rotation.x=.06;const box=new THREE.Box3().setFromObject(fish),mid=box.getCenter(new THREE.Vector3());fish.position.sub(mid)
   cam.position.set(0,.02,Math.max(1.5,(box.max.x-box.min.x)*1.55));cam.lookAt(0,0,0)
-  thumbRenderer.render(scene,cam);const url=thumbRenderer.domElement.toDataURL('image/png');thumbs.set(id,url)
-  clearTimeout(idle);idle=window.setTimeout(()=>{thumbRenderer?.dispose();thumbRenderer?.forceContextLoss();thumbRenderer=undefined},4000)
-  return url
+  try{
+    if(isRendererContextLost(thumbRenderer))return ''
+    thumbRenderer.render(scene,cam)
+    if(isRendererContextLost(thumbRenderer))return ''
+    const url=thumbRenderer.domElement.toDataURL('image/png');thumbs.set(id,url)
+    clearTimeout(idle);idle=window.setTimeout(()=>{thumbRenderer?.dispose();thumbRenderer?.forceContextLoss();thumbRenderer=undefined},4000)
+    return url
+  }catch(error){
+    if(isRendererContextLost(thumbRenderer)){thumbRenderer=undefined;return ''}
+    throw error
+  }
 }

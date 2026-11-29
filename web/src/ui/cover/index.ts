@@ -287,9 +287,18 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
     const t0 = performance.now()
     timer.begin()
     step(dt)
-    renderer.info.reset()
-    if (frame++ % reflEvery === 0) world!.water.render(renderer, scene, camera)
-    renderer.render(scene, camera)
+    try {
+      renderer.info.reset()
+      if (frame++ % reflEvery === 0) world!.water.render(renderer, scene, camera)
+      renderer.render(scene, camera)
+    } catch (error) {
+      if (isRendererContextLost(renderer)) {
+        contextLost = true
+        stop()
+        return
+      }
+      throw error
+    }
     timer.end()
     const cpu = performance.now() - t0
     gov.sample(frameMs, timer.ok && timer.last >= 0 ? Math.max(cpu, timer.last) : frameMs, dt)

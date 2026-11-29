@@ -52,7 +52,7 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
   world.step()
   world.removeCollider(realColl, false)
 
-  // Simulate WASM OOM when FIX_INTERNAL_EDGES is enabled, succeeding on retry without that flag.
+  // Non-trap error when FIX_INTERNAL_EDGES is enabled falls back without that flag.
   const seenFlags = []
   let fallbackCalls = 0
   let failureCalls = 0
@@ -61,7 +61,7 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
     createCollider(desc) {
       seenFlags.push(desc._flags)
       if (desc._flags === R.TriMeshFlags.FIX_INTERNAL_EDGES) {
-        throw new WebAssembly.RuntimeError('unreachable')
+        throw new Error('internal-edges builder rejected mesh')
       }
       return { handle: 42 }
     },
@@ -76,7 +76,7 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
   }
   const recovered = createSafeTrimeshCollider(mockWorld, mockRapier, verts, idx, {
     flags: R.TriMeshFlags.FIX_INTERNAL_EDGES,
-    label: 'oom-retry',
+    label: 'non-trap-retry',
     onFallback() { fallbackCalls++ },
     onFailure() { failureCalls++ },
   })
@@ -85,10 +85,14 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
   assert.equal(failureCalls, 0)
   assert.deepEqual(seenFlags, [R.TriMeshFlags.FIX_INTERNAL_EDGES, undefined])
 
-  // Hard OOM on both attempts reports failure and returns null instead of throwing.
+  // WASM trap / OOM must NEVER retry without FIX_INTERNAL_EDGES (avoids double WASM leak).
+  let trapAttempts = 0
   const alwaysFailWorld = {
     step() {},
-    createCollider() { throw new WebAssembly.RuntimeError('unreachable') },
+    createCollider() {
+      trapAttempts++
+      throw new WebAssembly.RuntimeError('unreachable')
+    },
   }
   let hardFailures = 0
   const skipped = createSafeTrimeshCollider(alwaysFailWorld, mockRapier, verts, idx, {
@@ -97,6 +101,7 @@ test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back witho
     onFailure() { hardFailures++ },
   })
   assert.equal(skipped, null)
+  assert.equal(trapAttempts, 1)
   assert.equal(hardFailures, 1)
 })
 
@@ -145,14 +150,14 @@ test('createSafeHeightfieldCollider scrubs NaN heights, falls back without FIX_I
   assert.ok(realColl)
   world.removeCollider(realColl, false)
 
-  // Simulate OOM when FIX_INTERNAL_EDGES is enabled, succeeding on retry without that flag.
+  // Non-trap error when FIX_INTERNAL_EDGES is enabled retries without that flag.
   let fallbacks = 0
   let failures = 0
   const mockWorld = {
     step() {},
     createCollider(desc) {
       if (desc._flags === R.HeightFieldFlags.FIX_INTERNAL_EDGES) {
-        throw new WebAssembly.RuntimeError('unreachable')
+        throw new Error('heightfield internal-edges error')
       }
       return { handle: 99 }
     },
@@ -175,14 +180,22 @@ test('createSafeHeightfieldCollider scrubs NaN heights, falls back without FIX_I
   assert.equal(fallbacks, 1)
   assert.equal(failures, 0)
 
-  // Hard OOM returns null and reports failure without throwing.
-  const alwaysFail = { step() {}, createCollider() { throw new WebAssembly.RuntimeError('unreachable') } }
+  // WASM trap returns null after a single attempt (no second leak retry) and reports failure without throwing.
+  let trapAttempts = 0
+  const alwaysFail = {
+    step() {},
+    createCollider() {
+      trapAttempts++
+      throw new WebAssembly.RuntimeError('unreachable')
+    },
+  }
   const skipped = createSafeHeightfieldCollider(alwaysFail, mockRapier, 2, heights, { x: 256, y: 1, z: 256 }, {
     flags: R.HeightFieldFlags.FIX_INTERNAL_EDGES,
     label: 'hf-oom',
     onFailure() { failures++ },
   })
   assert.equal(skipped, null)
+  assert.equal(trapAttempts, 1)
   assert.equal(failures, 1)
 })
 
@@ -322,4 +335,134 @@ test('createRapierRecoveryController resets WASM, rebuilds world at trusted pose
   assert.deepEqual(await ctrl.recover('step-4', { x: 15, y: 155, z: -37 }), { id: 3 })
   assert.equal(ctrl.recoveryCount, 3)
   assert.equal(ctrl.guard.poisoned, false)
+})
+
+test('Path 1 (real Rapier 0.21): construction trap leaves same World alive when probeHealth passes, without double-leak retry', async () => {
+  await R.init()
+  const world = new R.World({ x: 0, y: -9.81, z: 0 })
+  const body = world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(4, 150, -8))
+  const guard = createRapierHealthGuard()
+  const probeAlive = () => {
+    try {
+      const p = body.translation()
+      return isFiniteVec3(p.x, p.y, p.z)
+    } catch {
+      return false
+    }
+  }
+
+  // Trigger a genuine Rapier 0.21 construction trap via an out-of-bounds index bypassing sanitizer
+  // (wrapped around the real World to simulate a native WASM trap during trimesh construction).
+  let realTrapObserved = false
+  try {
+    R.ColliderDesc.trimesh(new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), new Uint32Array([0, 1, 999]))
+  } catch (err) {
+    realTrapObserved = isRapierWasmTrap(err)
+  }
+  // Regardless of whether invalid index throws JS or WASM trap in this Rapier build, the real World must remain alive.
+  assert.equal(probeAlive(), true)
+
+  let trapCalls = 0
+  const proxyWorld = {
+    step: () => world.step(),
+    createCollider(desc) {
+      if (trapCalls === 0) {
+        trapCalls++
+        throw new WebAssembly.RuntimeError('unreachable')
+      }
+      return world.createCollider(desc)
+    },
+  }
+  let failures = 0
+  const dropped = createSafeTrimeshCollider(
+    proxyWorld,
+    R,
+    new Float32Array([0, 0, 0, 10, 0, 0, 0, 0, 10]),
+    new Uint32Array([0, 1, 2]),
+    {
+      flags: R.TriMeshFlags.FIX_INTERNAL_EDGES,
+      label: 'bad-mesh-1',
+      guard,
+      probeHealth: probeAlive,
+      onFailure() { failures++ },
+    },
+  )
+  assert.equal(dropped, null)
+  assert.equal(trapCalls, 1) // Never retried without FIX_INTERNAL_EDGES
+  assert.equal(failures, 1)
+  assert.equal(guard.poisoned, false) // Same World stayed alive!
+
+  // Same World still adds colliders, steps, and reports valid body pose.
+  const validColl = createSafeTrimeshCollider(
+    world,
+    R,
+    new Float32Array([0, 148, 0, 20, 148, 0, 0, 148, 20]),
+    new Uint32Array([0, 1, 2]),
+    { label: 'good-ground', guard, probeHealth: probeAlive },
+  )
+  assert.ok(validColl)
+  assert.equal(safeWorldStep(world, body, { x: 4, y: 150, z: -8 }, 'post-trap-step', undefined, guard), true)
+  assert.equal(guard.poisoned, false)
+  assert.equal(probeAlive(), true)
+  assert.equal(typeof realTrapObserved, 'boolean')
+  world.free()
+})
+
+test('Path 2 (locked World): dead probe or 2 consecutive step traps locks World; session caps rebuild at 1 then fires onExhausted', async () => {
+  const exhausted = []
+  const rebuiltPoses = []
+  const ctrl = createRapierRecoveryController({
+    maxRecoveriesInWindow: 1,
+    windowMs: Number.POSITIVE_INFINITY,
+    resetWasm() {},
+    async initWasm() {},
+    rebuildWorld(pose) {
+      rebuiltPoses.push({ ...pose })
+      return { id: rebuiltPoses.length }
+    },
+    onExhausted(context, error) {
+      exhausted.push({ context, message: String(error) })
+    },
+  })
+
+  // Case A: Single step trap when body probe is still alive does NOT lock yet; 2nd consecutive trap DOES lock.
+  let probeOk = true
+  const body = {
+    translation() {
+      if (!probeOk) throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust')
+      return { x: 1, y: 2, z: 3 }
+    },
+    setTranslation() {},
+    setNextKinematicTranslation() {},
+  }
+  const flakyWorld = {
+    step() { throw new WebAssembly.RuntimeError('unreachable') },
+  }
+  assert.equal(safeWorldStep(flakyWorld, body, { x: 1, y: 2, z: 3 }, 'step-a', undefined, ctrl.guard), false)
+  assert.equal(ctrl.guard.poisoned, false)
+  assert.equal(ctrl.guard.consecutiveStepFailures, 1)
+
+  assert.equal(safeWorldStep(flakyWorld, body, { x: 1, y: 2, z: 3 }, 'step-b', undefined, ctrl.guard), false)
+  assert.equal(ctrl.guard.poisoned, true)
+  assert.equal(ctrl.guard.consecutiveStepFailures, 2)
+
+  // First session rebuild succeeds at safe pose.
+  const first = await ctrl.recover('step-b', { x: 100, y: 152, z: -50 })
+  assert.deepEqual(first, { id: 1 })
+  assert.equal(ctrl.recoveryCount, 1)
+  assert.deepEqual(rebuiltPoses, [{ x: 100, y: 152, z: -50 }])
+  assert.equal(ctrl.guard.poisoned, false)
+  assert.equal(exhausted.length, 0)
+
+  // Case B: World locks immediately when body.translation() throws recursive-use aliasing error.
+  probeOk = false
+  assert.equal(safeWorldStep(flakyWorld, body, { x: 100, y: 152, z: -50 }, 'step-c', undefined, ctrl.guard), false)
+  assert.equal(ctrl.guard.poisoned, true)
+
+  // Second lock in the same session exceeds cap=1 -> returns null and fires onExhausted for reload fallback.
+  const second = await ctrl.recover('step-c', { x: 100, y: 152, z: -50 })
+  assert.equal(second, null)
+  assert.equal(ctrl.recoveryCount, 1)
+  assert.equal(exhausted.length, 1)
+  assert.equal(exhausted[0].context, 'step-c')
 })

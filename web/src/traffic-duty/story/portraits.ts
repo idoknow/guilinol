@@ -8,6 +8,7 @@
  */
 
 import * as THREE from 'three'
+import {isRendererContextLost} from '../../shader-warmup'
 import {defaultAvatar, type Avatar} from '../../../../lib/avatar'
 import {DEFAULT_EQUIPPED_OUTFIT, starterOutfit, type EquippedOutfit} from '../../game/catalog'
 import {getState} from '../../game/state'
@@ -660,9 +661,19 @@ async function createOffscreenStudioRenderer(): Promise<{
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = PORTRAIT_STUDIO_CONFIG.exposure
 
+  renderer.domElement.addEventListener('webglcontextlost', event => { event.preventDefault() })
   return {
     render(scene, camera, rimDirX) {
-      renderer!.render(scene, camera)
+      if (!renderer || isRendererContextLost(renderer)) {
+        throw new Error('Portrait WebGL context lost')
+      }
+      try {
+        renderer.render(scene, camera)
+      } catch (error) {
+        if (isRendererContextLost(renderer)) throw new Error('Portrait WebGL context lost')
+        throw error
+      }
+      if (isRendererContextLost(renderer)) throw new Error('Portrait WebGL context lost')
       compositePortraitWithGoldenRimAndInk(glCanvas, rimDirX, outCtx)
       return outCanvas.toDataURL('image/png')
     },

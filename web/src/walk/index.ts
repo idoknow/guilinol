@@ -1,4 +1,6 @@
 import {record} from '../telemetry'
+import {assertModuleExports} from '../lib/chunk-recovery'
+import {tryRecoveryAutoReload} from '../lib/webgl-recovery'
 import {recoverFromChunkError} from '../ui/update-check'
 import {combatController} from '../combat/controller'
 import {config as combatConfig} from '../combat/net'
@@ -1539,7 +1541,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let fishing:ReturnType<typeof import('../fishing/session').createFishing>|undefined
   let fishingLoad:Promise<NonNullable<typeof fishing>>|undefined
-  const loadFishing=()=>fishingLoad??=import('../fishing/session').then(module=>fishing=module.createFishing({
+  const loadFishing=()=>fishingLoad??=import('../fishing/session').then(rawMod=>fishing=assertModuleExports<typeof import('../fishing/session')>(rawMod,'../fishing/session',['createFishing']).createFishing({
     canUse:()=>active&&!document.body.dataset.helicopter&&!combat.f.down&&!knockdown.isDown&&!rides?.bike&&!rides?.boat&&!rides?.car&&!shopOverlay?.isOpen()&&!document.querySelector('.hotbar[hidden]'),
     position:()=>sim.getCachedBodyPose(),heading:()=>facing-avatar.yaw-Math.PI,
     onLand:(x,z)=>{const tile=sim.tileAt(x,z),data=tile&&stream.loaded.get(tile)
@@ -1764,17 +1766,66 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const safe=new THREE.Vector3(),posOut=new THREE.Vector3(),footOut=new THREE.Vector3(),wish=new THREE.Vector2();const spawns:object[]=[]
   let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
+  let lastMpPos:{x:number;z:number}|null=null
+  let physicsReloadBanner:HTMLDivElement|null=null
+  const showPhysicsReloadBanner=()=>{
+    if(physicsReloadBanner)return
+    const bar=document.createElement('div')
+    bar.className='update-pill show'
+    bar.setAttribute('role','alert')
+    bar.innerHTML='<i aria-hidden="true">!</i><span>物理引擎异常，请刷新页面恢复</span><b role="button" tabindex="0">刷新</b>'
+    const reload=()=>location.reload()
+    bar.querySelector('b')?.addEventListener('click',reload)
+    bar.querySelector('b')?.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')reload()})
+    document.body.append(bar)
+    physicsReloadBanner=bar
+  }
+  sim.setTrustedPoseSource(()=>(safe.lengthSq()>0&&Number.isFinite(safe.x)&&Number.isFinite(safe.y)&&Number.isFinite(safe.z))?{x:safe.x,y:safe.y,z:safe.z}:null)
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.poisoned)return;try{if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}catch(error){if(!sim.handleTrap('setSnap',error))throw error}}
   sim.onRecovered((_count,pose)=>{
     safe.set(pose.x,pose.y,pose.z)
     vx=vz=velocity=accumulator=0
     applyActiveControllerProfile()
+    // Reset active vehicles cleanly like mp:setback so car/bike/boat stay synchronized with rebuilt World.
+    if(rides?.freeBoat){
+      rides.stop()
+      if(rides.relocateBoat(pose.x,pose.z)){
+        const bpos=rides.freeBoat.position,bp=rides.boatProbe(),wy=bp?bp.y:bpos.y
+        sim.setBodyPose({x:bpos.x,y:wy+cfg.height/2,z:bpos.z},true)
+      }else{
+        rides.clearBoatPose(figure);rides.dismount()
+      }
+    }else if(rides&&(rides.car||rides.bike)){
+      rides.stop();bikeObstacle=''
+      figure.position.set(pose.x,pose.y-cfg.height/2,pose.z)
+    }else{
+      figure.position.set(pose.x,pose.y-cfg.height/2,pose.z)
+    }
+    // MP anti-cheat safety (IDOK-662): if restored pose moved >14.5m from last reported pos, reconnect cleanly instead of sending a jump.
+    if(net&&lastMpPos&&Math.hypot(pose.x-lastMpPos.x,pose.z-lastMpPos.z)>14.5){
+      lastMpPos=null
+      disconnect()
+      attachMp()
+    }
+  })
+  sim.onLockExhausted((context)=>{
+    vx=vz=velocity=accumulator=0
+    rides?.stop()
+    window.dispatchEvent(new CustomEvent('glol:before-recovery-reload',{detail:{reason:'rapier-exhausted',context}}))
+    const canReload=tryRecoveryAutoReload(typeof sessionStorage!=='undefined'?sessionStorage:null)
+    record('rapierReloadFallback',{reloaded:canReload?1:0})
+    if(canReload){
+      location.reload()
+      return
+    }
+    showPhysicsReloadBanner()
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'物理引擎异常，请点击刷新恢复',ms:5000}}))
   })
   function resetMotion(){vx=vz=velocity=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
   const {supportAt,carSupportAt,carTreadAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
-    void import('./vehicles').then(module=>module.vehicles(scene,file,(x,z,bikeHeading,bikeY,kind)=>{sim.sync(x,z,bikeHeading!==undefined)
+    void import('./vehicles').then(rawMod=>assertModuleExports<typeof import('./vehicles')>(rawMod,'./vehicles',['vehicles']).vehicles(scene,file,(x,z,bikeHeading,bikeY,kind)=>{sim.sync(x,z,bikeHeading!==undefined)
       if(bikeHeading===undefined)return place(x,z,'dismount')
       if(kind==='car'){
         const carY=bikeY??safe.y-cfg.height/2
@@ -2121,7 +2172,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   function attachMp(){
     if(!mpEnabled()||!active||net)return
-    if(!netModule){void import('../net').then(module=>{netModule=module;attachMp()}).catch(error=>console.warn('multiplayer unavailable',error));return}
+    if(!netModule){void import('../net').then(rawMod=>{netModule=assertModuleExports<typeof import('../net')>(rawMod,'../net',['attachNet']);attachMp()}).catch(error=>console.warn('multiplayer unavailable',error));return}
     {
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.getCachedBodyPose():null
@@ -2891,7 +2942,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z)||sim.overlaps('building'),
       inPeak:(!inBore&&!!peak&&peak.y>foot+.3)||sim.overlaps('peak'),deck:sim.surface(pos.x,pos.z,'deck')?.y,wet:sim.wet(pos.x,pos.z),blockedWater,resets,steps,physicsMs,elapsed,hits:lastHits,
-      rapierRecoveryCount:sim.recoveryCount,rapierPoisonCount:sim.poisonCount,rapierPoisoned:sim.poisoned,
+      rapierRecoveryCount:sim.recoveryCount,rapierPoisonCount:sim.poisonCount,rapierPoisoned:sim.poisoned,rapierTrapCount:sim.trapCount,rapierQuarantinedCount:sim.quarantinedCount,rapierRadiusScale:sim.effectiveRadiusScale,
       contactSources,
       planarSpeed:Math.hypot(vx,vz),grounded,verticalVelocity:velocity,crouching,animClip:activeClipName,locomotion:locomotion.probe(),facing,figPos:figure.position.toArray(),figYaw:figure.rotation.y,bikePitch:rides?.bikePitch??0,bikeY:rides?.bikeY??0,carPitch:rides?.carPitch??0,carY:rides?.carY??0,
       pedalPhase:rides?.rideKind==='bicycle'?bicyclePedalPhase:ridePose.pedalPhase,thighL:getAvatarJoint(figure,'ThighL')?.rotation.x??0,thighR:getAvatarJoint(figure,'ThighR')?.rotation.x??0,
@@ -2959,13 +3010,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   function tick(dt:number){wheel.sync();if(!active)return
-    if(sim.poisoned){void sim.recover('tick');follow(dt,false);net?.tick(dt);return}
+    // Freeze player & pause MP pos updates while World is locked/rebuilding (no new protocol; prevents bad pos / anti-cheat drift).
+    if(sim.poisoned){vx=vz=velocity=accumulator=0;void sim.recover('tick');follow(dt,false);return}
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
     combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
     if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down))ticketHandover.stop()
     if(emote.id&&(rides?.boat||rides?.car||rides?.bike)){emote.stop();emote.tick(.24,false)}
-    const before=performance.now(),start=rides?.boat?.position??sim.readBodyPose();syncSceneObstacleVolumes();sim.sync(start.x,start.z,true);const footYNow=rides?.boat?start.y:start.y-cfg.height/2;rides?.nearby(start.x,start.z,footYNow);rides?.syncBoatLanterns(env.night,start.x,start.z);interactArbiter.sync(actionButton);syncGameTravelState();updateShopHintRings(start.x,start.z,footYNow)
+    const before=performance.now(),start=rides?.boat?.position??sim.readBodyPose();if(net)lastMpPos={x:start.x,z:start.z};syncSceneObstacleVolumes();sim.sync(start.x,start.z,true);const footYNow=rides?.boat?start.y:start.y-cfg.height/2;rides?.nearby(start.x,start.z,footYNow);rides?.syncBoatLanterns(env.night,start.x,start.z);interactArbiter.sync(actionButton);syncGameTravelState();updateShopHintRings(start.x,start.z,footYNow)
     showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
     fishMarks?.tick(start.x,start.z,dt,hotbarSlot()==='fishing',start.y)
     steles?.tick(start.x,start.z)
@@ -4470,11 +4522,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return {aim:{...holdAim},blend:camHoldBlend,hand:[holdEffector.x,holdEffector.y,holdEffector.z],target:[holdTarget.x,holdTarget.y,holdTarget.z]}
     },
     lastEnterFailure(){return lastEnterFailureCause},
+    injectRapierBuildTrap:(label='verify:build-trap')=>sim.injectBuildTrap(label),
     injectRapierTrap:(label='verify:inject')=>sim.injectTrap(label),
     get rapierRecoveryCount(){return sim.recoveryCount},
     get rapierPoisoned(){return sim.poisoned},
+    get rapierTrapCount(){return sim.trapCount},
+    get rapierQuarantinedCount(){return sim.quarantinedCount},
+    get rapierRadiusScale(){return sim.effectiveRadiusScale},
     isSafeToPersistSpot(opts?:{requireGrounded?:boolean}){
-      if(!active||held||rides?.boat||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
+      if(!active||sim.poisoned||held||rides?.boat||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
       const p=sim.getCachedBodyPose()
       const footY=p.y-cfg.height/2
       const terrain=sim.surface(p.x,p.z,'ground')

@@ -33,7 +33,8 @@ import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
-import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
+import {invalidateWaterMirror, prepareMirror, renderMirror, WATER_LAYER} from './look/water'
+import {invalidateSunShadows} from './look/sun-shadows'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
@@ -42,6 +43,7 @@ import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, 
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
+import {createWebGLRestoreWatchdog,readWebGLDprPenalty,type WebGLRecoveryReport} from './lib/webgl-recovery'
 import {recoverFromChunkError} from './ui/update-check'
 import {loadTiles} from './look/tiles'
 import {
@@ -160,12 +162,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let onResizeReady:(()=>void)|undefined
   let notifyToast:((text:string,ms?:number)=>void)|undefined
   let contextLostBanner: HTMLDivElement | null = null
-  const showContextLostBanner = () => {
-    if (contextLostBanner) return
+  const showContextLostBanner = (message = '画面上下文已中断，正在恢复…') => {
+    if (contextLostBanner) {
+      const span = contextLostBanner.querySelector('span')
+      if (span) span.textContent = message
+      return
+    }
     const bar = document.createElement('div')
     bar.className = 'update-pill show'
     bar.setAttribute('role', 'alert')
-    bar.innerHTML = '<i aria-hidden="true">!</i><span>画面上下文已中断，正在恢复…</span><b role="button" tabindex="0">刷新</b>'
+    bar.innerHTML = '<i aria-hidden="true">!</i><span></span><b role="button" tabindex="0">刷新</b>'
+    const span = bar.querySelector('span')
+    if (span) span.textContent = message
     const reload = () => location.reload()
     bar.querySelector('b')?.addEventListener('click', reload)
     bar.querySelector('b')?.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') reload() })
@@ -179,27 +187,56 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let postModule:typeof import('./look/post')|undefined
   let postLoading=false
   let post:ReturnType<typeof import('./look/post').mainPass>|undefined
-  let hadPostBeforeLoss=false
   let mountPostPass:(()=>void)|undefined
+  let saveStateBeforeReload:(()=>void)|undefined
+  let downgradeForContextLoss:((lossesInWindow:number)=>boolean)|undefined
+  let readQuality:()=>string=()=>'mid'
+  let readDpr:()=>number=()=>devicePixelRatio||1
+  const faultAllowed = import.meta.env.DEV || params.has('verify') || params.has('debug') || ['127.0.0.1','localhost'].includes(location.hostname)
+  const rawRestoreTimeout = faultAllowed ? Number(params.get('restoreTimeoutMs')) : NaN
+  const webglWatchdog = createWebGLRestoreWatchdog({
+    timeoutMs: Number.isFinite(rawRestoreTimeout) && rawRestoreTimeout >= 200 ? rawRestoreTimeout : 8_000,
+    storage: typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    getQuality: () => readQuality(),
+    getDpr: () => readDpr(),
+    onDowngrade: (losses) => downgradeForContextLoss?.(losses) ?? false,
+    onBeforeReload: () => saveStateBeforeReload?.(),
+    reload: () => location.reload(),
+    onManualFallback: () => {
+      showContextLostBanner('画面未能自动恢复，请点击刷新')
+    },
+    onReport(report: WebGLRecoveryReport) {
+      record('webglRecovery', {
+        recovered: report.recovered ? 1 : 0,
+        ms: report.durationMs,
+        dpr: report.dpr,
+        losses: report.lossesInWindow,
+        downgraded: report.downgraded ? 1 : 0,
+      })
+      captureSignal(`WebGL context ${report.action}`, { ...report })
+    },
+  })
+  document.addEventListener('visibilitychange', () => webglWatchdog.onVisibilityChange())
   const glGuard = createWebGLContextGuard(renderer, {
     onLost() {
       walkProgramsReady = false
-      hadPostBeforeLoss = Boolean(post || postModule)
-      if (post) {
-        try { post.dispose() } catch {}
-        post = undefined
-      }
       showContextLostBanner()
+      webglWatchdog.onLost()
       console.warn('[webgl] context lost; rendering paused until restored')
     },
     onRestored() {
       walkProgramsReady = false
       hideContextLostBanner()
       onResizeReady?.()
-      resetWaterMirror(true)
-      if (hadPostBeforeLoss || post || postModule) mountPostPass?.()
+      // Three's internal initGLContext() rebuilds WebGL programs/RTs on restore;
+      // only invalidate cached once-per-interval / reused targets (IDOK-662).
+      invalidateSunShadows()
+      renderer.shadowMap.needsUpdate = true
+      invalidateWaterMirror()
+      if (!post && postModule) mountPostPass?.()
       openingStream?.batches.restore()
       previous = 0
+      webglWatchdog.onRestored()
       notifyToast?.('画面已恢复', 2400)
       console.info('[webgl] context restored; rendering resumed')
     },
@@ -220,11 +257,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const light = new THREE.DirectionalLight(look.sunColor,look.sunPower)
   light.position.set(...look.sunDirection); scene.add(light)
   const gfx=gfxState(params)
+  readQuality=()=>gfx.quality
   syncCityUpgradeQuality(gfx.quality)
   mountPostPass=()=>{
-    if(glGuard.lost||isRendererContextLost(renderer))return
+    if(glGuard.lost||isRendererContextLost(renderer)||post)return
     if(postModule){
-      post?.dispose()
       post=postModule.mainPass(renderer,scene,camera,light,gfx)
       return
     }
@@ -234,8 +271,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       .then(module=>{
         const validated=assertModuleExports<typeof import('./look/post')>(module,'./look/post',['mainPass'])
         postModule=validated
-        if(!glGuard.lost&&!isRendererContextLost(renderer)){
-          post?.dispose()
+        if(!glGuard.lost&&!isRendererContextLost(renderer)&&!post){
           post=validated.mainPass(renderer,scene,camera,light,gfx)
         }
       })
@@ -332,19 +368,31 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ? Math.min(Math.max(forcedDprParam, 0.5), 2)
     : null
   const adaptiveDprEnabled = forcedDpr === null && (dprQuery === 'auto' || !params.has('verify'))
+  let extraDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
   function dprBounds() {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
-    const max = Math.min(native, touchUi() ? 1.25 : 1.5)
-    return {min: Math.min(1, max), max}
+    const baseMax = Math.min(native, touchUi() ? 1.25 : 1.5)
+    const max = Math.max(0.75, baseMax - extraDprPenalty)
+    return {min: Math.min(0.75, max), max}
   }
   let currentDpr = dprBounds().max
+  readDpr = () => currentDpr
   let dprWinSum = 0, dprWinCount = 0, dprLastAdjust = 0
   function applyDpr(next: number) {
     const rounded = Math.round(next * 20) / 20
     if (Math.abs(rounded - currentDpr) < 0.01) return
     currentDpr = rounded
     renderer.setPixelRatio(currentDpr)
+  }
+  downgradeForContextLoss = () => {
+    let changed = false
+    if (gfx.quality === 'high') { gfx.select('mid'); changed = true }
+    else if (gfx.quality === 'mid') { gfx.select('low'); changed = true }
+    extraDprPenalty = Math.min(0.5, extraDprPenalty + 0.25)
+    const nextDpr = Math.max(dprBounds().min, currentDpr - 0.25)
+    if (nextDpr < currentDpr - 0.01) { applyDpr(nextDpr); changed = true }
+    return changed
   }
   const viewportSize=new THREE.Vector2()
   function resize() {
@@ -588,7 +636,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           }
         }
         cover.progress(1)
-        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>module.startCards(params.has('verify'))).catch(()=>{})}
+        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>assertModuleExports<typeof import('./ui/update-cards')>(module,'./ui/update-cards',['startCards']).startCards(params.has('verify'))).catch(()=>{})}
       }
       return completed
     }catch(error){
@@ -888,7 +936,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       wangchengLandmark && Number.isFinite(wangchengLandmark.position?.[1])
         ? wangchengLandmark.position[1] + 8.87
         : 160.95
-    void Promise.all([import('./drinks'), import('./drinks/hold/payment')]).then(([mod, pay]) => {
+    void Promise.all([import('./drinks'), import('./drinks/hold/payment')]).then(([rawMod, rawPay]) => {
+      const mod = assertModuleExports<typeof import('./drinks')>(rawMod, './drinks', ['mountDrinksShop'])
+      if (!rawPay || typeof rawPay !== 'object') throw new Error('Stale chunk module "./drinks/hold/payment"')
+      const pay = rawPay
       const mounted = mod.mountDrinksShop({
         scene,
         camera,
@@ -1098,7 +1149,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const ensureSzjStairs = () => {
     if (szjStairsLoading || Math.hypot(camera.position.x + 879.75, camera.position.z + 169.63) > 400) return
     szjStairsLoading = import('./shizijie/look/surface-stairwells')
-      .then(mod => { scene.add(mod.createSurfaceStairwells().group) })
+      .then(mod => { scene.add(assertModuleExports<typeof import('./shizijie/look/surface-stairwells')>(mod,'./shizijie/look/surface-stairwells',['createSurfaceStairwells']).createSurfaceStairwells().group) })
       .catch(error => {
         szjStairsLoading = null
         console.warn('Shizijie surface stairwells unavailable', error)
@@ -1203,8 +1254,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }))},
     ...(params.has('verify')?{
       redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');drawMain()},
-      webglHealth(){return {lost:glGuard.lost||isRendererContextLost(renderer),lostCount:glGuard.lostCount,restoredCount:glGuard.restoredCount,hasPost:Boolean(post),frame}},
+      webglHealth(){return {lost:glGuard.lost||isRendererContextLost(renderer),lostCount:glGuard.lostCount,restoredCount:glGuard.restoredCount,hasPost:Boolean(post),frame,waitingRestore:webglWatchdog.waiting,quality:gfx.quality,dpr:currentDpr}},
       injectWebGLContextLoss:(restoreDelayMs=800)=>triggerWebGLContextLoss(restoreDelayMs),
+      restoreWebGLContext:()=>restoreWebGLContext(),
+      lastWebGLRecoveryReport:()=>webglWatchdog.lastReport,
     }:{}),
     resume(){previous=0;glGuard.setLoop(animate)},
     probeFoot(){
@@ -1233,49 +1286,68 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     saveLastViewNow:()=>host.lastView().then(saveLastView),
     readLastViewNow:()=>readLastView(),
     applyLastViewNow:(view:FeedbackView)=>getPlayMode()==='solo'?{ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}:restoreOpening(view)}})
-  const faultAllowed = import.meta.env.DEV || params.has('verify') || params.has('debug') || ['127.0.0.1','localhost'].includes(location.hostname)
   const faultParam = faultAllowed ? params.get('fault') : null
+  const faultNoRestore = faultAllowed && params.has('noRestore')
   let faultWebglTriggered = false
   let faultRapierTriggered = false
+  let activeLoseExt: { loseContext?: () => void; restoreContext?: () => void } | null = null
+  function restoreWebGLContext(){
+    if (activeLoseExt && typeof activeLoseExt.restoreContext === 'function') {
+      try { activeLoseExt.restoreContext() } catch (err) { console.warn('[webgl] restoreContext failed', err) }
+      return 'ext' as const
+    }
+    renderer.domElement.dispatchEvent(new Event('webglcontextrestored'))
+    return 'synthetic' as const
+  }
   function triggerWebGLContextLoss(restoreDelayMs = 800){
     const canvas = renderer.domElement
     const gl = renderer.getContext()
     const ext = gl?.getExtension?.('WEBGL_lose_context') as { loseContext?: () => void; restoreContext?: () => void } | null
     if (ext && typeof ext.loseContext === 'function') {
+      activeLoseExt = ext
       ext.loseContext()
-      window.setTimeout(() => {
-        try { ext.restoreContext?.() } catch (err) { console.warn('[webgl] restoreContext failed', err) }
-      }, restoreDelayMs)
+      if (restoreDelayMs > 0) {
+        window.setTimeout(() => restoreWebGLContext(), restoreDelayMs)
+      }
       return 'ext' as const
     }
+    activeLoseExt = null
     canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
-    window.setTimeout(() => {
-      canvas.dispatchEvent(new Event('webglcontextrestored'))
-    }, restoreDelayMs)
+    if (restoreDelayMs > 0) {
+      window.setTimeout(() => restoreWebGLContext(), restoreDelayMs)
+    }
     return 'synthetic' as const
   }
+  // Outermost frame boundary guard: a WebGL context can drop mid-frame before the async
+  // webglcontextlost event fires (especially WebKit shaderSource / Mirror / Post). Discard
+  // the frame iff isRendererContextLost(renderer) is true; otherwise rethrow untouched.
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
-    if(xxg.render()||szj.render())return
-    renderer.info.reset()
-    base.update(camera,heli.phase==='cruise')
-    const metrics=stream.metrics
-    const ground=!!walker?.active && !cinema
-    const mirror=prepareMirror(camera,flags.noMirror||frame<2,ground?walker?.waterSightBlocked:undefined)
-    cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
-    peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
-    if(Number.isFinite(mirror))cullLandmarks?.pass(true)
-    // Reuse the last reflection while tiles are still streaming: pending work is exactly when the
-    // mirror costs the most, and a frame-old reflection is invisible under the ripple distortion.
-    renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
-    cullLandmarks?.pass(false)
-    if(glGuard.lost||isRendererContextLost(renderer))return
-    drawMain()
+    try{
+      if(xxg.render()||szj.render())return
+      renderer.info.reset()
+      base.update(camera,heli.phase==='cruise')
+      const metrics=stream.metrics
+      const ground=!!walker?.active && !cinema
+      const mirror=prepareMirror(camera,flags.noMirror||frame<2,ground?walker?.waterSightBlocked:undefined)
+      cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
+      peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
+      if(Number.isFinite(mirror))cullLandmarks?.pass(true)
+      // Reuse the last reflection while tiles are still streaming: pending work is exactly when the
+      // mirror costs the most, and a frame-old reflection is invisible under the ripple distortion.
+      renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
+      cullLandmarks?.pass(false)
+      if(glGuard.lost||isRendererContextLost(renderer))return
+      drawMain()
+    }catch(error){
+      if(glGuard.lost||isRendererContextLost(renderer))return
+      throw error
+    }
   }
   const host:Host={scene,camera,renderer,manifest,stream,peaks,clock,walker:()=>walker,walkTo,draw,refreshMode:showMode,
-    captureView:async()=>(await import('./play/feedback-view')).capture(host),
-    lastView:async()=>(await import('./play/feedback-view')).currentView(host,'saved'),
-    setView:async(view)=>(await import('./play/feedback-view')).setView(host,view),
+    captureView:async()=>assertModuleExports<typeof import('./play/feedback-view')>(await import('./play/feedback-view'),'./play/feedback-view',['capture']).capture(host),
+    lastView:async()=>assertModuleExports<typeof import('./play/feedback-view')>(await import('./play/feedback-view'),'./play/feedback-view',['currentView']).currentView(host,'saved'),
+    setView:async(view)=>assertModuleExports<typeof import('./play/feedback-view')>(await import('./play/feedback-view'),'./play/feedback-view',['setView']).setView(host,view),
     fly:takeFlight,get cinema(){return cinema},set cinema(on){cinema=on}}
   // IDOK-105: declare before `animate` and `publishViewer` so `viewer.resume()` during shader warm-up never hits TDZ.
   const persistView = isDeepLink(openParams) ? null : (() => {
@@ -1290,6 +1362,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') write(true) })
     return write
   })()
+  saveStateBeforeReload = () => {
+    if (getPlayMode() === 'solo') saveSolo(true)
+    else persistView?.(true)
+  }
+  window.addEventListener('glol:before-recovery-reload', () => saveStateBeforeReload?.())
   const sampleFrame=instrument(renderer,()=>{
     const mode=tour?.map?.active?'map':paused?'menu':walker?.active?(walker.vehicle==='foot'?'walk':'drive'):'fly'
     const position=walker && (mode==='walk'||mode==='drive')?walker.position:camera.position
@@ -1346,7 +1423,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(faultParam==='webgl' && !faultWebglTriggered && ((frame>=5 && post) || frame>=20)){
       faultWebglTriggered=true
-      triggerWebGLContextLoss(800)
+      triggerWebGLContextLoss(faultNoRestore ? 0 : 800)
     }
     if(faultParam==='rapier' && !faultRapierTriggered && walker?.active && frame>=5){
       faultRapierTriggered=true
