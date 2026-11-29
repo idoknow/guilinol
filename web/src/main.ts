@@ -9,7 +9,7 @@ import * as THREE from 'three'
 import {createViewportSync} from './viewport'
 import {compactTextures} from './compact-textures'
 import {armCrashGuard,takeCrash} from './crash-guard'
-import {captureSignal} from './sentry'
+import {breadcrumb, captureSignal} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -33,7 +33,9 @@ import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
-import {prepareMirror, renderMirror, WATER_LAYER} from './look/water'
+import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
+import {invalidateSunShadows} from './look/sun-shadows'
+import {createWebGLRestoreWatchdog, readWebGLDprPenalty, type WebGLRecoveryReport} from './lib/webgl-recovery'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
@@ -41,6 +43,7 @@ import {skyClock} from './ui/sky'
 import {installWorldClock, worldNow, clockSource, clockFailures, worldSnapshot, calibrateWorldClock} from './global-time'
 import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
+import {assertModuleExports,isChunkLoadError} from './lib/chunk-recovery'
 import {recoverFromChunkError} from './ui/update-check'
 import {loadTiles} from './look/tiles'
 import {
@@ -159,12 +162,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let onResizeReady:(()=>void)|undefined
   let notifyToast:((text:string,ms?:number)=>void)|undefined
   let contextLostBanner: HTMLDivElement | null = null
-  const showContextLostBanner = () => {
-    if (contextLostBanner) return
+  const showContextLostBanner = (message = '画面上下文已中断，正在恢复…') => {
+    if (contextLostBanner) {
+      const span = contextLostBanner.querySelector('span')
+      if (span) span.textContent = message
+      return
+    }
     const bar = document.createElement('div')
     bar.className = 'update-pill show'
     bar.setAttribute('role', 'alert')
-    bar.innerHTML = '<i aria-hidden="true">!</i><span>画面上下文已中断，正在恢复…</span><b role="button" tabindex="0">刷新</b>'
+    bar.innerHTML = '<i aria-hidden="true">!</i><span></span><b role="button" tabindex="0">刷新</b>'
+    const span = bar.querySelector('span')
+    if (span) span.textContent = message
     const reload = () => location.reload()
     bar.querySelector('b')?.addEventListener('click', reload)
     bar.querySelector('b')?.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') reload() })
@@ -175,18 +184,50 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     contextLostBanner?.remove()
     contextLostBanner = null
   }
+  const faultAllowed = import.meta.env.DEV || params.has('verify')
+  const restoreTimeoutParam = faultAllowed ? Number(params.get('restoreTimeoutMs')) : NaN
+  const restoreTimeoutMs = Number.isFinite(restoreTimeoutParam) && restoreTimeoutParam >= 200 ? restoreTimeoutParam : undefined
+  let saveStateBeforeReload: (() => void) | undefined
+  let downgradeForContextLoss: ((lossesInWindow: number) => boolean) | undefined
+  let readQuality: () => string = () => 'unknown'
+  let readDpr: () => number = () => 1
+  const webglWatchdog = createWebGLRestoreWatchdog({
+    timeoutMs: restoreTimeoutMs,
+    storage: typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    isVisible: () => document.visibilityState !== 'hidden',
+    getQuality: () => readQuality(),
+    getDpr: () => readDpr(),
+    onDowngrade: (losses) => downgradeForContextLoss?.(losses) ?? false,
+    onBeforeReload: () => saveStateBeforeReload?.(),
+    reload: () => location.reload(),
+    onManualFallback: () => {
+      showContextLostBanner('画面未能自动恢复，请点击刷新')
+    },
+    onReport(report: WebGLRecoveryReport) {
+      breadcrumb('webglRecovery', { ...report })
+      captureSignal('webgl_recovery', { ...report })
+    },
+  })
+  document.addEventListener('visibilitychange', () => {
+    webglWatchdog.setVisible(document.visibilityState !== 'hidden')
+  })
   const glGuard = createWebGLContextGuard(renderer, {
     onLost() {
       walkProgramsReady = false
       showContextLostBanner()
+      webglWatchdog.onLost()
       console.warn('[webgl] context lost; rendering paused until restored')
     },
     onRestored() {
       walkProgramsReady = false
       hideContextLostBanner()
       onResizeReady?.()
+      invalidateSunShadows()
+      renderer.shadowMap.needsUpdate = true
+      resetWaterMirror()
       openingStream?.batches.restore()
       previous = 0
+      webglWatchdog.onRestored()
       notifyToast?.('画面已恢复', 2400)
       console.info('[webgl] context restored; rendering resumed')
     },
@@ -216,7 +257,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
-  const arrivalReady=import('./arrival-programs').then(module=>warmPrograms(module.arrivalPrograms())).catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error)})
+  const arrivalReady=import('./arrival-programs')
+    .then(module=>warmPrograms(assertModuleExports<typeof import('./arrival-programs')>(module,'./arrival-programs',['arrivalPrograms']).arrivalPrograms()))
+    .catch(error=>{console.warn('Arrival warmup unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
   const [left,top,width,depth] = bounds.extent
   scene.add(freezeStatic(outerGround(bounds.extent)))
   // IDOK-105: choose the opening camera pose. The camera is NOT touched here — `flight()` below sets
@@ -242,7 +285,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
   const prefetchWalk = ()=>{
-    walkModPromise ??= import('./walk').then(mod=>{void mod.preloadWalk();return mod}).catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error);throw error})
+    walkModPromise ??= import('./walk')
+      .then(mod=>{
+        const checked=assertModuleExports<typeof import('./walk')>(mod,'./walk',['preloadWalk','walk'])
+        void checked.preloadWalk()
+        return checked
+      })
+      .catch(error=>{walkModPromise=undefined;void recoverFromChunkError(error,{force:isChunkLoadError(error)});throw error})
     return walkModPromise
   }
   if(soloStart||params.get('mode')==='walk'||params.has('spawn')) void prefetchWalk()
@@ -272,11 +321,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ? Math.min(Math.max(forcedDprParam, 0.5), 2)
     : null
   const adaptiveDprEnabled = forcedDpr === null && (dprQuery === 'auto' || !params.has('verify'))
+  let webglDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
   function dprBounds() {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
-    const max = Math.min(native, touchUi() ? 1.25 : 1.5)
-    return {min: Math.min(1, max), max}
+    const baseMax = Math.min(native, touchUi() ? 1.25 : 1.5)
+    const max = Math.max(0.5, baseMax - webglDprPenalty)
+    return {min: Math.min(0.75, max), max}
   }
   let currentDpr = dprBounds().max
   let dprWinSum = 0, dprWinCount = 0, dprLastAdjust = 0
@@ -285,6 +336,31 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if (Math.abs(rounded - currentDpr) < 0.01) return
     currentDpr = rounded
     renderer.setPixelRatio(currentDpr)
+  }
+  readQuality = () => gfx.quality
+  readDpr = () => currentDpr
+  downgradeForContextLoss = () => {
+    let changed = false
+    const nextPenalty = Math.max(
+      webglDprPenalty,
+      readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null),
+      0.25,
+    )
+    if (nextPenalty > webglDprPenalty) {
+      webglDprPenalty = nextPenalty
+      changed = true
+    }
+    if (gfx.quality === 'high') { gfx.select('mid'); changed = true }
+    else if (gfx.quality === 'mid') { gfx.select('low'); changed = true }
+    if (forcedDpr === null) {
+      const {min, max} = dprBounds()
+      const lowered = Math.min(max, Math.max(min, Math.round((currentDpr - 0.25) * 20) / 20))
+      if (lowered < currentDpr - 0.01) {
+        applyDpr(lowered)
+        changed = true
+      }
+    }
+    return changed
   }
   const viewportSize=new THREE.Vector2()
   function resize() {
@@ -309,7 +385,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stats = {firstMs:0,readyMs:0,openingRingMs:0,firstWorldBytes:0,ms:0,calls:0,shadowCasters:0,frame:0,loaded:0,pending:0,visited:0,failures:0,
     geometries:0,textures:0,dpr:currentDpr}
   function markFirstFrame(){
-    void import('./look/post').then(module=>{post=module.mainPass(renderer,scene,camera,light,gfx)}).catch(error=>console.warn('Graphics effects unavailable',error))
+    void import('./look/post')
+      .then(module=>{post=assertModuleExports<typeof import('./look/post')>(module,'./look/post',['mainPass']).mainPass(renderer,scene,camera,light,gfx)})
+      .catch(error=>{console.warn('Graphics effects unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     first=performance.now()
     stats.firstMs=first
     measureFirstWorldBytes(first,total=>{stats.firstWorldBytes=total})
@@ -332,7 +410,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     await new Promise<void>(resolve=>{
       let rendered=false
       glGuard.setLoop(now=>{
-        if(glGuard.lost)return
+        if(glGuard.lost||isRendererContextLost(renderer))return
         viewport.sync()
         if(rendered && !first){
           markFirstFrame()
@@ -344,8 +422,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         controls(elapsed/1000)
         updateAtmosphere(now,elapsed)
         openingStream?.updateBatches(camera.position)
-        renderer.info.reset();drawMain()
-        rendered=true
+        renderer.info.reset()
+        try{
+          drawMain()
+          rendered=true
+        }catch(error){
+          if(glGuard.lost||isRendererContextLost(renderer)){
+            try{renderer.setRenderTarget(null)}catch{/**/}
+            return
+          }
+          throw error
+        }
       })
     })
   }
@@ -397,8 +484,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function ensureLandmarks(){
     if(!manifest.landmarks?.length) return Promise.resolve()
     landmarksPromise ??= import('./landmarks').then(module=>{
-      cullLandmarks=module.landmarkCulling(stream)
-      stream.updateLandmarks=module.landmarkStream(scene,renderer,manifest.landmarks!,stream.landmarks,{
+      const checked=assertModuleExports<typeof import('./landmarks')>(module,'./landmarks',['landmarkCulling','landmarkStream'])
+      cullLandmarks=checked.landmarkCulling(stream)
+      stream.updateLandmarks=checked.landmarkStream(scene,renderer,manifest.landmarks!,stream.landmarks,{
         collisionLandmarks:stream.collisionLandmarks,
         camera,
         onMount:group=>cullLandmarks?.warm(group),
@@ -527,10 +615,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
           }
         }
         cover.progress(1)
-        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>module.startCards(params.has('verify'))).catch(()=>{})}
+        if(!checkedCards){checkedCards=true; void import('./ui/update-cards').then(module=>assertModuleExports<typeof import('./ui/update-cards')>(module,'./ui/update-cards',['startCards']).startCards(params.has('verify'))).catch(()=>{})}
       }
       return completed
-    }catch(error){completed=false;if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false;throw error}
+    }catch(error){
+      completed=false
+      if(isAbortError(error)||(signal.aborted&&isAbortError(signal.reason)))return false
+      if(isChunkLoadError(error)){
+        void recoverFromChunkError(error,{force:true})
+        if(reason.startsWith('solo'))throw error
+        return false
+      }
+      throw error
+    }
     finally{clearTimeout(deadline);controller.abort(createExpectedAbort('land-done'));operation('teleport',start,completed);switching=false;showMode();if(!parent)await cover.done()}
   }
   async function landSolo(initial:boolean) {
@@ -577,10 +674,21 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
     }
     titleTransition?.signal.throwIfAborted()
-    const point = !initial||fresh||mpEnabled() ? plazaSpawn : gate
-    if(await walkTo(point.x,point.z,point.yaw,'solo'))return
-    titleTransition?.signal.throwIfAborted()
-    if(await walkTo(gate.x,gate.z,gate.yaw,'solo-fallback'))return
+    const primary = !initial||fresh||mpEnabled() ? plazaSpawn : gate
+    const rawCandidates: Array<{x:number; z:number; yaw:number; reason:string}> = [
+      {...primary, reason:'solo'},
+      {...gate, reason:'solo-fallback'},
+      ...(presets.zhengyang?.walk ? [{...presets.zhengyang.walk, reason:'solo-fallback-2'}] : []),
+    ]
+    const candidates: typeof rawCandidates = []
+    for(const cand of rawCandidates){
+      if(candidates.length>=3)break
+      if(!candidates.some(c=>Math.hypot(c.x-cand.x,c.z-cand.z)<1))candidates.push(cand)
+    }
+    for(const cand of candidates){
+      titleTransition?.signal.throwIfAborted()
+      if(await walkTo(cand.x,cand.z,cand.yaw,cand.reason))return
+    }
     titleTransition?.signal.throwIfAborted()
     const cause=walker?.lastEnterFailure?.()
     if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
@@ -1108,7 +1216,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       }
       resolve()
     }))},
-    ...(params.has('verify')?{redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');drawMain()}}:{}),
+    ...(params.has('verify')?{
+      redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');draw()},
+      webglHealth(){return {lost:glGuard.lost||isRendererContextLost(renderer),lostCount:glGuard.lostCount,restoredCount:glGuard.restoredCount,hasPost:Boolean(post),frame,waitingRestore:webglWatchdog.waiting,quality:gfx.quality,dpr:currentDpr}},
+      injectWebGLContextLoss:(restoreDelayMs=800)=>triggerWebGLContextLoss(restoreDelayMs),
+      restoreWebGLContext:()=>restoreWebGLContext(),
+      lastWebGLRecoveryReport:()=>webglWatchdog.lastReport,
+    }:{}),
     resume(){previous=0;glGuard.setLoop(animate)},
     probeFoot(){
       const ray = new THREE.Raycaster(camera.position,new THREE.Vector3(0,-1,0))
@@ -1136,22 +1250,60 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     saveLastViewNow:()=>host.lastView().then(saveLastView),
     readLastViewNow:()=>readLastView(),
     applyLastViewNow:(view:FeedbackView)=>getPlayMode()==='solo'?{ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}:restoreOpening(view)}})
+  const faultParam = faultAllowed ? params.get('fault') : null
+  const faultNoRestore = faultAllowed && params.has('noRestore')
+  let faultWebglTriggered = false
+  let activeLoseExt: { loseContext?: () => void; restoreContext?: () => void } | null = null
+  function restoreWebGLContext(){
+    if (activeLoseExt && typeof activeLoseExt.restoreContext === 'function') {
+      try { activeLoseExt.restoreContext() } catch (err) { console.warn('[webgl] restoreContext failed', err) }
+      return 'ext' as const
+    }
+    renderer.domElement.dispatchEvent(new Event('webglcontextrestored'))
+    return 'synthetic' as const
+  }
+  function triggerWebGLContextLoss(restoreDelayMs = 800){
+    const canvas = renderer.domElement
+    const gl = renderer.getContext()
+    const ext = gl?.getExtension?.('WEBGL_lose_context') as { loseContext?: () => void; restoreContext?: () => void } | null
+    if (ext && typeof ext.loseContext === 'function') {
+      activeLoseExt = ext
+      ext.loseContext()
+      if (restoreDelayMs > 0) window.setTimeout(() => restoreWebGLContext(), restoreDelayMs)
+      return 'ext' as const
+    }
+    activeLoseExt = null
+    canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }))
+    if (restoreDelayMs > 0) window.setTimeout(() => restoreWebGLContext(), restoreDelayMs)
+    return 'synthetic' as const
+  }
+  // Outermost frame boundary guard: a WebGL context can drop mid-frame before the async
+  // webglcontextlost event fires (especially WebKit shaderSource). Discard the frame and
+  // reset the render target iff context is lost; otherwise rethrow untouched.
   function draw(){
-    if(glGuard.lost)return
-    if(xxg.render()||szj.render())return
-    renderer.info.reset()
-    base.update(camera,heli.phase==='cruise')
-    const metrics=stream.metrics
-    const ground=!!walker?.active && !cinema
-    const mirror=prepareMirror(camera,flags.noMirror||frame<2,ground?walker?.waterSightBlocked:undefined)
-    cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
-    peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
-    if(Number.isFinite(mirror))cullLandmarks?.pass(true)
-    // Reuse the last reflection while tiles are still streaming: pending work is exactly when the
-    // mirror costs the most, and a frame-old reflection is invisible under the ripple distortion.
-    renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
-    cullLandmarks?.pass(false)
-    drawMain()
+    if(glGuard.lost||isRendererContextLost(renderer))return
+    try{
+      if(xxg.render()||szj.render())return
+      renderer.info.reset()
+      base.update(camera,heli.phase==='cruise')
+      const metrics=stream.metrics
+      const ground=!!walker?.active && !cinema
+      const mirror=prepareMirror(camera,flags.noMirror||frame<2,ground?walker?.waterSightBlocked:undefined)
+      cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
+      peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
+      if(Number.isFinite(mirror))cullLandmarks?.pass(true)
+      // Reuse the last reflection while tiles are still streaming: pending work is exactly when the
+      // mirror costs the most, and a frame-old reflection is invisible under the ripple distortion.
+      renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
+      cullLandmarks?.pass(false)
+      drawMain()
+    }catch(error){
+      if(glGuard.lost||isRendererContextLost(renderer)){
+        try{renderer.setRenderTarget(null)}catch{/**/}
+        return
+      }
+      throw error
+    }
   }
   const host:Host={scene,camera,renderer,manifest,stream,peaks,clock,walker:()=>walker,walkTo,draw,refreshMode:showMode,
     captureView:async()=>(await import('./play/feedback-view')).capture(host),
@@ -1171,6 +1323,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') write(true) })
     return write
   })()
+  saveStateBeforeReload = () => {
+    try {
+      if (getPlayMode() === 'solo') saveSolo(true)
+      else persistView?.(true)
+    } catch {
+      // Never block recovery reload on save errors.
+    }
+  }
   const sampleFrame=instrument(renderer,()=>{
     const mode=tour?.map?.active?'map':paused?'menu':walker?.active?(walker.vehicle==='foot'?'walk':'drive'):'fly'
     const position=walker && (mode==='walk'||mode==='drive')?walker.position:camera.position
@@ -1212,7 +1372,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
       if(!first)markFirstFrame()
-      void import('./play').then(mod=>{tour=mod.play(host)}).catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error)})
+      void import('./play')
+        .then(mod=>{tour=assertModuleExports<typeof import('./play')>(mod,'./play',['play']).play(host)})
+        .catch(error=>{console.warn('Play HUD unavailable',error);void recoverFromChunkError(error,{force:isChunkLoadError(error)})})
     }
     if(frame===2) void ensureLandmarks()
     if(frame===2){
@@ -1222,6 +1384,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         void loadCityUpgradeTextures(renderer).catch(error=>console.warn('City upgrade textures unavailable',error))
         syncCityUpgradeProps(true)
       }
+    }
+    if(faultParam==='webgl' && !faultWebglTriggered && ((frame>=5 && post) || frame>=20)){
+      faultWebglTriggered=true
+      triggerWebGLContextLoss(faultNoRestore ? 0 : 800)
     }
     if(frame>0&&!switching&&!anyIndoor) {
       const showTraffic=trafficEnabled(getPlayMode(),trafficOverride)
