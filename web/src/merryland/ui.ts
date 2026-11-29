@@ -1,0 +1,598 @@
+/**
+ * 乐满地旅游专线 UI（山水印）：主城「去站台」小签 + 站台时刻表卡、票根换场幕、园区 HUD 与触屏操控。
+ *
+ * - 样式表按 xiaoxianggang 的做法用 <link> 懒挂（Node --experimental-strip-types 下导入本模块不会撞 CSS 导入）。
+ * - 只读 theme.css 令牌；画布上方不开 backdrop-filter。
+ * - 园区期间：窗口捕获阶段吞掉宿主热键（地图 / 拍照 / 飞行等），只保留 F1–F12 与带 Ctrl/⌘/Alt 的浏览器快捷键。
+ * - DOM 只在文字变化时写，HUD 每帧调用也不触发布局。
+ */
+import { MLD_LINE } from './contract.ts'
+import { departHour } from './schedule.ts'
+
+export interface MldUiHandlers {
+  goToStop(): void
+  board(): void
+  confirmReturn(): void
+  interact(): void
+  key(code: string, down: boolean): boolean
+  look(dx: number, dy: number, touch: boolean): void
+  stick(x: number, y: number): void
+  run(on: boolean): void
+  release(): void
+}
+
+export interface PillView {
+  title: string
+  detail: string
+  countdown: string
+  urgent: boolean
+}
+
+export interface TimelineItem {
+  label: string
+  time: string
+  state: 'done' | 'now' | 'next'
+}
+
+export interface CardView {
+  title: string
+  detail: string
+  countdown: string
+  boardable: boolean
+  urgent: boolean
+  /** 交互提示（如「按 F 上车」）。 */
+  hint: string
+  timeline: readonly TimelineItem[]
+}
+
+export interface HudView {
+  zone: string
+  zoneEn: string
+  clock: string
+  night: boolean
+  /** 交互提示；null 隐藏。 */
+  prompt: string | null
+}
+
+export interface TicketHandle {
+  /** 幕布完全盖住画面。 */
+  readonly covered: Promise<void>
+  status(text: string): void
+  /** 撕票、揭幕。 */
+  reveal(): Promise<void>
+}
+
+export interface MldUi {
+  setPill(view: PillView | null): void
+  setCard(view: CardView | null): void
+  ticket(direction: 'go' | 'back', instant: boolean): TicketHandle
+  showPark(on: boolean): void
+  setHud(view: HudView): void
+  openSheet(open: boolean): void
+  readonly sheetOpen: boolean
+  readonly pointerLocked: boolean
+  dispose(): void
+}
+
+const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag)
+  node.className = cls
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text
+}
+
+function setHidden(node: HTMLElement, hidden: boolean): void {
+  if (node.hidden !== hidden) node.hidden = hidden
+}
+
+const STYLE_ATTR = 'data-mld-style'
+
+function ensureStyle(onReady: () => void): HTMLLinkElement | null {
+  const existing = document.head.querySelector<HTMLLinkElement>(`link[${STYLE_ATTR}="1"]`)
+  if (existing) {
+    onReady()
+    return null
+  }
+  try {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = new URL('./merryland-ui.css', import.meta.url).href
+    link.setAttribute(STYLE_ATTR, '1')
+    link.addEventListener('load', onReady, { once: true })
+    link.addEventListener('error', onReady, { once: true })
+    document.head.append(link)
+    // 兜底：样式迟迟不到也别让 UI 一直隐身。
+    setTimeout(onReady, 1800)
+    return link
+  } catch {
+    onReady()
+    return null
+  }
+}
+
+const PASS_KEYS = /^F\d{1,2}$/
+
+export function createMerrylandUi(h: MldUiHandlers): MldUi {
+  // 两个根：城中小签 / 时刻卡挂 .mld-city-ui（与宿主普通 HUD 同级，压在全屏地图 / 室内 / 拍照之下）；
+  // 票根幕与园区 HUD 挂 .mld-ui（换场 / 园区期间要盖住整个主城）。
+  const cityRoot = el('div', 'mld-city-ui')
+  const root = el('div', 'mld-ui')
+  // 样式表到位前整层隐身（内联，CSS 还没来时也生效），避免无样式闪一下。
+  for (const r of [cityRoot, root]) {
+    r.dataset.ready = '0'
+    r.style.visibility = 'hidden'
+  }
+  let styleLink: HTMLLinkElement | null = null
+  styleLink = ensureStyle(() => {
+    for (const r of [cityRoot, root]) {
+      r.dataset.ready = '1'
+      r.style.removeProperty('visibility')
+    }
+  })
+
+  // ── 主城：去站台小签 ─────────────────────────────────────────────────
+  const pill = el('button', 'mld-pill')
+  pill.type = 'button'
+  pill.hidden = true
+  const pillSeal = el('span', 'mld-seal mld-pill__seal', '游')
+  const pillText = el('span', 'mld-pill__text')
+  const pillTitle = el('b', 'mld-pill__title')
+  const pillDetail = el('em', 'mld-pill__detail')
+  pillText.append(pillTitle, pillDetail)
+  const pillCount = el('span', 'mld-pill__count')
+  pill.append(pillSeal, pillText, pillCount)
+  pill.addEventListener('click', () => h.goToStop())
+
+  // ── 主城：站台时刻表卡 ───────────────────────────────────────────────
+  const card = el('section', 'mld-card')
+  card.hidden = true
+  card.setAttribute('role', 'region')
+  card.setAttribute('aria-label', `${MLD_LINE.name}时刻表`)
+  const cardHead = el('header', 'mld-card__head')
+  const cardSeal = el('span', 'mld-seal mld-card__seal', '乐')
+  const cardHeadText = el('div', 'mld-card__headtext')
+  cardHeadText.append(el('h2', 'mld-card__name', MLD_LINE.name), el('p', 'mld-card__route', `${MLD_LINE.from} → ${MLD_LINE.to}`))
+  cardHead.append(cardSeal, cardHeadText)
+  const cardStatus = el('div', 'mld-card__status')
+  const cardPhase = el('span', 'mld-card__phase')
+  const cardCount = el('span', 'mld-card__count')
+  cardStatus.append(cardPhase, cardCount)
+  const cardDetail = el('p', 'mld-card__detail')
+  const cardLine = el('ol', 'mld-card__timeline')
+  const cardNote = el('p', 'mld-card__note', `每日一班 ${String(departHour).padStart(2, '0')}:00 准点发车 · 园内随时可乘返程专线`)
+  // div 而非 footer：hud.css 对裸 <footer>（署名胶囊）有全局 fixed / 玻璃底 / opacity 样式。
+  const cardFoot = el('div', 'mld-card__foot')
+  const cardHint = el('span', 'mld-card__hint')
+  const cardBoard = el('button', 'mld-btn mld-btn--seal mld-card__board', '上车 · 前往乐满地')
+  cardBoard.type = 'button'
+  cardBoard.addEventListener('click', () => h.board())
+  cardFoot.append(cardHint, cardBoard)
+  card.append(cardHead, cardStatus, cardDetail, cardLine, cardNote, cardFoot)
+  let lastTimeline = ''
+
+  // ── 票根换场幕 ───────────────────────────────────────────────────────
+  const veil = el('div', 'mld-veil')
+  veil.hidden = true
+  veil.setAttribute('aria-hidden', 'true')
+  const hills = el('div', 'mld-veil__hills')
+  const ticket = el('div', 'mld-ticket')
+  const tMain = el('div', 'mld-ticket__main')
+  const tLine = el('p', 'mld-ticket__line', `${MLD_LINE.name} · ${MLD_LINE.en}`)
+  const tRoute = el('div', 'mld-ticket__route')
+  const tFrom = el('span', 'mld-ticket__stop')
+  const tTrack = el('span', 'mld-ticket__track')
+  const tBus = el('i', 'mld-ticket__bus')
+  tTrack.append(tBus)
+  const tTo = el('span', 'mld-ticket__stop')
+  tRoute.append(tFrom, tTrack, tTo)
+  const tMeta = el('p', 'mld-ticket__meta')
+  tMain.append(tLine, tRoute, tMeta)
+  const tStub = el('div', 'mld-ticket__stub')
+  const tStamp = el('span', 'mld-ticket__stamp', '乐满地')
+  const tStubText = el('p', 'mld-ticket__stubtext', '副券')
+  tStub.append(tStamp, tStubText)
+  ticket.append(tMain, tStub)
+  const veilStatus = el('p', 'mld-veil__status')
+  veil.append(hills, ticket, veilStatus)
+
+  // ── 园区 HUD ─────────────────────────────────────────────────────────
+  const park = el('div', 'mld-park')
+  park.hidden = true
+  const layer = el('div', 'mld-park__layer')
+  const zone = el('div', 'mld-zone')
+  const zoneSeal = el('span', 'mld-seal mld-zone__seal', '园')
+  const zoneText = el('div', 'mld-zone__text')
+  const zoneName = el('b', 'mld-zone__name')
+  const zoneEn = el('em', 'mld-zone__en')
+  zoneText.append(zoneName, zoneEn)
+  const zoneClock = el('span', 'mld-zone__clock')
+  zone.append(zoneSeal, zoneText, zoneClock)
+  const back = el('button', 'mld-btn mld-return')
+  back.type = 'button'
+  back.append(el('span', 'mld-return__glyph', '⇠'), el('span', 'mld-return__text', '返程回桂林'))
+  back.addEventListener('click', () => openSheet(true))
+  const prompt = el('div', 'mld-prompt')
+  prompt.hidden = true
+  const promptKey = el('kbd', 'mld-key', 'F')
+  const promptText = el('span', 'mld-prompt__text')
+  prompt.append(promptKey, promptText)
+  const keys = el('div', 'mld-keys')
+  const keyItem = (k: string, label: string) => {
+    const item = el('span', 'mld-keys__item')
+    for (const part of k.split(' ')) item.append(el('kbd', 'mld-key', part))
+    item.append(el('span', 'mld-keys__label', label))
+    return item
+  }
+  keys.append(
+    keyItem('W A S D', '行走'),
+    keyItem('Shift', '跑'),
+    keyItem('拖拽', '转头'),
+    keyItem('双击', '锁定视角'),
+    keyItem('F', '互动'),
+    keyItem('Esc', '返程'),
+  )
+  const stick = el('div', 'mld-stick')
+  const knob = el('i', 'mld-stick__knob')
+  stick.append(knob)
+  const runBtn = el('button', 'mld-touch mld-touch--run', '跑')
+  runBtn.type = 'button'
+  runBtn.setAttribute('aria-pressed', 'false')
+  const actBtn = el('button', 'mld-touch mld-touch--act', '乘车')
+  actBtn.type = 'button'
+  actBtn.hidden = true
+  const sheet = el('div', 'mld-sheet')
+  sheet.hidden = true
+  sheet.setAttribute('role', 'dialog')
+  sheet.setAttribute('aria-modal', 'true')
+  sheet.setAttribute('aria-label', '返程回桂林')
+  const sheetPaper = el('div', 'mld-sheet__paper')
+  const sheetTitle = el('h2', 'mld-sheet__title', '返程回桂林')
+  const sheetBody = el('p', 'mld-sheet__body', `${MLD_LINE.name}返程车随到随走，送你回到${MLD_LINE.from}站台。`)
+  const sheetActions = el('div', 'mld-sheet__actions')
+  const stay = el('button', 'mld-btn mld-btn--ghost', '继续游园')
+  stay.type = 'button'
+  const go = el('button', 'mld-btn mld-btn--seal', '返程')
+  go.type = 'button'
+  sheetActions.append(stay, go)
+  sheetPaper.append(sheetTitle, sheetBody, sheetActions)
+  sheet.append(sheetPaper)
+  stay.addEventListener('click', () => openSheet(false))
+  go.addEventListener('click', () => {
+    openSheet(false)
+    h.confirmReturn()
+  })
+  sheet.addEventListener('pointerdown', e => {
+    if (e.target === sheet) openSheet(false)
+  })
+  park.append(layer, zone, back, prompt, keys, stick, runBtn, actBtn, sheet)
+
+  cityRoot.append(pill, card)
+  root.append(park, veil)
+  document.body.append(cityRoot, root)
+
+  // ── 园区输入 ─────────────────────────────────────────────────────────
+  let parkOn = false
+  let sheetOpen = false
+  let locked = false
+  let lockChangedAt = 0
+  let lookId: number | null = null
+  let lookX = 0
+  let lookY = 0
+  let stickId: number | null = null
+  let running = false
+
+  const markTouch = (touch: boolean) => {
+    const v = touch ? '1' : '0'
+    if (root.dataset.touch !== v) root.dataset.touch = v
+  }
+  markTouch(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches)
+
+  function openSheet(open: boolean): void {
+    if (open === sheetOpen) return
+    sheetOpen = open
+    setHidden(sheet, !open)
+    if (open) {
+      h.release()
+      if (document.pointerLockElement) document.exitPointerLock()
+      go.focus({ preventScroll: true })
+    } else if (document.activeElement instanceof HTMLElement && sheet.contains(document.activeElement)) {
+      document.activeElement.blur()
+    }
+  }
+
+  const textTarget = (t: EventTarget | null) => t instanceof Element && !!t.closest('input,textarea,select,[contenteditable]')
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!parkOn) return
+    if (PASS_KEYS.test(e.key) || e.ctrlKey || e.metaKey || e.altKey) return
+    if (textTarget(e.target)) return
+    e.stopPropagation()
+    if (e.code === 'Escape') {
+      e.preventDefault()
+      // 刚由 Esc 退出指针锁定的那一下不弹返程确认。
+      if (locked || performance.now() - lockChangedAt < 250) return
+      openSheet(!sheetOpen)
+      return
+    }
+    if (sheetOpen) {
+      if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+        e.preventDefault()
+        openSheet(false)
+        h.confirmReturn()
+      }
+      return
+    }
+    if (e.code === 'KeyF' || e.code === 'KeyE' || e.code === 'Enter') {
+      e.preventDefault()
+      if (!e.repeat) h.interact()
+      return
+    }
+    if (h.key(e.code, true) || e.code === 'Space') e.preventDefault()
+  }
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (!parkOn) return
+    if (PASS_KEYS.test(e.key)) return
+    // 松键一律转给玩家（按住 W 时按了 Ctrl 也要能松开）。
+    if (h.key(e.code, false)) e.preventDefault()
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation()
+  }
+  const onBlur = () => {
+    h.release()
+    lookId = null
+    resetStick()
+  }
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') onBlur()
+  }
+  const onLockChange = () => {
+    locked = document.pointerLockElement === layer
+    lockChangedAt = performance.now()
+    root.dataset.locked = locked ? '1' : '0'
+  }
+  const onMouseMove = (e: MouseEvent) => {
+    if (!parkOn || !locked || sheetOpen) return
+    h.look(e.movementX, e.movementY, false)
+  }
+
+  layer.addEventListener('pointerdown', e => {
+    if (!parkOn || sheetOpen) return
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    markTouch(e.pointerType === 'touch' || e.pointerType === 'pen')
+    if (locked || lookId !== null) return
+    lookId = e.pointerId
+    lookX = e.clientX
+    lookY = e.clientY
+    try {
+      layer.setPointerCapture(e.pointerId)
+    } catch {
+      /* 指针已失效 */
+    }
+    e.preventDefault()
+  })
+  layer.addEventListener('pointermove', e => {
+    if (e.pointerId !== lookId || locked) return
+    const dx = e.clientX - lookX
+    const dy = e.clientY - lookY
+    lookX = e.clientX
+    lookY = e.clientY
+    if (dx || dy) h.look(dx, dy, e.pointerType !== 'mouse')
+  })
+  const endLook = (e: PointerEvent) => {
+    if (e.pointerId === lookId) lookId = null
+  }
+  layer.addEventListener('pointerup', endLook)
+  layer.addEventListener('pointercancel', endLook)
+  layer.addEventListener('dblclick', () => {
+    if (!parkOn || sheetOpen || root.dataset.touch === '1') return
+    try {
+      const req = layer.requestPointerLock() as unknown
+      if (req instanceof Promise) req.catch(() => {})
+    } catch {
+      /* 浏览器拒绝指针锁定：拖拽转头照常可用 */
+    }
+  })
+  layer.addEventListener('contextmenu', e => e.preventDefault())
+
+  // 摇杆：按下处即中心偏移，半径 52 px。
+  const STICK_R = 52
+  let stickCx = 0
+  let stickCy = 0
+  function resetStick(): void {
+    stickId = null
+    knob.style.transform = ''
+    stick.dataset.active = '0'
+    h.stick(0, 0)
+  }
+  stick.addEventListener('pointerdown', e => {
+    if (!parkOn || sheetOpen || stickId !== null) return
+    markTouch(true)
+    const r = stick.getBoundingClientRect()
+    stickCx = r.left + r.width / 2
+    stickCy = r.top + r.height / 2
+    stickId = e.pointerId
+    stick.dataset.active = '1'
+    try {
+      stick.setPointerCapture(e.pointerId)
+    } catch {
+      /* noop */
+    }
+    moveStick(e)
+    e.preventDefault()
+  })
+  function moveStick(e: PointerEvent): void {
+    let dx = e.clientX - stickCx
+    let dy = e.clientY - stickCy
+    const len = Math.hypot(dx, dy)
+    if (len > STICK_R) {
+      dx *= STICK_R / len
+      dy *= STICK_R / len
+    }
+    knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`
+    // 8 px 死区，外圈 ≥ 92% 视为全速。
+    const m = Math.hypot(dx, dy) / STICK_R
+    const k = m < 0.15 ? 0 : Math.min(1, (m - 0.15) / 0.77) / Math.max(m, 1e-3)
+    h.stick((dx / STICK_R) * k, (-dy / STICK_R) * k)
+  }
+  stick.addEventListener('pointermove', e => {
+    if (e.pointerId === stickId) moveStick(e)
+  })
+  const endStick = (e: PointerEvent) => {
+    if (e.pointerId === stickId) resetStick()
+  }
+  stick.addEventListener('pointerup', endStick)
+  stick.addEventListener('pointercancel', endStick)
+
+  runBtn.addEventListener('click', () => {
+    running = !running
+    runBtn.setAttribute('aria-pressed', running ? 'true' : 'false')
+    h.run(running)
+  })
+  actBtn.addEventListener('click', () => h.interact())
+
+  window.addEventListener('keydown', onKeyDown, true)
+  window.addEventListener('keyup', onKeyUp, true)
+  window.addEventListener('blur', onBlur)
+  document.addEventListener('visibilitychange', onVisibility)
+  document.addEventListener('pointerlockchange', onLockChange)
+  document.addEventListener('mousemove', onMouseMove)
+
+  // ── 视图写入 ─────────────────────────────────────────────────────────
+  let lastPill = ''
+  let lastCard = ''
+  let lastHud = ''
+
+  return {
+    setPill(view) {
+      if (!view) {
+        setHidden(pill, true)
+        lastPill = ''
+        return
+      }
+      const key = `${view.title}|${view.detail}|${view.countdown}|${view.urgent}`
+      if (key === lastPill && !pill.hidden) return
+      lastPill = key
+      setText(pillTitle, view.title)
+      setText(pillDetail, view.detail)
+      setText(pillCount, view.countdown)
+      pill.dataset.urgent = view.urgent ? '1' : '0'
+      pill.setAttribute('aria-label', `${view.title}，${view.detail}，${view.countdown}`)
+      setHidden(pill, false)
+    },
+    setCard(view) {
+      if (!view) {
+        setHidden(card, true)
+        lastCard = ''
+        return
+      }
+      const key = `${view.title}|${view.detail}|${view.countdown}|${view.boardable}|${view.urgent}|${view.hint}`
+      if (key !== lastCard || card.hidden) {
+        lastCard = key
+        setText(cardPhase, view.title)
+        setText(cardCount, view.countdown)
+        setText(cardDetail, view.detail)
+        setText(cardHint, view.hint)
+        card.dataset.urgent = view.urgent ? '1' : '0'
+        card.dataset.boardable = view.boardable ? '1' : '0'
+        cardBoard.disabled = !view.boardable
+        setText(cardBoard, view.boardable ? '上车 · 前往乐满地' : '未到检票时间')
+      }
+      const tl = view.timeline.map(t => `${t.label}${t.time}${t.state}`).join('|')
+      if (tl !== lastTimeline) {
+        lastTimeline = tl
+        cardLine.replaceChildren(
+          ...view.timeline.map(t => {
+            const li = el('li', 'mld-card__step')
+            li.dataset.state = t.state
+            li.append(el('span', 'mld-card__steptime', t.time), el('span', 'mld-card__steplabel', t.label))
+            return li
+          }),
+        )
+      }
+      setHidden(card, false)
+    },
+    ticket(direction, instant) {
+      const going = direction === 'go'
+      setText(tFrom, going ? MLD_LINE.from : MLD_LINE.to)
+      setText(tTo, going ? MLD_LINE.to : MLD_LINE.from)
+      setText(tMeta, going ? `每日 ${String(departHour).padStart(2, '0')}:00 · 自由席 · No.0644` : '返程专线 · 随到随走 · No.0644')
+      setText(veilStatus, going ? '专线驶出桂林，沿桂黄公路北上…' : '返程专线驶回桂林中心广场…')
+      setText(tStamp, going ? '乐满地' : '桂林')
+      veil.dataset.dir = direction
+      veil.dataset.instant = instant ? '1' : '0'
+      veil.classList.remove('is-out', 'is-in')
+      setHidden(veil, false)
+      // 强制回流，让 is-in 的过渡从 0 开始。
+      void veil.offsetWidth
+      veil.classList.add('is-in')
+      const covered = wait(instant ? 180 : 460)
+      return {
+        covered,
+        status(text: string) {
+          setText(veilStatus, text)
+        },
+        async reveal() {
+          veil.classList.add('is-out')
+          await wait(instant ? 200 : 640)
+          veil.classList.remove('is-in', 'is-out')
+          setHidden(veil, true)
+        },
+      }
+    },
+    showPark(on) {
+      parkOn = on
+      setHidden(park, !on)
+      if (on) {
+        setHidden(pill, true)
+        setHidden(card, true)
+        lastPill = lastCard = ''
+      } else {
+        openSheet(false)
+        onBlur()
+        running = false
+        runBtn.setAttribute('aria-pressed', 'false')
+        h.run(false)
+        if (document.pointerLockElement === layer) document.exitPointerLock()
+        lastHud = ''
+      }
+    },
+    setHud(view) {
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}`
+      if (key === lastHud) return
+      lastHud = key
+      setText(zoneName, view.zone)
+      setText(zoneEn, view.zoneEn)
+      setText(zoneClock, view.clock)
+      zone.dataset.night = view.night ? '1' : '0'
+      setHidden(prompt, !view.prompt)
+      setHidden(actBtn, !view.prompt)
+      if (view.prompt) setText(promptText, view.prompt)
+    },
+    openSheet,
+    get sheetOpen() {
+      return sheetOpen
+    },
+    get pointerLocked() {
+      return locked
+    },
+    dispose() {
+      parkOn = false
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVisibility)
+      document.removeEventListener('pointerlockchange', onLockChange)
+      document.removeEventListener('mousemove', onMouseMove)
+      if (document.pointerLockElement === layer) document.exitPointerLock()
+      cityRoot.remove()
+      root.remove()
+      styleLink?.remove()
+      styleLink = null
+    },
+  }
+}

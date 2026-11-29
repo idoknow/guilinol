@@ -133,6 +133,7 @@ import {
 } from './ebike-fx'
 import type {vehicles} from './vehicles'
 import type {DrinksInteractCandidate} from '../drinks'
+import type {MldInteractCandidate} from '../merryland/types.ts'
 import {
   clampToBridgeDutyBounds,
   isInBridgeDutyBounds,
@@ -566,6 +567,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let rides:Awaited<ReturnType<typeof vehicles>>|null=null,loading=false
   let trafficVolunteerActive=false
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
+  // IDOK-644：乐满地旅游专线站台（候选与交互全部由 merryland 运行时提供，这里只转发 F）。
+  let merrylandBridge:{getCandidate():MldInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
   function syncWalkOutfit(w=getGameState().wardrobe){
     outfitController.applyEquipped(trafficVolunteerActive?TRAFFIC_VOLUNTEER_OUTFIT:w.equipped,{
@@ -1107,6 +1110,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const modalOrOverlayBlocked=combat.f.down||!!combat.f.helping||isModalOrOverlayOpen()||document.body.dataset.photo==='on'||!!shopOverlay?.isOpen()||!!trafficDutyRef?.isStoryOpen()||(!!trafficDutyRef?.isTerminalOpen()&&!handoverReady)
     const shopHit=soloEnabled && findNearbyShopTrigger(pos.x,pos.z,footY,{playerInQuietZone:!!quietZone})
     const drinksCand=!shopHit?drinksBridge?.getCandidate()??null:null
+    const merrylandCand=!shopHit&&!drinksCand?merrylandBridge?.getCandidate()??null:null
     const nearShop=shopHit
       ? {shopId:shopHit.shop.shopId,brandName:shopHit.shop.brandName,displayName:shopHit.shop.displayName,distance:shopHit.distance}
       : drinksCand
@@ -1122,7 +1126,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                   : drinksCand.brandName,
             distance: drinksCand.distanceM,
           }
-        : null
+        : merrylandCand
+          ? {shopId:merrylandCand.shopId,brandName:merrylandCand.brandName,displayName:merrylandCand.displayName,distance:merrylandCand.distance}
+          : null
     const serviceHit=soloEnabled && findNearbyServiceBay(pos.x,pos.z,footY,{playerInQuietZone:!!quietZone})
     const nearServiceBay=serviceHit?{shopId:serviceHit.shop.shopId,displayName:serviceHit.shop.displayName,distance:serviceHit.distance}:null
     const crashed=!!crashSession||document.body.dataset.rideCrash==='1'||knockdown.isDown
@@ -1158,6 +1164,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     stopRescue:()=>combat.stop(),
     onOpenShop(shopId){
       if(shopId==='wangcheng_drinks_shop'){drinksBridge?.interact();return}
+      if(shopId==='merryland_bus_stop'){merrylandBridge?.interact();return}
       const shop=getShop(shopId)
       if(!shop)return
       shopOverlay?.openShop(shop.shopId)
@@ -4189,6 +4196,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     getObstacleVolumeIds:()=>sim.getObstacleVolumeIds(),
     get figure(){return figure},
     setDrinksBridge(bridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null){drinksBridge=bridge},
+    setMerrylandBridge(bridge:{getCandidate():MldInteractCandidate|null;interact():boolean}|null){merrylandBridge=bridge},
     setTrafficDuty(ctrl:TrafficDutyController|null){trafficDutyRef=ctrl},
     setTrafficVolunteerMode(on:boolean){
       document.body.dataset.tdDutyActive=on?'1':'0'

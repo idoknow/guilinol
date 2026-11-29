@@ -74,6 +74,7 @@ import {mountHotkeys} from './ui/hotkeys'
 import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
 import {mountLazyShizijie} from './shizijie/entry'
+import {mountLazyMerryland,type LazyMerrylandHandle} from './merryland/entry'
 import {shouldMountDrinksShop} from './drinks/site'
 import {isFirstPerson,setViewMode,enterIndoorFirstPerson,leaveIndoorFirstPerson} from './walk/view-mode'
 import {
@@ -224,6 +225,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const [viewX,viewZ,viewWidth,viewDepth] = framing
   let walker:Awaited<ReturnType<typeof import('./walk').walk>>|undefined, switching=false
   let drinks:Awaited<ReturnType<typeof import('./drinks').mountDrinksShop>>|undefined
+  // IDOK-644：乐满地旅游专线（站台常驻、园区上车再加载）；提前声明，loadWalker 的异步回调里不踩 TDZ。
+  let merryland:LazyMerrylandHandle|undefined
+  const merrylandBridge=()=>{const m=merryland;return m?{getCandidate:()=>m.getInteractCandidate(),interact:()=>m.interact()}:null}
   let trafficDuty:TrafficDutyController|undefined
   let cinema=false
   let walkModPromise:Promise<typeof import('./walk')>|undefined
@@ -418,7 +422,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   type Walker=Awaited<ReturnType<typeof import('./walk').walk>>
   let loadingWalker:Promise<Walker>|undefined
-  function loadWalker():Promise<Walker>{return loadingWalker??=prefetchWalk().then(module=>module.walk(scene,camera,renderer.domElement,manifest,stream,peaks,params.has('verify'))).then(player=>{walker=player;player.setDrinksBridge?.(drinks?{getCandidate:()=>drinks!.getInteractCandidate(),interact:()=>drinks!.interact()}:null);player.setTrafficDuty?.(trafficDuty??null);return player}).catch(error=>{loadingWalker=undefined;throw error})}
+  function loadWalker():Promise<Walker>{return loadingWalker??=prefetchWalk().then(module=>module.walk(scene,camera,renderer.domElement,manifest,stream,peaks,params.has('verify'))).then(player=>{walker=player;player.setDrinksBridge?.(drinks?{getCandidate:()=>drinks!.getInteractCandidate(),interact:()=>drinks!.interact()}:null);player.setTrafficDuty?.(trafficDuty??null);player.setMerrylandBridge?.(merrylandBridge());return player}).catch(error=>{loadingWalker=undefined;throw error})}
   let checkedCards=false
   let landingQueue=Promise.resolve()
   function walkTo(x:number,z:number,yaw:number,reason:string,name?:string,request?:AbortSignal,targetY?:number){
@@ -918,6 +922,51 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       })
   }
   const szj = mountLazyShizijie({ ...indoorHost('szj', ensureSzjStairs), bodyFlag: 'szjActive' }, { eager: params.has('szj') })
+  // IDOK-644：乐满地旅游专线。DEV / verify：`?merryland=1|park` 直达园区、`?merryland=bus` 彩排（马上进站）；
+  // 线上 1 / park / bus / stop 一律只去站台（单人 / 执勤中只提示），不绕过每日 16:00 时刻表与站台距离。
+  const merrylandParam = params.get('merryland')
+  const merrylandDebug = import.meta.env.DEV || params.has('verify')
+  const merrylandAutostart =
+    merrylandParam === '1' || merrylandParam === 'park' ? (merrylandDebug ? 'park' : 'stop')
+      : merrylandParam === 'bus' ? (merrylandDebug ? 'rehearsal' : 'stop')
+        : merrylandParam === 'stop' ? 'stop'
+          : null
+  // 执勤（含结算）期间：不弹站台卡、不能上车、不传送（walkTo 跨区会 abandonDuty）。
+  const isOnDuty = () => Boolean(trafficDuty && trafficDuty.getSnapshot().phase !== 'idle')
+  merryland = mountLazyMerryland({
+    renderer,
+    worldScene: scene,
+    worldCamera: camera,
+    getWalker: () => {
+      if (!walker?.active) return null
+      const p = walker.position
+      return { position: { x: p.x, y: p.y - walkConfig.height * 0.5, z: p.z }, yaw: walker.yaw, pitch: walker.pitch, onFoot: walker.vehicle === 'foot' }
+    },
+    groundAt: (x: number, z: number) => stream.groundAt(x, z),
+    walkTo: (x: number, z: number, yaw: number, name: string) => walkTo(x, z, yaw, 'merryland', name),
+    isWorldReady: () =>
+      !switching && !!walker?.active && !heli.active && !document.body.hasAttribute('data-home') &&
+      !isOnDuty() && !xxg.isIndoor() && !szj.isIndoor(),
+    canTravel: () => getPlayMode() === 'tour' && !isOnDuty(),
+    travelBlockedHint: () => (isOnDuty() ? '执勤中无法离开执勤区' : '单人模式请步行或骑车前往中心广场北沿站台'),
+    suspendWorld: () => {
+      walker?.hold(true)
+      walker?.showFigure(false)
+    },
+    resumeWorldAt: async (pt: { x: number; z: number; yaw: number; footY?: number }) => {
+      if (!walker?.active) return walkTo(pt.x, pt.z, pt.yaw, 'merryland-exit')
+      const footY = pt.footY ?? stream.groundAt(pt.x, pt.z)
+      if (footY !== undefined && Number.isFinite(footY) && walker.resumeAt(pt.x, footY, pt.z, pt.yaw)) return true
+      walker.hold(false)
+      walker.showFigure(true)
+      return walker.enter(pt.x, pt.z, pt.yaw, 'merryland-exit', false)
+    },
+    setObstacles: (id, boxes, origin, rotationY) => walker?.setObstacleBoxes(id, boxes, origin, rotationY),
+    removeObstacles: id => walker?.removeObstacleVolume(id),
+    toast: (text: string, ms?: number) => showToast(text, ms),
+    bodyFlag: 'merrylandActive',
+  }, { autostart: merrylandAutostart, debug: merrylandDebug })
+  walker?.setMerrylandBridge?.(merrylandBridge())
   prepareLandingContent=async()=>{
     mifen.step(0)
     const probe=mifen.getProbe() as ReturnType<typeof mifen.getProbe>&{ensureLoaded?:()=>Promise<unknown>}
@@ -948,7 +997,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
-  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},
+  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get merryland(){return merryland?.getProbe()},
     cityUpgrade: {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
@@ -1017,7 +1066,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     applyLastViewNow:(view:FeedbackView)=>getPlayMode()==='solo'?{ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}:restoreOpening(view)}})
   function draw(){
     if(glGuard.lost)return
-    if(xxg.render()||szj.render())return
+    if(xxg.render()||szj.render()||merryland?.render())return
     renderer.info.reset()
     base.update(camera,heli.phase==='cruise')
     const metrics=stream.metrics
@@ -1085,7 +1134,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if((paused||tour?.map?.active)&&frame>2){previous=0;if(!resized)return}
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
-    const anyIndoor=xxg.isIndoor()||szj.isIndoor()
+    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||!!merryland?.isActive()
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active)walker.tick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
     if(frame===1) {
@@ -1135,8 +1184,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       dutyOfficers.update(stepDt)
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
     }
-    if(!szj.isIndoor())xxg.step(stepDt)
-    if(!xxg.isIndoor())szj.step(stepDt)
+    // 乐满地园区期间玩家被挂在站台上，不让地下街入口误判"走进楼梯井"。
+    const inMerryland=!!merryland?.isActive()
+    if(!szj.isIndoor()&&!inMerryland)xxg.step(stepDt)
+    if(!xxg.isIndoor()&&!inMerryland)szj.step(stepDt)
+    if(!xxg.isIndoor()&&!szj.isIndoor())merryland?.step(stepDt)
     persistView?.()
     const renderStart=profiling?performance.now():0
     draw()

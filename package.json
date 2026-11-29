@@ -97,6 +97,7 @@
     "verify:creator": "tsx scripts/verify-creator.mjs",
     "test:mp-spot": "node --import tsx --test scripts/mp-spot-test.mjs",
     "test:emote": "node --experimental-strip-types --test scripts/emote-test.mjs",
+    "test:merryland": "node --experimental-strip-types --test web/src/merryland/merryland.test.mjs",
     "test:rt-aoi": "node scripts/rt-aoi-check.mjs",
     "chat:words:import": "node scripts/chat-words-import.mjs",
     "test:chat": "node --test scripts/chat-test.mjs scripts/chat-lexicon-test.mjs scripts/chat-corpus-test.mjs",

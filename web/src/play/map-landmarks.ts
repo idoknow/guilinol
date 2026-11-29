@@ -4,7 +4,8 @@
 
 export type LandmarkKind = 'hub' | 'scenic' | 'civic' | 'campus'
 
-export type LandmarkRegion = '临桂' | '城西' | '城北' | '城南' | '城东' | '东拓'
+// '中区' 只收不属于景册十景的功能性站点（如 IDOK-644 乐满地旅游专线站台），十景本身仍由 spots 承载。
+export type LandmarkRegion = '中区' | '临桂' | '城西' | '城北' | '城南' | '城东' | '东拓'
 
 export interface MapLandmark {
   id: string
@@ -31,6 +32,22 @@ export const LANDMARK_KIND_LABEL: Record<LandmarkKind, string> = {
 }
 
 export const mapLandmarks: MapLandmark[] = [
+  // ── 中区功能站点 ──
+  {
+    // 与 web/src/merryland/contract.ts MLD_STOP.world 同一点（中心广场北沿铺装环内）。
+    id: 'merryland-express',
+    name: '乐满地旅游专线站台',
+    short: '乐满地专线',
+    glyph: '乐',
+    kind: 'hub',
+    region: '中区',
+    tier: 2,
+    sub: '中心广场北沿 · 每日 16:00 发车往兴安乐满地',
+    keywords: '乐满地旅游专线大巴兴安主题乐园游乐园站台中心广场',
+    x: -828.2,
+    z: 175.0,
+  },
+
   // ── 临桂片区（两江机场、临桂新区、临桂老城） ──
   {
     id: 'liangjiang-airport',
