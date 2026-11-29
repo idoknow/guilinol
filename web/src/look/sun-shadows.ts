@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {env} from './time'
 import type {Options,Tier} from './gfx-state'
+import {isRendererContextLost} from '../shader-warmup'
 
 const blockerFilter=`
   if(uGfxPCSS){
@@ -21,14 +22,18 @@ const blockerFilter=`
     }
     return mix(1.0,coverage/12.0,uShadowStrength);
   }`
+// Shared across context-restore rebuilds of mainPass() so existing materials are never double-patched.
+const shadowHigh={value:false},shadowStrength={value:0.5},shadowPatched=new WeakSet<THREE.Material>()
+
 export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.PerspectiveCamera,light:THREE.DirectionalLight){
   const shadow=light.shadow,anchor=light.target
   scene.add(anchor);renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false
   Object.assign(shadow.camera,{left:-100,right:100,top:100,bottom:-100,near:1,far:480});shadow.camera.updateProjectionMatrix()
   shadow.normalBias=.18;shadow.bias=-.00035
-  const high={value:false},strength={value:0.5},patched=new WeakSet<THREE.Material>()
+  const high=shadowHigh,strength=shadowStrength,patched=shadowPatched
   let frames=Infinity,extent=0,casters=0
   return (tier:Tier,settings:Options['shadow'],focus:THREE.Vector3,cabin=false)=>{
+    if(isRendererContextLost(renderer))return 0
     const active=tier!=='low'&&settings.enabled&&env.sunDir.y>0&&env.night<.99
     light.castShadow=renderer.shadowMap.enabled=active
     if(!active){frames=Infinity;return 0}

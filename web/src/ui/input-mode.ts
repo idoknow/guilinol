@@ -8,20 +8,26 @@ export const TOUCH_UI_QUERY = '(pointer:coarse) and (not (any-pointer:fine))'
 let fingered = false
 
 /** 当前是否用触屏界面。 */
-export const touchUi = () => fingered || matchMedia(TOUCH_UI_QUERY).matches
+export const touchUi = () => fingered || (typeof matchMedia === 'function' && matchMedia(TOUCH_UI_QUERY).matches)
 
 // 兜底（最后一次输入说了算）：媒体查询判成电脑、但玩家真的用手指点了屏幕（触屏笔记本、带笔的平板），切到触屏操作，
 // 免得没法走路；之后又动了鼠标 / 触控板，就切回电脑界面（按键卡回来、摇杆收起）。<html data-touch> 给 CSS 用。
 function set(on: boolean) {
   if (on === fingered) return
   fingered = on
-  if (on) document.documentElement.dataset.touch = '1'
-  else delete document.documentElement.dataset.touch
-  dispatchEvent(new Event('glol:input-mode'))
+  if (typeof document !== 'undefined') {
+    if (on) document.documentElement.dataset.touch = '1'
+    else delete document.documentElement.dataset.touch
+  }
+  if (typeof dispatchEvent === 'function' && typeof Event === 'function') {
+    dispatchEvent(new Event('glol:input-mode'))
+  }
 }
-addEventListener('pointerdown', event => {
-  if (event.pointerType === 'touch' && !matchMedia(TOUCH_UI_QUERY).matches) set(true)
-}, {capture: true, passive: true})
-addEventListener('pointermove', event => {
-  if (fingered && event.pointerType === 'mouse' && (event.movementX || event.movementY)) set(false)
-}, {capture: true, passive: true})
+if (typeof addEventListener === 'function') {
+  addEventListener('pointerdown', event => {
+    if (event.pointerType === 'touch' && !(typeof matchMedia === 'function' && matchMedia(TOUCH_UI_QUERY).matches)) set(true)
+  }, {capture: true, passive: true})
+  addEventListener('pointermove', event => {
+    if (fingered && event.pointerType === 'mouse' && (event.movementX || event.movementY)) set(false)
+  }, {capture: true, passive: true})
+}

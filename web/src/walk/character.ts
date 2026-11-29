@@ -8,6 +8,19 @@ import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
 import {starterDetails} from './starter-details'
 import {starterOutfit, type EquippedOutfit} from '../game/catalog'
+import {fetchValidatedAsset} from '../lib/rapier-wasm'
+
+const GLB_MAGIC = [0x67, 0x6c, 0x54, 0x46] as const
+
+export async function loadGltfAsset(url: string) {
+  const buf = await fetchValidatedAsset(url, {
+    retries: 2,
+    minBytes: 12,
+    expectedMagic: url.toLowerCase().endsWith('.glb') ? GLB_MAGIC : undefined,
+  })
+  const basePath = typeof location !== 'undefined' ? new URL('./', new URL(url, location.href)).href : ''
+  return new GLTFLoader().parseAsync(buf, basePath)
+}
 
 export function currentAvatar() {
   try {
@@ -44,7 +57,7 @@ const models = new Map<string, ReturnType<GLTFLoader['loadAsync']>>()
 export async function characterModel(a: Avatar) {
   let pending = models.get(a.body)
   if (!pending) {
-    pending = new GLTFLoader().loadAsync('./avatar/figure_' + a.body + '.glb')
+    pending = loadGltfAsset('./avatar/figure_' + a.body + '.glb')
     models.set(a.body, pending)
     pending.catch(() => models.delete(a.body))
   }
@@ -78,7 +91,7 @@ function material(color: string) {
 function hairLibrary() {
   let p = models.get('hair')
   if (!p) {
-    p = new GLTFLoader().loadAsync('./avatar/creator-hair.glb')
+    p = loadGltfAsset('./avatar/creator-hair.glb')
     models.set('hair', p)
     p.catch(() => models.delete('hair'))
   }

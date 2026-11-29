@@ -312,8 +312,14 @@ export function createSzjIndoorScene(opts: CreateSzjIndoorSceneOptions = {}): Sz
     if ((st !== 'inside' && st !== 'exiting') || !contentHandle) return false
     syncIndoorCamera()
     if (hostCtx?.renderer) {
+      if (isRendererContextLost(hostCtx.renderer)) return true
       hostCtx.renderer.info.reset()
-      hostCtx.renderer.render(scene, camera)
+      try {
+        hostCtx.renderer.render(scene, camera)
+      } catch (error) {
+        if (!isRendererContextLost(hostCtx.renderer)) throw error
+        return true
+      }
       lastDrawCalls = hostCtx.renderer.info.render.calls
     } else {
       lastDrawCalls = contentHandle.meshCount

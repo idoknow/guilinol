@@ -3,14 +3,20 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { transformSync } from 'esbuild'
 import {
+  clearRapierWasmCache,
   fetchValidatedAsset,
   fetchValidatedWasm,
   hasWasmMagic,
   isHtmlContentType,
+  isRapierResetSupported,
+  loadRapierWasm,
   looksLikeHtmlBytes,
+  registerRapierResetHook,
+  resetRapierWasm,
   setAssetFailureReporter,
   verifyKtx2Transcoder,
 } from '../web/src/lib/rapier-wasm.ts'
+import { transformRapierCompatSource } from '../web/src/lib/rapier-compat-transform.ts'
 
 const VALID_WASM = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]).buffer
 
@@ -100,17 +106,17 @@ test('verifyKtx2Transcoder rejects SPA HTML fallback before KTX2Loader can creat
   assert.equal(looksLikeHtmlBytes(VALID_WASM), false)
 })
 
-test('rapierExternalWasm transform produces valid JS calling __loadRapierWasm inside FC generator', () => {
+test('transformRapierCompatSource externalizes WASM, guards FinalizationRegistry, registers reset hook, and parses cleanly', () => {
   const src = readFileSync('node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs', 'utf8')
-  const inlineBase64 = /oC\.toByteArray\("AGFzbQE[A-Za-z0-9+/=]+"\)(?:\.buffer)?/
-  assert.equal(inlineBase64.test(src), true)
-  const transformed =
-    `import __rapierWasmUrl from './rapier_wasm3d_bg.wasm?url';\n` +
-    `import { loadRapierWasm as __loadRapierWasm } from './web/src/lib/rapier-wasm.ts';\n` +
-    src.replace(inlineBase64, '(yield __loadRapierWasm(__rapierWasmUrl))')
-  assert.equal(transformed.includes('module_or_path:(yield __loadRapierWasm(__rapierWasmUrl))'), true)
+  const code = transformRapierCompatSource(src, './web/src/lib/rapier-wasm.ts')
+  assert.equal(typeof code, 'string')
+  assert.equal(code.includes('module_or_path:(yield __loadRapierWasm(__rapierWasmUrl))'), true)
+  assert.equal(code.includes('__registerRapierResetHook('), true)
+  const frCount = (code.match(/__glolCreateFR\(/g) ?? []).length
+  assert.ok(frCount >= 30, `expected >= 30 wrapped FinalizationRegistry sites, got ${frCount}`)
+  assert.equal(code.includes('AGFzbQE'), false)
   // Ensure esbuild parses the transformed bundle cleanly with zero syntax errors.
-  transformSync(transformed, { loader: 'js' })
+  transformSync(code, { loader: 'js' })
 })
 
 test('fetchValidatedAsset does not retry 4xx, cancels retry wait on abort, and reports failure samples', async () => {
@@ -194,4 +200,67 @@ test('fetchValidatedWasm updates failure reason on network throw without leaking
     setAssetFailureReporter(null)
   }
   assert.equal(reports.length, 0)
+})
+
+test('fetchValidatedAsset validates empty payload & magic bytes and retries twice on transient network/503 failure', async () => {
+  const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 12, 0, 0, 0]).buffer
+  let attempts = 0
+  const buf = await fetchValidatedAsset('./avatar/figure.glb', {
+    retries: 2,
+    retryDelayMs: 1,
+    minBytes: 12,
+    expectedMagic: [0x67, 0x6c, 0x54, 0x46],
+    async fetchFn() {
+      attempts++
+      if (attempts === 1) throw new TypeError('Load failed')
+      if (attempts === 2) return new Response(new Uint8Array(0), { status: 200 })
+      return new Response(GLB, { status: 200, headers: { 'content-type': 'model/gltf-binary' } })
+    },
+  })
+  assert.equal(attempts, 3)
+  assert.equal(buf.byteLength, 12)
+
+  // Magic mismatch rejects cleanly after retry exhaustion.
+  await assert.rejects(
+    () =>
+      fetchValidatedAsset('./textures/road.ktx2', {
+        retries: 0,
+        minBytes: 4,
+        expectedMagic: [0xab, 0x4b, 0x54, 0x58],
+        async fetchFn() {
+          return new Response(new Uint8Array([0x01, 0x02, 0x03, 0x04]), { status: 200 })
+        },
+      }),
+    /invalid binary header/,
+  )
+})
+
+test('loadRapierWasm caches compiled module for offline recovery and resetRapierWasm invokes registered hook', async () => {
+  clearRapierWasmCache()
+  let hookCalls = 0
+  registerRapierResetHook(() => { hookCalls++ })
+  assert.equal(isRapierResetSupported(), true)
+  assert.equal(resetRapierWasm(), true)
+  assert.equal(hookCalls, 1)
+
+  const origFetch = globalThis.fetch
+  let fetchCount = 0
+  globalThis.fetch = async () => {
+    fetchCount++
+    return new Response(VALID_WASM, {
+      status: 200,
+      headers: { 'content-type': 'application/wasm', 'content-length': '8' },
+    })
+  }
+  try {
+    const first = await loadRapierWasm('/assets/rapier-cache-test.wasm')
+    const second = await loadRapierWasm('/assets/rapier-cache-test.wasm')
+    assert.equal(fetchCount, 1)
+    assert.ok(first instanceof WebAssembly.Module || first instanceof ArrayBuffer)
+    assert.equal(second, first)
+  } finally {
+    globalThis.fetch = origFetch
+    registerRapierResetHook(null)
+    clearRapierWasmCache()
+  }
 })

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import R from '@dimforge/rapier3d-compat'
 import {
+  createRapierHealthGuard,
+  createRapierRecoveryController,
   createSafeHeightfieldCollider,
   createSafeTrimeshCollider,
   isFiniteVec3,
   isPositiveFinite,
+  isRapierWasmTrap,
   safeWorldStep,
   sanitizeTrimesh,
 } from '../web/src/walk/rapier-guard.ts'
@@ -181,4 +184,142 @@ test('createSafeHeightfieldCollider scrubs NaN heights, falls back without FIX_I
   })
   assert.equal(skipped, null)
   assert.equal(failures, 1)
+})
+
+test('isRapierWasmTrap classifies WASM unreachable and aliasing errors accurately', () => {
+  assert.equal(isRapierWasmTrap(new WebAssembly.RuntimeError('unreachable')), true)
+  assert.equal(isRapierWasmTrap(new Error('recursive use of an object detected which would lead to unsafe aliasing in rust')), true)
+  assert.equal(isRapierWasmTrap(new Error('null pointer passed to rust')), true)
+  assert.equal(isRapierWasmTrap(new Error('memory access out of bounds')), true)
+  assert.equal(isRapierWasmTrap(new TypeError('Cannot read properties of null')), false)
+  assert.equal(isRapierWasmTrap(null), false)
+})
+
+test('guarded collider builders and safeWorldStep stop immediately on WASM trap without retrying poisoned WASM', () => {
+  const guard = createRapierHealthGuard()
+  const verts = new Float32Array([0, 0, 0, 10, 0, 0, 0, 0, 10])
+  const idx = new Uint32Array([0, 1, 2])
+  let createCalls = 0
+  let stepCalls = 0
+  const mockWorld = {
+    step() { stepCalls++ },
+    createCollider() {
+      createCalls++
+      throw new WebAssembly.RuntimeError('unreachable')
+    },
+  }
+  const mockRapier = {
+    TriMeshFlags: R.TriMeshFlags,
+    HeightFieldFlags: R.HeightFieldFlags,
+    ColliderDesc: {
+      trimesh(_v, _i, flags) { return { _flags: flags, setTranslation() { return this } } },
+      heightfield(_r, _c, _h, _s, flags) { return { _flags: flags, setTranslation() { return this } } },
+    },
+  }
+
+  let failureCount = 0
+  const first = createSafeTrimeshCollider(mockWorld, mockRapier, verts, idx, {
+    flags: R.TriMeshFlags.FIX_INTERNAL_EDGES,
+    label: 'bad-mesh',
+    guard,
+    onFailure() { failureCount++ },
+  })
+  assert.equal(first, null)
+  // Must NOT retry a second time on a poisoned WASM instance.
+  assert.equal(createCalls, 1)
+  assert.equal(failureCount, 1)
+  assert.equal(guard.poisoned, true)
+  assert.equal(guard.poisonCount, 1)
+
+  // Subsequent heightfield build & world.step calls must short-circuit without touching WASM.
+  const second = createSafeHeightfieldCollider(mockWorld, mockRapier, 2, new Float32Array(9), { x: 1, y: 1, z: 1 }, {
+    flags: R.HeightFieldFlags.FIX_INTERNAL_EDGES,
+    label: 'hf-after-poison',
+    guard,
+  })
+  assert.equal(second, null)
+  assert.equal(createCalls, 1)
+
+  const stepOk = safeWorldStep(mockWorld, undefined, { x: 0, y: 0, z: 0 }, 'after-poison', undefined, guard)
+  assert.equal(stepOk, false)
+  assert.equal(stepCalls, 0)
+
+  // Reentrant safeWorldStep inside an active step must be skipped cleanly.
+  guard.reset()
+  let reentrantResult = null
+  const reentrantWorld = {
+    step() {
+      reentrantResult = safeWorldStep(reentrantWorld, undefined, { x: 0, y: 0, z: 0 }, 'nested', undefined, guard)
+    },
+  }
+  const outerOk = safeWorldStep(reentrantWorld, undefined, { x: 0, y: 0, z: 0 }, 'outer', undefined, guard)
+  assert.equal(outerOk, true)
+  assert.equal(reentrantResult, false)
+  assert.equal(guard.inStep, false)
+})
+
+test('createRapierRecoveryController resets WASM, rebuilds world at trusted pose, quarantines repeat labels, and rate-limits', async () => {
+  let resetCalls = 0
+  let initCalls = 0
+  let rebuildCalls = 0
+  let lastPose = null
+  const recovered = []
+  let now = 1_000
+
+  const ctrl = createRapierRecoveryController({
+    now: () => now,
+    maxRecoveriesInWindow: 2,
+    windowMs: 10_000,
+    resetWasm() { resetCalls++ },
+    async initWasm() { initCalls++ },
+    rebuildWorld(pose) {
+      rebuildCalls++
+      lastPose = { ...pose }
+      return { id: rebuildCalls }
+    },
+    onRecovered(world, count, pose) {
+      recovered.push({ world, count, pose })
+    },
+  })
+
+  // First trap on label with FIX_INTERNAL_EDGES strips flag; second trap quarantines label.
+  assert.equal(ctrl.shouldStripFixInternalEdges('tile:0,0'), false)
+  assert.equal(ctrl.shouldSkipLabel('tile:0,0'), false)
+  ctrl.noteLabelTrap('tile:0,0', true)
+  assert.equal(ctrl.shouldStripFixInternalEdges('tile:0,0'), true)
+  assert.equal(ctrl.shouldSkipLabel('tile:0,0'), false)
+  ctrl.noteLabelTrap('tile:0,0', false)
+  assert.equal(ctrl.shouldSkipLabel('tile:0,0'), true)
+
+  // Inject trap and recover.
+  ctrl.guard.markPoisoned('tile:0,0', new WebAssembly.RuntimeError('unreachable'))
+  assert.equal(ctrl.guard.poisoned, true)
+  const [r1, r1Concurrent] = await Promise.all([
+    ctrl.recover('tile:0,0', { x: 12, y: 155, z: -34 }),
+    ctrl.recover('tile:0,0', { x: 12, y: 155, z: -34 }),
+  ])
+  assert.deepEqual(r1, { id: 1 })
+  assert.deepEqual(r1Concurrent, { id: 1 })
+  assert.equal(resetCalls, 1)
+  assert.equal(initCalls, 1)
+  assert.equal(rebuildCalls, 1)
+  assert.deepEqual(lastPose, { x: 12, y: 155, z: -34 })
+  assert.equal(ctrl.guard.poisoned, false)
+  assert.equal(ctrl.recoveryCount, 1)
+  assert.equal(recovered.length, 1)
+
+  // Second recovery within window succeeds; third is rate-limited until window advances.
+  ctrl.guard.markPoisoned('step-2', new WebAssembly.RuntimeError('unreachable'))
+  assert.deepEqual(await ctrl.recover('step-2', { x: 13, y: 155, z: -35 }), { id: 2 })
+  assert.equal(ctrl.recoveryCount, 2)
+
+  ctrl.guard.markPoisoned('step-3', new WebAssembly.RuntimeError('unreachable'))
+  assert.equal(await ctrl.recover('step-3', { x: 14, y: 155, z: -36 }), null)
+  assert.equal(ctrl.recoveryCount, 2)
+
+  // Advance past window: recovery works again.
+  now += 11_000
+  assert.deepEqual(await ctrl.recover('step-4', { x: 15, y: 155, z: -37 }), { id: 3 })
+  assert.equal(ctrl.recoveryCount, 3)
+  assert.equal(ctrl.guard.poisoned, false)
 })

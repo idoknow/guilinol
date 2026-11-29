@@ -18,6 +18,7 @@ import {
   onCityUpgradeShard,
   onCityUpgradeToggle,
 } from './city-upgrade/state'
+import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
   const o = index * 16
@@ -132,6 +133,10 @@ export interface BatchAllocationDiagnostic {
   totalVerts: number
   totalIdx: number
   estimatedBytes: number
+  requestedBytes?: number
+  deviceMemory?: number | null
+  dpr?: number | null
+  downgraded?: boolean
   file?: string
 }
 
@@ -198,6 +203,7 @@ class StaticLayerBatch {
       const nextIdx = totalIdx + iCount
       const estimatedBytes = nextVerts * bytesPerVert + nextIdx * 4
       if(nextVerts > MAX_BATCH_VERTS || nextIdx > MAX_BATCH_INDICES || estimatedBytes > MAX_BATCH_BYTES) {
+        const mem = readMemoryDiagnostics(estimatedBytes)
         const diag: BatchAllocationDiagnostic = {
           reason: 'oversized',
           tiles: [`${entry.tile.x},${entry.tile.z}`],
@@ -205,6 +211,9 @@ class StaticLayerBatch {
           totalVerts: nextVerts,
           totalIdx: nextIdx,
           estimatedBytes,
+          requestedBytes: mem.requestedBytes,
+          deviceMemory: mem.deviceMemory,
+          dpr: mem.dpr,
           file: entry.tile.file,
         }
         console.warn('[batch] skipping oversized tile during rebuild', {
@@ -267,16 +276,28 @@ class StaticLayerBatch {
       this.geom.setIndex(this.idxAttr)
       this.geom.setDrawRange(0,0)
     } catch (error) {
+      const estimatedBytes = totalVerts * bytesPerVert + totalIdx * 4
+      const mem = readMemoryDiagnostics(estimatedBytes)
+      const canDowngrade = isAllocationError(error) && validEntries.length > 1
       const diag: BatchAllocationDiagnostic = {
         reason: 'allocation-failed',
         tiles: validEntries.map(e => `${e.tile.x},${e.tile.z}`),
         chunks: entries.length,
         totalVerts,
         totalIdx,
-        estimatedBytes: totalVerts * bytesPerVert + totalIdx * 4,
+        estimatedBytes,
+        requestedBytes: mem.requestedBytes,
+        deviceMemory: mem.deviceMemory,
+        dpr: mem.dpr,
+        downgraded: canDowngrade,
       }
-      console.warn('[batch] buffer allocation failed; skipping bucket layer', diag, error)
+      console.warn('[batch] buffer allocation failed; ' + (canDowngrade ? 'retrying with halved bucket' : 'skipping bucket layer'), diag, error)
       try { batchErrorReporter?.(diag, error) } catch {}
+      if (canDowngrade) {
+        const half = validEntries.slice(0, Math.max(1, Math.floor(validEntries.length / 2)))
+        this.rebuild(half)
+        return
+      }
       this.geom.dispose()
       this.geom = new THREE.BufferGeometry()
       this.geom.boundingSphere = WORLD_SPHERE

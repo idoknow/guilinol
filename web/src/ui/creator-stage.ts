@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {isRendererContextLost} from '../shader-warmup'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {disposeCharacterParts, previewCharacter} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
@@ -57,6 +58,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   renderer.setPixelRatio(ratio())
   renderer.setClearColor(0x000000, 0)
   const canvas = renderer.domElement
+  let contextLost = isRendererContextLost(renderer)
   host.append(canvas)
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(30, 1, capture ? 0.01 : 0.04, capture ? 20 : 700)
@@ -256,10 +258,11 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (env) env.group.visible = false
     if (model) model.scene.visible = false
     scene.add(s.m.scene)
+    if (contextLost || isRendererContextLost(renderer)) return
     renderer.setScissorTest(true)
     renderer.setScissor(0, 0, tw, th)
     renderer.setViewport(0, 0, tw, th)
-    renderer.render(scene, thumbCam)
+    try { renderer.render(scene, thumbCam) } catch (error) { if (!isRendererContextLost(renderer)) throw error; return }
     const out = document.createElement('canvas')
     out.width = Math.round(tw * pr)
     out.height = Math.round(th * pr)
@@ -335,6 +338,10 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
 
   function draw(now: number) {
+    if (disposed || contextLost || isRendererContextLost(renderer)) {
+      frame = 0
+      return
+    }
     frame = requestAnimationFrame(draw)
     const dt = Math.min(0.08, (now - last) / 1000)
     last = now
@@ -362,7 +369,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (staged) shootStaged()
     camera.updateProjectionMatrix()
     env?.update(dt, camera)
-    renderer.render(scene, camera)
+    try { renderer.render(scene, camera) } catch (error) { if (!isRendererContextLost(renderer)) throw error; return }
     if (model && !drawn) {
       drawn = true
       void pump()
@@ -379,6 +386,21 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     }
   }
   document.addEventListener('visibilitychange', onVisibility)
+  const onContextLost = (event: Event) => {
+    event.preventDefault()
+    contextLost = true
+    cancelAnimationFrame(frame)
+    frame = 0
+  }
+  const onContextRestored = () => {
+    contextLost = false
+    if (!disposed && !document.hidden && !frame) {
+      last = performance.now()
+      frame = requestAnimationFrame(draw)
+    }
+  }
+  canvas.addEventListener('webglcontextlost', onContextLost)
+  canvas.addEventListener('webglcontextrestored', onContextRestored)
 
   // --- 交互：拖拽转身（惯性）、双击复位、滚轮/双指推拉、悬停提亮光环 ---------------------------------------------
   const pointers = new Map<number, {x: number; y: number}>()
@@ -542,6 +564,8 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       cancelAnimationFrame(frame)
       observer.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      canvas.removeEventListener('webglcontextrestored', onContextRestored)
       release()
       model = undefined
       if (staged) {

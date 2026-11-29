@@ -37,13 +37,18 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
   }
 
   function castClear(direction:THREE.Vector3, maxDist:number) {
+    if(sim.poisoned) return maxDist
     let safe = maxDist
     ray.origin.x = focus.x; ray.origin.y = focus.y; ray.origin.z = focus.z
     ray.dir.x = direction.x; ray.dir.y = direction.y; ray.dir.z = direction.z
-    const rayHit = sim.world.castRay(ray,maxDist,true,undefined,undefined,sim.capsule,undefined,filter)
-    if(rayHit) safe = Math.min(safe,Math.max(.12,rayHit.timeOfImpact-cfg.camRadius-.03))
-    const shapeHit = sim.world.castShape(focus,identity,direction,ball,.02,maxDist,false,undefined,undefined,sim.capsule,undefined,filter)
-    if(shapeHit) safe = Math.min(safe,Math.max(.12,shapeHit.time_of_impact-.02))
+    try{
+      const rayHit = sim.world.castRay(ray,maxDist,true,undefined,undefined,sim.capsule,undefined,filter)
+      if(rayHit) safe = Math.min(safe,Math.max(.12,rayHit.timeOfImpact-cfg.camRadius-.03))
+      const shapeHit = sim.world.castShape(focus,identity,direction,ball,.02,maxDist,false,undefined,undefined,sim.capsule,undefined,filter)
+      if(shapeHit) safe = Math.min(safe,Math.max(.12,shapeHit.time_of_impact-.02))
+    }catch(error){
+      if(!sim.handleTrap('camera:castClear',error))throw error
+    }
     return safe
   }
 
@@ -65,10 +70,16 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     const hasStartDeck = sim.hasDeck(figurePos.x,figurePos.z)
     const headCeil = ceilingAt(figurePos.x,figurePos.z,footY)
     if(Number.isFinite(headCeil)) focusY = Math.max(footY+.85,Math.min(focusY,headCeil-.04))
-    ray.origin.x = figurePos.x; ray.origin.y = footY+.55; ray.origin.z = figurePos.z
-    ray.dir.x = 0; ray.dir.y = 1; ray.dir.z = 0
-    const overhead = sim.world.castRay(ray,document.body.hasAttribute('data-aboard')?1.15:.95,false,undefined,undefined,sim.capsule,undefined,filter)
-    if(overhead) focusY = Math.max(footY+.85,Math.min(focusY,footY+.55+overhead.timeOfImpact-cfg.camRadius))
+    if(!sim.poisoned){
+      ray.origin.x = figurePos.x; ray.origin.y = footY+.55; ray.origin.z = figurePos.z
+      ray.dir.x = 0; ray.dir.y = 1; ray.dir.z = 0
+      try{
+        const overhead = sim.world.castRay(ray,document.body.hasAttribute('data-aboard')?1.15:.95,false,undefined,undefined,sim.capsule,undefined,filter)
+        if(overhead) focusY = Math.max(footY+.85,Math.min(focusY,footY+.55+overhead.timeOfImpact-cfg.camRadius))
+      }catch(error){
+        if(!sim.handleTrap('camera:overhead',error))throw error
+      }
+    }
 
     focus.set(figurePos.x,focusY,figurePos.z)
     dir.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch))
@@ -169,11 +180,16 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     lastCeiling = Number.isFinite(finalCeil)?finalCeil+cfg.camRadius-camera.position.y:Infinity
     check.subVectors(camera.position,focus)
     const losLen = check.length()
-    if(losLen>.18) {
+    if(losLen>.18 && !sim.poisoned) {
       check.divideScalar(losLen)
       ray.origin.x = focus.x+check.x*.04; ray.origin.y = focus.y+check.y*.04; ray.origin.z = focus.z+check.z*.04
       ray.dir.x = check.x; ray.dir.y = check.y; ray.dir.z = check.z
-      lastBlocked = !!sim.world.castRay(ray,losLen-.08,false,undefined,undefined,sim.capsule,undefined,filter)
+      try{
+        lastBlocked = !!sim.world.castRay(ray,losLen-.08,false,undefined,undefined,sim.capsule,undefined,filter)
+      }catch(error){
+        lastBlocked = false
+        if(!sim.handleTrap('camera:los',error))throw error
+      }
     } else lastBlocked = false
 
     camera.lookAt(focus)

@@ -3,7 +3,7 @@ import railwayStyle from '../../../pipeline/railway-style.json'
 import {shareAtmosphere} from './atmosphere'
 import {cityUpgradeUniforms} from '../city-upgrade/state'
 import {groundUpgradeUniforms,sharedGroundDetailTexture} from './urban-ground'
-import {verifyKtx2Transcoder} from '../lib/rapier-wasm'
+import {fetchValidatedAsset,verifyKtx2Transcoder} from '../lib/rapier-wasm'
 
 export const tileConfig={enabled:true,radius:400,bump:.35,metres:{wall:4,roof:4,road:3,sidewalk:2,bank:3}}
 type Channel=keyof typeof tileConfig.metres
@@ -17,11 +17,14 @@ export function sharedKtx2Loader(renderer:THREE.WebGLRenderer){
     return new KTX2Loader().setTranscoderPath('./basis/').setWorkerLimit(2).detectSupport(renderer)
   })().catch(error=>{ktx2Promise=null;throw error})
 }
+const KTX2_MAGIC=[0xab,0x4b,0x54,0x58] as const
 export async function loadTiles(renderer:THREE.WebGLRenderer){
   if(!tileConfig.enabled)return
   const loader=await sharedKtx2Loader(renderer)
   await Promise.all((Object.keys(textures) as Channel[]).map(async key=>{
-    const map=await loader.loadAsync(`./textures/${key}.ktx2`);map.wrapS=map.wrapT=THREE.RepeatWrapping;map.colorSpace=THREE.SRGBColorSpace;textures[key].value=map
+    const buf=await fetchValidatedAsset(`./textures/${key}.ktx2`,{retries:2,minBytes:12,expectedMagic:KTX2_MAGIC})
+    const map=await new Promise<THREE.CompressedTexture>((resolve,reject)=>loader.parse(buf,resolve,reject))
+    map.wrapS=map.wrapT=THREE.RepeatWrapping;map.colorSpace=THREE.SRGBColorSpace;textures[key].value=map
   }));ready.value=true
 }
 

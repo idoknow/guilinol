@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {atmo, env} from './time'
 import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
+import {isRendererContextLost} from '../shader-warmup'
 
 // M3 水是镜子 (docs/style.md 原则 3): a planar mirror of the whole scene, sampled through gentle
 // ripples and mixed with a jade body colour by Fresnel. Water meshes live on layer 1 so the mirror
@@ -10,9 +11,13 @@ import {GroundMirrorGate} from './mirror-gate'
 // inside the reflection, and the water shader can mix everything in display space.
 export const WATER_LAYER = 1
 
-const mirrorTarget = new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true})
-mirrorTarget.texture.colorSpace = THREE.SRGBColorSpace
-;(mirrorTarget as unknown as {isXRRenderTarget:boolean}).isXRRenderTarget = true
+function createMirrorTarget(){
+  const rt = new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true})
+  rt.texture.colorSpace = THREE.SRGBColorSpace
+  ;(rt as unknown as {isXRRenderTarget:boolean}).isXRRenderTarget = true
+  return rt
+}
+let mirrorTarget = createMirrorTarget()
 const textureMatrix = new THREE.Matrix4()
 const body = {value:new THREE.Color()}, sunLight = {value:new THREE.Color()}
 
@@ -298,7 +303,26 @@ export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocke
   return groundGate.active?plane:-Infinity
 }
 
+export function resetWaterMirror(skipDispose = false) {
+  if (!skipDispose) {
+    try { mirrorTarget.dispose() } catch {}
+  }
+  mirrorTarget = createMirrorTarget()
+  waterMaterial.uniforms.tMirror.value = mirrorTarget.texture
+  waterMaterial.uniforms.uMirrorReady.value = 0
+  waterMaterial.needsUpdate = true
+  lastReflection = -Infinity
+  lastLevel = NaN
+  lastWaterFrame = 0
+  groundGate.reset(0)
+}
+
 export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, camera:THREE.PerspectiveCamera, level:number, allowReuse:boolean, ground:boolean) {
+  if(isRendererContextLost(renderer)){
+    lastReflection=-Infinity
+    waterMaterial.uniforms.uMirrorReady.value=0
+    return
+  }
   body.value.copy(env.water).convertLinearToSRGB()
   sunLight.value.copy(atmo.uSunColor.value).convertLinearToSRGB()
   if(env.night>.5) sunLight.value.setRGB(.5,.55,.65).multiplyScalar(env.night*.6)
@@ -344,6 +368,14 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert()
   mirrorCamera.layers.set(0)
   const previous = renderer.getRenderTarget()
-  renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
-  renderer.setRenderTarget(previous)
+  try{
+    if(isRendererContextLost(renderer)){lastReflection=-Infinity;waterMaterial.uniforms.uMirrorReady.value=0;return}
+    renderer.setRenderTarget(mirrorTarget); renderer.clear(); renderer.render(scene,mirrorCamera)
+  }catch(error){
+    lastReflection=-Infinity
+    waterMaterial.uniforms.uMirrorReady.value=0
+    if(!isRendererContextLost(renderer))throw error
+  }finally{
+    if(!isRendererContextLost(renderer))renderer.setRenderTarget(previous)
+  }
 }

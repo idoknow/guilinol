@@ -1,5 +1,6 @@
 import {cacheResponse,fault} from './telemetry'
-import {captureError} from './sentry'
+import {captureError,captureSignal} from './sentry'
+import {allocateWithDowngrade,allocateWithDowngradeSync,isAllocationError,readMemoryDiagnostics} from './lib/memory-alloc'
 import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
@@ -79,8 +80,50 @@ function bitmapMaterial(bitmap:ImageBitmap,bakedWater=false) {
   return material
 }
 
+async function decodeBitmapWithDowngrade(
+  blob: Blob,
+  imageOrientation: 'flipY' | 'none',
+  label: string,
+  resizeFallbackSizes: readonly number[] = [512, 256],
+) {
+  const levels: Array<number | null> = [null, ...resizeFallbackSizes]
+  const res = await allocateWithDowngrade(
+    levels,
+    (resize) =>
+      resize === null
+        ? createImageBitmap(blob, { imageOrientation })
+        : createImageBitmap(blob, {
+            imageOrientation,
+            resizeWidth: resize,
+            resizeHeight: resize,
+            resizeQuality: 'low',
+          }),
+    {
+      estimateBytes: (resize) => (resize ? resize * resize * 4 : Math.max(blob.size * 4, 1024 * 1024)),
+      onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+        console.warn('[world] ImageBitmap allocation failed, downgrading', {
+          label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        captureSignal('World texture downgraded after allocation failure', {
+          subsystem: label,
+          failedLevel: failedLevel ?? 'native',
+          nextLevel: nextLevel ?? null,
+          ...diagnostics,
+        })
+        if (nextLevel === undefined) {
+          captureError(error, { subsystem: label, ...diagnostics })
+        }
+      },
+    },
+  )
+  return res.value
+}
+
 async function surfaceMaterial(data:ArrayBuffer,bakedWater=false) {
-  const bitmap = await createImageBitmap(new Blob([data],{type:'image/png'}),{imageOrientation:'flipY'})
+  const bitmap = await decodeBitmapWithDowngrade(new Blob([data],{type:'image/png'}), 'flipY', 'surface-material', [512, 256])
   return bitmapMaterial(bitmap,bakedWater)
 }
 
@@ -173,10 +216,21 @@ function terrainPattern(side:number,stride:number,coarse:boolean,edges:number){
 // Carry the last measured elevation and colour into the surrounding ground
 // plane. The apron is visual only and does not extend travel or physics bounds.
 function perimeterApron(width:number,depth:number,step:number,samples:Int16Array,image:ImageBitmap) {
-  const canvas = new OffscreenCanvas(image.width,image.height)
-  const ctx = canvas.getContext('2d')!
-  ctx.drawImage(image,0,0)
-  const pixels = ctx.getImageData(0,0,image.width,image.height).data
+  // Sample the outer rim at capped resolution so mobile devices never allocate a 64 MB OffscreenCanvas.
+  const maxDim = Math.max(image.width, image.height)
+  const cap = maxDim > 1024 ? 1024 / maxDim : 1
+  const sampleW = Math.max(16, Math.round(image.width * cap))
+  const sampleH = Math.max(16, Math.round(image.height * cap))
+  const canvas = new OffscreenCanvas(sampleW, sampleH)
+  let pixels: Uint8ClampedArray
+  try {
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(image, 0, 0, sampleW, sampleH)
+    pixels = ctx.getImageData(0, 0, sampleW, sampleH).data
+  } finally {
+    canvas.width = 0
+    canvas.height = 0
+  }
   const points:[number,number][] = []
   for(let x=0;x<width;x+=step)points.push([x,0])
   for(let z=0;z<depth;z+=step)points.push([width,z])
@@ -186,9 +240,9 @@ function perimeterApron(width:number,depth:number,step:number,samples:Int16Array
   const outer=new THREE.Color(look.outerGround),inner=new THREE.Color()
   for(const [i,[x,z]] of points.entries()) {
     const dx=x===0?-1:x===width?1:0, dz=z===0?-1:z===depth?1:0
-    const px=Math.min(image.width-1,Math.floor(x/width*image.width))
-    const py=Math.max(0,image.height-1-Math.floor(z/depth*image.height))
-    const at=4*(py*image.width+px)
+    const px=Math.min(sampleW-1,Math.floor(x/width*sampleW))
+    const py=Math.max(0,sampleH-1-Math.floor(z/depth*sampleH))
+    const at=4*(py*sampleW+px)
     inner.setRGB(pixels[at]/255,pixels[at+1]/255,pixels[at+2]/255,THREE.SRGBColorSpace)
     positions.push(x,samples[z/step*(width/step+1)+x/step]/10,z,
                    x+512*dx,look.outerGroundY+.01,z+512*dz)
@@ -221,37 +275,78 @@ export function startOverview(manifest:Manifest) {
   const dispatched = Promise.all([elevations,fetchAsset(texture.file)]).then(([values,image])=>{
     const blob = new Blob([image],{type:'image/png'})
     const bitmaps = Promise.all([
-      createImageBitmap(blob,{imageOrientation:'flipY'}),
-      waterMask?inflateMask(waterMask):createImageBitmap(blob),
+      decodeBitmapWithDowngrade(blob,'flipY','overview-texture',[1024,512]),
+      waterMask?inflateMask(waterMask):decodeBitmapWithDowngrade(blob,'none','overview-water-bitmap',[1024,512]),
     ])
     return {values,bitmaps}
   })
   const finish = dispatched.then(async ({values,bitmaps})=>{
     const [flipped,upright] = await bitmaps
-    const samples = new Int16Array(values), cols = width/step
+    const samples = new Int16Array(values), rawCols = width/step, rawStride = rawCols+1
     const mesh = new THREE.Group()
     mesh.position.set(left,0,top)
     const material = bitmapMaterial(flipped)
     countryside(material)
     urbanGround(material)
-    const size=manifest.chunkSize, side=size/step, stride=cols+1
-    const terrain=new THREE.BufferGeometry()
-    const positions=new Float32Array(samples.length*3), normals=new Float32Array(samples.length*3)
-    const uv=new Float32Array(samples.length*2)
-    const rows=depth/step
-    for(let z=0;z<=rows;z++)for(let x=0;x<=cols;x++){
-      const i=z*stride+x
-      positions[3*i]=x*step;positions[3*i+1]=samples[i]/10;positions[3*i+2]=z*step
-      const dx=(samples[i+(x>0?-1:0)]-samples[i+(x<cols?1:0)])/(10*step*(x>0&&x<cols?2:1))
-      const dz=(samples[i-(z>0?stride:0)]-samples[i+(z<rows?stride:0)])/(10*step*(z>0&&z<rows?2:1))
-      const n=1/Math.sqrt(dx*dx+1+dz*dz)
-      normals[3*i]=dx*n;normals[3*i+1]=n;normals[3*i+2]=dz*n
-      uv[2*i]=x/cols;uv[2*i+1]=1-z/rows
+    const size=manifest.chunkSize
+    const lodSteps = [step]
+    for (const factor of [2, 4]) {
+      const nextStep = step * factor
+      if (size % nextStep === 0 && width % nextStep === 0 && depth % nextStep === 0) {
+        const nextSide = size / nextStep
+        if (nextSide >= 2 && nextSide % 2 === 0) lodSteps.push(nextStep)
+      }
     }
-    terrain.setAttribute('position',new THREE.BufferAttribute(positions,3))
-    terrain.setAttribute('normal',new THREE.BufferAttribute(normals,3))
-    terrain.setAttribute('uv',new THREE.BufferAttribute(uv,2))
-    terrain.setIndex(new THREE.BufferAttribute(new Uint32Array(cols*rows*6),1))
+    const { value: builtOverview } = allocateWithDowngradeSync(
+      lodSteps,
+      (effStep) => {
+        const cols = width / effStep, rows = depth / effStep, side = size / effStep, stride = cols + 1
+        const factor = effStep / step
+        const vertCount = (cols + 1) * (rows + 1)
+        const terrain = new THREE.BufferGeometry()
+        const positions = new Float32Array(vertCount * 3)
+        const normals = new Float32Array(vertCount * 3)
+        const uv = new Float32Array(vertCount * 2)
+        const sampleAt = (x: number, z: number) => samples[(z * factor) * rawStride + (x * factor)]
+        for (let z = 0; z <= rows; z++) for (let x = 0; x <= cols; x++) {
+          const i = z * stride + x
+          positions[3 * i] = x * effStep; positions[3 * i + 1] = sampleAt(x, z) / 10; positions[3 * i + 2] = z * effStep
+          const dx = (sampleAt(Math.max(0, x - 1), z) - sampleAt(Math.min(cols, x + 1), z)) / (10 * effStep * (x > 0 && x < cols ? 2 : 1))
+          const dz = (sampleAt(x, Math.max(0, z - 1)) - sampleAt(x, Math.min(rows, z + 1))) / (10 * effStep * (z > 0 && z < rows ? 2 : 1))
+          const n = 1 / Math.sqrt(dx * dx + 1 + dz * dz)
+          normals[3 * i] = dx * n; normals[3 * i + 1] = n; normals[3 * i + 2] = dz * n
+          uv[2 * i] = x / cols; uv[2 * i + 1] = 1 - z / rows
+        }
+        terrain.setAttribute('position', new THREE.BufferAttribute(positions, 3))
+        terrain.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
+        terrain.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
+        terrain.setIndex(new THREE.BufferAttribute(new Uint32Array(cols * rows * 6), 1))
+        return { terrain, effStep, side, stride }
+      },
+      {
+        estimateBytes: (effStep) => {
+          const cols = width / effStep, rows = depth / effStep
+          return (cols + 1) * (rows + 1) * 32 + cols * rows * 24
+        },
+        onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+          console.warn('[world] overview terrain allocation failed, downgrading LOD step', {
+            failedStep: failedLevel,
+            nextStep: nextLevel ?? null,
+            ...diagnostics,
+          })
+          captureSignal('Overview terrain LOD downgraded after allocation failure', {
+            subsystem: 'overview-terrain',
+            failedStep: failedLevel,
+            nextStep: nextLevel ?? null,
+            ...diagnostics,
+          })
+          if (nextLevel === undefined) {
+            captureError(error, { subsystem: 'overview-terrain', ...diagnostics })
+          }
+        },
+      },
+    )
+    const { terrain, effStep, side, stride } = builtOverview
     const terrainMesh=new THREE.Mesh(terrain,material)
     mesh.add(terrainMesh)
     const index=terrain.index!
@@ -301,7 +396,7 @@ export function startOverview(manifest:Manifest) {
         if(!frustum.intersectsBox(box))continue
         const mask=Number(high(x-1,z))+2*Number(high(x,z+1))+4*Number(high(x+1,z))+8*Number(high(x,z-1))
         const pattern=tile && high(x,z)?fine:coarse[mask]
-        const offset=(north-top)/step*stride+(west-left)/step
+        const offset=(north-top)/effStep*stride+(west-left)/effStep
         for(const i of pattern)index.array[cursor++]=offset+i
       }
       index.clearUpdateRanges()
@@ -309,7 +404,10 @@ export function startOverview(manifest:Manifest) {
       index.needsUpdate=true
       terrain.setDrawRange(0,cursor)
     }
-    if(manifest.chunks.length>512)mesh.add(perimeterApron(width,depth,step,samples,flipped))
+    if(manifest.chunks.length>512){
+      try{mesh.add(perimeterApron(width,depth,step,samples,flipped))}
+      catch(err){if(!isAllocationError(err))throw err;console.warn('[world] perimeter apron skipped after allocation failure',readMemoryDiagnostics(1024*1024*4))}
+    }
     const lake = await farWater(manifest,upright,samples)
     mesh.add(lake.mesh)
     lake.mesh.position.set(0,0,0)
@@ -407,19 +505,48 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     return underlay[index]/10
   }
   let minY = Infinity, maxY = -Infinity
-  const step=water.some(value=>value!==-32768)?4:8, segments=256/step, stride=segments+1
+  const preferredStep=water.some(value=>value!==-32768)?4:8
   const edgeWet=(vertical:boolean,edge:number)=>Array.from({length:65},(_,at)=>water[vertical?at*65+edge:edge*65+at]).some(value=>value!==-32768)
   const wetEdges=[edgeWet(true,0),edgeWet(true,64),edgeWet(false,0),edgeWet(false,64)]
-  const geometry = ground(256,256,step,(column,line)=>{
-    const col=column*step/4,row=line*step/4
-    let y:number
-    if((col===0&&!wetEdges[0])||(col===64&&!wetEdges[1])) y = THREE.MathUtils.lerp(sample(col,row&~7),sample(col,Math.min(64,(row&~7)+8)),(row%8)/8)
-    else if((row===0&&!wetEdges[2])||(row===64&&!wetEdges[3])) y = THREE.MathUtils.lerp(sample(col&~7,row),sample(Math.min(64,(col&~7)+8),row),(col%8)/8)
-    else y = sample(col,row)
-    if(y<minY) minY = y
-    if(y>maxY) maxY = y
-    return y
-  })
+  const { value: groundBuilt, level: step } = allocateWithDowngradeSync(
+    preferredStep===4 ? [4, 8, 16] : [8, 16],
+    (candStep) => {
+      minY = Infinity; maxY = -Infinity
+      return ground(256,256,candStep,(column,line)=>{
+        const col=column*candStep/4,row=line*candStep/4
+        let y:number
+        if((col===0&&!wetEdges[0])||(col===64&&!wetEdges[1])) y = THREE.MathUtils.lerp(sample(col,row&~7),sample(col,Math.min(64,(row&~7)+8)),(row%8)/8)
+        else if((row===0&&!wetEdges[2])||(row===64&&!wetEdges[3])) y = THREE.MathUtils.lerp(sample(col&~7,row),sample(Math.min(64,(col&~7)+8),row),(col%8)/8)
+        else y = sample(col,row)
+        if(y<minY) minY = y
+        if(y>maxY) maxY = y
+        return y
+      })
+    },
+    {
+      estimateBytes: (candStep) => {
+        const s = 256 / candStep + 1
+        return s * s * 32 + (s - 1) * (s - 1) * 24
+      },
+      onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
+        console.warn('[world] tile terrain allocation failed, downgrading LOD step', {
+          file: tile.file,
+          failedStep: failedLevel,
+          nextStep: nextLevel ?? null,
+          ...diagnostics,
+        })
+        captureSignal('Tile terrain LOD downgraded after allocation failure', {
+          subsystem: 'tile-terrain',
+          file: tile.file,
+          failedStep: failedLevel,
+          nextStep: nextLevel ?? null,
+          ...diagnostics,
+        })
+        if (nextLevel === undefined) captureError(error, { subsystem: 'tile-terrain', file: tile.file, ...diagnostics })
+      },
+    },
+  )
+  const geometry = groundBuilt, segments = 256 / step, stride = segments + 1
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
   if(paths[9])paths[9]=approachDecor(tile,paths[9])

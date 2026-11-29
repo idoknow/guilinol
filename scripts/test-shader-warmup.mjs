@@ -135,5 +135,49 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   lost=false
   listeners.get('webglcontextrestored')?.()
   assert.equal(currentLoop,null)
+  assert.equal(guard.lostCount,2)
+  assert.equal(guard.restoredCount,2)
   guard.dispose()
+})
+
+test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror recreates render target', async () => {
+  const THREE = await import('three')
+  const { renderMirror, resetWaterMirror, waterMaterial } = await import('../web/src/look/water.ts')
+  let renderCalls = 0
+  let lost = true
+  const mockRenderer = {
+    getContext: () => ({ isContextLost: () => lost }),
+    getDrawingBufferSize: (out) => { out.set(1280, 720); return out },
+    getRenderTarget: () => null,
+    setRenderTarget() {},
+    setClearColor() {},
+    clear() {},
+    render() { renderCalls++ },
+  }
+  const scene = new THREE.Scene()
+  const cam = new THREE.PerspectiveCamera()
+  // Lost context: renderMirror must bail before touching GL/shaderSource.
+  renderMirror(mockRenderer, scene, cam, 150, true, true)
+  assert.equal(renderCalls, 0)
+
+  // Context lost mid-render must be suppressed without propagating shaderSource TypeError.
+  lost = false
+  const midDropRenderer = {
+    ...mockRenderer,
+    getContext: () => ({ isContextLost: () => lost }),
+    render() {
+      lost = true
+      throw new TypeError("Failed to execute 'shaderSource' on 'WebGL2RenderingContext': parameter 1 is not of type 'WebGLShader'.")
+    },
+  }
+  assert.doesNotThrow(() => {
+    renderMirror(midDropRenderer, scene, cam, 150, true, true)
+  })
+
+  // resetWaterMirror replaces the render target texture and resets uMirrorReady to 0.
+  const prevTex = waterMaterial.uniforms.tMirror.value
+  waterMaterial.uniforms.uMirrorReady.value = 1
+  resetWaterMirror()
+  assert.notEqual(waterMaterial.uniforms.tMirror.value, prevTex)
+  assert.equal(waterMaterial.uniforms.uMirrorReady.value, 0)
 })

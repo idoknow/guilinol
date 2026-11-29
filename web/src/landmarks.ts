@@ -1,6 +1,7 @@
 import {record} from './telemetry'
 import * as THREE from 'three'
 import {isRendererContextLost,warmShaders} from './shader-warmup'
+import {fetchValidatedAsset} from './lib/rapier-wasm'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
 import {nightLit} from './look/night'
@@ -299,9 +300,10 @@ export function landmarkStream(
     if(isPriority)priorityPending.add(entry)
     if(retry.has(entry))record('retry',{category:'landmark'})
     if(entry.id===profileId)requestedAt=performance.now()
-    fetch('./'+entry.file).then(response=>{
-      if(!response.ok)throw Error(`HTTP ${response.status}`)
-      return response.arrayBuffer()
+    fetchValidatedAsset('./'+entry.file,{
+      retries:2,
+      minBytes:12,
+      expectedMagic:entry.file.toLowerCase().endsWith('.glb')?[0x67,0x6c,0x54,0x46]:undefined,
     }).then(buffer=>{
       if(entry.id===profileId)fetchedAt=performance.now()
       fetchedQueue.push({entry,buffer,isPriority})

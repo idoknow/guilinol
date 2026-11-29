@@ -252,8 +252,14 @@ export function createXxgIndoorScene(opts: CreateXxgIndoorSceneOptions = {}): Xx
     if ((st !== 'inside' && st !== 'exiting') || !greyboxHandle) return false
     syncIndoorCamera()
     if (hostCtx?.renderer) {
+      if (isRendererContextLost(hostCtx.renderer)) return true
       hostCtx.renderer.info.reset()
-      hostCtx.renderer.render(scene, camera)
+      try {
+        hostCtx.renderer.render(scene, camera)
+      } catch (error) {
+        if (!isRendererContextLost(hostCtx.renderer)) throw error
+        return true
+      }
       lastDrawCalls = hostCtx.renderer.info.render.calls
     } else {
       lastDrawCalls = greyboxHandle.meshCount + (figures?.getMetrics().drawCalls ?? 0)

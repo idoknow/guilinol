@@ -30,6 +30,16 @@ export function hasWasmMagic(buffer: ArrayBuffer): boolean {
   return header[0] === 0x00 && header[1] === 0x61 && header[2] === 0x73 && header[3] === 0x6d
 }
 
+export function hasMagicBytes(buffer: ArrayBuffer, expected: readonly number[]): boolean {
+  if (!expected.length) return true
+  if (buffer.byteLength < expected.length) return false
+  const header = new Uint8Array(buffer, 0, expected.length)
+  for (let i = 0; i < expected.length; i++) {
+    if (header[i] !== expected[i]) return false
+  }
+  return true
+}
+
 export function isTruncatedResponse(response: Pick<Response, 'headers'>, byteLength: number): number | null {
   const encoding = response.headers.get('content-encoding')
   if (encoding && encoding.trim().toLowerCase() !== 'identity') return null
@@ -86,10 +96,13 @@ export async function fetchValidatedAsset(
     progress?: (done: number, total: number) => void
     onResponse?: (response: Response) => void
     onFailure?: AssetFailureReporter
+    expectedMagic?: readonly number[]
+    minBytes?: number
+    allowEmpty?: boolean
   } = {},
 ): Promise<ArrayBuffer> {
   const fetchFn = options.fetchFn ?? fetch
-  const retries = options.retries ?? 1
+  const retries = options.retries ?? 2
   const retryDelayMs = options.retryDelayMs ?? 350
   let lastError: unknown
   let lastInfo: AssetFetchFailure = { url, reason: 'unknown' }
@@ -105,7 +118,7 @@ export async function fetchValidatedAsset(
       responseStatus = response.status
       responseContentType = response.headers.get('content-type') ?? ''
       if (!response.ok) {
-        retryable = response.status >= 500
+        retryable = response.status >= 500 || response.status === 408 || response.status === 429
         attemptInfo = { url, status: response.status, contentType: responseContentType, reason: `http-${response.status}` }
         lastInfo = attemptInfo
         throw new Error(`${url}: HTTP ${response.status}`)
@@ -145,6 +158,29 @@ export async function fetchValidatedAsset(
         lastInfo = attemptInfo
         throw new Error(`${url}: truncated response (${data.byteLength}/${expectedBytes} B)`)
       }
+      if (!options.allowEmpty && data.byteLength === 0) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: 0,
+          reason: 'empty-payload',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: empty response payload`)
+      }
+      if (options.minBytes !== undefined && data.byteLength < options.minBytes) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: data.byteLength,
+          expectedBytes: options.minBytes,
+          reason: 'truncated',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: payload too small (${data.byteLength}/${options.minBytes} B)`)
+      }
       if (looksLikeHtmlBytes(data)) {
         attemptInfo = {
           url,
@@ -155,6 +191,17 @@ export async function fetchValidatedAsset(
         }
         lastInfo = attemptInfo
         throw new Error(`${url}: unexpected HTML payload`)
+      }
+      if (options.expectedMagic && !hasMagicBytes(data, options.expectedMagic)) {
+        attemptInfo = {
+          url,
+          status: response.status,
+          contentType: responseContentType,
+          bytes: data.byteLength,
+          reason: 'invalid-magic',
+        }
+        lastInfo = attemptInfo
+        throw new Error(`${url}: invalid binary header (${data.byteLength} B)`)
       }
       options.progress?.(data.byteLength, data.byteLength)
       return data
@@ -171,7 +218,7 @@ export async function fetchValidatedAsset(
       }
       if (options.signal?.aborted) throw error
       if (!retryable || attempt >= retries) break
-      await wait(retryDelayMs, options.signal)
+      await wait(retryDelayMs * (attempt + 1), options.signal)
     }
   }
 
@@ -193,7 +240,7 @@ export async function fetchValidatedWasm(
   } = {},
 ): Promise<ArrayBuffer> {
   const fetchFn = options.fetchFn ?? fetch
-  const retries = options.retries ?? 1
+  const retries = options.retries ?? 2
   const retryDelayMs = options.retryDelayMs ?? 450
   let lastError: unknown
   let lastInfo: AssetFetchFailure = { url, reason: 'unknown' }
@@ -255,8 +302,8 @@ export async function fetchValidatedWasm(
       }
       if (options.signal?.aborted) throw error
       if (attempt < retries) {
-        console.warn('[wasm] fetch failed, retrying once', { url, attempt: attempt + 1, reason: lastInfo.reason }, error)
-        await wait(retryDelayMs, options.signal)
+        console.warn('[wasm] fetch failed, retrying', { url, attempt: attempt + 1, reason: lastInfo.reason }, error)
+        await wait(retryDelayMs * (attempt + 1), options.signal)
         continue
       }
     }
@@ -269,14 +316,48 @@ export async function fetchValidatedWasm(
   throw wrapped
 }
 
-export async function loadRapierWasm(url: string): Promise<ArrayBuffer> {
-  return fetchValidatedWasm(url, {
-    retries: 1,
+let rapierResetHook: (() => void) | null = null
+const compiledWasmCache = new Map<string, WebAssembly.Module | ArrayBuffer>()
+
+export function registerRapierResetHook(hook: (() => void) | null): void {
+  rapierResetHook = hook
+}
+
+export function isRapierResetSupported(): boolean {
+  return rapierResetHook !== null
+}
+
+export function resetRapierWasm(): boolean {
+  if (!rapierResetHook) return false
+  rapierResetHook()
+  return true
+}
+
+export function clearRapierWasmCache(): void {
+  compiledWasmCache.clear()
+}
+
+export async function loadRapierWasm(url: string): Promise<WebAssembly.Module | ArrayBuffer> {
+  const cached = compiledWasmCache.get(url)
+  if (cached) return cached
+  const buffer = await fetchValidatedWasm(url, {
+    retries: 2,
     retryDelayMs: 450,
     onFailure(info, error) {
       reportAssetFailure(info, error)
     },
   })
+  if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function') {
+    try {
+      const mod = await WebAssembly.compile(buffer)
+      compiledWasmCache.set(url, mod)
+      return mod
+    } catch {
+      // Fall back to returning the validated ArrayBuffer directly.
+    }
+  }
+  compiledWasmCache.set(url, buffer)
+  return buffer
 }
 
 export async function verifyKtx2Transcoder(

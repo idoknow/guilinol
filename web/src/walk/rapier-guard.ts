@@ -152,6 +152,154 @@ export type HeightfieldDiag = {
   fallbackNoFix: boolean
 }
 
+const WASM_TRAP_MESSAGE_RE =
+  /\bunreachable\b|recursive use of an object|unsafe aliasing|memory access out of bounds|wasm trap|null pointer passed to rust/i
+
+export function isRapierWasmTrap(error: unknown): boolean {
+  if (typeof WebAssembly !== 'undefined' && error instanceof WebAssembly.RuntimeError) return true
+  if (error instanceof Error) {
+    if (error.name === 'RuntimeError') return true
+    if (WASM_TRAP_MESSAGE_RE.test(error.message)) return true
+  }
+  if (typeof error === 'string') return WASM_TRAP_MESSAGE_RE.test(error)
+  return false
+}
+
+export interface RapierHealthGuard {
+  readonly poisoned: boolean
+  readonly poisonCount: number
+  readonly lastContext: string
+  readonly lastError: unknown
+  readonly inStep: boolean
+  markPoisoned(context: string, error: unknown): boolean
+  enterStep(): void
+  leaveStep(): void
+  reset(): void
+}
+
+export function createRapierHealthGuard(
+  onPoison?: (context: string, error: unknown, poisonCount: number) => void,
+): RapierHealthGuard {
+  let poisoned = false
+  let poisonCount = 0
+  let lastContext = ''
+  let lastError: unknown = null
+  let stepDepth = 0
+  return {
+    get poisoned() { return poisoned },
+    get poisonCount() { return poisonCount },
+    get lastContext() { return lastContext },
+    get lastError() { return lastError },
+    get inStep() { return stepDepth > 0 },
+    markPoisoned(context: string, error: unknown) {
+      if (poisoned) return false
+      poisoned = true
+      poisonCount++
+      lastContext = context
+      lastError = error
+      onPoison?.(context, error, poisonCount)
+      return true
+    },
+    enterStep() { stepDepth++ },
+    leaveStep() { stepDepth = Math.max(0, stepDepth - 1) },
+    reset() {
+      poisoned = false
+      stepDepth = 0
+    },
+  }
+}
+
+export interface RapierRecoveryOptions<TWorld> {
+  resetWasm: () => boolean | void
+  initWasm: () => Promise<void>
+  rebuildWorld: (trustedPose: { x: number; y: number; z: number }) => TWorld
+  resyncWorld?: (world: TWorld, trustedPose: { x: number; y: number; z: number }) => void
+  maxRecoveriesInWindow?: number
+  windowMs?: number
+  now?: () => number
+  onPoison?: (context: string, error: unknown, poisonCount: number) => void
+  onRecovered?: (world: TWorld, recoveryCount: number, trustedPose: { x: number; y: number; z: number }) => void
+  onRecoveryFailed?: (context: string, error: unknown) => void
+}
+
+export interface RapierRecoveryController<TWorld> {
+  readonly guard: RapierHealthGuard
+  readonly recoveryCount: number
+  readonly recovering: boolean
+  readonly noFixLabels: ReadonlySet<string>
+  readonly quarantinedLabels: ReadonlySet<string>
+  noteLabelTrap(label: string, hadFixInternalEdges: boolean): 'strip-fix' | 'quarantine'
+  shouldSkipLabel(label: string): boolean
+  shouldStripFixInternalEdges(label: string): boolean
+  recover(context: string, trustedPose: { x: number; y: number; z: number }): Promise<TWorld | null>
+}
+
+export function createRapierRecoveryController<TWorld>(
+  options: RapierRecoveryOptions<TWorld>,
+): RapierRecoveryController<TWorld> {
+  const maxRecoveries = options.maxRecoveriesInWindow ?? 5
+  const windowMs = options.windowMs ?? 30_000
+  const nowFn = options.now ?? (() => Date.now())
+  const guard = createRapierHealthGuard(options.onPoison)
+  const noFixLabels = new Set<string>()
+  const quarantinedLabels = new Set<string>()
+  const recentRecoveries: number[] = []
+  let recoveryCount = 0
+  let inFlight: Promise<TWorld | null> | null = null
+
+  return {
+    guard,
+    get recoveryCount() { return recoveryCount },
+    get recovering() { return inFlight !== null },
+    noFixLabels,
+    quarantinedLabels,
+    noteLabelTrap(label: string, hadFixInternalEdges: boolean) {
+      if (hadFixInternalEdges && !noFixLabels.has(label)) {
+        noFixLabels.add(label)
+        return 'strip-fix'
+      }
+      quarantinedLabels.add(label)
+      return 'quarantine'
+    },
+    shouldSkipLabel(label: string) {
+      return quarantinedLabels.has(label)
+    },
+    shouldStripFixInternalEdges(label: string) {
+      return noFixLabels.has(label)
+    },
+    recover(context: string, trustedPose: { x: number; y: number; z: number }): Promise<TWorld | null> {
+      if (inFlight) return inFlight
+      const now = nowFn()
+      while (recentRecoveries.length && now - recentRecoveries[0] > windowMs) recentRecoveries.shift()
+      if (recentRecoveries.length >= maxRecoveries) {
+        const err = new Error(`Rapier recovery rate limit exceeded (${maxRecoveries} in ${windowMs}ms)`)
+        options.onRecoveryFailed?.(context, err)
+        return Promise.resolve(null)
+      }
+      recentRecoveries.push(now)
+      const poseCopy = { x: trustedPose.x, y: trustedPose.y, z: trustedPose.z }
+      inFlight = (async () => {
+        try {
+          options.resetWasm()
+          await options.initWasm()
+          const nextWorld = options.rebuildWorld(poseCopy)
+          guard.reset()
+          recoveryCount++
+          options.resyncWorld?.(nextWorld, poseCopy)
+          options.onRecovered?.(nextWorld, recoveryCount, poseCopy)
+          return nextWorld
+        } catch (error) {
+          options.onRecoveryFailed?.(context, error)
+          return null
+        } finally {
+          inFlight = null
+        }
+      })()
+      return inFlight
+    },
+  }
+}
+
 export function createSafeHeightfieldCollider(
   world: WorldLike,
   rapier: RapierLike,
@@ -162,10 +310,12 @@ export function createSafeHeightfieldCollider(
     flags?: number
     translate?: readonly [number, number, number]
     label: string
+    guard?: RapierHealthGuard
     onFallback?: (diag: HeightfieldDiag, error: unknown) => void
     onFailure?: (diag: HeightfieldDiag, error: unknown) => void
   },
 ): R.Collider | null {
+  if (options.guard?.poisoned) return null
   if (!Number.isInteger(cells) || cells < 1 || heights.length !== (cells + 1) * (cells + 1)) return null
   if (!isPositiveFinite(scale.x) || !isPositiveFinite(scale.y) || !isPositiveFinite(scale.z)) return null
   if (options.translate && !isFiniteVec3(options.translate[0], options.translate[1], options.translate[2])) {
@@ -195,6 +345,12 @@ export function createSafeHeightfieldCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
+    if (options.guard && isRapierWasmTrap(firstError)) {
+      // A WASM trap poisons the entire Rapier instance; never retry on the same poisoned instance.
+      options.guard.markPoisoned(options.label, firstError)
+      options.onFailure?.(baseDiag, firstError)
+      return null
+    }
     const fixBit = rapier.HeightFieldFlags?.FIX_INTERNAL_EDGES ?? 0
     const hadFix = fixBit !== 0 && options.flags !== undefined && (options.flags & fixBit) !== 0
     if (hadFix) {
@@ -204,6 +360,9 @@ export function createSafeHeightfieldCollider(
       try {
         return build(reducedFlags || undefined)
       } catch (secondError) {
+        if (options.guard && isRapierWasmTrap(secondError)) {
+          options.guard.markPoisoned(options.label, secondError)
+        }
         options.onFailure?.(retryDiag, secondError)
         return null
       }
@@ -222,10 +381,12 @@ export function createSafeTrimeshCollider(
     flags?: number
     translate?: readonly [number, number, number]
     label: string
+    guard?: RapierHealthGuard
     onFallback?: (diag: TrimeshDiag, error: unknown) => void
     onFailure?: (diag: TrimeshDiag, error: unknown) => void
   },
 ): R.Collider | null {
+  if (options.guard?.poisoned) return null
   if (options.translate && !isFiniteVec3(options.translate[0], options.translate[1], options.translate[2])) {
     return null
   }
@@ -253,6 +414,12 @@ export function createSafeTrimeshCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
+    if (options.guard && isRapierWasmTrap(firstError)) {
+      // A WASM trap poisons the entire Rapier instance; never retry on the same poisoned instance.
+      options.guard.markPoisoned(options.label, firstError)
+      options.onFailure?.(baseDiag, firstError)
+      return null
+    }
     const fixBit = rapier.TriMeshFlags.FIX_INTERNAL_EDGES
     const hadFix = options.flags !== undefined && (options.flags & fixBit) !== 0
     if (hadFix) {
@@ -262,6 +429,9 @@ export function createSafeTrimeshCollider(
       try {
         return build(reducedFlags || undefined)
       } catch (secondError) {
+        if (options.guard && isRapierWasmTrap(secondError)) {
+          options.guard.markPoisoned(options.label, secondError)
+        }
         options.onFailure?.(retryDiag, secondError)
         return null
       }
@@ -277,7 +447,9 @@ export function safeWorldStep(
   fallbackPose: { x: number; y: number; z: number },
   context: string,
   onFailure?: (context: string, error: unknown) => void,
+  guard?: RapierHealthGuard,
 ): boolean {
+  if (guard?.poisoned || guard?.inStep) return false
   if (body) {
     try {
       const pos = body.translation()
@@ -289,15 +461,26 @@ export function safeWorldStep(
         fallbackPose.y = pos.y
         fallbackPose.z = pos.z
       }
-    } catch {
-      // Ignore pose read failure; step guard below handles any WASM trap.
+    } catch (error) {
+      if (guard && isRapierWasmTrap(error)) {
+        guard.markPoisoned(`${context}:pose`, error)
+        onFailure?.(context, error)
+        return false
+      }
+      // Ignore non-trap pose read failure; step guard below handles any WASM trap.
     }
   }
+  guard?.enterStep()
   try {
     world.step()
     return true
   } catch (error) {
+    if (guard && isRapierWasmTrap(error)) {
+      guard.markPoisoned(context, error)
+    }
     onFailure?.(context, error)
     return false
+  } finally {
+    guard?.leaveStep()
   }
 }
