@@ -6,6 +6,7 @@ import {look} from './look/config'
 import {fetchAsset,treeGroundGrade,type Tile} from './world'
 import {groundStairwellsReady,treeBlocked} from './tunnels'
 import {tilePart} from './world-parts'
+import {onXimenBridge} from './ximen-bridge'
 import {isOuterOsmanthus} from './outer-osmanthus'
 import {onXinyiBridge} from './xinyi-bridge'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
@@ -84,6 +85,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     }
     if(treeBlocked(x,y,z))continue
     if(onXinyiBridge(x,z))continue
+    if(onXimenBridge(x,z))continue
     if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
