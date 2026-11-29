@@ -1,4 +1,5 @@
 import {inRegion} from '../../../lib/play-region'
+import {isUnsafeStairwellSpot} from '../safe-spot'
 import neHall from '../../../pipeline/landmarks/central_square_ne_hall.json'
 import R from '@dimforge/rapier3d-compat'
 import * as THREE from 'three'
@@ -490,12 +491,21 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           const x0=vertices[i0*3],y0=vertices[i0*3+1],z0=vertices[i0*3+2]
           const x1=vertices[i1*3],y1=vertices[i1*3+1],z1=vertices[i1*3+2]
           const x2=vertices[i2*3],y2=vertices[i2*3+1],z2=vertices[i2*3+2]
-          const hi=Math.max(y0,y1,y2)
+          const hi=Math.max(y0,y1,y2),lo=Math.min(y0,y1,y2)
           if(!keepLowSlab&&hi<=slabCap){
             const e1x=x1-x0,e1y=y1-y0,e1z=z1-z0,e2x=x2-x0,e2y=y2-y0,e2z=z2-z0
             const nx=e1y*e2z-e1z*e2y,ny=e1z*e2x-e1x*e2z,nz=e1x*e2y-e1y*e2x,len=Math.hypot(nx,ny,nz)
-            if(len>1e-6&&ny/len>=.7)lowSlabs.push(i0,i1,i2)
-            continue
+            if(len>1e-6&&ny/len>=.7){lowSlabs.push(i0,i1,i2);continue}
+            // IDOK-634: 仅在 central_square 地下楼梯井范围内保留严格位于地下的非水平面（B1 门垛/门框），
+            // 严禁纳入地面路缘裙边与朝下底面，确保全城其余地标零回归。
+            const keepSubgradeWellWall=
+              entry.id==='central_square'
+              && len>1e-6
+              && Math.abs(ny)/len<.7
+              && hi<root.position.y-.5
+              && lo<root.position.y-.6
+              && isUnsafeStairwellSpot((x0+x1+x2)/3,(z0+z1+z2)/3,.6)
+            if(!keepSubgradeWellWall)continue
           }
           if(x0<minX)minX=x0;if(x0>maxX)maxX=x0;if(z0<minZ)minZ=z0;if(z0>maxZ)maxZ=z0
           if(x1<minX)minX=x1;if(x1>maxX)maxX=x1;if(z1<minZ)minZ=z1;if(z1>maxZ)maxZ=z1
@@ -827,6 +837,32 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     return false
   }
+  // IDOK-623：地标楼体的碰撞是空心壳（多数只有外墙，没有屋顶），insideHouse 只认城市建筑轮廓和少数实心地标，
+  // 胶囊站在空教学楼里碰不到任何面，会被当成露天平地。向 8 个方向看最近的墙：
+  // 几乎都是背面 → 在壳里；个别模型的墙面朝向是反的，改看「头顶有顶且 40 m 内 8 向都有墙」。
+  // 站在露天（校园、围合院子）看到的是墙的正面、头顶无顶；射线取 2.8 m 高，越过只有单面的围墙和栏杆，
+  // 否则整个校园都会被围墙背面判成室内。
+  const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
+  function insideLandmarkShell(x:number,floor:number,z:number){
+    let near=false
+    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){near=true;break}
+    if(!near)return false
+    const y=floor+2.8
+    segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z;segmentRay.dir.y=0
+    let back=0,walls=0,left=SHELL_DIRS.length
+    for(const dir of SHELL_DIRS){
+      segmentRay.dir.x=dir.x;segmentRay.dir.z=dir.z;left--
+      const hit=world.castRayAndGetNormal(segmentRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+      // Rapier 的三角网射线：featureId 0 = 命中正面，1 = 命中背面。
+      if(hit&&hit.featureType===R.FeatureType.Face&&hit.featureId===1&&hit.collider.shapeType()===R.ShapeType.TriMesh)back++
+      if(hit&&hit.timeOfImpact<=SHELL_ROOM)walls++
+      if(back>=SHELL_BACKS)return true
+      if(back+left<SHELL_BACKS&&walls+left<SHELL_DIRS.length)return false
+    }
+    if(walls<SHELL_DIRS.length)return false
+    upRay.origin.x=x;upRay.origin.y=y;upRay.origin.z=z
+    return !!world.castRay(upRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+  }
   function withinBounds(x:number,z:number){
     return inRegion(manifest,x,z)
   }
@@ -850,7 +886,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const offsets=override?[candidates[0]]:candidates
     if(preferY!==undefined&&Number.isFinite(preferY)&&landmarks.size){
       for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
-        if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||(dryOnly&&wet(x,z)))continue
+        if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||(dryOnly&&wet(x,z))||(!override&&isUnsafeStairwellSpot(x,z)))continue
         let inBox=false
         for(const b of landmarkBounds.values()){if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){inBox=true;break}}
         if(!inBox)continue
@@ -858,10 +894,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         if(hit)return hit
       }
     }
+    let enclosed:{x:number,y:number,z:number,rule:string}|null=null
     for(const {dx,dz} of offsets){const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      const unavailable=!withinBounds(x,z)?'outside-bounds':!tile||!stream.loaded.has(tile)?'missing-tile':dryOnly&&wet(x,z)?'wet':insideHouse(x,z)?'inside-house':null
+      const unavailable=!withinBounds(x,z)?'outside-bounds':!tile||!stream.loaded.has(tile)?'missing-tile':dryOnly&&wet(x,z)?'wet':insideHouse(x,z)?'inside-house':(!override&&isUnsafeStairwellSpot(x,z))?'stairwell-hazard':null
       if(unavailable){reject?.(unavailable,x,z);continue}
-      const deck=surface(x,z,'deck'),support=deck??surface(x,z,'sidewalk')??surface(x,z,'road')??surface(x,z,'ground')
+      const deck=surface(x,z,'deck'),paved=deck??surface(x,z,'sidewalk')??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support){reject?.(tile&&regions.has(tile)?'ray-miss':'missing-collision',x,z);continue}
       if(support.slope>cfg.slope||(!deck&&wet(x,z))){reject?.(support.slope>cfg.slope?'steep':'wet',x,z,support.y,support.slope);continue}
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05){reject?.('below-peak',x,z,support.y);continue}
@@ -869,8 +906,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule)){reject?.('capsule-blocked',x,z,floor);continue}
-      return {x,y,z,rule:(dx||dz?'search-':'')+(deck?'bridge':'land')}
-    }return null
+      const found={x,y,z,rule:(dx||dz?'search-':'')+(deck?'bridge':'land')}
+      // 只拦落在裸地形上的空心楼（真正能进的室内有自己的楼面）；周围都没有露天落点时仍用它，不让传送失败。
+      if(!override&&!paved&&!(tread&&tread.y>=support.y)&&insideLandmarkShell(x,floor,z)){enclosed??=found;reject?.('inside-landmark',x,z,floor);continue}
+      return found
+    }return enclosed
   }
   // IDOK-234 复位：玩家卡进墙 / 掉进水里时，找最近的一块「平地」。
   // 不要原地（≥2 m，否则卡在死角里按了也没反应）；铺装路面 / 人行道 / 桥面优先（开阔、连通），
@@ -878,11 +918,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const FLAT=12*Math.PI/180, PAVED_BONUS=10
   function findFlatGround(east:number,south:number){
     type Spot={x:number,y:number,z:number,rule:string,score:number}
-    let best:Spot|null=null,steep:Spot|null=null
+    let best:Spot|null=null,steep:Spot|null=null,enclosed:Spot|null=null
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z))continue
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
       const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
@@ -891,10 +931,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
       const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(paved?0:PAVED_BONUS)}
+      // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
+      if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
       if(!best||spot.score<best.score)best=spot
     }
-    return best??steep
+    return best??steep??enclosed
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   function overlaps(kind:Kind){return !!world.intersectionWithShape(body.translation(),identity,shape,undefined,undefined,capsule,undefined,kind==='deck'?deckFilter:coll=>kinds.get(coll.handle)===kind)}
