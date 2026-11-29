@@ -12,6 +12,8 @@ let browser
 try {
   browser = await chromium.launch({...browserOptions(), args: [...browserOptions().args, '--disable-dev-shm-usage']})
   const page = await browser.newPage({viewport: {width: 800, height: 450}})
+  // The 90 s trial runs on wall-clock time; slow it so a loaded host cannot expire the trial mid-check.
+  await page.addInitScript(() => { const real = Date.now.bind(Date), zero = real(); Date.now = () => zero + (real() - zero) / 10 })
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&solo=1&mode=walk&time=10.5&flow=0&radius=480`)
   await page.waitForFunction(() => window.viewer?.walk?.active && window.viewer.walk.parked('bike').length, null, {timeout: 180000})
   const key = (code, down) => page.evaluate(([code, down]) => window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {code, key: code.slice(3).toLowerCase(), bubbles: true})), [code, down])
@@ -19,9 +21,10 @@ try {
   const here = () => page.evaluate(() => window.viewer.walk.position.toArray())
   const trialBikes = () => page.evaluate(p => window.viewer.walk.parked('bike').filter(b => Math.hypot(b[0] - p[0], b[2] - p[2]) < 4).length, origin)
   const gap = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
-  let origin = [0, 0, 0]
+  let origin = [0, 0, 0], trialStart = 0
   async function start() {
     assert(await page.evaluate(() => window.viewer.walkTo(-782.25, -150.73, 1.3391, 'qa-test-ride')))
+    trialStart = Date.now()
     const started = await page.evaluate(() => window.viewer.walk.garage.startTestRide('shop_shizijie_ebike', 'xiangshan_gt'))
     assert(started.ok, JSON.stringify(started))
     await tick(60)
@@ -53,11 +56,15 @@ try {
   await reset()
   const kept = await trialBikes()
   await page.screenshot({path: `${out}/after.png`})
-  console.log('reset', rode.toFixed(1), 'm from shop: bikes', before, '->', kept, 'player moved', gap(await here(), origin).toFixed(1))
+  console.log('reset', rode.toFixed(1), 'm from shop: bikes', before, '->', kept, 'player moved', gap(await here(), origin).toFixed(1), 'trial age', ((Date.now() - trialStart) / 1000).toFixed(0) + 's', 'nearest bike', (await page.evaluate(p => Math.min(...window.viewer.walk.parked('bike').map(b => Math.hypot(b[0] - p[0], b[2] - p[2]))), origin)).toFixed(1) + 'm')
   assert.equal(kept, before + 1, 'test-ride bike disappeared after reset')
 
   // 2. 走回车旁按 F 还能接着骑
+  // The prompt can lag the cover on a slow renderer, and mounting is refused until then.
+  const prompt = page.waitForFunction(() => { window.viewer.walk.tick(1 / 60); const b = document.querySelector('.vehicle-action'); return b && !b.hidden && b.textContent.includes('骑') }, null, {timeout: 60000, polling: 500})
+  await prompt.catch(async error => { console.log(await page.evaluate(() => document.querySelector('.vehicle-action')?.outerHTML)); throw error })
   await key('KeyF', true); await tick(3); await key('KeyF', false); await tick(90)
+  console.log('remount', JSON.stringify(await page.evaluate(() => ({vehicle: window.viewer.walk.vehicle, toast: document.querySelector('.toast')?.textContent, decision: window.viewer.walk.shop?.getInteractDecision?.()}))).slice(0, 500))
   assert.equal(await page.evaluate(() => window.viewer.walk.vehicle), 'bike', 'cannot remount after reset')
   assert.equal(await trialBikes(), before)
 
