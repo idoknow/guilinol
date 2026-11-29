@@ -68,7 +68,7 @@ try {
           offFrames++; offMax = Math.max(offMax, speed); if (offFrames > 10) offMin = Math.min(offMin, speed)
           if (f > 5) dropMax = Math.max(dropMax, prev - speed)
           const top = walk.supportAt(at.x, at.z, at.y + .2)?.y
-          if (top !== undefined) { rose = Math.max(rose, top - base); sink = Math.max(sink, top - at.y) }
+          if (top !== undefined) { rose = Math.max(rose, top - base); sink = Math.max(sink, top - walk.probe().foot) }
         }
         prev = speed
         if (walk.obstacle === 'streaming') { await new Promise(r => setTimeout(r, 60)); continue }
@@ -97,14 +97,14 @@ try {
   const wall = await page.evaluate(async () => {
     const {walk, stream} = window.viewer
     if (walk.vehicle !== 'car') return null
-    let inside = 0, peak = 0
+    let inside = 0, peak = 0, hits = 0
     window.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyW'}))
-    for (let i = 0; i < 900; i++) { walk.tick(1 / 60); peak = Math.max(peak, walk.speed); if (walk.probe().inHouse) inside++; if (i % 15 === 0) { stream.tick(walk.position); await new Promise(r => setTimeout(r, 0)) } }
+    for (let i = 0; i < 900; i++) { walk.tick(1 / 60); peak = Math.max(peak, walk.speed); if (walk.probe().inHouse) inside++; if (walk.obstacle === 'building' || walk.obstacle === 'collision') hits++; if (i % 15 === 0) { stream.tick(walk.position); await new Promise(r => setTimeout(r, 0)) } }
     window.dispatchEvent(new KeyboardEvent('keyup', {code: 'KeyW'}))
-    return {inside, peak, obstacle: walk.obstacle}
+    return {inside, peak, hits, obstacle: walk.obstacle}
   })
   console.log('wall', wall)
-  if (!measure) assert(wall && wall.inside === 0, `car entered a building: ${JSON.stringify(wall)}`)
+  if (!measure) assert(wall && wall.inside === 0 && wall.hits > 0, `car entered a building: ${JSON.stringify(wall)}`)
   assert.deepEqual(errors, [])
 } finally {
   await browser.close()
