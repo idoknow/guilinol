@@ -113,6 +113,30 @@ try {
     }
     return null
   }, distance)
+  // E on a real violator: a tap in front of it pulls it over, holding lets it go again.
+  const car = () => page.evaluate(() => ({
+    state: window.__target?.dutyState ?? null,
+    halted: !!window.__target && window.viewer.trafficDuty.getDutyKeys().getLastHaltedActor() === window.__target,
+  }))
+  let stopped = null
+  for (let i = 0; i < 12 && !stopped?.halted; i++) {
+    console.log('E: violator at', await approach(3))
+    await hold('KeyE', 40)
+    await page.waitForTimeout(2500)
+    stopped = await car()
+    if (!stopped.halted) await page.evaluate(() => { window.__target = null })
+  }
+  assert.ok(stopped?.halted && ['pulling_over', 'pulled_over', 'halted'].includes(stopped.state), `E stops a violator: ${JSON.stringify(stopped)}`)
+  console.log('PASS E stops a violator', JSON.stringify(stopped))
+  await page.screenshot({path: `${shots}/e-stop.png`})
+  await page.keyboard.down('KeyE')
+  let released = stopped
+  for (let i = 0; i < 180 && released.halted; i++) { await page.waitForTimeout(500); released = await car() }
+  await page.keyboard.up('KeyE')
+  assert.ok(!released.halted && released.state === 'normal', `holding E releases it: ${JSON.stringify(released)}`)
+  console.log('PASS holding E releases it', JSON.stringify(released))
+  await page.evaluate(() => { window.__target = null })
+
   let opened = false
   for (let i = 0; i < 12 && !opened; i++) {
     console.log('violator at', await approach(2))
