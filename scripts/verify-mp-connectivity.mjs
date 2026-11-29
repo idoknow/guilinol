@@ -58,6 +58,9 @@ export async function verifyConnectivity({origin,browser,database,appearance}){
       const menu=gate.locator('[data-act=menu]')
       await menu.waitFor({state:'visible',timeout:60000})
       if(process.env.SHOTS){await page.setViewportSize({width:390,height:844});await delay(1500);await page.screenshot({path:`${process.env.SHOTS}/gate-${scenario}-slow.png`,timeout:120000});await page.setViewportSize({width:480,height:320})}
+      await page.keyboard.press('Tab');await page.keyboard.press('KeyM')
+      assert.equal(await page.evaluate(()=>!!document.activeElement?.closest('.mp-gate')),true)
+      assert.equal(await page.evaluate(()=>window.strayKeys),keys,`${scenario}: shortcut leaks from a focused gate button`)
       await menu.evaluate(button=>button.click())
       await page.waitForFunction(()=>'home' in document.body.dataset,null,{timeout:30000})
       await gate.waitFor({state:'hidden',timeout:30000})

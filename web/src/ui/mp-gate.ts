@@ -21,7 +21,21 @@ export function mountMpGate(onMenu:()=>void) {
 
   // 进城卡、传送雾幕、主菜单、弹窗（登录、联机受限）都在自己管输入，别叠上去
   const covered = ()=>'home' in document.body.dataset||[1,2].includes(window.__loading?.level ?? 0)||!!document.querySelector('dialog[open]')
-  const block = (event:Event)=>{if(shown&&!(event.target instanceof Element&&event.target.closest('.mp-gate button'))) event.stopImmediatePropagation()}
+  const buttons = ()=>actions.hidden?[]:Array.from(actions.querySelectorAll('button'))
+  const block = (event:Event)=>{
+    if(!shown) return
+    const own = event.target instanceof Element?event.target.closest('.mp-gate button'):null
+    if(event instanceof KeyboardEvent) {
+      // 聚焦在按钮上时也只放行回车 / 空格，快捷键（M、J…）照样停住；Tab 只在这两个按钮之间走
+      if(own&&(event.code==='Enter'||event.code==='Space')) return
+      if(event.code==='Tab') {
+        event.preventDefault()
+        const list = buttons(), at = list.indexOf(own as HTMLButtonElement)
+        if(list.length) list[at<0?0:(at+(event.shiftKey?-1:1)+list.length)%list.length].focus()
+      }
+    } else if(own) return
+    event.stopImmediatePropagation()
+  }
   function show(on:boolean) {
     if(on===shown) return
     shown = on; root.hidden = !on
@@ -47,6 +61,6 @@ export function mountMpGate(onMenu:()=>void) {
     }
     show(joining&&!covered())
   }
-  BLOCKED.forEach(type=>window.addEventListener(type,block,{capture:true,passive:true}))
+  BLOCKED.forEach(type=>window.addEventListener(type,block,{capture:true,passive:type==='wheel'||type==='touchstart'}))
   window.addEventListener('glol:mp-status',event=>{status = (event as CustomEvent<MpStatus>).detail; sync()})
 }

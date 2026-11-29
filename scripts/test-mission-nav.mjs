@@ -2,7 +2,7 @@
 // node --import tsx --test scripts/test-mission-nav.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {addLit, fogCell, fogCellCenter, fogReveal, FOG_LIT, litCell} from '../lib/fog.ts'
+import {addLit, litCenter, fogCell, fogCellCenter, fogReveal, FOG_LIT, litCell} from '../lib/fog.ts'
 
 const store = new Map()
 globalThis.localStorage = {getItem:k=>store.has(k)?store.get(k):null, setItem:(k,v)=>store.set(k,String(v)), removeItem:k=>store.delete(k)}
@@ -19,6 +19,13 @@ test('lit area: a walked spot lights about FOG_LIT metres around it, and no more
   }
   assert.equal(litCell(1e6, 1e6), -1)
   assert.equal(lit.has(-1), false)
+})
+
+test('lit area: the bin centre is inside its own bin, whichever cell came first', () => {
+  for (const [x, z] of [[20, 20], [4, 4], [-4000.5, 812]]) {
+    const c = litCenter(litCell(x, z))
+    assert.equal(litCell(c.x, c.z), litCell(x, z)); assert.ok(Math.hypot(c.x - x, c.z - z) < 17)
+  }
 })
 
 test('lit area: the walked trail that is stored stays thin', () => {

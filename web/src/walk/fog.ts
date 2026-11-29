@@ -7,7 +7,7 @@
 // IDOK-605：格子从 32 m 收到 8 m，本地缓存换到 v2；v1 的旧格子号在新网格上没有意义，读到就丢。
 
 import {onExit, safeStore, sendOnExit, timeoutSignal} from '../lib/compat'
-import {addLit, fogCell, fogCellCenter, fogReveal, FOG_POST_LIMIT, fogValidKey, litCell, LIT_CELL_KM2} from '../../../lib/fog'
+import {addLit, fogCell, fogCellCenter, fogReveal, FOG_POST_LIMIT, fogValidKey, litCell, litCenter, LIT_CELL_KM2} from '../../../lib/fog'
 
 const STORAGE_KEY = 'glol.fog.v2'
 /** 32 m 时代的缓存键，读到就删掉，免得白占空间。 */
@@ -55,8 +55,10 @@ function litArea():Set<number> {
     const next = litFrom.next()
     if (next.done) { resetLit(); continue }
     litCount++
-    const {x, z} = fogCellCenter(next.value), bin = litCell(x, z)
+    const cell = fogCellCenter(next.value), bin = litCell(cell.x, cell.z)
     if (anchorBins.has(bin)) continue
+    // 锚点取 24 m 格的格心：和走的先后、存取顺序无关，重进游戏点亮的范围不会变
+    const {x, z} = litCenter(bin)
     anchorBins.add(bin); anchors.push(x, z); addLit(x, z, lit)
   }
   return lit

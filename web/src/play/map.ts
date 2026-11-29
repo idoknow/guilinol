@@ -183,13 +183,13 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const anchors = fogAnchors(), k = scale*dpr
     // 半径留个底：全图缩放下 120 m 只有几个像素，走过的地方也得看得见。
     const r = Math.max(3*dpr,FOG_LIT*k), ox = pad+(w/2-cx*scale)*dpr, oy = pad+(h/2-cz*scale)*dpr
-    const step = Math.max(1,r/4), seen = new Set<number>()
+    const step = 1.5*dpr, seen = new Set<number>()
     mg.globalCompositeOperation = 'destination-out'; mg.fillStyle = '#000'
     mg.beginPath()
     for(let i = 0; i < anchors.length; i += 2) {
       const x = ox+anchors[i]*k, y = oy+anchors[i+1]*k
       if(x<-r||y<-r||x>fogLayer.width+r||y>fogLayer.height+r) continue
-      // 缩小后圆心挤在一起：1/4 半径内的只画一个
+      // 缩小后圆心挤在一起：落在同一两个像素里的只画一个，边缘看不出差别
       const bin = Math.floor(y/step)*65536+Math.floor(x/step)
       if(seen.has(bin)) continue
       seen.add(bin); mg.moveTo(x+r,y); mg.arc(x,y,r,0,Math.PI*2)

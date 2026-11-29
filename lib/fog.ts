@@ -76,6 +76,11 @@ export function litCell(x:number, z:number):number {
   return ix < 0 || iz < 0 || ix >= LIT_AXIS || iz >= LIT_AXIS ? -1 : iz * LIT_AXIS + ix
 }
 
+export function litCenter(bin:number):{x:number, z:number} {
+  const ix = bin % LIT_AXIS, iz = (bin - ix) / LIT_AXIS
+  return {x: FOG_ORIGIN + (ix + .5) * LIT_CELL, z: FOG_ORIGIN + (iz + .5) * LIT_CELL}
+}
+
 /** 把一个走过的点向外扩 FOG_LIT 米，加进粗网格。 */
 export function addLit(x:number, z:number, out:Set<number>):void {
   const lo = (v:number) => Math.max(0, Math.floor((v - FOG_LIT - FOG_ORIGIN) / LIT_CELL))
