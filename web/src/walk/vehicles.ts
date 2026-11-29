@@ -1,3 +1,4 @@
+import {pagedBits} from './bitmask'
 import * as T from 'three'
 import {pickups, resolveContact, type Solid} from '../traffic/contact'
 import type {Stream} from '../stream'
@@ -228,12 +229,14 @@ export async function vehicles(
   }
   loadPersistedBatteries()
 
-  const mask = await roadBits(data.mask, data.maskEncoding)
+  const mask = pagedBits(await roadBits(data.mask, data.maskEncoding))
   const [left, top, width, height, step] = data.grid
   const group = new T.Group()
   scene.add(group)
-  const mMask = data.motorMask ? await roadBits(data.motorMask, data.maskEncoding) : mask
+  const mMask = data.motorMask ? pagedBits(await roadBits(data.motorMask, data.maskEncoding)) : mask
   const [mLeft, mTop, mWidth, mHeight, mStep] = data.motorGrid ?? data.grid
+  data.mask = ''
+  data.motorMask = undefined
   type Spawn = {kind: 'bike' | 'bicycle' | 'car'; row: Data['bikes'][number]; shared: boolean; spawnKey?: string; pickup?: () => void; solid?: Solid}
   type ParkingCell = {pending: Spawn[]; group?: T.Group}
   const cells = new Map<string, ParkingCell>()
@@ -1304,7 +1307,7 @@ export async function vehicles(
     const col = Math.round((x - left) / step)
     const row = Math.round((z - top) / step)
     const index = row * width + col
-    return col >= 0 && row >= 0 && col < width && row < height && !!(mask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < width && row < height && mask.has(index)
   }
 
   function pavement(x: number, z: number, refFootY?: number) {
@@ -1316,7 +1319,7 @@ export async function vehicles(
     const col = Math.round((x - mLeft) / mStep)
     const row = Math.round((z - mTop) / mStep)
     const index = row * mWidth + col
-    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && !!(mMask[index >> 3] & (128 >> (index & 7)))
+    return col >= 0 && row >= 0 && col < mWidth && row < mHeight && mMask.has(index)
   }
 
   function summonPersonalBike(playerPos: {x: number; y: number; z: number}, playerYaw: number, vehicleId?: string): SummonPersonalBikeResult {
@@ -1666,8 +1669,9 @@ export async function vehicles(
     get bikeY() { return lastBike?.position.y ?? 0 },
     get carPitch() { return lastCar?.rotation.x ?? 0 },
     get carY() { return lastCar?.position.y ?? 0 },
-    show(on: boolean) {
-      if (!on && getState().garage.activeTestRide) endTestRide('mode_switch')
+    get testRidePosition(): T.Vector3 | null { return activeTestRideMesh?.position ?? null },
+    show(on: boolean, keepTestRide = false) {
+      if (!on && !keepTestRide && getState().garage.activeTestRide) endTestRide('mode_switch')
       reset()
       interactRing.visible = false
       document.body.removeAttribute('data-aboard')
@@ -1685,9 +1689,9 @@ export async function vehicles(
     },
     stop() { carCtrl.stop(); bikeCtrl.stop(); freeBoats?.stop() },
     dampSpeed(stepDt: number) { return bikeCtrl.dampSpeed(stepDt) },
-    dampCarSpeed(stepDt: number) { return carCtrl.dampSpeed(stepDt) },
     capSpeed(stepDt: number, limit: number) { return bikeCtrl.capSpeed(stepDt, limit) },
     setPitch(frontY: number | undefined, backY: number | undefined, dt: number) { bikeCtrl.setPitch(frontY, backY, dt) },
+    slowCar(share: number) { carCtrl.slow(share) },
     setCarPitch(frontY: number | undefined, backY: number | undefined, dt: number) { carCtrl.setPitch(frontY, backY, dt) },
     setCarMode(mode: CarDriveMode) { return carCtrl.setMode(mode) },
     setCarModeByIndex(idx: number) { return carCtrl.setModeByIndex(idx) },
