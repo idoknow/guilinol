@@ -1,6 +1,8 @@
 // 玩家偏好（IDOK-178）：HUD 读数开关、第一/第三人称、自定义键位。
 // 全部存在 localStorage 的一个 JSON 里，读失败就回到默认，任何一项坏了都不影响进游戏。
 
+import {isStrictMobileDevice} from '../render-config.ts'
+
 export type StatsPrefs = {fps: boolean; net: boolean; online: boolean}
 export type ViewMode = 'third' | 'first'
 /** IDOK-182：相机装备。owned 是背包里的机身，equipped 是手上那台。 */
@@ -8,9 +10,16 @@ export type GearPrefs = {equipped: import('../gear/cameras').BodyId; owned: impo
 /** IDOK-256：手机按键布局。layout 是右下动作键的排法，scale 是按钮大小，mirror 把摇杆换到右边（左手模式）。 */
 export type ThumbLayout = 'arc' | 'column' | 'corner'
 export type ThumbPrefs = {layout: ThumbLayout; scale: number; mirror: boolean}
+/** IDOK-447：环境声开关与独立音量（手机默认值为桌面的 60%）。 */
+export type AmbientPrefs = {enabled: boolean; volume: number}
+export const AMBIENT_MOBILE_VOLUME_RATIO = 0.6
 export const THUMB_SCALE_MIN = 0.8
 export const THUMB_SCALE_MAX = 1.15
-export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs}
+export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs; ambient: AmbientPrefs}
+
+export function defaultAmbientVolume(): number {
+  return isStrictMobileDevice() ? AMBIENT_MOBILE_VOLUME_RATIO : 1
+}
 
 const STORAGE_KEY = 'glol.prefs'
 
@@ -21,13 +30,30 @@ export const DEFAULT_PREFS: Prefs = {
   keys: {},
   gear: {equipped: 'mirrorless', owned: ['mirrorless', 'pocket']},
   thumb: {layout: 'arc', scale: 1, mirror: false},
+  ambient: {enabled: true, volume: 1},
 }
 
 let current: Prefs = load()
 const listeners = new Set<(next: Prefs) => void>()
 
 function defaults(): Prefs {
-  return {...DEFAULT_PREFS, stats: {...DEFAULT_PREFS.stats}, keys: {}, gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]}, thumb: {...DEFAULT_PREFS.thumb}}
+  return {
+    ...DEFAULT_PREFS,
+    stats: {...DEFAULT_PREFS.stats},
+    keys: {},
+    gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]},
+    thumb: {...DEFAULT_PREFS.thumb},
+    ambient: {enabled: DEFAULT_PREFS.ambient.enabled, volume: defaultAmbientVolume()},
+  }
+}
+
+export function loadAmbientPrefs(raw: unknown): AmbientPrefs {
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<AmbientPrefs>
+  const enabled = typeof value.enabled === 'boolean' ? value.enabled : DEFAULT_PREFS.ambient.enabled
+  const volume = typeof value.volume === 'number' && Number.isFinite(value.volume)
+    ? Math.round(Math.min(1, Math.max(0, value.volume)) * 100) / 100
+    : defaultAmbientVolume()
+  return {enabled, volume}
 }
 
 function load(): Prefs {
@@ -54,6 +80,7 @@ function load(): Prefs {
       keys,
       gear: loadGear(raw.gear),
       thumb: loadThumb(raw.thumb),
+      ambient: loadAmbientPrefs(raw.ambient),
     }
   } catch {
     return defaults()
