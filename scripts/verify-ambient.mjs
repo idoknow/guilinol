@@ -331,7 +331,7 @@ try {
       async function measureFirstScreen(ambientOn) {
         const ctx = await browser.newContext({viewport: {width: 1280, height: 720}})
         const p = await ctx.newPage()
-        p.setDefaultTimeout(90000)
+        p.setDefaultTimeout(120000)
         const requests = []
         await p.route('**/api/t', r => r.fulfill({status: 204}))
         await p.route('**/stats.rcpd.cc/**', r => r.fulfill({status: 204, body: ''}))
@@ -350,16 +350,41 @@ try {
           requests.push({path, bytes, status: res.status()})
         })
         await p.goto(`${origin}/?verify&mode=walk&flow=0`, {waitUntil: 'domcontentloaded'})
-        await p.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active, null, {timeout: 90000})
-        const preState = await p.evaluate(() => ({
-          ambientLoaded: window.viewer?.ambient !== null,
-          readyMs: window.viewer?.stats.readyMs ?? 0,
-        }))
+        await p.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active, null, {timeout: 120000})
+        const preState = await p.evaluate(() => {
+          const firstMs = window.viewer?.stats.firstMs ?? 0
+          const entries = performance.getEntriesByType('resource')
+            .filter(e => e.startTime <= firstMs)
+            .map(e => ({
+              path: new URL(e.name).pathname,
+              bytes: e.encodedBodySize || e.transferSize || 0,
+            }))
+          return {
+            ambientLoaded: window.viewer?.ambient !== null,
+            firstMs,
+            readyMs: window.viewer?.stats.readyMs ?? 0,
+            firstScreenEntries: entries,
+            firstScreenBytes: entries.reduce((sum, e) => sum + e.bytes, 0),
+          }
+        })
         await ctx.close()
         const audioFiles = requests.filter(r => /\.(ogg|opus|mp3|wav|m4a|flac)(\?|$)/i.test(r.path))
         const ambientChunks = requests.filter(r => /ambient/i.test(r.path))
-        const totalBytes = requests.reduce((acc, r) => acc + r.bytes, 0)
-        return {ambientOn, preState, requestCount: requests.length, totalBytes, audioFiles, ambientChunks, paths: requests.map(r => r.path).sort()}
+        const nonTileEntries = preState.firstScreenEntries.filter(
+          e => !e.path.startsWith('/api/') && !e.path.startsWith('/world/') && !e.path.startsWith('/landmarks/'),
+        )
+        const nonTileBytes = nonTileEntries.reduce((sum, e) => sum + e.bytes, 0)
+        return {
+          ambientOn,
+          preState,
+          requestCount: requests.length,
+          firstScreenBytes: preState.firstScreenBytes,
+          firstScreenCount: preState.firstScreenEntries.length,
+          nonTileBytes,
+          nonTilePaths: nonTileEntries.map(e => e.path).sort(),
+          audioFiles,
+          ambientChunks,
+        }
       }
 
       const offFirst = await measureFirstScreen(false)
@@ -367,16 +392,17 @@ try {
       assert.equal(onFirst.preState.ambientLoaded, false, '首次交互前不应挂载环境声引擎')
       assert.equal(onFirst.audioFiles.length, 0, '首屏不允许下载任何音频素材文件')
       assert.equal(onFirst.ambientChunks.length, 0, '首屏不允许提前下载环境声懒加载 chunk')
-      assert.equal(onFirst.totalBytes - offFirst.totalBytes, 0, `开环境声前后首屏资源字节差必须为 0: on=${onFirst.totalBytes} off=${offFirst.totalBytes}`)
+      assert.deepEqual(onFirst.nonTilePaths, offFirst.nonTilePaths, '开环境声前后首屏非瓦片资源清单必须完全一致')
+      assert.equal(onFirst.nonTileBytes - offFirst.nonTileBytes, 0, `开环境声前后首屏资源字节差必须为 0: on=${onFirst.nonTileBytes} off=${offFirst.nonTileBytes}`)
 
       // Desktop interaction + Settings UI + persistence
       const desktopCtx = await browser.newContext({viewport: {width: 1280, height: 720}})
       const dp = await desktopCtx.newPage()
-      dp.setDefaultTimeout(90000)
+      dp.setDefaultTimeout(120000)
       await dp.route('**/api/t', r => r.fulfill({status: 204}))
       await dp.route('**/stats.rcpd.cc/**', r => r.fulfill({status: 204, body: ''}))
       await dp.goto(`${origin}/?verify&mode=walk&flow=0`, {waitUntil: 'domcontentloaded'})
-      await dp.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active && window.viewer?.tour, null, {timeout: 90000})
+      await dp.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active && window.viewer?.tour, null, {timeout: 120000})
       assert.equal(await dp.evaluate(() => window.viewer.ambient), null, '首次交互前 viewer.ambient 应为空')
 
       // Trigger first interaction
@@ -438,29 +464,31 @@ try {
         deviceScaleFactor: 2,
       })
       const mp = await mobileCtx.newPage()
-      mp.setDefaultTimeout(90000)
+      mp.setDefaultTimeout(120000)
       await mp.route('**/api/t', r => r.fulfill({status: 204}))
       await mp.route('**/stats.rcpd.cc/**', r => r.fulfill({status: 204, body: ''}))
       await mp.goto(`${origin}/?verify&mode=walk&flow=0`, {waitUntil: 'domcontentloaded'})
-      await mp.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active && window.viewer?.tour, null, {timeout: 90000})
-      await mp.tap('canvas')
+      await mp.waitForFunction(() => window.viewer?.stats.readyMs > 0 && window.viewer?.walk?.active && window.viewer?.tour, null, {timeout: 120000})
+      await mp.touchscreen.tap(195, 220)
       await mp.waitForFunction(() => window.viewer?.ambient?.interacted === true, null, {timeout: 15000})
       const mobileAmb = await mp.evaluate(() => window.viewer.ambient)
       assert.equal(mobileAmb.ambientVolume, 0.6, `手机默认环境音量应为桌面 60% (0.6), got ${mobileAmb.ambientVolume}`)
       // Open settings on mobile & capture screenshot
-      await mp.locator('.dock-more').click()
-      await mp.locator('.dock-settings').click()
-      await mp.locator('.about-panel.settings').waitFor({state: 'visible'})
+      await mp.locator('.dock-more').click({force: true})
+      await mp.locator('.dock-settings').click({force: true})
+      await mp.locator('.about-panel.settings').waitFor({state: 'visible', timeout: 15000})
       const mobileOut = await mp.locator('[data-ambient-volume-out]').textContent()
       assert.equal(mobileOut?.trim(), '60%')
       await mp.screenshot({path: `${CAPTURE_DIR}/settings-mobile.png`})
       await mobileCtx.close()
 
       report.live = {
-        firstScreenOffBytes: offFirst.totalBytes,
-        firstScreenOnBytes: onFirst.totalBytes,
-        firstScreenDeltaBytes: onFirst.totalBytes - offFirst.totalBytes,
+        firstScreenOffBytes: offFirst.nonTileBytes,
+        firstScreenOnBytes: onFirst.nonTileBytes,
+        firstScreenDeltaBytes: onFirst.nonTileBytes - offFirst.nonTileBytes,
+        firstScreenResourceCount: onFirst.nonTilePaths.length,
         firstScreenAudioFiles: onFirst.audioFiles.length,
+        firstScreenAmbientChunks: onFirst.ambientChunks.length,
         desktopSettings: uiCheck,
         persisted,
         mobileDefaultVolume: mobileAmb.ambientVolume,

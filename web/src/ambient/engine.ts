@@ -426,9 +426,9 @@ export function createAmbientEngine(
 
   let offAmbientPref: (() => void) | null = null
   if (!isOffline && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('pointerdown', onGesture, {passive: true})
-    window.addEventListener('keydown', onGesture, {passive: true})
-    window.addEventListener('touchstart', onGesture, {passive: true})
+    window.addEventListener('pointerdown', onGesture, {capture: true, passive: true})
+    window.addEventListener('keydown', onGesture, {capture: true, passive: true})
+    window.addEventListener('touchstart', onGesture, {capture: true, passive: true})
     window.addEventListener(VOLUME_EVENT, onPrefEvent)
     window.addEventListener(RIDE_SOUND_EVENT, onPrefEvent)
     window.addEventListener(AMBIENT_PREF_EVENT, onPrefEvent)
@@ -672,9 +672,9 @@ export function createAmbientEngine(
     if (disposed) return
     disposed = true
     if (!isOffline && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('pointerdown', onGesture)
-      window.removeEventListener('keydown', onGesture)
-      window.removeEventListener('touchstart', onGesture)
+      window.removeEventListener('pointerdown', onGesture, true)
+      window.removeEventListener('keydown', onGesture, true)
+      window.removeEventListener('touchstart', onGesture, true)
       window.removeEventListener(VOLUME_EVENT, onPrefEvent)
       window.removeEventListener(RIDE_SOUND_EVENT, onPrefEvent)
       window.removeEventListener(AMBIENT_PREF_EVENT, onPrefEvent)

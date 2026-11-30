@@ -1619,9 +1619,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     return ambientPromise
   }
   const onAmbientGesture=()=>{void ensureAmbient(true)}
-  window.addEventListener('pointerdown',onAmbientGesture,{passive:true})
-  window.addEventListener('keydown',onAmbientGesture,{passive:true})
-  window.addEventListener('touchstart',onAmbientGesture,{passive:true})
+  window.addEventListener('pointerdown',onAmbientGesture,{capture:true,passive:true})
+  window.addEventListener('keydown',onAmbientGesture,{capture:true,passive:true})
+  window.addEventListener('touchstart',onAmbientGesture,{capture:true,passive:true})
   onPrefs(next=>{if(next.ambient.enabled&&ambientGestureSeen)void ensureAmbient(true)})
   // IDOK-713: the national flag on 中心广场, loaded when the camera first comes within sight of it.
   let squareFlag:ReturnType<typeof import('./flag').centralSquareFlag>|undefined, flagRequested=false
