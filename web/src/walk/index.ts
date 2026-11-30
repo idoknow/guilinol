@@ -4292,7 +4292,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function findUnstuck(from?:{x:number,z:number}){if(!active)return null;const p=from??rides?.boat?.position??sim.body.translation();sim.sync(p.x,p.z);const spot=sim.findFlatGround(p.x,p.z)
     if(verify)spawns.push({reason:'unstuck-probe',from:[p.x,p.z],to:spot?[spot.x,spot.z]:null,distance:spot?Math.hypot(spot.x-p.x,spot.z-p.z):null,rule:spot?.rule??'none'})
     return spot&&{x:spot.x,z:spot.z,distance:Math.hypot(spot.x-p.x,spot.z-p.z),rule:spot.rule}}
-  return {supportAt,carSupportAt,emote,blockedAt:(x:number,y:number,z:number)=>sim.isBlockedAt(x,y,z),
+  return {supportAt,carSupportAt,supportKindAt:(x:number,z:number,refY:number)=>sim.groundSurface(x,z,refY)?.kind,emote,blockedAt:(x:number,y:number,z:number)=>sim.isBlockedAt(x,y,z),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt:(x:number,z:number)=>openWater(x,z,(west,north)=>{
       const tile=sim.tileAt(west,north),data=tile&&stream.loaded.get(tile)

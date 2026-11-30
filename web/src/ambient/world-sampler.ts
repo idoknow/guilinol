@@ -218,6 +218,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
   let cachedNature = 0
   let cachedUrban = 0.5
   let cachedSurfaceKinds: number[] | undefined
+  let cachedSupportKind: string | undefined
 
   const out: AmbientSample = {
     x: 0,
@@ -267,6 +268,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
       }
 
       cachedSurfaceKinds = sources.getSurfaceKinds?.(pos.x, pos.z)
+      cachedSupportKind = sources.getSupportKind?.(pos.x, pos.z, footY)
       const peaks = sources.getPeaks ? sources.getPeaks() : []
       cachedNature = sampleNatureProximity({
         x: pos.x,
@@ -281,7 +283,6 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
       cachedUrban = onBuiltStreet || cachedPed > 0.08 || cachedTraffic > 0.08 ? 1 : Math.max(0.2, 1 - cachedNature * 0.8)
     }
 
-    const supportKind = sources.getSupportKind?.(pos.x, pos.z, footY)
     const enclosure = detectEnclosure({
       x: pos.x,
       footY,
@@ -318,7 +319,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
       z: pos.z,
       indoor,
       surfaceKinds: cachedSurfaceKinds,
-      supportKind,
+      supportKind: cachedSupportKind,
     })
 
     return out
