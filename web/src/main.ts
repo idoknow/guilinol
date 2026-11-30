@@ -1,6 +1,7 @@
 import {addLandmarks} from './landmark-additions'
-import {prepareCityAudioDuringLoad} from './city-audio'
-import {onPrefs} from './ui/prefs'
+import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
+import {onPrefs,prefs} from './ui/prefs'
+import {masterVolume,rideSoundMuted} from './walk/ride-sound-pref'
 import {bindingLabel, hits} from './input/keymap'
 import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
@@ -1425,7 +1426,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         targetHour:snap.hour,targetWeather:snap.weather,remainingMs:snap.remainingMs}},
     /** IDOK-502: force a calibration now (used by scripts/verify-world-time.mjs). */
     calibrateWorldClock:()=>calibrateWorldClock({force:true}),
-    get tour(){return tour},get walk(){return walker},get flag(){return squareFlag},...(params.has('verify')?{heli}:{}),...(cityBus.probe?{bus:cityBus.probe}:{}),
+    get tour(){return tour},get walk(){return walker},get flag(){return squareFlag},get ambient(){return ambient?.getProbe()??null},...(params.has('verify')?{heli,ensureAmbient:()=>ensureAmbient(true)} : {}),...(cityBus.probe?{bus:cityBus.probe}:{}),
     flight: takeFlight,
     setPreset(name:string){if(getPlayMode()==='solo')return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'}
       setPreset(camera,name,manifest.bbox);camera.updateMatrixWorld();return stats.frame},
@@ -1576,6 +1577,52 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }})
   }
   const trafficOverride=params.get('traffic')
+  // IDOK-447: 环境声音懒加载挂载（首屏零新增网络字节，首次交互前不发声）
+  let ambient:import('./ambient').CityAmbientController|undefined
+  let ambientPromise:Promise<import('./ambient').CityAmbientController|undefined>|undefined
+  let ambientGestureSeen=false
+  const ambientSources=()=>({
+    getPosition:()=>walker?.active?walker.position:camera.position,
+    getFootY:()=>walker?.active?walker.footPosition.y:camera.position.y,
+    getGroundY:(x:number,z:number)=>stream.groundAt(x,z),
+    getSurfaceKinds:(x:number,z:number)=>stream.surfaceAt(x,z),
+    getSupportKind:(x:number,z:number,refY:number)=>walker?.active?walker.supportAt(x,z,refY)?.kind:undefined,
+    getPeaks:()=>manifest.peaks.entries,
+    getLoadedForest:()=>stream.forest.loaded,
+    getVehicle:()=>walker?.active?walker.vehicle:'fly' as const,
+    isWalkingOnFoot:()=>Boolean(walker?.active&&walker.vehicle==='foot'&&walker.grounded),
+    getWalkSpeed:()=>walker?.active&&walker.vehicle==='foot'?walker.footSpeed:0,
+    isIndoor:()=>Boolean(xxg.isIndoor()||szj.isIndoor()||mifen.getProbe()?.getState?.().insideShop||drinks?.getProbe()?.getState?.().insideShop),
+    isHelicopterActive:()=>heli.active,
+    isBusActive:()=>cityBus.active,
+    tunnels:manifest.tunnels,
+    groundCutouts:manifest.groundCutouts,
+    shizijieUnderpass:manifest.shizijieUnderpass,
+  })
+  function ensureAmbient(fromGesture=false):Promise<import('./ambient').CityAmbientController|undefined>{
+    if(fromGesture)ambientGestureSeen=true
+    if(ambient){if(ambientGestureSeen)ambient.unlock();return Promise.resolve(ambient)}
+    if(!ambientGestureSeen)return Promise.resolve(undefined)
+    const ac=existingCityAudio()
+    if(ac&&ac.state==='suspended'&&!rideSoundMuted()&&masterVolume()>0&&prefs().ambient.enabled){
+      void resumeCityAudio(ac)
+    }
+    if(!prefs().ambient.enabled&&!params.has('verify'))return Promise.resolve(undefined)
+    ambientPromise??=import('./ambient')
+      .then(mod=>{
+        const ctrl=mod.createCityAmbient(ambientSources())
+        ambient=ctrl
+        if(ambientGestureSeen)ctrl.unlock()
+        return ctrl
+      })
+      .catch(error=>{ambientPromise=undefined;console.warn('Ambient audio unavailable',error);return undefined})
+    return ambientPromise
+  }
+  const onAmbientGesture=()=>{void ensureAmbient(true)}
+  window.addEventListener('pointerdown',onAmbientGesture,{passive:true})
+  window.addEventListener('keydown',onAmbientGesture,{passive:true})
+  window.addEventListener('touchstart',onAmbientGesture,{passive:true})
+  onPrefs(next=>{if(next.ambient.enabled&&ambientGestureSeen)void ensureAmbient(true)})
   // IDOK-713: the national flag on 中心广场, loaded when the camera first comes within sight of it.
   let squareFlag:ReturnType<typeof import('./flag').centralSquareFlag>|undefined, flagRequested=false
   function flagTick(dt:number){
@@ -1673,6 +1720,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(!szj.isIndoor())xxg.step(stepDt)
       if(!xxg.isIndoor())szj.step(stepDt)
     }
+    ambient?.step(stepDt)
     persistView?.()
     const renderStart=profiling?performance.now():0
     draw()
