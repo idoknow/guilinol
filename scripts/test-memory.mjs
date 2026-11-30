@@ -24,12 +24,12 @@ function tab() {
 
 test('a foreground kill is detected and the reduced range sticks for the tab', () => {
   const {store, page} = tab()
-  assert.deepEqual(takeCrash(store), {crashed: false, reduced: false})
+  assert.deepEqual(takeCrash(store), {crashed: false, reduced: false, crashes: 0})
   armCrashGuard(store, page)
-  assert.deepEqual(takeCrash(store), {crashed: true, reduced: true})
+  assert.deepEqual(takeCrash(store), {crashed: true, reduced: true, crashes: 1})
   armCrashGuard(store, page)
   store.removeItem('glol.alive') // an ordinary reload
-  assert.deepEqual(takeCrash(store), {crashed: false, reduced: true})
+  assert.deepEqual(takeCrash(store), {crashed: false, reduced: true, crashes: 1})
 })
 
 test('reloading, closing or being killed in the background is not a crash', () => {
@@ -37,7 +37,7 @@ test('reloading, closing or being killed in the background is not a crash', () =
     const t = tab()
     armCrashGuard(t.store, t.page)
     leave(t)
-    assert.deepEqual(takeCrash(t.store), {crashed: false, reduced: false})
+    assert.deepEqual(takeCrash(t.store), {crashed: false, reduced: false, crashes: 0})
   }
   const back = tab()
   armCrashGuard(back.store, back.page)

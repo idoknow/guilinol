@@ -2,7 +2,7 @@ import {getPlayMode} from './game/play-mode'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
 import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
-import {breadcrumb, captureSignal, setSentryState} from './sentry'
+import {breadcrumb, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
@@ -168,7 +168,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   const onContextLost = (event: Event) => {
     // Always prevent default so the browser is allowed to restore the WebGL context even if called standalone.
     event.preventDefault()
-    captureSignal('WebGL context lost', {
+    // 丢失多半能恢复；没恢复时 webgl_recovery 会上报，频次看 /api/t 的 contextLost。
+    breadcrumb('contextLost', {
       webgl2: Number(renderer.capabilities.isWebGL2),
       dpr: window.devicePixelRatio,
       drawingBufferWidth: renderer.domElement.width,

@@ -93,10 +93,19 @@ export function captureError(error: unknown, context?: Record<string, unknown>) 
   Sentry.captureException(error, context ? { extra: context } : undefined)
 }
 
-/** 非异常信号（WebGL 上下文丢失等），发一条带标签的 message，不做指纹聚合之外的噪音。 */
-export function captureSignal(message: string, context?: Record<string, unknown>) {
+/**
+ * 非异常信号。不用 captureMessage：SDK 默认 attachStacktrace，会给它合成一个没有类型的 exception，
+ * 标题就成了函数名 captureSignal，同一信号还会按调用栈拆成几条（IDOK-716）。
+ */
+export function captureSignal(message: string, context?: Record<string, unknown>, level: 'info' | 'warning' = 'warning') {
   if (!sentryEnabled) return
-  Sentry.captureMessage(message, { level: 'warning', extra: context })
+  Sentry.captureEvent({ message, level, extra: context, fingerprint: ['signal', message] })
+}
+
+/** WebGL 丢失的结局：恢复了只留 breadcrumb，没恢复才上报。 */
+export function reportWebGLRecovery(report: { recovered: boolean }) {
+  breadcrumb('webglRecovery', { ...report })
+  if (!report.recovered) captureSignal('webgl_recovery', { ...report })
 }
 
 /** 现有的自定义遥测事件转成 breadcrumb：出错时能看到当时在干什么。 */

@@ -294,8 +294,13 @@ test('PR1 structural regression guards: creator-stage shootStaged try/finally, n
   // and must refresh webglDprPenalty inside downgradeForContextLoss so adaptiveDpr does not pull DPR back up.
   const mainSrc = readFileSync(new URL('../web/src/main.ts', import.meta.url), 'utf8')
   assert.equal(mainSrc.includes("record('webglRecovery'"), false)
-  assert.ok(mainSrc.includes("breadcrumb('webglRecovery'"))
-  assert.ok(mainSrc.includes("captureSignal('webgl_recovery'"))
+  // Recovered losses are breadcrumb-only; the split lives in reportWebGLRecovery (scripts/test-sentry-signals.mjs).
+  assert.ok(mainSrc.includes('reportWebGLRecovery(report)'))
+  assert.equal(mainSrc.includes("captureSignal('webgl_recovery'"), false)
+  const telemetrySrc = readFileSync(new URL('../web/src/telemetry.ts', import.meta.url), 'utf8')
+  assert.equal(telemetrySrc.includes('captureSignal('), false)
+  assert.ok(telemetrySrc.includes("breadcrumb('contextLost'"))
+  assert.ok(telemetrySrc.includes("record('contextLost', { count: 1 })"))
   assert.ok(mainSrc.includes('let webglDprPenalty = readWebGLDprPenalty('))
   const dgIdx = mainSrc.indexOf('downgradeForContextLoss = () => {')
   assert.ok(dgIdx > 0)

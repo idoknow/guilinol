@@ -10,7 +10,7 @@ import * as THREE from 'three'
 import {createViewportSync} from './viewport'
 import {compactTextures} from './compact-textures'
 import {armCrashGuard,takeCrash} from './crash-guard'
-import {breadcrumb, captureSignal} from './sentry'
+import {captureSignal, reportWebGLRecovery} from './sentry'
 import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders,type WarmBudget} from './shader-warmup'
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
@@ -163,7 +163,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     get hidden() { return document.hidden },
     on(type, run) { if (type === 'hide') addEventListener('pagehide', run); else document.addEventListener('visibilitychange', run) },
   })
-  if (crash?.crashed) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio})
+  // Once per tab: a phone that keeps dying would otherwise report every reload. The count also travels with a duplicated tab.
+  if (crash?.crashed && crash.crashes === 1) captureSignal('Page reloaded after a foreground crash', {radius:rangeStore.getMetrics().radius,dpr:devicePixelRatio,reduced:reducedRange,crashes:crash.crashes}, 'info')
   const initialMetrics = rangeStore.getMetrics()
   setFogMetrics(initialMetrics)
 
@@ -258,8 +259,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       showContextLostBanner('画面未能自动恢复，请点击刷新')
     },
     onReport(report: WebGLRecoveryReport) {
-      breadcrumb('webglRecovery', { ...report })
-      captureSignal('webgl_recovery', { ...report })
+      reportWebGLRecovery(report)
     },
   })
   document.addEventListener('visibilitychange', () => {
