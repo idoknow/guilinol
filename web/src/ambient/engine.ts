@@ -37,6 +37,11 @@ export interface ContinuousLayerGraph {
   stopAll: () => void
 }
 
+export interface SpawnedVoice {
+  voices: number
+  durationSec: number
+}
+
 export interface TransientVoiceSpawner {
   spawnBird: (
     ctx: BaseAudioContext,
@@ -44,16 +49,16 @@ export interface TransientVoiceSpawner {
     now: number,
     rng: () => number,
     gainScale: number,
-    onEnded: (voiceCount: number) => void,
-  ) => number
+    onEnded: () => void,
+  ) => SpawnedVoice
   spawnCricketChirp: (
     ctx: BaseAudioContext,
     dest: AudioNode,
     now: number,
     rng: () => number,
     gainScale: number,
-    onEnded: (voiceCount: number) => void,
-  ) => number
+    onEnded: () => void,
+  ) => SpawnedVoice
   spawnFootstep: (
     ctx: BaseAudioContext,
     dest: AudioNode,
@@ -63,8 +68,8 @@ export interface TransientVoiceSpawner {
     running: boolean,
     leftFoot: boolean,
     rng: () => number,
-    onEnded: (voiceCount: number) => void,
-  ) => number
+    onEnded: () => void,
+  ) => SpawnedVoice
 }
 
 function mulberry32(seed: number): () => number {
@@ -262,6 +267,14 @@ export function createAmbientEngine(
   let stepCount = 0
   let birdCount = 0
   let cricketChirpCount = 0
+  let simClock = 0
+
+  interface ActiveTransient {
+    endAt: number
+    voices: number
+    released: boolean
+  }
+  const activeTransients: ActiveTransient[] = []
 
   let strideAccum = 0
   let leftFootNext = true
@@ -417,17 +430,46 @@ export function createAmbientEngine(
     return (graph?.persistentVoices ?? 0) + transientVoices
   }
 
+  function pruneExpiredTransients(clockSec: number): void {
+    for (let i = activeTransients.length - 1; i >= 0; i--) {
+      const entry = activeTransients[i]
+      if (entry.released || entry.endAt <= clockSec) {
+        if (!entry.released) {
+          entry.released = true
+          transientVoices = Math.max(0, transientVoices - entry.voices)
+        }
+        activeTransients.splice(i, 1)
+      }
+    }
+  }
+
   function tryReserveTransient(needed: number): boolean {
     if (totalVoices() + needed > maxVoices) {
       voiceDrops++
       return false
     }
-    transientVoices += needed
     return true
   }
 
-  function releaseTransient(count: number): void {
-    transientVoices = Math.max(0, transientVoices - count)
+  function registerTransient(
+    clockSec: number,
+    spawn: (onEnded: () => void) => SpawnedVoice,
+  ): boolean {
+    const entry: ActiveTransient = {endAt: clockSec + 0.1, voices: 0, released: false}
+    const release = () => {
+      if (entry.released) return
+      entry.released = true
+      transientVoices = Math.max(0, transientVoices - entry.voices)
+    }
+    const res = spawn(release)
+    if (res.voices <= 0) return false
+    entry.voices = res.voices
+    entry.endAt = clockSec + Math.max(0.03, res.durationSec) + 0.02
+    if (!entry.released) {
+      transientVoices += res.voices
+      activeTransients.push(entry)
+    }
+    return true
   }
 
   function tick(dt: number, sample: AmbientSample, nowSec?: number): void {
@@ -489,6 +531,8 @@ export function createAmbientEngine(
     }
 
     const now = nowSec ?? ac.currentTime
+    simClock = Math.max(simClock + safeDt, now)
+    pruneExpiredTransients(simClock)
     if (busGain <= 0) {
       setParamRamp(masterGain.gain, 0, now, isOffline ? 0 : MUTE_RAMP_SEC)
       for (const id of AMBIENT_LAYER_IDS) {
@@ -520,21 +564,20 @@ export function createAmbientEngine(
         if (tryReserveTransient(2)) {
           const left = leftFootNext
           leftFootNext = !leftFootNext
-          const spawned = spawner.spawnFootstep(
-            ac,
-            graph.layerGains.footsteps,
-            graph.noiseBuffer,
-            now,
-            sample.surface,
-            running,
-            left,
-            rng,
-            releaseTransient,
+          const ok = registerTransient(simClock, release =>
+            spawner.spawnFootstep(
+              ac,
+              graph!.layerGains.footsteps,
+              graph!.noiseBuffer,
+              now,
+              sample.surface,
+              running,
+              left,
+              rng,
+              release,
+            ),
           )
-          if (spawned !== 2) {
-            transientVoices = Math.max(0, transientVoices - (2 - spawned))
-          }
-          if (spawned > 0) {
+          if (ok) {
             stepCount++
             lastStepSurface = sample.surface
           }
@@ -550,19 +593,11 @@ export function createAmbientEngine(
       if (birdCooldown <= 0) {
         const densityScale = 1 - 0.45 * clamp01(currentGains.birds)
         birdCooldown = (1.55 + rng() * 3.1) * densityScale
-        if (tryReserveTransient(2)) {
-          const spawned = spawner.spawnBird(
-            ac,
-            graph.layerGains.birds,
-            now,
-            rng,
-            1,
-            releaseTransient,
+        if (tryReserveTransient(1)) {
+          const ok = registerTransient(simClock, release =>
+            spawner.spawnBird(ac, graph!.layerGains.birds, now, rng, 1, release),
           )
-          if (spawned !== 2) {
-            transientVoices = Math.max(0, transientVoices - (2 - spawned))
-          }
-          if (spawned > 0) birdCount++
+          if (ok) birdCount++
         }
       }
     } else {
@@ -575,18 +610,10 @@ export function createAmbientEngine(
       if (cricketCooldown <= 0) {
         cricketCooldown = 0.85 + rng() * 1.45
         if (tryReserveTransient(1)) {
-          const spawned = spawner.spawnCricketChirp(
-            ac,
-            graph.layerGains.crickets,
-            now,
-            rng,
-            1,
-            releaseTransient,
+          const ok = registerTransient(simClock, release =>
+            spawner.spawnCricketChirp(ac, graph!.layerGains.crickets, now, rng, 1, release),
           )
-          if (spawned !== 1) {
-            transientVoices = Math.max(0, transientVoices - (1 - spawned))
-          }
-          if (spawned > 0) cricketChirpCount++
+          if (ok) cricketChirpCount++
         }
       }
     } else {
@@ -655,6 +682,7 @@ export function createAmbientEngine(
     }
     masterInput = null
     masterGain = null
+    activeTransients.length = 0
     transientVoices = 0
   }
 

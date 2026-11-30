@@ -4,7 +4,9 @@ import {existingCityAudio, prepareCityAudioDuringLoad} from '../city-audio.ts'
 import {RIDE_SOUND_EVENT, VOLUME_EVENT, setMasterVolume, setRideSoundMuted} from '../walk/ride-sound-pref.ts'
 import {AMBIENT_MOBILE_VOLUME_RATIO, loadAmbientPrefs} from '../ui/prefs.ts'
 import {createAmbientEngine} from './engine.ts'
+import {createFullAmbientEngine} from './index.ts'
 import {computeAmbientTargets, EMPTY_AMBIENT_SAMPLE} from './mixer.ts'
+import {detectEnclosure, detectFootstepSurface, sampleNatureProximity, sampleTrafficMetrics} from './world-sampler.ts'
 
 function installFakeBrowserEnv({mobile = false} = {}) {
   const prevWindow = globalThis.window
@@ -334,4 +336,142 @@ test('各层淡入淡出过渡时长 >= 1.5s 且雨天压低鸟鸣、手机默�
   assert.ok(targetsDry.layers.birds > 0.9, '晴天山林白天应有鸟鸣')
   assert.ok(targetsRain.layers.birds < targetsDry.layers.birds * 0.2, '下雨时必须压低鸟鸣')
   assert.ok(targetsRain.layers.rain > 0.9, '下雨时雨声层应拉起')
+})
+
+test('完整 7 层引擎：街道→江边→山脚→夜里→下雨→进室内增益曲线、随机鸟鸣/虫鸣、4类地面脚步与 voice 上限 <= 24', async t => {
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+
+  const engine = createFullAmbientEngine({
+    getMasterVolume: () => 1,
+    isMuted: () => false,
+    isAmbientEnabled: () => true,
+    getAmbientVolume: () => 1,
+    seed: 42,
+  })
+  t.after(() => engine.dispose())
+  engine.unlock()
+  await new Promise(r => setTimeout(r, 0))
+
+  const runSegment = (sample, seconds) => {
+    const steps = Math.round(seconds / 0.05)
+    for (let i = 0; i < steps; i++) {
+      engine.tick(0.05, sample)
+      const p = engine.getProbe()
+      assert.ok(p.activeVoices <= 24, `活跃 voice 超出 24 上限: ${p.activeVoices}`)
+    }
+    return engine.getProbe()
+  }
+
+  // 1) 热闹街道步行（沥青路面）
+  const pStreet = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    urbanFactor: 1,
+    pedestrianDensity: 0.85,
+    trafficIntensity: 0.75,
+    trafficSpeedNorm: 0.6,
+    walkingOnFoot: true,
+    walkSpeed: 1.8,
+    surface: 'asphalt',
+  }, 3.5)
+  assert.ok(pStreet.currentGains.street > 0.7, `街道底噪应抬升: ${pStreet.currentGains.street}`)
+  assert.ok(pStreet.currentGains.traffic > 0.65, `车流应抬升: ${pStreet.currentGains.traffic}`)
+  assert.ok(pStreet.stepCount >= 5, `步行 3.5s 应触发多次脚步声: ${pStreet.stepCount}`)
+  assert.equal(pStreet.lastStepSurface, 'asphalt')
+  assert.equal(pStreet.enclosure, 'outdoor')
+
+  // 2) 江边木栈道
+  const pRiver = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    waterProximity: 1,
+    urbanFactor: 0.2,
+    walkingOnFoot: true,
+    walkSpeed: 1.6,
+    surface: 'wood',
+  }, 3.5)
+  assert.ok(pRiver.currentGains.water > 0.85, `江边水声应拉起: ${pRiver.currentGains.water}`)
+  assert.ok(pRiver.currentGains.traffic < 0.15, `离车流后应平滑淡出: ${pRiver.currentGains.traffic}`)
+  assert.equal(pRiver.lastStepSurface, 'wood')
+
+  // 3) 山脚公园草地（白天随机鸟鸣）
+  const pPark = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    natureProximity: 1,
+    nightFactor: 0,
+    walkingOnFoot: true,
+    walkSpeed: 1.6,
+    surface: 'grass',
+  }, 5.0)
+  assert.ok(pPark.currentGains.birds > 0.85, `白天山脚鸟鸣层应拉起: ${pPark.currentGains.birds}`)
+  assert.ok(pPark.birdCount >= 1, `山脚应触发随机短鸟鸣: ${pPark.birdCount}`)
+  assert.equal(pPark.lastStepSurface, 'grass')
+
+  // 4) 入夜（鸟鸣淡出、虫鸣拉起）
+  const pNight = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    natureProximity: 0.8,
+    nightFactor: 1,
+  }, 4.5)
+  assert.ok(pNight.currentGains.crickets > 0.7, `入夜虫鸣应拉起: ${pNight.currentGains.crickets}`)
+  assert.ok(pNight.currentGains.birds < 0.1, `入夜鸟鸣应淡出: ${pNight.currentGains.birds}`)
+  assert.ok(pNight.cricketChirpCount >= 1, `夜间应触发虫鸣短句: ${pNight.cricketChirpCount}`)
+
+  // 5) 下雨（白天山脚但下雨，雨声拉起并压低鸟鸣）
+  const pRain = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    natureProximity: 1,
+    nightFactor: 0,
+    rainIntensity: 1,
+  }, 4.0)
+  assert.ok(pRain.currentGains.rain > 0.85, `雨声应拉起: ${pRain.currentGains.rain}`)
+  assert.ok(pRain.currentGains.birds < 0.2, `下雨应压低鸟鸣: ${pRain.currentGains.birds}`)
+
+  // 6) 进室内（低通闷声 + 外景压低，室内石板脚步仍正常触发）
+  const stepsBeforeIndoor = pRain.stepCount
+  const pIndoor = runSegment({
+    ...EMPTY_AMBIENT_SAMPLE,
+    urbanFactor: 1,
+    pedestrianDensity: 0.8,
+    trafficIntensity: 0.8,
+    enclosure: 'indoor',
+    walkingOnFoot: true,
+    walkSpeed: 1.6,
+    surface: 'stone',
+  }, 4.0)
+  assert.equal(pIndoor.enclosure, 'indoor')
+  assert.ok(pIndoor.enclosureGain < 0.35, `室内外景应压低: ${pIndoor.enclosureGain}`)
+  assert.ok(pIndoor.enclosureCutoffHz < 700, `室内低通应闷声: ${pIndoor.enclosureCutoffHz}`)
+  assert.ok(pIndoor.stepCount > stepsBeforeIndoor, '室内步行仍应触发脚步声')
+  assert.equal(pIndoor.lastStepSurface, 'stone')
+})
+
+test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽状态判定', () => {
+  const traffic = sampleTrafficMetrics([
+    {kind: 'person', x: 5, y: 150, z: 0, speed: 1.4},
+    {kind: 'person', x: -8, y: 150, z: 6, speed: 1.3},
+    {kind: 'car', x: 12, y: 150, z: 0, speed: 10},
+    {kind: 'scooter', x: 10, y: 150, z: 4, speed: 6},
+    {kind: 'car', x: 300, y: 150, z: 300, speed: 12}, // 超出半径应忽略
+  ], 0, 0)
+  assert.ok(traffic.pedestrianDensity > 0.2)
+  assert.ok(traffic.trafficIntensity > 0.25)
+  assert.ok(traffic.trafficSpeedNorm > 0.5)
+
+  const nearPeak = sampleNatureProximity({x: 0, z: 0, peaks: [{center: [40, 180, 0]}]})
+  const farPeak = sampleNatureProximity({x: 0, z: 0, peaks: [{center: [800, 180, 0]}]})
+  assert.ok(nearPeak > 0.9 && farPeak === 0)
+
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [4], supportKind: 'ground'}), 'grass')
+  assert.equal(detectFootstepSurface({x: -1100, z: 300, indoor: false, supportKind: 'deck'}), 'wood')
+  assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [0], supportKind: 'road'}), 'asphalt')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: true}), 'stone')
+
+  assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: false, helicopterActive: true, busActive: false}), 'helicopter')
+  assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: true, helicopterActive: false, busActive: false}), 'indoor')
+  assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'car', indoor: false, helicopterActive: false, busActive: false}), 'vehicle')
+  assert.equal(detectEnclosure({x: 0, footY: 145, z: 0, groundY: 150, vehicle: 'foot', indoor: false, helicopterActive: false, busActive: false}), 'underground')
+  assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'bike', indoor: false, helicopterActive: false, busActive: false}), 'ebike')
+  assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: false, helicopterActive: false, busActive: false}), 'outdoor')
 })
