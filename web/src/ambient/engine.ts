@@ -248,10 +248,29 @@ export function createAmbientEngine(
   const maxVoices = Math.max(4, Math.floor(opts.maxVoices ?? DEFAULT_MAX_VOICES))
   const rng = mulberry32(opts.seed ?? 20261130)
 
-  const readMasterVolume = opts.getMasterVolume ?? masterVolume
-  const readMuted = opts.isMuted ?? rideSoundMuted
-  const readAmbientEnabled = opts.isAmbientEnabled ?? ambientEnabled
-  const readAmbientVolume = opts.getAmbientVolume ?? ambientVolume
+  const customMaster = opts.getMasterVolume
+  const customMuted = opts.isMuted
+  const customAmbEnabled = opts.isAmbientEnabled
+  const customAmbVolume = opts.getAmbientVolume
+
+  // Cache localStorage-backed prefs in memory (refreshed on pref events) so 60 Hz tick() makes zero Storage IPC calls.
+  let cachedMasterVol = customMaster ? clamp01(customMaster()) : clamp01(masterVolume())
+  let cachedMuted = customMuted ? Boolean(customMuted()) : Boolean(rideSoundMuted())
+  let cachedAmbEnabled = customAmbEnabled ? Boolean(customAmbEnabled()) : Boolean(ambientEnabled())
+  let cachedAmbVol = customAmbVolume ? clamp01(customAmbVolume()) : clamp01(ambientVolume())
+  let cachedHidden = !isOffline && typeof document !== 'undefined' && Boolean(document.hidden)
+
+  function refreshCachedPrefs(): void {
+    cachedMasterVol = customMaster ? clamp01(customMaster()) : clamp01(masterVolume())
+    cachedMuted = customMuted ? Boolean(customMuted()) : Boolean(rideSoundMuted())
+    cachedAmbEnabled = customAmbEnabled ? Boolean(customAmbEnabled()) : Boolean(ambientEnabled())
+    cachedAmbVol = customAmbVolume ? clamp01(customAmbVolume()) : clamp01(ambientVolume())
+  }
+
+  const readMasterVolume = (): number => (customMaster ? clamp01(customMaster()) : cachedMasterVol)
+  const readMuted = (): boolean => (customMuted ? Boolean(customMuted()) : cachedMuted)
+  const readAmbientEnabled = (): boolean => (customAmbEnabled ? Boolean(customAmbEnabled()) : cachedAmbEnabled)
+  const readAmbientVolume = (): number => (customAmbVolume ? clamp01(customAmbVolume()) : cachedAmbVol)
 
   let ctx: BaseAudioContext | null = externalCtx
   let masterInput: GainNode | null = null
@@ -310,7 +329,7 @@ export function createAmbientEngine(
 
   function isTabHidden(): boolean {
     if (isOffline) return false
-    return typeof document !== 'undefined' && Boolean(document.hidden)
+    return cachedHidden
   }
 
   function computeEffectiveBusGain(): number {
@@ -373,6 +392,7 @@ export function createAmbientEngine(
 
   function syncPrefs(nowSec?: number): void {
     if (disposed) return
+    refreshCachedPrefs()
     const nextBus = computeEffectiveBusGain()
     if (nextBus > 0 && interacted && !isTabHidden()) {
       const ac = ensureGraph()
@@ -389,6 +409,7 @@ export function createAmbientEngine(
 
   function unlock(): boolean {
     if (disposed) return false
+    refreshCachedPrefs()
     interacted = true
     const ac = ensureGraph()
     if (!ac) return false
@@ -415,7 +436,8 @@ export function createAmbientEngine(
 
   function onVisibilityChange(): void {
     if (disposed || isOffline) return
-    if (isTabHidden()) {
+    cachedHidden = typeof document !== 'undefined' && Boolean(document.hidden)
+    if (cachedHidden) {
       applyBusGain(undefined, false)
       if (ctx && isRealtimeAudioContext(ctx) && ctx.state === 'running') {
         suspendedByVisibility = true
