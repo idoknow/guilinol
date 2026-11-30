@@ -219,6 +219,10 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
   let cachedUrban = 0.5
   let cachedSurfaceKinds: number[] | undefined
   let cachedSupportKind: string | undefined
+  let cachedGroundY: number | undefined
+  let cachedEnclosure: EnclosureKind = 'outdoor'
+  let cachedSurface: FootstepSurface = 'asphalt'
+  let cachedIndoor = false
 
   const out: AmbientSample = {
     x: 0,
@@ -241,16 +245,17 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
 
   return function sample(dt: number): AmbientSample {
     const pos = sources.getPosition()
-    const footY = sources.getFootY ? sources.getFootY() : pos.y
-    const groundY = sources.getGroundY ? sources.getGroundY(pos.x, pos.z) : undefined
     const vehicle = sources.getVehicle ? sources.getVehicle() : 'foot'
-    const indoor = Boolean(sources.isIndoor?.() || isIndoorFirstPersonActive())
     const heliActive = Boolean(sources.isHelicopterActive?.())
     const busActive = Boolean(sources.isBusActive?.())
 
     spatialAccum += Math.max(0, dt)
     if (spatialAccum >= 0.1) {
       spatialAccum = 0
+      const footY = sources.getFootY ? sources.getFootY() : pos.y
+      cachedGroundY = sources.getGroundY ? sources.getGroundY(pos.x, pos.z) : undefined
+      cachedIndoor = Boolean(sources.isIndoor?.() || isIndoorFirstPersonActive())
+
       const actors = sources.getTrafficActors ? sources.getTrafficActors() : (getLatestTraffic()?.actors ?? [])
       const traffic = sampleTrafficMetrics(actors, pos.x, pos.z)
       cachedPed = traffic.pedestrianDensity
@@ -281,27 +286,35 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
       // Built street polygons or active nearby traffic/pedestrians indicate urban area.
       const onBuiltStreet = Boolean(cachedSurfaceKinds?.some(k => k === 0 || k === 1 || k === 5))
       cachedUrban = onBuiltStreet || cachedPed > 0.08 || cachedTraffic > 0.08 ? 1 : Math.max(0.2, 1 - cachedNature * 0.8)
-    }
 
-    const enclosure = detectEnclosure({
-      x: pos.x,
-      footY,
-      z: pos.z,
-      groundY,
-      vehicle,
-      indoor,
-      helicopterActive: heliActive,
-      busActive,
-      tunnels: sources.tunnels,
-      groundCutouts: sources.groundCutouts,
-      shizijieUnderpass: sources.shizijieUnderpass,
-    })
+      cachedEnclosure = detectEnclosure({
+        x: pos.x,
+        footY,
+        z: pos.z,
+        groundY: cachedGroundY,
+        vehicle,
+        indoor: cachedIndoor,
+        helicopterActive: heliActive,
+        busActive,
+        tunnels: sources.tunnels,
+        groundCutouts: sources.groundCutouts,
+        shizijieUnderpass: sources.shizijieUnderpass,
+      })
+
+      cachedSurface = detectFootstepSurface({
+        x: pos.x,
+        z: pos.z,
+        indoor: cachedIndoor,
+        surfaceKinds: cachedSurfaceKinds,
+        supportKind: cachedSupportKind,
+      })
+    }
 
     out.x = pos.x
     out.y = pos.y
     out.z = pos.z
-    out.altitudeAboveGround = typeof groundY === 'number' && Number.isFinite(groundY)
-      ? Math.max(0, pos.y - groundY)
+    out.altitudeAboveGround = typeof cachedGroundY === 'number' && Number.isFinite(cachedGroundY)
+      ? Math.max(0, pos.y - cachedGroundY)
       : 0
     out.pedestrianDensity = cachedPed
     out.urbanFactor = cachedUrban
@@ -311,16 +324,10 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
     out.natureProximity = cachedNature
     out.nightFactor = clamp01(sources.getNightFactor ? sources.getNightFactor() : env.night)
     out.rainIntensity = clamp01(sources.getRainIntensity ? sources.getRainIntensity() : env.rain)
-    out.enclosure = enclosure
+    out.enclosure = cachedEnclosure
     out.walkingOnFoot = Boolean(sources.isWalkingOnFoot?.()) && !heliActive && !busActive
     out.walkSpeed = sources.getWalkSpeed ? sources.getWalkSpeed() : 0
-    out.surface = detectFootstepSurface({
-      x: pos.x,
-      z: pos.z,
-      indoor,
-      surfaceKinds: cachedSurfaceKinds,
-      supportKind: cachedSupportKind,
-    })
+    out.surface = cachedSurface
 
     return out
   }

@@ -109,6 +109,7 @@ export interface AmbientProbe {
   stepCount: number
   birdCount: number
   cricketChirpCount: number
+  avgTickMs: number
   targetGains: LayerGainMap
   currentGains: LayerGainMap
 }

@@ -292,6 +292,21 @@ export function createAmbientEngine(
   let leftFootNext = true
   let birdCooldown = 0.6
   let cricketCooldown = 0.45
+  let paramWriteAccum = Infinity
+  let avgTickMs = 0
+  let lastMasterApplied = NaN
+  let lastDuckApplied = NaN
+  let lastCutoffApplied = NaN
+  let lastTrafficCutoffApplied = NaN
+  const lastLayerApplied: Record<AmbientLayerId, number> = {
+    street: NaN,
+    traffic: NaN,
+    water: NaN,
+    birds: NaN,
+    crickets: NaN,
+    rain: NaN,
+    footsteps: NaN,
+  }
 
   function isTabHidden(): boolean {
     if (isOffline) return false
@@ -347,9 +362,11 @@ export function createAmbientEngine(
       setParamRamp(masterGain.gain, nextBus, now, MUTE_RAMP_SEC)
     }
     // Hard silence guarantee: when bus is 0, also clamp active layer gains cleanly to 0 in offline/muted state.
+    lastMasterApplied = nextBus
     if (nextBus <= 0 && graph) {
       for (const id of AMBIENT_LAYER_IDS) {
         setParamRamp(graph.layerGains[id].gain, 0, now, instant || isOffline ? 0 : MUTE_RAMP_SEC)
+        lastLayerApplied[id] = 0
       }
     }
   }
@@ -486,6 +503,7 @@ export function createAmbientEngine(
 
   function tick(dt: number, sample: AmbientSample, nowSec?: number): void {
     if (disposed) return
+    const tickStart = typeof performance !== 'undefined' ? performance.now() : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     const targets = computeAmbientTargets(sample)
 
@@ -546,21 +564,51 @@ export function createAmbientEngine(
     simClock = Math.max(simClock + safeDt, now)
     pruneExpiredTransients(simClock)
     if (busGain <= 0) {
-      setParamRamp(masterGain.gain, 0, now, isOffline ? 0 : MUTE_RAMP_SEC)
+      if (lastMasterApplied !== 0) {
+        setParamRamp(masterGain.gain, 0, now, isOffline ? 0 : MUTE_RAMP_SEC)
+        lastMasterApplied = 0
+      }
       for (const id of AMBIENT_LAYER_IDS) {
-        setParamSmooth(graph.layerGains[id].gain, 0, now, DEZIPPER_TAU_SEC, isOffline)
+        if (lastLayerApplied[id] !== 0) {
+          setParamSmooth(graph.layerGains[id].gain, 0, now, DEZIPPER_TAU_SEC, isOffline)
+          lastLayerApplied[id] = 0
+        }
       }
       strideAccum = 0
+      if (tickStart > 0) {
+        const ms = performance.now() - tickStart
+        avgTickMs = avgTickMs === 0 ? ms : avgTickMs * 0.9 + ms * 0.1
+      }
       return
     }
 
-    setParamSmooth(masterGain.gain, busGain, now, DEZIPPER_TAU_SEC, isOffline)
-    setParamSmooth(graph.envDuckGain.gain, currentEnclosureGain, now, DEZIPPER_TAU_SEC, isOffline)
-    setParamSmooth(graph.envFilter.frequency, currentEnclosureCutoffHz, now, DEZIPPER_TAU_SEC, isOffline)
-    setParamSmooth(graph.trafficBandFilter.frequency, currentTrafficCutoffHz, now, DEZIPPER_TAU_SEC, isOffline)
-
-    for (const id of AMBIENT_LAYER_IDS) {
-      setParamSmooth(graph.layerGains[id].gain, currentGains[id], now, DEZIPPER_TAU_SEC, isOffline)
+    // In realtime playback, AudioParam de-zippering runs at 20 Hz with change epsilon to keep mobile frame delta < 0.05 ms.
+    paramWriteAccum += safeDt
+    if (isOffline || paramWriteAccum >= 0.05) {
+      paramWriteAccum = 0
+      if (isOffline || !(Math.abs(busGain - lastMasterApplied) < 0.0015)) {
+        setParamSmooth(masterGain.gain, busGain, now, DEZIPPER_TAU_SEC, isOffline)
+        lastMasterApplied = busGain
+      }
+      if (isOffline || !(Math.abs(currentEnclosureGain - lastDuckApplied) < 0.0015)) {
+        setParamSmooth(graph.envDuckGain.gain, currentEnclosureGain, now, DEZIPPER_TAU_SEC, isOffline)
+        lastDuckApplied = currentEnclosureGain
+      }
+      if (isOffline || !(Math.abs(currentEnclosureCutoffHz - lastCutoffApplied) < 8)) {
+        setParamSmooth(graph.envFilter.frequency, currentEnclosureCutoffHz, now, DEZIPPER_TAU_SEC, isOffline)
+        lastCutoffApplied = currentEnclosureCutoffHz
+      }
+      if (isOffline || !(Math.abs(currentTrafficCutoffHz - lastTrafficCutoffApplied) < 4)) {
+        setParamSmooth(graph.trafficBandFilter.frequency, currentTrafficCutoffHz, now, DEZIPPER_TAU_SEC, isOffline)
+        lastTrafficCutoffApplied = currentTrafficCutoffHz
+      }
+      for (const id of AMBIENT_LAYER_IDS) {
+        const val = currentGains[id]
+        if (isOffline || !(Math.abs(val - lastLayerApplied[id]) < 0.0015)) {
+          setParamSmooth(graph.layerGains[id].gain, val, now, DEZIPPER_TAU_SEC, isOffline)
+          lastLayerApplied[id] = val
+        }
+      }
     }
 
     const spawner = hooks.spawner
@@ -631,6 +679,10 @@ export function createAmbientEngine(
     } else {
       cricketCooldown = Math.min(cricketCooldown, 0.4)
     }
+    if (tickStart > 0) {
+      const ms = performance.now() - tickStart
+      avgTickMs = avgTickMs === 0 ? ms : avgTickMs * 0.9 + ms * 0.1
+    }
   }
 
   function getProbe(): AmbientProbe {
@@ -663,6 +715,7 @@ export function createAmbientEngine(
       stepCount,
       birdCount,
       cricketChirpCount,
+      avgTickMs: +avgTickMs.toFixed(4),
       targetGains: {...targetGains},
       currentGains: effectiveCurrent,
     }
