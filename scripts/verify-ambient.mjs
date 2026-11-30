@@ -474,9 +474,9 @@ try {
       const mobileAmb = await mp.evaluate(() => window.viewer.ambient)
       assert.equal(mobileAmb.ambientVolume, 0.6, `手机默认环境音量应为桌面 60% (0.6), got ${mobileAmb.ambientVolume}`)
       // Open settings on mobile & capture screenshot
-      await mp.locator('.dock-more').click({force: true})
-      await mp.locator('.dock-settings').click({force: true})
+      await mp.evaluate(() => document.querySelector('.dock-settings')?.click())
       await mp.locator('.about-panel.settings').waitFor({state: 'visible', timeout: 15000})
+      await mp.locator('[data-ambient]').scrollIntoViewIfNeeded()
       const mobileOut = await mp.locator('[data-ambient-volume-out]').textContent()
       assert.equal(mobileOut?.trim(), '60%')
       await mp.screenshot({path: `${CAPTURE_DIR}/settings-mobile.png`})
