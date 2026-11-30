@@ -85,8 +85,12 @@ function mulberry32(seed: number): () => number {
 
 function setParamSmooth(param: AudioParam, value: number, now: number, tau: number, offline: boolean): void {
   const safe = Number.isFinite(value) ? value : 0
-  if (offline && typeof param.linearRampToValueAtTime === 'function') {
-    param.setValueAtTime(safe, now)
+  if (offline) {
+    if (now > 0 && typeof param.linearRampToValueAtTime === 'function') {
+      param.linearRampToValueAtTime(safe, now)
+    } else {
+      param.setValueAtTime(safe, now)
+    }
     return
   }
   if (typeof param.setTargetAtTime === 'function') {
@@ -109,8 +113,16 @@ function setParamRamp(param: AudioParam, value: number, now: number, rampSec: nu
   param.linearRampToValueAtTime(safe, now + rampSec)
 }
 
+function isOfflineAudioContext(ctx: BaseAudioContext): boolean {
+  return typeof (ctx as OfflineAudioContext).startRendering === 'function'
+}
+
 function isRealtimeAudioContext(ctx: BaseAudioContext): ctx is AudioContext {
-  return typeof (ctx as AudioContext).suspend === 'function' && typeof (ctx as AudioContext).resume === 'function'
+  return (
+    !isOfflineAudioContext(ctx) &&
+    typeof (ctx as AudioContext).suspend === 'function' &&
+    typeof (ctx as AudioContext).resume === 'function'
+  )
 }
 
 /**
