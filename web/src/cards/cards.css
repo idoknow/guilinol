@@ -572,10 +572,10 @@ body[data-cards-open="1"] .ach-toasts > .ach-toast:not(.ach-toast-more) ~ .ach-t
   background: linear-gradient(90deg, #cfae6c, #f3dfb2 42%, #e6c98e 70%, #b88f4c); color: #4a2a12; box-shadow: 0 0 0 2.5px #140806;
   transition: translate .26s cubic-bezier(.3, 1.7, .5, 1), background .2s, color .2s; }
 .cd-view-stick span { position: absolute; left: 50%; top: 14px; translate: -50% 0; writing-mode: vertical-rl; font: 900 15px/1 var(--ui-serif, serif); letter-spacing: .14em; white-space: nowrap; }
-.cd-view-stick[aria-checked="true"] { translate: 0 -2px; color: #fff4dc; background: linear-gradient(90deg, #8e1f12, #d4432a 42%, #e45c38 64%, #9b2414); box-shadow: 0 0 0 2.5px #140806, 0 0 18px rgba(255, 120, 60, .55); }
-.cd-view-stick[aria-checked="true"] span { text-shadow: 1.5px 1.5px 0 #140806; }
-.cd-view-stick[aria-checked="true"]::before { content: ''; position: absolute; left: 50%; top: -9px; translate: -50% 0; width: 14px; height: 14px; rotate: 45deg; background: #ffd25a; box-shadow: 0 0 0 2.5px #140806; }
-.cd-view-stick[aria-checked="false"]:hover { translate: 0 4px; }
+.cd-view-stick[aria-pressed="true"] { translate: 0 -2px; color: #fff4dc; background: linear-gradient(90deg, #8e1f12, #d4432a 42%, #e45c38 64%, #9b2414); box-shadow: 0 0 0 2.5px #140806, 0 0 18px rgba(255, 120, 60, .55); }
+.cd-view-stick[aria-pressed="true"] span { text-shadow: 1.5px 1.5px 0 #140806; }
+.cd-view-stick[aria-pressed="true"]::before { content: ''; position: absolute; left: 50%; top: -9px; translate: -50% 0; width: 14px; height: 14px; rotate: 45deg; background: #ffd25a; box-shadow: 0 0 0 2.5px #140806; }
+.cd-view-stick[aria-pressed="false"]:hover { translate: 0 4px; }
 .cd-view-stick:focus-visible { outline: 3px solid #ffd25a; outline-offset: 3px; }
 .cd-table.flat .cd-views { display: none; }
 @media (max-width: 720px), (max-height: 480px) {
@@ -630,4 +630,4 @@ body[data-cards-open="1"] .ach-toasts > .ach-toast:not(.ach-toast-more) ~ .ach-t
   .cd-quake, .cd-quake-big { animation: none; }
   .cd-view-stick { transition: none; }
 }
-.cd-views + .cd-resync { right: 136px; }
+.cd-table:not(.flat) .cd-views + .cd-resync { right: 136px; }

@@ -156,7 +156,7 @@ function ensureRoot(): void {
     if (event.key === 'Tab' && open) { trapFocus(event); return }
     // V：第一视角 / 俯视来回切（打字时不抢）。
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target as HTMLElement | null)?.isContentEditable
-    if (open && table3d && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyV') {
+    if (open && table3d && root?.querySelector('.cd-table:not(.flat) .cd-views') && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyV') {
       event.preventDefault()
       switchView(table3d.view() === 'seat' ? 'top' : 'seat')
       return
@@ -726,15 +726,15 @@ const VIEWS: [ViewMode, string][] = [['seat', '第一视角'], ['top', '俯视']
 /** 视角签筒：两支签，当前视角那支抽高。V 键在两档间切换。 */
 function viewsHtml(): string {
   const now = table3d?.view() ?? readView()
-  return `<div class="cd-views" role="radiogroup" aria-label="视角" aria-keyshortcuts="V">${VIEWS.map(([id, name]) =>
-    `<button class="cd-view-stick" role="radio" aria-checked="${id === now}" data-act="view" data-view="${id}" title="${name}（V 切换）"><span>${name}</span></button>`).join('')}</div>`
+  return `<div class="cd-views" role="group" aria-label="视角" aria-keyshortcuts="V">${VIEWS.map(([id, name]) =>
+    `<button type="button" class="cd-view-stick" aria-pressed="${id === now}" data-act="view" data-view="${id}" title="${name}（V 切换）"><span>${name}</span></button>`).join('')}</div>`
 }
 
 /** 切视角只动画布和两支签，不重绘牌桌。 */
 function switchView(next: ViewMode): void {
   if (!table3d) return
   table3d.setView(next)
-  root?.querySelectorAll<HTMLElement>('.cd-view-stick').forEach(stick => stick.setAttribute('aria-checked', String(stick.dataset.view === next)))
+  root?.querySelectorAll<HTMLElement>('.cd-view-stick').forEach(stick => stick.setAttribute('aria-pressed', String(stick.dataset.view === next)))
 }
 
 /** 把 3D 画布挂回重绘后的牌桌；画布本身一直复用。 */

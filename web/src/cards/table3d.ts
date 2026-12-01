@@ -2096,7 +2096,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (live && playKey && playKey !== lastPlayKey && /bomb|rocket/.test(last?.combo.type ?? '')) {
       const where = focusAt.clone().setY(.6)
       const rocket = last?.combo.type === 'rocket'
-      later.push({at: now + 400, run: () => { boom(where, rocket); comic.pop(rocket ? 'rocket' : 'bomb', rocket ? '王炸!!!' : '炸!!', where) }})
+      // 最后一手炸完直接结算：只放炸的特效，爆字让给终局的「赢!!/输了…」。
+      later.push({at: now + 400, run: () => { boom(where, rocket); if (!s.result) comic.pop(rocket ? 'rocket' : 'bomb', rocket ? '王炸!!!' : '炸!!', where) }})
     }
     lastPlayKey = playKey
     s.seats.forEach((seat, i) => {
@@ -2138,7 +2139,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     hadResult = !!s.result
 
     paintHub(s, me, acting)
-    if (!primed && !lazy && mode === 'seat') {
+    if (!primed && !lazy && !calm && mode === 'seat') {
       intro = {start: 0, ms: introShown ? 1300 : 2600}
       blend = 1
       introShown = true

@@ -60,16 +60,27 @@ function hintOf(name: string): {age?: Age; body?: 'm' | 'f'} {
 }
 
 /** 鼓凳：朱漆鼓身、两道铜箍、软垫。 */
-function stool(own: <T extends {dispose(): void}>(x: T) => T, lacquer: THREE.Material, brass: THREE.Material): THREE.Group {
+/** 鼓凳零件：几何和软垫材质整桌共用一份，换座重建不再新建。 */
+function stoolParts(own: <T extends {dispose(): void}>(x: T) => T) {
+  const h = SEAT_H * PER_M
+  return {
+    drum: own(new THREE.CylinderGeometry(.17 * PER_M, .15 * PER_M, h - .6, 20, 1)),
+    pad: own(new THREE.CylinderGeometry(.175 * PER_M, .175 * PER_M, .9, 20, 1)),
+    padMat: own(new THREE.MeshStandardMaterial({color: 0x6e1a14, roughness: .85})),
+    band: own(new THREE.TorusGeometry(.168 * PER_M, .16, 6, 28).rotateX(Math.PI / 2)),
+  }
+}
+
+function stool(parts: ReturnType<typeof stoolParts>, lacquer: THREE.Material, brass: THREE.Material): THREE.Group {
   const g = new THREE.Group()
   const h = SEAT_H * PER_M
-  const drum = new THREE.Mesh(own(new THREE.CylinderGeometry(.17 * PER_M, .15 * PER_M, h - .6, 20, 1)), lacquer)
+  const drum = new THREE.Mesh(parts.drum, lacquer)
   drum.position.y = (h - .6) / 2
-  const pad = new THREE.Mesh(own(new THREE.CylinderGeometry(.175 * PER_M, .175 * PER_M, .9, 20, 1)), own(new THREE.MeshStandardMaterial({color: 0x6e1a14, roughness: .85})))
+  const pad = new THREE.Mesh(parts.pad, parts.padMat)
   pad.position.y = h - .45
   g.add(drum, pad)
   for (const y of [.9, h - 1.8]) {
-    const band = new THREE.Mesh(own(new THREE.TorusGeometry(.168 * PER_M, .16, 6, 28).rotateX(Math.PI / 2)), brass)
+    const band = new THREE.Mesh(parts.band, brass)
     band.position.y = y
     g.add(band)
   }
@@ -91,6 +102,7 @@ export function createPeople(opts: {
   let turnRel = -1
   let lookRel = -1
   let disposed = false
+  const parts = stoolParts(opts.own)
   const templates = new Map<string, Promise<FigureTemplate | null>>()
   let mods: Promise<[typeof import('../mifen/figure-people'), typeof import('../traffic/crowd'), typeof import('../walk/character')]> | null = null
 
@@ -98,7 +110,8 @@ export function createPeople(opts: {
     const key = self ? '\u0000self' : name
     let made = templates.get(key)
     if (made) return made
-    mods ??= Promise.all([import('../mifen/figure-people'), import('../traffic/crowd'), import('../walk/character')])
+    // 分包偶发加载失败时清掉缓存，下次换座或重开还能再试，不会永久空凳。
+    mods ??= Promise.all([import('../mifen/figure-people'), import('../traffic/crowd'), import('../walk/character')]).catch(error => { mods = null; throw error })
     made = mods.then(async ([fig, crowd, character]) => {
       let look: FigureLook | null = null
       if (self) {
@@ -117,7 +130,7 @@ export function createPeople(opts: {
         }
       }
       return fig.loadFigureTemplate(look!)
-    }).catch(error => { console.warn('cards figure unavailable', error); return null })
+    }).catch(error => { console.warn('cards figure unavailable', error); templates.delete(key); return null })
     templates.set(key, made)
     return made
   }
@@ -129,7 +142,7 @@ export function createPeople(opts: {
 
   function build(spec: SeatSpec): Person {
     const seat = new THREE.Group()
-    seat.add(stool(opts.own, opts.lacquer, opts.brass))
+    seat.add(stool(parts, opts.lacquer, opts.brass))
     const body = new THREE.Group()
     body.scale.setScalar(PER_M)
     body.rotation.y = Math.PI
@@ -173,11 +186,11 @@ export function createPeople(opts: {
   function act(rel: number, kind: Act): void {
     const p = people[rel]
     if (!p) return
-    // 胡牌、拍桌不被随手的小动作打断。
-    if (p.act && (p.act.kind === 'win' || p.act.kind === 'gang') && kind !== 'win' && performance.now() < p.act.start + p.act.ms) return
+    // 结算的心情先记下；胡牌、拍桌不被随手的小动作打断，但结算（胡/输）可以打断杠。
+    if (kind === 'win' || kind === 'lose') p.mood = kind
+    const final = kind === 'win' || kind === 'lose'
+    if (p.act && (p.act.kind === 'win' || p.act.kind === 'gang') && !final && performance.now() < p.act.start + p.act.ms) return
     p.act = {kind, start: performance.now(), ms: DUR[kind]}
-    if (kind === 'win') p.mood = 'win'
-    if (kind === 'lose') p.mood = 'lose'
   }
 
   function reset(): void {

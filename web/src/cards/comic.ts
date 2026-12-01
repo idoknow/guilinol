@@ -28,16 +28,31 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
   const timers = new Set<number>()
   const pt = new THREE.Vector3()
   let w = 0, h = 0
+  let impactId = 0, quakeId = 0
 
-  function later(ms: number, run: () => void): void {
+  function later(ms: number, run: () => void): number {
     const id = window.setTimeout(() => { timers.delete(id); run() }, ms)
     timers.add(id)
+    return id
+  }
+
+  function cancel(id: number): void {
+    clearTimeout(id)
+    timers.delete(id)
+  }
+
+  /** 记下出生时刻：层被挪到新 .cd-felt 时 CSS 动画会从头放，靠负延迟接上原来的进度。 */
+  function born(el: HTMLElement): void {
+    el.dataset.born = String(performance.now())
   }
 
   /** 层跟着牌桌 DOM 走：界面重渲染换掉 .cd-felt 时重新挂回去。 */
   function mount(host: HTMLElement, width: number, height: number): void {
     w = width; h = height
-    if (layer.parentElement !== host) host.appendChild(layer)
+    if (layer.parentElement === host) return
+    const t = performance.now()
+    layer.querySelectorAll<HTMLElement>('[data-born]').forEach(el => { el.style.animationDelay = `${Math.round(Number(el.dataset.born) - t)}ms` })
+    host.appendChild(layer)
   }
 
   function screen(at: THREE.Vector3 | null): [number, number] {
@@ -64,6 +79,7 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
       label.textContent = text
       el.append(document.createElement('i'), label)
     }
+    born(el)
     layer.appendChild(el)
     layer.dataset.pow = text
     later(spec.ms + 60, () => el.remove())
@@ -78,16 +94,18 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
     const el = document.createElement('div')
     el.className = 'cd-speed'
     el.style.cssText = `--x:${x}px;--y:${y}px;--rot:${Math.round(Math.random() * 360)}deg;--power:${power}`
+    born(el)
     layer.appendChild(el)
     later(820, () => el.remove())
   }
 
   /** 冲击帧：整桌反相成黑白一两帧，再回到正常。 */
   function impact(ms: number): void {
+    cancel(impactId)
     opts.canvas.style.filter = 'invert(1) grayscale(1) contrast(2.6)'
-    later(ms, () => {
+    impactId = later(ms, () => {
       opts.canvas.style.filter = 'grayscale(1) contrast(1.7) brightness(1.25)'
-      later(70, () => { opts.canvas.style.filter = '' })
+      impactId = later(70, () => { opts.canvas.style.filter = '' })
     })
   }
 
@@ -97,7 +115,8 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
     host.classList.remove('cd-quake', 'cd-quake-big')
     void host.offsetWidth
     host.classList.add(level === 'big' ? 'cd-quake-big' : 'cd-quake')
-    later(level === 'big' ? 620 : 420, () => host.classList.remove('cd-quake', 'cd-quake-big'))
+    cancel(quakeId)
+    quakeId = later(level === 'big' ? 620 : 420, () => host.classList.remove('cd-quake', 'cd-quake-big'))
   }
 
   /** 新局清场：没放完的字、线、滤镜都收掉。 */
