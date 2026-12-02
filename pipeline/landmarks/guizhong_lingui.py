@@ -102,11 +102,24 @@ class Campus:
 
 
 class CampusGround:
-    """Model-local ground: 0 on the flattened campus level, raised areas on top.
+    """Model-local ground: the rendered world terrain under the campus (flattened to the landmark's
+    elevation by ``flatten``, blending back to the surroundings in the ``transitionMeters`` edge band),
+    plus the two raised areas. Without a world that places this landmark yet, the flattened level is 0.
 
     Raised areas fall off linearly over their skirt so every edge stays walkable."""
-    def __init__(self, raised):
+    def __init__(self, raised, base=None):
         self.raised = [(p, h, s, p.buffer(s)) for p, h, s in raised]
+        self.base = base
+        self._cache = {}
+
+    def terrain(self, x, z):
+        if self.base is None:
+            return 0.0
+        key = (round(x * 4), round(z * 4))
+        if key not in self._cache:
+            g, w = self.base.sample(x, z)
+            self._cache[key] = g if w is None else max(g, w)
+        return self._cache[key]
 
     def ground(self, x, z):
         pt = Point(x, z)
@@ -115,11 +128,21 @@ class CampusGround:
             if not outer.contains(pt):
                 continue
             if poly.contains(pt):
-                return h
+                best = h
+                break
             best = max(best, h * (1.0 - poly.distance(pt) / skirt))
-        return best
+        return self.terrain(x, z) + best
 
     def water(self, x, z):
+        return None
+
+
+def world_base():
+    """LandmarkSurface for this landmark if the installed world already places it, else None."""
+    try:
+        from c_kit import landmark_surface
+        return landmark_surface(ID)
+    except (KeyError, FileNotFoundError, ValueError):
         return None
 
 
@@ -310,15 +333,14 @@ def block(b, campus, rec):
         if group in ('gym',):
             gym_hall(b, campus, rec, poly)
             continue
-        if group in ('corridor', 'gate'):
+        if group == 'gate':
+            gate_building(b, campus, rec, poly)
+            continue
+        if group == 'corridor':
             g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
-            thick = 0.6 if group == 'gate' else 0.35
-            canopy(b, pts, deck_h=g + eave - thick, thickness=thick, post=0.8 if group == 'gate' else 0.3,
-                   post_spacing=8.0 if group == 'gate' else 6.0, roof='silver_roof', fascia='white',
-                   post_region='granite' if group == 'gate' else 'steel',
+            canopy(b, pts, deck_h=g + eave - 0.35, thickness=0.35, post=0.3, post_spacing=6.0, roof='silver_roof',
+                   fascia='white', post_region='steel',
                    y0=min(b.surface.ground(float(x), float(z)) for x, z in pts) - 0.3, collide=b.collide)
-            if group == 'gate' and b.detail:
-                gate_sign(b, campus, poly, g + eave)
             continue
         spec = dict(STYLES.get(group, STYLES['support']))
         floors = rec.get('floors') or max(1, round((eave - PARAPET) / 3.8))
@@ -351,30 +373,183 @@ def gym_hall(b, campus, rec, poly):
         cut = ell.intersection(poly) if ell.intersection(poly).area > 0.6 * ell.area else ell
         sub_eave = g + float(sub['eave_h']) + (float(sub['ground_z']) - float(rec['ground_z']))
         ribbed_dome(b, U.ccw(list(cut.exterior.coords)), eave_h=sub_eave, top_h=sub_eave + float(sub['rise']),
-                    ribs=12, y0=y0, collide=b.collide, shell_ring=U.ccw(list(ell.exterior.coords)))
+                    ribs=12, y0=y0, collide=b.collide, shell_ring=U.ccw(list(ell.exterior.coords)), rib_depth=0.12)
     ribbed_dome(b, U.ccw(list(main.exterior.coords)), eave_h=g + eave, top_h=g + eave + float(rec.get('dome_rise') or 3.0),
                 ribs=24, y0=y0, collide=b.collide, crown=0.125)
 
 
-def gate_sign(b, campus, poly, top):
-    """School name on the outward (south-east, 133°) fascia of the gate canopy."""
+GATE_PORTAL = 16.0   # clear span of the main portal (m)
+GATE_PIER = 2.4
+
+
+def _box_st(b, P, s0, s1, t0, t1, y0, y1, region, cap=None, collide=False, clip=None):
+    """Axis box in the gate's (s along the building, t outward) frame, optionally clipped to the roof outline."""
+    quad = Polygon([P(s0, t0), P(s1, t0), P(s1, t1), P(s0, t1)])
+    if clip is not None:
+        quad = quad.intersection(clip)
+    for part in getattr(quad, 'geoms', [quad]):
+        if part.geom_type == 'Polygon' and part.area > 0.05:
+            b.prism(U.ccw(list(part.exterior.coords)), y0, y1 - y0, region, cap_region=cap or region, collide=collide)
+
+
+def gate_building(b, campus, rec, poly):
+    """South-east main gate (B23). The measured roof outline (48.6 m x ~6 m along the street) stays;
+    under it: a 16 m central portal between two solid piers carrying a portal beam with the school
+    name, column-supported side bays, a single-storey gatehouse with windows facing the street, and
+    two boom barriers. The campus wall joins its ends (``campus_wall``)."""
     gate = next(g for g in campus.data['gates'] if g.get('main'))
     gx, gz = campus.xz(gate['center'])
-    out = (math.sin(math.radians(133)), -math.cos(math.radians(133)))  # (east, south) for bearing 133°
-    # walk from the gate centre outward to the canopy edge
-    edge = LineString([(gx, gz), (gx + out[0] * 60, gz + out[1] * 60)]).intersection(poly.exterior)
-    p = edge if edge.geom_type == 'Point' else (min(edge.geoms, key=lambda q: q.distance(Point(gx, gz))) if not edge.is_empty else Point(gx, gz))
-    yaw = math.atan2(out[0], out[1])
-    prev = b.pose
-    b.pose = (p.x + out[0] * 0.05, 0.0, p.y + out[1] * 0.05, yaw)
-    b.sign_board(0.0, top - 1.45, 0.0, 9.0, 1.5, 'gz_gate', backing='dark_stone', depth=0.12)  # hangs below the 0.6 m fascia
-    b.pose = prev
+    out = (math.sin(math.radians(133)), -math.cos(math.radians(133)))   # (east, south) for bearing 133°
+    rect = list(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+    e0, e1 = math.dist(rect[0], rect[1]), math.dist(rect[1], rect[2])
+    a, c = (rect[0], rect[1]) if e0 >= e1 else (rect[1], rect[2])
+    L, D = max(e0, e1), min(e0, e1)
+    u = ((c[0] - a[0]) / L, (c[1] - a[1]) / L)
+    n = (u[1], -u[0])
+    if n[0] * out[0] + n[1] * out[1] < 0:
+        n = (-n[0], -n[1])
+    cen = poly.minimum_rotated_rectangle.centroid
+    P = lambda s_, t_: (cen.x + u[0] * s_ + n[0] * t_, cen.y + u[1] * s_ + n[1] * t_)
+    pts = list(poly.exterior.coords)
+    g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
+    y0 = min(b.surface.ground(float(x), float(z)) for x, z in pts) - 0.3
+    top = g + float(rec['eave_h'])
+    roof0 = top - 0.8
+    b.prism(U.ccw(pts), roof0, 0.8, 'white', cap_region='silver_roof', collide=b.collide)
+    half, dh = L / 2, D / 2
+    inner = poly.buffer(-0.1)
+    p0 = (gx - cen.x) * u[0] + (gz - cen.y) * u[1]
+    p0 = max(-half + GATE_PORTAL / 2 + GATE_PIER + 2, min(half - GATE_PORTAL / 2 - GATE_PIER - 2, p0))
+    ps0, ps1 = p0 - GATE_PORTAL / 2, p0 + GATE_PORTAL / 2
+    # piers and portal beam (solid; the name board sits on the beam's street face)
+    for s0, s1 in ((ps0 - GATE_PIER, ps0), (ps1, ps1 + GATE_PIER)):
+        _box_st(b, P, s0, s1, -dh + 0.2, dh - 0.2, y0, roof0, 'granite', collide=b.collide, clip=inner)
+    beam0 = roof0 - 2.2
+    _box_st(b, P, ps0, ps1, -dh + 0.2, dh - 0.2, beam0, roof0, 'granite', collide=b.collide, clip=inner)
+    if b.lod >= 2:
+        return
+    # side bays: columns every <= 6 m on both faces
+    for lo, hi in ((-half + 0.4, ps0 - GATE_PIER), (ps1 + GATE_PIER, half - 0.4)):
+        span = hi - lo
+        if span < 1.0:
+            continue
+        k = max(1, math.ceil(span / 6.0))
+        for i in range(k + 1):
+            sc = lo + span * i / k
+            if abs(sc - (ps0 - GATE_PIER)) < 0.8 or abs(sc - (ps1 + GATE_PIER)) < 0.8:
+                continue
+            for tc in (-dh + 0.6, dh - 0.6):
+                if not inner.contains(Point(P(sc, tc))):
+                    continue
+                _box_st(b, P, sc - 0.35, sc + 0.35, tc - 0.35, tc + 0.35, y0, roof0, 'white', collide=b.collide)
+    # gatehouse: single storey in the longer side bay, next to the pier, windows on the street face
+    bays = [(-half + 0.6, ps0 - GATE_PIER), (ps1 + GATE_PIER, half - 0.6)]
+    lo, hi = max(bays, key=lambda r: r[1] - r[0])
+    near_pier = hi if hi == ps0 - GATE_PIER else lo
+    w = min(8.0, hi - lo - 0.5)
+    g0, g1 = (near_pier - w, near_pier) if near_pier == hi else (near_pier, near_pier + w)
+    house_h = g + 3.6
+    _box_st(b, P, g0, g1, -dh + 0.9, dh - 0.9, y0, house_h, 'white', cap='silver_roof', collide=b.collide, clip=inner)
+    if b.detail:
+        tf = dh - 0.9 + 0.03
+        for k in range(3):
+            s_ = g0 + (g1 - g0) * (k + 0.5) / 3
+            q = [P(s_ - 0.8, tf), P(s_ + 0.8, tf)]
+            b.face([(q[0][0], g + 1.0, q[0][1]), (q[1][0], g + 1.0, q[1][1]), (q[1][0], g + 2.6, q[1][1]), (q[0][0], g + 2.6, q[0][1])],
+                   (n[0], 0.0, n[1]), 'glass', lit=True)
+        # door on the campus side
+        sd = (g0 + g1) / 2
+        q = [P(sd - 0.5, -tf), P(sd + 0.5, -tf)]
+        b.face([(q[1][0], g, q[1][1]), (q[0][0], g, q[0][1]), (q[0][0], g + 2.2, q[0][1]), (q[1][0], g + 2.2, q[1][1])],
+               (-n[0], 0.0, -n[1]), 'dark_stone')
+        # boom barriers, one per lane (posts collide, raised-height booms do not)
+        for post_s, boom_end in ((ps0 + 0.8, p0 - 0.4), (ps1 - 0.8, p0 + 0.4)):
+            _box_st(b, P, post_s - 0.2, post_s + 0.2, -0.2, 0.2, g, g + 1.1, 'white', cap='vermilion', collide=b.collide)
+            s_lo, s_hi = sorted((post_s, boom_end))
+            _box_st(b, P, s_lo, s_hi, -0.05, 0.05, g + 0.95, g + 1.05, 'vermilion')
+        # name board on the beam's street face
+        face = P(p0, dh - 0.2 + 0.03)
+        prev = b.pose
+        b.pose = (face[0], 0.0, face[1], math.atan2(n[0], n[1]))
+        b.sign_board(0.0, (beam0 + roof0) / 2, 0.0, 11.0, 1.7, 'gz_gate', backing=None, depth=0)
+        b.pose = prev
+
+
+def campus_wall(b, campus, h=2.2, thick=0.24):
+    """Boundary wall along the surveyed part of the OSM campus outline, open at roads, paths, the
+    side entrances and the gate building (the gate's end piers close it off)."""
+    if b.lod >= 2:
+        return
+    cov = campus.coverage()
+    line = campus.poly(campus.data['boundary']).exterior.intersection(cov.buffer(1.0))
+    holes = [campus.poly(r).buffer(1.0) for r in campus.data['roads'] + campus.data['paths']]
+    gate = next(r for r in campus.buildings() if r['group'] == 'gate')
+    holes.append(campus.poly(gate['ring']).buffer(0.8))
+    holes += [Point(campus.xz(gt['center'])).buffer(5.0) for gt in campus.data['gates'] if not gt.get('main')]
+    line = line.difference(unary_union(holes))
+    for seg in getattr(line, 'geoms', [line]):
+        if seg.geom_type != 'LineString' or seg.length < 2.0:
+            continue
+        cs = list(seg.coords)
+        for p, q in zip(cs, cs[1:]):
+            Lq = math.dist(p, q)
+            if Lq < 0.05:
+                continue
+            ux, uz = (q[0] - p[0]) / Lq, (q[1] - p[1]) / Lq
+            nx, nz = -uz * thick / 2, ux * thick / 2
+            quad = [(p[0] + nx, p[1] + nz), (q[0] + nx, q[1] + nz), (q[0] - nx, q[1] - nz), (p[0] - nx, p[1] - nz)]
+            g = min(b.surface.ground(x, z) for x, z in quad)
+            b.prism(quad, g - 0.3, h + 0.3, 'white', cap_region='granite', collide=b.collide)
+
+
+def track_edges(b, campus):
+    """Kerbs on both track edges and a rail fence round the sports ground, open at the four ends and
+    wherever a seat terrace or building is in the way."""
+    t = campus.data['track']
+    outer, field = campus.poly(t['outer']), campus.poly(t['infield'])
+    for band in (outer.difference(outer.buffer(-0.15)), field.buffer(0.15).difference(field)):
+        for part in getattr(band, 'geoms', [band]):
+            if part.geom_type == 'Polygon' and part.area > 0.5:
+                b.prism(U.ccw(list(part.exterior.coords)), 0.0, 0.12, 'granite',
+                        holes=[U.ccw(list(h.coords))[::-1] for h in part.interiors])
+    if b.lod >= 2:
+        return
+    ring = outer.buffer(2.6, join_style=1).exterior
+    minx, minz, maxx, maxz = ring.bounds
+    gaps = [Point((minx + maxx) / 2, minz), Point((minx + maxx) / 2, maxz), Point(minx, (minz + maxz) / 2), Point(maxx, (minz + maxz) / 2)]
+    block_ = [Point(ring.interpolate(ring.project(g_))).buffer(2.5) for g_ in gaps]
+    block_ += [campus.poly(st['ring']).buffer(1.0) for st in campus.data['stands']]
+    block_ += [campus.poly(r['ring']).buffer(1.0) for r in campus.buildings()]
+    fence = ring.intersection(campus.coverage()).difference(unary_union(block_))
+    for seg in getattr(fence, 'geoms', [fence]):
+        if seg.geom_type != 'LineString' or seg.length < 1.0:
+            continue
+        L = seg.length
+        k = max(1, math.ceil(L / 3.0))
+        pts = [seg.interpolate(L * i / k) for i in range(k + 1)]
+        for q in pts:
+            g = b.surface.ground(q.x, q.y)
+            b.prism([(q.x - 0.05, q.y - 0.05), (q.x + 0.05, q.y - 0.05), (q.x + 0.05, q.y + 0.05), (q.x - 0.05, q.y + 0.05)],
+                    g, 3.0, 'steel')
+        for p, q in zip(pts, pts[1:]):
+            gp, gq = b.surface.ground(p.x, p.y), b.surface.ground(q.x, q.y)
+            dx, dz = q.x - p.x, q.y - p.y
+            Lq = math.hypot(dx, dz) or 1.0
+            nx, nz = -dz / Lq * 0.025, dx / Lq * 0.025
+            for yr in (0.15, 1.5, 2.95):
+                b.prism([(p.x + nx, p.y + nz), (q.x + nx, q.y + nz), (q.x - nx, q.y - nz), (p.x - nx, p.y - nz)],
+                        min(gp, gq) + yr, 0.05, 'steel')
+            if b.collide:
+                b.hit.add_poly([b._xf(v) for v in ((p.x, gp, p.y), (q.x, gq, q.y), (q.x, gq + 3.0, q.y), (p.x, gp + 3.0, p.y))],
+                               b._xf_dir((-dz, 0.0, dx)), None)
 
 
 def build(b, campus=None):
     campus = campus or Campus()
     site(b, campus)
+    track_edges(b, campus)
     raised_ground(b, campus)
+    campus_wall(b, campus)
     for rec in campus.buildings():
         block(b, campus, rec)
 
@@ -382,7 +557,8 @@ def build(b, campus=None):
 def export(path, campus=None):
     campus = campus or Campus()
     image, rects = make_school_atlas(SIGNS)
-    ground = CampusGround(campus.raised())
+    ground = CampusGround(campus.raised(), world_base())
+    print(f"{ID}: ground from {'world terrain' if ground.base is not None else 'flat campus level'}", file=sys.stderr)
     builders = []
     for lod in (0, 1, 2):
         b = Builder(rects, lod=lod, collide=(lod == 0))

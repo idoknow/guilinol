@@ -123,7 +123,7 @@ def _outward(p, centre, n):
 
 
 def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof', rib='white',
-                beam='granite', glazing='glass', y0=0.0, collide=True, shell_ring=None, crown=0.06):
+                beam='granite', glazing='glass', y0=0.0, collide=True, shell_ring=None, crown=0.06, rib_depth=None):
     """Drum + shell + ribs on footprint ``pts`` (Builder-local xz).
 
     ``eave_h`` is the springing height (top of the drum), ``top_h`` the crown. The rib
@@ -197,6 +197,8 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
     # Radial ribs: proud bands along every (n / ribs)-th meridian.
     step = n // ribs
     depth, half_w = (0.35, 0.35) if detail else (0.3, 0.45)
+    if rib_depth is not None:
+        depth = rib_depth
     for r in range(ribs):
         i = r * step
         prev = None

@@ -81,7 +81,7 @@ def deviation(model, ref, step=0.25):
 
 def main():
     campus = G.Campus()
-    ground = G.CampusGround(campus.raised())
+    ground = G.CampusGround(campus.raised(), G.world_base())
     report = dict(buildings=[], failures=[])
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / 'guizhong_lingui.glb'
