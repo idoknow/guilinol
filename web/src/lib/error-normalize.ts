@@ -8,6 +8,13 @@ export const EXPECTED_ABORT_MESSAGE_RE = /^(?:AbortError:\s*)?Aborted:\s+/i
 export const THIRD_PARTY_WEBVIEW_ERROR_RE = /window\.android\.unLoad is not a function|\bandroid\.unLoad\b|UCShellJava\.\w+ is not a function|\bLIDNotifyId is not defined\b/i
 
 export function isThirdPartyWebViewError(reason: unknown, message = ''): boolean {
+  if (reason && typeof reason === 'object' && 'stack' in reason && typeof reason.stack === 'string') {
+    const detail = 'message' in reason ? String(reason.message) : message
+    const frames = reason.stack.split('\n').filter(line => !/^\s*(?:Type)?Error:/.test(line))
+    if (/undefined is not an object \(evaluating ['"]a\.tagName\.match['"]\)/.test(detail) &&
+        frames.some(line => /\bucbrowser_script\.js\b/.test(line)) &&
+        !frames.some(line => (typeof location !== 'undefined' && line.includes(location.origin + '/')) || /(?:^|[\s(@])\/?assets\//.test(line))) return true
+  }
   if (message && THIRD_PARTY_WEBVIEW_ERROR_RE.test(message)) return true
   if (typeof reason === 'string') return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason)
   if (reason instanceof Error) return THIRD_PARTY_WEBVIEW_ERROR_RE.test(reason.message)
