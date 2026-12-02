@@ -1,0 +1,399 @@
+"""桂林中学·临桂校区 (IDOK-758): procedural campus from measured footprints.
+
+Input is ``pipeline/data/landmarks/guizhong_lingui-site.json``, distilled from the
+IDOK-757 survey extraction (DSM/DTM/DOM of the school's own flight, 2026-12-02):
+45 building outlines (WGS84 rings, <= 24 vertices) with eave heights measured
+against the ground just outside each footprint, and the site layout (track, courts,
+stands, gates, roads, plazas, green, water, survey coverage). No imagery is used as
+texture; everything is drawn with the shared school atlas.
+
+Rules agreed on the issue:
+- Geometry height = ``eave_h`` only; ``floors`` only sets the number of window bands.
+  No roof plant / stair boxes (``top_h`` is polluted by neighbours), except the two
+  domes, whose rise (top − eave) is measured in open ground.
+- The campus sits on one flattened level (model y = 0 = ``flatten.elevation``).
+  Survey relief inside the campus is reported, not modelled, except two raised
+  areas: the gym podium and the east terrace (DTM rise over their surroundings).
+- The south-east gate is the main gate and stays open; the campus is car-free.
+
+Model frame: x east, y up, z south, metres from ``anchor``.
+"""
+import json
+import math
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+
+import mapbox_earcut
+import numpy as np
+import trimesh
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
+
+from common import ll2xz
+from dome_kit import canopy, ribbed_dome
+from g3_kit import Builder, _to_trimesh, make_school_atlas
+import uni_kit as U
+
+ID = 'guizhong_lingui'
+DATA = HERE.parent / 'data' / 'landmarks' / f'{ID}-site.json'
+
+PARAPET = 1.0      # 757 eave = parapet top; floors were derived with a 1.0 m parapet
+PODIUM_SKIRT = 3.0  # walkable slope band around raised areas (m)
+TERRACE_SKIRT = 6.0
+
+STYLES = {
+    'teaching':    dict(style='ribbon',   wall='white',  accent='brick_red', trim='granite'),
+    'complex':     dict(style='grid',     wall='white',  accent='granite',   trim='granite'),
+    'library':     dict(style='pilaster', wall='cream',  accent='granite',   trim='white'),
+    'auditorium':  dict(style='pilaster', wall='white',  accent='granite',   trim='granite'),
+    'support':     dict(style='punched',  wall='white',  accent='granite',   trim='granite'),
+    'dorm':        dict(style='balcony',  wall='cream',  accent='white',     trim='granite'),
+    'staff_tower': dict(style='punched',  wall='cream',  accent='terracotta', trim='white'),
+    'canteen':     dict(style='ribbon',   wall='cream',  accent='terracotta', trim='granite'),
+    'gym_annex':   dict(style='ribbon',   wall='white',  accent='granite',   trim='granite'),
+}
+COURT_SURFACE = {'篮球': 'court_green', '排球': 'court_blue', '羽毛球': 'turf_light', '未注明': 'track_red'}
+SEAT = {'blue': 'court_blue', 'yellow': 'yellow_wall'}
+SIGNS = [dict(key='gz_gate', title='桂 林 中 学', sub='', fg=(236, 206, 120), bg=(132, 36, 32), sans=False)]
+
+
+class Campus:
+    def __init__(self, data=None):
+        self.data = data or json.loads(DATA.read_text())
+        lon, lat = self.data['anchor']
+        self.ax, self.az = ll2xz(lat, lon)
+
+    def xz(self, p):
+        x, z = ll2xz(p[1], p[0])
+        return (x - self.ax, z - self.az)
+
+    def ring(self, ring):
+        pts = [self.xz(p) for p in ring]
+        if len(pts) > 1 and math.dist(pts[0], pts[-1]) < 1e-6:
+            pts = pts[:-1]
+        return pts
+
+    def poly(self, ring, holes=()):
+        p = Polygon(self.ring(ring), [self.ring(h) for h in holes])
+        return p if p.is_valid else p.buffer(0)
+
+    def coverage(self):
+        """Surveyed area: everything the model draws on the ground stays inside it."""
+        return self.poly(self.data['coverage'])
+
+    def buildings(self):
+        return self.data['buildings']
+
+    def raised(self):
+        """(polygon, rise, skirt) for the modelled raised ground areas."""
+        bs = {b['id']: b for b in self.buildings()}
+        gym = ('B27', 'B28', 'B33', 'B35', 'B38')
+        podium_z = float(np.median([bs[k]['ground_z'] for k in gym]))
+        rise = round(max(0.0, podium_z - self.data['sportsGroundZ']), 2)
+        podium = unary_union([self.poly(bs[k]['ring']).buffer(4.0, join_style=2) for k in gym]).buffer(2.0).buffer(-2.0)
+        out = [(podium.simplify(0.4), rise, PODIUM_SKIRT)]
+        for t in self.data['terraces']:
+            out.append((self.poly(t['ring']), float(t['rise']), TERRACE_SKIRT))
+        return out
+
+
+class CampusGround:
+    """Model-local ground: 0 on the flattened campus level, raised areas on top.
+
+    Raised areas fall off linearly over their skirt so every edge stays walkable."""
+    def __init__(self, raised):
+        self.raised = [(p, h, s, p.buffer(s)) for p, h, s in raised]
+
+    def ground(self, x, z):
+        pt = Point(x, z)
+        best = 0.0
+        for poly, h, skirt, outer in self.raised:
+            if not outer.contains(pt):
+                continue
+            if poly.contains(pt):
+                return h
+            best = max(best, h * (1.0 - poly.distance(pt) / skirt))
+        return best
+
+    def water(self, x, z):
+        return None
+
+
+def flat(b, pts, y, region, holes=(), tile=3.0):
+    """Ground-hugging polygon (earcut), lifted ``y`` above the campus ground at each vertex."""
+    outer = np.asarray(U.ccw(pts), dtype=np.float64)
+    rings = [outer, *(np.asarray(U.ccw(h)[::-1], dtype=np.float64) for h in holes)]
+    verts = np.concatenate(rings)
+    tris = mapbox_earcut.triangulate_float64(verts, np.cumsum([len(r) for r in rings], dtype=np.uint32)).reshape(-1, 3)
+    g = [b.surface.ground(float(x), float(z)) + y for x, z in verts]
+    for t in tris:
+        tri = [(verts[i, 0], g[i], verts[i, 1]) for i in t]
+        cy = (tri[1][2] - tri[0][2]) * (tri[2][0] - tri[0][0]) - (tri[1][0] - tri[0][0]) * (tri[2][2] - tri[0][2])
+        b.face(tri if cy >= 0 else [tri[0], tri[2], tri[1]], (0, 1, 0), region, tile=tile)
+
+
+def flat_shape(b, shape, y, region, tile=3.0):
+    clip = getattr(b, 'clip', None)
+    if clip is not None:
+        shape = shape.intersection(clip)
+    for part in getattr(shape, 'geoms', [shape]):
+        if part.geom_type != 'Polygon' or part.area < 0.05:
+            continue
+        flat(b, list(part.exterior.coords)[:-1], y, region, [list(h.coords)[:-1] for h in part.interiors], tile)
+
+
+def outline(b, shape, y, width=0.08, region='line_white'):
+    """Thin painted line along a polygon's boundary (detail LOD only)."""
+    if not b.detail:
+        return
+    band = shape.difference(shape.buffer(-width, join_style=2))
+    flat_shape(b, band, y, region, tile=1.0)
+
+
+# ---------------------------------------------------------------- site
+
+
+def raised_ground(b, campus):
+    """Retaining blocks for the raised areas: a skirt of graded slope plus a paved top."""
+    for poly, rise, skirt in campus.raised():
+        if rise < 0.2:
+            continue
+        top_region = 'track_red' if skirt == TERRACE_SKIRT else 'pave_plaza'
+        if b.lod >= 2:
+            flat_shape(b, poly, 0.0, top_region)
+            continue
+        # top deck
+        flat_shape(b, poly, 0.02, top_region)
+        # skirt: quads from the top edge down to the campus level along the outward offset
+        ring = [tuple(p) for p in U.ccw(list(poly.exterior.coords))]
+        ring.append(ring[0])
+        outer = poly.buffer(skirt, join_style=2)
+        for a, c in zip(ring, ring[1:]):
+            if math.dist(a, c) < 0.2:
+                continue
+            pa, pc = outer.exterior.interpolate(outer.exterior.project(Point(a))), outer.exterior.interpolate(outer.exterior.project(Point(c)))
+            clip = getattr(b, 'clip', None)
+            if clip is not None and not (clip.buffer(0.5).contains(pa) and clip.buffer(0.5).contains(pc)):
+                # slope would leave the surveyed area: stand a retaining wall on the top edge instead
+                nx, nz = c[1] - a[1], a[0] - c[0]
+                b.face([(a[0], -0.3, a[1]), (c[0], -0.3, c[1]), (c[0], rise + 0.02, c[1]), (a[0], rise + 0.02, a[1])],
+                       (nx, 0.0, nz), 'granite', tile=2.0)
+                if b.collide:
+                    b.hit.add_poly([b._xf(p) for p in ((a[0], 0.0, a[1]), (c[0], 0.0, c[1]), (c[0], rise, c[1]), (a[0], rise, a[1]))],
+                                   b._xf_dir((nx, 0.0, nz)), None)
+                continue
+            quad = [(a[0], rise + 0.02, a[1]), (c[0], rise + 0.02, c[1]), (pc.x, 0.03, pc.y), (pa.x, 0.03, pa.y)]
+            nrm = np.cross(np.subtract(quad[1], quad[0]), np.subtract(quad[3], quad[0]))
+            if nrm[1] < 0:
+                quad = quad[::-1]
+            b.face(quad, (0, 1, 0), 'lawn' if skirt > 4 else 'pave', tile=3.0)
+            if b.collide:
+                b.hit.add_poly([b._xf(p) for p in quad], b._xf_dir((0, 1, 0)), None)
+        if b.collide:
+            for t in _earcut(poly):
+                tri = [(x, rise, z) for x, z in t]
+                b.hit.add_poly([b._xf(p) for p in tri], b._xf_dir((0, 1, 0)), None)
+
+
+def _earcut(poly):
+    ext = np.asarray(U.ccw(list(poly.exterior.coords)), dtype=np.float64)
+    tris = mapbox_earcut.triangulate_float64(ext, np.array([len(ext)], dtype=np.uint32)).reshape(-1, 3)
+    return [[tuple(ext[i]) for i in t] for t in tris]
+
+
+def site(b, campus):
+    d = campus.data
+    for road in d['roads']:
+        flat_shape(b, campus.poly(road), 0.03, 'dark_stone', tile=4.0)
+    for path in d['paths']:
+        flat_shape(b, campus.poly(path), 0.035, 'pave', tile=3.0)
+    for plaza in d['plazas']:
+        flat_shape(b, campus.poly(plaza), 0.04, 'pave_plaza', tile=3.0)
+    for g in d['green']:
+        flat_shape(b, campus.poly(g['ring']), 0.045, 'lawn', tile=4.0)
+    for w in d['water']:
+        poly = campus.poly(w)
+        flat_shape(b, poly.buffer(0.6), 0.05, 'granite', tile=2.0)
+        flat_shape(b, poly, 0.06, 'blue_facade', tile=5.0)
+    track(b, campus)
+    for court in d['courts']:
+        poly = campus.poly(court['ring'])
+        kind = next((v for k, v in COURT_SURFACE.items() if court['type'].startswith(k) or k in court['type']), 'court_green')
+        flat_shape(b, poly, 0.08, kind, tile=4.0)
+        outline(b, poly.buffer(-0.4, join_style=2), 0.09)
+        n = int(court.get('count') or 1)
+        if n > 1 and b.detail:
+            rect = list(poly.minimum_rotated_rectangle.exterior.coords)
+            e0, e1 = math.dist(rect[0], rect[1]), math.dist(rect[1], rect[2])
+            a, c, side = (rect[0], rect[1], (rect[1], rect[2])) if e0 >= e1 else (rect[1], rect[2], (rect[2], rect[3]))
+            for k in range(1, n):
+                t = k / n
+                p = (a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t)
+                q = (p[0] + side[1][0] - side[0][0], p[1] + side[1][1] - side[0][1])
+                flat_shape(b, LineString([p, q]).buffer(0.05, cap_style=2), 0.09, 'line_white', tile=1.0)
+    for st in d['stands']:
+        stand(b, campus, st)
+
+
+def track(b, campus):
+    t = campus.data['track']
+    outer, field = campus.poly(t['outer']), campus.poly(t['infield'])
+    flat_shape(b, outer.difference(field), 0.06, 'track_red', tile=4.0)
+    flat_shape(b, field, 0.065, 'turf_green', tile=6.0)
+    if not b.detail:
+        return
+    # 8 lanes of 1.22 m from the outer kerb, then the inner kerb line
+    for k in range(1, 9):
+        ring = outer.buffer(-1.22 * k, join_style=1)
+        if ring.is_empty:
+            break
+        flat_shape(b, ring.difference(ring.buffer(-0.06)), 0.07, 'line_white', tile=1.0)
+    outline(b, field, 0.075, 0.12)
+    c = field.centroid
+    mid = field.minimum_rotated_rectangle.exterior.coords
+    e = [math.dist(mid[i], mid[i + 1]) for i in range(2)]
+    # half-way line + centre circle on the long (north-south) pitch
+    i = 0 if e[0] < e[1] else 1
+    pa, pb = mid[i], mid[i + 1]
+    ux, uz = (pb[0] - pa[0]) / e[i], (pb[1] - pa[1]) / e[i]
+    half = e[i] / 2 - 0.6
+    flat_shape(b, LineString([(c.x - ux * half, c.y - uz * half), (c.x + ux * half, c.y + uz * half)]).buffer(0.06, cap_style=2),
+               0.075, 'line_white', tile=1.0)
+    circle = Point(c.x, c.y).buffer(9.15, quad_segs=12)
+    flat_shape(b, circle.difference(circle.buffer(-0.12)), 0.075, 'line_white', tile=1.0)
+
+
+def stand(b, campus, st):
+    """Low seat steps along the stand's centreline, rising away from the field."""
+    line = [campus.xz(p) for p in st['centerline']]
+    field = campus.poly(campus.data['track']['infield']).centroid
+    h, w = float(st['height']), float(st['width'])
+    steps = max(2, round(h / 0.4))
+    rise = h / steps
+    seat = SEAT.get(st['color'], 'court_blue')
+    for a, c in zip(line, line[1:]):
+        L = math.dist(a, c)
+        if L < 0.3:
+            continue
+        u = ((c[0] - a[0]) / L, (c[1] - a[1]) / L)
+        n = (u[1], -u[0])
+        mid = ((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)
+        if (mid[0] - field.x) * n[0] + (mid[1] - field.y) * n[1] < 0:
+            n = (-n[0], -n[1])
+        for k in range(steps):
+            o0 = -w / 2 + w * k / steps
+            quad = [(a[0] + n[0] * o0, a[1] + n[1] * o0), (c[0] + n[0] * o0, c[1] + n[1] * o0),
+                    (c[0] + n[0] * w / 2, c[1] + n[1] * w / 2), (a[0] + n[0] * w / 2, a[1] + n[1] * w / 2)]
+            g = min(b.surface.ground(x, z) for x, z in quad)
+            b.prism(quad, g + k * rise, rise + (0.02 if k == 0 else 0), 'granite', cap_region=seat, collide=True)
+
+
+# ---------------------------------------------------------------- buildings
+
+
+def building_parts(campus, rec):
+    poly = campus.poly(rec['ring'], rec.get('holes') or ())
+    parts = list(getattr(poly, 'geoms', [poly]))
+    return [p for p in parts if p.area > 8]
+
+
+def block(b, campus, rec):
+    group = rec['group']
+    eave = float(rec['eave_h'])
+    for poly in building_parts(campus, rec):
+        pts = U.ccw(list(poly.exterior.coords))
+        holes = [U.ccw(list(h.coords))[::-1] for h in poly.interiors]
+        if group in ('gym',):
+            dome_rise = float(rec.get('dome_rise') or 3.0)
+            g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
+            ribbed_dome(b, pts, eave_h=g + eave, top_h=g + eave + dome_rise, ribs=24 if rec['id'] == 'B35' else 12,
+                        y0=min(b.surface.ground(float(x), float(z)) for x, z in pts) - 0.3,
+                        collide=b.collide)
+            continue
+        if group in ('corridor', 'gate'):
+            g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
+            thick = 0.6 if group == 'gate' else 0.35
+            canopy(b, pts, deck_h=g + eave - thick, thickness=thick, post=0.8 if group == 'gate' else 0.3,
+                   post_spacing=8.0 if group == 'gate' else 6.0, roof='silver_roof', fascia='white',
+                   post_region='granite' if group == 'gate' else 'steel',
+                   y0=min(b.surface.ground(float(x), float(z)) for x, z in pts) - 0.3, collide=b.collide)
+            if group == 'gate' and b.detail:
+                gate_sign(b, campus, poly, g + eave)
+            continue
+        spec = dict(STYLES.get(group, STYLES['support']))
+        floors = rec.get('floors') or max(1, round((eave - PARAPET) / 3.8))
+        parapet = PARAPET if eave > 4.5 else 0.4
+        fh = (eave - parapet - 0.15) / floors
+        if b.lod >= 2:
+            g_lo, g_hi = U.ground_range(b, pts)
+            b.prism(pts, g_lo - 0.4, g_hi + eave - g_lo + 0.4, spec['wall'], cap_region='silver_roof', holes=holes)
+            continue
+        U.building(b, pts, floors=int(floors), fh=fh, parapet=parapet, holes=holes, roof='flat', roof_box=False,
+                   roof_tile='silver_roof', **spec)
+
+
+def gate_sign(b, campus, poly, top):
+    """School name on the outward (south-east, 133°) fascia of the gate canopy."""
+    gate = next(g for g in campus.data['gates'] if g.get('main'))
+    gx, gz = campus.xz(gate['center'])
+    out = (math.sin(math.radians(133)), -math.cos(math.radians(133)))  # (east, south) for bearing 133°
+    # walk from the gate centre outward to the canopy edge
+    edge = LineString([(gx, gz), (gx + out[0] * 60, gz + out[1] * 60)]).intersection(poly.exterior)
+    p = edge if edge.geom_type == 'Point' else (min(edge.geoms, key=lambda q: q.distance(Point(gx, gz))) if not edge.is_empty else Point(gx, gz))
+    yaw = math.atan2(out[0], out[1])
+    prev = b.pose
+    b.pose = (p.x + out[0] * 0.05, 0.0, p.y + out[1] * 0.05, yaw)
+    b.sign_board(0.0, top - 0.3, 0.0, 9.0, 1.5, 'gz_gate', backing=None, depth=0)
+    b.pose = prev
+
+
+def build(b, campus=None):
+    campus = campus or Campus()
+    site(b, campus)
+    raised_ground(b, campus)
+    for rec in campus.buildings():
+        block(b, campus, rec)
+
+
+def export(path, campus=None):
+    campus = campus or Campus()
+    image, rects = make_school_atlas(SIGNS)
+    ground = CampusGround(campus.raised())
+    builders = []
+    for lod in (0, 1, 2):
+        b = Builder(rects, lod=lod, collide=(lod == 0))
+        b.surface = ground
+        b.clip = campus.coverage()
+        build(b, campus)
+        builders.append(b)
+    scene = trimesh.Scene()
+    base = scene.graph.base_frame
+    counts = {}
+    for lod, b in enumerate(builders):
+        name = f'lod{lod}'
+        scene.graph.update(frame_from=base, frame_to=name)
+        m = _to_trimesh(b.atlas, image, 'g3_atlas', (0, 0, 0), 0.04, 0.88)
+        if m is not None:
+            scene.add_geometry(m, node_name=f'{name}_atlas', parent_node_name=name)
+        lit = _to_trimesh(b.lit, image, 'g3_window_lit', (0.42, 0.28, 0.14), 0.06, 0.38) if lod < 2 else None
+        if lit is not None:
+            scene.add_geometry(lit, node_name=f'{name}_lit', parent_node_name=name)
+        counts[name] = len(b.atlas) + (len(b.lit) if lod < 2 else 0)
+    hit = builders[0].hit
+    if hit.faces:
+        scene.add_geometry(trimesh.Trimesh(vertices=np.asarray(hit.pos, np.float32),
+                                           faces=np.asarray(hit.faces, np.int64), process=False),
+                           node_name='collision_body')
+    scene.export(path)
+    print(f"{ID}: " + ', '.join(f'{k}={v} tris' for k, v in counts.items()) + f", collision={len(hit)} tris")
+    return counts
+
+
+if __name__ == '__main__':
+    out_dir = Path(sys.argv[1])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    export(out_dir / f'{ID}.glb')
