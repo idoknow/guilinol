@@ -13,7 +13,7 @@ const pins={
   'world/manifest.json':'168b164aa6c3b81c772f27714bcf21c0a43f2aa5ecdf4e9f7dc88eba27a376bd',
   'world/102_38.glc':'b9058f15b4726a4f49557d2d1286c5daaaa82dd3a18672222b8064edf8b9b669',
   'world/parts/102_38.191fe8de5378.json.gz':'b92daa2a7bc614c04453fbc2eb486914a0d2c2c809f1e878437f765cf3edd153',
-  'landmarks/nikoniko.glb':'53594d33d061a3b498e20a11e18a72af812e6c2e8f5a3ad7a868ec481b9bc2e6',
+  'landmarks/nikoniko.glb':'b3eb1beb6ae641edce28520ba8f169bba16ca11c9f1242299a3f46f9708dcb3c',
 }
 const assets=new Map()
 for(const [path,hash] of Object.entries(pins)){

@@ -1,3 +1,4 @@
+import R from '@dimforge/rapier3d-compat'
 import {detail} from '../web/src/world'
 import {setBridgeRepairKeepouts} from '../web/src/ground-repair'
 import {registerTunnels} from '../web/src/tunnels'
@@ -42,5 +43,13 @@ export async function audit(){
   if(!tagged||meshes.length!==1)throw Error('Unexpected landmark mesh hierarchy')
   const [node]=meshes
   const {vertices,lowSlabs}=landmarkFaces(node,entry.id,parent.name,scene.position.y)
-  return {'road:102_38.glc':summarize(road.value),mesh9Parent:tagged.parent.name,[`nikoniko/collision_surface/slab/${node.name}`]:summarize(weldedIndexed(vertices,lowSlabs))}
+  const slab=weldedIndexed(vertices,lowSlabs),rapier={}
+  await R.init()
+  for(const [name,mesh] of [['road',road.value],['slab',slab]])for(const flags of [undefined,R.TriMeshFlags.FIX_INTERNAL_EDGES]){
+    const world=new R.World({x:0,y:-9.81,z:0})
+    for(let count=0;count<300;count++)world.createCollider(R.ColliderDesc.trimesh(mesh.vertices,mesh.indices,flags))
+    world.step();world.free()
+    rapier[`${name}/${flags===undefined?'plain':'FIX_INTERNAL_EDGES'}`]='300 colliders built'
+  }
+  return {rapierVersion:R.version(),rapier,'road:102_38.glc':summarize(road.value),mesh9Parent:tagged.parent.name,[`nikoniko/collision_surface/slab/${node.name}`]:summarize(slab)}
 }
