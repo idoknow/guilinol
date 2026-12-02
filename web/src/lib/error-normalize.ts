@@ -210,3 +210,16 @@ export function isTransportTypeError(event: SentryEventLike): boolean {
   const hit = values.find((value) => value.type === 'TypeError')
   return !!hit && TRANSPORT_MESSAGE_RE.test(`${hit.value ?? ''} ${event.message ?? ''}`)
 }
+
+// 壳浏览器注入脚本：UC 浏览器的 ucbrowser_script.js 会把自己的 TypeError 冒泡成页面错误，
+// 栈里全是它自己的帧（IDOK-792 C）。只按「栈文件名」判定，绝不按消息内容判定。
+export const INJECTED_BROWSER_SCRIPT_RE = /(?:^|[^\w])ucbrowser_script(?:[._-][A-Za-z0-9]+)?\.js/i
+
+export function isInjectedBrowserScriptError(reason: unknown, origin = ''): boolean {
+  if (!(reason instanceof Error)) return false
+  const stack = reason.stack ?? ''
+  if (!INJECTED_BROWSER_SCRIPT_RE.test(stack)) return false
+  // 只要栈里出现本站 origin 的帧，就可能牵涉我们的代码，一律不过滤
+  if (origin && stack.includes(origin)) return false
+  return true
+}

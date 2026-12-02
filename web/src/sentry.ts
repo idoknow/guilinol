@@ -2,7 +2,7 @@
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
 import type {SeverityLevel} from '@sentry/browser'
-import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
+import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedBrowserScriptError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
 const PRIVATE_OR_LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?(?:::1|fe80:.*|fc[0-9a-f]{2}:.*|fd[0-9a-f]{2}:.*)\]?)$/i
@@ -86,6 +86,8 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
       if (!ownFrame) {
         if (INJECTED_JSBRIDGE_RE.test(event.message ?? '')) return null
         if (isFramelessSyntaxError(event)) return null
+        // 壳浏览器注入脚本自己抛的错（如 UC 的 ucbrowser_script.js）：栈里没有任何本站帧就丢弃（IDOK-792 C）
+        if (isInjectedBrowserScriptError(hint?.originalException, here)) return null
       }
       if (!ownFrame && isInjectedRejectionObject(hint?.originalException)) return null
       if (!ownFrame && isInjectedRejectionEvent(event)) return null

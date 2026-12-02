@@ -901,7 +901,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     titleTransition?.signal.throwIfAborted()
     const cause=walker?.lastEnterFailure?.()
     if(cause==='collision-load-timeout')throw Error('附近街区或建筑加载超时，请检查网络后重试')
-    throw Error('单人模式未找到可落脚的位置')
+    // IDOK-792 A3：三个候选点全失败时先用一次「挣脱」候选兜底，仍失败才报错，并留下可诊断的 breadcrumb
+    breadcrumb('soloSpawnExhausted',{candidates:candidates.map(c=>c.reason),cause:cause??''})
+    const unstuck=walker?.findUnstuck?.()
+    if(unstuck&&await walkTo(unstuck.x,unstuck.z,Number('yaw' in unstuck?unstuck.yaw:gate.yaw),'solo-unstuck'))return
+    throw Error('单人模式未找到可落脚的位置，请稍后重试')
   }
   function takeFlight() {
     if(getPlayMode()==='solo'||heli.active||cityBus.active)return {ok:false,code:'FLIGHT_DISABLED_IN_SOLO'} as const
