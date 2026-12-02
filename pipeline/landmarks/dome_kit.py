@@ -96,6 +96,16 @@ def star_shaped(poly, centre, rays=180):
     return True
 
 
+def soffit(b, pts, y, region):
+    """Downward-facing underside of a slab over ``pts`` at height ``y``. Seen from below it
+    closes the slab, and the posts or piers carrying it bear on it (grounding audit)."""
+    import mapbox_earcut
+    ring = _ccw(_open_ring(pts))
+    tris = mapbox_earcut.triangulate_float64(ring, np.array([len(ring)], dtype=np.uint32)).reshape(-1, 3)
+    for t in tris:
+        b.face([(ring[i, 0], y, ring[i, 1]) for i in t], (0, -1, 0), region)
+
+
 def _shell_point(base, centre, i, t, eave_h, top_h, crown=0.0):
     """Point on meridian ``i`` at latitude t in [0, 1] (0 = eave, 1 = crown).
 
@@ -150,7 +160,8 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
             q = [(a[0], eave_h - band, a[1]), (c[0], eave_h - band, c[1]), (c[0], eave_h, c[1]), (a[0], eave_h, a[1])]
             b.face(q, (c[1] - a[1], 0.0, a[0] - c[0]), glazing, lit=detail)
 
-    # Eave ring beam: a 0.6 m deep band pushed 0.25 m out of the drum line.
+    # Eave ring beam: a 0.6 m deep band pushed 0.25 m out of the drum line, closed above and
+    # below back to the drum so it reads (and bears) as one solid beam, not a floating ribbon.
     if detail:
         for i in range(len(footprint)):
             a, c = footprint[i], footprint[(i + 1) % len(footprint)]
@@ -159,9 +170,11 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
                 continue
             nx, nz = (c[1] - a[1]) / L, -(c[0] - a[0]) / L  # outward for a ccw ring
             o = 0.25
-            q = [(a[0] + nx * o, eave_h - 0.6, a[1] + nz * o), (c[0] + nx * o, eave_h - 0.6, c[1] + nz * o),
-                 (c[0] + nx * o, eave_h, c[1] + nz * o), (a[0] + nx * o, eave_h, a[1] + nz * o)]
-            b.face(q, (nx, 0.0, nz), beam)
+            lo, hi = eave_h - 0.6, eave_h
+            ao, co = (a[0] + nx * o, a[1] + nz * o), (c[0] + nx * o, c[1] + nz * o)
+            b.face([(ao[0], lo, ao[1]), (co[0], lo, co[1]), (co[0], hi, co[1]), (ao[0], hi, ao[1])], (nx, 0.0, nz), beam)
+            b.face([(a[0], lo, a[1]), (c[0], lo, c[1]), (co[0], lo, co[1]), (ao[0], lo, ao[1])], (0, -1, 0), beam)
+            b.face([(a[0], hi, a[1]), (c[0], hi, c[1]), (co[0], hi, co[1]), (ao[0], hi, ao[1])], (0, 1, 0), beam)
 
     # Shell. A flat lid seals any gap between the real drum and the resampled base.
     b.prism(footprint, eave_h - 0.02, 0.02, shell, cap_region=shell)
@@ -190,7 +203,8 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
         for i in range(n):
             a, c = top[i], top[(i + 1) % n]
             b.face([(a[0], a[1] + ring_h, a[2]), (c[0], c[1] + ring_h, c[2]), inner[(i + 1) % n], inner[i]], (0, 1, 0), rib)
-        b.face([(p[0], p[1] + 0.15, p[2]) for p in inner], (0, 1, 0), glazing)
+        # roof-light disc seated on the ring's inner edge (a few cm proud, not floating above it)
+        b.face([(p[0], p[1] + 0.02, p[2]) for p in inner], (0, 1, 0), glazing)
     else:
         b.face(top, (0, 1, 0), beam)
 
@@ -232,7 +246,8 @@ def canopy(b, pts, deck_h, thickness=0.35, post=0.3, post_spacing=6.0, roof='sil
     ring = _ccw(_open_ring(pts))
     poly = Polygon(ring)
     b.prism(ring, deck_h, thickness, fascia, cap_region=roof, collide=collide)
-    rect = list(poly.minimum_rotated_rectangle.exterior.coords)[:4]
+    soffit(b, ring, deck_h, fascia)
+    rect =list(poly.minimum_rotated_rectangle.exterior.coords)[:4]
     sides = sorted(((math.dist(rect[k], rect[(k + 1) % 4]), rect[k], rect[(k + 1) % 4]) for k in range(4)),
                    key=lambda s: -s[0])[:2]
     posts = []
@@ -247,7 +262,14 @@ def canopy(b, pts, deck_h, thickness=0.35, post=0.3, post_spacing=6.0, roof='sil
             s = 0.6 + (L - 1.2) * k / (count - 1)
             px, pz = a[0] + u[0] * s + nx * 0.6, a[1] + u[1] * s + nz * 0.6
             if not poly.buffer(-0.2).contains(Point(px, pz)):
-                continue
+                # irregular (L/Z-shaped) footprints: pull the post in under the slab if it is close
+                core = poly.buffer(-0.5)
+                if core.is_empty or core.distance(Point(px, pz)) > 3.0:
+                    continue
+                snap = core.exterior.interpolate(core.exterior.project(Point(px, pz))) if core.geom_type == 'Polygon' else None
+                if snap is None or any(math.dist((snap.x, snap.y), q) < 2.0 for q in posts):
+                    continue
+                px, pz = snap.x, snap.y
             h = post / 2
             b.prism([(px - h, pz - h), (px + h, pz - h), (px + h, pz + h), (px - h, pz + h)], y0,
                     deck_h - y0, post_region, collide=collide, footing=True)

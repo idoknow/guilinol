@@ -34,7 +34,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from common import ll2xz
-from dome_kit import canopy, ribbed_dome
+from dome_kit import canopy, ribbed_dome, soffit
 from g3_kit import Builder, _to_trimesh, make_school_atlas
 import uni_kit as U
 
@@ -307,12 +307,16 @@ def stand(b, campus, st):
         mid = ((a[0] + c[0]) / 2, (a[1] + c[1]) / 2)
         if (mid[0] - field.x) * n[0] + (mid[1] - field.y) * n[1] < 0:
             n = (-n[0], -n[1])
+        full = [(a[0] - n[0] * w / 2, a[1] - n[1] * w / 2), (c[0] - n[0] * w / 2, c[1] - n[1] * w / 2),
+                (c[0] + n[0] * w / 2, c[1] + n[1] * w / 2), (a[0] + n[0] * w / 2, a[1] + n[1] * w / 2)]
+        g = min(b.surface.ground(x, z) for x, z in full)
         for k in range(steps):
-            o0 = -w / 2 + w * k / steps
+            # each step is a solid block standing on the ground (no stacked slabs to hang off)
+            o0, o1 = -w / 2 + w * k / steps, -w / 2 + w * (k + 1) / steps
             quad = [(a[0] + n[0] * o0, a[1] + n[1] * o0), (c[0] + n[0] * o0, c[1] + n[1] * o0),
-                    (c[0] + n[0] * w / 2, c[1] + n[1] * w / 2), (a[0] + n[0] * w / 2, a[1] + n[1] * w / 2)]
-            g = min(b.surface.ground(x, z) for x, z in quad)
-            b.prism(quad, g + k * rise, rise + (0.02 if k == 0 else 0), 'granite', cap_region=seat, collide=True)
+                    (c[0] + n[0] * o1, c[1] + n[1] * o1), (a[0] + n[0] * o1, a[1] + n[1] * o1)]
+            top = g + (k + 1) * rise + (0.02 if k == 0 else 0)
+            b.prism(quad, g - 0.04, top - g + 0.04, 'granite', cap_region=seat, collide=True, footing=True)
 
 
 # ---------------------------------------------------------------- buildings
@@ -382,14 +386,27 @@ GATE_PORTAL = 16.0   # clear span of the main portal (m)
 GATE_PIER = 2.4
 
 
-def _box_st(b, P, s0, s1, t0, t1, y0, y1, region, cap=None, collide=False, clip=None):
-    """Axis box in the gate's (s along the building, t outward) frame, optionally clipped to the roof outline."""
+def _box_st(b, P, s0, s1, t0, t1, y0, y1, region, cap=None, collide=False, clip=None, footing=False):
+    """Axis box in the gate's (s along the building, t outward) frame, optionally clipped to the roof outline.
+    ``footing`` drops every wall foot to the local ground instead of one flat ``y0``. Returns the drawn polygon."""
     quad = Polygon([P(s0, t0), P(s1, t0), P(s1, t1), P(s0, t1)])
     if clip is not None:
         quad = quad.intersection(clip)
-    for part in getattr(quad, 'geoms', [quad]):
-        if part.geom_type == 'Polygon' and part.area > 0.05:
-            b.prism(U.ccw(list(part.exterior.coords)), y0, y1 - y0, region, cap_region=cap or region, collide=collide)
+    parts = [p for p in getattr(quad, 'geoms', [quad]) if p.geom_type == 'Polygon' and p.area > 0.05]
+    for part in parts:
+        b.prism(U.ccw(list(part.exterior.coords)), y0, y1 - y0, region, cap_region=cap or region, collide=collide, footing=footing)
+    return max(parts, key=lambda p: p.area) if parts else None
+
+
+def _face_t(shape, P, s_, side, depth):
+    """t of ``shape``'s face on ``side`` (+1 street, -1 campus) along the line s = s_."""
+    hit = LineString([P(s_, -depth), P(s_, depth)]).intersection(shape)
+    pts = [q for g in getattr(hit, 'geoms', [hit]) for q in getattr(g, 'coords', [])]
+    if not pts:
+        return None
+    c0 = P(0.0, 0.0); c1 = P(0.0, 1.0); n = (c1[0] - c0[0], c1[1] - c0[1])
+    ts = [(x - c0[0]) * n[0] + (z - c0[1]) * n[1] for x, z in pts]
+    return max(ts) if side > 0 else min(ts)
 
 
 def gate_building(b, campus, rec, poly):
@@ -416,6 +433,7 @@ def gate_building(b, campus, rec, poly):
     top = g + float(rec['eave_h'])
     roof0 = top - 0.8
     b.prism(U.ccw(pts), roof0, 0.8, 'white', cap_region='silver_roof', collide=b.collide)
+    soffit(b, pts, roof0, 'white')
     half, dh = L / 2, D / 2
     inner = poly.buffer(-0.1)
     p0 = (gx - cen.x) * u[0] + (gz - cen.y) * u[1]
@@ -423,9 +441,9 @@ def gate_building(b, campus, rec, poly):
     ps0, ps1 = p0 - GATE_PORTAL / 2, p0 + GATE_PORTAL / 2
     # piers and portal beam (solid; the name board sits on the beam's street face)
     for s0, s1 in ((ps0 - GATE_PIER, ps0), (ps1, ps1 + GATE_PIER)):
-        _box_st(b, P, s0, s1, -dh + 0.2, dh - 0.2, y0, roof0, 'granite', collide=b.collide, clip=inner)
+        _box_st(b, P, s0, s1, -dh + 0.2, dh - 0.2, y0, roof0, 'granite', collide=b.collide, clip=inner, footing=True)
     beam0 = roof0 - 2.2
-    _box_st(b, P, ps0, ps1, -dh + 0.2, dh - 0.2, beam0, roof0, 'granite', collide=b.collide, clip=inner)
+    beam = _box_st(b, P, ps0, ps1, -dh + 0.2, dh - 0.2, beam0, roof0, 'granite', collide=b.collide, clip=inner)
     if b.lod >= 2:
         return
     # side bays: columns every <= 6 m on both faces
@@ -441,7 +459,7 @@ def gate_building(b, campus, rec, poly):
             for tc in (-dh + 0.6, dh - 0.6):
                 if not inner.contains(Point(P(sc, tc))):
                     continue
-                _box_st(b, P, sc - 0.35, sc + 0.35, tc - 0.35, tc + 0.35, y0, roof0, 'white', collide=b.collide)
+                _box_st(b, P, sc - 0.35, sc + 0.35, tc - 0.35, tc + 0.35, y0, roof0, 'white', collide=b.collide, footing=True)
     # gatehouse: single storey in the longer side bay, next to the pier, windows on the street face
     bays = [(-half + 0.6, ps0 - GATE_PIER), (ps1 + GATE_PIER, half - 0.6)]
     lo, hi = max(bays, key=lambda r: r[1] - r[0])
@@ -449,28 +467,47 @@ def gate_building(b, campus, rec, poly):
     w = min(8.0, hi - lo - 0.5)
     g0, g1 = (near_pier - w, near_pier) if near_pier == hi else (near_pier, near_pier + w)
     house_h = g + 3.6
-    _box_st(b, P, g0, g1, -dh + 0.9, dh - 0.9, y0, house_h, 'white', cap='silver_roof', collide=b.collide, clip=inner)
-    if b.detail:
-        tf = dh - 0.9 + 0.03
+    house = _box_st(b, P, g0, g1, -dh + 0.9, dh - 0.9, y0, house_h, 'white', cap='silver_roof', collide=b.collide, clip=inner, footing=True)
+    if b.detail and house is not None:
+        # windows and door sit 3 cm proud of the gatehouse walls as clipped to the roof outline
+        def on_face(s_a, s_b, side):
+            ta, tb = _face_t(house, P, s_a, side, D), _face_t(house, P, s_b, side, D)
+            if ta is None or tb is None:
+                return None
+            return P(s_a, ta + side * 0.03), P(s_b, tb + side * 0.03)
         for k in range(3):
             s_ = g0 + (g1 - g0) * (k + 0.5) / 3
-            q = [P(s_ - 0.8, tf), P(s_ + 0.8, tf)]
+            q = on_face(s_ - 0.8, s_ + 0.8, 1)
+            if q is None:
+                continue
             b.face([(q[0][0], g + 1.0, q[0][1]), (q[1][0], g + 1.0, q[1][1]), (q[1][0], g + 2.6, q[1][1]), (q[0][0], g + 2.6, q[0][1])],
                    (n[0], 0.0, n[1]), 'glass', lit=True)
         # door on the campus side
         sd = (g0 + g1) / 2
-        q = [P(sd - 0.5, -tf), P(sd + 0.5, -tf)]
-        b.face([(q[1][0], g, q[1][1]), (q[0][0], g, q[0][1]), (q[0][0], g + 2.2, q[0][1]), (q[1][0], g + 2.2, q[1][1])],
-               (-n[0], 0.0, -n[1]), 'dark_stone')
+        q = on_face(sd - 0.5, sd + 0.5, -1)
+        if q is not None:
+            gd = max(b.surface.ground(x, z) for x, z in q)
+            b.face([(q[1][0], gd, q[1][1]), (q[0][0], gd, q[0][1]), (q[0][0], gd + 2.2, q[0][1]), (q[1][0], gd + 2.2, q[1][1])],
+                   (-n[0], 0.0, -n[1]), 'dark_stone')
         # boom barriers, one per lane (posts collide, raised-height booms do not)
         for post_s, boom_end in ((ps0 + 0.8, p0 - 0.4), (ps1 - 0.8, p0 + 0.4)):
-            _box_st(b, P, post_s - 0.2, post_s + 0.2, -0.2, 0.2, g, g + 1.1, 'white', cap='vermilion', collide=b.collide)
+            _box_st(b, P, post_s - 0.2, post_s + 0.2, -0.2, 0.2, g, g + 1.1, 'white', cap='vermilion', collide=b.collide, footing=True)
             s_lo, s_hi = sorted((post_s, boom_end))
             _box_st(b, P, s_lo, s_hi, -0.05, 0.05, g + 0.95, g + 1.05, 'vermilion')
-        # name board on the beam's street face
-        face = P(p0, dh - 0.2 + 0.03)
+    if b.detail and beam is not None:
+        # name board on the beam's street face (as clipped to the roof outline), parallel to it
+        ta, tb = _face_t(beam, P, p0 - 5.5, 1, D), _face_t(beam, P, p0 + 5.5, 1, D)
+        qa, qb = P(p0 - 5.5, ta), P(p0 + 5.5, tb)
+        ex, ez = qb[0] - qa[0], qb[1] - qa[1]
+        el = math.hypot(ex, ez)
+        fn = (ez / el, -ex / el)
+        if fn[0] * n[0] + fn[1] * n[1] < 0:
+            fn = (-fn[0], -fn[1])
+        tm = _face_t(beam, P, p0, 1, D)
+        face = P(p0, tm)
+        face = (face[0] + fn[0] * 0.03, face[1] + fn[1] * 0.03)
         prev = b.pose
-        b.pose = (face[0], 0.0, face[1], math.atan2(n[0], n[1]))
+        b.pose = (face[0], 0.0, face[1], math.atan2(fn[0], fn[1]))
         b.sign_board(0.0, (beam0 + roof0) / 2, 0.0, 11.0, 1.7, 'gz_gate', backing=None, depth=0)
         b.pose = prev
 
@@ -492,14 +529,27 @@ def campus_wall(b, campus, h=2.2, thick=0.24):
             continue
         cs = list(seg.coords)
         for p, q in zip(cs, cs[1:]):
-            Lq = math.dist(p, q)
-            if Lq < 0.05:
-                continue
-            ux, uz = (q[0] - p[0]) / Lq, (q[1] - p[1]) / Lq
-            nx, nz = -uz * thick / 2, ux * thick / 2
-            quad = [(p[0] + nx, p[1] + nz), (q[0] + nx, q[1] + nz), (q[0] - nx, q[1] - nz), (p[0] - nx, p[1] - nz)]
-            g = min(b.surface.ground(x, z) for x, z in quad)
-            b.prism(quad, g - 0.3, h + 0.3, 'white', cap_region='granite', collide=b.collide)
+            for p, q in _wall_pieces(b, p, q):
+                Lq = math.dist(p, q)
+                ux, uz = (q[0] - p[0]) / Lq, (q[1] - p[1]) / Lq
+                nx, nz = -uz * thick / 2, ux * thick / 2
+                quad = [(p[0] + nx, p[1] + nz), (q[0] + nx, q[1] + nz), (q[0] - nx, q[1] - nz), (p[0] - nx, p[1] - nz)]
+                g = min(b.surface.ground(x, z) for x, z in quad)
+                # stepped on slopes: each piece's foot follows the ground (sunk <= 0.25 m), coping level per piece
+                b.prism(quad, g - 0.05, h + 0.05, 'white', cap_region='granite', collide=b.collide, footing=True)
+
+
+def _wall_pieces(b, p, q, rise=0.2, shortest=0.5):
+    """Split p-q so the ground under each piece varies by at most ``rise`` (stepped wall on slopes)."""
+    Lq = math.dist(p, q)
+    if Lq < 0.05:
+        return []
+    k = max(1, math.ceil(Lq / 0.5))
+    gs = [b.surface.ground(p[0] + (q[0] - p[0]) * i / k, p[1] + (q[1] - p[1]) * i / k) for i in range(k + 1)]
+    if max(gs) - min(gs) <= rise or Lq <= shortest:
+        return [(p, q)]
+    m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+    return _wall_pieces(b, p, m, rise, shortest) + _wall_pieces(b, m, q, rise, shortest)
 
 
 def track_edges(b, campus):
@@ -536,7 +586,7 @@ def track_edges(b, campus):
             dx, dz = q.x - p.x, q.y - p.y
             Lq = math.hypot(dx, dz) or 1.0
             nx, nz = -dz / Lq * 0.025, dx / Lq * 0.025
-            for yr in (0.15, 1.5, 2.95):
+            for yr in (0.6, 1.5, 2.95):   # bottom rail clear of the bearing band, so it hangs on the posts
                 b.prism([(p.x + nx, p.y + nz), (q.x + nx, q.y + nz), (q.x - nx, q.y - nz), (p.x - nx, p.y - nz)],
                         min(gp, gq) + yr, 0.05, 'steel')
             if b.collide:
