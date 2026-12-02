@@ -1,7 +1,7 @@
 // IDOK-750 gameplay promo edit (16:9). Beat-locked hard cuts through the gameplay montage.
 //   node scripts/promo/edit-play.mjs [--dir captures/promo-play] [--draft]
 // Inputs: <dir>/<shot>.mp4 from play.mjs (rendered at dur × 1.5), <dir>/music/{shanshui,city}.wav
-// (BudgetPixel AI, CC BY 4.0: "Flowing Guzheng Elegance", "Sunset Synth Cruise"; both 161.5 BPM) and
+// (see the music note below) and
 // <dir>/music/sfx-{riser,impact,whoosh}.wav from sfx.py.
 // Structure: 象鼻山 opening with the title (guzheng) → raft on the Li (guzheng closes, synth build) →
 // drums land on the first gameplay cut → one gameplay per 8–12 beats, hard cuts on the beat →
@@ -15,17 +15,22 @@ import {shots} from './play-shots.mjs'
 
 const {values:opt} = parseArgs({options:{dir:{type:'string',default:'captures/promo-play'}, draft:{type:'boolean',default:false}, slack:{type:'string',default:'1.5'}}})
 const V = 'h', dir = opt.dir, W = 1920, H = 1080
-const P = 60/161.5
-const CITY_DROP = 12.10, GUZHENG_OUTRO = 47.6
+// Music v2 (Rock 12-02: new BGM, not the IDOK-159 pair). BudgetPixel AI, CC BY 4.0:
+//  opening/ending  "Silk Road Reverie" (erhu)          → <dir>/music/erhu.wav
+//  gameplay        "Bright K-Pop Energy" → <dir>/music/kpop.wav
+// K-pop: beat 0.56257 s (106.66 BPM, from the groove's onset autocorrelation; librosa's beat_track said
+// 107.67, which drifts 5 ms per beat), drums drop on the transient at 7.865 s, groove to ~31.5 s.
+const P = 0.56257
+const KP_DROP = 7.865, KP_BEAT0 = KP_DROP - 8*P, KP_PHRASE = 16*P   // splice: one 16-beat phrase into the groove
 const CUT = 1/30
 
 // [shot, timing, caption corner] — corners keep captions off each gameplay's own UI.
 const edl = [
   ['p01',{sec:5.6,skip:.4}], ['p02',{sec:4.4,skip:.5}],
-  ['p03',{beats:8,cut:true,drop:true}], ['p04',{beats:6,cut:true,pos:'tr'}], ['p05',{beats:10,cut:true}],
-  ['p06',{beats:6,cut:true,pos:'tr'}], ['p08',{beats:8,cut:true,pos:'tr',skip:.3}], ['p09',{beats:10,cut:true,pos:'mr',skip:.25}],
-  ['p10',{beats:10,cut:true}], ['p11',{beats:10,cut:true,pos:'mr',skip:.2}], ['p12',{beats:12,cut:true}],
-  ['p13',{beats:6,cut:true,pos:'tl',skip:1.0}], ['p14',{beats:8,cut:true,skip:.5}],
+  ['p03',{beats:8,cut:true,drop:true}], ['p04',{beats:6,cut:true,pos:'tr'}], ['p05',{beats:4,cut:true}],
+  ['p06',{beats:4,cut:true,pos:'tr'}], ['p08',{beats:8,cut:true,pos:'tr',skip:.3}], ['p09',{beats:6,cut:true,pos:'mr',skip:.25}],
+  ['p10',{beats:4,cut:true}], ['p11',{beats:6,cut:true,pos:'mr',skip:.2}], ['p12',{beats:8,cut:true}],
+  ['p13',{beats:4,cut:true,pos:'tl',skip:1.6}], ['p14',{beats:6,cut:true,skip:.5}],
   ['p18',{sec:9,cut:true}],
 ].filter(([id])=>existsSync(`${dir}/${id}.mp4`))
 const prerollBeats = 8
@@ -137,35 +142,39 @@ layer(`${dir}/cards/logo-${V}.png`,e0+1.1,null,'lg',1.3)
 f.push(`[${prev}]format=yuv420p[vout]`)
 
 // ---- music -----------------------------------------------------------------------------------
-const pick = name=>['wav','flac','m4a','mp3'].map(e=>`${dir}/music/${name}.${e}`).find(existsSync)
-const a = pick('shanshui'), b = pick('city'), audio = []
-if(a&&b){
-  const sweep = prerollBeats*P, cityStart = dropAt - sweep, cityFileStart = CITY_DROP - sweep
-  const cityEnd = e0 + 2.2                          // synth gone shortly after the picture starts to blur
+const a = `${dir}/music/erhu.wav`, b = `${dir}/music/kpop.wav`, audio = []
+if(existsSync(a)&&existsSync(b)){
   const ms = x=>Math.round(x*1000)
-  // A: guzheng from 0 → closes over the build through a falling low-pass.
+  const build = KP_DROP-KP_BEAT0                     // 8 beats of k-pop build under the raft
+  const kpStart = dropAt - build
+  const montageEnd = clips.find(c=>c.id==='p18')?.b ?? e0
+  // Pass 1: build + groove for 40 beats; pass 2 re-enters one phrase into the groove, so the k-pop
+  // reaches its own outro (~30.2 s in the file) as the night shot cuts in.
+  const pass1 = build + 40*P, p2At = kpStart + pass1, p2From = KP_DROP + KP_PHRASE
   inputs.push('-i',a); const ia=n++
-  // B: city cue from its build; the high-pass opens across the build, drums on the cut.
-  inputs.push('-ss',cityFileStart.toFixed(3),'-i',b); const ib=n++
-  // C: guzheng outro under the logo.
-  inputs.push('-ss',String(GUZHENG_OUTRO),'-i',a); const ic=n++
+  inputs.push('-ss',KP_BEAT0.toFixed(3),'-i',b); const ib=n++
+  inputs.push('-ss',p2From.toFixed(3),'-i',b); const ib2=n++
+  const erhuTail = total - montageEnd + .6
+  inputs.push('-ss',(55 - erhuTail - .3).toFixed(3),'-i',a); const ic=n++
   const sfx = name=>`${dir}/music/sfx-${name}.wav`
-  const riserAt = dropAt - 8*P, risePos = clips.at(-1).b + 1.6
+  const riserAt = kpStart, risePos = montageEnd + 1.2
   inputs.push('-i',sfx('riser')); const ir=n++; inputs.push('-i',sfx('impact')); const ii=n++; inputs.push('-i',sfx('whoosh')); const iw=n++
-  f.push(`[${ir}:a]volume=0.32,adelay=${ms(riserAt)}|${ms(riserAt)}[sr]`,
-    `[${ii}:a]volume=0.55,adelay=${ms(dropAt)}|${ms(dropAt)}[si]`,
-    `[${iw}:a]volume=0.30,adelay=${ms(risePos)}|${ms(risePos)}[sw]`)
+  f.push(`[${ir}:a]volume=0.30,adelay=${ms(riserAt)}|${ms(riserAt)}[sr]`,
+    `[${ii}:a]volume=0.50,adelay=${ms(dropAt)}|${ms(dropAt)}[si]`,
+    `[${iw}:a]volume=0.28,adelay=${ms(risePos)}|${ms(risePos)}[sw]`)
   f.push(
-    `[${ia}:a]atrim=0:${(dropAt+.3).toFixed(3)},asetpts=PTS-STARTPTS,`+
-      `lowpass=f=1800:enable='gte(t,${cityStart.toFixed(3)})',lowpass=f=700:enable='gte(t,${(cityStart+sweep*.6).toFixed(3)})',`+
-      `afade=t=in:st=0:d=1.5,afade=t=out:st=${cityStart.toFixed(3)}:d=${(sweep+.3).toFixed(3)}:curve=qsin[ga]`,
-    `[${ib}:a]atrim=0:${(cityEnd-cityStart).toFixed(3)},asetpts=PTS-STARTPTS,`+
-      `highpass=f=900:enable='lt(t,${(sweep*.5).toFixed(3)})',highpass=f=300:enable='between(t,${(sweep*.5).toFixed(3)},${(sweep-.05).toFixed(3)})',`+
-      `afade=t=in:st=0:d=${(sweep*.85).toFixed(3)}:curve=qsin,afade=t=out:st=${(cityEnd-cityStart-2.6).toFixed(3)}:d=2.6:curve=qsin,`+
-      `adelay=${ms(cityStart)}|${ms(cityStart)}[cb]`,
-    `[${ic}:a]atrim=0:${(total-e0+.5).toFixed(3)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=1.6:curve=qsin,afade=t=out:st=${(total-e0-1.6).toFixed(3)}:d=1.5,`+
-      `adelay=${ms(e0+.6)}|${ms(e0+.6)}[go]`,
-    `[ga][cb][go][sr][si][sw]amix=inputs=6:normalize=0:duration=longest,atrim=0:${total.toFixed(3)},loudnorm=I=-16.5:TP=-1.5:LRA=9[aout]`)
+    // erhu opening, closing through a falling low-pass over the k-pop build
+    `[${ia}:a]atrim=0:${(dropAt+.3).toFixed(3)},asetpts=PTS-STARTPTS,volume=1.6,`+
+      `lowpass=f=1800:enable='gte(t,${kpStart.toFixed(3)})',lowpass=f=700:enable='gte(t,${(kpStart+build*.6).toFixed(3)})',`+
+      `afade=t=in:st=0:d=1.2,afade=t=out:st=${kpStart.toFixed(3)}:d=${(build+.3).toFixed(3)}:curve=qsin[ga]`,
+    `[${ib}:a]atrim=0:${(pass1+.012).toFixed(3)},asetpts=PTS-STARTPTS,`+
+      `highpass=f=600:enable='lt(t,${(build*.5).toFixed(3)})',afade=t=in:st=0:d=${(build*.8).toFixed(3)}:curve=qsin,`+
+      `afade=t=out:st=${(pass1-.012).toFixed(3)}:d=0.012,adelay=${ms(kpStart)}|${ms(kpStart)}[k1]`,
+    `[${ib2}:a]asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.012,`+
+      `afade=t=out:st=${(montageEnd-p2At+.4).toFixed(3)}:d=2.8:curve=qsin,adelay=${ms(p2At)}|${ms(p2At)}[k2]`,
+    `[${ic}:a]atrim=0:${erhuTail.toFixed(3)},asetpts=PTS-STARTPTS,volume=1.6,afade=t=in:st=0:d=1.8:curve=qsin,afade=t=out:st=${(erhuTail-1.8).toFixed(3)}:d=1.6,`+
+      `adelay=${ms(montageEnd-.3)}|${ms(montageEnd-.3)}[go]`,
+    `[ga][k1][k2][go][sr][si][sw]amix=inputs=7:normalize=0:duration=longest,atrim=0:${total.toFixed(3)},loudnorm=I=-16.5:TP=-1.5:LRA=9[aout]`)
   audio.push('-map','[aout]','-c:a','aac','-b:a','224k','-ar','48000')
 } else console.log('no music — rendering silent')
 
