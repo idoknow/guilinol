@@ -76,6 +76,7 @@ import {createRiderPose,notifyDismountBlocked,type TwoWheelCrashCause} from './r
 import {isSharedHeadlightSwitchLocked,SHARED_EBIKE_COMPENSATION_YUAN} from './shared-ebike-logic'
 import {createDamagedBikeSignSprite,hideCompensationBanner,showCompensationBanner} from '../ui/compensation-banner'
 import {createEbikeAudioEngine} from './ebike-audio'
+import {createCarAudioEngine} from './car-audio'
 import {RIDE_SOUND_EVENT} from './ride-sound-pref'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
@@ -659,6 +660,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ebikeFx=createEbikeFxController()
   const ebikeAudio=createEbikeAudioEngine()
   void ebikeAudio.prepare()
+  const carAudio=createCarAudioEngine()
   window.addEventListener(RIDE_SOUND_EVENT,event=>ebikeAudio.setMuted((event as CustomEvent<boolean>).detail))
   const ZERO_RIDE_INPUT:VehicleRideControlInput={gearDelta:0,gearSelect:null,wheelie:false,tuck:false,recover:false,cycleMod:false,parkToggle:false,kickstandToggle:false,headlightCycle:false,turnLeftToggle:false,turnRightToggle:false,hazardToggle:false,horn:false,hornPulse:false,cruiseToggle:false,carHorn:false,carHornPulse:false,ignitionToggle:false,carGearSelect:null,boatLightToggle:false}
   const ebikeMountStartPos=new THREE.Vector3(), ebikeMountStartRot=new Map<RiderJointName,[number,number,number]>()
@@ -1553,6 +1555,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(mountedStaticCar){mountedStaticCar.visible=true;mountedStaticCar=null}
     carRig.root.visible=false
     carRig.clearEffects()
+    carAudio.stop()
     prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0
   }
   function releaseDynamicBike(){
@@ -1815,6 +1818,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled())document.querySelector('.walk-ui')!.append(smokeHint)
   const safe=new THREE.Vector3(),posOut=new THREE.Vector3(),footOut=new THREE.Vector3(),wish=new THREE.Vector2();const spawns:object[]=[]
   let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
+  // IDOK-778: pushing for BANK_STUCK_SEC at the foot of a steep bank without getting anywhere.
+  const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   sim.onWorldLocked(()=>{
     vx=vz=velocity=accumulator=0
@@ -1995,7 +2000,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const boatBoardFrom=new THREE.Vector3(), boatLandFrom=new THREE.Vector3()
   let boatBoardElapsed=BOAT_BOARD_DUR, boatBoardYaw=0, boatLandElapsed=BOAT_LAND_DUR, boatLandYaw=0
   let wasBoat=false,wasBike=false,wasCar=false,bikeObstacle=''
-  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){const found=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,reject)
+  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){
+    let candidateCount=0
+    const normal=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,(...args)=>{candidateCount++;reject?.(...args)})
+    if(!normal && reason.startsWith('solo'))breadcrumb('soloSpawnSearchFailed',{x,z,grid:2,radius:cfg.search,candidateCount,reason})
+    const found=normal??(reason==='solo-safe'?sim.findFlatGround(x,z):null)
     if(verify)spawns.push({reason,from:[x,z],to:found?[found.x,found.z]:null,distance:found?Math.hypot(found.x-x,found.z-z):null,rule:found?.rule??'none'})
     if(!found)return false
     sim.body.setTranslation(found,true);sim.body.setNextKinematicTranslation(found);sim.safeStep('place');safe.set(found.x,found.y,found.z);resetMotion();return true}
@@ -3006,6 +3015,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       figPitch:figure.rotation.x,figRoll:figure.rotation.z,
       ebike:ebikeState,
       ebikeAudio:ebikeAudio.probe(),
+      carAudio:carAudio.probe(),
       ebikeRig:ebikeRig.root.visible?{
         wheelie:ebikeRig.wheeliePivot.rotation.x,
         longPitch:ebikeState?.longPitch??0,
@@ -3189,7 +3199,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
     if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
       applyFootController()
-      if(wasCar&&!rides?.car){if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
+      if(wasCar&&!rides?.car){carAudio.stop();if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
       if(wasBike&&!rides?.bike){releaseDynamicBike();input.syncRideHud(null,rides?.car?'car':null)}
     }
     if(rides?.car&&!wasCar){
@@ -3874,6 +3884,17 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
       traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
+        bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
+      }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
+        bankStuck=0
+        const shore=sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
+        if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
+          resets++;poseInterp.snap(shore.x,shore.y,shore.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
+          break
+        }
+      }
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
@@ -3998,6 +4019,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       prevCarSpeed=curSpd
       prevCarObstacle=bikeObstacle
+      carAudio.update({
+        engineOn:carGearbox.engineRunning,
+        selector:carGearbox.strict?carGearbox.selector:(curSpd<-.05?'R':Math.abs(curSpd)<.2&&keys.forward<=.05?'N':'D'),
+        rpm:rides.carTelemetry?.rpm??800,
+        speedMs:curSpd,
+        throttle:keys.forward,
+        braking:lastCarBraking,
+        dt:clampedFrameDt,
+      })
     }
     if(wasBike&&rides?.bike){
       const p=sim.body.translation()
@@ -4315,6 +4345,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(verify)spawns.push({reason:'unstuck-probe',from:[p.x,p.z],to:spot?[spot.x,spot.z]:null,distance:spot?Math.hypot(spot.x-p.x,spot.z-p.z):null,rule:spot?.rule??'none'})
     return spot&&{x:spot.x,z:spot.z,distance:Math.hypot(spot.x-p.x,spot.z-p.z),rule:spot.rule}}
   return {supportAt,carSupportAt,emote,blockedAt:(x:number,y:number,z:number)=>sim.isBlockedAt(x,y,z),
+    ...(verify?{collisionStats:sim.getDiagStats}:{}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt:(x:number,z:number)=>openWater(x,z,(west,north)=>{
       const tile=sim.tileAt(west,north),data=tile&&stream.loaded.get(tile)
