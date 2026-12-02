@@ -1,5 +1,5 @@
 import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces} from './collider-geometry'
-import {readCollisionProfile} from './collision-memory'
+import {readCollisionProfile,updateCollisionBudget} from './collision-memory'
 import {inRegion} from '../../../lib/play-region'
 import {isUnsafeStairwellSpot} from '../safe-spot'
 import neHall from '../../../pipeline/landmarks/central_square_ne_hall.json'
@@ -138,7 +138,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const colliderTris=new Map<number,number>()
   let totalTriangles=0
   let tightBudget=false
-  const radiusLimit=()=>tightBudget?48:profile.compact?96:cfg.collisionRadius
+  const radiusLimit=()=>trimeshDegraded||tightBudget?48:profile.compact?96:cfg.collisionRadius
   const lastValidBodyPose={x:0,y:-500,z:0}
 
   // Scope-bound failed label suppression: once a label fails, skip retries until its owning
@@ -176,6 +176,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       colliders:kinds.size,
       collidersByKind,
       totalTriangles,
+      collisionRadiusLimit:radiusLimit(),
       collisionArch:profile.arch,
       compactCollisions:profile.compact,
       trimeshTrapCount,
@@ -251,7 +252,6 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       trimeshTrapCount++
       if(!trimeshDegraded){
         trimeshDegraded=true
-        tightBudget=true
         breadcrumb('trimeshDegraded',{label,tris:diag.tris,trapCount:trimeshTrapCount,...collectDiagStats()})
       }
     }
@@ -279,8 +279,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       return null
     }
     if(trimeshDegraded&&builtTris>DEGRADED_MAX_TRIS){breadcrumb('trimeshSkippedDegraded',{label,tris:builtTris});return null}
-    if(totalTriangles+builtTris>=profile.faceBudget)tightBudget=true
-    const plainStreet=(tightBudget||profile.compact)&&(kind==='road'||kind==='sidewalk')
+    const plainStreet=(trimeshDegraded||profile.compact)&&(kind==='road'||kind==='sidewalk')
     const wasmBytesBefore=getRapierWasmBytes()
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
       flags:plainStreet?(data.flags??0)&~R.TriMeshFlags.FIX_INTERNAL_EDGES:data.flags,
@@ -302,6 +301,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       kinds.set(coll.handle,kind)
       colliderTris.set(coll.handle,builtTris)
       totalTriangles+=builtTris
+      tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
     }
     return coll
   }
@@ -339,7 +339,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function remove(coll:R.Collider){
     if(!kinds.has(coll.handle))return
     const tris=colliderTris.get(coll.handle)
-    if(tris!==undefined){totalTriangles=Math.max(0,totalTriangles-tris);colliderTris.delete(coll.handle)}
+    if(tris!==undefined){
+      totalTriangles=Math.max(0,totalTriangles-tris);colliderTris.delete(coll.handle)
+      tightBudget=updateCollisionBudget(tightBudget,totalTriangles,profile.faceBudget)
+    }
     bridgeSurfaces.delete(coll.handle);sources.delete(coll.handle);thinDecks.delete(coll.handle);kinds.delete(coll.handle)
     try{world.removeCollider(coll,false)}catch(error){console.warn('[physics] removeCollider failed',coll.handle,error)}
   }
@@ -609,6 +612,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           const meshData=weldedIndexed(Float32Array.from(positions.array),indices)
           const coll=addTrimesh(meshData,kind,`tunnel:${kind}:${tile.file}`,[tile.x,0,tile.z],tile)
           if(coll)colliders.push(coll)
+          else if(mesh===data.groundMesh&&trimeshDegraded){
+            const fallback=addHeightfield(fineField(data),'ground',`fallback-ground:${tile.file}`,[tile.x+128,0,tile.z+128],tile)
+            if(fallback)colliders.push(fallback)
+          }
         }
       }else{
         const ground=data?fineField(data):field(256/spacing,(col,row)=>overview[start+row*stride+col]/10)

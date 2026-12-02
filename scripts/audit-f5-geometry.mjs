@@ -15,7 +15,7 @@ const pins={
   'world/parts/102_38.191fe8de5378.json.gz':'b92daa2a7bc614c04453fbc2eb486914a0d2c2c809f1e878437f765cf3edd153',
   'landmarks/nikoniko.glb':'b3eb1beb6ae641edce28520ba8f169bba16ca11c9f1242299a3f46f9708dcb3c',
 }
-const walk=process.argv.includes('--spawn-walk')
+const fallback=process.argv.includes('--test-fallback'),walk=fallback||process.argv.includes('--spawn-walk')
 if(walk)Object.assign(pins,{
   'world/overview.i16':'665aacdc8092ef862a99373d904cf28ba954218ced2334fd7dcaa7ab83915318',
   'world/101_38.glc':'7e9f8d50f154599558b0cbf1f989e8ca2a66aaeeb06cbd742a9fb6d8a0f86f20',
@@ -51,5 +51,5 @@ try{
       results.push(await page.evaluate(async sample=>(await import('/audit.js')).audit(sample),{kind,fix}))
     }
     console.log(JSON.stringify(results,null,2))
-  }else console.log(JSON.stringify(await page.evaluate(async walk=> (await import('/audit.js')).audit(walk?'walk':undefined),walk),null,2))
+  }else console.log(JSON.stringify(await page.evaluate(async mode=> (await import('/audit.js')).audit(mode),fallback?'fallback':walk?'walk':undefined),null,2))
 }finally{await browser?.close();await server?.close();await rm(outDir,{recursive:true,force:true})}

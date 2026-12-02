@@ -4,7 +4,17 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
-import {collisionProfile,readCollisionProfile} from '../web/src/walk/collision-memory.ts'
+import {collisionProfile,readCollisionProfile,updateCollisionBudget} from '../web/src/walk/collision-memory.ts'
+
+test('face budget restores below 70%, and does not cap normal x64',()=>{
+  const {faceBudget}=collisionProfile('WOW64')
+  let tight=false
+  for(const [faces,expected] of [[89999,false],[90000,true],[63000,true],[62999,false],[89999,false]]){
+    tight=updateCollisionBudget(tight,faces,faceBudget)
+    assert.equal(tight,expected)
+  }
+  assert.equal(updateCollisionBudget(false,333677,collisionProfile('Win64').faceBudget),false)
+})
 import {
   createOomBurstTracker,
   createRapierReportBudget,

@@ -6,7 +6,11 @@ export function collisionProfile(ua:string,hints:Hints={}){
     (/arm/i.test(hints.architecture??'')&&hints.bitness==='32')||/armv[5-8]l/i.test(ua)?'arm32':
     (hints.architecture==='x86'&&hints.bitness==='64')||/x86_64|Win64|x64/i.test(ua)?'x64':'unknown'
   const compact=arch==='wow64'||arch==='arm32'||/MicroMessenger|MQQBrowser|\bQQ\//i.test(ua)
-  return {arch,compact,faceBudget:compact?90000:160000}
+  return {arch,compact,faceBudget:compact?90000:Infinity}
+}
+
+export function updateCollisionBudget(tight:boolean,residentFaces:number,limit:number){
+  return tight?residentFaces>=limit*0.7:residentFaces>=limit
 }
 
 export async function readCollisionProfile(nav?:HintNavigator){

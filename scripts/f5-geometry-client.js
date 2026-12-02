@@ -33,13 +33,25 @@ export async function audit(sample){
   const data=await detail(tile,new AbortController().signal,undefined,manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
   const generator=weldedSurface(filterBridgeOverRoad(data.streets.road,data.deck),null,data,...roadSettings)
   let road=generator.next();while(!road.done)road=generator.next()
-  if(sample==='walk'){
+  if(sample==='walk'||sample==='fallback'){
     const {createPhysics}=await import('../web/src/walk/physics')
     const {TileGrid}=await import('../web/src/tile-grid')
     const neighbor=manifest.chunks.find(chunk=>chunk.file==='101_38.glc')
     const adjacent=await detail(neighbor,new AbortController().signal,undefined,manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
     const stream={radius:384,loaded:new Map([[tile,data],[neighbor,adjacent]]),grid:new TileGrid(manifest),tileRevision:1,collisionLandmarks:new Map(),forest:{loaded:new Map()}}
     const sim=await createPhysics(manifest,stream,{colliders:[],modelPeaks:[]})
+    const fallback=sample==='fallback'
+    let injected=0
+    if(fallback){
+      const build=sim.world.createCollider.bind(sim.world)
+      sim.world.createCollider=(desc,...args)=>{
+        if(desc.shape.indices?.length>3072){
+          if(injected++)throw Error('Large mesh retried after injected failure')
+          throw new Error('out of memory (test fixture)')
+        }
+        return build(desc,...args)
+      }
+    }
     let probes=0
     let maxBytes=0
     for(let east=-588;east>=-820;east-=2){
@@ -51,7 +63,8 @@ export async function audit(sample){
       maxBytes=Math.max(maxBytes,getRapierWasmBytes()??0)
     }
     const stats=sim.getDiagStats()
-    if(sim.locked||stats.trimeshTrapCount!==0||!stats.compactCollisions||!stats.collidersByKind.road||!stats.collidersByKind.sidewalk||!(stats.wasmBytes>0))throw Error('Incomplete spawn collision world')
+    if(sim.locked||stats.trimeshTrapCount!==(fallback?1:0)||!stats.compactCollisions||!(stats.wasmBytes>0))throw Error('Incomplete spawn collision world')
+    if(fallback?injected!==1||stats.collisionRadiusLimit!==48:!stats.collidersByKind.road||!stats.collidersByKind.sidewalk)throw Error('Unexpected collision fallback')
     sim.world.free();return {probes,maxBytes,...stats}
   }
   if(sample){
