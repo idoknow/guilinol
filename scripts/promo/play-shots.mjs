@@ -32,13 +32,15 @@ const steer=(ctx,route,kmh)=>ctx.ev(([route,speed])=>{
 // Tested e-bike route (scripts/ride-path.json): Jiefang Rd east to the bridge.
 const RIDE=[[-537,-80.7],[-511,-74.7],[-490,-67.7],[-463,-58.7],[-378,-29.7],[-347,-18.7],[-303,-3.7],[-261,10.3],[-197,32.3],[-75,78]]
 const ELEPHANT_LOOK=[-855,160,1104]
+// Panned ~15° left of the hill so 象鼻山 sits in the right third and the title has open sky/water.
+const ELEPHANT_LOOK_R=[-872,159,1150]
 // Tested car route (IDOK-159 s11) along Jiefang Rd toward the bridge.
 const CAR_ROUTE=[[-443,-62],[-457,-66],[-475,-72],[-491,-77],[-410,-48],[-378,-25],[-347,-14],[-303,1],[-261,15],[-197,37],[-75,78]]
 
 export const shots = [
   // ---- 开场：象鼻山（封面同机位）----
   {id:'p01',title:'象鼻山 开场',dur:5,hour:7.6,ui:'none',traffic:false,radius:1200,
-    keys:[{eye:[-686,151.2,1222],look:ELEPHANT_LOOK},{eye:[-694,151,1188],look:ELEPHANT_LOOK}],
+    keys:[{eye:[-686,151.2,1222],look:[-866,159,1172]},{eye:[-694,151,1188],look:ELEPHANT_LOOK_R}],
     async setup(ctx){await ctx.walkTo(-640,1180);for(const u of [1,.5,0]){await ctx.cam({...path(this.keys,u),fov:48});await ctx.settle(6)}},
     frame(ctx,f,u){return ctx.cam({...path(this.keys,u),fov:48})}},
 
@@ -189,4 +191,4 @@ export const shots = [
 // Cover stills: final p01 pose at three times of day.
 for(const [id,hour] of [['cover',7.6],['cover-noon',12],['cover-dusk',17.8]])
   shots.push({id,title:'封面 象鼻山 '+hour,dur:.1,hour,ui:'none',traffic:false,radius:1200,
-    async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:ELEPHANT_LOOK,fov:48});await ctx.settle(10)}})
+    async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:ELEPHANT_LOOK_R,fov:48});await ctx.settle(10)}})
