@@ -32,7 +32,28 @@ try {
   for(const [name,eye,target,hour=12] of poses){
     await page.evaluate(([eye,target,hour])=>{const {camera,clock}=window.viewer;camera.position.set(...eye);camera.lookAt(...target);clock.set(hour)},[eye,target,hour])
     await page.waitForFunction(after=>window.viewer.stats.loaded&&!window.viewer.stats.pending&&(!after||[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')),phase==='after',{timeout:60000})
-    metrics.push(await page.evaluate(async name=>{const calls=[];for(let sample=0;sample<8;sample++){await new Promise(requestAnimationFrame);calls.push(window.viewer.stats.calls)}return {name,calls:calls.sort((left,right)=>left-right)[4],bytes:window.__glPerf.memory().totalBytes}},name))
+    metrics.push(await page.evaluate(async name=>{
+      const view=window.viewer,counts={},restore=[]
+      function observe(mesh,kind){
+        if(!mesh?.isMesh)return
+        const original=mesh.onBeforeRender
+        mesh.onBeforeRender=function(...args){counts[kind]=(counts[kind]??0)+1;original.apply(this,args)}
+        restore.push(()=>{mesh.onBeforeRender=original})
+      }
+      for(const [entry,root] of view.stream.landmarks)if(entry.id==='guilin_north_station')root.traverse(mesh=>observe(mesh,'landmark'))
+      for(const tile of view.stream.loaded.values()){
+        for(const mesh of Object.values(tile.tunnel??{}))observe(mesh,'tunnel')
+        observe(tile.batch?.walls,'buildings')
+      }
+      try{
+        const calls=[]
+        for(let sample=0;sample<12;sample++){
+          await new Promise(requestAnimationFrame);calls.push(view.stats.calls)
+        }
+        return {name,calls:calls.sort((left,right)=>left-right)[6],bytes:window.__glPerf.memory().totalBytes,
+          batches:Object.fromEntries(Object.entries(counts).map(([kind,count])=>[kind,count/12])),eye:view.camera.position.toArray()}
+      }finally{restore.forEach(undo=>undo())}
+    },name))
     await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
   }
   await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
