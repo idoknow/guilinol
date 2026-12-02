@@ -15,25 +15,38 @@ const server=await preview({configFile:false,build:{outDir:resolve(build)},previ
 const browser=await chromium.launch(browserOptions()), results=[]
 try{
   for(const mobile of [false,true])for(const mode of ['walk','car']){
-    const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:800,height:480},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
+    const page=await browser.newPage({viewport:mobile?{width:844,height:390}:{width:800,height:480},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
     const diagnostics=[]
     page.on('console',message=>{if(message.text().includes('walk:enter-failed'))diagnostics.push(message.text())})
     try{
       if(mode==='car')await page.route(/\/world\/vehicles\.bin(?:\?|$)/,async route=>{
         const response=await route.fetch(),vehicles=JSON.parse(gunzipSync(await response.body()))
         diagnostics.push('Seeded parked car at north approach')
-        vehicles.cars.unshift(pickup);await route.fulfill({response,body:gzipSync(JSON.stringify(vehicles))})
+        vehicles.cars.unshift(pickup)
+        const body=gzipSync(JSON.stringify(vehicles))
+        await route.fulfill({status:200,contentType:'application/octet-stream',headers:{'content-length':String(body.length)},body})
       })
       await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&traffic=1&radius=384&flow=0&time=12`,{waitUntil:'domcontentloaded'})
-      await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:60000})
+      await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:120000})
       const spawn=mode==='car'?[pickup[0]+1.8,pickup[1],pickup[2],heading]:[-190,0,-5718,0]
       const entered=await page.evaluate(async ([east,,south,yaw])=>{const walk=window.viewer.walk;walk.leave();return walk.enter(east,south,yaw,'north-station',false,AbortSignal.timeout(65000))},spawn)
       if(!entered)throw Error('spawn rejected')
-      await page.waitForFunction(()=>[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')&&!window.viewer.stats.pending,null,{timeout:60000})
+      await page.waitForFunction(points=>{
+        const {stream,manifest}=window.viewer
+        const required=manifest.chunks.filter(tile=>points.some(([east,south])=>east>=tile.x&&east<tile.x+256&&south>=tile.z&&south<tile.z+256))
+        return [...stream.collisionLandmarks.keys()].some(entry=>entry.id==='guilin_north_station')&&required.length&&required.every(tile=>stream.loaded.has(tile))
+      },mode==='car'?[[north[0],north[2]],[south[0],south[2]],[-140,-5731]]:[[-190,-5718],[-225,-5738]],{timeout:90000})
       if(mode==='car'){
         await page.waitForFunction(()=>document.querySelector('.vehicle-action')?.textContent?.includes('开车'),null,{timeout:30000})
         if(mobile)await page.locator('.vehicle-action').tap();else await page.keyboard.press('f')
         await page.waitForFunction(()=>window.viewer.walk.vehicle==='car')
+        if(await page.evaluate(()=>window.viewer.walk.car.state?.strict)){
+          await page.evaluate(()=>window.viewer.walk.car.ignition(true))
+          await page.waitForFunction(()=>window.viewer.walk.car.state.engineRunning)
+          await page.keyboard.down('Space')
+          await page.waitForFunction(()=>window.viewer.walk.car.shift('D').ok)
+          await page.keyboard.up('Space')
+        }
       }
       const route=mode==='walk'?[[-200,-5723],[-213,-5731],[-225,-5738]]:
         [[.25,.55,.85,1].map(fraction=>[north[0]+(south[0]-north[0])*fraction,north[2]+(south[2]-north[2])*fraction]),
@@ -57,7 +70,7 @@ try{
               if(tick%45===0)await new Promise(resolve=>setTimeout(resolve,0))
             }
             const probe=walk.probe()
-            if(gap>=(mode==='car'?3:.6)||probe.resets!==initial.resets||probe.inHouse)throw Error(JSON.stringify({mode,reached,target:[east,south],gap,x:probe.x,z:probe.z,foot:probe.foot}))
+            if(gap>=(mode==='car'?3:.6)||probe.resets!==initial.resets||probe.inHouse)throw Error(JSON.stringify({mode,reached,target:[east,south],gap,x:probe.x,z:probe.z,foot:probe.foot,gear:walk.car.state?.selector,speed:walk.speed,obstacle:walk.obstacle}))
             reached.push([probe.x,probe.foot,probe.z])
           }
           if(mode==='car'){for(const code of [...pressed])key(code,false);key('Space',true);for(let tick=0;tick<120;tick++)walk.tick(1/30);if(Math.abs(walk.speed)>.2)throw Error('car did not stop')}

@@ -777,6 +777,16 @@ export function tunnelGeometry(
   }
   const fringe=mesh(vertices,'terrain');fringe.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(vertices.flatMap((v,i)=>i%3===0?[v/256,1-vertices[i+2]/256]:[]),2))
   if(northSquare){
+    const fringeStart=pos.count
+    for(const attribute of ['position','normal','uv']){
+      const original=ground.getAttribute(attribute),extra=fringe.geometry.getAttribute(attribute)
+      const joined=new Float32Array(original.array.length+extra.array.length)
+      joined.set(original.array);joined.set(extra.array,original.array.length)
+      ground.setAttribute(attribute,new THREE.BufferAttribute(joined,original.itemSize))
+    }
+    for(let vertex=0;vertex<vertices.length/3;vertex++)keep.push(fringeStart+vertex)
+    ground.setIndex(keep);ground.computeBoundingSphere()
+    fringe.geometry.dispose();fringe.material.dispose()
     const positions:number[]=[],colors:number[]=[]
     for(const [kind,values] of Object.entries(parts)){
       if(kind==='ghost')continue
@@ -789,7 +799,7 @@ export function tunnelGeometry(
     const material=band.material as THREE.MeshStandardMaterial;material.color.set(0xffffff);material.vertexColors=true
     band.name='north_station_tunnel_batch'
     const hidden=(values:number[],kind:string)=>{const item=mesh(values,kind);item.visible=false;return item}
-    return {fringe,band,floor:hidden(parts.floor,'road'),interior:hidden(parts.interior,'interior'),portal:hidden(parts.portal,'portal'),
+    return {fringe:undefined,band,floor:hidden(parts.floor,'road'),interior:hidden(parts.interior,'interior'),portal:hidden(parts.portal,'portal'),
       ceiling:hidden([],'ceiling'),lamp:hidden([],'lamp'),lane:hidden([],'lane'),ghost:undefined}
   }
   const lampMesh=mesh(parts.lamp,'lamp')

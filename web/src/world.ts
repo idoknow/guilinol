@@ -567,10 +567,11 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const tunnel=(tunnels?.length||groundCutouts?.length||underpass||getRegisteredShizijieUnderground())
     ?tunnelGeometry(tile,geometry,tunnels??[],paths[18],groundCutouts,underpass)
     :null
+  const northLining=tunnel&&'band' in tunnel&&tunnel.band?.name==='north_station_tunnel_batch'?tunnel.band:null
   if(tunnel){
     if(tunnel.fringe){tunnel.fringe.material.dispose();tunnel.fringe.material=material}
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
-    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)))
+    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
@@ -599,7 +600,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
     walls, pond:pond?.positions ?? null, bridge,
     streetSurface:streets.surface,
-    tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
+    tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:northLining?.geometry,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
     detailCount:streets.detailCount,
