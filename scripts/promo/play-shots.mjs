@@ -137,6 +137,9 @@ export const shots = [
       await ctx.ev(()=>window.droneStart('fpv')); await ctx.pump(()=>document.body.dataset.drone==='rc','rc',30000)
       await ctx.ev(()=>window.droneChase({distance:5,height:1.6,side:1.2}))
       await ctx.ev(()=>window.droneStep(0.1,20))
+      const y=await ctx.ev(()=>window.viewer.walk.position.y)
+      await ctx.ev(y=>window.droneFlyTo(-262,y+14,10),y)
+      await ctx.ev(()=>window.droneStep(0.1,5))
       await ctx.key('ArrowUp')
     },
     async frame(ctx,f){if(f===80){await ctx.key('ArrowUp',false);await ctx.key('KeyW')}await ctx.ev(()=>window.droneStep(1/30))}},
@@ -156,7 +159,7 @@ export const shots = [
       await ctx.pump(()=>{const i=document.querySelector('.heli-panel input[value=dynamic]');if(i)i.checked=true;document.querySelector('.heli-confirm')?.click();return window.viewer.heli?.active},'heli active',60000)
       await ctx.pump(()=>document.body.dataset.helicopter==='ascend','ascend',60000,undefined,()=>document.body.dataset.helicopter)
     },
-    async frame(ctx,f){if(f===0)await ctx.cam({follow:{offset:[22,7,9],look:[0,1.5],smooth:.08},fov:50})}},
+    async frame(ctx,f){if(f===0)await ctx.cam({follow:{offset:[15,4.5,6],look:[0,1.8],smooth:.08},fov:50})}},
   {id:'p13',title:'相机拍照',dur:3,hour:17,css:'.photo-bar{opacity:1}',
     async setup(ctx){
       await ctx.page.on('download',d=>d.cancel().catch(()=>{}))
@@ -167,7 +170,7 @@ export const shots = [
       await ctx.cam({rel:[4.5,1.6,3.5],look:[-855,158,1104],fov:50})
     },
     async frame(ctx,f){if(f===80)await ctx.click('.photo-shutter')}},
-  {id:'p14',title:'升旗敬礼',dur:3,hour:8,ui:'none',routes:[['**/national-anthem*',r=>r.abort()]],
+  {id:'p14',title:'升旗敬礼',dur:3,hour:8,css:'.ceremony-dock,.ceremony-action{visibility:hidden!important}',routes:[['**/national-anthem*',r=>r.abort()]],
     async setup(ctx){
       await ctx.walkTo(-866,226,0)
       await ctx.pump(()=>{for(const s of ['.coach.in .coach-skip','.spot-card.show .card-close'])document.querySelector(s)?.click();document.body.removeAttribute('data-home');return window.viewer.flag?.probe().button},'flag button',90000,undefined,()=>({flag:window.viewer.flag?.probe?.(),pos:window.viewer.walk.position,overlay:[...document.querySelectorAll('dialog[open],.shop-overlay.show,.fx-drawer:not([hidden])')].map(e=>e.className),body:{...document.body.dataset},home:document.body.hasAttribute('data-home'),veh:window.viewer.walk.vehicle}))
