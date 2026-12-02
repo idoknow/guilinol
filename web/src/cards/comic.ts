@@ -21,8 +21,10 @@ const KIND: Record<Pow, {size: number; ms: number; lines: boolean; impact: numbe
 }
 
 export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Camera; calm: boolean}) {
+  const motion = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null
+  const isCalm = (): boolean => opts.calm || !!motion?.matches
   const layer = document.createElement('div')
-  layer.className = `cd-comic${opts.calm ? ' calm' : ''}`
+  layer.className = `cd-comic${isCalm() ? ' calm' : ''}`
   // 爆字是情绪，不是信息：出牌、吃碰杠、结算都另有文字记录，读屏不重复播。
   layer.setAttribute('aria-hidden', 'true')
   const timers = new Set<number>()
@@ -59,8 +61,15 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
     if (!at) return [w / 2, h * .4]
     pt.copy(at).project(opts.camera)
     if (pt.z > 1) return [w / 2, h * .4]
-    const x = (pt.x + 1) / 2 * w, y = (1 - pt.y) / 2 * h
-    return [Math.min(w - 50, Math.max(50, x)), Math.min(h - 40, Math.max(40, y))]
+    const padX = Math.min(56, w * .12), padY = Math.min(48, h * .12)
+    let x = Math.min(w - padX, Math.max(padX, (pt.x + 1) / 2 * w))
+    let y = Math.min(h - padY, Math.max(padY, (1 - pt.y) / 2 * h))
+    // 避让右下角视角签筒，避免喊牌气泡或爆字被签筒盖住。
+    const compact = w <= 720 || h <= 480
+    const stickW = compact ? 120 : 155
+    const stickH = compact ? 132 : 168
+    if (x > w - stickW && y > h - stickH) y = Math.max(padY, h - stickH)
+    return [x, y]
   }
 
   function pop(kind: Pow, text: string, at: THREE.Vector3 | null): void {
@@ -79,11 +88,20 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
       label.textContent = text
       el.append(document.createElement('i'), label)
     }
+    // 同屏限流：连续快走牌时不让多枚爆字/气泡叠糊整桌（主爆字最多 1 个，喊牌气泡最多 2 个）。
+    if (kind === 'call') {
+      const calls = layer.querySelectorAll('.cd-call')
+      for (let i = 0; i <= calls.length - 2; i++) calls[i].remove()
+    } else {
+      layer.querySelectorAll('.cd-pow').forEach(old => old.remove())
+    }
     born(el)
     layer.appendChild(el)
     layer.dataset.pow = text
     later(spec.ms + 60, () => el.remove())
-    if (opts.calm) return
+    const calmNow = isCalm()
+    layer.classList.toggle('calm', calmNow)
+    if (calmNow) return
     if (spec.lines) speedLines(x, y, kind === 'win' ? 1 : .7)
     if (spec.impact) impact(spec.impact)
     if (spec.quake) quake(kind === 'win' || kind === 'rocket' ? 'big' : 'small')
@@ -129,7 +147,20 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
     layer.parentElement?.classList.remove('cd-quake', 'cd-quake-big')
   }
 
+  const onMotion = (): void => {
+    const calmNow = isCalm()
+    layer.classList.toggle('calm', calmNow)
+    if (calmNow) {
+      cancel(impactId)
+      cancel(quakeId)
+      opts.canvas.style.filter = ''
+      layer.parentElement?.classList.remove('cd-quake', 'cd-quake-big')
+    }
+  }
+  motion?.addEventListener?.('change', onMotion)
+
   function dispose(): void {
+    motion?.removeEventListener?.('change', onMotion)
     clear()
     layer.remove()
   }

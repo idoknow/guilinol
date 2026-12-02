@@ -736,7 +736,7 @@ export function createTable3D(): Table3D | null {
   let tierAt = locked ? Number(query) : navigator.webdriver ? 3 : main === 'low' ? 3 : main === 'mid' ? Math.max(1, auto) : auto
   let tier = TIERS[tierAt]
 
-  renderer.setPixelRatio(Math.min(devicePixelRatio, tier.ratio))
+  renderer.setPixelRatio(Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1
@@ -1581,6 +1581,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   const par = {x: 0, y: 0, tx: 0, ty: 0}
   let mode: ViewMode = readView()
   let blend = mode === 'top' ? 1 : 0, blendAim = blend
+  let rebuilding = false
+  people.hideSelf(true)
   let seatFov = 56, seatPitch = -.45, topDist = 34, lanternLift = 0
   const SEAT_EYE = new THREE.Vector3(0, 16.5, 25.5)
   const TOP_EL = 1.3
@@ -1605,7 +1607,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   /** 俯视机位：绕牌河中心的轨道。 */
   function topRig(az: number, el: number, zoom: number): void {
     const e = TOP_EL + el, dist = topDist * zoom
-    lookB.set(0, 0, .9)
+    lookB.set(0, 0, .35)
     eyeB.set(Math.sin(az) * Math.cos(e) * dist, Math.sin(e) * dist, Math.cos(az) * Math.cos(e) * dist).add(lookB)
   }
 
@@ -1625,17 +1627,23 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     vista.position.copy(camera.position)
   }
 
-  /** 俯视取景装到多远：斗地主远端还摆着三张底牌，要多装一截。 */
-  let topFar = HALF - 2.8
-  /** 按画面比例算两个机位：第一视角横向要装下左右两家，竖着要从对家头顶装到自己手边的碰杠；俯视装满牌河。 */
+  /** 俯视取景装到多远：斗地主远端还摆着三张底牌，麻将四家立牌与吃碰杠在 HALF - 1.3 外沿。 */
+  let topFar = HALF - .4
+  function syncLantern(): number {
+    const lift = lanternLift + blend * 16
+    pivot.position.y = LANTERN.y + 6 + lift
+    cone.scale.y = (coneH + lift) / coneH
+    cone.position.y = -6 - (coneH + lift) / 2
+    return lift
+  }
+
+  /** 按画面比例算两个机位：第一视角横向要装下左右两家，竖着要从对家头顶装到自己手边的碰杠；俯视装满牌河与四家明牌。 */
   function fit(): void {
     camera.aspect = width / height
     camera.clearViewOffset()
     // 竖屏镜头里主灯笼会挡对家：吊高出画，光柱拉长接回桌面，光源留在原高度。
     lanternLift = camera.aspect < .9 ? 8 : 0
-    pivot.position.y = LANTERN.y + 6 + lanternLift
-    cone.scale.y = (coneH + lanternLift) / coneH
-    cone.position.y = -6 - (coneH + lanternLift) / 2
+    syncLantern()
     const deg = THREE.MathUtils.degToRad
     seatFov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(deg(43)) / camera.aspect)), 50, 76)
     const half = deg(seatFov) / 2
@@ -1649,16 +1657,25 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     const tan = Math.tan(deg(TOP_FOV) / 2)
     camera.fov = TOP_FOV
     camera.updateProjectionMatrix()
-    for (let dist = 12; dist < 80; dist += .5) {
+    const side = HALF - .5
+    const nearZ = HALF - .4
+    const farZ = Math.max(topFar, HALF - .4)
+    // 顶部留出对家座牌高度，防止俯视时对家座牌压住对家立牌。
+    const topRoom = Math.min(.36, 156 / Math.max(1, height))
+    const sideLim = camera.aspect < 1 ? .94 : .96
+    for (let dist = 12; dist < 90; dist += .5) {
       topDist = dist
       topRig(0, 0, 1)
       camera.position.copy(eyeB)
       camera.lookAt(lookB)
       camera.updateMatrixWorld()
-      const fits = [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([x, z]) => {
-        // 俯视是来看牌的：装下四家牌河和吃碰杠就够，桌沿可以出画。
-        corner.set(x * (HALF - 2.8), 0, z < 0 ? -topFar : z * (HALF - 2.8)).project(camera)
-        return Math.abs(corner.x) <= .98 && Math.abs(corner.y) <= .97
+      const fits = [
+        [-side, 1.4, -farZ], [side, 1.4, -farZ],
+        [-side, 0, nearZ], [side, 0, nearZ],
+      ].every(([x, y, z]) => {
+        // 俯视装下四家牌河、立牌和吃碰杠明牌，顶部留出对家座牌空间。
+        corner.set(x, y, z).project(camera)
+        return Math.abs(corner.x) <= sideLim && corner.y >= -.95 && corner.y <= 1 - topRoom
       })
       if (fits || tan <= 0) break
     }
@@ -1676,7 +1693,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     resetView()
     try { localStorage.setItem(VIEW_KEY, next) } catch { /* 隐私模式 */ }
     if (calm || lazy) { blend = blendAim; view.az = view.el = 0; view.zoom = 1 }
-    people.hideSelf(blendAim < .5)
+    syncLantern()
     touch()
   }
 
@@ -1710,6 +1727,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (!p) {
       if (e.pointerType !== 'mouse' || !width) return
       const box = canvas.getBoundingClientRect()
+      if (!box.width || !box.height) return
       const x = (e.clientX - box.left) / box.width, y = (e.clientY - box.top) / box.height
       if (!lazy) { par.tx = (x - .5) * 2; par.ty = (y - .5) * 2 }
       ndc.set(x * 2 - 1, 1 - y * 2)
@@ -1769,8 +1787,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     const vars: [string, string][] = []
     places.forEach((place, r) => {
       if (seated && r) people.anchorOf((lastState!.me + r) % n, anchorPt, .3)
-      // 俯视时左右两家的座牌顺着桌沿往远端挪，让开桌心的牌河和刚出的牌。
-      else anchorPt.set(place === 'left' || place === 'right' ? Math.sign(Math.sin(angles[r])) * HALF * .55 : 0, .6, HALF + RIM * .5).applyAxisAngle(Y, angles[r])
+      // 俯视时左右两家的座牌沿桌沿外侧靠中段停靠，避开牌河和顶部对家。
+      else anchorPt.set(place === 'left' || place === 'right' ? Math.sign(Math.sin(angles[r])) * HALF * .22 : 0, .6, HALF + RIM * .85).applyAxisAngle(Y, angles[r])
       anchorPt.project(camera)
       vars.push([`--at-${place}-x`, `${Math.round((anchorPt.x + 1) / 2 * width)}px`], [`--at-${place}-y`, `${Math.round((1 - anchorPt.y) / 2 * height)}px`])
     })
@@ -1807,7 +1825,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   function setTier(next: number): void {
     tierAt = next
     tier = TIERS[next]
-    const ratio = Math.min(devicePixelRatio, tier.ratio)
+    const ratio = Math.min(Math.max(1, devicePixelRatio || 1), tier.ratio)
     renderer.setPixelRatio(ratio)
     if (width) {
       renderer.setSize(width, height, false)
@@ -1908,7 +1926,8 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     if (calm) shake = punch = 0
     if (shake) { shake *= Math.exp(-dt * 6); if (shake < .004) shake = 0; else moving = true }
     if (punch) { punch *= Math.exp(-dt * 5); if (punch < .004) punch = 0; else moving = true }
-    people.hideSelf(blend < .5)
+    people.hideSelf(true)
+    const lift = syncLantern()
     if (people.step(now, dt, calm || lazy)) moving = true
     placeCamera(view.az - par.x * .03, view.el + par.y * .02, view.zoom, punch * .06)
 
@@ -1920,7 +1939,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       spot.intensity = SPOT * flicker
       lanternMat.emissiveIntensity = 1.5 * flicker
       lantern.getWorldPosition(spot.position)
-      spot.position.y -= 1.4 + lanternLift
+      spot.position.y -= 1.4 + lift
       vistaUniforms.uTime.value = beamUniforms.uTime.value = moonUniforms.uTime.value = ambientUniforms.uTime.value = turnUniforms.uTime.value = t
       gem.rotation.y = t * 1.6
     }
@@ -2005,7 +2024,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       comic.clear()
     }
     const angles = seatsOf(s.seats.length).angles
-    const far = s.game === 'doudizhu' ? HALF - .2 : HALF - 2.8
+    const far = s.game === 'doudizhu' ? HALF - .2 : HALF - .4
     if (far !== topFar) { topFar = far; if (width && height) fit() }
     people.setSeats(s.seats.map((seat, i) => ({name: seat.name.replace('（庄）', ''), angle: angles[(i - me + s.seats.length) % s.seats.length], self: i === me})))
     const wants = new Map<string, Want>()
@@ -2139,7 +2158,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     hadResult = !!s.result
 
     paintHub(s, me, acting)
-    if (!primed && !lazy && !calm && mode === 'seat') {
+    if (!primed && !rebuilding && !lazy && !calm && mode === 'seat') {
       intro = {start: 0, ms: introShown ? 1300 : 2600}
       blend = 1
       introShown = true
@@ -2151,7 +2170,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   }
 
   function resize(w: number, h: number): void {
-    if (!w || !h) return
+    if (!(w > 0 && h > 0)) return
     if (w !== width || h !== height) {
       width = w; height = h
       renderer.setSize(w, h, false)
@@ -2176,13 +2195,17 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       faceMats.clear()
       for (const id of [...pieces.keys()]) drop(id)
       if (lastState) {
-        // 重画牌面不算新出牌，不放特效。
+        // 重画牌面不算新出牌，不放特效，也不重置镜头过渡。
         primed = false
+        rebuilding = true
         const keep = intro
-        update(lastState.s, lastState.me, lastState.hideBottom)
-        intro = keep
-        finish()
-        intro = keep
+        try {
+          update(lastState.s, lastState.me, lastState.hideBottom)
+          finish()
+        } finally {
+          rebuilding = false
+          intro = keep
+        }
       }
     },
     setView,
@@ -2190,6 +2213,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     busy: () => [...pieces.values()].filter(p => performance.now() < p.start + p.ms).length,
     dispose() {
       disposed = true
+      later.length = streams.length = 0
       people.dispose()
       comic.dispose()
       cancelAnimationFrame(raf)

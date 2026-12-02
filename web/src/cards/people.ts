@@ -12,8 +12,8 @@ export const PER_M = 26
 export const TABLE_M = .75
 /** 地面高度（牌桌单位）。 */
 export const FLOOR_Y = -TABLE_M * PER_M
-/** 鼓凳中心到桌心的水平距离（牌桌单位），桌沿外 0.32 米。 */
-export const SEAT_R = 12.7 + .32 * PER_M
+/** 鼓凳中心到桌心的水平距离（牌桌单位），桌沿外 0.42 米（手搭桌边不穿立牌）。 */
+export const SEAT_R = 12.7 + .42 * PER_M
 /** 坐着时头顶离地（米），镜头构图用。 */
 export const HEAD_TOP_M = 1.34
 const SEAT_H = .47
@@ -104,7 +104,14 @@ export function createPeople(opts: {
   let disposed = false
   const parts = stoolParts(opts.own)
   const templates = new Map<string, Promise<FigureTemplate | null>>()
+  const loaded = new Set<FigureTemplate>()
+  let disposeParts: ((root: THREE.Object3D) => void) | null = null
   let mods: Promise<[typeof import('../mifen/figure-people'), typeof import('../traffic/crowd'), typeof import('../walk/character')]> | null = null
+
+  function disposeTemplate(t: FigureTemplate, free: (root: THREE.Object3D) => void): void {
+    t.scene.traverse(node => { if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose() })
+    free(t.scene)
+  }
 
   function lookFor(name: string, self: boolean): Promise<FigureTemplate | null> {
     const key = self ? '\u0000self' : name
@@ -113,6 +120,8 @@ export function createPeople(opts: {
     // 分包偶发加载失败时清掉缓存，下次换座或重开还能再试，不会永久空凳。
     mods ??= Promise.all([import('../mifen/figure-people'), import('../traffic/crowd'), import('../walk/character')]).catch(error => { mods = null; throw error })
     made = mods.then(async ([fig, crowd, character]) => {
+      disposeParts = character.disposeCharacterParts
+      if (disposed) return null
       let look: FigureLook | null = null
       if (self) {
         const mine = character.currentAvatar()
@@ -129,7 +138,10 @@ export function createPeople(opts: {
           if (!hint.body || pick.body === hint.body) break
         }
       }
-      return fig.loadFigureTemplate(look!)
+      const t = await fig.loadFigureTemplate(look!)
+      if (disposed) { disposeTemplate(t, character.disposeCharacterParts); return null }
+      loaded.add(t)
+      return t
     }).catch(error => { console.warn('cards figure unavailable', error); templates.delete(key); return null })
     templates.set(key, made)
     return made
@@ -161,7 +173,7 @@ export function createPeople(opts: {
         inst.holder.position.y = SEAT_H - inst.pelvisY
         const shoulder = inst.arm.shoulderY + SEAT_H - inst.pelvisY
         p.shoulder = shoulder
-        p.rest = fig.solveForearm(inst, .62, TABLE_M + .04, shoulder)
+        p.rest = fig.solveForearm(inst, .28, TABLE_M + .04, shoulder)
         p.inst = inst
         body.add(inst.holder)
         body.visible = !(p.self && selfHidden)
@@ -248,7 +260,7 @@ export function createPeople(opts: {
       let torsoX = -.1 - .2 * p.lean + breathe * .018, torsoY = p.yaw * .28, torsoZ = sway * .025
       // 抬着点头，第一视角里能看见对家的脸；轮到自己时才低头看牌。
       let headX = -.14 - .22 * p.lean, headY = p.yaw * .72, headZ = 0
-      let armR = .62 + .12 * p.lean, armL = .62 + .12 * p.lean
+      let armR = .28 + .1 * p.lean, armL = .28 + .1 * p.lean
       let foreR = p.rest, foreL = p.rest
       let inR = -.16, inL = .16
       let lift = 0
@@ -316,6 +328,8 @@ export function createPeople(opts: {
     disposed = true
     for (const p of people) p.inst?.dispose()
     people.length = 0
+    if (disposeParts) for (const t of loaded) disposeTemplate(t, disposeParts)
+    loaded.clear()
     templates.clear()
     group.removeFromParent()
   }

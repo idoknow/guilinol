@@ -9,6 +9,7 @@ import {createTable3D, readView, type Table3D, type ViewMode} from './table3d'
 import {faceHtml, fontsReady} from './faces'
 import {inviteText} from './chat-invite'
 import {chatStore} from '../chat-store'
+import {isTextInputTarget} from '../walk/input-guard'
 import {hasTutorial, mountTutorial, tutorialDone} from './tutorial'
 import {afterRender, beforeRender, DEAL_SECONDS, enterView, forgetTable} from './anim'
 import type {CardGame, CardView, GameState} from './types'
@@ -154,10 +155,11 @@ function ensureRoot(): void {
     if (event.defaultPrevented || event.isComposing) return
     const open = !!root && !root.hidden
     if (event.key === 'Tab' && open) { trapFocus(event); return }
-    // V：第一视角 / 俯视来回切（打字时不抢）。
-    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || (event.target as HTMLElement | null)?.isContentEditable
-    if (open && table3d && root?.querySelector('.cd-table:not(.flat) .cd-views') && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyV') {
+    // V：第一视角 / 俯视来回切（打字、按住连发或叠着其他弹窗时不抢）。
+    const typing = isTextInputTarget(event.target) || isTextInputTarget(document.activeElement)
+    if (open && table3d && root?.querySelector('.cd-table:not(.flat) .cd-views') && !typing && !event.repeat && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector('dialog[open]') && event.code === 'KeyV') {
       event.preventDefault()
+      event.stopPropagation()
       switchView(table3d.view() === 'seat' ? 'top' : 'seat')
       return
     }
@@ -727,7 +729,7 @@ const VIEWS: [ViewMode, string][] = [['seat', '第一视角'], ['top', '俯视']
 function viewsHtml(): string {
   const now = table3d?.view() ?? readView()
   return `<div class="cd-views" role="group" aria-label="视角" aria-keyshortcuts="V">${VIEWS.map(([id, name]) =>
-    `<button type="button" class="cd-view-stick" aria-pressed="${id === now}" data-act="view" data-view="${id}" title="${name}（V 切换）"><span>${name}</span></button>`).join('')}</div>`
+    `<button type="button" class="cd-view-stick" aria-pressed="${id === now}" data-act="view" data-id="${id}" data-view="${id}" title="${name}（V 切换）"><span>${name}</span></button>`).join('')}</div>`
 }
 
 /** 切视角只动画布和两支签，不重绘牌桌。 */
