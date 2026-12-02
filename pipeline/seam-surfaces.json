@@ -46,7 +46,8 @@
     "nanxishan_primary": [{"material": "nanxishan_primary_atlas", "role": "road", "box": [0.625, 0, 0.75, 0.09375]}, {"material": "nanxishan_primary_atlas", "role": "plaza", "box": [0.5078125, 0.0078125, 0.6084375, 0.0796875]}],
     "ningyuan_primary": [{"material": "ningyuan_primary_atlas", "role": "road", "box": [0.625, 0, 0.75, 0.09375]}, {"material": "ningyuan_primary_atlas", "role": "plaza", "box": [0.5078125, 0.0078125, 0.6084375, 0.0796875]}],
     "peizhi_special": [{"material": "peizhi_special_atlas", "role": "road", "box": [0.625, 0, 0.75, 0.09375]}, {"material": "peizhi_special_atlas", "role": "plaza", "box": [0.5, 0, 0.625, 0.09375]}],
-    "yixian_high": [{"material": "yixian_high_atlas", "role": "road", "box": [0.625, 0, 0.75, 0.09375]}, {"material": "yixian_high_atlas", "role": "plaza", "box": [0.5078125, 0.0078125, 0.6084375, 0.0796875]}]
+    "yixian_high": [{"material": "yixian_high_atlas", "role": "road", "box": [0.625, 0, 0.75, 0.09375]}, {"material": "yixian_high_atlas", "role": "plaza", "box": [0.5078125, 0.0078125, 0.6084375, 0.0796875]}],
+    "guizhong_lingui": [{"label": "paving", "material": "g3_atlas", "role": "sidewalk", "box": [0.125, 0.1875, 0.375, 0.28125]}, {"label": "road", "material": "g3_atlas", "role": "road", "box": [0, 0.09375, 0.125, 0.1875]}]
   },
   "heightBoundaries": {
     "shizijie": ["B_plaza_pave"],
@@ -58,7 +59,8 @@
     "jingjiang": ["pave"],
     "zhongshan_road": ["B_plaza_pave"],
     "libin_middle": ["sidewalk", "road"],
-    "ronghu": ["landmark"]
+    "ronghu": ["landmark"],
+    "guizhong_lingui": ["sidewalk", "road"]
   },
   "notStreet": [{"id": "xinyi_bridge", "material": "cream", "part": "deck fascia", "reason": "桥梁边梁顶面 0.35 m 宽的栏杆基座"}, {"id": "jiefang_bridge", "material": "handrail", "part": "jiefang_roads.street / stairs", "reason": "引道和踏步侧高 1 m 的金属扶手"}, {"id": "jiefang_bridge", "material": "step_stone", "part": "west_bank.landing", "reason": "滨江门户高出步道 0.15、0.30、0.45 m 的台阶及柱台"}, {"id": "jiefang_bridge", "material": "tactile", "part": "bridge", "reason": "桥上共享人行道上的 0.46 m 宽盲道及防滑凸条"}, {"id": "ronghu", "material": "steel", "part": "steel_bridge", "reason": "钢人行桥桥腹、桁架及护栏，桥面顶面已独立为 sidewalk"}, {"id": "yiwu_old_house", "material": "planter", "part": "house", "reason": "沿建筑立面布置的花池框及土床"}],
   "exceptions": [{"id": "wangcheng_market", "material": "pave", "kind": "material", "name": "市场内部青石板"}, {"id": "wangcheng_market", "material": "ruinGlass", "kind": "material", "name": "入口遗址玻璃"}, {"id": "dongxixiang", "material": "pave", "kind": "material", "name": "江南巷青石板"}, {"id": "wangcheng_market", "material": "edgeStone", "kind": "material", "name": "临街条石"}, {"id": "ronghu", "material": "landmark", "kind": "retainingWall", "name": "亲水平台驳岸", "worldXZ": [[-1395.78, 140.89], [-1387.87, 139.13], [-1383.14, 139.92]], "designRise": "sidewalk minus lower paving; 5.01 m at (-1392.27,140.08) before IDOK-59"}, {"id": "ronghu", "material": "landmark", "kind": "retainingWall", "name": "桥头入口石阶", "worldXZ": [[-1424.57, 166.06], [-1422.48, 167.3]], "designRise": "sidewalk minus lower forecourt paving"}]

@@ -123,7 +123,7 @@ def _outward(p, centre, n):
 
 
 def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof', rib='white',
-                beam='granite', glazing='glass', y0=0.0, collide=True, shell_ring=None):
+                beam='granite', glazing='glass', y0=0.0, collide=True, shell_ring=None, crown=0.06):
     """Drum + shell + ribs on footprint ``pts`` (Builder-local xz).
 
     ``eave_h`` is the springing height (top of the drum), ``top_h`` the crown. The rib
@@ -166,7 +166,6 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
     # Shell. A flat lid seals any gap between the real drum and the resampled base.
     b.prism(footprint, eave_h - 0.02, 0.02, shell, cap_region=shell)
     n = len(base)
-    crown = 0.06
     for j in range(lat):
         t0, t1 = j / lat, (j + 1) / lat
         for i in range(n):
@@ -180,7 +179,20 @@ def ribbed_dome(b, pts, eave_h, top_h, ribs=24, wall='white', shell='silver_roof
                 b.hit.add_poly([b._xf(p) for p in (p00, p10, p11, p01)], b._xf_dir(nrm), None)
     # Crown cap (small lantern disc) closes the oculus left by ``crown``.
     top = [_shell_point(base, centre, i, 1.0, eave_h, top_h, crown) for i in range(n)]
-    b.face(top, (0, 1, 0), beam)
+    if crown >= 0.1 and detail:
+        # ring-shaped crown: a raised compression ring around a flat roof-light disc
+        ring_h = 0.6
+        for i in range(n):
+            a, c = top[i], top[(i + 1) % n]
+            nrm = _outward(a, centre, (a[0] - centre[0], 0.0, a[2] - centre[1]))
+            b.face([a, c, (c[0], c[1] + ring_h, c[2]), (a[0], a[1] + ring_h, a[2])], nrm, rib)
+        inner = [(centre[0] + (p[0] - centre[0]) * 0.82, p[1] + ring_h, centre[1] + (p[2] - centre[1]) * 0.82) for p in top]
+        for i in range(n):
+            a, c = top[i], top[(i + 1) % n]
+            b.face([(a[0], a[1] + ring_h, a[2]), (c[0], c[1] + ring_h, c[2]), inner[(i + 1) % n], inner[i]], (0, 1, 0), rib)
+        b.face([(p[0], p[1] + 0.15, p[2]) for p in inner], (0, 1, 0), glazing)
+    else:
+        b.face(top, (0, 1, 0), beam)
 
     # Radial ribs: proud bands along every (n / ribs)-th meridian.
     step = n // ribs

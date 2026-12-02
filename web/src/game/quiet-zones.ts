@@ -1,8 +1,8 @@
 /**
  * Campus quiet-zone registry & deterministic 2D point-in-polygon + outer gate buffer check.
- * Generated from pipeline/landmarks.json (all 21 schoolGround:true campuses + libin_middle, guilin_middle,
- * glmu_dongcheng, wangcheng_teaching inner teaching courtyard, and guizhong_lingui (IDOK-758, OSM way/1519325237;
- * gates open for walking, still car-free) = 26 zones total).
+ * Generated from pipeline/landmarks.json (all 22 schoolGround:true campuses + libin_middle, guilin_middle,
+ * glmu_dongcheng, and wangcheng_teaching inner teaching courtyard = 26 zones total). guizhong_lingui (IDOK-758,
+ * OSM way/1519325237) uses the whole OSM campus outline: gates open for walking, still car-free.
  * Aligned with docs/plan-2.md & IDOK-121/122/123: shops, missions, vehicle summon, and test-rides never enter quiet zones.
  */
 

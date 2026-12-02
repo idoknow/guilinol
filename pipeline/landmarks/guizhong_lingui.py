@@ -43,7 +43,7 @@ DATA = HERE.parent / 'data' / 'landmarks' / f'{ID}-site.json'
 
 PARAPET = 1.0      # 757 eave = parapet top; floors were derived with a 1.0 m parapet
 PODIUM_SKIRT = 3.0  # walkable slope band around raised areas (m)
-TERRACE_SKIRT = 6.0
+TERRACE_SKIRT = 3.5  # 757: deck 1.6–2.4 m above its surroundings, single 2.0 m deck with a 3–4 m slope
 
 STYLES = {
     'teaching':    dict(style='ribbon',   wall='white',  accent='brick_red', trim='granite'),
@@ -308,11 +308,7 @@ def block(b, campus, rec):
         pts = U.ccw(list(poly.exterior.coords))
         holes = [U.ccw(list(h.coords))[::-1] for h in poly.interiors]
         if group in ('gym',):
-            dome_rise = float(rec.get('dome_rise') or 3.0)
-            g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
-            ribbed_dome(b, pts, eave_h=g + eave, top_h=g + eave + dome_rise, ribs=24 if rec['id'] == 'B35' else 12,
-                        y0=min(b.surface.ground(float(x), float(z)) for x, z in pts) - 0.3,
-                        collide=b.collide)
+            gym_hall(b, campus, rec, poly)
             continue
         if group in ('corridor', 'gate'):
             g = max(b.surface.ground(float(x), float(z)) for x, z in pts)
@@ -334,6 +330,30 @@ def block(b, campus, rec):
             continue
         U.building(b, pts, floors=int(floors), fh=fh, parapet=parapet, holes=holes, roof='flat', roof_box=False,
                    roof_tile='silver_roof', **spec)
+
+
+def gym_hall(b, campus, rec, poly):
+    """B35: ribbed main dome with a ring crown, plus the flat sub-dome (757 domes[0]) in its south-east corner.
+
+    The sub-dome ellipse is cut out of the main drum and gets its own lower drum and a 1.3 m shell,
+    so the two read as one hall with a low bulge, not two separate buildings."""
+    eave = float(rec['eave_h'])
+    pts_all = list(poly.exterior.coords)
+    g = max(b.surface.ground(float(x), float(z)) for x, z in pts_all)
+    y0 = min(b.surface.ground(float(x), float(z)) for x, z in pts_all) - 0.3
+    sub = next((d for d in campus.data.get('domes', []) if d.get('host') == rec['id']), None)
+    main = poly
+    if sub is not None:
+        ell = campus.poly(sub['ring'])
+        main = poly.difference(ell.buffer(0.05))
+        if main.geom_type == 'MultiPolygon':
+            main = max(main.geoms, key=lambda p: p.area)
+        cut = ell.intersection(poly) if ell.intersection(poly).area > 0.6 * ell.area else ell
+        sub_eave = g + float(sub['eave_h']) + (float(sub['ground_z']) - float(rec['ground_z']))
+        ribbed_dome(b, U.ccw(list(cut.exterior.coords)), eave_h=sub_eave, top_h=sub_eave + float(sub['rise']),
+                    ribs=12, y0=y0, collide=b.collide, shell_ring=U.ccw(list(ell.exterior.coords)))
+    ribbed_dome(b, U.ccw(list(main.exterior.coords)), eave_h=g + eave, top_h=g + eave + float(rec.get('dome_rise') or 3.0),
+                ribs=24, y0=y0, collide=b.collide, crown=0.125)
 
 
 def gate_sign(b, campus, poly, top):
