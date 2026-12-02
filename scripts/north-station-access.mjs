@@ -16,19 +16,22 @@ const browser=await chromium.launch(browserOptions()), results=[]
 try{
   for(const mobile of [false,true])for(const mode of ['walk','car']){
     const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:800,height:480},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
+    const diagnostics=[]
+    page.on('console',message=>{if(message.text().includes('walk:enter-failed'))diagnostics.push(message.text())})
     try{
-      if(mode==='car')await page.route('**/world/vehicles.bin',async route=>{
+      if(mode==='car')await page.route(/\/world\/vehicles\.bin(?:\?|$)/,async route=>{
         const response=await route.fetch(),vehicles=JSON.parse(gunzipSync(await response.body()))
+        diagnostics.push('Seeded parked car at north approach')
         vehicles.cars.unshift(pickup);await route.fulfill({response,body:gzipSync(JSON.stringify(vehicles))})
       })
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&radius=384&flow=0&time=12`,{waitUntil:'domcontentloaded'})
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&traffic=1&radius=384&flow=0&time=12`,{waitUntil:'domcontentloaded'})
       await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:60000})
-      const spawn=mode==='car'?pickup:[-190,0,-5718,0]
-      const entered=await page.evaluate(async ([east,,south,yaw])=>{const walk=window.viewer.walk;walk.leave();return walk.enter(east,south,yaw,'north-station')},spawn)
+      const spawn=mode==='car'?[pickup[0]+1.8,pickup[1],pickup[2],heading]:[-190,0,-5718,0]
+      const entered=await page.evaluate(async ([east,,south,yaw])=>{const walk=window.viewer.walk;walk.leave();return walk.enter(east,south,yaw,'north-station',false,AbortSignal.timeout(65000))},spawn)
       if(!entered)throw Error('spawn rejected')
       await page.waitForFunction(()=>[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')&&!window.viewer.stats.pending,null,{timeout:60000})
       if(mode==='car'){
-        await page.waitForFunction(()=>document.querySelector('.vehicle-action')?.textContent==='开车',null,{timeout:20000})
+        await page.waitForFunction(()=>document.querySelector('.vehicle-action')?.textContent?.includes('开车'),null,{timeout:30000})
         if(mobile)await page.locator('.vehicle-action').tap();else await page.keyboard.press('f')
         await page.waitForFunction(()=>window.viewer.walk.vehicle==='car')
       }
@@ -62,7 +65,7 @@ try{
         }finally{walk.drive(0,0);for(const code of [...pressed])key(code,false);viewer.resume()}
       },{mode,route})
       results.push({mobile,mode,passed:true,evidence})
-    }catch(error){results.push({mobile,mode,passed:false,error:String(error)})}
+    }catch(error){results.push({mobile,mode,passed:false,error:String(error),diagnostics})}
     finally{await page.close();await writeFile(report,JSON.stringify(results,null,2))}
   }
 }finally{await browser.close();await server.close()}

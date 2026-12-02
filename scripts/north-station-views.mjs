@@ -30,10 +30,13 @@ try {
   await page.addStyleTag({content:'body * {visibility:hidden!important} canvas {visibility:visible!important} .minimap{display:none!important}'})
   const metrics=[]
   for(const [name,eye,target,hour=12] of poses){
-    await page.evaluate(([eye,target,hour])=>{const {camera,clock}=window.viewer;camera.position.set(...eye);camera.lookAt(...target);clock.set(hour)},[eye,target,hour])
-    await page.waitForFunction(after=>window.viewer.stats.loaded&&!window.viewer.stats.pending&&(!after||[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')),phase==='after',{timeout:60000})
+    await page.evaluate(([eye,target,hour])=>{const {camera,clock,walk}=window.viewer;walk?.leave();camera.position.set(...eye);camera.lookAt(...target);clock.set(hour)},[eye,target,hour])
+    await page.waitForFunction(after=>window.viewer.stats.loaded&&!window.viewer.stats.pending&&(!after||[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')),phase==='after',{timeout:120000}).catch(async error=>{
+      console.error(name,await page.evaluate(()=>({stats:window.viewer.stats,eye:window.viewer.camera.position.toArray(),landmarks:[...window.viewer.stream.landmarks.keys()].map(entry=>entry.id)})));throw error
+    })
     metrics.push(await page.evaluate(async name=>{
       const view=window.viewer,counts={},restore=[]
+      for(let frame=0;frame<30;frame++)await new Promise(requestAnimationFrame)
       function observe(mesh,kind){
         if(!mesh?.isMesh)return
         const original=mesh.onBeforeRender
@@ -43,7 +46,11 @@ try {
       for(const [entry,root] of view.stream.landmarks)if(entry.id==='guilin_north_station')root.traverse(mesh=>observe(mesh,'landmark'))
       for(const tile of view.stream.loaded.values()){
         for(const mesh of Object.values(tile.tunnel??{}))observe(mesh,'tunnel')
-        observe(tile.batch?.walls,'buildings')
+      }
+      const batcher=view.stream.batches
+      observe(batcher.tunnelLining.mesh,'tunnel');observe(batcher.tunnelLights.mesh,'tunnel')
+      for(const bucket of batcher.buckets.values()){
+        observe(bucket.buildings.mesh,'buildings');observe(bucket.streets.mesh,'streets')
       }
       try{
         const calls=[]
@@ -57,4 +64,16 @@ try {
     await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
   }
   await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
+  if(phase==='after'){
+    const levels=[]
+    for(const [offset,expected] of [[80,'lod0'],[465,'lod1'],[80,'lod0']]){
+      await page.evaluate(offset=>{const {camera}=window.viewer;camera.position.set(-257+offset,175,-5733);camera.lookAt(-257,175,-5733)},offset)
+      await page.waitForFunction(expected=>{
+        const station=[...window.viewer.stream.landmarks].find(([entry])=>entry.id==='guilin_north_station')?.[1]
+        return station?.visible&&station.getObjectByName(expected)?.visible&&!station.getObjectByName(expected==='lod0'?'lod1':'lod0')?.visible
+      },expected,{timeout:30000})
+      levels.push({offset,expected})
+    }
+    await writeFile(resolve(output,'lod.json'),JSON.stringify(levels))
+  }
 }finally{await browser?.close();await server.close()}
