@@ -6,7 +6,7 @@
 // Always-on HUD; feature UIs (fishing, cards, mifen, missions, duty, drone RC, photo bar) are separate nodes.
 export const HIDE_HUD = `body :is(.hud-me,.btn-unstuck,.btn-feedback,.btn-mode,.sky-ui,.render-entry,.render-pop,.toast,output,.hint,
 .minimap,.road-name,.dock,.keys-card,.hud-stats,footer,.cb-ui,.cb-fx,.hotbar,.ld-corner,.walk-ui,.emote-toggle,.chat-dock,
-.update-pill,.summit-pill,.vehicle-action,.spot-card,.coach,.walk-toast,.account-entry,.mp-status){display:none!important}`
+.update-pill,.summit-pill,.ach-toast,.ach-toasts,[class*=ach-toast],.vehicle-action,.spot-card,.coach,.walk-toast,.account-entry,.mp-status){display:none!important}`
 
 const lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t)
 const smooth=t=>t*t*(3-2*t)
@@ -55,9 +55,10 @@ export const shots = [
       await ctx.mount('bike',[-539,-95],'骑电动车')
       await ctx.ev(()=>{const e=window.viewer.walk.ebike;e?.setPark?.(false,true);e?.setKickstand?.(false,true);e?.setGear?.(3)})
       await ctx.cam({follow:{offset:[1.5,1.3,-5.5],look:[1.5,.9],smooth:.25},fov:50})
-      for(let i=0;i<150;i++){await steer(ctx,RIDE,26);await ctx.run(1000/30)}
+      await ctx.key('KeyW'); for(let i=0;i<45;i++)await ctx.run(1000/30)
     },
-    async frame(ctx,f){await steer(ctx,RIDE,26);if(f===15)await ctx.key('Space');if(f===62)await ctx.key('Space',false)}},
+    // Straight line along the parked heading: steering during a wheelie tips it into a lowside.
+    async frame(ctx,f){if(f===12)await ctx.key('Space');if(f===48)await ctx.key('Space',false);if(f===90)await ctx.key('KeyW',false)}},
   {id:'p04',title:'开车跑出租',dur:3,hour:16,params:{solo:'1'},routes:[['**/api/**',r=>r.fulfill({status:404})]],
     async setup(ctx){
       await ctx.mount('car',[-433,-59],'开车')
@@ -73,14 +74,15 @@ export const shots = [
       await ctx.ev(()=>window.viewer.bus.board())
       await ctx.pump(()=>window.viewer.bus.snapshot().phase==='seated','seated',60000)
       await ctx.ev(()=>window.viewer.bus.advanceActiveToStop?.(5,200))
+      await ctx.ev(()=>window.viewer.bus.toggleView?.())
       for(let i=0;i<90;i++)await ctx.run(1000/30)
     }},
   {id:'p06',title:'米粉店经营',dur:3.5,hour:12,params:{mifen:''},
     storage:{'glol.mifen.story.v1':{version:1,unlocked:true,completedBeats:['meet'],lastChoices:{}}},
     async setup(ctx){
-      const m='window.viewer.mifen'
       await ctx.pump(()=>window.viewer.mifen,'mifen',60000)
-      await ctx.ev(async()=>{const m=window.viewer.mifen;await m.ensureLoaded();await m.teleportToShop()}); await ctx.settle(8)
+      await ctx.ev(async()=>{const m=window.viewer.mifen;await m.ensureLoaded?.();await window.viewer.mifen.teleportToShop()}); await ctx.settle(8)
+      await ctx.pump(()=>typeof window.viewer.mifen.walkToStation==='function','mifen controller',60000)
       await ctx.ev(async()=>{const m=window.viewer.mifen;await m.walkInside('front');for(let i=0;i<3;i++)m.spawnCustomerNow()})
       for(let i=0;i<60;i++)await ctx.run(1000/30)
       await ctx.ev(async()=>{const m=window.viewer.mifen;await m.walkInside('kitchen');await m.walkToStation('boil');m.interactStation('boil')})
@@ -93,7 +95,8 @@ export const shots = [
     async setup(ctx){
       await ctx.tap('Digit4'); await ctx.pump(()=>window.fishing?.teleportToSpot,'fishing api',60000)
       await ctx.tap('Space'); await ctx.pump(()=>window.fishing.state().stage==='idle','fishing idle',30000)
-      await ctx.ev(()=>window.fishing.teleportToSpot('lijiang_xiangbi',3)); await ctx.settle(10); await ctx.dismiss()
+      await ctx.ev(()=>window.fishing.teleportToSpot('lijiang_xiangbi',0)); await ctx.settle(10); await ctx.dismiss()
+      await ctx.cam({follow:{offset:[4.2,1.9,2.4],look:[6,1.1],smooth:.2},fov:50})
       await ctx.tap('Digit4'); await ctx.pump(()=>window.fishing.state().stage==='equip','equip',30000)
     },
     async frame(ctx,f){
@@ -120,8 +123,8 @@ export const shots = [
   {id:'p10',title:'辅警执勤',dur:3,hour:11,params:{play:'solo'},
     async setup(ctx){
       await ctx.pump(()=>window.viewer.trafficDuty&&window.viewer.dutyTraffic,'duty api',60000)
-      await ctx.walkTo(-268.5,24.8)
-      await ctx.pump(()=>window.viewer.walk.shop?.getInteractDecision?.()?.action==='talk_officer','officer',30000)
+      await ctx.walkTo(-268.5,24.8,0,'traffic-duty','解放桥')
+      await ctx.pump(()=>{for(const s of ['.coach.in .coach-skip','.spot-card.show .card-close'])document.querySelector(s)?.click();return window.viewer.walk.shop?.getInteractDecision?.()?.action==='talk_officer'},'officer',90000,undefined,()=>({pos:window.viewer.walk.position,d:window.viewer.walk.shop?.getInteractDecision?.()}))
       await ctx.tap('KeyF')
       await ctx.pump(()=>{const d=document.querySelector('.td-story-dialog');(d?.querySelector('[data-td-story-choice]')??d?.querySelector('[data-td-story-action=next]'))?.click()
         return window.viewer.trafficDuty.getSnapshot().phase==='active'},'duty active',90000)
@@ -134,9 +137,9 @@ export const shots = [
       await ctx.pump(()=>window.droneStart,'drone api',60000)
       await ctx.ev(()=>window.droneStart('fpv')); await ctx.pump(()=>document.body.dataset.drone==='rc','rc',30000)
       await ctx.ev(()=>window.droneChase({distance:5,height:1.6,side:1.2}))
-      await ctx.tap('Space',100)
+      await ctx.key('ArrowUp'); await ctx.tap('Space',1500); for(let i=0;i<30;i++)await ctx.run(1000/30)
     },
-    async frame(ctx,f){if(f===0)await ctx.key('ArrowUp');if(f===70){await ctx.key('ArrowUp',false);await ctx.key('KeyW')}}},
+    async frame(ctx,f){if(f===75){await ctx.key('ArrowUp',false);await ctx.key('KeyW')}}},
   {id:'p12',title:'直升机观光',dur:4,hour:16.5,ui:'none',params:{solo:'1'},
     routes:[['**/api/helicopter**',async r=>{
       const body=r.request().postDataJSON?.()??{}, now=await r.request().frame().evaluate(()=>Date.now()).catch(()=>Date.now())
@@ -154,11 +157,11 @@ export const shots = [
       await ctx.ev(()=>window.viewer.heli.seek(6,0,0))
       for(let i=0;i<10;i++)await ctx.run(1000/30)
     },
-    frame(ctx,f,u){return ctx.cam({...path([{eye:[-760,158,290],look:[-808,165,258]},{eye:[-770,175,300],look:[-808,195,258]}],u),fov:50})}},
+    async frame(ctx,f){if(f===0)await ctx.cam({follow:{offset:[22,7,9],look:[0,1.5],smooth:.08},fov:50})}},
   {id:'p13',title:'相机拍照',dur:3,hour:17,css:'.photo-bar{opacity:1}',
     async setup(ctx){
       await ctx.page.on('download',d=>d.cancel().catch(()=>{}))
-      await ctx.walkTo(-260,12,1.2)
+      await ctx.walkTo(-660,1185,1.18)
       await ctx.tap('Digit2'); await ctx.pump(()=>window.viewer.walk.handAnchor?.().children.some(c=>/^camera/.test(c.name)),'camera in hand',30000)
       await ctx.ev(()=>document.querySelector('.dock-photo')?.click()); await ctx.pump(()=>document.body.dataset.photo==='on','photo mode',30000)
       await ctx.click('[data-group=filter] [data-v="3"]')
@@ -167,7 +170,7 @@ export const shots = [
   {id:'p14',title:'升旗敬礼',dur:3,hour:8,ui:'none',routes:[['**/national-anthem*',r=>r.abort()]],
     async setup(ctx){
       await ctx.walkTo(-866,226,0)
-      await ctx.pump(()=>window.viewer.flag?.probe().button,'flag button',60000)
+      await ctx.pump(()=>{for(const s of ['.coach.in .coach-skip','.spot-card.show .card-close'])document.querySelector(s)?.click();return window.viewer.flag?.probe().button},'flag button',90000,undefined,()=>({flag:window.viewer.flag?.probe?.(),pos:window.viewer.walk.position,overlay:[...document.querySelectorAll('dialog[open],.shop-overlay.show,.fx-drawer:not([hidden])')].map(e=>e.className)}))
       await ctx.click('.ceremony-action')
       await ctx.ev(()=>window.viewer.walk.emote.play(7))
       for(let i=0;i<30;i++)await ctx.run(1000/30)
@@ -176,10 +179,11 @@ export const shots = [
 
   // ---- 结尾：日月双塔夜景 ----
   {id:'p18',title:'日月双塔 夜',dur:6,hour:20.5,ui:'none',radius:1600,
-    keys:[{eye:[-1120,160,520],look:[-977,170,631]},{eye:[-1150,175,600],look:[-977,172,631]},{eye:[-1180,260,760],look:[-900,165,560]}],
+    keys:[{eye:[-1130,200,560],look:[-977,170,631]},{eye:[-1180,280,780],look:[-900,165,560]}],
     async setup(ctx){await ctx.walkTo(-1060,560);for(const u of [1,.5,0]){await ctx.cam({...path(this.keys,u),fov:50});await ctx.settle(6)}},
     frame(ctx,f,u){return ctx.cam({...path(this.keys,u),fov:50})}},
 ]
-// Cover stills: final p01 pose at three times of day (render with --shots cover).
-shots.push({id:'cover',title:'封面 象鼻山',dur:1/45,hour:7.6,ui:'none',traffic:false,radius:1200,
-  async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:ELEPHANT_LOOK,fov:48});await ctx.settle(10)}})
+// Cover stills: final p01 pose at three times of day.
+for(const [id,hour] of [['cover',7.6],['cover-noon',12],['cover-dusk',17.8]])
+  shots.push({id,title:'封面 象鼻山 '+hour,dur:.1,hour,ui:'none',traffic:false,radius:1200,
+    async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:ELEPHANT_LOOK,fov:48});await ctx.settle(10)}})

@@ -35,7 +35,7 @@ function makeCtx(page, shot){
     page, shot, fps, width, height,
     ev:(fn,arg)=>page.evaluate(fn,arg),
     run:ms=>page.clock.runFor(ms),
-    async pump(fn,what,timeout=90000,arg){
+    async pump(fn,what,timeout=90000,arg,debug){
       const end = Date.now()+timeout
       while(Date.now()<end){
         await page.clock.runFor(34)
@@ -43,7 +43,8 @@ function makeCtx(page, shot){
         if(ok)return true
         await new Promise(r=>setTimeout(r,20))
       }
-      throw Error(`[${shot.id}] ${what} not reached in ${timeout/1000}s`)
+      const info = debug ? ' '+JSON.stringify(await page.evaluate(debug).catch(e=>e.message)) : ''
+      throw Error(`[${shot.id}] ${what} not reached in ${timeout/1000}s${info}`)
     },
     async settle(frames=4,timeout=60000){
       for(let i=0;i<frames;i++)await page.clock.runFor(34)
@@ -60,8 +61,8 @@ function makeCtx(page, shot){
     // Camera override: a static pose {eye,look,fov}, or {follow:{offset:[back,up,side],look:[ahead,up],smooth}}
     // that tracks the player/vehicle. null hands the camera back to the game.
     cam:pose=>page.evaluate(p=>{window.__promoCam=p},pose),
-    async walkTo(x,z,yaw=0){
-      await ctx.pump(([x,z,yaw])=>window.viewer.walkTo(x,z,yaw,'promo'),'walkTo',60000,[x,z,yaw])
+    async walkTo(x,z,yaw=0,reason='promo',name){
+      await ctx.pump(([x,z,yaw,reason,name])=>window.viewer.walkTo(x,z,yaw,reason,name),'walkTo',60000,[x,z,yaw,reason,name])
       await ctx.settle(8)
       await ctx.dismiss()
     },
