@@ -429,6 +429,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       flags:data.flags,
       translate,
       label,
+      onFiltered:(droppedTris,keptTris)=>{
+        builtTris=keptTris
+        breadcrumb('trimeshFiltered',{label,droppedTris,keptTris})
+      },
       onFallback:(diag,error)=>console.warn('[physics] trimesh FIX_INTERNAL_EDGES fallback',{...diag,colliders:kinds.size},error),
       onFallbackSuccess:(diag)=>{
         builtTris=diag.tris

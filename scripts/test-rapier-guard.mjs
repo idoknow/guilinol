@@ -44,6 +44,18 @@ test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles a
   assert.equal(sanitizeTrimesh(new Float32Array([0, 0, 0, 1, 0, 0]), [0, 1, 0]), null)
 })
 
+test('area preflight drops collinear and sub-micron faces but retains a vertical face', () => {
+  const vertices = new Float32Array([0,0,0, 0,1,0, 0,2,0, 0,0,1, 0,0,1e-13])
+  const clean = sanitizeTrimesh(vertices, [0,1,2, 0,1,4, 0,1,3])
+  assert.equal(clean.droppedTris, 2)
+  assert.deepEqual([...clean.indices], [0,1,3])
+  const reports = []
+  assert.equal(createSafeTrimeshCollider({}, {}, vertices, [0,1,2], {
+    label: 'empty', onFiltered: (...counts) => reports.push(counts),
+  }), null)
+  assert.deepEqual(reports, [[1,0]])
+})
+
 test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back without FIX_INTERNAL_EDGES on OOM', async () => {
   await R.init()
   const world = new R.World({ x: 0, y: -9.81, z: 0 })
