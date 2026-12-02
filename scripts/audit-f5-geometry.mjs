@@ -15,6 +15,12 @@ const pins={
   'world/parts/102_38.191fe8de5378.json.gz':'b92daa2a7bc614c04453fbc2eb486914a0d2c2c809f1e878437f765cf3edd153',
   'landmarks/nikoniko.glb':'b3eb1beb6ae641edce28520ba8f169bba16ca11c9f1242299a3f46f9708dcb3c',
 }
+const walk=process.argv.includes('--spawn-walk')
+if(walk)Object.assign(pins,{
+  'world/overview.i16':'665aacdc8092ef862a99373d904cf28ba954218ced2334fd7dcaa7ab83915318',
+  'world/101_38.glc':'7e9f8d50f154599558b0cbf1f989e8ca2a66aaeeb06cbd742a9fb6d8a0f86f20',
+  'world/parts/101_38.150f7b4deab0.json.gz':'c5977a91b45a91700d4090ecab07ce84a88874a5459dc8eef24a43bf3656eaa7',
+})
 const assets=new Map()
 for(const [path,hash] of Object.entries(pins)){
   const bytes=await readFile(join(dir,path))
@@ -28,8 +34,8 @@ try{
   const config={configFile:false,publicDir:false,logLevel:'error',build:{outDir,minify:false,rollupOptions:{external,input:'scripts/f5-geometry-client.js',preserveEntrySignatures:'strict',output:{entryFileNames:'audit.js'}}}}
   await build(config)
   server=await preview({...config,preview:{host:'127.0.0.1',port:0}})
-  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
-  const page=await browser.newPage(),origin=`http://127.0.0.1:${server.httpServer.address().port}`
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:walk?['--js-flags=--wasm-max-mem-pages=800']:[]})
+  const page=await browser.newPage(walk?{userAgent:'Mozilla/5.0 (Windows NT 10.0; WOW64)'}:{}),origin=`http://127.0.0.1:${server.httpServer.address().port}`
   await page.route('**/*',async route=>{
     const url=new URL(route.request().url())
     if(url.origin!==origin)return route.abort()
@@ -38,5 +44,12 @@ try{
     return route.continue()
   })
   await page.goto(origin+'/?cityUpgrade=0')
-  console.log(JSON.stringify(await page.evaluate(async()=> (await import('/audit.js')).audit()),null,2))
+  if(process.argv.includes('--sample-memory')){
+    const results=[]
+    for(const kind of ['road','sidewalk'])for(const fix of [false,true]){
+      await page.reload()
+      results.push(await page.evaluate(async sample=>(await import('/audit.js')).audit(sample),{kind,fix}))
+    }
+    console.log(JSON.stringify(results,null,2))
+  }else console.log(JSON.stringify(await page.evaluate(async walk=> (await import('/audit.js')).audit(walk?'walk':undefined),walk),null,2))
 }finally{await browser?.close();await server?.close();await rm(outDir,{recursive:true,force:true})}

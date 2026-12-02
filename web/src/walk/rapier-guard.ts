@@ -385,6 +385,7 @@ export function createSafeTrimeshCollider(
     label: string
     onFallback?: (diag: TrimeshDiag, error: unknown) => void
     onFiltered?: (droppedTris: number, keptTris: number) => void
+    stopOnTrap?: boolean
     onFallbackSuccess?: (diag: TrimeshDiag, firstError: unknown) => void
     onFailure?: (diag: TrimeshDiag, error: unknown) => void
   },
@@ -418,6 +419,10 @@ export function createSafeTrimeshCollider(
   try {
     return build(options.flags)
   } catch (firstError) {
+    if(options.stopOnTrap && isRapierOomError(firstError)){
+      options.onFailure?.(baseDiag,firstError)
+      return null
+    }
     const fixBit = rapier.TriMeshFlags.FIX_INTERNAL_EDGES
     const hadFix = options.flags !== undefined && (options.flags & fixBit) !== 0
     if (hadFix) {

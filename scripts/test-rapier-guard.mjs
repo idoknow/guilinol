@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
+import {collisionProfile,readCollisionProfile} from '../web/src/walk/collision-memory.ts'
 import {
   createOomBurstTracker,
   createRapierReportBudget,
@@ -19,6 +20,21 @@ import {
   sanitizeTrimesh,
   tryRapierLockAutoReload,
 } from '../web/src/walk/rapier-guard.ts'
+
+test('compact memory policy uses runtime architecture and embedded browser signals',async()=>{
+  assert.equal(collisionProfile('WOW64').arch,'wow64')
+  assert.equal(collisionProfile('',{architecture:'arm',bitness:'32'}).arch,'arm32')
+  assert.equal(collisionProfile('Win64').compact,false)
+  for(const ua of ['MicroMessenger','MQQBrowser','QQ/8'])assert.equal(collisionProfile(ua).compact,true)
+  assert.equal((await readCollisionProfile({userAgent:'WOW64',userAgentData:{async getHighEntropyValues(){throw Error('denied')}}})).compact,true)
+})
+
+test('stopOnTrap reports once without retrying the allocation',()=>{
+  let calls=0,failures=0
+  const world={createCollider(){calls++;throw new WebAssembly.RuntimeError('unreachable')}}
+  assert.equal(createSafeTrimeshCollider(world,{ColliderDesc:{trimesh(){return {}}},TriMeshFlags:{FIX_INTERNAL_EDGES:1}},new Float32Array([0,0,0,1,0,0,0,0,1]),[0,1,2],{label:'fixture',flags:1,stopOnTrap:true,onFailure(){failures++}}),null)
+  assert.deepEqual([calls,failures],[1,1])
+})
 
 test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles and scrubs vertices', () => {
   const verts = new Float32Array([

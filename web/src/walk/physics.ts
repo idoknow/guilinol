@@ -1,4 +1,5 @@
 import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces} from './collider-geometry'
+import {readCollisionProfile} from './collision-memory'
 import {inRegion} from '../../../lib/play-region'
 import {isUnsafeStairwellSpot} from '../safe-spot'
 import neHall from '../../../pipeline/landmarks/central_square_ne_hall.json'
@@ -124,7 +125,7 @@ function houses(rings:Outline[]):TrimeshData|null{
 }
 
 export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksGroup,rapierInit?:Promise<void>){
-  const [,buffer]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file)])
+  const [,buffer,profile]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file),readCollisionProfile(globalThis.navigator)])
   const sessionStartedAt=performance.now()
   const overview=new Int16Array(buffer), [left,top,width]=manifest.extent
   const world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
@@ -136,6 +137,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const regions=new Map<Tile,Region>(), mountains=new Map<PeakColliderData,R.Collider>(), failedPeaks=new Set<PeakColliderData>(), modelMountains=new Map<THREE.Object3D,R.Collider[]>(), kinds=new Map<number,Kind>()
   const colliderTris=new Map<number,number>()
   let totalTriangles=0
+  let tightBudget=false
+  const radiusLimit=()=>tightBudget?48:profile.compact?96:cfg.collisionRadius
   const lastValidBodyPose={x:0,y:-500,z:0}
 
   // Scope-bound failed label suppression: once a label fails, skip retries until its owning
@@ -173,6 +176,9 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       colliders:kinds.size,
       collidersByKind,
       totalTriangles,
+      collisionArch:profile.arch,
+      compactCollisions:profile.compact,
+      trimeshTrapCount,
       wasmBytes:getRapierWasmBytes(),
       deviceMemory:typeof nav?.deviceMemory==='number'?nav.deviceMemory:null,
       sessionDurationSec:Math.max(0,Math.round((performance.now()-sessionStartedAt)/1000)),
@@ -183,7 +189,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(!reportBudget.take())return
     // tags 里放 label/tris：拿不到堆栈时也能按碰撞体聚合（IDOK-715 F-5）
     const rawLabel=String(extra.label??extra.context??'')
-    const tags:Record<string,string>={subsystem:String(extra.subsystem??'rapier')}
+    const tags:Record<string,string>={subsystem:String(extra.subsystem??'rapier'),arch:profile.arch}
     if(rawLabel)tags.label=rawLabel.slice(0,180)
     if(extra.tris!==undefined)tags.tris=String(extra.tris)
     if(extra.verts!==undefined)tags.verts=String(extra.verts)
@@ -227,8 +233,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function noteColliderFailure(subsystem:string,diag:Record<string,unknown>,error:unknown,label:string,scope?:FailureScope){
     markLabelFailed(label,scope)
     console.warn(`[physics] ${subsystem} collider skipped`,{...diag,...collectDiagStats()},error)
-    fault('error','physics.ts',subsystem==='rapier-trimesh'?245:262,error)
-    reportRapierError(error,{subsystem,...diag})
+    if(!(trimeshDegraded&&subsystem==='rapier-trimesh'&&isRapierOomError(error))){
+      fault('error','physics.ts',subsystem==='rapier-trimesh'?245:262,error)
+      reportRapierError(error,{subsystem,...diag})
+    }
     if(isRapierWorldLockedError(error)){
       markWorldLocked(label,error)
       return
@@ -243,6 +251,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       trimeshTrapCount++
       if(!trimeshDegraded){
         trimeshDegraded=true
+        tightBudget=true
         breadcrumb('trimeshDegraded',{label,tris:diag.tris,trapCount:trimeshTrapCount,...collectDiagStats()})
       }
     }
@@ -254,7 +263,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   }
 
   function add(desc:R.ColliderDesc,kind:Kind){const coll=world.createCollider(desc);kinds.set(coll.handle,kind);return coll}
-  const DEGRADED_MAX_TRIS=12000
+  const DEGRADED_MAX_TRIS=1024
   // Parry 为每个 trimesh 建 BVH，单块过大在 wasm 里分配失败会直接 trap（IDOK-715 F-5）
   const MAX_TRIS_PER_COLLIDER=250000
   const oversizedReported=new Set<string>()
@@ -270,8 +279,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       return null
     }
     if(trimeshDegraded&&builtTris>DEGRADED_MAX_TRIS){breadcrumb('trimeshSkippedDegraded',{label,tris:builtTris});return null}
+    if(totalTriangles+builtTris>=profile.faceBudget)tightBudget=true
+    const plainStreet=(tightBudget||profile.compact)&&(kind==='road'||kind==='sidewalk')
+    const wasmBytesBefore=getRapierWasmBytes()
     const coll=createSafeTrimeshCollider(world,R,data.vertices,data.indices,{
-      flags:data.flags,
+      flags:plainStreet?(data.flags??0)&~R.TriMeshFlags.FIX_INTERNAL_EDGES:data.flags,
+      stopOnTrap:true,
       translate,
       label,
       onFiltered:(droppedTris,keptTris)=>{
@@ -283,7 +296,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         builtTris=diag.tris
         reportFallbackNoFix('rapier-trimesh',kind,{label:diag.label,verts:diag.verts,tris:diag.tris,droppedTris:diag.droppedTris})
       },
-      onFailure:(diag,error)=>noteColliderFailure('rapier-trimesh',diag,error,label,scope),
+      onFailure:(diag,error)=>noteColliderFailure('rapier-trimesh',{...diag,wasmBytesBefore,wasmGrowthRequestedBytes:null,inputBytes:data.vertices.byteLength+data.indices.byteLength},error,label,scope),
     })
     if(coll){
       kinds.set(coll.handle,kind)
@@ -465,7 +478,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       obstacleColliders.size===obstacleVolumeSpecs.size &&
       lastSyncTileRev===stream.tileRevision &&
       lastSyncLmCount===stream.collisionLandmarks.size &&
-      lastSyncRadius===stream.radius &&
+      lastSyncRadius===Math.min(radiusLimit(),Math.max(256,stream.radius)) &&
       lastSyncPeaks===peaks.colliders.length &&
       lastSyncModels===peaks.modelPeaks.length &&
       lastForestLoaded===stream.forest.loaded.size &&
@@ -477,7 +490,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     for(const [id,spec] of obstacleVolumeSpecs){
       if(!obstacleColliders.has(id)){materializeObstacleVolume(spec);changed=true}
     }
-    const collisionRadius=Math.min(cfg.collisionRadius,Math.max(256,stream.radius))
+    const collisionRadius=Math.min(radiusLimit(),Math.max(256,stream.radius))
     const nearLandmarks=new Set<THREE.Group>()
     for(const [entry,root] of stream.collisionLandmarks){
       if(entry.collision==='none'||Math.hypot(east-root.position.x,south-root.position.z)>collisionRadius+entry.sphere[3])continue
@@ -566,7 +579,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true
     }
     for(const tile of stream.grid.near(east,south,collisionRadius+128)){
-      const range=distance(tile),near=range<=collisionRadius,urgent=range<=(frame?12:cfg.search)
+      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=range<=(frame?12:cfg.search)
       let data=stream.loaded.get(tile)
       const region=regions.get(tile)
       if(rescanTrees){
@@ -696,7 +709,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     lastSyncX=east;lastSyncZ=south
     lastSyncTileRev=stream.tileRevision
     lastSyncLmCount=stream.collisionLandmarks.size
-    lastSyncRadius=stream.radius
+    lastSyncRadius=collisionRadius
     lastSyncPeaks=peaks.colliders.length
     lastSyncModels=peaks.modelPeaks.length
   }
