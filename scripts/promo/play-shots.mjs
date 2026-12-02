@@ -189,6 +189,6 @@ export const shots = [
     frame(ctx,f,u){return ctx.cam({...path(this.keys,u),fov:50})}},
 ]
 // Cover stills: final p01 pose at three times of day.
-for(const [id,hour] of [['cover',7.6],['cover-noon',12],['cover-dusk',17.8]])
+for(const [id,hour,look] of [['cover',7.6],['cover-noon',12],['cover-dusk',17.8],['cover-noon2',12,[-864,159.5,1128]],['cover-dusk2',17.8,[-864,159.5,1128]]])
   shots.push({id,title:'封面 象鼻山 '+hour,dur:.1,hour,ui:'none',traffic:false,radius:1200,
-    async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:ELEPHANT_LOOK_R,fov:48});await ctx.settle(10)}})
+    async setup(ctx){await ctx.walkTo(-640,1180);await ctx.cam({eye:[-694,151,1188],look:look??ELEPHANT_LOOK_R,fov:48});await ctx.settle(10)}})

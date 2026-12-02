@@ -23,10 +23,10 @@ const CUT = 1/30
 const edl = [
   ['p01',{sec:5.6,skip:.4}], ['p02',{sec:3.8,skip:.5}],
   ['p03',{beats:8,cut:true,drop:true}], ['p04',{beats:8,cut:true,pos:'tr'}], ['p05',{beats:8,cut:true}],
-  ['p06',{beats:10,cut:true,pos:'tr'}], ['p08',{beats:12,cut:true,pos:'tr'}], ['p09',{beats:10,cut:true,pos:'mr'}],
-  ['p10',{beats:8,cut:true}], ['p11',{beats:10,cut:true,pos:'mr'}], ['p12',{beats:12,cut:true}],
-  ['p13',{beats:8,cut:true,pos:'tl'}], ['p14',{beats:8,cut:true}],
-  ['p18',{sec:7.8,fade:.8}],
+  ['p06',{beats:8,cut:true,pos:'tr'}], ['p08',{beats:12,cut:true,pos:'tr'}], ['p09',{beats:10,cut:true,pos:'mr'}],
+  ['p10',{beats:8,cut:true}], ['p11',{beats:8,cut:true,pos:'mr',skip:.2}], ['p12',{beats:12,cut:true}],
+  ['p13',{beats:8,cut:true,pos:'tl',skip:.3}], ['p14',{beats:8,cut:true}],
+  ['p18',{sec:8.4,fade:.8}],
 ].filter(([id])=>existsSync(`${dir}/${id}.mp4`))
 const prerollBeats = 8
 const SCENERY_FADE = .6
@@ -84,8 +84,8 @@ for(const c of capsShown){
       <div style="font-family:${sans};font-size:30px;letter-spacing:.24em;margin-top:10px;opacity:.92;text-shadow:0 1px 8px rgba(0,0,0,.5)">${c.en}</div></div></div>`
   await card(`cap-${c.id}`, pool+block)
 }
-await card('title',`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding-left:150px;color:#1f3d36">
-  <div style="position:absolute;left:-80px;width:1100px;height:520px;background:radial-gradient(ellipse at 40% 50%,rgba(255,255,255,.6),rgba(255,255,255,0) 68%)"></div>
+await card('title',`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;padding:150px 0 0 150px;color:#1f3d36">
+  <div style="position:absolute;left:-80px;top:40px;width:1200px;height:560px;background:radial-gradient(ellipse at 40% 50%,rgba(255,255,255,.6),rgba(255,255,255,0) 68%)"></div>
   <div style="position:relative;font-family:${serif};font-weight:700;font-size:132px;letter-spacing:.24em;text-shadow:0 0 24px rgba(255,255,255,.8)">网上桂林</div>
   <div style="position:relative;font-family:${sans};font-size:36px;letter-spacing:.5em;margin:20px 0 0 .3em;color:#2f5d4f;text-shadow:0 0 14px rgba(255,255,255,.9)">GUILIN · ONLINE</div>
   <div style="position:relative;font-family:${serif};font-size:40px;letter-spacing:.3em;margin:34px 0 0 .3em;color:#2f5d4f;text-shadow:0 0 14px rgba(255,255,255,.9)">在桂林城里，想怎么玩就怎么玩</div></div>`)
