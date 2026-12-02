@@ -1,0 +1,46 @@
+import {detail} from '../web/src/world'
+import {setBridgeRepairKeepouts} from '../web/src/ground-repair'
+import {registerTunnels} from '../web/src/tunnels'
+import {filterBridgeOverRoad, weldedSurface, roadSettings, landmarkFaces, weldedIndexed} from '../web/src/walk/collider-geometry'
+import {sanitizeTrimesh} from '../web/src/walk/rapier-guard'
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
+import {MathUtils, MeshBasicMaterial, Vector3} from 'three'
+
+function summarize({vertices,indices}) {
+  const points = Array.from({length:vertices.length/3}, (_,index)=>new Vector3().fromArray(vertices,index*3))
+  const min = new Vector3(Infinity,Infinity,Infinity), max = min.clone().negate()
+  for(const point of points){min.min(point);max.max(point)}
+  const faces=new Set()
+  let minEdge=Infinity,minArea=Infinity,collinear=0,duplicates=0
+  for(let offset=0;offset<indices.length;offset+=3){
+    const ids=Array.from(indices.subarray(offset,offset+3)), [first,second,third]=ids.map(id=>points[id])
+    const area=second.clone().sub(first).cross(third.clone().sub(first)).length()/2
+    minArea=Math.min(minArea,area);if(area===0)collinear++
+    minEdge=Math.min(minEdge,first.distanceTo(second),second.distanceTo(third),third.distanceTo(first))
+    const key=ids.sort((left,right)=>left-right).join(',');if(faces.has(key))duplicates++;faces.add(key)
+  }
+  return {vertices:points.length,triangles:indices.length/3,min:min.toArray(),max:max.toArray(),minEdge,minArea,collinear,duplicates,
+    dropped:sanitizeTrimesh(vertices,indices)?.droppedTris??indices.length/3}
+}
+
+export async function audit(){
+  const manifest=await (await fetch('./world/manifest.json')).json()
+  setBridgeRepairKeepouts(manifest.landmarks)
+  registerTunnels(manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
+  const tile=manifest.chunks.find(chunk=>chunk.file==='102_38.glc')
+  const data=await detail(tile,new AbortController().signal,undefined,manifest.tunnels,manifest.groundCutouts,manifest.shizijieUnderpass)
+  const generator=weldedSurface(filterBridgeOverRoad(data.streets.road,data.deck),null,data,...roadSettings)
+  let road=generator.next();while(!road.done)road=generator.next()
+  const entry=manifest.landmarks.find(item=>item.id==='nikoniko')
+  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  loader.register(()=>({name:'audit-skip-textures',loadMaterial:()=>Promise.resolve(new MeshBasicMaterial())}))
+  const {scene}=await loader.parseAsync(await (await fetch(entry.file)).arrayBuffer(),'./')
+  scene.position.fromArray(entry.position);scene.rotation.y=MathUtils.degToRad(entry.rotation);scene.updateMatrixWorld(true)
+  const tagged=scene.getObjectByName('mesh_9'),parent=scene.getObjectByName('collision_surface')
+  const meshes=[];parent?.traverse(child=>{if(child.isMesh)meshes.push(child)})
+  if(!tagged||meshes.length!==1)throw Error('Unexpected landmark mesh hierarchy')
+  const [node]=meshes
+  const {vertices,lowSlabs}=landmarkFaces(node,entry.id,parent.name,scene.position.y)
+  return {'road:102_38.glc':summarize(road.value),mesh9Parent:tagged.parent.name,[`nikoniko/collision_surface/slab/${node.name}`]:summarize(weldedIndexed(vertices,lowSlabs))}
+}
