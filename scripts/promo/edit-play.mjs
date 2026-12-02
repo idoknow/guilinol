@@ -21,12 +21,12 @@ const CUT = 1/30
 
 // [shot, timing, caption corner] — corners keep captions off each gameplay's own UI.
 const edl = [
-  ['p01',{sec:5.6,skip:.4}], ['p02',{sec:3.8,skip:.5}],
-  ['p03',{beats:8,cut:true,drop:true}], ['p04',{beats:8,cut:true,pos:'tr'}], ['p05',{beats:8,cut:true}],
-  ['p06',{beats:8,cut:true,pos:'tr'}], ['p08',{beats:12,cut:true,pos:'tr'}], ['p09',{beats:10,cut:true,pos:'mr'}],
-  ['p10',{beats:8,cut:true}], ['p11',{beats:8,cut:true,pos:'mr',skip:.2}], ['p12',{beats:12,cut:true}],
-  ['p13',{beats:8,cut:true,pos:'tl',skip:.3}], ['p14',{beats:8,cut:true}],
-  ['p18',{sec:8.4,fade:.8}],
+  ['p01',{sec:5.6,skip:.4}], ['p02',{sec:4.4,skip:.5}],
+  ['p03',{beats:8,cut:true,drop:true}], ['p04',{beats:6,cut:true,pos:'tr'}], ['p05',{beats:10,cut:true}],
+  ['p06',{beats:6,cut:true,pos:'tr'}], ['p08',{beats:8,cut:true,pos:'tr',skip:.3}], ['p09',{beats:10,cut:true,pos:'mr',skip:.25}],
+  ['p10',{beats:10,cut:true}], ['p11',{beats:10,cut:true,pos:'mr',skip:.2}], ['p12',{beats:12,cut:true}],
+  ['p13',{beats:6,cut:true,pos:'tl',skip:1.0}], ['p14',{beats:8,cut:true,skip:.5}],
+  ['p18',{sec:9,cut:true}],
 ].filter(([id])=>existsSync(`${dir}/${id}.mp4`))
 const prerollBeats = 8
 const SCENERY_FADE = .6
@@ -42,15 +42,17 @@ const total = t
 const dropAt = (clips.find(c=>c.drop)??clips.find(c=>c.cut)).b
 for(const [i,c] of clips.entries()){
   const next = clips[i+1]
-  c.from = c.b - c.d/2
-  c.len = (next ? next.b + next.d/2 : total) - c.from
+  // hard cuts land on the frame nearest the beat; dissolves straddle their boundary
+  const start = x=>x.cut ? Math.round(x.b*30)/30 : x.b - x.d/2
+  c.from = start(c)
+  c.len = (next ? (next.cut ? start(next) : next.b + next.d/2) : total) - c.from
   if(c.len > c.rendered + .25) console.log(`  ! ${c.id} needs ${c.len.toFixed(2)}s of ${c.rendered}s (last frame held)`)
 }
 
 // ---- captions --------------------------------------------------------------------------------
 const names = {
-  p02:['坐竹筏 游漓江','BAMBOO RAFT ON THE LI'], p03:['骑电驴 穿老城','E-BIKE ACROSS TOWN'], p04:['开车 跑出租','TAXI RUNS'],
-  p05:['坐公交 看桂林','CITY BUS'], p06:['开一家米粉店','RUN A RICE-NOODLE SHOP'], p08:['漓江边 钓鱼','FISHING ON THE LI'],
+  p02:['坐竹筏 游漓江','BAMBOO RAFT ON THE LI RIVER'], p03:['骑电驴 穿老城','E-BIKE ACROSS TOWN'], p04:['开车 跑出租','TAXI RUNS'],
+  p05:['坐公交 看桂林','CITY BUS'], p06:['开一家米粉店','RUN A RICE-NOODLE SHOP'], p08:['漓江边 钓鱼','FISHING ON THE LI RIVER'],
   p09:['桂柳麻将','GUILIN MAHJONG'], p10:['辅警执勤','TRAFFIC DUTY'], p11:['无人机 航拍','DRONE FLIGHT'],
   p12:['直升机 观光','HELICOPTER TOUR'], p13:['拍照 打卡','PHOTO MODE'], p14:['升旗 敬礼','FLAG RAISING'], p18:['日月双塔','SUN & MOON PAGODAS'],
 }
@@ -88,7 +90,7 @@ await card('title',`<div style="position:absolute;inset:0;display:flex;flex-dire
   <div style="position:absolute;left:-80px;top:40px;width:1200px;height:560px;background:radial-gradient(ellipse at 40% 50%,rgba(255,255,255,.6),rgba(255,255,255,0) 68%)"></div>
   <div style="position:relative;font-family:${serif};font-weight:700;font-size:132px;letter-spacing:.24em;text-shadow:0 0 24px rgba(255,255,255,.8)">网上桂林</div>
   <div style="position:relative;font-family:${sans};font-size:36px;letter-spacing:.5em;margin:20px 0 0 .3em;color:#2f5d4f;text-shadow:0 0 14px rgba(255,255,255,.9)">GUILIN · ONLINE</div>
-  <div style="position:relative;font-family:${serif};font-size:40px;letter-spacing:.3em;margin:34px 0 0 .3em;color:#2f5d4f;text-shadow:0 0 14px rgba(255,255,255,.9)">在桂林城里，想怎么玩就怎么玩</div></div>`)
+  <div style="position:relative;font-family:${serif};font-weight:600;font-size:42px;letter-spacing:.3em;margin:34px 0 0 .1em;padding:10px 26px;color:#1f3d36;background:rgba(255,255,255,.62);border-radius:6px">在桂林城里，想怎么玩就怎么玩</div></div>`)
 await card('logo',`<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center">
   <img src="${logo}" style="width:360px;image-rendering:pixelated">
   <div style="margin-top:24px;font-family:${sans};font-size:34px;letter-spacing:.16em;color:#2f5d3a">glol.rcpd.cc</div></div>`)
@@ -103,8 +105,8 @@ f.push(`color=black:s=${W}x${H}:r=30:d=${total.toFixed(4)},format=yuv420p[base]`
 let prev='base'
 clips.forEach((c,i)=>{
   const fade = i===0 || c.cut ? '' : `,fade=t=in:st=0:d=${c.d}:alpha=1`
-  f.push(`[${i}:v]trim=start=${c.skip??0},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${Math.round(c.len*30)},`+
-    `scale=${W}:${H},format=yuva420p${fade},setpts=PTS-STARTPTS+${(Math.round(c.from*30)/30).toFixed(4)}/TB[c${i}]`,
+  f.push(`[${i}:v]trim=start=${c.skip??0},setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop_duration=2,trim=end_frame=${Math.round(c.len*30)+1},`+
+    `scale=${W}:${H},format=yuva420p${fade},setpts=PTS-STARTPTS+${Math.round(c.from*30)}/(30*TB)[c${i}]`,
     `[${prev}][c${i}]overlay=0:0:eof_action=pass:format=yuv420[x${i}]`)
   prev=`x${i}`
 })
