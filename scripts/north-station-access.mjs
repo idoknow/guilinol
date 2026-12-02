@@ -15,7 +15,6 @@ try{
   if(drives.length!==4)throw Error('Expected two complete bores')
   for(const mobile of [false,true])for(const drive of [null,...drives]){
     const mode=drive?'car':'walk',{bore,reverse}=drive??drives[0]
-    if(process.env.SOUTH_EXIT_ONLY&&(!drive||reverse))continue
     const ramps=manifest.tunnels.filter(section=>section.stationBore===bore.way&&section.openCut).sort((a,b)=>a.portals[1][2]-b.portals[1][2])
     if(reverse)ramps.reverse()
     const [[mouth,north],[exit,south]]=ramps.map(section=>section.portals)
@@ -56,7 +55,7 @@ try{
       }
       const route=mode==='walk'?[[-200,-5723],[-213,-5731],[-225,-5738]]:
         [[north,mouth],[mouth,exit],[exit,south]].flatMap(([a,b])=>Array.from({length:5},(_,i)=>[a[0]+(b[0]-a[0])*(i+1)/5,a[2]+(b[2]-a[2])*(i+1)/5]))
-          .concat(reverse?[[south[0]+1,south[2]-9],[-110,-5921],[-135,-5770],[-140,-5731]]:[[south[0]-1,south[2]+9],[-184,-5431],[-90,-5417],[-88,-5426],[-69,-5552],[-57,-5624],[-48,-5699],[-47,-5706],[-54,-5707],[-141,-5721],[-140,-5731]])
+          .concat(reverse?[[south[0]+1,south[2]-9],[-117,-5921],[-119,-5912],[-134,-5807],[-145,-5726],[-140,-5731]]:[[south[0]-1,south[2]+9],[-184,-5431],[-90,-5417],[-88,-5426],[-69,-5552],[-57,-5624],[-48,-5699],[-47,-5706],[-54,-5707],[-141,-5721],[-140,-5731]])
       if(drive&&!mobile&&!reverse&&bore===drives[0].bore)await page.exposeFunction('captureEntry',()=>page.screenshot({path:report+'.jpg',timeout:180000}))
       const evidence=await page.evaluate(async ({mode,route})=>{
         const viewer=window.viewer,walk=viewer.walk;await viewer.freeze()
