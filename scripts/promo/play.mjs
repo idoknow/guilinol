@@ -108,6 +108,7 @@ async function openPage(shot){
         const p=window.__promoCam
         if(p){
           let eye=p.eye, look=p.look
+          if(p.rel){const pos=v.walk.position;eye=[pos.x+p.rel[0],pos.y+p.rel[1],pos.z+p.rel[2]]}
           if(p.follow){
             const w=v.walk, pos=w.position, h=w.heading, [back,up,side]=p.follow.offset, [ahead,lup]=p.follow.look
             const fx=-Math.sin(h),fz=-Math.cos(h),rx=-fz,rz=fx

@@ -50,15 +50,14 @@ export const shots = [
       for(let i=0;i<20*30;i++){await ctx.run(1000/30);if(i%60===0&&await ctx.ev(()=>window.viewer.walk.speed>.5))break}
       await ctx.cam({follow:{offset:[6,2.2,-5],look:[2,.8],smooth:.15},fov:50}); await ctx.settle(6)
     }},
-  {id:'p03',title:'骑电驴 翘头',dur:3,hour:15,ui:'none',params:{stunt:'1'},
+  {id:'p03',title:'骑电驴',dur:3,hour:15,ui:'none',params:{stunt:'1'},
     async setup(ctx){
-      await ctx.mount('bike',[-539,-95],'骑电动车')
+      await ctx.mount('bike',[-490,-67.7])
       await ctx.ev(()=>{const e=window.viewer.walk.ebike;e?.setPark?.(false,true);e?.setKickstand?.(false,true);e?.setGear?.(3)})
       await ctx.cam({follow:{offset:[1.5,1.3,-5.5],look:[1.5,.9],smooth:.25},fov:50})
-      await ctx.key('KeyW'); for(let i=0;i<45;i++)await ctx.run(1000/30)
+      for(let i=0;i<120;i++){await steer(ctx,RIDE,25);await ctx.run(1000/30)}
     },
-    // Straight line along the parked heading: steering during a wheelie tips it into a lowside.
-    async frame(ctx,f){if(f===12)await ctx.key('Space');if(f===48)await ctx.key('Space',false);if(f===90)await ctx.key('KeyW',false)}},
+    async frame(ctx,f){await steer(ctx,RIDE,25)}},
   {id:'p04',title:'开车跑出租',dur:3,hour:16,params:{solo:'1'},routes:[['**/api/**',r=>r.fulfill({status:404})]],
     async setup(ctx){
       await ctx.mount('car',[-433,-59],'开车')
@@ -137,9 +136,10 @@ export const shots = [
       await ctx.pump(()=>window.droneStart,'drone api',60000)
       await ctx.ev(()=>window.droneStart('fpv')); await ctx.pump(()=>document.body.dataset.drone==='rc','rc',30000)
       await ctx.ev(()=>window.droneChase({distance:5,height:1.6,side:1.2}))
-      await ctx.key('ArrowUp'); await ctx.tap('Space',1500); for(let i=0;i<30;i++)await ctx.run(1000/30)
+      await ctx.ev(()=>window.droneStep(0.1,20))
+      await ctx.key('ArrowUp')
     },
-    async frame(ctx,f){if(f===75){await ctx.key('ArrowUp',false);await ctx.key('KeyW')}}},
+    async frame(ctx,f){if(f===80){await ctx.key('ArrowUp',false);await ctx.key('KeyW')}await ctx.ev(()=>window.droneStep(1/30))}},
   {id:'p12',title:'直升机观光',dur:4,hour:16.5,ui:'none',params:{solo:'1'},
     routes:[['**/api/helicopter**',async r=>{
       const body=r.request().postDataJSON?.()??{}, now=await r.request().frame().evaluate(()=>Date.now()).catch(()=>Date.now())
@@ -154,8 +154,7 @@ export const shots = [
       await ctx.pump(()=>document.querySelector('.heli-prompt'),'heli prompt',60000)
       await ctx.click('.heli-prompt')
       await ctx.pump(()=>{const i=document.querySelector('.heli-panel input[value=dynamic]');if(i)i.checked=true;document.querySelector('.heli-confirm')?.click();return window.viewer.heli?.active},'heli active',60000)
-      await ctx.ev(()=>window.viewer.heli.seek(6,0,0))
-      for(let i=0;i<10;i++)await ctx.run(1000/30)
+      await ctx.pump(()=>document.body.dataset.helicopter==='ascend','ascend',60000,undefined,()=>document.body.dataset.helicopter)
     },
     async frame(ctx,f){if(f===0)await ctx.cam({follow:{offset:[22,7,9],look:[0,1.5],smooth:.08},fov:50})}},
   {id:'p13',title:'相机拍照',dur:3,hour:17,css:'.photo-bar{opacity:1}',
@@ -165,12 +164,13 @@ export const shots = [
       await ctx.tap('Digit2'); await ctx.pump(()=>window.viewer.walk.handAnchor?.().children.some(c=>/^camera/.test(c.name)),'camera in hand',30000)
       await ctx.ev(()=>document.querySelector('.dock-photo')?.click()); await ctx.pump(()=>document.body.dataset.photo==='on','photo mode',30000)
       await ctx.click('[data-group=filter] [data-v="3"]')
+      await ctx.cam({rel:[4.5,1.6,3.5],look:[-855,158,1104],fov:50})
     },
     async frame(ctx,f){if(f===80)await ctx.click('.photo-shutter')}},
   {id:'p14',title:'升旗敬礼',dur:3,hour:8,ui:'none',routes:[['**/national-anthem*',r=>r.abort()]],
     async setup(ctx){
       await ctx.walkTo(-866,226,0)
-      await ctx.pump(()=>{for(const s of ['.coach.in .coach-skip','.spot-card.show .card-close'])document.querySelector(s)?.click();return window.viewer.flag?.probe().button},'flag button',90000,undefined,()=>({flag:window.viewer.flag?.probe?.(),pos:window.viewer.walk.position,overlay:[...document.querySelectorAll('dialog[open],.shop-overlay.show,.fx-drawer:not([hidden])')].map(e=>e.className)}))
+      await ctx.pump(()=>{for(const s of ['.coach.in .coach-skip','.spot-card.show .card-close'])document.querySelector(s)?.click();document.body.removeAttribute('data-home');return window.viewer.flag?.probe().button},'flag button',90000,undefined,()=>({flag:window.viewer.flag?.probe?.(),pos:window.viewer.walk.position,overlay:[...document.querySelectorAll('dialog[open],.shop-overlay.show,.fx-drawer:not([hidden])')].map(e=>e.className),body:{...document.body.dataset},home:document.body.hasAttribute('data-home'),veh:window.viewer.walk.vehicle}))
       await ctx.click('.ceremony-action')
       await ctx.ev(()=>window.viewer.walk.emote.play(7))
       for(let i=0;i<30;i++)await ctx.run(1000/30)
