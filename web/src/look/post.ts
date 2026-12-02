@@ -7,6 +7,8 @@ import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
 import {isRendererContextLost} from '../shader-warmup'
+import {breadcrumb} from '../sentry'
+import {createHighAttach} from './high-attach'
 
 export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
@@ -49,16 +51,26 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   const saturation=new HueSaturationEffect(), contrast=new BrightnessContrastEffect()
   const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
-  let high:ReturnType<typeof import('./gfx-high').highEffects>|undefined
+  type High=ReturnType<typeof import('./gfx-high').highEffects>
+  // Chunk may resolve during a WebGL context loss; addPass() would then throw (IDOK-784).
+  const highAttach=createHighAttach<High,EffectPass>({
+    composer,
+    contextLost:()=>isRendererContextLost(renderer),
+    passes:loaded=>[[loaded.rays,()=>composer.passes.indexOf(glow)],[loaded.focus,()=>composer.passes.indexOf(aa)]],
+    onDeferred(){breadcrumb('gfx',{event:'high_deferred_context_lost'})},
+    onAttached(){breadcrumb('gfx',{event:'high_attached'})},
+    onFailed(error){
+      console.warn('High effects unavailable',error)
+      breadcrumb('gfx',{event:'high_attach_failed',message:error instanceof Error?error.message:String(error)})
+      dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'高画质光影没能加载，已保持基础画质',ms:4200}}))
+    },
+  })
   const highLoader=createGuardedChunkLoader({
     async load(){
       const mod=await import('./gfx-high')
       return assertModuleExports<typeof import('./gfx-high')>(mod,'./gfx-high',['highEffects']).highEffects(light,camera)
     },
-    onLoaded(loaded){
-      high=loaded
-      composer.addPass(high.rays,composer.passes.indexOf(glow));composer.addPass(high.focus,composer.passes.indexOf(aa))
-    },
+    onLoaded(loaded){highAttach.offer(loaded)},
     onChunkError(error){
       void recoverFromChunkError(error,{force:true})
     },
@@ -79,7 +91,8 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       try{renderer.render(scene,camera)}finally{renderer.toneMapping=THREE.NoToneMapping}
       return 0
     }
-    if(quality==='high')highLoader.maybeLoad()
+    if(quality==='high'&&!highLoader.maybeLoad())highAttach.attach()
+    const high=highAttach.high
     if(lastTier!==quality){
       lastTier=quality;ao.configuration.halfRes=quality!=='high';ao.setQualityMode(quality==='high'?'Low':'Performance')
       if(quality==='low'){ao.configuration.aoSamples=4;ao.configuration.denoiseIterations=1}

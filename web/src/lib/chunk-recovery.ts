@@ -181,7 +181,13 @@ export function createGuardedChunkLoader<T>(options: {
       void options.load().then(
         value => {
           state = 'loaded'
-          options.onLoaded(value)
+          try {
+            options.onLoaded(value)
+          } catch (error) {
+            // A throwing onLoaded must not become an unhandled rejection (IDOK-784).
+            state = 'failed'
+            options.onError?.(error)
+          }
         },
         error => {
           state = 'failed'

@@ -228,3 +228,84 @@ test('FRONTEND-3 root cause: update-check.ts must NOT preventDefault() on vite:p
   const block = src.slice(idx, idx + 320)
   assert.equal(/\bevent\.preventDefault\s*\(/.test(block), false, 'vite:preloadError listener must not call event.preventDefault()')
 })
+
+test('IDOK-784: createGuardedChunkLoader routes a throwing onLoaded to onError instead of an unhandled rejection', async () => {
+  const errors = []
+  const boom = new TypeError("null is not an object (evaluating 'a.getContext().getContextAttributes().alpha')")
+  const loader = createGuardedChunkLoader({
+    async load() { return 1 },
+    onLoaded() { throw boom },
+    onError(err) { errors.push(err) },
+  })
+  loader.maybeLoad()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(loader.state, 'failed')
+  assert.deepEqual(errors, [boom])
+})
+
+test('IDOK-784: gfx-high passes are parked during WebGL context loss and attached after restore', async () => {
+  const { createHighAttach } = await import('../web/src/look/high-attach.ts')
+  let lost = true
+  const passes = ['scene', 'glow', 'aa']
+  const composer = {
+    addPass(pass, index) {
+      // postprocessing reads getContextAttributes().alpha here; it is null while the context is lost.
+      if (lost) throw new TypeError("null is not an object (evaluating 'a.getContext().getContextAttributes().alpha')")
+      passes.splice(index, 0, pass)
+    },
+    removePass(pass) { passes.splice(passes.indexOf(pass), 1) },
+  }
+  const events = []
+  const attach = createHighAttach({
+    composer,
+    contextLost: () => lost,
+    passes: loaded => [[loaded.rays, () => passes.indexOf('glow')], [loaded.focus, () => passes.indexOf('aa')]],
+    onDeferred: () => events.push('deferred'),
+    onAttached: () => events.push('attached'),
+    onFailed: () => events.push('failed'),
+  })
+  const high = { rays: 'rays', focus: 'focus' }
+  assert.doesNotThrow(() => attach.offer(high))
+  assert.equal(attach.high, undefined)
+  assert.equal(attach.pending, true)
+  for (let frame = 0; frame < 5; frame++) assert.equal(attach.attach(), undefined)
+  assert.deepEqual(events, ['deferred'])
+  assert.deepEqual(passes, ['scene', 'glow', 'aa'])
+
+  lost = false // webglcontextrestored → render loop resumes → next frame attaches
+  assert.equal(attach.attach(), high)
+  assert.deepEqual(passes, ['scene', 'rays', 'glow', 'focus', 'aa'])
+  assert.deepEqual(events, ['deferred', 'attached'])
+  attach.attach()
+  assert.deepEqual(passes, ['scene', 'rays', 'glow', 'focus', 'aa'])
+})
+
+test('IDOK-784: a failing attach rolls back partial passes and stays on the base tier', async () => {
+  const { createHighAttach } = await import('../web/src/look/high-attach.ts')
+  const passes = ['glow', 'aa']
+  const composer = {
+    addPass(pass, index) { if (pass === 'focus') throw new Error('boom'); passes.splice(index, 0, pass) },
+    removePass(pass) { passes.splice(passes.indexOf(pass), 1) },
+  }
+  const failures = []
+  const attach = createHighAttach({
+    composer,
+    contextLost: () => false,
+    passes: loaded => [[loaded.rays, () => passes.indexOf('glow')], [loaded.focus, () => passes.indexOf('aa')]],
+    onFailed: err => failures.push(err.message),
+  })
+  attach.offer({ rays: 'rays', focus: 'focus' })
+  assert.equal(attach.high, undefined)
+  assert.equal(attach.failed, true)
+  assert.deepEqual(passes, ['glow', 'aa'])
+  assert.deepEqual(failures, ['boom'])
+  attach.attach()
+  assert.deepEqual(failures, ['boom'])
+})
+
+test('IDOK-784: post.ts guards gfx-high attach with the renderer context-loss check', () => {
+  const src = readFileSync(new URL('../web/src/look/post.ts', import.meta.url), 'utf8')
+  assert.ok(src.includes('createHighAttach<'))
+  assert.ok(src.includes('contextLost:()=>isRendererContextLost(renderer)'))
+  assert.equal(/onLoaded\([^)]*\)\{[^}]*composer\.addPass/.test(src), false)
+})
