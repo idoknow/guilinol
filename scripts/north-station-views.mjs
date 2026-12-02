@@ -61,7 +61,7 @@ try {
           batches:Object.fromEntries(Object.entries(counts).map(([kind,count])=>[kind,count/12])),eye:view.camera.position.toArray()}
       }finally{restore.forEach(undo=>undo())}
     },name))
-    await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
+    if(!process.env.METRICS_ONLY)await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
   }
   await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
   if(phase==='after'){

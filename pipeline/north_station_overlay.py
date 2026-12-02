@@ -15,6 +15,7 @@ sys.path.insert(0,str(Path(__file__).parent/'landmarks'))
 from guilin_north_station import BORES, CENTER, NAME
 from landmarks.world_surface import Surface
 from north_station_paving import COURT, bake
+from north_station_traffic import bake as bake_traffic
 from road_tunnels import clear_approach_paving, corridor_underpasses
 
 BASE_MANIFEST = '53603ab0cc5b7be725ae9a894ba1b8cf3a80be6e4aa23ad21bcdf235e393b2fc'
@@ -84,10 +85,11 @@ def overlay(base, output):
     if buildings != 9:
         raise ValueError(f'Expected nine station pieces, found {buildings}')
     tunnels = corridor_underpasses(bounds,height)
-    if {row['way'] for row in tunnels} != set(BORES):
+    if {row['stationBore'] for row in tunnels} != set(BORES) or len(tunnels)!=6:
         raise ValueError('Unexpected underpasses')
     bake(output,{**manifest,'chunks':affected},json.loads((ROOT/'pipeline/palette.json').read_bytes()))
-    clear_approach_paving(output,affected,tunnels)
+    clear_approach_paving(output,manifest['chunks'],tunnels)
+    bake_traffic(output/'roads',tunnels)
     manifest['tunnels'].extend(tunnels)
     model = ROOT/'public/landmarks'/f'{NAME}.glb'
     manifest['landmarks'].append(dict(id=NAME,name='桂林北站',position=[CENTER[0],round(height(*CENTER),2),CENTER[1]],
