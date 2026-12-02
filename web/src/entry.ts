@@ -47,6 +47,7 @@ const loadEngine = () =>
 let started = false
 
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
+import {finishEntry,traceEntry,traceMark} from './entry-trace'
 const title = home((mode,online) => {
   if (!started && !entering) fullscreenOnEntry()
   void enter(mode,true,online)
@@ -60,6 +61,7 @@ let entering = false
 async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEnabled()) {
   if (entering) return
   entering = true
+  traceEntry(mode)
   const previous=getPlayMode(),initial=!started,controller=new AbortController()
   const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
@@ -91,7 +93,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       const cancelButton=document.querySelector<HTMLButtonElement>('.ld-cancel')!;cancelButton.onclick=cancel
       cancelTimer=window.setTimeout(()=>cancelButton.hidden=false,15000)
     }else cover=veil(creator?'正在进入桂林':'正在切换模式',{onCancel:cancel})
-    main=await loadEngine();clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
+    main=await loadEngine();traceMark('engine');clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     main.setTitleTransition({signal:controller.signal,view:cover,cancel})
     controller.signal.throwIfAborted()
     if(started&&changed)main.leaveLocation()
@@ -101,7 +103,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     if(started&&changed&&previous===mode)await main.enterLocation()
     controller.signal.throwIfAborted()
     title.close()
-    if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false)}
+    if(started){if(creator)await main.spawnCreatedCharacter();main.setPaused(false);finishEntry()}
     else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true}
     if(!initial&&online&&remember&&changed){
       cover?.progress(.95,'正在连接联机服务…')
