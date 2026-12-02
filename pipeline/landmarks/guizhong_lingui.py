@@ -367,7 +367,7 @@ def gate_sign(b, campus, poly, top):
     yaw = math.atan2(out[0], out[1])
     prev = b.pose
     b.pose = (p.x + out[0] * 0.05, 0.0, p.y + out[1] * 0.05, yaw)
-    b.sign_board(0.0, top - 0.3, 0.0, 9.0, 1.5, 'gz_gate', backing=None, depth=0)
+    b.sign_board(0.0, top - 1.45, 0.0, 9.0, 1.5, 'gz_gate', backing='dark_stone', depth=0.12)  # hangs below the 0.6 m fascia
     b.pose = prev
 
 
