@@ -111,6 +111,20 @@ export const mapLandmarks: MapLandmark[] = [
     z: 6982,
   },
   {
+    // IDOK-758：坐标是东南门外广场（门外 20 m，在安静区外扩 5 m 之外），搜索后传送先落在门外，再步行进校。
+    id: 'guizhong-lingui',
+    name: '桂林中学·临桂校区',
+    short: '桂中临桂',
+    glyph: '学',
+    kind: 'campus',
+    region: '临桂',
+    tier: 2,
+    sub: '桂林中学新校区 · 穹顶体育馆',
+    keywords: '桂中临桂校区桂林中学',
+    x: -15469,
+    z: 1921,
+  },
+  {
     id: 'glmu-lingui',
     name: '桂林医科大学（临桂）',
     short: '桂医临桂',

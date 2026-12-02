@@ -23,9 +23,9 @@ const commerce = await import('../web/src/game/commerce')
 const {MissionRunnerEngine} = await import('../web/src/game/missions')
 
 // ---------------------------------------------------------------------------
-// 1. Quiet Zones & Static Mission Audit (all 25 Guilin campuses + 5m buffer)
+// 1. Quiet Zones & Static Mission Audit (all 26 Guilin campuses + 5m buffer)
 // ---------------------------------------------------------------------------
-assert.equal(QUIET_ZONES.length, 25, `expected 25 quiet zones, got ${QUIET_ZONES.length}`)
+assert.equal(QUIET_ZONES.length, 26, `expected 26 quiet zones, got ${QUIET_ZONES.length}`)
 assert.ok(QUIET_ZONES.some(z => z.id === 'libin_middle'), 'libin_middle must be included')
 assert.ok(QUIET_ZONES.some(z => z.id === 'guilin_middle'), 'guilin_middle must be included')
 assert.ok(QUIET_ZONES.some(z => z.id === 'glmu_dongcheng'), 'glmu_dongcheng must be included')
