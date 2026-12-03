@@ -25,7 +25,7 @@ try {
   const page=await browser.newPage({viewport:{width:800,height:480},serviceWorkers:'block'})
   await page.addInitScript(glHookScript)
   const token=Buffer.from(JSON.stringify({mode:'fly',x:-140,y:167,z:-5726,lon:110.2986,lat:25.3318,yaw:90,pitch:0,fov:65,alt:167,heading:0,target:null,landmark_id:null,build:'0'.repeat(40)})).toString('base64url')
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&radius=384&flow=0&view=${token}`,{waitUntil:'domcontentloaded'})
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&gfx=mid&radius=384&flow=0&view=${token}`,{waitUntil:'domcontentloaded'})
   await page.waitForFunction(()=>window.viewer?.stats.readyMs>0,null,{timeout:90000})
   await page.addStyleTag({content:'body * {visibility:hidden!important} canvas {visibility:visible!important} .minimap{display:none!important}'})
   const metrics=[]
