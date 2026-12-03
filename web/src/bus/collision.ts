@@ -289,6 +289,28 @@ const _inspectPedestrian = (ped: Solid): void => {
   }
 }
 
+/**
+ * IDOK-802: the forward probe starts at the front bumper, so a bus whose body already overlaps ours (another route
+ * merging in at a shared junction, or spawned on the same stretch) is never inside it and the two drove through each
+ * other. Whoever has the other's centre ahead of it, or the greater id on an exact tie, must stop until they part.
+ */
+const _inspectBodyOverlap = (busId: string, pose: TrafficProbePoint, solid: Solid): void => {
+  if (Math.abs(solid.y - _curPoseY) > 3.2) return
+  const dx = solid.x - pose.x
+  const dz = solid.z - pose.z
+  const ahead = dx * pose.ux + dz * pose.uz
+  if (ahead < -1e-3 || (ahead <= 1e-3 && (solid.busId ?? '') > busId)) return
+  const depth = busObbDepth(
+    pose.x, pose.z, Math.atan2(pose.ux, pose.uz),
+    solid.x, solid.z, solid.yaw, solid.halfWidth, solid.halfLength,
+  )
+  if (depth > 0.02) {
+    _curMinGap = 0
+    _curBlocker = null
+    _curUnattended = null
+  }
+}
+
 export function probeAheadTrafficDistance(
   busId: string,
   pose: TrafficProbePoint,
@@ -359,6 +381,7 @@ export function probeAheadTrafficDistance(
     const s = active[i]
     if (s.busId === busId) continue
     _inspectVehicleOrBus(s)
+    _inspectBodyOverlap(busId, pose, s)
   }
 
   // (TS narrows the module-level `let` to null here; the probe callbacks above assign it.)

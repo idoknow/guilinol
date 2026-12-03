@@ -87,3 +87,24 @@ test('the reported case: a scooter in front of the turning bus moves out of its 
   assert.ok(!r.faded,'scooter faded out')
   assert.ok(r.longestStand<=10,`bus stood ${r.longestStand.toFixed(1)} s`)
 })
+
+// IDOK-802: buses of two routes that join the same street (11路 and 2路 at 十字街) must not drive through each other.
+test('two buses whose bodies overlap on a shared street part instead of driving through each other',()=>{
+  clearBusSolids();clearRegisteredBusSolids()
+  const mk=(id,s,speed)=>{
+    const bus={id,routeId:id,polyline:new BusRoutePolyline({id,points:POINTS,stops:[],signals:[]}),s,speed,motion:'cruising',atStopIndex:-1,pose:createPolylineSample(),trafficStuckSec:0}
+    bus.polyline.sample(bus.s,bus.pose);syncBusSolid(bus,0);return bus
+  }
+  // 'merging' joins level with 'main' (centres 3 m apart), as a bus turning in from a side street does.
+  const main=mk('bus-11-0',60,6),merging=mk('bus-2-0',57,6)
+  let worstAfter=0
+  for(let tick=0;tick<30/DT;tick++){
+    stepBus(merging);stepBus(main)
+    if(tick>12/DT){
+      const body=bus=>({x:bus.pose.x,z:bus.pose.z,yaw:bus.pose.yaw,halfWidth:BUS_HALF_WIDTH_M,halfLength:BUS_HALF_LENGTH_M})
+      const a=body(main),b=body(merging)
+      worstAfter=Math.max(worstAfter,overlap(a,b))
+    }
+  }
+  assert.ok(worstAfter<=.05,`buses still overlap by ${worstAfter.toFixed(2)} m after 12 s`)
+})
