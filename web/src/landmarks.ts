@@ -528,7 +528,7 @@ export function landmarkStream(
         if(!litApplied.has(material)){litApplied.add(material);if(!airportLook(material))nightLit(material)}
       }
     })
-    if(entry.id==='longmen_bridge')batchRiverBridgePaving(group,retired)
+    if(entry.id==='longmen_bridge'||entry.id==='lijiang_bridge')batchRiverBridgePaving(group,retired)
     // Release replaced paving/sidewalk textures & materials immediately instead of holding them until unload.
     const live=new Set<THREE.BufferGeometry|THREE.Material|THREE.Texture>()
     group.traverse(node=>{

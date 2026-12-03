@@ -1,4 +1,5 @@
 [
+  {"id":"lijiang_bridge","sideDeckWays":[[264940337,17.8],[264940338,17.8]],"name":"漓江桥","anchor":[110.29429758289604,25.26271745618319],"rotation":0,"model":"landmarks/lijiang_bridge.glb","collision":"mesh"},
   {"id":"longmen_bridge","positionFloat":true,"sideDeckWays":[[474001446,10.8],[474001447,10.8]],"name":"龙门大桥","anchor":[110.34035403880884,25.21890968943875],"rotation":0,"model":"landmarks/longmen_bridge.glb","collision":"mesh"},
   {"id":"chuanshan_gate","name":"穿山公园入口","anchor":[110.2994331,25.2571092],"rotation":0,"model":"landmarks/chuanshan_gate.glb","collision":"mesh"},
   {"id":"xiaodongjiang_bank","name":"小东江岸","anchor":[110.2980627677,25.2552563894],"rotation":0,"model":"landmarks/xiaodongjiang_bank.glb","collision":"mesh"},
