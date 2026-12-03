@@ -21,6 +21,8 @@
 
 ### 冻结帧开销（无新增模型 → 三个模型）
 
+另三张 `*-ref2.jpg` 用 Commons 2025-02-04 组的拍摄点作为平面对照：[入口 01](https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_01.jpg)、[水边 07](https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_07.jpg)、[园内望塔视点 15](https://commons.wikimedia.org/wiki/File:Chuanshan_Park_20250204_15.jpg)。坐标取 EXIF，朝向仍为估计，不主张视野与实拍严格重合。
+
 |机位|反射刷新|缓存反射|
 |---|---:|---:|
 |入口参考 / 近景|116→119 / 130→132|65→67 / 77→79|

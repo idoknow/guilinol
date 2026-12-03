@@ -23,7 +23,11 @@ try {
       ['bank-close',[-206,147.5,2716],[-192,146.5,2728],15,models[1]],
       ['tower',[-370,163,2780],[-474,198,2779],15,models[2]],
       ['tower-close',[-451,198,2786],[-474,199,2779],15,models[2]],
-      ['night',[-451,199,2786],[-474,200,2779],19,models[2]]]){
+      ['night',[-451,199,2786],[-474,200,2779],19,models[2]],
+      ['gate-ref2',[-80.33,152.61,2563.55],[-62,153.4,2528],15,models[0]],
+      ['bank-ref2',[-201.92,145.6,2638.30],[-191,146.5,2727],15,models[1]],
+      ['tower-ref2',[-137.30,151.18,2676.66],[-474,199,2779],15,models[2]]]){
+    if(name.endsWith('-ref2')!==(mode==='refs'))continue
     if(mode==='walk' && name!=='gate')continue
     await page.evaluate(([eye,look,hour])=>{viewer.camera.position.set(...eye);viewer.camera.lookAt(...look);viewer.clock.set(hour)},[eye,look,hour])
     await page.waitForFunction(id=>{const {stream,stats,camera,manifest}=viewer;return stats.loaded&&!stats.pending&&
@@ -52,7 +56,7 @@ try {
         }
       },models);console.log(JSON.stringify({name,pair}))
     }
-    if(mode==='pr')await page.screenshot({path:`${out}/${name}.jpg`,quality:85,timeout:180000})
+    if(mode==='pr'||mode==='refs')await page.screenshot({path:`${out}/${name}.jpg`,quality:85,timeout:180000})
     if(mode==='walk'){
       const start=await page.evaluate(()=>viewer.walkTo(-52.6,2524.5,0,'chuanshan'))
       if(!start)throw Error('Gate approach unavailable')
