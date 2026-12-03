@@ -1,21 +1,18 @@
-// 真实世界（桂林）：本机真实时间 + 实时天气（中国气象局，免 key / HTTPS / CORS 开放）。
+// 真实世界（桂林）：本机真实时间 + 实时天气（服务端统一拉取：小米 / 气象局 / 天气网）。
 //
 // 设计：
 //  - 桂林真实时间只依赖 Asia/Shanghai 时区（UTC+8）与本机时钟，离线可用；「1 游戏小时 : 1 现实分钟」是
 //    全服的确定性映射，真实时间模式则把时辰拨到桂林墙上钟点的小时（0..24），让晴雨与光照跟随现实。
-//  - 天气源只用国内可达的官方接口：weather.cma.cn（中国气象局）站号 57957 = 桂林。
-//    `/api/now/57957` 给实况（温度/湿度/风/降水/发布时间），`/api/weather/57957` 给逐日预报（昼夜天气文本）。
-//    实测：HTTPS、`Access-Control-Allow-Origin: *`、免 key、源站 0.1s，浏览器可直连。
-//    **不再使用境外源**：Open-Meteo 在国内 TLS 直接超时，wttr.in 属第三方且慢。
-//  - 纯函数（guilinHour / textToWeather / parseCma）可直接单测，无副作用。
+//  - 天气源全部由服务端拉取（server/weather.mjs）：小米天气为主、中国气象局为辅、中国天气网兜底。
+//    浏览器只请求 `/api/weather`，由服务端按「小米 → 气象局 → 天气网」组合，缺字段互相补齐。
+//    **不使用任何境外源**：Open-Meteo 在国内 TLS 直接超时，wttr.in 属第三方且慢。
+//  - 纯函数（guilinHour / textToWeather / parseWeatherApi）可直接单测，无副作用。
 
 import type {Weather} from './time'
 
-/** 桂林坐标 + 中国气象局站号（57957 桂林）。 */
+/** 桂林坐标（服务端按站号 57957 / 城市码 101300501 取数）。 */
 export const GUILIN = {latitude: 25.27, longitude: 110.29, timezone: 'Asia/Shanghai', station: '57957'} as const
 
-export const CMA_NOW_URL = `https://weather.cma.cn/api/now/${GUILIN.station}`
-export const CMA_DAILY_URL = `https://weather.cma.cn/api/weather/${GUILIN.station}`
 
 /** 缓存 10 分钟（实况本身 5–10 分钟一更）。 */
 const CACHE_MS = 10 * 60_000
@@ -42,7 +39,7 @@ export interface RealWeather {
   /** 数据时间（中国气象局给的「2026/12/03 20:55」）。 */
   observed: string | null
   /** 数据来源，用于界面署名。 */
-  source: 'cma' | 'xiaomi' | 'stale'
+  source: 'xiaomi' | 'cma' | 'weather.com.cn' | 'stale'
 }
 
 /**
@@ -90,62 +87,13 @@ export function windLabel(deg: number | null): string {
   return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8] + '风'
 }
 
-interface CmaNow {
-  data?: {
-    location?: {id?: string; name?: string}
-    now?: {
-      precipitation?: number; temperature?: number; pressure?: number; humidity?: number
-      windDirection?: string; windDirectionDegree?: number; windSpeed?: number; windScale?: string
-      feelst?: number
-    }
-    alarm?: unknown[]
-    lastUpdate?: string
-  }
-}
-interface CmaDaily {
-  data?: {
-    daily?: Array<{date?: string; high?: number; low?: number; dayText?: string; dayCode?: number
-      nightText?: string; nightCode?: number}>
-  }
-}
+/** 自家源站的天气接口：服务端按「小米 → 气象局 → 天气网」组合后统一返回。 */
+export const WEATHER_API_URL = '/api/weather'
 
 const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null
 const str = (v: unknown): string | null => typeof v === 'string' && v.trim() ? v.trim() : null
 
-/**
- * 组合中国气象局两份响应。`hour` 只用来决定取白昼还是夜间天气文本（6:00–18:00 算白天）。
- * 字段缺失时返回 null，交由调用方走缓存兜底。
- */
-export function parseCma(nowPayload: unknown, dailyPayload: unknown, hour = 12): RealWeather | null {
-  const now = (nowPayload as CmaNow)?.data
-  const current = now?.now
-  if (!current || typeof current !== 'object') return null
-  const daily = (dailyPayload as CmaDaily)?.data?.daily?.[0]
-  const day = hour >= 6 && hour < 18
-  const text = str(day ? daily?.dayText : daily?.nightText) ?? str(daily?.dayText) ?? str(daily?.nightText)
-  const code = num(day ? daily?.dayCode : daily?.nightCode) ?? num(daily?.dayCode)
-  const precip = num(current.precipitation)
-  const temp = num(current.temperature)
-  if (temp === null && text === null) return null
-  const speed = num(current.windSpeed)
-  return {
-    category: textToWeather(text, precip),
-    code, text,
-    temp,
-    humidity: num(current.humidity),
-    // 中国气象局的 windSpeed 是 m/s，界面统一按 km/h 展示。
-    wind: speed === null ? null : Math.round(speed * 3.6),
-    windDir: num(current.windDirectionDegree),
-    precip,
-    observed: str(now?.lastUpdate) ?? null,
-    source: 'cma',
-  }
-}
-
-/** 自家源站的天气接口：中国气象局优先、小米天气兜底，服务端 10 分钟缓存。 */
-export const WEATHER_API_URL = '/api/weather'
-
-/** 解析自家源站返回；字段不合规时返回 null，让调用方退回浏览器直连中国气象局。 */
+/** 解析源站返回；字段不合规时返回 null，调用方保留上一次结果。 */
 export function parseWeatherApi(payload: unknown): RealWeather | null {
   if (!payload || typeof payload !== 'object') return null
   const src = payload as Partial<RealWeather> & {stale?: unknown}
@@ -164,12 +112,14 @@ export function parseWeatherApi(payload: unknown): RealWeather | null {
     windDir: num(src.windDir),
     precip: num(src.precip),
     observed: str(src.observed),
-    source: src.stale ? 'stale' : src.source === 'xiaomi' ? 'xiaomi' : 'cma',
+    source: src.stale ? 'stale'
+      : src.source === 'xiaomi' ? 'xiaomi'
+        : src.source === 'weather.com.cn' ? 'weather.com.cn' : 'cma',
   }
 }
 
 /**
- * 取一次桂林实时天气：中国气象局（实况 + 逐日并行），失败返回上一次结果（标 source:'stale'）。
+ * 取一次桂林实时天气：只打自家 `/api/weather`（服务端统一拉取并组合三个源），失败用上一次结果（标 stale）。
  * 带 10 分钟缓存 + 30 秒失败退避 —— 这个函数可以放心地每秒调用。
  */
 export function createGuilinWeather(fetchFn: typeof fetch = fetch) {
@@ -188,19 +138,11 @@ export function createGuilinWeather(fetchFn: typeof fetch = fetch) {
   }
 
   const refresh = async (): Promise<RealWeather | null> => {
-    // 优先走自家源站：小米天气没有 CORS，只能服务端代取；两边都挂在源站侧兜底。
+    // 统一由服务端拉取（小米为主、气象局为辅、天气网兜底），前端只认自家接口。
     try {
       const viaOrigin = parseWeatherApi(await get(WEATHER_API_URL))
       if (viaOrigin) { cached = viaOrigin; return viaOrigin }
-    } catch { /* 老版本服务端没有这个接口时，退回浏览器直连中国气象局 */ }
-    try {
-      const [nowPayload, dailyPayload] = await Promise.all([
-        get(CMA_NOW_URL),
-        get(CMA_DAILY_URL).catch(() => null),
-      ])
-      const parsed = parseCma(nowPayload, dailyPayload, guilinHour())
-      if (parsed) { cached = parsed; return parsed }
-    } catch { /* 保留上次结果 */ }
+    } catch { /* 服务端暂时不可用 → 用上一次结果 */ }
     return cached ? {...cached, source: 'stale'} : null
   }
 

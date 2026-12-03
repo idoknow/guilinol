@@ -1,25 +1,31 @@
-// 桂林实时天气：中国气象局（官方、免 key、CORS 开放）优先，小米天气兜底，服务端缓存 10 分钟。
+// 桂林实时天气：**小米天气为主，中国气象局为辅，中国天气网兜底**，全部由服务端统一拉取。
 //
-// 为什么要有这个接口：
-//  - 小米天气（weatherapi.market.xiaomi.com）**不发 Access-Control-Allow-Origin**，浏览器不能直连；
-//    它也没有正式开放文档，靠固定 appKey/sign，随时可能变，所以只能放在服务端当备份。
-//  - 中国气象局 weather.cma.cn 可以浏览器直连，但我们仍然从这里出一份，保证两种兜底都在服务端可控。
+// 为什么都在服务端：
+//  - 小米天气（weatherapi.market.xiaomi.com）不发 CORS 头，浏览器拿不到；且靠固定 appKey/sign。
+//  - 中国天气网（d1.weather.com.cn）只有 HTTP，且必须带 Referer —— HTTPS 页面直连会被混合内容拦。
+//  - 中国气象局（weather.cma.cn）虽然可以浏览器直连，但统一走服务端只有一个出口，便于缓存与降级。
 //
-// 站点：桂林站号 57957（weather.cma.cn/api/now/57957）。
+// 组合策略：小米 → 气象局 → 天气网，按顺序取**主**源；其余源只用来补缺失字段（比如小米不给降水量）。
+// 三个都挂时返回上一次缓存并标 stale，不把接口打成 500。
 
-const STATION = '57957'
+const STATION = '57957'                       // 中国气象局站号：57957 = 桂林
+const CITY_CODE = '101300501'                 // 中国天气网 / 小米的城市码：桂林
 const CMA_NOW = `https://weather.cma.cn/api/now/${STATION}`
 const CMA_DAILY = `https://weather.cma.cn/api/weather/${STATION}`
-/** 小米天气：locationKey 用中国天气网的城市码（weathercn:101300501 = 桂林）。 */
-const XIAOMI_URL = (ts) => 'https://weatherapi.market.xiaomi.com/wtr-v3/weather/all'
-  + '?latitude=25.27&longitude=110.29&locationKey=weathercn%3A101300501&days=2'
+const WCN_NOW = `http://d1.weather.com.cn/sk_2d/${CITY_CODE}.html`
+const WCN_DAILY = `http://d1.weather.com.cn/dingzhi/${CITY_CODE}.html`
+/** 小米天气：locationKey 用中国天气网的城市码。 */
+const xiaomiUrl = (ts) => 'https://weatherapi.market.xiaomi.com/wtr-v3/weather/all'
+  + '?latitude=25.27&longitude=110.29&locationKey=weathercn%3A' + CITY_CODE + '&days=2'
   + '&appKey=weather20151024&sign=zUFJoAR2ZVrDy1vF3D07&isGlobal=false&locale=zh_cn'
   + `&ts=${ts}`
 
 const CACHE_MS = 10 * 60_000
 const FETCH_MS = 5_000
+/** 中国天气网的接口要求带 Referer，否则 403。 */
+const WCN_HEADERS = {'referer': 'http://www.weather.com.cn/', 'user-agent': 'Mozilla/5.0 glol-weather'}
 
-/** 小米天气的天气代码 → 中文（沿用中国天气网的代码表）。 */
+/** 小米/中国天气网的天气代码 → 中文（中国天气网标准代码表）。 */
 const CODE_TEXT = {
   0: '晴', 1: '多云', 2: '阴', 3: '阵雨', 4: '雷阵雨', 5: '雷阵雨伴有冰雹', 6: '雨夹雪',
   7: '小雨', 8: '中雨', 9: '大雨', 10: '暴雨', 11: '大暴雨', 12: '特大暴雨',
@@ -42,34 +48,7 @@ export function textToCategory(text, precip = null) {
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
-/** 中国气象局：实况 + 逐日 → 统一结构（`hour` 决定取白昼还是夜间文本）。 */
-export function normalizeCma(nowPayload, dailyPayload, hour = 12) {
-  const data = nowPayload && typeof nowPayload === 'object' ? nowPayload.data : null
-  const current = data && typeof data === 'object' ? data.now : null
-  if (!current || typeof current !== 'object') return null
-  const daily = dailyPayload && typeof dailyPayload === 'object' && dailyPayload.data
-    ? (dailyPayload.data.daily || [])[0] : null
-  const day = hour >= 6 && hour < 18
-  const text = str(day ? daily?.dayText : daily?.nightText) ?? str(daily?.dayText) ?? str(daily?.nightText)
-  const precip = num(current.precipitation)
-  const temp = num(current.temperature)
-  if (temp === null && text === null) return null
-  const speed = num(current.windSpeed)
-  return {
-    source: 'cma',
-    category: textToCategory(text, precip),
-    text,
-    code: num(day ? daily?.dayCode : daily?.nightCode),
-    temp,
-    humidity: num(current.humidity),
-    wind: speed === null ? null : Math.round(speed * 3.6),
-    windDir: num(current.windDirectionDegree),
-    precip,
-    observed: str(data.lastUpdate) || null,
-  }
-}
-
-/** 小米天气：current + forecastDaily[0] → 统一结构。缺字段时返回 null。 */
+/** 小米天气：current + forecastDaily[0]。最新（约 5 分钟一更），字段最全。 */
 export function normalizeXiaomi(payload, hour = 12) {
   const current = payload && typeof payload === 'object' ? payload.current : null
   if (!current || typeof current !== 'object') return null
@@ -97,50 +76,126 @@ export function normalizeXiaomi(payload, hour = 12) {
   }
 }
 
+/** 中国气象局：实况 + 逐日。官方数据，但没有降水量以外的分钟级。 */
+export function normalizeCma(nowPayload, dailyPayload, hour = 12) {
+  const data = nowPayload && typeof nowPayload === 'object' ? nowPayload.data : null
+  const current = data && typeof data === 'object' ? data.now : null
+  if (!current || typeof current !== 'object') return null
+  const daily = dailyPayload && typeof dailyPayload === 'object' && dailyPayload.data
+    ? (dailyPayload.data.daily || [])[0] : null
+  const day = hour >= 6 && hour < 18
+  const text = str(day ? daily?.dayText : daily?.nightText) ?? str(daily?.dayText) ?? str(daily?.nightText)
+  const precip = num(current.precipitation)
+  const temp = num(current.temperature)
+  if (temp === null && text === null) return null
+  const speed = num(current.windSpeed)
+  return {
+    source: 'cma',
+    category: textToCategory(text, precip),
+    text,
+    code: num(day ? daily?.dayCode : daily?.nightCode),
+    temp,
+    humidity: num(current.humidity),
+    wind: speed === null ? null : Math.round(speed * 3.6),
+    windDir: num(current.windDirectionDegree),
+    precip,
+    observed: str(data.lastUpdate) || null,
+  }
+}
+
 /**
- * 天气服务：中国气象局 → 小米天气 → 上一次结果（source 标 stale）。
- * 缓存 10 分钟；并发请求合并；两个源都挂时继续返回旧数据，不把接口打成 500。
+ * 中国天气网：`sk_2d` 是 `var dataSK={...}`、`dingzhi` 是 `var cityDZ…={...}`，
+ * 都不是纯 JSON，得先截出花括号内容。
+ */
+export function parseWcnScript(body) {
+  if (typeof body !== 'string') return null
+  const match = /=\s*(\{[\s\S]*\})\s*;?\s*(?:var\s|$)/.exec(body)
+  const raw = match ? match[1] : null
+  if (!raw) return null
+  try { return JSON.parse(raw) } catch { return null }
+}
+
+export function normalizeWcn(nowBody, dailyBody, hour = 12) {
+  const now = parseWcnScript(nowBody)
+  if (!now || typeof now !== 'object') return null
+  const temp = Number(now.temp)
+  if (!Number.isFinite(temp)) return null
+  const daily = parseWcnScript(dailyBody)?.weatherinfo ?? null
+  const text = str(now.weather) ?? str(daily?.weather) ?? null
+  const wind = Number.parseFloat(String(now.wse ?? '').replace(/[^\d.]/g, ''))
+  return {
+    source: 'weather.com.cn',
+    category: textToCategory(text, Number(now.rain) || null),
+    text,
+    code: null,
+    temp,
+    humidity: Number.parseFloat(String(now.sd ?? '')) || null,
+    wind: Number.isFinite(wind) ? Math.round(wind) : null,
+    windDir: null,
+    precip: Number.isFinite(Number(now.rain)) ? Number(now.rain) : null,
+    observed: str(now.time) ? `${str(now.time)}` : null,
+  }
+}
+
+/** 用后备源补齐主源缺失的字段（主源已有的值不覆盖）。 */
+export function mergeWeather(primary, ...fallbacks) {
+  if (!primary) return null
+  const out = {...primary}
+  for (const fb of fallbacks) {
+    if (!fb) continue
+    for (const [key, value] of Object.entries(fb)) {
+      if (key === 'source') continue
+      if (out[key] === null || out[key] === undefined || out[key] === '') out[key] = value
+    }
+  }
+  return out
+}
+
+/**
+ * 天气服务：小米 → 气象局 → 天气网，取第一个成功的主源，其余补字段；全挂则返回上次缓存（stale）。
+ * 缓存 10 分钟；并发请求合并。
  */
 export function createWeatherService(fetchFn = fetch, clock = () => Date.now()) {
   let cached = null
   let cachedAt = 0
   let inFlight = null
 
-  const get = async (url) => {
+  const get = async (url, headers) => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), FETCH_MS)
     try {
-      const response = await fetchFn(url, { signal: controller.signal, headers: { 'user-agent': 'Mozilla/5.0 glol-weather' } })
+      const response = await fetchFn(url, { signal: controller.signal, headers: {'user-agent': 'Mozilla/5.0 glol-weather', ...headers} })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return await response.json()
+      return await response.text()
     } finally { clearTimeout(timer) }
   }
+  const getJson = async (url, headers) => JSON.parse(await get(url, headers))
 
   const refresh = async () => {
-    const hour = new Date(clock()).getUTCHours() + 8
-    try {
-      const [nowPayload, dailyPayload] = await Promise.all([
-        get(CMA_NOW),
-        get(CMA_DAILY).catch(() => null),
-      ])
-      const cma = normalizeCma(nowPayload, dailyPayload, hour % 24)
-      if (cma) return cma
-    } catch { /* 走小米 */ }
-    try {
-      const xiaomi = normalizeXiaomi(await get(XIAOMI_URL(Math.floor(clock() / 1000))), hour % 24)
-      if (xiaomi) return xiaomi
-    } catch { /* 用缓存 */ }
-    return null
+    const hour = (new Date(clock()).getUTCHours() + 8) % 24
+    // 三个源并行拉，先全部拿到，再按优先级组合。
+    const [xiaomi, cma, wcn] = await Promise.all([
+      getJson(xiaomiUrl(Math.floor(clock() / 1000))).then((p) => normalizeXiaomi(p, hour)).catch(() => null),
+      Promise.all([getJson(CMA_NOW).catch(() => null), getJson(CMA_DAILY).catch(() => null)])
+        .then(([now, daily]) => normalizeCma(now, daily, hour)).catch(() => null),
+      Promise.all([get(WCN_NOW, WCN_HEADERS).catch(() => null), get(WCN_DAILY, WCN_HEADERS).catch(() => null)])
+        .then(([now, daily]) => normalizeWcn(now, daily, hour)).catch(() => null),
+    ])
+    const primary = xiaomi || cma || wcn
+    if (!primary) return null
+    const merged = mergeWeather(primary, xiaomi, cma, wcn)
+    merged.sources = [xiaomi, cma, wcn].filter(Boolean).map((w) => w.source)
+    // 主源没给分类时用合并后的文本重算一次。
+    if (!merged.category) merged.category = textToCategory(merged.text, merged.precip)
+    return merged
   }
 
   return {
-    /** 返回 { ...weather, stale } —— stale 表示这次没取到新数据。 */
+    /** 返回 { ...weather, sources, stale }。 */
     async get() {
       const now = clock()
       if (cached && now - cachedAt < CACHE_MS) return { ...cached, stale: false }
-      if (!inFlight) {
-        inFlight = refresh().finally(() => { inFlight = null })
-      }
+      if (!inFlight) inFlight = refresh().finally(() => { inFlight = null })
       const fresh = await inFlight
       if (fresh) {
         cached = fresh
