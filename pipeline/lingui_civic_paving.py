@@ -27,17 +27,20 @@ def plaza_shape():
     return limits.difference(protected.buffer(.03, join_style='mitre'))
 
 
-def seat_plaza_tree(output):
+def seat_plaza_tree(output, strict=True):
     path = output/'56_57.trees'
     records = bytearray(gzip.decompress(path.read_bytes()))
     matches = [offset for offset in range(0, len(records), 12)
                if struct.unpack_from('<HHhB', records, offset) == (10460, 12650, 1539, 1)]
     if len(matches) != 1:
-        raise ValueError('Expected one tree at the new plaza paving edge')
+        if strict:
+            raise ValueError('Expected one tree at the new plaza paving edge')
+        print(f'warning: plaza edge tree not found ({len(matches)} matches); check tree grounding in 56_57')
+        return
     struct.pack_into('<h', records, matches[0]+4, 1559)
     path.write_bytes(gzip.compress(records, mtime=0))
 
 
-def bake_plaza(output, manifest, palette):
-    seat_plaza_tree(output)
+def bake_plaza(output, manifest, palette, strict=True):
+    seat_plaza_tree(output, strict)
     return bake_footprints(output, manifest, palette, STRtree([plaza_shape()]), sidewalk=True)

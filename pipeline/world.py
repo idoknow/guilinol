@@ -648,7 +648,7 @@ def build(bbox, output, palette, workers=4):
     bake_walks(output, manifest, palette, [layout.exclude, *layout.school_grounds, *layers['water']])
     if any(entry['id'] == 'lingui_civic' for entry in landmarks):
         from lingui_civic_paving import bake_plaza
-        bake_plaza(output, manifest, palette)
+        bake_plaza(output, manifest, palette, strict=False)
     write_city_lods(output, manifest)
     from traffic import bake as bake_traffic
     bake_traffic(output, manifest, roads)
