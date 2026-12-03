@@ -23,7 +23,7 @@ try{
     const pickup=[north[0],north[1],north[2],heading,0]
     const page=await browser.newPage({viewport:mobile?{width:844,height:390}:{width:800,height:480},hasTouch:mobile,isMobile:mobile,serviceWorkers:'block'})
     const diagnostics=[]
-    page.on('console',message=>{if(message.text().includes('walk:enter-failed'))diagnostics.push(message.text())})
+    page.on('console',message=>{if(/walk:(enter-failed|unsupported)/.test(message.text()))diagnostics.push(message.text())})
     try{
       if(mode==='car')await page.route(/\/world\/vehicles\.bin(?:\?|$)/,async route=>{
         const response=await route.fetch(),vehicles=JSON.parse(gunzipSync(await response.body()))

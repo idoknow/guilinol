@@ -3613,7 +3613,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(lm&&lm.y>=wellFloor-1.2)ground=lm
         }
       }
-      if(!ground||next.y-cfg.height/2<ground.y-3){if(place(safe.x,safe.z,'rescue'))resets++;break}
+      if((!ground||nextFoot<ground.y-3)&&rides?.car){
+        const priorFloor=tunnelFloor(manifest.tunnels,pos.x,pos.z,pos.y-cfg.height/2)
+        const target=boreFloor??priorFloor
+        if(target!==undefined&&Math.abs(nextFoot-target)<.2){
+          for(const [east,south] of [[0,0],[.08,0],[0,.08],[.12,0],[0,.12]]){
+            const support=sim.surface(next.x+east,next.z+south,'road',nextFoot+.5,1)
+            const opposite=sim.surface(next.x-east,next.z-south,'road',nextFoot+.5,1)
+            if(support&&opposite&&Math.max(Math.abs(support.y-target),Math.abs(opposite.y-target))<.08){ground=support;break}
+          }
+        }
+      }
+      if(!ground||nextFoot<ground.y-3){
+        if(verify)console.warn('walk:unsupported',JSON.stringify({x:next.x,z:next.z,foot:nextFoot,boreFloor,ground:ground?.y,hits:lastHits}))
+        if(place(safe.x,safe.z,'rescue'))resets++
+        break
+      }
       if(sim.wet(next.x,next.z)){
         const foot=next.y-cfg.height/2,deck=sim.surface(next.x,next.z,'deck')
         if(!deck||foot<deck.y-.35){
