@@ -53,6 +53,7 @@ import {ENGINE_SHARE,OPENING_SHARE,phaseProgress,phaseStep,stepReported} from '.
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
 import {recoverFromChunkError} from './ui/update-check'
+import {hideGraphicsLost, showGraphicsLost} from './ui/gl-lost'
 import {loadTiles} from './look/tiles'
 import {
   getCityUpgradeStats,
@@ -224,7 +225,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   let onResizeReady:(()=>void)|undefined
   let notifyToast:((text:string,ms?:number)=>void)|undefined
   let contextLostBanner: HTMLDivElement | null = null
-  const showContextLostBanner = (message = '画面上下文已中断，正在恢复…') => {
+  const showContextLostBanner = (message = '画面中断了，正在恢复…') => {
     if (contextLostBanner) {
       const span = contextLostBanner.querySelector('span')
       if (span) span.textContent = message
@@ -245,6 +246,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const hideContextLostBanner = () => {
     contextLostBanner?.remove()
     contextLostBanner = null
+    hideGraphicsLost()
   }
   const faultAllowed = import.meta.env.DEV || params.has('verify')
   const restoreTimeoutParam = faultAllowed ? Number(params.get('restoreTimeoutMs')) : NaN
@@ -260,10 +262,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     getQuality: () => readQuality(),
     getDpr: () => readDpr(),
     onDowngrade: (losses) => downgradeForContextLoss?.(losses) ?? false,
-    onBeforeReload: () => saveStateBeforeReload?.(),
+    onBeforeReload: () => {
+      showContextLostBanner('画面未能恢复，正在重新载入…')
+      saveStateBeforeReload?.()
+    },
     reload: () => location.reload(),
     onManualFallback: () => {
-      showContextLostBanner('画面未能自动恢复，请点击刷新')
+      hideContextLostBanner()
+      showGraphicsLost(() => {
+        saveStateBeforeReload?.()
+        location.reload()
+      })
     },
     onReport(report: WebGLRecoveryReport) {
       breadcrumb('webglRecovery', { ...report })
