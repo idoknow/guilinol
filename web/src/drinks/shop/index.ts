@@ -47,6 +47,8 @@ export {
   DRINKS_GRANITE_TILE_M,
   DRINKS_SUBWAY_TILE_M,
   DRINKS_EMISSIVE_TIERS,
+  DRINKS_SCULPT_SHADING_KEY,
+  aimDrinksSculptKey,
   type DrinksShopMaterialPack,
   type DrinksShopMaterialOptions,
   type DrinksPaletteSwatch,
@@ -90,10 +92,14 @@ export {
 
 export {
   buildDrinksShopMesh,
+  DRINKS_HOST_CANOPY_SLAB_M,
+  DRINKS_HOST_CANOPY_TOP_Y,
+  DRINKS_HERO_SIGN_SEAT_DEPTH_M,
   type DrinksCollider,
   type DrinksShopBuildOptions,
   type DrinksShopMetrics,
   type DrinksShopBuildResult,
   type DrinksShopFacadeSpec,
+  type DrinksHeroMascotSignSpec,
   type DrinksBox3DSpec,
 } from './mesh.ts'

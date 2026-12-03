@@ -4,19 +4,19 @@ import {AMBIENT_LAYER_IDS, type AmbientLayerId, type FootstepSurface} from './ty
 
 /**
  * Calibrated continuous bed gains (non-fatiguing headroom below e-bike, horn, helicopter and shop audio).
- * Target outdoor RMS sits around -26 .. -19 dBFS with zero sub-50 Hz mud.
+ * Levels are checked by scripts/ambient-mix.mjs (busy street about -36 dBFS RMS).
  */
 const BED_LEVELS = {
-  streetHum: 0.11,
-  streetMurmur: 0.095,
-  trafficWhoosh: 0.145,
-  trafficRumble: 0.09,
-  waterBody: 0.155,
-  waterRipple: 0.062,
-  rainSheet: 0.165,
-  rainShimmer: 0.055,
-  cricketChorusBase: 0.013,
-  cricketChorusDepth: 0.011,
+  streetHum: 0.0177,
+  streetMurmur: 0.0152,
+  trafficWhoosh: 0.0233,
+  trafficRumble: 0.0144,
+  waterBody: 0.0320,
+  waterRipple: 0.0128,
+  rainSheet: 0.0498,
+  rainShimmer: 0.0166,
+  cricketChorusBase: 0.0057,
+  cricketChorusDepth: 0.0048,
 } as const
 
 /**
@@ -24,10 +24,30 @@ const BED_LEVELS = {
  * Total persistent source count = 14 (leaves 10 slots inside the 24-voice cap for transient birds/crickets/footsteps).
  * Per-frame updates only touch AudioParam values — zero AudioNode allocations in steady state.
  */
-export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNode): ContinuousLayerGraph {
+export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNode, maxVoices = Infinity): ContinuousLayerGraph {
   const noiseBuffer = createPinkNoiseBuffer(ctx, 5.4, 20261130)
   const sources: AudioScheduledSourceNode[] = []
   const disposables: AudioNode[] = []
+  const stopAll = () => {
+    for (const s of sources) {
+      try {
+        s.stop()
+      } catch {
+        // already stopped
+      }
+    }
+    for (const n of disposables) {
+      try {
+        n.disconnect()
+      } catch {
+        // ignore
+      }
+    }
+  }
+  /** A layer is built whole or not at all, so a small explicit budget drops the last layers first. */
+  const fits = (voices: number) => sources.length + voices <= maxVoices
+
+  try {
   const trackNode = <T extends AudioNode>(node: T): T => {
     disposables.push(node)
     return node
@@ -83,7 +103,7 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
   }
 
   // 1) Street ambience: warm urban air hum + gently breathing distant crowd murmur (3 voices)
-  {
+  if (fits(3)) {
     const humSrc = startNoiseLoop(0.15)
     const humHp = trackNode(ctx.createBiquadFilter())
     humHp.type = 'highpass'
@@ -117,7 +137,7 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
   trafficBandFilter.type = 'bandpass'
   trafficBandFilter.frequency.value = 360
   trafficBandFilter.Q.value = 0.85
-  {
+  if (fits(3)) {
     const whooshSrc = startNoiseLoop(2.35)
     const whooshGain = trackNode(ctx.createGain())
     whooshGain.gain.value = BED_LEVELS.trafficWhoosh
@@ -143,7 +163,7 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
   }
 
   // 3) Water bed: calm Lijiang/lake flow body + silky wind-ripple shimmer (4 voices)
-  {
+  if (fits(4)) {
     const flowSrc = startNoiseLoop(3.15)
     const flowBp = trackNode(ctx.createBiquadFilter())
     flowBp.type = 'bandpass'
@@ -170,7 +190,7 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
   }
 
   // 4) Rain bed: soft steady rain sheet + fine drizzle high texture (2 voices)
-  {
+  if (fits(2)) {
     const sheetSrc = startNoiseLoop(0.95)
     const sheetBp = trackNode(ctx.createBiquadFilter())
     sheetBp.type = 'bandpass'
@@ -199,7 +219,7 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
   }
 
   // 5) Night cricket chorus: subtle distant 26 Hz pulsed nocturnal shimmer (2 voices)
-  {
+  if (fits(2)) {
     const carrier = trackSrc(ctx.createOscillator())
     carrier.type = 'sine'
     carrier.frequency.value = 4280
@@ -223,30 +243,19 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
     envDuckGain,
     trafficBandFilter,
     noiseBuffer,
-    stopAll() {
-      for (const s of sources) {
-        try {
-          s.stop()
-        } catch {
-          // already stopped
-        }
-      }
-      for (const n of disposables) {
-        try {
-          n.disconnect()
-        } catch {
-          // ignore
-        }
-      }
-    },
+    stopAll,
+  }
+  } catch (error) {
+    stopAll()
+    throw error
   }
 }
 
 function attachCleanup(
-  primary: AudioScheduledSourceNode,
+  sources: AudioScheduledSourceNode[],
   nodes: AudioNode[],
   onEnded: () => void,
-): void {
+): () => void {
   let released = false
   const cleanup = () => {
     if (released) return
@@ -260,7 +269,17 @@ function attachCleanup(
       }
     }
   }
-  primary.onended = cleanup
+  sources[0].onended = cleanup
+  return () => {
+    for (const source of sources) {
+      try {
+        source.stop()
+      } catch {
+        // already stopped
+      }
+    }
+    cleanup()
+  }
 }
 
 /**
@@ -270,7 +289,7 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
   spawnBird(ctx, dest, now, rng, gainScale, onEnded) {
     const motif = Math.floor(rng() * 4)
     const pitch = 0.88 + rng() * 0.26
-    const level = (0.058 + rng() * 0.036) * gainScale
+    const level = (0.0265 + rng() * 0.005) * gainScale
     const osc = ctx.createOscillator()
     const env = ctx.createGain()
     const filter = ctx.createBiquadFilter()
@@ -329,14 +348,14 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     env.connect(dest)
     osc.start(now)
     osc.stop(now + totalDur + 0.02)
-    attachCleanup(osc, [osc, filter, env], onEnded)
-    return {voices: 1, durationSec: totalDur + 0.02}
+    const stop = attachCleanup([osc], [osc, filter, env], onEnded)
+    return {voices: 1, durationSec: totalDur + 0.02, stop}
   },
 
   spawnCricketChirp(ctx, dest, now, rng, gainScale, onEnded) {
     const pulses = 3 + (rng() > 0.55 ? 1 : 0)
     const freq = 4120 + rng() * 580
-    const level = (0.032 + rng() * 0.022) * gainScale
+    const level = (0.019 + rng() * 0.013) * gainScale
     const osc = ctx.createOscillator()
     const env = ctx.createGain()
     osc.type = 'sine'
@@ -354,8 +373,8 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     env.connect(dest)
     osc.start(now)
     osc.stop(now + totalDur)
-    attachCleanup(osc, [osc, env], onEnded)
-    return {voices: 1, durationSec: totalDur}
+    const stop = attachCleanup([osc], [osc, env], onEnded)
+    return {voices: 1, durationSec: totalDur, stop}
   },
 
   spawnFootstep(ctx, dest, noiseBuf, now, surface, running, leftFoot, rng, onEnded) {
@@ -469,11 +488,11 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     scuffSrc.start(now, offset)
     scuffSrc.stop(now + dur + 0.015)
 
-    attachCleanup(
-      scuffSrc,
+    const stop = attachCleanup(
+      [scuffSrc, bodyOsc],
       [bodyOsc, bodyFilter, bodyGain, scuffSrc, scuffFilter, scuffGain, stepGain],
       onEnded,
     )
-    return {voices: 2, durationSec: dur + 0.015}
+    return {voices: 2, durationSec: dur + 0.015, stop}
   },
 }

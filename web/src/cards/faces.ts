@@ -142,14 +142,18 @@ const cache = new Map<string, HTMLCanvasElement>()
 const urls = new Map<string, string>()
 const faceKey = (game: CardGameId, c: CardView): string => `${game}:${c.suit ?? ''}:${c.rank}:${c.label}`
 
-export function faceCanvas(game: CardGameId, c: CardView): HTMLCanvasElement {
-  const key = faceKey(game, c)
+/** scale>1 画高清版（3D 牌桌用），绘制坐标不变。 */
+export function faceCanvas(game: CardGameId, c: CardView, scale = 1): HTMLCanvasElement {
+  const key = `${faceKey(game, c)}@${scale}`
   let canvas = cache.get(key)
   if (canvas) return canvas
   const [w, h] = FACE_SIZE[game]
   canvas = document.createElement('canvas')
-  canvas.width = w; canvas.height = h
-  const g = canvas.getContext('2d')!
+  canvas.width = w * scale; canvas.height = h * scale
+  const g = canvas.getContext('2d')
+  // 手机画布内存吃紧时拿不到 2D 上下文：给张空白牌、不进缓存，下次再试。
+  if (!g) return canvas
+  g.scale(scale, scale)
   g.fillStyle = '#fdf9ec'
   g.fillRect(0, 0, w, h)
   if (c.label) (game === 'mahjong' ? mahjong : game === 'zipai' ? zipai : poker)(g, c, w, h)
@@ -157,14 +161,17 @@ export function faceCanvas(game: CardGameId, c: CardView): HTMLCanvasElement {
   return canvas
 }
 
-export function backCanvas(game: CardGameId): HTMLCanvasElement {
-  const key = `${game}:back`
+export function backCanvas(game: CardGameId, scale = 1): HTMLCanvasElement {
+  const key = `${game}:back@${scale}`
   let canvas = cache.get(key)
   if (canvas) return canvas
   const [w, h] = FACE_SIZE[game]
   canvas = document.createElement('canvas')
-  canvas.width = w; canvas.height = h
-  const g = canvas.getContext('2d')!
+  canvas.width = w * scale; canvas.height = h * scale
+  const g = canvas.getContext('2d')
+  // 手机画布内存吃紧时拿不到 2D 上下文：给张空白牌、不进缓存，下次再试。
+  if (!g) return canvas
+  g.scale(scale, scale)
   g.fillStyle = game === 'doudizhu' ? '#24508a' : game === 'zipai' ? '#9c2f27' : '#1f7a5c'
   g.fillRect(0, 0, w, h)
   if (game !== 'mahjong') {
@@ -189,6 +196,18 @@ export function faceUrl(game: CardGameId, c: CardView): string {
   let url = urls.get(key)
   if (!url) { url = faceCanvas(game, c).toDataURL(); urls.set(key, url) }
   return url
+}
+
+const escape = (s: string): string => s.replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch] ?? ch))
+
+/** 一张立体牌；默认带 attrs 时是可点的按钮，传 clickable=false 可保持展示标签并保留 data-* 属性。 */
+export function faceHtml(game: CardGameId, c: CardView, extra = '', attrs = '', clickable = !!attrs): string {
+  const tag = clickable ? 'button' : 'span'
+  const role = clickable
+    ? `type="button" aria-pressed="${extra.split(/\s+/).includes('on') ? 'true' : 'false'}"`
+    : 'role="img"'
+  const extraAttrs = attrs ? ` ${attrs}` : ''
+  return `<${tag} ${role} class="cd-card cd-face cd-k-${game}${extra}"${extraAttrs} aria-label="${escape(c.label + (c.sub ?? ''))}" style="--face:url(${faceUrl(game, c)})"></${tag}>`
 }
 
 /** 面板打开时等字体就绪，避免先画成默认字体。 */

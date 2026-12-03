@@ -11,7 +11,10 @@ export function isRendererContextLost(renderer:WebGLRenderer|null|undefined):boo
   if(!renderer||typeof renderer.getContext!=='function')return false
   try{
     const gl=renderer.getContext()
-    return Boolean(gl&&typeof gl.isContextLost==='function'&&gl.isContextLost())
+    if(!gl)return true
+    if(typeof gl.isContextLost==='function'&&gl.isContextLost())return true
+    if(typeof gl.getContextAttributes==='function'&&gl.getContextAttributes()===null)return true
+    return false
   }catch{
     return true
   }
@@ -28,7 +31,7 @@ export interface WebGLContextGuard{
 
 export function createWebGLContextGuard(
   renderer:Pick<WebGLRenderer,'domElement'|'setAnimationLoop'|'getContext'>,
-  hooks:{onLost?:()=>void;onRestored?:()=>void}={},
+  hooks:{onLost?:()=>void;onRestored?:(hasLoop:boolean)=>void;onLoopStopped?:()=>void}={},
 ):WebGLContextGuard{
   let lost=isRendererContextLost(renderer as WebGLRenderer)
   let lostCount=0
@@ -46,7 +49,7 @@ export function createWebGLContextGuard(
     lost=false
     restoredCount++
     invalidateShaderWarmup(renderer as WebGLRenderer)
-    hooks.onRestored?.()
+    hooks.onRestored?.(activeLoop!==null)
     if(activeLoop&&!isRendererContextLost(renderer as WebGLRenderer)){
       renderer.setAnimationLoop(activeLoop)
     }
@@ -59,7 +62,9 @@ export function createWebGLContextGuard(
     get restoredCount(){return restoredCount},
     setLoop(callback){
       activeLoop=callback
-      renderer.setAnimationLoop(lost||isRendererContextLost(renderer as WebGLRenderer)?null:callback)
+      const unavailable=lost||isRendererContextLost(renderer as WebGLRenderer)
+      renderer.setAnimationLoop(unavailable?null:callback)
+      if(!callback&&!unavailable)hooks.onLoopStopped?.()
     },
     dispose(){
       renderer.domElement?.removeEventListener?.('webglcontextlost',handleLost)
@@ -120,6 +125,21 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
 const queues=new WeakMap<WebGLRenderer,QueueState>()
 export type WarmBudget={signal:AbortSignal,progress:()=>void}
 
+/** Runs `compile` with the renderer in the state the scene is really drawn in. */
+export type CompileState=(compile:()=>void)=>void
+const compileStates=new WeakMap<WebGLRenderer,CompileState>()
+/**
+ * IDOK-781: three.js keys a program on the renderer state at compile time (tone mapping among others). The
+ * display pass draws the scene with a tone mapping the bare renderer does not carry, so a warm-up compiled in
+ * the bare state built programs the frame never used, and the first live frame linked every real one
+ * synchronously. The display pass
+ * registers its state here and every warm-up compiles inside it.
+ */
+export function setCompileState(renderer:WebGLRenderer,state:CompileState|null){
+  if(state)compileStates.set(renderer,state)
+  else compileStates.delete(renderer)
+}
+
 export function invalidateShaderWarmup(renderer:WebGLRenderer|null|undefined){
   if(!renderer)return
   const state=queues.get(renderer)
@@ -145,7 +165,10 @@ export function landingWarmBudget(start:number){
 
 export async function warmShaders(renderer:WebGLRenderer,root:Object3D,camera:Camera,scene:Scene,budget?:WarmBudget){
   if(budget?.signal.aborted||isRendererContextLost(renderer))return
-  if(typeof renderer.compile==='function')renderer.compile(root,camera,scene)
+  if(typeof renderer.compile==='function'){
+    const compile=()=>{renderer.compile(root,camera,scene)},state=compileStates.get(renderer)
+    if(state)state(compile);else compile()
+  }
   if(budget?.signal.aborted||isRendererContextLost(renderer))return
   let state=queues.get(renderer)
   if(!state){state=reflectionQueue(renderer);queues.set(renderer,state)}

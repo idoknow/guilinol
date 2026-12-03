@@ -24,13 +24,18 @@ const WORLD_CACHE = 'glol-world-v1'
 // 清单由构建时内联进来（与 sw.js 同版本，天然一致）；留一个空数组回退给老构建
 const PRECACHE = /*__PRECACHE__*/[]
 const WORLD_PRECACHE = /*__WORLD_PRECACHE__*/[]
+// scripts/hash-world.mjs 写入本次构建 manifest 的内容哈希；空串 = 没有带哈希的世界文件（开发 / 老构建）
+const WORLD_MANIFEST = /*__WORLD_MANIFEST__*/''
 const NAV_TIMEOUT_MS = 3000
 const CONCURRENCY = 4
 const CACHE_FIRST = [/^\/assets\//, /^\/(?:favicon-32\.png|apple-touch-icon\.png|manifest\.webmanifest)$/]
 
 const WORLD_LIST = Array.isArray(WORLD_PRECACHE) ? WORLD_PRECACHE : []
 const PINNED = new Set(WORLD_LIST)
-const WORLD_CORE = /^(?:\/world\/(?:manifest\.json|opening\.bin|peaks[^/]*\.bin|overview[^/]*|underlay[^/]*)|\/city-upgrade\/index\.json)$/
+const MANIFEST_KEY = '/world/manifest.json'
+const HASHED_MANIFEST = /^\/world\/manifest\.([0-9a-f]{8})\.json$/
+const WORLD_HASH_HEADER = 'x-world-hash'
+const WORLD_CORE = /^(?:\/world\/(?:manifest(?:\.[0-9a-f]{8})?\.json|opening(?:\.[0-9a-f]{8})?\.bin|peaks[^/]*\.bin|overview[^/]*|underlay[^/]*)|\/city-upgrade\/index\.json)$/
 const WORLD_TILE = /^\/world\/.+\.glc$/
 const WORLD_SHARD = /^\/city-upgrade\/shards\/.+\.json$/
 const LANDMARK = /^\/landmarks\/[^/]+\.(?:glb|json)$/
@@ -57,7 +62,7 @@ async function validWorldBytes(buf, pathname) {
     if (pathname.endsWith('.json')) {
       const parsed = JSON.parse(new TextDecoder().decode(buf))
       if (!parsed || typeof parsed !== 'object') return false
-      if (pathname.endsWith('/manifest.json') && (!Array.isArray(parsed.chunks) || typeof parsed.version !== 'number')) return false
+      if (/\/manifest(?:\.[0-9a-f]{8})?\.json$/.test(pathname) && (!Array.isArray(parsed.chunks) || typeof parsed.version !== 'number')) return false
       return true
     }
     if (buf.byteLength < 16) return false
@@ -84,7 +89,7 @@ async function validWorldBytes(buf, pathname) {
       if (head[0] !== 0x67 || head[1] !== 0x6c || head[2] !== 0x54 || head[3] !== 0x46) return false
       return new DataView(buf).getUint32(8, true) === buf.byteLength
     }
-    if (pathname.endsWith('/opening.bin')) {
+    if (/\/opening(?:\.[0-9a-f]{8})?\.bin$/.test(pathname)) {
       return new DataView(buf).getUint32(0, false) === 0x474c4631
     }
     return true
@@ -117,7 +122,20 @@ const lookup = (cache, key) => cache ? cache.match(key).catch(() => undefined) :
 const store = (cache, key, response) => cache ? cache.put(key, response).catch(() => {}) : Promise.resolve()
 
 /** 从任意已有缓存复用同一 URL，避免每次发版重下没变的文件 */
-const reuse = (url) => caches.match(url, { ignoreSearch: false })
+const reuse = (url) => caches.match(url, { ignoreSearch: false }).catch(() => undefined)
+
+async function fetchShell(request, load = fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  if (!/\/assets\/.*\.(?:m?js|css)$/.test(new URL(request.url).pathname)) return load(request)
+  try {
+    const first = await load(request)
+    if (first.status < 500 && first.status !== 408 && first.status !== 429) return first
+    discardBody(first)
+  } catch (error) {
+    if (request.signal.aborted) throw error
+  }
+  await wait(250)
+  return load(request, {cache: 'reload'})
+}
 
 async function pool(items, limit, worker) {
   let index = 0
@@ -233,22 +251,44 @@ async function storeWorld(cache, key, response, expectedGen) {
   await store(cache, key, response)
 }
 
-/** 清掉与 manifest 成套生成的全部世界二进制、分片与地标（包括 peaks-far.bin / overview* / opening.bin / city-upgrade，避免偏移错位）。 */
-async function dropWorldSet(cache) {
+function currentWorldHashes(bytes) {
+  const hashes = new Map()
+  if (!bytes) return hashes
+  try {
+    const manifest = JSON.parse(new TextDecoder().decode(bytes))
+    for (const [file, hash] of Object.entries(manifest.hashes || {})) hashes.set(file, hash)
+    const packed = atob(manifest.tileHashes || '')
+    if (packed.length === manifest.chunks.length * 4) manifest.chunks.forEach(({file}, index) => {
+      let hash = ''
+      for (let offset = 0; offset < 4; offset++) hash += packed.charCodeAt(4 * index + offset).toString(16).padStart(2, '0')
+      hashes.set(file, hash)
+      hashes.set(file.replace(/\.glc$/, '.trees'), hash)
+    })
+  } catch { /* Legacy manifests may not carry hash metadata. */ }
+  return hashes
+}
+
+async function dropWorldSet(cache, bytes) {
+  const hashes = currentWorldHashes(bytes)
   const keys = await cache.keys()
   await Promise.all(keys.map((request) => {
     const path = new URL(request.url).pathname
+    const named = /^\/world\/((?:[^/]+\/)*)([^/.]+)\.([a-f0-9]{8})(\..+)$/.exec(path)
+    if (named) {
+      const [, folder, stem, hash, suffix] = named
+      if ((hashes.get(folder + stem + suffix) ?? hashes.get(folder)) === hash) return
+    }
     return (path === '/world/manifest.json' || path === WORLD_STALE) ? undefined : cache.delete(request)
   }))
 }
 
-async function purgeWorldGeneration(cache) {
+async function purgeWorldGeneration(cache, bytes) {
   const nextGen = ++worldGen
   revalidated.clear()
   abortWarmWorld()
   const run = (async () => {
     await store(cache, WORLD_STALE, new Response('1'))
-    await dropWorldSet(cache).catch(() => {})
+    await dropWorldSet(cache, bytes).catch(() => {})
     if (nextGen === worldGen) await cache.delete(WORLD_STALE).catch(() => {})
   })()
   const current = (purgePromise || Promise.resolve()).then(() => run, () => run)
@@ -280,8 +320,9 @@ async function differsFromBuffer(cachedSnapshot, cachedEtag, freshEtag, freshByt
   return false
 }
 
-function buildManifestResponse(bytes, source) {
+function buildManifestResponse(bytes, source, hash) {
   const headers = new Headers(source.headers)
+  if (hash) headers.set(WORLD_HASH_HEADER, hash)
   headers.delete('content-encoding')
   headers.set('content-length', String(bytes.byteLength))
   if (!headers.has('content-type')) headers.set('content-type', 'application/json; charset=utf-8')
@@ -348,10 +389,8 @@ async function fromNetwork(event, request, cache, key, trim) {
 async function manifestNetworkFirst(event, request, key) {
   const cache = await openWorld()
   if (bypass(request) || !cache) return fromNetwork(event, request, cache, key, false)
-  if (await lookup(cache, WORLD_STALE)) {
-    await purgeWorldGeneration(cache)
-  }
   const cached = await lookup(cache, key)
+  if (await lookup(cache, WORLD_STALE)) await purgeWorldGeneration(cache, await cached?.clone().arrayBuffer())
   if (!cached) return fromNetwork(event, request, cache, key, false)
 
   const headers = new Headers(request.headers)
@@ -398,13 +437,35 @@ async function manifestNetworkFirst(event, request, key) {
   if (outcome.state !== 'fresh') return cached
 
   if (outcome.changed) {
-    await purgeWorldGeneration(cache)
+    await purgeWorldGeneration(cache, outcome.bytes)
   }
   await store(cache, key, buildManifestResponse(outcome.bytes, outcome.source))
   return buildManifestResponse(outcome.bytes, outcome.source)
 }
 
+/** 页面按内容哈希点名的 manifest（IDOK-520）：一律存在 /world/manifest.json 名下并记下哈希。哈希一致就是同一份，不用联网；
+ *  换包时只保留新清单证明内容未变的世界文件。取不到时页面可退回不带哈希的名字。 */
+async function hashedManifest(request, hash) {
+  const cache = await openWorld()
+  if (!cache || bypass(request)) return fetch(request)
+  const stale = await lookup(cache, WORLD_STALE)
+  const key = self.location.origin + MANIFEST_KEY
+  const cached = await lookup(cache, key)
+  if (cached && cached.headers.get(WORLD_HASH_HEADER) === hash) {
+    if (stale) await purgeWorldGeneration(cache, await cached.clone().arrayBuffer())
+    return cached
+  }
+  const live = await fetch(request)
+  if (!(await validWorldResponse(live, MANIFEST_KEY))) return live
+  const bytes = await live.arrayBuffer()
+  if (cached || stale) await purgeWorldGeneration(cache, bytes)
+  await store(cache, key, buildManifestResponse(bytes, live, hash))
+  return buildManifestResponse(bytes, live, hash)
+}
+
 async function staleWhileRevalidate(event, request, key) {
+  const named = HASHED_MANIFEST.exec(new URL(key).pathname)
+  if (named) return hashedManifest(request, named[1])
   if (key.endsWith('/world/manifest.json')) return manifestNetworkFirst(event, request, key)
   const cache = await openWorld()
   if (bypass(request)) return fromNetwork(event, request, cache, key, false)
@@ -442,9 +503,11 @@ function warmWorld(extra = []) {
       if (epoch !== warmEpoch || controller.signal.aborted || gen !== worldGen) return
       const key = self.location.origin + path
       if (await lookup(cache, key)) return
-      const response = await fetch(new Request(key, { priority: 'low', signal: controller.signal }))
+      const hash = path === MANIFEST_KEY ? WORLD_MANIFEST : ''
+      const source = hash ? key.replace(/\.json$/, `.${hash}.json`) : key
+      const response = await fetch(new Request(source, { priority: 'low', signal: controller.signal }))
       if (epoch !== warmEpoch || controller.signal.aborted || gen !== worldGen) { discardBody(response); return }
-      if (await validWorldResponse(response, path)) await storeWorld(cache, key, response, gen)
+      if (await validWorldResponse(response, path)) await storeWorld(cache, key, hash ? buildManifestResponse(await response.arrayBuffer(), response, hash) : response, gen)
       else discardBody(response)
     })
     if (epoch === warmEpoch && !controller.signal.aborted && gen === worldGen) await trimWorld()
@@ -465,17 +528,17 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     abortWarmWorld()
     event.respondWith((async () => {
-      const cache = await caches.open(VERSION)
+      const cache = await caches.open(VERSION).catch(() => null)
       // 缓存键用 origin+pathname：分享链接的 ?code= 之类不会每条都占一个缓存条目
       const key = url.origin + url.pathname
       const network = fetch(request).then((response) => {
         // 按路径存：/backpack.html 的响应不能覆盖 /index.html
-        if (response.ok) cache.put(key, response.clone()).catch(() => {})
+        if (response.ok && cache) cache.put(key, response.clone()).catch(() => {})
         return response
       })
       const cached = async () => {
         for (const candidate of fallbackCandidates(url)) {
-          const hit = await cache.match(candidate, { ignoreSearch: true })
+          const hit = await cache?.match(candidate, { ignoreSearch: true }).catch(() => undefined)
           if (hit) return hit
         }
         return null
@@ -509,11 +572,11 @@ self.addEventListener('fetch', (event) => {
 
   if (isCacheFirst(url.pathname)) {
     event.respondWith((async () => {
-      const cache = await caches.open(VERSION)
-      const hit = await cache.match(request)
+      const cache = await caches.open(VERSION).catch(() => null)
+      const hit = await lookup(cache, request)
       if (hit) return hit
-      const response = await fetch(request)
-      if (response.ok) cache.put(request, response.clone()).catch(() => {})
+      const response = await fetchShell(request)
+      if (response.ok && cache) cache.put(request, response.clone()).catch(() => {})
       return response
     })())
   }

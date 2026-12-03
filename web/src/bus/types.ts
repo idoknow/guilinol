@@ -1,6 +1,7 @@
 import type * as THREE from 'three'
 
-export type BusRouteId = '2' | '11'
+/** Real Guilin line number ('1', '2', … '100'); the lines live in routes-data.json. */
+export type BusRouteId = string
 export type BusAccent = 'jade' | 'ochre'
 
 export type BusSeatId = 'L1' | 'L2' | 'L3' | 'R1' | 'R2' | 'R3'
@@ -113,6 +114,8 @@ export interface BakedBusStop {
 
 export interface BakedBusSignal {
   readonly node: number
+  readonly group?: number
+  readonly fromNode?: number
   readonly laneId: number
   readonly s: number
   readonly stopLineS: number
@@ -124,6 +127,8 @@ export interface BakedBusRoute {
   readonly name: string
   readonly subtitle: string
   readonly accent: BusAccent
+  /** Real service hours, shown on the map; in game the buses run round the clock. */
+  readonly hours: string
   readonly headwaySec: number
   readonly busCount: number
   readonly cruiseSpeedMs: number

@@ -204,7 +204,7 @@ try {
   }))
   console.log('rc', JSON.stringify(rcUp))
   assert.equal(rcUp.pro, true, 'every airframe now uses the professional controller')
-  assert.equal(rcUp.sticks, 2, 'two touch sticks')
+  assert.equal(rcUp.sticks, 3, 'two flight sticks plus the centre acro/flip stick')
   assert.equal(rcUp.dockHidden, true, 'dock yields to the RC overlay')
 
   // 4) takeoff climbs into the flying phase — stepped, because software rendering here can drop to
@@ -246,7 +246,7 @@ try {
 
   // 6) touch stick banks the aircraft
   const stick = await page.evaluate(() => {
-    const pad = document.querySelectorAll('.rc .rc-stick')[1]
+    const pad = document.querySelector('.rc .rc-stick[data-side="right"]')
     const rect = pad.getBoundingClientRect()
     return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, w: rect.width}
   })

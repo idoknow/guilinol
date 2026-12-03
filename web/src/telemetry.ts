@@ -1,4 +1,5 @@
 import {getPlayMode} from './game/play-mode'
+import {compactFaultFrames, isUserScriptThrow} from './lib/error-normalize'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
 import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
@@ -23,11 +24,11 @@ function faultDetail(reason:unknown):Fields {
   if(reason===undefined||reason===null)return {}
   const text=reason instanceof Error?[reason.name,reason.message].filter(Boolean).join(': '):describeRejectionReason(reason).summary
   const message=Array.from(text.replace(/\p{C}+/gu,' ').replace(/[?#][^\s"')]*/g,'').replace(/\S+@\S+/g,'…').trim()).slice(0,160).join('')
-  const frames=reason instanceof Error?Array.from((reason.stack??'').matchAll(/([\w.-]{1,60}):(\d{1,7}):(\d{1,7})\)?$/gm),([,file,line,column])=>`${file}:${line}:${column}`).slice(0,5):[]
+  const frames=reason instanceof Error?compactFaultFrames(reason.stack??''):[]
   return {...(message?{message}:{}),...(frames.length?{stack:frames.join('|')}:{})}
 }
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
-  if(!enabled)return
+  if(!enabled||isUserScriptThrow(reason)||isThirdPartyWebViewError(reason))return
   let signatureSource=''
   if(!filename && reason!==undefined){
     const info=describeRejectionReason(reason)
@@ -168,7 +169,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   const onContextLost = (event: Event) => {
     // Always prevent default so the browser is allowed to restore the WebGL context even if called standalone.
     event.preventDefault()
-    captureSignal('WebGL context lost', {
+    // 上下文丢失多数会自动恢复：只留 breadcrumb，恢复失败时由 main.ts 的看门狗另报一条（IDOK-715 H/9/W）
+    breadcrumb('webglContextLost', {
       webgl2: Number(renderer.capabilities.isWebGL2),
       dpr: window.devicePixelRatio,
       drawingBufferWidth: renderer.domElement.width,

@@ -121,6 +121,7 @@ export interface AmbientEngine {
   tick: (dt: number, sample: AmbientSample, nowSec?: number) => void
   /** Synchronize preference changes immediately (also auto-bound to window events). */
   syncPrefs: (nowSec?: number) => void
+  audible: () => boolean
   /** Read current diagnostics for verification and HUD/QA probes. */
   getProbe: () => AmbientProbe
   /** Release listeners and stop all audio nodes (never closes shared city AudioContext). */

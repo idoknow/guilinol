@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
 import {recoverFromChunkError,showRefreshPill} from '../ui/update-check'
 import {saveMpSpot} from '../mp-spot'
@@ -76,6 +77,7 @@ import {createRiderPose,notifyDismountBlocked,type TwoWheelCrashCause} from './r
 import {isSharedHeadlightSwitchLocked,SHARED_EBIKE_COMPENSATION_YUAN} from './shared-ebike-logic'
 import {createDamagedBikeSignSprite,hideCompensationBanner,showCompensationBanner} from '../ui/compensation-banner'
 import {createEbikeAudioEngine} from './ebike-audio'
+import {createCarAudioEngine} from './car-audio'
 import {RIDE_SOUND_EVENT} from './ride-sound-pref'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
@@ -469,6 +471,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function findMovingTrafficHitAt(preX:number,preZ:number,nextX:number,footY:number,nextZ:number,pushX:number,pushZ:number){
     return trafficTracker.findHit(preX,preZ,nextX,footY,nextZ,pushX,pushZ,cfg.radius,performance.now()*.001)
   }
+  // IDOK-831: the two listeners below read `active`, so it must be initialized before them.
+  // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
+  // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
+  // threw `ReferenceError: Cannot access 'active' before initialization`.
+  let active=false
   knockdown.attachHud(document.body)
   window.addEventListener('walk:knockdown-mash',()=>{
     if(active&&knockdown.isDown)knockdown.recordRecoverMash()
@@ -570,7 +577,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!event.repeat)smokeAction()
   },true)
   let smoking:ReturnType<typeof smokeVisual>|undefined,puffSeq=0,dropSeq=0
+  // Physics setup, styling and the rest of the walker are each long: one task apiece (IDOK-781).
+  await nextTask()
   let outfitController=styleCharacter(figure,avatarRig,profile)
+  await nextTask()
   const TRAFFIC_VOLUNTEER_OUTFIT:EquippedOutfit={
     top:'top_traffic_volunteer',
     bottom:'bottom_traffic_duty',
@@ -659,6 +669,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ebikeFx=createEbikeFxController()
   const ebikeAudio=createEbikeAudioEngine()
   void ebikeAudio.prepare()
+  const carAudio=createCarAudioEngine()
   window.addEventListener(RIDE_SOUND_EVENT,event=>ebikeAudio.setMuted((event as CustomEvent<boolean>).detail))
   const ZERO_RIDE_INPUT:VehicleRideControlInput={gearDelta:0,gearSelect:null,wheelie:false,tuck:false,recover:false,cycleMod:false,parkToggle:false,kickstandToggle:false,headlightCycle:false,turnLeftToggle:false,turnRightToggle:false,hazardToggle:false,horn:false,hornPulse:false,cruiseToggle:false,carHorn:false,carHornPulse:false,ignitionToggle:false,carGearSelect:null,boatLightToggle:false}
   const ebikeMountStartPos=new THREE.Vector3(), ebikeMountStartRot=new Map<RiderJointName,[number,number,number]>()
@@ -1202,12 +1213,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       void trafficDutyRef?.interact()
     },
     onVehicleOrBoatInteract(){
+      // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
+      if((wasBike&&!rides?.bike)||(wasCar&&!rides?.car))return
       if(rides?.car||rides?.bike){
         const pNow=sim.body.translation()
         poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading)
         follow(0,true)
       }
       rides?.interact()
+      publishMountedEbike()
     },
     onDamagedVehicleInteract(){
       const now=performance.now()
@@ -1550,6 +1564,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(mountedStaticCar){mountedStaticCar.visible=true;mountedStaticCar=null}
     carRig.root.visible=false
     carRig.clearEffects()
+    carAudio.stop()
     prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0
   }
   function releaseDynamicBike(){
@@ -1562,6 +1577,33 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     prevTwoWheelSpeed=0
     bicyclePedalPhase=0;bicycleFootWeight=1
     prevAudioPark=false;prevAudioGear=2;prevAudioLight='off';prevAudioBlink=false;prevAudioHorn=false
+  }
+  function resetEbikeForMount(ride:NonNullable<typeof rides>,bike:NonNullable<NonNullable<typeof rides>['bike']>){
+    const vType:EbikeVehicleType=ride.vehicleType??(ride.isShared||bike.userData.shared?'shared':'normal')
+    const savedBat=(bike.userData.battery as number|undefined)??ride.ebikeBattery??100
+    const visualMods=bike.userData.visualMods as PersistedEbikeVisual|undefined
+    const isPersonalOrTest=ride.bikeOwnership==='personal'||ride.bikeOwnership==='test_ride'
+    const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
+    ebikeFx.resetForMount(vType,savedBat)
+    ebikeFx.setModPreset(savedMod)
+    if(!isPersonalOrTest){
+      ride.setEbikeUpgrades(ebikeModUpgrades(vType,ebikeFx.modPreset))
+    }
+    return {vType,visualMods}
+  }
+  // IDOK-449: pressing F charges the unlock fee and takes the bike at once, but the mount itself runs in
+  // the next tick. When the browser holds frames back (a busy GPU delayed one by 16-25 s) the player had
+  // paid and still saw no ride. Publish the riding state and HUD in the same turn as the charge.
+  function publishMountedEbike(){
+    if(!rides||wasBike||wasCar)return
+    if(rides.bike&&rides.rideKind==='bike'){
+      resetEbikeForMount(rides,rides.bike)
+      ebikeState=ebikeFx.step(0,{speed:0,heading:rides.heading,lean:0,steerInput:0,braking:false,obstacle:'',allowAutoCrash:false},ZERO_RIDE_INPUT)
+      input.syncRideHud(ebikeState,'bike')
+    }else if(!rides.bike&&ebikeState&&!crashSession){
+      // Off again before any tick saw the ride, so the tick's own release never runs.
+      releaseDynamicBike();input.syncRideHud(null,null)
+    }
   }
   let fishing:ReturnType<typeof import('../fishing/session').createFishing>|undefined
   let fishingLoad:Promise<NonNullable<typeof fishing>>|undefined
@@ -1607,17 +1649,35 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let firstPersonHidden=false
   scene.add(figure);figure.visible=false;figure.scale.setScalar(1)
   const soleOffset=footMetrics.soleOffset, footTmp=new THREE.Vector3()
-  const lmFloorCache=new WeakMap<THREE.Group,{grid:Map<string,number[]>;large:number[]}>()
-  const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _im=new THREE.Matrix4(), _inst=new THREE.Matrix4()
-  function getLandmarkFloorGrid(root:THREE.Group){
-    let cache=lmFloorCache.get(root)
-    if(!cache){
+  type FloorGrid={grid:Map<string,number[]>;large:number[]}
+  const lmFloorCache=new WeakMap<THREE.Group,FloorGrid|Generator<void,FloorGrid>>()
+  // IDOK-781: a big landmark takes hundreds of ms to index, so the index grows in 4 ms slices, at most one per 8 ms.
+  // Until it is done the figure stands on the collision floor instead of the visual one.
+  const FLOOR_SLICE_MS=4
+  let floorSliceAt=-Infinity
+  const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _inst=new THREE.Matrix4()
+  function getLandmarkFloorGrid(root:THREE.Group):FloorGrid|undefined{
+    let entry=lmFloorCache.get(root)
+    if(entry&&'grid' in entry)return entry
+    const start=performance.now()
+    if(start-floorSliceAt<FLOOR_SLICE_MS*2)return
+    if(!entry){entry=buildLandmarkFloorGrid(root);lmFloorCache.set(root,entry)}
+    let step=entry.next()
+    while(!step.done&&performance.now()-start<FLOOR_SLICE_MS)step=entry.next()
+    floorSliceAt=performance.now()
+    if(!step.done)return
+    lmFloorCache.set(root,step.value)
+    return step.value
+  }
+  function* buildLandmarkFloorGrid(root:THREE.Group):Generator<void,FloorGrid>{
       const grid=new Map<string,number[]>(), large:number[]=[]
       root.updateMatrixWorld(true)
       const target=root.getObjectByName('lod0')??root
-      const addMeshTris=(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4)=>{
+      const instance=new THREE.Matrix4()
+      const addMeshTris=function*(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4):Generator<void,void>{
         const triCount=idx?idx.length/3:pos.count/3
         for(let t=0;t<triCount;t++){
+          if((t&255)===255)yield
           const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2
           _va.fromBufferAttribute(pos,i0).applyMatrix4(mat)
           _vb.fromBufferAttribute(pos,i1).applyMatrix4(mat)
@@ -1641,21 +1701,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           }
         }
       }
+      const meshes:THREE.Mesh[]=[]
       target.traverse(node=>{
         if(!(node instanceof THREE.Mesh))return
         let p:THREE.Object3D|null=node
         while(p&&p!==root){if(/^collision/i.test(p.name)||p.userData.skipCollision)return;p=p.parent}
         if(/^collision/i.test(node.name)||node.userData.skipCollision)return
-        const pos=node.geometry.getAttribute('position'); if(!pos)return
+        meshes.push(node)
+      })
+      for(const node of meshes){
+        const pos=node.geometry.getAttribute('position'); if(!pos)continue
         const idx=(node.geometry.userData.fullIndex as THREE.TypedArray|undefined)??node.geometry.index?.array
         if(node instanceof THREE.InstancedMesh){
-          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);_im.multiplyMatrices(node.matrixWorld,_inst);addMeshTris(pos,idx,_im)}
-        }else addMeshTris(pos,idx,node.matrixWorld)
-      })
-      cache={grid,large}
-      lmFloorCache.set(root,cache)
-    }
-    return cache
+          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);instance.multiplyMatrices(node.matrixWorld,_inst);yield* addMeshTris(pos,idx,instance);yield}
+        }else yield* addMeshTris(pos,idx,node.matrixWorld)
+      }
+      return {grid,large}
   }
   function sampleFloorTris(tris:number[],x:number,z:number,baseY:number,best:number){
     for(let i=0;i<tris.length;i+=9){
@@ -1680,7 +1741,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const ex=entry.position[0]+cx*Math.cos(a)+cz*Math.sin(a)
       const ez=entry.position[2]-cx*Math.sin(a)+cz*Math.cos(a)
       if(Math.hypot(ex-x,ez-z)>r+2)continue
-      const {grid,large}=getLandmarkFloorGrid(root)
+      const floor=getLandmarkFloorGrid(root)
+      if(!floor)continue
+      const {grid,large}=floor
       const tris=grid.get(cellKey)
       if(tris)best=sampleFloorTris(tris,x,z,baseY,best)
       if(large.length)best=sampleFloorTris(large,x,z,baseY,best)
@@ -1707,7 +1770,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     sim.controller.setMinSlopeSlideAngle(cfg.slope)
   }
   const mixer=new THREE.AnimationMixer(figure),actions=new Map(model.animations.map(clip=>[clip.name,mixer.clipAction(clip)]))
-  let action:THREE.AnimationAction|undefined,activeClipName='idle',active=false,yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
+  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
   function stopLocomotionActions(){
     for(const act of actions.values())act.stop()
     action=undefined
@@ -1785,6 +1848,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled())document.querySelector('.walk-ui')!.append(smokeHint)
   const safe=new THREE.Vector3(),posOut=new THREE.Vector3(),footOut=new THREE.Vector3(),wish=new THREE.Vector2();const spawns:object[]=[]
   let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
+  // IDOK-778: pushing for BANK_STUCK_SEC at the foot of a steep bank without getting anywhere.
+  const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   sim.onWorldLocked(()=>{
     vx=vz=velocity=accumulator=0
@@ -1965,7 +2030,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const boatBoardFrom=new THREE.Vector3(), boatLandFrom=new THREE.Vector3()
   let boatBoardElapsed=BOAT_BOARD_DUR, boatBoardYaw=0, boatLandElapsed=BOAT_LAND_DUR, boatLandYaw=0
   let wasBoat=false,wasBike=false,wasCar=false,bikeObstacle=''
-  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){const found=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,reject)
+  function place(x:number,z:number,reason:string,override=false,prefound?:ReturnType<typeof sim.findWalkableSpawn>,reject?:Parameters<typeof sim.findWalkableSpawn>[5]){
+    let candidateCount=0
+    const normal=prefound??sim.findWalkableSpawn(x,z,override,false,undefined,(...args)=>{candidateCount++;reject?.(...args)})
+    if(!normal && reason.startsWith('solo'))breadcrumb('soloSpawnSearchFailed',{x,z,grid:2,radius:cfg.search,candidateCount,reason})
+    const found=normal??(reason==='solo-safe'?(sim.findFlatGround(x,z)??sim.fixedSoloLanding()):null)
     if(verify)spawns.push({reason,from:[x,z],to:found?[found.x,found.z]:null,distance:found?Math.hypot(found.x-x,found.z-z):null,rule:found?.rule??'none'})
     if(!found)return false
     sim.body.setTranslation(found,true);sim.body.setNextKinematicTranslation(found);sim.safeStep('place');safe.set(found.x,found.y,found.z);resetMotion();return true}
@@ -2193,7 +2262,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
           return {x:body?.x??figure.position.x,y:body?body.y-cfg.height/2:figure.position.y+combat.drop,z:body?.z??figure.position.z,
-          passenger:isPassengerRiding()?true:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&!isPassengerRiding(),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
+          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&!isPassengerRiding(),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
           bike:rides?.bike?'bike':'',bx:rides?.bike?.position.x??0,bz:rides?.bike?.position.z??0,byaw:rides?.heading??0}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
             let x=rawX,y=rawY,z=rawZ
@@ -2324,7 +2393,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     side:-1|1,
     kdOpts?:{kind?:KnockdownKind;reason?:string;severity?:number;dir?:{x:number;z:number};speedMs?:number;suppressToast?:boolean;crashCause?:TwoWheelCrashCause;bypassCompGate?:boolean},
   ){
-    if(crashSession||!rides?.bike)return
+    // The tick that seats the rider clears crashSession, so a crash before it would be half applied (IDOK-449).
+    if(crashSession||!rides?.bike||!wasBike)return
     const kind=rides.rideKind==='bicycle'?'bicycle':'bike'
     const p=sim.body.translation(), refY=p.y-cfg.height/2
     const sideX=Math.cos(rides.heading)*side, sideZ=-Math.sin(rides.heading)*side
@@ -2964,7 +3034,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const figX=figure.position.x, figZ=figure.position.z
     const surf=sim.groundSurface(figX,figZ,foot), soleY=figure.position.y+liveSoleLocalY()
     const surfaceY=surf?visualFloorAt(figX,figZ,surf.y):undefined, footSink=surfaceY!==undefined?surfaceY-soleY:0
-    return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z)||sim.overlaps('building'),
+    return {...(verify?{smoke:cigarette.view()}:{}),x:pos.x,z:pos.z,foot,renderY,renderClearance:foot-(renderY??Infinity),clearance:foot-(sim.surface(pos.x,pos.z,'ground')?.y??Infinity),soleY,surfaceY,surfaceKind:surf?.kind,footSink,inHouse:sim.insideHouse(pos.x,pos.z,foot,foot+cfg.height)||sim.overlaps('building'),
       inPeak:(!inBore&&!!peak&&peak.y>foot+.3)||sim.overlaps('peak'),deck:sim.surface(pos.x,pos.z,'deck')?.y,wet:sim.wet(pos.x,pos.z),blockedWater,resets,steps,physicsMs,elapsed,hits:lastHits,
       contactSources:verify?Array.from({length:sim.controller.numComputedCollisions()},(_,index)=>{
         const contact=sim.controller.computedCollision(index),handle=contact?.collider?.handle
@@ -2975,6 +3045,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       figPitch:figure.rotation.x,figRoll:figure.rotation.z,
       ebike:ebikeState,
       ebikeAudio:ebikeAudio.probe(),
+      carAudio:carAudio.probe(),
       ebikeRig:ebikeRig.root.visible?{
         wheelie:ebikeRig.wheeliePivot.rotation.x,
         longPitch:ebikeState?.longPitch??0,
@@ -3158,7 +3229,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
     if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
       applyFootController()
-      if(wasCar&&!rides?.car){if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
+      if(wasCar&&!rides?.car){carAudio.stop();if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
       if(wasBike&&!rides?.bike){releaseDynamicBike();input.syncRideHud(null,rides?.car?'car':null)}
     }
     if(rides?.car&&!wasCar){
@@ -3224,16 +3295,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       ebikeAudio.playPowerOn(rKind)
       if(rides.rideKind==='bike'){
-        const vType:EbikeVehicleType=rides.vehicleType??(rides.isShared||rides.bike.userData.shared?'shared':'normal')
-        const savedBat=(rides.bike.userData.battery as number|undefined)??rides.ebikeBattery??100
-        const visualMods=rides.bike.userData.visualMods as PersistedEbikeVisual|undefined
-        const isPersonalOrTest=rides.bikeOwnership==='personal'||rides.bikeOwnership==='test_ride'
-        const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(rides.bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
-        ebikeFx.resetForMount(vType,savedBat)
-        ebikeFx.setModPreset(savedMod)
-        if(!isPersonalOrTest){
-          rides.setEbikeUpgrades(ebikeModUpgrades(vType,ebikeFx.modPreset))
-        }
+        const {vType,visualMods}=resetEbikeForMount(rides,rides.bike)
         bicycleRig.root.visible=false
         ebikeRig.root.visible=true
         ebikeRig.setVehicleType(vType,paint)
@@ -3581,7 +3643,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(lm&&lm.y>=wellFloor-1.2)ground=lm
         }
       }
-      if(!ground||next.y-cfg.height/2<ground.y-3){if(place(safe.x,safe.z,'rescue'))resets++;break}
+      if((!ground||nextFoot<ground.y-3)&&rides?.car){
+        const priorFloor=tunnelFloor(manifest.tunnels,pos.x,pos.z,pos.y-cfg.height/2)
+        const target=boreFloor??priorFloor
+        if(target!==undefined&&Math.abs(nextFoot-target)<.2){
+          for(const [east,south] of [[0,0],[.08,0],[0,.08],[.12,0],[0,.12]]){
+            const support=sim.surface(next.x+east,next.z+south,'road',nextFoot+.5,1)
+            const opposite=sim.surface(next.x-east,next.z-south,'road',nextFoot+.5,1)
+            if(support&&opposite&&Math.max(Math.abs(support.y-target),Math.abs(opposite.y-target))<.08){ground=support;break}
+          }
+        }
+      }
+      if(!ground||nextFoot<ground.y-3){
+        if(verify)console.warn('walk:unsupported',JSON.stringify({x:next.x,z:next.z,foot:nextFoot,boreFloor,ground:ground?.y,hits:lastHits}))
+        if(place(safe.x,safe.z,'rescue'))resets++
+        break
+      }
       if(sim.wet(next.x,next.z)){
         const foot=next.y-cfg.height/2,deck=sim.surface(next.x,next.z,'deck')
         if(!deck||foot<deck.y-.35){
@@ -3852,6 +3929,25 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
       traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
+        bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
+      }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
+        bankStuck=0
+        // IDOK-836: a submerged step / rail / road under the feet makes onBankFoot false, yet every neighbouring cell is
+        // wet, so blockedWater cancels all movement. Pushing against the water with no way out is stuck too.
+        const wadeTrapped=blockedWater&&sim.wet(next.x,next.z)
+        const shore=wadeTrapped||sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
+        if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
+          resets++;poseInterp.snap(shore.x,shore.y,shore.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
+          break
+        }
+        if(wadeTrapped&&place(safe.x,safe.z,'shore-rescue-safe',true)){
+          resets++;poseInterp.snap(safe.x,safe.y,safe.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'水里出不来，已把你送回上一个安全的位置',ms:2400}}))
+          break
+        }
+      }
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
@@ -3976,6 +4072,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
       prevCarSpeed=curSpd
       prevCarObstacle=bikeObstacle
+      carAudio.update({
+        engineOn:carGearbox.engineRunning,
+        selector:carGearbox.strict?carGearbox.selector:(curSpd<-.05?'R':Math.abs(curSpd)<.2&&keys.forward<=.05?'N':'D'),
+        rpm:rides.carTelemetry?.rpm??800,
+        speedMs:curSpd,
+        throttle:keys.forward,
+        braking:lastCarBraking,
+        dt:clampedFrameDt,
+      })
     }
     if(wasBike&&rides?.bike){
       const p=sim.body.translation()
@@ -4293,6 +4398,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(verify)spawns.push({reason:'unstuck-probe',from:[p.x,p.z],to:spot?[spot.x,spot.z]:null,distance:spot?Math.hypot(spot.x-p.x,spot.z-p.z):null,rule:spot?.rule??'none'})
     return spot&&{x:spot.x,z:spot.z,distance:Math.hypot(spot.x-p.x,spot.z-p.z),rule:spot.rule}}
   return {supportAt,carSupportAt,supportKindAt:(x:number,z:number,refY:number)=>sim.groundSurface(x,z,refY)?.kind,emote,blockedAt:(x:number,y:number,z:number)=>sim.isBlockedAt(x,y,z),
+    ...(verify?{collisionStats:sim.getDiagStats}:{}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt:(x:number,z:number)=>openWater(x,z,(west,north)=>{
       const tile=sim.tileAt(west,north),data=tile&&stream.loaded.get(tile)
@@ -4536,6 +4642,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       mash:()=>knockdown.recordRecoverMash(),
       forceRise:(instant?:boolean)=>knockdown.forceRise(instant),
     },
+    // IDOK-226：拍照模式的「动作」键借用同一只表情轮盘。
+    emotes:wheel,
     triggerBikeSlipKnockdown:triggerBikeSlipKnockdownAction,
     get yaw(){return yaw},get pitch(){return pitch},
     /** Continue walking from an exact pose (seamless scene swap): no spawn search, no stream wait, no camera snap-back. */

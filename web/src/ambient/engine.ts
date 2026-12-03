@@ -40,6 +40,7 @@ export interface ContinuousLayerGraph {
 export interface SpawnedVoice {
   voices: number
   durationSec: number
+  stop?: () => void
 }
 
 export interface TransientVoiceSpawner {
@@ -227,7 +228,7 @@ function buildDefaultGraph(ctx: BaseAudioContext, masterInput: GainNode): Contin
 }
 
 export interface EngineBuilderHooks {
-  buildGraph?: (ctx: BaseAudioContext, masterInput: GainNode) => ContinuousLayerGraph
+  buildGraph?: (ctx: BaseAudioContext, masterInput: GainNode, maxVoices: number) => ContinuousLayerGraph
   spawner?: TransientVoiceSpawner
 }
 
@@ -280,6 +281,7 @@ export function createAmbientEngine(
   let interacted = Boolean(externalCtx && opts.autoUnlock)
   let unlocked = Boolean(externalCtx && opts.autoUnlock)
   let suspendedByVisibility = false
+  let visibilitySuspend: Promise<void> = Promise.resolve()
   let disposed = false
 
   let currentBusGain = 0
@@ -304,6 +306,7 @@ export function createAmbientEngine(
     endAt: number
     voices: number
     released: boolean
+    stop?: () => void
   }
   const activeTransients: ActiveTransient[] = []
 
@@ -354,8 +357,15 @@ export function createAmbientEngine(
         masterInput = chain.input
         masterGain = chain.master
         const builder = hooks.buildGraph ?? buildDefaultGraph
-        graph = builder(ctx, masterInput)
+        graph = builder(ctx, masterInput, maxVoices)
       } catch {
+        for (const node of [masterInput, masterGain]) {
+          try {
+            node?.disconnect()
+          } catch {
+            // ignore
+          }
+        }
         graph = null
         masterInput = null
         masterGain = null
@@ -386,6 +396,8 @@ export function createAmbientEngine(
       for (const id of AMBIENT_LAYER_IDS) {
         setParamRamp(graph.layerGains[id].gain, 0, now, instant || isOffline ? 0 : MUTE_RAMP_SEC)
         lastLayerApplied[id] = 0
+        // Sampling stops while silent, so the next start fades in from zero instead of jumping to a stale mix.
+        currentGains[id] = 0
       }
     }
   }
@@ -409,6 +421,8 @@ export function createAmbientEngine(
 
   function unlock(): boolean {
     if (disposed) return false
+    // Already running: every later key press would otherwise re-read prefs and restart the master ramp.
+    if (interacted && unlocked && graph && ctx && (!isRealtimeAudioContext(ctx) || ctx.state === 'running')) return true
     refreshCachedPrefs()
     interacted = true
     const ac = ensureGraph()
@@ -429,8 +443,8 @@ export function createAmbientEngine(
     return unlocked || Boolean(graph)
   }
 
-  function onGesture(): void {
-    if (disposed || isTabHidden()) return
+  function onGesture(event?: Event): void {
+    if (disposed || isTabHidden() || (event as KeyboardEvent | undefined)?.repeat) return
     unlock()
   }
 
@@ -438,17 +452,22 @@ export function createAmbientEngine(
     if (disposed || isOffline) return
     cachedHidden = typeof document !== 'undefined' && Boolean(document.hidden)
     if (cachedHidden) {
+      // The context is shared: only suspend it when this engine was the one sounding.
+      const wasAudible = currentBusGain > 0
       applyBusGain(undefined, false)
-      if (ctx && isRealtimeAudioContext(ctx) && ctx.state === 'running') {
+      if (wasAudible && ctx && isRealtimeAudioContext(ctx) && ctx.state === 'running') {
         suspendedByVisibility = true
-        void ctx.suspend().catch(() => {})
+        visibilitySuspend = ctx.suspend().catch(() => {})
       }
     } else {
       if (suspendedByVisibility && ctx && isRealtimeAudioContext(ctx)) {
         suspendedByVisibility = false
-        if (interacted && computeEffectiveBusGain() > 0) {
-          void resumeCityAudio(ctx).then(running => {
-            if (disposed) return
+        // Other sounds share this context, so it must come back even if ambient itself is off by now.
+        if (!readMuted() && readMasterVolume() > 0) {
+          const shared = ctx
+          // A quick return can beat the pending suspend(); resuming before it settles would be a no-op.
+          void visibilitySuspend.then(() => (cachedHidden ? false : resumeCityAudio(shared))).then(running => {
+            if (disposed || cachedHidden) return
             unlocked = running
             applyBusGain(undefined, false)
           })
@@ -515,6 +534,7 @@ export function createAmbientEngine(
     const res = spawn(release)
     if (res.voices <= 0) return false
     entry.voices = res.voices
+    entry.stop = res.stop
     entry.endAt = clockSec + Math.max(0.03, res.durationSec) + 0.02
     if (!entry.released) {
       transientVoices += res.voices
@@ -674,7 +694,7 @@ export function createAmbientEngine(
       birdCooldown -= safeDt
       if (birdCooldown <= 0) {
         const densityScale = 1 - 0.45 * clamp01(currentGains.birds)
-        birdCooldown = (1.55 + rng() * 3.1) * densityScale
+        birdCooldown = (1.1 + rng() * 2.3) * densityScale
         if (tryReserveTransient(1)) {
           const ok = registerTransient(simClock, release =>
             spawner.spawnBird(ac, graph!.layerGains.birds, now, rng, 1, release),
@@ -705,6 +725,12 @@ export function createAmbientEngine(
       const ms = performance.now() - tickStart
       avgTickMs = avgTickMs === 0 ? ms : avgTickMs * 0.9 + ms * 0.1
     }
+  }
+
+  /** False while nothing can be heard, so the caller can skip world sampling altogether. */
+  function audible(): boolean {
+    if (computeEffectiveBusGain() <= 0) return false
+    return !ctx || !isRealtimeAudioContext(ctx) || ctx.state === 'running'
   }
 
   function getProbe(): AmbientProbe {
@@ -759,6 +785,7 @@ export function createAmbientEngine(
     if (!isOffline && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
+    for (const entry of activeTransients) if (!entry.released) entry.stop?.()
     graph?.stopAll()
     graph = null
     try {
@@ -773,5 +800,5 @@ export function createAmbientEngine(
     transientVoices = 0
   }
 
-  return {unlock, tick, syncPrefs, getProbe, dispose}
+  return {unlock, tick, syncPrefs, audible, getProbe, dispose}
 }

@@ -7,10 +7,10 @@ export const AMBIENT_MIN_TRANSITION_SEC = 1.65
 
 const ENCLOSURE_ACOUSTICS: Record<EnclosureKind, {gain: number; cutoffHz: number}> = {
   outdoor: {gain: 1.0, cutoffHz: 18000},
-  ebike: {gain: 0.76, cutoffHz: 13500},
+  ebike: {gain: 0.17, cutoffHz: 13500},
   underground: {gain: 0.4, cutoffHz: 900},
-  vehicle: {gain: 0.28, cutoffHz: 560},
-  indoor: {gain: 0.22, cutoffHz: 460},
+  vehicle: {gain: 0.2, cutoffHz: 560},
+  indoor: {gain: 0.2, cutoffHz: 460},
   helicopter: {gain: 0.18, cutoffHz: 420},
 }
 
@@ -71,7 +71,7 @@ export function computeAmbientTargets(sample: AmbientSample): AmbientTargets {
 
   // 街道底噪：按附近行人密度调制，城区保留极柔和的底噪呼吸，深夜略降
   const nightStreetScale = 0.72 + 0.28 * (1 - night)
-  const street = clamp01((0.14 * urban * (1 - 0.35 * night) + 0.86 * ped) * nightStreetScale * alt)
+  const street = clamp01((0.2 * urban * (1 - 0.35 * night) + 0.8 * ped) * nightStreetScale * alt)
 
   // 车流：直接跟随交通系统车辆数与距离
   const traffic = clamp01(trafficRaw * alt)

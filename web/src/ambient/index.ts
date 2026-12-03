@@ -35,7 +35,8 @@ export function createCityAmbient(
   return {
     unlock: () => engine.unlock(),
     step(dt: number) {
-      engine.tick(dt, sample(dt))
+      // Off, muted or hidden: no world sampling and no per-frame work.
+      if (engine.audible()) engine.tick(dt, sample(dt))
     },
     syncPrefs: () => engine.syncPrefs(),
     getProbe: () => engine.getProbe(),

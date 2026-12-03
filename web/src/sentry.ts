@@ -1,7 +1,10 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
-import {EXPECTED_ABORT_MESSAGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, isExpectedAbort, isThirdPartyWebViewError} from './lib/error-normalize'
+import type {AssetFetchFailure} from './lib/rapier-wasm'
+import {isUserScriptThrow} from './lib/error-normalize'
+import type {SeverityLevel} from '@sentry/browser'
+import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
 const PRIVATE_OR_LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?(?:::1|fe80:.*|fc[0-9a-f]{2}:.*|fd[0-9a-f]{2}:.*)\]?)$/i
@@ -33,6 +36,22 @@ const tracesSampleRate = 0.1
 export const sentryEnabled = Boolean(dsn) && production
 
 let state: (() => { mode: string; x: number; z: number }) | undefined
+const warnedAssets = new Set<string>()
+
+export function reportAssetTransport(info: AssetFetchFailure): boolean {
+  if (info.reason !== 'network-transport' && !info.reason.startsWith('network-error')) return false
+  if (!sentryEnabled) return true
+  breadcrumb('assetTransportFailure', {...info})
+  if (warnedAssets.has(info.url)) return true
+  warnedAssets.add(info.url)
+  const key = `glol.assetTransport:${info.url}`
+  try {
+    if (sessionStorage.getItem(key)) return true
+    sessionStorage.setItem(key, '1')
+  } catch {}
+  captureSignal('asset_fetch_transport_failed', {...info}, {level: 'warning', fingerprint: ['asset_fetch_transport_failed']})
+  return true
+}
 /** telemetry 提供的当前玩法/位置快照，用来给事件打标签（同一个玩家位置便于复现）。 */
 export function setSentryState(read: () => { mode: string; x: number; z: number }) {
   state = read
@@ -43,7 +62,7 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
   Sentry.init({
     dsn,
     release,
-    environment: 'production-hk01',
+    environment: 'production',
     tracesSampleRate,
     // 玩家身份、IP、请求体一律不上报：这是公开游戏，用户是学生。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
@@ -76,8 +95,27 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     ],
     beforeSend(event, hint) {
       if (!isProductionBrowser()) return null
+      const wrapped = hint?.originalException as {assetFailure?: AssetFetchFailure} | undefined
+      const info = wrapped?.assetFailure
+      if (typeof info?.reason === 'string' && typeof info.url === 'string' && reportAssetTransport(info)) return null
+      if (isUserScriptThrow(hint?.originalException, event)) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null
+      // 宿主/壳浏览器注入脚本的噪音：每条都要求「没有任何本站 origin 的栈帧」，
+      // 同样的错误只要带本站帧就必须照常上报（IDOK-715 Z/11/R）
+      const here = typeof location !== 'undefined' ? location.origin : ''
+      const ownFrame = here ? hasOwnOriginFrame(event, here) : false
+      if (!ownFrame) {
+        if (INJECTED_JSBRIDGE_RE.test(event.message ?? '')) return null
+        if (isFramelessSyntaxError(event)) return null
+      }
+      if (!ownFrame && isInjectedRejectionObject(hint?.originalException)) return null
+      if (!ownFrame && isInjectedRejectionEvent(event)) return null
+      // 纯传输失败不是代码缺陷：降级成 warning 并固定指纹，不丢弃（IDOK-715 M/P）
+      if (!ownFrame && isTransportTypeError(event)) {
+        event.level = 'warning'
+        event.fingerprint = ['network-transport']
+      }
       const snapshot = state?.()
       if (snapshot) {
         event.tags = { ...event.tags, play_mode: snapshot.mode, grid: `${Math.floor(snapshot.x / 250)},${Math.floor(snapshot.z / 250)}` }
@@ -88,15 +126,47 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
 }
 
 /** 业务里已经判定为异常、但被 catch 住不想抛的地方，用这个显式上报。 */
-export function captureError(error: unknown, context?: Record<string, unknown>) {
-  if (!sentryEnabled) return
-  Sentry.captureException(error, context ? { extra: context } : undefined)
+/** 非 Error 的抛出（Firefox 内存耗尽会抛字符串 'out of memory'）归一成 Error，避免上报成不可读事件。 */
+function normalizeThrown(error: unknown): Error {
+  if (error instanceof Error) return error
+  let text: string
+  if (typeof error === 'string') text = error
+  else {
+    try { text = JSON.stringify(error) ?? String(error) } catch { text = String(error) }
+  }
+  const normalized = new Error(text || 'Non-Error thrown')
+  normalized.name = 'NonError'
+  return normalized
 }
 
-/** 非异常信号（WebGL 上下文丢失等），发一条带标签的 message，不做指纹聚合之外的噪音。 */
-export function captureSignal(message: string, context?: Record<string, unknown>) {
+export function captureError(
+  error: unknown,
+  context?: Record<string, unknown>,
+  tags?: Record<string, string>,
+) {
   if (!sentryEnabled) return
-  Sentry.captureMessage(message, { level: 'warning', extra: context })
+  // tags 会进 Sentry 的分面筛选；rapier 这类错误必须能按区块/标签聚合（IDOK-715 F-5）
+  Sentry.captureException(normalizeThrown(error), {
+    ...(context ? { extra: context } : {}),
+    ...(tags ? { tags } : {}),
+  })
+}
+
+/** 非异常信号（WebGL 上下文丢失等）。用 captureEvent 而不是 captureMessage：
+ *  Sentry v11 默认 attachStacktrace，captureMessage 会被合成为无类型的 exception，
+ *  标题变成 captureSignal 这类函数名，一条信号被拆成多条 issue（IDOK-715 F-J/H/9/W）。 */
+export function captureSignal(
+  message: string,
+  context?: Record<string, unknown>,
+  options: { level?: SeverityLevel; fingerprint?: string[] } = {},
+) {
+  if (!sentryEnabled) return
+  Sentry.captureEvent({
+    message,
+    level: options.level ?? 'warning',
+    extra: context,
+    fingerprint: options.fingerprint ?? ['signal', message],
+  })
 }
 
 /** 现有的自定义遥测事件转成 breadcrumb：出错时能看到当时在干什么。 */

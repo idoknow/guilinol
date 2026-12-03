@@ -306,6 +306,8 @@ test('各层淡入淡出过渡时长 >= 1.5s 且雨天压低鸟鸣、手机默�
   const mobileEnv = installFakeBrowserEnv({mobile: true})
   t.after(() => mobileEnv.restore())
 
+  await prepareCityAudioDuringLoad()
+
   const mobileDefault = loadAmbientPrefs(undefined)
   assert.equal(mobileDefault.enabled, true)
   assert.equal(mobileDefault.volume, AMBIENT_MOBILE_VOLUME_RATIO)
@@ -474,4 +476,76 @@ test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽�
   assert.equal(detectEnclosure({x: 0, footY: 145, z: 0, groundY: 150, vehicle: 'foot', indoor: false, helicopterActive: false, busActive: false}), 'underground')
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'bike', indoor: false, helicopterActive: false, busActive: false}), 'ebike')
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: false, helicopterActive: false, busActive: false}), 'outdoor')
+})
+
+test('关闭环境声后切后台再返回，共享 AudioContext 不被挂起；环境声开着时快速来回也能恢复', async t => {
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  const shared = existingCityAudio()
+  let on = false
+  const engine = createFullAmbientEngine({
+    getMasterVolume: () => 1, isMuted: () => false, isAmbientEnabled: () => on, getAmbientVolume: () => 1,
+  })
+  t.after(() => engine.dispose())
+  await shared.resume()
+  engine.unlock()
+  const settle = () => new Promise(r => setTimeout(r, 5))
+  const toggle = hidden => { env.setHidden(hidden); env.docTarget.dispatchEvent(new Event('visibilitychange')) }
+  toggle(true); await settle()
+  assert.equal(shared.state, 'running', '环境声没在响，不该挂起别人的音频')
+  toggle(false); await settle()
+  assert.equal(shared.state, 'running')
+
+  on = true; engine.syncPrefs()
+  toggle(true); await settle()
+  assert.equal(shared.state, 'suspended')
+  on = false // turned off while hidden (another tab shares the prefs)
+  toggle(false); await settle()
+  assert.equal(shared.state, 'running', '自己挂起的必须恢复，其他音效还要用')
+
+  on = true; engine.syncPrefs()
+  toggle(true); toggle(false); await settle()
+  assert.equal(shared.state, 'running')
+})
+
+test('解锁后的按键不再重读偏好或重排主音量；静音时不采样', async t => {
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  await existingCityAudio().resume()
+  let reads = 0, muted = false
+  const engine = createFullAmbientEngine({
+    getMasterVolume: () => { reads++; return 1 }, isMuted: () => muted, isAmbientEnabled: () => true, getAmbientVolume: () => 1,
+  })
+  t.after(() => engine.dispose())
+  engine.unlock()
+  const before = reads
+  for (let i = 0; i < 10; i++) env.winTarget.dispatchEvent(new Event('keydown'))
+  assert.equal(reads, before)
+  assert.equal(engine.audible(), true)
+  muted = true; engine.syncPrefs()
+  assert.equal(engine.audible(), false)
+})
+
+test('民族路下穿按高度判定；桥面优先于桥下草地；小预算不超 voice 上限', async t => {
+  const base = {x: -2377, z: 873, groundY: 154, indoor: false, helicopterActive: false, busActive: false}
+  assert.equal(detectEnclosure({...base, footY: 205, vehicle: 'fly'}), 'outdoor')
+  assert.equal(detectEnclosure({...base, footY: 160.3, vehicle: 'foot'}), 'outdoor')
+  assert.equal(detectEnclosure({...base, footY: 154.2, vehicle: 'foot'}), 'underground')
+  const at = {x: 900, z: 900, indoor: false}
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [6], supportKind: 'deck'}), 'wood')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'ground'}), 'grass')
+
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  await existingCityAudio().resume()
+  const engine = createFullAmbientEngine({
+    maxVoices: 8, getMasterVolume: () => 1, isMuted: () => false, isAmbientEnabled: () => true, getAmbientVolume: () => 1,
+  })
+  t.after(() => engine.dispose())
+  engine.unlock()
+  assert.ok(engine.getProbe().activeVoices <= 8)
 })

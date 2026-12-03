@@ -1,6 +1,6 @@
 import {env} from '../look/time.ts'
 import {distanceToWater} from '../look/water.ts'
-import {insideMinzuUnderpass, isMinzuUnderpassTile} from '../minzu-underpass.ts'
+import {insideMinzuUnderpass, MINZU_SOFFIT_Y, isMinzuUnderpassTile} from '../minzu-underpass.ts'
 import {getLatestTraffic} from '../traffic/sim.ts'
 import {tunnelFloor, underpassFloor, type GroundCutout, type ShizijieUnderpass, type Tunnel} from '../tunnels.ts'
 import {isIndoorFirstPersonActive} from '../walk/view-mode.ts'
@@ -68,15 +68,15 @@ export function detectFootstepSurface(opts: {
   const hasSidewalk = Boolean(kinds?.includes(1))
   const hasRoad = Boolean(kinds?.includes(0) || kinds?.includes(5))
 
-  if (hasGrass) return 'grass'
-  if (hasTimber) return 'wood'
-
+  // The 2D surface map also covers what lies under a bridge, so the deck underfoot decides first.
   const sup = opts.supportKind
-  if (sup === 'deck' || sup === 'bridgeSurface') {
+  if (sup === 'deck' || sup === 'deckThin' || sup === 'bridgeSurface') {
     // Ronghu / Shanhu scenic footbridges & timber boardwalks sit inside [-1520..-750, 120..660].
     const inScenicLakes = opts.x >= -1540 && opts.x <= -740 && opts.z >= 110 && opts.z <= 670
-    return inScenicLakes ? 'wood' : 'stone'
+    return inScenicLakes || hasTimber ? 'wood' : 'stone'
   }
+  if (hasGrass) return 'grass'
+  if (hasTimber) return 'wood'
   if (sup === 'sidewalk' || sup === 'landmark') return 'stone'
   if (sup === 'road') return 'asphalt'
   if (sup === 'ground') {
@@ -109,7 +109,7 @@ export function detectEnclosure(opts: {
   const inTunnel = tunnelFloor(opts.tunnels, opts.x, opts.z, opts.footY) !== undefined
   const tileX = Math.floor(opts.x / 256) * 256
   const tileZ = Math.floor(opts.z / 256) * 256
-  const inMinzu = isMinzuUnderpassTile(tileX, tileZ) && insideMinzuUnderpass(opts.x - tileX, opts.z - tileZ)
+  const inMinzu = opts.footY < MINZU_SOFFIT_Y && isMinzuUnderpassTile(tileX, tileZ) && insideMinzuUnderpass(opts.x - tileX, opts.z - tileZ)
   const belowTerrain = typeof opts.groundY === 'number' && Number.isFinite(opts.groundY) && opts.footY < opts.groundY - 2.0
 
   if (inUnderpass || inTunnel || inMinzu || belowTerrain) return 'underground'

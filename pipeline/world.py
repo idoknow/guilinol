@@ -329,6 +329,8 @@ def build(bbox, output, palette, workers=4):
         grade_terminal_lanes(terrain,original,left,top,GRID)
     from station_site import grade_station
     grade_station(terrain, original, surface, left, top, carriageway_mask, sidewalk_mask, road_ctrl)
+    from dudu_grade import grade as grade_dudu
+    grade_dudu(terrain, original, surface, left, top)
     ground_mesh_at = build_ground_mesh_lookup(original, surface, left, top, width, depth)
     if play_region:
         from road_tunnels import corridor_underpasses
@@ -353,7 +355,10 @@ def build(bbox, output, palette, workers=4):
 
     peak_centers = {p['name']: p['center'] for p in peaks['entries']}
     peak_lm_names = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
+    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     def lm_elevation(x, z, entry):
+        if entry['id'] == 'shoufo_pagoda':
+            return round(peak_surface.height(x, z, ground_mesh_at(x, z)), 2)
         if entry['id']=='fubo' and '伏波山' in peak_centers:
             return peak_centers['伏波山'][1]
         if entry['id'] in peak_lm_names and peak_lm_names[entry['id']] in peak_centers:
@@ -389,7 +394,6 @@ def build(bbox, output, palette, workers=4):
     if downtown:
         downtown.landmarks(landmarks)
     structural_entries = [entry for entry in landmarks if entry['id'] in (*peak_lm_names, 'guilin_theater')]
-    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     @lru_cache(maxsize=262144)
     def structural_ground(east,south):
         return peak_surface.height(east,south,ground_mesh_at(east,south))
@@ -627,6 +631,8 @@ def build(bbox, output, palette, workers=4):
     bake_service_streets(output, manifest, palette)
     if play_region:
         from road_tunnels import clear_approach_paving
+        from north_station_paving import bake as bake_north_square
+        bake_north_square(output, manifest, palette)
         clear_approach_paving(output, chunks, underpasses)
         clear_carriageway_trees(output,chunks)
         restore_protected_tiles(output,chunks,landmarks)
