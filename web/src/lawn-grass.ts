@@ -12,7 +12,8 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
     positions.push(-dz*.045,0,dx*.045,dz*.045,0,-dx*.045,dx*.12,1,dz*.12)
   }
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
-  const offsets=new THREE.InstancedBufferAttribute(new Float32Array(4*6000),4).setUsage(THREE.DynamicDrawUsage)
+  const CAPACITY=6000
+  const offsets=new THREE.InstancedBufferAttribute(new Float32Array(4*CAPACITY),4).setUsage(THREE.DynamicDrawUsage)
   geometry.setAttribute('tuft',offsets);geometry.instanceCount=0
   const material=new THREE.ShaderMaterial({side:THREE.DoubleSide,uniforms:{centre:{value:near},clock:{value:0},grass:{value:new THREE.Color(0x8aa37c)}},
     vertexShader:`attribute vec4 tuft;uniform vec2 centre;uniform float clock;varying float shade;
@@ -51,6 +52,7 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
         for(let offset=0;offset<records.length;offset+=mobile?6:3){
           const east=west+records[offset]/100,south=north+records[offset+1]/100,height=records[offset+2]/100
           if((east-lastX)**2+(south-lastZ)**2>64**2 || Math.abs(height-position.y)>65)continue
+          if(count>=CAPACITY)break
           const seed=((Math.imul(records[offset],19349663)^Math.imul(records[offset+1],83492791))>>>0)/4294967296
           offsets.setXYZW(count++,east,height,south,seed)
         }

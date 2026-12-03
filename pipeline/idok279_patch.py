@@ -53,6 +53,8 @@ def build(archive, expected, directory):
         raise ValueError('Output directory must be empty')
     with tarfile.open(archive, 'r:gz') as tar:
         for member in tar:
+            if member.isdir() and member.name.rstrip('/') == 'world':
+                continue
             if (not member.name.startswith('world/') or not (member.isfile() or member.isdir())
                     or '..' in Path(member.name).parts):
                 raise ValueError(f'Unexpected archive entry: {member.name}')
