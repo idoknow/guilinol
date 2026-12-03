@@ -1,8 +1,9 @@
+import {fetchWorld} from '../world-url'
 import * as THREE from 'three'
 import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type CityFlowOptions,type Graph} from './sim'
 import {env} from '../look/time'
 import {curbside,staticSolids,useTrafficPedestrians,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
-import {releaseSourceGeometry,trafficModels,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
+import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
@@ -37,7 +38,7 @@ export interface MountActorSnapshot {
 
 async function loadGraph(key:string,rules:typeof npcDefaults,surfaceAt?:Traffic['surfaceAt'],actorCap?:number,flowOptions?:CityFlowOptions){
   const start=performance.now()
-  const response=await fetch(`/world/roads/${key}.json.gz`)
+  const response=await fetchWorld(`roads/${key}.json.gz`)
   if(!response.ok||!response.body)throw Error(`traffic graph: ${response.status}`)
   const bytes=await response.arrayBuffer()
   const downloaded=performance.now()
@@ -60,7 +61,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const flowOptions:CityFlowOptions=cityFlowEnabled
     ?{enabled:true,walkGraph:true,initialHour:env.hour,initialWeather:env.weather}
     :{enabled:false}
-  const index=await fetch('/world/roads/cells.json')
+  const index=await fetchWorld('roads/cells.json')
   if(!index.ok)throw Error(`traffic cells: ${index.status}`)
   const cells=new Set<string>(await index.json())
   const carMeshes=loadCarMeshes().catch(error=>{console.warn('Traffic car meshes unavailable, using procedural cars',error);return []})
@@ -92,8 +93,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }
     return out
   }
-  const parkingIndex:Record<string,number>=await fetch('/world/roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
-  const models=trafficModels(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
+  const parkingIndex:Record<string,number>=await fetchWorld('roads/parking/index.json').then(r=>r.ok?r.json():{}).catch(()=>({}))
+  const models=await trafficModelsSliced(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())
   batch.name='G2 traffic visuals';batch.frustumCulled=false;batch.perObjectFrustumCulled=true;scene.add(batch)
   const geometryIds=models.geometries.map(g=>batch.addGeometry(g))
@@ -107,17 +108,17 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const slotAlignedPitch=new Float32Array(SLOTS)
   const slotAlignedRoll=new Float32Array(SLOTS)
   const FAR=75**2 // IDOK-253: detailed car meshes only near the camera, light stand-ins beyond 75 m
-  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false)=>{
+  const show=(slot:number,variant:Variant,x:number,y:number,z:number,yaw:number,scale:number,down=false,pitch=0,roll=0,motor?:'car'|'scooter',skipWheelAlign=false,lean=0)=>{
     const lod=models.far[variant.geometry],geometry=lod!==undefined&&(x-camera.position.x)**2+(z-camera.position.z)**2>FAR?lod:variant.geometry
     if(slotGeometry[slot]!==geometry){batch.setGeometryIdAt(slot,geometryIds[geometry]);slotGeometry[slot]=geometry}
     if(slotPaint[slot]!==variant.paint){batch.setColorAt(slot,variant.paint);slotPaint[slot]=variant.paint}
     if(!slotShown[slot]){batch.setVisibleAt(slot,true);slotShown[slot]=1}
     const offset=slot*8
-    if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll)return
-    transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll
-    pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
+    if(transforms[offset]===x&&transforms[offset+1]===y&&transforms[offset+2]===z&&transforms[offset+3]===yaw&&transforms[offset+4]===scale&&transforms[offset+5]===Number(down)&&transforms[offset+6]===pitch&&transforms[offset+7]===roll+lean)return
+    transforms[offset]=x;transforms[offset+1]=y;transforms[offset+2]=z;transforms[offset+3]=yaw;transforms[offset+4]=scale;transforms[offset+5]=Number(down);transforms[offset+6]=pitch;transforms[offset+7]=roll+lean
+    pose.position.set(x,y+(down?.16:0),z);pose.rotation.set(down?-Math.PI/2:pitch,yaw,roll+lean,'YXZ');pose.scale.setScalar(Math.max(scale,.001))
     if(motor&&sampleGround&&!skipWheelAlign){
-      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,sampleGround,motor==='car')
+      alignWheels(pose,models.geometries[variant.geometry].userData.wheels,sampleGround,motor==='car',lean)
       slotAlignedY[slot]=pose.position.y
       slotAlignedPitch[slot]=pose.rotation.x
       slotAlignedRoll[slot]=pose.rotation.z
@@ -137,7 +138,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const cell=`${col+dx}_${row+dz}`;if(parkingIndex[cell])needed.add(cell)
     }
     for(const cell of cache.keys())if(!needed.has(cell))cache.delete(cell)
-    for(const cell of needed)if(!cache.has(cell))cache.set(cell,fetch(`/world/roads/parking/${cell}.json.gz`).then(async response=>{
+    for(const cell of needed)if(!cache.has(cell))cache.set(cell,fetchWorld(`roads/parking/${cell}.json.gz`).then(async response=>{
       if(!response.ok)throw Error(`parking ${cell}: ${response.status}`)
       const bytes=await response.arrayBuffer();const signature=new Uint8Array(bytes)
       return new Response(signature[0]===31&&signature[1]===139?new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')):bytes).json()
@@ -373,7 +374,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
-      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind)
+      show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0)
     })
     people.animate(dt,accumulator)
     showThrown(dt)

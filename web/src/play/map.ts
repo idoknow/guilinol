@@ -21,6 +21,8 @@ import {requestRoster} from '../net'
 import {touchUi} from '../ui/input-mode'
 import {soloOffline} from '../ui/mp-pref'
 import type {DroneWreck} from '../drone'
+import {TURTLE_SVG} from '../taxi-ride/ui'
+import {busMapStops, busRoutePath, busRoutes, drawBusMark, type BusMapStop} from './bus-map'
 
 // 地图 (M4): one canvas painter shared by the minimap and the full map. North up, world z grows south.
 // Look follows docs/style.md: rice-paper ground, jade water, pale-green parks, karst peaks as ink mounds,
@@ -29,6 +31,7 @@ const C = {paper:'#efe8d8', green:'#d3dcc0', water:'#a6c9c1', waterEdge:'#86ada5
   road:'#fcfaf3', casing:'#cbbea4', major:'#f8ebcb', majorCasing:'#c4a676', path:'#b7aa90', ink:'#2a302c', inkSoft:'#5d655f',
   peak:'#7f9a7b', peakDark:'#4f6b55', seal:'#a9503c', sealSoft:'rgba(169,80,60,.55)', paperText:'#f4efe2',
   lmHub:'#2c4257', lmScenic:'#2f5d4b', lmCivic:'#8c5a2b', lmCampus:'#5c4569', lmFill:'rgba(244,239,226,.94)',
+  bus:'#1f5aa6', busText:'#1c4c8a',
   shop:'#d9822b', shopText:'#9c4e0e', route:'#20d6c1', peer:'#2f7d70',
   halo:'rgba(239,232,216,.92)', roadHalo:'rgba(252,250,243,.95)',
   // IDOK-620：未探索区域盖一层 50% 的雾，底下的路网、水系、建筑轮廓都要看得清。
@@ -38,6 +41,7 @@ const STREET:typeof C = {paper:'#1b1f25', green:'#1f3329', water:'#17414c', wate
   road:'#7d838c', casing:'#14171b', major:'#e9e6de', majorCasing:'#0d0f12', path:'#4c525b', ink:'#f6f4ef', inkSoft:'#c9ccd2',
   peak:'#2d4a3a', peakDark:'#203629', seal:'#20d6c1', sealSoft:'rgba(32,214,193,.5)', paperText:'#101216',
   lmHub:'#66b2ff', lmScenic:'#4bd4a0', lmCivic:'#e8b058', lmCampus:'#b896e8', lmFill:'rgba(27,31,37,.92)',
+  bus:'#4f95ee', busText:'#9cc6ff',
   shop:'#f5b841', shopText:'#ffd166', route:'#20d6c1', peer:'#8fe3ff',
   halo:'rgba(16,18,22,.9)', roadHalo:'rgba(16,18,22,.9)',
   fog:'rgba(64,76,84,.5)'}
@@ -99,6 +103,7 @@ function index<T extends Item>(items:T[]) {
     return out
   }
 }
+const turtlePaths = [...TURTLE_SVG.matchAll(/ d="([^"]+)"/g)].map(m=>new Path2D(m[1]))
 function ring(path:Path2D, p:number[], close:boolean) {
   path.moveTo(p[0],p[1]); for(let i=2;i<p.length;i+=2) path.lineTo(p[i],p[i+1]); if(close) path.closePath()
 }
@@ -114,6 +119,14 @@ function bounds(rings:number[][]):[number,number,number,number] {
   for(const p of rings) for(let i=0;i<p.length;i+=2){x0=Math.min(x0,p[i]);x1=Math.max(x1,p[i]);z0=Math.min(z0,p[i+1]);z1=Math.max(z1,p[i+1])}
   return [x0,z0,x1,z1]
 }
+
+/** 龟龟打车选点（IDOK-840）：点哪里都吸附到最近的车行路，只有路上能下单。 */
+export interface TaxiPick {
+  origin:{x:number,z:number}; preset?:{x:number,z:number,name:string}
+  snap(x:number,z:number,reach:number):TaxiChoice|null
+  go(choice:TaxiChoice):void; cancel():void
+}
+export interface TaxiChoice {x:number; z:number; name:string; meta:string; ok:boolean}
 
 export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HTMLElement; stamps:Set<string>;
   goPoint(x:number,z:number,name:string):void; goSpot(spot:Spot):void; goDock(dock:WaterDock):void; goShop?:(shop:ShopTriggerDef)=>void
@@ -156,12 +169,29 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const loadMarks = (file:string)=>{loadBuildingMarks(file).then(loaded=>{marks = loaded; redraw()}).catch(error=>{console.warn('map buildings',error); setTimeout(()=>loadMarks(file),15000)})}
   if(host.manifest.distantBuildings) loadMarks(host.manifest.distantBuildings.file)
 
+  // IDOK-811：坐公交时，箭头指车头方向（相机此时是车厢里的自由视角），地图上画这趟车的线路。
+  const ridingRoute = ()=>{const id = document.body.dataset.bus ? document.body.dataset.busRoute : undefined; return id ? busRoutes.find(route=>route.id===id) : undefined}
+  const travel = {x:NaN,z:NaN,angle:0}
   function heading() {
     const w = host.walker()
+    if(w?.active&&ridingRoute()) {
+      const p = w.position, dx = p.x-travel.x, dz = p.z-travel.z
+      if(!(Math.abs(dx)+Math.abs(dz)<.6)) {if(Number.isFinite(dx)) travel.angle = Math.atan2(dx,dz); travel.x = p.x; travel.z = p.z}
+      return travel.angle
+    }
     if(w?.active) return Math.atan2(-Math.sin(w.yaw),-Math.cos(w.yaw))
     const d = host.camera.getWorldDirection(new THREE.Vector3()); return Math.atan2(d.x,d.z)
   }
   const here = ()=>{const w = host.walker(); return w?.active?w.position:host.camera.position}
+  /** IDOK-852：最近的足迹（每走 3 m 记一点，留 90 s），大地图上画成一串渐淡的朱点。 */
+  const TRAIL_MS = 90_000, trail:{x:number,z:number,t:number}[] = []
+  function recordTrail() {
+    const p = here(), now = performance.now(), last = trail[trail.length-1]
+    if(last&&Math.hypot(p.x-last.x,p.z-last.z)>400) trail.length = 0 // 传送 / 换场景：旧足迹不连上
+    else if(last&&Math.hypot(p.x-last.x,p.z-last.z)<3) return
+    trail.push({x:p.x,z:p.z,t:now})
+    while(trail.length&&(now-trail[0].t>TRAIL_MS||trail.length>120)) trail.shift()
+  }
 
   // --- 迷雾（IDOK-588 / IDOK-605）：只有走过的地方才是亮的，和 GTA 线下版的开图手感一致。
   // 先在离屏 canvas 上铺一层水汽，再把走过的轨迹向外 FOG_LIT 米（fogAnchors 的圆）挖掉，整层贴上主画布。
@@ -210,6 +240,17 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const far=scale<.09
     if(mini&&!regional&&!edge&&(!built.contains(x0,z0)||!built.contains(x1,z1)))requestMap('overview-edge.bin')
     ;(regional??edge)?.paint(g,x0,z0,x1,z1,scale,style)
+    // 选中公交站：画出停靠线路的全程；点了某一路就只画那一路。压在雾上，未探索的路段也看得见走向。
+    // 坐在车上：小地图和大地图都只画这趟车的线路。
+    const riding = ridingRoute()
+    const paintBusLines = ()=>{
+      if(!riding&&(mini||!pin?.bus)) return
+      g.save(); g.setTransform(scale*dpr,0,0,scale*dpr,(w/2-cx*scale)*dpr,(h/2-cz*scale)*dpr); g.lineCap = g.lineJoin = 'round'
+      const shown = riding?[riding]:!pin?.bus?[]:busLine&&pin.bus.routes.some(route=>route.id===busLine)?pin.bus.routes.filter(route=>route.id===busLine):pin.bus.routes
+      for(const route of shown) {g.strokeStyle = C.halo; g.lineWidth = px(6.5); g.stroke(busRoutePath(route))}
+      for(const route of shown) {g.strokeStyle = C.bus; g.lineWidth = px(3.2); g.stroke(busRoutePath(route))}
+      g.restore()
+    }
     const sx = (x:number)=>w/2+(x-cx)*scale, sz = (z:number)=>h/2+(z-cz)*scale
     const player = here(), hx = sx(player.x), hy = sz(player.z)
     if(!far){
@@ -242,6 +283,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     }
     // 雾压在路网/建筑之上、图标文字之下：已解锁的地标不会被旁边的雾盖住。
     paintFog(g,w,h,dpr,cx,cz,scale)
+    paintBusLines()
     const text = (s:string,x:number,y:number,size:number,color:string,weight='')=>{
       g.font = `${weight} ${size}px ${SERIF}`; const bw = g.measureText(s).width
       if(!free(x-bw/2-2,y-size/2-2,bw+4,size+4)) return false
@@ -262,6 +304,11 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const showFish = mini || scale >= .22
     const fishPins = showFish ? fishShores.filter(f=>unlocked(f.spot.x,f.spot.z)).map(f=>({f,x:sx(f.spot.x),y:sz(f.spot.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20) : []
     const fishSize = mini?11:17
+    // 公交站是公共设施，没走到也显示。缩小时只留圆点，拉近到街区层级才是车标和站名。
+    const busSize = mini?10:scale<.2?5:scale<.45?11:15
+    const ridingStops = new Set(riding?.stops.map(stop=>stop.stopId))
+    const busPins = busMapStops.map(b=>({b,x:sx(b.x),y:sz(b.z)})).filter(o=>o.x>-20&&o.y>-20&&o.x<w+20&&o.y<h+20)
+    if(scale>=.2) for(const o of busPins) taken.push([o.x-busSize/2,o.y-busSize/2,o.x+busSize/2,o.y+busSize/2])
     for(const o of shopPins) taken.push([o.x-shopSize/2-2,o.y-shopSize/2-2,o.x+shopSize/2+2,o.y+shopSize/2+2])
     if(scale>=.24) for(const o of fishPins) taken.push([o.x-fishSize/2-2,o.y-fishSize/2-2,o.x+fishSize/2+2,o.y+fishSize/2+2])
     if(!mini) {
@@ -270,6 +317,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       for(const o of visibleLandmarks) if(o.m.tier===1) text(scale<.13?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+10,12.5,landmarkColor(o.m.kind),'600')
       for(const o of visibleLandmarks) if(o.m.tier===2) text(scale<.16?(o.m.short??o.m.name):o.m.name,o.x,o.y+o.s*.5+9,11.5,landmarkColor(o.m.kind),'600')
       if(scale>=.24) for(const o of fishPins) text(o.f.name.replace('漓江·','')+' 钓点',o.x,o.y+fishSize*.5+10,12,'#1d7f74','600')
+      if(scale>=.45) for(const o of busPins) text(o.b.name,o.x,o.y+busSize*.5+9,11.5,C.busText,'600')
       for(const p of peaks) if(p.name&&scale>.14&&unlocked(p.x,p.z)) text(p.name,sx(p.x),sz(p.z)+12,12,C.peakDark)
       if(scale>.24) for(const p of placeLabels) {const x = sx(p.x), y = sz(p.z); if(x>0&&y>0&&x<w&&y<h&&unlocked(p.x,p.z)) text(p.n,x,y,11.5,C.inkSoft)}
     }
@@ -283,6 +331,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.save(); g.translate(x,y); g.rotate(r.label.angle); g.lineWidth = 3; g.strokeStyle = C.roadHalo; g.strokeText(r.n,0,0)
       g.fillStyle = C.inkSoft; g.fillText(r.n,0,0); g.restore()
     }
+    for(const o of busPins) drawBusMark(g,o.x,o.y,busSize,C.bus,C.paperText,ridingStops.has(o.b.id)||!mini&&pin?.bus?.id===o.b.id)
     for(const o of fishPins) {
       const s = fishSize
       g.save(); g.translate(o.x,o.y)
@@ -312,7 +361,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     }
     g.restore()
     }else{
-      g.save(); g.clip(built.path,'evenodd'); paintFog(g,w,h,dpr,cx,cz,scale); g.restore()
+      g.save(); g.clip(built.path,'evenodd'); paintFog(g,w,h,dpr,cx,cz,scale); g.restore(); paintBusLines()
     }
     g.fillStyle=style.getPropertyValue('--region-mask');g.fill(mask,'evenodd')
     g.strokeStyle=style.getPropertyValue('--region-boundary');g.lineWidth=px(parseFloat(style.getPropertyValue('--region-boundary-width')));g.stroke(built.path)
@@ -475,6 +524,18 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       g.restore()
     }
     paintWreckMarks(g,w,h,cx,cz,scale,mini)
+    // IDOK-852：大地图上画最近走过的一串朱砂足迹，越早越淡，一眼看出自己正往哪儿走。
+    if(!mini&&trail.length>1) {
+      g.save(); g.fillStyle = C.seal
+      const newest = trail[trail.length-1].t
+      for(let i = 0; i < trail.length-1; i++) {
+        const t = trail[i], x = sx(t.x), y = sz(t.z)
+        if(x<-6||y<-6||x>w+6||y>h+6||Math.hypot(x-hx,y-hy)<14) continue
+        const age = Math.min(1,(newest-t.t)/TRAIL_MS)
+        g.globalAlpha = .75*(1-age)+.08; g.beginPath(); g.arc(x,y,2.6-age*1.2,0,Math.PI*2); g.fill()
+      }
+      g.restore()
+    }
     // Player: vermilion arrow with a paper outline, pointing where the camera faces.
     const a = heading()
     g.save(); g.translate(hx,hy); g.rotate(Math.PI-a)
@@ -591,60 +652,151 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const shops = listShops()
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
-    <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置">◎</button>
-    <div class="atlas-pop" hidden></div><p class="atlas-legend">朱印＝景册 · 八角标＝区域地标 · 商铺签＝商圈商铺 · <span class="atlas-wreck-legend">橙机＝损坏无人机 · </span><span class="atlas-travel-legend">已开放区域可传送 · </span><span class="atlas-fog"></span>© OpenStreetMap contributors</p>`
+    <i class="atlas-me" aria-hidden="true"></i>
+    <h2 class="atlas-title" aria-hidden="true"><span>桂林</span><b>舆图</b></h2>
+    <i class="atlas-compass" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="23.5" class="thin"/><path d="M32 7 37 32 32 29 27 32Z" class="n"/><path d="M32 57 37 32 32 35 27 32Z"/><path d="M7 32 32 27.5 29 32 32 36.5ZM57 32 32 27.5 35 32 32 36.5Z" class="ew"/></svg><b>北</b></i>
+    <div class="atlas-scale" aria-hidden="true"><i></i><span></span></div>
+    <button class="atlas-close" aria-label="关闭地图">×</button><button class="atlas-here" aria-label="回到我的位置" aria-pressed="true">◎</button>
+    <div class="atlas-pop" hidden></div><p class="atlas-legend">朱印＝景册 · 蓝标＝公交站 · 八角标＝区域地标 · 商铺签＝商圈商铺 · <span class="atlas-wreck-legend">橙机＝损坏无人机 · </span><span class="atlas-travel-legend">已开放区域可传送 · </span><span class="atlas-fog"></span>© OpenStreetMap contributors</p>`
   document.body.append(sheet)
   const canvas = sheet.querySelector('canvas')!, input = sheet.querySelector('input')!, results = sheet.querySelector('ol')!, pop = sheet.querySelector<HTMLElement>('.atlas-pop')!
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-shop]'))) b.onclick = ()=>{const sh = listShops().find(x=>x.shopId===b.dataset.shop); if(sh){close(); if(ui.goShop) ui.goShop(sh); else ui.goPoint(sh.triggerPos[0],sh.triggerPos[2],sh.displayName)}}
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-dock]'))) b.onclick = ()=>{const d = waterDocks.find(x=>x.id===b.dataset.dock); if(d){close(); ui.goDock(d)}}
   const view = {x:0,z:0,scale:.5}
   const fogText = sheet.querySelector<HTMLElement>('.atlas-fog')!
-  let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer,wreck?:DroneWreck}|null = null
+  const meRing = sheet.querySelector<HTMLElement>('.atlas-me')!, hereBtn = sheet.querySelector<HTMLButtonElement>('.atlas-here')!
+  const scaleBar = sheet.querySelector<HTMLElement>('.atlas-scale i')!, scaleText = sheet.querySelector<HTMLElement>('.atlas-scale span')!
+  if(fine()) input.placeholder = '搜地名（按 / ）'
+  // 宣纸纹：一小块噪点平铺，正片叠底压在图上；四角再晕一圈淡墨，像一张装裱过的旧图。
+  let grain:CanvasPattern|null|undefined
+  function paperFinish(g:CanvasRenderingContext2D, w:number, h:number, dpr:number) {
+    if(grain===undefined) {
+      const tile = document.createElement('canvas'); tile.width = tile.height = 96
+      const tg = tile.getContext('2d'), img = tg?.createImageData(96,96)
+      if(tg&&img) {
+        let seed = 852
+        for(let i = 0; i < img.data.length; i += 4) {seed = (seed*16807)%2147483647; const v = 214+(seed%42); img.data[i] = v; img.data[i+1] = v-4; img.data[i+2] = v-14; img.data[i+3] = 255}
+        tg.putImageData(img,0,0); grain = g.createPattern(tile,'repeat')
+      } else grain = null
+    }
+    g.save(); g.setTransform(dpr,0,0,dpr,0,0)
+    if(grain){g.globalCompositeOperation = 'multiply'; g.globalAlpha = .32; g.fillStyle = grain; g.fillRect(0,0,w,h); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'}
+    const r = Math.hypot(w,h)/2, vg = g.createRadialGradient(w/2,h/2,r*.62,w/2,h/2,r)
+    vg.addColorStop(0,'rgba(92,70,40,0)'); vg.addColorStop(1,'rgba(92,70,40,.24)')
+    g.fillStyle = vg; g.fillRect(0,0,w,h); g.restore()
+  }
+  /** 比例尺：挑一个 70–150 px 之间的整数距离。 */
+  const STEPS = [20,50,100,200,500,1000,2000,5000,10000,20000]
+  let lastScale = -1
+  function syncScale() {
+    if(view.scale===lastScale) return
+    lastScale = view.scale
+    const m = STEPS.find(d=>d*view.scale>=70) ?? STEPS[STEPS.length-1]
+    scaleBar.style.width = `${Math.round(m*view.scale)}px`; scaleText.textContent = m>=1000?`${m/1000} 公里`:`${m} 米`
+  }
+  function setFollow(on:boolean){followMe = on; hereBtn.setAttribute('aria-pressed',String(on))}
+  let pin:{x:number,z:number,name:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,peer?:RosterPlayer,wreck?:DroneWreck,bus?:BusMapStop}|null = null
+  let busLine = ''
   let navTarget:{x:number,z:number,name:string}|null = null
+  let taxi:TaxiPick|null = null, choice:TaxiChoice|null = null
+  const order = document.createElement('section'); order.className = 'tx-order'; order.hidden = true; order.setAttribute('aria-label','龟龟打车'); order.setAttribute('aria-live','polite')
+  order.innerHTML = `<i class="tx-mark">${TURTLE_SVG}</i><b class="tx-order__name"></b><span class="tx-order__meta ui-num"></span><button type="button" class="ui-seal-btn" data-taxi="go">出发</button>`
+  sheet.append(order)
+  const orderName = order.querySelector('b')!, orderMeta = order.querySelector('span')!, orderGo = order.querySelector('button')!
+  function choose(at:{x:number,z:number,name:string}|null) {
+    choice = at&&built.contains(at.x,at.z)?taxi!.snap(at.x,at.z,36/view.scale):null
+    if(choice&&at!.name&&at!.name!=='这里'&&Math.hypot(choice.x-at!.x,choice.z-at!.z)<320) choice = {...choice,name:at!.name}
+    orderName.textContent = choice?choice.name:at?'附近没有能停车的路':'龟龟打车'
+    orderMeta.textContent = choice?choice.meta:at?'':'在路上点一处'
+    orderGo.disabled = !choice?.ok
+    order.dataset.state = choice?choice.ok?'ok':'short':'empty'
+    redraw()
+  }
+  orderGo.onclick = ()=>{const pick = taxi, to = choice; if(!pick||!to?.ok) return; taxi = null; close(); pick.go(to)}
+  function endTaxi() {delete sheet.dataset.taxi; order.hidden = true; choice = null}
+  function pickTaxi(pick:TaxiPick) {
+    taxi = pick; sheet.dataset.taxi = ''; order.hidden = false
+    open(); setFollow(false)
+    const to = pick.preset
+    if(to){view.x = (pick.origin.x+to.x)/2; view.z = (pick.origin.z+to.z)/2
+      view.scale = Math.min(.9,.6*Math.min(innerWidth/(Math.abs(to.x-pick.origin.x)+80),innerHeight/(Math.abs(to.z-pick.origin.z)+80)))}
+    else view.scale = Math.min(view.scale,.32)
+    clampView(); choose(to??null)
+  }
+  // 能去的路描成青玉，其余压淡；起点是小圆，终点是龟印。
+  function drawTaxi(g:CanvasRenderingContext2D,w:number,h:number,dpr:number) {
+    g.setTransform(dpr,0,0,dpr,0,0); g.globalAlpha = .34; g.fillStyle = C.paper; g.fillRect(0,0,w,h); g.globalAlpha = 1
+    const k = view.scale, hw = w/2/k, hh = h/2/k
+    g.setTransform(dpr*k,0,0,dpr*k,(w/2-view.x*k)*dpr,(h/2-view.z*k)*dpr); g.lineCap = g.lineJoin = 'round'; g.strokeStyle = '#4f7f7a'
+    for(const r of roads(view.x-hw,view.z-hh,view.x+hw,view.z+hh)) {
+      const c = (r as Road).c; if(c>2||(c===2&&k<.16)||(c===1&&k<.05)) continue
+      g.globalAlpha = c===2?.6:.85; g.lineWidth = Math.max([3.4,2.6,1.6][c]/k,c===2?3:5); g.stroke(drawPath(r))
+    }
+    g.setTransform(dpr,0,0,dpr,0,0); g.globalAlpha = 1
+    const X = (x:number)=>w/2+(x-view.x)*k, Z = (z:number)=>h/2+(z-view.z)*k, from = taxi!.origin
+    if(choice){g.strokeStyle = C.seal; g.lineWidth = 2.5; g.setLineDash([2,8]); g.beginPath(); g.moveTo(X(from.x),Z(from.z)); g.lineTo(X(choice.x),Z(choice.z)); g.stroke(); g.setLineDash([])}
+    g.fillStyle = C.ink; g.beginPath(); g.arc(X(from.x),Z(from.z),7,0,Math.PI*2); g.fill(); g.fillStyle = C.paperText; g.beginPath(); g.arc(X(from.x),Z(from.z),3,0,Math.PI*2); g.fill()
+    if(choice) {
+      const x = X(choice.x), y = Z(choice.z)-30
+      g.fillStyle = C.seal; g.beginPath(); g.moveTo(x-6,y+14); g.lineTo(x,y+30); g.lineTo(x+6,y+14); g.fill(); g.beginPath(); g.roundRect(x-18,y-18,36,36,4); g.fill()
+      g.save(); g.translate(x-13.2,y-13.2); g.scale(1.1,1.1); g.strokeStyle = C.paperText; g.lineWidth = 1.5; for(const d of turtlePaths) g.stroke(d); g.restore()
+    }
+  }
   function redraw() {
     if(sheet.hidden) return
     const w = sheet.clientWidth, h = sheet.clientHeight, dpr = Math.min(2,devicePixelRatio)
     if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){canvas.width = Math.round(w*dpr); canvas.height = Math.round(h*dpr)}
-    const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false)
+    const g = canvas.getContext('2d')!; paint(g,w,h,dpr,view.x,view.z,view.scale,false); paperFinish(g,w,h,dpr)
+    const me = here(); meRing.style.transform = `translate(${Math.round(w/2+(me.x-view.x)*view.scale)}px,${Math.round(h/2+(me.z-view.z)*view.scale)}px)`
+    syncScale(); lastDraw = performance.now(); drawnX = me.x; drawnZ = me.z
     const explored = fogAreaKm2()
     // IDOK-605：8 m 一格之后，走一段街才 0.01 km²，用公顷报出来更直观。
     fogText.textContent = soloOffline()
       ? '个人模式 · 全图已开 · '
       : `已探明 ${explored >= 1 ? `${explored.toFixed(1)} km²` : `${(explored * 100).toFixed(1)} 公顷`} `
+    if(taxi){drawTaxi(g,w,h,dpr); return}
     if(pin) {
       const x = w/2+(pin.x-view.x)*view.scale, y = h/2+(pin.z-view.z)*view.scale
       if(pin.landmark&&view.scale<.09){
         g.setTransform(dpr,0,0,dpr,0,0); g.textAlign = 'center'; g.textBaseline = 'middle'
         drawLandmarkBadge(g,x,y,15,pin.landmark,true)
-      }else if(!pin.spot&&!pin.landmark&&!pin.shop&&!pin.peer&&!pin.wreck){g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle = C.ink; g.beginPath(); g.arc(x,y-14,7,0,Math.PI*2); g.moveTo(x-5.5,y-10); g.lineTo(x,y); g.lineTo(x+5.5,y-10); g.fill()
+      }else if(!pin.spot&&!pin.landmark&&!pin.shop&&!pin.peer&&!pin.wreck&&!pin.bus){g.setTransform(dpr,0,0,dpr,0,0); g.fillStyle = C.ink; g.beginPath(); g.arc(x,y-14,7,0,Math.PI*2); g.moveTo(x-5.5,y-10); g.lineTo(x,y); g.lineTo(x+5.5,y-10); g.fill()
         g.fillStyle = C.paper; g.beginPath(); g.arc(x,y-14,2.6,0,Math.PI*2); g.fill()}
-      pop.style.transform = `translate(${Math.round(x)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop||pin.wreck?20:26))}px) translate(-50%,-100%)`
+      pop.style.transform = `translate(${Math.round(x)}px,${Math.round(y-(pin.peer?12:pin.spot||pin.landmark||pin.shop||pin.wreck||pin.bus?20:26))}px) translate(-50%,-100%)`
     }
   }
   function clampView(){view.scale = Math.min(3,Math.max(Math.min(sheet.clientWidth/(southeast.x-northwest.x),sheet.clientHeight/(southeast.z-northwest.z))*.9,view.scale))
     function axis(value:number,min:number,max:number,pixels:number){const half=pixels/(2*view.scale)
       return half*2>=max-min?(min+max)/2:Math.min(max-half,Math.max(min+half,value))}
     view.x=axis(view.x,northwest.x,southeast.x,sheet.clientWidth);view.z=axis(view.z,northwest.z,southeast.z,sheet.clientHeight)}
+  // IDOK-852：打开大地图默认跟着自己走（走路、骑车、坐车都算）；一拖动或搜索就停，点「◎」再跟上。
+  let followMe = false, lastDraw = 0, drawnX = NaN, drawnZ = NaN
   function open() {
+    setFollow(true)
     sheet.querySelectorAll<HTMLElement>('.atlas-docks').forEach(el=>{el.hidden=getPlayMode()==='solo'})
     const start=performance.now()
     requestMap('overview.bin')
     const p = here(); view.x = p.x; view.z = p.z; view.scale = innerWidth<700?.45:.6
     sheet.hidden = false; requestRoster(true); requestAnimationFrame(()=>{sheet.classList.add('show'); redraw();operation('mapOpen',start)})
-    if(!touchUi()) input.focus()
+    // 不再自动聚焦搜索框：地图开着也能用 WASD 接着走（按 / 再搜）。
   }
-  function close(){sheet.classList.remove('show'); setPin(null); requestRoster(false); input.value = ''; results.innerHTML = ''; input.blur()
+  function close(){const left = taxi; taxi = null; endTaxi(); left?.cancel()
+    sheet.classList.remove('show'); setPin(null); requestRoster(false); input.value = ''; results.innerHTML = ''; input.blur()
     setTimeout(()=>{if(!sheet.classList.contains('show')) sheet.hidden = true},240)}
   function setPin(next:typeof pin) {
+    if(taxi){if(next) choose(next); return}
+    if(next?.bus?.id!==pin?.bus?.id) busLine = ''
     pin = next; pop.hidden = !pin
     if(pin) {
       // 残骸可能落在开放区外（落水/山里），仍然允许导航过去找。
       if(!pin.wreck&&!built.contains(pin.x,pin.z)){pop.textContent='未开放'; redraw(); return}
       const me = roster().me
       const sub = pin.wreck?`${pin.wreck.cause}损坏 · 点「导航过去」走到残骸旁修复`
-        :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
+        :pin.peer?`同城玩家${pin.peer.uid?` · ${pin.peer.uid}`:''}${me?` · ${bearing(me,pin.peer)}`:''}`:pin.shop?pin.shop.displayName:pin.spot?pin.spot.sub:pin.landmark?`${pin.landmark.region} · ${pin.landmark.sub}`:pin.dock?pin.dock.sub:pin.bus?`公交站 · ${pin.bus.routes.length} 条线路停靠`:atlas.roadAt(pin.x,pin.z,40)?.name ?? ''
       const isNav = !!navTarget && Math.hypot(navTarget.x-pin.x,navTarget.z-pin.z)<1
-      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>`
+      pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}${pin.bus?`<div class="atlas-bus">${pin.bus.routes.map(route=>`<button type="button" data-line="${route.id}" aria-pressed="${route.id===busLine}">${route.code}</button>`).join('')}</div>${pin.bus.routes.filter(route=>route.id===busLine).map(route=>`<span>${route.name} · ${route.hours}</span>`).join('')}`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>${pin.wreck||document.body.dataset.taxiRide?'':'<button type="button" class="atlas-nav-btn atlas-taxi-btn" data-act="taxi">打车去</button>'}`
+      pop.querySelector<HTMLButtonElement>('[data-act="taxi"]')?.addEventListener('click',()=>{const {x,z,name} = pin!; close(); window.dispatchEvent(new CustomEvent('taxi:hail',{detail:{x,z,name}}))})
+      for(const b of Array.from(pop.querySelectorAll<HTMLButtonElement>('[data-line]'))) b.onclick = ()=>{const same = pin!; busLine = busLine===b.dataset.line?'':b.dataset.line!; setPin(same)}
       pop.querySelector<HTMLButtonElement>('[data-act="nav"]')!.onclick = ()=>{
         const target = pin!
         navTarget = isNav ? null : {x:target.x,z:target.z,name:target.name}
@@ -657,15 +809,17 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     }
     redraw()
   }
-  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){view.x = x; view.z = z; view.scale = scale; clampView()}
+  function focus(x:number,z:number,scale=Math.max(view.scale,1.1)){setFollow(false); view.x = x; view.z = z; view.scale = scale; clampView()}
   input.oninput = ()=>{
     const q = input.value.trim()
-    const hits:{name:string,sub:string,x:number,z:number,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef}[] = q?[
+    const hits:{name:string,sub:string,x:number,z:number,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
+      ...busRoutes.filter(b=>/^[a-z]?\d+路?$/i.test(q)&&(b.id===q||b.code===q)).map(b=>{const at = busMapStops.find(stop=>stop.id===b.stops[0].stopId)!; return {name:b.code,sub:`公交 · ${b.name}`,x:at.x,z:at.z,bus:at,line:b.id}}),
       ...listShops().filter(s=>s.displayName.includes(q)||s.brandName.includes(q)||s.mapMarker.label.includes(q)||s.mapMarker.badge.includes(q)||s.mapMarker.keywords.includes(q)).map(s=>({name:s.mapMarker.label,sub:'商铺 · '+s.displayName,x:s.triggerPos[0],z:s.triggerPos[2],shop:s})),
       ...waterDocks.filter(d=>d.name.includes(q)||d.sub.includes(q)||d.keywords.includes(q)).map(d=>({name:d.name,sub:'水边开船 · '+d.badge,x:d.x,z:d.z,dock:d})),
       ...spots.filter(s=>s.name.includes(q)||s.sub.includes(q)).map(s=>({name:s.name,sub:'观景点 · '+s.sub,x:s.x,z:s.z,spot:s})),
       ...activeLandmarks.filter(m=>m.name.includes(q)||m.short?.includes(q)||m.sub.includes(q)||m.region.includes(q)||m.keywords?.includes(q)).map(m=>({name:m.name,sub:`${LANDMARK_KIND_LABEL[m.kind]} · ${m.region} · ${m.sub}`,x:m.x,z:m.z,landmark:m})),
       ...fishShores.filter(f=>f.name.includes(q)||'钓鱼钓点渔'.includes(q)).map(f=>({name:f.name+' 钓点',sub:'钓鱼 · 走近按 4 切鱼竿',x:f.spot.x,z:f.spot.z})),
+      ...busMapStops.filter(b=>b.name.includes(q)||q==='公交').map(b=>({name:`${b.name}公交站`,sub:b.routes.map(route=>route.code).join(' '),x:b.x,z:b.z,bus:b})),
       ...atlas.search(q,8).map((p:Place)=>({name:p.n,sub:{peak:'山',scenic:'景点',gate:'城门',bridge:'桥',water:'水面',park:'公园',museum:'博物馆',memorial:'纪念地',road:'道路',school:'学校'}[p.k],x:p.x,z:p.z}))]:[]
     const seen = new Set<string>()
     results.innerHTML = ''
@@ -678,16 +832,16 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       }
       seen.add(hit.name)
       const li = document.createElement('li'); li.innerHTML = `<b>${hit.name}</b><span>${hit.sub}</span>`
-      li.onclick = ()=>{focus(hit.x,hit.z); setPin({x:hit.x,z:hit.z,name:hit.name,spot:hit.spot,landmark:hit.landmark,dock:hit.dock,shop:hit.shop}); results.innerHTML = ''; input.blur()}
+      li.onclick = ()=>{focus(hit.x,hit.z); setPin({x:hit.x,z:hit.z,name:hit.name,spot:hit.spot,landmark:hit.landmark,dock:hit.dock,shop:hit.shop,bus:hit.bus}); if(hit.line){busLine = hit.line; setPin(pin); focus(hit.x,hit.z,.12); redraw()} results.innerHTML = ''; input.blur()}
       results.append(li)}
     if(q&&!seen.size) results.innerHTML = '<li class="none">没有找到</li>'
   }
   input.onkeydown = event=>{if(event.key==='Enter') results.querySelector<HTMLElement>('li:not(.none)')?.click(); if(event.key==='Escape'){event.stopPropagation(); close()}}
   sheet.querySelector<HTMLButtonElement>('.atlas-close')!.onclick = close
-  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); redraw()}
+  sheet.querySelector<HTMLButtonElement>('.atlas-here')!.onclick = ()=>{const p = here(); focus(p.x,p.z,view.scale); setFollow(true); redraw()}
   // Pan / zoom / tap
   const pointers = new Map<number,{x:number,y:number}>(); let moved = 0, pinch = 0
-  canvas.onpointerdown = e=>{safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
+  canvas.onpointerdown = e=>{setFollow(false); safeSetPointerCapture(canvas,e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); moved = 0
     if(pointers.size===2){const [a,b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x,a.y-b.y)}}
   canvas.onpointermove = e=>{const last = pointers.get(e.pointerId); if(!last) return
     if(pointers.size===1){view.x -= (e.clientX-last.x)/view.scale; view.z -= (e.clientY-last.y)/view.scale; moved += Math.abs(e.clientX-last.x)+Math.abs(e.clientY-last.y)}
@@ -701,6 +855,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const nearShop = built.contains(x,z)&&listShops().find(s=>built.contains(s.triggerPos[0],s.triggerPos[2])&&unlocked(s.triggerPos[0],s.triggerPos[2])&&Math.hypot(s.triggerPos[0]-x,s.triggerPos[2]-z)*view.scale<18)
       const near = !nearShop&&built.contains(x,z)&&spots.filter(s=>built.contains(s.x,s.z)&&unlocked(s.x,s.z)&&r2(s)<16).sort((a,b)=>r2(a)-r2(b))[0]
       const nearLandmark = !nearShop&&!near&&built.contains(x,z)&&activeLandmarks.filter(m=>unlocked(m.x,m.z)&&(m.tier===1||view.scale>=.09)&&r2(m)<16).sort((a,b)=>r2(a)-r2(b))[0]
+      const nearBus = built.contains(x,z)&&view.scale>=.09&&busMapStops.filter(b=>r2(b)<14).sort((a,b)=>r2(a)-r2(b))[0]
       const nearPeer = roster().players.filter(p=>r2(p)<14).sort((a,b)=>r2(a)-r2(b))[0]
       const nearWreck = ui.droneWrecks?.().find(w=>Math.hypot(w.x-x,w.z-z)*view.scale<18)
       if(nearWreck) setPin({x:nearWreck.x,z:nearWreck.z,name:nearWreck.label,wreck:nearWreck})
@@ -708,19 +863,22 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       else if(nearShop) setPin({x:nearShop.triggerPos[0],z:nearShop.triggerPos[2],name:nearShop.mapMarker.label,shop:nearShop})
       else if(near) setPin({x:near.x,z:near.z,name:near.name,spot:near})
       else if(nearLandmark) setPin({x:nearLandmark.x,z:nearLandmark.z,name:nearLandmark.name,landmark:nearLandmark})
+      else if(nearBus) setPin({x:nearBus.x,z:nearBus.z,name:nearBus.name,bus:nearBus})
       else setPin({x,z,name:atlas.roadAt(x,z,40)?.name ?? '这里'})
     }}
   canvas.onpointercancel = e=>{pointers.delete(e.pointerId); pinch = 0}
-  canvas.onwheel = e=>{e.preventDefault(); const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
+  canvas.onwheel = e=>{e.preventDefault(); setFollow(false); const r = canvas.getBoundingClientRect(), ox = e.clientX-r.left-r.width/2, oy = e.clientY-r.top-r.height/2
     const before = {x:view.x+ox/view.scale,z:view.z+oy/view.scale}; view.scale *= Math.exp(-e.deltaY*.0015); clampView()
     view.x = before.x-ox/view.scale; view.z = before.z-oy/view.scale; clampView(); redraw()}
   addEventListener('resize',redraw)
   mini.onclick = ()=>sheet.hidden?open():close()
   addEventListener('keydown',e=>{
     if(e.code==='Escape'&&!sheet.hidden){close();return}
+    if(e.key==='/'&&!sheet.hidden&&document.activeElement!==input){e.preventDefault(); input.focus(); return}
     if(e.code==='KeyM'&&!e.repeat){
       if(!sheet.hidden){close();return}
-      if(!isGlobalHotkeyBlocked(e.target)) open()
+      // 不拦默认行为的话，打开后搜索框拿到焦点，这一下的「m」会打进去
+      if(!isGlobalHotkeyBlocked(e.target)){e.preventDefault(); open()}
     }
   })
 
@@ -731,7 +889,19 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   })
 
   let clock = 0
-  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
-    tick(dt:number){clock += dt; if(clock<.2) return; clock = 0; if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}} if(document.body.dataset.photo!=='on') drawMini(); if(!sheet.hidden&&!pointers.size) redraw()}}
+  return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, pickTaxi, cancelTaxi(){taxi = null; if(!sheet.hidden) close()}, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
+    tick(dt:number){
+      recordTrail()
+      // IDOK-852：地图开着时实时跟随 —— 人在动就以 ~25 fps 重画（跟随时镜头平滑追上），静止时仍 5 fps 刷同城玩家。
+      if(!sheet.hidden&&!pointers.size) {
+        const p = here(), now = performance.now()
+        if(followMe){const k = 1-Math.exp(-10*Math.min(.1,dt)); view.x += (p.x-view.x)*k; view.z += (p.z-view.z)*k; clampView()}
+        const moved = Math.hypot(p.x-drawnX,p.z-drawnZ)*view.scale>.4 || followMe&&Math.hypot(p.x-view.x,p.z-view.z)*view.scale>.4
+        if(moved&&now-lastDraw>=40) redraw()
+      }
+      clock += dt; if(clock<.2) return; clock = 0
+      if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}}
+      if(document.body.dataset.photo!=='on') drawMini()
+      if(!sheet.hidden&&!pointers.size&&performance.now()-lastDraw>=150) redraw()}}
 }
 import {registerPageUI} from '../capture-page'

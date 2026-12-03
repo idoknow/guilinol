@@ -1,7 +1,9 @@
+import {fetchWorld,worldUrl} from './world-url'
 import {cacheResponse,fault} from './telemetry'
-import {breadcrumb,captureError,captureSignal} from './sentry'
+import {captureError,captureSignal} from './sentry'
+import {installAssetReporter} from './asset-reporter'
 import {allocateWithDowngrade} from './lib/memory-alloc'
-import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
+import {fetchValidatedAsset} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
 import {legacyHiddenParts} from './legacy-hidden'
@@ -10,12 +12,14 @@ import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
 import {alignCrossings} from './aligned-crossings'
+import {thinBeds,thinTrees} from './tree-thinning'
 import {closeVergeNotches} from './verge-notches'
 import {widenShizijieCorners} from './shizijie-kerb'
 import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
-import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
+import {dropMouthFootways,dropRoadFootways,dropStairSlabs,isJiefangMouthTile,isJiefangStairTile} from './jiefang-stairs'
 import {xinyiAsphalt} from './xinyi-bridge'
 import {ximenAsphalt} from './ximen-bridge'
+import {isNanzhouTile,openNanzhouMouths} from './nanzhou-bridge'
 import {clearMinzuUnderpass,isMinzuUnderpassTile} from './minzu-underpass'
 import {isLizeMedianTile,lizeMedian} from './lize-median'
 import {look} from './look/config'
@@ -25,7 +29,7 @@ import {urbanGround} from './look/urban-ground'
 import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
-import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
+import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
 import {freezeStatic} from './static-freeze'
 
@@ -47,6 +51,8 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
 export interface Manifest {
   airportProps?:Asset
   airportMarkings?:Asset
+  hashes?:Record<string,string>
+  tileHashes?:string
   region?:import('../../lib/play-region').Region
   tunnels?:Tunnel[]
   groundCutouts?:GroundCutout[]
@@ -59,28 +65,11 @@ export interface Manifest {
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
-let transportWarned = false
-setAssetFailureReporter((info, error) => {
-  const summary =
-    `${info.reason} url=${info.url}` +
-    (info.status !== undefined ? ` status=${info.status}` : '') +
-    (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
-    (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
-    (info.contentType ? ` type=${info.contentType}` : '')
-  // 纯传输失败（断网/连接中断）不是代码缺陷：每会话一条 warning + breadcrumb，不 ignore，也不刷 error
-  if (info.reason === 'network-transport') {
-    breadcrumb('assetTransportFailure', { ...info })
-    if (transportWarned) return
-    transportWarned = true
-    captureSignal('asset_network_failure', { ...info, sample: summary })
-    return
-  }
-  fault('error', info.url, info.status ?? 0, error)
-  captureError(error instanceof Error ? error : new Error(summary), { ...info })
-})
+installAssetReporter((info, error) => fault('error', info.url, info.status ?? 0, error))
 
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const data = await fetchValidatedAsset(`./world/${file}`, {
+  const data = await fetchValidatedAsset(worldUrl(file), {
+    fetchFn: (_url, init) => fetchWorld(file, init),
     retries: 2,
     retryDelayMs: 350,
     signal,
@@ -448,7 +437,7 @@ async function evictCorruptWorldAsset(file:string){
   if(typeof caches==='undefined')return
   try{
     const cache=await caches.open('glol-world-v1')
-    const url=new URL(`./world/${file}`,document.baseURI)
+    const url=new URL(worldUrl(file),document.baseURI)
     await cache.delete(url.origin+url.pathname)
   }catch{/**/}
 }
@@ -481,8 +470,14 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
   const stairTile=isJiefangStairTile(tile.x,tile.z)
   if(stairTile)dropRoadFootways(paths[0],paths[11])
+  if(isJiefangMouthTile(tile.x,tile.z))dropMouthFootways(paths[0],paths[11])
   const median=isLizeMedianTile(tile.x,tile.z)&&paths[9]?lizeMedian(packedDeck):null
   if(median)paths[9]=[...paths[9]!,...median.decor]
+  if(isNanzhouTile(tile.x,tile.z)){
+    paths[1]=openNanzhouMouths(paths[1],0)
+    if(paths[7])paths[7]=openNanzhouMouths(paths[7],0)
+    if(paths[9])paths[9]=openNanzhouMouths(paths[9],1)
+  }
   if(isMinzuUnderpassTile(tile.x,tile.z)){
     paths[1]=clearMinzuUnderpass(paths[1],0,1)
     if(paths[7])paths[7]=clearMinzuUnderpass(paths[7],0,1.6)
@@ -499,6 +494,19 @@ export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
   if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
   if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
   return shoulderGrades.get(tile)
+}
+
+/** Street tree pits of the trees that survive thinning; the same small payload the forest streams (HTTP-cached). */
+async function plantedBeds<T extends readonly number[]>(tile:Tile,beds:T[],signal:AbortSignal){
+  try{
+    const raw=await fetchAsset(tile.file.replace('.glc','.trees'),signal)
+    const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+    return thinBeds(beds,data,thinTrees(data,tile.x,tile.z))
+  }catch(error){
+    signal.throwIfAborted()
+    console.error(error)   // an empty pit is better than a missing street
+    return beds
+  }
 }
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
@@ -540,8 +548,10 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   paths[0]=widened.paths
   if(aligned.decor)paths[9]=aligned.decor
   if(paths[9])paths[9]=approachDecor(tile,paths[9])
+  if(paths[7]?.length)paths[7]=await plantedBeds(tile,paths[7],signal)
   const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,widened.stubs.size?tile.roadbeds?.filter(index=>!widened.stubs.has(index)):tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
+  if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)
   signal.throwIfAborted()
@@ -567,10 +577,16 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const tunnel=(tunnels?.length||groundCutouts?.length||underpass||getRegisteredShizijieUnderground())
     ?tunnelGeometry(tile,geometry,tunnels??[],paths[18],groundCutouts,underpass)
     :null
+  const northLining=tunnel&&'band' in tunnel&&tunnel.band?.name==='north_station_tunnel_batch'?tunnel.band:null
+  if(northLining){
+    const count=northLining.geometry.getAttribute('position').count
+    northLining.geometry.setAttribute('aSurface',new THREE.Uint8BufferAttribute(new Uint8Array(count).fill(7),1))
+    northLining.geometry.setAttribute('aAlong',new THREE.Float32BufferAttribute(new Float32Array(count),1))
+  }
   if(tunnel){
     if(tunnel.fringe){tunnel.fringe.material.dispose();tunnel.fringe.material=material}
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
-    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)))
+    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
@@ -599,10 +615,11 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
     walls, pond:pond?.positions ?? null, bridge,
     streetSurface:streets.surface,
+    streetLining:northLining?.geometry,
     tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
-    detailCount:streets.detailCount,
+    detailCount:streets.detailCount, sleeperStart:streets.sleeperStart,
     railLodCount:streets.railLodCount,
     furnitureMatrices:streets.furnitureMatrices,
     furnitureColors:streets.furnitureColors,

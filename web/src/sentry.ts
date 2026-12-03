@@ -1,7 +1,10 @@
 // Sentry 前端错误上报。DSN 由构建期注入（VITE_SENTRY_DSN），公开仓库里不存任何 key。
 // 只在有 DSN 时初始化：本地开发或没配 DSN 的构建保持原来的行为，不额外加载 SDK。
 import * as Sentry from '@sentry/browser'
+import type {AssetFetchFailure} from './lib/rapier-wasm'
+import {isUserScriptThrow} from './lib/error-normalize'
 import type {SeverityLevel} from '@sentry/browser'
+import {identityTags} from './lib/identity'
 import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedBrowserScriptError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
@@ -34,6 +37,22 @@ const tracesSampleRate = 0.1
 export const sentryEnabled = Boolean(dsn) && production
 
 let state: (() => { mode: string; x: number; z: number }) | undefined
+const warnedAssets = new Set<string>()
+
+export function reportAssetTransport(info: AssetFetchFailure): boolean {
+  if (info.reason !== 'network-transport' && !info.reason.startsWith('network-error')) return false
+  if (!sentryEnabled) return true
+  breadcrumb('assetTransportFailure', {...info})
+  if (warnedAssets.has(info.url)) return true
+  warnedAssets.add(info.url)
+  const key = `glol.assetTransport:${info.url}`
+  try {
+    if (sessionStorage.getItem(key)) return true
+    sessionStorage.setItem(key, '1')
+  } catch {}
+  captureSignal('asset_fetch_transport_failed', {...info}, {level: 'warning', fingerprint: ['asset_fetch_transport_failed']})
+  return true
+}
 /** telemetry 提供的当前玩法/位置快照，用来给事件打标签（同一个玩家位置便于复现）。 */
 export function setSentryState(read: () => { mode: string; x: number; z: number }) {
   state = read
@@ -44,11 +63,12 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
   Sentry.init({
     dsn,
     release,
-    environment: 'production-hk01',
+    environment: 'production',
     tracesSampleRate,
-    // 玩家身份、IP、请求体一律不上报：这是公开游戏，用户是学生。
+    // IP 只由 Sentry 入库侧记录（userInfo），UA 由浏览器自动上报；身份用显式 tag（IDOK-835）。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
-    dataCollection: {userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false},
+    // userInfo: true 才会让 Sentry 记录请求来源 IP（浏览器直连 sentry.io，拿到的是真实客户端 IP）。
+    dataCollection: {userInfo: true, cookies: false, httpBodies: [], urlQueryParams: false},
     integrations: [
       // 只采页面导航与 fetch 性能；不装 Session Replay（canvas 游戏录不到画面，反而吃掉移动端带宽）
       // 排除 blob:/data: 内存对象 URL（Three.js GLTFLoader 内嵌贴图解码会产生多次 blob: fetch，避免误报 N+1 API Call）
@@ -77,6 +97,10 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     ],
     beforeSend(event, hint) {
       if (!isProductionBrowser()) return null
+      const wrapped = hint?.originalException as {assetFailure?: AssetFetchFailure} | undefined
+      const info = wrapped?.assetFailure
+      if (typeof info?.reason === 'string' && typeof info.url === 'string' && reportAssetTransport(info)) return null
+      if (isUserScriptThrow(hint?.originalException, event)) return null
       if (isExpectedAbort(hint?.originalException)) return null
       if (isThirdPartyWebViewError(hint?.originalException, event.message)) return null
       // 宿主/壳浏览器注入脚本的噪音：每条都要求「没有任何本站 origin 的栈帧」，
@@ -100,6 +124,9 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
       if (snapshot) {
         event.tags = { ...event.tags, play_mode: snapshot.mode, grid: `${Math.floor(snapshot.x / 250)},${Math.floor(snapshot.z / 250)}` }
       }
+      // 身份标签（uid / 昵称 / 设备指纹，IDOK-835）：只在登录后存在，登出立刻消失。
+      const ids = identityTags()
+      if (Object.keys(ids).length) event.tags = { ...event.tags, ...ids }
       return event
     },
   })

@@ -3,10 +3,11 @@
 // 每组是一张卡（刻线小像 + 标题），开关是 44×24 的方拨钮，滑条走过的一段用青线填上（--range-p），
 // 分段是墨槽里的宣纸签；键位是分组的软键帽，自改青框、等按键朱砂、同场景撞键赭黄提示。
 import './settings.css'
-import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, type StatsPrefs, type ThumbLayout} from './prefs'
+import {DEFAULT_PREFS, onPrefs, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN, WATERMARK_COLORS, type StatsPrefs, type ThumbLayout, type WatermarkAlign, type WatermarkInfo, type WatermarkOverPlace, type WatermarkStyle} from './prefs'
 import {ACTIONS, binding, bindingLabel, findScopeKeyConflicts, isCustom, keyLabel, reservedFor, resetBindings, setBinding, type Action} from '../input/keymap'
 import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel} from '../walk/view-mode'
-import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT} from '../walk/ride-sound-pref'
+import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT,VOLUME_EVENT} from '../walk/ride-sound-pref'
+import {AMBIENT_PREF_EVENT,ambientEnabled,ambientVolume,setAmbientEnabled,setAmbientVolume} from '../ambient/pref'
 import {touchUi} from './input-mode'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
@@ -26,7 +27,7 @@ const thumbSvg = (dots: string) => `<svg viewBox="0 0 56 34" aria-hidden="true">
 // 键位分组：没列到的新动作落进「动作」组，不会凭空消失。
 const KEY_SETS: [string, string, Action[]][] = [
   ['move', '移动', ['forward', 'back', 'left', 'right', 'run', 'jump', 'crouch']],
-  ['act', '动作', ['interact', 'punch', 'rescue', 'emote', 'useItem', 'unstuck']],
+  ['act', '动作', ['interact', 'punch', 'rescue', 'emote', 'useItem', 'unstuck', 'taxi']],
   ['ui', '界面', ['view', 'settings', 'stats']],
   ['duty', '执勤', ['dutyWhistle', 'dutyFlag', 'dutyTicket']],
 ]
@@ -82,8 +83,10 @@ function build() {
         <p class="set-note">仅个人 / 预览可用，联机时自动关闭；开启后先传送到当前位置，再随你移动。经纬度只在本机用。</p>
       </section>
       <section class="set-block">${head('sound', '声音')}
-        <label class="set-row set-row--range">${what('总音量', '骑车和鸣笛')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
+        <label class="set-row set-row--range">${what('总音量', '骑车、鸣笛与环境声')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
         <label class="set-row">${what('静音', '关掉全部游戏音效')}${toggle('data-mute')}</label>
+        <label class="set-row">${what('环境声', '街道、江水、山鸟、雨声与脚步')}${toggle('data-ambient')}</label>
+        <label class="set-row set-row--range" data-ambient-vol-row>${what('环境音量', '随总音量与静音联动')}<span class="set-val" data-ambient-volume-out></span><input class="set-range" data-ambient-volume type="range" min="0" max="1" step="0.01"></label>
       </section>
       <section class="set-block" data-dev-only>${head('gauge', '读数显示')}
         ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">${what(label, hint)}${toggle(`data-stat="${id}"`)}</label>`).join('')}
@@ -101,6 +104,34 @@ function build() {
           <button type="button" data-view="first">${ico('first')}<span>第一人称</span></button>
         </div>
         <p class="set-note">只在步行时生效</p>
+      </section>
+      <section class="set-block set-block--watermark">${head('seal', '拍照水印', `<button type="button" class="set-redo" data-watermark-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <label class="set-row">${what('给照片加水印', '按下快门时写入成片')}${toggle('data-watermark-on')}</label>
+        <div class="set-row"><span class="set-what"><b>样式</b><small>底图横条 / 直接叠加在照片上</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="水印样式">
+            <button type="button" data-wm-style="bar">底图横条</button><button type="button" data-wm-style="over">叠加照片</button>
+          </div></div>
+        <div class="set-row wm-bar-only"><span class="set-what"><b>底图颜色</b><small>纯色横条</small></span>
+          <div class="set-wm-colors" role="group" aria-label="底图颜色">${WATERMARK_COLORS.map(([color, name]) => `<button type="button" data-wm-color="${color}" title="${name}" aria-label="${name}" style="--wm-color:${color}"></button>`).join('')}</div></div>
+        <div class="set-row wm-bar-only"><span class="set-what"><b>位置</b><small>底图里 logo 的对齐</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="水印位置">
+            <button type="button" data-wm-align="center">居中</button><button type="button" data-wm-align="left">居左</button>
+          </div></div>
+        <div class="set-row wm-bar-only wm-info-row"><span class="set-what"><b>右侧信息</b><small>居左时显示在右边</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="右侧信息">
+            ${([['none', '无'], ['ground', '当前地面'], ['date', '今天日期'], ['hour', '拍摄时段'], ['filter', '拍摄滤镜']] as [WatermarkInfo, string][]).map(([value, name]) => `<button type="button" data-wm-info="${value}">${name}</button>`).join('')}
+          </div></div>
+        <div class="set-row wm-over-only"><span class="set-what"><b>叠加位置</b><small>无底图时 logo 落点</small></span>
+          <div class="set-seg set-seg--wm" role="group" aria-label="叠加位置">
+            <button type="button" data-wm-over="bottom">中下</button><button type="button" data-wm-over="left">左侧</button>
+          </div></div>
+        <label class="set-row">${what('显示 logo 与项目名', '关掉则只留底图/信息')}${toggle('data-wm-brand')}</label>
+      </section>
+      <section class="set-block set-block--real">${head('vista', '真实世界', `<button type="button" class="set-redo" data-real-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <label class="set-row">${what('桂林真实时间', '时辰跟随桂林当前钟点')}${toggle('data-real-time')}</label>
+        <label class="set-row">${what('实时天气', '晴/雾/雨跟随中国气象局实况')}${toggle('data-real-weather')}</label>
+        <label class="set-row">${what('3D 立体云', '体积感云团替代平面假云')}${toggle('data-real-clouds')}</label>
+        <p class="set-note">仅在个人预览生效，联机时自动交回全服统一时间。天气数据由服务端聚合小米天气与中国气象局</p>
       </section>
       <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
@@ -133,9 +164,30 @@ function build() {
   const emotes=mask.querySelector<HTMLInputElement>('[data-emotes]')!
   const volume=mask.querySelector<HTMLInputElement>('[data-volume]')!,mute=mask.querySelector<HTMLInputElement>('[data-mute]')!
   const volumeOut=mask.querySelector<HTMLElement>('[data-volume-out]')!,showVolume=()=>{volumeOut.textContent=`${Math.round(volume.valueAsNumber*100)}%`;fill(volume)}
-  volume.value=String(masterVolume());showVolume();volume.oninput=()=>{setMasterVolume(volume.valueAsNumber);showVolume()}
-  mute.checked=rideSoundMuted();mute.onchange=()=>setRideSoundMuted(mute.checked)
-  window.addEventListener(RIDE_SOUND_EVENT,()=>{mute.checked=rideSoundMuted()})
+  const ambientToggle=mask.querySelector<HTMLInputElement>('[data-ambient]')!
+  const ambientVol=mask.querySelector<HTMLInputElement>('[data-ambient-volume]')!
+  const ambientVolOut=mask.querySelector<HTMLElement>('[data-ambient-volume-out]')!
+  const ambientVolRow=mask.querySelector<HTMLElement>('[data-ambient-vol-row]')!
+  const paintSound=()=>{
+    volume.value=String(masterVolume());showVolume()
+    const muted=rideSoundMuted()
+    mute.checked=muted
+    const ambOn=ambientEnabled()
+    ambientToggle.checked=ambOn
+    ambientVol.value=String(ambientVolume())
+    ambientVolOut.textContent=`${Math.round(ambientVol.valueAsNumber*100)}%`
+    fill(ambientVol)
+    ambientVolRow.classList.toggle('is-dim',muted||!ambOn)
+  }
+  paintSound()
+  volume.oninput=()=>{setMasterVolume(volume.valueAsNumber);showVolume()}
+  mute.onchange=()=>{setRideSoundMuted(mute.checked);paintSound()}
+  ambientToggle.onchange=()=>{setAmbientEnabled(ambientToggle.checked);paintSound()}
+  ambientVol.oninput=()=>{setAmbientVolume(ambientVol.valueAsNumber);paintSound()}
+  window.addEventListener(RIDE_SOUND_EVENT,paintSound)
+  window.addEventListener(VOLUME_EVENT,paintSound)
+  window.addEventListener(AMBIENT_PREF_EVENT,paintSound)
+  onPrefs(paintSound)
   emotes.checked=localStorage.getItem('glol.emotes')!=='0'
   emotes.onchange=()=>localStorage.setItem('glol.emotes',emotes.checked?'1':'0')
   const close = () => {
@@ -176,6 +228,39 @@ function build() {
   const mirror = mask.querySelector<HTMLInputElement>('[data-thumb-mirror]')!
   mirror.addEventListener('change', () => setThumb({mirror: mirror.checked}))
   mask.querySelector('[data-thumb-reset]')!.addEventListener('click', () => setThumb({...DEFAULT_PREFS.thumb}))
+
+  // IDOK-水印：配置按走势分派，重绘统一在 paintWatermark() 里。
+  const setWatermark = (patch: Partial<ReturnType<typeof prefs>['watermark']>) =>
+    setPrefs(value => ({...value, watermark: {...value.watermark, ...patch}}))
+  mask.querySelector<HTMLInputElement>('[data-watermark-on]')!.addEventListener('change', event => setWatermark({enabled: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-wm-brand]')!.addEventListener('change', event => setWatermark({showBrand: (event.target as HTMLInputElement).checked}))
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-style]'))) {
+    button.addEventListener('click', () => setWatermark({style: button.dataset.wmStyle as WatermarkStyle}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-color]'))) {
+    button.addEventListener('click', () => setWatermark({color: button.dataset.wmColor!}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-align]'))) {
+    button.addEventListener('click', () => setWatermark({align: button.dataset.wmAlign as WatermarkAlign}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-info]'))) {
+    button.addEventListener('click', () => setWatermark({info: button.dataset.wmInfo as WatermarkInfo}))
+  }
+  for (const button of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-wm-over]'))) {
+    button.addEventListener('click', () => setWatermark({overPlace: button.dataset.wmOver as WatermarkOverPlace}))
+  }
+  mask.querySelector('[data-watermark-reset]')!.addEventListener('click', () => setWatermark({...DEFAULT_PREFS.watermark}))
+  onPrefs(() => paintWatermark())
+
+  // IDOK-真实世界：桂林时间 / 实时天气 / 3D 云。
+  const setReal = (patch: Partial<ReturnType<typeof prefs>['realWorld']>) =>
+    setPrefs(value => ({...value, realWorld: {...value.realWorld, ...patch}}))
+  mask.querySelector<HTMLInputElement>('[data-real-time]')!.addEventListener('change', event => setReal({realTime: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-real-weather]')!.addEventListener('change', event => setReal({realWeather: (event.target as HTMLInputElement).checked}))
+  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.addEventListener('change', event => setReal({clouds3d: (event.target as HTMLInputElement).checked}))
+  mask.querySelector('[data-real-reset]')!.addEventListener('click', () => setReal({...DEFAULT_PREFS.realWorld}))
+  onPrefs(() => paintReal())
+
   onPrefs(() => paintThumb())
   onViewMode(() => paint())
   mask.querySelector('.set-block--keys .set-reset')!.addEventListener('click', () => {
@@ -243,7 +328,64 @@ function paint() {
     button.setAttribute('aria-pressed', String(on))
   }
   paintThumb()
+  paintWatermark()
+  paintReal()
   paintKeys()
+  const ambToggle = mask.querySelector<HTMLInputElement>('[data-ambient]')
+  const ambVol = mask.querySelector<HTMLInputElement>('[data-ambient-volume]')
+  const ambVolOut = mask.querySelector<HTMLElement>('[data-ambient-volume-out]')
+  const ambRow = mask.querySelector<HTMLElement>('[data-ambient-vol-row]')
+  if (ambToggle && ambVol && ambVolOut && ambRow) {
+    const on = current.ambient.enabled
+    ambToggle.checked = on
+    ambVol.value = String(current.ambient.volume)
+    ambVolOut.textContent = `${Math.round(current.ambient.volume * 100)}%`
+    fill(ambVol)
+    ambRow.classList.toggle('is-dim', rideSoundMuted() || !on)
+  }
+}
+
+function paintReal() {
+  if (!mask) return
+  const rw = prefs().realWorld
+  mask.querySelector<HTMLInputElement>('[data-real-time]')!.checked = rw.realTime
+  mask.querySelector<HTMLInputElement>('[data-real-weather]')!.checked = rw.realWeather
+  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.checked = rw.clouds3d
+}
+
+function paintWatermark() {
+  if (!mask) return
+  const wm = prefs().watermark
+  mask.querySelector<HTMLInputElement>('[data-watermark-on]')!.checked = wm.enabled
+  mask.querySelector<HTMLInputElement>('[data-wm-brand]')!.checked = wm.showBrand
+  const block = mask.querySelector<HTMLElement>('.set-block--watermark')!
+  block.dataset.style = wm.style
+  block.dataset.align = wm.align
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-style]'))) {
+    const on = button.dataset.wmStyle === wm.style
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-color]'))) {
+    const on = button.dataset.wmColor === wm.color
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-align]'))) {
+    const on = button.dataset.wmAlign === wm.align
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-info]'))) {
+    const on = button.dataset.wmInfo === wm.info
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
+  for (const button of Array.from(block.querySelectorAll<HTMLButtonElement>('[data-wm-over]'))) {
+    const on = button.dataset.wmOver === wm.overPlace
+    button.classList.toggle('on', on)
+    button.setAttribute('aria-pressed', String(on))
+  }
 }
 
 function paintThumb() {

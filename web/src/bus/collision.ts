@@ -11,12 +11,14 @@
 
 import {
   clearRegisteredBusSolids,
+  dropRegisteredBusSolid,
   getActiveBusSolids,
   syncRegisteredBusSolid,
   visitTrafficPedestrians,
   visitTrafficSolids,
   type Solid,
 } from '../traffic/contact.ts'
+import { isUnattended } from './detour.ts'
 import { createPolylineSample, type BusRoutePolyline } from './polyline.ts'
 import type { BusAgentState, TrafficProbePoint } from './schedule.ts'
 import { BUS_HALF_LENGTH_M, BUS_HALF_WIDTH_M, BUS_HEIGHT_M } from './types.ts'
@@ -24,6 +26,9 @@ import { BUS_HALF_LENGTH_M, BUS_HALF_WIDTH_M, BUS_HEIGHT_M } from './types.ts'
 export interface BusSolidEntry {
   readonly busId: string
   readonly solid: Solid
+  readonly bus: BusAgentState
+  /** IDOK-802: the bus this one lets go first until they have parted. */
+  yieldTo: BusSolidEntry | null
 }
 
 const busEntries = new Map<string, BusSolidEntry>()
@@ -45,6 +50,8 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
   if (!entry) {
     entry = {
       busId: bus.id,
+      bus,
+      yieldTo: null,
       solid: {
         x: bus.pose.x,
         y: groundY,
@@ -75,6 +82,15 @@ export function syncBusSolid(bus: BusAgentState, groundY: number): void {
     s.isDwelling = isDwelling
   }
   syncRegisteredBusSolid(entry.solid)
+}
+
+/** Forget a bus that went back to following the timetable far from the player. */
+export function dropBusSolid(busId: string): void {
+  const entry = busEntries.get(busId)
+  if (!entry) return
+  busEntries.delete(busId)
+  dropRegisteredBusSolid(entry.solid)
+  for (const other of busEntries.values()) if (other.yieldTo === entry) other.yieldTo = null
 }
 
 /** Unregister all bus solids on cleanup/dispose. */
@@ -121,6 +137,9 @@ let _curBusSpeed = 6.0
 let _curMinGap = Infinity
 /** IDOK-753: the standing street vehicle that set `_curMinGap` from inside the bus corridor, if any. */
 let _curBlocker: Solid | null = null
+/** IDOK-780: the vehicle without a driver that set `_curMinGap`, if any, and those the current detour already passes. */
+let _curUnattended: Solid | null = null
+let _curCleared: readonly Solid[] | undefined
 /** Seconds a bus must have stood in `traffic_wait` behind the same street vehicle before asking it to clear the way. */
 export const BUS_YIELD_REQUEST_AFTER_S = 1.0
 const _isStreetVehicle = (solid: Solid): boolean =>
@@ -141,13 +160,13 @@ function requestBusYield(bus: BusAgentState, solid: Solid): void {
   const path = own.path ?? (own.path = new Float64Array(10))
   const front = bus.polyline.wrap(bus.s + BUS_HALF_LENGTH_M)
   for (let k = 0; k < 5; k++) {
-    bus.polyline.sample(bus.polyline.wrap(front + _probeDists[k]), _yieldSample)
+    bus.polyline.sample(bus.polyline.wrap(front + _probeDists[k]), _yieldSample, bus.detour)
     path[k * 2] = _yieldSample.x
     path[k * 2 + 1] = _yieldSample.z
   }
   const sweep = own.sweep ?? (own.sweep = new Float64Array(_sweepDists.length * 3))
   for (let k = 0; k < _sweepDists.length; k++) {
-    bus.polyline.sample(bus.polyline.wrap(bus.s + _sweepDists[k]), _yieldSample)
+    bus.polyline.sample(bus.polyline.wrap(bus.s + _sweepDists[k]), _yieldSample, bus.detour)
     sweep[k * 3] = _yieldSample.x
     sweep[k * 3 + 1] = _yieldSample.z
     sweep[k * 3 + 2] = _yieldSample.yaw
@@ -165,7 +184,7 @@ const _inspectVehicleOrBus = (solid: Solid): void => {
     if (_seenList[i] === solid) return
   }
   _seenList.push(solid)
-  if (solid.busId === _curBusId || solid.knock) return
+  if (solid.busId === _curBusId || solid.knock || _curCleared?.includes(solid)) return
   if (Math.abs(solid.y - _curPoseY) > 3.2) return
 
   let bestAlong = 0
@@ -221,6 +240,7 @@ const _inspectVehicleOrBus = (solid: Solid): void => {
     if (gap < _curMinGap) {
       _curMinGap = gap
       _curBlocker = sSpeed < 0.6 && _isStreetVehicle(solid) ? solid : null
+      _curUnattended = isUnattended(solid) ? solid : null
     }
     return
   }
@@ -241,6 +261,7 @@ const _inspectVehicleOrBus = (solid: Solid): void => {
           if (gap < _curMinGap) {
             _curMinGap = gap
             _curBlocker = null
+            _curUnattended = null
           }
         }
       }
@@ -276,10 +297,77 @@ const _inspectPedestrian = (ped: Solid): void => {
       if (gap < _curMinGap) {
         _curMinGap = gap
         _curBlocker = null
+        _curUnattended = null
       }
       break
     }
   }
+}
+
+/** Seconds two buses must both have stood held up next to each other before one is sent off first. */
+const BUS_PAIR_STUCK_S = 3
+/** Centre distance at which two buses have parted. */
+const BUS_PAIR_PARTED_M = 14
+/** A bus that was let go first but stands this long itself no longer holds up the other. */
+const BUS_PAIR_GIVE_UP_S = 15
+
+/**
+ * IDOK-802: two buses of different routes can lock each other: merging into one street they touch, and the step guard
+ * holds the front one while the rear one waits behind it; or both spawn on the same spot by timetable. Settle who goes
+ * first (the one in front, else the smaller id). That bus ignores the other, which stands until they have parted.
+ * Returns true while `own` has to stand for `other`.
+ */
+function settleBusPair(own: BusSolidEntry, other: BusSolidEntry): boolean {
+  const a = own.solid
+  const b = other.solid
+  const dx = b.x - a.x
+  const dz = b.z - a.z
+  if (dx * dx + dz * dz > BUS_PAIR_PARTED_M * BUS_PAIR_PARTED_M || Math.abs(a.y - b.y) > 3.2) {
+    if (own.yieldTo === other) own.yieldTo = null
+    if (other.yieldTo === own) other.yieldTo = null
+    return false
+  }
+  if (own.yieldTo !== other && other.yieldTo !== own) {
+    const aux = Math.sin(a.yaw)
+    const auz = Math.cos(a.yaw)
+    const bux = Math.sin(b.yaw)
+    const buz = Math.cos(b.yaw)
+    const stuck = (own.bus.trafficStuckSec ?? 0) > BUS_PAIR_STUCK_S && (other.bus.trafficStuckSec ?? 0) > BUS_PAIR_STUCK_S
+    // Oncoming buses in neighbouring lanes stand close without being in each other's way.
+    const reach = !stuck ? 0 : aux * bux + auz * buz < -0.5 ? 0.1 : 1.2
+    if (busObbDepth(a.x, a.z, a.yaw, b.x, b.z, b.yaw, b.halfWidth + reach, b.halfLength + reach) <= 0.03) return false
+    const otherAhead = dx * aux + dz * auz
+    const ownAhead = -(dx * bux + dz * buz)
+    const ownFirst = otherAhead < -0.5 && ownAhead > 0.5 ? true
+      : otherAhead > 0.5 && ownAhead < -0.5 ? false
+        : own.busId < other.busId
+    if (ownFirst) other.yieldTo ??= own
+    else own.yieldTo ??= other
+  }
+  return own.yieldTo === other && (other.bus.trafficStuckSec ?? 0) < BUS_PAIR_GIVE_UP_S
+}
+
+/** Deeper than this two buses already stand in each other (spawned so), and only driving on parts them. */
+const BUS_PAIR_INSIDE_M = 0.3
+/** Clearance the other rolls back to. */
+const BUS_PAIR_ROOM_M = 0.8
+/** The bus let go first waits this long for the other to roll back before it squeezes past. */
+const BUS_PAIR_SQUEEZE_S = 12
+
+/** May the step guard of `bus` ignore `solid`: it goes first, and the other cannot make room by rolling back? */
+function squeezesPast(bus: BusAgentState, solid: Solid): boolean {
+  if (!goesBefore(bus.id, solid)) return false
+  const entry = busEntries.get(bus.id)
+  if (!entry) return false
+  if ((bus.trafficStuckSec ?? 0) > BUS_PAIR_SQUEEZE_S) return true
+  const own = entry.solid
+  return busObbDepth(own.x, own.z, own.yaw, solid.x, solid.z, solid.yaw, solid.halfWidth, solid.halfLength) > BUS_PAIR_INSIDE_M
+}
+
+/** Was `busId` let go first before the bus `solid` belongs to? */
+function goesBefore(busId: string, solid: Solid): boolean {
+  const leader = solid.busId ? busEntries.get(solid.busId)?.yieldTo : null
+  return !!leader && leader.busId === busId
 }
 
 export function probeAheadTrafficDistance(
@@ -306,6 +394,11 @@ export function probeAheadTrafficDistance(
       }
     }
   }
+  const wasMakingRoom = bus?.makeRoom
+  if (bus) {
+    bus.unattended = undefined
+    bus.makeRoom = false
+  }
   if (!_hasCandidateNear) return Infinity
 
   const poly = bus?.polyline
@@ -316,13 +409,15 @@ export function probeAheadTrafficDistance(
   _curPoseUz = pose.uz
   _curBusSpeed = bus?.speed ?? 6.0
   _curMinGap = Infinity
+  _curCleared = bus?.detour?.cleared
   _curBlocker = null
+  _curUnattended = null
 
   for (let k = 0; k < 5; k++) {
     const d = _probeDists[k]
     const sp = _probeSamples[k]
     if (poly) {
-      poly.sample(baseFrontS + d, sp)
+      poly.sample(baseFrontS + d, sp, bus.detour)
     } else {
       sp.x = pose.x + pose.ux * (BUS_HALF_LENGTH_M + d)
       sp.y = pose.y
@@ -344,16 +439,31 @@ export function probeAheadTrafficDistance(
   visitTrafficPedestrians(_probeSamples[0].x, _probeSamples[0].z, _inspectPedestrian)
   visitTrafficPedestrians(_probeSamples[2].x, _probeSamples[2].z, _inspectPedestrian)
 
+  const own = busEntries.get(busId)
   const active = getActiveBusSolids()
   for (let i = 0; i < active.length; i++) {
     const s = active[i]
     if (s.busId === busId) continue
-    _inspectVehicleOrBus(s)
+    const other = s.busId ? busEntries.get(s.busId) : undefined
+    if (own && other && settleBusPair(own, other)) {
+      _curMinGap = 0
+      _curBlocker = null
+      _curUnattended = null
+      // Once asked, keep rolling until there is room to spare, instead of inching back each time the other is held.
+      if (bus && (wasMakingRoom || (other.bus.trafficStuckSec ?? 0) > 0.5)) {
+        bus.makeRoom = busObbDepth(
+          own.solid.x, own.solid.z, own.solid.yaw, s.x, s.z, s.yaw, s.halfWidth + BUS_PAIR_ROOM_M, s.halfLength + BUS_PAIR_ROOM_M,
+        ) > 0
+      }
+    }
+    if (!goesBefore(busId, s)) _inspectVehicleOrBus(s)
   }
 
   // (TS narrows the module-level `let` to null here; the probe callbacks above assign it.)
   const blocker = _curBlocker as Solid | null
   if (blocker && bus && _curMinGap < 8) requestBusYield(bus, blocker)
+
+  if (bus) bus.unattended = (_curUnattended as Solid | null) ?? undefined
 
   return _curMinGap
 }
@@ -362,7 +472,8 @@ let _exitBusId = ''
 let _exitBlocked = false
 const _checkExitSolid = (solid: Solid): void => {
   if (_exitBlocked || solid.busId === _exitBusId || solid.knock) return
-  if ((solid.speed ?? 0) > 0.75) return
+  // One nobody drives would close the junction for ever; the bus drives on and steers round it (IDOK-780).
+  if ((solid.speed ?? 0) > 0.75 || isUnattended(solid)) return
   if (Math.abs(solid.y - _exitSample.y) > 3.2) return
   const dx = solid.x - _exitSample.x
   const dz = solid.z - _exitSample.z
@@ -403,7 +514,7 @@ export function isBusJunctionExitBlocked(
   return _exitBlocked
 }
 
-function _busObbDepth(
+export function busObbDepth(
   ax: number,
   az: number,
   ayaw: number,
@@ -482,9 +593,9 @@ const _checkBusStepSolid = (solid: Solid): void => {
   if (Math.abs(solid.y - _guardNextY) > 3.0) return
   const shw = solid.halfWidth || 0.85
   const shl = solid.halfLength || 2.0
-  const nextD = _busObbDepth(_guardNextX, _guardNextZ, _guardNextYaw, solid.x, solid.z, solid.yaw, shw, shl)
+  const nextD = busObbDepth(_guardNextX, _guardNextZ, _guardNextYaw, solid.x, solid.z, solid.yaw, shw, shl)
   if (nextD > 0.02) {
-    const curD = _busObbDepth(_guardCurX, _guardCurZ, _guardCurYaw, solid.x, solid.z, solid.yaw, shw, shl)
+    const curD = busObbDepth(_guardCurX, _guardCurZ, _guardCurYaw, solid.x, solid.z, solid.yaw, shw, shl)
     if (nextD > curD + 1e-4) {
       _guardBlocked = true
       _guardHit = solid
@@ -493,7 +604,7 @@ const _checkBusStepSolid = (solid: Solid): void => {
 }
 
 function _evalBusStepBlocked(bus: BusAgentState, polyline: BusRoutePolyline, d: number, active: readonly Solid[]): boolean {
-  polyline.sample(polyline.wrap(bus.s + d), _guardSample)
+  polyline.sample(polyline.wrap(bus.s + d), _guardSample, bus.detour)
   _guardBusId = bus.id
   _guardCurX = bus.pose.x
   _guardCurZ = bus.pose.z
@@ -512,10 +623,17 @@ function _evalBusStepBlocked(bus: BusAgentState, polyline: BusRoutePolyline, d: 
       _checkBusStepSolid,
     )
   }
+  if (!_guardBlocked && d < 0) {
+    visitTrafficSolids(
+      _guardNextX - _guardSample.ux * BUS_HALF_LENGTH_M,
+      _guardNextZ - _guardSample.uz * BUS_HALF_LENGTH_M,
+      _checkBusStepSolid,
+    )
+  }
   if (!_guardBlocked) {
     for (let i = 0; i < active.length; i++) {
       const s = active[i]
-      if (s.busId === bus.id) continue
+      if (s.busId === bus.id || squeezesPast(bus, s)) continue
       _checkBusStepSolid(s)
       if (_guardBlocked) break
     }
@@ -559,4 +677,26 @@ export function clampBusStepAgainstTraffic(
     else lo = mid
   }
   return lo
+}
+
+let _rearPedestrian = false
+const _checkRearPedestrian = (ped: Solid): void => {
+  const dx = ped.x - _guardCurX
+  const dz = ped.z - _guardCurZ
+  const ux = Math.sin(_guardCurYaw)
+  const uz = Math.cos(_guardCurYaw)
+  const behind = -(dx * ux + dz * uz) - BUS_HALF_LENGTH_M
+  if (behind > -0.5 && behind < 2.5 && Math.abs(dz * ux - dx * uz) < BUS_HALF_WIDTH_M + 0.6) _rearPedestrian = true
+}
+
+/** IDOK-780: may the bus roll back by `dist` m (with a metre to spare) without touching anyone? */
+export function canBusReverse(bus: BusAgentState, dist: number): boolean {
+  if (_evalBusStepBlocked(bus, bus.polyline, -dist - 1, getActiveBusSolids())) return false
+  _rearPedestrian = false
+  visitTrafficPedestrians(
+    bus.pose.x - bus.pose.ux * BUS_HALF_LENGTH_M,
+    bus.pose.z - bus.pose.uz * BUS_HALF_LENGTH_M,
+    _checkRearPedestrian,
+  )
+  return !_rearPedestrian
 }

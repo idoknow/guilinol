@@ -6,7 +6,8 @@ walls then share planes with the model and z-fight (IDOK-727: People's Hospital 
 flickered at night). The client hides the listed parts while the world manifest carries
 the landmark; see web/src/legacy-hidden.ts.
 
-Rule as in features.buildings(): a part more than 40 % inside the model footprint goes.
+Rule as in features.buildings(): a part more than 40 % inside the model footprint
+(or a lot listed in `replacePolygons`) goes.
 
     GLTFPACK=... uv run --locked python pipeline/legacy_hidden.py
 """
@@ -17,6 +18,7 @@ import tarfile
 from pathlib import Path
 
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 from shapely.validation import make_valid
 
 from common import CHUNK, ll2xz
@@ -38,6 +40,33 @@ def part_polygon(part, x0, z0):
     return make_valid(Polygon(rings[0], rings[1:]))
 
 
+def additions_outside(known, inner):
+    """Same rule for client-side additions beyond the frozen core, read from the released world in public/world.
+
+    The part seed makes the client ignore these lists once a rebuilt world drops the parts itself.
+    """
+    from landmarks.world_surface import Surface
+    added = (ROOT / 'web/src/landmark-additions.ts').read_text()
+    world, hidden = Surface(), {}
+    for entry in json.loads((ROOT / 'pipeline' / 'landmarks.json').read_text()):
+        if entry['id'] in known or isinstance(entry['anchor'], str) or 'replace' not in entry or f"id:'{entry['id']}'" not in added:
+            continue
+        x, z = ll2xz(entry['anchor'][1], entry['anchor'][0])
+        if (int(x // CHUNK * CHUNK), int(z // CHUNK * CHUNK)) in inner:
+            continue
+        foot = _model_structure_footprint(ROOT / 'public' / entry['model'], x, z, entry.get('rotation', 0)).buffer(.10)
+        x0, z0, x1, z1 = foot.bounds
+        for tx in range(int(x0 // CHUNK * CHUNK), int(x1) + 1, CHUNK):
+            for tz in range(int(z0 // CHUNK * CHUNK), int(z1) + 1, CHUNK):
+                if (tx, tz) not in world.files:
+                    raise SystemExit(f'{entry["id"]}: public/world must hold the full released world')
+                for index, part in enumerate(solids(gzip.decompress((world.directory / world.files[tx, tz]).read_bytes()))):
+                    poly = part_polygon(part, tx, tz)
+                    if poly.area > 0 and poly.intersection(foot).area / poly.area > .40:
+                        hidden.setdefault(entry['id'], {}).setdefault(f'{tx},{tz}', []).append([index, part[5]])
+    return hidden
+
+
 def main():
     with tarfile.open(cached_archive(EXPANDED_DIGEST), 'r:gz') as archive:
         frozen = json.load(archive.extractfile('world/manifest.json'))
@@ -54,6 +83,8 @@ def main():
         model = ROOT / 'public' / entry['model']
         if tile in inner and model.exists():
             footprints[entry['id']] = _model_structure_footprint(model, x, z, entry.get('rotation', 0)).buffer(.10)
+            lots = [Polygon([ll2xz(lat, lon) for lon, lat in ring]) for ring in entry.get('replacePolygons', [])]
+            footprints[entry['id']] = unary_union([footprints[entry['id']], *lots])
     wanted = {}
     for landmark, foot in footprints.items():
         x0, z0, x1, z1 = foot.bounds
@@ -74,6 +105,7 @@ def main():
                 if poly.intersection(footprints[landmark]).area / poly.area > .40:
                     hidden.setdefault(landmark, {}).setdefault(f'{tx},{tz}', []).append([index, part[5]])
                     break
+    hidden.update(additions_outside(known, inner))
     OUTPUT.write_text(json.dumps(hidden, separators=(',', ':')) + '\n')
     for landmark, tiles in hidden.items():
         print(landmark, {tile: len(parts) for tile, parts in tiles.items()})

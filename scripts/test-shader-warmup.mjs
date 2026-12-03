@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {createWebGLRestoreWatchdog} from '../web/src/lib/webgl-recovery.ts'
 import {createWebGLContextGuard,invalidateShaderWarmup,isRendererContextLost,landingWarmBudget,shouldWarmLanding,warmShaders} from '../web/src/shader-warmup.ts'
 
 test('manual touch landing need not wait for synchronous shader compilation',()=>{
@@ -104,7 +105,7 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   }
   const guard=createWebGLContextGuard(renderer,{
     onLost(){lostCount++},
-    onRestored(){restoredCount++},
+    onRestored(hasLoop){assert.equal(hasLoop,restoredCount===0);restoredCount++},
   })
   const openingLoop=()=>{}
   const mainLoop=()=>{}
@@ -140,6 +141,25 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   guard.dispose()
 })
 
+test('stopping the restored opening loop before its first frame cancels the watchdog', context=>{
+  context.mock.timers.enable({apis:['setTimeout']})
+  const canvas=new EventTarget()
+  const watchdog=createWebGLRestoreWatchdog({getQuality:()=>'low',getDpr:()=>1,
+    reload:()=>assert.fail('unexpected reload'),onManualFallback:()=>assert.fail('unexpected timeout')})
+  const guard=createWebGLContextGuard({domElement:canvas,getContext:()=>({isContextLost:()=>false}),setAnimationLoop(){}},{
+    onLost:()=>watchdog.onLost(),onRestored:hasLoop=>assert.equal(hasLoop,true),
+    onLoopStopped:()=>watchdog.onRestored(),
+  })
+  guard.setLoop(()=>assert.fail('opening must not draw again'))
+  canvas.dispatchEvent(new Event('webglcontextlost',{cancelable:true}))
+  canvas.dispatchEvent(new Event('webglcontextrestored'))
+  assert.equal(watchdog.waiting,true)
+  guard.setLoop(null)
+  context.mock.timers.tick(9000)
+  assert.equal(watchdog.lastReport?.action,'restored')
+  guard.dispose()
+})
+
 test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror clears cache without replacing RT', async () => {
   const THREE = await import('three')
   const { renderMirror, resetWaterMirror, waterMaterial } = await import('../web/src/look/water.ts')
@@ -164,4 +184,26 @@ test('water.renderMirror skips safely on lost WebGL context and resetWaterMirror
   resetWaterMirror()
   assert.equal(waterMaterial.uniforms.tMirror.value, prevTex)
   assert.equal(waterMaterial.uniforms.uMirrorReady.value, 0)
+})
+
+test('warm-ups compile inside the display state the scene is drawn in (IDOK-781)',async()=>{
+  const {setCompileState}=await import('../web/src/shader-warmup.ts')
+  const seen=[]
+  const renderer={toneMapping:0,info:{programs:[]},compile(){seen.push(renderer.toneMapping)}}
+  await warmShaders(renderer,{},{},{})
+  setCompileState(renderer,compile=>{const previous=renderer.toneMapping;renderer.toneMapping=7;try{compile()}finally{renderer.toneMapping=previous}})
+  await warmShaders(renderer,{},{},{})
+  assert.equal(renderer.toneMapping,0,'display state is restored after the compile')
+  setCompileState(renderer,null)
+  await warmShaders(renderer,{},{},{})
+  assert.deepEqual(seen,[0,7,0])
+})
+
+test('IDOK-784: isRendererContextLost treats null getContext() and null getContextAttributes() as lost', () => {
+  assert.equal(isRendererContextLost(null), false)
+  assert.equal(isRendererContextLost({ getContext: () => null }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => true, getContextAttributes: () => ({ alpha: true }) }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => null }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => ({ alpha: true }) }) }), false)
+  assert.equal(isRendererContextLost({ getContext: () => { throw new Error('gone') } }), true)
 })

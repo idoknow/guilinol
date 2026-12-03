@@ -7,6 +7,7 @@ import {streetFenceMat, streetFurnitureGeo, streetFurnitureMat, streetSurfaceMat
 import type {Tile} from './world'
 import {vehicleModel} from './walk/vehicle-model'
 import {look} from './look/config'
+import {addLamps, removeLamps, updateLampPools} from './look/lamp-pools'
 import {flags} from './debug'
 import {tunnelLiningMaterial,tunnelLightMaterial} from './station-tunnels'
 import {freezeStatic} from './static-freeze'
@@ -49,12 +50,15 @@ export interface TileBatchInput {
   pond:Float32Array|null
   bridge:THREE.BufferGeometry|null
   tunnelLining?:THREE.BufferGeometry
+  streetLining?:THREE.BufferGeometry
   tunnelLights?:THREE.BufferGeometry
   streetSurface:THREE.BufferGeometry|null
   streetFence?:THREE.BufferGeometry|null
   furnitureMatrices:Float32Array
   furnitureColors:Float32Array
   detailCount:number
+  /** Rail sleepers sit at [sleeperStart, detailCount) and draw out to 60 m. */
+  sleeperStart?:number
   railLodCount:number
   parked:Float32Array
 }
@@ -456,6 +460,7 @@ class Bucket {
       }
       if(item.bridge) bridgeList.push({tile, geom:item.bridge})
       if(item.streetSurface) streetList.push({tile, geom:item.streetSurface})
+      if(item.streetLining) streetList.push({tile, geom:item.streetLining})
       if(item.streetFence) fenceList.push({tile, geom:item.streetFence})
     }
     this.buildings.rebuild(wallList, focus)
@@ -585,8 +590,10 @@ export class ChunkBatcher {
     if(input.walls) shiftPositions(input.walls,tile.x,tile.z)
     if(input.bridge) shiftPositions(input.bridge,tile.x,tile.z)
     if(input.streetSurface) shiftPositions(input.streetSurface,tile.x,tile.z)
+    if(input.streetLining) shiftPositions(input.streetLining,tile.x,tile.z)
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
+    addLamps(tile,input.furnitureMatrices)
     input.parked = filterExcludedParkedBikes(input.parked)
     this.items.set(tile,input)
     const key = bucketKey(tile)
@@ -625,6 +632,7 @@ export class ChunkBatcher {
   remove(tile:Tile) {
     if(this.items.get(tile)?.tunnelLining)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
+    removeLamps(tile)
     const key = bucketKey(tile)
     const bucket = this.buckets.get(key)
     if(!bucket) return
@@ -659,6 +667,7 @@ export class ChunkBatcher {
   }
 
   update(focus:THREE.Vector3, camera:THREE.PerspectiveCamera, mirrorLevel=148, range?:{cullHorizon?:number; buildingFarLod?:number; streetRadius?:number}) {
+    updateLampPools(camera.position.x,camera.position.z)
     const cullHorizon = range?.cullHorizon ?? look.fogHorizonTo
     const buildingFarLod = range?.buildingFarLod ?? 280
     const streetRadius = range?.streetRadius ?? 300
@@ -745,10 +754,13 @@ export class ChunkBatcher {
         }
         if(tileDistance<=32){
           for(let index=0;index<item.parked.length/16;index++)if(near(item.parked,index)&&(!this.takenBikes.size||!this.takenBikes.has(`${tile.x}:${tile.z}:${index}`))&&!busShelterClearsParked(item.parked,index))bikes.push(index)
-          for(let index=item.railLodCount;index<item.detailCount;index++){
+          for(let index=item.railLodCount;index<(item.sleeperStart??item.detailCount);index++){
             if(hideOldShops && isCityUpgradeExcludedShopBox(item.furnitureMatrices,index,tileUpgraded))continue
             if(near(item.furnitureMatrices,index))boxes.push(index)
           }
+        }
+        if(tileDistance<=62 && item.sleeperStart!==undefined){
+          for(let index=item.sleeperStart;index<item.detailCount;index++)if(near(item.furnitureMatrices,index,60))boxes.push(index)
         }
         return {item,bikes,boxes}
       })

@@ -6,12 +6,15 @@ const numeric = 'cores memory width height dpr rtt downlink ms dns tcp tls ttfb 
 const sessionKeys=['total','visible','grids','teleports','mapOpens',...['walk','menu','fly','drive','map'].flatMap(m=>[m+'Meters',m+'Seconds'])]
 numeric.push(...sessionKeys,'returnVisit','maxTextureSize','webgl2','lcp','inp','cls','fcp')
 const labels = {vid:/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,firstDay:/^\d{4}-\d\d-\d\d$/,language:/^[a-z]{2,8}$/,referrer:/^(direct|internal|social|search|other)$/,
-  signature:/^[a-f0-9]{8}$/,message:/^\P{C}{1,160}$/u,stack:/^[\w.-]{1,60}:\d{1,7}:\d{1,7}(?:\|[\w.-]{1,60}:\d{1,7}:\d{1,7}){0,4}$/,errorKind:/^(error|rejection|webgl|chunk|script)$/,step:/^(manifestReady|landmarkReady|firstChunk|loginOpen|loginSuccess|feedbackOpen|feedbackSuccess)$/,source:/^probe$/,node:/^(cn-gz-tencent-02|cn-sh-tencent-01)$/,target:/^(home|manifest|chunk[1-5]|health)$/,cfCache:/^(|HIT|MISS|BYPASS|EXPIRED|STALE|UPDATING|REVALIDATED|DYNAMIC)$/,device:/^(desktop|mobile)$/,os:/^(Android|iPhone|iPad|Windows|Mac OS X|Linux|other)$/i,browser:/^(Edg|Firefox|Chrome|Safari|other)$/,
+  signature:/^[a-f0-9]{8}$/,message:/^\P{C}{1,160}$/u,stack:/^(?:user-script:)?[\w.-]{1,60}:\d{1,7}:\d{1,7}(?:\|(?:user-script:)?[\w.-]{1,60}:\d{1,7}:\d{1,7}){0,4}$/,errorKind:/^(error|rejection|webgl|chunk|script)$/,step:/^(manifestReady|landmarkReady|firstChunk|loginOpen|loginSuccess|feedbackOpen|feedbackSuccess)$/,source:/^probe$/,node:/^(cn-gz-tencent-02|cn-sh-tencent-01)$/,target:/^(home|manifest|chunk[1-5]|health)$/,cfCache:/^(|HIT|MISS|BYPASS|EXPIRED|STALE|UPDATING|REVALIDATED|DYNAMIC)$/,device:/^(desktop|mobile)$/,os:/^(Android|iPhone|iPad|Windows|Mac OS X|Linux|other)$/i,browser:/^(Edg|Firefox|Chrome|Safari|other)$/,
   playMode:/^(tour|solo)$/,mode:/^(menu|walk|fly|map|drive)$/,grid:/^(|-?\d{1,6},-?\d{1,6})$/,category:/^(manifest|landmark|chunk|basis|other)$/,
   api:/^(feedback|login|other)$/,effectiveType:/^(slow-2g|2g|3g|4g)$/,quality:/^default$/,build:/^[a-f0-9]{40}$/,world:/^[a-f0-9]{64}$/,
   missingLandmarks:/^(?:[a-zA-Z0-9_-]{1,64}(?:,[a-zA-Z0-9_-]{1,64}){0,11})?$/,
-  gpu:/^[\p{L}\p{N} (),.:_+/@\[\]-]{1,160}$/u,kind:/^(firstFrame|playable|navigation|window|chunk|teleport|switch|mapOpen|resource|api|contextLost|error|probe|session|vitals|retry|failure|funnel|collisionTimeout)$/}
-const contextKeys = new Set('vid firstDay returnVisit language referrer maxTextureSize webgl2 source node device os browser cores memory width height dpr effectiveType rtt downlink quality build world gpu'.split(' '))
+  gpu:/^[\p{L}\p{N} (),.:_+/@\[\]-]{1,160}$/u,ua:/^[^\u0000-\u001f\u007f]{1,180}$/u,
+  // 身份（IDOK-835）：必须在这里放行，否则登录玩家带 uid/nick/device_fp 的整批遥测会被 400 丢掉。
+  uid:/^[0-9a-zA-Z-]{1,40}$/,nick:/^\P{C}{1,40}$/u,device_fp:/^[0-9a-zA-Z_-]{1,64}$/,
+  kind:/^(firstFrame|playable|navigation|window|chunk|teleport|switch|mapOpen|resource|api|contextLost|error|probe|session|vitals|retry|failure|funnel|collisionTimeout)$/}
+const contextKeys = new Set('vid firstDay returnVisit language referrer maxTextureSize webgl2 source node device os browser cores memory width height dpr effectiveType rtt downlink quality build world gpu ua uid nick device_fp'.split(' '))
 function valid(fields,context) {
   return fields && typeof fields==='object' && !Array.isArray(fields) && Object.entries(fields).every(([k,v])=>
     contextKeys.has(k)===context && (numeric.includes(k)?Number.isFinite(v)&&v>=0&&v<=1e15:

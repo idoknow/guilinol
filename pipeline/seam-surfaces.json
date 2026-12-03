@@ -1,5 +1,6 @@
 {
   "surfaces": {
+    "guilin_pagoda": {"landing": "sidewalk"},
     "guilin_station": {"sidewalk": "sidewalk"},
     "gunanmen": {"sidewalk": "sidewalk"},
     "ronghu": {"sidewalk": "sidewalk"},
@@ -18,6 +19,7 @@
     "guanyi_bridge": {"pave": "sidewalk", "curb": "curb"},
     "yiwu_street": {"pave": "sidewalk", "curb": "curb"},
     "xinyi_bridge": {"sidewalk": "sidewalk", "road": "road", "curb": "curb"},
+    "nanzhou_bridge": {"sidewalk": "sidewalk", "road": "road", "curb": "curb"},
     "ximen_bridge": {"sidewalk": "sidewalk", "curb": "curb"},
     "lize_bridge": {"pave": "sidewalk", "road": "road", "curb": "curb"},
     "jiefang_bridge": {"pave": "sidewalk", "road": "road", "road_paint": "marking", "curb_face": "curb"},

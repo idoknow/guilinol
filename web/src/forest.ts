@@ -8,7 +8,12 @@ import {groundStairwellsReady,treeBlocked} from './tunnels'
 import {tilePart} from './world-parts'
 import {onXimenBridge} from './ximen-bridge'
 import {isOuterOsmanthus} from './outer-osmanthus'
+import {thinTrees} from './tree-thinning'
 import {onXinyiBridge} from './xinyi-bridge'
+import {onNanzhouBridge} from './nanzhou-bridge'
+import {inZhongshanNorth} from './zhongshan-north'
+import {inSideRoadMouth} from './side-road-mouths'
+import {inVergePinch} from './verge-pinches'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
 import {freezeStatic} from './static-freeze'
 import {isStrictMobileDevice} from './render-config'
@@ -65,6 +70,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   // treeBlocked() needs the bores' full grade lines.
   if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
   const grade=await treeGroundGrade(tile,signal)
+  const thinned=thinTrees(data,tile.x,tile.z)
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
@@ -73,6 +79,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const tint=new THREE.Color(),proxyTint=new THREE.Color()
   let minY=Infinity, maxY=-Infinity
   for(let i=0;i<data.byteLength;i+=12){
+    if(thinned[i/12])continue
     const x=tile.x+data.getUint16(i,true)/100
     let y=data.getInt16(i+4,true)/10
     let z=tile.z+data.getUint16(i+2,true)/100
@@ -86,6 +93,10 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     if(treeBlocked(x,y,z))continue
     if(onXinyiBridge(x,z))continue
     if(onXimenBridge(x,z))continue
+    if(onNanzhouBridge(x,z))continue
+    if(inZhongshanNorth(x,z))continue
+    if(inSideRoadMouth(x,z,.8))continue
+    if(inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
     if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
