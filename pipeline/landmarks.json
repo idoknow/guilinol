@@ -1,4 +1,5 @@
 [
+  {"id":"shoufo_pagoda","name":"塔山寿佛塔","anchor":[110.2952882,25.2548627],"rotation":0,"model":"landmarks/shoufo_pagoda.glb","collision":"mesh"},
   {"id":"liangjiang_t2","name":"两江机场二号航站楼","anchor":"way/631243397","model":"landmarks/liangjiang_t2.glb","collision":"mesh","replace":["way/631243397"],"farRadius":3000,"expandedAirport":true},
   {"id":"liangjiang_t1","name":"两江机场一号航站楼","anchor":"way/334128971","model":"landmarks/liangjiang_t1.glb","collision":"mesh","replace":["way/334128971"],"farRadius":3000,"expandedAirport":true},
   {"id":"liangjiang_tower","name":"两江机场塔台","anchor":"way/334129261","model":"landmarks/liangjiang_tower.glb","collision":"mesh","replace":["way/334129261"],"farRadius":3000,"expandedAirport":true},
