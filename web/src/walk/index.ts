@@ -4626,7 +4626,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const footY=target.y-cfg.height/2
       const jumped=Math.hypot(target.x-cur.x,target.z-cur.z)>0.5||Math.abs(target.y-cur.y)>0.5
       sim.sync(target.x,target.z)
-      sim.body.setTranslation(target,true);sim.body.setNextKinematicTranslation(target);sim.safeStep('clampPosition')
+      sim.body.setTranslation(target,true);sim.body.setNextKinematicTranslation(target)
+      if(!sim.safeStep('clampPosition')&&sim.locked)return
       safe.set(target.x,target.y,target.z);figure.position.set(target.x,footY,target.z)
       vx=vz=velocity=0;coyoteTimer=0;jumpTimer=0;jumpStage='none'
       if(rides?.car||rides?.bike){
@@ -4665,9 +4666,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       // The caller's foot is the walk line; settle the capsule down onto it from just above, or on a ramp it starts
       // embedded (~0.1 m) and pops out mid-stairs a few seconds later.
       const lift=.3,at={x,y:footY+cfg.height/2+lift,z}
-      sim.body.setTranslation(at,true);sim.body.setNextKinematicTranslation(at);sim.safeStep('settle:lift')
+      sim.body.setTranslation(at,true);sim.body.setNextKinematicTranslation(at)
+      // A step that locks the World returns false instead of throwing: stop before touching Rapier again.
+      if(!sim.safeStep('settle:lift')&&sim.locked)return false
       sim.controller.computeColliderMovement(sim.capsule,{x:0,y:-lift-.05,z:0});at.y+=sim.controller.computedMovement().y
-      sim.body.setTranslation(at,true);sim.body.setNextKinematicTranslation(at);sim.safeStep('settle:land');safe.set(at.x,at.y,at.z);resetMotion()
+      sim.body.setTranslation(at,true);sim.body.setNextKinematicTranslation(at)
+      if(!sim.safeStep('settle:land')&&sim.locked)return false
+      safe.set(at.x,at.y,at.z);resetMotion()
       held=false;external=null;yaw=heading;pitch=tilt;facing=yaw+avatar.yaw;figure.rotation.y=facing
       firstPersonHidden=false;figure.visible=true;restoreFootLocomotion(avatar.clips.idle);follow(0,true)
       return true
@@ -4682,7 +4687,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       guarded('drone:carry',()=>{
       if(at){
         const p={x:at.x,y:at.y+cfg.height/2,z:at.z}
-        sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p);sim.safeStep('drone:carry')
+        sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p)
+        if(!sim.safeStep('drone:carry')&&sim.locked)return
         velocity=0;vx=vz=0;accumulator=0
         figure.visible=true
         figure.position.set(at.x,at.y,at.z)
@@ -4745,6 +4751,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       blockerOut.halfWidth=car?.86*CAR_SCALE:.4;blockerOut.halfLength=car?2.12*CAR_SCALE:.85
       return blockerOut
     },
+    /** The physics World is locked for this session (wasm trap): landings cannot succeed until the page reloads. */
+    get physicsLocked(){return sim.locked},
     get position(){const pos=rides?.boat?.position??sim.getCachedBodyPose();return posOut.set(pos.x,pos.y,pos.z)},
     get footPosition(){const pos=rides?.boat?.position??sim.getCachedBodyPose();return footOut.set(pos.x,rides?.boat?pos.y:pos.y-cfg.height/2,pos.z)}}
 }

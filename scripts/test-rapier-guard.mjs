@@ -633,6 +633,29 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
         assert.equal(sim.locked, true)
         assert.equal(calls, 1)
       }
+      // 4. A step that locks the World mid-callback returns false: callers stop there (resumeAt lift/land, clampPosition, carry).
+      for (const failAt of ['settle:lift', 'settle:land']) {
+        const { sim } = await mk()
+        const step = sim.world.step.bind(sim.world)
+        let calls = 0, safe = 'unchanged'
+        sim.world.step = (...args) => { if (stepCtx === failAt) throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust'); return step(...args) }
+        let stepCtx = ''
+        const safeStep = ctx => { stepCtx = ctx; return sim.safeStep(ctx) }
+        const move = sim.controller.computeColliderMovement.bind(sim.controller)
+        sim.controller.computeColliderMovement = (...args) => { calls++; return move(...args) }
+        // Same order as walk.resumeAt.
+        const ok = (() => {
+          if (!safeStep('settle:lift') && sim.locked) return false
+          sim.controller.computeColliderMovement(sim.capsule, { x: 0, y: -0.35, z: 0 })
+          if (!safeStep('settle:land') && sim.locked) return false
+          safe = 'set'
+          return true
+        })()
+        assert.equal(ok, false, failAt)
+        assert.equal(sim.locked, true, failAt)
+        assert.equal(safe, 'unchanged', failAt)
+        assert.equal(calls, failAt === 'settle:lift' ? 0 : 1, failAt)
+      }
       console.log('IDOK716_OK')
     } finally {
       try { unlinkSync(outFile) } catch {}
@@ -646,5 +669,6 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
   assert.ok(walkSrc.includes("function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}"))
   for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(`sim.guardTrap('${ctx}'`), ctx)
   for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(`guarded('${ctx}'`), ctx)
+  for (const stop of ["if(!sim.safeStep('settle:lift')&&sim.locked)return false", "if(!sim.safeStep('settle:land')&&sim.locked)return false", "if(!sim.safeStep('clampPosition')&&sim.locked)return", "if(!sim.safeStep('drone:carry')&&sim.locked)return"]) assert.ok(walkSrc.includes(stop), stop)
   assert.ok(walkSrc.includes('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}'))
 })
