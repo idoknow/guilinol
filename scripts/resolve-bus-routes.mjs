@@ -141,6 +141,8 @@ for (const route of source.routes) {
     const a = spot(picked[k].ref), b = spot(picked[(k + 1) % picked.length].ref)
     if (Math.hypot(a.x - b.x, a.z - b.z) < 25 && bare(picked[k].name) === bare(picked[(k + 1) % picked.length].name)) picked.splice((k + 1) % picked.length === 0 ? k : k + 1, 1)
   }
+  // 线路首尾同名（同一个首末站的上下客两块牌子）：只留始发那块，车在这里换向。
+  if (picked.length > 2 && bare(picked.at(-1).name) === bare(picked[0].name)) picked.pop()
   resolved.push({ id: route.id, stops: picked })
 }
 const r2 = v => Math.round(v * 100) / 100

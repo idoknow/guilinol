@@ -13,7 +13,7 @@ export const busMapStops:readonly BusMapStop[] = (()=>{
     if(!entry) byId.set(stop.stopId,entry = {id:stop.stopId,name:stop.name,x:stop.poleX,z:stop.poleZ,routes:[]})
     if(!entry.routes.includes(route)) entry.routes.push(route)
   }
-  for(const entry of byId.values()) entry.routes.sort((a,b)=>Number(a.id)-Number(b.id))
+  for(const entry of byId.values()) entry.routes.sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}))
   return [...byId.values()]
 })()
 

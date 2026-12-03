@@ -21,9 +21,16 @@ import { inRegion } from '../lib/play-region.ts'
 const NO_BAY = new Set([125, 101])
 const OUT_PATH = 'web/src/bus/routes-data.json'
 const SOURCE_DIR = 'pipeline/bus-routes'
-/** 计划平均速度（含停站与红灯）与目标发车间隔：决定每条线的车数。 */
+/** 计划平均速度（含停站与红灯）。 */
 const SCHEDULE_SPEED_MS = 6.4
-const HEADWAY_SEC = 480
+/**
+ * 车辆数（IDOK-811：路上不能全是公交）。全城车队按线路长度分配，同时限制最挤的路段：
+ * 几条线重叠的街道上，每公里（两个方向合计）最多 MAX_PER_KM 辆；每条线至少 3 辆、发车间隔最长 20 分钟。
+ */
+const FLEET_BUDGET = 64
+const MAX_PER_KM = 4
+const MIN_BUSES = 3
+const MAX_HEADWAY_SEC = 1200
 
 /** 前门相对车辆中心的纵向偏移（m），用于让前门精准停靠站牌前。 */
 const FRONT_DOOR_LONGITUDINAL_M = 3.55
@@ -385,8 +392,6 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
     if (i > 1 && st.s <= bakedStops[i - 1].s) throw new Error(`${spec.code}: ${st.name} 的停靠弧长没有递增`)
     if (st.signGapM > 12 || st.longErrM > 0.3) console.log(`   ! ${st.name} signGap=${st.signGapM} longErr=${st.longErrM}`)
   })
-  const busCount = Math.max(3, Math.round(totalLength / SCHEDULE_SPEED_MS / HEADWAY_SEC))
-
   return {
     id: spec.id,
     code: spec.code,
@@ -394,8 +399,8 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
     subtitle: spec.name,
     accent: spec.accent,
     hours: spec.hours,
-    headwaySec: Math.round(totalLength / SCHEDULE_SPEED_MS / busCount),
-    busCount,
+    headwaySec: 0,
+    busCount: 0,
     cruiseSpeedMs: 10.8,
     totalLength: round2(totalLength),
     stops: bakedStops,
@@ -428,6 +433,46 @@ function tunnelHeights(manifest) {
   }
 }
 
+/** 每条线经过的 100 m 格子（同一格同一条线只算一次，往返两个方向各算一次）。 */
+function cellsOf(route) {
+  const cells = new Map()
+  const p = route.points
+  for (let i = 0; i < p.length; i += 3) {
+    const j = (i + 3) % p.length, n = Math.max(1, Math.ceil(Math.hypot(p[j] - p[i], p[j + 2] - p[i + 2]) / 25))
+    for (let k = 0; k < n; k++) {
+      const x = p[i] + ((p[j] - p[i]) * k) / n, z = p[i + 2] + ((p[j + 2] - p[i + 2]) * k) / n
+      const dx = p[j] - p[i], dz = p[j + 2] - p[i + 2]
+      const key = `${Math.floor(x / 100)},${Math.floor(z / 100)},${Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'e' : 'w') : dz > 0 ? 's' : 'n'}`
+      cells.set(key, true)
+    }
+  }
+  return [...cells.keys()].map(k => k.split(',').slice(0, 2).join(','))
+}
+
+function sizeFleet(routes) {
+  const cells = routes.map(cellsOf)
+  const total = routes.reduce((n, r) => n + r.totalLength, 0)
+  let headway = total / SCHEDULE_SPEED_MS / FLEET_BUDGET
+  const count = r => Math.max(MIN_BUSES, Math.round(r.totalLength / SCHEDULE_SPEED_MS / Math.min(MAX_HEADWAY_SEC, headway)))
+  let worst
+  for (let pass = 0; pass < 40; pass++) {
+    const load = new Map()
+    routes.forEach((r, i) => {
+      const perCell = (count(r) / r.totalLength) * 100 // buses in 100 m of this line
+      for (const c of cells[i]) load.set(c, (load.get(c) ?? 0) + perCell)
+    })
+    worst = [...load.entries()].sort((a, b) => b[1] - a[1])[0]
+    if (worst[1] * 10 <= MAX_PER_KM) break
+    headway *= 1.05
+  }
+  for (const r of routes) {
+    r.busCount = count(r)
+    r.headwaySec = Math.round(r.totalLength / SCHEDULE_SPEED_MS / r.busCount)
+  }
+  const [x, z] = worst[0].split(',').map(v => v * 100)
+  console.log(`[bake] 车队 ${routes.reduce((n, r) => n + r.busCount, 0)} 辆，基准发车间隔 ${(Math.min(MAX_HEADWAY_SEC, headway) / 60).toFixed(1)} 分钟；最挤路段 (${x},${z}) 每公里 ${(worst[1] * 10).toFixed(2)} 辆`)
+}
+
 function main() {
   const world = process.argv[2]
   if (!world) throw new Error('usage: bake-bus-routes.mjs <world dir>')
@@ -439,6 +484,7 @@ function main() {
   const search = routeSearch(graph, { uturn: 2000 })
   const tunnels = tunnelHeights(manifest)
   const routes = source.routes.map(r => bakeRoute({ ...r, stops: resolved.get(r.id) }, stops, extraKeys, graph, search, tunnels))
+  sizeFleet(routes)
   const json = JSON.stringify({ version: 2, generatedBy: 'scripts/bake-bus-routes.mjs', routes })
   fs.writeFileSync(OUT_PATH, json + '\n', 'utf8')
   console.log(`[bake] ${routes.length} 条线 ${routes.reduce((n, r) => n + r.busCount, 0)} 辆车 ${new Set(routes.flatMap(r => r.stops.map(s => s.stopId))).size} 个站牌 ${(Buffer.byteLength(json) / 1024).toFixed(1)} KB`)

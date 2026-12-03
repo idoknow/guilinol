@@ -206,7 +206,10 @@ export function routeSearch(graph, { uturn = 900, sharp = 60 } = {}) {
   const cache = new Map()
   function tree(lane) {
     let t = cache.get(lane.id)
-    if (!t) { t = { dist: new Map([[lane, 0]]), prev: new Map(), done: new Set(), q: new Heap() }; t.q.push([0, lane]); cache.set(lane.id, t) }
+    if (!t) {
+      // each tree holds a whole-city search: keep memory bounded
+      if (cache.size >= 1500) cache.clear()
+      t = { dist: new Map([[lane, 0]]), prev: new Map(), done: new Set(), q: new Heap() }; t.q.push([0, lane]); cache.set(lane.id, t) }
     return t
   }
   /** dist = 从 lane 的终点走到目标车道的终点。 */
