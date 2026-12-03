@@ -240,7 +240,7 @@ def main():
             if peak:entry={'position':peak['center'],'rotation':0}
         if not entry:
             row['status']='missing-instance';continue
-        if key in ('shoufo_pagoda', 'chuanshan_park'):
+        if key in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
             model = ROOT/'public'/spec['model']
             if key == 'shoufo_pagoda':
                 tower = footprint(model,entry,elevation=1)
@@ -248,15 +248,16 @@ def main():
                 delta = tower.centroid.distance(target)
                 row.update(reference='node/6374039310',centroidM=round(delta,2),
                            status='pass' if delta<1 and 4<tower.area<20 else 'fail')
-            else:
+            elif key == 'chuanshan_gate':
                 gate = footprint(model,entry,window=(0,0,15))
-                bank = footprint(model,entry,window=(-136,200,48))
                 road = LineString(points(osm['way/675789218']))
+                row.update(reference='way/675789218', openLaneM=round(gate.distance(road),2),
+                           status='pass' if not gate.is_empty and 4<gate.distance(road)<6 else 'fail')
+            else:
+                bank = footprint(model,entry)
                 margin = LineString([(-182,2698),(-191,2727),(-196,2736),(-207,2752)])
                 passed = not bank.is_empty and margin.buffer(3).covers(bank) and bank.length>50
-                row.update(reference='way/675789218 + way/675783661',
-                           openLaneM=round(gate.distance(road),2),bankAreaM2=round(bank.area,2),
-                           status='pass' if passed and gate.distance(road)>4 else 'fail')
+                row.update(reference='way/675783661',bankAreaM2=round(bank.area,2),status='pass' if passed else 'fail')
             continue
         if key == 'guilin_station':
             from station_site import footprints

@@ -13,7 +13,7 @@ def overlay(world, output):
     terrain = Surface(world, manifest)
     for spec in json.loads((root/'pipeline/landmarks.json').read_bytes()):
         key = spec['id']
-        if key not in ('shoufo_pagoda', 'chuanshan_park'):
+        if key not in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
             continue
         if any(item['id']==key for item in manifest['landmarks']):
             raise ValueError(f'Duplicate landmark: {key}')
