@@ -32,7 +32,7 @@ try {
         try{
           if(!objects.length)throw Error('No local park models loaded')
           methods.forEach((method,index)=>{prototype[method]=function(...args){count++;return originals[index].apply(this,args)}})
-          const sample=()=>{count=0;viewer.redrawGfx();return count}
+          const sample=()=>Array.from({length:8},()=>{count=0;viewer.redrawGfx();return count})
           const withModels=sample();for(const [group,parent] of objects)parent.remove(group)
           return {withModels,withoutModels:sample(),models:objects.length}
         }finally{
