@@ -38,12 +38,13 @@ def build(directory):
                 for part in getattr(terrace, 'geoms', [terrace]):
                     if not part.is_empty:
                         slots['metal_roof'].append(prism(part, eave+bottom, eave+top))
+        opaque = []
         for slot, pieces in slots.items():
             merged = trimesh.util.concatenate(pieces)
             color = '#63818b' if slot == 'curtain_wall' else '#a4afb1'
-            merged.visual = trimesh.visual.TextureVisuals(material=trimesh.visual.material.PBRMaterial(
-                name=slot, baseColorFactor=trimesh.visual.color.hex_to_rgba(color), roughnessFactor=.75))
-            scene.add_geometry(merged, node_name=f'{parent}_{slot}', parent_node_name=parent)
+            merged.visual.face_colors = trimesh.visual.color.hex_to_rgba(color)
+            opaque.append(merged)
+        scene.add_geometry(trimesh.util.concatenate(opaque), node_name=f'{parent}_exterior', parent_node_name=parent)
     scene.add_geometry(trimesh.util.concatenate(collision), node_name='collision_halls')
     scene.export(directory/'lingui_expo.glb')
 
