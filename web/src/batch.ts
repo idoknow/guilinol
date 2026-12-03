@@ -49,6 +49,7 @@ export interface TileBatchInput {
   pond:Float32Array|null
   bridge:THREE.BufferGeometry|null
   tunnelLining?:THREE.BufferGeometry
+  streetLining?:THREE.BufferGeometry
   tunnelLights?:THREE.BufferGeometry
   streetSurface:THREE.BufferGeometry|null
   streetFence?:THREE.BufferGeometry|null
@@ -456,6 +457,7 @@ class Bucket {
       }
       if(item.bridge) bridgeList.push({tile, geom:item.bridge})
       if(item.streetSurface) streetList.push({tile, geom:item.streetSurface})
+      if(item.streetLining) streetList.push({tile, geom:item.streetLining})
       if(item.streetFence) fenceList.push({tile, geom:item.streetFence})
     }
     this.buildings.rebuild(wallList, focus)
@@ -585,6 +587,7 @@ export class ChunkBatcher {
     if(input.walls) shiftPositions(input.walls,tile.x,tile.z)
     if(input.bridge) shiftPositions(input.bridge,tile.x,tile.z)
     if(input.streetSurface) shiftPositions(input.streetSurface,tile.x,tile.z)
+    if(input.streetLining) shiftPositions(input.streetLining,tile.x,tile.z)
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
     input.parked = filterExcludedParkedBikes(input.parked)

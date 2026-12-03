@@ -568,6 +568,11 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     ?tunnelGeometry(tile,geometry,tunnels??[],paths[18],groundCutouts,underpass)
     :null
   const northLining=tunnel&&'band' in tunnel&&tunnel.band?.name==='north_station_tunnel_batch'?tunnel.band:null
+  if(northLining){
+    const count=northLining.geometry.getAttribute('position').count
+    northLining.geometry.setAttribute('aSurface',new THREE.Uint8BufferAttribute(new Uint8Array(count).fill(7),1))
+    northLining.geometry.setAttribute('aAlong',new THREE.Float32BufferAttribute(new Float32Array(count),1))
+  }
   if(tunnel){
     if(tunnel.fringe){tunnel.fringe.material.dispose();tunnel.fringe.material=material}
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
@@ -600,7 +605,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
     walls, pond:pond?.positions ?? null, bridge,
     streetSurface:streets.surface,
-    tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:northLining?.geometry,
+    streetLining:northLining?.geometry,
+    tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
     detailCount:streets.detailCount,

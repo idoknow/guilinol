@@ -13,7 +13,8 @@ try{
   const drives=manifest.tunnels.filter(section=>section.stationBore&&!section.openCut)
     .flatMap(bore=>[false,true].map(reverse=>({bore,reverse})))
   if(drives.length!==4)throw Error('Expected two complete bores')
-  for(const mobile of [false,true])for(const drive of [null,...drives]){
+  const repeat=drives.find(({bore,reverse})=>bore.way===1013517919&&!reverse)
+  for(const mobile of [false,true])for(const [trial,drive] of [null,...drives,...(mobile?Array(3).fill(repeat):[])].entries()){
     const mode=drive?'car':'walk',{bore,reverse}=drive??drives[0]
     const ramps=manifest.tunnels.filter(section=>section.stationBore===bore.way&&section.openCut).sort((a,b)=>a.portals[1][2]-b.portals[1][2])
     if(reverse)ramps.reverse()
@@ -55,7 +56,7 @@ try{
       }
       const route=mode==='walk'?[[-200,-5723],[-213,-5731],[-225,-5738]]:
         [[north,mouth],[mouth,exit],[exit,south]].flatMap(([a,b])=>Array.from({length:5},(_,i)=>[a[0]+(b[0]-a[0])*(i+1)/5,a[2]+(b[2]-a[2])*(i+1)/5]))
-          .concat(reverse?[[south[0]+1,south[2]-9],[-117,-5921],[-119,-5912],[-134,-5807],[-145,-5726],[-140,-5731]]:[[south[0]-1,south[2]+9],[-184,-5431],[-90,-5417],[-88,-5426],[-69,-5552],[-57,-5624],[-48,-5699],[-47,-5706],[-54,-5707],[-141,-5721],[-140,-5731]])
+          .concat(reverse?[[south[0]+1,south[2]-9],[-117,-5921],[-119,-5912],[-134,-5807],[-145,-5726],[-140,-5731]]:[[south[0]-1,south[2]+9],[-184,-5431],[-90,-5417],[-88,-5426],[-69,-5552],[-57,-5624],[-46,-5690],[-44.5,-5700],[-48,-5708],[-56,-5710],[-66,-5711],[-141,-5721],[-140,-5731]])
       if(drive&&!mobile&&!reverse&&bore===drives[0].bore)await page.exposeFunction('captureEntry',()=>page.screenshot({path:report+'.jpg',timeout:180000}))
       const evidence=await page.evaluate(async ({mode,route})=>{
         const viewer=window.viewer,walk=viewer.walk;await viewer.freeze()
@@ -84,7 +85,7 @@ try{
               if(tick%45===0)await new Promise(resolve=>setTimeout(resolve,0))
             }
             const probe=walk.probe()
-            if(gap>=(mode==='car'?3:.6)||probe.resets!==initial.resets||probe.inHouse)throw Error(JSON.stringify({mode,reached,target:[east,south],gap,x:probe.x,z:probe.z,foot:probe.foot,gear:walk.car.state?.selector,speed:walk.speed,obstacle:walk.obstacle}))
+            if(gap>=(mode==='car'?3:.6)||probe.resets!==initial.resets||probe.inHouse)throw Error(JSON.stringify({mode,reached,target:[east,south],gap,x:probe.x,z:probe.z,foot:probe.foot,gear:walk.car.state?.selector,speed:walk.speed,obstacle:walk.obstacle,resets:probe.resets-initial.resets,inHouse:probe.inHouse,contactSources:probe.contactSources}))
             reached.push([probe.x,probe.foot,probe.z])
             if(mode==='car'&&reached.length===6&&window.captureEntry){viewer.resume();await new Promise(requestAnimationFrame);await window.captureEntry();await viewer.freeze()}
           }
@@ -92,8 +93,8 @@ try{
           return reached
         }finally{walk.drive(0,0);for(const code of [...pressed])key(code,false);viewer.resume()}
       },{mode,route})
-      results.push({mobile,mode,way:bore.way,reverse,passed:true,evidence})
-    }catch(error){results.push({mobile,mode,way:bore.way,reverse,passed:false,error:String(error),diagnostics})}
+      results.push({mobile,trial,mode,way:bore.way,reverse,passed:true,evidence})
+    }catch(error){results.push({mobile,trial,mode,way:bore.way,reverse,passed:false,error:String(error),diagnostics})}
     finally{await page.close();await writeFile(report,JSON.stringify(results,null,2))}
     if(process.env.FAIL_FAST&&!results.at(-1).passed)throw Error(results.at(-1).error)
   }

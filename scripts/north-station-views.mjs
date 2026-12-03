@@ -1,11 +1,11 @@
-import {mkdir,writeFile} from 'node:fs/promises'
+import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 import {browserOptions} from './qa-browser.mjs'
 import {glHookScript} from './gl-perf.mjs'
 
-const [build,output,phase='after']=process.argv.slice(2)
+const [build,output,phase='after',baseline]=process.argv.slice(2)
 const poses=[
   ['front',[-185,160.36,-5736],[-232,177,-5736]],
   ['night',[-169,165,-5704],[-246,174,-5735],20],
@@ -52,18 +52,42 @@ try {
       for(const bucket of batcher.buckets.values()){
         observe(bucket.buildings.mesh,'buildings');observe(bucket.streets.mesh,'streets')
       }
+      let shadow=false
+      batcher.tunnelLining.mesh.parent.traverse(mesh=>{
+        if(!mesh.isMesh)return
+        const original=mesh.onBeforeShadow
+        mesh.onBeforeShadow=function(...args){shadow=true;original.apply(this,args)}
+        restore.push(()=>{mesh.onBeforeShadow=original})
+      })
       try{
-        const calls=[]
-        for(let sample=0;sample<12;sample++){
-          await new Promise(requestAnimationFrame);calls.push(view.stats.calls)
+        const frames={plain:[],shadow:[]}
+        let last=view.stats.frame
+        for(let sample=0;sample<48;){
+          await new Promise(requestAnimationFrame)
+          if(last===view.stats.frame)continue
+          last=view.stats.frame;frames[shadow?'shadow':'plain'].push(view.stats.calls);shadow=false;sample++
         }
-        return {name,calls:calls.sort((left,right)=>left-right)[6],bytes:window.__glPerf.memory().totalBytes,
-          batches:Object.fromEntries(Object.entries(counts).map(([kind,count])=>[kind,count/12])),eye:view.camera.position.toArray()}
+        const bands=Object.fromEntries(Object.entries(frames).filter(([,values])=>values.length).map(([key,values])=>{
+          values.sort((left,right)=>left-right)
+          return [key,{frames:values.length,median:(values[(values.length-1)>>1]+values[values.length>>1])/2}]
+        }))
+        if(!bands.plain||(!bands.shadow&&name!=='night'))throw Error(`Missing frame band at ${name}: ${JSON.stringify(bands)}`)
+        return {name,bands,bytes:window.__glPerf.memory().totalBytes,
+          batches:Object.fromEntries(Object.entries(counts).map(([kind,count])=>[kind,count/48])),eye:view.camera.position.toArray()}
       }finally{restore.forEach(undo=>undo())}
     },name))
     if(!process.env.METRICS_ONLY)await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
   }
   await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
+  if(baseline){
+    const reference=JSON.parse(await readFile(baseline,'utf8'))
+    for(const {name,bands} of metrics){
+      const before=reference.find(row=>row.name===name).bands
+      for(const key of new Set([...Object.keys(before),...Object.keys(bands)])){
+        if(!(bands[key]?.median<=1.05*before[key]?.median))throw Error(`${name}/${key}: ${before[key]?.median} → ${bands[key]?.median}`)
+      }
+    }
+  }
   if(phase==='after'){
     const levels=[]
     for(const [offset,expected] of [[80,'lod0'],[465,'lod1'],[80,'lod0']]){
