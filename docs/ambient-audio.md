@@ -22,6 +22,19 @@
 - **性能与生命周期**：常驻 14 个 voice，峰值硬上限 `24`；空间采样按 10 Hz 节流，每帧仅更新 `AudioParam`，零节点新建；监听 `visibilitychange` 切后台挂起、回前台恢复。
 - **设置面板**：复用 `web/src/ui/settings.ts` 既有青绿山水方拨钮（`.set-switch`）与青线宣纸滑条（`.set-range`），无任何无样式原生控件；手机端（`isStrictMobileDevice()`）默认环境音量为桌面的 60%（`0.6`），偏好持久化在 `glol.prefs.ambient`。
 
+## 响度（`scripts/ambient-mix.mjs`，主音量与环境音量 100%）
+| 场景 | 目标 RMS dBFS |
+|---|---|
+| 步行·繁忙街道 / 车少 | −36 / −42（±2） |
+| 江边 / 雨 / 夜虫 / 白天鸟鸣 | −38 / −36 / −42 / −44（±2），鸟鸣峰值 ≤ −26 |
+| 全部声层叠加 | ≤ −32 |
+| 骑车·繁忙街道 / 骑车·雨 | ≤ −48 / ≤ −46 |
+| 车内、直升机、室内 | ≤ −48 |
+
+电单车（巡航与全速）、喇叭、行驶中的汽车、直升机舱内和公交车厢都要比同场景的环境声高 ≥ 6 dB；脚步峰值约 −26。
+
 ## 验收命令
-- 单元与音频回归测试：`node --import tsx --test web/src/ambient/ambient.test.mjs web/src/mifen/audio/audio.test.mjs web/src/drinks/audio/audio.test.mjs`
-- 离线渲染 + 实机 E2E 验收：`npm run verify:ambient`
+- 单元测试：`node --import tsx --test web/src/ambient/ambient.test.mjs web/src/mifen/audio/audio.test.mjs web/src/drinks/audio/audio.test.mjs`
+- 离线渲染、响度表和实机检查（先 `npm run build`）：`npm run verify:ambient -- --live`；慢机器可设 `AMBIENT_LIVE_TIMEOUT`（毫秒）
+- 手机低档整帧主线程时间，环境声开/关配对对比：`node scripts/ambient-live.mjs frame`
+- 60 秒路线录屏：`node scripts/ambient-live.mjs demo out/ambient`（按 10 Hz 记录真实游戏状态，再离线渲染成连续音频；画面每秒一帧）

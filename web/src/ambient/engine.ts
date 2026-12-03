@@ -301,6 +301,7 @@ export function createAmbientEngine(
   let birdCount = 0
   let cricketChirpCount = 0
   let simClock = 0
+  let lastSample: AmbientSample | null = null
 
   interface ActiveTransient {
     endAt: number
@@ -548,6 +549,7 @@ export function createAmbientEngine(
     const tickStart = typeof performance !== 'undefined' ? performance.now() : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     const targets = computeAmbientTargets(sample)
+    lastSample = sample
 
     currentEnclosure = sample.enclosure
     currentSurface = sample.surface
@@ -766,6 +768,7 @@ export function createAmbientEngine(
       avgTickMs: +avgTickMs.toFixed(4),
       targetGains: {...targetGains},
       currentGains: effectiveCurrent,
+      sample: lastSample && {...lastSample},
     }
   }
 

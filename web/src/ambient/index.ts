@@ -32,14 +32,19 @@ export function createCityAmbient(
 ): CityAmbientController {
   const engine = createFullAmbientEngine(opts)
   const sample = createWorldAmbientSampler(sources)
+  let stepMs = 0
   return {
     unlock: () => engine.unlock(),
     step(dt: number) {
       // Off, muted or hidden: no world sampling and no per-frame work.
-      if (engine.audible()) engine.tick(dt, sample(dt))
+      if (!engine.audible()) return
+      const start = performance.now()
+      engine.tick(dt, sample(dt))
+      stepMs += (performance.now() - start - stepMs) * 0.02
     },
     syncPrefs: () => engine.syncPrefs(),
-    getProbe: () => engine.getProbe(),
+    // Sampling included: this is everything ambient adds to a frame.
+    getProbe: () => ({...engine.getProbe(), avgTickMs: +stepMs.toFixed(4)}),
     dispose: () => engine.dispose(),
   }
 }

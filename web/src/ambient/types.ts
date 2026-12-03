@@ -112,6 +112,8 @@ export interface AmbientProbe {
   avgTickMs: number
   targetGains: LayerGainMap
   currentGains: LayerGainMap
+  /** Last world sample the mix was driven with; ambient-live.mjs replays it offline. */
+  sample: AmbientSample | null
 }
 
 export interface AmbientEngine {

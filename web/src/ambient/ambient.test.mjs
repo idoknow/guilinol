@@ -464,7 +464,7 @@ test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽�
   const farPeak = sampleNatureProximity({x: 0, z: 0, peaks: [{center: [800, 180, 0]}]})
   assert.ok(nearPeak > 0.9 && farPeak === 0)
 
-  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [4], supportKind: 'ground'}), 'grass')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [], supportKind: 'ground'}), 'grass')
   assert.equal(detectFootstepSurface({x: -1100, z: 300, indoor: false, supportKind: 'deck'}), 'wood')
   assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck'}), 'stone')
   assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [0], supportKind: 'road'}), 'asphalt')
@@ -536,7 +536,9 @@ test('民族路下穿按高度判定；桥面优先于桥下草地；小预算�
   const at = {x: 900, z: 900, indoor: false}
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'stone')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [6], supportKind: 'deck'}), 'wood')
-  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'ground'}), 'grass')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'ground'}), 'stone')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [], supportKind: 'ground', nature: .9}), 'grass')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [], supportKind: 'ground', nature: .1}), 'stone')
 
   const env = installFakeBrowserEnv({mobile: false})
   t.after(() => env.restore())

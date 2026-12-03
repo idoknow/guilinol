@@ -60,10 +60,13 @@ export function detectFootstepSurface(opts: {
   indoor: boolean
   surfaceKinds?: readonly number[]
   supportKind?: string
+  /** 0..1 tree/peak cover nearby; bare terrain only counts as grass in a park or on a hillside. */
+  nature?: number
 }): FootstepSurface {
   if (opts.indoor) return 'stone'
   const kinds = opts.surfaceKinds
-  const hasGrass = Boolean(kinds?.includes(4))
+  // Kind 4 is the verge band beside a footway (paved or planted), so it never decides grass on its own.
+  const hasVerge = Boolean(kinds?.includes(4))
   const hasTimber = Boolean(kinds?.includes(6))
   const hasSidewalk = Boolean(kinds?.includes(1))
   const hasRoad = Boolean(kinds?.includes(0) || kinds?.includes(5))
@@ -75,14 +78,14 @@ export function detectFootstepSurface(opts: {
     const inScenicLakes = opts.x >= -1540 && opts.x <= -740 && opts.z >= 110 && opts.z <= 670
     return inScenicLakes || hasTimber ? 'wood' : 'stone'
   }
-  if (hasGrass) return 'grass'
   if (hasTimber) return 'wood'
   if (sup === 'sidewalk' || sup === 'landmark') return 'stone'
   if (sup === 'road') return 'asphalt'
   if (sup === 'ground') {
     if (hasRoad) return 'asphalt'
-    if (hasSidewalk) return 'stone'
-    return 'grass'
+    if (hasSidewalk || hasVerge) return 'stone'
+    // City squares are terrain with paving painted on, so open ground away from trees is stone.
+    return (opts.nature ?? 1) >= 0.5 ? 'grass' : 'stone'
   }
   if (hasSidewalk) return 'stone'
   return 'asphalt'
@@ -202,8 +205,7 @@ export function sampleNatureProximity(opts: {
     }
   }
   const treeScore = clamp01((treeCount - 2) / 14)
-  const grassBoost = opts.surfaceKinds?.includes(4) ? 0.38 : 0
-  return clamp01(Math.max(peakScore, treeScore * 0.92, grassBoost) + Math.min(peakScore, treeScore) * 0.2)
+  return clamp01(Math.max(peakScore, treeScore * 0.92) + Math.min(peakScore, treeScore) * 0.2)
 }
 
 /**
@@ -307,6 +309,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         indoor: cachedIndoor,
         surfaceKinds: cachedSurfaceKinds,
         supportKind: cachedSupportKind,
+        nature: cachedNature,
       })
     }
 
