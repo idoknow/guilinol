@@ -6,7 +6,6 @@ import sys
 import numpy as np
 import trimesh
 
-FOOT_HEIGHTS = [-0.033, -0.18, -0.2, -0.061, 0.253, 0.5, 0.56, 0.305]
 
 def build(output):
     scene = trimesh.Scene()
@@ -34,7 +33,6 @@ def build(output):
             return np.column_stack((offsets[:, 0], np.broadcast_to(height, 8), offsets[:, 1]))
 
         foot = ring(4.65, 0)
-        foot[:, 1] = FOOT_HEIGHTS
         lip = foot.copy()
         lip[:, 1] += .035
         strip('cornice', foot, lip)
