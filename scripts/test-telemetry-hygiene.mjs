@@ -86,6 +86,21 @@ test('server telemetry validate accepts errorKind=script alongside existing kind
   assert.equal(ok, true)
 })
 
+test('server telemetry validate accepts the ua context field and rejects control characters', () => {
+  const ok = validate({
+    sid: randomUUID(),
+    context: { device: 'mobile', ua: 'Mozilla/5.0 (Linux; Android 14; V2536A) AppleWebKit/537.36 Chrome/138 Mobile Safari/537.36' },
+    rows: [{ kind: 'window', fps: 55.5 }],
+  })
+  assert.equal(ok, true)
+  const bad = validate({
+    sid: randomUUID(),
+    context: { device: 'mobile', ua: 'Mozilla/5.0\u0000evil' },
+    rows: [{ kind: 'window', fps: 55.5 }],
+  })
+  assert.equal(bad, false)
+})
+
 test('installExpectedAbortGuard runs before downstream Sentry/MXANA listeners at AT_TARGET and aligns regex', () => {
   const target = new EventTarget()
   installExpectedAbortGuard(target)

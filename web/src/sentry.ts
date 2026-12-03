@@ -65,9 +65,10 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     release,
     environment: 'production',
     tracesSampleRate,
-    // 自动采集的身份/IP/请求体一律不上报：用 identity 里的 uid/昵称/设备指纹做显式 tag（IDOK-835）。
+    // IP 只由 Sentry 入库侧记录（userInfo），UA 由浏览器自动上报；身份用显式 tag（IDOK-835）。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
-    dataCollection: {userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false},
+    // userInfo: true 才会让 Sentry 记录请求来源 IP（浏览器直连 sentry.io，拿到的是真实客户端 IP）。
+    dataCollection: {userInfo: true, cookies: false, httpBodies: [], urlQueryParams: false},
     integrations: [
       // 只采页面导航与 fetch 性能；不装 Session Replay（canvas 游戏录不到画面，反而吃掉移动端带宽）
       // 排除 blob:/data: 内存对象 URL（Three.js GLTFLoader 内嵌贴图解码会产生多次 blob: fetch，避免误报 N+1 API Call）

@@ -135,7 +135,8 @@ if (enabled) {
   Object.assign(context,{device:/Mobile|Android/i.test(ua)?'mobile':'desktop',os:/Android|iPhone|iPad|Windows|Mac OS X|Linux/i.exec(ua)?.[0]??'other',
     browser:/Edg|Firefox|Chrome|Safari/.exec(ua.replace(/.*(Edg\/)/,'$1'))?.[0]??'other',
     cores:nav.hardwareConcurrency,memory:nav.deviceMemory,width:screen.width,height:screen.height,dpr:devicePixelRatio,
-    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default'})
+    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default',
+    ua:ua.slice(0,180)})
   const compiledSha = typeof __BUILD_SHA__ === 'string' && __BUILD_SHA__ ? __BUILD_SHA__.slice(0, 64) : ''
   if (compiledSha) context.build = compiledSha
   else void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})
