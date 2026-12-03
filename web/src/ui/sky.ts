@@ -162,7 +162,7 @@ export function skyClock(params:URLSearchParams) {
       ? (realWeather
         ? `${realWeather.text ?? '—'} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
           + `${realWeather.wind===null?'':' · '+windLabel(realWeather.windDir)+' '+Math.round(realWeather.wind)+'km/h'}`
-          + ` · ${realWeather.source==='cma'?'中国气象局':'缓存'}`
+          + ` · ${realWeather.source==='cma'?'中国气象局':realWeather.source==='xiaomi'?'小米天气':'缓存'}`
         : '天气获取中…')
       : ''
     flow.textContent = world?'❚❚':'▶'

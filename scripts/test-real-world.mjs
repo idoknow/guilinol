@@ -72,19 +72,38 @@ test('只取国内官方源：地址是 weather.cma.cn 的桂林站号', () => {
   assert.equal(CMA_DAILY_URL, 'https://weather.cma.cn/api/weather/57957')
 })
 
-test('缓存生效：10 分钟内不重复请求；失败时退回上一次结果并标 stale', async () => {
-  let calls = 0
-  const okFetch = async () => { calls += 1; return {ok: true, json: async () => (calls <= 2 ? NOW : DAILY)} }
-  const weather = createGuilinWeather(okFetch)
+test('缓存生效：10 分钟内不重复请求；源站接口缺失时退回直连中国气象局', async () => {
+  let calls = []
+  const fetchFn = async (url) => {
+    calls.push(url)
+    if (String(url).includes('/api/weather')) return {ok: false, status: 404, json: async () => ({})}
+    if (String(url).includes('/api/now')) return {ok: true, json: async () => NOW}
+    if (String(url).includes('/api/weather/')) return {ok: true, json: async () => DAILY}
+    throw new Error('unexpected url ' + url)
+  }
+  const weather = createGuilinWeather(fetchFn)
   const first = await weather.get()
   assert.equal(first.temp, 21.3)
+  assert.equal(first.source, 'cma')
   const second = await weather.get()
-  assert.equal(second, first)              // 命中缓存，同一个对象
-  assert.equal(calls, 2)                   // 只打了 now + daily 两次
+  assert.equal(second, first)               // 命中缓存，同一个对象
+  assert.equal(calls.length, 3)             // /api/weather 404 + now + daily
 
-  let fail = 0
-  const badFetch = async () => { fail += 1; throw new Error('offline') }
+  const badFetch = async () => { throw new Error('offline') }
   const w2 = createGuilinWeather(badFetch)
-  const cold = await w2.get()
-  assert.equal(cold, null)                 // 首次就失败 → null
+  assert.equal(await w2.get(), null)        // 首次就失败 → null
+})
+
+test('源站接口优先：/api/weather 有数据时不直连第三方', async () => {
+  const calls = []
+  const fetchFn = async (url) => {
+    calls.push(String(url))
+    return {ok: true, json: async () => ({source: 'xiaomi', category: 'mist', text: '雾', temp: 21,
+      humidity: 87, wind: 9, windDir: 28, precip: null, observed: '2026-12-03T21:05:08+08:00', stale: false})}
+  }
+  const weather = createGuilinWeather(fetchFn)
+  const got = await weather.get()
+  assert.equal(got.source, 'xiaomi')
+  assert.equal(got.text, '雾')
+  assert.deepEqual(calls, ['/api/weather'])
 })

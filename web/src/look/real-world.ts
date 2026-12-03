@@ -42,7 +42,7 @@ export interface RealWeather {
   /** 数据时间（中国气象局给的「2026/12/03 20:55」）。 */
   observed: string | null
   /** 数据来源，用于界面署名。 */
-  source: 'cma' | 'stale'
+  source: 'cma' | 'xiaomi' | 'stale'
 }
 
 /**
@@ -142,6 +142,32 @@ export function parseCma(nowPayload: unknown, dailyPayload: unknown, hour = 12):
   }
 }
 
+/** 自家源站的天气接口：中国气象局优先、小米天气兜底，服务端 10 分钟缓存。 */
+export const WEATHER_API_URL = '/api/weather'
+
+/** 解析自家源站返回；字段不合规时返回 null，让调用方退回浏览器直连中国气象局。 */
+export function parseWeatherApi(payload: unknown): RealWeather | null {
+  if (!payload || typeof payload !== 'object') return null
+  const src = payload as Partial<RealWeather> & {stale?: unknown}
+  const temp = num(src.temp)
+  const text = str(src.text)
+  if (temp === null && text === null) return null
+  const category = src.category === 'rain' || src.category === 'mist' || src.category === 'clear'
+    ? src.category : textToWeather(text, num(src.precip))
+  return {
+    category,
+    code: num(src.code),
+    text,
+    temp,
+    humidity: num(src.humidity),
+    wind: num(src.wind),
+    windDir: num(src.windDir),
+    precip: num(src.precip),
+    observed: str(src.observed),
+    source: src.stale ? 'stale' : src.source === 'xiaomi' ? 'xiaomi' : 'cma',
+  }
+}
+
 /**
  * 取一次桂林实时天气：中国气象局（实况 + 逐日并行），失败返回上一次结果（标 source:'stale'）。
  * 带 10 分钟缓存 + 30 秒失败退避 —— 这个函数可以放心地每秒调用。
@@ -162,6 +188,11 @@ export function createGuilinWeather(fetchFn: typeof fetch = fetch) {
   }
 
   const refresh = async (): Promise<RealWeather | null> => {
+    // 优先走自家源站：小米天气没有 CORS，只能服务端代取；两边都挂在源站侧兜底。
+    try {
+      const viaOrigin = parseWeatherApi(await get(WEATHER_API_URL))
+      if (viaOrigin) { cached = viaOrigin; return viaOrigin }
+    } catch { /* 老版本服务端没有这个接口时，退回浏览器直连中国气象局 */ }
     try {
       const [nowPayload, dailyPayload] = await Promise.all([
         get(CMA_NOW_URL),
