@@ -1,4 +1,5 @@
 [
+  {"id":"lingui_expo","name":"桂林国际会展中心（临桂新馆）","anchor":[110.14855810743428,25.249151880188833],"rotation":0,"model":"landmarks/lingui_expo.glb","collision":"mesh","positionBits":16,"replace":["relation/20148372"]},
   {"id":"chuanshan_gate","name":"穿山公园入口","anchor":[110.2994331,25.2571092],"rotation":0,"model":"landmarks/chuanshan_gate.glb","collision":"mesh"},
   {"id":"xiaodongjiang_bank","name":"小东江岸","anchor":[110.2980627677,25.2552563894],"rotation":0,"model":"landmarks/xiaodongjiang_bank.glb","collision":"mesh"},
   {"id":"shoufo_pagoda","name":"塔山寿佛塔","anchor":[110.2952882,25.2548627],"rotation":0,"model":"landmarks/shoufo_pagoda.glb","collision":"mesh"},
