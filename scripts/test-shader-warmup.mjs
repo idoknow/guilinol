@@ -178,3 +178,12 @@ test('warm-ups compile inside the display state the scene is drawn in (IDOK-781)
   await warmShaders(renderer,{},{},{})
   assert.deepEqual(seen,[0,7,0])
 })
+
+test('IDOK-784: isRendererContextLost treats null getContext() and null getContextAttributes() as lost', () => {
+  assert.equal(isRendererContextLost(null), false)
+  assert.equal(isRendererContextLost({ getContext: () => null }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => true, getContextAttributes: () => ({ alpha: true }) }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => null }) }), true)
+  assert.equal(isRendererContextLost({ getContext: () => ({ isContextLost: () => false, getContextAttributes: () => ({ alpha: true }) }) }), false)
+  assert.equal(isRendererContextLost({ getContext: () => { throw new Error('gone') } }), true)
+})

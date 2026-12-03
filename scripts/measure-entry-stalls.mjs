@@ -1,63 +1,103 @@
-// IDOK-781: measure main-thread stalls while entering the world (单人模式), e.g. under 6x CPU throttling.
+// IDOK-781: main-thread stalls and peak memory while entering the world (单人模式).
 // usage: node scripts/measure-entry-stalls.mjs [cpuThrottle=6] [label=entry] [url-suffix=?verify&play=solo]
-// Needs a built dist (vite build). Writes captures/entry-stalls/<label>.json (+ .png) and prints the entry trace:
-// phase marks, the longest stall per phase, and per long task the shader programs linked inside it.
+//   PROFILE=1 adds a CPU profile and prints the hot call paths of the longest tasks (do not compare those timings).
+// Needs a built dist. Works on builds without entry-trace.ts too, so two commits can be compared.
+// - Tasks: PerformanceObserver('longtask'), split at the page's own `playable` loading step.
+// - Memory: every 250 ms, PSS from /proc (Linux) of this browser's renderer and GPU processes. Under SwiftShader the
+//   GPU process holds textures and buffers in RAM. Peaks are reported up to `playable` and for the 20 s after it.
+import {mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {preview} from 'vite'
 import {chromium} from 'playwright'
-import {writeFileSync} from 'node:fs'
-import {mkdirSync} from 'node:fs'
-const [rate='6',label='entry',suffix='?verify&play=solo']=process.argv.slice(2)
-mkdirSync('captures/entry-stalls',{recursive:true})
-const server=await preview({root:'web',configFile:'web/vite.config.ts',logLevel:'error',preview:{host:'127.0.0.1',port:0}})
-const port=server.httpServer.address().port
-const browser=await chromium.launch({args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-renderer-backgrounding','--disable-background-timer-throttling']})
-const t0=Date.now()
-try{
-  const ctx=await browser.newContext({viewport:{width:844,height:390},deviceScaleFactor:1,hasTouch:true,isMobile:false})
-  await ctx.addInitScript(()=>{
-    try{sessionStorage.setItem('glol.portraitOk','1')}catch{}
-    window.__lt=[];window.__lost=[]
-    new PerformanceObserver(list=>{for(const e of list.getEntries())window.__lt.push([Math.round(e.startTime),Math.round(e.duration)])}).observe({type:'longtask',buffered:true})
 
-    window.__gl=[]
-    const P=WebGL2RenderingContext.prototype,names=new WeakMap(),pn=new WeakMap(),linked=new WeakMap()
-    const ss=P.shaderSource;P.shaderSource=function(sh,src){const m=/#define SHADER_NAME (.*)/.exec(src);const t=/#define SHADER_TYPE (.*)/.exec(src);names.set(sh,(m?.[1]||t?.[1]||'?')+(src.includes('DEPTH_PACKING')?':depth':'')+(src.includes('USE_SHADOWMAP')?':shadow':'')+(src.includes('USE_INSTANCING')?':inst':''));return ss.call(this,sh,src)}
-    const as=P.attachShader;P.attachShader=function(p,sh){if(names.has(sh)&&!pn.has(p))pn.set(p,names.get(sh));return as.call(this,p,sh)}
-    const lp=P.linkProgram;P.linkProgram=function(p){linked.set(p,performance.now());return lp.call(this,p)}
-    const gp=P.getProgramParameter;P.getProgramParameter=function(p,k){const t=performance.now();const r=gp.call(this,p,k);const d=performance.now()-t;if(k===0x8B82||k===0x8B86){if(d>2||k===0x8B82)window.__gl.push([Math.round(t),Math.round(d),k===0x8B82?'LINK':'UNIF',pn.get(p)||'?',Math.round(t-(linked.get(p)??t))])}return r}
-    addEventListener('webglcontextlost',e=>window.__lost.push(performance.now()),true)
-  })
-  const page=await ctx.newPage()
-  const errors=[];page.on('pageerror',e=>errors.push(e.message))
-  page.on('console',m=>{if(m.type()==='error')errors.push('console: '+m.text().slice(0,200))})
-  const cdp=await ctx.newCDPSession(page)
-  await cdp.send('Emulation.setCPUThrottlingRate',{rate:Number(rate)})
-  await cdp.send('Profiler.enable');await cdp.send('Profiler.setSamplingInterval',{interval:2000})
-  await page.goto(`http://127.0.0.1:${port}/${suffix}`,{waitUntil:'commit'})
-  await cdp.send('Profiler.start')
-  const anchor=await page.evaluate(()=>performance.now())
-  await page.waitForFunction(()=>window.viewer?.walk?.active&&![1,2].includes(window.__loading?.level),null,{timeout:560000,polling:500})
-  const readyAt=await page.evaluate(()=>performance.now())
-  await page.waitForTimeout(3000);await page.screenshot({path:`captures/entry-stalls/${label}.png`,timeout:180000}).catch(()=>{})
-  const {profile}=await cdp.send('Profiler.stop')
-  const {lt,marks,lost,gl}=await page.evaluate(()=>({gl:window.__gl,lt:window.__lt,lost:window.__lost,marks:performance.getEntriesByType('mark').filter(m=>m.name.startsWith('glol:entry')).map(m=>[m.name,Math.round(m.startTime)])}))
-  // map samples to page time
-  const nodes=new Map(profile.nodes.map(n=>[n.id,n]));const parent=new Map()
-  for(const n of profile.nodes)for(const c of n.children??[])parent.set(c,n.id)
-  let t=profile.startTime;const samples=[]
-  profile.samples.forEach((id,i)=>{t+=profile.timeDeltas[i];samples.push([anchor+(t-profile.startTime)/1000,id])})
-  const big=lt.filter(([,d])=>d>=150).sort((a,b)=>b[1]-a[1])
-  const report=[]
-  for(const [s,d] of big.slice(0,12)){
-    const incl=new Map(),self=new Map()
-    for(const [ts,id] of samples){if(ts<s||ts>s+d)continue
-      const n=nodes.get(id);const k=fr(n);self.set(k,(self.get(k)??0)+1)
-      const seen=new Set();let cur=id;while(cur){const f=fr(nodes.get(cur));if(!seen.has(f)){seen.add(f);incl.set(f,(incl.get(f)??0)+1)};cur=parent.get(cur)}}
-    const top=m=>[...m].filter(([k])=>!/^\((root|program|idle)\)/.test(k)).sort((a,b)=>b[1]-a[1]).slice(0,14)
-    report.push({start:s,dur:d,incl:top(incl),self:top(self).slice(0,6)})
+const [rate = '6', label = 'entry', suffix = '?verify&play=solo'] = process.argv.slice(2)
+const profiling = process.env.PROFILE === '1'
+mkdirSync('captures/entry-stalls', {recursive: true})
+const server = await preview({root: 'web', configFile: 'web/vite.config.ts', logLevel: 'error', preview: {host: '127.0.0.1', port: 0}})
+const port = server.httpServer.address().port
+const browser = await chromium.launch({executablePath: process.env.CHROMIUM, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']})
+
+/** PSS in MB of all descendants of this process whose command line has --type=<type>. */
+function pss(type) {
+  const parents = new Map()
+  for (const pid of readdirSync('/proc')) if (/^\d+$/.test(pid)) try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    parents.set(Number(pid), Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]))
+  } catch {}
+  let total = 0
+  for (const pid of parents.keys()) {
+    let up = pid
+    while (up && up !== process.pid) up = parents.get(up)
+    if (!up) continue
+    try {
+      if (!readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes(`--type=${type}`)) continue
+      total += Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))[1]) / 1024
+    } catch {}
   }
-  function fr(n){const c=n.callFrame;return `${c.functionName||'(anon)'} ${c.url.replace(/^.*\//,'')}:${c.lineNumber+1}`}
-  const entry=await page.evaluate(()=>window.__entryTrace?.());const out={entry,label,rate,readyAt:Math.round(readyAt),wall:Date.now()-t0,lost,marks,longTasks:lt.length,top:big.slice(0,20),report,gl,errors:errors.slice(0,10)}
-  writeFileSync(`captures/entry-stalls/${label}.json`,JSON.stringify(out,null,1))
-  console.log(JSON.stringify({label,rate,readyAt:out.readyAt,lost,marks:entry?.marks,worst:entry?.worst,stalls:entry?.stalls},null,1))
-}finally{await browser.close();await server.close()}
+  return total
+}
+
+let sampler
+try {
+  const context = await browser.newContext({viewport: {width: 844, height: 390}, deviceScaleFactor: 1, hasTouch: true})
+  await context.addInitScript(() => {
+    try { sessionStorage.setItem('glol.portraitOk', '1') } catch {}
+    window.__tasks = []; window.__lost = 0
+    new PerformanceObserver(list => { for (const e of list.getEntries()) window.__tasks.push([Math.round(e.startTime), Math.round(e.duration)]) }).observe({type: 'longtask', buffered: true})
+    addEventListener('webglcontextlost', () => window.__lost++, true)
+    addEventListener('glol:loading-step', event => { if (event.detail.step === 'playable') window.__playable = performance.now() })
+  })
+  const page = await context.newPage()
+  const errors = []; page.on('pageerror', error => errors.push(error.message))
+  const cdp = await context.newCDPSession(page)
+  await cdp.send('Emulation.setCPUThrottlingRate', {rate: Number(rate)})
+  const memory = []
+  let after = false
+  sampler = setInterval(() => memory.push([after, pss('renderer'), pss('gpu-process')]), 250)
+  if (profiling) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', {interval: 1000}) }
+  await page.goto(`http://127.0.0.1:${port}/${suffix}`, {waitUntil: 'commit'})
+  if (profiling) await cdp.send('Profiler.start')
+  const anchor = profiling ? await page.evaluate(() => performance.now()) : 0
+  await page.waitForFunction(() => window.__playable, null, {timeout: 480000, polling: 250})
+  after = true
+  await page.waitForTimeout(20000)
+  clearInterval(sampler)
+  const {tasks, playable, lost, trace} = await page.evaluate(() => ({tasks: window.__tasks, playable: Math.round(window.__playable), lost: window.__lost, trace: window.__entryTrace?.() ?? null}))
+  const profile = profiling ? (await cdp.send('Profiler.stop')).profile : null
+  const longest = list => Math.max(0, ...list.map(task => task[1]))
+  const before = tasks.filter(task => task[0] < playable), later = tasks.filter(task => task[0] >= playable && task[0] < playable + 20000)
+  const peak = flag => {
+    const rows = memory.filter(row => row[0] === flag)
+    return {renderer: Math.round(Math.max(0, ...rows.map(r => r[1]))), gpu: Math.round(Math.max(0, ...rows.map(r => r[2]))), total: Math.round(Math.max(0, ...rows.map(r => r[1] + r[2])))}
+  }
+  const out = {
+    label, rate: Number(rate), playable, lost,
+    entry: {longest: longest(before), over1s: before.filter(task => task[1] >= 1000).length, blocked: before.reduce((sum, task) => sum + Math.max(0, task[1] - 50), 0)},
+    after20s: {longest: longest(later), over1s: later.filter(task => task[1] >= 1000).length},
+    peakMB: {entry: peak(false), after20s: peak(true)},
+    top: [...tasks].sort((a, b) => b[1] - a[1]).slice(0, 10), trace, errors,
+  }
+  if (profile) {
+    const nodes = new Map(profile.nodes.map(node => [node.id, node])), parent = new Map()
+    for (const node of profile.nodes) for (const child of node.children ?? []) parent.set(child, node.id)
+    let time = 0
+    const samples = profile.samples.map((id, i) => [anchor + (time += profile.timeDeltas[i]) / 1000, id, profile.timeDeltas[i] / 1000])
+    out.hot = out.top.slice(0, 6).map(([start, duration]) => {
+      const totals = new Map()
+      for (const [at, id, ms] of samples) {
+        if (at < start || at > start + duration) continue
+        const path = []
+        for (let cur = id; cur; cur = parent.get(cur)) { const f = nodes.get(cur).callFrame; if (f.functionName && !f.functionName.startsWith('(')) path.unshift(f.functionName) }
+        for (let depth = 1; depth <= Math.min(path.length, 12); depth++) { const key = path.slice(0, depth).join(' > '); totals.set(key, (totals.get(key) ?? 0) + ms) }
+      }
+      return {start, duration, paths: [...totals].filter(([, ms]) => ms > duration * .06).map(([key, ms]) => `${String(Math.round(ms)).padStart(6)} ${'  '.repeat(key.split(' > ').length - 1)}${key.split(' > ').at(-1)}`)}
+    })
+  }
+  writeFileSync(`captures/entry-stalls/${label}.json`, JSON.stringify(out, null, 1))
+  const {trace: _trace, hot, ...summary} = out
+  console.log(JSON.stringify(summary))
+  for (const row of hot ?? []) console.log(`== ${row.start} +${row.duration}\n${row.paths.join('\n')}`)
+} finally {
+  clearInterval(sampler)
+  await browser.close()
+  await server.close()
+}
