@@ -104,7 +104,7 @@ test('createWebGLContextGuard pauses and resumes opening and main loops without 
   }
   const guard=createWebGLContextGuard(renderer,{
     onLost(){lostCount++},
-    onRestored(){restoredCount++},
+    onRestored(hasLoop){assert.equal(hasLoop,restoredCount===0);restoredCount++},
   })
   const openingLoop=()=>{}
   const mainLoop=()=>{}

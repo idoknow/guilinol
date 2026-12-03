@@ -1,5 +1,5 @@
 // IDOK-783: loses the real WebGL context (WEBGL_lose_context) and checks what the player ends up with.
-//   node scripts/verify-webgl-recovery.mjs [restore] [paused] [reload] [failed] [blocked]   (default: all; needs a built dist)
+//   node scripts/verify-webgl-recovery.mjs [restore] [paused] [entry] [reload] [failed] [blocked]   (default: all; needs a built dist)
 // GFX=low|mid|high picks the tier for `restore`; SHOTS=<dir> keeps screenshots.
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -8,7 +8,7 @@ import {chromium} from 'playwright'
 import {preview} from 'vite'
 import {browserOptions} from './qa-browser.mjs'
 
-const picked=process.argv.slice(2), cases=picked.length?picked:['restore','paused','reload','failed','blocked']
+const picked=process.argv.slice(2), cases=picked.length?picked:['restore','paused','entry','reload','failed','blocked']
 const gfx=process.env.GFX??'mid', shots=process.env.SHOTS
 const slow={timeout:540_000,polling:250}
 if(shots)await mkdir(shots,{recursive:true})
@@ -48,6 +48,45 @@ const notice=page=>page.evaluate(()=>{
 })
 
 const run={
+  async entry(){
+    const context=await browser.newContext({viewport:{width:640,height:360},serviceWorkers:'block'})
+    try{
+      const page=await context.newPage()
+      await page.addInitScript(()=>{
+        let mainGL,lastDraw=0,seen=0,idleTicks=0
+        const proto=WebGL2RenderingContext.prototype
+        for(const method of ['drawElements','drawArrays','drawElementsInstanced','drawArraysInstanced']){
+          const draw=proto[method]
+          proto[method]=function(...args){
+            if(this.canvas.parentNode===document.body){mainGL=this;lastDraw=performance.now()}
+            return draw.apply(this,args)
+          }
+        }
+        const timer=setInterval(()=>{
+          if(!mainGL||window.viewer)return
+          if(lastDraw!==seen){seen=lastDraw;idleTicks=0;return}
+          if(++idleTicks<15)return
+          clearInterval(timer)
+          const ext=mainGL.getExtension('WEBGL_lose_context')
+          mainGL.canvas.addEventListener('webglcontextrestored',()=>{window.entryRestored=true},{once:true})
+          ext.loseContext();setTimeout(()=>ext.restoreContext(),800)
+        },100)
+      })
+      let slowed=0,navigations=0
+      const start=Date.now()
+      await page.route(/\/(world|landmarks|assets|city-upgrade)\//,async route=>{
+        if(Date.now()-start>8000&&slowed<500){slowed++;await delay(15000)}
+        await route.continue().catch(()=>{})
+      })
+      await page.goto(origin+'/?verify&play=solo&gfx=low&dpr=1&time=12',{waitUntil:'commit'})
+      page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++})
+      await page.waitForFunction(()=>window.entryRestored,null,{timeout:200000,polling:100})
+      await delay(40000)
+      assert.ok(slowed>0); assert.equal(navigations,0,'slow solo landing must not reload after restoration')
+      assert.equal(await page.locator('.update-pill[role=alert],.gl-lost').isVisible(),false)
+      console.log('entry',JSON.stringify({slowed,navigations,observedSeconds:40}))
+    }finally{await context.close()}
+  },
   async paused(){
     const {context,page}=await open('gfx=low')
     await playable(page)

@@ -299,7 +299,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       webglWatchdog.onLost()
       console.warn('[webgl] context lost; rendering paused until restored')
     },
-    onRestored() {
+    onRestored(hasLoop) {
       walkProgramsReady = false
       onResizeReady?.()
       invalidateSunShadows()
@@ -308,6 +308,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       openingStream?.batches.restore()
       previous = 0
       awaitingRestoredFrame = true
+      if (!hasLoop) confirmRestoredFrame()
     },
   })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
