@@ -48,6 +48,7 @@ let started = false
 
 import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
+import {holdBackground,releaseBackground} from './after-entry'
 const title = home((mode,online) => {
   if (!started && !entering) fullscreenOnEntry()
   void enter(mode,true,online)
@@ -62,6 +63,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   if (entering) return
   entering = true
   traceEntry(mode)
+  if(!started)holdBackground()
   const previous=getPlayMode(),initial=!started,controller=new AbortController()
   const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
@@ -140,6 +142,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       else window.alert(error instanceof Error ? error.message : '无法进入模式')
     }
   } finally {
+    releaseBackground()
     if(initial&&!started&&!loader)dismissBoot()
     clearInterval(timer);clearTimeout(cancelTimer);unbind.forEach(off=>off());main?.setTitleTransition(undefined);await cover?.done()
     title.idle()

@@ -50,6 +50,7 @@ import type {Host} from './play/host'
 import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-recovery'
 import {ENGINE_SHARE,OPENING_SHARE,phaseProgress,phaseStep,stepReported} from './loading-phase'
+import {nextTask} from './after-entry'
 import {entrySnapshot,finishEntry,previousEntry,traceMark} from './entry-trace'
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
@@ -772,6 +773,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       // Travel: let the haze close fully before the camera jumps, so the cut is never seen.
       if(name&&!parent&&!matchMedia('(prefers-reduced-motion: reduce)').matches)await new Promise(resolve=>setTimeout(resolve,450))
       if(signal.aborted)return false
+      // Walker setup and the landing are both long; do not let them run as one task (IDOK-781).
+      await Promise.race([nextTask(),interrupted])
       cover.progress(.3,'步行模块已就绪');traceMark('landEnter')
       const desiredY=typeof targetY==='number'&&Number.isFinite(targetY)
         ? targetY
