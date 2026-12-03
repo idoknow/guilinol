@@ -27,6 +27,20 @@ test('wrecks outside a closed campus stay where they fell', () => {
   }
 })
 
+test('the open Guizhong Lingui campus keeps a wreck where it fell (IDOK-758)', () => {
+  assert.equal(CAMPUS_RETURN.guizhong_lingui,undefined)
+  assert.equal(getQuietZoneAt(-15705,1995,0)?.id,'guizhong_lingui') // sports ground, still car-free
+  assert.equal(campusReturn(-15705,1995),null)
+})
+
+test('the Guizhong Lingui map entry lands outside the campus gate (IDOK-758)', async () => {
+  const {mapLandmarks} = await import('../play/map-landmarks.ts')
+  const entry = mapLandmarks.find(m => m.id === 'guizhong-lingui')
+  assert.ok(entry)
+  assert.equal(getQuietZoneAt(entry.x,entry.z,5),null)
+  for (const q of ['桂中','临桂校区','桂林中学']) assert.ok(entry.name.includes(q) || entry.keywords.includes(q),q)
+})
+
 test('raised and saved damage both end up reachable', async () => {
   const store = new Map([['glol.drone-health',JSON.stringify({fpv:{battery:50,damage:{cause:'撞击',x:-1770,y:157,z:1800,since:1}}})]])
   globalThis.localStorage = {getItem:key => store.get(key) ?? null,setItem:(key,value) => store.set(key,value)}

@@ -479,9 +479,9 @@ try {
     assert.equal(game.validateCloudPayload(merged).ok, true)
   })
 
-  // --- 4. Shop Registry & 25 Campus Quiet Zones ---
-  test('quiet zones cover all 25 campuses (incl. libin_middle, guilin_middle, glmu_dongcheng, wangcheng_teaching) + 5m buffer; shops & duxiu public plaza outside', () => {
-    assert.equal(game.QUIET_ZONES.length, 25)
+  // --- 4. Shop Registry & 26 Campus Quiet Zones ---
+  test('quiet zones cover all 26 campuses (incl. libin_middle, guilin_middle, glmu_dongcheng, wangcheng_teaching, guizhong_lingui) + 5m buffer; shops & duxiu public plaza outside', () => {
+    assert.equal(game.QUIET_ZONES.length, 26)
     const ids = new Set(game.QUIET_ZONES.map(z => z.id))
     assert(ids.has('libin_middle'), 'libin_middle must be in QUIET_ZONES')
     assert(ids.has('guilin_middle'), 'guilin_middle must be in QUIET_ZONES')

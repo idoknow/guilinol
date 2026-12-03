@@ -124,7 +124,7 @@ async function runStageAStaticCompliance() {
   // 3. Verify landmarks.json school catalog + quiet-zones.ts covers all 25 campuses
   const landmarksJson = JSON.parse(await readFile(join(ROOT, 'pipeline/landmarks.json'), 'utf8'))
   const schoolGroundIds = landmarksJson.filter(x => x?.schoolGround === true).map(x => x.id)
-  assert.equal(schoolGroundIds.length, 21, `expected 21 schoolGround:true entries, got ${schoolGroundIds.length}`)
+  assert.equal(schoolGroundIds.length, 22, `expected 22 schoolGround:true entries, got ${schoolGroundIds.length}`)
   const quietZonesSrc = await readFile(join(ROOT, 'web/src/game/quiet-zones.ts'), 'utf8')
   for (const mustHave of [...schoolGroundIds, 'libin_middle', 'guilin_middle', 'glmu_dongcheng', 'wangcheng_teaching']) {
     assert.ok(quietZonesSrc.includes(`"${mustHave}"`), `quiet-zones.ts missing campus id "${mustHave}"`)

@@ -18,6 +18,7 @@
     "test:square-screen": "node --import tsx --test scripts/test-square-screen.mjs",
     "test:square-screen-api": "node --import tsx scripts/square-screen-api-test.mjs",
     "verify:geolocation": "node --import tsx scripts/verify-geolocation.mjs",
+    "verify:guizhong-lingui": "node --import tsx scripts/verify-guizhong-lingui.mjs",
     "verify:cloud-save": "tsx scripts/verify-cloud-save.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",
     "verify:admin": "node scripts/auth-test.mjs --admin-ui",
