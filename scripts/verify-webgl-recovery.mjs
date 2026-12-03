@@ -1,5 +1,5 @@
 // IDOK-783: loses the real WebGL context (WEBGL_lose_context) and checks what the player ends up with.
-//   node scripts/verify-webgl-recovery.mjs [restore] [paused] [entry] [reload] [failed] [blocked]   (default: all; needs a built dist)
+//   node scripts/verify-webgl-recovery.mjs [restore] [paused] [entry] [reload] [failed] [veil] [blocked]   (default: all; needs a built dist)
 // GFX=low|mid|high picks the tier for `restore`; SHOTS=<dir> keeps screenshots.
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -8,7 +8,7 @@ import {chromium} from 'playwright'
 import {preview} from 'vite'
 import {browserOptions} from './qa-browser.mjs'
 
-const picked=process.argv.slice(2), cases=picked.length?picked:['restore','paused','entry','reload','failed','blocked']
+const picked=process.argv.slice(2), cases=picked.length?picked:['restore','paused','entry','reload','failed','veil','blocked']
 const gfx=process.env.GFX??'mid', shots=process.env.SHOTS
 const slow={timeout:540_000,polling:250}
 if(shots)await mkdir(shots,{recursive:true})
@@ -149,6 +149,28 @@ const run={
     await navigated
     console.log('failed one click reloaded the page')
     await context.close()
+  },
+  async veil(){
+    const {context,page}=await open('gfx=low&restoreTimeoutMs=1500',()=>sessionStorage.setItem('glol.recoveryReload',JSON.stringify({at:Date.now()})))
+    try{
+      await playable(page)
+      await page.evaluate(()=>window.viewer.showRecoveryTestVeil())
+      const veil=page.locator('.ld-veil').filter({has:page.getByText('正在落地',{exact:true})}).last()
+      await veil.waitFor({state:'visible'})
+      const backgroundClicked=await page.evaluate(()=>{
+        let clicked=false
+        const probe=document.createElement('button');probe.onclick=()=>{clicked=true}
+        document.body.append(probe);probe.click();probe.remove()
+        return clicked
+      })
+      assert.equal(backgroundClicked,false)
+      assert.equal(await page.evaluate(()=>window.viewer.injectWebGLContextLoss(0)),'ext')
+      const reload=page.locator('dialog.gl-lost[open] button')
+      await reload.waitFor({state:'visible'})
+      assert.equal(await veil.isVisible(),true)
+      await Promise.all([page.waitForNavigation({waitUntil:'commit'}),reload.click()])
+      console.log('veil blocked background click; recovery button navigated')
+    }finally{await context.close()}
   },
   /** After a GPU crash the browser may refuse WebGL to the reloaded page as well. */
   async blocked(){

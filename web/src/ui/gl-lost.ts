@@ -1,4 +1,5 @@
 import './gl-lost.css'
+import {safeShowModal} from '../lib/dom-guards'
 
 let card: HTMLDialogElement | undefined
 
@@ -15,11 +16,13 @@ export function showGraphicsLost(reload: () => void) {
   card.addEventListener('cancel', event => event.preventDefault())
   card.querySelector('button')!.addEventListener('click', reload)
   document.body.append(card)
-  card.showModal()
+  document.exitPointerLock?.()
+  safeShowModal(card)
 }
 
 /** The browser may still hand the context back late. */
 export function hideGraphicsLost() {
+  if (card?.open) card.close()
   card?.remove()
   card = undefined
 }

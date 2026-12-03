@@ -292,6 +292,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     notifyToast?.('画面已恢复', 2400)
   }
   const glGuard = createWebGLContextGuard(renderer, {
+    onLoopStopped: confirmRestoredFrame,
     onLost() {
       awaitingRestoredFrame = false
       walkProgramsReady = false
@@ -1458,6 +1459,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       redrawGfx(){if(!post)throw Error('Graphics pipeline not ready');draw()},
       webglHealth(){return {lost:glGuard.lost||isRendererContextLost(renderer),lostCount:glGuard.lostCount,restoredCount:glGuard.restoredCount,hasPost:Boolean(post),frame,waitingRestore:webglWatchdog.waiting,quality:gfx.quality,dpr:currentDpr}},
       injectWebGLContextLoss:(restoreDelayMs=800)=>triggerWebGLContextLoss(restoreDelayMs),
+      showRecoveryTestVeil:()=>{veil('正在落地',{delayMs:0})},
       restoreWebGLContext:()=>restoreWebGLContext(),
       lastWebGLRecoveryReport:()=>webglWatchdog.lastReport,
     }:{}),
