@@ -551,3 +551,41 @@ test('民族路下穿按高度判定；桥面优先于桥下草地；小预算�
   engine.unlock()
   assert.ok(engine.getProbe().activeVoices <= 8)
 })
+
+test('共享 AudioContext：后台→前台→后台→前台的快速切换最终恢复；后台销毁引擎后回前台也恢复', async t => {
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  const shared = existingCityAudio()
+  await shared.resume()
+  const settle = () => new Promise(r => setTimeout(r, 5))
+  const toggle = hidden => { env.setHidden(hidden); env.docTarget.dispatchEvent(new Event('visibilitychange')) }
+  const make = () => {
+    const engine = createFullAmbientEngine({getMasterVolume: () => 1, isMuted: () => false, isAmbientEnabled: () => true, getAmbientVolume: () => 1})
+    engine.unlock()
+    engine.tick(0.05, EMPTY_AMBIENT_SAMPLE)
+    return engine
+  }
+
+  const first = make()
+  t.after(() => first.dispose())
+  toggle(true); toggle(false); toggle(true)
+  await settle()
+  assert.equal(shared.state, 'suspended')
+  toggle(false); await settle()
+  assert.equal(shared.state, 'running', '快速切换两次后必须恢复')
+  first.dispose()
+
+  const second = make()
+  toggle(true); await settle()
+  assert.equal(shared.state, 'suspended')
+  second.dispose()
+  toggle(false); await settle()
+  assert.equal(shared.state, 'running', '引擎销毁后，自己挂起的共享上下文仍要恢复')
+
+  // A context that ambient did not suspend is left alone.
+  await shared.suspend()
+  toggle(true); toggle(false); await settle()
+  assert.equal(shared.state, 'suspended')
+  await shared.resume()
+})

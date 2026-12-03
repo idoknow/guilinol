@@ -227,6 +227,50 @@ function buildDefaultGraph(ctx: BaseAudioContext, masterInput: GainNode): Contin
   }
 }
 
+/**
+ * A suspend of the shared city AudioContext that ambient still owes a resume for.
+ * It lives outside any engine: the debt survives dispose() and quick hide/show/hide sequences, and is only
+ * cleared once the context is actually running again. Ambient never resumes a context it did not suspend.
+ */
+interface ResumeDebt {
+  ctx: AudioContext
+  pending: Promise<void>
+  doc: Document
+  canResume: () => boolean
+  listener: () => void
+}
+let resumeDebt: ResumeDebt | null = null
+
+function oweResume(ctx: AudioContext, doc: Document, canResume: () => boolean): void {
+  const pending = ctx.suspend().catch(() => {})
+  if (resumeDebt?.ctx === ctx) {
+    resumeDebt.pending = pending
+    resumeDebt.canResume = canResume
+    return
+  }
+  dropResumeDebt()
+  const debt: ResumeDebt = {ctx, pending, doc, canResume, listener: () => void repayResume()}
+  doc.addEventListener('visibilitychange', debt.listener)
+  resumeDebt = debt
+}
+
+function dropResumeDebt(): void {
+  resumeDebt?.doc.removeEventListener('visibilitychange', resumeDebt.listener)
+  resumeDebt = null
+}
+
+/** Resumes the context ambient suspended, if the page is visible and sound is wanted; true once it runs. */
+async function repayResume(): Promise<boolean> {
+  const debt = resumeDebt
+  if (!debt) return false
+  if (debt.doc.hidden || !debt.canResume()) return false
+  await debt.pending
+  if (resumeDebt !== debt || debt.doc.hidden) return false
+  const running = await resumeCityAudio(debt.ctx)
+  if (running && resumeDebt === debt && !debt.doc.hidden) dropResumeDebt()
+  return running
+}
+
 export interface EngineBuilderHooks {
   buildGraph?: (ctx: BaseAudioContext, masterInput: GainNode, maxVoices: number) => ContinuousLayerGraph
   spawner?: TransientVoiceSpawner
@@ -280,8 +324,6 @@ export function createAmbientEngine(
 
   let interacted = Boolean(externalCtx && opts.autoUnlock)
   let unlocked = Boolean(externalCtx && opts.autoUnlock)
-  let suspendedByVisibility = false
-  let visibilitySuspend: Promise<void> = Promise.resolve()
   let disposed = false
 
   let currentBusGain = 0
@@ -457,26 +499,20 @@ export function createAmbientEngine(
       const wasAudible = currentBusGain > 0
       applyBusGain(undefined, false)
       if (wasAudible && ctx && isRealtimeAudioContext(ctx) && ctx.state === 'running') {
-        suspendedByVisibility = true
-        visibilitySuspend = ctx.suspend().catch(() => {})
+        // Other sounds share this context, so the debt is repaid even if ambient is off or gone by then.
+        oweResume(ctx, document, () => !readMuted() && readMasterVolume() > 0)
       }
-    } else {
-      if (suspendedByVisibility && ctx && isRealtimeAudioContext(ctx)) {
-        suspendedByVisibility = false
-        // Other sounds share this context, so it must come back even if ambient itself is off by now.
-        if (!readMuted() && readMasterVolume() > 0) {
-          const shared = ctx
-          // A quick return can beat the pending suspend(); resuming before it settles would be a no-op.
-          void visibilitySuspend.then(() => (cachedHidden ? false : resumeCityAudio(shared))).then(running => {
-            if (disposed || cachedHidden) return
-            unlocked = running
-            applyBusGain(undefined, false)
-          })
-          return
-        }
-      }
-      applyBusGain(undefined, false)
+      return
     }
+    if (resumeDebt && resumeDebt.ctx === ctx) {
+      void repayResume().then(() => {
+        if (disposed || cachedHidden || !ctx || !isRealtimeAudioContext(ctx)) return
+        unlocked = ctx.state === 'running'
+        applyBusGain(undefined, false)
+      })
+      return
+    }
+    applyBusGain(undefined, false)
   }
 
   function onPrefEvent(): void {
@@ -746,7 +782,7 @@ export function createAmbientEngine(
       interacted,
       unlocked,
       graphReady: Boolean(graph),
-      suspendedByVisibility,
+      suspendedByVisibility: Boolean(ctx && resumeDebt?.ctx === ctx),
       muted: readMuted(),
       ambientEnabled: readAmbientEnabled(),
       masterVolume: clamp01(readMasterVolume()),
