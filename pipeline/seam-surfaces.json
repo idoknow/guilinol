@@ -1,5 +1,6 @@
 {
   "surfaces": {
+    "lingui_culture": {"culture_pave": "plaza"},
     "guilin_station": {"sidewalk": "sidewalk"},
     "gunanmen": {"sidewalk": "sidewalk"},
     "ronghu": {"sidewalk": "sidewalk"},
