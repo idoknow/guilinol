@@ -20,7 +20,7 @@
  */
 const BUILD = '__BUILD__'
 const VERSION = 'glol-' + BUILD
-const WORLD_CACHE = 'glol-world-v1'
+const WORLD_CACHE = 'glol-world-' + /*world-generation*/'v1'
 // 清单由构建时内联进来（与 sw.js 同版本，天然一致）；留一个空数组回退给老构建
 const PRECACHE = /*__PRECACHE__*/[]
 const WORLD_PRECACHE = /*__WORLD_PRECACHE__*/[]
@@ -422,7 +422,10 @@ async function staleWhileRevalidate(event, request, key) {
   const cache = await openWorld()
   if (bypass(request)) return fromNetwork(event, request, cache, key, false)
   const hit = await lookup(cache, key)
-  if (hit) { event.waitUntil(revalidateCore(key).catch(() => {})); return hit }
+  if (hit) {
+    if (!/\/world\/(?:[^/]+\/)*[a-f0-9]{20}\//.test(key)) event.waitUntil(revalidateCore(key).catch(() => {}))
+    return hit
+  }
   return fromNetwork(event, request, cache, key, false)
 }
 

@@ -1,3 +1,4 @@
+import {worldUrl} from './world-url'
 import {cacheResponse,fault} from './telemetry'
 import {breadcrumb,captureError,captureSignal} from './sentry'
 import {allocateWithDowngrade} from './lib/memory-alloc'
@@ -46,6 +47,7 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
     ? rings.filter((part,index)=>!hidden.has(index) && !isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
 }
 export interface Manifest {
+  worldHashes?:Record<string,string>
   airportProps?:Asset
   airportMarkings?:Asset
   region?:import('../../lib/play-region').Region
@@ -81,7 +83,7 @@ setAssetFailureReporter((info, error) => {
 })
 
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const data = await fetchValidatedAsset(`./world/${file}`, {
+  const data = await fetchValidatedAsset(worldUrl(file), {
     retries: 2,
     retryDelayMs: 350,
     signal,
@@ -448,9 +450,9 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
 async function evictCorruptWorldAsset(file:string){
   if(typeof caches==='undefined')return
   try{
-    const cache=await caches.open('glol-world-v1')
-    const url=new URL(`./world/${file}`,document.baseURI)
-    await cache.delete(url.origin+url.pathname)
+    const names=(await caches.keys()).filter(name=>name.startsWith('glol-world-'))
+    const url=new URL(worldUrl(file),document.baseURI)
+    await Promise.all(names.map(async name=>(await caches.open(name)).delete(url.origin+url.pathname)))
   }catch{/**/}
 }
 

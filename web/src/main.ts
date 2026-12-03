@@ -1,3 +1,4 @@
+import {selectWorld} from './world-url'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {prepareCityAudioDuringLoad} from './city-audio'
@@ -196,6 +197,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     identifyWorld(manifestBytes)
     const manifest:Manifest = JSON.parse(new TextDecoder().decode(manifestBytes))
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
+    selectWorld(manifest)
     addLandmarks(manifest)
     hideLegacyBuildings(manifest)
     phaseStep('manifestReady')

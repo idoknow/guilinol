@@ -1,3 +1,4 @@
+import {worldUrl} from './world-url'
 import * as THREE from 'three'
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {StreetData, StreetRequest, StreetResponse, Streets} from './street-worker'
@@ -33,7 +34,7 @@ async function fetchJsonMaybeGzip<T>(url: string): Promise<T | null> {
 
 function getRoadCells(): Promise<Set<string> | null> {
   if (!cellsPromise) {
-    cellsPromise = fetchJsonMaybeGzip<string[]>('./world/roads/cells.json').then(list => (list ? new Set(list) : null))
+    cellsPromise = fetchJsonMaybeGzip<string[]>(worldUrl('roads/cells.json')).then(list => (list ? new Set(list) : null))
   }
   return cellsPromise
 }
@@ -51,7 +52,7 @@ function getRoadCell(key: string): Promise<RawRoadCell | null> {
   if (!p) {
     p = getRoadCells().then(cells => {
       if (cells && !cells.has(key)) return null
-      return fetchJsonMaybeGzip<RawRoadCell>(`./world/roads/${key}.json.gz`)
+      return fetchJsonMaybeGzip<RawRoadCell>(worldUrl(`roads/${key}.json.gz`))
     })
     cellCache.set(key, p)
   }

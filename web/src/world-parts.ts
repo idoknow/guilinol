@@ -1,3 +1,4 @@
+import {worldUrl} from './world-url'
 import {fetchValidatedAsset} from './lib/rapier-wasm'
 import type {Tunnel} from './station-tunnels'
 import type {StationPavingStyle} from './street-worker'
@@ -31,6 +32,7 @@ async function currentName(name:string){
 }
 async function load(name:string){
   const part=await read(name).catch(async error=>{
+    if (worldUrl('manifest.json') !== '/world/manifest.json') throw error
     const next=await currentName(name).catch(()=>undefined)
     if(!next)throw error
     return read(next)

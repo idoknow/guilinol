@@ -1,3 +1,4 @@
+import {selectWorld, worldUrl} from './world-url'
 // 网上桂林 · 管理后台。单页：?view= 路由，所有数据来自 /api/admin/*（见 docs/telemetry.md）。
 import { APPEAL, TERMINAL_STATUSES, hasPlace, labels, viewToken } from '../../lib/feedback-contract'
 import './ui/theme.css'
@@ -57,7 +58,7 @@ let manifestRetryAt = 0
 function loadManifest(): Promise<any> {
   if (manifestPromise) return manifestPromise
   if (Date.now() < manifestRetryAt) return Promise.resolve(null)
-  manifestPromise = fetch('/world/manifest.json', { cache: 'default' })
+  manifestPromise = fetch(worldUrl('manifest.json'), { cache: 'default' })
     .then((res) => (res.ok ? res.json() : null))
     .catch(() => null)
     .then((data) => {
@@ -65,6 +66,7 @@ function loadManifest(): Promise<any> {
         manifestPromise = null
         manifestRetryAt = Date.now() + 60000
       }
+      if (data) selectWorld(data)
       return data
     })
   return manifestPromise
@@ -1093,7 +1095,7 @@ function heatmap(rows: any[], key: string, extent?: number[], places: Place[] = 
   const x0 = Math.min(ex || Infinity, ...xs), z0 = Math.min(ez || Infinity, ...zs)
   const x1 = Math.max(ex + ew, ...xs.map((x) => x + GRID)), z1 = Math.max(ez + ed, ...zs.map((z) => z + GRID))
   const svg = s('svg', { viewBox: `${x0} ${z0} ${x1 - x0} ${z1 - z0}`, class: 'adm-heat-map', role: 'img', 'aria-label': `探索热力：${metric.label}` })
-  if (ew && ed) svg.append(s('image', { href: '/world/overview.png', x: ex, y: ez, width: ew, height: ed, preserveAspectRatio: 'none', class: 'adm-heat-base' }))
+  if (ew && ed) svg.append(s('image', { href: worldUrl('overview.png'), x: ex, y: ez, width: ew, height: ed, preserveAspectRatio: 'none', class: 'adm-heat-base' }))
   const tip = h('div', { class: 'adm-tip', hidden: true })
   const layer = s('g', { class: 'adm-heat-cells' })
   for (const cell of cells) {
@@ -3514,7 +3516,7 @@ function mpMap(players: any[], manifest: any, places: Place[]) {
   const span = Math.max(x1 - x0, z1 - z0), r = span / 120, labels: number[][] = []
   const svg = s('svg', { viewBox: `${x0} ${z0} ${x1 - x0} ${z1 - z0}`, class: 'adm-mp-map', role: 'img', 'aria-label': '在线玩家位置' })
   if (hasExtent) {
-    svg.append(s('image', { href: '/world/overview.png', x: ex, y: ez, width: ew, height: ed, preserveAspectRatio: 'none', class: 'adm-heat-base' }))
+    svg.append(s('image', { href: worldUrl('overview.png'), x: ex, y: ez, width: ew, height: ed, preserveAspectRatio: 'none', class: 'adm-heat-base' }))
   } else {
     // 本地预览或清单暂不可用时绘制轻量坐标网格，避免报错并保留真实相对位置
     const step = 500
