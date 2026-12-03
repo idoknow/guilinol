@@ -24,8 +24,8 @@ def build(level):
                 def at(fraction,offset):
                     return (left[0]+dx*fraction,left[1]+dz*fraction+offset)
                 begin,end = (index+.05)/count,(index+.95)/count
-                yield 'glazing',prism([at(begin,-.18),at(end,-.18),at(end,.06),at(begin,.06)],lambda x,z:1,lambda x,z:11),False
+                yield 'curtain_glass',prism([at(begin,-.18),at(end,-.18),at(end,.06),at(begin,.06)],lambda x,z:1,lambda x,z:11),False
 
 
 if __name__=='__main__':
-    export('jiatianxia_hall',dict(facade=(180,182,177),roof=(164,170,168),glazing=(92,116,123)),build)
+    export('jiatianxia_hall',dict(facade=(180,182,177),roof=(164,170,168),curtain_glass=(92,116,123)),build)
