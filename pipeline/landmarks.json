@@ -1,4 +1,5 @@
 [
+  {"id":"zengpiyan_museum","name":"桂林甑皮岩遗址博物馆","anchor":[110.2776571155,25.214954694],"model":"landmarks/zengpiyan_museum.glb","collision":"mesh","replace":["way/1474583991","4461aa62-f245-40f0-9efc-6f2f555d76b8"]},
   {"id":"chuanshan_gate","name":"穿山公园入口","anchor":[110.2994331,25.2571092],"rotation":0,"model":"landmarks/chuanshan_gate.glb","collision":"mesh"},
   {"id":"xiaodongjiang_bank","name":"小东江岸","anchor":[110.2980627677,25.2552563894],"rotation":0,"model":"landmarks/xiaodongjiang_bank.glb","collision":"mesh"},
   {"id":"shoufo_pagoda","name":"塔山寿佛塔","anchor":[110.2952882,25.2548627],"rotation":0,"model":"landmarks/shoufo_pagoda.glb","collision":"mesh"},
