@@ -231,7 +231,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       return
     }
     const bar = document.createElement('div')
-    bar.className = 'update-pill show'
+    bar.className = 'update-pill context-recovery show'
     bar.setAttribute('role', 'alert')
     bar.innerHTML = '<i aria-hidden="true">!</i><span></span><b role="button" tabindex="0">刷新</b>'
     const span = bar.querySelector('span')
@@ -274,8 +274,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   document.addEventListener('visibilitychange', () => {
     webglWatchdog.setVisible(document.visibilityState !== 'hidden')
   })
+  let awaitingRestoredFrame = false
+  function confirmRestoredFrame() {
+    if (!awaitingRestoredFrame || glGuard.lost) return
+    awaitingRestoredFrame = false
+    webglWatchdog.onRestored()
+    hideContextLostBanner()
+    notifyToast?.('画面已恢复', 2400)
+  }
   const glGuard = createWebGLContextGuard(renderer, {
     onLost() {
+      awaitingRestoredFrame = false
       walkProgramsReady = false
       showContextLostBanner()
       webglWatchdog.onLost()
@@ -283,16 +292,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     onRestored() {
       walkProgramsReady = false
-      hideContextLostBanner()
       onResizeReady?.()
       invalidateSunShadows()
       renderer.shadowMap.needsUpdate = true
       resetWaterMirror()
       openingStream?.batches.restore()
       previous = 0
-      webglWatchdog.onRestored()
-      notifyToast?.('画面已恢复', 2400)
-      console.info('[webgl] context restored; rendering resumed')
+      awaitingRestoredFrame = true
     },
   })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
@@ -538,6 +544,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         renderer.info.reset()
         try{
           drawMain()
+          confirmRestoredFrame()
           rendered=true
         }catch(error){
           if(glGuard.lost||isRendererContextLost(renderer)){
@@ -1504,7 +1511,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
-      if(xxg.render()||szj.render())return
+      if(xxg.render()||szj.render()){confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
@@ -1519,6 +1526,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
       cullLandmarks?.pass(false)
       drawMain()
+      confirmRestoredFrame()
     }catch(error){
       if(glGuard.lost||isRendererContextLost(renderer)){
         try{renderer.setRenderTarget(null)}catch{/**/}
