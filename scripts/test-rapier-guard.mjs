@@ -622,6 +622,17 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
         assert.throws(() => sim.guardTrap('walk:tick', () => { throw new RangeError('out of memory') }, undefined), RangeError)
         assert.equal(sim.locked, false)
       }
+      // 3. Entry points outside tick() (duty boundary pull-back): first trap locks, later calls make no WASM call at all.
+      {
+        const { sim } = await mk()
+        const guarded = (context, run, fallback) => sim.locked ? fallback : sim.guardTrap(context, run, fallback)
+        let calls = 0, frames = 0
+        sim.body.translation = () => { calls++; trap() }
+        for (let i = 0; i < 5; i++) { guarded('walk:clampPosition', () => { sim.body.translation() }, undefined); frames++ }
+        assert.equal(frames, 5)
+        assert.equal(sim.locked, true)
+        assert.equal(calls, 1)
+      }
       console.log('IDOK716_OK')
     } finally {
       try { unlinkSync(outFile) } catch {}
@@ -634,4 +645,6 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
   const walkSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
   assert.ok(walkSrc.includes("function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}"))
   for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(`sim.guardTrap('${ctx}'`), ctx)
+  for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(`guarded('${ctx}'`), ctx)
+  assert.ok(walkSrc.includes('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}'))
 })

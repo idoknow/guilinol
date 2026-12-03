@@ -4400,6 +4400,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function findUnstuck(from?:{x:number,z:number}){if(!active)return null;const p=from??rides?.boat?.position??sim.body.translation();sim.sync(p.x,p.z);const spot=sim.findFlatGround(p.x,p.z)
     if(verify)spawns.push({reason:'unstuck-probe',from:[p.x,p.z],to:spot?[spot.x,spot.z]:null,distance:spot?Math.hypot(spot.x-p.x,spot.z-p.z):null,rule:spot?.rule??'none'})
     return spot&&{x:spot.x,z:spot.z,distance:Math.hypot(spot.x-p.x,spot.z-p.z),rule:spot.rule}}
+  // Entry points other systems call in the same frame, outside tick(): do nothing once locked, and lock instead of throwing on a trap.
+  function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}
   return {
     // Traffic, drones and the water mirror call these from the same frame, outside tick().
     supportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:supportAt',()=>supportAt(x,z,refY),null),
@@ -4412,7 +4414,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(!tile||!data?.batch.pond)return
       const heights=data.groundMesh.geometry.getAttribute('position')
       return {corner:(north-tile.z)/4*65+(west-tile.x)/4,water:data.water,bed:data.underlay,ground:index=>heights.getY(index)}
-    },sim.coveredWater),
+    },(...args:Parameters<typeof sim.coveredWater>)=>guarded('walk:coveredWater',()=>sim.coveredWater(...args),false)),
     get net(){return net},combat,photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
     stamina:{
       get state(){return stamina.getSnapshot()},
@@ -4431,9 +4433,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         steles?.aerialView(point)
         figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
         if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
-        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};if(!sim.locked){sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)}
-        net?.tick(dt)
-      },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;sim.sync(point.x,point.z);place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)}},
+        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
+        sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
+      },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
     ebike:{
       get state(){return ebikeState},
       triggerCrash(reason:Exclude<EbikeCrashReason,''>='lowside',side:-1|1=1){if(rides?.bike)triggerTwoWheelCrash(reason,side)},
@@ -4562,9 +4564,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       startTestRide:(shopId:string,modelId:PersonalEbikeModelId)=>rides?.startTestRide(shopId,modelId)??{ok:false,code:'INVALID_SHOP'},
       endTestRide:(reason:'timeout'|'out_of_bounds'|'user'|'dismount_far'|'mode_switch'|'purchase'='user')=>{finishActiveTestRide(reason)},
     },
-    syncObstacleVolume:(spec:ObstacleVolumeSpec)=>sim.syncObstacleVolume(spec),
-    setObstacleBoxes:(id:string,boxes:readonly ObstacleBox[],origin:readonly [number,number,number]=[0,0,0],rotationY=0)=>sim.syncObstacleVolume({id,origin,rotationY,boxes}),
-    removeObstacleVolume:(id:string)=>sim.removeObstacleVolume(id),
+    syncObstacleVolume:(spec:ObstacleVolumeSpec)=>guarded('walk:obstacle',()=>sim.syncObstacleVolume(spec),undefined),
+    setObstacleBoxes:(id:string,boxes:readonly ObstacleBox[],origin:readonly [number,number,number]=[0,0,0],rotationY=0)=>guarded('walk:obstacle',()=>sim.syncObstacleVolume({id,origin,rotationY,boxes}),undefined),
+    removeObstacleVolume:(id:string)=>guarded('walk:obstacle',()=>sim.removeObstacleVolume(id),undefined),
     getObstacleVolumeIds:()=>sim.getObstacleVolumeIds(),
     get figure(){return figure},
     setDrinksBridge(bridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null){drinksBridge=bridge},
@@ -4617,6 +4619,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       dutyProps.update(0)
     },
     clampPosition(pos:{x:number;y:number;z:number}){
+      guarded('walk:clampPosition',()=>{
       if(!active||rides?.boat)return
       const cur=sim.body.translation()
       const target={x:pos.x,y:Number.isFinite(pos.y)?pos.y+cfg.height/2:cur.y,z:pos.z}
@@ -4631,6 +4634,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         rides.park(figure.position)
       }
       if(jumped)resetPoseSpeed()
+      },undefined)
     },
     dutyPropsHandle:dutyProps,
     getDutyPropsHandle:()=>dutyProps,
@@ -4639,7 +4643,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     knockdown:{
       trigger:(kind:Parameters<typeof triggerKnockdown>[0],dir:Parameters<typeof triggerKnockdown>[1],severity?:number,opts?:Parameters<typeof triggerKnockdown>[3])=>{
         if(trafficDutyRef && !trafficDutyRef.canStartKnockdown())return knockdown.getSnapshot()
-        const snap=triggerKnockdown(kind,dir,severity,opts)
+        const snap=guarded('walk:knockdown',()=>triggerKnockdown(kind,dir,severity,opts),knockdown.getSnapshot())
         syncKnockdownDomState(knockdown.isDown)
         return snap
       },
@@ -4655,6 +4659,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get yaw(){return yaw},get pitch(){return pitch},
     /** Continue walking from an exact pose (seamless scene swap): no spawn search, no stream wait, no camera snap-back. */
     resumeAt(x:number,footY:number,z:number,heading:number,tilt=cfg.pitch){
+      return guarded('walk:resumeAt',()=>{
       if(!active)return false
       sim.sync(x,z)
       // The caller's foot is the walk line; settle the capsule down onto it from just above, or on a ramp it starts
@@ -4666,13 +4671,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       held=false;external=null;yaw=heading;pitch=tilt;facing=yaw+avatar.yaw;figure.rotation.y=facing
       firstPersonHidden=false;figure.visible=true;restoreFootLocomotion(avatar.clips.idle);follow(0,true)
       return true
+      },false)
     },
     /** 0 = normal camera, 1 = first person; null hands the camera back to the view-mode setting. */
     setViewBlend(value:number|null){viewBlend=value===null?null:THREE.MathUtils.clamp(value,0,1)},
-    hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)follow(0,true)},showFigure(on:boolean){figure.visible=on&&active},
+    hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)guarded('walk:face',()=>follow(0,true),undefined)},showFigure(on:boolean){figure.visible=on&&active},
     // 运载无人机挂上「我自己」：把步行角色直接吊到机腹下。RC 期间物理累加器被冻结（piloting），
     // 所以每帧 setTranslation 不会被重力拉回；follow() 会照常把 figure 同步到这个位置。
     carry(at:{x:number;y:number;z:number}|null){
+      guarded('drone:carry',()=>{
       if(at){
         const p={x:at.x,y:at.y+cfg.height/2,z:at.z}
         sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p);sim.safeStep('drone:carry')
@@ -4683,6 +4690,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         velocity=0;vx=vz=0;accumulator=0
         resetMotion()
       }
+      },undefined)
     },
     // IDOK-182: 右手挂点给相机用（axis-aligned，-Z 朝前）；没有骨骼时回落到 figure 本身。
     handAnchor(){return avatarRig.attachmentAt?.('hand_r')??figure.getObjectByName('hand_r')??figure},
@@ -4707,6 +4715,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     },
     lastEnterFailure(){return lastEnterFailureCause},
     isSafeToPersistSpot(opts?:{requireGrounded?:boolean}){
+      return guarded('walk:persistSpot',()=>{
       if(!active||sim.locked||held||rides?.boat||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
       const p=sim.getCachedBodyPose()
       const footY=p.y-cfg.height/2
@@ -4727,6 +4736,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         blocked,
         inUnderground,
       })
+      },false)
     },
     /** The vehicle being ridden, as street traffic has to get around it. */
     get roadBlocker(){
