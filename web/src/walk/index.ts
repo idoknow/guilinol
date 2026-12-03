@@ -3107,7 +3107,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     sim.syncObstacleVolume(buildTianyuanObstacleVolume([p.x,p.y,p.z],tianyuanShopRef.rotation.y,level,extra))
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
-  function tick(dt:number){wheel.sync();if(!active)return
+  // A physics trap anywhere in the step must not escape into the animation loop: three would stop it for good (FRONTEND-Y).
+  function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}
+  function tickWalk(dt:number){wheel.sync();if(!active)return
     if(sim.locked){vx=vz=velocity=accumulator=0;return}
     const stuck=held||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}
@@ -4398,7 +4400,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function findUnstuck(from?:{x:number,z:number}){if(!active)return null;const p=from??rides?.boat?.position??sim.body.translation();sim.sync(p.x,p.z);const spot=sim.findFlatGround(p.x,p.z)
     if(verify)spawns.push({reason:'unstuck-probe',from:[p.x,p.z],to:spot?[spot.x,spot.z]:null,distance:spot?Math.hypot(spot.x-p.x,spot.z-p.z):null,rule:spot?.rule??'none'})
     return spot&&{x:spot.x,z:spot.z,distance:Math.hypot(spot.x-p.x,spot.z-p.z),rule:spot.rule}}
-  return {supportAt,carSupportAt,emote,blockedAt:(x:number,y:number,z:number)=>sim.isBlockedAt(x,y,z),
+  return {
+    // Traffic, drones and the water mirror call these from the same frame, outside tick().
+    supportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:supportAt',()=>supportAt(x,z,refY),null),
+    carSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:carSupportAt',()=>carSupportAt(x,z,refY),null),
+    emote,blockedAt:(x:number,y:number,z:number)=>sim.guardTrap('walk:blockedAt',()=>sim.isBlockedAt(x,y,z),false),
     ...(verify?{collisionStats:sim.getDiagStats}:{}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt:(x:number,z:number)=>openWater(x,z,(west,north)=>{
@@ -4680,7 +4686,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     },
     // IDOK-182: 右手挂点给相机用（axis-aligned，-Z 朝前）；没有骨骼时回落到 figure 本身。
     handAnchor(){return avatarRig.attachmentAt?.('hand_r')??figure.getObjectByName('hand_r')??figure},
-    waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:sim.pathBlocked(eye.x,eye.z,water.x,water.z,eye.y,water.y+.1),
+    waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:sim.guardTrap('walk:waterSight',()=>sim.pathBlocked(eye.x,eye.z,water.x,water.z,eye.y,water.y+.1),false),
     raycastObstacle:verify?(x:number,y:number|undefined,z:number,dx:number,dy:number,dz:number,maxDist=160)=>{
       sim.sync(x,z)
       const footY=sim.body.translation().y-cfg.height/2
