@@ -283,8 +283,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   document.addEventListener('visibilitychange', () => {
     webglWatchdog.setVisible(document.visibilityState !== 'hidden')
   })
+  let awaitingRestoredFrame = false
+  function confirmRestoredFrame() {
+    if (!awaitingRestoredFrame || glGuard.lost) return
+    awaitingRestoredFrame = false
+    webglWatchdog.onRestored()
+    hideContextLostBanner()
+    notifyToast?.('画面已恢复', 2400)
+  }
   const glGuard = createWebGLContextGuard(renderer, {
     onLost() {
+      awaitingRestoredFrame = false
       walkProgramsReady = false
       showContextLostBanner()
       webglWatchdog.onLost()
@@ -292,16 +301,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     onRestored() {
       walkProgramsReady = false
-      hideContextLostBanner()
       onResizeReady?.()
       invalidateSunShadows()
       renderer.shadowMap.needsUpdate = true
       resetWaterMirror()
       openingStream?.batches.restore()
       previous = 0
-      webglWatchdog.onRestored()
-      notifyToast?.('画面已恢复', 2400)
-      console.info('[webgl] context restored; rendering resumed')
+      awaitingRestoredFrame = true
     },
   })
   const warmPrograms=async(root:THREE.Object3D,budget?:WarmBudget)=>{
@@ -547,6 +553,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         renderer.info.reset()
         try{
           drawMain()
+          confirmRestoredFrame()
           rendered=true
         }catch(error){
           if(glGuard.lost||isRendererContextLost(renderer)){
@@ -1513,7 +1520,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
-      if(xxg.render()||szj.render())return
+      if(xxg.render()||szj.render()){confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
@@ -1528,6 +1535,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       renderMirror(renderer,scene,camera,mirror,ground||(!cinema&&clock.weather==='clear'),ground)
       cullLandmarks?.pass(false)
       drawMain()
+      confirmRestoredFrame()
     }catch(error){
       if(glGuard.lost||isRendererContextLost(renderer)){
         try{renderer.setRenderTarget(null)}catch{/**/}
@@ -1631,9 +1639,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();return}
+    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();if(awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
-    if((paused||tour?.map?.active||document.body.dataset.cardsOpen==='1')&&frame>2){previous=0;if(!resized)return}
+    if((paused||tour?.map?.active||document.body.dataset.cardsOpen==='1')&&frame>2){
+      previous=0
+      if(!resized){if(awaitingRestoredFrame)draw();return}
+    }
     const elapsed = previous?now-previous:0;previous=now
     gfx.frame(elapsed)
     leaveIndoorIfMoved()

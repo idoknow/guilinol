@@ -1,5 +1,5 @@
 // IDOK-783: loses the real WebGL context (WEBGL_lose_context) and checks what the player ends up with.
-//   node scripts/verify-webgl-recovery.mjs [restore] [reload] [failed] [blocked]   (default: all; needs a built dist)
+//   node scripts/verify-webgl-recovery.mjs [restore] [paused] [reload] [failed] [blocked]   (default: all; needs a built dist)
 // GFX=low|mid|high picks the tier for `restore`; SHOTS=<dir> keeps screenshots.
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -8,7 +8,7 @@ import {chromium} from 'playwright'
 import {preview} from 'vite'
 import {browserOptions} from './qa-browser.mjs'
 
-const picked=process.argv.slice(2), cases=picked.length?picked:['restore','reload','failed','blocked']
+const picked=process.argv.slice(2), cases=picked.length?picked:['restore','paused','reload','failed','blocked']
 const gfx=process.env.GFX??'mid', shots=process.env.SHOTS
 const slow={timeout:540_000,polling:250}
 if(shots)await mkdir(shots,{recursive:true})
@@ -48,6 +48,24 @@ const notice=page=>page.evaluate(()=>{
 })
 
 const run={
+  async paused(){
+    const {context,page}=await open('gfx=low')
+    await playable(page)
+    let navigations=0
+    page.on('framenavigated',frame=>{if(frame===page.mainFrame())navigations++})
+    const how=await page.evaluate(()=>{
+      document.body.dataset.cardsOpen='1'
+      return window.viewer.injectWebGLContextLoss(800)
+    })
+    assert.equal(how,'ext')
+    await page.waitForFunction(()=>window.viewer?.webglHealth().restoredCount===1,null,slow)
+    await delay(15000)
+    assert.equal(navigations,0,'restoring behind the card table must not reload the page')
+    const health=await page.evaluate(()=>({...window.viewer.webglHealth(),report:window.viewer.lastWebGLRecoveryReport(),cardsOpen:document.body.dataset.cardsOpen}))
+    assert.equal(health.cardsOpen,'1'); assert.equal(health.waitingRestore,false); assert.equal(health.report?.action,'restored')
+    console.log('paused',JSON.stringify({navigations,health}))
+    await context.close()
+  },
   async restore(){
     const {context,page,errors}=await open(`gfx=${gfx}`)
     await playable(page)
