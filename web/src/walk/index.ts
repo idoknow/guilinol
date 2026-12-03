@@ -471,6 +471,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function findMovingTrafficHitAt(preX:number,preZ:number,nextX:number,footY:number,nextZ:number,pushX:number,pushZ:number){
     return trafficTracker.findHit(preX,preZ,nextX,footY,nextZ,pushX,pushZ,cfg.radius,performance.now()*.001)
   }
+  // IDOK-831: the two listeners below read `active`, so it must be initialized before them.
+  // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
+  // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
+  // threw `ReferenceError: Cannot access 'active' before initialization`.
+  let active=false
   knockdown.attachHud(document.body)
   window.addEventListener('walk:knockdown-mash',()=>{
     if(active&&knockdown.isDown)knockdown.recordRecoverMash()
@@ -1765,7 +1770,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     sim.controller.setMinSlopeSlideAngle(cfg.slope)
   }
   const mixer=new THREE.AnimationMixer(figure),actions=new Map(model.animations.map(clip=>[clip.name,mixer.clipAction(clip)]))
-  let action:THREE.AnimationAction|undefined,activeClipName='idle',active=false,yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
+  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
   function stopLocomotionActions(){
     for(const act of actions.values())act.stop()
     action=undefined
@@ -3928,10 +3933,18 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
       }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
         bankStuck=0
-        const shore=sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
+        // IDOK-836: a submerged step / rail / road under the feet makes onBankFoot false, yet every neighbouring cell is
+        // wet, so blockedWater cancels all movement. Pushing against the water with no way out is stuck too.
+        const wadeTrapped=blockedWater&&sim.wet(next.x,next.z)
+        const shore=wadeTrapped||sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
         if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
           resets++;poseInterp.snap(shore.x,shore.y,shore.z)
           window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
+          break
+        }
+        if(wadeTrapped&&place(safe.x,safe.z,'shore-rescue-safe',true)){
+          resets++;poseInterp.snap(safe.x,safe.y,safe.z)
+          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'水里出不来，已把你送回上一个安全的位置',ms:2400}}))
           break
         }
       }

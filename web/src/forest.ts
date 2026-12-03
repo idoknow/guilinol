@@ -13,6 +13,7 @@ import {onXinyiBridge} from './xinyi-bridge'
 import {onNanzhouBridge} from './nanzhou-bridge'
 import {inZhongshanNorth} from './zhongshan-north'
 import {inSideRoadMouth} from './side-road-mouths'
+import {inVergePinch} from './verge-pinches'
 import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
 import {freezeStatic} from './static-freeze'
 import {isStrictMobileDevice} from './render-config'
@@ -95,6 +96,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     if(onNanzhouBridge(x,z))continue
     if(inZhongshanNorth(x,z))continue
     if(inSideRoadMouth(x,z,.8))continue
+    if(inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
     if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
