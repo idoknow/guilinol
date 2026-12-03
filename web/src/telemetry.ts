@@ -1,3 +1,4 @@
+import {getIdentity} from './lib/identity'
 import {getPlayMode} from './game/play-mode'
 import {compactFaultFrames, isUserScriptThrow} from './lib/error-normalize'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
@@ -59,7 +60,17 @@ const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstCh
 const isLoadingFunnel = (event: Fields) =>
   event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
 
+// 身份会随登录/登出变化，每批上报前同步一次（IDOK-835）。
+function refreshIdentityContext() {
+  const id = getIdentity()
+  const put = (key: string, value?: string) => { if (value) context[key] = value; else delete context[key] }
+  put('uid', id?.uid)
+  put('nick', id?.nickname)
+  put('device_fp', id?.fp)
+}
+
 function flush() {
+  refreshIdentityContext()
   // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
   // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
   for (const loadingBatch of [false, true]) {

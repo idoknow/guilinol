@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/browser'
 import type {AssetFetchFailure} from './lib/rapier-wasm'
 import {isUserScriptThrow} from './lib/error-normalize'
 import type {SeverityLevel} from '@sentry/browser'
+import {identityTags} from './lib/identity'
 import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
@@ -64,7 +65,7 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
     release,
     environment: 'production',
     tracesSampleRate,
-    // 玩家身份、IP、请求体一律不上报：这是公开游戏，用户是学生。
+    // 自动采集的身份/IP/请求体一律不上报：用 identity 里的 uid/昵称/设备指纹做显式 tag（IDOK-835）。
     // v11 用 dataCollection 控制（sendDefaultPii 已移除）。
     dataCollection: {userInfo: false, cookies: false, httpBodies: [], urlQueryParams: false},
     integrations: [
@@ -120,6 +121,9 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
       if (snapshot) {
         event.tags = { ...event.tags, play_mode: snapshot.mode, grid: `${Math.floor(snapshot.x / 250)},${Math.floor(snapshot.z / 250)}` }
       }
+      // 身份标签（uid / 昵称 / 设备指纹，IDOK-835）：只在登录后存在，登出立刻消失。
+      const ids = identityTags()
+      if (Object.keys(ids).length) event.tags = { ...event.tags, ...ids }
       return event
     },
   })
