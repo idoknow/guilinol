@@ -98,8 +98,14 @@ def widths(way):
     if way in RAMPS:
         opposite=LineString(OSM[RAMPS[RAMPS.index(way)^1]])
         axis, normals, _, _ = section(way)
-        inside=np.array([min(4,opposite.distance(Point(p))/2-.08) for p in axis])
+        gap=np.array([opposite.distance(Point(p)) for p in axis])
+        inside=np.minimum(4,gap/2-.08)
         outside = 8-inside
+        # The two one-way carriageways touch on their shared centreline. A 16 cm
+        # slit between them let the dark stone skirt show through as a black
+        # "median" on the curved ramps (IDOK-803). Overlap by 2 cm per side;
+        # both are the same road material at the same level.
+        inside=np.where(gap/2+.02<=4,gap/2+.02,inside)
         sidewalk = 2.5
         if way == 258909976:
             promenade = LineString(OSM[1008909370])
