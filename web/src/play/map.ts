@@ -892,12 +892,12 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   return {paint, contains:built.contains, extent:atlas.extent, roadAt:atlas.roadAt.bind(atlas), open, close, pickTaxi, cancelTaxi(){taxi = null; if(!sheet.hidden) close()}, get active(){return !sheet.hidden}, get navTarget(){return navTarget}, setNavTarget:(next:typeof navTarget,notify=true)=>{navTarget=next;if(notify)ui.onNav?.(navTarget);drawMini(true);redraw()}, roadName:()=>lastRoad, search:(q:string)=>{input.value = q; input.oninput?.(new Event('input'))},
     tick(dt:number){
       recordTrail()
-      // IDOK-852：地图开着时实时跟随 —— 人在动就以 ~30 fps 重画（跟随时镜头平滑追上），静止时仍 5 fps 刷同城玩家。
+      // IDOK-852：地图开着时实时跟随 —— 人在动就以 ~25 fps 重画（跟随时镜头平滑追上），静止时仍 5 fps 刷同城玩家。
       if(!sheet.hidden&&!pointers.size) {
         const p = here(), now = performance.now()
         if(followMe){const k = 1-Math.exp(-10*Math.min(.1,dt)); view.x += (p.x-view.x)*k; view.z += (p.z-view.z)*k; clampView()}
         const moved = Math.hypot(p.x-drawnX,p.z-drawnZ)*view.scale>.4 || followMe&&Math.hypot(p.x-view.x,p.z-view.z)*view.scale>.4
-        if(moved&&now-lastDraw>=33) redraw()
+        if(moved&&now-lastDraw>=40) redraw()
       }
       clock += dt; if(clock<.2) return; clock = 0
       if(pin?.peer){const live = roster().players.find(p=>p.id===pin!.peer!.id); if(live){pin.x = live.x; pin.z = live.z}}
