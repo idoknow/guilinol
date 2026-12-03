@@ -6,6 +6,12 @@ export type Identity = { uid?: string; nickname?: string; fp?: string }
 let current: Identity | null = null
 
 export function setIdentity(next: Identity | null) {
+  // 登录/切换账号只带来 uid 与昵称；设备指纹由私有层单独注入，不能因为换账号被顺手抹掉
+  // （IDOK-835：否则登录后的 Sentry 事件与遥测批次会全部缺少 device_fp）。
+  if (next && (next.uid || next.nickname) && !next.fp && current?.fp) {
+    current = { ...next, fp: current.fp }
+    return
+  }
   current = next && (next.uid || next.nickname || next.fp) ? { ...next } : null
 }
 
