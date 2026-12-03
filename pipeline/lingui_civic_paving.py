@@ -1,4 +1,7 @@
 """Bake the public plaza south of the civic hall, excluding the park and lawns."""
+import gzip
+import struct
+
 from shapely import STRtree, union_all
 from shapely.geometry import Polygon, box
 
@@ -24,5 +27,17 @@ def plaza_shape():
     return limits.difference(protected.buffer(.03, join_style='mitre'))
 
 
+def seat_plaza_tree(output):
+    path = output/'56_57.trees'
+    records = bytearray(gzip.decompress(path.read_bytes()))
+    matches = [offset for offset in range(0, len(records), 12)
+               if struct.unpack_from('<HHhB', records, offset) == (10460, 12650, 1539, 1)]
+    if len(matches) != 1:
+        raise ValueError('Expected one tree at the new plaza paving edge')
+    struct.pack_into('<h', records, matches[0]+4, 1559)
+    path.write_bytes(gzip.compress(records, mtime=0))
+
+
 def bake_plaza(output, manifest, palette):
+    seat_plaza_tree(output)
     return bake_footprints(output, manifest, palette, STRtree([plaza_shape()]), sidewalk=True)
