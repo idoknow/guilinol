@@ -7,6 +7,7 @@ from pathlib import Path
 
 from landmarks.world_surface import Surface
 from north_station_overlay import BASE_MANIFEST, remove_station
+from lingui_civic_paving import bake_plaza
 
 
 def overlay(base, output):
@@ -29,6 +30,7 @@ def overlay(base, output):
             raise ValueError(f'Missing civic centre fragment in {name}')
         chunks[path.name]['bytes'] = path.stat().st_size
     root = Path(__file__).resolve().parents[1]
+    bake_plaza(output, manifest, json.loads((root/'pipeline/palette.json').read_text()))
     surface = Surface(base, manifest)
     specs = {entry['id']:entry for entry in json.loads((root/'pipeline/landmarks.json').read_text())}
     for key, east, south in [('lingui_expo', -15244, 3411), ('lingui_civic', -12575, 4584)]:
