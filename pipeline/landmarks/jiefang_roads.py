@@ -40,6 +40,11 @@ def street(model,way):
               if (abs(p[1])<20)==upper]
         gap=np.min(abs(xy[:,axis,None]-ends),axis=1)
         curb*=np.clip((gap-10)/4,0,1)
+        if upper:
+            # One open mouth for both ramps of a pair: no sidewalk island between.
+            mouth=[OSM[ramp][-1 if ramp in (RAMPS[1],RAMPS[2]) else 0,0]
+                   for ramp in (RAMPS[:2] if way==UPPER_ROADS[0] else RAMPS[2:])]
+            curb[(xy[:,0]>min(mouth))&(xy[:,0]<max(mouth))]=0
     if way in RAMPS:
         # The sidewalk meets the receiving sidewalk at the kerb, not in the
         # middle of the receiving road. Keep the last few metres as asphalt.
@@ -97,33 +102,26 @@ STAIR_PARAPET_Z=21.1
 
 
 def gore(model,pair):
-    """Pave the wedge where a ramp pair leaves the bridge road as one carriageway.
+    """Pave between the inner edges of a ramp pair, so both read as one carriageway.
 
-    The pair runs side by side further out, but their inner kerbs only reach the
-    centre line there. Fan the surface between the two inner edges so the gap
-    is not left open (IDOK-804)."""
+    The strip reuses the ramp edge vertices on both sides: a resampled edge
+    would leave hairline cracks against the ramps (IDOK-804)."""
     edges=[]
     for way in pair:
         xy,n,_,y=section(way)
-        left=widths(way)[0]
-        p=xy+n*np.broadcast_to(left,len(xy))[:,None]
-        edges.append(np.column_stack([np.abs(p[:,1]),p[:,0],y]))
-    top=19.7 # beyond the upper road sidewalk
-    edges=[e[(e[:,0]>=top)&(e[:,0]<=60)] for e in edges]
-    edges=[e[np.argsort(e[:,0])] for e in edges]
-    stations=np.unique(np.r_[edges[0][:,0],edges[1][:,0]])
-    stations=stations[(stations>=max(e[0,0] for e in edges))&(stations<=min(e[-1,0] for e in edges))]
-    sign=np.sign(OSM[pair[0]][0,1])
-    def line(e):
-        return np.array([vertex((np.interp(s,e[:,0],e[:,1]),sign*s),np.interp(s,e[:,0],e[:,2])) for s in stations])
-    a,b=line(edges[0]),line(edges[1])
-    keep=np.abs(a[:,0]-b[:,0])>.3
-    # Stop where the two inner kerbs have met their own surfaces.
-    last=len(keep) if keep.all() else int(np.argmin(keep))+1
-    a,b=a[:last],b[:last]
-    # Wind the strip upwards whichever side of the bridge road it is on.
-    if np.cross(b[0]-a[0],b[1]-b[0])[1]<0:a,b=b,a
-    surface(model,a,b,'road')
+        points=xy+n*widths(way)[0][:,None]
+        edges.append([vertex(p,h) for p,h in zip(points,y)])
+    a,b=edges[0],edges[1][::-1] # the two ways run in opposite directions
+    i=j=0
+    while i<len(a)-1 or j<len(b)-1:
+        # Advance along whichever side gives the shorter diagonal.
+        left=j==len(b)-1 or (i<len(a)-1 and np.linalg.norm(a[i+1]-b[j])<np.linalg.norm(a[i]-b[j+1]))
+        corner=a[i+1] if left else b[j+1]
+        face=[a[i],b[j],corner]
+        up=np.cross(face[1]-face[0],face[2]-face[0])[1]
+        if abs(up)>1e-6:
+            model.mesh(face,[[0,1,2] if up>0 else [0,2,1]],'road',True)
+        i,j=(i+1,j) if left else (i,j+1)
 
 
 def stair_section(way):
