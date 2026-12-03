@@ -5,7 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
-from shapely import STRtree, points, intersects_xy
+from shapely import STRtree, distance, intersects_xy, make_valid, points, union_all
 
 from trees import build_lod_arrays
 
@@ -18,16 +18,21 @@ def crown_vertices(kind, seed_variant):
     return np.unique(vertices, axis=0)
 
 
-def low_crowns(records, lanes, support_at):
+def low_crowns(records, lanes, support_at, min_depth=1.0):
+    """Trees whose near-LOD foliage below 3 m reaches more than `min_depth` metres into a lane face.
+
+    Kerbside street trees routinely overhang the outer ~0.5 m of a lane; those stay. Coordinates are
+    tile-local centimetres for records/lanes and metres for support_at.
+    """
     if not lanes:
         return set()
     index = STRtree(lanes)
-    indices, surfaces = index.query(points(records[:, :2]), predicate='dwithin', distance=1800)
-    nearby = {}
-    for tree, surface in zip(indices, surfaces):
-        nearby.setdefault(tree, []).append(surface)
+    nearby = sorted(set(index.query(points(records[:, :2]), predicate='dwithin', distance=1800)[0].tolist()))
+    # Depth is measured to the edge of the merged carriageway so lane seams do not count as kerbs.
+    surface = make_valid(union_all(lanes))
+    edge = surface.boundary
     hits = set()
-    for tree, candidates in nearby.items():
+    for tree in nearby:
         record = records[tree]
         kind, scale, yaw, seed, normal_x, normal_z = record.view('u1')[6:12].tolist()
         if kind == 5:
@@ -42,14 +47,13 @@ def low_crowns(records, lanes, support_at):
             position = Rotation.from_rotvec(rotation).apply(position)
         x = position[:, 0] + record[0]/100
         z = position[:, 2] + record[1]/100
-        for candidate in candidates:
-            face = lanes[candidate]
-            inside = intersects_xy(face, x*100, z*100)
-            if inside.any():
-                height = record[2].view('<i2')/10 + position[inside, 1] - support_at(x[inside], z[inside])
-                if ((height >= 0) & (height < 3)).any():
-                    hits.add(tree)
-                    break
+        height = record[2].view('<i2')/10 + position[:, 1] - support_at(x, z)
+        low = (height >= 0) & (height < 3)
+        if not low.any():
+            continue
+        inside = intersects_xy(surface, x[low]*100, z[low]*100)
+        if inside.any() and distance(edge, points(np.c_[x[low][inside]*100, z[low][inside]*100])).max() > min_depth*100:
+            hits.add(tree)
     return hits
 
 

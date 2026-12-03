@@ -11,6 +11,7 @@ from shapely import Polygon, STRtree, points, make_valid, union_all
 
 from legacy_core import CAMPUS_TILES, Downtown
 from road_grading import eval_bspline_grid
+from crown_clearance import low_crowns, terrain_support
 
 
 def trunk_hits(streets, records):
@@ -89,9 +90,15 @@ def audit(world, apply=False):
         collision = json.loads(raw[start:start + size])
         projected = trunk_hits(collision[1], records)
         projected_totals.update(projected.values())
-        if not projected:
-            continue
-        hits = at_grade_blockers(collision, np.frombuffer(raw, '<i2', 65**2, 24).reshape(65, 65), records, projected)
+        hits = (at_grade_blockers(collision, np.frombuffer(raw, '<i2', 65**2, 24).reshape(65, 65), records, projected)
+                if projected else {})
+        streets = collision[1]
+        faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
+        if len(streets) > 19 and streets[19]:
+            faces = [*faces, *streets[19]]
+        lanes = [make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (0, 5)]
+        for idx in low_crowns(records, lanes, terrain_support(raw, streets)):
+            hits.setdefault(idx, 'crown')
         if hits:
             deletions[f"{tile['x']},{tile['z']}"] = [records[idx].tobytes().hex() for idx in sorted(hits)]
             if apply:
