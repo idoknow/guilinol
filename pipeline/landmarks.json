@@ -1,4 +1,5 @@
 [
+  {"id":"lingui_civic","name":"桂林市政府（临桂新区）","anchor":[110.17507335351522,25.238543599761247],"auditFootprint":"relation/13475894","model":"landmarks/lingui_civic.glb","collision":"mesh","positionBits":16,"replace":["relation/13475894"]},
   {"id":"lingui_expo","name":"桂林国际会展中心（临桂新馆）","anchor":[110.14855810743428,25.249151880188833],"rotation":0,"model":"landmarks/lingui_expo.glb","collision":"mesh","positionBits":16,"replace":["relation/20148372"]},
   {"id":"chuanshan_gate","name":"穿山公园入口","anchor":[110.2994331,25.2571092],"rotation":0,"model":"landmarks/chuanshan_gate.glb","collision":"mesh"},
   {"id":"xiaodongjiang_bank","name":"小东江岸","anchor":[110.2980627677,25.2552563894],"rotation":0,"model":"landmarks/xiaodongjiang_bank.glb","collision":"mesh"},

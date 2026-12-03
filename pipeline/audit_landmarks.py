@@ -512,6 +512,7 @@ def main():
         window=None
         if key=='gunanmen':ref='way/521248472';window=(-.8,-12,12);row['component']='gate'
         if key=='central_square':ref='way/675177179';row['component']='gymnasium'
+        ref=spec.get('auditFootprint',ref)
         element=osm.get(ref) if isinstance(ref,str) else None
         if not element:continue
         tags=element.get('tags',{})
