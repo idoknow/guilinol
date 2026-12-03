@@ -49,7 +49,10 @@ try {
       const gate=path.findIndex(([x,z])=>Math.hypot(x+608.6,z+104.9)<1)
       assert(gate>=0,'Missing Zhengyang junction on the westbound route')
       path.splice(gate,1,[-582,-101],[-609,-108],[-637,-115])
-      path.unshift([-511,-70],[-378,-25])
+      // The pickup is parked on the westbound carriageway of Jiefang East Road, and the central rail has
+      // been continuous since IDOK-611. Back into the Zhengyang Street junction (the only median opening,
+      // x -622..-597) and turn into the eastbound carriageway instead of cutting across the rail.
+      path.unshift([-612,-103],[-596,-92],[-560,-82],[-511,-70],[-378,-25])
       // On long OSM edges steer against a nearby point, so a small heading error
       // cannot carry the car across a curb before the next source vertex.
       const vertices=path.splice(0)
