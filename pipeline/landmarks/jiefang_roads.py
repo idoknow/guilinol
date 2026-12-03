@@ -96,6 +96,36 @@ def street(model,way):
 STAIR_PARAPET_Z=21.1
 
 
+def gore(model,pair):
+    """Pave the wedge where a ramp pair leaves the bridge road as one carriageway.
+
+    The pair runs side by side further out, but their inner kerbs only reach the
+    centre line there. Fan the surface between the two inner edges so the gap
+    is not left open (IDOK-804)."""
+    edges=[]
+    for way in pair:
+        xy,n,_,y=section(way)
+        left=widths(way)[0]
+        p=xy+n*np.broadcast_to(left,len(xy))[:,None]
+        edges.append(np.column_stack([np.abs(p[:,1]),p[:,0],y]))
+    top=19.7 # beyond the upper road sidewalk
+    edges=[e[(e[:,0]>=top)&(e[:,0]<=60)] for e in edges]
+    edges=[e[np.argsort(e[:,0])] for e in edges]
+    stations=np.unique(np.r_[edges[0][:,0],edges[1][:,0]])
+    stations=stations[(stations>=max(e[0,0] for e in edges))&(stations<=min(e[-1,0] for e in edges))]
+    sign=np.sign(OSM[pair[0]][0,1])
+    def line(e):
+        return np.array([vertex((np.interp(s,e[:,0],e[:,1]),sign*s),np.interp(s,e[:,0],e[:,2])) for s in stations])
+    a,b=line(edges[0]),line(edges[1])
+    keep=np.abs(a[:,0]-b[:,0])>.3
+    # Stop where the two inner kerbs have met their own surfaces.
+    last=len(keep) if keep.all() else int(np.argmin(keep))+1
+    a,b=a[:last],b[:last]
+    # Wind the strip upwards whichever side of the bridge road it is on.
+    if np.cross(b[0]-a[0],b[1]-b[0])[1]<0:a,b=b,a
+    surface(model,a,b,'road')
+
+
 def stair_section(way):
     """OSM stair stations clipped to the deck parapet line.
 
@@ -226,4 +256,5 @@ def east_stairs(model,way,frame):
 
 def interchange(model):
     for way in RAMPS+UPPER_ROADS+LOWER_ROADS+SIDE_ROAD+FOOTWAYS:street(model,way)
+    for pair in (RAMPS[:2],RAMPS[2:]):gore(model,pair)
     for way in WEST_STAIRS:stairs(model,way)
