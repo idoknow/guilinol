@@ -1,3 +1,4 @@
+import { backgroundOpen } from '../after-entry.ts'
 import type {
   SzjHostContext,
   SzjIndoorMetrics,
@@ -20,6 +21,8 @@ export interface LazyShizijieHandle {
   isIndoor(): boolean
   enter(stairId: SzjStairId): Promise<boolean>
   exit(): Promise<boolean>
+  abortToSurface(): { x: number; z: number; yaw: number } | null
+  abandon(): void
   getProbe(): {
     getState(): {
       state: SzjState
@@ -90,7 +93,7 @@ export function mountLazyShizijie(
     Boolean(
       !disposed &&
         instance &&
-        (instance.state === 'descending' || instance.state === 'inside' || instance.state === 'exiting'),
+        (instance.state === 'entering' || instance.state === 'inside' || instance.state === 'exiting'),
     )
   const getMetrics = () => (instance ? instance.getMetrics() : { ...ZERO_METRICS })
 
@@ -117,7 +120,10 @@ export function mountLazyShizijie(
         instance.step(dtSeconds)
         return
       }
-      if (ctx.getWalker()) {
+      // 与小香港入口一致：只在玩家走近路口时才搭整个地下街（四个楼梯井都在中心约 60 m 内），
+      // 否则在全城任何地方进入步行都会付这份主线程与显存（IDOK-781）。
+      const w = ctx.getWalker()
+      if (w && backgroundOpen() && Math.hypot(w.position.x + 879.75, w.position.z + 169.63) <= 180) {
         void ensureMounted()
       }
     },
@@ -125,6 +131,8 @@ export function mountLazyShizijie(
     isIndoor,
     enter: async (stairId: SzjStairId) => (disposed ? false : (await ensureMounted()).enter(stairId)),
     exit: async () => (disposed || !instance ? false : instance.exit()),
+    abortToSurface: () => (disposed || !instance ? null : instance.abortToSurface()),
+    abandon: () => instance?.abandon(),
     getProbe: () => probe,
     dispose(): void {
       if (disposed) return

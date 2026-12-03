@@ -36,8 +36,13 @@ import {
   type ResolvedDutySettlement,
 } from './script.ts'
 
+import { recoverFromChunkError } from '../../lib/chunk-recovery.ts'
+
 if (typeof document !== 'undefined') {
-  void import('./dialogue.css')
+  void import('./dialogue.css').catch(error => {
+    console.warn('[traffic-duty] dialogue.css preload failed', error)
+    void recoverFromChunkError(error, { force: true })
+  })
 }
 
 export interface DutyStoryGearReward {
@@ -155,6 +160,8 @@ function flushPointerLock(): void {
     // ignore pointer lock release errors
   }
 }
+
+const PORTRAIT_WARMUP_DELAY_MS = 30_000
 
 export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): DutyStoryDirectorHandle {
   let active = false
@@ -477,6 +484,32 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
     renderDom(true)
   }
 
+  let warmupTimer: ReturnType<typeof setTimeout> | null = null
+  let warmupIdle: number | null = null
+  function schedulePortraitWarmup(): void {
+    if (warmupTimer || warmupIdle !== null) return
+    warmupTimer = setTimeout(() => {
+      warmupTimer = null
+      if (disposed) return
+      const ric = (globalThis as {requestIdleCallback?: (cb: () => void, opts?: {timeout: number}) => number}).requestIdleCallback
+      if (typeof ric === 'function') {
+        warmupIdle = ric(() => {
+          warmupIdle = null
+          if (!disposed) triggerAsyncPortraitSync()
+        }, {timeout: 30_000})
+      } else {
+        triggerAsyncPortraitSync()
+      }
+    }, PORTRAIT_WARMUP_DELAY_MS)
+  }
+  function cancelPortraitWarmup(): void {
+    if (warmupTimer) clearTimeout(warmupTimer)
+    warmupTimer = null
+    const cic = (globalThis as {cancelIdleCallback?: (id: number) => void}).cancelIdleCallback
+    if (warmupIdle !== null && typeof cic === 'function') cic(warmupIdle)
+    warmupIdle = null
+  }
+
   function triggerAsyncPortraitSync(): void {
     void portraits
       .ensureReady(false)
@@ -738,10 +771,10 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
         window.addEventListener('game:event', onGameEvent)
       }
 
-      // Eagerly pre-warm WebGL portraits when browser WebGL is available
-      if (typeof fetch === 'function') {
-        triggerAsyncPortraitSync()
-      }
+      // 预热头像：不能在挂载时立刻做——挂载发生在进入联机那一刻，正好和世界流式加载、
+      // 角色生成抢主线程和 GPU（IDOK-747「点联机整个浏览器卡死」）。等 30 秒后浏览器空闲再做；
+      // 剧情真的开始时 beginBeat 会按需生成，不依赖预热。
+      if (typeof fetch === 'function') schedulePortraitWarmup()
     }
   }
 
@@ -773,6 +806,7 @@ export function createDutyStoryDirector(opts: DutyStoryDirectorOptions = {}): Du
     dispose() {
       if (disposed) return
       disposed = true
+      cancelPortraitWarmup()
       pendingSettlement = null
       pendingOnSettled = null
       settledEmitted = false

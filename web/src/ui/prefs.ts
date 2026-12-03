@@ -10,7 +10,50 @@ export type ThumbLayout = 'arc' | 'column' | 'corner'
 export type ThumbPrefs = {layout: ThumbLayout; scale: number; mirror: boolean}
 export const THUMB_SCALE_MIN = 0.8
 export const THUMB_SCALE_MAX = 1.15
-export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs}
+
+// IDOK-水印：拍照水印样式。
+//   bar = 底部纯色底图横条；over = 无底图、直接叠加在照片上。
+export type WatermarkStyle = 'bar' | 'over'
+// logo 在底图/叠加层里的水平位置：居中或居左（居左时右侧可带一条补充信息）。
+export type WatermarkAlign = 'center' | 'left'
+// 居左时右侧显示项：无 / 当前地面 / 今天日期 / 拍摄时段 / 拍摄滤镜。
+export type WatermarkInfo = 'none' | 'ground' | 'date' | 'hour' | 'filter'
+// 叠加（over）时 logo 落在照片的哪一处：中下或左侧。
+export type WatermarkOverPlace = 'bottom' | 'left'
+export type WatermarkPrefs = {
+  /** 是否给成片加水印。 */
+  enabled: boolean
+  style: WatermarkStyle
+  /** 纯色底图颜色（bar 模式的有效字段），形如 #rrggbb。 */
+  color: string
+  align: WatermarkAlign
+  info: WatermarkInfo
+  /** over 模式里 logo 的落点。 */
+  overPlace: WatermarkOverPlace
+  /** 水印文字/标志是否显示（logo + 项目名称总开关），关掉则只留底图/叠加信息。 */
+  showBrand: boolean
+}
+
+export const WATERMARK_COLORS: [string, string][] = [
+  ['#1b2a33', '墨青'],
+  ['#000000', '墨黑'],
+  ['#ffffff', '宣白'],
+  ['#7a2e24', '朱砂'],
+  ['#3c5a46', '松绿'],
+]
+
+// IDOK-真实世界：桂林真实时间 / 实时天气 / 3D 云。
+//   三项都只在「个人预览」里生效，联机时自动锁定为全服统一时钟与天气。
+export type RealWorldPrefs = {
+  /** 用桂林墙上钟点驱动时辰（0..24）。 */
+  realTime: boolean
+  /** 用中国气象局实时天气驱动晴/雾/雨。 */
+  realWeather: boolean
+  /** 用体积感 3D 云团替代天空球上的 2D fbm 假云。 */
+  clouds3d: boolean
+}
+
+export type Prefs = {autoFullscreen: boolean; stats: StatsPrefs; view: ViewMode; keys: Record<string, string[]>; gear: GearPrefs; thumb: ThumbPrefs; watermark: WatermarkPrefs; realWorld: RealWorldPrefs}
 
 const STORAGE_KEY = 'glol.prefs'
 
@@ -19,15 +62,17 @@ export const DEFAULT_PREFS: Prefs = {
   stats: {fps: true, net: true, online: true},
   view: 'third',
   keys: {},
-  gear: {equipped: 'mirrorless', owned: ['mirrorless', 'action', 'pocket', 'thumb']},
+  gear: {equipped: 'mirrorless', owned: ['mirrorless', 'pocket']},
   thumb: {layout: 'arc', scale: 1, mirror: false},
+  watermark: {enabled: false, style: 'bar', color: '#1b2a33', align: 'center', info: 'date', overPlace: 'bottom', showBrand: true},
+  realWorld: {realTime: false, realWeather: false, clouds3d: true},
 }
 
 let current: Prefs = load()
 const listeners = new Set<(next: Prefs) => void>()
 
 function defaults(): Prefs {
-  return {...DEFAULT_PREFS, stats: {...DEFAULT_PREFS.stats}, keys: {}, gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]}, thumb: {...DEFAULT_PREFS.thumb}}
+  return {...DEFAULT_PREFS, stats: {...DEFAULT_PREFS.stats}, keys: {}, gear: {equipped: DEFAULT_PREFS.gear.equipped, owned: [...DEFAULT_PREFS.gear.owned]}, thumb: {...DEFAULT_PREFS.thumb}, watermark: {...DEFAULT_PREFS.watermark}, realWorld: {...DEFAULT_PREFS.realWorld}}
 }
 
 function load(): Prefs {
@@ -54,6 +99,8 @@ function load(): Prefs {
       keys,
       gear: loadGear(raw.gear),
       thumb: loadThumb(raw.thumb),
+      watermark: loadWatermark(raw.watermark),
+      realWorld: loadRealWorld(raw.realWorld),
     }
   } catch {
     return defaults()
@@ -67,6 +114,35 @@ export function loadThumb(raw: unknown): ThumbPrefs {
     ? Math.round(Math.min(THUMB_SCALE_MAX, Math.max(THUMB_SCALE_MIN, value.scale)) * 100) / 100
     : 1
   return {layout, scale, mirror: value.mirror === true}
+}
+
+export function loadWatermark(raw: unknown): WatermarkPrefs {
+  const fallback = DEFAULT_PREFS.watermark
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<WatermarkPrefs>
+  const style: WatermarkStyle = value.style === 'over' ? 'over' : fallback.style
+  const align: WatermarkAlign = value.align === 'left' ? 'left' : fallback.align
+  const info: WatermarkInfo = value.info === 'none' || value.info === 'ground' || value.info === 'date' || value.info === 'hour' || value.info === 'filter' ? value.info : fallback.info
+  const overPlace: WatermarkOverPlace = value.overPlace === 'left' ? 'left' : fallback.overPlace
+  const color = typeof value.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(value.color) ? value.color : fallback.color
+  return {
+    enabled: value.enabled === true,
+    style,
+    color,
+    align,
+    info,
+    overPlace,
+    showBrand: value.showBrand !== false,
+  }
+}
+
+export function loadRealWorld(raw: unknown): RealWorldPrefs {
+  const fallback = DEFAULT_PREFS.realWorld
+  const value = (raw && typeof raw === 'object' ? raw : {}) as Partial<RealWorldPrefs>
+  return {
+    realTime: typeof value.realTime === 'boolean' ? value.realTime : fallback.realTime,
+    realWeather: typeof value.realWeather === 'boolean' ? value.realWeather : fallback.realWeather,
+    clouds3d: typeof value.clouds3d === 'boolean' ? value.clouds3d : fallback.clouds3d,
+  }
 }
 
 function loadGear(raw: unknown): GearPrefs {

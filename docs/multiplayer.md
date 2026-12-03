@@ -122,3 +122,9 @@ curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
 - `/ws` 必须绕过缓存，且 CDN 节点要开启 WebSocket 透传；CDNFly 站点已开 `websocket`，
   缓存规则里没有匹配 `ws` 的后缀，`/ws` 走动态不缓存。
 - 302/456 之类的防护页会直接掐掉 WebSocket 升级请求，改 CDN 防护后要重测 101。
+
+## 联机受限与申诉
+
+首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机系统传送通过 `travel` / `travel_result` 协议完成，官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。
+
+当账号或设备触发联机保护时，服务端下发 `banned` 事件（含 `recordId`、`tier`、`reason`、`until` 等字段；`until` 为 Unix 毫秒，`null` 表示长期限制），客户端展示对应提示并允许继续单人游览、查看地图以及通过游戏内「反馈 → 封禁申诉」提交复核。具体的风控规则、复核队列与运维回归测试均维护在私有运维仓，不在公开文档展开。

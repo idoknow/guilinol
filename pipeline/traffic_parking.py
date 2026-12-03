@@ -21,11 +21,7 @@ def allowed(tags, side, cls):
         bool({'parallel', 'diagonal'}.intersection(values)))
 
 
-def bake_parking(output, segments, elements, nodes, forbidden, height):
-    arms = defaultdict(set)
-    for start, end, *_ in segments:
-        arms[start].add(end)
-        arms[end].add(start)
+def bake_parking(output, segments, arms, elements, nodes, forbidden, height):
     keepouts = [Point(nodes[ref]['x'], nodes[ref]['z']) for ref in arms if len(arms[ref]) >= 3]
     for element in elements:
         tags = element.get('tags', {})
@@ -65,6 +61,10 @@ def bake_parking(output, segments, elements, nodes, forbidden, height):
             key = f'{math.floor(x/256)}_{math.floor(z/256)}'
             cells[key].append([round(x, 1), round(y, 1), round(z, 1), round(math.atan2(east, south), 3), rng.randrange(65536), cls])
             counts[cls] += 1
+    from airport_parking import parked_cars
+    for key, rows in parked_cars(elements, height, cells).items():
+        cells[key].extend(rows)
+        counts['airport'] += len(rows)
     dest = output/'roads'/'parking'
     dest.mkdir(parents=True, exist_ok=True)
     for key, rows in cells.items():

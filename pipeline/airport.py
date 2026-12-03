@@ -1,5 +1,5 @@
 """OSM airfield surfaces and buildings in the Liangjiang aerodrome."""
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 from shapely import intersects_xy
 import numpy as np
@@ -49,7 +49,18 @@ def airfield():
 def level_pavement(pavement, terrain, original, left, top):
     if pavement is None or pavement.is_empty:
         return
-    x0,z0,x1,z1=pavement.bounds
+    from scipy.ndimage import distance_transform_edt
+    from airport_pavement import pavement_sources
+    _,sources=pavement_sources(load_osm())
+    strips=[]; runway_seams=[]
+    for kind,default in [('runway',45),('taxiway',23)]:
+        for row,line in sources[kind]:
+            strip=area(row)
+            if strip.is_empty: strip=line.buffer(float(row['tags'].get('width',default))/2,cap_style='flat')
+            strips.append(strip)
+            if kind=='runway': runway_seams.append(strip.buffer(15+32+GRID*2))
+    core=unary_union(strips).buffer(15+GRID*2)
+    x0,z0,x1,z1=pavement.union(core).buffer(32).bounds
     cols=np.arange(max(0,int((x0-left)//GRID)), min(terrain.shape[1],int((x1-left)//GRID)+2))
     rows=np.arange(max(0,int((z0-top)//GRID)), min(terrain.shape[0],int((z1-top)//GRID)+2))
     if not cols.size or not rows.size:
@@ -59,6 +70,41 @@ def level_pavement(pavement, terrain, original, left, top):
     if rr.size:
         target=int(np.median(original[rows[rr],cols[cc]]))
         terrain[rows[rr],cols[cc]]=original[rows[rr],cols[cc]]=target
+        if not core.is_empty:
+            shoulder=intersects_xy(core,left+cols[None,:]*GRID,top+rows[:,None]*GRID)
+            east=left+cols[None,:]*GRID; south=top+rows[:,None]*GRID
+            anchors=((east%256==0)&(south%32==0))|((south%256==0)&(east%32==0))
+            shoulder|=anchors & intersects_xy(unary_union(runway_seams),east,south)
+            distance=distance_transform_edt(~shoulder)*GRID
+            blend=np.clip(1-distance/32,0,1)
+            blend=blend*blend*(3-2*blend)
+            selection=np.ix_(rows,cols)
+            for heights in (original,terrain):
+                heights[selection]=np.rint(heights[selection]*(1-blend)+target*blend)
+
+
+def treeless_airside():
+    """Where the airfield keeps no trees (IDOK-711): the runway strip, the grass out to the fence, the taxiway
+    strips, the approach-light bands at both ends, and the asphalt of the car parks. Landside planting stays."""
+    from airport_pavement import pavement_sources
+    elements=load_osm()
+    field,sources=pavement_sources(elements)
+    if field is None: return Polygon()
+    zones=[]
+    for _,line in sources['runway']:
+        first,last=(np.array(line.coords[idx]) for idx in (0,-1))
+        along=(last-first)/np.linalg.norm(last-first)
+        axis=LineString([first-60*along,last+60*along])
+        zones.append(axis.buffer(150,cap_style='flat'))          # ICAO code 4 instrument runway strip
+        lights=LineString([first-930*along,last+930*along])      # approach lights reach 900 m
+        zones.append(lights.buffer(60,cap_style='flat'))
+        zones.append(lights.buffer(400,cap_style='flat').intersection(field))
+    for _,line in sources['taxiway']: zones.append(line.buffer(43.5).intersection(field))  # code E
+    for row in elements:
+        if row['type']!='node' and row.get('tags',{}).get('amenity')=='parking':
+            lot=area(row)
+            if not lot.is_empty and field.intersects(lot): zones.append(lot)
+    return unary_union(zones)
 
 
 def clear_pavement_trees(records, origin, pavement):

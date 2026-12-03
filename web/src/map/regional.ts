@@ -1,3 +1,4 @@
+import {fetchWorld} from '../world-url'
 import {inRegion} from '../../../lib/play-region'
 import {ll2xz} from '../../../lib/projection'
 import type {Manifest} from '../world'
@@ -20,7 +21,7 @@ type Payload = {version:number; paths:[string,number[][]][];labels:Label[]}
 const layers = ['lake','pond','secondary','primary','trunk','motorway','ring','rail']
 const distant = new Set(['lake','primary','trunk','motorway','ring','rail'])
 export async function loadRegional(file:string){
-  const response = await fetch(`./world/${file}`)
+  const response = await fetchWorld(file)
   if(!response.ok || !response.body) throw Error(`Cannot load ${file}`)
   const data:Payload = await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()
   if(data.version!==1) throw Error('Unsupported regional map')
@@ -51,10 +52,10 @@ export async function loadRegional(file:string){
       g.fill()}
   },
   // Names go above the mask with a paper halo so they stay legible; `skip` hides those the detailed map already names.
-  labels(g:CanvasRenderingContext2D,left:number,top:number,right:number,bottom:number,scale:number,style:CSSStyleDeclaration,skip:(x:number,z:number)=>boolean){
+  labels(g:CanvasRenderingContext2D,left:number,top:number,right:number,bottom:number,scale:number,style:CSSStyleDeclaration,skip:(x:number,z:number,kind:string)=>boolean){
     const far=scale<.09, size=parseFloat(css(style,'--region-font-size'))
     g.textAlign='center'; g.textBaseline='alphabetic'; g.lineJoin='round'; g.strokeStyle=css(style,'--region-halo'); g.lineWidth=3/scale
-    for(const [kind,name,x,z] of labels){if(!name||x<left||x>right||z<top||z>bottom||(far?kind!=='district':skip(x,z)))continue
+    for(const [kind,name,x,z] of labels){if(!name||x<left||x>right||z<top||z>bottom||(far&&kind!=='district')||skip(x,z,kind))continue
       const district=kind==='district'
       g.font=`${district?600:400} ${(district?size+2:size)/scale}px ${css(style,'--region-font')}`
       g.fillStyle=css(style,district?'--region-label':'--region-label-soft')
