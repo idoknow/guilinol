@@ -1,4 +1,5 @@
 import {record} from '../telemetry'
+import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
 import {recoverFromChunkError,showRefreshPill} from '../ui/update-check'
 import {saveMpSpot} from '../mp-spot'
@@ -571,7 +572,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!event.repeat)smokeAction()
   },true)
   let smoking:ReturnType<typeof smokeVisual>|undefined,puffSeq=0,dropSeq=0
+  // Physics setup, styling and the rest of the walker are each long: one task apiece (IDOK-781).
+  await nextTask()
   let outfitController=styleCharacter(figure,avatarRig,profile)
+  await nextTask()
   const TRAFFIC_VOLUNTEER_OUTFIT:EquippedOutfit={
     top:'top_traffic_volunteer',
     bottom:'bottom_traffic_duty',
