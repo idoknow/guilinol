@@ -18,7 +18,8 @@ def overlay(base, output):
     shutil.copytree(base, output)
     chunks = {tile['file']: tile for tile in manifest['chunks']}
     for seed, files in [(2238701380, ('44_51', '45_51', '46_51', '44_52', '45_52',
-                                      '46_52', '44_53', '45_53')), (3503802015, ('46_51',))]:
+                                      '46_52', '44_53', '45_53')), (3503802015, ('46_51',)),
+                        (2916874581, ('46_51',))]:
         for name in files:
             path = output/(name+'.glc')
             if remove_station(path, seed) != 1:
