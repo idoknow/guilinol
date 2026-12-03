@@ -62,8 +62,15 @@ export function normalizeXiaomi(payload, hour = 12) {
   const text = CODE_TEXT[Number.isFinite(code) ? code : NaN] || CODE_TEXT[dailyCode] || null
   const windSpeed = Number(current.wind?.speed?.value)
   const windDir = Number(current.wind?.direction?.value)
+  // 分钟级降水：120 个点，逐分钟 mm/h（小米/彩云口径）。用来让雨势随现实变化，而不是一个静态值。
+  const minute = payload.minutely && payload.minutely.precipitation ? payload.minutely.precipitation : null
+  const series = Array.isArray(minute?.value)
+    ? minute.value.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v >= 0).slice(0, 120)
+    : []
   return {
     source: 'xiaomi',
+    rainNext: series.length ? series : null,
+    rainNextAt: str(minute?.pubTime) || str(current.pubTime) || null,
     category: textToCategory(text),
     text,
     code: Number.isFinite(code) ? code : null,

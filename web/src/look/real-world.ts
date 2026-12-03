@@ -38,8 +38,14 @@ export interface RealWeather {
   precip: number | null
   /** 数据时间（中国气象局给的「2026/12/03 20:55」）。 */
   observed: string | null
-  /** 数据来源，用于界面署名。 */
+  /** 数据来源（只在内部与测试里用，界面不展示）。 */
   source: 'xiaomi' | 'cma' | 'weather.com.cn' | 'stale'
+  /** 未来两小时逐分钟降水量（mm/h），用来让雨势随现实变化；没有分钟级数据时为 null。 */
+  rainNext: number[] | null
+  /** rainNext[0] 对应的时刻（ISO）。 */
+  rainNextAt: string | null
+  /** 这份数据是什么时候取到的（本地毫秒），用来推算当前落在 rainNext 的哪一分钟。 */
+  fetchedAt: number
 }
 
 /**
@@ -87,6 +93,25 @@ export function windLabel(deg: number | null): string {
   return dirs[Math.round(((deg % 360) + 360) % 360 / 45) % 8] + '风'
 }
 
+/**
+ * 从分钟级曲线里取「此刻」的降水量（mm/h）。
+ * 曲线按分钟步进，取相邻两点线性插值，雨势就不会一分钟一跳。
+ */
+export function precipAt(weather: RealWeather | null, now = Date.now()): number | null {
+  if (!weather) return null
+  const series = weather.rainNext
+  if (!Array.isArray(series) || !series.length) return weather.precip
+  const start = weather.rainNextAt ? Date.parse(weather.rainNextAt) : NaN
+  const base = Number.isFinite(start) ? start : weather.fetchedAt
+  const minutes = (now - base) / 60_000
+  if (!Number.isFinite(minutes) || minutes < 0) return series[0]
+  const index = Math.floor(minutes)
+  if (index >= series.length - 1) return series[series.length - 1]
+  const frac = minutes - index
+  const a = series[index], b = series[index + 1] ?? a
+  return a + (b - a) * frac
+}
+
 /** 自家源站的天气接口：服务端按「小米 → 气象局 → 天气网」组合后统一返回。 */
 export const WEATHER_API_URL = '/api/weather'
 
@@ -112,6 +137,9 @@ export function parseWeatherApi(payload: unknown): RealWeather | null {
     windDir: num(src.windDir),
     precip: num(src.precip),
     observed: str(src.observed),
+    rainNext: Array.isArray(src.rainNext) ? (src.rainNext as unknown[]).map(Number).filter((v) => Number.isFinite(v)) : null,
+    rainNextAt: str(src.rainNextAt),
+    fetchedAt: Date.now(),
     source: src.stale ? 'stale'
       : src.source === 'xiaomi' ? 'xiaomi'
         : src.source === 'weather.com.cn' ? 'weather.com.cn' : 'cma',

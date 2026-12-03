@@ -2,7 +2,7 @@ import {label, realWorld as realWorldState, setWind, type Weather} from '../look
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {onWorldClock, worldSnapshot} from '../global-time'
 import {onPrefs, prefs, setPrefs} from './prefs'
-import {guilinHour, createGuilinWeather, windLabel, type RealWeather} from '../look/real-world'
+import {guilinHour, createGuilinWeather, precipAt, windLabel, type RealWeather} from '../look/real-world'
 
 // 时辰 / 天气 panel (top-left, under the stats line).
 //
@@ -92,10 +92,23 @@ export function skyClock(params:URLSearchParams) {
   function publishWeather(result: RealWeather) {
     Object.assign(realWorldState, {
       enabled: true, temp: result.temp, humidity: result.humidity,
-      wind: result.wind, windDir: result.windDir, precip: result.precip,
+      wind: result.wind, windDir: result.windDir,
+      // 分钟级降水：先放 curve[0]，之后由 livePrecip 定时推进（雨会越下越大/渐停）。
+      precip: precipAt(result),
     })
     setWind(result.wind, result.windDir)
   }
+
+  /**
+   * 分钟级降水推进：小米给的 120 个点逐分钟 mm/h，每 15 秒按当前时刻插值一次，
+   * 写回 realWorldState.precip —— time.ts 的 env.rain 就跟着变化（稀疏雨丝 → 满格）。
+   */
+  function livePrecip() {
+    if (!realWeather || !prefs().realWorld.realWeather || locked()) return
+    const value = precipAt(realWeather)
+    if (value !== null) realWorldState.precip = value
+  }
+  setInterval(livePrecip, 15_000)
   /** 关闭实时天气：交回默认风（云/雨恢复内置观感）并清空场景里的实况数据。 */
   function clearWeather() {
     realWorldState.enabled = false
@@ -162,7 +175,6 @@ export function skyClock(params:URLSearchParams) {
       ? (realWeather
         ? `${realWeather.text ?? '—'} ${realWeather.temp===null?'':Math.round(realWeather.temp)+'°C'}`
           + `${realWeather.wind===null?'':' · '+windLabel(realWeather.windDir)+' '+Math.round(realWeather.wind)+'km/h'}`
-          + ` · ${realWeather.source==='xiaomi'?'小米天气':realWeather.source==='cma'?'中国气象局':realWeather.source==='weather.com.cn'?'中国天气网':'缓存'}`
         : '天气获取中…')
       : ''
     flow.textContent = world?'❚❚':'▶'

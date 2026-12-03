@@ -7,7 +7,8 @@ import {
 
 const XIAOMI = {current: {weather: '18', temperature: {value: '21'}, humidity: {value: '87'},
   wind: {speed: {value: '9.0'}, direction: {value: '28.0'}}, pubTime: '2026-12-03T21:10:08+08:00'},
-  forecastDaily: {weather: {value: [{from: '7', to: '2'}]}}}
+  forecastDaily: {weather: {value: [{from: '7', to: '2'}]}},
+  minutely: {precipitation: {pubTime: '2026-12-03T21:27:35+08:00', value: [0, 0.2, 0.8, 1.5]}}}
 const CMA_NOW = {data: {location: {id: '57957', name: '桂林'}, lastUpdate: '2026/12/03 21:05',
   now: {precipitation: 0.6, temperature: 21.2, humidity: 86, windSpeed: 1, windDirectionDegree: 343}}}
 const CMA_DAILY = {data: {daily: [{date: '2026/12/03', dayText: '小雨', dayCode: 7, nightText: '阴', nightCode: 2}]}}
@@ -31,7 +32,9 @@ test('小米解析：代码 18 = 雾', () => {
   assert.equal(w.category, 'mist')
   assert.equal(w.temp, 21)
   assert.equal(w.wind, 9)
-  assert.equal(w.precip, null, '小米不给降水量，交给气象局补')
+  assert.equal(w.precip, null, '小米不给实况降水量，交给气象局补')
+  assert.deepEqual(w.rainNext, [0, 0.2, 0.8, 1.5], '分钟级降水原样带出')
+  assert.equal(w.rainNextAt, '2026-12-03T21:27:35+08:00')
 })
 
 test('气象局解析：m/s → km/h、昼夜文本', () => {

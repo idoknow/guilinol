@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  guilinHour, textToWeather, windLabel, parseWeatherApi, createGuilinWeather, WEATHER_API_URL,
+  guilinHour, textToWeather, windLabel, parseWeatherApi, precipAt, createGuilinWeather, WEATHER_API_URL,
 } from '../web/src/look/real-world.ts'
 
 test('桂林真实时间：UTC+8，跨日与分钟小数', () => {
@@ -60,4 +60,18 @@ test('缓存 10 分钟；接口失败时退回上一次结果并标 stale', asyn
   assert.equal(first.temp, 21)
   assert.equal((await weather.get()).temp, 21)
   assert.equal(calls, 1, '十分钟内不重复请求')
+})
+
+test('分钟级降水：按分钟插值，雨势连续变化', () => {
+  const base = Date.parse('2026-12-03T21:30:00+08:00')
+  const w = {rainNext: [0, 0.6, 1.2, 1.2, 0.3, 0], rainNextAt: '2026-12-03T21:30:00+08:00',
+    fetchedAt: base, precip: 0, temp: 20}
+  assert.equal(precipAt(w, base), 0)
+  assert.equal(precipAt(w, base + 60_000), 0.6)
+  assert.ok(Math.abs(precipAt(w, base + 90_000) - 0.9) < 1e-9)   // 0.6 与 1.2 的中点
+  assert.equal(precipAt(w, base + 240_000), 0.3)
+  assert.equal(precipAt(w, base + 900_000), 0)      // 超出曲线取最后一个点
+  // 没有分钟级曲线时退回实况降水量
+  assert.equal(precipAt({rainNext: null, rainNextAt: null, fetchedAt: base, precip: 2.5, temp: 20}, base), 2.5)
+  assert.equal(precipAt(null, base), null)
 })
