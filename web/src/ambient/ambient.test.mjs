@@ -589,3 +589,36 @@ test('共享 AudioContext：后台→前台→后台→前台的快速切换最�
   assert.equal(shared.state, 'suspended')
   await shared.resume()
 })
+
+test('共享 AudioContext：后台静音、回前台解除静音后结清挂起责任，之后不再恢复别人挂起的上下文', async t => {
+  const env = installFakeBrowserEnv({mobile: false})
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  const shared = existingCityAudio()
+  await shared.resume()
+  const settle = () => new Promise(r => setTimeout(r, 5))
+  const toggle = hidden => { env.setHidden(hidden); env.docTarget.dispatchEvent(new Event('visibilitychange')) }
+  let muted = false
+  let ambientOn = true
+  const engine = createFullAmbientEngine({getMasterVolume: () => 1, isMuted: () => muted, isAmbientEnabled: () => ambientOn, getAmbientVolume: () => 1})
+  t.after(() => engine.dispose())
+  engine.unlock()
+  engine.tick(0.05, EMPTY_AMBIENT_SAMPLE)
+
+  // ① ambient suspends the shared context in the background.
+  toggle(true); await settle()
+  assert.equal(shared.state, 'suspended')
+  // ② muted while hidden, back to the foreground, then unmuted: running, and the debt is settled.
+  muted = true; engine.syncPrefs()
+  toggle(false); await settle()
+  muted = false; engine.syncPrefs(); await settle()
+  assert.equal(shared.state, 'running')
+  assert.equal(engine.getProbe().suspendedByVisibility, false, '解除静音恢复后必须结清挂起责任')
+  // ③ ambient off, another caller suspends the context: a hide/show must leave it suspended.
+  ambientOn = false; engine.syncPrefs()
+  await shared.suspend()
+  toggle(true); await settle()
+  toggle(false); await settle()
+  assert.equal(shared.state, 'suspended', '不得恢复别的模块挂起的上下文')
+  await shared.resume()
+})

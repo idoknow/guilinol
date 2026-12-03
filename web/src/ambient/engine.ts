@@ -238,6 +238,7 @@ interface ResumeDebt {
   doc: Document
   canResume: () => boolean
   listener: () => void
+  onState: () => void
 }
 let resumeDebt: ResumeDebt | null = null
 
@@ -249,14 +250,31 @@ function oweResume(ctx: AudioContext, doc: Document, canResume: () => boolean): 
     return
   }
   dropResumeDebt()
-  const debt: ResumeDebt = {ctx, pending, doc, canResume, listener: () => void repayResume()}
+  const debt: ResumeDebt = {
+    ctx,
+    pending,
+    doc,
+    canResume,
+    listener: () => void repayResume(),
+    // Any caller (unmute, unlock, another module) that brings the context back while visible repays the debt.
+    onState: () => settleResumeDebt(ctx),
+  }
   doc.addEventListener('visibilitychange', debt.listener)
+  ctx.addEventListener?.('statechange', debt.onState)
   resumeDebt = debt
 }
 
 function dropResumeDebt(): void {
-  resumeDebt?.doc.removeEventListener('visibilitychange', resumeDebt.listener)
+  const debt = resumeDebt
+  if (!debt) return
+  debt.doc.removeEventListener('visibilitychange', debt.listener)
+  debt.ctx.removeEventListener?.('statechange', debt.onState)
   resumeDebt = null
+}
+
+/** Clears the debt once its context is running again on a visible page, whoever resumed it. */
+function settleResumeDebt(ctx: BaseAudioContext): void {
+  if (resumeDebt?.ctx === ctx && ctx.state === 'running' && !resumeDebt.doc.hidden) dropResumeDebt()
 }
 
 /** Resumes the context ambient suspended, if the page is visible and sound is wanted; true once it runs. */
@@ -453,6 +471,7 @@ export function createAmbientEngine(
       const ac = ensureGraph()
       if (ac && isRealtimeAudioContext(ac) && ac.state === 'suspended') {
         void resumeCityAudio(ac).then(running => {
+          if (running) settleResumeDebt(ac)
           if (disposed) return
           unlocked = running
           applyBusGain(undefined, false)
@@ -473,6 +492,7 @@ export function createAmbientEngine(
     if (isRealtimeAudioContext(ac)) {
       if (ac.state === 'suspended' && !isTabHidden() && computeEffectiveBusGain() > 0) {
         void resumeCityAudio(ac).then(running => {
+          if (running) settleResumeDebt(ac)
           if (disposed) return
           unlocked = running
           applyBusGain(undefined, false)
