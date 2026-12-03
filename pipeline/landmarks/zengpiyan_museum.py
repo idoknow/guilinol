@@ -23,4 +23,4 @@ def build(level):
 
 
 if __name__ == '__main__':
-    export('zengpiyan_museum',dict(wall=(182,179,166),roof=(118,120,114),glazing=(97,118,121)),build,atlas=True)
+    export('zengpiyan_museum',dict(wall=(140,134,117),roof=(82,86,79),glazing=(27,37,43)),build,vertex_colors=True)

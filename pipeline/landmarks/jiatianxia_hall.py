@@ -28,4 +28,4 @@ def build(level):
 
 
 if __name__=='__main__':
-    export('jiatianxia_hall',dict(facade=(180,182,177),roof=(164,170,168),curtain_glass=(92,116,123)),build,atlas=True)
+    export('jiatianxia_hall',dict(facade=(140,143,134),roof=(110,121,119),curtain_glass=(28,39,54)),build,vertex_colors=True)
