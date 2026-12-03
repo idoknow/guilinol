@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {fetchAsset, type Tile} from './world'
+import {look} from './look/config'
 
 export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
   const cells=new Map(tiles.filter(tile=>tile.grass).map(tile=>[`${tile.x},${tile.z}`,tile]))
@@ -26,12 +27,30 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     }`})
+  // The tufts are unlit, so scale their colour by how bright the sun + sky are now relative to the noon look the
+  // base colour was picked under; otherwise they glow at dusk and night while the lit ground beneath goes dark.
+  const base=new THREE.Color(0x8aa37c),sky=new THREE.Color(),sunLight=new THREE.Color()
+  const irradiance=(out:THREE.Color,sun:THREE.Color,sunPower:number,sunUp:number,hemi:THREE.Color,hemiPower:number)=>
+    out.copy(hemi).multiplyScalar(hemiPower).add(sunLight.copy(sun).multiplyScalar(sunPower*Math.max(0,sunUp)))
+  const noon=irradiance(new THREE.Color(),new THREE.Color(look.sunColor),look.sunPower,
+    new THREE.Vector3(...look.sunDirection).normalize().y,new THREE.Color(look.hemiSky),look.hemiPower)
+  const sun=scene.children.find((node):node is THREE.DirectionalLight=>node instanceof THREE.DirectionalLight)
+  const hemi=scene.children.find((node):node is THREE.HemisphereLight=>node instanceof THREE.HemisphereLight)
+  const sunDir=new THREE.Vector3()
+  const relight=()=>{
+    if(!sun||!hemi)return
+    sunDir.subVectors(sun.position,sun.target.position).normalize()
+    irradiance(sky,sun.color,sun.intensity,sunDir.y,hemi.color,hemi.intensity)
+    const tint=material.uniforms.grass.value as THREE.Color
+    tint.setRGB(base.r*Math.min(1.2,sky.r/noon.r),base.g*Math.min(1.2,sky.g/noon.g),base.b*Math.min(1.2,sky.b/noon.b))
+  }
   const mesh=new THREE.Mesh(geometry,material);mesh.name='lawn-grass';mesh.frustumCulled=false;mesh.visible=false;scene.add(mesh)
   let dirty=true,lastX=Infinity,lastZ=Infinity
   return (position:THREE.Vector3,seconds:number,enabled:boolean)=>{
     mesh.visible=enabled && geometry.instanceCount>0
     if(!enabled)return
     near.set(position.x,position.z);material.uniforms.clock.value=seconds
+    relight()
     if(!dirty && Math.hypot(position.x-lastX,position.z-lastZ)<3)return
     dirty=false;lastX=position.x;lastZ=position.z
     const needed=new Set<Tile>();let count=0
