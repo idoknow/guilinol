@@ -1,4 +1,4 @@
-import {worldUrl} from '../world-url'
+import {roadIndex,worldUrl} from '../world-url'
 import * as THREE from 'three'
 import {npcDefaults} from '../../../lib/npc'
 import {getViolatorHeldReceipt} from '../traffic-duty/handover/receipt-model.ts'
@@ -721,6 +721,7 @@ export function getDutyTrafficExclusionZone(): {center: {x: number; z: number}; 
 }
 
 async function fetchDefaultJiefangGraph(): Promise<Graph> {
+  await roadIndex('roads/cells.json')
   const response = await fetch(worldUrl(`roads/${JIEFANG_DUTY_ROAD_CELL}.json.gz`))
   if (!response.ok || !response.body) throw Error(`duty traffic graph: ${response.status}`)
   const bytes = await response.arrayBuffer()

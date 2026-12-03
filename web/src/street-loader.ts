@@ -1,4 +1,4 @@
-import {worldUrl} from './world-url'
+import {roadIndex,worldUrl} from './world-url'
 import * as THREE from 'three'
 import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js'
 import type {StreetData, StreetRequest, StreetResponse, Streets} from './street-worker'
@@ -34,7 +34,7 @@ async function fetchJsonMaybeGzip<T>(url: string): Promise<T | null> {
 
 function getRoadCells(): Promise<Set<string> | null> {
   if (!cellsPromise) {
-    cellsPromise = fetchJsonMaybeGzip<string[]>(worldUrl('roads/cells.json')).then(list => (list ? new Set(list) : null))
+    cellsPromise = roadIndex<string[]>('roads/cells.json').then(list=>new Set(list)).catch(()=>null)
   }
   return cellsPromise
 }

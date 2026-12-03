@@ -9,23 +9,42 @@ export function hashWorld(dist) {
   const manifest = JSON.parse(readFileSync(manifestFile))
   const hashes = Object.create(null)
   const address = file => hashes[file] ? '/world/' + posix.join(posix.dirname(file), hashes[file], posix.basename(file)) : '/world/' + file
-  function index(file) {
-    const digest = createHash('sha256').update(readFileSync(join(root,file))).digest('hex').slice(0,20)
+  function index(file, content) {
+    const digest = createHash('sha256').update(content ?? readFileSync(join(root,file))).digest('hex').slice(0,8)
     hashes[file] = digest
     const alias = join(dist,address(file))
     mkdirSync(dirname(alias), {recursive:true})
-    symlinkSync('../' + basename(file), alias)
+    if (content) writeFileSync(alias,content)
+    else symlinkSync('../' + basename(file), alias)
   }
   function walk(dir) {
     for (const entry of readdirSync(join(root,dir), {withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name,'en'))) {
       const file = posix.join(dir,entry.name)
       if (file === 'manifest.json' || file === 'parts') continue
       if (entry.isDirectory()) walk(file)
-      else if (entry.isFile()) index(file)
+      else if (entry.isFile() && !roadIndexes.includes(file)) index(file)
     }
   }
+  const roadIndexes = ['roads/cells.json','roads/parking/index.json']
   walk('')
-  writeFileSync(manifestFile, JSON.stringify({...manifest, worldHashes:hashes}))
+  const compact = {...hashes}
+  for (const tile of manifest.chunks) {
+    const trees = tile.file.replace(/\.glc$/,'.trees')
+    tile.h = hashes[tile.file]; tile.t = hashes[trees]
+    delete compact[tile.file]; delete compact[trees]
+  }
+  for (const file of roadIndexes) {
+    if (!existsSync(join(root,file))) continue
+    const prefix = posix.dirname(file)+'/'
+    const cells = Object.create(null)
+    for (const name of Object.keys(compact)) {
+      if (!name.startsWith(prefix) || !/^-?\d+_-?\d+\.json\.gz$/.test(name.slice(prefix.length))) continue
+      cells[basename(name,'.json.gz')] = compact[name]; delete compact[name]
+    }
+    index(file,JSON.stringify({data:JSON.parse(readFileSync(join(root,file))),hashes:cells}))
+    compact[file] = hashes[file]
+  }
+  writeFileSync(manifestFile, JSON.stringify({...manifest, worldHashes:compact}))
   index('manifest.json')
   for (const entry of ['index.html','admin/index.html']) {
     const path = join(dist,entry)
@@ -37,7 +56,8 @@ export function hashWorld(dist) {
   for (const [group,paths] of Object.entries(precache.world)) precache.world[group] = paths.map(path=>path.startsWith('/world/') ? address(path.slice(7)) : path)
   writeFileSync(precachePath, JSON.stringify(precache))
   const sw = join(dist,'sw',precache.build)
-  writeFileSync(sw, readFileSync(sw,'utf8').replace('/*world-generation*/\'v1\'',JSON.stringify(hashes['manifest.json'])).replace(/^const WORLD_PRECACHE = .*$/m, 'const WORLD_PRECACHE = '+JSON.stringify(Object.values(precache.world).flat())))
+  const tiles = manifest.chunks.map(tile=>address(tile.file))
+  writeFileSync(sw, readFileSync(sw,'utf8').replace('/*__LIVE_TILES__*/[]',JSON.stringify(tiles)).replace(/^const WORLD_PRECACHE = .*$/m, 'const WORLD_PRECACHE = '+JSON.stringify(Object.values(precache.world).flat())))
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href && existsSync('dist/world/manifest.json')) hashWorld('dist')

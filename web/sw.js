@@ -20,7 +20,10 @@
  */
 const BUILD = '__BUILD__'
 const VERSION = 'glol-' + BUILD
-const WORLD_CACHE = 'glol-world-' + /*world-generation*/'v1'
+const WORLD_CACHE = 'glol-world-v1'
+const LIVE_TILES = new Set(/*__LIVE_TILES__*/[])
+const hashedWorld = path => /^\/world\/(?:[^/]+\/)*[a-f0-9]{8,20}\//.test(path)
+const liveWorld = path => PINNED.has(path) || LIVE_TILES.has(path)
 // 清单由构建时内联进来（与 sw.js 同版本，天然一致）；留一个空数组回退给老构建
 const PRECACHE = /*__PRECACHE__*/[]
 const WORLD_PRECACHE = /*__WORLD_PRECACHE__*/[]
@@ -161,6 +164,13 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys()
+    if (LIVE_TILES.size) {
+      const cache = await openWorld()
+      if (cache) for (const request of await cache.keys()) {
+        const path = new URL(request.url).pathname
+        if (hashedWorld(path) && !liveWorld(path)) await cache.delete(request)
+      }
+    }
     // 世界缓存跨构建保留（内容靠重验与 manifest 标记更新），其余旧版本缓存清掉
     await Promise.all(keys.filter(key => key.startsWith('glol-') && key !== VERSION && key !== WORLD_CACHE).map(key => caches.delete(key)))
     // 首次安装即接管当前页面，世界缓存从这一次就生效（页面不监听 controllerchange，不会因此刷新）
@@ -243,6 +253,8 @@ async function storeWorld(cache, key, response, expectedGen) {
   if (!cache) { discardBody(response); return }
   if (purgePromise) await purgePromise
   if (expectedGen !== worldGen || purgePromise) { discardBody(response); return }
+  const path = new URL(key,self.location.origin).pathname
+  if (LIVE_TILES.size && hashedWorld(path) && !liveWorld(path)) { discardBody(response); return }
   await store(cache, key, response)
 }
 
@@ -251,7 +263,7 @@ async function dropWorldSet(cache) {
   const keys = await cache.keys()
   await Promise.all(keys.map((request) => {
     const path = new URL(request.url).pathname
-    return (path === '/world/manifest.json' || path === WORLD_STALE) ? undefined : cache.delete(request)
+    return (path === '/world/manifest.json' || path === WORLD_STALE || (hashedWorld(path) && liveWorld(path))) ? undefined : cache.delete(request)
   }))
 }
 
@@ -423,7 +435,7 @@ async function staleWhileRevalidate(event, request, key) {
   if (bypass(request)) return fromNetwork(event, request, cache, key, false)
   const hit = await lookup(cache, key)
   if (hit) {
-    if (!/\/world\/(?:[^/]+\/)*[a-f0-9]{20}\//.test(key)) event.waitUntil(revalidateCore(key).catch(() => {}))
+    if (!hashedWorld(new URL(key).pathname)) event.waitUntil(revalidateCore(key).catch(() => {}))
     return hit
   }
   return fromNetwork(event, request, cache, key, false)

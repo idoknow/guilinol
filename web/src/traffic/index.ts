@@ -1,4 +1,4 @@
-import {worldUrl} from '../world-url'
+import {roadIndex,worldUrl} from '../world-url'
 import * as THREE from 'three'
 import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type CityFlowOptions,type Graph} from './sim'
 import {env} from '../look/time'
@@ -61,9 +61,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const flowOptions:CityFlowOptions=cityFlowEnabled
     ?{enabled:true,walkGraph:true,initialHour:env.hour,initialWeather:env.weather}
     :{enabled:false}
-  const index=await fetch(worldUrl('roads/cells.json'))
-  if(!index.ok)throw Error(`traffic cells: ${index.status}`)
-  const cells=new Set<string>(await index.json())
+  const cells=new Set(await roadIndex<string[]>('roads/cells.json'))
   const carMeshes=loadCarMeshes().catch(error=>{console.warn('Traffic car meshes unavailable, using procedural cars',error);return []})
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
@@ -93,7 +91,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }
     return out
   }
-  const parkingIndex:Record<string,number>=await fetch(worldUrl('roads/parking/index.json')).then(r=>r.ok?r.json():{}).catch(()=>({}))
+  const parkingIndex:Record<string,number>=await roadIndex<Record<string,number>>('roads/parking/index.json').catch(()=>({}))
   const models=await trafficModelsSliced(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())
   batch.name='G2 traffic visuals';batch.frustumCulled=false;batch.perObjectFrustumCulled=true;scene.add(batch)
