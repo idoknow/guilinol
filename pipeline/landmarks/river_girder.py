@@ -144,52 +144,56 @@ def build(target, spec):
                         low.reverse()
                         top.reverse()
                     solid("concrete", low, top, True)
-        group = f"lod{level}"
-        scene.graph.update(frame_to=group)
-        # Pack the concrete, rail and lamp swatches together. Only the lamp
-        # swatch has emission; the runtime's nightLit scales it by time of day.
-        swatches = ("concrete", "rail", "rail_lit")
-        palette = np.zeros((16, 48, 3), dtype=np.uint8)
-        emission = np.zeros_like(palette)
-        shell, uv = [], []
-        for index, key in enumerate(swatches):
-            palette[:, 16 * index : 16 * (index + 1)] = COLORS[key]
-            vertices = np.asarray(parts.pop(key)).reshape(-1, 3)
-            shell.extend(vertices)
-            uv.extend([((index + 0.5) / 3, 0.5)] * len(vertices))
-        emission[:, 32:] = [243, 204, 146]
-        shell_mat = trimesh.visual.material.PBRMaterial(
-            name="bridge_shell_lit",
-            baseColorTexture=Image.fromarray(palette),
-            emissiveTexture=Image.fromarray(emission),
-            emissiveFactor=[0.7, 0.48, 0.2],
-            roughnessFactor=0.83,
+        add_level(scene, level, parts, collision)
+    scene.export(Path(target) / (spec["id"] + ".glb"))
+
+
+def add_level(scene, level, parts, collision):
+    group = f"lod{level}"
+    scene.graph.update(frame_to=group)
+    # Pack the concrete, rail and lamp swatches together. Only the lamp
+    # swatch has emission; the runtime's nightLit scales it by time of day.
+    swatches = ("concrete", "rail", "rail_lit")
+    palette = np.zeros((16, 48, 3), dtype=np.uint8)
+    emission = np.zeros_like(palette)
+    shell, uv = [], []
+    for index, key in enumerate(swatches):
+        palette[:, 16 * index : 16 * (index + 1)] = COLORS[key]
+        vertices = np.asarray(parts.pop(key)).reshape(-1, 3)
+        shell.extend(vertices)
+        uv.extend([((index + 0.5) / 3, 0.5)] * len(vertices))
+    emission[:, 32:] = [243, 204, 146]
+    shell_mat = trimesh.visual.material.PBRMaterial(
+        name="bridge_shell_lit",
+        baseColorTexture=Image.fromarray(palette),
+        emissiveTexture=Image.fromarray(emission),
+        emissiveFactor=[0.7, 0.48, 0.2],
+        roughnessFactor=0.83,
+        metallicFactor=0,
+        doubleSided=True,
+    )
+
+    def add_mesh(name, vertices, texcoords, material):
+        faces = np.arange(len(vertices)).reshape(-1, 3)
+        mesh = trimesh.Trimesh(vertices, faces, process=False)
+        mesh.visual = trimesh.visual.TextureVisuals(uv=texcoords, material=material)
+        scene.add_geometry(mesh, node_name=f"{group}_{name}", parent_node_name=group)
+
+    add_mesh("shell", shell, uv, shell_mat)
+    for name, faces in parts.items():
+        vertices = np.array(faces).reshape(-1, 3)
+        mat = trimesh.visual.material.PBRMaterial(
+            name=name,
+            baseColorFactor=[*COLORS[name], 255],
+            roughnessFactor=0.85,
             metallicFactor=0,
             doubleSided=True,
         )
-
-        def add_mesh(name, vertices, texcoords, material):
-            faces = np.arange(len(vertices)).reshape(-1, 3)
-            mesh = trimesh.Trimesh(vertices, faces, process=False)
-            mesh.visual = trimesh.visual.TextureVisuals(uv=texcoords, material=material)
-            scene.add_geometry(mesh, node_name=f"{group}_{name}", parent_node_name=group)
-
-        add_mesh("shell", shell, uv, shell_mat)
-        for name, faces in parts.items():
-            vertices = np.array(faces).reshape(-1, 3)
-            mat = trimesh.visual.material.PBRMaterial(
-                name=name,
-                baseColorFactor=[*COLORS[name], 255],
-                roughnessFactor=0.85,
-                metallicFactor=0,
-                doubleSided=True,
-            )
-            add_mesh(name, vertices, vertices[:, ::2] / 4, mat)
-        if collision:
-            mesh = trimesh.Trimesh(
-                np.array(collision).reshape(-1, 3),
-                np.arange(len(collision) * 3).reshape(-1, 3),
-                process=False,
-            )
-            scene.add_geometry(mesh, node_name="collision_surface")
-    scene.export(Path(target) / (spec["id"] + ".glb"))
+        add_mesh(name, vertices, vertices[:, ::2] / 4, mat)
+    if collision:
+        mesh = trimesh.Trimesh(
+            np.array(collision).reshape(-1, 3),
+            np.arange(len(collision) * 3).reshape(-1, 3),
+            process=False,
+        )
+        scene.add_geometry(mesh, node_name="collision_surface")

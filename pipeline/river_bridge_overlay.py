@@ -8,7 +8,7 @@ from common import ll2xz
 from landmarks.world_surface import Surface
 
 
-def overlay(world, output):
+def overlay(world, output, *, regraded=False):
     manifest_path = world / "manifest.json"
     if manifest_path.resolve() == output.resolve():
         raise ValueError("Choose a separate output manifest")
@@ -16,7 +16,7 @@ def overlay(world, output):
     surface = Surface(world, manifest)
     root = Path(__file__).resolve().parent
     for spec in json.loads((root / "landmarks.json").read_bytes()):
-        if "sideDeckWays" not in spec:
+        if "sideDeckWays" not in spec or (spec.get("regradedRoadWays") and not regraded):
             continue
         model = root.parent / "public" / spec["model"]
         x, z = ll2xz(*reversed(spec["anchor"]))

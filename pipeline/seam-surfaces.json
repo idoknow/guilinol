@@ -21,6 +21,7 @@
     "xinyi_bridge": {"sidewalk": "sidewalk", "road": "road", "curb": "curb"},
     "longmen_bridge": {"sidewalk": "sidewalk", "shoulder": "road"},
     "lijiang_bridge": {"sidewalk": "sidewalk", "shoulder": "road"},
+    "jingpingshan_bridge": {"sidewalk": "sidewalk", "shoulder": "road"},
     "nanzhou_bridge": {"sidewalk": "sidewalk", "road": "road", "curb": "curb"},
     "ximen_bridge": {"sidewalk": "sidewalk", "curb": "curb"},
     "lize_bridge": {"pave": "sidewalk", "road": "road", "curb": "curb"},
