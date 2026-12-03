@@ -25,13 +25,13 @@ try {
   const page=await browser.newPage({viewport:{width:800,height:480},serviceWorkers:'block'})
   await page.addInitScript(glHookScript)
   const token=Buffer.from(JSON.stringify({mode:'fly',x:-140,y:167,z:-5726,lon:110.2986,lat:25.3318,yaw:90,pitch:0,fov:65,alt:167,heading:0,target:null,landmark_id:null,build:'0'.repeat(40)})).toString('base64url')
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&gfx=mid&radius=384&flow=0&view=${token}`,{waitUntil:'domcontentloaded'})
-  await page.waitForFunction(()=>window.viewer?.stats.readyMs>0,null,{timeout:90000})
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&gfx=mid&dpr=0.5&radius=384&flow=0&view=${token}`,{waitUntil:'domcontentloaded'})
+  await page.waitForFunction(()=>window.viewer?.stats.readyMs>0,null,{timeout:300000,polling:100})
   await page.addStyleTag({content:'body * {visibility:hidden!important} canvas {visibility:visible!important} .minimap{display:none!important}'})
   const metrics=[]
   for(const [name,eye,target,hour=12] of poses){
     await page.evaluate(([eye,target,hour])=>{const {camera,clock,walk}=window.viewer;walk?.leave();camera.position.set(...eye);camera.lookAt(...target);clock.set(hour)},[eye,target,hour])
-    await page.waitForFunction(after=>window.viewer.stats.loaded&&!window.viewer.stats.pending&&(!after||[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')),phase==='after',{timeout:120000}).catch(async error=>{
+    await page.waitForFunction(after=>window.viewer.stats.loaded&&!window.viewer.stats.pending&&(!after||[...window.viewer.stream.landmarks.keys()].some(entry=>entry.id==='guilin_north_station')),phase==='after',{timeout:300000,polling:100}).catch(async error=>{
       console.error(name,await page.evaluate(()=>({stats:window.viewer.stats,eye:window.viewer.camera.position.toArray(),landmarks:[...window.viewer.stream.landmarks.keys()].map(entry=>entry.id)})));throw error
     })
     metrics.push(await page.evaluate(async name=>{
@@ -76,6 +76,7 @@ try {
           batches:Object.fromEntries(Object.entries(counts).map(([kind,count])=>[kind,count/48])),eye:view.camera.position.toArray()}
       }finally{restore.forEach(undo=>undo())}
     },name))
+    await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
     if(!process.env.METRICS_ONLY)await page.screenshot({path:resolve(output,name+'.jpg'),quality:85})
   }
   await writeFile(resolve(output,'metrics.json'),JSON.stringify(metrics))
