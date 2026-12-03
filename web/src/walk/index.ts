@@ -4435,7 +4435,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
         const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
         sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
-      },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
+      },end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);if(sim.locked)return;place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
     ebike:{
       get state(){return ebikeState},
       triggerCrash(reason:Exclude<EbikeCrashReason,''>='lowside',side:-1|1=1){if(rides?.bike)triggerTwoWheelCrash(reason,side)},
@@ -4626,6 +4626,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const footY=target.y-cfg.height/2
       const jumped=Math.hypot(target.x-cur.x,target.z-cur.z)>0.5||Math.abs(target.y-cur.y)>0.5
       sim.sync(target.x,target.z)
+      // sync() may itself lock the World (its own safeStep returns false instead of throwing).
+      if(sim.locked)return
       sim.body.setTranslation(target,true);sim.body.setNextKinematicTranslation(target)
       if(!sim.safeStep('clampPosition')&&sim.locked)return
       safe.set(target.x,target.y,target.z);figure.position.set(target.x,footY,target.z)
@@ -4663,6 +4665,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return guarded('walk:resumeAt',()=>{
       if(!active)return false
       sim.sync(x,z)
+      if(sim.locked)return false
       // The caller's foot is the walk line; settle the capsule down onto it from just above, or on a ramp it starts
       // embedded (~0.1 m) and pops out mid-stairs a few seconds later.
       const lift=.3,at={x,y:footY+cfg.height/2+lift,z}
