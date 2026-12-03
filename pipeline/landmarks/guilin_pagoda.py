@@ -65,16 +65,32 @@ def build(output):
             height = crown + (.72 if tier < 6 else 1.35)
             strip('cornice', ring(rim, crown+(.30 if level < 2 else .18)), ring(next_radius, height))
         strip('stone_lit', ring(.22, height), ring(0, height+1.05))
+        stone = batches.pop('cornice')
+        stone_colors = [np.tile(colors['cornice'], (len(part.vertices), 1)) for part in stone]
+        for role in ('recess', 'landing'):
+            if role == 'landing' and level == 0:
+                continue
+            for part in batches.pop(role, []):
+                if role == 'recess':
+                    part.fix_normals()
+                    if np.dot(part.face_normals[0, [0, 2]], part.centroid[[0, 2]]) < 0:
+                        part.invert()
+                stone.append(part)
+                stone_colors.append(np.tile(colors[role], (len(part.vertices), 1)))
+        batches['stone'] = stone
+        colors['stone'] = [255] * 4
         for role, parts in batches.items():
             mesh = trimesh.util.concatenate(parts)
             if role == 'collision':
                 scene.add_geometry(mesh, node_name='collision_pagoda')
                 continue
             material = trimesh.visual.material.PBRMaterial(name=role, baseColorFactor=colors[role],
-                metallicFactor=0, roughnessFactor=.9, doubleSided=role=='recess')
+                metallicFactor=0, roughnessFactor=.9)
             if role == 'stone_lit':
                 material.emissiveFactor = [.52,.29,.065]
             mesh.visual = trimesh.visual.TextureVisuals(material=material)
+            if role == 'stone':
+                mesh.visual.vertex_attributes['color'] = np.concatenate(stone_colors).astype(np.uint8)
             scene.add_geometry(mesh, node_name=f'{group}_{role}', parent_node_name=group)
     scene.export(output / 'guilin_pagoda.glb')
 

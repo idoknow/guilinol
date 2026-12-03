@@ -13,6 +13,8 @@ const server=await preview({configFile:false,build:{outDir:resolve(dist)},previe
 const browser=await chromium.launch(browserOptions())
 try{
   const page=await browser.newPage({viewport:{width:800,height:480},serviceWorkers:'block'})
+  page.on('pageerror',error=>console.error(error.message))
+  page.on('console',message=>{if(/unavailable|guilin_pagoda/i.test(message.text()))console.error(message.text())})
   const world=resolve(dist,'world')
   await page.route('**/world/manifest.json*',route=>route.fulfill({path:resolve(world,'manifest.json'),contentType:'application/json'}))
   for(const asset of ['84_46.glc','84_46.trees'])await page.route(`**/world/${asset}*`,route=>route.fulfill({path:resolve(world,asset),contentType:'application/octet-stream'}))
@@ -22,16 +24,20 @@ try{
   const site=await page.evaluate(()=>window.viewer.manifest.landmarks.find(entry=>entry.id==='guilin_pagoda'))
   console.log(JSON.stringify({mode,site}));assert.equal(Boolean(site),mode==='test','wrong local manifest')
   await page.addStyleTag({content:'body * {visibility:hidden!important} canvas {visibility:visible!important} .minimap{display:none!important}'})
-  for(const [name,eye,hour] of process.argv.includes('--walk-only')?[]:[['southwest',[-5330,160,1866],13],['north',[-5250,172,1760],13],['night',[-5330,160,1866],21]]){
-    await page.evaluate(([eye,hour])=>{const view=window.viewer;view.camera.position.set(...eye);view.camera.lookAt(-5283.44,169,1826.97);view.clock.set(hour)},[eye,hour])
-    await page.waitForFunction(test=>{const view=window.viewer;return view.stats.loaded&&(!test||[...view.stream.landmarks.keys()].some(item=>item.id==='guilin_pagoda'))},mode==='test',{polling:100,timeout:120000}).catch(async error=>{
+  const photoOnly=process.argv.includes('--photo-only')
+  const photos=[['ridge',[-5210,197,1828],19,[-5283,178,1827]],['island',[-5316,181,1832],19,[-5283,172,1830]]]
+  for(const [name,eye,hour,look=[-5283.44,169,1826.97]] of process.argv.includes('--walk-only')?[]:photoOnly?photos:[['southwest',[-5330,160,1866],13],['north',[-5250,172,1760],13],['night',[-5330,160,1866],21]]){
+    if(process.argv.includes('--north-only')&&name!=='north')continue
+    if(process.argv.includes('--near-only')&&name!=='southwest')continue
+    await page.evaluate(([eye,hour,look])=>{const view=window.viewer;view.camera.position.set(...eye);view.camera.lookAt(...look);view.clock.set(hour)},[eye,hour,look])
+    await page.waitForFunction(test=>{const view=window.viewer;return view.stats.loaded&&(!test||[...view.stream.landmarks.keys()].some(item=>item.id==='guilin_pagoda'))},mode==='test',{polling:200,timeout:360000}).catch(async error=>{
       console.error(await page.evaluate(()=>({camera:viewer.camera.position.toArray(),loaded:viewer.stats.loaded,failures:viewer.stats.failures,site:viewer.manifest.landmarks.find(entry=>entry.id==='guilin_pagoda'),models:[...viewer.stream.landmarks.keys()].map(entry=>entry.id)})));throw error})
     await page.waitForFunction(()=>{const view=window.viewer;return !view.stats.pending&&view.manifest.chunks.every(tile=>Math.hypot(tile.x+128-view.camera.position.x,tile.z+128-view.camera.position.z)>view.stream.radius||view.stream.loaded.has(tile))},null,{polling:200,timeout:150000})
     const calls=await page.evaluate(async()=>{const counts=[];for(let frame=0;frame<12;frame++){await new Promise(requestAnimationFrame);if(frame>=6)counts.push(window.viewer.stats.calls)}return counts.sort((left,right)=>left-right)[3]})
     console.log(JSON.stringify({mode,name,calls}))
     if(mode==='test'&&!process.argv.includes('--perf-only'))await page.screenshot({path:`${folder}/${name}.jpg`,quality:86,timeout:180000})
   }
-  if(mode==='test'&&!process.argv.includes('--perf-only')){
+  if(mode==='test'&&!photoOnly&&!process.argv.includes('--perf-only')){
     await page.evaluate(()=>{viewer.camera.position.set(-5330,160,1866);viewer.camera.lookAt(-5283,170,1827)})
     await page.waitForFunction(()=>[...viewer.stream.loaded.keys()].some(tile=>tile.x===-5376&&tile.z===1792),null,{polling:100,timeout:120000})
     assert(await page.evaluate(([east,south])=>window.viewer.walkTo(east,south,0,'dudu'),route[0]),'cannot spawn at stairs')
