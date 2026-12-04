@@ -16,6 +16,9 @@ export function split(poly:Point[],side:(p:Point)=>number):[Point[],Point[]]{
   return [inside,outside]
 }
 
+// Twice the area (m²) below which a clipped fragment is a numerical sliver (1 cm²).
+const SLIVER_AREA2=2e-4
+
 // Preserve the original triangles beyond every rebuilt strip. Covered bores
 // also keep independently supported roads overhead.
 export function stationPaving(cuts:Cut[],protectedAt?:(x:number,z:number)=>boolean, fullBounds=false){
@@ -74,6 +77,14 @@ export function stationPaving(cuts:Cut[],protectedAt?:(x:number,z:number)=>boole
       }
       polygons=remaining
     }
+    // IDOK-550: clipping a triangle that lies wholly inside the cuts can leave zero-area slivers along
+    // the cut edges. They draw nothing, but a sliver vertex on a protected road used to trigger the
+    // fallback below and restore the whole uncut triangle at the old road level, 0.5 m above the
+    // graded station road (Zhongshan South Road link at the Shanghai Road interchange).
+    polygons=polygons.filter(poly=>Math.abs(poly.reduce((sum,p,i)=>{
+      const q=poly[(i+1)%poly.length]
+      return sum+p.x*q.z-q.x*p.z
+    },0))>SLIVER_AREA2)
     // Splitting one triangle can introduce a vertex on the other side of the curb.
     if(protectedAt && polygons.some(poly=>poly.some(p=>
       p!==a && p!==b && p!==c && protectedAt(p.x,p.z))))return [[a,b,c]]

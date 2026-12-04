@@ -58,7 +58,7 @@
     "verify:flight": "node --import tsx --test scripts/test-flight-focus.mjs scripts/test-flight-controls.mjs && node scripts/flight.mjs",
     "verify:spawn": "node scripts/spawn-pool.mjs --check",
     "verify:atlas": "node --experimental-strip-types scripts/atlas.mjs",
-    "verify:walk": "npm run verify:walk:quick",
+    "verify:walk": "node --import tsx --test web/src/walk/crease-escape.test.mjs && npm run verify:walk:quick",
     "verify:walk:test-ride": "node scripts/verify-test-ride-end.mjs",
     "verify:walk:quick": "node scripts/walk-quick.mjs",
     "verify:road-barriers": "node --experimental-strip-types --test scripts/test-road-barriers-unit.mjs && node scripts/verify-road-barriers.mjs",
