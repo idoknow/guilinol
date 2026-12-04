@@ -693,6 +693,11 @@ def build(bbox, output, palette, workers=4):
     subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
     from idok279_patch import patch as patch_streetscape
     patch_streetscape(output, output.parent / (output.name + '-checks'))
+    if play_region:
+        from guilinnan_road import bake as bake_guilinnan_road
+        finished = json.loads((output/'manifest.json').read_bytes())
+        bake_guilinnan_road(output, finished)
+        (output/'manifest.json').write_text(json.dumps(finished, separators=(',', ':'))+'\n')
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')
 
 

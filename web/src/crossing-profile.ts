@@ -7,6 +7,7 @@ export interface CrossingProfile {
   origin: [number, number]
   direction: [number, number]
   halfWidth: number
+  crossfall?: number
   blend: number
   heights: [number, number][]
 }
@@ -47,6 +48,7 @@ export function gradeCrossing(profile: CrossingProfile) {
         const [a, y] = heights[next-1], [b, end] = heights[next]
         level = y + (end-y)*(at-a)/(b-a)
       }
+      level += (profile.crossfall ?? 0)*side(p)
       // Separate elevated or underground surfaces can share the same footprint.
       if (Math.abs(level-p.y) > 2) return p
       return new Vector3(p.x, p.y + weight*(level-p.y), p.z)
