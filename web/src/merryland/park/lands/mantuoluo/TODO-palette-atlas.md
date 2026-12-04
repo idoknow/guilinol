@@ -30,6 +30,6 @@ B3 组不改 `park/style/palette.ts` 与 `park/atlas.ts`。下面是本区改造
 ## 4. 图集
 
 - 本区招牌文字未改，四块全部是 C3 原文：`风雨侗桥`、`月老阁`、`福满云天`、`游湖码头`。
-- 画法仍用 `park/atlas.ts` 短键（`fuman`、`cruise`、`yuelao`），与 `spec.signs` 的 `mantuoluo.*` 键是两套名字（R4-AUDIT §2 第 8 条）。
+- 画法用 `park/atlas.ts` 短键（`fuman`、`cruise`、`yuelao`）；`f614a071` 起短键经 `atlas/signs.ts` 映射到 `spec.signs` 的 `mantuoluo.*`，文字只从片区卡取，本区无需再改。
 - `福满云天` 匾：黑底板 3.8 × 1.05 m，字宽 3.6 m，挂在首层檐下（局部 y 4.65 m，乘地标竖向系数）。桌面档新加了一圈细金边（`garden.plaqueFrame`，只在板边，不压字）。若图集改为自带金边，可删掉这圈几何（−48 △）。
 - R4-AUDIT §1 提到 `mantuoluo.yuelao` 的出处文件名是 `mld_europe_1_02.jpg`，B3 没有研究资料目录的访问条件，未核对，保留原值。

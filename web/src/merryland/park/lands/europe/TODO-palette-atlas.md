@@ -31,5 +31,5 @@ B3 组不改 `park/style/palette.ts` 与 `park/atlas.ts`。下面是本区立面
 ## 3. 图集
 
 - 本区招牌文字未改，四块全部是 C3 原文：`马可波罗广场`、`威尼斯商店`、`熊猫城堡`、`D式漂移`。
-- 画法里仍用 `park/atlas.ts` 的短键（`venice`、`marco`、`panda`、`kart`），与 `spec.signs` 的 `europe.*` 键是两套名字（R4-AUDIT §2 第 8 条）。收尾会话若做招牌单一来源，本区改调用处即可，位置与宽度沿用 `landmarks.ts` / `castle.ts` / `kart-build.ts` 现值。
+- 画法里用 `park/atlas.ts` 的短键（`venice`、`marco`、`panda`、`kart`）；`f614a071` 起短键经 `atlas/signs.ts` 映射到 `spec.signs` 的 `europe.*`，文字只从片区卡取，本区无需再改。
 - 威尼斯商店招牌挂在阶梯山墙首级，宽度上限 `min(2.6, 山墙宽 − 0.5)`；若图集改字形导致宽高比变化，只需要核对这一处不出山墙。
