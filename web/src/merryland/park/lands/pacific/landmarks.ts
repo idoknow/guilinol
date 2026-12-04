@@ -84,7 +84,7 @@ function islandHall(b: ParkBuild): void {
   // 六柱白回廊（中间开间是入口，不设栏）+ 额枋 tapa 橙黑三角纹饰带
   const colZ = hd - 0.5
   colonnade(k, WHITE, -hw + 1.4, hw - 1.4, 6, 4.6, 0.28, floor, colZ, [2])
-  tapaBand(k, [TOTEM_ORANGE, TOTEM_BLACK], hw * 2 - 2.4, 0.26, 0, floor + 4.6 + 0.16, colZ + 0.36)
+  tapaBand(k, [TOTEM_ORANGE, TOTEM_BLACK], hw * 2 - 2.4, 0.26, 0, floor + 4.6 + 0.16, colZ + 0.3)
   // 薄荷四坡 + 封檐 + 檐口姜饼花边
   const roofW = hw * 2 + 1.2
   const roofD = hd * 2 + 1.0
@@ -101,7 +101,7 @@ function islandHall(b: ParkBuild): void {
     dormer(p, MINT, WHITE, 1.6, 1.3, 1.2, e * hw * 0.6, dy, dz)
   }
   // 屋脊八角小亭
-  cupola(p, WHITE, MINT, GOLD, 0.85, 1.2, 0, eaveY + roofH, 0)
+  cupola(p, WHITE, MINT, GOLD, 0.85, 1.2, 0, eaveY + roofH, 0, WIN, b.toon.tier !== 'desktop')
   glow(p, 0, 4.2, hd + 0.2, WARM, 1.2)
   shade(p, hw * 2 + 2, hd * 2 + 2)
 }

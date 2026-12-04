@@ -56,16 +56,21 @@ export interface KeepOpts {
   readonly plinth: number
   /** 要垛口的边：+z 前 / −z 后 / −x 左 / +x 右。 */
   readonly merlons?: readonly ('front' | 'back' | 'left' | 'right')[]
+  /**
+   * 移动档精简：不出台基与压顶（两者都是 ≥ 4 m 的体量件，会进远圈代理），只留墙身 + 垛口，
+   * 远圈三角形与 legacy 单块墙体持平。
+   */
+  readonly lite?: boolean
 }
 
 /** 毛石墙体：台基 + 墙身（ashlar 砖缝）+ 压顶外挑 + 指定边的方齿垛口。返回垛口顶高。 */
 export function keepBlock(k: Kit, o: KeepOpts, x: number, y: number, z: number, ry = 0): number {
   const t = k.at(x, y, z, ry)
   t.pat = PATTERN_INDEX.ashlar
-  t.block(o.plinth, o.w + 0.4, 0.8, o.d + 0.4, 0, -0.1, 0)
+  if (!o.lite) t.block(o.plinth, o.w + 0.4, 0.8, o.d + 0.4, 0, -0.1, 0)
   t.block(o.wall, o.w, o.h, o.d, 0, 0, 0)
   t.pat = 0
-  t.box(o.cap, o.w + 0.26, 0.26, o.d + 0.26, 0, o.h + 0.05, 0)
+  if (!o.lite) t.box(o.cap, o.w + 0.26, 0.26, o.d + 0.26, 0, o.h + 0.05, 0)
   const sides = o.merlons ?? ['front', 'back', 'left', 'right']
   const X = o.w / 2 - 0.25
   const Z = o.d / 2 - 0.25
@@ -91,6 +96,11 @@ export interface FortTowerOpts {
   readonly spireH?: number
   readonly finial?: number
   readonly seg?: number
+  /**
+   * 移动档精简：不出收分台基 / 托檐 / 女儿墙三圈（直径都 ≥ 4 m，会进远圈代理），垛口直接落在塔身顶；
+   * 远圈只剩塔身 + 尖顶，与 legacy roundTower 持平。
+   */
+  readonly lite?: boolean
 }
 
 /** 圆塔：收分台基 + 塔身（ashlar）+ 外挑托檐 + 女儿墙 + 环形垛口 + 两层错位箭窗 + 可选鱼鳞尖顶。返回局部顶高。 */
@@ -98,13 +108,15 @@ export function fortTower(k: Kit, o: FortTowerOpts, x: number, y: number, z: num
   const seg = o.seg ?? 10
   const t = k.at(x, y, z)
   t.pat = PATTERN_INDEX.ashlar
-  t.cyl(o.wall, o.r * 1.16, o.r, 1.3, seg, 0, -0.1, 0)
-  t.cyl(o.wall, o.r, o.r, o.h, seg, 0, 0, 0)
+  if (!o.lite) t.cyl(o.wall, o.r * 1.16, o.r, 1.3, seg, 0, -0.1, 0)
+  t.cyl(o.wall, o.r, o.r, o.lite ? o.h + 1.0 : o.h, seg, 0, 0, 0)
   t.pat = 0
   // 托檐（外挑）+ 女儿墙 + 垛口
-  t.cyl(o.cap, o.r, o.r + 0.3, 0.45, seg, 0, o.h, 0)
-  t.cyl(o.wall, o.r + 0.24, o.r + 0.24, 0.55, seg, 0, o.h + 0.45, 0)
-  merlonRing(t, o.cap, o.r + 0.1, o.h + 1.0)
+  if (!o.lite) {
+    t.cyl(o.cap, o.r, o.r + 0.3, 0.45, seg, 0, o.h, 0)
+    t.cyl(o.wall, o.r + 0.24, o.r + 0.24, 0.55, seg, 0, o.h + 0.45, 0)
+  }
+  merlonRing(t, o.cap, o.lite ? o.r - 0.12 : o.r + 0.1, o.h + 1.0)
   // 箭窗：两层错位
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * TAU + PI / 4
@@ -180,6 +192,8 @@ export interface GableRoofOpts {
   readonly barge: number
   /** 山墙三角色（缺省不封）。 */
   readonly end?: number
+  /** 移动档精简：不出搏风板（斜梁包围盒 ≈ 5 × 5 m，会被当成体量件进远圈代理）。 */
+  readonly lite?: boolean
 }
 
 /** 陡坡双坡顶：两坡瓦面（aPat wood 木瓦）+ 两端山墙三角 + 四条搏风板 + 脊檩外伸。y = 檐口（墙顶）高。 */
@@ -196,6 +210,7 @@ export function steepGable(k: Kit, o: GableRoofOpts, x: number, y: number, z: nu
   s.box(o.ridge, W + 0.4, 0.3, 0.34, 0, o.h + o.thick + 0.08, 0)
   if (o.end !== undefined) for (const e of [-1, 1]) s.geo(o.end, triGeo(o.d, o.h), (e * o.w) / 2, 0, 0, (e * PI) / 2)
   // 搏风板：沿两端山墙斜边
+  if (o.lite) return
   const ey = o.h - drop
   for (const e of [-1, 1]) {
     const bx = e * (o.w / 2 + o.over - 0.05)
@@ -239,15 +254,19 @@ export function shutterWindow(p: Place, x: number, y: number, z: number, w: numb
   }
 }
 
-/** 船灯：墙上铁臂 + 灯顶小锥 + 灯罩（neon）+ 灯底，入夜光晕。(x, y, z) = 灯心；臂向局部 −z 伸回墙。s = 尺寸系数。 */
-export function shipLantern(p: Place, x: number, y: number, z: number, s: number, iron: number, light: number, arm = 0.45): void {
+/**
+ * 船灯：墙上铁臂 + 灯顶小锥 + 灯罩（neon）+ 灯底，入夜光晕。(x, y, z) = 灯心；臂向局部 −z 伸回墙。s = 尺寸系数。
+ * lite（移动档）：灯罩改方盒、不出光晕（neon 是全园常驻桶，每个三角形每个机位都算）。
+ */
+export function shipLantern(p: Place, x: number, y: number, z: number, s: number, iron: number, light: number, arm = 0.45, lite = false): void {
   const k = p.k
   k.box(iron, 0.06 * s, 0.06 * s, arm, x, y + 0.42 * s, z - arm / 2)
   k.box(iron, 0.04 * s, 0.14 * s, 0.04 * s, x, y + 0.35 * s, z)
   k.cone(iron, 0.2 * s, 0.2 * s, 6, x, y + 0.22 * s, z)
-  p.neon.cyl(light, 0.13 * s, 0.15 * s, 0.38 * s, 6, x, y - 0.17 * s, z)
+  if (lite) p.neon.box(light, 0.26 * s, 0.38 * s, 0.26 * s, x, y + 0.02 * s, z)
+  else p.neon.cyl(light, 0.13 * s, 0.15 * s, 0.38 * s, 6, x, y - 0.17 * s, z)
   k.cyl(iron, 0.17 * s, 0.12 * s, 0.08 * s, 6, x, y - 0.25 * s, z)
-  glow(p, x, y, z + 0.05, light, 0.9 * s)
+  if (!lite) glow(p, x, y, z + 0.05, light, 0.9 * s)
 }
 
 /** 垂绳：a → c 悬链（下垂 sag），n 段方柱（C3 绳索 ×1.2 由调用方乘进 thick）。 */
@@ -285,12 +304,16 @@ export interface SkullPaint {
   readonly ember: number
 }
 
+/** neon 球分段：桌面同 legacy（8 × 6），移动档 6 × 4（neon 全园常驻，三只微光球省约 130 三角形）。 */
+const emberSeg = (lite: boolean): readonly [number, number] => (lite ? [6, 4] : [8, 6])
+
 /**
  * 张口骷髅崖：分层棱面颅骨 + 下颌、背侧三道岩檐、坡脚碎岩、骨白眉弓 / 颧骨 / 鼻梁 / 鼻腔三角 / 上下齿、
  * 眼窝深腔 + 琥珀微光（neon + glow）、口腔深色 + 微光。正脸 = 局部 +z。s = 整体尺度（C3 骷髅 ×1.2 已在原尺寸里）。
  */
-export function skullCrag(p: Place, o: SkullPaint): void {
+export function skullCrag(p: Place, o: SkullPaint, lite = false): void {
   const k = p.k
+  const [sw, sh] = emberSeg(lite)
   const rock = (seed: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, c?: number, ry = 0, rz = 0): void =>
     k.geo(c ?? 0xffffff, rockGeo(1, seed, sx, sy, sz, c === undefined ? { pal: o.strata, band: 0.72, y0: y } : { jit: 0.12 }), x, y, z, ry, 0, rz)
   // 颅骨 + 下颌（分层棱面）
@@ -307,7 +330,7 @@ export function skullCrag(p: Place, o: SkullPaint): void {
     rock(14 + e, 1.25, 0.55, 0.8, e * 2.6, 5.5, 4.0, o.bone, 0, 0.35 * e)
     // 眼窝：深色凹腔（比骨白眶缘后缩）+ 深处一点琥珀微光
     k.geo(o.hollow, rockGeo(1, 16 + e, 1.3, 1.15, 0.45, { jit: 0.08 }), e * 1.95, 6.75, 4.1)
-    p.neon.ball(o.ember, 0.42, e * 1.95, 6.6, 4.42, 8, 6, 0.85, 1, 0.35)
+    p.neon.ball(o.ember, 0.42, e * 1.95, 6.6, 4.42, sw, sh, 0.85, 1, 0.35)
     glow(p, e * 1.95, 6.6, 5.3, o.ember, 0.8)
   }
   rock(18, 0.55, 0.45, 0.5, 0, 7.95, 4.5, o.bone)
@@ -327,6 +350,6 @@ export function skullCrag(p: Place, o: SkullPaint): void {
     const x = -1.4 + i * 0.7
     k.box(o.bone, 0.48, 0.55, 0.36, x, 2.45, front(x, 2.45), x * 0.28)
   }
-  p.neon.ball(o.ember, 1.3, 0, 3.04, 4.72, 8, 6, 0.24, 1, 0.23)
+  p.neon.ball(o.ember, 1.3, 0, 3.04, 4.72, sw, sh, 0.24, 1, 0.23)
   glow(p, 0, 3.05, 5.6, o.ember, 1.1)
 }

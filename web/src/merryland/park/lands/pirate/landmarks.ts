@@ -88,24 +88,26 @@ function pirateCastle(b: ParkBuild): void {
   const s = MLD_SITES.pirateCastle
   const p = place(b, 'pirate', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd), undefined, rideHeightK('pirateCastle'))
   const k = p.k
+  // 移动档（MLD_RING_RADII.mobile）：去掉会进远圈代理的台基 / 压顶 / 塔脚 / 托檐，neon 灯罩降面（见 kits/pirate lite）
+  const lite = b.toon.tier !== 'desktop'
   const hw = s.hw ?? 7
   const hd = s.hd ?? 6
   // 城墙围合（四边垛口）
   const wallW = hw * 2 - 2.4
   const wallD = hd * 2 - 2.4
   const wallH = 6.4
-  keepBlock(k, { w: wallW, d: wallD, h: wallH, wall: STONE, cap: STONE_CAP, plinth: STONE_PLINTH }, 0, 0, 0)
+  keepBlock(k, { w: wallW, d: wallD, h: wallH, wall: STONE, cap: STONE_CAP, plinth: STONE_PLINTH, lite }, 0, 0, 0)
   // 四角圆塔：前低后高，全部绿松石鱼鳞尖顶（剪影：四尖一高）
   for (const [ex, ez] of [[-1, 1], [1, 1], [-1, -1], [1, -1]] as const) {
     const front = ez > 0
     fortTower(k, {
-      r: 1.9, h: front ? 8.4 : 9.8, wall: STONE, cap: STONE_CAP, dark: BLACK, spire: TURQ, spireH: front ? 4.0 : 4.6, finial: GOLD,
+      r: 1.9, h: front ? 8.4 : 9.8, wall: STONE, cap: STONE_CAP, dark: BLACK, spire: TURQ, spireH: front ? 4.0 : 4.6, finial: GOLD, lite,
     }, ex * (hw - 1.4), 0, ez * (hd - 1.4))
   }
   // 中央方主楼（后半）：四边垛口 + 三券窗 + 四角锥鱼鳞尖顶 + 黑旗
   const keepZ = -1.2
   const keepH = 10.6
-  keepBlock(k, { w: 6, d: 5, h: keepH, wall: STONE, cap: STONE_CAP, plinth: STONE_PLINTH }, 0, 0, keepZ)
+  keepBlock(k, { w: 6, d: 5, h: keepH, wall: STONE, cap: STONE_CAP, plinth: STONE_PLINTH, lite }, 0, 0, keepZ)
   for (const x of [-1.5, 0, 1.5]) archWindow(p, x, keepH - 2.6, keepZ + 2.5, 0.72, 1.0, STONE_CAP)
   const sp = k.at(0, keepH + 0.3, keepZ)
   sp.pat = PATTERN_INDEX.scales
@@ -119,7 +121,7 @@ function pirateCastle(b: ParkBuild): void {
   const fz = wallD / 2 + 0.01
   archGate(k, { w: 2.6, spring: 2.5, frame: STONE_CAP, door: DOOR, dark: BLACK, iron: BLACK, key: GOLD }, 0, 0, fz)
   for (const e of [-1, 1]) {
-    shipLantern(p, e * 2.1, 2.9, fz + 0.5, 1.1, BLACK, FIRE)
+    shipLantern(p, e * 2.1, 2.9, fz + 0.5, 1.1, BLACK, FIRE, 0.45, lite)
     const bx = e * 3.0
     p.cloth.box(RED, 1.0, 2.4, 0.03, bx, wallH - 1.3, fz + 0.06)
     p.cloth.box(BLACK, 1.0, 0.36, 0.035, bx, wallH - 2.3, fz + 0.07)
@@ -127,7 +129,7 @@ function pirateCastle(b: ParkBuild): void {
   }
   // 两侧墙面券窗（夜里窗芯暖亮）
   for (const e of [-1, 1]) archWindow(p, e * (wallW / 2 + 0.01), 3.2, 0, 0.62, 0.9, STONE_CAP, WIN, e * PI / 2)
-  glow(p, 0, 3.2, fz + 1.0, FIRE, 1.2)
+  if (!lite) glow(p, 0, 3.2, fz + 1.0, FIRE, 1.2)
   shade(p, hw * 2 + 2, hd * 2 + 2)
 }
 
@@ -137,7 +139,7 @@ function skullRock(b: ParkBuild): void {
   const s = MLD_SITES.skullRock
   // 正脸（局部 +z）朝彩虹桥与海盗湾，确保主航道与机位 5 正视骨白张口骷髅与眼窝琥珀微光。
   const p = place(b, 'pirate', s.x, s.z, Math.atan2(126 - s.x, -26 - s.z))
-  skullCrag(p, SKULL)
+  skullCrag(p, SKULL, b.toon.tier !== 'desktop')
 }
 
 // ── 港口餐厅 ────────────────────────────────────────────────────────────
@@ -147,6 +149,7 @@ function harborRestaurant(b: ParkBuild): void {
   const s = MLD_SITES.harborRestaurant
   const p = place(b, 'pirate', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
   const k = p.k
+  const lite = b.toon.tier !== 'desktop'
   const hw = s.hw ?? 5
   const hd = s.hd ?? 4
   const W = hw * 2
@@ -156,7 +159,8 @@ function harborRestaurant(b: ParkBuild): void {
   // 毛石台基 + 浅米白抹灰墙
   const pl = k.at()
   pl.pat = PATTERN_INDEX.ashlar
-  pl.block(COBBLE, W + 0.4, 0.5, D + 0.4, 0, -0.1, 0)
+  // 台基是 ≥ 4 m 体量件（进远圈代理），移动档不出
+  if (!lite) pl.block(COBBLE, W + 0.4, 0.5, D + 0.4, 0, -0.1, 0)
   pl.pat = 0
   k.block(HARBOR_WALL, W, wallH, D, 0, base, 0)
   // 露明木构：正面 3 开间（中间是门 / 招牌，不加斜撑）、两侧山墙各 3 开间
@@ -166,12 +170,12 @@ function harborRestaurant(b: ParkBuild): void {
   // 正面：券顶木门 + 两侧开间各两扇绿松石百叶窗 + 门两侧船灯 + 招牌（原文：港口餐厅）
   archGate(k, { w: 1.5, spring: 1.9, frame: TIMBER, door: DOOR, dark: BLACK, iron: BLACK }, 0, base, fz + 0.02)
   for (const x of [-4.15, -2.55, 2.55, 4.15]) shutterWindow(p, x, base + 1.65, fz + 0.03, 0.6, 1.1, TIMBER, TURQ)
-  for (const e of [-1, 1]) shipLantern(p, e * 1.15, base + 2.55, fz + 0.45, 1.0, BLACK, FIRE)
+  for (const e of [-1, 1]) shipLantern(p, e * 1.15, base + 2.55, fz + 0.45, 1.0, BLACK, FIRE, 0.45, lite)
   sign(p, 'harbor', 2.4, 0, base + 3.42, fz + 0.12)
   // 深棕陡坡顶（木瓦）+ 山墙封米白 + 搏风 + 脊檩
   const roofH = 4.8
   const eaveY = base + wallH
-  steepGable(k, { w: W, d: D, h: roofH, over: 0.6, thick: 0.22, roof: TIMBER, ridge: HARBOR_RIDGE, barge: HARBOR_RIDGE, end: HARBOR_WALL }, 0, eaveY, 0)
+  steepGable(k, { w: W, d: D, h: roofH, over: 0.6, thick: 0.22, roof: TIMBER, ridge: HARBOR_RIDGE, barge: HARBOR_RIDGE, end: HARBOR_WALL, lite }, 0, eaveY, 0)
   // 山墙露明：中柱 + 一道横枋（两端）
   for (const e of [-1, 1]) {
     const g = k.at(e * (hw + 0.03), eaveY, 0, e * PI / 2)
@@ -184,7 +188,7 @@ function harborRestaurant(b: ParkBuild): void {
   k.block(HARBOR_WALL, 1.6, 1.3, 1.6, 0, dy, dz)
   p.neon.box(WIN, 0.8, 0.75, 0.06, 0, dy + 0.62, dz + 0.83)
   k.box(TIMBER, 1.0, 0.95, 0.04, 0, dy + 0.62, dz + 0.81)
-  steepGable(k, { w: 1.7, d: 1.6, h: 0.95, over: 0.15, thick: 0.12, roof: TIMBER, ridge: HARBOR_RIDGE, barge: HARBOR_RIDGE, end: HARBOR_WALL }, 0, dy + 1.3, dz, PI / 2)
+  steepGable(k, { w: 1.7, d: 1.6, h: 0.95, over: 0.15, thick: 0.12, roof: TIMBER, ridge: HARBOR_RIDGE, barge: HARBOR_RIDGE, end: HARBOR_WALL, lite }, 0, dy + 1.3, dz, PI / 2)
   // 石烟囱（后坡偏右）
   const cx = hw * 0.55
   const cz = -hd * 0.4

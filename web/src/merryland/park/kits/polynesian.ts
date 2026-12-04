@@ -112,25 +112,33 @@ export function thatchHip(k: Kit, o: ThatchOpts, x: number, y: number, z: number
   return top
 }
 
+/** 流苏单段几何最长（米）：斜放时包围盒也 < 1.2 m 量级，只留近圈，不被当成中 / 远圈大件（core/piece LOD_RULES）。 */
+const FRINGE_CHUNK_M = 1.5
+
 /**
  * 鲨齿流苏：沿 a → b（局部，y 为齿根高）一排下垂三角齿，两色交替，进 cloth 桶（双面 cutout）。
- * 一齿一个三角形，整条一个几何。
+ * 一齿一个三角形；按 FRINGE_CHUNK_M 分段出几何（同色同段一个几何）。
  */
 export function fringe(cloth: Kit, colors: readonly [number, number], a: readonly [number, number, number], b: readonly [number, number, number], teeth: number, len: number): void {
   const L = Math.hypot(b[0] - a[0], b[2] - a[2])
   if (L < 1e-4 || teeth < 1) return
   const w = L / teeth
-  for (let ci = 0; ci < 2; ci++) {
-    const pos: number[] = []
-    for (let i = ci; i < teeth; i += 2) {
-      const x0 = i * w
-      pos.push(x0, 0, 0, x0 + w / 2, -len, 0, x0 + w, 0, 0)
+  const per = Math.max(2, Math.floor(FRINGE_CHUNK_M / w))
+  const ry = Math.atan2(b[0] - a[0], b[2] - a[2]) - PI / 2
+  for (let c0 = 0; c0 < teeth; c0 += per) {
+    for (let ci = 0; ci < 2; ci++) {
+      const pos: number[] = []
+      for (let i = c0; i < Math.min(teeth, c0 + per); i++) {
+        if (i % 2 !== ci) continue
+        const x0 = i * w
+        pos.push(x0, 0, 0, x0 + w / 2, -len, 0, x0 + w, 0, 0)
+      }
+      if (!pos.length) continue
+      const g = new THREE.BufferGeometry()
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      g.computeVertexNormals()
+      cloth.geo(colors[ci], g, a[0], a[1], a[2], ry)
     }
-    if (!pos.length) continue
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-    g.computeVertexNormals()
-    cloth.geo(colors[ci], g, a[0], a[1], a[2], Math.atan2(b[0] - a[0], b[2] - a[2]) - PI / 2)
   }
 }
 
@@ -182,12 +190,15 @@ export function dormer(p: Place, roof: number, wall: number, w: number, h: numbe
   k.geo(wall, triGeo(w, h * 0.55), x, y + h, z + d / 2, 0)
 }
 
-/** 屋脊八角小亭：白八角亭身 + 四面窗（neon）+ 薄荷攒尖 + 金宝顶。y = 屋脊高。返回顶高。 */
-export function cupola(p: Place, wall: number, roof: number, finial: number, r: number, h: number, x: number, y: number, z: number, glass = 0xffe2a8): number {
+/**
+ * 屋脊八角小亭：白八角亭身 + 四面窗（neon）+ 薄荷攒尖 + 金宝顶。y = 屋脊高。返回顶高。
+ * lite（移动档）：不出窗（neon 是全园常驻桶）。
+ */
+export function cupola(p: Place, wall: number, roof: number, finial: number, r: number, h: number, x: number, y: number, z: number, glass = 0xffe2a8, lite = false): number {
   const k = p.k
   k.cyl(wall, r * 1.1, r, 0.3, 8, x, y - 0.1, z, PI / 8)
   k.cyl(wall, r, r, h, 8, x, y + 0.2, z, PI / 8)
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < (lite ? 0 : 4); i++) {
     const a = (i / 4) * TAU
     p.neon.box(glass, r * 0.62, h * 0.55, 0.05, x + Math.sin(a) * (r * 0.93 + 0.02), y + 0.2 + h * 0.5, z + Math.cos(a) * (r * 0.93 + 0.02), a)
   }
@@ -241,7 +252,8 @@ export function colonnade(k: Kit, c: number, x0: number, x1: number, n: number, 
     k.cyl(c, r, r * 0.9, h, 8, x, y0, z)
     k.block(c, r * 2.6, 0.2, r * 2.6, x, y0 + h - 0.2, z)
   }
-  k.box(c, x1 - x0 + r * 3, 0.36, r * 2.4, (x0 + x1) / 2, y0 + h + 0.16, z)
+  // 额枋进深 r × 2（< 0.6 m）：长 > 12 m 的细长件只要次长边 < 0.6 m 就不进远圈代理（core/piece LOD_RULES.farSecond）
+  k.box(c, x1 - x0 + r * 3, 0.36, r * 2, (x0 + x1) / 2, y0 + h + 0.16, z)
   for (let i = 0; i + 1 < n; i++) {
     if (gap.includes(i)) continue
     const a = x0 + i * step

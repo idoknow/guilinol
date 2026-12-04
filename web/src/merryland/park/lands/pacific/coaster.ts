@@ -301,23 +301,27 @@ function drawStation(b: ParkBuild, desk: boolean): void {
   }
   const ry = top + 3.4
   k.box(0x8a6a3a, 24.2, 0.22, 6.6, 0, ry, zt - 1.15)
-  // R4 波利尼西亚长屋：草顶带 aPat thatch 草束纹 + 上叠小草顶（双叠剪影）+ 脊端交叉角梁 + 红燕尾叉旗；
-  // 站台北沿 tapa 橙黑三角纹饰带（在竹编裙板上沿、栏杆下，避开北立面招牌）；桌面档北檐鲨齿流苏（kits/polynesian）。
+  // R4 波利尼西亚长屋：草顶带 aPat thatch 草束纹（两档，0 三角形）。
+  // 桌面档另加：上叠小草顶（双叠剪影）+ 脊端交叉角梁 + 红燕尾叉旗 + 站台北沿 tapa 橙黑三角纹饰带（避开北立面招牌）+
+  // 北檐鲨齿流苏（kits/polynesian）。移动档一件不加：上叠草顶是 ≥ 4 m 体量件会进远圈代理，机位 14（湖滨路北望）
+  // 移动档余量只剩约 0.2k，站房在视野里。
   const th = k.at()
   th.pat = PATTERN_INDEX.thatch
   hip(th, THATCH, 25.4, 7.8, 2.8, 0, ry + 0.1, zt - 1.15)
-  const y2 = ry + 0.1 + 1.6
-  hip(th, 0xa8824a, 21.6, 4.2, 1.5, 0, y2, zt - 1.15)
-  const rx = (21.6 - 4.2) / 2
-  const ryTop = y2 + 1.5
-  for (const e of [-1, 1]) {
-    for (const s of [-1, 1]) bm(k, WOOD, e * rx, ryTop - 0.35, zt - 1.15 + s * 0.55, e * (rx + 0.5), ryTop + 1.05, zt - 1.15 - s * 0.55, 0.12)
-    p.cloth.block(WOOD, 0.06, 2.0, 0.06, e * (rx - 0.6), ryTop - 0.2, zt - 1.15)
-    p.cloth.geo(0xe02a2a, swallowtail(0.8), e * (rx - 0.6), ryTop + 1.75, zt - 1.15, e > 0 ? 0 : Math.PI)
-  }
   k.box(TRIM, 24.4, 0.18, 0.1, 0, ry - 0.08, zt - 4.5)
-  tapaBand(k, [0xe8662a, 0x1c1c1c], 22, 0.3, 0, top - 0.15, zt - 4.12, Math.PI)
-  if (desk) fringe(p.cloth, [0xe8662a, 0xf4efe6], [12.7, ry + 0.1, zt - 5.05], [-12.7, ry + 0.1, zt - 5.05], 44, 0.36)
+  if (desk) {
+    const y2 = ry + 0.1 + 1.6
+    hip(th, 0xa8824a, 21.6, 4.2, 1.5, 0, y2, zt - 1.15)
+    const rx = (21.6 - 4.2) / 2
+    const ryTop = y2 + 1.5
+    for (const e of [-1, 1]) {
+      for (const s of [-1, 1]) bm(k, WOOD, e * rx, ryTop - 0.35, zt - 1.15 + s * 0.55, e * (rx + 0.5), ryTop + 1.05, zt - 1.15 - s * 0.55, 0.12)
+      p.cloth.block(WOOD, 0.06, 2.0, 0.06, e * (rx - 0.6), ryTop - 0.2, zt - 1.15)
+      p.cloth.geo(0xe02a2a, swallowtail(0.8), e * (rx - 0.6), ryTop + 1.75, zt - 1.15, e > 0 ? 0 : Math.PI)
+    }
+    tapaBand(k, [0xe8662a, 0x1c1c1c], 22, 0.3, 0, top - 0.15, zt - 4.12, Math.PI)
+    fringe(p.cloth, [0xe8662a, 0xf4efe6], [12.7, ry + 0.1, zt - 5.05], [-12.7, ry + 0.1, zt - 5.05], 44, 0.36)
+  }
   // 入口台阶（北，上客闸处）/ 出口台阶（东北）：自北侧地面向南上台；台沿栏杆在两处台阶口断开
   // 移动档：台阶改一块斜坡（15 级台阶整组进中圈代理，省 ≈ 330 面）
   for (const [sx, sw] of [[0, 1.8], [7, 1.6]] as const) {
