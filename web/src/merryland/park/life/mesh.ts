@@ -339,7 +339,8 @@ export interface CrowdMaterial {
 
 export function crowdMaterial(toon: ToonSet): CrowdMaterial {
   const lift: THREE.IUniform<number> = { value: 0 }
-  const material = toon.make({ key: 'crowd', uniforms: { uMldCrowdLift: lift } })
+  // clear：贴镜头 / 挡在相机与玩家之间的部分逐片元抖动渐隐（kit.mldClearCut），CPU 不再整人剔除
+  const material = toon.make({ key: 'crowd', uniforms: { uMldCrowdLift: lift }, clear: true })
   const prior = material.userData.mldCrowdLift as THREE.IUniform<number> | undefined
   if (prior) return { material, lift: prior }
   material.userData.mldCrowdLift = lift

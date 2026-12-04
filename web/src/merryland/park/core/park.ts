@@ -24,7 +24,7 @@ import { atmo, env } from '../../../look/time'
 import { sky } from '../../../look/atmosphere'
 import { MLD_BUDGET, MLD_PARK, MLD_PARK_Y, MLD_PLAYER, MLD_SHOTS_PROBE_28, MLD_ZONE_LABEL, returnDoorPoint, yawFacing, type MldZoneId } from '../../contract.ts'
 import { zoneAt } from '../../collision.ts'
-import { CAM_CLEAR, glowScale, releaseTemplates, setKitDetail, setNight, textureBytes, type DisposeCounts } from '../../kit.ts'
+import { CAM_CLEAR, CAM_NEAR_CLEAR_M, glowScale, releaseTemplates, setKitDetail, setNight, textureBytes, type DisposeCounts } from '../../kit.ts'
 import type { MldAtmos, MldFrameDiag, MldLeakReport, MldShotNo } from '../../types.ts'
 import { finishRideLayer } from '../life/rides.ts'
 import { takeSeats } from '../life/seats.ts'
@@ -866,11 +866,12 @@ export function createPark(): ParkScene {
     refreshFar(false)
   }
 
-  // ── 近镜头让镜（R1b-5b）：道具 / 树 / 招牌 / 灯具材质共享 kit.CAM_CLEAR；只在园区主画面 pass 打开 ──
+  // ── 近镜头让镜（R1b-5b）：道具 / 树 / 招牌 / 灯具 / 游客材质共享 kit.CAM_CLEAR；只在园区主画面 pass 打开 ──
+  // 深度项只防近裁面（≤ 1.2 m）；挡在相机与玩家之间的由 mldClearCut 的玩家视锥抖动渐隐（12-04 老板反馈⑤）
   const _clearFwd = new THREE.Vector3()
   const clearOn = () => {
     const p = player.pose()
-    const clearM = Math.min(4.5, player.cameraDistance() - 0.6)
+    const clearM = Math.min(CAM_NEAR_CLEAR_M, player.cameraDistance() - 0.6)
     camera.getWorldDirection(_clearFwd)
     CAM_CLEAR.uMldClearP.value.set(p.x + root.position.x, p.y, p.z + root.position.z, clearM > 0.3 ? 1 : 0)
     CAM_CLEAR.uMldClearF.value.set(_clearFwd.x, _clearFwd.y, _clearFwd.z, Math.max(0.3, clearM))
