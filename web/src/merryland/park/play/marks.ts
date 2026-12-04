@@ -1,0 +1,29 @@
+/**
+ * 小地图「玩法标记」登记表（L0 · 纯数据 · 零 THREE / DOM，Node 单测）。
+ *
+ * 位置全取各玩法自己的选址常量，地图里不写坐标：场地挪了，标记跟着走。
+ * 新玩法 / 额外项目合入时在这里加一行：seal = 该玩法 HUD 牌匾上的印字，位置取入座点或场心。
+ */
+import { SHOOT_SITE } from '../extras/shooting/site.ts'
+import { DRAGON_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
+
+export interface PlayMark {
+  readonly id: string
+  /** 单字印文。 */
+  readonly seal: string
+  readonly x: number
+  readonly z: number
+}
+
+type XZ = readonly [number, number]
+const mark = (id: string, seal: string, [x, z]: XZ): PlayMark => ({ id, seal, x, z })
+
+export const PLAY_MARKS: readonly PlayMark[] = [
+  mark(XIUQIU_SITE.id, '绣', XIUQIU_SITE.court.at),
+  mark(RING_SITE.id, '圈', RING_SITE.counter),
+  mark(DRAGON_SITE.id, '龙', DRAGON_SITE.court.at),
+  mark(RIDDLE_SITE.id, '谜', RIDDLE_SITE.court.at),
+  // 彩车在两站间往返，开园停西站（东站离套圈太近，两枚印会叠）
+  mark(PARADE_SITE.id, '游', PARADE_SITE.stations[0]),
+  mark('extra.shooting', '靶', SHOOT_SITE.counter),
+]

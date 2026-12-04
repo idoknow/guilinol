@@ -39,16 +39,25 @@ const parse = (raw: string | null): Wallet => {
   }
 }
 
-/** 本地钱包：storage 为 null 或读写抛错时只记内存。 */
+/**
+ * 本地钱包：storage 为 null 或读写抛错时只记内存。
+ * 同一页里多个小游戏各建一个实例、共用同一个存储键（还可能有别的标签页），所以每次读写都先取存储里的最新值
+ * 再与本实例内存合并（奖券只增不减，取大；成就取并集），不拿旧内存覆盖别人刚发的奖。
+ */
 export function createLocalLink(storage: StampStorage | null, key: string = MLD_TICKET_STORAGE_KEY): GlolPlayLink {
-  const read = (): Wallet => {
+  const read = (): Wallet | null => {
     try {
-      return parse(storage ? storage.getItem(key) : null)
+      return storage ? parse(storage.getItem(key)) : null
     } catch {
-      return { tickets: 0, ach: [] }
+      return null
     }
   }
-  let mem = read()
+  let mem: Wallet = read() ?? { tickets: 0, ach: [] }
+  const sync = (): Wallet => {
+    const disk = read()
+    if (disk) mem = { tickets: Math.max(mem.tickets, disk.tickets), ach: [...new Set([...disk.ach, ...mem.ach])] }
+    return mem
+  }
   const write = () => {
     try {
       storage?.setItem(key, JSON.stringify(mem))
@@ -58,16 +67,16 @@ export function createLocalLink(storage: StampStorage | null, key: string = MLD_
   }
   return {
     grantTickets(n) {
-      // 写前合并别的标签页的余额（取大，不丢奖）。
-      const disk = read()
-      mem = { tickets: Math.max(mem.tickets, disk.tickets) + Math.max(0, Math.floor(n)), ach: [...new Set([...disk.ach, ...mem.ach])] }
+      const w = sync()
+      mem = { ...w, tickets: w.tickets + Math.max(0, Math.floor(n)) }
       write()
       return mem.tickets
     },
-    balance: () => mem.tickets,
+    balance: () => sync().tickets,
     achievement(id) {
-      if (mem.ach.includes(id)) return false
-      mem = { ...mem, ach: [...mem.ach, id] }
+      const w = sync()
+      if (w.ach.includes(id)) return false
+      mem = { ...w, ach: [...w.ach, id] }
       write()
       return true
     },

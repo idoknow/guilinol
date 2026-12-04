@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { insideObstacle, isWater, walkable, zoneAt } from '../../../collision.ts'
+import { groundSlope } from '../../terrain.ts'
 import { MLD_SITES } from '../../../contract.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
 import { DRAGON, dragonRoute, lobbySpot } from './dragon/rules.ts'
 import { RIDDLE, boardSpot, homeSpot as riddleHome, lanternSpot, riddleWorld } from './riddle/rules.ts'
-import { DRAGON_SITE, RIDDLE_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
+import { PARADE, floatS, homeSpot as paradeHome, paradeCourse, shapeSlots, slotWorld, travelS } from './parade/rules.ts'
+import { DRAGON_SITE, PARADE_SITE, RIDDLE_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
 
 /** 离各设施占地（圆 / 旋转盒）的最近距离。 */
 function siteGap(x, z) {
@@ -241,28 +243,64 @@ function samples(pts, step = 0.25) {
   return pts.length === 1 ? [pts[0]] : out
 }
 
+/** 全园有迷宫的项目都开 flow 时的围合（最坏情形）；两条测试共用。 */
+let planned = null
+function planAll() {
+  planned ??= (async () => {
+    const { legacyQueueId } = await import('../../dress/queue-signs.ts')
+    const { pathEdgeDist, planQueueMazes } = await import('../../dress/queue-maze.ts')
+    const { EXIT_HALF_M, planEnclosures, withEnclosureExits } = await import('../../dress/enclosure.ts')
+    const specs = []
+    for (const l of ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']) {
+      const mod = await import(`../../lands/${l}/spec.ts`)
+      specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
+    }
+    const attractions = specs.flatMap(s => s.attractions)
+    const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+    const paths = getPathQuery()
+    const mazes0 = planQueueMazes(attractions, paths, extra)
+    // 有迷宫的都围（codex 之后给全部 ride 开 flow 的最坏情形）；已有 park/rides/<id>/flow.ts 的按它的覆盖字段规划。
+    const { existsSync, readdirSync } = await import('node:fs')
+    const rides = new URL('../../rides/', import.meta.url)
+    const flows = new Map([...mazes0.keys()].map(id => [id, {}]))
+    for (const id of existsSync(rides) ? readdirSync(rides) : []) {
+      if (existsSync(new URL(`${id}/flow.ts`, rides))) flows.set(id, (await import(new URL(`${id}/flow.ts`, rides).href)).default)
+    }
+    const enc = planEnclosures({ edgeDist: pathEdgeDist(paths), extra, mazes: mazes0, attractions, flows })
+    withEnclosureExits(mazes0, enc)
+    /** 围合各部件折线 + 自身半宽（同下面占位检查）。 */
+    const parts = []
+    for (const [id, e] of enc) {
+      for (const sg of [...e.fence, ...e.corridor]) parts.push({ id, part: 'fence', pts: [sg.a, sg.b], pad: 0 })
+      for (const gt of e.gates) parts.push({ id, part: `gate-${gt.kind}`, pts: [gt.a, gt.b], pad: 0 })
+      parts.push({ id, part: 'queue', pts: e.queue, pad: 0.45 })
+      parts.push({ id, part: 'board', pts: e.board, pad: 0.45 })
+      parts.push({ id, part: 'exit', pts: e.exitPath, pad: EXIT_HALF_M })
+      parts.push({ id, part: 'arch', pts: [e.arch], pad: 0 })
+    }
+    for (const [id, m] of mazes0) if (!enc.has(id)) parts.push({ id, part: 'maze', pts: m.queue, pad: 0.45 })
+    return { enc, mazes0, parts }
+  })()
+  return planned
+}
+
+/** 点到折线距离。 */
+function polyGap(x, z, pts) {
+  if (pts.length === 1) return Math.hypot(x - pts[0][0], z - pts[0][1])
+  let best = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1]
+    const dx = pts[i][0] - ax
+    const dz = pts[i][1] - az
+    const L2 = dx * dx + dz * dz || 1
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L2))
+    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t))
+  }
+  return best
+}
+
 test('场地占位不压乘坐围合：全园有迷宫的项目都开 flow 时，围栏 / 引道 / 闸 / 排队 / 上客路 / 出口通道离占位 ≥ 0.5 m', async () => {
-  const { legacyQueueId } = await import('../../dress/queue-signs.ts')
-  const { pathEdgeDist, planQueueMazes } = await import('../../dress/queue-maze.ts')
-  const { EXIT_HALF_M, planEnclosures, withEnclosureExits } = await import('../../dress/enclosure.ts')
-  const specs = []
-  for (const l of ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']) {
-    const mod = await import(`../../lands/${l}/spec.ts`)
-    specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
-  }
-  const attractions = specs.flatMap(s => s.attractions)
-  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
-  const paths = getPathQuery()
-  const mazes0 = planQueueMazes(attractions, paths, extra)
-  // 有迷宫的都围（codex 之后给全部 ride 开 flow 的最坏情形）；已有 park/rides/<id>/flow.ts 的按它的覆盖字段规划。
-  const { existsSync, readdirSync } = await import('node:fs')
-  const rides = new URL('../../rides/', import.meta.url)
-  const flows = new Map([...mazes0.keys()].map(id => [id, {}]))
-  for (const id of existsSync(rides) ? readdirSync(rides) : []) {
-    if (existsSync(new URL(`${id}/flow.ts`, rides))) flows.set(id, (await import(new URL(`${id}/flow.ts`, rides).href)).default)
-  }
-  const enc = planEnclosures({ edgeDist: pathEdgeDist(paths), extra, mazes: mazes0, attractions, flows })
-  withEnclosureExits(mazes0, enc)
+  const { enc, parts } = await planAll()
   assert.ok(enc.size >= 10, `围合数 ${enc.size}`)
   const claims = gameClaims()
   const KEEP = 0.5
@@ -276,16 +314,7 @@ test('场地占位不压乘坐围合：全园有迷宫的项目都开 flow 时�
       }
     }
   }
-  for (const [id, e] of enc) {
-    for (const s of [...e.fence, ...e.corridor]) check(id, 'fence', [s.a, s.b])
-    for (const gt of e.gates) check(id, `gate-${gt.kind}`, [gt.a, gt.b])
-    check(id, 'queue', e.queue, 0.45)
-    check(id, 'board', e.board, 0.45)
-    check(id, 'exit', e.exitPath, EXIT_HALF_M)
-    check(id, 'arch', [e.arch])
-  }
-  // 迷宫折线（没被围合覆盖的项目也算）
-  for (const [id, m] of mazes0) if (!enc.has(id)) check(id, 'maze', m.queue, 0.45)
+  for (const p of parts) check(p.id, p.part, p.pts, p.pad)
   assert.deepEqual(bad, [])
 })
 
@@ -294,4 +323,76 @@ test('场地占位不压园区彩蛋（钟楼 / 锦鲤台 / 印台），留 ≥ 
   const spots = [EGG_SPOTS.clock, EGG_SPOTS.koi, ...EGG_SPOTS.seals]
   const claims = gameClaims()
   for (const s of spots) assert.ok(claimGap(s.x, s.z, claims) >= 3, `彩蛋 (${s.x}, ${s.z})`)
+})
+
+test('梦幻巡游：两趟彩车车身、各阵 12 圈、两站大厅都在可走平地上，不下水、离围合 ≥ 0.5 m、不压别的场子；停车位占位罩得住彩车与大厅', async () => {
+  const S = PARADE_SITE
+  for (const [x, z] of S.stations) assert.equal(zoneAt(x, z), S.land)
+  const { parts } = await planAll()
+  const others = gameClaims().filter(c => !c.label.startsWith('claim-parade'))
+  const bad = []
+  const look = (what, x, z, r) => {
+    if (bad.length > 12) return
+    if (!walkable(x, z, r) || isWater(x, z)) bad.push(`${what} 不可走 (${x.toFixed(1)}, ${z.toFixed(1)})`)
+    // 彩车不随坡俯仰、圈是平环：整条线只走平地
+    if (groundSlope(x, z) > 0.04) bad.push(`${what} 在坡上 ${groundSlope(x, z).toFixed(2)} (${x.toFixed(1)}, ${z.toFixed(1)})`)
+    for (const p of parts) {
+      const g = polyGap(x, z, p.pts) - p.pad - r
+      if (g < 0.5) {
+        bad.push(`${what} 距 ${p.id}.${p.part} ${g.toFixed(2)} m (${x.toFixed(1)}, ${z.toFixed(1)})`)
+        break
+      }
+    }
+    const og = claimGap(x, z, others) - r
+    if (og < 0.5) bad.push(`${what} 压别的场子 ${og.toFixed(2)} m`)
+  }
+  const bays = S.bays.map(b => ({ kind: 'box', ...b }))
+  const bay = (x, z, r) => -claimGap(x, z, bays) - r
+  for (const dir of [0, 1]) {
+    const c = paradeCourse(S.raw, S.stations[0], S.stations[1], dir)
+    assert.ok(Math.hypot(c.route.at(c.from).x - S.stations[dir][0], c.route.at(c.from).z - S.stations[dir][1]) < 0.6, '出发站在折线上')
+    assert.ok(c.to - c.from > 22 && c.to - c.from < 70, `一趟 ${(c.to - c.from).toFixed(1)} m`)
+    // 车身：每 0.25 秒九个点
+    for (let t = 0; t <= travelS() + 1e-9; t += 0.25) {
+      const p = c.route.at(floatS(c, t))
+      for (const a of [-PARADE.floatHL, 0, PARADE.floatHL])
+        for (const b of [-PARADE.floatHW, 0, PARADE.floatHW]) look(`车 ${dir}:${t.toFixed(2)}`, p.x + p.hx * a + p.hz * b, p.z + p.hz * a - p.hx * b, 0.2)
+    }
+    // 每阵 12 圈，亮圈到换阵全程
+    PARADE.formations.forEach((shape, k) => {
+      const t0 = PARADE.leadS + k * (PARADE.runS + PARADE.holdS)
+      for (let t = t0; t <= t0 + PARADE.runS + PARADE.holdS + 1e-9; t += 0.5) {
+        const sf = floatS(c, t)
+        for (const l of shapeSlots(shape, PARADE.maxSlots)) {
+          const w = slotWorld(c, sf, l)
+          look(`${shape} ${dir}:${t.toFixed(1)}`, w.x, w.z, 0.35)
+        }
+      }
+    })
+    // 到站原地调头：车角扫过的圆也得空着
+    const st = c.route.at(c.from)
+    const sweep = Math.hypot(PARADE.floatHL, PARADE.floatHW)
+    for (let a = 0; a < 24; a++) look(`调头 ${dir}:${a}`, st.x + Math.sin((a / 24) * 2 * Math.PI) * sweep, st.z + Math.cos((a / 24) * 2 * Math.PI) * sweep, 0.2)
+    // 两站：大厅 12 位 + 车身都在本站停车位占位里
+    for (const [sf, home] of [
+      [c.from, true],
+      [c.to, false],
+    ]) {
+      const p = c.route.at(sf)
+      for (const a of [-PARADE.floatHL, PARADE.floatHL])
+        for (const b of [-PARADE.floatHW, PARADE.floatHW]) {
+          const g = bay(p.x + p.hx * a + p.hz * b, p.z + p.hz * a - p.hx * b, 0.2)
+          if (g < 0) bad.push(`车角出停车位 ${g.toFixed(2)} m`)
+        }
+      if (!home) continue
+      for (let i = 0; i < PARADE.maxSlots; i++) {
+        const h = paradeHome(c, i)
+        look(`大厅 ${dir}:${i}`, h.x, h.z, 0.4)
+        const g = bay(h.x, h.z, PARADE.slotR)
+        if (g < 0) bad.push(`大厅 ${dir}:${i} 出停车位 ${g.toFixed(2)} m`)
+        if (siteGap(h.x, h.z) < 1.5) bad.push(`大厅 ${dir}:${i} 离设施 ${siteGap(h.x, h.z).toFixed(2)} m`)
+      }
+    }
+  }
+  assert.deepEqual(bad, [])
 })
