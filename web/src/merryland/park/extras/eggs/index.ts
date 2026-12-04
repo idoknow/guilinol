@@ -4,8 +4,10 @@
  *   1 吉祥物偶遇   皮索在园路巡游，走近 F 击掌、再 F 合影（mascot.ts）
  *   2 钟楼整点     园区时钟整点敲钟、机关小人滑出转圈；楼脚 F 自己敲一下（clock.ts）
  *   3 锦鲤喂食     中华区湖岸小木台，投食机前 F 抛鱼食，锦鲤聚过来抢食（koi.ts）
+ *   4 夜场烟花     夜深时中央湖心每 14 秒放一轮，加色点精灵 +1 DC、0 △，白天不画（fireworks.ts）
  *
- * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；点位与规则见 logic.ts / PLAN.md。
+ * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）。
+ * 点位与规则见 logic.ts / PLAN.md。
  */
 import * as THREE from 'three'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
@@ -13,7 +15,8 @@ import { Batch } from './batch.ts'
 import { createMascotEgg, type EggPlayer } from './mascot.ts'
 import { createClockEgg } from './clock.ts'
 import { createKoiEgg } from './koi.ts'
-import { CHIME, EGG_SHOW_M, EGG_SPOTS, REACH_M, faceYaw } from './logic.ts'
+import { createFireworksEgg } from './fireworks.ts'
+import { CHIME, EGG_SHOW_M, EGG_SPOTS, FIREWORK, REACH_M, faceYaw } from './logic.ts'
 import { env } from '../../../../look/time'
 
 const verify = (() => {
@@ -55,6 +58,10 @@ function mount(ctx: ModCtx): ModInstance {
 
   const mesh = batch.build(geo => ctx.toon.slot('toon', geo))
   group.add(mesh)
+  const fw = createFireworksEgg({ ...EGG_SPOTS.fireworks, tier })
+  group.add(fw.points)
+  /** 本夜是否报过烟花（天亮清零）。 */
+  let fwTold = false
 
   const near = (x: number, z: number, r: number) => Math.hypot(player.x - x, player.z - z) <= r
   let elapsed = 0
@@ -97,6 +104,12 @@ function mount(ctx: ModCtx): ModInstance {
       clock.step(dt, env.hour, near(clock.x, clock.z, showM))
       if (!wasChiming && clock.chiming && near(clock.x, clock.z, CHIME.toastM)) say(`钟楼报时 · ${Math.floor(((env.hour % 24) + 24) % 24)} 点`)
       koi.step(dt, near(koi.x, koi.z, showM))
+      const fwDist = Math.hypot(player.x - EGG_SPOTS.fireworks.x, player.z - EGG_SPOTS.fireworks.z)
+      if (fw.step(dt, env.night, fwDist) && !fwTold) {
+        fwTold = true
+        say('夜场烟花开始了 · 抬头看中央湖')
+      }
+      if (env.night < FIREWORK.night) fwTold = false
       batch.flush()
     },
     takeToast() {
@@ -107,10 +120,13 @@ function mount(ctx: ModCtx): ModInstance {
       mascot.reset()
       clock.reset()
       koi.reset()
+      fw.reset()
+      fwTold = false
       batch.flush()
     },
     dispose() {
       batch.dispose()
+      fw.dispose()
       if (verify) delete (globalThis as Record<string, unknown>).__mldEggs
     },
   }
@@ -122,6 +138,7 @@ function mount(ctx: ModCtx): ModInstance {
         mascot: { ...mascot.pos, mode: mascot.brain.mode },
         clock: { chiming: clock.chiming, tri: clock.triangles },
         koi: { feeding: koi.feeding, tri: koi.triangles },
+        fireworks: { active: fw.active, visible: fw.points.visible, t: fw.volleyT, night: env.night },
         tri: batch.triangles,
         elapsed,
       }),
@@ -135,6 +152,25 @@ function mount(ctx: ModCtx): ModInstance {
       },
       chime: (h = 9) => clock.chime(h),
       feed: () => koi.feed(),
+      fire: () => fw.fire(),
+      /** 远眺机位：离 name 彩蛋约 dist 米的园路点里挑一个，面朝它，返回 [x, z, yaw]。 */
+      vantage(name: 'fireworks' | 'clock' | 'koi', dist = 60) {
+        const t = name === 'fireworks' ? EGG_SPOTS.fireworks : name === 'clock' ? clock : koi
+        let best: [number, number, number] | null = null
+        let bestErr = Infinity
+        for (let k = 0; k < 32 && ctx.paths; k++) {
+          const a = (k / 32) * Math.PI * 2
+          const hit = ctx.paths.nearest(t.x + Math.sin(a) * dist, t.z + Math.cos(a) * dist, 20)
+          if (!hit) continue
+          const p = ctx.paths.pointAt(hit.edge, hit.s)
+          const err = Math.abs(Math.hypot(p.x - t.x, p.z - t.z) - dist)
+          if (err < bestErr) {
+            bestErr = err
+            best = [p.x, p.z, Math.atan2(p.x - t.x, p.z - t.z)]
+          }
+        }
+        return best
+      },
       /** 固定机位俯仰 / 吊臂（下一次移动即解除）。 */
       aim(pitch: number, boom = 4.5) {
         ;(ctx.player as unknown as { setShot?: (b: number, p: number) => void }).setShot?.(boom, pitch)
