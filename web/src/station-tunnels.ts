@@ -9,7 +9,10 @@ export const tunnelLiningMaterial=new THREE.MeshStandardMaterial({side:THREE.Dou
 export const tunnelLightMaterial=new THREE.MeshBasicMaterial({side:THREE.DoubleSide,vertexColors:true})
 
 type Point=[number,number,number]
-export type Tunnel={plainConcrete?:boolean,crossfall?:number[],stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
+// The landing survey uses world coordinates. Adjacent chords share the
+// collision surface and one chord draws the replacement pavement.
+type CrossingFloor={ring:[number,number][],faces:Point[][],draw:boolean}
+export type Tunnel={crossingFloor?:CrossingFloor,plainConcrete?:boolean,crossfall?:number[],stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
 
 function frame(tunnel:Tunnel){
   const [start,end]=tunnel.portals, ux=(end[0]-start[0])/tunnel.length,uz=(end[2]-start[2])/tunnel.length
@@ -48,21 +51,30 @@ function footprintPlanes(ring:[number,number][]){
   })
 }
 
+function surveyedHeight(faces:Point[][],x:number,z:number,edgeToleranceM:number){
+  for(const [a,b,c] of faces){
+    const dx=x-a[0],dz=z-a[2],ux=b[0]-a[0],uz=b[2]-a[2],vx=c[0]-a[0],vz=c[2]-a[2]
+    const det=ux*vz-uz*vx
+    if(Math.abs(det)<1e-9)continue
+    const u=(dx*vz-dz*vx)/det,v=(ux*dz-uz*dx)/det
+    // Rendered vertices are Float32. Compare signed edge distances in metres
+    // so even narrow triangles at native pavement ties include their rim.
+    const tolerance=edgeToleranceM/Math.abs(det)
+    if(u>=-1e-7-tolerance*Math.hypot(vx,vz) && v>=-1e-7-tolerance*Math.hypot(ux,uz) &&
+      1-u-v>=-1e-7-tolerance*Math.hypot(ux-vx,uz-vz))return a[1]+u*(b[1]-a[1])+v*(c[1]-a[1])
+  }
+}
+
 export function floorLevel(tunnel:Tunnel,x:number,z:number,edgeToleranceM=0){
+  if(tunnel.crossingFloor){
+    const y=surveyedHeight(tunnel.crossingFloor.faces,x,z,edgeToleranceM)
+    if(y!==undefined)return y
+  }
   for(const [end,joint] of (tunnel.joints??[]).entries()){
     const p=tunnel.portals[end]
     if(Math.abs(p[0]-x)>32 || Math.abs(p[2]-z)>32)continue
-    for(const [a,b,c] of joint?.faces??[]){
-      const dx=x-a[0],dz=z-a[2],ux=b[0]-a[0],uz=b[2]-a[2],vx=c[0]-a[0],vz=c[2]-a[2]
-      const det=ux*vz-uz*vx
-      if(Math.abs(det)<1e-9)continue
-      const u=(dx*vz-dz*vx)/det,v=(ux*dz-uz*dx)/det
-      // Rendered vertices are Float32. Compare signed edge distances in metres
-      // so even narrow triangles at native pavement ties include their rim.
-      const tolerance=edgeToleranceM/Math.abs(det)
-      if(u>=-1e-7-tolerance*Math.hypot(vx,vz) && v>=-1e-7-tolerance*Math.hypot(ux,uz) &&
-        1-u-v>=-1e-7-tolerance*Math.hypot(ux-vx,uz-vz))return a[1]+u*(b[1]-a[1])+v*(c[1]-a[1])
-    }
+    const level=surveyedHeight(joint?.faces??[],x,z,edgeToleranceM)
+    if(level!==undefined)return level
   }
   if(tunnel.footprint&&!tunnel.footprint.some(tri=>footprintPlanes(tri).every(plane=>plane(x,z)>=-.000001)))return
   const axes=frame(tunnel), station=axes.station(x,z)
@@ -139,6 +151,7 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
   for(const tunnel of tunnels){
     const [start,end]=tunnel.portals,pad=tunnel.halfWidth+1
     if(Math.max(start[0],end[0])+pad<tile.x||Math.min(start[0],end[0])-pad>tile.x+256||Math.max(start[2],end[2])+pad<tile.z||Math.min(start[2],end[2])-pad>tile.z+256)continue
+    const floorStart=parts.floor.length
     const concreteStarts=concreteParts.map(key=>parts[key].length)
     const axes=frame(tunnel),width=tunnel.halfWidth,head=tunnel.clearance
     function local(s:number,d:number,y:number){const p=axes.point(s,d,y);p[0]-=tile.x;p[2]-=tile.z;return p}
@@ -292,6 +305,26 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
       for(const [s,y] of [[a,ay]])if(first>0&&Math.abs(s-first)<1e-6||last>0&&Math.abs(s-tunnel.length+last)<1e-6){
         const l=local(s,-width,y+head),r=local(s,width,y+head)
         quad([l,r,[r[0],Math.max(r[1]+.16,groundY(r)),r[2]],[l[0],Math.max(l[1]+.16,groundY(l)),l[2]]],'portal')
+      }
+    }
+    const crossing=tunnel.crossingFloor
+    if(crossing){
+      // Replace the clipped landing and carriageway triangles with the common
+      // surveyed road surface. Keep the original pavement beyond its boundary.
+      const planes=footprintPlanes(crossing.ring)
+      const localFloor=parts.floor.splice(floorStart)
+      for(let i=0;i<localFloor.length;i+=9){
+        let inside=[0,3,6].map(k=>localFloor.slice(i+k,i+k+3) as Point)
+        for(const side of planes){
+          const test=(p:Point)=>side(tile.x+p[0],tile.z+p[2])
+          fan(clip(inside,p=>-test(p)),parts.floor)
+          inside=clip(inside,test)
+          if(!inside.length)break
+        }
+      }
+      if(crossing.draw)for(const face of crossing.faces){
+        const local=face.map(([x,y,z]):Point=>[x-tile.x,y,z-tile.z])
+        fan(limits.reduce((poly,plane)=>clip(poly,plane),local),parts.floor)
       }
     }
     if(tunnel.plainConcrete){
