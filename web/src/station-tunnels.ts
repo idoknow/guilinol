@@ -9,7 +9,7 @@ export const tunnelLiningMaterial=new THREE.MeshStandardMaterial({side:THREE.Dou
 export const tunnelLightMaterial=new THREE.MeshBasicMaterial({side:THREE.DoubleSide,vertexColors:true})
 
 type Point=[number,number,number]
-export type Tunnel={stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
+export type Tunnel={plainConcrete?:boolean,stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
 
 function frame(tunnel:Tunnel){
   const [start,end]=tunnel.portals, ux=(end[0]-start[0])/tunnel.length,uz=(end[2]-start[2])/tunnel.length
@@ -122,6 +122,8 @@ function fan(poly:Point[],out:number[]){for(let at=2;at<poly.length;at++)out.pus
 
 export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunnel[],panels:CrossingPanel[]=[]){
   const parts={floor:[] as number[],panelBase:[] as number[],interior:[] as number[],portal:[] as number[],band:[] as number[],lamp:[] as number[],lane:[] as number[],ceiling:[] as number[]}
+  const concreteRanges:Partial<Record<keyof typeof parts,[number,number][]>>={}
+  const concreteParts=['interior','portal','ceiling'] as const
   const cuts:{planes:Plane[],roof?:(point:Point)=>number}[]=[]
   const limits:Plane[]=[p=>p[0],p=>256-p[0],p=>p[2],p=>256-p[2]]
   const heights=ground.getAttribute('position'), cells=ground.parameters.widthSegments
@@ -134,6 +136,7 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
   for(const tunnel of tunnels){
     const [start,end]=tunnel.portals,pad=tunnel.halfWidth+1
     if(Math.max(start[0],end[0])+pad<tile.x||Math.min(start[0],end[0])-pad>tile.x+256||Math.max(start[2],end[2])+pad<tile.z||Math.min(start[2],end[2])-pad>tile.z+256)continue
+    const concreteStarts=concreteParts.map(key=>parts[key].length)
     const axes=frame(tunnel),width=tunnel.halfWidth,head=tunnel.clearance
     function local(s:number,d:number,y:number){const p=axes.point(s,d,y);p[0]-=tile.x;p[2]-=tile.z;return p}
     const station=(p:Point)=>axes.station(p[0]+tile.x,p[2]+tile.z),side=(p:Point)=>axes.lateral(p[0]+tile.x,p[2]+tile.z)
@@ -274,7 +277,7 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
         quad([al,bl,leftB,leftA],open?'portal':'interior');quad([br,ar,rightA,rightB],open?'portal':'interior')
       }
       if(!open)quad([top(al),top(bl),top(br),top(ar)],'ceiling')
-      if(!open){
+      if(!open&&!tunnel.plainConcrete){
         // 青绿 glazed-tile dado, warm lamp strips and a dashed centre line (IDOK-165 visual pass)
         const inset=width-.04
         quad([local(a,-inset,ay),local(b,-inset,by),local(b,-inset,by+1.3),local(a,-inset,ay+1.3)],'band')
@@ -286,6 +289,13 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
         const l=local(s,-width,y+head),r=local(s,width,y+head)
         quad([l,r,[r[0],Math.max(r[1]+.16,groundY(r)),r[2]],[l[0],Math.max(l[1]+.16,groundY(l)),l[2]]],'portal')
       }
+    }
+    if(tunnel.plainConcrete){
+      concreteParts.forEach((key,part)=>{
+        if(parts[key].length>concreteStarts[part]){
+          (concreteRanges[key]??=[]).push([concreteStarts[part],parts[key].length])
+        }
+      })
     }
   }
   if(!parts.floor.length)return null
@@ -359,10 +369,14 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
   function batch(keys:(keyof typeof parts)[],material:THREE.Material,kind:string){
     const positions:number[]=[],colors:number[]=[]
     for(const key of keys){
-      const color=new THREE.Color(palette[key])
+      const color=new THREE.Color(palette[key]),concrete=new THREE.Color(0x969696)
+      const ranges=concreteRanges[key]??[]
+      let range=0
       for(let i=0;i<parts[key].length;i+=3){
         positions.push(parts[key][i],parts[key][i+1],parts[key][i+2])
-        colors.push(color.r,color.g,color.b)
+        if(range<ranges.length && i>=ranges[range][1])range++
+        const faceColor=range<ranges.length && i>=ranges[range][0]?concrete:color
+        colors.push(faceColor.r,faceColor.g,faceColor.b)
       }
     }
     const result=mesh(positions,material,kind)

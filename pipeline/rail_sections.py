@@ -219,6 +219,8 @@ def road_profiles(section, ways, widths):
             ],
         )
         local["turningAprons"] = road.get("turningAprons", [])
+        if road.get("plainConcrete"):
+            local["plainConcrete"] = True
         if "pavedChords" in road:
             native = set(zip(local["nodes"], local["nodes"][1:]))
             paved = {tuple(pair) for pair in road["pavedChords"]}
