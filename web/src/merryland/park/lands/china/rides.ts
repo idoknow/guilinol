@@ -348,14 +348,32 @@ export function carousel(b: ParkBuild): void {
       r.cyl(GOLD, 0.032, 0.032, SWEEP_Y - DECK - 0.16, 4, Math.sin(h.a) * h.r + fx * 0.14, DECK + 0.16, Math.cos(h.a) * h.r + fz * 0.14, PI / 4, 0, 0, true)
     }
   })
+  // 木马（局部 +x = 前进方向）：腾跃姿，金鬃金尾、朱红鞍鞯金边；桌面加胸臀、双耳、四腿分开，移动保留六块 + 鬃尾
   const horseGeo = dynamicGeo(h => {
     const W = 0xf6f2ea
-    h.box(W, 1.2, 0.46, 0.34, 0, 0, 0)
-    h.box(W, 0.3, 0.64, 0.26, 0.5, 0.34, 0, 0, 0, -0.42)
-    h.box(W, 0.52, 0.24, 0.22, 0.8, 0.66, 0, 0, 0, -0.28)
-    h.box(W, 0.1, 0.66, 0.28, 0.44, -0.42, 0, 0, 0, 0.55)
-    h.box(W, 0.1, 0.66, 0.28, -0.44, -0.42, 0, 0, 0, -0.5)
-    h.box(0xd8452f, 0.46, 0.1, 0.42, -0.1, 0.27, 0)
+    const MANE = 0xe0b04a
+    const SADDLE = 0xd8452f
+    h.box(W, 1.12, 0.44, 0.34, 0, 0, 0)
+    h.box(W, 0.3, 0.64, 0.26, 0.52, 0.34, 0, 0, 0, -0.5)
+    h.box(W, 0.5, 0.24, 0.22, 0.82, 0.66, 0, 0, 0, -0.32)
+    h.box(MANE, 0.09, 0.66, 0.07, 0.42, 0.43, 0, 0, 0, -0.5)
+    h.box(MANE, 0.08, 0.5, 0.08, -0.66, -0.07, 0, 0, 0, -0.46)
+    h.box(SADDLE, 0.46, 0.1, 0.42, -0.1, 0.27, 0)
+    if (D) {
+      h.box(W, 0.34, 0.4, 0.32, 0.5, 0.05, 0, 0, 0, -0.25)
+      h.box(W, 0.34, 0.4, 0.33, -0.48, 0.03, 0, 0, 0, 0.2)
+      for (const z of [-0.06, 0.06]) h.box(W, 0.06, 0.14, 0.05, 0.72, 0.84, z, 0, 0, -0.2)
+      // 前腿：一前伸、一回勾；后腿：一后蹬、一收
+      h.box(W, 0.1, 0.53, 0.11, 0.62, -0.28, 0.09, 0, 0, 0.85)
+      h.box(W, 0.1, 0.48, 0.11, 0.55, -0.32, -0.09, 0, 0, 0.57)
+      h.box(W, 0.11, 0.57, 0.12, -0.59, -0.33, 0.09, 0, 0, -0.72)
+      h.box(W, 0.11, 0.54, 0.12, -0.52, -0.37, -0.09, 0, 0, -0.38)
+      h.box(SADDLE, 0.4, 0.26, 0.36, -0.1, 0.11, 0)
+      h.box(GOLD, 0.42, 0.04, 0.37, -0.1, -0.03, 0)
+    } else {
+      h.box(W, 0.1, 0.66, 0.28, 0.44, -0.42, 0, 0, 0, 0.55)
+      h.box(W, 0.1, 0.66, 0.28, -0.44, -0.42, 0, 0, 0, -0.5)
+    }
   })
   const rig = rigAt(b, p, 'mld-china-carousel')
   const turn = new THREE.Group()
@@ -389,7 +407,8 @@ export function carousel(b: ParkBuild): void {
     turn.rotation.y = carouselState(t).angle
   })
 
-  // 第一视角：外圈第 1 匹马鞍上（眼 = 鞍面 + 0.75，随转盘 + 起伏），朝前进方向
+  // 第一视角：外圈第 1 匹马鞍上（眼 = 鞍面 + 0.75，随转盘 + 起伏），朝前进方向。
+  // 眼在马脊中线上（不外偏，C 环绕看自己时人骑正在鞍上），鞍心后 0.06；金杆在眼前 0.3 m，手扶的位置。
   const i0 = horses.findIndex(h => h.r === rings[rings.length - 1][0])
   const h0 = horses[i0]
   registerSeat(b, 'china.carousel', (t, seat, fwd) => {
@@ -398,7 +417,7 @@ export function carousel(b: ParkBuild): void {
     const c = Math.cos(A)
     const sn = Math.sin(A)
     const y = HORSE_Y + CAROUSEL_RIG.bobA * Math.sin(st.crank + (i0 % 2 ? PI : 0)) + 0.32 + 0.75
-    const r = h0.r + 0.13
+    const r = h0.r
     seat.set(p.x + r * sn - 0.16 * c, p.y + y, p.z + r * c + 0.16 * sn)
     fwd.set(c, -0.12, -sn)
     return true
