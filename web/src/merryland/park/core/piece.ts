@@ -282,11 +282,37 @@ export interface PieceMaterials {
   readonly caster: THREE.Material
 }
 
+/**
+ * R4 预算收尾：附加 pass 让位第 4 级（pass-yield peakAt）时，每簇阴影代理只画最大的这一截（三角形上限）。
+ * 代理几何按「峰值截 + 其余」排好，第 4 级只改 drawRange，不重建、不加 DC；其余档照画全量中圈子集。
+ */
+export const CASTER_PEAK_TRIS = 2000
+
+/** 阴影代理件序：先按中圈子集原序（大件在前）贪心取 CASTER_PEAK_TRIS 内的件，再接其余；verts = 峰值截的顶点数。 */
+export function casterOrder(src: readonly RoutedPart[]): { list: RoutedPart[]; verts: number } {
+  const head: RoutedPart[] = []
+  const rest: RoutedPart[] = []
+  let tris = 0
+  let verts = 0
+  for (const p of src) {
+    const v = p.verts * sides(p, true)
+    if (tris + v / 3 > CASTER_PEAK_TRIS && head.length) {
+      rest.push(p)
+      continue
+    }
+    head.push(p)
+    tris += v / 3
+    verts += v
+  }
+  return { list: head.concat(rest), verts }
+}
+
 function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJob {
   // cutout 槽 = toon 槽 + DoubleSide：布料烘成正反两面并进同一 toon 网格，光照 / 描边 / 阴影覆盖与双面材质等价，近圈每簇 1 DC。
   const sg = yield* flattenParts(g.parts, { flipCloth: true })
   // 阴影代理 = 中圈子集（网格簇无中圈，取其细高件远圈子集）。
-  const kg = casters ? yield* flattenParts(g.cell ? g.far : g.mid, { positionOnly: true, flipCloth: true }) : null
+  const ko = casters ? casterOrder(g.cell ? g.far : g.mid) : null
+  const kg = ko ? yield* flattenParts(ko.list, { positionOnly: true, flipCloth: true }) : null
   const group = new THREE.Group()
   group.name = `${g.key}:near`
   let dc = 0
@@ -303,6 +329,7 @@ function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJo
     m.castShadow = true
     m.layers.set(CASTER_LAYER)
     m.userData.mldCaster = true
+    m.userData.mldCasterPeak = ko?.verts ?? 0
     group.add(m)
   }
   const res: MountedPiece = { object: group, animators: [], cost: { drawCalls: dc, triangles: g.nearTris } }
@@ -342,11 +369,14 @@ export function groupRings(g: PartGroup): LodRing[] {
 }
 
 /** 阴影代理：近圈件里的 CASTER_LAYER 网格（流式器 applyRingFlags 会把整棵树开回 layer 0，这里每次构建后复位）。 */
-export function pinCasterLayers(root: THREE.Object3D, cast: boolean): void {
+export function pinCasterLayers(root: THREE.Object3D, cast: boolean, peak = false): void {
   root.traverse(o => {
     if (!o.userData.mldCaster) return
     o.layers.set(CASTER_LAYER)
     o.castShadow = cast
+    // 让位第 4 级：只画峰值截（casterOrder）；其余档恢复全量
+    const n = o.userData.mldCasterPeak
+    if (typeof n === 'number' && n > 0) (o as THREE.Mesh).geometry.setDrawRange(0, peak ? n : Infinity)
   })
 }
 

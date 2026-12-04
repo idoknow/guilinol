@@ -540,7 +540,9 @@ export function createPark(): ParkScene {
     speed,
   })
 
-  const fixCasters = () => pinCasterLayers(streamRoot, desktop)
+  /** 让位第 4 级（pass-yield peakAt）：簇阴影代理只画峰值截（piece.ts CASTER_PEAK_TRIS）。 */
+  let casterPeak = false
+  const fixCasters = () => pinCasterLayers(streamRoot, desktop, casterPeak)
 
   // R1b-5b：远圈视锥压缩（相机背后 / 两侧外的远簇不进索引；左右 + 近裁面三面判定、球外扩 FAR_CULL_PAD_M）
   const farBounds = new Map(groups.map(g => [g.key, { x: g.cx, z: g.cz, r: Math.hypot(g.radius, FAR_CULL_HALF_H) + FAR_CULL_PAD_M }]))
@@ -581,6 +583,10 @@ export function createPark(): ParkScene {
     Object.assign(yieldState, createYieldState())
     shadowReach = SHADOW_REACH
     crowd.setPeak(false)
+    if (casterPeak) {
+      casterPeak = false
+      fixCasters()
+    }
   }
   /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。传送 / 机位是画面断点，让位档从全量重新判定。 */
   const settleNow = () => {
@@ -872,6 +878,11 @@ export function createPark(): ParkScene {
     if (!changed) return
     // 第 4 级：附加 pass 已让到底仍超线 → 收主画面峰值项（人群峰值上限：不画带骨骼 NPC、近圈名额封顶）
     crowd.setPeak(peakAt(yieldState.stage))
+    if (casterPeak !== peakAt(yieldState.stage)) {
+      casterPeak = peakAt(yieldState.stage)
+      fixCasters()
+      shadowDirty = true
+    }
     const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
     if (reach !== shadowReach) {
       shadowReach = reach
