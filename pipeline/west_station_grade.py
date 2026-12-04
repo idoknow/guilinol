@@ -51,4 +51,43 @@ def pave(output, manifest, palette):
     corners = [(-21,30),(21,30),(21,122),(-21,122)]
     plaza = Polygon([(CENTER[0]+COS*across+SIN*along,CENTER[1]-SIN*across+COS*along)
                      for across,along in corners])
-    return bake_footprints(output,manifest,palette,STRtree([plaza]),sidewalk=True)
+    count = bake_footprints(output,manifest,palette,STRtree([plaza]),sidewalk=True)
+    fit_walk_surface(output,manifest)
+    return count
+
+
+def fit_walk_surface(output, manifest):
+    import gzip
+    import json
+    import struct
+    from landmarks.world_surface import Surface
+    from seam_streets import Streets
+
+    streets = Streets(Surface(output,manifest))
+    contacts = np.array([streets.at(*position)[0] for position in ROAD_CONTACTS])
+    for tile in manifest['chunks']:
+        east,south = tile['x'], tile['z']
+        if east not in (-3840,-3584) or south not in (-8704,-8448):
+            continue
+        file = output/tile['file']
+        payload = gzip.decompress(file.read_bytes())
+        vertices,indices,length = struct.unpack_from('<3I',payload,4)
+        offset = 16924+9*vertices+4*indices
+        data = json.loads(payload[offset:offset+length])
+        controls = data[1][5]
+        if not controls:
+            continue
+        base,values = controls
+        knots = (np.array(values).reshape(35,35)+base)/1000
+        xx,zz = np.meshgrid(east+(np.arange(35)-1)*8,south+(np.arange(35)-1)*8)
+        _,along = frame(xx,zz)
+        weight = np.clip((116-along)/16,0,1)
+        target = shape(xx,zz,knots,contacts)
+        fitted = np.rint((knots+weight*np.minimum(0,target-knots))*1000).astype(int)-base
+        if np.array_equal(fitted.ravel(),values):
+            continue
+        controls[1] = fitted.ravel().tolist()
+        encoded = json.dumps(data,separators=(',',':')).encode()
+        file.write_bytes(gzip.compress(payload[:12]+struct.pack('<I',len(encoded))+payload[16:offset]
+                                       +encoded+payload[offset+length:],mtime=0))
+        tile['bytes'] = file.stat().st_size
