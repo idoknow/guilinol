@@ -540,6 +540,15 @@ export function createPark(): ParkScene {
     speed,
   })
 
+  /**
+   * 让位第 4 级：玩家黑描边壳（GLOL creator-*-outline，与身体同面数约 5k △ + 1 DC）不画。
+   * 只有桌面档跑让位，桌面档描边默认开（GLOL_PEOPLE_BUDGET.desktop.playerOutline）。
+   */
+  let outlinePeak = false
+  const setPlayerOutline = (on: boolean) =>
+    player.avatar.traverse(o => {
+      if (o.name === 'creator-body-outline' || o.name === 'creator-outline') o.visible = on
+    })
   /** 让位第 4 级（pass-yield peakAt）：簇阴影代理只画峰值截（piece.ts CASTER_PEAK_TRIS）。 */
   let casterPeak = false
   const fixCasters = () => pinCasterLayers(streamRoot, desktop, casterPeak)
@@ -583,6 +592,10 @@ export function createPark(): ParkScene {
     Object.assign(yieldState, createYieldState())
     shadowReach = SHADOW_REACH
     crowd.setPeak(false)
+    if (outlinePeak) {
+      outlinePeak = false
+      setPlayerOutline(true)
+    }
     if (casterPeak) {
       casterPeak = false
       fixCasters()
@@ -878,6 +891,10 @@ export function createPark(): ParkScene {
     if (!changed) return
     // 第 4 级：附加 pass 已让到底仍超线 → 收主画面峰值项（人群峰值上限：不画带骨骼 NPC、近圈名额封顶）
     crowd.setPeak(peakAt(yieldState.stage))
+    if (outlinePeak !== peakAt(yieldState.stage)) {
+      outlinePeak = peakAt(yieldState.stage)
+      setPlayerOutline(!outlinePeak)
+    }
     if (casterPeak !== peakAt(yieldState.stage)) {
       casterPeak = peakAt(yieldState.stage)
       fixCasters()
