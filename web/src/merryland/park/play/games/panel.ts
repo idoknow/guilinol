@@ -4,6 +4,7 @@
  * - 匾挂左上区名牌下：印（绣 / 圈）+ 名 + 一句状态（等人秒数 / 倒数大字 / 第几抛 / 剩几个圈 / 名次奖券），下面是座次或得分。
  * - 签只在套圈出手时出现，横在 F 提示条正上方：三段签柱色（近 1 / 中 2 / 远 3 分），朱砂刻度来回走。
  * - 舞龙换成「鼓点签」：同一位置，鼓点从右往左滑进朱砂印圈，落进圈那一下按 F；重拍金点；底沿一线金是全队气势，龙抬头时签框描金。
+ * - 猜灯谜换成「谜签」：同一位置，上面谜面、下面谜目 + 三盏灯的答案（灯号印 + 字）；站到哪盏灯下那项描边，挂了朱砂底，揭晓对的描金、错的变淡。
  * - 样式只用「山水印」令牌（--ui-*），自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css。
  * - 文本只在内容变化时重写；签的刻度每帧只改 transform。
  */
@@ -30,6 +31,21 @@ export interface PanelView {
   readonly meter: number | null
   /** 舞龙鼓点签；缺省 / null = 不显示。 */
   readonly drum?: DrumView | null
+  /** 猜灯谜谜签；缺省 / null = 不显示。 */
+  readonly riddle?: RiddleCard | null
+}
+
+export interface RiddleCard {
+  readonly q: string
+  readonly kind: string
+  /** 三盏灯的答案（下标 = 灯号）。 */
+  readonly opts: readonly string[]
+  /** 本机挂在哪盏；没挂 −1。 */
+  readonly pick: number
+  /** 本机站在哪盏灯下；不在 −1。 */
+  readonly near: number
+  /** 谜底灯号；未揭晓 −1。 */
+  readonly answer: number
 }
 
 export interface DrumView {
@@ -236,7 +252,83 @@ const CSS = `
   transform-origin: left;
   will-change: transform;
 }
+.mld-game-riddle {
+  position: absolute;
+  left: 50%;
+  bottom: calc(66px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  width: 272px;
+  padding: 7px 8px 8px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.mld-game-riddle__q {
+  margin: 0;
+  font: 600 15px / 1.4 var(--ui-serif);
+  letter-spacing: 0.04em;
+  text-wrap: balance;
+}
+.mld-game-riddle__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mld-game-riddle__kind {
+  margin-right: auto;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-seal);
+  white-space: nowrap;
+}
+.mld-game-riddle__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px 0 3px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-xs);
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mld-game-riddle__opt i {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 2px;
+  font: 600 11px / 1 var(--ui-serif);
+  font-style: normal;
+  color: ${CREAM};
+  background: var(--ui-seal);
+}
+.mld-game-riddle__opt[data-near="1"] {
+  border-color: var(--ui-seal);
+}
+.mld-game-riddle__opt[data-pick="1"] {
+  border-color: var(--ui-seal);
+  background: var(--ui-seal);
+  color: ${CREAM};
+}
+.mld-game-riddle__opt[data-pick="1"] i {
+  color: var(--ui-seal);
+  background: ${CREAM};
+}
+.mld-game-riddle__opt[data-right="1"] {
+  border-color: ${GOLD};
+  background: ${GOLD};
+  color: var(--ui-text);
+}
+.mld-game-riddle__opt[data-wrong="1"] {
+  opacity: 0.42;
+}
 @media (max-width: 700px) {
+  .mld-game-riddle {
+    bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  }
   .mld-game-drum {
     bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
   }
@@ -350,6 +442,42 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
     }
   }
 
+  const card = el('div', 'mld-game-riddle')
+  card.setAttribute('role', 'status')
+  const cardQ = el('p', 'mld-game-riddle__q')
+  const cardFoot = el('div', 'mld-game-riddle__foot')
+  const cardKind = el('span', 'mld-game-riddle__kind')
+  const cardOpts = ['一', '二', '三'].map(n => {
+    const o = el('span', 'mld-game-riddle__opt')
+    o.append(el('i', '', n), el('b', ''))
+    return o
+  })
+  cardFoot.append(cardKind, ...cardOpts)
+  card.append(cardQ, cardFoot)
+  let cardKey = ''
+  const setCard = (root: HTMLElement, r: RiddleCard | null | undefined) => {
+    if (!r) {
+      card.remove()
+      cardKey = ''
+      return
+    }
+    if (card.parentElement !== root) root.append(card)
+    const key = `${r.q}|${r.kind}|${r.opts.join(',')}|${r.pick}|${r.near}|${r.answer}`
+    if (key === cardKey) return
+    cardKey = key
+    cardQ.textContent = r.q
+    cardKind.textContent = r.kind
+    cardOpts.forEach((o, i) => {
+      ;(o.lastChild as HTMLElement).textContent = r.opts[i] ?? ''
+      const flag = (k: string, on: boolean) => (on ? (o.dataset[k] = '1') : delete o.dataset[k])
+      flag('near', r.answer < 0 && r.pick < 0 && r.near === i)
+      flag('pick', r.answer < 0 && r.pick === i)
+      flag('right', r.answer === i)
+      flag('wrong', r.answer >= 0 && r.answer !== i)
+    })
+    card.setAttribute('aria-label', r.answer >= 0 ? `谜底 ${r.opts[r.answer]}` : `${r.q}（${r.kind}）`)
+  }
+
   let last = ''
   let lastP = -1
 
@@ -388,6 +516,7 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
         box.remove()
         meter.remove()
         setDrum(document.body, null)
+        setCard(document.body, null)
         last = ''
         lastP = -1
         return
@@ -410,11 +539,13 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
         }
       }
       setDrum(root, v.drum)
+      setCard(root, v.riddle)
     },
     dispose() {
       box.remove()
       meter.remove()
       drum.remove()
+      card.remove()
       if (ownStyle) style?.remove()
     },
   }

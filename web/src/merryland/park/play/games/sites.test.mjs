@@ -5,7 +5,8 @@ import { MLD_SITES } from '../../../contract.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
 import { DRAGON, dragonRoute, lobbySpot } from './dragon/rules.ts'
-import { DRAGON_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
+import { RIDDLE, boardSpot, homeSpot as riddleHome, lanternSpot, riddleWorld } from './riddle/rules.ts'
+import { DRAGON_SITE, RIDDLE_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
 
 /** 离各设施占地（圆 / 旋转盒）的最近距离。 */
 function siteGap(x, z) {
@@ -80,6 +81,47 @@ test('舞龙：8 字阵线、起步石墩、堂鼓与两面龙旗都在中国城
     const e = q.graph.edges[h.edge]
     assert.ok(h.dist > (e.widthM ?? 4.8) / 2 + r, `${name}压园路`)
   }
+})
+
+test('猜灯谜：三盏灯、灯楼、起步点、候场弧都在中国城可走地面上，灯与灯楼不压园路，离设施 ≥ 2 m，起步点靠园路', () => {
+  const c = RIDDLE_SITE.court
+  assert.equal(zoneAt(c.at[0], c.at[1]), RIDDLE_SITE.land)
+  const q = getPathQuery()
+  const clearOfPath = (x, z, r, name) => {
+    const h = q.nearest(x, z, 20)
+    if (!h) return
+    const e = q.graph.edges[h.edge]
+    assert.ok(h.dist > (e.widthM ?? 4.8) / 2 + r, `${name}压园路（${x.toFixed(1)},${z.toFixed(1)}）`)
+  }
+  for (let i = 0; i < RIDDLE.lanterns; i++) {
+    const s = lanternSpot(c, i)
+    assert.ok(walkable(s.x, s.z, 0.6) && !isWater(s.x, s.z), `灯 ${i}`)
+    assert.ok(siteGap(s.x, s.z) >= 2, `灯 ${i} 离设施`)
+    clearOfPath(s.x, s.z, 0.6, `灯 ${i}`)
+  }
+  const b = boardSpot(c)
+  // 灯楼宽 2.6 m：两根柱脚都查
+  for (const k of [-1.3, 0, 1.3]) {
+    const x = b.x + Math.cos(b.face) * k
+    const z = b.z - Math.sin(b.face) * k
+    assert.ok(walkable(x, z, 0.4) && !isWater(x, z), `灯楼 ${k}`)
+    assert.ok(siteGap(x, z) >= 2, '灯楼离设施')
+    clearOfPath(x, z, 0.4, '灯楼')
+  }
+  for (let i = 0; i < 8; i++) {
+    const h = riddleHome(c, i, 8)
+    assert.ok(walkable(h.x, h.z, 0.4), `候场 ${i}`)
+  }
+  // 场子一圈都能走（走出去才算离座，场边不能是墙 / 水）
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2
+    const x = c.at[0] + Math.sin(a) * (c.r - 0.3)
+    const z = c.at[1] + Math.cos(a) * (c.r - 0.3)
+    assert.ok(walkable(x, z, 0.3) && !isWater(x, z), `场边 ${x.toFixed(1)},${z.toFixed(1)}`)
+  }
+  const st = riddleWorld(c, ...RIDDLE.start)
+  const h = q.nearest(st[0], st[1], 20)
+  assert.ok(h && h.dist < 7, `起步点离园路 ${h?.dist.toFixed(1)} m`)
 })
 
 function checkRing(s) {
@@ -158,6 +200,13 @@ test('场地占位：套圈站位 / 签柱 / 后栏、抢绣球场边都在占�
     assert.ok(inClaim(p.x, p.z), `舞龙阵线 ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
   }
   assert.ok(inClaim(d.drum[0], d.drum[1]), '堂鼓')
+  const g = RIDDLE_SITE.court
+  for (let i = 0; i < RIDDLE.lanterns; i++) assert.ok(inClaim(lanternSpot(g, i).x, lanternSpot(g, i).z), `灯 ${i}`)
+  assert.ok(inClaim(boardSpot(g).x, boardSpot(g).z), '灯楼')
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2
+    assert.ok(inClaim(g.at[0] + Math.sin(a) * g.r, g.at[1] + Math.cos(a) * g.r), '灯谜场边')
+  }
 })
 
 /** 点到占位件（圆 / 旋转盒）的有向距离：< 0 在里面。 */

@@ -1,9 +1,9 @@
 /**
- * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙三个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
+ * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙 / 猜灯谜四个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
  *
  * - 本机玩家 id = 'me'，只是参与者之一；空位开局前从附近游客借，借不够 min 就退回大厅。
  * - core/park.ts 建一次、每帧 step；runtime 只用 busy / hud / interact / takeToast。
- * - 套圈 / 舞龙入座后接管走位（walkTo 站到自己那道 / 跟着龙阵走），F 离座或局终交还；抢绣球在场内自由跑，走出场地 = 离座。
+ * - 套圈 / 舞龙入座后接管走位（walkTo 站到自己那道 / 跟着龙阵走），F 离座或局终交还；抢绣球 / 猜灯谜在场内自由跑，走出场地 = 离座。
  * - 联网（V2）：同一房间放权威端，本机经 RoomTransport 发 join / ready / input，收快照 restore；这里不改。
  */
 import * as THREE from 'three'
@@ -15,14 +15,16 @@ import { npcName, rewardFor } from '../minigame.ts'
 import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
 import { createRingView } from './ringtoss/view.ts'
 import { DRAGON, DRAGON_ROOM, createDragon, dragonRoute, dragonTeamBonus, lobbySpot, type DragonGame, type Grade } from './dragon/rules.ts'
 import { createDragonView, type DragonHolder } from './dragon/view.ts'
-import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView } from './panel.ts'
+import { RIDDLE, RIDDLE_ROOM, createRiddle, homeSpot as riddleHome, inRiddle, lanternSpot, nearLantern, type RiddleGame } from './riddle/rules.ts'
+import { createRiddleView } from './riddle/view.ts'
+import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
 const ME_NAME = '我'
@@ -32,6 +34,8 @@ const SHOW_M = { desktop: 70, mobile: 40 } as const
 const BORROW_M = 45
 /** 观战半径（场边多远算在看）。 */
 const WATCH_M = 6
+/** 游客步速（估 NPC 走到灯下几秒）。 */
+const GUEST_WALK = 1.6
 
 /** 宿主只用到玩家的这几样（ParkPlayer 满足）。 */
 export interface GamePlayer {
@@ -64,12 +68,13 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle'
 
 export interface GameHostState {
   readonly xiuqiu: string
   readonly ringtoss: string
   readonly dragon: string
+  readonly riddle: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -119,6 +124,10 @@ interface Table {
   bonus(): number
   /** 鼓点签（只有舞龙有）。 */
   drum(): DrumView | null
+  /** 谜签（只有猜灯谜有；观战也看得到）。 */
+  card?(): RiddleCard | null
+  /** 名次之外的本局成就（猜灯谜全中）：成就 id + toast 尾注。 */
+  feat?(): { readonly id: string; readonly label: string } | null
   begin(seed: number, ids: readonly string[]): void
   end(): void
   /** playing 中每帧；局终返回成绩。 */
@@ -439,10 +448,139 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles]
+  // ── 猜灯谜 ──
+  const gs = RIDDLE_SITE
+  const gc = gs.court
+  const gView = createRiddleView(o.toon, o.tier, gc)
+  group.add(gView.group)
+  let gg: RiddleGame | null = null
+  /** `?verify` 自动答题：走到谜底灯下挂签（截图验收用）。 */
+  let autoAnswer = false
+  /** NPC 在灯前的站位：签前 0.9 m，同灯按座次左右错开、四人一排往后退。 */
+  const lampStand = (opt: number, seat: number) => {
+    const l = lanternSpot(gc, opt)
+    const fx = Math.sin(l.face)
+    const fz = Math.cos(l.face)
+    const side = ((seat % 4) - 1.5) * 0.42
+    const back = 0.9 + Math.floor(seat / 4) * 0.5
+    return { x: l.x + fx * back + fz * side, z: l.z + fz * back - fx * side, l }
+  }
+  const riddle: Table = {
+    key: 'riddle',
+    name: gs.name,
+    seal: '谜',
+    room: createSessionRoom({ rules: RIDDLE_ROOM, fill: fill(gc.at, () => riddle.room.seats()) }),
+    at: gc.at,
+    canJoin: (x, z) => inRiddle(gc, x, z),
+    wandered: (x, z) => !inRiddle(gc, x, z, 1),
+    walks: false,
+    watchR: gc.r + WATCH_M,
+    drop: id => gg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    card() {
+      const c = gg?.current()
+      if (!gg || !c) return null
+      const sitting = !!riddle.room.seat(GAME_ME)
+      return {
+        q: c.riddle.q,
+        kind: c.riddle.kind,
+        opts: c.opts,
+        pick: sitting ? gg.pick(GAME_ME) : -1,
+        near: sitting && gg.phase === 'ask' ? nearLantern(gc, o.player.x, o.player.z) : -1,
+        answer: c.answer,
+      }
+    },
+    feat: () => (gg && gg.right(GAME_ME) === gg.rounds ? { id: 'merryland.riddle.all', label: '题题全中' } : null),
+    begin(seed, ids) {
+      gg = createRiddle({
+        seed,
+        ids,
+        bots: new Set(ids.filter(isNpc)),
+        travelS(id, opt) {
+          const b = borrower.get(id)
+          if (!b) return RIDDLE.bot.travelS
+          const s = lanternSpot(gc, opt)
+          return Math.hypot(b.vis.x - s.x, b.vis.z - s.z) / GUEST_WALK
+        },
+      })
+    },
+    end() {
+      gg = null
+    },
+    stepGame(dt) {
+      if (!gg) return null
+      if (verifyProbe && autoAnswer && riddle.room.seat(GAME_ME) && gg.phase === 'ask' && gg.pick(GAME_ME) < 0) {
+        const c = gg.current()!
+        const ans = c.opts.indexOf(c.riddle.opts[0])
+        if (nearLantern(gc, o.player.x, o.player.z) === ans) gg.input(GAME_ME, ans)
+        else {
+          const p = lampStand(ans, 1)
+          o.player.walkTo(p.x, p.z, Math.atan2(p.l.x - p.x, p.l.z - p.z))
+        }
+      }
+      let rows: readonly ResultRow[] | null = null
+      for (const e of gg.step(dt)) {
+        if (e.type === 'fx') gView.fx(e.fx)
+        else if (e.type === 'done') rows = e.rows
+      }
+      riddle.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const seats = riddle.room.seats()
+      const per = [0, 0, 0]
+      seats.forEach((s, i) => {
+        if (s.kind !== 'npc') return
+        const a = gg ? gg.aim(s.id) : -1
+        if (a >= 0) {
+          const p = lampStand(a, per[a]++)
+          borrower.steer(s.id, p.x, p.z, p.l.x - p.x, p.l.z - p.z)
+          return
+        }
+        // 没定灯：回起步台看灯楼
+        const h = riddleHome(gc, i, seats.length)
+        borrower.steer(s.id, h.x, h.z, Math.sin(h.face), Math.cos(h.face))
+      })
+    },
+    stepView(dt) {
+      if (!gView.group.visible) return
+      const c = gg?.current() ?? null
+      gView.step(dt, {
+        riddle: c?.riddle ?? null,
+        opts: c?.opts ?? null,
+        answer: c?.answer ?? -1,
+        hung: gg ? [gg.hung(0), gg.hung(1), gg.hung(2)] : [0, 0, 0],
+      })
+    },
+    input() {
+      if (!gg) return false
+      const i = nearLantern(gc, o.player.x, o.player.z)
+      return i >= 0 && gg.input(GAME_ME, i)
+    },
+    playHud() {
+      if (!gg || gg.phase !== 'ask' || gg.pick(GAME_ME) >= 0) return null
+      const i = nearLantern(gc, o.player.x, o.player.z)
+      const c = gg.current()
+      return i >= 0 && c ? { prompt: `挂签 · ${c.opts[i]}`, act: '挂' } : null
+    },
+    playStatus: () => {
+      if (!gg || gg.round < 1) return ''
+      const n = `${gg.round}/${gg.rounds}`
+      return gg.phase === 'ask' ? `${n} · ${Math.ceil(gg.phaseLeft())} 秒` : n
+    },
+    scores: () => gg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      gView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -461,8 +599,10 @@ export function createGameHost(o: GameHostOptions): GameHost {
     link.grantTickets(n, `merryland:${t.key}`)
     const first = mine.rank === 1 && rows.length > 1 && link.achievement(`merryland.${t.key}.win`)
     if (bonus) link.achievement(`merryland.${t.key}.team`)
+    const feat = t.feat?.() ?? null
+    if (feat) link.achievement(feat.id)
     t.result = { rank: mine.rank, tickets: n }
-    toasts.push(`${t.name} · 第 ${mine.rank} 名 · 奖券 +${n}${bonus ? `（全队 +${bonus}）` : ''}${first ? ' · 首胜' : ''}`)
+    toasts.push(`${t.name} · 第 ${mine.rank} 名 · 奖券 +${n}${bonus ? `（全队 +${bonus}）` : ''}${feat ? ` · ${feat.label}` : ''}${first ? ' · 首胜' : ''}`)
   }
 
   const onRoom = (t: Table, evs: readonly RoomEvent[]) => {
@@ -512,6 +652,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       rows: rowsOf(t),
       meter: sitting && ph === 'playing' ? t.meter() : null,
       drum: sitting && ph === 'playing' ? t.drum() : null,
+      riddle: ph === 'playing' || ph === 'result' ? (t.card?.() ?? null) : null,
     }
   }
 
@@ -589,6 +730,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         xiuqiu: xiuqiu.room.phase,
         ringtoss: ringtoss.room.phase,
         dragon: dragon.room.phase,
+        riddle: riddle.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -622,6 +764,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       xView.dispose()
       rView.dispose()
       dView.dispose()
+      gView.dispose()
       group.removeFromParent()
     },
   }
@@ -637,6 +780,30 @@ export function createGameHost(o: GameHostOptions): GameHost {
         },
         /** 舞龙场心 / 鼓架 / 起步站位（取景用）。 */
         dragonAt: () => ({ at: dc.at, drum: dc.drum, rot: dc.rot, head: lobbySpot(dRoute, 0), tri: dView.triangles, meshes: dView.group.children.length }),
+        /** 猜灯谜：本机自动走到谜底灯下挂签。 */
+        autoAnswer(on = true) {
+          autoAnswer = on
+        },
+        /** 猜灯谜场心 / 三盏灯 / 灯楼 / 本题（取景用）。 */
+        riddleAt: () => {
+          const c = gg?.current() ?? null
+          return {
+            at: gc.at,
+            rot: gc.rot,
+            lamps: [0, 1, 2].map(i => lanternSpot(gc, i)),
+            home: riddleHome(gc, 0, 1),
+            tri: gView.triangles,
+            meshes: gView.group.children.length,
+            phase: gg?.phase ?? null,
+            round: gg?.round ?? 0,
+            q: c?.riddle.q ?? null,
+            opts: c?.opts ?? null,
+            answer: c?.answer ?? -1,
+            pick: gg?.pick(GAME_ME) ?? -1,
+            right: gg?.right(GAME_ME) ?? 0,
+            lamp: gView.probe(),
+          }
+        },
       },
     })
   }

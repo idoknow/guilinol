@@ -10,6 +10,7 @@ import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
 import type { XiuqiuCourt } from './xiuqiu/rules.ts'
 import type { DragonCourt } from './dragon/rules.ts'
+import type { RiddleCourt } from './riddle/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -45,6 +46,13 @@ export interface DragonSite {
   readonly court: DragonCourt
 }
 
+export interface RiddleSite {
+  readonly id: 'game.riddle'
+  readonly name: string
+  readonly land: LandId
+  readonly court: RiddleCourt
+}
+
 export const XIUQIU_SITE: XiuqiuSite = {
   id: 'game.xiuqiu',
   name: '抢绣球',
@@ -59,6 +67,14 @@ export const DRAGON_SITE: DragonSite = {
   name: '舞龙',
   land: 'china',
   court: { at: [213, 135], rot: (135 * Math.PI) / 180, a: 5.6, b: 7, drum: [216.54, 131.46], joinR: 7 },
+}
+
+/** 中国城西北角园路西侧空地：起步点靠园路（局部 −z 朝东南），灯楼背靠西北。 */
+export const RIDDLE_SITE: RiddleSite = {
+  id: 'game.riddle',
+  name: '猜灯谜',
+  land: 'china',
+  court: { at: [86, 148], rot: (300 * Math.PI) / 180, r: 5.6 },
 }
 
 /** 主路 edge 11 在 (182.7, −62.3)，走向 (−0.96, −0.28)；摊位在路北。 */
@@ -164,6 +180,7 @@ export function gameClaims(): MldObstacle[] {
   const c = XIUQIU_SITE.court
   const s = RING_SITE
   const d = DRAGON_SITE.court
+  const g = RIDDLE_SITE.court
   const lo = -s.standM - 0.6
   const hi = s.depth + 0.3
   const mid = (lo + hi) / 2
@@ -179,6 +196,7 @@ export function gameClaims(): MldObstacle[] {
       label: 'claim-dragon',
     },
     { kind: 'circle', x: d.drum[0], z: d.drum[1], r: 2.2, label: 'claim-dragon-drum' },
+    { kind: 'circle', x: g.at[0], z: g.at[1], r: g.r + 0.6, label: 'claim-riddle' },
     {
       kind: 'box',
       x: s.counter[0] + s.n[0] * mid,
