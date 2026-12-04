@@ -21,6 +21,7 @@ import {
   type GlolPlayerHandle,
   type GlolTrackFn,
 } from './life/glol-people.ts'
+import { PHOTO_BOOM, clampPhotoOrbit, type PhotoFrame, type PhotoOrbit } from './play/photo.ts'
 import { WATER_Y } from './terrain.ts'
 
 type Dir = 'f' | 'b' | 'l' | 'r'
@@ -216,6 +217,10 @@ export class ParkPlayer {
   /** 排队自动走位（F 入队后接管移动输入，镜头仍可转）：目标点与到位后的身体朝向（heading 系）。 */
   private autoTo: { x: number; z: number; face: number } | null = null
   private intro: { t: number; hold: number; dur: number; y0: number; y1: number; p0: number; p1: number; b0: number; b1: number } | null = null
+  /** 合影（R5）：不能走，相机只绕人受限环绕；before = 进入前的俯仰 / 吊臂（退出还原，yaw 保留当前）。 */
+  private photo: PhotoFrame | null = null
+  private photoBefore: { pitch: number; boom: number } | null = null
+  private readonly photoWant: PhotoOrbit = { yaw: 0, pitch: 0, boom: 0 }
   private gait = 0
   private swing = 0
   private readonly keys = new Set<Dir>()
@@ -273,6 +278,8 @@ export class ParkPlayer {
   /** 传送：自动挪到最近的可走点，速度清零，脚底直接落位；角色面朝视线方向。 */
   place(x: number, z: number, yaw = this.yaw, pitch: number = MLD_PLAYER.pitchDefault): ParkPose {
     this.skipIntro()
+    this.photo = null
+    this.photoBefore = null
     const p = nearestWalkable(x, z, MLD_PLAYER.radius, this.extra)
     this.x = p.x
     this.z = p.z
@@ -341,8 +348,39 @@ export class ParkPlayer {
     if (!Number.isFinite(deltaY) || deltaY === 0) return
     this.skipIntro()
     const d = clamp(deltaY, -400, 400)
-    this.boom = clamp(this.boom * Math.exp(d * 0.0015), MLD_PLAYER.followMin, MLD_PLAYER.followMax)
+    const [lo, hi] = this.photo ? [PHOTO_BOOM.min, PHOTO_BOOM.max] : [MLD_PLAYER.followMin, MLD_PLAYER.followMax]
+    this.boom = clamp(this.boom * Math.exp(d * 0.0015), lo, hi)
     this.shotLock = false
+  }
+
+  /** 合影：站定、转身面向镜头，相机落到 frame（play/photo.ts photoEntry）；之后只能受限环绕，一走动就退出。 */
+  enterPhoto(frame: PhotoFrame): void {
+    this.skipIntro()
+    this.stopWalk()
+    if (!this.photo) this.photoBefore = { pitch: this.pitch, boom: this.boom }
+    this.photo = frame
+    this.vx = this.vz = this.speed = 0
+    this.heading = frame.heading
+    this.yaw = frame.yaw
+    this.pitch = frame.pitch
+    this.boom = frame.boom
+    this.shotLock = false
+  }
+
+  /** 退出合影：俯仰与吊臂回到进入前（吊臂在 apply 里缓出），朝向保留当前。 */
+  exitPhoto(): void {
+    if (!this.photo) return
+    this.photo = null
+    const b = this.photoBefore
+    this.photoBefore = null
+    if (b) {
+      this.pitch = b.pitch
+      this.boom = b.boom
+    }
+  }
+
+  get photoActive(): boolean {
+    return this.photo !== null
   }
 
   /** 键盘：返回是否认领了这个键（ui 据此 preventDefault）。 */
@@ -376,6 +414,15 @@ export class ParkPlayer {
     if (dx || dy) this.skipIntro()
     this.yaw = (this.yaw - dx * r) % TAU
     this.pitch = clamp(this.pitch - dy * r, MLD_PLAYER.pitchMin, PITCH_MAX)
+    if (this.photo) {
+      const w = this.photoWant
+      w.yaw = this.yaw
+      w.pitch = this.pitch
+      w.boom = this.boom
+      clampPhotoOrbit(this.photo, w, w)
+      this.yaw = w.yaw
+      this.pitch = w.pitch
+    }
     if (dx || dy) this.shotLock = false
   }
 
@@ -432,6 +479,8 @@ export class ParkPlayer {
       iy /= len
     }
     if (len > 0.01) this.shotLock = false
+    // 合影中一走动就退出（触屏摇杆 / 方向键都算）。
+    if (len > 0.01 && this.photo) this.exitPhoto()
     const it = this.intro
     if (it) {
       if (len > 0.01) this.skipIntro()
