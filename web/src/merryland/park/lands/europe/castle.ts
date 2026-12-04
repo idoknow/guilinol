@@ -5,10 +5,12 @@
  * - 四塔：前双塔砖红锥顶 ≈ 17 m、西北鹅黄塔灰锥、东北细塔珊瑚锥；中央钟楼 15 m（钟面停在 4 点 = 16:00 专线）+ 砖红方尖顶 20.7 m + 旗；
  * - 室内（参观看得见）：竹林廊、魔镜墙、水晶球（夜里发光）、红毯；门口一对熊猫卫兵、左塔售票窗；
  * - 移动档：去雉堞 / 卫兵 / 尖顶小塔 / 侧面钟面，竹子减半，圆体降段数。
+ * - R4 B3：四塔 / 拱窗改用 kits/european.ts 的 roundTower / archWindowFlat（参数与原局部函数一致，几何逐件不变）。
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, WIN, frontToRoad, glow, place, shade, sign, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { archWindowFlat, roundTower } from '../../kits/european.ts'
 import { registerTour, tourDuration } from '../../kits/ride-parts-europe-mantuoluo.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
@@ -50,26 +52,6 @@ const MIRROR_X = [-0.95, 0, 0.95] as const
 
 /** europe.panda 的 cycleS（spec.ts）。 */
 const PANDA_CYCLE_S = 60
-
-/** 拱窗（贴墙面片）：奶油窗套 + 半圆拱头 + 窗光（neon）；k / neon 已转到墙面局部（+z 朝外）。每扇 8 + 8 △。 */
-function archWindow(k: Kit, neon: Kit, w: number, h: number, y: number): void {
-  k.plane(CREAM, w + 0.3, h + 0.2, 0, y, 0.012)
-  k.geo(CREAM, new THREE.CircleGeometry(w / 2 + 0.15, 6, 0, Math.PI), 0, y + h / 2 + 0.1, 0.012)
-  neon.plane(WIN, w, h, 0, y, 0.03)
-  neon.geo(WIN, new THREE.CircleGeometry(w / 2, 6, 0, Math.PI), 0, y + h / 2, 0.03)
-}
-
-/** 圆塔：塔身 + 挑檐托 + 女墙箍 + 锥顶 + 金顶珠；返回锥顶尖高。圆体都不封盖（上下盖被锥顶 / 地面挡住）。 */
-function tower(k: Kit, kw: Kit, kr: Kit, x: number, z: number, r: number, h: number, wall: number, roof: number, coneH: number, seg: number): number {
-  kw.cyl(wall, r, r, h, seg, x, 0, z, 0, 0, 0, true)
-  k.cyl(CREAM, r, r + 0.28, 0.45, seg, x, h - 0.9, z, 0, 0, 0, true)
-  kw.cyl(wall, r + 0.28, r + 0.28, 0.55, seg, x, h - 0.45, z, 0, 0, 0, true)
-  k.cyl(CREAM, r + 0.34, r + 0.34, 0.12, seg, x, h + 0.08, z, 0, 0, 0, true)
-  kr.cone(roof, r + 0.5, coneH, seg, x, h + 0.1, z)
-  const tip = h + 0.1 + coneH
-  k.ball(GOLD, 0.14, x, tip, z, 5, 3)
-  return tip
-}
 
 /** 塔身窄窗（朝角度 a 的塔面，a = 0 朝局部 +z）。 */
 function slit(p: Place, x: number, z: number, r: number, a: number, y: number): void {
@@ -172,17 +154,17 @@ export function buildPandaCastle(b: ParkBuild): void {
   k.box(GOLD, 2.86, 0.08, 0.12, 0, 5.72, KZ1 + 0.06)
   sign(p, 'panda', 2.4, 0, 5.3, KZ1 + 0.12)
   crest(k.at(0, 6.95, KZ1 + 0.02), desk ? 12 : 10)
-  archWindow(k.at(0, 0, KZ1 + 0.03), p.neon.at(0, 0, KZ1 + 0.03), 0.6, 0.9, 8.5)
+  archWindowFlat(k.at(0, 0, KZ1 + 0.03), p.neon.at(0, 0, KZ1 + 0.03), 0.6, 0.9, 8.5, CREAM)
 
   // ── 侧面 / 背面拱窗（东面朝湖、北面朝湖心，远看也是城堡） ──
   for (const e of [-1, 1]) {
     const sk = k.at(e * (KX + 0.03), 0, 0, (e * Math.PI) / 2)
     const sn = p.neon.at(e * (KX + 0.03), 0, 0, (e * Math.PI) / 2)
     // 侧面局部 x 轴 = 沿墙方向；e = +1 时局部 x → 世界 −z
-    for (const z of [-1.3, 0.5]) archWindow(sk.at(-e * z, 0, 0), sn.at(-e * z, 0, 0), 0.6, 1.0, 6.2)
-    if (desk) archWindow(sk.at(-e * -0.4, 0, 0), sn.at(-e * -0.4, 0, 0), 0.55, 1.1, 2.4)
+    for (const z of [-1.3, 0.5]) archWindowFlat(sk.at(-e * z, 0, 0), sn.at(-e * z, 0, 0), 0.6, 1.0, 6.2, CREAM)
+    if (desk) archWindowFlat(sk.at(-e * -0.4, 0, 0), sn.at(-e * -0.4, 0, 0), 0.55, 1.1, 2.4, CREAM)
   }
-  archWindow(k.at(0, 0, KZ0 - 0.03, Math.PI), p.neon.at(0, 0, KZ0 - 0.03, Math.PI), 0.6, 1.0, 6.4)
+  archWindowFlat(k.at(0, 0, KZ0 - 0.03, Math.PI), p.neon.at(0, 0, KZ0 - 0.03, Math.PI), 0.6, 1.0, 6.4, CREAM)
 
   // ── 雉堞（移动档：整条女墙） ──
   const crenel = (x0: number, z0: number, x1: number, z1: number) => {
@@ -205,15 +187,15 @@ export function buildPandaCastle(b: ParkBuild): void {
   // ── 四塔 ──
   for (const e of [-1, 1]) {
     const x = e * FT_X
-    tower(k, ka, kr, x, FT_Z, FT_R, 11.4, TOWER, BRICK, 5.4, seg)
+    roundTower(k, { r: FT_R, h: 11.4, seg, wall: TOWER, trim: CREAM, roof: BRICK, coneH: 5.4 }, x, FT_Z)
     for (const [a, y] of [[0, 3.2], [0, 6.3], [e * Math.PI / 2, 6.3]] as const) slit(p, x, FT_Z, FT_R, a, y)
     // 尖顶小旗
     p.cloth.plane(e < 0 ? YELLOW : BRICK, 0.7, 0.42, x + 0.38, 17.25, FT_Z)
     k.cyl(BLACK, 0.035, 0.035, 0.9, 4, x, 16.85, FT_Z)
   }
-  tower(k, ka, kr, -2.7, KZ0 + 0.75, 1.0, 10.4, YELLOW, STONE, 3.4, seg)
+  roundTower(k, { r: 1.0, h: 10.4, seg, wall: YELLOW, trim: CREAM, roof: STONE, coneH: 3.4 }, -2.7, KZ0 + 0.75)
   slit(p, -2.7, KZ0 + 0.75, 1.0, -Math.PI / 2, 7.2)
-  tower(k, ka, kr, 2.75, KZ0 + 0.7, 0.85, 12.0, TOWER, CORAL, 4.0, seg)
+  roundTower(k, { r: 0.85, h: 12.0, seg, wall: TOWER, trim: CREAM, roof: CORAL, coneH: 4.0 }, 2.75, KZ0 + 0.7)
   slit(p, 2.75, KZ0 + 0.7, 0.85, Math.PI / 2, 10.6)
 
   // ── 中央钟楼 + 砖红方尖顶 + 旗 ──
@@ -234,7 +216,7 @@ export function buildPandaCastle(b: ParkBuild): void {
       const fz = CLOCK_Z + Math.cos(a) * (CW / 2 + 0.02)
       clockFace(k.at(fx, 12.4, fz, a), p.neon.at(fx, 12.4, fz, a), desk ? 12 : 10)
       // 钟面下：一扇小拱窗（夜里一圈亮）
-      archWindow(k.at(fx, 0, fz, a), p.neon.at(fx, 0, fz, a), 0.4, 0.75, 10.4)
+      archWindowFlat(k.at(fx, 0, fz, a), p.neon.at(fx, 0, fz, a), 0.4, 0.75, 10.4, CREAM)
     }
     if (desk) for (const ex of [-1, 1]) for (const ez of [-1, 1]) {
       k.cone(BRICK, 0.24, 1.2, 4, ex * (CW / 2 + 0.18), CH + 0.28, CLOCK_Z + ez * (CW / 2 + 0.18), Math.PI / 4)

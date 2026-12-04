@@ -1,17 +1,18 @@
 // @frame plan
 /**
  * 曼佗罗园 片区构建（R1b-6b，照 pirate/build.ts 结构）：spec 纯数据 + ParkBuild 画法。
- * 地标（月老阁 / 福满云天 / 游湖码头）沿用 legacy.ts 画法（本轮已改：月老阁汉白玉望柱栏 + 檐下红灯笼 ×1.3 + 鸱吻；
- * 码头台面改 contract 栈台高、补跳板 + 门架牌）。本文件补：#19 起点白石圆塔堡门（mld_mandala_1_03，无字绿匾）、
+ * 地标层在 landmarks.ts（R4 B3 起走 kits/garden.ts 园林语法 + chinese.ts 屋面曲线：福满云天三层方阁、游湖码头；月老阁仍在 yuelao.ts）。
+ * 路边带三件（石灯笼 / 美人靠 / 竹篱）与红挂灯柱改用 garden.ts；堡门双小亭改凹曲小四坡；堤栏红挂灯桌面档加金箍穗。本文件补：#19 起点白石圆塔堡门（mld_mandala_1_03，无字绿匾）、
  * 月老堤白石望柱栏 + 红挂灯（mld_mandala_1_08）、湖岸石灯笼 / 美人靠 / 竹篱 / 红挂灯柱 / 太湖石 / 茶花丛、堤头姻缘树红绸、
  * 福满云天排队栏。全部部件 place(b, 'mantuoluo') → 按几何进 yuelao / fuman / pier 三簇（不新增簇）。道具无字（红线 1）。
  */
 import type { LegacyLandAdapter } from '../../core/types.ts'
-import { GOLD, MARBLE, glow, hip, isWater, place, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { GOLD, MARBLE, glow, isWater, place, rockGeo, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { bambooFence, lanternPost, meirenkao, redLantern, squarePavilion, stoneLantern } from '../../kits/garden.ts'
 import { kiosk, queueLanes } from '../../kits/props.ts'
 import { CAUSE_WALK_HALF, groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
-import { mantuoluoLandmarks } from './legacy.ts'
+import { mantuoluoLandmarks } from './landmarks.ts'
 import { CAUSE, MANTUOLUO_GATE, MANTUOLUO_LAYOUT, MANTUOLUO_PAVE, MANTUOLUO_QUEUES, MANTUOLUO_SPEC, type MantuoluoProp, type MantuoluoQueueId } from './spec.ts'
 
 export const mantuoluoLand: LegacyLandAdapter & { readonly spec: typeof MANTUOLUO_SPEC } = {
@@ -30,6 +31,8 @@ const BAMBOO = 0x8f9a4e
 const LEAF = 0x3f6a3a
 const CAMELLIA = 0xe0466a
 const PLAQUE = 0x2f8a56
+/** 堡门双小亭：青灰瓦凹曲小四坡（chinese 曲面，翼角微翘）。 */
+const GATE_ROOF = { tile: 0x6a6e70, under: 0x4b575b, ridge: 0x4b575b } as const
 
 function lcg(seed: number): () => number {
   let s = seed >>> 0
@@ -37,49 +40,6 @@ function lcg(seed: number): () => number {
     s = (s * 1664525 + 1013904223) >>> 0
     return s / 4294967296
   }
-}
-
-/** 石灯笼：台座 + 柱 + 火袋（暖光）+ 四坡笠石 + 宝珠。 */
-function stoneLantern(p: Place): void {
-  const k = p.k
-  k.block(STONE_D, 0.75, 0.18, 0.75, 0, 0, 0)
-  k.cyl(STONE, 0.16, 0.14, 0.62, 8, 0, 0.18, 0)
-  k.block(STONE, 0.62, 0.1, 0.62, 0, 0.8, 0)
-  for (const [x, z] of [[-0.22, -0.22], [0.22, -0.22], [-0.22, 0.22], [0.22, 0.22]] as const) k.block(STONE, 0.1, 0.42, 0.1, x, 0.9, z)
-  p.neon.block(0xffc070, 0.34, 0.34, 0.34, 0, 0.94, 0)
-  hip(k, STONE_D, 0.95, 0.95, 0.34, 0, 1.32, 0, 0, 0)
-  k.ball(STONE, 0.1, 0, 1.74, 0, 6, 4)
-  glow(p, 0, 1.1, 0, 0xffb060, 0.6)
-}
-
-/** 美人靠：红褐原木坐凳 + 外倾弧背（侗桥长廊同款），局部 +z 朝路。 */
-function meirenkao(p: Place): void {
-  const k = p.k
-  k.box(LOG, 2.0, 0.1, 0.46, 0, 0.46, 0)
-  for (const x of [-0.85, 0.85]) k.block(LOG, 0.12, 0.41, 0.4, x, 0, 0)
-  for (let i = 0; i < 9; i++) k.box(LOG, 0.06, 0.62, 0.04, -0.8 + i * 0.2, 0.78, -0.3, 0, -0.38)
-  k.box(LOG, 2.0, 0.08, 0.1, 0, 1.06, -0.42)
-  shade(p, 2.2, 0.8)
-}
-
-/** 竹篱：竹竿一排 + 两道横档 + 扎绳。 */
-function bambooFence(p: Place): void {
-  const k = p.k
-  for (let i = 0; i <= 8; i++) k.cyl(BAMBOO, 0.045, 0.04, 1.05 + (i % 2) * 0.12, 5, -1.4 + i * 0.35, 0, 0)
-  for (const y of [0.35, 0.85]) k.box(0x7a8a3e, 2.9, 0.05, 0.05, 0, y, 0.05)
-  for (let i = 0; i <= 8; i += 2) k.box(0x6e5232, 0.09, 0.06, 0.09, -1.4 + i * 0.35, 0.85, 0.05)
-}
-
-/** 红挂灯柱（C3 挂灯 ×1.3）：深色木柱 + 挑臂 + 红灯笼 + 金箍 + 穗。 */
-function lanternPost(p: Place): void {
-  const k = p.k
-  k.cyl(0x3a2a20, 0.09, 0.08, 2.9, 6, 0, 0, 0)
-  k.box(0x3a2a20, 0.08, 0.08, 0.7, 0, 2.8, 0.3)
-  k.cyl(0x1f1f22, 0.015, 0.015, 0.25, 4, 0, 2.55, 0.6)
-  p.neon.ball(LANTERN, 0.32, 0, 2.18, 0.6, 8, 6, 1.3)
-  for (const y of [1.74, 2.6]) p.neon.cyl(GOLD, 0.17, 0.17, 0.06, 6, 0, y, 0.6)
-  k.box(LANTERN, 0.05, 0.3, 0.05, 0, 1.55, 0.6)
-  glow(p, 0, 2.18, 0.6, LANTERN, 1.17)
 }
 
 /** 月老姻缘树：粗干 + 团状树冠 + 满挂红绸（cloth 随风）+ 石围 + 红许愿牌架。 */
@@ -124,20 +84,22 @@ function camellia(p: Place, rnd: () => number): void {
 
 function layoutProps(b: ParkBuild): void {
   const rnd = lcg(0x6440a7)
+  const near = b.toon.tier === 'desktop'
   for (const it of MANTUOLUO_LAYOUT.props as readonly MantuoluoProp[]) {
     const p = place(b, 'mantuoluo', it.at[0], it.at[1], it.yaw)
     switch (it.kind) {
       case 'stone-lantern':
-        stoneLantern(p)
+        stoneLantern(p, { stone: STONE, stoneDark: STONE_D, fire: 0xffc070, near })
         break
       case 'meirenkao':
-        meirenkao(p)
+        meirenkao(p, LOG)
+        shade(p, 2.2, 0.8)
         break
       case 'bamboo-fence':
-        bambooFence(p)
+        bambooFence(p, BAMBOO, 0x7a8a3e, 0x6e5232)
         break
       case 'lantern-post':
-        lanternPost(p)
+        lanternPost(p, 1.3, 0x3a2a20, LANTERN)
         break
       case 'wish-tree':
         wishTree(p, rnd)
@@ -162,6 +124,7 @@ function gate(b: ParkBuild): void {
   if (!g) return
   const p = place(b, 'mantuoluo', g.at[0], g.at[1], g.yaw)
   const k = p.k
+  const near = b.toon.tier === 'desktop'
   const span = Math.hypot(g.posts[0][0] - g.at[0], g.posts[0][1] - g.at[1])
   const yT = groundHeight(g.posts[0][0], g.posts[0][1]) - p.y
   const yP = groundHeight(g.posts[1][0], g.posts[1][1]) - p.y
@@ -182,8 +145,7 @@ function gate(b: ParkBuild): void {
   k.block(MARBLE, span * 2, 1.0, 1.5, 0, ly, 0)
   k.block(0xe6e1d6, span * 2 + 0.2, 0.16, 1.7, 0, ly + 1.0, 0)
   for (const x of [-span * 0.42, span * 0.42]) {
-    k.block(MARBLE, 1.5, 0.9, 1.2, x, ly + 1.16, 0)
-    hip(k, 0x6a6e70, 2.0, 1.6, 0.6, x, ly + 2.06, 0, 0, 0.5)
+    squarePavilion(k, MARBLE, GATE_ROOF, 1.5, 1.2, 0.9, 2.0, 1.6, 0.6, 0.5, 0.12, x, ly + 1.16, 0, near)
   }
   // 无字绿匾（两面）
   for (const e of [-1, 1]) {
@@ -201,6 +163,7 @@ function gate(b: ParkBuild): void {
 
 /** 月老堤白石望柱栏（只沿临水一侧画）+ 每 3 根望柱一盏红挂灯（C3 ×1.3）。 */
 function causeway(b: ParkBuild): void {
+  const near = b.toon.tier === 'desktop'
   const line = CAUSE.length > 2 ? CAUSE.slice(0, CAUSE.length - 1) : CAUSE
   const off = CAUSE_WALK_HALF - 0.25
   let n = 0
@@ -232,8 +195,11 @@ function causeway(b: ParkBuild): void {
         if (prev) p.k.box(MARBLE, 0.1, 0.1, lz - prev.lz, e * off, (y + prev.y) / 2 + 0.78, (lz + prev.lz) / 2, 0, Math.atan2(prev.y - y, lz - prev.lz))
         if ((n++ + (e > 0 ? 1 : 0)) % 3 === 0) {
           p.k.cyl(0x3a2a20, 0.05, 0.05, 1.0, 5, e * off, y + 1.0, lz)
-          p.neon.ball(LANTERN, 0.24, e * off, y + 1.72, lz, 8, 6, 1.3)
-          glow(p, e * off, y + 1.75, lz, LANTERN, 0.9)
+          if (near) redLantern(p, e * off, y + 1.72, lz, 0.975, LANTERN)
+          else {
+            p.neon.ball(LANTERN, 0.24, e * off, y + 1.72, lz, 8, 6, 1.3)
+            glow(p, e * off, y + 1.75, lz, LANTERN, 0.9)
+          }
         }
         prev = { lz, y }
       }

@@ -1,18 +1,19 @@
 // @frame plan
 /**
  * 欧洲区 片区构建（R1b-6b，照 pacific/build.ts 结构）：spec 纯数据 + ParkBuild 画法。
- * 地标沿用 legacy.ts（本轮已改：鹅黄圆塔尖顶 ×1.35 + 白窗套；威尼斯商店珊瑚粉四级阶梯山墙 + 双蓝鳞尖塔 + 三连拱；
- * 熊猫城堡双塔锥顶 ×1.35 + 拱窗 + 拱门；马可波罗双层喷泉；D式漂移黑白格龙门 + 起跑灯 + 静置卡丁车 + 蓝檐维修棚）。
+ * 地标层在 landmarks.ts（R4 B3 起走 kits/european.ts 立面语法：鹅黄圆塔、威尼斯商店、熊猫城堡四塔、马可波罗喷泉；
+ * D式漂移仍在 kart-build.ts）。铸铁煤气灯也改用 european.gasLamp（几何不变）。
  * 本文件补：#20 白石拱门（无字，铸铁拱 + 柱顶煤气灯 + 花钵）、各口铸铁煤气灯 / 花箱 / 长椅 / 修剪绿篱 / 圆锥柏 /
  * 小花车 / 轮胎堆，两组排队栏，夜煤气灯暖白。全部部件 place(b, 'europe') → 进 town / kart 两簇。道具无字（红线 1）。
  */
 import * as THREE from 'three'
 import type { LegacyLandAdapter } from '../../core/types.ts'
 import { glow, place, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { gasLamp } from '../../kits/european.ts'
 import { bench, flowerbed, queueLanes } from '../../kits/props.ts'
 import { groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
-import { europeLandmarks } from './legacy.ts'
+import { europeLandmarks } from './landmarks.ts'
 import { EUROPE_GATE, EUROPE_LAYOUT, EUROPE_PAVE, EUROPE_QUEUES, EUROPE_SPEC, type EuropeProp, type EuropeQueueId } from './spec.ts'
 
 export const europeLand: LegacyLandAdapter & { readonly spec: typeof EUROPE_SPEC } = {
@@ -25,7 +26,6 @@ const PI = Math.PI
 const IRON = 0x1c1e22
 const STONE = 0xefe6d2
 const STONE_D = 0xd6cbb2
-const LAMP = 0xfff0c8
 const HEDGE = 0x3f6a34
 const HEDGE_L = 0x4f7e40
 const CYPRESS = 0x2f5a32
@@ -38,22 +38,6 @@ function lcg(seed: number): () => number {
     s = (s * 1664525 + 1013904223) >>> 0
     return s / 4294967296
   }
-}
-
-/** 铸铁煤气灯：八角底座 + 细柱 + 卷草横担 + 四面玻璃灯笼（夜暖白 #FFF0C8）。 */
-function gasLamp(p: Place, h = 3.2, ox = 0, oy = 0, oz = 0): void {
-  const k = p.k.at(ox, oy, oz)
-  const n = p.neon.at(ox, oy, oz)
-  k.cyl(IRON, 0.2, 0.16, 0.45, 8, 0, 0, 0)
-  k.cyl(IRON, 0.07, 0.055, h - 0.45, 6, 0, 0.45, 0)
-  k.cyl(IRON, 0.11, 0.11, 0.08, 6, 0, Math.min(1.2, h * 0.4), 0)
-  k.box(IRON, 0.5, 0.05, 0.05, 0, h - 0.25, 0)
-  for (const e of [-1, 1]) k.ball(IRON, 0.05, e * 0.25, h - 0.18, 0, 5, 3)
-  k.cyl(IRON, 0.06, 0.2, 0.14, 4, 0, h - 0.2, 0, PI / 4)
-  n.cyl(LAMP, 0.16, 0.12, 0.42, 4, 0, h - 0.06, 0, PI / 4)
-  k.cone(IRON, 0.24, 0.26, 4, 0, h + 0.36, 0, PI / 4)
-  k.ball(IRON, 0.05, 0, h + 0.64, 0, 5, 3)
-  glow(p, ox, oy + h + 0.15, oz, LAMP, 1.1)
 }
 
 /** 圆锥柏（C3 植被）：赭陶盆 + 深绿长锥（×1.2）。 */
