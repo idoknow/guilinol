@@ -352,7 +352,17 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (last >= 0) {
       crossing = true
       sLoadGate = last
-    } else if (crossing) sLoadGate = aLen
+    } else if (crossing) {
+      // 引道只是贴路缘 / 被立柱挤窄（railClear 不过），之后没再上路面：上客闸落在进站台处，不埋到占地中心
+      sLoadGate = aLen
+      for (let s = sHead + 0.05; s <= aLen; s += 0.05) {
+        const p = at(s).p
+        if (ed(p[0], p[1]) >= LOAD_GATE_ED_M && (inPad(p) || boxes.some(bx => inSite(bx, p[0], p[1], PAD_M)))) {
+          sLoadGate = s
+          break
+        }
+      }
+    }
   }
   let sLoad = Math.min(aLen, sLoadGate + 1.0)
   for (let k = 0; k < 30 && sLoad < aLen; k++) {
