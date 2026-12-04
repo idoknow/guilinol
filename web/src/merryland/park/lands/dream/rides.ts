@@ -1,33 +1,23 @@
 /**
- * 梦幻世界 · R2b 过渡实现（LegacyLandAdapter）：函数体自原 prototype-zones.ts「梦幻世界」段原样搬出，坐标 / 招牌零改动。
+ * 梦幻世界 · 乘坐设施（R4 B 组：自 legacy.ts 迁出，坐标 / 运转层骨 / 座位 / 碰撞 / 第一视角路线零改动）。
+ * 高空飞翔、惊声尖叫、梦幻水世界本体是乘坐机构（R5 乘坐手感另有会话），本轮只换出处，几何与 R1b-6a 逐件一致；
+ * 童话立面语法（鱼鳞尖顶 / 卡通拱窗 / 糖果柱 / 波浪墙）落在 dream/landmarks.ts 的建筑上。
+ * 机位建议见 dream/landmarks.ts `dreamShotHints`。
  */
 import * as THREE from 'three'
-import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SITES, MLD_WEST_STREET, localToWorld, type MldSite, type MldXZ } from '../../../contract.ts'
+import { MLD_SITES } from '../../../contract.ts'
 import { flyingAngle, flyingLift, flyingTilt, rideBone, rideHeightK, rideStatic, screamSwingAngle, screamSwingSpin, waterBucketTip } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { boneSeat, booth, fenceLine, geoOf, harnessSeat, localSeat, Route, steps, trough } from '../../kits/ride-parts-west-dream.ts'
+import { atlasRemap, bm, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { SCREAM_RIG } from './spec.ts'
-import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
-import {
-  ATLAS_RECT, DARK, GOLD, JADE, MARBLE, RUST, SIGN_BATTEN, SIGN_WOOD, VERMILION, WALL_GREY, WALL_GREY2, WARM, WHITE, WIN, WOOD, WOOD_D,
-  atlasGeo, atlasRemap, bm, contactShadow, crenelWall, eave, faceRoad, faceWater, frontToRoad, gable, glow, hip, hipGeo, isWater, place,
-  pool, roadDistance, rockGeo, roundTower, shade, sign, signBoard, signH, siteR, triGeo, win, winRow, world,
-  type AtlasKey, type Kit, type ParkBuild, type Place, type RockOpts, type SolidGroup, type XZ,
-} from '../../kits/legacy.ts'
-
-/** R1b-6a：地标画法（片区入口在 dream/build.ts dreamLand；本文件只剩被调用的地标函数）。 */
-export function dreamLandmarks(b: ParkBuild): void {
-  dreamWorld(b)
-}
-
-// ── 梦幻世界 ────────────────────────────────────────────────────────────
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
  * 红黄太阳冠转盘挂运转层骨（flyingLift 升 ≈ 60 m + flyingAngle 0 → 9 rpm），16 座双人飞椅走 InstancedMesh（每座按 flyingTilt 离心外摆）。
  * 地面：环形上下客站台 + 黄边 + 安全围栏（入口朝支路端留口）+ 操作亭 + 原名招牌。
  */
-function flyingTower(b: ParkBuild): void {
+export function flyingTower(b: ParkBuild): void {
   const s = MLD_SITES.flyingTower
   const p = place(b, 'dream', s.x, s.z, faceRoad(s.x, s.z, 12))
   const mob = b.toon.tier !== 'desktop'
@@ -169,129 +159,12 @@ function flyingTower(b: ParkBuild): void {
 }
 
 /**
- * 梦幻城堡（步行参观，报告第二章：黄墙主楼 + 粉色腰带 + 天蓝鱼鳞尖顶 + 前庭拱门 + 风车）：
- * 地标体量 = 主塔 21 m × k + 四角 16 m 圆塔（塔身 / 尖顶走常驻层，远看不消失）；西侧角塔受惊声尖叫摆幅约束（中心 x ≤ 7.6、顶 ≤ 16 m）。
- * 参观动线：拱门 → 庭院喷泉 → 左梯上二层阳台（俯看前庭）→ 右梯下 → 拱门出，第一视角沿这条循环步行。
- */
-function dreamCastle(b: ParkBuild): void {
-  const s = MLD_SITES.dreamCastle
-  const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
-  const mob = b.toon.tier !== 'desktop'
-  const k = p.k
-  const R = p.k.on(rideStatic(b))
-  const K = rideHeightK('dreamCastle')
-  const YEL = 0xf4d36a
-  const PINK = 0xc98ad0
-  const SKY = 0x6ab8e8
-  const CREAM = 0xf6ecd8
-  const DOOR = 0x5a3a6a
-  const WALL_H = 5.0
-  const BAL = 4.2
-  const FZ = 5.8
-  // 庭院地坪
-  k.block(0xe8dcc4, 13.0, 0.08, 7.6, 0, 0, 2.2)
-  // ── 主楼（后排）：黄墙 3 层 + 粉色顶层 + 城垛；正面一楼拱门（暗）+ 两排窗
-  k.block(YEL, 14.4, 9, 4.9, 0, 0, -4.05)
-  k.block(PINK, 10, 3.8, 4.4, 0, 9, -4.3)
-  k.box(CREAM, 14.6, 0.3, 5.1, 0, 9.0, -4.05)
-  if (!mob) for (let i = 0; i < 7; i++) k.block(PINK, 0.7, 0.7, 0.5, -6.6 + i * 2.2, 9.15, -1.85)
-  k.block(DOOR, 2.4, 3.0, 0.1, 0, 0, -1.55)
-  k.geo(DOOR, new THREE.CircleGeometry(1.2, mob ? 6 : 10, 0, Math.PI), 0, 3.0, -1.54)
-  winRow(p, 5, 11, 6.6, -1.56, 0.8, 1.2)
-  winRow(p, 3, 6, 10.9, -2.08, 0.7, 1.0)
-  // 二层阳台（y 4.2，z −1.6 … 0.8）+ 栏杆 + 托梁
-  k.box(CREAM, 13.0, 0.3, 2.4, 0, BAL - 0.15, -0.4)
-  for (const x of [-3.2, 0, 3.2]) k.block(CREAM, 0.4, BAL - 0.3, 0.4, x, 0, 0.6)
-  if (!mob) fenceLine(k.at(0, BAL, 0), -4.95, 0.75, 4.95, 0.75, PINK, CREAM, 1.0, 1.0)
-  else k.box(PINK, 9.8, 0.9, 0.12, 0, BAL + 0.45, 0.75)
-  // 左右楼梯（x ±5.6，从 z 4.4 向后升到阳台）+ 扶手
-  const STEP_N = mob ? 4 : 6
-  for (const e of [-1, 1]) {
-    steps(k, e * 5.6, 4.4, 0, 1.2, BAL, STEP_N, CREAM, 3.6 / STEP_N)
-    if (!mob) bm(k, PINK, e * 6.25, 1.0, 4.4, e * 6.25, BAL + 1.0, 0.8, 0.1)
-  }
-  // ── 庭院围墙：两侧墙 + 前墙两段 + 拱门门楣 + 粉色壁柱 + 半圆冠饰；墙顶城垛
-  for (const e of [-1, 1]) {
-    k.block(YEL, 0.7, WALL_H, 7.6, e * 6.85, 0, 2.2)
-    k.block(YEL, 4.6, WALL_H, 0.7, e * 4.2, 0, FZ)
-    k.block(PINK, 0.55, WALL_H + 0.6, 0.9, e * 2.15, 0, FZ)
-    k.box(CREAM, 0.7, 0.3, 0.95, e * 2.15, WALL_H + 0.75, FZ)
-    if (!mob) {
-      for (let i = 0; i < 3; i++) k.block(YEL, 0.7, 0.6, 0.7, e * (3.4 + i * 1.4), WALL_H, FZ)
-    }
-  }
-  k.block(YEL, 3.8, WALL_H - 3.6, 0.7, 0, 3.6, FZ)
-  k.box(CREAM, 4.2, 0.22, 0.85, 0, 3.55, FZ)
-  k.geo(PINK, new THREE.CircleGeometry(1.25, mob ? 6 : 12, 0, Math.PI), 0, WALL_H, FZ + 0.36)
-  k.geo(PINK, new THREE.CircleGeometry(1.25, mob ? 6 : 12, 0, Math.PI), 0, WALL_H, FZ - 0.36, Math.PI)
-  sign(p, 'dreamCastle', 3.2, 0, 4.3, FZ + 0.37)
-  // ── 四角圆塔（常驻层）+ 粉色腰带 + 天蓝尖顶 + 金球
-  const SEG = mob ? 6 : 10
-  const TW: readonly [number, number][] = [[-7.6, 5.6], [7.6, 5.6], [-7.6, -5.8], [7.6, -5.8]]
-  for (const [x, z] of TW) {
-    // 塔身 / 腰带顶底被尖顶与地面盖住 → 开口圆柱（省两盖）
-    R.cyl(YEL, 1.5, 1.5, 10, SEG, x, 0, z, 0, 0, 0, true)
-    R.cyl(PINK, 1.62, 1.62, 1.0, SEG, x, 7.2, z, 0, 0, 0, true)
-    R.cone(SKY, 2.0, 6, SEG, x, 10, z)
-    if (!mob) {
-      k.cyl(CREAM, 1.66, 1.66, 0.25, SEG, x, 9.75, z, 0, 0, 0, true)
-      k.ball(GOLD, 0.22, x, 16.15, z, 5, 3)
-    }
-  }
-  // ── 主塔（常驻层）：粉色圆塔 + 白腰线 + 天蓝鱼鳞尖顶（双层锥）+ 金星
-  const MH = 14 * K
-  R.cyl(PINK, 2.6, 2.4, MH, SEG, 0, 0, -4.2, 0, 0, 0, true)
-  R.cyl(CREAM, 2.75, 2.75, 0.4, SEG, 0, MH - 0.4, -4.2, 0, 0, 0, true)
-  R.cone(SKY, 3.4, 7 * K, SEG, 0, MH, -4.2)
-  R.cone(0x4a98d8, 2.2, 7 * K * 0.62, SEG, 0, MH + 7 * K * 0.38, -4.2, Math.PI / SEG)
-  R.ball(GOLD, 0.45, 0, MH + 7 * K + 0.3, -4.2, 6, 4)
-  if (!mob) for (let i = 0; i < 4; i++) win(p, Math.sin((i * Math.PI) / 2) * 2.62, MH * (0.55 + 0.12 * (i % 2)), -4.2 + Math.cos((i * Math.PI) / 2) * 2.62, 0.6, 1.1, (i * Math.PI) / 2)
-  // 主楼两角小塔楼
-  for (const e of [-1, 1]) roundTower(k, PINK, SKY, 0.9, 3.2, 3.0, e * 4.6, 12.8, -2.4, mob ? 5 : 8)
-  // ── 前庭喷泉
-  k.cyl(CREAM, 1.4, 1.4, 0.5, mob ? 8 : 12, 0, 0, 2.2)
-  k.cyl(0x6cc8e8, 1.2, 1.2, 0.04, mob ? 8 : 12, 0, 0.47, 2.2)
-  k.cyl(CREAM, 0.18, 0.22, 1.5, 6, 0, 0.5, 2.2)
-  k.cyl(CREAM, 0.65, 0.3, 0.22, 10, 0, 1.9, 2.2)
-  // ── 风车（主楼右后）：白塔身 + 红帽 + 四叶十字帆
-  k.cyl(0xf2ece0, 1.1, 0.85, 8, 8, 8.6, 0, 1.5)
-  k.cone(0xc8503a, 1.25, 1.6, 8, 8.6, 8, 1.5)
-  for (const a of [Math.PI / 4, -Math.PI / 4]) k.box(0xf4f0e8, 0.6, 6.0, 0.08, 8.6, 7.2, 2.45, 0, 0, a)
-  k.ball(0x8a6a4a, 0.25, 8.6, 7.2, 2.5, 6, 4)
-  // ── 夜：塔窗 + 门楣檐口灯带 + 阳台跑马灯 + 尖顶星光 + 门内暖光
-  for (const [x, z] of TW) {
-    win(p, x, 6.0, z + Math.sign(z) * 1.53, 0.5, 1.0, z > 0 ? 0 : Math.PI)
-    win(p, x + Math.sign(x) * 1.53, 6.0, z, 0.5, 1.0, Math.sign(x) * Math.PI / 2)
-  }
-  p.neon.box(0xffe2a8, 13.4, 0.1, 0.08, 0, WALL_H + 0.05, FZ + 0.38)
-  for (let i = 0; i < 6; i++) p.chase.box(0xffd070, 0.18, 0.18, 0.18, -5 + i * 2, BAL + 1.05, 0.8)
-  glow(p, 0, 3.0, FZ + 1.0, 0xfff0d0, 1.6)
-  glow(p, 0, MH + 7 * K + 0.6, -4.2, 0xfff0d0, 1.6)
-  glow(p, 0, 1.8, 2.2, 0x9ad8ff, 1.2)
-  shade(p, 20, 14)
-  // ── 第一视角：参观循环（眼高 1.6 m，步速 ≈ 1.1 m/s；阳台段停 4 s 俯看前庭与园路）
-  const E = 1.6
-  const UP = BAL + E
-  const front = (d: THREE.Vector3) => d.set(d.x * 0.25, -0.18, 1)
-  const route = new Route([
-    { pts: [[0, E, 9.5], [0, E, FZ], [-3.0, E, 4.9], [-5.6, E, 4.9]], dur: 9 },
-    { pts: [[-5.6, E, 4.9], [-5.6, UP, 0.8], [-5.6, UP, 0.1]], dur: 5, look: d => d.set(d.x, d.y * 0.35, d.z) },
-    { pts: [[-5.6, UP, 0.1], [-1.2, UP, 0.1]], dur: 4.5, look: front },
-    { pts: [[-1.2, UP, 0.1], [-1.2, UP, 0.1]], dur: 4, look: d => d.set(0, -0.22, 1) },
-    { pts: [[-1.2, UP, 0.1], [5.6, UP, 0.1], [5.6, UP, 0.8]], dur: 6.5, look: front },
-    { pts: [[5.6, UP, 0.8], [5.6, E, 4.9]], dur: 4.5, look: d => d.set(d.x, d.y * 0.35, d.z) },
-    { pts: [[5.6, E, 4.9], [3.0, E, 4.9], [0, E, FZ], [0, E, 9.5]], dur: 9 },
-  ])
-  registerSeat(b, 'dream.castle', localSeat(p, (t, eye, dir) => route.at(t, eye, dir)))
-}
-
-/**
  * 惊声尖叫（Giant Frisbee 式大摆锤，第四章修正：等效摆长 14.5 m、满幅 110°、5 → 11 rpm 座环自转）：
  * 紫色双 A 字架 + 轴承座常驻；黄摆臂 + 顶部配重球 + 红黄座环（16 座朝外、黄色过肩护杠）挂运转层骨。
  * 摆动面顺园路方向（局部 x），整台后退 3 m 离开支路端；前后两块上客台在摆动面两侧（座环摆起时不穿台），
  * 地面护栏由 dress/fences 沿占地圈画（入口对支路端、出口 SCREAM_EXIT 通主路），操作亭在前台上，招牌挂前 A 字架横梁。
  */
-function screamSwing(b: ParkBuild): void {
+export function screamSwing(b: ParkBuild): void {
   const s = MLD_SITES.screamSwing
   const p = place(b, 'dream', s.x, s.z, faceRoad(s.x, s.z, s.r + 4))
   const mob = b.toon.tier !== 'desktop'
@@ -394,29 +267,12 @@ function screamSwing(b: ParkBuild): void {
   b.clear.push({ x: world(p, 0, Z0).x, z: world(p, 0, Z0).z, r: 19 })
 }
 
-/** 红白螺旋糖果柱站房 PIXELS STATION。 */
-function pixelsStation(b: ParkBuild): void {
-  const s = MLD_SITES.pixelsStation
-  const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
-  const k = p.k
-  k.block(0xf2f0ee, s.hw * 2 - 1, 4, s.hd * 2 - 1, 0, 0, -0.3)
-  k.box(0xd8262a, s.hw * 2 + 0.4, 0.35, s.hd * 2 + 1.0, 0, 4.6, 0.2)
-  k.box(0xffffff, s.hw * 2 + 0.6, 0.15, s.hd * 2 + 1.2, 0, 4.85, 0.2)
-  for (const lx of [-5.6, -1.9, 1.9, 5.6]) {
-    for (let j = 0; j < 8; j++) k.cyl(j % 2 ? 0xffffff : 0xd8262a, 0.34, 0.34, 0.55, 8, lx, j * 0.55, s.hd + 0.2, (j * Math.PI) / 8)
-    k.ball(0xd8262a, 0.45, lx, 4.6, s.hd + 0.2, 8, 5)
-  }
-  sign(p, 'pixels', 6.4, 0, 5.4, s.hd + 0.75)
-  winRow(p, 3, 7, 2.2, s.hd - 0.78, 1.6, 1.4)
-  glow(p, 0, 5.0, s.hd + 1.2, 0xfff0d0, 1.4)
-}
-
 /**
  * 梦幻水世界（树屋水寨，报告第二章：多层树屋 + 粉色倾倒大水桶 + 宝蓝 / 明黄两条螺旋滑梯 + 冰雪假山 + 戏水池）：
  * 树干 / 水桶门架走常驻层；水桶挂运转层骨（30 s：24 s 蓄水微倾 → 1.2 s 翻 115° 倾倒 → 回正）。
  * 第一视角：入口 → 沿西栏走到后楼梯 → 爬 9 m 上顶层 → 过桥 → 宝蓝螺旋滑梯冲进戏水池 → 蹚水出来回入口（循环）。
  */
-function waterWorld(b: ParkBuild): void {
+export function waterWorld(b: ParkBuild): void {
   const s = MLD_SITES.waterWorld
   const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
   const mob = b.toon.tier !== 'desktop'
@@ -563,74 +419,3 @@ function waterWorld(b: ParkBuild): void {
   ])
   registerSeat(b, 'dream.water', localSeat(p, (t, eye, dir) => route.at(t, eye, dir)))
 }
-
-/** 水鸭蓝金顶 MAGIC FACTORY + 粉色波浪矮墙 + 金 / 灰蓝 / 砖红同心扇形马赛克 + 彩虹木栅。 */
-function magicFactory(b: ParkBuild): void {
-  const s = MLD_SITES.magicFactory
-  const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
-  const k = p.k
-  const TEAL = 0x1f7f86
-  k.block(TEAL, s.hw * 2 - 2, 7, s.hd * 2 - 3, 0, 0, -1)
-  k.box(GOLD, s.hw * 2 - 1.6, 0.4, s.hd * 2 - 2.6, 0, 7.1, -1)
-  k.ball(TEAL, 4.4, 0, 7.2, -1, 12, 6, 0.7)
-  k.ball(GOLD, 0.6, 0, 10.6, -1, 8, 5)
-  for (const e of [-1, 1]) {
-    k.cyl(TEAL, 1.2, 1.2, 9.5, 10, e * (s.hw - 1.6), 0, s.hd - 4.3)
-    k.ball(GOLD, 1.3, e * (s.hw - 1.6), 9.9, s.hd - 4.3, 10, 6, 0.9)
-  }
-  k.block(0x2a3a48, 3.2, 3.4, 0.1, 0, 0, s.hd - 2.48)
-  sign(p, 'factory', 6.4, 0, 5.4, s.hd - 2.44)
-  winRow(p, 4, 10, 3.6, s.hd - 2.47, 0.9, 1.2)
-  // 同心扇形马赛克铺地（门前）
-  const fan = [0xd9a53f, 0x6a7a9a, 0xb04a32, 0xd9a53f] as const
-  for (let i = 0; i < 4; i++) {
-    const g = new THREE.RingGeometry(1.2 + i * 1.6, 2.8 + i * 1.6, 16, 1, 0, Math.PI).rotateX(-Math.PI / 2)
-    const w = world(p, 0, s.hd - 2.4)
-    b.pave.geo(fan[i], g, w.x, p.y + 0.045 + i * 0.002, w.z, p.ry + Math.PI)
-  }
-  // 粉色波浪矮墙
-  for (let i = 0; i < 12; i++) {
-    const lx = -s.hw + 0.7 + i * ((s.hw * 2 - 1.4) / 11)
-    if (Math.abs(lx) < 3.2) continue
-    k.block(0xf08ab0, 1.35, 0.7 + 0.35 * (1 + Math.sin(i * 1.3)), 0.4, lx, 0, s.hd + 0.2)
-  }
-  // 彩虹木栅
-  const RB = [0xff3b3b, 0xff8a2a, 0xffd23a, 0x4ade6a, 0x3ad2e8, 0x3a7bff, 0xa05aff] as const
-  for (let i = 0; i < 14; i++) k.block(RB[i % 7], 0.22, 1.1, 0.12, -s.hw + 0.6 + i * 0.5, 0, s.hd - 0.6)
-  glow(p, 0, 5.0, s.hd - 1.6, 0xfff0d0, 1.4)
-  shade(p, s.hw * 2, s.hd * 2)
-}
-
-/** 曲面顶「欢乐剧场」：墙体 + 半筒拱顶（扁）。 */
-function joyTheatre(b: ParkBuild): void {
-  const s = MLD_SITES.joyTheatre
-  // R1b-6 L2 地标竖向夸张 k（招牌字只抬位不拉伸）
-  const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd), undefined, rideHeightK('joyTheatre'))
-  const k = p.k
-  const R = s.hd + 0.3
-  k.block(0xf0e6d6, s.hw * 2, 6, s.hd * 2, 0, 0, 0)
-  const roof = new THREE.CylinderGeometry(R, R, s.hw * 2 + 0.6, 18, 1, true, 0, Math.PI).rotateZ(Math.PI / 2).scale(1, 0.42, 1)
-  k.geo(0x5a7ab8, roof, 0, 6, 0)
-  for (const e of [-1, 1]) {
-    const cap = new THREE.CircleGeometry(R, 12, 0, Math.PI).scale(1, 0.42, 1)
-    k.geo(0xe6dccb, cap, e * (s.hw + 0.3), 6, 0, (e * Math.PI) / 2)
-  }
-  k.box(0xc8503a, 8, 0.3, 2.4, 0, 4.2, s.hd + 1.1)
-  for (const e of [-1, 1]) k.block(0xc8503a, 0.3, 4.2, 0.3, e * 3.8, 0, s.hd + 2.1)
-  k.block(0x3a2a3a, 5, 3.4, 0.1, 0, 0, s.hd + 0.02)
-  sign(p, 'theatre', 3.6, 0, 4.85, s.hd + 2.32)
-  winRow(p, 6, 16, 4.4, s.hd + 0.03, 1.0, 0.9)
-  glow(p, 0, 4.0, s.hd + 2.5, 0xfff0d0, 1.4)
-  shade(p, s.hw * 2 + 1, s.hd * 2 + 1)
-}
-
-function dreamWorld(b: ParkBuild): void {
-  flyingTower(b)
-  dreamCastle(b)
-  screamSwing(b)
-  pixelsStation(b)
-  waterWorld(b)
-  magicFactory(b)
-  joyTheatre(b)
-}
-

@@ -1,8 +1,8 @@
 // @frame plan
 /**
  * 梦幻世界 片区构建（R1b-6a，照 china/build.ts 结构）：spec 纯数据 + ParkBuild 画法。
- * 地标（高空飞翔 / 梦幻城堡 / 惊声尖叫 / PIXELS STATION / 水世界 / MAGIC FACTORY / 欢乐剧场）沿用 legacy.ts 画法
- * （本轮已改：高空飞翔剪影加粗；惊声尖叫摆臂 + 圆盘挂运转层骨真摆动）；本文件补：七个入口扇形马赛克广场一圈
+ * 地标（高空飞翔 / 梦幻城堡 / 惊声尖叫 / PIXELS STATION / 水世界 / MAGIC FACTORY / 欢乐剧场）R4 起走立面语法包 kits/fairy.ts
+ * （dream/landmarks.ts 建筑、dream/rides.ts 乘坐设施；legacy.ts 已删）；本文件补：七个入口扇形马赛克广场一圈
  * 糖果柱灯 / 棒棒糖树 / 蘑菇凳 / 气球摊（城堡前庭主场）/ 小卖亭 / 花坛 / 长椅 / 太阳伞，四组主题排队栏，铺装不种树，夜霓虹。
  * 全部部件 place(b, 'dream') → 按几何进 tower / theatre / castle / water 四簇（不新增簇）。道具无字（红线 1）。
  */
@@ -10,7 +10,8 @@ import type { LegacyLandAdapter } from '../../core/types.ts'
 import { glow, place, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { PROP_COLORS, balloonStall, bench, flowerbed, kiosk, parasol, queueLanes } from '../../kits/props.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
-import { dreamLandmarks } from './legacy.ts'
+import { candyColumn } from '../../kits/fairy.ts'
+import { dreamLandmarks } from './landmarks.ts'
 import { DREAM_LAYOUT, DREAM_PAVE, DREAM_QUEUES, DREAM_SPEC, type DreamProp, type DreamQueueId } from './spec.ts'
 
 export const dreamLand: LegacyLandAdapter & { readonly spec: typeof DREAM_SPEC } = {
@@ -34,14 +35,13 @@ function lcg(seed: number): () => number {
 }
 
 /** 糖果柱灯（C3 路边带「糖果柱灯」×1.3）：红白螺旋段柱 + 顶部棒棒糖灯球（夜粉 / 蓝霓虹）。 */
-function candyLamp(p: Place, tone: number): void {
+function candyLamp(p: Place, tone: number, mob: boolean): void {
   const k = p.k
   k.cyl(0xc9c1b0, 0.32, 0.32, 0.25, 8, 0, 0, 0)
-  const n = 9
-  for (let i = 0; i < n; i++) k.cyl(i % 2 ? CANDY_WHITE : CANDY_RED, 0.13, 0.13, 0.4, 8, 0, 0.25 + i * 0.4, 0, (i * Math.PI) / 5)
-  const top = 0.25 + n * 0.4
+  // R4：灯杆改 kits/fairy.ts 红白双螺旋糖果柱（原 9 段叠圆柱 ≈ 290 △ → ≈ 110 △，螺旋带比横环更像糖果杆）
+  const top = candyColumn(k, { r: 0.13, h: 3.6, turns: 3, base: CANDY_WHITE, stripe: CANDY_RED, seg: mob ? 6 : 8 }, 0, 0.25, 0)
   const neon = NEON[tone % 2]
-  p.neon.ball(neon, 0.42, 0, top + 0.38, 0, 10, 7)
+  p.neon.ball(neon, 0.42, 0, top + 0.38, 0, mob ? 8 : 10, mob ? 5 : 7)
   k.cyl(CANDY_WHITE, 0.46, 0.46, 0.06, 12, 0, top + 0.35, 0, 0, Math.PI / 2)
   k.ball(TONES[tone % 4], 0.12, 0, top + 0.86, 0, 6, 4)
   glow(p, 0, top + 0.38, 0, neon, 1.4)
@@ -84,7 +84,7 @@ function layoutProps(b: ParkBuild): void {
     const tone = it.tone ?? 0
     switch (it.kind) {
       case 'candy-lamp':
-        candyLamp(p, tone)
+        candyLamp(p, tone, b.toon.tier !== 'desktop')
         break
       case 'lollipop':
         lollipop(p, tone, rnd)

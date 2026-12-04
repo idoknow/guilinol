@@ -13,6 +13,7 @@
  */
 import { MLD_SITES, deckById, localToWorld, wallBox, type MldLineDeck, type MldObstacle } from '../../../contract.ts'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { zoneAt } from '../../../collision.ts'
 import type { XZ } from '../../survey.ts'
 import { P, Pline } from '../../plan.ts'
 import { fillRoadBeats } from '../beats.ts'
@@ -208,6 +209,49 @@ const RAW_PROPS: readonly WestProp[] = [
   { kind: 'cactus', at: along(CASTLE_IN, CASTLE_U, 10.5, 5.6), yaw: 0 },
 ]
 
+/**
+ * R4 路边小景（审计 §2 第 5 条「命名节拍加密」）：主路上补齐节拍原本离实物 18–52 m（空节拍），这里在三处空档各放一组实物，
+ * 节拍落在主路中线（nearestOnPaths 吸附），实物摆在路肩外（离中线 3.5–6.5 m + 件半径，过 freeSpot）。near 为规划系锚点。
+ */
+interface RoadStop {
+  readonly id: string
+  readonly near: XZ
+  readonly kind: BeatSpec['kind']
+  readonly note: string
+  readonly props: readonly WestPropKind[]
+}
+
+const ROAD_STOPS: readonly RoadStop[] = [
+  { id: 'west.B12c', near: P(283.9, 57.0), kind: 'buy', note: '木屋街南口 · 小吃亭 · 木桶 · 煤油灯柱', props: ['kiosk', 'barrels', 'lamp'] },
+  { id: 'west.B13b', near: P(208.0, -4.2), kind: 'look', note: '西部界口 · 马车轮 · 仙人掌 · 煤油灯柱', props: ['wheel', 'cactus', 'lamp'] },
+  { id: 'west.B14b', near: P(304.1, -71.8), kind: 'look', note: '峡谷段 · 丹霞红岩尖 · 巨石 · 煤油灯柱', props: ['spire', 'boulder', 'lamp'] },
+]
+
+const snapMain = (near: XZ): XZ => nearestOnPaths(near[0], near[1], kind => kind === 'main') ?? near
+
+/** 一组路边实物：绕节拍点按 16 向 × 4 圈找落点，同组件间方位错开 ≥ 0.5 rad；朝向 = 面向主路。 */
+function stopProps(st: RoadStop, taken: MldObstacle[]): WestProp[] {
+  const at = snapMain(st.near)
+  const out: WestProp[] = []
+  const used: number[] = []
+  st.props.forEach((kind, n) => {
+    const r = WEST_PROP_R[kind]
+    for (const rad of [3.5, 4.5, 5.5, 6.5]) {
+      for (let j = 0; j < 16; j++) {
+        const a = (j / 16) * PI * 2
+        if (used.some(u => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) < 0.5)) continue
+        const p: XZ = [at[0] + Math.sin(a) * (rad + r), at[1] + Math.cos(a) * (rad + r)]
+        if (zoneAt(p[0], p[1]) !== 'west' || !freeSpot(p[0], p[1], r, 0.3, taken)) continue
+        out.push({ kind, at: p, yaw: Math.atan2(at[0] - p[0], at[1] - p[1]), tone: n % 2 })
+        taken.push({ kind: 'circle', x: p[0], z: p[1], r, label: `west-${kind}` })
+        used.push(a)
+        return
+      }
+    }
+  })
+  return out
+}
+
 /** 轰天雷折点广场一圈（r 7.2，8 向轮转件型；落点不合格自动剔除）。 */
 function htlRing(): WestProp[] {
   const kinds: readonly WestPropKind[] = ['lamp', 'barrels', 'cactus', 'bench', 'lamp', 'boulder', 'wheel', 'cactus']
@@ -229,6 +273,7 @@ function settleProps(): WestProp[] {
     out.push(p)
     taken.push({ kind: 'circle', x: p.at[0], z: p.at[1], r, label: `west-${p.kind}` })
   }
+  for (const st of ROAD_STOPS) out.push(...stopProps(st, taken))
   return out
 }
 
@@ -301,6 +346,8 @@ const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'west.B15', at: RAFT_IN, kind: 'look', note: '漂流站 · 圆形橡皮艇' },
   { id: 'west.B16', at: HTL_BEND, kind: 'play', note: '轰天雷图腾塔 · 自由落体尖叫' },
   { id: 'west.B16b', at: JOURNEY_IN, kind: 'play', note: '梦幻旅程黄城堡' },
+  // R4：路边小景（实物见 ROAD_STOPS / WEST_LAYOUT.props）
+  ...ROAD_STOPS.map(st => ({ id: st.id, at: snapMain(st.near), kind: st.kind, note: st.note })),
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))

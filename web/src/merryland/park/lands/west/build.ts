@@ -1,8 +1,8 @@
 // @frame plan
 /**
  * 美国西部 片区构建（R1b-6a，照 china/build.ts 结构）：spec 纯数据 + ParkBuild 画法。
- * 地标（轰天雷 / 魔术城堡 / 梦幻旅程 / 1849 木屋 / 峡谷洞 / 漂流站）沿用 legacy.ts 画法（本轮已改：撤非 C3 招牌、
- * 城堡岩团收进碰撞盒、轰天雷剪影加粗、假立面 ×1.3）；本文件补：叠木瞭望塔门楼、木屋街 / 城堡前庭 / 轰天雷广场摆件、
+ * 地标（轰天雷 / 魔术城堡 / 梦幻旅程 / 1849 木屋 / 峡谷洞 / 漂流站）R4 起走立面语法包 kits/western.ts
+ * （west/landmarks.ts 建筑、west/rides.ts 乘坐设施；legacy.ts 已删）；本文件补：叠木瞭望塔门楼、木屋街 / 城堡前庭 / 轰天雷广场摆件、
  * 三组主题排队栏、峡谷观景木台 + 桥头木桩、铺装不种树、夜灯。
  * 全部部件 place(b, 'west') → 按几何进 street / canyon / thunder 三簇（不新增簇）。招牌只用 C3 原文（禁止攀爬）。
  */
@@ -12,7 +12,7 @@ import type { LegacyLandAdapter } from '../../core/types.ts'
 import { DARK, GOLD, RUST, SIGN_BATTEN, SIGN_WOOD, WOOD_D, bm, faceWater, glow, isWater, place, shade, sign, world, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { bench, flagPole, kiosk, queueLanes } from '../../kits/props.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
-import { westLandmarks } from './legacy.ts'
+import { westLandmarks } from './landmarks.ts'
 import { CANYON_LOOK, WEST_LAYOUT, WEST_PAVE, WEST_QUEUES, WEST_SPEC, type WestProp, type WestQueueId } from './spec.ts'
 
 export const westLand: LegacyLandAdapter & { readonly spec: typeof WEST_SPEC } = {

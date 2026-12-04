@@ -12,12 +12,13 @@
  */
 import { MLD_SITES, wallBox, type MldObstacle } from '../../../contract.ts'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { zoneAt } from '../../../collision.ts'
 import type { XZ } from '../../survey.ts'
 import { P } from '../../plan.ts'
 import { fillRoadBeats } from '../beats.ts'
 import { rideHeightK, screamSwingCrossed, SCREAM_SWING_CYCLE } from '../../life/ride-phase.ts'
 import { queueRailObstacles, spurSnake, unitOf, type QueueGroup } from '../queues.ts'
-import { freeSpot, lerpXZ, spurQueueFree } from '../placing.ts'
+import { freeSpot, lerpXZ, nearestOnPaths, spurQueueFree } from '../placing.ts'
 import type { LandPaveSet } from '../pave.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
@@ -121,6 +122,49 @@ const RING_KINDS: Readonly<Record<DreamGateId, readonly DreamPropKind[]>> = {
   water: ['candy-lamp', 'parasol', 'lollipop', 'kiosk', 'candy-lamp', 'mushroom', 'flowerbed'],
 }
 
+/**
+ * R4 路边小景（审计 §2 第 5 条「命名节拍加密」）：主路东段 / 糖果路中段 / 林丘脚三处补齐节拍原本离实物 18–38 m（空节拍），
+ * 各放一组实物；节拍落在主路中线（nearestOnPaths 吸附），实物摆在路肩外（离中线 3.5–6.5 m + 件半径，过 freeSpot）。near 为规划系锚点。
+ */
+interface RoadStop {
+  readonly id: string
+  readonly near: XZ
+  readonly kind: BeatSpec['kind']
+  readonly note: string
+  readonly props: readonly DreamPropKind[]
+}
+
+const ROAD_STOPS: readonly RoadStop[] = [
+  { id: 'dream.B21b', near: P(318.8, -103.2), kind: 'look', note: '梦幻东口 · 糖果柱灯 · 棒棒糖树 · 蘑菇凳', props: ['candy-lamp', 'lollipop', 'mushroom'] },
+  { id: 'dream.B20b', near: P(168.0, -144.3), kind: 'buy', note: '糖果路 · 气球摊 · 糖果柱灯 · 棒棒糖树', props: ['balloons', 'candy-lamp', 'lollipop'] },
+  { id: 'dream.B17b', near: P(114.6, -143.4), kind: 'rest', note: '林丘脚 · 蘑菇凳 · 太阳伞 · 糖果柱灯', props: ['mushroom', 'parasol', 'candy-lamp'] },
+]
+
+const snapMain = (near: XZ): XZ => nearestOnPaths(near[0], near[1], kind => kind === 'main') ?? near
+
+/** 一组路边实物：绕节拍点按 16 向 × 4 圈找落点，同组件间方位错开 ≥ 0.5 rad；朝向 = 面向主路。 */
+function stopProps(st: RoadStop, taken: MldObstacle[]): DreamProp[] {
+  const at = snapMain(st.near)
+  const out: DreamProp[] = []
+  const used: number[] = []
+  st.props.forEach((kind, n) => {
+    const r = DREAM_PROP_R[kind]
+    for (const rad of [3.5, 4.5, 5.5, 6.5]) {
+      for (let j = 0; j < 16; j++) {
+        const a = (j / 16) * PI * 2
+        if (used.some(u => Math.abs(Math.atan2(Math.sin(a - u), Math.cos(a - u))) < 0.5)) continue
+        const p: XZ = [at[0] + Math.sin(a) * (rad + r), at[1] + Math.cos(a) * (rad + r)]
+        if (zoneAt(p[0], p[1]) !== 'dream' || !freeSpot(p[0], p[1], r, 0.3, taken)) continue
+        out.push({ kind, at: p, yaw: Math.atan2(at[0] - p[0], at[1] - p[1]), tone: n % 4 })
+        taken.push({ kind: 'circle', x: p[0], z: p[1], r, label: `dream-${kind}` })
+        used.push(a)
+        return
+      }
+    }
+  })
+  return out
+}
+
 function settleProps(): DreamProp[] {
   const out: DreamProp[] = []
   const taken: MldObstacle[] = [...QUEUE_OBS]
@@ -138,6 +182,7 @@ function settleProps(): DreamProp[] {
       taken.push({ kind: 'circle', x: at[0], z: at[1], r, label: `dream-${kind}` })
     })
   })
+  for (const st of ROAD_STOPS) out.push(...stopProps(st, taken))
   return out
 }
 
@@ -207,6 +252,8 @@ const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'dream.B21', at: DREAM_SPURS.water.entrance, kind: 'play', note: '梦幻水世界 · 翻水桶 · 冰雪假山' },
   { id: 'dream.B22', at: DREAM_SPURS.factory.entrance, kind: 'look', note: 'MAGIC FACTORY · 粉红波浪矮墙' },
   { id: 'dream.B23', at: DREAM_SPURS.theatre.entrance, kind: 'rest', note: '欢乐剧场 · 门前长椅' },
+  // R4：路边小景（实物见 ROAD_STOPS / DREAM_LAYOUT.props）
+  ...ROAD_STOPS.map(st => ({ id: st.id, at: snapMain(st.near), kind: st.kind, note: st.note })),
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))

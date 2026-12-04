@@ -1,107 +1,19 @@
 /**
- * 美国西部 · R2b 过渡实现（LegacyLandAdapter）：函数体自原 prototype-zones.ts「美国西部」段原样搬出，坐标 / 招牌零改动。
- * 木构色 WOOD / WOOD_D / RUST 移到 kits/legacy.ts（南太平洋共用）。
+ * 美国西部 · 乘坐设施（R4 B 组：自 legacy.ts 迁出，坐标 / 运转层骨 / 座位 / 碰撞零改动）。
+ * - 轰天雷：图腾柱改走 kits/western.ts `totemPole`、淡粉紫八角雨棚改走 `octCanopy`（几何与 R1b 版逐件一致）。
+ * - 梦幻旅程：阶梯山花改走 `steppedGable`（每级加米黄压顶）；室内暗乘、矿车骨与第一视角不动。
+ * 机位建议见 west/landmarks.ts `WEST_SHOT_HINTS`。
  */
 import * as THREE from 'three'
-import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SITES, MLD_WEST_STREET, localToWorld, type MldSite, type MldXZ } from '../../../contract.ts'
+import { MLD_SITES } from '../../../contract.ts'
 import { htlLift, journeyCart, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { arcPts, boneSeat, booth, fenceLine, harnessSeat, innerBox, LoopPath, palisade, steps } from '../../kits/ride-parts-west-dream.ts'
-import { HTL_YAW } from './spec.ts'
-import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
-import {
-  ATLAS_RECT, DARK, GOLD, JADE, MARBLE, RUST, SIGN_BATTEN, SIGN_WOOD, VERMILION, WALL_GREY, WALL_GREY2, WARM, WHITE, WIN, WOOD, WOOD_D,
-  atlasGeo, atlasRemap, bm, contactShadow, crenelWall, eave, faceRoad, faceWater, frontToRoad, gable, glow, hip, hipGeo, isWater, place,
-  pool, roadDistance, rockGeo, roundTower, shade, sign, signBoard, signH, siteR, triGeo, win, winRow, world,
-  type AtlasKey, type Kit, type ParkBuild, type Place, type RockOpts, type SolidGroup, type XZ,
-} from '../../kits/legacy.ts'
+import { octCanopy, steppedGable, totemPole, type TotemSeg } from '../../kits/western.ts'
+import { GOLD, bm, glow, place, shade, sign, win, world, type ParkBuild } from '../../kits/legacy.ts'
+import { HTL_YAW, WEST_SPEC } from './spec.ts'
 
-/** R1b-6a：地标画法（片区入口在 west/build.ts westLand；本文件只剩被调用的地标函数）。 */
-export function westLandmarks(b: ParkBuild): void {
-  wildWest(b)
-}
-
-// ── 美国西部 ────────────────────────────────────────────────────────────
-
-
-function raftStation(b: ParkBuild): void {
-  const s = MLD_SITES.raftStation
-  const p = place(b, 'west', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
-  const k = p.k
-  k.block(WOOD_D, s.hw * 2, 0.6, s.hd * 2, 0, -0.1, 0)
-  for (const lx of [-6.4, -3.2, 0, 3.2, 6.4]) for (const lz of [-3.9, 3.9]) k.block(WOOD_D, 0.3, 3.6, 0.3, lx, 0.5, lz)
-  k.block(WOOD, s.hw * 2 - 2, 2.6, 2.4, 0, 0.5, -2.6)
-  gable(k, RUST, s.hw * 2, s.hd * 2, 2.0, 0, 4.1, 0, 0, 0.5, WOOD, 0x4a2a1a)
-  // R1b-6a：「大峡谷急流泛舟」不在 C3 西部招牌白名单 → 撤牌（C3 补录交 R1b-6b），檐下留暖灯
-  glow(p, 0, 3.0, s.hd + 0.6, WARM, 1.3)
-  // 圆形橡皮艇（附近水面）
-  let n = 0
-  for (let i = 0; i < 12 && n < 3; i++) {
-    const a = (i / 12) * Math.PI * 2
-    const x = s.x + Math.sin(a) * 13
-    const z = s.z + Math.cos(a) * 13
-    if (!isWater(x, z)) continue
-    b.solid.west.cyl(0xf28a2a, 1.4, 1.4, 0.6, 10, x, WATER_Y - 0.15, z)
-    b.solid.west.cyl(0x2a2a2a, 1.0, 1.0, 0.62, 10, x, WATER_Y - 0.14, z)
-    n++
-  }
-}
-
-/** 峡谷左侧岩洞口：横跨河道的红褐岩拱 + 洞内暗面（朝河道方向）。 */
-function canyonCave(b: ParkBuild): void {
-  const s = MLD_SITES.canyonCave
-  const wet = isWater(s.x, s.z)
-  // 河道走向：各方向两侧 8 m 仍是水的方向
-  let axis = 0
-  let bestN = -1
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI
-    let n = 0
-    for (const r of [-12, -6, 6, 12]) if (isWater(s.x + Math.sin(a) * r, s.z + Math.cos(a) * r)) n++
-    if (n > bestN) {
-      bestN = n
-      axis = a
-    }
-  }
-  const y0 = wet ? WATER_Y : groundHeight(s.x, s.z)
-  const p = place(b, 'west', s.x, s.z, axis, y0)
-  const k = p.k
-  k.geo(0x8a4030, new THREE.TorusGeometry(s.r - 0.6, 1.7, 6, 12, Math.PI), 0, 0, 0)
-  k.geo(0x120c0a, new THREE.CircleGeometry(s.r - 2.2, 12, 0, Math.PI), 0, 0, -1.2)
-  k.geo(0x120c0a, new THREE.CircleGeometry(s.r - 2.2, 12, 0, Math.PI), 0, 0, -1.25, Math.PI)
-  for (const [x, y, r] of [[-6.2, 1.5, 2.6], [6.4, 1.8, 2.8], [-3.5, 6.8, 2.4], [3.2, 7.0, 2.6], [0, 7.8, 2.2]] as const) {
-    k.ball(0x9a4a34, r, x, y, 0, 7, 5, 0.9, 1.1, 1.3)
-  }
-}
-
-function magicCastle(b: ParkBuild): void {
-  const s = MLD_SITES.magicCastle
-  // R1b-6 L2 地标竖向夸张 k（SCALE-PLAN §2；招牌字只抬位不拉伸）
-  const p = place(b, 'west', s.x, s.z, faceRoad(s.x, s.z, s.r + 4), undefined, rideHeightK('magicCastle'))
-  const k = p.k
-  // 城堡（岩壁之后）
-  k.block(0x7a6a8a, 12, 8, 7, 0, 0, -4)
-  for (const [x, z, h] of [[-5.4, -6.5, 13], [5.4, -6.5, 12], [0, -6.8, 16]] as const) roundTower(k, 0x7a6a8a, 0x3a3a6a, 1.6, h, 5, x, 0, z)
-  // 瀑布岩壁：红褐岩团弧墙 + 两道瀑布 + 跌水池
-  // R1b-6a 修 5：原弧半径 8 + 岩团 r 4 → 外伸到局部 x ±11.5、前压瀑布（z 5.7），穿出盒碰撞（±10）与站点圆。
-  // 收到弧半径 6.2、r ≤ 3.6、竖 1.2 / 进深 0.75、整体后退 2.1 m：外沿 x ±9.4、前沿 z 2.3（瀑布 2.7 在前），全部落在下方盒碰撞内。
-  const ROCK = [0x8a4a32, 0x7a4030, 0x9a5a3c] as const
-  for (let i = 0; i < 7; i++) {
-    const a = -1.2 + (i / 6) * 2.4
-    k.ball(ROCK[i % 3], 3.0 + (i % 2) * 0.6, Math.sin(a) * 6.2, 3.5 + (i % 3) * 1.6, Math.cos(a) * 2.2 - 2.6, 7, 5, 1.2, 1.0, 0.75)
-  }
-  for (const x of [-2.2, 2.4]) {
-    k.box(0xd8eef4, 2.2, 8.5, 0.3, x, 4.6, 2.7)
-    k.box(0xf4fbff, 1.2, 8.5, 0.32, x + 0.2, 4.6, 2.75)
-  }
-  k.cyl(0x4a9ab8, 4.2, 4.2, 0.25, 14, 0, 0, 4.2)
-  k.cyl(0xe6e2d8, 4.5, 4.5, 0.2, 14, 0, 0, 4.2)
-  signBoard(p, 'magicCastle', 2.6, 0, s.r - 1.4, 1.3, 0, WOOD_D)
-  // 占地本身不做碰撞（站点圆含跌水池前场），只给岩壁 + 城堡实体补一块盒碰撞
-  // 局部 x ±10.6、z −8.8…2.4：含岩团外沿（±10.1 / 前 2.3）与后排圆塔（z −8.4）
-  const c = world(p, 0, -3.2)
-  b.extra.push({ kind: 'box', x: c.x, z: c.z, hw: 10.6, hd: 5.6, rot: p.ry, label: 'magic-castle' })
-}
+const PAL = WEST_SPEC.palette
 
 /**
  * 轰天雷（Power Tower 式弹射塔，报告第二章 + 第四章修正）：橙钢四柱桁架塔 + 下段四节雕刻图腾 + 雷鸟展翼塔冠 + 背后一对黑钢斜撑（夜景剪影）；
@@ -110,7 +22,7 @@ function magicCastle(b: ParkBuild): void {
  * 操作亭在站台左侧；背后尖头木栅。占地外 1.2 m 的项目护栏由 dress 统一画（站台外沿 5.2 m < 5.7 m）。
  * 高大件（塔柱 / 图腾体块 / 塔冠 / 斜撑弦杆）进常驻层；腹杆 / 雕刻五官 / 站台 / 栏 / 棚 / 亭 / 木栅进片区 solid（近处才画）。
  */
-function hongtianlei(b: ParkBuild): void {
+export function hongtianlei(b: ParkBuild): void {
   const s = MLD_SITES.hongtianlei
   const p = place(b, 'west', s.x, s.z, HTL_YAW)
   const mob = b.toon.tier !== 'desktop'
@@ -122,8 +34,9 @@ function hongtianlei(b: ParkBuild): void {
   const TW = 1.5
   const TT = 19.6
   const ORANGE = 0xd95b26
-  const PURP = 0x8a3ffc
-  const LILAC = 0xd8b4d8
+  // C3 西部：亮紫栏杆 #8E3FC0、雨棚淡粉紫 #D9B8E0（片区色板 accent）
+  const PURP = PAL.accent[1]
+  const LILAC = PAL.accent[0]
   const DECK = 0.6
   const O8 = Math.PI / 8
   // ── 八角站台（平边朝正面，边心距 4.8）+ 黄边；前沿进站 / 左前出站各两级台阶
@@ -141,15 +54,11 @@ function hongtianlei(b: ParkBuild): void {
     if (mob) kd.block(PURP, Math.hypot(bx - ax, bz - az), 1.05, 0.08, (ax + bx) / 2, 0.1, (az + bz) / 2, Math.atan2(bx - ax, bz - az) + Math.PI / 2)
     else fenceLine(kd, ax, az, bx, bz, PURP, PURP, 1.15, 2.6)
   }
-  // 淡粉紫八角环形雨棚：8 根深棕木柱 + 8 块外低内高的坡板（内沿边心距 3.55，留塔洞给座架穿过）+ 檐下暖白灯带
-  for (let i = 0; i < 8; i++) {
-    const [x, z] = V(i)
-    k.block(0x5c3a21, 0.24, 3.2, 0.24, x, DECK, z)
-    const r = k.at(0, 0, 0, (i * Math.PI) / 4)
-    r.box(LILAC, 3.9, 0.14, 2.0, 0, 4.0, 4.5, 0, 0.4)
-    if (!mob) r.box(0x5c3a21, 4.1, 0.16, 0.14, 0, 3.6, 5.42)
-    p.neon.at(0, 0, 0, (i * Math.PI) / 4).box(0xffe4b5, 3.8, 0.07, 0.07, 0, 3.5, 5.36)
-  }
+  // 淡粉紫八角环形雨棚（kit octCanopy）：8 根深棕木柱 + 8 块外低内高的坡板（内沿边心距 3.55，留塔洞给座架穿过）+ 檐下暖白灯带
+  octCanopy(p, k, {
+    r: 5.0, deckY: DECK, postH: 3.2, post: 0x5c3a21, cloth: LILAC, lamp: 0xffe4b5,
+    panelR: 4.5, panelW: 3.9, panelD: 2.0, tilt: 0.4, panelY: 4.0,
+  }, O8, mob)
   // ── 塔：四角橙钢立柱（常驻）+ 图腾段以上的桁架横杆 / 腹杆
   const C: readonly (readonly [number, number])[] = [[-TW, -TW], [TW, -TW], [TW, TW], [-TW, TW]]
   for (const [x, z] of C) R.block(ORANGE, 0.38, H - DECK, 0.38, x, DECK, z)
@@ -166,31 +75,12 @@ function hongtianlei(b: ParkBuild): void {
       if (!mob && j % 2 === 0) bm(k, 0xe06324, ax, y, az, cx, y + bay, cz, 0.14)
     }
   }
-  // ── 图腾柱：四个叠起的雕刻头像（体块 + 顶檐常驻；五官近处，前后两面；鼻尖 < 1.94 让开座架前框）
+  // ── 图腾柱（kit totemPole）：四个叠起的雕刻头像（体块 + 顶檐常驻；五官近处，前后两面；鼻尖 < 1.94 让开座架前框）
   const TOT = [0x5a3928, 0xb9382c, 0x2f8f8b, 0x6a3a22] as const
   const BROW = [0xd99b38, 0x2f8f8b, 0xd99b38, 0xb9382c] as const
   const HS = [5.0, 4.4, 4.8, 4.8] as const
-  let y0 = DECK
-  for (let i = 0; i < 4; i++) {
-    const h = HS[i]
-    R.block(TOT[i], 3.3, h - 0.45, 3.3, 0, y0, 0)
-    R.block(BROW[i], 3.6, 0.45, 3.6, 0, y0 + h - 0.45, 0)
-    for (const e of mob ? [1] : [1, -1]) {
-      const z = e * 1.66
-      const f = k.at(0, y0, z, e > 0 ? 0 : Math.PI)
-      const n = p.neon.at(0, y0, z, e > 0 ? 0 : Math.PI)
-      f.box(0xf2efe6, 2.4, 0.7, 0.1, 0, h * 0.62, 0.02)
-      for (const sx of [-0.62, 0.62]) n.box(i % 2 ? 0xffd040 : 0x40e0ff, 0.5, 0.42, 0.08, sx, h * 0.62, 0.08)
-      // 背面（朝木栅，游客到不了）只留眼带 + 灯眼
-      if (mob || e < 0) continue
-      f.box(0x1e1e22, 2.6, 0.18, 0.12, 0, h * 0.62 + 0.5, 0.04)
-      f.box(BROW[(i + 1) % 4], 0.6, 1.3, 0.3, 0, h * 0.4, 0.12, 0, -0.25)
-      f.box(0xd83a2a, 1.6, 0.36, 0.14, 0, h * 0.2, 0.04)
-      f.box(0xf2efe6, 1.2, 0.12, 0.16, 0, h * 0.2, 0.06)
-      for (const sx of [-1, 1]) f.box(BROW[(i + 2) % 4], 0.28, h * 0.7, 0.1, sx * 1.42, h * 0.15, 0.02)
-    }
-    y0 += h
-  }
+  const segs: TotemSeg[] = HS.map((h, i) => ({ h, body: TOT[i], brow: BROW[i], eye: i % 2 ? 0xffd040 : 0x40e0ff, nose: BROW[(i + 1) % 4], wing: BROW[(i + 2) % 4] }))
+  totemPole(R, k, p.neon, segs, 3.3, DECK, true, mob)
   // ── 塔冠：机房 + 雷鸟头（黄喙）+ 白色展翼（红尖、黑羽纹）+ 避雷针
   R.block(0x3a3a44, 3.4, 2.2, 3.4, 0, H - 3.6, 0)
   R.block(0xb9382c, 2.6, 2.4, 2.8, 0, H - 1.4, 0.2)
@@ -307,7 +197,7 @@ export function journeyTrack(): [number, number, number][] {
   return raw.filter((q, i) => i === 0 || Math.hypot(q[0] - raw[i - 1][0], q[2] - raw[i - 1][2]) > 1e-3)
 }
 
-function magicalJourney(b: ParkBuild): void {
+export function magicalJourney(b: ParkBuild): void {
   const s = MLD_SITES.magicalJourney
   // 朝向 = 占地 rot（入口 / 支路在局部 +z；spec 的出口按同一朝向换算）
   const p = place(b, 'west', s.x, s.z, s.rot ?? 0)
@@ -323,7 +213,8 @@ function magicalJourney(b: ParkBuild): void {
   k.block(YEL, 25, 7, 9.6, HX, 0, HZ)
   k.block(RED, 25.3, 0.4, 9.9, HX, 7, HZ)
   const GX = -4.6
-  for (let i = 0; i < 4; i++) k.block(YEL, 12 - i * 3, 1.2, 0.6, GX, 7.4 + i * 1.2, FZ - 0.3)
+  // 阶梯山花（kit steppedGable）：4 级、每级收 1.5 m、米黄压顶
+  steppedGable(k, YEL, PAL.primary[3], 12, 4, 1.2, 1.5, 0.6, GX, 7.4, FZ - 0.3)
   sign(p, 'journey', 7.6, GX, 9.0, FZ + 0.06)
   // 进 / 出两门（暗红门洞 + 半圆拱）+ 挑出雨棚（无落地柱）
   for (const x of [-1.0, -8.2]) {
@@ -394,39 +285,3 @@ function magicalJourney(b: ParkBuild): void {
   }
   registerSeat(b, 'west.journey', boneSeat(p.k.m, pose, new THREE.Vector3(-0.33, 1.38, -0.3), new THREE.Vector3(0, -0.08, 1)))
 }
-
-/** 1849 西部木屋街：假立面木屋 + 门廊（正面朝园路）。 */
-function westHouse(b: ParkBuild, s: MldSite, i: number): void {
-  const hw = s.hw ?? 3.5
-  const hd = s.hd ?? 4
-  const p = place(b, 'west', s.x, s.z, frontToRoad(s.x, s.z, s.rot ?? 0, hd))
-  const k = p.k
-  const TONE = [0x8a5a3a, 0x9a6a44, 0x7a4a30, 0xa0784e, 0x6a4a34] as const
-  k.block(TONE[i % 5], hw * 2, 4.2, hd * 2, 0, 0, 0)
-  // 脊沿进深（局部 z），假立面挡住正面山墙
-  gable(k, 0x5a4a3a, hd * 2, hw * 2 - 0.4, 1.4, 0, 4.2, 0, Math.PI / 2, 0.3, TONE[i % 5])
-  // 假立面（高出屋脊的方形山墙）+ 门廊。R1b-6a（C3 夸张：假立面 ×1.3、招牌 ×1.3）：6.4 → 8.3 m，顶沿加厚 + 双层线脚
-  const FF = 6.4 * 1.3
-  k.block(TONE[(i + 2) % 5], hw * 2 + 0.2, FF, 0.3, 0, 0, hd)
-  k.box(0xe8dcc0, hw * 2 + 0.5, 0.34, 0.55, 0, FF, hd)
-  k.box(0xe8dcc0, hw * 2 + 0.3, 0.14, 0.42, 0, FF - 0.55, hd)
-  k.box(WOOD_D, hw * 2, 0.12, 2.0, 0, 3.0, hd + 1.1, 0, 0.12)
-  for (const e of [-1, 1]) k.block(WOOD_D, 0.18, 3.0, 0.18, e * (hw - 0.3), 0, hd + 1.9)
-  k.block(WOOD_D, hw * 2, 0.25, 2.0, 0, 0, hd + 1.1)
-  k.block(0x3a2416, 1.3, 2.3, 0.08, 0, 0.25, hd + 0.17)
-  win(p, -hw * 0.55, 1.6, hd + 0.17, 1.0, 1.2)
-  win(p, hw * 0.55, 1.6, hd + 0.17, 1.0, 1.2)
-  win(p, 0, 4.5, hd + 0.17, 1.6, 1.0)
-  if (i === 0) sign(p, 'bank1849', Math.min(hw * 2 - 0.3, (hw * 2 - 0.6) * 1.3), 0, 6.6, hd + 0.17)
-  glow(p, 0, 2.8, hd + 1.6, WARM, 1.0)
-}
-
-function wildWest(b: ParkBuild): void {
-  raftStation(b)
-  canyonCave(b)
-  magicCastle(b)
-  hongtianlei(b)
-  magicalJourney(b)
-  MLD_WEST_STREET.forEach((s, i) => westHouse(b, s, i))
-}
-
