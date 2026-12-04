@@ -110,6 +110,14 @@ def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexe
                 road = dict(n=name, c=CLASSES[highway], w=width if math.isfinite(width) and width > 0 else default, p=path)
                 if tags.get('bridge','no') != 'no': road['b'] = 1
                 if tags.get('tunnel') == 'yes': road['tunnel'] = True
+                # IDOK-828: one-way streets. `o:1` = traffic runs along the stored point order; oneway=-1 ways are
+                # stored reversed so the flag stays a single bit. Car navigation must not route against it.
+                oneway = tags.get('oneway')
+                if oneway in ('-1', 'reverse'):
+                    road['p'] = [v for pair in reversed(list(zip(path[0::2], path[1::2]))) for v in pair]
+                    road['o'] = 1
+                elif oneway in ('yes', '1', 'true') or tags.get('junction') in ('roundabout', 'circular'):
+                    road['o'] = 1
                 roads.append(road)
                 if name and highway in ('residential','living_street','tertiary','secondary','pedestrian','primary','trunk','unclassified') and tags.get('access') not in ('private','no'):
                     public_streets.append((name,highway,line))
