@@ -50,6 +50,7 @@ import { withMazeQueues } from '../dress/queue-maze.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
 import { createPlaySession, type PlaySession } from '../play/session.ts'
 import { createGameHost, type GameHost } from '../play/games/host.ts'
+import { createModHost, type ModHost } from '../mods/host.ts'
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
 import { getPathQuery } from './paths.ts'
 import { createCrowd } from '../life/crowd.ts'
@@ -88,6 +89,8 @@ export interface ParkScene {
   readonly play: PlaySession
   /** IDOK-644 V1 小游戏（抢绣球 / 套圈）：在座时 F 先给这里。 */
   readonly games: GameHost
+  /** IDOK-644 V1 项目插件（park/rides/*、park/extras/*，一个项目一个会话）。 */
+  readonly mods: ModHost
   /** 构建耗时（ms，含落点三圈同步收敛）。 */
   readonly buildMs: number
   /** 入园首帧主画面可见三角形（base + 驻留簇，含实例；不含阴影 / 倒影 pass），预算核对用。 */
@@ -703,6 +706,10 @@ export function createPark(): ParkScene {
   const games = createGameHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive })
   root.add(games.group)
   ledger.trackObject('base:games', games.group, { geometries: true, materials: true, label: 'games' })
+  // IDOK-644 V1 项目插件：各项目会话只加自己目录，宿主自动收集。
+  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy })
+  root.add(mods.group)
+  ledger.trackObject('base:mods', mods.group, { geometries: true, materials: true, label: 'mods' })
   // 人群先摆一帧（实例可见 → warm() 的 compileAsync 能编到 crowd 变体，进园首帧不卡）。
   crowd.step(0, viewOf(), Math.min(1, Math.max(0, env.night)))
   // 流式件全部挂好后补登记晚建的共享材质变体（slot 按几何属性取变体）。
@@ -1013,6 +1020,7 @@ export function createPark(): ParkScene {
     ride,
     play,
     games,
+    mods,
     buildMs,
     staticTriangles,
     triangleBreakdown() {
@@ -1165,6 +1173,7 @@ export function createPark(): ParkScene {
       ride.update(dt, t)
       play.step(dt)
       games.step(dt)
+      mods.step(dt, t, night)
       festive.step(player.x, player.z)
       crowd.step(dt, viewOf(), night)
       stepAudio(dt, t, night)
@@ -1267,6 +1276,7 @@ export function createPark(): ParkScene {
       disposed = true
       play.reset()
       games.dispose()
+      mods.dispose()
       wheelHost?.removeEventListener('wheel', onWheel)
       gestureHost?.removeEventListener('pointerdown', unlockAudio)
       gestureHost?.removeEventListener('keydown', unlockAudio)
