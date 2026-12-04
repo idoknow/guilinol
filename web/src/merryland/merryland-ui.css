@@ -872,7 +872,8 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   text-overflow: ellipsis;
 }
 
-.mld-zone__clock {
+.mld-zone__clock,
+.mld-zone__stamps {
   flex: none;
   padding-left: var(--ui-s-2);
   border-left: 1px solid var(--ui-line);
@@ -883,6 +884,17 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-zone[data-night="1"] .mld-zone__clock {
   color: var(--ui-warn);
+}
+
+/* R5 合影：画面只留人和地标；触屏留右下互动键（退出合影），桌面 F / Esc / 走动退出。 */
+.mld-park[data-photo="1"] .mld-zone,
+.mld-park[data-photo="1"] .mld-map,
+.mld-park[data-photo="1"] .mld-return,
+.mld-park[data-photo="1"] .mld-prompt,
+.mld-park[data-photo="1"] .mld-keys,
+.mld-park[data-photo="1"] .mld-stick,
+.mld-park[data-photo="1"] .mld-touch--run {
+  display: none !important;
 }
 
 /* ── 右上角园区小地图 ─────────────────────────────────────────────

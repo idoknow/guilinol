@@ -15,7 +15,7 @@ import { MLD_SCHEDULE, departHour, formatCountdown, rehearsalOffsetMs, scheduleA
 import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
 import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
 import { createMerrylandUi, type CardView, type TimelineItem } from './ui.ts'
-import type { ParkScene } from './park/index.ts'
+import type { ParkScene, PlaySession } from './park/index.ts'
 import type {
   MldEnterOptions,
   MldHostContext,
@@ -121,6 +121,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   // ── 园区 ─────────────────────────────────────────────────────────────
   let park: ParkScene | null = null
+  /** R5 集印 / 合影会话（随园区建、随园区清；集印记录在 localStorage 里保留）。 */
+  let play: PlaySession | null = null
   let parkModule: Promise<typeof import('./park/index.ts')> | null = null
   const loadParkModule = () => {
     parkModule ??= import('./park/index.ts').catch(err => {
@@ -139,6 +141,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   let lastLeak: MldLeakReport | undefined
   /** R2b 离园对账：renderer.info.memory 在 park.dispose() 前后各取一次（差值 = 园区释放量；之后的回涨属宿主恢复渲染）。 */
   const disposePark = (p: ParkScene) => {
+    play?.reset()
+    play = null
     const mem = ctx.renderer.info.memory
     const before = { geometries: mem.geometries, textures: mem.textures }
     const counts = p.dispose()
@@ -341,16 +345,40 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (!park) return
     snap = scheduleAt(worldNow(), offsetMs)
     park.step(dt)
+    // R5 集印：盖到就 toast（印名只用片区卡原名）；入园 / 离园运镜期间不判。
+    const stamped = state === 'park' && play ? play.step(dt) : null
+    if (stamped && play) {
+      const c = play.count()
+      toast(`${stamped.name} · 集印 ${c.got}/${c.total}`)
+    }
     const dist = park.returnDistance()
     if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
     const near = returnArmed && dist <= MLD_PLAYER.returnRadius
     const zone = park.zone()
+    // F 提示优先级与 interactInPark 一致：合影中 → 排队 / 乘坐 → 返程站 → 项目入口 → 合影点。
+    let prompt: string | null = null
+    let act: string | null = null
+    if (state === 'park' && !park.inTransit) {
+      if (play?.photo) {
+        prompt = play.hud()
+        act = '退出'
+      } else if (park.ride.busy || !near) {
+        prompt = park.ride.hud()
+        if (!prompt && play) {
+          prompt = play.hud()
+          if (prompt) act = '合影'
+        }
+      } else prompt = '乘返程专线回桂林'
+    }
     ui.setHud({
       zone: MLD_ZONE_LABEL[zone].name,
       zoneEn: MLD_ZONE_LABEL[zone].en,
       clock: `${clockText(env.hour)}${env.night > 0.35 ? ' · 夜场' : ''}`,
       night: env.night > 0.35,
-      prompt: state !== 'park' || park.inTransit ? null : park.ride.busy || !near ? park.ride.hud() : '乘返程专线回桂林',
+      prompt,
+      stamps: play?.count() ?? null,
+      photo: play?.photo ?? false,
+      act,
     })
     const p = park.pose()
     mapPose.x = p.x
@@ -368,11 +396,13 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     }
     // 排队 / 乘坐中 F 归项目（离队 / 提前下来）；否则返程站优先，再到项目入口
     if (park.ride.busy) return park.ride.interact()
+    // 合影中 F / Esc / 触屏「退出」都先退出合影。
+    if (play?.photo) return play.interact()
     if (returnArmed && park.returnDistance() <= MLD_PLAYER.returnRadius) {
       void exitPark(false)
       return true
     }
-    return park.ride.interact()
+    return park.ride.interact() || (play?.interact() ?? false)
   }
 
   // ── 换场 ─────────────────────────────────────────────────────────────
@@ -436,6 +466,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       lastBuildMs = built.buildMs
       if (o.at) built.teleport(o.at.x, o.at.z, o.at.yaw)
       park = built
+      play = mod.createPlaySession({
+        specs: mod.landSpecs(),
+        player: built.player,
+        blocked: () => built.inTransit || built.ride.busy,
+      })
       await built.warm(ctx.renderer)
       if (disposed) return false
       if (!instant) {
@@ -746,6 +781,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       disposed = true
       state = 'disposed'
       endCityCut()
+      play?.reset()
+      play = null
       if (park) {
         park.dispose()
         park = null

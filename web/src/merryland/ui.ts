@@ -53,6 +53,12 @@ export interface HudView {
   night: boolean
   /** 交互提示；null 隐藏。 */
   prompt: string | null
+  /** R5 集印计数；缺省 / null / 0 枚不显示。 */
+  stamps?: { readonly got: number; readonly total: number } | null
+  /** R5 合影中：HUD 全部隐藏，触屏只留互动键（退出合影）。 */
+  photo?: boolean
+  /** 触屏互动键文案；缺省「乘车」。 */
+  act?: string | null
 }
 
 export interface TicketHandle {
@@ -221,7 +227,9 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const zoneEn = el('em', 'mld-zone__en')
   zoneText.append(zoneName, zoneEn)
   const zoneClock = el('span', 'mld-zone__clock')
-  zone.append(zoneSeal, zoneText, zoneClock)
+  const zoneStamps = el('span', 'mld-zone__stamps')
+  zoneStamps.hidden = true
+  zone.append(zoneSeal, zoneText, zoneClock, zoneStamps)
   // 右上角小地图：桌面随视角转的方框（GTA 手感，同主城 IDOK-605），触屏上北圆盘；点开 = 全园导览。
   const mapBtn = el('button', 'mld-map')
   mapBtn.type = 'button'
@@ -318,6 +326,8 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
 
   // ── 园区输入 ─────────────────────────────────────────────────────────
   let parkOn = false
+  /** R5 合影中（setHud 写入）：Esc 退出合影而不是弹返程，M 不开地图。 */
+  let photoOn = false
   let sheetOpen = false
   let locked = false
   let lockChangedAt = 0
@@ -427,12 +437,16 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         openAtlas(false)
         return
       }
+      if (photoOn && !sheetOpen) {
+        if (!e.repeat) h.interact()
+        return
+      }
       // 刚由 Esc 退出指针锁定的那一下不弹返程确认。
       if (locked || performance.now() - lockChangedAt < 250) return
       openSheet(!sheetOpen)
       return
     }
-    if (e.code === 'KeyM' && !sheetOpen) {
+    if (e.code === 'KeyM' && !sheetOpen && !photoOn) {
       e.preventDefault()
       if (!e.repeat) openAtlas(!atlasOpen)
       return
@@ -678,19 +692,28 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         h.run(false)
         if (document.pointerLockElement === layer) document.exitPointerLock()
         lastHud = ''
+        photoOn = false
+        delete park.dataset.photo
       }
     },
     setHud(view) {
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}`
+      const st = view.stamps
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}`
       if (key === lastHud) return
       lastHud = key
       setText(zoneName, view.zone)
       setText(zoneEn, view.zoneEn)
       setText(zoneClock, view.clock)
       zone.dataset.night = view.night ? '1' : '0'
+      setHidden(zoneStamps, !st || st.got <= 0)
+      if (st && st.got > 0) setText(zoneStamps, `印 ${st.got}/${st.total}`)
+      photoOn = !!view.photo
+      if (photoOn) park.dataset.photo = '1'
+      else delete park.dataset.photo
       setHidden(prompt, !view.prompt)
       setHidden(actBtn, !view.prompt)
       if (view.prompt) setText(promptText, view.prompt)
+      setText(actBtn, view.act ?? '乘车')
     },
     openSheet,
     setMap(next) {
