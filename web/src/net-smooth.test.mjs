@@ -247,11 +247,25 @@ test('抖动越大延迟越深（自适应）', () => {
   assert.ok(noisy.stats().delay >= calm.stats().delay, `延迟应不小于：${calm.stats().delay} vs ${noisy.stats().delay}`)
 })
 
-test('同一 tick 的重复包保留先到的样本', () => {
+test('同一小数 tick 后到覆盖，过期包不清缓冲', () => {
   const buf = mod.createPoseBuffer()
-  buf.receive(5, {x: 1, y: 0, z: 0, yaw: 0, v: 0})
-  buf.receive(5, {x: 2, y: 0, z: 0, yaw: 0, v: 0})
-  assert.equal(buf.at(5).x, 1, '重复 tick 不应覆盖已有时刻')
+  buf.receive(15.5, {x: 1, y: 0, z: 0, yaw: 0, v: 0})
+  buf.receive(15.5, {x: 2, y: 0, z: 0, yaw: 0, v: 0})
+  buf.receive(4, {x: 999, y: 0, z: 0, yaw: 0, v: 0})
+  assert.equal(buf.latest(), 15.5)
+  assert.equal(buf.at(15.5).x, 2)
+})
+
+test('前进 12 tick 不重置，换会话才重置播放头', () => {
+  const clock = mod.createSyncClock()
+  clock.receive(100, 0)
+  const head = clock.advance(0)
+  clock.receive(112, 600)
+  assert.equal(clock.position(), head)
+  clock.reset()
+  assert.equal(clock.position(), undefined)
+  clock.receive(1, 610)
+  assert.equal(clock.stats().latest, 1)
 })
 
 test('外推有上限：断流时不会滑出很远', () => {

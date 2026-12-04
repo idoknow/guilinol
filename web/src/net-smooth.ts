@@ -31,8 +31,6 @@ const RATE_MAX = 1.1
 const RESET_TICKS = 20
 /** 单次推进间隔超过这么久（切后台回来），直接重新对齐。 */
 const RESYNC_AFTER_MS = 1000
-/** tick 倒退超过这么多 → 换会话。 */
-const STALE_TICKS = 8
 /** 缓冲里相邻样本间隔超过这么久，中间那段就是没有观测的空洞。
  *  不能用 STALE_TICKS：5Hz 远端丢两个包就有 400ms 间隔，那是正常丢包，
  *  清掉反而让它重新入场。真正的断流是秒级，取 800ms。 */
@@ -90,12 +88,7 @@ export function createSyncClock() {
         jitter += (Math.min(Math.abs(actual - expected), 120) - jitter) * 0.125
       }
       const span = tick - latest
-      // 断流恢复：间隔远超正常发包节奏，说明中间那段观测是空的。
-      // 此时把新包当普通样本排队，at() 会在「很久以前」和「现在」之间做假插值，
-      // 画出一个不存在的中间位置（实测 13.9m 的假瞬移，比直接跳到真位置更糟）。
-      // 直接清掉历史，让这个包成为新起点。
-      if (span > STALE_TICKS) reset()
-      else if (span > 0 && span < 64) tickGap += (span - tickGap) * 0.125
+      if (span <= GAP_CLEAR_MS / TICK_MS) tickGap += (span - tickGap) * 0.125
     }
     latest = tick
     // 只有「真的往前推进」才刷新到达时刻。同一 tick 会被别人重复喂入，
@@ -220,13 +213,8 @@ export function createPoseBuffer() {
     if (!Number.isFinite(tick) || tick < 0) return
     const last = samples[samples.length - 1]
     if (last) {
-      // 同一 tick 的重复包：服务端 tick 粒度比发包粗时会出现，忽略后到的
-      if (tick === last.tick) return
-      if (tick < last.tick) {
-        // 迟到包：落在历史里就丢；倒退太多说明换了会话，整条重建
-        if (last.tick - tick > STALE_TICKS) clear()
-        return
-      }
+      if (tick < last.tick) return
+      if (tick === last.tick) samples.pop()
       // 间隔远超正常发包节奏：中间那段没有观测。保留旧样本会让 at() 在
       // 「很久以前」和「现在」之间做假插值，画出一个不存在的中间位置
       //（实测断流 3 秒会造成 13.9m 的假瞬移）。清掉，让这个包成为起点。

@@ -1,5 +1,5 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
-import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
+import {createSyncClock,createPoseBuffer} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
 import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
 import {ensureAvatarRig,type AvatarRig} from './walk/avatar-rig'
@@ -99,14 +99,10 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       let v=poses.get(id);const fresh=!v;if(!v)poses.set(id,v={x:p.bx,y:p.y,z:p.bz,yaw:p.byaw,pitch:0,lean:0,speed:0})
       const {x,y,z}=v
       // 载具位姿优先取人物的同一次采样：车和人共用一个播放头就不会错开。
-      // 兜底路径也必须落到同一个 drawTick 上——载具自己的 createTrack 用的是
-      // performance.now() 那一套延迟，两条轴相差 100ms 起（抖动时可到 500ms），
-      // 一旦这一帧 buffer 为空就整段跳到另一条时间轴再跳回来。
       const buffer=buffers.get(id)
       const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
       if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
-      // 兜底时把 drawTick 换算成载具轨道自己的时间轴（毫秒），人车仍在同一刻
-      else if(!track.sample(drawTick!==undefined?drawTick*TICK_MS:now,v))continue
+      else if(!track.sample(now,v))continue
       const run=Math.hypot(v.x-x,v.z-z),ahead=-Math.sin(v.yaw)*(v.x-x)-Math.cos(v.yaw)*(v.z-z),k=1-Math.exp(-6*dt)
       // 坡度没有上报，从自己走过的高差推
       if(!fresh&&run>.01&&run<5)v.pitch+=(THREE.MathUtils.clamp(Math.atan2((v.y-y)*Math.sign(ahead||1),run),-.4,.4)-v.pitch)*k
@@ -268,7 +264,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     }
   }
   function remove(id:string){tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
-  function clear(){for(const id of records.keys())remove(id)}
+  function clear(){for(const id of records.keys())remove(id);clock.reset()}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
     fighter.receive(p,performance.now());Object.assign(record,{hp:p.hp,dn:p.dn,helper:p.helper,progress:p.progress})
@@ -286,6 +282,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
     move(id:string,pose:Pose){const player=records.get(id);if(!player)return
+      if(pose.k!==undefined&&(!Number.isFinite(pose.k)||pose.k<0||pose.k<(buffers.get(id)?.latest()??-1)))return
       // 传送/复活/上下载具会让位置突然跳很远。时间轴只会把它当成一个普通包，
       // 于是新位置闪一帧又被拉回旧位置、再高速滑过去——正是「频闪+瞬移」。
       // 超过 25m 视为不连续：清掉这条缓冲，让新包成为起点。
