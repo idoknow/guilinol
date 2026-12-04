@@ -115,7 +115,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   // All wheels of an update share one call's bucketing budget; tiles already in buckets are read as usual.
   let alignSpent=0,drawnCalls=0,alignIndex=0
   const wheelBudget={triangles:BUCKET_PER_CALL,writes:BUCKET_WRITES_PER_CALL}
-  // Far cars are aligned every other update (`staggeredWheels`); `readDrawn` marks an alignment that reached the drawn ground.
+  // Far cars are aligned every other update and every car's correction eases instead of jumping (`staggeredWheels`);
+  // `readDrawn` marks an alignment that reached the drawn ground.
   const stagger=staggeredWheels()
   let readDrawn=false,reused=0
   const wheelGround=withDrawnGround(sampleGround,(x,z,near,roadOnly)=>{
@@ -334,7 +335,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     walking=people.select(sim.actors)
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
-    wheelBudget.triangles=BUCKET_PER_CALL;wheelBudget.writes=BUCKET_WRITES_PER_CALL;stagger.next()
+    wheelBudget.triangles=BUCKET_PER_CALL;wheelBudget.writes=BUCKET_WRITES_PER_CALL;stagger.next(dt)
     if(verify){
       const slot=alignIndex++%256
       ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls;(mesh.userData.reusedFixes??=[])[slot]=reused

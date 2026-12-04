@@ -141,3 +141,42 @@ test('a new lane drops the correction; a car the physics reached is aligned ever
   assert.equal(once(car, 'lane2', true), 'aligned')
   for (let i = 0; i < 4; i++) {s.next(); assert.equal(once(near, 'lane1', false), 'aligned')}
 })
+
+test('a 1 m step under the wheels is eased: bounded acceleration, no overshoot, settled within a second', async () => {
+  const {CORRECTION_ACCEL} = await import('./wheel-pose.ts')
+  const s = staggeredWheels(), car = {}, lane = {}, dt = .05
+  let level = 10, prev = [], settled = -1
+  for (let i = 0; i < 40; i++) {
+    if (i === 5) level = 11
+    s.next(dt)
+    const p = pose(10)
+    s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => false)
+    const y = p.position.y
+    assert.ok(y <= 11 + 1e-9, `overshoot ${y}`)
+    if (prev.length === 2) assert.ok(Math.abs(y - 2 * prev[1] + prev[0]) <= CORRECTION_ACCEL * dt * dt + 1e-9, `jerk at ${i}`)
+    prev = [prev.at(-1) ?? y, y]
+    if (settled < 0 && i > 5 && Math.abs(y - 11) < 1e-6) settled = i
+  }
+  assert.ok(settled > 6 && (settled - 5) * dt <= 1, `settled at update ${settled}`)
+})
+
+test('a new car, or one more than 3 m off, takes its correction at once', () => {
+  const s = staggeredWheels(), car = {}, lane = {}
+  s.next(.05)
+  const p = pose(10)
+  s.align(p, wheels, withDrawnGround(undefined, reader(() => [10.5])), true, 0, car, lane, () => false)
+  assert.equal(p.position.y, 10.5)
+})
+
+test('on a steady slope the eased height keeps pace with the aligned one', () => {
+  const s = staggeredWheels(), car = {}, lane = {}, dt = .05
+  let worst = 0
+  for (let i = 0; i < 60; i++) {
+    s.next(dt)
+    const z = -i * .5, road = 10 + .1 * i * .5, p = pose(road - .5)
+    p.position.z = z
+    s.align(p, wheels, withDrawnGround(undefined, reader((x, wz) => [10 - .1 * wz])), true, 0, car, lane, () => true)
+    if (i > 10) worst = Math.max(worst, Math.abs(p.position.y - road))
+  }
+  assert.ok(worst < .01, `lag ${worst}`)
+})

@@ -59,31 +59,61 @@ export function withDrawnGround(sampleGround:Ground|undefined,drawn:DrawnAt):Gro
 }
 
 type Pose=Pick<Object3D,'position'|'rotation'>
+/** Smoothing of a traffic car's pose (IDOK-842): its height changes speed by at most this acceleration (m/s²), closing
+ * gaps at most this fast (m/s); pitch and roll turn at most this fast (rad/s). Farther off than
+ * `SNAP_METRES` (a spawn, a teleport), or with no time given, it is taken at once. */
+export const CORRECTION_ACCEL=20, CORRECTION_SPEED=4, CORRECTION_TURN=1.5, SNAP_METRES=3
+/** The aligned height moving faster than this (m/s) is a step in the ground read, not a slope: its pace is not followed. */
+export const SLOPE_PACE=2
+
 /**
- * IDOK-842 review: the wheels of far cars (beyond the physics, read from the drawn ground) are aligned every other update,
- * the cars split into two groups by update parity so each update carries half of them. On its off update a car reuses
- * the correction its last alignment made to the baked pose (height, pitch, roll); a change of lane drops it. A car the
- * physics reached at its last alignment is aligned every update.
+ * IDOK-842: per traffic car, the alignment of its wheels to the ground.
+ * - Far cars (beyond the physics, read from the drawn ground) are aligned every other update, split into two groups by
+ *   update parity; on its off update a car reuses its last correction to the baked pose (height, pitch, roll). A car the
+ *   physics reached at its last alignment is aligned every update.
+ * - The pose a car shows follows the aligned one with bounded vertical acceleration and turn rate (`CORRECTION_*`): where
+ *   the ground read under a wheel changes layer, band or kerb between two updates the car eases over instead of jumping.
  */
 export function staggeredWheels(){
-  type Fix={track:object,group:number,far:boolean,valid:boolean,dy:number,dpitch:number,droll:number}
+  type Fix={track:object,group:number,far:boolean,valid:boolean,dy:number,dpitch:number,droll:number,
+    shown:boolean,fy:number,vy:number,rawY:number,pace:number,cpitch:number,croll:number}
   const fixes=new WeakMap<object,Fix>()
-  let tick=0,groups=0
+  let tick=0,groups=0,dt=0
+  const toward=(from:number,to:number,step:number)=>from+Math.max(-step,Math.min(step,to-from))
   return {
-    next(){tick++},
+    /** Starts an update `seconds` after the last one. */
+    next(seconds=0){tick++;dt=seconds},
     /** `readFar()` tells whether the alignment just run read the drawn ground (the physics had nothing there). */
     align(pose:Pose,wheels:readonly Wheel[],ground:Ground,car:boolean,lean:number,owner:object|undefined,track:object|undefined,readFar:()=>boolean):'aligned'|'reused'{
       let fix=owner&&track?fixes.get(owner):undefined
-      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0})
+      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0})
       if(fix&&fix.track!==track){fix.track=track!;fix.valid=false}
+      const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
+      let how:'aligned'|'reused'='aligned'
       if(fix?.valid&&fix.far&&(tick&1)!==fix.group){
         pose.position.y+=fix.dy;pose.rotation.x+=fix.dpitch;pose.rotation.z+=fix.droll
-        return 'reused'
+        how='reused'
+      }else{
+        alignWheels(pose as Object3D,wheels,ground,car,lean)
+        if(fix){fix.valid=true;fix.far=readFar();fix.dy=pose.position.y-y;fix.dpitch=pose.rotation.x-pitch;fix.droll=pose.rotation.z-roll}
       }
-      const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
-      alignWheels(pose as Object3D,wheels,ground,car,lean)
-      if(fix){fix.valid=true;fix.far=readFar();fix.dy=pose.position.y-y;fix.dpitch=pose.rotation.x-pitch;fix.droll=pose.rotation.z-roll}
-      return 'aligned'
+      if(!fix)return how
+      // The height shown follows the aligned one: it keeps pace with the aligned height's own speed on a slope (`SLOPE_PACE`) and closes any gap braking to a stop on it, changing speed by at most `CORRECTION_ACCEL`.
+      const raw=pose.position.y,dpitch=pose.rotation.x-pitch,droll=pose.rotation.z-roll
+      if(!fix.shown||dt<=0||Math.abs(raw-fix.fy)>SNAP_METRES){fix.shown=true;fix.fy=raw;fix.vy=0;fix.pace=0;fix.cpitch=dpitch;fix.croll=droll}
+      else{
+        const step=CORRECTION_ACCEL*dt,speed=(raw-fix.rawY)/dt,pace=Math.abs(speed)<=SLOPE_PACE?speed:fix.pace,error=raw-fix.fy
+        fix.pace=pace
+        // Fastest closing speed from which steps of `step` still stop within the gap (discrete braking).
+        // The gap left once the aligned height's own move this update (`pace·dt`) is set aside.
+        const gap=error-pace*dt,close=Math.sign(gap)*Math.min(CORRECTION_SPEED,step*(Math.sqrt(.25+2*Math.abs(gap)/(step*dt))-.5))
+        fix.vy=toward(fix.vy,pace+close,step)
+        fix.fy+=fix.vy*dt
+        fix.cpitch=toward(fix.cpitch,dpitch,CORRECTION_TURN*dt);fix.croll=toward(fix.croll,droll,CORRECTION_TURN*dt)
+      }
+      fix.rawY=raw
+      pose.position.y=fix.fy;pose.rotation.x=pitch+fix.cpitch;pose.rotation.z=roll+fix.croll
+      return how
     },
   }
 }
