@@ -1,8 +1,8 @@
 /**
  * 旋转木马 `china.carousel`（欢乐中国城）V1 项目插件：23 个项目的样板。
  *
- * 阶段一（本文件）：排队区遮阳廊 + 灯笼串、铸铁宫灯柱、站台外绿篱、出口照片取件亭（V2 钩子）、专属彩蛋「八音盒」。
- * 围合 / 排队 / 上下客流程等框架接口到位后在这里打开（见同目录 PLAN.md）。
+ * 乘坐流程（围合 / 闸 / 出口通道 / 同队 / 自由视角）由框架按 ./flow.ts 全自动；
+ * 本文件只管陈设与彩蛋：排队区遮阳廊 + 灯笼串、铸铁宫灯柱、站台外绿篱、出口照片取件亭（V2 钩子）、专属彩蛋「八音盒」。
  *
  * 预算：桌面 2 DC（静态 cutout + 夜灯 night），移动 1 DC；三角形见 carousel.test.mjs。
  * 陈设落点全由 layout.ts 从碰撞表 / 园路算出，迷宫规划变了跟着走。
@@ -18,6 +18,7 @@ import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import { CHINA_SPEC } from '../../lands/china/spec.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
+import flow from './flow.ts'
 import { MOD_LABEL, drawHedge, drawLampPost, drawPergola, drawPhotoKiosk } from './dress.ts'
 import {
   RIDE_ID, deriveArch, deriveMaze, faceTo, hedgeArcs, mazeAt, orientArch, pickLampPosts, pickMusicBox, pickPhotoKiosk,
@@ -217,5 +218,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const carouselMod: ParkMod = { id: RIDE_ID, mount }
+const carouselMod: ParkMod = { id: RIDE_ID, flow, mount }
 export default carouselMod

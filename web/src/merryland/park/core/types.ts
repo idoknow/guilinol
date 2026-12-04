@@ -11,6 +11,7 @@ import type { DisposeCounts, Kit } from '../../kit.ts'
 import type { HudView } from '../../ui.ts'
 import type { Animator, ParkBuild, TreeKind, TreeSpot } from '../build.ts'
 import type { Ring, SurveyBridgeId, XZ } from '../survey.ts'
+import type { RideStage } from '../play/ride-flow.ts'
 
 // ── 档位 · 三圈 ──────────────────────────────────────────────────────────
 
@@ -603,7 +604,8 @@ export interface Streamer {
 
 // ── 生命层 ──────────────────────────────────────────────────────────────
 
-export type GuestActivity = 'walk' | 'queue' | 'linger' | 'photo' | 'sit' | 'ride' | 'leave'
+/** board = 过上客闸走向上座点；exit = 下客后走出口通道（V1 乘坐流程项目）。 */
+export type GuestActivity = 'walk' | 'queue' | 'linger' | 'photo' | 'sit' | 'ride' | 'leave' | 'board' | 'exit'
 
 export interface GuestAgent {
   readonly id: number
@@ -641,6 +643,10 @@ export interface CrowdSim {
   leaveQueue?(): void
   /** 玩家排队状态：不在队且没轮到 = null；boarded = 本轮放行轮到玩家（读一次即清）。 */
   playerQueue?(): PlayerQueueState | null
+  /** V1 乘坐流程项目里的游客阶段（不在流程里 = null）。 */
+  flowStage?(i: number): RideStage | null
+  /** 流程游客此刻在走（排队前移 / 过闸 / 出口通道）。 */
+  flowMoving?(i: number): boolean
 }
 
 export interface PlayerQueueState {
@@ -654,6 +660,8 @@ export interface PlayerQueueState {
   readonly x: number
   readonly z: number
   readonly yaw: number
+  /** 放行时本批座位号（boarded 时有）。 */
+  readonly seat?: number
 }
 
 /** 人群渲染 + 模拟（L2）。 */
@@ -771,6 +779,17 @@ export interface AttractionSpec {
   readonly cycleS: number
   readonly thrill: 0 | 1 | 2 | 3
   readonly ride?: RideSpec
+  /** IDOK-644 V1 乘坐流程：设施运动包络（摆臂 / 甩出的座舱 / A 字架脚），围合必须罩住；rot 同 MldSite。 */
+  readonly stationBox?: StationBox
+}
+
+/** 旋转盒（与 MldSite 同口径：hw / hd 局部半宽半深，rot = rotation.y）。 */
+export interface StationBox {
+  readonly x: number
+  readonly z: number
+  readonly hw: number
+  readonly hd: number
+  readonly rot?: number
 }
 
 export type AttractionPhase = 'idle' | 'loading' | 'running' | 'unloading'

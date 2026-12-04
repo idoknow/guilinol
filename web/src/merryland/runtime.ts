@@ -674,7 +674,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       rendererTextures: mem.textures,
       fps: park ? fps : 0,
       budget: { drawCalls: MLD_BUDGET.drawCalls, triangles: MLD_BUDGET.triangles, textureBytes: MLD_BUDGET.textureBytes },
-      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats() } : {}),
+      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats(), flow: park.flow.state() } : {}),
       ...(lastLeak ? { leak: { ...lastLeak, unreleased: [...lastLeak.unreleased] } } : {}),
     }
   }

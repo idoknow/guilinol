@@ -106,6 +106,8 @@ export interface MldMetrics {
   atmos?: MldAtmos
   /** R1b-5b 上一帧分项（园区存续期）：各 pass DC / △ + 远圈总表 △ + 主画面 △ 前 10 名。 */
   frame?: MldFrameDiag
+  /** IDOK-644 V1 乘坐流程（园区存续期，玩家侧）：当前阶段（idle = 不在流程里）/ 项目 / 乘坐视角 / 座位号。截图验收按 stage 等机位。 */
+  flow?: { stage: string; id: string | null; camera: 'first' | 'orbit' | null; slot: number }
 }
 
 /** 预算排查：上一帧各 pass 计数（主画面 tris 已含在 MldMetrics.triangles）。 */
