@@ -94,7 +94,7 @@ def build(archive, expected, directory):
                 check, rows = deltas[name]
                 if not check(tar.extractfile(member).read(), (world/name).read_bytes(), rows):
                     raise ValueError(f'Unexpected delta: {name}')
-    report = dict(input=expected, unchanged=len(before)-len(changed), byType=Counter(Path(name).suffix for name in changed),
+    report = dict(input=expected, unchanged=sum(after.get(name) == value for name, value in before.items()), byType=Counter(Path(name).suffix for name in changed),
                   files=[dict(file=name, before=before.get(name), after=after.get(name)) for name in changed])
     (directory/'checks/file-diff.json').write_text(json.dumps(report, separators=(',', ':')))
     output = directory / 'world.tar.gz'

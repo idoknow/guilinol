@@ -21,6 +21,12 @@ class ProtectedDelta(unittest.TestCase):
                                         (first * 3, [second], False), (first + second, [second], False)]:
             self.assertEqual(check_tree_delta(original, gzip.compress(kept), [row.hex() for row in removed]), expected)
 
+    def test_tree_delta_rejects_reordering(self):
+        a, b, c = bytes(12), bytes(range(12)), bytes(range(1, 13))
+        original = gzip.compress(a + b + c)
+        self.assertTrue(check_tree_delta(original, gzip.compress(a + c), [b.hex()]))
+        self.assertFalse(check_tree_delta(original, gzip.compress(c + a), [b.hex()]))
+
     def test_patch_must_fit_and_preserve_other_bytes(self):
         ring = [[0, 0], [100, 0], [100, 100], [0, 100]]
         patch = dict(kind=1, face=[1, ring], gap=[ring])

@@ -18,9 +18,10 @@ from common import load_osm
 def network_masks(world):
     graph = json.loads(gzip.decompress((world/'roads/graph.json.gz').read_bytes()))
     nodes = {node['id']: (node['x'], node['z']) for node in graph['nodes']}
-    masks = [[], []]
+    # kind 0 carriageway, kind 1 walk with a width tag, kind 2 walk without one (reported, never filled)
+    masks = [[], [], []]
     skip, surface, keepouts = set(), set(), []
-    tagged_widths = {}
+    tagged_widths, walk_widths = {}, {}
     for way in load_osm():
         tags = way.get('tags', {})
         if way['type'] == 'node':
@@ -45,6 +46,17 @@ def network_masks(world):
         refs = way.get('nodes', [])
         pairs = [(min(head, tail), max(head, tail)) for head, tail in zip(refs, refs[1:])]
         edges.update(pairs)
+        # A road's own width tag measures its carriageway; only footway-class ways or explicit
+        # sidewalk widths say how wide a walk is.
+        footway = tags.get('highway') in ('footway', 'pedestrian', 'path', 'steps', 'living_street')
+        for key in (('width', 'est_width') if footway else ()) + ('sidewalk:width', 'sidewalk:both:width'):
+            try:
+                walk = float(tags[key])
+            except (KeyError, ValueError):
+                continue
+            for pair in pairs:
+                walk_widths[pair] = min(walk, walk_widths.get(pair, walk))
+            break
         try:
             width = float(tags['width']) if 'width' in tags else int(tags['lanes'])*3
         except (KeyError, ValueError):
@@ -64,6 +76,12 @@ def network_masks(world):
             if left >= right:
                 return
             offset, width = (left+right)/2, right-left
+        elif kind == 1:
+            # A walk centreline proves the path exists, not how wide it is: only a width tag does.
+            if pair not in walk_widths:
+                kind = 2
+            else:
+                width = walk_widths[pair]
         start, end = nodes[head], nodes[tail]
         east, south = end[0]-start[0], end[1]-start[1]
         length = math.hypot(east, south)
@@ -127,13 +145,16 @@ def patches_for(tile, raw, indexes):
         missing = gaps.difference(union_all(installed)) if installed else gaps
         for part in polygons(missing):
             rings = loops(part)
-            patches.append(dict(kind=kind, gap=rings, face=[kind, *rings]))
-        obstacle = union_all([obstacle, gaps], grid_size=1).buffer(0)
-    if not patches:
+            patches.append(dict(kind=kind, gap=rings, undetermined=True) if kind == 2 else
+                           dict(kind=kind, gap=rings, face=[kind, *rings]))
+        if kind < 2:
+            obstacle = union_all([obstacle, gaps], grid_size=1).buffer(0)
+    filled = [entry for entry in patches if 'face' in entry]
+    if not filled:
         return patches, raw
     while len(streets) < 20:
         streets.append(None if len(streets) in (5, 11, 12, 13) else [])
-    streets[19] = [*added, *(entry['face'] for entry in patches)]
+    streets[19] = [*added, *(entry['face'] for entry in filled)]
     encoded = json.dumps(collision,separators=(',', ':')).encode()
     return patches, raw[:12]+struct.pack('<I',len(encoded))+raw[16:start]+encoded+raw[start+size:]
 
@@ -143,9 +164,17 @@ def coverage(world, apply=False):
     masks = network_masks(world)
     changes, worst = {}, []
     areas = defaultdict(float)
+    undetermined, undetermined_tiles = defaultdict(float), set()
     for tile in manifest['chunks']:
         file = world/tile['file']
-        patches, updated = patches_for(tile, gzip.decompress(file.read_bytes()), masks)
+        found, updated = patches_for(tile, gzip.decompress(file.read_bytes()), masks)
+        for entry in found:
+            if entry.get('undetermined'):
+                shell, *holes = entry['gap']
+                undetermined['m2'] += Polygon(shell, holes).area/10000
+                undetermined['gaps'] += 1
+                undetermined_tiles.add((tile['x'], tile['z']))
+        patches = [entry for entry in found if not entry.get('undetermined')]
         if not patches:
             continue
         key = f"{tile['x']},{tile['z']}"
@@ -162,4 +191,6 @@ def coverage(world, apply=False):
             tile['bytes'] = file.stat().st_size
     if apply and changes:
         (world/'manifest.json').write_text(json.dumps(manifest,separators=(',', ':'))+'\n')
-    return dict(areas=areas, gaps=len(worst), tiles=len(changes), worst=sorted(worst,reverse=True)[:20]), changes
+    return dict(areas=areas, gaps=len(worst), tiles=len(changes), worst=sorted(worst,reverse=True)[:20],
+                undeterminedWalk=dict(m2=round(undetermined['m2'], 1), gaps=int(undetermined['gaps']),
+                                      tiles=len(undetermined_tiles))), changes

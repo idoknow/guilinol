@@ -14,12 +14,22 @@ from legacy_core import CAMPUS_IDS, CAMPUS_TILES, CHUNK, Downtown
 
 
 def check_tree_delta(before, after, removed):
+    """True when `after` is `before` with exactly the `removed` records dropped and the rest kept in order."""
     def records(data):
-        return Counter(row[0] for row in struct.iter_unpack('12s', gzip.decompress(data)))
+        return [row[0] for row in struct.iter_unpack('12s', gzip.decompress(data))]
 
     old, new = records(before), records(after)
     expected = Counter(bytes.fromhex(record) for record in removed)
-    return bool(expected) and not (new - old) and old - new == expected
+    if not expected or len(old) - len(new) != sum(expected.values()):
+        return False
+    dropped, kept = Counter(), iter(new)
+    pending = next(kept, None)
+    for record in old:
+        if record == pending:
+            pending = next(kept, None)
+        else:
+            dropped[record] += 1
+    return pending is None and dropped == expected
 
 
 def check_paving_delta(before, after, patches):

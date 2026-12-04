@@ -1,5 +1,6 @@
 """Count GL04 tree centres on final at-grade street faces (local centimetres)."""
 import argparse
+from functools import lru_cache
 from collections import Counter
 import gzip
 import json
@@ -7,7 +8,8 @@ from pathlib import Path
 import struct
 
 import numpy as np
-from shapely import Polygon, STRtree, points, make_valid, union_all
+from shapely import Polygon, STRtree, box, points, make_valid, union_all
+from shapely.affinity import translate
 
 from legacy_core import CAMPUS_TILES, Downtown
 from road_grading import eval_bspline_grid
@@ -76,10 +78,64 @@ def at_grade_blockers(collision, ground, records, projected):
     return blockers
 
 
+def lane_context(world, tile):
+    """Carriageway faces (tile-local cm) and road-surface height (tile-local m) of one tile."""
+    raw = gzip.decompress((world / tile['file']).read_bytes())
+    vertices, indices, size = struct.unpack_from('<3I', raw, 4)
+    start = 24 + 16900 + 9 * vertices + 4 * indices
+    streets = json.loads(raw[start:start + size])[1]
+    faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
+    if len(streets) > 19 and streets[19]:
+        faces = [*faces, *streets[19]]
+    lanes = [make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (0, 5)]
+    return lanes, terrain_support(raw, streets)
+
+
+def crown_neighbourhood(world, manifest, reach=20):
+    """Lanes and heights around a tile, including neighbours' lanes within `reach` m of its edge.
+
+    A crown can overhang a lane in the next tile, so the low-crown test must see that lane at that
+    tile's own surface height, not only the lanes of the tile holding the trunk.
+    """
+    tiles = {(tile['x'], tile['z']): tile for tile in manifest['chunks']}
+
+    @lru_cache(maxsize=1024)
+    def context(x, z):
+        return lane_context(world, tiles[(x, z)]) if (x, z) in tiles else ([], None)
+
+    def neighbourhood(x, z):
+        window = box(-reach*100, -reach*100, 25600+reach*100, 25600+reach*100)
+        lanes, sources = [], {}
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                faces, support = context(x+256*dx, z+256*dz)
+                if support is not None:
+                    sources[(dx, dz)] = support
+                for face in faces:
+                    moved = translate(face, 25600*dx, 25600*dz) if dx or dz else face
+                    if moved.intersects(window):
+                        lanes.append(moved)
+
+        def support_at(east, south):
+            east, south = np.asarray(east, float), np.asarray(south, float)
+            col = np.floor(east/256).astype(int).clip(-1, 1)
+            row = np.floor(south/256).astype(int).clip(-1, 1)
+            level = sources[(0, 0)](east, south)
+            for (dx, dz), source in sources.items():
+                mask = (col == dx) & (row == dz)
+                if (dx or dz) and mask.any():
+                    level[mask] = source(east[mask]-256*dx, south[mask]-256*dz)
+            return level
+        return lanes, support_at
+    return neighbourhood
+
+
 def audit(world, apply=False):
     manifest = json.loads((world / 'manifest.json').read_bytes())
+    neighbourhood = crown_neighbourhood(world, manifest)
     totals, protected, examples, projected_totals, deletions = Counter(), Counter(), [], Counter(), {}
-    for tile in manifest['chunks']:
+    # Row order keeps the neighbour cache warm; tree deletion never changes the lanes it reads.
+    for tile in sorted(manifest['chunks'], key=lambda tile: (tile['z'], tile['x'])):
         file = world / tile['file']
         records = np.frombuffer(gzip.decompress(file.with_suffix('.trees').read_bytes()), '<u2').reshape(-1, 6)
         if not len(records):
@@ -92,12 +148,8 @@ def audit(world, apply=False):
         projected_totals.update(projected.values())
         hits = (at_grade_blockers(collision, np.frombuffer(raw, '<i2', 65**2, 24).reshape(65, 65), records, projected)
                 if projected else {})
-        streets = collision[1]
-        faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
-        if len(streets) > 19 and streets[19]:
-            faces = [*faces, *streets[19]]
-        lanes = [make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (0, 5)]
-        for idx in low_crowns(records, lanes, terrain_support(raw, streets)):
+        lanes, support = neighbourhood(tile['x'], tile['z'])
+        for idx in low_crowns(records, lanes, support):
             hits.setdefault(idx, 'crown')
         if hits:
             deletions[f"{tile['x']},{tile['z']}"] = [records[idx].tobytes().hex() for idx in sorted(hits)]
