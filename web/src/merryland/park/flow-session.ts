@@ -52,6 +52,13 @@ export interface FlowSession {
   readonly busy: boolean
   /** 探针：当前项目与阶段（idle = 不在流程里）。 */
   state(): { stage: RideStage; id: string | null; camera: 'first' | 'orbit' | null; slot: number }
+  /** 触屏：互动键字（null = 这一阶段 F 不做事，藏键）与乘坐视角键（只在 ride / landed 给当前视角，其余 null）。 */
+  touch(): FlowTouch
+}
+
+export interface FlowTouch {
+  readonly act: string | null
+  readonly cam: 'first' | 'orbit' | null
 }
 
 const sites = MLD_SITES as Record<string, MldSite>
@@ -261,6 +268,11 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     },
     state() {
       return { stage: rider?.stage ?? 'idle', id: cur?.spec.id ?? null, camera: cam.active ? cam.mode : null, slot: rider?.slot ?? 0 }
+    },
+    touch() {
+      const st = rider?.stage ?? 'idle'
+      const act = st === 'queue' ? '离队' : st === 'load' ? '上座' : st === 'landed' ? '离座' : null
+      return { act, cam: cam.active && (st === 'ride' || st === 'landed') ? cam.mode : null }
     },
   }
 }
