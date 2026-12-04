@@ -676,6 +676,8 @@ def build(bbox, output, palette, workers=4):
         grade_traffic(output, manifest, bridge_traffic)
     (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     if play_region:
+        from guihai_vertical import bake as bake_guihai_vertical
+        bake_guihai_vertical(output, manifest)
         from rail_earthworks import bake as bake_rail_earthworks
         bake_rail_earthworks(output, manifest)
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
