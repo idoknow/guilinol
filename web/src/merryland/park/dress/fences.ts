@@ -16,8 +16,17 @@ export interface FenceResult {
   readonly segments: number
 }
 
-/** mazes：排队迷宫（有则护栏避开迷宫栏 / 禁入区；specs 应已换上迷宫队列 withMazeQueues）。 */
-export function buildFences(b: ParkBuild, specs: readonly LandSpec[], tier: MldTier, mazes?: ReadonlyMap<string, MazePlan>): FenceResult {
+/**
+ * mazes：排队迷宫（有则护栏避开迷宫栏 / 禁入区；specs 应已换上迷宫队列 withMazeQueues）。
+ * enclosed：已有 V1 乘坐流程围合的项目（围合栏取代这圈护栏，不重复画）。
+ */
+export function buildFences(
+  b: ParkBuild,
+  specs: readonly LandSpec[],
+  tier: MldTier,
+  mazes?: ReadonlyMap<string, MazePlan>,
+  enclosed?: ReadonlySet<string>,
+): FenceResult {
   if (tier !== 'desktop') return { plans: [], segments: 0 }
   const paths = getPathQuery()
   const plans: FencePlan[] = []
@@ -25,6 +34,7 @@ export function buildFences(b: ParkBuild, specs: readonly LandSpec[], tier: MldT
   let segments = 0
   for (const land of specs) {
     for (const a of land.attractions) {
+      if (enclosed?.has(a.id)) continue
       const plan = planFence(a, paths, mazeList)
       if (!plan || !plan.segs.length) continue
       plans.push(plan)
