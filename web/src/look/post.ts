@@ -74,7 +74,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   // high is active, so it plays the same "encode to screen" role that SMAA has on mid.
   const taa=createTemporalAA(camera)
   // IDOK-924: volumetric cloud layer, high tier only. It sits between AO and bloom so bloom picks
-  // up the cloud highlight; `?clouds=off` pins it off and `?clouds=on` pins it on for A/B runs.
+  // up the cloud highlight; forced trials still respect the frame budget.
   const clouds=createCloudPass(camera,light)
   const cloudMode=typeof location==='undefined'?'':new URLSearchParams(location.search).get('clouds')??''
   let cloudsAttached=false, cloudAllowed=true
@@ -188,16 +188,15 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     const dt=probe.last?performance.now()-probe.last:0
     probe.last=performance.now()
     if(quality!=='high'||cloudMode==='off'){
-      cloudAllowed=true;probe.phase=0;probe.base.length=0;probe.on.length=0;attachClouds(false)
-    }else if(cloudMode==='on')attachClouds(true)
-    else if(cloudAllowed&&row.clouds){
+      probe.phase=0;probe.base.length=0;probe.on.length=0;attachClouds(false)
+    }else if(cloudAllowed&&(row.clouds||cloudMode==='on')){
       if(probe.phase===0){
         attachClouds(false)
-        if(dt>0&&dt<100)probe.base.push(dt)
+        if(dt>0&&!document.hidden)probe.base.push(dt)
         if(probe.base.length>=30){probe.phase=1;probe.on.length=0;attachClouds(true)}
       }else if(probe.phase===1){
         attachClouds(true)
-        if(dt>0&&dt<100)probe.on.push(dt)
+        if(dt>0&&!document.hidden)probe.on.push(dt)
         if(probe.on.length>=90){
           const base=median(probe.base), on=median(probe.on)
           probe.phase=2
