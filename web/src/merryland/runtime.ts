@@ -348,6 +348,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       const c = play.count()
       toast(`${stamped.name} · 集印 ${c.got}/${c.total}`)
     }
+    const gameToast = park.games.takeToast()
+    if (gameToast) toast(gameToast)
     const dist = park.returnDistance()
     if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
     const near = returnArmed && dist <= MLD_PLAYER.returnRadius
@@ -356,12 +358,19 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     let prompt: string | null = null
     let act: string | null = null
     if (state === 'park' && !park.inTransit) {
+      const game = park.games.busy || !near ? park.games.hud() : null
       if (play.photo) {
         prompt = play.hud()
         act = '退出'
+      } else if (park.games.busy) {
+        prompt = game?.prompt ?? null
+        act = game?.act ?? null
       } else if (park.ride.busy || !near) {
         prompt = park.ride.hud()
-        if (!prompt) {
+        if (!prompt && game) {
+          prompt = game.prompt
+          act = game.act
+        } else if (!prompt) {
           prompt = play.hud()
           if (prompt) act = '合影'
         }
@@ -395,11 +404,12 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (park.ride.busy) return park.ride.interact()
     // 合影中 F / Esc / 触屏「退出」都先退出合影。
     if (park.play.photo) return park.play.interact()
+    if (park.games.busy) return park.games.interact()
     if (returnArmed && park.returnDistance() <= MLD_PLAYER.returnRadius) {
       void exitPark(false)
       return true
     }
-    return park.ride.interact() || park.play.interact()
+    return park.ride.interact() || park.games.interact() || park.play.interact()
   }
 
   // ── 换场 ─────────────────────────────────────────────────────────────

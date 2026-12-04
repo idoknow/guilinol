@@ -1,0 +1,412 @@
+/**
+ * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈两个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
+ *
+ * - 本机玩家 id = 'me'，只是参与者之一；空位开局前从附近游客借，借不够 min 就退回大厅。
+ * - core/park.ts 建一次、每帧 step；runtime 只用 busy / hud / interact / takeToast。
+ * - 套圈入座后接管走位（walkTo 站到自己那道），F 离座或局终交还；抢绣球在场内自由跑，走出场地 = 离座。
+ * - 联网（V2）：同一房间放权威端，本机经 RoomTransport 发 join / ready / input，收快照 restore；这里不改。
+ */
+import * as THREE from 'three'
+import type { MldObstacle } from '../../../contract.ts'
+import type { GuestAgent, MldTier, PathQuery } from '../../core/types.ts'
+import type { ToonSet } from '../../style/toon.ts'
+import { createSessionRoom, type RoomEvent, type ResultRow, type SessionRoom } from '../session-room.ts'
+import { npcName, rewardFor } from '../minigame.ts'
+import { createLocalLink } from '../glol-link.ts'
+import { browserStampStorage, type StampStorage } from '../stamps.ts'
+import { createBorrower } from './borrow.ts'
+import { RING_SITE, XIUQIU_SITE, nearRing, ringFront, ringLane } from './sites.ts'
+import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
+import { createXiuqiuView } from './xiuqiu/view.ts'
+import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
+import { createRingView } from './ringtoss/view.ts'
+import { createGamePanel, type PanelRow, type PanelView } from './panel.ts'
+
+export const GAME_ME = 'me'
+const ME_NAME = '我'
+/** 场景件显示半径（移动档收近，守预算）。 */
+const SHOW_M = { desktop: 70, mobile: 40 } as const
+/** 借游客半径。 */
+const BORROW_M = 45
+/** 观战半径（场边多远算在看）。 */
+const WATCH_M = 6
+
+/** 宿主只用到玩家的这几样（ParkPlayer 满足）。 */
+export interface GamePlayer {
+  readonly x: number
+  readonly z: number
+  walkTo(x: number, z: number, face: number): void
+  stopWalk(): void
+}
+
+export interface GameHud {
+  readonly prompt: string
+  readonly act: string
+}
+
+export interface GameHostOptions {
+  readonly toon: ToonSet
+  readonly tier: MldTier
+  readonly player: GamePlayer
+  /** 人流（crowd.sim.agents）。 */
+  readonly agents: readonly GuestAgent[]
+  readonly paths: PathQuery | null
+  /** 碰撞表（b.extra）：彩楼 / 鼓架 / 柜台 / 栏杆追加进去。 */
+  readonly extra: MldObstacle[]
+  /** 接驳 / 排队 / 乘坐 / 合影中：不能入座，已在座的离座。 */
+  readonly blocked: () => boolean
+  /** 奖券钱包存储；默认 localStorage，null = 只记内存。 */
+  readonly storage?: StampStorage | null
+}
+
+export type GameKey = 'xiuqiu' | 'ringtoss'
+
+export interface GameHost {
+  readonly group: THREE.Group
+  /** 本机在座（F 先给这里）。 */
+  readonly busy: boolean
+  /** 场景件三角形（桌面 / 移动按档建好的实数，含圈实例满载）。 */
+  readonly triangles: number
+  hud(): GameHud | null
+  interact(): boolean
+  step(dt: number): void
+  /** 取一条待出的 toast（结算 / 借不到人），没有返回 null。 */
+  takeToast(): string | null
+  /** 探针：两个房间阶段、本机在哪桌、奖券余额。 */
+  state(): { readonly xiuqiu: string; readonly ringtoss: string; readonly seated: GameKey | null; readonly tickets: number }
+  /** 离园：清房、放回游客、交还走位（奖券保留）。 */
+  reset(): void
+  dispose(): void
+}
+
+interface Table {
+  readonly key: GameKey
+  readonly name: string
+  readonly seal: string
+  readonly room: SessionRoom
+  readonly at: readonly [number, number]
+  /** 本机站在能入座的地方。 */
+  canJoin(x: number, z: number): boolean
+  /** 本机在座时是否已经走出场子。 */
+  wandered(x: number, z: number): boolean
+  begin(seed: number, ids: readonly string[]): void
+  end(): void
+  /** playing 中每帧；局终返回成绩。 */
+  stepGame(dt: number): readonly ResultRow[] | null
+  /** 大厅 / 倒数 / 结算：摆座位上的游客。 */
+  stepLobby(): void
+  stepView(dt: number): void
+  input(): boolean
+  playHud(): GameHud | null
+  playStatus(): string
+  scores(): readonly ResultRow[] | null
+  meter(): number | null
+  setVisible(v: boolean): void
+  result: { rank: number; tickets: number } | null
+}
+
+const isNpc = (id: string) => id.startsWith('npc:')
+
+export function createGameHost(o: GameHostOptions): GameHost {
+  const mobile = o.tier === 'mobile'
+  const showM = SHOW_M[o.tier]
+  const group = new THREE.Group()
+  group.name = 'games'
+  const link = createLocalLink(o.storage === undefined ? browserStampStorage() : o.storage)
+  const borrower = createBorrower(o.agents, o.paths)
+  const toasts: string[] = []
+  const panel = createGamePanel()
+  const fill = (near: readonly [number, number]) => (n: number, taken: ReadonlySet<string>) =>
+    borrower.take(n, near, BORROW_M, taken).map(b => ({ id: b.id, name: npcName(b.agent.id) }))
+  const startPos = (ids: readonly string[]) => {
+    const m = new Map<string, readonly [number, number]>()
+    for (const id of ids) {
+      if (id === GAME_ME) m.set(id, [o.player.x, o.player.z])
+      const b = borrower.get(id)
+      if (b) m.set(id, [b.vis.x, b.vis.z])
+    }
+    return m
+  }
+
+  // ── 抢绣球 ──
+  const xs = XIUQIU_SITE
+  const court = xs.court
+  const xView = createXiuqiuView(o.toon, o.tier, court)
+  group.add(xView.group)
+  let xg: XiuqiuGame | null = null
+  const xiuqiu: Table = {
+    key: 'xiuqiu',
+    name: xs.name,
+    seal: '绣',
+    room: createSessionRoom({ rules: XIUQIU_ROOM, fill: fill(court.at) }),
+    at: court.at,
+    canJoin: (x, z) => inCourt(court, x, z, 0),
+    wandered: (x, z) => !inCourt(court, x, z),
+    begin(seed, ids) {
+      xg = createXiuqiu({ seed, ids, bots: new Set(ids.filter(isNpc)), court, start: startPos(ids) })
+    },
+    end() {
+      xg = null
+    },
+    stepGame(dt) {
+      if (!xg) return null
+      if (xiuqiu.room.seat(GAME_ME)) xg.setPos(GAME_ME, o.player.x, o.player.z)
+      let rows: readonly ResultRow[] | null = null
+      for (const e of xg.step(dt)) {
+        if (e.type === 'fx') xView.fx(e.fx, xg)
+        else if (e.type === 'done') rows = e.rows
+      }
+      const m = xg.mark()
+      for (const id of xg.players) {
+        const g = xg.goal(id)
+        if (!g) continue
+        const [fx, fz] = m ? [m.x, m.z] : court.rack
+        borrower.steer(id, g.x, g.z, fx - g.x, fz - g.z, g.pace)
+      }
+      return rows
+    },
+    stepLobby() {
+      const seats = xiuqiu.room.seats()
+      seats.forEach((s, i) => {
+        if (s.kind !== 'npc') return
+        const [hx, hz] = homeSpot(court, i, seats.length)
+        borrower.steer(s.id, hx, hz, court.rack[0] - hx, court.rack[1] - hz)
+      })
+    },
+    stepView(dt) {
+      xView.step(xg, dt)
+    },
+    input: () => !!xg && xg.input(GAME_ME, 'grab'),
+    playHud: () => (xg && !xg.done ? { prompt: `接绣球 · ${xs.name}`, act: '接' } : null),
+    playStatus: () => (xg ? `第 ${Math.max(1, xg.round)}/${xg.rounds} 抛` : ''),
+    scores: () => xg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      xView.group.visible = v
+    },
+    result: null,
+  }
+
+  // ── 套圈 ──
+  const rs = RING_SITE
+  const rView = createRingView(o.toon, o.tier, rs)
+  group.add(rView.group)
+  let rg: RingTossGame | null = null
+  const laneOf = (id: string) => (rg ? rg.lane(id) : ringtoss.room.seats().findIndex(s => s.id === id))
+  const ringtoss: Table = {
+    key: 'ringtoss',
+    name: rs.name,
+    seal: '圈',
+    room: createSessionRoom({ rules: RINGTOSS_ROOM, fill: fill(ringFront(rs)) }),
+    at: ringFront(rs),
+    canJoin: (x, z) => nearRing(rs, x, z),
+    wandered: () => false,
+    begin(seed, ids) {
+      rView.clear()
+      rg = createRingToss({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      rg = null
+      rView.clear()
+    },
+    stepGame(dt) {
+      if (!rg) return null
+      let rows: readonly ResultRow[] | null = null
+      for (const e of rg.step(dt)) {
+        if (e.type === 'fx') rView.fx(e.fx)
+        else if (e.type === 'done') rows = e.rows
+      }
+      ringtoss.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      for (const s of ringtoss.room.seats()) {
+        const i = laneOf(s.id)
+        if (i < 0 || i >= rs.lanes) continue
+        const l = ringLane(rs, i)
+        if (s.kind === 'npc') borrower.steer(s.id, l.x, l.z, rs.n[0], rs.n[1])
+        else if (s.id === GAME_ME && ringtoss.room.phase !== 'result') o.player.walkTo(l.x, l.z, l.face)
+      }
+    },
+    stepView(dt) {
+      rView.step(dt)
+    },
+    input: () => !!rg && rg.input(GAME_ME, 'throw'),
+    playHud: () => (rg && !rg.done && rg.left(GAME_ME) > 0 ? { prompt: `出手 · 第 ${rg.lane(GAME_ME) + 1} 道`, act: '出手' } : null),
+    playStatus: () => (rg ? `圈 ${rg.left(GAME_ME)} · ${Math.ceil(rg.timeLeft())} 秒` : ''),
+    scores: () => rg?.scores() ?? null,
+    meter: () => (rg && !rg.done && rg.left(GAME_ME) > 0 ? rg.meter(GAME_ME) : null),
+    setVisible(v) {
+      rView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles]
+  o.extra.push(...obstacles)
+  const triangles = xView.triangles + rView.triangles
+  /** 本机正被套圈接管走位。 */
+  let walking = false
+
+  const seated = (): Table | null => tables.find(t => t.room.seat(GAME_ME)) ?? null
+
+  const leave = (t: Table) => {
+    if (t === xiuqiu) xg?.drop(GAME_ME)
+    else rg?.drop(GAME_ME)
+    t.room.leave(GAME_ME)
+  }
+
+  const reward = (t: Table, rows: readonly ResultRow[]) => {
+    const mine = rows.find(r => r.id === GAME_ME)
+    if (!mine || !t.room.seat(GAME_ME)) return
+    const n = rewardFor(mine.rank, rows.length)
+    link.grantTickets(n, `merryland:${t.key}`)
+    const first = mine.rank === 1 && rows.length > 1 && link.achievement(`merryland.${t.key}.win`)
+    t.result = { rank: mine.rank, tickets: n }
+    toasts.push(`${t.name} · 第 ${mine.rank} 名 · 奖券 +${n}${first ? ' · 首胜' : ''}`)
+  }
+
+  const onRoom = (t: Table, evs: readonly RoomEvent[]) => {
+    for (const e of evs) {
+      if (e.type === 'released') borrower.release(e.ids)
+      else if (e.type === 'start') {
+        t.result = null
+        t.begin(e.seed, e.ids)
+      } else if (e.type === 'end') reward(t, e.rows)
+      else if (e.type === 'abort') t.end()
+      else if (e.type === 'phase' && e.phase === 'open') {
+        // 结算 / 中止回 open 时座位已清；本机还在座 = 倒数到点借不够游客，提示一次。
+        if (t.room.seat(GAME_ME)) toasts.push(`${t.name} · 附近人少，再等等`)
+        t.result = null
+        t.end()
+      }
+    }
+  }
+
+  const rowsOf = (t: Table): PanelRow[] => {
+    const seats = t.room.seats()
+    const nameOf = (id: string) => (id === GAME_ME ? ME_NAME : (seats.find(s => s.id === id)?.name ?? '游客'))
+    const sc = t.room.phase === 'playing' || t.room.phase === 'result' ? t.scores() : null
+    const rows: PanelRow[] = sc
+      ? [...sc].sort((a, b) => a.rank - b.rank).map(r => ({ id: r.id, name: nameOf(r.id), score: r.score, rank: r.rank, me: r.id === GAME_ME }))
+      : seats.map(s => ({ id: s.id, name: nameOf(s.id), score: null, rank: null, me: s.id === GAME_ME }))
+    const cap = mobile ? 4 : 8
+    if (rows.length <= cap) return rows
+    const head = rows.slice(0, cap - 1)
+    const me = rows.find(r => r.me)
+    return me && !head.includes(me) ? [...head, me] : rows.slice(0, cap)
+  }
+
+  const viewOf = (t: Table, sitting: boolean): PanelView => {
+    const ph = t.room.phase
+    const seat = t.room.seat(GAME_ME)
+    let status = ''
+    if (ph === 'open') status = seat?.ready ? `开局 ${Math.ceil(t.room.remaining())} 秒` : `等人 ${Math.ceil(t.room.remaining())} 秒`
+    else if (ph === 'playing') status = sitting ? t.playStatus() : '观战'
+    else if (ph === 'result') status = t.result ? `第 ${t.result.rank} 名 · 奖券 +${t.result.tickets}` : '结算'
+    return {
+      key: t.key,
+      seal: t.seal,
+      title: t.name,
+      status,
+      count: ph === 'countdown' ? Math.max(1, Math.ceil(t.room.remaining())) : null,
+      rows: rowsOf(t),
+      meter: sitting && ph === 'playing' ? t.meter() : null,
+    }
+  }
+
+  return {
+    group,
+    triangles,
+    get busy() {
+      return seated() !== null
+    },
+    hud() {
+      if (o.blocked()) return null
+      const t = seated()
+      if (t) {
+        const ph = t.room.phase
+        if (ph === 'playing') return t.playHud()
+        if (ph === 'result') return null
+        return ph === 'open' && !t.room.seat(GAME_ME)?.ready ? { prompt: `准备 · ${t.name}`, act: '准备' } : { prompt: `离座 · ${t.name}`, act: '离座' }
+      }
+      for (const t of tables) {
+        const ph = t.room.phase
+        if ((ph === 'open' || ph === 'countdown') && t.canJoin(o.player.x, o.player.z)) return { prompt: `一起玩 · ${t.name}`, act: '入座' }
+      }
+      return null
+    },
+    interact() {
+      if (o.blocked()) return false
+      const t = seated()
+      if (t) {
+        const ph = t.room.phase
+        if (ph === 'playing') return t.input()
+        if (ph === 'result') return false
+        if (ph === 'open' && !t.room.seat(GAME_ME)?.ready) return t.room.setReady(GAME_ME, true)
+        leave(t)
+        return true
+      }
+      for (const t of tables) {
+        const ph = t.room.phase
+        if ((ph === 'open' || ph === 'countdown') && t.canJoin(o.player.x, o.player.z)) return t.room.join(GAME_ME, 'local', ME_NAME) === 'ok'
+      }
+      return false
+    },
+    step(dt) {
+      const px = o.player.x
+      const pz = o.player.z
+      const blocked = o.blocked()
+      let shown: PanelView | null = null
+      for (const t of tables) {
+        if (t.room.seat(GAME_ME) && (blocked || t.wandered(px, pz))) leave(t)
+        onRoom(t, t.room.step(dt))
+        if (t.room.phase === 'playing') {
+          const rows = t.stepGame(dt)
+          if (rows) t.room.finish(rows)
+        } else t.stepLobby()
+        t.stepView(dt)
+        const d = Math.hypot(px - t.at[0], pz - t.at[1])
+        t.setVisible(d <= showM)
+        const sitting = !!t.room.seat(GAME_ME)
+        const live = t.room.phase === 'playing' || t.room.phase === 'result'
+        const near = live && !sitting && d <= (t === xiuqiu ? court.r + WATCH_M : rs.joinR + WATCH_M)
+        if (near) t.room.watch(GAME_ME)
+        else t.room.unwatch(GAME_ME)
+        if (sitting) shown = viewOf(t, true)
+        else if (near && !shown) shown = viewOf(t, false)
+      }
+      borrower.step(dt)
+      const hold = !!ringtoss.room.seat(GAME_ME) && ringtoss.room.phase !== 'result'
+      if (walking && !hold) o.player.stopWalk()
+      walking = hold
+      panel.set(blocked ? null : shown)
+    },
+    takeToast: () => toasts.shift() ?? null,
+    state: () => ({ xiuqiu: xiuqiu.room.phase, ringtoss: ringtoss.room.phase, seated: seated()?.key ?? null, tickets: link.balance() }),
+    reset() {
+      for (const t of tables) {
+        borrower.release(t.room.abort())
+        t.result = null
+        t.end()
+      }
+      borrower.releaseAll()
+      if (walking) o.player.stopWalk()
+      walking = false
+      toasts.length = 0
+      panel.set(null)
+    },
+    dispose() {
+      this.reset()
+      for (const ob of obstacles) {
+        const i = o.extra.indexOf(ob)
+        if (i >= 0) o.extra.splice(i, 1)
+      }
+      panel.dispose()
+      xView.dispose()
+      rView.dispose()
+      group.removeFromParent()
+    },
+  }
+}
