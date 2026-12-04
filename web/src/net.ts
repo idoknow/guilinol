@@ -9,6 +9,8 @@ import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
 import {fingerprint,deviceSummary} from './fingerprint'
 import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
+import {poseChannel} from './pose-channel'
+import {FrameQueue} from './pose-wire.mjs'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
@@ -28,6 +30,10 @@ export function requestRoster(on:boolean){subCount=Math.max(0,subCount+(on?1:-1)
 
 export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
   const peers=players(scene,clips,camera)
+  let channel:ReturnType<typeof poseChannel>|undefined,binaryFailed=false
+  let outgoing=new FrameQueue<string>()
+  const encoder=new TextEncoder()
+  function closeChannel(){channel?.close();channel=undefined;outgoing=new FrameQueue()}
   let travelReply:((reply:TravelReply)=>void)|undefined
   let arrival:'restore'|'travel'|'resume'='restore'
   let landingPaused=false,rejoinTimer=0
@@ -113,11 +119,23 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
+      closeChannel()
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false
+      if(!binaryFailed && typeof Worker!=='undefined' && localStorage.getItem('guiling.pose.json')!=='1'){
+        try {
+          ws.binaryType='arraybuffer'
+          const worker=new Worker(new URL('./pose.worker.ts',import.meta.url),{type:'module'})
+          channel=poseChannel(worker,(id,pose)=>{if(socket===ws && generation===version)peers.move(id,pose)},()=>{
+            if(socket!==ws)return
+            binaryFailed=true;ws.close(4002,'pose worker unavailable')
+          })
+        } catch {binaryFailed=true}
+      }
       let badFrames=0
-      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1'],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
+      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(channel?['posebin1']:[])],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
       ws.onmessage=async event=>{
         if(version!==generation)return
+        if(event.data instanceof ArrayBuffer && channel){channel.push(event.data);return}
         const parsed=parseWsFrame(event.data)
         if(!parsed.ok){
           badFrames++
@@ -128,6 +146,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         }
         badFrames=0
         const msg=parsed.msg as any
+        if(msg.t==='welcome')channel?.invalidate()
         switch(msg.t){
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
           case 'cheat_capture':{
@@ -237,7 +256,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }
-      ws.onclose=event=>{if(version!==generation)return;socket=undefined
+      ws.onclose=event=>{if(version!==generation)return;closeChannel();socket=undefined
         // 续连快连路径：先别清场景。welcome 会整体替换 peers，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
         const quietClose=event.code===1006||event.code===1005||event.code===1011
@@ -255,7 +274,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){
@@ -269,7 +288,13 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   function tick(dt:number){if(state!=='online'||!welcomed)return
     flushEmote();const pose=getPose(),now=performance.now()
     syncMobility(pose)
-    if(now-lastSent>=50 && socket && socket.bufferedAmount<4096){lastSent=now;send({t:'pos',...pose})}
+    if(now-lastSent>=50 && socket?.readyState===WebSocket.OPEN){
+      lastSent=now;const text=JSON.stringify({t:'pos',...pose});outgoing.put(text,encoder.encode(text).length)
+    }
+    if(socket?.readyState===WebSocket.OPEN && socket.bufferedAmount===0 && outgoing.items.length){
+      while(outgoing.items.length>1)outgoing.shift()
+      socket.send(outgoing.shift()!)
+    }
     if(getActivity&&now-lastActCheck>=500){
       lastActCheck=now
       const next=getActivity()
@@ -286,6 +311,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   // 切后台/关页面时干净收尾：手机浏览器经常直接冻结 WebSocket，主动关掉能立刻把服务端名额还回去，
   // 不用等心跳超时——这也是「同一账号第二次连不上」的常见来源。
   const pageHide=()=>{
+    closeChannel()
     arrival='restore'
     bindChat()
     clearTimeout(timer);generation++
