@@ -42,7 +42,7 @@ export function createCorrection(){
     reset(dx:number,dy:number,dz:number,angle:number,speed:number){
       const hard=Math.hypot(dx,dy,dz)>Math.max(5,speed*.5)
       x=hard?0:dx;y=hard?0:dy;z=hard?0:dz
-      yaw=hard?0:Math.atan2(Math.sin(angle),Math.cos(angle))
+      yaw=Math.atan2(Math.sin(angle),Math.cos(angle))
     },
     step(dt:number,target:{x:number,y:number,z:number,yaw:number}){
       const decay=Math.exp(-12*Math.max(0,dt))

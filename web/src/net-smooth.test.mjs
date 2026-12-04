@@ -45,6 +45,15 @@ test('recovery is monotone, frame-rate independent, with a speed-dependent hard 
   }
 })
 
+test('hard position alignment preserves independent shortest-arc yaw decay',()=>{
+  const correction=mod.createCorrection()
+  correction.reset(14.75,0,0,2*Math.PI-.25,0)
+  const target={x:0,y:0,z:0,yaw:0}
+  correction.step(.25,target)
+  assert.equal(target.x,0)
+  assert.ok(Math.abs(target.yaw+.25*Math.exp(-3))<1e-12)
+})
+
 const dir = mkdtempSync(join(tmpdir(), 'glol-net-smooth-'))
 const bundle = join(dir, 'bundle.mjs')
 const entry = join(dir, 'entry.ts')
