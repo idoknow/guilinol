@@ -21,6 +21,7 @@ import {gunzipSync} from 'node:zlib'
 import {vehicleLayers} from './vehicle-surface'
 import {contactPose,axleHeight} from '../web/src/traffic/lane-surface'
 import {withDrawnGround} from '../web/src/traffic/wheel-pose'
+import {TRAFFIC_DECK_REACH,TRAFFIC_ROAD_REACH} from '../web/src/walk/support'
 
 const [world='public/world',output='captures/vehicle-grounding']=process.argv.slice(2)
 const LIMIT=.25, STEP=2, REACH=.6, SLOPE=52*Math.PI/180 // walk/config.ts slope; drawn-ground.ts DRAWN_REACH
@@ -38,13 +39,21 @@ const highestIn=(ys:number[],lo:number,hi:number)=>{let best=-Infinity;for(const
 // the walking slope, within the ray from refY+.55 down 1.8 m; else a road in
 // that ray; else the highest road; else terrain; else sidewalk. Tunnel and cut
 // floors are road colliders (physics.ts).
+// Traffic (IDOK-883, `trafficSupportAt`): decks up to TRAFFIC_DECK_REACH above; with no road in the ray, a road within
+// TRAFFIC_ROAD_REACH, then terrain within the ray, before the highest road anywhere. PHYSICS=car audits the player's `carSupportAt` instead (the traffic support before IDOK-883).
+const PHYSICS=process.env.PHYSICS??'traffic'
 function physics(x:number,z:number,refY:number){
-  const l=layers(x,z),top=refY+.55,bottom=top-1.8,roads=[...l.road,...l.tunnel]
+  const l=layers(x,z),top=refY+.55,bottom=top-1.8,roads=[...l.road,...l.tunnel],traffic=PHYSICS==='traffic'
   const landmark=highestIn(l.landmark.filter(([,slope])=>slope<=SLOPE).map(([y])=>y),bottom,top)
-  const bridge=Math.max(highestIn(l.deck,bottom,top),landmark)
+  const bridge=Math.max(highestIn(l.deck,bottom,traffic?refY+TRAFFIC_DECK_REACH:top),landmark)
   if(Number.isFinite(bridge))return bridge
   const road=highestIn(roads,bottom,top)
   if(Number.isFinite(road))return road
+  if(traffic){
+    const close=highestIn(roads,refY-TRAFFIC_ROAD_REACH,refY+TRAFFIC_ROAD_REACH)
+    if(Number.isFinite(close))return close
+    if(Number.isFinite(l.terrain)&&l.terrain>=bottom&&l.terrain<=top)return l.terrain
+  }
   if(roads.length)return Math.max(...roads)
   if(Number.isFinite(l.terrain))return l.terrain
   return l.sidewalk.length?Math.max(...l.sidewalk):undefined
@@ -127,11 +136,8 @@ const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
 const band=lanesAll.slice(Math.floor(shard*lanesAll.length/shards),Math.floor((shard+1)*lanesAll.length/shards))
 const lanes=band.slice(0,Number(process.env.LANES||Infinity))
 
-// suspended: the near pose with each wheel then moved on its own toward its support, by at most `TRAVEL` (IDOK-883);
-// supports: every wheel exactly on its physics support (unlimited travel), i.e. what the physics itself gets wrong.
-const TRAVEL=Number(process.env.TRAVEL??.15)
-const suspend=(fit:number[],supports:number[],travel:number)=>fit.map((y,k)=>y+Math.max(-travel,Math.min(travel,supports[k]-y)))
-const MODES=['near','suspended','supports','baked','drawn'] as const
+// supports: every wheel exactly on its physics support, i.e. what the physics itself gets wrong (IDOK-883).
+const MODES=['near','supports','baked','drawn'] as const
 fs.mkdirSync(output,{recursive:true})
 const outFile=path.join(output,'outliers.ndjson');fs.writeFileSync(outFile,'')
 let buffer=''
@@ -168,7 +174,7 @@ for(const lane of lanes){
     const read=drawnSupports.every(y=>y!==undefined)
     if(read)stats.drawnRead++;else stats.drawnKeptBaked++
     const physical=!nearSupports.some(y=>y===undefined)
-    const fitted={near,suspended:physical?suspend(near,nearSupports as number[],TRAVEL):baked,supports:physical?nearSupports as number[]:baked,
+    const fitted={near,supports:physical?nearSupports as number[]:baked,
       baked,drawn:read?plane(drawnSupports as number[]):baked}
     for(const mode of MODES){
       const s=stats[mode]
