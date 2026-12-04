@@ -184,8 +184,9 @@ for(const lane of lanes){
     // Baked pose, wheel heights under pitch and roll (same order as WHEELS).
     const pose=lane.floor?contactPose(lane,dist):{y:ref,pitch:0,roll:0}
     const baked=WHEELS.map(([forward,right])=>pose.y+right*Math.sin(pose.roll)*Math.cos(pose.pitch)-forward*Math.sin(pose.pitch))
-    const centreY=centrePhysics(cx,cz,ref)
-    const nearSupports=points.map(([x,z])=>physics(x,z,centreY??ref))
+    // The sim places the centre from the baked pose's height (front/rear axle fit on a `floor` lane), not the axle height.
+    const centreY=centrePhysics(cx,cz,pose.y)
+    const nearSupports=points.map(([x,z])=>physics(x,z,centreY??pose.y))
     const near=nearSupports.some(y=>y===undefined)?baked:plane(nearSupports as number[])
     const drawnSupports=lane.floor?[undefined]:points.map(([x,z])=>drawnGround(x,z,ref,true))
     const read=drawnSupports.every(y=>y!==undefined)
