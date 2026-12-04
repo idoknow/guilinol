@@ -3,6 +3,7 @@
  *
  * - 匾挂左上区名牌下：印（绣 / 圈）+ 名 + 一句状态（等人秒数 / 倒数大字 / 第几抛 / 剩几个圈 / 名次奖券），下面是座次或得分。
  * - 签只在套圈出手时出现，横在 F 提示条正上方：三段签柱色（近 1 / 中 2 / 远 3 分），朱砂刻度来回走。
+ * - 舞龙换成「鼓点签」：同一位置，鼓点从右往左滑进朱砂印圈，落进圈那一下按 F；重拍金点；底沿一线金是全队气势，龙抬头时签框描金。
  * - 样式只用「山水印」令牌（--ui-*），自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css。
  * - 文本只在内容变化时重写；签的刻度每帧只改 transform。
  */
@@ -27,7 +28,26 @@ export interface PanelView {
   readonly rows: readonly PanelRow[]
   /** 套圈力度 0..1；null = 不显示签。 */
   readonly meter: number | null
+  /** 舞龙鼓点签；缺省 / null = 不显示。 */
+  readonly drum?: DrumView | null
 }
+
+export interface DrumView {
+  /** 自己接下来的拍点：离现在几秒 + 重拍。 */
+  readonly cues: readonly { readonly dt: number; readonly big: boolean }[]
+  /** 全队气势 0..1。 */
+  readonly qi: number
+  readonly rising: boolean
+  /** 最近一次举杆结果；at 每次 +1（同等级连着来也要再闪）。 */
+  readonly grade: 'perfect' | 'good' | 'miss' | null
+  readonly at: number
+}
+
+/** 鼓点签看得见多远的拍（秒）。 */
+export const DRUM_AHEAD_S = 1.6
+const DRUM_W = 224
+const DRUM_HIT_X = 22
+const DRUM_DOTS = 7
 
 export interface GamePanel {
   set(view: PanelView | null): void
@@ -38,6 +58,8 @@ const STYLE_ID = 'mld-game-style'
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`
 const DR = MLD_LAND_PALETTE.dream
 const SEG = [DR.primary[2], DR.accent[4], DR.accent[3]].map(hex)
+const GOLD = hex(MLD_LAND_PALETTE.gate.accent[1])
+const CREAM = hex(MLD_LAND_PALETTE.china.primary[3])
 
 const CSS = `
 .mld-game {
@@ -154,7 +176,70 @@ const CSS = `
   border-radius: 1px;
   background: var(--ui-seal);
 }
+.mld-game-drum {
+  position: absolute;
+  left: 50%;
+  bottom: calc(66px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  width: ${DRUM_W}px;
+  height: 26px;
+  overflow: hidden;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.mld-game-drum[data-rise="1"] {
+  border-color: ${GOLD};
+}
+.mld-game-drum__hit {
+  position: absolute;
+  left: ${DRUM_HIT_X - 9}px;
+  top: 3px;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 2px solid var(--ui-seal);
+  border-radius: 50%;
+}
+.mld-game-drum__hit[data-grade="perfect"] { background: ${GOLD}; animation: mld-drum-hit 280ms var(--ui-ease) both; }
+.mld-game-drum__hit[data-grade="good"] { background: ${CREAM}; animation: mld-drum-hit 280ms var(--ui-ease) both; }
+.mld-game-drum__hit[data-grade="miss"] { border-color: var(--ui-text-2); animation: none; }
+@keyframes mld-drum-hit {
+  from { transform: scale(1.35); }
+  to { transform: scale(1); }
+}
+.mld-game-drum__dot {
+  position: absolute;
+  left: -5px;
+  top: 8px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ui-text);
+  will-change: transform;
+}
+.mld-game-drum__dot[data-big="1"] {
+  left: -7px;
+  top: 6px;
+  width: 14px;
+  height: 14px;
+  background: ${GOLD};
+}
+.mld-game-drum__qi {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 2px;
+  background: ${GOLD};
+  transform-origin: left;
+  will-change: transform;
+}
 @media (max-width: 700px) {
+  .mld-game-drum {
+    bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  }
   .mld-game-meter {
     bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
   }
@@ -169,7 +254,8 @@ const CSS = `
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mld-game {
+  .mld-game,
+  .mld-game-drum__hit[data-grade] {
     animation: none;
   }
 }
@@ -217,6 +303,53 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
   const mark = el('span', 'mld-game-meter__mark')
   meter.append(mark)
 
+  const drum = el('div', 'mld-game-drum')
+  drum.setAttribute('aria-hidden', 'true')
+  const hit = el('span', 'mld-game-drum__hit')
+  const dots = Array.from({ length: DRUM_DOTS }, () => el('i', 'mld-game-drum__dot'))
+  const qiBar = el('span', 'mld-game-drum__qi')
+  drum.append(hit, ...dots, qiBar)
+  let drumAt = -1
+  let drumQi = -1
+  let drumRise = false
+  const setDrum = (root: HTMLElement, d: DrumView | null | undefined) => {
+    if (!d) {
+      drum.remove()
+      drumAt = -1
+      drumQi = -1
+      return
+    }
+    if (drum.parentElement !== root) root.append(drum)
+    const span = DRUM_W - DRUM_HIT_X - 8
+    dots.forEach((dot, i) => {
+      const c = d.cues[i]
+      if (!c || c.dt < -0.12) {
+        dot.style.display = 'none'
+        return
+      }
+      dot.style.display = ''
+      if ((dot.dataset.big === '1') !== c.big) dot.dataset.big = c.big ? '1' : ''
+      dot.style.transform = `translateX(${(DRUM_HIT_X + (c.dt / DRUM_AHEAD_S) * span).toFixed(1)}px)`
+    })
+    if (d.at !== drumAt) {
+      drumAt = d.at
+      if (d.grade) {
+        delete hit.dataset.grade
+        void hit.offsetWidth
+        hit.dataset.grade = d.grade
+      } else delete hit.dataset.grade
+    }
+    const q = Math.round(d.qi * 100) / 100
+    if (q !== drumQi) {
+      drumQi = q
+      qiBar.style.transform = `scaleX(${q})`
+    }
+    if (d.rising !== drumRise) {
+      drumRise = d.rising
+      drum.dataset.rise = d.rising ? '1' : ''
+    }
+  }
+
   let last = ''
   let lastP = -1
 
@@ -254,6 +387,7 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
       if (!v || !root) {
         box.remove()
         meter.remove()
+        setDrum(document.body, null)
         last = ''
         lastP = -1
         return
@@ -275,10 +409,12 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
           mark.style.transform = `translateX(${p * 100}%)`
         }
       }
+      setDrum(root, v.drum)
     },
     dispose() {
       box.remove()
       meter.remove()
+      drum.remove()
       if (ownStyle) style?.remove()
     },
   }

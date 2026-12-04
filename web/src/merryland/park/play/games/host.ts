@@ -1,9 +1,9 @@
 /**
- * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈两个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
+ * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙三个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
  *
  * - 本机玩家 id = 'me'，只是参与者之一；空位开局前从附近游客借，借不够 min 就退回大厅。
  * - core/park.ts 建一次、每帧 step；runtime 只用 busy / hud / interact / takeToast。
- * - 套圈入座后接管走位（walkTo 站到自己那道），F 离座或局终交还；抢绣球在场内自由跑，走出场地 = 离座。
+ * - 套圈 / 舞龙入座后接管走位（walkTo 站到自己那道 / 跟着龙阵走），F 离座或局终交还；抢绣球在场内自由跑，走出场地 = 离座。
  * - 联网（V2）：同一房间放权威端，本机经 RoomTransport 发 join / ready / input，收快照 restore；这里不改。
  */
 import * as THREE from 'three'
@@ -15,12 +15,14 @@ import { npcName, rewardFor } from '../minigame.ts'
 import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { createBorrower } from './borrow.ts'
-import { RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
 import { createRingView } from './ringtoss/view.ts'
-import { createGamePanel, type PanelRow, type PanelView } from './panel.ts'
+import { DRAGON, DRAGON_ROOM, createDragon, dragonRoute, dragonTeamBonus, lobbySpot, type DragonGame, type Grade } from './dragon/rules.ts'
+import { createDragonView, type DragonHolder } from './dragon/view.ts'
+import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView } from './panel.ts'
 
 export const GAME_ME = 'me'
 const ME_NAME = '我'
@@ -37,6 +39,9 @@ export interface GamePlayer {
   readonly z: number
   walkTo(x: number, z: number, face: number): void
   stopWalk(): void
+  /** 舞龙开舞抬镜用（ParkPlayer 有；没有就不动镜头）。 */
+  pitch?: number
+  zoom?(deltaY: number): void
 }
 
 export interface GameHud {
@@ -59,11 +64,14 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon'
 
 export interface GameHostState {
   readonly xiuqiu: string
   readonly ringtoss: string
+  readonly dragon: string
+  /** 舞龙全队气势（不在局 null）。 */
+  readonly qi: number | null
   readonly seated: GameKey | null
   readonly tickets: number
   readonly mark: { readonly x: number; readonly z: number; readonly hot: boolean } | null
@@ -101,6 +109,16 @@ interface Table {
   canJoin(x: number, z: number): boolean
   /** 本机在座时是否已经走出场子。 */
   wandered(x: number, z: number): boolean
+  /** 入座后宿主接管本机走位（walkTo）。 */
+  readonly walks: boolean
+  /** 场边多远算在看。 */
+  readonly watchR: number
+  /** 本局里弃权。 */
+  drop(id: string): void
+  /** 名次奖券之外的全员加奖。 */
+  bonus(): number
+  /** 鼓点签（只有舞龙有）。 */
+  drum(): DrumView | null
   begin(seed: number, ids: readonly string[]): void
   end(): void
   /** playing 中每帧；局终返回成绩。 */
@@ -162,6 +180,11 @@ export function createGameHost(o: GameHostOptions): GameHost {
     at: court.at,
     canJoin: (x, z) => inCourt(court, x, z, 0),
     wandered: (x, z) => !inCourt(court, x, z),
+    walks: false,
+    watchR: court.r + WATCH_M,
+    drop: id => xg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
     begin(seed, ids) {
       xg = createXiuqiu({ seed, ids, bots: new Set(ids.filter(isNpc)), court, start: startPos(ids) })
     },
@@ -225,6 +248,11 @@ export function createGameHost(o: GameHostOptions): GameHost {
     at: ringFront(rs),
     canJoin: (x, z) => nearRing(rs, x, z),
     wandered: () => false,
+    walks: true,
+    watchR: rs.joinR + WATCH_M,
+    drop: id => rg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
     begin(seed, ids) {
       rView.clear()
       rg = createRingToss({ seed, ids, bots: new Set(ids.filter(isNpc)) })
@@ -266,29 +294,175 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles]
+  // ── 舞龙 ──
+  const ds = DRAGON_SITE
+  const dc = ds.court
+  const dRoute = dragonRoute(dc)
+  const dView = createDragonView(o.toon, o.tier, dc, dRoute)
+  group.add(dView.group)
+  let dgm: DragonGame | null = null
+  /** 本机最近一次举杆（鼓点签闪一下）。 */
+  let myLift: { grade: Grade; at: number } | null = null
+  let liftN = 0
+  /** `?verify` 自动踩点（截图验收用）。 */
+  let autoLift = false
+  // 开舞抬镜：默认机位（离地 2.5 m）正好在龙身高度，持杆时龙身从镜头里穿过；入局抬到俯 0.5 rad、吊臂拉长约 1.5 倍看全龙，散场还原。
+  const CAM_PITCH = -0.5
+  const CAM_ZOOM = 250
+  const CAM_EASE_S = 1.2
+  let camOn = false
+  let camP0 = 0
+  let camLast = 0
+  let camT = CAM_EASE_S
+  const camStep = (dt: number) => {
+    const pl = o.player
+    if (pl.pitch === undefined || !pl.zoom) return
+    const ph = dragon.room.phase
+    const on = !!dragon.room.seat(GAME_ME) && ph !== 'open'
+    if (on !== camOn) {
+      camOn = on
+      camT = 0
+      if (on) camP0 = pl.pitch
+      pl.zoom(on ? CAM_ZOOM : -CAM_ZOOM)
+      camLast = pl.pitch
+    }
+    if (camT >= CAM_EASE_S) return
+    // 玩家自己拖过视角就不再抢
+    if (Math.abs(pl.pitch - camLast) > 1e-4) {
+      camT = CAM_EASE_S
+      return
+    }
+    camT += dt
+    const want = camOn ? Math.min(camP0, CAM_PITCH) : camP0
+    pl.pitch += (want - pl.pitch) * (1 - Math.exp(-6 * dt))
+    camLast = pl.pitch
+  }
+  /** 整体复位（返程 / 释放）：镜头直接回原样。 */
+  const camReset = () => {
+    if (!camOn) return
+    camOn = false
+    camT = CAM_EASE_S
+    o.player.zoom?.(-CAM_ZOOM)
+    if (o.player.pitch !== undefined) o.player.pitch = camP0
+  }
+  const dSeg = (id: string) => (dgm ? dgm.seg(id) : dragon.room.seats().findIndex(s => s.id === id))
+  const dGoal = (i: number) => (dgm ? dgm.goal(i) : lobbySpot(dRoute, i))
+  const dragon: Table = {
+    key: 'dragon',
+    name: ds.name,
+    seal: '龙',
+    room: createSessionRoom({ rules: DRAGON_ROOM, fill: fill(dc.at, () => dragon.room.seats()) }),
+    at: dc.at,
+    canJoin: (x, z) => Math.hypot(x - dc.at[0], z - dc.at[1]) <= dc.joinR,
+    wandered: () => false,
+    walks: true,
+    watchR: dc.joinR + WATCH_M,
+    drop: id => dgm?.drop(id),
+    bonus: () => (dgm ? dragonTeamBonus(dgm.team) : 0),
+    drum: () =>
+      dgm && !dgm.done
+        ? { cues: dgm.upcoming(GAME_ME, DRUM_AHEAD_S), qi: dgm.qi, rising: dgm.rising, grade: myLift?.grade ?? null, at: myLift?.at ?? 0 }
+        : null,
+    begin(seed, ids) {
+      myLift = null
+      dgm = createDragon({ seed, ids, bots: new Set(ids.filter(isNpc)), route: dRoute })
+    },
+    end() {
+      dgm = null
+    },
+    stepGame(dt) {
+      if (!dgm) return null
+      if (verifyProbe && autoLift && dragon.room.seat(GAME_ME)) {
+        const u = dgm.upcoming(GAME_ME, 0.05)[0]
+        if (u && u.dt <= 0.017) dgm.input(GAME_ME, 'lift')
+      }
+      let rows: readonly ResultRow[] | null = null
+      for (const e of dgm.step(dt)) {
+        if (e.type === 'fx') {
+          dView.fx(e.fx)
+          if (e.fx.kind === 'hit' && e.fx.id === GAME_ME) myLift = { grade: e.fx.grade, at: ++liftN }
+        } else if (e.type === 'done') rows = e.rows
+      }
+      dragon.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const live = dragon.room.phase === 'playing'
+      for (const s of dragon.room.seats()) {
+        const i = dSeg(s.id)
+        if (i < 0 || i >= DRAGON.segs) continue
+        const g = dGoal(i)
+        if (s.kind === 'npc') borrower.steer(s.id, g.x, g.z, g.hx, g.hz, live ? DRAGON.speed : undefined)
+        else if (s.id === GAME_ME && dragon.room.phase !== 'result') o.player.walkTo(g.x, g.z, Math.atan2(g.hx, g.hz))
+      }
+    },
+    stepView(dt) {
+      camStep(dt)
+      if (!dView.group.visible) return
+      const holders: (DragonHolder | null)[] = Array.from({ length: DRAGON.segs }, () => null)
+      for (const s of dragon.room.seats()) {
+        const i = dSeg(s.id)
+        if (i < 0 || i >= DRAGON.segs) continue
+        const p = s.id === GAME_ME ? { x: o.player.x, z: o.player.z } : borrower.get(s.id)?.vis
+        if (!p) continue
+        const g = dGoal(i)
+        // 大厅里还没走到墩边的不算拿起杆
+        if (!dgm && Math.hypot(p.x - g.x, p.z - g.z) > 1.6) continue
+        holders[i] = { x: p.x, z: p.z, hx: g.hx, hz: g.hz }
+      }
+      if (dgm) {
+        // 局中有人弃权：那节杆跟着阵线走，不飞回墩上
+        for (let i = 0; i < dgm.players.length; i++) {
+          if (holders[i]) continue
+          const g = dGoal(i)
+          holders[i] = { x: g.x, z: g.z, hx: g.hx, hz: g.hz }
+        }
+      }
+      dView.step(dt, { n: dgm ? dgm.players.length : DRAGON.segs, holders, live: dragon.room.phase === 'playing', rising: !!dgm?.rising })
+    },
+    input: () => !!dgm && dgm.input(GAME_ME, 'lift'),
+    playHud: () => {
+      if (!dgm || dgm.done) return null
+      const i = dgm.seg(GAME_ME)
+      return { prompt: i === 0 ? '举龙头' : `举龙 · 第 ${i + 1} 节`, act: '举' }
+    },
+    playStatus: () => {
+      if (!dgm) return ''
+      const c = dgm.combo(GAME_ME)
+      return c > 1 ? `连 ${c}` : `${Math.ceil(dgm.timeLeft())} 秒`
+    },
+    scores: () => dgm?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      dView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles
-  /** 本机正被套圈接管走位。 */
+  const triangles = xView.triangles + rView.triangles + dView.triangles
+  /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
   const seated = (): Table | null => tables.find(t => t.room.seat(GAME_ME)) ?? null
 
   const leave = (t: Table) => {
-    if (t === xiuqiu) xg?.drop(GAME_ME)
-    else rg?.drop(GAME_ME)
+    t.drop(GAME_ME)
     t.room.leave(GAME_ME)
   }
 
   const reward = (t: Table, rows: readonly ResultRow[]) => {
     const mine = rows.find(r => r.id === GAME_ME)
     if (!mine || !t.room.seat(GAME_ME)) return
-    const n = rewardFor(mine.rank, rows.length)
+    const bonus = t.bonus()
+    const n = rewardFor(mine.rank, rows.length) + bonus
     link.grantTickets(n, `merryland:${t.key}`)
     const first = mine.rank === 1 && rows.length > 1 && link.achievement(`merryland.${t.key}.win`)
+    if (bonus) link.achievement(`merryland.${t.key}.team`)
     t.result = { rank: mine.rank, tickets: n }
-    toasts.push(`${t.name} · 第 ${mine.rank} 名 · 奖券 +${n}${first ? ' · 首胜' : ''}`)
+    toasts.push(`${t.name} · 第 ${mine.rank} 名 · 奖券 +${n}${bonus ? `（全队 +${bonus}）` : ''}${first ? ' · 首胜' : ''}`)
   }
 
   const onRoom = (t: Table, evs: readonly RoomEvent[]) => {
@@ -337,6 +511,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       count: ph === 'countdown' ? Math.max(1, Math.ceil(t.room.remaining())) : null,
       rows: rowsOf(t),
       meter: sitting && ph === 'playing' ? t.meter() : null,
+      drum: sitting && ph === 'playing' ? t.drum() : null,
     }
   }
 
@@ -395,14 +570,14 @@ export function createGameHost(o: GameHostOptions): GameHost {
         t.setVisible(d <= showM)
         const sitting = !!t.room.seat(GAME_ME)
         const live = t.room.phase === 'playing' || t.room.phase === 'result'
-        const near = live && !sitting && d <= (t === xiuqiu ? court.r + WATCH_M : rs.joinR + WATCH_M)
+        const near = live && !sitting && d <= t.watchR
         if (near) t.room.watch(GAME_ME)
         else t.room.unwatch(GAME_ME)
         if (sitting) shown = viewOf(t, true)
         else if (near && !shown) shown = viewOf(t, false)
       }
       borrower.step(dt)
-      const hold = !!ringtoss.room.seat(GAME_ME) && ringtoss.room.phase !== 'result'
+      const hold = tables.some(t => t.walks && !!t.room.seat(GAME_ME) && t.room.phase !== 'result')
       if (walking && !hold) o.player.stopWalk()
       walking = hold
       panel.set(blocked ? null : shown)
@@ -413,6 +588,8 @@ export function createGameHost(o: GameHostOptions): GameHost {
       return {
         xiuqiu: xiuqiu.room.phase,
         ringtoss: ringtoss.room.phase,
+        dragon: dragon.room.phase,
+        qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
         mark: m ? { x: m.x, z: m.z, hot: m.hot } : null,
@@ -428,6 +605,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         t.end()
       }
       borrower.releaseAll()
+      camReset()
       if (walking) o.player.stopWalk()
       walking = false
       toasts.length = 0
@@ -443,10 +621,24 @@ export function createGameHost(o: GameHostOptions): GameHost {
       panel.dispose()
       xView.dispose()
       rView.dispose()
+      dView.dispose()
       group.removeFromParent()
     },
   }
   // `?verify` 无头验收：只读探针挂 globalThis.__mldGames（state / hud），线上不挂。
-  if (verifyProbe) Object.assign(globalThis, { __mldGames: { state: host.state, hud: host.hud } })
+  if (verifyProbe) {
+    Object.assign(globalThis, {
+      __mldGames: {
+        state: host.state,
+        hud: host.hud,
+        /** 舞龙：本机每拍自动踩准（截图看龙抬头用）。 */
+        autoLift(on = true) {
+          autoLift = on
+        },
+        /** 舞龙场心 / 鼓架 / 起步站位（取景用）。 */
+        dragonAt: () => ({ at: dc.at, drum: dc.drum, rot: dc.rot, head: lobbySpot(dRoute, 0), tri: dView.triangles, meshes: dView.group.children.length }),
+      },
+    })
+  }
   return host
 }

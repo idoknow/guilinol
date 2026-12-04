@@ -4,7 +4,8 @@ import { insideObstacle, isWater, walkable, zoneAt } from '../../../collision.ts
 import { MLD_SITES } from '../../../contract.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
-import { gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
+import { DRAGON, dragonRoute, lobbySpot } from './dragon/rules.ts'
+import { DRAGON_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
 
 /** 离各设施占地（圆 / 旋转盒）的最近距离。 */
 function siteGap(x, z) {
@@ -41,6 +42,44 @@ test('抢绣球：场子、候场位、彩楼都在中国城可走地面上，�
     assert.ok(walkable(x, z, 0.4))
   }
   assert.ok(walkable(c.rack[0], c.rack[1], 1.2), '彩楼底座四周可走（不压建筑）')
+})
+
+test('舞龙：8 字阵线、起步石墩、堂鼓与两面龙旗都在中国城可走地面上，不压园路，离设施 ≥ 1.5 m', () => {
+  const c = DRAGON_SITE.court
+  const route = dragonRoute(c)
+  assert.equal(zoneAt(c.at[0], c.at[1]), DRAGON_SITE.land)
+  for (let s = 0; s < route.length; s += 0.5) {
+    const p = route.at(s)
+    assert.ok(walkable(p.x, p.z, 0.5) && !isWater(p.x, p.z), `阵线 ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
+    assert.ok(siteGap(p.x, p.z) >= 1.5, `阵线离设施 ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
+  }
+  for (let i = 0; i < DRAGON.segs; i++) {
+    const p = lobbySpot(route, i)
+    assert.ok(walkable(p.x, p.z, 0.4), `石墩 ${i}`)
+  }
+  // 堂鼓在阵外：离阵线 ≥ 1.2 m，离场心 ≤ joinR（站鼓边也能入队）
+  const [dx, dz] = c.drum
+  let near = Infinity
+  for (let s = 0; s < route.length; s += 0.25) {
+    const p = route.at(s)
+    near = Math.min(near, Math.hypot(p.x - dx, p.z - dz))
+  }
+  assert.ok(near >= 1.2, `鼓离阵线 ${near.toFixed(2)} m`)
+  assert.ok(Math.hypot(dx - c.at[0], dz - c.at[1]) <= c.joinR)
+  const q = getPathQuery()
+  // 旗位同 view.ts：鼓两侧 1.6 m、往阵外退 0.5 m
+  const yaw = Math.atan2(c.at[0] - dx, c.at[1] - dz)
+  const flag = s => [dx + Math.sin(yaw + Math.PI / 2) * s * 1.6 - Math.sin(yaw) * 0.5, dz + Math.cos(yaw + Math.PI / 2) * s * 1.6 - Math.cos(yaw) * 0.5]
+  for (const [x, z, r, name] of [
+    [dx, dz, 1.0, '堂鼓'],
+    [...flag(-1), 0.3, '龙旗 1'],
+    [...flag(1), 0.3, '龙旗 2'],
+  ]) {
+    assert.ok(walkable(x, z, r) && !isWater(x, z), name)
+    const h = q.nearest(x, z, 20)
+    const e = q.graph.edges[h.edge]
+    assert.ok(h.dist > (e.widthM ?? 4.8) / 2 + r, `${name}压园路`)
+  }
 })
 
 function checkRing(s) {
@@ -112,6 +151,13 @@ test('场地占位：套圈站位 / 签柱 / 后栏、抢绣球场边都在占�
     const a = (k / 12) * Math.PI * 2
     assert.ok(inClaim(c.at[0] + Math.sin(a) * c.r, c.at[1] + Math.cos(a) * c.r), '绣球场边')
   }
+  const d = DRAGON_SITE.court
+  const route = dragonRoute(d)
+  for (let k = 0; k < route.length; k += 0.5) {
+    const p = route.at(k)
+    assert.ok(inClaim(p.x, p.z), `舞龙阵线 ${p.x.toFixed(1)},${p.z.toFixed(1)}`)
+  }
+  assert.ok(inClaim(d.drum[0], d.drum[1]), '堂鼓')
 })
 
 /** 点到占位件（圆 / 旋转盒）的有向距离：< 0 在里面。 */

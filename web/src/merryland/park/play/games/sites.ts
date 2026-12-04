@@ -4,10 +4,12 @@
  * 坐标是当前 PLAN 压缩系；都放在园路旁的空地上，不压设施、园路、水面（sites.test.mjs 校验）。
  * - 抢绣球：中国城民俗广场东半边，彩楼立在场子东沿、面朝广场（离广场穿行路线 ≥ 4 m，人流不擦彩楼）。
  * - 套圈：梦幻王国主路北侧，柜台面朝主路，玩家站在路肩与柜台之间。
+ * - 舞龙：中国城东北路口铺装空场，8 字阵线斜放（长轴西北—东南），堂鼓在阵南沿；和抢绣球同在中国城东半边，凑成庙会。
  */
 import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
 import type { XiuqiuCourt } from './xiuqiu/rules.ts'
+import type { DragonCourt } from './dragon/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -36,12 +38,27 @@ export interface RingSite {
   readonly joinR: number
 }
 
+export interface DragonSite {
+  readonly id: 'game.dragon'
+  readonly name: string
+  readonly land: LandId
+  readonly court: DragonCourt
+}
+
 export const XIUQIU_SITE: XiuqiuSite = {
   id: 'game.xiuqiu',
   name: '抢绣球',
   land: 'china',
   // 场北是旋转木马迷宫排队区（V1 围合）：场心南移 3.5 m，场边离排队线 ≥ 1.6 m。
   court: { at: [204, 104.5], r: 6.5, rack: [210.8, 106.1] },
+}
+
+/** 阵线 38.5 m；离乘坐围合 ≥ 3.6 m、离移动档重负载机位 13 / 14 一百米开外。堂鼓在局部 (0, 5)。 */
+export const DRAGON_SITE: DragonSite = {
+  id: 'game.dragon',
+  name: '舞龙',
+  land: 'china',
+  court: { at: [213, 135], rot: (135 * Math.PI) / 180, a: 5.6, b: 7, drum: [216.54, 131.46], joinR: 7 },
 }
 
 /** 主路 edge 11 在 (182.7, −62.3)，走向 (−0.96, −0.28)；摊位在路北。 */
@@ -146,11 +163,22 @@ export function ringClear(s: RingSite, blockers: readonly SiteBlocker[]): RingSi
 export function gameClaims(): MldObstacle[] {
   const c = XIUQIU_SITE.court
   const s = RING_SITE
+  const d = DRAGON_SITE.court
   const lo = -s.standM - 0.6
   const hi = s.depth + 0.3
   const mid = (lo + hi) / 2
   return [
     { kind: 'circle', x: c.at[0], z: c.at[1], r: c.r + 0.5, label: 'claim-xiuqiu' },
+    {
+      kind: 'box',
+      x: d.at[0],
+      z: d.at[1],
+      hw: d.a + 1.1,
+      hd: d.b / 2 + 1.1,
+      rot: d.rot,
+      label: 'claim-dragon',
+    },
+    { kind: 'circle', x: d.drum[0], z: d.drum[1], r: 2.2, label: 'claim-dragon-drum' },
     {
       kind: 'box',
       x: s.counter[0] + s.n[0] * mid,
