@@ -11,7 +11,7 @@
  *   桌面档才投影（mobile：sun.castShadow = false）。
  * - 倒影：REFLECT_LAYER 只有天空、群峰、驳岸、远圈总表、桥梁大件代理、临水地标簇中圈代理、光晕（夜）与角色。
  * - 让位（R1b-7，core/pass-yield.ts）：主画面 + 倒影 + 阴影顶到 MLD_BUDGET 时，先把阴影投射者收近，
- *   再让倒影只画天际线层（REFLECT_LEAN_LAYER）；主画面不动。帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
+ *   再让倒影先去角色与地标代理、最后只画天际线层（REFLECT_LEAN_LAYER）；主画面不动。帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
  *
  * 资源：base 在流式开始前整树入账（owner 'base'），流式件由流式器按件入账；离园前 auditScene 核查无漏登记，
  * disposeAll → ledger.releaseAll 后 report().clean 必须为真（园区 leakedGeom / leakedTex = 0）。
@@ -27,8 +27,8 @@ import { finishRideLayer } from '../life/rides.ts'
 import { takeSeats } from '../life/seats.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
-import { REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
-import { YIELD_MIRROR_LEAN, YIELD_SHADOW_NEAR, createYieldState, stepYield, type PassCost } from './pass-yield.ts'
+import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
+import { createYieldState, mirrorLevelAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
 import { contentShare } from './content-share.ts'
 import { nightGlows } from '../style/night.ts'
 import { groundHeight } from '../terrain.ts'
@@ -459,8 +459,9 @@ export function createPark(): ParkScene {
   // 光池 / 光晕（白天隐藏）
   const pools = root.getObjectByName('mld-pools') ?? null
   const glows = root.getObjectByName('mld-glows') ?? null
-  // R1b-7 倒影天际线层（帧预算让位时镜像相机只看这一层）：天空、灯光、群峰剪影、远圈总表、驳岸、光晕。
+  // R1b-7 倒影让位图层：天际线层（天空、灯光、群峰剪影、远圈总表、驳岸、光晕）+ 桥梁镜像单独一层（让位 2 级仍保留）。
   for (const o of [dome, sun, hemi, land.skyline, land.walls, farBatch.mesh, glows]) o?.layers.enable(REFLECT_LEAN_LAYER)
+  bridges.mirror?.layers.enable(REFLECT_BRIDGE_LAYER)
 
   const streamRoot = new THREE.Group()
   streamRoot.name = 'mld-stream'
@@ -867,7 +868,7 @@ export function createPark(): ParkScene {
       yieldBudget,
     )
     if (!changed) return
-    const reach = yieldState.stage >= YIELD_SHADOW_NEAR ? SHADOW_REACH_NEAR : SHADOW_REACH
+    const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
     if (reach !== shadowReach) {
       shadowReach = reach
       shadowDirty = true
@@ -1105,8 +1106,8 @@ export function createPark(): ParkScene {
         }
         const shadowEnd = info.render.triangles
         // R1b-5b：移动档不画水面倒影（省整条倒影 pass 的 DC；水面退回天色反射 + 岸距渐变）
-        // R1b-7：让位到 YIELD_MIRROR_LEAN 时只画天际线层
-        const mirrorCalls = water.renderMirror(renderer, scene, camera, desktop, yieldState.stage >= YIELD_MIRROR_LEAN)
+        // R1b-7：让位时倒影按档收层（2 级去角色与地标代理，3 级只剩天际线层）
+        const mirrorCalls = water.renderMirror(renderer, scene, camera, desktop, mirrorLevelAt(yieldState.stage))
         // autoReset 时倒影的 render() 先清零统计：读到的就是倒影本身；宿主自管时减去阴影 pass 累计
         const mirrorTris = mirrorCalls > 0 ? (info.autoReset ? info.render.triangles : info.render.triangles - shadowEnd) : 0
         const preCalls = info.autoReset ? 0 : info.render.calls

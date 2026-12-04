@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 import { atmo, env } from '../../look/time'
 import { MLD_PARK_Y } from '../contract.ts'
-import { REFLECT_LAYER, REFLECT_LEAN_LAYER } from './build.ts'
+import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER } from './build.ts'
 import { GRID, WATER_Y, terrainCache } from './terrain.ts'
 import { GATE_NDC_X, GATE_NDC_Y, MIRROR_MIN_HITS, MIRROR_NEAR_M, rayHitsWater, stepMirrorWeight } from './water-gate.ts'
 
@@ -24,9 +24,9 @@ export interface ParkWater {
   textureBytes(): number
   /**
    * 先于主相机渲染倒影；返回本次 draw call 数。enabled = false（移动档）时不画，水面退回天色反射。
-   * lean = true（帧预算让位，core/pass-yield.ts）时镜像相机只看 REFLECT_LEAN_LAYER（天际线层）。
+   * level（帧预算让位，core/pass-yield.ts）：0 全量 REFLECT_LAYER；1 天际线层 + 桥梁镜像；2 只天际线层。
    */
-  renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled?: boolean, lean?: boolean): number
+  renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled?: boolean, level?: 0 | 1 | 2): number
   update(night: number): void
   /** 释放 RT 与岸距纹理（网格 / 材质随 disposeTree）。返回释放的贴图数。 */
   dispose(): number
@@ -239,7 +239,7 @@ export function createWater(root: THREE.Group): ParkWater {
     mesh,
     resources: { renderTarget: rt, textures: [rt.texture, depth] },
     textureBytes: () => rt.width * rt.height * (8 + 4) + GRID.nx * GRID.nz * 4,
-    renderMirror(renderer, scene, camera, enabled = true, lean = false) {
+    renderMirror(renderer, scene, camera, enabled = true, level = 0) {
       if (disposed) return 0
       camPos.setFromMatrixPosition(camera.matrixWorld)
       if (!enabled || camPos.y <= planeY + 0.02) {
@@ -268,7 +268,8 @@ export function createWater(root: THREE.Group): ParkWater {
       mirrorCam.up.set(0, 1, 0).applyMatrix4(rot)
       mirrorCam.up.y = -mirrorCam.up.y
       mirrorCam.lookAt(target)
-      mirrorCam.layers.set(lean ? REFLECT_LEAN_LAYER : REFLECT_LAYER)
+      mirrorCam.layers.set(level === 0 ? REFLECT_LAYER : REFLECT_LEAN_LAYER)
+      if (level === 1) mirrorCam.layers.enable(REFLECT_BRIDGE_LAYER)
       mirrorCam.near = camera.near
       mirrorCam.far = camera.far
       mirrorCam.updateMatrixWorld()

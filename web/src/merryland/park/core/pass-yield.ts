@@ -7,7 +7,8 @@
  *
  *   0 全量；
  *   1 阴影收近：投射者只收阴影框中心 SHADOW_REACH_NEAR 内的（远处桥块的影子大多落在不收影的水面上）；
- *   2 倒影只画天际线层：天空、群峰剪影、远圈总表、驳岸、光晕（夜），不画地标中圈代理、桥梁镜像与角色。
+ *   2 倒影去掉角色与地标中圈代理，保留天际线层与桥梁镜像（桥影是湖面最显眼的倒影）；
+ *   3 倒影只画天际线层：天空、群峰剪影、远圈总表、驳岸、光晕（夜）。
  *
  * 判定口径 = 本帧主画面 + 本帧倒影 + 最近一次阴影 pass（按每帧都有阴影刷新的最坏帧算，免得 1.5 s 一跳）。
  * 超线立刻降一级；回升要求「高一级的估算」连续 PROMOTE_CALM_MS 低于红线 × PROMOTE_RATIO，且距上次换档 ≥ hold；
@@ -19,13 +20,23 @@ export interface PassCost {
   tris: number
 }
 
-export type YieldStage = 0 | 1 | 2
+export type YieldStage = 0 | 1 | 2 | 3
+/** 倒影档：0 全量（REFLECT_LAYER）/ 1 天际线层 + 桥梁镜像 / 2 只天际线层。 */
+export type MirrorLevel = 0 | 1 | 2
 
 /** 阴影收近从这一级开始。 */
 export const YIELD_SHADOW_NEAR = 1
-/** 倒影只画天际线层从这一级开始。 */
-export const YIELD_MIRROR_LEAN = 2
-export const YIELD_MAX: YieldStage = 2
+export const YIELD_MAX: YieldStage = 3
+
+/** 该级的阴影是否收近。 */
+export function shadowNearAt(stage: YieldStage): boolean {
+  return stage >= YIELD_SHADOW_NEAR
+}
+
+/** 该级的倒影档。 */
+export function mirrorLevelAt(stage: YieldStage): MirrorLevel {
+  return Math.max(0, stage - 1) as MirrorLevel
+}
 
 /** 判定线 = MLD_BUDGET × 该比例（留出主画面帧间波动的余量）。 */
 export const YIELD_CAP_RATIO = 0.96
@@ -46,10 +57,10 @@ export interface YieldState {
   calmSince: number
   /** 回升冷却（ms）。 */
   hold: number
-  /** 倒影全量最近一次实测（只在全量档真的画了倒影时更新）。 */
-  mirrorFull: PassCost
-  /** 阴影全距最近一次实测（只在全距档真的画了阴影时更新）。 */
-  shadowFull: PassCost
+  /** 各倒影档最近一次实测（只在该档真的画了倒影时更新）。 */
+  mirror: [PassCost, PassCost, PassCost]
+  /** 阴影全距 / 收近最近一次实测（只在该距离真的画了阴影时更新）。 */
+  shadow: [PassCost, PassCost]
 }
 
 export interface YieldSample {
@@ -66,6 +77,9 @@ export interface YieldSample {
   shadowFresh: boolean
 }
 
+const ZERO: PassCost = { calls: 0, tris: 0 }
+const copy = (c: PassCost): PassCost => ({ calls: c.calls, tris: c.tris })
+
 export function createYieldState(): YieldState {
   return {
     stage: 0,
@@ -73,14 +87,13 @@ export function createYieldState(): YieldState {
     promoted: false,
     calmSince: -1,
     hold: HOLD_MIN_MS,
-    mirrorFull: { calls: 0, tris: 0 },
-    shadowFull: { calls: 0, tris: 0 },
+    mirror: [copy(ZERO), copy(ZERO), copy(ZERO)],
+    shadow: [copy(ZERO), copy(ZERO)],
   }
 }
 
 const sum = (a: PassCost, b: PassCost, c: PassCost): PassCost => ({ calls: a.calls + b.calls + c.calls, tris: a.tris + b.tris + c.tris })
 const max = (a: PassCost, b: PassCost): PassCost => ({ calls: Math.max(a.calls, b.calls), tris: Math.max(a.tris, b.tris) })
-const ZERO: PassCost = { calls: 0, tris: 0 }
 
 /** 判定线：硬红线 × YIELD_CAP_RATIO。 */
 export function yieldCap(budget: PassCost): PassCost {
@@ -92,21 +105,21 @@ export function yieldFrame(x: YieldSample): PassCost {
   return sum(x.main, x.mirror, x.shadow)
 }
 
-/** 回到上一级（stage − 1）时的估算：被让掉的那个 pass 用最近一次全量实测（不低于当前实测）。 */
+/** 回到上一级（stage − 1）时的估算：变档的那个 pass 用该档最近一次实测（不低于当前实测）。 */
 export function promoteEstimate(s: YieldState, x: YieldSample): PassCost {
   if (s.stage === 0) return yieldFrame(x)
-  if (s.stage === YIELD_MIRROR_LEAN) {
-    const mirror = x.mirrorDrawn ? max(s.mirrorFull, x.mirror) : ZERO
-    return sum(x.main, mirror, x.shadow)
-  }
-  const shadow = x.shadowOn ? max(s.shadowFull, x.shadow) : ZERO
-  return sum(x.main, x.mirror, shadow)
+  const up = (s.stage - 1) as YieldStage
+  let mirror = x.mirror
+  let shadow = x.shadow
+  if (mirrorLevelAt(up) !== mirrorLevelAt(s.stage)) mirror = x.mirrorDrawn ? max(s.mirror[mirrorLevelAt(up)], x.mirror) : ZERO
+  if (shadowNearAt(up) !== shadowNearAt(s.stage)) shadow = x.shadowOn ? max(s.shadow[0], x.shadow) : ZERO
+  return sum(x.main, mirror, shadow)
 }
 
-/** 推进一帧；返回是否换档（调用方据此标脏阴影图）。budget = 该档 MLD_BUDGET。 */
+/** 推进一帧；返回是否换档（调用方据此改阴影投射距离 / 倒影档）。budget = 该档 MLD_BUDGET。 */
 export function stepYield(s: YieldState, x: YieldSample, budget: PassCost): boolean {
-  if (x.mirrorDrawn && s.stage < YIELD_MIRROR_LEAN) s.mirrorFull = { calls: x.mirror.calls, tris: x.mirror.tris }
-  if (x.shadowOn && x.shadowFresh && s.stage < YIELD_SHADOW_NEAR) s.shadowFull = { calls: x.shadow.calls, tris: x.shadow.tris }
+  if (x.mirrorDrawn) s.mirror[mirrorLevelAt(s.stage)] = copy(x.mirror)
+  if (x.shadowOn && x.shadowFresh) s.shadow[shadowNearAt(s.stage) ? 1 : 0] = copy(x.shadow)
   const cap = yieldCap(budget)
   const frame = yieldFrame(x)
   if (s.stage < YIELD_MAX && (frame.calls > cap.calls || frame.tris > cap.tris)) {
