@@ -232,9 +232,18 @@ def bake(directory, manifest, paired_widths):
     mark_retained_cuts(manifest)
     for section in sections:
         if survey_path := section.get("landingSurvey"):
-            apply_landing_survey(manifest, json.loads(
-                (Path(__file__).with_name("rail-sections") / survey_path).read_bytes()
-            ))
+            survey = json.loads((Path(__file__).with_name("rail-sections") / survey_path).read_bytes())
+            apply_landing_survey(manifest, survey)
+            # Only resample motor lanes whose OSM edges meet the surveyed pavement.
+            for chain in survey.get("trafficNodeChains", []):
+                way = ways[chain["way"]]
+                nodes = chain["nodes"]
+                if len(nodes) < 2:
+                    raise ValueError(f"Missing surveyed road edge on {way['id']}")
+                start = way["nodes"].index(nodes[0])
+                if way["nodes"][start:start + len(nodes)] != nodes:
+                    raise ValueError(f"Road nodes changed at surveyed crossing on {way['id']}")
+                final_traffic_ways.append(dict(way, nodes=nodes))
     return final_traffic_ways
 
 
