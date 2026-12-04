@@ -646,6 +646,9 @@ def build(bbox, output, palette, workers=4):
         bake_platforms(output, manifest, play_region.geometry)
     from service_streets import bake_walks
     bake_walks(output, manifest, palette, [layout.exclude, *layout.school_grounds, *layers['water']])
+    if any(entry['id'] == 'lingui_civic' for entry in landmarks):
+        from lingui_civic_paving import bake_plaza
+        bake_plaza(output, manifest, palette, strict=False)
     write_city_lods(output, manifest)
     from traffic import bake as bake_traffic
     bake_traffic(output, manifest, roads)
@@ -685,6 +688,7 @@ def build(bbox, output, palette, workers=4):
         final_manifest = json.loads((output/'manifest.json').read_bytes())
         grade_traffic(output, final_manifest, [], ferry_contacts=True)
         fit_shore_banks(output)
+    subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
     from idok279_patch import patch as patch_streetscape
     patch_streetscape(output, output.parent / (output.name + '-checks'))
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')

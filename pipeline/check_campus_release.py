@@ -11,6 +11,7 @@ from shapely.ops import unary_union
 from shapely.prepared import prep
 
 from legacy_core import CAMPUS_IDS, CAMPUS_TILES, CHUNK, Downtown
+from paving_coverage import INFILL
 
 
 def check_tree_delta(before, after, removed):
@@ -49,9 +50,9 @@ def check_paving_delta(before, after, patches):
                 or face.area == 0 or not box(0, 0, 25600, 25600).covers(gap) or not gap.covers(face)):
             return False
         added.append(patch['face'])
-    while len(streets) < 20:
+    while len(streets) <= INFILL:
         streets.append(None if len(streets) in (5, 11, 12, 13) else [])
-    streets[19] = [*(streets[19] or []), *added]
+    streets[INFILL] = [*(streets[INFILL] or []), *added]
     encoded = json.dumps(collision, separators=(',', ':')).encode()
     expected = raw[:12] + struct.pack('<I', len(encoded)) + raw[16:start] + encoded + raw[start+size:]
     return gzip.decompress(after) == expected

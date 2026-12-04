@@ -7,7 +7,7 @@ from check_campus_release import check_paving_delta, check_tree_delta
 
 
 def chunk(paths, image=b'png', patches=None):
-    streets = [paths] if patches is None else [paths, *[None if index in (5,11,12,13) else [] for index in range(1,19)], patches]
+    streets = [paths] if patches is None else [paths, *[None if index in (5,11,12,13) else [] for index in range(1,20)], patches]
     payload = json.dumps([[], streets], separators=(',', ':')).encode()
     return gzip.compress(struct.pack('<4s5I', b'GL04', 0, 0, len(payload), len(image), 0)
                          + bytes(16900) + payload + image)

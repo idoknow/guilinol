@@ -12,6 +12,13 @@ from shapely import LineString, Polygon, STRtree, box, make_valid, set_precision
 from shapely.affinity import scale, translate
 
 from features import area, points, polygons
+
+# streets[19] holds collector-rail chords (IDOK-879); infill faces live in their own slot after it.
+INFILL = 20
+
+
+def infill(streets):
+    return (streets[INFILL] or []) if len(streets) > INFILL else []
 from common import load_osm
 
 
@@ -116,7 +123,7 @@ def patches_for(tile, raw, indexes):
     vertices, indices, size, png, decks = struct.unpack_from('<5I',raw,4)
     start = 24+16900+9*vertices+4*indices
     collision = json.loads(raw[start:start+size]); streets = collision[1]
-    added = streets[19] if len(streets) > 19 else []
+    added = infill(streets)
     occupied = [make_valid(Polygon(shell, holes)) for _, shell, *holes in streets[0]]
     occupied.extend(make_valid(Polygon(row[2][0],row[2][1:])) for row in collision[0] if row[2])
     deck_faces = np.frombuffer(raw, '<i2', decks*9, start+size+png).reshape(-1,3,3)
@@ -152,9 +159,9 @@ def patches_for(tile, raw, indexes):
     filled = [entry for entry in patches if 'face' in entry]
     if not filled:
         return patches, raw
-    while len(streets) < 20:
+    while len(streets) <= INFILL:
         streets.append(None if len(streets) in (5, 11, 12, 13) else [])
-    streets[19] = [*added, *(entry['face'] for entry in filled)]
+    streets[INFILL] = [*added, *(entry['face'] for entry in filled)]
     encoded = json.dumps(collision,separators=(',', ':')).encode()
     return patches, raw[:12]+struct.pack('<I',len(encoded))+raw[16:start]+encoded+raw[start+size:]
 

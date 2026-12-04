@@ -21,6 +21,7 @@ from shapely.affinity import translate
 
 from common import load_osm
 from features import points, polygons
+from paving_coverage import infill
 
 SOIL, GRASS = (179, 177, 156), (138, 163, 124)
 BAND = 3.0
@@ -51,7 +52,7 @@ def tile_layers(world, tile):
     vertices, indices, size, png, decks = struct.unpack_from('<5I', raw, 4)
     start = 24+16900+9*vertices+4*indices
     streets = json.loads(raw[start:start+size])[1]
-    faces = [*streets[0], *(streets[19] if len(streets) > 19 and streets[19] else [])]
+    faces = [*streets[0], *infill(streets)]
     shapes = [make_valid(Polygon(shell, holes)) for _, shell, *holes in faces]
     deck = np.frombuffer(raw, '<i2', decks*9, start+size+png).reshape(-1, 3, 3)
     shapes.extend(Polygon(face[:, [0, 2]]) for face in deck)

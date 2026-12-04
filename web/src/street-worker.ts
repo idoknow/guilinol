@@ -19,6 +19,7 @@ import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profil
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile,repairStreetPaths} from './ground-repair'
 import {findCornerPits} from './corner-pits'
+import {fitCollectorFoot} from './collector-foot'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
@@ -29,7 +30,8 @@ type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
 type CrossingPanel=import('./railways').CrossingPanel
 type LayeredRoad = [...GradePlane, number]
-export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?,Path[]?]
+type CollectorRails=import('./road-divider-profiles').CollectorRailChord[]
+export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?,CollectorRails?,Path[]?]
 const colors=look.streets.surfaces.map(v=>new THREE.Color(v)),tone=Object.fromEntries((['railing','lampPole','lampHead'] as const).map(k=>[k,new THREE.Color(look.streets[k])]))
 const stoneLight=new THREE.Color(0xa6a39a),stoneMid=new THREE.Color(0x8c8981),stoneBase=new THREE.Color(0x74726b)
 const platformBrick=new THREE.Color(style.station.platformBrick)
@@ -65,7 +67,7 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
-export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,patches]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array){
+export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
@@ -420,6 +422,12 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   // Dividers open where the painted zebras cross them. Station paving refits kerb returns first, so it paints last.
   if(!paving?.curbReturns)decor=openDividersAtCrossings(decor,paintMarkings()) as typeof decor
+  function fitFoot(x:number,z:number,yaw:number,tint:THREE.Color){
+    return fitCollectorFoot(x,z,yaw,xyz,[...obstacleTriOffsets,...roadTriOffsets,...cycleTriOffsets],(a,b,ay,by,top)=>{
+      emitSurfaceTri(a[0],ay,a[1],b[0],by,b[1],b[0],top,b[1],tint.r,tint.g,tint.b)
+      emitSurfaceTri(a[0],ay,a[1],b[0],top,b[1],a[0],top,a[1],tint.r,tint.g,tint.b)
+    })
+  }
   emitRoadDividers(decor,activePaths,suppressDecor,railLevel,origin,box,{
     railing:tone.railing,
     stoneLight,
@@ -427,7 +435,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     bannerRed:awnings[2],
     hedge,
     iron,
-  },beds,emitSurfaceTri)
+  },beds,emitSurfaceTri,collectorRails,fitFoot,inspectCollector)
   const railLodCount=mats.length/16
   for(const [kind,east,south,heading,span] of decor){
     const x=east/10,z=south/10
@@ -511,13 +519,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     return Math.max(Number.isFinite(level)?level:fallback,lower+style.stationLevels.roadClearance+.15)
   }
   const railFace:RailFace=(a,b,c,color,along,kind)=>{
-    if(kind>8.5){
+    if(kind===9){
       for(const p of [a,b,c]){fenceXyz.push(p.x,p.y,p.z);fenceRgb.push(color.r,color.g,color.b)}
       fenceAlong.push(...along)
       return
     }
     for(const p of [a,b,c]){xyz.push(p.x,p.y,p.z);rgb.push(color.r,color.g,color.b)}
-    alongVals.push(...along);surfaceKinds.push(kind,kind,kind)
+    alongVals.push(...along);surfaceKinds.push(...(typeof kind==='number'?[kind,kind,kind]:kind.map(Math.round)))
   }
   // Project each part of the steel or rubber panel onto one carriageway
   // triangle. Interpolation between two road samples can bridge a curb edge.
@@ -610,12 +618,21 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     return height
   }:railGround
   const underpass=!!origin&&isMinzuUnderpassTile(origin[0],origin[1])
-  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels)
+  const sleepers:number[]=[],sleeperColors:number[]=[]
+  const sleeperBox=(x:number,y:number,z:number,w:number,h:number,d:number,yaw:number,tint:THREE.Color)=>{
+    box(x,y,z,w,h,d,yaw,tint)
+    sleepers.push(...mats.splice(-16));sleeperColors.push(...cols.splice(-3))
+  }
+  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox)
   let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
   if(underpass){
     const bars=emitMinzuUnderpass((a,b,c,color)=>railFace(a,b,c,color,[0,0,0],7),box,tone.lampHead)
     roadBarriers=Float32Array.from([...roadBarriers,...bars])
   }
+  // Sleepers draw out to 60 m, past the 30 m street detail radius.
+  const sleeperStart=mats.length/16
+  for(const value of sleepers)mats.push(value)
+  for(const value of sleeperColors)cols.push(value)
   const detailCount=mats.length/16
   for(const [x,z] of lamps){const px=x/10,pz=z/10,y=baseLevel(px,pz),yaw=(x*7+z*13)%6/6*Math.PI
     box(px,y+.3,pz,.34,.6,.34,0,tone.lampPole);box(px,y+2.9,pz,.14,5.2,.14,0,tone.lampPole);box(px,y+5.3,pz,1.6,.08,.08,yaw,tone.lampPole)
@@ -665,7 +682,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     positions, normals:surface.getAttribute('normal').array as Float32Array,
     colors:new Float32Array(rgb), kinds:new Uint8Array(surfaceKinds), along:new Float32Array(alongVals),
     fencePositions, fenceNormals, fenceColors:new Float32Array(fenceRgb), fenceAlong:new Float32Array(fenceAlong),
-    detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
+    sleeperStart, detailCount, railLodCount, railBarriers, roadBarriers, parked:Float32Array.from(parked), sidewalk:Float32Array.from(sidewalk), road:Float32Array.from(road),
     furnitureMatrices:Float32Array.from(mats), furnitureColors:Float32Array.from(cols),
   }
 }

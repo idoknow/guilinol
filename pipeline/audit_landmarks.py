@@ -240,6 +240,99 @@ def main():
             if peak:entry={'position':peak['center'],'rotation':0}
         if not entry:
             row['status']='missing-instance';continue
+        if 'sideDeckWays' in spec:
+            shape = footprint(ROOT/'public'/spec['model'], entry)
+            errors = []
+            for way, offset in spec['sideDeckWays']:
+                line = LineString(points(osm[f'way/{way}']))
+                # Compare each outside edge with the independently mapped carriageway.
+                for fraction in (.25, .5, .75):
+                    station = fraction*line.length
+                    center = np.array(line.interpolate(station).coords[0])
+                    tangent = np.array(line.interpolate(station+1).coords[0])-center
+                    normal = np.array([-tangent[1], tangent[0]]) / np.linalg.norm(tangent)
+                    errors.append(shape.boundary.distance(Point(center+offset*normal)))
+            row.update(reference=spec['sideDeckWays'], edgeErrorM=[round(e,2) for e in errors],
+                       status='pass' if not shape.is_empty and max(errors)<=1 else 'fail')
+            continue
+        if key == 'guihai_gate':
+            gate = osm['node/13680845704']
+            center = Point((gate['lon']-LON0)*MLON, (LAT0-gate['lat'])*MLAT)
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            offset = posts.centroid.distance(center)
+            approach = LineString(points(osm['way/1492966281']))
+            clearance = posts.distance(approach)
+            passed = not posts.is_empty and offset < 1 and clearance >= .6
+            row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
+                       pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
+            continue
+        if key == 'qixing_tuofeng_gate':
+            approach = LineString(points(osm['way/246520681']))
+            walk = LineString(points(osm['way/191185437']))
+            entrance = Point(approach.coords[0])
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            clearance = posts.distance(approach.union(walk))
+            offset = entrance.distance(Point(entry['position'][::2]))
+            row.update(reference=['way/246520681','way/191185437'], node=2017845057,
+                       anchorOffsetM=round(offset,2), pathClearanceM=round(clearance,2),
+                       status='pass' if not posts.is_empty and offset<.1 and clearance>=.8 else 'fail')
+            continue
+        if key == 'jingjiang_tomb':
+            model = ROOT/'public'/spec['model']
+            gate = footprint(model, entry, window=(0,0,9))
+            reference = area(osm['way/1486208146'])
+            iou, offset, angle = metrics(gate, reference)
+            figures = footprint(model, entry, component_box=((-8,-10,-58),(8,10,-16)))
+            axis_line = LineString(points(osm['way/1486208147']))
+            distances = [part.centroid.distance(axis_line) for part in figures.geoms]
+            passed = (iou >= .7 and offset <= 1 and angle <= 5 and len(distances) == 12
+                      and all(4 < d < 8 for d in distances))
+            row.update(reference=['way/1486208146','way/1486208147'], gateIoU=round(iou,3),
+                       centroidM=round(offset,2), angleDeg=round(angle,2), figures=len(distances),
+                       status='pass' if passed else 'fail')
+            continue
+        if key in ('yudi_temple','yushan_gate','yushan_bridge'):
+            model = ROOT/'public'/spec['model']
+            if key == 'yushan_bridge':
+                shape = footprint(model,entry)
+                axis_line = LineString([(72.2,-2454.9),(260.1,-2217.4)])
+                passed = axis_line.buffer(12).covers(shape) and shape.length>550 and not shape.is_empty
+                row.update(reference='ways 205756897 and 370743376', projectedAreaM2=round(shape.area,2))
+            else:
+                lon,lat,ref = ((110.2967991,25.3012843,'node/6337568218') if key=='yudi_temple'
+                               else (110.2956012,25.3025751,'node/6337568217'))
+                target = Point((lon-LON0)*MLON,(LAT0-lat)*MLAT)
+                shape = footprint(model,entry,elevation=1)
+                offset = shape.centroid.distance(target)
+                passed = not shape.is_empty and offset<4 and (shape.covers(target) if key=='yudi_temple'
+                         else shape.distance(target)>3 and len(shape.geoms)>=4)
+                row.update(reference=ref,centroidM=round(offset,2))
+            row['status']='pass' if passed else 'fail'
+            continue
+        if key in ('fanglian_pavilion','ludi_entrance'):
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            if key == 'fanglian_pavilion':
+                # Independent west-bank landing and aerial centre of the main hall.
+                ref = 'way/257923243 and west-bank orthophoto'
+                west = Point(-3577.3,-3033)
+                hall = Point(-3557.3,-3033)
+                passed = shape.distance(west)<1 and shape.covers(hall) and 150<shape.area<290
+            else:
+                ref = 'node/776085121'
+                mouth = Point((110.2647407-LON0)*MLON,(LAT0-25.3089517)*MLAT)
+                passed = shape.covers(mouth) and shape.centroid.distance(mouth)<3 and 80<shape.area<140
+            row.update(reference=ref,projectedAreaM2=round(shape.area,2),status='pass' if passed else 'fail')
+            continue
+        if key == 'beiji_square':
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            # The mapped square occupies the middle of a live intersection.
+            # Paint belongs on the approaches, outside this open central area.
+            centre = Point(-440,-2768)
+            perimeter = centre.buffer(40).difference(centre.buffer(6))
+            passed = perimeter.covers(shape) and 70<shape.area<230
+            row.update(reference='way/687025326 and orthophoto',paintAreaM2=round(shape.area,2),
+                       status='pass' if passed else 'fail')
+            continue
         if key in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
             model = ROOT/'public'/spec['model']
             if key == 'shoufo_pagoda':
@@ -512,6 +605,7 @@ def main():
         window=None
         if key=='gunanmen':ref='way/521248472';window=(-.8,-12,12);row['component']='gate'
         if key=='central_square':ref='way/675177179';row['component']='gymnasium'
+        ref=spec.get('auditFootprint',ref)
         element=osm.get(ref) if isinstance(ref,str) else None
         if not element:continue
         tags=element.get('tags',{})
@@ -533,8 +627,12 @@ def main():
             grade=Grade(name,area(element).centroid)
             elevation=float(grade.samples.max()-grade.datum)+(7.5 if name in ('t1','t2') else 2.5)
         component_box=((-22,3,-3),(22,7,3)) if key=='zhuangyuan_gallery' else None
+        if 'auditFootprint' in spec:
+            elevation=None
         shape=footprint(ROOT/'public'/spec['model'],entry,window,elevation,component_box)
         row['measurement']='visible deck projection' if elevation is None else f'wall section at local y={elevation} m'
+        if 'auditFootprint' in spec:
+            row['measurement']='visible exterior projection including open courtyards'
         reference=area(element)
         if reference.is_empty:reference=LineString(points(element))
         if key in BRIDGES:

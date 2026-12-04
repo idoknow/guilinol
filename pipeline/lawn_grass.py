@@ -11,6 +11,7 @@ from shapely.affinity import translate
 
 from common import load_osm
 from features import area, polygons
+from paving_coverage import infill
 
 
 def bake_grass(world):
@@ -33,7 +34,7 @@ def bake_grass(world):
         vertices, indices, size, image_size, decks = struct.unpack_from('<5I',raw,4)
         start = 24+16900+vertices*9+indices*4
         collision = json.loads(raw[start:start+size])
-        streets = collision[1]; paths = streets[0]+(streets[19] if len(streets)>19 else [])
+        streets = collision[1]; paths = streets[0]+infill(streets)
         verges = [make_valid(Polygon(shell, holes)) for kind,shell,*holes in paths if kind==4]
         hits = lawns.query(boundary,predicate='intersects')
         if not len(hits) and not verges:

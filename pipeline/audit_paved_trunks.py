@@ -13,6 +13,7 @@ from shapely.affinity import translate
 
 from legacy_core import CAMPUS_TILES, Downtown
 from road_grading import eval_bspline_grid
+from paving_coverage import infill
 from crown_clearance import low_crowns, terrain_support
 
 
@@ -22,8 +23,7 @@ def trunk_hits(streets, records):
     faces = streets[0]
     if len(streets) > 11 and streets[11]:
         faces = faces[:streets[11][0]]
-    if len(streets) > 19:
-        faces = [*faces, *streets[19]]
+    faces = [*faces, *infill(streets)]
     kinds = {0: 'road', 1: 'walk', 2: 'marking', 4: 'verge', 5: 'cycle', 6: 'walk'}
     hits = {}
     for kind, label in kinds.items():
@@ -46,8 +46,7 @@ def trunk_hits(streets, records):
 def at_grade_blockers(collision, ground, records, projected):
     streets = collision[1]
     faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
-    if len(streets) > 19:
-        faces = [*faces, *streets[19]]
+    faces = [*faces, *infill(streets)]
     walk = union_all([make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (1, 6)])
     buildings = STRtree([Polygon(row[2][0], row[2][1:]) for row in collision[0] if row[2]])
     ids = list(projected)
@@ -85,8 +84,7 @@ def lane_context(world, tile):
     start = 24 + 16900 + 9 * vertices + 4 * indices
     streets = json.loads(raw[start:start + size])[1]
     faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
-    if len(streets) > 19 and streets[19]:
-        faces = [*faces, *streets[19]]
+    faces = [*faces, *infill(streets)]
     lanes = [make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (0, 5)]
     return lanes, terrain_support(raw, streets)
 

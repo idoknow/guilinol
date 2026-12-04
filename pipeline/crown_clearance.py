@@ -95,8 +95,8 @@ def review(world):
         start = 24+16900+9*vertices+4*indices
         streets = json.loads(raw[start:start+size])[1]
         faces = streets[0][:streets[11][0]] if len(streets) > 11 and streets[11] else streets[0]
-        if len(streets) > 19 and streets[19]:
-            faces = [*faces, *streets[19]]
+        from paving_coverage import infill
+        faces = [*faces, *infill(streets)]
         lanes = [make_valid(Polygon(shell, holes)) for kind, shell, *holes in faces if kind in (0, 5)]
         hits = low_crowns(records, lanes, terrain_support(raw, streets))
         if hits:
