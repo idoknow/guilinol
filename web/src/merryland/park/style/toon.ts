@@ -355,7 +355,7 @@ export interface ToonOptions {
   /** main 内、调色之前改写 diffuseColor.rgb 的代码块（可用 vMldW / mldN）。 */
   readonly albedo?: string
   readonly uniforms?: Readonly<Record<string, THREE.IUniform>>
-  /** R1b-5b 近镜头让镜：相机前 clearM 内 / 相机→玩家胶囊内的片元抖动丢弃（kit.CAM_CLEAR，脚底 0.35 m 以下不动）。 */
+  /** 近镜头让镜：贴镜头（≤ 1.2 m）/ 落在相机→玩家视锥里（只挖和玩家屏幕轮廓重叠的部分）的片元抖动丢弃（kit.mldClearCut）。 */
   readonly clear?: boolean
 }
 

@@ -7,7 +7,9 @@
  *   按年龄档分给游客；烘好前 / 失败时画 140 △ 方块游客兜底），mid ≤ 190 m（移动 130 m）画 28 △ 色块（衣色取模板）；
  *   ride 中的不画。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
  * - R3b 视锥选取：近 / 中名额只发给相机视锥内的人（镜头背后的不占名额、不出三角形）。
- * - R3b 避镜：沿相机视轴距离 < min(4.5 m, 臂长 − 0.6 m) 的人、站在相机 → 玩家视线胶囊（水平 1 m）里的人不画（带骨骼同样适用）。
+ * - 避镜（12-04 老板反馈⑤ 改）：CPU 只做视锥选取，不再整人剔除；贴镜头（≤ 1.2 m）与挡在相机 → 玩家视锥里的部分
+ *   由游客材质的 kit.mldClearCut 逐片元抖动渐隐（烘焙游客 / 吉祥物走 toon clear 槽，带骨骼真身材质包 withCamClear），
+ *   站在玩家身后 / 身侧的人照画，带骨骼名额也照常分配。
  * - 驻足 / 拍照的人散开：驻足 = 三人一组围聊（向日葵排布），拍照 = 摆拍者 + 3 m 外举机者成对，方向背向地标。
  *   散点先推出障碍，落水 / 高差 > 0.45 m 则退回模拟位置。
  * - 实例化 DC：近 ≤ 模板数（同屏出现的模板各 1）+ 圆影 1（移动档不画圆影）+ 中 1 + 吉祥物 1；桌面另增至多 2 位带骨骼 NPC。
@@ -31,10 +33,6 @@ export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; ne
   mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false },
 }
 
-/** 避镜：视轴距离上限（米）、视线胶囊半宽（米）、吉祥物胶囊半宽。 */
-const CAM_CLEAR_M = 4.5
-const CAPSULE_R = 1.0
-const MASCOT_CAPSULE_R = 1.5
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
 const BODY_Y = 0.9
 const BODY_R = 1.2
@@ -199,6 +197,8 @@ interface BakedRing {
   readonly arr: Float32Array
   readonly attrs: ReturnType<typeof addGuestAttributes>
   n: number
+  /** 同模板的近景高模档（桌面；没烘时为 null）。 */
+  readonly hd: BakedRing | null
 }
 
 
@@ -346,10 +346,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       tplShirt.set([tpl.shirt[0], tpl.shirt[1], tpl.shirt[2], tpl.tone], l * 4)
       tplPants.set([tpl.pants[0], tpl.pants[1], tpl.pants[2], -1], l * 4)
     }
-    for (const tpl of tpls) {
-      const attrs = addGuestAttributes(tpl.geometry, cfg.near)
-      const mesh = new THREE.InstancedMesh(tpl.geometry, material, cfg.near)
-      mesh.name = `mld-crowd-glol-baked-${baked.length}`
+    const ring = (geo: THREE.BufferGeometry, cap: number, name: string, hd: BakedRing | null): BakedRing => {
+      const attrs = addGuestAttributes(geo, cap)
+      const mesh = new THREE.InstancedMesh(geo, material, cap)
+      mesh.name = name
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.frustumCulled = false
       mesh.castShadow = false
@@ -358,7 +358,12 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       mesh.visible = false
       opts.parent.add(mesh)
       trackGlol?.(mesh, 'crowd-glol-baked')
-      baked.push({ mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0 })
+      return { mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0, hd }
+    }
+    for (const tpl of tpls) {
+      const i = baked.length
+      const hd = tpl.nearGeometry && glol.nearMax > 0 ? ring(tpl.nearGeometry, glol.nearMax, `mld-crowd-glol-baked-hd-${i}`, null) : null
+      baked.push(ring(tpl.geometry, cfg.near, `mld-crowd-glol-baked-${i}`, hd))
     }
     near.count = 0
     near.visible = false
@@ -402,6 +407,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let capNear = cfg.near
   let capMid = cfg.mid
   let capRigged = glol.maxRigged
+  /** 近景高模档：本帧已用 / 上限；离相机距离门限（平方，世界坐标）。 */
+  let nH = 0
+  let capHd = glol.nearMax
+  const hdDistSq = glol.nearDist * glol.nearDist
   let drawScale = 1
   let drawScaleWant = 1
   let peak = false
@@ -412,6 +421,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     capMid = Math.round(cfg.mid * (0.75 + 0.25 * k))
     // 峰值档：带骨骼 NPC 每个约 1.3 万 △ / 7 DC，是主画面里最大的单项，先收
     capRigged = peak ? 0 : Math.min(capNear, Math.round(glol.maxRigged * k))
+    // 高模档同口径：峰值档整档关，压力下按比例收
+    capHd = peak ? 0 : Math.round(glol.nearMax * k)
     // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
     const r = cfg.nearR * (0.7 + 0.3 * k)
     nearR2 = r * r
@@ -485,72 +496,52 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const nearArr = near.instanceMatrix.array as Float32Array
   const midArr = mid.instanceMatrix.array as Float32Array
 
-  // ── 相机：视锥选取 + 避镜（近平面清场、相机 → 玩家视线胶囊） ──
+  // ── 相机：视锥选取（避镜交给材质 mldClearCut 逐片元渐隐） ──
   const cam = opts.camera
   const frustum = new THREE.Frustum()
   const projView = new THREE.Matrix4()
   const sphere = new THREE.Sphere()
   const camPos = new THREE.Vector3()
-  const camFwd = new THREE.Vector3()
   let camOn = false
-  let clearM = CAM_CLEAR_M
-  let capDX = 0
-  let capDZ = 0
-  let capLen2 = 0
-  let capTMax = 0
   let offX = 0
   let offY = 0
   let offZ = 0
-  const syncCamera = (view: StreamView) => {
+  const syncCamera = () => {
     camOn = !!cam
     if (!cam) return
     cam.updateMatrixWorld()
     projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
     frustum.setFromProjectionMatrix(projView)
     camPos.setFromMatrixPosition(cam.matrixWorld)
-    const e = cam.matrixWorld.elements
-    camFwd.set(-e[8], -e[9], -e[10]).normalize()
     // 父节点（园区 root）静止：直接读上一次的世界矩阵平移，不在这里整树 updateMatrixWorld。
     const pe = opts.parent.matrixWorld.elements
     offX = pe[12]
     offY = pe[13]
     offZ = pe[14]
-    capDX = view.x + offX - camPos.x
-    capDZ = view.z + offZ - camPos.z
-    capLen2 = capDX * capDX + capDZ * capDZ
-    const boom = Math.sqrt(capLen2)
-    clearM = Math.min(CAM_CLEAR_M, Math.max(1.5, boom - 0.6))
-    // 胶囊止于玩家身前 0.5 m：站在玩家身侧 / 身后的人不算挡镜头
-    capTMax = boom > 0.6 ? 1 - 0.5 / boom : 0
   }
-  /** 视锥外、贴镜头、挡在相机与玩家之间的不画。x / y / z = 园区局部脚底。 */
-  const onCamera = (x: number, y: number, z: number, s: number, capR: number): boolean => {
+  /** 只剔视锥外的（镜头背后的不占名额）。贴镜头 / 挡玩家的照常入名额，由材质逐片元渐隐。x / y / z = 园区局部脚底。 */
+  const onCamera = (x: number, y: number, z: number, s: number): boolean => {
     if (!camOn) return true
-    const wx = x + offX
-    const wy = y + offY + BODY_Y * s
-    const wz = z + offZ
-    sphere.center.set(wx, wy, wz)
+    sphere.center.set(x + offX, y + offY + BODY_Y * s, z + offZ)
     sphere.radius = BODY_R * s
-    if (!frustum.intersectsSphere(sphere)) return false
-    const hx = wx - camPos.x
-    const hz = wz - camPos.z
-    if (hx * camFwd.x + (wy - camPos.y) * camFwd.y + hz * camFwd.z < clearM) return false
-    if (capLen2 > 1e-4) {
-      const t = (hx * capDX + hz * capDZ) / capLen2
-      if (t >= 0 && t <= capTMax) {
-        const px = hx - capDX * t
-        const pz = hz - capDZ * t
-        if (px * px + pz * pz < capR * capR) return false
-      }
-    }
-    return true
+    return frustum.intersectsSphere(sphere)
   }
 
   const writeNearInstance = (agentId: number, look: number, x: number, y: number, z: number, yaw: number, rX: number, rZ: number) => {
     writeMatrix(shadowArr, ns++, x, y + 0.025, z, 0, 0.95 * bodyScale(look), 1)
     nN++
     if (bakedOn) {
-      const r = baked[tplOfLook[look]]
+      let r = baked[tplOfLook[look]]
+      // 离相机 nearDist 内、真身名额外的人按到达顺序（离玩家由近到远）先占高模档
+      if (r.hd && nH < capHd && camOn) {
+        const cdx = x + offX - camPos.x
+        const cdy = y + offY - camPos.y
+        const cdz = z + offZ - camPos.z
+        if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
+          r = r.hd
+          nH++
+        }
+      }
       writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
       r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
       r.n++
@@ -639,7 +630,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     const y = floorY[i]
     const look = a.look & 255
     const sc = bodyScale(look)
-    if (!onCamera(x, y, z, sc, CAPSULE_R)) return
+    if (!onCamera(x, y, z, sc)) return
     const ex = x - view.x
     const ez = z - view.z
     if (ex * ex + ez * ez <= nearR2 && nN + nClose < capNear) {
@@ -691,12 +682,14 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const flush = () => {
     near.count = nG
     near.visible = nG > 0
-    for (const r of baked) {
-      r.mesh.count = r.n
-      r.mesh.visible = r.n > 0
-      if (r.n > 0) {
-        r.mesh.instanceMatrix.needsUpdate = true
-        r.attrs.gait.needsUpdate = true
+    for (const b of baked) {
+      for (const r of b.hd ? [b, b.hd] : [b]) {
+        r.mesh.count = r.n
+        r.mesh.visible = r.n > 0
+        if (r.n > 0) {
+          r.mesh.instanceMatrix.needsUpdate = true
+          r.attrs.gait.needsUpdate = true
+        }
       }
     }
     mid.count = nM
@@ -755,13 +748,17 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (!bakedOn && glol.baked.length > 0) setupBaked(glol.baked)
       nN = 0
       nG = 0
-      for (const r of baked) r.n = 0
+      for (const r of baked) {
+        r.n = 0
+        if (r.hd) r.hd.n = 0
+      }
+      nH = 0
       nM = 0
       nR = 0
       nClose = 0
       ns = 0
       glolActive = glol.ready && capRigged > 0
-      syncCamera(view)
+      syncCamera()
       // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中
       list = sim.nearAgents(focus, cfg.midR, N, list)
       for (const a of list) {
@@ -783,7 +780,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       }
       for (const w of mascots) {
         w.step(d, clock, view.x, view.z)
-        const vis = Math.hypot(w.x - view.x, w.z - view.z) <= cfg.midR && onCamera(w.x, w.y, w.z, 1.6, MASCOT_CAPSULE_R)
+        const vis = Math.hypot(w.x - view.x, w.z - view.z) <= cfg.midR && onCamera(w.x, w.y, w.z, 1.6)
         w.mesh.visible = vis
         if (vis) writeMatrix(shadowArr, ns++, w.x, w.y + 0.025, w.z, 0, 1.5, 1)
       }
@@ -796,8 +793,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
       const glolCounts = glol.dispose()
-      opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...baked.map(r => r.mesh))
-      for (const r of baked) r.mesh.dispose()
+      const bakedMeshes = baked.flatMap(r => (r.hd ? [r.mesh, r.hd.mesh] : [r.mesh]))
+      opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...bakedMeshes)
+      for (const m of bakedMeshes) m.dispose()
       baked.length = 0
       const geos = [guestGeo, figGeo, shadows.geometry, ...mascots.map(w => w.mesh.geometry)]
       for (const g of geos) g.dispose()
