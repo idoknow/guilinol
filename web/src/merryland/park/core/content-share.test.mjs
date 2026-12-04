@@ -68,6 +68,16 @@ test('内容：簇 / 散件簇 / 人群 / 树 / 路边带 / 设施 / 招牌 / �
     'mld-china-carousel-rotor',
     'mld-dream-flying-swings',
     'mld-europe-karts-body',
+    'mld-pp-pirate',
+    'mld-pp-pacific-boats',
+    'Walker',
+    'rest-face',
+    'creator-hair',
+    'creator-body-outline',
+    'creator-outline',
+    'creator-skirt',
+    'attach_torso',
+    'passer-by backpack',
   ]) {
     assert.equal(classifyTriKey(n), 'content', n)
     assert.ok(isKnownTriKey(n), `${n} 应已登记`)

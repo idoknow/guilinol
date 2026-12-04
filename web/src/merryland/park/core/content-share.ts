@@ -64,7 +64,19 @@ export const CONTENT_PREFIX: readonly string[] = [
   'mld-china-',
   'mld-dream-',
   'mld-europe-',
+  // 海盗村 / 南太平洋的设施细节件（kits/ride-parts-pirate-pacific.ts partRig：`mld-pp-${组名}`）
+  'mld-pp-',
+  // 桂林 OL 同款角色（玩家与带骨骼 NPC）的子网格：头发、描边壳、裙摆等（walk/creator-* 管线命名）
+  'creator-',
+  // 同上角色的骨骼挂点配件（walk/avatar-rig.ts：`attach_${骨名}`）
+  'attach_',
 ]
+
+/**
+ * 整名登记的内容网格：桂林 OL 角色模型自带的网格名（身体 `Walker`、表情脸 `rest-face`（见 walk/creator-face.ts）、路人背包），
+ * 不是园区命名，只能整名登记。
+ */
+export const CONTENT_EXACT: readonly string[] = ['Walker', 'rest-face', 'passer-by backpack']
 
 /** 流式簇 / 网格散件簇：`${片区}/${簇 id}:near`、`dress/cell:i:j:mid`、`…:near:toon`。 */
 const CLUSTER_RING = /:(near|mid)(:toon)?$/
@@ -80,6 +92,7 @@ export function classifyTriKey(name: string): TriClass {
 export function isKnownTriKey(name: string): boolean {
   if (classifyTriKey(name) === 'infra') return true
   if (CLUSTER_RING.test(name)) return true
+  if (CONTENT_EXACT.includes(name)) return true
   for (const p of CONTENT_PREFIX) if (name.startsWith(p)) return true
   return false
 }
