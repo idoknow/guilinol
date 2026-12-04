@@ -146,7 +146,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         }
         badFrames=0
         const msg=parsed.msg as any
-        if(msg.t==='welcome'||msg.t==='join'||msg.t==='leave')channel?.invalidate()
+        if(msg.t==='welcome')channel?.invalidate()
         switch(msg.t){
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
           case 'cheat_capture':{

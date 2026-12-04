@@ -39,6 +39,7 @@ export const GAP_CLEAR_MS = 800
 export function createCorrection(){
   let x=0,y=0,z=0,yaw=0
   return {
+    settled:()=>Math.hypot(x,y,z)<.01 && Math.abs(yaw)<.001,
     reset(dx:number,dy:number,dz:number,angle:number,speed:number){
       const hard=Math.hypot(dx,dy,dz)>Math.max(5,speed*.5)
       x=hard?0:dx;y=hard?0:dy;z=hard?0:dz

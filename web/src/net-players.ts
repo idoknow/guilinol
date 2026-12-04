@@ -171,6 +171,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         pos.set(sampled.x,sampled.y,sampled.z)
         const angle=sampled.yaw-view.root.rotation.y
         view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*(correction?1:Math.min(1,1-Math.exp(-30*dt)))
+        if(correction?.avatar.settled() && (!tracks.has(id)||(!correction.resetVehicle && correction.vehicle.settled())))corrections.delete(id)
       }else{
         pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
         const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
