@@ -19,7 +19,7 @@ node scripts/perf-gate/sample.mjs ../pr/dist pr.json
 node scripts/perf-gate/compare.mjs main.json pr.json > report.md
 ```
 
-桌面模式要求 Chrome 实际返回 Metal renderer，固定 1280×720 CSS 像素及 DPR 1。等待场景静止时的地形与树木加载完成、地形和树木的待加载队列均为空，交通车辆与行人的生成数稳定，再从第一帧输入开始计时。fps 是实测帧数除以时间，frameP95 单位为 ms，longFramePct 是超过 50 ms 的帧数占采样总帧数的百分比。calls 和 triangles 是包括离屏绘制的逐帧平均值，heap 是路线结束后强制 GC 的 JS 堆用量（MiB）。分系统读数取自可选的 `window.__glolPerf.systems()`。
+桌面模式要求 Chrome 实际返回 Metal renderer，固定 1280×720 CSS 像素、DPR 1、中档画质及 480 米加载半径。单机公交时钟从固定时刻起算，帧耗时仍取浏览器实际时间。等待场景静止时的地形与树木加载完成、地形、树木和地标的待加载与进行中队列均为空，交通车辆与行人的生成数稳定，再从第一帧输入开始计时。fps 是实测帧数除以时间，frameP95 单位为 ms，longFramePct 是超过 50 ms 的帧数占采样总帧数的百分比。calls 和 triangles 是包括离屏绘制的逐帧平均值，heap 是路线结束后强制 GC 的 JS 堆用量（MiB）。分系统读数取自可选的 `window.__glolPerf.systems()`。
 
 fps 下降超过 10%、frameP95 / longFramePct / heap 增加超过 10%、calls / triangles 增加超过 5% 都会返回退出码 1。基线为零时任何正增长都会标出。IDOK-925 的桌面预算确认后，将已确认的值按路线与指标写入 `docs/perf/desktop-budget.json`，例如结构为 `{"walk":{"frameP95":…},"drive":{…},"fly":{…}}`。fps 是下限，其他指标是上限。比较脚本的第三个参数接受相同格式。
 

@@ -33,7 +33,7 @@ try {
     const errors = []
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     console.log('Loading', route.id)
-    await page.goto(url + '/?verify&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
+    await page.goto(url + '/?verify&gfx=mid&radius=480&dpr=1&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
     await page.waitForFunction(id => window.viewer?.stats.firstMs && (id === 'fly' || window.viewer.walk?.active), route.id, {timeout: 90000}).catch(async error => {
       console.error(await page.locator('body').innerText({timeout: 3000}).then(text => text.slice(-1200)))
       throw error

@@ -5,6 +5,10 @@ export const routes = [
 ]
 
 export function seedRandom(seed) {
+  // The offline bus fleet uses epoch time even when sky time is pinned.
+  const epoch = Date.UTC(2026, 11, 4, 9)
+  const start = performance.now()
+  Date.now = () => Math.floor(epoch + performance.now() - start)
   Math.random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed / 4294967296
@@ -27,7 +31,7 @@ export function snapshot() {
   let visibleMeshes = 0
   stream.scene.traverseVisible(object => { if (object.isMesh) visibleMeshes++ })
   return {
-    tiles: stream.loaded.size, queued: stream.queuedTiles, pending: stream.pending.size,
+    radius: stream.radius, landmarkPending: stream.updateLandmarks?.pendingCount() ?? 0, tiles: stream.loaded.size, queued: stream.queuedTiles, pending: stream.pending.size,
     forestQueued: stream.forest.queue.length, forestPending: stream.forest.pending.size,
     cars: trafficProbe?.motorLanes?.length ?? 0, pedestrians: trafficProbe?.pedestriansDetail?.length ?? 0,
     visibleCars: trafficProbe?.motors ?? 0, visiblePeople: trafficProbe?.pedestrians ?? 0, visibleMeshes,
@@ -75,14 +79,14 @@ export async function settle() {
   while (performance.now() - start < 90000) {
     const {stream, trafficProbe} = window.viewer
     const now = performance.now()
-    const busy = stream.queuedTiles || stream.pending.size || stream.forest.queue.length || stream.forest.pending.size
+    const busy = (stream.updateLandmarks?.pendingCount() ?? 0) || stream.queuedTiles || stream.pending.size || stream.forest.queue.length || stream.forest.pending.size
     if (busy) idleSince = now
     const population = [trafficProbe?.motorLanes?.length, trafficProbe?.pedestriansDetail?.length].join('/')
     if (population !== previous) samePopulationSince = now
     previous = population
     if (now - start > 5000 && now - idleSince >= 2000) {
       if (!prepared && trafficProbe?.prepareRoute && trafficProbe.loads?.length) {
-        trafficProbe.prepareRoute()
+        await trafficProbe.prepareRoute()
         prepared = true
       } else if ((!prepared || trafficProbe.routeReady) && now - samePopulationSince >= 400) return
     }

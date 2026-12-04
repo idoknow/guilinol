@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {cp, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join, resolve, sep} from 'node:path'
 import {glHookScript} from '../gl-perf.mjs'
-import {routes, seedRandom, placeWalker, settle, measure} from './routes.mjs'
+import {routes, seedRandom, placeWalker, settle, snapshot, measure} from './routes.mjs'
 
 const [dist, destination] = process.argv.slice(2)
 assert(dist && destination, 'Usage: node scripts/perf-gate/device.mjs DIST NEW_DIRECTORY')

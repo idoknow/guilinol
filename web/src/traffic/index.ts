@@ -88,9 +88,14 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),point=new THREE.Vector3()
   const visible=(actor:{x:number,y:number,z:number})=>frustum.containsPoint(point.set(actor.x,actor.y+.7,actor.z))
   let variantRandom = Math.random
+  let appearanceRandom = Math.random
   let warming = false
   if (verify && new URLSearchParams(location.search).has('perfSeed')) {
-    mesh.userData.prepareRoute = () => {
+    mesh.userData.prepareRoute = async () => {
+      await Promise.all([people.prepareTemplates(), riders.prepareTemplates()])
+      people.clear()
+      riders.clear()
+      appearanceRandom = trafficRandom('actor-appearance')
       variantRandom = trafficRandom('vehicle-appearance')
       warming = true
       mesh.userData.routeReady = false
@@ -277,8 +282,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const probeIds=new WeakMap<object,number>();let nextProbeId=0
   batch.setColorAt(0,new THREE.Color(0xffffff))
   await warm?.(batch)
-  const people=crowd(scene,camera,sampleGround,warm);mesh.userData.crowd=people
-  const riders=riderPool(scene,camera,sampleGround);mesh.userData.riders=riders
+  const people=crowd(scene,camera,sampleGround,warm,()=>appearanceRandom());mesh.userData.crowd=people
+  const riders=riderPool(scene,camera,sampleGround,()=>appearanceRandom());mesh.userData.riders=riders
   let walking=new Set<object>(),ridden=new Set<object>()
   const riddenSlots=new Map<object,{slot:number,variant:Variant,pitch:number,roll:number}>()
   const thrown=new Map<Actor,{slot:number,variant:Variant}>()
@@ -358,7 +363,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     sim.setPedestrianExclusions(getCrowdThinningZones(scene))
     const elapsed=accumulator
     while(accumulator>=.05){
-      const start=verify?performance.now():0;sim.step(.05,center,vehicle,visible,profile);accumulator-=.05
+      const start=verify?performance.now():0;sim.step(.05,center,warming?undefined:vehicle,warming?undefined:visible,profile);accumulator-=.05
       if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
     }
     mesh.count=sim.actors.length
