@@ -332,11 +332,11 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     return {voices: 1, durationSec: totalDur + 0.02, stop}
   },
 
-  spawnCricketChirp(ctx, dest, now, rng, gainScale, onEnded) {
+  spawnCricketChirp(ctx, dest, now, rng, waterMasking, onEnded) {
     const distant = rng() < 0.7
     const pulses = 2 + (rng() > 0.65 ? 1 : 0)
     const freq = distant ? 580 + rng() * 180 : 850 + rng() * 250
-    const level = (distant ? 0.003 : 0.007) * gainScale
+    const level = distant ? 0.003 : 0.007 + 0.033 * waterMasking
     const osc = ctx.createOscillator()
     const env = ctx.createGain()
     osc.type = 'sine'

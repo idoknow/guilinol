@@ -57,7 +57,7 @@ export interface TransientVoiceSpawner {
     dest: AudioNode,
     now: number,
     rng: () => number,
-    gainScale: number,
+    waterMasking: number,
     onEnded: () => void,
   ) => SpawnedVoice
   spawnFootstep: (
@@ -771,7 +771,7 @@ export function createAmbientEngine(
         cricketCooldown = 5 + rng() * 9
         if (tryReserveTransient(1)) {
           const ok = registerTransient(simClock, release =>
-            spawner.spawnCricketChirp(ac, graph!.layerGains.crickets, now, rng, 1, release),
+            spawner.spawnCricketChirp(ac, graph!.layerGains.crickets, now, rng, currentGains.water, release),
           )
           if (ok) cricketChirpCount++
         }

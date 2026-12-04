@@ -39,6 +39,8 @@
 
 电单车（巡航与全速）、喇叭、行驶中的汽车、直升机舱内和公交车厢都要比同场景的环境声高 ≥ 6 dB；脚步峰值约 −26。
 
+夜虫响度表针对无水声的公园。江边只随水声增益抬高近鸣，远鸣、音高和间隔不变。`npm run verify:ambient` 另渲染 180 秒夜间江边，在 580–1100 Hz 频段比较每句前两声和鸣叫前一秒的背景中位数，至少三句须突出 ≥ 6 dB。
+
 ## 验收命令
 - 单元测试：`node --import tsx --test web/src/ambient/ambient.test.mjs web/src/mifen/audio/audio.test.mjs web/src/drinks/audio/audio.test.mjs`
 - 离线渲染、响度表和实机检查（先 `npm run build`）：`npm run verify:ambient -- --live`；慢机器可设 `AMBIENT_LIVE_TIMEOUT`（毫秒）
