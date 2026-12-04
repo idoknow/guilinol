@@ -9,7 +9,7 @@ export const tunnelLiningMaterial=new THREE.MeshStandardMaterial({side:THREE.Dou
 export const tunnelLightMaterial=new THREE.MeshBasicMaterial({side:THREE.DoubleSide,vertexColors:true})
 
 type Point=[number,number,number]
-export type Tunnel={plainConcrete?:boolean,stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
+export type Tunnel={plainConcrete?:boolean,crossfall?:number[],stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
 
 function frame(tunnel:Tunnel){
   const [start,end]=tunnel.portals, ux=(end[0]-start[0])/tunnel.length,uz=(end[2]-start[2])/tunnel.length
@@ -87,7 +87,10 @@ export function floorLevel(tunnel:Tunnel,x:number,z:number,edgeToleranceM=0){
   const index=tunnel.stations.findIndex(([s])=>s>=at)
   if(index<0)return tunnel.portals[1][1]
   const [end,high]=tunnel.stations[index],[start,low]=tunnel.stations[Math.max(0,index-1)]
-  return low+(high-low)*(at-start)/(end-start||1)
+  const t=(at-start)/(end-start||1)
+  const slopes=tunnel.crossfall
+  const side=slopes ? slopes[Math.max(0,index-1)]*(1-t)+slopes[index]*t : 0
+  return low+(high-low)*t+side*axes.lateral(x,z)
 }
 
 type Plane=(point:Point)=>number
@@ -250,7 +253,8 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
     for(let i=1;i<tunnel.stations.length;i++){
       const [a,ay]=tunnel.stations[i-1],[b,by]=tunnel.stations[i]
       const open=(a+b)/2<first||(a+b)/2>tunnel.length-last
-      const al=local(a,-width,ay),ar=local(a,width,ay),bl=local(b,-width,by),br=local(b,width,by)
+      const tiltA=width*(tunnel.crossfall?.[i-1]??0),tiltB=width*(tunnel.crossfall?.[i]??0)
+      const al=local(a,-width,ay-tiltA),ar=local(a,width,ay+tiltA),bl=local(b,-width,by-tiltB),br=local(b,width,by+tiltB)
       quad([al,ar,br,bl],'floor')
       const top=(p:Point):Point=>[p[0],open?Math.max(p[1],groundY(p)):p[1]+head,p[2]]
       const leftA=top(al),leftB=top(bl),rightA=top(ar),rightB=top(br)
