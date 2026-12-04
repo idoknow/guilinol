@@ -10,6 +10,7 @@ import {
   resolveDrinksStaffAnchors,
   type DrinksStaffAnchors,
 } from './anchors.ts'
+import { StaffStationPresence, resolveStaffWorkSpot, type StaffTravelState } from './choreo.ts'
 import { CraftBenchSession, type CraftBenchSnapshot, type CraftCupCompletion } from './craft.ts'
 import {
   computeCupWage,
@@ -68,6 +69,8 @@ export interface DrinksStaffSnapshot {
   readonly tickets: readonly StaffTicket[]
   readonly activeTicketId: string | null
   readonly bench: CraftBenchSnapshot | null
+  /** 走位（IDOK-947）：当前工序要求的工位、是否已到位。仅制作台打开时非空。 */
+  readonly travel: StaffTravelState | null
   readonly lastServed: LastServedBanner | null
   readonly settlement: ShiftSummaryData | null
   readonly handoffCup: {
@@ -129,6 +132,9 @@ export class DrinksStaffShiftSession {
   private hitCap = false
 
   private activeBench: CraftBenchSession | null = null
+  private readonly presence = new StaffStationPresence()
+  /** 有真实走位驱动（宿主步行器）时开启；关闭时每道工序直接判定到位（单测 / 无步行器）。 */
+  private choreography = false
   private lastServed: LastServedBanner | null = null
   private servedSeq = 0
   private settlement: ShiftSummaryData | null = null
@@ -284,6 +290,42 @@ export class DrinksStaffShiftSession {
     return true
   }
 
+  /** 宿主接入真实走位（`walker.drive`）后开启：人物必须走到工位才能操作。 */
+  setChoreography(enabled: boolean): void {
+    const next = Boolean(enabled)
+    if (this.choreography === next) return
+    this.choreography = next
+    this.syncPresence(0)
+    this.notify()
+  }
+
+  isChoreographyEnabled(): boolean {
+    return this.choreography
+  }
+
+  /** 按当前工序刷新到位状态并锁 / 解锁制作台输入；人物把杯放上新工位时补一声落杯。 */
+  private syncPresence(dtSec: number): void {
+    const bench = this.activeBench
+    if (!bench || this.mode !== 'crafting') return
+    const snap = bench.getSnapshot()
+    const spot = resolveStaffWorkSpot(this.anchors, snap)
+    let arrived = false
+    if (this.choreography) {
+      arrived = this.presence.update(spot, this.playerX, this.playerZ, dtSec).arrived
+    } else {
+      const before = this.presence.getState()
+      if (!before || before.spot.id !== spot.id || !before.atSpot) {
+        this.presence.forceArrive(spot)
+        arrived = true
+      }
+    }
+    const state = this.presence.getState()
+    bench.setAway(!(state?.atSpot ?? true))
+    if (arrived && spot.cupSlot && snap.stage !== 'accept' && snap.stage !== 'serve' && state?.fromSpotId !== spot.id) {
+      this.queueSound('cup_drop')
+    }
+  }
+
   /** 打开实感制作台（若已有保留的半成品杯直接续做，否则按 `ticketId` 或最急一张开做）。 */
   openCraftBench(ticketId?: string, opts?: { preferredDrinkId?: DrinkId }): boolean {
     if (this.mode !== 'on_duty' && this.mode !== 'crafting') return false
@@ -322,9 +364,10 @@ export class DrinksStaffShiftSession {
 
     this.activeBench = new CraftBenchSession(target.id, target.recipe)
     this.activeBench.setPaused(this.paused)
+    this.presence.reset()
     this.mode = 'crafting'
     this.queueSound('order_chime')
-    this.queueSound('cup_drop')
+    this.syncPresence(0)
     this.notify()
     return true
   }
@@ -367,6 +410,7 @@ export class DrinksStaffShiftSession {
       this.finalizeServedCup(res.served)
       return true
     }
+    this.syncPresence(0)
     this.notify()
     return true
   }
@@ -375,6 +419,7 @@ export class DrinksStaffShiftSession {
     if (this.mode !== 'crafting' || !this.activeBench) return
     this.markActivity()
     this.activeBench.primaryPressUp()
+    this.syncPresence(0)
     this.drainBenchSounds()
     this.notify()
   }
@@ -442,6 +487,7 @@ export class DrinksStaffShiftSession {
     this.handoffDrinkId = completion.recipe.drinkId
     this.handoffTimerSec = this.handoffDurationSec
     this.activeBench = null
+    this.presence.reset()
     this.persistPendingProgress()
 
     if (this.hitCap) {
@@ -550,7 +596,9 @@ export class DrinksStaffShiftSession {
     }
 
     if (this.mode === 'crafting' && this.activeBench) {
+      this.syncPresence(dt)
       const benchRes = this.activeBench.step(dt)
+      this.syncPresence(0)
       this.drainBenchSounds()
       if (benchRes.dumped) changed = true
       changed = true
@@ -650,6 +698,7 @@ export class DrinksStaffShiftSession {
       tickets: this.ticketRail.listTickets(),
       activeTicketId: this.activeBench?.ticketId ?? null,
       bench: this.activeBench?.getSnapshot() ?? null,
+      travel: this.mode === 'crafting' && this.activeBench ? this.presence.getState() : null,
       lastServed: this.lastServed,
       settlement: this.settlement,
       handoffCup:

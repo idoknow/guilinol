@@ -125,4 +125,19 @@ export {
   type DrinksStaffControllerOptions,
   type DrinksStaffProbe,
   type DrinksStaffController,
+  type DrinksStaffLocomotion,
 } from './controller.ts'
+export {
+  STAFF_BACK_BAR_STAND_Z,
+  STAFF_FRONT_COUNTER_STAND_Z,
+  STAFF_PHASES,
+  STAFF_SPOT_ARRIVE_M,
+  STAFF_SPOT_LEAVE_M,
+  STAFF_TRAVEL_TIMEOUT_SEC,
+  StaffStationPresence,
+  resolveStaffWorkSpot,
+  staffPhaseIndex,
+  type StaffTravelState,
+  type StaffWorkSpot,
+  type StaffWorkSpotId,
+} from './choreo.ts'

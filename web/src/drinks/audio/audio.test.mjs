@@ -36,6 +36,8 @@ test('DRINK_SOUND_CATALOG 覆盖全链路 18 种冷饮/设备/打工音效且元
     'lemon_muddle',
     'pour_perfect',
     'shift_settle',
+    'ticket_tear',
+    'cup_handoff',
   ]
   assert.deepEqual([...DRINK_SOUND_IDS], expected)
   for (const id of expected) {

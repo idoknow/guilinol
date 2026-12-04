@@ -68,6 +68,7 @@
 | [mifen-gameplay-research.md](mifen-gameplay-research.md) | 米粉馆经营玩法与数值调研 | 记录 |
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
+| [drinks-staff.md](drinks-staff.md) | 奶茶店打工（走位制作） | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
