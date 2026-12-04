@@ -25,7 +25,7 @@ import { templateOfLook } from './glol-bake.ts'
 import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type GlolTrackFn, type RiggedCandidate } from './glol-people.ts'
 import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
-import { createCrowdSim, type CrowdDestination } from './sim.ts'
+import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
 
 export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean }>> = {
   desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true },
@@ -107,6 +107,10 @@ export interface CrowdOptions {
   readonly mascots: readonly (readonly XZ[])[]
   /** 主相机（视锥选取 + 避镜）；缺省则不做两者。 */
   readonly camera?: THREE.Camera
+  /** V1 乘坐流程项目（attractionId → 围合几何）：这些项目的游客走排队 → 闸 → 车 → 出口通道，不瞬移。 */
+  readonly flows?: ReadonlyMap<string, CrowdFlow>
+  /** 园区动画时钟（atmo.uTime），大设施停稳窗按它放行。 */
+  readonly rideClock?: () => number
 }
 
 export interface CrowdHandle extends Crowd {
@@ -158,7 +162,7 @@ function subGraph(g: PathGraph, lands: ReadonlySet<string>): PathGraph {
 
 // ── 目的地 ──────────────────────────────────────────────────────────────
 
-function destinationsOf(specs: readonly LandSpec[], exits: readonly XZ[]): CrowdDestination[] {
+function destinationsOf(specs: readonly LandSpec[], exits: readonly XZ[], flows?: ReadonlyMap<string, CrowdFlow>): CrowdDestination[] {
   const out: CrowdDestination[] = []
   for (const spec of specs) {
     const draw = spec.crowd.draw
@@ -166,7 +170,10 @@ function destinationsOf(specs: readonly LandSpec[], exits: readonly XZ[]): Crowd
     for (const a of spec.attractions) {
       if (a.queue.length < 2 || a.capacity <= 0) continue
       const w = 2.2 * draw * (a.kind === 'transport' ? 1.5 : 1) * (1 + 0.15 * a.thrill)
-      out.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue: a.queue, capacity: a.capacity, rounds: QUEUE_ROUNDS[a.kind], cycleS: a.cycleS, land })
+      const flow = flows?.get(a.id)
+      // 流程项目：排队折线 = 围合迷宫（[0] 队头闸 … 末点牌坊）
+      const queue = flow ? flow.geo.queue : a.queue
+      out.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue, capacity: a.capacity, rounds: QUEUE_ROUNDS[a.kind], cycleS: a.cycleS, land, flow })
     }
     spec.crowd.linger.forEach((p, i) => out.push({ id: `${land}.linger-${i}`, at: p, weight: 1.2 * draw, kind: 'linger', land }))
     for (const b of spec.beats) {
@@ -282,8 +289,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const cfg = LIFE_DRAW[tier]
   const lands = new Set<string>(specs.map(s => s.id))
   const paths = createPathQuery(subGraph(opts.paths.graph, lands))
-  const dests = destinationsOf(specs, opts.exits)
-  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: opts.spawn })
+  const dests = destinationsOf(specs, opts.exits, opts.flows)
+  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: opts.spawn, rideClock: opts.rideClock })
+  /** 流程游客在车上（隐去）→ 出站时显示位直接落到下客站台，不从车里穿过去。 */
+  const hidRide = new Uint8Array(sim.agents.length)
   const looks = buildLooks()
   const N = sim.agents.length
 
@@ -564,7 +573,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     let tyaw = a.yaw + Math.PI
     let rX = 0
     let rZ = 0
-    let walking = act === 'walk' || act === 'leave'
+    let walking = act === 'walk' || act === 'leave' || ((act === 'queue' || act === 'board' || act === 'exit') && sim.flowMoving?.(i) === true)
     let walkSpeed = a.speed
     if (act === 'linger' || act === 'photo') {
       const info = a.target ? destInfo.get(a.target) : undefined
@@ -586,6 +595,17 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     const fresh = seen[i] !== frame - 1
     seen[i] = frame
     const riding = act === 'ride'
+    if (riding && sim.flowStage?.(i)) {
+      // 流程游客：上座到离座全程在设施上，隐去
+      hidRide[i] = 1
+      return
+    }
+    if (hidRide[i]) {
+      hidRide[i] = 0
+      dispX[i] = tx
+      dispZ[i] = tz
+      dispYaw[i] = tyaw
+    }
     const err = Math.hypot(tx - dispX[i], tz - dispZ[i])
     if (fresh || err > SNAP_M) {
       dispX[i] = tx

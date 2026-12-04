@@ -313,9 +313,16 @@ export interface RiderGeo {
   readonly exitGate: XZ
 }
 
+/** 读座位时带的乘坐上下文：stage = 上座过渡 / 乘坐中 / 停稳待下；slot = 本批第几个座（0..capacity-1）。 */
+export interface SeatCtx {
+  readonly stage: 'seating' | 'ride' | 'landed'
+  readonly rideT: number
+  readonly slot: number
+}
+
 export interface RiderEnv {
-  /** 座位位姿（世界系，y 绝对）；返回 false = 没有座位（宿主应给解析路线）。 */
-  seat(out: Pose): boolean
+  /** 座位位姿（世界系，y 绝对）；返回 false = 没有座位（宿主应给解析路线）。ctx 可不读。 */
+  seat(out: Pose, ctx: SeatCtx): boolean
   /** 大设施此刻在转（null = 非大设施，按 rideS 计时）。 */
   readonly moving: boolean | null
   /** 地面高度（走路时 y）。 */
@@ -345,7 +352,10 @@ export interface Rider {
   /** 队位变了（前面有人上车 / 离队）。 */
   setSlot(slot: number): void
   leave(): boolean
-  admit(): boolean
+  /** 放行进站；slot = 本批第几个座（传给 env.seat 的 ctx.slot）。 */
+  admit(slot?: number): boolean
+  /** 本批座位号。 */
+  readonly slot: number
   canSeat(env: RiderEnv): boolean
   seat(env: RiderEnv): boolean
   canUnseat(env: RiderEnv): boolean
@@ -377,6 +387,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let blendU = 0
   let gatePassed = false
   let moved = false
+  let seatSlot = 0
+  const ctx: { stage: SeatCtx['stage']; rideT: number; slot: number } = { stage: 'seating', rideT: 0, slot: 0 }
 
   const emit = (ev: FlowEvent) => {
     const nx = advanceStage(stage, ev)
@@ -430,7 +442,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   const blendTime = (to: Readonly<Pose>) => clamp(Math.hypot(to.x - pose.x, to.y - pose.y, to.z - pose.z) / FLOW_BLEND_MPS, BLEND_MIN_S, BLEND_MAX_S)
 
   function readSeat(env: RiderEnv): void {
-    if (!env.seat(seatP)) {
+    ctx.stage = stage === 'ride' || stage === 'landed' ? stage : 'seating'
+    ctx.rideT = rideT
+    ctx.slot = seatSlot
+    if (!env.seat(seatP, ctx)) {
       seatP.x = pose.x
       seatP.y = pose.y
       seatP.z = pose.z
@@ -450,6 +465,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     get rideT() {
       return rideT
+    },
+    get slot() {
+      return seatSlot
     },
     get gap() {
       return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
@@ -482,8 +500,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       target = 0
       return emit('leave-queue')
     },
-    admit() {
+    admit(slot = 0) {
       if (stage !== 'queue') return false
+      seatSlot = Math.max(0, Math.floor(slot))
       const rest = trackTail(track, s)
       track = makeTrack([...rest, ...geo.board.slice(1)])
       s = 0

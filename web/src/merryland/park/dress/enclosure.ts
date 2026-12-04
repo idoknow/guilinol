@@ -8,7 +8,8 @@
  */
 import { MLD_SITES, wallBox, type MldCircleObstacle, type MldObstacle, type MldSite } from '../../contract.ts'
 import { insideObstacle, isWater, type MldOneWay } from '../../collision.ts'
-import type { AttractionSpec } from '../core/types.ts'
+import type { AttractionSpec, StationBox } from '../core/types.ts'
+import type { RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
 import { firstAtEdge, planExitPath } from './exit-path.ts'
 import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_PITCH_M, inSite, inZone, segDist, type MazePlan, type MazeZone } from './queue-maze.ts'
@@ -82,6 +83,15 @@ export interface Enclosure {
   readonly arch: XZ
 }
 
+/** 项目开关里与围合有关的字段（park/mods/host.ts RideFlowConfig 的子集）。 */
+export interface EnclosureFlow {
+  readonly stationBox?: StationBox
+  readonly stations?: readonly StationBox[]
+  readonly load?: XZ
+  readonly unload?: XZ
+  readonly exit?: XZ
+}
+
 export interface EnclosureCtx {
   readonly edgeDist: (x: number, z: number) => number
   /** 静态障碍（spec 障碍，不含旧排队栏）。 */
@@ -90,6 +100,8 @@ export interface EnclosureCtx {
   readonly attractions: readonly AttractionSpec[]
   /** 排障：规划失败原因。 */
   readonly debug?: (id: string, msg: string) => void
+  /** 按项目开关：给了就只围这些项目（id → 覆盖字段）；缺省 = 有迷宫的都围（单测 / 全园体检）。 */
+  readonly flows?: ReadonlyMap<string, EnclosureFlow>
 }
 
 // ── 小工具 ──────────────────────────────────────────────────────────────
@@ -252,15 +264,18 @@ function archWalls(m: MazePlan): FenceSeg[] {
 export function planEnclosures(ctx: EnclosureCtx): Map<string, Enclosure> {
   const out = new Map<string, Enclosure>()
   for (const a of ctx.attractions) {
+    // 商店（威尼斯）由自己的插件全权管，框架不接管
+    if (a.kind === 'stall') continue
+    if (ctx.flows && !ctx.flows.has(a.id)) continue
     const m = ctx.mazes.get(a.id)
     if (!m) continue
-    const e = planEnclosure(a, m, ctx)
+    const e = planEnclosure(a, m, ctx, ctx.flows?.get(a.id))
     if (e) out.set(a.id, e)
   }
   return out
 }
 
-export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureCtx): Enclosure | null {
+export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureCtx, cfg?: EnclosureFlow): Enclosure | null {
   const P = MAZE_PITCH_M
   const f = maze.frame
   const W = (u: number, v: number): XZ => [f.o[0] + f.u[0] * u + f.v[0] * v, f.o[1] + f.u[1] * u + f.v[1] * v]
@@ -275,6 +290,9 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
 
   const site = a.site ? (MLD_SITES as Record<string, MldSite>)[a.site] : undefined
   const ctr: XZ = site ? [site.x, site.z] : E
+  /** 运动包络 + 额外站台块（都按占地同口径外扩 PAD_M 进站台区）。 */
+  const env0 = cfg?.stationBox ?? a.stationBox
+  const boxes: StationBox[] = [...(env0 ? [env0] : []), ...(cfg?.stations ?? [])]
   const ownObs = a.site ? `site-${a.site}` : ''
   // 路网有支线伸进设施中心（木马 / 海盗船 / 码头…）：自家占地内、任何实体占地内都不算路面（= 站台）。
   const ed = (x: number, z: number): number => {
@@ -342,7 +360,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (ed(p[0], p[1]) >= 1.0) break
     sLoad = Math.min(aLen, sLoad + 0.1)
   }
-  const load = at(sLoad).p
+  const load: XZ = cfg?.load ? [cfg.load[0], cfg.load[1]] : at(sLoad).p
   // 站台内上客段（上客闸 → 上座点），出口 / 下客点要避开它
   const boardIn: XZ[] = [at(sLoadGate).p]
   for (let i = 1; i < Ad.length; i++) if (acum[i] > sLoadGate + 0.05 && acum[i] < sLoad - 0.05) boardIn.push(Ad[i])
@@ -414,7 +432,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   const inApron = (p: XZ, r: number) => ed(p[0], p[1]) >= 0 && polyCapsuleDist(p, apron.length > 1 ? apron : [archOut, archOut]) < r
 
   // 4. 下客点：X 往占地中心推到站台里；X ≈ E 时在上座点旁 2–4 m 另找
-  const X = a.exit
+  const X = cfg?.exit ?? a.exit
   const unloadOk = (p: XZ, minEd: number) =>
     ed(p[0], p[1]) >= minEd &&
     !isWater(p[0], p[1]) &&
@@ -424,8 +442,8 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     !hardObs(p[0], p[1], 0.35) &&
     !inApron(p, 1.2) &&
     polyCapsuleDist(p, boardIn) >= 1.2
-  let unload: XZ | null = null
-  if (Math.hypot(X[0] - E[0], X[1] - E[1]) >= 2) {
+  let unload: XZ | null = cfg?.unload ? [cfg.unload[0], cfg.unload[1]] : null
+  if (!unload && Math.hypot(X[0] - E[0], X[1] - E[1]) >= 2) {
     const d = sub(ctr, X)
     const L = Math.min(len(d), 6)
     const u = norm(d)
@@ -459,6 +477,8 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     return null
   }
   const unloadP: XZ = unload
+  // 下客点在额外站台块里（与主站台不连通）：不拉下客点 → 占地中心的连接带
+  const unloadApart = (cfg?.stations ?? []).some(bx => inSite(bx, unloadP[0], unloadP[1], 0))
 
   // 5. 出口通道
   const xOnRoad = ctx.edgeDist(X[0], X[1]) < 1.5
@@ -501,10 +521,11 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     const p: XZ = [x, z]
     const want =
       (site !== undefined && inSite(site, x, z, PAD_M)) ||
+      boxes.some(bx => inSite(bx, x, z, PAD_M)) ||
       Math.hypot(x - load[0], z - load[1]) < SPOT_R_M ||
       Math.hypot(x - unloadP[0], z - unloadP[1]) < SPOT_R_M ||
       capsuleDist(p, load, ctr) < STRIP_HALF_M ||
-      capsuleDist(p, unloadP, ctr) < STRIP_HALF_M ||
+      (!unloadApart && capsuleDist(p, unloadP, ctr) < STRIP_HALF_M) ||
       polyCapsuleDist(p, boardIn) < STRIP_HALF_M ||
       polyCapsuleDist(p, exitInner) < EXIT_HALF_M
     if (!want) return false
@@ -543,6 +564,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     z1 = Math.max(z1, p[1] + r)
   }
   if (site) grow([site.x, site.z], (site.r ?? Math.hypot(site.hw ?? 0, site.hd ?? 0)) + PAD_M + 1)
+  for (const bx of boxes) grow([bx.x, bx.z], Math.hypot(bx.hw, bx.hd) + PAD_M + 1)
   for (const p of [load, unloadP, E, ...exitInner]) grow(p, 3)
   const C = CELL_M
   const nx = Math.ceil((x1 - x0) / C) + 3
@@ -674,6 +696,13 @@ export function enclosureOneWays(e: Enclosure): MldOneWay[] {
   return e.gates
     .filter(g => g.kind === 'exit')
     .map(g => ({ a: g.a, b: g.b, fx: Math.sin(g.yaw), fz: Math.cos(g.yaw), label: `flow:${e.id}` }))
+}
+
+/** 乘坐状态机几何（玩家与 NPC 共用）：队列 / 牌坊 / 上客路 / 出口通道 / 出口闸。 */
+export function riderGeoOf(e: Enclosure, maze: MazePlan): RiderGeo {
+  const g = e.gates.find(g => g.kind === 'exit')
+  const end = e.exitPath[e.exitPath.length - 1]
+  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath: e.exitPath, exitGate: g ? [g.x, g.z] : end }
 }
 
 /** 把迷宫队列换成围合后的排队折线（队首 = 闸）。 */

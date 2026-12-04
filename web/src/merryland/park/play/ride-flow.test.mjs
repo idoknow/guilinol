@@ -297,6 +297,39 @@ test('装载窗：按 ride-phase 时钟；放行的那批走到站台正赶上�
   }
 })
 
+test('座位上下文：ctx.slot = 放行座位号，stage 依次 seating → ride → landed，rideT 单调递增', () => {
+  const clock = { t: 0 }
+  const base = seatEnv(clock)
+  const seen = []
+  const env = {
+    moving: null,
+    ground: base.ground,
+    seat(out, ctx) {
+      seen.push({ ...ctx })
+      return base.seat(out, ctx)
+    },
+  }
+  const r = createRider(GEO, { rideS: 18, auto: true })
+  r.join({ x: 0, y: 0, z: 12, yaw: 0 }, 0)
+  run(r, env, clock, 200, rd => {
+    if (rd.stage === 'queue' && rd.gap < 1e-6) assert.ok(rd.admit(3))
+  })
+  assert.equal(r.slot, 3)
+  assert.ok(seen.length > 0, '没读座位')
+  assert.ok(seen.every(c => c.slot === 3), '座位号没传进去')
+  const stages = seen.map(c => c.stage).filter((s, i, l) => i === 0 || l[i - 1] !== s)
+  assert.deepEqual(stages, ['seating', 'ride', 'landed'])
+  for (let i = 1; i < seen.length; i++) assert.ok(seen[i].rideT >= seen[i - 1].rideT - 1e-9, 'rideT 倒退')
+  // 不读 ctx 的旧 SeatFn 照样能用（第 4 参可选）
+  const r2 = createRider(GEO, { rideS: 18, auto: true })
+  r2.join({ x: 0, y: 0, z: 12, yaw: 0 }, 0)
+  const ev = run(r2, base, { t: 0 }, 200, rd => {
+    if (rd.stage === 'queue' && rd.gap < 1e-6) rd.admit()
+  })
+  assert.equal(ev.at(-1).st2, 'idle')
+  assert.equal(r2.slot, 0)
+})
+
 test('真实围合：旋转木马 / 神马影院 / 梦幻城堡 走全程，出口闸顺向过、全程无瞬移', async () => {
   const { getPathQuery } = await import('../core/paths.ts')
   const { legacyQueueId } = await import('../dress/queue-signs.ts')

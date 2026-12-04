@@ -239,6 +239,10 @@ export class ParkPlayer {
   concealed = false
   /** IDOK-644 V1 单向出口闸（只许从站台往园路走）。 */
   oneWays: readonly MldOneWay[] = []
+  /** IDOK-644 V1 乘坐流程：按键钩子（乘坐中 C 换视角 / R 回正）；返回 true = 认领。 */
+  rideKeys: ((code: string, down: boolean) => boolean) | null = null
+  /** IDOK-644 V1 乘坐流程：脚本位姿（排队 / 过闸 / 车上 / 出口通道），忽略移动输入与碰撞；face = 身体朝向（heading 系）。 */
+  private puppetTo: { x: number; z: number; face: number } | null = null
   private glol: GlolPlayerHandle | null = null
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
@@ -387,6 +391,7 @@ export class ParkPlayer {
 
   /** 键盘：返回是否认领了这个键（ui 据此 preventDefault）。 */
   key(code: string, down: boolean): boolean {
+    if (this.rideKeys?.(code, down)) return true
     if (code === 'ShiftLeft' || code === 'ShiftRight') {
       this.shift = down
       return true
@@ -459,6 +464,27 @@ export class ParkPlayer {
     this.autoTo = null
   }
 
+  /** 乘坐流程接管：下一帧角色站到 (x, z)，身体朝 face（heading 系）；流程状态机保证路线不穿栏。 */
+  puppet(x: number, z: number, face: number): void {
+    this.skipIntro()
+    this.autoTo = null
+    if (this.puppetTo) {
+      this.puppetTo.x = x
+      this.puppetTo.z = z
+      this.puppetTo.face = face
+    } else this.puppetTo = { x, z, face }
+  }
+
+  /** 交还控制（出口闸外 / 离队出牌坊）。 */
+  unpuppet(): void {
+    this.puppetTo = null
+    this.vx = this.vz = this.speed = 0
+  }
+
+  get puppeted(): boolean {
+    return this.puppetTo !== null
+  }
+
   get autoWalking(): boolean {
     return this.autoTo !== null
   }
@@ -514,14 +540,27 @@ export class ParkPlayer {
       wz = v > 0 ? (dz / d) * v : 0
       steer = v > 0 ? 1 : 0
     }
-    // 松手刹得比起步快一点，脚下更「稳」。
-    const rate = steer > 0.01 ? MLD_PLAYER.accel : MLD_PLAYER.accel * 1.6
-    const a = 1 - Math.exp(-rate * dt)
-    this.vx += (wx - this.vx) * a
-    this.vz += (wz - this.vz) * a
-    if (steer < 0.01 && Math.hypot(this.vx, this.vz) < 0.05) this.vx = this.vz = 0
+    const pp = this.puppetTo
+    if (pp) {
+      // 乘坐流程：位姿由状态机给（限速走折线 / 座位过渡），速度只用来驱动步态；大于 3 m 的跳变（座位随设施转）不算走
+      const dx = pp.x - this.x
+      const dz = pp.z - this.z
+      const near = dt > 0 && Math.hypot(dx, dz) < 3
+      this.vx = near ? dx / dt : 0
+      this.vz = near ? dz / dt : 0
+      this.x = pp.x
+      this.z = pp.z
+      steer = 0
+    } else {
+      // 松手刹得比起步快一点，脚下更「稳」。
+      const rate = steer > 0.01 ? MLD_PLAYER.accel : MLD_PLAYER.accel * 1.6
+      const a = 1 - Math.exp(-rate * dt)
+      this.vx += (wx - this.vx) * a
+      this.vz += (wz - this.vz) * a
+      if (steer < 0.01 && Math.hypot(this.vx, this.vz) < 0.05) this.vx = this.vz = 0
+    }
 
-    if (dt > 0 && (this.vx !== 0 || this.vz !== 0)) {
+    if (!pp && dt > 0 && (this.vx !== 0 || this.vz !== 0)) {
       const next = resolveMove({ x: this.x, z: this.z }, { x: this.x + this.vx * dt, z: this.z + this.vz * dt }, MLD_PLAYER.radius, this.extra, this.oneWays)
       // 贴墙滑行：速度改成实际位移，下一帧不会继续「顶」着墙攒速度。
       this.vx = (next.x - this.x) / dt
@@ -533,8 +572,8 @@ export class ParkPlayer {
 
     // 身体转向移动方向（按输入方向，贴墙滑行时不乱转）。
     this.turn = 0
-    if (steer > 0.01 || auto) {
-      const face = steer > 0.01 ? Math.atan2(wx, wz) : auto!.face
+    if (steer > 0.01 || auto || pp) {
+      const face = pp ? pp.face : steer > 0.01 ? Math.atan2(wx, wz) : auto!.face
       this.turn = wrap(face - this.heading)
       this.heading = wrap(this.heading + this.turn * (1 - Math.exp(-12 * dt)))
     }

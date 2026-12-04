@@ -2,6 +2,8 @@
 
 目标：23 个项目（正门除外）同一条流程，玩家与 NPC 共用；全程无瞬移；整个项目被栏 / 柱 / 墙 / 建筑围死，只有排队牌坊能进、出口闸只能出。V1 只管结构、碰撞、流程、相机，动作动画留 V2。
 
+按项目开关：只有 `park/rides/<id>/index.ts` 导出了 `flow` 的项目走这套（围合 / 同队 / 闸 / 自由视角 / 出口通道）；没开的保持旧流程（`park/ride-session.ts`，不围）。开法见文末「给单个项目开框架」。
+
 ## 阶段（`park/play/ride-flow.ts` 的 `RideStage`）
 
 ```
@@ -39,7 +41,8 @@ idle ─enter-queue→ queue ─gate-open→ gate ─reach-load→ load ─seat�
 5. 站台区 R = 占地外扩 1.5 m ∪ 上座点 / 下客点 1.6 m 圆 ∪ 上客路两侧 1.2 m ∪ 出口通道（半宽 0.8 m，到路缘）；扣掉园路（路缘内缩 0.4 m）、水面、任何迷宫 / 引道、别家占地、牌坊前庭。
 6. 下客点：离出口设计点近、离上客路 ≥ 1.2 m、不在路面 / 水面 / 别家；出口通道从下客点走到设计出口点附近的园路，单向闸立在路缘内 0.45 m。
 7. R 按 0.25 m 栅格取边界：外侧是水面（桥面上照样立栏）/ 已有栏（≤ 0.45 m）/ 闸的边不立栏，其余立栏，链化后 DP 简化 0.2 m、按 ≤ 2.5 m 分段。
-8. 两档都建：桌面 = 柱 + 双横杆 + 下护板；移动 = 柱 + 单横杆。碰撞两档一致。
+8. 两档都建：桌面 = 柱 + 双横杆 + 下护板；移动 = 柱 + 单横杆。碰撞两档一致。只给开了 flow 的项目建（`planEnclosures({ flows })`），商店（`kind === 'stall'`）永不围。
+9. 运动包络 `stationBox`（摆臂 / 甩出座舱 / 支架脚）并进站台区 R，栏立在包络外；`stations` 额外站台块可与主站台不连通（下客点落在哪块，出口就从哪块出）。
 
 ## 各项目特例
 
@@ -53,3 +56,55 @@ idle ─enter-queue→ queue ─gate-open→ gate ─reach-load→ load ─seat�
 ## 不做（留 V2）
 
 上下车 / 开闸 / 坐姿动画、多人同步（数据已是 id 表）、过街天桥。
+
+## 给单个项目开框架
+
+一个项目一个目录，只新建 / 改 `web/src/merryland/park/rides/<id>/` 下两个文件，别的不动（框架代码、片区 spec、其他项目都不碰）。`<id>` = 乘坐项目 id（`lands/<片区>/spec.ts` 里 `attractions[].id`，如 `dream.scream`）。
+
+1. `flow.ts`：配置，纯数据（只许 `import type`），单测会自动扫它。
+
+```ts
+import type { RideFlowConfig } from '../../mods/host.ts'
+
+const flow: RideFlowConfig = {
+  // 全部可选；转圈类、占地就是包络、上下客点缺省推导可用 → 直接 {}
+  stationBox: { x: 202.55, z: -67.92, hw: 11.5, hd: 7.8, rot: 5.8905 }, // 运动包络（世界 xz，半宽 / 半深，rot = rotation.y；同 MldSite 口径）
+  stations: [{ x: 100.4, z: 52, hw: 1.1, hd: 3 }], // 额外站台块（可不连通，如码头）
+  load: [183.8, 108.4],   // 上座点；缺省 = 进站线进站台 1 m
+  unload: [100.4, 53],    // 下客点；缺省 = spec.exit 往占地中心推
+  exit: [100.3, 58.3],    // 出口朝这个园路点出；缺省 = spec.exit
+  camera: { mode: 'first', eyeY: 0, orbitM: 6 }, // 乘坐相机；缺省 first
+  // seat: (t, out, fwd, ctx) => boolean  // 座位（覆盖片区 registerSeat）；ctx = { stage, rideT, slot }
+}
+
+export default flow
+```
+
+2. `index.ts`：插件入口（已有就只加 `flow` 一行）。
+
+```ts
+import type { ParkMod } from '../../mods/host.ts'
+import flow from './flow.ts'
+
+const mod: ParkMod = { id: '<id>', flow, mount: () => ({}) }
+export default mod
+```
+
+字段怎么取：
+
+| 字段 | 什么时候要填 | 取值 |
+|---|---|---|
+| `stationBox` | 有东西甩出占地（摆臂、飞椅、海盗船、支架脚、轨道） | 运动最远点外包旋转盒；spec 已有 `AttractionSpec.stationBox` 就不用重复 |
+| `stations` | 上下客分两处且不连通（塔脚 + 码头） | 每块一个盒；下客点 `unload` 要落在其中一块里 |
+| `load` / `unload` | 缺省落点不对（卡进实体、落在水里、离座位太远） | 站台上能站人的点 |
+| `exit` | 出口要从指定一侧出（码头岸端、离排队口远的一侧） | 园路上的点；出口通道会走到它附近、单向闸立在路缘内 |
+| `seat` | 片区没 `registerSeat`，或要按 `ctx.slot` 分座 | 写 `out`（座位眼位，root 局部系）与 `fwd`（朝向），返回 true |
+| `camera` | 默认第一视角看不清（过山车想默认环绕等） | `mode / eyeY / orbitM` |
+
+验收（全部在 worktree 根跑）：
+
+1. 类型：`npx tsc -p web --noEmit` 0 错。
+2. 单测：`cd web/src/merryland/park && node --test dress/enclosure.test.mjs play/ride-flow.test.mjs life/sim-flow.test.mjs`。`enclosure.test.mjs` 的「已开 flow 的项目……按各自配置围死」会自动扫所有 `rides/*/flow.ts`：站台 / 包络 / 额外站台块从园路走不进、牌坊外与出口终点走得到；失败信息带项目 id 和漏点坐标，照坐标调 `stationBox / load / unload / exit`。
+3. 截图：复制 `/Users/pan-work/z-rubbish/mld-ride-flow-carousel/shot.tpl.mjs`，改牌坊外机位与按 F 点（牌坊 3.5 m 内），`mld.sh shot` 跑；四张（排队入口、排队中、乘坐、出口）+ 每张的 DC / △ / MB。探针：`viewer.merryland.getMetrics().flow` = `{ stage, id, camera, slot }`（`idle / queue / gate / load / seating / ride / landed / unseating / exit / leaving`），按 stage 等机位，别靠固定延时。
+4. 预算：桌面 ≤ 95 DC / 280k △ / 28 MB，移动 ≤ 60 / 160k / 8 MB（`getMetrics().budget` 是当前档上限）。
+

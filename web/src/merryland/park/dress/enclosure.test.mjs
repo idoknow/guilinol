@@ -1,12 +1,13 @@
 // IDOK-644 V1 乘坐流程围合：每个有迷宫的项目被栏 / 闸 / 设施实体围死——站台只能从闸进、排队只能从牌坊进、出口闸只能出；栏不压园路 / 水面。
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { existsSync, readdirSync } from 'node:fs'
 import { MLD_SITES, wallBox } from '../../contract.ts'
 import { isWater, oneWayBlocks, resolveMove, walkable } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from './queue-signs.ts'
 import { inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
-import { enclosureObstacles, enclosureOneWays, planEnclosures, withEnclosureExits } from './enclosure.ts'
+import { enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -31,7 +32,7 @@ async function setup() {
   const obs = [...extra, ...[...mazes.values()].flatMap(mazeObstacles), ...[...enc.values()].flatMap(enclosureObstacles)]
   // 自由行走时出口闸从外往里过不去：洪水填充里把它当实墙
   const solidExits = [...enc.values()].flatMap(e => e.gates.filter(g => g.kind === 'exit').map(g => wallBox(g.a, g.b, 0.06, 'test-exit')))
-  cache = { attractions, extra, mazes, ed, enc, obs: [...obs, ...solidExits] }
+  cache = { attractions, extra, mazes, mazes0, ed, enc, obs: [...obs, ...solidExits] }
   return cache
 }
 
@@ -140,59 +141,63 @@ test('栏不压园路、不立在水面上（自家占地边界上截断伸进�
   }
 })
 
+/** 围死检查：站台（上座 / 下客 / 出口闸前通道 / 包络点）从园路走不进；排队只能从牌坊进；牌坊外与出口终点走得到。返回漏点说明。 */
+function sealFails(e, m, a, obs, ed, inside = []) {
+  const site = MLD_SITES[a.site]
+  const fails = []
+  let x0 = Infinity
+  let z0 = Infinity
+  let x1 = -Infinity
+  let z1 = -Infinity
+  const grow = p => {
+    x0 = Math.min(x0, p[0])
+    z0 = Math.min(z0, p[1])
+    x1 = Math.max(x1, p[0])
+    z1 = Math.max(z1, p[1])
+  }
+  for (const s of [...e.fence, ...e.corridor, ...m.rails]) {
+    grow(s.a)
+    grow(s.b)
+  }
+  for (const p of [...e.exitPath, ...e.board, e.load, e.unload, ...inside]) grow(p)
+  const box = [x0 - 6, z0 - 6, x1 + 6, z1 + 6]
+  const C = FINE.has(e.id) ? 0.05 : 0.25
+  const reach = flood(box, C, obs, ed, site)
+  const eg = e.gates.find(g => g.kind === 'exit')
+  // 出口闸前 0.6 m 以内的出口通道
+  let sGate = 0
+  {
+    let s = 0
+    for (let i = 1; i < e.exitPath.length && !sGate; i++) {
+      const a = e.exitPath[i - 1]
+      const b = e.exitPath[i]
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const t = ((eg.x - a[0]) * (b[0] - a[0]) + (eg.z - a[1]) * (b[1] - a[1])) / (L * L || 1)
+      if (t >= -0.01 && t <= 1.01) sGate = s + t * L
+      s += L
+    }
+  }
+  for (const p of [e.load, e.unload, ...along(e.exitPath, 0.5, 0, sGate - 0.6), ...inside]) if (reach(p) === true) fails.push(`${e.id} 站台漏 ${p.map(v => v.toFixed(1))}`)
+  const fx = Math.sin(m.arch.yaw)
+  const fz = Math.cos(m.arch.yaw)
+  if (reach([m.arch.x + fx * 1.2, m.arch.z + fz * 1.2]) !== true) fails.push(`${e.id} 牌坊外走不到`)
+  if (reach(e.exitPath.at(-1)) !== true) fails.push(`${e.id} 出口终点走不到`)
+  // 牌坊封死后排队折线全段走不到
+  const cx = Math.cos(m.arch.yaw)
+  const sx = -Math.sin(m.arch.yaw)
+  const archWall = wallBox([m.arch.x - cx * 1.7, m.arch.z - sx * 1.7], [m.arch.x + cx * 1.7, m.arch.z + sx * 1.7], 0.06, 'test-arch')
+  const reach2 = flood(box, C, [...obs, archWall], ed, site)
+  for (const p of along(e.queue, 0.5)) if (reach2(p) === true) {
+    fails.push(`${e.id} 排队侧漏 ${p.map(v => v.toFixed(1))}`)
+    break
+  }
+  return fails
+}
+
 test('围死：站台（上座 / 下客 / 出口闸前通道）从园路走不进；排队只能从牌坊进；牌坊外与出口终点走得到', async () => {
   const { enc, mazes, ed, obs, attractions } = await setup()
   const fails = []
-  for (const e of enc.values()) {
-    const m = mazes.get(e.id)
-    const site = MLD_SITES[attractions.find(a => a.id === e.id).site]
-    let x0 = Infinity
-    let z0 = Infinity
-    let x1 = -Infinity
-    let z1 = -Infinity
-    const grow = p => {
-      x0 = Math.min(x0, p[0])
-      z0 = Math.min(z0, p[1])
-      x1 = Math.max(x1, p[0])
-      z1 = Math.max(z1, p[1])
-    }
-    for (const s of [...e.fence, ...e.corridor, ...m.rails]) {
-      grow(s.a)
-      grow(s.b)
-    }
-    for (const p of [...e.exitPath, ...e.board, e.load, e.unload]) grow(p)
-    const box = [x0 - 6, z0 - 6, x1 + 6, z1 + 6]
-    const C = FINE.has(e.id) ? 0.05 : 0.25
-    const reach = flood(box, C, obs, ed, site)
-    const eg = e.gates.find(g => g.kind === 'exit')
-    // 出口闸前 0.6 m 以内的出口通道
-    let sGate = 0
-    {
-      let s = 0
-      for (let i = 1; i < e.exitPath.length && !sGate; i++) {
-        const a = e.exitPath[i - 1]
-        const b = e.exitPath[i]
-        const L = Math.hypot(b[0] - a[0], b[1] - a[1])
-        const t = ((eg.x - a[0]) * (b[0] - a[0]) + (eg.z - a[1]) * (b[1] - a[1])) / (L * L || 1)
-        if (t >= -0.01 && t <= 1.01) sGate = s + t * L
-        s += L
-      }
-    }
-    for (const p of [e.load, e.unload, ...along(e.exitPath, 0.5, 0, sGate - 0.6)]) if (reach(p) === true) fails.push(`${e.id} 站台漏 ${p.map(v => v.toFixed(1))}`)
-    const fx = Math.sin(m.arch.yaw)
-    const fz = Math.cos(m.arch.yaw)
-    if (reach([m.arch.x + fx * 1.2, m.arch.z + fz * 1.2]) !== true) fails.push(`${e.id} 牌坊外走不到`)
-    if (reach(e.exitPath.at(-1)) !== true) fails.push(`${e.id} 出口终点走不到`)
-    // 牌坊封死后排队折线全段走不到
-    const cx = Math.cos(m.arch.yaw)
-    const sx = -Math.sin(m.arch.yaw)
-    const archWall = wallBox([m.arch.x - cx * 1.7, m.arch.z - sx * 1.7], [m.arch.x + cx * 1.7, m.arch.z + sx * 1.7], 0.06, 'test-arch')
-    const reach2 = flood(box, C, [...obs, archWall], ed, site)
-    for (const p of along(e.queue, 0.5)) if (reach2(p) === true) {
-      fails.push(`${e.id} 排队侧漏 ${p.map(v => v.toFixed(1))}`)
-      break
-    }
-  }
+  for (const e of enc.values()) fails.push(...sealFails(e, mazes.get(e.id), attractions.find(a => a.id === e.id), obs, ed))
   assert.deepEqual(fails, [])
 })
 
@@ -240,4 +245,144 @@ test('出口折线：直线够得着走直线，挡住了绕', () => {
   for (const q of along(p2, 0.1)) assert.ok(!wallX(q[0], q[1]), '穿墙')
   const hit = firstAtEdge(p2, ed, 0.45)
   assert.ok(hit && Math.abs(hit.p[1] - 0.45) < 0.06)
+})
+
+/** 换掉某项目的围合后重算碰撞表（出口闸当实墙）。 */
+function obsWith(c, id, e) {
+  const encs = [...c.enc.values()].filter(x => x.id !== id)
+  if (e) encs.push(e)
+  return [
+    ...c.extra,
+    ...[...c.mazes.values()].flatMap(mazeObstacles),
+    ...encs.flatMap(enclosureObstacles),
+    ...encs.flatMap(x => x.gates.filter(g => g.kind === 'exit').map(g => wallBox(g.a, g.b, 0.06, 'test-exit'))),
+  ]
+}
+
+function boxOf(e, m, extra = []) {
+  let x0 = Infinity
+  let z0 = Infinity
+  let x1 = -Infinity
+  let z1 = -Infinity
+  for (const p of [...e.fence.flatMap(s => [s.a, s.b]), ...m.rails.flatMap(s => [s.a, s.b]), ...e.exitPath, ...e.board, ...extra]) {
+    x0 = Math.min(x0, p[0])
+    z0 = Math.min(z0, p[1])
+    x1 = Math.max(x1, p[0])
+    z1 = Math.max(z1, p[1])
+  }
+  return [x0 - 6, z0 - 6, x1 + 6, z1 + 6]
+}
+
+test('flow 开关：给了 flows 只围名单里的；商店（stall）就算在名单里、有迷宫也不围', async () => {
+  const c = await setup()
+  const flows = new Map([['china.carousel', {}], ['europe.venice', {}]])
+  // 硬塞一份迷宫给威尼斯：框架仍跳过
+  const mazes = new Map(c.mazes0)
+  mazes.set('europe.venice', { ...c.mazes0.get('china.carousel'), id: 'europe.venice' })
+  const enc = planEnclosures({ edgeDist: c.ed, extra: c.extra, mazes, attractions: c.attractions, flows })
+  assert.deepEqual([...enc.keys()], ['china.carousel'])
+})
+
+test('riderGeoOf：状态机几何首尾 = 队首闸 / 牌坊 / 上座点 / 下客点 / 出口闸', async () => {
+  const { enc, mazes } = await setup()
+  const e = enc.get('china.carousel')
+  const g = riderGeoOf(e, mazes.get('china.carousel'))
+  const eg = e.gates.find(x => x.kind === 'exit')
+  assert.equal(g.queue, e.queue)
+  assert.equal(g.arch.yaw, mazes.get('china.carousel').arch.yaw)
+  assert.deepEqual(g.board.at(-1), e.load)
+  assert.deepEqual(g.exitPath[0], e.unload)
+  assert.deepEqual(g.exitGate, [eg.x, eg.z])
+})
+
+test('stationBox：运动包络全罩进栏内（惊声尖叫自填包络），包络点从园路走不到', async () => {
+  const c = await setup()
+  const a = c.attractions.find(x => x.id === 'dream.scream')
+  const box = { x: 202.55, z: -67.92, hw: 11.5, hd: 7.8, rot: 5.8905 }
+  const e = planEnclosure(a, c.mazes0.get(a.id), { edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions }, { stationBox: box })
+  assert.ok(e, '没规划出围合')
+  const corners = []
+  const cs = Math.cos(box.rot)
+  const sn = Math.sin(box.rot)
+  // 包络（内缩 0.3 m）边上与内部取点：局部 (u, v) → 世界（MldSite 约定：x = cx + u cos + v sin，z = cz − u sin + v cos）
+  const pts = []
+  for (let u = -box.hw + 0.3; u <= box.hw - 0.3 + 1e-9; u += 1) {
+    for (let v = -box.hd + 0.3; v <= box.hd - 0.3 + 1e-9; v += 1) pts.push([box.x + u * cs + v * sn, box.z - u * sn + v * cs])
+  }
+  for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) corners.push([box.x + u * box.hw * cs + v * box.hd * sn, box.z - u * box.hw * sn + v * box.hd * cs])
+  const site = MLD_SITES[a.site]
+  const reach = flood(boxOf(e, c.mazes.get(a.id), corners), 0.25, obsWith(c, a.id, e), c.ed, site)
+  const leak = pts.filter(p => reach(p) === true)
+  assert.deepEqual(leak.map(p => p.map(v => v.toFixed(1)).join(',')), [], '包络漏在栏外')
+})
+
+test('站台两块不连通（蹦极：塔脚上座 + 岸边码头下客）：出口从码头岸端出到园路，两块都从园路走不进', async () => {
+  const c = await setup()
+  const a = c.attractions.find(x => x.id === 'pacific.bungee')
+  const pier = { x: 100.4, z: 52, hw: 1.1, hd: 3, rot: 0 }
+  const cfg = { stations: [pier], unload: [100.4, 53], exit: [100.3, 58.3] }
+  const e = planEnclosure(a, c.mazes0.get(a.id), { edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions }, cfg)
+  assert.ok(e, '没规划出围合')
+  assert.deepEqual(e.unload, cfg.unload)
+  assert.deepEqual(e.exitPath[0], cfg.unload)
+  const end = e.exitPath.at(-1)
+  assert.ok(c.ed(end[0], end[1]) <= -EXIT_ROAD_IN_M + 0.01, '出口没落到园路')
+  // 出口在码头岸端：下客点到出口闸 ≤ 6 m（走不回塔脚那块）
+  const eg = e.gates.find(g => g.kind === 'exit')
+  assert.ok(Math.hypot(eg.x - cfg.unload[0], eg.z - cfg.unload[1]) < 6, `出口闸离码头 ${Math.hypot(eg.x - cfg.unload[0], eg.z - cfg.unload[1]).toFixed(1)} m`)
+  const site = MLD_SITES[a.site]
+  const reach = flood(boxOf(e, c.mazes.get(a.id)), 0.25, obsWith(c, a.id, e), c.ed, site)
+  for (const p of [e.load, e.unload]) assert.notEqual(reach(p), true, `站台漏 ${p.map(v => v.toFixed(1))}`)
+  // 两块之间是园路：中点从园路走得到（没被一条站台带连起来）
+  const mid = [(e.load[0] + e.unload[0]) / 2, (e.load[1] + e.unload[1]) / 2]
+  assert.notEqual(reach(mid), false, '两块被连成一片')
+})
+
+/** 盒内（内缩 0.3 m）每 1 m 取点：局部 (u, v) → 世界（MldSite 约定：x = cx + u cos + v sin，z = cz − u sin + v cos）。 */
+function boxPts(b) {
+  const cs = Math.cos(b.rot ?? 0)
+  const sn = Math.sin(b.rot ?? 0)
+  const pts = []
+  for (let u = -b.hw + 0.3; u <= b.hw - 0.3 + 1e-9; u += 1) {
+    for (let v = -b.hd + 0.3; v <= b.hd - 0.3 + 1e-9; v += 1) pts.push([b.x + u * cs + v * sn, b.z - u * sn + v * cs])
+  }
+  return pts
+}
+
+test('已开 flow 的项目（park/rides/<id>/flow.ts）按各自配置围死：站台 / 包络 / 额外站台块走不进，牌坊外与出口终点走得到', async () => {
+  const c = await setup()
+  const dir = new URL('../rides/', import.meta.url)
+  const flows = new Map()
+  for (const id of readdirSync(dir)) {
+    if (!existsSync(new URL(`${id}/flow.ts`, dir))) continue
+    flows.set(id, (await import(new URL(`${id}/flow.ts`, dir).href)).default)
+  }
+  assert.ok(flows.has('china.carousel'), '样板木马没开 flow')
+  const enc = planEnclosures({ edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions, flows })
+  const mazes = withEnclosureExits(c.mazes0, enc)
+  const encs = [...enc.values()]
+  const obs = [
+    ...c.extra,
+    ...[...mazes.values()].flatMap(mazeObstacles),
+    ...encs.flatMap(enclosureObstacles),
+    ...encs.flatMap(x => x.gates.filter(g => g.kind === 'exit').map(g => wallBox(g.a, g.b, 0.06, 'test-exit'))),
+  ]
+  const fails = []
+  for (const [id, cfg] of flows) {
+    const a = c.attractions.find(x => x.id === id)
+    if (!a) {
+      fails.push(`${id} 不是乘坐项目 id`)
+      continue
+    }
+    if (a.kind === 'stall') continue
+    const e = enc.get(id)
+    if (!e) {
+      fails.push(`${id} 没规划出围合（没有排队迷宫？）`)
+      continue
+    }
+    const box = cfg.stationBox ?? a.stationBox
+    const inside = [...(box ? boxPts(box) : []), ...(cfg.stations ?? []).flatMap(boxPts)]
+    fails.push(...sealFails(e, mazes.get(id), a, obs, c.ed, inside))
+  }
+  assert.deepEqual(fails, [])
 })
