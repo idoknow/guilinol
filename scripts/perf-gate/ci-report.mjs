@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import {appendFile, readFile, writeFile} from 'node:fs/promises'
+import {join, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+
+const hard = {calls:.05, triangles:.05, geometries:.05, textures:.05, heap:.10}
+const time = ['fps', 'frameP95', 'longFramePct']
+const median = values => [...values].sort((a,b) => a-b)[1]
+
+export function report(base, head) {
+  const rows = []
+  for (const side of [base,head]) {
+    assert.equal(side.length, 3)
+    for (const sample of side) {
+      assert.equal(sample.sha, side[0].sha)
+      for (const field of ['viewport','renderer','seed','browser','durationMs']) assert.deepEqual(sample[field],base[0][field])
+    }
+  }
+  for (const route of ['walk','drive','fly']) {
+    for (const metric of [...Object.keys(hard), ...time]) {
+      const series = [base,head].map(side => side.map(sample => {
+        const data = sample.routes[route]
+        const value = metric in hard && metric !== 'heap' ? data.counts[metric] : data[metric]
+        assert(Number.isFinite(value) && value >= 0, route + '/' + metric)
+        return value
+      }))
+      const [before,after] = series.map(median)
+      const threshold = hard[metric]
+      rows.push({route,metric,base:before,head:after,series, threshold,
+        identical:series.every(values => values.every(v => v === values[0])),
+        fail: threshold !== undefined && after-before > before*threshold})
+    }
+  }
+  return rows
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const dir = process.argv[2]
+  const read = async side => Promise.all([1,2,3].map(async i => JSON.parse(await readFile(join(dir,side+'-'+i+'.json'),'utf8'))))
+  const [base,head] = await Promise.all([read('base'),read('head')])
+  const rows = report(base,head)
+  const lines = ['## 桂林路线性能', '', '| 路线 | 指标 | 基线中位数 | PR 中位数 | 变化 | 判定 | 两侧各三次相同 |','|---|---|---:|---:|---:|---|---|']
+  for (const r of rows) {
+    const delta = r.base ? ((r.head/r.base-1)*100).toFixed(2)+'%' : r.head ? '从零增加' : '0%'
+    lines.push('| '+[r.route,r.metric,r.base.toFixed(3),r.head.toFixed(3),delta,r.threshold === undefined ? '仅报告' : r.fail ? '超限' : '通过',r.identical?'是':'否'].join(' | ')+' |')
+  }
+  for (const route of ['walk','drive','fly']) {
+    const sides = [base,head].map(side => side.map(s => s.routes[route].systems ?? null))
+    if (sides.flat().some(Boolean)) {
+      lines.push('',route+' 分系统三轮读数（仅报告，基线 / PR）','```json',JSON.stringify(sides).replace(/[`<>@]/g,'').slice(0,6000),'```')
+    }
+  }
+  const markdown = lines.join('\n')+'\n'
+  await writeFile(join(dir,'report.md'),markdown)
+  await writeFile(join(dir,'result.json'),JSON.stringify({base:base[0].sha,head:head[0].sha,rows}))
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY,markdown)
+  if (rows.some(r => r.fail)) process.exitCode = 1
+}

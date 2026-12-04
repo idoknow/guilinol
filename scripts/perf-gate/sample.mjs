@@ -8,6 +8,7 @@ import {telemetryPreview} from '../telemetry-preview.mjs'
 
 import {routes, seedRandom, placeWalker, measure, settle, snapshot} from './routes.mjs'
 
+const software = process.env.PERF_RENDERER === 'swiftshader'
 const [dist, output] = process.argv.slice(2)
 assert(dist && output, 'Usage: node scripts/perf-gate/sample.mjs DIST OUTPUT.json')
 const server = await preview({configFile: false, plugins: [telemetryPreview], build: {outDir: resolve(dist)},
@@ -16,8 +17,10 @@ const url = 'http://127.0.0.1:' + server.httpServer.address().port
 let browser
 try {
   const build = await (await fetch(url + '/version.json')).json()
-  browser = await chromium.launch({channel: 'chrome', headless: false, chromiumSandbox: true, args: ['--use-angle=metal', '--enable-precise-memory-info']})
-  const report = {sha: build.sha, browser: browser.version(), viewport: {width: 1280, height: 720}, seed: 926, durationMs: 30000, routes: {}}
+  browser = await chromium.launch(software
+    ? {headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info']}
+    : {channel: 'chrome', headless: false, chromiumSandbox: true, args: ['--use-angle=metal', '--enable-precise-memory-info']})
+  const report = {sha: build.sha, browser: browser.version(), viewport: software ? {width: 640, height: 360} : {width: 1280, height: 720}, seed: 926, durationMs: 30000, routes: {}}
   for (const route of routes) {
     const context = await browser.newContext({viewport: report.viewport, deviceScaleFactor: 1, serviceWorkers: 'block'})
     await context.addInitScript(seedRandom, report.seed)
@@ -43,8 +46,7 @@ try {
       const gl = document.createElement('canvas').getContext('webgl2')
       return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)
     })
-    assert.match(report.renderer, /Metal/i)
-    assert.doesNotMatch(report.renderer, /swiftshader|llvmpipe|software/i)
+    assert.match(report.renderer, software ? /swiftshader/i : /Metal/i)
     if (route.id !== 'fly') {
       await page.evaluate(settle, {ground: true, spawn: true})
       await page.evaluate(placeWalker, route)

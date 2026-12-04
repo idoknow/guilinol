@@ -61,6 +61,12 @@ export async function measure({id, durationMs}) {
     return afterRender.apply(this, args)
   }
   let calls = 0, triangles = 0
+  await raf()
+  window.__glPerf.resetFrame()
+  await raf()
+  const draws = window.__glPerf.readFrame()
+  const counts = {calls: draws.totalCalls, triangles: draws.totalTriangles,
+    geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures}
   viewer.trafficProbe?.startRoute?.()
   const start = await raf()
   let last = start
@@ -89,7 +95,7 @@ export async function measure({id, durationMs}) {
   frames.sort((a,b) => a-b)
   const n = frames.length
   return {fps: n * 1000 / (last - start), frameP95: frames[Math.ceil(n * .95)-1],
-    windows, firstMs: viewer.stats.firstMs, playableMs: window.routePlayableMs,
+    counts, windows, firstMs: viewer.stats.firstMs, playableMs: window.routePlayableMs,
     before, after: window.routeSnapshot(), frameCount: n, longFramePct: 100 * frames.filter(ms => ms > 50).length/n, calls: calls/n, triangles: triangles/n,
     distance: position().distanceTo(origin), start: origin.toArray(), end: position().toArray(),
     systems: window.__glolPerf?.systems?.()}

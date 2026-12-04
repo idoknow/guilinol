@@ -9,45 +9,29 @@
 
 每条路线在清空站点数据的新页面中运行。种子为 926，游戏时间为 17:00，采样 30 秒。十字街从东南侧步行，解放桥西侧从停放的轿车开始驾驶并开启街面交通，飞行从 overview 预设向前。记录实际起终点，起终点距离不超过 1 米或没有绘制会使测量失败。路线定义见 `scripts/perf-gate/routes.mjs`。
 
-## 在 Mac 上比较两个构建
+## GitHub Actions 门禁
 
-准备对应 main 和 PR SHA 的两个完整 dist，使用同一份开发世界和同一版浏览器模块。测量工具放在受信任的检出目录，两侧都使用这一份工具。安装项目依赖和 Chrome，保持电源、显示器刷新率、浏览器版本一致，暂停其他 GPU 工作。
+每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，以同一份公开 QA 桩和固定开发世界分别构建。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
 
-```sh
-node scripts/perf-gate/sample.mjs ../main/dist main.json
-node scripts/perf-gate/sample.mjs ../pr/dist pr.json
-node scripts/perf-gate/compare.mjs main.json pr.json > report.md
-```
+Chromium 使用 SwiftShader、640×360、中档画质、480 米加载半径和 DPR 1。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告逐项标记三轮原始值是否完全相同。
 
-桌面模式要求 Chrome 实际返回 Metal renderer，固定 1280×720 CSS 像素、DPR 1、中档画质及 480 米加载半径。单机公交时钟从固定时刻起算，帧耗时仍取浏览器实际时间。等待场景静止时的地形与树木加载完成、地形、树木和地标的待加载与进行中队列均为空，交通车辆与行人的生成数稳定，再从第一帧输入开始计时。fps 是实测帧数除以时间，frameP95 单位为 ms，longFramePct 是超过 50 ms 的帧数占采样总帧数的百分比。calls 和 triangles 是包括离屏绘制的逐帧平均值，heap 是路线结束后强制 GC 的 JS 堆用量（MiB）。分系统读数取自可选的 `window.__glolPerf.systems()`。
+| 指标 | 相比基线允许增长 | 用途 |
+|---|---:|---|
+| draw calls、三角形、geometries、textures | 5% | 超出则 job 失败 |
+| JS 堆 | 10% | 超出则 job 失败 |
+| fps、frameP95、长帧占比、可用的分系统耗时 | — | 报告相对表现 |
 
-fps 下降超过 10%、frameP95 / longFramePct / heap 增加超过 10%、calls / triangles 增加超过 5% 都会返回退出码 1。基线为零时任何正增长都会标出。桌面绝对预算采用 [帧预算表](perf-budget.md) C 档。watcher 对每条地面路线汇总三轮共九个 10 秒窗口，按预算所列分位判定。绘制量与贴图数使用窗口末帧 three.js 读数，GPU 用缓冲区和贴图分配量估算，JS 堆取窗口末值。首帧和 playable 使用直接进入路线页面后的实际加载事件。飞行仅做相对比较。
+基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。启用回帖需先将该工作流合入默认分支。
 
-对同一个 dist 独立执行三次 sample，将三个文件传给下列命令。逐路线、逐指标检验 `(max−min)/min < 5%`，三个零的波动为零。
+## 每周校准（可选）
 
-```sh
-node scripts/perf-gate/stability.mjs run1.json run2.json run3.json
-```
-
-## 在 Mac 上生成 PR 报告
-
-在受信任的工具检出目录运行。先用 `npm ci` 安装依赖，并用 `npm run world:dev` 准备固定世界。命令默认一次扫描所有以 main 为目标的 open PR，也可指定单个 PR。Mac 需要 Chrome、已登录的 gh CLI 和可用的 Docker 构建环境。
+在接电源的 Mac 上保留相同的开发世界和 Chrome，用 Metal 实测每条路线的帧耗时。准备带公开 QA 桩的 dist，执行以下命令并保存原始 JSON。
 
 ```sh
-node scripts/perf-gate/watch.mjs --pr 841 --output ../perf-reports
+node scripts/perf-gate/sample.mjs dist mac-metal.json
 ```
 
-脚本通过组织成员 API 验证作者身份，依次测量 main 和 PR，每侧独立跑三轮。每项取中位数做对比，同时标出原始三轮波动达到 5% 的指标。每个 PR head SHA 只由同一报告账号回贴一次，表中注明采样时取得的 main SHA。每轮 JSON 保留路线起终点及开始、结束时的 tile 数、生成与可见人车数、可见性标志开启的 mesh 数。渲染器仍会对这些 mesh 做视锥裁剪。
-
-两个构建默认使用工具目录里同一套 `qa-stubs/`，只提供单机浏览器公开接线点所需的空接口和数据。新版本可在加载队列清空后按种子重新生成所在交通分区，从相同的模拟时刻开始采样。旧版本沿用原来的交通生成接口，报告保留两侧实际人车数。已有同协议的可信构建时，可传 `--dist-cache <目录>`，每份 dist 放在以完整 SHA 命名的子目录。脚本核对版本后仍会执行六轮实测。
-
-## 怎么读 PR 报告
-
-先核对报告中的 main SHA、PR SHA、GPU、Chrome 版本和视口，再按路线查看每个指标的 main 值、PR 值、百分比变化和判定。比如驾驶路线的 calls 从每帧 300 次升至 318 次，增长 6%，超过 5% 阈值；升至 315 次刚好达到阈值，相对判定通过。若该路线另有每帧 310 次的绝对预算，315 次仍会判为超限。
-
-“超限”表示该行至少触发一项判定。先用同一构建重复三次，区分测量波动与代码回归。若脚本中途失败，终端会显示失败的 PR 与步骤。当前只通过 PR 评论报告；定时触发与合并策略另行确定。
-
-## 每周安卓与 iPhone 抽检
+### 安卓与 iPhone 抽检
 
 每周用同一台安卓和同一台 iPhone、同一个 main dist、横屏、相同刷新率与电源条件。在基准机上准备带采集入口的副本：
 
