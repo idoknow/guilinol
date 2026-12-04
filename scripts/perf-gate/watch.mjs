@@ -7,6 +7,8 @@ import {fileURLToPath, pathToFileURL} from 'node:url'
 import {parseArgs} from 'node:util'
 import {compare, limits, markdown} from './compare.mjs'
 
+import {desktopBudget, budgetMarkdown} from './budget.mjs'
+
 const repository = 'idoknow/guilinol'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const run = (cmd, args, options = {}) => execFileSync(cmd, args, {cwd: root, encoding: 'utf8', ...options})
@@ -87,7 +89,8 @@ async function processPr(number, login, directory, distCache) {
   catch (error) { if (error.code !== 'ENOENT') throw error }
   const [base, head] = results
   const rows = compare(base.summary, head.summary, budgets)
-  const lines = [tag, markdown(base.summary, head.summary, rows), '', '每侧三次取中位数，单路线每次 30 秒。']
+  const absolute = desktopBudget(head.runs)
+  const lines = [tag, rows.every(row => row.pass) && absolute.every(row => row.pass) ? '相对与绝对预算通过' : '**性能预算超限或缺少读数**', markdown(base.summary, head.summary, rows), '', '每侧三次取中位数，单路线每次 30 秒。', '', budgetMarkdown(absolute)]
   for (const [index, side] of ['main', 'PR'].entries()) {
     const {runs, noisy} = results[index]
     lines.push('', side + ' 三跑波动 ≥5% 的指标：' + (noisy.join('、') || '无'))

@@ -46,6 +46,7 @@ try {
     assert.match(report.renderer, /Metal/i)
     assert.doesNotMatch(report.renderer, /swiftshader|llvmpipe|software/i)
     if (route.id !== 'fly') {
+      await page.evaluate(settle, {ground: true, spawn: true})
       await page.evaluate(placeWalker, route)
     }
     await page.waitForFunction(() => !document.querySelector('.ld-veil.in') && window.viewer.stats.loaded > 0, null, {timeout: 90000})
@@ -54,7 +55,7 @@ try {
       await page.waitForFunction(() => window.viewer.walk.vehicle === 'car', null, {timeout: 15000})
       await page.waitForFunction(() => window.viewer.trafficProbe?.loads?.length, null, {timeout: 30000})
     }
-    await page.evaluate(settle)
+    await page.evaluate(settle, {ground: route.id !== 'fly'})
     const cdp = await context.newCDPSession(page)
     await cdp.send('HeapProfiler.collectGarbage')
     report.routes[route.id] = await page.evaluate(measure, {id: route.id, durationMs: report.durationMs})

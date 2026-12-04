@@ -21,7 +21,7 @@ node scripts/perf-gate/compare.mjs main.json pr.json > report.md
 
 桌面模式要求 Chrome 实际返回 Metal renderer，固定 1280×720 CSS 像素、DPR 1、中档画质及 480 米加载半径。单机公交时钟从固定时刻起算，帧耗时仍取浏览器实际时间。等待场景静止时的地形与树木加载完成、地形、树木和地标的待加载与进行中队列均为空，交通车辆与行人的生成数稳定，再从第一帧输入开始计时。fps 是实测帧数除以时间，frameP95 单位为 ms，longFramePct 是超过 50 ms 的帧数占采样总帧数的百分比。calls 和 triangles 是包括离屏绘制的逐帧平均值，heap 是路线结束后强制 GC 的 JS 堆用量（MiB）。分系统读数取自可选的 `window.__glolPerf.systems()`。
 
-fps 下降超过 10%、frameP95 / longFramePct / heap 增加超过 10%、calls / triangles 增加超过 5% 都会返回退出码 1。基线为零时任何正增长都会标出。IDOK-925 的桌面预算确认后，将已确认的值按路线与指标写入 `docs/perf/desktop-budget.json`，例如结构为 `{"walk":{"frameP95":…},"drive":{…},"fly":{…}}`。fps 是下限，其他指标是上限。比较脚本的第三个参数接受相同格式。
+fps 下降超过 10%、frameP95 / longFramePct / heap 增加超过 10%、calls / triangles 增加超过 5% 都会返回退出码 1。基线为零时任何正增长都会标出。桌面绝对预算采用 [帧预算表](perf-budget.md) C 档。watcher 对每条地面路线汇总三轮共九个 10 秒窗口，按预算所列分位判定。绘制量与贴图数使用窗口末帧 three.js 读数，GPU 用缓冲区和贴图分配量估算，JS 堆取窗口末值。首帧和 playable 使用直接进入路线页面后的实际加载事件。飞行仅做相对比较。
 
 对同一个 dist 独立执行三次 sample，将三个文件传给下列命令。逐路线、逐指标检验 `(max−min)/min < 5%`，三个零的波动为零。
 

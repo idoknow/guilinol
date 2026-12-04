@@ -36,13 +36,16 @@ async function runOnDevice(routes, sha) {
     }
   }
   await wait(() => window.viewer?.stats.firstMs && (route.id === 'fly' || window.viewer.walk?.active))
-  if (route.id !== 'fly') await placeWalker(route)
+  if (route.id !== 'fly') {
+    await settle({ground:true, spawn:true})
+    await placeWalker(route)
+  }
   await wait(() => !document.querySelector('.ld-veil.in') && window.viewer.stats.loaded > 0)
   if (route.id === 'drive') {
     for (const type of ['keydown', 'keyup']) window.dispatchEvent(new KeyboardEvent(type, {code: 'KeyF', key: 'f'}))
     await wait(() => window.viewer.walk.vehicle === 'car' && window.viewer.trafficProbe?.loads?.length)
   }
-  await settle()
+  await settle({ground: route.id !== 'fly'})
   const result = await measure({id: route.id, durationMs: 30000})
   if (result.distance <= 1 || result.calls <= 0) throw Error('Route did not move or draw: ' + route.id)
   result.heap = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null
