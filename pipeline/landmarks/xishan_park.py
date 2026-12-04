@@ -8,7 +8,7 @@ import numpy as np
 from shapely.geometry import LineString, Point
 import trimesh
 
-from park_roof import add_parts, block, hip_roof
+from park_roof import add_parts, block
 from world_surface import Surface
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -25,18 +25,33 @@ def entrance(surface, datum, level):
     turn = trimesh.transformations.rotation_matrix(yaw,[0,1,0])
     stone, wood = [], []
     for side in (-1,1):
-        for cross, forward, width, depth, top in [(4.3,0,.65,.65,4.4),(5.0,2.9,1.05,1.25,.63)]:
+        for cross, forward, width, depth, top in [(4.3,0,.65,.65,4.4),(5.0,2.9,.98,1.15,.8)]:
             local = np.array([side*cross,0,forward]); world = (turn[:3,:3]@local)[::2]+GATE
             foot = surface.sample(*world)[0]-datum-.08
+            if forward: top += foot+.08
             part = block((local[0],(foot+top)/2,forward),(width,top-foot,depth))
             (wood if forward==0 else stone).append(part)
-        for dy, dz, scales in [(1.11,2.85,(.40,.55,.43)),(1.61,3.04,(.39,.38,.36)),(1.57,3.35,(.23,.17,.19))]:
+        stone.append(block((side*5,top-.05,2.9),(1.06,.10,1.23)))
+        for dx,dy,dz,scales in [(0,.25,2.76,(.24,.25,.30)),(0,.4,2.95,(.20,.30,.19)),
+            (0,.61,3.02,(.25,.20,.19)),(0,.58,3.17,(.14,.09,.12)),
+            (-.14,.15,3.08,(.075,.17,.09)),(.14,.15,3.08,(.075,.17,.09)),
+            (-.14,.04,3.16,(.09,.055,.13)),(.14,.04,3.16,(.09,.055,.13))]:
             lion = trimesh.creation.icosphere(subdivisions=1 if level<2 else 0)
-            lion.apply_scale(scales); lion.apply_translation((side*5,dy,dz)); stone.append(lion)
+            lion.apply_scale(scales); lion.apply_translation((side*5+dx,top+dy,dz)); stone.append(lion)
     wood.append(block((0,4.45,0),(9.7,.58,.88)))
-    roof = hip_roof(11.8,3.8,1.22,4.76)
-    for mesh in [*stone,*wood,roof]: mesh.apply_transform(turn)
-    return {'lion_stone':stone,'gate_timber':wood,'grey_tile':[roof]}
+    for side in (-1,1):
+        wood.append(block((side*4.3,4.56,0),(.54,.30,2.36)))
+        vertices=[(side*4.3+offset,y,z) for offset in (-.21,.21)
+                  for z,y in [(-1.18,4.68),(1.18,4.68),(1.18,5.25),(0,6.14),(-1.18,5.25)]]
+        wood.append(trimesh.convex.convex_hull(vertices))
+    roofs=[]
+    for side in (-1,1):
+        slope=block((0,0,0),(11.10,.16,np.hypot(1.88,1.43)))
+        slope.apply_transform(trimesh.transformations.rotation_matrix(side*np.arctan2(1.43,1.88),[1,0,0]))
+        slope.apply_translation((0,5.43,side*.94)); roofs.append(slope)
+    roofs.append(block((0,6.18,0),(11.16,.23,.22)))
+    for mesh in [*stone,*wood,*roofs]: mesh.apply_transform(turn)
+    return {'lion_stone':stone,'gate_timber':wood,'roof_tile':roofs}
 
 
 def bridge(surface, origin, level):
@@ -106,7 +121,7 @@ def cliff(surface,origin,level):
 def build(out):
     scene=trimesh.Scene(); surface=Surface(); datum=surface.sample(*GATE)[0]
     origin=np.array([GATE[0],datum,GATE[1]])
-    colors=dict(lion_stone=(167,163,151),gate_timber=(111,83,69),grey_tile=(76,77,78),
+    colors=dict(lion_stone=(167,163,151),gate_timber=(111,83,69),roof_tile=(76,77,78),
                 bridge_stone=(161,158,149),limestone_cliff=(146,141,130))
     for level in range(3):
         group=f'lod{level}'; scene.graph.update(frame_to=group,frame_from=scene.graph.base_frame)
