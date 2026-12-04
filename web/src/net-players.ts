@@ -92,17 +92,16 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     let track=tracks.get(p.id);if(!track)tracks.set(p.id,track=createTrack())
     track.push(performance.now(),{x:p.bx,y:p.y+(p.vo??0),z:p.bz,yaw:p.byaw})
   }
-  function syncVehicles(dt:number,drawTick:number|undefined){
+  function syncVehicles(dt:number,anyTick:number|undefined,drawTicks:Map<string,number>){
     const now=performance.now();crews.clear()
     for(const [id,track] of tracks){
       const p=records.get(id);if(!p)continue
       let v=poses.get(id);const fresh=!v;if(!v)poses.set(id,v={x:p.bx,y:p.y,z:p.bz,yaw:p.byaw,pitch:0,lean:0,speed:0})
       const {x,y,z}=v
-      // 载具位姿优先取人物的同一次采样：车和人共用一个播放头就不会错开。
-      // 兜底路径也必须落到同一个 drawTick 上——载具自己的 createTrack 用的是
-      // performance.now() 那一套延迟，两条轴相差 100ms 起（抖动时可到 500ms），
-      // 一旦这一帧 buffer 为空就整段跳到另一条时间轴再跳回来。
+      // 载具位姿优先取这个人的同一次采样：车和人用的是同一个播放头，
+      // 不可能落在不同时间线上。兜底路径换算到同一条时间轴，避免两条轴的延迟差。
       const buffer=buffers.get(id)
+      const drawTick=drawTicks.get(id)??anyTick
       const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
       if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
       // 兜底时把 drawTick 换算成载具轨道自己的时间轴（毫秒），人车仍在同一刻
@@ -149,9 +148,20 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       for(const id of visible.keys())if(!nearest.has(id))hide(id)
       for(const id of nearest)if(!visible.has(id))show(records.get(id)!)
     }
-    // 全场先推进一次播放头，所有人物与载具都用这同一个 tick 绘制。
-    const drawTick=clock.advance(performance.now())
-    syncVehicles(dt,drawTick)
+    // 时钟只提供「服务端此刻」，每个角色自己推进播放头：近处 20Hz 与外圈 5Hz
+    // 需要的延迟不同，共用一个播放头会让慢流永远来不及拿到下一个样本，
+    // 只能在最后一格上硬外推——那就是外圈玩家的频闪。
+    const frameTime=performance.now()
+    const estimate=clock.estimate(frameTime)
+    const jitterTicks=clock.jitterTicks()
+    const drawTicks=new Map<string,number>()
+    for(const [id,buffer] of buffers){
+      const t=buffer.advance(frameTime,estimate,jitterTicks)
+      if(t!==undefined)drawTicks.set(id,t)
+    }
+    // 载具同步需要一个参考时刻；没有载具时无用，取第一个可用的即可。
+    const anyTick=drawTicks.size?drawTicks.values().next().value:undefined
+    syncVehicles(dt,anyTick,drawTicks)
     camera.updateWorldMatrix(true,false)
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const enabled=emotesEnabled()
@@ -161,8 +171,11 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     for(const [id,view] of visible){const player=records.get(id)!,pos=view.root.position
       // 有 tick 的人在时间轴上取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
       // 所以网络抖动不会变成画面抖动。没有 tick 的旧服务端退回指数平滑。
+      // 每个人用自己那条流的播放头取值：位置由「这个包代表哪一刻」决定，
+      // 与何时到达无关，所以网络抖动不会变成画面抖动。
       const buffer=buffers.get(id)
-      const sampled=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
+      const ownTick=drawTicks.get(id)
+      const sampled=buffer&&ownTick!==undefined?buffer.at(ownTick,smoothPoint):null
       if(sampled){
         pos.set(sampled.x,sampled.y,sampled.z)
         const angle=sampled.yaw-view.root.rotation.y
@@ -280,7 +293,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 否则会先用一阵「不知道哪一刻」的位置，表现为入场瞬间的抖动。
       if(typeof player.k==='number'){
         clock.receive(player.k,performance.now())
-        poseBuffer(player.id).receive(player.k,{x:player.x,y:player.y,z:player.z,yaw:player.yaw,v:player.v,bx:player.bx,bz:player.bz,byaw:player.byaw,vo:player.vo,riding:!!kindOf(player)})
+        poseBuffer(player.id).receive(player.k,{x:player.x,y:player.y,z:player.z,yaw:player.yaw,v:player.v,bx:player.bx,bz:player.bz,byaw:player.byaw,vo:player.vo,riding:!!kindOf(player)},performance.now())
       }},
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
@@ -300,7 +313,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
           x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v,
           bx:pose.bx,bz:pose.bz,byaw:pose.byaw,vo:pose.vo,
           riding:!!kindOf(pose as unknown as Player),
-        })
+        },performance.now())
       }
       if(player.sd!==undefined && pose.sd!==undefined && player.sd!==pose.sd){
         const view=visible.get(id)

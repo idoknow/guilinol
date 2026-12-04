@@ -41,9 +41,9 @@ test('协议字段 k 能直接被共享时钟 + 缓冲消费', () => {
   for (const p of packets) {
     assert.equal(typeof p.k, 'number', '服务端必须给位置包带 k')
     clock.receive(p.k, p.k * TICK_MS)
-    buffer.receive(p.k, {x: p.x, y: p.y, z: p.z, yaw: p.yaw, v: p.v})
+    buffer.receive(p.k, {x: p.x, y: p.y, z: p.z, yaw: p.yaw, v: p.v}, p.k * TICK_MS)
   }
-  const tick = clock.advance(2000)
+  const tick = buffer.advance(2000, clock.estimate(2000), clock.jitterTicks())
   const s = buffer.at(tick)
   assert.ok(s, '有样本时必须能取值')
   // 播放头落后最新 tick 若干格，位置在轨迹内且在推进
@@ -70,11 +70,11 @@ test('同样的到达抖动，画面抖动幅度显著小于原始位置', () =>
       const p = packets[next]
       latest = p.x
       clock.receive(p.k, now)
-      buffer.receive(p.k, {x: p.x, y: p.y, z: p.z, yaw: p.yaw, v: p.v})
+      buffer.receive(p.k, {x: p.x, y: p.y, z: p.z, yaw: p.yaw, v: p.v}, p.k * TICK_MS)
       next++
     }
     raw.push(latest)
-    const tick = clock.advance(now)
+    const tick = buffer.advance(now, clock.estimate(now), clock.jitterTicks())
     const s = tick === undefined ? null : buffer.at(tick)
     smooth.push(s ? s.x : latest)
   }
@@ -94,12 +94,12 @@ test('远端降频（5Hz）时仍能插出中间帧，不会一格一格跳', ()
   // 200ms 一个包（AOI 外圈就是 5Hz）
   for (let tick = 0; tick <= 100; tick += 4) {
     clock.receive(tick, tick * TICK_MS)
-    buffer.receive(tick, {x: tick * 0.25, y: 0, z: 0, yaw: 0, v: 5})
+    buffer.receive(tick, {x: tick * 0.25, y: 0, z: 0, yaw: 0, v: 5}, tick * TICK_MS)
   }
   const xs = []
   for (let f = 0; f < 60; f++) {
     const now = 100 * TICK_MS + f * (1000 / 60)
-    const tick = clock.advance(now)
+    const tick = buffer.advance(now, clock.estimate(now), clock.jitterTicks())
     const s = tick === undefined ? null : buffer.at(tick)
     if (s) xs.push(s.x)
   }
