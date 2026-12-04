@@ -5,7 +5,10 @@ repo=$1
 sha=$2
 out=$3
 [[ $sha =~ ^[0-9a-f]{40}$ ]]
-: "${GLOL_PERF_QA_MODULES:?set to browser QA inputs approved for public PR builds}"
+stub_dir="$(cd "$(dirname "$0")/qa-stubs" && pwd -P)"
+: "${GLOL_PERF_QA_MODULES:=$stub_dir}"
+# Only the fixed, public fixture may be given to a PR-controlled build.
+[[ "$(cd "$GLOL_PERF_QA_MODULES" && pwd -P)" == "$stub_dir" ]]
 : "${GLOL_PERF_WORLD:?set to the installed, pinned development world directory}"
 image=node:22-bookworm
 volume=$(docker volume create)

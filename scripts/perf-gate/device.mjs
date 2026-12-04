@@ -22,7 +22,7 @@ async function runOnDevice(routes, sha) {
   const index = Number(new URLSearchParams(location.search).get('route'))
   const route = routes[index]
   const storageKey = 'route-perf-' + sha
-  const navigate = i => location.assign('/?verify&flow=0&time=17&' + routes[i].query + '&route=' + i)
+  const navigate = i => location.assign('/?verify&perfSeed=926&flow=0&time=17&' + routes[i].query + '&route=' + i)
   if (!new URLSearchParams(location.search).has('route')) {
     sessionStorage.removeItem(storageKey)
     navigate(0)
@@ -43,7 +43,7 @@ async function runOnDevice(routes, sha) {
     await wait(() => window.viewer.walk.vehicle === 'car' && window.viewer.trafficProbe?.loads?.length)
   }
   await settle()
-  const result = await measure({id: route.id, durationMs: 10000})
+  const result = await measure({id: route.id, durationMs: 30000})
   if (result.distance <= 1 || result.calls <= 0) throw Error('Route did not move or draw: ' + route.id)
   result.heap = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null
   const report = JSON.parse(sessionStorage.getItem(storageKey) || '{}')
@@ -51,7 +51,7 @@ async function runOnDevice(routes, sha) {
   sessionStorage.setItem(storageKey, JSON.stringify(report))
   if (index + 1 < routes.length) return navigate(index + 1)
   const data = {sha, date: new Date().toISOString(), browser: navigator.userAgent,
-    viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, seed: 926, durationMs: 10000, routes: report}
+    viewport: [innerWidth, innerHeight], dpr: devicePixelRatio, seed: 926, durationMs: 30000, routes: report}
   const link = document.createElement('a')
   link.textContent = '保存三条路线的真机测量结果'
   link.download = 'route-perf-' + data.date.slice(0,10) + '.json'
@@ -59,7 +59,7 @@ async function runOnDevice(routes, sha) {
   document.body.replaceChildren(link)
   link.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:white;color:black;padding:2em'
 }
-const script = [glHookScript, seedRandom, placeWalker, settle, measure, runOnDevice].join('\n')
-await writeFile(join(destination, 'route-device.js'), script + '\nglHookScript(); seedRandom(926);\n' +
+const script = [glHookScript, seedRandom, placeWalker, settle, snapshot, measure, runOnDevice].join('\n')
+await writeFile(join(destination, 'route-device.js'), script + '\nwindow.routeSnapshot = snapshot; glHookScript(); seedRandom(926);\n' +
   'window.addEventListener("load", () => runOnDevice(' + JSON.stringify(routes) + ',' + JSON.stringify(sha) +
   ').catch(error => {document.body.innerText = String(error)}))')

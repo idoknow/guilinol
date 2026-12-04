@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {pathToFileURL} from 'node:url'
 import {readFile} from 'node:fs/promises'
 
-export const limits = {fps: -.1, frameP95: .1, longFrames: .1, calls: .05, triangles: .05, heap: .1}
+export const limits = {fps: -.1, frameP95: .1, longFramePct: .1, calls: .05, triangles: .05, heap: .1}
 export function compare(base, head, budgets = {}) {
   for (const key of ['viewport', 'seed', 'renderer', 'browser', 'durationMs']) {
     assert.deepEqual(base[key], head[key], 'Different measurement conditions: ' + key)
@@ -28,7 +28,7 @@ export function markdown(base, head, rows) {
   // Treat optional browser diagnostics as data when embedding them in a PR comment.
   const systemTimes = value => JSON.stringify(value ?? null).replace(/[`@<>]/g,
     ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0')).slice(0, 4000)
-  const units = {frameP95: 'frameP95 (ms)', heap: 'heap (MiB)'}
+  const units = {longFramePct: '长帧占比 (%)', frameP95: 'frameP95 (ms)', heap: 'heap (MiB)'}
   const failed = rows.filter(row => !row.pass).length
   const lines = ['## 桂林路线性能对比', '', failed ? '**超限 ' + failed + ' 项**' : '**全部通过**', '', 'main `' + base.sha + '` → PR `' + head.sha + '`',
     '', base.renderer + ' · Chrome ' + base.browser + ' · ' + base.viewport.width + '×' + base.viewport.height,

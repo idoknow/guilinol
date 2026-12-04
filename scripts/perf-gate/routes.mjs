@@ -22,13 +22,28 @@ export async function placeWalker(route) {
   if (!await walkTo(x, z, heading, 'perf-route')) throw Error('Could not place walker')
 }
 
+export function snapshot() {
+  const {stream, trafficProbe} = window.viewer
+  let visibleMeshes = 0
+  stream.scene.traverseVisible(object => { if (object.isMesh) visibleMeshes++ })
+  return {
+    tiles: stream.loaded.size, queued: stream.queuedTiles, pending: stream.pending.size,
+    forestQueued: stream.forest.queue.length, forestPending: stream.forest.pending.size,
+    cars: trafficProbe?.motorLanes?.length ?? 0, pedestrians: trafficProbe?.pedestriansDetail?.length ?? 0,
+    visibleCars: trafficProbe?.motors ?? 0, visiblePeople: trafficProbe?.pedestrians ?? 0, visibleMeshes,
+    trafficCell: trafficProbe?.loads?.at(-1)?.key ?? null,
+  }
+}
+
 export async function measure({id, durationMs}) {
   const viewer = window.viewer
   const position = () => (id === 'fly' ? viewer.camera : viewer.walk).position.clone()
+  const before = window.routeSnapshot()
   const origin = position()
   const raf = () => new Promise(requestAnimationFrame)
   const frames = []
   let calls = 0, triangles = 0
+  viewer.trafficProbe?.startRoute?.()
   const start = await raf()
   let last = start
   window.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyW', key: 'w'}))
@@ -45,7 +60,7 @@ export async function measure({id, durationMs}) {
   frames.sort((a,b) => a-b)
   const n = frames.length
   return {fps: n * 1000 / (last - start), frameP95: frames[Math.ceil(n * .95)-1],
-    longFrames: frames.filter(ms => ms > 50).length, calls: calls/n, triangles: triangles/n,
+    before, after: window.routeSnapshot(), frameCount: n, longFramePct: 100 * frames.filter(ms => ms > 50).length/n, calls: calls/n, triangles: triangles/n,
     distance: position().distanceTo(origin), start: origin.toArray(), end: position().toArray(),
     systems: window.__glolPerf?.systems?.()}
 }
@@ -54,14 +69,24 @@ export async function measure({id, durationMs}) {
 export async function settle() {
   const start = performance.now()
   let idleSince = start
+  let samePopulationSince = start
   let previous
-  while (performance.now() - start < 60000) {
-    const {stats, stream} = window.viewer
-    const state = [stats.loaded, stats.geometries, stats.textures, stream.forest.loaded.size].join('/')
-    if (state !== previous || stats.pending || stream.forest.pending.size) idleSince = performance.now()
-    previous = state
-    if (performance.now() - start > 5000 && performance.now() - idleSince > 2000) return
+  let prepared = false
+  while (performance.now() - start < 90000) {
+    const {stream, trafficProbe} = window.viewer
+    const now = performance.now()
+    const busy = stream.queuedTiles || stream.pending.size || stream.forest.queue.length || stream.forest.pending.size
+    if (busy) idleSince = now
+    const population = [trafficProbe?.motorLanes?.length, trafficProbe?.pedestriansDetail?.length].join('/')
+    if (population !== previous) samePopulationSince = now
+    previous = population
+    if (now - start > 5000 && now - idleSince >= 2000) {
+      if (!prepared && trafficProbe?.prepareRoute && trafficProbe.loads?.length) {
+        trafficProbe.prepareRoute()
+        prepared = true
+      } else if ((!prepared || trafficProbe.routeReady) && now - samePopulationSince >= 400) return
+    }
     await new Promise(done => setTimeout(done, 200))
   }
-  throw Error('World streaming did not settle before sampling')
+  throw Error('Scene did not settle: ' + JSON.stringify(window.routeSnapshot()))
 }

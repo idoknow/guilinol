@@ -6,7 +6,7 @@ import {preview} from 'vite'
 import {glHookScript} from '../gl-perf.mjs'
 import {telemetryPreview} from '../telemetry-preview.mjs'
 
-import {routes, seedRandom, placeWalker, measure, settle} from './routes.mjs'
+import {routes, seedRandom, placeWalker, measure, settle, snapshot} from './routes.mjs'
 
 const [dist, output] = process.argv.slice(2)
 assert(dist && output, 'Usage: node scripts/perf-gate/sample.mjs DIST OUTPUT.json')
@@ -16,22 +16,24 @@ const url = 'http://127.0.0.1:' + server.httpServer.address().port
 let browser
 try {
   const build = await (await fetch(url + '/version.json')).json()
-  browser = await chromium.launch({channel: 'chrome', headless: false, args: ['--use-angle=metal', '--enable-precise-memory-info']})
-  const report = {sha: build.sha, browser: browser.version(), viewport: {width: 1280, height: 720}, seed: 926, durationMs: 10000, routes: {}}
+  browser = await chromium.launch({channel: 'chrome', headless: false, chromiumSandbox: true, args: ['--use-angle=metal', '--enable-precise-memory-info']})
+  const report = {sha: build.sha, browser: browser.version(), viewport: {width: 1280, height: 720}, seed: 926, durationMs: 30000, routes: {}}
   for (const route of routes) {
     const context = await browser.newContext({viewport: report.viewport, deviceScaleFactor: 1, serviceWorkers: 'block'})
     await context.addInitScript(seedRandom, report.seed)
     await context.addInitScript(glHookScript)
+    await context.routeWebSocket('**/*', socket => socket.close())
     await context.route('**/*', route => {
       const resource = new URL(route.request().url())
       return resource.origin === url || ['blob:', 'data:'].includes(resource.protocol)
         ? route.continue() : route.abort()
     })
     const page = await context.newPage()
+    await context.addInitScript({content: "window.routeSnapshot = " + snapshot.toString()})
     const errors = []
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     console.log('Loading', route.id)
-    await page.goto(url + '/?verify&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
+    await page.goto(url + '/?verify&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
     await page.waitForFunction(id => window.viewer?.stats.firstMs && (id === 'fly' || window.viewer.walk?.active), route.id, {timeout: 90000}).catch(async error => {
       console.error(await page.locator('body').innerText({timeout: 3000}).then(text => text.slice(-1200)))
       throw error

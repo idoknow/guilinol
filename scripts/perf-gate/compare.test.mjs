@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {compare} from './compare.mjs'
 
-const metrics = {fps: 60, frameP95: 20, longFrames: 0, calls: 500, triangles: 80000, heap: 120}
+const metrics = {fps: 60, frameP95: 20, longFramePct: 0, calls: 500, triangles: 80000, heap: 120}
 const base = {viewport: {width: 1280, height: 720}, renderer: 'Metal', browser: 'Chrome', durationMs: 10000,
   seed: 926, routes: {walk: metrics, drive: metrics, fly: metrics}}
 
@@ -16,9 +16,9 @@ test('exact limits pass, 200 additional calls fail', () => {
 
 test('absolute budgets, fps direction, zero baseline and missing data', () => {
   const head = structuredClone(base)
-  head.routes.walk = {...metrics, longFrames: 1}
+  head.routes.walk = {...metrics, longFramePct: 1}
   const failed = compare(base, head, {fly: {fps: 61, heap: 119}}).filter(row => !row.pass)
-  assert.deepEqual(failed.map(row => row.metric), ['longFrames', 'fps', 'heap'])
+  assert.deepEqual(failed.map(row => row.metric), ['longFramePct', 'fps', 'heap'])
   delete head.routes.walk.heap
   assert.throws(() => compare(base, head), /Missing metric/)
   assert.throws(() => compare(base, {...base, renderer: 'other'}), /measurement conditions/)
