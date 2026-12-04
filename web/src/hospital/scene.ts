@@ -605,10 +605,20 @@ export function createHospitalScene(opts: { renderer?: THREE.WebGLRenderer; lite
     else curtain(cx + .7, BAY_CURTAIN_Z, cx + BAY_W / 2 - .05, BAY_CURTAIN_Z, .25, 2.5)
   })
   for (const w of WARDS) { const c = (w.minZ + w.maxZ) / 2; for (const dz of [-1.6, 1.6]) curtain(-44 + .05, c + dz, -41.2, c + dz, .3, 2.45) }
-  const curtainGeo = keep(mergeGeometries(curtainParts)!)
-  for (const g of curtainParts) g.dispose()
-  const curtainMat = keep(new THREE.MeshLambertMaterial({ color: 0x8ccfc4, side: THREE.DoubleSide }))
-  add(new THREE.Mesh(curtainGeo, curtainMat))
+  // Fabric goes into the matte batch, both faces (the batch is single-sided): a reversed copy with flipped normals.
+  for (const g of curtainParts) {
+    const front = g.toNonIndexed(); g.dispose()
+    front.deleteAttribute('uv')
+    paint(front, 0x8ccfc4, false)
+    const back = front.clone()
+    const pos = back.getAttribute('position') as THREE.BufferAttribute, nor = back.getAttribute('normal') as THREE.BufferAttribute, col = back.getAttribute('color') as THREE.BufferAttribute
+    for (let i = 0; i < pos.count; i += 3) for (const attr of [pos, nor, col]) {
+      const x = attr.getX(i + 1), y = attr.getY(i + 1), z = attr.getZ(i + 1)
+      attr.setXYZ(i + 1, attr.getX(i + 2), attr.getY(i + 2), attr.getZ(i + 2)); attr.setXYZ(i + 2, x, y, z)
+    }
+    for (let i = 0; i < nor.count; i++) nor.setXYZ(i, -nor.getX(i), -nor.getY(i), -nor.getZ(i))
+    parts.matte.push(front, back)
+  }
 
   // ---- windows to daylight: ward windows on the west wall, the street glass on the east -------------------------
   const daylight: THREE.BufferGeometry[] = []

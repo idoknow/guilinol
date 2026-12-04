@@ -160,7 +160,8 @@ export function createAmbulanceModel(): AmbulanceModel {
   }
   const side: [number, number, number, number] = [0, 0.5, 1, 1]
   const decalParts = [
-    quad(3.8, 0.95, side, g => g.rotateY(Math.PI / 2).translate(W / 2 + 0.035, 2.05, 0.85)),
+    // Seen from +x the plane's u axis runs toward −z (nose), so the right side takes the mirrored u to read front→back.
+    quad(3.8, 0.95, [1, 0.5, 0, 1], g => g.rotateY(Math.PI / 2).translate(W / 2 + 0.035, 2.05, 0.85)),
     quad(3.8, 0.95, side, g => g.rotateY(-Math.PI / 2).translate(-W / 2 - 0.035, 2.05, 0.85)),
     quad(1.9, 0.95, [0, 0, 0.5, 0.5], g => g.translate(0, 1.32, 3.015)),
     quad(1.1, 0.55, [0.5, 0.06, 1, 0.44], g => g.rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 1.255, -2.62)),

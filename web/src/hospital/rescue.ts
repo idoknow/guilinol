@@ -130,16 +130,13 @@ export function createAmbulanceRescue(options: RescueOptions): AmbulanceRescue {
       }
     }
     if (!stop) { stop = [p.x + 5, p.z]; normal = 0 }
-    // Of the two directions along the road (± tangent, refined within ±30°), come from the one that stays on road longest.
+    // The road runs along the longest straight run of road through the stop point (works on the kerb and on the
+    // carriageway itself); the ambulance comes in from the longer end.
+    const run = (a: number) => { let len = 0; for (let d = 4; d <= 64; d += 4) { if (isRoad(stop![0] + Math.cos(a) * d, stop![1] + Math.sin(a) * d)) len = d; else break } return len }
     let bestDir = normal + Math.PI / 2, best = -1, bestLen = 30
-    for (const base of [normal + Math.PI / 2, normal - Math.PI / 2]) {
-      for (const off of [-0.5, -0.25, 0, 0.25, 0.5]) {
-        const a = base + off
-        let hits = 0, len = 0
-        for (let d = 6; d <= 66; d += 6) { if (isRoad(stop[0] + Math.cos(a) * d, stop[1] + Math.sin(a) * d)) { hits++; len = d } else break }
-        const score = hits - Math.abs(off) * 2
-        if (score > best) { best = score; bestDir = a; bestLen = Math.max(24, len) }
-      }
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * Math.PI, fwd = run(a), back = run(a + Math.PI)
+      if (fwd + back > best) { best = fwd + back; bestDir = fwd >= back ? a : a + Math.PI; bestLen = Math.max(24, Math.max(fwd, back)) }
     }
     to.set(stop[0], 0, stop[1])
     from.set(stop[0] + Math.cos(bestDir) * bestLen, 0, stop[1] + Math.sin(bestDir) * bestLen)
