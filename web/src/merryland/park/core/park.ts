@@ -11,7 +11,8 @@
  *   桌面档才投影（mobile：sun.castShadow = false）。
  * - 倒影：REFLECT_LAYER 只有天空、群峰、驳岸、远圈总表、桥梁大件代理、临水地标簇中圈代理、光晕（夜）与角色。
  * - 让位（R1b-7，core/pass-yield.ts）：主画面 + 倒影 + 阴影顶到 MLD_BUDGET 时，先把阴影投射者收近，
- *   再让倒影先去角色与地标代理、最后只画天际线层（REFLECT_LEAN_LAYER）；主画面不动。帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
+ *   再让倒影先去角色与地标代理、最后只画天际线层（REFLECT_LEAN_LAYER）；帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
+ *   附加 pass 让到底（3 级）仍超线才进第 4 级，收主画面峰值项（R4 预算收尾：人群峰值上限）。
  *
  * 资源：base 在流式开始前整树入账（owner 'base'），流式件由流式器按件入账；离园前 auditScene 核查无漏登记，
  * disposeAll → ledger.releaseAll 后 report().clean 必须为真（园区 leakedGeom / leakedTex = 0）。
@@ -28,7 +29,7 @@ import { takeSeats } from '../life/seats.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
-import { createYieldState, mirrorLevelAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
+import { createYieldState, mirrorLevelAt, peakAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
 import { contentShare } from './content-share.ts'
 import { nightGlows } from '../style/night.ts'
 import { groundHeight } from '../terrain.ts'
@@ -579,6 +580,7 @@ export function createPark(): ParkScene {
   const resetYield = () => {
     Object.assign(yieldState, createYieldState())
     shadowReach = SHADOW_REACH
+    crowd.setPeak(false)
   }
   /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。传送 / 机位是画面断点，让位档从全量重新判定。 */
   const settleNow = () => {
@@ -868,6 +870,8 @@ export function createPark(): ParkScene {
       yieldBudget,
     )
     if (!changed) return
+    // 第 4 级：附加 pass 已让到底仍超线 → 收主画面峰值项（人群峰值上限：不画带骨骼 NPC、近圈名额封顶）
+    crowd.setPeak(peakAt(yieldState.stage))
     const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
     if (reach !== shadowReach) {
       shadowReach = reach

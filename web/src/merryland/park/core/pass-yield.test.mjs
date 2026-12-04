@@ -6,9 +6,11 @@ import {
   HOLD_MAX_MS,
   HOLD_MIN_MS,
   PROMOTE_CALM_MS,
+  PEAK_RESTORE_TRIS,
   YIELD_MAX,
   createYieldState,
   mirrorLevelAt,
+  peakAt,
   promoteEstimate,
   shadowNearAt,
   stepYield,
@@ -30,9 +32,10 @@ const frame = (now, main, mirror, shadow, o = {}) => ({
 })
 
 test('让位顺序：先阴影收近，再倒影去角色与地标（留桥影），最后只剩天际线层', () => {
-  assert.equal(YIELD_MAX, 3)
-  assert.deepEqual([0, 1, 2, 3].map(shadowNearAt), [false, true, true, true])
-  assert.deepEqual([0, 1, 2, 3].map(mirrorLevelAt), [0, 0, 1, 2])
+  assert.equal(YIELD_MAX, 4)
+  assert.deepEqual([0, 1, 2, 3, 4].map(shadowNearAt), [false, true, true, true, true])
+  assert.deepEqual([0, 1, 2, 3, 4].map(mirrorLevelAt), [0, 0, 1, 2, 2])
+  assert.deepEqual([0, 1, 2, 3, 4].map(peakAt), [false, false, false, false, true])
   const cap = yieldCap(BUDGET)
   assert.ok(cap.tris < BUDGET.tris && cap.tris > BUDGET.tris * 0.9)
   assert.ok(cap.calls < BUDGET.calls && cap.calls > BUDGET.calls * 0.9)
@@ -154,4 +157,27 @@ test('实测按档记：低档读数不会冒充全量；阴影不是本帧刷�
   s.stage = 0
   stepYield(s, frame(32, c(40, 150_000), c(14, 48_000), c(9, 20_000), { fresh: false }), BUDGET)
   assert.deepEqual(s.shadow[0], c(11, 30_000))
+})
+
+test('R4 收尾：3 级仍超线进第 4 级（主画面峰值项）；4 → 3 回升估算加回 PEAK_RESTORE_TRIS，不来回跳', () => {
+  const s = createYieldState()
+  // 中国城民俗广场类机位：主 265k，倒影天际线 5k，近阴影 26k → 3 级仍 296k
+  const heavy = c(60, 265_000)
+  const lean = c(3, 5_000)
+  const near = c(6, 26_000)
+  for (let t = 0; t < 48; t += 16) stepYield(s, frame(t, heavy, lean, near), BUDGET)
+  assert.equal(s.stage, 3)
+  assert.equal(stepYield(s, frame(48, heavy, lean, near), BUDGET), true)
+  assert.equal(s.stage, 4)
+  assert.equal(mirrorLevelAt(s.stage), 2)
+  // 收了峰值项后主画面 240k：3 级估算 = 240k + 5k + 26k + PEAK_RESTORE_TRIS > 红线 × 0.9，不回升
+  const capped = c(53, 240_000)
+  assert.deepEqual(promoteEstimate(s, frame(100, capped, lean, near)), c(53 + 3 + 6, 240_000 + 5_000 + 26_000 + PEAK_RESTORE_TRIS))
+  for (let t = 64; t < 20_000; t += 16) assert.equal(stepYield(s, frame(t, capped, lean, near), BUDGET), false)
+  assert.equal(s.stage, 4)
+  // 走到轻场景：估算回到线内，照常回升到 3 级
+  const light = c(40, 150_000)
+  let t = 20_000
+  for (; s.stage === 4 && t < 30_000; t += 16) stepYield(s, frame(t, light, lean, near), BUDGET)
+  assert.equal(s.stage, 3)
 })

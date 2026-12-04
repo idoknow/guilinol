@@ -46,6 +46,11 @@ const BOARD_M = 0.8
 /** 名额缩放速率（每秒）：降慢、升更慢，远处人一个个淡出而不是整片消失。 */
 const SCALE_DOWN_PER_S = 0.3
 const SCALE_UP_PER_S = 0.12
+/**
+ * 附加 pass 让位第 4 级（R4 预算收尾）的近圈名额上限：超出的人降成中圈色块（≈ 32 △），人还在。
+ * 正门北望（机位 13）近圈 36 人 × 440 △ ≈ 1.6 万 △，封顶 16 人省约 0.9 万 △。
+ */
+const PEAK_NEAR = 16
 
 /**
  * 远景路人穿搭 = 桂林 OL 主城路人同一套（lib/avatar.ts lookPalette 的上衣 / 下装，按 traffic/crowd.ts 的年龄档抽）。
@@ -111,6 +116,8 @@ export interface CrowdHandle extends Crowd {
   warm(seconds: number, focus: XZ): void
   /** 帧压力护栏：近 / 中 / 带骨骼名额乘以 s（0.3–1），下一帧生效。 */
   setDrawScale(s: number): void
+  /** 附加 pass 让位第 4 级（core/pass-yield.ts peakAt）：人群峰值上限，不画带骨骼 NPC、近圈名额封顶 PEAK_NEAR，下一帧生效。 */
+  setPeak(on: boolean): void
   /** 异步预建主城带骨骼 NPC 模板池（移动档 / node 环境为空操作）。 */
   startGlol(onTrack?: GlolTrackFn): void
   /** 等待 GLOL NPC 模板池就绪（默认 4 s 超时）。 */
@@ -397,12 +404,14 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let capRigged = glol.maxRigged
   let drawScale = 1
   let drawScaleWant = 1
+  let peak = false
   let nearR2 = cfg.nearR * cfg.nearR
   const applyScale = (k: number) => {
-    capNear = Math.round(cfg.near * k)
+    capNear = peak ? Math.min(PEAK_NEAR, Math.round(cfg.near * k)) : Math.round(cfg.near * k)
     // 中圈色块 ≈ 32 △ / 人：压力下只收一点（满压 87.5%），近圈降级下来的人照样有位置，不凭空消失
     capMid = Math.round(cfg.mid * (0.75 + 0.25 * k))
-    capRigged = Math.min(capNear, Math.round(glol.maxRigged * k))
+    // 峰值档：带骨骼 NPC 每个约 1.3 万 △ / 7 DC，是主画面里最大的单项，先收
+    capRigged = peak ? 0 : Math.min(capNear, Math.round(glol.maxRigged * k))
     // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
     const r = cfg.nearR * (0.7 + 0.3 * k)
     nearR2 = r * r
@@ -704,6 +713,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     sim,
     setDrawScale(s) {
       drawScaleWant = Math.min(1, Math.max(0.3, s))
+    },
+    setPeak(on) {
+      if (peak === on) return
+      peak = on
+      applyScale(drawScale)
     },
     startGlol(onTrack) {
       trackGlol = onTrack
