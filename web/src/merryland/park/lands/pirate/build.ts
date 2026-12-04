@@ -1,7 +1,7 @@
 // @frame plan
 /**
  * 海盗村 片区构建（R1b-6a，照 china/build.ts 结构）：spec 纯数据 + ParkBuild 画法。
- * 地标（海盗船 / 绿松石尖顶石堡 / 骷髅岩 / 惊涛骇浪 / 港口餐厅）沿用 legacy.ts 画法（本轮已改：海盗船古铜金粗管 A 字架 +
+ * 地标：R4 起石堡 / 骷髅岩 / 港口餐厅走立面语法 kits/pirate.ts（landmarks.ts），海盗船 / 惊涛骇浪仍是 rides.ts 乘坐件（R1b-6a 已改：海盗船古铜金粗管 A 字架 +
  * 腿间腹杆 + 双角圆盾 + 船体 ×1.15，撤腿上 44 颗静态跑马灯改连续灯带）；本文件补：#151 村道 / 入口广场 / 栈道口一圈
  * 木桶 · 缆桩 · 渔网 · 海盗旗 · 火把桩 · 铁炮 · 铁锚 · 宝箱 · 小卖亭 · 长椅，两组主题排队栏，铺装不种树，夜火把。
  * 全部部件 place(b, 'pirate') → 按几何进 castle / ship 两簇（不新增簇）。道具无字（红线 1）。
@@ -11,7 +11,7 @@ import type { LegacyLandAdapter } from '../../core/types.ts'
 import { DARK, GOLD, WOOD_D, glow, place, shade, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { bench, flagPole, kiosk, queueLanes } from '../../kits/props.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
-import { pirateLandmarks } from './legacy.ts'
+import { pirateLandmarks } from './landmarks.ts'
 import { PIRATE_LAYOUT, PIRATE_PAVE, PIRATE_QUEUES, PIRATE_SPEC, type PirateProp, type PirateQueueId } from './spec.ts'
 
 export const pirateLand: LegacyLandAdapter & { readonly spec: typeof PIRATE_SPEC } = {

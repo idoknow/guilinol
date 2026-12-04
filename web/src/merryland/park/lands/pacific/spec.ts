@@ -237,8 +237,14 @@ const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'pacific.B32', at: PACIFIC_SPURS.surfRock.entrance, kind: 'look', note: '冲浪池边看浪花' },
   { id: 'pacific.B33', at: PACIFIC_SPURS.coaster.entrance, kind: 'photo', note: '破浪过山车红黑蒸汽机车 · 铁锈棕双轨' },
   { id: 'pacific.B34', at: PACIFIC_SPURS.laser.entrance, kind: 'play', note: '镭射战船 · 黄黑战船墨绿石池' },
-  { id: 'pacific.B35', at: PACIFIC_SPURS.hall.entrance, kind: 'rest', note: '白墙薄荷绿顶南洋礼堂 · 回廊' },
+  { id: 'pacific.B35', at: PACIFIC_SPURS.hall.entrance, kind: 'rest', note: '白墙薄荷绿顶南洋礼堂 · 山花门廊 · 白柱回廊 · 屋脊小亭' },
   ...(PACIFIC_GATE ? [{ id: 'pacific.B36', at: PACIFIC_GATE.at, kind: 'photo' as const, note: 'tiki 图腾门' }] : []),
+  // R4：过山车外圈 / 西弯 / 南口命名节拍（主路命名节拍最远 53.5 → 19.9 m，沿路补齐节拍归零）。站点均在本区主路上、可走。
+  { id: 'pacific.B37', at: [78.5, 24.2], kind: 'look', note: '主路西弯 · 仰看 50 m 前倾图腾蹦极塔' },
+  { id: 'pacific.B38', at: [152.0, 31.6], kind: 'look', note: '破浪过山车外圈北段 · 铁锈棕双轨贴路掠过' },
+  { id: 'pacific.B39', at: [175.6, 54.0], kind: 'look', note: '破浪过山车外圈东弯 · 车厢压弯掠过' },
+  { id: 'pacific.B39b', at: [140.3, 105.0], kind: 'photo', note: '破浪过山车外圈南段 · 红黑蒸汽机车与双轨同框' },
+  { id: 'pacific.B35b', at: [86.7, 121.0], kind: 'look', note: '南太平洋南口 · 北望南洋礼堂薄荷绿顶与蹦极塔' },
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))

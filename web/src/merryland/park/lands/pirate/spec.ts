@@ -232,10 +232,13 @@ const ATTRACTIONS: readonly AttractionSpec[] = [
 
 const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'pirate.B24', at: BOARDWALK_FOOT, kind: 'photo', note: '海盗船 A 字架 · 圆盾 · 6 孔白拱平台' },
-  { id: 'pirate.B25', at: PIRATE_SPURS.castle.entrance, kind: 'photo', note: '绿松石尖顶白石堡 · 铁炮 · 宝箱' },
+  { id: 'pirate.B25', at: PIRATE_SPURS.castle.entrance, kind: 'photo', note: '绿松石尖顶白石堡 · 券门红黑长幡 · 铁炮 · 宝箱' },
   { id: 'pirate.B26', at: PIRATE_SPURS.skull.entrance, kind: 'look', note: '黑褐页岩张口骷髅崖' },
   { id: 'pirate.B27', at: PIRATE_SPURS.storm.entrance, kind: 'play', note: '惊涛骇浪 · 钴蓝浪花 · 倾斜黄沉船' },
-  { id: 'pirate.B28', at: PIRATE_SPURS.harbor.entrance, kind: 'buy', note: '港口餐厅 · 深棕陡坡顶' },
+  { id: 'pirate.B28', at: PIRATE_SPURS.harbor.entrance, kind: 'buy', note: '港口餐厅 · 深棕陡坡顶 · 露明木构 · 船灯' },
+  // R4：南北两口命名节拍（主路命名节拍最远 57.3 → 13.4 m，沿路补齐节拍归零）。站点均在本区主路上、可走。
+  { id: 'pirate.B29', at: [65.5, 17.0], kind: 'look', note: '海盗村北口 · 回望骷髅崖侧脸与绿松石尖顶石堡' },
+  { id: 'pirate.B29b', at: [77.5, -73.9], kind: 'look', note: '九孔桥北头 · 海盗村南口：白石连拱木廊桥头，北望海盗船 A 字架' },
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))
