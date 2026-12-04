@@ -10,6 +10,8 @@
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
+import { PATTERN_INDEX } from '../../core/types.ts'
+import { fringe } from '../../kits/polynesian.ts'
 import { WOOD_D, bm, glow, hip, isWater, place, rockGeo, shade, triGeo, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pirate-pacific.ts'
 import { rideHeightK } from '../../life/rides.ts'
@@ -174,9 +176,21 @@ function surfStation(b: ParkBuild, desk: boolean): void {
   for (let z = -s.hd + 0.8; z <= s.hd - 1.6; z += 1.8) k.cyl(WOOD_D, 0.12, 0.12, deckY + 0.6, 5, west + 0.3, -0.6, z)
   // 站房：柱 + 双檐茅草顶（上檐小、下檐大）+ 山墙黄竹编
   for (const [x, z] of [[-2.6, -4.6], [2.6, -4.6], [-2.6, 4.2], [2.6, 4.2]] as const) k.block(WOOD_D, 0.3, 3.6, 0.3, x, deckY, z)
-  hip(k, THATCH, 7.4, 11.2, 1.9, 0, deckY + 3.6, -0.2)
+  // R4：两叠草顶带 aPat thatch 草束纹；下檐一圈橙白鲨齿流苏（kits/polynesian fringe，桌面档，每齿 1 三角形）
+  const th = k.at()
+  th.pat = PATTERN_INDEX.thatch
+  hip(th, THATCH, 7.4, 11.2, 1.9, 0, deckY + 3.6, -0.2)
   k.block(0xe6c45a, 3.6, 1.6, 0.2, 0, deckY + 4.3, -5.4)
-  hip(k, THATCH, 4.6, 7.0, 2.2, 0, deckY + 5.4, -0.2)
+  hip(th, THATCH, 4.6, 7.0, 2.2, 0, deckY + 5.4, -0.2)
+  if (desk) {
+    const fy = deckY + 3.6
+    const fr: readonly [number, number] = [0xe8662a, 0xf4efe6]
+    const ring: readonly (readonly [number, number])[] = [[3.7, -5.8], [3.7, 5.4], [-3.7, 5.4], [-3.7, -5.8]]
+    ring.forEach(([ax, az], i) => {
+      const [bx, bz] = ring[(i + 1) % 4]
+      fringe(p.cloth, fr, [ax, fy, az], [bx, fy, bz], Math.round(Math.hypot(bx - ax, bz - az) / 0.56), 0.34)
+    })
+  }
   if (desk) for (let i = 0; i < 6; i++) k.box(0x2b2b2b, 0.12, 0.45, 0.08, -1.25 + i * 0.5, deckY + 4.6, -5.52)
   // 檐角红燕尾旗
   const c = p.cloth

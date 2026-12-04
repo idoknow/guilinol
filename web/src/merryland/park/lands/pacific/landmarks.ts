@@ -77,7 +77,7 @@ function islandHall(b: ParkBuild): void {
   k.block(WHITE, hw * 2 - 2, 5, bodyD, 0, floor, bodyZ)
   // 正面：四扇薄荷百叶长窗 + 双开深木门（白框 + 扇形亮窗）
   for (const x of [-5.5, -2.75, 2.75, 5.5]) louverWindow(p, x, floor + 2.2, fz, 1.0, 2.0, WHITE, MINT)
-  k.box(WHITE, 2.5, 3.3, 0.1, 0, floor + 1.65, fz + 0.02)
+  k.box(WHITE, 2.5, 3.9, 0.1, 0, floor + 1.95, fz + 0.02)
   k.box(TEAK, 1.9, 2.8, 0.08, 0, floor + 1.4, fz + 0.08)
   k.box(TOTEM_BLACK, 0.04, 2.8, 0.04, 0, floor + 1.4, fz + 0.13)
   p.neon.geo(WIN, new THREE.CircleGeometry(0.85, 8, 0, PI), 0, floor + 2.85, fz + 0.09)

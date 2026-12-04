@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
+import { PATTERN_INDEX } from '../../core/types.ts'
 import { DARK, WOOD_D, bm, glow, hip, isWater, place, shade, triGeo, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import {
   CONCRETE, STEEL, booth, fenceLine, fencePath, gate, litSign, partRig, rigSeat, stairs,
@@ -187,7 +188,10 @@ function thatchHut(p: Place, x: number, z: number, ry: number, w: number, d: num
   const k = p.k.at(x, y, z, ry)
   for (const [ex, ez] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) k.block(WOOD_D, 0.2, h, 0.2, (ex * (w - 0.5)) / 2, 0, (ez * (d - 0.5)) / 2)
   k.box(0x8a6a3a, w, 0.16, d, 0, h, 0)
-  hip(k, THATCH, w + 0.8, d + 0.8, Math.min(w, d) * 0.45, 0, h + 0.06, 0)
+  // R4：草顶带 aPat thatch 草束纹（0 三角形）
+  const th = k.at()
+  th.pat = PATTERN_INDEX.thatch
+  hip(th, THATCH, w + 0.8, d + 0.8, Math.min(w, d) * 0.45, 0, h + 0.06, 0)
   const c = p.cloth.at(x, y, z, ry)
   for (let i = 0; i < flags; i++) {
     const fx = flags > 1 ? -w / 2 + (w * i) / (flags - 1) : 0
@@ -309,7 +313,7 @@ const V = new THREE.Vector3()
 
 // ── 南太平洋设备总入口 ─────────────────────────────────────────────────────
 
-/** 南太平洋设备总入口（legacy.ts → southPacific 调用）：静态件 + 2 个 partRig + 4 个第一视角座位。 */
+/** 南太平洋设备总入口（landmarks.ts → pacificLandmarks 调用）：静态件 + 2 个 partRig + 4 个第一视角座位。 */
 export function pacificRides(b: ParkBuild): void {
   const desk = b.toon.tier === 'desktop'
   const bg = bungeeTower(b, desk)
