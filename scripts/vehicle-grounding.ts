@@ -93,7 +93,8 @@ const drawnGround=withDrawnGround(undefined,drawn)
 // Target (IDOK-908, TARGET=own, the default): the lane's own drawn street (scripts/lane-layer.ts), tracked along the
 // lane independently of its baked heights, so a lane baked below its street (a far car buried under the road it is
 // drawn on) is scored against the street. Stations whose street layer is unsure are counted apart; stations with no
-// street drawn, a street farther than OWN_REACH from the baked grade (another way's road drawn above), and `floor` or
+// street drawn, a street farther than OWN_REACH from the baked grade (another way's road drawn above; a bridge lane's own deck is
+// exempt), and `floor` or
 // grade separated lanes use the nearest-layer target below (`top`).
 //
 // Nearest-layer target (TARGET=top before IDOK-908): the lane's own surface, independent of how a pose reads it. A lane
@@ -158,7 +159,9 @@ const lanesAll=graph.lanes.filter(l=>l.kind!=='nonmotor').map(lane=>{
 }).filter(l=>l.length>.5).sort((a,b)=>Math.floor(a.start.z/256)-Math.floor(b.start.z/256)||Math.floor(a.start.x/256)-Math.floor(b.start.x/256))
 const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
 const band=lanesAll.slice(Math.floor(shard*lanesAll.length/shards),Math.floor((shard+1)*lanesAll.length/shards))
-const lanes=band.slice(0,Number(process.env.LANES||Infinity))
+// LANE_IDS=a,b,...: only these lanes, whatever the shard (fixed-point checks).
+const only=process.env.LANE_IDS?new Set(process.env.LANE_IDS.split(',').map(Number)):null
+const lanes=only?lanesAll.filter(l=>only.has(l.id)):band.slice(0,Number(process.env.LANES||Infinity))
 
 // supports: every wheel exactly on its physics support, i.e. what the physics itself gets wrong (IDOK-883).
 const MODES=['near','supports','baked','drawn'] as const
@@ -170,6 +173,7 @@ const stats={lanes:lanes.length,floorLanes:0,unsureLanes:0,stations:0,uncertainS
 const hist=Object.fromEntries(MODES.map(m=>[m,new Map<number,number>()]))
 const worst=Object.fromEntries(MODES.map(m=>[m,new Map()]))
 const started=Date.now()
+const perLane:Record<string,any>={} // LANE_IDS only: worst wheel per lane and mode
 let done=0
 for(const lane of lanes){
   if(lane.floor)stats.floorLanes++
@@ -192,7 +196,7 @@ for(const lane of lanes){
     const ref=trackHeight(lane,dist)
     if(ownUnsure.has(i)){stats.ownUnsureStations++;stats.uncertainStations++;continue}
     const ownY=own?.y[i]
-    const owned=ownY!==undefined&&Math.abs(ownY-ref)<=OWN_REACH
+    const owned=ownY!==undefined&&(Math.abs(ownY-ref)<=OWN_REACH||lane.gradeSeparated==='linear'&&own!.stations[i].deck.length>0)
     if(owned)stats.ownStations++;else stats.fallbackStations++
     const centre=owned?ownY:centreTarget(cx,cz,ref)
     const targets=centre===undefined?[]:points.map(([x,z])=>wheelTarget(x,z,centre))
@@ -219,6 +223,7 @@ for(const lane of lanes){
       const kind=supportGaps.every(g=>g>LIMIT)||supportGaps.every(g=>g<-LIMIT)?'layer':supportGaps.some(g=>Math.abs(g)>1)?'mixed':'fit'
       for(let k=0;k<4;k++){
         const gap=fitted[mode][k]-targets[k]!,error=Math.abs(gap)
+        if(only){const e=perLane[lane.id]??={};if(!(e[mode]?.error>=error))e[mode]={error:+error.toFixed(3),gap:+gap.toFixed(3),target:+targets[k]!.toFixed(2),ref:+ref.toFixed(2),owned}}
         const cm=Math.ceil(error*100);hist[mode].set(cm,(hist[mode].get(cm)??0)+1);s.wheels++
         if(error<=LIMIT)continue
         s.outliers++;over[mode]++;s[kind]++
@@ -239,5 +244,5 @@ for(const lane of lanes){
 fs.appendFileSync(outFile,buffer)
 const histograms=Object.fromEntries(MODES.map(m=>[m,Object.fromEntries([...hist[m]].sort((a,b)=>a[0]-b[0]))]))
 const top50=Object.fromEntries(MODES.map(m=>[m,[...worst[m].values()].sort((a,b)=>b.error-a.error).slice(0,50)]))
-fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify({limit:LIMIT,summary:stats,histograms,top50},null,1))
+fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify({limit:LIMIT,summary:stats,histograms,top50,...(only?{perLane}:{})},null,1))
 console.log(JSON.stringify(stats,null,1))

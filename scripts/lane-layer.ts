@@ -15,7 +15,8 @@
 // A lane is `layerUnsure` (IDOK-864) when any station is unsure, or when
 // another paved surface (deck, landmark road, tunnel floor) lies 0.5-1.8 m
 // from its layer: there the runtime cannot tell the layers apart by height,
-// so the lane keeps its baked pose.
+// so the lane keeps its baked pose. Bridge lanes on a deck are marked too
+// (scripts/lane-drawn-heights.ts): the drawn reader does not see decks.
 import type {vehicleLayers} from './vehicle-surface'
 
 type Layers=ReturnType<typeof vehicleLayers>

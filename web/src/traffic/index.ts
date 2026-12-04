@@ -110,7 +110,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const slotAlignedRoll=new Float32Array(SLOTS)
   // IDOK-842: beyond the walking physics the wheels read the ground as drawn (`withDrawnGround` in wheel-pose.ts).
   // Lanes with a baked `floor` profile (bridges, tunnels, crossings: decks are not in the drawn street) keep it, and so
-  // do lanes marked `layerUnsure` (IDOK-864/908: another paved layer lies too close for the drawn reader to tell).
+  // do lanes marked `layerUnsure` (IDOK-864/908: another paved layer lies too close for the drawn reader to tell, or a
+  // bridge lane's deck, which the drawn reader does not see).
   let drawnForWheels:DrawnGroundAt|undefined
   // Verify only: time spent aligning wheels and drawn reads, per traffic update (`alignMs`, `drawnReads`);
   // `noDrawnWheels` turns the drawn reading off, `noStagger` the every-other-update alignment, for before/after comparisons.

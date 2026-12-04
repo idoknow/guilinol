@@ -10,7 +10,7 @@ import {vehicleLayers} from './vehicle-surface'
 import {laneFrame,ownLayer,stationsAt} from './lane-layer'
 
 const [world,output]=process.argv.slice(2)
-const STEP=2, MAX_CHANGE=5, TOLERANCE=.03, KEEP=.05, FADE=10
+const STEP=2, MAX_CHANGE=5, DECK_CHANGE=15, TOLERANCE=.03, KEEP=.05, FADE=10
 const graph=JSON.parse(gunzipSync(fs.readFileSync(path.join(world,'roads/graph.json.gz'))).toString())
 const manifest=JSON.parse(fs.readFileSync(path.join(world,'manifest.json'),'utf8'))
 const layers=vehicleLayers(world,manifest)
@@ -70,16 +70,22 @@ for(const {lane,length,at,start,end} of band){
   const correction=distances.map((_,i)=>{
     const y=own.y[i]
     if(y===undefined){if(!own.stations[i].street.length)stats.noStreet++;return undefined}
-    if(Math.abs(y-refs[i])>MAX_CHANGE){stats.tooFar++;return undefined}
+    // A bridge lane's deck is its own by identity, however far its terrain-based nodes are below it.
+    const onDeck=bridge&&own.stations[i].deck.length>0
+    if(Math.abs(y-refs[i])>(onDeck?DECK_CHANGE:MAX_CHANGE)){stats.tooFar++;return undefined}
     stats.ownStations++;known.push(i);return y-refs[i]
   })
   // A street drawn farther than MAX_CHANGE from the lane's grade is another way's (an elevated road drawn as street over
-  // a lane at grade): the lane's own layer is not known along it, so the whole lane keeps its profile and baked pose.
+  // a lane at grade): the lane's own layer is not known along it, so the whole lane keeps its profile. It is not marked:
+  // the drawn reader only looks within reach of the baked grade, which ignores that street.
   const mixed=correction.some((c,i)=>c===undefined&&own.y[i]!==undefined)
   if(mixed){stats.mixedLanes++;known.length=0}
   // Where the layer itself is unsure the original profile is kept as well: the lane only gets its mark.
   if(own.unsure.length)known.length=0
-  const unsure=mixed||own.unsure.length>0||own.stacked.length>0
+  // A bridge lane on its deck is marked as well: decks are not in the drawn street, so a far car would read the ground
+  // under the bridge; it keeps the baked pose, now on the deck.
+  const onDeck=bridge&&own.stations.some(s=>s.deck.length)
+  const unsure=onDeck||own.unsure.length>0||own.stacked.length>0
   if(unsure){stats.unsure++;changes[lane.id]={layerUnsure:1}}
   if(!known.length)continue
   const filled=distances.map((d,i)=>{
