@@ -435,12 +435,14 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     iron,
   },beds,emitSurfaceTri,collectorRails,fitFoot,inspectCollector)
   const railLodCount=mats.length/16
-  for(const [kind,east,south,heading,span] of decor){
+  // Sidewalk e-bike rows (kind 3) may carry a slot mask: the railway clearance drops single bikes (IDOK-843).
+  for(const [kind,east,south,heading,span,bikeMask=7] of decor){
     const x=east/10,z=south/10
     if(suppressDecor(kind,x,z))continue
     const angle=-heading/100,y=baseLevel(x,z)+.195
     if(kind===3){
-      for(const along of [-1.25,0,1.25]){
+      for(const [slot,along] of [-1.25,0,1.25].entries()){
+        if(!(bikeMask&(1<<slot)))continue
         const px=x+along*Math.cos(angle),pz=z-along*Math.sin(angle)
         object.position.set(px,baseLevel(px,pz)+.195,pz);object.rotation.y=angle+.75;object.scale.setScalar(1);object.updateMatrix();parked.push(...object.matrix.elements)
       }
