@@ -35,6 +35,14 @@ test('bounded stream rejects oversized body before SQL',async()=>{
   const request=new Request('http://localhost/api/t',{method:'POST',body:'a'.repeat(4097)})
   assert.equal((await receive(request,null,'http://localhost')).status,413)
 })
+test('per-system frame timings (IDOK-925) accept the ten known systems only',()=>{
+  const systems={render:6.2,physics:.8,player:1.1,traffic:2.4,npc:1.3,stream:.9,gameplay:.4,ui:.7,env:.5,main:14.6}
+  assert.ok(validate({...batch(),rows:[{kind:'systems',mode:'drive',grid:'1,2',...systems}]}))
+  assert.ok(validate({...batch(),rows:[{kind:'systems',render:3}]}))
+  assert.equal(validate({...batch(),rows:[{kind:'systems',render:3,shadow:1}]}),false)
+  assert.equal(validate({...batch(),rows:[{kind:'systems',render:-1}]}),false)
+  assert.equal(validate({...batch(),rows:[{kind:'window',fps:60,render:3}]}),false)
+})
 test('collision timeout accepts bounded landmark IDs, including tile-only waits',()=>{
   // IDOK-846 entry stall row: worst stall, total and the phase it happened in
   assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:2400,total:5100,phase:'landWarm',mode:'walk'}]}),true)

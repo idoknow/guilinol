@@ -1,4 +1,5 @@
 import type R from '@dimforge/rapier3d-compat'
+import {begin as spanBegin, end as spanEnd} from '../frame-budget'
 
 export type TrimeshData = {
   vertices: Float32Array
@@ -475,11 +476,14 @@ export function safeWorldStep(
       // Non-lock pose read error; proceed to step guard below.
     }
   }
+  const span = spanBegin('physics')
   try {
     world.step()
   } catch (error) {
     onFailure?.(context, error)
     return false
+  } finally {
+    spanEnd(span)
   }
   // Update cached pose ONLY after world.step() succeeds (IDOK-662 / py N 2d).
   if (body) {

@@ -24,6 +24,7 @@ import {streetSurfaceMat} from '../streets'
 import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
+import {begin as spanBegin,end as spanEnd} from '../frame-budget'
 
 /** IDOK-653: 无人机挂载扫描用的实体快照。车/电动车/行人都在 BatchedMesh 里按 instance 渲染，
  * 场景中没有逐车 Object3D，所以由 traffic 直接把 sim 的世界坐标暴露给遥控画面。 */
@@ -322,7 +323,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
           show(index,entry.full,ex,ey,ez,actor.yaw,actor.scale,false,ep,er,undefined,true)
         }
       }
-      people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);return
+      const crowd=spanBegin('npc');people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);spanEnd(crowd);return
     }
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
@@ -409,9 +410,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
       show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
     })
+    const crowd=spanBegin('npc')
     people.animate(dt,accumulator)
     showThrown(dt)
     riders.animate(dt,accumulator,syncRiddenVehicle)
+    spanEnd(crowd)
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)
     if(verify){

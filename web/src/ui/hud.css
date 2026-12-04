@@ -112,6 +112,8 @@ body:not([data-hud=street]) .hud-me>.btn-unstuck.armed{--hud-wash:var(--ui-seal)
 /* 底部提示、气泡、署名（限定 body>output，防止误伤设置面板里的 <output>） */
 body>output,footer,.hint{position:fixed;left:10px;background:var(--ui-glass);color:var(--ui-paper);font:11px/1.4 var(--ui-serif);padding:3px 10px;border-radius:var(--ui-r-pill);pointer-events:none}
 body>output{top:auto;bottom:10px;font-family:ui-monospace,monospace;display:none}body[data-debug]>output{display:block}
+/* IDOK-925 ?debug 分系统帧耗时：贴左缘、在左上整列下方（左下是按键提示卡），不压画面中央 */
+.frame-budget{position:fixed;left:10px;top:190px;margin:0;padding:4px 8px;background:var(--ui-glass);color:var(--ui-paper);font:10px/1.35 ui-monospace,monospace;border-radius:6px;pointer-events:none;z-index:5;white-space:pre}
 footer{left:auto;right:10px;bottom:10px;font-size:10px;opacity:.75}
 /* 数据署名（IDOK-635）：不再是一条灰黑胶囊——透明底、极小的纸色字 + 一圈很淡的墨晕，贴右下角，压在亮天空上也读得出，但不抢画面。
    完整来源在「工具 · 关于」。只改纸面（底、字色、晕），定位仍走上一条 footer 规则；只认 body 直属的署名，各面板里自己的 <footer> 不受影响。 */
@@ -241,3 +243,8 @@ body[data-aboard] .btn-jump{display:none}
 @media (pointer:coarse) and (not (any-pointer:fine)){.hud-me>.btn-unstuck.armed~.btn-feedback{display:none}}
 /* Keyboard hint is meaningless on narrow screens and its nowrap line widened the mobile layout viewport (IDOK-109). */
 @media (max-width:560px){.hint{display:none}}
+@media (pointer:coarse) and (not (any-pointer:fine)){
+  /* 竖屏：放在左上整列（菜单/时辰/天空/同城/聊天/视野/调试行，最低到约 225px）下面 */
+  .frame-budget{left:calc(12px + env(safe-area-inset-left));bottom:auto;top:calc(236px + env(safe-area-inset-top));font-size:9px;line-height:1.25;opacity:.85}}
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
+  .frame-budget{left:calc(256px + env(safe-area-inset-left));top:calc(56px + env(safe-area-inset-top))}}

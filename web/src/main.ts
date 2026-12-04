@@ -73,6 +73,7 @@ import {
 } from './city-upgrade/state'
 import {mountCityUpgradeProps} from './city-upgrade/props'
 import {flags} from './debug'
+import {begin as spanBegin,end as spanEnd,endFrame as endBudgetFrame,mountFrameBudgetPanel,startFrame as startBudgetFrame} from './frame-budget'
 import {tapFrame} from './gear/frame-tap'
 import {deriveRangeMetrics, isStrictMobileDevice, loadRenderConfig, RenderRangeStore, type RenderRangeConfig} from './render-range'
 import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
@@ -669,6 +670,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   if(!terrain){await guarded(presentOpening());checkpoint()}
   const output = document.querySelector('output')!
+  // IDOK-925: per-system ms under ?debug only (not ?verify, so screenshot baselines are unchanged).
+  const budgetPanel = params.has('debug') ? mountFrameBudgetPanel() : undefined
   let cullLandmarks:ReturnType<typeof import('./landmarks').landmarkCulling>|undefined
   let landmarksPromise:Promise<void>|undefined
   function ensureLandmarks(){
@@ -1767,6 +1770,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(!resized){if(awaitingRestoredFrame)draw();return}
     }
     const elapsed = previous?now-previous:0;previous=now
+    // IDOK-925: per-system spans (exclusive time; nested spans such as physics inside player subtract from the parent).
+    startBudgetFrame()
+    let span=spanBegin('env')
     gfx.frame(elapsed)
     leaveIndoorIfMoved()
     flagTick(elapsed/1000)
@@ -1775,8 +1781,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const showGrass=!anyIndoor && gfx.quality!=='low'
     if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
     grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
+    spanEnd(span);span=spanBegin('player')
     if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
     cabinCruise=heli.first&&heli.phase==='cruise'
+    spanEnd(span)
     if(frame===1) {
       if(!first)markFirstFrame()
       void import('./play')
@@ -1802,18 +1810,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         trafficRequested=true
         void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
       }
+      span=spanBegin('traffic')
       trafficTick?.(elapsed/1000,walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker,
         walker?.active?walker.position:undefined,getPlayMode()==='solo',showTraffic)
       const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
       const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      spanEnd(span);span=spanBegin('stream')
       const streamStart=profiling?performance.now():0
       stream.tick(target,heli.phase==='cruise',ahead)
       if(frame>=2) syncCityUpgradeProps()
       stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
       if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
       if(profiling)streamMs=performance.now()-streamStart
+      spanEnd(span)
     }
+    span=spanBegin('env')
     updateAtmosphere(now,elapsed)
+    spanEnd(span);span=spanBegin('gameplay')
     const stepDt = Math.min(0.1, elapsed/1000)
     // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
     const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
@@ -1829,30 +1842,41 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       landed: !!achWalker?.active,
     })
     if(!anyIndoor){
+      const hud=spanBegin('ui')
       tour?.tick(elapsed/1000)
+      spanEnd(hud)
       solo?.step(stepDt)
       mifen.step(stepDt)
       drinks?.step(stepDt)
+      const duty=spanBegin('traffic')
       dutyTraffic.step(stepDt, walkerFootPos(), {
         officerActive: trafficDuty?.getSnapshot().phase === 'active',
         officerYaw: walker?.yaw ?? 0,
         officerRunning: Boolean(walker?.active && walker.vehicle === 'foot' && (walker.footSpeed ?? 0) > 4.6),
         vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
       })
+      spanEnd(duty)
       trafficDuty?.step(stepDt)
+      const officers=spanBegin('npc')
       dutyOfficers.update(stepDt)
+      spanEnd(officers)
+      const signals=spanBegin('traffic')
       shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
+      spanEnd(signals)
     }
     if(!switching&&surfaceTransitCount===0){
       if(!szj.isIndoor())xxg.step(stepDt)
       if(!xxg.isIndoor())szj.step(stepDt)
     }
-    ambient?.step(stepDt)
     persistView?.()
+    spanEnd(span);span=spanBegin('env')
+    ambient?.step(stepDt)
+    spanEnd(span);span=spanBegin('render')
     const renderStart=profiling?performance.now():0
     draw()
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
     const renderMs=profiling?performance.now()-renderStart:0
+    spanEnd(span)
     if(staticAudit && frame%30===0)staticAudit.check()
     sampleFrame(elapsed)
     if(!frame)record('firstFrame',{ms:first||performance.now()})
@@ -1868,14 +1892,18 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:currentDpr})
     if(sum>=400||frame===1) {
+      span=spanBegin('ui')
       output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${stats.calls} calls · ${stats.loaded} 块 · ${bytes.toLocaleString()} B`
       renderUi.refreshStats()
+      budgetPanel?.()
+      spanEnd(span)
       sum=0;samples=0
     }
     if(profiling){
       Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
     }
+    endBudgetFrame(performance.now()-start,elapsed>0&&!document.hidden)
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
   spawnCreatedCharacter=async()=>{const gate=!isDeepLink(openParams)?airportArrival:walkConfig.gate
