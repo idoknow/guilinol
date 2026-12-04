@@ -24,8 +24,8 @@ export function member(login, request = gh) {
 }
 
 export function marker(pr) {
-  for (const sha of [pr.base.sha, pr.head.sha]) assert.match(sha, /^[a-f0-9]{40}$/)
-  return '<!-- glol-route-perf-v2 ' + pr.base.sha + ' ' + pr.head.sha + ' -->'
+  assert.match(pr.head.sha, /^[a-f0-9]{40}$/)
+  return '<!-- glol-route-perf-v2 ' + pr.head.sha + ' -->'
 }
 
 export function alreadyPosted(comments, login, tag) {
@@ -64,9 +64,11 @@ async function processPr(number, login, directory, distCache) {
   if (posted()) return
   directory = await mkdtemp(join(directory,'pr-' + number + '-'))
   const results = []
-  for (const [side, sha, ref] of [['base',pr.base.sha,'refs/heads/main'],['head',pr.head.sha,'refs/pull/' + number + '/head']]) {
+  for (const [side, ref] of [['base','refs/heads/main'],['head','refs/pull/' + number + '/head']]) {
     run('git', ['fetch','--quiet','--no-tags','https://github.com/' + repository + '.git',ref])
-    if (run('git',['rev-parse','FETCH_HEAD']).trim() !== sha) return
+    const sha = run('git',['rev-parse','FETCH_HEAD']).trim()
+    assert.match(sha, /^[a-f0-9]{40}$/)
+    if (side === 'head' && sha !== pr.head.sha) return
     const dist = distCache ? join(distCache, sha) : join(directory, side + '-dist')
     if (!distCache) run('bash', ['scripts/perf-gate/build.sh',root,sha,dist], {stdio:'inherit', env:{...process.env, GLOL_PERF_WORLD:process.env.GLOL_PERF_WORLD ?? join(root,'public/world')}})
     assert.equal(JSON.parse(await readFile(join(dist,'version.json'),'utf8')).sha, sha)

@@ -9,12 +9,14 @@ test('membership lookup uses organization membership and propagates API failures
   assert.throws(() => member('unknown',fail(403)))
 })
 
-test('reuse requires this reporter and both exact revisions', () => {
+test('reuse requires this reporter and the exact head revision', () => {
   const pr = {base:{sha:'a'.repeat(40)},head:{sha:'b'.repeat(40)}}
   const tag = marker(pr)
   const comments = [{user:{login:'worker'},body:tag + '\nreport'}]
   assert(alreadyPosted(comments,'worker',tag))
   assert(!alreadyPosted(comments,'other',tag))
+  pr.base.sha = 'd'.repeat(40)
+  assert(alreadyPosted(comments,'worker',marker(pr)))
   pr.head.sha = 'c'.repeat(40)
   assert(!alreadyPosted(comments,'worker',marker(pr)))
   pr.head.sha = 'invalid'
