@@ -721,13 +721,30 @@ def grade_traffic(directory, manifest, ways, *, ferry_contacts=False):
 
 def section_sampler(sections):
     """Read the road triangles' station and footprint bounds for strict auditing."""
-    from shapely import Polygon, union_all
+    from shapely import Polygon, STRtree, union_all
 
+    crossings = defaultdict(list)
+    indexed = {}
     joints=defaultdict(list)
     by_way=defaultdict(list)
     for section in sections:
         if 'openCut' not in section:
             continue
+        crossing = section.get('crossingFloor')
+        if crossing and crossing.get('faces'):
+            # Neighbouring chords can share a single drawn landing. The collision
+            # surface still applies to all of them, including draw=False chords.
+            key = section['way'], tuple(map(tuple, crossing['ring']))
+            shared = indexed.setdefault(key, [])
+            if not any(previous == crossing['faces'] for previous in shared):
+                shared.append(crossing['faces'])
+                faces = np.asarray(crossing['faces'])
+                edges = faces[:, 1:] - faces[:, :1]
+                normals = np.cross(edges[:, 0], edges[:, 1])
+                valid = np.abs(normals[:, 1]) >= 1e-9
+                faces, normals = faces[valid], normals[valid]
+                index = STRtree([Polygon(face[:, [0, 2]]) for face in faces])
+                crossings[section['way']].append((index, faces[:, 0], normals))
         for end,joint in enumerate(section.get('joints', [])):
             if not joint or not joint.get('faces'):
                 continue
@@ -745,6 +762,13 @@ def section_sampler(sections):
     def sample(way,x,z):
         if way in by_way:
             p=Point(x,z)
+            for index, anchors, normals in crossings[way]:
+                hits = index.query(p, predicate='intersects')
+                if len(hits):
+                    i = min(hits)
+                    ax, ay, az = anchors[i]
+                    nx, ny, nz = normals[i]
+                    return float(ay - ((x-ax)*nx + (z-az)*nz)/ny)
             for bounds,patches in joints[way]:
                 if bounds.covers(p):
                     for triangle,origin,level in patches:
