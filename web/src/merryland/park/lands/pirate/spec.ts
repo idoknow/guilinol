@@ -7,9 +7,10 @@
  * 实拍：.research-idok644/refs/05_pirate_village/*。
  *
  * 版式（PIRATE_LAYOUT）：#151 村道整幅鹅卵石 + 各入口小广场（木桶 / 系缆桩 / 渔网 / 海盗旗 / 火把柱 / 铁炮 / 船锚 / 宝箱合影点轮转）；
- * 海盗船平台没有排栏余地（船体摆幅占满 6 孔白拱平台）→ 排队栏贴 #149 主路栈道口，惊涛骇浪贴 #151。
+ * 海盗船：6 孔白拱平台南半边是候船区（contract 平台向南加宽），上客闸 / 出口闸都在船身南侧台面上，排队迷宫铺在台面；
+ * 惊涛骇浪：排队迷宫在入口对面、村道以南的空地上（摆件不进 STORM_QUEUE_YARD）。
  */
-import { MLD_SITES, wallBox, type MldObstacle } from '../../../contract.ts'
+import { MLD_SITES, localToWorld, wallBox, type MldObstacle } from '../../../contract.ts'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 import type { XZ } from '../../survey.ts'
 import { P, Pline } from '../../plan.ts'
@@ -52,16 +53,53 @@ export const PIRATE_SPURS: Readonly<Record<PirateGateId, Spur>> = {
 export type PirateQueueId = 'ship' | 'storm'
 
 /**
- * 海盗船：#149 主路（栈道口 → 南口弦，与 #149 [49,-87.2] 共线 0.2 m）一侧三道，栏离路中线 2.6 m 起（主路半宽 2.4）；
- * 惊涛骇浪：入口支路仅 ≈ 4 m 不够排 → 贴 #151 （[39.1,-81.4] → [29.7,-84.4] 段）。
+ * 旧版装饰排队栏（排上迷宫的项目不画、碰撞让位给迷宫）。
+ * 海盗船：排队改在白拱平台台面上的迷宫（见 SHIP_GATE），岸上不再设栏 → null；
+ * 惊涛骇浪：入口北侧次路一小段（队头离入口 3.8 m），规划系坐标，不再过 P()。
  */
 export const PIRATE_QUEUES: Readonly<Record<PirateQueueId, QueueGroup | null>> = {
-  // R1b-6a 补：原落点（栈道口 / #151）在压缩后的规划系里被摆件与水面占满 → 返回 null。
-  // 改用规划系实测可用段（fix6a/probe-pirate-queue）：海盗船贴栈道口南侧主路（队头离栈道口 5.7 m），
-  // 惊涛骇浪贴入口北侧次路一小段（队头离入口 3.8 m）。规划系坐标，不再过 P()。
-  ship: spurQueueFree([55, -26.7], [50, -39.2], 1, 2.6, 10),
+  ship: null,
   storm: spurQueueFree([46.5, -21.2], [54, -18.5], 1, 2.2, 8),
 }
+
+// ── 海盗船候船区（白拱平台南半边） ─────────────────────────────────────────────────
+
+const SHIP = S.pirateShip
+const K_SHIP = rideHeightK('pirateShip')
+/** 船位局部 (lx, lz) → 世界（局部 +z = 平台加宽的候船区一侧）。 */
+const shipLocal = (lx: number, lz: number): XZ => {
+  const p = localToWorld(SHIP.x, SHIP.z, SHIP.rot ?? 0, lx, lz)
+  return [p.x, p.z]
+}
+/** 上客闸：船身南侧居中偏东，离船位外沿 0.8 m（摆臂外挂耳 z ±2.85，船位半深 3.2）。 */
+const SHIP_GATE: XZ = shipLocal(1.5, (SHIP.hd ?? 0) + 0.8)
+/** 出口闸：同侧偏西，下船后沿平台园路回栈道。 */
+const SHIP_EXIT: XZ = shipLocal(-6, (SHIP.hd ?? 0) + 0.8)
+
+// ── 惊涛骇浪排队（入口闸隔村道正对的空地） ───────────────────────────────────────
+
+/**
+ * 上客闸：设施自带的东南入口闸门（rides.ts stormStatic：34° 闸门、基台半径 5.4 m），闸外 0.6 m。
+ * 出口仍是正南闸门外的入口支路口（PIRATE_SPURS.storm.entrance）。
+ */
+const STORM_GATE: XZ = (() => {
+  const a = (34 * PI) / 180
+  const r = 5.4 + 0.6
+  return [S.stormWaves.x + Math.sin(a) * r, S.stormWaves.z + Math.cos(a) * r]
+})()
+
+/**
+ * 惊涛骇浪排队迷宫场地：入口闸南面隔村道，石堡东墙与骷髅岩支路之间的空地（规划系坐标，不再过 P()）。
+ * 设施所在的三角岛四面是路、岛上被基台占满，迷宫只能放到对面；入口小广场的摆件不进这块。
+ * 迷宫本身仍由 queue-maze 按当前占地现排，这里只让位。
+ */
+const STORM_QUEUE_YARD: MldObstacle = { kind: 'box', x: 46.8, z: -14, hw: 4.4, hd: 5, rot: 0, label: 'pirate-storm-queue-yard' }
+
+/** A 字摆架四只脚（rides.ts：局部 (±8.2, ±3.0) × K、底座 Ø1.8 × K）：碰撞，迷宫 / 牌坊让位。 */
+const SHIP_LEG_OBS: MldObstacle[] = [-1, 1].flatMap(sx => [-1, 1].map(sz => {
+  const [x, z] = shipLocal(sx * 8.2 * K_SHIP, sz * 3.0 * K_SHIP)
+  return { kind: 'circle' as const, x, z, r: 0.9 * K_SHIP + 0.15, label: 'pirate-ship-leg' }
+}))
 
 export const pirateQueueLine = (id: PirateQueueId): XZ[] => {
   const g = PIRATE_QUEUES[id]
@@ -121,7 +159,7 @@ const RING_DA = [0, 0.22, -0.22, 0.45, -0.45] as const
 
 function settleProps(): PirateProp[] {
   const out: PirateProp[] = []
-  const taken: MldObstacle[] = [...QUEUE_OBS]
+  const taken: MldObstacle[] = [...QUEUE_OBS, STORM_QUEUE_YARD]
   RING.forEach((g, gi) => {
     g.kinds.forEach((kind, i) => {
       const a0 = (i / g.kinds.length) * PI * 2 + gi * 0.53
@@ -157,7 +195,7 @@ export const PIRATE_LAYOUT = {
 } as const
 
 function layoutObstacles(): MldObstacle[] {
-  const out: MldObstacle[] = [...QUEUE_OBS]
+  const out: MldObstacle[] = [...QUEUE_OBS, ...SHIP_LEG_OBS]
   for (const p of PROPS) {
     if (p.kind === 'bench') {
       const c = Math.cos(p.yaw)
@@ -180,14 +218,14 @@ const SIGNS: readonly SignSpec[] = [
 
 // ── 设施 ─────────────────────────────────────────────────────────────────────────
 
+/** entrance = 上客闸（排队迷宫的队首）；queue = 旧版装饰排队栏折线（只在排不上迷宫时用）。 */
 function attraction(id: PirateQueueId, name: string, site: string, entrance: XZ, exit: XZ, capacity: number, cycleS: number, thrill: AttractionSpec['thrill']): AttractionSpec {
-  const queue = pirateQueueLine(id)
-  return { id: `pirate.${id}`, name, land: 'pirate', kind: 'ride', site, entrance: queue[0] ?? entrance, exit, queue, capacity, cycleS, thrill }
+  return { id: `pirate.${id}`, name, land: 'pirate', kind: 'ride', site, entrance, exit, queue: pirateQueueLine(id), capacity, cycleS, thrill }
 }
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  attraction('ship', '海盗船', 'pirateShip', BOARDWALK_FOOT, BOARDWALK_LAND, 40, PIRATE_CYCLE.cycle, 3),
-  attraction('storm', '惊涛骇浪', 'stormWaves', PIRATE_SPURS.storm.entrance, PIRATE_SPURS.storm.entrance, 24, 48, 2),
+  attraction('ship', '海盗船', 'pirateShip', SHIP_GATE, SHIP_EXIT, 40, PIRATE_CYCLE.cycle, 3),
+  attraction('storm', '惊涛骇浪', 'stormWaves', STORM_GATE, PIRATE_SPURS.storm.entrance, 24, 48, 2),
 ]
 
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────
@@ -203,7 +241,6 @@ const NAMED_BEATS: readonly BeatSpec[] = [
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))
 
 const PAL = MLD_LAND_PALETTE.pirate
-const K_SHIP = rideHeightK('pirateShip')
 
 export const PIRATE_SPEC: LandSpec = {
   id: 'pirate',

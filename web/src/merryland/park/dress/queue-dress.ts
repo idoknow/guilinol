@@ -13,7 +13,7 @@ import type { AttractionSpec, MldTier, PathQuery } from '../core/types.ts'
 import { GOLD, WHITE, glow, hip, place, shade, sign, signH, win, type ParkBuild, type Place, type SolidGroup } from '../kits/legacy.ts'
 import { QUEUE_STYLE, deferQueueLanes, flushQueueLanes, type QueueTheme } from '../kits/props.ts'
 import {
-  ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_POST_STEP_M, MAZE_RAIL_H_M, inZone, mazeObstacles, planQueueMazes,
+  ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_POST_STEP_M, MAZE_RAIL_H_M, inZone, mazeFloorY, mazeObstacles, planQueueMazes,
   type MazePlan, type MazeRail,
 } from './queue-maze.ts'
 import type { XZ } from '../survey.ts'
@@ -156,6 +156,11 @@ function clearZone(b: ParkBuild, x: number, z: number, hw: number, hd: number, r
 
 // ── 栏 ──────────────────────────────────────────────────────────────────
 
+/** 迷宫部件落点：可铺迷宫的平台（海盗船白拱平台）上落台面高，其余落地形。 */
+function mazePlace(b: ParkBuild, group: SolidGroup, x: number, z: number, ry = 0): Place {
+  return place(b, group, x, z, ry, mazeFloorY(x, z))
+}
+
 type Style = (typeof QUEUE_STYLE)[QueueTheme]
 
 const RAIL_TOP = MAZE_RAIL_H_M
@@ -187,20 +192,20 @@ function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, t
     for (let i = 1; i < n; i++) post(r.a[0] + (dx * i) / n, r.a[1] + (dz * i) / n, false)
     if (!desktop) {
       // 移动档：整条一根扶手（12 △）
-      const p = place(b, group, (r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, ry)
+      const p = mazePlace(b, group, (r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, ry)
       p.k.box(st.rail, 0.06, 0.06, L, 0, RAIL_TOP - 0.03, 0)
       return
     }
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n
-      const p = place(b, group, r.a[0] + dx * t, r.a[1] + dz * t, ry)
+      const p = mazePlace(b, group, r.a[0] + dx * t, r.a[1] + dz * t, ry)
       span(p.k, st, ls)
       spans++
     }
   }
   for (const r of plan.rails) rail(r)
   for (const pt of posts.values()) {
-    const p = place(b, group, pt.x, pt.z)
+    const p = mazePlace(b, group, pt.x, pt.z)
     const k = p.k
     const r = pt.end ? POST_R_END : POST_R
     k.cyl(st.post, r, r, RAIL_TOP - 0.02, desktop ? 6 : 4, 0, 0, 0, 0, 0, 0, true)
@@ -231,7 +236,7 @@ function gateLeaf(b: ParkBuild, g: MazeRail, st: Style, group: SolidGroup): void
   const dz = g.b[1] - g.a[1]
   const L = Math.hypot(dx, dz)
   if (L < 0.1) return
-  const p = place(b, group, (g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2, Math.atan2(dx, dz))
+  const p = mazePlace(b, group, (g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2, Math.atan2(dx, dz))
   const k = p.k
   for (const e of [-1, 1]) k.cyl(st.post, 0.022, 0.022, 1.05, 4, 0, 0.05, (e * L) / 2, 0, 0, 0, true)
   k.cyl(st.rail, 0.022, 0.022, L, 4, 0, 1.05, -L / 2, 0, Math.PI / 2, 0, true)
@@ -250,7 +255,7 @@ const NEON_OF: Partial<Record<QueueTheme, number>> = {
 
 function drawArch(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, tier: MldTier): void {
   const A = plan.arch
-  const p = place(b, group, A.x, A.z, A.yaw)
+  const p = mazePlace(b, group, A.x, A.z, A.yaw)
   const k = p.k
   const land = plan.land as QueueTheme
   const desktop = tier === 'desktop'
@@ -411,7 +416,7 @@ const YELLOW = 0xffd21f
 /** 白底立尺：线下红、线上绿，线位黄色横臂；顶上黄圆牌 + 小人头顶横杠图标（纯图形）。正面朝局部 +z。 */
 function drawGauge(b: ParkBuild, plan: MazePlan, group: SolidGroup): void {
   const g = plan.gauge
-  const p = place(b, group, g.x, g.z, g.yaw)
+  const p = mazePlace(b, group, g.x, g.z, g.yaw)
   const k = p.k
   const line = gaugeLine(plan.thrill)
   k.block(0x5a5d60, 0.44, 0.06, 0.3, 0, 0, 0)
@@ -439,7 +444,7 @@ function drawGauge(b: ParkBuild, plan: MazePlan, group: SolidGroup): void {
 /** 1.6 m 见方岗亭：窗（夜间亮）朝上客闸，窗下操作台（三色按钮），片区色屋顶。 */
 function drawBooth(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup): void {
   const B = plan.booth!
-  const p = place(b, group, B.x, B.z, B.yaw)
+  const p = mazePlace(b, group, B.x, B.z, B.yaw)
   const k = p.k
   const land = plan.land as QueueTheme
   k.block(0x8a8a86, 1.72, 0.12, 1.72, 0, 0, 0)
@@ -475,7 +480,7 @@ const STEEL = 0xb8bcc0
 /** 出口三辊闸（机箱在出口点左侧）+ 机箱上的绿底白箭头（朝里，给出来的人看）/ 红圈禁行（朝外）。 */
 function drawExit(b: ParkBuild, plan: MazePlan, group: SolidGroup): void {
   const X = plan.exitGate!
-  const p = place(b, group, X.x, X.z, X.yaw)
+  const p = mazePlace(b, group, X.x, X.z, X.yaw)
   const k = p.k
   const cx = -0.75
   k.block(STEEL, 0.32, 1.0, 1.24, cx, 0, 0)

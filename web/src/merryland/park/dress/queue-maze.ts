@@ -8,13 +8,17 @@
  * - 第 0 道是队首：u = 0 端盖留口，接一小段引道到 `a.entrance`（队列折线首点 = 上客闸）；
  * - 道与道之间隔栏，折返口在两端交替；最后一道的进口端盖留口，接 0.9–3.8 m 进口窄道 + 入口牌坊，牌坊离园路 ≤ 3 m；
  * - 不压园路 / 水 / 桥面 / 碰撞体 / 其他项目占地 / 验收机位 2.7 m / 其他项目出入口 / 已排好的迷宫；
+ *   桥面里只有标了 `queue` 的临水整块平台（MldRectDeck，如海盗船白拱平台）可铺，离台边留出周边栏杆，部件落在台面高（mazeFloorY）；
  * - 队列满额（2 × capacity × 0.7 m）用不满整座迷宫时，进口侧多余几道的隔栏在进口端开「截断活门」，
  *   队列折线从第 m 道直接横穿活门走廊到进口：仿真只排在用得上的几道里，玩家进门不用绕空迷宫。
  *
  * 输出：队列折线（队首在前）、栏段、活门、禁入区、牌坊 / 测高尺 / 操作亭 / 出口闸位姿（yaw：局部 +z 朝外 = (sin yaw, cos yaw)）。
  */
-import { MLD_DECKS, MLD_SHOTS_ALL, MLD_SITES, wallBox, type MldBoxObstacle, type MldCircleObstacle, type MldObstacle, type MldSite } from '../../contract.ts'
+import {
+  MLD_DECKS, MLD_SHOTS_ALL, MLD_SITES, wallBox, type MldBoxObstacle, type MldCircleObstacle, type MldObstacle, type MldRectDeck, type MldSite,
+} from '../../contract.ts'
 import { deckAt, walkable } from '../../collision.ts'
+import { groundHeight } from '../terrain.ts'
 import type { AttractionSpec, PathGraph, PathQuery } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 
@@ -340,6 +344,39 @@ function nearDeck(x: number, z: number): boolean {
   return false
 }
 
+/** 可铺迷宫平台的周边栏杆让位（m）：bridges.ts 平台栏杆在台边内 0.1 m、柱宽 0.16 m。 */
+const DECK_EDGE_M = 0.3
+
+/** 点在可铺迷宫的平台（MldRectDeck.queue）上时返回该平台，否则 null（地面 / 桥 / 栈道）。 */
+function queueDeckAt(x: number, z: number): MldRectDeck | null {
+  if (!nearDeck(x, z)) return null
+  const h = deckAt(x, z)
+  return h && h.deck.kind === 'rect' && h.deck.queue ? h.deck : null
+}
+
+/**
+ * 桥面禁铺：真桥 / 栈道 / 浮桥 / 普通平台一律禁；可铺迷宫的平台离台边不足 m（再让周边栏杆 DECK_EDGE_M）也禁。
+ * walkable 在桥面上只看点本身，台边距离要在这里补。
+ */
+function deckBlocks(x: number, z: number, m: number): boolean {
+  if (!nearDeck(x, z)) return false
+  const h = deckAt(x, z)
+  if (!h) return false
+  const d = h.deck
+  if (d.kind !== 'rect' || !d.queue) return true
+  const c = Math.cos(d.rot)
+  const s = Math.sin(d.rot)
+  const dx = x - d.x
+  const dz = z - d.z
+  return Math.min(d.hw - Math.abs(dx * c - dz * s), d.hd - Math.abs(dx * s + dz * c)) < m + DECK_EDGE_M
+}
+
+/** 迷宫部件落脚高：可铺迷宫的平台上取台面高，其余取地形（迷宫不上别的桥面）。 */
+export function mazeFloorY(x: number, z: number): number {
+  const d = queueDeckAt(x, z)
+  return d ? d.deckY : groundHeight(x, z)
+}
+
 // ── 全园共享空地场（不随项目变：可站 / 不压路 / 不上桥 / 避机位） ─────────
 
 interface Field {
@@ -381,7 +418,7 @@ function makeField(
   const staticAt = (x: number, z: number, h: number): boolean => {
     for (const s of shots) if (Math.hypot(s.x - x, s.z - z) < MAZE_SHOT_CLEAR_M + 0.35 + h) return false
     if (edgeDist(x, z) < 0.8 + h) return false
-    if (nearDeck(x, z) && deckAt(x, z)) return false
+    if (deckBlocks(x, z, 0.42 + h)) return false
     return walkable(x, z, 0.42 + h, extra)
   }
   const H = ((COARSE * CELL) / 2) * Math.SQRT2
@@ -403,7 +440,12 @@ function makeField(
         tick('coarse')
         let ok = staticAt(xc, zc, H)
         if (ok && nearDeck(xc, zc)) {
-          for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) if (ok && deckAt(xc + sx * half, zc + sz * half)) ok = false
+          // 整格一次判完只许同一层：格心在地面则四角不能上桥面；格心在可铺平台上则四角须在同一平台。
+          const d0 = queueDeckAt(xc, zc)
+          for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+            const h = ok ? deckAt(xc + sx * half, zc + sz * half) : null
+            if (h && h.deck !== d0) ok = false
+          }
         }
         coarse[ck] = c = ok ? 1 : 2
       }
@@ -477,10 +519,11 @@ export function planQueueMazes(
       const p2 = planOne(a, ctx, 2.2, false)
       if (p2 && (!plan || p2.length > plan.length)) plan = p2
     }
-    if (!plan) {
-      // 第三轮：引道放宽到 18 m 并可沿可站格绕开占地 / 走桥。
+    if (!plan || plan.length < plan.target) {
+      // 第三轮：引道放宽到 18 m 并可沿可站格绕开占地 / 走桥（前两轮排不满也再试，取更长的）。
       tick('pass3')
-      plan = planOne(a, ctx, 2.2, true)
+      const p3 = planOne(a, ctx, 2.2, true)
+      if (p3 && (!plan || p3.length > plan.length)) plan = p3
     }
     ctx.planned.add(a.id)
     if (!plan) continue
@@ -573,7 +616,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
     const z = field.z0 + (gz + 0.5) * CELL
     let ok = field.walk(x, z) && edgeDist(x, z) >= ARCH_EDGE_M
     if (ok) for (const sh of MLD_SHOTS_ALL) if (Math.hypot(sh.x - x, sh.z - z) < MAZE_SHOT_CLEAR_M) ok = false
-    if (ok && nearDeck(x, z) && deckAt(x, z)) ok = false
+    if (ok && deckBlocks(x, z, 0.42)) ok = false
     ok = ok && walkable(x, z, 0.42, ctx.extra) && localAt(x, z, true)
     amask[k] = ok ? 1 : 2
     return ok

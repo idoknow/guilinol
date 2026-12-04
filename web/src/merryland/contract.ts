@@ -222,6 +222,11 @@ export interface MldRectDeck {
   readonly hd: number
   readonly rot: number
   readonly deckY: number
+  /**
+   * 排队迷宫可铺在这块平台上（栏杆 / 立柱 / 牌坊落在台面高）。只给四面临水、不接地的整块平台开；
+   * 真桥、栈道、浮桥一律不铺。
+   */
+  readonly queue?: boolean
 }
 
 export type MldDeck = MldLineDeck | MldRectDeck
@@ -296,7 +301,19 @@ function planPontoonShore(x: number): number {
 const PONTOON_X: readonly number[] = [9, 17, 25, 33]
 export const MLD_PONTOON_SHORE = (x: number): number => (PLAN_ENABLED ? planPontoonShore(x) : surveyPontoonShore(x))
 
-const [PIRATE_PLAT_X, PIRATE_PLAT_Z] = P(88, -90)
+/**
+ * 海盗船白拱平台：船架占北半边（原 25.2 × 15.2 m 船位，中心与 MLD_SITES.pirateShip 重合），
+ * 向南（平台局部 +z，北湾开阔水面）加宽 PIRATE_PLAT_QUEUE_M 作候船区，海盗船排队迷宫铺在台面上。
+ */
+const PIRATE_PLAT_HD = 7.6
+const PIRATE_PLAT_QUEUE_M = 11
+const PIRATE_PLAT_ROT = Pyaw(88, -90, 0)
+const [PIRATE_PLAT_X, PIRATE_PLAT_Z] = (() => {
+  const [x, z] = P(88, -90)
+  const h = PIRATE_PLAT_QUEUE_M / 2
+  // 局部 +z 在世界里是 (sin rot, cos rot)（与 collision.deckAt 同号）
+  return [x + Math.sin(PIRATE_PLAT_ROT) * h, z + Math.cos(PIRATE_PLAT_ROT) * h]
+})()
 
 /** 游湖码头旧址（测绘系北湾湖心，R1b-6b 前）：只在 PLAN_ENABLED = false 时沿用；plan/anchors 的 cruisePier 锚点照旧，不牵动形变场。 */
 const CRUISE_PIER_SURVEY = { x: 4, z: -361, hw: 9, hd: 2, rot: 0 }
@@ -475,7 +492,10 @@ export const MLD_DECKS: readonly MldDeck[] = [
     id: 'pirate-boardwalk', group: 'pirate', name: '海盗村栈道',
     axis: Pline([[55, -84], [77, -88]]), halfWidth: 1.6, outerHalf: 2.0, deckY: 1.2, rampStart: 5, rampEnd: 0, padStart: true, padEnd: false, bridge: false,
   }),
-  { kind: 'rect', id: 'pirate-platform', group: 'pirate', name: '海盗船白拱平台', x: PIRATE_PLAT_X, z: PIRATE_PLAT_Z, hw: 12.6, hd: 7.6, rot: Pyaw(88, -90, 0), deckY: 1.2 },
+  {
+    kind: 'rect', id: 'pirate-platform', group: 'pirate', name: '海盗船白拱平台',
+    x: PIRATE_PLAT_X, z: PIRATE_PLAT_Z, hw: 12.6, hd: PIRATE_PLAT_HD + PIRATE_PLAT_QUEUE_M / 2, rot: PIRATE_PLAT_ROT, deckY: 1.2, queue: true,
+  },
   // R1b-6b 游湖码头：渡船航线两端落点可走（矩形栈台不注入园路图，ferry 边仍按设计跨水）。
   { kind: 'rect', id: 'cruise-pier', group: 'mantuoluo', name: '游湖码头', x: CRUISE_X, z: CRUISE_Z, hw: CRUISE_HW_EFF, hd: CRUISE_HD + 0.2, rot: CRUISE_ROT, deckY: MLD_CRUISE_DECK_Y },
   // R1b-6c 跳板改线形栈道：栈台中心 → 岸内陆端（末 2.5 m 顺坡落地 + 桥头小广场免岸线余量）；
