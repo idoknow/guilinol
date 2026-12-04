@@ -1,4 +1,5 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
+import {createCorrection} from './net-correction'
 import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
 import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
@@ -64,7 +65,7 @@ function visual(player:Player) {
   registerNameplate(name)
   root.position.set(player.x,player.y,player.z); root.add(name); bike.visible=false
   root.rotation.order='YXZ'
-  return {root,name,bike,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
+  return {root,name,bike,craft:'',phase:0,fall:0,rig:undefined as AvatarRig|undefined,posed:false,sampled:false,wasSeated:false,over:undefined as HTMLElement|undefined,played:-1,emote:undefined as ReturnType<typeof emotePlayback>|undefined,smoke:new RemoteSmoke(),kit:undefined as ReturnType<typeof smokeVisual>|undefined,mixer:undefined as THREE.AnimationMixer|undefined,action:undefined as THREE.AnimationAction|undefined,key:'',loco:undefined as LocomotionAnimator|undefined,locoFeed:undefined as ReturnType<typeof createRemoteLocomotionFeed>|undefined}
 }
 
 export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THREE.Camera) {
@@ -76,7 +77,11 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   // 100ms——这正是「不同步」的根因，不是延迟问题。
   const clock=createSyncClock()
   const buffers=new Map<string,ReturnType<typeof createPoseBuffer>>()
+  // 每个角色的残差校正量：插值结果与实际渲染位置之差的衰减余量。
+  const corrections=new Map<string,ReturnType<typeof createCorrection>>()
   const smoothPoint={x:0,y:0,z:0,yaw:0,v:0,bx:0,bz:0,byaw:0,vo:0,riding:false}
+  // 残差校正的输出缓冲：apply 会写它，再拷到 pos，避免直接把 pos 传进去被内部读改写。
+  const out={x:0,y:0,z:0,yaw:0}
   function poseBuffer(id:string){
     let buffer=buffers.get(id)
     if(!buffer)buffers.set(id,buffer=createPoseBuffer())
@@ -177,9 +182,14 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       const ownTick=drawTicks.get(id)
       const sampled=buffer&&ownTick!==undefined?buffer.at(ownTick,smoothPoint):null
       if(sampled){
-        pos.set(sampled.x,sampled.y,sampled.z)
-        const angle=sampled.yaw-view.root.rotation.y
-        view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1,1-Math.exp(-30*dt))
+        // 残差校正：断流恢复、传送这类情况插值结果会和画面当前位置差一截，
+        // 直接钉过去就是跳。apply 内部判断这是抖动还是传送，再把结果写回。
+        let correction=corrections.get(id)
+        if(!correction)corrections.set(id,correction=createCorrection())
+        out.x=sampled.x;out.y=sampled.y;out.z=sampled.z;out.yaw=sampled.yaw
+        correction.apply(dt,sampled,out)
+        pos.set(out.x,out.y,out.z)
+        view.root.rotation.y=out.yaw
       }else{
         pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
         const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
@@ -280,7 +290,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(view.over)view.over.hidden=true
     }
   }
-  function remove(id:string){tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
+  function remove(id:string){corrections.delete(id);tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
   function clear(){for(const id of records.keys())remove(id)}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
