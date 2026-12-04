@@ -336,6 +336,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   document.body.prepend(renderer.domElement)
   const camera = new THREE.PerspectiveCamera(55,1,1,Math.max(look.fogHorizonTo,initialMetrics.fogHorizonTo)+1200)
   const scene = new THREE.Scene()
+  const fixtureGeometry = new THREE.PlaneGeometry(.01, .01)
+  const fixtureMaterial = new THREE.MeshBasicMaterial()
+  for (let i = 0; i < 200; i++) {
+    const mesh = new THREE.Mesh(fixtureGeometry, fixtureMaterial)
+    mesh.frustumCulled = false
+    scene.add(mesh)
+  }
   scene.matrixAutoUpdate = false
   scene.fog = new THREE.Fog(look.hazeNear,0,1)
   const dome = sky(), drops = freezeStatic(rain()); scene.add(dome,drops)
