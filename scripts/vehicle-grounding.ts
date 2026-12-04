@@ -21,7 +21,7 @@ import {gunzipSync} from 'node:zlib'
 import {vehicleLayers} from './vehicle-surface'
 import {contactPose,axleHeight} from '../web/src/traffic/lane-surface'
 import {withDrawnGround} from '../web/src/traffic/wheel-pose'
-import {TRAFFIC_DECK_REACH,TRAFFIC_ROAD_REACH} from '../web/src/walk/support'
+import {TRAFFIC_ROAD_REACH} from '../web/src/walk/support'
 
 const [world='public/world',output='captures/vehicle-grounding']=process.argv.slice(2)
 const LIMIT=.25, STEP=2, REACH=.6, SLOPE=52*Math.PI/180 // walk/config.ts slope; drawn-ground.ts DRAWN_REACH
@@ -35,28 +35,45 @@ const chunks=new Set(manifest.chunks.map(e=>e.x+','+e.z))
 const inWorld=(x:number,z:number)=>x>=left&&z>=top&&x<left+width&&z<top+depth&&chunks.has(Math.floor(x/256)*256+','+Math.floor(z/256)*256)
 const highestIn=(ys:number[],lo:number,hi:number)=>{let best=-Infinity;for(const y of ys)if(y>=lo&&y<=hi&&y>best)best=y;return best}
 
-// Physics: carSupportAt (walk/support.ts). A deck, or a landmark no steeper than
-// the walking slope, within the ray from refY+.55 down 1.8 m; else a road in
-// that ray; else the highest road; else terrain; else sidewalk. Tunnel and cut
-// floors are road colliders (physics.ts).
-// Traffic (IDOK-883, `trafficSupportAt`): decks up to TRAFFIC_DECK_REACH above; with no road in the ray, a road within
-// TRAFFIC_ROAD_REACH, then terrain within the ray, before the highest road anywhere. PHYSICS=car audits the player's `carSupportAt` instead (the traffic support before IDOK-883).
+// Physics, as the runtime casts it (walk/physics.ts `surface`: the first hit going down, i.e. the highest in range).
+// Tunnel and cut floors are road colliders. A landmark is the first hit in the ray, then refused if steeper than the
+// walking slope (no lower landmark is looked for).
+// - PHYSICS=traffic (default): `trafficSupportAt` (IDOK-883), what moving traffic cars stand on;
+// - PHYSICS=car: `carSupportAt`, the player's car and traffic before IDOK-883.
 const PHYSICS=process.env.PHYSICS??'traffic'
+const highest=(ys:number[])=>ys.length?Math.max(...ys):undefined
 function physics(x:number,z:number,refY:number){
-  const l=layers(x,z),top=refY+.55,bottom=top-1.8,roads=[...l.road,...l.tunnel],traffic=PHYSICS==='traffic'
-  const landmark=highestIn(l.landmark.filter(([,slope])=>slope<=SLOPE).map(([y])=>y),bottom,top)
-  const bridge=Math.max(highestIn(l.deck,bottom,traffic?refY+TRAFFIC_DECK_REACH:top),landmark)
+  const l=layers(x,z),top=refY+.55,bottom=top-1.8,roads=[...l.road,...l.tunnel]
+  const lmHit=l.landmark.filter(([y])=>y>=bottom&&y<=top).sort((a,b)=>b[0]-a[0])[0]
+  const landmark=lmHit&&lmHit[1]<=SLOPE?lmHit[0]:-Infinity
+  const bridge=Math.max(highestIn(l.deck,bottom,top),landmark)
   if(Number.isFinite(bridge))return bridge
-  const road=highestIn(roads,bottom,top)
-  if(Number.isFinite(road))return road
-  if(traffic){
-    const close=highestIn(roads,refY-TRAFFIC_ROAD_REACH,refY+TRAFFIC_ROAD_REACH)
-    if(Number.isFinite(close))return close
-    if(Number.isFinite(l.terrain)&&l.terrain>=bottom&&l.terrain<=top)return l.terrain
+  const ground=Number.isFinite(l.terrain)?l.terrain:undefined,sidewalk=highest(l.sidewalk)
+  if(PHYSICS==='car'){
+    const road=highestIn(roads,bottom,top)
+    if(Number.isFinite(road))return road
+    return highest(roads)??ground??sidewalk
   }
-  if(roads.length)return Math.max(...roads)
-  if(Number.isFinite(l.terrain))return l.terrain
-  return l.sidewalk.length?Math.max(...l.sidewalk):undefined
+  const road=highest(roads)
+  if(road!==undefined){
+    if(road<=top&&road>=bottom)return road
+    if(road>top){
+      const inRay=highestIn(roads,bottom,top)
+      if(Number.isFinite(inRay))return inRay
+      const close=highestIn(roads,refY-TRAFFIC_ROAD_REACH,refY+TRAFFIC_ROAD_REACH)
+      if(Number.isFinite(close))return close
+    }else if(road>=refY-TRAFFIC_ROAD_REACH)return road
+  }
+  if(ground!==undefined&&ground>=bottom&&ground<=top)return ground
+  return road??ground??sidewalk
+}
+// The centre of a moving car (traffic/sim.ts `place`): placed from the lane's height, then re-read from where it was
+// placed, at most three more times, until it stays.
+function centrePhysics(x:number,z:number,ref:number){
+  let y=physics(x,z,ref)
+  if(y===undefined||y===ref)return y
+  for(let pass=0;pass<3;pass++){const next=physics(x,z,y);if(next===undefined||next===y)break;y=next}
+  return y
 }
 
 // Drawn: drawn-ground.ts. The street layer (carriageway only with roadOnly,
@@ -167,7 +184,7 @@ for(const lane of lanes){
     // Baked pose, wheel heights under pitch and roll (same order as WHEELS).
     const pose=lane.floor?contactPose(lane,dist):{y:ref,pitch:0,roll:0}
     const baked=WHEELS.map(([forward,right])=>pose.y+right*Math.sin(pose.roll)*Math.cos(pose.pitch)-forward*Math.sin(pose.pitch))
-    const centreY=physics(cx,cz,ref)
+    const centreY=centrePhysics(cx,cz,ref)
     const nearSupports=points.map(([x,z])=>physics(x,z,centreY??ref))
     const near=nearSupports.some(y=>y===undefined)?baked:plane(nearSupports as number[])
     const drawnSupports=lane.floor?[undefined]:points.map(([x,z])=>drawnGround(x,z,ref,true))
