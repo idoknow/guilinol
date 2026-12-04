@@ -5,6 +5,7 @@
  * - 抢绣球：中国城民俗广场东半边，彩楼立在场子东沿、面朝广场（离广场穿行路线 ≥ 4 m，人流不擦彩楼）。
  * - 套圈：梦幻王国主路北侧，柜台面朝主路，玩家站在路肩与柜台之间。
  * - 舞龙：中国城东北路口铺装空场，8 字阵线斜放（长轴西北—东南），堂鼓在阵南沿；和抢绣球同在中国城东半边，凑成庙会。
+ * - 梦幻巡游（跟彩车）：梦幻世界主路（edge 12 / 11），西站在路北空地、东站在路南空地，每局正反交替开。
  */
 import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
@@ -90,6 +91,63 @@ export const RING_SITE: RingSite = {
   posts: [1.8, 3.2, 4.6],
   depth: 5.4,
   joinR: 4.2,
+}
+
+export interface ParadeSite {
+  readonly id: 'game.parade'
+  readonly name: string
+  readonly land: LandId
+  /** 路线原始折线（西尾 … 西站 … 主路 … 东站 … 东尾）；倒角后彩车沿它开，队形圈跟在车后。 */
+  readonly raw: readonly (readonly [number, number])[]
+  /** 西站 / 东站（彩车停靠车心）。 */
+  readonly stations: readonly [readonly [number, number], readonly [number, number]]
+  /** 两站停车位占位（旋转盒，同 MldObstacle box）：彩车 + 车后大厅方阵。 */
+  readonly bays: readonly [ParadeBay, ParadeBay]
+  /** 两站引道占位：彩车从主路拐进停车位那段（车身 + 队形圈横向 ±2.6 m），路边带不在这里放灯杆长椅。 */
+  readonly ways: readonly [ParadeBay, ParadeBay]
+}
+
+export interface ParadeBay {
+  readonly x: number
+  readonly z: number
+  readonly hw: number
+  readonly hd: number
+  readonly rot: number
+}
+
+/**
+ * 西站在主路北侧空地（飞翔塔迷宫南、剧场支路口东）；东站在主路南侧空地（套圈摊对面偏东）。
+ * 都在梦幻世界，离移动档重负载机位 13 / 14（湖滨路南望）两百米开外。
+ */
+export const PARADE_SITE: ParadeSite = {
+  id: 'game.parade',
+  name: '梦幻巡游',
+  land: 'dream',
+  raw: [
+    [149, -67.6],
+    [154, -67.3],
+    [159.5, -67],
+    [164, -66.5],
+    [168.5, -65.3],
+    [172.94, -65.17],
+    [178, -63.8],
+    [181.5, -65.6],
+    [184, -67],
+    [188, -69],
+    [193, -71.2],
+  ],
+  stations: [
+    [159.5, -67],
+    [184, -67],
+  ],
+  bays: [
+    { x: 156.39, z: -67.17, hw: 6.29, hd: 2.11, rot: 3.083 },
+    { x: 186.76, z: -68.41, hw: 2.2, hd: 6.4, rot: 1.993 },
+  ],
+  ways: [
+    { x: 167.54, z: -65.73, hw: 2.75, hd: 8.84, rot: -1.727 },
+    { x: 179.73, z: -64.9, hw: 2.9, hd: 5.45, rot: -1.237 },
+  ],
 }
 
 /** 柜台走向（沿园路，n 顺时针转 90°）。 */
@@ -181,6 +239,8 @@ export function gameClaims(): MldObstacle[] {
   const s = RING_SITE
   const d = DRAGON_SITE.court
   const g = RIDDLE_SITE.court
+  const p = PARADE_SITE.bays
+  const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
   const hi = s.depth + 0.3
   const mid = (lo + hi) / 2
@@ -197,6 +257,10 @@ export function gameClaims(): MldObstacle[] {
     },
     { kind: 'circle', x: d.drum[0], z: d.drum[1], r: 2.2, label: 'claim-dragon-drum' },
     { kind: 'circle', x: g.at[0], z: g.at[1], r: g.r + 0.6, label: 'claim-riddle' },
+    { kind: 'box', ...p[0], label: 'claim-parade-w' },
+    { kind: 'box', ...p[1], label: 'claim-parade-e' },
+    { kind: 'box', ...w[0], label: 'claim-parade-w-way' },
+    { kind: 'box', ...w[1], label: 'claim-parade-e-way' },
     {
       kind: 'box',
       x: s.counter[0] + s.n[0] * mid,

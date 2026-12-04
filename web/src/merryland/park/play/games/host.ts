@@ -1,9 +1,10 @@
 /**
- * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙 / 猜灯谜四个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
+ * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙 / 猜灯谜 / 跟彩车五个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
  *
  * - 本机玩家 id = 'me'，只是参与者之一；空位开局前从附近游客借，借不够 min 就退回大厅。
  * - core/park.ts 建一次、每帧 step；runtime 只用 busy / hud / interact / takeToast。
  * - 套圈 / 舞龙入座后接管走位（walkTo 站到自己那道 / 跟着龙阵走），F 离座或局终交还；抢绣球 / 猜灯谜在场内自由跑，走出场地 = 离座。
+ * - 跟彩车：自由跑去抢圈，入了圈宿主接管走位跟着圈走，换阵交还；彩车会动，不登记碰撞，按车身把本机推开、车前路人借来让道。
  * - 联网（V2）：同一房间放权威端，本机经 RoomTransport 发 join / ready / input，收快照 restore；这里不改。
  */
 import * as THREE from 'three'
@@ -14,8 +15,9 @@ import { createSessionRoom, type RoomEvent, type ResultRow, type SessionRoom } f
 import { npcName, rewardFor } from '../minigame.ts'
 import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
+import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -24,6 +26,8 @@ import { DRAGON, DRAGON_ROOM, createDragon, dragonRoute, dragonTeamBonus, lobbyS
 import { createDragonView, type DragonHolder } from './dragon/view.ts'
 import { RIDDLE, RIDDLE_ROOM, createRiddle, homeSpot as riddleHome, inRiddle, lanternSpot, nearLantern, type RiddleGame } from './riddle/rules.ts'
 import { createRiddleView } from './riddle/view.ts'
+import { PARADE, PARADE_ROOM, createParade, cruiseV, floatS, homeSpot as paradeHome, inFloat, paradeCourse, paradeTeamBonus, travelS as paradeTravelS, type ParadeCourse, type ParadeGame } from './parade/rules.ts'
+import { createParadeView, type ParadeRing } from './parade/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -37,10 +41,10 @@ const WATCH_M = 6
 /** 游客步速（估 NPC 走到灯下几秒）。 */
 const GUEST_WALK = 1.6
 
-/** 宿主只用到玩家的这几样（ParkPlayer 满足）。 */
+/** 宿主只用到玩家的这几样（ParkPlayer 满足）。x / z 可写：彩车开过来把人推出车身。 */
 export interface GamePlayer {
-  readonly x: number
-  readonly z: number
+  x: number
+  z: number
   walkTo(x: number, z: number, face: number): void
   stopWalk(): void
   /** 舞龙开舞抬镜用（ParkPlayer 有；没有就不动镜头）。 */
@@ -68,13 +72,14 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade'
 
 export interface GameHostState {
   readonly xiuqiu: string
   readonly ringtoss: string
   readonly dragon: string
   readonly riddle: string
+  readonly parade: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -577,10 +582,258 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle] as const
+  // ── 跟彩车 ──
+  const ps = PARADE_SITE
+  const courses: readonly [ParadeCourse, ParadeCourse] = [paradeCourse(ps.raw, ps.stations[0], ps.stations[1], 0), paradeCourse(ps.raw, ps.stations[0], ps.stations[1], 1)]
+  const pView = createParadeView(o.toon, o.tier)
+  group.add(pView.group)
+  let pg: ParadeGame | null = null
+  /** 下一趟往哪开（0 = 西站 → 东站）；跑完一趟翻面。 */
+  let pDir: 0 | 1 = 0
+  /** 局中真人全走光（房间中止）：彩车照原速开到站再翻面，不瞬移回出发站。 */
+  let coast: { course: ParadeCourse; t: number } | null = null
+  /** `?verify` 自动跟游：跑去最近的空圈入位（截图验收用）。 */
+  let autoParade = false
+  /** NPC 抢圈步速（米 / 秒）。 */
+  const NPC_RUN = 2.6
+  /** 车前让道的路人：id → 让到哪侧。 */
+  const yielders = new Map<string, number>()
+  const pCourse = () => pg?.course ?? coast?.course ?? courses[pDir]
+  /** 彩车此刻车心弧长；coast 时按同一条梯形速度曲线开完。 */
+  const pSf = () => (pg ? pg.floatAt() : coast ? floatS(coast.course, coast.t) : courses[pDir].from)
+  const pPose = () => pCourse().route.at(pSf())
+  const pAt = (): readonly [number, number] => {
+    const p = pPose()
+    return [p.x, p.z]
+  }
+  const pSlotDist = (id: string, slot: number) => {
+    const b = borrower.get(id)
+    const w = pg?.slot(slot)
+    if (!b || !w) return PARADE.bot.travelS
+    return Math.hypot(b.vis.x - w.x, b.vis.z - w.z) / (NPC_RUN - cruiseV(pCourse()) * 0.5)
+  }
+  const yieldRelease = () => {
+    if (!yielders.size) return
+    borrower.release([...yielders.keys()])
+    yielders.clear()
+  }
+  /** 车前 0–7 m、车身宽度内的路人借来让到路缘，车队过去 16 m 后放回。 */
+  const giveWay = () => {
+    const moving = (pg && (pg.phase === 'lead' || pg.phase === 'run' || pg.phase === 'hold')) || (coast && coast.t < paradeTravelS())
+    if (!moving) {
+      yieldRelease()
+      return
+    }
+    const c = pCourse()
+    const f = pPose()
+    for (const [id] of yielders) {
+      const b = borrower.get(id)
+      if (!b) {
+        yielders.delete(id)
+        continue
+      }
+      const along = (b.agent.x - f.x) * f.hx + (b.agent.z - f.z) * f.hz
+      if (along < -(PARADE.floatHL + PARADE.gapM + 16)) {
+        borrower.release([id])
+        yielders.delete(id)
+      }
+    }
+    for (const a of o.agents) {
+      if (yielders.size >= 6) break
+      if (a.activity !== 'walk' && a.activity !== 'linger' && a.activity !== 'photo') continue
+      const dx = a.x - f.x
+      const dz = a.z - f.z
+      const along = dx * f.hx + dz * f.hz
+      if (along < -PARADE.floatHL || along > PARADE.floatHL + 7) continue
+      const side = dx * f.hz - dz * f.hx
+      if (Math.abs(side) > PARADE.floatHW + 0.6) continue
+      const got = borrower.take(1, [a.x, a.z], 0.01)[0]
+      if (!got) continue
+      const r = c.route.at(c.route.project(a.x, a.z))
+      const sg = side >= 0 ? 1 : -1
+      let spot: readonly [number, number] | null = null
+      for (const lat of [2.9 * sg, -2.9 * sg, 2.5 * sg, -2.5 * sg]) {
+        const x = r.x + r.hz * lat
+        const z = r.z - r.hx * lat
+        if (walkable(x, z, 0.3)) {
+          spot = [x, z]
+          break
+        }
+      }
+      if (!spot) {
+        borrower.release([got.id])
+        continue
+      }
+      yielders.set(got.id, sg)
+      borrower.steer(got.id, spot[0], spot[1], f.x - spot[0], f.z - spot[1], GUEST_WALK * 1.6)
+    }
+  }
+  /** 本机被车身压住：沿车身横向推到车外。 */
+  const pushOut = () => {
+    const c = pCourse()
+    const sf = pSf()
+    if (!inFloat(c, sf, o.player.x, o.player.z, 0.35)) return
+    const f = c.route.at(sf)
+    const dx = o.player.x - f.x
+    const dz = o.player.z - f.z
+    const along = dx * f.hx + dz * f.hz
+    const side = dx * f.hz - dz * f.hx
+    const lat = (side >= 0 ? 1 : -1) * (PARADE.floatHW + 0.4)
+    o.player.x = f.x + f.hx * along + f.hz * lat
+    o.player.z = f.z + f.hz * along - f.hx * lat
+  }
+  const parade: Table = {
+    key: 'parade',
+    name: ps.name,
+    seal: '游',
+    room: createSessionRoom({ rules: PARADE_ROOM, fill: (n, taken) => fill(pAt(), () => parade.room.seats())(n, taken) }),
+    get at() {
+      return pAt()
+    },
+    canJoin: (x, z) => {
+      if (coast) return false
+      const [fx, fz] = pAt()
+      return Math.hypot(x - fx, z - fz) <= 7
+    },
+    wandered: (x, z) => {
+      const [fx, fz] = pAt()
+      return Math.hypot(x - fx, z - fz) > (pg ? 24 : 12)
+    },
+    get walks() {
+      return !!pg && pg.slotOf(GAME_ME) >= 0
+    },
+    watchR: 14,
+    drop: id => pg?.drop(id),
+    bonus: () => (pg ? paradeTeamBonus(pg.heat()) : 0),
+    drum: () => null,
+    feat: () => (pg && pg.posed(GAME_ME) === pg.rounds ? { id: 'merryland.parade.all', label: '巡游一员' } : null),
+    begin(seed, ids) {
+      coast = null
+      pView.clear()
+      pg = createParade({ seed, ids, bots: new Set(ids.filter(isNpc)), course: courses[pDir], travelS: pSlotDist })
+    },
+    end() {
+      if (pg && !pg.done) coast = { course: pg.course, t: pg.clock }
+      else if (pg) pDir = pDir === 0 ? 1 : 0
+      pg = null
+    },
+    stepGame(dt) {
+      if (!pg) return null
+      if (verifyProbe && autoParade && parade.room.seat(GAME_ME) && pg.phase === 'run' && pg.slotOf(GAME_ME) < 0) {
+        const i = pg.freeNear(o.player.x, o.player.z)
+        if (i >= 0) pg.input(GAME_ME, i)
+        else {
+          let best = -1
+          let bd = Infinity
+          const f = pg.formation()
+          for (let k = 0; f && k < f.m; k++) {
+            if (pg.holder(k)) continue
+            const w = pg.slot(k)!
+            const d = Math.hypot(w.x - o.player.x, w.z - o.player.z) - (k === 0 ? 1.5 : 0)
+            if (d < bd) {
+              bd = d
+              best = k
+            }
+          }
+          const w = best >= 0 ? pg.slot(best) : null
+          if (w) o.player.walkTo(w.x, w.z, w.face)
+        }
+      }
+      let rows: readonly ResultRow[] | null = null
+      for (const e of pg.step(dt)) {
+        if (e.type === 'fx') pView.fx(e.fx)
+        else if (e.type === 'done') rows = e.rows
+      }
+      parade.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const seats = parade.room.seats()
+      if (!pg) {
+        if (coast) return
+        const c = courses[pDir]
+        seats.forEach((s, i) => {
+          if (s.kind !== 'npc') return
+          const h = paradeHome(c, i)
+          borrower.steer(s.id, h.x, h.z, Math.sin(h.face), Math.cos(h.face))
+        })
+        return
+      }
+      // 入了圈：跟着圈走；挑好圈：跑过去；还在看阵：站着看（彩车慢慢拉开，等会儿跑着追）
+      const follow = Math.max(GUEST_WALK, cruiseV(pg.course) * 1.8)
+      for (const s of seats) {
+        const at = pg.slotOf(s.id)
+        if (s.id === GAME_ME) {
+          const w = at >= 0 ? pg.slot(at) : null
+          if (w && parade.room.phase !== 'result') o.player.walkTo(w.x, w.z, w.face)
+          continue
+        }
+        if (s.kind !== 'npc') continue
+        const k = at >= 0 ? at : pg.aim(s.id)
+        const w = k >= 0 ? pg.slot(k) : null
+        if (w) borrower.steer(s.id, w.x, w.z, Math.sin(w.face), Math.cos(w.face), at >= 0 ? follow : NPC_RUN)
+      }
+    },
+    stepView(dt) {
+      if (coast) {
+        coast.t += dt
+        if (coast.t >= paradeTravelS()) {
+          pDir = coast.course === courses[0] ? 1 : 0
+          coast = null
+        }
+      }
+      giveWay()
+      pushOut()
+      if (!pView.group.visible) return
+      const f = pPose()
+      const rings: ParadeRing[] = []
+      const fm = pg?.formation()
+      if (pg && fm) {
+        for (let i = 0; i < fm.m; i++) {
+          const w = pg.slot(i)
+          if (!w) continue
+          const h = pg.holder(i)
+          rings.push({ x: w.x, z: w.z, c: i === 0, held: !!h, mine: h === GAME_ME })
+        }
+      } else if (!pg && !coast) {
+        const seats = parade.room.seats()
+        seats.forEach((_, i) => {
+          const h = paradeHome(courses[pDir], i)
+          rings.push({ x: h.x, z: h.z, c: false, held: false, mine: false })
+        })
+      }
+      pView.step(dt, { x: f.x, z: f.z, yaw: Math.atan2(f.hx, f.hz), rings })
+    },
+    input() {
+      if (!pg) return false
+      const i = pg.freeNear(o.player.x, o.player.z)
+      return i >= 0 && pg.input(GAME_ME, i)
+    },
+    playHud() {
+      if (!pg || pg.phase !== 'run' || pg.slotOf(GAME_ME) >= 0) return null
+      const i = pg.freeNear(o.player.x, o.player.z)
+      return i >= 0 ? { prompt: i === 0 ? '入位 · C 位' : '入位', act: '入' } : null
+    },
+    playStatus: () => {
+      if (!pg) return ''
+      const n = `${Math.max(1, pg.round)}/${pg.rounds}`
+      if (pg.phase === 'lead') return '出发'
+      if (pg.phase === 'run') return `${n} · ${Math.ceil(pg.phaseLeft())} 秒`
+      if (pg.phase === 'hold') return `${n} · 定格`
+      return `热度 ${Math.round(pg.heat() * 100)}%`
+    },
+    scores: () => pg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      pView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade] as const
   const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -731,6 +984,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         ringtoss: ringtoss.room.phase,
         dragon: dragon.room.phase,
         riddle: riddle.room.phase,
+        parade: parade.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -746,6 +1000,9 @@ export function createGameHost(o: GameHostOptions): GameHost {
         t.result = null
         t.end()
       }
+      yielders.clear()
+      coast = null
+      pView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -765,6 +1022,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       rView.dispose()
       dView.dispose()
       gView.dispose()
+      pView.dispose()
       group.removeFromParent()
     },
   }
@@ -783,6 +1041,37 @@ export function createGameHost(o: GameHostOptions): GameHost {
         /** 猜灯谜：本机自动走到谜底灯下挂签。 */
         autoAnswer(on = true) {
           autoAnswer = on
+        },
+        /** 跟彩车：本机自动跑去最近的空圈入位。 */
+        autoParade(on = true) {
+          autoParade = on
+        },
+        /** 跟彩车：彩车位姿 / 方向 / 阶段 / 当前阵 / 本机圈位 / 热度（取景用）。 */
+        paradeAt: () => {
+          const p = pPose()
+          const fm = pg?.formation() ?? null
+          return {
+            x: p.x,
+            z: p.z,
+            hx: p.hx,
+            hz: p.hz,
+            dir: pDir,
+            coast: !!coast,
+            phase: pg?.phase ?? null,
+            round: pg?.round ?? 0,
+            shape: fm?.shape ?? null,
+            m: fm?.m ?? 0,
+            slots: fm && pg ? Array.from({ length: fm.m }, (_, i) => ({ ...pg!.slot(i)!, holder: pg!.holder(i) })) : [],
+            mine: pg?.slotOf(GAME_ME) ?? -1,
+            posed: pg?.posed(GAME_ME) ?? 0,
+            heat: pg ? Math.round(pg.heat() * 100) / 100 : null,
+            yielders: yielders.size,
+            stations: ps.stations,
+            home: paradeHome(courses[pDir], 0),
+            tri: pView.triangles,
+            meshes: pView.group.children.length,
+            view: pView.probe(),
+          }
         },
         /** 猜灯谜场心 / 三盏灯 / 灯楼 / 本题（取景用）。 */
         riddleAt: () => {
