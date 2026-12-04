@@ -127,7 +127,11 @@ const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
 const band=lanesAll.slice(Math.floor(shard*lanesAll.length/shards),Math.floor((shard+1)*lanesAll.length/shards))
 const lanes=band.slice(0,Number(process.env.LANES||Infinity))
 
-const MODES=['near','baked','drawn'] as const
+// suspended: the near pose with each wheel then moved on its own toward its support, by at most `TRAVEL` (IDOK-883);
+// supports: every wheel exactly on its physics support (unlimited travel), i.e. what the physics itself gets wrong.
+const TRAVEL=Number(process.env.TRAVEL??.15)
+const suspend=(fit:number[],supports:number[],travel:number)=>fit.map((y,k)=>y+Math.max(-travel,Math.min(travel,supports[k]-y)))
+const MODES=['near','suspended','supports','baked','drawn'] as const
 fs.mkdirSync(output,{recursive:true})
 const outFile=path.join(output,'outliers.ndjson');fs.writeFileSync(outFile,'')
 let buffer=''
@@ -163,7 +167,9 @@ for(const lane of lanes){
     const drawnSupports=lane.floor?[undefined]:points.map(([x,z])=>drawnGround(x,z,ref,true))
     const read=drawnSupports.every(y=>y!==undefined)
     if(read)stats.drawnRead++;else stats.drawnKeptBaked++
-    const fitted={near,baked,drawn:read?plane(drawnSupports as number[]):baked}
+    const physical=!nearSupports.some(y=>y===undefined)
+    const fitted={near,suspended:physical?suspend(near,nearSupports as number[],TRAVEL):baked,supports:physical?nearSupports as number[]:baked,
+      baked,drawn:read?plane(drawnSupports as number[]):baked}
     for(const mode of MODES){
       const s=stats[mode]
       for(let k=0;k<4;k++){
@@ -173,7 +179,8 @@ for(const lane of lanes){
         s.outliers++;over[mode]++
         if(gap>0)s.floating++;else s.sunk++
         const [x,z]=points[k]
-        const point={mode,lane:lane.id,street:lane.street,cls:lane.cls,floor:!!lane.floor,x,z,dist,ref,target:targets[k],gap,error}
+        const point={mode,lane:lane.id,street:lane.street,cls:lane.cls,floor:!!lane.floor,x,z,dist,ref,target:targets[k],gap,error,
+          onTerrain:!paved(x,z).paved.includes(targets[k]!),support:physical?nearSupports[k]:undefined}
         if(mode!=='baked')buffer+=JSON.stringify(point)+'\n'
         const old=worst[mode].get(lane.id)
         if(!old||error>old.error)worst[mode].set(lane.id,point)
