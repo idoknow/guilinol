@@ -98,6 +98,14 @@ def check(world):
             assert ceiling.buffer(.001).covers(strip.intersection(shape))
         audited.append(dict(start=p.tolist(),end=q.tolist(),rail=[h,bh],gallery=bool(flags&128),
                             groundMinusRailM=maximum,wallMarginM=lateral,ceilingClearanceM=clearance))
+    # Check every encoded join in both 40 m portal windows, including tile seams.
+    joins = {}
+    for p,q,a,b,_ in rails:
+        for xy,h in [(p,a),(q,b)]:
+            if min(Point(xy).distance(pt) for pt in portal_points) <= 20.001:
+                joins.setdefault(tuple(np.round(xy,4)), []).append(h)
+    for xy,levels_at_join in joins.items():
+        assert len(levels_at_join)>=2 and np.ptp(levels_at_join)<.00001,(xy,levels_at_join)
     seams=[]
     for w,line in axes.items():
         for idx in [0,-1]:
@@ -134,7 +142,8 @@ def check(world):
     return dict(shell=g,maximumGroundMinusRailM=max(r['groundMinusRailM'] for r in audited),
                 minimumWallMarginM=min(r['wallMarginM'] for r in audited),
                 minimumClearanceM=min(r['ceilingClearanceM'] for r in audited if r['ceilingClearanceM'] is not None),minimumEmbedM=embed,
-                portalSteps=seams,intersections=features,chords=audited)
+                portalSteps=seams,portalWindowJoins=len(joins),maximumPortalWindowStepM=max(np.ptp(v) for v in joins.values()),
+                intersections=features,chords=audited)
 
 
 if __name__=='__main__':
