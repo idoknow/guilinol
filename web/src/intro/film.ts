@@ -198,8 +198,9 @@ export function createFilm(canvas: HTMLCanvasElement, coarse: boolean): Film {
     setCharacter(model) {
       character = model
       // Seated in the window seat (row z = 0, x = -1.35), facing the nose, head turned to the window.
-      model.position.set(-1.3, 3.05, 0.17)
-      model.rotation.y = Math.PI
+      model.position.set(-1.3, 3.08, 0.07)
+      // Shoulders half-turned to the window, head the rest of the way: the face looks straight out at the camera.
+      model.rotation.y = Math.PI - 0.6
       world.seat.add(model)
     },
     dispose() {
