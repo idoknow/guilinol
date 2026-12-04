@@ -268,6 +268,42 @@ def main():
             passed=gate.distance(road)<.5 and 30<gate.area<75 and coverage>.98 and near_peak>40
             row.update(bridgeCoverage=round(coverage,3),gateArea=round(gate.area,2),
                        nearPeakArea=round(near_peak,2),status='pass' if passed else 'fail');continue
+        if key == 'guihai_gate':
+            gate = osm['node/13680845704']
+            center = Point((gate['lon']-LON0)*MLON, (LAT0-gate['lat'])*MLAT)
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            offset = posts.centroid.distance(center)
+            approach = LineString(points(osm['way/1492966281']))
+            clearance = posts.distance(approach)
+            passed = not posts.is_empty and offset < 1 and clearance >= .6
+            row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
+                       pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
+            continue
+        if key == 'qixing_tuofeng_gate':
+            approach = LineString(points(osm['way/246520681']))
+            walk = LineString(points(osm['way/191185437']))
+            entrance = Point(approach.coords[0])
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            clearance = posts.distance(approach.union(walk))
+            offset = entrance.distance(Point(entry['position'][::2]))
+            row.update(reference=['way/246520681','way/191185437'], node=2017845057,
+                       anchorOffsetM=round(offset,2), pathClearanceM=round(clearance,2),
+                       status='pass' if not posts.is_empty and offset<.1 and clearance>=.8 else 'fail')
+            continue
+        if key == 'jingjiang_tomb':
+            model = ROOT/'public'/spec['model']
+            gate = footprint(model, entry, window=(0,0,9))
+            reference = area(osm['way/1486208146'])
+            iou, offset, angle = metrics(gate, reference)
+            figures = footprint(model, entry, component_box=((-8,-10,-58),(8,10,-16)))
+            axis_line = LineString(points(osm['way/1486208147']))
+            distances = [part.centroid.distance(axis_line) for part in figures.geoms]
+            passed = (iou >= .7 and offset <= 1 and angle <= 5 and len(distances) == 12
+                      and all(4 < d < 8 for d in distances))
+            row.update(reference=['way/1486208146','way/1486208147'], gateIoU=round(iou,3),
+                       centroidM=round(offset,2), angleDeg=round(angle,2), figures=len(distances),
+                       status='pass' if passed else 'fail')
+            continue
         if key in ('yudi_temple','yushan_gate','yushan_bridge'):
             model = ROOT/'public'/spec['model']
             if key == 'yushan_bridge':
