@@ -23,15 +23,20 @@ def build(directory):
                  for x in (-12,0,12) for z in (-12.1,12.1)]
         service = site.footing(0,-7.7,24,8.5,5.8)
         beam = block((0,4.95,4.6),(26,.55,.65))
-        parts = [beam]
-        if level < 2:
-            for x in (-6,3,10):
-                parts.extend([block((x,3.89,4.6),(.12,1.72,.12)),
-                              block((x,2.95,4.65),(.9,.18,1.45)),
-                              block((x-.42,3.24,4.65),(.12,.57,1.45))])
+        steel = [beam, block((0,4.95,0),(0.65,.55,24.4))]
+        glazing = []
+        for x in (-7,3):
+            steel.extend([block((x,4.4,4.6),(.14,1.1,.18)),
+                          block((x,1.83,4.6),(2.35,.64,1.82)),
+                          block((x,3.76,4.6),(2.25,.18,1.76))])
+            glazing.append(block((x,2.91,4.6),(2.19,1.52,1.72)))
+            if level == 0:
+                steel.extend(block((x+dx,2.91,4.6+dz),(.1,1.53,.1))
+                             for dx in (-1.06,1.06) for dz in (-.84,.84))
         site.level(level,[('terminal_roof',(122,122,116),[roof]),
                           ('station_concrete',(184,177,161),frame+[service]),
-                          ('chair_steel',(78,87,88),parts)],frame+[service,roof,beam])
+                          ('cabin_steel',(136,68,64),steel),
+                          ('cabin_glass',(63,83,88),glazing)],frame+[service,roof]+steel+glazing)
     site.save(directory,'yao_station')
 
 

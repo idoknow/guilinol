@@ -40,6 +40,9 @@ class Site:
         self.scene.graph.update(frame_from=self.scene.graph.base_frame, frame_to=group)
         for name, color, meshes in batches:
             add_parts(self.scene, group, name, color, meshes)
+            if name.endswith('_lit'):
+                _, geometry = self.scene.graph[f'{group}_{name}']
+                self.scene.geometry[geometry].visual.material.emissiveFactor = [.8,.46,.16]
         if level == 0:
             self.scene.add_geometry(trimesh.util.concatenate(solid), node_name='collision_structure')
 

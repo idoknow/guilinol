@@ -43,11 +43,19 @@ def build(directory):
                 figures.append(site.footing(x,z,1.65,2.15,y))
                 d = 2 if level == 0 else 1
                 if z < -40:
-                    figures += [oval((x,y+.83,z),(.46,1.02,.53),d),
-                                oval((x,y+1.95,z),(.29,.37,.31),d)]
+                    robe = trimesh.creation.cone(radius=.51,height=1.32,sections=(12,8,6)[level])
+                    robe.apply_transform(trimesh.transformations.rotation_matrix(-math.pi/2,[1,0,0]))
+                    robe.apply_translation((x,y,z))
+                    figures += [robe, oval((x,y+1.27,z),(.35,.49,.46),d),
+                                oval((x-.22*side,y+1.25,z),(.23,.17,.38),d),
+                                oval((x,y+1.95,z),(.27,.32,.28),d),
+                                block((x,y+2.19,z),(.54,.14,.62))]
                 else:
-                    figures += [oval((x,y+.5,z),(.54,.56,.85),d),
-                                oval((x-.24*side,y+1,z+.48),(.36,.46,.43),d)]
+                    figures += [oval((x,y+.28,z),(.56,.26,.86),d),
+                                oval((x,y+.64,z),(.49,.48,.74),d),
+                                oval((x-.27*side,y+.98,z+.56),(.32,.35,.34),d),
+                                oval((x-.44*side,y+.96,z+.72),(.24,.17,.24),d),
+                                oval((x-.15*side,y+1.19,z+.49),(.15,.16,.16),d)]
         site.level(level,[('limestone',(164,160,148),stone+figures),
                           ('glazed_tile',(107,99,74),[roof])],stone+[roof]+figures)
     site.save(directory,'jingjiang_tomb')
