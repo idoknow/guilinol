@@ -101,7 +101,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       const {x,y,z}=v
       // 载具位姿优先取人物的同一次采样：车和人共用一个播放头就不会错开。
       const buffer=buffers.get(id)
-      const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
+      const sample=buffer&&drawTick!==undefined?buffer.sampleShared(drawTick,clock.baseDelay(),smoothPoint):null
       if(sample){
         const correction=corrections.get(id),vehicleY=sample.y+(sample.vo??0)
         if(correction?.resetVehicle){correction.vehicle.reset(v.x-sample.bx,v.y-vehicleY,v.z-sample.bz,v.yaw-sample.byaw,p.v);correction.resetVehicle=false}
@@ -163,7 +163,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 有 tick 的人在时间轴上取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
       // 所以网络抖动不会变成画面抖动。没有 tick 的旧服务端退回指数平滑。
       const buffer=buffers.get(id)
-      const sampled=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
+      const sampled=buffer&&drawTick!==undefined?buffer.sampleShared(drawTick,clock.baseDelay(),smoothPoint):null
       if(sampled){
         const correction=corrections.get(id)
         if(correction?.resetAvatar){correction.avatar.reset(pos.x-sampled.x,pos.y-sampled.y,pos.z-sampled.z,view.root.rotation.y-sampled.yaw,player.v);correction.resetAvatar=false}

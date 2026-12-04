@@ -165,6 +165,7 @@ export function createSyncClock() {
     estimate,
     /** 当前播放头；没数据时 undefined。 */
     position: () => head,
+    baseDelay,
     delayTicks,
     stats: () => ({
       latest,
@@ -220,9 +221,12 @@ const blank = (): PosePoint => ({x: 0, y: 0, z: 0, yaw: 0, v: 0, bx: 0, bz: 0, b
 export function createPoseBuffer() {
   const samples: PoseSample[] = []
   const out = blank()
+  const gaps:number[]=[]
+  let streamDelay=2, sampledTick=-Infinity
 
   function clear() {
     samples.length = 0
+    gaps.length=0; streamDelay=2; sampledTick=-Infinity
   }
 
   function receive(tick: number, pose: PoseInput) {
@@ -235,6 +239,12 @@ export function createPoseBuffer() {
       // 「很久以前」和「现在」之间做假插值，画出一个不存在的中间位置
       //（实测断流 3 秒会造成 13.9m 的假瞬移）。清掉，让这个包成为起点。
       if ((tick - last.tick) * TICK_MS > GAP_CLEAR_MS) clear()
+      else if(tick>last.tick){
+        gaps.push(tick-last.tick);if(gaps.length>8)gaps.shift()
+        const sorted=gaps.slice().sort((left,right)=>left-right),middle=sorted.length>>1
+        const median=sorted.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2
+        streamDelay=clamp(Math.round(median)+1,2,6)
+      }
     }
     samples.push({
       tick,
@@ -332,7 +342,11 @@ export function createPoseBuffer() {
     return to
   }
 
-  return {receive, at, clear, ready, latest}
+  function sampleShared(head:number,baseDelay:number,target?:PosePoint){
+    sampledTick=Math.min(latest()+MAX_EXTRAPOLATE_MS/TICK_MS,Math.max(sampledTick,head-Math.max(0,streamDelay-baseDelay)))
+    return at(sampledTick,target)
+  }
+  return {receive, at, sampleShared, clear, ready, latest}
 }
 
 export type PoseBuffer = ReturnType<typeof createPoseBuffer>

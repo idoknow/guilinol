@@ -25,6 +25,26 @@ test.after(() => rmSync(dir, {recursive: true, force: true}))
 
 const TICK_MS = 50
 
+test('one 750 ms gap does not leave parallel 20 Hz streams out of phase',()=>{
+  const clock=mod.createSyncClock(),steady=mod.createPoseBuffer(),stalled=mod.createPoseBuffer(),outer=mod.createPoseBuffer()
+  let peak=0,outerLag=0,frames=0
+  for(let frame=0;frame<=660;frame++){
+    const now=frame*1000/60, tick=frame/3
+    if(frame%3===0){
+      const pose={x:tick*.25,y:0,z:0,yaw:0,v:5}
+      clock.receive(tick,now);steady.receive(tick,pose)
+      if(tick<=40||tick>=55)stalled.receive(tick,pose)
+      if(tick%4===0)outer.receive(tick,pose)
+    }
+    const head=clock.advance(now),sample=buffer=>buffer.sampleShared(head,clock.baseDelay()).x
+    const reference=sample(steady),other=sample(stalled),far=sample(outer)
+    if(tick>=55){peak=Math.max(peak,Math.abs(reference-other));frames++}
+    if(tick===200)outerLag=reference-far
+  }
+  assert.ok(frames>=480);assert.ok(peak<1e-8);assert.ok(Math.abs(outerLag-.75)<1e-8)
+  console.log(`post-recovery frames=${frames} peak=${peak.toFixed(6)} m; mixed-rate offset=${outerLag.toFixed(2)} m`)
+})
+
 test('first resumed sample preserves the rendered position then converges',()=>{
   const buffer=mod.createPoseBuffer(),correction=mod.createCorrection()
   const pose={x:0,y:0,z:0,yaw:0,v:20}
