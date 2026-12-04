@@ -113,3 +113,90 @@ test('场地占位：套圈站位 / 签柱 / 后栏、抢绣球场边都在占�
     assert.ok(inClaim(c.at[0] + Math.sin(a) * c.r, c.at[1] + Math.cos(a) * c.r), '绣球场边')
   }
 })
+
+/** 点到占位件（圆 / 旋转盒）的有向距离：< 0 在里面。 */
+function claimGap(x, z, claims) {
+  let best = Infinity
+  for (const c of claims) {
+    const dx = x - c.x
+    const dz = z - c.z
+    let d
+    if (c.kind === 'circle') d = Math.hypot(dx, dz) - c.r
+    else {
+      const lx = dx * Math.cos(c.rot) - dz * Math.sin(c.rot)
+      const lz = dx * Math.sin(c.rot) + dz * Math.cos(c.rot)
+      const ox = Math.abs(lx) - c.hw
+      const oz = Math.abs(lz) - c.hd
+      d = Math.hypot(Math.max(ox, 0), Math.max(oz, 0)) + Math.min(Math.max(ox, oz), 0)
+    }
+    if (d < best) best = d
+  }
+  return best
+}
+
+/** 折线按步长采样。 */
+function samples(pts, step = 0.25) {
+  const out = []
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, z0] = pts[i - 1]
+    const [x1, z1] = pts[i]
+    const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / step))
+    for (let k = 0; k <= n; k++) out.push([x0 + ((x1 - x0) * k) / n, z0 + ((z1 - z0) * k) / n])
+  }
+  return pts.length === 1 ? [pts[0]] : out
+}
+
+test('场地占位不压乘坐围合：全园有迷宫的项目都开 flow 时，围栏 / 引道 / 闸 / 排队 / 上客路 / 出口通道离占位 ≥ 0.5 m', async () => {
+  const { legacyQueueId } = await import('../../dress/queue-signs.ts')
+  const { pathEdgeDist, planQueueMazes } = await import('../../dress/queue-maze.ts')
+  const { EXIT_HALF_M, planEnclosures, withEnclosureExits } = await import('../../dress/enclosure.ts')
+  const specs = []
+  for (const l of ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']) {
+    const mod = await import(`../../lands/${l}/spec.ts`)
+    specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
+  }
+  const attractions = specs.flatMap(s => s.attractions)
+  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  const paths = getPathQuery()
+  const mazes0 = planQueueMazes(attractions, paths, extra)
+  // 有迷宫的都围（codex 之后给全部 ride 开 flow 的最坏情形）；已有 park/rides/<id>/flow.ts 的按它的覆盖字段规划。
+  const { existsSync, readdirSync } = await import('node:fs')
+  const rides = new URL('../../rides/', import.meta.url)
+  const flows = new Map([...mazes0.keys()].map(id => [id, {}]))
+  for (const id of existsSync(rides) ? readdirSync(rides) : []) {
+    if (existsSync(new URL(`${id}/flow.ts`, rides))) flows.set(id, (await import(new URL(`${id}/flow.ts`, rides).href)).default)
+  }
+  const enc = planEnclosures({ edgeDist: pathEdgeDist(paths), extra, mazes: mazes0, attractions, flows })
+  withEnclosureExits(mazes0, enc)
+  assert.ok(enc.size >= 10, `围合数 ${enc.size}`)
+  const claims = gameClaims()
+  const KEEP = 0.5
+  const bad = []
+  const check = (id, part, pts, pad = 0) => {
+    for (const [x, z] of samples(pts)) {
+      const g = claimGap(x, z, claims) - pad
+      if (g < KEEP) {
+        bad.push(`${id}.${part} (${x.toFixed(1)}, ${z.toFixed(1)}) 距占位 ${g.toFixed(2)} m`)
+        return
+      }
+    }
+  }
+  for (const [id, e] of enc) {
+    for (const s of [...e.fence, ...e.corridor]) check(id, 'fence', [s.a, s.b])
+    for (const gt of e.gates) check(id, `gate-${gt.kind}`, [gt.a, gt.b])
+    check(id, 'queue', e.queue, 0.45)
+    check(id, 'board', e.board, 0.45)
+    check(id, 'exit', e.exitPath, EXIT_HALF_M)
+    check(id, 'arch', [e.arch])
+  }
+  // 迷宫折线（没被围合覆盖的项目也算）
+  for (const [id, m] of mazes0) if (!enc.has(id)) check(id, 'maze', m.queue, 0.45)
+  assert.deepEqual(bad, [])
+})
+
+test('场地占位不压园区彩蛋（钟楼 / 锦鲤台 / 印台），留 ≥ 3 m', async () => {
+  const { EGG_SPOTS } = await import('../../extras/eggs/logic.ts')
+  const spots = [EGG_SPOTS.clock, EGG_SPOTS.koi, ...EGG_SPOTS.seals]
+  const claims = gameClaims()
+  for (const s of spots) assert.ok(claimGap(s.x, s.z, claims) >= 3, `彩蛋 (${s.x}, ${s.z})`)
+})

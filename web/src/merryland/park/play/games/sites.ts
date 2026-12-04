@@ -40,7 +40,8 @@ export const XIUQIU_SITE: XiuqiuSite = {
   id: 'game.xiuqiu',
   name: '抢绣球',
   land: 'china',
-  court: { at: [204, 108], r: 6.5, rack: [210.8, 109.6] },
+  // 场北是旋转木马迷宫排队区（V1 围合）：场心南移 3.5 m，场边离排队线 ≥ 1.6 m。
+  court: { at: [204, 104.5], r: 6.5, rack: [210.8, 106.1] },
 }
 
 /** 主路 edge 11 在 (182.7, −62.3)，走向 (−0.96, −0.28)；摊位在路北。 */
