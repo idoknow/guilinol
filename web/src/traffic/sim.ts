@@ -3,7 +3,7 @@ import {axleHeight,contactPose} from './lane-surface.ts'
 import {approachSpeed,cornerLean,cornerLeg,cornerPose,cornerSpeed,type CornerPose} from './corner-path.ts'
 import {busPathIntrusion,getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
-import {NOTICE,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
+import {NOTICE,SLOW_BUS_SPEED,SLOW_BUS_RESUME,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
 import {stepKnock,type Knock,type Pose} from './knock.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
@@ -1424,7 +1424,7 @@ export class Traffic {
     let hasStoppedBus=false
     for(let b=0;b<this.stepBuses.length;b++){
       const bus=this.stepBuses[b]
-      if((bus.isDwelling||((bus.speed??0)<0.2&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30){hasStoppedBus=true;break}
+      if((bus.isDwelling||((bus.speed??0)<(bus.crawling&&(frame.reverse?-1:1)*((bus.ux??Math.sin(bus.yaw))*frame.dx+(bus.uz??Math.cos(bus.yaw))*frame.dz)>.93?SLOW_BUS_SPEED:0.2)&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30){hasStoppedBus=true;break}
     }
     if(!this.standing&&!hasStoppedBus&&!hasPickup)return undefined
     let found:{blocker:Blocker,span:Span}|undefined
@@ -1439,7 +1439,7 @@ export class Traffic {
     if(hasStoppedBus){
       for(let b=0;b<this.stepBuses.length;b++){
         const bus=this.stepBuses[b]
-        if((bus.isDwelling||((bus.speed??0)<0.2&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30)consider(bus)
+        if((bus.isDwelling||((bus.speed??0)<(bus.crawling&&(frame.reverse?-1:1)*((bus.ux??Math.sin(bus.yaw))*frame.dx+(bus.uz??Math.cos(bus.yaw))*frame.dz)>.93?SLOW_BUS_SPEED:0.2)&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30)consider(bus)
       }
     }
     if(hasPickup)for(const {solid} of this.parkingHits(track,false))consider(solid)
@@ -1452,7 +1452,7 @@ export class Traffic {
       const span=spanOf(pass.blocker,actor.x,actor.z,frame)
       const busBlocker=(pass.blocker as Solid).isBus===true
       const gone=busBlocker
-        ?(!(pass.blocker as Solid).isDwelling&&((pass.blocker as Solid).speed??0)>0.6)
+        ?(!(pass.blocker as Solid).isDwelling&&((pass.blocker as Solid).speed??0)>SLOW_BUS_RESUME&&span.along-span.halfAlong-actor.halfLength>1.5)
         :(pass.blocker!==this.standing&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z))
       let keep=!gone&&span.along>-(span.halfAlong+actor.halfLength+1)&&span.along<NOTICE+10
       // Still behind it: give up when the way closes, say for someone coming the other way.
