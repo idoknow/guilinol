@@ -113,6 +113,8 @@ export interface MldFrameDiag {
   mainCalls: number
   mainTris: number
   mirrorCalls: number
+  /** 本帧倒影 △（R1b-7；门控没画 = 0）。 */
+  mirrorTris: number
   shadowCalls: number
   shadowTris: number
   /** 远圈总表本帧绘制 △（视锥压缩后）/ 全表 △。 */
@@ -121,6 +123,8 @@ export interface MldFrameDiag {
   /** 树实例距离上限（米；0 = 不截）与帧压力 0–1。 */
   treeMaxM: number
   pressure: number
+  /** 附加 pass 让位档（R1b-7，park/core/pass-yield.ts）：0 全量 / 1 阴影收近 / 2 再让倒影只画天际线层。 */
+  yieldStage: number
   /** 主画面可见 △ 前 10 名（网格名 → △）。 */
   top: Array<[string, number]>
 }

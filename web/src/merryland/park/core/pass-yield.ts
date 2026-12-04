@@ -1,0 +1,133 @@
+/**
+ * 附加 pass 让预算（IDOK-644 R1b-7）：主画面是内容，太阳阴影与水面倒影是可伸缩的附加 pass。
+ *
+ * 帧压力护栏（park.ts FRAME_TARGET）只会收人群名额与远树距离，两者都在主画面里；阴影 pass 与倒影 pass
+ * 没有任何杠杆。临水大视角（主画面本就重 + 整片湖面入镜 + 1.5 s 一次的阴影刷新帧）三者相加会顶穿 MLD_BUDGET，
+ * 护栏压力早已顶满也压不回来。这里按硬红线逐级让位，主画面一个三角形都不动：
+ *
+ *   0 全量；
+ *   1 阴影收近：投射者只收阴影框中心 SHADOW_REACH_NEAR 内的（远处桥块的影子大多落在不收影的水面上）；
+ *   2 倒影只画天际线层：天空、群峰剪影、远圈总表、驳岸、光晕（夜），不画地标中圈代理、桥梁镜像与角色。
+ *
+ * 判定口径 = 本帧主画面 + 本帧倒影 + 最近一次阴影 pass（按每帧都有阴影刷新的最坏帧算，免得 1.5 s 一跳）。
+ * 超线立刻降一级；回升要求「高一级的估算」连续 PROMOTE_CALM_MS 低于红线 × PROMOTE_RATIO，且距上次换档 ≥ hold；
+ * 刚回升 FLIP_MS 内又超线说明估算过时，hold 翻倍（封顶 HOLD_MAX_MS），防止在阈值附近来回跳。
+ */
+
+export interface PassCost {
+  calls: number
+  tris: number
+}
+
+export type YieldStage = 0 | 1 | 2
+
+/** 阴影收近从这一级开始。 */
+export const YIELD_SHADOW_NEAR = 1
+/** 倒影只画天际线层从这一级开始。 */
+export const YIELD_MIRROR_LEAN = 2
+export const YIELD_MAX: YieldStage = 2
+
+/** 判定线 = MLD_BUDGET × 该比例（留出主画面帧间波动的余量）。 */
+export const YIELD_CAP_RATIO = 0.96
+/** 回升：高一级的估算低于 MLD_BUDGET × 该比例。 */
+export const PROMOTE_RATIO = 0.9
+export const PROMOTE_CALM_MS = 1500
+export const HOLD_MIN_MS = 2000
+export const HOLD_MAX_MS = 16000
+export const FLIP_MS = 1500
+
+export interface YieldState {
+  stage: YieldStage
+  /** 上次换档时刻（ms）。 */
+  changedAt: number
+  /** 上次换档是不是回升。 */
+  promoted: boolean
+  /** 回升条件连续满足的起点（ms；< 0 = 当前不满足）。 */
+  calmSince: number
+  /** 回升冷却（ms）。 */
+  hold: number
+  /** 倒影全量最近一次实测（只在全量档真的画了倒影时更新）。 */
+  mirrorFull: PassCost
+  /** 阴影全距最近一次实测（只在全距档真的画了阴影时更新）。 */
+  shadowFull: PassCost
+}
+
+export interface YieldSample {
+  now: number
+  /** 本帧主画面。 */
+  main: PassCost
+  /** 本帧倒影（门控没画 = 0）。 */
+  mirror: PassCost
+  mirrorDrawn: boolean
+  /** 最近一次阴影 pass（当前投射距离下）；阴影关（入夜 / 移动档）时为 0。 */
+  shadow: PassCost
+  shadowOn: boolean
+  /** 本帧是否刚画过阴影 pass（只有这时 shadow 是当前档的新鲜实测）。 */
+  shadowFresh: boolean
+}
+
+export function createYieldState(): YieldState {
+  return {
+    stage: 0,
+    changedAt: -Infinity,
+    promoted: false,
+    calmSince: -1,
+    hold: HOLD_MIN_MS,
+    mirrorFull: { calls: 0, tris: 0 },
+    shadowFull: { calls: 0, tris: 0 },
+  }
+}
+
+const sum = (a: PassCost, b: PassCost, c: PassCost): PassCost => ({ calls: a.calls + b.calls + c.calls, tris: a.tris + b.tris + c.tris })
+const max = (a: PassCost, b: PassCost): PassCost => ({ calls: Math.max(a.calls, b.calls), tris: Math.max(a.tris, b.tris) })
+const ZERO: PassCost = { calls: 0, tris: 0 }
+
+/** 判定线：硬红线 × YIELD_CAP_RATIO。 */
+export function yieldCap(budget: PassCost): PassCost {
+  return { calls: Math.floor(budget.calls * YIELD_CAP_RATIO), tris: Math.floor(budget.tris * YIELD_CAP_RATIO) }
+}
+
+/** 本帧最坏帧（每帧都按有一次阴影刷新算）。 */
+export function yieldFrame(x: YieldSample): PassCost {
+  return sum(x.main, x.mirror, x.shadow)
+}
+
+/** 回到上一级（stage − 1）时的估算：被让掉的那个 pass 用最近一次全量实测（不低于当前实测）。 */
+export function promoteEstimate(s: YieldState, x: YieldSample): PassCost {
+  if (s.stage === 0) return yieldFrame(x)
+  if (s.stage === YIELD_MIRROR_LEAN) {
+    const mirror = x.mirrorDrawn ? max(s.mirrorFull, x.mirror) : ZERO
+    return sum(x.main, mirror, x.shadow)
+  }
+  const shadow = x.shadowOn ? max(s.shadowFull, x.shadow) : ZERO
+  return sum(x.main, x.mirror, shadow)
+}
+
+/** 推进一帧；返回是否换档（调用方据此标脏阴影图）。budget = 该档 MLD_BUDGET。 */
+export function stepYield(s: YieldState, x: YieldSample, budget: PassCost): boolean {
+  if (x.mirrorDrawn && s.stage < YIELD_MIRROR_LEAN) s.mirrorFull = { calls: x.mirror.calls, tris: x.mirror.tris }
+  if (x.shadowOn && x.shadowFresh && s.stage < YIELD_SHADOW_NEAR) s.shadowFull = { calls: x.shadow.calls, tris: x.shadow.tris }
+  const cap = yieldCap(budget)
+  const frame = yieldFrame(x)
+  if (s.stage < YIELD_MAX && (frame.calls > cap.calls || frame.tris > cap.tris)) {
+    s.hold = s.promoted && x.now - s.changedAt < FLIP_MS ? Math.min(HOLD_MAX_MS, s.hold * 2) : HOLD_MIN_MS
+    s.stage = (s.stage + 1) as YieldStage
+    s.changedAt = x.now
+    s.promoted = false
+    s.calmSince = -1
+    return true
+  }
+  if (s.stage === 0) return false
+  const est = promoteEstimate(s, x)
+  if (est.calls > budget.calls * PROMOTE_RATIO || est.tris > budget.tris * PROMOTE_RATIO) {
+    s.calmSince = -1
+    return false
+  }
+  if (s.calmSince < 0) s.calmSince = x.now
+  if (x.now - s.calmSince < PROMOTE_CALM_MS || x.now - s.changedAt < s.hold) return false
+  s.stage = (s.stage - 1) as YieldStage
+  s.changedAt = x.now
+  s.promoted = true
+  s.calmSince = -1
+  return true
+}

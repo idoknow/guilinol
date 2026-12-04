@@ -10,6 +10,8 @@
  *   框内树代理、框内桥块、大巴代理画进 1024² 阴影图；镜像 / 主画面 needsUpdate = false，不再重画阴影。
  *   桌面档才投影（mobile：sun.castShadow = false）。
  * - 倒影：REFLECT_LAYER 只有天空、群峰、驳岸、远圈总表、桥梁大件代理、临水地标簇中圈代理、光晕（夜）与角色。
+ * - 让位（R1b-7，core/pass-yield.ts）：主画面 + 倒影 + 阴影顶到 MLD_BUDGET 时，先把阴影投射者收近，
+ *   再让倒影只画天际线层（REFLECT_LEAN_LAYER）；主画面不动。帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
  *
  * 资源：base 在流式开始前整树入账（owner 'base'），流式件由流式器按件入账；离园前 auditScene 核查无漏登记，
  * disposeAll → ledger.releaseAll 后 report().clean 必须为真（园区 leakedGeom / leakedTex = 0）。
@@ -17,7 +19,7 @@
 import * as THREE from 'three'
 import { atmo, env } from '../../../look/time'
 import { sky } from '../../../look/atmosphere'
-import { MLD_PARK, MLD_PARK_Y, MLD_PLAYER, MLD_SHOTS_PROBE_28, MLD_ZONE_LABEL, returnDoorPoint, yawFacing, type MldZoneId } from '../../contract.ts'
+import { MLD_BUDGET, MLD_PARK, MLD_PARK_Y, MLD_PLAYER, MLD_SHOTS_PROBE_28, MLD_ZONE_LABEL, returnDoorPoint, yawFacing, type MldZoneId } from '../../contract.ts'
 import { zoneAt } from '../../collision.ts'
 import { CAM_CLEAR, glowScale, releaseTemplates, setKitDetail, setNight, textureBytes, type DisposeCounts } from '../../kit.ts'
 import type { MldAtmos, MldFrameDiag, MldLeakReport, MldShotNo } from '../../types.ts'
@@ -25,7 +27,8 @@ import { finishRideLayer } from '../life/rides.ts'
 import { takeSeats } from '../life/seats.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
-import { REFLECT_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
+import { REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
+import { YIELD_MIRROR_LEAN, YIELD_SHADOW_NEAR, createYieldState, stepYield, type PassCost } from './pass-yield.ts'
 import { buildLandscape, plantTrees } from '../landscape.ts'
 import { createWater } from '../water.ts'
 import { buildBridges } from '../bridges.ts'
@@ -140,6 +143,11 @@ const SHADOW_NIGHT_OFF = 0.7
 const SUN_MIN_Y = 0.16
 /** 阴影代理的地面截断：框外接圆 + 最长影长（6 m 树 @ 仰角 9.2° ≈ 37 m）。 */
 const SHADOW_REACH = SHADOW_HALF * Math.SQRT2 + 40
+/**
+ * R1b-7 让位第 1 级（core/pass-yield.ts）：阴影投射者的地面截断收到阴影框内切圆。
+ * 框角与黄昏长影的远端投射者先让（桥块的影子大多落在不收影的水面上），近处玩家周围的影子不变。
+ */
+const SHADOW_REACH_NEAR = SHADOW_HALF
 /** 阴影代理入选的光源系方框外扩（树冠 / 屋檐伸出）。 */
 const SHADOW_MARGIN = 8
 /** 远圈总表在簇离开远圈后多留的时长（等中圈淡入完成，避免空一拍）。 */
@@ -443,6 +451,8 @@ export function createPark(): ParkScene {
   // 光池 / 光晕（白天隐藏）
   const pools = root.getObjectByName('mld-pools') ?? null
   const glows = root.getObjectByName('mld-glows') ?? null
+  // R1b-7 倒影天际线层（帧预算让位时镜像相机只看这一层）：天空、灯光、群峰剪影、远圈总表、驳岸、光晕。
+  for (const o of [dome, sun, hemi, land.skyline, land.walls, farBatch.mesh, glows]) o?.layers.enable(REFLECT_LEAN_LAYER)
 
   const streamRoot = new THREE.Group()
   streamRoot.name = 'mld-stream'
@@ -554,11 +564,19 @@ export function createPark(): ParkScene {
   }
 
   let shadowDirty = true
-  /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。 */
+  // R1b-7 附加 pass 让位（core/pass-yield.ts）：只在桌面档跑（移动档本就不画倒影、不投影）。
+  const yieldState = createYieldState()
+  let shadowReach = SHADOW_REACH
+  const resetYield = () => {
+    Object.assign(yieldState, createYieldState())
+    shadowReach = SHADOW_REACH
+  }
+  /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。传送 / 机位是画面断点，让位档从全量重新判定。 */
   const settleNow = () => {
     void streamer.settle(viewOf())
     fixCasters()
     refreshFar(true)
+    resetYield()
     shadowDirty = true
   }
 
@@ -664,7 +682,7 @@ export function createPark(): ParkScene {
     const dx = wx - centre.x
     const dy = wy - centre.y
     const dz = wz - centre.z
-    if (Math.hypot(dx, dz) > SHADOW_REACH) return false
+    if (Math.hypot(dx, dz) > shadowReach) return false
     return Math.abs(dx * lx.x + dy * lx.y + dz * lx.z) <= half && Math.abs(dx * ly.x + dy * ly.y + dz * ly.z) <= half
   }
   const _bc = new THREE.Vector3()
@@ -706,13 +724,26 @@ export function createPark(): ParkScene {
       const s = m.geometry.boundingSphere
       if (!s) continue
       _bc.copy(s.center).applyMatrix4(m.matrixWorld)
-      const near = Math.hypot(_bc.x - centre.x, _bc.z - centre.z) <= SHADOW_REACH + s.radius
+      const near = Math.hypot(_bc.x - centre.x, _bc.z - centre.z) <= shadowReach + s.radius
       if (near) m.layers.enable(CASTER_LAYER)
       else m.layers.disable(CASTER_LAYER)
     }
     if (busCaster) {
       const s = busCaster.geometry.boundingSphere
-      busCaster.visible = !!s && Math.hypot(s.center.x - centre.x, s.center.z - centre.z) <= SHADOW_REACH + s.radius
+      busCaster.visible = !!s && Math.hypot(s.center.x - centre.x, s.center.z - centre.z) <= shadowReach + s.radius
+    }
+    // 让位收近时簇阴影代理同样按地面距离截断（step 里 fixCasters 每帧复位图层，这里只影响本次阴影 pass）。
+    if (shadowReach < SHADOW_REACH) {
+      streamRoot.traverse(o => {
+        if (!o.userData.mldCaster || !(o as THREE.Mesh).isMesh) return
+        const g = (o as THREE.Mesh).geometry
+        if (!g.boundingSphere) g.computeBoundingSphere()
+        const s = g.boundingSphere
+        if (!s) return
+        _bc.copy(s.center).applyMatrix4(o.matrixWorld)
+        const r = s.radius * o.matrixWorld.getMaxScaleOnAxis()
+        if (Math.hypot(_bc.x - centre.x, _bc.z - centre.z) > shadowReach + r) o.layers.disable(CASTER_LAYER)
+      })
     }
     return true
   }
@@ -775,7 +806,7 @@ export function createPark(): ParkScene {
   let pressure = 0
   let appliedPressure = -1
   let treeMaxNow = desktop ? 0 : TREE_MAX_M_MOBILE
-  const diag = { mainCalls: 0, mainTris: 0, mirrorCalls: 0, shadowCalls: 0, shadowTris: 0 }
+  const diag = { mainCalls: 0, mainTris: 0, mirrorCalls: 0, mirrorTris: 0, shadowCalls: 0, shadowTris: 0 }
   // 帧时长护栏：真机持续慢帧（≈ <40 fps）也按超额处理，弱机先减人减远树（DPR 由主循环另调）。
   // 自动化环境（navigator.webdriver）不启用，免得无头后台节流误伤验收计数。
   const frameGuard = typeof navigator !== 'undefined' && !navigator.webdriver && typeof performance !== 'undefined'
@@ -806,6 +837,31 @@ export function createPark(): ParkScene {
     const from = far > 0 ? far : 400
     treeMaxNow = pressure <= 0 ? far : from + (pressed - from) * pressure
     treeCull?.setMaxDist(treeMaxNow)
+  }
+
+  // ── 附加 pass 让位（R1b-7，core/pass-yield.ts）：按 MLD_BUDGET 硬红线逐级收阴影、收倒影，下一帧生效 ──
+  const yieldBudget: PassCost = { calls: MLD_BUDGET.drawCalls, tris: MLD_BUDGET.triangles }
+  const stepPassYield = (shadowFresh: boolean) => {
+    const shadowOn = sun.shadow.intensity > 0
+    const changed = stepYield(
+      yieldState,
+      {
+        now: performance.now(),
+        main: { calls: diag.mainCalls, tris: diag.mainTris },
+        mirror: { calls: diag.mirrorCalls, tris: diag.mirrorTris },
+        mirrorDrawn: diag.mirrorCalls > 0,
+        shadow: shadowOn ? { calls: diag.shadowCalls, tris: diag.shadowTris } : { calls: 0, tris: 0 },
+        shadowOn,
+        shadowFresh,
+      },
+      yieldBudget,
+    )
+    if (!changed) return
+    const reach = yieldState.stage >= YIELD_SHADOW_NEAR ? SHADOW_REACH_NEAR : SHADOW_REACH
+    if (reach !== shadowReach) {
+      shadowReach = reach
+      shadowDirty = true
+    }
   }
 
   const streamStats = (): ParkStreamSnapshot => {
@@ -890,6 +946,7 @@ export function createPark(): ParkScene {
         farTotal: farBatch.totalTris,
         treeMaxM: treeMaxNow,
         pressure: Math.round(pressure * 100) / 100,
+        yieldStage: yieldState.stage,
         top,
       }
     },
@@ -1032,22 +1089,28 @@ export function createPark(): ParkScene {
           extraCalls += info.render.calls
           extraTris += info.render.triangles
         }
+        const shadowEnd = info.render.triangles
         // R1b-5b：移动档不画水面倒影（省整条倒影 pass 的 DC；水面退回天色反射 + 岸距渐变）
-        const mirrorCalls = water.renderMirror(renderer, scene, camera, desktop)
+        // R1b-7：让位到 YIELD_MIRROR_LEAN 时只画天际线层
+        const mirrorCalls = water.renderMirror(renderer, scene, camera, desktop, yieldState.stage >= YIELD_MIRROR_LEAN)
+        // autoReset 时倒影的 render() 先清零统计：读到的就是倒影本身；宿主自管时减去阴影 pass 累计
+        const mirrorTris = mirrorCalls > 0 ? (info.autoReset ? info.render.triangles : info.render.triangles - shadowEnd) : 0
         const preCalls = info.autoReset ? 0 : info.render.calls
         const preTris = info.autoReset ? 0 : info.render.triangles
         clearOn()
         renderer.render(scene, camera)
         // autoReset 时每次 render() 先清零统计：阴影 pass / 倒影的计数另外加回来。
         const calls = info.autoReset ? info.render.calls + mirrorCalls + extraCalls : info.render.calls
-        const triangles = info.autoReset ? info.render.triangles + extraTris : info.render.triangles
+        const triangles = info.autoReset ? info.render.triangles + extraTris + mirrorTris : info.render.triangles
         diag.mainCalls = info.render.calls - preCalls
         diag.mainTris = info.render.triangles - preTris
         diag.mirrorCalls = mirrorCalls
+        diag.mirrorTris = mirrorTris
         diag.shadowCalls = update ? extraCalls : diag.shadowCalls
         diag.shadowTris = update ? extraTris : diag.shadowTris
         // 本函数开头已 info.reset()：宿主自管 info（autoReset = false，主城即如此）时读数也是本帧值，照样喂护栏。
         stepPressure(calls, triangles)
+        if (desktop) stepPassYield(update)
         return { calls, triangles }
       } finally {
         clearOff()

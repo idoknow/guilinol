@@ -15,6 +15,12 @@ import { createParkAtlas } from './atlas.ts'
 import { PATTERN_INDEX, createToonSet, type ToonSet } from './style/toon.ts'
 
 export const REFLECT_LAYER = 1
+/**
+ * 倒影天际线层（R1b-7）：REFLECT_LAYER 的子集 —— 天空、太阳 / 天光、群峰剪影、远圈总表、驳岸、光晕。
+ * 帧预算顶线时镜像相机只看这一层（park/core/pass-yield.ts），地标中圈代理、桥梁镜像与角色先让出。
+ * 层号避开 CASTER_LAYER（core/piece.ts = 2）。
+ */
+export const REFLECT_LEAN_LAYER = 3
 
 export type SolidGroup = 'gate' | 'china' | 'west' | 'dream' | 'pirate' | 'pacific' | 'europe' | 'mantuoluo' | 'bridges' | 'common'
 export const SOLID_GROUPS: readonly SolidGroup[] = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo', 'bridges', 'common']
