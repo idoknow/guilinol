@@ -54,7 +54,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
     step(dt) {
       if (disposed) return
       const w = runtime?.state === 'idle' || !runtime ? host.getWalker() : null
-      if (w && !plates && opts.worldScene && hallDistance(w.position) <= PLATES_M) {
+      if (!plates && opts.worldScene && hallDistance(host.worldCamera.position) <= PLATES_M) {
         plates = import('./plates.ts')
           .then(mod => { if (!disposed) { platesGroup = mod.createDoorPlates(); opts.worldScene!.add(platesGroup) } })
           .catch(error => { plates = null; console.warn('Airport door plates unavailable', error) })
