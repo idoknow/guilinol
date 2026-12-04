@@ -255,6 +255,17 @@ def main():
             row.update(reference=spec['sideDeckWays'], edgeErrorM=[round(e,2) for e in errors],
                        status='pass' if not shape.is_empty and max(errors)<=1 else 'fail')
             continue
+        if key == 'guihai_gate':
+            gate = osm['node/13680845704']
+            center = Point((gate['lon']-LON0)*MLON, (LAT0-gate['lat'])*MLAT)
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            offset = posts.centroid.distance(center)
+            approach = LineString(points(osm['way/1492966281']))
+            clearance = posts.distance(approach)
+            passed = not posts.is_empty and offset < 1 and clearance >= .6
+            row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
+                       pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
+            continue
         if key in ('yudi_temple','yushan_gate','yushan_bridge'):
             model = ROOT/'public'/spec['model']
             if key == 'yushan_bridge':
