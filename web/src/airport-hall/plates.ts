@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { HALL_DOORS, HALL_DOOR_GROUND_Y, HALL_TAXI_DOORS } from './frame.ts'
+import { HALL_DOORS, HALL_TAXI_DOORS } from './frame.ts'
 
 const FONT = '"PingFang SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif'
 
@@ -7,7 +7,7 @@ const FONT = '"PingFang SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft Y
  * Street side of the arrivals doors (IDOK-902): a lit number plate over each door on the T2 ground-floor wall, so a
  * player on the kerb can find the way in. One canvas, one merged mesh.
  */
-export function createDoorPlates(groundY = HALL_DOOR_GROUND_Y): THREE.Mesh {
+export function createDoorPlates(): THREE.Mesh {
   const cell = 256, canvas = document.createElement('canvas')
   canvas.width = cell * 2; canvas.height = cell / 2 * HALL_DOORS.length
   const g = canvas.getContext('2d')!
@@ -27,7 +27,7 @@ export function createDoorPlates(groundY = HALL_DOOR_GROUND_Y): THREE.Mesh {
     uv.setXY(0, 0, v1); uv.setXY(1, 1, v1); uv.setXY(2, 0, v0); uv.setXY(3, 1, v0)
     // Plane faces +z; turn it to face out of the building.
     geo.rotateY(Math.atan2(door.out.x, door.out.z))
-    geo.translate(door.world.x + door.out.x * .35, groundY + 3.35, door.world.z + door.out.z * .35)
+    geo.translate(door.world.x + door.out.x * .35, door.groundY + 3.35, door.world.z + door.out.z * .35)
     parts.push(geo)
   })
   const texture = new THREE.CanvasTexture(canvas)

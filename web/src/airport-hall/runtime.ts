@@ -30,18 +30,22 @@ export interface HallRuntime {
   enter(at: number | 'spawn'): Promise<boolean>
   /** Veiled exit through `doorId` (default: the nearest door). */
   exit(doorId?: number): Promise<boolean>
-  step(dt: number): void
+  /** `walker` is the street walker the lazy entry read this frame (reading it twice zeroes its velocity). */
+  step(dt: number, walker?: ReturnType<HallHost['getWalker']>): void
   render(): boolean
   /** Forced leave (reset, teleport, mode switch): hand back where the walker should stand, no veil. */
   abortToSurface(): { x: number; z: number; yaw: number } | null
   /** The walker was moved elsewhere: drop the indoor view, hand nothing back. */
   abandon(): void
   snapshot(): HallSnapshot
+  /** QA: put the indoor player at hall (x, z) with a view, through the same collision as walking. */
+  place(x: number, z: number, yaw: number, pitch?: number): HallSnapshot
   metrics(): { drawCalls: number; triangles: number; crowd: number; lastSwapMs: number }
   dispose(): void
 }
 
 const LOOK_RAD_PER_PX = 0.0026
+const MOVE_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']
 const KEY_TURN_RAD_PER_SEC = 1.85
 const VEIL_MS = 90
 /** Passers-by of the meeting hall: more than the mall (it is an airport), still capped for phones. */
@@ -85,6 +89,7 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
   let state: HallState = 'idle'
   let x: number = HALL_SPAWN.x, z: number = HALL_SPAWN.z, yaw: number = HALL_SPAWN.yaw, pitch = 0
   let enterGen = 0
+  let lastMoveAt = -Infinity
   let lastSwapMs = 0
   let drawCalls = 0
   const keys = new Set<string>()
@@ -199,12 +204,14 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
     }
   }
 
-  function step(dt: number) {
+  function step(dt: number, w?: ReturnType<HallHost['getWalker']>) {
     if (state === 'disposed') return
     dt = Math.max(0, Math.min(.1, Number.isFinite(dt) ? dt : 0))
     if (state === 'idle') {
-      const w = host.getWalker()
-      const door = w && doorUnderWalker(w.position, w.velocity)
+      if (w && Math.hypot(w.velocity.x, w.velocity.z) > 1e-3) lastMoveAt = performance.now()
+      // Pushing: moved a moment ago, or a move key / the stick is held while the glass stops the walker.
+      const pushing = performance.now() - lastMoveAt < 1000 || MOVE_KEYS.some(k => keys.has(k)) || thumbStick.mag > .2
+      const door = w && doorUnderWalker(w.position, w.velocity, w.yaw, pushing)
       if (door) void enter(door.id)
       return
     }
@@ -268,6 +275,11 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
   return {
     get state() { return state },
     enter, exit, step, render, abortToSurface, abandon,
+    place(px, pz, pyaw, ppitch = 0) {
+      const settled = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, px, pz, 0, 0)
+      x = settled.x; z = settled.z; yaw = wrap(pyaw); pitch = Math.max(-1.1, Math.min(1.1, ppitch))
+      return this.snapshot()
+    },
     snapshot: () => ({
       x: +x.toFixed(3), z: +z.toFixed(3), yaw: +yaw.toFixed(4), pitch: +pitch.toFixed(4),
       worldX: +(HALL_ANCHOR.x + x).toFixed(2), worldZ: +(HALL_ANCHOR.z + z).toFixed(2),

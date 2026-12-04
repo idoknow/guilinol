@@ -16,7 +16,7 @@ export interface LazyAirportHall {
   exit(doorId?: number): Promise<boolean>
   abortToSurface(): { x: number; z: number; yaw: number } | null
   abandon(): void
-  getProbe(): { state(): HallState | 'unmounted'; player(): HallSnapshot | null; metrics(): ReturnType<HallRuntime['metrics']> | null }
+  getProbe(): { state(): HallState | 'unmounted'; player(): HallSnapshot | null; metrics(): ReturnType<HallRuntime['metrics']> | null; place(x: number, z: number, yaw: number, pitch?: number): HallSnapshot | null }
   dispose(): void
 }
 
@@ -59,7 +59,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
           .then(mod => { if (!disposed) { platesGroup = mod.createDoorPlates(); opts.worldScene!.add(platesGroup) } })
           .catch(error => { plates = null; console.warn('Airport door plates unavailable', error) })
       }
-      if (runtime) { runtime.step(dt); return }
+      if (runtime) { runtime.step(dt, w); return }
       if (w && backgroundOpen() && hallDistance(w.position) <= PREFETCH_M) void ensure().catch(error => console.warn('Airport hall unavailable', error))
     },
     render: () => (!disposed && runtime ? runtime.render() : false),
@@ -72,6 +72,7 @@ export function mountLazyAirportHall(host: HallHost, opts: { eager?: boolean; wo
       state: () => (disposed ? 'disposed' : runtime?.state ?? 'unmounted'),
       player: () => runtime?.snapshot() ?? null,
       metrics: () => runtime?.metrics() ?? null,
+      place: (x, z, yaw, pitch) => runtime?.place(x, z, yaw, pitch) ?? null,
     }),
     dispose() {
       if (disposed) return

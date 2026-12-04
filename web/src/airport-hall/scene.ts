@@ -26,7 +26,8 @@ const SIGN_AMBER = '#f2c14e'
 const TEAL = 0x248e92
 
 type Paint = (g: CanvasRenderingContext2D, w: number, h: number) => void
-interface Label { readonly w: number; readonly h: number; readonly paint: Paint }
+/** `w, h` are paint units; `s` scales them to atlas pixels (small or distant signs need fewer). */
+interface Label { readonly w: number; readonly h: number; readonly paint: Paint; readonly s?: number }
 
 /** Shelf-packed canvas atlas: every sign in the hall is one texture and one draw call. */
 function buildAtlas(labels: Record<string, Label>): { texture: THREE.Texture; uv: Record<string, [number, number, number, number]> } {
@@ -37,15 +38,18 @@ function buildAtlas(labels: Record<string, Label>): { texture: THREE.Texture; uv
   const uv: Record<string, [number, number, number, number]> = {}
   let x = 0, y = 0, row = 0
   for (const [key, label] of Object.entries(labels)) {
-    if (x + label.w > size) { x = 0; y += row + 4; row = 0 }
+    const scale = label.s ?? 1, w = Math.ceil(label.w * scale), h = Math.ceil(label.h * scale)
+    if (x + w > size) { x = 0; y += row + 4; row = 0 }
+    if (y + h > size) console.warn(`Airport hall sign atlas overflow at ${key}`)
     g.save()
     g.translate(x, y)
-    g.beginPath(); g.rect(0, 0, label.w, label.h); g.clip()
+    g.beginPath(); g.rect(0, 0, w, h); g.clip()
+    g.scale(scale, scale)
     label.paint(g, label.w, label.h)
     g.restore()
-    uv[key] = [(x + 1) / size, 1 - (y + label.h - 1) / size, (x + label.w - 1) / size, 1 - (y + 1) / size]
-    x += label.w + 4
-    row = Math.max(row, label.h)
+    uv[key] = [(x + 1) / size, 1 - (y + h - 1) / size, (x + w - 1) / size, 1 - (y + 1) / size]
+    x += w + 4
+    row = Math.max(row, h)
   }
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
@@ -181,7 +185,7 @@ function labels(): Record<string, Label> {
   }
   for (const s of SHOPS) {
     out[`shop-${s.id}`] = {
-      w: 1024, h: 128, paint: (g, w, h) => {
+      w: 1024, h: 128, s: .75, paint: (g, w, h) => {
         g.fillStyle = '#2b2622'; g.fillRect(0, 0, w, h)
         g.fillStyle = `#${s.tint.toString(16).padStart(6, '0')}`; g.fillRect(0, h - 10, w, 10)
         text(g, s.zh, 40, h * .45, 64, '#fff5e6', 'left', 700)
@@ -192,7 +196,7 @@ function labels(): Record<string, Label> {
     }
     // The lit interior seen through the shop glass: shelves and goods in the shop's colour.
     out[`window-${s.id}`] = {
-      w: 512, h: 256, paint: (g, w, h) => {
+      w: 512, h: 256, s: .5, paint: (g, w, h) => {
         const grad = g.createLinearGradient(0, 0, 0, h)
         grad.addColorStop(0, '#fff3dd'); grad.addColorStop(1, '#e9d6b8')
         g.fillStyle = grad; g.fillRect(0, 0, w, h)
@@ -214,7 +218,7 @@ function labels(): Record<string, Label> {
   const flights = ['GX8851 北京 Beijing', 'CZ3291 广州 Guangzhou', 'MU5613 上海 Shanghai', 'ZH9137 深圳 Shenzhen']
   CAROUSEL_ZS.forEach((_, i) => {
     out[`belt-${i + 1}`] = {
-      w: 768, h: 192, paint: (g, w, h) => {
+      w: 768, h: 192, s: .667, paint: (g, w, h) => {
         g.fillStyle = '#0f1a1f'; g.fillRect(0, 0, w, h)
         g.fillStyle = SIGN_AMBER; g.fillRect(0, 0, 150, h)
         text(g, `${i + 1}`, 75, h / 2, 120, '#0f1a1f', 'center', 800)
@@ -224,7 +228,7 @@ function labels(): Record<string, Label> {
     }
   })
   out.pass = {
-    w: 768, h: 384, paint: (g, w, h) => {
+    w: 768, h: 384, s: .667, paint: (g, w, h) => {
       // Advertising light box on the partition: the Guilin Pass the counter hands out (IDOK-903).
       const grad = g.createLinearGradient(0, 0, w, h)
       grad.addColorStop(0, '#2fa39f'); grad.addColorStop(1, '#1b5f6a')
@@ -490,7 +494,7 @@ export function createHallScene(): HallScene {
     sign(`shop-${s.id}`, r.maxX + .13, 3.6, mz, Math.min(len - .4, 8.4), 1.05 * Math.min(1, (len - .4) / 8.4), 'px')
     sign(`window-${s.id}`, r.maxX - .02, 1.55, mz, len - .4, 2.95, 'px')
   }
-  CAROUSEL_ZS.forEach((cz, i) => sign(`belt-${i + 1}`, CAROUSEL.maxX + .47, 3.7, cz, 2.9, .72, 'px'))
+  CAROUSEL_ZS.forEach((cz, i) => { sign(`belt-${i + 1}`, CAROUSEL.maxX + .47, 3.7, cz, 2.9, .72, 'px'); sign(`belt-${i + 1}`, CAROUSEL.maxX + .13, 3.7, cz, 2.9, .72, 'nx') })
   sign('pass', PARTITION_X + PARTITION_HALF + .17, 2.17, -10, 4.2, 2.1, 'px')
   const signGeo = keep(mergeGeometries(quads)!)
   for (const g of quads) g.dispose()
@@ -522,7 +526,7 @@ export function createHallScene(): HallScene {
   add(new THREE.Mesh(beltGeo, beltMat))
 
   // Bags riding the belts (instanced).
-  const BAGS_PER = 9
+  const BAGS_PER = 13
   const bagGeo = keep(new THREE.BoxGeometry(.62, .34, .42))
   const bagMat = keep(new THREE.MeshLambertMaterial())
   const bags = new THREE.InstancedMesh(bagGeo, bagMat, CAROUSEL_ZS.length * BAGS_PER)
@@ -605,7 +609,7 @@ export function createHallScene(): HallScene {
   scene.add(hemi, sun)
   scene.updateMatrixWorld(true)
 
-  const day = { sky: new THREE.Color(0x9fc4e0), strip: new THREE.Color(0xf4f8ff), ceil: new THREE.Color(0xffffff), lamp: new THREE.Color(0xc9c4b8), hemiSky: new THREE.Color(0xfff6e8), hemiGround: new THREE.Color(0xcdc4b4) }
+  const day = { sky: new THREE.Color(0x9fc4e0), strip: new THREE.Color(0xf4f8ff), ceil: new THREE.Color(0xe6e1d8), lamp: new THREE.Color(0xc9c4b8), hemiSky: new THREE.Color(0xfff6e8), hemiGround: new THREE.Color(0xcdc4b4) }
   const nightC = { sky: new THREE.Color(0x101a2c), strip: new THREE.Color(0x30405a), ceil: new THREE.Color(0xf6ead8), lamp: new THREE.Color(0xffe2a8), hemiSky: new THREE.Color(0xfff0dc), hemiGround: new THREE.Color(0xb9ab98) }
   let lastNight = -1
   let beltOffset = 0
