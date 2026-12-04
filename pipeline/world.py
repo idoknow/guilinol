@@ -364,7 +364,7 @@ def build(bbox, output, palette, workers=4):
     peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     def lm_elevation(x, z, entry):
         if entry['id']=='guilin_west_station' and west_station_level is not None:
-            return west_station_level
+            return round(ground_mesh_at(x,z),2)
         if entry['id'] == 'shoufo_pagoda':
             return round(peak_surface.height(x, z, ground_mesh_at(x, z)), 2)
         if entry['id']=='fubo' and '伏波山' in peak_centers:

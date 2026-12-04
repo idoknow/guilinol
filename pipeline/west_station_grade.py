@@ -53,7 +53,34 @@ def pave(output, manifest, palette):
                      for across,along in corners])
     count = bake_footprints(output,manifest,palette,STRtree([plaza]),sidewalk=True)
     fit_walk_surface(output,manifest)
+    seat_walk_props(output, manifest)
     return count
+
+
+def seat_walk_props(output, manifest):
+    import gzip
+    import struct
+    from landmarks.world_surface import Surface
+    from seam_streets import Streets
+
+    streets = Streets(Surface(output, manifest))
+    for tile in manifest['chunks']:
+        if tile['x'] not in (-3840,-3584) or tile['z'] not in (-8704,-8448):
+            continue
+        path = (output/tile['file']).with_suffix('.trees')
+        if not path.is_file():
+            continue
+        payload = bytearray(gzip.decompress(path.read_bytes()))
+        changed = False
+        for offset in range(0,len(payload),12):
+            east,south,height = struct.unpack_from('<HHh',payload,offset)
+            east,south = tile['x']+east/100,tile['z']+south/100
+            support,kinds = streets.at(east,south)
+            if 1 in kinds and not -.5 <= height/10-support <= .2:
+                struct.pack_into('<h',payload,offset+4,round(support*10))
+                changed = True
+        if changed:
+            path.write_bytes(gzip.compress(payload,mtime=0))
 
 
 def fit_walk_surface(output, manifest):
