@@ -94,6 +94,66 @@ export interface MldMetrics {
   /** 园区最近 1 s 平均帧率。 */
   fps: number
   budget: { drawCalls: number; triangles: number; textureBytes: number }
+  /** R2b 流式驻留（园区存续期）：各圈驻留簇数、待建作业数、上一帧构建耗时（ms）。 */
+  stream?: { near: number; mid: number; far: number; pending: number; buildMsLastFrame: number }
+  /** 画质档（style/toon.detectTier）。 */
+  tier?: 'desktop' | 'mobile'
+  /** 最近一次离园的资源账本对账：园区自有资源残留（应全 0）+ 渲染器计数在 dispose 前后的回落（宿主残留取证）。 */
+  leak?: MldLeakReport
+  /** R3 生命层（园区存续期）：模拟游客总数 / 近圈实例 / 中圈色块。 */
+  crowd?: { simulated: number; near: number; mid: number }
+  /** R1b-5 十秒判定（园区存续期，当前机位）：视锥内会动的大设施、可闻声音线索、视锥内陈设类、画面里的人数。 */
+  atmos?: MldAtmos
+  /** R1b-5b 上一帧分项（园区存续期）：各 pass DC / △ + 远圈总表 △ + 主画面 △ 前 10 名。 */
+  frame?: MldFrameDiag
+}
+
+/** 预算排查：上一帧各 pass 计数（主画面 tris 已含在 MldMetrics.triangles）。 */
+export interface MldFrameDiag {
+  mainCalls: number
+  mainTris: number
+  mirrorCalls: number
+  shadowCalls: number
+  shadowTris: number
+  /** 远圈总表本帧绘制 △（视锥压缩后）/ 全表 △。 */
+  farTris: number
+  farTotal: number
+  /** 树实例距离上限（米；0 = 不截）与帧压力 0–1。 */
+  treeMaxM: number
+  pressure: number
+  /** 主画面可见 △ 前 10 名（网格名 → △）。 */
+  top: Array<[string, number]>
+}
+
+/** 「玩家下车 10 秒就知道到游乐场了」可机检口径（宿主 t = 10 机位：≥ 2 / ≥ 3 / ≥ 4 / ≥ 30）。 */
+export interface MldAtmos {
+  /** 视锥内且正在运转的大设施 id（高空飞翔 / 蹦极 / 海盗船 / 轰天雷 / 过山车 / 极限旋转 / 疯狂秋千 / 旋转木马）。 */
+  ridesMovingInView: string[]
+  /** 听者此刻可闻的声音线索种类（声源 kind 在半径内 + 分区 BGM + 人声底 + 12 s 内触发过的尖叫 / 欢呼）。 */
+  soundCues: string[]
+  /** 视锥内陈设类别（旗 / 气球 / 泡泡 / 彩纸 / 摊位 / 吉祥物 / 灯笼 …）。 */
+  propKinds: string[]
+  /** 画面里的游客数（视锥 + 避镜后实际绘制的近圈 + 中圈）。 */
+  peopleInView: number
+}
+
+/** 验收机位编号（contract.MLD_SHOTS_PROBE_28；1–9 = R3 验收，10–16 = R1b-5 样板分镜 t = 0 … 30 s，17–22 = R1b-6a 西部 / 梦幻 / 海盗，23–28 = R1b-6b 南太平洋 / 欧洲 / 曼陀罗，各 2 格）。 */
+export type MldShotNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28
+
+export interface MldLeakReport {
+  /** dispose 前场景树里未入账的几何 / 材质 / 贴图（应 0）。 */
+  untracked: { geometries: number; materials: number; textures: number }
+  /** releaseAll 后账本仍存活的园区资源（应 0）。 */
+  leakedGeom: number
+  leakedTex: number
+  leakedMat: number
+  leakedRT: number
+  clean: boolean
+  /** renderer.info.memory 在 park.dispose() 前 → 后（只差园区释放量；之后宿主恢复渲染新增的属宿主）。 */
+  rendererBefore: { geometries: number; textures: number }
+  rendererAfter: { geometries: number; textures: number }
+  /** 未释放条目（owner:label，最多 12 条，排查用）。 */
+  unreleased: string[]
 }
 
 export interface MldStateSnapshot {
@@ -118,9 +178,13 @@ export interface MldProbe {
   /** 回站台：园区内先离园；主城内 DEV / `?verify` 可直传，线上严守 canTravel（单人 / 执勤中只提示，不传送）。 */
   teleportToStop(): Promise<boolean>
   teleportInPark(x: number, z: number, yaw?: number): boolean
+  /** 固定验收机位（contract.MLD_SHOTS_ALL[n − 1]：1–5 Phase A，6–9 R3）：仅园区内有效，直接落位角色 + 吊臂 + 俯仰。 */
+  shot(n: MldShotNo): boolean
   /** 秒到发车；不传 = 默认彩排（马上进站候客），null = 清除偏移。 */
   setRehearsalOffset(sec?: number | null): Promise<MldScheduleSnapshot>
   boardBus(): Promise<boolean>
+  /** 带仪式离园（返程大巴进站运镜）；exit() 走 instant。 */
+  leaveBus(): Promise<boolean>
 }
 
 export interface MldInteractCandidate {

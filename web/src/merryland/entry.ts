@@ -7,6 +7,7 @@ import type {
   MldRuntime,
   MldRuntimeOptions,
   MldScheduleSnapshot,
+  MldShotNo,
   MldStateSnapshot,
 } from './types.ts'
 
@@ -99,8 +100,10 @@ export function mountLazyMerryland(ctx: MldHostContext, opts: MldRuntimeOptions 
     exit: () => (disposed || !instance ? Promise.resolve(false) : instance.probe.exit()),
     teleportToStop: () => (disposed ? Promise.resolve(false) : loaded(rt => rt.probe.teleportToStop())),
     teleportInPark: (x: number, z: number, yaw?: number) => (instance ? instance.probe.teleportInPark(x, z, yaw) : false),
+    shot: (n: MldShotNo) => (instance ? instance.probe.shot(n) : false),
     setRehearsalOffset: (sec?: number | null) => loaded(rt => rt.probe.setRehearsalOffset(sec)),
     boardBus: () => (disposed ? Promise.resolve(false) : loaded(rt => rt.probe.boardBus())),
+    leaveBus: () => (disposed ? Promise.resolve(false) : loaded(rt => rt.probe.leaveBus())),
   })
 
   return {

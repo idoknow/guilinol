@@ -1,0 +1,1335 @@
+/**
+ * 乐满地生命层游客纯模拟（L0 纯逻辑，零 THREE / DOM）：
+ * - 按档位确定性生成游客，沿园路图步行并按路宽固定左右偏移（对向错开）；
+ * - 路由结果按 (起点边, 目的地) 做 LRU(<=256) 缓存，每步零堆分配；
+ * - 支持设施排队 / 按周期放行游玩 / 驻足拍照 / 座椅休息 / 离园重生、近远圈降频与夜间亮处偏好。
+ */
+import type {
+  PlayerQueueState,
+  CrowdSim,
+  CrowdTierConfig,
+  GuestActivity,
+  GuestAgent,
+  MldTier,
+  PathEdge,
+  PathEdgeKind,
+  PathGraph,
+  PathQuery,
+  PathRoute,
+} from '../core/types.ts'
+import type { XZ } from '../survey.ts'
+
+export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
+  desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
+  mobile: { simulated: 200, nearDraw: 50, midDraw: 120, nearHz: 30, farHz: 2 },
+}
+
+export interface CrowdDestination {
+  id: string
+  at: XZ
+  weight: number
+  kind: 'attraction' | 'linger' | 'photo' | 'bench' | 'exit'
+  queue?: readonly XZ[]
+  capacity?: number
+  cycleS?: number
+  land?: string
+}
+
+export interface CrowdSimOptions {
+  paths: PathQuery
+  destinations: readonly CrowdDestination[]
+  tier: MldTier
+  seed?: number
+  /** 近圈全速更新半径（米，默认 90）。 */
+  nearRadiusM?: number
+  /** 重生点列表（缺省用目的地园路入口）。 */
+  spawn?: readonly XZ[]
+}
+
+const DEFAULT_SEED = 20260644
+const DEFAULT_NEAR_RADIUS_M = 90
+const MAX_ROUTE_CACHE = 256
+const QUEUE_SPACING_M = 0.7
+/** 玩家在 queueIds 里的哨兵（游客下标从 0 起）。 */
+const PLAYER = -1
+/** NPC 排队上限 = 几批容量：玩家排到队尾时前面至多 2 批 → 只等 0–2 轮。 */
+const QUEUE_MAX_ROUNDS = 2
+/** 玩家在队时该项目的发车间隔（秒，夹住长周期演出 / 观光车，不让玩家干等几分钟）与入队后首发最迟（秒）。 */
+const PLAYER_CYCLE_MIN_S = 12
+const PLAYER_CYCLE_MAX_S = 20
+const PLAYER_FIRST_DISPATCH_S = 8
+/** 白天离园基准速率：每分钟 ~1%（夜间 >0.5 时翻倍）。 */
+const BASE_LEAVE_RATE_PER_S = 0.01 / 60
+/** 开场直接落在所选目的地（排队 / 驻足 / 拍照 / 长椅）的游客比例：园子是「开园已久」，不是刚开门。 */
+const SEED_AT_DEST = 0.5
+/**
+ * 人群跟随：玩家身边（r 内）游客少于 want 时，每 0.5 s 把至多 perTick 个远处游客（超出画人距离，看不见）挪到玩家附近、
+ * 视野外的目的地并直接落位（排队 / 驻足 / 拍照 / 长椅）。移动档只模拟 200 人也能走到哪都有人；
+ * 瞬移（入园首帧、切机位）时一次补满、不看视野（画面本来就切了）。
+ */
+const FOLLOW_TICK_S = 0.5
+const FOLLOW_MIN_R = 24
+/** 瞬移（新机位 / 传送）时画面还没人看过：近到 6 m 的目的地也可放人，视野内的目的地权重 ×4，免得画面主体空场。 */
+const FOLLOW_TELEPORT_MIN_R = 6
+const FOLLOW_TELEPORT_IN_VIEW_W = 4
+/** 目的地方向与相机朝向夹角余弦上限：> 72° 才算视野外（横向半视场 ≤ 50°，留 20° 余量）。 */
+const FOLLOW_OFF_VIEW_COS = 0.3
+const FOLLOW_TELEPORT_M = 40
+const FOLLOW: Readonly<Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number }>> = {
+  desktop: { r: 130, want: 70, perTick: 2 },
+  mobile: { r: 90, want: 36, perTick: 2 },
+}
+const AVOID_FERRY: readonly PathEdgeKind[] = ['ferry']
+
+interface RouteSeg {
+  readonly edgeId: number
+  readonly s0: number
+  readonly s1: number
+  readonly dir: 1 | -1
+}
+
+interface CachedRoute {
+  readonly segs: readonly RouteSeg[]
+}
+
+interface DestState {
+  readonly index: number
+  readonly spec: CrowdDestination
+  readonly roadEdge: number
+  readonly roadS: number
+  readonly roadX: number
+  readonly roadZ: number
+  readonly anchorX: number
+  readonly anchorZ: number
+  readonly atDistToRoad: number
+  readonly compId: number
+  readonly capacity: number
+  readonly cycleS: number
+  readonly queuePts: readonly XZ[]
+  readonly queueCumLen: Float64Array
+  readonly queueTotalLen: number
+  readonly rideX: number
+  readonly rideZ: number
+  readonly rideYaw: number
+  readonly queueIds: number[]
+  nextDispatchAt: number
+}
+
+interface SpawnState {
+  readonly edge: number
+  readonly s: number
+  readonly x: number
+  readonly z: number
+  readonly compId: number
+}
+
+interface PoseScratch {
+  x: number
+  z: number
+  yaw: number
+}
+
+/** 确定性 32-bit PRNG（Mulberry32）。 */
+function createRng(seed: number): () => number {
+  let state = seed | 0
+  return () => {
+    state = (state + 0x6d2b79f5) | 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** 宿主朝向约定（同 contract.yawFacing）：0 = 朝 −Z，朝 (−sin, −cos) 看。 */
+function yawFacing(dx: number, dz: number): number {
+  const y = Math.atan2(-dx, -dz)
+  return y === 0 ? 0 : y
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v
+}
+
+/** 计算点在单条边折线上的最近弧长 s。 */
+function projectToEdgeS(edge: PathEdge, x: number, z: number): number {
+  const pts = edge.points
+  let acc = 0
+  let bestS = 0
+  let bestD2 = Infinity
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]
+    const b = pts[i]
+    const vx = b[0] - a[0]
+    const vz = b[1] - a[1]
+    const l2 = vx * vx + vz * vz
+    const len = Math.sqrt(l2)
+    if (len < 1e-8) continue
+    const t = clamp(((x - a[0]) * vx + (z - a[1]) * vz) / l2, 0, 1)
+    const dx = x - (a[0] + vx * t)
+    const dz = z - (a[1] + vz * t)
+    const d2 = dx * dx + dz * dz
+    if (d2 < bestD2) {
+      bestD2 = d2
+      bestS = acc + t * len
+    }
+    acc += len
+  }
+  return clamp(bestS, 0, edge.lengthM)
+}
+
+/** 预计算折线各顶点的累计弧长。 */
+function buildPolylineCumLen(pts: readonly XZ[]): Float64Array {
+  const cum = new Float64Array(pts.length)
+  let acc = 0
+  for (let i = 1; i < pts.length; i++) {
+    acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+    cum[i] = acc
+  }
+  return cum
+}
+
+/** 计算无向园路图的连通分量 id（可选跳过 ferry 边）。 */
+function computeNodeComponents(graph: PathGraph, skipFerry: boolean): Int32Array {
+  const n = graph.nodes.length
+  const comp = new Int32Array(n)
+  comp.fill(-1)
+  const queue = new Int32Array(n)
+  let cid = 0
+  for (let start = 0; start < n; start++) {
+    if (comp[start] !== -1) continue
+    let head = 0
+    let tail = 0
+    comp[start] = cid
+    queue[tail++] = start
+    while (head < tail) {
+      const u = queue[head++]
+      const adj = graph.adjacency[u]
+      if (!adj) continue
+      for (let i = 0; i < adj.length; i++) {
+        const e = graph.edges[adj[i]]
+        if (!e || (skipFerry && e.kind === 'ferry')) continue
+        const v = e.a === u ? e.b : e.a
+        if (comp[v] === -1) {
+          comp[v] = cid
+          queue[tail++] = v
+        }
+      }
+    }
+    cid++
+  }
+  return comp
+}
+
+/** 沿路线折线判断两个候选节点谁更早被经过（用于平行双边歧义消解）。 */
+function earlierNodeOnPoints(graph: PathGraph, pts: readonly XZ[], nA: number, nB: number): number {
+  const a = graph.nodes[nA]
+  const b = graph.nodes[nB]
+  let idxA = pts.length
+  let idxB = pts.length
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]
+    if (idxA === pts.length && Math.hypot(p[0] - a.x, p[1] - a.z) < 0.25) idxA = i
+    if (idxB === pts.length && Math.hypot(p[0] - b.x, p[1] - b.z) < 0.25) idxB = i
+  }
+  return idxA <= idxB ? nA : nB
+}
+
+/** 将 PathRoute 编译为逐边弧长段列表，供同一 (起点边, 目的地) 零分配复用。 */
+function compileRouteSegments(
+  graph: PathGraph,
+  route: PathRoute,
+  startEdgeId: number,
+  destX: number,
+  destZ: number,
+): RouteSeg[] {
+  const eids = route.edges
+  const k = eids.length
+  if (k === 0) return []
+
+  const lastPt = route.points.length > 0 ? route.points[route.points.length - 1] : null
+  const firstPt = route.points.length > 0 ? route.points[0] : null
+  const endX = lastPt ? lastPt[0] : destX
+  const endZ = lastPt ? lastPt[1] : destZ
+
+  if (k === 1) {
+    const e0 = graph.edges[eids[0]]
+    if (!e0) return []
+    const s0 = firstPt ? projectToEdgeS(e0, firstPt[0], firstPt[1]) : e0.lengthM * 0.5
+    const s1 = projectToEdgeS(e0, endX, endZ)
+    return [{ edgeId: e0.id, s0, s1, dir: s1 >= s0 ? 1 : -1 }]
+  }
+
+  const segs: RouteSeg[] = []
+  const e0 = graph.edges[eids[0]]
+  const e1 = graph.edges[eids[1]]
+  if (!e0 || !e1) return []
+
+  const aMatch = e0.a === e1.a || e0.a === e1.b
+  const bMatch = e0.b === e1.a || e0.b === e1.b
+  let node1: number
+  if (aMatch && !bMatch) {
+    node1 = e0.a
+  } else if (bMatch && !aMatch) {
+    node1 = e0.b
+  } else if (aMatch && bMatch) {
+    node1 = earlierNodeOnPoints(graph, route.points, e0.a, e0.b)
+  } else {
+    const na = graph.nodes[e0.a]
+    const nb = graph.nodes[e0.b]
+    const p1 = e1.points[0]
+    node1 =
+      Math.hypot(na.x - p1[0], na.z - p1[1]) <= Math.hypot(nb.x - p1[0], nb.z - p1[1])
+        ? e0.a
+        : e0.b
+  }
+
+  // 若重合边导致 route.edges[0] 不是 startEdgeId 且与入口节点相连，补上前导段保证连续
+  if (e0.id !== startEdgeId) {
+    const se = graph.edges[startEdgeId]
+    const entryNode = node1 === e0.a ? e0.b : e0.a
+    if (se && (se.a === entryNode || se.b === entryNode)) {
+      const seS1 = entryNode === se.a ? 0 : se.lengthM
+      segs.push({
+        edgeId: se.id,
+        s0: se.lengthM * 0.5,
+        s1: seS1,
+        dir: seS1 >= se.lengthM * 0.5 ? 1 : -1,
+      })
+    }
+  }
+
+  const s0First =
+    e0.id === startEdgeId
+      ? e0.lengthM * 0.5
+      : firstPt
+        ? projectToEdgeS(e0, firstPt[0], firstPt[1])
+        : node1 === e0.a
+          ? e0.lengthM
+          : 0
+  const s1First = node1 === e0.a ? 0 : e0.lengthM
+  segs.push({
+    edgeId: e0.id,
+    s0: s0First,
+    s1: s1First,
+    dir: s1First >= s0First ? 1 : -1,
+  })
+
+  let prevNode = node1
+  for (let i = 1; i < k - 1; i++) {
+    const ei = graph.edges[eids[i]]
+    if (!ei) break
+    let enterNode = prevNode
+    if (enterNode !== ei.a && enterNode !== ei.b) {
+      const nextE = graph.edges[eids[i + 1]]
+      if (nextE && (ei.a === nextE.a || ei.a === nextE.b)) {
+        enterNode = ei.b
+      } else {
+        enterNode = ei.a
+      }
+    }
+    const exitNode = enterNode === ei.a ? ei.b : ei.a
+    const s0 = enterNode === ei.a ? 0 : ei.lengthM
+    const s1 = exitNode === ei.a ? 0 : ei.lengthM
+    segs.push({ edgeId: ei.id, s0, s1, dir: s1 >= s0 ? 1 : -1 })
+    prevNode = exitNode
+  }
+
+  const eLast = graph.edges[eids[k - 1]]
+  if (eLast) {
+    let s0 = 0
+    if (prevNode === eLast.a) {
+      s0 = 0
+    } else if (prevNode === eLast.b) {
+      s0 = eLast.lengthM
+    } else {
+      const prevSeg = segs[segs.length - 1]
+      const pe = graph.edges[prevSeg.edgeId]
+      const pn = graph.nodes[prevSeg.s1 === 0 ? pe.a : pe.b]
+      s0 = projectToEdgeS(eLast, pn.x, pn.z)
+    }
+    const s1 = projectToEdgeS(eLast, endX, endZ)
+    const dir: 1 | -1 =
+      Math.abs(s1 - s0) > 1e-6 ? (s1 >= s0 ? 1 : -1) : prevNode === eLast.a ? 1 : -1
+    segs.push({ edgeId: eLast.id, s0, s1, dir })
+  }
+
+  return segs
+}
+
+/** 沿排队折线定位第 slot 位游客（每格 0.7 m，溢出队尾时在末段紧凑错排）。 */
+function sampleQueueSlot(
+  pts: readonly XZ[],
+  cumLen: Float64Array,
+  totalLen: number,
+  slot: number,
+  out: PoseScratch,
+): void {
+  if (pts.length === 0) {
+    out.x = 0
+    out.z = 0
+    out.yaw = 0
+    return
+  }
+  if (pts.length === 1 || totalLen < 1e-5) {
+    const angle = (slot % 8) * (Math.PI * 0.25)
+    const rad = slot === 0 ? 0 : 0.35
+    out.x = pts[0][0] + Math.cos(angle) * rad
+    out.z = pts[0][1] + Math.sin(angle) * rad
+    out.yaw = 0
+    return
+  }
+
+  const rawDist = slot * QUEUE_SPACING_M
+  let dist = rawDist
+  let sideOff = 0
+  if (rawDist > totalLen) {
+    const baseSlots = Math.floor(totalLen / QUEUE_SPACING_M)
+    const over = slot - baseSlots
+    const foldBack = ((over >> 1) % 3) * 0.45
+    dist = Math.max(0, totalLen - Math.min(totalLen, foldBack))
+    sideOff = (over % 2 === 0 ? 1 : -1) * 0.35
+  }
+
+  let segIdx = pts.length - 2
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (cumLen[i + 1] >= dist) {
+      segIdx = i
+      break
+    }
+  }
+  const a = pts[segIdx]
+  const b = pts[segIdx + 1]
+  const segLen = cumLen[segIdx + 1] - cumLen[segIdx]
+  const t = segLen > 1e-8 ? clamp((dist - cumLen[segIdx]) / segLen, 0, 1) : 0
+  const tx = segLen > 1e-8 ? (b[0] - a[0]) / segLen : 1
+  const tz = segLen > 1e-8 ? (b[1] - a[1]) / segLen : 0
+
+  out.x = a[0] + (b[0] - a[0]) * t + -tz * sideOff
+  out.z = a[1] + (b[1] - a[1]) * t + tx * sideOff
+  // 队头在 pts[0]，故排队者面向折线切向反方向 (-tx, -tz)
+  out.yaw = yawFacing(-tx, -tz)
+}
+
+/** 零分配原地快速排序（按距离升序，等距按 agent id 升序）。 */
+function sortNearBuffers(idxs: Int32Array, dist2s: Float64Array, lo: number, hi: number): void {
+  if (hi - lo <= 16) {
+    for (let i = lo + 1; i <= hi; i++) {
+      const keyIdx = idxs[i]
+      const keyD2 = dist2s[i]
+      let j = i - 1
+      while (j >= lo && (dist2s[j] > keyD2 || (dist2s[j] === keyD2 && idxs[j] > keyIdx))) {
+        idxs[j + 1] = idxs[j]
+        dist2s[j + 1] = dist2s[j]
+        j--
+      }
+      idxs[j + 1] = keyIdx
+      dist2s[j + 1] = keyD2
+    }
+    return
+  }
+
+  const mid = (lo + hi) >> 1
+  const pivotD2 = dist2s[mid]
+  const pivotIdx = idxs[mid]
+  let i = lo
+  let j = hi
+  while (i <= j) {
+    while (dist2s[i] < pivotD2 || (dist2s[i] === pivotD2 && idxs[i] < pivotIdx)) i++
+    while (dist2s[j] > pivotD2 || (dist2s[j] === pivotD2 && idxs[j] > pivotIdx)) j--
+    if (i <= j) {
+      const ti = idxs[i]
+      idxs[i] = idxs[j]
+      idxs[j] = ti
+      const td = dist2s[i]
+      dist2s[i] = dist2s[j]
+      dist2s[j] = td
+      i++
+      j--
+    }
+  }
+  if (lo < j) sortNearBuffers(idxs, dist2s, lo, j)
+  if (i < hi) sortNearBuffers(idxs, dist2s, i, hi)
+}
+
+/** 创建乐满地园区游客纯模拟实例。 */
+export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
+  nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[]
+  activityCounts(): Record<GuestActivity, number>
+} {
+  const { paths, destinations, tier } = opts
+  const graph = paths.graph
+  const tierCfg = CROWD_TIER[tier]
+  const count = tierCfg.simulated
+  const nearRadiusM = opts.nearRadiusM ?? DEFAULT_NEAR_RADIUS_M
+  const nearR2 = nearRadiusM * nearRadiusM
+  const farPeriod = 1 / tierCfg.farHz
+  const rng = createRng(opts.seed ?? DEFAULT_SEED)
+
+  const landComp = computeNodeComponents(graph, true)
+  const destCount = destinations.length
+  const destStride = Math.max(1, destCount)
+  const destById = new Map<string, number>()
+  const destStates: DestState[] = []
+  const destCompSet = new Set<number>()
+
+  let maxBrightWeight = 0
+  for (let i = 0; i < destCount; i++) {
+    const d = destinations[i]
+    if ((d.kind === 'photo' || d.kind === 'linger') && d.weight > maxBrightWeight) {
+      maxBrightWeight = d.weight
+    }
+  }
+
+  const dayWeights = new Float64Array(destCount)
+  const nightWeights = new Float64Array(destCount)
+  const exitWeights = new Float64Array(destCount)
+  let hasExitDest = false
+
+  for (let i = 0; i < destCount; i++) {
+    const spec = destinations[i]
+    destById.set(spec.id, i)
+    const hit = paths.nearest(spec.at[0], spec.at[1])
+    const roadEdge = hit ? hit.edge : 0
+    const roadS = hit ? hit.s : 0
+    const roadPt = graph.edges.length > 0 ? paths.pointAt(roadEdge, roadS) : { x: spec.at[0], z: spec.at[1], dx: 1, dz: 0 }
+    const atDistToRoad = hit ? hit.dist : 0
+    const anchorX = atDistToRoad <= 2.2 ? spec.at[0] : roadPt.x
+    const anchorZ = atDistToRoad <= 2.2 ? spec.at[1] : roadPt.z
+    const edgeObj = graph.edges[roadEdge]
+    const compId = edgeObj ? landComp[edgeObj.a] : 0
+    destCompSet.add(compId)
+
+    const capacity = Math.max(1, Math.floor(spec.capacity ?? 12))
+    const cycleS = Math.max(1, spec.cycleS ?? 25)
+
+    // 排队折线：未提供时沿入口园路边向内生成默认折线，确保始终贴路
+    let queuePts: readonly XZ[]
+    if (spec.queue && spec.queue.length >= 2) {
+      queuePts = spec.queue
+    } else if (edgeObj && edgeObj.lengthM > 0.5) {
+      const span = Math.min(14, edgeObj.lengthM)
+      const tailS = roadS >= span ? roadS - span : Math.min(edgeObj.lengthM, roadS + span)
+      const tailPt = paths.pointAt(roadEdge, tailS)
+      queuePts = [
+        [roadPt.x, roadPt.z],
+        [tailPt.x, tailPt.z],
+      ]
+    } else {
+      queuePts = [[anchorX, anchorZ]]
+    }
+    const queueCumLen = buildPolylineCumLen(queuePts)
+    const queueTotalLen = queueCumLen.length > 0 ? queueCumLen[queueCumLen.length - 1] : 0
+
+    // 游玩占位：优先队头（需在园路 3.5 m 内），否则回退入口园路点，确保单测范围合法
+    const headPt = queuePts[0]
+    const headNear = headPt ? paths.nearest(headPt[0], headPt[1], 3.5) : null
+    const rideX = headNear && headPt ? headPt[0] : anchorX
+    const rideZ = headNear && headPt ? headPt[1] : anchorZ
+    const rdx = spec.at[0] - rideX
+    const rdz = spec.at[1] - rideZ
+    const rideYaw = rdx * rdx + rdz * rdz > 1e-4 ? yawFacing(rdx, rdz) : yawFacing(roadPt.dx, roadPt.dz)
+
+    destStates.push({
+      index: i,
+      spec,
+      roadEdge,
+      roadS,
+      roadX: roadPt.x,
+      roadZ: roadPt.z,
+      anchorX,
+      anchorZ,
+      atDistToRoad,
+      compId,
+      capacity,
+      cycleS,
+      queuePts,
+      queueCumLen,
+      queueTotalLen,
+      rideX,
+      rideZ,
+      rideYaw,
+      queueIds: [],
+      nextDispatchAt: cycleS,
+    })
+
+    const w = Math.max(0, spec.weight)
+    if (spec.kind === 'exit') {
+      hasExitDest = true
+      exitWeights[i] = w > 0 ? w : 1
+    } else {
+      dayWeights[i] = w
+      if (spec.kind === 'photo' || spec.kind === 'linger') {
+        const brightRatio = maxBrightWeight > 0 ? w / maxBrightWeight : 1
+        nightWeights[i] = w * (1 + 2.5 * brightRatio * brightRatio)
+      } else if (spec.kind === 'bench') {
+        nightWeights[i] = w * 0.7
+      } else {
+        nightWeights[i] = w * 0.85
+      }
+    }
+  }
+
+  // 初始散布边集：按边长加权，优先选择与目的地同连通分量的非渡船边
+  const walkEdges: PathEdge[] = []
+  for (let i = 0; i < graph.edges.length; i++) {
+    const e = graph.edges[i]
+    if (e.kind === 'ferry' || e.lengthM <= 1e-4) continue
+    if (destCompSet.size === 0 || destCompSet.has(landComp[e.a])) {
+      walkEdges.push(e)
+    }
+  }
+  if (walkEdges.length === 0) {
+    for (let i = 0; i < graph.edges.length; i++) {
+      if (graph.edges[i].lengthM > 1e-4) walkEdges.push(graph.edges[i])
+    }
+  }
+  const edgeCumLen = new Float64Array(walkEdges.length)
+  let totalWalkLen = 0
+  for (let i = 0; i < walkEdges.length; i++) {
+    totalWalkLen += walkEdges[i].lengthM
+    edgeCumLen[i] = totalWalkLen
+  }
+
+  // 预处理重生点（缺省用目的地园路入口）
+  const spawns: SpawnState[] = []
+  const rawSpawns = opts.spawn && opts.spawn.length > 0 ? opts.spawn : null
+  if (rawSpawns) {
+    for (let i = 0; i < rawSpawns.length; i++) {
+      const sp = rawSpawns[i]
+      const hit = paths.nearest(sp[0], sp[1])
+      if (!hit) continue
+      const pt = paths.pointAt(hit.edge, hit.s)
+      const e = graph.edges[hit.edge]
+      spawns.push({ edge: hit.edge, s: hit.s, x: pt.x, z: pt.z, compId: e ? landComp[e.a] : 0 })
+    }
+  } else {
+    for (let i = 0; i < destStates.length; i++) {
+      const d = destStates[i]
+      spawns.push({ edge: d.roadEdge, s: d.roadS, x: d.roadX, z: d.roadZ, compId: d.compId })
+    }
+  }
+  if (spawns.length === 0 && walkEdges.length > 0) {
+    const e0 = walkEdges[0]
+    const pt = paths.pointAt(e0.id, e0.lengthM * 0.5)
+    spawns.push({ edge: e0.id, s: e0.lengthM * 0.5, x: pt.x, z: pt.z, compId: landComp[e0.a] })
+  }
+
+  const follow = FOLLOW[tier]
+  const donorR2 = (tierCfg.midDraw + 20) ** 2
+  const followCand = new Int32Array(destStride)
+  const followCum = new Float64Array(destStride)
+  let followClock = 0
+  let followDonor = 0
+  let lastFx = Number.NaN
+  let lastFz = Number.NaN
+
+  // LRU 路线缓存（key = startEdgeId * destStride + destIdx，容量 <= 256）
+  const routeCache = new Map<number, CachedRoute | null>()
+  const tmpFrom: [number, number] = [0, 0]
+  const tmpTo: [number, number] = [0, 0]
+  const tmpPose: PoseScratch = { x: 0, z: 0, yaw: 0 }
+
+  function getCachedRoute(startEdgeId: number, destIdx: number): CachedRoute | null {
+    const key = startEdgeId * destStride + destIdx
+    if (routeCache.has(key)) {
+      const hit = routeCache.get(key) ?? null
+      routeCache.delete(key)
+      routeCache.set(key, hit)
+      return hit
+    }
+    const startEdge = graph.edges[startEdgeId]
+    const dest = destStates[destIdx]
+    if (!startEdge || !dest) return null
+
+    const midPt = paths.pointAt(startEdgeId, startEdge.lengthM * 0.5)
+    tmpFrom[0] = midPt.x
+    tmpFrom[1] = midPt.z
+    tmpTo[0] = dest.roadX
+    tmpTo[1] = dest.roadZ
+
+    let rawRoute = paths.route(tmpFrom, tmpTo, AVOID_FERRY)
+    if (!rawRoute) rawRoute = paths.route(tmpFrom, tmpTo)
+    const entry: CachedRoute | null =
+      rawRoute && rawRoute.edges.length > 0
+        ? { segs: compileRouteSegments(graph, rawRoute, startEdgeId, dest.roadX, dest.roadZ) }
+        : null
+
+    if (routeCache.size >= MAX_ROUTE_CACHE) {
+      const oldest = routeCache.keys().next()
+      if (!oldest.done) routeCache.delete(oldest.value)
+    }
+    routeCache.set(key, entry)
+    return entry
+  }
+
+  // 平行状态缓冲（全部预分配，step 期间零分配）
+  const agents: GuestAgent[] = new Array(count)
+  const laneOffset = new Float64Array(count)
+  const destIdxArr = new Int32Array(count)
+  const routeArr: (CachedRoute | null)[] = new Array(count)
+  const segIdxArr = new Int32Array(count)
+  const lastDirArr = new Int8Array(count)
+  const lastUpdateAt = new Float64Array(count)
+  const nextFarAt = new Float64Array(count)
+  const lastChoiceAt = new Float64Array(count)
+  const nearIdxBuf = new Int32Array(count)
+  const nearDist2Buf = new Float64Array(count)
+
+  let simTime = 0
+
+  function randomSpeed(): number {
+    return rng() < 0.1 ? 0.7 + rng() * 0.4 : 0.9 + rng() * 0.6
+  }
+
+  function sampleInitialEdgeAndS(): { edge: number; s: number } {
+    if (walkEdges.length === 0) return { edge: 0, s: 0 }
+    const u = rng() * totalWalkLen
+    let lo = 0
+    let hi = walkEdges.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (edgeCumLen[mid] < u) lo = mid + 1
+      else hi = mid
+    }
+    const prev = lo > 0 ? edgeCumLen[lo - 1] : 0
+    const e = walkEdges[lo]
+    return { edge: e.id, s: clamp(u - prev, 0, e.lengthM) }
+  }
+
+  function updateWalkPose(i: number, dir: 1 | -1): void {
+    const a = agents[i]
+    const e = graph.edges[a.edge]
+    if (!e) return
+    const pt = paths.pointAt(a.edge, a.s)
+    const dx = dir > 0 ? pt.dx : -pt.dx
+    const dz = dir > 0 ? pt.dz : -pt.dz
+    // 园区坐标 x 东 z 南：行进方向 (dx, dz) 的右侧法向为 (-dz, dx)，对向自然错开
+    const maxLat = Math.max(0.2, Math.min(1.4, e.widthM * 0.5 - 0.3))
+    const lat = clamp(laneOffset[i], -maxLat, maxLat)
+    a.x = pt.x + -dz * lat
+    a.z = pt.z + dx * lat
+    a.yaw = yawFacing(dx, dz)
+  }
+
+  function pickExitDest(compId: number): number {
+    let total = 0
+    for (let i = 0; i < destCount; i++) {
+      if (exitWeights[i] > 0 && destStates[i].compId === compId) total += exitWeights[i]
+    }
+    const filterComp = total > 0
+    if (!filterComp) {
+      for (let i = 0; i < destCount; i++) total += exitWeights[i]
+    }
+    if (total <= 0) return -1
+    let r = rng() * total
+    let fallback = -1
+    for (let i = 0; i < destCount; i++) {
+      const w = exitWeights[i]
+      if (w <= 0 || (filterComp && destStates[i].compId !== compId)) continue
+      fallback = i
+      r -= w
+      if (r <= 0) return i
+    }
+    return fallback
+  }
+
+  function pickRegularDest(compId: number, excludeIdx: number, night: number): number {
+    const weights = night > 0.5 ? nightWeights : dayWeights
+    let total = 0
+    let eligibleCount = 0
+    for (let i = 0; i < destCount; i++) {
+      if (destStates[i].spec.kind === 'exit') continue
+      if (destStates[i].compId !== compId) continue
+      if (i === excludeIdx) continue
+      eligibleCount++
+      total += weights[i]
+    }
+    // 若同分量仅剩 excludeIdx 或无同分量目标，则依次放宽约束
+    let allowExclude = false
+    let filterComp = true
+    if (eligibleCount === 0) {
+      allowExclude = true
+      for (let i = 0; i < destCount; i++) {
+        if (destStates[i].spec.kind === 'exit') continue
+        if (destStates[i].compId !== compId) continue
+        eligibleCount++
+        total += weights[i]
+      }
+    }
+    if (eligibleCount === 0) {
+      filterComp = false
+      for (let i = 0; i < destCount; i++) {
+        if (destStates[i].spec.kind === 'exit') continue
+        eligibleCount++
+        total += weights[i]
+      }
+    }
+    if (eligibleCount === 0) return -1
+
+    const uniform = total <= 0
+    let r = rng() * (uniform ? eligibleCount : total)
+    let fallback = -1
+    for (let i = 0; i < destCount; i++) {
+      if (destStates[i].spec.kind === 'exit') continue
+      if (filterComp && destStates[i].compId !== compId) continue
+      if (!allowExclude && i === excludeIdx) continue
+      fallback = i
+      r -= uniform ? 1 : weights[i]
+      if (r <= 0) return i
+    }
+    return fallback
+  }
+
+  function assignRouteToDest(i: number, destIdx: number, activity: 'walk' | 'leave'): boolean {
+    const a = agents[i]
+    const cached = getCachedRoute(a.edge, destIdx)
+    if (!cached || cached.segs.length === 0) return false
+    const firstSeg = cached.segs[0]
+    if (firstSeg.edgeId !== a.edge) {
+      a.edge = firstSeg.edgeId
+      a.s = firstSeg.s0
+    }
+    const dir: 1 | -1 =
+      Math.abs(firstSeg.s1 - a.s) > 1e-6 ? (firstSeg.s1 >= a.s ? 1 : -1) : firstSeg.dir
+    a.activity = activity
+    a.target = destStates[destIdx].spec.id
+    a.until = Infinity
+    destIdxArr[i] = destIdx
+    routeArr[i] = cached
+    segIdxArr[i] = 0
+    lastDirArr[i] = dir
+    updateWalkPose(i, dir)
+    return true
+  }
+
+  // ── 玩家排队（哨兵 PLAYER 进 queueIds，与游客同一条队、同一套放行）──
+  let playerDest = -1
+  let playerBoarded: string | null = null
+  const playerPose = { x: 0, z: 0, yaw: 0 }
+  const npcQueued = (d: DestState): number => d.queueIds.length - (playerDest === d.index ? 1 : 0)
+  /** 还能再排一个游客：折线没排满，且游客不超过 QUEUE_MAX_ROUNDS 批。 */
+  const canQueue = (d: DestState): boolean =>
+    (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < QUEUE_MAX_ROUNDS * d.capacity
+  const dispatchEvery = (d: DestState): number =>
+    playerDest === d.index ? clamp(d.cycleS, PLAYER_CYCLE_MIN_S, PLAYER_CYCLE_MAX_S) : d.cycleS
+
+  function startNextLeg(i: number, excludeIdx: number, night: number, allowLeave: boolean): void {
+    const a = agents[i]
+    const curEdge = graph.edges[a.edge]
+    const compId = curEdge ? landComp[curEdge.a] : 0
+
+    if (allowLeave && hasExitDest) {
+      const dtChoice = Math.max(15, simTime - lastChoiceAt[i])
+      const leaveRate = night > 0.5 ? BASE_LEAVE_RATE_PER_S * 2 : BASE_LEAVE_RATE_PER_S
+      const pLeave = 1 - Math.exp(-leaveRate * dtChoice)
+      if (rng() < pLeave) {
+        const exitIdx = pickExitDest(compId)
+        if (exitIdx >= 0 && assignRouteToDest(i, exitIdx, 'leave')) {
+          lastChoiceAt[i] = simTime
+          return
+        }
+      }
+    }
+
+    const nextIdx = pickRegularDest(compId, excludeIdx, night)
+    if (nextIdx >= 0 && assignRouteToDest(i, nextIdx, 'walk')) {
+      lastChoiceAt[i] = simTime
+      return
+    }
+
+    // 兜底：若目标不可达或无目的地，则短暂原地驻足后重试
+    a.activity = 'linger'
+    a.until = simTime + 8 + rng() * 12
+    routeArr[i] = null
+    segIdxArr[i] = 0
+    lastChoiceAt[i] = simTime
+  }
+
+  function placeInQueue(aid: number, d: DestState, slot: number): void {
+    sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose)
+    if (aid === PLAYER) {
+      playerPose.x = tmpPose.x
+      playerPose.z = tmpPose.z
+      playerPose.yaw = tmpPose.yaw
+      return
+    }
+    const a = agents[aid]
+    a.x = tmpPose.x
+    a.z = tmpPose.z
+    a.yaw = tmpPose.yaw
+    a.edge = d.roadEdge
+    a.s = d.roadS
+  }
+
+  function placeAtStationary(i: number, d: DestState, kind: 'linger' | 'photo' | 'bench'): void {
+    const a = agents[i]
+    a.edge = d.roadEdge
+    a.s = d.roadS
+
+    if (d.atDistToRoad <= 2.2) {
+      // 目的地紧贴园路或广场：在锚点周围小半径散布并夹紧总偏离 <= 2.5 m
+      const maxSpread = Math.min(0.85, Math.max(0.25, 2.5 - d.atDistToRoad))
+      const angle = rng() * Math.PI * 2
+      const rad = (kind === 'photo' ? 0.35 : 0.15) + rng() * (maxSpread - 0.15)
+      a.x = d.anchorX + Math.cos(angle) * rad
+      a.z = d.anchorZ + Math.sin(angle) * rad
+    } else {
+      // 目的地是路外建筑中心：停在入口园路附近，避免穿建筑与越界
+      const e = graph.edges[d.roadEdge]
+      const sOff = e ? clamp(d.roadS + (rng() * 2 - 1) * 1.1, 0, e.lengthM) : d.roadS
+      const pt = e ? paths.pointAt(d.roadEdge, sOff) : { x: d.roadX, z: d.roadZ, dx: 1, dz: 0 }
+      const maxLat = e ? Math.max(0.2, Math.min(0.9, e.widthM * 0.5 - 0.25)) : 0.4
+      const lat = clamp(laneOffset[i] * 0.65, -maxLat, maxLat)
+      a.x = pt.x + -pt.dz * lat
+      a.z = pt.z + pt.dx * lat
+      a.s = sOff
+    }
+
+    const dx = d.spec.at[0] - a.x
+    const dz = d.spec.at[1] - a.z
+    if (kind === 'photo' || kind === 'linger') {
+      if (dx * dx + dz * dz > 1e-4) {
+        a.yaw = yawFacing(dx, dz)
+      }
+    } else {
+      // bench 座椅：若目标与点不重合则面向路侧/景点
+      const pt = graph.edges[d.roadEdge] ? paths.pointAt(d.roadEdge, a.s) : null
+      if (pt) {
+        const towardRoadX = pt.x - a.x
+        const towardRoadZ = pt.z - a.z
+        a.yaw =
+          towardRoadX * towardRoadX + towardRoadZ * towardRoadZ > 1e-4
+            ? yawFacing(towardRoadX, towardRoadZ)
+            : yawFacing(-pt.dz, pt.dx)
+      }
+    }
+  }
+
+  function respawnAgent(i: number, night: number): void {
+    const a = agents[i]
+    if (spawns.length > 0) {
+      const sp = spawns[(rng() * spawns.length) | 0]
+      a.edge = sp.edge
+      a.s = sp.s
+      a.x = sp.x
+      a.z = sp.z
+    }
+    a.look = (rng() * 256) | 0
+    a.speed = randomSpeed()
+    lastChoiceAt[i] = simTime
+    startNextLeg(i, -1, night, false)
+  }
+
+  function onArrive(i: number, destIdx: number, night: number): void {
+    const a = agents[i]
+    const d = destStates[destIdx]
+    routeArr[i] = null
+    segIdxArr[i] = 0
+
+    if (!d) {
+      startNextLeg(i, -1, night, false)
+      return
+    }
+
+    if (a.activity === 'leave' || d.spec.kind === 'exit') {
+      respawnAgent(i, night)
+      return
+    }
+
+    if (d.spec.kind === 'attraction' && !canQueue(d)) {
+      // 队满（≥ 2 批）：在入口边看一会儿热闹再走，不往队尾硬塞
+      a.activity = 'linger'
+      a.target = d.spec.id
+      a.until = simTime + 6 + rng() * 14
+      placeAtStationary(i, d, 'linger')
+      return
+    }
+
+    if (d.spec.kind === 'attraction') {
+      a.activity = 'queue'
+      a.target = d.spec.id
+      a.until = Infinity
+      const slot = d.queueIds.length
+      d.queueIds.push(i)
+      placeInQueue(i, d, slot)
+      return
+    }
+
+    if (d.spec.kind === 'bench') {
+      a.activity = 'sit'
+      a.target = d.spec.id
+      a.until = simTime + 30 + rng() * 60
+      placeAtStationary(i, d, 'bench')
+      return
+    }
+
+    const act: 'photo' | 'linger' = d.spec.kind === 'photo' ? 'photo' : 'linger'
+    a.activity = act
+    a.target = d.spec.id
+    a.until = simTime + 8 + rng() * 32
+    placeAtStationary(i, d, act)
+  }
+
+  function advanceAlongRoute(i: number, moveDist: number, night: number): void {
+    const a = agents[i]
+    const route = routeArr[i]
+    if (!route || route.segs.length === 0) {
+      onArrive(i, destIdxArr[i], night)
+      return
+    }
+
+    let rem = moveDist
+    let segIdx = segIdxArr[i]
+    const segs = route.segs
+    let dir: 1 | -1 = lastDirArr[i] >= 0 ? 1 : -1
+
+    while (rem >= 0 && segIdx < segs.length) {
+      const seg = segs[segIdx]
+      const delta = seg.s1 - a.s
+      const toEnd = Math.abs(delta)
+      dir = toEnd > 1e-6 ? (delta >= 0 ? 1 : -1) : seg.dir
+
+      if (rem < toEnd) {
+        a.s += dir * rem
+        segIdxArr[i] = segIdx
+        lastDirArr[i] = dir
+        updateWalkPose(i, dir)
+        return
+      }
+
+      rem -= toEnd
+      a.s = seg.s1
+      segIdx++
+      if (segIdx < segs.length) {
+        const nextSeg = segs[segIdx]
+        a.edge = nextSeg.edgeId
+        a.s = nextSeg.s0
+      } else {
+        segIdxArr[i] = segIdx
+        lastDirArr[i] = dir
+        onArrive(i, destIdxArr[i], night)
+        return
+      }
+    }
+  }
+
+  function dispatchAttraction(d: DestState): void {
+    const q = d.queueIds
+    const qLen = q.length
+    if (qLen === 0) return
+    const batch = qLen < d.capacity ? qLen : d.capacity
+    for (let k = 0; k < batch; k++) {
+      const aid = q[k]
+      if (aid === PLAYER) {
+        playerBoarded = d.spec.id
+        playerDest = -1
+        continue
+      }
+      const a = agents[aid]
+      a.activity = 'ride'
+      a.target = d.spec.id
+      a.until = simTime + d.cycleS
+      a.edge = d.roadEdge
+      a.s = d.roadS
+      a.x = d.rideX
+      a.z = d.rideZ
+      a.yaw = d.rideYaw
+      routeArr[aid] = null
+      segIdxArr[aid] = 0
+      lastUpdateAt[aid] = simTime
+    }
+    const remain = qLen - batch
+    for (let k = 0; k < remain; k++) {
+      const aid = q[k + batch]
+      q[k] = aid
+      placeInQueue(aid, d, k)
+    }
+    q.length = remain
+  }
+
+  function stepOneAgent(i: number, agentDt: number, night: number): void {
+    const a = agents[i]
+    const act = a.activity
+    if (act === 'walk' || act === 'leave') {
+      advanceAlongRoute(i, a.speed * agentDt, night)
+      return
+    }
+    if (act === 'queue') {
+      return
+    }
+    // linger / photo / sit / ride：到点后选下一个目的地出发
+    if (simTime >= a.until) {
+      const remDt = Math.min(agentDt, simTime - a.until)
+      const prevDest = destIdxArr[i]
+      startNextLeg(i, prevDest, night, true)
+      if (remDt > 1e-4 && (a.activity === 'walk' || a.activity === 'leave')) {
+        advanceAlongRoute(i, a.speed * remDt, night)
+      }
+    }
+  }
+
+  // 初始化全体游客
+  for (let i = 0; i < count; i++) {
+    const initPos = sampleInitialEdgeAndS()
+    const look = (rng() * 256) | 0
+    const speed = randomSpeed()
+    const latMag = 0.4 + rng() * 1.0
+    // 偏向行进方向右侧且正负分布（±0.4–1.4 m），使对向人流自然错开
+    const latSign = rng() < 0.75 ? 1 : -1
+    laneOffset[i] = latSign * latMag
+
+    const pt =
+      graph.edges.length > 0
+        ? paths.pointAt(initPos.edge, initPos.s)
+        : { x: 0, z: 0, dx: 0, dz: -1 }
+    const agent: GuestAgent = {
+      id: i,
+      x: pt.x,
+      z: pt.z,
+      yaw: yawFacing(pt.dx, pt.dz),
+      activity: 'walk',
+      edge: initPos.edge,
+      s: initPos.s,
+      speed,
+      look,
+      until: Infinity,
+    }
+    agents[i] = agent
+    destIdxArr[i] = -1
+    routeArr[i] = null
+    segIdxArr[i] = 0
+    lastDirArr[i] = 1
+    lastUpdateAt[i] = 0
+    // 远圈唤醒相位均匀错峰，避免每 1/farHz 出现整批更新尖峰
+    nextFarAt[i] = count > 0 ? ((i + 1) / count) * farPeriod : farPeriod
+    lastChoiceAt[i] = 0
+
+    startNextLeg(i, -1, 0, false)
+    // 只靠预热从路上走过去，园区最远端（月老阁湖心岛）进园时几乎没人（宿主 11-30 机位 27 实测 1 人）：
+    // 一半游客开场即在目的地，排队、驻足点一进园就有人。
+    const di = destIdxArr[i]
+    const seed = agent.activity === 'walk' && di >= 0 && rng() < SEED_AT_DEST ? destStates[di] : undefined
+    // 排队只落到折线排满为止，不往园路外溢。
+    if (seed && (seed.spec.kind !== 'attraction' || canQueue(seed))) {
+      const d = seed
+      agent.edge = d.roadEdge
+      agent.s = d.roadS
+      agent.x = d.roadX
+      agent.z = d.roadZ
+      onArrive(i, di, 0)
+    }
+  }
+
+  function followPlayer(fx: number, fz: number, facing: XZ, night: number, teleport: boolean): void {
+    const r2 = follow.r * follow.r
+    let local = 0
+    for (let i = 0; i < count; i++) {
+      const dx = agents[i].x - fx
+      const dz = agents[i].z - fz
+      if (dx * dx + dz * dz <= r2) local++
+    }
+    let need = Math.min(follow.want - local, teleport ? follow.want : follow.perTick)
+    if (need <= 0) return
+    // 候选目的地：玩家 24 m–r 环内（瞬移时 6 m 起）、非出口；平时只挑视野外的（相机约在玩家身后 6 m），瞬移时反而偏向视野内。
+    const w = night > 0.5 ? nightWeights : dayWeights
+    const ex = fx - facing[0] * 6
+    const ez = fz - facing[1] * 6
+    let nc = 0
+    let total = 0
+    for (let k = 0; k < destCount; k++) {
+      const d = destStates[k]
+      if (d.spec.kind === 'exit' || !(w[k] > 0)) continue
+      const dx = d.roadX - fx
+      const dz = d.roadZ - fz
+      const dd = dx * dx + dz * dz
+      const minR = teleport ? FOLLOW_TELEPORT_MIN_R : FOLLOW_MIN_R
+      if (dd > r2 || dd < minR * minR) continue
+      const vx = d.roadX - ex
+      const vz = d.roadZ - ez
+      const vl = Math.hypot(vx, vz)
+      const inView = vl > 1e-3 && (vx * facing[0] + vz * facing[1]) / vl > FOLLOW_OFF_VIEW_COS
+      if (!teleport && inView) continue
+      total += teleport && inView ? w[k] * FOLLOW_TELEPORT_IN_VIEW_W : w[k]
+      followCand[nc] = k
+      followCum[nc++] = total
+    }
+    if (nc === 0) return
+    for (let scanned = 0; scanned < count && need > 0; scanned++) {
+      const i = followDonor
+      followDonor = (followDonor + 1) % count
+      const a = agents[i]
+      if (a.activity === 'queue' || a.activity === 'ride') continue
+      const dx = a.x - fx
+      const dz = a.z - fz
+      if (dx * dx + dz * dz <= donorR2) continue
+      const pick = rng() * total
+      let c = 0
+      while (c < nc - 1 && followCum[c] < pick) c++
+      const di = followCand[c]
+      const d = destStates[di]
+      if (d.spec.kind === 'attraction' && !canQueue(d)) continue
+      a.activity = 'walk'
+      a.edge = d.roadEdge
+      a.s = d.roadS
+      a.x = d.roadX
+      a.z = d.roadZ
+      destIdxArr[i] = di
+      routeArr[i] = null
+      segIdxArr[i] = 0
+      lastUpdateAt[i] = simTime
+      onArrive(i, di, night)
+      need--
+    }
+  }
+
+  function step(dt: number, focus: XZ, night: number, facing?: XZ): void {
+    if (!(dt > 0) || !Number.isFinite(dt)) return
+    const nFactor = clamp(night, 0, 1)
+    simTime += dt
+
+    const fx = focus[0]
+    const fz = focus[1]
+    if (facing) {
+      const teleport = !Number.isFinite(lastFx) || Math.hypot(fx - lastFx, fz - lastFz) > FOLLOW_TELEPORT_M
+      lastFx = fx
+      lastFz = fz
+      followClock -= dt
+      if (teleport || followClock <= 0) {
+        followClock = FOLLOW_TICK_S
+        followPlayer(fx, fz, facing, nFactor, teleport)
+      }
+    }
+
+    for (let i = 0; i < count; i++) {
+      const a = agents[i]
+      const dx = a.x - fx
+      const dz = a.z - fz
+      const d2 = dx * dx + dz * dz
+      if (d2 <= nearR2) {
+        const agentDt = simTime - lastUpdateAt[i]
+        lastUpdateAt[i] = simTime
+        nextFarAt[i] = simTime + farPeriod
+        if (agentDt > 0) stepOneAgent(i, agentDt, nFactor)
+      } else if (simTime >= nextFarAt[i]) {
+        const agentDt = simTime - lastUpdateAt[i]
+        lastUpdateAt[i] = simTime
+        const periods = Math.floor((simTime - nextFarAt[i]) / farPeriod) + 1
+        nextFarAt[i] += periods * farPeriod
+        if (agentDt > 0) stepOneAgent(i, agentDt, nFactor)
+      }
+    }
+
+    // 按设施周期统一放行排队游客
+    for (let i = 0; i < destCount; i++) {
+      const d = destStates[i]
+      if (d.spec.kind !== 'attraction') continue
+      if (simTime >= d.nextDispatchAt) {
+        const every = dispatchEvery(d)
+        if (d.queueIds.length > 0) dispatchAttraction(d)
+        const periods = Math.floor((simTime - d.nextDispatchAt) / every) + 1
+        d.nextDispatchAt += periods * every
+      }
+    }
+  }
+
+  function queueLength(attractionId: string): number {
+    const idx = destById.get(attractionId)
+    if (idx === undefined) return 0
+    const d = destStates[idx]
+    return d.spec.kind === 'attraction' ? npcQueued(d) : 0
+  }
+
+  function leaveQueue(): void {
+    if (playerDest < 0) return
+    const d = destStates[playerDest]
+    playerDest = -1
+    const q = d.queueIds
+    const at = q.indexOf(PLAYER)
+    if (at < 0) return
+    q.splice(at, 1)
+    for (let k = at; k < q.length; k++) placeInQueue(q[k], d, k)
+  }
+
+  function joinQueue(attractionId: string): number {
+    const idx = destById.get(attractionId)
+    const d = idx === undefined ? undefined : destStates[idx]
+    if (!d || d.spec.kind !== 'attraction') return -1
+    leaveQueue()
+    playerBoarded = null
+    const slot = d.queueIds.length
+    d.queueIds.push(PLAYER)
+    playerDest = d.index
+    placeInQueue(PLAYER, d, slot)
+    d.nextDispatchAt = Math.min(d.nextDispatchAt, simTime + PLAYER_FIRST_DISPATCH_S)
+    return slot
+  }
+
+  function playerQueue(): PlayerQueueState | null {
+    if (playerBoarded) {
+      const id = playerBoarded
+      playerBoarded = null
+      return { id, boarded: true, ahead: 0, round: 0, etaS: 0, x: playerPose.x, z: playerPose.z, yaw: playerPose.yaw }
+    }
+    if (playerDest < 0) return null
+    const d = destStates[playerDest]
+    const ahead = Math.max(0, d.queueIds.indexOf(PLAYER))
+    const round = Math.floor(ahead / d.capacity) + 1
+    const etaS = Math.max(0, d.nextDispatchAt - simTime) + (round - 1) * dispatchEvery(d)
+    return { id: d.spec.id, boarded: false, ahead, round, etaS, x: playerPose.x, z: playerPose.z, yaw: playerPose.yaw }
+  }
+
+  function nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[] {
+    const res = out ?? []
+    res.length = 0
+    if (max <= 0 || radius < 0 || count === 0) return res
+
+    const fx = focus[0]
+    const fz = focus[1]
+    const r2 = radius * radius
+    let matched = 0
+    for (let i = 0; i < count; i++) {
+      const a = agents[i]
+      const dx = a.x - fx
+      const dz = a.z - fz
+      const d2 = dx * dx + dz * dz
+      if (d2 <= r2) {
+        nearIdxBuf[matched] = i
+        nearDist2Buf[matched] = d2
+        matched++
+      }
+    }
+    if (matched > 1) sortNearBuffers(nearIdxBuf, nearDist2Buf, 0, matched - 1)
+    const take = matched < max ? matched : max
+    for (let k = 0; k < take; k++) {
+      res.push(agents[nearIdxBuf[k]])
+    }
+    return res
+  }
+
+  function activityCounts(): Record<GuestActivity, number> {
+    const counts: Record<GuestActivity, number> = {
+      walk: 0,
+      queue: 0,
+      linger: 0,
+      photo: 0,
+      sit: 0,
+      ride: 0,
+      leave: 0,
+    }
+    for (let i = 0; i < count; i++) {
+      counts[agents[i].activity]++
+    }
+    return counts
+  }
+
+  return {
+    agents,
+    step,
+    queueLength,
+    joinQueue,
+    leaveQueue,
+    playerQueue,
+    nearAgents,
+    activityCounts,
+  }
+}

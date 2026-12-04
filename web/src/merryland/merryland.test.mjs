@@ -3,21 +3,26 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DAY_MS, EPOCH_MS, GAME_HOUR_MS, hourAt } from '../../../lib/world-time.ts'
 import {
-  MLD_BRIDGE,
+  MLD_DECKS,
   MLD_OBSTACLES,
   MLD_PARK,
-  MLD_PIER,
+  MLD_REAL_ZONES,
+  MLD_SHOTS,
   MLD_STOP,
-  MLD_ZONES,
-  lakeRadius,
-  lakeSignedDistance,
+  MLD_ZONE_LABEL,
+  axisPoint,
+  localToWorld,
   returnDoorPoint,
   stopLanding,
   stopLocalToWorld,
   worldToStopLocal,
 } from './contract.ts'
 import { MLD_SCHEDULE, busPoseAt, departHour, formatCountdown, rehearsalOffsetMs, scheduleAt, statusLine } from './schedule.ts'
-import { floorAt, insideObstacle, isWater, onBridge, resolveMove, walkable, zoneAt } from './collision.ts'
+import { deckAt, floorAt, insideObstacle, isWater, onBridge, resolveMove, walkable, zoneAt } from './collision.ts'
+import { SURVEY_BRIDGES, SURVEY_POIS, bridgeAxis, lonLatToPark, parkToLonLat, polylineLength } from './park/survey.ts'
+import { P, PLAN_BRIDGES, PLAN_ENABLED, PLAN_POIS, PLAN_TERRAIN } from './park/plan.ts'
+import { PLAN_BRIDGE_LENGTHS, PLAN_ENTRY_ROUTE, PLAN_PROFILE, RAFTING_PLAN_FROM, rigidRing } from './park/plan/anchors.ts'
+import { HILL, WATER_Y, groundHeight, terrainHeight } from './park/terrain.ts'
 
 const H = GAME_HOUR_MS
 const dayStart = EPOCH_MS + 30 * DAY_MS
@@ -95,45 +100,237 @@ test('stop frame round-trips and the landing faces the bus lane', () => {
   assert.ok(local.z < MLD_STOP.land.z, 'landing looks toward the lane (−z)')
 })
 
-test('lake blocks walking except across the wind-rain bridge and the pier', () => {
-  assert.ok(isWater(0, -30) === false, 'lake centre is under the bridge deck')
-  assert.ok(isWater(40, -30))
-  assert.ok(isWater(-60, -30))
-  assert.ok(onBridge(0, -30))
-  assert.ok(Math.abs(floorAt(0, -30) - MLD_BRIDGE.deckY) < 1e-9)
-  assert.equal(floorAt(0, MLD_BRIDGE.south), 0)
-  assert.ok(MLD_BRIDGE.south > MLD_BRIDGE.southShore && MLD_BRIDGE.north < MLD_BRIDGE.northShore)
-  assert.ok(lakeRadius(Math.PI / 2) < lakeRadius(0) / 2, 'lake has a waist where the bridge crosses')
-  // 栈桥：从岸上走到端头都不下水
-  for (let x = MLD_PIER.minX + 1; x < MLD_PIER.maxX - 0.5; x += 1) assert.ok(walkable(x, -30), `pier x=${x}`)
-  // 过桥：沿桥轴一步步走过去
-  let p = { x: 0, z: MLD_BRIDGE.south + 4 }
-  for (let i = 0; i < 400 && p.z > MLD_BRIDGE.north - 3; i++) p = resolveMove(p, { x: p.x, z: p.z - 0.4 })
-  assert.ok(p.z <= MLD_BRIDGE.north - 3, `crossed the bridge (z=${p.z})`)
-  // 从岸边直冲湖面：停在岸上
-  let q = { x: 40, z: 40 }
-  for (let i = 0; i < 300; i++) q = resolveMove(q, { x: q.x, z: q.z - 0.5 })
-  assert.ok(!isWater(q.x, q.z) && lakeSignedDistance(q.x, q.z) > 0, `stopped on shore at ${q.x},${q.z}`)
-  // 从桥上侧移：被栏杆挡住
-  let r = { x: 0, z: -30 }
-  for (let i = 0; i < 40; i++) r = resolveMove(r, { x: r.x + 0.3, z: r.z })
-  assert.ok(Math.abs(r.x) < MLD_BRIDGE.halfWidth && !isWater(r.x, r.z))
+// ── v2 · 测绘真值与规划系世界 ────────────────────────────────────────────────
+
+test('survey projection: wind-rain bridge is 92.8 m and all 5 bridges match survey & plan lengths', () => {
+  const a = lonLatToPark(110.6708017, 25.586868)
+  const b = lonLatToPark(110.6699176, 25.5871109)
+  const len = Math.hypot(b.x - a.x, b.z - a.z)
+  assert.ok(Math.abs(len - 92.8) <= 0.5, `风雨侗桥 ${len.toFixed(2)} m`)
+  assert.ok(Math.abs(a.x + 32.13) < 0.05 && Math.abs(a.z + 121.17) < 0.05)
+  const back = parkToLonLat(a.x, a.z)
+  assert.ok(Math.abs(back.lon - 110.6708017) < 1e-9 && Math.abs(back.lat - 25.586868) < 1e-9)
+  const o = lonLatToPark(110.6711215, 25.5857742)
+  assert.ok(Math.abs(o.x) < 1e-9 && Math.abs(o.z) < 1e-9, 'origin')
+  assert.equal(SURVEY_BRIDGES.length, 5)
+  for (const br of SURVEY_BRIDGES) {
+    const L = polylineLength(bridgeAxis(br.id))
+    assert.ok(Math.abs(L - br.lengthM) <= 0.6, `${br.name} ${L.toFixed(2)} vs ${br.lengthM}`)
+  }
+  assert.equal(SURVEY_POIS.length, 25)
+
+  // 规划系 5 座桥：对齐 PLAN_BRIDGE_LENGTHS、MLD_DECKS 及风雨侗桥新桥头
+  assert.equal(PLAN_BRIDGES.length, 5)
+  assert.equal(PLAN_POIS.length, 25)
+  for (const pb of PLAN_BRIDGES) {
+    if (PLAN_ENABLED) {
+      const targetLen = PLAN_BRIDGE_LENGTHS[pb.id]
+      assert.ok(Math.abs(pb.lengthM - targetLen) <= 1.0, `规划桥 ${pb.id} ${pb.lengthM.toFixed(2)} vs ${targetLen}`)
+    }
+    const deck = MLD_DECKS.find(d => d.kind === 'line' && d.survey === pb.id)
+    assert.ok(deck && Math.abs(deck.length - pb.lengthM) <= 0.6, `deck ${pb.id} ${deck?.length.toFixed(2)} vs ${pb.lengthM.toFixed(2)}`)
+  }
+  const wrPlan = PLAN_BRIDGES.find(br => br.id === 'windRainDong')
+  const [wrAx, wrAz] = P(a.x, a.z)
+  assert.ok(wrPlan && Math.hypot(wrPlan.a[0] - wrAx, wrPlan.a[1] - wrAz) < 0.1, 'windRainDong east head aligns with P(a)')
 })
 
-test('arrival, return door and zone anchors are walkable and labelled', () => {
+test('real polygon water: lake bays, rafting channel and Yuelao pond are water; park land is not', () => {
+  const pacificBay = P(125, 10)
+  // 漂流河道由相似变换 rigidRing 生成，探针用同源变换；月老池/岛直接取 PLAN_TERRAIN.yuelao
+  const raftPt = PLAN_ENABLED
+    ? rigidRing([[328, 0]], RAFTING_PLAN_FROM, PLAN_PROFILE.raftingTo, PLAN_PROFILE.raftingScale)[0]
+    : [328, 0]
+  const yuelao = PLAN_TERRAIN.yuelao
+  const yuelaoPondR = (yuelao.isleR + yuelao.pondR) * 0.5
+
+  for (const [[x, z], what] of [
+    [P(40, 180), '翡翠湾'],
+    [pacificBay, '南太平洋内湾'],
+    [P(80, -110), '北湾'],
+    [P(-80, -160), '风雨侗桥下海峡（桥外）'],
+    [raftPt, '大峡谷河道'],
+    [[yuelao.x - yuelaoPondR, yuelao.z], '月老阁内湖'],
+  ]) assert.ok(isWater(x, z), `${what} (${x.toFixed(1)},${z.toFixed(1)}) is water`)
+  for (const [[x, z], what] of [
+    [P(150, 240), '正门外广场'],
+    [P(90, 250), '正门内广场'],
+    [P(214.9, 100), '民俗广场南'],
+    [P(-12, -120), '马可波罗广场'],
+    [[yuelao.x, yuelao.z], '月老阁岛'],
+  ]) assert.ok(!isWater(x, z), `${what} (${x.toFixed(1)},${z.toFixed(1)}) is land`)
+  assert.ok(terrainHeight(pacificBay[0], pacificBay[1]) <= -0.85, 'lake bed below the water plane')
+  assert.ok(terrainHeight(raftPt[0], raftPt[1]) < WATER_Y, 'channel bed below the water plane')
+  assert.equal(groundHeight(90, 250), 0, 'gate plaza is flat')
+  const summit = groundHeight(HILL.x, HILL.z)
+  assert.ok(
+    summit > PLAN_TERRAIN.hill.h - 2 && summit < PLAN_TERRAIN.hill.h + 2,
+    `karst hill summit ${summit.toFixed(2)} vs ${PLAN_TERRAIN.hill.h}`,
+  )
+  // 从正门内广场一路向西冲进翡翠湾：停在岸上
+  let q = { x: 90, z: 230 }
+  for (let i = 0; i < 400; i++) q = resolveMove(q, { x: q.x - 0.4, z: q.z })
+  assert.ok(!isWater(q.x, q.z) && walkable(q.x, q.z), `stopped on the shore at ${q.x.toFixed(1)},${q.z.toFixed(1)}`)
+  assert.ok(q.x < P(75, 230)[0] + 1, 'walked to the embankment')
+})
+
+const realBridges = MLD_DECKS.filter(d => d.kind === 'line' && d.bridge)
+
+function walkAxis(deck, s0, s1, step = 0.3) {
+  let p = axisPoint(deck, s0)
+  p = { x: p.x, z: p.z }
+  let y = floorAt(p.x, p.z)
+  let maxJump = 0
+  let wet = false
+  const dir = Math.sign(s1 - s0)
+  for (let s = s0; dir > 0 ? s < s1 : s > s1; s += step * dir) {
+    const t = axisPoint(deck, Math.max(0, Math.min(deck.length, s + step * dir)))
+    p = resolveMove(p, { x: t.x, z: t.z })
+    const ny = floorAt(p.x, p.z)
+    maxJump = Math.max(maxJump, Math.abs(ny - y))
+    y = ny
+    if (isWater(p.x, p.z) || !walkable(p.x, p.z)) wet = true
+  }
+  return { p, maxJump, wet }
+}
+
+test('all 5 real bridges can be walked end to end without falling, and both heads step onto land', () => {
+  assert.equal(realBridges.length, 5)
+  for (const d of realBridges) {
+    const fwd = walkAxis(d, 0.4, d.length - 0.4)
+    const end = axisPoint(d, d.length)
+    assert.ok(Math.hypot(fwd.p.x - end.x, fwd.p.z - end.z) < 1.2, `${d.name}: reached the far head (${fwd.p.x.toFixed(1)},${fwd.p.z.toFixed(1)})`)
+    assert.ok(!fwd.wet, `${d.name}: never in the water`)
+    assert.ok(fwd.maxJump < 0.5, `${d.name}: continuous floor (max step ${fwd.maxJump.toFixed(2)})`)
+    const back = walkAxis(d, d.length - 0.4, 0.4)
+    const start = axisPoint(d, 0)
+    assert.ok(Math.hypot(back.p.x - start.x, back.p.z - start.z) < 1.2, `${d.name}: walked back`)
+    // 两端桥头：至少一个方向能从桥面走到桥外陆地。
+    for (const s of [0, d.length]) {
+      const head = axisPoint(d, s)
+      let landed = false
+      for (let k = 0; k < 16 && !landed; k++) {
+        const a = (k / 16) * Math.PI * 2
+        let p = { x: head.x, z: head.z }
+        for (let i = 0; i < 20; i++) p = resolveMove(p, { x: p.x + Math.cos(a) * 0.3, z: p.z + Math.sin(a) * 0.3 })
+        if (!deckAt(p.x, p.z) && walkable(p.x, p.z) && !isWater(p.x, p.z)) landed = true
+      }
+      assert.ok(landed, `${d.name}: head at s=${s.toFixed(1)} connects to land`)
+    }
+    const mid = axisPoint(d, d.length / 2)
+    assert.ok(onBridge(mid.x, mid.z) === d.id, `${d.name}: onBridge at mid span`)
+    assert.ok(Math.abs(floorAt(mid.x, mid.z) - d.deckY) < 1e-6, `${d.name}: deck height at mid span`)
+  }
+})
+
+test('stepping off any bridge side is blocked by the rails', () => {
+  for (const d of realBridges) {
+    for (const f of [0.3, 0.5, 0.7]) {
+      const m = axisPoint(d, d.length * f)
+      const nx = -m.dz
+      const nz = m.dx
+      for (const side of [-1, 1]) {
+        let p = { x: m.x, z: m.z }
+        for (let i = 0; i < 30; i++) p = resolveMove(p, { x: p.x + nx * side * 0.25, z: p.z + nz * side * 0.25 })
+        const h = deckAt(p.x, p.z)
+        assert.ok(h && h.deck.id === d.id, `${d.name} f=${f} side=${side}: still on the deck`)
+        assert.ok(h.lat <= d.halfWidth + 1e-6)
+        assert.ok(!isWater(p.x, p.z))
+      }
+    }
+  }
+  // 风雨侗桥中段：桥面 7.6 m，桥下就是海峡。
+  const wr = realBridges.find(d => d.id === 'windRainDong')
+  const m = axisPoint(wr, wr.length / 2)
+  assert.ok(floorAt(m.x, m.z) - WATER_Y >= 7.5 + 0.8, '7.5 m navigation clearance under the deck')
+})
+
+test('drop-off, return bus door, A gate passage and China Town gate passage are walkable', () => {
   const a = MLD_PARK.arrival
   assert.ok(walkable(a.x, a.z), 'arrival spot')
+  assert.equal(zoneAt(a.x, a.z), 'gate')
+  // 下车点面朝西边的 A 票口
+  const look = { x: -Math.sin(a.yaw), z: -Math.cos(a.yaw) }
+  const toGate = { x: MLD_PARK.gate.x - a.x, z: MLD_PARK.gate.z - a.z }
+  const dist = Math.hypot(toGate.x, toGate.z)
+  assert.ok((look.x * toGate.x + look.z * toGate.z) / dist > 0.99, 'arrival faces the A gate')
+  assert.ok(dist > 28 && dist < 45, `walk to the gate ${dist.toFixed(1)} m`)
   const door = returnDoorPoint()
   assert.ok(walkable(door.x, door.z), `return door ${door.x},${door.z}`)
   assert.ok(Math.hypot(door.x - a.x, door.z - a.z) < 8, 'door is a few steps from the arrival spot')
-  assert.equal(zoneAt(a.x, a.z), 'gate')
-  assert.equal(zoneAt(0, -30), 'bridge')
-  for (const zone of MLD_ZONES) assert.ok(zone.name.length >= 3)
-  assert.equal(zoneAt(MLD_PARK.carousel.x - 12, MLD_PARK.carousel.z), 'dream')
-  // 正门：中门洞可穿过，城墙挡住
-  let g = { x: 0, z: MLD_PARK.gate.z + 8 }
-  for (let i = 0; i < 60; i++) g = resolveMove(g, { x: g.x, z: g.z - 0.4 })
-  assert.ok(g.z < MLD_PARK.gate.z - 6, 'walked through the gate')
-  assert.ok(insideObstacle(14, MLD_PARK.gate.z - 1))
-  assert.ok(MLD_OBSTACLES.length > 20)
+  assert.ok(door.z < MLD_PARK.returnBus.z, 'door on the north side (toward the shelter)')
+  assert.ok(MLD_PARK.returnShelter.z < MLD_PARK.returnBus.z, 'shelter north of the bus')
+  const nose = localToWorld(MLD_PARK.returnBus.x, MLD_PARK.returnBus.z, MLD_PARK.returnBus.yaw, 0, -6)
+  assert.ok(nose.x < MLD_PARK.returnBus.x - 5, 'bus nose faces west')
+  // A 票口中央通道：从门外假山后一路向西穿过闸机
+  let g = { x: 117, z: MLD_PARK.gate.z }
+  assert.ok(walkable(MLD_PARK.gate.x, MLD_PARK.gate.z), 'gate lane centre')
+  for (let i = 0; i < 120; i++) g = resolveMove(g, { x: g.x - 0.3, z: g.z })
+  assert.ok(g.x < MLD_PARK.gate.x - 8, `walked through the A gate (x=${g.x.toFixed(1)})`)
+  const turnstile = localToWorld(MLD_PARK.gate.x, MLD_PARK.gate.z, MLD_PARK.gate.yaw, 5.7, 0)
+  assert.ok(insideObstacle(turnstile.x, turnstile.z), 'turnstiles block outside the lane')
+  // 围墙：北翼不能绕开票口
+  let f = { x: 120, z: 235 }
+  for (let i = 0; i < 120; i++) f = resolveMove(f, { x: f.x - 0.1, z: f.z - 0.3 })
+  assert.ok(f.z > 222, `north fence holds (${f.x.toFixed(1)},${f.z.toFixed(1)})`)
+  // 歡樂中國城三拱城门：沿 PLAN_ENTRY_ROUTE 末段经中拱穿过
+  const cg = MLD_PARK.chinaGate
+  const cgApproach = PLAN_ENTRY_ROUTE[PLAN_ENTRY_ROUTE.length - 2]
+  const cgTarget = PLAN_ENTRY_ROUTE[PLAN_ENTRY_ROUTE.length - 1]
+  assert.ok(Math.hypot(cg.x - cgTarget[0], cg.z - cgTarget[1]) < 0.5, 'China Town gate aligns with entry route end')
+  assert.ok(walkable(cgApproach[0], cgApproach[1]), 'China Town gate approach on entry route')
+  assert.ok(walkable(cg.x, cg.z), 'China Town gate centre arch')
+  let c = { x: cgApproach[0], z: cg.z }
+  for (let i = 0; i < 90; i++) c = resolveMove(c, { x: c.x + 0.3, z: c.z })
+  assert.ok(c.x > cg.x + 8, `walked through the China Town gate (x=${c.x.toFixed(1)})`)
+  const pier = localToWorld(cg.x, cg.z, cg.yaw, 3.2, 0)
+  assert.ok(insideObstacle(pier.x, pier.z), 'arch piers are solid')
+  assert.ok(MLD_OBSTACLES.length > 40)
 })
+
+test('zoneAt hits all 7 real zones at the planned POIs', () => {
+  const expect = {
+    P: 'gate', '01': 'gate', '02': 'china', '03': 'china', '04': 'china', '05': 'china', '06': 'china',
+    '07': 'pacific', '08': 'pacific', '09': 'west', '10': 'west', '11': 'west',
+    '12': 'dream', '13': 'dream', '14': 'dream', '15': 'dream',
+    '16': 'pirate', '17': 'pacific', '18': 'pacific', '19': 'europe', '20': 'europe',
+    '21': 'bridge', '22': 'mantuoluo', '23': 'mantuoluo', '24': 'mantuoluo',
+  }
+  const hit = new Set()
+  for (const p of PLAN_POIS) {
+    const z = zoneAt(p.x, p.z)
+    assert.equal(z, expect[p.id], `${p.id} ${p.name} → ${z}`)
+    hit.add(z)
+  }
+  for (const z of MLD_REAL_ZONES) {
+    assert.ok(hit.has(z), `zone ${z} reached`)
+    assert.ok(MLD_ZONE_LABEL[z].name.length >= 3)
+  }
+})
+
+test('acceptance shots start on walkable ground', () => {
+  assert.equal(MLD_SHOTS.length, 5)
+  for (const s of MLD_SHOTS) {
+    assert.ok(walkable(s.x, s.z), `${s.name} (${s.x.toFixed(1)},${s.z.toFixed(1)})`)
+    assert.ok(Number.isFinite(s.yaw) && s.boom >= 3)
+  }
+})
+
+// R2 核心框架单测（园路图 / 判圈 / 预算、合批 / 碰撞网格 / 图集装箱、流式逻辑）
+import './park/core/core-j1.test.mjs'
+import './park/core/core-j2.test.mjs'
+import './park/core/core-j3.test.mjs'
+import './park/life/life-j4.test.mjs'
+import './park/audio/audio-j5.test.mjs'
+import './park/lands/lands-r3.test.mjs'
+import './park/plan/plan.test.mjs'
+// R1b-5 入园 30 秒样板（分镜 / 大设施相位与尖叫 / 夸张高度 / 吉祥物 #2 / 城墙缝）
+import './park/life/sample-r1b5.test.mjs'
+// R1b-6b 南太平洋 / 欧洲区 / 曼佗罗片区卡 + 机位 23–28 + 月老堤 / 栈桥 / 码头可走
+import './park/lands/lands-r1b6b.test.mjs'
+// R1b-6c 游湖码头靠岸（栈台 / 跳板可走、接园路、渡船两端、画舫泊位、机位 28）+ D式漂移卡丁车绕圈
+import './park/lands/lands-r1b6c.test.mjs'
+import './park/core/render-gate.test.mjs'
+import './park/life/follow-r1b6c.test.mjs'
+// J10 园区游客 = 主城路人烘焙（减面 / 外观 → 模板）
+import './park/life/glol-people.test.mjs'

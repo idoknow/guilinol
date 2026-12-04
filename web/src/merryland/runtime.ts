@@ -6,22 +6,26 @@
  *
  * 全程幕布是宣纸色，园区就绪前宿主照常画主城，就绪后园区同帧接管，不出现黑场。
  */
+import * as THREE from 'three'
 import { env } from '../look/time'
 import { worldNow } from '../global-time'
 import { isModalOrOverlayOpen } from '../walk/input-guard'
 import { MLD_BUDGET, MLD_INTERACT_ID, MLD_LINE, MLD_PLAYER, MLD_STOP, MLD_ZONE_LABEL, stopLanding } from './contract.ts'
 import { MLD_SCHEDULE, departHour, formatCountdown, rehearsalOffsetMs, scheduleAt, statusLine, type MldBusPhase, type MldScheduleSnapshot } from './schedule.ts'
 import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
+import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
 import { createMerrylandUi, type CardView, type TimelineItem } from './ui.ts'
 import type { ParkScene } from './park/index.ts'
 import type {
   MldEnterOptions,
   MldHostContext,
   MldInteractCandidate,
+  MldLeakReport,
   MldMetrics,
   MldProbe,
   MldRuntime,
   MldRuntimeOptions,
+  MldShotNo,
   MldState,
   MldStateSnapshot,
 } from './types.ts'
@@ -75,6 +79,8 @@ function timeline(snap: MldScheduleSnapshot): TimelineItem[] {
 
 export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOptions = {}): MldRuntime {
   const debug = Boolean(opts.debug)
+  /** 本地 dev 试玩允许不限时段随时在站台上车（生产构建自动关闭，严格走每日 16:00 定点一班）。 */
+  const localAnytime = Boolean(import.meta.env.DEV)
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
 
   let state: MldState = 'city'
@@ -130,6 +136,17 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   let lastBuildMs = 0
   let lastSwapMs = 0
   let lastDisposed = { geometries: 0, materials: 0, textures: 0 }
+  let lastLeak: MldLeakReport | undefined
+  /** R2b 离园对账：renderer.info.memory 在 park.dispose() 前后各取一次（差值 = 园区释放量；之后的回涨属宿主恢复渲染）。 */
+  const disposePark = (p: ParkScene) => {
+    const mem = ctx.renderer.info.memory
+    const before = { geometries: mem.geometries, textures: mem.textures }
+    const counts = p.dispose()
+    const after = { geometries: mem.geometries, textures: mem.textures }
+    const leak = p.leakReport()
+    if (leak) lastLeak = { ...leak, rendererBefore: before, rendererAfter: after }
+    return counts
+  }
   let lastCalls = 0
   let lastTris = 0
   let fps = 0
@@ -139,6 +156,58 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   // ── UI ───────────────────────────────────────────────────────────────
   let nearStop: number | null = null
   let cardPinned = false
+
+  // ── 公交连续过渡（主城一侧，transit.ts）：上车驶离 / 返程进站的大巴姿态与运镜 ──
+  // 乐满地接管期间（state ≠ city）宿主不跑步行 tick、不写相机，这里每帧直接摆 worldCamera，宿主照常画主城。
+  let cityCut: { kind: CityCutKind; t: number; until: number; reached: (() => void) | null } | null = null
+  /** 返程落地后大巴停站计时（秒，−1 = 不在停）；时刻表此刻没车时先停一会儿再关门驶离，不凭空消失。 */
+  let linger = -1
+  function playCity(kind: CityCutKind, until: number): Promise<void> {
+    return new Promise(resolve => {
+      cityCut = { kind, t: 0, until, reached: resolve }
+      stepCityCut(0)
+    })
+  }
+  function stepCityCut(dt: number): void {
+    const c = cityCut
+    if (!c) return
+    c.t += Math.min(0.05, Math.max(0, dt))
+    const pose = c.kind === 'depart' ? departBusPose(c.t) : arriveBusPose(c.t)
+    station.override(pose)
+    station.update(snap, { camera: ctx.worldCamera, renderer: ctx.renderer, night: env.night, dt })
+    cityCamera(c.kind, c.t, pose.s, station.group, station.laneY, ctx.worldCamera)
+    if (c.reached && c.t >= c.until) {
+      const done = c.reached
+      c.reached = null
+      done()
+    }
+  }
+  const endCityCut = () => {
+    const c = cityCut
+    cityCut = null
+    c?.reached?.()
+  }
+  /** 返程运镜 → 步行跟拍的交接（秒，−1 = 无）：步行 tick 先写相机，这里再从运镜终点缓过去，不硬切。 */
+  const HANDOFF_S = 0.9
+  let handoff = -1
+  const handPos = new THREE.Vector3()
+  const handQuat = new THREE.Quaternion()
+  function beginHandoff(): void {
+    handPos.copy(ctx.worldCamera.position)
+    handQuat.copy(ctx.worldCamera.quaternion)
+    handoff = 0
+  }
+  function stepHandoff(dt: number): void {
+    if (handoff < 0) return
+    handoff += Math.min(0.05, Math.max(0, dt))
+    const u = Math.min(1, handoff / HANDOFF_S)
+    const w = u * u * (3 - 2 * u)
+    const cam = ctx.worldCamera
+    cam.position.lerpVectors(handPos, cam.position, w)
+    cam.quaternion.slerpQuaternions(handQuat, cam.quaternion, w)
+    cam.updateMatrixWorld()
+    if (u >= 1) handoff = -1
+  }
   let busy = false
 
   const ui = createMerrylandUi({
@@ -154,9 +223,28 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     interact: () => {
       interactInPark()
     },
-    key: (code, down) => park?.player.key(code, down) ?? false,
-    look: (dx, dy, touch) => park?.player.look(dx, dy, touch),
-    stick: (x, y) => park?.player.stick(x, y),
+    key: (code, down) => {
+      if (!park) return false
+      if (park.inTransit) {
+        if (state === 'exiting') return true
+        if (down) park.skipTransit()
+      }
+      return park.player.key(code, down)
+    },
+    look: (dx, dy, touch) => {
+      if (park?.inTransit) {
+        if (state === 'exiting') return
+        park.skipTransit()
+      }
+      park?.player.look(dx, dy, touch)
+    },
+    stick: (x, y) => {
+      if (park?.inTransit) {
+        if (state === 'exiting') return
+        if (x !== 0 || y !== 0) park.skipTransit()
+      }
+      park?.player.stick(x, y)
+    },
     run: on => park?.player.setRun(on),
     release: () => park?.player.release(),
   })
@@ -176,9 +264,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   function cardView(near: boolean): CardView {
     const st = statusLine(snap)
+    const canBoard = snap.boardable || localAnytime
     let hint: string
     if (!near) hint = '走到站台即可候车上车'
     else if (snap.boardable) hint = coarse ? '点按右侧按钮或「上车」' : '按 F 或点「上车」'
+    else if (localAnytime) hint = coarse ? '本地试玩不限时 · 点「上车」随时发车' : '本地试玩不限时 · 按 F 或点「上车」'
     else if (snap.phase === 'idle') hint = `${formatCountdown(snap.msToArrive)} 后专线进站`
     else if (snap.phase === 'arriving') hint = '专线正在进站，请在黄线内候车'
     else hint = `本班已发车 · 明日 ${pad2(departHour)}:00`
@@ -186,7 +276,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       title: st.title,
       detail: st.detail,
       countdown: st.countdown,
-      boardable: snap.boardable && near,
+      boardable: canBoard && near,
       urgent: snap.phase === 'lastCall' || snap.phase === 'closing',
       hint,
       timeline: timeline(snap),
@@ -202,7 +292,19 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   function stepCity(dt: number): void {
     snap = scheduleAt(worldNow(), offsetMs)
-    station.update(snap, { camera: ctx.worldCamera, renderer: ctx.renderer, night: env.night, dt })
+    // 本地 dev 非彩排模式下，非发车时段也让大巴常驻站台开门候客，随时可体验登车。
+    const stationSnap: MldScheduleSnapshot =
+      localAnytime && offsetMs === 0 && !snap.busPresent
+        ? { ...snap, phase: 'boarding', boardable: true, busPresent: true, progress: 0.5, label: '候客上车' }
+        : snap
+    if (linger >= 0) {
+      linger += dt
+      if (stationSnap.busPresent || linger > LINGER_S + 12) {
+        linger = -1
+        station.override(null)
+      } else station.override(linger < LINGER_S ? DOCKED_OPEN : departBusPose(linger - LINGER_S, true))
+    }
+    station.update(stationSnap, { camera: ctx.worldCamera, renderer: ctx.renderer, night: env.night, dt })
     const walkerNow = ctx.getWalker()
     const appeared = !!walkerNow && !hadWalker
     hadWalker = !!walkerNow
@@ -219,7 +321,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     const showCard = ready && nearStop !== null && (nearStop <= S.cardRadius || cardPinned)
     ui.setCard(showCard ? cardView(near) : null)
 
-    const showPill = ready && snap.pillWindow && nearStop !== null && nearStop > S.pillHideRadius
+    const showPill = ready && (snap.pillWindow || localAnytime) && nearStop !== null && nearStop > S.pillHideRadius
     if (showPill) {
       const st = statusLine(snap)
       ui.setPill({
@@ -231,28 +333,46 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     } else ui.setPill(null)
   }
 
+  /** 刚下车就站在车门边：先走开一次，返程提示和 F 上车才生效，免得一落地就被问「回桂林？」。 */
+  let returnArmed = false
+  const mapPose = { x: 0, z: 0, yaw: 0, heading: 0 }
+
   function stepPark(dt: number): void {
     if (!park) return
     snap = scheduleAt(worldNow(), offsetMs)
     park.step(dt)
-    const near = park.returnDistance() <= MLD_PLAYER.returnRadius
+    const dist = park.returnDistance()
+    if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
+    const near = returnArmed && dist <= MLD_PLAYER.returnRadius
     const zone = park.zone()
     ui.setHud({
       zone: MLD_ZONE_LABEL[zone].name,
       zoneEn: MLD_ZONE_LABEL[zone].en,
       clock: `${clockText(env.hour)}${env.night > 0.35 ? ' · 夜场' : ''}`,
       night: env.night > 0.35,
-      prompt: near && state === 'park' ? '乘返程专线回桂林' : null,
+      prompt: state !== 'park' || park.inTransit ? null : park.ride.busy || !near ? park.ride.hud() : '乘返程专线回桂林',
     })
+    const p = park.pose()
+    mapPose.x = p.x
+    mapPose.z = p.z
+    mapPose.yaw = p.yaw
+    mapPose.heading = park.player.heading
+    ui.setMapPose(mapPose)
   }
 
   function interactInPark(): boolean {
-    if (state !== 'park' || !park || ui.sheetOpen) return false
-    if (park.returnDistance() <= MLD_PLAYER.returnRadius) {
+    if (state !== 'park' || !park || ui.sheetOpen || ui.mapOpen) return false
+    if (park.inTransit) {
+      park.skipTransit()
+      return true
+    }
+    // 排队 / 乘坐中 F 归项目（离队 / 提前下来）；否则返程站优先，再到项目入口
+    if (park.ride.busy) return park.ride.interact()
+    if (returnArmed && park.returnDistance() <= MLD_PLAYER.returnRadius) {
       void exitPark(false)
       return true
     }
-    return false
+    return park.ride.interact()
   }
 
   // ── 换场 ─────────────────────────────────────────────────────────────
@@ -267,7 +387,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (!o.force) {
       // 双重守卫：执勤中 / 室内 / 换场时即便串进 F 或按钮也不上车。
       if (!ctx.isWorldReady()) return false
-      if (!snap.boardable) {
+      if (!snap.boardable && !localAnytime) {
         toast(`${statusLine(snap).title} · ${statusLine(snap).detail}`)
         return false
       }
@@ -286,9 +406,24 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     cardPinned = false
     if (document.pointerLockElement) document.exitPointerLock()
     const modulePromise = loadParkModule()
+    // 驶离运镜期间模块可能先失败：先挂空 catch 免得报未处理拒绝，真正的错误在下面 await 时照常走 catch。
+    modulePromise.catch(() => {})
+    if (!instant && !prefersCalm()) {
+      // 上车：玩家已进车厢（停步行、藏人物），车门关上、大巴驶出站台；车窗遮罩在驶离途中接上。
+      linger = -1
+      ctx.suspendWorld()
+      setBodyFlag(true)
+      await playCity('depart', DEPART.veilAtS)
+      if (disposed) {
+        busy = false
+        return false
+      }
+    }
     const veil = ui.ticket('go', instant)
     try {
       await veil.covered
+      endCityCut()
+      station.override(null)
       if (disposed) return false
       ctx.suspendWorld()
       setBodyFlag(true)
@@ -310,11 +445,19 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       state = 'entering'
       fpsFrames = 0
       fpsSince = performance.now()
+      ui.setMap(mod.createParkMap(built.tier))
       ui.showPark(true)
+      // 入园运镜：遮罩盖着时定在驶入起点，遮罩开始淡出才开车，玩家看得到整段驶入。
+      returnArmed = false
+      let roll = (): void => {}
+      const rolling = new Promise<void>(r => (roll = r))
+      if (!instant && !prefersCalm() && !o.at) void built.arrive(rolling)
       stepPark(0)
       await nextFrame()
       await nextFrame()
-      await veil.reveal()
+      const revealed = veil.reveal()
+      roll()
+      await revealed
       if (disposed) return false
       state = 'park'
       lastSwapMs = performance.now() - t0
@@ -322,12 +465,15 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     } catch (err) {
       console.warn('Merryland park unavailable', err)
       if (park) {
-        lastDisposed = park.dispose()
+        lastDisposed = disposePark(park)
         parkDisposes++
         park = null
       }
       ui.showPark(false)
+      ui.setMap(null)
       setBodyFlag(false)
+      endCityCut()
+      station.override(null)
       state = 'city'
       if (!disposed) {
         await ctx.resumeWorldAt(returnPose()).catch(() => false)
@@ -344,19 +490,56 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (disposed || busy || (state !== 'park' && state !== 'entering')) return false
     busy = true
     state = 'exiting'
+    if (!instant && !prefersCalm() && park) {
+      try {
+        await park.depart()
+      } catch (err) {
+        console.warn('Merryland depart ceremony failed', err)
+      }
+      if (disposed) {
+        busy = false
+        return false
+      }
+    }
     const t0 = performance.now()
     const veil = ui.ticket('back', instant)
     try {
       await veil.covered
       ui.showPark(false)
+      ui.setMap(null)
       if (park) {
-        lastDisposed = park.dispose()
+        lastDisposed = disposePark(park)
         parkDisposes++
         park = null
       }
       lastCalls = lastTris = 0
-      setBodyFlag(false)
       veil.status('返程专线到站：桂林中心广场')
+      if (!instant && !prefersCalm()) {
+        // 返程：遮罩揭开时大巴正从街口驶来，刹停开门，玩家在车门外落地后交还步行。
+        if (!disposed) await sleepUntil(t0 + RETURN_CEREMONY_MS)
+        if (disposed) return false
+        const arrived = playCity('arrive', ARRIVE.doneS)
+        await nextFrame()
+        await nextFrame()
+        await veil.reveal()
+        await arrived
+        if (disposed) return false
+        endCityCut()
+        station.override(DOCKED_OPEN)
+        linger = 0
+        setBodyFlag(false)
+        beginHandoff()
+        const ok = await ctx.resumeWorldAt(returnPose()).catch(err => {
+          console.warn('Merryland return landing failed', err)
+          return false
+        })
+        if (disposed) return ok
+        state = 'city'
+        hadWalker = false
+        lastSwapMs = performance.now() - t0
+        return ok
+      }
+      setBodyFlag(false)
       const ok = await ctx.resumeWorldAt(returnPose()).catch(err => {
         console.warn('Merryland return landing failed', err)
         return false
@@ -451,6 +634,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       rendererTextures: mem.textures,
       fps: park ? fps : 0,
       budget: { drawCalls: MLD_BUDGET.drawCalls, triangles: MLD_BUDGET.triangles, textureBytes: MLD_BUDGET.textureBytes },
+      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats() } : {}),
+      ...(lastLeak ? { leak: { ...lastLeak, unreleased: [...lastLeak.unreleased] } } : {}),
     }
   }
 
@@ -470,6 +655,10 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       park.teleport(x, z, yaw)
       return true
     },
+    shot(n: MldShotNo): boolean {
+      if (!park || (state !== 'park' && state !== 'entering')) return false
+      return park.shot(n)
+    },
     async setRehearsalOffset(sec?: number | null): Promise<MldScheduleSnapshot> {
       if (sec === null) offsetMs = 0
       else offsetMs = rehearsalOffsetMs(worldNow(), sec ?? MLD_SCHEDULE.rehearsalLeadS)
@@ -478,6 +667,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       return snap
     },
     boardBus: () => board({ force: debug }),
+    leaveBus: () => exitPark(false),
   })
 
   return {
@@ -490,14 +680,17 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       switch (state) {
         case 'city':
           stepCity(dt)
+          stepHandoff(dt)
           break
         case 'aboard':
           snap = scheduleAt(worldNow(), offsetMs)
+          stepCityCut(dt)
           break
         case 'entering':
         case 'park':
         case 'exiting':
           stepPark(dt)
+          if (state === 'exiting') stepCityCut(dt)
           break
         default:
           break
@@ -528,7 +721,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       return {
         shopId: MLD_INTERACT_ID,
         brandName: MLD_LINE.name,
-        displayName: snap.boardable ? `上车 · ${MLD_LINE.short}` : `时刻表 · ${MLD_LINE.short}`,
+        displayName: (snap.boardable || localAnytime) ? `上车 · ${MLD_LINE.short}` : `时刻表 · ${MLD_LINE.short}`,
         distance: nearStop,
       }
     },
@@ -537,7 +730,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (state === 'park') return interactInPark()
       if (state !== 'city' || nearStop === null || nearStop > S.interactRadius) return false
       if (busy || !ctx.isWorldReady()) return false
-      if (snap.boardable) {
+      if (snap.boardable || localAnytime) {
         void board({})
         return true
       }
@@ -552,6 +745,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       const wasAway = state !== 'city'
       disposed = true
       state = 'disposed'
+      endCityCut()
       if (park) {
         park.dispose()
         park = null

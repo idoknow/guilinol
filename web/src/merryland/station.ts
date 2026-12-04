@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { MLD_LINE, MLD_STOP, stopLocalToWorld } from './contract.ts'
-import { busPoseAt, departHour, statusLine, type MldScheduleSnapshot } from './schedule.ts'
+import { busPoseAt, departHour, statusLine, type MldBusPose, type MldScheduleSnapshot } from './schedule.ts'
 import { BUS, createBus, type BusModel } from './bus.ts'
 import { Bucket, GlowSet, Kit, canvasTexture, disposeTree, glowMaterial, glowScale, neonMaterial, releaseTemplates, solidMaterial, textureBytes, washMaterial, SANS, SERIF, type DisposeCounts } from './kit.ts'
 import { LedPanel, fitText, spacedText } from './led.ts'
@@ -328,6 +328,10 @@ export interface StationHandle {
   /** 大巴是否停稳在站（碰撞用）。 */
   readonly docked: boolean
   update(snap: MldScheduleSnapshot, view: StationView): void
+  /** 换场仪式（上车驶离 / 返程进站）：强制大巴姿态，盖过时刻表；null 交回时刻表。 */
+  override(pose: MldBusPose | null): void
+  /** 车道某点（站台局部 x）相对站台地坪的高度（运镜贴地用）。 */
+  laneY(lx: number): number
   readonly textureBytes: number
   dispose(): DisposeCounts
 }
@@ -579,6 +583,7 @@ export function createStation(host: StationHost): StationHandle {
   let wheelAngle = 0
   let ledClock = 0
   let docked = false
+  let forced: MldBusPose | null = null
   let lastStatusKey = ''
 
   const drawLed = (snap: MldScheduleSnapshot) => {
@@ -622,8 +627,8 @@ export function createStation(host: StationHost): StationHandle {
       const cam = view.camera.position
       const dist = Math.hypot(cam.x - S.world.x, cam.z - S.world.z)
       const visible = dist < S.visibleRadius
-      root.visible = visible
-      if (!visible) return
+      root.visible = visible || forced !== null
+      if (!root.visible) return
       const night = Math.min(1, Math.max(0, view.night))
       neonMat.uniforms.uLit.value = night
       glowMat.uniforms.uLit.value = night
@@ -635,7 +640,7 @@ export function createStation(host: StationHost): StationHandle {
       bus.setGlowScale(gs)
 
       // 大巴
-      const pose = busPoseAt(snap, S.approach, S.leave, S.fadeSpan)
+      const pose = forced ?? busPoseAt(snap, S.approach, S.leave, S.fadeSpan)
       docked = pose.visible && Math.abs(pose.s) < 0.05
       busHolder.visible = pose.visible
       if (pose.visible) {
@@ -658,6 +663,10 @@ export function createStation(host: StationHost): StationHandle {
         drawLed(snap)
       }
     },
+    override(pose) {
+      forced = pose
+    },
+    laneY: laneHeight,
     get textureBytes() {
       return signBytes + led.bytes + bus.textureBytes
     },

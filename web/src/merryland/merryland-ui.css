@@ -443,14 +443,15 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   inset: 0;
   z-index: 3;
   display: grid;
-  align-content: center;
+  align-content: end;
   justify-items: center;
-  gap: var(--ui-s-5);
-  padding: var(--ui-s-5);
+  gap: var(--ui-s-4);
+  padding: var(--ui-s-5) var(--ui-s-5) max(7vh, var(--ui-s-5));
   overflow: hidden;
+  /* 车厢侧壁：深青内饰板，顶部压暗，车窗是画面里最亮的一块。 */
   background:
-    radial-gradient(120% 70% at 50% 8%, var(--ui-paper-hi) 0%, transparent 62%),
-    linear-gradient(180deg, var(--ui-paper) 0%, var(--ui-paper-3) 58%, var(--ui-paper-2) 100%);
+    radial-gradient(130% 60% at 50% 100%, color-mix(in srgb, var(--ui-jade-700) 70%, #0b1513) 0%, transparent 70%),
+    linear-gradient(180deg, #0f1c19 0%, color-mix(in srgb, var(--ui-jade-700) 62%, #0b1513) 100%);
   opacity: 0;
   pointer-events: none;
   transition: opacity 420ms var(--ui-ease);
@@ -474,59 +475,131 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   transition-delay: 0ms;
 }
 
-/* 两层桂林喀斯特峰林（水墨淡染）：圆顶馒头峰 + 山脚起雾，SVG 平滑贝塞尔遮罩，不再用锯齿折线。
-   远层淡青、近层深墨，各自自上而下淡出成雾。 */
-.mld-veil__hills {
+/* 车窗：专线大巴侧窗，窗外桂林喀斯特峰林向后掠过（远慢近快 + 路边护栏飞掠），车身轻颠。
+   全部用 transform 动画（合成线程），园区同步建场卡主线程时窗外照样在走。 */
+.mld-veil__window {
   position: absolute;
-  left: -4%;
-  right: -4%;
-  bottom: 0;
-  height: 36vh;
-  pointer-events: none;
-  transform: translateY(6px);
-  transition: transform 1.6s var(--ui-ease);
+  top: max(5vh, 24px);
+  left: max(5vw, 16px);
+  right: max(5vw, 16px);
+  bottom: 36vh;
+  border-radius: 28px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #cfe6ec 0%, #e4efe6 52%, var(--ui-paper) 100%);
+  box-shadow:
+    0 0 0 6px color-mix(in srgb, var(--ui-paper) 46%, var(--ui-jade-700)),
+    0 0 0 11px #0a1311,
+    inset 0 14px 28px rgba(8, 20, 18, 0.28);
+  transform: translateY(4px) scale(0.985);
+  transition: transform 1.2s var(--ui-ease);
 }
 
-/* 远近两层是兄弟伪元素（各自遮罩），近层不会被远层的遮罩裁掉峰顶。 */
+.mld-veil.is-in .mld-veil__window {
+  transform: none;
+  animation: mld-cabin-bob 1.15s ease-in-out 0.5s infinite alternate;
+}
+
+/* 窗玻璃斜向反光，固定不动，让「隔着车窗」的感觉成立。 */
+.mld-veil__window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(118deg, transparent 0 34%, rgba(255, 255, 255, 0.22) 38%, transparent 46% 58%, rgba(255, 255, 255, 0.12) 61%, transparent 66%);
+  pointer-events: none;
+}
+
+.mld-veil__hills {
+  position: absolute;
+  inset: auto 0 18% 0;
+  height: 62%;
+  pointer-events: none;
+}
+
+/* 远近两层峰林：各 200% 宽、遮罩按 50% 平铺（路径首尾同高，无缝），平移 −50% 循环。 */
 .mld-veil__hills::before,
 .mld-veil__hills::after {
   content: "";
   position: absolute;
   left: 0;
-  right: 0;
   bottom: 0;
-  -webkit-mask-size: 100% 100%;
-  mask-size: 100% 100%;
-  -webkit-mask-repeat: no-repeat;
-  mask-repeat: no-repeat;
+  width: 200%;
+  -webkit-mask-size: 50% 100%;
+  mask-size: 50% 100%;
+  -webkit-mask-repeat: repeat-x;
+  mask-repeat: repeat-x;
+  will-change: transform;
 }
 
 .mld-veil__hills::before {
   height: 100%;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ui-jade-500) 24%, transparent) 0%,
-    color-mix(in srgb, var(--ui-jade-500) 15%, transparent) 62%,
-    color-mix(in srgb, var(--ui-jade-500) 4%, transparent) 100%
+    color-mix(in srgb, var(--ui-jade-500) 34%, transparent) 0%,
+    color-mix(in srgb, var(--ui-jade-500) 22%, transparent) 62%,
+    color-mix(in srgb, var(--ui-jade-500) 10%, transparent) 100%
   );
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V130C27.5 130 27.5 52 55 52C80 52 80 128 105 128C137.5 128 137.5 30 170 30C202.5 30 202.5 120 235 120C262.5 120 262.5 66 290 66C312.5 66 312.5 132 335 132C372.5 132 372.5 24 410 24C445 24 445 118 480 118C510 118 510 58 540 58C565 58 565 126 590 126C627.5 126 627.5 34 665 34C700 34 700 122 735 122C767.5 122 767.5 62 800 62C825 62 825 130 850 130C885 130 885 40 920 40C960 40 960 112 1000 112V200Z'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V130C27.5 130 27.5 52 55 52C80 52 80 128 105 128C137.5 128 137.5 30 170 30C202.5 30 202.5 120 235 120C262.5 120 262.5 66 290 66C312.5 66 312.5 132 335 132C372.5 132 372.5 24 410 24C445 24 445 118 480 118C510 118 510 58 540 58C565 58 565 126 590 126C627.5 126 627.5 34 665 34C700 34 700 122 735 122C767.5 122 767.5 62 800 62C825 62 825 130 850 130C885 130 885 40 920 40C960 40 960 112 1000 112V200Z'/%3E%3C/svg%3E");
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
+  animation: mld-scenery 26s linear infinite;
 }
 
 .mld-veil__hills::after {
-  height: 64%;
+  height: 70%;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ui-jade-700) 34%, transparent) 0%,
-    color-mix(in srgb, var(--ui-jade-700) 22%, transparent) 58%,
-    color-mix(in srgb, var(--ui-jade-700) 6%, transparent) 100%
+    color-mix(in srgb, var(--ui-jade-700) 62%, transparent) 0%,
+    color-mix(in srgb, var(--ui-jade-700) 46%, transparent) 64%,
+    color-mix(in srgb, var(--ui-jade-700) 30%, transparent) 100%
   );
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V110C20 110 20 60 40 60C65 60 65 120 90 120C120 120 120 42 150 42C180 42 180 126 210 126C235 126 235 76 260 76C285 76 285 130 310 130C345 130 345 50 380 50C412.5 50 412.5 124 445 124C472.5 124 472.5 80 500 80C525 80 525 128 550 128C585 128 585 46 620 46C655 46 655 124 690 124C720 124 720 70 750 70C780 70 780 128 810 128C842.5 128 842.5 52 875 52C907.5 52 907.5 118 940 118C970 118 970 84 1000 84V200Z'/%3E%3C/svg%3E");
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V110C20 110 20 60 40 60C65 60 65 120 90 120C120 120 120 42 150 42C180 42 180 126 210 126C235 126 235 76 260 76C285 76 285 130 310 130C345 130 345 50 380 50C412.5 50 412.5 124 445 124C472.5 124 472.5 80 500 80C525 80 525 128 550 128C585 128 585 46 620 46C655 46 655 124 690 124C720 124 720 70 750 70C780 70 780 128 810 128C842.5 128 842.5 52 875 52C907.5 52 907.5 118 940 118C970 118 970 84 1000 84V200Z'/%3E%3C/svg%3E");
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
+  animation: mld-scenery 11s linear infinite;
 }
 
-.mld-veil.is-in .mld-veil__hills {
-  transform: none;
+/* 路边：草坡 + 护栏 + 立柱，周期 132px，平移一个周期循环（最快的一层，速度感来自它）。 */
+.mld-veil__posts {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 24%;
+  overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ui-jade-500) 55%, #6f8f4a) 0%, color-mix(in srgb, var(--ui-jade-700) 70%, #3c5a2c) 100%);
+}
+
+.mld-veil__posts::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(100% + 132px);
+  background:
+    linear-gradient(180deg, transparent 0 22%, #e8ece6 22% 27%, #9aa59c 27% 30%, transparent 30% 40%, #e8ece6 40% 44%, transparent 44%),
+    repeating-linear-gradient(90deg, transparent 0 124px, #5d6a63 124px 132px);
+  background-size: 100% 100%, 132px 62%;
+  background-repeat: no-repeat, repeat-x;
+  will-change: transform;
+  animation: mld-roadside 0.62s linear infinite;
+}
+
+.mld-veil[data-dir="back"] .mld-veil__hills::before,
+.mld-veil[data-dir="back"] .mld-veil__hills::after,
+.mld-veil[data-dir="back"] .mld-veil__posts::before {
+  animation-direction: reverse;
+}
+
+@keyframes mld-scenery {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes mld-roadside {
+  from { transform: translateX(0); }
+  to { transform: translateX(-132px); }
+}
+
+@keyframes mld-cabin-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(2px); }
 }
 
 .mld-ticket {
@@ -725,7 +798,7 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   position: relative;
   margin: 0;
   font-size: var(--ui-fs-sm);
-  color: var(--ui-ink-soft);
+  color: color-mix(in srgb, var(--ui-paper) 84%, transparent);
   letter-spacing: var(--ui-track);
   text-align: center;
 }
@@ -812,11 +885,200 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   color: var(--ui-warn);
 }
 
-.mld-return {
+/* ── 右上角园区小地图 ─────────────────────────────────────────────
+   触屏：上北圆盘（同主城 .minimap）；桌面精确指针：随视角转的圆角方框（同主城 IDOK-605 .minimap.gta）。
+   「返程回桂林」排在小地图正下方。--mld-map 是小地图边长，返程签据此下移。 */
+.mld-park {
+  --mld-map: 112px;
+}
+
+.mld-map {
   position: absolute;
   right: calc(12px + env(safe-area-inset-right));
   top: calc(12px + env(safe-area-inset-top));
+  box-sizing: border-box;
+  width: var(--mld-map);
+  height: var(--mld-map);
+  padding: 0;
+  overflow: hidden;
+  border: 3px solid rgba(244, 239, 226, 0.9);
+  border-radius: 50%;
+  background: #8ab4bf;
+  box-shadow: 0 0 0 1px rgba(28, 44, 42, 0.35), 0 6px 18px rgba(20, 30, 28, 0.28);
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
   animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  transition: transform var(--ui-fast) var(--ui-ease);
+}
+
+.mld-map:active {
+  transform: scale(0.97);
+}
+
+.mld-map:focus-visible {
+  outline: 2px solid var(--ui-seal-hi);
+  outline-offset: 2px;
+}
+
+.mld-map__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 「北」：一方小朱印（石刻残边遮罩，同主城小地图）。 */
+.mld-map__north {
+  position: absolute;
+  left: 50%;
+  top: 3px;
+  padding: 3px 3px 2px;
+  background: var(--ui-seal);
+  color: var(--ui-paper);
+  font: 600 10px / 1 var(--ui-serif);
+  font-style: normal;
+  transform: translateX(-50%) rotate(-3deg);
+  -webkit-mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .mld-ui:not([data-touch="1"]) .mld-park {
+    --mld-map: 150px;
+  }
+
+  .mld-map[data-spin="1"] {
+    border: 3px solid #0d1114;
+    border-radius: 18px;
+    box-shadow:
+      0 0 0 1px rgba(13, 17, 20, 0.8),
+      0 0 0 3px rgba(244, 239, 226, 0.34) inset,
+      0 10px 26px rgba(8, 12, 14, 0.42);
+  }
+
+  .mld-map[data-spin="1"] .mld-map__north {
+    top: 50%;
+    padding: 2px 3px 1px;
+    font-size: 9.5px;
+    transform: translate(-50%, -50%) rotate(var(--north-angle, 0rad)) translateY(calc(-1 * var(--north-r, 62px)))
+      rotate(calc(-1 * var(--north-angle, 0rad)));
+  }
+}
+
+.mld-return {
+  position: absolute;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(12px + var(--mld-map) + 10px + env(safe-area-inset-top));
+  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+}
+
+/* 全园导览：纸本地图摊在画面上；点空处 / M / Esc 收起。 */
+.mld-atlas {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
+  background: rgba(10, 16, 15, 0.46);
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.mld-atlas:focus {
+  outline: none;
+}
+
+.mld-atlas__paper {
+  --atlas-aspect: 1;
+  position: relative;
+  box-sizing: border-box;
+  width: min(760px, calc(100vw - 48px), calc((100vh - 64px) * var(--atlas-aspect)));
+  aspect-ratio: var(--atlas-aspect);
+  padding: 8px;
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-paper);
+  box-shadow: 0 0 0 1px var(--ui-paper-line-strong), var(--ui-shadow-2);
+  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+}
+
+.mld-atlas__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--ui-r-xs);
+  box-shadow: 0 0 0 1px var(--ui-paper-line) inset;
+}
+
+.mld-atlas__legend {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px 4px 4px;
+  border-radius: var(--ui-r-xs);
+  background: rgba(251, 248, 240, 0.92);
+  color: var(--ui-ink);
+  font: 500 var(--ui-fs-xs) / 1 var(--ui-serif);
+  letter-spacing: var(--ui-track-body);
+  pointer-events: none;
+}
+
+.mld-atlas__bus {
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+}
+
+/* 收起：一方朱印压在纸角（字压在印上），44 px 热区。 */
+.mld-atlas__close {
+  position: absolute;
+  top: -14px;
+  right: -14px;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-paper);
+  font: 600 var(--ui-fs-md) / 1 var(--ui-serif);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mld-atlas__close::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  z-index: -1;
+  background: var(--ui-seal);
+  -webkit-mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  transform: rotate(-4deg);
+  transition:
+    background-color var(--ui-fast) var(--ui-ease),
+    transform var(--ui-fast) var(--ui-ease);
+}
+
+.mld-atlas__close:hover::before {
+  background: var(--ui-seal-hi);
+  transform: rotate(-4deg) scale(1.05);
+}
+
+.mld-atlas__close:active::before {
+  transform: rotate(-4deg) scale(0.95);
+}
+
+.mld-atlas__close:focus-visible {
+  outline: 2px solid var(--ui-paper);
+  outline-offset: 0;
+  border-radius: var(--ui-r-xs);
 }
 
 .mld-return__glyph {
@@ -1083,6 +1345,10 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
    收起路线副标、时间轴与备注，四面零重叠。
    水平居中用 left/right: 0 + margin-inline: auto，不占 transform——mld-rise 的 translateY 与 :active 的 scale 都不会冲掉居中。 */
 @media (max-height: 480px) {
+  .mld-park {
+    --mld-map: 88px;
+  }
+
   .mld-pill {
     left: 0;
     right: 0;
@@ -1188,6 +1454,8 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   .mld-card,
   .mld-zone,
   .mld-return,
+  .mld-map,
+  .mld-atlas__paper,
   .mld-sheet__paper {
     animation: none;
   }
@@ -1198,8 +1466,16 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   .mld-veil.is-in.is-out .mld-ticket__stub,
   .mld-ticket__stamp,
   .mld-veil.is-in .mld-ticket__stamp,
-  .mld-veil__hills {
+  .mld-veil__window,
+  .mld-veil.is-in .mld-veil__window {
     transform: none;
+    animation: none;
+  }
+
+  .mld-veil__hills::before,
+  .mld-veil__hills::after,
+  .mld-veil__posts::before {
+    animation: none;
   }
 
   .mld-veil.is-in .mld-ticket__bus {

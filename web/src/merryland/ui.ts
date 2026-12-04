@@ -7,6 +7,7 @@
  * - DOM 只在文字变化时写，HUD 每帧调用也不触发布局。
  */
 import { MLD_LINE } from './contract.ts'
+import type { MapPose, ParkMapPainter } from './park/minimap.ts'
 import { departHour } from './schedule.ts'
 
 export interface MldUiHandlers {
@@ -69,7 +70,13 @@ export interface MldUi {
   showPark(on: boolean): void
   setHud(view: HudView): void
   openSheet(open: boolean): void
+  /** 园区地图画手（园区包加载后给；离园给 null）。 */
+  setMap(painter: ParkMapPainter | null): void
+  /** 每帧喂位置；小地图内部限频重绘。 */
+  setMapPose(pose: MapPose): void
   readonly sheetOpen: boolean
+  /** 全园导览图展开中（期间不走路、不互动）。 */
+  readonly mapOpen: boolean
   readonly pointerLocked: boolean
   dispose(): void
 }
@@ -180,7 +187,9 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const veil = el('div', 'mld-veil')
   veil.hidden = true
   veil.setAttribute('aria-hidden', 'true')
-  const hills = el('div', 'mld-veil__hills')
+  // 车窗（R1b-6 公交连续过渡）：窗外峰林 + 路边护栏向后掠过；票根拿在窗前。
+  const pane = el('div', 'mld-veil__window')
+  pane.append(el('div', 'mld-veil__hills'), el('div', 'mld-veil__posts'))
   const ticket = el('div', 'mld-ticket')
   const tMain = el('div', 'mld-ticket__main')
   const tLine = el('p', 'mld-ticket__line', `${MLD_LINE.name} · ${MLD_LINE.en}`)
@@ -199,7 +208,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   tStub.append(tStamp, tStubText)
   ticket.append(tMain, tStub)
   const veilStatus = el('p', 'mld-veil__status')
-  veil.append(hills, ticket, veilStatus)
+  veil.append(pane, ticket, veilStatus)
 
   // ── 园区 HUD ─────────────────────────────────────────────────────────
   const park = el('div', 'mld-park')
@@ -213,6 +222,36 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   zoneText.append(zoneName, zoneEn)
   const zoneClock = el('span', 'mld-zone__clock')
   zone.append(zoneSeal, zoneText, zoneClock)
+  // 右上角小地图：桌面随视角转的方框（GTA 手感，同主城 IDOK-605），触屏上北圆盘；点开 = 全园导览。
+  const mapBtn = el('button', 'mld-map')
+  mapBtn.type = 'button'
+  mapBtn.hidden = true
+  mapBtn.setAttribute('aria-label', '打开园区地图（M）')
+  mapBtn.title = '园区地图（M）'
+  const mapCanvas = el('canvas', 'mld-map__canvas')
+  const mapNorth = el('i', 'mld-map__north', '北')
+  mapNorth.setAttribute('aria-hidden', 'true')
+  mapBtn.append(mapCanvas, mapNorth)
+  const atlas = el('div', 'mld-atlas')
+  atlas.hidden = true
+  atlas.setAttribute('role', 'dialog')
+  atlas.setAttribute('aria-modal', 'true')
+  atlas.setAttribute('aria-label', '乐满地园区图')
+  atlas.tabIndex = -1
+  const atlasPaper = el('div', 'mld-atlas__paper')
+  const atlasCanvas = el('canvas', 'mld-atlas__canvas')
+  const atlasLegend = el('p', 'mld-atlas__legend')
+  atlasLegend.append(el('span', 'mld-seal mld-atlas__bus', '车'), el('span', '', '返程专线'))
+  const atlasClose = el('button', 'mld-atlas__close', '收')
+  atlasClose.type = 'button'
+  atlasClose.setAttribute('aria-label', '收起地图（M）')
+  atlasPaper.append(atlasCanvas, atlasLegend, atlasClose)
+  atlas.append(atlasPaper)
+  mapBtn.addEventListener('click', () => openAtlas(true))
+  atlasClose.addEventListener('click', () => openAtlas(false))
+  atlas.addEventListener('pointerdown', e => {
+    if (e.target === atlas) openAtlas(false)
+  })
   const back = el('button', 'mld-btn mld-return')
   back.type = 'button'
   back.append(el('span', 'mld-return__glyph', '⇠'), el('span', 'mld-return__text', '返程回桂林'))
@@ -235,6 +274,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     keyItem('拖拽', '转头'),
     keyItem('双击', '锁定视角'),
     keyItem('F', '互动'),
+    keyItem('M', '地图'),
     keyItem('Esc', '返程'),
   )
   const stick = el('div', 'mld-stick')
@@ -270,7 +310,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   sheet.addEventListener('pointerdown', e => {
     if (e.target === sheet) openSheet(false)
   })
-  park.append(layer, zone, back, prompt, keys, stick, runBtn, actBtn, sheet)
+  park.append(layer, zone, mapBtn, back, prompt, keys, stick, runBtn, actBtn, atlas, sheet)
 
   cityRoot.append(pill, card)
   root.append(park, veil)
@@ -286,6 +326,12 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   let lookY = 0
   let stickId: number | null = null
   let running = false
+  let atlasOpen = false
+  let painter: ParkMapPainter | null = null
+  let mapPose: MapPose | null = null
+  let miniAt = 0
+  let atlasAt = 0
+  let miniKey = ''
 
   const markTouch = (touch: boolean) => {
     const v = touch ? '1' : '0'
@@ -298,10 +344,72 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     sheetOpen = open
     setHidden(sheet, !open)
     if (open) {
+      openAtlas(false)
       h.release()
       if (document.pointerLockElement) document.exitPointerLock()
       go.focus({ preventScroll: true })
     } else if (document.activeElement instanceof HTMLElement && sheet.contains(document.activeElement)) {
+      document.activeElement.blur()
+    }
+  }
+
+  const mapDpr = () => Math.min(2, typeof devicePixelRatio === 'number' ? devicePixelRatio : 1)
+  /** 桌面（精确指针）走随视角转的方框；触屏上北圆盘。 */
+  const mapSpins = () => root.dataset.touch !== '1' && typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches
+
+  function drawMini(force: boolean): void {
+    if (!painter || !mapPose || mapBtn.hidden) return
+    const size = mapCanvas.clientWidth
+    if (!size) return
+    const dpr = mapDpr()
+    const px = Math.round(size * dpr)
+    if (mapCanvas.width !== px) mapCanvas.width = mapCanvas.height = px
+    const spin = mapSpins()
+    mapBtn.dataset.spin = spin ? '1' : '0'
+    // 位置 / 朝向没变就不重画（站着不动 = 零开销）。
+    const key = `${px}|${spin}|${mapPose.x.toFixed(1)}|${mapPose.z.toFixed(1)}|${mapPose.yaw.toFixed(3)}|${mapPose.heading.toFixed(2)}`
+    if (!force && key === miniKey) return
+    miniKey = key
+    const g = mapCanvas.getContext('2d')
+    if (!g) return
+    const theta = painter.mini(g, size, dpr, mapPose, spin)
+    mapBtn.style.setProperty('--north-angle', `${theta.toFixed(4)}rad`)
+    mapBtn.style.setProperty('--north-r', `${Math.max(10, size / 2 - 11)}px`)
+  }
+
+  function drawAtlas(): void {
+    if (!painter || !mapPose || !atlasOpen) return
+    const w = atlasCanvas.clientWidth
+    const hh = atlasCanvas.clientHeight
+    if (!w || !hh) return
+    const dpr = mapDpr()
+    const pw = Math.round(w * dpr)
+    const ph = Math.round(hh * dpr)
+    if (atlasCanvas.width !== pw || atlasCanvas.height !== ph) {
+      atlasCanvas.width = pw
+      atlasCanvas.height = ph
+    }
+    const g = atlasCanvas.getContext('2d')
+    if (g) painter.atlas(g, w, hh, dpr, mapPose)
+  }
+
+  function openAtlas(open: boolean): void {
+    if (open && (!painter || sheetOpen)) return
+    if (open === atlasOpen) return
+    atlasOpen = open
+    root.dataset.map = open ? '1' : '0'
+    setHidden(atlas, !open)
+    mapBtn.setAttribute('aria-expanded', open ? 'true' : 'false')
+    if (open) {
+      h.release()
+      resetStick()
+      lookId = null
+      if (document.pointerLockElement) document.exitPointerLock()
+      atlasPaper.style.setProperty('--atlas-aspect', String(painter?.aspect ?? 1))
+      drawAtlas()
+      // 焦点落在对话框本身（不在「收」上画焦点框）；Tab 一下就到「收」。
+      atlas.focus({ preventScroll: true })
+    } else if (document.activeElement instanceof HTMLElement && atlas.contains(document.activeElement)) {
       document.activeElement.blur()
     }
   }
@@ -315,11 +423,21 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     e.stopPropagation()
     if (e.code === 'Escape') {
       e.preventDefault()
+      if (atlasOpen) {
+        openAtlas(false)
+        return
+      }
       // 刚由 Esc 退出指针锁定的那一下不弹返程确认。
       if (locked || performance.now() - lockChangedAt < 250) return
       openSheet(!sheetOpen)
       return
     }
+    if (e.code === 'KeyM' && !sheetOpen) {
+      e.preventDefault()
+      if (!e.repeat) openAtlas(!atlasOpen)
+      return
+    }
+    if (atlasOpen) return
     if (sheetOpen) {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault()
@@ -356,12 +474,12 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     root.dataset.locked = locked ? '1' : '0'
   }
   const onMouseMove = (e: MouseEvent) => {
-    if (!parkOn || !locked || sheetOpen) return
+    if (!parkOn || !locked || sheetOpen || atlasOpen) return
     h.look(e.movementX, e.movementY, false)
   }
 
   layer.addEventListener('pointerdown', e => {
-    if (!parkOn || sheetOpen) return
+    if (!parkOn || sheetOpen || atlasOpen) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     markTouch(e.pointerType === 'touch' || e.pointerType === 'pen')
     if (locked || lookId !== null) return
@@ -389,7 +507,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   layer.addEventListener('pointerup', endLook)
   layer.addEventListener('pointercancel', endLook)
   layer.addEventListener('dblclick', () => {
-    if (!parkOn || sheetOpen || root.dataset.touch === '1') return
+    if (!parkOn || sheetOpen || atlasOpen || root.dataset.touch === '1') return
     try {
       const req = layer.requestPointerLock() as unknown
       if (req instanceof Promise) req.catch(() => {})
@@ -410,7 +528,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     h.stick(0, 0)
   }
   stick.addEventListener('pointerdown', e => {
-    if (!parkOn || sheetOpen || stickId !== null) return
+    if (!parkOn || sheetOpen || atlasOpen || stickId !== null) return
     markTouch(true)
     const r = stick.getBoundingClientRect()
     stickCx = r.left + r.width / 2
@@ -553,6 +671,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         lastPill = lastCard = ''
       } else {
         openSheet(false)
+        openAtlas(false)
         onBlur()
         running = false
         runBtn.setAttribute('aria-pressed', 'false')
@@ -574,8 +693,34 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       if (view.prompt) setText(promptText, view.prompt)
     },
     openSheet,
+    setMap(next) {
+      if (next === painter) return
+      if (!next) openAtlas(false)
+      painter?.dispose()
+      painter = next
+      mapPose = null
+      miniKey = ''
+      setHidden(mapBtn, !next)
+    },
+    setMapPose(pose) {
+      if (!painter) return
+      mapPose = pose
+      const now = performance.now()
+      // 小地图 ≈30 fps、展开图 ≈5 fps：够跟手，又不和 3D 抢帧。
+      if (now - miniAt >= 33) {
+        miniAt = now
+        drawMini(false)
+      }
+      if (atlasOpen && now - atlasAt >= 200) {
+        atlasAt = now
+        drawAtlas()
+      }
+    },
     get sheetOpen() {
       return sheetOpen
+    },
+    get mapOpen() {
+      return atlasOpen
     },
     get pointerLocked() {
       return locked
@@ -589,6 +734,8 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       document.removeEventListener('pointerlockchange', onLockChange)
       document.removeEventListener('mousemove', onMouseMove)
       if (document.pointerLockElement === layer) document.exitPointerLock()
+      painter?.dispose()
+      painter = null
       cityRoot.remove()
       root.remove()
       styleLink?.remove()

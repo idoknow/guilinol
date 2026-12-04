@@ -1,0 +1,574 @@
+// @frame survey
+/**
+ * 1 DC 全园地面（R2a）：地形网格（4 m 细网格 + 48 m 粗外圈）与远景地盘共用一个 MldToon 地面变体，铺装零三角形。
+ *
+ * - zone-id 图（RG8；桌面 512×640 / 移动 320×400，覆盖 GRID 细网格）：R = 铺装有向距离（±4 m，> 0 在铺装内），
+ *   G = 地面样式下标（palette.MLD_GROUND_STYLES）。由规划系园路 / S202 / 停车场环 / 正门广场纯代码栅格化
+ *   （不走 canvas：样式 id 不能被抗锯齿混色），与陆地有向岸距求交（水面不铺）。
+ * - 着色器按样式出程序铺装：人字砖 / 乱形石板 / 条石·木栈道（R2a 先做 3 种），其余片区均色 + 细噪声；
+ *   路缘亮石线 + 墨线 + 路外草地压暗带（路比草亮、边界清楚）；停车位线 / 箭头 / 港湾黄线解析绘制。
+ * - 草坪色块（导览图式亮块 / 深块）按低频噪声分块，只作用于绿色地表；远处按像素足迹淡出防闪。
+ * - 高度场（R8 GRID.nx × GRID.nz）供 MldToon 墙脚 AO 查地面高。
+ */
+import * as THREE from 'three'
+import { MLD_PARK, MLD_STOP_SHIFT } from '../../contract.ts'
+import { zoneAt } from '../../collision.ts'
+import type { MldTier, PavingPattern } from '../core/types.ts'
+import { P, PLAN } from '../plan.ts'
+import { distToRing, distToSegment, insideRing, ringBounds, type Ring, type XZ } from '../survey.ts'
+import { CHINA_PAVE, FOLK_PAVE } from '../lands/china/spec.ts'
+import { WEST_PAVE } from '../lands/west/spec.ts'
+import { DREAM_PAVE } from '../lands/dream/spec.ts'
+import { PIRATE_PAVE } from '../lands/pirate/spec.ts'
+import { PROMENADE_PAVE } from '../lands/gate/promenade.ts'
+import { PACIFIC_PAVE } from '../lands/pacific/spec.ts'
+import { EUROPE_PAVE } from '../lands/europe/spec.ts'
+import { MANTUOLUO_PAVE } from '../lands/mantuoluo/spec.ts'
+import type { LandPaveSet } from '../lands/pave.ts'
+import { GRID, terrainCache } from '../terrain.ts'
+import { MLD_GROUND_EDGE, MLD_GROUND_STYLES, MLD_LAWN, MLD_MARKING, MLD_SHADE, type GroundStyleKey } from './palette.ts'
+import { glslColor, glslFloat, glslVec3, linearRgb, ratioRgb, type ToonSet } from './toon.ts'
+
+export const ROAD_HALF = 2.4
+export const S202_HALF = 4.5
+/** 有向距离编码范围（米）。 */
+const SDF_R = 4
+/** 铺装离岸线内收（米）。 */
+const SHORE_INSET = 0.35
+
+/** zone-id 图覆盖范围（= GRID 细网格，园区局部 xz = 世界 xz）。 */
+export const GROUND_MAP = {
+  x0: GRID.x0,
+  z0: GRID.z0,
+  width: (GRID.nx - 1) * GRID.step,
+  depth: (GRID.nz - 1) * GRID.step,
+} as const
+
+export function insideGroundMap(x: number, z: number, pad = 0): boolean {
+  return (
+    x >= GROUND_MAP.x0 + pad && x <= GROUND_MAP.x0 + GROUND_MAP.width - pad &&
+    z >= GROUND_MAP.z0 + pad && z <= GROUND_MAP.z0 + GROUND_MAP.depth - pad
+  )
+}
+
+/** zone-id 图分辨率常量（按档位；值保持与旧版一致）。 */
+export const ZONE_MAP_SIZE_DESKTOP: readonly [number, number] = [512, 640]
+export const ZONE_MAP_SIZE_MOBILE: readonly [number, number] = [320, 400]
+export const ZONE_MAP_SIZE: Readonly<Record<MldTier, readonly [number, number]>> = {
+  desktop: ZONE_MAP_SIZE_DESKTOP,
+  mobile: ZONE_MAP_SIZE_MOBILE,
+}
+
+const STYLE_INDEX = new Map<GroundStyleKey, number>(MLD_GROUND_STYLES.map(([k], i) => [k, i] as const))
+const styleOf = (k: GroundStyleKey): number => STYLE_INDEX.get(k) ?? 0
+
+// ── 栅格化 ──────────────────────────────────────────────────────────────
+
+interface Shape {
+  readonly style: number
+  /** 重叠时大者胜。 */
+  readonly prio: number
+  readonly x0: number
+  readonly z0: number
+  readonly x1: number
+  readonly z1: number
+  /** 有向距离（> 0 在内）。 */
+  sd(x: number, z: number): number
+}
+
+const overlapsMap = (x0: number, z0: number, x1: number, z1: number) =>
+  x1 >= GROUND_MAP.x0 && x0 <= GROUND_MAP.x0 + GROUND_MAP.width && z1 >= GROUND_MAP.z0 && z0 <= GROUND_MAP.z0 + GROUND_MAP.depth
+
+function rectShape(x0: number, z0: number, x1: number, z1: number, style: number, prio: number): Shape {
+  return {
+    style, prio, x0: x0 - SDF_R, z0: z0 - SDF_R, x1: x1 + SDF_R, z1: z1 + SDF_R,
+    sd(x, z) {
+      const dx = Math.max(x0 - x, x - x1)
+      const dz = Math.max(z0 - z, z - z1)
+      if (dx <= 0 && dz <= 0) return -Math.max(dx, dz)
+      return -Math.hypot(Math.max(dx, 0), Math.max(dz, 0))
+    },
+  }
+}
+
+function circleShape(cx: number, cz: number, r: number, style: number, prio: number): Shape {
+  return {
+    style, prio, x0: cx - r - SDF_R, z0: cz - r - SDF_R, x1: cx + r + SDF_R, z1: cz + r + SDF_R,
+    sd: (x, z) => r - Math.hypot(x - cx, z - cz),
+  }
+}
+
+function ringShape(ring: Ring, style: number, prio: number): Shape {
+  const b = ringBounds(ring)
+  return {
+    style, prio, x0: b.minX - SDF_R, z0: b.minZ - SDF_R, x1: b.maxX + SDF_R, z1: b.maxZ + SDF_R,
+    sd(x, z) {
+      const d = distToRing(ring, x, z, SDF_R)
+      return insideRing(ring, x, z) ? d : -d
+    },
+  }
+}
+
+/** 折线按 ≤ 8 m 切段（包围盒小、片区按段中点判）。 */
+function lineShapes(out: Shape[], line: readonly XZ[], half: number, prio: number, style: (x: number, z: number) => number): void {
+  const r = half + SDF_R
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [ax, az] = line[i]
+    const [bx, bz] = line[i + 1]
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 8))
+    for (let k = 0; k < n; k++) {
+      const px = ax + ((bx - ax) * k) / n
+      const pz = az + ((bz - az) * k) / n
+      const qx = ax + ((bx - ax) * (k + 1)) / n
+      const qz = az + ((bz - az) * (k + 1)) / n
+      const x0 = Math.min(px, qx) - r
+      const z0 = Math.min(pz, qz) - r
+      const x1 = Math.max(px, qx) + r
+      const z1 = Math.max(pz, qz) + r
+      if (!overlapsMap(x0, z0, x1, z1)) continue
+      out.push({ style: style((px + qx) / 2, (pz + qz) / 2), prio, x0, z0, x1, z1, sd: (x, z) => half - distToSegment(x, z, px, pz, qx, qz) })
+    }
+  }
+}
+
+/** 铺装形状（优先级：民俗广场 > 正门广场 > 停车场 > S202 > 园路；园路按所在片区取样式）。 */
+function groundShapes(): Shape[] {
+  const out: Shape[] = []
+  const g = MLD_PARK.gate
+  const folk = styleOf('folk-plaza')
+  for (const c of FOLK_PAVE.circles) out.push(circleShape(c.x, c.z, c.r, folk, 5))
+  for (const l of FOLK_PAVE.lines) lineShapes(out, l.line, l.half, 5, () => folk)
+  // R1b-5：中国城城门前石板广场（folk-plaza 仿古石板）+ 精舍街整幅乱形石面（road:china，压过普通园路带）
+  for (const c of CHINA_PAVE.forecourt) out.push(circleShape(c.x, c.z, c.r, folk, 5))
+  const street = styleOf('road:china')
+  for (const l of CHINA_PAVE.street) lineShapes(out, l.line, l.half, 2, () => street)
+  // R1b-6a：西部夯土街 + 木栈道 / 梦幻马赛克广场 / 海盗村卵石广场 + 正门→中国城湖滨步道（LandPaveSet，规划系；
+  // 各区可出多层，数组序即绘制序，重叠按 prio）；R1b-6b：南太红褐石板 / 欧洲扇形弹石 / 曼佗罗卵石堤
+  const sets: readonly LandPaveSet[] = [...WEST_PAVE, ...DREAM_PAVE, ...PIRATE_PAVE, ...PROMENADE_PAVE, ...PACIFIC_PAVE, ...EUROPE_PAVE, ...MANTUOLUO_PAVE]
+  for (const set of sets) {
+    const st = styleOf(set.style)
+    for (const c of set.circles) out.push(circleShape(c.x, c.z, c.r, st, set.prio))
+    for (const l of set.lines) lineShapes(out, l.line, l.half, set.prio, () => st)
+  }
+  const gatePlazaX1 = P(176, 254.73)[0]
+  out.push(rectShape(g.x - 42, g.z - 22, gatePlazaX1, g.z + 22, styleOf('gate-plaza'), 4))
+  out.push(ringShape(PLAN.parkingLot, styleOf('parking'), 3))
+  const s202 = styleOf('s202')
+  for (const l of PLAN.s202Roads) lineShapes(out, l, S202_HALF, 2, () => s202)
+  for (const l of PLAN.internalRoads) lineShapes(out, l, ROAD_HALF, 1, (x, z) => styleOf(`road:${zoneAt(x, z)}`))
+  return out
+}
+
+/** 陆地有向岸距（terrainCache 4 m 网格双线性）。 */
+function shoreAt(sdf: Float32Array, x: number, z: number): number {
+  const { x0, z0, step, nx, nz } = GRID
+  const gx = Math.min(nx - 1.001, Math.max(0, (x - x0) / step))
+  const gz = Math.min(nz - 1.001, Math.max(0, (z - z0) / step))
+  const i = Math.floor(gx)
+  const j = Math.floor(gz)
+  const fx = gx - i
+  const fz = gz - j
+  const k = j * nx + i
+  const a = sdf[k] + (sdf[k + 1] - sdf[k]) * fx
+  const b = sdf[k + nx] + (sdf[k + nx + 1] - sdf[k + nx]) * fx
+  return a + (b - a) * fz
+}
+
+export interface GroundRaster {
+  readonly data: Uint8Array
+  readonly width: number
+  readonly height: number
+}
+
+/** 纯 JS 栅格化 zone-id 图（RG8 交错）。 */
+export function rasterGround(tier: MldTier): GroundRaster {
+  const [W, H] = ZONE_MAP_SIZE[tier]
+  const cw = GROUND_MAP.width / W
+  const ch = GROUND_MAP.depth / H
+  const n = W * H
+  const sdf = new Float32Array(n).fill(-SDF_R)
+  const key = new Float32Array(n).fill(-1e9)
+  const sty = new Uint8Array(n)
+  for (const s of groundShapes()) {
+    const i0 = Math.max(0, Math.floor((s.x0 - GROUND_MAP.x0) / cw))
+    const i1 = Math.min(W - 1, Math.ceil((s.x1 - GROUND_MAP.x0) / cw))
+    const j0 = Math.max(0, Math.floor((s.z0 - GROUND_MAP.z0) / ch))
+    const j1 = Math.min(H - 1, Math.ceil((s.z1 - GROUND_MAP.z0) / ch))
+    for (let j = j0; j <= j1; j++) {
+      const z = GROUND_MAP.z0 + (j + 0.5) * ch
+      for (let i = i0; i <= i1; i++) {
+        const x = GROUND_MAP.x0 + (i + 0.5) * cw
+        const d = s.sd(x, z)
+        if (d <= -SDF_R) continue
+        const k = j * W + i
+        if (d > sdf[k]) sdf[k] = d
+        // 样式：在内者胜在外者；同在内比优先级；都在外取最近（边缘像素抖动取样时有正确样式）。
+        const kk = d > 0 ? 1000 + s.prio * 10 + Math.min(d, SDF_R) : d
+        if (kk > key[k]) {
+          key[k] = kk
+          sty[k] = s.style
+        }
+      }
+    }
+  }
+  const shore = terrainCache().sdf
+  const data = new Uint8Array(n * 2)
+  for (let j = 0; j < H; j++) {
+    const z = GROUND_MAP.z0 + (j + 0.5) * ch
+    for (let i = 0; i < W; i++) {
+      const k = j * W + i
+      let d = sdf[k]
+      if (d > -SDF_R) d = Math.min(d, shoreAt(shore, GROUND_MAP.x0 + (i + 0.5) * cw, z) - SHORE_INSET)
+      data[k * 2] = Math.round(Math.min(1, Math.max(0, 0.5 + d / (2 * SDF_R))) * 255)
+      data[k * 2 + 1] = sty[k]
+    }
+  }
+  return { data, width: W, height: H }
+}
+
+// ── 高度场（墙脚 AO） ───────────────────────────────────────────────────
+
+export function buildHeightField(): { tex: THREE.DataTexture; lo: number; span: number } {
+  const { land } = terrainCache()
+  let lo = Infinity
+  let hi = -Infinity
+  for (let k = 0; k < land.length; k++) {
+    if (land[k] < lo) lo = land[k]
+    if (land[k] > hi) hi = land[k]
+  }
+  lo = Math.floor(lo)
+  const span = Math.max(1, Math.ceil(hi) - lo)
+  const data = new Uint8Array(land.length)
+  for (let k = 0; k < land.length; k++) data[k] = Math.round(((land[k] - lo) / span) * 255)
+  const tex = new THREE.DataTexture(data, GRID.nx, GRID.nz, THREE.RedFormat, THREE.UnsignedByteType)
+  tex.name = 'mld-height'
+  tex.unpackAlignment = 1
+  tex.minFilter = THREE.LinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = false
+  tex.wrapS = THREE.ClampToEdgeWrapping
+  tex.wrapT = THREE.ClampToEdgeWrapping
+  tex.needsUpdate = true
+  return { tex, lo, span }
+}
+
+/** 建高度场并挂到 ToonSet（yOffset = 园区根节点世界 y）；返回贴图供计账 / 释放。 */
+export function installHeightField(set: ToonSet, yOffset: number): THREE.DataTexture {
+  const { tex, lo, span } = buildHeightField()
+  const s = GRID.step
+  // 纹素中心 = 网格节点：矩形外扩半格。
+  set.setHeightField(tex, GRID.x0 - s / 2, GRID.z0 - s / 2, GRID.nx * s, GRID.nz * s, lo + yOffset, span)
+  return tex
+}
+
+// ── 地面着色器 ──────────────────────────────────────────────────────────
+
+/** PavingPattern → 着色器图案码：1 均色 + 细噪声 / 2 人字砖 / 3 乱形石板 / 4 条石·木栈道 / 5 沥青。 */
+const PAVE_CODE: Readonly<Record<PavingPattern, number>> = {
+  lawn: 1,
+  gravel: 1,
+  sand: 1,
+  // R1b-6a：海盗村鹅卵石 / 梦幻世界马赛克改走乱形石板图案（小单元 = 卵石 / 马赛克块），不再是均色
+  pebble: 3,
+  'rammed-earth': 1,
+  'fan-mosaic': 3,
+  'cobble-fan': 1,
+  herringbone: 2,
+  'crazy-paving': 3,
+  'running-bond': 4,
+  'flagstone-grid': 4,
+  bluestone: 4,
+  planks: 4,
+  asphalt: 5,
+}
+
+/**
+ * 每样式 4 个 vec4：(图案码, 单元米, 长宽比, 色带中心相位) / (c0, 色带周期) / (c1, 色带宽) / (c2, 色带乘子)。
+ * 色带周期 < 0 = 双向网格（相位 0，带色 = 点缀色 c2）。
+ */
+function styleVectors(): THREE.Vector4[] {
+  const out: THREE.Vector4[] = []
+  const g = MLD_PARK.gate
+  for (const [, s] of MLD_GROUND_STYLES) {
+    const [c0, c1, c2] = s.colors.map(hex => linearRgb(hex, s.lift))
+    const band = s.band
+    out.push(
+      new THREE.Vector4(PAVE_CODE[s.pattern], s.scaleM, s.aspect ?? 2, band && !band.grid ? g.x + 10 + band.widthM / 2 : 0),
+      new THREE.Vector4(c0[0], c0[1], c0[2], band ? (band.grid ? -band.periodM : band.periodM) : 0),
+      new THREE.Vector4(c1[0], c1[1], c1[2], band ? band.widthM : 0),
+      new THREE.Vector4(c2[0], c2[1], c2[2], band ? band.mul : 1),
+    )
+  }
+  return out
+}
+
+/** 南停车场车位线 / 东行箭头 / 落客港湾黄线（原 landscape.parkingMarks，地面 h = 0 平场；按锚点随 P 平移，尺寸不变）。 */
+function planMarks() {
+  const [ax, az] = P(182, 235.5)
+  const dx = ax - 182
+  const dz = az - 235.5
+  // 落客港湾黄线随站簇整体平移（门区钉死带内 P 恒等，平移量取 contract 站簇覆盖值）
+  const bdx = MLD_STOP_SHIFT.x
+  const bdz = MLD_STOP_SHIFT.z
+  return {
+    box: [
+      Math.min(170 + dx, 170 + bdx),
+      Math.min(220 + dz, 220 + bdz),
+      Math.max(270 + dx, 270 + bdx),
+      Math.max(252 + dz, 252 + bdz),
+    ],
+    lineHalf: 0.06,
+    stallsA: { x0: 182 + dx, n: 32, step: 2.6, z0: 222.5 + dz, z1: 232.5 + dz },
+    spineA: [182 + dx, 227.44 + dz, 266 + dx, 227.56 + dz],
+    stallsB: { x0: 182 + dx, n: 26, step: 2.6, z0: 238.5 + dz, z1: 243.5 + dz },
+    spineB: [182 + dx, 243.38 + dz, 250 + dx, 243.5 + dz],
+    arrows: { x0: 188 + dx, n: 4, step: 16, z: 235.5 + dz },
+    bay: [176 + bdx, 249.7 + bdz, 202 + bdx, 250.0 + bdz],
+  } as const
+}
+
+const f = glslFloat
+const v4 = (a: readonly number[]) => `vec4( ${a.map(f).join(', ')} )`
+
+/** 线性色按 Rec.709 亮度归一（乘亮度即得同明度目标色）。 */
+function lumaNormalized(hex: number): [number, number, number] {
+  const c = linearRgb(hex)
+  const l = Math.max(1e-4, 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2])
+  return [c[0] / l, c[1] / l, c[2] / l]
+}
+
+function buildGroundPars(): string {
+  const marks = planMarks()
+  return /* glsl */ `
+uniform sampler2D uMldGround;
+uniform vec4 uMldGroundXf;
+uniform vec4 uMldGS[ ${MLD_GROUND_STYLES.length * 4} ];
+#define MLD_GS_N ${MLD_GROUND_STYLES.length}
+#define MLD_SDF_R ${f(SDF_R)}
+#define MLD_LAWN_FREQ ${f(1 / MLD_LAWN.scaleM)}
+#define MLD_LAWN_LIGHT ${glslVec3(ratioRgb(MLD_LAWN.light, MLD_LAWN.base))}
+#define MLD_LAWN_DEEP ${glslVec3(ratioRgb(MLD_LAWN.deep, MLD_LAWN.base))}
+#define MLD_LAWN_LIGHT_AT ${f(MLD_LAWN.lightAt)}
+#define MLD_LAWN_DEEP_AT ${f(MLD_LAWN.deepAt)}
+#define MLD_LAWN_SOFT ${f(MLD_LAWN.soft)}
+#define MLD_LAWN_HUE ${glslVec3(lumaNormalized(MLD_LAWN.hue))}
+#define MLD_LAWN_REMAP ${f(MLD_LAWN.remap)}
+#define MLD_LAWN_LUMA ${f(MLD_LAWN.luma)}
+#define MLD_LAWN_NIGHT_DIM ${f(MLD_LAWN.nightDim)}
+#define MLD_LAWN_NIGHT_DESAT ${f(MLD_LAWN.nightDesat)}
+uniform float uMldNight;
+#define MLD_CURB ${glslColor(MLD_GROUND_EDGE.curb)}
+#define MLD_CURB_W ${f(MLD_GROUND_EDGE.curbWidthM)}
+#define MLD_EDGE_INK ${glslColor(MLD_SHADE.ink)}
+#define MLD_EDGE_INK_MIX ${f(MLD_GROUND_EDGE.inkMix)}
+#define MLD_GRASS_SHADE_M ${f(MLD_GROUND_EDGE.grassShadeM)}
+#define MLD_GRASS_SHADE ${f(MLD_GROUND_EDGE.grassShade)}
+#define MLD_MARK_WHITE ${glslColor(MLD_MARKING.white)}
+#define MLD_MARK_YELLOW ${glslColor(MLD_MARKING.yellow)}
+
+float mldBox( vec2 p, vec4 b, float aa ) {
+  vec2 lo = smoothstep( b.xy - aa, b.xy + aa, p );
+  vec2 hi = vec2( 1.0 ) - smoothstep( b.zw - aa, b.zw + aa, p );
+  return lo.x * lo.y * hi.x * hi.y;
+}
+
+vec3 mldMarks( vec2 p, vec3 col, float aa ) {
+  if ( p.x < ${f(marks.box[0])} || p.x > ${f(marks.box[2])} || p.y < ${f(marks.box[1])} || p.y > ${f(marks.box[3])} ) return col;
+  float lh = ${f(marks.lineHalf)};
+  float la = ${f(marks.stallsA.x0)} + clamp( floor( ( p.x - ${f(marks.stallsA.x0)} ) / ${f(marks.stallsA.step)} + 0.5 ), 0.0, ${f(marks.stallsA.n)} ) * ${f(marks.stallsA.step)};
+  float m = mldBox( p, vec4( la - lh, ${f(marks.stallsA.z0)}, la + lh, ${f(marks.stallsA.z1)} ), aa );
+  m = max( m, mldBox( p, ${v4(marks.spineA)}, aa ) );
+  float lb = ${f(marks.stallsB.x0)} + clamp( floor( ( p.x - ${f(marks.stallsB.x0)} ) / ${f(marks.stallsB.step)} + 0.5 ), 0.0, ${f(marks.stallsB.n)} ) * ${f(marks.stallsB.step)};
+  m = max( m, mldBox( p, vec4( lb - lh, ${f(marks.stallsB.z0)}, lb + lh, ${f(marks.stallsB.z1)} ), aa ) );
+  m = max( m, mldBox( p, ${v4(marks.spineB)}, aa ) );
+  float ax = ${f(marks.arrows.x0)} + clamp( floor( ( p.x - ${f(marks.arrows.x0)} ) / ${f(marks.arrows.step)} + 0.5 ), 0.0, ${f(marks.arrows.n)} ) * ${f(marks.arrows.step)};
+  float az = ${f(marks.arrows.z)};
+  m = max( m, mldBox( p, vec4( ax - 1.2, az - 0.17, ax + 1.2, az + 0.17 ), aa ) );
+  float tx = ( p.x - ax - 1.2 ) / 1.1;
+  float tz = abs( p.y - az ) - 0.55 * ( 1.0 - tx );
+  m = max( m, step( 0.0, tx ) * step( tx, 1.0 ) * ( 1.0 - smoothstep( - aa, aa, tz ) ) );
+  col = mix( col, MLD_MARK_WHITE, m );
+  return mix( col, MLD_MARK_YELLOW, mldBox( p, ${v4(marks.bay)}, aa ) );
+}
+
+vec3 mldPave( int sid, vec2 wp, float fwm ) {
+  int o = sid * 4;
+  vec4 P = uMldGS[ o ];
+  vec4 A = uMldGS[ o + 1 ];
+  vec4 B = uMldGS[ o + 2 ];
+  vec4 C = uMldGS[ o + 3 ];
+  int pat = int( P.x + 0.5 );
+  float s = max( P.y, 0.05 );
+  vec3 avg = A.rgb * 0.6 + B.rgb * 0.3 + C.rgb * 0.1;
+  float detail = 1.0 - smoothstep( 0.2 * s, 0.6 * s, fwm );
+  vec3 col = avg;
+  if ( pat == 2 ) {
+    // 人字砖：2 × 1 砖、45° 斜铺；(i − j) mod 4 判砖向与所属砖块
+    vec2 p = vec2( wp.x + wp.y, wp.y - wp.x ) * ( 0.70710678 / s );
+    vec2 ip = floor( p );
+    vec2 fp = p - ip;
+    float m4 = mod( ip.x - ip.y, 4.0 );
+    vec2 bl = fp;
+    vec2 bid = ip;
+    if ( m4 > 0.5 && m4 < 1.5 ) { bl = vec2( fp.x + 1.0, fp.y ); bid = ip - vec2( 1.0, 0.0 ); }
+    else if ( m4 > 1.5 && m4 < 2.5 ) { bl = vec2( fp.y + 1.0, fp.x ); bid = ip + vec2( 0.5, -0.5 ); }
+    else if ( m4 > 2.5 ) { bl = vec2( fp.y, fp.x ); bid = ip + vec2( 0.5, 0.5 ); }
+    float j = min( min( bl.x, 2.0 - bl.x ), min( bl.y, 1.0 - bl.y ) ) * s;
+    float joint = 1.0 - smoothstep( 0.012, 0.012 + fwm, j );
+    float h = mldH2( bid );
+    vec3 bc = h < 0.55 ? A.rgb : ( h < 0.88 ? B.rgb : C.rgb );
+    bc *= 0.93 + 0.14 * mldH2( bid + 7.31 );
+    col = mix( avg, mix( bc, avg * 0.72, joint ), detail );
+  } else if ( pat == 3 ) {
+    // 乱形石板：Voronoi F2 − F1 勾缝
+    vec2 p = wp / s;
+    vec2 ip = floor( p );
+    vec2 fp = p - ip;
+    float f1 = 8.0;
+    float f2 = 8.0;
+    vec2 id = ip;
+    for ( int y = -1; y <= 1; y ++ ) {
+      for ( int x = -1; x <= 1; x ++ ) {
+        vec2 g = vec2( float( x ), float( y ) );
+        vec2 r = g + 0.15 + 0.7 * mldH22( ip + g ) - fp;
+        float dd = dot( r, r );
+        if ( dd < f1 ) { f2 = f1; f1 = dd; id = ip + g; }
+        else if ( dd < f2 ) { f2 = dd; }
+      }
+    }
+    float e = ( sqrt( f2 ) - sqrt( f1 ) ) * 0.5 * s;
+    float joint = 1.0 - smoothstep( 0.02, 0.02 + fwm, e );
+    float h = mldH2( id + 3.17 );
+    vec3 sc = h < 0.5 ? A.rgb : ( h < 0.85 ? B.rgb : C.rgb );
+    sc *= 0.92 + 0.16 * mldH2( id + 9.73 );
+    col = mix( avg, mix( sc, avg * 0.7, joint ), detail );
+  } else if ( pat == 4 ) {
+    // 条石 / 木栈道：长 s × aspect、宽 s，逐行随机错缝
+    vec2 sz = vec2( s * max( P.z, 1.0 ), s );
+    vec2 c = wp / sz;
+    float row = floor( c.y );
+    c.x += mldH1( row * 1.37 + 0.71 );
+    vec2 e2 = ( 0.5 - abs( fract( c ) - 0.5 ) ) * sz;
+    float joint = 1.0 - smoothstep( 0.015, 0.015 + fwm, min( e2.x, e2.y ) );
+    vec2 bid = vec2( floor( c.x ), row );
+    float h = mldH2( bid );
+    vec3 sc = h < 0.55 ? A.rgb : ( h < 0.88 ? B.rgb : C.rgb );
+    sc *= 0.94 + 0.12 * mldH2( bid + 5.1 );
+    col = mix( avg, mix( sc, avg * 0.72, joint ), detail );
+  } else if ( pat == 5 ) {
+    // 沥青：大块深浅 + 细碎石点
+    float gn = mldNoise( wp * 3.1 ) * 0.5 + mldNoise( wp * 0.37 ) * 0.5;
+    col = mix( A.rgb, B.rgb, smoothstep( 0.35, 0.65, gn ) );
+    float sp = step( 0.9, mldH2( floor( wp * 7.0 ) ) ) * ( 1.0 - smoothstep( 0.04, 0.12, fwm ) );
+    col = mix( col, C.rgb, sp * 0.5 );
+  } else {
+    // 均色 + 细噪声（夯土 / 沙 / 鹅卵石 / 弹石先用；点缀色撒点）
+    float gn = mldNoise( wp * 0.45 ) * 0.65 + mldNoise( wp * 1.7 + 3.0 ) * 0.35;
+    col = mix( A.rgb, B.rgb, smoothstep( 0.32, 0.68, gn ) );
+    float sp = step( 0.92, mldH2( floor( wp * 6.0 ) + 0.5 ) ) * ( 1.0 - smoothstep( 0.05, 0.14, fwm ) );
+    col = mix( col, C.rgb, sp * 0.55 );
+  }
+  col *= 0.95 + 0.1 * mldNoise( wp * 0.13 + 11.0 );
+  if ( A.w > 0.0 ) {
+    // 跨路色带（正门广场红砖分隔带）：带中心 = P.w + k × 周期
+    float hp = 0.5 * A.w;
+    float c = abs( mod( wp.x - P.w + hp, A.w ) - hp );
+    float band = 1.0 - smoothstep( 0.5 * B.w - fwm, 0.5 * B.w + fwm, c );
+    col *= mix( 1.0, C.w, band );
+  } else if ( A.w < 0.0 ) {
+    // 双向条石网格（民俗广场深灰条石）：带色 = 点缀色；远处按覆盖率淡成均色防摩尔纹
+    float per = -A.w;
+    float hp = 0.5 * per;
+    float cx = abs( mod( wp.x + hp, per ) - hp );
+    float cz = abs( mod( wp.y + hp, per ) - hp );
+    float band = 1.0 - smoothstep( 0.5 * B.w - fwm, 0.5 * B.w + fwm, min( cx, cz ) );
+    band = mix( band, 2.0 * B.w / per, smoothstep( 0.5 * B.w, 2.0 * B.w, fwm ) );
+    vec3 strip = C.rgb * ( 0.92 + 0.16 * mldH2( floor( wp / per ) + 2.3 ) );
+    col = mix( col, strip, band );
+  }
+  return col;
+}
+`
+}
+
+const GROUND_ALBEDO = /* glsl */ `
+vec3 a = diffuseColor.rgb;
+vec2 wp = vMldW.xz;
+vec2 wfw = fwidth( wp );
+float fwm = max( max( wfw.x, wfw.y ), 1e-4 );
+// zone-id 图（顶层采样，先于任何分支）
+vec2 guv = ( wp - uMldGroundXf.xy ) * uMldGroundXf.zw;
+vec4 gm = texture( uMldGround, clamp( guv, vec2( 0.0 ), vec2( 1.0 ) ) );
+float inMap = step( 0.0, guv.x ) * step( guv.x, 1.0 ) * step( 0.0, guv.y ) * step( guv.y, 1.0 );
+float d = mix( - MLD_SDF_R, ( gm.r - 0.5 ) * 2.0 * MLD_SDF_R, inMap );
+float fd = max( fwidth( d ), 1e-3 );
+// 草坪色块（导览图式亮块 / 深块）+ 近处草纹
+float green = smoothstep( 0.015, 0.08, a.g - max( a.r, a.b ) );
+float farK = 1.0 - smoothstep( 5.0, 18.0, fwm );
+vec2 lp = wp * MLD_LAWN_FREQ;
+float ln = 0.62 * mldNoise( lp ) + 0.38 * mldNoise( lp * 2.3 + vec2( 7.1, 3.7 ) );
+vec3 lawnK = mix( MLD_LAWN_DEEP, vec3( 1.0 ), smoothstep( MLD_LAWN_DEEP_AT - MLD_LAWN_SOFT, MLD_LAWN_DEEP_AT + MLD_LAWN_SOFT, ln ) );
+lawnK = mix( lawnK, MLD_LAWN_LIGHT, smoothstep( MLD_LAWN_LIGHT_AT - MLD_LAWN_SOFT, MLD_LAWN_LIGHT_AT + MLD_LAWN_SOFT, ln ) );
+a *= mix( vec3( 1.0 ), lawnK, green * farK );
+// R3：草地统一柔黄绿 —— 绿区按亮度重映射到 MLD_LAWN_HUE（色块明暗差保留，山林 / 西岸不再荧光青绿）
+float lawnL = dot( a, vec3( 0.2126, 0.7152, 0.0722 ) );
+a = mix( a, MLD_LAWN_HUE * lawnL * MLD_LAWN_LUMA, green * MLD_LAWN_REMAP );
+// R3b：夜里草地随夜压暗 + 去饱和（旧版夜间草地比天空还亮，像自发光）；铺装在下面覆盖，不受影响
+float nightL = dot( a, vec3( 0.2126, 0.7152, 0.0722 ) );
+a = mix( a, vec3( nightL ), green * uMldNight * MLD_LAWN_NIGHT_DESAT );
+a *= 1.0 - uMldNight * MLD_LAWN_NIGHT_DIM * green;
+float grain = mldNoise( wp * 1.9 ) * 0.6 + mldNoise( wp * 5.3 + 2.0 ) * 0.4;
+a *= 1.0 + ( grain - 0.5 ) * 0.16 * green * ( 1.0 - smoothstep( 0.05, 0.25, fwm ) );
+// 铺装：样式按最近纹素 + 0.6 m 级抖动取（片区交界成马赛克过渡）
+ivec2 gsz = textureSize( uMldGround, 0 );
+vec2 tc = clamp( guv, vec2( 0.0 ), vec2( 1.0 ) ) * vec2( gsz ) + ( mldH22( floor( wp * 1.7 ) ) - 0.5 ) * 0.9;
+ivec2 ti = clamp( ivec2( floor( tc ) ), ivec2( 0 ), gsz - ivec2( 1 ) );
+int sid = int( texelFetch( uMldGround, ti, 0 ).g * 255.0 + 0.5 );
+sid = ( inMap > 0.5 && sid < MLD_GS_N ) ? sid : 0;
+float inside = smoothstep( - fd, fd, d );
+if ( sid > 0 && inside > 0.0 ) {
+  vec3 pave = mldPave( sid, wp, fwm );
+  pave = mix( pave, MLD_CURB, 1.0 - smoothstep( MLD_CURB_W - fd, MLD_CURB_W + fd, d ) );
+  a = mix( a, pave, inside );
+}
+// 路外草地压暗带
+a *= 1.0 - MLD_GRASS_SHADE * ( 1.0 - smoothstep( 0.0, MLD_GRASS_SHADE_M, - d ) ) * ( 1.0 - inside );
+a = mldMarks( wp, a, fwm * 0.75 );
+// 边缘墨线（远处按像素足迹淡出）
+float ink = ( 1.0 - smoothstep( 0.05, 0.05 + fd, abs( d ) ) ) * ( 1.0 - smoothstep( 0.35, 1.6, fwm ) );
+diffuseColor.rgb = mix( a, MLD_EDGE_INK, ink * MLD_EDGE_INK_MIX );
+`
+
+export interface GroundSurface {
+  readonly material: THREE.MeshLambertMaterial
+  readonly texture: THREE.DataTexture
+  /** 0 = 白天 … 1 = 夜（park.syncNight 每次换夜度时写）。 */
+  readonly night: { value: number }
+}
+
+/** 栅格化 zone-id 图并建地面材质（地形网格与远景地盘共用）。 */
+export function createGround(set: ToonSet): GroundSurface {
+  const { data, width, height } = rasterGround(set.tier)
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGFormat, THREE.UnsignedByteType)
+  texture.name = 'mld-ground-zone'
+  texture.minFilter = THREE.LinearMipmapLinearFilter
+  texture.magFilter = THREE.LinearFilter
+  texture.generateMipmaps = true
+  texture.anisotropy = 4
+  texture.wrapS = THREE.ClampToEdgeWrapping
+  texture.wrapT = THREE.ClampToEdgeWrapping
+  texture.needsUpdate = true
+  const night = { value: 0 }
+  const material = set.make({
+    key: 'ground',
+    fragmentPars: buildGroundPars(),
+    albedo: GROUND_ALBEDO,
+    uniforms: {
+      uMldGround: { value: texture },
+      uMldGroundXf: { value: new THREE.Vector4(GROUND_MAP.x0, GROUND_MAP.z0, 1 / GROUND_MAP.width, 1 / GROUND_MAP.depth) },
+      uMldGS: { value: styleVectors() },
+      uMldNight: night,
+    },
+  })
+  return { material, texture, night }
+}

@@ -1,812 +1,830 @@
+// @frame survey
 /**
- * 园区大地：以灵湖为中心的极坐标地形（湖岸线精确、湖底下沉、园外缓丘）、动态水面（多向波 + 菲涅尔天光 + 日光闪烁 + 岸线拍浪，
- * 走宿主共享大气雾）、亲水石驳岸与环湖步道、迎宾大道与各片区铺装、兴安喀斯特峰丛三圈、绿篱与林带、路灯。
+ * 地形与绿化：
+ * - 4 m 细网格（terrainCache 同一份高程，地面网格逐三角 = groundHeight，脚底零穿模），平坦区贪心合并大块；
+ * - 岸线按有向岸距 marching-triangles 切出陆地片 + 青灰条石驳岸立面（峡谷 / 林丘处为红褐层理 / 灰白灰岩崖壁）；
+ * - 48 m 粗网格外圈 + 远景地盘；喀斯特群峰剪影环见 base/skyline.ts（R2a）；
+ * - 地面 1 DC（style/ground.ts：区号图 + 程序铺装 + 草坪色斑）；地图外 S202 / 园路补简化条带；路灯；
+ *   实例化低多边形树（树冠顶亮底暗顶点渐变；林丘松林、南太棕榈、湖畔垂柳红枫、茶花谷）。
  */
 import * as THREE from 'three'
+import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SITES, type MldSite } from '../contract.ts'
+import { deckAt, insideObstacle, zoneAt } from '../collision.ts'
+import { Bucket, Kit } from '../kit.ts'
+import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
+import { P, PLAN } from './plan.ts'
+import { distToPolyline, insideRing, type XZ } from './survey.ts'
 import {
-  MLD_BOUNDARY,
-  MLD_BRIDGE,
-  MLD_LAKE,
-  MLD_PARK,
-  MLD_PIER,
-  MLD_ZONES,
-  lakeRadius,
-  lakeSignedDistance,
-  type MldObstacle,
-  type MldZoneId,
-} from '../contract.ts'
-import { insideBoundary, insideObstacle } from '../collision.ts'
-import { atmo, env } from '../../look/time'
-import { Bucket, Kit, T as M4, solidMaterial } from '../kit.ts'
-import type { ParkBuild, TreeKind, TreeSpot } from './build.ts'
-import { detailTexture, planarUv, seeded } from './build.ts'
+  COARSE, GRID, HILL, WALL_FOOT_Y,
+  canyonRock, coarseNodeHeight, groundHeight, hillHeight, inCanyon, mantuoluoSlope, noise2,
+  signedLand, smoothstep, surfaceAt, terrainCache, woodsAt,
+} from './terrain.ts'
+import { MLD_FOLIAGE, MLD_GROUND_STYLES, MLD_TERRAIN } from './style/palette.ts'
+import { ROAD_HALF, S202_HALF, createGround, insideGroundMap, installHeightField } from './style/ground.ts'
+import { buildSkyline } from './base/skyline.ts'
+import { inGateSight } from './lands/gate/spec.ts'
+import { linearRgb } from './style/toon.ts'
 
-const L = MLD_LAKE
-// 环向分段 192 → 144：120 m 湖岸弦高误差 ≈ 3 cm（防掉水走解析岸线，不受影响），地面 / 水面 / 驳岸环带省约 4.5k 三角。
-const ANG = 144
-const TAU = Math.PI * 2
+// ── 色板（全部来自 style/palette.ts；sRGB 十六进制，入顶点色前转线性） ──────────
 
-// ── 噪声 ────────────────────────────────────────────────────────────────
+const GRASS_A = MLD_TERRAIN.grassA
+const GRASS_B = MLD_TERRAIN.grassB
+const FOREST = MLD_TERRAIN.forest
+const TEA = MLD_TERRAIN.tea
+const ROCK_RED = MLD_TERRAIN.rockRed
+const ROCK_RED2 = MLD_TERRAIN.rockRed2
+const LIME = MLD_TERRAIN.lime
+const FIELD_A = MLD_TERRAIN.fieldA
+const FIELD_B = MLD_TERRAIN.fieldB
+const FIELD_C = MLD_TERRAIN.fieldC
+const STONE = MLD_TERRAIN.stone
+const STONE_WET = MLD_TERRAIN.stoneWet
+const COPING = MLD_TERRAIN.coping
+const RED_WET = MLD_TERRAIN.redWet
+const LIME_WET = MLD_TERRAIN.limeWet
 
-function hash2(x: number, z: number): number {
-  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453
-  return s - Math.floor(s)
+const _c = new THREE.Color()
+type RGB = [number, number, number]
+function rgb(hex: number): RGB {
+  _c.setHex(hex)
+  return [_c.r, _c.g, _c.b]
+}
+function mix(a: RGB, b: RGB, t: number): RGB {
+  const u = Math.min(1, Math.max(0, t))
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]
+}
+const C = {
+  grassA: rgb(GRASS_A), grassB: rgb(GRASS_B), forest: rgb(FOREST), tea: rgb(TEA),
+  rockRed: rgb(ROCK_RED), rockRed2: rgb(ROCK_RED2), lime: rgb(LIME),
+  fieldA: rgb(FIELD_A), fieldB: rgb(FIELD_B), fieldC: rgb(FIELD_C),
+  stone: rgb(STONE), stoneWet: rgb(STONE_WET), coping: rgb(COPING), redWet: rgb(RED_WET), limeWet: rgb(LIME_WET),
 }
 
-export function noise2(x: number, z: number): number {
-  const ix = Math.floor(x)
-  const iz = Math.floor(z)
-  const fx = x - ix
-  const fz = z - iz
-  const ux = fx * fx * (3 - 2 * fx)
-  const uz = fz * fz * (3 - 2 * fz)
-  const a = hash2(ix, iz)
-  const b = hash2(ix + 1, iz)
-  const c = hash2(ix, iz + 1)
-  const d = hash2(ix + 1, iz + 1)
-  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz
+/** 地表顶点色。s：0 水（陆地延拓）/ 1 园区 / 2 园外。 */
+function groundColor(x: number, z: number, h: number, slope: number, s: number): RGB {
+  const n1 = noise2(x * 0.045 + 1.7, z * 0.045 - 3.1)
+  let c: RGB
+  if (s === 2) {
+    const f = noise2(Math.floor(x / 36) * 1.37 + 0.3, Math.floor(z / 28) * 1.91 - 0.7)
+    c = f < 0.36 ? C.fieldA : f < 0.68 ? C.fieldC : C.fieldB
+    c = mix(c, C.grassB, n1 * 0.35)
+  } else {
+    c = mix(C.grassA, C.grassB, n1)
+    const hh = hillHeight(x, z)
+    if (hh > 0.5) c = mix(c, C.forest, smoothstep(0.5, 4, hh))
+    const cr = canyonRock(x, z)
+    if (cr > 1.2) c = mix(c, Math.floor(h / 1.7) % 2 ? C.rockRed : C.rockRed2, smoothstep(1.2, 4, cr))
+    if (mantuoluoSlope(x, z) > 1) c = mix(c, C.tea, 0.55)
+  }
+  if (slope > 0.75) c = mix(c, inCanyon(x, z) ? C.rockRed2 : C.lime, smoothstep(0.75, 1.4, slope) * 0.85)
+  return c
 }
 
-function polarPoint(theta: number, d: number): [number, number] {
-  const r = Math.max(0, lakeRadius(theta) + d)
-  return [L.cx + Math.cos(theta) * r, L.cz + Math.sin(theta) * r]
+// ── 顶点流 ──────────────────────────────────────────────────────────────
+
+class Stream {
+  readonly p: number[] = []
+  readonly n: number[] = []
+  readonly c: number[] = []
+  vert(x: number, y: number, z: number, nx: number, ny: number, nz: number, col: RGB): void {
+    this.p.push(x, y, z)
+    this.n.push(nx, ny, nz)
+    this.c.push(col[0], col[1], col[2])
+  }
+  /** 平面三角（自动按期望朝向调整绕序，法线取面法线）。 */
+  flatTri(a: number[], b: number[], c: number[], want: RGB, ca: RGB, cb: RGB, cc: RGB): void {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+    let nx = uy * vz - uz * vy
+    let ny = uz * vx - ux * vz
+    let nz = ux * vy - uy * vx
+    const len = Math.hypot(nx, ny, nz)
+    if (len < 1e-9) return
+    nx /= len
+    ny /= len
+    nz /= len
+    if (nx * want[0] + ny * want[1] + nz * want[2] < 0) {
+      this.vert(a[0], a[1], a[2], -nx, -ny, -nz, ca)
+      this.vert(c[0], c[1], c[2], -nx, -ny, -nz, cc)
+      this.vert(b[0], b[1], b[2], -nx, -ny, -nz, cb)
+    } else {
+      this.vert(a[0], a[1], a[2], nx, ny, nz, ca)
+      this.vert(b[0], b[1], b[2], nx, ny, nz, cb)
+      this.vert(c[0], c[1], c[2], nx, ny, nz, cc)
+    }
+  }
+  geometry(): THREE.BufferGeometry | null {
+    if (!this.p.length) return null
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3))
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3))
+    g.computeBoundingSphere()
+    g.computeBoundingBox()
+    return g
+  }
 }
 
-function boundaryE(x: number, z: number): number {
-  const b = MLD_BOUNDARY
-  const u = (x - b.cx) / b.rx
-  const v = (z - b.cz) / b.rz
-  return u * u + v * v
+interface TV {
+  x: number
+  z: number
+  y: number
+  s: number
+  c: RGB
+  n: RGB
 }
 
-const smooth = (a: number, b: number, t: number) => {
-  const c = Math.min(1, Math.max(0, (t - a) / (b - a)))
-  return c * c * (3 - 2 * c)
+function lerpTV(a: TV, b: TV, t: number): TV {
+  return {
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    y: a.y + (b.y - a.y) * t,
+    s: 0,
+    c: mix(a.c, b.c, t),
+    n: mix(a.n, b.n, t),
+  }
 }
 
-const col = new THREE.Color()
-const col2 = new THREE.Color()
+// ── 细网格地形 + 驳岸 ────────────────────────────────────────────────────
 
-// ── 地形 ────────────────────────────────────────────────────────────────
+const MERGE_MAX = 8
 
-// 湖底整片压在不透明水面之下（只有岸线附近的坡度影响水岸交线），6 → 4 环；
-// 园内地面是平的（只有顶点色噪声），去掉 1.5 / 7 / 14 / 24 m 四环（岸边都被铺装盖住），共省约 1.7k 三角。
-const UNDER = [
-  [0, -2.6],
-  [0.75, -2.15],
-  [0.965, -1.05],
-  [0.992, -0.72],
-] as const
-const OUTER = [0, 4, 10, 18, 32, 42, 55, 70, 90, 115, 145, 180, 220, 270, 330, 400, 500, 640, 820, 1050, 1350, 1750]
+function buildFineTerrain(ground: Stream, walls: Stream): void {
+  const { land, sdf, surf } = terrainCache()
+  const { x0, z0, step, nx, nz } = GRID
+  const cnx = nx - 1
+  const cnz = nz - 1
 
-function outerHeight(x: number, z: number): number {
-  const e = boundaryE(x, z)
-  if (e < 1.3) return 0
-  const n = noise2(x * 0.012, z * 0.012) * 0.7 + noise2(x * 0.035, z * 0.035) * 0.3
-  return smooth(1.3, 5, e) * (3 + n * 9)
-}
+  const nodeN: RGB[] = new Array(nx * nz)
+  const nodeC: RGB[] = new Array(nx * nz)
+  for (let j = 0; j < nz; j++) {
+    for (let i = 0; i < nx; i++) {
+      const k = j * nx + i
+      const hl = land[j * nx + Math.max(0, i - 1)]
+      const hr = land[j * nx + Math.min(nx - 1, i + 1)]
+      const hu = land[Math.max(0, j - 1) * nx + i]
+      const hd = land[Math.min(nz - 1, j + 1) * nx + i]
+      const dx = (hr - hl) / (step * (i > 0 && i < nx - 1 ? 2 : 1))
+      const dz = (hd - hu) / (step * (j > 0 && j < nz - 1 ? 2 : 1))
+      const len = Math.hypot(dx, 1, dz)
+      nodeN[k] = [-dx / len, 1 / len, -dz / len]
+      nodeC[k] = groundColor(x0 + i * step, z0 + j * step, land[k], Math.hypot(dx, dz), surf[k])
+    }
+  }
+  const tv = (i: number, j: number): TV => {
+    const k = j * nx + i
+    return { x: x0 + i * step, z: z0 + j * step, y: land[k], s: sdf[k], c: nodeC[k], n: nodeN[k] }
+  }
+  const emit = (v: TV) => ground.vert(v.x, v.y, v.z, v.n[0], v.n[1], v.n[2], v.c)
 
-function buildGround(b: ParkBuild): void {
-  const rings = UNDER.length + OUTER.length
-  const pos = new Float32Array((ANG + 1) * rings * 3)
-  const cols = new Float32Array((ANG + 1) * rings * 3)
-  let o = 0
-  for (let ri = 0; ri < rings; ri++) {
-    for (let i = 0; i <= ANG; i++) {
-      const th = (i / ANG) * TAU
-      const R = lakeRadius(th)
-      let x: number
-      let z: number
-      let y: number
-      if (ri < UNDER.length) {
-        const [f, h] = UNDER[ri]
-        x = L.cx + Math.cos(th) * R * f
-        z = L.cz + Math.sin(th) * R * f
-        y = h
-        col.setHex(0x26332c).lerp(col2.setHex(0x5a6248), f * f)
-      } else {
-        const d = OUTER[ri - UNDER.length]
-        ;[x, z] = polarPoint(th, d)
-        y = d < 1 ? 0.02 : outerHeight(x, z)
-        const n = noise2(x * 0.06, z * 0.06)
-        const m = noise2(x * 0.011 + 5, z * 0.011 - 3)
-        col.setHex(0x6a9049).lerp(col2.setHex(0x8b9c55), m * 0.55).multiplyScalar(0.9 + n * 0.2)
-        const e = boundaryE(x, z)
-        if (e > 1.1) col.lerp(col2.setHex(0x587846), smooth(1.1, 2.2, e) * 0.7)
-        if (d < 1) col.setHex(0x7a7c6c)
+  // 全陆地格（四角 sdf > 0）可合并。
+  const full = new Uint8Array(cnx * cnz)
+  for (let j = 0; j < cnz; j++) {
+    for (let i = 0; i < cnx; i++) {
+      const k = j * nx + i
+      full[j * cnx + i] = sdf[k] > 0 && sdf[k + 1] > 0 && sdf[k + nx] > 0 && sdf[k + nx + 1] > 0 ? 1 : 0
+    }
+  }
+  const used = new Uint8Array(cnx * cnz)
+  const free = (i: number, j: number) => full[j * cnx + i] === 1 && used[j * cnx + i] === 0
+  const planar = (i: number, j: number, w: number, h: number): boolean => {
+    const A = land[j * nx + i]
+    const B = land[j * nx + i + w]
+    const Cc = land[(j + h) * nx + i]
+    const D = land[(j + h) * nx + i + w]
+    let tol = 0.08
+    for (let jj = j; jj <= j + h; jj++) {
+      for (let ii = i; ii <= i + w; ii++) {
+        const k = jj * nx + ii
+        if (surf[k] !== 2) tol = 0.02
+        const fx = (ii - i) / w
+        const fz = (jj - j) / h
+        const e = fx + fz <= 1 ? A + (B - A) * fx + (Cc - A) * fz : D + (Cc - D) * (1 - fx) + (B - D) * (1 - fz)
+        if (Math.abs(land[k] - e) > tol) return false
       }
-      pos[o * 3] = x
-      pos[o * 3 + 1] = y
-      pos[o * 3 + 2] = z
-      cols[o * 3] = col.r
-      cols[o * 3 + 1] = col.g
-      cols[o * 3 + 2] = col.b
-      o++
     }
+    return true
   }
-  const index: number[] = []
-  for (let ri = 0; ri < rings - 1; ri++) {
-    for (let i = 0; i < ANG; i++) {
-      const a = ri * (ANG + 1) + i
-      const c = (ri + 1) * (ANG + 1) + i
-      // θ 增大 = 俯视顺时针（x→z），(内θ, 内θ+1, 外θ) 的法线朝 +y。
-      index.push(a, a + 1, c, a + 1, c + 1, c)
-    }
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  g.setAttribute('color', new THREE.BufferAttribute(cols, 3))
-  g.setIndex(index)
-  g.computeVertexNormals()
-  // 草地细节：128² 线性灰度贴图乘在顶点色上（4 m 一周期），近看有草丛颗粒，远处 mip 平均成原色。
-  planarUv(g, 4)
-  const grass = detailTexture(128, drawGrass)
-  b.textures.push(grass)
-  const mat = solidMaterial({ roughness: 0.96 })
-  mat.map = grass
-  b.addMesh(g, mat, { name: 'mld-ground' })
-}
 
-/** 草地颗粒：近白底 + 随机短草叶笔触 + 少量暗斑（灰值 214–255、均值 ≈ 0.96，远处整体亮度基本不变；四边环绕无缝）。 */
-function drawGrass(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.fillStyle = 'rgb(252,252,252)'
-  ctx.fillRect(0, 0, w, h)
-  const rnd = seeded(5150)
-  for (let i = 0; i < 26; i++) {
-    const v = 228 + Math.floor(rnd() * 17)
-    ctx.fillStyle = `rgb(${v},${v},${v})`
-    const x = rnd() * w
-    const y = rnd() * h
-    const r = 4 + rnd() * 9
-    const rot = rnd() * Math.PI
-    for (const ox of [-w, 0, w]) {
-      for (const oy of [-h, 0, h]) {
-        ctx.beginPath()
-        ctx.ellipse(x + ox, y + oy, r, r * 0.7, rot, 0, TAU)
-        ctx.fill()
+  for (let j = 0; j < cnz; j++) {
+    for (let i = 0; i < cnx; i++) {
+      if (!free(i, j)) continue
+      let w = 1
+      while (w < MERGE_MAX && i + w < cnx && free(i + w, j) && planar(i, j, w + 1, 1)) w++
+      let h = 1
+      grow: while (h < MERGE_MAX && j + h < cnz) {
+        for (let ii = i; ii < i + w; ii++) if (!free(ii, j + h)) break grow
+        if (!planar(i, j, w, h + 1)) break
+        h++
       }
+      for (let jj = j; jj < j + h; jj++) for (let ii = i; ii < i + w; ii++) used[jj * cnx + ii] = 1
+      const a = tv(i, j)
+      const b = tv(i + w, j)
+      const c = tv(i, j + h)
+      const d = tv(i + w, j + h)
+      for (const v of [a, c, b, b, c, d]) emit(v)
     }
   }
-  ctx.lineWidth = 1
-  for (let i = 0; i < 520; i++) {
-    const v = rnd() < 0.5 ? 214 + Math.floor(rnd() * 23) : 255
-    ctx.strokeStyle = `rgb(${v},${v},${v})`
-    const x = rnd() * w
-    const y = rnd() * h
-    const a = -Math.PI / 2 + (rnd() - 0.5) * 1.1
-    const len = 2 + rnd() * 3.5
-    const dx = Math.cos(a) * len
-    const dy = Math.sin(a) * len
-    for (const ox of [-w, 0, w]) {
-      for (const oy of [-h, 0, h]) {
-        ctx.beginPath()
-        ctx.moveTo(x + ox, y + oy)
-        ctx.lineTo(x + ox + dx, y + oy + dy)
-        ctx.stroke()
+
+  // 岸线格：逐三角按 sdf 裁出陆地片，交线拉驳岸立面。
+  const UP: RGB = [0, 1, 0]
+  for (let j = 0; j < cnz; j++) {
+    for (let i = 0; i < cnx; i++) {
+      if (full[j * cnx + i]) continue
+      const a = tv(i, j)
+      const b = tv(i + 1, j)
+      const c = tv(i, j + 1)
+      const d = tv(i + 1, j + 1)
+      for (const tri of [[a, c, b], [b, c, d]]) {
+        if (tri[0].s <= 0 && tri[1].s <= 0 && tri[2].s <= 0) continue
+        const poly: TV[] = []
+        const cut: TV[] = []
+        for (let e = 0; e < 3; e++) {
+          const p = tri[e]
+          const q = tri[(e + 1) % 3]
+          if (p.s > 0) poly.push(p)
+          if (p.s > 0 !== q.s > 0) {
+            const x = lerpTV(p, q, p.s / (p.s - q.s))
+            poly.push(x)
+            cut.push(x)
+          }
+        }
+        for (let e = 1; e + 1 < poly.length; e++) {
+          emit(poly[0])
+          emit(poly[e])
+          emit(poly[e + 1])
+        }
+        if (cut.length === 2) {
+          const wet = tri.filter(v => v.s <= 0)
+          let wx = 0
+          let wz = 0
+          for (const v of wet) {
+            wx += v.x / wet.length
+            wz += v.z / wet.length
+          }
+          shoreWall(walls, cut[0], cut[1], wx, wz, UP)
+        }
       }
     }
   }
 }
 
-/** 极坐标环带几何（d0..d1，顶面 y；可带内外立面）。 */
-export function ringBand(d0: number, d1: number, yTop: number, yBottom: number | null, seg = ANG, from = 0, to = TAU): THREE.BufferGeometry {
-  const pos: number[] = []
-  const idx: number[] = []
-  const push = (x: number, y: number, z: number) => {
-    pos.push(x, y, z)
-    return pos.length / 3 - 1
+/** 驳岸 / 崖壁立面（+ 低岸压顶条石）。 */
+function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB): void {
+  const ex = q.x - p.x
+  const ez = q.z - p.z
+  const len = Math.hypot(ex, ez)
+  if (len < 0.05) return
+  let nx = -ez / len
+  let nz = ex / len
+  const mx = (p.x + q.x) / 2
+  const mz = (p.z + q.z) / 2
+  if (nx * (wx - mx) + nz * (wz - mz) < 0) {
+    nx = -nx
+    nz = -nz
   }
-  const rows: number[][] = []
-  for (let i = 0; i <= seg; i++) {
-    const th = from + ((to - from) * i) / seg
-    const [x0, z0] = polarPoint(th, d0)
-    const [x1, z1] = polarPoint(th, d1)
-    const row = [push(x0, yTop, z0), push(x1, yTop, z1)]
-    if (yBottom !== null) row.push(push(x0, yBottom, z0), push(x1, yBottom, z1), push(x0, yTop, z0), push(x1, yTop, z1))
-    rows.push(row)
+  const want: RGB = [nx, 0, nz]
+  const top = Math.max(p.y, q.y)
+  const canyon = inCanyon(mx, mz)
+  const low = top < 2.2 && !canyon
+  const colTop = low ? C.stone : canyon ? (Math.floor(top / 1.7) % 2 ? C.rockRed : C.rockRed2) : C.lime
+  const colBot = low ? C.stoneWet : canyon ? C.redWet : C.limeWet
+  const pt = [p.x, p.y, p.z]
+  const qt = [q.x, q.y, q.z]
+  const pb = [p.x, WALL_FOOT_Y, p.z]
+  const qb = [q.x, WALL_FOOT_Y, q.z]
+  walls.flatTri(pt, pb, qt, want, colTop, colBot, colTop)
+  walls.flatTri(qt, pb, qb, want, colTop, colBot, colBot)
+  if (low) {
+    const w = 0.55
+    const pi = [p.x - nx * w, Math.max(p.y, groundHeight(p.x - nx * w, p.z - nz * w)) + 0.035, p.z - nz * w]
+    const qi = [q.x - nx * w, Math.max(q.y, groundHeight(q.x - nx * w, q.z - nz * w)) + 0.035, q.z - nz * w]
+    const po = [p.x + nx * 0.06, p.y + 0.035, p.z + nz * 0.06]
+    const qo = [q.x + nx * 0.06, q.y + 0.035, q.z + nz * 0.06]
+    walls.flatTri(po, qo, pi, up, C.coping, C.coping, C.coping)
+    walls.flatTri(qo, qi, pi, up, C.coping, C.coping, C.coping)
+    // 压顶外沿立面
+    const pd = [po[0], p.y - 0.12, po[2]]
+    const qd = [qo[0], q.y - 0.12, qo[2]]
+    walls.flatTri(po, pd, qo, want, C.coping, C.stone, C.coping)
+    walls.flatTri(qo, pd, qd, want, C.coping, C.stone, C.stone)
   }
-  for (let i = 0; i < seg; i++) {
-    const a = rows[i]
-    const c = rows[i + 1]
-    // 顶面：(内θ, 内θ+1, 外θ) 法线朝 +y（同地形绕序）
-    idx.push(a[0], c[0], a[1], a[1], c[0], c[1])
-    if (yBottom !== null) {
-      // 内立面（朝湖心）与外立面
-      idx.push(a[2], c[2], a[4], a[4], c[2], c[4])
-      idx.push(a[3], a[5], c[3], c[3], a[5], c[5])
+}
+
+// ── 粗网格外圈 + 远景地盘 ─────────────────────────────────────────────────
+
+const COARSE_PAD = 18
+
+function buildCoarseRing(ground: Stream): THREE.Vector2 {
+  const S = COARSE.step
+  const fi = Math.round((GRID.nx - 1) * GRID.step / S)
+  const fj = Math.round((GRID.nz - 1) * GRID.step / S)
+  const i0 = -COARSE_PAD
+  const i1 = fi + COARSE_PAD
+  const j0 = -COARSE_PAD
+  const j1 = fj + COARSE_PAD
+  const node = (i: number, j: number): TV => {
+    const x = GRID.x0 + i * S
+    const z = GRID.z0 + j * S
+    const edge = Math.min(i - i0, i1 - i, j - j0, j1 - j)
+    const h = coarseNodeHeight(x, z) * smoothstep(0, 5, edge)
+    const s = surfaceAt(x, z)
+    return { x, z, y: h, s: s === 'water' ? -1 : 1, c: groundColor(x, z, h, 0, 2), n: [0, 1, 0] }
+  }
+  const grid: TV[][] = []
+  for (let j = j0; j <= j1; j++) {
+    const row: TV[] = []
+    for (let i = i0; i <= i1; i++) row.push(node(i, j))
+    grid.push(row)
+  }
+  const at = (i: number, j: number) => grid[j - j0][i - i0]
+  for (let j = j0; j < j1; j++) {
+    for (let i = i0; i < i1; i++) {
+      if (i >= 0 && i < fi && j >= 0 && j < fj) continue
+      const a = at(i, j)
+      const b = at(i + 1, j)
+      const c = at(i, j + 1)
+      const d = at(i + 1, j + 1)
+      if (a.s < 0 && b.s < 0 && c.s < 0 && d.s < 0) continue
+      for (const t of [[a, c, b], [b, c, d]]) {
+        const [p, q, r] = t
+        ground.flatTri([p.x, p.y, p.z], [q.x, q.y, q.z], [r.x, r.y, r.z], [0, 1, 0], p.c, q.c, r.c)
+      }
     }
   }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setIndex(idx)
-  g.computeVertexNormals()
+  return new THREE.Vector2(GRID.x0 + (fi * S) / 2, GRID.z0 + (fj * S) / 2)
+}
+
+function buildFarDisc(center: THREE.Vector2): THREE.BufferGeometry {
+  const g = new THREE.RingGeometry(1100, 7000, 48, 2).rotateX(-Math.PI / 2)
+  g.translate(center.x, -0.3, center.y)
+  const far = rgb(MLD_TERRAIN.far)
+  const n = g.attributes.position.count
+  const col = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) {
+    col[i * 3] = far[0]
+    col[i * 3 + 1] = far[1]
+    col[i * 3 + 2] = far[2]
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3))
   return g
 }
 
-// ── 水面 ────────────────────────────────────────────────────────────────
+// ── 园路（地面铺装在 style/ground.ts 着色器里画；这里只留距离查询 + 地图外条带） ─────────
 
-export interface WaterHandle {
-  material: THREE.ShaderMaterial
-  update(night: number): void
+export const PARK_ROADS: readonly (readonly XZ[])[] = PLAN.internalRoads
+
+/** 到最近园路中线的距离（cap 内）。 */
+export function roadDistance(x: number, z: number, cap = 12): number {
+  let d = cap
+  for (const l of PARK_ROADS) {
+    d = Math.min(d, distToPolyline(l, x, z, d))
+    if (d <= 0.01) break
+  }
+  return d
 }
 
-function buildWater(b: ParkBuild): WaterHandle {
-  // 水面是常高平面，岸距 aShore 沿径向线性、雾深 / 世界坐标都按透视正确插值，环带只为逼近岸线形状：9 → 5 带（省 1.15k 三角）。
-  const F = [0, 0.55, 0.85, 0.96, 1.0, 1.025]
-  const pos: number[] = []
-  const shore: number[] = []
-  for (const f of F) {
-    for (let i = 0; i <= ANG; i++) {
-      const th = (i / ANG) * TAU
-      const R = lakeRadius(th)
-      pos.push(L.cx + Math.cos(th) * R * f, L.waterY, L.cz + Math.sin(th) * R * f)
-      shore.push(Math.max(0, (1 - f) * R))
+function ribbon(s: Stream, line: readonly XZ[], half: number, col: RGB, lift: number, onLand: (x: number, z: number) => boolean, step = 3): void {
+  const pts: [number, number][] = []
+  for (let i = 0; i + 1 < line.length; i++) {
+    const [ax, az] = line[i]
+    const [bx, bz] = line[i + 1]
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step))
+    for (let k = 0; k < n; k++) pts.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n])
+  }
+  const last = line[line.length - 1]
+  pts.push([last[0], last[1]])
+  const up: RGB = [0, 1, 0]
+  let prev: number[][] | null = null
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[Math.max(0, i - 1)]
+    const q = pts[Math.min(pts.length - 1, i + 1)]
+    const tx = q[0] - p[0]
+    const tz = q[1] - p[1]
+    const tl = Math.hypot(tx, tz) || 1
+    const nx = -tz / tl
+    const nz = tx / tl
+    const [x, z] = pts[i]
+    const ok = onLand(x, z)
+    if (!ok) {
+      prev = null
+      continue
     }
-  }
-  const idx: number[] = []
-  for (let r = 0; r < F.length - 1; r++) {
-    for (let i = 0; i < ANG; i++) {
-      const a = r * (ANG + 1) + i
-      const c = (r + 1) * (ANG + 1) + i
-      idx.push(a, a + 1, c, a + 1, c + 1, c)
+    // 地图外简化截面：只取两缘两点（每截 2 tris）；中线 / 半弦凸起量补到两缘，统一 +lift 压住粗网格折线。
+    const g = (t: number) => groundHeight(x + nx * half * t, z + nz * half * t)
+    const gL = g(1)
+    const gR = g(-1)
+    const mid = (gL + gR) / 2
+    const bump = Math.max(0, g(0) - mid, g(0.5) - (gL + mid) / 2, g(-0.5) - (gR + mid) / 2)
+    const cur = [
+      [x + nx * half, gL + bump + lift, z + nz * half],
+      [x - nx * half, gR + bump + lift, z - nz * half],
+    ]
+    if (prev && Math.abs(cur[0][1] - prev[0][1]) < 3 && Math.abs(cur[1][1] - prev[1][1]) < 3) {
+      s.flatTri(prev[0], prev[1], cur[0], up, col, col, col)
+      s.flatTri(prev[1], cur[1], cur[0], up, col, col, col)
     }
-  }
-  const g = new THREE.BufferGeometry()
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
-  g.setAttribute('aShore', new THREE.Float32BufferAttribute(shore, 1))
-  g.setIndex(idx)
-  g.computeBoundingSphere()
-
-  const uniforms: Record<string, THREE.IUniform> = {
-    ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-    ...atmo,
-    uTime: atmo.uTime,
-    uSun: atmo.uSun,
-    uSunColor: atmo.uSunColor,
-    uDeep: { value: new THREE.Color(0x1c3a3a) },
-    uShallow: { value: new THREE.Color(0x3f6f62) },
-    uSkyLo: { value: new THREE.Color() },
-    uSkyHi: { value: new THREE.Color() },
-    uGlowA: { value: new THREE.Color(0xff6a9a) },
-    uGlowB: { value: new THREE.Color(0xffc070) },
-    uLit: { value: 0 },
-  }
-  const material = new THREE.ShaderMaterial({
-    fog: true,
-    uniforms,
-    vertexShader: /* glsl */ `
-      attribute float aShore;
-      varying vec3 vWorld;
-      varying float vShore;
-      #include <fog_pars_vertex>
-      void main() {
-        vec3 transformed = position;
-        vec4 wp = modelMatrix * vec4(transformed, 1.0);
-        vWorld = wp.xyz;
-        vShore = aShore;
-        vec4 mvPosition = viewMatrix * wp;
-        gl_Position = projectionMatrix * mvPosition;
-        #include <fog_vertex>
-      }`,
-    fragmentShader: /* glsl */ `
-      uniform float uTime, uLit;
-      uniform vec3 uSun, uSunColor, uDeep, uShallow, uSkyLo, uSkyHi, uGlowA, uGlowB;
-      varying vec3 vWorld;
-      varying float vShore;
-      #include <fog_pars_fragment>
-      vec2 wave(vec2 p, vec2 d, float f, float a, float s) {
-        return d * cos(dot(p, d) * f + uTime * s) * f * a;
-      }
-      void main() {
-        vec2 p = vWorld.xz;
-        vec2 g = wave(p, normalize(vec2(1.0, 0.3)), 0.32, 0.06, 1.05)
-               + wave(p, normalize(vec2(-0.4, 1.0)), 0.57, 0.035, 1.55)
-               + wave(p, normalize(vec2(0.7, -0.8)), 1.31, 0.014, 2.3)
-               + wave(p, normalize(vec2(-0.9, -0.25)), 2.9, 0.0065, 3.2)
-               + wave(p, normalize(vec2(0.2, 0.95)), 5.3, 0.0028, 4.1);
-        vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
-        vec3 V = normalize(cameraPosition - vWorld);
-        float ndv = max(dot(N, V), 0.0);
-        float fres = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
-        vec3 R = reflect(-V, N);
-        vec3 sky = mix(uSkyLo, uSkyHi, pow(clamp(R.y, 0.0, 1.0), 0.55));
-        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 16.0, vShore));
-        vec3 c = mix(body, sky, clamp(fres * 1.1, 0.0, 1.0));
-        float spec = pow(max(dot(R, normalize(uSun)), 0.0), 420.0);
-        c += uSunColor * spec * 1.8;
-        float lap = smoothstep(1.6, 0.0, vShore) * (0.55 + 0.45 * sin(vShore * 7.0 - uTime * 1.7));
-        c = mix(c, vec3(0.84, 0.87, 0.83), lap * 0.3 * (1.0 - uLit * 0.75));
-        float wob = 0.6 + 0.4 * sin(p.x * 0.045 + uTime * 0.25) * sin(p.y * 0.06 - uTime * 0.18);
-        c += uLit * (uGlowA * 0.045 * wob + uGlowB * 0.03 * (1.0 - wob));
-        gl_FragColor = vec4(c, 1.0);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment>
-        #include <fog_fragment>
-      }`,
-  })
-  b.addMesh(g, material, { name: 'mld-water' })
-  const deep = new THREE.Color()
-  return {
-    material,
-    update(night: number) {
-      uniforms.uLit.value = night
-      ;(uniforms.uSkyLo.value as THREE.Color).copy(env.horizon)
-      ;(uniforms.uSkyHi.value as THREE.Color).copy(env.zenith)
-      deep.copy(env.water).multiplyScalar(0.55)
-      ;(uniforms.uDeep.value as THREE.Color).copy(deep).lerp(col.setHex(0x0f2430), night * 0.6)
-      ;(uniforms.uShallow.value as THREE.Color).copy(env.water).lerp(col.setHex(0x3f6f62), 0.45).lerp(col.setHex(0x16303a), night * 0.7)
-    },
+    prev = cur
   }
 }
 
-// ── 铺装 ────────────────────────────────────────────────────────────────
-
-export interface Plaza {
-  x: number
-  z: number
-  r: number
+/** 地面样式表主色（与 ground.ts 同口径：sRGB 向白提亮 lift 后转线性）。 */
+function styleRgb(key: string, fallback: number): RGB {
+  const st = MLD_GROUND_STYLES.find(([k]) => k === key)?.[1]
+  const [r, g, bl] = linearRgb(st ? st.colors[0] : fallback, st ? st.lift : 0)
+  return [r, g, bl]
 }
 
-/** 片区小广场（与环湖步道之间有一条辐射步道）。 */
-export const ZONE_PLAZAS: Partial<Record<MldZoneId, Plaza & { color: number }>> = {
-  dream: { x: 108, z: -98, r: 24, color: 0xe2cfc0 },
-  china: { x: -110, z: -104, r: 22, color: 0xaaa69c },
-  west: { x: 158, z: 50, r: 22, color: 0xc4916a },
-  pacific: { x: -120, z: 74, r: 26, color: 0xe0cc9c },
+/** 地图外条带：12 m 一截（S202 ≈ 8 km → ≈ 1.4k tris）；地图边缘向内多铺 14 m（> 一截）与着色器铺装重叠，不留缝。 */
+const OUTER_STEP = 12
+const OUTER_OVERLAP = 14
+
+/**
+ * 地面铺装（园路 / S202 / 停车场 / 正门广场 / 车位线 / 港湾黄线）已并入 style/ground.ts 的 1-DC 地面着色器（R2a，−17.5k tris）；
+ * 这里只补 ground 区号图（= GRID）之外的 S202 / 园路简化条带，并保留正门前清树圈。
+ */
+function buildPaving(b: ParkBuild): void {
+  const s = new Stream()
+  const outer = (x: number, z: number) => !insideGroundMap(x, z, OUTER_OVERLAP)
+  const landOk = (x: number, z: number) => outer(x, z) && surfaceAt(x, z) !== 'water' && !deckAt(x, z)
+  const road = styleRgb('road:gate', 0xb3a693)
+  const asphalt = styleRgb('s202', 0x55585a)
+  for (const l of PARK_ROADS) ribbon(s, l, ROAD_HALF, road, 0.15, landOk, OUTER_STEP)
+  for (const l of PLAN.s202Roads) ribbon(s, l, S202_HALF, asphalt, 0.15, (x, z) => outer(x, z) && surfaceAt(x, z) !== 'water', OUTER_STEP)
+  const pg = s.geometry()
+  if (pg) {
+    // 沥青 / 园路条带不带砖缝纹样（铺装 Kit 默认 brick）。
+    const pat = b.pave.pat
+    b.pave.pat = 0
+    b.pave.geo(0xffffff, pg)
+    b.pave.pat = pat
+  }
+  const g = MLD_PARK.gate
+  b.clear.push({ x: g.x + 40, z: g.z, r: 30 }, { x: g.x - 20, z: g.z, r: 24 })
 }
 
-const PIRATE_DECK = { minX: -152, maxX: -124.5, minZ: -40, maxZ: -16 } as const
+// ── 路灯 ────────────────────────────────────────────────────────────────
 
-/** 某点是否落在铺装 / 构筑物占地（种树避让）。 */
-export function pavedAt(x: number, z: number, pad = 0): boolean {
-  const d = lakeSignedDistance(x, z)
-  if (d < 3.5 + pad) return true
-  if (d > 7.3 - pad && d < 14.7 + pad) return true
-  if (Math.abs(x) < 8.6 + pad && z > 8 && z < 106) return true
-  if (z > 84 - pad && z < 108 && Math.abs(x) < 27 + pad) return true
-  if (z > 104 && Math.abs(x) < 48 + pad && z < 197) return true
-  if (Math.abs(x) < 5 + pad && z < 9 && z > MLD_BRIDGE.north - 22) return true
-  if (Math.hypot(x - MLD_PARK.drumPlaza.x, z - MLD_PARK.drumPlaza.z) < 13 + pad) return true
-  if (x > PIRATE_DECK.minX - pad && x < PIRATE_DECK.maxX + pad && z > PIRATE_DECK.minZ - pad && z < PIRATE_DECK.maxZ + pad) return true
-  for (const [id, p] of Object.entries(ZONE_PLAZAS)) {
-    if (!p) continue
-    if (Math.hypot(x - p.x, z - p.z) < p.r + pad) return true
-    const sp = spokeFor(id as MldZoneId)
-    if (sp && distToSegment(x, z, sp.a, sp.b) < 3 + pad) return true
+/** 验收机位的相机水平位置 + 朝向（与 player.ts 机位求法一致：target 后退 boom·cos(pitch)）。 */
+// R3b：机位 6–9 也计入（随机树 / 园路老灯不进 R3 机位前景）；R1b-6a：三区机位 17–22 同样让出近景；R1b-6b：23–28 同
+const SHOT_EYES = [...MLD_SHOTS_ALL, ...MLD_SHOTS_LANDS, ...MLD_SHOTS_LANDS_6B].map((s) => {
+  const back = s.boom * Math.cos(s.pitch)
+  return { x: s.x + Math.sin(s.yaw) * back, z: s.z + Math.cos(s.yaw) * back, fx: -Math.sin(s.yaw), fz: -Math.cos(s.yaw) }
+})
+
+const shotClear = (x: number, z: number, r: number): { readonly x: number; readonly z: number; readonly r: number } => {
+  const [px, pz] = P(x, z)
+  return { x: px, z: pz, r }
+}
+
+/** 验收机位视线走廊：圆内不种随机树（机位脚下 + 前方坡面 / 远景主体连线）。 */
+const SHOT_TREE_CLEAR: readonly { readonly x: number; readonly z: number; readonly r: number }[] = [
+  // ③ 林丘东肩 → 全园俯瞰（156,-96 向西南西望海盗村/双内湾/欧洲区/风雨侗桥/灵湖）：清出机位与前方下坡视线走廊
+  shotClear(172, -102, 10),
+  shotClear(156, -96, 14),
+  shotClear(138, -89, 16),
+  shotClear(118, -81, 14),
+  // ④ 欧洲区西岸 → 风雨桥 / 画舫
+  shotClear(-31, -113, 6),
+  shotClear(-25, -108, 5),
+  // ⑤ 彩虹桥中段 → 海盗船 / 石堡 / 骷髅崖 / 飞艇冲浪
+  shotClear(131, -13.6, 7),
+  shotClear(122, -35, 6),
+  shotClear(112, -51, 6),
+  shotClear(101, -69, 6),
+]
+
+/** 随机树是否落在验收机位近景（相机前 12 m 视锥、两侧放宽 3 m）或视线走廊里。 */
+function blocksShot(x: number, z: number): boolean {
+  if (SHOT_TREE_CLEAR.some(c => Math.hypot(x - c.x, z - c.z) < c.r)) return true
+  for (const e of SHOT_EYES) {
+    const vx = x - e.x
+    const vz = z - e.z
+    const along = vx * e.fx + vz * e.fz
+    if (along < -3 || along > 12) continue
+    if (Math.abs(vx * e.fz - vz * e.fx) < Math.max(0, along) * 1.25 + 3) return true
   }
   return false
 }
 
-function distToSegment(x: number, z: number, a: [number, number], b: [number, number]): number {
-  const dx = b[0] - a[0]
-  const dz = b[1] - a[1]
-  const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1)))
-  return Math.hypot(x - (a[0] + dx * t), z - (a[1] + dz * t))
-}
-
-function spokeFor(id: MldZoneId): { a: [number, number]; b: [number, number] } | null {
-  const p = ZONE_PLAZAS[id]
-  if (!p) return null
-  const th = Math.atan2(p.z - L.cz, p.x - L.cx)
-  return { a: polarPoint(th, 11), b: [p.x, p.z] }
-}
-
-function flatBox(k: Kit, c: number, x0: number, x1: number, z0: number, z1: number, top: number): void {
-  k.box(c, x1 - x0, 0.06, z1 - z0, (x0 + x1) / 2, top - 0.03, (z0 + z1) / 2)
-}
-
-function disc(k: Kit, c: number, x: number, z: number, r: number, top: number, inner = 0, seg = 48): void {
-  const g = inner > 0 ? new THREE.RingGeometry(inner, r, seg, 1) : new THREE.CircleGeometry(r, seg)
-  g.rotateX(-Math.PI / 2)
-  k.geo(c, g, x, top, z)
-}
-
-function buildPaving(b: ParkBuild): void {
-  const pk = b.pave
-  const lake = b.solid.lake
-  // 亲水石驳岸（立面落进水里）+ 亲水步道 + 环湖步道（带路缘）
-  lake.geo(0xbdb4a2, ringBand(-0.45, 0.3, 0.14, -0.95))
-  pk.geo(0xcfc5b0, ringBand(0.3, 2.9, 0.05, null))
-  pk.geo(0x9e9686, ringBand(7.55, 7.85, 0.08, null))
-  pk.geo(0xbaa98e, ringBand(7.85, 14.15, 0.045, null))
-  pk.geo(0x9e9686, ringBand(14.15, 14.45, 0.08, null))
-  // 环湖步道中线细石带
-  pk.geo(0xd3c4a6, ringBand(10.85, 11.15, 0.055, null))
-  // 桥头连接段、迎宾大道（中轴赭金石带 + 两侧青石带）、门内小广场
-  const bs = MLD_BRIDGE
-  flatBox(pk, 0xb9ab92, -2.6, 2.6, bs.south - 0.5, bs.southShore + 8.2, 0.05)
-  flatBox(pk, 0xb9ab92, -2.6, 2.6, bs.northShore - 8.2, bs.north + 0.5, 0.05)
-  // 叠层高度彼此至少差 1 cm，远处也不 z-fight。
-  flatBox(pk, 0xc8bba2, -6, 6, bs.southShore + 14, 104, 0.05)
-  flatBox(pk, 0xc79a52, -0.7, 0.7, bs.southShore + 14.2, 104, 0.065)
-  for (const s of [-1, 1]) flatBox(pk, 0x7f8f84, s * 5.4 - 0.3, s * 5.4 + 0.3, bs.southShore + 14.2, 104, 0.065)
-  flatBox(pk, 0xc2b49b, -26, 26, 86, 106.5, 0.035)
-  // 正门外迎宾广场（放射纹）+ 返程车道
-  flatBox(pk, 0xc9bfaa, -47, 47, 109, 187.4, 0.04)
-  flatBox(pk, 0x2f6a5a, -1.4, 1.4, 109, 145, 0.055)
-  flatBox(pk, 0x2f6a5a, -1.4, 1.4, 159, 187.4, 0.055)
-  for (const [r0, r1, c] of [[8.2, 9.6, 0xc79a52], [13, 13.6, 0x8f8676], [19.5, 20.6, 0xc79a52]] as const) disc(pk, c, MLD_PARK.welcomeBed.x, MLD_PARK.welcomeBed.z, r1, 0.07, r0, 64)
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * TAU
-    const cx = MLD_PARK.welcomeBed.x + Math.cos(a) * 16.3
-    const cz = MLD_PARK.welcomeBed.z + Math.sin(a) * 16.3
-    pk.box(0x9a907f, 0.5, 0.06, 5.4, cx, 0.03, cz, Math.PI / 2 - a)
+/** 灯杆是否落在某个验收机位的前景画框里（前方 0–32 m、半视角 ≈ 50° 内）。 */
+function inShotForeground(x: number, z: number): { lat: number; e: (typeof SHOT_EYES)[number] } | null {
+  for (const e of SHOT_EYES) {
+    const vx = x - e.x
+    const vz = z - e.z
+    const along = vx * e.fx + vz * e.fz
+    if (along < -1 || along > 32) continue
+    const lat = vx * e.fz - vz * e.fx
+    if (Math.abs(lat) < Math.max(0, along) * 1.2 + 1.5) return { lat, e }
   }
-  flatBox(pk, 0x9e9686, -18, 24, 187.4, 188, 0.15)
-  flatBox(pk, 0x3b3e40, -18, 24, 188, 196, 0.035)
-  for (const z of [188.35, 195.6]) flatBox(pk, 0xe0b43a, -16, 22, z - 0.07, z + 0.07, 0.042)
-  for (let x = -14; x < 21; x += 3.2) flatBox(pk, 0xe0b43a, x, x + 1.6, 192.0 - 0.06, 192.0 + 0.06, 0.042)
-  // 鼓楼小广场
-  disc(pk, 0xb4a993, MLD_PARK.drumPlaza.x, MLD_PARK.drumPlaza.z, 13, 0.05, 0, 56)
-  disc(pk, 0xc79a52, MLD_PARK.drumPlaza.x, MLD_PARK.drumPlaza.z, 9.4, 0.065, 8.6, 56)
-  // 片区广场 + 辐射步道
-  for (const [id, p] of Object.entries(ZONE_PLAZAS)) {
-    if (!p) continue
-    disc(pk, p.color, p.x, p.z, p.r, 0.058, 0, 56)
-    disc(pk, 0x8f8676, p.x, p.z, p.r + 0.35, 0.07, p.r, 56)
-    const sp = spokeFor(id as MldZoneId)
-    if (!sp) continue
-    const dx = sp.b[0] - sp.a[0]
-    const dz = sp.b[1] - sp.a[1]
-    const len = Math.hypot(dx, dz)
-    pk.box(0xbaa98e, 5, 0.06, len, (sp.a[0] + sp.b[0]) / 2, 0.018, (sp.a[1] + sp.b[1]) / 2, Math.atan2(dx, dz))
-  }
-  // 海盗村木栈道平台
-  const pd = PIRATE_DECK
-  b.solid.pirate.box(0x8a6a48, pd.maxX - pd.minX, 0.2, pd.maxZ - pd.minZ, (pd.minX + pd.maxX) / 2, 0.0, (pd.minZ + pd.maxZ) / 2)
-  for (let x = pd.minX + 0.6; x < pd.maxX; x += 1.2) b.solid.pirate.box(0x6f5238, 0.05, 0.02, pd.maxZ - pd.minZ, x, 0.105, (pd.minZ + pd.maxZ) / 2)
+  return null
 }
 
-// ── 喀斯特峰丛 ───────────────────────────────────────────────────────────
-
-function buildMountains(b: ParkBuild): void {
-  // 6 点轮廓 × 7 段（原 8 × 8）：远景峰丛在 640 m 外剪影不变，单峰 112 → 70 三角。
-  const prof = [
-    [1, 0], [0.94, 0.22], [0.83, 0.52], [0.64, 0.78], [0.36, 0.95], [0, 1],
-  ].map(([r, y]) => new THREE.Vector2(r, y))
-  const lathe = new THREE.LatheGeometry(prof, 7)
-  // 远圈（1400 m，雾中只剩剪影）与各圈簇拥小峰：5 点 × 6 段（48 三角）。
-  const light = new THREE.LatheGeometry([prof[0], prof[1], prof[2], prof[4], prof[5]], 6)
-  const bucket = new Bucket()
-  const rng = seeded(8848)
-  // 兴安峰丛：近圈墨绿、中圈青灰、远圈黛蓝（再交给大气雾层层淡出）；峰体瘦高（半径 ≈ 0.3–0.48 h）。
-  const rings = [
-    { r: 640, n: 26, h: [70, 170], w: [0.34, 0.48], c: 0x3f5a3c },
-    { r: 960, n: 30, h: [120, 250], w: [0.32, 0.46], c: 0x4c6552 },
-    { r: 1400, n: 32, h: [170, 340], w: [0.3, 0.44], c: 0x5c7383 },
-  ]
-  const peak = (x: number, z: number, h: number, w: number, color: THREE.Color, geo: THREE.BufferGeometry = lathe) => {
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(x, outerHeight(x, z) - 4, z),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler((rng() - 0.5) * 0.08, rng() * TAU, (rng() - 0.5) * 0.08)),
-      new THREE.Vector3(w * (0.8 + rng() * 0.4), h, w * (0.8 + rng() * 0.4)),
-    )
-    bucket.add(geo, m, color)
+/** 贴地暖白光晕（4×4 细分平面逐顶点贴 groundHeight，夜间点亮；全部进 pools 桶 = 1 draw call）。 */
+function groundHalo(b: ParkBuild, color: number, size: number, cx: number, cz: number, lift: number): void {
+  const g = new THREE.PlaneGeometry(size, size, 4, 4).rotateX(-Math.PI / 2)
+  const pos = g.getAttribute('position') as THREE.BufferAttribute
+  for (let i = 0; i < pos.count; i++) {
+    const x = cx + pos.getX(i)
+    const z = cz + pos.getZ(i)
+    pos.setXYZ(i, x, groundHeight(x, z) + lift, z)
   }
-  for (const ring of rings) {
-    for (let i = 0; i < ring.n; i++) {
-      const a = (i / ring.n) * TAU + rng() * 0.18
-      const rr = ring.r * (0.92 + rng() * 0.16)
-      const h = ring.h[0] + rng() * (ring.h[1] - ring.h[0])
-      const w = h * (ring.w[0] + rng() * (ring.w[1] - ring.w[0]))
-      const x = Math.cos(a) * rr
-      const z = MLD_BOUNDARY.cz + Math.sin(a) * rr
-      col.setHex(ring.c).multiplyScalar(0.85 + rng() * 0.3)
-      peak(x, z, h, w, col, ring.r >= 1400 ? light : lathe)
-      // 主峰旁簇拥一座小峰
-      if (rng() < 0.4) {
-        const s = 0.35 + rng() * 0.3
-        col.multiplyScalar(1.04)
-        peak(x + (rng() - 0.5) * w * 2.2, z + (rng() - 0.5) * w * 2.2, h * s * 1.1, w * s, col, light)
-      }
-    }
-  }
-  const geo = bucket.build()
-  lathe.dispose()
-  light.dispose()
-  const mat = solidMaterial({ roughness: 1 })
-  b.addMesh(geo, mat, { name: 'mld-karst', cull: false })
+  b.pools.geo(color, g)
 }
 
-// ── 绿篱、路灯 ───────────────────────────────────────────────────────────
-
-/** 园林灯：青铜灯杆 + 方灯笼头，入夜暖光 + 地面光池。 */
-export function lamp(b: ParkBuild, x: number, z: number, h = 3.6, warm = 0xffd49a, k: Kit = b.solid.common): void {
-  // 灯座无端盖（底贴地、顶口收到 0.065 刚好包住灯杆），每盏省 12 三角 × ~90 盏。
-  k.cyl(0x2c3431, 0.12, 0.065, 0.35, 6, x, 0, z, 0, 0, 0, true)
-  k.cyl(0x343c38, 0.06, 0.05, h - 0.3, 5, x, 0.35, z, 0, 0, 0, true)
-  k.box(0x2c3431, 0.46, 0.06, 0.46, x, h + 0.02, z)
-  k.cone(0x2c3431, 0.38, 0.28, 4, x, h + 0.52, z, Math.PI / 4)
-  b.neon.phase = hash2(x, z)
-  b.neon.box(warm, 0.3, 0.46, 0.3, x, h + 0.29, z)
-  b.glows.add(x, h + 0.3, z, warm, 1.25, hash2(z, x))
-  b.pools.plane(warm, 8.5, 8.5, x, 0.09, z, 0, -Math.PI / 2)
-  b.extra.push({ kind: 'circle', x, z, r: 0.14, label: 'lamp' })
-}
-
-function buildHedge(b: ParkBuild): void {
-  const k = b.solid.common
-  const B = MLD_BOUNDARY
-  // 120 → 100 段：每段约 14 m，弦高 ≈ 0.11 m，远看仍是圆滑的园界绿篱。
-  const n = 100
-  for (let i = 0; i < n; i++) {
-    const a0 = (i / n) * TAU
-    const a1 = ((i + 1) / n) * TAU
-    const p0 = new THREE.Vector3(B.cx + Math.cos(a0) * (B.rx + 1.4), 0, B.cz + Math.sin(a0) * (B.rz + 1.4))
-    const p1 = new THREE.Vector3(B.cx + Math.cos(a1) * (B.rx + 1.4), 0, B.cz + Math.sin(a1) * (B.rz + 1.4))
-    const len = p0.distanceTo(p1)
-    const mid = p0.clone().add(p1).multiplyScalar(0.5)
-    k.box(i % 2 ? 0x3b6a3a : 0x426f3e, 1.3, 1.7, len + 0.3, mid.x, 0.85, mid.z, Math.atan2(p1.x - p0.x, p1.z - p0.z))
-  }
-}
-
-/**
- * 视线走廊（湖岸 → 目标中心）：环湖路灯沿环向让开，片区广场灯与树不落进走廊。
- * 四条片区辐射轴（中国城牌坊「欢」字、梦幻门、西部 / 南太门牌）+ 旋转木马（偏离梦幻轴约 18 m，单列一条）。
- */
-const SIGHT_AXES: readonly { th: number; a: [number, number]; b: [number, number] }[] = [
-  ...Object.values(ZONE_PLAZAS).flatMap(p => (p ? [{ x: p.x, z: p.z }] : [])),
-  { x: MLD_PARK.carousel.x, z: MLD_PARK.carousel.z },
-].map(t => {
-  const th = Math.atan2(t.z - L.cz, t.x - L.cx)
-  const b: [number, number] = [t.x, t.z]
-  return { th, a: polarPoint(th, 0), b }
-})
+const LAMP_POLE = 0x4a565c
 
 function buildLamps(b: ParkBuild): void {
-  // 环湖步道两侧交错
-  const per = 56
-  // 片区轴线（湖岸 → 广场中心）：轴上 4.5 m 内的环湖灯沿环向让开，不再挡中国城牌坊「欢」字、梦幻门 / 旋转木马与西部辐射步道口。
-  const axes = SIGHT_AXES
-  const nearAxis = (x: number, z: number, r: number) => axes.find(ax => distToSegment(x, z, ax.a, ax.b) < r)
-  for (let i = 0; i < per; i++) {
-    let th = (i / per) * TAU + 0.02
-    const d = i % 2 ? 7.2 : 14.85
-    let [x, z] = polarPoint(th, d)
-    // 逐条让开（梦幻轴与木马视线相距仅 ~11 m，推开一条后再查一遍，8 步仍贴线就不放这盏）。
-    let hit = nearAxis(x, z, 4.5)
-    for (let k = 0; k < 8 && hit; k++) {
-      const dir = Math.sign(Math.atan2(Math.sin(th - hit.th), Math.cos(th - hit.th))) || 1
-      th += dir * 0.035
-      ;[x, z] = polarPoint(th, d)
-      hit = nearAxis(x, z, 4.5)
-    }
-    if (hit) continue
-    if (Math.abs(x) < 7 && (z > MLD_BRIDGE.north - 4 && z < MLD_BRIDGE.south + 4)) continue
-    if (x > MLD_PIER.minX - 3 && x < MLD_PIER.maxX && z > MLD_PIER.minZ - 3 && z < MLD_PIER.maxZ + 3) continue
-    if (insideObstacle(x, z, 0.8)) continue
-    lamp(b, x, z)
-  }
-  // 迎宾大道
-  for (let z = 22; z < 100; z += 13) for (const s of [-1, 1]) lamp(b, s * 7.4, z, 4.2)
-  // 门外广场与返程站
-  for (const [x, z] of [[-30, 116], [30, 116], [-36, 150], [36, 150], [-30, 178], [30, 178], [-12, 184], [16, 184]] as const) lamp(b, x, z, 4.4)
-  // 片区广场
-  for (const p of Object.values(ZONE_PLAZAS)) {
-    if (!p) continue
-    // 朝灵湖的入口方向留给门牌，不放灯。
-    const toLake = Math.atan2(L.cz - p.z, L.cx - p.x)
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + 0.3
-      const da = Math.atan2(Math.sin(a - toLake), Math.cos(a - toLake))
-      if (Math.abs(da) < 0.45) continue
-      const x = p.x + Math.cos(a) * (p.r - 1.2)
-      const z = p.z + Math.sin(a) * (p.r - 1.2)
-      // 梦幻广场西沿那盏原在（86, −105），离「湖心 → 旋转木马」视线仅 2.4 m，正挡木马：视线走廊内不放灯。
-      if (!insideObstacle(x, z, 0.8) && !nearAxis(x, z, 3.5)) lamp(b, x, z, 3.8)
-    }
-  }
-}
-
-// ── 树木（实例化） ──────────────────────────────────────────────────────
-
-const CLEAR: readonly { x: number; z: number; r: number }[] = [
-  { x: MLD_PARK.wheel.x, z: MLD_PARK.wheel.z, r: 24 },
-  { x: MLD_PARK.carousel.x, z: MLD_PARK.carousel.z, r: 13 },
-  { x: MLD_PARK.chinaTower.x, z: MLD_PARK.chinaTower.z, r: 24 },
-  { x: MLD_PARK.chinaGate.x, z: MLD_PARK.chinaGate.z, r: 11 },
-  { x: MLD_PARK.saloon.x, z: MLD_PARK.saloon.z, r: 13 },
-  { x: MLD_PARK.lighthouse.x, z: MLD_PARK.lighthouse.z, r: 8 },
-  { x: -156, z: -10, r: 9 },
-  { x: -160, z: -46, r: 8 },
-  { x: -152, z: 58, r: 8 },
-  { x: MLD_PARK.gate.x, z: MLD_PARK.gate.z, r: 26 },
-  { x: MLD_PARK.drumPlaza.x, z: MLD_PARK.drumPlaza.z, r: 15 },
-  ...MLD_PARK.mesas.map(m => ({ x: m.x, z: m.z, r: m.r + 4 })),
-  /** 西部矿山车轨道走廊。 */
-  { x: 204, z: 52, r: 36 },
-  /** 各片区入口门牌（广场临湖沿、两柱 ±3.3 m）：灌木 / 棕榈不再贴柱脚、不挡门。 */
-  ...Object.values(ZONE_PLAZAS).flatMap(p => {
-    if (!p) return []
-    const th = Math.atan2(p.z - L.cz, p.x - L.cx)
-    return [{ x: p.x - Math.cos(th) * (p.r - 1.5), z: p.z - Math.sin(th) * (p.r - 1.5), r: 6.5 }]
-  }),
-  /** 海盗栈桥入口门牌：东西两侧让出入园视线（原棕榈挡门）。 */
-  { x: MLD_PIER.minX + 0.6, z: (MLD_PIER.minZ + MLD_PIER.maxZ) / 2, r: 10 },
-  /** 环湖步道 → 旋转木马视线走廊（步道外沿到梦幻广场边之间的草地）：不种树。 */
-  ...[0.32, 0.46, 0.6].map(f => {
-    const ax = SIGHT_AXES[SIGHT_AXES.length - 1]
-    return { x: ax.a[0] + (ax.b[0] - ax.a[0]) * f, z: ax.a[1] + (ax.b[1] - ax.a[1]) * f, r: 4.5 }
-  }),
-]
-
-/** 种树避让：铺装、静态障碍、已登记的附加障碍（地标构件、路灯、先种下的树干）。 */
-function treeFree(extra: readonly MldObstacle[], x: number, z: number, pad: number): boolean {
-  if (!insideBoundary(x, z, 3)) return false
-  if (pavedAt(x, z, pad)) return false
-  if (insideObstacle(x, z, pad + 1, extra)) return false
-  for (const c of CLEAR) if (Math.hypot(x - c.x, z - c.z) < c.r + pad) return false
-  return true
-}
-
-function scatterTrees(b: ParkBuild): void {
-  const rng = seeded(1644)
-  const T = b.trees
-  const spot = (kind: TreeKind, x: number, z: number, s: number, tint: number, trunk = 0, y?: number) => {
-    const t: TreeSpot = { x, z, s, rot: rng() * TAU, tint, y }
-    T[kind].push(t)
-    if (trunk > 0) b.extra.push({ kind: 'circle', x, z, r: trunk * s, label: `tree-${kind}` })
-  }
-  const zoneOf = (x: number, z: number) => {
-    let best: MldZoneId | null = null
-    let bd = Infinity
-    for (const zn of MLD_ZONES) {
-      const d = Math.hypot(x - zn.x, z - zn.z)
-      if (d < zn.r * 1.25 && d < bd) {
-        bd = d
-        best = zn.id
+  const k = b.solid.common
+  const rnd = seeded(913)
+  let count = 0
+  const okAt = (x: number, z: number) =>
+    surfaceAt(x, z) !== 'water' && !deckAt(x, z) && !insideObstacle(x, z, 1.6, b.extra) && signedLand(x, z, 3) >= 1 && roadDistance(x, z, 4) > ROAD_HALF + 0.4 &&
+    !inGateSight(x, z, 0.8)
+  for (const l of PARK_ROADS) {
+    let acc = rnd() * 20
+    for (let i = 0; i + 1 < l.length && count < 150; i++) {
+      const [ax, az] = l[i]
+      const [bx, bz] = l[i + 1]
+      const len = Math.hypot(bx - ax, bz - az)
+      if (len < 1e-3) continue
+      const nx = -(bz - az) / len
+      const nz = (bx - ax) / len
+      while (acc < len) {
+        const t = acc / len
+        const side = count % 2 ? 1 : -1
+        let x = ax + (bx - ax) * t + nx * side * (ROAD_HALF + 0.7)
+        let z = az + (bz - az) * t + nz * side * (ROAD_HALF + 0.7)
+        acc += 26
+        // 机位前景灯杆：沿路法向外移 3.5 m（取离视轴更远的一侧），仍在前景 / 落点不可用则不立。
+        const hit = inShotForeground(x, z)
+        if (hit) {
+          const out = Math.sign(hit.lat || 1) * Math.sign((nx * side) * hit.e.fz - (nz * side) * hit.e.fx || 1)
+          x += nx * side * 3.5 * out
+          z += nz * side * 3.5 * out
+          if (inShotForeground(x, z)) continue
+        }
+        if (!okAt(x, z)) continue
+        const y = groundHeight(x, z)
+        const hx = x - nx * side * 0.62
+        const hz = z - nz * side * 0.62
+        k.cyl(LAMP_POLE, 0.1, 0.075, 3.9, 6, x, y, z)
+        k.cyl(LAMP_POLE, 0.16, 0.16, 0.4, 6, x, y, z)
+        k.box(LAMP_POLE, 0.08, 0.08, 0.7, x - nx * side * 0.3, y + 3.85, z - nz * side * 0.3, Math.atan2(nx, nz))
+        k.box(LAMP_POLE, 0.36, 0.08, 0.36, hx, y + 3.87, hz)
+        b.neon.box(0xffe2a8, 0.3, 0.16, 0.3, hx, y + 3.75, hz)
+        b.glows.add(hx, y + 3.7, hz, 0xffd9a0, 0.9, rnd())
+        groundHalo(b, 0xffd8a6, 6.5, hx, hz, 0.16)
+        b.extra.push({ kind: 'circle', x, z, r: 0.16, label: 'lamp' })
+        count++
       }
-    }
-    return best
-  }
-  // 非重点散植减量（三角预算）：阔叶 100 → 64、棕榈 46 → 34、灌木 80 → 44；地标周边与大道花境不减。
-  const N_ROUND = 64
-  const N_PALM = 34
-  const N_BUSH = 44
-  let tries = 0
-  while ((T.round.length < N_ROUND || T.palm.length < N_PALM || T.bush.length < N_BUSH) && tries++ < 9000) {
-    const a = rng() * TAU
-    const rr = Math.sqrt(rng())
-    const x = MLD_BOUNDARY.cx + Math.cos(a) * MLD_BOUNDARY.rx * rr
-    const z = MLD_BOUNDARY.cz + Math.sin(a) * MLD_BOUNDARY.rz * rr
-    const zone = zoneOf(x, z)
-    const tropical = zone === 'pacific' || zone === 'pirate' || (z > -6 && z < 40 && Math.abs(x) > 40 && lakeSignedDistance(x, z) < 26)
-    if (tropical && T.palm.length < N_PALM) {
-      if (treeFree(b.extra, x, z, 1.2)) spot('palm', x, z, 0.85 + rng() * 0.45, 0.9 + rng() * 0.2, 0.4)
-      continue
-    }
-    if (zone === 'west') {
-      if (T.bush.length < N_BUSH && treeFree(b.extra, x, z, 0.8)) spot('bush', x, z, 0.7 + rng() * 0.6, 0.72 + rng() * 0.15)
-      continue
-    }
-    if (rng() < 0.42) {
-      if (T.bush.length < N_BUSH && treeFree(b.extra, x, z, 0.6)) spot('bush', x, z, 0.6 + rng() * 0.7, 0.85 + rng() * 0.3)
-    } else if (T.round.length < N_ROUND && treeFree(b.extra, x, z, 2)) {
-      spot('round', x, z, 0.85 + rng() * 0.55, 0.85 + rng() * 0.3, 0.42)
-    }
-  }
-  // 园外林带（不进碰撞；绿篱外、峰丛前的远景，70 → 52 株）
-  for (let i = 0; i < 52; i++) {
-    const a = (i / 52) * TAU + rng() * 0.08
-    const e = 1.035 + rng() * 0.32
-    const x = MLD_BOUNDARY.cx + Math.cos(a) * MLD_BOUNDARY.rx * Math.sqrt(e)
-    const z = MLD_BOUNDARY.cz + Math.sin(a) * MLD_BOUNDARY.rz * Math.sqrt(e)
-    spot(rng() < 0.8 ? 'conifer' : 'round', x, z, 1.2 + rng() * 0.9, 0.8 + rng() * 0.25)
-  }
-  // 大道花境与正门花坛
-  const flowers = [0xe8536a, 0xf2b33d, 0xf27e9e, 0xffffff, 0xb57ee0, 0xf06a3a]
-  let fi = 0
-  for (let z = 18; z < 100; z += 2.6) {
-    for (const s of [-1, 1]) {
-      const m = (((z - 22) % 13) + 13) % 13
-      if (m < 1.4 || m > 11.6) continue
-      spot('flower', s * 7.2, z, 0.9, flowers[fi++ % flowers.length])
-      // 花境后衬灌木隔株一棵（花株不减）
-      if (fi % 2 === 0) spot('bush', s * 8.1, z + 1.3, 0.62, 0.9)
-    }
-  }
-  for (const s of [-1, 1]) {
-    for (let i = 0; i < 9; i++) {
-      for (const dz of [-0.5, 0.5]) spot('flower', s * 11 + (i - 4) * 1.1 + dz * 0.5, MLD_PARK.gate.z + 12 + dz, 1.0, flowers[(i + (s > 0 ? 2 : 0) + (dz > 0 ? 3 : 0)) % flowers.length], 0, 0.42)
-    }
-  }
-  const wb = MLD_PARK.welcomeBed
-  for (const [r, n] of [[1.8, 6], [3.6, 11], [5.4, 16]] as const) {
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * TAU
-      const fx = wb.x + Math.cos(a) * r
-      const fz = wb.z + Math.sin(a) * r
-      if (fz < wb.z - 4.2) continue // 北侧景墙
-      spot('flower', fx, fz, 1.1, flowers[(Math.round(r) + i) % flowers.length], 0, 0.47)
+      acc -= len
     }
   }
 }
 
-/** 双面叶片（两张背靠背的平面，FrontSide 材质下正反都可见）：a → b，宽 w，叶面朝上。 */
-function frond(bucket: Bucket, c: number, a: THREE.Vector3, b: THREE.Vector3, w: number, plane: THREE.BufferGeometry): void {
-  const dir = new THREE.Vector3().subVectors(b, a)
-  const len = dir.length()
-  dir.normalize()
-  const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0))
-  if (side.lengthSq() < 1e-6) side.set(1, 0, 0)
-  side.normalize()
-  const nrm = new THREE.Vector3().crossVectors(side, dir).normalize()
-  const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5)
-  const up = new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(w), dir.clone().multiplyScalar(len), nrm).setPosition(mid)
-  const down = new THREE.Matrix4().makeBasis(side.clone().multiplyScalar(-w), dir.clone().multiplyScalar(len), nrm.clone().negate()).setPosition(mid)
-  bucket.add(plane, up, c)
-  bucket.add(plane, down, c)
-}
+// ── 树 ──────────────────────────────────────────────────────────────────
 
 /**
- * 低模树（实例化，单棵三角数：圆冠 54、棕榈 86、针叶 46、灌木 36、花 28），
- * 整片树林 ≈ 14k 三角。
+ * 两段式下垂羽状棕榈叶（沿局部 +x 伸出 3.3 m）：中肋 R0→R1 上扬、R1→R3 下垂，两侧叶片略低于中肋成 V 折；
+ * 正反两面各一份三角（双面可见，flat 法线）。
  */
-function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
-  const bucket = new Bucket()
-  const k = new Kit(bucket)
-  // 轻量树冠：主冠 ico1（80 面）→ 十二面体（36 面，低多边形剪影仍圆润）；椰果 / 花头 ico0（20）→ 八面体（8）。
-  const dode = new THREE.DodecahedronGeometry(1, 0)
-  const octa = new THREE.OctahedronGeometry(1, 0)
-  const plane = new THREE.PlaneGeometry(1, 1)
-  switch (kind) {
-    case 'round':
-      k.cyl(0x5d4532, 0.26, 0.17, 2.7, 5, 0, 0, 0, 0, 0, 0, true)
-      bucket.add(dode, M4(0, 3.95, 0, 0.3, 0, 0, 2.25, 1.85, 2.25), 0x4f7d3f)
-      // 侧冠 ico0（20）→ 八面体（8）：大半埋进主冠，只露出一个错角的冠包。
-      bucket.add(octa, M4(0.95, 4.75, 0.35, 0.7, 0.35, 0.25, 1.4, 1.15, 1.4), 0x5f8d48)
-      break
-    case 'palm': {
-      let x = 0
-      let y = 0
-      const lean = 0.1
-      for (let i = 0; i < 3; i++) {
-        const seg = 2.25
-        k.cyl(i % 2 ? 0x8a6d4a : 0x7a6043, 0.2 - i * 0.03, 0.17 - i * 0.03, seg + 0.05, 5, x, y, 0, 0, 0, -lean * (i + 1), true)
-        x += Math.sin(lean * (i + 1)) * seg
-        y += Math.cos(lean * (i + 1)) * seg
-      }
-      const top = new THREE.Vector3(x, y + 0.05, 0)
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * TAU + 0.25
-        const mid = new THREE.Vector3(x + Math.cos(a) * 1.6, y + 0.4, Math.sin(a) * 1.6)
-        const tip = new THREE.Vector3(x + Math.cos(a) * 3.1, y - 0.85, Math.sin(a) * 3.1)
-        frond(bucket, i % 2 ? 0x4f8a3c : 0x5e9a44, top, mid, 0.62, plane)
-        frond(bucket, i % 2 ? 0x4a8238 : 0x579140, mid, tip, 0.48, plane)
-      }
-      bucket.add(octa, M4(x, y - 0.12, 0, 0, 0, 0, 0.32, 0.28, 0.32), 0x6a5530)
-      break
-    }
-    case 'conifer':
-      k.cyl(0x5a4433, 0.2, 0.14, 1.4, 5, 0, 0, 0, 0, 0, 0, true)
-      k.cone(0x355a36, 2.0, 3.0, 6, 0, 1.0)
-      k.cone(0x3b6239, 1.6, 2.7, 6, 0, 2.6, 0, 0.5)
-      k.cone(0x416b3d, 1.1, 2.4, 6, 0, 4.0, 0, 1.0)
-      break
-    case 'bush':
-      // 两球（56）→ 单个压扁十二面体（36），与圆冠同一低多边形语汇。
-      bucket.add(dode, M4(0.1, 0.56, 0.05, 0.4, 0, 0, 1.0, 0.66, 0.92), 0x527f40)
-      break
-    case 'flower':
-      k.ball(0x3f6a35, 0.5, 0, 0.2, 0, 5, 3, 0.5)
-      bucket.add(octa, M4(0, 0.46, 0, 0, 0, 0, 0.4, 0.24, 0.4), 0xffffff)
-      break
-  }
-  const geo = bucket.build() ?? new THREE.BufferGeometry()
-  dode.dispose()
-  octa.dispose()
-  plane.dispose()
-  return geo
+function palmFrond(): THREE.BufferGeometry {
+  const R0 = [0, 0, 0]
+  const R1 = [1.5, 0.42, 0]
+  const R2 = [2.55, -0.1, 0]
+  const R3 = [3.3, -1.05, 0]
+  const L1 = [1.38, 0.16, 0.62]
+  const L2 = [2.45, -0.38, 0.5]
+  const m = (p: number[]) => [p[0], p[1], -p[2]]
+  const tris: number[][][] = [
+    [R0, L1, R1], [R1, L1, L2], [R1, L2, R2], [R2, L2, R3],
+    [R0, R1, m(L1)], [R1, m(L2), m(L1)], [R1, R2, m(L2)], [R2, R3, m(L2)],
+  ]
+  const pos: number[] = []
+  for (const [a, b, c] of tris) pos.push(...a, ...b, ...c, ...a, ...c, ...b)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  return g
 }
 
-function buildTrees(b: ParkBuild): void {
-  const mat = solidMaterial({ roughness: 0.88 })
+/** 树冠竖向明暗（R2a 去白模感）：冠底 crownBottom → 冠顶 crownTop 线性乘到顶点色上（0 额外三角 / 0 贴图）。 */
+function shadeCrown(g: THREE.BufferGeometry): void {
+  g.computeBoundingBox()
+  const bb = g.boundingBox
+  const P = g.attributes.position
+  const C = g.attributes.color
+  if (!bb || !C) return
+  const y0 = bb.min.y
+  const span = Math.max(0.01, bb.max.y - y0)
+  const { crownBottom: lo, crownTop: hi } = MLD_FOLIAGE
+  for (let i = 0; i < P.count; i++) {
+    const m = lo + (hi - lo) * Math.min(1, Math.max(0, (P.getY(i) - y0) / span))
+    C.setXYZ(i, C.getX(i) * m, C.getY(i) * m, C.getZ(i) * m)
+  }
+  C.needsUpdate = true
+}
+
+function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
+  // 树干一桶、树冠一桶：只给冠做顶亮底暗渐变，再并回单几何（实例化 DC 不变）。
+  const trunkB = new Bucket()
+  const crownB = new Bucket()
+  const t = new Kit(trunkB)
+  const k = new Kit(crownB)
+  const trunk = 0x6b4a32
+  switch (kind) {
+    case 'round':
+      t.cyl(trunk, 0.2, 0.14, 2.4, 5, 0, 0, 0, 0, 0, 0, true)
+      k.geo(0x4f8a3a, new THREE.IcosahedronGeometry(1.9, 0), 0, 3.5, 0)
+      k.geo(0x5c9a44, new THREE.IcosahedronGeometry(1.35, 0), 0.7, 4.5, 0.35)
+      break
+    case 'maple':
+      t.cyl(0x5a3a28, 0.18, 0.12, 2.2, 5, 0, 0, 0, 0, 0, 0, true)
+      k.geo(0xc4462a, new THREE.IcosahedronGeometry(1.7, 0), 0, 3.2, 0)
+      k.geo(0xdc6a2e, new THREE.IcosahedronGeometry(1.2, 0), -0.5, 4.1, 0.3)
+      break
+    case 'conifer':
+      t.cyl(0x5a3e2a, 0.16, 0.1, 1.6, 5, 0, 0, 0, 0, 0, 0, true)
+      k.cone(0x2f5a35, 2.0, 3.2, 7, 0, 1.1, 0)
+      k.cone(0x37663b, 1.55, 2.8, 7, 0, 2.7, 0)
+      k.cone(0x417244, 1.05, 2.4, 7, 0, 4.2, 0)
+      break
+    case 'palm': {
+      let y = 0
+      let x = 0
+      for (let i = 0; i < 3; i++) {
+        t.cyl(0x8a6a48, 0.2 - i * 0.03, 0.17 - i * 0.03, 2.2, 6, x, y, 0, 0, 0, -0.08 * (i + 1), true)
+        y += 2.18
+        x += 0.18 * (i + 1)
+      }
+      // 冠：8 片两段式下垂羽状叶（内段上扬 → 外段下垂）+ 2 片上举嫩叶 + 冠心
+      k.ball(0x6a5a3a, 0.32, x, y + 0.05, 0, 6, 4, 0.8)
+      for (let f = 0; f < 8; f++) {
+        const a = (f / 8) * Math.PI * 2 + (f % 2) * 0.18
+        k.at(x, y + 0.08, 0, a, 0, f % 3 === 0 ? 0.12 : -0.04, f % 2 ? 0.9 : 1.06).geo(f % 2 ? 0x3d8636 : 0x4f9a42, palmFrond())
+      }
+      for (let f = 0; f < 2; f++) k.at(x, y + 0.15, 0, f * Math.PI + 0.7, 0, 0.75, 0.62).geo(0x6aae4c, palmFrond())
+      break
+    }
+    case 'willow':
+      t.cyl(0x5e4632, 0.22, 0.15, 2.6, 5, 0, 0, 0, 0, 0, 0, true)
+      k.geo(0x7aa24e, new THREE.IcosahedronGeometry(1.9, 0), 0, 3.9, 0)
+      k.cyl(0x86ac58, 2.5, 1.5, 3.0, 8, 0, 1.2, 0, 0, 0, 0, true)
+      break
+    case 'bush':
+      k.geo(0xffffff, new THREE.IcosahedronGeometry(1, 0).scale(1, 0.72, 1), 0, 0.55, 0)
+      break
+  }
+  const crown = crownB.build()
+  if (crown) {
+    shadeCrown(crown)
+    trunkB.add(crown, new THREE.Matrix4(), 0xffffff, 0, true)
+  }
+  const g = trunkB.build()
+  return g ?? new THREE.BufferGeometry()
+}
+
+const TREE_CAP: Record<TreeKind, number> = { round: 175, conifer: 130, palm: 54, willow: 40, maple: 40, bush: 210 }
+const FLOWER = [0xe05a78, 0xc8304a, 0xf08aa0, 0xffffff] as const
+const BUSH_GREEN = [0x4f8a3a, 0x5a9444, 0x46803a] as const
+
+/** 非实心占地（广场 / 池 / 赛道）不种树。 */
+const NO_TREE_SITES: readonly MldSite[] = [
+  MLD_SITES.folkPlaza, MLD_SITES.marcoPlaza, MLD_SITES.surfPool, MLD_SITES.laserPool, MLD_SITES.magicCastle,
+  MLD_SITES.canyonCave, MLD_SITES.kart, MLD_SITES.cruisePier,
+]
+
+function inSite(s: MldSite, x: number, z: number, pad: number): boolean {
+  if (s.r !== undefined) return Math.hypot(x - s.x, z - s.z) < s.r + pad
+  const c = Math.cos(s.rot ?? 0)
+  const sn = Math.sin(s.rot ?? 0)
+  const dx = x - s.x
+  const dz = z - s.z
+  const lx = dx * c - dz * sn
+  const lz = dx * sn + dz * c
+  return Math.abs(lx) < (s.hw ?? 1) + pad && Math.abs(lz) < (s.hd ?? 1) + pad
+}
+
+export function plantTrees(b: ParkBuild): void {
+  const rnd = seeded(77101)
+  const cand: Record<TreeKind, TreeSpot[]> = { round: [], conifer: [], palm: [], willow: [], maple: [], bush: [] }
+  const [mtX, mtZ] = P(-40, -120)
+  const pacCorners: readonly XZ[] = [P(60, -75), P(175, -75), P(60, 60), P(175, 60)]
+  let pacMinX = Infinity
+  let pacMaxX = -Infinity
+  let pacMinZ = Infinity
+  let pacMaxZ = -Infinity
+  for (const [cx, cz] of pacCorners) {
+    if (cx < pacMinX) pacMinX = cx
+    if (cx > pacMaxX) pacMaxX = cx
+    if (cz < pacMinZ) pacMinZ = cz
+    if (cz > pacMaxZ) pacMaxZ = cz
+  }
+  const SP = 7
+  for (let z = GRID.z0 + 3; z < GRID.z0 + (GRID.nz - 1) * GRID.step - 3; z += SP) {
+    for (let x = GRID.x0 + 3; x < GRID.x0 + (GRID.nx - 1) * GRID.step - 3; x += SP) {
+      const px = x + (rnd() - 0.5) * SP * 0.9
+      const pz = z + (rnd() - 0.5) * SP * 0.9
+      const roll = rnd()
+      const roll2 = rnd()
+      const surf = surfaceAt(px, pz)
+      if (surf === 'water') continue
+      if (insideRing(PLAN.parkingLot, px, pz)) continue
+      const sl = signedLand(px, pz, 8)
+      if (sl < 1.4) continue
+      if (deckAt(px, pz)) continue
+      if (b.clear.some(c => Math.hypot(px - c.x, pz - c.z) < c.r)) continue
+      if (blocksShot(px, pz) || inGateSight(px, pz, 3)) continue
+      if (NO_TREE_SITES.some(s => inSite(s, px, pz, 1.5))) continue
+      if (insideObstacle(px, pz, 1.4, b.extra)) continue
+      const rd = roadDistance(px, pz, 8)
+      if (rd < ROAD_HALF + 1.4) continue
+      if (surf === 'outer') {
+        if (PLAN.s202Roads.some(l => distToPolyline(l, px, pz, 8) < S202_HALF + 2)) continue
+        const grove = noise2(px * 0.012 + 4, pz * 0.012 - 2)
+        if (roll < (grove > 0.68 ? 0.22 : 0.025)) cand.round.push(spot(px, pz, 0.9 + roll2 * 0.5, rnd))
+        continue
+      }
+      const dh = Math.hypot(px - HILL.x, pz - HILL.z)
+      if (dh < HILL.r - 2) {
+        if (dh < 9) continue
+        if (roll < 0.85) (roll2 < 0.8 ? cand.conifer : cand.round).push(spot(px, pz, 0.9 + rnd() * 0.5, rnd))
+        continue
+      }
+      if (canyonRock(px, pz) > 3) {
+        if (roll < 0.22) (roll2 < 0.6 ? cand.conifer : cand.bush).push(spot(px, pz, 0.7 + rnd() * 0.4, rnd, BUSH_GREEN))
+        continue
+      }
+      if (woodsAt(px, pz) > 0) {
+        if (roll < 0.7) (roll2 < 0.75 ? cand.round : cand.conifer).push(spot(px, pz, 0.9 + rnd() * 0.5, rnd))
+        continue
+      }
+      const shoreBand = sl < 6
+      const west = px < mtX
+      if (west && pz < mtZ) {
+        // 曼佗罗园：茶花谷 / 红枫步道 / 岸边垂柳
+        if (shoreBand && roll < 0.3) cand.willow.push(spot(px, pz, 0.9 + rnd() * 0.3, rnd))
+        else if (roll < 0.38) {
+          if (roll2 < 0.5) cand.bush.push(spot(px, pz, 0.8 + rnd() * 0.5, rnd, FLOWER))
+          else if (roll2 < 0.78) cand.maple.push(spot(px, pz, 0.85 + rnd() * 0.35, rnd))
+          else cand.round.push(spot(px, pz, 0.9 + rnd() * 0.4, rnd))
+        }
+        continue
+      }
+      const pacific = px > pacMinX && px < pacMaxX && pz > pacMinZ && pz < pacMaxZ
+      if (pacific) {
+        if (roll < (shoreBand ? 0.3 : 0.14)) cand.palm.push(spot(px, pz, 0.85 + rnd() * 0.35, rnd))
+        else if (roll < 0.2) cand.bush.push(spot(px, pz, 0.8 + rnd() * 0.4, rnd, BUSH_GREEN))
+        continue
+      }
+      if (shoreBand && roll < 0.14) {
+        ;(roll2 < 0.6 ? cand.willow : cand.maple).push(spot(px, pz, 0.85 + rnd() * 0.3, rnd))
+        continue
+      }
+      if (roll < 0.06) cand.round.push(spot(px, pz, 0.85 + rnd() * 0.45, rnd))
+      else if (roll < 0.13) {
+        // R3b：gate / china 草坪上的单色花丛（红 / 粉二十面体）远看像倒地的伞 / 怪石 —— 两区改绿灌丛，花色交给花坛件。
+        // spot() 无论色板都消耗同样多的随机数，树位与其他区花丛逐位不变。
+        const zone = zoneAt(px, pz)
+        const plain = zone === 'gate' || zone === 'china'
+        cand.bush.push(spot(px, pz, 0.7 + rnd() * 0.5, rnd, roll2 < 0.3 && !plain ? FLOWER : BUSH_GREEN))
+      }
+    }
+  }
+  for (const kind of TREE_KINDS) {
+    const list = cand[kind]
+    // 均匀抽样到上限（避免按扫描顺序截断造成南北偏置）。
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1))
+      const t = list[i]
+      list[i] = list[j]
+      list[j] = t
+    }
+    const keep = list.slice(0, TREE_CAP[kind])
+    b.trees[kind].push(...keep)
+    if (kind !== 'bush') {
+      for (const t of keep) if (surfaceAt(t.x, t.z) === 'park') b.extra.push({ kind: 'circle', x: t.x, z: t.z, r: 0.28 * t.s, label: 'tree' })
+    }
+  }
+  buildTreeMeshes(b)
+}
+
+function spot(x: number, z: number, s: number, rnd: () => number, palette?: readonly number[]): TreeSpot {
+  const t: TreeSpot = { x, z, s, rot: rnd() * Math.PI * 2, tint: 0.86 + rnd() * 0.24 }
+  if (palette) t.color = palette[Math.floor(rnd() * palette.length)]
+  return t
+}
+
+function buildTreeMeshes(b: ParkBuild): void {
+  const mat = b.toon.toon
   const m = new THREE.Matrix4()
   const q = new THREE.Quaternion()
   const up = new THREE.Vector3(0, 1, 0)
-  const c = new THREE.Color()
-  for (const kind of ['round', 'palm', 'conifer', 'bush', 'flower'] as const) {
+  const pos = new THREE.Vector3()
+  const scl = new THREE.Vector3()
+  const col = new THREE.Color()
+  for (const kind of TREE_KINDS) {
     const spots = b.trees[kind]
     if (!spots.length) continue
     const geo = treeGeometry(kind)
@@ -814,35 +832,54 @@ function buildTrees(b: ParkBuild): void {
     mesh.name = `mld-trees-${kind}`
     spots.forEach((t, i) => {
       q.setFromAxisAngle(up, t.rot)
-      m.compose(new THREE.Vector3(t.x, t.y ?? outerHeight(t.x, t.z), t.z), q, new THREE.Vector3(t.s, t.s, t.s))
+      pos.set(t.x, (t.y ?? groundHeight(t.x, t.z)) - 0.05, t.z)
+      scl.setScalar(t.s)
+      m.compose(pos, q, scl)
       mesh.setMatrixAt(i, m)
-      if (kind === 'flower') c.setHex(t.tint)
-      else c.setScalar(t.tint)
-      mesh.setColorAt(i, c)
+      if (t.color !== undefined) col.setHex(t.color).multiplyScalar(t.tint)
+      else col.setRGB(t.tint, t.tint, t.tint)
+      mesh.setColorAt(i, col)
     })
     mesh.instanceMatrix.needsUpdate = true
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     mesh.computeBoundingSphere()
+    tagMesh(mesh, { cast: kind !== 'bush', receive: true, reflect: kind !== 'bush' })
     b.root.add(mesh)
   }
 }
 
-export interface LandscapeHandle {
-  water: WaterHandle
+// ── 入口 ────────────────────────────────────────────────────────────────
+
+export interface Landscape {
+  readonly ground: THREE.Mesh | null
+  readonly walls: THREE.Mesh | null
+  readonly skyline: THREE.Mesh | null
+  /** 地面着色器夜度（R3b：草地随夜压暗）。 */
+  readonly groundNight: { value: number }
 }
 
-export function buildLandscape(b: ParkBuild): LandscapeHandle {
-  buildGround(b)
-  const water = buildWater(b)
+export function buildLandscape(b: ParkBuild): Landscape {
+  const groundS = new Stream()
+  const wallS = new Stream()
+  buildFineTerrain(groundS, wallS)
+  const center = buildCoarseRing(groundS)
+
+  // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。
+  b.textures.push(installHeightField(b.toon, b.root.position.y))
+  const { material: groundMat, texture: groundTex, night: groundNight } = createGround(b.toon)
+  b.textures.push(groundTex)
+  const ground = b.addMesh(groundS.geometry(), groundMat, { name: 'mld-terrain', receive: true, reflect: true })
+
+  // 驳岸 / 崖壁：条石纹样（世界坐标、随距离淡出），深度偏移压住与地面的接缝。
+  const wallMat = b.toon.make({ key: 'wall', fixedPattern: 'ashlar', polygonOffset: [-1, -1] })
+  const walls = b.addMesh(wallS.geometry(), wallMat, { name: 'mld-shore-walls', cast: true, receive: true, reflect: true })
+
+  b.addMesh(buildFarDisc(center), groundMat, { name: 'mld-far-ground', reflect: false })
+
+  // 群峰剪影环（≤ 3k tris，替换 ≈ 16k 的立体孤峰）：近峰深青绿、远峰淡紫灰，进倒影层。
+  const skyline = b.addMesh(buildSkyline(), b.toon.make({ key: 'skyline', side: THREE.DoubleSide }), { name: 'mld-skyline', reflect: true })
+
   buildPaving(b)
-  buildMountains(b)
-  buildHedge(b)
   buildLamps(b)
-  return { water }
-}
-
-/** 最后种树：需要所有地标先把占地登记进 b.extra。 */
-export function plantTrees(b: ParkBuild): void {
-  scatterTrees(b)
-  buildTrees(b)
+  return { ground, walls, skyline, groundNight }
 }

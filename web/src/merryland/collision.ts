@@ -1,69 +1,277 @@
+// @frame survey
 /**
- * 园区步行碰撞（纯函数，零 THREE / DOM）：边界椭圆、灵湖水域阻挡、风雨桥 / 海盗栈桥通行桥面、
- * 大门 / 建筑 / 广场设施的圆与有向矩形。第一人称控制器每帧只调 resolveMove + floorAt。
+ * 园区步行碰撞（纯函数，零 THREE / DOM）——v2 真实测绘版：
+ * - 陆地 = 东陆地 ∪ 西半岛 ∪ 停车场 ∪ 曼佗罗园可走岸段（OSM 闭合多边形），水面 = 灵湖外轮廓 / 峡谷河道 / 月老阁内湖；
+ * - 岸线留 SHORE_CLEAR 余量（脚不踩进条石驳岸外沿），坡度 > MAX_SLOPE 的崖壁 / 峡谷岩体不可上；
+ * - 5 座实桥 + 4 条浮桥 + 海盗平台是「桥面」：桥面上任意可走；架高桥面两侧是栏杆（只能从桥头上下，不会落水 / 跌落）；
+ * - 门楼 / 闸机 / 围墙 / 建筑 / 树干等圆与有向矩形障碍（16 m 均匀网格空间哈希加速）。
+ * 第三人称控制器每帧只调 resolveMove + floorAt；同一份 groundHeight 也驱动地形网格，脚底与地面逐三角一致。
  */
 import {
-  MLD_BOUNDARY,
-  MLD_BRIDGE,
-  MLD_LAKE,
+  MLD_DECKS,
   MLD_OBSTACLES,
+  MLD_PAD_EXTRA,
   MLD_PARK,
-  MLD_PIER,
   MLD_PLAYER,
-  MLD_ZONES,
-  lakeSignedDistance,
-  type MldObstacle,
-  type MldXZ,
-  type MldZoneId,
 } from './contract.ts'
+import type {
+  MldDeck,
+  MldLineDeck,
+  MldObstacle,
+  MldXZ,
+  MldZoneId,
+} from './contract.ts'
+import { PLAN, PLAN_ENABLED, zoneOfPlan } from './park/plan.ts'
+import { insideRing } from './park/survey.ts'
+import { HILL, groundHeight, groundSlope, inParkRings, isWaterAt } from './park/terrain.ts'
 
-/** 离水线还差多少就算「下水」（米）：脚底始终落在岸线石驳上，不会半只脚踩进水面。 */
-const SHORE_CLEAR = 0.3
+/** 脚底离水陆岸线的最小余量（米，另加人体半径）。 */
+export const SHORE_CLEAR = 0.9
+/** 可走最大坡度（|∇h|）。 */
+export const MAX_SLOPE = 0.85
+/** 桥面比桥下地面高出该值即视为「架高」：两侧有栏杆。 */
+const ELEVATED = 0.6
+/** 单步允许的最大落差（另加水平位移 × MAX_SLOPE）。 */
+const STEP_UP = 0.6
 
-export function insideBoundary(x: number, z: number, pad = 0): boolean {
-  const b = MLD_BOUNDARY
-  const u = (x - b.cx) / (b.rx - pad)
-  const v = (z - b.cz) / (b.rz - pad)
-  return u * u + v * v <= 1
+// ── 桥面 ─────────────────────────────────────────────────────────────────
+
+export interface DeckHit {
+  readonly deck: MldDeck
+  /** 线形桥面：沿轴里程（米）；矩形桥面恒为 0。 */
+  readonly s: number
+  /** 到桥轴的横向距离。 */
+  readonly lat: number
+  /** 脚底高度（相对园区地面）。 */
+  readonly y: number
 }
 
-export function onBridge(x: number, z: number): boolean {
-  const b = MLD_BRIDGE
-  return Math.abs(x - b.x) <= b.halfWidth && z <= b.south && z >= b.north
+/** 点在线形桥面轴上的投影（首段可向前外推 s < 0，末段可向后外推 s > L）。 */
+export function projectAxis(deck: MldLineDeck, x: number, z: number): { s: number; lat: number } {
+  const a = deck.axis
+  let best = { s: 0, lat: Infinity }
+  let acc = 0
+  for (let i = 1; i < a.length; i++) {
+    const ax = a[i - 1][0]
+    const az = a[i - 1][1]
+    const dx = a[i][0] - ax
+    const dz = a[i][1] - az
+    const len = Math.hypot(dx, dz)
+    if (len < 1e-6) continue
+    let t = ((x - ax) * dx + (z - az) * dz) / (len * len)
+    const lo = i === 1 ? -Infinity : 0
+    const hi = i === a.length - 1 ? Infinity : 1
+    t = Math.min(hi, Math.max(lo, t))
+    const lat = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
+    if (lat < best.lat) best = { s: acc + t * len, lat }
+    acc += len
+  }
+  return best
 }
 
-export function onPier(x: number, z: number): boolean {
-  const p = MLD_PIER
-  return x >= p.minX && x <= p.maxX && z >= p.minZ && z <= p.maxZ
+const endGround = new Map<string, readonly [number, number]>()
+
+function deckEnds(deck: MldLineDeck): readonly [number, number] {
+  let e = endGround.get(deck.id)
+  if (!e) {
+    const a = deck.axis[0]
+    const b = deck.axis[deck.axis.length - 1]
+    e = [groundHeight(a[0], a[1]), groundHeight(b[0], b[1])]
+    endGround.set(deck.id, e)
+  }
+  return e
 }
 
-/** 水面（不可走）：湖里且不在桥 / 栈桥桥面上。 */
+/** 线形桥面里程 s 处的桥面高（两端引桥 / 石阶线性升到桥面）。bridges.ts 建模用同一函数。 */
+export function deckFloor(deck: MldLineDeck, s: number): number {
+  const [g0, g1] = deckEnds(deck)
+  if (deck.rampStart > 0 && s < deck.rampStart) return g0 + (deck.deckY - g0) * Math.max(0, s / deck.rampStart)
+  if (deck.rampEnd > 0 && s > deck.length - deck.rampEnd) return g1 + (deck.deckY - g1) * Math.max(0, (deck.length - s) / deck.rampEnd)
+  return deck.deckY
+}
+
+/** 当前点所在桥面（可走宽度内，s ∈ [0, L]）；多块重叠取最高。 */
+export function deckAt(x: number, z: number): DeckHit | null {
+  let hit: DeckHit | null = null
+  for (const d of MLD_DECKS) {
+    if (d.kind === 'line') {
+      const p = projectAxis(d, x, z)
+      if (p.lat > d.halfWidth || p.s < 0 || p.s > d.length) continue
+      const y = deckFloor(d, p.s)
+      if (!hit || y > hit.y) hit = { deck: d, s: p.s, lat: p.lat, y }
+    } else {
+      const c = Math.cos(d.rot)
+      const s = Math.sin(d.rot)
+      const dx = x - d.x
+      const dz = z - d.z
+      const lx = dx * c - dz * s
+      const lz = dx * s + dz * c
+      if (Math.abs(lx) > d.hw || Math.abs(lz) > d.hd) continue
+      if (!hit || d.deckY > hit.y) hit = { deck: d, s: 0, lat: Math.max(Math.abs(lx) / d.hw, Math.abs(lz) / d.hd), y: d.deckY }
+    }
+  }
+  return hit
+}
+
+/** 桥头接地小广场：免岸线余量（仍需在园区陆地、不在水里）。 */
+function onPad(x: number, z: number): boolean {
+  for (const d of MLD_DECKS) {
+    if (d.kind !== 'line') continue
+    const r = d.halfWidth + MLD_PAD_EXTRA
+    const a = d.axis[0]
+    const b = d.axis[d.axis.length - 1]
+    if (d.padStart && Math.hypot(x - a[0], z - a[1]) <= r) return true
+    if (d.padEnd && Math.hypot(x - b[0], z - b[1]) <= r) return true
+  }
+  return false
+}
+
+/** 在哪座实桥上（桥面可走宽度内）：返回桥 id，否则 null。 */
+export function onBridge(x: number, z: number): string | null {
+  const h = deckAt(x, z)
+  return h && h.deck.kind === 'line' && h.deck.bridge ? h.deck.id : null
+}
+
+/** 水面（不可走）：灵湖 / 河道 / 内湖里且不在桥面上。 */
 export function isWater(x: number, z: number): boolean {
-  if (lakeSignedDistance(x, z) >= SHORE_CLEAR) return false
-  return !onBridge(x, z) && !onPier(x, z)
+  return isWaterAt(x, z) && !deckAt(x, z)
 }
 
-const smooth = (t: number) => {
-  const c = Math.min(1, Math.max(0, t))
-  return c * c * (3 - 2 * c)
-}
-
-/** 脚底高度（相对园区地面）：桥面带两端引桥，栈桥带一小段坡，其余是平地。 */
+/** 脚底高度（相对园区地面）：桥面取桥面高，其余取地形网格。 */
 export function floorAt(x: number, z: number): number {
-  if (onBridge(x, z)) {
-    const b = MLD_BRIDGE
-    const fromEnd = Math.min(b.south - z, z - b.north)
-    return b.deckY * smooth(fromEnd / b.ramp)
-  }
-  if (onPier(x, z)) {
-    const p = MLD_PIER
-    return p.deckY * smooth((x - p.minX) / p.ramp)
-  }
-  return 0
+  const h = deckAt(x, z)
+  return h ? h.y : groundHeight(x, z)
 }
 
-/** 湖底 / 水面高度给构建用（相对园区地面）。 */
-export const waterLevel = () => MLD_LAKE.waterY
+function elevated(h: DeckHit, x: number, z: number): boolean {
+  return h.y - groundHeight(x, z) > ELEVATED
+}
+
+// ── 障碍（16 m 均匀网格哈希） ────────────────────────────────────────────
+
+/** 构建期生成的附加障碍（树干等），与静态表一起参与碰撞。 */
+export type MldExtraObstacles = readonly MldObstacle[]
+
+/** 均匀网格边长（米）。 */
+const OB_CELL = 16
+/** 建格预膨胀余量（米）：覆盖常规人物半径，单格 O(1) 命中；r 超限时自动扩格查询保证与暴力一致。 */
+const OB_MARGIN = 1.6
+/** extra 数量不超过该阈值时直接线性扫描，避免临时 Map 开销；超过则按数组引用 WeakMap 缓存 16 m 网格。 */
+const EXTRA_GRID_MIN = 16
+
+interface ObstacleGrid {
+  readonly n: number
+  readonly first: MldObstacle | undefined
+  readonly last: MldObstacle | undefined
+  readonly minI: number
+  readonly maxI: number
+  readonly minJ: number
+  readonly maxJ: number
+  readonly cells: Map<number, number[]>
+}
+
+const EMPTY_IDX: readonly number[] = []
+const extraGridCache = new WeakMap<readonly MldObstacle[], ObstacleGrid>()
+let staticGridCache: ObstacleGrid | null = null
+
+const cellKey = (i: number, j: number): number => (i + 32768) * 65536 + (j + 32768)
+
+function buildObstacleGrid(list: readonly MldObstacle[]): ObstacleGrid {
+  const cells = new Map<number, number[]>()
+  let minI = Infinity
+  let maxI = -Infinity
+  let minJ = Infinity
+  let maxJ = -Infinity
+
+  for (let idx = 0; idx < list.length; idx++) {
+    const o = list[idx]
+    let hx: number
+    let hz: number
+    if (o.kind === 'circle') {
+      hx = o.r
+      hz = o.r
+    } else {
+      const c = Math.abs(Math.cos(o.rot))
+      const s = Math.abs(Math.sin(o.rot))
+      hx = o.hw * c + o.hd * s
+      hz = o.hw * s + o.hd * c
+    }
+    const i0 = Math.floor((o.x - hx - OB_MARGIN) / OB_CELL)
+    const i1 = Math.floor((o.x + hx + OB_MARGIN) / OB_CELL)
+    const j0 = Math.floor((o.z - hz - OB_MARGIN) / OB_CELL)
+    const j1 = Math.floor((o.z + hz + OB_MARGIN) / OB_CELL)
+    if (i0 < minI) minI = i0
+    if (i1 > maxI) maxI = i1
+    if (j0 < minJ) minJ = j0
+    if (j1 > maxJ) maxJ = j1
+    // 按原始 idx 升序插入，保证每格内索引天然有序且无重复。
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = cellKey(i, j)
+        let bucket = cells.get(k)
+        if (!bucket) cells.set(k, (bucket = []))
+        bucket.push(idx)
+      }
+    }
+  }
+
+  return {
+    n: list.length,
+    first: list[0],
+    last: list[list.length - 1],
+    minI,
+    maxI,
+    minJ,
+    maxJ,
+    cells,
+  }
+}
+
+function getStaticGrid(): ObstacleGrid {
+  if (!staticGridCache) staticGridCache = buildObstacleGrid(MLD_OBSTACLES)
+  return staticGridCache
+}
+
+function getExtraGrid(list: readonly MldObstacle[]): ObstacleGrid | null {
+  if (list.length <= EXTRA_GRID_MIN) return null
+  const cached = extraGridCache.get(list)
+  if (cached && cached.n === list.length && cached.first === list[0] && cached.last === list[list.length - 1]) {
+    return cached
+  }
+  const built = buildObstacleGrid(list)
+  extraGridCache.set(list, built)
+  return built
+}
+
+function cellIndices(grid: ObstacleGrid, cx: number, cz: number): readonly number[] {
+  if (cx < grid.minI || cx > grid.maxI || cz < grid.minJ || cz > grid.maxJ) return EMPTY_IDX
+  return grid.cells.get(cellKey(cx, cz)) ?? EMPTY_IDX
+}
+
+function rangeIndices(grid: ObstacleGrid, x: number, z: number, r: number): readonly number[] {
+  const pad = r - OB_MARGIN
+  const i0 = Math.max(grid.minI, Math.floor((x - pad) / OB_CELL))
+  const i1 = Math.min(grid.maxI, Math.floor((x + pad) / OB_CELL))
+  const j0 = Math.max(grid.minJ, Math.floor((z - pad) / OB_CELL))
+  const j1 = Math.min(grid.maxJ, Math.floor((z + pad) / OB_CELL))
+  if (i0 > i1 || j0 > j1) return EMPTY_IDX
+  if (i0 === i1 && j0 === j1) return grid.cells.get(cellKey(i0, j0)) ?? EMPTY_IDX
+  const seen = new Set<number>()
+  for (let j = j0; j <= j1; j++) {
+    for (let i = i0; i <= i1; i++) {
+      const bucket = grid.cells.get(cellKey(i, j))
+      if (!bucket) continue
+      for (let k = 0; k < bucket.length; k++) seen.add(bucket[k])
+    }
+  }
+  if (seen.size === 0) return EMPTY_IDX
+  return [...seen].sort((a, b) => a - b)
+}
+
+function queryGrid(grid: ObstacleGrid, x: number, z: number, r: number): readonly number[] {
+  if (r <= OB_MARGIN) return cellIndices(grid, Math.floor(x / OB_CELL), Math.floor(z / OB_CELL))
+  return rangeIndices(grid, x, z, r)
+}
 
 function obstaclePush(o: MldObstacle, x: number, z: number, r: number): MldXZ | null {
   if (o.kind === 'circle') {
@@ -109,51 +317,154 @@ function obstaclePush(o: MldObstacle, x: number, z: number, r: number): MldXZ | 
   return { x: o.x + nx * c + nz * s, z: o.z - nx * s + nz * c }
 }
 
-/** 构建期生成的附加障碍（树干等），与静态表一起参与碰撞。 */
-export type MldExtraObstacles = readonly MldObstacle[]
+/**
+ * 单轮推出某障碍表：若推出导致跨过 16 m 网格边界，则切换新格并从 lastIdx 之后续扫，
+ * 保证推进轨迹与全表顺序暴力扫描逐位一致。
+ */
+function pushOutList(
+  list: readonly MldObstacle[],
+  grid: ObstacleGrid | null,
+  x: number,
+  z: number,
+  r: number,
+): MldXZ {
+  let px = x
+  let pz = z
+  if (!list.length) return { x: px, z: pz }
+  if (!grid) {
+    for (let i = 0; i < list.length; i++) {
+      const hit = obstaclePush(list[i], px, pz, r)
+      if (hit) {
+        px = hit.x
+        pz = hit.z
+      }
+    }
+    return { x: px, z: pz }
+  }
+
+  let lastIdx = -1
+  let cx = Math.floor(px / OB_CELL)
+  let cz = Math.floor(pz / OB_CELL)
+  let cand = r <= OB_MARGIN ? cellIndices(grid, cx, cz) : rangeIndices(grid, px, pz, r)
+  let pos = 0
+
+  while (pos < cand.length) {
+    const idx = cand[pos++]
+    if (idx <= lastIdx) continue
+    lastIdx = idx
+    const hit = obstaclePush(list[idx], px, pz, r)
+    if (!hit) continue
+    px = hit.x
+    pz = hit.z
+    if (r <= OB_MARGIN) {
+      const ncx = Math.floor(px / OB_CELL)
+      const ncz = Math.floor(pz / OB_CELL)
+      if (ncx !== cx || ncz !== cz) {
+        cx = ncx
+        cz = ncz
+        cand = cellIndices(grid, cx, cz)
+        pos = 0
+      }
+    } else {
+      cand = rangeIndices(grid, px, pz, r)
+      pos = 0
+    }
+  }
+  return { x: px, z: pz }
+}
 
 /** 推出所有障碍（两轮足够处理两个相邻障碍的夹角）。 */
 export function pushOutObstacles(x: number, z: number, r: number = MLD_PLAYER.radius, extra: MldExtraObstacles = []): MldXZ {
+  const staticGrid = getStaticGrid()
+  const extraGrid = extra.length ? getExtraGrid(extra) : null
   let px = x
   let pz = z
   for (let pass = 0; pass < 2; pass++) {
-    for (const list of [MLD_OBSTACLES, extra]) {
-      for (const o of list) {
-        const hit = obstaclePush(o, px, pz, r)
-        if (hit) {
-          px = hit.x
-          pz = hit.z
-        }
-      }
+    const p1 = pushOutList(MLD_OBSTACLES, staticGrid, px, pz, r)
+    px = p1.x
+    pz = p1.z
+    if (extra.length) {
+      const p2 = pushOutList(extra, extraGrid, px, pz, r)
+      px = p2.x
+      pz = p2.z
     }
   }
   return { x: px, z: pz }
 }
 
 export function insideObstacle(x: number, z: number, r = 0, extra: MldExtraObstacles = []): string | null {
-  for (const list of [MLD_OBSTACLES, extra]) {
-    for (const o of list) {
+  const staticCand = queryGrid(getStaticGrid(), x, z, r)
+  for (let i = 0; i < staticCand.length; i++) {
+    const o = MLD_OBSTACLES[staticCand[i]]
+    if (obstaclePush(o, x, z, r)) return o.label
+  }
+  if (!extra.length) return null
+  const extraGrid = getExtraGrid(extra)
+  if (!extraGrid) {
+    for (let i = 0; i < extra.length; i++) {
+      const o = extra[i]
       if (obstaclePush(o, x, z, r)) return o.label
     }
+    return null
+  }
+  const extraCand = queryGrid(extraGrid, x, z, r)
+  for (let i = 0; i < extraCand.length; i++) {
+    const o = extra[extraCand[i]]
+    if (obstaclePush(o, x, z, r)) return o.label
   }
   return null
 }
 
-/** 可以站：在边界内、不在水里、不在障碍里。 */
-export function walkable(x: number, z: number, r: number = MLD_PLAYER.radius, extra: MldExtraObstacles = []): boolean {
-  return insideBoundary(x, z, r) && !isWater(x, z) && !insideObstacle(x, z, r * 0.92, extra)
+// ── 可站 / 移动 ─────────────────────────────────────────────────────────
+
+const RING8: readonly (readonly [number, number])[] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071],
+]
+
+function landOk(x: number, z: number): boolean {
+  return inParkRings(x, z) && !isWaterAt(x, z)
 }
 
 /**
- * 一步移动：先把目标点推出障碍（贴墙滑行），落点若仍不可站（下水 / 出界），
+ * 可以站：
+ * - 桥面（可走宽度内）：只要不在障碍里；
+ * - 桥头小广场：在园区陆地、不在水里、不在障碍里；
+ * - 其余：脚底周围一圈（SHORE_CLEAR + r）都在园区陆地且不是水，坡度不超限，不在障碍里。
+ */
+export function walkable(x: number, z: number, r: number = MLD_PLAYER.radius, extra: MldExtraObstacles = []): boolean {
+  if (insideObstacle(x, z, r * 0.92, extra)) return false
+  if (deckAt(x, z)) return true
+  if (!landOk(x, z)) return false
+  if (onPad(x, z)) return true
+  const c = SHORE_CLEAR + r
+  for (const [ox, oz] of RING8) if (!landOk(x + ox * c, z + oz * c)) return false
+  return groundSlope(x, z) <= MAX_SLOPE
+}
+
+/** 栏杆：在架高桥面上只能留在同一组桥面；也不能从侧面跨进架高桥面。 */
+function railOk(from: MldXZ, to: MldXZ): boolean {
+  const a = deckAt(from.x, from.z)
+  const b = deckAt(to.x, to.z)
+  if (a && elevated(a, from.x, from.z) && (!b || b.deck.group !== a.deck.group)) return false
+  if (b && elevated(b, to.x, to.z) && !(a && a.deck.group === b.deck.group)) return false
+  return true
+}
+
+/**
+ * 一步移动：先把目标点推出障碍（贴墙滑行），落点若仍不可站（下水 / 出界 / 翻栏杆 / 爬崖），
  * 依次退回只走 x、只走 z，最后原地不动。保证返回值总是可站的（起点可站的前提下）。
  */
 export function resolveMove(from: MldXZ, to: MldXZ, r: number = MLD_PLAYER.radius, extra: MldExtraObstacles = []): MldXZ {
+  const y0 = floorAt(from.x, from.z)
   const tryAt = (x: number, z: number): MldXZ | null => {
     const p = pushOutObstacles(x, z, r, extra)
+    const step = Math.hypot(p.x - from.x, p.z - from.z)
     // 推出不应把人推远过一步：防止被推进另一块障碍后弹飞。
-    if (Math.hypot(p.x - from.x, p.z - from.z) > Math.hypot(x - from.x, z - from.z) + r * 2 + 0.05) return null
-    return walkable(p.x, p.z, r, extra) ? p : null
+    if (step > Math.hypot(x - from.x, z - from.z) + r * 2 + 0.05) return null
+    if (!walkable(p.x, p.z, r, extra)) return null
+    if (!railOk(from, p)) return null
+    if (Math.abs(floorAt(p.x, p.z) - y0) > STEP_UP + step * MAX_SLOPE) return null
+    return p
   }
   return tryAt(to.x, to.z) ?? tryAt(to.x, from.z) ?? tryAt(from.x, to.z) ?? { x: from.x, z: from.z }
 }
@@ -174,21 +485,24 @@ export function nearestWalkable(x: number, z: number, r: number = MLD_PLAYER.rad
   return { x: MLD_PARK.arrival.x, z: MLD_PARK.arrival.z }
 }
 
-/** HUD 顶部片区名。 */
+// ── 片区 ─────────────────────────────────────────────────────────────────
+
+/**
+ * HUD 顶部片区名（按地块判定，顺序即优先级）：
+ * 桥面 → 规划系 Voronoi 陆地片区（PLAN_ENABLED 时）→ 恒等测绘系阈值回退：
+ * 曼佗罗园（西北岸 / 北湾）→ 正门广场 · 停车场 → 梦幻世界（中央林丘 + 东陆地北部）→ 美国西部（峡谷带）
+ * → 欢乐中国城（东陆地南部 + 翡翠湾）→ 海盗村（西半岛东北）→ 南太平洋（双内湾）→ 欧洲区（西半岛其余）。
+ */
 export function zoneAt(x: number, z: number): MldZoneId {
   if (onBridge(x, z)) return 'bridge'
-  if (z > 104) return 'gate'
-  let best: MldZoneId | null = null
-  let bestD = Infinity
-  for (const zone of MLD_ZONES) {
-    if (zone.id === 'gate') continue
-    const d = Math.hypot(x - zone.x, z - zone.z)
-    if (d <= zone.r && d < bestD) {
-      best = zone.id
-      bestD = d
-    }
-  }
-  if (best) return best
-  if (Math.abs(x) < 12 && z > 14 && z <= 104) return 'avenue'
-  return 'lake'
+  // 规划系：下面那串矩形是测绘系坐标，新总图下不成立，水面 / 岛也按最近片区种子归区。
+  if (PLAN_ENABLED) return zoneOfPlan(x, z, { anyGround: true }) ?? 'gate'
+  if ((x < -60 && z < -125) || (z < -215 && x < 60)) return 'mantuoluo'
+  if (insideRing(PLAN.parkingLot, x, z) || (x > 40 && x < MLD_PARK.chinaWallX && z > 162) || z > 222) return 'gate'
+  if ((z < -118 && x > 60) || Math.hypot(x - HILL.x, z - HILL.z) < 44) return 'dream'
+  if (x > 238 && z > -130 && z < 85) return 'west'
+  if ((z > 62 && x > 118) || (z > 95 && x > -45 && x < 118)) return 'china'
+  if (x >= 8 && x < 118 && z < -42) return 'pirate'
+  if (x >= 30 && z <= 62) return 'pacific'
+  return 'europe'
 }

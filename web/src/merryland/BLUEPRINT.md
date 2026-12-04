@@ -30,26 +30,25 @@
 
 ## 园区坐标（园区局部，米；root 世界 y = `MLD_PARK_Y` 152）
 
+v2 起全部坐标由 `park/survey.ts`（OSM / 高德实测经纬度 → 园区米制，x 东、z 南）驱动，权威值见 `contract.ts`；下表只列核心锚点。
+
 | 片区 / 设施 | 坐标 |
 | --- | --- |
-| 下车点 arrival | (-4, 186.6) yaw 0 |
-| 返程大巴 returnBus | (3, 190.6) yaw π/2；候车亭 (8.5, 186.4) |
-| 城堡正门 / 钟楼 gate | (0, 108)；迎宾花坛 (0, 152) r 6.5 |
-| 迎宾广场 zone | (0, 146) r 62 |
-| 灵湖 | 中心 (0, -30)，半轴 120 × 48，水面 y -0.55 |
-| 程阳风雨桥 | x = 0，桥面 y 1.55，半宽 2.5 |
-| 鼓楼广场 drumPlaza | (0, -86) |
-| 音乐喷泉 fountain | (66, -32) r 9 |
-| 梦幻世界 dream | (112, -104) r 58；旋转木马 (100, -114)；摩天轮 (132, -122) r 33 |
-| 欢乐中国城 china | (-112, -106) r 58；牌楼 (-86, -87.85)；塔 (-136, -130) |
-| 海盗村 pirate | (-158, -28) r 44；海盗船 (-94, -16)；灯塔 (-104, -52)；栈桥 x -124…-96 |
-| 美国西部 west | (162, 48) r 56；酒馆 (150, 58)；水塔 (164, 34) |
-| 南太平洋 pacific | (-122, 74) r 54 |
-| 园区边界 | 椭圆 中心 (0, 15)，半轴 245 × 200 |
+| 南端停车场 · 桂林专线落客 arrival | (179.5, 249.2)，面朝正门 |
+| 正门 A 票口 gate | (104.4, 254.7) yaw π/2（6 朱红柱翠瓦长廊 + 两座八角重檐阁） |
+| 欢乐中国城三拱城门 | (134, 176) 朝西；神马影院 (152, 198)；旋转木马 / 民俗广场 (214.9, 79.8) |
+| 美国西部 | 峡谷泛舟站 (280, -6)；魔术城堡 (258, 33)；轰天雷 (239.7, -100.3)；梦幻旅程 (266, -92) |
+| 梦幻世界 | 林丘顶 (136, -112) h 18 · 高空飞翔 50 m；梦幻城堡 (266, -156)；梦幻水世界 (339, -140) |
+| 海盗村 | 海盗船 (88, -90) 白拱平台 deck 1.2；骷髅崖 (44, -58)；石堡 (30, -68) |
+| 南太平洋 | 蹦极 (90, -15)；飞艇冲浪礁石 (131, -68)；破浪过山车站 (176, 54)；镭射战船 (126, 46) |
+| 欧洲区（西半岛） | 马可波罗广场 (-12, -120)；D式漂移 (-6, -56) |
+| 曼佗罗园 | 风雨侗桥 92.8 m；月老阁 (-124.3, -313.1)；福满云天 (-194.6, -212.5)；游湖码头 (4, -361) |
+| 5 座实桥 | 风雨侗桥 92.8 / 九孔桥 66.4 / 彩虹桥 47.5 / 翡翠湾桥 38.9 / 峡谷桥 27.0 m（`SURVEY_BRIDGES`） |
+| 水面 | `WATER_Y` -0.75（烟波灵湖 / 双内湾 / 峡谷河道 / 北湾共用一块镜面） |
 
 ## 预算（`MLD_BUDGET`）
 
-DrawCalls ≤ 90 · Triangles ≤ 160k · TextureBytes ≤ 16 MB · 桌面 60 FPS / 手机 30 FPS。
+DrawCalls ≤ 95 · Triangles ≤ 280k · TextureBytes ≤ 28 MB · 桌面 60 FPS / 手机 30 FPS。
 探针 `viewer.merryland.getMetrics()` 返回本帧 calls / triangles、贴图字节、离园后 `parkResident=false` 与释放计数。
 
 ## 宿主接入（零改 `traffic/sim.ts` / `crowd.ts` / `bus-stops.ts`）
@@ -63,20 +62,21 @@ DrawCalls ≤ 90 · Triangles ≤ 160k · TextureBytes ≤ 16 MB · 桌面 60 FP
 
 - `?merryland=1|park`：DEV / `?verify` 直达园区；`?merryland=bus`：DEV / `?verify` 彩排。线上 `1` / `park` / `bus` / `stop` 一律退化为 `stop`：漫游传送到站台并弹时刻卡，单人模式 / 执勤中只提示步行前往（`canTravel()`），不绕过每日 16:00 时刻表与站台距离。
 - 执勤中（`trafficDuty` 非 idle）、小香港 / 上海街室内：`isWorldReady()` 为 false；拍照（`body[data-photo="on"]`）由 runtime 另判。三者都不出小签 / 时刻卡 / F 候选、不能上车、不传送。探针 `teleportToStop()` 仅 DEV / `?verify` 跳过这些规则。
-- `window.viewer.merryland`：`getState` `getMetrics` `getSchedule` `enter(opts?)` `exit` `teleportToStop` `teleportInPark(x, z, yaw?)` `setRehearsalOffset(sec?)` `boardBus`。
+- `window.viewer.merryland`：`getState` `getMetrics` `getSchedule` `enter(opts?)` `exit` `teleportToStop` `teleportInPark(x, z, yaw?)` `shot(1..9)`（固定验收机位：1–5 Phase A 见 contract.MLD_SHOTS，6–9 R3 见 MLD_SHOTS_R3）`setRehearsalOffset(sec?)` `boardBus`。
 
 ## Phase 清单
 
 ### Phase 1（本次）
 - 主城站台 + LED 站牌（每日 16:00、倒计时、状态）、3D 大巴（涂装、透光车窗、随 `env.night` 亮灯、车门、车轮、进站 / 停靠 / 发车）。
 - 票根换场（无黑切）、独立园区场景（天空 / 雾 / 光照同步 env，兴安喀斯特远山）。
-- 城堡正门钟楼、彩虹拱、牌匾、售票亭、花坛、迎宾大道、返程站；灵湖 + 喷泉；程阳风雨桥；五大片区地标建筑；夜场灯光渐亮。
-- 第一人称：WASD / 方向键、Shift 跑、拖拽 / PointerLock 转头、F 互动、Esc 返程；触屏摇杆 / 转头 / 跑 / 互动。
+- v2 Phase A：1:1 实测世界（4 m 地形网格、双湾水系镜面水、太阳阴影）、5 座实桥 + 浮桥 + 古画舫、正门 A 票口与 7 大区原型体量白模（原版繁 / 简 / 英文招牌，全部来自 `park/atlas.ts`）、实例化树冠、夜场暖窗 / 招牌 / 侗桥五亭红灯；无导览牌传送，只走真实园路与桥。
+- 第三人称：1.7 m 游客（橙夹克 / 白 T / 牛仔裤 / 灰双肩包，摆臂摆腿）+ 跟随吊臂（6.5 m，俯仰 -0.16，滚轮或 = / − 3.2–16 m，不入墙不入水）；WASD / 方向键、Shift 跑、拖拽 / PointerLock 转视角、F 互动、Esc 返程；触屏摇杆 / 转视角 / 跑 / 互动。
+- 固定验收机位 `viewer.merryland.shot(1..5)`（`MLD_SHOTS`）；R3 追加 6–9（`MLD_SHOTS_R3`，`shot()` 读 `MLD_SHOTS_ALL`）。
 - 离园 100% 释放 GPU 资源；单测 `npm run test:merryland`。
 
 ### Phase 2
 - 园区下雨 / 雨幕（目前园区不下雨，只同步云量与色调）。
-- 游乐设施可乘坐（旋转木马、摩天轮第一人称环线、海盗船摆荡）。
+- 游乐设施可乘坐（旋转木马、高空飞翔、海盗船摆荡、破浪过山车）与贴图精修。
 - 园区 NPC 游客、片区背景音乐与环境音。
 - 门票 / 钱包结算、集印打卡（与景册解耦）。
 

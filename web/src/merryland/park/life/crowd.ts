@@ -1,0 +1,802 @@
+/**
+ * 生命层人群（L2）：life/sim 纯模拟 + 近景主城带骨骼 NPC（桌面 ≤ 2，≤ 14 m）+ 近圈主城路人烘焙游客 + 中圈色块 + 接地圆影 + 吉祥物巡游。
+ *
+ * - 只在「已迁移片区卡」的区（R3：gate / china）内模拟：园路图截子图（去渡船），目的地全部来自片区卡
+ *   （设施排队、crowd.linger 驻足点、photo / look / buy / rest 节拍）。
+ * - 渲染：near ≤ 60 m（移动 42 m）画主城路人烘焙游客（glol-bake.ts：桌面 6 / 移动 4 个模板 × ≈ 520 / 320 △，
+ *   按年龄档分给游客；烘好前 / 失败时画 140 △ 方块游客兜底），mid ≤ 190 m（移动 130 m）画 28 △ 色块（衣色取模板）；
+ *   ride 中的不画。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
+ * - R3b 视锥选取：近 / 中名额只发给相机视锥内的人（镜头背后的不占名额、不出三角形）。
+ * - R3b 避镜：沿相机视轴距离 < min(4.5 m, 臂长 − 0.6 m) 的人、站在相机 → 玩家视线胶囊（水平 1 m）里的人不画（带骨骼同样适用）。
+ * - 驻足 / 拍照的人散开：驻足 = 三人一组围聊（向日葵排布），拍照 = 摆拍者 + 3 m 外举机者成对，方向背向地标。
+ *   散点先推出障碍，落水 / 高差 > 0.45 m 则退回模拟位置。
+ * - 实例化 DC：近 ≤ 模板数（同屏出现的模板各 1）+ 圆影 1（移动档不画圆影）+ 中 1 + 吉祥物 1；桌面另增至多 2 位带骨骼 NPC。
+ */
+import * as THREE from 'three'
+import { floorAt, isWater, pushOutObstacles, type MldExtraObstacles } from '../../collision.ts'
+import type { DisposeCounts } from '../../kit.ts'
+import { createPathQuery } from '../core/paths.ts'
+import type { Crowd, GuestAgent, LandSpec, MldTier, PathEdge, PathGraph, PathNode, PathQuery, StreamView } from '../core/types.ts'
+import type { ToonSet } from '../style/toon.ts'
+import type { XZ } from '../survey.ts'
+import { templateOfLook } from './glol-bake.ts'
+import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type GlolTrackFn, type RiggedCandidate } from './glol-people.ts'
+import { createMascot, type MascotWalker } from './mascot.ts'
+import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
+import { createCrowdSim, type CrowdDestination } from './sim.ts'
+
+export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean }>> = {
+  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true },
+  // R1b-5b：移动档近圈 40 → 34（≈ −0.9k △；中圈色块便宜，保 80 撑「人多」）
+  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false },
+}
+
+/** 避镜：视轴距离上限（米）、视线胶囊半宽（米）、吉祥物胶囊半宽。 */
+const CAM_CLEAR_M = 4.5
+const CAPSULE_R = 1.0
+const MASCOT_CAPSULE_R = 1.5
+/** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
+const BODY_Y = 0.9
+const BODY_R = 1.2
+/** 显示位与模拟位偏差：超过 CHASE_M 改为「走过去」（限速追），超过 SNAP_M 才视为真瞬移（重生 / 换区）。 */
+const CHASE_M = 1.2
+const SNAP_M = 30
+/** 走进设施入口后多近算「进去了」（隐去；人仍在模拟里，出来时从入口走出）。 */
+const BOARD_M = 0.8
+/** 名额缩放速率（每秒）：降慢、升更慢，远处人一个个淡出而不是整片消失。 */
+const SCALE_DOWN_PER_S = 0.3
+const SCALE_UP_PER_S = 0.12
+
+/**
+ * 远景路人穿搭 = 桂林 OL 主城路人同一套（lib/avatar.ts lookPalette 的上衣 / 下装，按 traffic/crowd.ts 的年龄档抽）。
+ * 只抄色值、不 import 主城模块（园区包不静态依赖 GLOL）。顺序同 looks：
+ * basic sport outdoor chinese office campus hoodie shell denim plaid knit track。
+ */
+const OUTFITS: readonly (readonly [top: number, bottom: number])[] = [
+  [0xe9e7e1, 0x2a2c30], [0xeeeae0, 0x50545a], [0x728795, 0xa89a7d], [0xa5bfce, 0x44484c],
+  [0xacb8a7, 0x575859], [0xe6e6df, 0x536e90], [0x9b9d99, 0x66654f], [0x3f5a4c, 0x4a4d50],
+  [0x6f8fae, 0x26282c], [0x9a3f35, 0xb8aa8a], [0xd8cab0, 0x4d6a8c], [0x28344a, 0x28344a],
+]
+// 不用 enum：单测走 node --experimental-strip-types，不支持 enum。
+const Look = { basic: 0, sport: 1, outdoor: 2, chinese: 3, office: 4, campus: 5, hoodie: 6, shell: 7, denim: 8, plaid: 9, knit: 10, track: 11 } as const
+type Weights = readonly (readonly [number, number])[]
+/** 年龄档（traffic/crowd.ts AGE_PROFILES）+ 园区多出的小孩。身高为实例缩放区间。 */
+const AGES: readonly { w: number; looks: Weights; height: readonly [number, number]; grey: boolean }[] = [
+  { w: 2, looks: [[Look.campus, 6], [Look.track, 3], [Look.sport, 3], [Look.hoodie, 2]], height: [0.86, 0.93], grey: false },
+  { w: 4, looks: [[Look.hoodie, 5], [Look.shell, 4], [Look.denim, 5], [Look.plaid, 4], [Look.sport, 3], [Look.track, 3], [Look.basic, 2], [Look.knit, 2]], height: [0.98, 1.04], grey: false },
+  { w: 3, looks: [[Look.office, 5], [Look.basic, 4], [Look.knit, 3], [Look.plaid, 3], [Look.outdoor, 4], [Look.chinese, 2]], height: [0.96, 1.01], grey: false },
+  { w: 2, looks: [[Look.chinese, 5], [Look.knit, 4], [Look.basic, 3], [Look.outdoor, 3]], height: [0.92, 0.97], grey: true },
+  { w: 1.6, looks: [[Look.sport, 4], [Look.track, 3], [Look.campus, 2], [Look.hoodie, 2]], height: [0.6, 0.67], grey: false },
+]
+/** 主城路人的肤色 / 发色抽样分布（randomPasserby）。 */
+const SKIN_PICK = [0, 1, 1, 2, 2, 2, 3, 3, 4] as const
+const HAIR_PICK = [0, 0, 0, 1, 1, 2, 3] as const
+
+function pickWeighted<T>(table: readonly (readonly [T, number])[], u: number): T {
+  let total = 0
+  for (const [, w] of table) total += w
+  u *= total
+  for (const [key, w] of table) if ((u -= w) < 0) return key
+  return table[table.length - 1][0]
+}
+
+const GOLDEN = 2.399963
+const SLOTS = 24
+const TAU = Math.PI * 2
+
+export interface CrowdOptions {
+  readonly tier: MldTier
+  /** 已迁移的片区卡（registry.landSpecs()）。 */
+  readonly specs: readonly LandSpec[]
+  /** 全园园路图（截 specs 所在区的子图）。 */
+  readonly paths: PathQuery
+  readonly toon: ToonSet
+  /** 园区局部系父节点（root）。 */
+  readonly parent: THREE.Object3D
+  /** 构建期附加障碍（b.extra：树干 / 栏杆 / 摆件）。 */
+  readonly obstacles: MldExtraObstacles
+  /** 贴图入账（b.textures）。 */
+  readonly textures: THREE.Texture[]
+  /** 重生点（下车点）与离园点（返程站）。 */
+  readonly spawn: readonly XZ[]
+  readonly exits: readonly XZ[]
+  /** 吉祥物巡游折线（可多条；R3 只有正门一条）。 */
+  readonly mascots: readonly (readonly XZ[])[]
+  /** 主相机（视锥选取 + 避镜）；缺省则不做两者。 */
+  readonly camera?: THREE.Camera
+}
+
+export interface CrowdHandle extends Crowd {
+  /** 入园前预跑模拟（让人流先落到排队 / 广场上）。 */
+  warm(seconds: number, focus: XZ): void
+  /** 帧压力护栏：近 / 中 / 带骨骼名额乘以 s（0.3–1），下一帧生效。 */
+  setDrawScale(s: number): void
+  /** 异步预建主城带骨骼 NPC 模板池（移动档 / node 环境为空操作）。 */
+  startGlol(onTrack?: GlolTrackFn): void
+  /** 等待 GLOL NPC 模板池就绪（默认 4 s 超时）。 */
+  waitGlol(timeoutMs?: number): Promise<boolean>
+  /** warm() 期间临时展开全部带骨骼 NPC 槽位以便 compileAsync 编译着色器。 */
+  setGlolWarmVisible(on: boolean): void
+  stats(): { simulated: number; near: number; mid: number; rigged: number }
+}
+
+// ── 子图 ────────────────────────────────────────────────────────────────
+
+function subGraph(g: PathGraph, lands: ReadonlySet<string>): PathGraph {
+  const map = new Int32Array(g.nodes.length).fill(-1)
+  const nodes: PathNode[] = []
+  const edges: PathEdge[] = []
+  const take = (id: number): number => {
+    if (map[id] < 0) {
+      map[id] = nodes.length
+      nodes.push({ ...g.nodes[id], id: nodes.length })
+    }
+    return map[id]
+  }
+  for (const e of g.edges) {
+    if (e.kind === 'ferry') continue
+    const na = g.nodes[e.a]
+    const nb = g.nodes[e.b]
+    if (!na || !nb) continue
+    if (!lands.has(e.land) && !(lands.has(na.land) && lands.has(nb.land))) continue
+    const a = take(e.a)
+    const b = take(e.b)
+    edges.push({ ...e, id: edges.length, a, b })
+  }
+  const adjacency: number[][] = nodes.map(() => [])
+  for (const e of edges) {
+    adjacency[e.a].push(e.id)
+    if (e.b !== e.a) adjacency[e.b].push(e.id)
+  }
+  return { nodes, edges, adjacency }
+}
+
+// ── 目的地 ──────────────────────────────────────────────────────────────
+
+function destinationsOf(specs: readonly LandSpec[], exits: readonly XZ[]): CrowdDestination[] {
+  const out: CrowdDestination[] = []
+  for (const spec of specs) {
+    const draw = spec.crowd.draw
+    const land = spec.id
+    for (const a of spec.attractions) {
+      if (a.queue.length < 2 || a.capacity <= 0) continue
+      const w = 2.2 * draw * (a.kind === 'transport' ? 1.5 : 1) * (1 + 0.15 * a.thrill)
+      out.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue: a.queue, capacity: a.capacity, cycleS: a.cycleS, land })
+    }
+    spec.crowd.linger.forEach((p, i) => out.push({ id: `${land}.linger-${i}`, at: p, weight: 1.2 * draw, kind: 'linger', land }))
+    for (const b of spec.beats) {
+      // lands/beats.fillRoadBeats 补的沿路节拍（`${land}.road-n`）很多：权重压低，只让少数人在路边驻足
+      const filler = /\.road-\d+$/.test(b.id)
+      if (b.kind === 'photo') out.push({ id: b.id, at: b.at, weight: 1.5 * draw, kind: 'photo', land })
+      else if (b.kind === 'look' || b.kind === 'buy') out.push({ id: b.id, at: b.at, weight: (filler ? 0.12 : 0.5) * draw, kind: 'linger', land })
+      else if (b.kind === 'rest') out.push({ id: b.id, at: b.at, weight: 0.6 * draw, kind: 'bench', land })
+    }
+  }
+  exits.forEach((p, i) => out.push({ id: `exit-${i}`, at: p, weight: 0.4, kind: 'exit' }))
+  return out
+}
+
+// ── 外观表（look 0–255） ────────────────────────────────────────────────
+
+interface Looks {
+  readonly shirt: Float32Array
+  readonly pants: Float32Array
+  readonly scale: Float32Array
+  /** AGES 下标：0 学生 / 1 青年 / 2 中年 / 3 老人 / 4 儿童。 */
+  readonly age: Uint8Array
+}
+
+/** 烘焙游客：模板 → 一个实例化网格。 */
+interface BakedRing {
+  readonly mesh: THREE.InstancedMesh
+  readonly arr: Float32Array
+  readonly attrs: ReturnType<typeof addGuestAttributes>
+  n: number
+}
+
+
+function buildLooks(): Looks {
+  const shirt = new Float32Array(256 * 4)
+  const pants = new Float32Array(256 * 4)
+  const scale = new Float32Array(256)
+  const ageOf = new Uint8Array(256)
+  const c = new THREE.Color()
+  for (let look = 0; look < 256; look++) {
+    let h = Math.imul(look + 0x51, 0x9e3779b1) >>> 0
+    h ^= h >>> 15
+    h = Math.imul(h, 0x85ebca6b) >>> 0
+    h ^= h >>> 13
+    const u = (bits: number, n: number) => ((h >>> bits) % n) / n
+    const ai = pickWeighted(AGES.map((a, i) => [i, a.w] as const), u(0, 997))
+    ageOf[look] = ai
+    const age = AGES[ai]
+    const [top, bottom] = OUTFITS[pickWeighted(age.looks, u(3, 991))]
+    // 同款也略有深浅（±6%），一群人站一起不像复制粘贴。
+    const shade = 0.94 + u(7, 13) * 0.12
+    const skin = SKIN_PICK[(h >>> 10) % SKIN_PICK.length]
+    const hair = age.grey ? 4 + ((h >>> 13) % 3) : HAIR_PICK[(h >>> 13) % HAIR_PICK.length]
+    c.setHex(top).multiplyScalar(shade)
+    shirt.set([c.r, c.g, c.b, skin + TONE_STRIDE * hair], look * 4)
+    // 园区游客三成戴遮阳帽。
+    const hat = (h >>> 16) % 10 < 3 ? (h >>> 19) % HAT_TONES.length : -1
+    c.setHex(bottom).multiplyScalar(shade)
+    pants.set([c.r, c.g, c.b, hat], look * 4)
+    const female = (h >>> 22) & 1
+    scale[look] = (age.height[0] + u(23, 7) * (age.height[1] - age.height[0])) * (female ? 0.96 : 1)
+  }
+  return { shirt, pants, scale, age: ageOf }
+}
+
+// ── 散点 ────────────────────────────────────────────────────────────────
+
+interface DestInfo {
+  readonly at: XZ
+  readonly kind: CrowdDestination['kind']
+  readonly phase: number
+  /** 拍照：举机者相对摆拍者的方向；alt = 两侧交替（找不到地标侧）。 */
+  readonly shoot: XZ
+  readonly alt: boolean
+  next: number
+}
+
+function hashStr(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  return h >>> 0
+}
+
+function shootDir(at: XZ, paths: PathQuery, obstacles: MldExtraObstacles): { dir: XZ; alt: boolean } {
+  const hit = paths.nearest(at[0], at[1], 14)
+  if (!hit) return { dir: [1, 0], alt: true }
+  const pt = paths.pointAt(hit.edge, hit.s)
+  const ox = pt.x - at[0]
+  const oz = pt.z - at[1]
+  const off = Math.hypot(ox, oz)
+  // 锚点在路外：举机者站到路上
+  if (off > 1.5) return { dir: [ox / off, oz / off], alt: false }
+  // 锚点在路上：探路两侧，被障碍推开 / 落水的一侧是地标，举机者站另一侧
+  const nx = -pt.dz
+  const nz = pt.dx
+  for (const sg of [1, -1]) {
+    for (const d of [2.5, 4, 6]) {
+      const px = at[0] + nx * sg * d
+      const pz = at[1] + nz * sg * d
+      const q = pushOutObstacles(px, pz, 0.3, obstacles)
+      if (isWater(px, pz) || Math.hypot(q.x - px, q.z - pz) > 0.05) return { dir: [-nx * sg, -nz * sg], alt: false }
+    }
+  }
+  return { dir: [nx, nz], alt: true }
+}
+
+// ── 人群 ────────────────────────────────────────────────────────────────
+
+export function createCrowd(opts: CrowdOptions): CrowdHandle {
+  const { tier, specs, obstacles } = opts
+  const cfg = LIFE_DRAW[tier]
+  const lands = new Set<string>(specs.map(s => s.id))
+  const paths = createPathQuery(subGraph(opts.paths.graph, lands))
+  const dests = destinationsOf(specs, opts.exits)
+  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: opts.spawn })
+  const looks = buildLooks()
+  const N = sim.agents.length
+
+  const destInfo = new Map<string, DestInfo>()
+  for (const d of dests) {
+    if (d.kind !== 'linger' && d.kind !== 'photo') continue
+    const s = d.kind === 'photo' ? shootDir(d.at, paths, obstacles) : { dir: [1, 0] as XZ, alt: false }
+    destInfo.set(d.id, { at: d.at, kind: d.kind, phase: (hashStr(d.id) % 6283) / 1000, shoot: s.dir, alt: s.alt, next: 0 })
+  }
+
+  // ── 网格 ──
+  const { material, lift } = crowdMaterial(opts.toon)
+  const guestGeo = guestGeometry()
+  const guestAttrs = addGuestAttributes(guestGeo, cfg.near)
+  const near = new THREE.InstancedMesh(guestGeo, material, cfg.near)
+  near.name = 'mld-crowd-near'
+  const figGeo = figureGeometry()
+  const figAttrs = addGuestAttributes(figGeo, cfg.mid)
+  const mid = new THREE.InstancedMesh(figGeo, material, cfg.mid)
+  mid.name = 'mld-crowd-mid'
+  for (const m of [near, mid]) {
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    m.frustumCulled = false
+    m.castShadow = false
+    m.receiveShadow = tier === 'desktop'
+    m.count = 0
+    m.visible = false
+  }
+  const blob = blobTexture()
+  opts.textures.push(blob)
+  const shadows = shadowMesh(cfg.near + opts.mascots.length, blob)
+  const shadowMat = shadows.material as THREE.MeshBasicMaterial
+  const mascots: MascotWalker[] = opts.mascots.filter(r => r.length >= 2).map(r => createMascot(material, r))
+  for (const w of mascots) w.mesh.receiveShadow = tier === 'desktop'
+  opts.parent.add(near, mid, shadows, ...mascots.map(w => w.mesh))
+
+  // ── 近景主城带骨骼 NPC 池（桌面 ≤ 6，移动 0） ──
+  const glol = createGlolCrowdPool(tier, opts.parent)
+  const maxRigDistSq = glol.maxCamDist * glol.maxCamDist
+  const closePool: RiggedCandidate[] = []
+
+  // ── 主城路人烘焙游客（模板就绪后接管近圈；外观 → 模板 / 缩放 / 中圈衣色一次算好） ──
+  const baked: BakedRing[] = []
+  let bakedOn = false
+  /** 账本登记（startGlol 传入）：烘焙网格建好就入账，离园自检不漏。 */
+  let trackGlol: GlolTrackFn | undefined
+  const tplOfLook = new Int16Array(256).fill(-1)
+  const tplScale = new Float32Array(256).fill(1)
+  const tplShirt = new Float32Array(256 * 4)
+  const tplPants = new Float32Array(256 * 4)
+  const setupBaked = (tpls: readonly GlolBakedTemplate[]) => {
+    const ages = tpls.map(t => t.age)
+    for (let l = 0; l < 256; l++) {
+      const t = templateOfLook(looks.age[l], l, ages)
+      const tpl = tpls[t]
+      tplOfLook[l] = t
+      // 模板几何已含主城身高：成人只留 ±5% 个体差，儿童按园区身高缩学生模板。
+      const k = looks.scale[l] / tpl.height
+      tplScale[l] = looks.age[l] === 4 ? k : Math.min(1.05, Math.max(0.95, k))
+      tplShirt.set([tpl.shirt[0], tpl.shirt[1], tpl.shirt[2], tpl.tone], l * 4)
+      tplPants.set([tpl.pants[0], tpl.pants[1], tpl.pants[2], -1], l * 4)
+    }
+    for (const tpl of tpls) {
+      const attrs = addGuestAttributes(tpl.geometry, cfg.near)
+      const mesh = new THREE.InstancedMesh(tpl.geometry, material, cfg.near)
+      mesh.name = `mld-crowd-glol-baked-${baked.length}`
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      mesh.castShadow = false
+      mesh.receiveShadow = tier === 'desktop'
+      mesh.count = 0
+      mesh.visible = false
+      opts.parent.add(mesh)
+      trackGlol?.(mesh, 'crowd-glol-baked')
+      baked.push({ mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0 })
+    }
+    near.count = 0
+    near.visible = false
+    bakedOn = true
+  }
+  /** 模板就绪后的有效身高系数（中圈 / 圆影 / 方块兜底同口径）。 */
+  const bodyScale = (look: number) => (bakedOn ? tplScale[look] * looksHeight(look) : looks.scale[look])
+  const looksHeight = (look: number) => {
+    const t = tplOfLook[look]
+    return t >= 0 ? glol.baked[t].height : 1
+  }
+
+  // ── 逐游客显示态（按 agent.id） ──
+  const dispX = new Float32Array(N)
+  const dispZ = new Float32Array(N)
+  const dispYaw = new Float32Array(N)
+  const floorY = new Float32Array(N)
+  const floorX = new Float32Array(N).fill(Infinity)
+  const floorZ = new Float32Array(N).fill(Infinity)
+  const gaitPh = new Float32Array(N)
+  const gaitAmp = new Float32Array(N)
+  const seen = new Int32Array(N).fill(-10)
+  const slot = new Int16Array(N).fill(-1)
+  const slotTarget: (string | undefined)[] = new Array(N).fill(undefined)
+  const spreadX = new Float32Array(N)
+  const spreadZ = new Float32Array(N)
+  const spreadYaw = new Float32Array(N)
+  const spreadRaiseX = new Float32Array(N)
+  const spreadRaiseZ = new Float32Array(N)
+  const spreadOk = new Uint8Array(N)
+
+  let frame = 0
+  let clock = 0
+  let nN = 0
+  /** 方块兜底游客数（模板未就绪时）。 */
+  let nG = 0
+  let nM = 0
+  let nR = 0
+  let nClose = 0
+  let ns = 0
+  let capNear = cfg.near
+  let capMid = cfg.mid
+  let capRigged = glol.maxRigged
+  let drawScale = 1
+  let drawScaleWant = 1
+  let nearR2 = cfg.nearR * cfg.nearR
+  const applyScale = (k: number) => {
+    capNear = Math.round(cfg.near * k)
+    // 中圈色块 ≈ 32 △ / 人：压力下只收一点（满压 87.5%），近圈降级下来的人照样有位置，不凭空消失
+    capMid = Math.round(cfg.mid * (0.75 + 0.25 * k))
+    capRigged = Math.min(capNear, Math.round(glol.maxRigged * k))
+    // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
+    const r = cfg.nearR * (0.7 + 0.3 * k)
+    nearR2 = r * r
+  }
+  let glolActive = false
+  const focus: [number, number] = [0, 0]
+  const facing: [number, number] = [0, -1]
+  let list: GuestAgent[] = []
+
+  /** 为刚到驻足 / 拍照点的游客分配散点（缓存；目标变了才重算）。 */
+  const assign = (a: GuestAgent, info: DestInfo) => {
+    const i = a.id
+    const k = info.next % SLOTS
+    info.next++
+    slot[i] = k
+    slotTarget[i] = a.target
+    let x: number
+    let z: number
+    let faceX: number
+    let faceZ: number
+    let rX = 0
+    let rZ = 0
+    if (info.kind === 'photo') {
+      const p = k >> 1
+      const flip = info.alt && p % 2 === 1 ? -1 : 1
+      const dx = info.shoot[0] * flip
+      const dz = info.shoot[1] * flip
+      const lat = ((p % 3) - 1) * 1.3 + (p >= 3 ? 0.45 : 0)
+      const row = Math.floor(p / 3) * 0.35
+      const px = info.at[0] - dz * lat - dx * row
+      const pz = info.at[1] + dx * lat - dz * row
+      const dist = 3 + 0.4 * (p % 2)
+      if ((k & 1) === 0) {
+        // 摆拍者：面朝举机者，一半比「耶」
+        x = px
+        z = pz
+        faceX = px + dx
+        faceZ = pz + dz
+        rZ = p % 2 === 0 ? 2.4 : 0
+      } else {
+        x = px + dx * dist
+        z = pz + dz * dist
+        faceX = px
+        faceZ = pz
+        rX = -1.45
+      }
+    } else {
+      const g = Math.floor(k / 3)
+      const m = k % 3
+      const ga = info.phase + g * GOLDEN
+      const gr = 1.6 + 1.5 * Math.sqrt(g)
+      const cx = info.at[0] + Math.cos(ga) * gr
+      const cz = info.at[1] + Math.sin(ga) * gr
+      const ma = m * 2.094 + g
+      x = cx + Math.cos(ma) * 0.55
+      z = cz + Math.sin(ma) * 0.55
+      faceX = cx
+      faceZ = cz
+    }
+    const q = pushOutObstacles(x, z, 0.3, obstacles)
+    const ok = !isWater(q.x, q.z) && Math.abs(floorAt(q.x, q.z) - floorAt(info.at[0], info.at[1])) <= 0.45
+    spreadOk[i] = ok ? 1 : 0
+    spreadX[i] = q.x
+    spreadZ[i] = q.z
+    spreadYaw[i] = Math.atan2(faceX - q.x, faceZ - q.z)
+    spreadRaiseX[i] = rX
+    spreadRaiseZ[i] = rZ
+  }
+
+  const shadowArr = shadows.instanceMatrix.array as Float32Array
+  const nearArr = near.instanceMatrix.array as Float32Array
+  const midArr = mid.instanceMatrix.array as Float32Array
+
+  // ── 相机：视锥选取 + 避镜（近平面清场、相机 → 玩家视线胶囊） ──
+  const cam = opts.camera
+  const frustum = new THREE.Frustum()
+  const projView = new THREE.Matrix4()
+  const sphere = new THREE.Sphere()
+  const camPos = new THREE.Vector3()
+  const camFwd = new THREE.Vector3()
+  let camOn = false
+  let clearM = CAM_CLEAR_M
+  let capDX = 0
+  let capDZ = 0
+  let capLen2 = 0
+  let capTMax = 0
+  let offX = 0
+  let offY = 0
+  let offZ = 0
+  const syncCamera = (view: StreamView) => {
+    camOn = !!cam
+    if (!cam) return
+    cam.updateMatrixWorld()
+    projView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+    frustum.setFromProjectionMatrix(projView)
+    camPos.setFromMatrixPosition(cam.matrixWorld)
+    const e = cam.matrixWorld.elements
+    camFwd.set(-e[8], -e[9], -e[10]).normalize()
+    // 父节点（园区 root）静止：直接读上一次的世界矩阵平移，不在这里整树 updateMatrixWorld。
+    const pe = opts.parent.matrixWorld.elements
+    offX = pe[12]
+    offY = pe[13]
+    offZ = pe[14]
+    capDX = view.x + offX - camPos.x
+    capDZ = view.z + offZ - camPos.z
+    capLen2 = capDX * capDX + capDZ * capDZ
+    const boom = Math.sqrt(capLen2)
+    clearM = Math.min(CAM_CLEAR_M, Math.max(1.5, boom - 0.6))
+    // 胶囊止于玩家身前 0.5 m：站在玩家身侧 / 身后的人不算挡镜头
+    capTMax = boom > 0.6 ? 1 - 0.5 / boom : 0
+  }
+  /** 视锥外、贴镜头、挡在相机与玩家之间的不画。x / y / z = 园区局部脚底。 */
+  const onCamera = (x: number, y: number, z: number, s: number, capR: number): boolean => {
+    if (!camOn) return true
+    const wx = x + offX
+    const wy = y + offY + BODY_Y * s
+    const wz = z + offZ
+    sphere.center.set(wx, wy, wz)
+    sphere.radius = BODY_R * s
+    if (!frustum.intersectsSphere(sphere)) return false
+    const hx = wx - camPos.x
+    const hz = wz - camPos.z
+    if (hx * camFwd.x + (wy - camPos.y) * camFwd.y + hz * camFwd.z < clearM) return false
+    if (capLen2 > 1e-4) {
+      const t = (hx * capDX + hz * capDZ) / capLen2
+      if (t >= 0 && t <= capTMax) {
+        const px = hx - capDX * t
+        const pz = hz - capDZ * t
+        if (px * px + pz * pz < capR * capR) return false
+      }
+    }
+    return true
+  }
+
+  const writeNearInstance = (agentId: number, look: number, x: number, y: number, z: number, yaw: number, rX: number, rZ: number) => {
+    writeMatrix(shadowArr, ns++, x, y + 0.025, z, 0, 0.95 * bodyScale(look), 1)
+    nN++
+    if (bakedOn) {
+      const r = baked[tplOfLook[look]]
+      writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
+      r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
+      r.n++
+      return
+    }
+    const l4 = look * 4
+    writeMatrix(nearArr, nG, x, y, z, yaw, looks.scale[look])
+    guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
+    guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
+    guestAttrs.gait.setXYZW(nG, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
+    nG++
+  }
+
+  const draw = (a: GuestAgent, d: number, view: StreamView) => {
+    const i = a.id
+    const act = a.activity
+    // 目标位姿（mesh 面朝 +z：rotation.y = atan2(dx, dz) = sim.yaw + π）
+    let tx = a.x
+    let tz = a.z
+    let tyaw = a.yaw + Math.PI
+    let rX = 0
+    let rZ = 0
+    let walking = act === 'walk' || act === 'leave'
+    let walkSpeed = a.speed
+    if (act === 'linger' || act === 'photo') {
+      const info = a.target ? destInfo.get(a.target) : undefined
+      if (info && Math.hypot(a.x - info.at[0], a.z - info.at[1]) <= 1.0) {
+        if (slot[i] < 0 || slotTarget[i] !== a.target) assign(a, info)
+        if (spreadOk[i]) {
+          tx = spreadX[i]
+          tz = spreadZ[i]
+          tyaw = spreadYaw[i]
+          rX = spreadRaiseX[i]
+          rZ = spreadRaiseZ[i]
+        }
+      }
+    } else if (slot[i] >= 0) {
+      slot[i] = -1
+      slotTarget[i] = undefined
+    }
+
+    const fresh = seen[i] !== frame - 1
+    seen[i] = frame
+    const riding = act === 'ride'
+    const err = Math.hypot(tx - dispX[i], tz - dispZ[i])
+    if (fresh || err > SNAP_M) {
+      dispX[i] = tx
+      dispZ[i] = tz
+      dispYaw[i] = tyaw
+      gaitAmp[i] = walking ? 0.42 : 0
+      // 没在画面上就已在设施里：直接算进去了
+      if (riding) return
+    } else if (err > CHASE_M || (riding && err > BOARD_M)) {
+      // 排队前移 / 走进入口 / 低频更新的远处人：按步速走过去，不瞬移
+      const v = Math.min(5, Math.max(1.3, a.speed * 1.15 + err * 0.12))
+      const stepM = Math.min(err, v * d)
+      const ux = (tx - dispX[i]) / err
+      const uz = (tz - dispZ[i]) / err
+      dispX[i] += ux * stepM
+      dispZ[i] += uz * stepM
+      let dy = Math.atan2(ux, uz) - dispYaw[i]
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy))
+      dispYaw[i] += dy * Math.min(1, d * 8)
+      walking = true
+      walkSpeed = v
+    } else if (riding) {
+      // 已走进入口：隐去，但保留连续性，出来时从入口走出
+      return
+    } else {
+      const dxv = tx - view.x
+      const dzv = tz - view.z
+      const k = 1 - Math.exp(-d * (dxv * dxv + dzv * dzv <= cfg.nearR * cfg.nearR ? 12 : 4))
+      dispX[i] += (tx - dispX[i]) * k
+      dispZ[i] += (tz - dispZ[i]) * k
+      let dy = tyaw - dispYaw[i]
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy))
+      dispYaw[i] += dy * Math.min(1, d * 8)
+    }
+    const x = dispX[i]
+    const z = dispZ[i]
+    if (Math.abs(x - floorX[i]) + Math.abs(z - floorZ[i]) > 0.3) {
+      floorY[i] = floorAt(x, z)
+      floorX[i] = x
+      floorZ[i] = z
+    }
+    const y = floorY[i]
+    const look = a.look & 255
+    const sc = bodyScale(look)
+    if (!onCamera(x, y, z, sc, CAPSULE_R)) return
+    const ex = x - view.x
+    const ez = z - view.z
+    if (ex * ex + ez * ez <= nearR2 && nN + nClose < capNear) {
+      gaitAmp[i] += ((walking ? 0.42 : 0) - gaitAmp[i]) * Math.min(1, d * 6)
+      if (walking) gaitPh[i] = (gaitPh[i] + (d * TAU * Math.max(0.6, walkSpeed)) / (1.35 * sc)) % TAU
+      if (glolActive) {
+        let camDistSq = ex * ex + ez * ez
+        if (camOn) {
+          const cdx = x + offX - camPos.x
+          const cdy = y + offY - camPos.y
+          const cdz = z + offZ - camPos.z
+          camDistSq = cdx * cdx + cdy * cdy + cdz * cdz
+        }
+        if (camDistSq <= maxRigDistSq) {
+          let c = closePool[nClose]
+          if (!c) {
+            c = { agentId: 0, look: 0, tpl: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 1, speed: 0, rX: 0, rZ: 0, camDistSq: 0, claimed: false }
+            closePool.push(c)
+          }
+          c.agentId = i
+          c.look = look
+          c.tpl = bakedOn ? glol.baked[tplOfLook[look]].tpl : look
+          c.x = x
+          c.y = y
+          c.z = z
+          c.yaw = dispYaw[i]
+          c.scale = bakedOn ? tplScale[look] : 1
+          c.speed = walking ? Math.max(0.6, walkSpeed) : 0
+          c.rX = rX
+          c.rZ = rZ
+          c.camDistSq = camDistSq
+          c.claimed = false
+          nClose++
+          return
+        }
+      }
+      writeNearInstance(i, look, x, y, z, dispYaw[i], rX, rZ)
+    } else if (nM < capMid) {
+      const l4 = look * 4
+      const sh = bakedOn ? tplShirt : looks.shirt
+      const pa = bakedOn ? tplPants : looks.pants
+      writeMatrix(midArr, nM, x, y, z, dispYaw[i], bodyScale(look))
+      figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+      figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+      nM++
+    }
+  }
+
+  const flush = () => {
+    near.count = nG
+    near.visible = nG > 0
+    for (const r of baked) {
+      r.mesh.count = r.n
+      r.mesh.visible = r.n > 0
+      if (r.n > 0) {
+        r.mesh.instanceMatrix.needsUpdate = true
+        r.attrs.gait.needsUpdate = true
+      }
+    }
+    mid.count = nM
+    mid.visible = nM > 0
+    near.instanceMatrix.needsUpdate = true
+    mid.instanceMatrix.needsUpdate = true
+    for (const a of [guestAttrs.shirt, guestAttrs.pants, guestAttrs.gait, figAttrs.shirt, figAttrs.pants]) a.needsUpdate = true
+    shadows.instanceMatrix.needsUpdate = true
+  }
+
+  let disposed = false
+
+  return {
+    sim,
+    setDrawScale(s) {
+      drawScaleWant = Math.min(1, Math.max(0.3, s))
+    },
+    startGlol(onTrack) {
+      trackGlol = onTrack
+      if (!disposed) glol.start(onTrack)
+    },
+    waitGlol(timeoutMs = GLOL_WARM_TIMEOUT_MS) {
+      return glol.wait(timeoutMs)
+    },
+    setGlolWarmVisible(on) {
+      glol.setWarmVisible(on)
+    },
+    warm(seconds, at) {
+      focus[0] = at[0]
+      focus[1] = at[1]
+      for (let t = 0; t < seconds; t += 0.5) sim.step(0.5, focus, 0)
+    },
+    step(dt, view, night) {
+      if (disposed) return
+      const d = Math.min(Math.max(dt, 0), 0.1)
+      frame++
+      clock += d
+      if (drawScale !== drawScaleWant) {
+        const lim = (drawScaleWant < drawScale ? SCALE_DOWN_PER_S : SCALE_UP_PER_S) * d
+        drawScale += Math.max(-lim, Math.min(lim, drawScaleWant - drawScale))
+        applyScale(drawScale)
+      }
+      focus[0] = view.x
+      focus[1] = view.z
+      facing[0] = -Math.sin(view.yaw)
+      facing[1] = -Math.cos(view.yaw)
+      sim.step(d, focus, night, facing)
+      lift.value = 0.16 * night
+      shadowMat.opacity = 0.38 * (1 - 0.55 * night)
+
+      if (!bakedOn && glol.baked.length > 0) setupBaked(glol.baked)
+      nN = 0
+      nG = 0
+      for (const r of baked) r.n = 0
+      nM = 0
+      nR = 0
+      nClose = 0
+      ns = 0
+      glolActive = glol.ready && capRigged > 0
+      syncCamera(view)
+      // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中
+      list = sim.nearAgents(focus, cfg.midR, N, list)
+      for (const a of list) {
+        if (nN + nClose >= capNear && nM >= capMid) break
+        draw(a, d, view)
+      }
+      if (glolActive) {
+        nR = glol.sync(closePool, nClose, capRigged, d, frame)
+        for (let k = 0; k < nClose; k++) {
+          const c = closePool[k]
+          if (c.claimed) {
+            writeMatrix(shadowArr, ns++, c.x, c.y + 0.025, c.z, 0, 0.95 * bodyScale(c.look), 1)
+          } else {
+            writeNearInstance(c.agentId, c.look, c.x, c.y, c.z, c.yaw, c.rX, c.rZ)
+          }
+        }
+      } else {
+        glol.hideAll()
+      }
+      for (const w of mascots) {
+        w.step(d, clock, view.x, view.z)
+        const vis = Math.hypot(w.x - view.x, w.z - view.z) <= cfg.midR && onCamera(w.x, w.y, w.z, 1.6, MASCOT_CAPSULE_R)
+        w.mesh.visible = vis
+        if (vis) writeMatrix(shadowArr, ns++, w.x, w.y + 0.025, w.z, 0, 1.5, 1)
+      }
+      shadows.count = ns
+      shadows.visible = cfg.blob && ns > 0
+      flush()
+    },
+    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR }),
+    dispose(): DisposeCounts {
+      if (disposed) return { geometries: 0, materials: 0, textures: 0 }
+      disposed = true
+      const glolCounts = glol.dispose()
+      opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...baked.map(r => r.mesh))
+      for (const r of baked) r.mesh.dispose()
+      baked.length = 0
+      const geos = [guestGeo, figGeo, shadows.geometry, ...mascots.map(w => w.mesh.geometry)]
+      for (const g of geos) g.dispose()
+      for (const m of [near, mid, shadows, ...mascots.map(w => w.mesh)]) m.dispose()
+      shadowMat.dispose()
+      blob.dispose()
+      list = []
+      closePool.length = 0
+      return {
+        geometries: geos.length + glolCounts.geometries,
+        materials: 1 + glolCounts.materials,
+        textures: 1 + glolCounts.textures,
+      }
+    },
+  }
+}

@@ -1,0 +1,459 @@
+/**
+ * 簇部件路由与三档几何（R2b · 过渡期 LegacyLandAdapter 的 near / mid / far 生成）。
+ *
+ * 旧 ParkBuild 管线（lands/<区>/legacy.ts）照常往 solid / cloth 桶里画；core/park.ts 在 finalize 前把这些桶的部件
+ * 按世界包围盒中心路由进簇（core/registry.ts 的 ClusterSpec；离所有簇外缘 > ROUTE_MARGIN_M 的散件进 80 m 网格簇），此后：
+ * - near：簇内全部部件原样合批（布料烘正反两面，toon 1 DC），外加一份只在 CASTER_LAYER 的位置流阴影代理（= mid 部件）；
+ * - mid ：去小件（两大边几何平均 ≥ 1.2 m 或最长边 ≥ 3 m），按尺寸降序截到 5 000 tris，布料烘成正反两面，1 DC；
+ * - far ：地标体量（≥ 4 m，或最长边 ≥ 12 m 且次长边 ≥ 0.6 m），截到 900 tris；全园远圈合成一张网格，
+ *         索引重排只画远圈驻留簇（FarBatch，整园 1 DC；簇自报 0 DC）。
+ * 部件 CPU 几何（Kit 模板 / owned 几何）在园区存续期保留，近圈 LRU 淘汰后可原样重建；它们从不上传 GPU。
+ */
+import * as THREE from 'three'
+import type { Bucket } from '../../kit.ts'
+import type { ToonSet } from '../style/toon.ts'
+import type { LandBuildResult, LodRing, PieceJob } from './types.ts'
+
+/** 水面倒影图层（与 build.ts REFLECT_LAYER 一致）。 */
+const REFLECT_LAYER = 1
+/** 阴影投射层：只有阴影专用 pass 的相机打开它（主相机 / 镜像相机都看不到）。 */
+export const CASTER_LAYER = 2
+
+export type BucketPart = Bucket['parts'][number]
+
+export interface RoutedPart {
+  readonly part: BucketPart
+  readonly cloth: boolean
+  /** 两大边几何平均（米）。 */
+  readonly size: number
+  /** 最长边 / 次长边（米）。 */
+  readonly span: number
+  readonly second: number
+  /** 展开后的非索引顶点数（单面）。 */
+  readonly verts: number
+  readonly cx: number
+  readonly cz: number
+}
+
+export interface RouteTarget {
+  readonly key: string
+  readonly x: number
+  readonly z: number
+  readonly r: number
+}
+
+export interface PartGroup {
+  readonly key: string
+  /** 片区簇 = 预设簇心；网格簇 = 部件质心。 */
+  cx: number
+  cz: number
+  /** 覆盖全部部件中心的半径（≥ 预设半径）。 */
+  radius: number
+  readonly cell: boolean
+  readonly parts: RoutedPart[]
+  mid: readonly RoutedPart[]
+  far: readonly RoutedPart[]
+  nearTris: number
+  midTris: number
+  farTris: number
+}
+
+export const LOD_RULES = {
+  midSize: 1.2,
+  /** 3 m：路灯 / 旗杆这类细高件留在中圈，灯头（neon 常驻）不悬空。 */
+  midSpan: 3,
+  midCapTris: 5000,
+  farSize: 4,
+  farSpan: 12,
+  farSecond: 0.6,
+  farCapTris: 900,
+  cellFarCapTris: 1200,
+} as const
+
+const YIELD_VERTS = 12_000
+
+const _box = new THREE.Box3()
+const _v = new THREE.Vector3()
+const _n = new THREE.Vector3()
+const _nm = new THREE.Matrix3()
+const _c = new THREE.Color()
+
+export function measurePart(p: BucketPart, cloth: boolean): RoutedPart {
+  const g = p.geo
+  if (!g.boundingBox) g.computeBoundingBox()
+  _box.copy(g.boundingBox!).applyMatrix4(p.m)
+  const e = [_box.max.x - _box.min.x, _box.max.y - _box.min.y, _box.max.z - _box.min.z].sort((a, b) => b - a)
+  return {
+    part: p,
+    cloth,
+    size: Math.sqrt(Math.max(0, e[0] * e[1])),
+    span: e[0],
+    second: e[1],
+    verts: g.index ? g.index.count : g.attributes.position.count,
+    cx: (_box.min.x + _box.max.x) / 2,
+    cz: (_box.min.z + _box.max.z) / 2,
+  }
+}
+
+const sides = (p: RoutedPart, flipCloth: boolean) => (flipCloth && p.cloth ? 2 : 1)
+
+function pick(parts: readonly RoutedPart[], test: (p: RoutedPart) => boolean, cap: number): { list: RoutedPart[]; tris: number } {
+  const cand = parts.filter(test).sort((a, b) => b.size - a.size || b.span - a.span)
+  const list: RoutedPart[] = []
+  let tris = 0
+  for (const p of cand) {
+    const t = (p.verts / 3) * sides(p, true)
+    if (tris + t > cap && list.length) continue
+    list.push(p)
+    tris += t
+  }
+  return { list, tris }
+}
+
+const isMid = (p: RoutedPart) => p.size >= LOD_RULES.midSize || p.span >= LOD_RULES.midSpan
+const isFar = (p: RoutedPart) => p.size >= LOD_RULES.farSize || (p.span >= LOD_RULES.farSpan && p.second >= LOD_RULES.farSecond)
+
+/** 部件 → 最近簇（距簇外缘最小且 ≤ marginM），否则进 cellM 网格簇。返回非空分组（插入序 = 目标序 + 网格首见序）。 */
+export function routeParts(
+  sources: readonly { readonly parts: readonly BucketPart[]; readonly cloth: boolean }[],
+  targets: readonly RouteTarget[],
+  marginM: number,
+  cellM: number,
+): PartGroup[] {
+  const groups = new Map<string, PartGroup>()
+  const make = (key: string, x: number, z: number, r: number, cell: boolean): PartGroup => ({
+    key, cx: x, cz: z, radius: r, cell, parts: [], mid: [], far: [], nearTris: 0, midTris: 0, farTris: 0,
+  })
+  for (const t of targets) groups.set(t.key, make(t.key, t.x, t.z, t.r, false))
+  for (const src of sources) {
+    for (const p of src.parts) {
+      const rp = measurePart(p, src.cloth)
+      let best: RouteTarget | null = null
+      let bestD = Infinity
+      for (const t of targets) {
+        const d = Math.hypot(rp.cx - t.x, rp.cz - t.z) - t.r
+        if (d < bestD) {
+          bestD = d
+          best = t
+        }
+      }
+      let g: PartGroup | undefined
+      if (best && bestD <= marginM) g = groups.get(best.key)
+      if (!g) {
+        const key = `dress/cell:${Math.floor(rp.cx / cellM)}:${Math.floor(rp.cz / cellM)}`
+        g = groups.get(key)
+        if (!g) {
+          g = make(key, 0, 0, 0, true)
+          groups.set(key, g)
+        }
+      }
+      g.parts.push(rp)
+    }
+  }
+  const out: PartGroup[] = []
+  for (const g of groups.values()) {
+    if (!g.parts.length) continue
+    if (g.cell) {
+      let sx = 0
+      let sz = 0
+      for (const p of g.parts) {
+        sx += p.cx
+        sz += p.cz
+      }
+      g.cx = sx / g.parts.length
+      g.cz = sz / g.parts.length
+    }
+    let r = g.cell ? 8 : g.radius
+    let near = 0
+    for (const p of g.parts) {
+      r = Math.max(r, Math.hypot(p.cx - g.cx, p.cz - g.cz) + Math.min(p.span, 24) * 0.5)
+      near += (p.verts / 3) * sides(p, true)
+    }
+    g.radius = r
+    g.nearTris = Math.round(near)
+    // 网格散件簇（园路灯 / 围栏 / 散落摆件）不出中圈（省中圈 DC，预算让给地标簇）：远圈直接取细高件子集进全园远圈总表（0 DC）。
+    const mid = g.cell ? { list: [] as RoutedPart[], tris: 0 } : pick(g.parts, isMid, LOD_RULES.midCapTris)
+    const far = g.cell ? pick(g.parts, isMid, LOD_RULES.cellFarCapTris) : pick(g.parts, isFar, LOD_RULES.farCapTris)
+    g.mid = mid.list
+    g.midTris = Math.round(mid.tris)
+    g.far = far.list
+    g.farTris = Math.round(far.tris)
+    out.push(g)
+  }
+  return out
+}
+
+export interface FlattenOptions {
+  /** 布料部件再出一份反绕序 + 反法线的背面（单面 toon 材质下保持双面观感）。 */
+  readonly flipCloth?: boolean
+  /** 只出 position（阴影代理）。 */
+  readonly positionOnly?: boolean
+}
+
+/** 与 kit.Bucket.build 同口径展开（position / normal / color × 顶点色 / aPhase / 可选 aPat），每 ~12k 顶点 yield 一次；不释放部件几何。 */
+export function* flattenParts(parts: readonly RoutedPart[], opts: FlattenOptions = {}): Generator<void, THREE.BufferGeometry | null, void> {
+  const flipCloth = !!opts.flipCloth
+  const posOnly = !!opts.positionOnly
+  let count = 0
+  for (const p of parts) count += p.verts * sides(p, flipCloth)
+  if (count === 0) return null
+  const pos = new Float32Array(count * 3)
+  const nor = posOnly ? null : new Float32Array(count * 3)
+  const col = posOnly ? null : new Float32Array(count * 3)
+  const pha = posOnly ? null : new Float32Array(count)
+  const pats = !posOnly && parts.some(p => p.part.pat !== 0) ? new Float32Array(count) : null
+  let o = 0
+  let since = 0
+  for (const rp of parts) {
+    const p = rp.part
+    const g = p.geo
+    if (!posOnly && !g.attributes.normal) g.computeVertexNormals()
+    const P = g.attributes.position
+    const N = g.attributes.normal
+    const VC = g.attributes.color
+    const idx = g.index
+    const len = idx ? idx.count : P.count
+    _nm.getNormalMatrix(p.m)
+    _c.copy(p.color)
+    const copies = sides(rp, flipCloth)
+    for (let copy = 0; copy < copies; copy++) {
+      const flip = copy === 1
+      for (let i = 0; i < len; i++) {
+        // 背面：每个三角形交换后两个顶点（绕序反转）
+        const r = i % 3
+        const ii = flip && r !== 0 ? (r === 1 ? i + 1 : i - 1) : i
+        const k = idx ? idx.getX(ii) : ii
+        _v.fromBufferAttribute(P, k).applyMatrix4(p.m)
+        pos[o * 3] = _v.x
+        pos[o * 3 + 1] = _v.y
+        pos[o * 3 + 2] = _v.z
+        if (nor) {
+          _n.fromBufferAttribute(N, k).applyMatrix3(_nm).normalize()
+          if (flip) _n.negate()
+          nor[o * 3] = _n.x
+          nor[o * 3 + 1] = _n.y
+          nor[o * 3 + 2] = _n.z
+        }
+        if (col) {
+          col[o * 3] = VC ? _c.r * VC.getX(k) : _c.r
+          col[o * 3 + 1] = VC ? _c.g * VC.getY(k) : _c.g
+          col[o * 3 + 2] = VC ? _c.b * VC.getZ(k) : _c.b
+        }
+        if (pha) pha[o] = p.phase
+        if (pats) pats[o] = p.pat
+        o++
+      }
+    }
+    since += len * copies
+    if (since >= YIELD_VERTS) {
+      since = 0
+      yield
+    }
+  }
+  const out = new THREE.BufferGeometry()
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  if (nor) out.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+  if (col) out.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  if (pha) out.setAttribute('aPhase', new THREE.BufferAttribute(pha, 1))
+  if (pats) out.setAttribute('aPat', new THREE.BufferAttribute(pats, 1))
+  out.computeBoundingSphere()
+  out.computeBoundingBox()
+  return out
+}
+
+/** 同步跑完一个生成器（入园 base 合批 / 远圈总表用）。 */
+export function runSync<T>(gen: Generator<void, T, void>): T {
+  for (;;) {
+    const r = gen.next()
+    if (r.done) return r.value
+  }
+}
+
+// ── 簇三档作业 ───────────────────────────────────────────────────────────
+
+/** 流式器兼容扩展（core/streamer.ts MountedBuildResult）：附带场景节点，流式器自动挂接 + 几何入账。 */
+interface MountedPiece extends LandBuildResult {
+  readonly object: THREE.Object3D | null
+}
+
+export interface PieceMaterials {
+  readonly toon: ToonSet
+  /** 阴影代理共享材质（FrontSide，与 toon 同 → 阴影 pass 画背面；布料已烘正反两面）。 */
+  readonly caster: THREE.Material
+}
+
+function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJob {
+  // cutout 槽 = toon 槽 + DoubleSide：布料烘成正反两面并进同一 toon 网格，光照 / 描边 / 阴影覆盖与双面材质等价，近圈每簇 1 DC。
+  const sg = yield* flattenParts(g.parts, { flipCloth: true })
+  // 阴影代理 = 中圈子集（网格簇无中圈，取其细高件远圈子集）。
+  const kg = casters ? yield* flattenParts(g.cell ? g.far : g.mid, { positionOnly: true, flipCloth: true }) : null
+  const group = new THREE.Group()
+  group.name = `${g.key}:near`
+  let dc = 0
+  if (sg) {
+    const m = new THREE.Mesh(sg, mats.toon.slot('toon', sg))
+    m.name = `${g.key}:near:toon`
+    m.receiveShadow = true
+    group.add(m)
+    dc++
+  }
+  if (kg) {
+    const m = new THREE.Mesh(kg, mats.caster)
+    m.name = `${g.key}:near:caster`
+    m.castShadow = true
+    m.layers.set(CASTER_LAYER)
+    m.userData.mldCaster = true
+    group.add(m)
+  }
+  const res: MountedPiece = { object: group, animators: [], cost: { drawCalls: dc, triangles: g.nearTris } }
+  return res
+}
+
+function* midJob(g: PartGroup, mats: PieceMaterials): PieceJob {
+  const geo = yield* flattenParts(g.mid, { flipCloth: true })
+  let obj: THREE.Mesh | null = null
+  if (geo) {
+    obj = new THREE.Mesh(geo, mats.toon.slot('toon', geo))
+    obj.name = `${g.key}:mid`
+    obj.receiveShadow = true
+  }
+  const res: MountedPiece = { object: obj, animators: [], cost: { drawCalls: geo ? 1 : 0, triangles: g.midTris } }
+  return res
+}
+
+// eslint-disable-next-line require-yield
+function* farJob(g: PartGroup): PieceJob {
+  // 远圈几何在 FarBatch 里常驻；这里只向调度器自报三角形（DC 由总表 1 次承担）。
+  const res: MountedPiece = { object: null, animators: [], cost: { drawCalls: 0, triangles: g.farTris } }
+  return res
+}
+
+/** 簇的 produce(ring)（交给 Streamer.register）。casters = 桌面档且该簇投影。 */
+export function pieceProducer(g: PartGroup, mats: PieceMaterials, casters: boolean): (ring: LodRing) => PieceJob {
+  return ring => (ring === 'near' ? nearJob(g, mats, casters) : ring === 'mid' ? midJob(g, mats) : farJob(g))
+}
+
+/** 簇提供的档（缺档由流式器取更粗一档）。 */
+export function groupRings(g: PartGroup): LodRing[] {
+  const rings: LodRing[] = ['near']
+  if (g.mid.length) rings.push('mid')
+  if (g.far.length) rings.push('far')
+  return rings
+}
+
+/** 阴影代理：近圈件里的 CASTER_LAYER 网格（流式器 applyRingFlags 会把整棵树开回 layer 0，这里每次构建后复位）。 */
+export function pinCasterLayers(root: THREE.Object3D, cast: boolean): void {
+  root.traverse(o => {
+    if (!o.userData.mldCaster) return
+    o.layers.set(CASTER_LAYER)
+    o.castShadow = cast
+  })
+}
+
+// ── 远圈总表 ─────────────────────────────────────────────────────────────
+
+export interface FarBatch {
+  readonly mesh: THREE.Mesh | null
+  readonly totalTris: number
+  /** 只画给定簇的远圈件（集合变化时才重写索引）；返回本次绘制三角形数。 */
+  show(isShown: (key: string) => boolean): number
+}
+
+export function buildFarBatch(groups: readonly PartGroup[], toon: ToonSet): FarBatch {
+  const list = groups.filter(g => g.far.length > 0)
+  const all: RoutedPart[] = []
+  const ranges: { key: string; start: number; count: number }[] = []
+  let at = 0
+  for (const g of list) {
+    let n = 0
+    for (const p of g.far) {
+      all.push(p)
+      n += p.verts * sides(p, true)
+    }
+    ranges.push({ key: g.key, start: at, count: n })
+    at += n
+  }
+  const geo = all.length ? runSync(flattenParts(all, { flipCloth: true })) : null
+  if (!geo) return { mesh: null, totalTris: 0, show: () => 0 }
+  const index = new THREE.BufferAttribute(new Uint32Array(at), 1)
+  index.setUsage(THREE.DynamicDrawUsage)
+  geo.setIndex(index)
+  geo.setDrawRange(0, 0)
+  const mesh = new THREE.Mesh(geo, toon.slot('toon', geo))
+  mesh.name = 'mld-far'
+  mesh.layers.enable(REFLECT_LAYER)
+  mesh.visible = false
+  let sig = ''
+  let drawn = 0
+  return {
+    mesh,
+    totalTris: Math.round(at / 3),
+    show(isShown) {
+      let s = ''
+      for (const r of ranges) s += isShown(r.key) ? '1' : '0'
+      if (s === sig) return drawn
+      sig = s
+      const arr = index.array as Uint32Array
+      let n = 0
+      for (let i = 0; i < ranges.length; i++) {
+        if (s.charCodeAt(i) !== 49) continue
+        const r = ranges[i]
+        for (let v = 0; v < r.count; v++) arr[n++] = r.start + v
+      }
+      geo.setDrawRange(0, n)
+      index.clearUpdateRanges()
+      if (n > 0) {
+        index.addUpdateRange(0, n)
+        index.needsUpdate = true
+      }
+      mesh.visible = n > 0
+      drawn = Math.round(n / 3)
+      return drawn
+    },
+  }
+}
+
+// ── 跨水桥梁（base 常驻） ─────────────────────────────────────────────────
+
+export interface BridgeMeshes {
+  /** 按 cellM 网格分块：主画面 + 阴影 pass（CASTER_LAYER），阴影相机逐块视锥剔除。 */
+  readonly cells: THREE.Mesh[]
+  /** 大件镜面代理（只在 REFLECT_LAYER）。 */
+  readonly mirror: THREE.Mesh | null
+}
+
+export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, cellM = 120, mirrorCapTris = 6000): BridgeMeshes {
+  const cellsByKey = new Map<string, RoutedPart[]>()
+  const routed: RoutedPart[] = []
+  for (const p of parts) {
+    const rp = measurePart(p, false)
+    routed.push(rp)
+    const key = `${Math.floor(rp.cx / cellM)}:${Math.floor(rp.cz / cellM)}`
+    let l = cellsByKey.get(key)
+    if (!l) {
+      l = []
+      cellsByKey.set(key, l)
+    }
+    l.push(rp)
+  }
+  const cells: THREE.Mesh[] = []
+  for (const [key, l] of cellsByKey) {
+    const geo = runSync(flattenParts(l))
+    if (!geo) continue
+    const m = new THREE.Mesh(geo, toon.slot('toon', geo))
+    m.name = `mld-bridges:${key}`
+    m.castShadow = true
+    m.receiveShadow = true
+    m.layers.enable(CASTER_LAYER)
+    cells.push(m)
+  }
+  const big = pick(routed, p => p.size >= 2 || p.span >= 6, mirrorCapTris).list
+  const mg = big.length ? runSync(flattenParts(big)) : null
+  let mirror: THREE.Mesh | null = null
+  if (mg) {
+    mirror = new THREE.Mesh(mg, toon.slot('toon', mg))
+    mirror.name = 'mld-bridges-mirror'
+    mirror.layers.set(REFLECT_LAYER)
+  }
+  return { cells, mirror }
+}
