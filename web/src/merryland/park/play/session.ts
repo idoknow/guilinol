@@ -1,5 +1,5 @@
 /**
- * IDOK-644 R5 体验会话：集印 + 合影的每帧驱动与 F 键接口（零 THREE / DOM，Node 单测；runtime 在园区包加载后创建）。
+ * IDOK-644 R5 体验会话：集印 + 合影的每帧驱动与 F 键接口（零 THREE / DOM，Node 单测；core/park.ts 创建并持有，ParkScene.play）。
  *
  * - 场景零几何：集印点、合影点只经 HUD / toast 表现（移动档机位 14 三角形余量约 0.2k，见 R5 交接笔记）。
  * - 盖章：接驳 / 排队 / 乘坐 / 合影中不判（blocked 或合影态），其余每帧交给 StampTracker。
@@ -38,8 +38,10 @@ export interface StampCount {
 }
 
 export interface PlaySession {
-  /** 每帧（park.step 之后）推进；返回本帧新盖的印（toast 用）。 */
+  /** 每帧推进（core/park.ts 在 ride.update 之后调）；返回本帧新盖的印，同时记入待取。 */
   step(dt: number): StampSpec | null
+  /** 取走上次以来新盖的印（runtime 出 toast 用；一帧至多一枚），没有返回 null。 */
+  takeStamp(): StampSpec | null
   /** HUD 计数（盖章时才换新对象，可按引用比较）。 */
   count(): StampCount
   /** 合影中（HUD 隐藏）。 */
@@ -63,6 +65,7 @@ export function createPlaySession(o: PlaySessionOptions): PlaySession {
   const probe = { x: 0, z: 0, yaw: 0, heading: 0 }
   let count: StampCount = { got: tracker.progress().got, total: points.length }
   let spot: PhotoSpot | null = null
+  let pending: StampSpec | null = null
 
   return {
     step(dt) {
@@ -75,8 +78,16 @@ export function createPlaySession(o: PlaySessionOptions): PlaySession {
       probe.heading = p.heading
       const hit = tracker.step(probe, dt, blocked || p.photoActive)
       // 盖章时重数一遍（写入前合并过别的标签页的印）。
-      if (hit) count = { got: tracker.progress().got, total: points.length }
+      if (hit) {
+        count = { got: tracker.progress().got, total: points.length }
+        pending = hit
+      }
       return hit
+    },
+    takeStamp() {
+      const s = pending
+      pending = null
+      return s
     },
     count: () => count,
     get photo() {
@@ -98,6 +109,7 @@ export function createPlaySession(o: PlaySessionOptions): PlaySession {
     reset() {
       if (p.photoActive) p.exitPhoto()
       spot = null
+      pending = null
       tracker.reset()
     },
   }

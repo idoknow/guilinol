@@ -53,6 +53,9 @@ test('盖章：驻留后返回印、计数 +1、写入 localStorage；同一枚�
   const hit = s.step(STAMP_DWELL_S * 0.6)
   assert.equal(hit?.id, 'gate.mascot')
   assert.equal(hit.name, 'AAAAA')
+  // runtime 取走做 toast：只取一次
+  assert.equal(s.takeStamp()?.id, 'gate.mascot')
+  assert.equal(s.takeStamp(), null)
   assert.deepEqual(s.count(), { got: 1, total: TOTAL })
   assert.deepEqual(JSON.parse(st.map.get(MLD_STAMP_STORAGE_KEY)), ['gate.mascot'])
   assert.equal(s.step(1), null)

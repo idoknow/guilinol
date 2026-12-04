@@ -42,6 +42,7 @@ import { buildFences } from '../dress/fences.ts'
 import { beginQueueMazes, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
 import { withMazeQueues } from '../dress/queue-maze.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
+import { createPlaySession, type PlaySession } from '../play/session.ts'
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
 import { getPathQuery } from './paths.ts'
 import { createCrowd } from '../life/crowd.ts'
@@ -76,6 +77,8 @@ export interface ParkScene {
   readonly player: ParkPlayer
   /** IDOK-644 项目 F 互动（排队 / 乘坐）。 */
   readonly ride: RideSession
+  /** IDOK-644 R5 集印 + 合影（场景零几何，只经 HUD / toast 表现；step 内推进，dispose 时清会话态）。 */
+  readonly play: PlaySession
   /** 构建耗时（ms，含落点三圈同步收敛）。 */
   readonly buildMs: number
   /** 入园首帧主画面可见三角形（base + 驻留簇，含实例；不含阴影 / 倒影 pass），预算核对用。 */
@@ -618,6 +621,8 @@ export function createPark(): ParkScene {
     arches: new Map([...mazes.plans.values()].map(m => [m.id, [m.arch.x, m.arch.z] as const])),
     blocked: () => transit.active,
   })
+  // IDOK-644 R5 集印 + 合影：接驳 / 排队 / 乘坐中不盖章、不进合影（集印记录存 localStorage `mld.stamps.v1`）。
+  const play = createPlaySession({ specs, player, blocked: () => transit.active || ride.busy })
   // 人群先摆一帧（实例可见 → warm() 的 compileAsync 能编到 crowd 变体，进园首帧不卡）。
   crowd.step(0, viewOf(), Math.min(1, Math.max(0, env.night)))
   // 流式件全部挂好后补登记晚建的共享材质变体（slot 按几何属性取变体）。
@@ -925,6 +930,7 @@ export function createPark(): ParkScene {
     camera,
     player,
     ride,
+    play,
     buildMs,
     staticTriangles,
     triangleBreakdown() {
@@ -1060,6 +1066,7 @@ export function createPark(): ParkScene {
       for (const anim of b.animators) anim(t, dt, night)
       rideLayer.step(t)
       ride.update(dt, t)
+      play.step(dt)
       festive.step(player.x, player.z)
       crowd.step(dt, viewOf(), night)
       stepAudio(dt, t, night)
@@ -1152,6 +1159,7 @@ export function createPark(): ParkScene {
     dispose() {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
+      play.reset()
       wheelHost?.removeEventListener('wheel', onWheel)
       gestureHost?.removeEventListener('pointerdown', unlockAudio)
       gestureHost?.removeEventListener('keydown', unlockAudio)

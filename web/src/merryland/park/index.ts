@@ -6,6 +6,3 @@
  */
 export { createPark, type ParkFrameStats, type ParkScene, type ParkStreamSnapshot } from './core/park.ts'
 export { createParkMap, type MapPose, type ParkMapPainter } from './minimap.ts'
-// R5 集印 / 合影：runtime 建园后用片区卡与玩家创建会话（场景零几何）。
-export { landSpecs } from './core/registry.ts'
-export { createPlaySession, type PlaySession } from './play/session.ts'
