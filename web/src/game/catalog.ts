@@ -430,6 +430,16 @@ export const NPC_ONLY_OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'top_cover_dusk', slot: 'top', name: '封面·燕麦针织衫', tier: 0, price: 0, colorHex: '#d3c19f', accentHex: '#bfab86', description: '封面主角专用：燕麦色圆领针织衫，同色罗纹领口袖口下摆（不上架商店）', npcOnly: true},
   {id: 'bottom_cover_dusk', slot: 'bottom', name: '封面·深靛直筒裤', tier: 0, price: 0, colorHex: '#34405a', accentHex: '#1f232b', description: '封面主角专用：深靛直筒长裤（不上架商店）', npcOnly: true},
   {id: 'shoes_cover_dusk', slot: 'shoes', name: '封面·米白板鞋', tier: 0, price: 0, colorHex: '#efebe3', accentHex: '#b9a27d', description: '封面主角专用：米白板鞋配燕麦色后跟（不上架商店）', npcOnly: true},
+  // IDOK-950 桂林市人民医院 医护与病人（只给医院 NPC 穿，不上架、不进存档）
+  {id: 'top_npc_doctor_coat', slot: 'top', name: '医生白大褂', tier: 0, price: 0, colorHex: '#f4f5f2', accentHex: '#c9d6d8', description: 'NPC 专用：医院白大褂（不上架商店）', npcOnly: true},
+  {id: 'top_npc_scrubs_teal', slot: 'top', name: '护士青绿刷手服', tier: 0, price: 0, colorHex: '#5fb8ae', accentHex: '#3c8f86', description: 'NPC 专用：护士刷手服上衣（不上架商店）', npcOnly: true},
+  {id: 'bottom_npc_scrubs_teal', slot: 'bottom', name: '护士青绿刷手裤', tier: 0, price: 0, colorHex: '#5aaea4', accentHex: '#3c8f86', description: 'NPC 专用：护士刷手服长裤（不上架商店）', npcOnly: true},
+  {id: 'top_npc_scrubs_pink', slot: 'top', name: '护士浅粉护士服', tier: 0, price: 0, colorHex: '#f2c6cf', accentHex: '#ffffff', description: 'NPC 专用：护士服上衣（不上架商店）', npcOnly: true},
+  {id: 'bottom_npc_scrubs_white', slot: 'bottom', name: '护士白色长裤', tier: 0, price: 0, colorHex: '#f1f1ee', accentHex: '#d8d8d2', description: 'NPC 专用：护士白裤（不上架商店）', npcOnly: true},
+  {id: 'top_npc_patient_gown', slot: 'top', name: '蓝白病号服上衣', tier: 0, price: 0, colorHex: '#9cc4e4', accentHex: '#eef4fa', description: 'NPC 专用：病号服上衣（不上架商店）', npcOnly: true},
+  {id: 'bottom_npc_patient_gown', slot: 'bottom', name: '蓝白病号服长裤', tier: 0, price: 0, colorHex: '#93bbdc', accentHex: '#eef4fa', description: 'NPC 专用：病号服长裤（不上架商店）', npcOnly: true},
+  {id: 'top_npc_paramedic', slot: 'top', name: '急救员制服上衣', tier: 0, price: 0, colorHex: '#2b5f8a', accentHex: '#e8f03a', description: 'NPC 专用：120 急救员制服（不上架商店）', npcOnly: true},
+  {id: 'bottom_npc_paramedic', slot: 'bottom', name: '急救员制服长裤', tier: 0, price: 0, colorHex: '#22354a', accentHex: '#e8f03a', description: 'NPC 专用：120 急救员长裤（不上架商店）', npcOnly: true},
 ] as const
 
 export const NPC_ONLY_OUTFIT_ITEMS_BY_ID: Readonly<Record<string, OutfitItemDef>> = Object.fromEntries(
