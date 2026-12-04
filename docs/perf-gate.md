@@ -11,7 +11,7 @@
 
 ## GitHub Actions 门禁
 
-每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，以同一份公开 QA 桩和固定开发世界分别构建。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
+每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，工作目录固定在 PR 事件的 base SHA。两个断网容器分别构建 merge-base 和 PR 浏览器应用，后者只叠加候选 web/ 文件。Vite 配置使用基线版本；依赖、开发世界、公开 QA 桩、采样器和报告器均由 base 提供。候选构建容器只写自己的输出目录，宿主校验 dist 文件和版本后负责采样。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
 
 Chromium 使用 SwiftShader、320×180、低档画质、256 米加载半径、关闭平面反射和 DPR 1。驾驶通过同一载具接手接口在停放轿车前方 5 米起步。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告保留原始值并分别标记基线与 PR 的稳定性。
 
