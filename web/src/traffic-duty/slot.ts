@@ -26,13 +26,25 @@ export function createDutyConnection(send: (msg: object) => void, online: () => 
         send({t:'duty', op:'claim', seq:++sequence})
       })
     },
-    receive(msg: {now:number; until:number; result:string; seq?:number}) {
+    receive(msg: {now:number; until:number; result:string; held:boolean; seq?:number}) {
       deadline = performance.now() + Math.max(0, msg.until - msg.now)
-      if (msg.result === 'status' || !pending || msg.seq !== sequence) return
+      if (msg.result === 'status') {
+        if (!pending && !msg.held && onLost) {
+          const lost = onLost
+          onLost = undefined
+          lost()
+        } else if (!pending && msg.held && !onLost) send({t:'duty', op:'leave'})
+        return
+      }
+      if (!pending || msg.seq !== sequence) return
       if (msg.result !== 'granted') onLost = undefined
       finish(msg.result === 'granted' ? '' : msg.result === 'busy' ? '岗位已有人' : '上岗冷却中')
     },
     leave,
+    interrupted() {
+      if (pending) onLost = undefined
+      finish('联机已断开')
+    },
     disconnect() {
       const lost = onLost
       onLost = undefined

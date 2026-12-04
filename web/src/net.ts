@@ -271,7 +271,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         }
       }
       ws.onclose=event=>{if(version!==generation)return;socket=undefined
-        dutySlot.disconnect()
+        dutySlot.interrupted()
         // 续连快连路径：先别清场景。welcome 会整体替换 peers，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
         const quietClose=event.code===1006||event.code===1005||event.code===1011
