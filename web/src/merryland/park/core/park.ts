@@ -13,6 +13,8 @@
  * - 让位（R1b-7，core/pass-yield.ts）：主画面 + 倒影 + 阴影顶到 MLD_BUDGET 时，先把阴影投射者收近，
  *   再让倒影先去角色与地标代理、最后只画天际线层（REFLECT_LEAN_LAYER）；帧压力护栏 FRAME_TARGET 只管人群与远树，管不到这两个 pass。
  *   附加 pass 让到底（3 级）仍超线才进第 4 级，收主画面峰值项（R4 预算收尾：人群峰值上限）。
+ *   第 4 级仍超线进第 5 级（IDOK-644 fix3）：阴影刷新帧不重画倒影（沿用上一帧倒影贴图），120 m 外的设施细节件不画。
+ *   进园（warm）直接从最高级起步，再按回升逻辑逐级放开；传送 / 机位照旧从全量重新判定。
  *
  * 资源：base 在流式开始前整树入账（owner 'base'），流式件由流式器按件入账；离园前 auditScene 核查无漏登记，
  * disposeAll → ledger.releaseAll 后 report().clean 必须为真（园区 leakedGeom / leakedTex = 0）。
@@ -29,7 +31,7 @@ import { takeSeats } from '../life/seats.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
-import { createYieldState, mirrorLevelAt, peakAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
+import { createEntryYieldState, createYieldState, mirrorLevelAt, splitAt, peakAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
 import { contentShare } from './content-share.ts'
 import { nightGlows } from '../style/night.ts'
 import { groundHeight } from '../terrain.ts'
@@ -163,6 +165,12 @@ const FAR_LINGER_S = 0.4
 const NIGHT_FX_MIN = 0.02
 /** 乘坐设施动态件（userData.mldRide）离玩家超过该距离不画。 */
 const RIDE_SHOW_M = 180
+/**
+ * 让位第 5 级（core/pass-yield.ts splitAt）：设施细节件只画该距离以内的（IDOK-644 fix3）。
+ * 这些组都是骨架之外的细节（海盗船座椅与乘客、碰碰船、卡丁车、旋转椅等），120 m 外每个只占几个像素；
+ * 骨架、站房与轨道照常画。湖岸北岸朝湖时海盗船细节件约 160 m、8.9k △。
+ */
+const RIDE_PEAK_SHOW_M = 120
 /** 落客区返程大巴：玩家离车 > 此距离就不画（远处常被山 / 建筑挡住，整车 ~12 DC，车轮 InstancedMesh 不做视锥裁剪）。 */
 const BUS_SHOW_M = 110
 /** R3b：移动档主画面树实例的距离上限（米；桌面不截）。R1b-5b：300 → 190（移动档雾更早吃掉远树）。 */
@@ -416,6 +424,25 @@ export function createPark(): ParkScene {
   // 乘坐设施动态件（旋转木马转子 / 秋千吊椅 / 极限旋转臂）：远了不画
   const rides = root.children.filter(o => o.userData.mldRide === true)
   let rideClock = 0
+  /** 各设施细节组的绘制量（建好后不变；实例网格按当时 count），第 5 级回升估算要加回被距离收起的那些。 */
+  const rideCost = new Map<THREE.Object3D, PassCost>()
+  const rideCostOf = (o: THREE.Object3D): PassCost => {
+    let c = rideCost.get(o)
+    if (c) return c
+    c = { calls: 0, tris: 0 }
+    o.traverse(m => {
+      const g = (m as THREE.Mesh).geometry
+      if (!(g instanceof THREE.BufferGeometry) || m instanceof THREE.Points || !(m as THREE.Mesh).isMesh) return
+      const n = (g.index ? g.index.count : g.attributes.position?.count ?? 0) / 3
+      c!.calls++
+      c!.tris += m instanceof THREE.InstancedMesh ? n * m.count : n
+    })
+    c.tris = Math.round(c.tris)
+    rideCost.set(o, c)
+    return c
+  }
+  /** 第 5 级本轮被距离收起的设施细节件（回到 4 级会重新画）。 */
+  const rideHeld: PassCost = { calls: 0, tris: 0 }
   // atmos 验收快照（R1b-5）用的临时对象 + 片区卡陈设锚点
   const atmosFrustum = new THREE.Frustum()
   const atmosPV = new THREE.Matrix4()
@@ -588,18 +615,37 @@ export function createPark(): ParkScene {
   // R1b-7 附加 pass 让位（core/pass-yield.ts）：只在桌面档跑（移动档本就不画倒影、不投影）。
   const yieldState = createYieldState()
   let shadowReach = SHADOW_REACH
+  let rideSplit = false
+  /**
+   * 按当前让位档同步各杠杆（下一帧生效）：第 1 级起阴影收近；第 4 级收人群峰值、玩家描边壳、阴影代理峰值截；
+   * 第 5 级设施细节件收近（step 里按 rideClock 一轮生效）。
+   */
+  const applyYield = () => {
+    // 第 5 级进出：设施细节件的距离门限下一步就换（不等 0.25 s 一轮）
+    if (rideSplit !== splitAt(yieldState.stage)) {
+      rideSplit = splitAt(yieldState.stage)
+      rideClock = 0
+    }
+    const peak = peakAt(yieldState.stage)
+    crowd.setPeak(peak)
+    if (outlinePeak !== peak) {
+      outlinePeak = peak
+      setPlayerOutline(!peak)
+    }
+    if (casterPeak !== peak) {
+      casterPeak = peak
+      fixCasters()
+      shadowDirty = true
+    }
+    const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
+    if (reach !== shadowReach) {
+      shadowReach = reach
+      shadowDirty = true
+    }
+  }
   const resetYield = () => {
     Object.assign(yieldState, createYieldState())
-    shadowReach = SHADOW_REACH
-    crowd.setPeak(false)
-    if (outlinePeak) {
-      outlinePeak = false
-      setPlayerOutline(true)
-    }
-    if (casterPeak) {
-      casterPeak = false
-      fixCasters()
-    }
+    applyYield()
   }
   /** 同步收敛（settleSliceMs = 0：settle 的 Promise 在返回前已完成全部工作）。传送 / 机位是画面断点，让位档从全量重新判定。 */
   const settleNow = () => {
@@ -839,6 +885,8 @@ export function createPark(): ParkScene {
   let appliedPressure = -1
   let treeMaxNow = desktop ? 0 : TREE_MAX_M_MOBILE
   const diag = { mainCalls: 0, mainTris: 0, mirrorCalls: 0, mirrorTris: 0, shadowCalls: 0, shadowTris: 0 }
+  /** 本帧倒影是否按第 5 级错帧沿用上一帧（没重画）。 */
+  let mirrorHeld = false
   // 帧时长护栏：真机持续慢帧（≈ <40 fps）也按超额处理，弱机先减人减远树（DPR 由主循环另调）。
   // 自动化环境（navigator.webdriver）不启用，免得无头后台节流误伤验收计数。
   const frameGuard = typeof navigator !== 'undefined' && !navigator.webdriver && typeof performance !== 'undefined'
@@ -882,29 +930,16 @@ export function createPark(): ParkScene {
         main: { calls: diag.mainCalls, tris: diag.mainTris },
         mirror: { calls: diag.mirrorCalls, tris: diag.mirrorTris },
         mirrorDrawn: diag.mirrorCalls > 0,
+        mirrorHeld,
+        held: rideHeld,
         shadow: shadowOn ? { calls: diag.shadowCalls, tris: diag.shadowTris } : { calls: 0, tris: 0 },
         shadowOn,
         shadowFresh,
       },
       yieldBudget,
     )
-    if (!changed) return
     // 第 4 级：附加 pass 已让到底仍超线 → 收主画面峰值项（人群峰值上限：不画带骨骼 NPC、近圈名额封顶）
-    crowd.setPeak(peakAt(yieldState.stage))
-    if (outlinePeak !== peakAt(yieldState.stage)) {
-      outlinePeak = peakAt(yieldState.stage)
-      setPlayerOutline(!outlinePeak)
-    }
-    if (casterPeak !== peakAt(yieldState.stage)) {
-      casterPeak = peakAt(yieldState.stage)
-      fixCasters()
-      shadowDirty = true
-    }
-    const reach = shadowNearAt(yieldState.stage) ? SHADOW_REACH_NEAR : SHADOW_REACH
-    if (reach !== shadowReach) {
-      shadowReach = reach
-      shadowDirty = true
-    }
+    if (changed) applyYield()
   }
 
   const streamStats = (): ParkStreamSnapshot => {
@@ -1099,7 +1134,20 @@ export function createPark(): ParkScene {
       if (rideClock <= 0) {
         rideClock = 0.25
         // R1b-6：组可在 userData.mldRideShowM 里给更近的隐藏距离（移动档远处小船 / 列车）
-        for (const o of rides) o.visible = Math.hypot(o.position.x - player.x, o.position.z - player.z) <= ((o.userData.mldRideShowM as number | undefined) ?? RIDE_SHOW_M)
+        // IDOK-644 fix3：让位第 5 级时细节件只画 RIDE_PEAK_SHOW_M 以内的，被收起的记进 rideHeld 供回升估算
+        const peakFar = splitAt(yieldState.stage)
+        rideHeld.calls = 0
+        rideHeld.tris = 0
+        for (const o of rides) {
+          const d = Math.hypot(o.position.x - player.x, o.position.z - player.z)
+          const show = d <= ((o.userData.mldRideShowM as number | undefined) ?? RIDE_SHOW_M)
+          o.visible = show && (!peakFar || d <= RIDE_PEAK_SHOW_M)
+          if (show && !o.visible) {
+            const c = rideCostOf(o)
+            rideHeld.calls += c.calls
+            rideHeld.tris += c.tris
+          }
+        }
         bus.group.visible = Math.hypot(bus.group.position.x - player.x, bus.group.position.z - player.z) <= BUS_SHOW_M
       }
       streamer.stepAnimators(t, dt, night)
@@ -1139,7 +1187,9 @@ export function createPark(): ParkScene {
         const shadowEnd = info.render.triangles
         // R1b-5b：移动档不画水面倒影（省整条倒影 pass 的 DC；水面退回天色反射 + 岸距渐变）
         // R1b-7：让位时倒影按档收层（2 级去角色与地标代理，3 级只剩天际线层）
-        const mirrorCalls = water.renderMirror(renderer, scene, camera, desktop, mirrorLevelAt(yieldState.stage))
+        // IDOK-644 fix3 让位第 5 级错帧：阴影刷新帧不重画倒影，倒影贴图沿用上一帧（上一帧真画过才沿用）
+        mirrorHeld = update && splitAt(yieldState.stage) && diag.mirrorCalls > 0
+        const mirrorCalls = mirrorHeld ? 0 : water.renderMirror(renderer, scene, camera, desktop, mirrorLevelAt(yieldState.stage))
         // autoReset 时倒影的 render() 先清零统计：读到的就是倒影本身；宿主自管时减去阴影 pass 累计
         const mirrorTris = mirrorCalls > 0 ? (info.autoReset ? info.render.triangles : info.render.triangles - shadowEnd) : 0
         const preCalls = info.autoReset ? 0 : info.render.calls
@@ -1194,6 +1244,12 @@ export function createPark(): ParkScene {
         console.warn('Merryland shader warmup unavailable', err)
       } finally {
         crowd.setGlolWarmVisible(false)
+      }
+      // IDOK-644 fix3 进园首帧：让位直接从最高级起步（着色器已按全量编译，回升时不再现编），再按常规回升逐级放开。
+      // 只管入园这一次：之后的传送 / 机位照旧从全量重新判定。
+      if (desktop && !disposed) {
+        Object.assign(yieldState, createEntryYieldState(performance.now()))
+        applyYield()
       }
     },
     dispose() {
