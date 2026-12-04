@@ -326,8 +326,9 @@ export const FIREWORK = {
   /** 炸点高度范围（米，相对水面）。 */
   heightMin: 28,
   heightMax: 42,
-  speedMin: 7,
-  speedMax: 11,
+  /** 初速（米/秒）：带阻力外扩，终半径 ≈ speed / 1.7。 */
+  speedMin: 14,
+  speedMax: 20,
   gravity: 4.5,
   /** 多远内能看到（米）；点精灵本身便宜，按视线放宽。 */
   viewM: { desktop: 260, mobile: 160 } as Readonly<Record<EggTier, number>>,
@@ -355,8 +356,8 @@ export function volley(seed: number, tier: EggTier, cx: number, cz: number): She
     const c2 = F.palette[Math.floor(r() * F.palette.length)]!
     out.push({
       at: i * F.staggerS + r() * 0.3,
-      x: cx + (r() - 0.5) * 16,
-      z: cz + (r() - 0.5) * 16,
+      x: cx + (r() - 0.5) * 24,
+      z: cz + (r() - 0.5) * 24,
       h: F.heightMin + r() * (F.heightMax - F.heightMin),
       color: c,
       color2: c2,
