@@ -197,6 +197,8 @@ interface BakedRing {
   readonly arr: Float32Array
   readonly attrs: ReturnType<typeof addGuestAttributes>
   n: number
+  /** 同模板的近景高模档（桌面；没烘时为 null）。 */
+  readonly hd: BakedRing | null
 }
 
 
@@ -344,10 +346,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       tplShirt.set([tpl.shirt[0], tpl.shirt[1], tpl.shirt[2], tpl.tone], l * 4)
       tplPants.set([tpl.pants[0], tpl.pants[1], tpl.pants[2], -1], l * 4)
     }
-    for (const tpl of tpls) {
-      const attrs = addGuestAttributes(tpl.geometry, cfg.near)
-      const mesh = new THREE.InstancedMesh(tpl.geometry, material, cfg.near)
-      mesh.name = `mld-crowd-glol-baked-${baked.length}`
+    const ring = (geo: THREE.BufferGeometry, cap: number, name: string, hd: BakedRing | null): BakedRing => {
+      const attrs = addGuestAttributes(geo, cap)
+      const mesh = new THREE.InstancedMesh(geo, material, cap)
+      mesh.name = name
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.frustumCulled = false
       mesh.castShadow = false
@@ -356,7 +358,12 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       mesh.visible = false
       opts.parent.add(mesh)
       trackGlol?.(mesh, 'crowd-glol-baked')
-      baked.push({ mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0 })
+      return { mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0, hd }
+    }
+    for (const tpl of tpls) {
+      const i = baked.length
+      const hd = tpl.nearGeometry && glol.nearMax > 0 ? ring(tpl.nearGeometry, glol.nearMax, `mld-crowd-glol-baked-hd-${i}`, null) : null
+      baked.push(ring(tpl.geometry, cfg.near, `mld-crowd-glol-baked-${i}`, hd))
     }
     near.count = 0
     near.visible = false
@@ -400,6 +407,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let capNear = cfg.near
   let capMid = cfg.mid
   let capRigged = glol.maxRigged
+  /** 近景高模档：本帧已用 / 上限；离相机距离门限（平方，世界坐标）。 */
+  let nH = 0
+  let capHd = glol.nearMax
+  const hdDistSq = glol.nearDist * glol.nearDist
   let drawScale = 1
   let drawScaleWant = 1
   let peak = false
@@ -410,6 +421,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     capMid = Math.round(cfg.mid * (0.75 + 0.25 * k))
     // 峰值档：带骨骼 NPC 每个约 1.3 万 △ / 7 DC，是主画面里最大的单项，先收
     capRigged = peak ? 0 : Math.min(capNear, Math.round(glol.maxRigged * k))
+    // 高模档同口径：峰值档整档关，压力下按比例收
+    capHd = peak ? 0 : Math.round(glol.nearMax * k)
     // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
     const r = cfg.nearR * (0.7 + 0.3 * k)
     nearR2 = r * r
@@ -518,7 +531,17 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     writeMatrix(shadowArr, ns++, x, y + 0.025, z, 0, 0.95 * bodyScale(look), 1)
     nN++
     if (bakedOn) {
-      const r = baked[tplOfLook[look]]
+      let r = baked[tplOfLook[look]]
+      // 离相机 nearDist 内、真身名额外的人按到达顺序（离玩家由近到远）先占高模档
+      if (r.hd && nH < capHd && camOn) {
+        const cdx = x + offX - camPos.x
+        const cdy = y + offY - camPos.y
+        const cdz = z + offZ - camPos.z
+        if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
+          r = r.hd
+          nH++
+        }
+      }
       writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
       r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
       r.n++
@@ -659,12 +682,14 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const flush = () => {
     near.count = nG
     near.visible = nG > 0
-    for (const r of baked) {
-      r.mesh.count = r.n
-      r.mesh.visible = r.n > 0
-      if (r.n > 0) {
-        r.mesh.instanceMatrix.needsUpdate = true
-        r.attrs.gait.needsUpdate = true
+    for (const b of baked) {
+      for (const r of b.hd ? [b, b.hd] : [b]) {
+        r.mesh.count = r.n
+        r.mesh.visible = r.n > 0
+        if (r.n > 0) {
+          r.mesh.instanceMatrix.needsUpdate = true
+          r.attrs.gait.needsUpdate = true
+        }
       }
     }
     mid.count = nM
@@ -723,7 +748,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (!bakedOn && glol.baked.length > 0) setupBaked(glol.baked)
       nN = 0
       nG = 0
-      for (const r of baked) r.n = 0
+      for (const r of baked) {
+        r.n = 0
+        if (r.hd) r.hd.n = 0
+      }
+      nH = 0
       nM = 0
       nR = 0
       nClose = 0
@@ -764,8 +793,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
       const glolCounts = glol.dispose()
-      opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...baked.map(r => r.mesh))
-      for (const r of baked) r.mesh.dispose()
+      const bakedMeshes = baked.flatMap(r => (r.hd ? [r.mesh, r.hd.mesh] : [r.mesh]))
+      opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...bakedMeshes)
+      for (const m of bakedMeshes) m.dispose()
       baked.length = 0
       const geos = [guestGeo, figGeo, shadows.geometry, ...mascots.map(w => w.mesh.geometry)]
       for (const g of geos) g.dispose()

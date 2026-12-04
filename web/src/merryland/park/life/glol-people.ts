@@ -13,7 +13,7 @@ import { withCamClear, type DisposeCounts } from '../../kit.ts'
 import { REFLECT_LAYER } from '../build.ts'
 import type { MldTier } from '../core/types.ts'
 import type { AvatarRig } from '../../../walk/avatar-rig.ts'
-import { bakeGlolFigure, glolFacing } from './glol-bake.ts'
+import { bakeGlolFigureTiers, glolFacing } from './glol-bake.ts'
 import { CITY_RUN, cityClipKey, cityClipScale } from './gait-rules.ts'
 import { HAIR_TONES, TONE_STRIDE } from './mesh.ts'
 import type { PasserbyGait, PasserbyTemplate } from '../../../traffic/crowd.ts'
@@ -35,6 +35,10 @@ export interface GlolPeopleBudget {
   readonly templates: number
   /** 烘焙实例游客的目标三角数。 */
   readonly bakeTris: number
+  /** 近景高模档：离相机 nearDist 米内、没拿到真身的最近 nearMax 人改画这一档（0 = 不烘）。让位第 4 级关。 */
+  readonly nearTris: number
+  readonly nearMax: number
+  readonly nearDist: number
   /** 带骨骼 NPC 离相机最远显示距离（米）。 */
   readonly maxCamDist: number
   /** 离相机超过该距离（米）时隔帧更新骨骼动画。 */
@@ -51,6 +55,10 @@ export const GLOL_PEOPLE_BUDGET: Readonly<Record<MldTier, GlolPeopleBudget>> = {
     templates: 6,
     // 近圈最多 96 人：每人 440 △ 时满圈约 4.2 万 △；再低脸和手开始糊。
     bakeTris: 440,
+    // 反馈③：贴脸的人 440 △ 看得出面片。真身名额外的最近 8 人用 1100 △（+5.3k △，每个用到的模板 +1 DC）。
+    nearTris: 1100,
+    nearMax: 8,
+    nearDist: 14,
     maxCamDist: 14,
     halfRateDist: 9,
   },
@@ -61,6 +69,10 @@ export const GLOL_PEOPLE_BUDGET: Readonly<Record<MldTier, GlolPeopleBudget>> = {
     templates: 4,
     // 主角真身已占约 1.3 万 △；近圈 34 人 × 220 △ ≈ 7.5k，保住 160k 红线。
     bakeTris: 220,
+    // 移动档余量约 1k △，不开近景高模档。
+    nearTris: 0,
+    nearMax: 0,
+    nearDist: 0,
     maxCamDist: 0,
     halfRateDist: 0,
   },
@@ -363,6 +375,8 @@ export interface RiggedCandidate {
 /** 一个主城路人模板烘成的园区实例游客几何（全园同款外形共用一次绘制）。 */
 export interface GlolBakedTemplate {
   readonly geometry: THREE.BufferGeometry
+  /** 近景高模档几何（预算 nearTris = 0 时为 null）。 */
+  readonly nearGeometry: THREE.BufferGeometry | null
   /** 对应的带骨骼模板序号（RiggedCandidate.tpl）。 */
   readonly tpl: number
   /** 年龄档：0 学生 / 1 青年 / 2 中年 / 3 老人（与 crowd.ts AGES 前四档同序）。 */
@@ -390,6 +404,9 @@ export interface GlolCrowdPool {
   readonly ready: boolean
   readonly maxRigged: number
   readonly maxCamDist: number
+  /** 近景高模档：名额与离相机距离（米）；0 = 不开。 */
+  readonly nearMax: number
+  readonly nearDist: number
   /** 烘焙好的实例游客模板（未就绪 / 失败时为空，人群退回方块游客）。 */
   readonly baked: readonly GlolBakedTemplate[]
   start(onTrack?: GlolTrackFn): void
@@ -516,6 +533,8 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
     },
     maxRigged: budget.maxRigged,
     maxCamDist: budget.maxCamDist,
+    nearMax: budget.nearTris > 0 ? budget.nearMax : 0,
+    nearDist: budget.nearDist,
     baked,
     start(onTrack) {
       if (disposed || loading || budget.templates <= 0 || !isBrowserRuntime()) return
@@ -562,9 +581,10 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
               probe.instance.updateMatrixWorld(true)
             }
             try {
-              const b = bakeGlolFigure(probe.instance, budget.bakeTris)
+              const [b, hd] = bakeGlolFigureTiers(probe.instance, budget.nearTris > 0 ? [budget.bakeTris, budget.nearTris] : [budget.bakeTris])
               done.push({
                 geometry: b.geometry,
+                nearGeometry: hd?.geometry ?? null,
                 tpl: t,
                 age: AGE_INDEX[look.age] ?? 1,
                 height: look.height,
@@ -581,7 +601,10 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
             await yieldFrame()
           }
           if (disposed) {
-            for (const b of done) b.geometry.dispose()
+            for (const b of done) {
+              b.geometry.dispose()
+              b.nearGeometry?.dispose()
+            }
             return false
           }
           // 一次性公布：人群只在全部模板烘完后整体切换，不会半套模板分配外观。
@@ -717,8 +740,14 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
         geometries += c.geometries
         materials += c.materials
       }
-      for (const b of baked) b.geometry.dispose()
-      geometries += baked.length
+      for (const b of baked) {
+        b.geometry.dispose()
+        geometries++
+        if (b.nearGeometry) {
+          b.nearGeometry.dispose()
+          geometries++
+        }
+      }
       baked.length = 0
       group.removeFromParent()
       slots.length = 0
