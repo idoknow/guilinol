@@ -5,6 +5,7 @@
  *   2 钟楼整点     园区时钟整点敲钟、机关小人滑出转圈；楼脚 F 自己敲一下（clock.ts）
  *   3 锦鲤喂食     中华区湖岸小木台，投食机前 F 抛鱼食，锦鲤聚过来抢食（koi.ts）
  *   4 夜场烟花     夜深时中央湖心每 14 秒放一轮，加色点精灵 +1 DC、0 △，白天不画（fireworks.ts）
+ *   5 隐藏印章     三个角落各一座小石印台，F 盖印报进度、指下一枚，集齐给奖券（seals.ts）
  *
  * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）。
  * 点位与规则见 logic.ts / PLAN.md。
@@ -16,6 +17,7 @@ import { createMascotEgg, type EggPlayer } from './mascot.ts'
 import { createClockEgg } from './clock.ts'
 import { createKoiEgg } from './koi.ts'
 import { createFireworksEgg } from './fireworks.ts'
+import { createSealsEgg } from './seals.ts'
 import { CHIME, EGG_SHOW_M, EGG_SPOTS, FIREWORK, REACH_M, faceYaw } from './logic.ts'
 import { env } from '../../../../look/time'
 
@@ -55,6 +57,7 @@ function mount(ctx: ModCtx): ModInstance {
   const clockRy = facePath(EGG_SPOTS.clock.x, EGG_SPOTS.clock.z)
   const clock = createClockEgg(batch, { ...EGG_SPOTS.clock, ry: clockRy, tier, extra: ctx.extra })
   const koi = createKoiEgg(batch, { spot: EGG_SPOTS.koi, tier, extra: ctx.extra, seed: 0xc01 })
+  const seals = createSealsEgg(batch, { tier, extra: ctx.extra, facePath })
 
   const mesh = batch.build(geo => ctx.toon.slot('toon', geo))
   group.add(mesh)
@@ -81,6 +84,8 @@ function mount(ctx: ModCtx): ModInstance {
       }
       if (near(clock.x, clock.z, REACH_M.clock)) return { prompt: '敲一下钟楼的钟', act: '敲钟' }
       if (near(koi.feeder.x, koi.feeder.z, REACH_M.koi)) return { prompt: koi.feeding ? '锦鲤正在抢食' : '投喂锦鲤', act: '喂鱼' }
+      const st = seals.nearest(player.x, player.z, REACH_M.seal)
+      if (st) return seals.hud(st)
       return null
     },
     interact() {
@@ -94,6 +99,11 @@ function mount(ctx: ModCtx): ModInstance {
         if (koi.feed()) say('撒了一把鱼食，锦鲤游过来了')
         return true
       }
+      const st = seals.nearest(player.x, player.z, REACH_M.seal)
+      if (st) {
+        say(seals.stamp(st))
+        return true
+      }
       return false
     },
     step(dt) {
@@ -104,6 +114,7 @@ function mount(ctx: ModCtx): ModInstance {
       clock.step(dt, env.hour, near(clock.x, clock.z, showM))
       if (!wasChiming && clock.chiming && near(clock.x, clock.z, CHIME.toastM)) say(`钟楼报时 · ${Math.floor(((env.hour % 24) + 24) % 24)} 点`)
       koi.step(dt, near(koi.x, koi.z, showM))
+      seals.step(dt, player.x, player.z, showM)
       const fwDist = Math.hypot(player.x - EGG_SPOTS.fireworks.x, player.z - EGG_SPOTS.fireworks.z)
       if (fw.step(dt, env.night, fwDist) && !fwTold) {
         fwTold = true
@@ -120,6 +131,7 @@ function mount(ctx: ModCtx): ModInstance {
       mascot.reset()
       clock.reset()
       koi.reset()
+      seals.reset()
       fw.reset()
       fwTold = false
       batch.flush()
@@ -139,16 +151,20 @@ function mount(ctx: ModCtx): ModInstance {
         clock: { chiming: clock.chiming, tri: clock.triangles },
         koi: { feeding: koi.feeding, tri: koi.triangles },
         fireworks: { active: fw.active, visible: fw.points.visible, t: fw.volleyT, night: env.night },
+        seals: { got: seals.got(), tri: seals.triangles },
         tri: batch.triangles,
         elapsed,
       }),
-      /** 取景：站在 name 彩蛋正面（局部 +z）dist 米、偏 side 弧度处看它（dist < 0 = 从背面看），返回 [x, z, yaw]（teleportInPark 参数）。 */
-      view(name: 'clock' | 'koi', dist = 15, side = 0) {
-        const t = name === 'clock' ? { x: clock.x, z: clock.z, ry: clockRy } : { x: koi.x, z: koi.z, ry: koi.ry }
+      /**
+       * 取景：站在 name 彩蛋正面（局部 +z）dist 米、偏 side 弧度处看它（dist < 0 = 从背面看），
+       * turn = 镜头再偏转（弧度，目标别被玩家挡住）。返回 [x, z, yaw]（teleportInPark 参数）。
+       */
+      view(name: 'clock' | 'koi' | 'seal0' | 'seal1' | 'seal2', dist = 15, side = 0, turn = 0) {
+        const t = name === 'clock' ? { x: clock.x, z: clock.z, ry: clockRy } : name === 'koi' ? koi : seals.stations[Number(name.slice(4))]!
         const a = t.ry + side
         const x = t.x + Math.sin(a) * dist
         const z = t.z + Math.cos(a) * dist
-        return [x, z, Math.atan2(x - t.x, z - t.z)]
+        return [x, z, Math.atan2(x - t.x, z - t.z) + turn]
       },
       chime: (h = 9) => clock.chime(h),
       feed: () => koi.feed(),
