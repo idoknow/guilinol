@@ -2,9 +2,14 @@
 
 Runs on a finished world after railways are baked, so it can also be overlaid
 on a published pack. A vehicle is removed when its footprint comes within 3 m
-of the outer rail, or touches level-crossing paving, at the track's height.
-Track in tunnels never blocks; track on bridges only blocks vehicles at deck
-height, so cars parked on the road below a viaduct stay.
+of the outer rail, or touches level-crossing paving, and it stands within 4 m
+of the track's height. Track in tunnels never blocks, so cars parked on a road
+below a viaduct, or on a deck above the track, stay.
+
+Sidewalk e-bike rows have no baked height: they stand on the street worker's
+baseLevel. For them this pass only records the nearby rail heights per slot
+(decor row index 6, [[slot, rail height cm], ...]); the worker compares them
+with the rendered slot height (web/src/rail-bike-clearance.ts).
 """
 import argparse
 from collections import Counter
@@ -49,22 +54,21 @@ class Corridors:
         self.radius = style['gauge']/2 + style['headWidth'] + CLEAR_M
         self.paving = style['ballastHalfWidth']
 
-    def blocked(self, x, z, footprint, y=None):
-        point = Point(x, z)
-        for i in self.tree.query(point, predicate='dwithin', distance=self.radius+footprint):
+    def rail_heights(self, x, z, footprint):
+        """Rail heights (m) of every non-tunnel section whose clearance the footprint reaches."""
+        point, heights = Point(x, z), []
+        for i in self.tree.query(point, predicate='dwithin', distance=max(self.radius, self.paving)+footprint):
             x0, z0, y0, x1, z1, y1, flags = self.rows[i]
             line = self.lines[i]
             reach = self.radius if not flags & LEVEL else max(self.radius, self.paving)
             if line.distance(point) > reach+footprint:
                 continue
-            if y is None:
-                if flags & BRIDGE:
-                    continue
-                return True
             t = line.project(point)/line.length if line.length else 0
-            if abs(y-(y0+(y1-y0)*t)) <= HEIGHT_BAND_M:
-                return True
-        return False
+            heights.append(y0+(y1-y0)*t)
+        return heights
+
+    def blocked(self, x, z, footprint, y):
+        return any(abs(y-h) <= HEIGHT_BAND_M for h in self.rail_heights(x, z, footprint))
 
 
 def load_sections(root, manifest):
@@ -113,7 +117,7 @@ def filter_world(root, manifest):
         if changed:
             (parking/'index.json').write_bytes(compact(index))
 
-    # Sidewalk e-bike rows (street decor kind 3) carry a slot mask at index 5.
+    # Sidewalk e-bike rows (street decor kind 3): [kind, east, south, heading, span, mask, rails].
     near = STRtree([box(t['x'], t['z'], t['x']+256, t['z']+256) for t in manifest['chunks']])
     for i in sorted(set(near.query(corridors.lines, predicate='dwithin', distance=corridors.radius+BIKE_RADIUS_M+2)[1].tolist())):
         tile = manifest['chunks'][i]
@@ -124,17 +128,20 @@ def filter_world(root, manifest):
         for row in streets[9] if len(streets) > 9 and streets[9] else []:
             if row[0] != 3:
                 continue
-            old = row[5] if len(row) > 5 else 7
-            mask, heading = old, -row[3]/100
+            heading, rails = -row[3]/100, []
             for slot, along in enumerate(SLOTS):
-                if corridors.blocked(tile['x']+row[1]/10+along*math.cos(heading), tile['z']+row[2]/10-along*math.sin(heading), BIKE_RADIUS_M):
-                    mask &= ~(1 << slot)
-            if mask != old:
-                removed['sidewalkBikes'] += bin(old).count('1')-bin(mask).count('1')
+                x = tile['x']+row[1]/10+along*math.cos(heading)
+                z = tile['z']+row[2]/10-along*math.sin(heading)
+                for height in sorted({round(h*100) for h in corridors.rail_heights(x, z, BIKE_RADIUS_M)}):
+                    rails.append([slot, height])
+            old = row[6] if len(row) > 6 else None
+            if (rails or None) != old:
                 while len(row) < 5:
                     row.append(0)
-                row[5:] = [mask]
+                mask = row[5] if len(row) > 5 else 7
+                row[5:] = [mask, rails] if rails else [mask]
                 modified = True
+            removed['sidewalkBikeCandidates'] += len({slot for slot, _ in rails})
         if modified:
             write_tile(path, data, start, size, collision)
             tile['bytes'] = path.stat().st_size

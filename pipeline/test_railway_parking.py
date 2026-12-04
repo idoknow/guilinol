@@ -18,18 +18,25 @@ class RailwayParkingTest(unittest.TestCase):
         self.assertTrue(track.blocked(50, reach+CAR_RADIUS_M-.1, CAR_RADIUS_M, 10))
         self.assertFalse(track.blocked(50, reach+CAR_RADIUS_M+.1, CAR_RADIUS_M, 10))
 
-    def test_cars_under_a_viaduct_stay(self):
+    def test_cars_on_a_viaduct_go_and_cars_under_it_stay(self):
         bridge = corridor(BRIDGE, y=18)
-        self.assertFalse(bridge.blocked(50, 0, CAR_RADIUS_M, 10))
         self.assertTrue(bridge.blocked(50, 0, CAR_RADIUS_M, 18))
-        # Sidewalk bikes carry no height: bridges never drop them.
-        self.assertFalse(bridge.blocked(50, 0, 1.1))
+        self.assertFalse(bridge.blocked(50, 0, CAR_RADIUS_M, 10))
+
+    def test_off_bridge_track_on_another_level_keeps_the_car(self):
+        self.assertFalse(corridor(0, y=10).blocked(50, 0, CAR_RADIUS_M, 18))
 
     def test_tunnels_never_block(self):
         self.assertFalse(corridor(TUNNEL).blocked(50, 0, CAR_RADIUS_M, 10))
+        self.assertEqual(corridor(TUNNEL).rail_heights(50, 0, 1.1), [])
 
     def test_level_crossing_blocks_on_the_paving(self):
         self.assertTrue(corridor(LEVEL).blocked(50, 1, CAR_RADIUS_M, 10))
+
+    def test_sidewalk_slots_record_rail_heights_for_the_renderer(self):
+        # Bridge track is recorded too; the street worker compares it with the slot's rendered level.
+        self.assertEqual(corridor(BRIDGE, y=18).rail_heights(50, 1, 1.1), [18])
+        self.assertEqual(corridor(0, y=10).rail_heights(50, 9, 1.1), [])
 
 
 if __name__ == '__main__':
