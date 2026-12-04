@@ -29,6 +29,9 @@ import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
 import { REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
 import { YIELD_MIRROR_LEAN, YIELD_SHADOW_NEAR, createYieldState, stepYield, type PassCost } from './pass-yield.ts'
+import { contentShare } from './content-share.ts'
+import { nightGlows } from '../style/night.ts'
+import { groundHeight } from '../terrain.ts'
 import { buildLandscape, plantTrees } from '../landscape.ts'
 import { createWater } from '../water.ts'
 import { buildBridges } from '../bridges.ts'
@@ -340,6 +343,8 @@ export function createPark(): ParkScene {
     bridges.mirror.receiveShadow = true
     root.add(bridges.mirror)
   }
+  // R4 C 组：八区夜灯声明（LandSpec.lights）由 style/night 统一换成光晕点，并进现有 mld-glows（Points：0 △、不新增 DC）。
+  for (const g of nightGlows(landSpecs().flatMap(l => l.lights), groundHeight, { tier }).glows) b.glows.add(g.x, g.y, g.z, g.color, g.size, g.phase)
   // 其余桶（铺装 / 夜灯 / 霓虹 / 招牌 / 接地阴影 / 光池 / 光晕）照旧 1 桶 1 DC。
   finalize(internal, { routed: true })
 
@@ -954,6 +959,8 @@ export function createPark(): ParkScene {
         pressure: Math.round(pressure * 100) / 100,
         yieldStage: yieldState.stage,
         top,
+        // R4 C 组：同一张视锥内「网格名 → △」表分内容 / 基建，倒影与阴影 △ 记在基建一侧
+        content: contentShare(m, diag),
       }
     },
     textureBytes: texBytes,

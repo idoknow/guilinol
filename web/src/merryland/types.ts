@@ -127,6 +127,24 @@ export interface MldFrameDiag {
   yieldStage: number
   /** 主画面可见 △ 前 10 名（网格名 → △）。 */
   top: Array<[string, number]>
+  /** 内容三角形占比（R4，park/core/content-share.ts；验收读 share ≥ 0.55）。 */
+  content?: MldContentShare
+}
+
+/** 内容 / 基建三角形分账（视锥内主画面按网格名分类；倒影、阴影 pass 记在基建一侧）。 */
+export interface MldContentShare {
+  /** 主画面内容 △。 */
+  contentTris: number
+  /** 主画面基建 △（地形、驳岸、铺装、跨水桥、群峰、远圈、水面、天空、阴影代理）。 */
+  infraTris: number
+  /** 倒影 + 阴影 △。 */
+  passTris: number
+  /** 验收值：内容 △ ÷（主画面 △ + 倒影 △ + 阴影 △），0–1。 */
+  share: number
+  /** 辅助读数：内容 △ ÷ 主画面 △，0–1。 */
+  shareMain: number
+  /** 没登记的网格名的 △（已按内容计入；> 0 时去 content-share.ts 补登记）。 */
+  strayTris: number
 }
 
 /** 「玩家下车 10 秒就知道到游乐场了」可机检口径（宿主 t = 10 机位：≥ 2 / ≥ 3 / ≥ 4 / ≥ 30）。 */
