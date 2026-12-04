@@ -5,8 +5,8 @@
  *   脚底 y = 0、面朝 +z（主城 figure.glb 面朝 −z，按骨骼脚尖方向自动判，需要时绕 Y 转 180°）。
  * - 衣色在 CPU 上复刻主城 creator-ink 衣服着色器的分区规则（短袖 / 短裤 / 领口 / 凉鞋露肤、校服袖、裤侧条、
  *   常见花纹的主色块），写进固定顶点色（色码 0）：同捏脸、同穿搭，只是换成园区人群的实例化绘制。
- * - 顶点聚类减面：按 肢码 + 网格坐标 归簇（四肢与躯干不并簇，摆腿摆臂不撕裂），二分网格边长到目标三角数；
- *   五官单独用细网格，远看也有眉眼。
+ * - QEM 边折叠减面（simplifySoup）：只并同肢码的边（摆腿摆臂不撕裂），袖口 / 领口 / 五官轮廓加约束平面，
+ *   四肢截面保住（不再被 0.1 m 级聚类格压成扁片 / 细条）。旧的顶点聚类（clusterToTarget）只留作对照。
  * - 肢码按最大权重骨骼：thigh/calf/foot/ball → 腿，upperarm/lowerarm/hand/手指 → 臂（_l/_r 分左右），
  *   关节点取 thigh / upperarm 骨骼位置；其余（含头发、五官、背包、裙子）不摆。
  * - 输出与 mesh.ts merge() 同格式：非索引 position / normal / color（线性）/ aLimb，直接用 crowdMaterial。
@@ -167,6 +167,451 @@ export function clusterToTarget(s: TriSoup, target: number): ClusterOut {
     }
   }
   return best
+}
+
+// ── QEM 边折叠减面（Garland–Heckbert）────────────────────────────────────
+//
+// 网格聚类在 0.1 m 级格子上会把前臂（直径约 0.08 m）压成扁片 / 细条，单面材质下换个角度就成线（「骨架感」）。
+// 边折叠按二次误差挑最不伤形的边先并，细长的四肢保住截面、袖口 / 领口 / 五官轮廓靠约束平面守住。
+
+/** 焊接容差（米）：三角汤按坐标 + 肢码 + 五官标记焊回拓扑。 */
+const WELD_M = 1e-4
+/** 开放边界 / 色缝约束平面权重（× 边长²）：袖口、领口、裤脚、五官轮廓不被吃掉。 */
+const SEAM_W = 8
+/** 五官面二次误差倍数（眉眼嘴最后才减）。 */
+const FINE_W = 16
+/** 四肢面二次误差倍数：手臂细、面积小，不加权会先被躯干抢走三角预算。 */
+const LIMB_W = 2
+/** 色缝判据：相邻两面线性色差（最大分量）。 */
+const SEAM_COLOR_EPS = 0.02
+/** 折叠后相邻面法线与原法线夹角余弦下限（防翻面 / 起皱）；卡住时放宽重跑。 */
+const FLIP_COS = [0.3, -0.2] as const
+
+type Quadric = Float64Array
+
+function addPlane(q: Quadric, o: number, a: number, b: number, c: number, d: number, w: number): void {
+  q[o] += w * a * a
+  q[o + 1] += w * a * b
+  q[o + 2] += w * a * c
+  q[o + 3] += w * a * d
+  q[o + 4] += w * b * b
+  q[o + 5] += w * b * c
+  q[o + 6] += w * b * d
+  q[o + 7] += w * c * c
+  q[o + 8] += w * c * d
+  q[o + 9] += w * d * d
+}
+
+function qCost(q: readonly number[] | Float64Array, x: number, y: number, z: number): number {
+  return (
+    q[0] * x * x + 2 * q[1] * x * y + 2 * q[2] * x * z + 2 * q[3] * x +
+    q[4] * y * y + 2 * q[5] * y * z + 2 * q[6] * y +
+    q[7] * z * z + 2 * q[8] * z + q[9]
+  )
+}
+
+interface HeapEntry {
+  c: number
+  u: number
+  v: number
+  su: number
+  sv: number
+  x: number
+  y: number
+  z: number
+}
+
+class MinHeap {
+  private readonly a: HeapEntry[] = []
+  get size(): number {
+    return this.a.length
+  }
+  push(e: HeapEntry): void {
+    const a = this.a
+    a.push(e)
+    let i = a.length - 1
+    while (i > 0) {
+      const p = (i - 1) >> 1
+      if (a[p].c <= e.c) break
+      a[i] = a[p]
+      i = p
+    }
+    a[i] = e
+  }
+  pop(): HeapEntry | undefined {
+    const a = this.a
+    const top = a[0]
+    const last = a.pop()
+    if (a.length > 0 && last) {
+      let i = 0
+      const n = a.length
+      for (;;) {
+        const l = i * 2 + 1
+        if (l >= n) break
+        const r = l + 1
+        const m = r < n && a[r].c < a[l].c ? r : l
+        if (a[m].c >= last.c) break
+        a[i] = a[m]
+        i = m
+      }
+      a[i] = last
+    }
+    return top
+  }
+}
+
+/**
+ * QEM 边折叠减面到 ≤ target 个三角（原汤本就不超 target 时原样返回）。
+ * - 只折叠同肢码、同五官标记的边：四肢摆动的关节归属不串；
+ * - 开放边界与色缝（短袖 / 短裤 / 领口 / 鞋口 / 五官轮廓）加垂直约束平面；
+ * - 面色按面保留（被折叠掉的面整面消失，不混色）。
+ * 输出与 clusterSoup 同格式。
+ */
+export function simplifySoup(s: TriSoup, target: number): ClusterOut {
+  // 焊接
+  const inv = 1 / WELD_M
+  const vmap = new Map<string, number>()
+  const vp: number[] = []
+  const vl: number[] = []
+  const vf: number[] = []
+  const cv = new Int32Array(s.corners)
+  for (let c = 0; c < s.corners; c++) {
+    const x = s.pos[c * 3]
+    const y = s.pos[c * 3 + 1]
+    const z = s.pos[c * 3 + 2]
+    const key = `${Math.round(x * inv)},${Math.round(y * inv)},${Math.round(z * inv)},${s.limb[c]},${s.fine[c]}`
+    let id = vmap.get(key)
+    if (id === undefined) {
+      id = vl.length
+      vmap.set(key, id)
+      vp.push(x, y, z)
+      vl.push(s.limb[c])
+      vf.push(s.fine[c])
+    }
+    cv[c] = id
+  }
+  const nV = vl.length
+  const pos = new Float64Array(vp)
+  // 面（同绕序重复面去重，后画的颜色胜出——同深度时 three 默认 LessEqual 后画覆盖）
+  const fmap = new Map<string, number>()
+  const fv: number[] = []
+  const fc: number[] = []
+  const ff: number[] = []
+  for (let c = 0; c + 2 < s.corners; c += 3) {
+    let a = cv[c]
+    let b = cv[c + 1]
+    let d = cv[c + 2]
+    if (a === b || b === d || a === d) continue
+    if (b < a && b < d) [a, b, d] = [b, d, a]
+    else if (d < a && d < b) [a, b, d] = [d, a, b]
+    const key = `${a},${b},${d}`
+    const r = (s.col[c * 3] + s.col[c * 3 + 3] + s.col[c * 3 + 6]) / 3
+    const g = (s.col[c * 3 + 1] + s.col[c * 3 + 4] + s.col[c * 3 + 7]) / 3
+    const bl = (s.col[c * 3 + 2] + s.col[c * 3 + 5] + s.col[c * 3 + 8]) / 3
+    const at = fmap.get(key)
+    if (at !== undefined) {
+      fc[at * 3] = r
+      fc[at * 3 + 1] = g
+      fc[at * 3 + 2] = bl
+      continue
+    }
+    fmap.set(key, ff.length)
+    fv.push(a, b, d)
+    fc.push(r, g, bl)
+    ff.push(s.fine[c])
+  }
+  const nF = ff.length
+  if (nF <= target) return emitFaces(pos, vl, fv, fc, new Uint8Array(nF).fill(1))
+
+  const fAlive = new Uint8Array(nF).fill(1)
+  const vAlive = new Uint8Array(nV).fill(1)
+  const stamp = new Int32Array(nV)
+  const vFaces: number[][] = Array.from({ length: nV }, () => [])
+  const Q: Quadric = new Float64Array(nV * 10)
+  const fn = new Float64Array(nF * 3)
+  for (let f = 0; f < nF; f++) {
+    const a = fv[f * 3]
+    const b = fv[f * 3 + 1]
+    const d = fv[f * 3 + 2]
+    vFaces[a].push(f)
+    vFaces[b].push(f)
+    vFaces[d].push(f)
+    const e1x = pos[b * 3] - pos[a * 3]
+    const e1y = pos[b * 3 + 1] - pos[a * 3 + 1]
+    const e1z = pos[b * 3 + 2] - pos[a * 3 + 2]
+    const e2x = pos[d * 3] - pos[a * 3]
+    const e2y = pos[d * 3 + 1] - pos[a * 3 + 1]
+    const e2z = pos[d * 3 + 2] - pos[a * 3 + 2]
+    let nx = e1y * e2z - e1z * e2y
+    let ny = e1z * e2x - e1x * e2z
+    let nz = e1x * e2y - e1y * e2x
+    const len = Math.hypot(nx, ny, nz)
+    if (len < 1e-14) continue
+    nx /= len
+    ny /= len
+    nz /= len
+    fn[f * 3] = nx
+    fn[f * 3 + 1] = ny
+    fn[f * 3 + 2] = nz
+    const dd = -(nx * pos[a * 3] + ny * pos[a * 3 + 1] + nz * pos[a * 3 + 2])
+    const w = 0.5 * len * (ff[f] ? FINE_W : vl[a] !== LIMB_NONE && vl[a] === vl[b] && vl[a] === vl[d] ? LIMB_W : 1)
+    for (const v of [a, b, d]) addPlane(Q, v * 10, nx, ny, nz, dd, w)
+  }
+  // 边 → 相邻面；开放边界 / 色缝加约束平面
+  const edges = new Map<number, number[]>()
+  for (let f = 0; f < nF; f++) {
+    for (let k = 0; k < 3; k++) {
+      const a = fv[f * 3 + k]
+      const b = fv[f * 3 + ((k + 1) % 3)]
+      const key = a < b ? a * nV + b : b * nV + a
+      let l = edges.get(key)
+      if (!l) edges.set(key, (l = []))
+      l.push(f)
+    }
+  }
+  for (const [key, l] of edges) {
+    let seam = l.length === 1
+    for (let i = 1; i < l.length && !seam; i++) {
+      for (let k = 0; k < 3; k++) if (Math.abs(fc[l[i] * 3 + k] - fc[l[0] * 3 + k]) > SEAM_COLOR_EPS) seam = true
+    }
+    if (!seam) continue
+    const a = Math.floor(key / nV)
+    const b = key - a * nV
+    const ex = pos[b * 3] - pos[a * 3]
+    const ey = pos[b * 3 + 1] - pos[a * 3 + 1]
+    const ez = pos[b * 3 + 2] - pos[a * 3 + 2]
+    const el2 = ex * ex + ey * ey + ez * ez
+    for (const f of l) {
+      let mx = ey * fn[f * 3 + 2] - ez * fn[f * 3 + 1]
+      let my = ez * fn[f * 3] - ex * fn[f * 3 + 2]
+      let mz = ex * fn[f * 3 + 1] - ey * fn[f * 3]
+      const ml = Math.hypot(mx, my, mz)
+      if (ml < 1e-14) continue
+      mx /= ml
+      my /= ml
+      mz /= ml
+      const dd = -(mx * pos[a * 3] + my * pos[a * 3 + 1] + mz * pos[a * 3 + 2])
+      const w = SEAM_W * el2 * (ff[f] ? FINE_W : 1)
+      addPlane(Q, a * 10, mx, my, mz, dd, w)
+      addPlane(Q, b * 10, mx, my, mz, dd, w)
+    }
+  }
+
+  const q = new Float64Array(10)
+  const evalEdge = (u: number, v: number): HeapEntry => {
+    for (let k = 0; k < 10; k++) q[k] = Q[u * 10 + k] + Q[v * 10 + k]
+    const ux = pos[u * 3]
+    const uy = pos[u * 3 + 1]
+    const uz = pos[u * 3 + 2]
+    const wx = pos[v * 3]
+    const wy = pos[v * 3 + 1]
+    const wz = pos[v * 3 + 2]
+    const mx = (ux + wx) / 2
+    const my = (uy + wy) / 2
+    const mz = (uz + wz) / 2
+    const len2 = (ux - wx) ** 2 + (uy - wy) ** 2 + (uz - wz) ** 2
+    let bx = mx
+    let by = my
+    let bz = mz
+    let best = Infinity
+    // 最优点：解 A x = −b
+    const a00 = q[0], a01 = q[1], a02 = q[2], a11 = q[4], a12 = q[5], a22 = q[7]
+    const c00 = a11 * a22 - a12 * a12
+    const c01 = a02 * a12 - a01 * a22
+    const c02 = a01 * a12 - a02 * a11
+    const det = a00 * c00 + a01 * c01 + a02 * c02
+    const tr = a00 + a11 + a22
+    if (Math.abs(det) > 1e-9 * tr * tr * tr && tr > 0) {
+      const c11 = a00 * a22 - a02 * a02
+      const c12 = a01 * a02 - a00 * a12
+      const c22 = a00 * a11 - a01 * a01
+      const k = -1 / det
+      const x = k * (c00 * q[3] + c01 * q[6] + c02 * q[8])
+      const y = k * (c01 * q[3] + c11 * q[6] + c12 * q[8])
+      const z = k * (c02 * q[3] + c12 * q[6] + c22 * q[8])
+      // 病态解（离边中点过远）不用，防尖刺
+      if ((x - mx) ** 2 + (y - my) ** 2 + (z - mz) ** 2 <= len2) {
+        best = qCost(q, x, y, z)
+        bx = x
+        by = y
+        bz = z
+      }
+    }
+    for (const [x, y, z] of [[mx, my, mz], [ux, uy, uz], [wx, wy, wz]] as const) {
+      const c = qCost(q, x, y, z)
+      if (c < best) {
+        best = c
+        bx = x
+        by = y
+        bz = z
+      }
+    }
+    // 平面区代价≈0：短边先并，三角形更匀
+    return { c: Math.max(0, best) + 1e-9 * len2, u, v, su: stamp[u], sv: stamp[v], x: bx, y: by, z: bz }
+  }
+
+  const tag = new Int32Array(nV)
+  const tag2 = new Int32Array(nV)
+  let epoch = 0
+  const liveFaces = (v: number): number[] => {
+    const l = vFaces[v]
+    let w = 0
+    for (let i = 0; i < l.length; i++) if (fAlive[l[i]]) l[w++] = l[i]
+    l.length = w
+    return l
+  }
+  const hasV = (f: number, v: number) => fv[f * 3] === v || fv[f * 3 + 1] === v || fv[f * 3 + 2] === v
+  const flipOk = (f: number, moved: number, x: number, y: number, z: number, minCos: number): boolean => {
+    const p = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for (let k = 0; k < 3; k++) {
+      const v = fv[f * 3 + k]
+      if (v === moved) {
+        p[k * 3] = x
+        p[k * 3 + 1] = y
+        p[k * 3 + 2] = z
+      } else {
+        p[k * 3] = pos[v * 3]
+        p[k * 3 + 1] = pos[v * 3 + 1]
+        p[k * 3 + 2] = pos[v * 3 + 2]
+      }
+    }
+    const e1x = p[3] - p[0], e1y = p[4] - p[1], e1z = p[5] - p[2]
+    const e2x = p[6] - p[0], e2y = p[7] - p[1], e2z = p[8] - p[2]
+    const nx = e1y * e2z - e1z * e2y
+    const ny = e1z * e2x - e1x * e2z
+    const nz = e1x * e2y - e1y * e2x
+    const len = Math.hypot(nx, ny, nz)
+    if (len < 1e-12) return false
+    return (nx * fn[f * 3] + ny * fn[f * 3 + 1] + nz * fn[f * 3 + 2]) / len >= minCos
+  }
+
+  let live = nF
+  const pushNeighbors = (heap: MinHeap, u: number) => {
+    epoch++
+    for (const f of liveFaces(u)) {
+      for (let k = 0; k < 3; k++) {
+        const w = fv[f * 3 + k]
+        if (w === u || tag[w] === epoch) continue
+        tag[w] = epoch
+        if (vAlive[w] && vl[w] === vl[u] && vf[w] === vf[u]) heap.push(evalEdge(u, w))
+      }
+    }
+  }
+
+  for (const minCos of FLIP_COS) {
+    if (live <= target) break
+    const heap = new MinHeap()
+    for (const key of edges.keys()) {
+      const a = Math.floor(key / nV)
+      const b = key - a * nV
+      if (vAlive[a] && vAlive[b] && vl[a] === vl[b] && vf[a] === vf[b]) heap.push(evalEdge(a, b))
+    }
+    edges.clear()
+    while (live > target && heap.size > 0) {
+      const e = heap.pop()!
+      const { u, v } = e
+      if (!vAlive[u] || !vAlive[v] || stamp[u] !== e.su || stamp[v] !== e.sv) continue
+      const fu = liveFaces(u)
+      const fw = liveFaces(v)
+      // 拓扑：公共邻点数须等于公共面数（流形条件，防折出鳍片 / 重面）
+      let shared = 0
+      epoch++
+      for (const f of fu) {
+        if (hasV(f, v)) shared++
+        for (let k = 0; k < 3; k++) tag[fv[f * 3 + k]] = epoch
+      }
+      if (shared === 0) continue
+      let common = 0
+      for (const f of fw) {
+        for (let k = 0; k < 3; k++) {
+          const w = fv[f * 3 + k]
+          if (w !== u && w !== v && tag[w] === epoch && tag2[w] !== epoch) {
+            tag2[w] = epoch
+            common++
+          }
+        }
+      }
+      if (common !== shared) continue
+      let ok = true
+      for (const f of fu) if (!hasV(f, v) && !flipOk(f, u, e.x, e.y, e.z, minCos)) { ok = false; break }
+      if (ok) for (const f of fw) if (!hasV(f, u) && !flipOk(f, v, e.x, e.y, e.z, minCos)) { ok = false; break }
+      if (!ok) continue
+      // 折叠 v → u
+      pos[u * 3] = e.x
+      pos[u * 3 + 1] = e.y
+      pos[u * 3 + 2] = e.z
+      for (let k = 0; k < 10; k++) Q[u * 10 + k] += Q[v * 10 + k]
+      vAlive[v] = 0
+      stamp[u]++
+      stamp[v]++
+      for (const f of fw) {
+        if (hasV(f, u)) {
+          fAlive[f] = 0
+          live--
+          continue
+        }
+        for (let k = 0; k < 3; k++) if (fv[f * 3 + k] === v) fv[f * 3 + k] = u
+        fu.push(f)
+      }
+      vFaces[v] = []
+      liveFaces(u)
+      // 保留面法线跟着更新（下一次翻面判据以当前形为准）
+      for (const f of vFaces[u]) {
+        const a = fv[f * 3], b = fv[f * 3 + 1], d = fv[f * 3 + 2]
+        const e1x = pos[b * 3] - pos[a * 3], e1y = pos[b * 3 + 1] - pos[a * 3 + 1], e1z = pos[b * 3 + 2] - pos[a * 3 + 2]
+        const e2x = pos[d * 3] - pos[a * 3], e2y = pos[d * 3 + 1] - pos[a * 3 + 1], e2z = pos[d * 3 + 2] - pos[a * 3 + 2]
+        const nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x
+        const len = Math.hypot(nx, ny, nz)
+        if (len > 1e-14) {
+          fn[f * 3] = nx / len
+          fn[f * 3 + 1] = ny / len
+          fn[f * 3 + 2] = nz / len
+        }
+      }
+      pushNeighbors(heap, u)
+    }
+    // 下一轮（放宽翻面判据）重建候选边
+    if (live > target) {
+      for (let f = 0; f < nF; f++) {
+        if (!fAlive[f]) continue
+        for (let k = 0; k < 3; k++) {
+          const a = fv[f * 3 + k]
+          const b = fv[f * 3 + ((k + 1) % 3)]
+          edges.set(a < b ? a * nV + b : b * nV + a, [])
+        }
+      }
+    }
+  }
+  return emitFaces(pos, vl, fv, fc, fAlive)
+}
+
+function emitFaces(pos: Float64Array, vl: readonly number[], fv: readonly number[], fc: readonly number[], alive: Uint8Array): ClusterOut {
+  const T = alive.length
+  const out = new Float32Array(T * 9)
+  const col = new Float32Array(T * 9)
+  const limb = new Uint8Array(T * 3)
+  let w = 0
+  for (let f = 0; f < T; f++) {
+    if (!alive[f]) continue
+    const a = fv[f * 3], b = fv[f * 3 + 1], d = fv[f * 3 + 2]
+    const e1x = pos[b * 3] - pos[a * 3], e1y = pos[b * 3 + 1] - pos[a * 3 + 1], e1z = pos[b * 3 + 2] - pos[a * 3 + 2]
+    const e2x = pos[d * 3] - pos[a * 3], e2y = pos[d * 3 + 1] - pos[a * 3 + 1], e2z = pos[d * 3 + 2] - pos[a * 3 + 2]
+    const cx = e1y * e2z - e1z * e2y, cy = e1z * e2x - e1x * e2z, cz = e1x * e2y - e1y * e2x
+    if (cx * cx + cy * cy + cz * cz < 1e-12) continue
+    for (let k = 0; k < 3; k++) {
+      const v = fv[f * 3 + k]
+      const o = (w * 3 + k) * 3
+      out[o] = pos[v * 3]
+      out[o + 1] = pos[v * 3 + 1]
+      out[o + 2] = pos[v * 3 + 2]
+      col[o] = fc[f * 3]
+      col[o + 1] = fc[f * 3 + 1]
+      col[o + 2] = fc[f * 3 + 2]
+      limb[w * 3 + k] = vl[v]
+    }
+    w++
+  }
+  return { pos: out.subarray(0, w * 9), col: col.subarray(0, w * 9), limb: limb.subarray(0, w * 3), tris: w }
 }
 
 /** 关节点（园区人群局部系）。 */
@@ -494,18 +939,25 @@ export interface GlolBaked {
 
 /** 主城路人克隆体（已摆好待机姿势）→ 园区实例游客几何。 */
 export function bakeGlolFigure(root: THREE.Object3D, targetTris: number): GlolBaked {
+  return bakeGlolFigureTiers(root, [targetTris])[0]
+}
+
+/** 同一克隆体按多个目标三角数各烘一份（蒙皮取汤只做一次）；返回顺序同 targets。 */
+export function bakeGlolFigureTiers(root: THREE.Object3D, targets: readonly number[]): GlolBaked[] {
   const src = soupFromCharacter(root)
-  const out = clusterToTarget(src.soup, targetTris)
-  return {
-    geometry: soupGeometry(out, src.pivots),
-    tris: out.tris,
-    srcTris: src.soup.corners / 3,
-    facing: src.facing,
-    shirt: src.shirt,
-    pants: src.pants,
-    top: src.top,
-    parts: src.parts,
-  }
+  return targets.map(target => {
+    const out = simplifySoup(src.soup, target)
+    return {
+      geometry: soupGeometry(out, src.pivots),
+      tris: out.tris,
+      srcTris: src.soup.corners / 3,
+      facing: src.facing,
+      shirt: src.shirt,
+      pants: src.pants,
+      top: src.top,
+      parts: src.parts,
+    }
+  })
 }
 
 /** 外观 → 模板：同年龄档里按外观散列挑（儿童用学生模板缩小）；该档没有模板时全体里挑。 */
