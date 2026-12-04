@@ -18,7 +18,7 @@ idle ─enter-queue→ queue ─gate-open→ gate ─reach-load→ load ─seat�
 - `gate`：上客闸只在轮到你时开（大设施还要赶得上装载窗）；脚本走过闸到上座点（过路引道一并走过）。
 - `load`：站在上座点，F 上座；大设施只在停稳时能上；玩家 10 s 不按自动上（不堵站台），NPC 停 0.6 s 自动上。
 - `seating`：位姿从上座点限速过渡到座位（平均 3 m/s，0.8–5 s），坐好后等发车（大设施等开动）。
-- `ride`：第一人称；C 切「第一人称 / 第三人称环绕」，鼠标 / 触屏自由俯仰 + 偏航，R 回正。非大设施 `clamp(cycleS × 0.6, 18, 40)` s；大设施开动 → 停住为一轮。
+- `ride`：第一人称；C 切「第一人称 / 第三人称环绕」，鼠标 / 触屏自由俯仰 + 偏航，R 回正（触屏：乘坐 / 停稳时右下出「环绕 · 回正」视角匾，环绕开着是宣纸签态）。窄屏第一视角水平视角放宽到 ≥ 74°（竖直 ≤ 96°），离座缓回原 FOV；座位自带俯角就不再额外下压。非大设施 `clamp(cycleS × 0.6, 18, 40)` s；大设施开动 → 停住为一轮。
 - `landed`：停稳仍坐着，F 离座（玩家 20 s 不按自动离）；大设施再开动就再坐一轮。
 - `unseating` → `exit`：从座位过渡到下客站台，再脚本走出口通道过单向出口闸到园路（全程脚本，不可接管），末点交还操控。
 
@@ -31,6 +31,7 @@ idle ─enter-queue→ queue ─gate-open→ gate ─reach-load→ load ─seat�
 - `park/dress/exit-path.ts`：下客点 → 园路的出口折线（72 向直线取最短，不通再走格点 Dijkstra + 视线拉直；终点在路面内 0.6 m）。
 - `collision.ts`：`resolveMove` 按 ≤ 0.3 m 分步（0.12 m 薄栏防穿）；`MldOneWay` 单向闸（只许沿 +n 穿过）。
 - `park/ride-camera.ts`：乘坐视角（锁定 / 自由 / 环绕）与回正。
+- 触屏：流程中（`queue` → `exit`）摇杆 / 跑键藏，互动键按阶段换字（离队 / 上座 / 离座，其余阶段藏）；`FlowSession.touch()` 给字与视角，`ui.ts` 的 `.mld-ridecam` 匾出 C / R。
 
 ## 围合生成规则
 
@@ -99,7 +100,7 @@ export default mod
 | `load` / `unload` | 缺省落点不对（卡进实体、落在水里、离座位太远） | 站台上能站人的点 |
 | `exit` | 出口要从指定一侧出（码头岸端、离排队口远的一侧） | 园路上的点；出口通道会走到它附近、单向闸立在路缘内 |
 | `seat` | 片区没 `registerSeat`，或要按 `ctx.slot` 分座 | 写 `out`（座位眼位，root 局部系）与 `fwd`（朝向），返回 true |
-| `camera` | 默认第一视角看不清（过山车想默认环绕等） | `mode / eyeY / orbitM` |
+| `camera` | 默认第一视角看不清（过山车想默认环绕、座位眼位被车体 / 立柱挡要抬高等） | `mode / eyeY / orbitM` |
 
 验收（全部在 worktree 根跑）：
 
