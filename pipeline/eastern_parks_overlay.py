@@ -14,7 +14,7 @@ from service_streets import CAMEL_LOOKOUT, bake_footprints
 from landmarks.world_surface import Surface
 from north_station_overlay import BASE_MANIFEST, remove_station
 
-IDS = {'guihai_gate', 'jingjiang_tomb', 'yao_station'}
+IDS = {'qixing_tuofeng_gate', 'guihai_gate', 'jingjiang_tomb', 'yao_station'}
 
 
 def overlay(base, output):

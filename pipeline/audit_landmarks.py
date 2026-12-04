@@ -266,6 +266,17 @@ def main():
             row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
                        pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
             continue
+        if key == 'qixing_tuofeng_gate':
+            approach = LineString(points(osm['way/246520681']))
+            walk = LineString(points(osm['way/191185437']))
+            entrance = Point(approach.coords[0])
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            clearance = posts.distance(approach.union(walk))
+            offset = entrance.distance(Point(entry['position'][::2]))
+            row.update(reference=['way/246520681','way/191185437'], node=2017845057,
+                       anchorOffsetM=round(offset,2), pathClearanceM=round(clearance,2),
+                       status='pass' if not posts.is_empty and offset<.1 and clearance>=.8 else 'fail')
+            continue
         if key == 'jingjiang_tomb':
             model = ROOT/'public'/spec['model']
             gate = footprint(model, entry, window=(0,0,9))
