@@ -67,8 +67,9 @@ export const GLOL_PEOPLE_BUDGET: Readonly<Record<MldTier, GlolPeopleBudget>> = {
     playerOutline: false,
     maxRigged: 0,
     templates: 4,
-    // 主角真身已占约 1.3 万 △；近圈 34 人 × 220 △ ≈ 7.5k，保住 160k 红线。
-    bakeTris: 220,
+    // 主角真身已占约 1.3 万 △；近圈 34 人 × 210 △ ≈ 7.1k，保住 160k 红线。
+    // QEM 出数贴满目标（聚类常欠几个 △），210 抵回换算法多出的量，四肢保留率同 220。
+    bakeTris: 210,
     // 移动档余量约 1k △，不开近景高模档。
     nearTris: 0,
     nearMax: 0,

@@ -64,12 +64,12 @@ async function loadFigure(file) {
 }
 
 // 反馈①③：旧聚类把四肢压成细线（远看像骨架 / 马赛克）。QEM 在双档目标下每条肢体面积须保留 ≥ 70%。
-test('烘焙后四肢不塌：figure_m / figure_f 在 220 / 440 △ 每条肢体面积保留 ≥ 70%', async () => {
+test('烘焙后四肢不塌：figure_m / figure_f 在 210 / 440 / 1100 △（移动 / 桌面 / 近景档）每条肢体面积保留 ≥ 70%', async () => {
   const limbs = { 左臂: LIMB_ARM_L, 右臂: LIMB_ARM_R, 左腿: LIMB_LEG_L, 右腿: LIMB_LEG_R }
   for (const file of ['figure_m.glb', 'figure_f.glb']) {
     const { soup } = soupFromCharacter(await loadFigure(file))
     const base = limbArea(soup.pos, soup.limb, soup.corners / 3)
-    for (const target of [220, 440]) {
+    for (const target of [210, 440, 1100]) {
       const out = simplifySoup(soup, target)
       assert.ok(out.tris <= target, `${file} 目标 ${target} 实得 ${out.tris}`)
       const kept = limbArea(out.pos, out.limb, out.tris)
