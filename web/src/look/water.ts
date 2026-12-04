@@ -4,6 +4,13 @@ import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
 import {isRendererContextLost} from '../shader-warmup'
 import {isStrictMobileDevice} from '../render-config'
+import {qualityFor} from './quality-table'
+import type {Tier} from './gfx-state'
+
+// IDOK-923: the quality table owns the mirror render scale so the reflection cost follows the
+// same tier row as shadows and anti-aliasing. .5 keeps the pre-table mid/high reflection size.
+let mirrorScale=.5
+export function setMirrorQuality(tier:Tier){mirrorScale=qualityFor(tier).reflectionQuality}
 
 // M3 水是镜子 (docs/style.md 原则 3): a planar mirror of the whole scene, sampled through gentle
 // ripples and mixed with a jade body colour by Fresnel. Water meshes live on layer 1 so the mirror
@@ -388,7 +395,7 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   if(!Number.isFinite(level)){lastReflection=-Infinity;return}
   waterMaterial.uniforms.uMirrorLevel.value = level
   renderer.getDrawingBufferSize(size)
-  const scale=ground ? .375 : .5
+  const scale=mirrorScale*(ground?.75:1)
   const w = Math.max(1,Math.round(size.x*scale)), h = Math.max(1,Math.round(size.y*scale))
   camera.updateMatrixWorld()
   const resized=mirrorTarget.width!==w||mirrorTarget.height!==h

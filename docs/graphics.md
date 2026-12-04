@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：主相机的色调映射、AO/泛光/阴影/体积光等后处理、画质档位与自动降档、后台光影配置接口及验证脚本。
-> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`lib/gfx.ts`
+> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`web/src/look/quality-table.ts`、`web/src/look/taa.ts`、`lib/gfx.ts`
 > 最后核对：2026-12-04
 
 ## Main-camera graphics
@@ -17,7 +17,11 @@ The first terrain frame does not wait for effects. Subsequent main-camera frames
 | --- | --- | --- | --- | --- |
 | low | off; optional half-resolution, four samples | off | off | native tone mapping, single fullscreen grade only if needed |
 | mid | half-resolution | threshold | single 2048² by default, PCF soft | SMAA |
-| high | full-resolution | threshold | PCSS blocker search | godrays, optional depth of field, SMAA |
+| high | full-resolution | threshold | PCSS blocker search | godrays, optional depth of field, temporal AA (TAA) |
+
+The per-tier costs are declared once in `web/src/look/quality-table.ts` (`qualityFor(tier)`): `renderResolution` caps the adaptive-DPR ceiling, `shadowDistance` caps `shadow.distance` in metres, `shadowQuality` selects `off`/`pcf`/`pcss`, `reflectionQuality` is the planar water-mirror render scale, and `temporalAA` enables the high-tier resolve. The shared `lib/gfx.ts` schema and `/api/gfx` are unchanged: presets still own exposure, bloom, AO, shadow strength and tone mapping.
+
+High resolves with temporal anti-aliasing instead of SMAA (`web/src/look/taa.ts`). The scene projection is jittered by a Halton (2,3) sub-pixel offset each frame; the resolve reprojects the previous image through the depth buffer with the previous view-projection, clamps the history to the 3x3 neighbourhood min/max of the current frame, and mixes with a 0.9 feedback factor. There are no motion vectors, so moving geometry is contained by the clamp rather than reprojected. History is the previous final image copied from the drawing buffer (8-bit sRGB, decoded to linear for the blend) and is dropped on a tier/AA change, buffer resize, camera teleport, and each day/dusk/night segment change. Mid keeps SMAA and low is unchanged; the pass is the last one, so it owns the display encode exactly as SMAA does on mid.
 
 `GET /api/gfx` returns shared defaults or the last audited configuration. Verified admins use `GET/PUT /api/admin/gfx` or the 光影 form. Invalid payloads are rejected; clients fall back to local defaults when the public endpoint is unavailable. Changes apply on next entry. Presets can be sparse (e.g. `presets.dusk.bloom.intensity`); absent values inherit the global value. Numeric controls blend over the time system's hours. Map size, switches and the tone mapper change at segment midpoints. Exposure multiplies the existing environment exposure.
 

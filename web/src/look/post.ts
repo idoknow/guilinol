@@ -2,13 +2,15 @@ import {assertModuleExports,createGuardedChunkLoader,isChunkLoadError,recoverFro
 import * as THREE from 'three'
 import {Effect,EffectComposer,RenderPass,EffectPass,BloomEffect,SMAAEffect,SMAAPreset,HueSaturationEffect,BrightnessContrastEffect,BlendFunction} from 'postprocessing'
 import {N8AOPostPass} from 'n8ao'
-import {type gfxState,sample,type Tier} from './gfx-state'
+import {type gfxState,sample,timeSegment,type Tier} from './gfx-state'
 import {env} from './time'
 import {sunShadows} from './sun-shadows'
 import {renderWithLabels} from './nameplates'
 import {isRendererContextLost,setCompileState} from '../shader-warmup'
 import {breadcrumb} from '../sentry'
 import {createHighEffectsGuard} from './high-effects-guard'
+import {qualityFor} from './quality-table'
+import {createTemporalAA} from './taa'
 
 export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
@@ -67,6 +69,9 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       }
     }`,{blendFunction:BlendFunction.SRC,uniforms:new Map([['speedMps',speedMps]])})
   const grade=new EffectPass(camera,decodeScene(decodeInGrade),saturation,contrast,film), aa=new EffectPass(camera,new SMAAEffect({preset:SMAAPreset.LOW}))
+  // IDOK-923: the temporal resolve replaces SMAA on the high tier only. It is attached last while
+  // high is active, so it plays the same "encode to screen" role that SMAA has on mid.
+  const taa=createTemporalAA(camera)
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
   type High=ReturnType<typeof import('./gfx-high').highEffects>
   // Guard gfx-high pass attachment against WebGL context loss (IDOK-784):
@@ -105,7 +110,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     },
   })
   renderer.domElement?.addEventListener?.('webglcontextrestored',()=>{highGuard.onContextRestored()})
-  let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
+  let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1,taaAttached=false
   const direct=()=>state.quality==='low'&&(state.direct||(!options.ao.lowEnabled&&options.saturation===1&&options.contrast===1))
   // IDOK-781: warm-ups compile with the tone mapping the scene is drawn with below (the direct path and
   // DisplayScenePass both set it only for the scene draw), so their programs are the ones the frame uses.
@@ -119,10 +124,11 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     const canvas=renderer.domElement
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}
-    const quality=state.quality
+    const quality=state.quality, row=qualityFor(quality)
+    const shadow={...options.shadow,distance:Math.min(options.shadow.distance,row.shadowDistance)}
     speedMps.value=quality==='low'?-1:Math.abs(movementSpeed)
     if(direct()){
-      shadows(quality,options.shadow,focus)
+      shadows(quality,shadow,focus)
       renderer.toneMapping=nativeTone[state.direct?'neutral':options.toneMapping]
       renderer.toneMappingExposure=env.exposure*(state.direct?1:options.exposure)
       try{renderer.render(scene,camera)}finally{renderer.toneMapping=THREE.NoToneMapping}
@@ -140,7 +146,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     scenePass.mapping=nativeTone[options.toneMapping]
     saturation.saturation=options.saturation-1;contrast.contrast=options.contrast-1
     renderer.toneMappingExposure=env.exposure*options.exposure
-    const casters=shadows(quality,options.shadow,focus,cabin)
+    const casters=shadows(quality,shadow,focus,cabin)
     if(high){
       high.rays.enabled=quality==='high'&&light.castShadow&&options.godrays.enabled&&env.sunUp>0
       const next=Math.round(options.godrays.intensity*env.sunUp*1000)/1000
@@ -150,9 +156,20 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     renderer.autoClear=false
     decode.enabled=ao.enabled||glow.enabled||!!high?.rays.enabled
     decodeInGrade.value=!decode.enabled
-    aa.enabled=quality!=='low'&&(decode.enabled||light.castShadow||!!high?.focus.enabled||options.saturation!==1||options.contrast!==1)
-    grade.renderToScreen=!aa.enabled
-    try{renderWithLabels(renderer,camera,ao.depthTexture,()=>composer.render())}finally{renderer.autoClear=true}
+    // IDOK-923: the high tier resolves with temporal AA instead of SMAA. It owns the last pass,
+    // so the grade pass hands off to it and only the temporal pass writes to the screen.
+    const taaOn=row.temporalAA&&quality==='high'
+    // Only keep the depth-aware pass in the chain while high is active, so mid/low do not pay the
+    // per-frame depth blit and the extra depth texture that the temporal resolve needs.
+    if(taaOn!==taaAttached){if(taaOn)composer.addPass(taa.pass);else composer.removePass(taa.pass);taaAttached=taaOn}
+    taa.pass.enabled=taaOn
+    if(taaOn)taa.prepare(renderer,timeSegment(env.hour));else taa.reset()
+    aa.enabled=!taaOn&&quality!=='low'&&(decode.enabled||light.castShadow||!!high?.focus.enabled||options.saturation!==1||options.contrast!==1)
+    grade.renderToScreen=!aa.enabled&&!taaOn
+    aa.renderToScreen=!taaOn
+    taa.pass.renderToScreen=taaOn
+    try{renderWithLabels(renderer,camera,ao.depthTexture,()=>{composer.render();if(taaOn){taa.capture(renderer);taa.restore()}})}
+    finally{if(taaOn)taa.restore();renderer.autoClear=true}
     return casters
   }}
 }

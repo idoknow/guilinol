@@ -23,6 +23,7 @@ import {flightFocus} from './flight-focus'
 import {flight} from './flight'
 import {look} from './look/config'
 import {gfxState} from './look/gfx-state'
+import {qualityFor} from './look/quality-table'
 import {installAtmosphere, outerGround, sky} from './look/atmosphere'
 import {createClouds, type CloudFieldWithFollow} from './look/clouds'
 import {startPeaks} from './peaks'
@@ -44,7 +45,7 @@ import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
-import {prepareMirror, renderMirror, resetWaterMirror, setWaterMirrorQuality, WATER_LAYER} from './look/water'
+import {prepareMirror, renderMirror, resetWaterMirror, setWaterMirrorQuality, setMirrorQuality, WATER_LAYER} from './look/water'
 import {invalidateSunShadows} from './look/sun-shadows'
 import {createWebGLRestoreWatchdog, readWebGLDprPenalty, type WebGLRecoveryReport} from './lib/webgl-recovery'
 import {isRapierOomError, isRapierWorldLockedError} from './walk/rapier-guard'
@@ -354,6 +355,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   syncCityUpgradeQuality(gfx.quality)
   // IDOK-920: only high gets the roughness-blurred planar reflection; low/mid keep the old single tap.
   setWaterMirrorQuality(gfx.quality === 'high')
+  setMirrorQuality(gfx.quality)
   let post:ReturnType<typeof import('./look/post').mainPass>|undefined
   if(params.has('debug'))Object.assign(window,{gfx})
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
@@ -435,7 +437,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
     const baseMax = Math.min(native, mobilePerfProfile ? 1.1 : touchUi() ? 1.25 : 1.5)
-    const max = Math.max(0.5, baseMax - webglDprPenalty)
+    const max = Math.max(0.5, baseMax - webglDprPenalty) * qualityFor(gfx.quality).renderResolution
     return {min: Math.min(0.75, max), max}
   }
   let currentDpr = initialAdaptiveDpr(dprBounds(), mobilePerfProfile)
@@ -1487,6 +1489,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   gfx.subscribe(tier => {
     stream.setMirrorEnabled(!flags.noMirror && !(mobilePerfProfile && tier === 'low'))
     setWaterMirrorQuality(tier === 'high')
+    setMirrorQuality(tier)
     if (syncCityUpgradeQuality(tier)) applyCityUpgradeState()
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
