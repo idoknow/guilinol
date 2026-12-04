@@ -76,7 +76,6 @@ def bake(world, manifest, surface, ids):
     bottom = min(floor,min(grid.min() for _,_,_,grid,*_ in tiles))-.55
     portal_levels = [min(h for point,h in rails if abs(point@normal-k)<2) for normal,k in ends]
     for tile,origin,bounds,grid,step,path,raw,offset,n,collision in tiles:
-        clear_gallery_trees(path.with_suffix('.trees'), origin, footprint)
         shell = []
         def local(p,y):
             return [round(p[0]-origin[0],6),round(y,6),round(p[1]-origin[1],6)]
@@ -124,6 +123,8 @@ def bake(world, manifest, surface, ids):
         path.write_bytes(gzip.compress(raw[:12]+struct.pack('<I',len(packed))
                          +raw[16:offset]+packed+raw[offset+n:],mtime=0))
         tile['bytes'] = path.stat().st_size
+    from gallery_vegetation import inspect_vegetation
+    inspect_vegetation(world, manifest, footprint, axes, remove=True)
     records = []
     for wid,line,coords in zip(ids,axes,lines):
         offsets = []
@@ -132,10 +133,3 @@ def bake(world, manifest, surface, ids):
         records.append(dict(way=wid,startK=0,endK=line.length,portalExtensionsM=offsets))
     return dict(tracks=records,footprint=list(footprint.exterior.coords),innerCorners=corners(left,right).tolist(),
                 wallBottomM=bottom,soffitM=soffit,roofM=soffit+.35)
-
-def clear_gallery_trees(path, origin, footprint):
-    """Remove planted stems whose bases would be enclosed by the new structure."""
-    trees = np.frombuffer(gzip.decompress(path.read_bytes()), '<u2').reshape(-1,6)
-    keep = [not footprint.covers(Point(origin+row[:2]/100)) for row in trees]
-    if not all(keep):
-        path.write_bytes(gzip.compress(trees[keep].tobytes(),mtime=0))
