@@ -13,8 +13,8 @@ export const MLD_LAND_PALETTE: Readonly<Record<LandId, LandPalette>> = {
   gate: {
     // 朱红柱 · 白墙 · 红褐假山
     primary: [0xb3231e, 0xf2efe6, 0x8a4a32],
-    // 红橙琉璃瓦（实拍；R3b 更正旧卡「翠绿瓦」）
-    roof: [0xc8552e],
+    // 红橙琉璃瓦（实拍；R3b 更正旧卡「翠绿瓦」）· 封檐深红（C3）
+    roof: [0xc8552e, 0x9e2a22],
     // 字蓝 · 金 · 闸机黄 / 黑
     accent: [0x1f3f8f, 0xd9a53f, 0xf2c21a, 0x1c1c1c],
     trim: 0xd9a53f,
@@ -134,6 +134,137 @@ export const MLD_LAND_PALETTE: Readonly<Record<LandId, LandPalette>> = {
     neon: [0xff4a30],
   },
 }
+
+// ── R4 立面细部色（各区 TODO-palette-atlas.md 汇总） ────────────────────────
+//
+// 立面语法包（kits/*）在 C3 主色之外要用到的细部色。取值规则：
+// - C3 给了该部位色值的，一律取 C3（直接引用上表），R4 文件里与 C3 不符的旧值以此为准改正；
+// - C3 没给值的，沿用 R4 对照实拍定下的现值，并注明出处 / 原因，等实拍终调时只改这里。
+
+const LP = MLD_LAND_PALETTE
+
+/** 两色逐通道取中（C3 只给两档、立面要三档层理时用，不另造色相）。 */
+function mid(a: Hex, b: Hex): Hex {
+  let out = 0
+  for (const s of [16, 8, 0]) out |= Math.round((((a >> s) & 0xff) + ((b >> s) & 0xff)) / 2) << s
+  return out
+}
+
+export const MLD_LAND_TONES = {
+  west: {
+    /** 魔术城堡墙身 / 圆塔尖顶（C3 无值；实拍 official_wildwest_05）。 */
+    magicCastle: { wall: 0x7a6a8a, spire: 0x3a3a6a },
+    /** 瀑布水帘两层 / 跌水池（C3 无值）。 */
+    waterfall: { curtain: [0xd8eef4, 0xf4fbff], pool: 0x4a9ab8 },
+    /** 黑钢桁架（C3「黑钢桁架桥」）/ 桁架桥面。 */
+    steel: 0x1e1e22,
+    trussDeck: 0x3a2a1e,
+    /** 丹霞层理暗缝（丹霞第四色）。 */
+    strataSeam: 0x4a2418,
+    /** 木屋墙身五档：两端 = C3 木屋两色，中间三档为实拍明暗变化。 */
+    house: [LP.west.roof[1], 0x9a6a44, 0x7a4a30, 0xa0784e, LP.west.roof[2]],
+    houseRoof: 0x5a4a3a,
+    /** 百叶窗墨绿。 */
+    shutter: 0x2f5a35,
+    /** 轰天雷塔身橙钢立柱 / 桁架（C3 只写黑斜撑；橙来自实拍）。 */
+    htlSteel: [0xd95b26, 0xe06324],
+    /** 轰天雷图腾四段 / 眉檐四色。 */
+    totem: [0x5a3928, 0xb9382c, 0x2f8f8b, 0x6a3a22],
+    totemBrow: [0xd99b38, 0x2f8f8b, 0xd99b38, 0xb9382c],
+  },
+  dream: {
+    /** 鱼鳞尖顶檐裙 / 上层尖顶（鱼鳞蓝深一档）。 */
+    spireDeep: 0x4a98d8,
+    /** 城堡奶白（托石圈 / 窗框 / 阳台）；trim 冰雪白偏冷，单列。 */
+    cream: 0xf6ecd8,
+    castleDoor: 0x5a3a6a,
+    /** 宝顶 / 金星 / 洋葱金顶（C3「水鸭蓝配金黄」无值，沿用正门 C3 金）。 */
+    gold: LP.gate.accent[1],
+    /** 欢乐剧场墙 / 半筒拱顶 / 雨棚（C3 无色值，待实拍补卡）。 */
+    theatre: { wall: 0xf0e6d6, vault: 0x5a7ab8, awning: 0xc8503a },
+    /** PIXELS STATION 站房白。 */
+    stationWhite: 0xf2f0ee,
+    windmill: { tower: 0xf2ece0, cap: 0xc8503a, sail: 0xf4f0e8 },
+    /** 高空飞翔桁架：C3 桁架橘红（旧 rides.ts 写死 #F07A1E，以 C3 为准）。 */
+    flyingTruss: LP.dream.accent[0],
+    /** MAGIC FACTORY 门前扇形马赛克：C3 铺装三色（= ground）。 */
+    factoryMosaic: LP.dream.ground,
+  },
+  pirate: {
+    /** 石堡压顶 / 垛口 / 托檐 / 券石（白石亮一档，C2「屋顶比墙重要」）。 */
+    stoneCap: 0xf6f2ea,
+    /** 石堡台基 / 塔脚收分（白石暗一档）。 */
+    stonePlinth: 0xd2cabb,
+    /** 券门 / 餐厅木门。 */
+    door: 0x5a3a24,
+    /** 港口餐厅浅米白墙（C3「浅米白」无值）/ 脊檩搏风板。 */
+    harborWall: 0xf2ece0,
+    harborRidge: 0x2e1e14,
+    /** 骷髅崖：层理与骨白按 C3（黑岩两色 + 取中一档、骨白），深腔 / 琥珀微光 C3 无值。 */
+    skull: {
+      strata: [LP.pirate.primary[2], mid(LP.pirate.primary[1], LP.pirate.primary[2]), LP.pirate.primary[2], mid(LP.pirate.primary[1], LP.pirate.primary[2]), LP.pirate.primary[1]],
+      ledge: LP.pirate.primary[1],
+      bone: LP.pirate.primary[3],
+      hollow: 0x17120e,
+      ember: 0xe89238,
+    },
+  },
+  pacific: {
+    /** 礼堂薄荷顶封檐 / 山花封檐 / 圆窗框（薄荷暗一档）。 */
+    mintDark: 0x6ab89a,
+    hallPlinth: 0xd8d2c4,
+    /** 屋脊八角小亭宝顶（沿用正门 C3 金）。 */
+    finial: LP.gate.accent[1],
+    /** 鲨齿流苏两色 = 图腾橙 / 图腾白。 */
+    fringe: [LP.pacific.accent[1], LP.pacific.primary[0]],
+    /** 茅草统一为 C3 两色：下叠亮、上叠暗（旧 #8A6A3A / #C9A25A 两种黄以 C3 为准）。 */
+    thatch: { light: LP.pacific.roof[0], dark: LP.pacific.roof[1] },
+  },
+  europe: {
+    /** 奶油线脚（窗套、檐口、阶梯山墙压顶、雉堞、角楼）。 */
+    trimWarm: 0xefe2c0,
+    /** 勒脚暖灰。 */
+    plinth: 0xc9bba0,
+    /** 威尼斯商店两侧蓝鳞瓦尖塔（实拍 mld_europe_1_08）。 */
+    scaleBlue: 0x3f78b8,
+    eaveUnder: 0x4a5664,
+    /** 拱门内填 / 灯笼亭鼓座（深色两档）。 */
+    doorFill: 0x2a3328,
+    lanternDrum: 0x2e3440,
+    water: { pool: 0x5aa8c8, jet: 0xdff4ff },
+    /** 铸铁（煤气灯、白石拱门铁拱）。 */
+    iron: 0x1c1e22,
+    /** 修剪绿篱 / 圆锥柏。 */
+    hedge: [0x3f6a34, 0x4f7e40, 0x2f5a32],
+    /** 熊猫城堡：全按 C3（墙 = 深蓝紫，塔身 = 深蓝紫按原塔 / 墙逐通道比例暗一档；锥顶砖红；鹅黄塔；珊瑚锥顶；奶油线脚）。 */
+    castle: {
+      wall: LP.europe.primary[2],
+      tower: 0x383381,
+      spire: LP.europe.roof[1],
+      yellow: LP.europe.primary[0],
+      coral: LP.europe.primary[1],
+      cream: 0xefe2c0,
+    },
+  },
+  mantuoluo: {
+    /** 黑瓦檐底（深木）/ 歇山山花。 */
+    eaveUnder: 0x3a2a24,
+    /** 花格窗棂。 */
+    lattice: 0x2a2420,
+    /** 福满云天首层红门。 */
+    doorRed: 0xa8322a,
+    /** 码头石作 + 石灯笼浅石（台面 / 压边 / 卵石柱 / 柱帽 / 石桩 / 灯笼）。 */
+    stone: [0xb4ab9c, 0x8e877c, 0x8d8478, 0xa8a196, 0x9a968e, 0x9a9e96],
+    /** 码头木作（横栏 / 跳板 / 板缝）。 */
+    wood: [0x6e4526, 0x8a6a48, 0x6e5236],
+    /** 竹篱竹色 / 横档 / 扎绳。 */
+    bamboo: [0x8f9a4e, 0x7a8a3e, 0x6e5232],
+    /** 无字绿匾。 */
+    plaque: 0x2f8a56,
+    /** 堡门双小亭瓦：C3 青灰瓦（旧 #6A6E70 以 C3 为准）。 */
+    gateRoof: LP.mantuoluo.roof[0],
+  },
+} as const
 
 // ── C1 全局影色 / 补光 / 墨线 ────────────────────────────────────────────
 
