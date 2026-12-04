@@ -74,6 +74,28 @@ test('本地奖券钱包：持久化、合并别的标签页、坏数据归零',
   assert.deepEqual(link.friends(), [])
 })
 
+test('同页多个钱包实例共用存储：交替结算不丢奖券、不丢成就、余额读最新', () => {
+  const st = memStorage()
+  const host = createLocalLink(st)
+  const shoot = createLocalLink(st)
+  const seals = createLocalLink(st)
+  assert.equal(host.grantTickets(4, 'parade'), 4)
+  assert.equal(shoot.grantTickets(5, 'shooting'), 9)
+  // 印章只解锁成就（不发券）：旧写法会把自己内存里的 0 张写回存储
+  assert.equal(seals.achievement('eggs.seals'), true)
+  assert.equal(JSON.parse(st.map.get(MLD_TICKET_STORAGE_KEY)).tickets, 9)
+  assert.equal(host.balance(), 9)
+  assert.equal(host.achievement('merryland.parade.win'), true)
+  assert.equal(shoot.grantTickets(2, 'shooting'), 11)
+  assert.equal(seals.grantTickets(3, 'eggs.seals'), 14)
+  const disk = JSON.parse(st.map.get(MLD_TICKET_STORAGE_KEY))
+  assert.equal(disk.tickets, 14)
+  assert.deepEqual([...disk.ach].sort(), ['eggs.seals', 'merryland.parade.win'])
+  // 别的实例解锁过的成就不再算首次
+  assert.equal(shoot.achievement('eggs.seals'), false)
+  assert.equal(createLocalLink(st).balance(), 14)
+})
+
 test('存储抛错时只记内存', () => {
   const bad = { getItem() { throw new Error('x') }, setItem() { throw new Error('y') } }
   const link = createLocalLink(bad)
