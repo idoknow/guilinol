@@ -1,4 +1,12 @@
 {
+  "tunnelFill": {
+    "maxLiftM": 3.5,
+    "radiusM": 15,
+    "chainages": {
+      "263964021": [[108, 132], [216, 252]],
+      "1000093139": [[108, 132], [216, 252]]
+    }
+  },
   "gradeTrackTerrain": true,
   "cutHighTerrain": true,
   "retainShortSpans": true,
