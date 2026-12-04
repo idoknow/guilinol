@@ -45,9 +45,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     lines.push('| '+[r.route,r.metric,r.base.toFixed(3),r.head.toFixed(3),delta,r.threshold === undefined ? '仅报告' : r.fail ? '超限' : '通过',r.identical?'是':'否'].join(' | ')+' |')
   }
   for (const route of ['walk','drive','fly']) {
-    const sides = [base,head].map(side => side.map(s => s.routes[route].systems ?? null))
-    if (sides.flat().some(Boolean)) {
-      lines.push('',route+' 分系统三轮读数（仅报告，基线 / PR）','```json',JSON.stringify(sides).replace(/[`<>@]/g,'').slice(0,6000),'```')
+    for (const key of ['main','render','physics','player','traffic','npc','stream','gameplay','ui','env']) {
+      const series = [base,head].map(side => side.map(s => s.routes[route].systems?.[key]))
+      if (!series.flat().every(Number.isFinite)) continue
+      const [before,after] = series.map(median)
+      const delta = before ? ((after/before-1)*100).toFixed(2)+'%' : after ? '从零增加' : '0%'
+      lines.push('| '+[route,key+' (ms)',before.toFixed(3),after.toFixed(3),delta,'仅报告','—'].join(' | ')+' |')
     }
   }
   const markdown = lines.join('\n')+'\n'
