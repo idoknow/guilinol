@@ -1,6 +1,7 @@
 /**
- * 园区招牌图集（2048×1024，一张贴图一个材质）：全部取自 PROTOTYPE-VISUAL-BIBLE 实拍核验的原版招牌原文
- * （繁体 / 简体 / 英文照原样），不自造「桂林 OL」文字。透明底（alphaTest）用于云牌、徽标、圆盾等异形牌。
+ * 园区招牌图集（2048×1024，一张贴图一个材质）。招牌字只从各区片区卡 `spec.signs` 取（atlas/signs.ts 绑定、
+ * atlas/land-signs.ts 汇总），本文件不写任何招牌文字，只管版式与配色；唯一自带文字的是返程站牌（游戏换乘指引，
+ * 不是园区原型招牌）。透明底（alphaTest）用于云牌、徽标、圆盾等异形牌。
  * 白天受光，入夜按 emissive 微亮（灯箱 / 立体字效果）。
  */
 import * as THREE from 'three'
@@ -8,6 +9,8 @@ import { MLD_LINE } from '../contract.ts'
 import { canvasTexture, SANS, SERIF } from '../kit.ts'
 import { fitText, spacedText } from '../led.ts'
 import { atlasPlane } from '../station.ts'
+import { PARK_SIGNS } from './atlas/land-signs.ts'
+import { resolveAtlasSigns, type AtlasSignCell, type AtlasSignLines } from './atlas/signs.ts'
 
 export const PARK_ATLAS_W = 2048
 export const PARK_ATLAS_H = 1024
@@ -35,7 +38,6 @@ export const ATLAS_RECT = {
   fiveA: [512, 256, 1024, 384],
   /** 高空飞翔底座彩绘环带（蓝天白云绿丘，左右无缝）。 */
   skyBand: [1024, 256, 1536, 384],
-  canyon: [1536, 256, 2048, 384],
   bank1849: [0, 384, 512, 512],
   hongtianlei: [512, 384, 1024, 512],
   journey: [1024, 384, 1536, 512],
@@ -121,7 +123,7 @@ interface Style {
   shade?: string
   font?: Font
   weight?: number
-  en?: string
+  /** 英文副字色（副字 = 招牌第 2 行原文）。 */
   enColor?: string
   /** 圆角半径（相对高）。 */
   round?: number
@@ -156,8 +158,9 @@ function solidText(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
   fitText(ctx, text, x, y, maxW, font, px, 'center')
 }
 
-/** 通用横牌：底板 + 框 + 主字（+ 英文副字）。 */
-function sign(ctx: CanvasRenderingContext2D, r: Rect, cn: string, st: Style): void {
+/** 通用横牌：底板 + 框 + 主字（+ 英文副字）。lines = 招牌原文行（第 1 行主字，第 2 行副字）。 */
+function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], st: Style): void {
+  const [cn, en] = lines
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -175,16 +178,16 @@ function sign(ctx: CanvasRenderingContext2D, r: Rect, cn: string, st: Style): vo
   }
   const fam = FONT[st.font ?? 'serif']
   const weight = st.weight ?? 800
-  const hasEn = Boolean(st.en)
+  const hasEn = Boolean(en)
   solidText(ctx, cn, x + w / 2, y + h * (hasEn ? 0.4 : 0.53), w - h * 0.5, px => `${weight} ${px}px ${fam}`, Math.round(h * (hasEn ? 0.46 : 0.62)), st.fg, st.shade)
-  if (st.en) {
+  if (en) {
     ctx.fillStyle = st.enColor ?? st.accent ?? st.fg
     ctx.textBaseline = 'middle'
     const px = Math.round(h * 0.17)
     ctx.font = `700 ${px}px ${SANS}`
-    const tw = ctx.measureText(st.en).width
-    if (tw > w - h * 0.4) fitText(ctx, st.en, x + w / 2, y + h * 0.78, w - h * 0.4, p => `700 ${p}px ${SANS}`, px, 'center')
-    else spacedText(ctx, st.en, x + w / 2, y + h * 0.78, Math.min(h * 0.04, (w - h * 0.4 - tw) / Math.max(1, st.en.length)), 'center')
+    const tw = ctx.measureText(en).width
+    if (tw > w - h * 0.4) fitText(ctx, en, x + w / 2, y + h * 0.78, w - h * 0.4, p => `700 ${p}px ${SANS}`, px, 'center')
+    else spacedText(ctx, en, x + w / 2, y + h * 0.78, Math.min(h * 0.04, (w - h * 0.4 - tw) / Math.max(1, en.length)), 'center')
   }
 }
 
@@ -271,7 +274,7 @@ function drawFlag(ctx: CanvasRenderingContext2D, r: Rect): void {
 }
 
 /** 云朵笑脸太阳徽标 Merryland（透明底）。 */
-function drawSunLogo(ctx: CanvasRenderingContext2D, r: Rect): void {
+function drawSunLogo(ctx: CanvasRenderingContext2D, r: Rect, logo: string): void {
   const [x, y, x1] = r
   const s = x1 - x
   const cx = x + s * 0.5
@@ -311,11 +314,12 @@ function drawSunLogo(ctx: CanvasRenderingContext2D, r: Rect): void {
   }
   ctx.fillStyle = '#ffffff'
   ctx.textBaseline = 'middle'
-  fitText(ctx, 'Merryland', cx, cy + s * 0.25, s * 0.56, px => `italic 800 ${px}px ${SANS}`, Math.round(s * 0.11), 'center')
+  fitText(ctx, logo, cx, cy + s * 0.25, s * 0.56, px => `italic 800 ${px}px ${SANS}`, Math.round(s * 0.11), 'center')
 }
 
-/** 正门白女儿墙：深蓝立体繁体字 + 英文 + 左侧云朵太阳徽标。 */
-function drawGate(ctx: CanvasRenderingContext2D, r: Rect): void {
+/** 正门白女儿墙：深蓝立体繁体字 + 英文 + 左侧云朵太阳徽标（lines = gate.title：繁体 / 英文 / 徽标字）。 */
+function drawGate(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[]): void {
+  const [title, en, logo] = lines
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -323,14 +327,14 @@ function drawGate(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.fillRect(x, y, w, h)
   ctx.fillStyle = 'rgba(0,0,0,0.06)'
   ctx.fillRect(x, y + h - 10, w, 10)
-  drawSunLogo(ctx, [x + 6, y + 10, x + 6 + 236, y + 246])
+  drawSunLogo(ctx, [x + 6, y + 10, x + 6 + 236, y + 246], logo)
   const tx = x + 236 + (w - 236) / 2
   const tw = w - 236 - 30
-  solidText(ctx, '桂林 樂滿地 主題樂園', tx, y + h * 0.4, tw, px => `900 ${px}px ${HEI_TC}`, 112, '#1d3f9a', '#0c1f55')
+  solidText(ctx, title, tx, y + h * 0.4, tw, px => `900 ${px}px ${HEI_TC}`, 112, '#1d3f9a', '#0c1f55')
   ctx.fillStyle = '#1d3f9a'
   ctx.textBaseline = 'middle'
   ctx.font = `800 34px ${SANS}`
-  spacedText(ctx, 'GUILIN MERRYLAND THEME PARK', tx, y + h * 0.8, 6, 'center')
+  spacedText(ctx, en, tx, y + h * 0.8, 6, 'center')
 }
 
 /** 云朵外形路径（顶部 6 个大圆瓣 + 底部 5 个小圆瓣 + 圆角主体）。 */
@@ -419,7 +423,9 @@ function smilingSun(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: nu
 }
 
 /** AAAAA 蓝云牌（透明底，吉祥物托举）：白边宝蓝云 + 左橙色笑脸太阳 + 宽字距粗金 AAAAA（深蓝描边）+ 高对比白 MERRYLAND。 */
-function drawAaaaa(ctx: CanvasRenderingContext2D, r: Rect): void {
+/** lines = gate.aaaaa：第 1 行逐字画金色矢量 A（非 A 字符退回实心字），第 2 行白字描边。 */
+function drawAaaaa(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[]): void {
+  const [grade, en] = lines
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -435,27 +441,32 @@ function drawAaaaa(ctx: CanvasRenderingContext2D, r: Rect): void {
   const x0 = x + w * 0.27 + gw / 2
   const top = y + h * 0.15
   const bottom = y + h * 0.64
-  for (let i = 0; i < 5; i++) {
+  const glyphs = [...grade]
+  glyphs.forEach((g, i) => {
     const cx = x0 + i * (gw + gap)
+    const gold = ctx.createLinearGradient(0, top, 0, bottom)
+    gold.addColorStop(0, '#fff27a')
+    gold.addColorStop(0.45, '#ffd21a')
+    gold.addColorStop(1, '#f2a810')
+    if (g !== 'A') {
+      solidText(ctx, g, cx, (top + bottom) / 2, gw, px => `900 ${px}px ${SANS}`, Math.round(bottom - top), '#ffd21a', '#0a1d58')
+      return
+    }
     glyphA(ctx, cx, top, bottom, gw)
     ctx.lineJoin = 'round'
     ctx.lineWidth = 9
     ctx.strokeStyle = '#0a1d58'
     ctx.stroke()
-    const gold = ctx.createLinearGradient(0, top, 0, bottom)
-    gold.addColorStop(0, '#fff27a')
-    gold.addColorStop(0.45, '#ffd21a')
-    gold.addColorStop(1, '#f2a810')
     ctx.fillStyle = gold
     ctx.fill('evenodd')
-  }
-  const mx = x0 + 2 * (gw + gap)
+  })
+  const mx = x0 + ((glyphs.length - 1) / 2) * (gw + gap)
   ctx.textBaseline = 'middle'
   ctx.font = `900 ${Math.round(h * 0.16)}px ${SANS}`
   ctx.lineJoin = 'round'
   ctx.lineWidth = 6
   ctx.strokeStyle = '#0a1d58'
-  const chars = [...'MERRYLAND']
+  const chars = [...en]
   const sp = 7
   const widths = chars.map(ch => ctx.measureText(ch).width)
   let cx = mx - (widths.reduce((a, b) => a + b, 0) + sp * (chars.length - 1)) / 2
@@ -469,7 +480,8 @@ function drawAaaaa(ctx: CanvasRenderingContext2D, r: Rect): void {
 }
 
 /** 红底白 P 圆徽（透明底）。 */
-function drawPBadge(ctx: CanvasRenderingContext2D, r: Rect): void {
+/** 吉祥物胸前圆徽：红底白圈 + 白字（原文「P」画矢量字形，其余退回实心字）。 */
+function drawPBadge(ctx: CanvasRenderingContext2D, r: Rect, mark: string): void {
   const [x, y, x1] = r
   const s = x1 - x
   const cx = x + s / 2
@@ -482,8 +494,12 @@ function drawPBadge(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.beginPath()
   ctx.arc(cx, cy, s * 0.4, 0, Math.PI * 2)
   ctx.fill()
-  // 矢量 P：竖杆 + 碗（evenodd 挖孔）
   ctx.fillStyle = '#ffffff'
+  if (mark !== 'P') {
+    solidText(ctx, mark, cx, cy, s * 0.6, px => `900 ${px}px ${SANS}`, Math.round(s * 0.5), '#ffffff')
+    return
+  }
+  // 矢量 P：竖杆 + 碗（evenodd 挖孔）
   ctx.beginPath()
   ctx.rect(cx - s * 0.17, cy - s * 0.26, s * 0.12, s * 0.52)
   ctx.fill()
@@ -546,7 +562,8 @@ function drawSkyBand(ctx: CanvasRenderingContext2D, r: Rect): void {
 }
 
 /** 5A级旅游景区红牌：金双框 + 粗黑体高对比奶白字（深红描边），远看锐利。 */
-function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect): void {
+/** 红底金框匾：原文开头的数字字母段（「5A」）金字，其余白字。 */
+function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -564,8 +581,8 @@ function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.lineJoin = 'round'
   const font = (px: number) => `900 ${px}px ${SANS}`
   ctx.font = font(78)
-  const lead = '5A'
-  const rest = '级旅游景区'
+  const lead = /^[0-9A-Za-z]*/.exec(text)?.[0] ?? ''
+  const rest = text.slice(lead.length)
   let wl = ctx.measureText(lead).width
   let wr = ctx.measureText(rest).width
   const maxW = w - 56
@@ -590,7 +607,7 @@ function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect): void {
 }
 
 /** 神马影院竖匾：蓝底金字红龙框。 */
-function drawShenma(ctx: CanvasRenderingContext2D, r: Rect): void {
+function drawShenma(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -611,15 +628,15 @@ function drawShenma(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.strokeStyle = '#e2b14e'
   ctx.lineWidth = 3
   ctx.strokeRect(x + 22, y + 22, w - 44, h - 44)
-  const chars = [...'神马影院']
+  const chars = [...text]
   ctx.textBaseline = 'middle'
   chars.forEach((ch, i) => {
-    solidText(ctx, ch, x + w / 2, y + 40 + i * ((h - 80) / 3.2) + 20, w - 50, px => `800 ${px}px ${KAI}`, Math.round(w * 0.55), '#f4d27a', '#6a4a10')
+    solidText(ctx, ch, x + w / 2, y + 40 + i * ((h - 80) / (chars.length - 0.8)) + 20, w - 50, px => `800 ${px}px ${KAI}`, Math.round(w * 0.55), '#f4d27a', '#6a4a10')
   })
 }
 
 /** 禁止攀爬警示牌：白底红圈斜杠 + 红字。 */
-function drawNoClimb(ctx: CanvasRenderingContext2D, r: Rect): void {
+function drawNoClimb(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
@@ -655,7 +672,7 @@ function drawNoClimb(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.moveTo(cx - h * 0.21, cy - h * 0.21)
   ctx.lineTo(cx + h * 0.21, cy + h * 0.21)
   ctx.stroke()
-  solidText(ctx, '禁止攀爬', x + h + (w - h) / 2 - 4, cy, w - h - 20, px => `900 ${px}px ${SANS}`, Math.round(h * 0.34), '#d0262a')
+  solidText(ctx, text, x + h + (w - h) / 2 - 4, cy, w - h - 20, px => `900 ${px}px ${SANS}`, Math.round(h * 0.34), '#d0262a')
 }
 
 /** 返程站牌（保留 v1 版式，按 512×256 相对排布）。 */
@@ -702,7 +719,8 @@ function woodSign(ctx: CanvasRenderingContext2D, r: Rect, text: string, fg: stri
   solidText(ctx, text, x + w / 2, y + h * 0.53, w - h * 0.4, px => `800 ${px}px ${FONT[font]}`, Math.round(h * 0.52), fg, 'rgba(0,0,0,0.45)')
 }
 
-function drawAll(ctx: CanvasRenderingContext2D): void {
+/** 画整张图集。招牌字一律取自 T（片区卡 spec.signs 原文，见 atlas/signs.ts），本函数只定版式与配色。 */
+function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
   ctx.clearRect(0, 0, PARK_ATLAS_W, PARK_ATLAS_H)
   const R = ATLAS_RECT
   const clip = (r: Rect, f: () => void) => {
@@ -713,72 +731,72 @@ function drawAll(ctx: CanvasRenderingContext2D): void {
     f()
     ctx.restore()
   }
-  const put = (key: AtlasKey, cn: string, st: Style) => clip(R[key], () => sign(ctx, R[key], cn, st))
+  const put = (key: AtlasSignCell, st: Style) => clip(R[key], () => sign(ctx, R[key], T[key], st))
+  const wood = (key: AtlasSignCell, fg: string, bg?: string, font?: Font) => clip(R[key], () => woodSign(ctx, R[key], T[key][0], fg, bg, font))
 
   // 正门 A 票口
-  clip(R.gate, () => drawGate(ctx, R.gate))
-  clip(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa))
-  clip(R.pBadge, () => drawPBadge(ctx, R.pBadge))
-  clip(R.fiveA, () => drawFiveA(ctx, R.fiveA))
+  clip(R.gate, () => drawGate(ctx, R.gate, T.gate))
+  clip(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa, T.aaaaa))
+  clip(R.pBadge, () => drawPBadge(ctx, R.pBadge, T.pBadge[0]))
+  clip(R.fiveA, () => drawFiveA(ctx, R.fiveA, T.fiveA[0]))
   clip(R.skyBand, () => drawSkyBand(ctx, R.skyBand))
-  put('tickets', '售票处', { bg: '#1d3f9a', fg: '#ffffff', accent: '#ffffff', font: 'sans' })
+  put('tickets', { bg: '#1d3f9a', fg: '#ffffff', accent: '#ffffff', font: 'sans' })
   clip(R.returnSign, () => drawReturn(ctx, R.returnSign))
 
   // 欢乐中国城
-  put('china', '歡樂中國城', { bg: '#14514a', fg: '#f4d27a', accent: '#e2b14e', shade: '#5a4210', font: 'kai', round: 0.03 })
-  clip(R.shenma, () => drawShenma(ctx, R.shenma))
-  put('carousel', '旋转木马', { bg: '#6d1f4f', fg: '#ffe7a8', accent: '#3fb7a0' })
-  put('swing', '疯狂秋千', { bg: '#1e4f9a', fg: '#ffffff', accent: '#e8f0ff' })
-  put('spin', '极限旋转', { bg: '#1b1b1b', fg: '#ffd21f', accent: '#ffd21f', font: 'sans' })
-  put('shop', '雅趣精舍', { bg: '#3b2a20', fg: '#f2d48c', accent: '#c49a4a', font: 'kai' })
-  put('folk', '民俗广场', { bg: '#7a4a2a', fg: '#f6e3b4', accent: '#e0b060', font: 'kai' })
+  put('china', { bg: '#14514a', fg: '#f4d27a', accent: '#e2b14e', shade: '#5a4210', font: 'kai', round: 0.03 })
+  clip(R.shenma, () => drawShenma(ctx, R.shenma, T.shenma[0]))
+  put('carousel', { bg: '#6d1f4f', fg: '#ffe7a8', accent: '#3fb7a0' })
+  put('swing', { bg: '#1e4f9a', fg: '#ffffff', accent: '#e8f0ff' })
+  put('spin', { bg: '#1b1b1b', fg: '#ffd21f', accent: '#ffd21f', font: 'sans' })
+  put('shop', { bg: '#3b2a20', fg: '#f2d48c', accent: '#c49a4a', font: 'kai' })
+  put('folk', { bg: '#7a4a2a', fg: '#f6e3b4', accent: '#e0b060', font: 'kai' })
 
   // 美国西部
-  put('canyon', '大峡谷急流泛舟', { bg: '#7a3b22', fg: '#fbe6bf', accent: '#e7a956' })
-  clip(R.canyonBridge, () => woodSign(ctx, R.canyonBridge, '峡谷桥', '#f7e2b6', '#4a2c1a'))
-  clip(R.noClimb, () => drawNoClimb(ctx, R.noClimb))
-  clip(R.bank1849, () => woodSign(ctx, R.bank1849, 'STAGE COACH & BANK 1849', '#f7e2b6', '#5a3420', 'serif'))
-  put('hongtianlei', '轰天雷', { bg: '#4a2a5e', fg: '#ffe14a', accent: '#c27adf', shade: '#2a1030' })
-  put('journey', '梦幻旅程', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', en: 'MAGICAL JOURNEY', enColor: '#1d3f9a', shade: '#e0a000' })
-  clip(R.magicCastle, () => woodSign(ctx, R.magicCastle, '魔术城堡', '#fbe6bf', '#4a2c1a'))
-  put('qJourney', '梦幻旅程', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', shade: '#e0a000' })
+  wood('canyonBridge', '#f7e2b6', '#4a2c1a')
+  clip(R.noClimb, () => drawNoClimb(ctx, R.noClimb, T.noClimb[0]))
+  wood('bank1849', '#f7e2b6', '#5a3420', 'serif')
+  put('hongtianlei', { bg: '#4a2a5e', fg: '#ffe14a', accent: '#c27adf', shade: '#2a1030' })
+  put('journey', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', enColor: '#1d3f9a', shade: '#e0a000' })
+  wood('magicCastle', '#fbe6bf', '#4a2c1a')
+  put('qJourney', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', shade: '#e0a000' })
 
   // 梦幻世界
-  put('flying', '高空飞翔', { bg: '#e2551f', fg: '#ffffff', accent: '#ffe0b0' })
-  put('dreamCastle', '梦幻城堡', { bg: '#b07ad6', fg: '#fff6c8', accent: '#ffe27a' })
-  put('scream', '惊声尖叫', { bg: '#4a2a3a', fg: '#f2cf6a', accent: '#c49a4a' })
-  put('pixels', 'PIXELS STATION', { bg: '#ffffff', fg: '#d0262a', accent: '#d0262a', font: 'sans', weight: 900, shade: '#7a1010' })
-  put('waterWorld', '梦幻水世界', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', en: 'FANTASY WATER WORLD', enColor: '#ffe27a', shade: '#0c3a80' })
-  put('qWater', '梦幻水世界', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', shade: '#0c3a80' })
-  put('factory', 'MAGIC FACTORY', { bg: '#0f7c86', fg: '#ffd23a', accent: '#ffd23a', font: 'sans', weight: 900, shade: '#7a5a00' })
-  put('theatre', '欢乐剧场', { bg: '#8a1f3a', fg: '#ffe7a8', accent: '#f2cf6a' })
+  put('flying', { bg: '#e2551f', fg: '#ffffff', accent: '#ffe0b0' })
+  put('dreamCastle', { bg: '#b07ad6', fg: '#fff6c8', accent: '#ffe27a' })
+  put('scream', { bg: '#4a2a3a', fg: '#f2cf6a', accent: '#c49a4a' })
+  put('pixels', { bg: '#ffffff', fg: '#d0262a', accent: '#d0262a', font: 'sans', weight: 900, shade: '#7a1010' })
+  put('waterWorld', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', enColor: '#ffe27a', shade: '#0c3a80' })
+  put('qWater', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', shade: '#0c3a80' })
+  put('factory', { bg: '#0f7c86', fg: '#ffd23a', accent: '#ffd23a', font: 'sans', weight: 900, shade: '#7a5a00' })
+  put('theatre', { bg: '#8a1f3a', fg: '#ffe7a8', accent: '#f2cf6a' })
 
   // 海盗村
-  put('pirateShip', '海盗船', { bg: '#efe6d2', fg: '#d0221e', accent: '#7a4a2a', shade: '#5a0e0c', font: 'sans', weight: 900 })
+  put('pirateShip', { bg: '#efe6d2', fg: '#d0221e', accent: '#7a4a2a', shade: '#5a0e0c', font: 'sans', weight: 900 })
   clip(R.jolly, () => drawJolly(ctx, R.jolly))
   clip(R.flag, () => drawFlag(ctx, R.flag))
-  put('storm', '惊涛骇浪', { bg: '#1446a0', fg: '#ffffff', accent: '#ffd21f' })
-  clip(R.harbor, () => woodSign(ctx, R.harbor, '港口餐厅', '#f7ecd6', '#4a2c1a'))
+  put('storm', { bg: '#1446a0', fg: '#ffffff', accent: '#ffd21f' })
+  wood('harbor', '#f7ecd6', '#4a2c1a')
 
   // 南太平洋
-  clip(R.bungee, () => woodSign(ctx, R.bungee, '蹦极跳', '#ffffff', '#c2451e', 'sans'))
-  clip(R.surf, () => woodSign(ctx, R.surf, '飞艇冲浪', '#fff1c8', '#5a3a1e'))
-  put('coaster', '破浪过山车', { bg: '#7a3a1e', fg: '#ffe0a0', accent: '#d0262a' })
-  put('laser', '镭射战船', { bg: '#1f4a3a', fg: '#ffe14a', accent: '#ffe14a' })
-  put('rainbow', '彩虹桥', { bg: '#f3ecdc', fg: '#8a3a22', accent: '#2f8f9a' })
+  wood('bungee', '#ffffff', '#c2451e', 'sans')
+  wood('surf', '#fff1c8', '#5a3a1e')
+  put('coaster', { bg: '#7a3a1e', fg: '#ffe0a0', accent: '#d0262a' })
+  put('laser', { bg: '#1f4a3a', fg: '#ffe14a', accent: '#ffe14a' })
+  put('rainbow', { bg: '#f3ecdc', fg: '#8a3a22', accent: '#2f8f9a' })
 
   // 欧洲区
-  put('marco', '马可波罗广场', { bg: '#2b2f6e', fg: '#ffe7a8', accent: '#f2cf6a' })
-  put('nineArch', '九孔桥', { bg: '#f3f1ea', fg: '#3a2a20', accent: '#5a4030', font: 'kai' })
-  put('venice', '威尼斯商店', { bg: '#f08a8a', fg: '#ffffff', accent: '#ffffff' })
-  put('panda', '熊猫城堡', { bg: '#3a3a8a', fg: '#ffffff', accent: '#ffd23a' })
-  put('kart', 'D式漂移', { bg: '#111111', fg: '#ffffff', accent: '#e0262a', font: 'sans', weight: 900 })
+  put('marco', { bg: '#2b2f6e', fg: '#ffe7a8', accent: '#f2cf6a' })
+  put('nineArch', { bg: '#f3f1ea', fg: '#3a2a20', accent: '#5a4030', font: 'kai' })
+  put('venice', { bg: '#f08a8a', fg: '#ffffff', accent: '#ffffff' })
+  put('panda', { bg: '#3a3a8a', fg: '#ffffff', accent: '#ffd23a' })
+  put('kart', { bg: '#111111', fg: '#ffffff', accent: '#e0262a', font: 'sans', weight: 900 })
 
   // 曼佗罗园
-  put('windRain', '风雨侗桥', { bg: '#3a1f16', fg: '#f2cf6a', accent: '#c49a4a', font: 'kai' })
-  put('fuman', '福满云天', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai', shade: '#3a2a08' })
-  put('yuelao', '月老阁', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai' })
-  put('cruise', '游湖码头', { bg: '#5a1f16', fg: '#ffe7a8', accent: '#f2cf6a', font: 'kai' })
+  put('windRain', { bg: '#3a1f16', fg: '#f2cf6a', accent: '#c49a4a', font: 'kai' })
+  put('fuman', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai', shade: '#3a2a08' })
+  put('yuelao', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai' })
+  put('cruise', { bg: '#5a1f16', fg: '#ffe7a8', accent: '#f2cf6a', font: 'kai' })
 }
 
 /**
@@ -787,8 +805,9 @@ function drawAll(ctx: CanvasRenderingContext2D): void {
  */
 export function createParkAtlas(scale = 1): THREE.CanvasTexture {
   const s = Math.min(1, Math.max(0.25, scale))
+  const T = resolveAtlasSigns(PARK_SIGNS)
   return canvasTexture(Math.round(PARK_ATLAS_W * s), Math.round(PARK_ATLAS_H * s), ctx => {
     if (s !== 1) ctx.scale(s, s)
-    drawAll(ctx)
+    drawAll(ctx, T)
   })
 }

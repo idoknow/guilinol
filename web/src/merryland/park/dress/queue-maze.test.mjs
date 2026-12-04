@@ -1,12 +1,13 @@
 // IDOK-644 排队蛇形迷宫：每个非商店项目入口旁一座迷宫（≥ 3 道），不压园路 / 机位 / 别的占地 / 护栏，满额队位够、队首接上客闸、牌坊挂项目名。
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { MLD_SHOTS_ALL, MLD_SITES } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import { planFence } from './fence-plan.ts'
 import { QUEUE_SIGNS, legacyQueueId, mazeSign } from './queue-signs.ts'
+import { resolveAtlasSigns } from '../atlas/signs.ts'
+import { PARK_SIGNS } from '../atlas/land-signs.ts'
 import {
   ARCH_PATH_MAX_M, MAZE_MIN_LANES, MAZE_SLOT_M, hasMaze, inSite, inZone, mazeObstacles, pathEdgeDist, planQueueMazes,
   polyLength, segDist, segSegDist, withMazeQueues,
@@ -127,15 +128,15 @@ test('IDOK-644 迷宫：护栏不与迷宫栏相交；迷宫碰撞含栏 / 牌�
 
 test('IDOK-644 迷宫：牌坊只挂项目名（图集字 = AttractionSpec.name），不写自编文案', async () => {
   const { attractions } = await setup()
-  const atlas = readFileSync(new URL('../atlas.ts', import.meta.url), 'utf8')
+  // 图集字只从片区卡 spec.signs 取（atlas/signs.ts 绑定），按取字结果比对，不再扫 atlas.ts 源码
+  const atlas = resolveAtlasSigns(PARK_SIGNS)
   for (const a of attractions.filter(hasMaze)) {
     const s = QUEUE_SIGNS[a.id]
     assert.ok(s, `${a.id} 缺牌坊招牌`)
     assert.equal(s.text, a.name, `${a.id} 招牌字 ≠ 项目名`)
     assert.ok(mazeSign({ id: a.id, name: a.name }))
-    const drawn = new RegExp(`put\\('${s.key}', '${s.text}'|R\\.${s.key}, '${s.text}'|\\[\\.\\.\\.'${s.text}'\\]`).test(atlas)
-    assert.ok(drawn, `${a.id} 图集 ${s.key} 没画「${s.text}」`)
-    if (s.key === 'qJourney' || s.key === 'qWater') assert.ok(!new RegExp(`put\\('${s.key}'[^\\n]*en:`).test(atlas), `${s.key} 不该带英文副标`)
+    assert.equal(atlas[s.key]?.[0], s.text, `${a.id} 图集 ${s.key} 没画「${s.text}」`)
+    if (s.key === 'qJourney' || s.key === 'qWater') assert.equal(atlas[s.key].length, 1, `${s.key} 不该带英文副标`)
   }
   for (const s of Object.values(QUEUE_SIGNS)) assert.ok(!/桂林|GLOL/.test(s.text))
 })
