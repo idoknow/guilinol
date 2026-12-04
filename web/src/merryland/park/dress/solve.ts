@@ -8,9 +8,15 @@
  * 按闸机通道成组画主题排队栏（朱红柱金帽翠绿扶手），中国城设施排队栏由 lands/china/build.ts 画。
  * 每件都校验：不落水、不上桥面、不压路（距最近园路中心线 ≥ 半宽 + 件半径）、不进静态 / 附加障碍 / 保留区、件间净距达标；
  * 高件（灯 / 旗 / 气球摊）避开验收机位 1（南落客广场 → A 票口）视线走廊，不挡门楼匾。
+ *
+ * R4（IDOK-644 A 组）：西部 / 梦幻 / 海盗村 / 南太平洋 / 欧洲 / 曼佗罗六区按 DRESS_RULES_R4 逐区再走一遍。
+ * 主题取自各区片区卡 dressing 覆盖与补齐节拍注记（如西部「拴马栏 · 木桶 · 油灯柱」），件只画图形、不写字。
+ * R4 遍排在 R3 规则件与气球摊之后、每区独立种子：gate / china 的件位与取数序列逐位不变（老板已验收的样板区不动）。
+ * R4 另加四条约束：主题按路心 zoneAt 分区定（路网边 land 标签与分区不总一致）；离迷宫栏 ≥ QUEUE_GAP_M（不进队道、不堵入口拱）；
+ * 离片区自带同类道具 ≥ twinGapM（不成对重复）；只落在簇可达圈或已有散件组的格子里（随现有组合批，不新开 DC）。
  */
 import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SHOTS_SAMPLE, returnDoorPoint, type MldObstacle } from '../../contract.ts'
-import { deckAt, insideObstacle, isWater } from '../../collision.ts'
+import { deckAt, insideObstacle, isWater, zoneAt } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import type { DressingItem, DressingKind, DressingRule, LandId, PathEdge, PathQuery } from '../core/types.ts'
 import { inGateSight } from '../lands/gate/spec.ts'
@@ -37,8 +43,13 @@ export const DRESS_ANCHORS: readonly DressAnchor[] = [
   { id: 'chinaGate', land: 'china', x: CG.x - 12, z: CG.z, r: DRESS_RADIUS_M },
 ]
 
-/** R3 路边带覆盖的片区（R4 逐区追加）。 */
-export const DRESS_LANDS: readonly LandId[] = ['gate', 'china']
+/** R3 样板区：DRESS_RULES + 气球摊，输出逐位冻结。 */
+export const DRESS_LANDS_R3: readonly LandId[] = ['gate', 'china']
+/** R4 六区：DRESS_RULES_R4 逐区规则，排在 R3 之后求解。 */
+export const DRESS_LANDS_R4 = ['west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo'] as const satisfies readonly LandId[]
+export type DressLandR4 = (typeof DRESS_LANDS_R4)[number]
+/** 路边带覆盖的片区（R3 + R4 = 全园八区）。 */
+export const DRESS_LANDS: readonly LandId[] = [...DRESS_LANDS_R3, ...DRESS_LANDS_R4]
 
 /**
  * 下车点天际线视锥（R1b-5 宿主问题 8：旧 AABB 仍朝 R3 机位 1 (152, 254.7) 西望，落客点已移到 (136, 266)）：
@@ -101,6 +112,139 @@ export const DRESS_RADIUS: Readonly<Partial<Record<DressingKind, number>>> = {
 export const RAILING_LEN_M = 3.6
 
 const TALL = new Set<DressingKind>(['lamp', 'flag', 'balloon-stall'])
+
+// ── R4 六区规则 ─────────────────────────────────────────────────────────
+
+/** R4 规则：同 DressingRule，另带本区变体与件半径（落位净空 / 碰撞圆）。 */
+export interface DressRuleR4 extends DressingRule {
+  readonly variant: string
+  readonly radiusM: number
+  /** 片区自带同类道具的碰撞标签（等于或以 `-标签` 结尾），twinGapM 内不落（缺省 6 m）。 */
+  readonly twins?: readonly string[]
+  readonly twinGapM?: number
+  /**
+   * 只落簇可达圈内（不进网格散件组）：簇的远圈只收 size ≥ 4 m 的件，网格散件组的远圈却收全部中圈级件（size ≥ 1.2 m）
+   * 进全园远圈总表（一整块画，视锥剔不掉）。茅草伞伞面 ≈ 3 m，必须随簇走，远圈才剔得掉。
+   */
+  readonly clusterOnly?: boolean
+}
+
+/** R4 件离迷宫栏（碰撞 label = queue）的最小净距：大于队道半宽（0.6 m）与入口拱半宽（1.6 m）减件半径。 */
+export const QUEUE_GAP_M = 1.4
+
+/** 西部拴马栏沿路长（railing/hitch：沿路摆，碰撞为薄盒）。 */
+export const HITCH_LEN_M = 2.8
+
+const EDGES_ALL = ['main', 'secondary', 'plaza'] as const
+const EDGES_WIDE = ['main', 'plaza'] as const
+
+/** 单条 R4 规则：缺省交替侧、近圈件、有碰撞；灯类另由调用方标 nearOnly: false。 */
+function r4(
+  kind: DressingKind,
+  variant: string,
+  radiusM: number,
+  spacingM: number,
+  offsetM: number,
+  clearM: number,
+  priority: number,
+  more: Partial<DressRuleR4> = {},
+): DressRuleR4 {
+  return { kind, variant, radiusM, side: 'alternate', spacingM, jitterM: Math.min(2, spacingM * 0.1), offsetM, edgeKinds: EDGES_ALL, clearM, nearOnly: true, priority, solid: true, ...more }
+}
+/** 高灯 / 火把：中圈可见；离旧园路灯与片区自带灯柱 / 火把 ≥ 7 m。 */
+const LIT = { nearOnly: false, twins: ['lamp', 'torch', 'lantern-post'], twinGapM: 7 } as const
+const WIDE = { edgeKinds: EDGES_WIDE, minWidthM: 4 } as const
+const twin = (...twins: string[]) => ({ twins })
+
+/**
+ * R4 六区路边带规则。主题来源（片区卡 dressing 覆盖 / 补齐节拍注记）：
+ * - west「拴马栏 · 木桶 · 油灯柱」+ 木条椅 / 三角旗；
+ * - dream「糖果柱灯 · 棒棒糖树 · 蘑菇凳」+ 三角旗；
+ * - pirate「木桶 · 系缆桩 · 火把柱」+ 木条椅 / 三角旗；
+ * - pacific「tiki 火把 · 冲浪板 · 茅草伞」+ 木条椅；
+ * - europe「煤气灯 · 花箱 · 圆锥柏」+ 木条椅；
+ * - mantuoluo「石灯笼 · 美人靠 · 红挂灯」。
+ * 主路目标每 100 m ≥ 12 件（单测 lands-r4），间距按片区道具密度与路宽调过。
+ */
+export const DRESS_RULES_R4: Readonly<Record<DressLandR4, readonly DressRuleR4[]>> = {
+  west: [
+    r4('lamp', 'oil', 0.22, 14, 0.6, 2.6, 1, LIT),
+    r4('railing', 'hitch', 0.2, 17, 0.6, 3.4, 2, { ...WIDE, ...twin('hitch') }),
+    r4('planter', 'barrel', 0.72, 16, 0.8, 2.6, 3, twin('barrels')),
+    r4('flag', 'pennant', 0.16, 18, 0.45, 2.2, 4, { ...WIDE, nearOnly: false, ...twin('flag') }),
+    r4('bench', 'wood', 0.9, 23, 0.55, 2.4, 5, twin('bench')),
+    r4('bin', 'barrel', 0.32, 29, 0.4, 1.4, 6),
+  ],
+  dream: [
+    r4('lamp', 'stripe', 0.22, 13, 0.6, 2.6, 1, LIT),
+    r4('planter', 'lollipop', 0.55, 14, 0.8, 2.6, 2, twin('lollipop')),
+    r4('flag', 'pennant', 0.16, 16, 0.45, 2.2, 3, { ...WIDE, nearOnly: false, ...twin('flag') }),
+    r4('bench', 'mushroom', 0.8, 19, 0.6, 2.4, 4, twin('bench')),
+    r4('bin', 'dream', 0.32, 27, 0.4, 1.4, 5),
+  ],
+  pirate: [
+    r4('lamp', 'torch', 0.22, 12, 0.6, 2.6, 1, LIT),
+    r4('planter', 'barrel', 0.72, 13, 0.8, 2.6, 2, twin('barrels')),
+    r4('bollard', 'mooring', 0.3, 10, 0.35, 1.6, 3, twin('bollard')),
+    r4('flag', 'pennant', 0.16, 18, 0.45, 2.2, 4, { ...WIDE, nearOnly: false, ...twin('flag') }),
+    r4('bench', 'wood', 0.9, 23, 0.55, 2.4, 5, twin('bench')),
+    r4('bin', 'barrel', 0.32, 29, 0.4, 1.4, 6),
+  ],
+  pacific: [
+    r4('lamp', 'tiki', 0.2, 12, 0.6, 2.6, 1, LIT),
+    r4('signpost', 'surfboard', 0.5, 15, 0.6, 2.2, 2, twin('surfboards')),
+    r4('parasol', 'thatch', 1.6, 24, 0.9, 4.2, 3, { ...WIDE, ...twin('parasol'), clusterOnly: true }),
+    r4('bench', 'wood', 0.9, 21, 0.55, 2.4, 4, twin('bench')),
+    r4('bin', 'bamboo', 0.32, 27, 0.4, 1.4, 5),
+  ],
+  europe: [
+    r4('lamp', 'gas', 0.2, 12, 0.6, 2.6, 1, LIT),
+    r4('planter', 'stone', 0.8, 11, 0.6, 2.4, 2, twin('planter')),
+    r4('planter', 'cypress', 0.4, 13, 0.7, 2.2, 3, { ...twin('cypress'), twinGapM: 4 }),
+    r4('bench', 'wood', 0.9, 19, 0.55, 2.4, 4, twin('bench')),
+    r4('bin', 'iron', 0.32, 25, 0.4, 1.4, 5),
+  ],
+  mantuoluo: [
+    r4('lamp', 'palace', 0.22, 14, 0.7, 2.6, 1, LIT),
+    r4('lamp', 'stone', 0.32, 12, 0.7, 2.4, 2, twin('stone-lantern')),
+    r4('bench', 'meirenkao', 0.9, 19, 0.6, 2.4, 3, twin('meirenkao', 'bench')),
+    r4('bin', 'china', 0.32, 27, 0.4, 1.4, 4),
+  ],
+}
+
+/**
+ * 补齐节拍注记词 → 路边带件（`kind/variant`）。词原样取自各区 spec 里 fillRoadBeats 的注记（不造新词）：
+ * 注记写了什么，路边就得摆什么（单测 lands-r4 逐条核「补齐节拍 12 m 内有注记里的实物」）。
+ */
+export const DRESS_THEME_R4: Readonly<Record<DressLandR4, Readonly<Record<string, string>>>> = {
+  west: { 拴马栏: 'railing/hitch', 木桶: 'planter/barrel', 油灯柱: 'lamp/oil' },
+  dream: { 糖果柱灯: 'lamp/stripe', 棒棒糖树: 'planter/lollipop', 蘑菇凳: 'bench/mushroom' },
+  pirate: { 木桶: 'planter/barrel', 系缆桩: 'bollard/mooring', 火把柱: 'lamp/torch' },
+  pacific: { 'tiki 火把': 'lamp/tiki', 冲浪板: 'signpost/surfboard', 茅草伞: 'parasol/thatch' },
+  europe: { 煤气灯: 'lamp/gas', 花箱: 'planter/stone', 圆锥柏: 'planter/cypress' },
+  mantuoluo: { 石灯笼: 'lamp/stone', 美人靠: 'bench/meirenkao', 红挂灯: 'lamp/palace' },
+}
+
+/** R4 变体件半径（`kind/variant` → m），dressingObstacles 用；未列的回落 DRESS_RADIUS。 */
+const R4_RADIUS: ReadonlyMap<string, number> = new Map(
+  Object.values(DRESS_RULES_R4).flatMap(rules => rules.map(r => [`${r.kind}/${r.variant}`, r.radiusM] as const)),
+)
+/** R4 里不算高件的灯（石灯笼 ≈ 1.6 m）。 */
+const LOW_LAMPS = new Set(['stone'])
+const tallOf = (kind: DressingKind, variant: string) => TALL.has(kind) && !(kind === 'lamp' && LOW_LAMPS.has(variant))
+
+/** 件半径：R3 区按种类（DRESS_RADIUS，冻结）；R4 区按变体，未列回落按种类。 */
+export function dressRadius(it: Pick<DressingItem, 'kind' | 'variant' | 'land'>): number | undefined {
+  if (DRESS_LANDS_R3.includes(it.land)) return DRESS_RADIUS[it.kind]
+  return R4_RADIUS.get(`${it.kind}/${it.variant}`) ?? DRESS_RADIUS[it.kind]
+}
+
+/** R4 每区独立种子（FNV-1a(片区名) ^ 基种子）：一区改规则不扰动别区件位。 */
+function landSeed(base: number, land: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < land.length; i++) h = Math.imul(h ^ land.charCodeAt(i), 0x01000193)
+  return (h ^ base) >>> 0
+}
 
 /** 验收机位相机眼位 + 朝向（落点 + 吊臂后退）。R1b-5b：入园 30 秒样板 7 格（机位 10–16）一并让出近场。 */
 const SHOT_EYES = [...MLD_SHOTS_ALL, ...MLD_SHOTS_SAMPLE, ...MLD_SHOTS_LANDS, ...MLD_SHOTS_LANDS_6B].map(s => {
@@ -171,10 +315,11 @@ function sampleAt(e: PathEdge, s: number): Sample | null {
   return null
 }
 
-/** 该园路边是否归 R3 覆盖片区。 */
+/** 该园路边是否归路边带覆盖片区（八区；桥 / 渡 / 台阶不放）。 */
 export function dressEdge(e: PathEdge): boolean {
   return DRESS_LANDS.includes(e.land) && e.kind !== 'bridge' && e.kind !== 'ferry' && e.kind !== 'stairs'
 }
+const r3Edge = (e: PathEdge) => dressEdge(e) && DRESS_LANDS_R3.includes(e.land)
 
 interface Placed {
   readonly x: number
@@ -187,9 +332,36 @@ export interface DressSolveInput {
   readonly extra?: readonly MldObstacle[]
   readonly query?: PathQuery
   readonly seed?: number
+  /**
+   * R4 合批约束（dress/build.ts 由片区注册表给出；缺省不限 = 纯数据单测口径）。core/piece.ts 把离所有簇外缘 > 路由余量的部件
+   * 归进 cellM 网格散件组，一个新格子近圈就多 1 DC。R4 件只落在：簇可达圈内（circles：簇外接圆 + 路由余量），
+   * 或该格子里已有别的实体件（extra 中非树碰撞体落在可达圈外 = 那格已有散件组）—— 随现有组合批，不新开 DC。
+   */
+  readonly reach?: { readonly circles: readonly { readonly x: number; readonly z: number; readonly r: number }[]; readonly cellM: number }
 }
 
-/** 求解 R3 路边带（纯函数：同输入同输出）。 */
+/** 件身部件中心与件中心的最大偏差（拴马栏半长 / 木桶对）：可落判定按此留余量。 */
+const PART_SPREAD_M = 1.6
+
+/** R4 合批可落判定（见 DressSolveInput.reach）。 */
+function reachTest(input: DressSolveInput, extra: readonly MldObstacle[]): (x: number, z: number, clusterOnly: boolean) => boolean {
+  const reach = input.reach
+  if (!reach) return () => true
+  const { circles, cellM } = reach
+  const inCircles = (x: number, z: number, pad: number) => circles.some(c => Math.hypot(x - c.x, z - c.z) <= c.r + pad)
+  const key = (x: number, z: number) => `${Math.floor(x / cellM)}:${Math.floor(z / cellM)}`
+  const occupied = new Set<string>()
+  // 树走实例化、桥件走桥梁分块，都不进散件组
+  for (const o of extra) if (o.label !== 'tree' && !o.label.startsWith('bridge') && !inCircles(o.x, o.z, 2)) occupied.add(key(o.x, o.z))
+  return (x, z, clusterOnly) => {
+    if (inCircles(x, z, -PART_SPREAD_M)) return true
+    if (clusterOnly) return false
+    for (const dx of [-PART_SPREAD_M, PART_SPREAD_M]) for (const dz of [-PART_SPREAD_M, PART_SPREAD_M]) if (!occupied.has(key(x + dx, z + dz))) return false
+    return true
+  }
+}
+
+/** 求解路边带（纯函数：同输入同输出）。输出顺序：R3 规则件 → R3 气球摊 → R4 六区（DRESS_LANDS_R4 序）。 */
 export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
   const q = input.query ?? getPathQuery()
   const extra = input.extra ?? []
@@ -228,13 +400,24 @@ export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
     placed.push({ x: item.x, z: item.z, clear })
   }
 
-  // 1) 规则件：按优先级沿边布点（边序 = 图序，确定性）。
-  const rules = [...DRESS_RULES].sort((a, b) => a.priority - b.priority)
-  const cand = edges.filter(dressEdge)
-  for (const rule of rules) {
-    const r = DRESS_RADIUS[rule.kind] ?? 0.3
-    const tall = TALL.has(rule.kind)
-    for (const e of cand) {
+  /**
+   * 一条规则沿一组边布点（边序 = 图序，确定性）。R3 与 R4 共用；每个采样点恰取一次 rand()（R3 取数序列与旧版逐位一致）。
+   * lane.phase：首点距喇叭口的间距比例（R3 = 0.5）；lane.flip：交替侧从右侧起；lane.fallback：交替侧落不下时试对侧（R4 湖滨路）；
+   * lane.zone：只在路心落点 zoneAt = 该区的采样点放件，件归该区（R4：路网边的 land 标签与分区不总一致，主题跟人站的分区走）。
+   * 拴马栏（railing）沿路摆：yaw 取路向，两端各验一次可落。
+   */
+  const lay = (
+    rule: DressingRule,
+    variant: (e: PathEdge) => string,
+    r: number,
+    tall: boolean,
+    list: readonly PathEdge[],
+    rand: () => number,
+    ok: (x: number, z: number, r: number, clear: number, tall: boolean) => boolean,
+    lane: { readonly phase: number; readonly flip: boolean; readonly fallback: boolean; readonly zone?: LandId } = { phase: 0.5, flip: false, fallback: false },
+  ) => {
+    const along = rule.kind === 'railing'
+    for (const e of list) {
       if (!rule.edgeKinds.includes(e.kind)) continue
       if (rule.minWidthM !== undefined && e.widthM < rule.minWidthM) continue
       const L = edgeLength(e)
@@ -243,24 +426,39 @@ export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
       const s1 = L - 3
       if (s1 <= s0) continue
       let n = 0
-      for (let s = s0 + rule.spacingM * 0.5; s <= s1; s += rule.spacingM, n++) {
-        const js = Math.min(s1, Math.max(s0, s + (rnd() - 0.5) * 2 * rule.jitterM))
+      for (let s = s0 + rule.spacingM * lane.phase; s <= s1; s += rule.spacingM, n++) {
+        const js = Math.min(s1, Math.max(s0, s + (rand() - 0.5) * 2 * rule.jitterM))
         const p = sampleAt(e, js)
         if (!p) continue
-        const sides = rule.side === 'both' ? [-1, 1] : rule.side === 'left' ? [-1] : rule.side === 'right' ? [1] : [n % 2 === 0 ? -1 : 1]
+        if (lane.zone !== undefined && zoneAt(p.x, p.z) !== lane.zone) continue
+        const alt = (n + (lane.flip ? 1 : 0)) % 2 === 0 ? -1 : 1
+        const sides = rule.side === 'both' ? [-1, 1] : rule.side === 'left' ? [-1] : rule.side === 'right' ? [1] : lane.fallback ? [alt, -alt] : [alt]
         for (const sd of sides) {
           // 左法线 (−dz, dx)
           const off = e.widthM / 2 + rule.offsetM + r
           const x = p.x - p.dz * off * sd
           const z = p.z + p.dx * off * sd
-          if (rule.kind === 'lamp' && oldLamps.some(o => Math.hypot(x - o.x, z - o.z) < OLD_LAMP_GAP_M)) continue
-          if (!free(x, z, r, rule.clearM, tall)) continue
-          // 长椅座面沿路（局部 +x 沿路、背朝路外）；其余件局部 +z 朝路。
-          const yaw = Math.atan2(p.x - x, p.z - z)
-          push({ kind: rule.kind, variant: variantOf(e.land, rule.kind), land: e.land, edge: e.id, x, z, yaw }, rule.clearM)
+          if (rule.kind === 'lamp' && tall && oldLamps.some(o => Math.hypot(x - o.x, z - o.z) < OLD_LAMP_GAP_M)) continue
+          if (along) {
+            const h = HITCH_LEN_M / 2
+            if (!ok(x - p.dx * h, z - p.dz * h, r, 0, tall) || !ok(x + p.dx * h, z + p.dz * h, r, 0, tall)) continue
+          }
+          if (!ok(x, z, r, rule.clearM, tall)) continue
+          // 栏杆局部 +z 沿路；长椅座面沿路（局部 +x 沿路、背朝路外）；其余件局部 +z 朝路。
+          const yaw = along ? Math.atan2(p.dx, p.dz) : Math.atan2(p.x - x, p.z - z)
+          push({ kind: rule.kind, variant: variant(e), land: lane.zone ?? e.land, edge: e.id, x, z, yaw }, rule.clearM)
+          // 交替侧 + 回退：一个采样点只落一件（对侧只是候补）。
+          if (rule.side === 'alternate') break
         }
       }
     }
+  }
+
+  // 1) R3 规则件：按优先级沿边布点。
+  const rules = [...DRESS_RULES].sort((a, b) => a.priority - b.priority)
+  const cand = edges.filter(r3Edge)
+  for (const rule of rules) {
+    lay(rule, e => variantOf(e.land, rule.kind), DRESS_RADIUS[rule.kind] ?? 0.3, TALL.has(rule.kind), cand, rnd, free)
   }
 
   // 2) 气球摊：下车点往票口方向 ~10 m 的路边、门内广场、中国城城门前各一，取第一个合法位（按到目标点距离排序，确定性）。
@@ -297,10 +495,39 @@ export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
     }
   }
 
+  // 3) R4 六区：逐区独立种子，规则按优先级。
+  //    另两条只约束 R4：离迷宫栏（label = queue）≥ QUEUE_GAP_M（不进队道、不堵入口拱）；同类件离片区自带道具 ≥ twinGapM（不成对重复）。
+  const queueObs = extra.filter(o => o.label === 'queue')
+  const inReach = reachTest(input, extra)
+  const twinOf = (rule: DressRuleR4) => {
+    const tags = rule.twins ?? []
+    return tags.length ? extra.filter(o => o.kind === 'circle' && tags.some(t => o.label === t || o.label.endsWith(`-${t}`))) : []
+  }
+  // 候选边 = 标签属 R4 六区的园路边；每区只取路心落在本区（zoneAt）的采样点。
+  const list = edges.filter(e => dressEdge(e) && (DRESS_LANDS_R4 as readonly LandId[]).includes(e.land))
+  for (const land of DRESS_LANDS_R4) {
+    const rand = rng(landSeed(input.seed ?? 0x6d1d0644, land))
+    const landRules = [...DRESS_RULES_R4[land]].sort((a, b) => a.priority - b.priority)
+    for (const rule of landRules) {
+      const twins = twinOf(rule)
+      const gap = rule.twinGapM ?? 6
+      const ok = (x: number, z: number, r: number, c: number, tall: boolean): boolean => {
+        if (!inReach(x, z, rule.clusterOnly === true)) return false
+        if (queueObs.length && insideObstacle(x, z, r + QUEUE_GAP_M, queueObs)) return false
+        for (const t of twins) if (t.kind === 'circle' && Math.hypot(x - t.x, z - t.z) < gap) return false
+        return free(x, z, r, c, tall)
+      }
+      // 各规则首点按黄金比错相、起始侧按优先级奇偶交替：灯与后续件不在同一侧同一点上撞位，短边也能采到点。
+      const phase = (0.5 + 0.618 * (rule.priority - 1)) % 1
+      const lane = { phase, flip: rule.priority % 2 === 0, fallback: true, zone: land }
+      lay(rule, () => rule.variant, rule.radiusM, tallOf(rule.kind, rule.variant), list, rand, ok, lane)
+    }
+  }
+
   return out
 }
 
-/** 求解结果的碰撞体（灯 / 旗 / 花坛 / 长椅 / 垃圾桶 / 气球摊 = 圆；栏杆 = 薄盒）。 */
+/** 求解结果的碰撞体（灯 / 旗 / 花坛 / 长椅 / 垃圾桶 / 气球摊 / R4 变体件 = 圆；栏杆 / 拴马栏 = 薄盒）。 */
 export function dressingObstacles(items: readonly DressingItem[]): MldObstacle[] {
   const out: MldObstacle[] = []
   for (const it of items) {
@@ -308,10 +535,12 @@ export function dressingObstacles(items: readonly DressingItem[]): MldObstacle[]
       // 局部 +z 沿栏走向：世界方向 (sin yaw, cos yaw)；box.rot 与 wallBox 同约定 atan2(−dz, dx)。
       const dx = Math.sin(it.yaw)
       const dz = Math.cos(it.yaw)
-      out.push({ kind: 'box', x: it.x, z: it.z, hw: RAILING_LEN_M / 2, hd: 0.07, rot: Math.atan2(-dz, dx), label: `dress-${it.kind}` })
+      const hitch = it.variant === 'hitch'
+      const len = hitch ? HITCH_LEN_M : RAILING_LEN_M
+      out.push({ kind: 'box', x: it.x, z: it.z, hw: len / 2, hd: hitch ? 0.12 : 0.07, rot: Math.atan2(-dz, dx), label: `dress-${it.kind}` })
       continue
     }
-    const r = DRESS_RADIUS[it.kind]
+    const r = dressRadius(it)
     if (r === undefined) continue
     out.push({ kind: 'circle', x: it.x, z: it.z, r, label: `dress-${it.kind}` })
   }
