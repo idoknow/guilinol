@@ -42,6 +42,7 @@ import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
 import {findStairwellHazard, isUnsafeStairwellSpot, sanitizeResumeSpot, shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
+import {isNight as isOfficerNight} from './achievements/catalog'
 import {walkConfig} from './walk/config'
 import {atmo, env, evaluate, setFogMetrics} from './look/time'
 import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
@@ -1244,6 +1245,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const walkerFootPos = () => (walker?.active ? (walker.footPosition ?? walker.position) : null)
   const dutyEntryShortcut = shouldEnableDutyEntryShortcut({ search: location.search })
   trafficDuty = createTrafficDuty({
+    requestSlot: lost => mpEnabled() ? (walker?.net?.dutySlot.claim(lost) ?? Promise.resolve('联机尚未就绪')) : undefined,
+    releaseSlot: () => walker?.net?.dutySlot.leave(),
+    cooldownSec: () => walker?.net?.dutySlot.remaining() ?? 0,
     getPlayerPos: walkerFootPos,
     getPlayerYaw: () => walker?.yaw ?? 0,
     getPlayerObject: () => walker?.figure ?? null,
@@ -1830,6 +1834,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     updateAtmosphere(now,elapsed)
     const stepDt = Math.min(0.1, elapsed/1000)
+    if (dutyOfficers.officers.jiefang.group.visible && isOfficerNight(clock.hour)) {
+      for (const officer of Object.values(dutyOfficers.officers)) officer.group.visible = false
+      trafficDuty?.sunset()
+    }
     // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
     const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
     achievements.tick({

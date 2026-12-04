@@ -2070,6 +2070,18 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(abandonSnap.pendingEarningsYuan, 0)
     assert.equal(abandonSnap.settledEarningsYuan, 0)
     assert.equal(getState().money, 222, 'abandonDuty without officer check-in must not credit wallet')
+    actors = [mkScooter(2.9, {violation:'illegal_mod'})]
+    assert.equal(duty.startOfficerBriefing('briefing_repeat'), true)
+    assert.equal(duty.skipStory(), true)
+    assert.equal((await duty.interceptViolator()).ok, true)
+    assert.equal(duty.getSnapshot().pendingEarningsYuan, 10)
+    duty.sunset()
+    duty.abandonDuty()
+    duty.sunset()
+    assert.equal(getState().money, 232)
+    assert.equal(duty.getSnapshot().settledEarningsYuan, 10)
+    assert.equal(duty.startOfficerBriefing(), false)
+    assert.equal(duty.getInteractCandidate(), null)
   } finally {
     duty.dispose()
     setLeaderboardStorageForTest(null)
@@ -2100,7 +2112,7 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(issued.ok, true)
     assert.equal(issued.fineYuan, 70)
     assert.equal(realDuty.getSnapshot().pendingEarningsYuan, 7)
-    assert.equal(getState().money, 222, 'wallet stays 222 before real off_duty story settles')
+    assert.equal(getState().money, 232, 'wallet unchanged before real off_duty story settles')
 
     // [F] near officer opens real Hy1 off_duty story beat
     const offRes = await realDuty.interact()
@@ -2108,17 +2120,17 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(offRes.action, 'talk_officer')
     assert.equal(realDuty.isStoryOpen(), true)
     assert.equal(realDuty.getStorySnapshot().beatId, 'off_duty')
-    assert.equal(getState().money, 222, 'wallet stays 222 while real off_duty story is open')
+    assert.equal(getState().money, 232, 'wallet unchanged while real off_duty story is open')
 
-    // Completing real off_duty story triggers onSettled ONCE -> wallet 222 -> 229, pending -> 0
+    // Completing real off_duty story triggers onSettled ONCE.
     assert.equal(realDuty.skipStory(), true)
     assert.equal(realDuty.isStoryOpen(), false)
     assert.equal(realDuty.getSnapshot().phase, 'summary')
     assert.equal(realDuty.getSnapshot().pendingEarningsYuan, 0)
     assert.equal(realDuty.getSnapshot().settledEarningsYuan, 7)
-    assert.equal(getState().money, 229, 'real story.openOffDuty onSettled credits 10% commission (7) exactly once')
+    assert.equal(getState().money, 239, 'real story.openOffDuty onSettled credits 10% commission (7) exactly once')
     assert.equal(realDuty.completeOffDutySettlement().alreadySettled, true)
-    assert.equal(getState().money, 229)
+    assert.equal(getState().money, 239)
   } finally {
     realDuty.dispose()
     setLeaderboardStorageForTest(null)
