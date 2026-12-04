@@ -313,16 +313,19 @@ function lights(points: T.Vector3[], colors: T.Color[], size: number) {
 
 // ---------------------------------------------------------------- airliner
 
+/** Cabin window rows in airliner-local z (the cabin's seat row sits on one of them). */
+const WINDOW_PITCH = 0.95, WINDOW_Z0 = -0.125
+
 const LIVERY = {white: '#eef0ee', belly: '#d4d8d9', teal: '#248e92', engine: '#c9ced0', glass: '#2a3c48', dark: '#364046'}
 
 /** A ~40 m twin-engine airliner, nose toward -z, wheels at y = 0. Returns the body and its wheel group. */
-function airliner() {
+function airliner(cabinGap = false) {
   const g: T.BufferGeometry[] = []
   // Fuselage: a lathe along z (nose cone, cylinder, tapered tail).
   const profile: T.Vector2[] = []
   const shape = [[0, 0], [0.35, 0.03], [0.75, 0.09], [0.92, 0.16], [1, 0.24], [1, 0.72], [0.9, 0.84], [0.62, 0.95], [0.25, 1]]
   for (const [r, t] of shape) profile.push(new T.Vector2(r * 2.05 + 0.001, t * 38))
-  const body = new T.LatheGeometry(profile, 16).rotateX(-Math.PI / 2)
+  const body = new T.LatheGeometry(profile, 16).rotateX(Math.PI / 2)
   body.translate(0, 4.2, -19)
   g.push(paint(body, (x, y) => (y < 3.6 ? C(LIVERY.belly) : y > 4.25 && y < 4.75 && Math.abs(x) > 1.3 ? C(LIVERY.teal) : C(LIVERY.white))))
   // Wings with a little dihedral and sweep, winglets, horizontal stabiliser, fin.
@@ -349,15 +352,34 @@ function airliner() {
     intake.translate(side * 6, 2.3, -2.72)
     g.push(paint(intake, C(LIVERY.dark)))
     g.push(box(0.3, 1.0, 2.2, side * 6, 3.2, 0.2, LIVERY.engine))
-    // Cabin windows: a dark dash line along each side.
-    for (let z = -12; z <= 11; z += 0.95) g.push(box(0.06, 0.32, 0.24, side * 2.03, 4.75, z, LIVERY.glass))
   }
   const finShape = new T.Shape([new T.Vector2(12, 0), new T.Vector2(17.2, 7.5), new T.Vector2(19.2, 7.5), new T.Vector2(18.8, 0)])
   const finGeo = new T.ExtrudeGeometry(finShape, {depth: 0.35, bevelEnabled: false}).rotateY(-Math.PI / 2).translate(0.17, 5.6, 0)
   g.push(paint(finGeo, C(LIVERY.teal)))
   // Cockpit windows.
   for (const side of [-1, 1]) g.push(box(0.6, 0.35, 0.8, side * 0.65, 5.15, -16.6, LIVERY.glass, side * 0.35))
-  const plane = new T.Mesh(merged(g), new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.15}))
+  const skin = new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: 0.45, metalness: 0.15, side: T.DoubleSide})
+  // Cabin windows are real openings cut in the skin (rows at z = WINDOW_Z0 + k · WINDOW_PITCH), so a camera outside
+  // can look in at the passenger; a warm-lit lining behind them makes the row glow at dusk.
+  skin.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSkin;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkin = position;')
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSkin;')
+      .replace('void main() {', `void main() {
+  if (abs(vSkin.x) > 1.6 && abs(vSkin.x) < 2.2 && vSkin.z > -12.5 && vSkin.z < 11.5) {
+    float dz = mod(vSkin.z - ${WINDOW_Z0.toFixed(3)} + ${(WINDOW_PITCH / 2).toFixed(3)}, ${WINDOW_PITCH.toFixed(3)}) - ${(WINDOW_PITCH / 2).toFixed(3)};
+    float dy = vSkin.y - 4.72;
+    if (dz * dz / 0.0225 + dy * dy / 0.0784 < 1.0) discard;
+  }`)
+  }
+  const plane = new T.Mesh(merged(g), skin)
+  const lining: T.BufferGeometry[] = []
+  for (const [from, to] of cabinGap ? [[-12.5, -4.6], [4.6, 11.5]] : [[-12.5, 11.5]]) {
+    const tube = new T.CylinderGeometry(1.97, 1.97, to - from, 14, 1, true).rotateX(Math.PI / 2)
+    tube.translate(0, 4.3, (from + to) / 2)
+    lining.push(paint(tube, C('#e8c99a')))
+  }
+  const liningMesh = new T.Mesh(merged(lining), new T.MeshBasicMaterial({vertexColors: true, side: T.BackSide}))
   // Landing gear (separate so it can stay retracted in cruise).
   const gear: T.BufferGeometry[] = []
   const wheel = (x: number, z: number) => {
@@ -371,7 +393,7 @@ function airliner() {
   wheel(-2.6, 1.5); wheel(2.6, 1.5); wheel(0, -14)
   const gearMesh = new T.Mesh(merged(gear), plane.material)
   const root = new T.Group()
-  root.add(plane, gearMesh)
+  root.add(plane, gearMesh, liningMesh)
   // Nav and beacon lights.
   const nav = lights([new T.Vector3(-17.2, 3.9, 6.6), new T.Vector3(17.2, 3.9, 6.6), new T.Vector3(0, 6.4, 0), new T.Vector3(0, 13, 19)],
     [C('#ff4040'), C('#40ff70'), C('#ff3030'), C('#ffffff')], 1.2)
@@ -386,9 +408,10 @@ function cabin() {
   const g: T.BufferGeometry[] = []
   // Inner shell: floor, ceiling and the far wall as boxes; the near (left) wall is a row of window panels, so the
   // view out is open. Window centres sit between the fuselage's painted window dashes (rows at z = k · 0.95).
-  g.push(box(0.1, 2.6, 9, 1.9, 4.4, 0, '#ece9e2'))
-  g.push(box(3.9, 0.1, 9, 0, 6.15, 0, '#f4f2ec'))
-  g.push(box(0.1, 0.7, 9, -1.86, 3.4, 0, '#5d6a72'))
+  // Everything stays inside the hull (radius 2.05 about y = 4.2) or it pokes through the skin in outside shots.
+  g.push(box(0.1, 2.2, 9, 1.6, 4.3, 0, '#ece9e2'))
+  g.push(box(2.2, 0.1, 9, 0, 5.82, 0, '#f4f2ec'))
+  g.push(box(0.1, 0.65, 9, -1.7, 3.45, 0, '#5d6a72'))
   const windowShape = (r: number) => {
     const p = new T.Path()
     p.absarc(0, 0.22, r, 0, Math.PI, false)
@@ -396,22 +419,22 @@ function cabin() {
     return p
   }
   for (let k = -4; k <= 4; k++) {
-    const panel = new T.Shape([new T.Vector2(-0.475, -0.9), new T.Vector2(0.475, -0.9), new T.Vector2(0.475, 1.5), new T.Vector2(-0.475, 1.5)])
+    const panel = new T.Shape([new T.Vector2(-0.475, -0.9), new T.Vector2(0.475, -0.9), new T.Vector2(0.475, 0.62), new T.Vector2(-0.475, 0.62)])
     panel.holes.push(windowShape(0.17))
     const wall = new T.ExtrudeGeometry(panel, {depth: 0.08, bevelEnabled: false, curveSegments: 10})
-    wall.rotateY(Math.PI / 2).translate(-1.86, 4.65, k * 0.95)
+    wall.rotateY(Math.PI / 2).translate(-1.7, 4.65, k * 0.95)
     g.push(paint(wall, C('#f1efe9')))
     const ring = new T.Shape()
     ring.absarc(0, 0.22, 0.23, 0, Math.PI, false)
     ring.absarc(0, -0.08, 0.23, Math.PI, Math.PI * 2, false)
     ring.holes.push(windowShape(0.17))
-    const frame = new T.ExtrudeGeometry(ring, {depth: 0.05, bevelEnabled: false, curveSegments: 10}).rotateY(Math.PI / 2).translate(-1.8, 4.65, k * 0.95)
+    const frame = new T.ExtrudeGeometry(ring, {depth: 0.05, bevelEnabled: false, curveSegments: 10}).rotateY(Math.PI / 2).translate(-1.64, 4.65, k * 0.95)
     g.push(paint(frame, C('#d9d6ce')))
-    g.push(box(0.03, 0.1, 0.36, -1.76, 5.06, k * 0.95, '#c8c4ba'))
+    g.push(box(0.03, 0.1, 0.36, -1.58, 5.06, k * 0.95, '#c8c4ba'))
   }
   // Overhead bins and a ceiling light strip.
-  g.push(box(0.9, 0.55, 9, -1.25, 5.85, 0, '#f4f2ec'))
-  g.push(box(0.04, 0.05, 9, -0.78, 5.55, 0, '#ffe7b8'))
+  g.push(box(0.7, 0.4, 9, -1.0, 5.5, 0, '#f4f2ec'))
+  g.push(box(0.04, 0.05, 9, -0.6, 5.3, 0, '#ffe7b8'))
   // Two rows of seats: teal cloth, headrest covers.
   for (const z of [-0.85, 0.0, 0.85]) {
     for (const x of [-1.35, -0.85, -0.35]) {
@@ -419,9 +442,9 @@ function cabin() {
       g.push(box(0.46, 0.72, 0.12, x, 3.88, z + 0.32, '#2c6f74'))
       g.push(box(0.44, 0.18, 0.13, x, 4.3, z + 0.31, '#e9e4d8'))
     }
-    g.push(box(0.06, 0.08, 1.9, -1.6, 3.6, z, '#8a9397'))
+    g.push(box(0.06, 0.08, 1.9, -1.55, 3.6, z, '#8a9397'))
   }
-  g.push(box(3.6, 0.04, 9, -0.1, 3.06, 0, '#4c565c'))
+  g.push(box(2.8, 0.04, 9, 0, 3.06, 0, '#4c565c'))
   group.add(new T.Mesh(merged(g), new T.MeshLambertMaterial({vertexColors: true, flatShading: true})))
   const warm = new T.PointLight('#ffdcae', 6, 4, 1.2)
   warm.position.set(-0.9, 5.4, -0.3)
@@ -574,9 +597,9 @@ export function buildWorld() {
   const townLights = lights([...lamps, ...windows], [C('#ffb55e'), C('#ffd08a'), C('#ffc979')], 3)
   const fieldLights = lights(runwayPts, runwayColors, 2.2)
   scene.add(townLights.mesh, fieldLights.mesh)
-  const jet = airliner()
+  const jet = airliner(true)
   const seat = cabin()
-  seat.visible = false
+
   seat.position.z = -0.125
   jet.root.add(seat)
   scene.add(jet.root)

@@ -14,7 +14,7 @@ export function seatCharacter(figure: T.Object3D) {
     j.ArmR?.rotation.set(-0.35, 0, 0)
     j.ForearmL?.rotation.set(-0.9, 0, 0)
     j.ForearmR?.rotation.set(-0.9, 0, 0)
-    j.Head?.rotation.set(0.05, 0.75, 0)
+    j.Head?.rotation.set(0.05, -0.9, 0)
     rig!.syncPose()
   }
   return figure

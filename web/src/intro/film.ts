@@ -62,24 +62,26 @@ const SHOTS: Shot[] = [
     cam.position.set(c.x + 2, 2.2, c.z + 190 - 60 * s)
     cam.lookAt(c.x - 1, 6 + 2 * s, c.z - 60)
   }},
-  // 4 · inside the cabin: out of the window at the wing, clouds and peaks; the camera eases back onto you in the seat.
-  {from: 19, to: 29, dusk: 0.15, fov: 52, caption: {title: '你就坐在这架飞机上', sub: '航班即将抵达桂林'}, captionFrom: 20, run(w, cam, s, t) {
+  // 4 · outside the airliner, close on one window: you, in the window seat, looking out at the karst; then the camera
+  // drifts back along the fuselage to show the wing and the land below (the GTA Online cabin shot, from outside).
+  {from: 19, to: 29, dusk: 0.2, fov: 38, caption: {title: '你就坐在这架飞机上', sub: '航班即将抵达桂林'}, captionFrom: 20, run(w, cam, s, t) {
     const z = lerp(4600, 4600 - 75 * 10, s)
     pose(w, v(RIVER_X(z) + 900, 640 - 10 * s, z), 0.15, 0.02, -0.05 + 0.02 * Math.sin(t * 0.7))
     w.jet.root.visible = true
     w.jet.gear.visible = false
     w.seat.visible = true
-    const k = ease(Math.min(1, Math.max(0, (s - 0.35) / 0.6)))
-    const eye = lerpV(v(-1.22, 4.74, -0.1), v(-0.5, 4.85, -1.2), k)
-    const look = lerpV(v(-3.4, 4.0, -0.9), v(-1.45, 4.42, -0.05), k)
-    eye.y += 0.01 * Math.sin(t * 9) * (1 - k)
+    const k = ease(Math.min(1, Math.max(0, (s - 0.5) / 0.5)))
+    const near = v(-3.0 - 0.3 * s, 4.78, -0.42 + 0.1 * s)
+    const eye = lerpV(near, v(-11, 7.2, -7.5), k)
+    const look = lerpV(v(-1.35, 4.62, -0.1), v(-2, 4.2, 2.5), k)
+    eye.y += 0.03 * Math.sin(t * 1.7)
     cam.position.copy(w.jet.root.localToWorld(eye))
     cam.up.set(0, 1, 0).applyQuaternion(w.jet.root.quaternion)
     cam.lookAt(w.jet.root.localToWorld(look))
   }},
   // 5 · out through the window: chase the airliner as it banks onto the final approach, runway lights far ahead.
   {from: 29, to: 35, dusk: 0.55, run(w, cam, s, t) {
-    w.seat.visible = false
+    w.seat.visible = true
     w.jet.root.visible = true
     w.jet.gear.visible = s > 0.5
     const d = lerp(6400, 6400 - 75 * 6, s)
@@ -196,8 +198,8 @@ export function createFilm(canvas: HTMLCanvasElement, coarse: boolean): Film {
     setCharacter(model) {
       character = model
       // Seated in the window seat (row z = 0, x = -1.35), facing the nose, head turned to the window.
-      model.position.set(-1.35, 2.62, 0.02)
-      model.rotation.y = 0
+      model.position.set(-1.3, 3.05, 0.17)
+      model.rotation.y = Math.PI
       world.seat.add(model)
     },
     dispose() {
