@@ -4,6 +4,13 @@ import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
 import {isRendererContextLost} from '../shader-warmup'
 import {isStrictMobileDevice} from '../render-config'
+import {qualityFor} from './quality-table'
+import type {Tier} from './gfx-state'
+
+// IDOK-923: the quality table owns the mirror render scale so the reflection cost follows the
+// same tier row as shadows and anti-aliasing. .5 keeps the pre-table mid/high reflection size.
+let mirrorScale=.5
+export function setMirrorQuality(tier:Tier){mirrorScale=qualityFor(tier).reflectionQuality}
 
 // M3 水是镜子 (docs/style.md 原则 3): a planar mirror of the whole scene, sampled through gentle
 // ripples and mixed with a jade body colour by Fresnel. Water meshes live on layer 1 so the mirror
@@ -12,15 +19,22 @@ import {isStrictMobileDevice} from '../render-config'
 // inside the reflection, and the water shader can mix everything in display space.
 export const WATER_LAYER = 1
 
-const mirrorTarget = new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true})
-mirrorTarget.texture.colorSpace = THREE.SRGBColorSpace
-;(mirrorTarget as unknown as {isXRRenderTarget:boolean}).isXRRenderTarget = true
+// IDOK-920: high tier samples this target through a mip chain so rough water can blur the reflection;
+// low/mid keep a single sharp tap and a target without mips (unchanged cost and look).
+function createMirrorTarget(mips:boolean){
+  const target = new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthBuffer:true,
+    generateMipmaps:mips,minFilter:mips?THREE.LinearMipmapLinearFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter})
+  target.texture.colorSpace = THREE.SRGBColorSpace
+  ;(target as unknown as {isXRRenderTarget:boolean}).isXRRenderTarget = true
+  return target
+}
+let mirrorTarget = createMirrorTarget(false)
 const textureMatrix = new THREE.Matrix4()
 const body = {value:new THREE.Color()}, sunLight = {value:new THREE.Color()}
 
 export const waterMaterial = new THREE.ShaderMaterial({
   fog:true, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
-  uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0}}]),
+  uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0},uMirrorBlur:{value:0}}]),
   vertexShader:`uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_vertex>
     void main(){
@@ -35,7 +49,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
       #include <fog_vertex>
     }`,
   fragmentShader:`uniform sampler2D tMirror; uniform vec3 uBody; uniform vec3 uSunLight; uniform vec3 uSun;
-    uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady; varying vec4 vProj; varying float vMismatch;
+    uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady; uniform float uMirrorBlur; varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_fragment>
     float rh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
     vec2 wave(vec2 p, vec2 d, float f, float a, float s){ float k = dot(p, d) * f + uTime * s; return d * (a * f * cos(k)); }
@@ -63,7 +77,13 @@ export const waterMaterial = new THREE.ShaderMaterial({
       float cosT = clamp(dot(n, v), 0.0, 1.0);
       float fresnel = mix(.3, 1.0, pow(1.0 - cosT, 3.0)) * (1.0 - .25 * uRain);
       vec2 uv = vProj.xy / vProj.w + n.xz * (.035 + .05 * uRain) * mix(1.0, .35, smoothstep(60.0, 900.0, dist));
-      vec3 refl = texture2D(tMirror, clamp(uv, .001, .999)).rgb;
+      // IDOK-920: rough water scatters the planar reflection. On high, the surface roughness (base
+      // ripple + local wave slope + rain) picks a mip level, so choppy water blurs more than calm
+      // water and the reflection never reads as a hard mirror. low/mid pass uMirrorBlur = 0 and keep
+      // the existing single sharp tap.
+      float rough = clamp(.35 + length(g) * 6.0 + uRain * .45, 0.0, .95);
+      float blurLod = uMirrorBlur * (1.0 + rough * rough * 6.0);
+      vec3 refl = texture2D(tMirror, clamp(uv, .001, .999), blurLod).rgb;
       refl = mix(refl, mix(uHorizon, uBody, .35), max(vMismatch, 1.0 - uMirrorReady));
       vec3 col = mix(uBody, refl, fresnel * .94);
       // Sun / moon glitter on the ripples.
@@ -338,6 +358,22 @@ export function prepareMirror(camera:THREE.PerspectiveCamera,skip:boolean,blocke
   return groundGate.active?plane:-Infinity
 }
 
+/**
+ * IDOK-920: high tier blurs the planar reflection by water roughness through a mip chain.
+ * Rebuilds the mirror target on tier changes so low/mid keep the original single-tap, no-mip cost.
+ */
+let mirrorMips = false
+export function setWaterMirrorQuality(high:boolean){
+  if(high===mirrorMips)return
+  mirrorMips=high
+  const previous=mirrorTarget
+  mirrorTarget=createMirrorTarget(high)
+  waterMaterial.uniforms.tMirror.value=mirrorTarget.texture
+  waterMaterial.uniforms.uMirrorBlur.value=high?1:0
+  previous.dispose()
+  resetWaterMirror()
+}
+
 /** Invalidate cached reflection reuse state after WebGL context restoration (Three recreates the RT internally). */
 export function resetWaterMirror() {
   lastReflection = -Infinity
@@ -359,7 +395,7 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   if(!Number.isFinite(level)){lastReflection=-Infinity;return}
   waterMaterial.uniforms.uMirrorLevel.value = level
   renderer.getDrawingBufferSize(size)
-  const scale=ground ? .375 : .5
+  const scale=mirrorScale*(ground?.75:1)
   const w = Math.max(1,Math.round(size.x*scale)), h = Math.max(1,Math.round(size.y*scale))
   camera.updateMatrixWorld()
   const resized=mirrorTarget.width!==w||mirrorTarget.height!==h
