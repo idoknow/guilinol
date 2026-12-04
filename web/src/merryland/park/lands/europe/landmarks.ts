@@ -4,7 +4,8 @@
  * - 鹅黄圆塔（欧洲岛）：european.roundTower（鹅黄 ashlar 塔身 + 挑檐托 + 钟形青灰鳞瓦尖顶 ×1.35 + 尖针）+ 勒脚 / 腰线 +
  *   两排贴墙拱窗 + 朝路拱券门与壁灯；桌面档加四只尖帽老虎窗。
  * - 威尼斯商店：facadeBody（珊瑚粉楼身 + 奶油腰线 / 檐口）+ slateHip 直坡顶 + steppedGable 四级阶梯山墙（挂「威尼斯商店」）
- *   + crenelParapet 雉堞 + bartizan 挑出角楼 + archDoor 三连拱 + archWin 拱窗 + 两侧 roundTower 蓝鳞尖塔；桌面档门两侧壁灯。
+ *   + crenelParapet 雉堞 + bartizan 挑出角楼 + archDoor 三连拱 + archWin 拱窗 + 两侧 roundTower 三段式蓝鳞尖塔（钟形下坡 +
+ *   灯笼亭 + 细高尖顶）；桌面档加门两侧壁灯与两角楼之间的圆徽。
  * - 熊猫城堡：castle.ts（四塔 / 拱窗已改用 european.roundTower / archWindowFlat，几何逐件不变）。
  * - 马可波罗广场：铺装 + european.tieredFountain 双层承盘喷泉 + 木牌。
  * - D式漂移：kart-build.ts（未改）。
@@ -29,12 +30,13 @@ const YELLOW = PAL.primary[0]
 const CORAL = PAL.primary[1]
 const SPIRE_GREY = PAL.roof[0]
 const WHITE_STONE = PAL.trim
-/** 色板外（TODO-palette-atlas.md）：奶油线脚、勒脚暖灰、蓝鳞瓦、檐底、拱门内填、喷泉水色、窗光。 */
+/** 色板外（TODO-palette-atlas.md）：奶油线脚、勒脚暖灰、蓝鳞瓦、檐底、拱门内填、灯笼亭鼓座、喷泉水色。 */
 const CREAM = 0xefe2c0
 const PLINTH = 0xc9bba0
 const SCALE_BLUE = 0x3f78b8
 const EAVE_UNDER = 0x4a5664
 const DOOR_FILL = 0x2a3328
+const LANTERN_DRUM = 0x2e3440
 const POOL = 0x5aa8c8
 const JET = 0xdff4ff
 const LAMP = PAL.nightWarm
@@ -115,10 +117,10 @@ function yellowTower(b: ParkBuild, near: boolean): void {
     for (let j = 0; j < 4; j++) {
       const f = towerFacet(r, seg, (j * seg) / 4 + seg / 8)
       const rr = r - 0.25
-      const k = p.k.at(Math.sin(f.a) * rr, H + 0.9, Math.cos(f.a) * rr, f.a)
+      const k = p.k.at(Math.sin(f.a) * rr, H + 0.75, Math.cos(f.a) * rr, f.a)
       k.block(YELLOW, 0.95, 1.05, 1.3, 0, 0, 0.1)
       k.cone(SPIRE_GREY, 0.78, 0.75, 4, 0, 1.05, 0.1, PI / 4)
-      p.neon.at(Math.sin(f.a) * rr, H + 0.9, Math.cos(f.a) * rr, f.a).plane(0xffe2a8, 0.42, 0.55, 0, 0.5, 0.76)
+      p.neon.at(Math.sin(f.a) * rr, H + 0.75, Math.cos(f.a) * rr, f.a).plane(0xffe2a8, 0.42, 0.55, 0, 0.5, 0.76)
     }
   }
   // 尖针三角旗
@@ -149,7 +151,15 @@ function veniceShop(b: ParkBuild, near: boolean): void {
   for (const e of [-1, 1]) archDoor(k, Math.min(1.8, W * 0.18), 3.2, e * W * 0.34, 0, fz, CREAM, DOOR_FILL)
   for (const e of [-1, 1]) for (const x of [0.16, 0.42]) archWin(p, e * W * x, 5.4, fz, 0.7, 1.2, CREAM)
   // 两侧蓝鳞瓦尖塔（C3 尖顶 ×1.35 已含在 coneH）
-  for (const e of [-1, 1]) roundTower(k, { r: 1.05, h: 9.2, seg: 10, wall: CORAL, trim: CREAM, roof: SCALE_BLUE, coneH: 6.1, bell: 0.15, needle: 3.4 }, e * (W / 2 - 0.4), ph.hd - 1.0)
+  // 三段式：钟形鳞瓦下坡 → 深色灯笼亭 → 细高尖顶 + 尖针（mld_europe_1_08 两侧尖塔）
+  for (const e of [-1, 1]) {
+    roundTower(k, { r: 1.05, h: 9.2, seg: 10, wall: CORAL, trim: CREAM, roof: SCALE_BLUE, coneH: 6.1, bell: 0.15, needle: 3.4, lantern: 0.7, drum: LANTERN_DRUM }, e * (W / 2 - 0.4), ph.hd - 1.0)
+  }
+  // 两角楼之间的奶油圆徽（桌面档）
+  if (near) {
+    k.geo(CREAM, new THREE.CircleGeometry(0.46, 10), 0, 6.55, fz + 0.02)
+    k.geo(PLINTH, new THREE.TorusGeometry(0.46, 0.06, 3, 10), 0, 6.55, fz + 0.04)
+  }
   // 门两侧壁灯（桌面档）
   if (near) for (const e of [-1, 1]) wallLamp(p, e * 1.85, 3.0, fz, 0)
   glow(p, 0, 3.6, fz + 0.6, LAMP, 1.4)

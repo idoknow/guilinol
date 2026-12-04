@@ -267,9 +267,9 @@ const ATTRACTIONS: readonly AttractionSpec[] = [
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────
 
 const NAMED_BEATS: readonly BeatSpec[] = [
-  { id: 'europe.B50', at: MARCO, kind: 'photo', note: '马可波罗广场 · 双层大理石喷泉' },
-  { id: 'europe.B51', at: EUROPE_SPURS.yellowTower.entrance, kind: 'look', note: '鹅黄圆塔 · 青灰尖顶 ×1.35' },
-  { id: 'europe.B52', at: EUROPE_SPURS.pinkHouse.entrance, kind: 'buy', note: '威尼斯商店 · 珊瑚粉阶梯山墙 · 蓝鳞尖塔' },
+  { id: 'europe.B50', at: MARCO, kind: 'photo', note: '马可波罗广场 · 双层承盘喷泉 · 扇形弹石' },
+  { id: 'europe.B51', at: EUROPE_SPURS.yellowTower.entrance, kind: 'look', note: '鹅黄圆塔 · 钟形青灰尖顶 ×1.35 · 拱券门 · 尖帽老虎窗' },
+  { id: 'europe.B52', at: EUROPE_SPURS.pinkHouse.entrance, kind: 'buy', note: '威尼斯商店 · 珊瑚粉阶梯山墙 · 雉堞角楼 · 三连拱 · 蓝鳞尖塔' },
   { id: 'europe.B53', at: EUROPE_SPURS.blueCastle.entrance, kind: 'play', note: '熊猫城堡 · 双塔砖红锥顶' },
   { id: 'europe.B54', at: EUROPE_SPURS.kart.entrance, kind: 'play', note: 'D式漂移 · 维修发车道 · 跨道黑白格龙门 · 五连起跑灯 · 双层轮胎墙 · 发夹弯漂移' },
   { id: 'europe.B55', at: EUROPE_SPURS.west.entrance, kind: 'rest', note: '西口煤气灯长椅 · 圆锥柏' },

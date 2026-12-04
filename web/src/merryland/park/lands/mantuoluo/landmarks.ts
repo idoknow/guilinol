@@ -2,8 +2,8 @@
 /**
  * 曼佗罗园地标层（R4 B3：由 legacy.ts 改为 kits/garden.ts 园林语法 + kits/chinese.ts 屋面曲线；占地 / 朝向 / 碰撞 / 招牌位不动）。
  * - 月老阁：yuelao.ts（湖心岛八角三重檐阁 + 殿内参观，未改）。
- * - 福满云天：garden.tieredHall 三层方阁（汉白玉台基 + 白墙 + 炭黑圆柱回廊 + 黑瓦凹曲腰檐裙 + 四角攒尖 + 金宝顶），
- *   黑底金字「福满云天」匾挂首层檐下；桌面档加原木平座栏、匾额金边、花格窗棂。
+ * - 福满云天（mld_boat_fuman_02）：garden.tieredHall 三层方阁（汉白玉台基 + 白墙 + 炭黑圆柱回廊 + 黑瓦凹曲腰檐裙 +
+ *   顶层歇山 + 首层正中红门），黑底金字「福满云天」匾挂首层檐下；桌面档加台基汉白玉望柱栏、原木平座栏、匾额金边、花格窗棂。
  * - 游湖码头：石砌栈台 + garden.pebbleFence 卵石柱木栏 + garden.lanternMast 红灯笼杆 + 系船石墩 + 跳板 / 白石望柱栏 + 门架牌
  *   （official_mandala_01；几何自 legacy.ts 原样搬出，只换成 kit 调用）。
  * 色值：片区色板 MLD_LAND_PALETTE.mantuoluo 有的取色板，没有的暂作本文件常量，已记入 TODO-palette-atlas.md。
@@ -14,6 +14,7 @@ import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 import { BED_Y } from '../../terrain.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { DARK, MARBLE, faceWater, glow, place, shade, sign, signBoard, type ParkBuild } from '../../kits/legacy.ts'
+import { balustrade } from '../../kits/chinese.ts'
 import { lanternMast, pebbleFence, plaqueFrame, tieredHall } from '../../kits/garden.ts'
 import { CRUISE_LINK } from './spec.ts'
 import { buildYuelao } from './yuelao.ts'
@@ -27,10 +28,10 @@ const LOG = PAL.primary[2]
 const CHARCOAL = PAL.primary[3]
 const BLACK_TILE = PAL.roof[1]
 const LANTERN = PAL.accent[0]
-/** 色板外（TODO-palette-atlas.md）：檐底深木、脊色、窗棂、码头石作。 */
+/** 色板外（TODO-palette-atlas.md）：檐底深木、窗棂、红门、码头石作。 */
 const EAVE_UNDER = 0x3a2a24
-const RIDGE = 0x1f1f22
 const LATTICE = 0x2a2420
+const DOOR_RED = 0xa8322a
 const PIER_STONE = 0xb4ab9c
 const PIER_CURB = 0x8e877c
 const PEBBLE = { pebble: 0x8d8478, cap: 0xa8a196, rail: 0x6e4526 } as const
@@ -85,14 +86,23 @@ function fumanyuntian(b: ParkBuild, near: boolean): void {
     base: 1.0,
     wall: WHITE_WALL,
     column: CHARCOAL,
-    paint: { tile: BLACK_TILE, under: EAVE_UNDER, ridge: RIDGE },
+    paint: { tile: BLACK_TILE, under: EAVE_UNDER, ridge: CHARCOAL },
     overhang: 1.1,
     curl: 0.55,
     topH: 3.4,
+    top: 'xieshan',
+    gable: EAVE_UNDER,
+    door: DOOR_RED,
     rail: LOG,
     lattice: LATTICE,
     near,
   })
+  // 台基汉白玉望柱栏（桌面档；mld_boat_fuman_02）：正面让出踏步口，两侧整段
+  if (near) {
+    const e = fm.hw + 1.0
+    for (const [x0, x1] of [[-e + 0.1, -2.25], [2.25, e - 0.1]] as const) balustrade(f, MARBLE, x0, x1, 1.0, e, 0.85, 1.8)
+    for (const s of [-1, 1]) balustrade(f.at(0, 0, 0, (s * PI) / 2), MARBLE, -e + 0.1, e - 0.1, 1.0, e, 0.85, 2.9)
+  }
   // 黑底金字「福满云天」匾：首层檐下、柱列之前
   const t0 = tiers[0]
   const py = t0.y1 - 0.55

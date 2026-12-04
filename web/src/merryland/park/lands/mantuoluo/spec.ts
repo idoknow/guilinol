@@ -262,10 +262,13 @@ const ATTRACTIONS: readonly AttractionSpec[] = [
 const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'mantuoluo.B40', at: CAUSE_HEAD, kind: 'photo', note: '月老堤头 · 姻缘树红绸 · 白栏长堤望湖心岛月老阁' },
   { id: 'mantuoluo.B41', at: YUELAO_LANDING, kind: 'photo', note: '月老阁黑瓦对称殿阁 · 汉白玉台基（阁前合影）' },
-  { id: 'mantuoluo.B42', at: FUMAN_ENT, kind: 'photo', note: '福满云天三层重檐 · 黑底金字匾' },
+  { id: 'mantuoluo.B42', at: FUMAN_ENT, kind: 'photo', note: '福满云天三层黑瓦方阁 · 翼角起翘 · 炭黑圆柱回廊 · 黑底金字匾' },
   { id: 'mantuoluo.B43', at: R19_MID(4), kind: 'rest', note: '美人靠 · 垂柳临水' },
   { id: 'mantuoluo.B44', at: R19[1], kind: 'look', note: '风雨侗桥五亭（西北桥头回望）' },
   ...(MANTUOLUO_GATE ? [{ id: 'mantuoluo.B45', at: MANTUOLUO_GATE.at, kind: 'photo' as const, note: '白石圆塔堡门 · 绿匾' }] : []),
+  // R4 B3：原补齐节拍 road-1（-90.7, -120.1）改为命名节拍，落在 R19 第 7 段路边带实物圈中心
+  { id: 'mantuoluo.B46', at: R19_MID(7), kind: 'rest', note: '堤前湖岸 · 美人靠 · 石灯笼 · 红挂灯柱 · 竹篱' },
+  { id: 'mantuoluo.B47', at: PIER_LAND, kind: 'play', note: '游湖码头 · 红灯笼登船口 · 黄瓦古画舫靠泊' },
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))

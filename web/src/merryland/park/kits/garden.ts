@@ -1,15 +1,16 @@
 /**
  * 园林立面语法（L1 kit，R4 B3 · 结构照 kits/chinese.ts）：湖岸园林 + 侗族廊桥家族（曼佗罗园 · 灵湖）。
  * 屋面曲线全部复用 chinese.ts 的 roofGeo / paintRoof / hipShape（chinese.ts 为 R3 定稿只读，这里只组合），本文件只加园林特有部件：
- * - `tieredHall` 多重檐方阁（福满云天）：汉白玉台基 + 每层白墙 + 炭黑圆柱回廊（角柱不重复）+ 凹曲腰檐裙（黑瓦、翼角起翘）
- *   + 顶层四角攒尖 + 金宝顶；上层墙 / 柱下探进腰檐裙（不露缝）；桌面档加原木平座栏、匾额金边、花格窗棂。
+ * - `tieredHall` 多重檐方阁（福满云天）：每层白墙 + 炭黑圆柱回廊（角柱不重复）+ 凹曲腰檐裙（黑瓦、翼角起翘）
+ *   + 顶层四角攒尖 + 金宝顶或歇山（调 chinese.xieshan）；首层正中可开红门；上层墙 / 柱下探进腰檐裙（不露缝）；
+ *   桌面档加原木平座栏、首层花格窗棂。
  * - `squarePavilion` 门楣小亭（堡门双亭）：墙块 + 凹曲小四坡。
  * - `stoneLantern` 石灯笼（凹曲四角攒尖笠石）、`meirenkao` 美人靠、`bambooFence` 竹篱：C3 路边带三件。
  * - `redLantern` 红挂灯（neon 灯体 + 金箍 + 穗，C3 挂灯 ×1.3）、`lanternPost` 挑臂挂灯柱、`lanternMast` 码头方灯笼杆。
  * - `pebbleFence` 卵石柱木栏（码头登船口可留空）。
  * 夸张系数（C3：侗桥亭檐 ×1.3、挂灯 ×1.3，其余克制）由调用方乘进参数；色值全部由调用方传入（缺省值只作兜底）。
  */
-import { hipShape, paintRoof, type RoofPaint } from './chinese.ts'
+import { hipShape, paintRoof, xieshan, type RoofPaint } from './chinese.ts'
 import { glow, win, type Kit, type Place } from './legacy.ts'
 
 /** 兜底色：金箍 / 宝顶、深色木、挂灯红。 */
@@ -46,6 +47,12 @@ export interface TieredHallOpts {
   readonly rail?: number
   /** 窗棂色（桌面档；缺省不画）。 */
   readonly lattice?: number
+  /** 顶层屋面：pyramid = 四角攒尖 + 宝顶；xieshan = 歇山（正脊 + 鸱吻 + 山花，调 chinese.xieshan）。缺省 pyramid。 */
+  readonly top?: 'pyramid' | 'xieshan'
+  /** 歇山山花色。 */
+  readonly gable?: number
+  /** 首层正中红门色（缺省：正中仍是窗）。 */
+  readonly door?: number
   /** 近圈细节档（桌面）。 */
   readonly near: boolean
 }
@@ -76,8 +83,16 @@ export function tieredHall(p: Place, o: TieredHallOpts): { y0: number; y1: numbe
     for (let j = 0; j < 3; j++) {
       const x = -(ww - 2.4) / 2 + (j * (ww - 2.4)) / 2
       const wy = y0 + t.h * 0.5
+      if (i === 0 && j === 1 && o.door !== undefined) {
+        // 首层正中红门（双扇 + 门楣），门在墙面上、柱列内
+        const dh = Math.min(2.7, t.h * 0.66)
+        k.block(o.door, 1.7, dh, 0.08, 0, y0, zf)
+        k.box(o.column, 1.95, 0.16, 0.12, 0, y0 + dh + 0.08, zf + 0.02)
+        k.box(o.column, 0.05, dh, 0.1, 0, y0 + dh / 2, zf + 0.03)
+        continue
+      }
       win(p, x, wy, zf, 0.9, t.h * 0.45)
-      if (o.near && o.lattice !== undefined) {
+      if (o.near && o.lattice !== undefined && i === 0) {
         k.box(o.lattice, 1.1, 0.08, 0.06, x, wy + t.h * 0.225, zf + 0.04)
         k.box(o.lattice, 1.1, 0.08, 0.06, x, wy - t.h * 0.225, zf + 0.04)
         k.box(o.lattice, 0.05, t.h * 0.45, 0.06, x, wy, zf + 0.05)
@@ -96,6 +111,9 @@ export function tieredHall(p: Place, o: TieredHallOpts): { y0: number; y1: numbe
     if (i < o.tiers.length - 1) {
       // 腰檐裙：四角凹曲、翼角起翘，只做到 t = 0.55（内口 < 上层墙半宽）
       paintRoof(k, { ...hipShape(W, W, 0), h: 2.4, curl: o.curl * 0.85, flare: o.curl * 0.5, thick: 0.26, tMax: 0.55, rows, cols }, o.paint, 0, y1, 0)
+    } else if (o.top === 'xieshan') {
+      // 顶层歇山：方形墙身上做横长屋面（w 放宽、d 收窄），让正脊读得出来；正脊平行正面
+      xieshan(k, { w: t.w + 0.8, d: t.w - 0.4, h: o.topH, overhang: o.overhang, curl: o.curl, paint: o.paint, gable: o.gable, finial: o.paint.ridge }, 0, y1, 0)
     } else {
       // 顶层四角攒尖 + 宝顶
       paintRoof(k, { ...hipShape(W, W, 0), h: o.topH, curl: o.curl, flare: o.curl * 0.6, thick: 0.28, rows: rows + 1, cols }, o.paint, 0, y1, 0)

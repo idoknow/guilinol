@@ -1,8 +1,8 @@
 /**
  * 欧式立面语法（L1 kit，R4 B3 · 结构照 kits/chinese.ts）：参数化部件只画进调用方给的 Kit / Place，不 new 材质、不挂场景。
  * 家族特征（ARCHITECTURE C3 / D6）：联排 / 圆塔 / 圆锥顶 / 连拱。供 europe 区（鹅黄圆塔、威尼斯商店、熊猫城堡、马可波罗广场、白石拱门）使用。
- * - 圆塔：`roundTower` 塔身（aPat ashlar 石块）+ 挑檐托 + 女墙箍 + 圆锥顶（aPat scales 鳞瓦；可选钟形外撇裙 bell）
- *   + 金顶珠 / 尖针。熊猫城堡四塔与鹅黄圆塔共用这一个函数，城堡用 bell = 0 时几何与原 castle.ts 逐件一致。
+ * - 圆塔：`roundTower` 塔身（aPat ashlar 石块）+ 挑檐托 + 女墙箍 + 圆锥顶（aPat scales 鳞瓦；可选钟形外撇裙 bell、
+ *   或「钟形下坡 + 灯笼亭 + 细高尖顶」三段 lantern）+ 金顶珠 / 尖针。熊猫城堡四塔与鹅黄圆塔共用这一个函数，城堡用 bell = 0 时几何与原 castle.ts 逐件一致。
  * - 楼身：`facadeBody` 墙身 + 勒脚 + 腰线 + 檐口；`pilasters` 开间壁柱；`slateHip` 直坡四坡顶（复用 chinese.roofGeo 曲面，
  *   起翘 0 = 欧式直坡，鳞瓦纹样）。
  * - 窗 / 门：`archWindowFlat` 贴墙拱窗（每扇 8 + 8 △）、`archWin` 凸窗套拱窗（窗套 / 窗台 / 拱眉 ×trim）、`archDoor` 拱券门。
@@ -43,6 +43,13 @@ export interface TowerOpts {
   /** 尖针长（米）；0 = 只有金顶珠。 */
   readonly needle?: number
   readonly finial?: number
+  /**
+   * 灯笼亭（米，> 0 启用）：锥顶改为「钟形下坡 + 灯笼亭鼓座 + 细高尖顶」三段（威尼斯商店双尖塔，mld_europe_1_08），
+   * 总高仍为 coneH；钟形下坡高 = coneH × 0.36。
+   */
+  readonly lantern?: number
+  /** 灯笼亭鼓座色（缺省 = trim）。 */
+  readonly drum?: number
 }
 
 /**
@@ -61,8 +68,19 @@ export function roundTower(k: Kit, o: TowerOpts, x: number, z: number, y = 0): n
   kw.cyl(o.wall, r + 0.28, r + 0.28, 0.55, seg, x, h - 0.45, z, 0, 0, 0, true)
   kk.cyl(o.trim, r + 0.34, r + 0.34, 0.12, seg, x, h + 0.08, z, 0, 0, 0, true)
   const bell = o.bell ?? 0
+  const lantern = o.lantern ?? 0
   let tip: number
-  if (bell > 0) {
+  if (lantern > 0) {
+    // 钟形下坡（外撇 bell）→ 灯笼亭鼓座 + 压檐 → 细高尖顶
+    const hb = o.coneH * 0.36
+    const y0 = h + 0.1
+    const rN = r * 0.55
+    kr.cyl(o.roof, r + 0.5 + bell, rN, hb, seg, x, y0, z, 0, 0, 0, true)
+    kk.cyl(o.drum ?? o.trim, r * 0.42, r * 0.42, lantern, seg, x, y0 + hb, z, 0, 0, 0, true)
+    kr.cyl(o.roof, rN + 0.06, rN + 0.06, 0.12, seg, x, y0 + hb + lantern, z, 0, 0, 0, true)
+    kr.cone(o.roof, rN, o.coneH - hb - lantern - 0.12, seg, x, y0 + hb + lantern + 0.12, z)
+    tip = y0 + o.coneH
+  } else if (bell > 0) {
     const hb = o.coneH * 0.16
     // 外撇裙：下口 r + 0.5 + bell，上口收回锥身对应半径（锥身坡度连续）
     const rTop = (r + 0.5) * (1 - 0.16) + 0.06
