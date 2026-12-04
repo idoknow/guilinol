@@ -15,9 +15,8 @@ import sys
 import mapbox_earcut
 import numpy as np
 from PIL import Image, ImageDraw
-from shapely.geometry import LineString, MultiPolygon, Polygon, box
+from shapely.geometry import LineString, Polygon
 from shapely.ops import split
-from shapely.affinity import rotate
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
