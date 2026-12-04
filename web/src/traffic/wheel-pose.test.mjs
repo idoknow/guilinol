@@ -142,7 +142,7 @@ test('a new lane drops the correction; a car the physics reached is aligned ever
   for (let i = 0; i < 4; i++) {s.next(); assert.equal(once(near, 'lane1', false), 'aligned')}
 })
 
-test('a 1 m step under the wheels is eased: bounded acceleration, no overshoot, settled within a second', async () => {
+test('a 1 m step under a far car is eased: bounded acceleration, no overshoot, settled within a second', async () => {
   const {CORRECTION_ACCEL} = await import('./wheel-pose.ts')
   const s = staggeredWheels(), car = {}, lane = {}, dt = .05
   let level = 10, prev = [], settled = -1
@@ -150,7 +150,7 @@ test('a 1 m step under the wheels is eased: bounded acceleration, no overshoot, 
     if (i === 5) level = 11
     s.next(dt)
     const p = pose(10)
-    s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => false)
+    s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => true)
     const y = p.position.y
     assert.ok(y <= 11 + 1e-9, `overshoot ${y}`)
     if (prev.length === 2) assert.ok(Math.abs(y - 2 * prev[1] + prev[0]) <= CORRECTION_ACCEL * dt * dt + 1e-9, `jerk at ${i}`)
@@ -179,4 +179,50 @@ test('on a steady slope the eased height keeps pace with the aligned one', () =>
     if (i > 10) worst = Math.max(worst, Math.abs(p.position.y - road))
   }
   assert.ok(worst < .01, `lag ${worst}`)
+})
+
+test('a car that stops mid-step keeps easing until it stands on the step, then reports settled', () => {
+  const s = staggeredWheels(), car = {}, lane = {}, dt = .05
+  const at = level => {s.next(dt); const p = pose(10); s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => true); return p.position.y}
+  at(10); at(10)
+  assert.equal(s.easing(car), false)
+  // A far car reads the ground every other update: the step is seen on the first or the second one.
+  let first = at(11)
+  if (first === 10) first = at(11)
+  assert.ok(first < 10.5 && s.easing(car), `first ${first}`)
+  let y = first, updates = 0
+  while (s.easing(car) && updates < 100) {y = at(11); updates++}
+  assert.equal(y, 11)
+  assert.ok(updates * dt <= 1, `settled after ${updates} updates`)
+})
+
+test('a car the physics reached shows within 0.1 m of its aligned height', async () => {
+  const {NEAR_LAG} = await import('./wheel-pose.ts')
+  const s = staggeredWheels(), car = {}, lane = {}, dt = .05
+  let level = 10
+  for (let i = 0; i < 20; i++) {
+    if (i === 5) level = 10.3
+    s.next(dt)
+    const p = pose(10)
+    s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => false)
+    assert.ok(Math.abs(p.position.y - level) <= NEAR_LAG + 1e-9, `update ${i}: ${p.position.y} vs ${level}`)
+  }
+})
+
+test('the easing depends on simulated time, not on how often it is called', () => {
+  // The same 1 m step, updated at 20 Hz or at 60 Hz with the time between updates given, settles alike.
+  const settle = hz => {
+    const s = staggeredWheels(), car = {}, lane = {}
+    let t = 0, level = 10
+    for (let i = 0; i < hz * 3; i++) {
+      if (i === hz) level = 11
+      s.next(1 / hz)
+      const p = pose(10)
+      s.align(p, wheels, withDrawnGround(undefined, reader(() => [level])), true, 0, car, lane, () => true)
+      if (i >= hz && Math.abs(p.position.y - 11) < 1e-3 && !t) t = (i - hz + 1) / hz
+    }
+    return t
+  }
+  const a = settle(20), b = settle(60)
+  assert.ok(a > 0 && b > 0 && Math.abs(a - b) < .15, `20 Hz ${a}s, 60 Hz ${b}s`)
 })

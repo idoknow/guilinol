@@ -65,6 +65,9 @@ type Pose=Pick<Object3D,'position'|'rotation'>
 export const CORRECTION_ACCEL=20, CORRECTION_SPEED=4, CORRECTION_TURN=1.5, SNAP_METRES=3
 /** The aligned height moving faster than this (m/s) is a step in the ground read, not a slope: its pace is not followed. */
 export const SLOPE_PACE=2
+/** A car the physics reached (near the player) shows at most this far (m) from its aligned height, so its body stays on
+ * the collider the player meets; only far cars ease over a whole step. */
+export const NEAR_LAG=.1
 
 /**
  * IDOK-842: per traffic car, the alignment of its wheels to the ground.
@@ -76,17 +79,23 @@ export const SLOPE_PACE=2
  */
 export function staggeredWheels(){
   type Fix={track:object,group:number,far:boolean,valid:boolean,dy:number,dpitch:number,droll:number,
-    shown:boolean,fy:number,vy:number,rawY:number,pace:number,cpitch:number,croll:number}
+    shown:boolean,fy:number,vy:number,rawY:number,pace:number,cpitch:number,croll:number,tpitch:number,troll:number}
   const fixes=new WeakMap<object,Fix>()
   let tick=0,groups=0,dt=0
   const toward=(from:number,to:number,step:number)=>from+Math.max(-step,Math.min(step,to-from))
   return {
-    /** Starts an update `seconds` after the last one. */
+    /** Starts an update `seconds` of simulation after the last one (not a render frame's time). */
     next(seconds=0){tick++;dt=seconds},
+    /** Whether the pose `owner` shows still moves toward its aligned one with nothing else changing: such a car must be
+     * aligned again even while standing still. */
+    easing(owner:object|undefined){
+      const fix=owner&&fixes.get(owner)
+      return !!fix&&fix.shown&&(Math.abs(fix.fy-fix.rawY)>1e-4||Math.abs(fix.vy)>1e-4||Math.abs(fix.cpitch-fix.tpitch)>1e-5||Math.abs(fix.croll-fix.troll)>1e-5)
+    },
     /** `readFar()` tells whether the alignment just run read the drawn ground (the physics had nothing there). */
     align(pose:Pose,wheels:readonly Wheel[],ground:Ground,car:boolean,lean:number,owner:object|undefined,track:object|undefined,readFar:()=>boolean):'aligned'|'reused'{
       let fix=owner&&track?fixes.get(owner):undefined
-      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0})
+      if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0,tpitch:0,troll:0})
       if(fix&&fix.track!==track){fix.track=track!;fix.valid=false}
       const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
       let how:'aligned'|'reused'='aligned'
@@ -110,8 +119,14 @@ export function staggeredWheels(){
         fix.vy=toward(fix.vy,pace+close,step)
         fix.fy+=fix.vy*dt
         fix.cpitch=toward(fix.cpitch,dpitch,CORRECTION_TURN*dt);fix.croll=toward(fix.croll,droll,CORRECTION_TURN*dt)
+        if(!fix.far){
+          const lo=raw-NEAR_LAG,hi=raw+NEAR_LAG
+          if(fix.fy<lo||fix.fy>hi){fix.fy=Math.max(lo,Math.min(hi,fix.fy));fix.vy=pace}
+        }
+        // Settled: stop exactly on the aligned pose rather than creeping toward it.
+        if(Math.abs(raw-fix.fy)<1e-4&&Math.abs(fix.vy-pace)<1e-3){fix.fy=raw;fix.vy=pace}
       }
-      fix.rawY=raw
+      fix.rawY=raw;fix.tpitch=dpitch;fix.troll=droll
       pose.position.y=fix.fy;pose.rotation.x=pitch+fix.cpitch;pose.rotation.z=roll+fix.croll
       return how
     },
