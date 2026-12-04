@@ -1,0 +1,86 @@
+name: Route performance
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+concurrency:
+  group: route-perf-pr-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: vars.GLOL_PERF_READY == '1'
+    runs-on: [self-hosted, macOS, glol-perf]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Measure base then head
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run world:dev
+          export GLOL_PERF_WORLD="$PWD/public/world"
+          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
+          for side in base head; do
+            sha=$BASE_SHA
+            if [[ $side == head ]]; then sha=$HEAD_SHA; fi
+            bash scripts/perf-gate/build.sh . "$sha" "$RUNNER_TEMP/$side"
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/$side" "$RUNNER_TEMP/$side.json"
+          done
+          status=0
+          args=("$RUNNER_TEMP/base.json" "$RUNNER_TEMP/head.json")
+          if [[ -f docs/perf/desktop-budget.json ]]; then args+=(docs/perf/desktop-budget.json); fi
+          node scripts/perf-gate/compare.mjs "${args[@]}" > report.md || status=$?
+          test -s report.md
+          echo "$status" > verdict
+      - uses: actions/upload-artifact@v4
+        with:
+          name: route-report
+          path: |
+            report.md
+            verdict
+          retention-days: 7
+  report:
+    if: always() && !cancelled()
+    needs: measure
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.measure.result == 'success'
+        with:
+          name: route-report
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.number }}
+          RESULT: ${{ needs.measure.result }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ENFORCE: ${{ vars.GLOL_PERF_ENFORCE }}
+        run: |
+          set -euo pipefail
+          test "$(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json headRefOid --jq .headRefOid)" = "$HEAD_SHA" || exit 0
+          state=failure
+          if [[ $RESULT == success ]]; then
+            if [[ $(cat verdict) == 0 ]]; then state=success; fi
+          else
+            echo "真 GPU 性能测量未完成（$RESULT），提交 \`$HEAD_SHA\`。" > report.md
+          fi
+          gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body-file report.md
+          if [[ $ENFORCE != 1 ]]; then exit 0; fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$state" -f context='route-perf/gpu' \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          test "$state" = success
