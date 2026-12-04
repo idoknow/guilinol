@@ -33,6 +33,10 @@ const RESET_TICKS = 20
 const RESYNC_AFTER_MS = 1000
 /** tick 倒退超过这么多 → 换会话。 */
 const STALE_TICKS = 8
+/** 缓冲里相邻样本间隔超过这么久，中间那段就是没有观测的空洞。
+ *  不能用 STALE_TICKS：5Hz 远端丢两个包就有 400ms 间隔，那是正常丢包，
+ *  清掉反而让它重新入场。真正的断流是秒级，取 800ms。 */
+const GAP_CLEAR_MS = 800
 /** 缓冲空时最多外推多久。 */
 const MAX_EXTRAPOLATE_MS = 120
 /** 每个角色的样本上限：20Hz 下 24 个 = 1.2s 历史。 */
@@ -71,13 +75,11 @@ export function createSyncClock() {
   /** 收到服务端 tick 时调用（每帧一次即可，传最大 tick）。 */
   function receive(tick: number, now: number) {
     if (!Number.isFinite(tick) || tick < 0) return
+    const previous = latest
     if (latest >= 0 && tick < latest) {
-      // 倒退：换会话或换副本。整条时间轴重来，让这一包成为新起点。
-      if (latest - tick > STALE_TICKS) {
-        reset()
-        latest = tick
-        receivedAt = now
-      }
+      // 服务端 tick 是绝对时间且单调，倒退只可能是乱序迟到的包。
+      // 那时候重置整条时间轴会让全场一起后退（一个迟到包惩罚所有人），
+      // 正确做法是直接丢弃：这个时刻的信息已经过期，但对别人仍然有效。
       return
     }
     if (latest >= 0 && tick > latest) {
@@ -88,14 +90,24 @@ export function createSyncClock() {
         jitter += (Math.min(Math.abs(actual - expected), 120) - jitter) * 0.125
       }
       const span = tick - latest
-      if (span > 0 && span < 64) tickGap += (span - tickGap) * 0.125
+      // 断流恢复：间隔远超正常发包节奏，说明中间那段观测是空的。
+      // 此时把新包当普通样本排队，at() 会在「很久以前」和「现在」之间做假插值，
+      // 画出一个不存在的中间位置（实测 13.9m 的假瞬移，比直接跳到真位置更糟）。
+      // 直接清掉历史，让这个包成为新起点。
+      if (span > STALE_TICKS) reset()
+      else if (span > 0 && span < 64) tickGap += (span - tickGap) * 0.125
     }
     latest = tick
-    receivedAt = now
+    // 只有「真的往前推进」才刷新到达时刻。同一 tick 会被别人重复喂入，
+    // 若每次都刷新 receivedAt，estimate() 会被拽回去（实测偏 -14ms），
+    // 共享播放头就被系统性往后压。
+    if (previous !== tick) receivedAt = now
   }
 
-  /** 基础延迟：远端 5Hz 时一包跨 4 格，不缓冲就插不出中间帧。 */
-  const baseDelay = () => clamp(Math.round(2 * tickGap), 2, 8)
+  /** 基础延迟：至少落后一个发包间隔，否则没有「下一帧」可插。
+   *  20Hz → 2 格 = 100ms；5Hz（AOI 外圈）→ 5 格 = 250ms。
+   *  再多就没有信息增益，只是白白让人晚看见别人。 */
+  const baseDelay = () => clamp(Math.round(tickGap) + 1, 2, 6)
 
   /** 抖动补偿。 */
   const extraDelay = () => Math.min(MAX_EXTRA_TICKS, Math.max(0, jitter - JITTER_FLOOR_MS) / TICK_MS)
@@ -115,10 +127,15 @@ export function createSyncClock() {
    */
   function advance(now: number): number | undefined {
     if (latest < 0) return undefined
-    const target = estimate(now) - delayTicks()
+    // 播放头永远不能越过「最新样本 + 外推窗口」。这条上限必须同时约束
+    // 对齐分支和追帧分支：只约束后者的话，断流时 target 会一路涨到
+    // latest+62，对齐分支把 head 设过去、下一帧又被夹回来，两帧来回
+    // 抖 ±2 秒——比硬停住更糟，正是玩家说的频闪。
+    const ceiling = latest + MAX_EXTRAPOLATE_MS / TICK_MS
+    const target = Math.min(ceiling, estimate(now) - delayTicks())
     const elapsed = drawnAt ? Math.max(0, now - drawnAt) : 0
     if (head === undefined || elapsed > RESYNC_AFTER_MS || Math.abs(target - head) > RESET_TICKS) {
-      // 首次、切后台回来、或真断流：直接对齐。这是唯一允许跳的地方。
+      // 首次、切后台回来、或真断流：直接对齐到已夹取的目标。
       head = target
       drawnAt = now
       return head
@@ -127,7 +144,7 @@ export function createSyncClock() {
     const rate = clamp(1 + (target - head - step) * 0.05, RATE_MIN, RATE_MAX)
     // 上限是「最新 tick + 外推窗口」：只夹到 latest 的话播放头进不了外推区，
     // 断流时画面会硬停住，与「外推封顶」的设计不符。
-    head = Math.min(latest + MAX_EXTRAPOLATE_MS / TICK_MS, head + step * rate)
+    head = Math.min(ceiling, head + step * rate)
     drawnAt = now
     return head
   }
@@ -210,6 +227,10 @@ export function createPoseBuffer() {
         if (last.tick - tick > STALE_TICKS) clear()
         return
       }
+      // 间隔远超正常发包节奏：中间那段没有观测。保留旧样本会让 at() 在
+      // 「很久以前」和「现在」之间做假插值，画出一个不存在的中间位置
+      //（实测断流 3 秒会造成 13.9m 的假瞬移）。清掉，让这个包成为起点。
+      if ((tick - last.tick) * TICK_MS > GAP_CLEAR_MS) clear()
     }
     samples.push({
       tick,
@@ -266,7 +287,10 @@ export function createPoseBuffer() {
       }
       const span = (last.tick - prev.tick) * TICK_MS
       const over = Math.min(MAX_EXTRAPOLATE_MS, (tick - last.tick) * TICK_MS)
-      const k = span > 0 ? over / span : 0
+      // k 必须封顶到 1：按「最后一段位移」外推一整段是合理的，超过一段就是
+      // 拿旧速度赌未来。样本间隔很小（1 tick）时 over/span 能到 2.4，
+      // 刚停下或急转的人会被推出 2.4 个身位再被拉回来——那一下就是过冲。
+      const k = span > 0 ? Math.min(1, over / span) : 0
       to.x = last.x + (last.x - prev.x) * k
       to.y = last.y + (last.y - prev.y) * k
       to.z = last.z + (last.z - prev.z) * k
