@@ -18,7 +18,7 @@ import {vehicleModel} from './walk/vehicle-model'
 import {avatar as figure} from './look/avatar'
 import {touchUi} from './ui/input-mode'
 import {registerNameplate,removeNameplate} from './look/nameplates'
-import {createPoseTrack,TICK_MS} from './net-smooth'
+import {createSyncClock,createPoseBuffer} from './net-smooth'
 
 export interface Pose {foot?:boolean;x:number;y:number;z:number;yaw:number;v:number;gr:number;bike:string;bx:number;bz:number;byaw:number;sc:number;sb:number;sp:number;br:number;sd?:number;ss?:number;sr?:number;passenger?:boolean;bus?:string;vk?:string;vp?:number;vl?:number;vo?:number;vh?:string;vs?:number;vid?:string;kd?:number;cr?:number;rd?:number;k?:number}
 export interface Player extends Pose {hp?:number;dn?:number;helper?:string;progress?:number;remaining?:number;em?:number;es?:number;expires?:number;id:string;uid?:number;jt?:number;name:string;avatar:Avatar}
@@ -66,38 +66,43 @@ function visual(player:Player) {
 export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THREE.Camera) {
   const records=new Map<string,Player>(), visible=new Map<string,Visual>(), templates=new Map<string,Template>()
   const fighters=new Map<string,Fighter>(),screen=new THREE.Vector3()
-  // 每个人的位置时间轴：远端移动靠它排队插值，而不是收到包就直接改目标。
-  const tracks2D=new Map<string,ReturnType<typeof createPoseTrack>>()
-  const smoothPoint={x:0,y:0,z:0,yaw:0,v:0}
-  const smoothAhead={x:0,y:0,z:0,yaw:0,v:0}
-  function poseTrack(id:string){
-    let track=tracks2D.get(id)
-    if(!track)tracks2D.set(id,track=createPoseTrack())
-    return track
+  // 全场共用一个时钟 + 每人一份位置缓冲：所有人都在同一刻被绘制，
+  // 这样「谁相对谁在什么位置」才是一致的；每人各算一套播放头会互相错开。
+  const clock=createSyncClock()
+  const buffers=new Map<string,ReturnType<typeof createPoseBuffer>>()
+  const smoothPoint={x:0,y:0,z:0,yaw:0,v:0,bx:0,bz:0,byaw:0,vo:0,riding:false}
+  function poseBuffer(id:string){
+    let buffer=buffers.get(id)
+    if(!buffer)buffers.set(id,buffer=createPoseBuffer())
+    return buffer
   }
   const limit=touchUi()?12:30
   // 载具位姿按人算一份（IDOK-839）：驾驶员是车的位置，乘客直接用同一辆车的。
-  const tracks=new Map<string,ReturnType<typeof createTrack>>(),poses=new Map<string,VehiclePose>(),crews=new Map<string,VehiclePose>()
+  // 位姿本身来自上面那份缓冲，这里只处理坡度/倾角平滑与「谁负责画车」。
+  const poses=new Map<string,VehiclePose>(),crews=new Map<string,VehiclePose>()
   const kindOf=(p:Player)=>p.vk||(p.bike&&p.bike!=='heli'?(p.bike==='bicycle'?'bicycle':'bike'):'')
   const point={x:0,y:0,z:0}
-  function push(p:Player){
-    if(!kindOf(p)){tracks.delete(p.id);poses.delete(p.id);return}
-    let track=tracks.get(p.id);if(!track)tracks.set(p.id,track=createTrack())
-    // 载具用服务端 tick 换算成时间，而不是本地到达时间：这样车和人在同一条
-    // 时间线上，不会出现「人画到下一帧、车还停在上一个包」的错位。
-    track.push(p.k!==undefined?p.k*TICK_MS:performance.now(),{x:p.bx,y:p.y+(p.vo??0),z:p.bz,yaw:p.byaw})
-  }
-  function syncVehicles(dt:number,now:number){crews.clear()
-    for(const [id,track] of tracks){
-      const p=records.get(id);if(!p)continue
-      let v=poses.get(id);const fresh=!v;if(!v)poses.set(id,v={x:p.bx,y:p.y,z:p.bz,yaw:p.byaw,pitch:0,lean:0,speed:0})
+  function hasVehicle(p:Player){return !!kindOf(p)}
+  function syncVehicles(dt:number,drawTick:number|undefined){crews.clear()
+    for(const [id] of poses){
+      if(!records.get(id))poses.delete(id)
+    }
+    for(const [id,player] of records){
+      if(!hasVehicle(player)){poses.delete(id);continue}
+      const buffer=buffers.get(id)
+      if(!buffer||drawTick===undefined)continue
+      let v=poses.get(id);const fresh=!v
+      if(!v)poses.set(id,v={x:player.bx,y:player.y,z:player.bz,yaw:player.byaw,pitch:0,lean:0,speed:0})
       const {x,y,z}=v
-      if(!track.sample(now,v))continue
+      // 载具位置取同一份缓冲、同一个播放头：车和人不可能错开
+      const s=buffer.at(drawTick,smoothPoint)
+      if(!s)continue
+      v.x=s.bx;v.y=s.y+(s.vo??0);v.z=s.bz;v.yaw=s.byaw
       const run=Math.hypot(v.x-x,v.z-z),ahead=-Math.sin(v.yaw)*(v.x-x)-Math.cos(v.yaw)*(v.z-z),k=1-Math.exp(-6*dt)
       // 坡度没有上报，从自己走过的高差推
       if(!fresh&&run>.01&&run<5)v.pitch+=(THREE.MathUtils.clamp(Math.atan2((v.y-y)*Math.sign(ahead||1),run),-.4,.4)-v.pitch)*k
-      v.lean+=((p.vl??0)-v.lean)*(1-Math.exp(-12*dt));v.speed=p.v
-      if(p.vh&&(!crews.has(p.vh)||!p.vs))crews.set(p.vh,v)
+      v.lean+=((player.vl??0)-v.lean)*(1-Math.exp(-12*dt));v.speed=player.v
+      if(player.vh&&(!crews.has(player.vh)||!player.vs))crews.set(player.vh,v)
     }
   }
   const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), bounds=new THREE.Sphere(new THREE.Vector3(),1.1)
@@ -136,7 +141,9 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       for(const id of visible.keys())if(!nearest.has(id))hide(id)
       for(const id of nearest)if(!visible.has(id))show(records.get(id)!)
     }
-    syncVehicles(dt,frameNow)
+    // 全场一个播放头：先推进时钟，再让所有角色用它取值。
+    const drawTick=clock.advance(frameNow)
+    syncVehicles(dt,drawTick)
     camera.updateWorldMatrix(true,false)
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const enabled=emotesEnabled()
@@ -144,15 +151,16 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     let bars=0
     const now=frameNow
     for(const [id,view] of visible){const player=records.get(id)!,pos=view.root.position
-      // 有 tick 的人在时间轴上取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
-      // 所以网络抖动不会变成画面抖动。没有 tick 的退回原来的指数平滑。
-      const track=tracks2D.get(id)
+      // 从共享播放头取值：位置由「这个包代表哪一刻」决定，与何时到达无关，
+      // 所以网络抖动不会变成画面抖动，而且所有人都在同一刻被绘制。
+      // 没有 tick 的旧服务端退回原来的指数平滑。
+      const buffer=buffers.get(id)
       let interpolated=false
-      if(track&&!track.starving(now)){
-        track.advance(now,dt)
-        if(track.sample(smoothPoint)){
-          pos.set(smoothPoint.x,smoothPoint.y,smoothPoint.z)
-          const angle=smoothPoint.yaw-view.root.rotation.y
+      if(buffer&&drawTick!==undefined){
+        const s=buffer.at(drawTick,smoothPoint)
+        if(s){
+          pos.set(s.x,s.y,s.z)
+          const angle=s.yaw-view.root.rotation.y
           view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1,1-Math.exp(-30*dt))
           interpolated=true
         }
@@ -252,7 +260,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(view.over)view.over.hidden=true
     }
   }
-  function remove(id:string){tracks.delete(id);poses.delete(id);tracks2D.delete(id);hide(id);fighters.delete(id);records.delete(id);nextSort=0}
+  function remove(id:string){poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);nextSort=0}
   function clear(){for(const id of records.keys())remove(id)}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
@@ -260,23 +268,39 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   }
   function helping(id:string,target:string,progress=0){const f=fighters.get(id);if(f){f.helping=target;f.assistProgress=progress}}
   function reveal(id:string){const f=fighters.get(id);if(f)f.hpShownUntil=performance.now()+config.overheadBarHideSeconds*1000}
-  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000});push(records.get(player.id)!)
+  return {tick,clear,remove,combat,helping,reveal,list:()=>[...records.values()],add(player:Player){remove(player.id);const f=new Fighter();fighters.set(player.id,f);f.receive(player as CombatPacket,performance.now());records.set(player.id,{...player,expires:performance.now()+emoteSpan(player.em??0)*1000})
       // 入场快照同时作为时间轴的第一帧，避免「刚出现时没有历史」导致的首帧抖动
-      if(typeof player.k==='number')poseTrack(player.id).receive(player.k,{x:player.x,y:player.y,z:player.z,yaw:player.yaw,v:player.v},performance.now())},
+      if(typeof player.k==='number'){
+        poseBuffer(player.id).receive(player.k,{x:player.x,y:player.y,z:player.z,yaw:player.yaw,v:player.v,bx:player.bx,bz:player.bz,byaw:player.byaw,vo:player.vo,riding:!!kindOf(player)})
+        clock.receive(player.k,performance.now())
+      }},
     emote(id:string,em:number,es:number){const p=records.get(id);if(!p||es<=(p.es??0))return
       Object.assign(p,{em,es,expires:performance.now()+emoteSpan(em)*1000})},
     reconcile(player:Player){const f=fighters.get(player.id);f?.receive(player as CombatPacket,performance.now())},
     move(id:string,pose:Pose){const player=records.get(id);if(!player)return
-      if(Math.hypot(pose.x-player.x,pose.z-player.z)>25)visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
+      // 传送/复活/上下载具会让位置突然跳很远。时间轴只会把它当成一个普通包，
+      // 于是新位置闪一帧又被拉回旧位置、再高速滑过去——正是玩家说的「频闪+瞬移」。
+      // 超过 25m 视为不连续：清掉这条轴，让新包成为起点。
+      if(Math.hypot(pose.x-player.x,pose.z-player.z)>25){
+        visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
+        buffers.get(id)?.clear()
+        poses.delete(id)
+      }
       // 有 tick 就进时间轴（远端移动的主路径）；没有 tick 的旧服务端退回即时位置
-      if(typeof pose.k==='number')poseTrack(id).receive(pose.k,{x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v},performance.now())
+      if(typeof pose.k==='number'){
+        clock.receive(pose.k,performance.now())
+        poseBuffer(id).receive(pose.k,{
+          x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,v:pose.v,
+          bx:pose.bx,bz:pose.bz,byaw:pose.byaw,vo:pose.vo,
+          riding:!!kindOf(pose as unknown as Player),
+        })
+      }
       if(player.sd!==undefined && pose.sd!==undefined && player.sd!==pose.sd){
         const view=visible.get(id)
         view?.kit?.drop(view.smoke.view().length)
       }
       // 这些字段只在需要时才发，缺了就是没有
-      Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0},pose)
-      push(player)},
+      Object.assign(player,{vk:'',vp:0,vl:0,vo:0,vh:undefined,vs:undefined,vid:undefined,kd:0},pose)},
     /** 共乘载具当前位姿（乘客镜头用）。 */
     vehicle:(vh:string)=>crews.get(vh),
     /** 附近有座位的车：to 是车上任意一个人。 */
