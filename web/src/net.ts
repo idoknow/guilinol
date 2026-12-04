@@ -135,6 +135,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
       const ws=new WebSocket(endpoint);socket=ws;welcomed=false
+      // 必须在 onmessage 之前就把 binaryType 设成 arraybuffer，否则收到的
+      // 二进制帧会是 Blob，永远进不了 ArrayBuffer 分支——而 channel 又只在
+      // 那个分支里才会被创建，形成死锁：不设类型收不到 ArrayBuffer，
+      // 收不到就不建 channel。这里提前建好。
+      if(poseBinary)ensureChannel(ws)
       let badFrames=0
       ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
       ws.onmessage=async event=>{
