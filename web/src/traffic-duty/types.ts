@@ -323,6 +323,8 @@ export interface OffDutySettlementResult {
 }
 
 export interface TrafficDutySnapshot {
+  officerGone?: boolean
+  cooldownSec?: number
   phase: DutyPhase
   durationSec: number
   remainingSec: number
@@ -542,6 +544,9 @@ export interface DutyOfficerNpcRef {
 }
 
 export interface TrafficDutyHost {
+  requestSlot?: (lost: () => void) => Promise<string> | undefined
+  releaseSlot?: () => void
+  cooldownSec?: () => number
   getPlayerPos: () => Position | null
   getPlayerYaw?: () => number
   getPlayerForward?: () => {x: number; z: number}
@@ -636,6 +641,7 @@ export function shouldEnableDutyEntryShortcut(input: DutyEntryShortcutPolicyInpu
 }
 
 export interface TrafficDutyController {
+  sunset(): void
   /** Blocked unless the Jiefang officer briefing dialogue has been completed; returns current snapshot. */
   startDuty(): TrafficDutySnapshot
   abandonDuty(): TrafficDutySnapshot
