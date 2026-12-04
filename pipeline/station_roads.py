@@ -262,7 +262,7 @@ def apply_landing_survey(manifest, survey):
     tiles = {tile["file"]: tile for tile in manifest["chunks"]}
     for row in survey["paving"]:
         paving = tiles[row["file"]].setdefault("stationPaving", {})
-        for key in ("tracksideShoulders", "crossingGrades", "ballastCuts"):
+        for key in ("tracksideShoulders", "crossingGrades", "crossingProfiles", "ballastCuts"):
             if key in row:
                 paving.setdefault(key, []).extend(row[key])
 

@@ -1,3 +1,4 @@
+import { gradeCrossing, type CrossingProfile } from './crossing-profile'
 import {buildRoadMarkings,type RoadMarkingGraph} from './road-markings.ts'
 import {emitVergeCurbWalls,fitCurbReturns,type CurbReturn} from './curb-returns'
 import {platformShift, type PlatformGrade} from './platform-grade'
@@ -25,7 +26,7 @@ import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
 type Pair=[number,number]
-export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
+export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; crossingProfiles?:CrossingProfile[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
 type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
@@ -76,6 +77,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const ballastCuts = paving?.ballastCuts && stationShoulders(paving.ballastCuts)
   const trackside = paving?.tracksideShoulders && stationShoulders(paving.tracksideShoulders, 2)
   const crossing = paving?.crossingGrades && stationShoulders(paving.crossingGrades, 2)
+  const profiles = paving?.crossingProfiles?.map(gradeCrossing)
   const remaining=stationCuts?stationPaving(stationCuts,stationLevel?.protectedAt):null
   const rawBaseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
   const baseLevel=(x:number,z:number)=>jiefangBridgeheadBaseLevel(x,z,rawBaseLevel,origin)
@@ -177,14 +179,15 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     writeSurface(first,second,third,kind,u1,u2,u3,vertical)
   }
   function writeSurface(first:THREE.Vector3,second:THREE.Vector3,third:THREE.Vector3,kind:number,u1:number,u2:number,u3:number,vertical:boolean){
-    if (!trackside && !crossing) return writeGradedSurface(first,second,third,kind,u1,u2,u3,vertical)
+    if (!trackside && !crossing && !profiles) return writeGradedSurface(first,second,third,kind,u1,u2,u3,vertical)
     const lane = kind === 0 || kind === 5
     const verge = kind === 1 || kind === 2 || kind === 3 || kind === 4 || kind === 6
     const pieces = trackside && !platformPath && (lane || verge)
       ? trackside(first,second,third) : [[first,second,third]]
     for (const piece of pieces) for (let i=1;i+1<piece.length;i++) {
       const [a,b,c] = [piece[0],piece[i],piece[i+1]]
-      const finished = lane && crossing ? crossing(a,b,c,true) : [[a,b,c]]
+      let finished = lane && crossing ? crossing(a,b,c,true) : [[a,b,c]]
+      if (lane && profiles) for (const grade of profiles) finished = finished.flatMap(grade)
       for (const poly of finished) for (let j=1;j+1<poly.length;j++)
         writeGradedSurface(poly[0],poly[j],poly[j+1],kind,u1,u2,u3,vertical)
     }
