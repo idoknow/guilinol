@@ -38,6 +38,7 @@ export interface AmbientWorldSources {
   getSurfaceKinds?: (x: number, z: number) => number[] | undefined
   getSupportKind?: (x: number, z: number, refY: number) => string | undefined
   getWaterDistance?: (x: number, z: number, maxDist?: number) => number
+  getWaterLevel?: (x: number, z: number) => number | undefined
   getTrafficActors?: () => readonly AmbientTrafficActorLike[]
   getPeaks?: () => readonly AmbientPeakLike[]
   getLoadedForest?: () => ReadonlyMap<AmbientTreeTileLike, readonly AmbientTreeLike[]> | undefined
@@ -65,6 +66,7 @@ export function detectFootstepSurface(opts: {
   /** 0..1 tree/peak cover nearby; bare terrain only counts as grass in a park or on a hillside. */
   nature?: number
   waterDistance?: number
+  heightAboveWater?: number
 }): FootstepSurface {
   if (opts.indoor) return 'indoor'
   const kinds = opts.surfaceKinds
@@ -82,8 +84,11 @@ export function detectFootstepSurface(opts: {
     return inScenicLakes || hasTimber ? 'wood' : 'bridge'
   }
   if (hasTimber) return 'wood'
-  if ((opts.waterDistance ?? Infinity) <= 5 && sup !== 'road' && !hasRoad) return 'shore'
-  if (sup === 'sidewalk' || sup === 'landmark') return 'stone'
+  const waterDistance = opts.waterDistance ?? Infinity
+  if (sup === 'sidewalk' || sup === 'landmark') {
+    return waterDistance <= 1 && (opts.heightAboveWater ?? 0) > 1.5 ? 'bridge' : 'stone'
+  }
+  if ((sup === 'ground' || !sup) && waterDistance <= 5 && !hasRoad) return 'shore'
   if (sup === 'road') return 'asphalt'
   if (sup === 'ground') {
     if (hasRoad) return 'asphalt'
@@ -313,6 +318,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         shizijieUnderpass: sources.shizijieUnderpass,
       })
 
+      const waterLevel = dWater <= 1 ? sources.getWaterLevel?.(pos.x, pos.z) : undefined
       cachedSurface = detectFootstepSurface({
         x: pos.x,
         z: pos.z,
@@ -321,6 +327,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         supportKind: cachedSupportKind,
         nature: cachedNature,
         waterDistance: dWater,
+        heightAboveWater: waterLevel === undefined ? undefined : footY - waterLevel,
       })
     }
 

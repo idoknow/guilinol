@@ -1676,6 +1676,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     getPosition:()=>walker?.active?walker.position:camera.position,
     getFootY:()=>walker?.active?walker.footPosition.y:camera.position.y,
     getGroundY:(x:number,z:number)=>stream.groundAt(x,z),
+    getWaterLevel:(x:number,z:number)=>stream.waterLevelAt(x,z),
     getSurfaceKinds:(x:number,z:number)=>stream.surfaceAt(x,z),
     getSupportKind:(x:number,z:number,refY:number)=>walker?.active?walker.supportKindAt(x,z,refY):undefined,
     getPeaks:()=>manifest.peaks.entries,
