@@ -23,8 +23,10 @@ import { nearestOnPaths } from '../placing.ts'
 import type { XZ } from '../../survey.ts'
 import { HTL_YAW, WEST_SPEC } from './spec.ts'
 import { hongtianlei, magicalJourney } from './rides.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = WEST_SPEC.palette
+const TONE = MLD_LAND_TONES.west
 /** C3 丹霞三色（水平层理逐层轮换）。 */
 const DANXIA = [PAL.primary[0], PAL.primary[1], PAL.primary[2]] as const
 /** C3 仿木深棕（立柱 / 门廊 / 托架）。 */
@@ -99,8 +101,8 @@ function magicCastle(b: ParkBuild): void {
   const p = place(b, 'west', s.x, s.z, faceRoad(s.x, s.z, s.r + 4), undefined, rideHeightK('magicCastle'))
   const mob = b.toon.tier !== 'desktop'
   const k = p.k
-  const CASTLE = 0x7a6a8a
-  const CASTLE_ROOF = 0x3a3a6a
+  const CASTLE = TONE.magicCastle.wall
+  const CASTLE_ROOF = TONE.magicCastle.spire
   // 城堡（岩壁之后）
   k.block(CASTLE, 12, 8, 7, 0, 0, -4)
   for (const [x, z, h] of [[-5.4, -6.5, 13], [5.4, -6.5, 12], [0, -6.8, 16]] as const) roundTower(k, CASTLE, CASTLE_ROOF, 1.6, h, 5, x, 0, z)
@@ -120,13 +122,13 @@ function magicCastle(b: ParkBuild): void {
   k.cyl(0x120c0a, 1.2, 1.2, 0.5, mob ? 6 : 10, 0, 2.6, 2.05, 0, Math.PI / 2)
   // 两道瀑布 + 跌水池（原位）
   for (const x of [-2.2, 2.4]) {
-    k.box(0xd8eef4, 2.2, 8.5, 0.3, x, 4.6, 2.7)
-    k.box(0xf4fbff, 1.2, 8.5, 0.32, x + 0.2, 4.6, 2.75)
+    k.box(TONE.waterfall.curtain[0], 2.2, 8.5, 0.3, x, 4.6, 2.7)
+    k.box(TONE.waterfall.curtain[1], 1.2, 8.5, 0.32, x + 0.2, 4.6, 2.75)
   }
-  k.cyl(0x4a9ab8, 4.2, 4.2, 0.25, 14, 0, 0, 4.2)
+  k.cyl(TONE.waterfall.pool, 4.2, 4.2, 0.25, 14, 0, 0, 4.2)
   k.cyl(0xe6e2d8, 4.5, 4.5, 0.2, 14, 0, 0, 4.2)
   // 黑钢桁架桥：两端搭进最高两块岩体（y 8.2），跨过峡口与瀑布顶；落在盒碰撞内，纯景观不可走
-  steelTruss(k, [-5.2, 8.2, 0], [5.2, 8.2, 0], { h: 1.5, w: 1.8, panels: 5, chord: 0.22, web: 0.12, color: 0x1e1e22, deck: 0x3a2a1e }, mob)
+  steelTruss(k, [-5.2, 8.2, 0], [5.2, 8.2, 0], { h: 1.5, w: 1.8, panels: 5, chord: 0.22, web: 0.12, color: TONE.steel, deck: TONE.trussDeck }, mob)
   signBoard(p, 'magicCastle', 2.6, 0, s.r - 1.4, 1.3, 0, TIMBER)
   // 夜：岩洞口冷光 + 瀑布彩灯（C3 夜：瀑布岩洞彩灯）
   glow(p, 0, 1.6, 2.6, 0x5ad0ff, 1.4)
@@ -141,7 +143,7 @@ function magicCastle(b: ParkBuild): void {
 // ── 1849 木屋街 ─────────────────────────────────────────────────────────
 
 /** 木屋墙身五色轮换（C3 木屋 #8A5A3A / #5A3A24 之间的暖棕阶）。 */
-const HOUSE_TONE = [0x8a5a3a, 0x9a6a44, 0x7a4a30, 0xa0784e, 0x6a4a34] as const
+const HOUSE_TONE = TONE.house
 /** 假立面顶部轮廓轮换：银行（0 号）山花 + 阳台，其余平顶 / 阶梯 / 拱顶交替，避免一排同一张脸。 */
 const HOUSE_TOP: readonly FalseFrontTop[] = ['pediment', 'flat', 'stepped', 'arched', 'flat']
 
@@ -154,8 +156,8 @@ function westHouse(b: ParkBuild, s: MldSite, i: number): void {
   // C3 夸张：假立面 ×1.3（6.4 → 8.3 m）、招牌 ×1.3
   const a = falseFront(p, {
     hw, hd, bodyH: 4.2, frontH: 6.4 * 1.3, roofH: 1.4,
-    body: HOUSE_TONE[i % 5], front: HOUSE_TONE[(i + 2) % 5], trim: CREAM, timber: TIMBER, roof: 0x5a4a3a,
-    top: HOUSE_TOP[i % HOUSE_TOP.length], porch: 2.0, balcony: i === 0 || i === 3, shutter: i % 2 ? PAL.primary[2] : 0x2f5a35, mobile: mob,
+    body: HOUSE_TONE[i % 5], front: HOUSE_TONE[(i + 2) % 5], trim: CREAM, timber: TIMBER, roof: TONE.houseRoof,
+    top: HOUSE_TOP[i % HOUSE_TOP.length], porch: 2.0, balcony: i === 0 || i === 3, shutter: i % 2 ? PAL.primary[2] : TONE.shutter, mobile: mob,
   })
   if (i === 0) sign(p, 'bank1849', Math.min(hw * 2 - 0.3, (hw * 2 - 0.6) * 1.3), 0, 6.6, a.faceZ + 0.02)
 }

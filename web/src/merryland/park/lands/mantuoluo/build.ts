@@ -14,6 +14,7 @@ import { CAUSE_WALK_HALF, groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
 import { mantuoluoLandmarks } from './landmarks.ts'
 import { CAUSE, MANTUOLUO_GATE, MANTUOLUO_LAYOUT, MANTUOLUO_PAVE, MANTUOLUO_QUEUES, MANTUOLUO_SPEC, type MantuoluoProp, type MantuoluoQueueId } from './spec.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 export const mantuoluoLand: LegacyLandAdapter & { readonly spec: typeof MANTUOLUO_SPEC } = {
   land: 'mantuoluo',
@@ -22,17 +23,18 @@ export const mantuoluoLand: LegacyLandAdapter & { readonly spec: typeof MANTUOLU
 }
 
 const PI = Math.PI
-const STONE = 0x9a9e96
+const TONE = MLD_LAND_TONES.mantuoluo
+const STONE = TONE.stone[5]
 const STONE_D = 0x7b827e
 const LOG = 0x7a3524
 const TILE = 0x2e2e30
 const LANTERN = 0xff4a30
-const BAMBOO = 0x8f9a4e
+const BAMBOO = TONE.bamboo[0]
 const LEAF = 0x3f6a3a
 const CAMELLIA = 0xe0466a
-const PLAQUE = 0x2f8a56
+const PLAQUE = TONE.plaque
 /** 堡门双小亭：青灰瓦凹曲小四坡（chinese 曲面，翼角微翘）。 */
-const GATE_ROOF = { tile: 0x6a6e70, under: 0x4b575b, ridge: 0x4b575b } as const
+const GATE_ROOF = { tile: TONE.gateRoof, under: TONE.gateRoof, ridge: TONE.gateRoof } as const
 
 function lcg(seed: number): () => number {
   let s = seed >>> 0
@@ -96,7 +98,7 @@ function layoutProps(b: ParkBuild): void {
         shade(p, 2.2, 0.8)
         break
       case 'bamboo-fence':
-        bambooFence(p, BAMBOO, 0x7a8a3e, 0x6e5232)
+        bambooFence(p, BAMBOO, TONE.bamboo[1], TONE.bamboo[2])
         break
       case 'lantern-post':
         lanternPost(p, 1.3, 0x3a2a20, LANTERN)

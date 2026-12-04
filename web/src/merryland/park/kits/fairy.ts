@@ -13,12 +13,13 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import type { Kit, Place } from './legacy.ts'
+import { MLD_LAND_TONES } from '../style/palette.ts'
 
 /** C3 梦幻区夸张系数（单一出处；调用方乘进参数）。 */
 export const FAIRY_EXAGGERATION = { spire: 1.5, taper: 0.85, candy: 1.3, frame: 1.4 } as const
 
 /** 金色宝顶 / 星（与 legacy GOLD 同值；中性金，不属片区色板）。 */
-const FINIAL = 0xd9a53f
+const FINIAL = MLD_LAND_TONES.dream.gold
 
 function withPat(k: Kit, pat: number, draw: () => void): void {
   const prev = k.pat

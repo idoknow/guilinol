@@ -15,6 +15,7 @@ import { groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
 import { europeLandmarks } from './landmarks.ts'
 import { EUROPE_GATE, EUROPE_LAYOUT, EUROPE_PAVE, EUROPE_QUEUES, EUROPE_SPEC, type EuropeProp, type EuropeQueueId } from './spec.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 export const europeLand: LegacyLandAdapter & { readonly spec: typeof EUROPE_SPEC } = {
   land: 'europe',
@@ -23,14 +24,15 @@ export const europeLand: LegacyLandAdapter & { readonly spec: typeof EUROPE_SPEC
 }
 
 const PI = Math.PI
-const IRON = 0x1c1e22
+const TONE = MLD_LAND_TONES.europe
+const IRON = TONE.iron
 const STONE = 0xefe6d2
 const STONE_D = 0xd6cbb2
-const HEDGE = 0x3f6a34
-const HEDGE_L = 0x4f7e40
-const CYPRESS = 0x2f5a32
+const HEDGE = TONE.hedge[0]
+const HEDGE_L = TONE.hedge[1]
+const CYPRESS = TONE.hedge[2]
 const CORAL = 0xf29a8c
-const CREAM = 0xefe2c0
+const CREAM = TONE.trimWarm
 
 function lcg(seed: number): () => number {
   let s = seed >>> 0

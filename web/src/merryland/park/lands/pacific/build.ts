@@ -15,6 +15,7 @@ import { queueAt, queueLanesArgs } from '../queues.ts'
 import { pacificLandmarks } from './landmarks.ts'
 import { fringe, swallowtail, tikiTorch, totemFace, totemPole, type TorchPaint, type TotemPal } from '../../kits/polynesian.ts'
 import { PACIFIC_GATE, PACIFIC_LAYOUT, PACIFIC_PAVE, PACIFIC_QUEUES, PACIFIC_SPEC, type PacificProp, type PacificQueueId } from './spec.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 export const pacificLand: LegacyLandAdapter & { readonly spec: typeof PACIFIC_SPEC } = {
   land: 'pacific',
@@ -24,8 +25,8 @@ export const pacificLand: LegacyLandAdapter & { readonly spec: typeof PACIFIC_SP
 
 const PI = Math.PI
 const TOTEM: TotemPal = [0xf4efe6, 0x1c1c1c, 0xe8662a, 0xb8352a, 0x6b4226]
-const THATCH = 0x8a6a3a
-const THATCH_D = 0x6e5232
+const THATCH = MLD_LAND_TONES.pacific.thatch.light
+const THATCH_D = MLD_LAND_TONES.pacific.thatch.dark
 const BAMBOO = 0x6f8a3a
 const BAMBOO_D = 0x56702c
 const FIRE = 0xff7a2a

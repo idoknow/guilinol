@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { Bucket, Kit } from '../../kit.ts'
 import { createToonMaterial, type ToonSet } from '../style/toon.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
+import { mergeRideGeos } from './ride-merge.ts'
 
 export * from './ride-phase.ts'
 
@@ -150,31 +151,13 @@ export function finishRideLayer(b: object, toon: ToonSet): RideLayer {
   }
   if (!geos.length) return { mesh: null, triangles: 0, step, movingInView, seatOf }
 
-  let count = 0
-  for (const { g } of geos) count += g.attributes.position.count
-  const pos = new Float32Array(count * 3)
-  const nor = new Float32Array(count * 3)
-  const col = new Float32Array(count * 3)
-  const bone = new Float32Array(count)
-  let o = 0
-  for (const { g, bone: bi } of geos) {
-    const n = g.attributes.position.count
-    pos.set(g.attributes.position.array as Float32Array, o * 3)
-    nor.set(g.attributes.normal.array as Float32Array, o * 3)
-    col.set(g.attributes.color.array as Float32Array, o * 3)
-    bone.fill(bi, o, o + n)
-    o += n
-    g.dispose()
-  }
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  geo.setAttribute('aBone', new THREE.BufferAttribute(bone, 1))
-  geo.computeBoundingSphere()
+  // 静态件骨（单位矩阵）带的程序纹样 aPat 一并合入（R4-final 修：此前只拷 position / normal / color，纹样丢失）
+  const geo = mergeRideGeos(geos, STATIC_BONE)
+  const count = geo.attributes.position.count
+  const pattern = geo.hasAttribute('aPat')
 
   const uBones = { value: bones }
-  const mat = createToonMaterial(toon.tier, { key: 'ride-rig', ink: true, soffit: true, uniforms: { uMldBones: uBones } }, toon.uniforms)
+  const mat = createToonMaterial(toon.tier, { key: pattern ? 'ride-rig+pat' : 'ride-rig', ink: true, soffit: true, pattern, uniforms: { uMldBones: uBones } }, toon.uniforms)
   const toonCompile = mat.onBeforeCompile
   mat.onBeforeCompile = (shader, renderer) => {
     toonCompile.call(mat, shader, renderer)

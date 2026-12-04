@@ -22,19 +22,21 @@ import { nearestOnPaths } from '../placing.ts'
 import type { XZ } from '../../survey.ts'
 import { DREAM_SPEC } from './spec.ts'
 import { flyingTower, screamSwing, waterWorld } from './rides.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = DREAM_SPEC.palette
+const TONE = MLD_LAND_TONES.dream
 /** C3 梦幻：鹅黄 / 粉紫 / 天蓝 / 水鸭蓝。 */
 const YEL = PAL.primary[0]
 const PINK = PAL.primary[1]
 const TEAL = PAL.primary[3]
 /** C3 鱼鳞蓝（尖顶）+ 深一档檐裙。 */
 const SCALE = PAL.roof[0]
-const SCALE_D = 0x4a98d8
+const SCALE_D = TONE.spireDeep
 /** C3 糖果红 / 粉红 / 冰雪白。 */
 const CANDY = PAL.accent[1]
 const ROSE = PAL.accent[4]
-const CREAM = 0xf6ecd8
+const CREAM = TONE.cream
 
 // ── 梦幻城堡 ────────────────────────────────────────────────────────────
 
@@ -50,7 +52,7 @@ function dreamCastle(b: ParkBuild): void {
   const k = p.k
   const R = p.k.on(rideStatic(b))
   const K = rideHeightK('dreamCastle')
-  const DOOR = 0x5a3a6a
+  const DOOR = TONE.castleDoor
   const WALL_H = 5.0
   const BAL = 4.2
   const FZ = 5.8
@@ -137,7 +139,7 @@ function dreamCastle(b: ParkBuild): void {
   k.cyl(CREAM, 0.18, 0.22, 1.5, 6, 0, 0.5, 2.2)
   k.cyl(CREAM, 0.65, 0.3, 0.22, 10, 0, 1.9, 2.2)
   // ── 风车（主楼右后）：上收白塔身 + 红帽 + 四叶格栅帆（帆面朝前庭）
-  windmill(k, { r: 1.1, h: 8, body: 0xf2ece0, cap: 0xc8503a, sail: 0xf4f0e8, hub: 0x8a6a4a, blade: 3.0, face: 0 }, 8.6, 0, 1.5, mob)
+  windmill(k, { r: 1.1, h: 8, body: TONE.windmill.tower, cap: TONE.windmill.cap, sail: TONE.windmill.sail, hub: 0x8a6a4a, blade: 3.0, face: 0 }, 8.6, 0, 1.5, mob)
   // ── 夜：门楣檐口灯带 + 阳台跑马灯 + 尖顶星光 + 门内暖光 + 喷泉蓝光（塔窗窗芯本身进 neon）
   p.neon.box(0xffe2a8, 13.4, 0.1, 0.08, 0, WALL_H + 0.05, FZ + 0.38)
   for (let i = 0; i < 6; i++) p.chase.box(0xffd070, 0.18, 0.18, 0.18, -5 + i * 2, BAL + 1.05, 0.8)
@@ -169,7 +171,7 @@ function pixelsStation(b: ParkBuild): void {
   const p = place(b, 'dream', s.x, s.z, frontToRoad(s.x, s.z, s.rot, s.hd))
   const mob = b.toon.tier !== 'desktop'
   const k = p.k
-  k.block(0xf2f0ee, s.hw * 2 - 1, 4, s.hd * 2 - 1, 0, 0, -0.3)
+  k.block(TONE.stationWhite, s.hw * 2 - 1, 4, s.hd * 2 - 1, 0, 0, -0.3)
   k.box(CANDY, s.hw * 2 + 0.4, 0.35, s.hd * 2 + 1.0, 0, 4.6, 0.2)
   k.box(0xffffff, s.hw * 2 + 0.6, 0.15, s.hd * 2 + 1.2, 0, 4.85, 0.2)
   if (!mob) scallopTrim(k, CANDY, -s.hw - 0.1, s.hw + 0.1, 4.42, s.hd + 0.72, 0.32, false)
@@ -206,7 +208,7 @@ function magicFactory(b: ParkBuild): void {
   sign(p, 'factory', 6.4, 0, 5.4, s.hd - 2.44)
   for (let i = 0; i < 4; i++) cartoonWindow(p, k, -5 + i * (10 / 3), 3.4, s.hd - 2.47, 0.9, 1.0, 0, GOLD, mob)
   // 同心扇形马赛克铺地（门前）
-  const fan = [0xd9a53f, 0x6a7a9a, 0xb04a32, 0xd9a53f] as const
+  const fan = [TONE.factoryMosaic[0], TONE.factoryMosaic[1], TONE.factoryMosaic[2], TONE.factoryMosaic[0]] as const
   for (let i = 0; i < 4; i++) {
     const g = new THREE.RingGeometry(1.2 + i * 1.6, 2.8 + i * 1.6, 16, 1, 0, Math.PI).rotateX(-Math.PI / 2)
     const w = world(p, 0, s.hd - 2.4)
@@ -234,19 +236,19 @@ function joyTheatre(b: ParkBuild): void {
   const mob = b.toon.tier !== 'desktop'
   const k = p.k
   const R = s.hd + 0.3
-  k.block(0xf0e6d6, s.hw * 2, 6, s.hd * 2, 0, 0, 0)
+  k.block(TONE.theatre.wall, s.hw * 2, 6, s.hd * 2, 0, 0, 0)
   const roof = new THREE.CylinderGeometry(R, R, s.hw * 2 + 0.6, 18, 1, true, 0, Math.PI).rotateZ(Math.PI / 2).scale(1, 0.42, 1)
-  k.geo(0x5a7ab8, roof, 0, 6, 0)
+  k.geo(TONE.theatre.vault, roof, 0, 6, 0)
   for (const e of [-1, 1]) {
     const cap = new THREE.CircleGeometry(R, 12, 0, Math.PI).scale(1, 0.42, 1)
     k.geo(0xe6dccb, cap, e * (s.hw + 0.3), 6, 0, (e * Math.PI) / 2)
   }
-  k.box(0xc8503a, 8, 0.3, 2.4, 0, 4.2, s.hd + 1.1)
-  if (!mob) scallopTrim(k, 0xf6ecd8, -4, 4, 4.05, s.hd + 2.31, 0.34, false)
-  for (const e of [-1, 1]) k.block(0xc8503a, 0.3, 4.2, 0.3, e * 3.8, 0, s.hd + 2.1)
+  k.box(TONE.theatre.awning, 8, 0.3, 2.4, 0, 4.2, s.hd + 1.1)
+  if (!mob) scallopTrim(k, CREAM, -4, 4, 4.05, s.hd + 2.31, 0.34, false)
+  for (const e of [-1, 1]) k.block(TONE.theatre.awning, 0.3, 4.2, 0.3, e * 3.8, 0, s.hd + 2.1)
   k.block(0x3a2a3a, 5, 3.4, 0.1, 0, 0, s.hd + 0.02)
   sign(p, 'theatre', 3.6, 0, 4.85, s.hd + 2.32)
-  for (let i = 0; i < 6; i++) cartoonWindow(p, k, -8 + i * 3.2, 4.4, s.hd + 0.03, 0.9, 0.7, 0, 0xc8503a, mob)
+  for (let i = 0; i < 6; i++) cartoonWindow(p, k, -8 + i * 3.2, 4.4, s.hd + 0.03, 0.9, 0.7, 0, TONE.theatre.awning, mob)
   glow(p, 0, 4.0, s.hd + 2.5, 0xfff0d0, 1.4)
   shade(p, s.hw * 2 + 1, s.hd * 2 + 1)
 }

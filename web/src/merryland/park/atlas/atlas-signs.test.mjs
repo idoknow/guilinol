@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { ATLAS_SIGN_BIND, atlasSignTexts, resolveAtlasSigns } from './signs.ts'
-import { LAND_SIGN_SPECS, PARK_SIGNS, PENDING_BRIDGE_SIGNS } from './land-signs.ts'
+import { LAND_SIGN_SPECS, PARK_SIGNS } from './land-signs.ts'
 import { QUEUE_SIGNS } from '../dress/queue-signs.ts'
 
 const LAND_IDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -18,9 +18,9 @@ test('IDOK-644 招牌：汇总表正好是八区片区卡', () => {
   for (const s of landSigns) assert.ok(LAND_IDS.includes(s.key.split('.')[0]), `${s.key} 前缀不是片区 id`)
 })
 
-test('IDOK-644 招牌：图集文字集合 = 八区 spec.signs 原文并集（含待迁桥头牌）', () => {
+test('IDOK-644 招牌：图集文字集合 = 八区 spec.signs 原文并集', () => {
   const T = resolveAtlasSigns(PARK_SIGNS)
-  const want = textsOf([...landSigns, ...PENDING_BRIDGE_SIGNS])
+  const want = textsOf(landSigns)
   assert.deepEqual([...atlasSignTexts(T)].sort(), [...want].sort())
 })
 
@@ -50,15 +50,17 @@ test('IDOK-644 招牌：缺招牌、取超行数、自造文案都抛错', () =>
   assert.throws(() => resolveAtlasSigns(bad), /禁用自造字样/)
 })
 
-test('IDOK-644 招牌：待迁桥头牌只收 C3「跨水桥梁」卡原文，且不与片区卡重复', () => {
+test('IDOK-644 招牌：三块桥头牌已在片区卡，原文出自 C3「跨水桥梁」卡', () => {
   const arch = readFileSync(new URL('../../ARCHITECTURE.md', import.meta.url), 'utf8')
   const card = arch.split('\n').find(l => l.startsWith('**跨水桥梁 `bridge`**'))
   assert.ok(card, 'ARCHITECTURE.md 找不到跨水桥梁卡')
-  const landKeys = new Set(landSigns.map(s => s.key))
-  for (const s of PENDING_BRIDGE_SIGNS) {
-    assert.ok(!landKeys.has(s.key), `${s.key} 已在片区卡里，删掉过渡项`)
+  const byKey = new Map(landSigns.map(s => [s.key, s]))
+  for (const key of ['west.canyonBridge', 'pacific.rainbow', 'europe.nineArch']) {
+    const s = byKey.get(key)
+    assert.ok(s, `${key} 不在片区卡里`)
     for (const l of s.lines) assert.ok(card.includes(`\`${l.text}\``), `${l.text} 不在 C3 桥卡里`)
   }
+  assert.deepEqual(PARK_SIGNS, landSigns, '图集取字表应当就是八区片区卡')
 })
 
 test('IDOK-644 招牌：atlas.ts 源码里没有硬编码招牌字', () => {

@@ -18,7 +18,7 @@
  */
 import { MLD_SITES, type MldXZ } from '../../../contract.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
-import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { WIN, frontToRoad, glow, place, shade, sign, type ParkBuild } from '../../kits/legacy.ts'
 import {
@@ -28,6 +28,7 @@ import {
 import { pirateRides } from './rides.ts'
 
 const PAL = MLD_LAND_PALETTE.pirate
+const TONE = MLD_LAND_TONES.pirate
 const PI = Math.PI
 
 /** C3 白石 / 黑岩 / 绿松石 / 船体深棕 / 红字（style/palette.ts）。 */
@@ -40,20 +41,14 @@ const GOLD = PAL.accent[0]
 const ROPE = PAL.accent[3]
 const FIRE = PAL.nightWarm
 // 以下暂为本文件常量，待收尾会话并入 style/palette.ts（见 TODO-palette-atlas.md）
-const STONE_CAP = 0xf6f2ea
-const STONE_PLINTH = 0xd2cabb
-const DOOR = 0x5a3a24
-const HARBOR_WALL = 0xf2ece0
-const HARBOR_RIDGE = 0x2e1e14
+const STONE_CAP = TONE.stoneCap
+const STONE_PLINTH = TONE.stonePlinth
+const DOOR = TONE.door
+const HARBOR_WALL = TONE.harborWall
+const HARBOR_RIDGE = TONE.harborRidge
 const COBBLE = PAL.ground[0]
 const DECK = PAL.ground[2]
-const SKULL: SkullPaint = {
-  strata: [0x685e54, 0x7e7266, 0x685e54, 0x7e7266, 0x524942],
-  ledge: 0x524942,
-  bone: 0xc6beb0,
-  hollow: 0x17120e,
-  ember: 0xe89238,
-}
+const SKULL: SkullPaint = TONE.skull
 
 export interface ShotHint {
   readonly landmark: string

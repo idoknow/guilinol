@@ -13,7 +13,7 @@
  */
 import * as THREE from 'three'
 import { MLD_SITES, localToWorld } from '../../../contract.ts'
-import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { groundHeight } from '../../terrain.ts'
 import { faceRoad, frontToRoad, glow, place, shade, sign, signBoard, siteR, type ParkBuild } from '../../kits/legacy.ts'
 import {
@@ -31,14 +31,15 @@ const CORAL = PAL.primary[1]
 const SPIRE_GREY = PAL.roof[0]
 const WHITE_STONE = PAL.trim
 /** 色板外（TODO-palette-atlas.md）：奶油线脚、勒脚暖灰、蓝鳞瓦、檐底、拱门内填、灯笼亭鼓座、喷泉水色。 */
-const CREAM = 0xefe2c0
-const PLINTH = 0xc9bba0
-const SCALE_BLUE = 0x3f78b8
-const EAVE_UNDER = 0x4a5664
-const DOOR_FILL = 0x2a3328
-const LANTERN_DRUM = 0x2e3440
-const POOL = 0x5aa8c8
-const JET = 0xdff4ff
+const TONE = MLD_LAND_TONES.europe
+const CREAM = TONE.trimWarm
+const PLINTH = TONE.plinth
+const SCALE_BLUE = TONE.scaleBlue
+const EAVE_UNDER = TONE.eaveUnder
+const DOOR_FILL = TONE.doorFill
+const LANTERN_DRUM = TONE.lanternDrum
+const POOL = TONE.water.pool
+const JET = TONE.water.jet
 const LAMP = PAL.nightWarm
 
 /**

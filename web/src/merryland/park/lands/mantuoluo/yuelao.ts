@@ -14,17 +14,19 @@ import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, glow, place, shade, sign, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { registerTour, tourDuration } from '../../kits/ride-parts-europe-mantuoluo.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
+import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 
-const WALL = 0xf2efe8
+const PAL = MLD_LAND_PALETTE.mantuoluo
+const WALL = PAL.primary[0]
 const COLM = 0x4a2b1d
-const TILE = 0x2f343a
+const TILE = PAL.roof[1]
 const RIDGE = 0x464e56
 const SOFFIT = 0x3b2216
 const STONE = 0xe8e4dc
 const STONE_D = 0xcfc9bd
 const GILT = 0xe0b44a
 const NICHE = 0x6e1f1a
-const LANTERN = 0xe6392e
+const LANTERN = PAL.accent[0]
 const SILK = 0xc92a2a
 const PLAQUE = 0x1c1f22
 const DOOR = 0xa8322a

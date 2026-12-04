@@ -17,9 +17,11 @@ import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pi
 import { rideHeightK } from '../../life/rides.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect, type P3, type Prof, type Track } from './track.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const TAU = Math.PI * 2
-const THATCH = 0xc9a25a
+const THATCH = MLD_LAND_TONES.pacific.thatch.light
+const THATCH_D = MLD_LAND_TONES.pacific.thatch.dark
 const FLAG_RED = 0xd8282a
 const footY = (x: number, z: number): number => (isWater(x, z) ? BED_Y : groundHeight(x, z))
 
@@ -181,7 +183,7 @@ function surfStation(b: ParkBuild, desk: boolean): void {
   th.pat = PATTERN_INDEX.thatch
   hip(th, THATCH, 7.4, 11.2, 1.9, 0, deckY + 3.6, -0.2)
   k.block(0xe6c45a, 3.6, 1.6, 0.2, 0, deckY + 4.3, -5.4)
-  hip(th, THATCH, 4.6, 7.0, 2.2, 0, deckY + 5.4, -0.2)
+  hip(th, THATCH_D, 4.6, 7.0, 2.2, 0, deckY + 5.4, -0.2)
   if (desk) {
     const fy = deckY + 3.6
     const fr: readonly [number, number] = [0xe8662a, 0xf4efe6]

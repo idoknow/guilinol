@@ -320,6 +320,8 @@ const SIGNS: readonly SignSpec[] = [
   { key: 'west.hongtianlei', lines: [{ text: '轰天雷', script: 'sc' }], px: [256, 64], style: 'custom', lit: true, ref: `${REF}vr720_08_hongtianlei_and_magical_journey.jpg` },
   { key: 'west.journey', lines: [{ text: '梦幻旅程', script: 'sc' }, { text: 'MAGICAL JOURNEY', script: 'en' }], px: [512, 128], style: 'custom', lit: true, ref: `${REF}vr720_08_hongtianlei_and_magical_journey.jpg` },
   { key: 'west.noClimb', lines: [{ text: '禁止攀爬', script: 'sc' }], px: [256, 64], style: 'warning', lit: false, ref: `${REF}official_wildwest_08.jpg` },
+  // 桥头牌（C3「跨水桥梁」卡原文；片区归属按 PROTOTYPE-VISUAL-BIBLE，图集格见 atlas/signs.ts）
+  { key: 'west.canyonBridge', lines: [{ text: '峡谷桥', script: 'sc' }], px: [256, 64], style: 'wood-board', lit: false, ref: `${REF}vr720_07_canyon_rafting.jpg` },
 ]
 
 // ── 设施（排队 → 人群模拟） ───────────────────────────────────────────────────────────

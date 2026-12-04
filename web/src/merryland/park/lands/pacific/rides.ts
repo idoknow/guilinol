@@ -23,6 +23,7 @@ import {
 } from './boats.ts'
 import { COASTER_SEAT, coasterRide } from './coaster.ts'
 import { lerp, mod, smooth } from './track.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const TAU = Math.PI * 2
 const DEG = Math.PI / 180
@@ -167,7 +168,7 @@ function cageCenter(bg: Bungee, t: number, out: THREE.Vector3): THREE.Vector3 {
 }
 
 const TIKI = [0xc8402a, 0xf2c030, 0x1f7a8a, 0xf2e6c8] as const
-const THATCH = 0xc9a25a
+const THATCH = MLD_LAND_TONES.pacific.thatch.light
 const FLAG_RED = 0xd8282a
 
 /** 图腾柱（底在 (x, y, z)，高 h，脸朝局部 ry）：彩段 + 白眼 + 黑獠牙嘴 + 顶翼。 */

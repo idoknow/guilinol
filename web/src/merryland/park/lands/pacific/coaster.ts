@@ -19,6 +19,7 @@ import { BED_Y, groundHeight } from '../../terrain.ts'
 import { pathClearance } from '../placing.ts'
 import { COASTER_LIFT_X, COASTER_PTS, COASTER_STATION_Y, COASTER_STATION_Z } from './coaster-course.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, trackTurn, rect, type Prof, type Track } from './track.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const RAIL = 0xa8662e
 const RAIL_D = 0x7a4420
@@ -26,7 +27,8 @@ const PIER = 0xa35a2a
 const ROCK = 0x3c3a3a
 const BODY = 0x1d1d1f
 const TRIM = 0xc8202a
-const THATCH = 0xc9a25a
+const THATCH = MLD_LAND_TONES.pacific.thatch.light
+const THATCH_D = MLD_LAND_TONES.pacific.thatch.dark
 const WOOD = 0x6b4a2a
 const G = 9.8
 /** 车厢沿轨间距 / 机车长（m）。 */
@@ -311,7 +313,7 @@ function drawStation(b: ParkBuild, desk: boolean): void {
   k.box(TRIM, 24.4, 0.18, 0.1, 0, ry - 0.08, zt - 4.5)
   if (desk) {
     const y2 = ry + 0.1 + 1.6
-    hip(th, 0xa8824a, 21.6, 4.2, 1.5, 0, y2, zt - 1.15)
+    hip(th, THATCH_D, 21.6, 4.2, 1.5, 0, y2, zt - 1.15)
     const rx = (21.6 - 4.2) / 2
     const ryTop = y2 + 1.5
     for (const e of [-1, 1]) {

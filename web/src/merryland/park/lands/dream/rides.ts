@@ -11,6 +11,7 @@ import { registerSeat } from '../../life/seats.ts'
 import { boneSeat, booth, fenceLine, geoOf, harnessSeat, localSeat, Route, steps, trough } from '../../kits/ride-parts-west-dream.ts'
 import { atlasRemap, bm, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { SCREAM_RIG } from './spec.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -22,7 +23,7 @@ export function flyingTower(b: ParkBuild): void {
   const p = place(b, 'dream', s.x, s.z, faceRoad(s.x, s.z, 12))
   const mob = b.toon.tier !== 'desktop'
   const k = p.k.on(rideStatic(b))
-  const OR = 0xf07a1e
+  const OR = MLD_LAND_TONES.dream.flyingTruss
   const RED = 0xd8262a
   const YEL = 0xf2c21a
   const H = 50 * rideHeightK('flyingTower')

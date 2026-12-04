@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three'
 import { MLD_SITES, type MldXZ } from '../../../contract.ts'
-import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { WARM, WHITE, WIN, frontToRoad, glow, place, shade, type ParkBuild } from '../../kits/legacy.ts'
 import { colonnade, cupola, dormer, louverWindow, mintHip, pediment, scallop, tapaBand } from '../../kits/polynesian.ts'
@@ -27,9 +27,10 @@ const TOTEM_BLACK = PAL.accent[0]
 const TOTEM_ORANGE = PAL.accent[1]
 const TEAK = PAL.trim
 // 以下暂为本文件常量，待收尾会话并入 style/palette.ts（见 TODO-palette-atlas.md）
-const MINT_D = 0x6ab89a
-const PLINTH = 0xd8d2c4
-const GOLD = 0xd9a53f
+const TONE = MLD_LAND_TONES.pacific
+const MINT_D = TONE.mintDark
+const PLINTH = TONE.hallPlinth
+const GOLD = TONE.finial
 
 export interface ShotHint {
   readonly landmark: string

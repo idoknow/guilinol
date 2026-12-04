@@ -12,8 +12,10 @@ import { arcPts, boneSeat, booth, fenceLine, harnessSeat, innerBox, LoopPath, pa
 import { octCanopy, steppedGable, totemPole, type TotemSeg } from '../../kits/western.ts'
 import { GOLD, bm, glow, place, shade, sign, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { HTL_YAW, WEST_SPEC } from './spec.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = WEST_SPEC.palette
+const TONE = MLD_LAND_TONES.west
 
 /**
  * 轰天雷（Power Tower 式弹射塔，报告第二章 + 第四章修正）：橙钢四柱桁架塔 + 下段四节雕刻图腾 + 雷鸟展翼塔冠 + 背后一对黑钢斜撑（夜景剪影）；
@@ -33,7 +35,7 @@ export function hongtianlei(b: ParkBuild): void {
   const H = 30 * K
   const TW = 1.5
   const TT = 19.6
-  const ORANGE = 0xd95b26
+  const ORANGE = TONE.htlSteel[0]
   // C3 西部：亮紫栏杆 #8E3FC0、雨棚淡粉紫 #D9B8E0（片区色板 accent）
   const PURP = PAL.accent[1]
   const LILAC = PAL.accent[0]
@@ -70,14 +72,14 @@ export function hongtianlei(b: ParkBuild): void {
     for (let f = 0; f < 4; f++) {
       const [ax, az] = C[f]
       const [cx, cz] = C[(f + 1) % 4]
-      bm(res ? R : k, 0xe06324, ax, y, az, cx, y, cz, 0.2)
+      bm(res ? R : k, TONE.htlSteel[1], ax, y, az, cx, y, cz, 0.2)
       // 腹杆：桌面隔节画（四面同向斜，远看仍是格构塔）
-      if (!mob && j % 2 === 0) bm(k, 0xe06324, ax, y, az, cx, y + bay, cz, 0.14)
+      if (!mob && j % 2 === 0) bm(k, TONE.htlSteel[1], ax, y, az, cx, y + bay, cz, 0.14)
     }
   }
   // ── 图腾柱（kit totemPole）：四个叠起的雕刻头像（体块 + 顶檐常驻；五官近处，前后两面；鼻尖 < 1.94 让开座架前框）
-  const TOT = [0x5a3928, 0xb9382c, 0x2f8f8b, 0x6a3a22] as const
-  const BROW = [0xd99b38, 0x2f8f8b, 0xd99b38, 0xb9382c] as const
+  const TOT = TONE.totem
+  const BROW = TONE.totemBrow
   const HS = [5.0, 4.4, 4.8, 4.8] as const
   const segs: TotemSeg[] = HS.map((h, i) => ({ h, body: TOT[i], brow: BROW[i], eye: i % 2 ? 0xffd040 : 0x40e0ff, nose: BROW[(i + 1) % 4], wing: BROW[(i + 2) % 4] }))
   totemPole(R, k, p.neon, segs, 3.3, DECK, true, mob)

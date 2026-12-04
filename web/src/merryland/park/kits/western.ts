@@ -13,6 +13,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { glow, type Kit, type Place } from './legacy.ts'
+import { MLD_LAND_TONES } from '../style/palette.ts'
 
 type P3 = readonly [number, number, number]
 
@@ -253,7 +254,7 @@ export function strataMass(k: Kit, o: StrataOpts, x: number, y: number, z: numbe
   const taper = o.taper ?? 0.7
   const jit = o.jitter ?? 0.35
   const bh = o.h / o.bands
-  const seam = 0x4a2418
+  const seam = MLD_LAND_TONES.west.strataSeam
   for (let i = 0; i < o.bands; i++) {
     const t = i / Math.max(1, o.bands - 1)
     const kx = 1 - (1 - taper) * t

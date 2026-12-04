@@ -14,15 +14,17 @@ import { archWindowFlat, roundTower } from '../../kits/european.ts'
 import { registerTour, tourDuration } from '../../kits/ride-parts-europe-mantuoluo.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
+import { MLD_LAND_TONES } from '../../style/palette.ts'
 
-const WALL = 0x3a467a
-const TOWER = 0x343d70
+const CASTLE = MLD_LAND_TONES.europe.castle
+const WALL = CASTLE.wall
+const TOWER = CASTLE.tower
 const DEEP = 0x2e3866
 const STONE = 0x5c6f7b
-const BRICK = 0xb84a39
-const CREAM = 0xf4ebd9
-const YELLOW = 0xf2c94c
-const CORAL = 0xe88d82
+const BRICK = CASTLE.spire
+const CREAM = CASTLE.cream
+const YELLOW = CASTLE.yellow
+const CORAL = CASTLE.coral
 const BLACK = 0x1c1c22
 const WHITE = 0xfafafa
 const BAMBOO = 0x6aa84f

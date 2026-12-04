@@ -10,7 +10,7 @@
  */
 import { MLD_CRUISE_BOAT, MLD_CRUISE_DECK_Y, MLD_CRUISE_GANGWAY, MLD_SITES, deckById, localToWorld } from '../../../contract.ts'
 import { deckFloor } from '../../../collision.ts'
-import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { BED_Y } from '../../terrain.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { DARK, MARBLE, faceWater, glow, place, shade, sign, signBoard, type ParkBuild } from '../../kits/legacy.ts'
@@ -20,6 +20,7 @@ import { CRUISE_LINK } from './spec.ts'
 import { buildYuelao } from './yuelao.ts'
 
 const PAL = MLD_LAND_PALETTE.mantuoluo
+const TONE = MLD_LAND_TONES.mantuoluo
 const PI = Math.PI
 
 /** 白墙 / 原木 / 炭黑柱（色板 primary）、黑瓦（roof[1]）、挂灯（accent[0]）。 */
@@ -29,15 +30,15 @@ const CHARCOAL = PAL.primary[3]
 const BLACK_TILE = PAL.roof[1]
 const LANTERN = PAL.accent[0]
 /** 色板外（TODO-palette-atlas.md）：檐底深木、窗棂、红门、码头石作。 */
-const EAVE_UNDER = 0x3a2a24
-const LATTICE = 0x2a2420
-const DOOR_RED = 0xa8322a
-const PIER_STONE = 0xb4ab9c
-const PIER_CURB = 0x8e877c
-const PEBBLE = { pebble: 0x8d8478, cap: 0xa8a196, rail: 0x6e4526 } as const
-const PLANK = 0x8a6a48
-const PLANK_GAP = 0x6e5236
-const PILE = 0x9a968e
+const EAVE_UNDER = TONE.eaveUnder
+const LATTICE = TONE.lattice
+const DOOR_RED = TONE.doorRed
+const PIER_STONE = TONE.stone[0]
+const PIER_CURB = TONE.stone[1]
+const PEBBLE = { pebble: TONE.stone[2], cap: TONE.stone[3], rail: TONE.wood[0] } as const
+const PLANK = TONE.wood[1]
+const PLANK_GAP = TONE.wood[2]
+const PILE = TONE.stone[4]
 
 export interface ShotHint {
   readonly landmark: string

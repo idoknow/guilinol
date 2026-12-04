@@ -205,6 +205,8 @@ const SIGNS: readonly SignSpec[] = [
   { key: 'pacific.surf', lines: [{ text: '飞艇冲浪', script: 'sc' }], px: [256, 64], style: 'wood-board', lit: true, ref: `${REF}pacific_zone_baidu_03.jpg` },
   { key: 'pacific.coaster', lines: [{ text: '破浪过山车', script: 'sc' }], px: [320, 64], style: 'custom', lit: true, ref: `${REF}official_pacific_04.jpg` },
   { key: 'pacific.laser', lines: [{ text: '镭射战船', script: 'sc' }], px: [256, 64], style: 'custom', lit: true, ref: `${REF}official_pacific_01.jpg` },
+  // 桥头牌（C3「跨水桥梁」卡原文；片区归属按 PROTOTYPE-VISUAL-BIBLE，图集格见 atlas/signs.ts）
+  { key: 'pacific.rainbow', lines: [{ text: '彩虹桥', script: 'sc' }], px: [256, 64], style: 'custom', lit: false, ref: `${REF}pacific_bungee_baidu_09.jpg` },
 ]
 
 // ── 设施 ─────────────────────────────────────────────────────────────────────────

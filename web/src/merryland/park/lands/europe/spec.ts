@@ -251,6 +251,8 @@ const SIGNS: readonly SignSpec[] = [
   { key: 'europe.venice', lines: [{ text: '威尼斯商店', script: 'sc' }], px: [320, 64], style: 'custom', lit: true, ref: `${REF}mld_europe_1_08.jpg` },
   { key: 'europe.panda', lines: [{ text: '熊猫城堡', script: 'sc' }], px: [256, 64], style: 'custom', lit: true, ref: `${REF}baidu_verified_europe_02.jpg` },
   { key: 'europe.kart', lines: [{ text: 'D式漂移', script: 'sc' }], px: [256, 64], style: 'custom', lit: true, ref: `${REF}official_europe_01.jpg` },
+  // 桥头牌（C3「跨水桥梁」卡原文；片区归属按 PROTOTYPE-VISUAL-BIBLE，图集格见 atlas/signs.ts）
+  { key: 'europe.nineArch', lines: [{ text: '九孔桥', script: 'sc' }], px: [256, 64], style: 'gold-frame-plaque', lit: false, ref: '.research-idok644/refs/00_maps_aerial/mld_linghu_bridge_08.jpg' },
 ]
 
 // ── 设施 ─────────────────────────────────────────────────────────────────────────
