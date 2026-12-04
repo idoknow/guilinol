@@ -26,8 +26,11 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
   // cross-section so the paving bands and rails meet edge to edge (IDOK-843).
   // Fitted panels keep their surveyed square ends.
   type End={nx:number,nz:number,level:boolean}
-  const joints=new Map<string,End[]>()
+  const joints=new Map<string,End[]>(),degree=new Map<string,number>()
+  const MITRE_MAX=20*Math.PI/180
   if(sections.some(s=>s[7]&LEVEL))for(const [ax,az,ay,bx,bz,by,,flags] of sections){
+    // Every section touching a node counts, so a turnout is never mitred from one side only.
+    for(const key of [`${ax},${az},${ay}`,`${bx},${bz},${by}`])degree.set(key,(degree.get(key)??0)+1)
     const len=Math.hypot(bx-ax,bz-az)
     if(len<50 || flags&TUNNEL || fittedPanel(ax,az,bx,bz))continue  // cm
     const nx=(az-bz)/len,nz=(bx-ax)/len
@@ -45,17 +48,16 @@ export function railwayGeometry(sections:RailSection[],signs:CrossingSign[],grou
     // Offset direction at each end: the plain normal, or the mitre shared with
     // the one continuing section at that node when either side is a crossing.
     const mitre=(key:string,sign:number):[number,number]=>{
-      if(fitted || len<.5)return [nx,nz]
-      // Only a single continuation within 20 degrees: a branch (turnout or
-      // second track sharing the node) keeps square ends.
-      let ox=nx,oz=nz,found=0
+      // Only a plain two-section node turning by at most 20 degrees: a branch
+      // (turnout or second track sharing the node) keeps square ends on every side.
+      if(fitted || len<.5 || degree.get(key)!==2)return [nx,nz]
       for(const other of joints.get(key)??[]){
         if(!(flags&LEVEL) && !other.level)continue
         const tx=-sign*other.nx,tz=-sign*other.nz,dot=nx*tx+nz*tz
-        if(dot<Math.cos(.35))continue  // includes this section itself (dot -1)
-        found++;ox=(nx+tx)/(1+dot);oz=(nz+tz)/(1+dot)
+        if(dot<Math.cos(MITRE_MAX))continue  // includes this section itself (dot -1)
+        return [(nx+tx)/(1+dot),(nz+tz)/(1+dot)]
       }
-      return found===1?[ox,oz]:[nx,nz]
+      return [nx,nz]
     }
     const [lx,lz]=mitre(`${ax},${az},${ay}`,1),[rx,rz]=mitre(`${bx},${bz},${by}`,-1)
     const at=(t:number,offset:number,h:number)=>{

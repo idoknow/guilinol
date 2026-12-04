@@ -39,3 +39,29 @@ test('bands tile the crossing without overlap and no rail floats on top',()=>{
   assert.ok(!colours.has(style.steel.slice(1)),'plain running rail drawn over the crossing')
   assert.ok(colours.has(style.crossingSteel.slice(1))&&colours.has(style.flangeway.slice(1)))
 })
+
+// Section from the node at (10, 0) heading `deg` degrees, in the cm encoding.
+const leg=(deg,len=1000)=>{const r=deg*Math.PI/180;return [1000,0,0,1000+Math.round(len*Math.cos(r)),Math.round(len*Math.sin(r)),0,1000,LEVEL]}
+const squareEnds=(faces,sections)=>{
+  const seen=new Set(faces.flatMap(f=>f.points).map(key))
+  return sections.every(([ax,az,,bx,bz])=>{
+    const len=Math.hypot(bx-ax,bz-az),n=[-(bz-az)/len,(bx-ax)/len]
+    return [-1.7,1.7].every(o=>seen.has(key({x:10+n[0]*o,z:n[1]*o})))
+  })
+}
+
+test('a turnout keeps square ends on every section at the node',()=>{
+  const sections=[[0,0,0,1000,0,0,0,LEVEL],leg(10),leg(-10)]
+  const faces=draw(sections)
+  assert.ok(squareEnds(faces,sections),'a branch section was mitred from one side')
+  // No mitred outer edge anywhere near the node.
+  const xs=faces.flatMap(f=>f.points).filter(p=>Math.abs(Math.abs(p.z)-1.7)<.02&&Math.abs(p.x-10)<.5).map(p=>+p.x.toFixed(3))
+  assert.ok(xs.every(x=>Math.abs(x-10)<.02||Math.abs(x-10)>.2),`outer edges ${[...new Set(xs)]}`)
+})
+
+test('bends over 20 degrees keep square ends, smaller ones are mitred',()=>{
+  const over=[[0,0,0,1000,0,0,0,LEVEL],leg(20.5)]
+  assert.ok(squareEnds(draw(over),over))
+  const under=[[0,0,0,1000,0,0,0,LEVEL],leg(19.5)]
+  assert.ok(!squareEnds(draw(under),under))
+})
