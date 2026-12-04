@@ -466,9 +466,10 @@ test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽�
 
   assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [], supportKind: 'ground'}), 'grass')
   assert.equal(detectFootstepSurface({x: -1100, z: 300, indoor: false, supportKind: 'deck'}), 'wood')
-  assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck', waterDistance: 0}), 'bridge')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, supportKind: 'ground', waterDistance: 3}), 'shore')
   assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [0], supportKind: 'road'}), 'asphalt')
-  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: true}), 'stone')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: true}), 'indoor')
 
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: false, helicopterActive: true, busActive: false}), 'helicopter')
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: true, helicopterActive: false, busActive: false}), 'indoor')
@@ -534,7 +535,7 @@ test('民族路下穿按高度判定；桥面优先于桥下草地；小预算�
   assert.equal(detectEnclosure({...base, footY: 160.3, vehicle: 'foot'}), 'outdoor')
   assert.equal(detectEnclosure({...base, footY: 154.2, vehicle: 'foot'}), 'underground')
   const at = {x: 900, z: 900, indoor: false}
-  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'bridge')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [6], supportKind: 'deck'}), 'wood')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'ground'}), 'stone')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [], supportKind: 'ground', nature: .9}), 'grass')

@@ -66,7 +66,7 @@ export interface TransientVoiceSpawner {
     noiseBuf: AudioBuffer,
     now: number,
     surface: FootstepSurface,
-    running: boolean,
+    effort: 'walk' | 'run' | 'land',
     leftFoot: boolean,
     rng: () => number,
     onEnded: () => void,
@@ -714,16 +714,19 @@ export function createAmbientEngine(
     const spawner = hooks.spawner
     if (!spawner) return
 
-    // 1) Footsteps: stride-distance driven when walking/running on foot
-    if (sample.walkingOnFoot && sample.walkSpeed > 0.25) {
+    if (sample.walkingOnFoot && (sample.footContact === 'land' || sample.walkSpeed > 0.25)) {
       const running = sample.walkSpeed > 2.8
       const strideLen = running ? 1.28 + Math.min(0.28, (sample.walkSpeed - 2.8) * 0.08) : 0.84
-      strideAccum += sample.walkSpeed * safeDt
-      if (strideAccum >= strideLen) {
+      strideAccum = sample.footContact === undefined ? strideAccum + sample.walkSpeed * safeDt : 0
+      if (sample.footContact || strideAccum >= strideLen) {
         strideAccum %= strideLen
         if (tryReserveTransient(2)) {
-          const left = leftFootNext
+          const left = sample.footContact ? sample.footContact === 'left' : leftFootNext
           leftFootNext = !leftFootNext
+          const gain = sample.footContact === 'land' ? 1 : currentGains.footsteps
+          graph.layerGains.footsteps.gain.cancelScheduledValues(now)
+          graph.layerGains.footsteps.gain.setValueAtTime(gain, now)
+          lastLayerApplied.footsteps = gain
           const ok = registerTransient(simClock, release =>
             spawner.spawnFootstep(
               ac,
@@ -731,7 +734,7 @@ export function createAmbientEngine(
               graph!.noiseBuffer,
               now,
               sample.surface,
-              running,
+              sample.footContact === 'land' ? 'land' : running ? 'run' : 'walk',
               left,
               rng,
               release,

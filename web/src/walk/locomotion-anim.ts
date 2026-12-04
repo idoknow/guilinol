@@ -944,6 +944,7 @@ export interface LocomotionProbe {
 }
 
 export interface LocomotionAnimator {
+  takeFootContact(): 'left' | 'right' | 'land' | null | undefined
   readonly frame: LocomotionFrame
   readonly body: LocomotionBody
   /** Call right after `mixer.update(dt)` once `frame` is filled in. */
@@ -1072,6 +1073,7 @@ function noopAnimator(body: LocomotionBody): LocomotionAnimator {
   return {
     frame,
     get body() { return current },
+    takeFootContact: () => undefined,
     update() {},
     reset() {},
     halt() {},
@@ -1209,6 +1211,7 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
   let profile = LOCOMOTION_PROFILES[body]
   let weight = 0, airW = 0, dirty = false, stale = 0
   let wasGrounded = true, airTime = 0, minVy = 0, airPose = false
+  let footContact: 'left' | 'right' | 'land' | null = null
   let landTimer = -1, landDur = 0.3
   let prevFacing = NaN, turnRate = 0, prevAnimSpeed = 0, accel = 0
 
@@ -1237,6 +1240,7 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
     turnRate = accel = st.turnRoll = st.accelPitch = 0
   }
   function halt() {
+    footContact = null
     if (dirty) restore()
     clearDynamics()
     st.speed = prevAnimSpeed = st.phase = 0
@@ -1290,6 +1294,7 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
       if (!wasGrounded) {
         const impact = -minVy
         if (st.jumped || (impact > 3.4 && airTime > 0.16)) {
+          footContact = 'land'
           const k = smoothstep(4, 12, impact)
           landDur = lerp(0.30, 0.44, k) * profile.landTime
           st.landDepth = clamp(0.09 + 0.013 * impact, 0.10, 0.24) * profile.landDepth
@@ -1320,7 +1325,14 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
 
     // Stride phase. Frozen in the air so the landing can pick the strike leg.
     sampleGait(profile, st.speed, worldScale, gait)
-    if (f.grounded) st.phase = (st.phase + dt * gait.cadence * 0.5 * smoothstep(0.02, 0.3, st.speed)) % 1
+    if (f.grounded) {
+      const previous = st.phase
+      st.phase = (previous + dt * gait.cadence * 0.5 * smoothstep(0.02, 0.3, st.speed)) % 1
+      if (!footContact && f.moving && f.speed > 0.25) {
+        if (st.phase < previous) footContact = 'left'
+        else if (previous < 0.5 && st.phase >= 0.5) footContact = 'right'
+      }
+    }
 
     // Layer weights (linear ramps eased on use). Explosive jump takeoff snaps into active blend immediately so frame 1 is never stiff upright.
     const landing = landTimer >= 0
@@ -1408,6 +1420,7 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
   }
 
   function update(dtIn: number) {
+    footContact = null
     if (dirty) restore()
     const dt = clamp(Number.isFinite(dtIn) ? dtIn : 0, 1e-4, 0.1)
     if (stale > 2) clearDynamics() // skipped frames (boat, cutscene) → no stale blend
@@ -1446,6 +1459,11 @@ export function createLocomotionAnimator(root: THREE.Object3D, bodyIn: string): 
   return {
     frame,
     get body() { return body },
+    takeFootContact() {
+      const contact = footContact
+      footContact = null
+      return contact
+    },
     update,
     reset,
     halt,

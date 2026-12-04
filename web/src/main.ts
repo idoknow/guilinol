@@ -1682,6 +1682,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     getLoadedForest:()=>stream.forest.loaded,
     getVehicle:()=>walker?.active?walker.vehicle:'fly' as const,
     isWalkingOnFoot:()=>Boolean(walker?.active&&walker.vehicle==='foot'&&walker.grounded),
+    takeFootContact:()=>walker?.takeFootContact(),
+    getIndoorPlayer:()=>xxg.isIndoor()?xxg.getProbe().getState().player:szj.isIndoor()?szj.getProbe().getState().player:aptHall.isIndoor()?aptHall.getProbe().player():null,
     getWalkSpeed:()=>walker?.active&&walker.vehicle==='foot'?walker.footSpeed:0,
     isIndoor:()=>Boolean(xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||mifen.getProbe()?.getState?.().insideShop||drinks?.getProbe()?.getState?.().insideShop),
     isHelicopterActive:()=>heli.active,
