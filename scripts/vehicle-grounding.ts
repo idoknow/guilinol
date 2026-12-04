@@ -21,6 +21,8 @@ import {gunzipSync} from 'node:zlib'
 import {vehicleLayers} from './vehicle-surface'
 import {contactPose,axleHeight} from '../web/src/traffic/lane-surface'
 import {withDrawnGround} from '../web/src/traffic/wheel-pose'
+import {TRAFFIC_ROAD_REACH} from '../web/src/walk/support'
+import {ownLayer,stationsAt} from './lane-layer'
 
 const [world='public/world',output='captures/vehicle-grounding']=process.argv.slice(2)
 const LIMIT=.25, STEP=2, REACH=.6, SLOPE=52*Math.PI/180 // walk/config.ts slope; drawn-ground.ts DRAWN_REACH
@@ -34,20 +36,45 @@ const chunks=new Set(manifest.chunks.map(e=>e.x+','+e.z))
 const inWorld=(x:number,z:number)=>x>=left&&z>=top&&x<left+width&&z<top+depth&&chunks.has(Math.floor(x/256)*256+','+Math.floor(z/256)*256)
 const highestIn=(ys:number[],lo:number,hi:number)=>{let best=-Infinity;for(const y of ys)if(y>=lo&&y<=hi&&y>best)best=y;return best}
 
-// Physics: carSupportAt (walk/support.ts). A deck, or a landmark no steeper than
-// the walking slope, within the ray from refY+.55 down 1.8 m; else a road in
-// that ray; else the highest road; else terrain; else sidewalk. Tunnel and cut
-// floors are road colliders (physics.ts).
+// Physics, as the runtime casts it (walk/physics.ts `surface`: the first hit going down, i.e. the highest in range).
+// Tunnel and cut floors are road colliders. A landmark is the first hit in the ray, then refused if steeper than the
+// walking slope (no lower landmark is looked for).
+// - PHYSICS=traffic (default): `trafficSupportAt` (IDOK-883), what moving traffic cars stand on;
+// - PHYSICS=car: `carSupportAt`, the player's car and traffic before IDOK-883.
+const PHYSICS=process.env.PHYSICS??'traffic'
+const highest=(ys:number[])=>ys.length?Math.max(...ys):undefined
 function physics(x:number,z:number,refY:number){
   const l=layers(x,z),top=refY+.55,bottom=top-1.8,roads=[...l.road,...l.tunnel]
-  const landmark=highestIn(l.landmark.filter(([,slope])=>slope<=SLOPE).map(([y])=>y),bottom,top)
+  const lmHit=l.landmark.filter(([y])=>y>=bottom&&y<=top).sort((a,b)=>b[0]-a[0])[0]
+  const landmark=lmHit&&lmHit[1]<=SLOPE?lmHit[0]:-Infinity
   const bridge=Math.max(highestIn(l.deck,bottom,top),landmark)
   if(Number.isFinite(bridge))return bridge
-  const road=highestIn(roads,bottom,top)
-  if(Number.isFinite(road))return road
-  if(roads.length)return Math.max(...roads)
-  if(Number.isFinite(l.terrain))return l.terrain
-  return l.sidewalk.length?Math.max(...l.sidewalk):undefined
+  const ground=Number.isFinite(l.terrain)?l.terrain:undefined,sidewalk=highest(l.sidewalk)
+  if(PHYSICS==='car'){
+    const road=highestIn(roads,bottom,top)
+    if(Number.isFinite(road))return road
+    return highest(roads)??ground??sidewalk
+  }
+  const road=highest(roads)
+  if(road!==undefined){
+    if(road<=top&&road>=bottom)return road
+    if(road>top){
+      const inRay=highestIn(roads,bottom,top)
+      if(Number.isFinite(inRay))return inRay
+      const close=highestIn(roads,refY-TRAFFIC_ROAD_REACH,refY+TRAFFIC_ROAD_REACH)
+      if(Number.isFinite(close))return close
+    }else if(road>=refY-TRAFFIC_ROAD_REACH)return road
+  }
+  if(ground!==undefined&&ground>=bottom&&ground<=top)return ground
+  return road??ground??sidewalk
+}
+// The centre of a moving car (traffic/sim.ts `place`): placed from the lane's height, then re-read from where it was
+// placed, at most three more times, until it stays.
+function centrePhysics(x:number,z:number,ref:number){
+  let y=physics(x,z,ref)
+  if(y===undefined||y===ref)return y
+  for(let pass=0;pass<3;pass++){const next=physics(x,z,y);if(next===undefined||next===y)break;y=next}
+  return y
 }
 
 // Drawn: drawn-ground.ts. The street layer (carriageway only with roadOnly,
@@ -63,7 +90,14 @@ function drawn(x:number,z:number,near:number,roadOnly=false){
 }
 const drawnGround=withDrawnGround(undefined,drawn)
 
-// Target: the lane's own surface, independent of how a pose reads it. A lane
+// Target (IDOK-908, TARGET=own, the default): the lane's own drawn street (scripts/lane-layer.ts), tracked along the
+// lane independently of its baked heights, so a lane baked below its street (a far car buried under the road it is
+// drawn on) is scored against the street. Stations whose street layer is unsure are counted apart; stations with no
+// street drawn, a street farther than OWN_REACH from the baked grade (another way's road drawn above; a bridge lane's own deck is
+// exempt), and `floor` or
+// grade separated lanes use the nearest-layer target below (`top`).
+//
+// Nearest-layer target (TARGET=top before IDOK-908): the lane's own surface, independent of how a pose reads it. A lane
 // runs on a paved surface (street, tunnel floor, deck, landmark road) where one
 // lies within 1.8 m of the baked height, else on terrain. At the centre the
 // nearest paved layer is the lane's, unless another paved layer (more than
@@ -73,7 +107,7 @@ const drawnGround=withDrawnGround(undefined,drawn)
 // TARGET=top (default) | paved (nearest paved surface, no stacking rule) | any
 // (nearest surface of any kind, terrain included) shows how far the figures
 // depend on this definition: `top` resembles how the drawn reader picks.
-const TARGET=process.env.TARGET??'top'
+const TARGET=process.env.TARGET??'own',OWN_REACH=5
 function paved(x:number,z:number){
   const l=layers(x,z)
   if(TARGET==='any')return {paved:[...l.road,...l.tunnel,...l.deck,...l.landmark.map(([y])=>y),l.terrain],terrain:l.terrain}
@@ -86,13 +120,13 @@ function centreTarget(x:number,z:number,ref:number){
   // layer; the top one is what is seen.
   const other=near.find(y=>Math.abs(y-near[0])>.5)
   if(other!==undefined&&Math.abs(other-ref)-Math.abs(near[0]-ref)<.5)return undefined
-  return TARGET==='top'?Math.max(...near.filter(y=>Math.abs(y-near[0])<=.5)):near[0]
+  return TARGET!=='paved'&&TARGET!=='any'?Math.max(...near.filter(y=>Math.abs(y-near[0])<=.5)):near[0]
 }
 function wheelTarget(x:number,z:number,centre:number){
   const p=paved(x,z)
   let best:number|undefined
   for(const y of p.paved)if(Math.abs(y-centre)<=1&&(best===undefined||Math.abs(y-centre)<Math.abs(best-centre)))best=y
-  if(best!==undefined)return TARGET!=='top'?best:Math.max(...p.paved.filter(y=>Math.abs(y-best!)<=.5))
+  if(best!==undefined)return TARGET==='paved'||TARGET==='any'?best:Math.max(...p.paved.filter(y=>Math.abs(y-best!)<=.5))
   return Math.abs(p.terrain-centre)<=1?p.terrain:undefined
 }
 
@@ -125,23 +159,32 @@ const lanesAll=graph.lanes.filter(l=>l.kind!=='nonmotor').map(lane=>{
 }).filter(l=>l.length>.5).sort((a,b)=>Math.floor(a.start.z/256)-Math.floor(b.start.z/256)||Math.floor(a.start.x/256)-Math.floor(b.start.x/256))
 const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
 const band=lanesAll.slice(Math.floor(shard*lanesAll.length/shards),Math.floor((shard+1)*lanesAll.length/shards))
-const lanes=band.slice(0,Number(process.env.LANES||Infinity))
+// LANE_IDS=a,b,...: only these lanes, whatever the shard (fixed-point checks).
+const only=process.env.LANE_IDS?new Set(process.env.LANE_IDS.split(',').map(Number)):null
+const lanes=only?lanesAll.filter(l=>only.has(l.id)):band.slice(0,Number(process.env.LANES||Infinity))
 
-const MODES=['near','baked','drawn'] as const
+// supports: every wheel exactly on its physics support, i.e. what the physics itself gets wrong (IDOK-883).
+const MODES=['near','supports','baked','drawn'] as const
 fs.mkdirSync(output,{recursive:true})
 const outFile=path.join(output,'outliers.ndjson');fs.writeFileSync(outFile,'')
 let buffer=''
-const stats={lanes:lanes.length,floorLanes:0,stations:0,uncertainStations:0,drawnRead:0,drawnKeptBaked:0,
-  ...Object.fromEntries(MODES.map(m=>[m,{wheels:0,outliers:0,sunk:0,floating:0,lanes:0}]))} as any
+const stats={lanes:lanes.length,floorLanes:0,unsureLanes:0,stations:0,uncertainStations:0,ownStations:0,ownUnsureStations:0,fallbackStations:0,drawnRead:0,drawnKeptBaked:0,
+  ...Object.fromEntries(MODES.map(m=>[m,{wheels:0,outliers:0,sunk:0,floating:0,lanes:0,layer:0,mixed:0,fit:0}]))} as any
 const hist=Object.fromEntries(MODES.map(m=>[m,new Map<number,number>()]))
 const worst=Object.fromEntries(MODES.map(m=>[m,new Map()]))
 const started=Date.now()
+const perLane:Record<string,any>={} // LANE_IDS only: worst wheel per lane and mode
 let done=0
 for(const lane of lanes){
   if(lane.floor)stats.floorLanes++
+  if(lane.layerUnsure)stats.unsureLanes++
   const {dx,dz,start,offset}=lane
   const at=(along:number,right:number)=>[start.x+dx*along+dz*(right-offset),start.z+dz*along-dx*(right-offset)]
   const count=Math.max(1,Math.ceil(lane.length/STEP))
+  const distances=Array.from({length:count+1},(_,i)=>lane.length*i/count)
+  const own=TARGET==='own'&&!lane.floor&&!lane.gradeSeparated&&distances.every(d=>inWorld(...(at(d,0) as [number,number])))
+    ?ownLayer(stationsAt(layers,d=>at(d,0) as [number,number],distances),distances.map(d=>trackHeight(lane,d))):undefined
+  const ownUnsure=new Set(own?.unsure)
   const over=Object.fromEntries(MODES.map(m=>[m,0]))
   for(let i=0;i<=count;i++){
     const dist=lane.length*i/count
@@ -151,29 +194,43 @@ for(const lane of lanes){
     if(points.some(([x,z])=>!inWorld(x,z)))continue
     stats.stations++
     const ref=trackHeight(lane,dist)
-    const centre=centreTarget(cx,cz,ref)
+    if(ownUnsure.has(i)){stats.ownUnsureStations++;stats.uncertainStations++;continue}
+    const ownY=own?.y[i]
+    const owned=ownY!==undefined&&(Math.abs(ownY-ref)<=OWN_REACH||lane.gradeSeparated==='linear'&&own!.stations[i].deck.length>0)
+    if(owned)stats.ownStations++;else stats.fallbackStations++
+    const centre=owned?ownY:centreTarget(cx,cz,ref)
     const targets=centre===undefined?[]:points.map(([x,z])=>wheelTarget(x,z,centre))
     if(centre===undefined||targets.some(t=>t===undefined)){stats.uncertainStations++;continue}
     // Baked pose, wheel heights under pitch and roll (same order as WHEELS).
     const pose=lane.floor?contactPose(lane,dist):{y:ref,pitch:0,roll:0}
     const baked=WHEELS.map(([forward,right])=>pose.y+right*Math.sin(pose.roll)*Math.cos(pose.pitch)-forward*Math.sin(pose.pitch))
-    const centreY=physics(cx,cz,ref)
-    const nearSupports=points.map(([x,z])=>physics(x,z,centreY??ref))
+    // The sim places the centre from the baked pose's height (front/rear axle fit on a `floor` lane), not the axle height.
+    const centreY=centrePhysics(cx,cz,pose.y)
+    const nearSupports=points.map(([x,z])=>physics(x,z,centreY??pose.y))
     const near=nearSupports.some(y=>y===undefined)?baked:plane(nearSupports as number[])
-    const drawnSupports=lane.floor?[undefined]:points.map(([x,z])=>drawnGround(x,z,ref,true))
+    const drawnSupports=lane.floor||lane.layerUnsure?[undefined]:points.map(([x,z])=>drawnGround(x,z,ref,true))
     const read=drawnSupports.every(y=>y!==undefined)
     if(read)stats.drawnRead++;else stats.drawnKeptBaked++
-    const fitted={near,baked,drawn:read?plane(drawnSupports as number[]):baked}
+    const physical=!nearSupports.some(y=>y===undefined)
+    const fitted={near,supports:physical?nearSupports as number[]:baked,
+      baked,drawn:read?plane(drawnSupports as number[]):baked}
     for(const mode of MODES){
       const s=stats[mode]
+      // What went wrong at this station: the whole car on another layer (every wheel off the same way), one wheel on
+      // another layer dragging the fitted body (mixed), or a plane through supports on the right layer (fit).
+      const used=mode==='near'||mode==='supports'?(physical?nearSupports as number[]:baked):mode==='drawn'&&read?drawnSupports as number[]:baked
+      const supportGaps=used.map((y,k)=>y-targets[k]!)
+      const kind=supportGaps.every(g=>g>LIMIT)||supportGaps.every(g=>g<-LIMIT)?'layer':supportGaps.some(g=>Math.abs(g)>1)?'mixed':'fit'
       for(let k=0;k<4;k++){
         const gap=fitted[mode][k]-targets[k]!,error=Math.abs(gap)
+        if(only){const e=perLane[lane.id]??={};if(!(e[mode]?.error>=error))e[mode]={error:+error.toFixed(3),gap:+gap.toFixed(3),target:+targets[k]!.toFixed(2),ref:+ref.toFixed(2),owned}}
         const cm=Math.ceil(error*100);hist[mode].set(cm,(hist[mode].get(cm)??0)+1);s.wheels++
         if(error<=LIMIT)continue
-        s.outliers++;over[mode]++
+        s.outliers++;over[mode]++;s[kind]++
         if(gap>0)s.floating++;else s.sunk++
         const [x,z]=points[k]
-        const point={mode,lane:lane.id,street:lane.street,cls:lane.cls,floor:!!lane.floor,x,z,dist,ref,target:targets[k],gap,error}
+        const point={mode,kind,owned,lane:lane.id,street:lane.street,cls:lane.cls,floor:!!lane.floor,x,z,dist,ref,target:targets[k],gap,error,
+          onTerrain:!paved(x,z).paved.includes(targets[k]!),support:physical?nearSupports[k]:undefined}
         if(mode!=='baked')buffer+=JSON.stringify(point)+'\n'
         const old=worst[mode].get(lane.id)
         if(!old||error>old.error)worst[mode].set(lane.id,point)
@@ -187,5 +244,5 @@ for(const lane of lanes){
 fs.appendFileSync(outFile,buffer)
 const histograms=Object.fromEntries(MODES.map(m=>[m,Object.fromEntries([...hist[m]].sort((a,b)=>a[0]-b[0]))]))
 const top50=Object.fromEntries(MODES.map(m=>[m,[...worst[m].values()].sort((a,b)=>b.error-a.error).slice(0,50)]))
-fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify({limit:LIMIT,summary:stats,histograms,top50},null,1))
+fs.writeFileSync(path.join(output,'audit.json'),JSON.stringify({limit:LIMIT,summary:stats,histograms,top50,...(only?{perLane}:{})},null,1))
 console.log(JSON.stringify(stats,null,1))

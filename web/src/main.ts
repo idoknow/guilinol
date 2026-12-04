@@ -1,3 +1,4 @@
+import {airportArrival} from './intro/arrival'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -354,7 +355,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
   const drawMark=sessionMarkPass(renderer)
-  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
+  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
   const quickWarmBudget=(ms=900):WarmBudget=>({signal:AbortSignal.timeout(ms),progress(){}})
@@ -627,7 +628,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Where the boot is about to put the player — the same choice spawnCreatedCharacter / landSolo(true) / toggle(true) make.
   function plannedLanding():{x:number;z:number}|null{
     const fresh=!isDeepLink(openParams)
-    if(creatorSpawn)return getPlayMode()==='solo'&&fresh?plazaSpawn:walkConfig.gate
+    if(creatorSpawn)return fresh?airportArrival:walkConfig.gate
     if(soloStart){
       const raw=fresh&&!mpEnabled()?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
       if(raw)return sanitizeResumeSpot(raw).spot
@@ -1799,7 +1800,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       const showTraffic=trafficEnabled(getPlayMode(),trafficOverride)
       if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
         trafficRequested=true
-        void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z))).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
+        void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
       }
       trafficTick?.(elapsed/1000,walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker,
         walker?.active?walker.position:undefined,getPlayMode()==='solo',showTraffic)
@@ -1876,7 +1877,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       uploads=0
     }
   }
-  spawnCreatedCharacter=async()=>{const gate=getPlayMode()==='solo'&&!isDeepLink(openParams)?plazaSpawn:walkConfig.gate
+  // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
+  spawnCreatedCharacter=async()=>{const gate=!isDeepLink(openParams)?airportArrival:walkConfig.gate
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
     showMode()}
   try{
