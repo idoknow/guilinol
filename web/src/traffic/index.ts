@@ -334,7 +334,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
     if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
-    accumulator += warming ? .05 : Math.min(dt,.2)
+    accumulator += warming ? .25 : Math.min(dt,.2)
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
     signalDriver.advance(Math.min(dt,.2));sim.signalShift=mesh.userData.prepareRoute ? 0 : citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)

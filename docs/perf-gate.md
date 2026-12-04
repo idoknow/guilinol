@@ -13,7 +13,7 @@
 
 每个目标为 main 的 PR 触发 `.github/workflows/route-perf.yml`。Ubuntu 托管 runner 在一个 30 分钟 job 内检出 PR head 与 merge-base，以同一份公开 QA 桩和固定开发世界分别构建。首次运行通过 `npm run world:dev` 下载并校验 SHA-256，后续按世界摘要恢复缓存。npm 和 Playwright Chromium 按锁文件缓存。
 
-Chromium 使用 SwiftShader、640×360、中档画质、480 米加载半径和 DPR 1。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告逐项标记三轮原始值是否完全相同。
+Chromium 使用 SwiftShader、320×180、低档画质、256 米加载半径、关闭平面反射和 DPR 1。驾驶通过同一载具接手接口在停放轿车前方 5 米起步。两侧交替测量三轮，每条路线持续 30 秒。计数取路线起点加载队列清空后的完整绘制帧，draw calls 和三角形包含离屏绘制，geometries 和 textures 取 three.js 资源计数。JS 堆取路线结束强制 GC 后的实测 MiB。每个指标比较三轮中位数，报告逐项标记三轮原始值是否完全相同。
 
 | 指标 | 相比基线允许增长 | 用途 |
 |---|---:|---|

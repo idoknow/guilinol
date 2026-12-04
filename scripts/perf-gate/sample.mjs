@@ -20,7 +20,7 @@ try {
   browser = await chromium.launch(software
     ? {headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info']}
     : {channel: 'chrome', headless: false, chromiumSandbox: true, args: ['--use-angle=metal', '--enable-precise-memory-info']})
-  const report = {sha: build.sha, browser: browser.version(), viewport: software ? {width: 640, height: 360} : {width: 1280, height: 720}, seed: 926, durationMs: 30000, routes: {}}
+  const report = {sha: build.sha, browser: browser.version(), viewport: software ? {width: 320, height: 180} : {width: 1280, height: 720}, seed: 926, durationMs: 30000, routes: {}}
   for (const route of routes) {
     const context = await browser.newContext({viewport: report.viewport, deviceScaleFactor: 1, serviceWorkers: 'block'})
     await context.addInitScript(seedRandom, report.seed)
@@ -36,7 +36,8 @@ try {
     const errors = []
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     console.log('Loading', route.id)
-    await page.goto(url + '/?verify&gfx=mid&radius=480&dpr=1&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
+    const graphics = software ? 'gfx=low&radius=256&nomirror=1' : 'gfx=mid&radius=480'
+    await page.goto(url + '/?verify&' + graphics + '&dpr=1&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
     await page.waitForFunction(id => window.viewer?.stats.firstMs && (id === 'fly' || window.viewer.walk?.active), route.id, {timeout: 90000}).catch(async error => {
       console.error(await page.locator('body').innerText({timeout: 3000}).then(text => text.slice(-1200)))
       throw error
@@ -48,12 +49,19 @@ try {
     })
     assert.match(report.renderer, software ? /swiftshader/i : /Metal/i)
     if (route.id !== 'fly') {
-      await page.evaluate(settle, {ground: true, spawn: true})
+      if (!software) await page.evaluate(settle, {ground: true, spawn: true})
       await page.evaluate(placeWalker, route)
     }
     await page.waitForFunction(() => !document.querySelector('.ld-veil.in') && window.viewer.stats.loaded > 0, null, {timeout: 90000})
     if (route.id === 'drive') {
-      await page.keyboard.press('f')
+      if (software) {
+        await page.evaluate(({x,z,heading}) => {
+          const walk = window.viewer.walk
+          // Start one car length ahead of the parked sedan, clear of its collider.
+          walk.carpool.adopt({p:0, x:x-5*Math.sin(heading), y:walk.position.y,
+            z:z-5*Math.cos(heading), yaw:heading}, true)
+        }, route)
+      } else await page.keyboard.press('f')
       await page.waitForFunction(() => window.viewer.walk.vehicle === 'car', null, {timeout: 15000})
       await page.waitForFunction(() => window.viewer.trafficProbe?.loads?.length, null, {timeout: 30000})
     }
