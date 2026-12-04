@@ -45,8 +45,9 @@ import { bakeStaticCaster, createTreeCaster } from '../base/casters.ts'
 import { createTreeCull } from '../base/treecull.ts'
 import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
-import { beginQueueMazes, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
-import { withMazeQueues } from '../dress/queue-maze.ts'
+import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
+import { pathEdgeDist, withMazeQueues } from '../dress/queue-maze.ts'
+import { enclosureOneWays, planEnclosures, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
 import { createPlaySession, type PlaySession } from '../play/session.ts'
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
@@ -322,14 +323,23 @@ export function createPark(): ParkScene {
   const bus = entrance.bus
   // 迷宫按当前占地 / 入口 / 碰撞现算；先画（栏 / 牌坊 / 亭碰撞进 b.extra、禁入区进 b.clear），种树与路边带随后避开。
   const mazes = planParkMazes(b, landSpecs().flatMap(l => l.attractions), getPathQuery())
-  buildQueueMazes(b, mazes.plans, tier)
-  /** 换上迷宫队列的片区卡（人群排队 / F 互动 / 护栏都按迷宫折线）。 */
-  const queuedSpecs = withMazeQueues(landSpecs(), mazes.plans)
+  // IDOK-644 V1 乘坐流程围合：迷宫 + 引道 + 站台 + 出口通道围死（只有牌坊进、出口闸出）；迷宫出口闸机挪到围合出口闸。
+  const enclosures = planEnclosures({
+    edgeDist: pathEdgeDist(getPathQuery()),
+    extra: [...b.extra],
+    mazes: mazes.plans,
+    attractions: landSpecs().flatMap(l => l.attractions),
+  })
+  const mazePlans = withEnclosureExits(mazes.plans, enclosures)
+  buildQueueMazes(b, mazePlans, tier)
+  buildEnclosures(b, enclosures, mazePlans, tier)
+  /** 换上围合队列的片区卡（人群排队 / F 互动 / 护栏都按围合排队折线）。 */
+  const queuedSpecs = withEnclosureQueues(withMazeQueues(landSpecs(), mazePlans), enclosures)
   plantTrees(b)
   // 路边带在种树之后：自带种子、不动共享 b.rng，树位逐位不变；求解时避开树干碰撞。
   buildDressing(b)
-  // IDOK-644 项目护栏：路边带之后（只占空地，不压园路 / 排队栏 / 迷宫），薄墙碰撞进 b.extra。
-  buildFences(b, queuedSpecs, tier, mazes.plans)
+  // IDOK-644 项目护栏：路边带之后（只占空地，不压园路 / 排队栏 / 迷宫），薄墙碰撞进 b.extra；有围合的项目不再画。
+  buildFences(b, queuedSpecs, tier, mazePlans, new Set(enclosures.keys()))
 
   // ── 部件路由：solid（除跨水桥梁）+ cloth → 簇 / 网格散件簇 ──
   const sources: { parts: BucketPart[]; cloth: boolean }[] = []
@@ -372,6 +382,7 @@ export function createPark(): ParkScene {
 
   // 角色也用 Kit 模板拼装：必须在 releaseTemplates() 之前构建。路由部件引用的模板几何只是 CPU 数据（dispose 不清属性）。
   const player = new ParkPlayer(camera, b.extra)
+  player.oneWays = [...enclosures.values()].flatMap(enclosureOneWays)
   scene.add(player.avatar)
   releaseTemplates()
 

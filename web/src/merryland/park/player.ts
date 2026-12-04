@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PARK_Y, MLD_PLAYER, type MldObstacle } from '../contract.ts'
-import { floorAt, insideObstacle, isWater, nearestWalkable, resolveMove } from '../collision.ts'
+import { floorAt, insideObstacle, isWater, nearestWalkable, resolveMove, type MldOneWay } from '../collision.ts'
 import { Bucket, Kit, solidMaterial } from '../kit.ts'
 import { REFLECT_LAYER } from './build.ts'
 import type { MldTier } from './core/types.ts'
@@ -237,6 +237,8 @@ export class ParkPlayer {
   private readonly rig: Avatar
   /** 换场运镜期间藏起角色（人在车厢里）；park/transit.ts 控制。 */
   concealed = false
+  /** IDOK-644 V1 单向出口闸（只许从站台往园路走）。 */
+  oneWays: readonly MldOneWay[] = []
   private glol: GlolPlayerHandle | null = null
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
@@ -520,7 +522,7 @@ export class ParkPlayer {
     if (steer < 0.01 && Math.hypot(this.vx, this.vz) < 0.05) this.vx = this.vz = 0
 
     if (dt > 0 && (this.vx !== 0 || this.vz !== 0)) {
-      const next = resolveMove({ x: this.x, z: this.z }, { x: this.x + this.vx * dt, z: this.z + this.vz * dt }, MLD_PLAYER.radius, this.extra)
+      const next = resolveMove({ x: this.x, z: this.z }, { x: this.x + this.vx * dt, z: this.z + this.vz * dt }, MLD_PLAYER.radius, this.extra, this.oneWays)
       // 贴墙滑行：速度改成实际位移，下一帧不会继续「顶」着墙攒速度。
       this.vx = (next.x - this.x) / dt
       this.vz = (next.z - this.z) / dt

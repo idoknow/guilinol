@@ -7,6 +7,8 @@
  * - 入口牌坊：双柱 + 横楣 + 图集招牌（正反两面，文字 = AttractionSpec.name）+ 片区顶饰 + 夜间灯带光晕；
  * - 测高尺（色带 + 小人图标，不写字）、操作亭（窗 + 操作台）、出口闸（三辊闸 + 箭头 / 禁行图标）；
  * - 移动档只画立柱 + 扶手 + 牌坊（碰撞也只加栏与牌坊柱）。
+ * - V1 乘坐流程围合（enclosure.ts）：站台外围栏 / 引道栏 / 队首闸 / 上客闸 / 出口闸端柱。
+ *   桌面 = 立柱 + 上横杆 + 下护板（每段 ≤ 2.5 m，36 △）；移动 = 同向段合并成一根横杆 + 转折处立柱。碰撞两档一致。
  */
 import type { MldObstacle } from '../../contract.ts'
 import type { AttractionSpec, MldTier, PathQuery } from '../core/types.ts'
@@ -18,6 +20,7 @@ import {
 } from './queue-maze.ts'
 import type { XZ } from '../survey.ts'
 import { gaugeLine, legacyQueueId, mazeSign } from './queue-signs.ts'
+import { enclosureObstacles, type Enclosure, type FenceSeg, type FlowGate } from './enclosure.ts'
 
 export { QUEUE_SIGNS, gaugeLine, legacyQueueId, mazeSign, type QueueSign } from './queue-signs.ts'
 
@@ -501,4 +504,103 @@ function drawExit(b: ParkBuild, plan: MazePlan, group: SolidGroup): void {
   k.box(WHITE, 0.26, 0.06, 0.012, cx, 2.25, 0.039)
   glow(p, cx, 2.25, -0.2, 0x6aff9a, 0.8)
   shade(p, 1.8, 1.4)
+}
+
+// ── V1 乘坐流程围合 ─────────────────────────────────────────────────────
+
+const ENC_TOP = 1.05
+const GATE_BAR = YELLOW
+
+/**
+ * 画全部围合并加碰撞（两档一致）+ 清空区（上客路 / 出口通道 / 上下客点不种树、不摆路边带）。
+ * 迷宫之后、种树之前调用。返回段数（预算核对）。
+ */
+export function buildEnclosures(b: ParkBuild, enc: ReadonlyMap<string, Enclosure>, plans: ReadonlyMap<string, MazePlan>, tier: MldTier): { segs: number; runs: number } {
+  let segs = 0
+  let runs = 0
+  for (const e of enc.values()) {
+    const plan = plans.get(e.id)
+    const st = plan ? QUEUE_STYLE[plan.land as QueueTheme] : undefined
+    if (!plan || !st) continue
+    const group = plan.land as SolidGroup
+    const all = [...e.fence, ...e.corridor]
+    if (tier === 'desktop') {
+      for (const s of all) encSpan(b, s, st, group)
+      segs += all.length
+    } else {
+      const r = mergeRuns(all)
+      for (const s of r) encRun(b, s, st, group)
+      runs += r.length
+    }
+    for (const g of e.gates) encGate(b, g, st, group, tier)
+    b.extra.push(...enclosureObstacles(e))
+    for (const p of [...e.board, ...e.exitPath]) b.clear.push({ x: p[0], z: p[1], r: 1.0 })
+    for (const pts of [e.board, e.exitPath]) {
+      for (let i = 1; i < pts.length; i++) {
+        const L = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+        const n = Math.ceil(L / 1.5)
+        for (let k = 1; k < n; k++) b.clear.push({ x: pts[i - 1][0] + ((pts[i][0] - pts[i - 1][0]) * k) / n, z: pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * k) / n, r: 1.0 })
+      }
+    }
+    for (const p of [e.load, e.unload]) b.clear.push({ x: p[0], z: p[1], r: 1.6 })
+  }
+  return { segs, runs }
+}
+
+/** 桌面一段：起点立柱 + 上横杆 + 下护板（36 △）；段尾不立柱（下一段起点立）。孤立段尾补一根。 */
+function encSpan(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void {
+  const dx = s.b[0] - s.a[0]
+  const dz = s.b[1] - s.a[1]
+  const L = Math.hypot(dx, dz)
+  if (L < 0.05) return
+  const mx = (s.a[0] + s.b[0]) / 2
+  const mz = (s.a[1] + s.b[1]) / 2
+  const k = place(b, group, mx, mz, Math.atan2(dx, dz), mazeFloorY(mx, mz)).k
+  k.block(st.post, 0.1, ENC_TOP + 0.05, 0.1, 0, 0, -L / 2)
+  k.box(st.rail, 0.07, 0.07, L, 0, ENC_TOP, 0)
+  k.box(st.panel, 0.04, 0.3, L, 0, 0.3, 0)
+}
+
+/** 移动一根：横杆 + 起点立柱（24 △）。 */
+function encRun(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void {
+  const dx = s.b[0] - s.a[0]
+  const dz = s.b[1] - s.a[1]
+  const L = Math.hypot(dx, dz)
+  if (L < 0.05) return
+  const mx = (s.a[0] + s.b[0]) / 2
+  const mz = (s.a[1] + s.b[1]) / 2
+  const k = place(b, group, mx, mz, Math.atan2(dx, dz), mazeFloorY(mx, mz)).k
+  k.block(st.post, 0.1, ENC_TOP + 0.05, 0.1, 0, 0, -L / 2)
+  k.box(st.rail, 0.07, 0.07, L, 0, ENC_TOP, 0)
+}
+
+/** 同向首尾相接的段合并（移动档少画：一根横杆一条直线）。 */
+function mergeRuns(segs: readonly FenceSeg[]): FenceSeg[] {
+  const out: { a: XZ; b: XZ }[] = []
+  for (const s of segs) {
+    const last = out[out.length - 1]
+    if (last && Math.hypot(last.b[0] - s.a[0], last.b[1] - s.a[1]) < 1e-3) {
+      const l0 = Math.hypot(last.b[0] - last.a[0], last.b[1] - last.a[1])
+      const l1 = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1])
+      const dot = ((last.b[0] - last.a[0]) * (s.b[0] - s.a[0]) + (last.b[1] - last.a[1]) * (s.b[1] - s.a[1])) / (l0 * l1 || 1)
+      if (dot > 0.999) {
+        last.b = s.b
+        continue
+      }
+    }
+    out.push({ a: s.a, b: s.b })
+  }
+  return out
+}
+
+/** 闸：队首闸 / 上客闸 = 两端柱 + 黄色实心横杆（闸关着，脚本放行时穿过）；出口闸 = 两端柱（桌面另有三辊闸机 drawExit）。 */
+function encGate(b: ParkBuild, g: FlowGate, st: Style, group: SolidGroup, tier: MldTier): void {
+  const dx = g.b[0] - g.a[0]
+  const dz = g.b[1] - g.a[1]
+  const L = Math.hypot(dx, dz)
+  const k = place(b, group, g.x, g.z, Math.atan2(dx, dz), mazeFloorY(g.x, g.z)).k
+  for (const e of [-1, 1]) k.block(st.post, 0.14, ENC_TOP + 0.15, 0.14, 0, 0, (e * L) / 2)
+  if (g.kind === 'exit') return
+  k.box(GATE_BAR, 0.08, 0.08, L - 0.14, 0, 0.95, 0)
+  if (tier === 'desktop') k.box(DARK, 0.03, 0.36, L * 0.5, 0, 0.6, 0)
 }
