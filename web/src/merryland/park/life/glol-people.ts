@@ -9,7 +9,7 @@
  *   移动档不放真身）。真身与远处烘焙体同一模板，走近换身外形不跳。
  */
 import * as THREE from 'three'
-import type { DisposeCounts } from '../../kit.ts'
+import { withCamClear, type DisposeCounts } from '../../kit.ts'
 import { REFLECT_LAYER } from '../build.ts'
 import type { MldTier } from '../core/types.ts'
 import type { AvatarRig } from '../../../walk/avatar-rig.ts'
@@ -119,6 +119,18 @@ export function prepareGlolCharacter(root: THREE.Object3D, receiveShadow: boolea
       obj.receiveShadow = receiveShadow
       if (obj instanceof THREE.SkinnedMesh) obj.frustumCulled = false
     }
+  })
+}
+
+/**
+ * NPC 模板材质挂近镜头让镜（kit.withCamClear：贴镜头 / 挡在相机与玩家之间的部分抖动渐隐，宿主着色器照跑）。
+ * 只用于园区路人模板：每个模板由 buildPasserby 单独建材质，带骨骼克隆共享之；玩家角色另行加载、不经这里。
+ */
+export function clearNpcMaterials(root: THREE.Object3D): void {
+  root.traverse(o => {
+    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+    if (!m) return
+    for (const mat of Array.isArray(m) ? m : [m]) withCamClear(mat)
   })
 }
 
@@ -541,6 +553,7 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
             if (disposed) break
             const t = templates.length
             templates.push(tpl)
+            clearNpcMaterials(tpl.scene)
             const probe = trafficMod.passerbyInstance(tpl, 0)
             const facing = glolFacing(probe.instance)
             facings[t] = facing

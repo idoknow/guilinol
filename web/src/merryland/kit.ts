@@ -138,16 +138,27 @@ export function releaseTemplates(): void {
 
 // ── 近镜头让镜（R1b-5b：道具 / 树 / 招牌 / 灯具同人群避镜） ─────────────────
 
+/** 近裁让镜深度上限（米）：相机 near 0.15 m，再近的片元会被近裁面切开，抖动淡掉。 */
+export const CAM_NEAR_CLEAR_M = 1.2
+/** 挡人视锥在玩家处的截面半宽 / 半高（米）：玩家肩宽约 0.45 m、身高约 1.75 m，各留余量。 */
+export const CLEAR_CONE_W = 0.55
+export const CLEAR_CONE_H = 1.1
+/** 玩家胸口离脚底高度（米）：视锥轴线终点。 */
+const CLEAR_CHEST_M = 0.9
+
 /**
  * 全园共享 uniform（园区 core/park.ts 逐帧写；离园 / 倒影 pass 置 w = 0 关闭）：
  * - uMldClearP：xyz = 玩家脚底（世界系），w = 开关；
- * - uMldClearF：xyz = 相机前向（单位向量），w = 视轴让镜深度（米，= min(4.5, 臂长 − 0.6)，同 life/crowd 的 clearM）。
- * 片元在脚底 + 0.35 m 以上，且（视轴深度 < clearM 或落在「相机 → 玩家」水平胶囊 0.9 m 内）→ 4×4 Bayer 抖动丢弃；
- * 地面 / 铺装 / 桥面（脚底高度）不受影响。
+ * - uMldClearF：xyz = 相机前向（单位向量），w = 近裁让镜深度（米，= min(CAM_NEAR_CLEAR_M, 臂长 − 0.6)）。
+ * 两种片元 4×4 Bayer 抖动丢弃，其余一律照画（站在玩家身后 / 身侧的人和物不再整片消失）：
+ * 1. 贴镜头：视轴深度 < clearM（只防近裁面把模型切开，0.4·clearM 内全丢、到 clearM 渐显），脚面 0.1 m 以下不动；
+ * 2. 挡人：落在「相机 → 玩家胸口」视锥里、且在玩家身前 0.5 m 以外的片元——锥截面 = 玩家屏幕轮廓
+ *    （水平半宽 CLEAR_CONE_W、竖直半高 CLEAR_CONE_H，按到相机的距离线性缩放），所以只挖和玩家重叠的那一块；
+ *    脚底 + 0.35 m 以下（台阶 / 桥面 / 铺装）不动。
  */
 export const CAM_CLEAR: { readonly uMldClearP: { value: THREE.Vector4 }; readonly uMldClearF: { value: THREE.Vector4 } } = {
   uMldClearP: { value: new THREE.Vector4(0, 0, 0, 0) },
-  uMldClearF: { value: new THREE.Vector4(0, 0, -1, 4.5) },
+  uMldClearF: { value: new THREE.Vector4(0, 0, -1, CAM_NEAR_CLEAR_M) },
 }
 
 /**
@@ -155,9 +166,13 @@ export const CAM_CLEAR: { readonly uMldClearP: { value: THREE.Vector4 }; readonl
  * 程序缓存键加 '|mldclr'，不与未挂的同类材质共用程序。
  */
 export function withCamClear<M extends THREE.Material>(mat: M): M {
+  if (mat.userData.mldCamClear) return mat
+  mat.userData.mldCamClear = true
   const prev = mat.customProgramCacheKey.bind(mat)
+  // 宿主自带的 onBeforeCompile（主城角色 creator-ink 衣服 / 描边 / 五官着色器）先跑，再接让镜
+  const host = mat.onBeforeCompile
   mat.onBeforeCompile = (shader, renderer) => {
-    THREE.Material.prototype.onBeforeCompile.call(mat, shader, renderer)
+    host.call(mat, shader, renderer)
     Object.assign(shader.uniforms, CAM_CLEAR)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', () => '#include <common>\nvarying vec3 vMldCW;')
@@ -179,21 +194,29 @@ float mldBayer2( vec2 a ) { a = floor( a ); return fract( dot( a, vec2( 0.5, a.y
 float mldBayer4( vec2 a ) { return mldBayer2( 0.5 * a ) * 0.25 + mldBayer2( a ) + 0.03125; }
 bool mldClearCut( vec3 w ) {
   if ( uMldClearP.w < 0.5 ) return false;
-  // 近景深度让镜从脚面 +0.1 m 起（摊车轮子 / 底座一并让开，不留悬空黑块）；相机→人物胶囊仍从 +0.35 m 起（不挖脚下台阶 / 桥面）
   float h = w.y - uMldClearP.y;
-  if ( h < 0.1 ) return false;
   vec3 rel = w - cameraPosition;
+  // 1. 贴镜头（防近裁面切开）：脚面 0.1 m 以下不动
   float depth = dot( rel, uMldClearF.xyz );
-  float a = 1.0 - smoothstep( uMldClearF.w - 0.9, uMldClearF.w, depth );
-  vec2 d = uMldClearP.xz - cameraPosition.xz;
-  float L2 = dot( d, d );
+  float a = h < 0.1 ? 0.0 : 1.0 - smoothstep( 0.4 * uMldClearF.w, uMldClearF.w, depth );
+  // 2. 挡人：相机 → 玩家胸口视锥，截面 = 玩家屏幕轮廓（随距离线性缩放）
   float c = 0.0;
-  if ( L2 > 0.36 ) {
-    float t = dot( w.xz - cameraPosition.xz, d ) / L2;
-    float tMax = 1.0 - 0.6 / sqrt( L2 );
-    float r = length( w.xz - ( cameraPosition.xz + d * clamp( t, 0.0, tMax ) ) );
-    float below = step( w.y, max( cameraPosition.y, uMldClearP.y + 1.9 ) + 0.8 );
-    c = ( 1.0 - smoothstep( 0.6, 0.95, r ) ) * step( 0.0, t ) * step( t, tMax ) * below * step( 0.35, h );
+  vec3 axis = vec3( uMldClearP.x, uMldClearP.y + ${CLEAR_CHEST_M.toFixed(2)}, uMldClearP.z ) - cameraPosition;
+  float L = length( axis );
+  vec2 sxz = vec2( - axis.z, axis.x );
+  float sl = length( sxz );
+  if ( L > 0.8 && sl > 1e-3 && h >= 0.35 ) {
+    vec3 ax = axis / L;
+    float along = dot( rel, ax );
+    float t = along / L;
+    if ( t > 0.0 && t < 1.0 - 0.5 / L ) {
+      vec3 perp = rel - ax * along;
+      vec3 side = vec3( sxz.x / sl, 0.0, sxz.y / sl );
+      float ps = dot( perp, side );
+      float pu = length( perp - side * ps );
+      float e = length( vec2( ps / ( ${CLEAR_CONE_W.toFixed(2)} * t ), pu / ( ${CLEAR_CONE_H.toFixed(2)} * t ) ) );
+      c = 1.0 - smoothstep( 0.7, 1.0, e );
+    }
   }
   return max( a, c ) > mldBayer4( gl_FragCoord.xy );
 }
