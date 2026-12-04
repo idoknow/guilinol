@@ -2,6 +2,12 @@
    严格只引用 theme.css「山水印」令牌：墨青纸 = 画面上的控件，宣纸 = 要读的卡片与票根，朱砂 = 唯一主动作与印章。
    不对活画布做 backdrop-filter（IDOK-297）。 */
 
+/* 石刻残边印章遮罩（同 src/ui/home-seal.svg 的路径）。本样式表经 new URL() 原样拷进产物，
+   不走 Vite 的 CSS 资源改写，相对路径 ../ui/home-seal.svg 在产物里会 404，所以内联成 data URI。 */
+:root {
+  --mld-seal-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' preserveAspectRatio='none'%3E%3Cpath d='M0.6 1.4Q0.5 0.4 1.6 0.4L13.6 0.2L14.5 1.8L15.6 0.1L38.4 0.3Q39.6 0.4 39.6 1.6L39.8 11.6L38.2 12.9L39.8 14.4L39.7 38.2Q39.6 39.6 38.3 39.6L26.6 39.8L25.4 38.3L24.2 39.8L1.8 39.7Q0.4 39.6 0.4 38.4L0.2 25.4L1.8 24.2L0.2 22.8Z'/%3E%3C/svg%3E");
+}
+
 .mld-ui,
 .mld-city-ui {
   position: fixed;
@@ -950,8 +956,8 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   font: 600 10px / 1 var(--ui-serif);
   font-style: normal;
   transform: translateX(-50%) rotate(-3deg);
-  -webkit-mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
-  mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  -webkit-mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
+  mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
   pointer-events: none;
 }
 
@@ -1070,8 +1076,8 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   inset: 5px;
   z-index: -1;
   background: var(--ui-seal);
-  -webkit-mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
-  mask: url("../ui/home-seal.svg") center / 100% 100% no-repeat;
+  -webkit-mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
+  mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
   transform: rotate(-4deg);
   transition:
     background-color var(--ui-fast) var(--ui-ease),
