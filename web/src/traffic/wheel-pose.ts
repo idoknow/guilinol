@@ -24,7 +24,7 @@ export function alignWheels(pose:Object3D,wheels:readonly Wheel[],ground:Ground,
   const count=wheels.length,widthVariance=sumXX-sumX*sumX/count,lengthVariance=sumZZ-sumZ*sumZ/count
   const lateral=widthVariance>1e-8?(sumXY-sumX*sumY/count)/widthVariance:0
   const longitudinal=lengthVariance>1e-8?(sumZY-sumZ*sumY/count)/lengthVariance:0
-  pose.rotation.set(-Math.atan(longitudinal),yaw,Math.atan(lateral/Math.hypot(1,longitudinal))+lean,'YXZ')
+  pose.rotation.set(-Math.atan(longitudinal),yaw,Math.atan(lateral/Math.sqrt(1+longitudinal*longitudinal))+lean,'YXZ')
   pose.position.y+=(sumY-sumX*lateral-sumZ*longitudinal)/count
 }
 
@@ -46,7 +46,9 @@ export function withDrawnGround(sampleGround:Ground|undefined,drawn:DrawnAt):Gro
   return (x,z,reference,car)=>{
     const support=sampleGround?.(x,z,reference,car)
     if(support!==undefined&&support!==null)return support
-    for(const roadOnly of [true,false]){
+    // Carriageway first, then any surface (no array per call: this runs for every wheel of every car).
+    for(let pass=0;pass<2;pass++){
+      const roadOnly=pass===0
       const own=drawn(x,z,reference,roadOnly)
       if(own!==null)return own??undefined
       const above=drawn(x,z,reference+WHEEL_DRAWN_STEP,roadOnly),below=drawn(x,z,reference-WHEEL_DRAWN_STEP,roadOnly)
@@ -98,17 +100,18 @@ export function staggeredWheels(){
       if(owner&&track&&!fix)fixes.set(owner,fix={track,group:groups++&1,far:false,valid:false,dy:0,dpitch:0,droll:0,shown:false,fy:0,vy:0,rawY:0,pace:0,cpitch:0,croll:0,tpitch:0,troll:0})
       if(fix&&fix.track!==track){fix.track=track!;fix.valid=false}
       const y=pose.position.y,pitch=pose.rotation.x,roll=pose.rotation.z
-      let how:'aligned'|'reused'='aligned'
+      // Each write to `rotation` recomputes the quaternion: the pose is set once, at the end.
+      let how:'aligned'|'reused'='aligned',raw:number,dpitch:number,droll:number
       if(fix?.valid&&fix.far&&(tick&1)!==fix.group){
-        pose.position.y+=fix.dy;pose.rotation.x+=fix.dpitch;pose.rotation.z+=fix.droll
+        raw=y+fix.dy;dpitch=fix.dpitch;droll=fix.droll
         how='reused'
       }else{
         alignWheels(pose as Object3D,wheels,ground,car,lean)
-        if(fix){fix.valid=true;fix.far=readFar();fix.dy=pose.position.y-y;fix.dpitch=pose.rotation.x-pitch;fix.droll=pose.rotation.z-roll}
+        raw=pose.position.y;dpitch=pose.rotation.x-pitch;droll=pose.rotation.z-roll
+        if(fix){fix.valid=true;fix.far=readFar();fix.dy=raw-y;fix.dpitch=dpitch;fix.droll=droll}
       }
-      if(!fix)return how
+      if(!fix)return how // 'reused' needs a fix: the pose is already aligned
       // The height shown follows the aligned one: it keeps pace with the aligned height's own speed on a slope (`SLOPE_PACE`) and closes any gap braking to a stop on it, changing speed by at most `CORRECTION_ACCEL`.
-      const raw=pose.position.y,dpitch=pose.rotation.x-pitch,droll=pose.rotation.z-roll
       if(!fix.shown||dt<=0||Math.abs(raw-fix.fy)>SNAP_METRES){fix.shown=true;fix.fy=raw;fix.vy=0;fix.pace=0;fix.cpitch=dpitch;fix.croll=droll}
       else{
         const step=CORRECTION_ACCEL*dt,speed=(raw-fix.rawY)/dt,pace=Math.abs(speed)<=SLOPE_PACE?speed:fix.pace,error=raw-fix.fy
@@ -127,7 +130,9 @@ export function staggeredWheels(){
         if(Math.abs(raw-fix.fy)<1e-4&&Math.abs(fix.vy-pace)<1e-3){fix.fy=raw;fix.vy=pace}
       }
       fix.rawY=raw;fix.tpitch=dpitch;fix.troll=droll
-      pose.position.y=fix.fy;pose.rotation.x=pitch+fix.cpitch;pose.rotation.z=roll+fix.croll
+      pose.position.y=fix.fy
+      const shownPitch=pitch+fix.cpitch,shownRoll=roll+fix.croll
+      if(how==='reused'||Math.abs(shownPitch-pose.rotation.x)>1e-9||Math.abs(shownRoll-pose.rotation.z)>1e-9)pose.rotation.set(shownPitch,pose.rotation.y,shownRoll)
       return how
     },
   }
