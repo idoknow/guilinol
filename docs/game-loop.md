@@ -46,7 +46,10 @@ const loop = createGameLoop({
 
 ```sh
 node --import tsx --test web/src/game-loop.test.mjs
+node --import tsx scripts/verify-drive-timestep.mjs
 npm run docs:check
 ```
 
 调度器测试验证 30 Hz 与 120 Hz 在 10 秒内均推进 600 步、长帧最多补 6 步，以及执行顺序、插值系数和计时求和。步数一致不能替代整车输入回放的终点误差验收。
+
+无渲染车辆夹具从 `(x,z)=(0,0)` 开始，在 Rapier 平地上用生产车辆控制器和变速箱回放 8 秒的加速、左右转和制动。`legacy` 复现旧 walker 的累加器，`variable` 直接用帧间隔步进作对照，`registry` 用注册表驱动。30/120 Hz 的 `registry` 终点差须小于 0.5 米，各自与 `legacy` 的偏差须小于 1 毫米。此夹具不加载城市场景，不覆盖真实路面、上下车、相机或联机。
