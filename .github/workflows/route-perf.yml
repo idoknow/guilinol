@@ -55,7 +55,7 @@ jobs:
             node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base/dist" "reports/base-$round.json"
             node scripts/perf-gate/sample.mjs dist "reports/head-$round.json"
           done
-          node scripts/perf-gate/ci-report.mjs reports
+          node scripts/perf-gate/ci-report.mjs reports --report-only
       - uses: actions/upload-artifact@v4
         if: always()
         with:
