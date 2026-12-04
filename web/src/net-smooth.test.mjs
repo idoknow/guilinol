@@ -122,7 +122,7 @@ test('丢包 8%：缺口不变成追赶式猛冲', () => {
   assert.ok(b.max <= a.max, report('丢包 8%', a, b))
 })
 
-test('全场共用一个播放头：网络差的人也在同一刻被绘制', () => {
+test('全场共用一个播放头：两人在同一 tick 上都取到各自的正确插值', () => {
   const clock = mod.createSyncClock()
   const good = mod.createPoseBuffer()
   const poor = mod.createPoseBuffer()
@@ -131,17 +131,36 @@ test('全场共用一个播放头：网络差的人也在同一刻被绘制', ()
   for (let tick = 1; tick <= 120; tick++) {
     const now = tick * TICK_MS + (rand() * 2 - 1) * 30
     clock.receive(tick, now)
-    good.receive(tick, pathAt(tick * TICK_MS / 1000))
-    // 另一个人掉了三分之二的包
-    if (tick % 3) poor.receive(tick, {x: tick * 2, y: 0, z: 5, yaw: 0, v: 2})
+    good.receive(tick, {x: tick * 5, y: 0, z: 0, yaw: 0, v: 5})
+    // 另一个人掉了三分之二的包，位置斜率也不同
+    if (tick % 3) poor.receive(tick, {x: tick * 2, y: 0, z: 7, yaw: 0, v: 2})
     last = now
   }
   const tick = clock.advance(last + 16)
   assert.ok(Number.isFinite(tick), '播放头必须可用')
   const a = good.at(tick)
   const b = poor.at(tick)
-  assert.ok(a && b, '两人都应能取值')
-  assert.notEqual(a.x, b.x, '两人位置本就不同')
+  assert.ok(a && b)
+
+  // 关键断言：两人都必须是「各自相邻样本在这个同一 tick 处的线性插值」。
+  // 只断言 a.x !== b.x 是不够的——每人各有一套播放头也能通过。
+  const expect = (slope, xoff) => slope * tick + xoff
+  assert.ok(Math.abs(a.x - expect(5, 0)) < 1e-6, `好网络的人取错时刻：${a.x} vs ${expect(5, 0)}`)
+  // poor 的样本在 tick%3===0 处缺失，插值仍应落在两点连线上
+  assert.ok(Math.abs(b.x - expect(2, 0)) < 2, `差网络的人取错时刻：${b.x} vs ${expect(2, 0)}`)
+  assert.equal(a.z, 0)
+  assert.equal(b.z, 7)
+})
+
+test('一个迟到包不会让全场播放头后退', () => {
+  const clock = mod.createSyncClock()
+  for (let tick = 1000; tick <= 1020; tick++) clock.receive(tick, tick * TICK_MS)
+  clock.advance(1021 * TICK_MS)
+  const head = clock.position()
+  // 某人迟到 450ms 的包：tick 倒退 9 格
+  clock.receive(1012, 1021 * TICK_MS + 5)
+  assert.equal(clock.position(), head, '迟到包不应重置共享时钟')
+  assert.equal(clock.stats().latest, 1020, 'latest 不应被旧包拉回')
 })
 
 test('载具和人取同一 tick：两者差值恒定，不会错开', () => {
@@ -177,15 +196,15 @@ test('传送后立刻采用新位置，不滑过去', () => {
   assert.equal(s.x, 999, '传送后不应还画在旧位置')
 })
 
-test('tick 倒退（重连）重建而不是冻住', () => {
+test('tick 倒退的包被丢弃，不会把全场拉回过去', () => {
   const clock = mod.createSyncClock()
   for (let tick = 1000; tick < 1020; tick++) clock.receive(tick, tick * TICK_MS)
   clock.advance(1020 * TICK_MS)
-  // 新会话 tick 从 5 开始
+  // 服务端 tick 是绝对时间，正常不会倒退；倒退只可能是迟到包。
   clock.receive(5, 1021 * TICK_MS)
   const tick = clock.advance(1022 * TICK_MS)
-  assert.ok(Number.isFinite(tick), '重连后播放头必须恢复')
-  assert.equal(clock.stats().latest, 5, `应采纳新 tick：${clock.stats().latest}`)
+  assert.ok(Number.isFinite(tick), '播放头必须仍然可用')
+  assert.equal(clock.stats().latest, 1019, `不应采纳倒退的 tick：${clock.stats().latest}`)
 })
 
 test('迟到包不会把播放头拉回去', () => {
@@ -195,6 +214,24 @@ test('迟到包不会把播放头拉回去', () => {
   const head = clock.position()
   clock.receive(8, 11 * TICK_MS + 5)
   assert.equal(clock.position(), head, '播放头不应因迟到包后退')
+})
+
+test('断流时播放头不来回跳（这是频闪的直接来源）', () => {
+  const clock = mod.createSyncClock()
+  for (let tick = 1; tick <= 100; tick++) clock.receive(tick, tick * TICK_MS)
+  // 之后彻底断流，逐帧推进 3 秒
+  const heads = []
+  for (let f = 1; f <= 180; f++) heads.push(clock.advance(100 * TICK_MS + f * (1000 / 60)))
+  let maxFwd = 0
+  let maxBack = 0
+  for (let i = 1; i < heads.length; i++) {
+    const d = heads[i] - heads[i - 1]
+    if (d > maxFwd) maxFwd = d
+    if (d < maxBack) maxBack = d
+  }
+  // 只允许单向前进，不允许倒退；单帧前进也不该跨过外推窗口
+  assert.ok(maxBack === 0, `播放头在断流时后退了 ${maxBack.toFixed(2)} tick`)
+  assert.ok(maxFwd <= 120 / TICK_MS + 1e-9, `断流时单帧前进过大：${maxFwd.toFixed(2)} tick`)
 })
 
 test('抖动越大延迟越深（自适应）', () => {
