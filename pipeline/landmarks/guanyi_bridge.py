@@ -110,14 +110,17 @@ def bridge_nameplate(model):
 def deck_gaps(model):
     """Close the holes between the world carriageway decks and up to the promenades (IDOK-906).
 
-    The two one-way decks leave an open median near mid-span and an open strip before the north
-    promenade; walkers fell through to the lake. Fill only uncovered cells, with the shared road surface.
+    The two one-way decks leave an open median slit and an open strip before the north promenade;
+    the walker's support probe fell through to the lake. Fill only uncovered cells with the shared
+    road surface. The median fill hangs on a thin centre web that bears on the lakebed.
     """
     _, stations, lateral, covered = deck_survey()
     step = lateral[1] - lateral[0]
+    web = []
     for i in range(len(stations) - 1):
         x0, x1 = stations[i], stations[i + 1]
-        if x0 < -52 or x1 > 50:
+        # West of the shoreline the decks sit on land; the narrow median slit there is left to the world.
+        if x0 < -43 or x1 > 50:
             continue
         open_ = ~(covered[i] & covered[i + 1])
         open_ &= np.abs(lateral) < 12.9
@@ -129,6 +132,12 @@ def deck_gaps(model):
                 continue
             verts = [(x0, -.02, z0), (x1 + .02, -.02, z0), (x1 + .02, -.02, z1), (x0, -.02, z1)]
             model.mesh(verts, [[0, 2, 1], [0, 3, 2]], 'road', True)
+            if abs(z0 + z1) < 4 and z1 - z0 < 3:
+                web.append((x0, x1 + .02, (z0 + z1) / 2))
+    for x0, x1, zc in web:
+        bottom = [surface.ground(x, zc) - approach_height(x, zc) - .05 for x in (x0, x1)]
+        verts = [(x0, -.02, zc), (x1, -.02, zc), (x1, bottom[1], zc), (x0, bottom[0], zc)]
+        model.mesh(verts, [[0, 1, 2], [0, 2, 3]], 'granite')
 
 
 def bridge(model):
@@ -207,7 +216,15 @@ def approach_height(x,z):
     if x < -55 or x > 53:
         return surface.ground(x,z)-.16
     profile, stations, _, _ = deck_survey()
-    return float(np.interp(x, stations, profile))
+    deck = float(np.interp(x, stations, profile))
+    # The deck ends float a little above the banks; ease the promenades down onto the land.
+    if x < -47:
+        blend = (x + 55) / 8
+        return (surface.ground(-55, z) - .16) * (1 - blend) + deck * blend
+    if x > 45:
+        blend = (53 - x) / 8
+        return (surface.ground(53, z) - .16) * (1 - blend) + deck * blend
+    return deck
 
 if __name__ == '__main__':
     generate(
