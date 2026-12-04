@@ -17,6 +17,9 @@ def bake(world, manifest, surface):
     for design in designs():
         if fill := design.get('tunnelFill'):
             _fill(world, manifest, surface, fill)
+            if ids := design.get('sharedGalleryWays'):
+                from rail_gallery import bake as bake_gallery
+                manifest['railGallery'] = bake_gallery(world, manifest, surface, ids)
 
 
 def _fill(world, manifest, surface, fill):

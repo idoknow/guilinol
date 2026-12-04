@@ -108,6 +108,11 @@ export function tileFaces(world: string, tile: any, tunnels: Tunnel[], visit: (p
   for (const [k, y] of railCuts) positions.setY(k, y / 100)
   const originalGround = includeRailBed || trackAudit ? g.clone() : undefined
   if(tile.platformAccess?.length)refinePlatformTerrain(g,tile.platformAccess)
+  if(tile.railGallery){
+    refinePlatformTerrain(g,tile.railGallery.terrain)
+    const vertices=tile.railGallery.shell as Vertex[]
+    for(let i=0;i<vertices.length;i+=3)visit(vertices.slice(i,i+3).map(([x,y,z])=>[x+tile.x,y,z+tile.z]),'rail-gallery')
+  }
   const tunnel = tunnelGeometry(tile, g, tunnels,paths[18])
   function mesh(geometry: THREE.BufferGeometry, role: string, owner?: number, indexCount?: number) {
     const p = geometry.getAttribute('position'),
