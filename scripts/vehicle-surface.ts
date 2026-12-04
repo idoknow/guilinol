@@ -70,7 +70,9 @@ function tileSurface(world,entry,tunnels){
   }
   const profiles = entry.stationPaving?.crossingProfiles
   const paving = entry.guilinnanPaving ? entry.stationPaving : profiles && {crossingProfiles: profiles}
-  const street = streetGeometry(paths, ground, [], [], ground, paving)
+  const street = streetGeometry(paths, ground, [], [], ground, paving,
+    entry.guilinnanPaving ? new Set<number>(entry.roadbeds) : undefined,
+    entry.guilinnanPaving ? [entry.x,entry.z] : undefined)
   const roads = street.road
   joinPortalRoads(entry,tunnels,[roads])
   const modified=bed&&new Set(bed.drop),replacement=bed&&new Triangles(Float32Array.from(bed.vertices.flat()))
