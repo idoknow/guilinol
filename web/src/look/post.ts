@@ -11,6 +11,7 @@ import {breadcrumb} from '../sentry'
 import {createHighEffectsGuard} from './high-effects-guard'
 import {qualityFor} from './quality-table'
 import {createTemporalAA} from './taa'
+import {createCloudPass} from './clouds-volumetric'
 
 export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
@@ -72,6 +73,27 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
   // IDOK-923: the temporal resolve replaces SMAA on the high tier only. It is attached last while
   // high is active, so it plays the same "encode to screen" role that SMAA has on mid.
   const taa=createTemporalAA(camera)
+  // IDOK-924: volumetric cloud layer, high tier only. It sits between AO and bloom so bloom picks
+  // up the cloud highlight; `?clouds=off` pins it off and `?clouds=on` pins it on for A/B runs.
+  const clouds=createCloudPass(camera,light)
+  const cloudMode=typeof location==='undefined'?'':new URLSearchParams(location.search).get('clouds')??''
+  let cloudsAttached=false, cloudAllowed=true
+  const attachClouds=(on:boolean)=>{
+    if(on===cloudsAttached)return
+    if(on){
+      composer.addPass(clouds.pass)
+      const passes=composer.passes
+      passes.splice(passes.indexOf(clouds.pass),1)
+      const at=passes.indexOf(glow)
+      passes.splice(at<0?passes.length:at,0,clouds.pass)
+      clouds.pass.renderToScreen=false
+    }else composer.removePass(clouds.pass)
+    cloudsAttached=on
+  }
+  // Auto-degrade: 30 cloud-less frames give the baseline, then 90 cloud frames decide whether the
+  // layer stays inside the 5% budget for this session (IDOK-924 acceptance rule).
+  const probe={phase:0,base:[] as number[],on:[] as number[],last:0}
+  const median=(values:number[])=>{const sorted=[...values].sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]??0}
   for(const pass of [scenePass,decode,ao,glow,grade,aa])composer.addPass(pass)
   type High=ReturnType<typeof import('./gfx-high').highEffects>
   // Guard gfx-high pass attachment against WebGL context loss (IDOK-784):
@@ -151,7 +173,41 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
       high.rays.enabled=quality==='high'&&light.castShadow&&options.godrays.enabled&&env.sunUp>0
       const next=Math.round(options.godrays.intensity*env.sunUp*1000)/1000
       if(next!==density){density=next;high.scattering.value=next/512}
-      high.focus.enabled=quality==='high'&&options.dof.enabled;high.dof.bokehScale=options.dof.bokeh;high.dof.cocMaterial.focusRange=options.dof.focusRange
+      // IDOK-924: DOF follows the quality table (5 m subject, band .06 of it, aperture 2.8); the
+      // /api/gfx preset still owns the master switch and the bokeh strength.
+      const dof=row.dof
+      const dofOn=quality==='high'&&!!dof&&options.dof.enabled
+      high.focus.enabled=dofOn
+      if(dof){
+        const coc=high.dof.cocMaterial
+        coc.focusDistance=dof.focus
+        coc.focusRange=Math.max(.5,dof.focus/Math.max(dof.band,.01))
+        high.dof.bokehScale=options.dof.bokeh*dof.fstop
+      }
+    }
+    const dt=probe.last?performance.now()-probe.last:0
+    probe.last=performance.now()
+    if(quality!=='high'||cloudMode==='off'){
+      cloudAllowed=true;probe.phase=0;probe.base.length=0;probe.on.length=0;attachClouds(false)
+    }else if(cloudMode==='on')attachClouds(true)
+    else if(cloudAllowed&&row.clouds){
+      if(probe.phase===0){
+        attachClouds(false)
+        if(dt>0&&dt<100)probe.base.push(dt)
+        if(probe.base.length>=30){probe.phase=1;probe.on.length=0;attachClouds(true)}
+      }else if(probe.phase===1){
+        attachClouds(true)
+        if(dt>0&&dt<100)probe.on.push(dt)
+        if(probe.on.length>=90){
+          const base=median(probe.base), on=median(probe.on)
+          probe.phase=2
+          if(base>0&&on>base*1.05){
+            cloudAllowed=false;attachClouds(false)
+            breadcrumb('gfx',{event:'clouds_disabled',base:Math.round(base*100)/100,on:Math.round(on*100)/100})
+            console.info(`[gfx] volumetric clouds disabled: ${on.toFixed(2)} ms vs ${base.toFixed(2)} ms baseline`)
+          }
+        }
+      }
     }
     renderer.autoClear=false
     decode.enabled=ao.enabled||glow.enabled||!!high?.rays.enabled

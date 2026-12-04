@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：主相机的色调映射、AO/泛光/阴影/体积光等后处理、画质档位与自动降档、后台光影配置接口及验证脚本。
-> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`web/src/look/quality-table.ts`、`web/src/look/taa.ts`、`lib/gfx.ts`
+> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`web/src/look/quality-table.ts`、`web/src/look/taa.ts`、`web/src/look/clouds-volumetric.ts`、`lib/gfx.ts`
 > 最后核对：2026-12-04
 
 ## Main-camera graphics
@@ -17,11 +17,15 @@ The first terrain frame does not wait for effects. Subsequent main-camera frames
 | --- | --- | --- | --- | --- |
 | low | off; optional half-resolution, four samples | off | off | native tone mapping, single fullscreen grade only if needed |
 | mid | half-resolution | threshold | single 2048² by default, PCF soft | SMAA |
-| high | full-resolution | threshold | PCSS blocker search | godrays, optional depth of field, temporal AA (TAA) |
+| high | full-resolution | threshold | PCSS blocker search | godrays, depth of field, volumetric clouds, temporal AA (TAA) |
 
-The per-tier costs are declared once in `web/src/look/quality-table.ts` (`qualityFor(tier)`): `renderResolution` caps the adaptive-DPR ceiling, `shadowDistance` caps `shadow.distance` in metres, `shadowQuality` selects `off`/`pcf`/`pcss`, `reflectionQuality` is the planar water-mirror render scale, and `temporalAA` enables the high-tier resolve. The shared `lib/gfx.ts` schema and `/api/gfx` are unchanged: presets still own exposure, bloom, AO, shadow strength and tone mapping.
+The per-tier costs are declared once in `web/src/look/quality-table.ts` (`qualityFor(tier)`): `renderResolution` caps the adaptive-DPR ceiling, `shadowDistance` caps `shadow.distance` in metres, `shadowQuality` selects `off`/`pcf`/`pcss`, `reflectionQuality` is the planar water-mirror render scale, `temporalAA` enables the high-tier resolve, `dof` carries the high-tier focus distance, circle-of-confusion band and aperture, and `clouds` switches the volumetric cloud layer on. The shared `lib/gfx.ts` schema and `/api/gfx` are unchanged: presets still own exposure, bloom, AO, shadow strength and tone mapping.
 
 High resolves with temporal anti-aliasing instead of SMAA (`web/src/look/taa.ts`). The scene projection is jittered by a Halton (2,3) sub-pixel offset each frame; the resolve reprojects the previous image through the depth buffer with the previous view-projection, clamps the history to the 3x3 neighbourhood min/max of the current frame, and mixes with a 0.9 feedback factor. There are no motion vectors, so moving geometry is contained by the clamp rather than reprojected. History is the previous final image copied from the drawing buffer (8-bit sRGB, decoded to linear for the blend) and is dropped on a tier/AA change, buffer resize, camera teleport, and each day/dusk/night segment change. Mid keeps SMAA and low is unchanged; the pass is the last one, so it owns the display encode exactly as SMAA does on mid.
+
+High keeps the depth-of-field pass enabled with the table's subject distance (5 m), CoC band (0.06 of it) and aperture (f/2.8). `post.ts` sets `focusDistance` to 5 m and `focusRange` to focus/band ≈ 83 m, so the subject stays sharp and the blur ramps in across the street and the skyline; `bokehScale` is the preset bokeh times the aperture. The `/api/gfx` dof switch still disables it, and mid/low never run the pass.
+
+High also draws a low-cost volumetric cloud layer (`web/src/look/clouds-volumetric.ts`): a screen-space raymarch between 620 m and 1150 m, six jittered steps of three-octave value noise at half resolution on each axis (a quarter of the pixels), clipped against scene depth and composited before bloom. It protects the frame budget by itself: 30 cloud-less frames measure a baseline, then the layer disables itself for the session if 90 cloud frames run more than 5% slower. `?clouds=off` and `?clouds=on` pin it for A/B runs.
 
 `GET /api/gfx` returns shared defaults or the last audited configuration. Verified admins use `GET/PUT /api/admin/gfx` or the 光影 form. Invalid payloads are rejected; clients fall back to local defaults when the public endpoint is unavailable. Changes apply on next entry. Presets can be sparse (e.g. `presets.dusk.bloom.intensity`); absent values inherit the global value. Numeric controls blend over the time system's hours. Map size, switches and the tone mapper change at segment midpoints. Exposure multiplies the existing environment exposure.
 
