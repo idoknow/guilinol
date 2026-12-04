@@ -624,7 +624,9 @@ export async function vehicles(
             : '扶起电动车'
           : activeTarget.name === 'bicycle'
             ? '骑单车'
-            : activeTarget.userData.ownership === 'personal'
+            : activeTarget.userData.foreignBike
+              ? '别人的电动车'
+              : activeTarget.userData.ownership === 'personal'
               ? '骑我的电摩'
               : isSoloActive() && targetOwnership !== 'test_ride'
                 ? targetUnlocked
@@ -1283,6 +1285,7 @@ export async function vehicles(
         distance,
         ...(tier ? {ebikeTier: tier} : {}),
         ...(ownership ? {ownership} : {}),
+        ...(mesh.userData.foreignBike ? {foreign: true} : {}),
         ...(alreadyUnlocked !== undefined ? {alreadyUnlocked} : {}),
       }
     }
