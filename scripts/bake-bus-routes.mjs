@@ -403,7 +403,7 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
     hours: spec.hours,
     headwaySec: 0,
     busCount: 0,
-    cruiseSpeedMs: 10.8,
+    cruiseSpeedMs: 13,
     totalLength: round2(totalLength),
     stops: bakedStops,
     signals,
