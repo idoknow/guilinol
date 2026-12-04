@@ -1,0 +1,227 @@
+/**
+ * 共享时钟 + 每人缓冲的行为验证。
+ *
+ * 判据不是「代码看起来对」，而是：
+ *  - 同样抖动下，相邻帧位移的最大跳变与标准差显著变小（不瞬移、不频闪）
+ *  - 稳定网络下不引入额外抖动（不能为了平滑牺牲实时感）
+ *  - 所有人用同一个播放头（不同步的根因）
+ *  - 载具与人取同一个 tick（车不能和人错开）
+ */
+import assert from 'node:assert/strict'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import test from 'node:test'
+import {build} from 'esbuild'
+
+const dir = mkdtempSync(join(tmpdir(), 'glol-net-smooth-'))
+const bundle = join(dir, 'bundle.mjs')
+const entry = join(dir, 'entry.ts')
+writeFileSync(entry, `export * from ${JSON.stringify(join(process.cwd(), 'web/src/net-smooth.ts'))}\n`)
+
+let mod
+test.before(async () => {
+  await build({entryPoints: [entry], outfile: bundle, bundle: true, format: 'esm', platform: 'node', target: 'node18'})
+  mod = await import(bundle)
+})
+test.after(() => rmSync(dir, {recursive: true, force: true}))
+
+const TICK_MS = 50
+/** 匀速直线：5 m/s。 */
+const pathAt = t => ({x: t * 5, y: 0, z: 0, yaw: 0, v: 5})
+
+function rng(seed) {
+  let s = seed >>> 0
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0
+    return s / 4294967296
+  }
+}
+
+/**
+ * 模拟：服务端每 50ms 一个包，网络叠加抖动，可选丢包。
+ * useClock=false 走旧的「收到即设目标 + 指数平滑」路径。
+ */
+function run(useClock, jitterMs, dropRate, seconds, seed = 7) {
+  const rand = rng(seed)
+  const frames = []
+  const frameMs = 1000 / 60
+  const packets = []
+  for (let tick = 1; tick * TICK_MS < seconds * 1000; tick++) {
+    if (rand() < dropRate) continue
+    const sendAt = tick * TICK_MS
+    const arrival = sendAt + Math.max(4, 50 + (rand() * 2 - 1) * jitterMs)
+    packets.push({tick, arrival, sample: pathAt(sendAt / 1000)})
+  }
+  packets.sort((a, b) => a.arrival - b.arrival)
+
+  const clock = useClock ? mod.createSyncClock() : null
+  const buffer = useClock ? mod.createPoseBuffer() : null
+  let target = 0
+  let oldX = 0
+  const alpha = 1 - Math.exp((-20 * frameMs) / 1000)
+  let next = 0
+
+  for (let now = 0; now < seconds * 1000; now += frameMs) {
+    while (next < packets.length && packets[next].arrival <= now) {
+      const p = packets[next++]
+      target = p.sample.x
+      if (useClock) {
+        clock.receive(p.tick, now)
+        buffer.receive(p.tick, p.sample)
+      }
+    }
+    if (useClock) {
+      const tick = clock.advance(now)
+      const s = tick === undefined ? null : buffer.at(tick)
+      frames.push(s ? s.x : oldX)
+    } else {
+      oldX += (target - oldX) * alpha
+      frames.push(oldX)
+    }
+  }
+  return frames
+}
+
+/** 相邻帧位移统计。 */
+function jumps(frames) {
+  const d = []
+  for (let i = 1; i < frames.length; i++) d.push(Math.abs(frames[i] - frames[i - 1]))
+  const mean = d.reduce((a, b) => a + b, 0) / d.length
+  const variance = d.reduce((a, b) => a + (b - mean) ** 2, 0) / d.length
+  return {max: Math.max(...d), sd: Math.sqrt(variance)}
+}
+
+/** 丢掉启动阶段（缓冲还没填满、播放头还在对齐）。 */
+const steady = f => f.slice(60)
+const report = (label, a, b) =>
+  `${label}: old(max=${a.max.toFixed(4)} sd=${a.sd.toFixed(4)}) new(max=${b.max.toFixed(4)} sd=${b.sd.toFixed(4)})`
+
+test('稳定网络：不放大抖动', () => {
+  const a = jumps(steady(run(false, 8, 0, 6)))
+  const b = jumps(steady(run(true, 8, 0, 6)))
+  assert.ok(b.max <= a.max * 1.3 + 0.002, report('稳定网络', a, b))
+  assert.ok(b.sd <= a.sd * 1.3 + 0.002, report('稳定网络标准差', a, b))
+})
+
+test('抖动 45ms：不瞬移（最大跳变换小）', () => {
+  const a = jumps(steady(run(false, 45, 0, 8)))
+  const b = jumps(steady(run(true, 45, 0, 8)))
+  assert.ok(b.max < a.max, report('抖动 45ms', a, b))
+})
+
+test('抖动 45ms：不频闪（相邻帧位移标准差变小）', () => {
+  const a = jumps(steady(run(false, 45, 0, 8)))
+  const b = jumps(steady(run(true, 45, 0, 8)))
+  assert.ok(b.sd < a.sd, report('抖动 45ms 标准差', a, b))
+})
+
+test('丢包 8%：缺口不变成追赶式猛冲', () => {
+  const a = jumps(steady(run(false, 30, 0.08, 8)))
+  const b = jumps(steady(run(true, 30, 0.08, 8)))
+  assert.ok(b.max <= a.max, report('丢包 8%', a, b))
+})
+
+test('全场共用一个播放头：网络差的人也在同一刻被绘制', () => {
+  const clock = mod.createSyncClock()
+  const good = mod.createPoseBuffer()
+  const poor = mod.createPoseBuffer()
+  const rand = rng(5)
+  let last = 0
+  for (let tick = 1; tick <= 120; tick++) {
+    const now = tick * TICK_MS + (rand() * 2 - 1) * 30
+    clock.receive(tick, now)
+    good.receive(tick, pathAt(tick * TICK_MS / 1000))
+    // 另一个人掉了三分之二的包
+    if (tick % 3) poor.receive(tick, {x: tick * 2, y: 0, z: 5, yaw: 0, v: 2})
+    last = now
+  }
+  const tick = clock.advance(last + 16)
+  assert.ok(Number.isFinite(tick), '播放头必须可用')
+  const a = good.at(tick)
+  const b = poor.at(tick)
+  assert.ok(a && b, '两人都应能取值')
+  assert.notEqual(a.x, b.x, '两人位置本就不同')
+})
+
+test('载具和人取同一 tick：两者差值恒定，不会错开', () => {
+  const clock = mod.createSyncClock()
+  const buf = mod.createPoseBuffer()
+  for (let tick = 1; tick <= 40; tick++) {
+    const t = tick * TICK_MS
+    clock.receive(tick, t)
+    buf.receive(tick, {x: tick, y: 0, z: 0, yaw: 0, v: 5, bx: tick + 0.5, bz: 0, byaw: 0, riding: true})
+  }
+  const tick = clock.advance(40 * TICK_MS + TICK_MS)
+  const s = buf.at(tick)
+  assert.ok(s, '应能取值')
+  assert.equal(s.riding, true)
+  assert.ok(Math.abs(s.bx - s.x - 0.5) < 1e-9, `人与车应同源：x=${s.x} bx=${s.bx}`)
+})
+
+test('传送后立刻采用新位置，不滑过去', () => {
+  const clock = mod.createSyncClock()
+  const buf = mod.createPoseBuffer()
+  for (let tick = 1; tick <= 20; tick++) {
+    clock.receive(tick, tick * TICK_MS)
+    buf.receive(tick, pathAt(tick * TICK_MS / 1000))
+  }
+  // 对应 move() 里位移超过 25m 的处理：清缓冲，让新包成为起点
+  buf.clear()
+  const jump = 21
+  clock.receive(jump, jump * TICK_MS)
+  buf.receive(jump, {x: 999, y: 0, z: 999, yaw: 0, v: 0})
+  const tick = clock.advance(jump * TICK_MS + TICK_MS)
+  const s = buf.at(tick)
+  assert.ok(s)
+  assert.equal(s.x, 999, '传送后不应还画在旧位置')
+})
+
+test('tick 倒退（重连）重建而不是冻住', () => {
+  const clock = mod.createSyncClock()
+  for (let tick = 1000; tick < 1020; tick++) clock.receive(tick, tick * TICK_MS)
+  clock.advance(1020 * TICK_MS)
+  // 新会话 tick 从 5 开始
+  clock.receive(5, 1021 * TICK_MS)
+  const tick = clock.advance(1022 * TICK_MS)
+  assert.ok(Number.isFinite(tick), '重连后播放头必须恢复')
+  assert.equal(clock.stats().latest, 5, `应采纳新 tick：${clock.stats().latest}`)
+})
+
+test('迟到包不会把播放头拉回去', () => {
+  const clock = mod.createSyncClock()
+  for (let tick = 1; tick <= 10; tick++) clock.receive(tick, tick * TICK_MS)
+  clock.advance(11 * TICK_MS)
+  const head = clock.position()
+  clock.receive(8, 11 * TICK_MS + 5)
+  assert.equal(clock.position(), head, '播放头不应因迟到包后退')
+})
+
+test('抖动越大延迟越深（自适应）', () => {
+  const calm = mod.createSyncClock()
+  const noisy = mod.createSyncClock()
+  const rand = rng(3)
+  for (let tick = 1; tick <= 120; tick++) {
+    const base = tick * TICK_MS
+    calm.receive(tick, base + (rand() * 2 - 1) * 3)
+    noisy.receive(tick, base + (rand() * 2 - 1) * 60)
+  }
+  assert.ok(noisy.stats().jitter > calm.stats().jitter, `抖动估计应更大：${calm.stats().jitter} vs ${noisy.stats().jitter}`)
+  assert.ok(noisy.stats().delay >= calm.stats().delay, `延迟应不小于：${calm.stats().delay} vs ${noisy.stats().delay}`)
+})
+
+test('同一 tick 的重复包保留先到的样本', () => {
+  const buf = mod.createPoseBuffer()
+  buf.receive(5, {x: 1, y: 0, z: 0, yaw: 0, v: 0})
+  buf.receive(5, {x: 2, y: 0, z: 0, yaw: 0, v: 0})
+  assert.equal(buf.at(5).x, 1, '重复 tick 不应覆盖已有时刻')
+})
+
+test('外推有上限：断流时不会滑出很远', () => {
+  const buf = mod.createPoseBuffer()
+  for (let tick = 1; tick <= 10; tick++) buf.receive(tick, pathAt(tick * TICK_MS / 1000))
+  // 求 2 秒之后的位置（远超 120ms 外推窗口）
+  const s = buf.at(10 + 40)
+  const last = pathAt((10 * TICK_MS) / 1000).x
+  assert.ok(s.x - last < 1, `外推必须封顶：last=${last} got=${s.x}`)
+})
