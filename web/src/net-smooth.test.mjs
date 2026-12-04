@@ -13,6 +13,37 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import test from 'node:test'
 import {build} from 'esbuild'
+import {encodeRow,packFrames,decodeFrame,FrameQueue} from './pose-wire.mjs'
+
+test('binary positions preserve all fields and share a fractional snapshot tick',()=>{
+  const pose={t:'pos',id:'player-1',k:35820384000.5,x:123.456,y:4.125,z:-78.25,yaw:1.25,v:3.75,foot:true,bike:'',bx:123.456,bz:-78.25,byaw:1.25,hb:0,hx:0,hz:0,hyaw:0,mv:1,cr:0,gr:1,dn:0,pn:0,wl:0,hp:100,sc:0,sb:0,sp:0,br:0,ss:1,sd:0,sr:20,bu:'车.s'}
+  const row=encodeRow(pose), [single]=packFrames(pose.k,[row]);assert.deepEqual(decodeFrame(single.buffer).players,[pose])
+  const json=Buffer.byteLength(JSON.stringify(pose));console.log(`pose bytes JSON=${json} binary=${single.length}`);assert.ok(single.length<json)
+  const frames=packFrames(pose.k,Array(200).fill(row));assert.ok(frames.length>1)
+  assert.equal(frames.flatMap(frame=>decodeFrame(frame.buffer).players).length,200)
+  assert.ok(frames.every(frame=>frame.length<=8192))
+})
+test('backpressure drops oldest by count and bytes; rejects oversized frame',()=>{
+  const queue=new FrameQueue();for(let index=0;index<129;index++)queue.put(index,1)
+  assert.equal(queue.shift(),1);assert.equal(queue.put('oversize',8193),false)
+  for(let index=0;index<9;index++)queue.put(index,8192)
+  assert.equal(queue.bytes,65536);assert.equal(queue.shift(),1)
+})
+test('recovery is monotone, frame-rate independent, with a speed-dependent hard limit',()=>{
+  for(const hz of [30,60,144]){
+    const correction=mod.createCorrection();correction.reset(8,0,0,Math.PI*2+.25,20)
+    let previous=9
+    for(let elapsed=0;elapsed<.25-1e-10;){
+      const dt=Math.min(1/hz,.25-elapsed), target={x:0,y:0,z:0,yaw:0};correction.step(dt,target)
+      assert.ok(target.x>0 && target.x<previous && target.yaw<.25);previous=target.x;elapsed+=dt
+    }
+    assert.ok(Math.abs(previous-8*Math.exp(-3))<1e-10);assert.ok(previous/8<.05)
+  }
+  for(const [error,expected] of [[4.999,4.999],[5,5],[5.001,0],[14.75,0]]){
+    const correction=mod.createCorrection();correction.reset(error,0,0,0,0)
+    const target={x:0,y:0,z:0,yaw:0};correction.step(0,target);assert.equal(target.x,expected)
+  }
+})
 
 const dir = mkdtempSync(join(tmpdir(), 'glol-net-smooth-'))
 const bundle = join(dir, 'bundle.mjs')

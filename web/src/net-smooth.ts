@@ -34,7 +34,23 @@ const RESYNC_AFTER_MS = 1000
 /** 缓冲里相邻样本间隔超过这么久，中间那段就是没有观测的空洞。
  *  不能用 STALE_TICKS：5Hz 远端丢两个包就有 400ms 间隔，那是正常丢包，
  *  清掉反而让它重新入场。真正的断流是秒级，取 800ms。 */
-const GAP_CLEAR_MS = 800
+export const GAP_CLEAR_MS = 800
+
+export function createCorrection(){
+  let x=0,y=0,z=0,yaw=0
+  return {
+    reset(dx:number,dy:number,dz:number,angle:number,speed:number){
+      const hard=Math.hypot(dx,dy,dz)>Math.max(5,speed*.5)
+      x=hard?0:dx;y=hard?0:dy;z=hard?0:dz
+      yaw=hard?0:Math.atan2(Math.sin(angle),Math.cos(angle))
+    },
+    step(dt:number,target:{x:number,y:number,z:number,yaw:number}){
+      const decay=Math.exp(-12*Math.max(0,dt))
+      x*=decay;y*=decay;z*=decay;yaw*=decay
+      target.x+=x;target.y+=y;target.z+=z;target.yaw+=yaw
+    },
+  }
+}
 /** 缓冲空时最多外推多久。 */
 const MAX_EXTRAPOLATE_MS = 120
 /** 每个角色的样本上限：20Hz 下 24 个 = 1.2s 历史。 */

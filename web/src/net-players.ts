@@ -1,5 +1,5 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
-import {createSyncClock,createPoseBuffer} from './net-smooth'
+import {createSyncClock,createPoseBuffer,createCorrection,GAP_CLEAR_MS,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
 import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
 import {ensureAvatarRig,type AvatarRig} from './walk/avatar-rig'
@@ -75,6 +75,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   // 每人各算一套播放头会让 A 画在 tick 100、B 画在 tick 102，相对位置就差了
   // 100ms——这正是「不同步」的根因，不是延迟问题。
   const clock=createSyncClock()
+  const corrections=new Map<string,{avatar:ReturnType<typeof createCorrection>,vehicle:ReturnType<typeof createCorrection>,resetAvatar:boolean,resetVehicle:boolean}>()
   const buffers=new Map<string,ReturnType<typeof createPoseBuffer>>()
   const smoothPoint={x:0,y:0,z:0,yaw:0,v:0,bx:0,bz:0,byaw:0,vo:0,riding:false}
   function poseBuffer(id:string){
@@ -101,7 +102,11 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 载具位姿优先取人物的同一次采样：车和人共用一个播放头就不会错开。
       const buffer=buffers.get(id)
       const sample=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
-      if(sample){v.x=sample.bx;v.y=sample.y+(sample.vo??0);v.z=sample.bz;v.yaw=sample.byaw}
+      if(sample){
+        const correction=corrections.get(id),vehicleY=sample.y+(sample.vo??0)
+        if(correction?.resetVehicle){correction.vehicle.reset(v.x-sample.bx,v.y-vehicleY,v.z-sample.bz,v.yaw-sample.byaw,p.v);correction.resetVehicle=false}
+        v.x=sample.bx;v.y=vehicleY;v.z=sample.bz;v.yaw=sample.byaw;correction?.vehicle.step(dt,v)
+      }
       else if(!track.sample(now,v))continue
       const run=Math.hypot(v.x-x,v.z-z),ahead=-Math.sin(v.yaw)*(v.x-x)-Math.cos(v.yaw)*(v.z-z),k=1-Math.exp(-6*dt)
       // 坡度没有上报，从自己走过的高差推
@@ -160,9 +165,12 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       const buffer=buffers.get(id)
       const sampled=buffer&&drawTick!==undefined?buffer.at(drawTick,smoothPoint):null
       if(sampled){
+        const correction=corrections.get(id)
+        if(correction?.resetAvatar){correction.avatar.reset(pos.x-sampled.x,pos.y-sampled.y,pos.z-sampled.z,view.root.rotation.y-sampled.yaw,player.v);correction.resetAvatar=false}
+        correction?.avatar.step(dt,sampled)
         pos.set(sampled.x,sampled.y,sampled.z)
         const angle=sampled.yaw-view.root.rotation.y
-        view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1,1-Math.exp(-30*dt))
+        view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*(correction?1:Math.min(1,1-Math.exp(-30*dt)))
       }else{
         pos.x+=(player.x-pos.x)*alpha;pos.y+=(player.y-pos.y)*alpha;pos.z+=(player.z-pos.z)*alpha
         const angle=player.yaw-view.root.rotation.y;view.root.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*alpha
@@ -263,7 +271,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(view.over)view.over.hidden=true
     }
   }
-  function remove(id:string){tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
+  function remove(id:string){corrections.delete(id);tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
   function clear(){for(const id of records.keys())remove(id);clock.reset()}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
@@ -288,7 +296,9 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 超过 25m 视为不连续：清掉这条缓冲，让新包成为起点。
       if(Math.hypot(pose.x-player.x,pose.z-player.z)>25){
         visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
-        buffers.get(id)?.clear();poses.delete(id)
+        buffers.get(id)?.clear();poses.delete(id);corrections.delete(id)
+      }else if(pose.k!==undefined && player.k!==undefined && (pose.k-player.k)*TICK_MS>GAP_CLEAR_MS && visible.has(id)){
+        corrections.set(id,{avatar:createCorrection(),vehicle:createCorrection(),resetAvatar:true,resetVehicle:poses.has(id)})
       }
       // 带 tick 的包进共享时间轴（远端移动的主路径）
       if(typeof pose.k==='number'){

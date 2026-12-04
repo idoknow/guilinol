@@ -25,6 +25,17 @@ test.after(() => rmSync(dir, {recursive: true, force: true}))
 
 const TICK_MS = 50
 
+test('first resumed sample preserves the rendered position then converges',()=>{
+  const buffer=mod.createPoseBuffer(),correction=mod.createCorrection()
+  const pose={x:0,y:0,z:0,yaw:0,v:20}
+  buffer.receive(1,pose);const rendered=buffer.at(1).x
+  buffer.receive(61,{...pose,x:8});const recovered=buffer.at(61)
+  correction.reset(rendered-recovered.x,0,0,0,pose.v)
+  correction.step(0,recovered);assert.equal(recovered.x,rendered)
+  for(let frame=1;frame<=15;frame++)correction.step(1/60,buffer.at(61))
+  assert.ok(Math.abs(8-recovered.x)<.4)
+})
+
 /** 服务端视角：20Hz 采样一个 5 m/s 的玩家，tick = floor(ms/50)。 */
 function serverPackets(seconds) {
   const out = []
