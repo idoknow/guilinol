@@ -15,7 +15,7 @@ import { npcName, rewardFor } from '../minigame.ts'
 import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { createBorrower } from './borrow.ts'
-import { RING_SITE, XIUQIU_SITE, nearRing, ringFront, ringLane } from './sites.ts'
+import { RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -61,6 +61,18 @@ export interface GameHostOptions {
 
 export type GameKey = 'xiuqiu' | 'ringtoss'
 
+export interface GameHostState {
+  readonly xiuqiu: string
+  readonly ringtoss: string
+  readonly seated: GameKey | null
+  readonly tickets: number
+  readonly mark: { readonly x: number; readonly z: number; readonly hot: boolean } | null
+  readonly meter: number | null
+  readonly borrowed: number
+  /** 套圈柜台实际落点（避开园景后）。 */
+  readonly ringAt: readonly [number, number]
+}
+
 export interface GameHost {
   readonly group: THREE.Group
   /** 本机在座（F 先给这里）。 */
@@ -72,8 +84,8 @@ export interface GameHost {
   step(dt: number): void
   /** 取一条待出的 toast（结算 / 借不到人），没有返回 null。 */
   takeToast(): string | null
-  /** 探针：两个房间阶段、本机在哪桌、奖券余额。 */
-  state(): { readonly xiuqiu: string; readonly ringtoss: string; readonly seated: GameKey | null; readonly tickets: number }
+  /** 探针：两个房间阶段、本机在哪桌、奖券余额、绣球落点、套圈力度。 */
+  state(): GameHostState
   /** 离园：清房、放回游客、交还走位（奖券保留）。 */
   reset(): void
   dispose(): void
@@ -108,6 +120,7 @@ interface Table {
 const isNpc = (id: string) => id.startsWith('npc:')
 
 export function createGameHost(o: GameHostOptions): GameHost {
+  const verifyProbe = typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
   const mobile = o.tier === 'mobile'
   const showM = SHOW_M[o.tier]
   const group = new THREE.Group()
@@ -116,8 +129,15 @@ export function createGameHost(o: GameHostOptions): GameHost {
   const borrower = createBorrower(o.agents, o.paths)
   const toasts: string[] = []
   const panel = createGamePanel()
-  const fill = (near: readonly [number, number]) => (n: number, taken: ReadonlySet<string>) =>
-    borrower.take(n, near, BORROW_M, taken).map(b => ({ id: b.id, name: npcName(b.agent.id) }))
+  /** 从 near 附近借游客补位；名字避开本桌已有座位（同桌不重名）。 */
+  const fill = (near: readonly [number, number], seated: () => readonly { readonly name: string }[]) => (n: number, taken: ReadonlySet<string>) => {
+    const used = new Set(seated().map(s => s.name))
+    return borrower.take(n, near, BORROW_M, taken).map(b => {
+      const name = npcName(b.agent.id, used)
+      used.add(name)
+      return { id: b.id, name }
+    })
+  }
   const startPos = (ids: readonly string[]) => {
     const m = new Map<string, readonly [number, number]>()
     for (const id of ids) {
@@ -138,7 +158,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
     key: 'xiuqiu',
     name: xs.name,
     seal: '绣',
-    room: createSessionRoom({ rules: XIUQIU_ROOM, fill: fill(court.at) }),
+    room: createSessionRoom({ rules: XIUQIU_ROOM, fill: fill(court.at, () => xiuqiu.room.seats()) }),
     at: court.at,
     canJoin: (x, z) => inCourt(court, x, z, 0),
     wandered: (x, z) => !inCourt(court, x, z),
@@ -188,7 +208,11 @@ export function createGameHost(o: GameHostOptions): GameHost {
   }
 
   // ── 套圈 ──
-  const rs = RING_SITE
+  // 园景（灯杆 / 长椅等）先于小游戏落地：按实际碰撞件沿路挪开摊位，不压它们。
+  const rs = ringClear(
+    RING_SITE,
+    o.extra.map(e => (e.kind === 'circle' ? { x: e.x, z: e.z, r: e.r } : { x: e.x, z: e.z, hw: e.hw, hd: e.hd })),
+  )
   const rView = createRingView(o.toon, o.tier, rs)
   group.add(rView.group)
   let rg: RingTossGame | null = null
@@ -197,7 +221,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
     key: 'ringtoss',
     name: rs.name,
     seal: '圈',
-    room: createSessionRoom({ rules: RINGTOSS_ROOM, fill: fill(ringFront(rs)) }),
+    room: createSessionRoom({ rules: RINGTOSS_ROOM, fill: fill(ringFront(rs), () => ringtoss.room.seats()) }),
     at: ringFront(rs),
     canJoin: (x, z) => nearRing(rs, x, z),
     wandered: () => false,
@@ -304,7 +328,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
     let status = ''
     if (ph === 'open') status = seat?.ready ? `开局 ${Math.ceil(t.room.remaining())} 秒` : `等人 ${Math.ceil(t.room.remaining())} 秒`
     else if (ph === 'playing') status = sitting ? t.playStatus() : '观战'
-    else if (ph === 'result') status = t.result ? `第 ${t.result.rank} 名 · 奖券 +${t.result.tickets}` : '结算'
+    else if (ph === 'result') status = t.result ? `奖券 +${t.result.tickets}` : '结算'
     return {
       key: t.key,
       seal: t.seal,
@@ -316,7 +340,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
     }
   }
 
-  return {
+  const host: GameHost = {
     group,
     triangles,
     get busy() {
@@ -384,7 +408,19 @@ export function createGameHost(o: GameHostOptions): GameHost {
       panel.set(blocked ? null : shown)
     },
     takeToast: () => toasts.shift() ?? null,
-    state: () => ({ xiuqiu: xiuqiu.room.phase, ringtoss: ringtoss.room.phase, seated: seated()?.key ?? null, tickets: link.balance() }),
+    state: () => {
+      const m = xg?.mark() ?? null
+      return {
+        xiuqiu: xiuqiu.room.phase,
+        ringtoss: ringtoss.room.phase,
+        seated: seated()?.key ?? null,
+        tickets: link.balance(),
+        mark: m ? { x: m.x, z: m.z, hot: m.hot } : null,
+        meter: ringtoss.meter(),
+        borrowed: borrower.count,
+        ringAt: rs.counter,
+      }
+    },
     reset() {
       for (const t of tables) {
         borrower.release(t.room.abort())
@@ -398,15 +434,19 @@ export function createGameHost(o: GameHostOptions): GameHost {
       panel.set(null)
     },
     dispose() {
-      this.reset()
+      host.reset()
       for (const ob of obstacles) {
         const i = o.extra.indexOf(ob)
         if (i >= 0) o.extra.splice(i, 1)
       }
+      if (verifyProbe) delete (globalThis as { __mldGames?: unknown }).__mldGames
       panel.dispose()
       xView.dispose()
       rView.dispose()
       group.removeFromParent()
     },
   }
+  // `?verify` 无头验收：只读探针挂 globalThis.__mldGames（state / hud），线上不挂。
+  if (verifyProbe) Object.assign(globalThis, { __mldGames: { state: host.state, hud: host.hud } })
+  return host
 }

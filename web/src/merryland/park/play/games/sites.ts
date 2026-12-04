@@ -5,6 +5,7 @@
  * - 抢绣球：中国城民俗广场东半边，彩楼立在场子东沿、面朝广场（离广场穿行路线 ≥ 4 m，人流不擦彩楼）。
  * - 套圈：梦幻王国主路北侧，柜台面朝主路，玩家站在路肩与柜台之间。
  */
+import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
 import type { XiuqiuCourt } from './xiuqiu/rules.ts'
 
@@ -87,4 +88,76 @@ export function ringFront(s: RingSite): [number, number] {
 export const nearRing = (s: RingSite, x: number, z: number) => {
   const f = ringFront(s)
   return Math.hypot(x - f[0], z - f[1]) <= s.joinR
+}
+
+/** 占地里要避开的东西（园景件的碰撞圆 / 盒；只看中心 + 半径）。 */
+export interface SiteBlocker {
+  readonly x: number
+  readonly z: number
+  readonly r?: number
+  readonly hw?: number
+  readonly hd?: number
+}
+
+/** 柜台沿园路最多挪多远（sites.test 在这个范围内逐米复核不压路、不压设施）。 */
+export const RING_SHIFT_MAX = 6
+
+/**
+ * 摊位占地（柜台两端各留 0.5 m、站位线前 0.5 m 到后栏后 0.3 m）里有没有 blocker。
+ * 园景（灯杆等）先于小游戏生成，所以在建摊时按实际障碍查。
+ */
+export function ringBlocked(s: RingSite, blockers: readonly SiteBlocker[]): boolean {
+  const [ax, az] = ringAlong(s)
+  const half = (s.lanes * s.laneGap + 0.4) / 2 + 0.5
+  for (const b of blockers) {
+    const pad = b.r ?? Math.hypot(b.hw ?? 0, b.hd ?? 0)
+    const dx = b.x - s.counter[0]
+    const dz = b.z - s.counter[1]
+    const u = dx * ax + dz * az
+    const v = dx * s.n[0] + dz * s.n[1]
+    if (Math.abs(u) <= half + pad && v >= -s.standM - 0.5 - pad && v <= s.depth + 0.3 + pad) return true
+  }
+  return false
+}
+
+/** 柜台沿园路平移 off 米（off > 0 = ringAlong 方向）。 */
+export function ringShift(s: RingSite, off: number): RingSite {
+  if (off === 0) return s
+  const [ax, az] = ringAlong(s)
+  return { ...s, counter: [s.counter[0] + ax * off, s.counter[1] + az * off] }
+}
+
+/** 从原位起左右交替找最近的空位（0.5 m 一档，≤ RING_SHIFT_MAX）；都挡着就留原位。 */
+export function ringClear(s: RingSite, blockers: readonly SiteBlocker[]): RingSite {
+  for (let k = 0; k <= RING_SHIFT_MAX * 2; k++) {
+    for (const sign of k === 0 ? [1] : [1, -1]) {
+      const t = ringShift(s, (sign * k) / 2)
+      if (!ringBlocked(t, blockers)) return t
+    }
+  }
+  return s
+}
+
+/**
+ * 小游戏场地占位：路边带 / 护栏求解前临时并入碰撞表，让灯杆、旗、长椅绕开场子；求解完撤掉
+ * （占位不当碰撞用——抢绣球场子要能走进去；真碰撞由小游戏宿主建场时登记）。
+ */
+export function gameClaims(): MldObstacle[] {
+  const c = XIUQIU_SITE.court
+  const s = RING_SITE
+  const lo = -s.standM - 0.6
+  const hi = s.depth + 0.3
+  const mid = (lo + hi) / 2
+  return [
+    { kind: 'circle', x: c.at[0], z: c.at[1], r: c.r + 0.5, label: 'claim-xiuqiu' },
+    {
+      kind: 'box',
+      x: s.counter[0] + s.n[0] * mid,
+      z: s.counter[1] + s.n[1] * mid,
+      hw: (s.lanes * s.laneGap + 0.4) / 2 + 0.5,
+      hd: (hi - lo) / 2,
+      rot: Math.atan2(-s.n[0], -s.n[1]),
+      label: 'claim-ringtoss',
+    },
+  ]
 }

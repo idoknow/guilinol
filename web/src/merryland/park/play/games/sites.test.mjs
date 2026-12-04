@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isWater, walkable, zoneAt } from '../../../collision.ts'
+import { insideObstacle, isWater, walkable, zoneAt } from '../../../collision.ts'
 import { MLD_SITES } from '../../../contract.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
-import { RING_SITE, ringAlong, ringFront, ringLane, ringPost, XIUQIU_SITE } from './sites.ts'
+import { gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
 
 /** 离各设施占地（圆 / 旋转盒）的最近距离。 */
 function siteGap(x, z) {
@@ -43,8 +43,7 @@ test('抢绣球：场子、候场位、彩楼都在中国城可走地面上，�
   assert.ok(walkable(c.rack[0], c.rack[1], 1.2), '彩楼底座四周可走（不压建筑）')
 })
 
-test('套圈：站位在园路边、柜台与签柱不压园路，后栏在可走地面上', () => {
-  const s = RING_SITE
+function checkRing(s) {
   assert.equal(zoneAt(s.counter[0], s.counter[1]), s.land)
   assert.ok(Math.abs(Math.hypot(...s.n) - 1) < 1e-2)
   const [ax, az] = ringAlong(s)
@@ -67,4 +66,50 @@ test('套圈：站位在园路边、柜台与签柱不压园路，后栏在可�
   assert.ok(walkable(back[0], back[1], 0.5))
   assert.ok(siteGap(...ringFront(s)) >= 2)
   assert.ok(siteGap(...back) >= 2)
+}
+
+test('套圈：站位在园路边、柜台与签柱不压园路，后栏在可走地面上（沿路平移范围内逐米复核）', () => {
+  for (let off = -RING_SHIFT_MAX; off <= RING_SHIFT_MAX; off += 0.5) checkRing(ringShift(RING_SITE, off))
+})
+
+test('套圈：占地里有灯杆就沿路挪到最近空位，挪不开留原位', () => {
+  const s = RING_SITE
+  assert.equal(ringClear(s, []), s)
+  const lamp = { x: s.counter[0] + s.n[0] * 0.2, z: s.counter[1] + s.n[1] * 0.2, r: 0.16 }
+  assert.ok(ringBlocked(s, [lamp]))
+  const t = ringClear(s, [lamp])
+  assert.notEqual(t, s)
+  assert.ok(!ringBlocked(t, [lamp]))
+  const moved = Math.hypot(t.counter[0] - s.counter[0], t.counter[1] - s.counter[1])
+  assert.ok(moved > 4 && moved <= RING_SHIFT_MAX, `挪了 ${moved.toFixed(1)} m`)
+  // 离摊很远的灯不挡
+  assert.ok(!ringBlocked(s, [{ x: s.counter[0] - s.n[0] * 4, z: s.counter[1] - s.n[1] * 4, r: 0.16 }]))
+  // 整排都挡：留原位
+  const wall = []
+  for (let u = -12; u <= 12; u += 1) {
+    const [ax, az] = ringAlong(s)
+    wall.push({ x: s.counter[0] + ax * u, z: s.counter[1] + az * u, r: 0.2 })
+  }
+  assert.equal(ringClear(s, wall), s)
+})
+
+test('场地占位：套圈站位 / 签柱 / 后栏、抢绣球场边都在占位里，路边带会绕开', () => {
+  const claims = gameClaims()
+  const s = RING_SITE
+  const inClaim = (x, z) => insideObstacle(x, z, 0, claims) !== null
+  for (let i = 0; i < s.lanes; i++) {
+    const l = ringLane(s, i)
+    assert.ok(inClaim(l.x, l.z), `站位 ${i}`)
+    for (const p of [0, 1, 2]) assert.ok(inClaim(...ringPost(s, i, p)), `签柱 ${i}/${p}`)
+  }
+  assert.ok(inClaim(s.counter[0] + s.n[0] * s.depth, s.counter[1] + s.n[1] * s.depth), '后栏')
+  // 回归：dress 求解曾把一盏糖果灯落在站位线外 0.5 m（181.3, −59.4）
+  assert.ok(inClaim(181.3, -59.4))
+  // 占位不外溢到园路对面
+  assert.ok(!inClaim(s.counter[0] - s.n[0] * 4, s.counter[1] - s.n[1] * 4))
+  const c = XIUQIU_SITE.court
+  for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2
+    assert.ok(inClaim(c.at[0] + Math.sin(a) * c.r, c.at[1] + Math.cos(a) * c.r), '绣球场边')
+  }
 })
