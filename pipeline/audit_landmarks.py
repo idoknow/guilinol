@@ -266,6 +266,20 @@ def main():
             row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
                        pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
             continue
+        if key == 'jingjiang_tomb':
+            model = ROOT/'public'/spec['model']
+            gate = footprint(model, entry, window=(0,0,9))
+            reference = area(osm['way/1486208146'])
+            iou, offset, angle = metrics(gate, reference)
+            figures = footprint(model, entry, component_box=((-8,-10,-58),(8,10,-16)))
+            axis_line = LineString(points(osm['way/1486208147']))
+            distances = [part.centroid.distance(axis_line) for part in figures.geoms]
+            passed = (iou >= .7 and offset <= 1 and angle <= 5 and len(distances) == 12
+                      and all(4 < d < 8 for d in distances))
+            row.update(reference=['way/1486208146','way/1486208147'], gateIoU=round(iou,3),
+                       centroidM=round(offset,2), angleDeg=round(angle,2), figures=len(distances),
+                       status='pass' if passed else 'fail')
+            continue
         if key in ('yudi_temple','yushan_gate','yushan_bridge'):
             model = ROOT/'public'/spec['model']
             if key == 'yushan_bridge':
