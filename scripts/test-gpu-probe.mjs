@@ -1,0 +1,29 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {browserGuide, detectBrowser, isMobileDevice, isSoftwareRenderer} from '../web/src/lib/gpu-probe.ts'
+
+const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+test('software renderer strings from prod telemetry', () => {
+  assert.ok(isSoftwareRenderer('ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)'))
+  assert.ok(isSoftwareRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)'))
+  assert.ok(isSoftwareRenderer('llvmpipe (LLVM 15.0.6, 256 bits)'))
+  assert.ok(!isSoftwareRenderer('ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002504) Direct3D11 vs_5_0 ps_5_0, D3D11)'))
+  assert.ok(!isSoftwareRenderer('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)'))
+})
+test('browser detection', () => {
+  assert.equal(detectBrowser(WIN + ' Edg/131.0.0.0'), 'edge')
+  assert.equal(detectBrowser(WIN, {brands: [{brand: 'Google Chrome'}, {brand: 'Chromium'}]}), 'chrome')
+  assert.equal(detectBrowser(WIN), 'chrome')
+  assert.equal(detectBrowser(WIN + ' QQBrowser/13.0'), 'qq')
+  assert.equal(detectBrowser(WIN + ' SE 2.X MetaSr 1.0'), 'sogou')
+  assert.equal(detectBrowser('Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0'), 'firefox')
+  assert.equal(detectBrowser(WIN + ' OPR/115.0.0.0'), 'opera')
+  assert.equal(browserGuide('edge').url, 'edge://settings/system/manageSystem')
+  assert.equal(browserGuide('chrome').url, 'chrome://settings/system')
+})
+test('phones are skipped', () => {
+  assert.ok(isMobileDevice('Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile Safari/537.36'))
+  assert.ok(isMobileDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'))
+  assert.ok(isMobileDevice(WIN, {mobile: true}))
+  assert.ok(!isMobileDevice(WIN))
+})
