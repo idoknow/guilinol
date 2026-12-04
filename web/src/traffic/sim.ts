@@ -1417,6 +1417,14 @@ export class Traffic {
     for(const lane of this.exits.get(track.to)??[])if(!lane.walk&&lane.to===track.from&&within(-lane.offset,lane.width))return true
     return false
   }
+  /** A bus in the way: dwelling, standing, or (IDOK-900) crawling on its own along our heading; never one held by a light. */
+  private busBlocks(bus:Solid,actor:Actor,frame:Frame){
+    if((bus.x-actor.x)**2+(bus.z-actor.z)**2>30*30)return false
+    if(bus.isDwelling)return true
+    if(actor.track.signalControlled)return false
+    const along=(frame.reverse?-1:1)*((bus.ux??Math.sin(bus.yaw))*frame.dx+(bus.uz??Math.cos(bus.yaw))*frame.dz)
+    return (bus.speed??0)<(bus.crawling&&along>.93?SLOW_BUS_SPEED:0.2)
+  }
   /** What stands in this actor's way: the player's vehicle, or one left on its lane. */
   private findStanding(actor:Actor,frame:Frame):{blocker:Blocker,span:Span}|undefined{
     const {track}=actor
@@ -1424,7 +1432,7 @@ export class Traffic {
     let hasStoppedBus=false
     for(let b=0;b<this.stepBuses.length;b++){
       const bus=this.stepBuses[b]
-      if((bus.isDwelling||((bus.speed??0)<(bus.crawling&&(frame.reverse?-1:1)*((bus.ux??Math.sin(bus.yaw))*frame.dx+(bus.uz??Math.cos(bus.yaw))*frame.dz)>.93?SLOW_BUS_SPEED:0.2)&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30){hasStoppedBus=true;break}
+      if(this.busBlocks(bus,actor,frame)){hasStoppedBus=true;break}
     }
     if(!this.standing&&!hasStoppedBus&&!hasPickup)return undefined
     let found:{blocker:Blocker,span:Span}|undefined
@@ -1439,7 +1447,7 @@ export class Traffic {
     if(hasStoppedBus){
       for(let b=0;b<this.stepBuses.length;b++){
         const bus=this.stepBuses[b]
-        if((bus.isDwelling||((bus.speed??0)<(bus.crawling&&(frame.reverse?-1:1)*((bus.ux??Math.sin(bus.yaw))*frame.dx+(bus.uz??Math.cos(bus.yaw))*frame.dz)>.93?SLOW_BUS_SPEED:0.2)&&!track.signalControlled))&&(bus.x-actor.x)**2+(bus.z-actor.z)**2<=30*30)consider(bus)
+        if(this.busBlocks(bus,actor,frame))consider(bus)
       }
     }
     if(hasPickup)for(const {solid} of this.parkingHits(track,false))consider(solid)
