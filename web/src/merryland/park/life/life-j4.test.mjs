@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import { MLD_PARK, MLD_SITES } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
+import { QUEUE_ROUNDS } from '../core/types.ts'
 import { CROWD_TIER, createCrowdSim } from './sim.ts'
 
 const paths = getPathQuery()
@@ -244,4 +245,17 @@ test('IDOK-644 排队：游客至多 2 批；玩家 F 入队前面 ≤ 2 批、0
   }
   assert.ok(boardedAt >= t0 && boardedAt <= 8 + 2 * 20 + 1, `玩家 ${boardedAt}s 才上车`)
   assert.equal(sim.playerQueue(), null)
+})
+
+test('IDOK-644 排队：演出类 rounds = 1 时游客至多 1 批（与迷宫满额同口径）', () => {
+  const dests = DESTINATIONS.map(d => (d.id === 'carousel' ? { ...d, rounds: QUEUE_ROUNDS.show } : d))
+  const sim = createCrowdSim({ paths, destinations: dests, tier: 'desktop', seed: 42 })
+  const cap = dests[0].capacity
+  let peak = 0
+  for (let step = 0; step < 900; step++) {
+    sim.step(1 / 30, CAROUSEL_FOCUS, 0.1)
+    peak = Math.max(peak, sim.queueLength('carousel'))
+    assert.ok(sim.queueLength('carousel') <= QUEUE_ROUNDS.show * cap, `队长 ${sim.queueLength('carousel')} > ${QUEUE_ROUNDS.show * cap}`)
+  }
+  assert.equal(peak, QUEUE_ROUNDS.show * cap, `队长峰值 ${peak}，没排到 1 批`)
 })

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { MLD_SHOTS_ALL, MLD_SITES } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
+import { QUEUE_ROUNDS } from '../core/types.ts'
 import { planFence } from './fence-plan.ts'
 import { QUEUE_SIGNS, legacyQueueId, mazeSign } from './queue-signs.ts'
 import {
@@ -50,6 +51,10 @@ test('IDOK-644 迷宫：每个非商店项目都排上迷宫（≥ 3 道），�
     assert.ok(m.activeLanes >= MAZE_MIN_LANES && m.activeLanes <= m.lanes, `${m.id} 用到 ${m.activeLanes} 道`)
     assert.ok(Math.abs(polyLength(m.queue) - m.length) < 1e-6)
     assert.ok(Math.floor(m.length / MAZE_SLOT_M) >= Math.floor(m.target / MAZE_SLOT_M), `${m.id} 队位 ${Math.floor(m.length / MAZE_SLOT_M)} < ${Math.floor(m.target / MAZE_SLOT_M)}`)
+    // 与 life/sim 同口径：仿真最多排 QUEUE_ROUNDS[kind] × capacity 个游客，迷宫队位要放得下
+    const a = want.find(x => x.id === m.id)
+    const simMax = QUEUE_ROUNDS[a.kind] * a.capacity
+    assert.ok(Math.floor(m.length / MAZE_SLOT_M + 1e-9) >= simMax, `${m.id} 队位 ${Math.floor(m.length / MAZE_SLOT_M)} < 仿真上限 ${simMax}`)
   }
 })
 

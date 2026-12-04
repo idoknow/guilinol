@@ -17,6 +17,7 @@ import type {
   PathQuery,
   PathRoute,
 } from '../core/types.ts'
+import { QUEUE_ROUNDS } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
@@ -31,6 +32,8 @@ export interface CrowdDestination {
   kind: 'attraction' | 'linger' | 'photo' | 'bench' | 'exit'
   queue?: readonly XZ[]
   capacity?: number
+  /** 排队上限 = 几批容量（core/types QUEUE_ROUNDS[项目 kind]，与迷宫满额同口径）；缺省按乘坐类 2 批。 */
+  rounds?: number
   cycleS?: number
   land?: string
 }
@@ -52,8 +55,6 @@ const MAX_ROUTE_CACHE = 256
 const QUEUE_SPACING_M = 0.7
 /** 玩家在 queueIds 里的哨兵（游客下标从 0 起）。 */
 const PLAYER = -1
-/** NPC 排队上限 = 几批容量：玩家排到队尾时前面至多 2 批 → 只等 0–2 轮。 */
-const QUEUE_MAX_ROUNDS = 2
 /** 玩家在队时该项目的发车间隔（秒，夹住长周期演出 / 观光车，不让玩家干等几分钟）与入队后首发最迟（秒）。 */
 const PLAYER_CYCLE_MIN_S = 12
 const PLAYER_CYCLE_MAX_S = 20
@@ -104,6 +105,8 @@ interface DestState {
   readonly atDistToRoad: number
   readonly compId: number
   readonly capacity: number
+  /** NPC 排队上限 = rounds × capacity（玩家排到队尾时前面至多 rounds 批 → 只等 0–rounds 轮）。 */
+  readonly rounds: number
   readonly cycleS: number
   readonly queuePts: readonly XZ[]
   readonly queueCumLen: Float64Array
@@ -500,6 +503,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     destCompSet.add(compId)
 
     const capacity = Math.max(1, Math.floor(spec.capacity ?? 12))
+    const rounds = Math.max(1, Math.floor(spec.rounds ?? QUEUE_ROUNDS.ride))
     const cycleS = Math.max(1, spec.cycleS ?? 25)
 
     // 排队折线：未提供时沿入口园路边向内生成默认折线，确保始终贴路
@@ -541,6 +545,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       atDistToRoad,
       compId,
       capacity,
+      rounds,
       cycleS,
       queuePts,
       queueCumLen,
@@ -807,9 +812,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   let playerBoarded: string | null = null
   const playerPose = { x: 0, z: 0, yaw: 0 }
   const npcQueued = (d: DestState): number => d.queueIds.length - (playerDest === d.index ? 1 : 0)
-  /** 还能再排一个游客：折线没排满，且游客不超过 QUEUE_MAX_ROUNDS 批。 */
+  /** 还能再排一个游客：折线没排满，且游客不超过 rounds 批。 */
   const canQueue = (d: DestState): boolean =>
-    (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < QUEUE_MAX_ROUNDS * d.capacity
+    (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < d.rounds * d.capacity
   const dispatchEvery = (d: DestState): number =>
     playerDest === d.index ? clamp(d.cycleS, PLAYER_CYCLE_MIN_S, PLAYER_CYCLE_MAX_S) : d.cycleS
 

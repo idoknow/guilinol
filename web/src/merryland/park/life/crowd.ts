@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { floorAt, isWater, pushOutObstacles, type MldExtraObstacles } from '../../collision.ts'
 import type { DisposeCounts } from '../../kit.ts'
 import { createPathQuery } from '../core/paths.ts'
-import type { Crowd, GuestAgent, LandSpec, MldTier, PathEdge, PathGraph, PathNode, PathQuery, StreamView } from '../core/types.ts'
+import { QUEUE_ROUNDS, type Crowd, type GuestAgent, type LandSpec, type MldTier, type PathEdge, type PathGraph, type PathNode, type PathQuery, type StreamView } from '../core/types.ts'
 import type { ToonSet } from '../style/toon.ts'
 import type { XZ } from '../survey.ts'
 import { templateOfLook } from './glol-bake.ts'
@@ -161,7 +161,7 @@ function destinationsOf(specs: readonly LandSpec[], exits: readonly XZ[]): Crowd
     for (const a of spec.attractions) {
       if (a.queue.length < 2 || a.capacity <= 0) continue
       const w = 2.2 * draw * (a.kind === 'transport' ? 1.5 : 1) * (1 + 0.15 * a.thrill)
-      out.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue: a.queue, capacity: a.capacity, cycleS: a.cycleS, land })
+      out.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue: a.queue, capacity: a.capacity, rounds: QUEUE_ROUNDS[a.kind], cycleS: a.cycleS, land })
     }
     spec.crowd.linger.forEach((p, i) => out.push({ id: `${land}.linger-${i}`, at: p, weight: 1.2 * draw, kind: 'linger', land }))
     for (const b of spec.beats) {

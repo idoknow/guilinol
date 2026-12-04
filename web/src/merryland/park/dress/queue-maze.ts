@@ -9,7 +9,7 @@
  * - 道与道之间隔栏，折返口在两端交替；最后一道的进口端盖留口，接 0.9–3.8 m 进口窄道 + 入口牌坊，牌坊离园路 ≤ 3 m；
  * - 不压园路 / 水 / 桥面 / 碰撞体 / 其他项目占地 / 验收机位 2.7 m / 其他项目出入口 / 已排好的迷宫；
  *   桥面里只有标了 `queue` 的临水整块平台（MldRectDeck，如海盗船白拱平台）可铺，离台边留出周边栏杆，部件落在台面高（mazeFloorY）；
- * - 队列满额（2 × capacity × 0.7 m）用不满整座迷宫时，进口侧多余几道的隔栏在进口端开「截断活门」，
+ * - 队列满额（QUEUE_ROUNDS[kind] × capacity × 0.7 m，与 life/sim 排队上限同口径）用不满整座迷宫时，进口侧多余几道的隔栏在进口端开「截断活门」，
  *   队列折线从第 m 道直接横穿活门走廊到进口：仿真只排在用得上的几道里，玩家进门不用绕空迷宫。
  *
  * 输出：队列折线（队首在前）、栏段、活门、禁入区、牌坊 / 测高尺 / 操作亭 / 出口闸位姿（yaw：局部 +z 朝外 = (sin yaw, cos yaw)）。
@@ -19,7 +19,7 @@ import {
 } from '../../contract.ts'
 import { deckAt, walkable } from '../../collision.ts'
 import { groundHeight } from '../terrain.ts'
-import type { AttractionSpec, PathGraph, PathQuery } from '../core/types.ts'
+import { QUEUE_ROUNDS, type AttractionSpec, type PathGraph, type PathQuery } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 
 /** 单列净宽（m）。 */
@@ -94,7 +94,7 @@ export interface MazePlan {
   readonly length: number
   /** 整座迷宫走满的长度（m）。 */
   readonly fullLength: number
-  /** 满额队长下限 max(capacity × 2 × 0.7, 21)（m）。 */
+  /** 满额队长下限 max(capacity × QUEUE_ROUNDS[kind] × 0.7, 21)（m）。 */
   readonly target: number
   readonly rails: readonly MazeRail[]
   /** 截断活门（开启状态的门扇，贴端盖内侧）。 */
@@ -168,9 +168,9 @@ export function inZone(zn: MazeZone, x: number, z: number, pad = 0): boolean {
   return Math.abs(dx * c - dz * s) < zn.hw + pad && Math.abs(dx * s + dz * c) < zn.hd + pad
 }
 
-/** 满额队长下限（m）：仿真最多 2 × capacity 人、每人 0.7 m；再短也留 21 m（30 格）。 */
+/** 满额队长下限（m）：仿真最多 QUEUE_ROUNDS[kind] × capacity 人（演出 1 批、其余 2 批）、每人 0.7 m；再短也留 21 m（30 格）。 */
 export function mazeTarget(a: AttractionSpec): number {
-  return Math.max(a.capacity * 2 * MAZE_SLOT_M, 21)
+  return Math.max(a.capacity * QUEUE_ROUNDS[a.kind] * MAZE_SLOT_M, 21)
 }
 
 /** 调研三档：小 6 道 × 12.6 m / 中 9 道 × 14.4 m / 大 14 道 × 15 m（直段；矩形深 = 直段 + 3.4 m）。 */

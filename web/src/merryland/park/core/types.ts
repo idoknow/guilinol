@@ -734,6 +734,13 @@ export interface NightLightSpec {
 
 export type AttractionKind = 'ride' | 'show' | 'walkthrough' | 'transport' | 'stall'
 
+/**
+ * 排队满额 = 几批容量。life/sim 的游客排队上限（rounds × capacity 人）与 dress/queue-maze 的满额队长
+ * （rounds × capacity × 0.7 m）共用这一张表，两边必须同口径：迷宫按它排够队位，仿真按它封顶，队尾不会溢出迷宫。
+ * 演出（影院 / 剧场）按场次整厅入场，门外只候下一场，排 1 批；其余项目排 2 批（玩家排到队尾时只等 0–2 轮）。
+ */
+export const QUEUE_ROUNDS: Readonly<Record<AttractionKind, number>> = { ride: 2, show: 1, walkthrough: 2, transport: 2, stall: 2 }
+
 export type RideMotion = 'pendulum' | 'drop-tower' | 'swing-tower' | 'spinner' | 'carousel' | 'track' | 'water-track' | 'boat-route' | 'bungee'
 
 export interface RideSpec {
