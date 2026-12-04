@@ -222,7 +222,21 @@ def traffic(world, manifest, ways, design, nearby_edges):
         nodes[n].update(x=round(x, 4), z=round(z, 4))
     for a, b in zip(road["nodes"], road["nodes"][1:]):
         split_edge(road, a, b, chain[chain.index(a) : chain.index(b) + 1], True)
-    owners.append(ways[design["service"]])
+    # Only the service-road edges touching the shared crossing need new heights.
+    service = ways[design["service"]]
+    for a, b in itertools.pairwise(service["nodes"]):
+        if design["existingCrossing"] in (a, b):
+            owners.append(dict(service, nodes=[a, b]))
+    # Sample the full vehicle footprint on the short service-road bend. A
+    # 0.92 m lane offset keeps opposing car bodies apart and wheels on pavement.
+    bend = [9718586812, 9718586813]
+    owners.append(dict(service, nodes=bend, maxTrafficOffset=0.92))
+    # Both approaches use the same crossing apron at the shared junction.
+    for wid in (1112703456, 1112703457):
+        way = ways[wid]
+        for a, b in itertools.pairwise(way["nodes"]):
+            if 10180689501 in (a, b):
+                owners.append(dict(way, nodes=[a, b]))
     graph["nodes"] = list(nodes.values())
     write_gz(path, graph)
     # Reassign the changed lanes to the same 260 m streaming halo as traffic.bake.

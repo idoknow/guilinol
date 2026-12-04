@@ -26,7 +26,7 @@ import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
 type Pair=[number,number]
-export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingPanel?:[number,number,number][]; vergeCeilings?:ShoulderPlane[]; parallelFloors?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; crossingProfiles?:CrossingProfile[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
+export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingPanel?:[number,number,number][]; pavementTies?:[number,number,number,number][]; vergeCeilings?:ShoulderPlane[]; parallelFloors?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; crossingProfiles?:CrossingProfile[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
 type RoadCtrl=[number,number[]]
 type Lower=[number,Pair[],[number,number,number,number][]]
@@ -75,6 +75,17 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
   const shoulders=shoulderPlanes && stationShoulders(shoulderPlanes)
   const ballastCuts = paving?.ballastCuts && stationShoulders(paving.ballastCuts)
+  // Use the encoded tile-local vertex including its original level so decks
+  // and underpasses at the same plan position retain independent profiles.
+  const pavementTies = paving?.pavementTies && new Map(paving.pavementTies.map(
+    ([x,y,z,level]) => [pavementVertexKey(x,y,z), level] as const))
+  function pavementVertexKey(x:number,y:number,z:number){
+    return [Math.fround(x),Math.fround(y),Math.fround(z)].join(',')
+  }
+  function tiedVertex(p:THREE.Vector3){
+    const y=pavementTies!.get(pavementVertexKey(p.x,p.y,p.z))
+    return y===undefined ? p : new THREE.Vector3(p.x,y,p.z)
+  }
   const vergeCeiling = paving?.vergeCeilings && stationShoulders(paving.vergeCeilings, 2)
   const parallelFloor = paving?.parallelFloors && stationShoulders(paving.parallelFloors, 2)
   const trackside = paving?.tracksideShoulders && stationShoulders(paving.tracksideShoulders, 2)
@@ -200,6 +211,9 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   function writeGradedSurface(first:THREE.Vector3,second:THREE.Vector3,third:THREE.Vector3,kind:number,u1:number,u2:number,u3:number,vertical:boolean){
     let p1=first,p2=second,p3=third,a1=u1,a2=u2,a3=u3
+    if(pavementTies && kind!==3){
+      p1=tiedVertex(p1);p2=tiedVertex(p2);p3=tiedVertex(p3)
+    }
     if(kind!==3&&!vertical){
       const x1=Math.fround(p1.x),y1=Math.fround(p1.y),z1=Math.fround(p1.z)
       const x2=Math.fround(p2.x),y2=Math.fround(p2.y),z2=Math.fround(p2.z)

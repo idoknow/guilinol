@@ -202,6 +202,13 @@ def fit(world, manifest, osm_ways, design):
             tile.setdefault("stationPaving", {}).setdefault(
                 "crossingProfiles", []
             ).append(local)
+    # The surveyed ties use the same float32 vertices as the rendered street.
+    reference = Path(__file__).with_name("rail-sections") / "reference/17-guilinnan-pavement-ties.json"
+    tiles_by_file = {tile["file"]: tile for tile in tiles.values()}
+    for tile_name, ties in json.loads(reference.read_bytes()).items():
+        tile = tiles_by_file[tile_name]
+        tile["guilinnanPaving"] = True
+        tile.setdefault("stationPaving", {})["pavementTies"] = ties
     # The residential chain and split junction edges are resampled by the road bake.
     excluded = {design["way"], *(j["way"] for j in design["junctions"])}
     tree = STRtree(surfaces)
