@@ -1,0 +1,587 @@
+/**
+ * IDOK-644 V1 乘坐全流程状态机（纯逻辑，无 three 依赖；玩家与 NPC 共用）。
+ *
+ * 牌坊 → 迷宫排队 → 上客闸 → 上座点（F 上座）→ 乘坐 → 到点（F 离座）→ 下客站台 → 出口通道 → 单向出口闸 → 园路。
+ * 全程无瞬移：走路沿折线按弧长限速，上下座是限速位姿过渡；每换一个阶段发 FlowEvent（V2 挂动画 / 音效）。
+ * 几何来自 dress/enclosure.ts（queue / board / exitPath / 出口闸）；座位位姿由宿主每帧给（登记座位 / 骨骼 / 解析路线）。
+ */
+import { rideMoving, type BigRideId } from '../life/ride-phase.ts'
+import type { XZ } from '../survey.ts'
+
+// ── 阶段与事件 ──────────────────────────────────────────────────────────
+
+export type RideStage =
+  | 'idle'
+  /** 迷宫排队：沿队列折线走到自己的队位，跟队前移。 */
+  | 'queue'
+  /** 离队：沿原路走出牌坊。 */
+  | 'leaving'
+  /** 轮到：过上客闸（过路引道一并走过）到上座点。 */
+  | 'gate'
+  /** 站在上座点：F 上座（大设施只在停稳时能上）。 */
+  | 'load'
+  /** 落座过渡 + 等发车。 */
+  | 'seating'
+  | 'ride'
+  /** 到点停稳，仍坐着：F 离座（大设施再开动就再坐一轮）。 */
+  | 'landed'
+  /** 离座过渡：座位 → 下客站台。 */
+  | 'unseating'
+  /** 出口通道：脚本走过单向出口闸到园路。 */
+  | 'exit'
+
+export type FlowEvent =
+  | 'enter-queue'
+  | 'leave-queue'
+  | 'gate-open'
+  | 'reach-load'
+  | 'seat'
+  | 'ride-start'
+  | 'ride-end'
+  | 'unseat'
+  | 'platform'
+  | 'exit-gate'
+  | 'released'
+
+/** V2 动画槽（V1 只发事件，不播）。 */
+export type AnimSlot = 'walk' | 'stand' | 'sit-down' | 'ride-idle' | 'stand-up'
+
+export const FLOW_ANIM: Readonly<Record<FlowEvent, AnimSlot>> = {
+  'enter-queue': 'walk',
+  'leave-queue': 'walk',
+  'gate-open': 'walk',
+  'reach-load': 'stand',
+  seat: 'sit-down',
+  'ride-start': 'ride-idle',
+  'ride-end': 'ride-idle',
+  unseat: 'stand-up',
+  platform: 'walk',
+  'exit-gate': 'walk',
+  released: 'walk',
+}
+
+const NEXT: Readonly<Record<RideStage, Partial<Record<FlowEvent, RideStage>>>> = {
+  idle: { 'enter-queue': 'queue' },
+  queue: { 'leave-queue': 'leaving', 'gate-open': 'gate' },
+  leaving: { released: 'idle' },
+  gate: { 'reach-load': 'load' },
+  load: { seat: 'seating' },
+  seating: { 'ride-start': 'ride' },
+  ride: { 'ride-end': 'landed' },
+  landed: { unseat: 'unseating', 'ride-start': 'ride' },
+  unseating: { platform: 'exit' },
+  exit: { 'exit-gate': 'exit', released: 'idle' },
+}
+
+/** 转移表：非法事件返回 null（调用方不换阶段）。 */
+export function advanceStage(stage: RideStage, ev: FlowEvent): RideStage | null {
+  return NEXT[stage][ev] ?? null
+}
+
+// ── 常量 ────────────────────────────────────────────────────────────────
+
+/** 本机玩家在 rider id 表里的 id（游客下标从 0 起；联机时换成玩家 id）。 */
+export const PLAYER_RIDER = -1
+/** 队位间距（与 sim 同口径）。 */
+export const QUEUE_SPACING_M = 0.7
+/** 脚本走路速度上限（= MLD_PLAYER.walk）。 */
+export const FLOW_WALK_MPS = 1.65
+/** 上下座位姿过渡的平均速度；时长夹在 [0.8, 5] s。 */
+export const FLOW_BLEND_MPS = 3
+const BLEND_MIN_S = 0.8
+const BLEND_MAX_S = 5
+const YAW_RATE = 5
+/** 玩家站在上座点不按 F，这么久后自动上座（不堵站台）。 */
+export const AUTO_SEAT_S = 10
+/** 玩家到点不离座，这么久后自动离座。 */
+export const AUTO_UNSEAT_S = 20
+/** NPC 上下座前的停顿。 */
+const NPC_PAUSE_S = 0.6
+/** 牌坊外这么远起步 / 收尾（离队走到这里交还操控）。 */
+export const ARCH_OUT_M = 1.0
+
+/** MLD_SITES 键 → 大设施骨 id（只在停稳的装载窗里开闸 / 上下座）。 */
+export const FLOW_BIG: Readonly<Record<string, BigRideId>> = {
+  flyingTower: 'flyingTower',
+  screamSwing: 'screamSwing',
+  bungee: 'bungee',
+  pirateShip: 'pirateShip',
+  hongtianlei: 'hongtianlei',
+  coasterStation: 'coaster',
+}
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+const smooth = (u: number) => {
+  const x = clamp(u, 0, 1)
+  return x * x * (3 - 2 * x)
+}
+/** 宿主朝向约定：0 = 朝 −Z，朝 (−sin, −cos) 看。 */
+export const yawOf = (dx: number, dz: number): number => Math.atan2(-dx, -dz)
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/** 非大设施的乘坐时长。 */
+export function rideDuration(cycleS: number): number {
+  return clamp(cycleS * 0.6, 18, 40)
+}
+
+// ── 装载窗（大设施相位） ─────────────────────────────────────────────────
+
+export interface LoadWindow {
+  /** 此刻停稳（可上下座）。 */
+  readonly open: boolean
+  /** open：还剩多久开动；否则：还要多久停稳（秒，扫不到 = horizon）。 */
+  readonly in: number
+}
+
+/** 大设施装载窗（按 ride-phase 时钟扫 0.1 s）；非大设施恒开。 */
+export function loadWindow(big: BigRideId | undefined, t: number, horizon = 120): LoadWindow {
+  if (!big) return { open: true, in: Infinity }
+  const open = !rideMoving(big, t)
+  for (let d = 0.1; d <= horizon; d += 0.1) if (!rideMoving(big, t + d) !== open) return { open, in: d }
+  return { open, in: horizon }
+}
+
+/** 大设施从站台走到坐好要留的余量（落座过渡 + 1 s）。 */
+const SEAT_MARGIN_S = BLEND_MIN_S + 1
+
+/**
+ * 大设施该不该放行一批（walkS = 队首走到上座点的时长）：停稳且来得及在开动前坐好，
+ * 或开动中、走到站台时正好停稳。宿主按 windowStartAt「一个装载窗只放一批」。
+ */
+export function bigAdmitDue(big: BigRideId, t: number, walkS: number): boolean {
+  const w = loadWindow(big, t)
+  return w.open ? w.in >= walkS + SEAT_MARGIN_S : w.in <= walkS
+}
+
+/** 此刻放行赶的那个装载窗的开窗时刻（绝对时钟，取 0.1 s 整）。 */
+export function windowStartAt(big: BigRideId, t: number, horizon = 120): number {
+  const w = loadWindow(big, t, horizon)
+  if (!w.open) return Math.round((t + w.in) * 10) / 10
+  let d = 0
+  while (d < horizon && !rideMoving(big, t - d - 0.1)) d += 0.1
+  return Math.round((t - d) * 10) / 10
+}
+
+// ── 折线轨道 ────────────────────────────────────────────────────────────
+
+export interface Track {
+  readonly pts: readonly XZ[]
+  /** cum[i] = pts[0..i] 弧长。 */
+  readonly cum: Float64Array
+  readonly len: number
+}
+
+export function makeTrack(pts: readonly XZ[]): Track {
+  const cum = new Float64Array(Math.max(1, pts.length))
+  for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+  return { pts, cum, len: pts.length ? cum[pts.length - 1] : 0 }
+}
+
+export interface TrackPoint {
+  x: number
+  z: number
+  /** 切向（单位向量，沿弧长增大方向）。 */
+  dx: number
+  dz: number
+}
+
+export function trackAt(t: Track, s: number, out: TrackPoint = { x: 0, z: 0, dx: 0, dz: -1 }): TrackPoint {
+  const n = t.pts.length
+  if (n === 0) return out
+  if (n === 1 || t.len < 1e-9) {
+    out.x = t.pts[0][0]
+    out.z = t.pts[0][1]
+    return out
+  }
+  const ss = clamp(s, 0, t.len)
+  let i = 0
+  while (i < n - 2 && t.cum[i + 1] < ss) i++
+  // 跳过零长段取切向
+  let j = i
+  while (j < n - 2 && t.cum[j + 1] - t.cum[j] < 1e-9) j++
+  const a = t.pts[i]
+  const b = t.pts[i + 1]
+  const L = t.cum[i + 1] - t.cum[i]
+  const u = L > 1e-9 ? (ss - t.cum[i]) / L : 0
+  out.x = a[0] + (b[0] - a[0]) * u
+  out.z = a[1] + (b[1] - a[1]) * u
+  const Lj = t.cum[j + 1] - t.cum[j]
+  if (Lj > 1e-9) {
+    out.dx = (t.pts[j + 1][0] - t.pts[j][0]) / Lj
+    out.dz = (t.pts[j + 1][1] - t.pts[j][1]) / Lj
+  }
+  return out
+}
+
+/** 折线上离 (x, z) 最近点的弧长与距离。 */
+export function projectOn(t: Track, x: number, z: number): { s: number; d: number } {
+  let best = { s: 0, d: t.pts.length ? Math.hypot(t.pts[0][0] - x, t.pts[0][1] - z) : Infinity }
+  for (let i = 0; i + 1 < t.pts.length; i++) {
+    const [ax, az] = t.pts[i]
+    const [bx, bz] = t.pts[i + 1]
+    const dx = bx - ax
+    const dz = bz - az
+    const L2 = dx * dx + dz * dz
+    const u = L2 > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1) : 0
+    const d = Math.hypot(x - (ax + dx * u), z - (az + dz * u))
+    if (d < best.d) best = { s: t.cum[i] + u * Math.sqrt(L2), d }
+  }
+  return best
+}
+
+/** 从弧长 s 起的余下折线（首点 = s 处）。 */
+export function trackTail(t: Track, s: number): XZ[] {
+  const p = trackAt(t, s)
+  const out: XZ[] = [[p.x, p.z]]
+  for (let i = 0; i < t.pts.length; i++) if (t.cum[i] > s + 1e-6) out.push(t.pts[i])
+  return out
+}
+
+/** 弧长朝目标限速推进（可正可负）。 */
+export function stepToward(s: number, target: number, v: number, dt: number): number {
+  const m = v * dt
+  return Math.abs(target - s) <= m ? target : s + Math.sign(target - s) * m
+}
+
+// ── 每项目 rider 表（玩家 = PLAYER_RIDER，NPC = 游客下标；联机换玩家 id） ──────
+
+export interface StationBook {
+  /** 迷宫里排队（[0] = 队头）。 */
+  readonly queue: number[]
+  /** 已放行、在过闸 / 站台等上座。 */
+  readonly gate: number[]
+  readonly seated: number[]
+  /** 离座过渡中。 */
+  readonly platform: number[]
+  /** 出口通道里。 */
+  readonly exit: number[]
+}
+
+export type BookList = keyof StationBook
+
+export function createBook(): StationBook {
+  return { queue: [], gate: [], seated: [], platform: [], exit: [] }
+}
+
+/** 入队尾，返回队位（已在队返回原队位）。 */
+export function bookJoin(b: StationBook, id: number): number {
+  const at = b.queue.indexOf(id)
+  if (at >= 0) return at
+  b.queue.push(id)
+  return b.queue.length - 1
+}
+
+/** 从某张表挪到另一张（to = null 即移除）。不在 from 表返回 false。 */
+export function bookMove(b: StationBook, id: number, from: BookList, to: BookList | null): boolean {
+  const at = b[from].indexOf(id)
+  if (at < 0) return false
+  b[from].splice(at, 1)
+  if (to) b[to].push(id)
+  return true
+}
+
+/** 放行队头 n 人进上客闸，返回放行的 id（按队序）。 */
+export function bookAdmit(b: StationBook, n: number): number[] {
+  const out = b.queue.splice(0, Math.max(0, Math.min(n, b.queue.length)))
+  b.gate.push(...out)
+  return out
+}
+
+/** 队位（不在队 = −1）。 */
+export function bookSlot(b: StationBook, id: number): number {
+  return b.queue.indexOf(id)
+}
+
+// ── 单个 rider 的流程驱动 ────────────────────────────────────────────────
+
+export interface Pose {
+  x: number
+  y: number
+  z: number
+  yaw: number
+}
+
+export interface RiderGeo {
+  /** 队列折线：[0] = 队头（上客闸 / 队首闸），末点 = 牌坊。 */
+  readonly queue: readonly XZ[]
+  /** 牌坊（+ (sin yaw, cos yaw) 朝外）。 */
+  readonly arch: { readonly x: number; readonly z: number; readonly yaw: number }
+  /** 队首闸 → 上座点（过路引道一并走过）。 */
+  readonly board: readonly XZ[]
+  /** 下客点 → 园路（中途过单向出口闸）。 */
+  readonly exitPath: readonly XZ[]
+  readonly exitGate: XZ
+}
+
+export interface RiderEnv {
+  /** 座位位姿（世界系，y 绝对）；返回 false = 没有座位（宿主应给解析路线）。 */
+  seat(out: Pose): boolean
+  /** 大设施此刻在转（null = 非大设施，按 rideS 计时）。 */
+  readonly moving: boolean | null
+  /** 地面高度（走路时 y）。 */
+  ground(x: number, z: number): number
+}
+
+export interface RiderOptions {
+  /** 非大设施乘坐时长（rideDuration(cycleS)）。 */
+  readonly rideS: number
+  /** true = NPC：到上座点 / 到点自动上下座（停顿 0.6 s）；玩家按 F（超时自动）。 */
+  readonly auto?: boolean
+  readonly walkMps?: number
+  readonly onEvent?: (ev: FlowEvent, stage: RideStage, pose: Readonly<Pose>, anim: AnimSlot) => void
+}
+
+export interface Rider {
+  readonly stage: RideStage
+  readonly pose: Readonly<Pose>
+  /** 当前阶段已过秒数。 */
+  readonly stageT: number
+  /** 乘坐已过秒数（ride 阶段）。 */
+  readonly rideT: number
+  /** 队列 / 过闸轨道上离目标还差多少米（HUD / 卡住探针）。 */
+  readonly gap: number
+  /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位。 */
+  join(from: Readonly<Pose>, slot: number): boolean
+  /** 队位变了（前面有人上车 / 离队）。 */
+  setSlot(slot: number): void
+  leave(): boolean
+  admit(): boolean
+  canSeat(env: RiderEnv): boolean
+  seat(env: RiderEnv): boolean
+  canUnseat(env: RiderEnv): boolean
+  unseat(env: RiderEnv): boolean
+  step(dt: number, env: RiderEnv): void
+}
+
+export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
+  const walk = o.walkMps ?? FLOW_WALK_MPS
+  const pose: Pose = { x: 0, y: 0, z: 0, yaw: 0 }
+  const tp: TrackPoint = { x: 0, z: 0, dx: 0, dz: -1 }
+  const seatP: Pose = { x: 0, y: 0, z: 0, yaw: 0 }
+  const from: Pose = { x: 0, y: 0, z: 0, yaw: 0 }
+  const queueRev = [...geo.queue].reverse()
+  const archOut: XZ = [geo.arch.x + Math.sin(geo.arch.yaw) * ARCH_OUT_M, geo.arch.z + Math.cos(geo.arch.yaw) * ARCH_OUT_M]
+  const qOnly = makeTrack([archOut, ...queueRev])
+  const exitT = makeTrack(geo.exitPath)
+  const exitGateS = projectOn(exitT, geo.exitGate[0], geo.exitGate[1]).s
+
+  let stage: RideStage = 'idle'
+  let stageT = 0
+  let rideT = 0
+  let track: Track = qOnly
+  let s = 0
+  let target = 0
+  /** 队列轨道上牌坊外起点的弧长偏移（[from, archOut, …] 时 = |from − archOut|）。 */
+  let qOff = 0
+  let blendS = 1
+  let blendU = 0
+  let gatePassed = false
+  let moved = false
+
+  const emit = (ev: FlowEvent) => {
+    const nx = advanceStage(stage, ev)
+    if (!nx) return false
+    stage = nx
+    stageT = 0
+    o.onEvent?.(ev, stage, pose, FLOW_ANIM[ev])
+    return true
+  }
+
+  /** 队位 k 的弧长：队头在轨道末端，k 人之后往牌坊方向退 k × 0.7 m（溢出的停在牌坊）。 */
+  const slotS = (k: number) => clamp(qOff + qOnly.len - k * QUEUE_SPACING_M, qOff + ARCH_OUT_M, track.len)
+
+  /** 沿当前轨道走向 target（限速），朝向跟走向。 */
+  function walkStep(dt: number, env: RiderEnv): void {
+    const s0 = s
+    s = stepToward(s, target, walk, dt)
+    trackAt(track, s, tp)
+    pose.x = tp.x
+    pose.z = tp.z
+    pose.y = env.ground(tp.x, tp.z)
+    const dir = Math.sign(s - s0) || (stage === 'queue' ? 1 : 0)
+    if (dir) turnTo(yawOf(tp.dx * dir, tp.dz * dir), dt)
+  }
+
+  function turnTo(want: number, dt: number): void {
+    const d = wrap(want - pose.yaw)
+    const m = YAW_RATE * dt
+    pose.yaw = wrap(pose.yaw + clamp(d, -m, m))
+  }
+
+  function startBlend(): void {
+    from.x = pose.x
+    from.y = pose.y
+    from.z = pose.z
+    from.yaw = pose.yaw
+    blendU = 0
+  }
+
+  /** 位姿从 from 过渡到 to（to 可在动）；返回是否到位。 */
+  function blendStep(dt: number, to: Readonly<Pose>): boolean {
+    blendU = Math.min(1, blendU + dt / blendS)
+    const k = smooth(blendU)
+    pose.x = from.x + (to.x - from.x) * k
+    pose.y = from.y + (to.y - from.y) * k
+    pose.z = from.z + (to.z - from.z) * k
+    pose.yaw = wrap(from.yaw + wrap(to.yaw - from.yaw) * k)
+    return blendU >= 1
+  }
+
+  const blendTime = (to: Readonly<Pose>) => clamp(Math.hypot(to.x - pose.x, to.y - pose.y, to.z - pose.z) / FLOW_BLEND_MPS, BLEND_MIN_S, BLEND_MAX_S)
+
+  function readSeat(env: RiderEnv): void {
+    if (!env.seat(seatP)) {
+      seatP.x = pose.x
+      seatP.y = pose.y
+      seatP.z = pose.z
+      seatP.yaw = pose.yaw
+    }
+  }
+
+  const rider: Rider = {
+    get stage() {
+      return stage
+    },
+    get pose() {
+      return pose
+    },
+    get stageT() {
+      return stageT
+    },
+    get rideT() {
+      return rideT
+    },
+    get gap() {
+      return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
+    },
+    join(p, slot) {
+      if (stage !== 'idle') return false
+      pose.x = p.x
+      pose.y = p.y
+      pose.z = p.z
+      pose.yaw = p.yaw
+      const inside = projectOn(qOnly, p.x, p.z)
+      if (inside.d < 0.9 && inside.s > ARCH_OUT_M * 0.5) {
+        // 已在迷宫里：就地上轨
+        track = qOnly
+        qOff = 0
+        s = inside.s
+      } else {
+        track = makeTrack([[p.x, p.z], ...qOnly.pts])
+        qOff = Math.hypot(p.x - archOut[0], p.z - archOut[1])
+        s = 0
+      }
+      target = slotS(slot)
+      return emit('enter-queue')
+    },
+    setSlot(slot) {
+      if (stage === 'queue') target = slotS(slot)
+    },
+    leave() {
+      if (stage !== 'queue') return false
+      target = 0
+      return emit('leave-queue')
+    },
+    admit() {
+      if (stage !== 'queue') return false
+      const rest = trackTail(track, s)
+      track = makeTrack([...rest, ...geo.board.slice(1)])
+      s = 0
+      target = track.len
+      return emit('gate-open')
+    },
+    canSeat(env) {
+      return stage === 'load' && env.moving !== true
+    },
+    seat(env) {
+      if (!rider.canSeat(env)) return false
+      readSeat(env)
+      startBlend()
+      blendS = blendTime(seatP)
+      return emit('seat')
+    },
+    canUnseat(env) {
+      return stage === 'landed' && env.moving !== true
+    },
+    unseat(env) {
+      if (!rider.canUnseat(env)) return false
+      startBlend()
+      const [ux, uz] = geo.exitPath[0]
+      seatP.x = ux
+      seatP.z = uz
+      seatP.y = env.ground(ux, uz)
+      const e1 = geo.exitPath[geo.exitPath.length - 1]
+      seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
+      blendS = blendTime(seatP)
+      return emit('unseat')
+    },
+    step(dt, env) {
+      if (!(dt > 0)) return
+      stageT += dt
+      switch (stage) {
+        case 'idle':
+          return
+        case 'queue':
+          walkStep(dt, env)
+          return
+        case 'leaving':
+          walkStep(dt, env)
+          if (s <= 1e-6) emit('released')
+          return
+        case 'gate':
+          walkStep(dt, env)
+          if (s >= track.len - 1e-6) emit('reach-load')
+          return
+        case 'load':
+          if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_SEAT_S) rider.seat(env)
+          return
+        case 'seating': {
+          readSeat(env)
+          const done = blendStep(dt, seatP)
+          if (done && (env.moving === null || env.moving)) {
+            rideT = 0
+            moved = env.moving === true
+            emit('ride-start')
+          }
+          return
+        }
+        case 'ride':
+          readSeat(env)
+          Object.assign(pose, seatP)
+          rideT += dt
+          if (env.moving === true) moved = true
+          if (env.moving === null ? rideT >= o.rideS : moved && env.moving === false) emit('ride-end')
+          return
+        case 'landed':
+          readSeat(env)
+          Object.assign(pose, seatP)
+          if (env.moving === true) {
+            rideT = 0
+            moved = true
+            emit('ride-start')
+            return
+          }
+          if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_UNSEAT_S) rider.unseat(env)
+          return
+        case 'unseating':
+          if (blendStep(dt, seatP)) {
+            track = exitT
+            s = 0
+            target = exitT.len
+            gatePassed = false
+            emit('platform')
+          }
+          return
+        case 'exit':
+          walkStep(dt, env)
+          if (!gatePassed && s >= exitGateS) {
+            gatePassed = true
+            emit('exit-gate')
+          }
+          if (s >= track.len - 1e-6) emit('released')
+          return
+      }
+    },
+  }
+  return rider
+}
