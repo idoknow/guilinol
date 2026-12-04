@@ -348,7 +348,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       const c = play.count()
       toast(`${stamped.name} · 集印 ${c.got}/${c.total}`)
     }
-    const gameToast = park.games.takeToast()
+    const gameToast = park.games.takeToast() ?? park.mods.takeToast()
     if (gameToast) toast(gameToast)
     const dist = park.returnDistance()
     if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
@@ -358,11 +358,13 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     let prompt: string | null = null
     let act: string | null = null
     if (state === 'park' && !park.inTransit) {
-      const game = park.games.busy || !near ? park.games.hud() : null
+      // 小游戏优先，其次项目插件（park/mods：围合彩蛋、额外互动项目）。
+      const modHud = park.mods.busy || !near ? park.mods.hud() : null
+      const game = park.games.busy || !near ? park.games.hud() ?? (modHud ? { prompt: modHud.prompt, act: modHud.act ?? '互动' } : null) : null
       if (play.photo) {
         prompt = play.hud()
         act = '退出'
-      } else if (park.games.busy) {
+      } else if (park.games.busy || park.mods.busy) {
         prompt = game?.prompt ?? null
         act = game?.act ?? null
       } else if (park.ride.busy || !near) {
@@ -405,11 +407,12 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     // 合影中 F / Esc / 触屏「退出」都先退出合影。
     if (park.play.photo) return park.play.interact()
     if (park.games.busy) return park.games.interact()
+    if (park.mods.busy) return park.mods.interact()
     if (returnArmed && park.returnDistance() <= MLD_PLAYER.returnRadius) {
       void exitPark(false)
       return true
     }
-    return park.ride.interact() || park.games.interact() || park.play.interact()
+    return park.ride.interact() || park.games.interact() || park.mods.interact() || park.play.interact()
   }
 
   // ── 换场 ─────────────────────────────────────────────────────────────
@@ -671,7 +674,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       rendererTextures: mem.textures,
       fps: park ? fps : 0,
       budget: { drawCalls: MLD_BUDGET.drawCalls, triangles: MLD_BUDGET.triangles, textureBytes: MLD_BUDGET.textureBytes },
-      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats() } : {}),
+      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats(), flow: park.flow.state() } : {}),
       ...(lastLeak ? { leak: { ...lastLeak, unreleased: [...lastLeak.unreleased] } } : {}),
     }
   }
