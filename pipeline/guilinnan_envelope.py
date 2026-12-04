@@ -9,7 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from common import load_osm
+from common import ll2xz, load_osm
 from features import points
 from section_track_strips import section_strips
 from shapely import LineString, Point, STRtree, box, union_all
@@ -74,6 +74,74 @@ def open_dividers(path, strip):
             mtime=0,
         )
     )
+
+
+def crossing_pins(world, tiles, ways, road_id, count):
+    from check_dingjiang_rail_clearance import encoded_track
+
+    road = ways[road_id]
+    axis = LineString(points(road))
+    inventory = Path(__file__).resolve().parents[1] / "docs/railway-crossings.json"
+    pins = []
+    for row in json.loads(inventory.read_bytes()):
+        if row["type"] != "level" or row["road"] != road["id"]:
+            continue
+        point = Point(ll2xz(row["lat"], row["lon"]))
+        tile = tiles[point.x // 256 * 256, point.y // 256 * 256]
+        rail = LineString(points(ways[row["rail"]]))
+        height, *_ = encoded_track(world, tile, point, rail)
+        pins.append((axis.project(point), np.array(point.coords[0]), height))
+    if len(pins) != count:
+        raise ValueError(f"Expected {count} rail crossings on road {road_id}")
+    pins.sort(key=lambda pin: pin[0])
+    return pins
+
+
+def crossing_profile(pins, road, blend):
+    from station_roads import half_width
+
+    origin = pins[0][1]
+    direction = pins[-1][1] - origin
+    direction /= np.linalg.norm(direction)
+    levels = [[float((coord - origin) @ direction), height] for _, coord, height in pins]
+    # Hold the outer rail height across its bed before blending into the approach.
+    levels = [[-4, levels[0][1]], *levels, [levels[-1][0] + 4, levels[-1][1]]]
+    return dict(origin=origin.tolist(), direction=direction.tolist(),
+                halfWidth=half_width(road) + 2, blend=blend, heights=levels)
+
+
+def grade_south_landing(manifest, road, pins):
+    axis = LineString(points(road))
+    chords = [r for r in manifest["tunnels"] if r["way"] == road["id"]]
+    original = []
+    for chord in chords:
+        start = axis.project(Point(chord["portals"][0][::2]))
+        original.extend((start + at, h) for at, h in chord["stations"])
+    native = np.array(sorted(original)).T
+    lo, hi = pins[0][0] - 25, pins[-1][0] + 25
+    if lo < native[0, 0] or hi > native[0, -1]:
+        raise ValueError("Crossing approach exceeds the graded road")
+    knots = np.array([(lo, np.interp(lo, *native)),
+                      *((at, h) for at, _, h in pins),
+                      (hi, np.interp(hi, *native))]).T
+    if np.any(abs(np.diff(knots[1])) > .08 * np.diff(knots[0])):
+        raise ValueError("Crossing approach exceeds the residential road grade")
+
+    def elevation(xz, old):
+        at = axis.project(Point(xz))
+        return float(np.interp(at, *knots)) if lo <= at <= hi else old
+
+    for chord in chords:
+        a, b = np.array(chord["portals"])[:, ::2]
+        direction = (b - a) / chord["length"]
+        for station in chord["stations"]:
+            station[1] = elevation(a + station[0] * direction, station[1])
+        for portal in chord["portals"]:
+            portal[1] = elevation(portal[::2], portal[1])
+        for joint in chord["joints"]:
+            for face in (joint or {}).get("faces", []):
+                for vertex in face:
+                    vertex[1] = elevation(vertex[::2], vertex[1])
 
 
 def fit(world, manifest, osm_ways, design):
@@ -184,6 +252,12 @@ def fit(world, manifest, osm_ways, design):
             / "reference/17-guilinnan-crossfalls.json"
         ).read_bytes()
     )
+    for wid, count, blend in ((1017592847, 5, 8), (1017592846, 3, 32)):
+        pins = crossing_pins(world, tiles, osm_ways, wid, count)
+        if wid == 1017592846:
+            grade_south_landing(manifest, osm_ways[wid], pins)
+        profiles.append({"profile": crossing_profile(pins, osm_ways[wid], blend)})
+        surfaces.append(LineString([xy for _, xy, _ in pins]).buffer(blend + 6))
     for site in profiles:
         profile = site["profile"]
         origin = np.asarray(profile["origin"])
