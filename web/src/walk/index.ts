@@ -529,7 +529,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     smokeMeter?.hide()
     shopOverlay.openSmoke(message)
   }
-  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool)
+  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool||document.body.dataset.ambulance)
   function chooseSmoke(){
     if(isPassengerRiding())return
     if(!usable()||!smokeEnabled())return

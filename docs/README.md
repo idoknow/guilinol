@@ -71,6 +71,7 @@
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
+| [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |
 | [update-cards.md](update-cards.md) | 玩家更新介绍卡 | 现行 |
