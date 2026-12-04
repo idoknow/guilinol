@@ -54,6 +54,7 @@ import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
 import type { CrowdFlow } from '../life/sim.ts'
 import { createPlaySession, type PlaySession } from '../play/session.ts'
 import { createGameHost, type GameHost } from '../play/games/host.ts'
+import { gameClaims } from '../play/games/sites.ts'
 import { collectMods, createModHost, flowConfigs, type ModHost } from '../mods/host.ts'
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
 import { getPathQuery } from './paths.ts'
@@ -351,10 +352,14 @@ export function createPark(): ParkScene {
   /** 换上围合队列的片区卡（人群排队 / F 互动 / 护栏都按围合排队折线）。 */
   const queuedSpecs = withEnclosureQueues(withMazeQueues(landSpecs(), mazePlans), enclosures)
   plantTrees(b)
+  // IDOK-644 V1 小游戏场地先占位：路边带 / 护栏绕开场子，求解完撤掉（每个采样点固定取一次随机数，别处不连带变）。
+  const gameClaim = gameClaims()
+  b.extra.push(...gameClaim)
   // 路边带在种树之后：自带种子、不动共享 b.rng，树位逐位不变；求解时避开树干碰撞。
   buildDressing(b)
   // IDOK-644 项目护栏：路边带之后（只占空地，不压园路 / 排队栏 / 迷宫），薄墙碰撞进 b.extra；有围合的项目不再画。
   buildFences(b, queuedSpecs, tier, mazePlans, new Set(enclosures.keys()))
+  for (const c of gameClaim) b.extra.splice(b.extra.indexOf(c), 1)
 
   // ── 部件路由：solid（除跨水桥梁）+ cloth → 簇 / 网格散件簇 ──
   const sources: { parts: BucketPart[]; cloth: boolean }[] = []
