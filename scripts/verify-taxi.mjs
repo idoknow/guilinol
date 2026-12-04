@@ -23,6 +23,17 @@ try {
   // 软件渲染只有 1–2 FPS：自己按 0.05 s 推进，画面仍由正常循环画
   const run = (phase,seconds = 30)=>page.evaluate(([phase,seconds])=>{const t = window.viewer.taxi; let n = 0; while(t.phase!==phase&&n<seconds*20){t.tick(.05); n++} return [t.phase,n/20]},[phase,seconds])
   const advance = seconds=>page.evaluate(seconds=>{for(let n = 0;n<seconds*20;n++) window.viewer.taxi.tick(.05)},seconds)
+  // 上下车逐帧记录（IDOK-944）：人可见时每 0.05 s 水平最多挪 0.3 米、上下最多 0.2 米（不闪现），门要开到底再关上
+  const trace = until=>page.evaluate(until=>{
+    const t = window.viewer.taxi, f = window.viewer.walk.heli.figure, seen = []
+    let last = null, jump = 0, rise = 0, at = '', door = 0, closed = 1, n = 0
+    while(t.phase!==until&&n<600) {
+      t.tick(.05); n++
+      const d = t.probe.door; door = Math.max(door,d); if(door>.95) closed = Math.min(closed,d)
+      if(f.visible) {const p = f.position.clone(); if(last){jump = Math.max(jump,Math.hypot(p.x-last.x,p.z-last.z)); const dy = Math.abs(p.y-last.y); if(dy>rise){rise = dy; at = `${t.phase}@${n}`}} last = p; seen.push(n)} else last = null
+    }
+    return {phase:t.phase,seconds:n/20,jump,rise,at,door,closed,visible:seen.length/20}
+  },until)
   const step = text=>console.log(`${(performance.now()/1000).toFixed(0)}s ${text}`)
 
   // 王城是步行区：车停到外面的路边并带路；再换到十字街北的中山中路叫一次
@@ -44,7 +55,8 @@ try {
   await page.locator('[data-taxi=board]').click({force:true})
   await wait(()=>window.viewer.taxi.phase!=='waiting')
   await page.evaluate(()=>{const t = window.viewer.taxi; for(let n = 0;n<400&&!(t.phase==='boarding'&&t.probe.door>.9);n++) t.tick(.05); window.viewer.draw?.()}); await shot('3-boarding')
-  assert.equal((await run('picking'))[0],'picking')
+  const on = await trace('picking'); step('boarding '+JSON.stringify(on))
+  assert.equal(on.phase,'picking'); assert.ok(on.jump<.3&&on.rise<.2,'上车时人瞬移了'); assert.ok(on.door>.95&&on.closed<.05,'上车没有开门、关门')
   await wait(()=>document.querySelector('.atlas.show[data-taxi]'))
   assert.ok(await page.locator('[data-taxi=go]').isDisabled())
   const box = await page.locator('.atlas canvas').boundingBox()
@@ -59,13 +71,43 @@ try {
   const arrived = await probe(); step('arrived '+JSON.stringify(arrived))
   if(arrived.phase==='arriving') {await advance(1.2); await shot('7-arriving')}
   await run('alighting'); await advance(1.3); await page.waitForTimeout(1200); await shot('8-alighting')
-  assert.equal((await run('leaving'))[0],'leaving'); await page.waitForTimeout(2500); await shot('9-leaving')
+  const off = await trace('leaving'); step('alighting '+JSON.stringify(off))
+  assert.equal(off.phase,'leaving'); assert.ok(off.jump<.3&&off.rise<.2,'下车时人瞬移了'); assert.ok(off.door>.95&&off.closed<.05,'下车没有关门')
+  // 下车站在路边：不在机动车道、非机动车道上（路面分类 0 车道、5 非机动车道），和车所在路面同一层
+  const kerbside = await page.evaluate(()=>{const v = window.viewer, p = v.walk.footPosition, car = v.taxi.probe.car; return {kinds:v.stream?.surfaceAt?.(p.x,p.z)??null,dy:p.y-car.y}})
+  step('kerbside '+JSON.stringify(kerbside)); assert.ok(Math.abs(kerbside.dy)<.6,'下车点和车不在同一层')
+  const k = kerbside.kinds??[]; assert.ok(!k.includes(5)&&!(k.length&&k.every(c=>c===0||c===2)),'下车点在车道或非机动车道上')
+  await page.waitForTimeout(2500); await shot('9-leaving')
   const after = await page.evaluate(()=>({...window.viewer.walk.position,flag:document.body.dataset.taxiRide??'',money:Object.values(localStorage).map(v=>Number(/"money":(\d+)/.exec(v)?.[1])).find(Number.isFinite)??null}))
   const t = arrived.target
   step(JSON.stringify({before,after,money,target:t}))
   assert.equal(after.money,money-t.fare,'到站扣费不对')
   assert.equal(after.flag,''); assert.ok(Math.hypot(after.x-t.x,after.z-t.z)<30,'下车点离目的地太远'); assert.ok(Math.hypot(after.x-before.x,after.z-before.z)>150)
   await run('idle',20); assert.equal((await probe()).phase,'idle')
+  // 桥上叫车（IDOK-944）：车只能停在和人同一层的路边，不能停到桥下那条路
+  const deck = await page.evaluate(async()=>{
+    const v = window.viewer, atlas = await v.tour.taxiMap.loadAtlas(), me = v.walk.footPosition
+    let best = null
+    for(const r of atlas.roads) if(r.b&&r.c<=2) for(let i=0;i+3<r.p.length;i+=2) {
+      const l = Math.hypot(r.p[i+2]-r.p[i],r.p[i+3]-r.p[i+1]); if(l<30) continue
+      const x = (r.p[i]+r.p[i+2])/2, z = (r.p[i+1]+r.p[i+3])/2, d = Math.hypot(x-me.x,z-me.z)
+      if(!best||d<best.d) best = {x,z,d,name:r.n}
+    }
+    if(!best) return null
+    await v.walkTo(best.x,best.z,0,'verify',best.name||'桥')
+    const foot = v.walk.footPosition
+    return {...best,foot:{x:foot.x,y:foot.y,z:foot.z},terrain:v.stream.groundAt(foot.x,foot.z)}
+  })
+  step('bridge '+JSON.stringify(deck))
+  if(deck&&deck.terrain!==undefined&&deck.foot.y-deck.terrain>2.5) {
+    const ok = await page.evaluate(()=>window.viewer.taxi.hail())
+    if(ok) {
+      assert.equal((await run('waiting',60))[0],'waiting')
+      const at = await probe(); step('bridge car '+JSON.stringify(at.car))
+      assert.ok(Math.abs(at.car.y-deck.foot.y)<2.5,'桥上叫车，车停到了另一层')
+      await page.evaluate(()=>window.viewer.taxi.cancel()); await run('idle',30)
+    } else step('bridge hail refused (ok)')
+  }
   assert.deepEqual(errors,[])
   console.log('PASS taxi ride')
 } finally {await browser.close()}

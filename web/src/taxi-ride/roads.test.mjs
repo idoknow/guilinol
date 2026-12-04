@@ -37,3 +37,18 @@ test('a stub shorter than the approach still gives a usable path',()=>{
   const r = taxiRoads([road([0,0,12,0])]), p = r.path(r.nearest(6,1,9),6,1,95,70)
   assert.equal(p.stop,6); assert.equal(p.length,12)
 })
+test('no stop under a bridge deck, the nearest open stretch is used instead',()=>{
+  const r = taxiRoads([road([0,0,200,0],{n:'滨江路'}),road([100,-60,100,60],{b:1,w:16,c:1})])
+  assert.equal(r.underBridge(100,0),true); assert.equal(r.underBridge(130,0),false)
+  const hit = r.nearest(100,5,60)
+  assert.ok(Math.abs(hit.x-100)>=8+2.5-1e-6&&Math.abs(hit.x-100)<15,`stop at ${hit.x}`)
+  // 再加同层条件：只认 x>150 的路面
+  assert.ok(r.nearest(100,5,80,(x)=>x>150).x>150)
+  assert.equal(r.nearest(100,5,20,()=>false),null)
+})
+test('destination snaps to the kerb on the side that was picked',()=>{
+  const r = taxiRoads([road([0,0,200,0],{w:14})])
+  const hit = r.nearest(80,30,60)
+  assert.deepEqual(r.kerbSide(hit,80,30),{x:80,z:6.2})
+  assert.deepEqual(r.kerbSide(r.nearest(80,-3,60),80,-3),{x:80,z:-6.2})
+})
