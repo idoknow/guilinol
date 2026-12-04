@@ -259,14 +259,23 @@ def main():
     args = parser.parse_args()
     world = args.world
     manifest_path = world/'manifest.json'
-    manifest = json.loads(manifest_path.read_text())
+    text = manifest_path.read_text()
+    manifest = json.loads(text)
+    before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     blocks = []
     for entry in json.loads(SPEC.read_text()):
         blocks.append(lift_block(world, manifest, entry))
         print(entry['id'], {k: v for k, v in blocks[-1].items() if k not in ('rise', 'moved')})
     if args.city_upgrade:
         print('city-upgrade', lift_city_upgrade(args.city_upgrade, blocks))
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, separators=(',', ':')))
+    # Patch only the changed byte counts so the rest of the manifest stays byte-identical.
+    for chunk in manifest['chunks']:
+        if chunk['bytes'] != before[chunk['file']]:
+            old = f'"file":"{chunk["file"]}","bytes":{before[chunk["file"]]}'
+            if text.count(old) != 1:
+                raise ValueError(f'Cannot locate {chunk["file"]} in the manifest')
+            text = text.replace(old, f'"file":"{chunk["file"]}","bytes":{chunk["bytes"]}')
+    manifest_path.write_text(text)
 
 
 if __name__ == '__main__':
