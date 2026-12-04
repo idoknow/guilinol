@@ -47,6 +47,11 @@ test('pickSkill 在合理范围；rewardFor 名次奖券；npcName 稳定', () =
   assert.equal(rewardFor(1, 1), 1)
   assert.equal(npcName(3), npcName(3 + 12))
   assert.equal(typeof npcName(-5), 'string')
+  // 同局避重：id 撞名就顺延
+  const used = new Set()
+  for (const id of [3, 15, 27, 3]) used.add(npcName(id, used))
+  assert.equal(used.size, 4)
+  assert.equal(npcName(3, new Set()), npcName(3))
 })
 
 test('本地奖券钱包：持久化、合并别的标签页、坏数据归零', () => {
