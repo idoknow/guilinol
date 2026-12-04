@@ -764,11 +764,11 @@ export function createAmbientEngine(
       birdCooldown = Math.min(birdCooldown, 0.5)
     }
 
-    // 3) Night crickets: accent chirp phrases layered over subtle chorus
+    // 3) Night crickets: isolated phrases with quiet gaps
     if (currentGains.crickets >= 0.06 && currentEnclosureGain > 0.15) {
       cricketCooldown -= safeDt
       if (cricketCooldown <= 0) {
-        cricketCooldown = 0.85 + rng() * 1.45
+        cricketCooldown = 5 + rng() * 9
         if (tryReserveTransient(1)) {
           const ok = registerTransient(simClock, release =>
             spawner.spawnCricketChirp(ac, graph!.layerGains.crickets, now, rng, 1, release),

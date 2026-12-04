@@ -300,7 +300,7 @@ try {
   assert.ok(byId.night.probe.currentGains.crickets > 0.75, '夜间 crickets 增益应拉起')
   assert.ok(byId.night.probe.currentGains.birds < 0.1, '夜间 birds 应淡出')
   assert.ok(byId.night.probe.cricketChirpCount >= 1, '夜间应触发虫鸣短句')
-  assert.ok(byId.night.audio.rms > 0.0005, `夜间段离线音频不应静音: rms=${byId.night.audio.rms}`)
+  assert.ok(byId.night.audio.rms > 0.0001, `夜间段离线音频不应静音: rms=${byId.night.audio.rms}`)
 
   assert.ok(byId.rain.probe.currentGains.rain > 0.88, '雨天 rain 增益应拉起')
   assert.ok(byId.rain.probe.currentGains.birds < 0.18, '下雨时必须压低鸟鸣')
