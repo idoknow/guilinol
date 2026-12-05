@@ -137,8 +137,9 @@ export function reach(distM: number): number {
  * NPC 每班上座上限（玩家不在这条队里时；玩家在队里照旧满座放行，「排到队尾只等 0–rounds 轮」不变）。
  *
  * 为什么要限：23 个项目满座放行合计约 8 人 / 秒，桌面 400 人（移动 200）怎么排都喂不饱，队伍一放就空。
- * 改成「队伍守在目标区间」：每班放走超出设定点（下沿 + SETPOINT × 区间宽）的人，队里有人时至少放 1 人（整组）；
- * 队短于下沿时攒人：离上次放行不到 HOLD_S 秒这班不放（队伍至少每 HOLD_S 秒往前挪一次，像真乐园的慢队）。
+ * 改成「队伍守在目标区间」：每班放走超出设定点（下沿 + SETPOINT × 区间宽）的人；
+ * 没超设定点时攒人：离上次放行不到 HOLD_S 秒这班不放，到点至少放 1 人（整组；队伍至少每 HOLD_S 秒往前挪一次，像真乐园的慢队）。
+ * 只按下沿攒会把小项目放空：small 下沿 2 人，到 2 人就放 1 组（多是 2 人一组），一班清零，到人又慢，平均掉到 1 人上下。
  * 放行人数 ≈ 到队人数，队伍长度稳在区间里（车上 NPC 显隐 V2-A 按此坐）。
  */
 export const SETPOINT = 0.4
@@ -146,7 +147,7 @@ export const HOLD_S = 100
 
 export function npcBatch(q: number, capacity: number, band: QueueBand, sinceLastS = Infinity): number {
   if (q <= 0 || capacity <= 0) return 0
-  if (q < band.lo && sinceLastS < HOLD_S) return 0
-  const set = band.lo + SETPOINT * (band.hi - band.lo)
-  return Math.max(1, Math.min(q, capacity, Math.ceil(q - set)))
+  const over = Math.ceil(q - (band.lo + SETPOINT * (band.hi - band.lo)))
+  if (over <= 0 && sinceLastS < HOLD_S) return 0
+  return Math.max(1, Math.min(q, capacity, over))
 }
