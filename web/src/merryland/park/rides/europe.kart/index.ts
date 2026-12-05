@@ -20,13 +20,26 @@ import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
+import { KART_SEATS, KART_TOWER, kartFrame, kartTrack, type KartFrame, type KartPose } from '../../lands/europe/kart.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
+import { createBoard } from './board.ts'
 import flow from './flow.ts'
+import { kartHelm } from './helm.ts'
+import { carPose, createRace, type RaceView } from './race.ts'
 import {
   FAULT_S, KART_C, LIGHT_N, MOD_LABEL, REACT_MAX_S, RIDE_ID, deriveArch, deriveExitGate, faultAt, holdFor, lightsAt, pickBesideExit,
   pickPoles, reactionLabel, type LightState, type PlaceCtx, type Spot, type XZ,
 } from './layout.ts'
 
 const HIDE_M = { desktop: 70, mobile: 40 } as const
+/** V2 大奖赛：第一名记「漂移王」。 */
+const ACH_ID = 'merryland.kart.king'
+const STEER_WORD = '开车'
+/** 玩家在本项目这几段时，大奖赛接管自己这一班车（排队前不接管，V1 照旧）。 */
+const ARMED_STAGES = new Set(['gate', 'load', 'seating', 'ride', 'landed'])
+const SEATED_STAGES = new Set(['seating', 'ride', 'landed'])
+/** 灯灭后五盏转绿的时长（秒）。 */
+const GREEN_S = 1.5
 /** F 触发半径（米）。 */
 const NEAR_M = 2.1
 
@@ -221,9 +234,109 @@ function mount(ctx: ModCtx): ModInstance {
   if (kiosk) keys.push([kiosk.x, kiosk.z])
   if (post) keys.push([post.x, post.z])
 
+  // ── V2 大奖赛 ──
+  const seats = ctx.tier === 'desktop' ? KART_SEATS : 4
+  const race = createRace({ seats, seed: 0x6b617274 })
+  const board = createBoard(ctx)
+  if (board.mesh) group.add(board.mesh)
+  const link = createLocalLink(typeof localStorage === 'undefined' ? null : localStorage)
+  let axisX = 0
+  let axisY = 0
+  let stagePrev: string | null = null
+  let rideT = Infinity
+  let goSeenT = -Infinity
+  let told = false
+  /** 这一趟玩家车真被大奖赛接管并发了车（免得接管失败时把上一场成绩再报一遍）。 */
+  let raced = false
+  let races = 0
+  let lastRes: { rank: number; field: number; lapT: number | null; finished: boolean; king: boolean } | null = null
+  const rideNow = () => {
+    const r = ctx.ride?.()
+    return r && r.id === RIDE_ID ? r : null
+  }
+  const riding = () => rideNow()?.stage === 'ride'
+  let view: RaceView | null = null
+  const steering = () => riding() && !!view && view.driving
+  /** 探针：每辆车最近一次钩子调用的 (t, v1u)。 */
+  const v1Log: [number, number][] = Array.from({ length: seats }, () => [NaN, NaN])
+  const helmPose = (k: number, t: number, out: KartPose, v1u: number) => {
+    if (k >= 0 && k < seats) {
+      v1Log[k][0] = t
+      v1Log[k][1] = v1u
+    }
+    return race.pose(k, t, out, v1u)
+  }
+  const mePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
+  const probePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
+  const probeFrame: KartFrame = { x: 0, z: 0, psi: 0, k: 0 }
+  let probeTr: ReturnType<typeof kartTrack> | null = null
+  const probeTrack = () => (probeTr ??= kartTrack())
+  const settle = () => {
+    // landed 起：一班只结算一次（名次 + 圈速；第一名且不止一辆车记「漂移王」）
+    if (told || !raced) return
+    const r = race.result()
+    if (!r) return
+    told = true
+    const king = r.rank === 1 && r.field >= 2 && r.finished
+    const fresh = king ? link.achievement(ACH_ID) : false
+    lastRes = { rank: r.rank, field: r.field, lapT: Number.isFinite(r.lapT) ? +r.lapT.toFixed(2) : null, finished: r.finished, king }
+    // 这趟只有自己一辆（前后没人同批上座）：只报圈速
+    const head = r.field < 2
+      ? r.finished ? `圈速 ${r.lapT.toFixed(2)} 秒 · 这趟就你一辆` : '时间到 · 这趟就你一辆'
+      : r.finished ? `第 ${r.rank} 名 · 圈速 ${r.lapT.toFixed(2)} 秒` : `时间到 · 第 ${r.rank} 名`
+    toasts.push(fresh ? `${head} · 解锁「漂移王」` : king ? `${head} · 漂移王` : head)
+  }
+  const raceState = () => {
+    const r = rideNow()
+    return {
+      stage: r?.stage ?? null, slot: r ? r.slot : null, races, hooked: kartHelm.pose === helmPose, steer: steering(), axis: [axisX, axisY],
+      view, last: lastRes, board: board.mesh?.visible ?? false,
+      // 截图探针：玩家车位姿与牌面中心（都是 kart 局部系）
+      me: (() => {
+        const c = r ? race.cars[Math.max(0, Math.min(KART_SEATS - 1, Math.floor(r.slot))) % seats] : null
+        if (!c) return null
+        carPose(c, probePose)
+        // inside = 往弯心打满的横轴符号（直道 = 0），截图脚本用它演示漂移
+        const bend = c.ph === 'loop' ? kartFrame(probeTrack(), c.r + 1.5, probeFrame).k : 0
+        const inside = bend < -1e-3 ? 1 : bend > 1e-3 ? -1 : 0
+        return { x: +probePose.x.toFixed(2), z: +probePose.z.toFixed(2), yaw: +probePose.yaw.toFixed(3), ph: c.ph, inside }
+      })(),
+      boardAt: [KART_TOWER.x - KART_TOWER.hw - 0.12, KART_TOWER.z],
+      cars: race.cars.map(c => (c ? { k: c.k, ph: c.ph, r: +c.r.toFixed(2), q: +c.q.toFixed(2), d: +c.d.toFixed(2), v: +c.v.toFixed(2), fin: Number.isFinite(c.finT) ? +(c.finT - c.heat.go).toFixed(2) : null } : null)),
+      budget: { dc: board.mesh ? 1 : 0, tri: board.tri },
+      v1: v1Log.map(([a, b]) => [+a.toFixed(2), Number.isFinite(b) ? +b.toFixed(2) : null]),
+      heats: race.heats.map(h => ({ id: h.id, depT: +h.depT.toFixed(2), go: Number.isNaN(h.go) ? null : +h.go.toFixed(2), player: h.player, n: h.cars.length, closed: h.closed })),
+      clock: +race.clock().toFixed(2),
+    }
+  }
+  group.userData.raceState = raceState
+  group.userData.raceBudget = { dc: board.mesh ? 1 : 0, tri: board.tri }
+  if (verify) ((globalThis as Record<string, unknown>).__mldKart as Record<string, unknown>).raceState = raceState
+  const unhook = () => {
+    if (kartHelm.pose === helmPose) kartHelm.pose = null
+  }
+
   return {
     group,
+    busy: riding,
+    steer: () => (steering() ? STEER_WORD : null),
+    axis(x, y) {
+      axisX = x
+      axisY = y
+    },
     hud() {
+      if (riding()) {
+        const v = view
+        if (!v) return { prompt: '看灯，灯灭就走', act: '冲' }
+        if (!v.go) return { prompt: '看灯，灯灭就走', act: '冲' }
+        const solo = v.field < 2
+        if (v.timeUp) return { prompt: solo ? '时间到' : `时间到 · 第 ${v.rank} 名`, act: '冲' }
+        if (v.finished) return { prompt: solo ? '冲线' : `冲线 · 第 ${v.rank} 名`, act: '冲' }
+        if (v.drift && v.charge >= 1) return { prompt: '满了，松开冲', act: '冲' }
+        if (v.drift) return { prompt: '漂着呢，满了松开', act: '冲' }
+        if (v.lapT < 5) return { prompt: '前推油门，往弯心打满能漂移', act: '冲' }
+        return { prompt: solo ? `圈 ${v.lap}/${v.laps}` : `第 ${v.rank} 名 · 圈 ${v.lap}/${v.laps}`, act: '冲' }
+      }
       if (!canUse()) return null
       const s = stateNow()
       if (s.phase === 'count') return { prompt: '灯还没灭——别抢跑', act: '按' }
@@ -231,6 +344,11 @@ function mount(ctx: ModCtx): ModInstance {
       return { prompt: runs === 0 ? '起跑灯试反应 · 五灯全灭的瞬间再按一下' : '再来一把 · 起跑灯试反应', act: '起灯' }
     },
     interact() {
+      if (riding()) {
+        // 乘坐段 F 全归「冲」（蓄满时立刻放冲刺；没满按了也接住，免得落回乘坐流程）
+        race.fire()
+        return true
+      }
       if (!canUse()) return false
       const s = stateNow()
       if (s.phase === 'count') {
@@ -266,11 +384,45 @@ function mount(ctx: ModCtx): ModInstance {
     },
     step(_dt, t) {
       clock = t
+      // ── 大奖赛：玩家这一班 ──
+      const r = rideNow()
+      const stage = r?.stage ?? null
+      if (stage === 'ride' && stagePrev !== 'ride') {
+        rideT = t
+        races++
+        told = false
+        raced = false
+      }
+      if (stage !== 'ride' && stage !== 'landed') rideT = Infinity
+      stagePrev = stage
+      const armed = !!stage && ARMED_STAGES.has(stage)
+      race.arm(armed)
+      const pk = r ? Math.max(0, Math.min(KART_SEATS - 1, Math.floor(r.slot))) % seats : -1
+      race.setPlayer(pk, !!stage && SEATED_STAGES.has(stage), rideT, stage === 'ride')
+      const drive = steering()
+      race.input(drive ? axisX : 0, drive ? axisY : 0)
+      if (armed || race.busy()) {
+        if (kartHelm.pose !== helmPose) kartHelm.pose = helmPose
+        race.advance(t)
+      } else unhook()
+      view = armed ? race.view() : null
+      if (stage === 'ride' && view?.go) raced = true
+      if (!drive) axisX = axisY = 0
+      if (stage === 'landed') settle()
+      const onBoard = !!view && !!stage && SEATED_STAGES.has(stage)
+      if (board.mesh) board.mesh.visible = onBoard
+      if (onBoard && view) {
+        if (view.go && goSeenT < 0) goSeenT = t
+        if (!view.go) goSeenT = -Infinity
+        const me = pk >= 0 ? race.cars[pk] : null
+        const posed = !!me && me.heat.player && stage === 'ride' && carPose(me, mePose)
+        board.update({ lit: view.lit, green: view.go && t - goSeenT < GREEN_S, lap: view.lap, laps: view.laps, rank: view.rank, charge: view.charge, drift: view.drift, flash: view.flash, boost: view.boost }, posed ? mePose : null, t)
+      }
       const px = ctx.player.x
       const pz = ctx.player.z
       let d = Infinity
       for (const [x, z] of keys) d = Math.min(d, Math.hypot(px - x, pz - z))
-      group.visible = d < hideM
+      group.visible = d < hideM || onBoard
       if (!group.visible || !C) return
       const s = stateNow()
       if (s.phase === 'fault') paint(s.lit, Math.floor((clock - faultT) / 0.15) % 2 ? LIT_AMBER : LIT_RED)
@@ -279,12 +431,16 @@ function mount(ctx: ModCtx): ModInstance {
     },
     takeToast: () => toasts.shift() ?? null,
     reset() {
+      unhook()
+      axisX = axisY = 0
       startT = -Infinity
       faultT = -Infinity
       winT = -Infinity
       paint(0, LIT_RED)
     },
     dispose() {
+      unhook()
+      board.dispose()
       if (verify) delete (globalThis as Record<string, unknown>).__mldKart
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
       for (const m of meshes) m.geometry.dispose()
