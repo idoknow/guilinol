@@ -6,12 +6,14 @@
  * - 套圈：梦幻王国主路北侧，柜台面朝主路，玩家站在路肩与柜台之间。
  * - 舞龙：中国城东北路口铺装空场，8 字阵线斜放（长轴西北—东南），堂鼓在阵南沿；和抢绣球同在中国城东半边，凑成庙会。
  * - 梦幻巡游（跟彩车）：梦幻世界主路（edge 12 / 11），西站在路北空地、东站在路南空地，每局正反交替开。
+ * - 放河灯：曼陀罗湖北岸草坪东沿的石埠（游湖码头北 13 m，不压码头排队 / 出口 / 画舫航线），河灯顺岸北漂再出湖心。
  */
 import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
 import type { XiuqiuCourt } from './xiuqiu/rules.ts'
 import type { DragonCourt } from './dragon/rules.ts'
 import type { RiddleCourt } from './riddle/rules.ts'
+import type { LanternCourse } from './lantern/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -150,6 +152,42 @@ export const PARADE_SITE: ParadeSite = {
   ],
 }
 
+export interface LanternSite {
+  readonly id: 'game.lantern'
+  readonly name: string
+  readonly land: LandId
+  readonly course: LanternCourse
+}
+
+export const LANTERN_SITE: LanternSite = {
+  id: 'game.lantern',
+  name: '放河灯',
+  land: 'mantuoluo',
+  course: {
+    steps: [-56.35, -208.32],
+    n: [0.947, -0.321],
+    drift: [
+      [-53.3, -209.35],
+      [-55.1, -215.2],
+      [-56.6, -219.2],
+      [-57.6, -223.2],
+      [-59.1, -227.2],
+      [-58.5, -231.5],
+      [-54, -235.5],
+      [-47, -237.5],
+      [-40, -236.5],
+    ],
+    likeTo: 4,
+    bank: [
+      [-56.35, -208.32],
+      [-59.3, -213.9],
+      [-60.8, -217.8],
+      [-61.8, -221.8],
+      [-63.2, -225.7],
+    ],
+  },
+}
+
 /** 柜台走向（沿园路，n 顺时针转 90°）。 */
 export const ringAlong = (s: RingSite): [number, number] => [s.n[1], -s.n[0]]
 
@@ -239,6 +277,7 @@ export function gameClaims(): MldObstacle[] {
   const s = RING_SITE
   const d = DRAGON_SITE.court
   const g = RIDDLE_SITE.court
+  const lc = LANTERN_SITE.course
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -257,6 +296,7 @@ export function gameClaims(): MldObstacle[] {
     },
     { kind: 'circle', x: d.drum[0], z: d.drum[1], r: 2.2, label: 'claim-dragon-drum' },
     { kind: 'circle', x: g.at[0], z: g.at[1], r: g.r + 0.6, label: 'claim-riddle' },
+    { kind: 'circle', x: lc.steps[0] - lc.n[0] * 1.2, z: lc.steps[1] - lc.n[1] * 1.2, r: 3.2, label: 'claim-lantern' },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
     { kind: 'box', ...w[0], label: 'claim-parade-w-way' },

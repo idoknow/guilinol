@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -28,6 +28,8 @@ import { RIDDLE, RIDDLE_ROOM, createRiddle, homeSpot as riddleHome, inRiddle, la
 import { createRiddleView } from './riddle/view.ts'
 import { PARADE, PARADE_ROOM, createParade, cruiseV, floatS, homeSpot as paradeHome, inFloat, paradeCourse, paradeTeamBonus, travelS as paradeTravelS, type ParadeCourse, type ParadeGame } from './parade/rules.ts'
 import { createParadeView, type ParadeRing } from './parade/view.ts'
+import { LANTERN, LANTERN_ROOM, bankAt, createLantern, homeSpot as lanternHome, likeLen, nearSteps, onBank, stepsSpot, type LanternGame } from './lantern/rules.ts'
+import { createLanternView } from './lantern/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -72,7 +74,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -80,6 +82,7 @@ export interface GameHostState {
   readonly dragon: string
   readonly riddle: string
   readonly parade: string
+  readonly lantern: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -830,10 +833,124 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles]
+  // ── 放河灯 ──
+  const ls = LANTERN_SITE
+  const lc = ls.course
+  const lView = createLanternView(o.toon, o.tier, lc)
+  group.add(lView.group)
+  let lgm: LanternGame | null = null
+  /** `?verify` 自动放灯：走上石埠放灯，再沿岸追别人的灯点赞（截图验收用）。 */
+  let autoLantern = false
+  const lLike = likeLen(lc)
+  const lName = (id: string) => (id === GAME_ME ? ME_NAME : (lantern.room.seats().find(s => s.id === id)?.name ?? '游客'))
+  const lMine = (g: LanternGame) => `赞 ${g.given(GAME_ME)} · 收 ${g.received(GAME_ME)}`
+  const autoLanternStep = (g: LanternGame) => {
+    const px = o.player.x
+    const pz = o.player.z
+    if (g.mine(GAME_ME) < 0) {
+      if (g.phase === 'float' && nearSteps(lc, px, pz)) g.input(GAME_ME, { x: px, z: pz })
+      else if (!nearSteps(lc, px, pz, 1)) {
+        const p = stepsSpot(lc, 1)
+        o.player.walkTo(p.x, p.z, p.face)
+      }
+      return
+    }
+    if (g.target(GAME_ME, px, pz)?.kind === 'like') {
+      g.input(GAME_ME, { x: px, z: pz })
+      return
+    }
+    const i = g.lanterns().findIndex((l, k) => l.owner !== GAME_ME && !l.likes.has(GAME_ME) && g.sOf(k) < lLike)
+    if (i < 0) return
+    const p = bankAt(lc, g.sOf(i))
+    const q = g.at(i)
+    o.player.walkTo(p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z))
+  }
+  const lantern: Table = {
+    key: 'lantern',
+    name: ls.name,
+    seal: '灯',
+    room: createSessionRoom({ rules: LANTERN_ROOM, fill: fill(lc.steps, () => lantern.room.seats()) }),
+    at: lc.steps,
+    canJoin: (x, z) => nearSteps(lc, x, z, 4),
+    wandered: (x, z) => !onBank(lc, x, z, 2),
+    walks: false,
+    watchR: 12,
+    drop: id => lgm?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    feat: () => (lgm && lgm.mine(GAME_ME) >= 0 ? { id: 'merryland.lantern.wish', label: '许愿' } : null),
+    begin(seed, ids) {
+      lgm = createLantern({
+        seed,
+        ids,
+        bots: new Set(ids.filter(isNpc)),
+        course: lc,
+        travelS(id) {
+          const b = borrower.get(id)
+          return b ? Math.hypot(b.vis.x - lc.steps[0], b.vis.z - lc.steps[1]) / GUEST_WALK : LANTERN.bot.travelS
+        },
+      })
+    },
+    end() {
+      lgm = null
+    },
+    stepGame(dt) {
+      const g = lgm
+      if (!g) return null
+      if (verifyProbe && autoLantern && lantern.room.seat(GAME_ME)) autoLanternStep(g)
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) {
+        if (e.type === 'fx') {
+          if (e.fx.kind === 'float') lView.add(e.fx.id === GAME_ME, g.lanterns()[e.fx.idx].v)
+          else lView.like(e.fx.idx)
+        } else if (e.type === 'done') rows = e.rows
+      }
+      lantern.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const seats = lantern.room.seats()
+      const g = lgm
+      seats.forEach((s, i) => {
+        if (s.kind !== 'npc') return
+        const k = g ? g.mine(s.id) : -1
+        if (g && k >= 0) {
+          // 放了灯：沿岸跟着自己的灯走
+          const p = bankAt(lc, Math.max(0, g.sOf(k) - 1))
+          const q = g.at(k)
+          borrower.steer(s.id, p.x, p.z, q.x - p.x, q.z - p.z)
+          return
+        }
+        const h = g?.going(s.id) ? stepsSpot(lc, i) : lanternHome(lc, i, seats.length)
+        borrower.steer(s.id, h.x, h.z, Math.sin(h.face), Math.cos(h.face))
+      })
+    },
+    stepView(dt) {
+      const g = lgm && !lgm.done ? lgm : null
+      lView.step(dt, g ? g.lanterns().map((l, i) => ({ s: g.sOf(i), likes: l.likes.size })) : null)
+    },
+    input: () => !!lgm && lgm.input(GAME_ME, { x: o.player.x, z: o.player.z }),
+    playHud() {
+      const t = lgm?.target(GAME_ME, o.player.x, o.player.z)
+      if (!t) return null
+      return t.kind === 'float' ? { prompt: `放灯 · ${t.wish}`, act: '放' } : { prompt: `点赞 · ${lName(t.owner)}：${t.wish}`, act: '赞' }
+    },
+    playStatus: () => {
+      if (!lgm) return ''
+      return lgm.mine(GAME_ME) < 0 && lgm.phase !== 'drift' ? `放灯 ${Math.ceil(lgm.phaseLeft())} 秒` : lMine(lgm)
+    },
+    scores: () => lgm?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      lView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -985,6 +1102,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         dragon: dragon.room.phase,
         riddle: riddle.room.phase,
         parade: parade.room.phase,
+        lantern: lantern.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1003,6 +1121,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       yielders.clear()
       coast = null
       pView.clear()
+      lView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -1023,6 +1142,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       dView.dispose()
       gView.dispose()
       pView.dispose()
+      lView.dispose()
       group.removeFromParent()
     },
   }
@@ -1073,6 +1193,27 @@ export function createGameHost(o: GameHostOptions): GameHost {
             view: pView.probe(),
           }
         },
+        /** 放河灯：本机自动放灯 + 沿岸点赞。 */
+        autoLantern(on = true) {
+          autoLantern = on
+        },
+        /** 放河灯石埠 / 水路 / 岸线 / 本局（取景用）。 */
+        lanternAt: () => ({
+          steps: lc.steps,
+          n: lc.n,
+          drift: lc.drift,
+          bank: lc.bank,
+          home: lanternHome(lc, 0, 1),
+          tri: lView.triangles,
+          meshes: lView.group.children.length,
+          phase: lgm?.phase ?? null,
+          wish: lgm?.wish(GAME_ME) ?? null,
+          mine: lgm?.mine(GAME_ME) ?? -1,
+          given: lgm?.given(GAME_ME) ?? 0,
+          received: lgm?.received(GAME_ME) ?? 0,
+          lamps: lgm ? lgm.lanterns().map((l, i) => ({ owner: l.owner, likes: l.likes.size, ...lgm!.at(i) })) : [],
+          view: lView.probe(),
+        }),
         /** 猜灯谜场心 / 三盏灯 / 灯楼 / 本题（取景用）。 */
         riddleAt: () => {
           const c = gg?.current() ?? null
