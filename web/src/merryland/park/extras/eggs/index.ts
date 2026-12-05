@@ -7,7 +7,15 @@
  *   4 夜场烟花     夜深时中央湖心每 14 秒放一轮，加色点精灵 +1 DC、0 △，白天不画（fireworks.ts）
  *   5 隐藏印章     三个角落各一座小石印台，F 盖印报进度、指下一枚，集齐给奖券（seals.ts）
  *
- * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）。
+ * 第二批（V2）：
+ *   6 鸽群         中华城门西侧广场，跑过去一哄而起、盘一圈落回原处；走过不惊（pigeons.ts）
+ *   7 糖果灯杆     梦幻主路一排糖果灯，夜里走过由近及远依次亮、再依次熄；白天不触发（lamps.ts）
+ *   8 气球小贩     园里现成的气球车 / 小贩前 F 买一个，飘在头顶跟着走，一人一个（balloon.ts）
+ *   9 绣球砸中     抢绣球没开局时彩楼偶尔失手，绣球飞到场边路人或你身边，F 接住奖券 +1（stray.ts）
+ *  10 套圈大奖     一局三个圈都套最远柱：铜锣自敲三下、头奖棕熊栽下架滚到柜台前（jackpot.ts）
+ *
+ * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）；
+ * 糖果灯亮着的灯球单独一份夜灯合批（独立夜灯材质，只在亮灯那几秒 +1 DC）。
  * 点位与规则见 logic.ts / PLAN.md。
  */
 import * as THREE from 'three'
@@ -18,8 +26,17 @@ import { createClockEgg } from './clock.ts'
 import { createKoiEgg } from './koi.ts'
 import { createFireworksEgg } from './fireworks.ts'
 import { createSealsEgg } from './seals.ts'
-import { CHIME, EGG_SHOW_M, EGG_SPOTS, FIREWORK, REACH_M, faceYaw } from './logic.ts'
+import { createPigeonsEgg } from './pigeons.ts'
+import { createLampsEgg } from './lamps.ts'
+import { createBalloonEgg, type BalloonPlayer } from './balloon.ts'
+import { createStrayEgg } from './stray.ts'
+import { createJackpotEgg } from './jackpot.ts'
+import { CHIME, EGG2_SPOTS, EGG_SHOW_M, EGG_SPOTS, FIREWORK, LAMP, REACH_M, STRAY, faceYaw } from './logic.ts'
 import { env } from '../../../../look/time'
+import { browserStampStorage } from '../../play/stamps.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
+import { GAME_ME } from '../../play/games/host.ts'
+import { ringTap } from '../../play/games/ringtoss/view.ts'
 
 const verify = (() => {
   try {
@@ -59,8 +76,33 @@ function mount(ctx: ModCtx): ModInstance {
   const koi = createKoiEgg(batch, { spot: EGG_SPOTS.koi, tier, extra: ctx.extra, seed: 0xc01 })
   const seals = createSealsEgg(batch, { tier, extra: ctx.extra, facePath })
 
+  // ── 第二批 ──
+  /** 玩家的跑速 / 跑键 / 脚下高度 / 是否在车上（宿主 ParkPlayer 都有，类型上 EggPlayer 没列）。 */
+  const pl = ctx.player as unknown as EggPlayer & BalloonPlayer & { readonly speed?: number; readonly running?: boolean }
+  /** 第二批的件从这个序号起（验收量差值用）。 */
+  const n1 = batch.pieces.length
+  /** `?verify` 量第二批净增：藏起第二批全部件（保存原显隐，放开时还原）。 */
+  let hidden2: boolean[] | null = null
+  const pigeons = createPigeonsEgg(batch, { ...EGG2_SPOTS.pigeons, tier, extra: ctx.extra, seed: 0xb1d5 })
+  const glow = new Batch()
+  const lamps = createLampsEgg(batch, glow, { tier, extra: ctx.extra })
+  // 气球源要在别的彩蛋碰撞件写进 extra 之后取（只认 dress / festive 现成的摊）
+  const balloon = createBalloonEgg(batch, { player: pl, tier, extra: ctx.extra })
+  const stray = createStrayEgg(batch, { tier, extra: ctx.extra, agents: ctx.agents, seed: 0x5712a })
+  const jackpot = createJackpotEgg(batch, { tier, me: GAME_ME })
+  const link = createLocalLink(browserStampStorage())
+  /** 灯排中点（显示半径判定）。 */
+  const lampMid = lamps.posts[Math.floor(lamps.posts.length / 2)]!
+
   const mesh = batch.build(geo => ctx.toon.slot('toon', geo))
   group.add(mesh)
+  // 亮灯球用自己的夜灯材质（同 night 槽着色器选项、独立缓存键）：强度由本插件按 env.night 推，不碰全园共享的 night 槽实例
+  const glowMat = ctx.toon.make({ key: 'eggs:glow', night: true, soffit: true, clear: true })
+  glowMat.emissiveIntensity = 0
+  const glowMesh = glow.build(() => glowMat)
+  glowMesh.name = 'eggs:glow'
+  glowMesh.visible = false
+  group.add(glowMesh)
   const fw = createFireworksEgg({ ...EGG_SPOTS.fireworks, tier })
   group.add(fw.points)
   /** 本夜是否报过烟花（天亮清零）。 */
@@ -78,6 +120,7 @@ function mount(ctx: ModCtx): ModInstance {
     busy: () => mascot.brain.mode === 'five',
     hud() {
       if (ctx.blocked()) return null
+      if (stray.catchable(player.x, player.z)) return { prompt: '飞出场的绣球，接住它', act: '接绣球' }
       if (near(mascot.pos.x, mascot.pos.z, REACH_M.mascot + 1)) {
         const h = mascot.hud()
         if (h) return h
@@ -86,10 +129,16 @@ function mount(ctx: ModCtx): ModInstance {
       if (near(koi.feeder.x, koi.feeder.z, REACH_M.koi)) return { prompt: koi.feeding ? '锦鲤正在抢食' : '投喂锦鲤', act: '喂鱼' }
       const st = seals.nearest(player.x, player.z, REACH_M.seal)
       if (st) return seals.hud(st)
+      if (balloon.stall(player.x, player.z)) return balloon.state.has ? { prompt: '手里已经牵着一个气球', act: '买气球' } : { prompt: '买一个气球', act: '买气球' }
       return null
     },
     interact() {
       if (ctx.blocked()) return false
+      if (stray.catchable(player.x, player.z) && stray.grab()) {
+        link.grantTickets(STRAY.tickets, 'eggs.xiuqiu')
+        say(`接住了飞出场的绣球 · 奖券 +${STRAY.tickets}`)
+        return true
+      }
       if (near(mascot.pos.x, mascot.pos.z, REACH_M.mascot + 1) && mascot.interact()) return true
       if (near(clock.x, clock.z, REACH_M.clock)) {
         if (clock.ring()) say('当——')
@@ -102,6 +151,10 @@ function mount(ctx: ModCtx): ModInstance {
       const st = seals.nearest(player.x, player.z, REACH_M.seal)
       if (st) {
         say(seals.stamp(st))
+        return true
+      }
+      if (balloon.stall(player.x, player.z)) {
+        say(balloon.buy() === 'bought' ? `买到一个${balloon.colorName()}气球，牵好别撒手` : '一人一个，手里这个还牵着呢')
         return true
       }
       return false
@@ -121,7 +174,19 @@ function mount(ctx: ModCtx): ModInstance {
         say('夜场烟花开始了 · 抬头看中央湖')
       }
       if (env.night < FIREWORK.night) fwTold = false
+      // 第二批
+      pigeons.step(dt, player.x, player.z, pl.speed ?? 0, !!pl.running, near(pigeons.x, pigeons.z, showM))
+      lamps.step(dt, player.x, player.z, env.night, near(lampMid.x, lampMid.z, showM))
+      glowMat.emissiveIntensity = LAMP.glow * env.night
+      balloon.step(dt)
+      say(stray.step(dt, player.x, player.z, ctx.blocked() || !!pl.concealed, near(stray.home.x, stray.home.z, showM)))
+      if (jackpot.at) say(jackpot.step(dt, player.x, player.z, near(jackpot.at.x, jackpot.at.z, showM)))
+      if (hidden2) {
+        for (let i = n1; i < batch.pieces.length; i++) batch.pieces[i]!.show = false
+        glowMesh.visible = false
+      }
       batch.flush()
+      glow.flush()
     },
     takeToast() {
       return toasts.shift() ?? null
@@ -134,10 +199,18 @@ function mount(ctx: ModCtx): ModInstance {
       seals.reset()
       fw.reset()
       fwTold = false
+      pigeons.reset()
+      lamps.reset()
+      balloon.reset()
+      stray.reset()
+      jackpot.reset()
       batch.flush()
+      glow.flush()
     },
     dispose() {
+      jackpot.dispose()
       batch.dispose()
+      glow.dispose()
       fw.dispose()
       if (verify) delete (globalThis as Record<string, unknown>).__mldEggs
     },
@@ -152,9 +225,39 @@ function mount(ctx: ModCtx): ModInstance {
         koi: { feeding: koi.feeding, tri: koi.triangles },
         fireworks: { active: fw.active, visible: fw.points.visible, t: fw.volleyT, night: env.night },
         seals: { got: seals.got(), tri: seals.triangles },
+        pigeons: { flying: pigeons.flying, t: pigeons.state.t, tri: pigeons.triangles },
+        lamps: { lit: lamps.lit, t: lamps.run.t, i0: lamps.run.i0, tri: lamps.triangles, glowTri: glow.triangles, glowVisible: glowMesh.visible, emissive: glowMat.emissiveIntensity, posts: lamps.posts },
+        balloon: { has: balloon.state.has, color: balloon.colorName(), stalls: balloon.stalls.length, tri: balloon.triangles },
+        stray: { phase: stray.phase, forMe: stray.forMe, land: stray.land, tri: stray.triangles },
+        jackpot: { ready: jackpot.ready, t: jackpot.t, tally: { ...jackpot.tally }, tri: jackpot.triangles, at: jackpot.at },
         tri: batch.triangles,
         elapsed,
       }),
+      /** 第二批取景：返回 [x, z, yaw]（teleportInPark 参数）；yaw 让镜头看向目标。 */
+      view2(name: 'pigeons' | 'lamps' | 'balloon' | 'stray' | 'jackpot', dist = 8, side = 0) {
+        const look = (tx: number, tz: number, a: number): [number, number, number] => {
+          const x = tx + Math.sin(a) * dist
+          const z = tz + Math.cos(a) * dist
+          return [x, z, Math.atan2(x - tx, z - tz)]
+        }
+        if (name === 'jackpot') return jackpot.view(dist, side)
+        if (name === 'pigeons') return look(pigeons.x, pigeons.z, side)
+        if (name === 'lamps') {
+          const p = lamps.posts[0]!
+          return look(p.x, p.z, p.ry + side)
+        }
+        if (name === 'stray') return look(stray.home.x, stray.home.z, side)
+        const s = balloon.stalls[0]
+        return s ? look(s.x, s.z, side) : null
+      },
+      stalls: () => balloon.stalls,
+      startle: () => pigeons.startle(),
+      lampsFire: (i0 = 0) => lamps.fire(i0),
+      buy: () => balloon.buy(),
+      stray: (me = true) => stray.force(player.x, player.z, me),
+      jackpot: () => jackpot.fire(),
+      /** 模拟套圈一投（走旁听口，验证计数链路；不画圈）。 */
+      ringFx: (post: 0 | 1 | 2 | null, id = GAME_ME) => ringTap.onFx?.({ kind: 'throw', id, lane: 0, p: 0.9, post, miss: null, points: 0 }),
       /**
        * 取景：站在 name 彩蛋正面（局部 +z）dist 米、偏 side 弧度处看它（dist < 0 = 从背面看），
        * turn = 镜头再偏转（弧度，目标别被玩家挡住）。返回 [x, z, yaw]（teleportInPark 参数）。
@@ -207,9 +310,19 @@ function mount(ctx: ModCtx): ModInstance {
       },
       photo: () => !!player.photoActive,
       press: () => inst.interact?.(),
+      hud: () => inst.hud?.() ?? null,
       /** 量 DC / △ 差值用：整组藏起来。 */
       hide(v: boolean) {
         group.visible = !v
+      },
+      /** 只藏第二批（量本批净增 DC / △）。 */
+      hide2(v: boolean) {
+        if (v && !hidden2) hidden2 = batch.pieces.slice(n1).map(p => p.show)
+        else if (!v && hidden2) {
+          hidden2.forEach((s, i) => (batch.pieces[n1 + i]!.show = s))
+          hidden2 = null
+          glowMesh.visible = lamps.lit > 0
+        }
       },
     }
   }
