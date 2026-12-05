@@ -22,6 +22,7 @@ import type { XZ } from '../survey.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
+import { demandGain, demandTierOf, ENROUTE_WEIGHT, localScale, npcBatch, queueBand, reach, type DemandTier, type QueueBand } from './demand.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
   desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
@@ -91,9 +92,19 @@ const FOLLOW_TELEPORT_IN_VIEW_W = 4
 /** 目的地方向与相机朝向夹角余弦上限：> 72° 才算视野外（横向半视场 ≤ 50°，留 20° 余量）。 */
 const FOLLOW_OFF_VIEW_COS = 0.3
 const FOLLOW_TELEPORT_M = 40
-const FOLLOW: Readonly<Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number }>> = {
-  desktop: { r: 130, want: 70, perTick: 2 },
-  mobile: { r: 90, want: 36, perTick: 2 },
+/** 补队先补近处的队（画面正中那条）：按差额 × 1 / (1 + (距离 / 此值)²) 挑。 */
+const FOLLOW_QUEUE_NEAR_M = 35
+/** 附近改道去补队的闲逛路人离那条队至多这么远（约 1 分钟走到）。 */
+const FOLLOW_REDIRECT_M = 70
+/**
+ * 队伍补人（V2 排队）：r 内的项目低于目标下沿（demand.queueBand，算上在路上的人）时，每轮先从远处挪人进队，再补附近人数，
+ * 走到 / 传送到新区域不用干等几分钟队才长起来。只从 queueDonorM 外挑人（= 画人半径 crowd.ts LIFE_DRAW.midR + 20 m，看不见）。
+ * 平时每 0.5 s 至多 perTick 人，落到离那条队最近的视野外路点自己走进去。瞬移（切镜头）时远处挪来的人直接进队尾，
+ * 但附近总人数只补到 want（和调排队前一样，画面里的人 / 三角面不涨），其余由附近闲逛的人改道走过去排。
+ */
+export const FOLLOW: Readonly<Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number; readonly queueDonorM: number }>> = {
+  desktop: { r: 130, want: 70, perTick: 2, queueDonorM: 210 },
+  mobile: { r: 90, want: 36, perTick: 2, queueDonorM: 150 },
 }
 const AVOID_FERRY: readonly PathEdgeKind[] = ['ferry']
 
@@ -120,8 +131,14 @@ interface DestState {
   readonly atDistToRoad: number
   readonly compId: number
   readonly capacity: number
-  /** NPC 排队上限 = rounds × capacity（玩家排到队尾时前面至多 rounds 批 → 只等 0–rounds 轮）。 */
+  /** 玩家前面至多 rounds 批（只等 0–rounds 轮）；没登记需求档的项目 NPC 也至多 rounds 批。 */
   readonly rounds: number
+  /** 需求档（demand.ts；null = 没登记，不调控）。 */
+  readonly tier: DemandTier | null
+  /**
+   * NPC 排队上限：登记了需求档的 = 迷宫队位数（折线长 / 0.7 m，V2 迷宫占满 50–80% 按它算）；没登记的 = min(队位数, rounds × capacity)。
+   */
+  readonly slots: number
   readonly cycleS: number
   readonly queuePts: readonly XZ[]
   readonly queueCumLen: Float64Array
@@ -577,6 +594,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const capacity = Math.max(1, Math.floor(spec.capacity ?? 12))
     const rounds = Math.max(1, Math.floor(spec.rounds ?? QUEUE_ROUNDS.ride))
     const cycleS = Math.max(1, spec.cycleS ?? 25)
+    const demandTier = demandTierOf(spec.id)
 
     // 排队折线：未提供时沿入口园路边向内生成默认折线，确保始终贴路
     let queuePts: readonly XZ[]
@@ -595,6 +613,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
     const queueCumLen = buildPolylineCumLen(queuePts)
     const queueTotalLen = queueCumLen.length > 0 ? queueCumLen[queueCumLen.length - 1] : 0
+    const mazeSlots = Math.floor(queueTotalLen / QUEUE_SPACING_M + 1e-6)
 
     // 游玩占位：优先队头（需在园路 3.5 m 内），否则回退入口园路点，确保单测范围合法
     const headPt = queuePts[0]
@@ -618,6 +637,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       compId,
       capacity,
       rounds,
+      tier: demandTier,
+      slots: demandTier ? mazeSlots : Math.min(mazeSlots, rounds * capacity),
       cycleS,
       queuePts,
       queueCumLen,
@@ -695,8 +716,11 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
   const follow = FOLLOW[tier]
   const donorR2 = (tierCfg.midDraw + 20) ** 2
+  const queueDonorR2 = follow.queueDonorM ** 2
   const followCand = new Int32Array(destStride)
   const followCum = new Float64Array(destStride)
+  const queueCand = new Int32Array(destStride)
+  const queueCum = new Float64Array(destStride)
   let followClock = 0
   let followDonor = 0
   let lastFx = Number.NaN
@@ -812,8 +836,23 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return fallback
   }
 
-  function pickRegularDest(compId: number, excludeIdx: number, night: number): number {
-    const weights = night > 0.5 ? nightWeights : dayWeights
+  /**
+   * 挑下一站（排除 excludeIdx、同连通分量优先）：基础权重 × 远近衰减（demand.reach，偏近处）；
+   * 项目再乘需求增益（demand.demandGain：已排 + 在路上的人到目标上沿就是 0，排满的项目没人再往那走）。
+   */
+  function pickRegularDest(compId: number, excludeIdx: number, night: number, x: number, z: number): number {
+    const base = night > 0.5 ? nightWeights : dayWeights
+    for (let i = 0; i < destCount; i++) {
+      const d = destStates[i]
+      if (d.spec.kind === 'exit') {
+        pickW[i] = 0
+        continue
+      }
+      let w = base[i]
+      if (w > 0 && d.spec.kind === 'attraction') w *= attractionGain(d, night)
+      pickW[i] = w > 0 ? w * reach(Math.hypot(d.roadX - x, d.roadZ - z)) : 0
+    }
+    const weights = pickW
     let total = 0
     let eligibleCount = 0
     for (let i = 0; i < destCount; i++) {
@@ -874,6 +913,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     a.target = destStates[destIdx].spec.id
     a.until = Infinity
     destIdxArr[i] = destIdx
+    setEnroute(i, activity === 'walk' && destStates[destIdx].spec.kind === 'attraction' ? destIdx : -1)
     routeArr[i] = cached
     segIdxArr[i] = 0
     lastDirArr[i] = dir
@@ -886,9 +926,47 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   let playerBoarded: string | null = null
   const playerPose = { x: 0, z: 0, yaw: 0 }
   const npcQueued = (d: DestState): number => d.queueIds.length - (playerDest === d.index ? 1 : 0)
-  /** 还能再排一个游客：折线没排满，且游客不超过 rounds 批。 */
-  const canQueue = (d: DestState): boolean =>
-    (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < d.rounds * d.capacity
+  /** 正走去各项目排队的游客数；enrouteOf[i] = 游客 i 正走向的项目下标（-1 = 不是去排队）。 */
+  const enroute = new Int32Array(destStride)
+  const enrouteOf = new Int32Array(count).fill(-1)
+  function setEnroute(i: number, di: number): void {
+    const prev = enrouteOf[i]
+    if (prev === di) return
+    if (prev >= 0) enroute[prev]--
+    enrouteOf[i] = di
+    if (di >= 0) enroute[di]++
+  }
+  const bandBuf: QueueBand = { lo: 0, hi: 0 }
+  const pickW = new Float64Array(destStride)
+  /** 项目此刻的选点增益（已排游客 + 在路上的人 → demand.demandGain，到目标上沿 = 0）。 */
+  let curFx = Number.NaN
+  let curFz = Number.NaN
+  /** 离玩家远近系数（demand.localScale）：画不到的远处队目标降下来，人留给玩家身边的队。 */
+  const scaleOf = (d: DestState): number => (Number.isFinite(curFx) ? localScale(Math.hypot(d.roadX - curFx, d.roadZ - curFz), tier) : 1)
+  function attractionGain(d: DestState, night: number): number {
+    if (!d.tier) return 1
+    queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
+    return demandGain(npcQueued(d) + ENROUTE_WEIGHT * enroute[d.index], bandBuf, d.tier)
+  }
+  /** 队 d 离目标下沿还差几人（排着的 + 在路上的都算满额；没登记需求档的为 0）。 */
+  function queueDeficit(d: DestState, night: number): number {
+    if (!d.tier) return 0
+    queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
+    return bandBuf.lo - npcQueued(d) - enroute[d.index]
+  }
+  /** 本班最多放几个 NPC（demand.npcBatch）；玩家在这条队里 → 满座放行（玩家只等 0–rounds 轮）。 */
+  let curNight = 0
+  /** 各项目上次放 NPC 上车的时刻（npcBatch 攒人用）。 */
+  const lastRelease = new Float64Array(destStride).fill(-Infinity)
+  function batchCap(d: DestState): number {
+    if (playerDest === d.index || !d.tier) return d.capacity
+    queueBand(d.tier, d.slots, curNight, bandBuf, scaleOf(d))
+    const n = npcBatch(npcQueued(d), d.capacity, bandBuf, simTime - lastRelease[d.index])
+    if (n > 0) lastRelease[d.index] = simTime
+    return n
+  }
+  /** 还能再排一个游客：折线没排满，且游客不超过上限 slots。 */
+  const canQueue = (d: DestState): boolean => (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < d.slots
   const dispatchEvery = (d: DestState): number =>
     playerDest === d.index && !d.flow ? clamp(d.cycleS, PLAYER_CYCLE_MIN_S, PLAYER_CYCLE_MAX_S) : d.cycleS
   const rideClock = opts.rideClock ?? (() => simTime)
@@ -1024,7 +1102,21 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   function flowAdmit(d: DestState): void {
     const q = d.queueIds
     const layout = seatLayout(d.spec.id, d.capacity)
-    const plan = planBoarding(entriesOf(d).slice(), layout)
+    // 只把队首够 batchCap 个 NPC 的整组交给分座（组不拆；切口之后的人原样留队）
+    const entries = entriesOf(d).slice()
+    const take = batchCap(d)
+    let cut = entries.length
+    let n = 0
+    for (let k = 0; k < entries.length; k++) {
+      const e = entries[k]
+      const newGroup = k === 0 || e.group < 0 || e.group !== entries[k - 1].group
+      if (newGroup && n >= take) {
+        cut = k
+        break
+      }
+      if (e.id !== PLAYER) n++
+    }
+    const plan = planBoarding(entries.slice(0, cut), layout)
     const seats: BatchSeat[] = []
     for (const p of plan.picks) {
       const aid = p.id
@@ -1045,6 +1137,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       }
     }
     const rest = plan.rest.map(k => q[k])
+    for (let k = cut; k < q.length; k++) rest.push(q[k])
     q.length = 0
     for (const aid of rest) q.push(aid)
     reslot(d)
@@ -1094,7 +1187,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       }
     }
 
-    const nextIdx = pickRegularDest(compId, excludeIdx, night)
+    const nextIdx = pickRegularDest(compId, excludeIdx, night, a.x, a.z)
     if (nextIdx >= 0 && assignRouteToDest(i, nextIdx, 'walk')) {
       lastChoiceAt[i] = simTime
       recruit(i, nextIdx)
@@ -1102,6 +1195,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
 
     // 兜底：若目标不可达或无目的地，则短暂原地驻足后重试
+    setEnroute(i, -1)
     a.activity = 'linger'
     a.until = simTime + 8 + rng() * 12
     routeArr[i] = null
@@ -1196,6 +1290,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const d = destStates[destIdx]
     routeArr[i] = null
     segIdxArr[i] = 0
+    setEnroute(i, -1)
 
     if (!d) {
       startNextLeg(i, -1, night, false)
@@ -1208,12 +1303,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
 
     if (d.spec.kind === 'attraction' && !canQueue(d)) {
-      // 队满（≥ 2 批）：在入口边看一会儿热闹再走，不往队尾硬塞
+      // 队满（到上限 slots 或迷宫排满）：路过不停，直接改去别处，不在迷宫口堆人、不往队尾硬塞
       grpOf[i] = -1
-      a.activity = 'linger'
-      a.target = d.spec.id
-      a.until = simTime + 6 + rng() * 14
-      placeAtStationary(i, d, 'linger')
+      startNextLeg(i, d.index, night, false)
       return
     }
 
@@ -1294,7 +1386,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const q = d.queueIds
     const qLen = q.length
     if (qLen === 0) return
-    const batch = qLen < d.capacity ? qLen : d.capacity
+    const cap = batchCap(d)
+    const batch = qLen < cap ? qLen : cap
     for (let k = 0; k < batch; k++) {
       const aid = q[k]
       if (aid === PLAYER) {
@@ -1419,70 +1512,188 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const dz = agents[i].z - fz
       if (dx * dx + dz * dz <= r2) local++
     }
-    let need = Math.min(follow.want - local, teleport ? follow.want : follow.perTick)
-    if (need <= 0) return
+    const localNeed = follow.want - local
     // 候选目的地：玩家 24 m–r 环内（瞬移时 6 m 起）、非出口；平时只挑视野外的（相机约在玩家身后 6 m），瞬移时反而偏向视野内。
+    // 另记 r 内缺人的队（低于目标下沿的差额，算上在路上的人，不看视野）：每轮先补这些队，再补附近人数。
     const w = night > 0.5 ? nightWeights : dayWeights
     const ex = fx - facing[0] * 6
     const ez = fz - facing[1] * 6
+    const minR = teleport ? FOLLOW_TELEPORT_MIN_R : FOLLOW_MIN_R
     let nc = 0
     let total = 0
+    let nq = 0
+    let qNeed = 0
+    let qW = 0
     for (let k = 0; k < destCount; k++) {
       const d = destStates[k]
       if (d.spec.kind === 'exit' || !(w[k] > 0)) continue
       const dx = d.roadX - fx
       const dz = d.roadZ - fz
       const dd = dx * dx + dz * dz
-      const minR = teleport ? FOLLOW_TELEPORT_MIN_R : FOLLOW_MIN_R
-      if (dd > r2 || dd < minR * minR) continue
-      const vx = d.roadX - ex
-      const vz = d.roadZ - ez
-      const vl = Math.hypot(vx, vz)
-      const inView = vl > 1e-3 && (vx * facing[0] + vz * facing[1]) / vl > FOLLOW_OFF_VIEW_COS
+      if (dd > r2) continue
+      if (d.tier && canQueue(d)) {
+        const deficit = queueDeficit(d, night)
+        if (deficit >= 1) {
+          qNeed += deficit
+          qW += deficit / (1 + dd / (FOLLOW_QUEUE_NEAR_M * FOLLOW_QUEUE_NEAR_M))
+          queueCand[nq] = k
+          queueCum[nq++] = qW
+        }
+      }
+      // 项目按需求增益（缺人的队优先，到目标上沿的不再往里放）
+      const wk = d.spec.kind === 'attraction' ? w[k] * attractionGain(d, night) : w[k]
+      if (!(wk > 0) || dd < minR * minR) continue
+      const inView = inViewOf(d, ex, ez, facing)
       if (!teleport && inView) continue
-      total += teleport && inView ? w[k] * FOLLOW_TELEPORT_IN_VIEW_W : w[k]
+      total += teleport && inView ? wk * FOLLOW_TELEPORT_IN_VIEW_W : wk
       followCand[nc] = k
       followCum[nc++] = total
     }
-    if (nc === 0) return
-    for (let scanned = 0; scanned < count && need > 0; scanned++) {
+    // 先补缺人的队，再补附近人数。瞬移那一下附近总人数补到 want 为止（和没调排队前一样多，切镜头那一刻画面里的人 / 三角面不涨）：
+    // 不够 want 的部分从远处挪人进队，其余让附近闲逛的人改道去排（转化现有游客）。平时每 0.5 s 至多 perTick 人从远处走进去补队。
+    const cap = teleport ? follow.want : follow.perTick
+    let qn = Math.min(Math.floor(qNeed), cap)
+    let moved = 0
+    while (qn > 0) {
+      // 按差额（近处优先）挑队；期间补到下沿（算上在路上的）/ 排满的队换一条
+      let ti = -1
+      for (let tries = 0; tries < 4 && ti < 0; tries++) {
+        const pick = rng() * qW
+        let c = 0
+        while (c < nq - 1 && queueCum[c] < pick) c++
+        const t = destStates[queueCand[c]]
+        if (canQueue(t) && queueDeficit(t, night) >= 1) ti = t.index
+      }
+      if (ti < 0) break
+      const i = !teleport || moved < localNeed ? nextDonor(fx, fz, queueDonorR2) : -1
+      if (i < 0) {
+        // 附近人已够 / 远处没人可挪：附近闲逛的人改道走过去排，不瞬移
+        const j = nearestWalker(destStates[ti], fx, fz, r2)
+        if (j < 0 || !assignRouteToDest(j, ti, 'walk')) break
+        qn--
+        continue
+      }
+      qn--
+      moved++
+      // 瞬移（画面本来就切了）：直接进队尾；平时落在离那条队最近的视野外路点，自己走进去排（迷宫可能在画面里）
+      if (teleport) {
+        relocate(i, ti)
+        arriveSnap = true
+        onArrive(i, ti, night)
+        arriveSnap = false
+        continue
+      }
+      const sp = nearestCand(nc, destStates[ti])
+      if (sp < 0) break
+      relocate(i, sp)
+      if (assignRouteToDest(i, ti, 'walk')) continue
+      arriveSnap = true
+      onArrive(i, sp, night)
+      arriveSnap = false
+    }
+    let need = Math.min(localNeed, cap) - moved
+    if (need <= 0 || nc === 0) return
+    while (need > 0) {
+      const i = nextDonor(fx, fz, donorR2)
+      if (i < 0) return
+      const pick = rng() * total
+      let c = 0
+      while (c < nc - 1 && followCum[c] < pick) c++
+      const di = followCand[c]
+      const d = destStates[di]
+      // 候选权重是本轮开头算的：期间排到目标上沿的项目跳过（瞬移一次补满时不往一个队里灌）
+      if (d.spec.kind === 'attraction' && (!canQueue(d) || !(attractionGain(d, night) > 0))) continue
+      need--
+      relocate(i, di)
+      arriveSnap = true
+      onArrive(i, di, night)
+      arriveSnap = false
+    }
+  }
+
+  /** 轮流挑下一个可挪的远处游客（离玩家超过 √minR2、不在排队 / 乘坐 / 上下车 / 离园）；扫一圈没有返回 -1。 */
+  function nextDonor(fx: number, fz: number, minR2: number): number {
+    for (let scanned = 0; scanned < count; scanned++) {
       const i = followDonor
       followDonor = (followDonor + 1) % count
       const a = agents[i]
       if (a.activity === 'queue' || a.activity === 'ride' || a.activity === 'board' || a.activity === 'exit') continue
       const dx = a.x - fx
       const dz = a.z - fz
-      if (dx * dx + dz * dz <= donorR2) continue
-      const pick = rng() * total
-      let c = 0
-      while (c < nc - 1 && followCum[c] < pick) c++
-      const di = followCand[c]
-      const d = destStates[di]
-      if (d.spec.kind === 'attraction' && !canQueue(d)) continue
-      grpOf[i] = -1
-      a.activity = 'walk'
-      a.edge = d.roadEdge
-      a.s = d.roadS
-      a.x = d.roadX
-      a.z = d.roadZ
-      destIdxArr[i] = di
-      routeArr[i] = null
-      segIdxArr[i] = 0
-      lastUpdateAt[i] = simTime
-      arriveSnap = true
-      onArrive(i, di, night)
-      arriveSnap = false
-      need--
+      if (dx * dx + dz * dz > minR2) return i
     }
+    return -1
+  }
+
+  /** 玩家 √r2 内、离队 t 最近（FOLLOW_REDIRECT_M 内，很快走到）的闲逛路人（在走路、不是去排队、不在同班组里、不是去出口）；没有返回 -1。 */
+  function nearestWalker(t: DestState, fx: number, fz: number, r2: number): number {
+    let best = -1
+    let bestD = FOLLOW_REDIRECT_M * FOLLOW_REDIRECT_M
+    for (let j = 0; j < count; j++) {
+      const a = agents[j]
+      if (a.activity !== 'walk' || enrouteOf[j] >= 0 || grpOf[j] >= 0) continue
+      const dj = destIdxArr[j]
+      if (dj >= 0 && destStates[dj].spec.kind === 'exit') continue
+      if ((a.x - fx) ** 2 + (a.z - fz) ** 2 > r2) continue
+      const sd = (a.x - t.roadX) ** 2 + (a.z - t.roadZ) ** 2
+      if (sd < bestD) {
+        bestD = sd
+        best = j
+      }
+    }
+    return best
+  }
+
+  /** 把游客挪到目的地 di 的路点（走路状态，路线待定）。 */
+  function relocate(i: number, di: number): void {
+    const a = agents[i]
+    const d = destStates[di]
+    grpOf[i] = -1
+    a.activity = 'walk'
+    a.edge = d.roadEdge
+    a.s = d.roadS
+    a.x = d.roadX
+    a.z = d.roadZ
+    destIdxArr[i] = di
+    routeArr[i] = null
+    segIdxArr[i] = 0
+    lastUpdateAt[i] = simTime
+  }
+
+  /** 目的地路点在相机视野里（相机约在玩家身后 6 m：ex / ez）。 */
+  function inViewOf(d: DestState, ex: number, ez: number, facing: XZ): boolean {
+    const vx = d.roadX - ex
+    const vz = d.roadZ - ez
+    const vl = Math.hypot(vx, vz)
+    return vl > 1e-3 && (vx * facing[0] + vz * facing[1]) / vl > FOLLOW_OFF_VIEW_COS
+  }
+
+  /** 候选（视野外）里离 t 最近的目的地下标（排除 t 自己）；没有返回 -1。 */
+  function nearestCand(nc: number, t: DestState): number {
+    let best = -1
+    let bestD = Infinity
+    for (let m = 0; m < nc; m++) {
+      const sp = destStates[followCand[m]]
+      if (sp.index === t.index) continue
+      const sd = (sp.roadX - t.roadX) ** 2 + (sp.roadZ - t.roadZ) ** 2
+      if (sd < bestD) {
+        bestD = sd
+        best = sp.index
+      }
+    }
+    return best
   }
 
   function step(dt: number, focus: XZ, night: number, facing?: XZ): void {
     if (!(dt > 0) || !Number.isFinite(dt)) return
     const nFactor = clamp(night, 0, 1)
+    curNight = nFactor
     simTime += dt
 
     const fx = focus[0]
     const fz = focus[1]
+    curFx = fx
+    curFz = fz
     if (facing) {
       const teleport = !Number.isFinite(lastFx) || Math.hypot(fx - lastFx, fz - lastFz) > FOLLOW_TELEPORT_M
       lastFx = fx
@@ -1567,14 +1778,34 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     if (!d || d.spec.kind !== 'attraction') return -1
     leaveQueue()
     playerBoarded = null
-    const slot = d.queueIds.length
-    d.queueIds.push(PLAYER)
+    const q = d.queueIds
+    const slot = playerSlot(d)
     seedLeft[d.index] = 0
     playerDest = d.index
-    placeInQueue(PLAYER, d, slot)
+    if (slot === q.length) {
+      q.push(PLAYER)
+      placeInQueue(PLAYER, d, slot)
+    } else {
+      q.splice(slot, 0, PLAYER)
+      if (d.flow) reslot(d)
+      else for (let k = slot; k < q.length; k++) placeInQueue(q[k], d, k)
+    }
     // 旧流程：玩家入队后最迟 8 s 首发；V1 流程项目不给玩家提速，照常排
     if (!d.flow) d.nextDispatchAt = Math.min(d.nextDispatchAt, simTime + PLAYER_FIRST_DISPATCH_S)
     return slot
+  }
+
+  /**
+   * 玩家入队位：队尾；登记了需求档的项目队伍长过 rounds 批时（V2 迷宫占满 50–80%，小车项目要排好几轮），
+   * 插在第 rounds 批末尾（不拆组），玩家前面至多 rounds × capacity 人，「只等 0–rounds 轮」照旧。
+   */
+  function playerSlot(d: DestState): number {
+    const q = d.queueIds
+    const lim = d.rounds * d.capacity
+    if (!d.tier || q.length <= lim) return q.length
+    let k = lim
+    while (k > 0 && grpOf[q[k]] >= 0 && grpOf[q[k]] === grpOf[q[k - 1]]) k--
+    return k
   }
 
   function playerQueue(): PlayerQueueState | null {
