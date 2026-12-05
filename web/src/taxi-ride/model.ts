@@ -85,6 +85,8 @@ export function createTaxiModel() {
     paint(new T.BoxGeometry(.02,.4,wide*.72).rotateZ(.5).translate(-.1,1.09,wide*.42),0x20343f),
   ])),solid))
   cabin.add(hole,door)
+  // 门把手位置：人拉门、关门时手伸到这里
+  const grip = new T.Object3D(); grip.position.set(.04,.84,wide-.16); door.add(grip)
 
   const map = keep(lettering())
   const ink = keep(new T.MeshStandardMaterial({map,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.42,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}))
@@ -99,6 +101,8 @@ export function createTaxiModel() {
     /** 0 关 → 1 全开 */
     setDoor(value:number){opened = value; door.rotation.y = value*1.12; hole.visible = value>.02},
     get door(){return opened},
+    /** 门把手的世界坐标（随门转） */
+    handle(out:T.Vector3){rig.root.updateMatrixWorld(true); return grip.getWorldPosition(out)},
     /** 夜里小龟自己亮 */
     setNight(night:number){lamp.emissiveIntensity = .5+night*2.2},
     dispose(){rig.dispose(); for(const item of own) item.dispose()},

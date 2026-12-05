@@ -669,6 +669,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     scene,camera,walker:()=>walker,newcomer:newcomer.taxi,
     map:()=>tour?.taxiMap,
     ground:(x,z,hintY=153)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z)??hintY,
+    terrain:(x,z)=>stream.groundAt(x,z),
+    stand:(x,z,hintY)=>walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z)??hintY,
     surfaceAt:(x,z)=>stream.surfaceAt(x,z),
     travel:(x,z,yaw,name,cover)=>walkTo(x,z,yaw,'taxi',name,undefined,undefined,cover),
     blocked:()=>switching||paused||!!host.cinema||heli.active||cityBus.active||xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor(),
