@@ -11,7 +11,8 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, WIN, frontToRoad, glow, place, shade, sign, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { archWindowFlat, roundTower } from '../../kits/european.ts'
-import { registerTour, tourDuration } from '../../kits/ride-parts-europe-mantuoluo.ts'
+import { registerSeat } from '../../life/seats.ts'
+import { pandaSeat } from '../../rides/europe.panda/seat.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
@@ -37,7 +38,7 @@ const KZ0 = -3.6
 const KZ1 = 2.4
 /** 室内地坪 / 顶棚 / 墙顶。 */
 const FLOOR = 0.45
-const CEIL = 4.6
+const CEIL = 5.05
 const TOP = 9.6
 /** 门洞：半宽、起拱高、拱半径。 */
 const GATE_HW = 1.0
@@ -51,9 +52,6 @@ const CLOCK_Z = -0.9
 const BALL = { x: 0, y: 1.75, z: -0.9 } as const
 /** 魔镜 x。 */
 const MIRROR_X = [-0.95, 0, 0.95] as const
-
-/** europe.panda 的 cycleS（spec.ts）。 */
-const PANDA_CYCLE_S = 60
 
 /** 塔身窄窗（朝角度 a 的塔面，a = 0 朝局部 +z）。 */
 function slit(p: Place, x: number, z: number, r: number, a: number, y: number): void {
@@ -260,7 +258,7 @@ export function buildPandaCastle(b: ParkBuild): void {
   // 竹林廊：两侧墙根，避开四座塔伸进厅里的塔脚
   const bamboo = desk ? [-1.5, -0.7, 0.1, 0.9] : [-1.1, 0.6]
   for (const e of [-1, 1]) for (const [i, z] of bamboo.entries()) {
-    const x = e * (KX - 0.65 - (i % 2) * 0.18)
+    const x = e * (KX - 0.55 - (i % 2) * 0.08)
     k.cyl(BAMBOO, 0.07, 0.06, CEIL - FLOOR - 0.15, 4, x, FLOOR, z, 0, 0, 0, true)
     k.ball(0x4f8f3a, 0.34, x - e * 0.15, FLOOR + 2.6 + (i % 3) * 0.35, z, 5, 2, 0.6)
   }
@@ -269,32 +267,5 @@ export function buildPandaCastle(b: ParkBuild): void {
   glow(p, 0, 12.4, CLOCK_Z + 1.9, 0xfff4dc, 1.4)
   shade(p, W + 1, KZ1 - KZ0 + 1.5)
 
-  // ── 第一视角：门前仰望 → 上台阶穿门洞 → 绕水晶球 → 看魔镜 / 竹林 → 原路出门看广场 ──
-  const dur = tourDuration(PANDA_CYCLE_S)
-  const e = (u: number) => (u / 36) * dur
-  // 支路入口（世界）→ 城堡局部
-  const ex = MLD_SITES.blueCastle.x - 1.5 - bc.x
-  const ez = MLD_SITES.blueCastle.z + 6 - bc.z
-  const c = Math.cos(ry)
-  const s = Math.sin(ry)
-  const inX = ex * c - ez * s
-  const inZ = ex * s + ez * c
-  const eye = 1.6
-  const inside = FLOOR + eye
-  registerTour(b, 'europe.panda', p, [
-    { t: e(0), at: [inX, eye, inZ], look: [0, 12, 0] },
-    { t: e(4.5), at: [inX * 0.4, eye, KZ1 + 2.0], look: [0, 6.9, KZ1] },
-    { t: e(8), at: [0, eye + 0.25, KZ1 + 0.7], look: [0, 2.2, KZ0] },
-    { t: e(11), at: [0, inside, KZ1 - 0.9], look: [BALL.x, BALL.y, BALL.z] },
-    { t: e(14.5), at: [1.5, inside, 0.4], look: [BALL.x, BALL.y, BALL.z] },
-    // 斜看魔镜墙（离镜 ≥ 3 m，水晶球入画）
-    { t: e(18), at: [1.6, inside, -0.5], look: [-0.4, FLOOR + 1.6, KZ0] },
-    { t: e(21), at: [0, inside, 0.9], look: [0, FLOOR + 1.7, KZ0] },
-    { t: e(24), at: [-1.6, inside, -0.4], look: [0.4, FLOOR + 1.6, KZ0] },
-    // 回身看对面竹林廊，再朝门洞
-    { t: e(27), at: [-1.3, inside, 0.9], look: [KX - 0.7, 2.6, -0.6] },
-    { t: e(30), at: [-0.2, inside, 1.6], look: [0, 1.9, KZ1 + 6] },
-    { t: e(32.5), at: [0, eye + 0.3, KZ1 + 0.6], look: [inX, 1.8, KZ1 + 9] },
-    { t: e(36), at: [inX, eye, inZ], look: [inX - 1, 1.6, inZ + 12] },
-  ])
+  registerSeat(b, 'europe.panda', pandaSeat(p))
 }
