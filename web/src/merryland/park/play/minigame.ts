@@ -103,6 +103,13 @@ export function rewardFor(rank: number, n: number): number {
 /** 游客昵称池（NPC 补位用，按 id 取，同一游客一局内名字不变）。 */
 export const MLD_NPC_NAMES = ['阿桂', '小漓', '阿秀', '老表', '阿峰', '小榕', '阿梅', '阿山', '阿妹', '小象', '阿伏', '小叠'] as const
 
-export function npcName(id: number): string {
-  return MLD_NPC_NAMES[((id % MLD_NPC_NAMES.length) + MLD_NPC_NAMES.length) % MLD_NPC_NAMES.length]
+/** 按 id 取名；给了 used 就顺延到第一个没被占的名字（池用尽才重名）。 */
+export function npcName(id: number, used?: ReadonlySet<string>): string {
+  const n = MLD_NPC_NAMES.length
+  const at = ((id % n) + n) % n
+  for (let k = 0; k < n; k++) {
+    const name = MLD_NPC_NAMES[(at + k) % n]
+    if (!used?.has(name)) return name
+  }
+  return MLD_NPC_NAMES[at]
 }

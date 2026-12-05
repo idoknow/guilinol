@@ -7,7 +7,7 @@ import { isWater, oneWayBlocks, resolveMove, walkable } from '../../collision.ts
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from './queue-signs.ts'
 import { inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
-import { enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, riderGeoOf, withEnclosureExits } from './enclosure.ts'
+import { enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -293,6 +293,21 @@ test('riderGeoOf：状态机几何首尾 = 队首闸 / 牌坊 / 上座点 / 下�
   assert.deepEqual(g.board.at(-1), e.load)
   assert.deepEqual(g.exitPath[0], e.unload)
   assert.deepEqual(g.exitGate, [eg.x, eg.z])
+})
+
+test('riderGeoOf 交还点：每个项目都走过出口闸 ≥ 1 m、落在园路上、站得住（角色不停在闸身里）', async () => {
+  const { enc, mazes, ed, obs } = await setup()
+  const fails = []
+  for (const e of enc.values()) {
+    const g = riderGeoOf(e, mazes.get(e.id))
+    const eg = e.gates.find(x => x.kind === 'exit')
+    const end = g.exitPath.at(-1)
+    const past = (end[0] - eg.x) * Math.sin(eg.yaw) + (end[1] - eg.z) * Math.cos(eg.yaw)
+    if (past < RELEASE_PAST_GATE_M - 0.02) fails.push(`${e.id} 只过闸 ${past.toFixed(2)} m`)
+    if (ed(end[0], end[1]) > 0) fails.push(`${e.id} 交还点不在园路`)
+    if (!walkable(end[0], end[1], 0.35, obs)) fails.push(`${e.id} 交还点站不住 ${end.map(v => v.toFixed(1))}`)
+  }
+  assert.deepEqual(fails, [])
 })
 
 test('stationBox：运动包络全罩进栏内（惊声尖叫自填包络），包络点从园路走不到', async () => {

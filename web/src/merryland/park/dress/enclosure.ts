@@ -352,7 +352,17 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (last >= 0) {
       crossing = true
       sLoadGate = last
-    } else if (crossing) sLoadGate = aLen
+    } else if (crossing) {
+      // 引道只是贴路缘 / 被立柱挤窄（railClear 不过），之后没再上路面：上客闸落在进站台处，不埋到占地中心
+      sLoadGate = aLen
+      for (let s = sHead + 0.05; s <= aLen; s += 0.05) {
+        const p = at(s).p
+        if (ed(p[0], p[1]) >= LOAD_GATE_ED_M && (inPad(p) || boxes.some(bx => inSite(bx, p[0], p[1], PAD_M)))) {
+          sLoadGate = s
+          break
+        }
+      }
+    }
   }
   let sLoad = Math.min(aLen, sLoadGate + 1.0)
   for (let k = 0; k < 30 && sLoad < aLen; k++) {
@@ -698,11 +708,21 @@ export function enclosureOneWays(e: Enclosure): MldOneWay[] {
     .map(g => ({ a: g.a, b: g.b, fx: Math.sin(g.yaw), fz: Math.cos(g.yaw), label: `flow:${e.id}` }))
 }
 
-/** 乘坐状态机几何（玩家与 NPC 共用）：队列 / 牌坊 / 上客路 / 出口通道 / 出口闸。 */
+/** 交还点至少走过出口闸这么远（沿闸外法线）：角色别停在闸身里。 */
+export const RELEASE_PAST_GATE_M = 1.0
+
+/** 乘坐状态机几何（玩家与 NPC 共用）：队列 / 牌坊 / 上客路 / 出口通道 / 出口闸。出口折线末点不够远就沿闸外法线续一段。 */
 export function riderGeoOf(e: Enclosure, maze: MazePlan): RiderGeo {
   const g = e.gates.find(g => g.kind === 'exit')
-  const end = e.exitPath[e.exitPath.length - 1]
-  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath: e.exitPath, exitGate: g ? [g.x, g.z] : end }
+  const end = e.exitPath[e.exitPath.length - 1]!
+  let exitPath = e.exitPath
+  if (g) {
+    const nx = Math.sin(g.yaw)
+    const nz = Math.cos(g.yaw)
+    const lack = RELEASE_PAST_GATE_M - ((end[0] - g.x) * nx + (end[1] - g.z) * nz)
+    if (lack > 0.01) exitPath = [...exitPath, [end[0] + nx * lack, end[1] + nz * lack]]
+  }
+  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath, exitGate: g ? [g.x, g.z] : end }
 }
 
 /** 把迷宫队列换成围合后的排队折线（队首 = 闸）。 */

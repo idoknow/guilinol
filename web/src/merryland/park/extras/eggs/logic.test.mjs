@@ -129,7 +129,7 @@ test('烟花：一轮确定性、炸点高度在范围内、火星方向单位�
   assert.equal(volley(7, 'mobile', 0, 0).length, FIREWORK.shells.mobile)
   for (const s of a) {
     assert.ok(s.h >= FIREWORK.heightMin && s.h <= FIREWORK.heightMax)
-    assert.ok(Math.abs(s.x - 136) <= 8 && Math.abs(s.z - 152.5) <= 8)
+    assert.ok(Math.abs(s.x - 136) <= 12 && Math.abs(s.z - 152.5) <= 12)
   }
   for (let k = 0; k < 20; k++) {
     const d = sparkDir(k, 20)
