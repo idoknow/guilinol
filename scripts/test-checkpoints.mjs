@@ -206,3 +206,45 @@ test('面板：空态渲染、记录后列出、删除后移除', async () => {
   assert.match(sheet.innerHTML, /还没有存档点/, '空态应给引导文案')
   panel.close()
 })
+
+test('联机面板：「回」按 200 m 距离置灰，个人模式全可点（三轮审核意见 4）', async () => {
+  const doc = installDom()
+  const save = await import('../web/src/game/save.ts')
+  save.setSaveStorageForTest(store())
+  save.loadLocalSave(undefined, 1000, false)
+  save.clearCheckpoints(undefined, 1100)
+  // 逍遥楼 (-255,-91) 与十字街 (-876,-159) 相距约 625 m，正好一近一远。
+  assert.ok(save.recordCheckpoint('xiaoyao', 2000))
+  assert.ok(save.recordCheckpoint('crossing', 2000))
+
+  const {mountCheckpointPanel} = await import('../web/src/play/checkpoint-ui.ts')
+
+  // 个人模式（无 mp）：两点都可回。
+  globalThis.location = {search: ''}
+  const soloPanel = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
+  soloPanel.open()
+  let sheet = doc.body.children[doc.body.children.length - 1]
+  assert.doesNotMatch(sheet.innerHTML, /disabled/, '个人模式不应禁用任何「回」')
+  assert.doesNotMatch(sheet.innerHTML, /超出联机传送距离/)
+  soloPanel.close()
+
+  // 联机（mp=1）+ 站在逍遥楼：逍遥楼在 200 m 内可回，十字街在 625 m 外禁用。
+  globalThis.location = {search: '?mp=1'}
+  const onlinePanel = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
+  onlinePanel.open()
+  sheet = doc.body.children[doc.body.children.length - 1]
+  const html = sheet.innerHTML
+  assert.match(html, /data-go="xiaoyao"/)
+  assert.match(html, /data-go="crossing"[^>]*disabled|disabled[^>]*data-go="crossing"/, '远点的「回」应禁用')
+  assert.match(html, /超出联机传送距离/, '应说明为什么不能回')
+  assert.match(html, /联机只能回 200 m 内的存档点/, '提示应写清距离限制')
+  onlinePanel.close()
+
+  // 回到个人模式，确认不受联机状态残留影响。
+  globalThis.location = {search: ''}
+  const again = mountCheckpointPanel({playerPosition: () => ({x: -255, z: -91})})
+  again.open()
+  sheet = doc.body.children[doc.body.children.length - 1]
+  assert.doesNotMatch(sheet.innerHTML, /超出联机传送距离/)
+  again.close()
+})

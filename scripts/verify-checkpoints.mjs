@@ -1,7 +1,7 @@
 // IDOK-501 存档点系统无头验收（真浏览器跑生产代码，vite preview + dist 世界包）。
-// 覆盖：走近石碑自动记录 → 面板 → 「回」经合法通道 → 复位回存档点 → 重进落坐标 →
-//       删除留墓碑不复活 → 手机档入口。第 3/4/5 步断言的是**落地坐标**，不只是存档字段（评审意见 2）。
-// 运行：node --import tsx --test 不适用；直接 `node scripts/verify-checkpoints.mjs`（先 npm run build）
+// 覆盖：走近石碑自动记录 → 面板 → 「回」经合法通道 → 复位（300 m 内/外）→ 重进落坐标 →
+//       联机面板远近禁用 → 删除留墓碑 → 手机档入口。关键结论都断言**落地坐标**，不是只看存档字段。
+// 运行：node scripts/verify-checkpoints.mjs   （先 npm run build）
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 import {telemetryPreview} from './telemetry-preview.mjs'
@@ -25,6 +25,7 @@ const check = (name, ok, detail = '') => {
 
 const TARGET = {id: 'xiaoyao', x: -255, z: -91}
 const OTHER = {x: -876, z: -159}
+const NEARBY = {x: TARGET.x + 90, z: TARGET.z - 80}
 
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],
@@ -35,12 +36,14 @@ try {
   page.on('pageerror', e => errors.push(String(e)))
   page.on('console', m => {
     if (m.type() !== 'error') return
-    const text = m.text()
-    // vite preview 没有 Pages Functions，`/api/helicopter` 必然 404 —— 环境差异，不是回归（见其它验收脚本）。
-    if (/Failed to load resource.*404/.test(text)) return
-    errors.push('console:' + text)
+    // vite preview 没有 Pages Functions，`/api/helicopter` 必然 404 —— 环境差异，不是回归。
+    if (/Failed to load resource.*404/.test(m.text())) return
+    errors.push('console:' + m.text())
   })
 
+  const waitWalk = async (target, timeout = 240000) => {
+    await target.waitForFunction(() => !!window.viewer?.walk?.active, null, {timeout})
+  }
   const landedNear = async (x, z, timeout = 180000) => {
     await page.waitForFunction(
       ({x, z}) => {
@@ -51,9 +54,9 @@ try {
       {timeout},
     )
   }
-  const goPoint = async (x, z, name) => {
-    // 个人模式下没有 tour 层，直接用 walker.enter 落地（和「前往」「复位」同一条 enter 路径）。
-    await page.evaluate(async ({x, z}) => {
+  // 个人模式没有 tour 层，直接用 walker.enter 落地（和「前往」「复位」同一条 enter 路径）。
+  const goPoint = async (target, x, z) => {
+    await target.evaluate(async ({x, z}) => {
       const walk = window.viewer?.walk
       if (!walk) throw new Error('walker 不可用')
       walk.leave?.()
@@ -61,37 +64,37 @@ try {
       const ok = await walk.enter(x, z, 0, 'verify-goto')
       if (!ok) throw new Error(`enter 失败: ${walk.lastEnterFailure?.() ?? 'unknown'}`)
     }, {x, z})
-    await page.waitForFunction(() => !!window.viewer?.walk?.active, null, {timeout: 180000})
-    await page.waitForTimeout(600)
+    await waitWalk(target)
+    await target.waitForTimeout(800)
   }
-  /** 打开存档面板：先展开工具册页，再点「存档」；两者都用真实事件，失败重试。 */
-  const openPanel = async () => {
-    for (let i = 0; i < 12; i++) {
-      const open = await page.evaluate(() => {
+  /** 打开存档面板：先展开工具册页，再点「存档」；用真实 click 事件并重试。 */
+  const openPanel = async (target = page) => {
+    for (let i = 0; i < 15; i++) {
+      // 先等上一次开关的 260 ms 动画结束，避免 toggle 读到中间态把面板又关掉。
+      await target.waitForTimeout(350)
+      const step = await target.evaluate(() => {
+        const book = document.querySelector('.checkpoint-book')
+        if (book?.classList.contains('show')) return 'already-open'
         const more = document.querySelector('.dock-more')
         if (!more) return 'no-dock'
         if (more.getAttribute('aria-expanded') !== 'true') {
           more.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}))
         }
-        const expanded = more.getAttribute('aria-expanded') === 'true'
+        if (more.getAttribute('aria-expanded') !== 'true') return 'menu-closed'
         const entry = document.querySelector('.dock-checkpoint')
         if (!entry) return 'no-entry'
-        if (!expanded) return 'menu-closed'
         entry.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}))
         return 'clicked'
       })
-      const ok = await page
-        .waitForSelector('.checkpoint-book.show', {timeout: 2500, state: 'attached'})
+      if (step === 'already-open') return
+      const ok = await target
+        .waitForSelector('.checkpoint-book.show', {timeout: 3000, state: 'attached'})
         .then(() => true)
         .catch(() => false)
       if (ok) return
-      if (open === 'no-dock' || open === 'no-entry') {
-        await page.waitForTimeout(500)
-        continue
-      }
-      await page.waitForTimeout(300)
+      if (step === 'no-dock' || step === 'no-entry') await target.waitForTimeout(600)
     }
-    const state = await page.evaluate(() => ({
+    const state = await target.evaluate(() => ({
       hasDock: !!document.querySelector('.dock-checkpoint'),
       menuExpanded: document.querySelector('.dock-more')?.getAttribute('aria-expanded') ?? null,
       bookClass: document.querySelector('.checkpoint-book')?.className ?? null,
@@ -101,9 +104,9 @@ try {
 
   // 1) 个人模式落地 → 走到逍遥楼存档点，自动记录。
   await page.goto(`${BASE}/?verify&play=solo&flow=0`, {waitUntil: 'domcontentloaded', timeout: 180000})
-  await page.waitForFunction(() => window.viewer?.walk?.active, null, {timeout: 240000})
+  await waitWalk(page)
   await page.waitForTimeout(3000)
-  await goPoint(TARGET.x, TARGET.z, '逍遥楼')
+  await goPoint(page, TARGET.x, TARGET.z)
   const recorded = await page.evaluate(async () => {
     for (let i = 0; i < 200; i++) {
       const snap = window.localStorage.getItem('glol.save.v1')
@@ -119,7 +122,6 @@ try {
     recorded ? JSON.stringify({ids: recorded.records.map(r => r.id), active: recorded.activeId}) : '100s 内未出现',
   )
   check('记录点设为活跃', recorded?.activeId === TARGET.id, String(recorded?.activeId))
-  // 存档点世界层挂在 play 层（`viewer.tour`），个人模式下也会挂，等它随首帧加载完再读探针。
   await page.waitForFunction(() => !!window.viewer?.tour?.checkpoints, null, {timeout: 120000}).catch(() => {})
   const probe = await page.evaluate(() => window.viewer?.tour?.checkpoints?.() ?? null)
   check(
@@ -137,16 +139,16 @@ try {
     !!rowText && rowText.includes('逍遥楼') && rowText.includes('重生点'),
     (rowText ?? '').replace(/\s+/g, ' ').slice(0, 60),
   )
-  // 等淡入动画走完（opacity 由 0 → 1）再截图，否则截到的是透明帧。
   await page.waitForFunction(() => {
     const el = document.querySelector('.checkpoint-book')
     return !!el && Number(getComputedStyle(el).opacity) > 0.9
   }, null, {timeout: 15000}).catch(() => {})
   await page.screenshot({path: `${SHOTS}/02-panel.png`, timeout: 8000}).catch(() => {})
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(400)
 
-  // 3) 走远，再点面板「回」→ 断言落回碑旁（评审意见 2：断坐标，不只断存档字段）。
-  await goPoint(OTHER.x, OTHER.z, '十字街')
+  // 3) 走远，再点面板「回」→ 断言落回碑旁。
+  await goPoint(page, OTHER.x, OTHER.z)
   const farPos = await page.evaluate(() => window.viewer.walk.position)
   await openPanel()
   await page.click('.checkpoint-book li button[data-go]')
@@ -158,16 +160,13 @@ try {
     `far=(${Math.round(farPos.x)},${Math.round(farPos.z)}) back=(${Math.round(backPos.x)},${Math.round(backPos.z)})`,
   )
 
-  // 4) 复位：分两种情况验（二轮审核要求「只在 300 m 内回存档点」）。
-  // 4a) 存档点在 300 m 内 → 回存档点。
+  // 4a) 复位：存档点在 300 m 内 → 回存档点。
   await openPanel()
   const useBtn = page.locator(`.checkpoint-book li button[data-use="${TARGET.id}"]`)
   if (await useBtn.count()) await useBtn.first().click()
   await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
-  // 选一个离逍遥楼 <300 m 的点落下去（沿滨江路往东北走 120 m）。
-  const NEARBY = {x: TARGET.x + 90, z: TARGET.z - 80}
-  await goPoint(NEARBY.x, NEARBY.z, '滨江路')
+  await goPoint(page, NEARBY.x, NEARBY.z)
   const distToTarget = await page.evaluate(({x, z}) => {
     const p = window.viewer.walk.position
     return Math.hypot(p.x - x, p.z - z)
@@ -181,8 +180,8 @@ try {
     `距存档点 ${Math.round(distToTarget)} m → at=(${Math.round(unstuckPos.x)},${Math.round(unstuckPos.z)})`,
   )
 
-  // 4b) 存档点在 300 m 外 → 不回存档点，回最近平地（防止落水被甩到几十公里外）。
-  await goPoint(OTHER.x, OTHER.z, '十字街')
+  // 4b) 复位：存档点在 300 m 外 → 不回存档点，落回最近平地。
+  await goPoint(page, OTHER.x, OTHER.z)
   const farFromTarget = await page.evaluate(({x, z}) => {
     const p = window.viewer.walk.position
     return Math.hypot(p.x - x, p.z - z)
@@ -190,19 +189,20 @@ try {
   await page.evaluate(() => document.querySelector('.btn-unstuck').click())
   await page.waitForTimeout(12000)
   const unstuckFar = await page.evaluate(() => window.viewer.walk.position)
+  const farAfter = Math.hypot(unstuckFar.x - TARGET.x, unstuckFar.z - TARGET.z)
   check(
     '复位在 300 m 外不回存档点',
-    Math.hypot(unstuckFar.x - TARGET.x, unstuckFar.z - TARGET.z) > 300,
-    `距存档点 ${Math.round(farFromTarget)} m → at=(${Math.round(unstuckFar.x)},${Math.round(unstuckFar.z)})，距存档点 ${Math.round(Math.hypot(unstuckFar.x - TARGET.x, unstuckFar.z - TARGET.z))} m`,
+    farAfter > 300,
+    `距存档点 ${Math.round(farFromTarget)} m → at=(${Math.round(unstuckFar.x)},${Math.round(unstuckFar.z)})，距存档点 ${Math.round(farAfter)} m`,
   )
 
-  // 5) 重进（清 resume 位，模拟换设备）→ 必须落在存档点，而不是出生门（评审意见 2 的主 bug）。
+  // 5) 重进（清 resume 位，模拟换设备）→ 必须落在存档点，而不是出生门。
   await page.evaluate(() => {
     window.localStorage.removeItem('glol.soloSpot')
     window.sessionStorage.clear()
   })
   await page.reload({waitUntil: 'domcontentloaded'})
-  await page.waitForFunction(() => !!window.viewer?.walk?.active, null, {timeout: 240000})
+  await waitWalk(page)
   await page.waitForTimeout(2500)
   const respawn = await page.evaluate(() => window.viewer.walk.position)
   check(
@@ -212,7 +212,72 @@ try {
   )
   await page.screenshot({path: `${SHOTS}/03-respawn.png`, timeout: 8000}).catch(() => {})
 
-  // 6) 删除留墓碑：删掉后本地存档写入墓碑，与云端旧记录合并也不会复活（评审意见 6）。
+  // 5b) 联机（`mp=1`）面板：远点「回」禁用并说明原因，近点可点。
+  // 不真连服务（vite preview 没有 ws），只看按距离的禁用逻辑；真实联机落地由 sg 跑 verify:mp 覆盖。
+  const online = await browser.newPage({viewport: {width: 1280, height: 720}})
+  online.on('pageerror', e => errors.push('online:' + String(e)))
+  await online.goto(`${BASE}/?verify&play=solo&flow=0&mp=1`, {waitUntil: 'domcontentloaded'})
+  await waitWalk(online)
+  await online.waitForTimeout(1500)
+  // 联机下 landSolo 不走存档点分支，刷新会落在别处；所以落地后 enter 一次，再写存档，不 reload。
+  await online.evaluate(async ({x, z}) => {
+    const walk = window.viewer.walk
+    walk.leave?.()
+    await new Promise(r => setTimeout(r, 80))
+    const ok = await walk.enter(x, z, 0, 'verify-goto')
+    if (!ok) throw new Error('enter 失败: ' + (walk.lastEnterFailure?.() ?? 'unknown'))
+    const save = JSON.parse(window.localStorage.getItem('glol.save.v1') ?? 'null')
+    save.checkpoints = {
+      records: [{id: 'xiaoyao', at: 1000}, {id: 'crossing', at: 2000}],
+      activeId: 'xiaoyao',
+      removed: {},
+    }
+    window.localStorage.setItem('glol.save.v1', JSON.stringify(save))
+    // 内存里的 save 快照也要跟上：面板读的是 getActiveSaveSnapshot()，不是 localStorage。
+    // 最省事的做法是让页面自己重新加载存档，直接用公开的 store 接口不方便，故返回标记由调用处 reload。
+  }, {x: TARGET.x, z: TARGET.z})
+  // 重新加载一次，让内存快照读到刚写进去的两条记录（联机下 landSolo 不走存档点分支，
+  // 会落在别处，所以 reload 后要再 enter 一次）。
+  await online.reload({waitUntil: 'domcontentloaded'})
+  await waitWalk(online)
+  await online.evaluate(async ({x, z}) => {
+    const walk = window.viewer.walk
+    walk.leave?.()
+    await new Promise(r => setTimeout(r, 80))
+    await walk.enter(x, z, 0, 'verify-goto')
+  }, {x: TARGET.x, z: TARGET.z})
+  await waitWalk(online)
+  await online.waitForTimeout(1200)
+  const onlinePos = await online.evaluate(() => {
+    const p = window.viewer.walk.position
+    return {x: Math.round(p.x), z: Math.round(p.z)}
+  })
+  check(
+    '联机档已站到逍遥楼旁',
+    Math.hypot(onlinePos.x - TARGET.x, onlinePos.z - TARGET.z) < 30,
+    JSON.stringify(onlinePos),
+  )
+  await openPanel(online)
+  const mpState = await online.evaluate(() => {
+    const near = document.querySelector('.checkpoint-book li [data-go="xiaoyao"]')
+    const far = document.querySelector('.checkpoint-book li [data-go="crossing"]')
+    return {
+      nearDisabled: !!near?.disabled,
+      farDisabled: !!far?.disabled,
+      hint: document.querySelector('.checkpoint-book .checkpoints-hint')?.textContent ?? '',
+      rows: [...document.querySelectorAll('.checkpoint-book li')].map(li => li.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)),
+    }
+  })
+  check(
+    '联机面板：近点「回」可用、远点「回」禁用',
+    mpState.nearDisabled === false && mpState.farDisabled === true,
+    JSON.stringify(mpState),
+  )
+  check('联机面板：禁用原因写清 200 m 限制', /200 m/.test(mpState.hint), mpState.hint.slice(0, 60))
+  await online.screenshot({path: `${SHOTS}/05-mp-panel.png`, timeout: 8000}).catch(() => {})
+  await online.close()
+
+  // 6) 删除留墓碑：删掉后本地存档写入墓碑，与云端旧记录合并也不会复活。
   await openPanel()
   await page.click('.checkpoint-book li button[data-del]')
   await page.waitForTimeout(700)
@@ -233,19 +298,13 @@ try {
   await phone.evaluate(() => window.sessionStorage.setItem('glol.portraitOk', '1'))
   await phone.reload({waitUntil: 'domcontentloaded'})
   await phone
-    .waitForFunction(() => !document.querySelector('.rotate-gate') && !document.querySelector('.ld-veil.busy'), null, {timeout: 240000})
+    .waitForFunction(() => !document.querySelector('.rotate-gate') && !document.querySelector('.ld-veil.busy'), null, {timeout: 300000})
     .catch(() => {})
-  // 手机档的 dock 要等 play 层挂载完才有；等待时把加载帘也一起等掉。
-  await phone.waitForFunction(() => !!document.querySelector('.dock-more') && !document.querySelector('.ld-veil.busy'), null, {timeout: 180000})
-  for (let i = 0; i < 6 && (await phone.getAttribute('.dock-more', 'aria-expanded')) !== 'true'; i++) {
-    await phone.waitForFunction(() => !document.querySelector('.ld-veil.busy'), null, {timeout: 60000}).catch(() => {})
-    await phone.evaluate(() => document.querySelector('.dock-more').click())
-    await phone.waitForTimeout(600)
-  }
+  // 手机档的 dock 要等 play 层挂载完才有；同时开过多个页面时 SwiftShader 更慢，给足时间。
+  await phone.waitForFunction(() => !!document.querySelector('.dock-more'), null, {timeout: 300000})
   const hasEntry = await phone.evaluate(() => !!document.querySelector('.dock-checkpoint'))
   check('手机档工具册页有「存档」入口', hasEntry)
-  await phone.evaluate(() => document.querySelector('.dock-checkpoint').click())
-  await phone.waitForSelector('.checkpoint-book.show', {timeout: 15000, state: 'attached'})
+  await openPanel(phone)
   await phone.waitForTimeout(400)
   await phone.screenshot({path: `${SHOTS}/04-phone-panel.png`, timeout: 8000}).catch(() => {})
   check('手机档存档面板可打开', true)

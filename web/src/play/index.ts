@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {mpJoining,soloOffline} from '../ui/mp-pref'
+import {mpJoining,mpOnline,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -256,7 +256,12 @@ export function play(host:Host) {
   }
   buttons.append(aboutEntry)
   // IDOK-501 存档点：工具册页「存档」入口 + 世界层立碑 + 走近自动记录。
-  const checkpointPanel = mountCheckpointPanel()
+  const checkpointPanel = mountCheckpointPanel({
+    playerPosition: () => {
+      const w = host.walker()
+      return w?.active ? {x: w.position.x, z: w.position.z} : null
+    },
+  })
   const cpEntry = button('存档', '存档点：记录位置并随时回来', 'dock-checkpoint')
   cpEntry.setAttribute('aria-keyshortcuts', 'K')
   buttons.append(cpEntry)
@@ -292,12 +297,19 @@ export function play(host:Host) {
     void (async () => {
       closeAll()
       const yaw = def.yaw ?? (host.walker()?.active ? host.walker()!.yaw : 0)
+      const wasOnline = mpOnline()
       const ok = await host.walkTo(def.x, def.z, yaw, `checkpoint:${def.id}`, def.name)
-      window.dispatchEvent(
-        new CustomEvent('walk:toast', {
-          detail: {text: ok ? `已回到存档点「${def.name}」` : '存档点附近还在加载，稍后再试', ms: 3000},
-        }),
-      )
+      // 失败时不要统一盖一条「附近还在加载」：联机失败的原因（如「此位置不支持联机传送」）
+      // 已经由 rejectTravel 弹过了，再叠一条会把真正原因冲掉（三轮审核意见）。
+      if (ok) {
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: `已回到存档点「${def.name}」`, ms: 3000}}),
+        )
+      } else if (!wasOnline) {
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: '存档点附近还在加载，稍后再试', ms: 3000}}),
+        )
+      }
     })()
   })
   addEventListener('keydown', event => {

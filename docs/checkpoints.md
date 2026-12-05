@@ -13,7 +13,15 @@
 - **复位**：卡住/落水时按 `R` 或点左上「复位」。城内优先回活跃存档点，回报「已回到存档点「X」」；回不去才退回原来的就近平地。坐在载具上仍保留原来的二次确认（会把车留在原地）。
 - **重进**：没有「上次位置」可恢复时（换设备、清缓存、首次进入该模式），落到活跃存档点；再失败依次退广场、出生门。
 
-联机模式下「回」走 `walkTo → enterLanding → mp-travel` 的 `travel` 协议，由**服务端**裁决落点（`travel-sites` 白名单 + precheck），客户端不直接写坐标；白名单外的远端点在联机中会被拒绝并提示，这是有意的反外挂边界。
+联机模式下「回」走 `walkTo → enterLanding → mp-travel` 的 `travel` 协议，由**服务端**裁决落点（`travel-sites` 白名单 + precheck），客户端不直接写坐标。
+
+**联机的实际边界**：`net.ts` 对 200 m 以外的目标，只有命中 `travel-sites` 白名单才放行，否则当场 `rejectTravel('site')`。存档点用的 reason 是 `checkpoint:<id>`，而 `checkpoint` 这个组不在白名单里，坐标也对不上白名单里的点（差几十米），所以**联机中 200 m 以外的存档点「回」不了**。这是有意的反外挂边界，本 PR 不放宽：
+
+- 面板会按距离把远端点的「回」**置灰**，并写明「联机只能回 200 m 内的存档点，个人模式可随时回」；
+- 200 m 以内照常可以回；
+- 失败时不再叠加「附近还在加载」的提示，让 `rejectTravel` 给出的原因留在屏幕上。
+
+要把存档点加进 ops 的 `private/rt/travel-sites.json` 从而实现联机远距离回点，属于反外挂边界的产品决定，不在本 PR 范围内。
 
 ## 设计与接口
 
@@ -69,7 +77,7 @@ interface CheckpointsSaveBlock {
   `web/src/game/`，而不是 `lib/`。
 - **坐标必须可站**：新增点先跑 `node scripts/check-checkpoint-spawn.mjs`，要求全部 PASS（落地偏移 < 3 m）。
 - **上限 16 条**：超出按时间淘汰最旧，避免云存档膨胀。
-- **联机远点受限**：`travel-sites` 白名单外的点，联机中「回」会被服务端拒绝；这是反外挂边界，不放宽。
+- **联机远点受限**：联机中只有 200 m 内的存档点能「回」，超出会被 `net.ts` 当场拒绝（`checkpoint:` 组不在 `travel-sites` 白名单里）。面板会把远端点的「回」置灰并说清原因；不放宽白名单。
 - **不做**：不在存档点做商店/任务/奖励；不新增独立存档文件（复用 `glol.save.v1`）。
 - 碑牌与面板的视觉（图标、手机布局、远看是否穿墙）归设计侧统一调整。
 
@@ -77,13 +85,15 @@ interface CheckpointsSaveBlock {
 
 ```sh
 npm run test:checkpoints            # 单测：目录单一数据源、墓碑不复活、消毒、save 接线、面板
-node scripts/check-checkpoint-spawn.mjs   # 真浏览器逐个落地，要求 55/55 PASS、偏移 < 3 m
+node scripts/check-checkpoint-spawn.mjs   # 真浏览器逐个落地；只验当前世界包覆盖到的点，范围外的会 SKIP 并提示"部分验证"
 node scripts/verify-checkpoints.mjs       # 端到端：自动记录、面板、「回」、复位、重进、删除、手机档
 ```
 
 通过标准：
 
 - 单测全绿（含「删除后与云端合并不复活」）；
-- `check-checkpoint-spawn` 输出 `55/55 个存档点可落地`、`RESULT ok`；
+- `check-checkpoint-spawn` 对被覆盖到的点全部 PASS（`RESULT ok`）。**注意**：开发世界包（`npm run world:dev`）只有市中心，
+  全城 55 点里只有十来个在范围内，其余会 SKIP 并输出「部分验证」；全城可落地性必须在完整世界包环境里复跑这条命令才算数。
+  另外这条检查只能证明「能落地」，不能证明「位置合理」——坐标本身就是用 `walker.enter()` 反推校准的。
 - `verify-checkpoints` 输出 `RESULT ok`，且「重进落在活跃存档点」「复位回到活跃存档点」两项断言的是**落地坐标**（25 m 内），不只是存档字段；
 - 0 pageerror。
