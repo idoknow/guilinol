@@ -120,10 +120,10 @@ export const RELIEF_STAIRS: readonly ReliefStair[] = [
   { id: 'dream-grand', land: 'dream', a: [218, -28.4], b: [218, -36.6], half: 3, bottom: 0, top: 3.2 },
   // 城堡台：台地面 → 城堡前庭（偏西让开城堡排队迷宫）
   { id: 'dream-castle', land: 'dream', a: [220, -54.9], b: [220, -58.5], half: 3, bottom: 3.2, top: 4.4 },
-  // 欧洲山城台东缘 → 台下平地（往北 20 m 即卡丁车场）
-  { id: 'europe-stair', land: 'europe', a: [-25.6, 32], b: [-32, 32], half: 3.5, bottom: 0, top: 3.2 },
-  // 欧洲山城台没有园路穿过：南缘补一条 1:12 无障碍直坡道（台阶旁的坡道）
-  { id: 'europe-ramp', kind: 'ramp', land: 'europe', a: [-38, 82.6], b: [-38, 44], half: 1.8, bottom: 0, top: 3.2 },
+  // 欧洲山城台东缘 → 台下平地（往北 20 m 即卡丁车场）。半宽 4.2：z 28 / 32 / 36 三排网格点都在台阶上，整跑等宽（3.5 时只采到 z 32 一排，成楔形）
+  { id: 'europe-stair', land: 'europe', a: [-25.6, 32], b: [-32, 32], half: 4.2, bottom: 0, top: 3.2 },
+  // 欧洲山城台没有园路穿过：南缘补一条 1:12 无障碍直坡道（台阶旁的坡道）。半宽 2.2：x −40 / −36 两列网格点在坡面上（< 2 m 时 4 m 网格采不到，坡道整条消失、台边剩 3.3 m 陡坎）
+  { id: 'europe-ramp', kind: 'ramp', land: 'europe', a: [-38, 82.6], b: [-38, 44], half: 2.2, bottom: 0, top: 3.2 },
 ]
 
 export const RELIEF_CONES: readonly ReliefCone[] = [
@@ -290,13 +290,13 @@ export function reliefHeight(x: number, z: number): number {
   return h > 0 ? h : 0
 }
 
-/** 地面着色掩码：0 普通地表 / 1 挡土墙 · 台阶带 / 2 火山岩台层带。 */
-export function reliefMark(x: number, z: number): 0 | 1 | 2 {
+/** 地面着色掩码：0 普通地表 / 1 挡土墙 · 坡道带 / 2 火山岩台层带 / 3 台阶（有无铺装都画踏步）。 */
+export function reliefMark(x: number, z: number): 0 | 1 | 2 | 3 {
   for (const c of RELIEF_CONES) {
     const d = Math.hypot(x - c.x, z - c.z)
     if (d < c.tiers[0][0] + c.run + 0.5) return 2
   }
-  for (const s of RELIEF_STAIRS) if (stairHeight(s, x, z) > -Infinity) return 1
+  for (const s of RELIEF_STAIRS) if (stairHeight(s, x, z) > -Infinity) return s.kind === 'ramp' ? 1 : 3
   for (const b of boxes()) {
     if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue
     const d = distToRing(b.pad.ring, x, z, b.reach)

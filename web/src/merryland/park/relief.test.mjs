@@ -134,8 +134,34 @@ test('台阶 1:2 ~ 1:3.5、直坡道 ≤ 1:12：底 / 顶接上两侧台面', ()
     else assert.ok(ratio >= 1.95 && ratio <= 3.5, `${s.id} 1:${ratio.toFixed(2)}`)
     assert.ok(Math.abs(reliefHeight(...s.b) - s.top) < 0.05, `${s.id} 顶 ${reliefHeight(...s.b)}`)
     assert.ok(reliefHeight(...s.a) - s.bottom < 0.3, `${s.id} 底 ${reliefHeight(...s.a)}`)
-    assert.equal(reliefMark((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), 1)
+    assert.equal(reliefMark((s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2), s.kind === 'ramp' ? 1 : 3)
   }
+})
+
+test('台阶 / 坡道在 4 m 地形网格上采得到：中线与两侧地面坡度不超设计坡度（不断成陡坎、不成楔形）', async () => {
+  const { groundSlope } = await import('./terrain.ts')
+  const bad = []
+  for (const s of RELIEF_STAIRS) {
+    const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1])
+    const ux = (s.b[0] - s.a[0]) / len
+    const uz = (s.b[1] - s.a[1]) / len
+    // 坡道 ≤ 1:12；台阶按设计坡度（网格两段插值，首段最陡）放 1.25 倍；另加自然起伏 0.05
+    const lim = s.kind === 'ramp' ? 1 / RAMP_RUN + 0.05 : ((s.top - s.bottom) / len) * 1.25 + 0.05
+    for (let t = 0.02; t <= 0.98; t += 0.02) {
+      // 两侧各收 1.5 m：4 m 网格下台阶 / 坡道两缘本来就和挡墙带插值（梦幻大台阶半宽 3，实际等宽段 4 m）
+      const side = Math.max(0, s.half - 1.5)
+      for (const lat of [0, -side, side]) {
+        const x = s.a[0] + ux * len * t - uz * lat
+        const z = s.a[1] + uz * len * t + ux * lat
+        const g = groundSlope(x, z)
+        if (g > lim) {
+          bad.push(`${s.id} t=${t.toFixed(2)} lat=${lat.toFixed(1)} 坡度 ${g.toFixed(2)} > ${lim.toFixed(2)}`)
+          break
+        }
+      }
+    }
+  }
+  assert.deepEqual(bad, [])
 })
 
 test('火山坡：台层逐级升高、火山口下凹、着色掩码为岩带', () => {

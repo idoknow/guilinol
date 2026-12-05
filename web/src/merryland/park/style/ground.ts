@@ -422,17 +422,18 @@ vec3 mldRelief( int mark, vec3 col, vec3 w, float paved, float fwm ) {
   tg = dot( tg, tg ) > 1e-6 ? normalize( tg ) : vec2( 1.0, 0.0 );
   float u = dot( w.xz, tg );
   float near = 1.0 - smoothstep( 0.25, 0.9, fwm );
-  if ( paved > 0.5 && mark == 1 ) {
-    // 台阶：0.15 m 一级，踏面亮、踢面暗，口沿一道亮线
+  if ( mark == 3 || ( paved > 0.5 && mark == 1 ) ) {
+    // 台阶：0.15 m 一级，踏面亮、踢面暗，口沿一道亮线；没铺装的台阶（欧洲台东阶）踏面用石色
+    vec3 base = paved > 0.5 ? col : mix( MLD_WALL_A, MLD_WALL_B, 0.5 );
     float ty = w.y / 0.15;
     float fy = fract( ty );
     float aa = min( fwidth( ty ), 0.5 );
     float k = smoothstep( 0.1, 0.2, grade );
     float riser = smoothstep( 0.55 - aa, 0.55 + aa, fy );
     float nose = 1.0 - smoothstep( 0.0, 0.08 + aa, fy );
-    vec3 st = mix( col * 1.06, col * 0.72, riser );
-    st = mix( st, col * 1.22, nose * 0.8 );
-    return mix( col, mix( col * 0.9, st, near ), k );
+    vec3 st = mix( base * 1.06, base * 0.72, riser );
+    st = mix( st, base * 1.22, nose * 0.8 );
+    return mix( col, mix( base * 0.9, st, near ), k );
   }
   float wall = smoothstep( 0.28, 0.42, grade );
   bool lava = mark == 2;
