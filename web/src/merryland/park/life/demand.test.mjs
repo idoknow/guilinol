@@ -8,7 +8,7 @@ import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes, withMazeQueues } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf, withEnclosureQueues } from '../dress/enclosure.ts'
 import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
-import { DEMAND_BAND, FAR_SCALE, HOLD_LOW_S, HOLD_S, LOCAL, demandGain, demandTierOf, localScale, npcBatch, queueBand } from './demand.ts'
+import { DEMAND_BAND, ENROUTE_NEAR_M, FAR_SCALE, HOLD_LOW_S, HOLD_S, LOCAL, SETPOINT, demandGain, demandTierOf, fillNeed, localScale, npcBatch, queueBand } from './demand.ts'
 import { createCrowdSim, FOLLOW } from './sim.ts'
 
 test('分档：老板点名的热门项目归 hot；观演 / 步行游览 / 售票处归 small；园区每个带队项目都登记了', async () => {
@@ -112,9 +112,9 @@ const slotsOf = d => {
   return Math.floor(len / 0.7 + 1e-6)
 }
 
-/** 站在 stand 看 look，跑 simS 秒，返回 → 玩家 130 m 内各项目平均排队人数、全程最大值。 */
-function steady({ paths, dests }, tier, night, stand, look, simS) {
-  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]] })
+/** 站在 stand 看 look，跑 simS 秒（seed 缺省 = sim 默认种子），返回 → 玩家 130 m 内各项目平均排队人数、全程最大值。 */
+function steady({ paths, dests }, tier, night, stand, look, simS, seed) {
+  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]], ...(seed === undefined ? {} : { seed }) })
   const dx = look[0] - stand[0]
   const dz = look[1] - stand[1]
   const L = Math.hypot(dx, dz)
@@ -150,10 +150,13 @@ const CAMS = [
 ]
 const BAND = { day: { hot: [0.5, 0.8], normal: [0.3, 0.5], small: [2, 4] }, night: { hot: [0.3, 0.5], normal: [0.15, 0.3], small: [1, 2] } }
 
-function check(park, tier, night) {
+/** 验带宽的距离与队位门槛：fullM + 10 m 内、队位 ≥ 8（全园覆盖测试同口径）。 */
+const checked = (d, stand, tier) => Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1]) <= LOCAL[tier].fullM + 10 && slotsOf(d) >= 8
+
+function check(park, tier, night, cams = CAMS) {
   const bad = []
   const seen = { hot: [], normal: [], small: [] }
-  for (const [name, stand, look] of CAMS) {
+  for (const [name, stand, look] of cams) {
     const { near, acc, pile } = steady(park, tier, night, stand, look, 600)
     if (pile > 0) bad.push(`机位「${name}」：迷宫口有人堆着看（${pile} 人·帧）`)
     for (const d of near) {
@@ -163,7 +166,7 @@ function check(park, tier, night) {
       const mean = a.sum / a.n
       if (a.max > slots) bad.push(`机位「${name}」旁 ${d.id}：最多 ${a.max} 人 > 队位 ${slots}（硬塞）`)
       const dist = Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1])
-      if (dist > LOCAL[tier].fullM + 10 || slots < 8) continue
+      if (!checked(d, stand, tier)) continue
       // 下沿按离玩家远近折算（demand.localScale：fullM 外开始降），上沿不折
       const [lo0, hi] = BAND[night > 0.5 ? 'night' : 'day'][t]
       const lo = lo0 * localScale(dist, tier)
@@ -287,4 +290,102 @@ test('小车项目队长过 rounds 批：玩家入队插在第 rounds 批末尾�
     }
   }
   assert.ok(boarded, '一直没轮到玩家')
+})
+
+test('补队缺口 fillNeed：补到设定点（往上取整），且不超上沿（往下取整）', () => {
+  const n = queueBand('small', 13, 1)
+  assert.equal(fillNeed(0, n), 2, '夜里小项目空队：补到设定点 2 人（只补到下沿 1 人，一放就空）')
+  assert.equal(fillNeed(1, n), 1)
+  assert.equal(fillNeed(2, n), 0)
+  assert.equal(fillNeed(5, n), 0, '超上沿不派')
+  assert.equal(fillNeed(0, { lo: 0.9, hi: 1.8 }), 1, '远处折算后上沿不到整人：按上沿截，不往外溢')
+  assert.equal(fillNeed(1, { lo: 0.9, hi: 1.8 }), 0)
+  const b = queueBand('hot', 48, 0)
+  assert.equal(fillNeed(0, b), Math.ceil(b.lo + SETPOINT * (b.hi - b.lo)))
+  for (let q = 0; q <= b.hi; q++) assert.ok(q + fillNeed(q, b) <= b.hi + 1e-9, `已有 ${q} 人：补完超上沿`)
+  assert.equal(fillNeed(45, b), 0, '超上沿不派')
+})
+
+// 种子 66 夜里站在 D 式漂移看卡丁车：熊猫城堡（small，夜里 1–2 人）旧口径把 210 / 370 m 外走来的两人算成已补上，队空 4 分钟（平均 0.4 人）。
+const DRIFT = [[2.6, -11.1], [11, -12.5]]
+const probes = new Map()
+/**
+ * 跑 600 s（前 300 s 预热），每 2 s 采样玩家 fullM + 10 m 内带需求档的项目：平均队长，
+ * 以及「远客占位」最长持续秒数 = 已排 + 近处在途（园路 ≤ ENROUTE_NEAR_M）< 下沿、但算上远处在途就 ≥ 下沿 − 1（旧口径缺口 < 1，不补）。
+ */
+function probe(park, tier, night, seed, [stand, look]) {
+  const key = `${tier}/${night}/${seed}/${stand}`
+  if (probes.has(key)) return probes.get(key)
+  const { paths, dests } = park
+  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]], seed })
+  const L = Math.hypot(look[0] - stand[0], look[1] - stand[1])
+  const facing = [(look[0] - stand[0]) / L, (look[1] - stand[1]) / L]
+  const near = dests.filter(d => d.kind === 'attraction' && demandTierOf(d.id) && checked(d, stand, tier))
+  const st = new Map(near.map(d => {
+    const b = queueBand(demandTierOf(d.id), slotsOf(d), night, undefined, localScale(Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1]), tier))
+    return [d.id, { lo: b.lo, sum: 0, n: 0, run: 0, maxRunS: 0 }]
+  }))
+  const DT = 0.2
+  for (let k = 0; k < 3000; k++) {
+    sim.step(DT, stand, night, facing)
+    if (k < 1500 || k % 10 !== 9) continue
+    const en = new Map(near.map(d => [d.id, { nearN: 0, all: 0 }]))
+    for (const g of sim.agents) {
+      const e = g.activity === 'walk' && en.get(g.target)
+      if (!e) continue
+      const d = near.find(x => x.id === g.target)
+      const r = paths.route([g.x, g.z], d.at)
+      e.all++
+      if ((r ? r.lengthM : Math.hypot(g.x - d.at[0], g.z - d.at[1])) <= ENROUTE_NEAR_M) e.nearN++
+    }
+    for (const d of near) {
+      const s = st.get(d.id)
+      const q = sim.queueLength(d.id)
+      const e = en.get(d.id)
+      s.sum += q
+      s.n++
+      s.run = q + e.nearN < s.lo - 1e-9 && s.lo - q - e.all < 1 ? s.run + 2 : 0
+      s.maxRunS = Math.max(s.maxRunS, s.run)
+    }
+  }
+  const out = new Map([...st].map(([id, s]) => [id, { mean: s.sum / s.n, maxFarRunS: s.maxRunS }]))
+  probes.set(key, out)
+  return out
+}
+
+test('种子 66（另加 77）夜里：欧洲熊猫城堡稳态 ≥ 1 人（远客不占位后近处有人补）', async () => {
+  const park = await parkDests()
+  for (const seed of [66, 77]) {
+    const panda = probe(park, 'desktop', 1, seed, DRIFT).get('europe.panda')
+    assert.ok(panda, '熊猫城堡不在 D 式漂移机位验收范围内')
+    assert.ok(panda.mean >= 1, `种子 ${seed}：熊猫城堡夜里平均 ${panda.mean.toFixed(2)} 人 < 1`)
+  }
+})
+
+test('远客不占缺口：种子 66 夜里，近处缺人、远处有人在路上时，补队不等远客（这种时段 ≤ 10 s）', async () => {
+  const park = await parkDests()
+  const bad = []
+  for (const [id, o] of probe(park, 'desktop', 1, 66, DRIFT)) if (o.maxFarRunS > 10) bad.push(`${id}：远客占位 ${o.maxFarRunS} s`)
+  assert.deepEqual(bad, [])
+})
+
+// 全园：原 4 个机位 + 下面 6 个，桌面 fullM + 10 m 内覆盖园区每个带队、队位 ≥ 8 的项目（蹦极 4 个队位，比例没意义，不验）。
+const ALL_CAMS = [
+  ['正门售票', [125, 254], [109, 254]],
+  ['旋转木马', [169, 119], [177.5, 112]],
+  ['神马', [146, 200], [136, 194.5]],
+  ['梦幻城堡', [225, -40], [229, -61.5]],
+  ['海盗船', [85, -35], [83.5, -24]],
+  ['曼陀罗', [-100, -140], [-80, -158.5]],
+]
+
+test('全园项目白天 / 夜里（桌面）：稳态队长都在带宽内', async t => {
+  const park = await parkDests()
+  const missed = park.dests.filter(d => d.kind === 'attraction' && demandTierOf(d.id) && slotsOf(d) >= 8 && ![...CAMS, ...ALL_CAMS].some(([, stand]) => checked(d, stand, 'desktop')))
+  assert.deepEqual(missed.map(d => d.id), [], '机位没覆盖到的项目')
+  for (const night of [0, 1]) {
+    const { bad, seen } = check(park, 'desktop', night, ALL_CAMS)
+    t.diagnostic(`${night ? '夜' : '日'} ${JSON.stringify(seen)}`)
+    assert.deepEqual(bad, [], JSON.stringify(seen))
+  }
 })
