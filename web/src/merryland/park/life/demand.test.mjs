@@ -54,7 +54,11 @@ test('远近：玩家附近全额，画不到的远处队降到 FAR_SCALE；增�
   assert.equal(npcBatch(0, 24, b), 0)
   assert.equal(npcBatch(3, 24, b), 1, '队短：每班只走 1 人（整组），队伍往目标长')
   assert.equal(npcBatch(3, 24, b, HOLD_S - 1), 0, '队短于下沿且刚放过：这班攒人')
-  assert.equal(npcBatch(30, 24, b, 0), 1, '到下沿以上照常放，不攒')
+  assert.equal(npcBatch(Math.ceil(b.lo), 24, b, 0), 0, '到下沿、没到设定点：刚放过也攒（不把队放回下沿以下）')
+  assert.equal(npcBatch(30, 24, b, 0), 1, '过设定点照常放，不攒')
+  const s = queueBand('small', 13, 0)
+  assert.equal(npcBatch(2, 16, s, 30), 0, '小项目 2 人（下沿）：攒着，不一班放空')
+  assert.ok(npcBatch(4, 16, s, 30) >= 1 && 4 - npcBatch(4, 16, s, 30) >= s.lo, '超设定点只放多出的，队留在下沿以上')
   assert.ok(npcBatch(48, 24, b) <= 24, '不超车容量')
   assert.ok(npcBatch(40, 24, b) >= 40 - b.hi, '超上沿：多放，队伍回到区间')
 })
@@ -147,13 +151,13 @@ function check(park, tier, night) {
   const seen = { hot: [], normal: [], small: [] }
   for (const [name, stand, look] of CAMS) {
     const { near, acc, pile } = steady(park, tier, night, stand, look, 600)
-    if (pile > 0) bad.push(`${name}：迷宫口有人堆着看（${pile} 人·帧）`)
+    if (pile > 0) bad.push(`机位「${name}」：迷宫口有人堆着看（${pile} 人·帧）`)
     for (const d of near) {
       const t = demandTierOf(d.id)
       const slots = slotsOf(d)
       const a = acc.get(d.id)
       const mean = a.sum / a.n
-      if (a.max > slots) bad.push(`${name} ${d.id}：最多 ${a.max} 人 > 队位 ${slots}（硬塞）`)
+      if (a.max > slots) bad.push(`机位「${name}」旁 ${d.id}：最多 ${a.max} 人 > 队位 ${slots}（硬塞）`)
       const dist = Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1])
       if (dist > LOCAL[tier].fullM + 10 || slots < 8) continue
       // 下沿按离玩家远近折算（demand.localScale：fullM 外开始降），上沿不折
@@ -162,7 +166,7 @@ function check(park, tier, night) {
       const v = t === 'small' ? mean : mean / slots
       seen[t].push(`${d.id} ${t === 'small' ? v.toFixed(1) + ' 人' : (v * 100).toFixed(0) + '%'}`)
       const ok = t === 'small' ? v >= lo - 0.6 && v <= hi + 1 : v >= lo - 0.08 && v <= hi + 0.05
-      if (!ok) bad.push(`${name} ${d.id}（${t}）${t === 'small' ? v.toFixed(1) + ' 人' : (v * 100).toFixed(0) + '%'}，目标 ${t === 'small' ? `${lo}–${hi} 人` : `${lo * 100}–${hi * 100}%`}`)
+      if (!ok) bad.push(`机位「${name}」旁 ${d.id}（${t}）${t === 'small' ? v.toFixed(1) + ' 人' : (v * 100).toFixed(0) + '%'}，目标 ${t === 'small' ? `${lo}–${hi} 人` : `${lo * 100}–${hi * 100}%`}`)
     }
   }
   return { bad, seen }
