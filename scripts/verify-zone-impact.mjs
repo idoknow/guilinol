@@ -32,14 +32,18 @@ try {
       await page.waitForFunction(label=>document.querySelector('.vehicle-action:not([hidden])')?.textContent===label,label)
       await page.keyboard.press('f')
       await page.waitForFunction(kind=>window.viewer.walk.vehicle===kind,kind)
-      const result = await page.evaluate(({kind,start})=>{
+      const result = await page.evaluate(async({kind,start})=>{
         const {walk,game}=window.viewer
         if (kind!=='car') {walk.ebike.setPark(false,true);walk.ebike.setKickstand(false,true)}
         const from=walk.position.clone()
         window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW'}))
         let contacts=0, entered=null
         try {
+          // A frozen 'streaming' walker is waiting for the next tile's collision; let the page load it instead of
+          // spending the drive budget on a halted bike (IDOK-975).
+          const loadDeadline=performance.now()+60000
           for(let frame=0;frame<600;frame++) {
+            while(walk.obstacle==='streaming'&&performance.now()<loadDeadline){walk.tick(1/60);await new Promise(resolve=>setTimeout(resolve,50))}
             walk.tick(1/60)
             const position=walk.position, zone=game.getState().zone
             if(walk.obstacle==='restricted') contacts++
