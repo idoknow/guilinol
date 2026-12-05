@@ -3,6 +3,7 @@ import type { SeatFn } from '../../life/seats.ts'
 import { rideDuration } from '../../play/ride-flow.ts'
 import { SURF_CYCLE, SURF_SEAT_EYE } from '../../lands/pacific/boats.ts'
 import flow from './flow.ts'
+import { aimAt, planAim, type AimTable } from './aim.ts'
 
 type PoseFn = (phase: number, boat: number, out: THREE.Matrix4) => void
 
@@ -16,10 +17,14 @@ export const surfHelm: { on: boolean; lat: number; roll: number } = { on: false,
 /**
  * V2 拾珠机位：插件在玩家本班乘坐段把 w 从 0 缓到 1（landed 起缓回 0），只作用于玩家那个座位（slot）。
  * w > 0 时座位眼位从前排座上抬到船头上方（SURF_HELM_CAM，船局部），俯 12° 看前方水道：水平朝向取船往后
- * ahead 几个时刻所在点的平均方向（≈ 航线前方 4–16 m），S 弯、回港急弯里也对着水道和珠子，不对着岸。
+ * ahead 几个时刻所在点的平均方向（≈ 航线前方 4–16 m）；落水左钩弯、回港急弯和进港再按 aim.ts 修正表转向水面
+ * （偏航角速度 ≤ 90°/s），其余地方修正为 0。
  * w = 0（默认）时座位函数与 V1 逐位一致。
  */
 export const surfCam: { w: number; slot: number } = { w: 0, slot: -1 }
+
+/** 视线修正开关（默认开；`?verify` 探针 `__mldSurf.aim(false)` 关掉做同一班修前 / 修后对比）。 */
+export const surfAim = { on: true }
 
 /** 拾珠机位（船局部：+z 船头、+x 左舷）：眼高、前后、俯角（rad）、俯仰跟船的超前（秒）、看前方取的超前时刻（秒）。 */
 export const SURF_HELM_CAM = { y: 2.6, z: 0.8, pitch: 0.21, lead: 0.38, ahead: [1.2, 2.2, 3.2, 4.2, 5.2] } as const
@@ -30,9 +35,9 @@ const EYE_Y = flow.camera?.eyeY ?? 0
 
 /**
  * 乘坐相机的复本：ride-camera 第一视角每帧 dir 按 1 − e^(−4 dt) 追座位朝向、眼 = 座位眼位 + eyeY（园区 root 局部）。
- * 座位函数每帧顺手算一份，插件按它把灯格匾挂在画面左下（view.ts plaqueMatrix）。on = 正在拾珠机位上。
+ * 座位函数每帧顺手算一份，插件按它把灯格匾挂在画面左下（view.ts plaqueMatrix）。on = 正在拾珠机位上；aim = 这一帧的视线修正（弧度）。
  */
-export const surfView = { on: false, eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1) }
+export const surfView = { on: false, eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), aim: 0 }
 
 export interface SurfDispatch {
   /** 船体位姿（含 0 号船偏航）。 */
@@ -41,6 +46,8 @@ export interface SurfDispatch {
   phaseAt(t: number): number
   /** 水道原始位姿（不含偏航），phase 与 surfPose 同口径。 */
   readonly pose: PoseFn
+  /** 拾珠机位视线修正表（首次用到时按水道排一次，约几十毫秒；插件排队时先排好）。 */
+  aim(): AimTable
   readonly seat: SeatFn
 }
 
@@ -60,6 +67,8 @@ export function surfDispatch(pose: PoseFn): SurfDispatch {
   const look = new THREE.Vector3()
   let start = -Infinity
   let lastTime = -Infinity
+  let table: AimTable | null = null
+  const aim = () => (table ??= planAim((u, out) => pose(u, 0, out), CAM_EYE, SURF_HELM_CAM.ahead, duration / SURF_CYCLE, SURF_CYCLE))
 
   function phaseAt(t: number): number {
     const elapsed = t - start
@@ -104,6 +113,17 @@ export function surfDispatch(pose: PoseFn): SurfDispatch {
         hx = fe[8]
         hz = fe[10]
       }
+      // 视线修正：本班开船后按相位查表（landed 缓回座位那 0.7 s 停在终点值）
+      const elapsed = t - start
+      const d = surfAim.on && elapsed >= 0 ? aimAt(aim(), Math.min(elapsed, duration) * SURF_CYCLE / duration) : 0
+      surfView.aim = d
+      if (d !== 0) {
+        const c = Math.cos(d)
+        const sn = Math.sin(d)
+        const rx = hx * c + hz * sn
+        hz = hz * c - hx * sn
+        hx = rx
+      }
       const hl = Math.hypot(hx, hz) || 1
       look.set((hx / hl) * Math.cos(p), Math.sin(p), (hz / hl) * Math.cos(p))
       target.copy(SEAT_LOOK).transformDirection(matrix).lerp(look, w).normalize()
@@ -123,9 +143,10 @@ export function surfDispatch(pose: PoseFn): SurfDispatch {
     surfView.eye.copy(out)
     surfView.eye.y += EYE_Y
     surfView.on = w > 0
+    if (w === 0) surfView.aim = 0
     return true
   }
-  const api: SurfDispatch = { boatPose, phaseAt, pose, seat }
+  const api: SurfDispatch = { boatPose, phaseAt, pose, seat, aim }
   surfLive.current = api
   return api
 }

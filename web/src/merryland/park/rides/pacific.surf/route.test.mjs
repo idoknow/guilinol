@@ -190,28 +190,31 @@ test('乘坐段：要轴、偏航带着船走、扫珠计数；landed 让出轴�
       if (f.s > 3) assert.ok(f.fwd.y < -0.12 && f.fwd.y > -0.3, `俯角 s=${f.s} ${f.fwd.y}`)
     }
     // 视线对着航线前方（不再跟船向）：相机复本（同 ride-camera 缓动）的水平朝向与「眼 → 航线前方 8 m」的夹角，
-    // 落水后到木栏尾前（s 3–40）不超过 35°；击水池到水门前（s 6–34）视线中心前方 10 m 在水里的帧 ≥ 90%
-    // （回港急弯 s 36–40 视线跟着窄槽拐，前方多是岸，不计）。
+    // 落水后到木栏尾前（s 3–40）不超过 35°。视线中心前方 10 m（跟珠打舵、船偏到池边也算）：落水到回港全程在水里，
+    // 只有回港急弯扫过东岸那一下（aim.ts 说明，s 33–42）可以落岸，合计 ≤ 1.5 s。
     const { route } = await surf()
     const { worldOf } = await import('./haul.ts')
     const sEnd = route.s.at(-1)
     let worst = 0
     let wet = 0
     let n = 0
+    const dry = []
     for (const f of late) {
-      if (!f.onRoute || f.s < 3 || f.s > 40) continue
+      if (!f.onRoute) continue
+      const hl = Math.hypot(f.view.dir.x, f.view.dir.z)
+      n++
+      if (isWater(f.view.eye.x + (f.view.dir.x / hl) * 10, f.view.eye.z + (f.view.dir.z / hl) * 10)) wet++
+      else dry.push(f.s)
+      if (f.s < 3 || f.s > 40) continue
       const [ax, az] = worldOf(route, Math.min(sEnd, f.s + 8), 0)
       const d = Math.atan2(f.view.dir.x, f.view.dir.z) - Math.atan2(ax - f.view.eye.x, az - f.view.eye.z)
       worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(d), Math.cos(d))))
       assert.ok(f.view.on && f.view.eye.distanceTo(f.eye) < 0.05, '相机复本跟座位眼位')
-      const hl = Math.hypot(f.view.dir.x, f.view.dir.z)
-      if (f.s < 6 || f.s > 34) continue
-      n++
-      if (isWater(f.view.eye.x + (f.view.dir.x / hl) * 10, f.view.eye.z + (f.view.dir.z / hl) * 10)) wet++
     }
-    console.log(tier, 'aim', (worst * 180 / Math.PI).toFixed(1), 'wet', (wet / n).toFixed(2))
+    console.log(tier, 'aim', (worst * 180 / Math.PI).toFixed(1), 'wet', (wet / n).toFixed(3), 'dry', (dry.length / 30).toFixed(2), 's at s', dry.length ? `${Math.min(...dry).toFixed(1)}–${Math.max(...dry).toFixed(1)}` : '-')
     assert.ok(worst < 35 * Math.PI / 180, `视线偏航线 ${(worst * 180 / Math.PI).toFixed(1)}°`)
-    assert.ok(wet / n >= 0.9, `视线前方 10 m 落水 ${wet}/${n}`)
+    assert.ok(dry.length / 30 <= 1.5, `视线前方 10 m 落岸 ${(dry.length / 30).toFixed(2)} s`)
+    for (const s of dry) assert.ok(s >= 33 && s <= 42, `急弯外落岸 s=${s}`)
     const seat3 = new THREE.Vector3(-0.67 + 3 * 0.45, 0.62 + 0.75, 5.4 / 2 - 1.3).applyMatrix4(r.other.M)
     assert.ok(r.other.eye.distanceTo(seat3) < 1e-6, '别的座位不跟机位走')
     assert.deepEqual(r.settled.cam, { w: 0, slot: -1 })
