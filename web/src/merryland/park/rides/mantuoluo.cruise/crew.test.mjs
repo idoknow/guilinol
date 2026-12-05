@@ -2,24 +2,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Matrix4, Vector3 } from 'three'
+import { readFileSync } from 'node:fs'
+import { firstPersonFov } from '../../ride-camera.ts'
 import { planBoarding, seatLayout } from '../../life/ride-groups.ts'
 import {
   ACH_CREW,
   ACH_PHOTO,
   aimYaw,
   benchOf,
+  cabinCenter,
   cabinCrew,
   cabinOf,
   CRUISE_ID,
   CruiseShot,
+  FADE_M,
   flashK,
+  HALF_HFOV,
   HOLD_S,
   inWindow,
+  ORBIT_REACH,
   orbitYaw,
   shotTargets,
   seatXZ,
   SHOT_S,
+  shotFrame,
   shotHud,
+  shotPick,
   shotResult,
   shotToast,
   shotWeight,
@@ -166,40 +174,106 @@ test('成就：本人拍到 → 湖上合影；同舱 ≥ 2 名真人一起入�
   assert.match(shotToast(shotResult(false, [me, npc])), /没拍上.*F/)
 })
 
-test('镜头：第一视角转向同舱人群中心；环绕站到人群另一侧回看；没人就看舷外', () => {
+test('镜头：方位口径与船体矩阵一致（第一视角看过去、环绕吊臂在另一侧）', () => {
   const m = boatMatrix((WIN_OPEN + WIN_CLOSE) / 2, new Matrix4())
   const fwd = new Vector3(0, 0, 1).transformDirection(m)
   const baseYaw = Math.atan2(-fwd.x, -fwd.z)
   const psi = Math.atan2(m.elements[8], m.elements[10])
-  const at = s => seatLocal(s, new Vector3()).applyMatrix4(m)
-  for (const [mine, others] of [[0, [1, 2, 3, 4, 5, 6, 7]], [5, [4]], [10, [8, 9, 12, 13]], [23, [16, 17]], [2, [3]]]) {
-    const crew = [mine, ...others].map(seat => ({ seat, kind: seat === mine ? 'player' : 'npc' }))
-    const c = new Vector3()
-    for (const s of others) c.add(at(s))
-    c.divideScalar(others.length).sub(at(mine)).setY(0).normalize()
-    const yaw = baseYaw + aimYaw(crew, mine)
+  const full = Array.from({ length: 24 }, (_, i) => i)
+  for (const mine of [0, 3, 5, 10, 13, 23]) {
+    const crew = cabinCrew({ layout: { capacity: 24, car: 8, row: 2 }, seats: full.map(seat => ({ seat, kind: seat === mine ? 'player' : 'npc', id: seat, group: -1 })) }, mine)
+    const a = aimYaw(crew, mine, full)
+    const yaw = baseYaw + a
     const look = new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))
-    assert.ok(look.dot(c) > 0.999, `座 ${mine} 第一视角对着同舱`)
-    const oy = orbitYaw(crew, mine) + psi
+    const want = new Vector3(Math.sin(a), 0, Math.cos(a)).transformDirection(m).setY(0).normalize()
+    assert.ok(look.dot(want) > 0.999, `座 ${mine} 第一视角方位 = 船体局部方位`)
+    const b = orbitYaw(crew, mine, full)
+    const oy = b + psi
     const boom = new Vector3(Math.sin(oy), 0, Math.cos(oy))
-    assert.ok(boom.dot(c) < -0.999, `座 ${mine} 环绕机位在人群另一侧`)
+    const wantB = new Vector3(Math.sin(b), 0, Math.cos(b)).transformDirection(m).setY(0).normalize()
+    assert.ok(boom.dot(wantB) > 0.999, `座 ${mine} 环绕吊臂方位 = 船体局部方位`)
   }
-  // 后排的人优先看同排、后排（侧脸 / 正脸），前排后脑勺不算进中心；全在前排才对着前排
-  assert.deepEqual(shotTargets([0, 1, 4, 5, 6].map(seat => ({ seat, kind: seat === 5 ? 'player' : 'npc' })), 5).map(s => s.seat), [4, 6])
-  assert.deepEqual(shotTargets([0, 1, 5].map(seat => ({ seat, kind: seat === 5 ? 'player' : 'npc' })), 5).map(s => s.seat), [0, 1])
-  {
-    const crew = [0, 1, 4, 5, 6].map(seat => ({ seat, kind: seat === 5 ? 'player' : 'npc' }))
-    const c = at(4).add(at(6)).multiplyScalar(0.5).sub(at(5)).setY(0).normalize()
-    const yaw = baseYaw + aimYaw(crew, 5)
-    assert.ok(new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)).dot(c) > 0.999, '座 5 对着同排')
+})
+
+test('近景淡出常量对得上框架：半径 = kit.CAM_NEAR_CLEAR_M（两档同值），视角覆盖横竖屏第一视角', () => {
+  // kit.ts 有 Vite 式无扩展名导入，node 直接 import 不了：读源码取常量
+  const kit = readFileSync(new URL('../../../kit.ts', import.meta.url), 'utf8')
+  const CAM_NEAR_CLEAR_M = Number(kit.match(/export const CAM_NEAR_CLEAR_M = ([\d.]+)/)?.[1])
+  assert.ok(CAM_NEAR_CLEAR_M > 0)
+  assert.ok(FADE_M >= CAM_NEAR_CLEAR_M, `FADE_M ${FADE_M} < 框架 ${CAM_NEAR_CLEAR_M}`)
+  for (const aspect of [9 / 19.5, 0.75, 1200 / 704, 16 / 9, 21 / 9]) {
+    const v = (firstPersonFov(62, aspect) * Math.PI) / 180
+    const half = Math.atan(Math.tan(v / 2) * aspect)
+    assert.ok(HALF_HFOV >= half, `宽高比 ${aspect.toFixed(2)} 半水平视角 ${((half * 180) / Math.PI).toFixed(1)}°`)
   }
-  // 一个人：朝自己那侧舷外
-  for (const mine of [0, 3, 20]) {
-    const yaw = baseYaw + aimYaw([{ seat: mine, kind: 'player' }], mine)
-    const look = new Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))
-    const out = new Vector3(Math.sign(seatXZ(mine)[0]), 0, 0).transformDirection(m)
-    assert.ok(look.dot(out) > 0.999, `座 ${mine} 看舷外`)
+})
+
+test('合影对象：画面里没人被近景淡出 / 挡人锥挖成网点；入镜的人视轴深度与距离都 ≥ 淡出半径；满舱 ≥ 2 人入镜', () => {
+  const full = Array.from({ length: 24 }, (_, i) => i)
+  // 环绕档满舱时，中间排（舱 0 后排 / 舱 1 / 舱 2 前排）内座四周都有人：同凳 + 身后排总有人落进挡人锥，只能取最少
+  const orbitTight = new Set([5, 6, 9, 10, 13, 14, 17, 18])
+  for (const cam of ['first', 'orbit']) {
+    for (let mine = 0; mine < 24; mine++) {
+      const crew = cabinCrew({ layout: { capacity: 24, car: 8, row: 2 }, seats: full.map(seat => ({ seat, kind: seat === mine ? 'player' : 'npc', id: seat, group: -1 })) }, mine)
+      const pick = shotPick(crew, mine, full, cam)
+      assert.ok(pick, `${cam} 座 ${mine} 有方向`)
+      const a = pick.yaw
+      assert.equal(a, cam === 'first' ? aimYaw(crew, mine, full) : orbitYaw(crew, mine, full))
+      const f = shotFrame(a, mine, full, crew, cam)
+      assert.deepEqual(pick.fade, f.fade)
+      if (cam === 'orbit' && orbitTight.has(mine)) {
+        let least = Infinity
+        for (let i = 0; i < 180; i++) least = Math.min(least, shotFrame(-Math.PI + (i * Math.PI) / 90, mine, full, crew, cam).fade.length)
+        assert.equal(f.fade.length, least, `orbit 座 ${mine} 取网点最少的方向`)
+        assert.ok(f.fade.length <= 1)
+        continue
+      }
+      assert.deepEqual(f.fade, [], `${cam} 座 ${mine} 画面里有网点人：${f.fade}`)
+      assert.ok(f.inFrame.length >= 2, `${cam} 座 ${mine} 入镜 ${f.inFrame.length} 人`)
+      // 选中的对象离相机（视轴深度、直线距离）都 ≥ 淡出半径
+      const [mx, mz] = seatXZ(mine)
+      const cx = cam === 'orbit' ? mx + Math.sin(a) * ORBIT_REACH : mx
+      const cz = cam === 'orbit' ? mz + Math.cos(a) * ORBIT_REACH : mz
+      const fx = cam === 'orbit' ? -Math.sin(a) : Math.sin(a)
+      const fz = cam === 'orbit' ? -Math.cos(a) : Math.cos(a)
+      for (const s of f.inFrame) {
+        assert.ok(crew.some(c => c.seat === s), `${cam} 座 ${mine} 入镜的 ${s} 是同舱`)
+        const [sx, sz] = seatXZ(s)
+        assert.ok(Math.hypot(sx - cx, sz - cz) >= FADE_M, `${cam} 座 ${mine} → ${s} 距离不够`)
+        assert.ok((sx - cx) * fx + (sz - cz) * fz >= FADE_M, `${cam} 座 ${mine} → ${s} 视轴深度不够`)
+      }
+    }
   }
+  // 退回那张图的情形（前排外座 3，同凳 2 在 0.86 m）：同凳的人不进画面
+  const crew3 = cabinCrew({ layout: { capacity: 24, car: 8, row: 2 }, seats: full.map(seat => ({ seat, kind: seat === 3 ? 'player' : 'npc', id: seat, group: -1 })) }, 3)
+  const f3 = shotFrame(aimYaw(crew3, 3, full), 3, full, crew3)
+  assert.ok(!f3.inFrame.includes(2) && !f3.fade.includes(2))
+  // 旧算法（对着同排 + 后排中心）在这里会把同凳的人拍成网点
+  const old = Math.atan2(-0.254 - 1.78, -1.257)
+  assert.ok(shotFrame(old, 3, full, crew3).fade.includes(2))
+})
+
+test('合影对象：同舱只有一两个人 / 只有自己时的取舍', () => {
+  const me = { seat: 5, kind: 'player' }
+  // 只有同凳的人（太近）：拍不到合格对象 → 朝本舱中线中心，且画面里不能有网点
+  const solo = [me, { seat: 4, kind: 'npc' }]
+  const a = aimYaw(solo, 5)
+  assert.deepEqual(shotFrame(a, 5, [4, 5], solo).fade, [])
+  // 一个人：朝本舱中线中心（2° 网格内）
+  const [cx, cz] = cabinCenter(5)
+  const [mx, mz] = seatXZ(5)
+  const center = Math.atan2(cx - mx, cz - mz)
+  const alone = aimYaw([me], 5)
+  assert.ok(Math.abs(Math.atan2(Math.sin(alone - center), Math.cos(alone - center))) <= Math.PI / 90 + 1e-9)
+  // 过道对面两人：两人都清楚入镜
+  const pair = [me, { seat: 6, kind: 'npc' }, { seat: 7, kind: 'remote' }]
+  const f = shotFrame(aimYaw(pair, 5), 5, [5, 6, 7], pair)
+  assert.deepEqual(f.fade, [])
+  assert.deepEqual([...f.inFrame].sort((x, y) => x - y), [6, 7])
+  // 优先看得到脸：后排座 5 的人放着前排背影不拍，转向同排
+  const mixed = [me, { seat: 0, kind: 'npc' }, { seat: 1, kind: 'npc' }, { seat: 6, kind: 'npc' }, { seat: 7, kind: 'npc' }]
+  const fm = shotFrame(aimYaw(mixed, 5), 5, [0, 1, 5, 6, 7], mixed)
+  assert.ok(fm.inFrame.includes(6) && fm.inFrame.includes(7))
 })
 
 test('转镜头曲线：平滑转过去、定格、转回原位；闪光在定格那一刻', () => {

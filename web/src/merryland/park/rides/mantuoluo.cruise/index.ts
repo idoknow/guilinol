@@ -8,16 +8,17 @@ import { createLocalLink } from '../../play/glol-link.ts'
 import type { RideStage } from '../../play/ride-flow.ts'
 import { boatFor, boatLights, ID } from './boat.ts'
 import {
-  aimYaw,
   cabinCrew,
   cabinOf,
   CruiseShot,
   flashK,
   inWindow,
-  orbitYaw,
+  ORBIT_SHOT_PITCH,
+  ORBIT_SHOT_PITCH_HIGH,
   SEAT_X,
   SHOT_S,
   shotHud,
+  shotPick,
   shotResult,
   shotToast,
   shotWeight,
@@ -207,14 +208,18 @@ function mount(ctx: ModCtx): ModInstance {
     let y1 = P.yaw
     let p1 = P.pitch
     let drive = true
-    if (camMode === 'first') {
-      y1 = yaw0 + aimYaw(crew, slot)
+    // 船上所有有人的座位（含别舱）：近景淡出不分舱，选方向时都要躲开
+    const occupied = playerBatch(ID)?.seats.map(s => s.seat) ?? crew.map(c => c.seat)
+    const pick = camMode ? shotPick(crew, slot, occupied, camMode) : null
+    if (!pick) drive = false
+    else if (camMode === 'first') {
+      y1 = yaw0 + pick.yaw
       p1 = 0
-    } else if (camMode === 'orbit') {
+    } else {
       const m = mesh.matrix.elements
-      y1 = orbitYaw(crew, slot) + Math.atan2(m[8], m[10])
-      p1 = -0.22
-    } else drive = false
+      y1 = pick.yaw + Math.atan2(m[8], m[10])
+      p1 = pick.fade.length ? ORBIT_SHOT_PITCH_HIGH : ORBIT_SHOT_PITCH
+    }
     anim = { t0: clock, y0: P.yaw, p0: P.pitch, dy: wrapPi(y1 - P.yaw), p1, yaw: P.yaw, pitch: P.pitch, drive }
   }
 
