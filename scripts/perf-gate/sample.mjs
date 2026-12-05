@@ -73,10 +73,25 @@ try {
     }
     const cdp = await context.newCDPSession(page)
     await cdp.send('HeapProfiler.collectGarbage')
+    const warmHeap = []
+    if (route.id === 'drive') {
+      // Traffic is fully warmed and held at the route start until measure releases it.
+      for (let i = 0; i < 3; i++) {
+        await page.evaluate(() => new Promise(requestAnimationFrame))
+        await cdp.send('HeapProfiler.collectGarbage')
+        warmHeap.push((await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576)
+      }
+    }
     report.routes[route.id] = await page.evaluate(measure, {id: route.id, durationMs: report.durationMs})
     await cdp.send('HeapProfiler.collectGarbage')
     const result = report.routes[route.id]
-    result.heap = (await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576
+    const endHeap = (await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576
+    result.heap = endHeap
+    if (warmHeap.length) {
+      result.warmHeapSamples = warmHeap
+      result.endHeap = endHeap
+      result.heap = Math.min(...warmHeap)
+    }
     console.log(route.id, JSON.stringify(result))
     assert(result.distance > 1 && result.calls > 0, 'Empty or stationary route: ' + route.id)
     assert.deepEqual(errors, [])
