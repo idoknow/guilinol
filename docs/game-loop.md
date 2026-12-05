@@ -54,11 +54,11 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 
 | 状态 | 唯一写入者 | 读取与修改入口 |
 |---|---|---|
-| 角色移动速度、摔倒与乘坐姿态 | walk 玩家控制器 | HUD、联机读取 walker 快照。碰撞向玩家提交撞倒请求，玩家检查当前模式并更新移动状态。 |
+| 角色移动速度、摔倒与乘坐姿态 | walk 玩家控制器 | HUD、联机读取 walker 快照。执勤交通用 `walker.knockdown.request(kind, dir, severity, options)` 提交撞倒请求，玩家检查当前模式并更新移动状态。 |
 | 角色物理位置 | walk 物理控制器 | 玩家提交移动或放置目标，物理步骤提交 Rapier 位置；相机读取展示位置。 |
-| 当前骑乘实体、车速、档位 | 对应载具控制器 | 交互通过车辆的上下车入口，角色放置由 walk 回调处理。HUD 从游戏状态读取 `mode`、`vehicle`，用 `updateTravel` 发布。 |
-| 街道车辆、行人、停车时限 | Traffic 实例 | 碰撞查询读取邻近实体，执勤使用 `stopActor`。实体生命周期归交通模拟。 |
-| 钱、物品与持久化库存 | game/commerce 与存档提交入口 | 玩法调用交易命令；任务调用 `settleMissionReward` 并传入尝试标识，界面读取已提交的余额。 |
+| 当前骑乘实体、车速、档位 | 对应载具控制器 | 交互通过车辆的上下车入口，载具通过 `player.board` / `player.dismount` 请求 walk 检查并放置角色，涉水救援通过 `placeRescuedBike` 归位车辆。HUD 从游戏状态读取 `mode`、`vehicle`，用 `updateTravel` 发布。 |
+| 街道车辆、行人、停车时限 | Traffic 实例 | 碰撞查询读取邻近实体，玩家碰撞用 `requestCollisionHold(solid, untilMs)`，实体在推进前消费停车请求；执勤使用 `stopActor`。实体生命周期归交通模拟。 |
+| 钱、物品与持久化库存 | game/commerce 与存档提交入口 | 玩法调用交易命令；任务用 `claimMissionReward({missionId, soupRatio, taxiFare, attemptNonce})` 提交结果，commerce 查任务定义并按尝试标识记账，界面读取已提交的余额。 |
 | 任务进度 | game/missions 的任务实例 | 任务实例推进到达条件，通过 `setMissionState` 发布 HUD 快照；完成后发出 `mission:done`。 |
 | 联机身份 | 联机会话 | 连接握手确定身份，玩家控制器发布自己的姿态；远端展示消费会话快照。 |
 

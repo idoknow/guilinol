@@ -9,7 +9,7 @@ import {
   computeMissionPayout,
   getActiveDeliverySoupSpillMultiplier,
   hasClaimedMissionFirstClear,
-  settleMissionReward,
+  claimMissionReward,
 } from './commerce'
 import {findQuietZoneAt} from './quiet-zones'
 import {getActiveSaveSnapshot as getSaveSnapshot} from './save'
@@ -324,8 +324,8 @@ export class MissionRunnerEngine {
     setMissionState(null)
 
     if (outcome === 'completed') {
-      const rewardRes = settleMissionReward({
-        mission: def,
+      const rewardRes = claimMissionReward({
+        missionId: def.id,
         soupRatio: finalSoup,
         taxiFare: this.taxiFare,
         attemptNonce: nonce,

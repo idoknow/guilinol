@@ -1,3 +1,5 @@
+import {createWalkTrafficMotion} from './traffic-motion'
+import {createVisualFloorSampler} from './visual-floor'
 import {createStepClock,fixedStep} from '../game-loop'
 import {createPhysicsFrame, type WalkPhase} from './physics-frame'
 import {record} from '../telemetry'
@@ -18,7 +20,7 @@ import {ceremonyButton} from '../flag/dock'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
 import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
-import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
+import {HIGH_FALL_THRESHOLDS,evaluateHighFallImpact,evaluateObstacleTripImpact,knockdown,triggerBikeSlipKnockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind} from './knockdown'
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
 import {nearestFishingShore} from '../fishing/zones'
@@ -65,7 +67,7 @@ import {
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
 import {confineLaunch,evaluateVehicleContact,startLaunch,stepLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
-import {knockRiders,resolveContact,staticSolids,visitTrafficSolids,type Solid} from '../traffic/contact'
+import {knockRiders,resolveContact,staticSolids,requestCollisionHold,visitTrafficSolids,type Solid} from '../traffic/contact'
 import {visitBusSolids} from '../bus/collision'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
@@ -413,67 +415,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const s=sim.sampleKnockdownGround(wx,wz,refY)??sim.groundSurface(wx,wz,refY)
     return s?visualFloorAt(wx,wz,s.y):null
   }
-  let trafficCountMesh:THREE.InstancedMesh|undefined
-  let trafficVisualsMesh:THREE.BatchedMesh|undefined
-  const trafficTracker=createTrafficMotionTracker()
   const blockerOut={x:0,y:0,z:0,yaw:0,halfWidth:.4,halfLength:.85}
-  const trafficSamples:TrafficSlotSample[]=[]
-  const trafficGeomCache=new Map<number,{hw:number;hl:number;h:number}>()
-  const trafficGeomBoxTmp=new THREE.Box3()
-  const trafficMatTmp=new THREE.Matrix4()
-  function readTrafficGeomBounds(visuals:THREE.BatchedMesh,slot:number){
-    const geomId=(visuals as unknown as {getGeometryIdAt?:(idx:number)=>number}).getGeometryIdAt?.(slot)
-    if(typeof geomId==='number'&&geomId>=0){
-      const cached=trafficGeomCache.get(geomId)
-      if(cached)return cached
-      const b=(visuals as unknown as {getBoundingBoxAt?:(id:number,target:THREE.Box3)=>THREE.Box3|null}).getBoundingBoxAt?.(geomId,trafficGeomBoxTmp)
-      if(b&&!b.isEmpty()){
-        const dim={
-          hw:Math.max(.28,Math.max(-b.min.x,b.max.x)),
-          hl:Math.max(.45,Math.max(-b.min.z,b.max.z)),
-          h:Math.max(.8,b.max.y),
-        }
-        trafficGeomCache.set(geomId,dim)
-        return dim
-      }
-    }
-    return null
-  }
-  function updateTrafficActorVelocities(){
-    trafficCountMesh ??= scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined
-    trafficVisualsMesh ??= scene.getObjectByName('G2 traffic visuals') as THREE.BatchedMesh|undefined
-    const visuals=trafficVisualsMesh
-    const count=Math.min(320,trafficCountMesh?.count??0)
-    const nowSec=performance.now()*.001
-    if(!visuals||count<=0){trafficTracker.step(trafficSamples,0,nowSec);return}
-    let outCount=0
-    const visibleFn:((idx:number)=>boolean)|undefined=(visuals as unknown as {getVisibleAt?:(idx:number)=>boolean}).getVisibleAt
-    for(let i=0;i<count;i++){
-      if(visibleFn&&!visibleFn.call(visuals,i))continue
-      visuals.getMatrixAt(i,trafficMatTmp)
-      const e=trafficMatTmp.elements
-      const sx=Math.hypot(e[0],e[1],e[2]),sz=Math.hypot(e[8],e[9],e[10])
-      if(sx<0.25||sz<0.25)continue
-      const rLen=Math.hypot(e[0],e[2]),aLen=Math.hypot(e[8],e[10])
-      if(rLen<0.25||aLen<0.25)continue
-      const dim=readTrafficGeomBounds(visuals,i)
-      const avgScale=(sx+sz)*.5
-      if(dim&&dim.hw*sx<.26&&dim.hl*sz<.4)continue
-      let dst=trafficSamples[outCount]
-      if(!dst){dst={x:0,y:0,z:0,rx:1,rz:0,ax:0,az:1,hw:.92,hl:2.1,h:1.6};trafficSamples.push(dst)}
-      dst.x=e[12];dst.y=e[13];dst.z=e[14]
-      dst.rx=e[0]/rLen;dst.rz=e[2]/rLen
-      dst.ax=e[8]/aLen;dst.az=e[10]/aLen
-      dst.hw=(dim?.hw??.92)*sx
-      dst.hl=(dim?.hl??2.1)*sz
-      dst.h=(dim?.h??1.6)*avgScale
-      outCount++
-    }
-    trafficTracker.step(trafficSamples,outCount,nowSec)
-  }
-  function findMovingTrafficHitAt(preX:number,preZ:number,nextX:number,footY:number,nextZ:number,pushX:number,pushZ:number){
-    return trafficTracker.findHit(preX,preZ,nextX,footY,nextZ,pushX,pushZ,cfg.radius,performance.now()*.001)
-  }
+  const trafficMotion = createWalkTrafficMotion(scene, cfg.radius)
   // IDOK-831: the two listeners below read `active`, so it must be initialized before them.
   // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
   // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
@@ -1651,107 +1594,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let firstPersonHidden=false
   scene.add(figure);figure.visible=false;figure.scale.setScalar(1)
   const soleOffset=footMetrics.soleOffset, footTmp=new THREE.Vector3()
-  type FloorGrid={grid:Map<string,number[]>;large:number[]}
-  const lmFloorCache=new WeakMap<THREE.Group,FloorGrid|Generator<void,FloorGrid>>()
-  // IDOK-781: a big landmark takes hundreds of ms to index, so the index grows in 4 ms slices, at most one per 8 ms.
-  // Until it is done the figure stands on the collision floor instead of the visual one.
-  const FLOOR_SLICE_MS=4
-  let floorSliceAt=-Infinity
-  const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _inst=new THREE.Matrix4()
-  function getLandmarkFloorGrid(root:THREE.Group):FloorGrid|undefined{
-    let entry=lmFloorCache.get(root)
-    if(entry&&'grid' in entry)return entry
-    const start=performance.now()
-    if(start-floorSliceAt<FLOOR_SLICE_MS*2)return
-    if(!entry){entry=buildLandmarkFloorGrid(root);lmFloorCache.set(root,entry)}
-    let step=entry.next()
-    while(!step.done&&performance.now()-start<FLOOR_SLICE_MS)step=entry.next()
-    floorSliceAt=performance.now()
-    if(!step.done)return
-    lmFloorCache.set(root,step.value)
-    return step.value
-  }
-  function* buildLandmarkFloorGrid(root:THREE.Group):Generator<void,FloorGrid>{
-      const grid=new Map<string,number[]>(), large:number[]=[]
-      root.updateMatrixWorld(true)
-      const target=root.getObjectByName('lod0')??root
-      const instance=new THREE.Matrix4()
-      const addMeshTris=function*(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4):Generator<void,void>{
-        const triCount=idx?idx.length/3:pos.count/3
-        for(let t=0;t<triCount;t++){
-          if((t&255)===255)yield
-          const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2
-          _va.fromBufferAttribute(pos,i0).applyMatrix4(mat)
-          _vb.fromBufferAttribute(pos,i1).applyMatrix4(mat)
-          _vc.fromBufferAttribute(pos,i2).applyMatrix4(mat)
-          const e1x=_vb.x-_va.x, e1y=_vb.y-_va.y, e1z=_vb.z-_va.z
-          const e2x=_vc.x-_va.x, e2y=_vc.y-_va.y, e2z=_vc.z-_va.z
-          const nx=e1y*e2z-e1z*e2y, ny=e1z*e2x-e1x*e2z, nz=e1x*e2y-e1y*e2x
-          const len=Math.hypot(nx,ny,nz)
-          if(len<1e-6||Math.abs(ny)/len<.7)continue
-          const gx0=Math.floor(Math.min(_va.x,_vb.x,_vc.x)/4), gx1=Math.floor(Math.max(_va.x,_vb.x,_vc.x)/4)
-          const gz0=Math.floor(Math.min(_va.z,_vb.z,_vc.z)/4), gz1=Math.floor(Math.max(_va.z,_vb.z,_vc.z)/4)
-          if((gx1-gx0+1)*(gz1-gz0+1)>16){
-            large.push(_va.x,_va.y,_va.z,_vb.x,_vb.y,_vb.z,_vc.x,_vc.y,_vc.z)
-            continue
-          }
-          for(let gx=gx0;gx<=gx1;gx++)for(let gz=gz0;gz<=gz1;gz++){
-            const k=`${gx},${gz}`
-            let bucket=grid.get(k)
-            if(!bucket){bucket=[];grid.set(k,bucket)}
-            bucket.push(_va.x,_va.y,_va.z,_vb.x,_vb.y,_vb.z,_vc.x,_vc.y,_vc.z)
-          }
-        }
-      }
-      const meshes:THREE.Mesh[]=[]
-      target.traverse(node=>{
-        if(!(node instanceof THREE.Mesh))return
-        let p:THREE.Object3D|null=node
-        while(p&&p!==root){if(/^collision/i.test(p.name)||p.userData.skipCollision)return;p=p.parent}
-        if(/^collision/i.test(node.name)||node.userData.skipCollision)return
-        meshes.push(node)
-      })
-      for(const node of meshes){
-        const pos=node.geometry.getAttribute('position'); if(!pos)continue
-        const idx=(node.geometry.userData.fullIndex as THREE.TypedArray|undefined)??node.geometry.index?.array
-        if(node instanceof THREE.InstancedMesh){
-          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);instance.multiplyMatrices(node.matrixWorld,_inst);yield* addMeshTris(pos,idx,instance);yield}
-        }else yield* addMeshTris(pos,idx,node.matrixWorld)
-      }
-      return {grid,large}
-  }
-  function sampleFloorTris(tris:number[],x:number,z:number,baseY:number,best:number){
-    for(let i=0;i<tris.length;i+=9){
-      const ax=tris[i],ay=tris[i+1],az=tris[i+2],bx=tris[i+3],by=tris[i+4],bz=tris[i+5],cx2=tris[i+6],cy=tris[i+7],cz2=tris[i+8]
-      const det=(bx-ax)*(cz2-az)-(cx2-ax)*(bz-az)
-      if(Math.abs(det)<1e-6)continue
-      const w1=((x-ax)*(cz2-az)-(cx2-ax)*(z-az))/det, w2=((bx-ax)*(z-az)-(x-ax)*(bz-az))/det
-      if(w1<-1e-3||w2<-1e-3||w1+w2>1+1e-3)continue
-      const y=ay+w1*(by-ay)+w2*(cy-ay)
-      if(y>best&&y<=baseY+.15)best=y
-    }
-    return best
-  }
-  function visualFloorAt(x:number,z:number,baseY:number){
-    // Open-well treads are visual only; snapping onto each tread top bobs the figure and the first-person eye per riser.
-    if(openWellAt(x,z,baseY))return baseY
-    let best=baseY
-    const cellKey=`${Math.floor(x/4)},${Math.floor(z/4)}`
-    for(const [entry,root] of stream.landmarks){
-      if(!root.visible)continue
-      const [cx,,cz,r]=entry.sphere, a=entry.rotation*Math.PI/180
-      const ex=entry.position[0]+cx*Math.cos(a)+cz*Math.sin(a)
-      const ez=entry.position[2]-cx*Math.sin(a)+cz*Math.cos(a)
-      if(Math.hypot(ex-x,ez-z)>r+2)continue
-      const floor=getLandmarkFloorGrid(root)
-      if(!floor)continue
-      const {grid,large}=floor
-      const tris=grid.get(cellKey)
-      if(tris)best=sampleFloorTris(tris,x,z,baseY,best)
-      if(large.length)best=sampleFloorTris(large,x,z,baseY,best)
-    }
-    return best
-  }
+  const visualFloorAt = createVisualFloorSampler(stream)
   function liveSoleLocalY(){
     if(!footMetrics.footProbes.length)return -soleOffset
     let minY=Infinity
@@ -1918,7 +1761,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const {supportAt,carSupportAt,carTreadAt,trafficSupportAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
-    void import('./vehicles').then(module=>module.vehicles(scene,file,(x,z,bikeHeading,bikeY,kind)=>{sim.sync(x,z,bikeHeading!==undefined)
+    void import('./vehicles').then(module=>module.vehicles(scene,file,{dismount(x,z,bikeHeading,bikeY,kind){sim.sync(x,z,bikeHeading!==undefined)
       if(bikeHeading===undefined)return place(x,z,'dismount')
       if(kind==='car'){
         const carY=bikeY??safe.y-cfg.height/2
@@ -1941,14 +1784,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const prevFoot=figure.position.clone(),prevYaw=figure.rotation.y
       if(!place(x,z,'dismount',true,found))return false
       if(found.rule==='water-rescue'&&rides?.bike){
-        rides.bike.position.set(found.x,found.y-cfg.height/2-.055,found.z)
+        rides.placeRescuedBike(found.x,found.y-cfg.height/2-.055,found.z)
         notifyDismountBlocked('已将你和车送回岸边')
       }
       twoWheelOp=resolveTwoWheelTransition(twoWheelOp,{type:'dismount',kind:rides?.rideKind==='bicycle'?'bicycle':'bike'}).state
       releaseDynamicBike();input.syncRideHud(null,null)
       facing=bikeHeading+avatar.yaw
       ridePose.startDismount(prevFoot,prevYaw);input.clearRun();return true
-    },(bx,by,bz,kind)=>{sim.sync(bx,bz,true)
+    },board(bx,by,bz,kind){sim.sync(bx,bz,true)
       const cur=sim.body.translation()
       if(kind==='car'){
         const check=sim.findCarMount(cur.x,cur.y-cfg.height/2,cur.z,bx,by,bz)
@@ -1967,7 +1810,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const check=sim.findLocalMount(cur.x,cur.y-cfg.height/2,cur.z,bx,by,bz)
       if(!check.ok){notifyDismountBlocked(check.reason==='blocked'?'中间有遮挡，绕过去再骑':'这里太窄了，挪一挪再骑');return null}
       return check
-    },{sim,stream,actionButton,externalArbiter:true,isFootAnimBusy:()=>!!(standUpSession||pickupSession||crashSession||knockdown.isDown),supportYAt:(x,z,refY)=>supportAt(x,z,refY)?.y??refY,carSupportYAt:(x,z,refY)=>carTreadAt(x,z,refY)?.y,
+    }},{sim,stream,actionButton,externalArbiter:true,isFootAnimBusy:()=>!!(standUpSession||pickupSession||crashSession||knockdown.isDown),supportYAt:(x,z,refY)=>supportAt(x,z,refY)?.y??refY,carSupportYAt:(x,z,refY)=>carTreadAt(x,z,refY)?.y,
       kickstandStrict:()=>kickstandStrict,
       onUnsupportedDismount:info=>{
         const p=sim.body.translation()
@@ -2399,7 +2242,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(trafficDutyRef?.getSnapshot().phase==='active')trafficDutyRef.abandonDuty()
     resetWalk()
   }
-  function resetWalk(keepTestRide=false){settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
+  function resetWalk(keepTestRide=false){pendingKnockdown=undefined;settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficMotion.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
   function canPlaceCrashOffset(x:number,z:number,refY:number,fromX?:number,fromZ?:number){
     if(!sim.withinBounds(x,z))return false
     if(sim.insideHouse(x,z,refY+.4))return false
@@ -3142,7 +2985,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
     }
   },undefined)}
+  let pendingKnockdown: Parameters<typeof triggerKnockdown> | undefined
   function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active)return
+    if (pendingKnockdown) {
+      const command = pendingKnockdown
+      pendingKnockdown = undefined
+      if (!sim.locked && (!trafficDutyRef || trafficDutyRef.canStartKnockdown())) {
+        triggerKnockdown(...command)
+        syncKnockdownDomState(knockdown.isDown)
+      }
+    }
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
     if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
@@ -3167,7 +3019,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       selectSlot('hand')
     }
     if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera();return}
-    updateTrafficActorVelocities()
+    trafficMotion.updateTrafficActorVelocities()
     // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
     const activeTr=getGameState().garage.activeTestRide
     if(activeTr){
@@ -3833,7 +3685,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const hitBusFoot=resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,visitBusSolids,sim.canTrafficPush)
         if(resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,undefined,sim.canTrafficPush)||hitBusFoot){
           const pushX=next.x-preContactX,pushZ=next.z-preContactZ
-          const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
+          const hitSlot=trafficMotion.findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
           vx=vz=0
           // A vehicle waits for whoever lies in front of it; it does not push the body along.
           if(knockdown.isDown&&!launch?.air){next.x=preContactX;next.z=preContactZ}
@@ -3849,7 +3701,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                 launch:{flightSec:hit.flightSec,slideSec:hit.slideSec},
               })
               // The driver stops instead of rolling on over whoever lies in front.
-              if(solid)solid.holdUntil=nowMs+3500
+              if(solid)requestCollisionHold(solid, nowMs + 3500)
               ebikeAudio.playCrashImpact(hit.closing)
               beginLaunch(hit,contactFootY)
               prevContactKnockdownAt=nowMs
@@ -3920,7 +3772,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const hitBusVeh=resolveContact(next,contactFootY,rides?.heading??0,rides?.car?.86*CAR_SCALE:rides?.bike?.32:cfg.radius,rides?.car?2.12*CAR_SCALE:rides?.bike?.85:0,visitBusSolids,sim.canTrafficPush)
         if(resolveContact(next,contactFootY,rides?.heading??0,rides?.car?.86*CAR_SCALE:rides?.bike?.32:cfg.radius,rides?.car?2.12*CAR_SCALE:rides?.bike?.85:0,undefined,sim.canTrafficPush)||hitBusVeh){
           const pushX=next.x-preContactX,pushZ=next.z-preContactZ
-          const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
+          const hitSlot=trafficMotion.findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
           vx=vz=bikeSpeed=0
           if(rides?.bike){
             rides.tryBikeImpactCrash(Math.max(preContactSpeed,hitSlot?.speed??0))
@@ -4741,6 +4593,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     dutyProps:{getProbe:()=>dutyProps.getProbe()},
     ticketHandover,
     knockdown:{
+      request(...command: Parameters<typeof triggerKnockdown>) {
+        if (active && !pendingKnockdown) pendingKnockdown = command
+      },
       trigger:(kind:Parameters<typeof triggerKnockdown>[0],dir:Parameters<typeof triggerKnockdown>[1],severity?:number,opts?:Parameters<typeof triggerKnockdown>[3])=>{
         if(trafficDutyRef && !trafficDutyRef.canStartKnockdown())return knockdown.getSnapshot()
         const snap=guarded('walk:knockdown',()=>triggerKnockdown(kind,dir,severity,opts),knockdown.getSnapshot())

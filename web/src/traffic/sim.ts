@@ -1,9 +1,11 @@
+import {TrafficObstacleGrid} from './obstacle-grid.ts'
+import {StandingVehicle} from './standing-vehicle.ts'
 import {SignalPlan,type SignalState} from './signals.ts'
 import {axleHeight,contactPose} from './lane-surface.ts'
 import {approachSpeed,cornerLean,cornerLeg,cornerPose,cornerSpeed,type CornerPose} from './corner-path.ts'
-import {busPathIntrusion,getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
+import {applyCollisionHold,busPathIntrusion,getActiveBusSolids,nearStatic,resolveContact,staticSolids,pickups,type Solid} from './contact.ts'
 import {CAR_SCALE} from '../drive/scale.ts'
-import {NOTICE,SLOW_BUS_SPEED,SLOW_BUS_RESUME,SIDE_ROOM,STANDING_FOR,STANDING_SPEED,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
+import {NOTICE,SLOW_BUS_SPEED,SLOW_BUS_RESUME,SIDE_ROOM,WAIT_GAP,spanOf,wayFree,waysPast,type Blocker,type Frame,type Overtake,type Span} from './overtake.ts'
 import {stepKnock,type Knock,type Pose} from './knock.ts'
 import {bayBehind,canRoute,clearance,engaged,passage,retreatTrack,type Corridor,type Profile} from './narrow.ts'
 import {clampOutsideShizijieNoPedZone,isInShizijieNoPedZone,isNearShizijiePrecinct,segmentHitsShizijieNoPedZone} from '../shizijie-zone.ts'
@@ -1244,9 +1246,7 @@ export class Traffic {
   private adjacent(track:Track){return (this.exits.get(track.from)??[]).filter(next=>next!==track&&!next.walk&&!next.inQuietZone&&next.kind===track.kind&&next.to===track.to&&next.street===track.street&&Math.abs(next.offset-track.offset)<=(next.width??3)/2+(track.width??3)/2+.1&&!this.parkingHits(next).length)}
   private usable(track:Track){return track.walk?this.resolveWalkSurface(track):!track.inQuietZone&&(!this.parkingHits(track).length||!!this.adjacent(track).length)}
   private cells=new Map<string,Track[]>()
-  private obstacles=new Map<number,(Position|Actor)[]>()
-  private obstaclePool:(Position|Actor)[][]=[]
-  private activeObstacleBins:(Position|Actor)[][]=[]
+  private obstacles = new TrafficObstacleGrid()
   private liveActors=new Set<Actor>()
   private occupiedJunctions=new Map<number,Actor>()
   private spawnCounts=new Map<string,number>()
@@ -1269,16 +1269,6 @@ export class Traffic {
     const radial=(point.x-this.stepCamera.x)**2+(point.z-this.stepCamera.z)**2
     if(this.stepDutyOnly)return radial>22**2&&(!this.stepVisible(point)||radial>55**2)
     return radial>VISIBLE_SPAWN_MIN**2||(radial>18**2&&!this.stepVisible(point))
-  }
-  private insertObstacle(item:Position|Actor){
-    const key=Math.floor(item.x/16)*65536+Math.floor(item.z/16)
-    let bin=this.obstacles.get(key)
-    if(!bin){
-      bin=this.obstaclePool.pop()??[]
-      this.obstacles.set(key,bin)
-      this.activeObstacleBins.push(bin)
-    }
-    bin.push(item)
   }
   private stepBuses:Solid[]=[]
   private stepFrame:Frame={x:0,z:0,dx:0,dz:1,reverse:false}
@@ -1396,15 +1386,7 @@ export class Traffic {
       }
     }
   }
-  private standing?:Blocker
-  private standingSince=Infinity
-  private lastVehicle={x:NaN,z:NaN}
-  private watchVehicle(vehicle:Blocker|undefined,dt:number){
-    const moved=vehicle?Math.hypot(vehicle.x-this.lastVehicle.x,vehicle.z-this.lastVehicle.z):NaN
-    if(!(moved<=STANDING_SPEED*dt))this.standingSince=vehicle?this.time:Infinity
-    this.lastVehicle.x=vehicle?.x??NaN;this.lastVehicle.z=vehicle?.z??NaN
-    this.standing=vehicle&&this.time-this.standingSince>=STANDING_FOR?vehicle:undefined
-  }
+  private standingVehicle = new StandingVehicle()
   private laneSide(actor:Actor){return actor.track.offset+actor.dodge+(actor.encroachOffset??0)+(actor.wrongWay?WRONG_WAY_LATERAL_OFFSET:0)}
   /** Road beside the lane that may be used to get past something: the drawn carriageway, or the lanes of this street where that has not loaded. */
   private openRoad(track:Track,x:number,z:number){
@@ -1435,7 +1417,7 @@ export class Traffic {
       const bus=this.stepBuses[b]
       if(this.busBlocks(bus,actor,frame)){hasStoppedBus=true;break}
     }
-    if(!this.standing&&!hasStoppedBus&&!hasPickup)return undefined
+    if(!this.standingVehicle.current&&!hasStoppedBus&&!hasPickup)return undefined
     let found:{blocker:Blocker,span:Span}|undefined
     const consider=(blocker:Blocker)=>{
       if(Math.abs(blocker.y-actor.y)>2)return
@@ -1444,7 +1426,7 @@ export class Traffic {
       if(span.along<0||gap>NOTICE||gap<-.5||Math.abs(span.side)>=span.halfSide+actor.halfWidth+.15)return
       if(!found||span.along<found.span.along)found={blocker,span}
     }
-    if(this.standing)consider(this.standing)
+    if(this.standingVehicle.current)consider(this.standingVehicle.current)
     if(hasStoppedBus){
       for(let b=0;b<this.stepBuses.length;b++){
         const bus=this.stepBuses[b]
@@ -1462,7 +1444,7 @@ export class Traffic {
       const busBlocker=(pass.blocker as Solid).isBus===true
       const gone=busBlocker
         ?(!(pass.blocker as Solid).isDwelling&&((pass.blocker as Solid).speed??0)>SLOW_BUS_RESUME&&span.along-span.halfAlong-actor.halfLength>1.5)
-        :(pass.blocker!==this.standing&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z))
+        :(pass.blocker!==this.standingVehicle.current&&!pickups.hasNearby(pass.blocker.x,pass.blocker.z))
       let keep=!gone&&span.along>-(span.halfAlong+actor.halfLength+1)&&span.along<NOTICE+10
       // Still behind it: give up when the way closes, say for someone coming the other way.
       if(keep&&span.along-span.halfAlong-actor.halfLength>1.5&&this.time>=(actor.overtakeCheckAt??0)){
@@ -3162,7 +3144,7 @@ export class Traffic {
     }
     actorOwners.set(actor,this)
     this.actors.push(actor)
-    this.insertObstacle(actor)
+    this.obstacles.add(actor)
     this.emitLifecycle('spawn',actor,camera,visible)
     return actor
   }
@@ -3335,16 +3317,10 @@ export class Traffic {
     }
     this.actors.length=write
     // Build spatial obstacle hash BEFORE spawning so both trySpawnFromPool and advanceActors share O(1) bin queries!
-    for(let i=0;i<this.activeObstacleBins.length;i++){
-      const bin=this.activeObstacleBins[i]
-      bin.length=0
-      this.obstaclePool.push(bin)
-    }
-    this.activeObstacleBins.length=0
     this.obstacles.clear()
-    for(let i=0;i<this.actors.length;i++)this.insertObstacle(this.actors[i])
-    this.watchVehicle(vehicle,dt)
-    if(vehicle)this.insertObstacle(vehicle)
+    for(let i=0;i<this.actors.length;i++)this.obstacles.add(this.actors[i])
+    this.standingVehicle.update(vehicle,dt,this.time)
+    if(vehicle)this.obstacles.add(vehicle)
 
     // Populate active nearby buses once per step (zero heap allocations) so spawns & avoidance see all bus states.
     const allBuses=getActiveBusSolids()
@@ -3906,6 +3882,7 @@ export class Traffic {
   }
   private advanceActor(actor:Actor,dt:number,decay:number,camera:Position,visible?:(point:Position)=>boolean){
       const obstacles=this.obstacles
+      applyCollisionHold(actor)
       const hl=this.dutyConfig.hiddenLifecycle
       let {track}=actor;const person=actor.kind==='person'
       const previousBlocker=actor.waitingFor
@@ -4521,7 +4498,7 @@ export class Traffic {
           if(!ghostActive&&ahead>0){
             if(align>=0.25&&lateral<latCorridor){
               // Same-direction car-following by exact kinematics sqrt(v_lead^2 + 2*a*margin)
-              const minNetClear=other===this.standing
+              const minNetClear=other===this.standingVehicle.current
                 ?Math.max(1.5,WAIT_GAP-actor.halfLength-oHalfAlong)
                 :(actor.kind==='scooter'&&!otherIsCar&&otherIsNpc?0.95:(this.cityFlowEnabled?1.35:0.85))
               const stopGap=Math.max(actor.kind==='scooter'&&!otherIsCar&&otherIsNpc?2.8:5.0,actor.halfLength+oHalfAlong+minNetClear)
@@ -5320,7 +5297,7 @@ export class Traffic {
       }
       this.position(actor)
       const nextBinKey=Math.floor(actor.x/16)*65536+Math.floor(actor.z/16)
-      if(nextBinKey!==prevBinKey)this.insertObstacle(actor)
+      if(nextBinKey!==prevBinKey)this.obstacles.add(actor)
       // Point the nose where it is going while it swerves.
       if(sideways&&advance>1e-4&&actor.track===track){
         const swerve=Math.atan2(dirX*advance-track.dz*Math.max(-.6*advance,Math.min(.6*advance,sideways)),dirZ*advance+track.dx*Math.max(-.6*advance,Math.min(.6*advance,sideways)))

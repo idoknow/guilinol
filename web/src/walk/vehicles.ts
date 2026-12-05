@@ -178,10 +178,13 @@ async function roadBits(encoded: string, encoding?: 'gzip') {
 export async function vehicles(
   scene: T.Scene,
   file: string,
-  land: (x: number, z: number, bikeHeading?: number, bikeY?: number, kind?: 'car') => boolean,
-  board?: (bx: number, by: number, bz: number, kind?: 'car') => BoardPos | null,
+  player: {
+    dismount(x: number, z: number, bikeHeading?: number, bikeY?: number, kind?: 'car'): boolean
+    board(bx: number, by: number, bz: number, kind?: 'car'): BoardPos | null
+  },
   env?: VehiclesEnv,
 ) {
+  const {dismount: land, board} = player
   const buffer = await fetchAsset(file)
   const data: Data = JSON.parse(
     await new Response(new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))).text(),
@@ -1778,6 +1781,7 @@ export async function vehicles(
     setOccupied(ids: ReadonlySet<string>) { occupied = ids },
     adoptCar,
     dropLastCar,
+    placeRescuedBike(x: number, y: number, z: number) { bike?.position.set(x, y, z) },
     get bike() { return bike },
     get rideKind(): RideKind | null { return bike ? bikeCtrl.kind : null },
     get vehicleType(): EbikeVehicleType | null { return bike && bikeCtrl.kind === 'bike' ? bikeCtrl.vehicleType : null },

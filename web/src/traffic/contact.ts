@@ -14,6 +14,17 @@ export type Solid={
   /** IDOK-753: on a street vehicle, the bus that has been held up by it and asks it to clear the bus path; renewed every bus frame. */
   yieldBus?:Solid,yieldBusTtl?:number,
 }
+// The traffic actor consumes the request on its next simulation step.
+const collisionHolds = new WeakMap<Solid, number>()
+export function requestCollisionHold(solid: Solid, untilMs: number) {
+  collisionHolds.set(solid, untilMs)
+}
+export function applyCollisionHold(solid: Solid) {
+  const deadline = collisionHolds.get(solid)
+  if (deadline === undefined) return
+  collisionHolds.delete(solid)
+  solid.holdUntil = Math.max(solid.holdUntil ?? 0, deadline)
+}
 type Point={x:number,y:number,z:number}
 export const cellKey=(col:number,row:number)=>col*65536+row
 type Visit=(x:number,z:number,callback:(solid:Solid)=>void)=>void

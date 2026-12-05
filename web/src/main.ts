@@ -127,7 +127,7 @@ import {
   type TrafficDutyController,
 } from './traffic-duty'
 import {createDutyTraffic} from './traffic/duty-traffic'
-import {isDown as isKnockdownDown, knockdown, triggerKnockdown} from './walk/knockdown'
+import {isDown as isKnockdownDown, knockdown} from './walk/knockdown'
 import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
 import {touchUi} from './ui/input-mode'
@@ -1342,7 +1342,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     knockdownBridge: {
       triggerKnockdown: (kind, dir, severity) => {
         if (trafficDuty && !trafficDuty.canStartKnockdown()) return
-        triggerKnockdown(kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
+        walker?.knockdown.request(kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
       },
       isDown: () => isKnockdownDown(),
     },

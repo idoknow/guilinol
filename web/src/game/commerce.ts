@@ -55,6 +55,7 @@ import {
 import {
   EBIKE_UPGRADE_MAX_KMH,
 } from '../walk/tuning'
+import {getMissionById} from '../missions'
 import {TITLE_BY_ID} from '../achievements/titles'
 
 import {rules} from '../smoke/data'
@@ -944,6 +945,18 @@ export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: num
   const penalty = spillSteps * 20
   const bonus = clampedSoup >= 0.90 ? fullBonus : 0
   return Math.max(floor, base + bonus - penalty)
+}
+
+/** The mission runner reports the result; commerce owns the payout schedule and ledger. */
+export function claimMissionReward(command: {
+  missionId: string
+  soupRatio: number
+  taxiFare: number
+  attemptNonce: string
+}) {
+  const mission = getMissionById(command.missionId)
+  if (!mission) throw new RangeError(`Unknown mission: ${command.missionId}`)
+  return settleMissionReward({...command, mission})
 }
 
 export function settleMissionReward(params: {
