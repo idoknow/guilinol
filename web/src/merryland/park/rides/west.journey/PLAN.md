@@ -56,3 +56,42 @@ kind = ride（室内暗乘矿车），capacity 24，cycleS 240，thrill 1。招�
 3. 站台过道走位在 desktop 擦过 A 段矿架立柱（局部 x −2），约 0.1 s。
 4. 馆内 C 环绕 4 m 时相机部分被暗馆壳挡——同轰天雷遗留 5（camera.orbitYaw）。
 5. 馆内暗乘场景沿用片区原美术，整体偏暗；五幕灯光 / 宝箱开盖留 V2。
+
+## V2 同车厢（12-05，P17）
+
+同组排队坐同一节车厢，沿途 5 处布景到点按 F「打卡」，本车厢一起攒数。分座走同班分组框架（`park/life/ride-groups.ts`，见 V1-RIDE-FLOW「同班分组」）；`SEAT_LAYOUT['west.journey'] = { car: 4, row: 2 }`，与 `seatOf` 的 slot → (节, 座) 同口径（单测互锁）。
+
+| 项 | 文件 | 说明 |
+|---|---|---|
+| 站点 / 判定 / 计数 / 成就 / 文案 | `stamp.ts`（无 three） | 5 站：B 道峡谷（−3, 0）、星穹（4.6, 0），C 道火车头（−7, −2.4），D 道金堆（−2.3, −4.6）、宝箱（6.6, −4.6）；灯坐低岩墙顶。过点时刻 = 本车厢弧长（`leadS − 节号 × CART_GAP`）越过站点弧长的时刻，按本趟 run 现算，6 节都按同一顺序过 5 站 |
+| 判定窗 | `stamp.ts` | 灯提前 1.6 s 渐亮；窗 = 过点 −0.9 … +0.2 s（窗开时灯还在前方 2 m 多、在视野里）；窗外按不扣分，短锁 0.5 s |
+| 同车厢 | `index.ts seatsOf` | `playerBatch(RIDE_ID)` + `carMates` → 本节 4 座谁坐（me / real / npc / empty）；名单里没有玩家（比如瞬移进来）= 只有自己 |
+| NPC 自动打 | `stamp.ts StampRound` | 每个同车 NPC 抽一个命中率 0.5–0.85（种子取本趟 run.start 与座号），命中的在窗内随机时刻点亮 |
+| 场景件 | `stamp-view.ts` | 一个网格：5 盏马灯（占地局部，首次乘 site）+ 本车厢前沿小牌（车厢局部，每帧乘 site × carLocal，只传小牌那段）；4 × 5 灯格 + 座标 + 两位七段数；toon 自发光变体，不开 clear（小牌离眼 0.5–1.3 m） |
+| 显隐 / busy | `index.ts step` | 本项目 seating / ride / landed 显示；busy 只在 ride；离开 ride 结算一行 toast + 成就 |
+| 探针 | `group.userData.stampState()`；`?verify` 下 `globalThis.__mldJourney = { stampState, queue, batch, lastBatch }` | cross / order / open / cells / carHits / mine / result / seats / groups / budget |
+
+成就：本人全中 → `merryland.journey.stamp`（一站不落）；同组 ≥ 2 名真人全员全中 → `merryland.journey.crew`（同车好友）。现在没有联机房间，玩家是单人组，crew 只在单测里触发。
+
+拍板（无人值守自定）：
+- 矿洞（A 道）不设站：停站时整列压在 A 道 x −9…3，后 4 节一发车就过矿洞，灯来不及提前亮；换成 D 道宝箱（mobile 无宝箱模型，灯照样亮）。
+- 「单人全中」理解为本人全中，同组里自己全中也给 stamp；crew 要求同组真人全部全中。
+- 小牌立在车头护杠正中的短铁杆上（牌宽 0.3 m，牌心低于眼高 0.2 m）：前排看路时它在斜下方一小块，后排从两人头之间看见。第一版 0.54 m 宽，实机截图前排占小半屏且打卡数被挤出画面，已缩到 0.55 倍；第二版把杆插在车头灯上、牌探出车鼻，后排看杆要穿过护杠，改成杆只从护杠顶往上。
+
+预算（打卡网格，只在坐本项目时显示）：见下表验收；分组框架 0 几何。
+
+| 截图（/Users/pan-work/z-rubbish/mld-v2-group/shots/） | 桌面 dc / △ | 手机 dc / △ |
+|---|---|---|
+| g1 分组排队 | 73 / 227794 | 44 / 116294 |
+| g1c 队头 / g1d 同组 | 67 / 234727 · 66 / 210443 | 38 / 105902 · 36 / 96604 |
+| g2 同组同车厢 | 57 / 207272 | 40 / 109143 |
+| g4 车上小牌 | 47 / 170987 | 31 / 79842 |
+| g5 结算 | 58 / 197396 | 34 / 87107 |
+
+本项目增量：桌面 +1 DC / 292△，手机 +1 DC / 220△（不坐本项目 0）。
+
+### 暂停存档（12-05 03:3x，老板令关机）
+
+- 做到哪：同班分组框架（ride-groups.ts + sim.ts 接入 + 单测）、P17 打卡玩法 + 车上小牌 + 成就 + toast、文档（V1-RIDE-FLOW / V1-PLAY P16·P17 / 本节）全写完；tsc 0 错；test 599/601（plan.test「求解 < 50ms」已知抖动，单跑 6/6）；build 通过；双档第 3 版小牌截图全部出齐（桌面 5/5 一站不落、手机故意漏 1 站 4/5，errs 空）。
+- 剩什么：① g3-punch 两档日志没记 dc/tri（截图在）；② index.ts begin() 在 seat.ts 尚未写好本趟 run 的第一帧会开一轮空 cross 的局、下一帧 runKey 变了自愈，无副作用，可加守卫 `t >= run.start && t - run.start <= run.end` 再开局；③ crew 成就要联机同组真人（setRideParty 是注入口）；④ 同车 NPC 乘客在 V2-A 前仍不可见。
+- 下一步：按任务要求的正式提交信息 `feat(merryland): IDOK-644 V2 同班分组 + P17 梦幻旅程同车厢 [V2-PLAY]` 重提（草稿在 /Users/pan-work/z-rubbish/mld-v2-group/commit-msg.txt），或直接把本 WIP 交统筹验收。

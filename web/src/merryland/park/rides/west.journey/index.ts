@@ -8,19 +8,35 @@
  * - 排队区陈设：迷宫上空白柱黄檐骑楼（两片），迷宫外沿木桶 / 告示牌（无字色块）/ 矿车轮轮换。
  * - 出口外照片取件亭（V2 钩子占位）：`group.userData.exitHook`。
  * - 彩蛋「淘金槽」：迷宫外沿一条木淘金槽，F 晃锡盘，第 5 次淘出一块金块（金块顶点并在静态网格末尾，只改 y）。
+ * - V2 同车厢打卡（./stamp.ts 纯逻辑 + ./stamp-view.ts 场景件）：乘坐段沿途 5 盏马灯到点亮，窗内 F 打卡；
+ *   同车厢 NPC 按命中率自动打；本车厢前沿小牌显示 4 座 × 5 站灯格 + 打卡数；到站一行 toast + 成就。
  *
- * 预算：一个静态 cutout 网格 + 一个拖车网格，二者互斥（进馆藏静态、出馆藏拖车）→ 任意时刻 1 DC（两档）。
+ * 预算：一个静态 cutout 网格 + 一个拖车网格，二者互斥（进馆藏静态、出馆藏拖车）→ 任意时刻 1 DC（两档）；
+ * 坐本项目时另加打卡网格 1 DC（desktop 292△ / mobile 220△），不坐不显示。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { carMates, PLAYER_GROUP, playerBatch, rideBatch, rideQueue } from '../../life/ride-groups.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
+import type { RideStage } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { HALL, HIDE_M, inHall, MOD_LABEL, planJourney, PROP_R, rectAt, RIDE_ID, TROUGH_R, type XZ } from './layout.ts'
-import { drawCart, JOURNEY_CARS, journeyTrain } from './seat.ts'
+import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyTrain, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
+import { arcOf, crossTau, StampRound, stampHud, STOPS, stampToast, type StampSeat } from './stamp.ts'
+import { createStampView, PAL } from './stamp-view.ts'
+
+const verify = (() => {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
+  } catch {
+    return false
+  }
+})()
 
 const WHITE = 0xf2f0e6
 const YELLOW = 0xf2c94c
@@ -260,6 +276,127 @@ function mount(ctx: ModCtx): ModInstance {
     return Math.hypot(ctx.player.x - L.trough.at[0], ctx.player.z - L.trough.at[1]) < PAN_M
   }
 
+  // ── V2 同车厢打卡 ──
+  const sv = createStampView(ctx, CART_SEATS)
+  if (sv.mesh) group.add(sv.mesh)
+  const link = createLocalLink(typeof localStorage === 'undefined' ? null : localStorage)
+  let round: StampRound | null = null
+  /** 本轮已结算（小牌在落站段继续亮着结果）。 */
+  let ended = false
+  let runKey = NaN
+  let seats: StampSeat[] = []
+  let myCar = 0
+  let tau = 0
+  let stage: RideStage = 'idle'
+  let lastResult: ReturnType<StampRound['result']> | null = null
+  let stopS: number[] | null = null
+  const hitT = STOPS.map(() => -Infinity)
+  const carM = new THREE.Matrix4()
+  const tmpC = new THREE.Color()
+  const myRide = () => {
+    const r = ctx.ride?.()
+    return r && r.id === RIDE_ID ? r : null
+  }
+  const riding = () => myRide()?.stage === 'ride'
+  const live = () => (round && !ended ? round : null)
+  /** 本车厢 4 座谁坐（玩家那一班的名单；名单里没有玩家 = 只有自己）。 */
+  const seatsOf = (slot: number): StampSeat[] => {
+    const { car, k } = seatOf(slot)
+    const out: StampSeat[] = Array.from({ length: CART_SEATS }, () => ({ role: 'empty' as const, group: -1 }))
+    const b = playerBatch(RIDE_ID)
+    if (b && b.layout.car === CART_SEATS && b.seats.some(x => x.kind === 'player' && seatOf(x.seat).car === car)) {
+      for (const x of carMates(b, slot)) out[x.seat % CART_SEATS] = { role: x.kind === 'player' ? 'me' : x.kind === 'remote' ? 'real' : 'npc', group: x.group }
+    }
+    for (let i = 0; i < CART_SEATS; i++) if (i !== k && out[i].role === 'me') out[i] = { role: 'empty', group: -1 }
+    out[k] = { role: 'me', group: PLAYER_GROUP }
+    return out
+  }
+  const begin = (tr: JourneyTrain, slot: number) => {
+    const L = tr.track.length
+    stopS ??= STOPS.map(st => arcOf(tr.track.pts, tr.track.acc, st.at[0], st.at[1]))
+    const run = tr.run
+    myCar = seatOf(slot).car
+    const off = myCar * CART_GAP
+    const sAt = (x: number) => (x >= run.end ? PARK_S + L : leadS(run, run.start + x, L)) - off
+    const cross = stopS.map(s => crossTau(sAt, s, L, 0, run.end))
+    seats = seatsOf(slot)
+    round = new StampRound(cross, seats, ((run.start * 1000) | 0) ^ (slot * 7919))
+    runKey = run.start
+    ended = false
+    hitT.fill(-Infinity)
+    lastResult = null
+  }
+  const finish = () => {
+    const r = round
+    if (!r || ended) return
+    ended = true
+    r.advance(Infinity)
+    const res = r.result()
+    lastResult = res
+    if (res.n <= 0) return
+    for (const a of res.awards) link.achievement(a)
+    toasts.push(stampToast(res))
+  }
+  const pulse = (k: number) => 0.5 + 0.5 * Math.sin(k)
+  /** 逐帧上色：马灯（本车厢的时刻）+ 小牌灯格 / 座标 / 打卡数。 */
+  const paint = () => {
+    const r = round
+    for (let i = 0; i < STOPS.length; i++) {
+      const st = r ? r.lamp(i, tau) : { s: 0, k: 0 }
+      const c =
+        st.s === 1 ? tmpC.copy(PAL.lampOff).lerp(PAL.lampPre, st.k)
+        : st.s === 2 ? tmpC.copy(PAL.lampPre).lerp(PAL.lampOpen, pulse(tau * 14))
+        : st.s === 3 ? tmpC.copy(PAL.lampDone).lerp(PAL.lampHit, Math.max(0, 1 - (tau - hitT[i]) / 0.5))
+        : st.s === 4 ? PAL.lampMiss
+        : PAL.lampOff
+      sv.setLamp(i, c)
+    }
+    const open = r ? r.openAt(tau) : -1
+    for (let k = 0; k < CART_SEATS; k++) {
+      const role = seats[k]?.role ?? 'empty'
+      sv.setMark(k, role === 'me' ? PAL.markMe : role === 'empty' ? PAL.cellEmpty : PAL.markSeat)
+      for (let c = 0; c < sv.stops; c++) {
+        const i = r ? (r.order[c] ?? -1) : c
+        let col: THREE.Color = PAL.cellEmpty
+        if (role !== 'empty') {
+          const v = r && i >= 0 ? r.cells[k * r.n + i] : 0
+          col = v === 1 ? (role === 'me' ? PAL.cellMine : PAL.cellHit) : v === 2 ? PAL.cellMiss : i === open && i >= 0 ? tmpC.copy(PAL.cellWait).lerp(PAL.cellOpen, pulse(tau * 14)) : PAL.cellWait
+        }
+        sv.setCell(k, c, col)
+      }
+    }
+    sv.setCount(r ? r.car : lastResult ? lastResult.car : 0)
+    sv.flush()
+  }
+  /** 打卡状态（验收 / Agent 探针用，只读）；?verify 下另挂 globalThis.__mldJourney。 */
+  const stampState = () => {
+    const r = round
+    return {
+      on: !!r && !ended, ended, stage, car: myCar, tau: +tau.toFixed(2),
+      seats: seats.map(s => s.role),
+      groups: seats.map(s => s.group),
+      cross: r ? r.cross.map(x => +x.toFixed(2)) : null,
+      order: r ? [...r.order] : null,
+      open: r ? r.openAt(tau) : -1,
+      next: r ? r.nextAt(tau) : -1,
+      cells: r ? Array.from({ length: CART_SEATS }, (_, k) => [...r.cells.slice(k * r.n, (k + 1) * r.n)]) : null,
+      carHits: r ? r.car : lastResult?.car ?? 0,
+      mine: r && r.me >= 0 ? r.hits(r.me) : lastResult?.mine ?? 0,
+      result: lastResult,
+      visible: sv.mesh?.visible ?? false,
+      budget: { dc: sv.mesh ? 1 : 0, tri: sv.tri },
+    }
+  }
+  group.userData.stampState = stampState
+  if (verify) {
+    ;(globalThis as Record<string, unknown>).__mldJourney = {
+      stampState,
+      queue: () => rideQueue(RIDE_ID),
+      batch: () => playerBatch(RIDE_ID),
+      lastBatch: () => rideBatch(RIDE_ID),
+    }
+  }
+
   const keys: XZ[] = [HALL]
   if (L.maze) keys.push(rectAt(L.maze, L.maze.depth / 2, L.maze.width / 2))
   if (L.photo) keys.push(L.photo.at)
@@ -267,8 +404,24 @@ function mount(ctx: ModCtx): ModInstance {
 
   return {
     group,
-    hud: () => (nearTrough() ? { prompt: pans >= PAN_GOLD_AT ? 'F 再晃一盘' : 'F 淘金', act: '淘金' } : null),
+    busy: riding,
+    hud() {
+      if (riding()) {
+        const r = live()
+        return { prompt: r ? stampHud(r, tau) : '沿途灯亮按 F 打卡', act: '打卡' }
+      }
+      return nearTrough() ? { prompt: pans >= PAN_GOLD_AT ? 'F 再晃一盘' : 'F 淘金', act: '淘金' } : null
+    },
     interact() {
+      if (riding()) {
+        // 乘坐段 F 全归打卡（窗外按不扣分，只短锁防连按）
+        const r = live()
+        if (r && r.press(tau) === 'hit') {
+          const i = r.openAt(tau)
+          if (i >= 0) hitT[i] = tau
+        }
+        return true
+      }
       if (!nearTrough()) return false
       pans++
       if (pans === PAN_GOLD_AT) {
@@ -287,6 +440,28 @@ function mount(ctx: ModCtx): ModInstance {
         if (inside) writeTrain(t)
       }
       if (stat) stat.visible = !inside
+      // V2 打卡：本项目上座 / 乘坐 / 落站时显示（马灯 + 本车厢小牌），乘坐段开新一轮、离开乘坐段结算
+      const now = myRide()
+      const st: RideStage = now ? now.stage : 'idle'
+      const tr = journeyTrain()
+      if (st === 'ride' && tr && (!round || runKey !== tr.run.start)) begin(tr, now!.slot)
+      if (st !== 'ride' && stage === 'ride') finish()
+      if (st === 'seating' && stage !== 'seating' && now) {
+        round = null
+        ended = false
+        seats = seatsOf(now.slot)
+        myCar = seatOf(now.slot).car
+        lastResult = null
+      }
+      stage = st
+      const show = !!tr && (st === 'seating' || st === 'ride' || st === 'landed')
+      if (sv.mesh) sv.mesh.visible = show
+      if (show && tr) {
+        tau = t - tr.run.start
+        live()?.advance(tau)
+        sv.place(tr.site, tr.carLocal(myCar, t, carM))
+        paint()
+      }
       let d = Infinity
       for (const [x, z] of keys) d = Math.min(d, Math.hypot(px - x, pz - z))
       group.visible = d < hideM
@@ -296,8 +471,15 @@ function mount(ctx: ModCtx): ModInstance {
       pans = 0
       showNugget(false)
       toasts.length = 0
+      round = null
+      ended = false
+      lastResult = null
+      stage = 'idle'
+      if (sv.mesh) sv.mesh.visible = false
     },
     dispose() {
+      if (verify) delete (globalThis as Record<string, unknown>).__mldJourney
+      sv.dispose()
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
       for (const m of meshes) m.geometry.dispose()
       group.clear()

@@ -66,7 +66,7 @@ test('NPC 走流程：阶段顺序对、走路阶段不超速（无瞬移）、�
           seq.set(i, s)
           if (st === 'queue' && prev === null) {
             joined.push(i)
-            const v = { i, join: k, gate: -1 }
+            const v = { i, join: k, gate: -1, group: sim.flowGroup(i) }
             visits.push(v)
             visit.set(i, v)
           }
@@ -86,11 +86,18 @@ test('NPC 走流程：阶段顺序对、走路阶段不超速（无瞬移）、�
   assert.deepEqual(fails.slice(0, 5), [])
   assert.ok(joined.length >= a.capacity * 2, `入队 ${joined.length} 人`)
   assert.ok(released.size >= a.capacity, `走完全程 ${released.size} 人`)
-  // 先到先上：早一批过闸的人入队不晚于晚一批的（同帧入队 / 同批过闸的并列）
-  const bad = []
+  // 先到先上（V2 按组）：组的到队 = 组里第一个人入队那帧（后到的组员插到组里）；早一批过闸的组到队不晚于晚一批的，
+  // 唯一例外是单人补空（前面的组整组放不下等下一班时，后面的单人先补空座）。同帧入队 / 同批过闸的并列。
   const done = visits.filter(v => v.gate >= 0)
-  for (const u of done) for (const v of done) if (u.gate < v.gate && u.join > v.join) bad.push(`${u.i}(入${u.join} 闸${u.gate}) 先于 ${v.i}(入${v.join} 闸${v.gate})`)
+  const gj = new Map()
+  for (const v of visits) if (v.group >= 0) gj.set(v.group, Math.min(gj.get(v.group) ?? Infinity, v.join))
+  const arrive = v => (v.group >= 0 ? gj.get(v.group) : v.join)
+  const bad = []
+  for (const u of done) for (const v of done) if (u.gate < v.gate && arrive(u) > arrive(v) && u.group >= 0) bad.push(`${u.i}(组${u.group} 入${arrive(u)} 闸${u.gate}) 先于 ${v.i}(入${arrive(v)} 闸${v.gate})`)
   assert.deepEqual(bad, [], '过闸顺序不是到队顺序')
+  // 单人补空只在前面有组等下一班时：插到前面的单人，被越过的都是组员
+  for (const u of done) for (const v of done) if (u.gate < v.gate && arrive(u) > arrive(v) && u.group < 0) assert.ok(v.group >= 0, `单人 ${u.i} 越过了单人 ${v.i}`)
+  assert.ok(visits.some(v => v.group >= 0), '队里没有成组的游客')
   for (const i of released) {
     const s = seq.get(i).join('>')
     assert.match(s, /^queue>gate>load>seating>ride>landed>unseating>exit/, `${i} 阶段 ${s}`)
