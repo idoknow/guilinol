@@ -766,7 +766,7 @@ export function createPark(): ParkScene {
   root.add(games.group)
   ledger.trackObject('base:games', games.group, { geometries: true, materials: true, label: 'games' })
   // IDOK-644 V1 项目插件：各项目会话只加自己目录，宿主自动收集。
-  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy }, modList)
+  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy, ride: () => flow.state() }, modList)
   root.add(mods.group)
   ledger.trackObject('base:mods', mods.group, { geometries: true, materials: true, label: 'mods' })
   // 人群先摆一帧（实例可见 → warm() 的 compileAsync 能编到 crowd 变体，进园首帧不卡）。

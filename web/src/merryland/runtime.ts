@@ -406,8 +406,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       park.skipTransit()
       return true
     }
-    // 排队 / 乘坐中 F 归项目（离队 / 提前下来）；否则返程站优先，再到项目入口
-    if (park.ride.busy) return park.ride.interact()
+    // 排队 / 乘坐中 F 归项目（离队 / 提前下来）；乘坐内互动插件 busy 时先给插件，没接住再回乘坐流程。否则返程站优先，再到项目入口
+    if (park.ride.busy) return (park.mods.busy && park.mods.interact()) || park.ride.interact()
     // 合影中 F / Esc / 触屏「退出」都先退出合影。
     if (park.play.photo) return park.play.interact()
     if (park.games.busy) return park.games.interact()

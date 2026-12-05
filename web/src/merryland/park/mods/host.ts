@@ -7,6 +7,7 @@ import * as THREE from 'three'
 import type { GameHostOptions } from '../play/games/host.ts'
 import type { StationBox } from '../core/types.ts'
 import type { SeatFn } from '../life/seats.ts'
+import type { RideStage } from '../play/ride-flow.ts'
 
 type XZ = readonly [number, number]
 
@@ -32,8 +33,19 @@ export interface RideFlowConfig {
   readonly camera?: { readonly mode?: 'first' | 'orbit'; readonly eyeY?: number; readonly orbitM?: number }
 }
 
-/** 插件拿到的上下文：与小游戏宿主同一套（toon、档位、玩家、人流、园路、碰撞表、忙碌闸）。 */
-export type ModCtx = Omit<GameHostOptions, 'storage'>
+/** 玩家此刻在哪个流程项目、哪一段（idle = 不在流程里）；slot = 本班次座位号。 */
+export interface RideNow {
+  readonly id: string | null
+  readonly stage: RideStage
+  readonly slot: number
+}
+
+/**
+ * 插件拿到的上下文：与小游戏宿主同一套（toon、档位、玩家、人流、园路、碰撞表、忙碌闸），外加 ride（乘坐内互动用）。
+ * 乘坐内互动（V1-PLAY P05–P17）：ride().id === 本项目 && stage === 'ride' 时 busy() 返回 true，F 先给插件
+ * （interact 返回 false 则回落到乘坐流程）；blocked() 在乘坐中恒为 true，本项目乘坐段内不看它。到 landed 必须让出 busy，F 才能离座。
+ */
+export type ModCtx = Omit<GameHostOptions, 'storage'> & { readonly ride?: () => RideNow }
 
 export interface ModHud {
   readonly prompt: string

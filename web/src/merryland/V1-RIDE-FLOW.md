@@ -109,3 +109,14 @@ export default mod
 3. 截图：复制 `/Users/pan-work/z-rubbish/mld-ride-flow-carousel/shot.tpl.mjs`，改牌坊外机位与按 F 点（牌坊 3.5 m 内），`mld.sh shot` 跑；四张（排队入口、排队中、乘坐、出口）+ 每张的 DC / △ / MB。探针：`viewer.merryland.getMetrics().flow` = `{ stage, id, camera, slot }`（`idle / queue / gate / load / seating / ride / landed / unseating / exit / leaving`），按 stage 等机位，别靠固定延时。
 4. 预算：桌面 ≤ 95 DC / 280k △ / 28 MB，移动 ≤ 60 / 160k / 8 MB（`getMetrics().budget` 是当前档上限）。
 
+
+## 乘坐内互动（插件，12-05）
+
+给 V1-PLAY P05–P17 这类「坐在车上 / 场内玩」的互动用。代码只写在本项目 `park/rides/<id>/` 里，不改共享文件。
+
+- `ctx.ride?.()` 返回 `{ id, stage, slot }`：玩家此刻在哪个流程项目、哪一段、本班次第几座；不在流程里 `stage === 'idle'`。
+- 插件 `busy()` 在 `ride().id === 本项目 && stage === 'ride'` 时返回 true：F 先给插件 `interact()`，返回 false 就回落到乘坐流程；HUD 提示和触屏互动键也换成插件的 `hud()`。
+- 乘坐中 `ctx.blocked()` 恒为 true（它管的是「别在排队 / 乘坐时开小游戏」），本项目乘坐段内不看它。
+- 到 `landed` 必须让出 busy，否则 F 离座会被插件吃掉。
+- 成就：`import { createLocalLink } from '../../play/glol-link.ts'`，`createLocalLink(localStorage).achievement('merryland.<项目>.<名>')`；奖券同一个 link 的 `grantTickets`。
+- WASD 操控（镭射战船、D式漂移、飞艇冲浪）另需输入轴，框架未开，先别做。
