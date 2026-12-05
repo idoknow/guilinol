@@ -27,6 +27,7 @@
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
+| [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
 | [perf-audit.md](perf-audit.md) | 城区渲染体检 | 记录 |
 | [perf-g5.md](perf-g5.md) | G5 默认街头车流复测 | 记录 |
 
@@ -81,7 +82,8 @@
 |---|---|---|
 | [aggregated-login.md](aggregated-login.md) | 聚合登录接入参考 | 记录 |
 | [cloud-save.md](cloud-save.md) | 登录存档同步 | 现行 |
-| [citizen.md](citizen.md) | 市民卡接口 | 现行 |
+| [citizen.md](citizen.md) | Guilin Pass（原市民卡）接口 | 现行 |
+| [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
 
@@ -106,11 +108,10 @@
 | [reviews/](reviews/) | 单个 issue 的评审材料 |
 | [qa/](qa/) | 专项验收材料 |
 | [perf/](perf/) | 性能专项数据 |
+| [M3 Pro 三跑与回归验证](perf/2026-12-04-m3-pro.md) | 三条路线波动与增加 200 个网格的实测 |
 | [perf-audit/](perf-audit/) | 渲染体检截图 |
 | [xp-schedule/](xp-schedule/) | 协作排期与合并记录 |
 
 ## 规划中的文档
 
-以下文档会随"地基"重构建立，建立后移到上面对应分类：
-
-- `perf-gate.md`：性能门禁的路线、指标和判定规则
+暂无。新增"地基"文档建立后直接登记到上面对应分类。
