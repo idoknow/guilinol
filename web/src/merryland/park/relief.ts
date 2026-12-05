@@ -111,7 +111,8 @@ export const RELIEF_PADS: readonly ReliefPad[] = [
   },
   // 东缘 x = 241 让开魔法工厂占地；南缘 z = -58.5 让开城堡排队迷宫
   { id: 'dream-castle', land: 'dream', name: '城堡台', ring: rect(212, -80, 241, -58.5), top: 4.4, base: 3.2 },
-  { id: 'europe-terrace', land: 'europe', name: '欧洲山城台', ring: rect(-76, -16, -32, 40), top: 3.2, base: 0 },
+  // 北缘 z = 24 退出灵湖东岸（再往北只剩 4–8 m 宽的临湖窄条，抬起来就成一道干沟）
+  { id: 'europe-terrace', land: 'europe', name: '欧洲山城台', ring: rect(-76, 24, -32, 44), top: 3.2, base: 0 },
 ]
 
 export const RELIEF_STAIRS: readonly ReliefStair[] = [
@@ -119,16 +120,16 @@ export const RELIEF_STAIRS: readonly ReliefStair[] = [
   { id: 'dream-grand', land: 'dream', a: [218, -28.4], b: [218, -36.6], half: 3, bottom: 0, top: 3.2 },
   // 城堡台：台地面 → 城堡前庭（偏西让开城堡排队迷宫）
   { id: 'dream-castle', land: 'dream', a: [220, -54.9], b: [220, -58.5], half: 3, bottom: 3.2, top: 4.4 },
-  // 欧洲山城台东侧 → 卡丁车广场
-  { id: 'europe-stair', land: 'europe', a: [-25.6, 12], b: [-32, 12], half: 3.5, bottom: 0, top: 3.2 },
+  // 欧洲山城台东缘 → 台下平地（往北 20 m 即卡丁车场）
+  { id: 'europe-stair', land: 'europe', a: [-25.6, 32], b: [-32, 32], half: 3.5, bottom: 0, top: 3.2 },
   // 欧洲山城台没有园路穿过：南缘补一条 1:12 无障碍直坡道（台阶旁的坡道）
-  { id: 'europe-ramp', kind: 'ramp', land: 'europe', a: [-38, 78.6], b: [-38, 40], half: 1.8, bottom: 0, top: 3.2 },
+  { id: 'europe-ramp', kind: 'ramp', land: 'europe', a: [-38, 82.6], b: [-38, 44], half: 1.8, bottom: 0, top: 3.2 },
 ]
 
 export const RELIEF_CONES: readonly ReliefCone[] = [
   {
     id: 'pacific-volcano', land: 'pacific', name: '火山坡', x: 38, z: 88,
-    tiers: [[24, 1.6], [18, 3.2], [12.5, 4.8], [7.5, 6.6]], run: 3, crater: { r: 3.6, depth: 1.4 },
+    tiers: [[24, 2.0], [18, 4.0], [12.5, 6.0], [7.5, 8.4]], run: 3, crater: { r: 3.6, depth: 1.8 },
   },
 ]
 

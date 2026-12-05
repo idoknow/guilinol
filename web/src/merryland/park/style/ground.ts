@@ -452,7 +452,7 @@ vec3 mldRelief( int mark, vec3 col, vec3 w, float paved, float fwm ) {
   stone = mix( stone, MLD_WALL_JOINT, joint * near );
   stone = mix( mix( sa, sb, 0.5 ), stone, max( near, 0.35 ) );
   vec3 top = col;
-  if ( lava ) top = mix( col, MLD_LAVA_EARTH, 0.55 );
+  if ( lava ) top = mix( col, MLD_LAVA_EARTH, 0.18 );
   return mix( top, stone, wall );
 }
 
