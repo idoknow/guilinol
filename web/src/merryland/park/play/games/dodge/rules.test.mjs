@@ -82,7 +82,7 @@ test('场地几何：世界 ↔ 场地系互逆；站位在场里、出局位在
   assert.ok(atDodge(s, c.x, c.z) && nearDodge(s, c.x, c.z))
 })
 
-test('选址：曼陀罗平地，场子 / 两头扔的人 / 场边都可走不下水，不压园路 / 设施 / 别的场子；离机位 13 / 14 ≥ 40 m', () => {
+test('选址：中国城湖岸平地，场子 / 两头扔的人 / 场边都可走不下水，不压园路 / 设施 / 别的场子；离机位 13 / 14 ≥ 40 m', () => {
   const s = DODGE_SITE
   const q = getPathQuery()
   const g0 = groundHeight(s.c[0], s.c[1])
@@ -94,7 +94,7 @@ test('选址：曼陀罗平地，场子 / 两头扔的人 / 场边都可走不�
     for (let b = -DODGE.halfB - 1.6; b <= DODGE.halfB + 1.6; b += 0.6) {
       const p = courtAt(s, a, b)
       const at = `(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`
-      assert.equal(zoneAt(p.x, p.z), 'mantuoluo', at)
+      assert.equal(zoneAt(p.x, p.z), 'china', at)
       assert.ok(walkable(p.x, p.z, 0.35) && !isWater(p.x, p.z), `${at} 不可走`)
       assert.ok(Math.abs(groundHeight(p.x, p.z) - g0) < 0.15, `${at} 不平`)
       assert.ok(insideObstacle(p.x, p.z, 0, mine) !== null, `${at} 不在占位里`)

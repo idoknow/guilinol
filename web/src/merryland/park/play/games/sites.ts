@@ -195,12 +195,12 @@ export const FREEZE_SITE: FreezeSite = {
   joinR: 3,
 }
 
-/** 丢沙包：场心 c、长轴 u（东偏北 20°）。场子 + 两头扔的人 + 场边出局区 ±7.4 × ±4.8 m 全是曼陀罗平地、不压园路 / 设施，离曼陀罗印台 ≥ 3 m（dodge / sites 单测校验）。 */
+/** 丢沙包：欢乐中国城西湖岸草坪，场心 c、长轴 u（顺湖岸）。场子 + 两头扔的人 + 场边出局区 ±7.4 × ±4.8 m 全是平地，不压园路 / 设施（dodge / sites 单测校验）；树是运行时种的，单测查不到，验收脚本用 sceneryNear 查场内无树。 */
 export const DODGE_SITE: DodgeSite = {
   id: 'game.dodge',
   name: '丢沙包',
-  c: [-85.3, -77.4],
-  u: [0.9397, 0.342],
+  c: [44, 144],
+  u: [0.9659, 0.2588],
   joinR: 1.8,
 }
 
