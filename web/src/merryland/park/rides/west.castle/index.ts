@@ -4,6 +4,7 @@ import { groundHeight } from '../../terrain.ts'
 import type { ParkMod } from '../../mods/host.ts'
 import flow from './flow.ts'
 import { buildHall, hat, stageMaterial } from './hall.ts'
+import { loadMagician, type Figure } from './magician.ts'
 import { castleSeat, hall } from './seat.ts'
 import { mountShow } from './show.ts'
 import { orb } from './stage.ts'
@@ -33,10 +34,6 @@ const mod: ParkMod = {
   mount(ctx) {
     const bucket = new Bucket()
     const k = new Kit(bucket)
-    const hallBucket = new Bucket()
-    const room = new Kit(hallBucket).at(hall.x, 0, hall.z, hall.yaw)
-    buildHall(room, ctx.tier)
-
     const mouthX = hall.x - 6.2 * Math.cos(hall.yaw)
     const mouthZ = hall.z + 6.2 * Math.sin(hall.yaw)
     for (const [x, z] of [flow.load!, flow.unload!]) {
@@ -64,15 +61,21 @@ const mod: ParkMod = {
     rack.ball(brass, 0.09, 0, 1.12, 0.06, 6, 4)
 
     // 悬球（厅里）、蛋球（场外）各自压在自己网格的末尾，单独上抬。
-    const orbStart = vertexCount(hallBucket)
-    room.ball(brass, 0.22, orb.x, orb.y, orb.z, 10, 6)
+    const buildRoom = (figure: Figure | null) => {
+      const hallBucket = new Bucket()
+      const room = new Kit(hallBucket).at(hall.x, 0, hall.z, hall.yaw)
+      buildHall(room, ctx.tier, figure)
+      const orbStart = vertexCount(hallBucket)
+      room.ball(brass, 0.22, orb.x, orb.y, orb.z, 10, 6)
+      const g = hallBucket.build()!
+      return { g, lift: lifter(g, orbStart) }
+    }
+    let { g: hallGeometry, lift: liftOrb } = buildRoom(null)
     const eggStart = vertexCount(bucket)
     trick.ball(brass, 0.105, 0, 1.03, 0, 8, 5)
 
     const geometry = bucket.build()!
-    const hallGeometry = hallBucket.build()!
     const liftEgg = lifter(geometry, eggStart)
-    const liftOrb = lifter(hallGeometry, orbStart)
     const group = new Group()
     // 场外道具、请上台动态件、大厅三个网格。演出段只画后两个，平时只画第一个：同屏仍是两次绘制。
     const outdoor = new Mesh(geometry, ctx.toon.slot('cutout', geometry))
@@ -81,6 +84,19 @@ const mod: ParkMod = {
     room3d.name = 'west.castle:hall'
     room3d.visible = false
     group.add(outdoor, show.mesh, room3d)
+    // 魔术师（桂林OL 角色）异步烘好后整厅重建一次、换几何；没烘好就空台，不画方块人。
+    let gone = false
+    void loadMagician(ctx.tier).then(f => {
+      if (!f) return
+      if (!gone) {
+        const next = buildRoom(f)
+        hallGeometry.dispose()
+        hallGeometry = next.g
+        liftOrb = next.lift
+        room3d.geometry = hallGeometry
+      }
+      f.geometry.dispose()
+    })
     group.userData.exitHook = { ...photo, yaw: 0.48, kind: 'photo' }
     const props = [egg, photo].map(p => ({ ...p, kind: 'circle' as const, r: 0.43, label: 'mod:west.castle' }))
     ctx.extra.push(...props)
@@ -123,6 +139,7 @@ const mod: ParkMod = {
           const i = ctx.extra.indexOf(prop)
           if (i >= 0) ctx.extra.splice(i, 1)
         }
+        gone = true
         geometry.dispose()
         hallGeometry.dispose()
         show.dispose()

@@ -42,8 +42,8 @@ export type P3 = readonly [number, number, number]
 export const stairs = { x: 0, w: 0.7, step: 0.165, front: stageFront, depth: 0.3 }
 /** 台上站位（眼位）：台口偏右，侧身对着帽、牌扇和魔术师，不挡观众看帽。 */
 export const spot: P3 = [0.55, stageTop + 1.6, -4.0]
-/** 魔术师：帽左后方，身子朝助手侧过一点。 */
-export const magician = { x: -0.85, z: -5.35, yaw: 0.35 }
+/** 魔术师站位：帽左后方，侧身朝帽和台上助手；远离帽子一侧的手举杖（magician.ts），不压牌扇。 */
+export const magician = { x: -0.95, z: -5.3, yaw: 0.9 }
 /** 悬球：魔术师魔杖指着的牌扇上方。 */
 export const orb = { x: 0, y: 2.9, z: -5.62 }
 /** 牌扇：帽后黄铜立杆顶上张开四张大扑克，牌心离轴 r、相邻夹角 step；越右越靠前。 */
