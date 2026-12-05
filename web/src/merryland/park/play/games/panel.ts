@@ -3,6 +3,8 @@
  *
  * - 匾挂左上区名牌下：印（绣 / 圈）+ 名 + 一句状态（等人秒数 / 倒数大字 / 第几抛 / 剩几个圈 / 名次奖券），下面是座次或得分。
  * - 签只在套圈出手时出现，横在 F 提示条正上方：三段签柱色（近 1 / 中 2 / 远 3 分），朱砂刻度来回走。
+ * - 舞龙换成「鼓点签」：同一位置，鼓点从右往左滑进朱砂印圈，落进圈那一下按 F；重拍金点；底沿一线金是全队气势，龙抬头时签框描金。
+ * - 猜灯谜换成「谜签」：同一位置，上面谜面、下面谜目 + 三盏灯的答案（灯号印 + 字）；站到哪盏灯下那项描边，挂了朱砂底，揭晓对的描金、错的变淡。
  * - 样式只用「山水印」令牌（--ui-*），自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css。
  * - 文本只在内容变化时重写；签的刻度每帧只改 transform。
  */
@@ -27,7 +29,41 @@ export interface PanelView {
   readonly rows: readonly PanelRow[]
   /** 套圈力度 0..1；null = 不显示签。 */
   readonly meter: number | null
+  /** 舞龙鼓点签；缺省 / null = 不显示。 */
+  readonly drum?: DrumView | null
+  /** 猜灯谜谜签；缺省 / null = 不显示。 */
+  readonly riddle?: RiddleCard | null
 }
+
+export interface RiddleCard {
+  readonly q: string
+  readonly kind: string
+  /** 三盏灯的答案（下标 = 灯号）。 */
+  readonly opts: readonly string[]
+  /** 本机挂在哪盏；没挂 −1。 */
+  readonly pick: number
+  /** 本机站在哪盏灯下；不在 −1。 */
+  readonly near: number
+  /** 谜底灯号；未揭晓 −1。 */
+  readonly answer: number
+}
+
+export interface DrumView {
+  /** 自己接下来的拍点：离现在几秒 + 重拍。 */
+  readonly cues: readonly { readonly dt: number; readonly big: boolean }[]
+  /** 全队气势 0..1。 */
+  readonly qi: number
+  readonly rising: boolean
+  /** 最近一次举杆结果；at 每次 +1（同等级连着来也要再闪）。 */
+  readonly grade: 'perfect' | 'good' | 'miss' | null
+  readonly at: number
+}
+
+/** 鼓点签看得见多远的拍（秒）。 */
+export const DRUM_AHEAD_S = 1.6
+const DRUM_W = 224
+const DRUM_HIT_X = 22
+const DRUM_DOTS = 7
 
 export interface GamePanel {
   set(view: PanelView | null): void
@@ -38,6 +74,8 @@ const STYLE_ID = 'mld-game-style'
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`
 const DR = MLD_LAND_PALETTE.dream
 const SEG = [DR.primary[2], DR.accent[4], DR.accent[3]].map(hex)
+const GOLD = hex(MLD_LAND_PALETTE.gate.accent[1])
+const CREAM = hex(MLD_LAND_PALETTE.china.primary[3])
 
 const CSS = `
 .mld-game {
@@ -154,7 +192,146 @@ const CSS = `
   border-radius: 1px;
   background: var(--ui-seal);
 }
+.mld-game-drum {
+  position: absolute;
+  left: 50%;
+  bottom: calc(66px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  width: ${DRUM_W}px;
+  height: 26px;
+  overflow: hidden;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-surface-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.mld-game-drum[data-rise="1"] {
+  border-color: ${GOLD};
+}
+.mld-game-drum__hit {
+  position: absolute;
+  left: ${DRUM_HIT_X - 9}px;
+  top: 3px;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 2px solid var(--ui-seal);
+  border-radius: 50%;
+}
+.mld-game-drum__hit[data-grade="perfect"] { background: ${GOLD}; animation: mld-drum-hit 280ms var(--ui-ease) both; }
+.mld-game-drum__hit[data-grade="good"] { background: ${CREAM}; animation: mld-drum-hit 280ms var(--ui-ease) both; }
+.mld-game-drum__hit[data-grade="miss"] { border-color: var(--ui-text-2); animation: none; }
+@keyframes mld-drum-hit {
+  from { transform: scale(1.35); }
+  to { transform: scale(1); }
+}
+.mld-game-drum__dot {
+  position: absolute;
+  left: -5px;
+  top: 8px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--ui-text);
+  will-change: transform;
+}
+.mld-game-drum__dot[data-big="1"] {
+  left: -7px;
+  top: 6px;
+  width: 14px;
+  height: 14px;
+  background: ${GOLD};
+}
+.mld-game-drum__qi {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 2px;
+  background: ${GOLD};
+  transform-origin: left;
+  will-change: transform;
+}
+.mld-game-riddle {
+  position: absolute;
+  left: 50%;
+  bottom: calc(66px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  width: 272px;
+  padding: 7px 8px 8px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-sm);
+  background: var(--ui-surface-float);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.mld-game-riddle__q {
+  margin: 0;
+  font: 600 15px / 1.4 var(--ui-serif);
+  letter-spacing: 0.04em;
+  text-wrap: balance;
+}
+.mld-game-riddle__foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.mld-game-riddle__kind {
+  margin-right: auto;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-seal);
+  white-space: nowrap;
+}
+.mld-game-riddle__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px 0 3px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-xs);
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.mld-game-riddle__opt i {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 2px;
+  font: 600 11px / 1 var(--ui-serif);
+  font-style: normal;
+  color: ${CREAM};
+  background: var(--ui-seal);
+}
+.mld-game-riddle__opt[data-near="1"] {
+  border-color: var(--ui-seal);
+}
+.mld-game-riddle__opt[data-pick="1"] {
+  border-color: var(--ui-seal);
+  background: var(--ui-seal);
+  color: ${CREAM};
+}
+.mld-game-riddle__opt[data-pick="1"] i {
+  color: var(--ui-seal);
+  background: ${CREAM};
+}
+.mld-game-riddle__opt[data-right="1"] {
+  border-color: ${GOLD};
+  background: ${GOLD};
+  color: var(--ui-text);
+}
+.mld-game-riddle__opt[data-wrong="1"] {
+  opacity: 0.42;
+}
 @media (max-width: 700px) {
+  .mld-game-riddle {
+    bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  }
+  .mld-game-drum {
+    bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  }
   .mld-game-meter {
     bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
   }
@@ -169,7 +346,8 @@ const CSS = `
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mld-game {
+  .mld-game,
+  .mld-game-drum__hit[data-grade] {
     animation: none;
   }
 }
@@ -217,6 +395,89 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
   const mark = el('span', 'mld-game-meter__mark')
   meter.append(mark)
 
+  const drum = el('div', 'mld-game-drum')
+  drum.setAttribute('aria-hidden', 'true')
+  const hit = el('span', 'mld-game-drum__hit')
+  const dots = Array.from({ length: DRUM_DOTS }, () => el('i', 'mld-game-drum__dot'))
+  const qiBar = el('span', 'mld-game-drum__qi')
+  drum.append(hit, ...dots, qiBar)
+  let drumAt = -1
+  let drumQi = -1
+  let drumRise = false
+  const setDrum = (root: HTMLElement, d: DrumView | null | undefined) => {
+    if (!d) {
+      drum.remove()
+      drumAt = -1
+      drumQi = -1
+      return
+    }
+    if (drum.parentElement !== root) root.append(drum)
+    const span = DRUM_W - DRUM_HIT_X - 8
+    dots.forEach((dot, i) => {
+      const c = d.cues[i]
+      if (!c || c.dt < -0.12) {
+        dot.style.display = 'none'
+        return
+      }
+      dot.style.display = ''
+      if ((dot.dataset.big === '1') !== c.big) dot.dataset.big = c.big ? '1' : ''
+      dot.style.transform = `translateX(${(DRUM_HIT_X + (c.dt / DRUM_AHEAD_S) * span).toFixed(1)}px)`
+    })
+    if (d.at !== drumAt) {
+      drumAt = d.at
+      if (d.grade) {
+        delete hit.dataset.grade
+        void hit.offsetWidth
+        hit.dataset.grade = d.grade
+      } else delete hit.dataset.grade
+    }
+    const q = Math.round(d.qi * 100) / 100
+    if (q !== drumQi) {
+      drumQi = q
+      qiBar.style.transform = `scaleX(${q})`
+    }
+    if (d.rising !== drumRise) {
+      drumRise = d.rising
+      drum.dataset.rise = d.rising ? '1' : ''
+    }
+  }
+
+  const card = el('div', 'mld-game-riddle')
+  card.setAttribute('role', 'status')
+  const cardQ = el('p', 'mld-game-riddle__q')
+  const cardFoot = el('div', 'mld-game-riddle__foot')
+  const cardKind = el('span', 'mld-game-riddle__kind')
+  const cardOpts = ['一', '二', '三'].map(n => {
+    const o = el('span', 'mld-game-riddle__opt')
+    o.append(el('i', '', n), el('b', ''))
+    return o
+  })
+  cardFoot.append(cardKind, ...cardOpts)
+  card.append(cardQ, cardFoot)
+  let cardKey = ''
+  const setCard = (root: HTMLElement, r: RiddleCard | null | undefined) => {
+    if (!r) {
+      card.remove()
+      cardKey = ''
+      return
+    }
+    if (card.parentElement !== root) root.append(card)
+    const key = `${r.q}|${r.kind}|${r.opts.join(',')}|${r.pick}|${r.near}|${r.answer}`
+    if (key === cardKey) return
+    cardKey = key
+    cardQ.textContent = r.q
+    cardKind.textContent = r.kind
+    cardOpts.forEach((o, i) => {
+      ;(o.lastChild as HTMLElement).textContent = r.opts[i] ?? ''
+      const flag = (k: string, on: boolean) => (on ? (o.dataset[k] = '1') : delete o.dataset[k])
+      flag('near', r.answer < 0 && r.pick < 0 && r.near === i)
+      flag('pick', r.answer < 0 && r.pick === i)
+      flag('right', r.answer === i)
+      flag('wrong', r.answer >= 0 && r.answer !== i)
+    })
+    card.setAttribute('aria-label', r.answer >= 0 ? `谜底 ${r.opts[r.answer]}` : `${r.q}（${r.kind}）`)
+  }
+
   let last = ''
   let lastP = -1
 
@@ -254,6 +515,8 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
       if (!v || !root) {
         box.remove()
         meter.remove()
+        setDrum(document.body, null)
+        setCard(document.body, null)
         last = ''
         lastP = -1
         return
@@ -275,10 +538,14 @@ export function createGamePanel(host?: HTMLElement | null): GamePanel {
           mark.style.transform = `translateX(${p * 100}%)`
         }
       }
+      setDrum(root, v.drum)
+      setCard(root, v.riddle)
     },
     dispose() {
       box.remove()
       meter.remove()
+      drum.remove()
+      card.remove()
       if (ownStyle) style?.remove()
     },
   }

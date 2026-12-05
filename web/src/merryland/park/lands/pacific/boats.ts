@@ -5,7 +5,7 @@
  * - 飞艇冲浪（baidu_verified_airship_02）：码头 → 链条坡 → 灰岩火山顶 U 弯 → 西坡白滑槽俯冲 → 碧绿击水池 → 导流槽漂回码头；
  *   3 艘 4 排 × 4 座橘红大船，60 s 一轮错相 20 s。茅草双檐站房 + 红燕尾旗 + 竹栏栈台。
  * - 镭射战船（official_pacific_01）：Ø26 墨绿池 + 灰石驳岸 + 黄管栏杆 + 池心火山激光靶岛 + 西岸茅草顶木栈码头；
- *   黑胶圈黄船体黄顶棚碰碰船 12 艘（移动 6），绕靶岛游弋、自转、轻颠。
+ *   黑胶圈黄船体黄顶棚碰碰船 12 艘（移动 10），绕靶岛游弋、自转、轻颠。
  * - 蹦极回收艇：红白小快艇，吊点下方候人 → 送岸边小码头 → 回位（相位同 life/ride-phase BUNGEE_*）。
  */
 import * as THREE from 'three'
@@ -17,6 +17,7 @@ import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pi
 import { rideHeightK } from '../../life/rides.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect, type P3, type Prof, type Track } from './track.ts'
+import { berthAngle, LASER_CAPACITY, LASER_RADIUS, LASER_RUN } from '../../rides/pacific.laser/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const TAU = Math.PI * 2
@@ -214,7 +215,7 @@ function surfStation(b: ParkBuild, desk: boolean): void {
 }
 
 /** 冲浪船（部件局部：原点 = 槽心，+z 前进）：4 排 × 4 座橘红大船 + 黄色防撞边 + 船头翘起。 */
-export function drawSurfBoat(k: Kit, i: number, desk: boolean, camSeat: boolean): void {
+export function drawSurfBoat(k: Kit, i: number, desk: boolean, boardingBoat: boolean): void {
   const L = 5.4
   k.box(SURF_HULL, 2.0, 0.6, L, 0, 0.35, 0)
   k.box(0xf2c81e, 2.06, 0.14, L + 0.06, 0, 0.62, 0)
@@ -222,9 +223,9 @@ export function drawSurfBoat(k: Kit, i: number, desk: boolean, camSeat: boolean)
   for (let r = 0; r < SURF_ROWS; r++) {
     const z = L / 2 - 1.3 - r * 1.05
     k.box(SURF_SEAT, 1.8, 0.5, 0.18, 0, 0.85, z - 0.35)
+    if (boardingBoat) continue // Reserve all 16 seats for the current group.
     for (let c = 0; c < 4; c++) {
       const x = -0.67 + c * 0.45
-      if (camSeat && r === 0 && c === 1) continue
       if (desk ? (r * 4 + c + i) % 3 !== 0 : (r + c + i) % 3 === 0) rider(k, x, 0.62, z, 0, i * 16 + r * 4 + c, r === 0)
     }
   }
@@ -243,6 +244,7 @@ export interface Laser {
   readonly x: number
   readonly z: number
   readonly boats: number
+  departedAt: number
 }
 
 /** 墨绿池（湖中石砌圆池）+ 黄管栏杆 + 火山靶岛（激光靶灯）+ 西岸茅草顶木栈码头 + 原名招牌。 */
@@ -252,14 +254,14 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
   const n = desk ? 36 : 12
   const ring: THREE.Vector3[] = []
   for (let i = 0; i < n; i++) {
-    const a = (i / n) * TAU
+    const a = -Math.PI / 2 + 0.19 + (i / (n - 1)) * (TAU - 0.38)
     ring.push(new THREE.Vector3(s.x + Math.sin(a) * s.r, WATER_Y, s.z + Math.cos(a) * s.r))
   }
   // 灰石驳岸（水面上 0.9 m）+ 黄管扶手
-  k.geo(0x7d7a74, sweep(ring, rect(-0.45, 0.45, -0.5, 0.9), true, true), 0, 0, 0)
+  k.geo(0x7d7a74, sweep(ring, rect(-0.45, 0.45, -0.5, 0.9), true, false), 0, 0, 0)
   if (desk) {
     const rail = ring.map(v => v.clone())
-    k.geo(0xe0b020, sweep(rail, rect(-0.07, 0.07, 1.61, 1.75), true, true), 0, 0, 0)
+    k.geo(0xe0b020, sweep(rail, rect(-0.07, 0.07, 1.61, 1.75), true, false), 0, 0, 0)
     for (let i = 0; i < n; i += 2) k.cyl(0xe0b020, 0.05, 0.05, 0.85, 5, ring[i].x, WATER_Y + 0.9, ring[i].z)
   }
   // 墨绿池水（压在湖面上 1 cm）
@@ -291,7 +293,7 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
     for (let i = 0; i < 3; i++) dk.cyl(0x1a1a1a, 0.9, 0.9, 0.4, 10, 3.0 + (i % 2) * 0.3, 0.05, -1.8 + i * 1.8)
   }
   b.clear.push({ x: dx, z: s.z, r: 4 })
-  return { x: s.x, z: s.z, boats: desk ? 12 : 6 }
+  return { x: s.x, z: s.z, boats: desk ? 12 : 10, departedAt: -Infinity }
 }
 
 /** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌 + 驾驶员。 */
@@ -310,24 +312,25 @@ export function drawLaserBoat(k: Kit, i: number, desk: boolean): void {
     // 水枪（激光炮）
     k.cyl(0x2aff6a, 0.06, 0.04, 0.5, 5, 0.25, 0.95, 0.55, 0, Math.PI / 2.4, 0)
   }
-  if (i !== 0) rider(k, 0, 0.55, -0.35, 0, 40 + i, false)
+  if (i >= LASER_CAPACITY) rider(k, 0, 0.55, -0.35, 0, 40 + i, false)
 }
 /** 镭射相机座位（0 号船驾驶位）。 */
 export const LASER_SEAT_EYE = { eye: [0, 0.55 + 0.75, -0.3] as const, look: [0, -0.15, 1] as const }
 
-/** 碰碰船游弋：绕靶岛的漂移圆（半径 5.8 … 9，离码头 / 池沿 ≥ 1 船宽）、各船角速度 / 相位不同，船头大致顺行，叠加自转摆与颠簸。 */
+/** 碰碰船游弋：绕靶岛的外圈八艘从西岸泊位同速绕岛一圈，内圈背景船持续游弋。 */
 export function laserPose(L: Laser, t: number, i: number, out: THREE.Matrix4, tmp = new THREE.Matrix4()): THREE.Matrix4 {
-  const dir = i % 2 ? 1 : -1
-  const w = dir * (0.16 + 0.03 * (i % 4))
-  const a = (i / L.boats) * TAU + w * t + 0.35 * Math.sin(0.27 * t + i * 1.3)
-  const r = 7.4 + 1.6 * Math.sin(0.19 * t + i * 2.1)
-  const x = L.x + Math.sin(a) * r
-  const z = L.z + Math.cos(a) * r
-  const yaw = a + (dir * Math.PI) / 2 + 0.5 * Math.sin(0.6 * t + i)
-  const bob = 0.05 * Math.sin(2.3 * t + i)
+  const passenger = i < LASER_CAPACITY
+  const u = Math.min(1, Math.max(0, (t - L.departedAt) / LASER_RUN))
+  const lap = u * u * (3 - 2 * u)
+  const underway = passenger ? Math.sin(Math.PI * u) : 1
+  const a = passenger
+    ? berthAngle(i) + TAU * lap
+    : TAU * (i - LASER_CAPACITY) / (L.boats - LASER_CAPACITY) + 0.21 * t
+  const r = passenger ? LASER_RADIUS : 6.7 + 0.35 * Math.sin(t * 0.32 + i)
+  const yaw = a + Math.PI / 2 + underway * 0.08 * Math.sin(0.6 * t + i)
   out.makeRotationY(yaw)
-  out.multiply(tmp.makeRotationX(0.04 * Math.sin(1.7 * t + i * 0.7)))
-  out.setPosition(x, WATER_Y + 0.05 + bob, z)
+  out.multiply(tmp.makeRotationX(underway * 0.018 * Math.sin(t + i)))
+  out.setPosition(L.x + Math.sin(a) * r, WATER_Y + 0.05 + underway * 0.025 * Math.sin(2 * t + i), L.z + Math.cos(a) * r)
   return out
 }
 

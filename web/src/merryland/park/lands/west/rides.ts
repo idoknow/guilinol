@@ -6,12 +6,15 @@
  */
 import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
-import { htlLift, journeyCart, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
+import { htlLift, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { arcPts, boneSeat, booth, fenceLine, harnessSeat, innerBox, LoopPath, palisade, steps } from '../../kits/ride-parts-west-dream.ts'
+import { arcPts, booth, fenceLine, harnessSeat, innerBox, palisade, steps } from '../../kits/ride-parts-west-dream.ts'
 import { octCanopy, steppedGable, totemPole, type TotemSeg } from '../../kits/western.ts'
 import { GOLD, bm, glow, place, shade, sign, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { HTL_YAW, WEST_SPEC } from './spec.ts'
+import htlFlow from '../../rides/west.htl/flow.ts'
+import { htlSeat } from '../../rides/west.htl/seat.ts'
+import { bindJourney, drawCart } from '../../rides/west.journey/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = WEST_SPEC.palette
@@ -153,7 +156,8 @@ export function hongtianlei(b: ParkBuild): void {
       bk.box(0xf4c430, w - 0.1, 0.16, 0.18, 0, 0.62, 0.26)
     }
   }
-  registerSeat(b, 'west.htl', boneSeat(R.m, lift, new THREE.Vector3(XS[1], SEAT_Y + 0.82, SEAT_D - 0.02), new THREE.Vector3(0, -0.12, 1)))
+  // V1 分座 + 上台走位（rides/west.htl/seat.ts；座表与上面 seat() 的假人摆法同式）
+  registerSeat(b, 'west.htl', htlSeat(R.m, lift, !mob, htlFlow.load ?? null))
   // ── 夜：塔前两角竖向跑马灯（图腾以上）+ 塔冠暖光 + 展翼尖红灯
   for (let y = TT + 1; y < H - 3; y += 3.3) for (const x of [-TW, TW]) p.chase.box(0xffd166, 0.22, 0.22, 0.22, x, y, TW + 0.24)
   glow(p, 0, H - 2.4, 2.0, 0xffc857, 2.6)
@@ -183,7 +187,7 @@ export function hongtianlei(b: ParkBuild): void {
  * 梦幻旅程（室内暗乘矿车，报告第二章：黄墙红边城堡式馆 + 阶梯山花假立面 + 原名灯箱）：馆 25 × 9.6 m 退离支路，
  * 前右角让开支路弯（局部 x > 2 的前沿只到 z 3.8），左段假立面挑出雨棚 + 进 / 出两门、两侧小塔楼。
  * 室内 = 面朝内的暗色壳（外面看不见）+ 4 条往返车道：A 矿洞木框 → B 峡谷石笋 + 星穹 → C 迎面火车头 → D 金矿回程，东侧回站。
- * 单车挂运转层骨（journeyCart 0…1 轨程），第一视角 = 前排左座。
+ * 矿车：6 节 2×2 四座编组（头车挂运转层骨，后 5 节插件画），玩家坐好才发车跑一整圈（rides/west.journey/seat.ts）。
  */
 export const JOURNEY_TRACK_Y = 0.3
 export function journeyTrack(): [number, number, number][] {
@@ -269,21 +273,9 @@ export function magicalJourney(b: ParkBuild): void {
     for (const [x0, x1, z] of [[-10, 9, 2.4], [-10, 8.2, 0], [-10, 8.2, -2.4], [-10, 10.4, -4.6]] as const) k.box(0x34343c, x1 - x0, 0.08, 0.6, (x0 + x1) / 2, 0.26, z)
     k.box(0x34343c, 0.6, 0.08, 5.4, 11.2, 0.26, -1.1)
   }
-  // ── 矿车（运转层骨）：木车斗 + 金边 + 红靠背 + 黄护杠；第一视角 = 前排左座
-  const path = new LoopPath(journeyTrack(), true)
-  const pos = new THREE.Vector3()
-  const dir = new THREE.Vector3()
-  const pose = (t: number, m: THREE.Matrix4) => {
-    path.at(journeyCart(t) * path.length, pos, dir)
-    m.makeRotationY(Math.atan2(dir.x, dir.z)).setPosition(pos)
-  }
-  const ck = rideBone(b, 'magicalJourney', p.k.m, pose)
-  ck.block(0x7a4a24, 1.44, 0.86, 1.9, 0, 0, 0)
-  ck.box(0xd8a830, 1.12, 0.1, 0.1, 0, 1.12, 0.25)
-  if (!mob) {
-    ck.box(0xd8a830, 1.52, 0.12, 1.98, 0, 0.86, 0)
-    ck.box(0x8a1e1e, 1.3, 0.7, 0.14, 0, 1.15, -0.76)
-    ck.box(0xffe08a, 0.34, 0.2, 0.06, 0, 0.6, 0.96)
-  }
-  registerSeat(b, 'west.journey', boneSeat(p.k.m, pose, new THREE.Vector3(-0.33, 1.38, -0.3), new THREE.Vector3(0, -0.08, 1)))
+  // ── 矿车编组头车（运转层骨）：6 节 2×2 四座编组的第一节；后 5 节由插件 rides/west.journey 画，姿态 / 分座见其 seat.ts
+  const train = bindJourney(p.k.m, journeyTrack())
+  const ck = rideBone(b, 'magicalJourney', p.k.m, (t, m) => train.carLocal(0, t, m))
+  drawCart(ck, mob)
+  registerSeat(b, 'west.journey', train.seat)
 }

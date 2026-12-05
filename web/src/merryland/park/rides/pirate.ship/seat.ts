@@ -1,0 +1,207 @@
+/**
+ * 海盗船分座座位（V1 乘坐流程 `ctx.slot` → 具体空座）：片区 lands/pirate/rides.ts 用它替换单座 rigSeat。
+ *
+ * - 座表：8 排 × 5 座里没摆假人的空座（与 rides.ts drawShipDetail 同式，改那边要同步这里），首座见 FIRST。
+ *   座位眼位 = 排中心往背后 0.08 m、座面 0.42 + 0.75；视线朝排的朝向（中间 6 排朝船心、两端观景排朝船外），略俯。
+ * - 上座（stage = seating）：上客点在南侧高台下，框架直线插值会穿 2.9 m 高台。自带走位：
+ *   上客点 → 高台下往西 → 西端台阶脚 → 台阶顶 → 平台口 → 沿平台走到本排闸门 → 跨进本排 → 座位；停稳剩余时间内走完（2.6–4.5 m/s）。
+ * - 乘坐 / 停稳：座位随船体（rideBone 同一姿态矩阵 × 眼位），摆动时贴座不悬空。
+ * - 每个 slot 自带走位状态（同批多人各走各的）。
+ */
+import * as THREE from 'three'
+import { PIRATE_CYCLE } from '../../life/ride-phase.ts'
+import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+
+/** 船体参数（rides.ts 同名常量的镜像）。 */
+export const SHIP_ROW_X = [1.5, 3.1, 4.7, 6.3] as const
+export const SHIP_ROW_FLOOR = [1.6, 2.05, 2.5, 2.95] as const
+export const SHIP_SEAT_Z = [-1.84, -0.92, 0, 0.92, 1.84] as const
+/** 上客平台面（离摆架底座）、平台内外沿 z、台阶。 */
+const PLAT_Y = 2.9
+const WALK_Z = 4.3
+const GATE_Z = 3.35
+const UNDER_Z = 3.7
+const STAIR_FOOT: readonly [number, number] = [-9.6, 5.95]
+const STAIR_TOP: readonly [number, number] = [-4.3, 5.95]
+const LANDING: readonly [number, number] = [-3.35, 5.6]
+/** 站立眼高（flow-session STAND_EYE_M）。 */
+const EYE_M = 1.6
+const WALK_MPS = 2.6
+const FAST_MPS = 4.5
+const MIN_DUR_S = 0.9
+const LOOK_M = 1.6
+
+export interface ShipSeatRef {
+  /** 排号 0..3（离船心由近到远）。 */
+  readonly j: number
+  /** 船身 +x / −x 半边。 */
+  readonly sx: -1 | 1
+  /** 座号 0..4（排局部 x = SHIP_SEAT_Z[i]）。 */
+  readonly i: number
+}
+
+/** 该座有没有假人（与 rides.ts drawShipDetail 同式）。 */
+export function shipHasDummy(j: number, sx: number, i: number, desk: boolean): boolean {
+  const s = sx > 0 ? 1 : 0
+  if (desk) {
+    if ((i + j * 3 + s) % 4 === 3) return false
+    if (j === 3 && sx > 0 && i === 1) return false
+    return true
+  }
+  return (j + s) % 2 === 0 && i % 2 === 0
+}
+
+/**
+ * 玩家首座：+x 第 3 排（j = 2）南端靠平台那座，面朝船心——看得到对面几排乘客、桅帆与起落的天际线。
+ * （+x 观景排面朝船尾甲板，甲板上翘高过眼睛，第一视角整屏是甲板与压腿杠，不当首座。）两档都是空座。
+ */
+const FIRST: ShipSeatRef = { j: 2, sx: 1, i: 4 }
+
+/** 空座表：首座第一，其余按排由外到内、+x 先、座号顺序。 */
+export function shipSeatList(desk: boolean): ShipSeatRef[] {
+  const out: ShipSeatRef[] = [FIRST]
+  for (let j = 3; j >= 0; j--) {
+    for (const sx of [1, -1] as const) {
+      for (let i = 0; i < 5; i++) {
+        if (j === FIRST.j && sx === FIRST.sx && i === FIRST.i) continue
+        if (!shipHasDummy(j, sx, i, desk)) out.push({ j, sx, i })
+      }
+    }
+  }
+  return out
+}
+
+export const shipSeatFor = (list: readonly ShipSeatRef[], slot: number): ShipSeatRef =>
+  list[((Math.floor(slot) % list.length) + list.length) % list.length]
+
+/** 座位眼位与视线（船身局部，枢轴为原点）。 */
+export function shipSeatLocal(ref: ShipSeatRef, keel: number): { eye: [number, number, number]; look: [number, number, number] } {
+  const face = ref.j === 3 ? ref.sx : -ref.sx
+  const xr = ref.sx * SHIP_ROW_X[ref.j]
+  return {
+    eye: [xr - 0.08 * face, keel + SHIP_ROW_FLOOR[ref.j] + 0.42 + 0.75, -face * SHIP_SEAT_Z[ref.i]],
+    look: [face, -0.04, 0],
+  }
+}
+
+/** 停稳剩余秒（摆动中 = 0）：pirateEnv 在 c < 2 与 c ≥ 39 为 0。 */
+export function shipStopLeft(t: number): number {
+  const C = PIRATE_CYCLE.cycle
+  const c = ((t % C) + C) % C
+  if (c >= 39) return C - c + 2
+  return c < 2 ? 2 - c : 0
+}
+
+/** 上座走位折线（平台局部系，y = 脚下高度）：上客点局部 (lx, lz) → … → 本排闸门口。 */
+export function shipBoardLocal(lx: number, lz: number, seatX: number): [number, number, number][] {
+  const pts: [number, number, number][] = [
+    [lx, 0, lz],
+    [lx, 0, UNDER_Z],
+    [-8.0, 0, UNDER_Z],
+    [STAIR_FOOT[0], 0, STAIR_FOOT[1]],
+    [STAIR_TOP[0], PLAT_Y, STAIR_TOP[1]],
+    [LANDING[0], PLAT_Y, LANDING[1]],
+    [LANDING[0], PLAT_Y, WALK_Z],
+    [seatX, PLAT_Y, WALK_Z],
+    [seatX, PLAT_Y, GATE_Z],
+  ]
+  return pts.filter((p, k) => k === 0 || Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1], p[2] - pts[k - 1][2]) > 1e-3)
+}
+
+const smooth = (x: number) => x * x * (3 - 2 * x)
+
+interface Walk {
+  path: THREE.Vector3[]
+  cum: number[]
+  len: number
+  t0: number
+  dur: number
+  lastT: number
+  end0: THREE.Vector3
+}
+
+/**
+ * 片区登记用。pose = 船体姿态（rest × Rz(angle)）；plat = 摆架底座局部 → 世界（平台局部系）；keel = 龙骨 y（枢轴起算）；
+ * load = 上座点世界 xz（flow 规划；null = 不走台阶，直接贴座）。
+ */
+export function shipSeat(
+  pose: (t: number, out: THREE.Matrix4) => void,
+  plat: THREE.Matrix4,
+  keel: number,
+  desk: boolean,
+  load: readonly [number, number] | null,
+): SeatFn {
+  const list = shipSeatList(desk)
+  const m = new THREE.Matrix4()
+  const inv = plat.clone().invert()
+  const live = new THREE.Vector3()
+  const liveF = new THREE.Vector3()
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  const walks = new Map<number, Walk>()
+  const lastStage = new Map<number, SeatCtx['stage']>()
+
+  const at = (ref: ShipSeatRef, t: number, out: THREE.Vector3, f?: THREE.Vector3) => {
+    const s = shipSeatLocal(ref, keel)
+    pose(t, m)
+    out.set(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(m)
+    if (f) f.set(s.look[0], s.look[1], s.look[2]).transformDirection(m)
+  }
+  const pointAt = (w: Walk, s: number, out: THREE.Vector3) => {
+    const p = w.path
+    if (s <= 0) return out.copy(p[0])
+    for (let i = 1; i < p.length; i++) {
+      if (s <= w.cum[i]) return out.lerpVectors(p[i - 1], p[i], (s - w.cum[i - 1]) / Math.max(1e-6, w.cum[i] - w.cum[i - 1]))
+    }
+    return out.copy(p[p.length - 1])
+  }
+  const build = (t: number, ref: ShipSeatRef): Walk | null => {
+    if (!load) return null
+    const end0 = new THREE.Vector3()
+    at(ref, t, end0)
+    const lp = new THREE.Vector3(load[0], 0, load[1]).applyMatrix4(inv)
+    const se = end0.clone().applyMatrix4(inv)
+    const path = shipBoardLocal(lp.x, lp.z, se.x).map(([x, y, z]) => new THREE.Vector3(x, y + EYE_M, z).applyMatrix4(plat))
+    path.push(end0.clone())
+    const cum = [0]
+    for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]))
+    const len = cum[cum.length - 1]
+    const dur = Math.max(MIN_DUR_S, len / FAST_MPS, Math.min(len / WALK_MPS, shipStopLeft(t) - 0.5))
+    return { path, cum, len, t0: t, dur, lastT: t, end0 }
+  }
+
+  return (t, seat, fwd, ctx) => {
+    const stage = ctx?.stage ?? 'ride'
+    const slot = ctx?.slot ?? 0
+    const ref = shipSeatFor(list, slot)
+    at(ref, t, live, liveF)
+    let w = walks.get(slot) ?? null
+    if (stage === 'seating' && (lastStage.get(slot) !== 'seating' || !w || t - w.lastT > 1.5)) {
+      w = build(t, ref)
+      if (w) walks.set(slot, w)
+      else walks.delete(slot)
+    }
+    lastStage.set(slot, stage)
+    if (w) w.lastT = t
+    const tau = w ? (t - w.t0) / w.dur : 1
+    if (!w || tau >= 1 || stage !== 'seating') {
+      if (stage !== 'seating') walks.delete(slot)
+      seat.copy(live)
+      fwd.copy(liveF)
+      return true
+    }
+    const tc = Math.max(0, tau)
+    const u = 0.5 * tc + 0.5 * smooth(tc)
+    const s = u * w.len
+    pointAt(w, s, seat)
+    // 终点跟活座位（停稳时船不动，差值≈0）
+    seat.addScaledVector(b.subVectors(live, w.end0), u)
+    pointAt(w, Math.min(w.len, s + LOOK_M), a)
+    a.sub(pointAt(w, s, b))
+    const h = Math.hypot(a.x, a.z)
+    const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5 - 0.08, a.z / h) : b.copy(liveF)
+    const k = THREE.MathUtils.clamp((w.len - s) / LOOK_M, 0, 1)
+    fwd.copy(liveF).normalize().multiplyScalar(1 - k).addScaledVector(dir, k)
+    return true
+  }
+}

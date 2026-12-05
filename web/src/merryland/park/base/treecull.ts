@@ -79,7 +79,8 @@ export function createTreeCull(meshes: readonly THREE.InstancedMesh[], maxDistM:
       const pe = pvm.elements
       let same = true
       for (let i = 0; i < 16; i++) {
-        if (Math.abs(pe[i] - last[i]) > 1e-6) {
+        // last 初值 NaN：NaN 比较恒为 false，写成「不 ≤」首帧才会算（IDOK-975 查出旧写法让裁剪从未生效）
+        if (!(Math.abs(pe[i] - last[i]) <= 1e-6)) {
           same = false
           break
         }

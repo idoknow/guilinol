@@ -8,10 +8,13 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { flyingAngle, flyingLift, flyingTilt, rideBone, rideHeightK, rideStatic, screamSwingAngle, screamSwingSpin, waterBucketTip } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { boneSeat, booth, fenceLine, geoOf, harnessSeat, localSeat, Route, steps, trough } from '../../kits/ride-parts-west-dream.ts'
+import { boneSeat, booth, fenceLine, geoOf, harnessSeat, steps, trough } from '../../kits/ride-parts-west-dream.ts'
 import { atlasRemap, bm, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { SCREAM_RIG } from './spec.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import flyingFlow from '../../rides/dream.flying/flow.ts'
+import { blueSlide, waterSeat } from '../../rides/dream.water/seat.ts'
+import { flyingSeat } from '../../rides/dream.flying/seat.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -129,19 +132,8 @@ export function flyingTower(b: ParkBuild): void {
     pose16(0)
     b.animators.push(t => pose16(t))
   }
-  // 第一视角：0 号飞椅外侧座（与 InstancedMesh 同一套矩阵；朝前进方向、略俯视）
-  {
-    const m = new THREE.Matrix4()
-    const tmp = new THREE.Matrix4()
-    const EYE = new THREE.Vector3(0.33, -CH + 0.84, -0.04)
-    const DIR = new THREE.Vector3(0, -0.14, -1)
-    registerSeat(b, 'dream.flying', localSeat(p, (t, eye, dir) => {
-      swingM(t, 0, m, tmp)
-      eye.copy(EYE).applyMatrix4(m)
-      dir.copy(DIR).transformDirection(m)
-      return true
-    }))
-  }
+  // V1 分座 + 环形走道上座（rides/dream.flying/seat.ts；外侧空座 = 原第一视角座同式，与 InstancedMesh 同一套矩阵）
+  registerSeat(b, 'dream.flying', flyingSeat(p.k.m, swingM, flyingFlow.load ?? null))
   // ── 地面：环形站台 + 黄边（站台外沿 = 占地 r + 1.2 的项目护栏，dress/fences 统一画）+ 操作亭 + 招牌
   p.k.cyl(0xd8cfe8, 6.5, 6.5, 0.4, mob ? 12 : 20, 0, 0, 0)
   p.k.cyl(YEL, 6.56, 6.56, 0.08, mob ? 12 : 20, 0, 0.34, 0, 0, 0, 0, true)
@@ -357,7 +349,7 @@ export function waterWorld(b: ParkBuild): void {
       const a = a0 + (a1 - a0) * u
       return [Math.sin(a) * r, y0 + (y1 - y0) * u, CZ + Math.cos(a) * r] as const
     })
-  const BLUE_PTS = [...spiral(6.2, -Math.PI / 2, Math.PI * 2, 9.2, 0.6, mob ? 16 : 24), [2.0, 0.45, 4.2] as const]
+  const BLUE_PTS = blueSlide(mob)
   const GOLD_PTS = [...spiral(7.6, (Math.PI * 5) / 4, Math.PI / 4, 6.2, 0.6, mob ? 9 : 14), [3.6, 0.45, 5.1] as const]
   chute(BLUE_PTS, BLUE, 3)
   chute(GOLD_PTS, GOLDY, 3)
@@ -405,18 +397,5 @@ export function waterWorld(b: ParkBuild): void {
   shade(p, 21, 24)
   b.clear.push({ x: s.x, z: s.z, r: 13 })
   // ── 第一视角：步行 → 爬梯 → 顶层 → 宝蓝滑梯（眼高 = 槽面 + 0.9）→ 戏水池 → 蹚水回入口
-  const E = 1.6
-  const T9 = 9 + E
-  const slide = BLUE_PTS.map(q => [q[0], q[1] + 0.95, q[2]] as const)
-  const stairLook = (d: THREE.Vector3) => d.set(d.x, d.y * 0.4, d.z)
-  const route = new Route([
-    { pts: [[-11.6, E, 0], [-9.9, E, -1.0], [-9.9, E, -9.9], [-10.1, E, -10.6]], dur: 10 },
-    { pts: [[-10.1, E, -10.6], [-9.3, E + 0.2, SZ], [-0.6, T9, SZ]], dur: 11, look: stairLook },
-    { pts: [[-0.6, T9, SZ], [0.5, T9, -10.2], [0.5, T9, -5.9], [-1.2, T9, -4.6], [-3.9, T9, CZ], [-5.6, T9, CZ]], dur: 9 },
-    { pts: [[-5.6, T9, CZ], slide[0]], dur: 2.5, look: d => d.set(-0.3, -0.35, 1) },
-    { pts: slide, dur: 9 },
-    { pts: [[2.0, 0.45 + 0.95, 4.2], [2.6, 0.9, 4.5]], dur: 2.5, ease: true },
-    { pts: [[2.6, 0.9, 4.5], [2.4, E, 6.8], [-3.4, E, 7.4], [-9.9, E, 6.0], [-9.9, E, 1.0], [-11.6, E, 0]], dur: 14 },
-  ])
-  registerSeat(b, 'dream.water', localSeat(p, (t, eye, dir) => route.at(t, eye, dir)))
+  registerSeat(b, 'dream.water', waterSeat(p.k.m, mob))
 }
