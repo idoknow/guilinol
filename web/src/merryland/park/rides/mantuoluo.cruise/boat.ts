@@ -4,8 +4,9 @@ import { MLD_CRUISE_BOAT as berth } from '../../../contract.ts'
 import type { ParkBuild } from '../../build.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { boatMatrix, cruiseSession, seatLocal } from './seat.ts'
+import { CRUISE_ID } from './crew.ts'
 
-export const ID = 'mantuoluo.cruise'
+export const ID = CRUISE_ID
 const dock = boatMatrix(0, new Matrix4())
 const inverseDock = dock.clone().invert()
 const builds = new WeakMap<ParkBuild['toon'], ReturnType<typeof collectBoat>>()
@@ -65,12 +66,13 @@ export function boatLights(points: Points | undefined) {
       )
         lamps.push({ i, local: temp.clone(), size: size.getX(i) })
     }
-  return (matrix: Matrix4, visible: boolean) => {
+  // glow：合影闪光（0–1），光晕临时放大。
+  return (matrix: Matrix4, visible: boolean, glow = 0) => {
     if (!pos || !size || !lamps.length) return
     for (const lamp of lamps) {
       temp.copy(lamp.local).applyMatrix4(matrix)
       pos.setXYZ(lamp.i, temp.x, temp.y, temp.z)
-      size.setX(lamp.i, visible ? lamp.size : 0)
+      size.setX(lamp.i, visible ? lamp.size * (1 + 1.6 * glow) : 0)
     }
     pos.needsUpdate = size.needsUpdate = true
   }
