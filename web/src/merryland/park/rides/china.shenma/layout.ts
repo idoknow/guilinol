@@ -45,13 +45,13 @@ export function inHall(x: number, z: number): boolean {
 
 /** 排队迷宫框（planQueueMazes('china.shenma').frame 抄值）与牌坊。 */
 export const MAZE = {
-  o: [141.29, 180.03] as XZ,
-  u: [0, -1] as XZ,
-  v: [-1, 0] as XZ,
-  depth: 6,
-  width: 7.92,
+  o: [122.7715449, 197.05694657] as XZ,
+  u: [0.38268343, 0.92387953] as XZ,
+  v: [-0.92387953, 0.38268343] as XZ,
+  depth: 9.60000038,
+  width: 18.48,
 } as const
-export const ARCH: XZ = [134.03, 180.93]
+export const ARCH: XZ = [102.30887976, 206.39877376]
 
 /** 迷宫系 (a 沿 u 进深, b 沿 v 宽度) → 园区 (x, z)。a < 0 = 迷宫前缘外（临街）。 */
 export function mazeToWorld(a: number, b: number): XZ {

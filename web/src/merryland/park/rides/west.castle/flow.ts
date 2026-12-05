@@ -6,6 +6,6 @@ const flow: RideFlowConfig = {
   load: [225, 68],
   unload: [220.7, 68.2],
   exit: [221, 71.2],
-  camera: { mode: 'first', eyeY: 0, orbitM: 2.2 },
+  camera: { mode: 'first', eyeY: 0, orbitM: 1.5 },
 }
 export default flow

@@ -15,6 +15,7 @@ import { MLD_SCHEDULE, departHour, formatCountdown, rehearsalOffsetMs, scheduleA
 import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
 import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
 import { createMerrylandUi, type CardView, type TimelineItem } from './ui.ts'
+import { createSteerInput } from './park/mods/steer.ts'
 import type { ParkScene } from './park/index.ts'
 import type {
   MldEnterOptions,
@@ -209,6 +210,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (u >= 1) handoff = -1
   }
   let busy = false
+  // V2 乘坐中操控：WASD / 方向键 + 触屏摇杆一直记着；插件要轴（park.mods.steer() 给词）时轴归插件，不再驱动玩家。
+  const steerIn = createSteerInput()
 
   const ui = createMerrylandUi({
     goToStop: () => {
@@ -229,6 +232,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         if (state === 'exiting') return true
         if (down) park.skipTransit()
       }
+      if (steerIn.key(code, down) && park.mods.steer()) {
+        // 松键照样告诉玩家，免得要轴前按住的键粘在玩家身上
+        if (!down) park.player.key(code, false)
+        return true
+      }
       return park.player.key(code, down)
     },
     look: (dx, dy, touch) => {
@@ -243,10 +251,15 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         if (state === 'exiting') return
         if (x !== 0 || y !== 0) park.skipTransit()
       }
+      steerIn.stick(x, y)
+      if (park?.mods.steer()) return
       park?.player.stick(x, y)
     },
     run: on => park?.player.setRun(on),
-    release: () => park?.player.release(),
+    release: () => {
+      steerIn.release()
+      park?.player.release()
+    },
   })
 
   const toast = (text: string, ms = 2600) => ctx.toast?.(text, ms)
@@ -340,6 +353,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   function stepPark(dt: number): void {
     if (!park) return
     snap = scheduleAt(worldNow(), offsetMs)
+    // 乘坐中操控：轴在 step 之前交给要轴的插件（没人要就不给，乘坐照旧）
+    if (state === 'park' && !park.inTransit && park.mods.steer()) {
+      const a = steerIn.axis()
+      park.mods.axis(a.x, a.y)
+    }
     park.step(dt)
     // R5 集印：park.step 内已推进（接驳运镜期间不判），盖到就 toast，印名只用片区卡原名。
     const play = park.play
@@ -391,6 +409,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       photo: play.photo,
       act,
       flow,
+      steer: flow ? park.mods.steer() : null,
     })
     const p = park.pose()
     mapPose.x = p.x

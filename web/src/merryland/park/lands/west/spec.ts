@@ -332,9 +332,9 @@ function attraction(id: WestQueueId, name: string, kind: AttractionSpec['kind'],
 }
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  attraction('htl', '轰天雷', 'ride', 'hongtianlei', HTL_BEND, HTL_EXIT, 16, 40, 3),
-  attraction('journey', '梦幻旅程', 'ride', 'magicalJourney', JOURNEY_IN, JOURNEY_EXIT, 24, 240, 1),
-  attraction('castle', '魔术城堡', 'show', 'magicCastle', CASTLE_IN, CASTLE_IN, 40, 300, 0),
+  { ...attraction('htl', '轰天雷', 'ride', 'hongtianlei', HTL_BEND, HTL_EXIT, 16, 40, 3), entrance: [211, -32] },
+  { ...attraction('journey', '梦幻旅程', 'ride', 'magicalJourney', JOURNEY_IN, JOURNEY_EXIT, 24, 240, 1), entrance: [241, -13] },
+  { ...attraction('castle', '魔术城堡', 'show', 'magicCastle', CASTLE_IN, CASTLE_IN, 40, 300, 0), entrance: [219, 67] },
 ]
 
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────

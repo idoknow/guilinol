@@ -17,7 +17,8 @@ import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pi
 import { rideHeightK } from '../../life/rides.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect, type P3, type Prof, type Track } from './track.ts'
-import { berthAngle, LASER_CAPACITY, LASER_RADIUS, LASER_RUN } from '../../rides/pacific.laser/seat.ts'
+import { laserDock, dockPoint } from '../../rides/pacific.laser/flow.ts'
+import { berthAngle, LASER_CAPACITY, LASER_FLEET, LASER_RADIUS, LASER_RUN, laserHelm } from '../../rides/pacific.laser/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const TAU = Math.PI * 2
@@ -276,24 +277,25 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
     ip.neon.ball(c, 0.22, Math.sin(a) * (LASER_ISLAND_R - 0.4), 1.6 + (i % 2) * 0.9, Math.cos(a) * (LASER_ISLAND_R - 0.4), 6, 4)
   }
   glow(ip, 0, 3.6, 0, 0xff4a2a, 2.2)
-  // 西岸码头：木栈台（池沿外 → 池内 2.4 m）+ 茅草顶 + 闸门 + 原名招牌（朝西主路）
-  const dx = s.x - s.r - 1.2
-  const dock = place(b, 'pacific', dx, s.z - 0.4, 0, WATER_Y)
+  // 木台顶面与可走甲板同高。北端是有顶站台，折返队列占用南段。
+  const { x, z, hw, hd, rot, deckY } = laserDock
+  const dock = place(b, 'pacific', x, z, rot, deckY)
   const dk = dock.k
-  dk.block(0x9a6a40, 6.0, 0.18, 5.6, 1.0, 0.72, 0)
-  for (const [x, z] of [[-1.6, -2.4], [-1.6, 2.4], [3.6, -2.4], [3.6, 2.4]] as const) {
-    dk.cyl(WOOD_D, 0.12, 0.12, 0.9 - (BED_Y - WATER_Y), 5, x, BED_Y - WATER_Y, z)
+  dk.block(0x9a6a40, hw * 2, 0.18, hd * 2, 0, -0.18, 0)
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) dk.cyl(WOOD_D, 0.12, 0.12, deckY - BED_Y, 5, side * (hw - 0.25), BED_Y - deckY, end * (hd - 0.25))
+    for (const offset of [0.25, 3.75]) dk.block(WOOD_D, 0.2, 2.6, 0.2, side * (hw - 0.25), 0, offset - hd)
   }
-  for (const [x, z] of [[-1.4, -2.2], [-1.4, 2.2], [2.2, -2.2], [2.2, 2.2]] as const) dk.block(WOOD_D, 0.2, 2.6, 0.2, x, 0.9, z)
-  hip(dk, THATCH, 4.8, 5.6, 1.6, 0.4, 3.5, 0)
-  gate(dk, -1.4, 0, Math.PI / 2, 1.3, 0.9)
-  litSign(dock, 'laser', 3.0, -1.6, 3.0, 0, -Math.PI / 2)
+  hip(dk, THATCH, hw * 2, 4.4, 1.6, 0, 2.6, 2 - hd)
+  litSign(dock, 'laser', 3, -hw + 0.15, 2.2, 2 - hd, -Math.PI / 2)
   if (desk) {
-    // 池边候船胶圈（三只靠码头）
-    for (let i = 0; i < 3; i++) dk.cyl(0x1a1a1a, 0.9, 0.9, 0.4, 10, 3.0 + (i % 2) * 0.3, 0.05, -1.8 + i * 1.8)
+    for (let i = 0; i < 3; i++) dk.cyl(0x1a1a1a, 0.9, 0.9, 0.4, 10, hw - 0.3, WATER_Y - deckY + 0.05, 0.9 + i * 1.4 - hd)
   }
-  b.clear.push({ x: dx, z: s.z, r: 4 })
-  return { x: s.x, z: s.z, boats: desk ? 12 : 10, departedAt: -Infinity }
+  for (let u = -hd + hw; u < hd + hw; u += 2 * hw) {
+    const [cx, cz] = dockPoint(0, Math.min(u, hd - hw))
+    b.clear.push({ x: cx, z: cz, r: hw * Math.SQRT2 })
+  }
+  return { x: s.x, z: s.z, boats: LASER_FLEET[desk ? 'desktop' : 'mobile'], departedAt: -Infinity }
 }
 
 /** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌 + 驾驶员。 */
@@ -320,6 +322,8 @@ export const LASER_SEAT_EYE = { eye: [0, 0.55 + 0.75, -0.3] as const, look: [0, 
 /** 碰碰船游弋：绕靶岛的外圈八艘从西岸泊位同速绕岛一圈，内圈背景船持续游弋。 */
 export function laserPose(L: Laser, t: number, i: number, out: THREE.Matrix4, tmp = new THREE.Matrix4()): THREE.Matrix4 {
   const passenger = i < LASER_CAPACITY
+  // V2 对战：玩家本班乘坐段由 rides/pacific.laser 插件开船（laserHelm），其余时候照旧绕岛
+  if (laserHelm.pose?.(i, out)) return out
   const u = Math.min(1, Math.max(0, (t - L.departedAt) / LASER_RUN))
   const lap = u * u * (3 - 2 * u)
   const underway = passenger ? Math.sin(Math.PI * u) : 1

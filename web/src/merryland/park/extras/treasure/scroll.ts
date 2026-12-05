@@ -1,5 +1,5 @@
 /**
- * IDOK-644 V1 海盗寻宝线索卷轴（L1 · DOM）：画面底部中间一条横卷轴，两头木轴。
+ * IDOK-644 V1 海盗寻宝线索卷轴（L1 · DOM）：画面底部中间一块珐琅线索牌（V2-C 珐琅灯牌）。
  *
  * - 左头一枚热度印（凉 / 温 / 热 / 烫，越近越红），后面是本局真宝的线索；挖开的划掉、写上是谁挖的。
  * - 样式只用 --ui-* 令牌和共享 .mld-seal；不拦指针。
@@ -22,33 +22,22 @@ const CSS = `
 .mld-treasure-scroll {
   position: absolute;
   left: 50%;
-  bottom: calc(66px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+  bottom: calc(138px + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
   gap: 8px;
   max-width: min(560px, calc(100vw - 40px));
-  padding: 6px 14px 6px 10px;
-  border-block: 1px solid var(--ui-line-strong);
-  background: var(--ui-surface-float);
+  padding: 8px 16px 8px 10px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  color: var(--mld-cream);
   transform: translateX(-50%);
   pointer-events: none;
 }
-.mld-treasure-scroll::before,
-.mld-treasure-scroll::after {
-  content: '';
-  position: absolute;
-  top: -5px;
-  bottom: -5px;
-  width: 5px;
-  border-radius: 2px;
-  background: #5a3a22;
-  box-shadow: inset -1px 0 rgba(0, 0, 0, 0.35);
-}
-.mld-treasure-scroll::before { left: -5px; }
-.mld-treasure-scroll::after { right: -5px; }
-.mld-treasure-scroll .mld-seal[data-heat='0'] { background: transparent; color: var(--ui-text-2); box-shadow: inset 0 0 0 1px var(--ui-line-strong); }
-.mld-treasure-scroll .mld-seal[data-heat='1'] { background: var(--ui-seal-wash); color: var(--ui-seal-light); box-shadow: inset 0 0 0 1px var(--ui-seal); }
-.mld-treasure-scroll .mld-seal[data-heat='3'] { background: var(--ui-seal-light); }
+.mld-treasure-scroll .mld-seal[data-heat='0'] { background: transparent; color: var(--mld-on-plate-2); box-shadow: inset 0 0 0 1px var(--mld-line-strong); }
+.mld-treasure-scroll .mld-seal[data-heat='1'] { background: var(--mld-red-wash); color: var(--mld-red-lt); box-shadow: inset 0 0 0 1px var(--mld-red); }
+.mld-treasure-scroll .mld-seal[data-heat='3'] { background: var(--mld-red-lt); }
 .mld-treasure-scroll ol {
   display: flex;
   flex-wrap: wrap;
@@ -58,32 +47,32 @@ const CSS = `
   list-style: none;
 }
 .mld-treasure-scroll li {
-  font: 600 14px / 1.35 var(--ui-serif);
+  font: 600 14px / 1.35 var(--mld-font);
   letter-spacing: 0.04em;
   white-space: nowrap;
 }
 .mld-treasure-scroll li i {
   margin-right: 4px;
   font-style: normal;
-  color: var(--ui-seal-light);
+  color: var(--mld-red-lt);
 }
 .mld-treasure-scroll li[data-by] {
-  color: var(--ui-text-3);
+  color: var(--mld-on-plate-3);
   text-decoration: line-through;
-  text-decoration-color: var(--ui-seal);
+  text-decoration-color: var(--mld-red);
 }
 .mld-treasure-scroll li[data-by]::after {
   content: attr(data-by);
   margin-left: 4px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--ui-text-2);
+  color: var(--mld-on-plate-2);
   text-decoration: none;
   display: inline-block;
 }
 @media (max-width: 700px) {
   .mld-treasure-scroll {
-    bottom: calc(24px + var(--ui-h) + 10px + env(safe-area-inset-bottom));
+    bottom: calc(24px + var(--mld-h) + 10px + env(safe-area-inset-bottom));
   }
   .mld-treasure-scroll li { font-size: 13px; }
 }

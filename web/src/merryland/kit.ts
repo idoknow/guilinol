@@ -586,7 +586,8 @@ export function textureBytes(tex: THREE.Texture): number {
   return Math.round(w * h * bpp * (tex.generateMipmaps ? 4 / 3 : 1))
 }
 
-export const SERIF = '"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif'
+/** 招牌 / 站牌字（历史名 SERIF；V2-C 珐琅灯牌起改黑体粗，不再用宋体）。 */
+export const SERIF = '"Hiragino Sans GB","PingFang SC","Heiti SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif'
 export const SANS = '"PingFang SC","HarmonyOS Sans SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif'
 
 // ── 释放 ────────────────────────────────────────────────────────────────

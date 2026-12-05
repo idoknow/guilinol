@@ -253,7 +253,7 @@ const fumanQueue = (): XZ[] => {
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
   { id: 'mantuoluo.yuelao', name: '月老阁', land: 'mantuoluo', kind: 'walkthrough', site: 'yuelao', entrance: YUELAO_QUEUE[0] ?? YUELAO_LANDING, exit: YUELAO_LANDING, queue: YUELAO_QUEUE, capacity: 12, cycleS: 45, thrill: 0 },
-  { id: 'mantuoluo.fuman', name: '福满云天', land: 'mantuoluo', kind: 'walkthrough', site: 'fumanyuntian', entrance: fumanQueue()[0] ?? FUMAN_ENT, exit: FUMAN_ENT, queue: fumanQueue(), capacity: 20, cycleS: 60, thrill: 0 },
+  { id: 'mantuoluo.fuman', name: '福满云天', land: 'mantuoluo', kind: 'walkthrough', site: 'fumanyuntian', entrance: [-135, -109.5], exit: FUMAN_ENT, queue: fumanQueue(), capacity: 20, cycleS: 60, thrill: 0 },
   { id: 'mantuoluo.cruise', name: '游湖码头', land: 'mantuoluo', kind: 'transport', site: 'cruisePier', entrance: CRUISE_QUEUE[0] ?? PIER_LAND, exit: PIER_LAND, queue: CRUISE_QUEUE, capacity: 24, cycleS: 240, thrill: 0 },
 ]
 

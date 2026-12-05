@@ -261,8 +261,8 @@ const kartQueue = europeQueueLine('kart')
 const pandaQueue = europeQueueLine('panda')
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  { id: 'europe.kart', name: 'D式漂移', land: 'europe', kind: 'ride', site: 'kart', entrance: kartQueue[0] ?? EUROPE_SPURS.kart.entrance, exit: [S.kart.x + KART_EXIT[0], S.kart.z + KART_EXIT[1]], queue: kartQueue, capacity: 6, cycleS: 90, thrill: 2 },
-  { id: 'europe.panda', name: '熊猫城堡', land: 'europe', kind: 'walkthrough', site: 'blueCastle', entrance: pandaQueue[0] ?? EUROPE_SPURS.blueCastle.entrance, exit: EUROPE_SPURS.blueCastle.entrance, queue: pandaQueue, capacity: 16, cycleS: 60, thrill: 0 },
+  { id: 'europe.kart', name: 'D式漂移', land: 'europe', kind: 'ride', site: 'kart', entrance: [5, -7], exit: [S.kart.x + KART_EXIT[0], S.kart.z + KART_EXIT[1]], queue: kartQueue, capacity: 6, cycleS: 90, thrill: 2 },
+  { id: 'europe.panda', name: '熊猫城堡', land: 'europe', kind: 'walkthrough', site: 'blueCastle', entrance: [18, -59], exit: EUROPE_SPURS.blueCastle.entrance, queue: pandaQueue, capacity: 16, cycleS: 60, thrill: 0 },
   { id: 'europe.venice', name: '威尼斯商店', land: 'europe', kind: 'stall', site: 'pinkHouse', entrance: EUROPE_SPURS.pinkHouse.entrance, exit: EUROPE_SPURS.pinkHouse.entrance, queue: [], capacity: 12, cycleS: 45, thrill: 0 },
 ]
 

@@ -56,10 +56,15 @@ test('两档礼帽、舞台悬球、取件点、距离裁剪及释放', () => {
   for (const tier of ['mobile', 'desktop']) {
     const mat = new MeshBasicMaterial(), player = { x: 195.5, z: 96 }, extra = []
     let blocked = true
-    const m = mod.mount({ tier, player, extra, blocked: () => blocked, toon: { slot: () => mat } })
-    assert.equal(m.group.children.length, 1)
+    const m = mod.mount({ tier, player, extra, blocked: () => blocked, toon: { slot: () => mat, make: () => mat } })
+    assert.equal(m.group.children.length, 3)
+    assert.equal(m.group.children[1].visible, false, '不在演出段时请上台整网格隐藏')
+    assert.equal(m.group.children[2].visible, false, '不在演出段时大厅整网格隐藏')
     const pos = m.group.children[0].geometry.attributes.position
     assert.ok(pos.count / 3 <= 1500)
+    // 演出段同屏只画大厅 + 请上台：不超过 P10 时（旧 V1 + 请上台）的面数。
+    const tris = i => m.group.children[i].geometry.attributes.position.count / 3
+    assert.ok(tris(1) + tris(2) <= (tier === 'mobile' ? 1798 : 1870), `${tier} 演出段 ${tris(1) + tris(2)} △`)
     assert.equal(m.group.userData.exitHook.kind, 'photo')
     const rest = pos.array.slice()
     assert.equal(m.interact(), false)
@@ -115,7 +120,7 @@ test('实地图上道具让开入队互动范围，照片架位于出口闸外',
   assert.deepEqual(e.unload, flow.unload)
   const obstacles = [...extra, ...[...mazes.values()].flatMap(mazeObstacles), ...enclosureObstacles(e)]
   const own = [], mat = new MeshBasicMaterial()
-  const m = mod.mount({ tier: 'mobile', extra: own, toon: { slot: () => mat } })
+  const m = mod.mount({ tier: 'mobile', extra: own, toon: { slot: () => mat, make: () => mat } })
   for (const o of own) assert.ok(walkable(o.x, o.z, o.r, obstacles))
   const [egg, photo] = own
   assert.ok(Math.hypot(egg.x - e.arch[0], egg.z - e.arch[1]) > 3.5 + 1.65)
@@ -124,4 +129,57 @@ test('实地图上道具让开入队互动范围，照片架位于出口闸外',
   for (const [x, z] of e.exitPath) assert.ok(Math.hypot(photo.x - x, photo.z - z) > 1)
   m.dispose()
   mat.dispose()
+})
+
+test('请上台：举手窗接 F、玩家上台由座位函数接管且连续、选牌揭牌、成就 toast、landed 让出', async () => {
+  const { volunteer } = await import('./seat.ts')
+  const { raiseFrom, raiseTo, seatedEnd, holdSeconds } = await import('./stage.ts')
+  for (const tier of ['desktop', 'mobile']) {
+    const mat = new MeshBasicMaterial(), player = { x: hall.x, z: hall.z }, extra = []
+    const now = { id: null, stage: 'idle', slot: 12 }
+    const m = mod.mount({ tier, player, extra, agents: [], blocked: () => true, ride: () => now, toon: { slot: () => mat, make: () => mat } })
+    const show = m.group.children[1]
+    const tri = show.geometry.attributes.position.count / 3
+    assert.ok(tri <= (tier === 'mobile' ? 800 : 1500), `${tier} 新增 ${tri} △`)
+    assert.equal(m.busy(), false)
+    now.id = mod.id
+    now.stage = 'ride'
+    const dt = 1 / 60
+    let t = 0, toast = null
+    const eye = new Vector3(), forward = new Vector3(), last = new Vector3()
+    let maxStep = 0, picked = 0, stageSeen = false
+    while (t < 40) {
+      t += dt
+      m.step(dt, t)
+      assert.ok(show.visible)
+      if (t > raiseFrom + 0.1 && t < raiseFrom + 0.2) {
+        assert.ok(m.busy())
+        assert.equal(m.hud().act, '举手')
+        assert.ok(m.interact())
+      }
+      if (m.busy() && m.hud()?.act === '换牌' && picked < 1) {
+        assert.ok(m.interact())
+        picked++
+      }
+      castleSeat(0, eye, forward, { stage: 'ride', slot: 12, rideT: t })
+      if (t > 0.1) maxStep = Math.max(maxStep, eye.distanceTo(last))
+      last.copy(eye)
+      if (volunteer.d > 0 && eye.y > 2.08) stageSeen = true
+      if (t > 5 && t < 35) assert.ok(m.group.children[2].visible && !m.group.children[0].visible, '厅里只画大厅，场外道具让出')
+      toast ??= m.takeToast()
+    }
+    assert.ok(stageSeen, '玩家走上台')
+    assert.ok(maxStep < 0.29, `座位位姿无瞬移（${maxStep.toFixed(3)}）`)
+    assert.equal(volunteer.d, 0)
+    assert.match(toast, /猜中了/)
+    now.stage = 'landed'
+    m.step(dt, t)
+    assert.equal(m.busy(), false)
+    assert.equal(show.visible, false)
+    assert.ok(!m.group.children[2].visible && m.group.children[0].visible)
+    assert.equal(volunteer.slot, -1)
+    m.dispose()
+    mat.dispose()
+  }
+  void raiseTo, seatedEnd, holdSeconds
 })

@@ -1,6 +1,7 @@
 // 园区地图：右上角小地图（桌面随视角转的圆角方框 / 触屏上北圆盘）+ 展开的全园导览图。
 // 底图一次性离屏烘焙（湖面、陆地、片区色、园路、桥、设施入口），每帧只做一次带旋转的 drawImage + 标记。
 // 数据全取园区规划（PLAN / 园路图 / contract），与 3D 场景同一套坐标：x 东、z 南（屏幕上北）。
+import { strokeMldIcon } from '../brand/icons.ts'
 import { MLD_PARK, MLD_ZONE_LABEL, type MldZoneId } from '../contract.ts'
 import { buildPathGraph } from './core/paths.ts'
 import type { MldTier } from './core/types.ts'
@@ -33,34 +34,37 @@ export const MINI_VIEW_M = 78
 const PAD_M = 36
 const ZONE_CELL_M = 4
 
-// 纸本导览图配色：湖青、宣纸陆地、各片区淡彩（不抢 HUD 朱印）。
+// 珐琅灯牌导览图配色（V2-C）：湖青、瓷白陆地、各片区色压淡 28% 叠在瓷白上；标记用马戏红、字用珐琅蓝。
 const C = {
-  water: '#9fc3cc',
-  waterDeep: '#8ab4bf',
-  shore: '#6f9aa6',
-  land: '#ece3cf',
-  woods: 'rgba(122,152,104,.34)',
-  roadCase: 'rgba(92,72,52,.34)',
-  road: '#fbf7ee',
-  bridgeCase: '#5b4636',
-  ferry: 'rgba(251,247,238,.85)',
-  entrance: '#5b4636',
-  seal: '#a9503c',
-  paper: '#f4efe2',
-  ink: '#2b2621',
-  halo: 'rgba(251,247,238,.92)',
+  water: '#9fc6cf',
+  waterDeep: '#8bb7c3',
+  shore: '#5f8fa0',
+  land: '#f7edd5',
+  woods: 'rgba(62,138,79,.26)',
+  roadCase: 'rgba(28,43,85,.26)',
+  road: '#fffaf0',
+  bridgeCase: '#1c2b55',
+  ferry: 'rgba(255,250,240,.85)',
+  entrance: '#1c2b55',
+  seal: '#cf3a2b',
+  paper: '#f7edd5',
+  ink: '#1c2b55',
+  halo: 'rgba(255,250,240,.94)',
 }
 
+// 片区色（同 3D 招牌 / HUD 令牌）× 28% + 瓷白 72%。
 const ZONE_TINT: Record<Exclude<MldZoneId, 'bridge'>, string> = {
-  gate: '#e2cfa8',
-  china: '#e7b29c',
-  west: '#dcbc86',
-  dream: '#e6bfd0',
-  pirate: '#b9d2b4',
-  pacific: '#cfdc9a',
-  europe: '#cdc5e4',
-  mantuoluo: '#bcd6a6',
+  gate: '#f3daa8',
+  china: '#ecbba5',
+  west: '#dac4a5',
+  dream: '#edc2bd',
+  pirate: '#bec9c0',
+  pacific: '#f1ccaa',
+  europe: '#c3c5cd',
+  mantuoluo: '#c3d1b0',
 }
+
+const DISP = '"Hiragino Sans GB","PingFang SC","Heiti SC","Microsoft YaHei",sans-serif'
 
 interface Base {
   canvas: HTMLCanvasElement | OffscreenCanvas
@@ -270,27 +274,33 @@ function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, angle: num
   g.restore()
 }
 
-/** 返程车站：朱印小方「车」。 */
+/** 返程车站：马戏红方签 + 瓷白公交图标（同 HUD 返程签、导览图例）。 */
 function drawBusStop(g: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  // 马戏红方签（站牌形，区别于圆形玩法印）+ 瓷白描边 + 公交图标。
+  const h = s * 0.56
+  const r = s * 0.16
   g.save()
-  g.translate(x, y)
-  g.fillStyle = C.seal
-  g.strokeStyle = C.paper
-  g.lineWidth = Math.max(1.5, s * 0.14)
-  const r = s * 0.5
   g.beginPath()
-  g.roundRect(-r, -r, s, s, s * 0.16)
+  g.moveTo(x - h + r, y - h)
+  g.lineTo(x + h - r, y - h)
+  g.quadraticCurveTo(x + h, y - h, x + h, y - h + r)
+  g.lineTo(x + h, y + h - r)
+  g.quadraticCurveTo(x + h, y + h, x + h - r, y + h)
+  g.lineTo(x - h + r, y + h)
+  g.quadraticCurveTo(x - h, y + h, x - h, y + h - r)
+  g.lineTo(x - h, y - h + r)
+  g.quadraticCurveTo(x - h, y - h, x - h + r, y - h)
+  g.closePath()
+  g.fillStyle = C.seal
   g.fill()
+  g.lineWidth = Math.max(1.5, s * 0.12)
+  g.strokeStyle = C.paper
   g.stroke()
-  g.fillStyle = C.paper
-  g.font = `600 ${Math.round(s * 0.62)}px "Noto Serif SC","Songti SC",serif`
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  g.fillText('车', 0, s * 0.04)
   g.restore()
+  strokeMldIcon(g, 'bus', x, y, s * 0.74, C.paper, 2.2)
 }
 
-/** 玩法标记：朱文小圆印（纸底朱边，区别于实心朱印的车站 / 箭头）；导览图上够大时刻单字印文。 */
+/** 玩法标记：瓷白圆章 + 马戏红边（区别于实心红的车站 / 箭头）；导览图上够大时写单字印文。 */
 function drawPlayMark(g: CanvasRenderingContext2D, x: number, y: number, s: number, seal: string | null): void {
   g.save()
   g.beginPath()
@@ -302,7 +312,7 @@ function drawPlayMark(g: CanvasRenderingContext2D, x: number, y: number, s: numb
   g.stroke()
   if (seal) {
     g.fillStyle = C.seal
-    g.font = `600 ${Math.round(s * 0.6)}px "Noto Serif SC","Songti SC",serif`
+    g.font = `700 ${Math.round(s * 0.58)}px ${DISP}`
     g.textAlign = 'center'
     g.textBaseline = 'middle'
     g.fillText(seal, x, y + s * 0.04)
@@ -384,7 +394,7 @@ export function createParkMap(tier: MldTier): ParkMapPainter {
       g.drawImage(B.canvas as CanvasImageSource, ox, oy, B.w * fit, B.h * fit)
       const sx = (x: number) => ox + (x - B.x0) * B.ppm * fit
       const sy = (z: number) => oy + (z - B.z0) * B.ppm * fit
-      // 片区名：宋体墨字 + 纸色晕边
+      // 片区名：招牌字珐琅蓝 + 瓷白晕边
       const fs = Math.round(Math.max(12, Math.min(17, w / 34)) * dpr)
       g.textAlign = 'center'
       g.textBaseline = 'middle'
@@ -395,7 +405,7 @@ export function createParkMap(tier: MldTier): ParkMapPainter {
       const markS = Math.max(15, Math.min(19, w / 36)) * dpr
       const pins = [{ x: bx, y: by, r: busS * 0.6 }, ...PLAY_MARKS.map(p => ({ x: sx(p.x), y: sy(p.z), r: markS * 0.6 }))]
       for (const p of PLAY_MARKS) drawPlayMark(g, sx(p.x), sy(p.z), markS, p.seal)
-      g.font = `600 ${fs}px "Noto Serif SC","Songti SC",serif`
+      g.font = `700 ${fs}px ${DISP}`
       for (const l of B.labels) {
         const name = MLD_ZONE_LABEL[l.zone].name
         const lx = sx(l.x)
