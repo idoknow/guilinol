@@ -12,6 +12,8 @@ import { arcPts, boneSeat, booth, fenceLine, harnessSeat, innerBox, LoopPath, pa
 import { octCanopy, steppedGable, totemPole, type TotemSeg } from '../../kits/western.ts'
 import { GOLD, bm, glow, place, shade, sign, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { HTL_YAW, WEST_SPEC } from './spec.ts'
+import htlFlow from '../../rides/west.htl/flow.ts'
+import { htlSeat } from '../../rides/west.htl/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const PAL = WEST_SPEC.palette
@@ -153,7 +155,8 @@ export function hongtianlei(b: ParkBuild): void {
       bk.box(0xf4c430, w - 0.1, 0.16, 0.18, 0, 0.62, 0.26)
     }
   }
-  registerSeat(b, 'west.htl', boneSeat(R.m, lift, new THREE.Vector3(XS[1], SEAT_Y + 0.82, SEAT_D - 0.02), new THREE.Vector3(0, -0.12, 1)))
+  // V1 分座 + 上台走位（rides/west.htl/seat.ts；座表与上面 seat() 的假人摆法同式）
+  registerSeat(b, 'west.htl', htlSeat(R.m, lift, !mob, htlFlow.load ?? null))
   // ── 夜：塔前两角竖向跑马灯（图腾以上）+ 塔冠暖光 + 展翼尖红灯
   for (let y = TT + 1; y < H - 3; y += 3.3) for (const x of [-TW, TW]) p.chase.box(0xffd166, 0.22, 0.22, 0.22, x, y, TW + 0.24)
   glow(p, 0, H - 2.4, 2.0, 0xffc857, 2.6)
