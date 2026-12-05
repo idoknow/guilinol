@@ -17,6 +17,8 @@ export const DRINK_SOUND_IDS = [
   'lemon_muddle',
   'pour_perfect',
   'shift_settle',
+  'ticket_tear',
+  'cup_handoff',
 ] as const
 
 export type DrinkSoundId = (typeof DRINK_SOUND_IDS)[number]
@@ -176,5 +178,21 @@ export const DRINK_SOUND_CATALOG: Readonly<Record<DrinkSoundId, DrinkSoundSpec>>
     trigger: '下班结算整数元工钱入账钱包的温暖收银和弦',
     durationSec: 0.68,
     defaultVolume: 0.76,
+  },
+  ticket_tear: {
+    id: 'ticket_tear',
+    category: 'staff',
+    label: '撕小票',
+    trigger: '打工接单：在收银台撕下热敏小票（短促纸张撕裂 + 夹票轻扣）',
+    durationSec: 0.32,
+    defaultVolume: 0.6,
+  },
+  cup_handoff: {
+    id: 'cup_handoff',
+    category: 'staff',
+    label: '递杯落台',
+    trigger: '打工交付：把封好的饮品放上取餐台递给顾客（杯底落台 + 轻快上扬双音）',
+    durationSec: 0.46,
+    defaultVolume: 0.66,
   },
 }

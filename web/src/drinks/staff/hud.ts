@@ -1,4 +1,5 @@
-import type { CraftBenchSnapshot, CraftStage } from './craft.ts'
+import { STAFF_PHASES, staffPhaseIndex, type StaffTravelState } from './choreo.ts'
+import type { CraftBenchSnapshot } from './craft.ts'
 import type { ShiftSummaryData } from './economy.ts'
 import { iceShortLabel, sugarShortLabel, type CraftDrinkRecipe, type CraftIconId, type PrepSlotSpec } from './recipes.ts'
 import type { StepVerdict } from './scoring.ts'
@@ -132,11 +133,10 @@ function starText(n: number): string {
 
 const VERDICT_CHAR: Readonly<Record<StepVerdict, string>> = { perfect: '准', good: '好', miss: '偏' }
 
-const STAGE_INDEX: Readonly<Record<CraftStage, number>> = { prep: 0, pour: 1, finish: 2, seal: 3, serve: 4 }
-
-type PaneId = 'prep' | 'pour' | 'shake' | 'track' | 'serve'
+type PaneId = 'accept' | 'prep' | 'pour' | 'shake' | 'track' | 'serve'
 
 function paneFor(b: CraftBenchSnapshot): PaneId {
+  if (b.stage === 'accept') return 'accept'
   if (b.stage === 'prep') return 'prep'
   if (b.stage === 'pour') return 'pour'
   if (b.stage === 'finish') return b.recipe.finish.kind === 'shake' ? 'shake' : 'track'
@@ -144,28 +144,33 @@ function paneFor(b: CraftBenchSnapshot): PaneId {
   return 'serve'
 }
 
-function stepLabels(r: CraftDrinkRecipe): readonly string[] {
-  const finishLabel =
-    r.finish.kind === 'skip' ? '留纹' : r.finish.kind === 'shake' ? '摇匀' : '加顶'
-  return ['备料', r.pour.mode === 'soft_serve' ? '打旋' : '注液', finishLabel, '封口']
+/** 五段流程签条（IDOK-947）：接单 → 取料 → 制作 → 出杯 → 交付。 */
+function stepLabels(_r: CraftDrinkRecipe): readonly string[] {
+  return STAFF_PHASES
 }
 
 function taskLabel(b: CraftBenchSnapshot): string {
   const r = b.recipe
-  if (b.stage === 'prep') return '备料'
+  if (b.stage === 'accept') return '接单'
+  if (b.stage === 'prep') return '取料'
   if (b.stage === 'pour') return r.pour.label
   if (b.stage === 'finish') return r.finish.label
   if (b.stage === 'seal') return r.seal.label
-  return '出杯'
+  return '交付'
 }
 
 function primaryLabel(b: CraftBenchSnapshot): string {
   const r = b.recipe
+  if (b.stage === 'accept') return '撕单接单'
   if (b.stage === 'prep') return r.pour.mode === 'soft_serve' ? '打冰淇淋' : r.pour.label.includes('茶') ? '注茶底' : '注液'
   if (b.stage === 'pour') return r.pour.mode === 'soft_serve' ? '按住打旋' : '按住注液'
   if (b.stage === 'finish') return r.finish.kind === 'skip' ? '留纹' : r.finish.actionLabel
   if (b.stage === 'seal') return b.sealRunning ? r.seal.actionLabel : '启动封口'
-  return '叫号出杯'
+  return '递给顾客'
+}
+
+function travelLabel(travel: StaffTravelState | null): string {
+  return travel ? `走向${travel.spot.label}…` : '走位中…'
 }
 
 function specText(r: CraftDrinkRecipe): string {
@@ -259,7 +264,7 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   bench.hidden = true
   const steps = h('ol', 'dcb-steps')
   const stepEls: { li: HTMLLIElement; label: HTMLElement }[] = []
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < STAFF_PHASES.length; i++) {
     const li = h('li', 'dcb-step', { 'data-step': String(i), 'data-state': 'todo' })
     const mark = h('i', 'dcb-step-mark dsh-num', { 'aria-hidden': 'true' }, String(i + 1))
     const label = h('span', 'dcb-step-label')
@@ -309,6 +314,15 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   const headSpec = h('span', 'dcb-spec dsh-num')
   head.append(headNo, headName, headTask, headSpec)
 
+  const paneAccept = h('div', 'dcb-pane dcb-pane--accept')
+  const acceptSlip = h('div', 'dcb-slip')
+  const acceptNo = h('b', 'dcb-slip-no dsh-num')
+  const acceptName = h('span', 'dcb-slip-name')
+  const acceptSpec = h('span', 'dcb-slip-spec dsh-num')
+  acceptSlip.append(acceptNo, acceptName, acceptSpec)
+  const acceptHint = h('span', 'dcb-slip-hint', undefined, '小票从收银机吐出 · 撕下夹上票夹')
+  paneAccept.append(acceptSlip, acceptHint)
+
   const panePrep = h('div', 'dcb-pane dcb-pane--prep')
   const slotsEl = h('div', 'dcb-slots')
   panePrep.append(slotsEl)
@@ -357,7 +371,7 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   }
   paneServe.append(serveStars, verdictList)
 
-  const panes: Record<PaneId, HTMLElement> = { prep: panePrep, pour: panePour, shake: paneShake, track: paneTrack, serve: paneServe }
+  const panes: Record<PaneId, HTMLElement> = { accept: paneAccept, prep: panePrep, pour: panePour, shake: paneShake, track: paneTrack, serve: paneServe }
   for (const p of Object.values(panes)) p.hidden = true
 
   const actions = h('div', 'dcb-actions')
@@ -373,7 +387,7 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   aux.append(dumpBtn, closeBtn)
   actions.append(aux, primary)
 
-  ops.append(head, panePrep, panePour, paneShake, paneTrack, paneServe, actions)
+  ops.append(head, paneAccept, panePrep, panePour, paneShake, paneTrack, paneServe, actions)
   body.append(cupWrap, ops)
   bench.append(steps, body)
 
@@ -727,6 +741,9 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     setStyle(cupWrap, '--zmin', clamp01(r.pour.zoneMin).toFixed(3))
     setStyle(cupWrap, '--zmax', clamp01(r.pour.zoneMax).toFixed(3))
     setText(headNo, ticketNo ? `#${ticketNo}` : '')
+    setText(acceptNo, ticketNo ? `#${ticketNo}` : '')
+    setText(acceptName, r.item.name)
+    setText(acceptSpec, specText(r))
     setHidden(headNo, !ticketNo)
     setText(headName, r.item.name)
     setText(headSpec, specText(r))
@@ -812,9 +829,9 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     const r = b.recipe
     setAttr(bench, 'data-stage', b.stage)
     for (const [id, el] of Object.entries(panes) as [PaneId, HTMLElement][]) setHidden(el, id !== pane)
-    const cur = STAGE_INDEX[b.stage]
+    const cur = staffPhaseIndex(b.stage)
     stepEls.forEach((s, i) => {
-      const state = i === 2 && r.finish.kind === 'skip' ? 'skip' : i < cur ? 'done' : i === cur ? 'current' : 'todo'
+      const state = i < cur ? 'done' : i === cur ? 'current' : 'todo'
       setAttr(s.li, 'data-state', state)
       setAttr(s.li, 'aria-current', i === cur ? 'step' : null)
     })
@@ -930,13 +947,18 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     }
     setBeatActive(pane === 'shake' && !b.finishLocked)
 
+    // 走位：人物还没到本工序工位时，操作区整体置灰、主键显示去向
+    const away = b.away
+    setAttr(bench, 'data-travel', away ? '1' : null)
+    setText(headTask, away ? travelLabel(snap.travel) : taskLabel(b))
+
     // 主键
-    setText(primaryLabelEl, primaryLabel(b))
+    setText(primaryLabelEl, away ? travelLabel(snap.travel) : primaryLabel(b))
     const holdKind = b.stage === 'pour' || (b.stage === 'finish' && r.finish.kind === 'hold')
     setAttr(primary, 'data-hold', holdKind ? '1' : null)
     setClass(primary, 'is-pressed', primaryPointer !== null || b.pourHolding || b.finishHolding)
     setAttr(primary, 'data-quiet', b.stage === 'prep' && !b.prepAllSatisfied ? '1' : null)
-    setAttr(primary, 'aria-disabled', b.locked || b.paused ? 'true' : null)
+    setAttr(primary, 'aria-disabled', b.locked || b.paused || away ? 'true' : null)
 
     // 倒掉
     setStyle(dumpFill, 'transform', `scaleX(${clamp01(b.dumpHoldProgress).toFixed(3)})`)

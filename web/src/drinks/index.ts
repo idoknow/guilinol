@@ -212,6 +212,9 @@ export interface DrinksWalkerLike extends Walker {
     progress?: (fraction: number, detail: string) => void,
     targetY?: number,
   ) => Promise<boolean>
+  /** 外部驱动步行（世界方向，持续到 `releaseDrive`）：打工走位（IDOK-947）用。 */
+  readonly drive?: (x: number, z: number, run?: boolean) => void
+  readonly releaseDrive?: () => void
 }
 
 export interface DrinksMountContext {
@@ -877,6 +880,34 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       registerObstacleContributor('drinks_staff_gate', { staffGateOpen: open })
     },
     onEnterWorkstation: movePlayerToWorkstation,
+    locomotion: {
+      isAvailable() {
+        const walker = ctx.getWalker?.()
+        return Boolean(walker?.drive && walker.active && (!walker.vehicle || walker.vehicle === 'foot'))
+      },
+      drive(localDx, localDz, run) {
+        const walker = ctx.getWalker?.()
+        if (!walker?.drive || !walker.active || (walker.vehicle && walker.vehicle !== 'foot')) return
+        // shop-local 方向 → 世界方向（与 shopLocalToWorld 同一旋转）
+        const c = Math.cos(site.worldYaw)
+        const s = Math.sin(site.worldYaw)
+        walker.drive(localDx * c + localDz * s, -localDx * s + localDz * c, run)
+      },
+      release() {
+        ctx.getWalker?.()?.releaseDrive?.()
+      },
+      // 步行器 heading h 对应世界朝向 (−sin h, −cos h)；shop-local 朝向 a（0 = +Z）对应 h = a + worldYaw + π
+      getFacing() {
+        const walker = ctx.getWalker?.()
+        if (!walker?.active || !Number.isFinite(walker.yaw)) return null
+        return walker.yaw - site.worldYaw - Math.PI
+      },
+      face(localYaw) {
+        const walker = ctx.getWalker?.()
+        if (!walker?.active || (walker.vehicle && walker.vehicle !== 'foot')) return
+        walker.face(localYaw + site.worldYaw + Math.PI)
+      },
+    },
   })
   // 默认顾客不可穿行东侧吧台员工通道门禁；应聘值班后（或仍在吧台后场待离岗时）自动开门放行
   registerObstacleContributor('drinks_staff_gate', { staffGateOpen: false })
@@ -998,7 +1029,9 @@ export function mountDrinksShop(ctx: DrinksMountContext): DrinksShopHandle {
       !photoOn &&
       !shopOpen &&
       !homeOpen &&
-      !aboardAttr
+      !aboardAttr &&
+      // IDOK-947：打工制作时退出室内自动第一人称，让第三人称镜头看见人物走位和操作动作
+      !staff.getSnapshot().craftingOpen
     indoorView.update(
       playerPos ? { x: playerPos.x, y: playerPos.y, z: playerPos.z } : null,
       indoorViewEnabled,

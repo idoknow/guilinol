@@ -419,6 +419,41 @@ export function scheduleDrinkSound(
       tone(ctx, dest, { type: 'sine', f0: 1567.98, start: startTime + 0.28, dur: 0.32, gain: 0.18 * lv, attack: 0.005 }, track)
       break
     }
+
+    case 'ticket_tear': {
+      // 热敏纸沿锯齿刀口快速撕下：高通噪声上扫 + 收尾夹票轻扣
+      noiseBurst(
+        ctx,
+        dest,
+        noiseBuf,
+        { start: startTime, dur: 0.15, gain: 0.26 * lv, filterType: 'bandpass', f0: 2600, f1: 5200, q: 1.4 },
+        track,
+      )
+      noiseBurst(
+        ctx,
+        dest,
+        noiseBuf,
+        { start: startTime + 0.05, dur: 0.06, gain: 0.14 * lv, filterType: 'highpass', f0: 4200, offset: 0.2 },
+        track,
+      )
+      tone(ctx, dest, { type: 'triangle', f0: 640, f1: 420, start: startTime + 0.2, dur: 0.06, gain: 0.16 * lv, attack: 0.002 }, track)
+      break
+    }
+
+    case 'cup_handoff': {
+      // 满杯落取餐台的实心“咚” + 轻快上扬双音（请慢用）
+      tone(ctx, dest, { type: 'triangle', f0: 180, f1: 96, start: startTime, dur: 0.13, gain: 0.4 * lv, attack: 0.002 }, track)
+      noiseBurst(
+        ctx,
+        dest,
+        noiseBuf,
+        { start: startTime, dur: 0.07, gain: 0.16 * lv, filterType: 'bandpass', f0: 1100, q: 1.6 },
+        track,
+      )
+      tone(ctx, dest, { type: 'sine', f0: 659.25, start: startTime + 0.16, dur: 0.14, gain: 0.2 * lv, attack: 0.004 }, track)
+      tone(ctx, dest, { type: 'sine', f0: 987.77, start: startTime + 0.25, dur: 0.2, gain: 0.22 * lv, attack: 0.004 }, track)
+      break
+    }
   }
 
   return { stop, durationSec: spec.durationSec }

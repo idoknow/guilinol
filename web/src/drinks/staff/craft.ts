@@ -9,7 +9,8 @@ import {
   type StepVerdict,
 } from './scoring.ts'
 
-export type CraftStage = 'prep' | 'pour' | 'finish' | 'seal' | 'serve'
+/** ⓪ 接单 → ① 取料(prep) → ② 制作(pour + finish) → ③ 出杯(seal) → ④ 交付(serve)。 */
+export type CraftStage = 'accept' | 'prep' | 'pour' | 'finish' | 'seal' | 'serve'
 
 export const CRAFT_STEP_LOCK_SEC = 0.22
 export const CRAFT_TEST_POUR_THRESHOLD = 0.15
@@ -30,6 +31,8 @@ export interface CraftBenchSnapshot {
   readonly locked: boolean
   readonly lockRemainingSec: number
   readonly paused: boolean
+  /** 人物尚未走到本工序工位（走位中）：所有操作输入被拒，计时照走。 */
+  readonly away: boolean
   readonly craftDurationSec: number
   /** ① 备料：各料槽已点计数（与 recipe.prepSlots 1:1 对应） */
   readonly prepCounts: readonly number[]
@@ -85,7 +88,8 @@ export class CraftBenchSession {
   readonly ticketId: string
   readonly recipe: CraftDrinkRecipe
 
-  private stage: CraftStage = 'prep'
+  private stage: CraftStage = 'accept'
+  private away = false
   private lockTimer = 0
   private paused = false
   private craftDurationSec = 0
@@ -152,9 +156,30 @@ export class CraftBenchSession {
     }
   }
 
+  /** 人物离开当前工序工位（走位中）时锁住全部输入；松开正在按住的注液 / 点缀，不判定。 */
+  setAway(away: boolean): void {
+    const next = Boolean(away)
+    if (this.away === next) return
+    this.away = next
+    if (next) {
+      this.pourHolding = false
+      this.finishHolding = false
+      this.dumpHolding = false
+      this.dumpHoldSec = 0
+    }
+  }
+
+  /** ⓪ 接单：在收银台撕下小票，进入取料。 */
+  acceptTicket(): boolean {
+    if (this.paused || this.away || this.stage !== 'accept' || this.lockTimer > 0) return false
+    this.queueSound('ticket_tear')
+    this.enterStage('prep', true)
+    return true
+  }
+
   /** ① 备料：点按指定料格（0..3），上限 目标数 + 2。 */
   tapPrepSlot(slotIndex: number): boolean {
-    if (this.paused || this.stage !== 'prep' || this.lockTimer > 0) return false
+    if (this.paused || this.away || this.stage !== 'prep' || this.lockTimer > 0) return false
     const slot: PrepSlotSpec | undefined = this.recipe.prepSlots[slotIndex]
     if (!slot) return false
     const cur = this.prepCounts[slotIndex] ?? 0
@@ -171,7 +196,7 @@ export class CraftBenchSession {
 
   /** ① 备料确认进入 ② 注液/打旋。 */
   confirmPrep(): boolean {
-    if (this.paused || this.stage !== 'prep' || this.lockTimer > 0) return false
+    if (this.paused || this.away || this.stage !== 'prep' || this.lockTimer > 0) return false
     const targets = this.recipe.prepSlots.map(s => s.targetCount)
     const score = evaluatePrepScore(targets, this.prepCounts)
     this.prepScore = score
@@ -183,7 +208,7 @@ export class CraftBenchSession {
 
   /** ② 开始按住注液 / 打冰淇淋。 */
   startPour(): boolean {
-    if (this.paused || this.stage !== 'pour' || this.lockTimer > 0 || this.pourLocked) return false
+    if (this.paused || this.away || this.stage !== 'pour' || this.lockTimer > 0 || this.pourLocked) return false
     this.pourHolding = true
     this.pourTestHint = false
     if (!this.pourSoundFired) {
@@ -231,7 +256,7 @@ export class CraftBenchSession {
 
   /** ③ 摇杯节拍拍打（跟随 BGM 116 BPM `beatPhase` 0..1）。 */
   tapShakeBeat(beatPhase = 0): boolean {
-    if (this.paused || this.stage !== 'finish' || this.lockTimer > 0 || this.finishLocked) return false
+    if (this.paused || this.away || this.stage !== 'finish' || this.lockTimer > 0 || this.finishLocked) return false
     if (this.recipe.finish.kind !== 'shake') return false
     const target = Math.max(1, this.recipe.finish.targetBeats)
     const evalBeat = evaluateShakeBeatScore(beatPhase)
@@ -253,7 +278,7 @@ export class CraftBenchSession {
 
   /** ③ 开始按住（萃取浓缩 / 挤奶盖 / 铺鲜芒 / 淋黑糖）。 */
   startFinishHold(): boolean {
-    if (this.paused || this.stage !== 'finish' || this.lockTimer > 0 || this.finishLocked) return false
+    if (this.paused || this.away || this.stage !== 'finish' || this.lockTimer > 0 || this.finishLocked) return false
     if (this.recipe.finish.kind !== 'hold') return false
     this.finishHolding = true
     if (!this.finishSoundFired) {
@@ -291,7 +316,7 @@ export class CraftBenchSession {
 
   /** ④ 单程游标封口：第 1 次点击启动游标，第 2 次点击在宣纸准区压下锁定。 */
   triggerSeal(): boolean {
-    if (this.paused || this.stage !== 'seal' || this.lockTimer > 0 || this.sealLocked) return false
+    if (this.paused || this.away || this.stage !== 'seal' || this.lockTimer > 0 || this.sealLocked) return false
     if (!this.sealRunning) {
       this.sealRunning = true
       this.sealCursor = 0
@@ -319,8 +344,9 @@ export class CraftBenchSession {
 
   /** ⑤ 叫号出杯，返回最终质量报告。 */
   completeServe(): CraftCupCompletion | null {
-    if (this.paused || this.stage !== 'serve' || this.lockTimer > 0) return null
+    if (this.paused || this.away || this.stage !== 'serve' || this.lockTimer > 0) return null
     const report = this.computeReport()
+    this.queueSound('cup_handoff')
     this.queueSound('call_number')
     return {
       ticketId: this.ticketId,
@@ -332,7 +358,11 @@ export class CraftBenchSession {
 
   /** 统一主键按下（PC Space / 手机底部残边朱印主键）。 */
   primaryPressDown(beatPhase = 0): { served?: CraftCupCompletion } {
-    if (this.paused || this.lockTimer > 0) return {}
+    if (this.paused || this.away || this.lockTimer > 0) return {}
+    if (this.stage === 'accept') {
+      this.acceptTicket()
+      return {}
+    }
     if (this.stage === 'prep') {
       this.confirmPrep()
       return {}
@@ -371,7 +401,7 @@ export class CraftBenchSession {
 
   /** 按住「倒掉」（键 5 / 按钮）0.5s 重置本杯重做，保留原小票。 */
   setDumpHolding(holding: boolean): void {
-    if (this.paused) return
+    if (this.paused || this.away || this.stage === 'accept') return
     this.dumpHolding = Boolean(holding)
     if (!this.dumpHolding) this.dumpHoldSec = 0
   }
@@ -468,6 +498,11 @@ export class CraftBenchSession {
   autoPerfectStepThrough(minDurationSec = 4.0): CraftCupCompletion {
     this.craftDurationSec = Math.max(this.craftDurationSec, minDurationSec)
     this.lockTimer = 0
+    this.away = false
+    if (this.stage === 'accept') {
+      this.acceptTicket()
+      this.lockTimer = 0
+    }
     if (this.stage === 'prep') {
       this.recipe.prepSlots.forEach((slot, idx) => {
         this.prepCounts[idx] = slot.targetCount
@@ -532,6 +567,7 @@ export class CraftBenchSession {
       locked: this.lockTimer > 0,
       lockRemainingSec: Math.round(this.lockTimer * 1000) / 1000,
       paused: this.paused,
+      away: this.away,
       craftDurationSec: Math.round(this.craftDurationSec * 100) / 100,
       prepCounts: [...this.prepCounts],
       prepScore: this.prepScore,

@@ -1091,6 +1091,111 @@ body[data-drinks-settling="1"] .toast {
   animation: dsh-fade var(--ui-fast) var(--ui-ease) both;
 }
 
+/* ⓪ 接单：热敏小票 */
+.dcb-pane--accept {
+  gap: 14px;
+}
+
+.dcb-slip {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  column-gap: 10px;
+  row-gap: 4px;
+  flex: none;
+  min-width: 0;
+  max-width: 62%;
+  padding: 9px 14px 12px;
+  color: var(--ui-ink);
+  background: var(--ui-paper);
+  border-radius: var(--ui-r-xs) var(--ui-r-xs) 0 0;
+  /* 锯齿撕口 */
+  -webkit-mask: linear-gradient(#000 0 0) top/100% calc(100% - 5px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom/10px 5px repeat-x;
+  mask: linear-gradient(#000 0 0) top/100% calc(100% - 5px) no-repeat, conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom/10px 5px repeat-x;
+  animation: dcb-slip-print 0.5s var(--ui-ease) both;
+}
+
+.dcb-slip-no {
+  grid-row: span 2;
+  font-size: var(--ui-fs-lg);
+  color: var(--ui-seal);
+}
+
+.dcb-slip-name {
+  overflow: hidden;
+  font: 600 var(--ui-fs-sm)/1.1 var(--ui-serif);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dcb-slip-spec {
+  font-size: var(--ui-fs-xs);
+  color: color-mix(in srgb, var(--ui-ink) 62%, transparent);
+}
+
+.dcb-slip-hint {
+  min-width: 0;
+  font-size: var(--ui-fs-xs);
+  line-height: 1.4;
+  color: var(--ui-text-3);
+}
+
+/* 窄屏：小票改单列（编号 / 品名 / 规格各一行），品名不被编号挤成省略号 */
+@media (max-width: 540px), (max-height: 500px) {
+  .dcb-slip {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 58%;
+    padding: 7px 12px 11px;
+  }
+
+  .dcb-slip-no {
+    grid-row: auto;
+    font-size: var(--ui-fs-md);
+  }
+}
+
+@keyframes dcb-slip-print {
+  from {
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(-6px);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+    transform: none;
+  }
+}
+
+/* 走位中：人物还没到工位，操作区压暗、主键显示去向并带脚步节奏 */
+.drinks-craft-bench[data-travel="1"] .dcb-pane {
+  opacity: 0.42;
+  pointer-events: none;
+  transition: opacity var(--ui-fast);
+}
+
+.drinks-craft-bench[data-travel="1"] .dcb-primary {
+  color: var(--ui-text-2);
+  background: color-mix(in srgb, var(--ui-seal) 38%, var(--ui-ink-950));
+  pointer-events: none;
+}
+
+.drinks-craft-bench[data-travel="1"] .dcb-primary-label {
+  animation: dcb-walk-bob 0.52s ease-in-out infinite alternate;
+}
+
+.drinks-craft-bench[data-travel="1"] .dcb-task {
+  color: var(--ui-seal-light, var(--ui-seal));
+}
+
+@keyframes dcb-walk-bob {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-2px);
+  }
+}
+
 /* ① 备料：料槽大按钮 */
 .dcb-slots {
   --n: 4;
@@ -2240,7 +2345,7 @@ body[data-hand="left"] .dcb-slot {
     animation-name: dsh-fade;
   }
 
-  .drinks-staff-hud :is(.dcb-p.is-new, .dcb-slot.is-bump, .dcb-stripe.is-new) {
+  .drinks-staff-hud :is(.dcb-p.is-new, .dcb-slot.is-bump, .dcb-stripe.is-new, .dcb-slip, .dcb-primary-label) {
     animation: none;
   }
 }

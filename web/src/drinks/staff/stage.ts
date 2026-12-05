@@ -9,7 +9,7 @@ import { buildRecruitStandee, type RecruitStandeeController } from '../props/rec
 import type { DrinksCupSlot } from '../shop/anchors.ts'
 import { DRINKS_SHOP_BRAND } from '../shop/brand.ts'
 import type { DrinksStaffAnchors } from './anchors.ts'
-import type { CraftBenchSnapshot } from './craft.ts'
+import type { CraftBenchSnapshot, CraftStage } from './craft.ts'
 import type { DrinksStaffSnapshot } from './shift.ts'
 
 export interface DrinksStaffStageOptions {
@@ -30,6 +30,12 @@ export interface DrinksStaffStageMetrics {
   readonly staffGateAngleRad: number
   /** 地面进工位引导箭头是否可见。 */
   readonly staffGuideVisible: boolean
+  /** 接单小票是否可见（收银台吐票 / 拿在手里）。 */
+  readonly ticketVisible: boolean
+  /** 走位目标地环是否可见。 */
+  readonly travelRingVisible: boolean
+  /** 杯子是否端在人物手里（走位中）。 */
+  readonly cupCarried: boolean
 }
 
 /** 员工翻板门全开角：东 / 西双扇对开，各自摆向后场（-Z）95°。 */
@@ -378,6 +384,37 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
   cupVisual.group.scale.setScalar(1.28)
   group.add(cupVisual.group)
 
+  // 4) 走位目标地环（IDOK-947）：走向下一道工序时在工位脚下亮一圈朱红环，到位即收
+  const travelRingGeo = new THREE.RingGeometry(0.22, 0.3, 28)
+  travelRingGeo.rotateX(-Math.PI / 2)
+  ringGeos.push(travelRingGeo)
+  const travelRingMat = new THREE.MeshBasicMaterial({
+    color: GUIDE_COLOR,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  })
+  ringMats.push(travelRingMat)
+  const travelRing = new THREE.Mesh(travelRingGeo, travelRingMat)
+  travelRing.name = 'drinks-staff-travel-ring'
+  travelRing.visible = false
+  group.add(travelRing)
+  let travelRingFade = 0
+
+  // 5) 热敏小票（接单）：收银台上逐行吐出，撕下后拿在手里走到加料台
+  const ticketGeo = new THREE.BoxGeometry(0.07, 0.003, 0.13)
+  ticketGeo.translate(0, 0, 0.065)
+  const ticketMat = new THREE.MeshBasicMaterial({ color: '#f7f3ea' })
+  const ticketStripeGeo = new THREE.BoxGeometry(0.05, 0.0035, 0.012)
+  ticketStripeGeo.translate(0, 0, 0.022)
+  const ticketStripeMat = new THREE.MeshBasicMaterial({ color: DRINKS_SHOP_BRAND.colors.red })
+  const ticket = new THREE.Group()
+  ticket.name = 'drinks-staff-ticket'
+  ticket.add(new THREE.Mesh(ticketGeo, ticketMat), new THREE.Mesh(ticketStripeGeo, ticketStripeMat))
+  ticket.visible = false
+  group.add(ticket)
+
   let curCupDrinkId: DrinkId | null = null
   let cupPosX = anchors.toppingStation.cupSlot.x
   let cupPosY = anchors.toppingStation.cupSlot.y
@@ -386,6 +423,21 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
   let animClock = 0
   let poseDirty = false
   let disposed = false
+  /** 本张小票的杯子是否已从加料台取出（接单之前 / 拿着小票走路时都还没有杯）。 */
+  let cupTakenFor: string | null = null
+  let ticketPrintFor: string | null = null
+  let ticketPrint = 0
+  let lastStage: CraftStage | null = null
+  let lastStageTicket: string | null = null
+  /** 上一道工序收尾手势（撕票 / 落杯 / 递杯）剩余时间。 */
+  let gesture: { kind: 'tear' | 'place' | 'handoff'; t: number } | null = null
+  const GESTURE_SEC = 0.42
+  let heading = 0
+  let headingInit = false
+  const tmpWorld = new THREE.Vector3()
+  const figureLocal = new THREE.Vector3()
+  let figureLocalValid = false
+  let cupCarried = false
 
   function applyDrinkToCup(drinkId: DrinkId): void {
     if (curCupDrinkId === drinkId) return
@@ -393,6 +445,45 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
     if (!item) return
     curCupDrinkId = drinkId
     cupVisual.setDrink(item)
+  }
+
+  function readFigureLocal(figure?: THREE.Object3D | null): void {
+    figureLocalValid = false
+    if (!figure) return
+    figure.getWorldPosition(tmpWorld)
+    group.updateWorldMatrix(true, false)
+    figureLocal.copy(tmpWorld)
+    group.worldToLocal(figureLocal)
+    figureLocalValid = Number.isFinite(figureLocal.x) && Number.isFinite(figureLocal.z)
+  }
+
+  type Pose = {
+    armLX: number
+    armLZ: number
+    armRX: number
+    armRZ: number
+    foreLX: number
+    foreRX: number
+    headX: number
+  }
+
+  function writePose(figure: THREE.Object3D, p: Pose): void {
+    poseDirty = true
+    const rig = figure.userData.avatarRig as AvatarRig | undefined
+    if (rig) {
+      // 头像骨架约定：手臂 / 前臂绕 X 正向 = 向前抬（同 walk/car.ts 握方向盘、walk/ride.ts 弯腰扶车）；
+      // 本文件按「负值 = 前抬」书写（与旧程序化小人一致），写入骨架时取反。
+      rig.joints.ArmL?.rotation.set(-p.armLX, 0, p.armLZ)
+      rig.joints.ArmR?.rotation.set(-p.armRX, 0, p.armRZ)
+      rig.joints.ForearmL?.rotation.set(-p.foreLX, 0, 0)
+      rig.joints.ForearmR?.rotation.set(-p.foreRX, 0, 0)
+      rig.joints.Head?.rotation.set(p.headX, 0, 0)
+      rig.syncPose()
+      return
+    }
+    figure.getObjectByName('ArmL')?.rotation.set(p.armLX, 0, p.armLZ)
+    figure.getObjectByName('ArmR')?.rotation.set(p.armRX, 0, p.armRZ)
+    figure.getObjectByName('Head')?.rotation.set(p.headX, 0, 0)
   }
 
   function resetCharacterPose(figure?: THREE.Object3D | null): void {
@@ -416,61 +507,141 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
     head?.rotation.set(0, 0, 0)
   }
 
-  function syncCharacterPose(snap: DrinksStaffSnapshot, figure?: THREE.Object3D | null): void {
+  /**
+   * 人物工作姿势（叠加在步行器动画之后，只改双臂 / 前臂 / 头）：
+   * 走位时双手端杯（或单手捏票），到位后按工序做铲料、提壶、拉冰淇淋机、摇杯、压封口、递杯等动作。
+   */
+  function syncCharacterPose(snap: DrinksStaffSnapshot, figure: THREE.Object3D | null | undefined, carrying: 'cup' | 'ticket' | null): void {
     if (!figure) return
-    if (!snap.craftingOpen || !snap.bench) {
+    const bench = snap.bench
+    if (!snap.craftingOpen || !bench) {
+      if (snap.handoffCup?.active) {
+        // 递杯余韵：双臂前伸后缓缓收回
+        const t = Math.max(0, Math.min(1, snap.handoffCup.progress))
+        const k = Math.sin((1 - t) * Math.PI * 0.5)
+        writePose(figure, { armLX: -1.05 * k, armLZ: 0.06 * k, armRX: -1.05 * k, armRZ: -0.06 * k, foreLX: -0.2 * k, foreRX: -0.2 * k, headX: 0.06 * k })
+        return
+      }
       resetCharacterPose(figure)
       return
     }
-    const rig = figure.userData.avatarRig as AvatarRig | undefined
-    const bench = snap.bench
-    let armLX = -0.35
-    let armRX = -0.42
-    let armLZ = 0.08
-    let armRZ = -0.08
-    let headX = 0.14
+    const p: Pose = { armLX: -0.35, armLZ: 0.08, armRX: -0.42, armRZ: -0.08, foreLX: -0.3, foreRX: -0.3, headX: 0.22 }
+    const front = Math.abs(snap.travel?.spot.faceYaw ?? Math.PI) < Math.PI / 2
 
-    if (bench.stage === 'prep') {
-      const pulse = Math.sin((1 - bench.bounceProgress) * Math.PI) * 0.25
-      armRX = -0.56 - pulse
-      armLX = -0.32
+    if (bench.away) {
+      if (carrying === 'cup') {
+        // 双手捧杯走路：小臂上抬，步伐带一点上下颠
+        const bob = Math.sin(animClock * 9) * 0.05
+        p.armLX = -0.55 + bob
+        p.armRX = -0.55 - bob
+        p.armLZ = 0
+        p.armRZ = 0
+        p.foreLX = -0.55
+        p.foreRX = -0.55
+        p.headX = 0.08
+      } else if (carrying === 'ticket') {
+        p.armLX = 0
+        p.armLZ = 0
+        p.foreLX = 0
+        p.armRX = -0.62
+        p.armRZ = -0.05
+        p.foreRX = -0.85
+        p.headX = 0.16
+      } else {
+        resetCharacterPose(figure)
+        return
+      }
+    } else if (bench.stage === 'accept') {
+      // 收银机吐票：右手捏着票头等撕
+      const wait = Math.sin(animClock * 2.2) * 0.04
+      p.armRX = -0.92 + wait
+      p.foreRX = -0.42
+      p.armLX = -0.2
+      p.foreLX = -0.2
+      p.headX = 0.3
+    } else if (bench.stage === 'prep') {
+      // 左右手交替铲料：最近点的料格决定哪只手
+      const pulse = Math.sin((1 - bench.bounceProgress) * Math.PI)
+      const right = (bench.lastAddedSlotIndex ?? 0) % 2 === 0
+      const scoop = -0.62 - pulse * 0.42
+      const rest = -0.36
+      p.armRX = right ? scoop : rest
+      p.armLX = right ? rest : scoop
+      p.foreRX = right ? -0.55 + pulse * 0.4 : -0.3
+      p.foreLX = right ? -0.3 : -0.55 + pulse * 0.4
+      p.headX = 0.34
     } else if (bench.stage === 'pour') {
-      armRX = bench.pourHolding ? -0.82 : -0.45
-      armLX = -0.48
-      headX = 0.18
+      if (bench.recipe.pour.mode === 'soft_serve') {
+        // 左手托杯，右手拉冰淇淋机手柄（按住时下拉）
+        p.armLX = -0.72
+        p.foreLX = -0.6
+        p.armRX = bench.pourHolding ? -1.2 + Math.sin(animClock * 6) * 0.03 : -1.5
+        p.foreRX = bench.pourHolding ? -0.15 : -0.45
+        p.headX = 0.12
+      } else {
+        // 右手提壶，按住时前倾倾倒
+        p.armRX = bench.pourHolding ? -1.08 : -0.7
+        p.foreRX = bench.pourHolding ? -0.2 : -0.7
+        p.armRZ = -0.12
+        p.armLX = -0.5
+        p.foreLX = -0.5
+        p.headX = 0.3
+      }
     } else if (bench.stage === 'finish') {
       if (bench.recipe.finish.kind === 'shake') {
-        const shake = Math.sin(animClock * 16) * 0.34
-        armLX = -0.95 + shake
-        armRX = -0.95 - shake
-        armLZ = -0.22
-        armRZ = 0.22
+        const shake = Math.sin(animClock * 16) * (bench.finishBeatsDone > 0 && !bench.finishLocked ? 0.34 : 0.08)
+        p.armLX = -0.95 + shake
+        p.armRX = -0.95 - shake
+        p.armLZ = -0.22
+        p.armRZ = 0.22
+        p.foreLX = -0.9
+        p.foreRX = -0.9
+        p.headX = 0.1
+      } else if (bench.recipe.finish.kind === 'hold') {
+        // 挤奶盖 / 点缀：按住时右手小幅画圈
+        const swirl = bench.finishHolding ? Math.sin(animClock * 10) * 0.08 : 0
+        p.armRX = (bench.finishHolding ? -0.95 : -0.6) + swirl
+        p.armRZ = -0.1 + swirl
+        p.foreRX = -0.4
+        p.armLX = -0.55
+        p.foreLX = -0.6
+        p.headX = 0.36
       } else {
-        armRX = bench.finishHolding ? -0.78 : -0.46
+        p.armLX = -0.5
+        p.armRX = -0.5
       }
     } else if (bench.stage === 'seal') {
-      armRX = bench.sealRunning ? -0.86 : -0.52
-      armLX = -0.4
-    } else if (bench.stage === 'serve') {
-      armLX = -0.55
-      armRX = -0.55
-      headX = 0.04
+      // 双手把杯推进封口机，压杆时整体下压
+      const press = bench.sealRunning ? 0.18 + Math.sin(animClock * 14) * 0.03 : 0
+      p.armLX = -0.72 + press
+      p.armRX = -0.88 + press
+      p.foreLX = -0.5
+      p.foreRX = -0.3 - press
+      p.headX = 0.3
+    } else {
+      // 交付：双手扶杯放在取餐台上，抬头看顾客
+      p.armLX = -0.82
+      p.armRX = -0.82
+      p.armLZ = -0.1
+      p.armRZ = 0.1
+      p.foreLX = -0.45
+      p.foreRX = -0.45
+      p.headX = front ? 0.02 : 0.2
     }
 
-    poseDirty = true
-    if (rig) {
-      rig.joints.ArmL?.rotation.set(armLX, 0, armLZ)
-      rig.joints.ArmR?.rotation.set(armRX, 0, armRZ)
-      rig.joints.Head?.rotation.set(headX, 0, 0)
-      rig.syncPose()
-      return
+    // 收尾手势叠加：撕票（右臂上扬后下拉）/ 放杯（双臂前送）
+    if (gesture) {
+      const g = Math.sin((1 - gesture.t / GESTURE_SEC) * Math.PI)
+      if (gesture.kind === 'tear') {
+        p.armRX = Math.min(p.armRX, -1.1 - g * 0.35)
+        p.foreRX = -0.2
+      } else if (gesture.kind === 'place') {
+        p.armLX -= g * 0.2
+        p.armRX -= g * 0.2
+        p.headX += g * 0.1
+      }
     }
-    const armL = figure.getObjectByName('ArmL')
-    const armR = figure.getObjectByName('ArmR')
-    const head = figure.getObjectByName('Head')
-    armL?.rotation.set(armLX, 0, armLZ)
-    armR?.rotation.set(armRX, 0, armRZ)
-    head?.rotation.set(headX, 0, 0)
+    writePose(figure, p)
   }
 
   function sync(snap: DrinksStaffSnapshot, dtSec: number, figure?: THREE.Object3D | null): void {
@@ -495,9 +666,84 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
     stepGate(dt)
     stepGuide(snap.onDuty && !snap.inBackstage && !snap.craftingOpen && !snap.settlingOpen, dt)
 
-    // 2) 桌面 3D 饮品杯状态同步（制作中 / 出杯滑向取餐台）
-    if (snap.bench) {
-      const bench = snap.bench
+    readFigureLocal(figure)
+    const bench = snap.craftingOpen ? snap.bench : null
+    const travel = bench ? snap.travel : null
+
+    // 工序切换 → 收尾手势
+    if (gesture) {
+      gesture.t -= dt
+      if (gesture.t <= 0) gesture = null
+    }
+    const ticketId = bench?.ticketId ?? null
+    if (bench && lastStageTicket === ticketId && lastStage && lastStage !== bench.stage) {
+      if (lastStage === 'accept') gesture = { kind: 'tear', t: GESTURE_SEC }
+      else gesture = { kind: 'place', t: GESTURE_SEC }
+    }
+    lastStage = bench?.stage ?? null
+    lastStageTicket = ticketId
+
+    // 2) 走位地环
+    const wantRing = Boolean(bench && travel && !travel.atSpot)
+    travelRingFade += ((wantRing ? 1 : 0) - travelRingFade) * Math.min(1, dt * 8)
+    if (!wantRing && travelRingFade < 0.01) travelRingFade = 0
+    travelRing.visible = travelRingFade > 0 && Boolean(travel)
+    if (travel && travelRing.visible) {
+      travelRing.position.set(travel.spot.x, 0.02, travel.spot.z)
+      const s = 1 + Math.sin(animClock * 5) * 0.08
+      travelRing.scale.set(s, s, 1)
+      travelRingMat.opacity = 0.6 * travelRingFade
+    }
+
+    // 走路朝向（shop-local），用于计算手里杯 / 票的位置
+    if (figureLocalValid && travel) {
+      const dx = travel.spot.x - figureLocal.x
+      const dz = travel.spot.z - figureLocal.z
+      const want = travel.atSpot || Math.hypot(dx, dz) < 0.05 ? travel.spot.faceYaw : Math.atan2(dx, dz)
+      if (!headingInit) {
+        heading = want
+        headingInit = true
+      }
+      const diff = Math.atan2(Math.sin(want - heading), Math.cos(want - heading))
+      heading += diff * Math.min(1, dt * 12)
+    } else {
+      headingInit = false
+    }
+
+    // 3) 杯与小票
+    if (bench && ticketId && bench.stage !== 'accept' && bench.stage !== 'prep') cupTakenFor = ticketId
+    if (bench && ticketId && bench.stage === 'prep' && !bench.away) cupTakenFor = ticketId
+    if (!bench) cupTakenFor = snap.handoffCup?.active ? cupTakenFor : null
+    const hasCup = Boolean(bench && cupTakenFor === ticketId)
+    const holdingTicket = Boolean(bench && bench.stage === 'prep' && !hasCup)
+    let carrying: 'cup' | 'ticket' | null = null
+
+    // 小票：接单时在收银台吐出，撕下后拿在手里
+    if (bench?.stage === 'accept' && !bench.away) {
+      if (ticketPrintFor !== ticketId) {
+        ticketPrintFor = ticketId
+        ticketPrint = 0
+      }
+      ticketPrint = Math.min(1, ticketPrint + dt / 0.45)
+      const slot = anchors.orderDesk.cupSlot
+      ticket.visible = true
+      ticket.position.set(slot.x + 0.12, slot.y + 0.004, slot.z - 0.06)
+      ticket.rotation.set(0, Math.PI, 0)
+      ticket.scale.set(1, 1, Math.max(0.05, ticketPrint))
+    } else if (holdingTicket && figureLocalValid) {
+      carrying = 'ticket'
+      const fx = Math.sin(heading)
+      const fz = Math.cos(heading)
+      ticket.visible = true
+      ticket.position.set(figureLocal.x + fx * 0.3 - fz * 0.16, figureLocal.y + 1.02, figureLocal.z + fz * 0.3 + fx * 0.16)
+      ticket.rotation.set(-1.1, heading, 0)
+      ticket.scale.set(1, 1, 1)
+    } else {
+      ticket.visible = false
+      if (bench?.stage !== 'accept') ticketPrintFor = null
+    }
+
+    if (bench && hasCup) {
       applyDrinkToCup(bench.recipe.drinkId)
       cupVisual.setStageVisual({
         showIce: bench.cupVisual.showIce,
@@ -508,55 +754,77 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
       })
       cupVisual.setFillRatio(bench.cupVisual.fillRatio)
 
-      const slot = resolveTargetCupSlot(anchors, bench)
+      let tx: number
+      let ty: number
+      let tz: number
+      const carried = bench.away && figureLocalValid
+      cupCarried = carried
+      if (carried) {
+        // 双手端在胸前
+        carrying = 'cup'
+        tx = figureLocal.x + Math.sin(heading) * 0.32
+        ty = figureLocal.y + 0.9
+        tz = figureLocal.z + Math.cos(heading) * 0.3
+      } else {
+        const slot = travel?.spot.cupSlot ?? resolveTargetCupSlot(anchors, bench)
+        tx = slot.x
+        ty = slot.y
+        tz = slot.z
+      }
       if (!cupSlotInitialized) {
-        cupPosX = slot.x
-        cupPosY = slot.y
-        cupPosZ = slot.z
+        cupPosX = tx
+        cupPosY = ty
+        cupPosZ = tz
         cupSlotInitialized = true
       } else {
-        const lerpAlpha = Math.min(1, dt * 10)
-        cupPosX += (slot.x - cupPosX) * lerpAlpha
-        cupPosY += (slot.y - cupPosY) * lerpAlpha
-        cupPosZ += (slot.z - cupPosZ) * lerpAlpha
+        const lerpAlpha = Math.min(1, dt * (carried ? 18 : 10))
+        cupPosX += (tx - cupPosX) * lerpAlpha
+        cupPosY += (ty - cupPosY) * lerpAlpha
+        cupPosZ += (tz - cupPosZ) * lerpAlpha
       }
 
       // 加料 380ms 阻尼弹跳 + 摇杯左右轻晃 + 软冰淇淋打旋
       let bounceY = 0
-      if (bench.bounceProgress < 1) {
+      if (!carried && bench.bounceProgress < 1) {
         const p = bench.bounceProgress
         bounceY = Math.sin(p * Math.PI * 2.5) * Math.exp(-p * 3.5) * 0.028
       }
       let shakeX = 0
       let tiltZ = 0
-      if (bench.stage === 'finish' && bench.recipe.finish.kind === 'shake' && bench.finishBeatsDone > 0) {
+      if (!carried && bench.stage === 'finish' && bench.recipe.finish.kind === 'shake' && bench.finishBeatsDone > 0) {
         shakeX = Math.sin(animClock * 22) * 0.018
         tiltZ = Math.sin(animClock * 22) * 0.14
       }
+      // 端杯走路时杯面随步伐轻晃
+      if (carried) tiltZ = Math.sin(animClock * 9) * 0.05
       cupVisual.group.visible = true
       cupVisual.group.position.set(cupPosX + shakeX, cupPosY + Math.max(0, bounceY), cupPosZ)
       cupVisual.group.rotation.set(0, bench.cupVisual.swirlSpin, tiltZ)
     } else if (snap.handoffCup?.active) {
+      cupCarried = false
+      // 交付：杯从取餐台内沿推到顾客一侧
       applyDrinkToCup(snap.handoffCup.drinkId)
       cupVisual.setStageVisual()
       cupVisual.setFillRatio(1)
       const t = Math.max(0, Math.min(1, snap.handoffCup.progress))
       const ease = 1 - Math.pow(1 - t, 3)
-      const from = anchors.sealStation.cupSlot
       const to = anchors.pickupCupSlot
-      cupPosX = from.x + (to.x - from.x) * ease
-      cupPosY = from.y + (to.y - from.y) * ease + Math.sin(t * Math.PI) * 0.055
-      cupPosZ = from.z + (to.z - from.z) * ease
+      const fromZ = to.minZ + 0.02
+      const toZ = to.maxZ - 0.02
+      cupPosX = to.x
+      cupPosY = to.y
+      cupPosZ = fromZ + (toZ - fromZ) * ease
       cupSlotInitialized = true
       cupVisual.group.visible = true
       cupVisual.group.position.set(cupPosX, cupPosY, cupPosZ)
       cupVisual.group.rotation.set(0, 0, 0)
     } else {
+      cupCarried = false
       cupVisual.group.visible = false
       cupSlotInitialized = false
     }
 
-    syncCharacterPose(snap, figure)
+    syncCharacterPose(snap, figure, carrying)
   }
 
   function countLights(): number {
@@ -581,6 +849,9 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
       staffGateOpen: gateOpen,
       staffGateAngleRad: gateAngle,
       staffGuideVisible: guideGroup.visible,
+      ticketVisible: ticket.visible,
+      travelRingVisible: travelRing.visible,
+      cupCarried,
     }),
     dispose() {
       if (disposed) return
@@ -592,6 +863,10 @@ export function createDrinksStaffStage(opts: DrinksStaffStageOptions): DrinksSta
       gateLeafGeo.dispose()
       gateFrameGeo.dispose()
       gateMat.dispose()
+      ticketGeo.dispose()
+      ticketMat.dispose()
+      ticketStripeGeo.dispose()
+      ticketStripeMat.dispose()
       guideGeo.dispose()
       for (const m of guideMats) m.dispose()
       group.removeFromParent()

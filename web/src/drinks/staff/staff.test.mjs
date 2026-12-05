@@ -38,7 +38,11 @@ import {
   isDrinksRushHour,
   listAllCraftDrinkIds,
   resolveDrinksStaffAnchors,
+  resolveStaffWorkSpot,
   settleStaffShiftToWallet,
+  STAFF_PHASES,
+  STAFF_TRAVEL_TIMEOUT_SEC,
+  staffPhaseIndex,
 } from './index.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -127,6 +131,14 @@ test('全部 10 款饮品配方与 ④ 封口形态严格派生自 DRINK_CATALOG
 test('CraftBenchSession 防误触：220ms 步间锁、试倒 <0.15 不锁死、料槽上限 +2、0.5s 按住倒掉重做', () => {
   const recipe = buildCraftRecipe('ice_lemon_water', { ice: '正常冰', sugar: '七分糖' })
   const bench = new CraftBenchSession('t-lemon', recipe)
+
+  // ⓪ 接单：撕票前不能加料；撕票进入取料并上 220ms 锁
+  assert.equal(bench.getSnapshot().stage, 'accept')
+  assert.equal(bench.tapPrepSlot(0), false)
+  assert.equal(bench.acceptTicket(), true)
+  assert.equal(bench.getSnapshot().stage, 'prep')
+  assert.deepEqual(bench.drainSounds(), ['ticket_tear'])
+  bench.step(CRAFT_STEP_LOCK_SEC + 0.02)
 
   // 料槽点击上限 target + 2
   const slot0 = recipe.prepSlots[0]
@@ -484,7 +496,25 @@ test('3D 舞台/员工服/立牌/镜头偏移契约：0 光源、复用 IDOK-317
     figure: mockFigure,
     hudAllowed: true,
   })
+  // ⓪ 接单：收银台吐出小票，还没有杯
+  assert.equal(probe.getState().bench.stage, 'accept')
+  assert.equal(controller.stage.getMetrics().ticketVisible, true)
+  assert.equal(controller.stage.getMetrics().cupVisible, false)
+  assert.equal(probe.primaryDown(), true)
+  probe.primaryUp()
+  assert.equal(probe.getState().bench.stage, 'prep')
+  controller.update({
+    dtSec: 0.3,
+    playerLocalX: anchors.toppingStation.x,
+    playerLocalZ: anchors.toppingStation.z,
+    distanceM: 1.5,
+    insideShop: true,
+    figure: mockFigure,
+    hudAllowed: true,
+  })
+  // ① 取料：到加料台取杯落台
   assert.equal(controller.stage.getMetrics().cupVisible, true)
+  assert.equal(controller.stage.getMetrics().ticketVisible, false)
   assert.equal(controller.stage.getMetrics().activeCupDrinkId, 'pearl_milk_tea')
   assert.equal(controller.stage.getMetrics().lightsCount, 0)
   assert.equal(controller.uniform.isEquipped(), true)
@@ -686,6 +716,201 @@ test('IDOK-732 员工通道双扇翻板门 + 地面进工位引导 + 「进工�
   }
   const ctrlSrc = readFileSync(join(HERE, 'controller.ts'), 'utf8')
   assert.match(ctrlSrc, /onEnterWorkstation: \(\) => \{\s*void enterWorkstation\(\)/)
+
+  controller.dispose()
+  audio.dispose()
+})
+
+test('IDOK-947 走位制作：接单→取料→制作→出杯→交付，人物没到工位时拒绝操作，到位落杯、递杯有音效', () => {
+  const anchors = resolveDrinksStaffAnchors({ workZones: DRINKS_SHOP_WORK_ZONES })
+  assert.deepEqual([...STAFF_PHASES], ['接单', '取料', '制作', '出杯', '交付'])
+  assert.deepEqual(
+    ['accept', 'prep', 'pour', 'finish', 'seal', 'serve'].map(staffPhaseIndex),
+    [0, 1, 2, 2, 3, 4],
+  )
+
+  // 工位映射：摇杯饮品走 收银台 → 加料台 → 茶奶台 → 摇杯台 → 封口机 → 取餐台
+  const shakeRecipe = buildCraftRecipe('ice_lemon_water')
+  const route = ['accept', 'prep', 'pour', 'finish', 'seal', 'serve'].map(stage => resolveStaffWorkSpot(anchors, { stage, recipe: shakeRecipe }).id)
+  assert.equal(route[0], 'order_desk')
+  assert.equal(route[1], 'topping_station')
+  assert.equal(route[5], 'pickup_counter')
+  for (const stage of ['accept', 'prep', 'pour', 'finish', 'seal', 'serve']) {
+    const spot = resolveStaffWorkSpot(anchors, { stage, recipe: shakeRecipe })
+    // 站点都在后场走道内（前台内沿 −0.75 与备料吧台前沿 −2.96 之间留出胶囊半径 0.34）
+    assert.ok(spot.z <= -0.75 - 0.34 && spot.z >= -2.96 + 0.34, `${stage} stand z ${spot.z}`)
+  }
+
+  const session = new DrinksStaffShiftSession({
+    workZones: DRINKS_SHOP_WORK_ZONES,
+    getHour: () => 15,
+    creditor: createMockCreditor(0).creditor,
+    storage: createMemoryStorage(),
+  })
+  session.setChoreography(true)
+  assert.equal(session.clockIn({ force: true }), true)
+  session.updatePlayerLocalPos(anchors.teaMilkStation.x, -2.05)
+  assert.equal(session.openCraftBench(undefined, { preferredDrinkId: 'pearl_milk_tea' }), true)
+  session.drainSounds()
+
+  const walkTo = spot => {
+    session.updatePlayerLocalPos(spot.x, spot.z)
+    session.step(0.05)
+  }
+  const travel = () => session.getSnapshot().travel
+
+  // 在茶奶台开台：先要走到收银台接单，未到位按主键无效
+  assert.equal(session.getSnapshot().bench.stage, 'accept')
+  assert.equal(travel().spot.id, 'order_desk')
+  assert.equal(travel().atSpot, false)
+  assert.equal(session.getSnapshot().bench.away, true)
+  session.primaryPressDown()
+  session.primaryPressUp()
+  assert.equal(session.getSnapshot().bench.stage, 'accept', 'away from the till: accepting must be rejected')
+
+  walkTo(travel().spot)
+  assert.equal(travel().atSpot, true)
+  assert.equal(session.getSnapshot().bench.away, false)
+  session.step(0.3)
+  session.primaryPressDown()
+  session.primaryPressUp()
+  assert.equal(session.getSnapshot().bench.stage, 'prep')
+  assert.ok(session.drainSounds().includes('ticket_tear'))
+
+  // 取料：必须走到加料台；到位落杯
+  assert.equal(travel().spot.id, 'topping_station')
+  assert.equal(session.tapPrepSlot(0), false, 'cannot scoop while walking')
+  walkTo(travel().spot)
+  assert.ok(session.drainSounds().includes('cup_drop'), 'arriving at the topping bar sets the cup down')
+  session.step(0.3)
+  assert.equal(session.tapPrepSlot(0), true)
+
+  // 离开工位超出滞回半径 → 重新锁住
+  session.updatePlayerLocalPos(travel().spot.x + 1.2, travel().spot.z)
+  session.step(0.05)
+  assert.equal(session.getSnapshot().bench.away, true)
+  assert.equal(session.tapPrepSlot(0), false)
+
+  // 卡住超过超时直接判定到位，不会把玩家卡死
+  for (let t = 0; t < STAFF_TRAVEL_TIMEOUT_SEC + 0.5; t += 0.25) session.step(0.25)
+  assert.equal(session.getSnapshot().bench.away, false)
+
+  // 余下工序：每道都先走到对应工位
+  const visited = []
+  let guard = 0
+  while (session.getSnapshot().mode === 'crafting' && guard++ < 400) {
+    const snap = session.getSnapshot()
+    const spot = snap.travel.spot
+    if (visited[visited.length - 1] !== spot.id) visited.push(spot.id)
+    if (!snap.travel.atSpot) walkTo(spot)
+    session.step(0.3)
+    const b = session.getSnapshot().bench
+    if (!b) break
+    if (b.stage === 'prep') {
+      b.recipe.prepSlots.forEach((slot, i) => {
+        while ((session.getSnapshot().bench.prepCounts[i] ?? 0) < slot.targetCount) session.tapPrepSlot(i)
+      })
+      session.step(0.3)
+      session.primaryPressDown()
+      session.primaryPressUp()
+    } else if (b.stage === 'pour' || (b.stage === 'finish' && b.recipe.finish.kind === 'hold')) {
+      session.primaryPressDown()
+      for (let i = 0; i < 80; i++) {
+        session.step(0.03)
+        const cur = session.getSnapshot().bench
+        const lvl = b.stage === 'pour' ? cur.pourLevel : cur.finishProgress
+        const zmin = b.stage === 'pour' ? b.recipe.pour.zoneMin : b.recipe.finish.zoneMin
+        if (lvl >= zmin + 0.03 || cur.stage !== b.stage) break
+      }
+      session.primaryPressUp()
+    } else {
+      session.primaryPressDown()
+      session.primaryPressUp()
+      session.step(0.25)
+    }
+  }
+  assert.equal(session.getSnapshot().mode, 'on_duty')
+  assert.equal(session.getSnapshot().cupsServed, 1)
+  assert.equal(visited[visited.length - 1], 'pickup_counter')
+  assert.ok(visited.includes('seal_station'))
+  const sounds = session.drainSounds()
+  assert.ok(sounds.includes('cup_handoff') && sounds.includes('call_number'))
+  assert.equal(session.getSnapshot().travel, null)
+})
+
+test('IDOK-947 控制器走位驱动：朝工位行走、到位松开步行器，镜头连同人物平滑转向台面', () => {
+  const parent = new THREE.Group()
+  const anchors = resolveDrinksStaffAnchors({ workZones: DRINKS_SHOP_WORK_ZONES })
+  const sim = createDrinksSim({ menu: DRINKS_MENU, anchors: DRINKS_SHOP_ANCHORS, seed: 'staff-walk-test', open24h: true })
+  const audio = createDrinksAudio({ syncRidePref: false })
+  const calls = []
+  let facing = Math.PI
+  const controller = createDrinksStaffController({
+    parent,
+    workZones: DRINKS_SHOP_WORK_ZONES,
+    sim,
+    audio,
+    camera: new THREE.PerspectiveCamera(50, 16 / 9, 0.1, 500),
+    creditor: createMockCreditor(0).creditor,
+    locomotion: {
+      isAvailable: () => true,
+      drive: (dx, dz, run) => calls.push({ kind: 'drive', dx, dz, run }),
+      release: () => calls.push({ kind: 'release' }),
+      getFacing: () => facing,
+      face: yaw => {
+        facing = yaw
+        calls.push({ kind: 'face', yaw })
+      },
+    },
+  })
+  const figure = new THREE.Group()
+  parent.add(figure)
+  const probe = controller.getProbe()
+  assert.equal(probe.clockIn(true), true)
+  let px = anchors.iceCreamStation.x
+  let pz = -2.4
+  const tick = dt => {
+    figure.position.set(px, 0, pz)
+    controller.update({ dtSec: dt, playerLocalX: px, playerLocalZ: pz, distanceM: 1, insideShop: true, figure, hudAllowed: false })
+  }
+  tick(0.05)
+  assert.equal(probe.openCraft(undefined, 'pearl_milk_tea'), true)
+  tick(0.05)
+  // 从冰淇淋机（东）走向收银台（西、偏前）：长距离小跑，方向 −X/+Z
+  const first = calls.find(c => c.kind === 'drive')
+  assert.ok(first && first.dx < -0.9 && first.dz > 0 && first.run === true)
+  assert.equal(controller.stage.getMetrics().travelRingVisible, true)
+
+  // 到位：松开步行器，镜头与人物在 0.55s 内从背对前台（π）平滑转向收银台（斜 45° 朝顾客区）
+  const spot = probe.getState().travel.spot
+  assert.ok(Math.abs(spot.faceYaw - Math.PI / 4) < 1e-9)
+  px = spot.x
+  pz = spot.z
+  calls.length = 0
+  tick(0.05)
+  assert.equal(calls[0].kind, 'release')
+  assert.ok(calls.some(c => c.kind === 'face'))
+  const mid = calls.filter(c => c.kind === 'face').at(-1).yaw
+  assert.ok(Math.abs(mid - Math.PI / 4) > 0.5, 'turn is eased, not a snap')
+  for (let i = 0; i < 14; i++) tick(0.05)
+  assert.ok(Math.abs(Math.atan2(Math.sin(facing - Math.PI / 4), Math.cos(facing - Math.PI / 4))) < 1e-6, 'ends facing the till')
+  assert.equal(calls.filter(c => c.kind === 'drive').length, 0)
+  assert.equal(probe.getState().travel.atSpot, true)
+  assert.equal(controller.stage.getMetrics().ticketVisible, true)
+
+  // 接单后拿着小票走向加料台
+  assert.equal(probe.primaryDown(), true)
+  probe.primaryUp()
+  tick(0.05)
+  assert.equal(probe.getState().travel.spot.id, 'topping_station')
+  assert.equal(controller.stage.getMetrics().ticketVisible, true, 'ticket in hand while walking')
+  assert.equal(controller.stage.getMetrics().cupVisible, false)
+
+  // 收台即松开步行器
+  calls.length = 0
+  probe.closeCraft()
+  tick(0.05)
+  assert.ok(calls.some(c => c.kind === 'release'))
 
   controller.dispose()
   audio.dispose()

@@ -33,7 +33,34 @@ export interface DrinksStaffControllerOptions {
   readonly onDutyChange?: (onDuty: boolean) => void
   readonly onStaffGateOpenChange?: (open: boolean) => void
   readonly onEnterWorkstation?: () => Promise<boolean> | boolean
+  /**
+   * 走位驱动（IDOK-947）：宿主把 shop-local 方向转成世界方向交给步行器（`walker.drive` / `releaseDrive`），
+   * 人物以真实步行动画走到每道工序的工位。缺省时不要求走位（每道工序直接判定到位）。
+   */
+  readonly locomotion?: DrinksStaffLocomotion | null
 }
+
+export interface DrinksStaffLocomotion {
+  /** 步行器在场且步行中（不在车上）：只有这时才要求走位。 */
+  isAvailable(): boolean
+  /** 以 shop-local 单位方向 `(dx, dz)` 持续行走，直到 `release()`。 */
+  drive(localDx: number, localDz: number, run: boolean): void
+  release(): void
+  /** 当前镜头朝向（shop-local，0 = +Z，π = −Z）；拿不到时返回 null。 */
+  getFacing?(): number | null
+  /** 镜头与人物一起转向 shop-local 朝向（`walker.face`）。 */
+  face?(localYaw: number): void
+}
+
+/** 走位距离超过这个值时小跑。 */
+const STAFF_RUN_DISTANCE_M = 2.2
+/**
+ * 到位后镜头连同人物转向工位的时长。前台（收银 / 取餐）朝 +Z、后场吧台朝 −Z：
+ * 镜头始终在人物身后、留在后场走道里，不会被前台台面挡住塌进人物头里。
+ */
+const STAFF_FACE_TURN_SEC = 0.55
+/** 转完后继续锁定朝向的时长。 */
+const STAFF_FACE_HOLD_SEC = 0.8
 
 export interface DrinksStaffProbe {
   getState(): DrinksStaffSnapshot
@@ -130,6 +157,71 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
   let lastFigure: THREE.Object3D | null = null
   let hudAllowed = true
   let disposed = false
+  const locomotion = opts.locomotion ?? null
+  let driving = false
+  let faced = ''
+  let turn: { from: number; to: number; t: number; hold: number } | null = null
+
+  function releaseDrive(): void {
+    turn = null
+    if (!driving) return
+    driving = false
+    locomotion?.release()
+  }
+
+  function wrapAngle(a: number): number {
+    return Math.atan2(Math.sin(a), Math.cos(a))
+  }
+
+  /** 制作台打开且人物不在本工序工位：朝站点走；到位：镜头和人物一起转向台面；其余时间不占用步行器。 */
+  function stepLocomotion(snap: DrinksStaffSnapshot, dtSec: number, px: number | null, pz: number | null): void {
+    if (!locomotion) return
+    session.setChoreography(locomotion.isAvailable())
+    const travel = snap.craftingOpen ? snap.travel : null
+    if (!travel || snap.bench?.paused || px === null || pz === null) {
+      releaseDrive()
+      faced = ''
+      return
+    }
+    const spot = travel.spot
+    const key = `${snap.activeTicketId}|${spot.id}`
+    if (!travel.atSpot) {
+      turn = null
+      faced = ''
+      const dx = spot.x - px
+      const dz = spot.z - pz
+      const d = Math.hypot(dx, dz)
+      if (d > 0.04) {
+        locomotion.drive(dx / d, dz / d, d > STAFF_RUN_DISTANCE_M)
+        driving = true
+      }
+      return
+    }
+    if (driving) {
+      driving = false
+      locomotion.release()
+    }
+    if (faced !== key) {
+      faced = key
+      const from = locomotion.getFacing?.() ?? null
+      if (from !== null && locomotion.face) {
+        const diff = wrapAngle(spot.faceYaw - from)
+        turn = { from, to: from + diff, t: Math.abs(diff) < 0.05 ? 1 : 0, hold: STAFF_FACE_HOLD_SEC }
+      }
+    }
+    if (turn && locomotion.face) {
+      const dt = Math.max(0, dtSec)
+      if (turn.t < 1) {
+        turn.t = Math.min(1, turn.t + dt / STAFF_FACE_TURN_SEC)
+      } else {
+        // 转完后再稳住一小段：步行器刚停下的余速会把镜头往回带
+        turn.hold -= dt
+      }
+      const e = turn.t < 0.5 ? 2 * turn.t * turn.t : 1 - Math.pow(-2 * turn.t + 2, 2) / 2
+      locomotion.face(turn.from + (turn.to - turn.from) * e)
+      if (turn.t >= 1 && turn.hold <= 0) turn = null
+    }
+  }
 
   function flushSounds(): void {
     const sounds = session.drainSounds()
@@ -170,6 +262,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
   function syncRuntimeFromSnapshot(snap: DrinksStaffSnapshot): void {
     if (disposed) return
     syncBodyStaffFlags(snap)
+    if (!snap.craftingOpen) releaseDrive()
     input?.setActive(snap.craftingOpen || snap.settlingOpen)
     benchCamera.setActive(snap.craftingOpen)
     if (snap.onDuty !== lastOnDuty) {
@@ -296,6 +389,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     flushSounds()
 
     const snap = session.getSnapshot()
+    stepLocomotion(snap, params.dtSec, params.playerLocalX, params.playerLocalZ)
     syncGateState(snap)
     if (snap.onDuty && lastFigure && !uniform.isEquipped()) {
       uniform.equip(lastFigure)
@@ -421,6 +515,7 @@ export function createDrinksStaffController(opts: DrinksStaffControllerOptions):
     dispose() {
       if (disposed) return
       disposed = true
+      releaseDrive()
       unsubscribe()
       input?.dispose()
       hud?.dispose()
