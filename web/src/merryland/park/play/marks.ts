@@ -9,7 +9,7 @@ import { CLAW_SITE } from '../extras/claw/site.ts'
 import { SHOOT_SITE } from '../extras/shooting/site.ts'
 import { STAGE_C } from '../extras/theatre/sites.ts'
 import { FIELD } from '../extras/treasure/sites.ts'
-import { DODGE_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
+import { DODGE_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, TOP_SITE } from './games/sites.ts'
 
 export interface PlayMark {
   readonly id: string
@@ -37,6 +37,7 @@ export const PLAY_MARKS: readonly PlayMark[] = [
   // 印落跑道中段
   mark(FREEZE_SITE.id, '木', [FREEZE_SITE.c[0] + FREEZE_SITE.u[0] * 9, FREEZE_SITE.c[1] + FREEZE_SITE.u[1] * 9]),
   mark(DODGE_SITE.id, '包', DODGE_SITE.c),
+  mark(TOP_SITE.id, '陀', TOP_SITE.c),
   mark('extra.shooting', '靶', SHOOT_SITE.counter),
   mark('extra.bumper', '碰', BUMP_SITE.c),
   mark('extra.claw', '抓', CLAW_SITE.origin),

@@ -19,6 +19,7 @@ import type { RatSite } from './rat/rules.ts'
 import type { PhotoSite } from './photo/rules.ts'
 import type { FreezeSite } from './freeze/rules.ts'
 import type { DodgeSite } from './dodge/rules.ts'
+import type { TopSite } from './top/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -204,6 +205,15 @@ export const DODGE_SITE: DodgeSite = {
   joinR: 1.8,
 }
 
+/** 斗陀螺：曼陀罗湖岸草坪，圈心 c。白灰圈 + 人走的一圈半径 4.4 m 全是平地，不压园路 / 设施（top / sites 单测校验）；树是运行时种的，验收脚本用 sceneryNear 查圈内无树。 */
+export const TOP_SITE: TopSite = {
+  id: 'game.top',
+  name: '斗陀螺',
+  c: [-53, -167],
+  u: [1, 0],
+  joinR: 1.2,
+}
+
 export interface LanternSite {
   readonly id: 'game.lantern'
   readonly name: string
@@ -334,6 +344,7 @@ export function gameClaims(): MldObstacle[] {
   const ph = PHOTO_SITE
   const fz = FREEZE_SITE
   const dz = DODGE_SITE
+  const tp = TOP_SITE
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -389,6 +400,7 @@ export function gameClaims(): MldObstacle[] {
       rot: Math.atan2(dz.u[0], dz.u[1]),
       label: 'claim-dodge',
     },
+    { kind: 'circle', x: tp.c[0], z: tp.c[1], r: 4.4, label: 'claim-top' },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
     { kind: 'box', ...w[0], label: 'claim-parade-w-way' },
