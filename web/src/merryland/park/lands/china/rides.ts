@@ -453,6 +453,7 @@ export function carousel(b: ParkBuild): void {
     const back = onHorse ? 0.28 : 0
     seat.set(p.x + r * sn - back * c, p.y + y, p.z + r * c + back * sn)
     fwd.set(c, 0.02, -sn)
+    if (ctx && !onHorse) ctx.pose = 'stand'
     return true
   })
 }

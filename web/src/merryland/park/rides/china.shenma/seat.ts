@@ -242,10 +242,14 @@ export function shenmaSeat(h: ShenmaHall, plat: THREE.Matrix4, load: XZ | null):
       }
       if (t >= s.outW.t0) {
         walkPose(s.outW, t, seat, fwd, outF, a, b)
+        if (ctx) ctx.pose = 'walk'
         return true
       }
     }
-    if (s.inW && !walkPose(s.inW, t, seat, fwd, look, a, b)) return true
+    if (s.inW && !walkPose(s.inW, t, seat, fwd, look, a, b)) {
+      if (ctx) ctx.pose = 'walk'
+      return true
+    }
     s.inW = null
     seat.copy(eye)
     fwd.copy(look)

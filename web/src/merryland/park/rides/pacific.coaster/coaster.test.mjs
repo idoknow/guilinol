@@ -289,3 +289,22 @@ test('过山车：「破浪快门」彩蛋（只有坐车冲过破浪点才拍�
   assert.equal(inst.hud(), null)
   inst.dispose()
 })
+
+test('V2-A 替 NPC 读座（ctx.npc）不动玩家的上座走位：玩家走到一半插一次 NPC 读座，玩家下一帧照样接着走、不跳回上客点', async () => {
+  const THREE = await import('three')
+  const { coasterSeat } = await import('./seat.ts')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const pose = await fakePose()
+  const fn = coasterSeat(pose, 8, true, COASTER_SEAT.eye, COASTER_SEAT.look)
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const npc = new THREE.Vector3()
+  let t = 1
+  for (; t < 2.5; t += 1 / 30) fn(t, seat, fwd, { stage: 'seating', slot: 0 })
+  const before = seat.clone()
+  const ctx = { stage: 'ride', rideT: 3, slot: 5, npc: true, pose: 'sit' }
+  assert.equal(fn(t, npc, fwd, ctx), true)
+  assert.equal(ctx.pose, 'sit')
+  fn(t + 1 / 30, seat, fwd, { stage: 'seating', slot: 0 })
+  assert.ok(seat.distanceTo(before) < 0.2, `玩家走位被 NPC 读座打断：跳了 ${seat.distanceTo(before).toFixed(2)} m`)
+})

@@ -26,7 +26,7 @@ import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type
 import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
-import { SEAT_CAM_M, SEAT_SAME_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatFn } from './seated.ts'
+import { SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
 
 export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean }>> = {
   desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true },
@@ -129,7 +129,8 @@ export interface CrowdHandle extends Crowd {
   waitGlol(timeoutMs?: number): Promise<boolean>
   /** warm() 期间临时展开全部带骨骼 NPC 槽位以便 compileAsync 编译着色器。 */
   setGlolWarmVisible(on: boolean): void
-  stats(): { simulated: number; near: number; mid: number; rigged: number }
+  /** seated = 本帧画成坐姿的乘客（近 + 中圈）。 */
+  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number }
 }
 
 // ── 子图 ────────────────────────────────────────────────────────────────
@@ -300,12 +301,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let seatFn: RiderSeatFn | null = null
   const seatEye = new THREE.Vector3()
   const seatFwd = new THREE.Vector3()
-  const seatCtx: { stage: 'ride'; rideT: number; slot: number } = { stage: 'ride', rideT: 0, slot: 0 }
+  const seatCtx: RiderSeatCtx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
   const seatYaw = new Float32Array(sim.agents.length)
   /** 本帧已占的座（眼位 xyz）：同座只画一人。 */
   const SEAT_TAKEN_MAX = 512
   const seatTaken = new Float32Array(SEAT_TAKEN_MAX * 3)
   let nTaken = 0
+  let nSeated = 0
   const looks = buildLooks()
   const N = sim.agents.length
 
@@ -577,8 +579,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     nG++
   }
 
-  /** V2-A：ride 阶段的流程游客按真实座位画成坐姿（同模板 / 同 LOD；不投圆影，不进带骨骼名额）。 */
-  const drawSeated = (a: GuestAgent, view: StreamView) => {
+  /** V2-A：ride 阶段的流程游客按真实座位画成坐姿（同模板 / 同 LOD；不投圆影，不进带骨骼名额）；座位回调报走位 / 站乘就画站立。 */
+  const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
     const i = a.id
     if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx)) return
     if (nearAny(seatTaken, nTaken, seatEye.x, seatEye.y, seatEye.z, SEAT_SAME_M)) return
@@ -595,6 +597,33 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     }
     const look = a.look & 255
     const s = bodyScale(look)
+    if (seatCtx.pose !== 'sit') {
+      // 进场 / 散场走位、站着乘：脚底 = 站姿眼位 − SEAT_STAND_EYE_M，朝座位视线，走位带步态
+      const x = seatEye.x
+      const y = seatEye.y - SEAT_STAND_EYE_M
+      const z = seatEye.z
+      if (Math.hypot(seatFwd.x, seatFwd.z) > 1e-4) seatYaw[i] = Math.atan2(seatFwd.x, seatFwd.z)
+      if (!onCamera(x, y, z, s)) return
+      const wx = x - view.x
+      const wz = z - view.z
+      const walk = seatCtx.pose === 'walk'
+      if (wx * wx + wz * wz <= nearR2 && nN + nClose < capNear) {
+        gaitAmp[i] = walk ? 0.42 : 0
+        if (walk) gaitPh[i] = (gaitPh[i] + (d * TAU * 1.6) / (1.35 * s)) % TAU
+        writeNearInstance(i, look, x, y, z, seatYaw[i], 0, 0)
+        nSeated++
+      } else if (nM < capMid) {
+        const l4 = look * 4
+        const sh = bakedOn ? tplShirt : looks.shirt
+        const pa = bakedOn ? tplPants : looks.pants
+        writeMatrix(midArr, nM, x, y, z, seatYaw[i], s)
+        figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+        figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+        nM++
+        nSeated++
+      }
+      return
+    }
     // 包围球心 = 眼位下约 0.5 m（onCamera 以脚底 + BODY_Y 为心）
     if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return
     const ex = seatEye.x - view.x
@@ -615,6 +644,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         seatYaw[i] = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], seatYaw[i])
         r.attrs.gait.setXYZW(r.n, 0, -1, 0, 0)
         r.n++
+        nSeated++
         return
       }
       const l4 = look * 4
@@ -623,6 +653,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
       guestAttrs.gait.setXYZW(nG, 0, -1, 0, 0)
       nG++
+      nSeated++
     } else if (nM < capMid) {
       const l4 = look * 4
       const sh = bakedOn ? tplShirt : looks.shirt
@@ -631,6 +662,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
       figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
       nM++
+      nSeated++
     }
   }
 
@@ -668,7 +700,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     if (riding && sim.flowStage?.(i)) {
       // 流程游客：上座到离座全程在设施上；ride 阶段坐到真实座位上（V2-A），上座 / 停稳 / 离座过渡隐去
       hidRide[i] = 1
-      if (seatFn) drawSeated(a, view)
+      if (seatFn) drawSeated(a, view, d)
       return
     }
     if (hidRide[i]) {
@@ -852,6 +884,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       nClose = 0
       ns = 0
       nTaken = 0
+      nSeated = 0
       glolActive = glol.ready && capRigged > 0
       syncCamera()
       // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中
@@ -883,7 +916,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       shadows.visible = cfg.blob && ns > 0
       flush()
     },
-    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR }),
+    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR, seated: nSeated }),
     dispose(): DisposeCounts {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import test from 'node:test'
 import {
-  SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
+  SEATED_RIDES, SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
   nearAny, readRiderSeat, riderSeats, seatedMatrix, seatedMidMatrix, seatedStage,
 } from './seated.ts'
 
@@ -64,18 +64,19 @@ test('空座不出人：没登记座位 / 不在 ride 阶段 / 没读数都不�
     return true
   }
   const cfgSeat = (t, eye) => (eye.set(-1, -1, -1), true)
-  const resolve = riderSeats(new Map([['a', cfgSeat], ['b', undefined]]), new Map([['b', shipSeat], ['a', shipSeat]]))
+  const resolve = riderSeats(new Map([['a', cfgSeat], ['b', undefined]]), new Map([['b', shipSeat], ['a', shipSeat], ['nope', shipSeat]]), new Set(['a', 'b']))
   const eye = v3()
   const fwd = v3(9, 9, 9)
-  const ctx = { stage: 'seating', rideT: 0, slot: 0 }
+  const ctx = { stage: 'seating', rideT: 0, slot: 0, npc: false, pose: 'walk' }
   assert.equal(readRiderSeat(null, resolve, 1, eye, fwd, ctx), false)
   assert.equal(readRiderSeat({ id: 'b', stage: 'ride', rideT: 1, slot: 0 }, null, 1, eye, fwd, ctx), false)
   for (const stage of ['queue', 'gate', 'seating', 'landed', 'unseating', 'exit'])
     assert.equal(readRiderSeat({ id: 'b', stage, rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, stage)
-  assert.equal(readRiderSeat({ id: 'nope', stage: 'ride', rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, '没登记座位的项目不补假人')
+  assert.equal(readRiderSeat({ id: 'nope', stage: 'ride', rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, '不在坐姿项目表里的不画')
+  assert.equal(readRiderSeat({ id: 'zz', stage: 'ride', rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, '没登记座位的项目不补假人')
   assert.equal(calls.length, 0)
   assert.equal(readRiderSeat({ id: 'b', stage: 'ride', rideT: 4.5, slot: 3 }, resolve, 7, eye, fwd, ctx), true)
-  assert.deepEqual(calls, [{ t: 7, stage: 'ride', rideT: 4.5, slot: 3 }])
+  assert.deepEqual(calls, [{ t: 7, stage: 'ride', rideT: 4.5, slot: 3, npc: true, pose: 'sit' }])
   assert.deepEqual([eye.x, eye.y, eye.z], [3, 1, 0])
   // cfg.seat 优先于片区登记
   assert.equal(readRiderSeat({ id: 'a', stage: 'ride', rideT: 0, slot: 0 }, resolve, 0, eye, fwd, ctx), true)
@@ -146,4 +147,15 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
   const kit = readFileSync(new URL('kits/ride-parts-west-dream.ts', root), 'utf8')
   const sig = kit.match(/export function harnessSeat\(([^)]*)\)/)
   assert.ok(sig && !/rider|head/.test(sig[1]), 'harnessSeat 不再带乘客参数')
+})
+
+test('坐姿项目表：逐个核过的座位项目在表里；共用走位状态 / 整趟步行的项目不在表里（照 V1 隐去）', () => {
+  for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl']) assert.ok(SEATED_RIDES.has(id), id)
+  for (const id of ['west.journey', 'dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee']) assert.ok(!SEATED_RIDES.has(id), id)
+  // 默认表：没给 allow 时走 SEATED_RIDES
+  const fn = (t, eye) => (eye.set(1, 2, 3), true)
+  const r = riderSeats(new Map(), new Map([['west.journey', fn], ['pirate.ship', fn]]))
+  const ctx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
+  assert.equal(r('west.journey', 0, v3(), v3(), ctx), false)
+  assert.equal(r('pirate.ship', 0, v3(), v3(), ctx), true)
 })

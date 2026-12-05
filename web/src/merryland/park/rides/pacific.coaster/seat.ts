@@ -136,6 +136,12 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     const stage = ctx?.stage ?? 'ride'
     const ref = seatFor(list, ctx?.slot ?? 0)
     at(ref, t, live, liveF)
+    // 替 NPC 读座（人群渲染，只在 ride 阶段）：走位状态只有一份是玩家的，不动它
+    if (ctx?.npc) {
+      seat.copy(live)
+      fwd.copy(liveF)
+      return true
+    }
     if (stage === 'seating' && (lastStage !== 'seating' || !path || t - lastT > 1.5)) build(t, ref)
     if (stage === 'landed') path = null
     lastStage = stage

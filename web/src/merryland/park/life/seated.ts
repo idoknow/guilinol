@@ -5,13 +5,15 @@
  * （与玩家第一视角同一个 SeatFn，同一时钟），把同一套桂林 OL 烘焙游客摆成坐姿贴到座位上；空座就空着，不补假人。
  *
  * - 只在 ride 阶段画（上座过渡 / 停稳待下 / 离座时不读座位：那几段座位回调按座位号记走位，和下一批同号的人会串）。
- * - 只认登记过的真实座位（cfg.seat / registerSeat）；没登记的项目返回 false → 不画，免得一批人叠在骨骼最远点上。
+ * - 只认登记过的真实座位（cfg.seat / registerSeat），且项目在 SEATED_RIDES 里（逐个核过：座位回调按 slot 分状态、
+ *   NPC 只在 ride 阶段读不会串玩家走位）；其余项目照 V1 隐去，免得一批人叠在骨骼最远点上或坐着滑过步行路线。
+ * - 座位回调可回写身姿（seats.ts SeatPose）：'walk' / 'stand' 画站立（走位带步态），默认坐姿。
  * - 同座只画一人（座少于 capacity 时 slot 回绕到同座）；贴着镜头的座（玩家第一视角那座）不画。
  * - 身体朝向：座位视线 fwd 的偏航 + 俯仰（视线自带的 ±0.15 rad 低头量不算进身体）；fwd 为零时沿用上一帧偏航。
  * - 坐姿：腿在顶点着色器里折（mesh.ts crowdMaterial，aGait.y < 0 = 坐）；这里只算实例矩阵。
  */
 import type * as THREE from 'three'
-import type { SeatCtx, SeatFn } from './seats.ts'
+import type { SeatCtx, SeatFn, SeatPose } from './seats.ts'
 
 /** 成人髋关节高（= mesh.ts GUEST.hipY；不 import mesh.ts，保持本文件零 DOM 依赖可单测）。 */
 export const SEAT_HIP_Y = 0.86
@@ -41,6 +43,24 @@ export function nearAny(buf: ArrayLike<number>, n: number, x: number, y: number,
   return false
 }
 
+/** 站姿眼位离脚底（各座位回调的 STAND_EYE_M / EYE_M 都是 1.6）。 */
+export const SEAT_STAND_EYE_M = 1.6
+
+/**
+ * 画真人乘客的项目（逐个核过座位回调）。不在表里的照 V1 隐去：
+ * west.journey（共用一份走位与发车计时）、dream.castle / west.castle / mantuoluo.fuman / mantuoluo.yuelao / dream.water（整趟步行）、
+ * pacific.bungee（单人跳台，假人另算）、europe.panda / europe.venice（没核）。
+ */
+export const SEATED_RIDES: ReadonlySet<string> = new Set([
+  'pirate.ship', 'pirate.storm',
+  'pacific.coaster', 'pacific.laser', 'pacific.surf',
+  'china.spin', 'china.swing', 'china.shenma', 'china.carousel',
+  'dream.scream', 'dream.flying',
+  'west.htl',
+  'europe.kart',
+  'mantuoluo.cruise',
+])
+
 /** 画坐姿的乘坐阶段。 */
 export const seatedStage = (stage: string | null | undefined): boolean => stage === 'ride'
 
@@ -53,10 +73,11 @@ export interface FlowSeatInfo {
 }
 
 /** 项目 id → 座位回调（cfg.seat 优先，其次片区登记）。 */
-export type RiderSeatFn = (id: string, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: SeatCtx) => boolean
+export type RiderSeatFn = (id: string, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: SeatCtx & SeatPose) => boolean
 
-export function riderSeats(cfgSeats: ReadonlyMap<string, SeatFn | undefined>, seats: ReadonlyMap<string, SeatFn> | undefined): RiderSeatFn {
+export function riderSeats(cfgSeats: ReadonlyMap<string, SeatFn | undefined>, seats: ReadonlyMap<string, SeatFn> | undefined, allow: ReadonlySet<string> = SEATED_RIDES): RiderSeatFn {
   return (id, t, eye, fwd, ctx) => {
+    if (!allow.has(id)) return false
     const fn = cfgSeats.get(id) ?? seats?.get(id)
     if (!fn) return false
     fwd.set(0, 0, 0)
@@ -64,15 +85,26 @@ export function riderSeats(cfgSeats: ReadonlyMap<string, SeatFn | undefined>, se
   }
 }
 
+/** 渲染端复用的读座 ctx（npc 恒 true；pose 由座位回调回写）。 */
+export interface RiderSeatCtx {
+  stage: SeatCtx['stage']
+  rideT: number
+  slot: number
+  npc: boolean
+  pose: NonNullable<SeatPose['pose']>
+}
+
 /**
- * 读一位游客的座位：不在 ride 阶段 / 项目没登记座位 → false（不画）。
- * 写 eye（园区局部系，同 SeatFn）与 fwd。
+ * 读一位游客的座位：不在 ride 阶段 / 项目没登记座位 / 不在 SEATED_RIDES → false（不画）。
+ * 写 eye（园区局部系，同 SeatFn）、fwd 与 ctx.pose。
  */
-export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: { stage: SeatCtx['stage']; rideT: number; slot: number }): boolean {
+export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: RiderSeatCtx): boolean {
   if (!info || !resolve || !seatedStage(info.stage)) return false
   ctx.stage = 'ride'
   ctx.rideT = info.rideT
   ctx.slot = info.slot
+  ctx.npc = true
+  ctx.pose = 'sit'
   return resolve(info.id, t, eye, fwd, ctx)
 }
 
