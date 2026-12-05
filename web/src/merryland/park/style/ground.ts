@@ -26,8 +26,19 @@ import { EUROPE_PAVE } from '../lands/europe/spec.ts'
 import { MANTUOLUO_PAVE } from '../lands/mantuoluo/spec.ts'
 import type { LandPaveSet } from '../lands/pave.ts'
 import { GRID, terrainCache } from '../terrain.ts'
+import { reliefMark } from '../relief.ts'
 import { MLD_GROUND_EDGE, MLD_GROUND_STYLES, MLD_LAWN, MLD_MARKING, MLD_SHADE, type GroundStyleKey } from './palette.ts'
 import { glslColor, glslFloat, glslVec3, linearRgb, ratioRgb, type ToonSet } from './toon.ts'
+
+/** V2-E 挡土墙 / 火山台层石色（sRGB）：暖灰毛石 + 深缝；火山玄武岩 + 火山土。 */
+const RELIEF_STONE = {
+  a: 0xb3a994,
+  b: 0x978d7b,
+  joint: 0x5f574c,
+  lavaA: 0x5a4f4a,
+  lavaB: 0x403835,
+  lavaEarth: 0x8a5a44,
+} as const
 
 export const ROAD_HALF = 2.4
 export const S202_HALF = 4.5
@@ -35,6 +46,9 @@ export const S202_HALF = 4.5
 const SDF_R = 4
 /** 铺装离岸线内收（米）。 */
 const SHORE_INSET = 0.35
+/** zone 图 G 通道：低 6 位样式下标，高 2 位施工地形掩码（relief.reliefMark）。 */
+const RELIEF_SHIFT = 6
+if (MLD_GROUND_STYLES.length > 1 << RELIEF_SHIFT) throw new Error('ground styles overflow zone-map G low bits')
 
 /** zone-id 图覆盖范围（= GRID 细网格，园区局部 xz = 世界 xz）。 */
 export const GROUND_MAP = {
@@ -220,7 +234,8 @@ export function rasterGround(tier: MldTier): GroundRaster {
       let d = sdf[k]
       if (d > -SDF_R) d = Math.min(d, shoreAt(shore, GROUND_MAP.x0 + (i + 0.5) * cw, z) - SHORE_INSET)
       data[k * 2] = Math.round(Math.min(1, Math.max(0, 0.5 + d / (2 * SDF_R))) * 255)
-      data[k * 2 + 1] = sty[k]
+      // V2-E：G 高 2 位 = 施工地形掩码（1 挡土墙 / 台阶带，2 火山台层带），低 6 位 = 样式下标
+      data[k * 2 + 1] = sty[k] | (reliefMark(GROUND_MAP.x0 + (i + 0.5) * cw, z) << RELIEF_SHIFT)
     }
   }
   return { data, width: W, height: H }
@@ -364,6 +379,12 @@ uniform float uMldNight;
 #define MLD_GRASS_SHADE_M ${f(MLD_GROUND_EDGE.grassShadeM)}
 #define MLD_GRASS_SHADE ${f(MLD_GROUND_EDGE.grassShade)}
 #define MLD_MARK_WHITE ${glslColor(MLD_MARKING.white)}
+#define MLD_WALL_A ${glslColor(RELIEF_STONE.a)}
+#define MLD_WALL_B ${glslColor(RELIEF_STONE.b)}
+#define MLD_WALL_JOINT ${glslColor(RELIEF_STONE.joint)}
+#define MLD_LAVA_A ${glslColor(RELIEF_STONE.lavaA)}
+#define MLD_LAVA_B ${glslColor(RELIEF_STONE.lavaB)}
+#define MLD_LAVA_EARTH ${glslColor(RELIEF_STONE.lavaEarth)}
 #define MLD_MARK_YELLOW ${glslColor(MLD_MARKING.yellow)}
 
 float mldBox( vec2 p, vec4 b, float aa ) {
@@ -389,6 +410,50 @@ vec3 mldMarks( vec2 p, vec3 col, float aa ) {
   m = max( m, step( 0.0, tx ) * step( tx, 1.0 ) * ( 1.0 - smoothstep( - aa, aa, tz ) ) );
   col = mix( col, MLD_MARK_WHITE, m );
   return mix( col, MLD_MARK_YELLOW, mldBox( p, ${v4(marks.bay)}, aa ) );
+}
+
+// V2-E 施工地形：挡土墙（毛石错缝）/ 台阶（踏步明暗）/ 火山台层（玄武岩 + 火山土）。
+// 面法线由世界坐标导数求（地形网格逐三角平面），坡度 = tan。
+vec3 mldRelief( int mark, vec3 col, vec3 w, float paved, float fwm ) {
+  vec3 fn = normalize( cross( dFdx( w ), dFdy( w ) ) );
+  float ny = abs( fn.y );
+  float grade = sqrt( max( 1.0 - ny * ny, 0.0 ) ) / max( ny, 0.05 );
+  vec2 tg = vec2( - fn.z, fn.x );
+  tg = dot( tg, tg ) > 1e-6 ? normalize( tg ) : vec2( 1.0, 0.0 );
+  float u = dot( w.xz, tg );
+  float near = 1.0 - smoothstep( 0.25, 0.9, fwm );
+  if ( paved > 0.5 && mark == 1 ) {
+    // 台阶：0.15 m 一级，踏面亮、踢面暗，口沿一道亮线
+    float ty = w.y / 0.15;
+    float fy = fract( ty );
+    float aa = min( fwidth( ty ), 0.5 );
+    float k = smoothstep( 0.1, 0.2, grade );
+    float riser = smoothstep( 0.55 - aa, 0.55 + aa, fy );
+    float nose = 1.0 - smoothstep( 0.0, 0.08 + aa, fy );
+    vec3 st = mix( col * 1.06, col * 0.72, riser );
+    st = mix( st, col * 1.22, nose * 0.8 );
+    return mix( col, mix( col * 0.9, st, near ), k );
+  }
+  float wall = smoothstep( 0.28, 0.42, grade );
+  bool lava = mark == 2;
+  // 毛石错缝：层高 0.5 m（火山 0.7 m），块长 1.3 m（火山 1.6 m），逐层错半块
+  float ch = lava ? 0.7 : 0.5;
+  float bl = lava ? 1.6 : 1.3;
+  float cy = w.y / ch;
+  float row = floor( cy );
+  float cu = u / bl + 0.5 * mod( row, 2.0 ) + 0.27 * mldH1( row * 3.7 );
+  vec2 bid = vec2( floor( cu ), row );
+  float h = mldH2( bid + ( lava ? 5.3 : 1.7 ) );
+  vec3 sa = lava ? MLD_LAVA_A : MLD_WALL_A;
+  vec3 sb = lava ? MLD_LAVA_B : MLD_WALL_B;
+  vec3 stone = mix( sa, sb, h ) * ( 0.92 + 0.16 * mldH2( bid + 9.1 ) );
+  float ej = min( min( fract( cy ), 1.0 - fract( cy ) ) * ch, min( fract( cu ), 1.0 - fract( cu ) ) * bl );
+  float joint = 1.0 - smoothstep( 0.025, 0.025 + fwm * 1.2, ej );
+  stone = mix( stone, MLD_WALL_JOINT, joint * near );
+  stone = mix( mix( sa, sb, 0.5 ), stone, max( near, 0.35 ) );
+  vec3 top = col;
+  if ( lava ) top = mix( col, MLD_LAVA_EARTH, 0.55 );
+  return mix( top, stone, wall );
 }
 
 vec3 mldPave( int sid, vec2 wp, float fwm ) {
@@ -523,7 +588,9 @@ a *= 1.0 + ( grain - 0.5 ) * 0.16 * green * ( 1.0 - smoothstep( 0.05, 0.25, fwm 
 ivec2 gsz = textureSize( uMldGround, 0 );
 vec2 tc = clamp( guv, vec2( 0.0 ), vec2( 1.0 ) ) * vec2( gsz ) + ( mldH22( floor( wp * 1.7 ) ) - 0.5 ) * 0.9;
 ivec2 ti = clamp( ivec2( floor( tc ) ), ivec2( 0 ), gsz - ivec2( 1 ) );
-int sid = int( texelFetch( uMldGround, ti, 0 ).g * 255.0 + 0.5 );
+int graw = int( texelFetch( uMldGround, ti, 0 ).g * 255.0 + 0.5 );
+int rmark = inMap > 0.5 ? ( graw >> 6 ) : 0;
+int sid = graw & 63;
 sid = ( inMap > 0.5 && sid < MLD_GS_N ) ? sid : 0;
 float inside = smoothstep( - fd, fd, d );
 if ( sid > 0 && inside > 0.0 ) {
@@ -533,6 +600,7 @@ if ( sid > 0 && inside > 0.0 ) {
 }
 // 路外草地压暗带
 a *= 1.0 - MLD_GRASS_SHADE * ( 1.0 - smoothstep( 0.0, MLD_GRASS_SHADE_M, - d ) ) * ( 1.0 - inside );
+if ( rmark > 0 ) a = mldRelief( rmark, a, vMldW, inside, fwm );
 a = mldMarks( wp, a, fwm * 0.75 );
 // 边缘墨线（远处按像素足迹淡出）
 float ink = ( 1.0 - smoothstep( 0.05, 0.05 + fd, abs( d ) ) ) * ( 1.0 - smoothstep( 0.35, 1.6, fwm ) );

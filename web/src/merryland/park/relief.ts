@@ -1,0 +1,331 @@
+// @frame survey
+/**
+ * IDOK-644 V2-E · 施工地形（纯函数，零 THREE / DOM）：片区台地、园路坡道、台阶、火山台层。
+ *
+ * 只描述「人修出来的」高差：台地顶面绝对平（项目、排队、站台都落在台面上），台地边是挡土墙（4 m 网格一格内收完），
+ * 园路穿台地边的地方自动放成 ≤ 1:12 的坡道（坡道两侧仍是挡土墙），陡处另给台阶（1:2，地面着色器画踏步）。
+ * 自然起伏（林丘、峡谷岩体、曼佗罗坡、林地微起伏）仍在 terrain.ts，这里只叠加。
+ *
+ * 唯一出口：`reliefHeight(x, z)`（terrain.landHeight 叠加）与 `reliefMark(x, z)`（地面着色器挡土墙 / 踏步 / 火山岩着色掩码）。
+ * 方案与各片区高差见 web/src/merryland/TERRAIN-PLAN.md。
+ */
+import { MLD_DECKS, MLD_PARK } from '../contract.ts'
+import { PLAN } from './plan.ts'
+import { distToPolyline, distToRing, insideRing, ringBounds, type Ring, type XZ } from './survey.ts'
+
+/** 园路坡道最大坡度 1 : RAMP_RUN。 */
+export const RAMP_RUN = 12
+/** 挡土墙收高水平宽（= 地形网格一格，台地边对齐网格线时恰好一格立面）。 */
+export const WALL_RUN = 4
+/** 台阶坡度（踏步 0.15 / 0.30 m）。 */
+export const STAIR_RUN = 2
+/** 园路半宽（同 style/ground.ts ROAD_HALF）。 */
+const ROAD_HALF = 2.4
+/** 坡道两侧从「全坡道」过渡到「挡土墙」的横向距离（路缘外）。 */
+const RAMP_SIDE_IN = 1.2
+const RAMP_SIDE_OUT = 4.2
+/** 城台南缘退进城墙内侧的距离（城墙脚落原地坪，墙外紧贴停车场环路）。 */
+const CITY_WALL_INSET = 4.5
+
+export type ReliefLand = 'china' | 'west' | 'dream' | 'pirate' | 'pacific' | 'europe' | 'mantuoluo' | 'gate'
+
+/** 台地：多边形内顶面 = top；边外按 WALL_RUN 收到 base（园路处按 RAMP_RUN 放坡）。 */
+export interface ReliefPad {
+  readonly id: string
+  readonly land: ReliefLand
+  readonly name: string
+  readonly ring: Ring
+  readonly top: number
+  readonly base: number
+}
+
+/** 台阶 / 直坡道：a（下端中点）→ b（上端中点），半宽 half，线性升 bottom → top。kind = 'ramp' 为 ≤ 1:12 无障碍坡道。 */
+export interface ReliefStair {
+  readonly id: string
+  readonly kind?: 'stair' | 'ramp'
+  readonly land: ReliefLand
+  readonly a: XZ
+  readonly b: XZ
+  readonly half: number
+  readonly bottom: number
+  readonly top: number
+}
+
+/** 同心台层（火山）：tiers 由外到内 [半径, 顶高]；每层边外 run 米收到下一层；crater 火山口。 */
+export interface ReliefCone {
+  readonly id: string
+  readonly land: ReliefLand
+  readonly name: string
+  readonly x: number
+  readonly z: number
+  readonly tiers: readonly (readonly [number, number])[]
+  readonly run: number
+  readonly crater: { readonly r: number; readonly depth: number }
+}
+
+const rect = (x0: number, z0: number, x1: number, z1: number): Ring => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
+
+/** 折线向左（行进方向左手）平移 off 米（逐段平移、相邻段取交点）。 */
+function offsetLine(line: readonly XZ[], off: number): XZ[] {
+  const n = line.length
+  const nrm = (i: number): XZ => {
+    const dx = line[i + 1][0] - line[i][0]
+    const dz = line[i + 1][1] - line[i][1]
+    const l = Math.hypot(dx, dz) || 1
+    return [dz / l, -dx / l]
+  }
+  const out: XZ[] = []
+  for (let i = 0; i < n; i++) {
+    const a = i > 0 ? nrm(i - 1) : nrm(0)
+    const b = i < n - 1 ? nrm(i) : nrm(n - 2)
+    let mx = a[0] + b[0]
+    let mz = a[1] + b[1]
+    const ml = Math.hypot(mx, mz) || 1
+    mx /= ml
+    mz /= ml
+    const cos = Math.max(0.5, mx * b[0] + mz * b[1])
+    out.push([line[i][0] + (mx * off) / cos, line[i][1] + (mz * off) / cos])
+  }
+  return out
+}
+
+/**
+ * 中国城城台：西缘 = 西城墙 x = 128（城门坐在台口，门外园路放坡上来）；南缘退进南城墙内 CITY_WALL_INSET
+ * （墙外就是停车场环路，没地方放坡，城墙脚落原地坪、墙里收台）；北面临翡翠湾（台边即驳岸），东北接西部区。
+ */
+function chinaRing(): Ring {
+  const x = MLD_PARK.chinaWallX
+  const wall = offsetLine(MLD_PARK.cityWall, CITY_WALL_INSET)
+  const south = wall.filter(p => p[0] > x + 2)
+  // 东南角让开停车场环路 r11 斜段（≥ 7 m）
+  return [[x, 148], [196, 148], [204, 124], [296, 124], [296, 176], ...[...south].reverse(), [x, south[0][1]]]
+}
+
+export const RELIEF_PADS: readonly ReliefPad[] = [
+  { id: 'china-terrace', land: 'china', name: '中国城城台', ring: chinaRing(), top: 2.0, base: 0 },
+  {
+    id: 'dream-terrace', land: 'dream', name: '梦幻高地',
+    ring: [[156, -108], [270.4, -108], [270.4, -40], [244, -33], [220, -36], [200, -42], [184, -48], [164, -52], [156, -52]],
+    top: 3.2, base: 0,
+    // 南缘 (244, -33)：墙脚让开台下梦幻之旅占地（≥ 0.8 m）
+  },
+  // 东缘 x = 241 让开魔法工厂占地；南缘 z = -58.5 让开城堡排队迷宫
+  { id: 'dream-castle', land: 'dream', name: '城堡台', ring: rect(212, -80, 241, -58.5), top: 4.4, base: 3.2 },
+  { id: 'europe-terrace', land: 'europe', name: '欧洲山城台', ring: rect(-76, -16, -32, 40), top: 3.2, base: 0 },
+]
+
+export const RELIEF_STAIRS: readonly ReliefStair[] = [
+  // 梦幻高地南缘 → 西部小镇：大台阶（让开轰天雷排队迷宫与梦幻之旅；旁边 r12 园路即坡道）
+  { id: 'dream-grand', land: 'dream', a: [218, -28.4], b: [218, -36.6], half: 3, bottom: 0, top: 3.2 },
+  // 城堡台：台地面 → 城堡前庭（偏西让开城堡排队迷宫）
+  { id: 'dream-castle', land: 'dream', a: [220, -54.9], b: [220, -58.5], half: 3, bottom: 3.2, top: 4.4 },
+  // 欧洲山城台东侧 → 卡丁车广场
+  { id: 'europe-stair', land: 'europe', a: [-25.6, 12], b: [-32, 12], half: 3.5, bottom: 0, top: 3.2 },
+  // 欧洲山城台没有园路穿过：南缘补一条 1:12 无障碍直坡道（台阶旁的坡道）
+  { id: 'europe-ramp', kind: 'ramp', land: 'europe', a: [-38, 78.6], b: [-38, 40], half: 1.8, bottom: 0, top: 3.2 },
+]
+
+export const RELIEF_CONES: readonly ReliefCone[] = [
+  {
+    id: 'pacific-volcano', land: 'pacific', name: '火山坡', x: 38, z: 88,
+    tiers: [[24, 1.6], [18, 3.2], [12.5, 4.8], [7.5, 6.6]], run: 3, crater: { r: 3.6, depth: 1.4 },
+  },
+]
+
+// ── 缓存 ────────────────────────────────────────────────────────────────
+
+interface PadBox {
+  readonly pad: ReliefPad
+  readonly reach: number
+  /** 园路与台地边的交点（坡道口）：只在这些口子附近放坡，平行路过的园路不抬。 */
+  readonly gates: readonly XZ[]
+  readonly minX: number
+  readonly maxX: number
+  readonly minZ: number
+  readonly maxZ: number
+}
+
+let padBoxes: readonly PadBox[] | null = null
+function boxes(): readonly PadBox[] {
+  if (padBoxes) return padBoxes
+  padBoxes = RELIEF_PADS.map(pad => {
+    const b = ringBounds(pad.ring)
+    const reach = (pad.top - pad.base) * RAMP_RUN + 1
+    return { pad, reach, gates: crossings(pad.ring), minX: b.minX - reach, maxX: b.maxX + reach, minZ: b.minZ - reach, maxZ: b.maxZ + reach }
+  })
+  return padBoxes
+}
+
+/** 园路折线与环的交点。 */
+export function crossings(ring: Ring): XZ[] {
+  const out: XZ[] = []
+  for (const l of PLAN.internalRoads) {
+    for (let i = 0; i + 1 < l.length; i++) {
+      const [px, pz] = l[i]
+      const [qx, qz] = l[i + 1]
+      for (let j = 0, k = ring.length - 1; j < ring.length; k = j++) {
+        const [ax, az] = ring[k]
+        const [bx, bz] = ring[j]
+        const dx = qx - px
+        const dz = qz - pz
+        const ex = bx - ax
+        const ez = bz - az
+        const den = dx * ez - dz * ex
+        if (Math.abs(den) < 1e-9) continue
+        const t = ((ax - px) * ez - (az - pz) * ex) / den
+        const u = ((ax - px) * dz - (az - pz) * dx) / den
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) out.push([px + dx * t, pz + dz * t])
+      }
+    }
+  }
+  return out
+}
+
+let bridgeEnds: readonly XZ[] | null = null
+function ends(): readonly XZ[] {
+  if (bridgeEnds) return bridgeEnds
+  const out: XZ[] = []
+  for (const d of MLD_DECKS) if (d.kind === 'line') out.push(d.axis[0], d.axis[d.axis.length - 1])
+  bridgeEnds = out
+  return out
+}
+
+/** 到最近园路中线的距离（cap 内）。 */
+function roadDist(x: number, z: number, cap: number): number {
+  let d = cap
+  for (const l of PLAN.internalRoads) {
+    d = Math.min(d, distToPolyline(l, x, z, d))
+    if (d <= 0) break
+  }
+  return d
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v
+}
+
+function smooth(e0: number, e1: number, v: number): number {
+  const t = clamp01((v - e0) / (e1 - e0))
+  return t * t * (3 - 2 * t)
+}
+
+// ── 单件高程（不覆盖处返回 −∞） ──────────────────────────────────────────
+
+/** 台地：内 top；外 d 米处 top − (top − base)·d / run，run 在路上放到 RAMP_RUN·Δh、离路渐回 WALL_RUN。 */
+export function padHeight(b: PadBox | ReliefPad, x: number, z: number): number {
+  const pb = 'pad' in b ? b : boxes().find(q => q.pad === b)
+  if (!pb) return -Infinity
+  if (x < pb.minX || x > pb.maxX || z < pb.minZ || z > pb.maxZ) return -Infinity
+  const p = pb.pad
+  if (insideRing(p.ring, x, z)) return p.top
+  const d = distToRing(p.ring, x, z, pb.reach)
+  if (d >= pb.reach) return -Infinity
+  const dh = p.top - p.base
+  const rampRun = dh * RAMP_RUN
+  let run = WALL_RUN
+  if (d < rampRun && pb.gates.length) {
+    let dg = Infinity
+    for (const [gx, gz] of pb.gates) dg = Math.min(dg, Math.hypot(x - gx, z - gz))
+    if (dg < rampRun + ROAD_HALF + RAMP_SIDE_OUT) {
+      const k = 1 - smooth(ROAD_HALF + RAMP_SIDE_IN, ROAD_HALF + RAMP_SIDE_OUT, roadDist(x, z, ROAD_HALF + RAMP_SIDE_OUT))
+      run = WALL_RUN + (rampRun - WALL_RUN) * k
+    }
+  }
+  if (d >= run) return -Infinity
+  return p.top - dh * (d / run)
+}
+
+export function stairHeight(s: ReliefStair, x: number, z: number): number {
+  const ax = s.b[0] - s.a[0]
+  const az = s.b[1] - s.a[1]
+  const len = Math.hypot(ax, az)
+  const ux = ax / len
+  const uz = az / len
+  const rx = x - s.a[0]
+  const rz = z - s.a[1]
+  const t = (rx * ux + rz * uz) / len
+  const lat = Math.abs(-rx * uz + rz * ux)
+  if (t < 0 || t > 1 || lat > s.half) return -Infinity
+  return s.bottom + (s.top - s.bottom) * t
+}
+
+export function coneHeight(c: ReliefCone, x: number, z: number): number {
+  const d = Math.hypot(x - c.x, z - c.z)
+  const outer = c.tiers[0][0] + c.run
+  if (d >= outer) return -Infinity
+  let h = -Infinity
+  let below = 0
+  for (const [r, top] of c.tiers) {
+    if (d <= r) h = Math.max(h, top)
+    else if (d < r + c.run) h = Math.max(h, top - (top - below) * ((d - r) / c.run))
+    below = top
+  }
+  if (d < c.crater.r) h -= c.crater.depth * smooth(c.crater.r, c.crater.r * 0.45, d)
+  return h
+}
+
+/** 到最近桥头（桥面两端）的距离。 */
+export function bridgeEndDist(x: number, z: number): number {
+  let d = Infinity
+  for (const [ex, ez] of ends()) d = Math.min(d, Math.hypot(x - ex, z - ez))
+  return d
+}
+
+/** 施工高差（m，≥ 0），叠加到 terrain.landHeight。 */
+export function reliefHeight(x: number, z: number): number {
+  let h = 0
+  for (const b of boxes()) {
+    const v = padHeight(b, x, z)
+    if (v > h) h = v
+  }
+  for (const s of RELIEF_STAIRS) {
+    const v = stairHeight(s, x, z)
+    if (v > h) h = v
+  }
+  for (const c of RELIEF_CONES) {
+    const v = coneHeight(c, x, z)
+    if (v > h) h = v
+  }
+  return h > 0 ? h : 0
+}
+
+/** 地面着色掩码：0 普通地表 / 1 挡土墙 · 台阶带 / 2 火山岩台层带。 */
+export function reliefMark(x: number, z: number): 0 | 1 | 2 {
+  for (const c of RELIEF_CONES) {
+    const d = Math.hypot(x - c.x, z - c.z)
+    if (d < c.tiers[0][0] + c.run + 0.5) return 2
+  }
+  for (const s of RELIEF_STAIRS) if (stairHeight(s, x, z) > -Infinity) return 1
+  for (const b of boxes()) {
+    if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue
+    const d = distToRing(b.pad.ring, x, z, b.reach)
+    const inside = insideRing(b.pad.ring, x, z)
+    if (!inside && d < b.reach) return 1
+    if (inside && d < 1.2) return 1
+  }
+  return 0
+}
+
+/** 台地边线（挡土墙顶，压顶 / 栏杆用）：逐边按 ≤ 2 m 切段，去掉坡道口与台阶口。 */
+export function padEdgeSegments(): { a: XZ; b: XZ; pad: string }[] {
+  const out: { a: XZ; b: XZ; pad: string }[] = []
+  for (const p of RELIEF_PADS) {
+    const r = p.ring
+    for (let i = 0; i < r.length; i++) {
+      const [ax, az] = r[i]
+      const [bx, bz] = r[(i + 1) % r.length]
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 2))
+      for (let k = 0; k < n; k++) {
+        const a: XZ = [ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]
+        const b: XZ = [ax + ((bx - ax) * (k + 1)) / n, az + ((bz - az) * (k + 1)) / n]
+        const mx = (a[0] + b[0]) / 2
+        const mz = (a[1] + b[1]) / 2
+        if (roadDist(mx, mz, ROAD_HALF + RAMP_SIDE_OUT) < ROAD_HALF + RAMP_SIDE_OUT) continue
+        if (RELIEF_STAIRS.some(s => stairHeight({ ...s, half: s.half + 0.6 }, mx, mz) > -Infinity || Math.hypot(mx - s.b[0], mz - s.b[1]) < s.half + 0.6)) continue
+        if (bridgeEndDist(mx, mz) < 5) continue
+        out.push({ a, b, pad: p.id })
+      }
+    }
+  }
+  return out
+}

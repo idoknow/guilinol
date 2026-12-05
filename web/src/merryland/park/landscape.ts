@@ -24,6 +24,7 @@ import { ROAD_HALF, S202_HALF, createGround, insideGroundMap, installHeightField
 import { buildSkyline } from './base/skyline.ts'
 import { inGateSight } from './lands/gate/spec.ts'
 import { linearRgb } from './style/toon.ts'
+import { RELIEF_PADS, padEdgeSegments } from './relief.ts'
 
 // ── 色板（全部来自 style/palette.ts；sRGB 十六进制，入顶点色前转线性） ──────────
 
@@ -309,6 +310,66 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB)
     walls.flatTri(po, pd, qo, want, C.coping, C.stone, C.coping)
     walls.flatTri(qo, pd, qd, want, C.coping, C.stone, C.stone)
   }
+}
+
+// ── V2-E 台地压顶矮墙（挡土墙顶护栏） ─────────────────────────────────────
+
+const PARAPET_H = 0.62
+const PARAPET_T = 0.36
+const PARAPET_IN = 0.3
+
+/**
+ * 台地边（relief.padEdgeSegments：已去掉坡道口 / 台阶口 / 桥头）一圈压顶矮墙：外立面下探 0.5 m 压住挡土墙坡面接缝，
+ * 每 2 m 一段 3 面 6 三角，进驳岸网格（同材质条石纹，0 新增 DC）。临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段不放。
+ */
+function buildParapets(walls: Stream): number {
+  const face = rgb(0xb3a994)
+  const faceLo = rgb(0x8f8574)
+  const cap = C.coping
+  const up: RGB = [0, 1, 0]
+  let n = 0
+  for (const seg of padEdgeSegments()) {
+    const pad = RELIEF_PADS.find(p => p.id === seg.pad)
+    if (!pad) continue
+    const [ax, az] = seg.a
+    const [bx, bz] = seg.b
+    const len = Math.hypot(bx - ax, bz - az)
+    if (len < 0.2) continue
+    let nx = -(bz - az) / len
+    let nz = (bx - ax) / len
+    const mx = (ax + bx) / 2
+    const mz = (az + bz) / 2
+    if (insideRing(pad.ring, mx + nx * 0.5, mz + nz * 0.5)) {
+      nx = -nx
+      nz = -nz
+    }
+    if (surfaceAt(mx, mz) === 'water' || surfaceAt(mx + nx * 3, mz + nz * 3) === 'water') continue
+    if (insideObstacle(mx, mz, 0.8)) continue
+    const yTop = groundHeight(mx - nx * PARAPET_IN, mz - nz * PARAPET_IN)
+    if (yTop - groundHeight(mx + nx * 5, mz + nz * 5) < 0.8) continue
+    const o = PARAPET_IN
+    const t = PARAPET_T
+    const ya = groundHeight(ax - nx * o, az - nz * o)
+    const yb = groundHeight(bx - nx * o, bz - nz * o)
+    const oA = [ax - nx * (o - t / 2), ya + PARAPET_H, az - nz * (o - t / 2)]
+    const oB = [bx - nx * (o - t / 2), yb + PARAPET_H, bz - nz * (o - t / 2)]
+    const iA = [ax - nx * (o + t / 2), ya + PARAPET_H, az - nz * (o + t / 2)]
+    const iB = [bx - nx * (o + t / 2), yb + PARAPET_H, bz - nz * (o + t / 2)]
+    const oA0 = [oA[0], ya - 0.5, oA[2]]
+    const oB0 = [oB[0], yb - 0.5, oB[2]]
+    const iA0 = [iA[0], ya - 0.05, iA[2]]
+    const iB0 = [iB[0], yb - 0.05, iB[2]]
+    const out: RGB = [nx, 0, nz]
+    const inn: RGB = [-nx, 0, -nz]
+    walls.flatTri(oA, oA0, oB, out, face, faceLo, face)
+    walls.flatTri(oB, oA0, oB0, out, face, faceLo, faceLo)
+    walls.flatTri(iA, iB, iA0, inn, face, face, faceLo)
+    walls.flatTri(iB, iB0, iA0, inn, face, faceLo, faceLo)
+    walls.flatTri(oA, oB, iA, up, cap, cap, cap)
+    walls.flatTri(oB, iB, iA, up, cap, cap, cap)
+    n += 6
+  }
+  return n
 }
 
 // ── 粗网格外圈 + 远景地盘 ─────────────────────────────────────────────────
@@ -862,6 +923,7 @@ export function buildLandscape(b: ParkBuild): Landscape {
   const groundS = new Stream()
   const wallS = new Stream()
   buildFineTerrain(groundS, wallS)
+  buildParapets(wallS)
   const center = buildCoarseRing(groundS)
 
   // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。
