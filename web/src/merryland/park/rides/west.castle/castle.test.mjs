@@ -27,7 +27,7 @@ import { MLD_SITES } from '../../../contract.ts'
 import { WEST_SPEC } from '../../lands/west/spec.ts'
 const { default: mod } = await import('./index.ts')
 const { buildHall } = await import('./hall.ts')
-const { figureTris, loadMagician, propTris } = await import('./magician.ts')
+const { crownOf, figureTris, loadMagician, propTris } = await import('./magician.ts')
 const { Bucket, Kit } = await import('../../../kit.ts')
 const { faceRoad } = await import('../../kits/legacy.ts')
 
@@ -67,6 +67,15 @@ test('魔术师：node 里不加载、不退回方块人；加载后整身 + 礼
   const figure = { geometry: body, tris: 5, crown: [0, 1.75, 0], grip: [-0.25, 1.95, 0.07], tip: [-0.2, 2.3, 0.13] }
   assert.equal(tri(figure) - tri(null), 5 + propTris)
   assert.ok(figureTris.mobile < figureTris.desktop)
+})
+
+test('礼帽戴在头顶，不跟着举高的手飘', () => {
+  // 头顶一圈 1.74–1.76 m（中心略偏前），举起的手在外侧 0.3 m、高 2.05 m。
+  const pts = [[0, 1.76, 0.02], [0.05, 1.74, 0.02], [-0.05, 1.74, 0.02], [0, 1.6, 0.06], [-0.3, 2.05, 0.15], [-0.32, 1.9, 0.16]]
+  const g = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(pts.flat()), 3))
+  const [x, y, z] = crownOf(g, { x: 0, y: 1.55, z: 0 })
+  assert.ok(Math.abs(y - 1.76) < 1e-6, `帽落 ${y}`)
+  assert.ok(Math.abs(x) < 0.02 && Math.abs(z - 0.02) < 1e-6)
 })
 
 test('两档礼帽、舞台悬球、取件点、距离裁剪及释放', () => {
