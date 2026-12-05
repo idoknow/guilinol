@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：三条性能路线的采集、基线比较、PR 报告和真机校准
 > 代码入口：`scripts/perf-gate/`、`web/src/traffic/index.ts`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 ## 基准路线
 
@@ -17,13 +17,13 @@ Chromium 使用 SwiftShader、320×180、低档画质、256 米加载半径、�
 
 | 指标 | 相比基线允许增长 | 用途 |
 |---|---:|---|
-| draw calls、三角形、geometries、textures | 5% | 超出则报告判失败 |
-| JS 堆 | 10% | 超出则报告判失败 |
+| draw calls、三角形、geometries、textures | 5% | 超出则测量 job 失败 |
+| JS 堆 | 10% | 超出则测量 job 失败 |
 | fps、frameP95、长帧占比、可用的分系统耗时 | — | 报告相对表现 |
 
-两侧分别检验渲染计数。飞行三次须完全相同；步行和驾驶的三轮极差除以最小值须 ≤3%，三个零通过，零与正数混合超限。JS 堆只比较中位数。当前阶段只报告，性能超限会写入摘要和评论，采样、构建或数据损坏仍会令 job 失败。合并后先在下一个 PR 验证自动回帖，再由独立小 PR 启用拦截。
+两侧分别检验渲染计数。飞行三次须完全相同；步行和驾驶的三轮极差除以最小值须 ≤3%，三个零通过，零与正数混合超限。JS 堆只比较中位数。渲染计数增长、三轮稳定性或堆增长超限时，`route-perf / measure` 返回失败。采样、构建或数据校验失败也会使检查失败。仓库维护者在 main 的分支保护中将该检查设为必需后，失败会阻止合并。
 
-基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。启用回帖需先将该工作流合入默认分支。
+基线为零时，硬指标的任何正增长都会超限。每轮两侧的 SHA、浏览器、场景快照与原始采样保存在 `route-perf` artifact，摘要见 Actions job summary。测量工作流仅有读取仓库权限。回帖工作流由默认分支上的 `workflow_run` 触发，从 GitHub 元数据匹配当前 PR，仅解析本次运行 artifact 中的数值。
 
 ## 每周校准（可选）
 
@@ -52,4 +52,4 @@ node --test scripts/perf-gate/*.test.mjs
 npm run docs:check
 ```
 
-回归夹具在同一场景中增加 200 个独立网格。用相同输入依次测量基线和夹具，比较命令应返回退出码 1，报告应列出 calls 超限的路线。严格比较用 `node scripts/perf-gate/ci-report.mjs reports`；托管的观察阶段加 `--report-only`。[M3 Pro 三跑与回归夹具实测](perf/2026-12-04-m3-pro.md)
+回归夹具在同一场景中增加 200 个独立网格。用相同输入依次测量基线和夹具，比较命令应返回退出码 1，报告应列出 calls 超限的路线。严格比较用 `node scripts/perf-gate/ci-report.mjs reports`；本地只生成报告时可加 `--report-only`。[M3 Pro 三跑与回归夹具实测](perf/2026-12-04-m3-pro.md)

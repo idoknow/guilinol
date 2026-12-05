@@ -9,6 +9,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   measure:
+    name: route-perf / measure
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -106,7 +107,7 @@ jobs:
             node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base-dist" "reports/base-$round.json"
             node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/head-dist" "reports/head-$round.json"
           done
-          node scripts/perf-gate/ci-report.mjs reports --report-only
+          node scripts/perf-gate/ci-report.mjs reports
       - uses: actions/upload-artifact@v4
         if: always()
         with:

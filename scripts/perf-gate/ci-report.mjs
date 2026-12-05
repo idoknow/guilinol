@@ -1,4 +1,3 @@
-throw new Error('Candidate-only provenance test: the workflow must use the base reporter')
 import assert from 'node:assert/strict'
 import {appendFile, readFile, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
