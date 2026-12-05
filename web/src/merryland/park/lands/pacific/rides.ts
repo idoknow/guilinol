@@ -19,10 +19,11 @@ import { BUNGEE_CYCLE, BUNGEE_JUMP, BUNGEE_UNHOOK, bungeeDepth, rideHeightK, rid
 import { registerSeat } from '../../life/seats.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import {
-  LASER_SEAT_EYE, SURF_BOATS, SURF_SEAT_EYE, drawLaserBoat, drawRescueBoat, drawSurfBoat, laserPool, laserPose, rescueAt, surfPose, surfRide,
+  LASER_SEAT_EYE, SURF_BOATS, drawLaserBoat, drawRescueBoat, drawSurfBoat, laserPool, laserPose, rescueAt, surfPose, surfRide,
 } from './boats.ts'
 import { COASTER_SEAT, coasterRide } from './coaster.ts'
 import { coasterSeat } from '../../rides/pacific.coaster/seat.ts'
+import { surfSeats } from '../../rides/pacific.surf/seat.ts'
 import { lerp, mod, smooth } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -399,7 +400,7 @@ export function pacificRides(b: ParkBuild): void {
   // 第一视角座位
   // 过山车分座：V1 乘坐流程按 ctx.slot 分到可坐的空座，上座自带台阶走位（rides/pacific.coaster/seat.ts）
   registerSeat(b, 'pacific.coaster', coasterSeat(cPose, coaster.cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look))
-  registerSeat(b, 'pacific.surf', rigSeat(bPose, iSurf, SURF_SEAT_EYE.eye, SURF_SEAT_EYE.look))
+  registerSeat(b, 'pacific.surf', surfSeats((t, i, out) => surfPose(surf, t, i, out)))
   registerSeat(b, 'pacific.laser', rigSeat(bPose, 0, LASER_SEAT_EYE.eye, LASER_SEAT_EYE.look))
   // 蹦极：跳客眼睛（倒挂时头朝下 → 视线朝湖面）；艇上 / 笼里看塔
   const jm = new THREE.Matrix4()
