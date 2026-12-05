@@ -23,7 +23,7 @@ import { rideMoving, type BigRideId } from './ride-phase.ts'
 import type { FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
-import { demandGain, demandTierOf, ENROUTE_WEIGHT, localScale, npcBatch, queueBand, reach, type DemandTier, type QueueBand } from './demand.ts'
+import { demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, fillNeed, localScale, npcBatch, queueBand, reach, type DemandTier, type QueueBand } from './demand.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
   desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
@@ -92,13 +92,16 @@ const FOLLOW_TELEPORT_MIN_R = 6
 const FOLLOW_TELEPORT_IN_VIEW_W = 4
 /** 目的地方向与相机朝向夹角余弦上限：> 72° 才算视野外（横向半视场 ≤ 50°，留 20° 余量）。 */
 const FOLLOW_OFF_VIEW_COS = 0.3
+const FOLLOW_OFF_VIEW_ANG = Math.acos(FOLLOW_OFF_VIEW_COS)
+/** 从远处挪来补队、落地就往队里走的人：落点离视野边至少这么远（路宽偏移 ≤ 1.4 m + 第一步），落地走一步不跨进画面。 */
+const FOLLOW_WALK_IN_M = 2
 const FOLLOW_TELEPORT_M = 40
 /** 补队先补近处的队（画面正中那条）：按差额 × 1 / (1 + (距离 / 此值)²) 挑。 */
 const FOLLOW_QUEUE_NEAR_M = 35
 /** 附近改道去补队的闲逛路人离那条队至多这么远（约 1 分钟走到）。 */
 const FOLLOW_REDIRECT_M = 70
 /**
- * 队伍补人（V2 排队）：r 内的项目低于目标下沿（demand.queueBand，算上在路上的人）时，每轮先从远处挪人进队，再补附近人数，
+ * 队伍补人（V2 排队）：r 内的项目不到设定点（demand.fillNeed：已排 + 近处在途，远处在途的不占缺口 demand.ENROUTE_NEAR_M）时，每轮先从远处挪人进队，再补附近人数，
  * 走到 / 传送到新区域不用干等几分钟队才长起来。只从 queueDonorM 外挑人（= 画人半径 crowd.ts LIFE_DRAW.midR + 20 m，看不见）。
  * 平时每 0.5 s 至多 perTick 人，落到离那条队最近的视野外路点自己走进去。瞬移（切镜头）时远处挪来的人直接进队尾，
  * 但附近总人数只补到 want（和调排队前一样，画面里的人 / 三角面不涨），其余由附近闲逛的人改道走过去排。
@@ -118,6 +121,14 @@ interface RouteSeg {
 
 interface CachedRoute {
   readonly segs: readonly RouteSeg[]
+  /** rest[k] = 第 k 段之后各段路长之和（米）：游客还剩多少路 = 当前段剩余 + rest[segIdx]。 */
+  readonly rest: Float64Array
+}
+
+function routeRest(segs: readonly RouteSeg[]): Float64Array {
+  const rest = new Float64Array(segs.length)
+  for (let k = segs.length - 2; k >= 0; k--) rest[k] = rest[k + 1] + Math.abs(segs[k + 1].s1 - segs[k + 1].s0)
+  return rest
 }
 
 interface DestState {
@@ -755,10 +766,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
     let rawRoute = paths.route(tmpFrom, tmpTo, AVOID_FERRY)
     if (!rawRoute) rawRoute = paths.route(tmpFrom, tmpTo)
-    const entry: CachedRoute | null =
-      rawRoute && rawRoute.edges.length > 0
-        ? { segs: compileRouteSegments(graph, rawRoute, startEdgeId, dest.roadX, dest.roadZ) }
-        : null
+    const segs = rawRoute && rawRoute.edges.length > 0 ? compileRouteSegments(graph, rawRoute, startEdgeId, dest.roadX, dest.roadZ) : null
+    const entry: CachedRoute | null = segs ? { segs, rest: routeRest(segs) } : null
 
     if (routeCache.size >= MAX_ROUTE_CACHE) {
       const oldest = routeCache.keys().next()
@@ -932,12 +941,36 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   /** 正走去各项目排队的游客数；enrouteOf[i] = 游客 i 正走向的项目下标（-1 = 不是去排队）。 */
   const enroute = new Int32Array(destStride)
   const enrouteOf = new Int32Array(count).fill(-1)
+  /** 跟随补队派去的游客（不论远近都算进缺口，换目的地即清）。 */
+  const fillOf = new Uint8Array(count)
   function setEnroute(i: number, di: number): void {
     const prev = enrouteOf[i]
     if (prev === di) return
     if (prev >= 0) enroute[prev]--
     enrouteOf[i] = di
     if (di >= 0) enroute[di]++
+    fillOf[i] = 0
+  }
+  /** 各项目近处在途人数（demand.ENROUTE_NEAR_M 内 + 补队派去的）：每轮跟随开头重数，期间派人就地加。 */
+  const nearEnroute = new Int32Array(destStride)
+  /** 游客 i 沿当前路线还剩几米园路（没路线 = 0）。 */
+  function routeLeft(i: number): number {
+    const r = routeArr[i]
+    const k = segIdxArr[i]
+    if (!r || k >= r.segs.length) return 0
+    return Math.abs(r.segs[k].s1 - agents[i].s) + r.rest[k]
+  }
+  function countNearEnroute(): void {
+    nearEnroute.fill(0)
+    for (let i = 0; i < count; i++) {
+      const di = enrouteOf[i]
+      if (di >= 0 && (fillOf[i] || routeLeft(i) <= ENROUTE_NEAR_M)) nearEnroute[di]++
+    }
+  }
+  /** 跟随把游客 i 派去补队 di（已 assignRouteToDest）：记成近处在途。 */
+  function markFill(i: number, di: number): void {
+    fillOf[i] = 1
+    nearEnroute[di]++
   }
   const bandBuf: QueueBand = { lo: 0, hi: 0 }
   const pickW = new Float64Array(destStride)
@@ -951,11 +984,14 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
     return demandGain(npcQueued(d) + ENROUTE_WEIGHT * enroute[d.index], bandBuf, d.tier)
   }
-  /** 队 d 离目标下沿还差几人（排着的 + 在路上的都算满额；没登记需求档的为 0）。 */
+  /**
+   * 队 d 还要补几人（demand.fillNeed：补到设定点、不超上沿；没登记需求档的为 0）：
+   * 排着的 + 近处在途的算已补上，远处在途的不占缺口（demand.ENROUTE_NEAR_M）。只在 followPlayer 里用（nearEnroute 每轮开头重数）。
+   */
   function queueDeficit(d: DestState, night: number): number {
     if (!d.tier) return 0
     queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
-    return bandBuf.lo - npcQueued(d) - enroute[d.index]
+    return fillNeed(npcQueued(d) + nearEnroute[d.index], bandBuf)
   }
   /** 本班最多放几个 NPC（demand.npcBatch）；玩家在这条队里 → 满座放行（玩家只等 0–rounds 轮）。 */
   let curNight = 0
@@ -1516,8 +1552,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       if (dx * dx + dz * dz <= r2) local++
     }
     const localNeed = follow.want - local
+    countNearEnroute()
     // 候选目的地：玩家 24 m–r 环内（瞬移时 6 m 起）、非出口；平时只挑视野外的（相机约在玩家身后 6 m），瞬移时反而偏向视野内。
-    // 另记 r 内缺人的队（低于目标下沿的差额，算上在路上的人，不看视野）：每轮先补这些队，再补附近人数。
+    // 另记 r 内缺人的队（demand.fillNeed 差额：算上近处在途的人、远处在途的不算，不看视野）：每轮先补这些队，再补附近人数。
     const w = night > 0.5 ? nightWeights : dayWeights
     const ex = fx - facing[0] * 6
     const ez = fz - facing[1] * 6
@@ -1558,7 +1595,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     let qn = Math.min(Math.floor(qNeed), cap)
     let moved = 0
     while (qn > 0) {
-      // 按差额（近处优先）挑队；期间补到下沿（算上在路上的）/ 排满的队换一条
+      // 按差额（近处优先）挑队；期间补够（算上近处在途的）/ 排满的队换一条
       let ti = -1
       for (let tries = 0; tries < 4 && ti < 0; tries++) {
         const pick = rng() * qW
@@ -1573,6 +1610,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         // 附近人已够 / 远处没人可挪：附近闲逛的人改道走过去排，不瞬移
         const j = nearestWalker(destStates[ti], fx, fz, r2)
         if (j < 0 || !assignRouteToDest(j, ti, 'walk')) break
+        markFill(j, ti)
         qn--
         continue
       }
@@ -1586,10 +1624,13 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         arriveSnap = false
         continue
       }
-      const sp = nearestCand(nc, destStates[ti])
+      const sp = nearestCand(nc, destStates[ti], ex, ez, facing)
       if (sp < 0) break
       relocate(i, sp)
-      if (assignRouteToDest(i, ti, 'walk')) continue
+      if (assignRouteToDest(i, ti, 'walk')) {
+        markFill(i, ti)
+        continue
+      }
       arriveSnap = true
       onArrive(i, sp, night)
       arriveSnap = false
@@ -1665,19 +1706,31 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
   /** 目的地路点在相机视野里（相机约在玩家身后 6 m：ex / ez）。 */
   function inViewOf(d: DestState, ex: number, ez: number, facing: XZ): boolean {
+    return viewCos(d, ex, ez, facing) > FOLLOW_OFF_VIEW_COS
+  }
+
+  /** 目的地路点方向与相机朝向的夹角余弦（贴着相机算 -1，当作视野外）。 */
+  function viewCos(d: DestState, ex: number, ez: number, facing: XZ): number {
     const vx = d.roadX - ex
     const vz = d.roadZ - ez
     const vl = Math.hypot(vx, vz)
-    return vl > 1e-3 && (vx * facing[0] + vz * facing[1]) / vl > FOLLOW_OFF_VIEW_COS
+    return vl > 1e-3 ? (vx * facing[0] + vz * facing[1]) / vl : -1
   }
 
-  /** 候选（视野外）里离 t 最近的目的地下标（排除 t 自己）；没有返回 -1。 */
-  function nearestCand(nc: number, t: DestState): number {
+  /** 目的地路点在视野外离视野边（FOLLOW_OFF_VIEW_COS 那条射线）多远，米；视野内为负。 */
+  function offViewM(d: DestState, ex: number, ez: number, facing: XZ): number {
+    const vl = Math.hypot(d.roadX - ex, d.roadZ - ez)
+    const off = Math.acos(clamp(viewCos(d, ex, ez, facing), -1, 1)) - FOLLOW_OFF_VIEW_ANG
+    return vl * Math.sin(Math.min(Math.PI / 2, off))
+  }
+
+  /** 候选（视野外，且离视野边至少 FOLLOW_WALK_IN_M）里离 t 最近的目的地下标（排除 t 自己）；没有返回 -1。 */
+  function nearestCand(nc: number, t: DestState, ex: number, ez: number, facing: XZ): number {
     let best = -1
     let bestD = Infinity
     for (let m = 0; m < nc; m++) {
       const sp = destStates[followCand[m]]
-      if (sp.index === t.index) continue
+      if (sp.index === t.index || offViewM(sp, ex, ez, facing) < FOLLOW_WALK_IN_M) continue
       const sd = (sp.roadX - t.roadX) ** 2 + (sp.roadZ - t.roadZ) ** 2
       if (sd < bestD) {
         bestD = sd

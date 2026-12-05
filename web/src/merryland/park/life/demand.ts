@@ -117,6 +117,24 @@ export const DEMAND_GAIN = 4
 export const TIER_GAIN: Readonly<Record<DemandTier, number>> = { hot: 1.5, normal: 1, small: 2 }
 export const ENROUTE_WEIGHT = 1
 
+/**
+ * 补队缺口（sim 跟随补队）只算近处在途：园路剩余 ≤ ENROUTE_NEAR_M（步速 0.9–1.5 m/s，约 1.5 分钟内到）的人才算已补上。
+ * 远处在途的不占缺口：种子 66 夜里熊猫城堡两人从 210 / 370 m 外走来，旧口径把缺口算成 0，近处没人补，队空 4 分钟。
+ * 跟随派去补队的人不论远近都算（不然路远的补队人每 0.5 s 又被当成缺口再派，队伍暴涨）。
+ * 选点增益（demandGain）照旧全算：已排 + 全部在途到上沿就没人再选；远客与补队的人都到齐超了上沿，由 npcBatch 多放回区间。
+ */
+export const ENROUTE_NEAR_M = 120
+
+/**
+ * 跟随补队还要派几人（整人）：已排 + 近处在途 have 补到设定点（npcBatch 同一个 SETPOINT，往上取整），且不超上沿（往下取整）。
+ * 只补到下沿不够：夜里 small 下沿 1 人，队里那 1 人一放就空，补的人还在路上；补到设定点（夜里 2 人）放一个还剩一个。
+ * 远处折算后上沿不到整人（如 1.8）时按上沿截，不往外溢。
+ */
+export function fillNeed(have: number, band: QueueBand): number {
+  const sp = band.lo + SETPOINT * (band.hi - band.lo)
+  return Math.max(0, Math.min(Math.ceil(sp - have - 1e-6), Math.floor(band.hi - have + 1e-6)))
+}
+
 export function demandGain(q: number, band: QueueBand, tier: DemandTier = 'normal'): number {
   if (q >= band.hi) return 0
   return (DEMAND_GAIN * TIER_GAIN[tier] * (band.hi - q)) / Math.max(1, band.hi - band.lo)
