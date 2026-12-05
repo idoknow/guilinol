@@ -7,7 +7,7 @@ import { isWater, oneWayBlocks, resolveMove, walkable } from '../../collision.ts
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from './queue-signs.ts'
 import { inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
-import { enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
+import { CROSSING_EXEMPTIONS, enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -103,11 +103,12 @@ test('每个有排队迷宫的项目都有围合；威尼斯商店（无迷宫�
   assert.ok(enc.size >= 22, `围合 ${enc.size} 个`)
 })
 
-test('闸：恰一道出口闸；横穿园路 = 队首闸 + 上客闸，不横穿 = 只有上客闸', async () => {
+test('闸：只有已记录的场地例外保留队首闸，其余直接上客', async () => {
   const { enc } = await setup()
   for (const e of enc.values()) {
     const kinds = e.gates.map(g => g.kind)
     assert.equal(kinds.filter(k => k === 'exit').length, 1, e.id)
+    assert.equal(e.crossing, CROSSING_EXEMPTIONS.includes(e.id), e.id)
     if (e.crossing) assert.deepEqual(kinds.filter(k => k !== 'exit').sort(), ['head', 'load'], e.id)
     else assert.deepEqual(kinds.filter(k => k !== 'exit'), ['load'], e.id)
   }
