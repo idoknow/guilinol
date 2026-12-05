@@ -5,7 +5,9 @@
 > 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`
 > 最后核对：2026-12-04
 
-`createGameLoop` 是被动调度器，不请求浏览器帧。`main.ts` 的 `animate` 在正常帧派发 `gameLoop.frame(elapsedSeconds)`，`render.update` 提交一次画面，再唤醒等待这一帧的调用方。开场、上下文恢复补画和验收工具的手动重绘不是模拟帧。其余系统暂沿用原调用顺序和步长。
+`createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色控制，旧交通与玩法调用执行后，`updateThrough('ui')` 再执行剩余展示回调并提交画面。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
+
+迁移中的 walker 每帧读一次输入，在 `player.update(dt, alpha, steps)` 内使用注册表给出的 `steps` 执行 1/60 秒子步，用 `alpha` 插值一次。空闲角色可合并静止子步。实时路径不再自行累加 `dt`，手动 `walk.tick(dt)` 使用独立的同规格时钟，不推进主循环。单帧追赶上限从旧 walker 的 0.12 秒降至 0.1 秒；Rapier 仍由 walker 的子步调用，尚不是独立系统回调。
 
 ## 怎么用
 
@@ -43,7 +45,7 @@ const loop = createGameLoop({
 - 每步 `fixedStep = 1/60` 秒，每帧最多 `maxSteps = 6` 步。单帧超过 0.1 秒的增量不计入模拟，不在后续帧追赶。不要在迁移后的系统里用第二个累加器再推一次物理。
 - `update` 收到的是实际帧间隔（秒），不是固定步长。`alpha` 是剩余时间除以步长；用它从上一步快照插值到当前快照，不要用插值结果覆盖模拟位置。
 - 在 `frame()` 返回后读 `loop.systems()`：键为已注册的系统名，值为该帧全部固定步和展示回调的 CPU 耗时之和（毫秒），不是 GPU 耗时。每帧重新计数，未注册的键不存在。热路径可用 `loop.systemMs(name)` 免分配读取单个键（未注册返回 0）。
-- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{render, main}`，单位毫秒；首个样本前为零。`render` 是渲染提交；`main` 从进入帧回调计到 UI 和统计完成，不是系统求和。暂停早退与恢复补画不覆盖样本。未迁移系统不以零占位；该接口不等同于遥测窗口 p95。
+- `window.__glolPerf.systems()` 返回最近一个可见、帧间隔大于零的正常帧的 `{player, physics, render, main}`，单位毫秒。`physics` 只计本次 walker 回调内的 Rapier `world.step()`；`player` 扣除这段时间，暂不含公交等未迁移子系统。`render` 是渲染提交；`main` 是整帧耗时。暂停早退与恢复补画不覆盖样本。该接口不是遥测窗口 p95。
 
 ## 验收
 
