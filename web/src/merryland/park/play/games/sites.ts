@@ -15,6 +15,7 @@ import type { DragonCourt } from './dragon/rules.ts'
 import type { RiddleCourt } from './riddle/rules.ts'
 import type { LanternCourse } from './lantern/rules.ts'
 import type { RatSite } from './rat/rules.ts'
+import type { PhotoSite } from './photo/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -168,6 +169,20 @@ export const RAT_SITE: RatSite = {
   joinR: 4.5,
 }
 
+/**
+ * 合影打卡：欢乐中国城猜灯谜场东 16 m、园路东侧，一排六个站位背对园路（背景是猜灯谜灯楼），木箱相机在东 4.2 m。
+ * 相机背后 2.4 m 是湖岸，拍照背景（人背后）是园路和猜灯谜灯楼；离湖滨路机位 13 约 72 m，在其南望视野 40 m 圈外。
+ */
+export const PHOTO_SITE: PhotoSite = {
+  id: 'game.photo',
+  name: '合影打卡',
+  c: [102.6, 149.5],
+  n: [0.855, -0.519],
+  gap: 0.8,
+  camD: 4.2,
+  joinR: 4,
+}
+
 export interface LanternSite {
   readonly id: 'game.lantern'
   readonly name: string
@@ -295,6 +310,7 @@ export function gameClaims(): MldObstacle[] {
   const g = RIDDLE_SITE.court
   const lc = LANTERN_SITE.course
   const rt = RAT_SITE
+  const ph = PHOTO_SITE
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -322,6 +338,15 @@ export function gameClaims(): MldObstacle[] {
       hd: 2.6,
       rot: Math.atan2(-rt.n[0], -rt.n[1]),
       label: 'claim-rat',
+    },
+    {
+      kind: 'box',
+      x: ph.c[0] + ph.n[0] * (ph.camD - 1.6) / 2,
+      z: ph.c[1] + ph.n[1] * (ph.camD - 1.6) / 2,
+      hw: ph.gap * 3 + 0.5,
+      hd: (ph.camD + 1.6) / 2 + 0.4,
+      rot: Math.atan2(-ph.n[0], -ph.n[1]),
+      label: 'claim-photo',
     },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
