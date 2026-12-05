@@ -3131,13 +3131,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   // A physics trap anywhere in the step must not escape into the animation loop: three would stop it for good (FRONTEND-Y).
-  const physicsFrame=createPhysicsFrame(request=>sim.safeStep(request))
+  const physicsFrame=createPhysicsFrame(request=>sim.safeStep(request),()=>walkClockEpoch,()=>active&&!sim.locked&&!document.body.dataset.carpool)
   function tick(dt:number,steps?:number,alpha=0){sim.guardTrap('walk:tick',()=>{
     for(const phase of tickWalk(dt,steps,alpha)){
       if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
     }
   },undefined)}
-  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number):Generator<WalkPhase,void>{wheel.sync();if(!active)return
+  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active)return
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
     if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
@@ -3422,7 +3422,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     else if(plannedSteps===undefined){manualClock.reset(poseAlpha);manualClock.advance(dt);plannedSteps=manualClock.steps;poseAlpha=manualClock.alpha}
     else poseAlpha=alpha
     const batchEpoch=walkClockEpoch
-    for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){
+    substeps: for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){
       yield 'control'
       if(batchEpoch!==walkClockEpoch)break
       steps++;simSteps++;elapsed+=step
@@ -3610,7 +3610,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(sub<spatialSubs-1){
             sim.body.setTranslation(next,true)
             sim.body.setNextKinematicTranslation(next)
-            yield 'vehicle:tick'
+            if((yield 'vehicle:tick')===false)break substeps
           }
           if(sim.controller.numComputedCollisions()>0&&Math.hypot(subMove.x,subMove.z)<subDist*.55){substepBlocked=true;break}
         }
@@ -3984,7 +3984,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
       }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
-      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);yield 'walk:tick';if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next)
+      if((yield 'walk:tick')===false)break
+      if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
       if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
         bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
       }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){

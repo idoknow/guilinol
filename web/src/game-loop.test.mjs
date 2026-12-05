@@ -6,7 +6,7 @@ import {createPhysicsFrame} from './walk/physics-frame.ts'
 
 test('fixed physics commits spatial steps before subsequent queries; zero-step frames only present', () => {
   const events = []
-  const walker = createPhysicsFrame(request => events.push(request))
+  const walker = createPhysicsFrame(request => events.push(request), () => 0, () => true)
   function* frame(steps) {
     events.push('input')
     for (let sub = 0; sub < steps; sub++) {
@@ -22,6 +22,22 @@ test('fixed physics commits spatial steps before subsequent queries; zero-step f
   loop.frame(0); loop.frame(fixedStep * 2)
   const sub = ['target', 'vehicle:tick', 'query', 'walk:tick', 'snapshot', 'traffic']
   assert.deepEqual(events, ['input','pose','input',...sub,...sub,'pose'])
+})
+
+test('a reset or loss of readiness after control cancels a queued physics request', () => {
+  for (const invalidation of ['epoch', 'readiness']) {
+    let epoch = 0, ready = true, steps = 0, presented = false
+    const frame = createPhysicsFrame(() => steps++, () => epoch, () => ready)
+    function* batch() {
+      yield 'control'
+      if ((yield 'vehicle:tick') !== false) yield 'walk:tick'
+      yield 'present'; presented = true
+    }
+    frame.begin(batch()); frame.control()
+    if (invalidation === 'epoch') epoch++; else ready = false
+    frame.physics(); frame.control(); frame.physics(); frame.present()
+    assert.equal(steps, 0); assert.equal(presented, true)
+  }
 })
 
 test('reset discards the old visual pair even for a sub-millimetre landing correction', () => {
