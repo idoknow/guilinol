@@ -23,7 +23,7 @@ import {
 } from './boats.ts'
 import { COASTER_SEAT, coasterRide } from './coaster.ts'
 import { coasterSeat } from '../../rides/pacific.coaster/seat.ts'
-import { surfSeats } from '../../rides/pacific.surf/seat.ts'
+import { surfDispatch } from '../../rides/pacific.surf/seat.ts'
 import { lerp, mod, smooth } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -378,11 +378,12 @@ export function pacificRides(b: ParkBuild): void {
   )
 
   // ② pacific-boats：镭射战船 + 冲浪 3 艘 + 回收艇
+  const dispatch = surfDispatch((phase, boat, out) => surfPose(surf, phase, boat, out))
   const iSurf = laser.boats
   const iRescue = laser.boats + SURF_BOATS
   const bPose = (t: number, i: number, out: THREE.Matrix4): void => {
     if (i < iSurf) laserPose(laser, t, i, out, tmp)
-    else if (i < iRescue) surfPose(surf, t, i - iSurf, out)
+    else if (i < iRescue) dispatch.boatPose(t, i - iSurf, out)
     else boatRoot(t, out)
   }
   const ls = MLD_SITES.laserPool
@@ -400,7 +401,7 @@ export function pacificRides(b: ParkBuild): void {
   // 第一视角座位
   // 过山车分座：V1 乘坐流程按 ctx.slot 分到可坐的空座，上座自带台阶走位（rides/pacific.coaster/seat.ts）
   registerSeat(b, 'pacific.coaster', coasterSeat(cPose, coaster.cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look))
-  registerSeat(b, 'pacific.surf', surfSeats((t, i, out) => surfPose(surf, t, i, out)))
+  registerSeat(b, 'pacific.surf', dispatch.seat)
   registerSeat(b, 'pacific.laser', rigSeat(bPose, 0, LASER_SEAT_EYE.eye, LASER_SEAT_EYE.look))
   // 蹦极：跳客眼睛（倒挂时头朝下 → 视线朝湖面）；艇上 / 笼里看塔
   const jm = new THREE.Matrix4()

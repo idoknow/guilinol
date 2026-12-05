@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { createBoardEgg, drawRack } from './dress.ts'
 import { MOD_LABEL, RIDE_ID, chooseRack } from './layout.ts'
@@ -17,6 +18,12 @@ function mount(ctx: ModCtx): ModInstance {
   const kit = new Kit(bucket)
   const rack = drawRack(kit, spot, mobile)
   const own: MldObstacle[] = [rack.obstacle]
+  const [photoX, photoZ] = [125, 15] as const
+  const photo = kit.at(photoX, groundHeight(photoX, photoZ), photoZ)
+  photo.block(0x956037, 0.14, 1.1, 0.14, 0, 0, 0)
+  photo.box(0xb78954, 0.72, 0.54, 0.12, 0, 1.22, 0)
+  photo.box(0xf8eac6, 0.48, 0.35, 0.03, 0, 1.22, 0.075)
+  own.push({ kind: 'circle', x: photoX, z: photoZ, r: 0.36, label: MOD_LABEL })
   const group = new THREE.Group()
   group.name = `mod:${RIDE_ID}`
   const geometry = bucket.build() ?? new THREE.BufferGeometry()
@@ -34,7 +41,7 @@ function mount(ctx: ModCtx): ModInstance {
   const nearRack = () => Math.hypot(ctx.player.x - spot.x, ctx.player.z - spot.z) <= INTERACT_M
 
   // V2 photo pickup position sits outside the one-way exit gate.
-  group.userData.exitHook = { x: flow.exit?.[0], z: flow.exit?.[1], kind: 'photo' }
+  group.userData.exitHook = { x: photoX, z: photoZ, kind: 'photo' }
   group.userData.easterEgg = { x: spot.x, z: spot.z, kind: 'wave-board' }
 
   return {

@@ -1,48 +1,40 @@
 import * as THREE from 'three'
 import type { SeatFn } from '../../life/seats.ts'
-import { SURF_BOATS, SURF_SEAT_EYE } from '../../lands/pacific/boats.ts'
+import { rideDuration } from '../../play/ride-flow.ts'
+import { SURF_CYCLE, SURF_SEAT_EYE } from '../../lands/pacific/boats.ts'
 
-type PoseFn = (t: number, boat: number, out: THREE.Matrix4) => void
+type PoseFn = (phase: number, boat: number, out: THREE.Matrix4) => void
 
-const ROWS = 4
-const COLS = 4
-const SEAT_X = [-0.67, -0.22, 0.23, 0.68] as const
-const SEAT_Z = [1.4, 0.35, -0.7, -1.75] as const
-const DOCK: readonly [number, number] = [108.6, 21.6]
+/** The boarding boat stays at the quay between dispatches. Its mesh and all eyes sample the same clock. */
+export function surfDispatch(pose: PoseFn) {
+  const duration = rideDuration(50)
+  const matrix = new THREE.Matrix4()
+  const heading = new THREE.Vector3()
+  const target = new THREE.Vector3()
+  let start = -Infinity
+  let lastTime = -Infinity
 
-/** Assign one 16-person dispatch to the boat nearest its physical dock, then split across its 4×4 seats. */
-export function surfSeats(pose: PoseFn): SeatFn {
-  const m = new THREE.Matrix4()
-  const targetF = new THREE.Vector3()
-  let boat = 0
-  let seatedAt = -1
-  let previousT = -1
-  let previousStage = ''
+  function boatPose(t: number, boat: number, out: THREE.Matrix4) {
+    const elapsed = t - start
+    const phase = elapsed >= 0 && elapsed < duration ? elapsed * SURF_CYCLE / duration : 0
+    // surfPose applies each boat’s offset on the loop. Keep all three on one clock.
+    pose(phase, boat, out)
+  }
 
-  return (t, seat, fwd, ctx) => {
-    const slot = Math.max(0, Math.floor(ctx?.slot ?? 0)) % (ROWS * COLS)
-    if (ctx?.stage === 'seating' && (previousStage !== 'seating' || seatedAt < 0 || t - seatedAt > 1.5)) {
-      let nearest = Infinity
-      for (let i = 0; i < SURF_BOATS; i++) {
-        pose(t, i, m)
-        const d = (m.elements[12] - DOCK[0]) ** 2 + (m.elements[14] - DOCK[1]) ** 2
-        if (d < nearest) { nearest = d; boat = i }
-      }
-      seatedAt = t
-    }
-    const row = Math.floor(slot / COLS)
-    const col = slot % COLS
-    pose(t, boat, m)
-    const eyeX = SEAT_X[col]
-    const eyeZ = SEAT_Z[row]
-    seat.set(eyeX, SURF_SEAT_EYE.eye[1], eyeZ).applyMatrix4(m)
-    targetF.set(...SURF_SEAT_EYE.look).transformDirection(m)
-
-    // Low-pass only the ride heading; boat position stays exact while sharp turns stop snapping the camera.
-    if (previousT < 0 || t < previousT || t - previousT > 0.25 || previousStage !== ctx?.stage) fwd.copy(targetF)
-    else fwd.lerp(targetF, 1 - Math.exp(-Math.max(0.001, t - previousT) / 0.13)).normalize()
-    previousT = t
-    previousStage = ctx?.stage ?? ''
+  const seat: SeatFn = (t, out, fwd, ctx) => {
+    if (ctx?.stage === 'ride') start = t - ctx.rideT
+    boatPose(t, 0, matrix)
+    const slot = Math.max(0, Math.floor(ctx?.slot ?? 0)) % 16
+    const x = -0.67 + (slot % 4) * 0.45
+    const z = SURF_SEAT_EYE.eye[2] - Math.floor(slot / 4) * 1.05
+    out.set(x, SURF_SEAT_EYE.eye[1], z).applyMatrix4(matrix)
+    target.set(...SURF_SEAT_EYE.look).transformDirection(matrix)
+    const dt = t - lastTime
+    if (dt < 0 || dt > 0.25) heading.copy(target)
+    else if (dt > 0) heading.lerp(target, 1 - Math.exp(-dt / 0.13)).normalize()
+    fwd.copy(heading)
+    lastTime = t
     return true
   }
+  return { boatPose, seat }
 }

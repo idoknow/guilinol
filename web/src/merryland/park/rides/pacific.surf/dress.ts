@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import type { Bucket, Kit } from '../../../kit.ts'
+import { groundHeight } from '../../terrain.ts'
 import type { Spot } from './layout.ts'
 
 const BAMBOO = 0x9b7441
@@ -16,24 +17,28 @@ function vertices(b: Bucket): number {
 
 /** Low-poly bamboo rack, three hand-painted boards and a small thatch shade; one merged static draw call. */
 export function drawRack(k: Kit, spot: Spot, mobile: boolean): { readonly egg: readonly [number, number]; readonly obstacle: { kind: 'box'; x: number; z: number; hw: number; hd: number; rot: number; label: string } } {
-  const p = k.at(spot.x, 0, spot.z, spot.yaw)
-  const h = mobile ? 4 : 5
+  const y = groundHeight(spot.x, spot.z)
+  const p = k.at(spot.x, y, spot.z, spot.yaw)
   p.block(BAMBOO, 0.13, 2.2, 0.13, -0.9, 0, 0)
   p.block(BAMBOO, 0.13, 2.2, 0.13, 0.9, 0, 0)
-  p.box(BAMBOO_LIGHT, 0.14, 0.14, 2.0, 0, 1.55, 0)
-  p.box(BAMBOO, 0.12, 0.12, 2.0, 0, 0.25, 0)
+  p.box(BAMBOO_LIGHT, 2.0, 0.14, 0.14, 0, 1.55, 0)
+  p.box(BAMBOO, 2.0, 0.12, 0.12, 0, 0.25, 0)
   let egg: readonly [number, number] = [0, 0]
   for (let i = 0; i < 3; i++) {
     const x = (i - 1) * 0.53
     const start = i === 1 ? vertices(k.bucket) : -1
-    p.box(BOARD[i], 0.34, 1.62, 0.12, x, 0.88, 0.1 + (i % 2) * 0.11, (i - 1) * 0.035)
+    const board = new THREE.Shape()
+    board.moveTo(0, 0.86)
+    for (const [bx, by] of [[0.14, 0.65], [0.20, 0.14], [0.16, -0.57], [0.09, -0.81], [-0.09, -0.81], [-0.16, -0.57], [-0.20, 0.14], [-0.14, 0.65]]) board.lineTo(bx, by)
+    board.closePath()
+    p.geo(BOARD[i], new THREE.ExtrudeGeometry(board, { depth: 0.07, bevelEnabled: false }), x, 0.88, 0.12, 0, -0.1, (i - 1) * 0.06)
     if (i === 1) egg = [start, vertices(k.bucket)]
   }
-  const roof = k.at(spot.x, 2.2, spot.z, spot.yaw)
+  const roof = k.at(spot.x, y + 2.2, spot.z, spot.yaw)
   const thatch = roof.at()
   thatch.pat = PATTERN_INDEX.thatch
   thatch.cone(THATCH, 1.65, 0.75, mobile ? 5 : 7, 0, 0.1, 0)
-  roof.box(BAMBOO, 0.16, 0.12, 2.4, 0, -0.3, 0)
+  roof.box(BAMBOO, 2.4, 0.12, 0.16, 0, -0.3, 0)
   return {
     egg,
     obstacle: { kind: 'box', x: spot.x, z: spot.z, hw: 1.15, hd: 0.55, rot: spot.yaw, label: 'mod:pacific.surf' },
