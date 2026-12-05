@@ -7,6 +7,7 @@
  * - 舞龙：中国城东北路口铺装空场，8 字阵线斜放（长轴西北—东南），堂鼓在阵南沿；和抢绣球同在中国城东半边，凑成庙会。
  * - 梦幻巡游（跟彩车）：梦幻世界主路（edge 12 / 11），西站在路北空地、东站在路南空地，每局正反交替开。
  * - 放河灯：曼陀罗湖北岸草坪东沿的石埠（游湖码头北 13 m，不压码头排队 / 出口 / 画舫航线），河灯顺岸北漂再出湖心。
+ * - 一二三木头人：美国西部魔术城堡西南的平草地，起跑线贴园路东侧 5 m，跑道往东 18 m 到铃、木头人站在铃后。
  */
 import type { MldObstacle } from '../../../contract.ts'
 import type { LandId } from '../../core/types.ts'
@@ -16,6 +17,7 @@ import type { RiddleCourt } from './riddle/rules.ts'
 import type { LanternCourse } from './lantern/rules.ts'
 import type { RatSite } from './rat/rules.ts'
 import type { PhotoSite } from './photo/rules.ts'
+import type { FreezeSite } from './freeze/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -183,6 +185,15 @@ export const PHOTO_SITE: PhotoSite = {
   joinR: 4,
 }
 
+/** 一二三木头人：起跑线中点 c、朝铃方向 u（正东）。全跑道 −2.5…20.4 m × ±4.3 m 是平地、离园路 / 围合 / 设施都够远（sites.test / freeze 单测校验）。 */
+export const FREEZE_SITE: FreezeSite = {
+  id: 'game.freeze',
+  name: '一二三木头人',
+  c: [187, 35],
+  u: [1, 0],
+  joinR: 3,
+}
+
 export interface LanternSite {
   readonly id: 'game.lantern'
   readonly name: string
@@ -311,6 +322,7 @@ export function gameClaims(): MldObstacle[] {
   const lc = LANTERN_SITE.course
   const rt = RAT_SITE
   const ph = PHOTO_SITE
+  const fz = FREEZE_SITE
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -347,6 +359,15 @@ export function gameClaims(): MldObstacle[] {
       hd: (ph.camD + 1.6) / 2 + 0.4,
       rot: Math.atan2(-ph.n[0], -ph.n[1]),
       label: 'claim-photo',
+    },
+    {
+      kind: 'box',
+      x: fz.c[0] + fz.u[0] * 8.95,
+      z: fz.c[1] + fz.u[1] * 8.95,
+      hw: 4.3,
+      hd: 11.45,
+      rot: Math.atan2(fz.u[0], fz.u[1]),
+      label: 'claim-freeze',
     },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
