@@ -54,6 +54,9 @@ try {
     }
     await page.waitForFunction(() => !document.querySelector('.ld-veil.in') && window.viewer.stats.loaded > 0, null, {timeout: 90000})
     if (route.id === 'drive') {
+      // Before boarding, allow the walker's time-sliced landmark floor index
+      // to finish at the door. Boarding can otherwise retain a partial index.
+      await page.evaluate(settle, {ground:true, spawn:true})
       if (software) {
         await page.evaluate(({x,z,heading}) => {
           const walk = window.viewer.walk
