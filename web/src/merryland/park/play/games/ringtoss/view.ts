@@ -33,6 +33,9 @@ const FLY_S = 0.55
 const SETTLE_S = 0.22
 const RING_R = 0.17
 
+/** 旁听口（园区彩蛋用）：摊位实际落点 + 每一投 / 清场的回调。没人挂回调时什么都不做，不影响本游戏任何行为。 */
+export const ringTap: { site: RingSite | null; onFx: ((fx: RingFx) => void) | null; onClear: (() => void) | null } = { site: null, onFx: null, onClear: null }
+
 export interface RingView {
   readonly group: THREE.Group
   readonly triangles: number
@@ -63,6 +66,7 @@ export function createRingView(toon: ToonSet, tier: MldTier, site: RingSite): Ri
   const [ox, oz] = site.counter
   const gy = groundHeight(ox, oz)
   const ry = Math.atan2(-site.n[0], -site.n[1])
+  ringTap.site = site
   const W = site.lanes * site.laneGap + 0.4
   const hw = W / 2
   const D = site.depth
@@ -180,6 +184,7 @@ export function createRingView(toon: ToonSet, tier: MldTier, site: RingSite): Ri
     triangles,
     obstacles,
     fx(fx) {
+      ringTap.onFx?.(fx)
       if (rings.count >= max) return
       const slot = rings.count++
       rings.visible = true
@@ -248,6 +253,7 @@ export function createRingView(toon: ToonSet, tier: MldTier, site: RingSite): Ri
       if (dirty) rings.instanceMatrix.needsUpdate = true
     },
     clear() {
+      ringTap.onClear?.()
       flights.length = 0
       stack.clear()
       rings.count = 0
