@@ -1,12 +1,14 @@
 import type { RideFlowConfig } from '../../mods/host.ts'
 
-/** Dock on west bank: MLD_SITES.laserPool = (126, 46, r=13), dock pivot = (111.8, 45.6). */
-const flow: RideFlowConfig = {
-  stationBox: { x: 112.8, z: 45.2, hw: 4.2, hd: 3.8 },
-  load: [110.4, 45.6],
-  unload: [110.4, 44.7],
-  exit: [109.5, 42.6],
+// 与 laserPool 木台共用压缩后的池心；木台宽 6 m、深 5.6 m。
+const x = 99.295
+const z = 83.859
+const flow = {
+  stationBox: { x, z, hw: 3, hd: 2.8 },
+  load: [x + 1.8, z + 1],
+  unload: [x - 1.3, z - 1],
+  exit: [95.995, 80.859],
   camera: { mode: 'first', eyeY: 0, orbitM: 5 },
-}
+} as const satisfies RideFlowConfig
 
 export default flow

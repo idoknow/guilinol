@@ -401,7 +401,7 @@ export function pacificRides(b: ParkBuild): void {
   // 过山车分座：V1 乘坐流程按 ctx.slot 分到可坐的空座，上座自带台阶走位（rides/pacific.coaster/seat.ts）
   registerSeat(b, 'pacific.coaster', coasterSeat(cPose, coaster.cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look))
   registerSeat(b, 'pacific.surf', rigSeat(bPose, iSurf, SURF_SEAT_EYE.eye, SURF_SEAT_EYE.look))
-  registerSeat(b, 'pacific.laser', laserSeat(bPose, laser.boats))
+  registerSeat(b, 'pacific.laser', laserSeat(bPose, laser))
   // 蹦极：跳客眼睛（倒挂时头朝下 → 视线朝湖面）；艇上 / 笼里看塔
   const jm = new THREE.Matrix4()
   const jl = new THREE.Matrix4()

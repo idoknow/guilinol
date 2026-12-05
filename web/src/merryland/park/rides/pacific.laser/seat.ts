@@ -1,19 +1,27 @@
 import * as THREE from 'three'
-import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import { rideDuration } from '../../play/ride-flow.ts'
+import type { SeatFn } from '../../life/seats.ts'
 
-/** 分到各船的座位；位姿直接乘运动船矩阵，眼位随船漂移、转向和摇摆。 */
+export const LASER_CAPACITY = 8
+export const LASER_RADIUS = 9.25
+export const LASER_RUN = rideDuration(60)
+export const berthAngle = (slot: number) => -Math.PI / 2 + (slot - 3.5) * 0.25
+
+/** 环池班次共用一条时钟，出站和靠岸时角速度均为零。 */
 export function laserSeat(
   pose: (t: number, i: number, out: THREE.Matrix4) => void,
-  boats: number,
+  fleet: { departedAt: number },
 ): SeatFn {
-  const m = new THREE.Matrix4()
-  return (t, seat, fwd, ctx?: SeatCtx) => {
-    const slot = Math.max(0, Math.floor(ctx?.slot ?? 0))
-    const boat = slot % boats
-    const side = Math.floor(slot / boats) % 2 === 0 ? -1 : 1
-    pose(t, boat, m)
-    seat.set(side * 0.3, 1.3, -0.3).applyMatrix4(m)
-    fwd.set(0, -0.15, 1).transformDirection(m)
+  const matrix = new THREE.Matrix4()
+  return (t, eye, forward, ctx) => {
+    const slot = ctx?.slot ?? 0
+    if (!Number.isInteger(slot) || slot < 0 || slot >= LASER_CAPACITY) return false
+    if (ctx?.stage === 'ride' && t >= fleet.departedAt + LASER_RUN && ctx.rideT < LASER_RUN) {
+      fleet.departedAt = t - ctx.rideT
+    }
+    pose(t, slot, matrix)
+    eye.set(0, 1.3, -0.3).applyMatrix4(matrix)
+    forward.set(0, -0.12, 1).transformDirection(matrix)
     return true
   }
 }
