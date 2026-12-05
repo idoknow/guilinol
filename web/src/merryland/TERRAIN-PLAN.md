@@ -81,3 +81,9 @@
 - `park/style/ground.ts`：区号图 G 高位掩码 + 石砌 / 台阶踏步 / 火山岩着色。
 - `park/landscape.ts`：台边压顶栏墙——**为让原型看得出台地边而做的最少落地改动**（walls 流，0 DC）。
 - 没动：`contract.ts`、`park/dress/*`、`park/life/*`、`park/rides/*`、`runtime.ts`、`ui.ts`。
+
+## 9. 暂停存档（12-05 03:31，老板令暂停）
+
+- 做到：原型 + 方案已提交（72ee96cd 原型、986b8e63 火山加高 / 欧洲台退出湖岸、51bd8b27 方案）；tsc 0 错；`relief.test` 8/8；全量 591 挂 3（总图求解计时 ×2 单跑过、梦幻巡游站位在坡上 ×1）。
+- 剩：欧洲台改位后 B4 / C3 机位（改前 / 改后 / 移动档）补拍没跑完（截图队列被占，已停）；脚本在 `z-rubbish/mld-v2-terrain/shot-{before,after}-eu*.mjs`，跑完用 `compose.mjs` 合对比图。
+- 下一步：补拍 B4 / C3 并看欧洲台边、台阶、南坡道成色；然后给统筹发最终回报，等老板拍板按 §7 落地。
