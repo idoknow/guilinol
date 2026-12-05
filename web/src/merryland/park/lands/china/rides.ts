@@ -21,6 +21,8 @@ import { CAROUSEL_RIG, CHINA_SPEC, SPIN_RIG, SWING_RIG, carouselState, spinState
 import { chairMatrix, newSwingFrame, swingFrame, swingLayout } from '../../rides/china.swing/kin.ts'
 import swingFlow from '../../rides/china.swing/flow.ts'
 import { swingSeat } from '../../rides/china.swing/seat.ts'
+import spinFlow from '../../rides/china.spin/flow.ts'
+import { spinRestPsi, spinSeat } from '../../rides/china.spin/seat.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -635,9 +637,9 @@ export function extremeSpin(b: ParkBuild): void {
   // U 轨（常驻层）：双黄管 + 蓝箱梁 + 枕木 + A 型支腿
   const st = p.k.on(rideStatic(b))
   const rail = (r: number, tube: number, radial: number, tubular: number) => new THREE.TorusGeometry(r, tube, radial, tubular, 2 * arc).rotateZ(-PI / 2 - arc)
-  for (const z of [-0.925, 0.925]) st.geo(SPIN_YEL, rail(R, 0.22, 4, D ? 16 : 12), 0, CY, z)
+  for (const z of [-0.925, 0.925]) st.geo(SPIN_YEL, rail(R, 0.22, 4, 12), 0, CY, z)
   st.geo(SPIN_BLUE, rail(R + 0.62, 0.42, 4, D ? 12 : 10), 0, CY, 0)
-  const nt = D ? 10 : 8
+  const nt = 8
   for (let i = 0; i <= nt; i++) {
     const th = -PI / 2 - arc + (i / nt) * 2 * arc
     st.box(SPIN_DARK, 0.26, 0.2, 2.3, Math.cos(th) * (R + 0.28), CY + Math.sin(th) * (R + 0.28), 0, 0, 0, th + PI / 2)
@@ -701,7 +703,7 @@ export function extremeSpin(b: ParkBuild): void {
   sign(p, 'spin', sw, 0, DECK + 4.5, -pz - 0.08, PI)
   glow(p, 0, DECK + 4.5, -pz - 0.8, 0xfff0d0, 1.6)
   // 夜：轨外沿跑灯（chase 沿弧相位 = 灯流沿 U 轨跑）
-  const nl = D ? 14 : 8
+  const nl = D ? 10 : 8
   for (const z of [-1.2, 1.2]) for (let i = 0; i <= nl; i++) {
     const th = -PI / 2 - arc + (i / nl) * 2 * arc
     p.chase.phase = i / nl
@@ -721,7 +723,7 @@ export function extremeSpin(b: ParkBuild): void {
     const ss = spinState(t)
     out.makeRotationZ(ss.phi)
     out.multiply(tmp.makeTranslation(0, -(R - hOff), 0))
-    out.multiply(tmp.makeRotationY(ss.psi))
+    return out.multiply(tmp.makeRotationY(ss.psi))
   }
   const bk = rideBone(b, 'extremeSpin', restM, spinPose)
   // 圆形转向架（绕自转轴对称，自转不穿帮）+ 盘体 + 黄镶边 + 星钉 + 中心红甲武士
@@ -752,15 +754,10 @@ export function extremeSpin(b: ParkBuild): void {
     bk.plane(0x22252a, 0.6, 0.34, sx * (seatR + 0.49), SEAT_Y + 0.56, sz * (seatR + 0.49), a, 0.5)
     bk.plane(0x22252a, 0.6, 0.34, sx * (seatR + 0.39), SEAT_Y + 0.56, sz * (seatR + 0.39), a + PI, -0.5)
   }
-  // 第一视角：0 号座（眼 = 座面 + 0.75），朝盘外
-  const sm = new THREE.Matrix4()
-  registerSeat(b, 'china.spin', (t, seat, fwd) => {
-    spinPose(t, sm)
-    sm.premultiply(restM)
-    seat.set(0, SEAT_Y + 0.22 + 0.75, seatR - 0.08).applyMatrix4(sm)
-    fwd.set(0, -0.14, 1).transformDirection(sm)
-    return true
-  })
+  // 第一视角：按 slot 分座（眼 = 座面 + 1.15，朝盘外），上座沿进口 → 上客梯 → 台面走到本座（rides/china.spin/seat.ts）
+  const worldPose = (t: number, out: THREE.Matrix4) => spinPose(t, out).premultiply(restM)
+  const deck = { deck: DECK, pz0: PZ0, pz, pw, run: 2.72, gin, fz }
+  registerSeat(b, 'china.spin', spinSeat(worldPose, p.k.at(0, 0, 0).m.clone(), deck, { n: nSeat, seatR, seatY: SEAT_Y }, spinRestPsi, spinFlow.load ?? null))
 }
 
 // ── 神马影院（三层楼阁 + 可入内影厅） ─────────────────────────────────────────────
