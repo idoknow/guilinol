@@ -18,7 +18,7 @@ export class Histogram {
   }
 }
 export function route(path){
-  if(/^\/api\/(?:me|unsubscribe|health|ready|live|t|smoke|gfx|npc|auth\/(?:register|resend|verify|reset|login|logout)|admin\/(?:stats|signups|users|feedback|overview|timeseries|breakdown|funnel|errors|live|audit|smoke|gfx|npc|updates|perf(?:\/grid|\/server)?|mp(?:\/(?:history|sessions|activities|gameplay|kick))?)|bridge\/pending|feedback)$/.test(path))return path
+  if(/^\/api\/(?:me|unsubscribe|health|ready|live|t|smoke|gfx|npc|auth\/(?:register|resend|verify|reset|login|logout)|admin\/(?:stats|signups|users|feedback|overview|timeseries|breakdown|funnel|errors|live|audit|smoke|gfx|npc|updates|competitor(?:\/poll)?|perf(?:\/grid|\/server)?|mp(?:\/(?:history|sessions|activities|gameplay|kick))?)|bridge\/pending|feedback)$/.test(path))return path
   if(/^\/api\/admin\/chat\/(?:messages|reviews|mutes|words(?:\/delete)?|settings|audit|context|mute|unmute|delete|approve|block|notice)$/.test(path))return path
   if(/^\/api\/admin\/users\/[\w-]+\/(?:role|ban|unban|merge|password|email)$/.test(path))return '/api/admin/users/:id/'+path.split('/').at(-1)
   if(/^\/api\/admin\/users\/[\w-]+$/.test(path))return '/api/admin/users/:id'

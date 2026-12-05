@@ -86,6 +86,7 @@
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
+| [competitor-research.md](competitor-research.md) | 友商调研：南宁 Online 实时人数监测与曲线 | 现行 |
 
 ## 设计规范
 

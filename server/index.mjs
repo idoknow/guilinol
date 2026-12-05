@@ -23,6 +23,7 @@ import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
+import {createCompetitorResearch} from './competitor-research.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -128,6 +129,13 @@ env.fishing=fishingStore(connections)
 env.helicopter=helicopterStore(connections)
 const online = presence(pool)
 const mpOnline = mpPresence()
+const competitor = createCompetitorResearch(pool, process.env, {
+  getGuilinLive: async () => {
+    const [total, mpCount] = await Promise.all([online().catch(() => null), mpOnline().catch(() => null)])
+    return { online: total, mp: mpCount }
+  },
+})
+env.competitorAdmin = competitor.route
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
 const weatherService=createWeatherService()
@@ -188,6 +196,7 @@ const server=serve({port:Number(process.env.PORT || 3000),fetch:(request,serverE
 // 启动后立刻探一次，别让第一个探针等到 TTL 到期
 void readiness.kick()
 const stopMp=mp.start()
+const stopCompetitor=competitor.start()
 
 // 优雅退出：k8s 删 pod 时先 SIGTERM（配合 preStop 已先摘流量），等在途请求跑完再退出；
 // 20 秒兜底，避免卡住的连接把滚动更新拖成超时。
@@ -197,6 +206,7 @@ for (const signal of ['SIGTERM','SIGINT']) {
     if (closing) return
     closing=true
     stopMp()
+    stopCompetitor()
     setTimeout(() => process.exit(0), 20000).unref()
     server.close(async () => {
       try { await pool.end() } catch {}

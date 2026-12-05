@@ -83,6 +83,7 @@ export async function fixture({postgresOnly=false}={}) {
       await migrate('034-walk-fog-version')
       await migrate('035-walk-spot','036-feedback-mail-policy')
       await migrate('038-trace-settings')
+      await migrate('039-competitor-research')
     }
     await migrate('001-schema');await replay()
     if(!postgresOnly){

@@ -1103,3 +1103,32 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
 .adm-bus-late--warn{color:#a8741c}
 .adm-bus-late--bad{color:var(--ui-bad)}
 .adm-bus-note{line-height:1.6}
+
+/* IDOK-988 友商调研 */
+.adm-comp-live-meta{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.adm-comp-live-meta .adm-live-dot{flex:none}
+.adm-comp-head-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.adm-comp-hero .adm-card-body{gap:10px}
+.adm-comp-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.adm-comp-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.adm-comp-stat{display:grid;gap:2px;padding:10px 12px;border-radius:var(--ui-r-sm);background:var(--ui-paper-3);border:1px solid var(--ui-paper-line)}
+.adm-comp-stat-label{font-size:12px;color:var(--ui-ink-soft);letter-spacing:.04em}
+.adm-comp-stat b{font:600 22px/1.2 var(--num);color:var(--ui-ink);font-variant-numeric:tabular-nums}
+.adm-comp-stat small{font-size:11.5px;color:var(--ui-ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-comp-compare{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:var(--ui-r-sm);background:rgba(79,127,122,.08);border:1px solid rgba(79,127,122,.2);font-size:13px;color:var(--ui-ink)}
+.adm-comp-compare-tag{padding:1px 8px;border-radius:var(--ui-r-pill);background:var(--ui-jade-700);color:var(--ui-paper);font:500 11.5px/1.6 var(--ui-serif);letter-spacing:.06em}
+.adm-comp-compare b{font-family:var(--num);font-variant-numeric:tabular-nums;color:var(--ui-jade-700)}
+.adm-comp-toolbar{align-items:center}
+.adm-comp-check{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--ui-ink-soft);user-select:none}
+.adm-comp-check input{accent-color:var(--ui-jade-700);width:15px;height:15px;cursor:pointer}
+.adm-comp-empty{display:grid;justify-items:center;gap:10px;padding-bottom:12px}
+.adm-comp-recent summary{cursor:pointer;font-size:13px;color:var(--ui-jade-700);padding:2px 0 8px}
+@media (max-width:1180px){
+  .adm-comp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:820px){
+  .adm-title:has(.adm-comp-live-meta){flex-wrap:wrap;gap:6px 10px}
+  .adm-comp-stat b{font-size:19px}
+  .adm-comp-chart-card .adm-card-head .adm-seg button{padding:5px 7px;font-size:12px}
+  .adm-comp-toolbar .adm-seg{width:100%;justify-content:space-between}
+}

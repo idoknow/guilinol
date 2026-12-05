@@ -4,6 +4,7 @@ import './ui/theme.css'
 import './admin.css'
 import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
+import {renderCompetitorPage} from './admin-competitor'
 
 /* ───────────── DOM helpers ───────────── */
 type Child = Node | string | number | null | undefined | false | Child[]
@@ -322,6 +323,7 @@ const views: View[] = [
   { key: 'overview', label: '运营总览', icon: '◎', domain: 'biz', group: '概览与联机', ranged: true },
   { key: 'mp', label: '联机运营', icon: '⇋', domain: 'biz', group: '概览与联机' },
   { key: 'trends', label: '数据趋势', icon: '〰', domain: 'biz', group: '概览与联机', ranged: true },
+  { key: 'competitor', label: '友商调研', icon: '◉', domain: 'biz', group: '概览与联机' },
   { key: 'feedback', label: '反馈处理', icon: '✉', domain: 'biz', group: '用户与社区' },
   { key: 'chat', label: '聊天管理', icon: '❝', domain: 'biz', group: '用户与社区' },
   { key: 'users', label: '用户与权限', icon: '☺', domain: 'biz', group: '用户与社区' },
@@ -1470,6 +1472,24 @@ const pages: Record<string, (view: View) => void> = {
         lineChart(series, info.fmt, { bucket: r.bucket, height: 300 }),
       ]
     }, skeleton(6))
+  },
+
+  competitor(view) {
+    const mine = generation
+    renderCompetitorPage({
+      main, params, h, api, card, lineChart, segmented, emptyState, errorState,
+      skeleton, toast, act, fmt, when, whenSec, ago, iso, num, labelTables, go,
+      paintTop: (extra) => paintTop(view, extra),
+      setRefreshTimer: (timer) => { refreshTimer = timer },
+      isCurrent: () => mine === generation,
+      onAuthError: (error) => {
+        if (error instanceof ApiError && [401, 403].includes(error.status)) {
+          denied(error.status)
+          return true
+        }
+        return false
+      },
+    })
   },
 
   breakdown() {

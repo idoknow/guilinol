@@ -114,6 +114,7 @@ export async function feedback(request: Request, env: Env, path: string) {
     if(admin&&path==='admin/gfx'&&env.gfxAdmin)return env.gfxAdmin(request,user)
     if(admin&&path==='admin/square-screen'&&env.screenAdmin)return env.screenAdmin(request,user)
     if(admin&&path==='admin/npc'&&env.npcAdmin)return env.npcAdmin(request)
+    if(admin && /^admin\/competitor(?:\/|$)/.test(path) && env.competitorAdmin) return env.competitorAdmin(path,request,user)
     if(admin && /^admin\/(?:mp|chat|bans|ban|ban-record|unban|unban-window|appeal-resolve|user-search|security-search|bus)(?:\/|$)/.test(path) && env.mpAdmin) return env.mpAdmin(path,request,user)
     if (banTarget && method==='POST') {
       const ban=banTarget[2]==='ban'

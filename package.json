@@ -24,6 +24,7 @@
     "verify:loading": "node scripts/verify-loading.mjs",
     "verify:admin": "node scripts/auth-test.mjs --admin-ui",
     "test:world-hashes": "node --import tsx --test scripts/test-world-hashes.mjs",
+    "test:competitor": "node --import tsx --test scripts/test-competitor-research.mjs",
     "test:smoke": "node --import tsx --test scripts/smoke-test.mjs",
     "dev:full": "npm run build && wrangler d1 migrations apply glol --local && wrangler pages dev dist --binding EMAIL_DEV_LOG=1",
     "test:api": "node --test scripts/test-projection.mjs && node --import tsx --test scripts/test-feedback-optional-shot.mjs && node scripts/auth-test.mjs",
