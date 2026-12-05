@@ -22,32 +22,51 @@ export async function load(url, ctx, next) {
 
 import { Matrix4, Vector3, MeshBasicMaterial } from 'three'
 import flow from './flow.ts'
-import { stormChair, stormSeat } from './seat.ts'
+import { stormCabin, stormOpenSeats, stormSeat } from './seat.ts'
 
 const { stormPose, stormSpin } = await import('../../lands/pirate/rides.ts')
 const { MLD_SITES } = await import('../../../contract.ts')
 const center = { ...MLD_SITES.stormWaves, y: 1 }
 const pose = stormPose(center)
-const seat = stormSeat(pose, center, stormSpin)
 const eye = new Vector3(), forward = new Vector3()
 
-test('全周期 24 个不同眼位与座舱矩阵一致，视线无翻转', () => {
-  for (let t = 0; t <= 48; t += 0.25) {
-    const seen = new Set()
-    for (let slot = 0; slot < 24; slot++) {
-      seat(t, eye, forward, { stage: 'ride', slot, rideT: t })
-      const c = stormChair[slot % 4]
-      const m = new Matrix4()
-      pose(t, 7 + Math.floor(slot / 4), m)
-      assert.ok(eye.distanceTo(new Vector3(c.x + 0.05, c.y + 0.69, c.z).applyMatrix4(m)) < 1e-6)
-      assert.ok(Math.abs(forward.y) < 0.09 && Math.abs(forward.length() - 1) < 1e-6)
-      seen.add(eye.toArray().map(n => n.toFixed(3)).join(','))
+test('双档空座表与假人摆法一致，首座是 0 号舱前排左', () => {
+  for (const desk of [true, false]) {
+    const expected = []
+    for (let arm = 0; arm < 6; arm++) {
+      for (const chair of stormCabin(arm, desk)) {
+        const idx = (chair.x > 0 ? 2 : 0) + Number(chair.z > 0)
+        const occupied = desk ? (idx + arm) % 3 !== 2 : idx === 0
+        assert.equal(chair.dummy, occupied)
+        if (!occupied) expected.push([arm, idx])
+      }
     }
-    assert.equal(seen.size, 24)
+    const open = stormOpenSeats(desk)
+    assert.deepEqual(open.map(c => [c.arm, c.seatIdx]), expected)
+    assert.deepEqual(expected[0], [0, 2])
+    assert.equal(open.length, desk ? 8 : 18)
+  }
+})
+
+test('双档 24 个顺位按空座轮转，全周期眼位贴舱、视线无翻转', () => {
+  for (const desk of [true, false]) {
+    const open = stormOpenSeats(desk)
+    const seat = stormSeat(pose, center, stormSpin, desk)
+    for (let t = 0; t <= 48; t += 0.25) {
+      for (let slot = 0; slot < 24; slot++) {
+        seat(t, eye, forward, { stage: 'ride', slot, rideT: t })
+        const c = open[slot % open.length]
+        const m = new Matrix4()
+        pose(t, 7 + c.arm, m)
+        assert.ok(eye.distanceTo(new Vector3(c.x + 0.05, c.y + 0.69, c.z).applyMatrix4(m)) < 1e-6)
+        assert.ok(Math.abs(forward.y) < 0.09 && Math.abs(forward.length() - 1) < 1e-6)
+      }
+    }
   }
 })
 
 test('从东南闸沿外圈入座，走位跨 seating / ride 连续，出口沿南闸回园路', () => {
+  const seat = stormSeat(pose, center, stormSpin, true)
   assert.ok(Math.abs(Math.atan2(flow.load[0] - center.x, flow.load[1] - center.z) * 180 / Math.PI - 34) < 0.1)
   assert.ok(Math.abs(flow.unload[0] - center.x) < 0.01 && flow.exit[1] > center.z + center.r)
   for (let slot = 0; slot < 24; slot++) {

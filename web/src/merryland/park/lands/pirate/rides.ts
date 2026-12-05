@@ -17,7 +17,7 @@ import {
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { pirateAngle, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { stormSeat, stormChair } from '../../rides/pirate.storm/seat.ts'
+import { stormSeat, stormCabin } from '../../rides/pirate.storm/seat.ts'
 import shipFlow from '../../rides/pirate.ship/flow.ts'
 import { shipSeat } from '../../rides/pirate.ship/seat.ts'
 
@@ -440,9 +440,11 @@ function drawStormPart(k: Kit, i: number, desk: boolean): void {
   sk.box(0xffb300, 0.24, 0.1, 1.74, -0.7, 0.68, 0)
   for (const z of [-0.88, 0.88]) sk.box(0xffb300, 1.6, 0.6, 0.08, 0.05, -0.3, z)
   sk.box(0xffb300, 0.12, 0.5, 1.7, 0.8, -0.4, 0)
-  for (const { x, y, z } of stormChair) {
+  const arm = i - STORM_ARMS - 1
+  for (const { x, y, z, seatIdx, dummy } of stormCabin(arm, desk)) {
     if (desk) barSeat(sk, x, y, z, Math.PI / 2, 0x283593, BAR_Y, true, 0.62)
     else sk.box(0x283593, 0.55, 0.14, 0.6, x, y + 0.07, z)
+    if (dummy) rider(sk, x, y + 0.14, z, Math.PI / 2, arm * 4 + seatIdx, desk && seatIdx >= 2)
   }
 }
 
@@ -497,5 +499,5 @@ export function pirateRides(b: ParkBuild): void {
   // 海盗船：按 ctx.slot 分到空座（+x 观景排相机座第一），上座走西端台阶上高台（rides/pirate.ship/seat.ts）
   const plat = ship.rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
   registerSeat(b, 'pirate.ship', shipSeat(shipPose, plat, KEEL, desk, shipFlow.load ?? null))
-  registerSeat(b, 'pirate.storm', stormSeat(sPose, storm, stormSpin))
+  registerSeat(b, 'pirate.storm', stormSeat(sPose, storm, stormSpin, desk))
 }
