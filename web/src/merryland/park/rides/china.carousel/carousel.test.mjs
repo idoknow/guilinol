@@ -234,3 +234,48 @@ test('旋转木马：开框架围合后照片亭贴出口闸、陈设不压上�
   }
   inst.dispose()
 })
+
+test('旋转木马：座位表按 capacity 分座（先马、外圈优先），同班不叠人、站位不压马、都在盘面上', async () => {
+  const { carouselSeatSpots } = await import('../../lands/china/rides.ts')
+  const spec = await import('../../lands/china/spec.ts')
+  const land = Object.values(spec).find(v => v && typeof v === 'object' && Array.isArray(v.attractions))
+  const cap = land.attractions.find(a => a.id === 'china.carousel').capacity
+  // 与 lands/china/rides.ts carousel() 的 rings 同值
+  for (const [tier, rings] of [['desktop', [[3.3, 6], [4.75, 8], [6.15, 10]]], ['mobile', [[5.6, 10]]]]) {
+    const s = carouselSeatSpots(rings, tier === 'desktop')
+    assert.ok(s.length >= cap, `${tier} 只有 ${s.length} 个位 < capacity ${cap}`)
+    const nH = rings.reduce((a, [, n]) => a + n, 0)
+    assert.ok(s.slice(0, nH).every(x => x.horse) && s.slice(nH).every(x => !x.horse), `${tier} 前 ${nH} 位应全是马`)
+    assert.equal(new Set(s.slice(0, nH).map(x => x.i)).size, nH, `${tier} 马位有重复`)
+    assert.equal(s[0].r, Math.max(...rings.map(r => r[0])), `${tier} 首座不在外圈`)
+    const horses = s.slice(0, nH)
+    // 眼位（转盘局部 xz）：马上 = 半径 +0.15、鞍心后 0.28（同 registerSeat）；站位 = 原地
+    const eye = x => {
+      const r = x.r + (x.horse ? 0.15 : 0)
+      const b = x.horse ? 0.28 : 0
+      return [Math.sin(x.a) * r - b * Math.cos(x.a), Math.cos(x.a) * r + b * Math.sin(x.a)]
+    }
+    const pts = s.slice(0, cap).map(eye)
+    for (let i = 0; i < pts.length; i++) {
+      for (let j = i + 1; j < pts.length; j++) {
+        const d = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
+        assert.ok(d >= 0.55, `${tier} 位 ${i} / ${j} 叠人 ${d.toFixed(2)} m`)
+      }
+    }
+    for (const x of s.slice(nH, cap)) {
+      const [px, pz] = eye(x)
+      const rr = Math.hypot(px, pz)
+      assert.ok(rr >= 2.4 && rr <= 7.0 - 0.4, `${tier} 站位出盘面 r ${rr.toFixed(2)}`)
+      // 马身 = 马心沿前进方向 −0.75…+0.95 m 线段、半宽 0.2；站位离马身 ≥ 0.3 m
+      for (const h of horses) {
+        const cx = Math.sin(h.a) * h.r
+        const cz = Math.cos(h.a) * h.r
+        const fx = Math.cos(h.a)
+        const fz = -Math.sin(h.a)
+        const u = Math.max(-0.75, Math.min(0.95, (px - cx) * fx + (pz - cz) * fz))
+        const d = Math.hypot(px - cx - fx * u, pz - cz - fz * u) - 0.2
+        assert.ok(d >= 0.3, `${tier} 站位压马 ${d.toFixed(2)} m`)
+      }
+    }
+  }
+})

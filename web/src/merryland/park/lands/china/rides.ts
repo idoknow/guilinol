@@ -216,6 +216,29 @@ function octChase(p: Place, r: number, y: number, per: number, out: number, colo
   ch.phase = 0
 }
 
+/** 旋转木马的一个座位：第 i 匹马（horse = 骑马上）或它旁边的站位；r / a = 转盘局部半径 / 俯视角（atan2(x, z)）。 */
+export interface CarouselSpot {
+  readonly i: number
+  readonly horse: boolean
+  readonly r: number
+  readonly a: number
+}
+
+/**
+ * 座位表（本批 slot → 位，spec capacity 40）：先马（外圈优先，外圈往外看最敞），再同圈两马正中站位，
+ * 再马内侧 0.6 m / 外侧 0.7 m 站位（扶杆站在转盘上，只移动档用）。桌面 24 马 + 24 马间 = 48，移动 10 × 4 = 40：同班不叠人。
+ * rings = [[半径, 匹数], …]，马角 = (i + (r > 5 ? 0 : 0.5)) / n（与 carousel() 摆马同式）。
+ */
+export function carouselSeatSpots(rings: readonly (readonly [number, number])[], desk: boolean): CarouselSpot[] {
+  const horses: { r: number; a: number; n: number }[] = []
+  for (const [r, n] of rings) for (let i = 0; i < n; i++) horses.push({ r, a: ((i + (r > 5 ? 0 : 0.5)) / n) * TAU, n })
+  const order = horses.map((_, i) => i).sort((a, c) => horses[c].r - horses[a].r || a - c)
+  const out: CarouselSpot[] = order.map(i => ({ i, horse: true, r: horses[i].r, a: horses[i].a }))
+  for (const i of order) out.push({ i, horse: false, r: horses[i].r, a: horses[i].a + PI / horses[i].n })
+  if (!desk) for (const dr of [-0.6, 0.7]) for (const i of order) out.push({ i, horse: false, r: horses[i].r + dr, a: horses[i].a })
+  return out
+}
+
 /**
  * 报告推荐：Ø20 汉白玉圆台 + 白石栏（r 9.9）+ 8 根朱红柱（r 7.8）+ 八角雕花镜柱芯 + 孔雀绿 / 紫红双檐 + 金葫芦宝顶（≈ 13 m）；
  * 转盘 Ø14 三圈木马（曲柄起伏）+ 金杆 + 转冠掠梁 / 镶边板。运转：10 s 上下客 → 18 s 起转 → 46 s 匀速 3.2 rpm → 16 s 停。
@@ -407,20 +430,21 @@ export function carousel(b: ParkBuild): void {
     turn.rotation.y = carouselState(t).angle
   })
 
-  // 第一视角：按本批座号分马，外圈优先（外圈往外看最敞）；眼随转盘 + 起伏，朝前进方向。
-  // 眼 = 鞍面 + 0.8、鞍心后 0.1、往外 0.1：金杆（马心前 0.14）落到视线内侧 ≈ 16°、距 0.36 m，正前方不挡；
-  // 视线放平（相机另减 0.08 rad），马头只占画面下沿，前方看得到外圈朱柱间的园景。
-  const order = horses.map((_, i) => i).sort((a, c) => horses[c].r - horses[a].r || a - c)
+  // 座位表见 carouselSeatSpots；马上：眼 = 鞍面 + 0.8、鞍心后 0.18、往外 0.15：金杆（马心前 0.14）离眼 ≈ 0.45 m、
+  // 偏视线内侧，正前方不挡；视线放平，马头只占画面下沿。眼随转盘 + 曲柄起伏，朝前进方向；站位不起伏（眼 = 盘面 + 1.6）。
+  const spots = carouselSeatSpots(rings, D)
   registerSeat(b, 'china.carousel', (t, seat, fwd, ctx) => {
-    const i = order[(ctx?.slot ?? 0) % order.length]
-    const h = horses[i]
+    const k = Math.max(0, Math.floor(ctx?.slot ?? 0))
+    const sp = spots[k % spots.length]
     const st = carouselState(t)
-    const A = p.ry + st.angle + h.a
+    const A = p.ry + st.angle + sp.a
     const c = Math.cos(A)
     const sn = Math.sin(A)
-    const y = HORSE_Y + CAROUSEL_RIG.bobA * Math.sin(st.crank + (i % 2 ? PI : 0)) + 0.32 + 0.8
-    const r = h.r + 0.1
-    seat.set(p.x + r * sn - 0.2 * c, p.y + y, p.z + r * c + 0.2 * sn)
+    const onHorse = sp.horse
+    const y = onHorse ? HORSE_Y + CAROUSEL_RIG.bobA * Math.sin(st.crank + (sp.i % 2 ? PI : 0)) + 0.32 + 0.8 : DECK + 0.16 + 1.6
+    const r = sp.r + (onHorse ? 0.15 : 0)
+    const back = onHorse ? 0.28 : 0
+    seat.set(p.x + r * sn - back * c, p.y + y, p.z + r * c + back * sn)
     fwd.set(c, 0.02, -sn)
     return true
   })
