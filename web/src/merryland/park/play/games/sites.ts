@@ -18,6 +18,7 @@ import type { LanternCourse } from './lantern/rules.ts'
 import type { RatSite } from './rat/rules.ts'
 import type { PhotoSite } from './photo/rules.ts'
 import type { FreezeSite } from './freeze/rules.ts'
+import type { DodgeSite } from './dodge/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -194,6 +195,15 @@ export const FREEZE_SITE: FreezeSite = {
   joinR: 3,
 }
 
+/** 丢沙包：欢乐中国城西湖岸草坪，场心 c、长轴 u（顺湖岸）。场子 + 两头扔的人 + 场边出局区 ±7.4 × ±4.8 m 全是平地，不压园路 / 设施（dodge / sites 单测校验）；树是运行时种的，单测查不到，验收脚本用 sceneryNear 查场内无树。 */
+export const DODGE_SITE: DodgeSite = {
+  id: 'game.dodge',
+  name: '丢沙包',
+  c: [44, 144],
+  u: [0.9659, 0.2588],
+  joinR: 1.8,
+}
+
 export interface LanternSite {
   readonly id: 'game.lantern'
   readonly name: string
@@ -323,6 +333,7 @@ export function gameClaims(): MldObstacle[] {
   const rt = RAT_SITE
   const ph = PHOTO_SITE
   const fz = FREEZE_SITE
+  const dz = DODGE_SITE
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -368,6 +379,15 @@ export function gameClaims(): MldObstacle[] {
       hd: 11.45,
       rot: Math.atan2(fz.u[0], fz.u[1]),
       label: 'claim-freeze',
+    },
+    {
+      kind: 'box',
+      x: dz.c[0],
+      z: dz.c[1],
+      hw: 4.4,
+      hd: 7.0,
+      rot: Math.atan2(dz.u[0], dz.u[1]),
+      label: 'claim-dodge',
     },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
