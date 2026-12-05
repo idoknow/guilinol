@@ -8,13 +8,15 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { flyingAngle, flyingLift, flyingTilt, rideBone, rideHeightK, rideStatic, screamSwingAngle, screamSwingSpin, waterBucketTip } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { boneSeat, booth, fenceLine, geoOf, harnessSeat, steps, trough } from '../../kits/ride-parts-west-dream.ts'
+import { booth, fenceLine, geoOf, harnessSeat, steps, trough } from '../../kits/ride-parts-west-dream.ts'
 import { atlasRemap, bm, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { SCREAM_RIG } from './spec.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 import flyingFlow from '../../rides/dream.flying/flow.ts'
 import { blueSlide, waterSeat } from '../../rides/dream.water/seat.ts'
 import { flyingSeat } from '../../rides/dream.flying/seat.ts'
+import screamFlow from '../../rides/dream.scream/flow.ts'
+import { SCREAM_NS, screamHasDummy, screamSeat } from '../../rides/dream.scream/seat.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -208,14 +210,14 @@ export function screamSwing(b: ParkBuild): void {
   }
   const RIDERS = [0xc8402a, 0x3a6ad8, 0xf2f2f2, 0x2a8a4a, 0xe8b830, 0x7a4ab8] as const
   const HEADS = [0xf2d0b0, 0xe8b890, 0x2a2a2e, 0xd8a880] as const
-  const NS = mob ? 12 : 16
-  for (let i = 0; i < NS; i++) {
-    const a = (i / NS) * Math.PI * 2
-    const rider = i === 0 || i % 2 === 1 ? null : RIDERS[i % RIDERS.length]
+  // V1：24 座（= capacity，两档同数，分座表与档位无关）；桌面 i % 3 === 2 坐假人（rides/dream.scream/seat.ts 同式）
+  for (let i = 0; i < SCREAM_NS; i++) {
+    const a = (i / SCREAM_NS) * Math.PI * 2
+    const rider = screamHasDummy(i, !mob) ? RIDERS[i % RIDERS.length] : null
     harnessSeat(arm, Math.sin(a) * (DR - 0.35), -AL + 0.46, Math.cos(a) * (DR - 0.35), a, 0x26262c, YEL, rider, mob, HEADS[i % 4])
   }
-  // 第一视角：0 号座（朝局部 +z = 园路 / 招牌一侧），随摆 + 自转
-  registerSeat(b, 'dream.scream', boneSeat(rest, pose, new THREE.Vector3(0, -AL + 0.46 + 0.84, DR - 0.35 + 0.04), new THREE.Vector3(0, -0.12, 1)))
+  // V1 分座 + 前台台阶上座走位 + 防晕视线（rides/dream.scream/seat.ts；0 号座眼位同原第一视角座）
+  registerSeat(b, 'dream.scream', screamSeat(rest, pose, screamSwingAngle, !mob, screamFlow.load ?? null))
   // ── 上客台（摆动面两侧，台面 0.9 m）+ 黄边 + 台阶 + 台上栏杆
   const DK = 0x9a8ab8
   for (const e of [-1, 1]) {
