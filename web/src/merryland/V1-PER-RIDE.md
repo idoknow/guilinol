@@ -31,7 +31,7 @@
 | 一 | 美国西部 | 轰天雷 `west.htl` → 魔术城堡 `west.castle` → 梦幻旅程 `west.journey` | 轰天雷：引爆器（牌坊边老式 T 把手引爆器，每趟弹射前把手自己一压到底，塔应声弹上天；停稳上客时慢慢回弹）；梦幻旅程：淘金槽（迷宫外沿木淘金槽，走近 F 晃锡盘，前四盘河沙 / 金砂，第五盘淘出一块狗头金留在盘里） |
 | 一 | 南太平洋 | 破浪过山车 `pacific.coaster` → 蹦极跳 `pacific.bungee` → 飞艇冲浪 `pacific.surf` → 镭射战船 `pacific.laser` | |
 | 二 | 梦幻世界 | 高空飞翔 `dream.flying` → 惊声尖叫 `dream.scream` → 梦幻城堡 `dream.castle` → 梦幻水世界 `dream.water` | 高空飞翔：热气球（转盘升到塔顶那段，约三趟一趟远处林子后面升起一只红黄条纹热气球横飘过去；玩家第一次坐必见一次并出提示） |
-| 二 | 海盗村 + 欧洲岛 | 海盗船 `pirate.ship` → 惊涛骇浪 `pirate.storm` → D式漂移 `europe.kart` → 熊猫城堡 `europe.panda` → 威尼斯商店 `europe.venice` | 海盗船：船头鹦鹉（牌坊旗杆上的鹦鹉，船荡到最高点偶尔起飞掠过船头） |
+| 二 | 海盗村 + 欧洲岛 | 海盗船 `pirate.ship` → 惊涛骇浪 `pirate.storm` → D式漂移 `europe.kart` → 熊猫城堡 `europe.panda` → 威尼斯商店 `europe.venice` | 海盗船：船头鹦鹉（牌坊旗杆上的鹦鹉，船荡到最高点偶尔起飞掠过船头）；D式漂移：起跑灯试反应（出口外路边一根五连起跑灯柱，F 起灯五盏红灯逐盏亮满、随机停 0.8–2.2 s 后齐灭，灯灭瞬间再按 F 报反应成绩，灭灯前抢按 = 抢跑五灯红黄闪罚一次，记本次最好成绩） |
 | 二 | 曼陀罗 | 福满云天 `mantuoluo.fuman` → 月老阁 `mantuoluo.yuelao` → 游湖码头 `mantuoluo.cruise` | |
 
 互动类额外项目和园区彩蛋另见 `V1-PLAY.md`（互动会话维护），同样一个做完再做下一个。
