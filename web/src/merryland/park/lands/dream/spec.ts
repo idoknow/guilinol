@@ -52,8 +52,22 @@ export const DREAM_SPURS: Readonly<Record<DreamGateId, Spur>> = {
   water: { entrance: [S.waterWorld.x - 12, S.waterWorld.z], from: RELIEF_STAIRS.find(s => s.id === 'dream-water')!.a },
 }
 
+/**
+ * 梦幻水世界前坪（高地东缘墙脚带与水世界西墙之间那条 6 m 平地，北到草坪、南到台阶脚路端）整条给排队迷宫：
+ * 广场环饰不落这里，驻足点改到台阶顶（俯看水世界）。
+ */
+const WATER_FORECOURT: MldObstacle = { kind: 'box', x: 271.2, z: -58.75, hw: 3.6, hd: 9.25, rot: 0, label: 'dream.water:forecourt' }
+const WATER_LINGER: XZ = RELIEF_STAIRS.find(s => s.id === 'dream-water')!.b
+
 /** 欢乐剧场门前闲逛 / 歇脚点：台口已被 extras/theatre 舞台与观众席占用（席外沿 z ≈ −76），沿支路退到席外，NPC 不再走上台。 */
 export const THEATRE_LINGER: XZ = lerpXZ(DREAM_SPURS.theatre.entrance, DREAM_SPURS.theatre.from, 0.75)
+
+/**
+ * 梦幻水世界出口：台阶脚支路端（台下唯一一段园路）。下客后从西墙南段斜出，过牌坊前坪南侧落到路端。
+ * V2-E 高地东缘墙脚带让前坪只剩 6 m 平地，排队迷宫只能摆在入口南侧前坪里，原出口（入口南 3 m）正好压在迷宫上；
+ * 南草坪外是坡舌路的路肩（高 1.4–2.4 m），从南墙出去接不上园路。rides/dream.water/flow.ts exit 同值。
+ */
+export const WATER_EXIT: XZ = [270.6, -46]
 
 /** 惊声尖叫出口：前上客台西端台阶下来（摆动面另一侧），直通主路，与支路端入口分开。 */
 export const SCREAM_EXIT: XZ = [S.screamSwing.x - 8.2, S.screamSwing.z + 2.9]
@@ -177,7 +191,7 @@ function stopProps(st: RoadStop, taken: MldObstacle[]): DreamProp[] {
 
 function settleProps(): DreamProp[] {
   const out: DreamProp[] = []
-  const taken: MldObstacle[] = [...QUEUE_OBS]
+  const taken: MldObstacle[] = [...QUEUE_OBS, WATER_FORECOURT]
   ;(Object.keys(DREAM_SPURS) as DreamGateId[]).forEach((id, gi) => {
     const c = DREAM_SPURS[id].entrance
     const kinds = RING_KINDS[id]
@@ -246,11 +260,12 @@ function attraction(id: DreamQueueId, name: string, kind: AttractionSpec['kind']
   return { id: `dream.${id}`, name, land: 'dream', kind, site, entrance: queue[0] ?? sp.entrance, exit: exit ?? lerpXZ(sp.entrance, sp.from, 0.06), queue, capacity, cycleS, thrill }
 }
 
+// 惊声尖叫队首闸在摆动包络西端外（place 局部 x −11.6，过低位扫掠 11.5 m）：包络运行时是碰撞，闸落在里面迷宫就排不上。
 const ATTRACTIONS: readonly AttractionSpec[] = [
   { ...attraction('flying', '高空飞翔', 'ride', 'flyingTower', 32, 48, 2), entrance: [110, -49] },
-  { ...attraction('scream', '惊声尖叫', 'ride', 'screamSwing', 24, SCREAM_SWING_CYCLE.cycle, 3, SCREAM_EXIT), entrance: [196, -72.5] },
+  { ...attraction('scream', '惊声尖叫', 'ride', 'screamSwing', 24, SCREAM_SWING_CYCLE.cycle, 3, SCREAM_EXIT), entrance: [191.8, -72.4] },
   { ...attraction('castle', '梦幻城堡', 'walkthrough', 'dreamCastle', 30, 180, 0), entrance: [229, -61.5] },
-  { ...attraction('water', '梦幻水世界', 'ride', 'waterWorld', 20, 120, 2), entrance: [274, -58] },
+  { ...attraction('water', '梦幻水世界', 'ride', 'waterWorld', 20, 120, 2, WATER_EXIT), entrance: [274, -58] },
 ]
 
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────
@@ -341,7 +356,7 @@ export const DREAM_SPEC: LandSpec = {
   obstacles: layoutObstacles(),
   crowd: {
     perHa: 120,
-    linger: [DREAM_SPURS.castle.entrance, DREAM_SPURS.flying.entrance, DREAM_SPURS.water.entrance, THEATRE_LINGER, lerpXZ(DREAM_SPURS.scream.entrance, DREAM_SPURS.scream.from, 0.5)],
+    linger: [DREAM_SPURS.castle.entrance, DREAM_SPURS.flying.entrance, WATER_LINGER, THEATRE_LINGER, lerpXZ(DREAM_SPURS.scream.entrance, DREAM_SPURS.scream.from, 0.5)],
     draw: 1.4,
   },
 }

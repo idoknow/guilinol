@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { existsSync, readdirSync } from 'node:fs'
 import { MLD_SITES, wallBox } from '../../contract.ts'
-import { isWater, oneWayBlocks, resolveMove, walkable } from '../../collision.ts'
+import { isWater, oneWayBlocks, reliefWallAt, resolveMove, walkable } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from './queue-signs.ts'
-import { inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
+import { MAZE_LEVEL_TOL_M, SCREAM_SWEEP_HW_M, inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
+import { reliefHeight, reliefMark } from '../relief.ts'
 import { CROSSING_EXEMPTIONS, enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
 import screamFlow from '../rides/dream.scream/flow.ts'
@@ -14,6 +15,8 @@ import screamFlow from '../rides/dream.scream/flow.ts'
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
 /** 公共通道只有一道窄缝（摆架脚与船体之间）的项目：细格才数得出来。 */
 const FINE = new Set(['pirate.ship'])
+/** 惊声尖叫座环扫掠带半宽（座环 r 3.6 + 0.9 m，局部 v 向）。 */
+const SCREAM_RING_BAND_M = 4.5
 
 let cache = null
 async function setup() {
@@ -35,6 +38,17 @@ async function setup() {
   const solidExits = [...enc.values()].flatMap(e => e.gates.filter(g => g.kind === 'exit').map(g => wallBox(g.a, g.b, 0.06, 'test-exit')))
   cache = { attractions, extra, mazes, mazes0, ed, enc, obs: [...obs, ...solidExits] }
   return cache
+}
+
+/** park/rides/<id>/flow.ts 全部配置（与 core/park.ts 同口径）。 */
+async function loadFlows() {
+  const dir = new URL('../rides/', import.meta.url)
+  const flows = new Map()
+  for (const id of readdirSync(dir)) {
+    if (!existsSync(new URL(`${id}/flow.ts`, dir))) continue
+    flows.set(id, (await import(new URL(`${id}/flow.ts`, dir).href)).default)
+  }
+  return flows
 }
 
 /** 从园路（自家占地外）出发 4 邻洪水填充，返回 p → 能走到 / 走不到 / 站不住(null)。 */
@@ -315,17 +329,23 @@ test('riderGeoOf 交还点：每个项目都走过出口闸 ≥ 1 m、落在园�
 test('stationBox：运动包络全罩进栏内（惊声尖叫自填包络），包络点从园路走不到', async () => {
   const c = await setup()
   const a = c.attractions.find(x => x.id === 'dream.scream')
-  const box = { x: 202.55, z: -67.92, hw: 11.5, hd: 7.8, rot: 5.8905 }
+  // flow.ts 架脚盒沿摆动方向放宽到座环低位扫掠半径
+  const box = { ...screamFlow.stationBox, hw: SCREAM_SWEEP_HW_M }
   // 出口朝向随 flow.ts（V2-E 起改从尖叫支路出，让开巡游车道）
   const e = planEnclosure(a, c.mazes0.get(a.id), { edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions }, { stationBox: box, exit: screamFlow.exit })
   assert.ok(e, '没规划出围合')
   const corners = []
   const cs = Math.cos(box.rot)
   const sn = Math.sin(box.rot)
-  // 包络（内缩 0.3 m）边上与内部取点：局部 (u, v) → 世界（MldSite 约定：x = cx + u cos + v sin，z = cz − u sin + v cos）
+  // 包络（内缩 0.3 m）边上与内部取点：局部 (u, v) → 世界（MldSite 约定：x = cx + u cos + v sin，z = cz − u sin + v cos）。
+  // 真正会动的是 A 字架盒（|u| ≤ 9，flow.ts）∪ 座环扫掠带（|v| ≤ 座环 r 3.6 + 0.9）；盒角 |u| > 9 且 |v| > 4.5 没东西扫过，
+  // V2-E 起东北角落在城堡台放坡上（另一台面，围栏不跨台边），不算。
   const pts = []
   for (let u = -box.hw + 0.3; u <= box.hw - 0.3 + 1e-9; u += 1) {
-    for (let v = -box.hd + 0.3; v <= box.hd - 0.3 + 1e-9; v += 1) pts.push([box.x + u * cs + v * sn, box.z - u * sn + v * cs])
+    for (let v = -box.hd + 0.3; v <= box.hd - 0.3 + 1e-9; v += 1) {
+      if (Math.abs(u) > screamFlow.stationBox.hw - 0.3 && Math.abs(v) > SCREAM_RING_BAND_M - 0.3) continue
+      pts.push([box.x + u * cs + v * sn, box.z - u * sn + v * cs])
+    }
   }
   for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) corners.push([box.x + u * box.hw * cs + v * box.hd * sn, box.z - u * box.hw * sn + v * box.hd * cs])
   const site = MLD_SITES[a.site]
@@ -369,12 +389,7 @@ function boxPts(b) {
 
 test('已开 flow 的项目（park/rides/<id>/flow.ts）按各自配置围死：站台 / 包络 / 额外站台块走不进，牌坊外与出口终点走得到', async () => {
   const c = await setup()
-  const dir = new URL('../rides/', import.meta.url)
-  const flows = new Map()
-  for (const id of readdirSync(dir)) {
-    if (!existsSync(new URL(`${id}/flow.ts`, dir))) continue
-    flows.set(id, (await import(new URL(`${id}/flow.ts`, dir).href)).default)
-  }
+  const flows = await loadFlows()
   assert.ok(flows.has('china.carousel'), '样板木马没开 flow')
   const enc = planEnclosures({ edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions, flows })
   const mazes = withEnclosureExits(c.mazes0, enc)
@@ -403,4 +418,32 @@ test('已开 flow 的项目（park/rides/<id>/flow.ts）按各自配置围死：
     fails.push(...sealFails(e, mazes.get(id), a, obs, c.ed, inside))
   }
   assert.deepEqual(fails, [])
+})
+
+/** 围栏离台边（reliefHeight 变化处）的最小净距（m）。 */
+const FENCE_RELIEF_CLEAR_M = 0.3
+const RING8 = Array.from({ length: 8 }, (_, k) => [Math.sin((k * Math.PI) / 4), Math.cos((k * Math.PI) / 4)])
+
+test('V2-E 围合接地形：栏落在上客台面（不压台阶 / 火山岩、离台边 ≥ 0.3 m），站台通道 / 上座线 / 出口不翻台边墙面', async () => {
+  const c = await setup()
+  const enc = planEnclosures({ edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions, flows: await loadFlows() })
+  const fails = []
+  for (const [id, e] of enc) {
+    const level = reliefHeight(e.load[0], e.load[1])
+    for (const s of e.fence) {
+      for (const p of along([s.a, s.b], 0.3).concat([s.b])) {
+        const at = `${id} 栏 (${p[0].toFixed(1)}, ${p[1].toFixed(1)})`
+        const mk = reliefMark(p[0], p[1])
+        if (mk === 2 || mk === 3) fails.push(`${at} 压${mk === 3 ? '台阶' : '火山岩'}`)
+        const h = reliefHeight(p[0], p[1])
+        if (Math.abs(h - level) > MAZE_LEVEL_TOL_M) fails.push(`${at} 不在上客台面：${h.toFixed(2)} ≠ ${level.toFixed(2)}`)
+        else if (RING8.some(([dx, dz]) => Math.abs(reliefHeight(p[0] + dx * FENCE_RELIEF_CLEAR_M, p[1] + dz * FENCE_RELIEF_CLEAR_M) - h) > MAZE_LEVEL_TOL_M)) fails.push(`${at} 贴台边`)
+      }
+    }
+    const lines = [['站台通道', e.corridor.map(s => [s.a, s.b])], ['上座线', [e.board]], ['出口', [e.exitPath]]]
+    for (const [what, polys] of lines) {
+      for (const pts of polys) for (const p of along(pts, 0.25)) if (reliefWallAt(p[0], p[1])) fails.push(`${id} ${what} (${p[0].toFixed(1)}, ${p[1].toFixed(1)}) 翻台边墙面`)
+    }
+  }
+  assert.deepEqual([...new Set(fails)], [])
 })
