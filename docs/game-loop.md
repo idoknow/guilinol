@@ -3,11 +3,11 @@
 > 状态：现行
 > 负责范围：固定步长调度器的接口、执行顺序和系统读写边界
 > 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 `createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色控制，旧交通与玩法调用执行后，`updateThrough('ui')` 再执行剩余展示回调并提交画面。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
 
-迁移中的 walker 每帧读一次输入，在 `player.update(dt, alpha, steps)` 内使用注册表给出的 `steps` 执行 1/60 秒子步，用 `alpha` 插值一次。空闲角色可合并静止子步。实时路径不再自行累加 `dt`，手动 `walk.tick(dt)` 使用独立的同规格时钟，不推进主循环。单帧追赶上限从旧 walker 的 0.12 秒降至 0.1 秒；Rapier 仍由 walker 的子步调用，尚不是独立系统回调。
+`player.beginFrame(dt, alpha, steps)` 每帧准备一次输入。每个 1/60 秒子步先由 `player.fixedUpdate` 写运动目标，再由 `physics.fixedUpdate` 执行 Rapier 步进。车辆空间细分时须先提交中间姿态，再继续碰撞查询；本步完成才轮到交通系统。`player.update` 只在整批结束后展示一次，包括零步帧。静止子步可合并。单帧最多追赶 0.1 秒。手动 `walk.tick(dt)` 使用独立的同规格时钟并同步执行相同的步进请求；出生、上下车等一次性位置同步仍立即生效。
 
 ## 怎么用
 

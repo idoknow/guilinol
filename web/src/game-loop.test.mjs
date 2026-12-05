@@ -2,6 +2,27 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createGameLoop, createStepClock, fixedStep, maxSteps} from './game-loop.ts'
 import {PoseInterpolator} from './walk/pose-interp.ts'
+import {createPhysicsFrame} from './walk/physics-frame.ts'
+
+test('fixed physics commits spatial steps before subsequent queries; zero-step frames only present', () => {
+  const events = []
+  const walker = createPhysicsFrame(request => events.push(request))
+  function* frame(steps) {
+    events.push('input')
+    for (let sub = 0; sub < steps; sub++) {
+      yield 'control'; events.push('target'); yield 'vehicle:tick'
+      events.push('query'); yield 'walk:tick'; events.push('snapshot')
+    }
+    yield 'present'; events.push('pose')
+  }
+  const loop = createGameLoop({
+    player: {beginFrame: (_dt, _alpha, steps) => walker.begin(frame(steps)), fixedUpdate: walker.control, update: walker.present},
+    physics: {fixedUpdate: walker.physics}, traffic: {fixedUpdate: () => events.push('traffic')},
+  })
+  loop.frame(0); loop.frame(fixedStep * 2)
+  const sub = ['target', 'vehicle:tick', 'query', 'walk:tick', 'snapshot', 'traffic']
+  assert.deepEqual(events, ['input','pose','input',...sub,...sub,'pose'])
+})
 
 test('reset discards the old visual pair even for a sub-millimetre landing correction', () => {
   const poses = new PoseInterpolator()
