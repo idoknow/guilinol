@@ -262,6 +262,9 @@ export function landmarkStream(
 ){
   const loaderReady=sharedKtx2Loader(renderer).then(basis=>new GLTFLoader().setKTX2Loader(createCachedKtx2Loader(basis)).setMeshoptDecoder(MeshoptDecoder))
   const query=new URLSearchParams(location.search),profileId=query.has('verify')&&query.get('collisionProfile')
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  let limitDistantLandmarks = false
   let requestedAt=0,fetchedAt=0,parsingAt=0
   const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), priorityQueue=new Set<Landmark>(), retry=new Map<Landmark,number>()
   const states=new WeakMap<THREE.Group,LandmarkState>()
@@ -408,6 +411,10 @@ export function landmarkStream(
   }
 
   function entryCutoffs(entry:Landmark,metrics:RenderRangeMetrics,guardDist:number){
+    if(limitDistantLandmarks){
+      const load=Math.max(guardDist,Math.min(metrics.landmarkLoadRadius,220))
+      return {load,fadeCutoff:Math.min(load,metrics.landmarkLod1),unload:load+80}
+    }
     const far=entry.farRadius??0
     const load=Math.max(guardDist,metrics.landmarkLoadRadius,far)
     const fadeCutoff=Math.max(guardDist,entry.lods.includes('lod2')?load:metrics.landmarkLod1)
@@ -641,6 +648,8 @@ export function landmarkStream(
   }
 
   const tick = (eye:THREE.Vector3, priority?:Landmark,aerial=false)=>{
+    // Stay in the reduced range for this session to avoid reloading just-evicted assets.
+    if(ios && renderer.info.memory.textures>220)limitDistantLandmarks=true
     lastEye.copy(eye)
     const metrics=options?.getMetrics?.()??fallbackMetrics
     const guardDist=metrics.spawnRingEdge+48
