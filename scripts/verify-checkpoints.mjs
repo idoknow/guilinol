@@ -218,36 +218,40 @@ try {
   online.on('pageerror', e => errors.push('online:' + String(e)))
   await online.goto(`${BASE}/?verify&play=solo&flow=0&mp=1`, {waitUntil: 'domcontentloaded'})
   await waitWalk(online)
-  await online.waitForTimeout(1500)
-  // 联机下 landSolo 不走存档点分支，刷新会落在别处；所以落地后 enter 一次，再写存档，不 reload。
-  await online.evaluate(async ({x, z}) => {
-    const walk = window.viewer.walk
-    walk.leave?.()
-    await new Promise(r => setTimeout(r, 80))
-    const ok = await walk.enter(x, z, 0, 'verify-goto')
-    if (!ok) throw new Error('enter 失败: ' + (walk.lastEnterFailure?.() ?? 'unknown'))
-    const save = JSON.parse(window.localStorage.getItem('glol.save.v1') ?? 'null')
-    save.checkpoints = {
-      records: [{id: 'xiaoyao', at: 1000}, {id: 'crossing', at: 2000}],
-      activeId: 'xiaoyao',
-      removed: {},
-    }
-    window.localStorage.setItem('glol.save.v1', JSON.stringify(save))
-    // 内存里的 save 快照也要跟上：面板读的是 getActiveSaveSnapshot()，不是 localStorage。
-    // 最省事的做法是让页面自己重新加载存档，直接用公开的 store 接口不方便，故返回标记由调用处 reload。
-  }, {x: TARGET.x, z: TARGET.z})
-  // 重新加载一次，让内存快照读到刚写进去的两条记录（联机下 landSolo 不走存档点分支，
-  // 会落在别处，所以 reload 后要再 enter 一次）。
-  await online.reload({waitUntil: 'domcontentloaded'})
-  await waitWalk(online)
-  await online.evaluate(async ({x, z}) => {
-    const walk = window.viewer.walk
-    walk.leave?.()
-    await new Promise(r => setTimeout(r, 80))
-    await walk.enter(x, z, 0, 'verify-goto')
-  }, {x: TARGET.x, z: TARGET.z})
-  await waitWalk(online)
-  await online.waitForTimeout(1200)
+  // 街区还没加载完时 enter 会报 collision-load-timeout；先等加载帘收起再进。
+  await online.waitForFunction(() => !document.querySelector('.ld-veil.busy'), null, {timeout: 180000}).catch(() => {})
+  await online.waitForTimeout(3000)
+  // 联机下 landSolo 不走存档点分支，刷新会落在别处；这里不直接改 localStorage，
+  // 而是像玩家一样「走」过两个点让它们各自被记录（enter 就是游戏自己的落地路径）。
+  // 顺序：逍遥楼 → 十字街（625 m 外）→ 回逍遥楼，最后站在逍遥楼、活跃点也是它。
+  const enterAt = async (x, z) => {
+    await online.evaluate(async ({x, z}) => {
+      const walk = window.viewer.walk
+      let last = ''
+      for (let i = 0; i < 5; i++) {
+        walk.leave?.()
+        await new Promise(r => setTimeout(r, 200))
+        if (await walk.enter(x, z, 0, 'verify-goto')) { last = ''; break }
+        last = walk.lastEnterFailure?.() ?? 'unknown'
+        await new Promise(r => setTimeout(r, 3000))
+      }
+      if (last) throw new Error('enter 失败: ' + last)
+    }, {x, z})
+    await waitWalk(online)
+    await online.waitForTimeout(2500)
+  }
+  await enterAt(TARGET.x, TARGET.z)
+  await enterAt(OTHER.x, OTHER.z)
+  await enterAt(TARGET.x, TARGET.z)
+  const recordedOnline = await online.evaluate(() => {
+    const cp = JSON.parse(window.localStorage.getItem('glol.save.v1') ?? 'null')?.checkpoints
+    return cp ? {ids: cp.records.map(r => r.id), active: cp.activeId} : null
+  })
+  check(
+    '联机档已记录远近两个点',
+    !!recordedOnline && recordedOnline.ids.includes('xiaoyao') && recordedOnline.ids.includes('crossing'),
+    JSON.stringify(recordedOnline),
+  )
   const onlinePos = await online.evaluate(() => {
     const p = window.viewer.walk.position
     return {x: Math.round(p.x), z: Math.round(p.z)}
