@@ -64,6 +64,8 @@ export interface HudView {
    * cam = 乘坐 / 停稳时的视角（出「视角匾」：环绕开关 + 回正），其余 null。
    */
   flow?: { readonly act: string | null; readonly cam: 'first' | 'orbit' | null } | null
+  /** V2 乘坐中操控：插件要轴时的动作词——按键提示「W A S D 行走」换成它，触屏摇杆照常显示（跑键藏起）；null = 照旧。 */
+  steer?: string | null
 }
 
 export interface TicketHandle {
@@ -281,8 +283,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     item.append(el('span', 'mld-keys__label', label))
     return item
   }
+  const walkKeys = keyItem('W A S D', '行走')
+  const walkLabel = walkKeys.lastElementChild as HTMLElement
   keys.append(
-    keyItem('W A S D', '行走'),
+    walkKeys,
     keyItem('Shift', '跑'),
     keyItem('拖拽', '转头'),
     keyItem('双击', '锁定视角'),
@@ -725,7 +729,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     setHud(view) {
       const st = view.stamps
       const fl = view.flow ?? null
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}`
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}`
       if (key === lastHud) return
       lastHud = key
       setText(zoneName, view.zone)
@@ -741,9 +745,13 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       setHidden(actBtn, !view.prompt || (fl !== null && view.act === null))
       if (view.prompt) setText(promptText, view.prompt)
       setText(actBtn, view.act ?? '乘车')
-      // 乘坐流程：角色按脚本走，摇杆 / 跑键藏起；乘坐 / 停稳才出视角匾
-      if (fl && park.dataset.flow !== '1') {
-        park.dataset.flow = '1'
+      // 乘坐流程：角色按脚本走，摇杆 / 跑键藏起；乘坐 / 停稳才出视角匾。插件要轴（steer）时摇杆留着给它（flow = steer），只藏跑键
+      const steer = fl ? view.steer ?? null : null
+      setText(walkLabel, steer ?? '行走')
+      setHidden(runBtn, steer !== null)
+      const mode = steer ? 'steer' : '1'
+      if (fl && park.dataset.flow !== mode) {
+        park.dataset.flow = mode
         resetStick()
         if (running) {
           running = false

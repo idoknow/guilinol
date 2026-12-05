@@ -17,7 +17,7 @@ import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pi
 import { rideHeightK } from '../../life/rides.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect, type P3, type Prof, type Track } from './track.ts'
-import { berthAngle, LASER_CAPACITY, LASER_RADIUS, LASER_RUN } from '../../rides/pacific.laser/seat.ts'
+import { berthAngle, LASER_CAPACITY, LASER_FLEET, LASER_RADIUS, LASER_RUN, laserHelm } from '../../rides/pacific.laser/seat.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const TAU = Math.PI * 2
@@ -293,7 +293,7 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
     for (let i = 0; i < 3; i++) dk.cyl(0x1a1a1a, 0.9, 0.9, 0.4, 10, 3.0 + (i % 2) * 0.3, 0.05, -1.8 + i * 1.8)
   }
   b.clear.push({ x: dx, z: s.z, r: 4 })
-  return { x: s.x, z: s.z, boats: desk ? 12 : 10, departedAt: -Infinity }
+  return { x: s.x, z: s.z, boats: LASER_FLEET[desk ? 'desktop' : 'mobile'], departedAt: -Infinity }
 }
 
 /** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌 + 驾驶员。 */
@@ -320,6 +320,8 @@ export const LASER_SEAT_EYE = { eye: [0, 0.55 + 0.75, -0.3] as const, look: [0, 
 /** 碰碰船游弋：绕靶岛的外圈八艘从西岸泊位同速绕岛一圈，内圈背景船持续游弋。 */
 export function laserPose(L: Laser, t: number, i: number, out: THREE.Matrix4, tmp = new THREE.Matrix4()): THREE.Matrix4 {
   const passenger = i < LASER_CAPACITY
+  // V2 对战：玩家本班乘坐段由 rides/pacific.laser 插件开船（laserHelm），其余时候照旧绕岛
+  if (laserHelm.pose?.(i, out)) return out
   const u = Math.min(1, Math.max(0, (t - L.departedAt) / LASER_RUN))
   const lap = u * u * (3 - 2 * u)
   const underway = passenger ? Math.sin(Math.PI * u) : 1

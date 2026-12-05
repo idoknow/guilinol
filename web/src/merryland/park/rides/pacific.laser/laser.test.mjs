@@ -65,7 +65,7 @@ for (const tier of ['desktop', 'mobile']) {
     const inst = mod.mount({ tier, player, blocked: () => blocked, toon: { slot: () => new THREE.MeshBasicMaterial() } })
     const group = inst.group
     const { easterEgg: egg, exitHook } = group.userData
-    assert.equal(group.children.length, 1)
+    assert.equal(group.children.length, 2)
     assert.equal(exitHook.kind, 'photo')
     assert.equal(group.visible, false)
     Object.assign(player, { x: egg.x, z: egg.z })
