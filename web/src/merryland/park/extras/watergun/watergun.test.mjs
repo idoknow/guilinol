@@ -7,7 +7,9 @@ import { getPathQuery } from '../../core/paths.ts'
 import { legacyQueueId } from '../../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes } from '../../dress/queue-maze.ts'
 import { EXIT_HALF_M, planEnclosures, withEnclosureExits } from '../../dress/enclosure.ts'
-import { gameClaims } from '../../play/games/sites.ts'
+import { RAT_SITE, gameClaims } from '../../play/games/sites.ts'
+import { reliefHeight, reliefMark } from '../../relief.ts'
+import { groundHeight } from '../../terrain.ts'
 import { WG, WG_ROOM, createWaterFight, postOfSeat, ticketsFor } from './rules.ts'
 import {
   IN_OUT,
@@ -204,15 +206,20 @@ test('落点：场地 + 1 m 外沿 + 进出口门外都在梦幻世界可走地�
   for (let u = -S.L - 1; u <= S.L + 1 + 1e-6; u += 0.5) for (let v = -S.H - 1; v <= S.H + 1 + 1e-6; v += 0.5) pts.push(toWorld(S, u, v))
   for (const p of [IN_OUT, OUT_OUT]) pts.push(toWorld(S, p[0], p[1] + 0.5))
   const claims = gameClaims()
+  // 实际地面（自然起伏 + 施工高度）：场子 + 外沿 + 门外起伏 ≤ 0.3 m（只比 reliefHeight 会放过林丘坡上的落点）
+  const hs = pts.map(([x, z]) => groundHeight(x, z))
+  assert.ok(Math.max(...hs) - Math.min(...hs) <= 0.3, `场地地面起伏 ${(Math.max(...hs) - Math.min(...hs)).toFixed(2)} m`)
   for (const [x, z] of pts) {
     const at = `${x.toFixed(1)},${z.toFixed(1)}`
     assert.equal(zoneAt(x, z), 'dream', `${at} 出了梦幻世界`)
     assert.ok(!isWater(x, z) && walkable(x, z, 0.3), `${at} 落水 / 压实体`)
+    assert.equal(reliefMark(x, z), 0, `${at} 压挡墙 / 坡道 / 台阶`)
+    assert.ok(Math.abs(reliefHeight(x, z) - reliefHeight(S.at[0], S.at[1])) < 0.05, `${at} 和场心不在同一高度`)
     assert.ok(ed(x, z) >= 0.5, `${at} 压园路`)
     for (const p of parts) assert.ok(polyGap(x, z, p.pts) - p.pad >= 3, `${at} 贴着 ${p.id} 围合 / 排队 / 出口通道`)
     for (const c of claims) assert.ok(boxGap(x, z, c) >= 1.5, `${at} 压 ${c.label}`)
     for (const [k, s] of Object.entries(MLD_SITES)) if (!/Plaza$/.test(k) && (s.r || s.hw)) assert.ok(boxGap(x, z, s) >= 3, `${at} 贴着 ${k}`)
   }
   // 离打竹鼠摊、欢乐剧场台前广场够远
-  for (const p of [[189.4, -46.3], [132.4, -86.35]]) assert.ok(Math.hypot(S.at[0] - p[0], S.at[1] - p[1]) >= 20)
+  for (const p of [RAT_SITE.c, [132.4, -86.35]]) assert.ok(Math.hypot(S.at[0] - p[0], S.at[1] - p[1]) >= 20)
 })

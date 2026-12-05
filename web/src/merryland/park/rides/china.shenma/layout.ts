@@ -43,12 +43,15 @@ export function inHall(x: number, z: number): boolean {
   return Math.abs(lx) < HALL.W1 / 2 - 0.2 && lz > HALL.zB + 0.2 && lz < HALL.zF - 0.2
 }
 
-/** 排队迷宫框（planQueueMazes('china.shenma').frame 抄值）与牌坊。 */
+/**
+ * 排队迷宫框（planQueueMazes('china.shenma').frame 抄值）与牌坊。
+ * V2-E 起城台西沿挡墙进碰撞，进深 9.6 → 5.55：原框后角压在城台陡肩上（地面高 1.2 m）。
+ */
 export const MAZE = {
   o: [122.7715449, 197.05694657] as XZ,
   u: [0.38268343, 0.92387953] as XZ,
   v: [-0.92387953, 0.38268343] as XZ,
-  depth: 9.60000038,
+  depth: 5.55000019,
   width: 18.48,
 } as const
 export const ARCH: XZ = [102.30887976, 206.39877376]

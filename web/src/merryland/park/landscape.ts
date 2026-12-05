@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SITES, type MldSite } from '../contract.ts'
-import { deckAt, insideObstacle, zoneAt } from '../collision.ts'
+import { RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
 import { P, PLAN } from './plan.ts'
@@ -226,8 +226,8 @@ function buildFineTerrain(ground: Stream, walls: Stream): void {
     }
   }
 
-  // 岸线格：逐三角按 sdf 裁出陆地片，交线拉驳岸立面。
-  const UP: RGB = [0, 1, 0]
+  // 岸线格：逐三角按 sdf 裁出陆地片，交线拉驳岸立面（先收齐，低岸段并段后再出，见 buildShoreWalls）。
+  const shore: ShoreCut[] = []
   for (let j = 0; j < cnz; j++) {
     for (let i = 0; i < cnx; i++) {
       if (full[j * cnx + i]) continue
@@ -262,15 +262,154 @@ function buildFineTerrain(ground: Stream, walls: Stream): void {
             wx += v.x / wet.length
             wz += v.z / wet.length
           }
-          shoreWall(walls, cut[0], cut[1], wx, wz, UP)
+          shore.push({ p: cut[0], q: cut[1], wx, wz })
         }
       }
     }
   }
+  buildShoreWalls(walls, shore)
+}
+
+/** 岸线格切出的一段驳岸：p → q 为陆地片交线，(wx, wz) 为水侧参考点（定立面朝向）。 */
+interface ShoreCut {
+  p: TV
+  q: TV
+  wx: number
+  wz: number
+}
+
+/** 低岸并段容差（V2-E 预算）：中间折点偏离并段直线的水平 / 竖直上限（米）——压顶条石外挑 6 cm、高出岸线 3.5 cm，盖得住。 */
+const SHORE_MERGE_XZ = 0.03
+const SHORE_MERGE_Y = 0.02
+/** 并段最长（米）：阴影 / 视锥按整张网格算，长段只影响条石纹接缝位置。 */
+const SHORE_MERGE_MAX = 24
+/** 低岸压顶条石向陆侧宽（米）。 */
+const COPING_W = 0.55
+
+/** 低岸（顶 < 2.2 m、不在峡谷）：青灰条石 + 压顶；其余为崖壁立面。 */
+function isLowShore(p: TV, q: TV): boolean {
+  return Math.max(p.y, q.y) < 2.2 && !inCanyon((p.x + q.x) / 2, (p.z + q.z) / 2)
+}
+
+function shoreNormal(p: TV, q: TV, wx: number, wz: number): [number, number] {
+  const len = Math.hypot(q.x - p.x, q.z - p.z)
+  let nx = -(q.z - p.z) / len
+  let nz = (q.x - p.x) / len
+  if (nx * (wx - (p.x + q.x) / 2) + nz * (wz - (p.z + q.z) / 2) < 0) {
+    nx = -nx
+    nz = -nz
+  }
+  return [nx, nz]
+}
+
+/**
+ * 驳岸立面出网格。4 m 网格逐三角切出的岸线段平均才 1.9 m；低岸段（6△ / 段，占九成）按交点首尾串成链，
+ * 链上贪心并成直段：中间折点离直线 ≤ SHORE_MERGE_XZ、高差 ≤ SHORE_MERGE_Y，压顶内沿地面也贴着直线（同容差）才并。
+ * 地面网格岸线不动，只是立面 + 压顶换成更长的直段：1365 段 → ≈ 620 段，驳岸网格 8.5k△ → 4.1k△（主画面 / 倒影 / 阴影三处）。
+ * 崖壁段（峡谷 / 灰岩，2△ / 段、按层理换色）原样逐段出。
+ */
+function buildShoreWalls(walls: Stream, cuts: readonly ShoreCut[]): void {
+  const UP: RGB = [0, 1, 0]
+  const low: ShoreCut[] = []
+  for (const s of cuts) {
+    if (Math.hypot(s.q.x - s.p.x, s.q.z - s.p.z) < 0.05) continue
+    if (isLowShore(s.p, s.q)) low.push(s)
+    else shoreWall(walls, s.p, s.q, s.wx, s.wz, UP)
+  }
+  // 交点按毫米取键串链（相邻三角共边上的交点同值）
+  const key = (v: TV) => `${Math.round(v.x * 1000)},${Math.round(v.z * 1000)}`
+  const ends = new Map<string, number[]>()
+  low.forEach((s, i) => {
+    for (const k of [key(s.p), key(s.q)]) {
+      const l = ends.get(k)
+      if (l) l.push(i)
+      else ends.set(k, [i])
+    }
+  })
+  const used = new Uint8Array(low.length)
+  for (let i = 0; i < low.length; i++) {
+    if (used[i]) continue
+    used[i] = 1
+    const pts: TV[] = [low[i].p, low[i].q]
+    const wet: XZ[] = [[low[i].wx, low[i].wz]]
+    for (const fwd of [true, false]) {
+      for (;;) {
+        const tip = fwd ? pts[pts.length - 1] : pts[0]
+        const n = ends.get(key(tip))?.find(m => !used[m])
+        if (n === undefined) break
+        used[n] = 1
+        const s = low[n]
+        const o = key(s.p) === key(tip) ? s.q : s.p
+        if (fwd) {
+          pts.push(o)
+          wet.push([s.wx, s.wz])
+        } else {
+          pts.unshift(o)
+          wet.unshift([s.wx, s.wz])
+        }
+      }
+    }
+    for (let a = 0; a < pts.length - 1; ) {
+      let b = a + 1
+      while (b + 1 < pts.length && shoreRun(pts, wet, a, b + 1)) b++
+      const p = pts[a]
+      const q = pts[b]
+      let sx = 0
+      let sz = 0
+      for (let k = a; k < b; k++) {
+        const [nx, nz] = shoreNormal(pts[k], pts[k + 1], wet[k][0], wet[k][1])
+        sx += nx
+        sz += nz
+      }
+      shoreWall(walls, p, q, (p.x + q.x) / 2 + sx, (p.z + q.z) / 2 + sz, UP, true)
+      a = b
+    }
+  }
+}
+
+/** 链上 pts[a] → pts[b] 能否并成一段低岸直段（见 buildShoreWalls）。 */
+function shoreRun(pts: readonly TV[], wet: readonly XZ[], a: number, b: number): boolean {
+  const p = pts[a]
+  const q = pts[b]
+  const ex = q.x - p.x
+  const ez = q.z - p.z
+  const L = Math.hypot(ex, ez)
+  if (L > SHORE_MERGE_MAX || L < 0.05) return false
+  for (let k = a + 1; k < b; k++) {
+    const v = pts[k]
+    const t = ((v.x - p.x) * ex + (v.z - p.z) * ez) / (L * L)
+    if (t <= 0 || t >= 1) return false
+    if (Math.hypot(p.x + ex * t - v.x, p.z + ez * t - v.z) > SHORE_MERGE_XZ) return false
+    if (Math.abs(p.y + (q.y - p.y) * t - v.y) > SHORE_MERGE_Y) return false
+  }
+  let sx = 0
+  let sz = 0
+  for (let k = a; k < b; k++) {
+    const [nx, nz] = shoreNormal(pts[k], pts[k + 1], wet[k][0], wet[k][1])
+    sx += nx
+    sz += nz
+  }
+  let nx = -ez / L
+  let nz = ex / L
+  if (nx * sx + nz * sz < 0) {
+    nx = -nx
+    nz = -nz
+  }
+  const ia = Math.max(p.y, groundHeight(p.x - nx * COPING_W, p.z - nz * COPING_W))
+  const ib = Math.max(q.y, groundHeight(q.x - nx * COPING_W, q.z - nz * COPING_W))
+  const n = Math.ceil(L)
+  for (let k = 1; k < n; k++) {
+    const t = k / n
+    const x = p.x + ex * t - nx * COPING_W
+    const z = p.z + ez * t - nz * COPING_W
+    const g = Math.max(p.y + (q.y - p.y) * t, groundHeight(x, z))
+    if (Math.abs(g - (ia + (ib - ia) * t)) > SHORE_MERGE_Y) return false
+  }
+  return true
 }
 
 /** 驳岸 / 崖壁立面（+ 低岸压顶条石）。 */
-function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB): void {
+function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB, low = isLowShore(p, q)): void {
   const ex = q.x - p.x
   const ez = q.z - p.z
   const len = Math.hypot(ex, ez)
@@ -286,7 +425,6 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB)
   const want: RGB = [nx, 0, nz]
   const top = Math.max(p.y, q.y)
   const canyon = inCanyon(mx, mz)
-  const low = top < 2.2 && !canyon
   const colTop = low ? C.stone : canyon ? (Math.floor(top / 1.7) % 2 ? C.rockRed : C.rockRed2) : C.lime
   const colBot = low ? C.stoneWet : canyon ? C.redWet : C.limeWet
   const pt = [p.x, p.y, p.z]
@@ -296,7 +434,7 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB)
   walls.flatTri(pt, pb, qt, want, colTop, colBot, colTop)
   walls.flatTri(qt, pb, qb, want, colTop, colBot, colBot)
   if (low) {
-    const w = 0.55
+    const w = COPING_W
     const pi = [p.x - nx * w, Math.max(p.y, groundHeight(p.x - nx * w, p.z - nz * w)) + 0.035, p.z - nz * w]
     const qi = [q.x - nx * w, Math.max(q.y, groundHeight(q.x - nx * w, q.z - nz * w)) + 0.035, q.z - nz * w]
     const po = [p.x + nx * 0.06, p.y + 0.035, p.z + nz * 0.06]
@@ -309,6 +447,80 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB)
     walls.flatTri(po, pd, qo, want, C.coping, C.stone, C.coping)
     walls.flatTri(qo, pd, qd, want, C.coping, C.stone, C.stone)
   }
+}
+
+// ── V2-E 台地压顶矮墙（挡土墙顶护栏） ─────────────────────────────────────
+
+const PARAPET_H = 0.62
+const PARAPET_T = 0.36
+/** 矮墙中线离台地边线：内侧面恰在碰撞盒内沿 RELIEF_WALL_INNER。 */
+const PARAPET_IN = RELIEF_WALL_INNER - PARAPET_T / 2
+
+/** 压顶矮墙并段：同一条边上相邻段顶高偏离直线不超过该值就并成一段（米）。 */
+const PARAPET_MERGE_TOL = 0.05
+
+/**
+ * 台地挡土墙顶一圈压顶矮墙（collision.reliefWalls：碰撞盒同一张表，已去掉坡道口 / 台阶口 / 桥头 / 临水 / 骑城墙 / 落差 < 0.8 m 段）：
+ * 外立面下探 0.5 m 压住挡土墙坡面接缝，3 面 6 三角，进驳岸网格（同材质条石纹，0 新增 DC）。
+ * 碰撞仍按 2 m 一段；渲染把同一条边上首尾相接、顶高近乎共线（偏差 ≤ PARAPET_MERGE_TOL）的段并成一段——条石纹按世界坐标，
+ * 看不出差别；393 段 2.4k△ → 101 段 0.6k△，主画面 / 倒影 / 阴影三处都省（内侧面下沿多压 5 cm 盖住并段容差）。
+ */
+function buildParapets(walls: Stream): number {
+  const face = rgb(0xb3a994)
+  const faceLo = rgb(0x8f8574)
+  const cap = C.coping
+  const up: RGB = [0, 1, 0]
+  const o = PARAPET_IN
+  const t = PARAPET_T
+  const topAt = (p: XZ, nx: number, nz: number) => groundHeight(p[0] - nx * o, p[1] - nz * o)
+  let n = 0
+  const emit = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number) => {
+    const [ax, az] = a
+    const [bx, bz] = b
+    const oA = [ax - nx * (o - t / 2), ya + PARAPET_H, az - nz * (o - t / 2)]
+    const oB = [bx - nx * (o - t / 2), yb + PARAPET_H, bz - nz * (o - t / 2)]
+    const iA = [ax - nx * (o + t / 2), ya + PARAPET_H, az - nz * (o + t / 2)]
+    const iB = [bx - nx * (o + t / 2), yb + PARAPET_H, bz - nz * (o + t / 2)]
+    const oA0 = [oA[0], ya - 0.5, oA[2]]
+    const oB0 = [oB[0], yb - 0.5, oB[2]]
+    const iA0 = [iA[0], ya - 0.1, iA[2]]
+    const iB0 = [iB[0], yb - 0.1, iB[2]]
+    const out: RGB = [nx, 0, nz]
+    const inn: RGB = [-nx, 0, -nz]
+    walls.flatTri(oA, oA0, oB, out, face, faceLo, face)
+    walls.flatTri(oB, oA0, oB0, out, face, faceLo, faceLo)
+    walls.flatTri(iA, iB, iA0, inn, face, face, faceLo)
+    walls.flatTri(iB, iB0, iA0, inn, face, faceLo, faceLo)
+    walls.flatTri(oA, oB, iA, up, cap, cap, cap)
+    walls.flatTri(oB, iB, iA, up, cap, cap, cap)
+    n += 6
+  }
+  // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y
+  type Run = { w: ReliefWall; a: XZ; b: XZ; s: number[]; y: number[] }
+  let run: Run | null = null
+  const flush = () => {
+    if (run) emit(run.a, run.b, run.y[0], run.y[run.y.length - 1], run.w.nx, run.w.nz)
+    run = null
+  }
+  for (const w of reliefWalls()) {
+    const yb = topAt(w.b, w.nx, w.nz)
+    if (run && run.w.pad === w.pad && run.b[0] === w.a[0] && run.b[1] === w.a[1] && Math.abs(run.w.nx - w.nx) < 1e-6 && Math.abs(run.w.nz - w.nz) < 1e-6) {
+      const r: Run = run
+      const sb = r.s[r.s.length - 1] + Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+      const y0 = r.y[0]
+      const k = (yb - y0) / sb
+      if (r.y.every((y, i) => Math.abs(y0 + k * r.s[i] - y) <= PARAPET_MERGE_TOL)) {
+        r.b = w.b
+        r.s.push(sb)
+        r.y.push(yb)
+        continue
+      }
+    }
+    flush()
+    run = { w, a: w.a, b: w.b, s: [0, Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])], y: [topAt(w.a, w.nx, w.nz), yb] }
+  }
+  flush()
+  return n
 }
 
 // ── 粗网格外圈 + 远景地盘 ─────────────────────────────────────────────────
@@ -862,6 +1074,7 @@ export function buildLandscape(b: ParkBuild): Landscape {
   const groundS = new Stream()
   const wallS = new Stream()
   buildFineTerrain(groundS, wallS)
+  buildParapets(wallS)
   const center = buildCoarseRing(groundS)
 
   // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。

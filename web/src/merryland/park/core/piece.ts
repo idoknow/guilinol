@@ -448,6 +448,11 @@ export function buildFarBatch(groups: readonly PartGroup[], toon: ToonSet): FarB
 export interface BridgeMeshes {
   /** 按 cellM 网格分块：主画面 + 阴影 pass（CASTER_LAYER），阴影相机逐块视锥剔除。 */
   readonly cells: THREE.Mesh[]
+  /**
+   * 远看版（V2-E 预算）：只留中圈件（LOD_RULES.midSize / midSpan：桥面、拱、栏杆横档、高柱），去掉矮望柱、小饰件。
+   * 键 = cells 里的块；块离相机远过近圈时 park.ts 换上它（同一网格换几何，0 新增 DC）。没有可去的件就不给。
+   */
+  readonly lod: ReadonlyMap<THREE.Mesh, { readonly full: THREE.BufferGeometry; readonly far: THREE.BufferGeometry }>
   /** 大件镜面代理（只在 REFLECT_LAYER）。 */
   readonly mirror: THREE.Mesh | null
 }
@@ -467,6 +472,7 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
     l.push(rp)
   }
   const cells: THREE.Mesh[] = []
+  const lod = new Map<THREE.Mesh, { full: THREE.BufferGeometry; far: THREE.BufferGeometry }>()
   for (const [key, l] of cellsByKey) {
     const geo = runSync(flattenParts(l))
     if (!geo) continue
@@ -476,6 +482,15 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
     m.receiveShadow = true
     m.layers.enable(CASTER_LAYER)
     cells.push(m)
+    const keep = l.filter(isMid)
+    const far = keep.length && keep.length < l.length ? runSync(flattenParts(keep)) : null
+    if (far) {
+      far.name = `mld-bridges-lod:${key}`
+      // 换几何不重算包围球：远看版沿用整块的，视锥 / 阴影逐块剔除口径不变
+      if (!geo.boundingSphere) geo.computeBoundingSphere()
+      far.boundingSphere = geo.boundingSphere!.clone()
+      lod.set(m, { full: geo, far })
+    }
   }
   const big = pick(routed, p => p.size >= 2 || p.span >= 6, mirrorCapTris).list
   const mg = big.length ? runSync(flattenParts(big)) : null
@@ -485,5 +500,5 @@ export function buildBridgeMeshes(parts: readonly BucketPart[], toon: ToonSet, c
     mirror.name = 'mld-bridges-mirror'
     mirror.layers.set(REFLECT_LAYER)
   }
-  return { cells, mirror }
+  return { cells, lod, mirror }
 }

@@ -5,7 +5,8 @@ import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 
 const BOOK = { x: 240.79, z: -39.70 }
-const PHOTO = { x: 228.87, z: -59.15 }
+// 城堡台阶挪正对正门（relief dream-castle x 228.5）后，排队引道栏从台阶顶斜上，原位 (228.87, −59.15) 离栏 0.54 m；西挪 0.57 m
+const PHOTO = { x: 228.3, z: -59.2 }
 const cream = 0xffedcb
 const roof = 0x538fbc
 const gold = 0xe2ad45

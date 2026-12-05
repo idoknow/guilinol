@@ -11,6 +11,7 @@
 import { MLD_SITES } from '../contract.ts'
 import { P, PLAN, PLAN_BRIDGES, PLAN_ENABLED, PLAN_TERRAIN } from './plan.ts'
 import { distToPolyline, distToRing, distToSegment, insideRing, type Ring, type XZ } from './survey.ts'
+import { reliefHeight } from './relief.ts'
 
 export const WATER_Y = -0.75
 export const BED_Y = -3.0
@@ -343,11 +344,12 @@ function outerCenter(): XZ {
 }
 
 /**
- * 陆地高程（对水面点给「若是陆地」的延拓值，切岸时陆地片顶点插值用）。
+ * 陆地高程（对水面点给「若是陆地」的延拓值，切岸时陆地片顶点插值用）；含 V2-E 施工高差 reliefHeight。
  * surface = 'outer' 时叠加园外缓丘。
  */
 export function landHeight(x: number, z: number, surface: Surface = 'park'): number {
-  let h = hillHeight(x, z) + canyonRock(x, z) + mantuoluoSlope(x, z)
+  // V2-E：施工台地 / 坡道 / 台阶 / 火山台层（relief.ts）叠在自然起伏上
+  let h = hillHeight(x, z) + canyonRock(x, z) + mantuoluoSlope(x, z) + reliefHeight(x, z)
   const w = woodsAt(x, z)
   if (w > 0) {
     const amp = w === 1 ? 1.2 : 1.7
