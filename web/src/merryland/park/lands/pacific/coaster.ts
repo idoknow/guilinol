@@ -13,7 +13,7 @@ import { MLD_SITES } from '../../../contract.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { fringe, swallowtail, tapaBand } from '../../kits/polynesian.ts'
 import { bm, glow, hip, isWater, place, rockGeo, shade, type Kit, type ParkBuild } from '../../kits/legacy.ts'
-import { BAR_Y, CONCRETE, STEEL, barSeat, booth, fenceLine, litSign, rider, stairs } from '../../kits/ride-parts-pirate-pacific.ts'
+import { BAR_Y, CONCRETE, STEEL, barSeat, booth, fenceLine, litSign, stairs } from '../../kits/ride-parts-pirate-pacific.ts'
 import { COASTER_BRAKE_AT, COASTER_CREST_AT, COASTER_CYCLE, COASTER_DWELL, rideStatic } from '../../life/rides.ts'
 import { BED_Y, groundHeight } from '../../terrain.ts'
 import { pathClearance } from '../placing.ts'
@@ -358,7 +358,7 @@ function drawLoco(k: Kit, desk: boolean): void {
   if (desk) barSeat(k, 0, y + 0.55, -0.7, 0, BODY, BAR_Y, false, 0.9)
 }
 
-function drawCar(k: Kit, i: number, desk: boolean, camSeat: boolean): void {
+function drawCar(k: Kit, desk: boolean): void {
   const y = RIDE_LIFT
   // 黑车斗 + 红裙边 + 高靠背；两座并排，乘客面朝 +z
   k.box(BODY, 1.45, 0.5, CAR_L - 0.25, 0, y + 0.3, 0)
@@ -367,8 +367,6 @@ function drawCar(k: Kit, i: number, desk: boolean, camSeat: boolean): void {
   for (const e of [-1, 1]) {
     const x = e * 0.34
     if (desk) barSeat(k, x, y + 0.42, -0.1, 0, 0x2a2a2e, BAR_Y, false, 0.58)
-    if (camSeat && e < 0) continue
-    if (desk ? (i + (e > 0 ? 1 : 0)) % 2 === 0 : e > 0 && i % 2 === 0) rider(k, x, y + 0.5, -0.1, 0, i * 2 + (e > 0 ? 1 : 0), true)
   }
 }
 
@@ -386,7 +384,7 @@ export function coasterRide(b: ParkBuild, desk: boolean): CoasterRide {
     head: t => headAt(tr, T, t),
     draw(i, k) {
       if (i === 0) drawLoco(k, desk)
-      else drawCar(k, i - 1, desk, i === 1)
+      else drawCar(k, desk)
     },
     pose(t, i, out) {
       const s = headAt(tr, T, t) + (offs[i] ?? 0)

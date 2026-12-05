@@ -1,0 +1,141 @@
+/**
+ * IDOK-644 V2-A 真人乘客（L0 · 纯逻辑 · 零 DOM；只用 THREE.Vector3 类型）。
+ *
+ * 坐上车 / 座位的流程游客不再隐去：人群渲染每帧按「这位游客的项目 + 本批座位号 + 乘坐秒数」读片区登记的座位
+ * （与玩家第一视角同一个 SeatFn，同一时钟），把同一套桂林 OL 烘焙游客摆成坐姿贴到座位上；空座就空着，不补假人。
+ *
+ * - 只在 ride 阶段画（上座过渡 / 停稳待下 / 离座时不读座位：那几段座位回调按座位号记走位，和下一批同号的人会串）。
+ * - 只认登记过的真实座位（cfg.seat / registerSeat）；没登记的项目返回 false → 不画，免得一批人叠在骨骼最远点上。
+ * - 同座只画一人（座少于 capacity 时 slot 回绕到同座）；贴着镜头的座（玩家第一视角那座）不画。
+ * - 身体朝向：座位视线 fwd 的偏航 + 俯仰（视线自带的 ±0.15 rad 低头量不算进身体）；fwd 为零时沿用上一帧偏航。
+ * - 坐姿：腿在顶点着色器里折（mesh.ts crowdMaterial，aGait.y < 0 = 坐）；这里只算实例矩阵。
+ */
+import type * as THREE from 'three'
+import type { SeatCtx, SeatFn } from './seats.ts'
+
+/** 成人髋关节高（= mesh.ts GUEST.hipY；不 import mesh.ts，保持本文件零 DOM 依赖可单测）。 */
+export const SEAT_HIP_Y = 0.86
+/** 座位眼位到座面（seats.ts 约定：眼 = 座面 + 约 0.75 m）。 */
+export const SEAT_EYE_M = 0.75
+/** 臀底到髋关节（成人；按身高系数缩）。 */
+export const SEAT_BUTT_M = 0.1
+/** 髋在眼位后多少（成人）：头略前倾。 */
+export const SEAT_BACK_M = 0.06
+/** 视线自带的低头 / 抬头量，不算进身体俯仰。 */
+export const SEAT_LOOK_DEAD = 0.15
+
+/** 同座判定半径：并排两座眼位最近 ≈ 0.6 m（过山车 / 飞椅 / 轰天雷），0.3 m 内算同一座。 */
+export const SEAT_SAME_M = 0.3
+/** 离镜头多近的座不画（第一视角眼位 = 座位眼位 + 抬高 ≤ 0.2 m）。 */
+export const SEAT_CAM_M = 0.45
+
+/** buf[0..3n) 里有没有离 (x, y, z) 不到 r 的点。 */
+export function nearAny(buf: ArrayLike<number>, n: number, x: number, y: number, z: number, r: number): boolean {
+  const r2 = r * r
+  for (let k = 0; k < n; k++) {
+    const dx = buf[k * 3] - x
+    const dy = buf[k * 3 + 1] - y
+    const dz = buf[k * 3 + 2] - z
+    if (dx * dx + dy * dy + dz * dz < r2) return true
+  }
+  return false
+}
+
+/** 画坐姿的乘坐阶段。 */
+export const seatedStage = (stage: string | null | undefined): boolean => stage === 'ride'
+
+/** 游客此刻的座位读数（sim.flowSeat）。 */
+export interface FlowSeatInfo {
+  readonly id: string
+  readonly stage: string
+  readonly rideT: number
+  readonly slot: number
+}
+
+/** 项目 id → 座位回调（cfg.seat 优先，其次片区登记）。 */
+export type RiderSeatFn = (id: string, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: SeatCtx) => boolean
+
+export function riderSeats(cfgSeats: ReadonlyMap<string, SeatFn | undefined>, seats: ReadonlyMap<string, SeatFn> | undefined): RiderSeatFn {
+  return (id, t, eye, fwd, ctx) => {
+    const fn = cfgSeats.get(id) ?? seats?.get(id)
+    if (!fn) return false
+    fwd.set(0, 0, 0)
+    return fn(t, eye, fwd, ctx)
+  }
+}
+
+/**
+ * 读一位游客的座位：不在 ride 阶段 / 项目没登记座位 → false（不画）。
+ * 写 eye（园区局部系，同 SeatFn）与 fwd。
+ */
+export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: { stage: SeatCtx['stage']; rideT: number; slot: number }): boolean {
+  if (!info || !resolve || !seatedStage(info.stage)) return false
+  ctx.stage = 'ride'
+  ctx.rideT = info.rideT
+  ctx.slot = info.slot
+  return resolve(info.id, t, eye, fwd, ctx)
+}
+
+/**
+ * 坐姿实例矩阵（列主序写 out[o..o+15]）：T · Ry(yaw) · Rx(−pitch) · S(k)。
+ * s = 身高系数（1 = GUEST 成人基准），k = 几何缩放（烘焙模板已含主城身高时 ≠ s）。
+ * 返回本帧用的偏航（fwd 为零时 = prevYaw）。
+ */
+export function seatedMatrix(out: Float32Array | number[], o: number, eye: { x: number; y: number; z: number }, fwd: { x: number; y: number; z: number }, s: number, k: number, prevYaw: number): number {
+  const fh = Math.hypot(fwd.x, fwd.z)
+  let yaw = prevYaw
+  let p = 0
+  if (fh > 1e-4) {
+    yaw = Math.atan2(fwd.x, fwd.z)
+    p = Math.atan2(fwd.y, fh)
+  } else if (Math.abs(fwd.y) > 1e-4) {
+    p = fwd.y > 0 ? Math.PI / 2 : -Math.PI / 2
+  }
+  const pb = Math.sign(p) * Math.max(0, Math.abs(p) - SEAT_LOOK_DEAD)
+  const cy = Math.cos(yaw)
+  const sy = Math.sin(yaw)
+  const cp = Math.cos(pb)
+  const sp = Math.sin(pb)
+  // 列：x = (cy, 0, −sy)，y（身体上）= (−sy·sp, cp, −cy·sp)，z（身体前）= (sy·cp, sp, cy·cp)
+  const ux = -sy * sp
+  const uy = cp
+  const uz = -cy * sp
+  const fx = sy * cp
+  const fy = sp
+  const fz = cy * cp
+  const up = -SEAT_EYE_M + SEAT_BUTT_M * s - SEAT_HIP_Y * s
+  const back = -SEAT_BACK_M * s
+  out[o] = cy * k
+  out[o + 1] = 0
+  out[o + 2] = -sy * k
+  out[o + 3] = 0
+  out[o + 4] = ux * k
+  out[o + 5] = uy * k
+  out[o + 6] = uz * k
+  out[o + 7] = 0
+  out[o + 8] = fx * k
+  out[o + 9] = fy * k
+  out[o + 10] = fz * k
+  out[o + 11] = 0
+  out[o + 12] = eye.x + ux * up + fx * back
+  out[o + 13] = eye.y + uy * up + fy * back
+  out[o + 14] = eye.z + uz * up + fz * back
+  out[o + 15] = 1
+  return yaw
+}
+
+/** 中圈色块（无腿）坐着：在坐姿矩阵基础上把身体纵向压到 SEAT_MID_KY，脚底抬到座面。 */
+export const SEAT_MID_KY = 0.62
+export function seatedMidMatrix(out: Float32Array | number[], o: number, eye: { x: number; y: number; z: number }, fwd: { x: number; y: number; z: number }, s: number, prevYaw: number): number {
+  const yaw = seatedMatrix(out, o, eye, fwd, s, s, prevYaw)
+  // 原点（脚底）抬到臀底：沿身体上方向 + 髋高 − 臀底
+  const lift = (SEAT_HIP_Y - SEAT_BUTT_M) * s
+  const ux = out[o + 4] / s
+  const uy = out[o + 5] / s
+  const uz = out[o + 6] / s
+  out[o + 12] += ux * lift
+  out[o + 13] += uy * lift
+  out[o + 14] += uz * lift
+  for (const c of [4, 5, 6]) out[o + c] *= SEAT_MID_KY
+  return yaw
+}

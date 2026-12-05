@@ -1,8 +1,8 @@
 /**
  * 惊声尖叫分座座位（V1 乘坐流程 `ctx.slot` → 圆盘上的具体座）：片区 lands/dream/rides.ts 用它替换原 0 号单座 boneSeat。
  *
- * - 座环：圆盘 24 座朝外（rides.ts screamSwing 的 NS，改那边要同步这里），座心半径 DR − 0.35；桌面档 i % 3 === 2 坐假人，其余 16 座空着。
- *   座表：先空座、后假人座，各自按「停稳时离上座台阶最近」排序——同批的人从台阶口往两边坐开，人多了才绕到背面。
+ * - 座环：圆盘 24 座朝外（rides.ts screamSwing 的 NS，改那边要同步这里），座心半径 DR − 0.35；24 座 = capacity（V2-A 起不摆假人，座上是坐进来的人流游客）。
+ *   座表：按「停稳时离上座台阶最近」排序——同批的人从台阶口往两边坐开，人多了才绕到背面。
  *   每个 slot 上座那一刻冻结座号（停稳时圆盘角固定），之后跟着圆盘转；连坐几轮不换座。
  * - 眼位 = 原 0 号第一视角座同式（座面上 0.84 m、靠背前 0.04 m），位置跟摆臂矩阵（rest · Rz(摆) · Ry(自转)）走，贴座不悬空。
  * - 防晕：视线水平朝向只跟自转（朝外看，匀速 5 → 11 rpm，解析无抖），摆动只给压缩后的俯仰（× 0.4，限 ±0.42 rad）；
@@ -45,9 +45,6 @@ const DIP = 0.12
 const STOP_FROM = 53
 const GO_AT = 9
 
-/** 桌面档该座有没有假人（与 rides.ts screamSwing 同式）。 */
-export const screamHasDummy = (i: number, desk: boolean): boolean => desk && i % 3 === 2
-
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 const seatAngle = (i: number) => (i / SCREAM_NS) * Math.PI * 2
 
@@ -67,13 +64,10 @@ export function screamStopSpin(t: number): number {
   return c >= GO_AT && c < STOP_FROM ? screamSwingSpin(n * C + 1) : screamSwingSpin(t)
 }
 
-/** 座表：spin = 停稳时圆盘角，entry = 上座台阶口方位（rest 局部 atan2(u, v)）。空座在前、假人座在后，各按离台阶口角距排序。 */
-export function screamSeatList(spin: number, entry: number, desk: boolean): number[] {
-  const all = Array.from({ length: SCREAM_NS }, (_, i) => i)
+/** 座表：spin = 停稳时圆盘角，entry = 上座台阶口方位（rest 局部 atan2(u, v)）。24 座按离台阶口角距排序。 */
+export function screamSeatList(spin: number, entry: number): number[] {
   const d = (i: number) => Math.abs(wrapPi(seatAngle(i) + spin - entry))
-  const empty = all.filter(i => !screamHasDummy(i, desk)).sort((a, b) => d(a) - d(b) || a - b)
-  const busy = all.filter(i => screamHasDummy(i, desk)).sort((a, b) => d(a) - d(b) || a - b)
-  return [...empty, ...busy]
+  return Array.from({ length: SCREAM_NS }, (_, i) => i).sort((a, b) => d(a) - d(b) || a - b)
 }
 
 /** 座位眼位与视线（摆臂局部，自转前）。 */
@@ -174,7 +168,7 @@ export function screamSeat(
     return out.copy(p[p.length - 1])
   }
   const pick = (slot: number, t: number) => {
-    const list = screamSeatList(screamStopSpin(t), entry, desk)
+    const list = screamSeatList(screamStopSpin(t), entry)
     return list[((Math.floor(slot) % list.length) + list.length) % list.length]
   }
   const build = (t: number, i: number): Walk | null => {

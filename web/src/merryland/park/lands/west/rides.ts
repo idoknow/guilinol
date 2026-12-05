@@ -136,17 +136,12 @@ export function hongtianlei(b: ParkBuild): void {
   const SEAT_D = IN + 0.42
   const XS = [-1.3, -0.43, 0.43, 1.3] as const
   const ZS = [-1.55, -0.93, -0.31, 0.31, 0.93, 1.55] as const
-  const RIDERS = [0xc8402a, 0x3a6ad8, 0xf2f2f2, 0x2a8a4a, 0xe8b830, 0x7a4ab8] as const
-  const HEADS = [0xf2d0b0, 0xe8b890, 0x2a2a2e, 0xd8a880] as const
-  let n = 0
-  const seat = (x: number, z: number, ry: number, first = false) => {
+  // 座上的人 = 坐进来的游客（V2-A），不画假人
+  const seat = (x: number, z: number, ry: number) => {
     if (mob) return
-    // 第一视角座位（前排左二）不画乘客，免得相机埋进人头
-    const rider = first || n % 3 === 2 ? null : RIDERS[n % RIDERS.length]
-    harnessSeat(ck, x, SEAT_Y, z, ry, 0x3b4252, 0xf4c430, rider, mob, HEADS[n % 4])
-    n++
+    harnessSeat(ck, x, SEAT_Y, z, ry, 0x3b4252, 0xf4c430, mob)
   }
-  XS.forEach((x, i) => seat(x, SEAT_D, 0, i === 1))
+  XS.forEach(x => seat(x, SEAT_D, 0))
   for (const e of [-1, 1]) for (const z of ZS) seat(e * SEAT_D, -e * z, (e * Math.PI) / 2)
   // mobile：前 / 左 / 右三条长椅（座 + 靠背一块）+ 一道黄护杠
   if (mob) {

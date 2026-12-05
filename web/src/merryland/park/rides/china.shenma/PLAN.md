@@ -54,7 +54,7 @@ kind = show（三层楼阁 + 可入内 4D 影厅），capacity 48，cycleS 120�
 
 ## 遗留
 1. 进排从侧走道（台基地面）直接「抬」上本排台阶（最高 1.2 m），没有台阶几何——V2 补走道踏步。
-2. NPC 上座时隐藏（V1 统一）；同场多人共用本机时间表（座位按 slot，4D 节拍按各自 rideT）。
+2. ~~NPC 上座时隐藏（V1 统一）~~ V2-A：ride 阶段坐进座位画出来（`park/life/seated.ts`），上座 / 离座过渡仍隐去；同场多人共用本机时间表（座位按 slot，4D 节拍按各自 rideT）。
 3. 厅内 C 环绕 3.5 m 偶尔被座排靠背 / 侧墙挡——同轰天雷遗留 5（camera.orbitYaw）。
 4. 片区 `lands/china/rides.ts` 顶部 `smooth` / `dirRoot` 原只给神马影院旧时间表用，换成 seat.ts 后已无人调用；按边界不动共用区，片区合并后统一清。
 

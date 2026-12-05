@@ -394,7 +394,7 @@ export function pacificRides(b: ParkBuild): void {
     { name: 'pacific-boats', parts: iRescue + 1, center: [(ls.x + 100) / 2, 4, (ls.z + 10) / 2], radius: 62, hideFar: true, updateM: 150, showM: desk ? undefined : 110 },
     (i, k) => {
       if (i < iSurf) drawLaserBoat(k, i, desk)
-      else if (i < iRescue) drawSurfBoat(k, i - iSurf, desk, i === iSurf)
+      else if (i < iRescue) drawSurfBoat(k)
       else drawRescueBoat(k, desk)
     },
     bPose,

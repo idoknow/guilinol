@@ -20,6 +20,7 @@ import type {
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
+import type { FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
@@ -527,6 +528,8 @@ function sortNearBuffers(idxs: Int32Array, dist2s: Float64Array, lo: number, hi:
 export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[]
   activityCounts(): Record<GuestActivity, number>
+  /** V2-A 真人乘客：流程游客此刻坐哪（项目 id / 阶段 / 乘坐秒数 / 本批座位号）；不在流程里 null。 */
+  flowSeat(i: number): FlowSeatInfo | null
 } {
   const { paths, destinations, tier } = opts
   const graph = paths.graph
@@ -1513,6 +1516,12 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return flowDestOf(i)?.riders!.get(i)!.stage ?? null
   }
 
+  function flowSeat(i: number): FlowSeatInfo | null {
+    const d = flowDestOf(i)
+    const r = d?.riders!.get(i)
+    return d && r ? { id: d.spec.id, stage: r.stage, rideT: r.rideT, slot: r.slot } : null
+  }
+
   function flowMoving(i: number): boolean {
     const r = flowDestOf(i)?.riders!.get(i)
     if (!r) return false
@@ -1529,6 +1538,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     playerQueue,
     flowStage,
     flowMoving,
+    flowSeat,
     nearAgents,
     activityCounts,
   }

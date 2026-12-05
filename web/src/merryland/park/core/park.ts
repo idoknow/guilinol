@@ -28,6 +28,7 @@ import { CAM_CLEAR, CAM_NEAR_CLEAR_M, glowScale, releaseTemplates, setKitDetail,
 import type { MldAtmos, MldFrameDiag, MldLeakReport, MldShotNo } from '../../types.ts'
 import { finishRideLayer } from '../life/rides.ts'
 import { takeSeats } from '../life/seats.ts'
+import { riderSeats } from '../life/seated.ts'
 import { chinaRideMoving } from '../lands/china/spec.ts'
 import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.ts'
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
@@ -741,6 +742,8 @@ export function createPark(): ParkScene {
     blocked: () => transit.active,
   })
   const flow = createFlowSession({ projects: flowProjects, sim: crowd.sim, player, camera, rides: rideLayer, seats, blocked: () => transit.active })
+  // V2-A 真人乘客：NPC 坐进与玩家同一套座位
+  crowd.setSeats(riderSeats(new Map(flowProjects.map(p => [p.spec.id, p.cfg.seat])), seats))
   /** F / HUD / busy 合一：流程项目优先（两边互斥：同一时刻只会有一边 busy）。 */
   const ride: RideSession = {
     update(dt, clock) {

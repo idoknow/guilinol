@@ -2,23 +2,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
-import { htlHasDummy, htlSeat, htlSeatFor, htlSeatList, htlSeatLocal } from './seat.ts'
+import { htlSeat, htlSeatFor, htlSeatList, htlSeatLocal } from './seat.ts'
 import flow from './flow.ts'
 
-test('空座表：桌面 6 座（首座 = 前排左二，都没有假人），移动 16 座全空、首座同一个', () => {
-  const d = htlSeatList(true)
-  assert.equal(d.length, 6)
-  assert.deepEqual(d[0], { side: 0, i: 1 })
-  for (const r of d) assert.equal(htlHasDummy(r, true), false)
-  const m = htlSeatList(false)
+test('座表：16 座 = capacity（V2-A 不摆假人），首座 = 前排左二，不重座', () => {
+  const m = htlSeatList()
   assert.equal(m.length, 16)
   assert.deepEqual(m[0], { side: 0, i: 1 })
   assert.equal(new Set(m.map(r => `${r.side}:${r.i}`)).size, 16)
-  assert.deepEqual(htlSeatFor(d, 6), d[0])
+  assert.deepEqual(htlSeatFor(m, 16), m[0])
 })
 
 test('侧座朝外、眼位在座架外沿；前排朝 +z', () => {
-  for (const r of htlSeatList(false)) {
+  for (const r of htlSeatList()) {
     const s = htlSeatLocal(r)
     if (r.side === 0) assert.ok(s.look[2] > 0.9 && s.eye[2] > 2)
     else assert.ok(Math.sign(s.look[0]) === r.side && Math.abs(s.eye[0]) > 2)

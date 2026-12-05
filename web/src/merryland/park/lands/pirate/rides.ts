@@ -13,7 +13,7 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, WOOD_D, bm, glow, place, shade, sign, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import {
-  BAR_Y, CONCRETE, FENCE, barSeat, booth, bulbs, fenceArc, fenceLine, gate, litSign, partRig, rider, stairs,
+  BAR_Y, CONCRETE, FENCE, barSeat, booth, bulbs, fenceArc, fenceLine, gate, litSign, partRig, stairs,
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { pirateAngle, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
@@ -242,10 +242,9 @@ function pirateShip(b: ParkBuild): ShipRig {
   return { rest }
 }
 
-/** 海盗船细节件（随骨同摆）：座椅 + 压腿杠 + 乘客 + 舷外圆盾。部件局部系 = 骨局部系（原点 = 枢轴）。 */
+/** 海盗船细节件（随骨同摆）：座椅 + 压腿杠 + 舷外圆盾（乘客 = 人流真人，见 life/seated.ts）。部件局部系 = 骨局部系（原点 = 枢轴）。 */
 function drawShipDetail(k: Kit, desk: boolean, KEEL: number): void {
   const W = 2.7
-  let n = 0
   for (let j = 0; j < 4; j++) {
     for (const sx of [-1, 1]) {
       const x = sx * ROW_X[j]
@@ -262,19 +261,6 @@ function drawShipDetail(k: Kit, desk: boolean, KEEL: number): void {
         r.box(BAR_Y, 4.5, 0.1, 0.1, 0, 0.95, 0.32)
         for (const z of SEAT_Z) r.box(BAR_Y, 0.08, 0.5, 0.08, z, 0.7, 0.32)
       } else r.box(BAR_Y, 4.5, 0.1, 0.1, 0, 0.9, 0.3)
-      if (desk) {
-        for (let i = 0; i < 5; i++) {
-          if ((i + j * 3 + (sx > 0 ? 1 : 0)) % 4 === 3) continue
-          // 相机座位（+x 观景排 z = −0.92）留空：第一视角不撞自己的头
-          if (j === 3 && sx > 0 && i === 1) continue
-          rider(r, SEAT_Z[i], 0.28, 0.05, 0, n++, j >= 2 && i % 2 === 0)
-        }
-      } else if ((j + (sx > 0 ? 1 : 0)) % 2 === 0) {
-        for (const i of [0, 2, 4]) {
-          r.box(0xd8452f, 0.36, 0.45, 0.24, SEAT_Z[i], 0.7, -0.1)
-          r.ball(0xf2d0b0, 0.15, SEAT_Z[i], 1.08, -0.08, 6, 4)
-        }
-      }
     }
   }
   if (!desk) return

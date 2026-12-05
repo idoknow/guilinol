@@ -6,7 +6,7 @@
  *   部件在各自局部系里画，pose(t, i, out) 写「部件 → 园区 root 局部系」矩阵。只在上一帧真画过且相机够近时才写矩阵。
  *   材质不带近镜头让镜（clear），第一视角坐进座舱时护杠 / 前排座椅照常可见。
  * - rigSeat：把部件局部系里的「眼睛点 + 视线」换成 registerSeat 用的 SeatFn（随部件运动）。
- * - 静态小件：围栏、闸门、台阶、操作亭、护杠座椅、坐姿乘客、夜光招牌（全部画进调用方给的 Kit / Place，零新增 DC）。
+ * - 静态小件：围栏、闸门、台阶、操作亭、护杠座椅、夜光招牌（全部画进调用方给的 Kit / Place，零新增 DC）。
  */
 import * as THREE from 'three'
 import { Bucket, Kit } from '../../kit.ts'
@@ -260,20 +260,6 @@ export function barSeat(k: Kit, x: number, y: number, z: number, ry: number, c: 
     s.box(bar, w * 0.9, 0.09, 0.09, 0, 0.5, 0.26)
     for (const e of [-1, 1]) s.box(bar, 0.07, 0.36, 0.07, (e * w * 0.45), 0.32, 0.26)
   }
-}
-
-const SHIRT = [0xe53935, 0x1e88e5, 0xfdd835, 0x43a047, 0x8e24aa, 0xfb8c00, 0xf5f5f5, 0x00acc1] as const
-const SKIN = [0xf2d0b0, 0xe8b890, 0xc99a74] as const
-const HAIR = [0x1c1712, 0x3b2a1e, 0x6d4c2f] as const
-
-/** 坐姿乘客（面朝局部 +z；arms = 举手）。i 选配色。 */
-export function rider(k: Kit, x: number, y: number, z: number, ry: number, i: number, arms = false): void {
-  const r = k.at(x, y, z, ry)
-  r.box(0x2a3a5a, 0.36, 0.14, 0.42, 0, 0.21, 0.08)
-  r.box(SHIRT[i % SHIRT.length], 0.38, 0.5, 0.24, 0, 0.5, -0.12)
-  r.ball(SKIN[i % SKIN.length], 0.14, 0, 0.92, -0.1, 6, 4)
-  r.box(HAIR[(i >> 1) % HAIR.length], 0.26, 0.09, 0.26, 0, 1.03, -0.13)
-  if (arms) for (const e of [-1, 1]) r.box(SKIN[i % SKIN.length], 0.09, 0.5, 0.09, e * 0.24, 0.95, -0.08, 0, 0, e * 0.25)
 }
 
 /** 夜光招牌：底板（深色）+ 图集原名招牌 + 霓虹边框（neon）+ 光晕。正面朝局部 ry 方向；牌心离 Place 原点高 ly。 */

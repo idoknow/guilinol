@@ -1,6 +1,7 @@
 // @frame plan
 /**
- * D式漂移 · 卡丁车跑起来：4 辆绕圈 + 1 辆候发（= 乘坐车）+ 西北角备用车，两张 InstancedMesh（车身 toon 槽 + 车灯 night 槽）= +2 DC。
+ * D式漂移 · 卡丁车跑起来：4 辆绕圈 + 1 辆候发（= 乘坐车）+ 西北角备用车，三张 InstancedMesh（绕圈 / 备用车身 + 乘坐车身 toon 槽 + 车灯 night 槽）= +3 DC。
+ * - 乘坐车不烤车手（V2-A）：座上是坐进来的人流游客（life/seated.ts）；绕圈背景车仍带积木车手（V2 遗留）。
  * - 位姿：kart.ts（纯数学，测试同源）——按曲率限速跑圈，弯中绕前轴甩尾 + 朝弯外侧倾；车随地面高（西端缓坡）；
  * - 乘坐：registerSeat('europe.kart') 按 ctx.slot 坐进第 slot 辆候发车（维修道向西一字排开，桌面 6 辆 / 移动 4 辆，
  *   同班后车错时 0.35 s 起步、车距自然拉开）——倒数 → 出站并线 → 一圈 → 进站滑回各自车位（kartRidePoseSlot）；
@@ -43,7 +44,7 @@ function geoOf(draw: (k: Kit) => void): THREE.BufferGeometry | null {
 }
 
 /** 卡丁车车身 + 车手（局部 +z = 车头，y = 0 地面）；白件吃队色，黑件不变。 */
-function drawKart(r: Kit, lite = false): void {
+function drawKart(r: Kit, lite = false, driver = true): void {
   const W = 0xffffff
   r.box(0x2a2a2a, 1.25, 0.02, 1.95, 0, 0.012, 0)
   r.box(W, 1.1, 0.12, 1.75, 0, 0.16, 0)
@@ -58,6 +59,7 @@ function drawKart(r: Kit, lite = false): void {
     r.cyl(0x161616, rr, rr, 0.24, lite ? 6 : 8, x, rr, z, 0, 0, Math.PI / 2)
   }
   r.box(0x2a2a2a, 0.32, 0.05, 0.05, 0, 0.6, 0.16)
+  if (!driver) return
   // 车手：深色赛服（吃一点队色）+ 双臂搭方向盘 + 队色头盔 + 黑面罩
   r.box(0x4a4a56, 0.42, 0.42, 0.3, 0, 0.3, -0.28)
   for (const e of [-1, 1]) r.box(0x4a4a56, 0.1, 0.1, 0.44, e * 0.19, 0.56, -0.04, 0, -0.35)
@@ -78,8 +80,9 @@ export function buildKarts(b: ParkBuild): void {
   // 移动档：轮子六棱、头盔 6 × 4（每辆省 ≈ 70 △）
   const lite = b.toon.tier !== 'desktop'
   const bodyGeo = geoOf(k => drawKart(k, lite))
+  const rideGeo = geoOf(k => drawKart(k, lite, false))
   const lightGeo = geoOf(drawLights)
-  if (!bodyGeo || !lightGeo) return
+  if (!bodyGeo || !rideGeo || !lightGeo) return
   // 备用车：桌面只摆一辆（西北角斜停），移动档不摆（实例数回到原 5 辆）
   const spares: readonly number[] = b.toon.tier === 'desktop' ? KART_SPARE_X.slice(-1) : []
   const RIDER = KART_RACERS
@@ -93,11 +96,13 @@ export function buildKarts(b: ParkBuild): void {
   // park.ts 按玩家距离显隐（> 180 m 不画，省 DC）
   rig.userData.mldRide = true
   b.root.add(rig)
-  const body = new THREE.InstancedMesh(bodyGeo, b.toon.slot('toon', bodyGeo), n)
+  // 车身：绕圈 + 备用（带车手）一张，乘坐车（空座）一张；车灯按全车序号 i
+  const body = new THREE.InstancedMesh(bodyGeo, b.toon.slot('toon', bodyGeo), n - SEATS)
+  const rideBody = new THREE.InstancedMesh(rideGeo, b.toon.slot('toon', rideGeo), SEATS)
   const lights = new THREE.InstancedMesh(lightGeo, b.toon.slot('night', lightGeo), n)
   // 场地外接圆：矩阵每帧变，不让 three 按首帧实例算包围球
   const sphere = new THREE.Sphere(new THREE.Vector3(0, gy(0, 0) + 0.6, 0), Math.hypot(kt.hw, kt.hd) + 1.5)
-  for (const [m, name] of [[body, 'mld-europe-karts-body'], [lights, 'mld-europe-karts-lights']] as const) {
+  for (const [m, name] of [[body, 'mld-europe-karts-body'], [rideBody, 'mld-europe-karts-ride'], [lights, 'mld-europe-karts-lights']] as const) {
     m.name = name
     m.castShadow = false
     m.receiveShadow = false
@@ -106,8 +111,11 @@ export function buildKarts(b: ParkBuild): void {
     rig.add(m)
   }
   const col = new THREE.Color()
-  for (let i = 0; i < n; i++) body.setColorAt(i, col.setHex(TEAM[i % TEAM.length]))
-  if (body.instanceColor) body.instanceColor.needsUpdate = true
+  /** 全车序号 i → 车身网格与实例号。 */
+  const meshOf = (i: number) => (i >= RIDER && i < RIDER + SEATS ? rideBody : body)
+  const slotOf = (i: number) => (i < RIDER ? i : i < RIDER + SEATS ? i - RIDER : i - SEATS)
+  for (let i = 0; i < n; i++) meshOf(i).setColorAt(slotOf(i), col.setHex(TEAM[i % TEAM.length]))
+  for (const m of [body, rideBody]) if (m.instanceColor) m.instanceColor.needsUpdate = true
 
   const m4 = new THREE.Matrix4()
   const q = new THREE.Quaternion()
@@ -119,7 +127,7 @@ export function buildKarts(b: ParkBuild): void {
     eul.set(0, yaw, roll, 'YXZ')
     q.setFromEuler(eul)
     m4.compose(pos.set(x, gy(x, z) + dy, z), q, one)
-    body.setMatrixAt(i, m4)
+    meshOf(i).setMatrixAt(slotOf(i), m4)
     lights.setMatrixAt(i, m4)
   }
   // 备用车：西北角斜停（静态，只写一次）
@@ -162,6 +170,7 @@ export function buildKarts(b: ParkBuild): void {
       put(RIDER + k, pose.x, idle * 0.012 * Math.abs(Math.sin(t * 37 + k)), pose.z, pose.yaw, pose.roll + idle * 0.01 * Math.sin(t * 23 + k))
     }
     body.instanceMatrix.needsUpdate = true
+    rideBody.instanceMatrix.needsUpdate = true
     lights.instanceMatrix.needsUpdate = true
   }
   update(0)

@@ -16,7 +16,7 @@ import flyingFlow from '../../rides/dream.flying/flow.ts'
 import { blueSlide, waterSeat } from '../../rides/dream.water/seat.ts'
 import { flyingSeat } from '../../rides/dream.flying/seat.ts'
 import screamFlow from '../../rides/dream.scream/flow.ts'
-import { SCREAM_NS, screamHasDummy, screamSeat } from '../../rides/dream.scream/seat.ts'
+import { SCREAM_NS, screamSeat } from '../../rides/dream.scream/seat.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -96,13 +96,10 @@ export function flyingTower(b: ParkBuild): void {
       return
     }
     for (const e of [-1, 1]) r.box(0x9aa0a6, 0.05, CH - 1.0, 0.05, e * 0.6, -(CH - 1.0) / 2 - 0.05, 0)
-    // 双人座：座面 + 红靠背 + 黄护杠（第一视角正前方）；内侧座一位游客（躯干 + 斜伸的腿 + 头），外侧座 = 第一视角座空着
+    // 双人座：座面 + 红靠背 + 黄护杠（第一视角正前方）；座上的人 = 坐进来的游客（V2-A），不画假人
     st.box(0x2a2a30, 1.3, 0.12, 0.5, 0, 0, 0)
     st.box(RED, 1.3, 1.0, 0.12, 0, 0.5, -0.27)
     st.box(YEL, 1.2, 0.1, 0.1, 0, 0.42, 0.26)
-    st.box(0x3a6ad8, 0.36, 0.55, 0.24, 0.33, 0.36, -0.08)
-    st.box(0x2a3a5a, 0.3, 0.66, 0.14, 0.33, -0.14, 0.27, 0, -0.67)
-    st.ball(0xf2d0b0, 0.16, 0.33, 0.8, -0.04, 5, 3)
   })
   const swingM = (t: number, i: number, out: THREE.Matrix4, tmp: THREE.Matrix4) => {
     out.makeRotationY(flyingAngle(t) + ((i / N) * Math.PI * 2 - Math.PI / 2)).setPosition(0, lift(t), 0)
@@ -208,13 +205,10 @@ export function screamSwing(b: ParkBuild): void {
     arm.cyl(YEL, DR + 0.1, DR + 0.1, 0.22, 24, 0, -AL - 0.42, 0)
     arm.cone(YEL, DR - 1.3, 1.2, 12, 0, -AL + 0.4, 0)
   }
-  const RIDERS = [0xc8402a, 0x3a6ad8, 0xf2f2f2, 0x2a8a4a, 0xe8b830, 0x7a4ab8] as const
-  const HEADS = [0xf2d0b0, 0xe8b890, 0x2a2a2e, 0xd8a880] as const
-  // V1：24 座（= capacity，两档同数，分座表与档位无关）；桌面 i % 3 === 2 坐假人（rides/dream.scream/seat.ts 同式）
+  // V1：24 座（= capacity，两档同数，分座表与档位无关）；座上的人 = 坐进来的游客（V2-A），不画假人
   for (let i = 0; i < SCREAM_NS; i++) {
     const a = (i / SCREAM_NS) * Math.PI * 2
-    const rider = screamHasDummy(i, !mob) ? RIDERS[i % RIDERS.length] : null
-    harnessSeat(arm, Math.sin(a) * (DR - 0.35), -AL + 0.46, Math.cos(a) * (DR - 0.35), a, 0x26262c, YEL, rider, mob, HEADS[i % 4])
+    harnessSeat(arm, Math.sin(a) * (DR - 0.35), -AL + 0.46, Math.cos(a) * (DR - 0.35), a, 0x26262c, YEL, mob)
   }
   // V1 分座 + 前台台阶上座走位 + 防晕视线（rides/dream.scream/seat.ts；0 号座眼位同原第一视角座）
   registerSeat(b, 'dream.scream', screamSeat(rest, pose, screamSwingAngle, !mob, screamFlow.load ?? null))
