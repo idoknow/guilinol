@@ -8,7 +8,12 @@
  * - 专属彩蛋「银幕神马」：取件亭边石座上一匹带翅白马。看片时它从银幕里跃出、掠过观众头顶再回银幕（这时石座是空的）；
  *   散场出来它又站回石座。走近 F 摸一下——「神马都是浮云」：白马缩成一朵白云升起飘一圈，10 s 后落回变回马。
  *
+ * V2 喝彩（12-05，./cheer.ts 纯逻辑 + ./cheer-view.ts 场景件）：演出段（ride().id === 本项目 && stage === 'ride'）接住 F——
+ * 银幕下沿一排灯逐盏亮到头就是喝彩点，窗内按 F 算合拍；NPC 观众按各自命中率自动喝彩（被玩家带动），台口评分匾实时显示全场合拍率；
+ * 全场越齐结尾神马越大（复用片中飞行 flyAt + 浮云 poof，按档放大），散场 toast 一行；自己 ≥ 80% 且全场 ≥ 70% 记「最佳观众」。
+ *
  * 预算：两档都是 1 DC（静态 cutout，ctx.toon 共享材质）；神马 / 浮云顶点并在静态网格末尾，只在动的时候逐帧改写（不另起 DC）。
+ * 喝彩件另 1 DC（ctx.toon 自发光变体，只改顶点色），只在本项目演出段显示，平时 0 DC / 0△。
  * 离迷宫 / 取件亭 / 神马 / 影院都超 70 m（移动 40 m）整组隐藏。
  */
 import * as THREE from 'three'
@@ -18,7 +23,12 @@ import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
 import { groundHeight } from '../../terrain.ts'
+import {
+  ACH_ID, CHEER_T0, CheerRound, FINALE, LEAD_MAX_S, cheerAward, cloudFade, finaleAt, finaleTier, lampPhase,
+} from './cheer.ts'
+import { LAMP, createCheerView } from './cheer-view.ts'
 import flow from './flow.ts'
 import {
   ARCH, FLY, GALLERY, HORSE_PREF, HORSE_REACH_M, KIOSK, KIOSK_PREF, MAZE, MOD_LABEL, PLINTH_H, POOF_S, RIDE_ID, SITE,
@@ -239,9 +249,15 @@ function mount(ctx: ModCtx): ModInstance {
     group.add(stat)
     meshes.push(stat)
   }
+  // V2 喝彩件（预告灯 + 评分匾）：平时隐藏
+  const cv = createCheerView(ctx)
+  if (cv.mesh) {
+    group.add(cv.mesh)
+    meshes.push(cv.mesh)
+  }
   ctx.extra.push(...own)
   group.userData.exitHook = ks ? { x: ks.x, z: ks.z, yaw: ks.ry, kind: 'photo', gate: [145.81, 193.54] } : null
-  group.userData.budget = { dc: meshes.length, tri }
+  group.userData.budget = { dc: meshes.length - (cv.mesh ? 1 : 0), tri, cheer: { dc: cv.mesh ? 1 : 0, tri: cv.tri } }
   group.userData.easterEgg = hs ? { x: hs.x, z: hs.z, kind: 'screen-horse' } : null
 
   // ── 彩蛋：银幕神马 ──
@@ -299,21 +315,98 @@ function mount(ctx: ModCtx): ModInstance {
   if (ks) keys.push([ks.x, ks.z])
   if (hs) keys.push([hs.x, hs.z])
 
+  // ── V2 喝彩 ──
+  const link = createLocalLink(typeof localStorage === 'undefined' ? null : localStorage)
+  let round: CheerRound | null = null
+  let inShow = false
+  let showT = 0
+  let npcScan = 0
+  const npcSeen = new Set<number>()
+  let tier: 0 | 1 | 2 | 3 | null = null
+  let hitFlashT = -Infinity
+  let waveT = -Infinity
+  let waveK = 0
+  let waveHit = false
+  let cheerFin = false
+  const lampCols = Array.from({ length: cv.lamps }, () => new THREE.Color())
+  const showing = () => {
+    const r = ctx.ride?.()
+    return !!r && r.id === RIDE_ID && r.stage === 'ride'
+  }
+  const pct = (x: number | null) => Math.round((x ?? 0) * 100)
+  /** 同场 NPC：乘坐段（activity ride）且在影院附近的游客，开演后到第一拍前陆续进厅，记下来就不再变。 */
+  const scanNpc = () => {
+    for (const a of ctx.agents) if (a.activity === 'ride' && Math.hypot(a.x - SITE.x, a.z - SITE.z) < 15) npcSeen.add(a.id)
+  }
+  /** 逐帧拼灯色：自己合拍白金闪 > 全场声浪琥珀闪（亮度 = 本拍全场命中占比）> 预告逐盏亮 / 窗开更亮；3 档结尾跑马。 */
+  const paintLamps = () => {
+    const r = round
+    if (!r) return
+    const n = cv.lamps
+    const ph = lampPhase(r.beats, showT, n)
+    const hitK = 1 - (showT - hitFlashT) / 0.45
+    const wk = 1 - (showT - waveT) / 0.5
+    const finTau = tier !== null ? showT - r.finaleT : -1
+    for (let i = 0; i < n; i++) {
+      const c = lampCols[i]
+      if (tier === 3 && finTau >= 0 && finTau < 4) c.copy((Math.floor(finTau * 9) + i) % 3 === 0 ? LAMP.hit : LAMP.lit)
+      else if (hitK > 0 && hitK <= 1) c.copy(LAMP.open).lerp(LAMP.hit, hitK)
+      else if (wk > 0 && wk <= 1) c.copy(LAMP.off).lerp(waveHit ? LAMP.open : LAMP.wave, Math.min(1, 0.25 + waveK) * wk)
+      else if (ph.i >= 0 && i < ph.lit) c.copy(ph.open ? LAMP.open : LAMP.lit)
+      else c.copy(LAMP.off)
+    }
+    cv.setLamps(lampCols)
+  }
+  const endShow = () => {
+    const r = round
+    if (r && r.done) {
+      const house = r.house ?? 0
+      const award = cheerAward(r.hits, r.n, house)
+      if (award) link.achievement(ACH_ID)
+      toasts.push(`全场合拍 ${pct(house)}% · 你喝中 ${r.hits}/${r.n}${award ? ' · 最佳观众' : ''}`)
+    }
+    round = null
+    tier = null
+    if (cv.mesh) cv.mesh.visible = false
+  }
+  /** 喝彩状态（验收 / Agent 探针用，只读）。 */
+  const cheerState = () => {
+    const r = round
+    const ph = r ? lampPhase(r.beats, showT, cv.lamps) : null
+    return {
+      on: inShow, showT: +showT.toFixed(2), beats: r?.beats ?? null, hits: r?.hits ?? 0, closed: r?.closed ?? 0, n: r?.n ?? 0,
+      npc: npcSeen.size, house: r?.house ?? null, tier, open: ph?.open ?? false, lit: ph?.lit ?? 0, beat: ph?.i ?? -1,
+      visible: cv.mesh?.visible ?? false, budget: { dc: cv.mesh ? 1 : 0, tri: cv.tri },
+    }
+  }
+  group.userData.cheerState = cheerState
+
   /** 彩蛋状态（验收 / Agent 探针用，只读）；?verify 下另挂 globalThis.__mldShenma。 */
   const eggState = () => ({
     at: hs ? [hs.x, hs.z] : null, pats, flies, flying: flying(), cloud: clock - patT < POOF_S, hallT,
     kiosk: ks ? [ks.x, ks.z] : null, load: flow.load ?? null,
   })
   group.userData.eggState = eggState
-  if (verify) (globalThis as Record<string, unknown>).__mldShenma = { eggState }
+  if (verify) (globalThis as Record<string, unknown>).__mldShenma = { eggState, cheerState }
 
   return {
     group,
+    busy: showing,
     hud() {
+      if (showing()) {
+        const r = round
+        if (r?.done) return { prompt: `全场合拍 ${pct(r.house)}% · 你喝中 ${r.hits}/${r.n}`, act: '喝彩' }
+        return { prompt: r && r.closed > 0 ? `灯亮到头按 F 喝彩 · 中 ${r.hits}` : '银幕下的灯亮到头，按 F 喝彩', act: '喝彩' }
+      }
       if (!canPat()) return null
       return { prompt: pats ? '再摸一下神马 · 看它又变成什么' : '摸一下神马 · 它是从银幕里跑出来的', act: '摸' }
     },
     interact() {
+      if (showing()) {
+        // 演出段 F 全归喝彩（窗外按不算不扣分，只短锁防连按）；没开场（还在进场）也接住，免得落回乘坐流程
+        if (round && round.press(showT) === 'hit') hitFlashT = showT
+        return true
+      }
       if (!canPat()) return false
       patT = clock
       pats++
@@ -337,7 +430,54 @@ function mount(ctx: ModCtx): ModInstance {
         }
         hallT = -1
       }
+      // V2 喝彩：演出段计时与 ctx.ride 的 rideT 同步（同一帧 dt 累加）
+      const now = showing()
+      if (now && !inShow) {
+        round = new CheerRound()
+        showT = 0
+        npcScan = 0
+        npcSeen.clear()
+        tier = null
+        hitFlashT = waveT = -Infinity
+        cheerFin = false
+        cv.setRate(null)
+      } else if (!now && inShow) endShow()
+      inShow = now
+      if (now && round) {
+        showT += Math.max(0, _dt)
+        if (showT < CHEER_T0 - LEAD_MAX_S && (npcScan -= _dt) <= 0) {
+          npcScan = 0.5
+          scanNpc()
+        }
+        for (const i of round.advance(showT, npcSeen.size)) {
+          waveT = showT
+          waveK = round.wave[i] ?? 0
+          waveHit = round.mine[i]
+          cv.setRate(round.house)
+        }
+        if (round.done && tier === null && showT >= round.finaleT) tier = finaleTier(round.house ?? 0)
+        if (cv.mesh) cv.mesh.visible = true
+        paintLamps()
+      }
       if (!group.visible || !top || !hs) return
+      // 结尾神马（按档放大）：片中飞行曲线 + 浮云 poof
+      const fin = round && tier !== null && !cheerFin ? finaleAt(tier, showT - round.finaleT) : null
+      if (fin && fin.done) cheerFin = true
+      if (fin && !fin.done && fin.fly !== null && !flying()) {
+        const F = FINALE[tier!]
+        const f = flyAt(fin.fly)
+        if (f) {
+          const [x, z] = hallToWorld(f[0], f[2])
+          const gallop = fin.poofT === null ? Math.sin(clock * 9) : 0
+          const p = fin.poofT === null ? null : poof(fin.poofT)
+          const hk = p ? Math.max(1e-3, p.horse) * F.horse : F.horse
+          const ck = p ? p.cloud * F.cloud * cloudFade(fin.poofT!) : 0
+          const y = hallY + f[1] - 0.9 * F.horse + gallop * 0.08
+          write(x, y, z, SITE.rot + f[3], gallop * 0.12, hk, x + (p?.drift ?? 0), hallY + f[1] - 0.4 + (p ? p.rise * 0.4 : 0), z, ck)
+          dirty = true
+        }
+        return
+      }
       if (flying()) {
         const u = (hallT - FLY.t0) / FLY.d
         const f = flyAt(u)
@@ -371,12 +511,17 @@ function mount(ctx: ModCtx): ModInstance {
     reset() {
       patT = -Infinity
       hallT = -1
+      round = null
+      inShow = false
+      tier = null
+      if (cv.mesh) cv.mesh.visible = false
       restHorse()
     },
     dispose() {
       if (verify) delete (globalThis as Record<string, unknown>).__mldShenma
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
       for (const m of meshes) m.geometry.dispose()
+      cv.dispose()
       group.clear()
     },
   }

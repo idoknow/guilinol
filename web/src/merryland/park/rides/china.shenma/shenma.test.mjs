@@ -190,11 +190,19 @@ test('插件：双档 draw call / 三角形预算，新碰撞体不压迷宫、�
     const n0 = ctx.extra.length
     const inst = mod.mount(ctx)
     const meshes = []
-    inst.group.traverse(o => o.isMesh && meshes.push(o))
-    const t = triangleCount(inst.group)
+    let cheer = null
+    inst.group.traverse(o => o.isMesh && (o.name === 'china.shenma-cheer' ? (cheer = o) : meshes.push(o)))
+    const t = meshes.reduce((s, m) => s + triangleCount(m), 0)
     console.log(`# ${tier} dc=${meshes.length} tri=${t}`)
     assert.ok(meshes.length <= dc, `${tier} DC ${meshes.length} > ${dc}`)
     assert.ok(t <= tri && t > tri * 0.25, `${tier} △ ${t} 不在 (${tri * 0.25}, ${tri}]`)
+    // V2 喝彩件：另 1 DC、桌面 ≤ 1.5k△ / 移动 ≤ 0.8k△，不在演出段时隐藏（0 增量）
+    assert.ok(cheer, '喝彩件在')
+    const ct = triangleCount(cheer)
+    console.log(`# ${tier} cheer dc=1 tri=${ct}`)
+    assert.ok(ct > 0 && ct <= (tier === 'desktop' ? 1500 : 800), `${tier} 喝彩件 △ ${ct}`)
+    assert.equal(cheer.visible, false, '没开演不显示')
+    assert.equal(inst.busy(), false, '没在本项目演出段不占 F')
     const own = ctx.extra.slice(n0)
     assert.ok(own.length > 0 && own.every(o => o.label === 'mod:china.shenma'))
     // 迷宫框内（留 0.1 m）没有本插件碰撞体
@@ -216,4 +224,61 @@ test('插件：双档 draw call / 三角形预算，新碰撞体不压迷宫、�
     inst.dispose()
     assert.equal(ctx.extra.length, n0, 'dispose 没清碰撞体')
   }
+})
+
+test('V2 喝彩接入：演出段接住 F、灯匾显示、NPC 计入、到点全中、landed 让出 busy、散场 toast 一行、平时隐藏', async () => {
+  const { getPathQuery } = await import('../../core/paths.ts')
+  const { createToonSet } = await import('../../style/toon.ts')
+  const { cheerBeats } = await import('./cheer.ts')
+  const mod = (await import('./index.ts')).default
+  let stage = 'idle'
+  const [hx, hz] = hallToWorld(0, 0)
+  const agents = Array.from({ length: 20 }, (_, i) => ({ id: i, x: hx + (i % 5) - 2, z: hz + Math.floor(i / 5) - 1, yaw: 0, activity: 'ride', edge: 0, s: 0, speed: 1, look: 0, until: 0 }))
+  agents.push({ id: 99, x: hx + 60, z: hz, yaw: 0, activity: 'ride', edge: 0, s: 0, speed: 1, look: 0, until: 0 })
+  const player = { x: hx, z: hz, walkTo() {}, stopWalk() {} }
+  const ctx = { toon: createToonSet('desktop'), tier: 'desktop', player, agents, paths: getPathQuery(), extra: [], blocked: () => true, ride: () => ({ id: stage === 'idle' ? null : 'china.shenma', stage, slot: 3 }) }
+  const inst = mod.mount(ctx)
+  let cheer = null
+  inst.group.traverse(o => o.name === 'china.shenma-cheer' && (cheer = o))
+  const state = () => inst.group.userData.cheerState()
+  const dt = 1 / 30
+  let t = 100
+  inst.step(dt, t, 0)
+  assert.equal(inst.busy(), false)
+  assert.equal(cheer.visible, false)
+  stage = 'ride'
+  const B = cheerBeats()
+  let k = 0
+  let rideT = 0
+  const toasts = []
+  while (rideT < 40) {
+    t += dt
+    rideT += dt
+    inst.step(dt, t, 0)
+    for (let s; (s = inst.takeToast()); ) toasts.push(s)
+    assert.equal(inst.busy(), true)
+    const h = inst.hud()
+    assert.ok(h && h.act === '喝彩' && h.prompt.length <= 24, h?.prompt)
+    if (k < B.length && rideT >= B[k] - 0.05) {
+      assert.equal(inst.interact(), true)
+      k++
+    }
+  }
+  const s = state()
+  assert.equal(s.on, true)
+  assert.equal(s.visible, true)
+  assert.equal(s.npc, 20, '影院外的乘客不算')
+  assert.equal(s.hits, B.length)
+  assert.ok(s.house >= 0.7, `全场 ${s.house}`)
+  assert.ok(s.tier >= 2)
+  stage = 'landed'
+  t += dt
+  inst.step(dt, t, 0)
+  for (let x; (x = inst.takeToast()); ) toasts.push(x)
+  assert.equal(inst.busy(), false, 'landed 让出 busy')
+  assert.equal(cheer.visible, false, '散场即隐藏')
+  const end = toasts.filter(x => x.includes('全场合拍'))
+  assert.equal(end.length, 1)
+  assert.ok(end[0].includes(`${B.length}/${B.length}`) && end[0].includes('最佳观众') && !end[0].includes('\n'), end[0])
+  inst.dispose()
 })
