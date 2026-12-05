@@ -570,6 +570,8 @@ class Builder:
         self.shop_sign_uv = []
         self.shop_glass_tris = []
         self.shop_glass_uv = []
+        self.water_tris = []
+        self.water_uv = []
         self.shop_lit_tris = []
         self.shop_lit_uv = []
         self.lit_tris = []
@@ -722,6 +724,13 @@ class Builder:
             span = np.maximum(coords.max(axis=1, keepdims=True) - cmin, 1e-6)
             self.shop_glass_tris.append(tris)
             self.shop_glass_uv.append((coords - cmin) / span)
+            return
+
+        if mat == 'water':
+            cmin = coords.min(axis=1, keepdims=True)
+            span = np.maximum(coords.max(axis=1, keepdims=True) - cmin, 1e-6)
+            self.water_tris.append(tris)
+            self.water_uv.append((coords - cmin) / span)
             return
 
         if mat in self.tiled:
@@ -963,6 +972,15 @@ def export_landmark(name, build_fn, *, reuse_atlas=False):
         metallicFactor=0.18,
         doubleSided=True,
     )
+    mat_water = trimesh.visual.material.PBRMaterial(
+        name='nikoniko_fountain_water',
+        baseColorFactor=[170, 214, 232, 120],
+        emissiveFactor=[0.05, 0.08, 0.10],
+        alphaMode='BLEND',
+        roughnessFactor=0.05,
+        metallicFactor=0.0,
+        doubleSided=True,
+    )
     tiled_mats = {
         'glass': trimesh.visual.material.PBRMaterial(
             name='B_curtain_glass',
@@ -1044,6 +1062,12 @@ def export_landmark(name, build_fn, *, reuse_atlas=False):
             uv = np.concatenate(builder.shop_glass_uv, axis=0).reshape(-1, 2)
             mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat_shop_glass)
             scene.add_geometry(mesh, node_name=f'{layer}_shop_glass', parent_node_name=layer)
+
+        if builder.water_tris:
+            mesh = pack_tris(builder.water_tris)
+            uv = np.concatenate(builder.water_uv, axis=0).reshape(-1, 2)
+            mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat_water)
+            scene.add_geometry(mesh, node_name=f'{layer}_water', parent_node_name=layer)
 
         if builder.lit_tris:
             mesh = pack_tris(builder.lit_tris)
