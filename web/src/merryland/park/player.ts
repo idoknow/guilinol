@@ -5,14 +5,16 @@
  * DOM 键鼠事件仍由 ui.ts 收集后转进来，这里只管姿态、碰撞与相机避障。
  *
  * 朝向约定同宿主：camera.rotation = (pitch, yaw, 0, 'YXZ')，yaw 朝 (−sin, −cos) 看；pose().yaw / pitch 是相机朝向。
- * 吊臂：注视点 = 脚底 + 1.45 m，沿视线反向外伸；途中碰到障碍占地（墙 / 柱 / 建筑 / 树干）立即收短、放开后缓出；
- * 落点再抬到地面 / 桥面与水面（WATER_Y + 0.3）以上 —— 相机不入墙、不入水。
+ * 吊臂：注视点 = 脚底 + 1.45 m，沿视线反向外伸。跟拍时臂长由 park/cam-clear.ts 求：障碍占地（墙 / 柱 / 建筑 / 树干，
+ * 细栏按矮栏）+ 体块三角（园区远圈总表 + 附近近圈簇网格：城门洞上方城墙、门楼、棚顶、挑檐等不进碰撞表的体块）
+ * 挡住就沿臂往人收，平滑收放；合影 / 开场运镜沿用旧版占地收短。落点最后过 clampCamera 抬到地面 / 桥面与水面（WATER_Y + 0.3）以上 —— 相机不入墙、不入水。
  */
 import * as THREE from 'three'
-import { MLD_PARK_Y, MLD_PLAYER, type MldObstacle } from '../contract.ts'
+import { MLD_OBSTACLES, MLD_PARK_Y, MLD_PLAYER, type MldObstacle } from '../contract.ts'
 import { floorAt, insideObstacle, isWater, nearestWalkable, resolveMove, type MldOneWay } from '../collision.ts'
 import { Bucket, Kit, solidMaterial } from '../kit.ts'
 import { REFLECT_LAYER } from './build.ts'
+import { BoomSmoother, CAM_STEP, CamLead, FOOT_MIN_REACH, FootprintIndex, OVER_ROOF, TRI_CELL_M, TriGrid, TriSet, armMode, armReach, newArmHit, type ArmQuery } from './cam-clear.ts'
 import type { MldTier } from './core/types.ts'
 import {
   GLOL_WARM_TIMEOUT_MS,
@@ -44,11 +46,86 @@ const TAU = Math.PI * 2
 const LOOK_Y = 1.45
 /** 第三人称仰视上限（再往上相机就钻地了）。 */
 const PITCH_MAX = Math.min(MLD_PLAYER.pitchMax, 0.5)
-const CAM_STEP = 0.35
-/** 障碍是无高度的平面占地：吊臂采样点高出脚底这么多即视为已越过屋顶，不再据此收短。 */
-const OVER_ROOF = 12
 /** 固定验收机位允许的最长吊臂（林丘顶俯瞰 30 m）。 */
 const SHOT_BOOM_MAX = 40
+/** 镜头体块数据 ①：园区远圈总表（core/piece.ts buildFarBatch，常驻，每簇只收 ≥ 4 m 大件、限 900 三角）。 */
+const FAR_MESH = 'mld-far'
+/** 镜头体块数据 ②：玩家附近的近圈簇网格（core/piece.ts nearJob `${簇}:near:toon`，流式进出；城门 / 外墙 / 站台棚等全件在这）。 */
+const NEAR_MESH = /:near:toon$/
+/** 隔这么久（秒）扫一遍场景，收新进来的簇网格、丢掉已移走的。 */
+const OCC_SCAN_S = 1
+/** 场景扫描分帧：每帧最多遍历这么久（毫秒），一遍扫完再结算移走的网格。 */
+const OCC_SCAN_MS = 0.25
+/** 簇网格包围盒离玩家这么近（米，XZ）才建 / 用三角网格（最长臂 + 余量）。 */
+const OCC_RANGE_M = MLD_PLAYER.followMax + 6
+/** 离开范围 / 被藏起超过这么久（秒）就释放三角网格（省内存，回来再建）。 */
+const OCC_IDLE_S = 8
+/** 近圈簇网格：三条边都短于此（米）的三角不收（灯笼 / 垛口 / 招牌这类小件不挡镜头，CAM_CLEAR 会让镜）。 */
+const OCC_MIN_EDGE_M = 1.2
+/** 近圈簇网格的三角网格格子边长（米；件密，格子比远圈总表细）。 */
+const OCC_NEAR_CELL_M = 4
+/** 每帧建三角网格的时间预算（毫秒；分帧建，建好前已收的部分照样生效）。 */
+const OCC_BUILD_MS = 0.6
+/** 分帧建网格每块三角数（块小，超预算不多）。 */
+const OCC_BUILD_CHUNK = 400
+/** 相机离地余量（米，离地面 / 桥面）。地形线 §7-4 的「≥ 地面 + 0.5」避台改这里与 clampCamera。 */
+const CAM_FLOOR_CLEAR = MLD_PLAYER.camRadius + 0.12
+
+/** 跟拍镜头避障统计（?verify 探针读：window.__mldCamClip()）。 */
+export interface CamClipStats {
+  readonly tris: number
+  /** 当前参与判定的网格数（远圈总表 + 附近簇）。 */
+  readonly meshes: number
+  /** 还没建完的网格数。 */
+  readonly building: number
+  readonly footprints: number
+  readonly frames: number
+  /** 每帧遮挡判定（armReach + 平滑）耗时：均值 / 峰值（毫秒）。 */
+  readonly avgMs: number
+  readonly maxMs: number
+  /** 每帧网格登记（每秒一次场景扫描 + 分帧建网格）耗时：均值 / 峰值（毫秒）。 */
+  readonly occAvgMs: number
+  readonly occMaxMs: number
+  /** 网格登记超 1 ms 的帧数。 */
+  readonly occSlow: number
+  readonly buildMs: number
+  readonly reach: number
+  readonly boom: number
+  readonly by: number
+  readonly tested: number
+}
+
+/** 镜头体块网格登记（远圈总表 / 近圈簇网格）。grid 只在玩家附近时建（分帧），走远 / 藏起 OCC_IDLE_S 后释放。 */
+interface OccEntry {
+  readonly geo: THREE.BufferGeometry
+  readonly pos: ArrayLike<number>
+  readonly total: number
+  readonly far: boolean
+  /** 世界包围盒。 */
+  readonly box: THREE.Box3
+  /** 局部 → 世界（列主序；簇网格静止，登记时取一次）。 */
+  readonly m: ArrayLike<number>
+  grid: TriGrid | null
+  /** 已收到第几个三角。 */
+  done: number
+  idle: number
+}
+
+/** o 到 scene 一路都可见（流式器藏起 / 摘下的簇网格不算）。 */
+function shown(o: THREE.Object3D, scene: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) {
+    if (!p.visible) return false
+    if (p === scene) return true
+  }
+  return false
+}
+
+/** 世界包围盒在 XZ 上离 (x, z) 不超过 r。 */
+function boxNear(b: THREE.Box3, x: number, z: number, r: number): boolean {
+  const dx = Math.max(b.min.x - x, 0, x - b.max.x)
+  const dz = Math.max(b.min.z - z, 0, z - b.max.z)
+  return dx * dx + dz * dz <= r * r
+}
 
 const C = {
   jacket: 0xf07a28,
@@ -246,6 +323,24 @@ export class ParkPlayer {
   private glol: GlolPlayerHandle | null = null
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
+  /** 跟拍臂长平滑（cam-clear.ts）。 */
+  private readonly smooth = new BoomSmoother(MLD_PLAYER.follow)
+  private readonly arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
+  private readonly armHit = newArmHit()
+  private readonly lead = new CamLead()
+  private foot: FootprintIndex | null = null
+  private footLen = -1
+  private footFirst: MldObstacle | undefined = undefined
+  private footLast: MldObstacle | undefined = undefined
+  /** 体块三角：本帧参与判定的网格（远圈总表 + 附近簇）。 */
+  private readonly occ = new TriSet()
+  private readonly occMeshes = new Map<THREE.Mesh, OccEntry>()
+  private occScan = 0
+  /** 分帧扫描：待访问节点栈与本遍见过的网格（栈空 = 本遍扫完）。 */
+  private readonly scanStack: THREE.Object3D[] = []
+  private readonly scanSeen = new Set<THREE.Mesh>()
+  private scanning = false
+  private readonly clip = { frames: 0, ms: 0, maxMs: 0, occMs: 0, occMaxMs: 0, occSlow: 0, buildMs: 0 }
 
   constructor(camera: THREE.PerspectiveCamera, private readonly extra: readonly MldObstacle[]) {
     this.camera = camera
@@ -254,6 +349,52 @@ export class ParkPlayer {
     this.mat = solidMaterial({ roughness: 0.78 })
     this.rig = buildAvatar(this.mat)
     this.avatar = this.rig.root
+    if (typeof location !== 'undefined' && /[?&]verify\b/.test(location.search)) {
+      const g = globalThis as { __mldCamClip?: () => CamClipStats; __mldCamFoot?: () => ReturnType<ParkPlayer['footProbe']> }
+      g.__mldCamClip = () => this.camClipStats()
+      g.__mldCamFoot = () => this.footProbe()
+    }
+  }
+
+  /** 跟拍镜头避障统计：体块三角数、占地数、每帧判定耗时（均值 / 峰值）、当前臂长与挡住来源（0 无 / 1 占地 / 2 体块）。 */
+  camClipStats(): CamClipStats {
+    const c = this.clip
+    return {
+      tris: this.occ.count,
+      meshes: this.occ.grids.length,
+      building: [...this.occMeshes.values()].filter(e => e.grid && e.done < e.total).length,
+      footprints: this.foot?.size ?? 0,
+      frames: c.frames,
+      avgMs: c.frames ? c.ms / c.frames : 0,
+      maxMs: c.maxMs,
+      occAvgMs: c.frames ? c.occMs / c.frames : 0,
+      occMaxMs: c.occMaxMs,
+      occSlow: c.occSlow,
+      buildMs: c.buildMs,
+      reach: this.camDist,
+      boom: this.boom,
+      by: this.armHit.by,
+      tested: this.armHit.tested,
+    }
+  }
+
+  /** 验收对账（?verify 探针 window.__mldCamFoot()）：沿当前臂找第一个挡镜头的占地，索引与 collision.insideObstacle 各报一个 label。 */
+  footProbe(): { footHit: string | null; footHitOld: string | null } {
+    const cp = Math.cos(this.pitch)
+    const bx = Math.sin(this.yaw) * cp
+    const by = -Math.sin(this.pitch)
+    const bz = Math.cos(this.yaw) * cp
+    const ly = this.feetY + LOOK_Y
+    let footHit: string | null = null
+    let footHitOld: string | null = null
+    for (let d = CAM_STEP; d <= this.boom + 1e-6 && !(footHit && footHitOld); d += CAM_STEP) {
+      const x = this.x + bx * d
+      const z = this.z + bz * d
+      const h = ly + by * d - this.feetY
+      if (!footHit) footHit = this.foot?.hitLabel(x, z, MLD_PLAYER.camRadius, h) ?? null
+      if (!footHitOld && h < OVER_ROOF) footHitOld = insideObstacle(x, z, MLD_PLAYER.camRadius, this.extra)
+    }
+    return { footHit, footHitOld }
   }
 
   /** 异步加载主城同款 GLOL 玩家角色；失败、无存档或 node 环境静默保留方块小人。 */
@@ -642,45 +783,179 @@ export class ParkPlayer {
     r.body.rotation.x = (this.running ? 0.13 : 0.04) * Math.min(1, this.swing)
   }
 
+  /** 镜头占地（碰撞表 + b.extra，extra 变长就重建）与体块三角（远圈总表常驻 + 附近簇网格分帧建、走远释放）。 */
+  private occluders(dt: number): void {
+    // extra 运行时有增删（小游戏 / 彩蛋 push、splice）：同 collision.getExtraGrid 按长度 + 首尾判变
+    const ex = this.extra
+    if (ex.length !== this.footLen || ex[0] !== this.footFirst || ex[ex.length - 1] !== this.footLast) {
+      this.footLen = ex.length
+      this.footFirst = ex[0]
+      this.footLast = ex[ex.length - 1]
+      this.foot = new FootprintIndex([...MLD_OBSTACLES, ...ex])
+    }
+    const scene = this.avatar.parent
+    if (!scene) return
+    // 场景扫描：每 OCC_SCAN_S 起一遍，分帧遍历（每帧 ≤ OCC_SCAN_MS），一遍扫完再丢掉没见到的网格
+    if (!this.scanning) {
+      this.occScan -= dt
+      if (this.occScan <= 0) {
+        this.occScan = OCC_SCAN_S
+        this.scanning = true
+        this.scanSeen.clear()
+        this.scanStack.length = 0
+        this.scanStack.push(scene)
+      }
+    }
+    if (this.scanning) {
+      const until = performance.now() + OCC_SCAN_MS
+      const stack = this.scanStack
+      let k = 0
+      while (stack.length) {
+        if ((++k & 63) === 0 && performance.now() > until) break
+        const o = stack.pop()!
+        const ch = o.children
+        for (let i = 0; i < ch.length; i++) stack.push(ch[i])
+        if (o instanceof THREE.Mesh) this.occRegister(o)
+      }
+      if (!stack.length) {
+        this.scanning = false
+        for (const o of [...this.occMeshes.keys()]) if (!this.scanSeen.has(o)) this.occMeshes.delete(o)
+      }
+    }
+    // 本帧参与判定的网格 + 分帧建
+    const grids = this.occ.grids
+    grids.length = 0
+    const deadline = performance.now() + OCC_BUILD_MS
+    for (const [o, e] of this.occMeshes) {
+      const use = e.far || (shown(o, scene) && boxNear(e.box, this.x, this.z, OCC_RANGE_M))
+      if (!use) {
+        if (e.grid && (e.idle += dt) > OCC_IDLE_S) {
+          e.grid = null
+          e.done = 0
+        }
+        continue
+      }
+      e.idle = 0
+      if (!e.grid) e.grid = new TriGrid(e.total, e.far ? TRI_CELL_M : OCC_NEAR_CELL_M)
+      while (e.done < e.total && performance.now() < deadline) {
+        const to = Math.min(e.total, e.done + OCC_BUILD_CHUNK)
+        const t0 = performance.now()
+        e.grid.add(e.pos, e.done, to, e.m, e.far ? 0 : OCC_MIN_EDGE_M)
+        this.clip.buildMs += performance.now() - t0
+        e.done = to
+      }
+      grids.push(e.grid)
+    }
+  }
+
+  /** 扫描到的网格：远圈总表 / 近圈簇网格登记进 occMeshes（几何换了重登）。 */
+  private occRegister(o: THREE.Mesh): void {
+    const far = o.name === FAR_MESH
+    if (!far && !NEAR_MESH.test(o.name)) return
+    const e = this.occMeshes.get(o)
+    if (e && e.geo === o.geometry) {
+      this.scanSeen.add(o)
+      return
+    }
+    const geo = o.geometry as THREE.BufferGeometry
+    const pos = geo.getAttribute('position')
+    // 两路都是非索引三角汤（远圈总表的索引只做显隐重排）：顶点按序 3 个一组
+    if (!(pos instanceof THREE.BufferAttribute) || pos.itemSize !== 3 || pos.normalized || (geo.index && !far)) return
+    if (!geo.boundingBox) geo.computeBoundingBox()
+    o.updateWorldMatrix(true, false)
+    const box = geo.boundingBox!.clone().applyMatrix4(o.matrixWorld)
+    this.scanSeen.add(o)
+    this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0 })
+  }
+
+  /**
+   * 相机落点统一出口：现只做「不入地、不入水」抬高（地面 / 桥面 + CAM_FLOOR_CLEAR，水面 WATER_Y + 0.3），返回是否抬过。
+   * 地形线 §7 第 4 步的「镜头点 y ≥ 地面高 + 0.5」避台接这里：把 floor 换成地形口径、余量换成 0.5 即可，臂长 / 平滑不用动。
+   */
+  private clampCamera(p: THREE.Vector3): boolean {
+    const floor = MLD_PARK_Y + floorAt(p.x, p.z) + CAM_FLOOR_CLEAR
+    const water = isWater(p.x, p.z) ? MLD_PARK_Y + WATER_Y + 0.3 : -Infinity
+    const lifted = Math.max(floor, water)
+    if (p.y >= lifted) return false
+    p.y = lifted
+    return true
+  }
+
   private apply(dt: number): void {
     this.animate(dt)
     const tx = this.x
     const ty = this.feetY + LOOK_Y
     const tz = this.z
     const cp = Math.cos(this.pitch)
+    const sp = Math.sin(this.pitch)
+    const sy = Math.sin(this.yaw)
+    const cy0 = Math.cos(this.yaw)
     // 吊臂方向 = 视线反向
-    const bx = Math.sin(this.yaw) * cp
-    const by = -Math.sin(this.pitch)
-    const bz = Math.cos(this.yaw) * cp
-    let reach = this.boom
-    if (!this.shotLock) {
-      for (let d = CAM_STEP; d <= this.boom + 1e-6; d += CAM_STEP) {
-        const px = tx + bx * d
-        const pz = tz + bz * d
-        if (ty + by * d - this.feetY < OVER_ROOF && insideObstacle(px, pz, MLD_PLAYER.camRadius, this.extra)) {
-          reach = Math.max(0.45, d - CAM_STEP)
-          break
+    const bx = sy * cp
+    const by = -sp
+    const bz = cy0 * cp
+    const mode = armMode({ shotLock: this.shotLock, photo: this.photo !== null, intro: this.intro !== null })
+    if (mode === 'clear') {
+      const t0 = performance.now()
+      this.occluders(dt)
+      const t1 = performance.now()
+      const q = this.arm
+      q.lx = tx
+      q.ly = ty
+      q.lz = tz
+      q.bx = bx
+      q.by = by
+      q.bz = bz
+      q.boom = this.boom
+      q.feetY = this.feetY
+      // 相机右 = (cos yaw, 0, −sin yaw)；上 = 臂 × 右（单位、与两者都垂直）
+      q.rx = cy0
+      q.ry = 0
+      q.rz = -sy
+      q.ux = sy * sp
+      q.uy = cp
+      q.uz = cy0 * sp
+      this.lead.step(tx + bx * this.boom, ty + by * this.boom, tz + bz * this.boom, bx, by, bz, dt)
+      q.ax = this.lead.x
+      q.ay = this.lead.y
+      q.az = this.lead.z
+      const hit = armReach(q, this.foot, this.occ, this.armHit)
+      this.camDist = this.smooth.step(hit.reach, hit.zones, hit.nz, dt, hit.by !== 0)
+      const ms = performance.now() - t1
+      const occMs = t1 - t0
+      const c = this.clip
+      c.frames++
+      c.ms += ms
+      c.occMs += occMs
+      if (ms > c.maxMs) c.maxMs = ms
+      if (occMs > c.occMaxMs) c.occMaxMs = occMs
+      if (occMs > 1) c.occSlow++
+    } else {
+      // 固定机位 / 合影 / 开场运镜：旧版平面占地收短，行为不变
+      let reach = this.boom
+      if (mode === 'legacy') {
+        for (let d = CAM_STEP; d <= this.boom + 1e-6; d += CAM_STEP) {
+          const px = tx + bx * d
+          const pz = tz + bz * d
+          if (ty + by * d - this.feetY < OVER_ROOF && insideObstacle(px, pz, MLD_PLAYER.camRadius, this.extra)) {
+            reach = Math.max(FOOT_MIN_REACH, d - CAM_STEP)
+            break
+          }
         }
       }
+      // 收短立即生效，放开后缓出（不「弹」）。
+      if (reach < this.camDist || dt <= 0) this.camDist = reach
+      else this.camDist += (reach - this.camDist) * (1 - Math.exp(-4 * dt))
+      this.smooth.snap(this.camDist)
+      this.lead.reset()
     }
-    // 收短立即生效，放开后缓出（不「弹」）。
-    if (reach < this.camDist || dt <= 0) this.camDist = reach
-    else this.camDist += (reach - this.camDist) * (1 - Math.exp(-4 * dt))
 
-    const cx = tx + bx * this.camDist
-    const cz = tz + bz * this.camDist
-    let cy = ty + by * this.camDist
-    const floor = MLD_PARK_Y + floorAt(cx, cz) + MLD_PLAYER.camRadius + 0.12
-    const water = isWater(cx, cz) ? MLD_PARK_Y + WATER_Y + 0.3 : -Infinity
-    const lifted = Math.max(floor, water)
     const cam = this.camera
-    if (cy < lifted) {
+    cam.position.set(tx + bx * this.camDist, ty + by * this.camDist, tz + bz * this.camDist)
+    if (this.clampCamera(cam.position)) {
       // 抬高后仍盯住注视点（仰视时贴地掠过草面 / 水面）。
-      cy = lifted
-      cam.position.set(cx, cy, cz)
       cam.lookAt(tx, ty, tz)
     } else {
-      cam.position.set(cx, cy, cz)
       cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
     }
     // 吊臂收到头部以内：藏起角色，免得镜头里只剩后脑勺。
