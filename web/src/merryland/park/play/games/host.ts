@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -34,6 +34,8 @@ import { RAT, RAT_ROOM, createRat, holeAt, holeUnder, nearRatStall, ratFront, ty
 import { createRatView } from './rat/view.ts'
 import { PHOTO, PHOTO_ROOM, createPhoto, nearPhoto, onSpot, photoHome, spotAt, spotOf, type PhotoGame, type ShotGrade } from './photo/rules.ts'
 import { createPhotoView } from './photo/view.ts'
+import { FREEZE, FREEZE_ROOM, atFreezeStart, bellAt, callerAt, createFreeze, freezeHome, laneAt, laneOf as freezeLane, nearFreeze, type FreezeGame } from './freeze/rules.ts'
+import { createFreezeView } from './freeze/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -80,7 +82,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -91,6 +93,7 @@ export interface GameHostState {
   readonly lantern: string
   readonly rat: string
   readonly photo: string
+  readonly freeze: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -1140,10 +1143,127 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles]
+  // ── 一二三木头人 ──
+  const fs = FREEZE_SITE
+  const fView = createFreezeView(o.toon, o.tier, fs)
+  group.add(fView.group)
+  let fg: FreezeGame | null = null
+  /** 本机正被这桌 walkTo（被看见领回去 / 验收自动跑）。 */
+  let fWalk = false
+  /** `?verify` 自动跑：念字时往铃走、转身就停、够得着就敲；greedy = 盯着也不停（截「被看见」用）。 */
+  let autoFreeze: false | 'safe' | 'greedy' = false
+  const fFace = Math.atan2(fs.u[0], fs.u[1])
+  const fRelease = () => {
+    if (!fWalk) return
+    fWalk = false
+    o.player.stopWalk()
+  }
+  const fWalkTo = (a: number, b: number) => {
+    const p = laneAt(fs, a, b)
+    o.player.walkTo(p.x, p.z, fFace)
+    fWalk = true
+  }
+  const autoFreezeStep = (g: FreezeGame) => {
+    if (g.canRing(GAME_ME)) {
+      fRelease()
+      g.input(GAME_ME, { kind: 'ring' })
+      return
+    }
+    const ph = g.phase
+    if (ph === 'go' || (autoFreeze === 'greedy' && (ph === 'turn' || ph === 'look'))) fWalkTo(FREEZE.len + FREEZE.bellD - 0.9, 0)
+    else fRelease()
+  }
+  const freeze: Table = {
+    key: 'freeze',
+    name: fs.name,
+    seal: '木',
+    room: createSessionRoom({ rules: FREEZE_ROOM, fill: fill(fs.c, () => freeze.room.seats()) }),
+    at: [laneAt(fs, FREEZE.len / 2, 0).x, laneAt(fs, FREEZE.len / 2, 0).z],
+    canJoin: (x, z) => atFreezeStart(fs, x, z),
+    wandered: (x, z) => !nearFreeze(fs, x, z, 3),
+    walks: false,
+    watchR: FREEZE.len / 2 + WATCH_M,
+    drop: id => fg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    feat: () => (fg && fg.order(GAME_ME) >= 0 && fg.caught(GAME_ME) === 0 ? { id: 'merryland.freeze.still', label: '一次没被看见' } : null),
+    begin(seed, ids) {
+      fView.clear()
+      fRelease()
+      fg = createFreeze({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      fg = null
+      fRelease()
+      fView.clear()
+    },
+    stepGame(dt) {
+      const g = fg
+      if (!g) return null
+      if (freeze.room.seat(GAME_ME)) {
+        const me = freezeLane(fs, o.player.x, o.player.z)
+        g.input(GAME_ME, { kind: 'pos', a: me.a, b: me.b })
+        const m = g.mode(GAME_ME)
+        // 被看见：按步行速度领回 6 m（不瞬移），退到位交还
+        if (m === 'back') fWalkTo(g.backTo(GAME_ME), me.b)
+        else if (verifyProbe && autoFreeze && m === 'run') autoFreezeStep(g)
+        else fRelease()
+      } else fRelease()
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) {
+        if (e.type === 'fx' && e.fx.kind === 'ring') fView.ring()
+        else if (e.type === 'done') rows = e.rows
+      }
+      freeze.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const g = fg
+      const seats = freeze.room.seats()
+      const ids = g ? g.players : seats.map(s => s.id)
+      for (const s of seats) {
+        if (s.kind !== 'npc') continue
+        const i = ids.indexOf(s.id)
+        if (i < 0) continue
+        if (g) {
+          const q = g.pos(s.id)
+          const p = laneAt(fs, q.a, q.b)
+          borrower.steer(s.id, p.x, p.z, fs.u[0], fs.u[1], 4.5)
+        } else {
+          const h = freezeHome(fs, i)
+          borrower.steer(s.id, h.x, h.z, Math.sin(h.face), Math.cos(h.face))
+        }
+      }
+    },
+    stepView(dt) {
+      const g = fg && !fg.done ? fg : null
+      fView.step(dt, g ? g.facing() : 1, g ? g.phase : null)
+    },
+    input: () => !!fg && fg.input(GAME_ME, { kind: 'ring' }),
+    playHud: () => (fg && !fg.done && fg.canRing(GAME_ME) ? { prompt: '敲铃', act: '敲' } : null),
+    playStatus() {
+      const g = fg
+      if (!g) return ''
+      const m = g.mode(GAME_ME)
+      if (m === 'done') return `第 ${g.order(GAME_ME) + 1} 个敲到铃`
+      if (m === 'back') return '被看见了 · 退回去'
+      const t = `${Math.ceil(g.timeLeft())} 秒`
+      if (g.phase === 'ready') return `站好 · ${t}`
+      if (g.phase === 'go') return `${FREEZE.said.slice(0, g.said()).join('')} · ${t}`
+      return `别动 · ${t}`
+    },
+    scores: () => fg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      fView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo, freeze] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles, ...fView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles + fView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -1298,6 +1418,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         lantern: lantern.room.phase,
         rat: rat.room.phase,
         photo: photo.room.phase,
+        freeze: freeze.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1319,6 +1440,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       lView.clear()
       tView.clear()
       hView.clear()
+      fView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -1342,6 +1464,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       lView.dispose()
       tView.dispose()
       hView.dispose()
+      fView.dispose()
       group.removeFromParent()
     },
   }
@@ -1458,6 +1581,31 @@ export function createGameHost(o: GameHostOptions): GameHost {
           scores: hg?.scores() ?? [],
           view: hView.probe(),
         }),
+        /** 一二三木头人：本机自动跑（safe 转身就停 / greedy 盯着也跑；false 关）。 */
+        autoFreeze(mode: false | 'safe' | 'greedy' = 'safe') {
+          autoFreeze = mode
+        },
+        /** 一二三木头人跑道 / 铃 / 木头人 / 本局（取景用）。 */
+        freezeAt: () => {
+          const g = fg
+          return {
+            c: fs.c,
+            u: fs.u,
+            len: FREEZE.len,
+            home: freezeHome(fs, 0),
+            bell: bellAt(fs),
+            caller: callerAt(fs),
+            tri: fView.triangles,
+            meshes: fView.group.children.length,
+            phase: g?.phase ?? null,
+            said: g?.said() ?? 0,
+            facing: g?.facing() ?? null,
+            me: g ? { ...g.pos(GAME_ME), mode: g.mode(GAME_ME), caught: g.caught(GAME_ME), order: g.order(GAME_ME), back: g.backTo(GAME_ME) } : null,
+            runners: g ? g.players.map(id => ({ id, ...g.pos(id), mode: g.mode(id), order: g.order(id) })) : [],
+            scores: g?.scores() ?? [],
+            view: fView.probe(),
+          }
+        },
         /** 放河灯：本机自动放灯 + 沿岸点赞。 */
         autoLantern(on = true) {
           autoLantern = on

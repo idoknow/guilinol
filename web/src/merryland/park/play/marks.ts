@@ -9,7 +9,7 @@ import { CLAW_SITE } from '../extras/claw/site.ts'
 import { SHOOT_SITE } from '../extras/shooting/site.ts'
 import { STAGE_C } from '../extras/theatre/sites.ts'
 import { FIELD } from '../extras/treasure/sites.ts'
-import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
+import { DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
 
 export interface PlayMark {
   readonly id: string
@@ -34,6 +34,8 @@ export const PLAY_MARKS: readonly PlayMark[] = [
   mark(RAT_SITE.id, '鼠', [RAT_SITE.c[0] + RAT_SITE.n[1] * 7 + RAT_SITE.n[0] * 2.5, RAT_SITE.c[1] - RAT_SITE.n[0] * 7 + RAT_SITE.n[1] * 2.5]),
   // 合影站位排离猜灯谜场心仅 16.6 m，印落相机后 2 m
   mark(PHOTO_SITE.id, '影', [PHOTO_SITE.c[0] + PHOTO_SITE.n[0] * (PHOTO_SITE.camD + 2), PHOTO_SITE.c[1] + PHOTO_SITE.n[1] * (PHOTO_SITE.camD + 2)]),
+  // 印落跑道中段
+  mark(FREEZE_SITE.id, '木', [FREEZE_SITE.c[0] + FREEZE_SITE.u[0] * 9, FREEZE_SITE.c[1] + FREEZE_SITE.u[1] * 9]),
   mark('extra.shooting', '靶', SHOOT_SITE.counter),
   mark('extra.bumper', '碰', BUMP_SITE.c),
   mark('extra.claw', '抓', CLAW_SITE.origin),
