@@ -131,3 +131,18 @@ export default mod
 - runtime 的处理：有插件要轴时，移动键和摇杆全部交给插件，玩家本身不动；F、C、拖拽转视角不变。没有插件要轴时，行为和以前一样。
 - HUD 只换提示文字。「W A S D 行走」里的「行走」换成插件的动作词；触屏摇杆照常显示（`.mld-park[data-flow="steer"]`），跑键收起。没有新增 DOM 或 CSS。
 - 插件拿到轴后自己负责驱动载具，比如镭射战船通过 `rides/pacific.laser/seat.ts` 的 `laserHelm` 接管船体位姿。座位和相机读的是同一个位姿函数，所以会跟着一起动。不要另外去推相机或玩家。
+
+## 同班分组（12-05）
+
+排队和上车的单位从「一个人」改成「一组」（1–4 人，带组 id）。纯逻辑在 `park/life/ride-groups.ts`（无 three，单测 `ride-groups.test.mjs`），人流接线在 `park/life/sim.ts`。
+
+- **谁和谁一组**：游客挑中一个开了 flow 的项目时，就近（`RECRUIT_M` 5 m 内、正在走、还没组）拉 0–3 个人一起去，组人数按 `GROUP_MIX`（单人 35% / 两人 35% / 三人 18% / 四人 12%，平均约 2 人），同组同目的地、同步速。开园直接摆进队里的那批，相邻到队的凑成组。`sim.flowGroup(i)` 读组 id（单人 −1）。
+- **玩家的组**：玩家 + 同房间真人（`setRideParty(fn)` 注入，`rideParty()` 读）。现在没联机房间，玩家是单人组；接口留好，注入后玩家组按 `1 + 同伴数` 占座，同伴座记 `remote`。
+- **排队**：组员到队时插在本组最后一人后面（不插到玩家前面）；本组已经上车走了的掉队者改单人排队尾。队位上同组往组心收拢（`GROUP_PACK` 0.6，组心仍在整数队位），远看一簇一簇。
+- **分座**（`planBoarding`）：车厢布局查 `SEAT_LAYOUT`（项目 id → 每节座数 / 每排座数；没登记 = 整班一节一排）。
+  - 同组坐同一节；两人组同排相邻；能同排就同排，不能就先占空排。
+  - 放不下的组整组等下一班，绝不拆；它后面的多人组也不越过它。
+  - 单人可以补空座：只看队首 `capacity + FILL_LOOKAHEAD`（8）人以内，优先补最满的那节。
+- **本班名单**：每次放行 `publishBatch(id, layout, seats)`；`rideBatch(id)` 最近一班，`playerBatch(id)` 玩家坐的那一班（玩家还在车上时后面又放一班也不变），`carMates(batch, seat)` 同一节的人。当前队列 `rideQueue(id)`（验收 / 探针看成组）。
+- **项目怎么用**：在 `SEAT_LAYOUT` 登记自己的车厢（座号 = slot，`seat = car × 每节座数 + 排 × 每排座数 + 座`）；乘坐段 `playerBatch(RIDE_ID)` + `carMates` 拿同车厢的人。例：`rides/west.journey`（P17 同车厢打卡）。
+- 不动：乘坐中 NPC 显隐（V2-A）、闸口 / 排队迷宫几何（V2-B）。几何 0 增量。
