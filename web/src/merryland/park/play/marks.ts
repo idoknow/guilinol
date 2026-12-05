@@ -7,6 +7,8 @@
 import { BUMP_SITE } from '../extras/bumper/site.ts'
 import { CLAW_SITE } from '../extras/claw/site.ts'
 import { SHOOT_SITE } from '../extras/shooting/site.ts'
+import { STAGE_C } from '../extras/theatre/sites.ts'
+import { FIELD } from '../extras/treasure/sites.ts'
 import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
 
 export interface PlayMark {
@@ -35,4 +37,6 @@ export const PLAY_MARKS: readonly PlayMark[] = [
   mark('extra.shooting', '靶', SHOOT_SITE.counter),
   mark('extra.bumper', '碰', BUMP_SITE.c),
   mark('extra.claw', '抓', CLAW_SITE.origin),
+  mark('extra.treasure', '宝', FIELD.at),
+  mark('extra.theatre', '戏', STAGE_C),
 ]
