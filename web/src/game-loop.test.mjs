@@ -8,13 +8,23 @@ test('simulates in registry order before one presentation pass and sums CPU time
   const loop = createGameLoop({
     render: {update: (dt, alpha) => events.push(['render', dt, alpha])},
     physics: {fixedUpdate: dt => events.push(['physics', dt])},
-    control: {fixedUpdate: dt => events.push(['control', dt])},
+    player: {fixedUpdate: dt => events.push(['player', dt])},
   }, () => clock++)
   loop.frame(fixedStep * 2.5)
-  assert.deepEqual(events.map(([name]) => name), ['control','physics','control','physics','render'])
+  assert.deepEqual(events.map(([name]) => name), ['player','physics','player','physics','render'])
   assert.equal(events[0][1], fixedStep)
   assert.ok(Math.abs(events.at(-1)[2] - 0.5) < 1e-9)
-  assert.deepEqual(loop.systems(), {control:2, physics:2, render:1})
+  assert.deepEqual(loop.systems(), {player:2, physics:2, render:1})
+})
+
+test('dispatches all registered systems in budget order regardless of insertion order', () => {
+  const expected = ['input', 'gameplay', 'player', 'physics', 'traffic', 'npc', 'camera', 'stream', 'env', 'render', 'ui']
+  const called = []
+  const systems = Object.fromEntries([...expected].reverse().map(name => [name, {update: () => called.push(name)}]))
+  const loop = createGameLoop(systems)
+  loop.frame(0)
+  assert.deepEqual(called, expected)
+  assert.deepEqual(Object.keys(loop.systems()), expected)
 })
 
 test('30 and 120 Hz both advance 600 ticks in ten seconds', () => {

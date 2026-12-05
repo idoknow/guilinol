@@ -1,4 +1,4 @@
-export const systemOrder = ['input', 'gameplay', 'control', 'physics', 'traffic', 'camera', 'stream', 'render', 'ui'] as const
+export const systemOrder = ['input', 'gameplay', 'player', 'physics', 'traffic', 'npc', 'camera', 'stream', 'env', 'render', 'ui'] as const
 export type SystemName = typeof systemOrder[number]
 export interface GameSystem {
   fixedUpdate?(dt: number): void
