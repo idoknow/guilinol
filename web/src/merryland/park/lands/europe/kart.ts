@@ -31,10 +31,10 @@ export const KART_CHICANE_DIP = 2.0
 /** 维修发车道中心线 z / 维修墙 z（墙从进站弯到出站弯之间）。 */
 export const KART_PIT_Z = -8.95
 export const KART_PIT_WALL_Z = -6.85
-export const KART_PIT_WALL_X: readonly [number, number] = [-5.2, 6.8]
+export const KART_PIT_WALL_X: readonly [number, number] = [-11.0, 6.8]
 /** 出站：维修道直行到 x = OUT0，S 弯并入北直道于 x = OUT1；进站：北直道 x = IN0 起 S 弯切回维修道于 x = IN1。 */
 export const KART_PIT_OUT: readonly [number, number] = [6.0, 13.0]
-export const KART_PIT_IN: readonly [number, number] = [-10.0, -3.2]
+export const KART_PIT_IN: readonly [number, number] = [-16.0, -9.0]
 
 /** 内场草岛禁行芯（以场心为中心的矩形；真绿岛更大，见 legacy 画法）。 */
 export const KART_INFIELD_HW = 15
@@ -358,6 +358,43 @@ export function kartRideWait(t0: number): number {
 /** 乘坐车全程用时（不含倒数 / 等待）。 */
 export function kartRideDuration(): number {
   return rideRoute().tr.total
+}
+
+/** 同班座位数（= spec capacity）/ 候发车间距（米，沿维修道向西排）/ 出发错时（秒，后车晚起步 → 拉开车距）。 */
+export const KART_SEATS = 6
+export const KART_GRID_GAP_M = 2.1
+export const KART_GRID_DELAY_S = 0.35
+/** 第 slot 辆乘坐车停位（x 向西排，同一条维修道）。 */
+export function kartSlotWait(slot: number): { x: number; z: number; yaw: number } {
+  return { x: KART_WAIT.x - slot * KART_GRID_GAP_M, z: KART_WAIT.z, yaw: KART_WAIT.yaw }
+}
+
+/** 第 slot 辆乘坐车全程用时（含错时，不含倒数 / 等待）。 */
+export function kartSlotDuration(slot: number): number {
+  return rideRoute().tr.total + slot * KART_GRID_DELAY_S
+}
+
+/**
+ * 第 slot 辆乘坐车在班次出发后 u 秒的位姿：同一路线，后车晚起步 slot × DELAY、弧长再退 slot × GAP，
+ * 停位 / 收车位向西排开（路线开头是直道，往后延伸即维修道；进站弯已西移让出 6 个车位）。
+ */
+export function kartRidePoseSlot(u: number, slot: number, out: KartPose): number {
+  if (slot <= 0) return kartRidePose(u, out)
+  const r = rideRoute()
+  const back = slot * KART_GRID_GAP_M
+  const s = (u <= 0 ? 0 : sAtTime(r.tr, u - slot * KART_GRID_DELAY_S)) - back
+  if (s <= 0) {
+    out.x = KART_WAIT.x + s
+    out.z = KART_WAIT.z
+    out.yaw = KART_WAIT.yaw
+    out.roll = 0
+    return u <= 0 ? 0 : r.tr.speed[0]
+  }
+  poseAt(r.tr, s, out)
+  const f = Math.min(r.tr.n - 1, s / r.tr.step)
+  const a = Math.floor(f)
+  const b = Math.min(r.tr.n - 1, a + 1)
+  return r.tr.speed[a] + (r.tr.speed[b] - r.tr.speed[a]) * (f - a)
 }
 
 /** 乘坐车在出发后 u 秒（u < 0 = 还在候发位）的位姿；返回车速（m/s）。 */

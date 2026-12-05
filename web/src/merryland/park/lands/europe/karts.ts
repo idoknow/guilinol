@@ -2,8 +2,10 @@
 /**
  * D式漂移 · 卡丁车跑起来：4 辆绕圈 + 1 辆候发（= 乘坐车）+ 西北角备用车，两张 InstancedMesh（车身 toon 槽 + 车灯 night 槽）= +2 DC。
  * - 位姿：kart.ts（纯数学，测试同源）——按曲率限速跑圈，弯中绕前轴甩尾 + 朝弯外侧倾；车随地面高（西端缓坡）；
- * - 乘坐：registerSeat('europe.kart') 坐进候发车——倒数 → 出站并线 → 两圈 → 进站滑回原位（kartRidePose）；
- *   会话开始时按绕圈车相位算等待秒数，让乘坐车插在两车之间；会话结束后车自己跑完回位；
+ * - 乘坐：registerSeat('europe.kart') 按 ctx.slot 坐进第 slot 辆候发车（维修道向西一字排开，桌面 6 辆 / 移动 4 辆，
+ *   同班后车错时 0.35 s 起步、车距自然拉开）——倒数 → 出站并线 → 一圈 → 进站滑回各自车位（kartRidePoseSlot）；
+ *   同班（5 s 内开坐）共用出发时刻，按绕圈车相位算等待秒数让乘坐车队插进两车之间；没人坐的车位停着不动；会话结束后车自己跑完回位；
+ *   第一人称视线对车头偏航做 0.22 s 平滑（发夹弯甩尾不晃头）；
  * - 不占运转层骨位：自带 rig + animator，rig.userData.mldRide → park.ts > 180 m 自动不画；
  * - 省：只在上一帧真画过（onBeforeRender 打点）且相机 ≤ 60 m 时才写矩阵；夜里车灯走 night 槽自发光。
  */
@@ -14,8 +16,8 @@ import type { ParkBuild } from '../../build.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { groundHeight } from '../../terrain.ts'
 import {
-  KART_RACERS, KART_RIDE_COUNTDOWN_S, KART_SPARE_X, KART_SPARE_Z, KART_WAIT,
-  kartPose, kartRideDuration, kartRidePose, kartRideWait, type KartPose,
+  KART_RACERS, KART_RIDE_COUNTDOWN_S, KART_SEATS, KART_SPARE_X, KART_SPARE_Z,
+  kartPose, kartRideWait, kartSlotDuration, kartSlotWait, kartRidePoseSlot, type KartPose,
 } from './kart.ts'
 
 /** 停更距离（相机到场心，米）。 */
@@ -29,6 +31,10 @@ const EYE_Y = 0.95
 const EYE_Z = 0.04
 /** 两次座位调用间隔超过这么久 = 新一趟乘坐。 */
 const SEAT_GAP_S = 0.75
+/** 同班窗口：这么久内陆续坐进来的人共用同一出发时刻（NPC 每 0.6 s 一个）。 */
+const BATCH_S = 5
+/** 视线偏航平滑时间常数（秒）：弯里车头甩尾，头不跟着甩。 */
+const LOOK_TAU_S = 0.22
 
 function geoOf(draw: (k: Kit) => void): THREE.BufferGeometry | null {
   const bucket = new Bucket()
@@ -77,7 +83,9 @@ export function buildKarts(b: ParkBuild): void {
   // 备用车：桌面只摆一辆（西北角斜停），移动档不摆（实例数回到原 5 辆）
   const spares: readonly number[] = b.toon.tier === 'desktop' ? KART_SPARE_X.slice(-1) : []
   const RIDER = KART_RACERS
-  const n = KART_RACERS + 1 + spares.length
+  // 乘坐车：桌面 6 座全摆；移动档摆 4 辆（每辆 ≈ 380 △），多出的座位与前面的车共车（第 slot % 4 辆）
+  const SEATS = b.toon.tier === 'desktop' ? KART_SEATS : 4
+  const n = KART_RACERS + SEATS + spares.length
   const gy = (lx: number, lz: number) => groundHeight(kt.x + lx, kt.z + lz) + DECK_Y
   const rig = new THREE.Group()
   rig.name = 'mld-europe-karts'
@@ -115,25 +123,30 @@ export function buildKarts(b: ParkBuild): void {
     lights.setMatrixAt(i, m4)
   }
   // 备用车：西北角斜停（静态，只写一次）
-  spares.forEach((x, j) => put(RIDER + 1 + j, x, 0, KART_SPARE_Z, Math.PI / 2 + 0.5 - j * 0.12, 0))
+  spares.forEach((x, j) => put(RIDER + SEATS + j, x, 0, KART_SPARE_Z, Math.PI / 2 + 0.5 - j * 0.12, 0))
 
   // ── 乘坐车状态（座位函数与 animator 共用；t = 园区动画时钟） ──
-  const rideEnd = kartRideDuration()
-  let seatT = -Infinity
-  let rideT0 = -Infinity
-  let rideW = 0
-  const rideU = (t: number) => t - rideT0 - KART_RIDE_COUNTDOWN_S - rideW
-  const riding = (t: number) => t >= rideT0 && rideU(t) <= rideEnd + 0.5
-  /** 乘坐车位姿（不在乘坐 = 候发位怠速）；返回是否在路线上。 */
-  const riderPose = (t: number, out: KartPose): boolean => {
-    if (!riding(t)) {
-      out.x = KART_WAIT.x
-      out.z = KART_WAIT.z
-      out.yaw = KART_WAIT.yaw
+  // 每个座位（= 车）一份：最近一次座位调用 / 本趟出发时刻 / 等待秒数 / 视线偏航（平滑）。
+  const seatT = new Array<number>(SEATS).fill(-Infinity)
+  const rideT0 = new Array<number>(SEATS).fill(-Infinity)
+  const rideW = new Array<number>(SEATS).fill(0)
+  const lookYaw = new Array<number>(SEATS).fill(0)
+  const lookT = new Array<number>(SEATS).fill(-Infinity)
+  let batchT0 = -Infinity
+  let batchW = 0
+  const rideU = (k: number, t: number) => t - rideT0[k] - KART_RIDE_COUNTDOWN_S - rideW[k]
+  const riding = (k: number, t: number) => t >= rideT0[k] && rideU(k, t) <= kartSlotDuration(k) + 0.5
+  /** 第 k 辆乘坐车位姿（不在乘坐 = 候发位怠速）；返回是否在路线上。 */
+  const riderPose = (k: number, t: number, out: KartPose): boolean => {
+    if (!riding(k, t)) {
+      const w = kartSlotWait(k)
+      out.x = w.x
+      out.z = w.z
+      out.yaw = w.yaw
       out.roll = 0
       return false
     }
-    kartRidePose(rideU(t), out)
+    kartRidePoseSlot(rideU(k, t), k, out)
     return true
   }
 
@@ -142,30 +155,47 @@ export function buildKarts(b: ParkBuild): void {
       kartPose(i, t, pose)
       put(i, pose.x, 0, pose.z, pose.yaw, pose.roll)
     }
-    const moving = riderPose(t, pose) && rideU(t) > 0
-    // 停着时怠速抖（候发 / 倒数）
-    const idle = moving ? 0 : 1
-    put(RIDER, pose.x, idle * 0.012 * Math.abs(Math.sin(t * 37)), pose.z, pose.yaw, pose.roll + idle * 0.01 * Math.sin(t * 23))
+    for (let k = 0; k < SEATS; k++) {
+      const moving = riderPose(k, t, pose) && rideU(k, t) > 0
+      // 停着时怠速抖（只有已坐人的车：候发 / 倒数）；没人坐的车位熄火
+      const idle = !moving && t - seatT[k] < 30 ? 1 : 0
+      put(RIDER + k, pose.x, idle * 0.012 * Math.abs(Math.sin(t * 37 + k)), pose.z, pose.yaw, pose.roll + idle * 0.01 * Math.sin(t * 23 + k))
+    }
     body.instanceMatrix.needsUpdate = true
     lights.instanceMatrix.needsUpdate = true
   }
   update(0)
 
-  // 第一人称：坐进候发车（乘坐车），眼睛在头盔前沿、随车偏航 / 地面高
+  // 第一人称：按 ctx.slot 坐进候发车，眼睛在头盔前沿、随车偏航 / 地面高；视线偏航平滑
   const seatPose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
-  registerSeat(b, 'europe.kart', (t, seat, fwd) => {
-    if (!(t >= seatT && t - seatT < SEAT_GAP_S)) {
-      rideT0 = t
-      rideW = kartRideWait(t)
+  registerSeat(b, 'europe.kart', (t, seat, fwd, ctx) => {
+    const slot = Math.max(0, Math.min(KART_SEATS - 1, Math.floor(ctx?.slot ?? 0)))
+    const k = slot % SEATS
+    if (!(t >= seatT[k] && t - seatT[k] < SEAT_GAP_S)) {
+      // 新一趟：5 s 内陆续坐进来的共用出发时刻（等待秒数只算一次，车队整体插进两车之间）
+      if (!(t >= batchT0 && t - batchT0 < BATCH_S)) {
+        batchT0 = t
+        batchW = kartRideWait(t)
+      }
+      rideT0[k] = batchT0
+      rideW[k] = batchW
+      lookT[k] = -Infinity
     }
-    seatT = t
-    riderPose(t, seatPose)
+    seatT[k] = t
+    riderPose(k, t, seatPose)
+    // 视线偏航：指数平滑（角度走最短弧），首帧直接对齐
+    if (lookT[k] === -Infinity) lookYaw[k] = seatPose.yaw
+    else {
+      const d = Math.atan2(Math.sin(seatPose.yaw - lookYaw[k]), Math.cos(seatPose.yaw - lookYaw[k]))
+      lookYaw[k] += d * (1 - Math.exp(-Math.max(0, Math.min(0.1, t - lookT[k])) / LOOK_TAU_S))
+    }
+    lookT[k] = t
     const sx = Math.sin(seatPose.yaw)
     const cz = Math.cos(seatPose.yaw)
     const lx = seatPose.x + sx * EYE_Z
     const lz = seatPose.z + cz * EYE_Z
     seat.set(kt.x + lx, gy(lx, lz) + EYE_Y, kt.z + lz)
-    fwd.set(sx, -0.06, cz)
+    fwd.set(Math.sin(lookYaw[k]), -0.06, Math.cos(lookYaw[k]))
     return true
   })
 
