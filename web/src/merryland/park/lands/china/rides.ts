@@ -18,6 +18,9 @@ import { DARK, GOLD, WARM, WHITE, glow, place, shade, sign, signBoard, signH, wi
 import { rideBone, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { CAROUSEL_RIG, CHINA_SPEC, SPIN_RIG, SWING_RIG, carouselState, spinState, swingState } from './spec.ts'
+import { chairMatrix, newSwingFrame, swingFrame, swingLayout } from '../../rides/china.swing/kin.ts'
+import swingFlow from '../../rides/china.swing/flow.ts'
+import { swingSeat } from '../../rides/china.swing/seat.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -456,6 +459,8 @@ const SW_RED = 0xd63228
 const SW_YEL = 0xf4c430
 const COBALT = 0x1d4e89
 const PORC = 0xf5f7fa
+/** 斗椅实例色（官网款）：粉 / 绿 / 橙 / 紫 / 黄 / 天蓝。 */
+const SWING_TINT = [0xf06aa0, 0x7cc44e, 0xf5a02a, 0x9a72dc, 0xf4cc3a, 0x56b4ea] as const
 
 /**
  * 报告：底座围裙 Ø15.8 + 青花瓷主柱（Ø2.8→2.2）+ 红底黄放射纹伞底 / 橙黄裙围 Ø12.4 + 粉蓝莲瓣伞顶 Ø13.6 + 哪吒风火轮宝顶；
@@ -470,7 +475,7 @@ export function swing(b: ParkBuild): void {
   const [ix, iz] = toLocal(p, at.entrance[0], at.entrance[1])
   const [ox, oz] = toLocal(p, at.exit[0], at.exit[1])
   const aOut = Math.atan2(ox, oz)
-  const { hubY, chainL: L, outerR, innerR } = SWING_RIG
+  const { hubY, chainL: L } = SWING_RIG
   const PLAT = 0.6
   const PR = 7.9
   const FR = s.r - 0.2
@@ -535,7 +540,13 @@ export function swing(b: ParkBuild): void {
     for (let i = 0; i < ns; i++) {
       const a = ((i + 0.5) / ns) * TAU
       if (D && i % 2 === 0) c.plane(i % 4 ? 0x2a6ab0 : 0x2a8a5a, 1.3, 0.9, Math.sin(a) * 6.34, 0.2, Math.cos(a) * 6.34, a)
-      c.cone(GOLD, 0.24, 0.55, 4, Math.sin(a) * 6.2, 1.12, Math.cos(a) * 6.2, a + PI / 4)
+    }
+    // 伞缘波浪环（官网 / 俯拍：天蓝 · 鹅黄相间半圆环立在伞缘上，取代金尖锥）
+    const nl = D ? 24 : 12
+    const loop = new THREE.TorusGeometry(0.52, 0.07, 3, D ? 6 : 4, PI)
+    for (let i = 0; i < nl; i++) {
+      const a = ((i + 0.5) / nl) * TAU
+      c.geo(i % 2 ? 0x8fd0ee : 0xf6dc6a, loop, Math.sin(a) * 6.28, 1.08, Math.cos(a) * 6.28, a, 0, 0, 1, false)
     }
     // 莲瓣伞顶：粉锥 + 粉蓝相间莲瓣
     c.cone(0xe8a6b8, 6.5, 2.4, ns, 0, 1.12, 0)
@@ -558,71 +569,44 @@ export function swing(b: ParkBuild): void {
   crownRig.add(crown)
   b.addMesh(crownGeo, b.toon.slot('toon', crownGeo), { name: 'mld-china-swing-crown', cast: true, parent: crown })
 
-  // 吊椅（实例化，吊点在原点，链沿 −y；座面朝 −z = 前进方向）：红座 + 黄靠背 + 金 T 型护杠
+  // 吊椅（实例化，吊点在原点，链沿 −y；座面朝 −z = 前进方向）：官网款彩色斗椅 = 座盆 + 后仰高靠背 + 菱形背饰 + 金护杠，
+  // 壳体白底 × 实例色（粉 / 绿 / 橙 / 紫 / 黄 / 天蓝轮换）；运动学全走 rides/china.swing/kin.ts（逐椅外张 = 波浪、后拖、个体摆动）
   const chairGeo = dynamicGeo(r => {
-    for (const e of [-1, 1]) r.cyl(0xb0b6bc, 0.022, 0.022, L, 3, e * 0.27, -L, 0.05, 0, 0, 0, true)
-    r.box(0xd93829, 0.62, 0.1, 0.56, 0, -L - 0.02, 0)
-    for (const e of [-1, 1]) r.plane(SW_YEL, 0.62, 0.66, 0, -L + 0.3, 0.27 + e * 0.04, e > 0 ? 0 : PI)
-    r.cyl(GOLD, 0.032, 0.032, 0.56, 3, -0.28, -L + 0.36, -0.31, 0, 0, -PI / 2, true)
+    for (const e of [-1, 1]) r.cyl(0xd4d8dc, 0.02, 0.02, L, 3, e * 0.27, -L, 0.05, 0, 0, 0, true)
+    r.box(0xf4efe6, 0.56, 0.09, 0.5, 0, -L - 0.02, -0.02)
+    r.box(0xffffff, 0.56, 0.66, 0.07, 0, -L + 0.33, 0.25, 0, 0.1)
+    if (D) r.box(0xffffff, 0.32, 0.32, 0.05, 0, -L + 0.7, 0.29, 0, 0.1, PI / 4)
+    r.cyl(GOLD, 0.03, 0.03, 0.56, 3, -0.28, -L + 0.36, -0.31, 0, 0, -PI / 2, true)
   })
-  const nOut = D ? SWING_RIG.outer : 16
-  const nIn = D ? SWING_RIG.inner : 0
+  const lay = swingLayout(D)
+  const nChairs = lay.nOut + lay.nIn
   const rig = rigAt(b, p, 'mld-china-swing')
-  const inst = chairGeo ? new THREE.InstancedMesh(chairGeo, b.toon.slot('toon', chairGeo), nOut + nIn) : null
+  const inst = chairGeo ? new THREE.InstancedMesh(chairGeo, b.toon.slot('toon', chairGeo), nChairs) : null
   if (inst) {
     inst.name = 'mld-china-swing-chairs'
     inst.castShadow = true
     inst.frustumCulled = false
     inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    const col = new THREE.Color()
+    for (let i = 0; i < nChairs; i++) inst.setColorAt(i, col.setHex(SWING_TINT[i % SWING_TINT.length]))
     rig.add(inst)
   }
-  const axis = new THREE.Vector3()
-  const qt = new THREE.Quaternion()
-  const hub = new THREE.Vector3()
-  const piv = new THREE.Vector3()
+  const fr = newSwingFrame()
   const m = new THREE.Matrix4()
-  const rz = new THREE.Matrix4()
-  /** 第 i 把椅（i < nOut 外圈）在 rig 局部系的矩阵。 */
-  const chairM = (st: ReturnType<typeof swingState>, i: number, out: THREE.Matrix4) => {
-    const outer = i < nOut
-    const R = outer ? outerR : innerR
-    const a = st.angle + (outer ? i / nOut : (i - nOut + 0.5) / nIn) * TAU
-    const f = outer ? st.flare : Math.atan(Math.tan(st.flare) * ((innerR + L * Math.sin(st.flare)) / (outerR + L * Math.sin(st.flare))))
-    piv.set(R * Math.cos(a), 0, -R * Math.sin(a)).applyQuaternion(qt).add(hub)
-    out.makeRotationY(a)
-    out.multiply(rz.makeRotationZ(f))
-    out.setPosition(piv)
-    return out
-  }
-  const frame = (st: ReturnType<typeof swingState>) => {
-    hub.set(0, hubY + st.lift * SWING_RIG.lift, 0)
-    axis.set(Math.cos(st.tiltDir), 0, -Math.sin(st.tiltDir))
-    qt.setFromAxisAngle(axis, st.tilt)
-  }
   const pose = (t: number) => {
-    const st = swingState(t)
-    frame(st)
-    crown.position.copy(hub)
-    crown.quaternion.copy(qt)
-    crown.rotateY(st.angle)
+    swingFrame(t, fr)
+    crown.position.copy(fr.hub)
+    crown.quaternion.copy(fr.qt)
+    crown.rotateY(fr.st.angle)
     if (!inst) return
-    for (let i = 0; i < nOut + nIn; i++) inst.setMatrixAt(i, chairM(st, i, m))
+    for (let i = 0; i < nChairs; i++) inst.setMatrixAt(i, chairMatrix(fr, i, lay, m))
     inst.instanceMatrix.needsUpdate = true
   }
   pose(0)
   b.animators.push(pose)
 
-  // 第一视角：外圈 0 号椅（眼 = 座面 + 0.75，随伞冠升降 / 倾斜 / 外张），朝前进方向
-  const sm = new THREE.Matrix4()
-  registerSeat(b, 'china.swing', (t, seat, fwd) => {
-    const stt = swingState(t)
-    frame(stt)
-    chairM(stt, 0, sm)
-    seat.set(0, -L + 0.8, 0.06).applyMatrix4(sm)
-    seat.set(seat.x + p.x, seat.y + p.y, seat.z + p.z)
-    fwd.set(0, -0.12, -1).transformDirection(sm)
-    return true
-  })
+  // 第一视角：按 slot 分吊椅（眼 = 座面 + 0.77，随伞冠升降 / 倾斜 / 逐椅外张），上座沿闸口 → 踏步 → 台面外环走到椅前（rides/china.swing/seat.ts）
+  registerSeat(b, 'china.swing', swingSeat({ origin: p, lay, load: swingFlow.load ?? null, aGate, aIn, fr: FR, pr: PR, plat: PLAT }))
 }
 
 // ── 极限旋转（Disk'O：黄 U 轨 + 摆荡自转车盘） ─────────────────────────────────────
