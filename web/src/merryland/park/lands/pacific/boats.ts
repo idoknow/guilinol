@@ -214,7 +214,7 @@ function surfStation(b: ParkBuild, desk: boolean): void {
 }
 
 /** 冲浪船（部件局部：原点 = 槽心，+z 前进）：4 排 × 4 座橘红大船 + 黄色防撞边 + 船头翘起。 */
-export function drawSurfBoat(k: Kit, i: number, desk: boolean, camSeat: boolean): void {
+export function drawSurfBoat(k: Kit, i: number, desk: boolean, boardingBoat: boolean): void {
   const L = 5.4
   k.box(SURF_HULL, 2.0, 0.6, L, 0, 0.35, 0)
   k.box(0xf2c81e, 2.06, 0.14, L + 0.06, 0, 0.62, 0)
@@ -222,9 +222,9 @@ export function drawSurfBoat(k: Kit, i: number, desk: boolean, camSeat: boolean)
   for (let r = 0; r < SURF_ROWS; r++) {
     const z = L / 2 - 1.3 - r * 1.05
     k.box(SURF_SEAT, 1.8, 0.5, 0.18, 0, 0.85, z - 0.35)
+    if (boardingBoat) continue // Reserve all 16 seats for the current group.
     for (let c = 0; c < 4; c++) {
       const x = -0.67 + c * 0.45
-      if (camSeat && r === 0 && c === 1) continue
       if (desk ? (r * 4 + c + i) % 3 !== 0 : (r + c + i) % 3 === 0) rider(k, x, 0.62, z, 0, i * 16 + r * 4 + c, r === 0)
     }
   }
