@@ -10,6 +10,7 @@ import {combatController} from '../combat/controller'
 import {config as combatConfig} from '../combat/net'
 import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
 import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
+import {createFootCameraFollow} from './camera-follow'
 import {emoteWheel} from '../emote/wheel'
 import {emotePlayback} from '../emote/playback'
 import {ceremonyButton} from '../flag/dock'
@@ -1815,6 +1816,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     window.dispatchEvent(new CustomEvent('walk:stamina',{detail:snap}))
   }
   let visualSpeed=0
+  const footCameraFollow=createFootCameraFollow()
   const poseInterp=new PoseInterpolator()
   const visPoseOut:InterpolatedPose={x:0,y:0,z:0,yaw:0}
   let airTracked=false,airLaunchFootY=0,airPeakFootY=0,airMinVy=0,prevContactKnockdownAt=-9999,prevObstacleTripAt=-9999
@@ -1826,7 +1828,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let resets=0,steps=0,physicsMs=0,elapsed=0,lastHits:string[]=[],wasLandmarkHit=false
   let wasCameraExternal=false,lastFollowFov=camera.fov
   const isExternalCameraActive=()=>Boolean(trafficDutyRef?.isCameraLocked?.())
-  const input=walkInput(canvas,()=>active,(dx,dy)=>{if(isExternalCameraActive())return;yaw-=dx*cfg.sensitivity;pitch=THREE.MathUtils.clamp(pitch+dy*cfg.sensitivity,-.8,1.3)},
+  const input=walkInput(canvas,()=>active,(dx,dy)=>{if(isExternalCameraActive())return;yaw-=dx*cfg.sensitivity;pitch=THREE.MathUtils.clamp(pitch+dy*cfg.sensitivity,-.8,1.3);if(dx||dy)footCameraFollow.manualLook(yaw)},
     delta=>{if(isExternalCameraActive())return;arm=THREE.MathUtils.clamp(arm+delta*.013,cfg.zoomMin,cfg.zoomMax);if(active)follow(0,true)},
     ()=>{if(isExternalCameraActive())return;arm=arm>(cfg.far+cfg.near)/2?cfg.near:cfg.far;if(active)follow(0,true)},
     ()=>(arm-cfg.zoomMin)/(cfg.zoomMax-cfg.zoomMin))
@@ -1909,7 +1911,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     withinBounds:(x:number,z:number)=>sim.withinBounds(x,z),
   }
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.locked)return;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
-  function resetMotion(){endLaunch();vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
+  function resetMotion(){endLaunch();vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);footCameraFollow.reset(yaw);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
   const {supportAt,carSupportAt,carTreadAt,trafficSupportAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
@@ -3234,7 +3236,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(rideCtrl.recover&&kdSnap.isDown)knockdown.recordRecoverMash()
     if(kdSnap.isDown||wasCar||rides?.boat||stuck||piloting||combat.f.down)resetAirTracker()
     const busyFootAnim=!!(standUpSession||pickupSession||kdSnap.isDown)
-    wish.set(keys.right*Math.cos(yaw)-keys.forward*Math.sin(yaw),-keys.forward*Math.cos(yaw)-keys.right*Math.sin(yaw))
+    const cameraTrackingEnabled=!rides?.car&&!rides?.bike&&!rides?.boat&&!busyFootAnim&&!stuck&&!piloting&&!combat.f.down&&!isFirstPerson()&&(viewBlend===null||viewBlend===0)&&!isExternalCameraActive()&&!external
+    if(!cameraTrackingEnabled)footCameraFollow.reset(yaw)
+    const cameraMoveActive=footCameraFollow.setMovementWish(yaw,keys.right,keys.forward,cameraTrackingEnabled,wish)
     if(external)wish.set(external.x,external.z)
     if(busyFootAnim||fishingOnFoot)wish.set(0,0)
     const rawLen=wish.length(), inputMag=busyFootAnim?0:Math.min(1,rawLen)
@@ -4345,6 +4349,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     if(!standUpSession&&!pickupSession&&!kdSnap.isDown)mixer.update(clampedFrameDt)
+    if(cameraTrackingEnabled)yaw=footCameraFollow.update(yaw,facing-avatar.yaw,clampedFrameDt,cameraMoveActive)
     {const lf=locomotion.frame // IDOK-602: procedural run/jump over the clip pose; weight 0 off-foot / idle / crouch.
       lf.enabled=!aboardGround&&!crashSession&&!standUpSession&&!pickupSession&&!kdSnap.isDown&&!combat.f.down
       lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
@@ -4750,7 +4755,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     },
     /** 0 = normal camera, 1 = first person; null hands the camera back to the view-mode setting. */
     setViewBlend(value:number|null){viewBlend=value===null?null:THREE.MathUtils.clamp(value,0,1)},
-    hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)guarded('walk:face',()=>follow(0,true),undefined)},showFigure(on:boolean){figure.visible=on&&active},
+    hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;footCameraFollow.reset(yaw);if(active)guarded('walk:face',()=>follow(0,true),undefined)},showFigure(on:boolean){figure.visible=on&&active},
     // 运载无人机挂上「我自己」：把步行角色直接吊到机腹下。RC 期间物理累加器被冻结（piloting），
     // 所以每帧 setTranslation 不会被重力拉回；follow() 会照常把 figure 同步到这个位置。
     carry(at:{x:number;y:number;z:number}|null){
