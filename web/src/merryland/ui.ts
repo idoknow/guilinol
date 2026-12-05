@@ -6,6 +6,7 @@
  * - 园区期间：窗口捕获阶段吞掉宿主热键（地图 / 拍照 / 飞行等），只保留 F1–F12 与带 Ctrl/⌘/Alt 的浏览器快捷键。
  * - DOM 只在文字变化时写，HUD 每帧调用也不触发布局。
  */
+import { mldIcon } from './brand/icons.ts'
 import { MLD_LINE } from './contract.ts'
 import type { MapPose, ParkMapPainter } from './park/minimap.ts'
 import { departHour } from './schedule.ts'
@@ -228,7 +229,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   park.hidden = true
   const layer = el('div', 'mld-park__layer')
   const zone = el('div', 'mld-zone')
-  const zoneSeal = el('span', 'mld-seal mld-zone__seal', '园')
+  // 珐琅片区匾 + 瓷白票根（时刻 / 集印）。
   const zoneText = el('div', 'mld-zone__text')
   const zoneName = el('b', 'mld-zone__name')
   const zoneEn = el('em', 'mld-zone__en')
@@ -236,7 +237,9 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const zoneClock = el('span', 'mld-zone__clock')
   const zoneStamps = el('span', 'mld-zone__stamps')
   zoneStamps.hidden = true
-  zone.append(zoneSeal, zoneText, zoneClock, zoneStamps)
+  const zoneTicket = el('div', 'mld-zone__ticket')
+  zoneTicket.append(zoneClock, zoneStamps)
+  zone.append(zoneText, zoneTicket)
   // 右上角小地图：桌面随视角转的方框（GTA 手感，同主城 IDOK-605），触屏上北圆盘；点开 = 全园导览。
   const mapBtn = el('button', 'mld-map')
   mapBtn.type = 'button'
@@ -244,7 +247,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   mapBtn.setAttribute('aria-label', '打开园区地图（M）')
   mapBtn.title = '园区地图（M）'
   const mapCanvas = el('canvas', 'mld-map__canvas')
-  const mapNorth = el('i', 'mld-map__north', '北')
+  const mapNorth = el('i', 'mld-map__north', 'N')
   mapNorth.setAttribute('aria-hidden', 'true')
   mapBtn.append(mapCanvas, mapNorth)
   const atlas = el('div', 'mld-atlas')
@@ -256,8 +259,11 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const atlasPaper = el('div', 'mld-atlas__paper')
   const atlasCanvas = el('canvas', 'mld-atlas__canvas')
   const atlasLegend = el('p', 'mld-atlas__legend')
-  atlasLegend.append(el('span', 'mld-seal mld-atlas__bus', '车'), el('span', '', '返程专线'))
-  const atlasClose = el('button', 'mld-atlas__close', '收')
+  const atlasBus = el('span', 'mld-atlas__bus')
+  atlasBus.append(mldIcon('bus'))
+  atlasLegend.append(atlasBus, el('span', '', '返程专线'))
+  const atlasClose = el('button', 'mld-atlas__close')
+  atlasClose.append(mldIcon('close'))
   atlasClose.type = 'button'
   atlasClose.setAttribute('aria-label', '收起地图（M）')
   atlasPaper.append(atlasCanvas, atlasLegend, atlasClose)
@@ -269,7 +275,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   })
   const back = el('button', 'mld-btn mld-return')
   back.type = 'button'
-  back.append(el('span', 'mld-return__glyph', '⇠'), el('span', 'mld-return__text', '返程回桂林'))
+  back.append(mldIcon('bus', 'mld-return__glyph'), el('span', 'mld-return__text', '返程回桂林'))
   back.addEventListener('click', () => openSheet(true))
   const prompt = el('div', 'mld-prompt')
   prompt.hidden = true
@@ -279,7 +285,14 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const keys = el('div', 'mld-keys')
   const keyItem = (k: string, label: string) => {
     const item = el('span', 'mld-keys__item')
-    for (const part of k.split(' ')) item.append(el('kbd', 'mld-key', part))
+    for (const part of k.split(' ')) {
+      // 单字母 = 打字机圆键；多字 = 圆角长键；中文（鼠标手势）带一枚鼠标图标。
+      const zh = /[\u4e00-\u9fff]/.test(part)
+      const cap = el('kbd', part.length > 1 ? (zh ? 'mld-key mld-key--w mld-key--zh' : 'mld-key mld-key--w') : 'mld-key')
+      if (zh) cap.append(mldIcon('mouse'), part)
+      else cap.textContent = part
+      item.append(cap)
+    }
     item.append(el('span', 'mld-keys__label', label))
     return item
   }

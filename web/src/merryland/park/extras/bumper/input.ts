@@ -15,13 +15,13 @@ const CSS = `
 .mld-bump-pop {
   position: absolute;
   transform: translate(-50%, -100%);
-  font: 700 26px / 1 var(--ui-num);
-  color: var(--ui-paper-hi);
-  text-shadow: 1px 1px 0 var(--ui-ink-900), -1px 1px 0 var(--ui-ink-900), 1px -1px 0 var(--ui-ink-900), -1px -1px 0 var(--ui-ink-900), 0 2px 3px var(--ui-ink-900);
+  font: 700 26px / 1 var(--mld-num);
+  color: var(--mld-cream-hi);
+  text-shadow: 1px 1px 0 var(--mld-navy-d), -1px 1px 0 var(--mld-navy-d), 1px -1px 0 var(--mld-navy-d), -1px -1px 0 var(--mld-navy-d), 0 2px 3px var(--mld-navy-d);
   pointer-events: none;
   animation: mld-bump-rise 0.8s ease-out forwards;
 }
-.mld-bump-pop[data-kind="combo"] { color: var(--ui-ochre); font-size: 32px; }
+.mld-bump-pop[data-kind="combo"] { color: var(--mld-mustard); font-size: 32px; }
 @keyframes mld-bump-rise { from { opacity: 1; translate: 0 0; } 45% { opacity: 1; } to { opacity: 0; translate: 0 -30px; } }
 @keyframes mld-bump-fade { from { opacity: 1; } 45% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
