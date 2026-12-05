@@ -422,6 +422,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
   // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
   // threw `ReferenceError: Cannot access 'active' before initialization`.
+  let pendingKnockdown: Parameters<typeof triggerKnockdown> | undefined
   let active=false
   knockdown.attachHud(document.body)
   window.addEventListener('walk:knockdown-mash',()=>{
@@ -2986,7 +2987,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
     }
   },undefined)}
-  let pendingKnockdown: Parameters<typeof triggerKnockdown> | undefined
   function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active)return
     if (pendingKnockdown) {
       const command = pendingKnockdown

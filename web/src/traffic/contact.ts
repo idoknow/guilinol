@@ -17,7 +17,7 @@ export type Solid={
 // The traffic actor consumes the request on its next simulation step.
 const collisionHolds = new WeakMap<Solid, number>()
 export function requestCollisionHold(solid: Solid, untilMs: number) {
-  collisionHolds.set(solid, untilMs)
+  collisionHolds.set(solid, Math.max(collisionHolds.get(solid) ?? 0, untilMs))
 }
 export function applyCollisionHold(solid: Solid) {
   const deadline = collisionHolds.get(solid)
@@ -119,7 +119,11 @@ export const contactSamples:number[]=[]
 let sampling=false,sampleIndex=0
 export function sampleContacts(enabled:boolean){sampling=enabled}
 
-export function resolveContact(point:Point,footY:number,yaw:number,width:number,length:number,source=visit,canPush?:(point:Point,dx:number,dz:number,yaw:number,length:number)=>boolean){
+function holdSolid(solid: Solid, deadline: number) {
+  solid.holdUntil = Math.max(solid.holdUntil ?? 0, deadline)
+}
+
+export function resolveContact(point:Point,footY:number,yaw:number,width:number,length:number,source=visit,canPush?:(point:Point,dx:number,dz:number,yaw:number,length:number)=>boolean,hold=holdSolid){
   const start=sampling?performance.now():0
   let hit=false
   source?.(point.x,point.z,solid=>{
@@ -150,7 +154,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
     }
     if(!canPush||canPush(point,pushX,pushZ,yaw,length)){point.x+=pushX;point.z+=pushZ}
     hit=true
-    solid.holdUntil=Math.max(solid.holdUntil??0,performance.now()+250)
+    hold(solid, performance.now() + 250)
   })
   if(sampling)contactSamples[sampleIndex++%1024]=performance.now()-start
   return hit
@@ -163,7 +167,7 @@ export function createFootContactQuery() {
           buses: Visit, canPush: NonNullable<Parameters<typeof resolveContact>[6]>) => {
     Object.assign(candidate, position)
     const bus = resolveContact(candidate, footY, heading, radius, 0, buses, canPush)
-    const street = resolveContact(candidate, footY, heading, radius, 0, undefined, canPush)
+    const street = resolveContact(candidate, footY, heading, radius, 0, undefined, canPush, requestCollisionHold)
     return street || bus ? candidate as Readonly<Point> : null
   }
 }
