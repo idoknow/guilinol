@@ -12,6 +12,8 @@ import { boneSeat, booth, fenceLine, geoOf, harnessSeat, localSeat, Route, steps
 import { atlasRemap, bm, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, win, world, type ParkBuild } from '../../kits/legacy.ts'
 import { SCREAM_RIG } from './spec.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import flyingFlow from '../../rides/dream.flying/flow.ts'
+import { flyingSeat } from '../../rides/dream.flying/seat.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -129,19 +131,8 @@ export function flyingTower(b: ParkBuild): void {
     pose16(0)
     b.animators.push(t => pose16(t))
   }
-  // 第一视角：0 号飞椅外侧座（与 InstancedMesh 同一套矩阵；朝前进方向、略俯视）
-  {
-    const m = new THREE.Matrix4()
-    const tmp = new THREE.Matrix4()
-    const EYE = new THREE.Vector3(0.33, -CH + 0.84, -0.04)
-    const DIR = new THREE.Vector3(0, -0.14, -1)
-    registerSeat(b, 'dream.flying', localSeat(p, (t, eye, dir) => {
-      swingM(t, 0, m, tmp)
-      eye.copy(EYE).applyMatrix4(m)
-      dir.copy(DIR).transformDirection(m)
-      return true
-    }))
-  }
+  // V1 分座 + 环形走道上座（rides/dream.flying/seat.ts；外侧空座 = 原第一视角座同式，与 InstancedMesh 同一套矩阵）
+  registerSeat(b, 'dream.flying', flyingSeat(p.k.m, swingM, flyingFlow.load ?? null))
   // ── 地面：环形站台 + 黄边（站台外沿 = 占地 r + 1.2 的项目护栏，dress/fences 统一画）+ 操作亭 + 招牌
   p.k.cyl(0xd8cfe8, 6.5, 6.5, 0.4, mob ? 12 : 20, 0, 0, 0)
   p.k.cyl(YEL, 6.56, 6.56, 0.08, mob ? 12 : 20, 0, 0.34, 0, 0, 0, 0, true)
