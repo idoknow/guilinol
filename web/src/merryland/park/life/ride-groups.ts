@@ -31,6 +31,8 @@ export const SEAT_LAYOUT: Readonly<Record<string, { readonly car: number; readon
   'west.journey': { car: 4, row: 2 },
   // 8 节客车 × 1 排 × 2 座（rides/pacific.coaster/seat.ts seatList：每节外侧 = 偶数号，站台侧 = 奇数号）
   'pacific.coaster': { car: 2, row: 2 },
+  // 画舫 3 舱 × 2 排 × 2 张双人凳（rides/mantuoluo.cruise/crew.ts seatXZ：每排左起 0 1 | 2 3，凳 = 相邻两座）
+  'mantuoluo.cruise': { car: 8, row: 2 },
 }
 
 export function seatLayout(id: string, capacity: number): SeatLayout {
