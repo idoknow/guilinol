@@ -13,11 +13,13 @@ import { deckFloor } from '../../../collision.ts'
 import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { BED_Y } from '../../terrain.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
-import { DARK, MARBLE, faceWater, glow, place, shade, sign, signBoard, type ParkBuild } from '../../kits/legacy.ts'
-import { balustrade } from '../../kits/chinese.ts'
+import { DARK, MARBLE, win, glow, place, shade, sign, signBoard, type ParkBuild } from '../../kits/legacy.ts'
+import { balustrade, hipShape, paintRoof } from '../../kits/chinese.ts'
 import { lanternMast, pebbleFence, plaqueFrame, tieredHall } from '../../kits/garden.ts'
 import { takeMooredBoat } from '../../rides/mantuoluo.cruise/boat.ts'
 import { CRUISE_LINK } from './spec.ts'
+import { drawPlinth } from '../../rides/mantuoluo.fuman/plinth.ts'
+import { floorY, HALL_YAW, STAIR } from '../../rides/mantuoluo.fuman/seat.ts'
 import { buildYuelao } from './yuelao.ts'
 
 const PAL = MLD_LAND_PALETTE.mantuoluo
@@ -50,9 +52,7 @@ export interface ShotHint {
 
 /** 福满云天朝向：方形占地，只在 rot + kπ/2 中取最朝湖的一面（碰撞盒不变）。 */
 function fumanYaw(): number {
-  const fm = MLD_SITES.fumanyuntian
-  const q = PI / 2
-  return fm.rot + Math.round((faceWater(fm.x, fm.z) - fm.rot) / q) * q
+  return HALL_YAW
 }
 
 /**
@@ -80,39 +80,89 @@ function fumanyuntian(b: ParkBuild, near: boolean): void {
   // R1b-6 L2 地标竖向夸张 k（与旧画法同一系数）
   const pf = place(b, 'mantuoluo', fm.x, fm.z, fumanYaw(), undefined, rideHeightK('fumanyuntian'))
   const f = pf.k
-  // 汉白玉台基 + 六级阶
-  f.block(MARBLE, fm.hw * 2 + 2.4, 4.6, fm.hd * 2 + 2.4, 0, -3.6, 0)
-  for (let i = 0; i < 6; i++) f.block(MARBLE, 4.0, 2.0 - i * 0.17, 0.45, 0, -1.0, fm.hd + 1.425 + i * 0.45)
-  const tiers = tieredHall(pf, {
-    tiers: [{ w: 10, y: 0, h: 4.2 }, { w: 8, y: 5.2, h: 3.6 }, { w: 6, y: 9.8, h: 3.2 }],
-    base: 1.0,
-    wall: WHITE_WALL,
-    column: CHARCOAL,
-    paint: { tile: BLACK_TILE, under: EAVE_UNDER, ridge: CHARCOAL },
-    overhang: 1.1,
-    curl: 0.55,
-    topH: 3.4,
-    top: 'xieshan',
-    gable: EAVE_UNDER,
-    door: DOOR_RED,
-    rail: LOG,
-    lattice: LATTICE,
-    near,
-  })
+  drawPlinth(f, MARBLE)
+  // 下两层保留柱网与飞檐；墙分片，首层红门和西侧散客门留净空。
+  const paint = { tile: BLACK_TILE, under: EAVE_UNDER, ridge: CHARCOAL }
+  f.block(WHITE_WALL, 3.25, 6.55, 0.2, 2.78, -1.35, 4.3)
+  f.block(WHITE_WALL, 0.83, 6.55, 0.2, -1.59, -1.35, 4.3)
+  f.block(WHITE_WALL, 0.65, 6.55, 0.2, -4.05, -1.35, 4.3)
+  f.block(WHITE_WALL, 1.8, 1.38, 0.2, -2.86, 3.82, 4.3)
+  for (const side of [-1, 1]) {
+    f.block(DOOR_RED, 0.85, 3.95, 0.11, side * 1.62, floorY(side * 1.62, 4.45), 4.45)
+  }
+  win(pf, 2.83, 3.02, 4.42, 1.55, 1.55)
+  if (near) f.box(LATTICE, 0.08, 1.58, 0.06, 2.83, 3.02, 4.49)
+  f.block(CHARCOAL, 2.4, 0.22, 0.23, 0, 3.77, 4.3)
+  f.block(WHITE_WALL, 8.8, 5.2, 0.2, 0, 0, -4.3)
+  // 背墙浅浮雕呼应窗外湖山，折返参观时可看，凸出墙面仅一掌。
+  f.box(LOG, 3.2, 1.4, 0.08, 0, 3.43, -4.15)
+  f.box(MARBLE, 2.98, 1.18, 0.07, 0, 3.43, -4.09)
+  for (const [x, r] of [[-0.73, 0.4], [0, 0.53], [0.75, 0.34]]) {
+    f.ball(LATTICE, r, x, 3.26, -4.04, 5, 3, 1.25, 1.03, 0.14)
+  }
+  f.block(WHITE_WALL, 0.2, 6.55, 8.5, 4.3, -1.35, 0)
+  f.block(WHITE_WALL, 0.2, 6.55, 8.5, -4.3, -1.35, 0)
+  for (const [w, bottom, top] of [[10, 1, 5.2], [8, 6.2, 9.8]]) {
+    const c = w / 2 - 0.5
+    for (const x of [-c, -c / 3, c / 3, c]) for (const z of [-c, c]) {
+      const foot = w === 10 ? floorY(x, z) : bottom
+      f.cyl(CHARCOAL, 0.19, 0.19, top - foot, 8, x, foot, w === 8 && z > 0 ? 3.93 : z)
+    }
+    paintRoof(f, { ...hipShape(w + 2.2, w + 2.2, 0), h: 2.4,
+      curl: 0.47, flare: 0.28, thick: 0.26, tMax: w === 10 ? 0.27 : 0.55,
+      rows: near ? 2 : 1, cols: near ? 4 : 3 }, paint, 0, top, 0)
+  }
+  // 上行与下行各一架通梯，梯口之间是朝湖的平座，二楼后壁收在梯井后。
+  const stair = STAIR
+  const tread = (stair.front - stair.back) / stair.steps
+  for (const side of [-1, 1]) {
+    const x = side * stair.x
+    const foot = floorY(x, stair.back)
+    const rise = stair.high - foot
+    const run = stair.front - stair.back
+    // 通长梯梁托住踏板，梁顶与踏板底齐。
+    f.box(LOG, 0.22, 0.22, Math.hypot(run, rise), x, foot + rise / 2 - 0.19,
+      stair.back + run / 2, 0, -Math.atan2(rise, run))
+    const railX = x + side * 0.49
+    f.box(LOG, 0.08, 0.09, Math.hypot(run, rise), railX, foot + rise / 2 + 0.72,
+      stair.back + run / 2, 0, -Math.atan2(rise, run))
+    for (const u of [0, 0.5, 1]) f.block(LOG, 0.09, 0.74, 0.09, railX, foot + rise * u, stair.back + run * u)
+    for (let i = 0; i < stair.steps; i++) {
+      const y = foot + rise * (i + 0.5) / stair.steps
+      f.box(LOG, 1.12, 0.14, tread + 0.02, x, y - 0.07, stair.back + (i + 0.5) * tread)
+    }
+  }
+  f.box(LOG, 5.25, 0.24, 5.85, 0, stair.high - 0.12, -0.42)
+  f.block(WHITE_WALL, 5.25, 3.35, 0.16, 0, stair.high, 1.58)
+  for (const x of [-1.65, 0, 1.65]) win(pf, x, 8.0, 1.69, 1.05, 1.35)
+  f.box(LOG, 8.45, 0.24, 1.46, 0, stair.high - 0.12, stair.front + 0.73)
+  f.block(LOG, 8.45, 0.12, 0.11, 0, stair.high + 0.63, 3.94)
+  for (const x of [-3.4, 0, 3.4]) f.block(LOG, 0.12, 0.66, 0.12, x, stair.high, 3.94)
+  f.block(WHITE_WALL, 6.6, 3.6, 0.18, 0, 6.2, -3.62)
+  tieredHall(pf, { tiers: [{ w: 6, y: 9.8, h: 3.2 }], base: 1,
+    wall: WHITE_WALL, column: CHARCOAL, paint, overhang: 1.1, curl: 0.55,
+    topH: 3.4, top: 'xieshan', gable: EAVE_UNDER, near })
   // 台基汉白玉望柱栏（桌面档；mld_boat_fuman_02）：正面让出踏步口，两侧整段
   if (near) {
     const e = fm.hw + 1.0
-    for (const [x0, x1] of [[-e + 0.1, -2.25], [2.25, e - 0.1]] as const) balustrade(f, MARBLE, x0, x1, 1.0, e, 0.85, 1.8)
-    for (const s of [-1, 1]) balustrade(f.at(0, 0, 0, (s * PI) / 2), MARBLE, -e + 0.1, e - 0.1, 1.0, e, 0.85, 2.9)
+    // 左前门通往园路，入口与散客门之间不横架白石栏。
+    balustrade(f, MARBLE, 2.35, e - 0.1, floorY(4, e), e, 0.85, 1.8)
+    for (const side of [-1, 1]) {
+      const x = side * e
+      for (let z = -5.5; z <= 2; z += 2.5) {
+        const y = floorY(x, z)
+        f.block(MARBLE, 0.24, 0.9, 0.24, x, y, z)
+        f.box(MARBLE, 0.12, 0.12, 2.56, x, floorY(x, z + 1.25) + 0.65, z + 1.25, 0, 0.27)
+      }
+    }
   }
   // 黑底金字「福满云天」匾：首层檐下、柱列之前
-  const t0 = tiers[0]
-  const py = t0.y1 - 0.55
-  f.box(DARK, 3.8, 1.05, 0.06, 0, py, t0.zf + 0.06)
-  if (near) plaqueFrame(f, 3.8, 1.05, 0, py, t0.zf + 0.1)
-  sign(pf, 'fuman', 3.6, 0, py, t0.zf + 0.1)
+  const py = 4.65
+  const plaqueZ = 4.74
+  f.box(DARK, 3.8, 1.05, 0.06, 0, py, plaqueZ + 0.06)
+  if (near) plaqueFrame(f, 3.8, 1.05, 0, py, plaqueZ + 0.1)
+  sign(pf, 'fuman', 3.6, 0, py, plaqueZ + 0.1)
   glow(pf, 0, 4.2, fm.hd + 0.4, 0xffd08a, 1.4)
-  shade(pf, fm.hw * 2 + 3, fm.hd * 2 + 3)
 }
 
 /** 游湖码头（R1b-6c：靠曼佗罗东岸；石砌驳岸栈台 + 卵石柱木栏 + 红灯笼，黄瓦画舫贴栏靠泊）。 */
