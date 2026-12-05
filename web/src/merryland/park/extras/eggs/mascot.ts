@@ -3,6 +3,7 @@
  *
  * - 几何直接复用 life/mesh.ts 的 mascotGeometry()（只读引用），按肢码拆成 5 件，CPU 摆姿态进合批器。
  * - 合影走 player.enterPhoto（与合影点同一套镜头；退出由 PlaySession 的 F / Esc / 走动处理）。
+ * - 声音（eggs/audio.ts）：击掌「啪」与彩纸迸出同帧；合影快门与切进合影镜头同帧。
  */
 import * as THREE from 'three'
 import { mascotGeometry } from '../../life/mesh.ts'
@@ -11,6 +12,7 @@ import type { PathQuery } from '../../core/types.ts'
 import type { PhotoFrame } from '../../play/photo.ts'
 import type { Batch, Piece } from './batch.ts'
 import { MASCOT_RULE, faceYaw, mascotBrain, mascotPose, mascotPrompt, pressMascot, rng, stepMascot, wrapAngle, type MascotBrain } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 /** 真实玩家对象（park/player.ts ParkPlayer）上本插件用到的部分；宿主类型只给了 GamePlayer，运行期按需探测。 */
 export interface EggPlayer {
@@ -87,7 +89,7 @@ export interface MascotEgg {
   reset(): void
 }
 
-export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: PathQuery | null; blocked: () => boolean; seed: number; home: { x: number; z: number } }): MascotEgg {
+export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: PathQuery | null; blocked: () => boolean; seed: number; home: { x: number; z: number }; sound?: EggSound }): MascotEgg {
   const { body, limbs, tris } = splitMascot(batch)
   const confetti: Piece[] = []
   const cv: { x: number; y: number; z: number; vx: number; vy: number; vz: number; spin: number }[] = []
@@ -299,7 +301,9 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
     interact() {
       const got = pressMascot(brain)
       if (got === 'five') {
+        // 两手相碰：彩纸迸出 + 「啪」同帧
         burst()
+        o.sound?.clap(Math.hypot(P.x - pos.x, P.z - pos.z))
         toast = '和皮索击了个掌！再按 F 合个影'
         return true
       }
@@ -314,6 +318,8 @@ export function createMascotEgg(batch: Batch, o: { player: EggPlayer; paths: Pat
         pos.z = spot.z
         pos.ry = yaw
         P.enterPhoto({ yaw, pitch: 0.12, boom: 4.6, center: yaw, heading: yaw, free: true })
+        // 切进合影镜头这一帧按快门
+        o.sound?.shutter()
         photoMine = true
         return true
       }

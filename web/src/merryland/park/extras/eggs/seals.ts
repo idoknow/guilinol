@@ -2,6 +2,7 @@
  * 彩蛋 5 · 隐藏印章（L1）：三个角落各藏一座小石印台（印 + 印泥 + 宣纸）。走近按 F 盖印，
  * 印章抬起、落纸、留下红印；每枚 toast 报进度并指下一枚在哪，三枚集齐给提示 + 奖券。
  * 持久化复用 play/stamps 的 createStampBook（独立键，不混进 22 印），奖券走 play/glol-link。
+ * 声音：印面贴上纸那一帧（logic.ts sealHit）一声「咚」（eggs/audio.ts stamp）。
  */
 import * as THREE from 'three'
 import { floorAt } from '../../../collision.ts'
@@ -10,7 +11,8 @@ import { T, mul } from '../../../kit.ts'
 import { browserStampStorage, createStampBook, type StampStorage } from '../../play/stamps.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
 import { kitPiece, type Batch, type Piece } from './batch.ts'
-import { EGG_SPOTS, SEAL_IDS, SEAL_REWARD_TICKETS, SEAL_STORAGE_KEY, sealToast, type EggTier, type SealSpot } from './logic.ts'
+import { EGG_SPOTS, SEAL_IDS, SEAL_PRESS, SEAL_REWARD_TICKETS, SEAL_STORAGE_KEY, sealHit, sealToast, type EggTier, type SealSpot } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 const STONE = 0x9a948a
 const STONE_L = 0xb9b2a5
@@ -49,7 +51,7 @@ export interface SealsEgg {
   reset(): void
 }
 
-export function createSealsEgg(batch: Batch, o: { tier: EggTier; extra: MldObstacle[]; facePath: (x: number, z: number) => number; storage?: StampStorage | null }): SealsEgg {
+export function createSealsEgg(batch: Batch, o: { tier: EggTier; extra: MldObstacle[]; facePath: (x: number, z: number) => number; storage?: StampStorage | null; sound?: EggSound }): SealsEgg {
   const lo = o.tier === 'mobile'
   const storage = o.storage === undefined ? browserStampStorage() : o.storage
   const book = createStampBook(storage, SEAL_STORAGE_KEY, new Set(SEAL_IDS))
@@ -91,15 +93,16 @@ export function createSealsEgg(batch: Batch, o: { tier: EggTier; extra: MldObsta
   const m = new THREE.Matrix4()
   const tm = new THREE.Matrix4()
 
-  /** 盖印动作：0–0.3 s 抬起挪到纸上，0.3–0.45 压下，0.45–0.9 抬起回印泥。 */
+  /** 盖印动作：0–0.3 s 抬起挪到纸上，0.3–0.45 压下（0.45 印面贴纸），0.45–0.9 抬起回印泥。 */
+  const { downS, hitS } = SEAL_PRESS
   function sealPos(t: number): THREE.Vector3 {
     if (t < 0) return lp.copy(REST)
-    if (t < 0.3) {
-      const k = t / 0.3
+    if (t < downS) {
+      const k = t / downS
       return lp.lerpVectors(REST, PRESS, k).setY(REST.y + (PRESS.y + 0.08 - REST.y) * k + Math.sin(k * Math.PI) * 0.18)
     }
-    if (t < 0.45) return lp.copy(PRESS).setY(PRESS.y + 0.08 * (1 - (t - 0.3) / 0.15))
-    const k = Math.min(1, (t - 0.45) / 0.45)
+    if (t < hitS) return lp.copy(PRESS).setY(PRESS.y + 0.08 * (1 - (t - downS) / (hitS - downS)))
+    const k = Math.min(1, (t - hitS) / 0.45)
     return lp.lerpVectors(PRESS, REST, k).setY(PRESS.y + (REST.y - PRESS.y) * k + Math.sin(k * Math.PI) * 0.18)
   }
 
@@ -137,8 +140,11 @@ export function createSealsEgg(batch: Batch, o: { tier: EggTier; extra: MldObsta
       for (const s of stations) {
         const show = Math.hypot(px - s.x, pz - s.z) <= showM
         if (s.t >= 0) {
+          const t0 = s.t
           s.t += dt
-          if (s.t > 0.95) s.t = -1
+          // 印面贴纸这一帧「咚」
+          if (o.sound && sealHit(t0, s.t)) o.sound.stamp(Math.hypot(px - s.x, pz - s.z))
+          if (s.t > SEAL_PRESS.endS) s.t = -1
         }
         s.base.show = show
         s.seal.show = show

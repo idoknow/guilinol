@@ -2,13 +2,15 @@
  * 彩蛋 2 · 钟楼整点（L1）：入园主路旁一座小钟楼。园区时钟每到整点（1 游戏小时 = 1 现实分钟）
  * 小锤敲钟 n 下（12 小时制），钟身摆动，钟面下的小机关滑出、四个小人转圈，屋顶风标快转。
  * 走到楼脚可按 F 自己敲一下。
+ * 钟声：锤砸上钟身那一帧（logic.ts stepBell）起声、钟身同帧受击起摆，按玩家距离衰减（eggs/audio.ts bell）。
  */
 import * as THREE from 'three'
 import { T, mul } from '../../../kit.ts'
 import { floorAt } from '../../../collision.ts'
 import type { MldObstacle } from '../../../contract.ts'
 import { kitPiece, type Batch, type Piece } from './batch.ts'
-import { CHIME, chimeCount, chimeState, clockHands, hourCrossed, startChime, stepChime, type EggTier } from './logic.ts'
+import { bellHammer, bellState, chimeCount, clockHands, hourCrossed, ringBell, startChime, stepBell, type EggTier } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 const WALL = 0xf1e4c6
 const TRIM = 0xb24a35
@@ -38,16 +40,18 @@ export interface ClockEgg {
   readonly z: number
   readonly triangles: number
   readonly chiming: boolean
-  /** hour = 当前园区时刻；show = 在显示半径内。返回本帧敲了几下（0 / 1）。 */
+  /** 钟锤位置 0（静止）..1（贴钟），验收探针用。 */
+  readonly hammer: number
+  /** hour = 当前园区时刻；show = 在显示半径内。返回本帧锤砸上钟身几下（0 / 1）。 */
   step(dt: number, hour: number, show: boolean): number
-  /** 手动敲一下（F）；冷却中返回 false。 */
+  /** 手动敲一下（F）；冷却中 / 整点报时没敲完返回 false。 */
   ring(): boolean
   /** 调试：立刻按 hour 报时。 */
   chime(hour: number): void
   reset(): void
 }
 
-export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: number; tier: EggTier; extra: MldObstacle[] }): ClockEgg {
+export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: number; tier: EggTier; extra: MldObstacle[]; sound?: EggSound; ear?: { readonly x: number; readonly z: number } }): ClockEgg {
   const lo = o.tier === 'mobile'
   const seg = lo ? 14 : 22
   const gy = floorAt(o.x, o.z)
@@ -136,26 +140,20 @@ export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: numb
 
   o.extra.push({ kind: 'circle', x: o.x, z: o.z, r: 1.75, label: 'eggs:clock' })
 
-  const c = chimeState()
+  const b = bellState()
+  const c = b.chime
   let prevHour = NaN
-  let strikeT = 9
   let swing = 0
   let swingV = 0
   let slide = 0
   let spin = 0
   let vaneA = 0
-  let manualCd = 0
   const m = new THREE.Matrix4()
   const r = new THREE.Matrix4()
 
   const placeAt = (p: Piece, pivot: THREE.Vector3, rot: THREE.Matrix4) => {
     m.makeTranslation(pivot.x, pivot.y, pivot.z).premultiply(W).multiply(rot)
     p.place(m)
-  }
-
-  function hit(): void {
-    strikeT = 0
-    swingV -= 1.1
   }
 
   return {
@@ -165,25 +163,30 @@ export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: numb
     get chiming() {
       return c.t >= 0
     },
+    get hammer() {
+      return bellHammer(b.strikeT)
+    },
     step(dt, hour, show) {
       const crossed = hourCrossed(prevHour, hour)
       prevHour = hour
       if (crossed >= 0) startChime(c, chimeCount(crossed))
-      const struck = stepChime(c, dt) ? 1 : 0
-      if (struck) hit()
-      manualCd = Math.max(0, manualCd - dt)
+      // 锤砸上钟身这一帧：钟身受击起摆 + 钟声起
+      const struck = stepBell(b, dt)
+      if (struck) {
+        swingV -= 1.1
+        if (o.sound && o.ear) o.sound.bell(Math.hypot(o.ear.x - o.x, o.ear.z - o.z))
+      }
       // 钟摆：阻尼振子
       swingV += (-14 * swing - 1.6 * swingV) * dt
       swing += swingV * dt
-      strikeT += dt
       const active = c.t >= 0
       slide += ((active ? 1 : 0) - slide) * Math.min(1, dt * 2.2)
       spin += dt * slide * 1.8
       vaneA += dt * (0.25 + slide * 5)
       for (const p of parts) p.show = show
       if (!show) return struck
-      // 锤：敲下 0.08 s，回 0.35 s
-      const k = strikeT < 0.08 ? strikeT / 0.08 : Math.max(0, 1 - (strikeT - 0.08) / 0.35)
+      // 锤：敲下 CHIME.hitS 砸上钟身，再 CHIME.backS 回位
+      const k = bellHammer(b.strikeT)
       placeAt(hammer, HAMMER_PIVOT, r.makeRotationZ(HAMMER_REST + (HAMMER_HIT - HAMMER_REST) * k))
       placeAt(bell, BELL_PIVOT, r.makeRotationZ(swing * 0.35))
       const tz = TURN_IN + (TURN_OUT - TURN_IN) * slide
@@ -200,10 +203,7 @@ export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: numb
       return struck
     },
     ring() {
-      if (manualCd > 0) return false
-      manualCd = CHIME.gap * 1.6
-      hit()
-      return true
+      return ringBell(b)
     },
     chime(hour) {
       startChime(c, chimeCount(hour))
@@ -212,7 +212,8 @@ export function createClockEgg(batch: Batch, o: { x: number; z: number; ry: numb
       c.t = -1
       c.left = 0
       swing = swingV = slide = 0
-      strikeT = 9
+      b.strikeT = 9
+      b.cd = 0
     },
   }
 }
