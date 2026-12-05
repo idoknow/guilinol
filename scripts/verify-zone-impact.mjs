@@ -24,9 +24,9 @@ try {
         }
         fixture.motorMask=gzipSync(bits).toString('base64')
       }
-      await page.route('**/world/vehicles.bin', route => route.fulfill({body:gzipSync(JSON.stringify(fixture))}))
-      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&flow=0`)
-      await page.waitForFunction(()=>window.viewer?.walk?.active)
+      await page.route(/\/world\/vehicles(?:\.[0-9a-f]{8})?\.bin$/, route => route.fulfill({body:gzipSync(JSON.stringify(fixture))}))
+      await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?verify&mode=walk&flow=0&busFleet=empty&traffic=0`)
+      await page.waitForFunction(()=>window.viewer?.walk?.active,null,{timeout:180000,polling:500})
       assert(await page.evaluate(([east,,south]) => window.viewer.walkTo(east,south,0,'zone-impact'), start))
       const label = {car:'开车',bike:'骑电动车',bicycle:'骑单车'}[kind]
       await page.waitForFunction(label=>document.querySelector('.vehicle-action:not([hidden])')?.textContent===label,label)

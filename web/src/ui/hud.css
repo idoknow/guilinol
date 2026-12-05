@@ -222,6 +222,10 @@ body[data-aboard] .btn-jump{display:none}
   .sky-ui{top:calc(50px + env(safe-area-inset-top));gap:4px;padding:3px 6px 3px 10px}.sky-ui button{width:26px;height:24px}.sky-ui .sky-fold{width:26px}
   .sky-ui .sky-time{min-width:6.4em}.sky-ui.folded{padding:3px 5px 3px 10px}
 }
+/* 竖屏：右上 dock 底栏（起飞 · 全屏 · 工具）宽约 187px、与 output 同处 141..187 高度带，调试读数行收窄到底栏左侧（IDOK-975） */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-width:520px){
+  :root body>output{max-width:calc(100vw - 216px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+}
 @media (max-width:520px){.about-cols{grid-template-columns:1fr}.account-entry{max-width:7.5em}}
 /* IDOK-656 左上匾多了「反馈」：竖屏手机上账号只留小像（昵称仍给读屏），免得匾压到右上小地图；游客的「登录」二字在 406 px 以下收起
    （IDOK-635：条上多了全屏方匾，390 / 393 / 402 宽时「登录」右缘会压进 dock 外框；412 起仍留字，446 宽竖屏不受影响）。 */
