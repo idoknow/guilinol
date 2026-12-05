@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -30,6 +30,8 @@ import { PARADE, PARADE_ROOM, createParade, cruiseV, floatS, homeSpot as paradeH
 import { createParadeView, type ParadeRing } from './parade/view.ts'
 import { LANTERN, LANTERN_ROOM, bankAt, createLantern, homeSpot as lanternHome, likeLen, nearSteps, onBank, stepsSpot, type LanternGame } from './lantern/rules.ts'
 import { createLanternView } from './lantern/view.ts'
+import { RAT, RAT_ROOM, createRat, holeAt, holeUnder, nearRatStall, ratFront, type RatGame } from './rat/rules.ts'
+import { createRatView } from './rat/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -38,6 +40,8 @@ const ME_NAME = '我'
 const SHOW_M = { desktop: 70, mobile: 40 } as const
 /** 借游客半径。 */
 const BORROW_M = 45
+/** 附近借不满时远处补人：这么远内、直线可走（不穿水 / 房）的游客走过来。 */
+const BORROW_FAR = { reach: 90, clear: (x: number, z: number) => walkable(x, z, 0.3) } as const
 /** 观战半径（场边多远算在看）。 */
 const WATCH_M = 6
 /** 游客步速（估 NPC 走到灯下几秒）。 */
@@ -74,7 +78,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -83,6 +87,7 @@ export interface GameHostState {
   readonly riddle: string
   readonly parade: string
   readonly lantern: string
+  readonly rat: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -167,7 +172,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
   /** 从 near 附近借游客补位；名字避开本桌已有座位（同桌不重名）。 */
   const fill = (near: readonly [number, number], seated: () => readonly { readonly name: string }[]) => (n: number, taken: ReadonlySet<string>) => {
     const used = new Set(seated().map(s => s.name))
-    return borrower.take(n, near, BORROW_M, taken).map(b => {
+    return borrower.take(n, near, BORROW_M, taken, BORROW_FAR).map(b => {
       const name = npcName(b.agent.id, used)
       used.add(name)
       return { id: b.id, name }
@@ -947,10 +952,100 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles]
+  // ── 打竹鼠 ──
+  const ts = RAT_SITE
+  const tView = createRatView(o.toon, o.tier, ts)
+  group.add(tView.group)
+  let tg: RatGame | null = null
+  /** `?verify` 自动敲：走到露头最久的那只上面敲（截图验收用）。 */
+  let autoRat = false
+  const tBoard = (id: string) => (tg ? tg.board(id) : rat.room.seats().findIndex(s => s.id === id))
+  const autoRatStep = (g: RatGame) => {
+    const k = g.board(GAME_ME)
+    const up = g.ups(GAME_ME).find(u => u.k > 0.4)
+    if (!up) return
+    if (g.cursor(GAME_ME) === up.hole) {
+      if (g.stun(GAME_ME) === 0) g.input(GAME_ME, { kind: 'hit' })
+      return
+    }
+    const p = holeAt(ts, k, up.hole)
+    o.player.walkTo(p.x, p.z, Math.atan2(ts.n[0], ts.n[1]))
+  }
+  const rat: Table = {
+    key: 'rat',
+    name: ts.name,
+    seal: '鼠',
+    room: createSessionRoom({ rules: RAT_ROOM, fill: fill(ts.c, () => rat.room.seats()) }),
+    at: ts.c,
+    canJoin: (x, z) => nearRatStall(ts, x, z),
+    wandered: (x, z) => !nearRatStall(ts, x, z, 3),
+    walks: false,
+    watchR: ts.joinR + WATCH_M,
+    drop: id => tg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    begin(seed, ids) {
+      tView.clear()
+      tg = createRat({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      tg = null
+      tView.clear()
+    },
+    stepGame(dt) {
+      const g = tg
+      if (!g) return null
+      if (verifyProbe && autoRat && rat.room.seat(GAME_ME)) autoRatStep(g)
+      if (rat.room.seat(GAME_ME)) g.input(GAME_ME, { kind: 'aim', hole: holeUnder(ts, g.board(GAME_ME), o.player.x, o.player.z) })
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) {
+        if (e.type === 'fx') {
+          if (e.fx.kind === 'hit') tView.hit(g.board(e.fx.id), e.fx.hole, e.fx.gold)
+        } else if (e.type === 'done') rows = e.rows
+      }
+      rat.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const g = tg
+      for (const s of rat.room.seats()) {
+        if (s.kind !== 'npc') continue
+        const k = tBoard(s.id)
+        if (k < 0 || k > 3) continue
+        const h = g && g.phase === 'play' ? g.goal(s.id) : -1
+        const p = h >= 0 ? holeAt(ts, k, h) : ratFront(ts, k)
+        borrower.steer(s.id, p.x, p.z, ts.n[0], ts.n[1], h >= 0 ? 3 : undefined)
+      }
+    },
+    stepView(dt) {
+      const g = tg && !tg.done ? tg : null
+      const ids = g ? g.players : []
+      tView.step(
+        dt,
+        g ? ids.flatMap(id => g.ups(id).map(u => ({ board: g.board(id), hole: u.hole, gold: u.gold, k: u.k }))) : [],
+        [0, 1, 2, 3].map(k => (g && ids[k] ? g.cursor(ids[k]) : -1)),
+        g ? g.board(GAME_ME) : -1,
+      )
+    },
+    input: () => !!tg && tg.input(GAME_ME, { kind: 'hit' }),
+    playHud() {
+      const g = tg
+      if (!g || g.done || g.phase !== 'play') return null
+      return g.cursor(GAME_ME) >= 0 ? { prompt: g.stun(GAME_ME) > 0 ? '手麻了' : '敲', act: '敲' } : { prompt: `站上第 ${g.board(GAME_ME) + 1} 块洞板`, act: '敲' }
+    },
+    playStatus: () => (tg ? (tg.phase === 'lead' ? `${Math.ceil(tg.phaseLeft())} 秒后冒头` : `${Math.ceil(tg.phaseLeft())} 秒`) : ''),
+    scores: () => tg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      tView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -1103,6 +1198,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         riddle: riddle.room.phase,
         parade: parade.room.phase,
         lantern: lantern.room.phase,
+        rat: rat.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1122,6 +1218,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       coast = null
       pView.clear()
       lView.clear()
+      tView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -1143,6 +1240,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       gView.dispose()
       pView.dispose()
       lView.dispose()
+      tView.dispose()
       group.removeFromParent()
     },
   }
@@ -1193,6 +1291,52 @@ export function createGameHost(o: GameHostOptions): GameHost {
             view: pView.probe(),
           }
         },
+        /** 借游客诊断：near 周围可借游客数（45 m 内 / 90 m 内 / 90 m 内直线可走）。 */
+        lendable(x: number, z: number) {
+          const ok = (a: (typeof o.agents)[number]) => a.activity === 'walk' || a.activity === 'linger' || a.activity === 'photo'
+          const all = o.agents.filter(ok).map(a => ({ a, d: Math.hypot(a.x - x, a.z - z) }))
+          return { total: o.agents.length, lendable: all.length, near: all.filter(c => c.d <= BORROW_M).length, far: all.filter(c => c.d > BORROW_M && c.d <= BORROW_FAR.reach).length, held: borrower.count }
+        },
+        /** 选址用：(x, z) 周围 r 米内的小件（实例逐个、普通网格按包围球；灌丛等无碰撞件占位表看不到）。树实例按视锥压缩，先把镜头对准那片再查。 */
+        sceneryNear(x: number, z: number, r = 12) {
+          let root: THREE.Object3D = group
+          while (root.parent) root = root.parent
+          const out: { kind: string; x: number; z: number; s: number }[] = []
+          const m = new THREE.Matrix4()
+          const sp = new THREE.Sphere()
+          root.traverse(ob => {
+            if (ob instanceof THREE.Mesh && !(ob instanceof THREE.InstancedMesh) && ob.geometry) {
+              if (!ob.geometry.boundingSphere) ob.geometry.computeBoundingSphere()
+              sp.copy(ob.geometry.boundingSphere!).applyMatrix4(ob.matrixWorld)
+              if (sp.radius < 6 && Math.hypot(sp.center.x - x, sp.center.z - z) <= r) out.push({ kind: ob.name || ob.parent?.name || '?', x: +sp.center.x.toFixed(2), z: +sp.center.z.toFixed(2), s: +sp.radius.toFixed(2) })
+            }
+            if (!(ob instanceof THREE.InstancedMesh)) return
+            for (let i = 0; i < ob.count; i++) {
+              ob.getMatrixAt(i, m)
+              const e = m.elements
+              if (Math.hypot(e[12] - x, e[14] - z) <= r) out.push({ kind: ob.name, x: +e[12].toFixed(2), z: +e[14].toFixed(2), s: +Math.hypot(e[0], e[1], e[2]).toFixed(2) })
+            }
+          })
+          return out
+        },
+        /** 打竹鼠：本机自动走洞敲。 */
+        autoRat(on = true) {
+          autoRat = on
+        },
+        /** 打竹鼠摊位 / 洞板 / 本局（取景用）。 */
+        ratAt: () => ({
+          c: ts.c,
+          n: ts.n,
+          front: [0, 1, 2, 3].map(k => ratFront(ts, k)),
+          tri: tView.triangles,
+          meshes: tView.group.children.length,
+          phase: tg?.phase ?? null,
+          board: tg ? tg.board(GAME_ME) : -1,
+          cursor: tg ? tg.cursor(GAME_ME) : -1,
+          hits: tg ? tg.players.map(id => tg!.hits(id)) : [],
+          scores: tg?.scores() ?? [],
+          view: tView.probe(),
+        }),
         /** 放河灯：本机自动放灯 + 沿岸点赞。 */
         autoLantern(on = true) {
           autoLantern = on

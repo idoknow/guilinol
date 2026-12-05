@@ -14,6 +14,7 @@ import type { XiuqiuCourt } from './xiuqiu/rules.ts'
 import type { DragonCourt } from './dragon/rules.ts'
 import type { RiddleCourt } from './riddle/rules.ts'
 import type { LanternCourse } from './lantern/rules.ts'
+import type { RatSite } from './rat/rules.ts'
 
 export interface XiuqiuSite {
   readonly id: 'game.xiuqiu'
@@ -152,6 +153,21 @@ export const PARADE_SITE: ParadeSite = {
   ],
 }
 
+/**
+ * 打竹鼠：梦幻世界主路北侧、套圈摊东边同一排（摊位街），人背对主路面朝摊；四块洞板铺在摊前草地上。
+ * 东沿贴 dream.scream 排队围合的 0.5 m 护栏，西沿离园景灌丛 (183.03, −47.24) r 0.79 约 0.26 m（灌丛无碰撞、先于占位种下，占位表看不到）。
+ * 离湖滨路机位 13 / 14 两百米开外。
+ */
+export const RAT_SITE: RatSite = {
+  id: 'game.rat',
+  name: '打竹鼠',
+  c: [189.41, -46.29],
+  n: [-0.33, 0.944],
+  hole: 0.7,
+  pitch: 2.55,
+  joinR: 4.5,
+}
+
 export interface LanternSite {
   readonly id: 'game.lantern'
   readonly name: string
@@ -278,6 +294,7 @@ export function gameClaims(): MldObstacle[] {
   const d = DRAGON_SITE.court
   const g = RIDDLE_SITE.court
   const lc = LANTERN_SITE.course
+  const rt = RAT_SITE
   const p = PARADE_SITE.bays
   const w = PARADE_SITE.ways
   const lo = -s.standM - 0.6
@@ -297,6 +314,15 @@ export function gameClaims(): MldObstacle[] {
     { kind: 'circle', x: d.drum[0], z: d.drum[1], r: 2.2, label: 'claim-dragon-drum' },
     { kind: 'circle', x: g.at[0], z: g.at[1], r: g.r + 0.6, label: 'claim-riddle' },
     { kind: 'circle', x: lc.steps[0] - lc.n[0] * 1.2, z: lc.steps[1] - lc.n[1] * 1.2, r: 3.2, label: 'claim-lantern' },
+    {
+      kind: 'box',
+      x: rt.c[0] + rt.n[0] * 0.2,
+      z: rt.c[1] + rt.n[1] * 0.2,
+      hw: rt.pitch * 1.5 + rt.hole * 1.5 + 0.5,
+      hd: 2.6,
+      rot: Math.atan2(-rt.n[0], -rt.n[1]),
+      label: 'claim-rat',
+    },
     { kind: 'box', ...p[0], label: 'claim-parade-w' },
     { kind: 'box', ...p[1], label: 'claim-parade-e' },
     { kind: 'box', ...w[0], label: 'claim-parade-w-way' },
