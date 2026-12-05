@@ -1,0 +1,451 @@
+/**
+ * IDOK-644 V1 额外项目「骷髅岩寻宝」extra.treasure（L2）：海盗村骷髅岩南脚的沙地，2–6 人对抗挖宝。
+ *
+ * - 告示牌前按 F 入队（房间 session-room，空位从附近游客借 NPC 补到 4 人）；开局人人领同一张线索卷轴。
+ * - 按线索在沙地里找沙堆，站旁边按 F 挖 0.9 s：真宝升起开盖算一箱，空的翻出杂物；卷轴上的热度印越近越红。
+ * - NPC 也在找（准的照线索直奔，手潮的乱挖），全程步行（目标点每帧只往前挪一小段，不触发人群追位的落位）。
+ * - 75 s 或真宝挖光结束，按箱数名次发奖券（与小游戏同一个钱包 / 成就键）。
+ * - 彩蛋：有时埋着一只假宝箱，盖一开小螃蟹蹦出来横着溜走；第一次挖到解锁成就、奖券 +2。
+ * - 只新建 park/extras/treasure/ 下文件；共享框架只读（mods/host.ts 自动收集）。
+ */
+import type { MldObstacle } from '../../../contract.ts'
+import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
+import { createSessionRoom, type ResultRow, type RoomEvent } from '../../play/session-room.ts'
+import { npcName, rewardFor } from '../../play/minigame.ts'
+import { createLocalLink } from '../../play/glol-link.ts'
+import { browserStampStorage } from '../../play/stamps.ts'
+import { createBorrower } from '../../play/games/borrow.ts'
+import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
+import { HUNT, HUNT_ROOM, createTreasureHunt, type HuntFx, type TreasureHunt } from './rules.ts'
+import { BOARD, DIG_REACH, FIELD, LEAVE_M, MOUNDS, SHOW_M, boardFront, lobbySpot } from './sites.ts'
+import { createTreasureView } from './view.ts'
+import { createTreasureScroll } from './scroll.ts'
+
+const ME = 'me'
+const ME_NAME = '我'
+const KEY = 'treasure'
+const NAME = '骷髅岩寻宝'
+/** 借游客半径：只借牌子附近园路上的（远处借来要绕骷髅岩）。 */
+const BORROW_M = 30
+/** 借来的游客目标点每帧最多领先画面这么远（< 人群落位阈值 30 m）。 */
+const SOFT_M = 6
+/** 大厅 / 倒数时离牌子这么远 = 离队。 */
+const LOBBY_LEAVE_M = 14
+/** 结算后坑和宝箱留多久再复原（秒）。 */
+const KEEP_S = 25
+
+const isNpc = (id: string) => id.startsWith('npc:')
+const dist = (x: number, z: number, p: readonly [number, number]) => Math.hypot(x - p[0], z - p[1])
+
+const verify = (() => {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
+  } catch {
+    return false
+  }
+})()
+
+function mount(ctx: ModCtx): ModInstance {
+  const pl = ctx.player
+  const view = createTreasureView(ctx.toon, ctx.tier)
+  const group = view.group
+  const obstacles: MldObstacle[] = [...view.obstacles]
+  ctx.extra.push(...obstacles)
+
+  const link = createLocalLink(browserStampStorage())
+  const borrower = createBorrower(ctx.agents, ctx.paths)
+  const panel = createGamePanel()
+  const scroll = createTreasureScroll()
+  const room = createSessionRoom({
+    rules: HUNT_ROOM,
+    fill: (n, taken) => {
+      const used = new Set(room.seats().map(s => s.name))
+      return borrower.take(n, BOARD.at, BORROW_M, taken).map(b => {
+        const name = npcName(b.agent.id, used)
+        used.add(name)
+        return { id: b.id, name }
+      })
+    },
+  })
+
+  let game: TreasureHunt | null = null
+  /** 场上还摆着的那局（结算后坑和宝箱留一会儿）。 */
+  let shown: TreasureHunt | null = null
+  let keep = 0
+  let result: { rank: number; tickets: number } | null = null
+  const toasts: string[] = []
+  /** 本机正在挖的沙堆（−1 = 没挖）。 */
+  let myDig = -1
+  let walking = false
+  /** 探针：暂停 / 强制隐藏 / 几秒后暂停。 */
+  let paused = false
+  let forceHide = false
+  let freezeIn = -1
+
+  const seated = () => room.seat(ME) !== null
+  const nameOf = (id: string) => (id === ME ? ME_NAME : (room.seats().find(s => s.id === id)?.name ?? '游客'))
+
+  /** 借来的游客走向 (x, z)：目标点只领先画面 SOFT_M，长路也是一步步走过去。 */
+  const steer = (id: string, x: number, z: number, fx: number, fz: number, speed?: number) => {
+    const b = borrower.get(id)
+    if (!b) return
+    const dx = x - b.vis.x
+    const dz = z - b.vis.z
+    const d = Math.hypot(dx, dz)
+    const k = d > SOFT_M ? SOFT_M / d : 1
+    const walk = d > 0.6
+    borrower.steer(id, b.vis.x + dx * k, b.vis.z + dz * k, walk ? dx : fx, walk ? dz : fz, speed)
+  }
+
+  const leave = () => {
+    game?.drop(ME)
+    room.leave(ME)
+    myDig = -1
+  }
+
+  const reward = (rows: readonly ResultRow[]) => {
+    const mine = rows.find(r => r.id === ME)
+    if (!mine || !seated()) return
+    const n = rewardFor(mine.rank, rows.length)
+    link.grantTickets(n, `merryland:${KEY}`)
+    const first = mine.rank === 1 && rows.length > 1 && link.achievement(`merryland.${KEY}.win`)
+    result = { rank: mine.rank, tickets: n }
+    toasts.push(`${NAME} · 第 ${mine.rank} 名 · 奖券 +${n}${first ? ' · 首胜' : ''}`)
+  }
+
+  const onRoom = (evs: readonly RoomEvent[]) => {
+    for (const e of evs) {
+      if (e.type === 'released') borrower.release(e.ids)
+      else if (e.type === 'start') {
+        result = null
+        myDig = -1
+        view.clear()
+        game = createTreasureHunt({
+          seed: e.seed,
+          ids: e.ids,
+          bots: new Set(e.ids.filter(isNpc)),
+          start: id => {
+            const b = borrower.get(id)
+            return b ? [b.vis.x, b.vis.z] : null
+          },
+        })
+        shown = game
+        keep = KEEP_S
+        if (seated()) toasts.push(`领到线索卷轴 · ${game.found()[1]} 箱宝埋在沙里`)
+      } else if (e.type === 'end') reward(e.rows)
+      else if (e.type === 'abort') {
+        game = null
+        myDig = -1
+      } else if (e.type === 'phase' && e.phase === 'open') {
+        if (seated()) toasts.push(`${NAME} · 附近人少，再等等`)
+        result = null
+        game = null
+        myDig = -1
+      }
+    }
+  }
+
+  const onFx = (fx: HuntFx, near: boolean) => {
+    if (fx.kind === 'dig') {
+      const b = game?.bots.get(fx.id)
+      if (b) view.face(fx.i, b.x, b.z)
+      return
+    }
+    const mine = fx.id === ME
+    if (mine) {
+      myDig = -1
+      if (fx.what === 'gold') toasts.push('挖到一箱宝！')
+      else if (fx.what === 'crab') {
+        const first = link.achievement(`merryland.${KEY}.crab`)
+        if (first) link.grantTickets(2, `merryland:${KEY}:crab`)
+        toasts.push(first ? '假宝箱！小螃蟹横着溜了 · 奖券 +2' : '假宝箱！小螃蟹横着溜了')
+      } else toasts.push(`挖到${fx.junk}`)
+      return
+    }
+    if (!near) return
+    if (fx.what === 'gold') toasts.push(`${nameOf(fx.id)} 挖到一箱`)
+    else if (fx.what === 'crab') toasts.push(`${nameOf(fx.id)} 挖出一只螃蟹`)
+  }
+
+  /** NPC 摆位：大厅排在牌子前，开局后跟着规则里的步行位置。 */
+  const stepNpcs = () => {
+    const seats = room.seats()
+    const ph = room.phase
+    seats.forEach((s, i) => {
+      if (s.kind !== 'npc') return
+      if ((ph === 'open' || ph === 'countdown') && !game) {
+        const [x, z] = lobbySpot(i, seats.length)
+        steer(s.id, x, z, BOARD.at[0] - x, BOARD.at[1] - z, 1.4)
+        return
+      }
+      const b = game?.bots.get(s.id)
+      if (!b) return
+      if (b.mode === 'dig' || b.mode === 'cheer') {
+        const m = MOUNDS[b.target]
+        steer(s.id, b.x, b.z, m ? m.at[0] - b.x : b.fx, m ? m.at[1] - b.z : b.fz, b.speed)
+      } else steer(s.id, b.x, b.z, b.fx, b.fz, b.speed)
+    })
+  }
+
+  const rowsOf = (): PanelRow[] => {
+    const seats = room.seats()
+    const sc = game && (room.phase === 'playing' || room.phase === 'result') ? game.scores() : null
+    return sc
+      ? [...sc].sort((a, b) => a.rank - b.rank).map(r => ({ id: r.id, name: nameOf(r.id), score: r.score, rank: r.rank, me: r.id === ME }))
+      : seats.map(s => ({ id: s.id, name: nameOf(s.id), score: null, rank: null, me: s.id === ME }))
+  }
+
+  const statusOf = (sitting: boolean): string => {
+    const ph = room.phase
+    if (ph === 'open') return room.seat(ME)?.ready ? `开局 ${Math.ceil(room.remaining())} 秒` : `等人 ${Math.ceil(room.remaining())} 秒`
+    if (ph === 'playing' && game) {
+      return `${Math.ceil(game.timeLeft())} 秒${sitting ? '' : ' · 观战'}`
+    }
+    if (ph === 'result') return result ? `第 ${result.rank} 名 · 奖券 +${result.tickets}` : '结算'
+    return ''
+  }
+
+  const nearBoard = () => dist(pl.x, pl.z, boardFront(1.6)) <= BOARD.joinR
+
+  const tryDig = (): boolean => {
+    if (!game || game.done || room.phase !== 'playing' || !seated() || myDig >= 0) return false
+    const i = game.dig(ME, pl.x, pl.z)
+    if (i < 0) return false
+    myDig = i
+    view.face(i, pl.x, pl.z)
+    return true
+  }
+
+  const inst: ModInstance = {
+    group,
+    busy: () => seated(),
+    hud(): ModHud | null {
+      if (ctx.blocked()) return null
+      const ph = room.phase
+      if (seated()) {
+        if (ph === 'playing') return game && myDig < 0 && game.reach(pl.x, pl.z) >= 0 ? { prompt: '挖', act: '挖' } : null
+        if (ph === 'open' && !room.seat(ME)?.ready) return { prompt: `准备 · ${NAME}`, act: '准备' }
+        if (ph === 'open' || ph === 'countdown') return { prompt: `离队 · ${NAME}`, act: '离队' }
+        return null
+      }
+      if ((ph === 'open' || ph === 'countdown') && nearBoard()) return { prompt: `一起寻宝 · ${NAME}`, act: '入队' }
+      return null
+    },
+    interact() {
+      if (ctx.blocked()) return false
+      const ph = room.phase
+      if (seated()) {
+        if (ph === 'playing') return tryDig()
+        if (ph === 'open' && !room.seat(ME)?.ready) return room.setReady(ME, true)
+        if (ph === 'open' || ph === 'countdown') {
+          leave()
+          return true
+        }
+        return false
+      }
+      if ((ph === 'open' || ph === 'countdown') && nearBoard()) return room.join(ME, 'local', ME_NAME) === 'ok'
+      return false
+    },
+    step(dtIn) {
+      const dt = paused ? 0 : dtIn
+      const blocked = ctx.blocked()
+      const px = pl.x
+      const pz = pl.z
+      const dField = dist(px, pz, FIELD.at)
+      if (seated()) {
+        const ph = room.phase
+        const far = ph === 'playing' ? dField > LEAVE_M : (ph === 'open' || ph === 'countdown') && dist(px, pz, BOARD.at) > LOBBY_LEAVE_M
+        if (blocked || far) leave()
+      }
+      onRoom(room.step(dt))
+      const sitting = seated()
+      const live = room.phase === 'playing' || room.phase === 'result'
+      const near = live && (sitting || dField <= FIELD.r + 5)
+
+      if (game && room.phase === 'playing') {
+        let rows: readonly ResultRow[] | null = null
+        for (const e of game.step(dt)) {
+          if (e.type === 'fx') onFx(e.fx, near)
+          else rows = e.rows
+        }
+        if (rows) room.finish(rows)
+      } else if (shown) {
+        shown.step(dt)
+        if (!game && room.phase === 'open') {
+          keep -= dt
+          if (keep <= 0) {
+            shown = null
+            view.clear()
+          }
+        }
+      }
+
+      // 本机挖的时候站住、面朝沙堆。
+      const hold = sitting && !blocked && myDig >= 0
+      if (hold) {
+        const m = MOUNDS[myDig]!
+        if (dist(px, pz, m.at) > DIG_REACH + 0.6) {
+          game?.drop(ME)
+          myDig = -1
+        } else pl.walkTo(px, pz, Math.atan2(m.at[0] - px, m.at[1] - pz))
+      }
+      if (walking && !hold) pl.stopWalk()
+      walking = hold
+
+      stepNpcs()
+      borrower.step(dt)
+
+      const show = !forceHide && (sitting || dField <= SHOW_M[ctx.tier])
+      group.visible = show
+      if (show || shown) view.step(dt, shown ? shown.mounds : null)
+
+      if (live && !sitting && dField <= FIELD.r + 5) room.watch(ME)
+      else room.unwatch(ME)
+      const onBoard = !sitting && (room.phase === 'open' || room.phase === 'countdown') && nearBoard() && room.seats().length > 0
+      panel.set(
+        blocked || (!sitting && !near && !onBoard)
+          ? null
+          : {
+              key: KEY,
+              seal: '宝',
+              title: NAME,
+              status: statusOf(sitting),
+              count: room.phase === 'countdown' ? Math.max(1, Math.ceil(room.remaining())) : null,
+              rows: rowsOf(),
+              meter: null,
+            },
+      )
+      scroll.set(
+        !blocked && game && near && (room.phase === 'playing' || room.phase === 'result')
+          ? { heat: sitting && room.phase === 'playing' ? game.heat(px, pz) : 0, clues: game.clues().map(c => ({ clue: c.clue, by: c.by ? nameOf(c.by) : null })) }
+          : null,
+      )
+      if (freezeIn >= 0) {
+        freezeIn -= dtIn
+        if (freezeIn < 0) paused = true
+      }
+    },
+    takeToast: () => toasts.shift() ?? null,
+    reset() {
+      borrower.release(room.abort())
+      borrower.releaseAll()
+      game = null
+      shown = null
+      result = null
+      myDig = -1
+      view.clear()
+      if (walking) pl.stopWalk()
+      walking = false
+      toasts.length = 0
+      panel.set(null)
+      scroll.set(null)
+      paused = false
+      freezeIn = -1
+    },
+    dispose() {
+      inst.reset?.()
+      for (const ob of obstacles) {
+        const i = ctx.extra.indexOf(ob)
+        if (i >= 0) ctx.extra.splice(i, 1)
+      }
+      panel.dispose()
+      scroll.dispose()
+      view.dispose()
+      if (verify) delete (globalThis as Record<string, unknown>).__mldTreasure
+    },
+  }
+
+  if (verify) {
+    // 截图 / 验收探针：只在 ?verify 下挂。
+    const look = (x: number, z: number, tx: number, tz: number) => [x, z, Math.atan2(x - tx, z - tz)]
+    ;(globalThis as Record<string, unknown>).__mldTreasure = {
+      state: () => ({
+        phase: room.phase,
+        seated: seated(),
+        seats: room.seats().map(s => `${s.id}:${s.name}`),
+        visible: group.visible,
+        tri: view.triangles,
+        tickets: link.balance(),
+        timeLeft: game?.timeLeft() ?? null,
+        found: game?.found() ?? null,
+        scores: game?.scores() ?? null,
+        heat: game ? game.heat(pl.x, pl.z) : null,
+        mounds: (shown ?? game)?.mounds.map(m => `${m.i}${m.what[0]}${m.state[0]}`) ?? null,
+        bots: game ? [...game.bots.values()].map(b => `${b.mode}@${b.x.toFixed(1)},${b.z.toFixed(1)}`) : null,
+      }),
+      /** 从沙地外 dist 米、方位角 ang（弧度，0 = 南 +z）看沙地：teleportInPark 参数。 */
+      ext(d = 16, ang = 0.9) {
+        const x = FIELD.at[0] + Math.sin(ang) * d
+        const z = FIELD.at[1] + Math.cos(ang) * d
+        return look(x, z, FIELD.at[0], FIELD.at[1])
+      },
+      /** 告示牌前（面朝牌子）。 */
+      board(d = 2.4) {
+        const [x, z] = boardFront(d)
+        return look(x, z, BOARD.at[0], BOARD.at[1])
+      },
+      play() {
+        const r = room.join(ME, 'local', ME_NAME)
+        room.setReady(ME, true)
+        return r
+      },
+      /** 离第 n 个未挖真宝（或螃蟹箱）0.95 m、从沙地外侧看过去：teleportInPark 参数。 */
+      spot(what: 'gold' | 'crab' = 'gold', n = 0) {
+        const m = game?.mounds.filter(x => x.what === what && x.state === 'sand')[n]
+        if (!m) return null
+        const dx = m.at[0] - FIELD.at[0]
+        const dz = m.at[1] - FIELD.at[1]
+        const a = Math.atan2(dx, dz) + 0.5
+        const x = m.at[0] + Math.sin(a) * 0.95
+        const z = m.at[1] + Math.cos(a) * 0.95
+        return look(x, z, m.at[0], m.at[1])
+      },
+      /** 原地按 F 挖；freeze 秒后暂停（截挖开瞬间）。 */
+      dig(freeze = -1) {
+        const ok = tryDig()
+        if (ok && freeze >= 0) freezeIn = freeze
+        return ok
+      },
+      pause(v = true) {
+        paused = v
+        freezeIn = -1
+      },
+      finish() {
+        game?.skipTo(HUNT.durationS)
+      },
+      hide(v = true) {
+        forceHide = v
+      },
+      /** 运行时碰撞表里压到沙地 / 牌前的别家障碍。 */
+      clash() {
+        const mine = new Set<MldObstacle>(obstacles)
+        const bad: string[] = []
+        const pts: [number, number][] = [...MOUNDS.map(m => [m.at[0], m.at[1]] as [number, number]), boardFront(1.6), boardFront(2.4)]
+        for (const o of ctx.extra) {
+          if (mine.has(o)) continue
+          for (const [x, z] of pts) {
+            let hit: boolean
+            if (o.kind === 'circle') hit = Math.hypot(x - o.x, z - o.z) < o.r + 0.6
+            else {
+              const dx = x - o.x
+              const dz = z - o.z
+              const a = dx * Math.cos(o.rot) - dz * Math.sin(o.rot)
+              const b = dx * Math.sin(o.rot) + dz * Math.cos(o.rot)
+              hit = Math.abs(a) < o.hw + 0.6 && Math.abs(b) < o.hd + 0.6
+            }
+            if (hit) {
+              bad.push(`${o.label ?? o.kind}@${o.x.toFixed(1)},${o.z.toFixed(1)}`)
+              break
+            }
+          }
+        }
+        return bad
+      },
+    }
+  }
+
+  return inst
+}
+
+const treasure: ParkMod = { id: 'extra.treasure', mount }
+export default treasure
