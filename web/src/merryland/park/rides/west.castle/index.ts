@@ -4,6 +4,8 @@ import { groundHeight } from '../../terrain.ts'
 import type { ParkMod } from '../../mods/host.ts'
 import flow from './flow.ts'
 import { castleSeat, chair, columns, hall, rows, stageZ } from './seat.ts'
+import { mountShow } from './show.ts'
+import { stairs } from './stage.ts'
 
 const egg = { x: 195.5, z: 96 }
 const photo = { x: 220.5, z: 73 }
@@ -46,6 +48,9 @@ const mod: ParkMod = {
         room.cyl(i % 2 ? 0x71344a : plum, 0.19, 0.24, 3.55, 6, side * (1.45 + i * 0.24), 0.49, stageZ - 0.45)
     }
     room.cyl(brass, 0.41, 0.25, 0.65, 8, 0, 0.49, stageZ)
+    // V2 请上台：台口左侧两级木阶，侧走道下来就能上台。
+    room.block(wood, stairs.w, stairs.step, 0.4, stairs.x, 0, stairs.front + 0.2)
+    room.block(wood, stairs.w, stairs.step * 2, 0.2, stairs.x, 0, stairs.front + 0.1)
     hat(room.at(0, 0, stageZ), 1.35)
 
     const mouthX = hall.x - 6.2 * Math.cos(hall.yaw)
@@ -89,6 +94,8 @@ const mod: ParkMod = {
     }
     const group = new Group()
     group.add(new Mesh(geometry, ctx.toon.slot('cutout', geometry)))
+    const show = mountShow(ctx)
+    group.add(show.mesh)
     group.userData.exitHook = { ...photo, yaw: 0.48, kind: 'photo' }
     const props = [egg, photo].map(p => ({ ...p, kind: 'circle' as const, r: 0.43, label: 'mod:west.castle' }))
     ctx.extra.push(...props)
@@ -97,21 +104,28 @@ const mod: ParkMod = {
     let elapsed = 3
     return {
       group,
-      hud: () => reachable() ? { prompt: '轻敲礼帽', act: '敲帽' } : null,
+      busy: () => show.busy(),
+      hud: () => show.hud() ?? (reachable() ? { prompt: '轻敲礼帽', act: '敲帽' } : null),
+      takeToast: () => show.takeToast(),
       interact() {
+        if (show.busy()) return show.press()
         if (!reachable()) return false
         if (elapsed >= 3) elapsed = 0
         return true
       },
       step(dt, t) {
         elapsed = Math.min(3, elapsed + dt)
-        group.visible = Math.min(distance(egg), distance(photo), distance(hall)) <= (ctx.tier === 'mobile' ? 40 : 70)
+        show.step(dt)
+        group.visible = show.on() || Math.min(distance(egg), distance(photo), distance(hall)) <= (ctx.tier === 'mobile' ? 40 : 70)
         if (!group.visible) return
         positions.clearUpdateRanges()
-        lift(stageStart, eggStart, 0.43 * (1 - Math.cos(t * 1.5)))
+        // 揭牌时悬球升到顶给帽里的牌让位，演完缓回原节奏。
+        const k = show.ballUp()
+        lift(stageStart, eggStart, 0.43 * (1 - Math.cos(t * 1.5)) * (1 - k) + 0.86 * k)
         lift(eggStart, positions.count, 0.55 * Math.sin(Math.PI * elapsed / 3) ** 2)
       },
       reset() {
+        show.reset()
         elapsed = 3
         lift(stageStart, eggStart, 0)
         lift(eggStart, positions.count, 0)
@@ -122,6 +136,7 @@ const mod: ParkMod = {
           if (i >= 0) ctx.extra.splice(i, 1)
         }
         geometry.dispose()
+        show.dispose()
         group.clear()
       },
     }

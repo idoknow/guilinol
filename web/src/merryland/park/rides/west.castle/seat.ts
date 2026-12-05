@@ -1,5 +1,8 @@
 import { Vector3 } from 'three'
 import type { SeatFn } from '../../life/seats.ts'
+import { along, cards, chair, columns, hatCard, rows, showSeconds, spot, stageZ, tripPath, walkSeconds } from './stage.ts'
+
+export { chair, columns, rows, stageZ }
 
 // 与 magicCastle 的 place 原点、faceRoad 及地面高一致，单测用实际地形核对。
 export const facadeYaw = Math.PI / 4
@@ -8,26 +11,15 @@ export const hall = {
   z: 58 - 3.75 * Math.cos(facadeYaw),
   yaw: facadeYaw + Math.PI / 2,
 }
-export const stageZ = -4.75
-export const rows = 8
-export const columns = 5
-
-export function chair(row: number, column: number) {
-  return {
-    x: (column - 2) * 0.75,
-    z: -2.85 + row * 0.87,
-    y: 0.48 + row * 0.18,
-  }
-}
-
-function world(x: number, y: number, z: number) {
+export function world(x: number, y: number, z: number, out = new Vector3()) {
   const c = Math.cos(hall.yaw), s = Math.sin(hall.yaw)
-  return new Vector3(hall.x + c * x + s * z, y, hall.z - s * x + c * z)
+  return out.set(hall.x + c * x + s * z, y, hall.z - s * x + c * z)
 }
 
 // 洞口、侧走道、本排前沿、座面。散场沿原侧走道返回洞口，随后从独立下客点离开。
 const mouth = world(-6.2, 1.6, 0)
 const stage = world(0, 2.05, stageZ)
+// show 的框架时长为 clamp(cycleS × 0.6, 18, 40)，常数在 stage.ts。
 const routes = Array.from({ length: rows * columns }, (_, slot) => {
   const c = chair(Math.floor(slot / columns), slot % columns)
   const standing = c.y - 0.35 + 1.6
@@ -37,10 +29,39 @@ const routes = Array.from({ length: rows * columns }, (_, slot) => {
   return { path, lengths, total: lengths.reduce((a, b) => a + b, 0) }
 })
 
-const walkSeconds = 5.5
-const showSeconds = 40 // show 的框架时长为 clamp(cycleS × 0.6, 18, 40)
+// V2 请上台：插件每帧写入被请上台的玩家座号、走出的米数和台上看哪张牌；座位函数据此接管位姿。
+export const volunteer = { slot: -1, d: 0, look: -1, back: false }
+const trips = Array.from({ length: rows * columns }, (_, slot) => tripPath(slot))
+const at = [0, 0, 0]
+const card = new Vector3()
+
+/** 上台走位（大厅局部折线 → 世界眼位）；走路看前方，台上看高亮的牌，揭牌后看帽。 */
+export function tripPose(slot: number, d: number, look: number, back: boolean, eye: Vector3, forward: Vector3) {
+  const pts = trips[slot % trips.length]
+  const [fx, fz] = along(pts, d, at)
+  world(at[0], at[1], at[2], eye)
+  const c = Math.cos(hall.yaw), s = Math.sin(hall.yaw)
+  const onStage = Math.abs(at[0] - spot[0]) + Math.abs(at[2] - spot[2]) < 0.05
+  const p0 = pts[0], p1 = pts[1]
+  if (d < Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])) {
+    // 起身 / 落座这一步一直看台上，和就座视线接得上。
+    forward.subVectors(stage, eye).normalize()
+  } else if (onStage) {
+    const k = look >= 0 ? cards[look] : { x: hatCard.x, y: hatCard.y1, z: hatCard.z }
+    forward.subVectors(world(k.x, k.y, k.z, card), eye).normalize()
+  } else {
+    const sx = back ? -fx : fx, sz = back ? -fz : fz
+    forward.set(c * sx + s * sz, -0.12, -s * sx + c * sz).normalize()
+  }
+}
+
 export const castleSeat: SeatFn = (_t, eye, forward, ctx) => {
-  const route = routes[(ctx?.slot ?? 0) % routes.length]
+  const slot = (ctx?.slot ?? 0) % routes.length
+  if (ctx?.stage === 'ride' && volunteer.slot === slot && volunteer.d > 0) {
+    tripPose(slot, volunteer.d, volunteer.look, volunteer.back, eye, forward)
+    return true
+  }
+  const route = routes[slot]
   const t = ctx?.rideT ?? walkSeconds
   const u = ctx && ctx.stage !== 'ride' ? 0 : Math.max(0, Math.min(1, t / walkSeconds, (showSeconds - t) / walkSeconds))
   let distance = route.total * u
