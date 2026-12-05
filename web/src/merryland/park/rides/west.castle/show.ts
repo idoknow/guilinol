@@ -1,14 +1,15 @@
-// V2 请上台的 3D 部分：举牌、四张大扑克、帽里升起的同牌、NPC 助手、台上光圈合成一个网格（共享 toon 材质），
+// V2 请上台的 3D 部分：举牌、四张大扑克（牌扇）、帽里升起的同牌、NPC 助手、台上光圈合成一个网格（与大厅同一份舞台自发光材质），
 // 只改顶点位置 / 颜色做动画；不在本项目演出段时整网格隐藏。
 import { BufferAttribute, Color, Mesh, Sphere, Vector3 } from 'three'
 import { Bucket, Kit } from '../../../kit.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
 import type { ModCtx } from '../../mods/host.ts'
 import flow from './flow.ts'
+import { stageMaterial } from './hall.ts'
 import { hall, volunteer, world } from './seat.ts'
 import {
   along, card, cardCount, cards, chair, columns, createShow, hatCard, npcSlots, pressShow, raiseFrom, rise, showBusy, showHud,
-  spot, stepShow, tripLength, tripPath, vanish, type Show,
+  showSeconds, spot, stepShow, tripLength, tripPath, vanish, type Show,
 } from './stage.ts'
 
 const id = 'west.castle'
@@ -59,16 +60,11 @@ export function mountShow(ctx: ModCtx) {
     return { start, end: count(), ax, ay, az }
   }
 
-  // 牌架：黄铜立杆 + 托（静止）。
-  for (const c of cards) {
-    room.block(brass, 0.05, c.y - card.h / 2 - 0.49, 0.05, c.x, 0.49, c.z - 0.03)
-    room.box(brass, card.w * 0.6, 0.03, 0.08, c.x, c.y - card.h / 2 - 0.015, c.z)
-  }
   const placards = Array.from({ length: pool }, (_, j) => piece(0, 0, 0, k => {
     k.box(wood, 0.035, 0.46, 0.035, 0, 0.23, 0)
     k.box(j ? ivory : brass, 0.28, 0.2, 0.03, 0, 0.52, 0)
   }))
-  const deckPieces = cards.map((c, i) => piece(c.x, c.y, c.z, k => deck(k, i)))
+  const deckPieces = cards.map((c, i) => piece(c.x, c.y, c.z, k => deck(k.at(0, 0, 0, 0, 0, c.roll), i)))
   const bodies = deckPieces.map(p => p.start)
   const twins = cards.map((_, i) => piece(hatCard.x, hatCard.y0, hatCard.z, k => deck(k, i)))
   const halo = piece(spot[0], 0.49, spot[2], k => k.cyl(0xf3dba5, 0.32, 0.32, 0.012, 10, 0, 0.002, 0))
@@ -78,8 +74,8 @@ export function mountShow(ctx: ModCtx) {
       k.block(shirt, 0.09, 0.52, 0.11, side * 0.25, 0.82, 0)
     }
     k.block(shirt, 0.38, 0.56, 0.22, 0, 0.78, 0)
-    k.ball(skin, 0.13, 0, 1.5, 0, 7, 5)
-    k.ball(0x2b211d, 0.135, 0, 1.56, 0.02, 7, 4, 0.7)
+    k.ball(skin, 0.13, 0, 1.5, 0, 6, 4)
+    k.ball(0x2b211d, 0.135, 0, 1.56, 0.02, 6, 3, 0.7)
   })
 
   const geometry = bucket.build()!
@@ -89,7 +85,7 @@ export function mountShow(ctx: ModCtx) {
   const nor = geometry.getAttribute('normal') as BufferAttribute
   const col = geometry.getAttribute('color') as BufferAttribute
   const restP = pos.array.slice(), restN = nor.array.slice(), restC = col.array.slice()
-  const mesh = new Mesh(geometry, ctx.toon.slot('cutout', geometry))
+  const mesh = new Mesh(geometry, stageMaterial(ctx))
   mesh.name = 'west.castle:show'
   mesh.visible = false
 
@@ -147,13 +143,13 @@ export function mountShow(ctx: ModCtx) {
       }
       up[j] = Math.min(1, Math.max(0, up[j] + (want ? 1 : -1) * dt / 0.25))
     }
-    // 牌：高亮那张抬起放大、牌身泛暖光；选定后缩没。
+    // 牌：高亮那张顺牌扇方向抽出一截、放大、牌身泛暖光；选定后缩没。
     for (let i = 0; i < cardCount; i++) {
       const target = show.phase === 'pick' && show.hi === i ? 1 : 0
       hi[i] += (target - hi[i]) * (1 - Math.exp(-dt * 12))
       const c = cards[i]
       const gone = show.chosen === i ? vanish(show) : 1
-      place(deckPieces[i], c.x, c.y + 0.12 * hi[i], c.z + 0.05 * hi[i], (1 + 0.1 * hi[i]) * gone)
+      place(deckPieces[i], c.x - Math.sin(c.roll) * 0.14 * hi[i], c.y + Math.cos(c.roll) * 0.14 * hi[i], c.z + 0.06 * hi[i], (1 + 0.1 * hi[i]) * gone)
       for (let v = bodies[i]; v < bodies[i] + 36; v++) {
         col.setXYZ(v, restC[v * 3] + (glow.r - restC[v * 3]) * hi[i], restC[v * 3 + 1] + (glow.g - restC[v * 3 + 1]) * hi[i], restC[v * 3 + 2] + (glow.b - restC[v * 3 + 2]) * hi[i])
       }
@@ -197,6 +193,8 @@ export function mountShow(ctx: ModCtx) {
   return {
     mesh,
     on: () => active,
+    /** 已走进大厅（入场前段、散场后段仍在洞口附近）。 */
+    inside: () => active && clock > 4 && clock < showSeconds - 4,
     busy: () => active && riding() && showBusy(show),
     hud: () => (active && riding() ? showHud(show) : null),
     press: () => pressShow(show),

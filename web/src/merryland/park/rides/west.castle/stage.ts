@@ -6,12 +6,17 @@ export const showSeconds = 40
 export const seatedEnd = showSeconds - walkSeconds
 export const rows = 8
 export const columns = 5
-export const stageZ = -4.75
+/** 魔术帽（台中）z；台面前沿 / 后沿 z、台面高、帽口高（帽口朝上搁在黄铜高脚架上）。 */
+export const stageZ = -5.05
+export const stageFront = -3.85
+export const stageBack = -5.85
+export const stageTop = 0.49
+export const hatTop = 1.62
 
 export const raiseFrom = 6
 export const raiseTo = 10.5
 export const walkMps = 1.7
-export const cardCount = 3
+export const cardCount = 4
 /** 台上不再按 F 这么久就定下高亮那张。 */
 export const holdSeconds = 2
 export const npcPressGap = 0.75
@@ -33,37 +38,48 @@ export function chair(row: number, column: number) {
 
 export type P3 = readonly [number, number, number]
 
-/**
- * 台左被城堡地标的层理岩体吃进大厅（x < -0.4、z < -4.3 一带，见 PLAN「V2 请上台」遗留），
- * 所以上台动线、站位和牌架全放台右：右侧走道 → 台口右侧两级台阶 → 帽右前方。
- */
-/** 舞台台口右侧两级台阶（局部 x、两级顶高、台口 z）。 */
-export const stairs = { x: 1.8, w: 0.6, step: 0.165, front: stageZ + 0.775 }
-/** 台上站位：魔术帽右前方。 */
-export const spot: P3 = [0.45, 0.49 + 1.6, -4.3]
-/** 牌架：帽右后方斜排三张，避开右侧幕柱，正面朝观众。 */
+/** 舞台台口正中两级木阶（局部 x、宽、每级高、台口 z、总进深）。 */
+export const stairs = { x: 0, w: 0.7, step: 0.165, front: stageFront, depth: 0.3 }
+/** 台上站位（眼位）：台口偏右，侧身对着帽、牌扇和魔术师，不挡观众看帽。 */
+export const spot: P3 = [0.55, stageTop + 1.6, -4.0]
+/** 魔术师：帽左后方，身子朝助手侧过一点。 */
+export const magician = { x: -0.85, z: -5.35, yaw: 0.35 }
+/** 悬球：魔术师魔杖指着的牌扇上方。 */
+export const orb = { x: 0, y: 2.9, z: -5.62 }
+/** 牌扇：帽后黄铜立杆顶上张开四张大扑克，牌心离轴 r、相邻夹角 step；越右越靠前。 */
 export const card = { w: 0.4, h: 0.56 }
-export const cards = [
-  { x: 0.3, y: 1.6, z: -5.3 },
-  { x: 0.72, y: 1.6, z: -5.12 },
-  { x: 1.14, y: 1.6, z: -4.94 },
-] as const
-export const hatCard = { x: 0, y0: 1.2, y1: 1.95, z: stageZ }
+export const fan = { x: 0, y: 1.55, z: -5.5, r: 0.55, step: 0.5 }
+export const cards = Array.from({ length: cardCount }, (_, i) => {
+  const roll = ((cardCount - 1) / 2 - i) * fan.step
+  return { x: fan.x - Math.sin(roll) * fan.r, y: fan.y + Math.cos(roll) * fan.r, z: fan.z + i * 0.02, roll }
+})
+export const hatCard = { x: 0, y0: hatTop - 0.17, y1: 2.12, z: stageZ }
+/** 台上第一视角看的点：选牌看帽、牌扇、魔术师三者中间，略跟高亮那张；揭牌看帽口和升起的牌。 */
+export const pickView = { x: -0.05, y: 1.93, z: -5.35, follow: 0.15 }
+export const revealView = { x: -0.1, y: 2, z: -5.2 }
 
-/** 本排座位 → 本排前沿 → 右侧走道 → 逐排下到台前 → 两级台阶 → 台口 → 帽旁站位（眼位，大厅局部系）。 */
-/** 右侧走道中线（座区块外沿 x 2.125，右墙内面 2.42）。 */
+/** 两侧走道中线（座区块外沿 ±2.125，侧墙内面 ±2.42）。 */
 export const lane = 2.15
+/** 走哪侧走道：左两列走左、右两列走右，正中一列按排单双分。 */
+export const side = (slot: number) => {
+  const col = slot % columns
+  return col < 2 ? -1 : col > 2 ? 1 : Math.floor(slot / columns) % 2 ? -1 : 1
+}
 
+/** 本排座位 → 本排前沿 → 侧走道逐排下 → 第一排前横走到台中 → 两级台阶 → 台口站位（眼位，大厅局部系）。 */
 export function tripPath(slot: number): P3[] {
   const row = Math.floor(slot / columns) % rows
   const c = chair(row, slot % columns)
+  const sx = side(slot)
   const aisle = (r: number) => {
     const k = chair(r, 0)
-    return [lane, k.y - 0.35 + 1.6, k.z - 0.35] as P3
+    return [sx * lane, k.y - 0.35 + 1.6, k.z - 0.35] as P3
   }
   const pts: P3[] = [[c.x, c.y + 0.82, c.z], [c.x, c.y - 0.35 + 1.6, c.z - 0.35]]
   for (let r = row; r >= 0; r--) pts.push(aisle(r))
-  pts.push([2.0, 1.6, -3.42], [stairs.x + 0.1, 1.6 + stairs.step, -3.66], [stairs.x, 1.6 + stairs.step * 2, -3.87], [1.45, spot[1], -4.3], spot)
+  const s = stairs.step
+  const f = stairs.front
+  pts.push([sx * 2.0, 1.6, f + 0.45], [stairs.x, 1.6, f + 0.45], [stairs.x, 1.6 + s, f + 0.23], [stairs.x, 1.6 + s * 2, f + 0.07], [stairs.x + 0.2, spot[1], f - 0.1], spot)
   return pts
 }
 
