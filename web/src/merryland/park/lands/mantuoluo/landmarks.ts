@@ -16,6 +16,7 @@ import { rideHeightK } from '../../life/ride-phase.ts'
 import { DARK, MARBLE, faceWater, glow, place, shade, sign, signBoard, type ParkBuild } from '../../kits/legacy.ts'
 import { balustrade } from '../../kits/chinese.ts'
 import { lanternMast, pebbleFence, plaqueFrame, tieredHall } from '../../kits/garden.ts'
+import { takeMooredBoat } from '../../rides/mantuoluo.cruise/boat.ts'
 import { CRUISE_LINK } from './spec.ts'
 import { buildYuelao } from './yuelao.ts'
 
@@ -116,6 +117,7 @@ function fumanyuntian(b: ParkBuild, near: boolean): void {
 
 /** 游湖码头（R1b-6c：靠曼佗罗东岸；石砌驳岸栈台 + 卵石柱木栏 + 红灯笼，黄瓦画舫贴栏靠泊）。 */
 function cruisePier(b: ParkBuild): void {
+  takeMooredBoat(b)
   const cp = MLD_SITES.cruisePier
   // 台面高 = contract 栈台 deckY（玩家落脚同一高度）；局部 +x 顺岸指北、+z 朝湖（画舫）、−z 朝岸（跳板）
   const cy = MLD_CRUISE_DECK_Y
