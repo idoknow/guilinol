@@ -21,7 +21,7 @@ import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { MOD_LABEL, drawHedge, drawLampPost, drawPergola, drawPhotoKiosk } from './dress.ts'
 import {
-  RIDE_ID, deriveArch, deriveMaze, faceTo, hedgeArcs, mazeAt, orientArch, pickLampPosts, pickMusicBox, pickPhotoKiosk,
+  RIDE_ID, deriveArch, deriveFlowGates, deriveMaze, faceTo, flowFenceDist, hedgeArcs, mazeAt, orientArch, pickLampPosts, pickMusicBox, pickPhotoKiosk,
   type LayoutCtx, type MazeBox, type Ride, type Spot,
 } from './layout.ts'
 import {
@@ -43,6 +43,8 @@ export interface CarouselLayout {
   readonly lamps: readonly (readonly [number, number])[]
   readonly hedge: readonly (readonly [number, number])[]
   readonly ride: Ride
+  /** 框架围合的上客闸 / 出口闸（没开围合为 null）。 */
+  readonly gates: ReturnType<typeof deriveFlowGates>
 }
 
 /** 纯布局（单测直接调）：extra = 碰撞表（含迷宫栏）。 */
@@ -55,11 +57,15 @@ export function planCarousel(extra: readonly MldObstacle[], edgeDist: LayoutCtx[
   const arch0 = deriveArch(extra)
   const arch = arch0 ? orientArch(arch0, maze) : null
   const musicBox = arch ? pickMusicBox(ctx, ride, maze, arch) : null
-  const photo = pickPhotoKiosk(ctx, ride, maze, musicBox ? [[musicBox.x, musicBox.z]] : [])
+  // 开了框架围合：照片亭贴真实出口闸（出口通道终点），绿篱同时让开真实上客闸 / 出口闸
+  const gates = deriveFlowGates(extra, ride.c)
+  const photo = pickPhotoKiosk(ctx, gates.exit ? { ...ride, exit: gates.exit } : ride, maze, musicBox ? [[musicBox.x, musicBox.z]] : [])
   const lamps = pickLampPosts(ctx, maze)
   const ang = (p: readonly [number, number]) => Math.atan2(p[0] - ride.c[0], p[1] - ride.c[1])
-  const hedge = hedgeArcs(ctx, ride, maze, [ang(ride.head), ang(ride.exit)], 0.42)
-  return { maze, musicBox, photo, lamps, hedge, ride }
+  const gapAt = [ride.head, ride.exit, ...(gates.load ? [gates.load] : []), ...(gates.exit ? [gates.exit] : [])].map(ang)
+  // 细采样（≈ 0.5 m）防围栏从两采样点之间穿过；绿篱半厚 0.28 + 留缝 0.2 → 中线离围栏 ≥ 0.5 m
+  const hedge = hedgeArcs(ctx, ride, maze, gapAt, 0.42, 0.05, (x, z) => flowFenceDist(extra, x, z) < 0.5)
+  return { maze, musicBox, photo, lamps, hedge, ride, gates }
 }
 
 function mount(ctx: ModCtx): ModInstance {
@@ -122,7 +128,7 @@ function mount(ctx: ModCtx): ModInstance {
   ctx.extra.push(...own)
 
   // 出口 V2 钩子：纪念品店 / 照片取件接这里
-  group.userData.exitHook = L.photo ? { x: L.photo.x, z: L.photo.z, yaw: L.photo.ry, kind: 'photo' } : null
+  group.userData.exitHook = L.photo ? { x: L.photo.x, z: L.photo.z, yaw: L.photo.ry, kind: 'photo', gate: L.gates.exit } : null
   group.userData.easterEgg = L.musicBox ? { x: L.musicBox.x, z: L.musicBox.z, kind: 'musicbox' } : null
 
   // ── 彩蛋：八音盒 ──

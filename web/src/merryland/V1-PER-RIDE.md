@@ -26,7 +26,7 @@
 
 | 波次 | 片区 | 项目（按做的顺序） | 彩蛋 |
 |---|---|---|---|
-| 样板 | 欢乐中国城 | 旋转木马 `china.carousel` | |
+| 样板 | 欢乐中国城 | 旋转木马 `china.carousel` | 八音盒：迷宫北侧路边石座上的迷你旋转木马，走近 F 摇，奏《茉莉花》、小马起伏，第三回转完一匹小马镀成金马 |
 | 一 | 欢乐中国城 | 神马影院 `china.shenma` → 疯狂秋千 `china.swing` → 极限旋转 `china.spin` | |
 | 一 | 美国西部 | 轰天雷 `west.htl` → 魔术城堡 `west.castle` → 梦幻旅程 `west.journey` | |
 | 一 | 南太平洋 | 破浪过山车 `pacific.coaster` → 蹦极跳 `pacific.bungee` → 飞艇冲浪 `pacific.surf` → 镭射战船 `pacific.laser` | |
