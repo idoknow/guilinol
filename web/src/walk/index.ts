@@ -3236,11 +3236,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(rideCtrl.recover&&kdSnap.isDown)knockdown.recordRecoverMash()
     if(kdSnap.isDown||wasCar||rides?.boat||stuck||piloting||combat.f.down)resetAirTracker()
     const busyFootAnim=!!(standUpSession||pickupSession||kdSnap.isDown)
-    const cameraTrackingEnabled=!rides?.car&&!rides?.bike&&!rides?.boat&&!busyFootAnim&&!stuck&&!piloting&&!combat.f.down&&!isFirstPerson()&&!isExternalCameraActive()&&!external
+    const cameraTrackingEnabled=!rides?.car&&!rides?.bike&&!rides?.boat&&!busyFootAnim&&!stuck&&!piloting&&!combat.f.down&&!isFirstPerson()&&(viewBlend===null||viewBlend===0)&&!isExternalCameraActive()&&!external
     if(!cameraTrackingEnabled)footCameraFollow.reset(yaw)
-    const cameraMoveActive=cameraTrackingEnabled&&Math.hypot(keys.right,keys.forward)>.06
-    const movementYaw=footCameraFollow.movementYaw(yaw,cameraMoveActive)
-    wish.set(keys.right*Math.cos(movementYaw)-keys.forward*Math.sin(movementYaw),-keys.forward*Math.cos(movementYaw)-keys.right*Math.sin(movementYaw))
+    const cameraMoveActive=footCameraFollow.setMovementWish(yaw,keys.right,keys.forward,cameraTrackingEnabled,wish)
     if(external)wish.set(external.x,external.z)
     if(busyFootAnim||fishingOnFoot)wish.set(0,0)
     const rawLen=wish.length(), inputMag=busyFootAnim?0:Math.min(1,rawLen)

@@ -8,6 +8,19 @@ export function createFootCameraFollow(rate=4.5,now=()=>performance.now()){
   let tracking=false
   let resumeAt=0
 
+  function movementYaw(yaw:number,active:boolean){
+    if(!active){
+      moving=false
+      movementBasis=yaw
+      return yaw
+    }
+    if(!moving){
+      movementBasis=yaw
+      moving=true
+    }
+    return movementBasis
+  }
+
   return {
     reset(yaw:number){
       movementBasis=yaw
@@ -16,21 +29,15 @@ export function createFootCameraFollow(rate=4.5,now=()=>performance.now()){
       resumeAt=0
     },
     manualLook(yaw:number){
-      movementBasis=yaw
-      tracking=false
+      if(!moving)movementBasis=yaw
       resumeAt=now()+450
     },
-    movementYaw(yaw:number,active:boolean){
-      if(!active){
-        moving=false
-        movementBasis=yaw
-        return yaw
-      }
-      if(!moving){
-        movementBasis=yaw
-        moving=true
-      }
-      return movementBasis
+    movementYaw,
+    setMovementWish(yaw:number,right:number,forward:number,enabled:boolean,out:{set(x:number,z:number):unknown}){
+      const active=enabled&&Math.hypot(right,forward)>.06
+      const basis=movementYaw(yaw,active)
+      out.set(right*Math.cos(basis)-forward*Math.sin(basis),-forward*Math.cos(basis)-right*Math.sin(basis))
+      return active
     },
     update(yaw:number,heading:number,dt:number,active:boolean){
       const elapsed=Math.min(.12,Math.max(0,dt))

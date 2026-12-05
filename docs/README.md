@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：全部开发文档的目录和规范
 > 代码入口：`docs/`、`scripts/docs-check.mjs`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-05
 
 写文档和改文档的规则见仓库根目录 [`AGENTS.md`](../AGENTS.md)「文档规则」。新文档从 [`_template.md`](_template.md) 复制。**每个 `docs/` 下的 Markdown 文件和子目录都必须在本页登记**，`npm run docs:check` 会检查。
 
@@ -22,6 +22,7 @@
 |---|---|---|
 | [chunk-format.md](chunk-format.md) | 世界分块二进制格式 | 现行 |
 | [game-loop.md](game-loop.md) | 固定步长调度器：注册、顺序、读写边界与计时 | 现行 |
+| [walk-camera.md](walk-camera.md) | 第三人称步行镜头朝向跟随 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
