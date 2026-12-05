@@ -327,7 +327,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       let clonesThisStep=0
       for(const walker of near){
         if(active.has(walker)){hideFromBatch.add(walker);continue}
-        if(mobile&&!isVisible?.(walker))continue
+        // 手机端：屏幕外的行人只能复用已建好的模板，不为它们新建模板（转身时 12 m 环内仍有真人模型）
+        if(mobile&&!isVisible?.(walker)&&!(walker.id&&ready[streetTemplateIndex(walker.id)]))continue
         const res=build(walker,clonesThisStep<MAX_CLONES_PER_SELECT)
         if(res.cloned)clonesThisStep++
         if(res.view)hideFromBatch.add(walker)
