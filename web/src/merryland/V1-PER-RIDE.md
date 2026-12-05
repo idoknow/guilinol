@@ -28,7 +28,7 @@
 |---|---|---|---|
 | 样板 | 欢乐中国城 | 旋转木马 `china.carousel` | |
 | 一 | 欢乐中国城 | 神马影院 `china.shenma` → 疯狂秋千 `china.swing` → 极限旋转 `china.spin` | |
-| 一 | 美国西部 | 轰天雷 `west.htl` → 魔术城堡 `west.castle` → 梦幻旅程 `west.journey` | |
+| 一 | 美国西部 | 轰天雷 `west.htl` → 魔术城堡 `west.castle` → 梦幻旅程 `west.journey` | 轰天雷：引爆器（牌坊边老式 T 把手引爆器，每趟弹射前把手自己一压到底，塔应声弹上天；停稳上客时慢慢回弹） |
 | 一 | 南太平洋 | 破浪过山车 `pacific.coaster` → 蹦极跳 `pacific.bungee` → 飞艇冲浪 `pacific.surf` → 镭射战船 `pacific.laser` | |
 | 二 | 梦幻世界 | 高空飞翔 `dream.flying` → 惊声尖叫 `dream.scream` → 梦幻城堡 `dream.castle` → 梦幻水世界 `dream.water` | |
 | 二 | 海盗村 + 欧洲岛 | 海盗船 `pirate.ship` → 惊涛骇浪 `pirate.storm` → D式漂移 `europe.kart` → 熊猫城堡 `europe.panda` → 威尼斯商店 `europe.venice` | 海盗船：船头鹦鹉（牌坊旗杆上的鹦鹉，船荡到最高点偶尔起飞掠过船头） |
