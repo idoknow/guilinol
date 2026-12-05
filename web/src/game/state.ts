@@ -1,3 +1,4 @@
+import {createReadonlyView} from './readonly-view'
 /**
  * Unified Phase-2 game state machine (`web/src/game/state.ts`).
  *
@@ -207,20 +208,24 @@ const stateListeners = new Set<StateListener>()
 const eventListeners = new Set<EventListener>()
 let state: GameState = createDefaultGameState()
 
+const debugStateView = typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
+  ? createReadonlyView('game/state')
+  : undefined
+
 function notifyState(changed: Set<keyof GameState>): void {
   if (!changed.size) return
   for (const listener of [...stateListeners]) {
-    listener(state, changed)
+    listener(getState(), changed)
   }
 }
 
 export function getState(): Readonly<GameState> {
-  return state
+  return debugStateView ? debugStateView(state) : state
 }
 
 export function onState(fn: StateListener): () => void {
   stateListeners.add(fn)
-  fn(state, new Set(Object.keys(state) as (keyof GameState)[]))
+  fn(getState(), new Set(Object.keys(state) as (keyof GameState)[]))
   return () => {
     stateListeners.delete(fn)
   }

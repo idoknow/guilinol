@@ -56,7 +56,7 @@ uv sync --locked             # 管线 Python 依赖
 
 1. **不新增动画循环。** 系统交给主循环的 `createGameLoop(systems)`，不要自行调用 `requestAnimationFrame` / `setAnimationLoop` 或另建调度器。注册键与执行顺序见 [主循环](docs/game-loop.md)，计时字段与[预算表 §4](docs/perf-budget.md) 同名；`main` 是整帧合计，不注册；纯 UI 小动画用 CSS。
 2. **物理和模拟用固定步长。** 在 `fixedUpdate(dt)` 推进模拟，`dt` 为 1/60 秒，每帧最多 6 步。展示在 `update(dt, alpha)` 读取快照并插值，不回写模拟状态。
-3. **状态有唯一拥有者。** 不直接改别的系统的字段；通过拥有者提供的命令接口改（所有权表见 `docs/game-loop.md`）。
+3. **状态有唯一拥有者。** 不直接改别的系统的字段；通过拥有者提供的命令接口改。从 `getState()` / `onState` 获取的嵌套状态也只读，开发时用 `?debug` 定位写入方（见 [所有权表](docs/game-loop.md#核心状态所有权)）。
 4. **数据问题在管线修。** 地面、路沿、桥面、地标位置等错误改 `pipeline/` 或其数据文件，不再在 `web/src/` 新增按地点修补的运行时文件。确实只能在运行时处理的，PR 里写明原因。
 5. **守住帧预算。** 新增物体、特效、玩法前对照 `docs/perf-budget.md`；PR 附与 main 的性能对比，变差要说明原因。手机优先，iOS 内存最紧。
 6. **大文件先拆再加。** 单文件超过 1500 行时，不要继续往里加新功能，先按"系统 + 它拥有的状态"拆出去。
