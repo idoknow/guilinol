@@ -226,6 +226,13 @@ export class Stream {
     return this.loaded.get(tile)?.surfaceAt(x,z)
   }
 
+  waterLevelAt(x:number,z:number){
+    const tile=this.grid.at(x,z), water=tile&&this.loaded.get(tile)?.water
+    if(!tile||!water)return undefined
+    const level=water[Math.round((z-tile.z)/4)*65+Math.round((x-tile.x)/4)]
+    return level===-32768?undefined:level/10
+  }
+
   // Fine-terrain height in metres, or undefined until that tile has streamed in.
   groundAt(x:number,z:number){
     const tile=this.grid.at(x,z), underlay=tile&&this.loaded.get(tile)?.underlay

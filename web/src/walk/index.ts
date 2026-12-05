@@ -4464,6 +4464,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     carSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:carSupportAt',()=>carSupportAt(x,z,refY),null),
     trafficSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:trafficSupportAt',()=>trafficSupportAt(x,z,refY),null),
     // Ambient footsteps read the ground kind under the walker.
+    takeFootContact:()=>locomotion.takeFootContact(),
     supportKindAt:(x:number,z:number,refY:number)=>guarded('walk:supportKindAt',()=>sim.groundSurface(x,z,refY)?.kind,undefined),
     emote,blockedAt:(x:number,y:number,z:number)=>sim.guardTrap('walk:blockedAt',()=>sim.isBlockedAt(x,y,z),false),
     ...(verify?{collisionStats:sim.getDiagStats}:{}),

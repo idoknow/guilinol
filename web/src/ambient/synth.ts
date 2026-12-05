@@ -358,9 +358,10 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     return {voices: 1, durationSec: totalDur, stop}
   },
 
-  spawnFootstep(ctx, dest, noiseBuf, now, surface, running, leftFoot, rng, onEnded) {
-    const sidePitch = (leftFoot ? 0.96 : 1.04) * (0.94 + rng() * 0.12)
-    const energy = running ? 1.28 : 0.92
+  spawnFootstep(ctx, dest, noiseBuf, now, surface, effort, leftFoot, rng, onEnded) {
+    const running = effort === 'run'
+    const sidePitch = (leftFoot ? 0.96 : 1.04) * (0.94 + rng() * 0.12) * (effort === 'land' ? 0.76 : 1)
+    const energy = effort === 'land' ? 1.5 : running ? 1.28 : 0.92
     const stepGain = ctx.createGain()
     stepGain.gain.setValueAtTime(energy, now)
     stepGain.connect(dest)
@@ -435,8 +436,24 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
       scuffGain.gain.linearRampToValueAtTime(0.072, now + 0.004)
       scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05)
       dur = 0.08
+    } else if (surface === 'bridge' || surface === 'shore' || surface === 'indoor') {
+      const bridge = surface === 'bridge', shore = surface === 'shore'
+      dur = bridge ? 0.14 : shore ? 0.12 : 0.055
+      bodyOsc.type = bridge ? 'triangle' : 'sine'
+      bodyOsc.frequency.setValueAtTime((bridge ? 176 : shore ? 72 : 320) * sidePitch, now)
+      bodyOsc.frequency.exponentialRampToValueAtTime((bridge ? 111 : shore ? 40 : 166) * sidePitch, now + dur * 0.6)
+      bodyFilter.type = 'lowpass'
+      bodyFilter.frequency.setValueAtTime(bridge ? 870 : shore ? 250 : 720, now)
+      bodyGain.gain.setValueAtTime(0.0001, now)
+      bodyGain.gain.linearRampToValueAtTime(shore ? 0.075 : 0.13, now + 0.003)
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + dur)
+      scuffFilter.type = 'bandpass'
+      scuffFilter.frequency.setValueAtTime((shore ? 3400 : bridge ? 840 : 1900) * sidePitch, now)
+      scuffFilter.frequency.exponentialRampToValueAtTime(shore ? 950 : bridge ? 620 : 1600, now + dur)
+      scuffGain.gain.setValueAtTime(0.0001, now)
+      scuffGain.gain.linearRampToValueAtTime(shore ? 0.14 : 0.06, now + 0.004)
+      scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + dur)
     } else {
-      // Asphalt road: crisp rubber sole thud + mid-high grit scuff
       bodyOsc.type = 'sine'
       bodyOsc.frequency.setValueAtTime(122 * sidePitch, now)
       bodyOsc.frequency.exponentialRampToValueAtTime(56 * sidePitch, now + 0.048)

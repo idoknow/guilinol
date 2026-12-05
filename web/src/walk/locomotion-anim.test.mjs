@@ -507,6 +507,32 @@ test('女跑跳 Takeoff/Rise 腿角不破膝长裙上限（后伸 ≥ −0.34、
   assert.ok(pose.arms[0].swing < -0.3 && pose.arms[0].abduct >= 0.3, `f 起跳后摆臂应略外清 (swing=${pose.arms[0].swing.toFixed(2)}, abduct=${pose.arms[0].abduct.toFixed(2)})`)
 })
 
+test('foot contact events share the gait strike and first grounded frame', async () => {
+  const {scene} = await loadAvatarScene('figure_m')
+  rigMod.ensureAvatarRig(scene)
+  const loco = locoMod.createLocomotionAnimator(scene, 'm')
+  Object.assign(loco.frame, {enabled: true, grounded: true, moving: true, speed: 4})
+  let strikes = 0
+  for (let frame = 0; frame < 120; frame++) {
+    loco.reset(); loco.update(1 / 60)
+    const contact = loco.takeFootContact()
+    if (contact) {
+      const phase = loco.probe().stridePhase
+      assert.ok(Math.abs(phase - (contact === 'left' ? 0 : 0.5)) < 0.04)
+      strikes++
+    }
+  }
+  assert.ok(strikes >= 4)
+  Object.assign(loco.frame, {moving: false, speed: 0, grounded: false, vy: -5})
+  for (let frame = 0; frame < 15; frame++) {
+    loco.reset(); loco.update(1 / 60); assert.equal(loco.takeFootContact(), null)
+  }
+  loco.frame.grounded = true
+  loco.reset(); loco.update(1 / 60)
+  assert.equal(loco.takeFootContact(), 'land')
+  assert.equal(loco.takeFootContact(), null)
+})
+
 test('真实 figure_m / figure_f 骨架：接地不穿地不浮空、手指朝掌心弯曲、静止与跑动落地均有缓冲、热切性别及 reset 零漂移', async () => {
   const {createLocomotionAnimator} = locoMod
   const {ensureAvatarRig} = rigMod

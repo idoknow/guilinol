@@ -38,6 +38,7 @@ export interface AmbientWorldSources {
   getSurfaceKinds?: (x: number, z: number) => number[] | undefined
   getSupportKind?: (x: number, z: number, refY: number) => string | undefined
   getWaterDistance?: (x: number, z: number, maxDist?: number) => number
+  getWaterLevel?: (x: number, z: number) => number | undefined
   getTrafficActors?: () => readonly AmbientTrafficActorLike[]
   getPeaks?: () => readonly AmbientPeakLike[]
   getLoadedForest?: () => ReadonlyMap<AmbientTreeTileLike, readonly AmbientTreeLike[]> | undefined
@@ -46,6 +47,8 @@ export interface AmbientWorldSources {
   getVehicle?: () => 'foot' | 'bike' | 'bicycle' | 'car' | 'boat' | 'fly'
   isWalkingOnFoot?: () => boolean
   getWalkSpeed?: () => number
+  takeFootContact?: () => AmbientSample['footContact']
+  getIndoorPlayer?: () => {x: number; z: number} | null
   isIndoor?: () => boolean
   isHelicopterActive?: () => boolean
   isBusActive?: () => boolean
@@ -62,8 +65,10 @@ export function detectFootstepSurface(opts: {
   supportKind?: string
   /** 0..1 tree/peak cover nearby; bare terrain only counts as grass in a park or on a hillside. */
   nature?: number
+  waterDistance?: number
+  heightAboveWater?: number
 }): FootstepSurface {
-  if (opts.indoor) return 'stone'
+  if (opts.indoor) return 'indoor'
   const kinds = opts.surfaceKinds
   // Kind 4 is the verge band beside a footway (paved or planted), so it never decides grass on its own.
   const hasVerge = Boolean(kinds?.includes(4))
@@ -76,10 +81,14 @@ export function detectFootstepSurface(opts: {
   if (sup === 'deck' || sup === 'deckThin' || sup === 'bridgeSurface') {
     // Ronghu / Shanhu scenic footbridges & timber boardwalks sit inside [-1520..-750, 120..660].
     const inScenicLakes = opts.x >= -1540 && opts.x <= -740 && opts.z >= 110 && opts.z <= 670
-    return inScenicLakes || hasTimber ? 'wood' : 'stone'
+    return inScenicLakes || hasTimber ? 'wood' : 'bridge'
   }
   if (hasTimber) return 'wood'
-  if (sup === 'sidewalk' || sup === 'landmark') return 'stone'
+  const waterDistance = opts.waterDistance ?? Infinity
+  if (sup === 'sidewalk' || sup === 'landmark') {
+    return waterDistance <= 1 && (opts.heightAboveWater ?? 0) > 1.5 ? 'bridge' : 'stone'
+  }
+  if ((sup === 'ground' || !sup) && waterDistance <= 5 && !hasRoad) return 'shore'
   if (sup === 'road') return 'asphalt'
   if (sup === 'ground') {
     if (hasRoad) return 'asphalt'
@@ -225,6 +234,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
   let cachedEnclosure: EnclosureKind = 'outdoor'
   let cachedSurface: FootstepSurface = 'asphalt'
   let cachedIndoor = false
+  let indoorX = NaN, indoorZ = NaN, indoorSpeed = 0
 
   const out: AmbientSample = {
     x: 0,
@@ -253,6 +263,11 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
 
     spatialAccum += Math.max(0, dt)
     if (spatialAccum >= 0.1) {
+      const indoorPlayer = sources.getIndoorPlayer?.()
+      const indoorDistance = indoorPlayer ? Math.hypot(indoorPlayer.x - indoorX, indoorPlayer.z - indoorZ) : NaN
+      indoorSpeed = indoorDistance < 2 ? indoorDistance / spatialAccum : 0
+      indoorX = indoorPlayer?.x ?? NaN
+      indoorZ = indoorPlayer?.z ?? NaN
       spatialAccum = 0
       const footY = sources.getFootY ? sources.getFootY() : pos.y
       cachedGroundY = sources.getGroundY ? sources.getGroundY(pos.x, pos.z) : undefined
@@ -303,6 +318,7 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         shizijieUnderpass: sources.shizijieUnderpass,
       })
 
+      const waterLevel = dWater <= 1 ? sources.getWaterLevel?.(pos.x, pos.z) : undefined
       cachedSurface = detectFootstepSurface({
         x: pos.x,
         z: pos.z,
@@ -310,6 +326,8 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         surfaceKinds: cachedSurfaceKinds,
         supportKind: cachedSupportKind,
         nature: cachedNature,
+        waterDistance: dWater,
+        heightAboveWater: waterLevel === undefined ? undefined : footY - waterLevel,
       })
     }
 
@@ -331,6 +349,13 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
     out.walkingOnFoot = Boolean(sources.isWalkingOnFoot?.()) && !heliActive && !busActive
     out.walkSpeed = sources.getWalkSpeed ? sources.getWalkSpeed() : 0
     out.surface = cachedSurface
+    out.footContact = sources.takeFootContact?.()
+    if (Number.isFinite(indoorX)) {
+      out.walkingOnFoot = true
+      out.walkSpeed = indoorSpeed
+      out.footContact = undefined
+      out.surface = 'indoor'
+    }
 
     return out
   }
