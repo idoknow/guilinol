@@ -226,7 +226,7 @@ def _water_column(m: Builder, x, y0, z, h, r_base, r_top):
         t0, t1 = k / segs, (k + 1) / segs
         ra = r_base + (r_top - r_base) * t0
         rb = r_base + (r_top - r_base) * t1
-        m.beam([x, y0 + h * t0, z], [x, y0 + h * t1, z], (ra + rb) / 2, 'water', sections=7 if m.detail else 4)
+        m.beam([x, y0 + h * t0, z], [x, y0 + h * t1, z], (ra + rb) / 2, 'water_jet', sections=7 if m.detail else 4)
 
 
 def _water_arc(m: Builder, x, y0, z, yaw, peak, reach):
@@ -241,7 +241,7 @@ def _water_arc(m: Builder, x, y0, z, yaw, peak, reach):
         pts.append([x + dx * out, y0 + up, z + dz * out])
     for k in range(n):
         r = 0.045 + 0.03 * (1.0 - abs(2.0 * (k + 0.5) / n - 1.0))
-        m.beam(pts[k], pts[k + 1], r, 'water', sections=5)
+        m.beam(pts[k], pts[k + 1], r, 'water_jet', sections=5)
 
 
 def _lattice_floodlight_mast(m: Builder, cx, cz):
