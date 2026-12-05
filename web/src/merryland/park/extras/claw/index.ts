@@ -217,7 +217,7 @@ function mount(ctx: ModCtx): ModInstance {
       if (got) {
         const i = free[Math.floor(r() * free.length)]!
         owners[i] = got.id
-        npcs.push({ id: got.id, name: npcName(got.agent.id), i, t: 0, target: null, wait: 0 })
+        npcs.push({ id: got.id, name: npcName(got.agent.id, new Set(npcs.map(n => n.name))), i, t: 0, target: null, wait: 0 })
       }
     }
     for (let k = npcs.length - 1; k >= 0; k--) {
@@ -397,7 +397,7 @@ function mount(ctx: ModCtx): ModInstance {
         const owner = owners[i]
         const evs = g.step(dt)
         if (evs.length) onEvents(i, owner, evs)
-        if (g.phase === 'done' && owner === null) g.restock(per, night > 0.5 ? 2 : 1)
+        if (g.phase === 'done') g.restock(per, night > 0.5 ? 2 : 1)
         flash[i] = Math.max(0, flash[i]! - dt)
       }
       if (freeze && mine >= 0 && games[mine]!.phase === freeze.phase) {
