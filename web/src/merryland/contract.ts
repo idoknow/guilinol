@@ -469,6 +469,8 @@ export function mldCruiseToLocal(x: number, z: number): XZ {
   return [dx * c - dz * s, dx * s + dz * c]
 }
 
+const [laserPoolX, laserPoolZ] = P(126, 46)
+
 export const MLD_DECKS: readonly MldDeck[] = [
   // 风雨侗桥：桥面 +7.6（水面 −0.75 → 7.5 m 通航净高），两端石阶引桥。
   surveyDeck('windRainDong', '风雨侗桥', { halfWidth: 2.0, outerHalf: 3.2, deckY: 7.6, ramp: 14 }),
@@ -506,6 +508,8 @@ export const MLD_DECKS: readonly MldDeck[] = [
     halfWidth: CRUISE_GW_WALK, outerHalf: MLD_CRUISE_GANGWAY.hw + 0.1, deckY: MLD_CRUISE_DECK_Y,
     rampStart: 0, rampEnd: 2.5, padStart: false, padEnd: true, bridge: false,
   }),
+  { kind: 'rect', id: 'laser-dock', group: 'pacific', name: '镭射战船西岸候船木台',
+    x: laserPoolX - 16.43, z: laserPoolZ + 18.6, hw: 4, hd: 12.5, rot: -0.21, deckY: 0.15, queue: true },
 ]
 
 export function deckById(id: string): MldDeck | undefined {

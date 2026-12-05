@@ -43,7 +43,7 @@ const APRON_OUT_M = 1.0
 /** 设计出口点在路边时，出口终点优先落在它附近这么远内。 */
 const EXIT_NEAR_X_M = 4
 
-export const CROSSING_EXEMPTIONS: readonly string[] = ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pacific.laser', 'pirate.storm']
+export const CROSSING_EXEMPTIONS: readonly string[] = ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pirate.storm']
 
 export type FlowGateKind = 'head' | 'load' | 'exit'
 

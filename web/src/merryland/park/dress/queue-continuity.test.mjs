@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MLD_SITES } from '../../contract.ts'
+import { MLD_DECKS, MLD_SITES, localToWorld } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
+import { walkable } from '../../collision.ts'
+import { berthAngle, LASER_CAPACITY, LASER_RADIUS } from '../rides/pacific.laser/seat.ts'
 import { CROSSING_EXEMPTIONS, planEnclosures, RAIL_ROAD_M } from './enclosure.ts'
 import { legacyQueueId } from './queue-signs.ts'
-import { MAZE_PITCH_M, pathEdgeDist, planQueueMazes, polyLength } from './queue-maze.ts'
+import { inSite, MAZE_PITCH_M, pathEdgeDist, polyDist, planQueueMazes, polyLength } from './queue-maze.ts'
 
 // 78aaee8b；引道按 E 到第一道端盖开口的折线弧长计（含绕行拐点）。
 const baseline = {
@@ -62,8 +64,50 @@ function checkLine(id, line, clearance) {
 
 test('全园围合齐全，横穿名单与现场遗留逐项对应', () => {
   assert.deepEqual([...enclosure.keys()].sort(), Object.keys(baseline).sort())
-  assert.deepEqual(CROSSING_EXEMPTIONS, ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pacific.laser', 'pirate.storm'])
+  assert.deepEqual(CROSSING_EXEMPTIONS, ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pirate.storm'])
   assert.deepEqual([...enclosure.values()].filter(e => e.crossing).map(e => e.id).sort(), CROSSING_EXEMPTIONS)
+})
+
+test('镭射战船候船木台避开公共路、其他甲板和项目，保留池沿开口和八个泊位', () => {
+  const dock = MLD_DECKS.find(d => d.id === 'laser-dock')
+  assert.equal(dock?.kind, 'rect')
+  assert.ok(dock.queue && dock.hw <= 4 && dock.hd <= 13.2)
+  const pool = MLD_SITES.laserPool
+  const others = Object.values(MLD_SITES).filter(site => site !== pool)
+  const otherDecks = MLD_DECKS.filter(d => d !== dock)
+  const nu = Math.ceil(2 * dock.hw / 0.2), nv = Math.ceil(2 * dock.hd / 0.2)
+  // 每个格点外扩半格对角线，覆盖整个台面和四边。
+  const margin = Math.hypot(dock.hw / nu, dock.hd / nv)
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
+    const { x, z } = localToWorld(dock.x, dock.z, dock.rot, dock.hw * (2 * i / nu - 1), dock.hd * (2 * j / nv - 1))
+    assert.ok(edge(x, z) > margin, '木台压园路')
+    for (const site of others) assert.ok(!inSite(site, x, z, margin), '木台压其他项目')
+    for (const d of otherDecks) {
+      const overlaps = d.kind === 'rect' ? inSite(d, x, z, margin) : polyDist([x, z], d.axis) <= d.outerHalf + margin
+      assert.ok(!overlaps, d.id)
+    }
+  }
+  function distanceToDock(x, z) {
+    const p = localToWorld(0, 0, -dock.rot, x - dock.x, z - dock.z)
+    return Math.hypot(Math.max(0, Math.abs(p.x) - dock.hw), Math.max(0, Math.abs(p.z) - dock.hd))
+  }
+  // 池沿开口为正西两侧各 0.19 rad，连同 0.45 m 驳岸半宽留空。
+  for (let i = 0; i <= 40; i++) {
+    const a = -Math.PI / 2 - 0.19 + 0.38 * i / 40
+    assert.ok(distanceToDock(pool.x + pool.r * Math.sin(a), pool.z + pool.r * Math.cos(a)) > 0.45 + pool.r * 0.38 / 80)
+  }
+  for (let slot = 0; slot < LASER_CAPACITY; slot++) {
+    const a = berthAngle(slot)
+    assert.ok(distanceToDock(pool.x + LASER_RADIUS * Math.sin(a), pool.z + LASER_RADIUS * Math.cos(a)) > 1.05, '木台压船体胶圈')
+  }
+  const e = enclosure.get('pacific.laser')
+  // 甲板为凸矩形，折线顶点都在台上即可保证整段落在同一块木板上。
+  for (const p of [...e.queue, ...e.board, e.unload]) assert.ok(inSite(dock, ...p, 0), '候船或上下客点离开木台')
+  for (const line of [e.queue, e.board]) for (let i = 1; i < line.length; i++) {
+    const [x, z] = line[i - 1], dx = line[i][0] - x, dz = line[i][1] - z
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.25))
+    for (let j = 0; j <= n; j++) assert.ok(walkable(x + dx * j / n, z + dz * j / n, 0.35, extra), '上船动线离开可走面')
+  }
 })
 
 for (const [id, flow] of flows) {
