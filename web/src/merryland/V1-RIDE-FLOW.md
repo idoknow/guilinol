@@ -120,3 +120,14 @@ export default mod
 - 到 `landed` 必须让出 busy，否则 F 离座会被插件吃掉。
 - 成就：`import { createLocalLink } from '../../play/glol-link.ts'`，`createLocalLink(localStorage).achievement('merryland.<项目>.<名>')`；奖券同一个 link 的 `grantTickets`。
 - WASD 操控（镭射战船、D式漂移、飞艇冲浪）另需输入轴，框架未开，先别做。
+
+## 乘坐中操控（输入轴，12-05）
+
+上一节末条「输入轴框架未开」作废：框架已开，镭射战船（P05）先接，D 式漂移、飞艇冲浪照同样方式接。
+
+- 插件加两个可选方法（`park/mods/host.ts` 的 `ModInstance`）：`steer?(): string | null`，本项目乘坐段要操控时返回动作词（如「开船」），不要时返回 null；`axis?(x, y)`，只在 `steer()` 给出动作词时每帧调一次，调用时机在插件 `step` 之前。
+- `steer()` 只在插件 `busy()` 为 true 时才问；`busy` 让出，或 `steer()` 返回 null，轴就收回。到 `landed` 之前要让出，规则同上一节。
+- 轴的约定：x 向右为正，y 向前为正，各分量 ∈ [-1, 1]，松手回 0。键盘 WASD 和方向键算数字量，同向两键只算一次，反向对按互相抵消；触屏摇杆在 ui 的径向死区之外，再按分量过 12 % 死区。两路信号相加后夹紧。纯逻辑在 `park/mods/steer.ts`，单测在 `steer.test.mjs`。
+- runtime 的处理：有插件要轴时，移动键和摇杆全部交给插件，玩家本身不动；F、C、拖拽转视角不变。没有插件要轴时，行为和以前一样。
+- HUD 只换提示文字。「W A S D 行走」里的「行走」换成插件的动作词；触屏摇杆照常显示（`.mld-park[data-flow="steer"]`），跑键收起。没有新增 DOM 或 CSS。
+- 插件拿到轴后自己负责驱动载具，比如镭射战船通过 `rides/pacific.laser/seat.ts` 的 `laserHelm` 接管船体位姿。座位和相机读的是同一个位姿函数，所以会跟着一起动。不要另外去推相机或玩家。
