@@ -8,7 +8,14 @@ import {checkpoints, type CheckpointDef} from '../game/checkpoints'
 const ARRIVE = 6
 const REARM = 9
 const MARK_LAYER = 2
-const VISIBLE = 300
+/** 碑牌显形半径：只画最近的若干根，控制 draw call（Sprite 每个 1 次绘制）。 */
+const VISIBLE = 160
+/** 同屏最多画几块碑牌。 */
+const MAX_TABLETS = 10
+/** 读数失败后的重试间隔：地面网格还没到时不要每帧打射线。 */
+const RESAMPLE_MS = 2000
+/** 每帧最多做几次地面读数（射线打整块地面网格并不便宜）。 */
+const SAMPLES_PER_FRAME = 2
 const CELL = 256
 
 function tabletTexture(def: CheckpointDef, recorded: boolean) {
@@ -99,7 +106,7 @@ export function mountCheckpoints(
     sprite.layers.set(MARK_LAYER)
     sprite.visible = false
     scene.add(sprite)
-    return {def, sprite, ground: NaN, armed: true}
+    return {def, sprite, ground: NaN, armed: true, nextTry: 0}
   })
 
   const restamp = (id: string) => {
@@ -130,29 +137,55 @@ export function mountCheckpoints(
     pulse += dt
     if (hooks.paused()) return
     const walker = host.walker()
-    const walking = !!walker?.active
-    const p = walking ? walker!.position : host.camera.position
-    let count = 0
+    const walk = !!walker?.active
+    const p = walk ? walker!.position : host.camera.position
+    // 只考虑「够近、值得读地面」的点，按距离排序；每帧最多读 SAMPLES_PER_FRAME 次，
+    // 避免 55 个未读数同时打射线（这是 drive 路线 draw call / 三角面增长的主要来源）。
+    const near: typeof items = []
     for (const item of items) {
       const d = Math.hypot(item.def.x - p.x, item.def.z - p.z)
-      if (Number.isNaN(item.ground) && d < VISIBLE + 300) item.ground = groundAt(item.def.x, item.def.z)
-      const show = !Number.isNaN(item.ground) && d < VISIBLE
-      item.sprite.visible = show
-      if (show) {
-        const s = THREE.MathUtils.clamp(0.062 - (d / VISIBLE) * 0.04, 0.026, 0.062)
-        item.sprite.scale.set(s, s, 1)
-        item.sprite.position.set(item.def.x, item.ground + 2.35 + Math.sin(pulse * 1.4 + count) * 0.12, item.def.z)
-        item.sprite.material.opacity = THREE.MathUtils.clamp((VISIBLE - d) / 120, 0, 1)
-        matrix.makeTranslation(item.def.x, item.ground, item.def.z)
-        posts.setMatrixAt(count, matrix)
-        count++
+      if (Number.isNaN(item.ground)) {
+        if (d < VISIBLE && pulse * 1000 >= item.nextTry) near.push(item)
+      } else if (d < VISIBLE) {
+        near.push(item)
       }
-      if (walking && d < ARRIVE && item.armed) {
+      if (walk && d < ARRIVE && item.armed) {
         item.armed = false
         hooks.onArrive(item.def.id, !hooks.isRecorded(item.def.id))
       }
       if (d > REARM) item.armed = true
     }
+    near.sort((a, b) => Math.hypot(a.def.x - p.x, a.def.z - p.z) - Math.hypot(b.def.x - p.x, b.def.z - p.z))
+
+    let count = 0
+    let samples = 0
+    for (const item of near) {
+      if (count >= MAX_TABLETS) break
+      if (Number.isNaN(item.ground)) {
+        if (samples >= SAMPLES_PER_FRAME) continue
+        samples++
+        const y = groundAt(item.def.x, item.def.z)
+        if (Number.isNaN(y)) {
+          item.nextTry = pulse * 1000 + RESAMPLE_MS
+          continue
+        }
+        item.ground = y
+      }
+      const d = Math.hypot(item.def.x - p.x, item.def.z - p.z)
+      if (d >= VISIBLE) continue
+      const s = THREE.MathUtils.clamp(0.062 - (d / VISIBLE) * 0.04, 0.026, 0.062)
+      item.sprite.visible = true
+      item.sprite.scale.set(s, s, 1)
+      item.sprite.position.set(item.def.x, item.ground + 2.35 + Math.sin(pulse * 1.4 + count) * 0.12, item.def.z)
+      item.sprite.material.opacity = THREE.MathUtils.clamp((VISIBLE - d) / 60, 0, 1)
+      matrix.makeTranslation(item.def.x, item.ground, item.def.z)
+      posts.setMatrixAt(count, matrix)
+      count++
+    }
+    // 本轮没画到的点全部隐藏（不能靠上一帧的可见态惯性留着 —— 那会让远处碑牌一直参与绘制）。
+    const drawn = new Set(near.slice(0, count).map(i => i.sprite))
+    for (const item of items) if (!drawn.has(item.sprite)) item.sprite.visible = false
+
     posts.count = count
     posts.instanceMatrix.needsUpdate = true
     posts.visible = count > 0
