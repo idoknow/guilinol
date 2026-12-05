@@ -3,7 +3,8 @@
  * 后栏顶上新加的头奖架上那只棕熊晃两晃、栽下来，一路翻滚到柜台前坐好。
  *
  * 摊位实际落点 / 每一投从小游戏目录的旁听口 ringTap 读（只读回调）；锣、架、熊都进合批网格。
- * 摊上没有摊主（V1 就没放人），按人物红线不新捏人：锣是挂在前立杆上的自动小锤。没有给插件用的一次性音效口，锣不出声（见 PLAN）。
+ * 摊上没有摊主（V1 就没放人），按人物红线不新捏人：锣是挂在前立杆上的自动小锤。
+ * 锣声：小锤砸上锣面那一帧（logic.ts gongStrikes）起声，走园区一次性音效口（eggs/audio.ts → park/audio/oneshot.ts），按玩家距离衰减。
  */
 import * as THREE from 'three'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
@@ -11,7 +12,8 @@ import { groundHeight } from '../../terrain.ts'
 import { ringTap } from '../../play/games/ringtoss/view.ts'
 import type { RingSite } from '../../play/games/sites.ts'
 import { kitPiece, type Batch, type Piece } from './batch.ts'
-import { JACKPOT, jackpotTally, ringJackpot, type EggTier, type JackpotTally } from './logic.ts'
+import { JACKPOT, gongPose, gongStrikes, jackpotTally, ringJackpot, type EggTier, type JackpotTally } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 const DR = MLD_LAND_PALETTE.dream
 const TRIM = DR.trim
@@ -64,7 +66,7 @@ const sv = new THREE.Vector3()
 
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u)
 
-export function createJackpotEgg(batch: Batch, opt: { tier: EggTier; me: string }): JackpotEgg {
+export function createJackpotEgg(batch: Batch, opt: { tier: EggTier; me: string; sound?: EggSound }): JackpotEgg {
   const site: RingSite | null = ringTap.site
   const lo = opt.tier === 'mobile'
   const tally = jackpotTally()
@@ -210,33 +212,6 @@ export function createJackpotEgg(batch: Batch, opt: { tier: EggTier; me: string 
     return local(BEAR_X, ySit + Math.sin(u * Math.PI) * 0.05 * (1 - u), 0, 0, 0, 0)
   }
 
-  const gongPose = (tt: number) => {
-    // 每一下：锤后摆 → 砸 → 回弹；锣被砸后小晃
-    let ham = 0
-    let sway = 0
-    let flash = 0
-    for (const at of JACKPOT.gongS) {
-      const u = tt - at
-      if (u < 0 || u > 0.45) continue
-      if (u < 0.12) ham = -0.5 * (u / 0.12)
-      else if (u < 0.2) ham = -0.5 + 1.48 * ((u - 0.12) / 0.08)
-      else ham = 0.98 * Math.max(0, 1 - (u - 0.2) / 0.25)
-      if (u >= 0.2) {
-        const k = u - 0.2
-        sway = Math.sin(k * 30) * 0.12 * Math.exp(-k * 6)
-        flash = Math.max(flash, Math.exp(-k * 7))
-      }
-    }
-    // 最后一下之后的余晃 / 余光
-    const last = JACKPOT.gongS[JACKPOT.gongS.length - 1]! + 0.2
-    if (tt > last + 0.25) {
-      const k = tt - last
-      sway = Math.sin(k * 30) * 0.12 * Math.exp(-k * 6)
-      flash = Math.exp(-k * 7)
-    }
-    return { ham, sway, flash }
-  }
-
   let lastFlash = -1
   const applyGong = (tt: number) => {
     const g = tt >= 0 ? gongPose(tt) : { ham: 0, sway: 0, flash: 0 }
@@ -304,8 +279,11 @@ export function createJackpotEgg(batch: Batch, opt: { tier: EggTier; me: string 
         }
       }
       if (t >= 0) {
+        const t0 = t
         t += dt
         applyGong(t)
+        // 小锤砸上锣面的同一帧起锣声（三下力度略递减）
+        if (opt.sound) for (const i of gongStrikes(t0, t)) opt.sound.gong(i, Math.hypot(px - ox, pz - oz))
         const bt = t - BEAR_DELAY
         bear.place(bearPose(bt < 0 ? -1 : Math.min(bt, endS)))
         if (t > endS + BEAR_DELAY + 1.5) {
