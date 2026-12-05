@@ -53,7 +53,7 @@ const H2 = 3.0
 const Y3 = 10.2
 const H3 = 2.5
 /** 正门：半宽 / 高。 */
-const DOOR_HW = 0.85
+const DOOR_HW = 1.06
 const DOOR_H = 2.9
 /** 神龛深处 z（殿内后墙内皮前）。 */
 const SHRINE_Z = -A1 + 0.75
@@ -107,7 +107,7 @@ function walls(p: Place, a: number, y: number, h: number, door: boolean, winAt: 
   for (let i = 0; i < 8; i++) {
     const th = (i * Math.PI) / 4
     const f = k.at(Math.sin(th) * (a - t / 2), 0, Math.cos(th) * (a - t / 2), th)
-    if (i === 0 && door) {
+    if ((i === 0 || i === 6) && door) {
       const jw = L / 2 - DOOR_HW
       for (const e of [-1, 1]) f.block(WALL, jw, h, t, e * (DOOR_HW + jw / 2), y, 0)
       f.block(WALL, DOOR_HW * 2, h - DOOR_H, t, 0, y + DOOR_H, 0)
@@ -183,7 +183,13 @@ export function buildYuelao(b: ParkBuild): void {
   // ── 台基：汉白玉八角台 + 压边 + 三级踏步 + 抱鼓石 ──
   oct(ka, STONE, PA, PA, PY + 0.6, -0.6)
   oct(k, STONE_D, PA + 0.06, PA + 0.06, 0.1, PY - 0.14, true)
-  for (let s = 1; s <= 3; s++) ka.block(STONE, 3.0, s * 0.25, (4 - s) * 0.4, 0, 0, PA + ((4 - s) * 0.4) / 2 - 0.02)
+  const west = ka.at(0, 0, 0, -Math.PI / 2)
+  for (const [stairs, tread] of [[ka, .4], [west, .3]] as const) {
+    for (let s = 1; s <= 3; s++) {
+      const depth = (4 - s) * tread
+      stairs.block(STONE, 3, s * .25, depth, 0, 0, PA + depth / 2 - .02)
+    }
+  }
   // 栏板：沿台边一圈，正面留 3 m 阶口；桌面八角 + 阶口加望柱（移动档不留正面两段）
   {
     const a = PA - 0.16
@@ -192,10 +198,11 @@ export function buildYuelao(b: ParkBuild): void {
       const th = (i * Math.PI) / 4
       const f = k.at(Math.sin(th) * a, PY, Math.cos(th) * a, th)
       if (desk) f.block(STONE_D, 0.2, 0.95, 0.2, -L / 2, 0, 0)
-      if (!desk && i === 0) continue
-      const seg: [number, number][] = i === 0 ? [[-L / 2, -1.5], [1.5, L / 2]] : [[-L / 2, L / 2]]
+      const stair = i === 0 || i === 6
+      if (!desk && stair) continue
+      const seg: [number, number][] = stair ? [[-L / 2, -1.5], [1.5, L / 2]] : [[-L / 2, L / 2]]
       for (const [u0, u1] of seg) f.block(STONE, u1 - u0, 0.72, 0.14, (u0 + u1) / 2, 0, 0)
-      if (desk && i === 0) for (const e of [-1, 1]) f.block(STONE_D, 0.2, 0.95, 0.2, e * 1.5, 0, 0)
+      if (desk && stair) for (const e of [-1, 1]) f.block(STONE_D, 0.2, 0.95, 0.2, e * 1.5, 0, 0)
     }
   }
 
@@ -295,12 +302,12 @@ export function buildYuelao(b: ParkBuild): void {
   }
   // 值守亭：西侧台面上，窗口朝南（阶口方向）
   {
-    const f = k.at(-3.75, PY, 0.9, 0)
+    const f = k.at(-3.75, PY, 1.35, 0)
     f.block(COLM, 1.2, 2.1, 0.95, 0, 0, 0)
     f.block(WALL, 1.0, 0.85, 0.02, 0, 0.95, 0.48)
     f.box(TILE, 1.5, 0.12, 1.25, 0, 2.18, 0)
     f.cone(TILE, 0.98, 0.5, 4, 0, 2.24, 0, Math.PI / 4)
-    p.neon.at(-3.75, PY, 0.9, 0).plane(LATTICE, 0.7, 0.5, 0, 1.4, 0.5)
+    p.neon.at(-3.75, PY, 1.35, 0).plane(LATTICE, 0.7, 0.5, 0, 1.4, 0.5)
     f.box(GILT, 0.05, 0.3, 0.05, 0.75, 1.9, 0.4)
   }
   glow(p, 0, Y1 + 2.2, A1 + 0.9, 0xff8050, 1.3)
@@ -308,7 +315,7 @@ export function buildYuelao(b: ParkBuild): void {
   shade(p, PA * 2.1, PA * 2.1)
 
   // ── 第一视角参观（27 s）：堤上看全阁 → 上阶看匾 → 进殿拜像 → 侧看金身 / 抬头看丝带 → 门洞中线出殿 → 下阶看湖 ──
-  // 门扇向内开（铰在 x = ±0.75），进出都走 x ≈ 0 的中线，离门扇 ≥ 0.5 m
+  // 门扇向内开（铰在两侧门框），进出都走 x ≈ 0 的中线，离门扇 ≥ 0.5 m
   const IN = PY + 1.6
   const end = tourDuration(CYCLE_S)
   registerTour(b, 'mantuoluo.yuelao', { x: p.x, y: p.y, z: p.z, ry: p.ry }, [
