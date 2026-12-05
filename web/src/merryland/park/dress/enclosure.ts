@@ -9,9 +9,10 @@
 import { MLD_SITES, wallBox, type MldCircleObstacle, type MldObstacle, type MldSite } from '../../contract.ts'
 import { insideObstacle, isWater, type MldOneWay } from '../../collision.ts'
 import type { AttractionSpec, StationBox } from '../core/types.ts'
+import { gameClaims } from '../play/games/sites.ts'
 import type { RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
-import { firstAtEdge, planExitPath } from './exit-path.ts'
+import { firstAtEdge, planExitPath, platformRoute } from './exit-path.ts'
 import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_PITCH_M, inSite, inZone, segDist, type MazePlan, type MazeZone } from './queue-maze.ts'
 
 /** 引道半宽 = 半条队道。 */
@@ -19,7 +20,7 @@ export const LANE_HALF_M = MAZE_PITCH_M / 2
 /** 站台区离路缘至少这么远（栏不压路）。 */
 export const ROAD_KEEP_M = 0.4
 /** 引道栏离路缘至少这么远，否则算「横穿园路」。 */
-const RAIL_ROAD_M = 0.15
+export const RAIL_ROAD_M = 0.15
 const PAD_M = 1.5
 const SPOT_R_M = 1.6
 const STRIP_HALF_M = 1.2
@@ -41,6 +42,8 @@ const LOAD_GATE_ED_M = 0.4
 const APRON_OUT_M = 1.0
 /** 设计出口点在路边时，出口终点优先落在它附近这么远内。 */
 const EXIT_NEAR_X_M = 4
+
+export const CROSSING_EXEMPTIONS: readonly string[] = ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pacific.laser', 'pirate.storm']
 
 export type FlowGateKind = 'head' | 'load' | 'exit'
 
@@ -302,8 +305,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     return d
   }
 
-  // 1. 进站线 A：H0 → 引道 → E → 占地中心。从 H0 往前走：先进占地外扩带且之后不再碰路 = 不过路（闸在入带处）；
-  //    否则横穿：迷宫侧路缘队首闸，最后一次离开路面处设上客闸。
+  // 1. H0 → 引道 → E 是公共队列；E 之后进站。名单内的旧布局才按两侧路缘切分闸位。
   const A: XZ[] = [H0]
   for (let i = hi - 1; i >= 0; i--) A.push(conn[i])
   A.push(ctr)
@@ -323,21 +325,23 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     )
   }
   let crossing = false
-  let sHead = aLen
-  for (let s = 0; s <= aLen; s += 0.1) {
-    if (inPad(at(s).p)) {
-      sHead = s
-      break
-    }
-    if (!railClear(s)) {
-      crossing = true
-      sHead = Math.max(0, s - 0.35)
-      break
-    }
-  }
-  // 上客闸 = 最后一次离开路面后第一个离路缘 ≥ LOAD_GATE_ED_M 的点
+  let sHead = cumLen(conn).at(-1) ?? 0
   let sLoadGate = sHead
-  {
+  if (CROSSING_EXEMPTIONS.includes(a.id)) {
+    sHead = aLen
+    for (let s = 0; s <= aLen; s += 0.1) {
+      if (inPad(at(s).p)) {
+        sHead = s
+        break
+      }
+      if (!railClear(s)) {
+        crossing = true
+        sHead = Math.max(0, s - 0.35)
+        break
+      }
+    }
+    // 上客闸 = 最后一次离开路面后第一个离路缘 ≥ LOAD_GATE_ED_M 的点
+    sLoadGate = sHead
     let wasRoad = false
     let last = -1
     for (let s = sHead; s <= aLen; s += 0.05) {
@@ -370,11 +374,34 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (ed(p[0], p[1]) >= 1.0) break
     sLoad = Math.min(aLen, sLoad + 0.1)
   }
+  // 缺省上座点停在闸内可站的位置，避开维修道实体墙和伸进占地的公共支路。
+  if (!cfg?.load && !crossing) {
+    while (sLoad > sLoadGate) {
+      const p = at(sLoad).p
+      const obstacle = insideObstacle(p[0], p[1], 0.25, ctx.extra)
+      if ((!obstacle || obstacle === ownObs) && ctx.edgeDist(p[0], p[1]) >= 0 && !isWater(...p)) break
+      sLoad = Math.max(sLoadGate, sLoad - 0.1)
+    }
+  }
   const load: XZ = cfg?.load ? [cfg.load[0], cfg.load[1]] : at(sLoad).p
   // 站台内上客段（上客闸 → 上座点），出口 / 下客点要避开它
-  const boardIn: XZ[] = [at(sLoadGate).p]
-  for (let i = 1; i < Ad.length; i++) if (acum[i] > sLoadGate + 0.05 && acum[i] < sLoad - 0.05) boardIn.push(Ad[i])
-  boardIn.push(load)
+  const exitAnchor = cfg?.exit ?? a.exit
+  const separateUnload = cfg?.unload && capsuleDist(load, cfg.unload, exitAnchor) > 1.15 ? cfg.unload : null
+  const legacyBoard = [at(sLoadGate).p, ...Ad.filter((_, i) => acum[i] > sLoadGate + 0.05 && acum[i] < sLoad - 0.05), load]
+  const boardIn = crossing ? legacyBoard : platformRoute(at(sLoadGate).p, load, {
+    edgeDist: ctx.edgeDist,
+    blocked: (x, z) => {
+      if (isWater(x, z)) return true
+      if (separateUnload && capsuleDist([x, z], separateUnload, exitAnchor) < 1.15) return true
+      if (ctx.edgeDist(x, z) < 0) return true
+      const obstacle = insideObstacle(x, z, 0.25, ctx.extra)
+      return obstacle !== null && obstacle !== ownObs
+    },
+  })
+  if (!boardIn) {
+    ctx.debug?.(a.id, '上客闸到上座点没有连续站台')
+    return null
+  }
   // 引道（排队区那段）：H0 → 队首闸
   const corrLine: XZ[] = [H0]
   for (let i = 1; i < Ad.length; i++) if (acum[i] < sHead - 0.05) corrLine.push(Ad[i])
@@ -442,7 +469,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   const inApron = (p: XZ, r: number) => ed(p[0], p[1]) >= 0 && polyCapsuleDist(p, apron.length > 1 ? apron : [archOut, archOut]) < r
 
   // 4. 下客点：X 往占地中心推到站台里；X ≈ E 时在上座点旁 2–4 m 另找
-  const X = cfg?.exit ?? a.exit
+  const X = exitAnchor
   const unloadOk = (p: XZ, minEd: number) =>
     ed(p[0], p[1]) >= minEd &&
     !isWater(p[0], p[1]) &&
@@ -518,6 +545,13 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   // 出站方向：折线方向（路缘法向在占地 / 路面交界处不可靠）
   const exitFwd: XZ = exitHit.dir
   const exitPath: XZ[] = [...exitRaw]
+  // 路网支线可伸入站台；跨过占地边就可能满足路深条件。终点还需越过闸杆一个人身宽。
+  const end = exitRaw[exitRaw.length - 1]
+  const past = (end[0] - exitGateP[0]) * exitFwd[0] + (end[1] - exitGateP[1]) * exitFwd[1]
+  if (past < 0.6) {
+    const q: XZ = [end[0] + exitFwd[0] * (0.75 - past), end[1] + exitFwd[1] * (0.75 - past)]
+    if (ctx.edgeDist(...q) <= -0.6 && !isWater(...q) && !insideObstacle(q[0], q[1], 0.4, ctx.extra)) exitPath.push(q)
+  }
   // 出口通道段（下客点 → 出口闸）
   const exitInner: XZ[] = []
   {
@@ -527,6 +561,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   }
 
   // 6. 站台区 R
+  const parade = gameClaims().filter(o => o.label.startsWith('claim-parade') && Math.hypot(o.x - ctr[0], o.z - ctr[1]) < 50)
   const inR = (x: number, z: number): boolean => {
     const p: XZ = [x, z]
     const want =
@@ -539,6 +574,8 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
       polyCapsuleDist(p, boardIn) < STRIP_HALF_M ||
       polyCapsuleDist(p, exitInner) < EXIT_HALF_M
     if (!want) return false
+    // 外扩缓冲带可在彩车占位前收窄，站台自身仍须围住。
+    if (parade.some(o => inSite(o, x, z, 0.8)) && !boxes.some(b => inSite(b, x, z, 0.2))) return false
     if (ed(x, z) < ROAD_KEEP_M) return false
     if (isWater(x, z)) return false
     if (inZones(x, z, 0.1)) return false
@@ -550,8 +587,8 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
 
   // 7. 上客路 + 上客闸（横穿时在站台侧路缘）
   const board: XZ[] = [[headGate.x, headGate.z]]
-  for (let i = 1; i < Ad.length; i++) if (acum[i] > sHead + 0.05 && acum[i] < sLoad - 0.05) board.push(Ad[i])
-  board.push(load)
+  for (let i = 1; i < Ad.length; i++) if (acum[i] > sHead + 0.05 && acum[i] < sLoadGate - 0.05) board.push(Ad[i])
+  board.push(...(crossing ? boardIn : boardIn.slice(1)))
   if (crossing) {
     const lg = at(sLoadGate)
     const g = gateOf('load', lg.p, lg.dir, EXIT_HALF_M)
@@ -666,6 +703,19 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   const queue: XZ[] = [[headGate.x, headGate.z]]
   for (let i = Ad.length - 1; i >= 0; i--) if (acum[i] < sHead - 0.05) queue.push(Ad[i])
   for (let i = hi + 1; i < maze.queue.length; i++) queue.push(maze.queue[i])
+
+  if (!CROSSING_EXEMPTIONS.includes(a.id)) {
+    const clear = (a: XZ, b: XZ, min: number) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25))
+      for (let i = 0; i <= n; i++) {
+        if (ctx.edgeDist(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n) < min) return false
+      }
+      return true
+    }
+    const touchesRoad = [queue, board].some(line => line.slice(1).some((p, i) => !clear(line[i], p, 0)))
+      || corridor.some(seg => !clear(seg.a, seg.b, RAIL_ROAD_M))
+    if (touchesRoad) throw new Error(`${a.id} 排队或上客引道侵入公共园路`)
+  }
 
   return {
     id: a.id,

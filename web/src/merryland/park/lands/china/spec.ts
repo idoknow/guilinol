@@ -500,10 +500,10 @@ function attraction(id: ChinaQueueId, name: string, kind: AttractionSpec['kind']
 }
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  attraction('carousel', '旋转木马', 'ride', 'carousel', P(220.5, 86.2), 40, CAROUSEL_CYCLE_S, 0),
-  attraction('swing', '疯狂秋千', 'ride', 'swing', P(207.3, 100.1), 48, SWING_CYCLE_S, 2),
-  attraction('spin', '极限旋转', 'ride', 'extremeSpin', P(221.1, 156.3), 24, SPIN_CYCLE_S, 3),
-  attraction('shenma', '神马影院', 'show', 'shenma', P(145.4, 187.3), 48, 120, 1),
+  { ...attraction('carousel', '旋转木马', 'ride', 'carousel', P(220.5, 86.2), 40, CAROUSEL_CYCLE_S, 0), entrance: [177.5, 112] },
+  { ...attraction('swing', '疯狂秋千', 'ride', 'swing', P(207.3, 100.1), 48, SWING_CYCLE_S, 2), entrance: [161.5, 126.875] },
+  { ...attraction('spin', '极限旋转', 'ride', 'extremeSpin', P(221.1, 156.3), 24, SPIN_CYCLE_S, 3), entrance: [228, 155] },
+  { ...attraction('shenma', '神马影院', 'show', 'shenma', P(145.4, 187.3), 48, 120, 1), entrance: [136, 194.5] },
 ]
 
 // ── 体验节拍（ARCHITECTURE B2：B7–B10 在本区） ───────────────────────────────────────
