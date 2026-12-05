@@ -1,5 +1,5 @@
-/.github/CODEOWNERS rockchinq@gmail.com
-/.github/workflows/route-perf*.yml rockchinq@gmail.com
-/scripts/perf-gate/ rockchinq@gmail.com
-/scripts/gl-perf.mjs rockchinq@gmail.com
-/scripts/telemetry-preview.mjs rockchinq@gmail.com
+/.github/CODEOWNERS @RockChinQ
+/.github/workflows/route-perf*.yml @RockChinQ
+/scripts/perf-gate/ @RockChinQ
+/scripts/gl-perf.mjs @RockChinQ
+/scripts/telemetry-preview.mjs @RockChinQ
