@@ -23,6 +23,7 @@ const browser = await chromium.launch({
 })
 let failed = 0
 const failures = []
+const skipped = []
 try {
   const page = await browser.newPage({viewport: {width: 640, height: 360}})
   page.on('pageerror', e => failures.push(`pageerror: ${e}`))
@@ -32,6 +33,28 @@ try {
   await page.waitForFunction(() => !document.querySelector('.ld-veil.busy'), null, {timeout: 120000}).catch(() => {})
 
   for (const point of checkpoints) {
+    // 只验证「当前世界包里真的存在地面瓦片」的点：开发包（`npm run world:dev`）只有市中心 325 块，
+    // 其余点没有地形可落，判失败没有意义 —— 明确跳过并报出来。
+    // 用 3×3 邻域判断：只覆盖到一半的边界瓦片，落地会退到几百米外，那是包边界效应，不是坐标错。
+    const outside = await page.evaluate(({x, z}) => {
+      const m = window.viewer?.manifest
+      if (!m) return true
+      const size = m.chunkSize ?? 256
+      const cx = Math.floor(x / size) * size
+      const cz = Math.floor(z / size) * size
+      const have = new Set((m.chunks ?? []).map(t => `${t.x},${t.z}`))
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          if (!have.has(`${cx + dx * size},${cz + dz * size}`)) return true
+        }
+      }
+      return false
+    }, {x: point.x, z: point.z})
+    if (outside) {
+      skipped.push(point.id)
+      console.log(`SKIP ${point.id} (${point.name}) — 不在当前世界包范围内`)
+      continue
+    }
     const result = await page.evaluate(
       async ({x, z, yaw}) => {
         const walk = window.viewer?.walk
@@ -70,10 +93,12 @@ try {
   await new Promise(resolve => server.httpServer.close(resolve))
 }
 
-console.log(`\n${checkpoints.length - failed}/${checkpoints.length} 个存档点可落地`)
+const checked = checkpoints.length - skipped.length
+console.log(`\n${checked - failed}/${checked} 个存档点可落地${skipped.length ? `（跳过 ${skipped.length} 个不在世界包范围内）` : ''}`)
 if (failed) {
   console.log('RESULT failed')
   for (const line of failures) console.log('  ' + line)
   process.exit(1)
 }
-console.log('RESULT ok')
+// 只验了一部分时明确标出来，避免让人误以为全城 55 个都跑过。
+console.log(skipped.length ? 'RESULT ok（部分验证：开发世界包只覆盖市中心）' : 'RESULT ok')

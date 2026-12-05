@@ -64,20 +64,32 @@ try {
     await page.waitForFunction(() => !!window.viewer?.walk?.active, null, {timeout: 180000})
     await page.waitForTimeout(600)
   }
-  /** 打开存档面板：先展开工具册页（条目在 .dock-buttons 里，册页收着时点不到），再点「存档」。 */
+  /** 打开存档面板：先展开工具册页，再点「存档」；两者都用真实事件，失败重试。 */
   const openPanel = async () => {
-    for (let i = 0; i < 10; i++) {
-      await page.evaluate(() => {
+    for (let i = 0; i < 12; i++) {
+      const open = await page.evaluate(() => {
         const more = document.querySelector('.dock-more')
-        if (more?.getAttribute('aria-expanded') !== 'true') more?.click()
+        if (!more) return 'no-dock'
+        if (more.getAttribute('aria-expanded') !== 'true') {
+          more.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}))
+        }
+        const expanded = more.getAttribute('aria-expanded') === 'true'
+        const entry = document.querySelector('.dock-checkpoint')
+        if (!entry) return 'no-entry'
+        if (!expanded) return 'menu-closed'
+        entry.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}))
+        return 'clicked'
       })
-      await page.waitForTimeout(150)
-      await page.evaluate(() => {
-        document.querySelector('.dock-checkpoint')?.click()
-      })
-      const ok = await page.waitForSelector('.checkpoint-book.show', {timeout: 3000, state: 'attached'}).then(() => true).catch(() => false)
+      const ok = await page
+        .waitForSelector('.checkpoint-book.show', {timeout: 2500, state: 'attached'})
+        .then(() => true)
+        .catch(() => false)
       if (ok) return
-      await page.waitForTimeout(400)
+      if (open === 'no-dock' || open === 'no-entry') {
+        await page.waitForTimeout(500)
+        continue
+      }
+      await page.waitForTimeout(300)
     }
     const state = await page.evaluate(() => ({
       hasDock: !!document.querySelector('.dock-checkpoint'),
