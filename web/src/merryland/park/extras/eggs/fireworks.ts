@@ -2,11 +2,13 @@
  * 彩蛋 4 · 夜场烟花（L1）：夜深（night 高）时中央湖心定点放烟花，每 14 秒一轮 2–3 发。
  * 一组 THREE.Points（kit glowMaterial，加色点精灵）= 1 DC、0 三角形；不上全屏后处理。
  * 白天 / 玩家走远整组不画。
+ * 声音：每发出水那一帧起哨音、火星散开那一帧起炸响（logic.ts shellEvents），都按听者直线距离 / 343 m/s 晚到（eggs/audio.ts）。
  */
 import * as THREE from 'three'
 import { glowMaterial, glowScale, type LitMaterial } from '../../../kit.ts'
 import { WATER_Y } from '../../terrain.ts'
-import { FIREWORK, sparkDir, volley, type EggTier, type Shell } from './logic.ts'
+import { FIREWORK, shellEar, shellEvents, sparkDir, volley, type EggTier, type Shell } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 const TRAIL = 5
 // aSize / 8 ≈ 光晕直径（米）：远看 80–150 m 也要有点分量。
@@ -16,14 +18,15 @@ export interface FireworksEgg {
   readonly active: boolean
   /** 当前一轮开始后的秒数；< 0 = 没在放。 */
   readonly volleyT: number
-  step(dt: number, night: number, dist: number): boolean
+  /** px / pz = 听者（玩家）位置；返回本帧是否开了新一轮。 */
+  step(dt: number, night: number, px: number, pz: number): boolean
   /** 调试：立刻放一轮（不管昼夜）。 */
   fire(): void
   reset(): void
   dispose(): void
 }
 
-export function createFireworksEgg(o: { x: number; z: number; tier: EggTier }): FireworksEgg {
+export function createFireworksEgg(o: { x: number; z: number; tier: EggTier; sound?: EggSound }): FireworksEgg {
   const F = FIREWORK
   const shells = F.shells[o.tier]
   const sparks = F.sparks[o.tier]
@@ -135,9 +138,11 @@ export function createFireworksEgg(o: { x: number; z: number; tier: EggTier }): 
     get volleyT() {
       return t
     },
-    step(dt, night, dist) {
+    step(dt, night, px, pz) {
+      const dist = Math.hypot(px - o.x, pz - o.z)
       const on = forced || (night >= F.night && dist <= F.viewM[o.tier])
       let started = false
+      const t0 = t
       if (t >= 0) {
         t += dt
         if (t > span()) {
@@ -153,7 +158,17 @@ export function createFireworksEgg(o: { x: number; z: number; tier: EggTier }): 
         }
       }
       points.visible = t >= 0 && (on || forced)
-      if (points.visible) write()
+      if (points.visible) {
+        write()
+        // 出水 / 炸开与画面同帧排声，声音自己按距离晚到（先见光后闻声）
+        if (o.sound) {
+          for (const ev of shellEvents(cur, t0, t)) {
+            const d = shellEar(cur[ev.i]!, ev.kind, px, pz)
+            if (ev.kind === 'burst') o.sound.boom(d)
+            else o.sound.whistle(d)
+          }
+        }
+      }
       return started
     },
     fire() {

@@ -240,6 +240,10 @@ export const CHIME = {
   tail: 2.5,
   /** 报时 toast 的距离。 */
   toastM: 45,
+  /** 钟锤从静止敲下到砸上钟身（秒）：锤贴钟、钟身受击起摆、钟声起，三者同帧。 */
+  hitS: 0.08,
+  /** 砸上后回到静止（秒）。 */
+  backS: 0.35,
 } as const
 
 export interface ChimeState {
@@ -279,6 +283,43 @@ export function stepChime(c: ChimeState, dt: number): boolean {
   }
   if (c.left <= 0 && c.t >= c.dur) c.t = -1
   return hit
+}
+
+/** 钟锤 + 报时：stepBell 每帧推进，砸上钟身那一帧返回 1（钟声在这一帧起）。 */
+export interface BellState {
+  readonly chime: ChimeState
+  /** 本下锤已摆了多久（秒）；砸上钟身在 CHIME.hitS。 */
+  strikeT: number
+  /** 楼脚手动敲的冷却（秒）。 */
+  cd: number
+}
+
+export function bellState(): BellState {
+  return { chime: chimeState(), strikeT: 9, cd: 0 }
+}
+
+/** 钟锤位置 0（静止）..1（贴在钟身上）：敲下 hitS 秒砸上，再 backS 秒回位。 */
+export function bellHammer(strikeT: number): number {
+  if (!(strikeT >= 0)) return 0
+  if (strikeT < CHIME.hitS) return strikeT / CHIME.hitS
+  return Math.max(0, 1 - (strikeT - CHIME.hitS) / CHIME.backS)
+}
+
+/** 推进一帧；返回本帧钟锤砸上钟身几下（0 / 1）。钟声、钟身受击摆动都在这一帧起。 */
+export function stepBell(b: BellState, dt: number): number {
+  if (stepChime(b.chime, dt)) b.strikeT = 0
+  b.cd = Math.max(0, b.cd - dt)
+  const t0 = b.strikeT
+  b.strikeT += dt
+  return t0 < CHIME.hitS && b.strikeT >= CHIME.hitS ? 1 : 0
+}
+
+/** 楼脚 F 自己敲一下。冷却中、整点报时还没敲完、锤还在半空都不接（报时下数不被打乱、一下只响一声）。 */
+export function ringBell(b: BellState): boolean {
+  if (b.cd > 0 || b.chime.left > 0 || b.strikeT < CHIME.hitS) return false
+  b.cd = CHIME.gap * 1.6
+  b.strikeT = 0
+  return true
 }
 
 /** 钟面指针角度（顺时针为正，12 点 = 0）。 */
@@ -367,6 +408,35 @@ export function volley(seed: number, tier: EggTier, cx: number, cz: number): She
   return out
 }
 
+/** 声速（米/秒）：远处烟花先见光、后闻声。 */
+export const SOUND_MPS = 343
+
+/** 声音从 distM 米外传到耳边要多久（秒）。 */
+export function soundDelay(distM: number): number {
+  return Number.isFinite(distM) && distM > 0 ? distM / SOUND_MPS : 0
+}
+
+export type ShellFx = 'launch' | 'burst'
+
+/**
+ * 一轮里序列时刻 prev → now（左开右闭）发生的升空 / 炸开：
+ * 升空 = 尾迹出水那一帧（lt 跨过 0），炸开 = 火星散开那一帧（lt 跨过 riseS，fireworks.ts write 的分支点）。
+ */
+export function shellEvents(shells: readonly Shell[], prev: number, now: number): { readonly i: number; readonly kind: ShellFx }[] {
+  const out: { i: number; kind: ShellFx }[] = []
+  shells.forEach((sh, i) => {
+    if (prev < sh.at && sh.at <= now) out.push({ i, kind: 'launch' })
+    const b = sh.at + FIREWORK.riseS
+    if (prev < b && b <= now) out.push({ i, kind: 'burst' })
+  })
+  return out
+}
+
+/** 听者到这一发的直线距离（米）：升空算出水点，炸开算炸点（h 相对水面，听者约在水面高度）。 */
+export function shellEar(sh: Shell, kind: ShellFx, px: number, pz: number): number {
+  return Math.hypot(px - sh.x, pz - sh.z, kind === 'burst' ? sh.h : 1)
+}
+
 /** 第 k 颗火星的单位方向（球面斐波那契，均匀铺开）。 */
 export function sparkDir(k: number, n: number): readonly [number, number, number] {
   const y = 1 - ((k + 0.5) / n) * 2
@@ -376,6 +446,14 @@ export function sparkDir(k: number, n: number): readonly [number, number, number
 }
 
 // ── 彩蛋 5：隐藏印章 ─────────────────────────────────────────────────────
+
+/** 盖印动作（秒）：0–down 抬起挪到纸上，down–hit 压下（hit = 印面贴纸、「咚」同帧），之后抬回印泥，end 收。 */
+export const SEAL_PRESS = { downS: 0.3, hitS: 0.45, endS: 0.95 } as const
+
+/** 盖印序列 prev → now（左开右闭）里印面是否刚贴上纸。 */
+export function sealHit(prev: number, now: number): boolean {
+  return prev < SEAL_PRESS.hitS && now >= SEAL_PRESS.hitS
+}
 
 /** 盖完 id 后的 toast：第几枚 + 下一枚（按顺序没找过的）在哪；三枚齐了给收尾提示。 */
 export function sealToast(id: string, got: readonly string[]): string {
