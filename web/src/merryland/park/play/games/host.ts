@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DODGE_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -36,6 +36,8 @@ import { PHOTO, PHOTO_ROOM, createPhoto, nearPhoto, onSpot, photoHome, spotAt, s
 import { createPhotoView } from './photo/view.ts'
 import { FREEZE, FREEZE_ROOM, atFreezeStart, bellAt, callerAt, createFreeze, freezeHome, laneAt, laneOf as freezeLane, nearFreeze, type FreezeGame } from './freeze/rules.ts'
 import { createFreezeView } from './freeze/view.ts'
+import { DODGE, DODGE_ROOM, atDodge, courtAt, courtOf, createDodge, dodgeSpot, inCourt as inDodge, nearDodge, sideline, type DodgeGame } from './dodge/rules.ts'
+import { createDodgeView } from './dodge/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -82,7 +84,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze' | 'dodge'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -94,6 +96,7 @@ export interface GameHostState {
   readonly rat: string
   readonly photo: string
   readonly freeze: string
+  readonly dodge: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -1260,10 +1263,120 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo, freeze] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles, ...fView.obstacles]
+  // ── 丢沙包 ──
+  const sd = DODGE_SITE
+  const sView = createDodgeView(o.toon, o.tier, sd)
+  group.add(sView.group)
+  let sg: DodgeGame | null = null
+  /** 本机正被这桌 walkTo（出局走到场边 / 验收站位）。 */
+  let sWalk = false
+  /** `?verify` 自动：catch = 站定、飞到跟前按 F 接；stand = 站着挨。 */
+  let autoDodge: false | 'catch' | 'stand' = false
+  const sRelease = () => {
+    if (!sWalk) return
+    sWalk = false
+    o.player.stopWalk()
+  }
+  const sWalkTo = (a: number, b: number) => {
+    const p = courtAt(sd, a, b)
+    const q = courtAt(sd, 0, 0)
+    o.player.walkTo(p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z))
+    sWalk = true
+  }
+  const dodge: Table = {
+    key: 'dodge',
+    name: sd.name,
+    seal: '包',
+    room: createSessionRoom({ rules: DODGE_ROOM, fill: fill(sd.c, () => dodge.room.seats()) }),
+    at: sd.c,
+    canJoin: (x, z) => atDodge(sd, x, z),
+    wandered: (x, z) => !nearDodge(sd, x, z, 3),
+    walks: false,
+    watchR: DODGE.throwA + WATCH_M,
+    drop: id => sg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    feat: () => (sg && sg.done && !sg.out(GAME_ME) && sg.hits(GAME_ME) === 0 ? { id: 'merryland.dodge.clean', label: '一包没挨' } : null),
+    begin(seed, ids) {
+      sView.clear()
+      sRelease()
+      sg = createDodge({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      sg = null
+      sRelease()
+      sView.clear()
+    },
+    stepGame(dt) {
+      const g = sg
+      if (!g) return null
+      if (dodge.room.seat(GAME_ME)) {
+        const me = courtOf(sd, o.player.x, o.player.z)
+        if (g.out(GAME_ME)) {
+          // 出局：按步行速度走到场边看，到了交还
+          const sl = sideline(g.pos(GAME_ME).a, g.pos(GAME_ME).b)
+          if (inDodge(me.a, me.b, 0.6)) sWalkTo(sl.a, sl.b)
+          else sRelease()
+        } else {
+          g.input(GAME_ME, { kind: 'pos', a: me.a, b: me.b })
+          if (verifyProbe && autoDodge) {
+            const h = dodgeSpot(0)
+            if (Math.hypot(me.a - h.a, me.b - h.b) > 0.3) sWalkTo(h.a, h.b)
+            else sRelease()
+            if (autoDodge === 'catch' && g.canCatch(GAME_ME)) g.input(GAME_ME, { kind: 'catch' })
+          } else sRelease()
+        }
+      } else sRelease()
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) if (e.type === 'done') rows = e.rows
+      dodge.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const g = sg
+      const seats = dodge.room.seats()
+      const ids = g ? g.players : seats.map(s => s.id)
+      const mid = courtAt(sd, 0, 0)
+      for (const s of seats) {
+        if (s.kind !== 'npc') continue
+        const i = ids.indexOf(s.id)
+        if (i < 0) continue
+        const q = g ? (g.out(s.id) ? sideline(g.pos(s.id).a, g.pos(s.id).b) : g.pos(s.id)) : dodgeSpot(i)
+        const p = courtAt(sd, q.a, q.b)
+        const fx = mid.x - p.x
+        const fz = mid.z - p.z
+        const n = Math.hypot(fx, fz) || 1
+        borrower.steer(s.id, p.x, p.z, fx / n, fz / n, g && !g.out(s.id) ? 4.6 : undefined)
+      }
+    },
+    stepView(dt) {
+      const g = sg && !sg.done ? sg : null
+      sView.step(dt, g ? g.bag() : null, g ? k => g.thrower(k) : null)
+    },
+    input: () => !!sg && sg.input(GAME_ME, { kind: 'catch' }),
+    playHud: () => (sg && !sg.done && !sg.out(GAME_ME) && sg.aimedAt(GAME_ME) ? { prompt: '接沙包', act: '接' } : null),
+    playStatus() {
+      const g = sg
+      if (!g) return ''
+      if (g.out(GAME_ME)) return '出局 · 场边看'
+      const t = `${Math.ceil(g.timeLeft())} 秒`
+      if (g.phase === 'ready') return `站进场里 · ${t}`
+      const me = courtOf(sd, o.player.x, o.player.z)
+      if (!inDodge(me.a, me.b, 0.3)) return `回场里 · ${t}`
+      return `${'●'.repeat(g.lives(GAME_ME))} · ${t}`
+    },
+    scores: () => sg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      sView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo, freeze, dodge] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles, ...fView.obstacles, ...sView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles + fView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles + fView.triangles + sView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -1419,6 +1532,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         rat: rat.room.phase,
         photo: photo.room.phase,
         freeze: freeze.room.phase,
+        dodge: dodge.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1441,6 +1555,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       tView.clear()
       hView.clear()
       fView.clear()
+      sView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -1465,6 +1580,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       tView.dispose()
       hView.dispose()
       fView.dispose()
+      sView.dispose()
       group.removeFromParent()
     },
   }
@@ -1581,6 +1697,28 @@ export function createGameHost(o: GameHostOptions): GameHost {
           scores: hg?.scores() ?? [],
           view: hView.probe(),
         }),
+        /** 丢沙包：本机自动站中间（catch = 飞到跟前按 F 接 / stand = 站着挨；false 关）。 */
+        autoDodge(mode: false | 'catch' | 'stand' = 'catch') {
+          autoDodge = mode
+        },
+        /** 丢沙包场子 / 两头扔的人 / 本局（取景用）。 */
+        dodgeAt: () => {
+          const g = sg
+          return {
+            c: sd.c,
+            u: sd.u,
+            throwA: DODGE.throwA,
+            home: courtAt(sd, dodgeSpot(0).a, dodgeSpot(0).b),
+            tri: sView.triangles,
+            meshes: sView.group.children.length,
+            phase: g?.phase ?? null,
+            me: g ? { ...g.pos(GAME_ME), lives: g.lives(GAME_ME), hits: g.hits(GAME_ME), catches: g.catches(GAME_ME), out: g.out(GAME_ME) } : null,
+            players: g ? g.players.map(id => ({ id, ...g.pos(id), lives: g.lives(id), out: g.out(id) })) : [],
+            bag: g?.bag() ?? null,
+            scores: g?.scores() ?? [],
+            view: sView.probe(),
+          }
+        },
         /** 一二三木头人：本机自动跑（safe 转身就停 / greedy 盯着也跑；false 关）。 */
         autoFreeze(mode: false | 'safe' | 'greedy' = 'safe') {
           autoFreeze = mode

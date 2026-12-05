@@ -13,10 +13,11 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { GOLD, WOOD_D, bm, glow, place, shade, sign, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import {
-  BAR_Y, CONCRETE, FENCE, barSeat, booth, bulbs, fenceArc, fenceLine, gate, litSign, partRig, rider, rigSeat, stairs,
+  BAR_Y, CONCRETE, FENCE, barSeat, booth, bulbs, fenceArc, fenceLine, gate, litSign, partRig, rider, stairs,
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { pirateAngle, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
+import { stormSeat, stormChair } from '../../rides/pirate.storm/seat.ts'
 import shipFlow from '../../rides/pirate.ship/flow.ts'
 import { shipSeat } from '../../rides/pirate.ship/seat.ts'
 
@@ -311,7 +312,7 @@ const STORM_DT = 0.02
 const STORM_N = Math.round(STORM_CYCLE / STORM_DT)
 const STORM_SPIN = new Float64Array(STORM_N + 1)
 for (let i = 1; i <= STORM_N; i++) STORM_SPIN[i] = STORM_SPIN[i - 1] + stormRpm((i - 0.5) * STORM_DT) * (TAU / 60) * STORM_DT
-function stormSpin(t: number): number {
+export function stormSpin(t: number): number {
   const n = Math.floor(t / STORM_CYCLE)
   const f = mod(t, STORM_CYCLE) / STORM_DT
   const i = Math.min(STORM_N - 1, Math.floor(f))
@@ -433,28 +434,19 @@ function drawStormPart(k: Kit, i: number, desk: boolean): void {
     return
   }
   // 座舱：局部 +x 朝外（乘客面朝外），2 × 2 座 + U 形压肩；舱心在铰点下 0.2
-  const c = i - STORM_ARMS - 1
   const sk = k.at(0, -0.2, 0)
   sk.box(0x1a237e, 1.55, 0.25, 1.7, 0.05, -0.55, 0)
   sk.box(0x1a237e, 0.2, 1.2, 1.7, -0.7, 0.05, 0)
   sk.box(0xffb300, 0.24, 0.1, 1.74, -0.7, 0.68, 0)
   for (const z of [-0.88, 0.88]) sk.box(0xffb300, 1.6, 0.6, 0.08, 0.05, -0.3, z)
   sk.box(0xffb300, 0.12, 0.5, 1.7, 0.8, -0.4, 0)
-  for (const row of [0, 1]) {
-    for (const z of [-0.42, 0.42]) {
-      const x = -0.35 + row * 0.62
-      const y = -0.43 + row * 0.12
-      if (desk) barSeat(sk, x, y, z, Math.PI / 2, 0x283593, BAR_Y, true, 0.62)
-      else sk.box(0x283593, 0.55, 0.14, 0.6, x, y + 0.07, z)
-      const seatIdx = row * 2 + (z > 0 ? 1 : 0)
-      // 相机座位（0 号舱前排左）留空
-      if (c === 0 && row === 1 && z < 0) continue
-      if (desk ? (seatIdx + c) % 3 !== 2 : seatIdx === 0) rider(sk, x, y + 0.14, z, Math.PI / 2, c * 4 + seatIdx, desk && row === 1)
-    }
+  for (const { x, y, z } of stormChair) {
+    if (desk) barSeat(sk, x, y, z, Math.PI / 2, 0x283593, BAR_Y, true, 0.62)
+    else sk.box(0x283593, 0.55, 0.14, 0.6, x, y + 0.07, z)
   }
 }
 
-function stormPose(g: StormGeo): (t: number, i: number, out: THREE.Matrix4) => void {
+export function stormPose(g: StormGeo): (t: number, i: number, out: THREE.Matrix4) => void {
   const base = new THREE.Matrix4()
   const tmp = new THREE.Matrix4()
   return (t, i, out) => {
@@ -505,6 +497,5 @@ export function pirateRides(b: ParkBuild): void {
   // 海盗船：按 ctx.slot 分到空座（+x 观景排相机座第一），上座走西端台阶上高台（rides/pirate.ship/seat.ts）
   const plat = ship.rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
   registerSeat(b, 'pirate.ship', shipSeat(shipPose, plat, KEEL, desk, shipFlow.load ?? null))
-  // 惊涛骇浪：0 号舱前排左座，朝外
-  registerSeat(b, 'pirate.storm', rigSeat(pose, 1 + 1 + STORM_ARMS, [0.27 + 0.05, -0.2 - 0.31 + 0.14 + 0.75, -0.42], [1, -0.15, 0]))
+  registerSeat(b, 'pirate.storm', stormSeat(sPose, storm, stormSpin))
 }
