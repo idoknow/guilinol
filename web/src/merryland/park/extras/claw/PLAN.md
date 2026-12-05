@@ -1,6 +1,17 @@
 # 抓娃娃机 `extra.claw` · PLAN（IDOK-644 V1）
 
-状态：阶段一只完成调研 + 落点 + 设计定稿，**代码未写**（会话额度用尽）。接手按本文直接写。
+状态（12-04 接手会话）：**已实装**。合 feat 后落点复核通过（claw.test.mjs 用 planEnclosures / 出口通道 / gameClaims / 彩蛋点核），**不改址**。
+
+## 实装与 PLAN 的差异
+
+- 文件：`site.ts`（L0 落点 / 站位 / 碰撞盒）、`rules.ts`（L0 状态机 + 握力 + 钱包 + NPC 手感）、`batch.ts`（照打靶馆合批，加 recolor 换款）、`view.ts`（L2）、`index.ts`（ParkMod）、`claw.test.mjs`。
+- 爪摆（阻尼摆）未做，改为提升中按握力滑落；成功率：对准约 50–60%、乱抓明显低、金娃娃 −0.15、保夹 0.92（单测覆盖）。
+- 招牌用打靶馆 `paintSign` 栅格化成几何（四台灯箱各一字「抓娃娃机」+ 顶棚匾「抓娃娃」），不加贴图 / DC。
+- DC：桌面 3（toon 合批含静态头 + 玻璃 + 夜灯珠），移动 2（去玻璃）；△ 桌面 ≈ 7.2k，移动 ≈ 3.7k。
+- 机位视角：lerp 相机到机前俯视（竖直视场 46°），离开平滑回位；没用 startIntro / setShot。
+- 移爪读 ParkPlayer 的方向键集合与触屏摇杆（walkTo 期间角色不走）；空格下爪用 window 捕获监听；F / 触屏「下爪」走宿主 interact。
+- NPC：空机借游客（borrow.ts）走到机前自己玩一局再还；玩家没在玩时至少留一台空机。
+- 背包 `mld.claw.bag.v1` 未做（改为成就 `merryland.claw.<款>` + 奖券回馈：普通 +1、金满地 +10）。
 
 ## 落点（规划系，已用 survey 脚本核过）
 
@@ -26,7 +37,7 @@
 - 彩蛋 1 隐藏款「金满地」：补货时 1/40（夜场 ×2，全排同时最多 1 只）出现在机器里，玩家看得见、更滑（握力 −0.15）；抓中整排灯箱金闪 + 专属 toast。
 - 彩蛋 2 保夹：连续 8 次不中，下一爪满力不抖（「老板心软了」）。
 
-## 截图 / 验收（未做）
+## 截图 / 验收
 
-- `mld.sh build` → `mld.sh shot`：机器排、操作中、抓中，桌面 + 移动；verify 模式下挂 `window.__mldClaw.autoplay(i)` 保证抓中机位可复现。
+- 截图脚本 `/Users/pan-work/z-rubbish/mld-x-claw/shot-{desktop,mobile}.mjs`，图在 `shots/`。verify 下挂 `window.__mldClaw`（ext / spot / play / aim(k|'gold', rig) / drop / freezeAt / leave / clash / hide）。
 - 遗留建议给统筹：glol-link 加 `spendTickets(n, reason)`，抓娃娃改用它后删 `mld.claw.spent.v1`。
