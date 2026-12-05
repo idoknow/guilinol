@@ -5,7 +5,7 @@
  *   （设施排队、crowd.linger 驻足点、photo / look / buy / rest 节拍）。
  * - 渲染：near ≤ 60 m（移动 42 m）画主城路人烘焙游客（glol-bake.ts：桌面 6 / 移动 4 个模板 × ≈ 520 / 320 △，
  *   按年龄档分给游客；烘好前 / 失败时画 140 △ 方块游客兜底），mid ≤ 190 m（移动 130 m）画 28 △ 色块（衣色取模板）；
- *   ride 中的不画。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
+ *   ride 中的流程游客（V2-A）按真实座位画成坐姿（life/seated.ts，同模板 / 同名额），上下座过渡隐去。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
  * - R3b 视锥选取：近 / 中名额只发给相机视锥内的人（镜头背后的不占名额、不出三角形）。
  * - 避镜（12-04 老板反馈⑤ 改）：CPU 只做视锥选取，不再整人剔除；贴镜头（≤ 1.2 m）与挡在相机 → 玩家视锥里的部分
  *   由游客材质的 kit.mldClearCut 逐片元抖动渐隐（烘焙游客 / 吉祥物走 toon clear 槽，带骨骼真身材质包 withCamClear），
@@ -26,11 +26,17 @@ import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type
 import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
+import { SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
+import { sceneLook, type SceneRider } from './seats.ts'
 
-export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean }>> = {
-  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true },
+/**
+ * seatX（V2-A）：近圈名额收紧（峰值档 / 压力下）后，近圈半径内座上的乘客还能借几个近模名额（不超实例容量 near），
+ * 免得转起来的大摆 / 海盗船上离得近的人降成中圈色块。满借：桌面 8 × 440 ≈ 3.5k △、移动 4 × 210 ≈ 0.8k △。
+ */
+export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number }>> = {
+  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8 },
   // R1b-5b：移动档近圈 40 → 34（≈ −0.9k △；中圈色块便宜，保 80 撑「人多」）
-  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false },
+  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4 },
 }
 
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
@@ -116,6 +122,10 @@ export interface CrowdOptions {
 export interface CrowdHandle extends Crowd {
   /** 入园前预跑模拟（让人流先落到排队 / 广场上）。 */
   warm(seconds: number, focus: XZ): void
+  /** V2-A 真人乘客：座位回调（项目 id → 片区登记座位）；接上后 ride 阶段的流程游客坐到真实座位上，null = 照旧隐去。 */
+  setSeats(fn: RiderSeatFn | null): void
+  /** V2-A 场景乘客（卡丁车绕圈车手、蹦极跳客等设施演示人物）：同模板 / LOD 画，见 life/seats.ts SceneRider。 */
+  setSceneRiders(list: readonly SceneRider[]): void
   /** 帧压力护栏：近 / 中 / 带骨骼名额乘以 s（0.3–1），下一帧生效。 */
   setDrawScale(s: number): void
   /** 附加 pass 让位第 4 级（core/pass-yield.ts peakAt）：人群峰值上限，不画带骨骼 NPC、近圈名额封顶 PEAK_NEAR，下一帧生效。 */
@@ -126,7 +136,8 @@ export interface CrowdHandle extends Crowd {
   waitGlol(timeoutMs?: number): Promise<boolean>
   /** warm() 期间临时展开全部带骨骼 NPC 槽位以便 compileAsync 编译着色器。 */
   setGlolWarmVisible(on: boolean): void
-  stats(): { simulated: number; near: number; mid: number; rigged: number }
+  /** seated = 本帧画成坐姿的乘客（近 + 中圈）。 */
+  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number }
 }
 
 // ── 子图 ────────────────────────────────────────────────────────────────
@@ -293,6 +304,23 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: opts.spawn, rideClock: opts.rideClock })
   /** 流程游客在车上（隐去）→ 出站时显示位直接落到下客站台，不从车里穿过去。 */
   const hidRide = new Uint8Array(sim.agents.length)
+  // V2-A 坐着的流程游客：座位读数 + 上一帧偏航（座位视线为零时沿用）
+  let seatFn: RiderSeatFn | null = null
+  const seatEye = new THREE.Vector3()
+  const seatFwd = new THREE.Vector3()
+  const seatCtx: RiderSeatCtx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
+  const seatYaw = new Float32Array(sim.agents.length)
+  /** 本帧已占的座（眼位 xyz）：同座只画一人。 */
+  const SEAT_TAKEN_MAX = 512
+  const seatTaken = new Float32Array(SEAT_TAKEN_MAX * 3)
+  let nTaken = 0
+  let nSeated = 0
+  /** 本帧乘客借走的近模名额（LIFE_DRAW.seatX）。 */
+  let nSeatX = 0
+  /** V2-A 场景乘客与各人上一帧偏航（按登记顺序摊平）。 */
+  let scene: readonly SceneRider[] = []
+  let sceneYaw = new Float32Array(0)
+  const sceneM = new THREE.Matrix4()
   const looks = buildLooks()
   const N = sim.agents.length
 
@@ -564,6 +592,195 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     nG++
   }
 
+  /** V2-A：ride 阶段的流程游客按真实座位画成坐姿（同模板 / 同 LOD；不投圆影，不进带骨骼名额）；座位回调报走位 / 站乘就画站立。 */
+  /** 座上的人能不能画近模：名额内照常；名额满了按 seatX 借位（不超实例容量 cfg.near）。 */
+  const seatNear = (): boolean => {
+    if (nN + nClose < capNear) return true
+    if (nSeatX >= cfg.seatX || nN + nClose >= cfg.near) return false
+    nSeatX++
+    return true
+  }
+  const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
+    const i = a.id
+    if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
+    if (nearAny(seatTaken, nTaken, seatEye.x, seatEye.y, seatEye.z, SEAT_SAME_M)) return
+    if (nTaken < SEAT_TAKEN_MAX) {
+      seatTaken[nTaken * 3] = seatEye.x
+      seatTaken[nTaken * 3 + 1] = seatEye.y
+      seatTaken[nTaken++ * 3 + 2] = seatEye.z
+    }
+    if (camOn) {
+      const cdx = seatEye.x + offX - camPos.x
+      const cdy = seatEye.y + offY - camPos.y
+      const cdz = seatEye.z + offZ - camPos.z
+      if (cdx * cdx + cdy * cdy + cdz * cdz < SEAT_CAM_M * SEAT_CAM_M) return
+    }
+    const look = a.look & 255
+    const s = bodyScale(look)
+    if (seatCtx.pose !== 'sit') {
+      // 进场 / 散场走位、站着乘：脚底 = 站姿眼位 − SEAT_STAND_EYE_M，朝座位视线，走位带步态
+      const x = seatEye.x
+      const y = seatEye.y - SEAT_STAND_EYE_M
+      const z = seatEye.z
+      if (Math.hypot(seatFwd.x, seatFwd.z) > 1e-4) seatYaw[i] = Math.atan2(seatFwd.x, seatFwd.z)
+      if (!onCamera(x, y, z, s)) return
+      const wx = x - view.x
+      const wz = z - view.z
+      const walk = seatCtx.pose === 'walk'
+      if (wx * wx + wz * wz <= nearR2 && seatNear()) {
+        gaitAmp[i] = walk ? 0.42 : 0
+        if (walk) gaitPh[i] = (gaitPh[i] + (d * TAU * 1.6) / (1.35 * s)) % TAU
+        writeNearInstance(i, look, x, y, z, seatYaw[i], 0, 0)
+        nSeated++
+      } else if (nM < capMid) {
+        const l4 = look * 4
+        const sh = bakedOn ? tplShirt : looks.shirt
+        const pa = bakedOn ? tplPants : looks.pants
+        writeMatrix(midArr, nM, x, y, z, seatYaw[i], s)
+        figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+        figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+        nM++
+        nSeated++
+      }
+      return
+    }
+    const y = drawSit(look, view, seatYaw[i])
+    if (y === y) seatYaw[i] = y
+  }
+
+  /** 坐姿一人（眼位 / 视线 = seatEye / seatFwd）：近模 / 中圈色块；返回本帧偏航，没画 = NaN。 */
+  const drawSit = (look: number, view: StreamView, prevYaw: number): number => {
+    // 包围球心 = 眼位下约 0.5 m（onCamera 以脚底 + BODY_Y 为心）
+    const s = bodyScale(look)
+    if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return NaN
+    const ex = seatEye.x - view.x
+    const ez = seatEye.z - view.z
+    if (ex * ex + ez * ez <= nearR2 && seatNear()) {
+      nN++
+      if (bakedOn) {
+        let r = baked[tplOfLook[look]]
+        if (r.hd && nH < capHd && camOn) {
+          const cdx = seatEye.x + offX - camPos.x
+          const cdy = seatEye.y + offY - camPos.y
+          const cdz = seatEye.z + offZ - camPos.z
+          if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
+            r = r.hd
+            nH++
+          }
+        }
+        const yaw = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], prevYaw)
+        r.attrs.gait.setXYZW(r.n, 0, -1, 0, 0)
+        r.n++
+        nSeated++
+        return yaw
+      }
+      const l4 = look * 4
+      const yaw = seatedMatrix(nearArr, nG * 16, seatEye, seatFwd, s, looks.scale[look], prevYaw)
+      guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
+      guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
+      guestAttrs.gait.setXYZW(nG, 0, -1, 0, 0)
+      nG++
+      nSeated++
+      return yaw
+    } else if (nM < capMid) {
+      const l4 = look * 4
+      const sh = bakedOn ? tplShirt : looks.shirt
+      const pa = bakedOn ? tplPants : looks.pants
+      const yaw = seatedMidMatrix(midArr, nM * 16, seatEye, seatFwd, s, prevYaw)
+      figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+      figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+      nM++
+      nSeated++
+      return yaw
+    }
+    return NaN
+  }
+
+  /** 4×4 列主序矩阵按列单位化后乘 k 写进 out[o..o+15]（场景乘客整块照搬，去掉设施矩阵里的缩放）。 */
+  const putFull = (out: Float32Array, o: number, e: ArrayLike<number>, k: number) => {
+    for (const c of [0, 4, 8]) {
+      const l = Math.hypot(e[c], e[c + 1], e[c + 2]) || 1
+      out[o + c] = (e[c] / l) * k
+      out[o + c + 1] = (e[c + 1] / l) * k
+      out[o + c + 2] = (e[c + 2] / l) * k
+      out[o + c + 3] = 0
+    }
+    out[o + 12] = e[12]
+    out[o + 13] = e[13]
+    out[o + 14] = e[14]
+    out[o + 15] = 1
+  }
+  /** 场景乘客站姿（脚底矩阵任意朝向，可倒挂）：不投圆影、不晃步态。 */
+  const drawStandFull = (look: number, e: ArrayLike<number>, near: boolean) => {
+    if (near) {
+      nN++
+      if (bakedOn) {
+        let r = baked[tplOfLook[look]]
+        if (r.hd && nH < capHd && camOn) {
+          const cdx = e[12] + offX - camPos.x
+          const cdy = e[13] + offY - camPos.y
+          const cdz = e[14] + offZ - camPos.z
+          if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
+            r = r.hd
+            nH++
+          }
+        }
+        putFull(r.arr, r.n * 16, e, tplScale[look])
+        r.attrs.gait.setXYZW(r.n, 0, 0, 0, 0)
+        r.n++
+        return
+      }
+      const l4 = look * 4
+      putFull(nearArr, nG * 16, e, looks.scale[look])
+      guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
+      guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
+      guestAttrs.gait.setXYZW(nG, 0, 0, 0, 0)
+      nG++
+      return
+    }
+    const l4 = look * 4
+    const sh = bakedOn ? tplShirt : looks.shirt
+    const pa = bakedOn ? tplPants : looks.pants
+    putFull(midArr, nM * 16, e, bodyScale(look))
+    figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+    figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+    nM++
+  }
+  /** V2-A 场景乘客：设施演示人物按登记位姿画（坐姿走 drawSit，站姿整块矩阵）；计入 seated。 */
+  const drawScene = (view: StreamView) => {
+    const t = opts.rideClock?.() ?? clock
+    let j = 0
+    for (const r of scene) {
+      const lim = Math.min(r.maxM ?? cfg.midR, cfg.midR)
+      for (let k = 0; k < r.n; k++, j++) {
+        if (nN + nClose >= capNear && nM >= capMid) return
+        if (!r.pose(t, k, sceneM)) continue
+        const e = sceneM.elements
+        const dx = e[12] - view.x
+        const dz = e[14] - view.z
+        const d2 = dx * dx + dz * dz
+        if (d2 > lim * lim) continue
+        const look = sceneLook(r.seed, k)
+        if (r.sit) {
+          seatEye.set(e[12], e[13], e[14])
+          seatFwd.set(e[8], e[9], e[10])
+          const y = drawSit(look, view, sceneYaw[j])
+          if (y === y) sceneYaw[j] = y
+          continue
+        }
+        // 包围球心 = 脚底沿身体上方 BODY_Y（onCamera 自己在 y 上加 BODY_Y·s）
+        const s = bodyScale(look)
+        const ul = Math.hypot(e[4], e[5], e[6]) || 1
+        const h = (BODY_Y * s) / ul
+        if (!onCamera(e[12] + e[4] * h, e[13] + e[5] * h - BODY_Y * s, e[14] + e[6] * h, s)) continue
+        if (d2 <= nearR2 && seatNear()) drawStandFull(look, e, true)
+        else if (nM < capMid) drawStandFull(look, e, false)
+        else continue
+        nSeated++
+      }
+    }
+  }
+
   const draw = (a: GuestAgent, d: number, view: StreamView) => {
     const i = a.id
     const act = a.activity
@@ -596,8 +813,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     seen[i] = frame
     const riding = act === 'ride'
     if (riding && sim.flowStage?.(i)) {
-      // 流程游客：上座到离座全程在设施上，隐去
+      // 流程游客：上座到离座全程在设施上；V2-A 起坐到真实座位上，上下座过渡走进 / 走出座位（不在坐姿项目表里的照旧隐去）
       hidRide[i] = 1
+      if (seatFn) drawSeated(a, view, d)
       return
     }
     if (hidRide[i]) {
@@ -742,6 +960,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     setGlolWarmVisible(on) {
       glol.setWarmVisible(on)
     },
+    setSeats(fn) {
+      seatFn = fn
+    },
+    setSceneRiders(list) {
+      scene = list
+      sceneYaw = new Float32Array(list.reduce((n, r) => n + r.n, 0))
+    },
     warm(seconds, at) {
       focus[0] = at[0]
       focus[1] = at[1]
@@ -777,6 +1002,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       nR = 0
       nClose = 0
       ns = 0
+      nTaken = 0
+      nSeated = 0
+      nSeatX = 0
       glolActive = glol.ready && capRigged > 0
       syncCamera()
       // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中
@@ -785,6 +1013,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         if (nN + nClose >= capNear && nM >= capMid) break
         draw(a, d, view)
       }
+      if (scene.length) drawScene(view)
       if (glolActive) {
         nR = glol.sync(closePool, nClose, capRigged, d, frame)
         for (let k = 0; k < nClose; k++) {
@@ -808,7 +1037,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       shadows.visible = cfg.blob && ns > 0
       flush()
     },
-    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR }),
+    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR, seated: nSeated }),
     dispose(): DisposeCounts {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true

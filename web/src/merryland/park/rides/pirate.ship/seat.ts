@@ -1,7 +1,7 @@
 /**
- * 海盗船分座座位（V1 乘坐流程 `ctx.slot` → 具体空座）：片区 lands/pirate/rides.ts 用它替换单座 rigSeat。
+ * 海盗船分座座位（V1 乘坐流程 `ctx.slot` → 具体座）：片区 lands/pirate/rides.ts 用它替换单座 rigSeat。
  *
- * - 座表：8 排 × 5 座里没摆假人的空座（与 rides.ts drawShipDetail 同式，改那边要同步这里），首座见 FIRST。
+ * - 座表：8 排 × 5 座 = 40 座 = capacity（V2-A 起不摆假人，座上是坐进来的人流游客），首座见 FIRST。
  *   座位眼位 = 排中心往背后 0.08 m、座面 0.42 + 0.75；视线朝排的朝向（中间 6 排朝船心、两端观景排朝船外），略俯。
  * - 上座（stage = seating）：上客点在南侧高台下，框架直线插值会穿 2.9 m 高台。自带走位：
  *   上客点 → 高台下往西 → 西端台阶脚 → 台阶顶 → 平台口 → 沿平台走到本排闸门 → 跨进本排 → 座位；停稳剩余时间内走完（2.6–4.5 m/s）。
@@ -40,31 +40,20 @@ export interface ShipSeatRef {
   readonly i: number
 }
 
-/** 该座有没有假人（与 rides.ts drawShipDetail 同式）。 */
-export function shipHasDummy(j: number, sx: number, i: number, desk: boolean): boolean {
-  const s = sx > 0 ? 1 : 0
-  if (desk) {
-    if ((i + j * 3 + s) % 4 === 3) return false
-    if (j === 3 && sx > 0 && i === 1) return false
-    return true
-  }
-  return (j + s) % 2 === 0 && i % 2 === 0
-}
-
 /**
  * 玩家首座：+x 第 3 排（j = 2）南端靠平台那座，面朝船心——看得到对面几排乘客、桅帆与起落的天际线。
- * （+x 观景排面朝船尾甲板，甲板上翘高过眼睛，第一视角整屏是甲板与压腿杠，不当首座。）两档都是空座。
+ * （+x 观景排面朝船尾甲板，甲板上翘高过眼睛，第一视角整屏是甲板与压腿杠，不当首座。）
  */
 const FIRST: ShipSeatRef = { j: 2, sx: 1, i: 4 }
 
-/** 空座表：首座第一，其余按排由外到内、+x 先、座号顺序。 */
-export function shipSeatList(desk: boolean): ShipSeatRef[] {
+/** 座表（40 座，两档同）：首座第一，其余按排由外到内、+x 先、座号顺序。 */
+export function shipSeatList(): ShipSeatRef[] {
   const out: ShipSeatRef[] = [FIRST]
   for (let j = 3; j >= 0; j--) {
     for (const sx of [1, -1] as const) {
       for (let i = 0; i < 5; i++) {
         if (j === FIRST.j && sx === FIRST.sx && i === FIRST.i) continue
-        if (!shipHasDummy(j, sx, i, desk)) out.push({ j, sx, i })
+        out.push({ j, sx, i })
       }
     }
   }
@@ -131,7 +120,7 @@ export function shipSeat(
   desk: boolean,
   load: readonly [number, number] | null,
 ): SeatFn {
-  const list = shipSeatList(desk)
+  const list = shipSeatList()
   const m = new THREE.Matrix4()
   const inv = plat.clone().invert()
   const live = new THREE.Vector3()

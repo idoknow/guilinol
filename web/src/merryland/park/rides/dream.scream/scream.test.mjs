@@ -4,7 +4,7 @@ import { register } from 'node:module'
 import test from 'node:test'
 import * as THREE from 'three'
 import { SCREAM_SWING_CYCLE, screamSwingAngle, screamSwingSpin } from '../../life/ride-phase.ts'
-import { SCREAM_NS, screamBoardLocal, screamHasDummy, screamLook, screamSeat, screamSeatList, screamStopLeft } from './seat.ts'
+import { SCREAM_NS, screamBoardLocal, screamLook, screamSeat, screamSeatList, screamStopLeft } from './seat.ts'
 import { meterStep } from './layout.ts'
 import flow from './flow.ts'
 
@@ -26,18 +26,14 @@ export async function load(url, ctx, next) {
   return next(url, ctx)
 }`))
 
-test('座表：24 座一一对应，空座在前（桌面 16 空 + 8 假人；移动 24 空）', () => {
-  for (const desk of [true, false]) {
-    for (const spin of [0, 1.3, 4.9]) {
-      const list = screamSeatList(spin, 0.32, desk)
-      assert.equal(list.length, SCREAM_NS)
-      assert.equal(new Set(list).size, SCREAM_NS)
-      const nEmpty = desk ? 16 : 24
-      assert.ok(list.slice(0, nEmpty).every(i => !screamHasDummy(i, desk)))
-    }
+test('座表：24 座一一对应（V2-A 不摆假人，座数 = capacity）', () => {
+  for (const spin of [0, 1.3, 4.9]) {
+    const list = screamSeatList(spin, 0.32)
+    assert.equal(list.length, SCREAM_NS)
+    assert.equal(new Set(list).size, SCREAM_NS)
   }
-  // 第一座 = 离台阶口方位最近的空座
-  const l = screamSeatList(0, 0, true)
+  // 第一座 = 离台阶口方位最近的座
+  const l = screamSeatList(0, 0)
   assert.equal(l[0], 0)
 })
 

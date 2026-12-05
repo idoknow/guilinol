@@ -29,6 +29,8 @@ export interface SeatLayout {
 export const SEAT_LAYOUT: Readonly<Record<string, { readonly car: number; readonly row: number }>> = {
   // 6 节 × 2 排 × 2 座（rides/west.journey/seat.ts seatOf：前排左右 = 0 1，后排左右 = 2 3）
   'west.journey': { car: 4, row: 2 },
+  // 8 节客车 × 1 排 × 2 座（rides/pacific.coaster/seat.ts seatList：每节外侧 = 偶数号，站台侧 = 奇数号）
+  'pacific.coaster': { car: 2, row: 2 },
 }
 
 export function seatLayout(id: string, capacity: number): SeatLayout {

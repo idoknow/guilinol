@@ -3,7 +3,7 @@
  *
  * - 部位码（顶点属性 aLimb.w = 色码 + 10 × 肢码）：色码 1 上衣 / 2 裤 / 3 肤 / 4 帽 由逐实例属性染色，0 = 顶点固定色；
  *   肢码 1/2 = 右 / 左腿，3/4 = 右 / 左臂，绕 aLimb.xyz 关节点在顶点着色器里摆动（法线同转）。
- * - 逐实例：aShirt = 上衣 rgb（线性）+ 肤色档；aPants = 裤 rgb + 帽色档（< 0 无帽：帽顶点塌到头心）；aGait = 步相 / 摆幅 / 左臂前抬 / 左臂侧抬。
+ * - 逐实例：aShirt = 上衣 rgb（线性）+ 肤色档；aPants = 裤 rgb + 帽色档（< 0 无帽：帽顶点塌到头心）；aGait = 步相 / 摆幅（< 0 = 坐姿，腿在膝处折）/ 左臂前抬 / 左臂侧抬。
  * - 不用模板几何（kit 的 releaseTemplates 前后都能建），自有 THREE 几何合并后即释放。
  * - 局部系：脚底 y = 0、面朝 +z、右手在 −x。
  *
@@ -296,7 +296,7 @@ ${paletteFn('mldHairTone', HAIR_TONES)}
 mat3 mldRotX( float a ) { float c = cos( a ); float s = sin( a ); return mat3( 1.0, 0.0, 0.0, 0.0, c, s, 0.0, - s, c ); }
 mat3 mldRotZ( float a ) { float c = cos( a ); float s = sin( a ); return mat3( c, s, 0.0, - s, c, 0.0, 0.0, 0.0, 1.0 ); }
 mat3 mldLimbRot( int limb ) {
-  float sw = aGait.y * sin( aGait.x );
+  float sw = max( aGait.y, 0.0 ) * sin( aGait.x );
   if ( limb == 1 ) return mldRotX( sw );
   if ( limb == 2 ) return mldRotX( - sw );
   if ( limb == 3 ) return mldRotX( - 0.8 * sw );
@@ -320,14 +320,20 @@ const VERT_TINT = /* glsl */ `
 }
 `
 
+// 坐姿（aGait.y < 0，life/seated.ts）：腿在膝处折——大腿（髋下 0.5 × 髋高以内）绕髋转向前平伸，小腿保持竖直、整体前移到膝下。
 const VERT_NORMAL = /* glsl */ `
 int mldPart = int( aLimb.w + 0.5 );
-mat3 mldLimbR = mldLimbRot( mldPart / 10 );
+int mldLimbI = mldPart / 10;
+bool mldSitLeg = aGait.y < - 0.5 && ( mldLimbI == 1 || mldLimbI == 2 );
+float mldKnee = aLimb.y * 0.5;
+bool mldThigh = mldSitLeg && aLimb.y - position.y <= mldKnee;
+mat3 mldLimbR = mldSitLeg ? ( mldThigh ? mat3( 1.0, 0.0, 0.0, 0.0, 0.0, - 1.0, 0.0, 1.0, 0.0 ) : mat3( 1.0 ) ) : mldLimbRot( mldLimbI );
 objectNormal = mldLimbR * objectNormal;
 `
 
 const VERT_POS = /* glsl */ `
 transformed = aLimb.xyz + mldLimbR * ( transformed - aLimb.xyz );
+if ( mldSitLeg && ! mldThigh ) transformed += vec3( 0.0, mldKnee, mldKnee );
 if ( mldPart - ( mldPart / 10 ) * 10 == 4 && aPants.w < - 0.5 ) transformed = aLimb.xyz;
 `
 
@@ -359,7 +365,7 @@ export function crowdMaterial(toon: ToonSet): CrowdMaterial {
     shader.fragmentShader = f
   }
   const key = material.customProgramCacheKey()
-  material.customProgramCacheKey = () => `${key}|life-v1`
+  material.customProgramCacheKey = () => `${key}|life-v2`
   material.needsUpdate = true
   return { material, lift }
 }

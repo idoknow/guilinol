@@ -16,7 +16,7 @@ import {
   CONCRETE, STEEL, booth, fenceLine, fencePath, gate, litSign, partRig, stairs,
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { BUNGEE_CYCLE, BUNGEE_JUMP, BUNGEE_UNHOOK, bungeeDepth, rideHeightK, rideStatic } from '../../life/rides.ts'
-import { registerSeat } from '../../life/seats.ts'
+import { registerSceneRiders, registerSeat } from '../../life/seats.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import {
   SURF_BOATS, drawLaserBoat, drawRescueBoat, drawSurfBoat, laserPool, laserPose, rescueAt, surfPose, surfRide,
@@ -42,7 +42,7 @@ const BG_EL = 64 * DEG
 /** 升降笼中心离主弦平面（向湖一侧）的距离、笼高。 */
 const BG_CAGE_OFF = 1.75
 const BG_CAGE_H = 2.2
-/** 跳客缩放（2.2 m 高，200 m 外仍是一个红点）。 */
+/** 跳客眼位缩放（V1 积木跳客 2.2 m 高时定的口径；乘坐相机仍按它取头顶眼位）。 */
 const BG_JUMPER_S = 1.25
 const BG_RESCUE = [15.5, 21.5, 24, 30] as const
 
@@ -264,19 +264,7 @@ function bungeeStation(b: ParkBuild, p: Place, desk: boolean, ty: number, tz: nu
   b.clear.push({ ...w(0, 0), r: 7 }, w(-5, -5), w(7, -26), w(-7, -26), { x: pierX + 2.5, z: pierZ, r: 3 })
 }
 
-// ── 蹦极活动件（升降笼 / 主绳 / 跳客，塔局部系） ─────────────────────────────
-
-const SKIN = 0xf0c8a0
-/** 跳客（脚底 = 原点，站立高 1.75 m；乘 BG_JUMPER_S）：橙色救生背心 + 蓝裤 + 黄头盔，双臂平伸。 */
-function drawJumper(k: Kit): void {
-  const s = k.at(0, 0, 0, 0, 0, 0, BG_JUMPER_S)
-  for (const e of [-1, 1]) s.box(0x1f4a8a, 0.16, 0.85, 0.18, e * 0.11, 0.43, 0)
-  s.box(0xff6d00, 0.42, 0.6, 0.26, 0, 1.15, 0)
-  for (const e of [-1, 1]) s.box(SKIN, 0.55, 0.1, 0.1, e * 0.48, 1.38, 0)
-  s.ball(SKIN, 0.13, 0, 1.6, 0, 6, 5)
-  s.ball(0xffd600, 0.14, 0, 1.66, 0, 6, 4, 0.7)
-  s.box(0x212121, 0.3, 0.08, 0.2, 0, 0.04, 0)
-}
+// ── 蹦极活动件（升降笼 / 主绳，塔局部系；跳客是场景乘客，见 pacificRides） ─────
 
 /** 升降笼（中心 = 原点）：钢框 + 网板 + 红顶。 */
 function drawCage(k: Kit): void {
@@ -374,10 +362,27 @@ export function pacificRides(b: ParkBuild): void {
       if (i < nTrain) coaster.draw(i, k)
       else if (i === iCage) drawCage(k)
       else if (i === iRope) k.box(0x212121, 0.09, 1, 0.09, 0, -0.5, 0)
-      else drawJumper(k)
+      // iJumper：V2-A 起不烤积木跳客（空件不进几何），人由人群按桂林OL模板画
     },
     cPose,
   )
+
+  // 蹦极表演跳客（V2-A 场景乘客）：台口站 → 倒挂绳端 → 回收艇 → 升降笼 → 走回台口，位姿同 jumperLocal，站姿矩阵照搬（倒挂也照搬）
+  const sjm = new THREE.Matrix4()
+  const sjt = new THREE.Matrix4()
+  registerSceneRiders(b, {
+    n: 1,
+    sit: false,
+    seed: 0x6267,
+    // 移动档 rig 140 m 外藏（showM）
+    maxM: desk ? undefined : 135,
+    pose: (t, _k, out) => {
+      const j = jumperLocal(bg, t, sjm, boatRoot, sjt)
+      if (!j) return false
+      out.copy(bg.m).multiply(j)
+      return true
+    },
+  })
 
   // ② pacific-boats：镭射战船 + 冲浪 3 艘 + 回收艇
   const dispatch = surfDispatch((phase, boat, out) => surfPose(surf, phase, boat, out))
@@ -394,7 +399,7 @@ export function pacificRides(b: ParkBuild): void {
     { name: 'pacific-boats', parts: iRescue + 1, center: [(ls.x + 100) / 2, 4, (ls.z + 10) / 2], radius: 62, hideFar: true, updateM: 150, showM: desk ? undefined : 110 },
     (i, k) => {
       if (i < iSurf) drawLaserBoat(k, i, desk)
-      else if (i < iRescue) drawSurfBoat(k, i - iSurf, desk, i === iSurf)
+      else if (i < iRescue) drawSurfBoat(k)
       else drawRescueBoat(k, desk)
     },
     bPose,

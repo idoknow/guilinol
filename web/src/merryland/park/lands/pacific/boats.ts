@@ -13,7 +13,7 @@ import { MLD_SITES } from '../../../contract.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { fringe } from '../../kits/polynesian.ts'
 import { WOOD_D, bm, glow, hip, isWater, place, rockGeo, shade, triGeo, type Kit, type ParkBuild } from '../../kits/legacy.ts'
-import { booth, fenceLine, gate, litSign, rider } from '../../kits/ride-parts-pirate-pacific.ts'
+import { booth, fenceLine, gate, litSign } from '../../kits/ride-parts-pirate-pacific.ts'
 import { rideHeightK } from '../../life/rides.ts'
 import { BED_Y, WATER_Y, groundHeight } from '../../terrain.ts'
 import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, rect, type P3, type Prof, type Track } from './track.ts'
@@ -216,7 +216,7 @@ function surfStation(b: ParkBuild, desk: boolean): void {
 }
 
 /** 冲浪船（部件局部：原点 = 槽心，+z 前进）：4 排 × 4 座橘红大船 + 黄色防撞边 + 船头翘起。 */
-export function drawSurfBoat(k: Kit, i: number, desk: boolean, boardingBoat: boolean): void {
+export function drawSurfBoat(k: Kit): void {
   const L = 5.4
   k.box(SURF_HULL, 2.0, 0.6, L, 0, 0.35, 0)
   k.box(0xf2c81e, 2.06, 0.14, L + 0.06, 0, 0.62, 0)
@@ -224,11 +224,6 @@ export function drawSurfBoat(k: Kit, i: number, desk: boolean, boardingBoat: boo
   for (let r = 0; r < SURF_ROWS; r++) {
     const z = L / 2 - 1.3 - r * 1.05
     k.box(SURF_SEAT, 1.8, 0.5, 0.18, 0, 0.85, z - 0.35)
-    if (boardingBoat) continue // Reserve all 16 seats for the current group.
-    for (let c = 0; c < 4; c++) {
-      const x = -0.67 + c * 0.45
-      if (desk ? (r * 4 + c + i) % 3 !== 0 : (r + c + i) % 3 === 0) rider(k, x, 0.62, z, 0, i * 16 + r * 4 + c, r === 0)
-    }
   }
 }
 /** 冲浪相机座位（0 号船前排左二座）。 */
@@ -298,7 +293,7 @@ export function laserPool(b: ParkBuild, desk: boolean): Laser {
   return { x: s.x, z: s.z, boats: LASER_FLEET[desk ? 'desktop' : 'mobile'], departedAt: -Infinity }
 }
 
-/** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌 + 驾驶员。 */
+/** 碰碰船（部件局部：原点 = 水面，+z 船头）：黑胶圈 + 黄船体 + 黄顶棚 + 编号牌（驾驶位留给人流真人）。 */
 export function drawLaserBoat(k: Kit, i: number, desk: boolean): void {
   const seg = desk ? 12 : 8
   k.cyl(0x1b1b1d, 1.05, 1.05, 0.45, seg, 0, -0.05, 0)
@@ -314,7 +309,6 @@ export function drawLaserBoat(k: Kit, i: number, desk: boolean): void {
     // 水枪（激光炮）
     k.cyl(0x2aff6a, 0.06, 0.04, 0.5, 5, 0.25, 0.95, 0.55, 0, Math.PI / 2.4, 0)
   }
-  if (i >= LASER_CAPACITY) rider(k, 0, 0.55, -0.35, 0, 40 + i, false)
 }
 /** 镭射相机座位（0 号船驾驶位）。 */
 export const LASER_SEAT_EYE = { eye: [0, 0.55 + 0.75, -0.3] as const, look: [0, -0.15, 1] as const }
@@ -340,14 +334,13 @@ export function laserPose(L: Laser, t: number, i: number, out: THREE.Matrix4, tm
 
 // ── 蹦极回收艇 ──────────────────────────────────────────────────────────────
 
-/** 回收艇（部件局部：原点 = 水面，+z 船头）：红船身 + 白甲板 + 舷外机 + 驾驶员。 */
+/** 回收艇（部件局部：原点 = 水面，+z 船头）：红船身 + 白甲板 + 舷外机。 */
 export function drawRescueBoat(k: Kit, desk: boolean): void {
   k.box(0xd32f2f, 1.5, 0.6, 3.2, 0, 0.15, 0)
   k.cone(0xd32f2f, 0.75, 0.9, desk ? 6 : 4, 0, 0.15, 1.6, 0, 1, 0.8)
   k.box(0xf5f5f5, 1.4, 0.08, 2.6, 0, 0.48, -0.1)
   k.box(0xbfe6ff, 1.1, 0.4, 0.06, 0, 0.75, 0.6, 0, -0.4)
   k.box(0x263238, 0.35, 0.7, 0.4, 0, 0.3, -1.75)
-  rider(k, -0.3, 0.5, -0.6, 0, 7, false)
 }
 
 /** 回收艇位置（园区 root 局部 xz）：0–16.5 s 候在吊点下 → 21.5 s 到岸边码头 → 23 s 起返航 → 29 s 回位。 */

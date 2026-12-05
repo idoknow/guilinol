@@ -2,7 +2,7 @@
  * 轰天雷分座座位（V1 乘坐流程 `ctx.slot` → 具体座）：片区 lands/west/rides.ts 用它替换原单座 boneSeat。
  *
  * - 座架 = U 形紫框：前 4 座朝 +z、左右各 6 座朝外（rides.ts hongtianlei 同名常量的镜像，改那边要同步这里）。
- *   桌面有假人的座跳过（与 rides.ts `seat()` 同式：n % 3 === 2 与首座空着），移动端长椅不画人 → 16 座全空。
+ *   V2-A 起不摆假人：两档 16 座全给（= capacity），座上是坐进来的人流游客。
  *   眼位 = 座面 + 0.82、靠背前 0.02 m（与原登记座同高），视线朝座位朝向略俯。
  * - 上座（stage = seating）：上座点在台面前沿；直线插值会穿座架角柱和前排护杠。自带走位：
  *   上座点 → 台面前沿（让开 U 框角柱）→ 侧座沿座架外侧 3.15 m 走到本座正前 → 坐下。每个 slot 各走各的。
@@ -37,22 +37,15 @@ export interface HtlSeatRef {
 /** rides.ts 的绘制序号 n（前 4 → 左 6 → 右 6）。 */
 export const htlSeatIndex = (r: HtlSeatRef): number => (r.side === 0 ? r.i : r.side < 0 ? 4 + r.i : 10 + r.i)
 
-/** 该座有没有假人（与 rides.ts seat() 同式：首座 = 前排左二）。 */
-export function htlHasDummy(r: HtlSeatRef, desk: boolean): boolean {
-  if (!desk) return false
-  const n = htlSeatIndex(r)
-  return !(n === 1 || n % 3 === 2)
-}
-
-/** 空座表：首座（前排左二，原第一视角座）第一，其次前排、左、右。桌面 6 座、移动 16 座。 */
-export function htlSeatList(desk: boolean): HtlSeatRef[] {
+/** 座表（16 座 = capacity，两档同）：首座（前排左二，原第一视角座）第一，其次前排、左、右。 */
+export function htlSeatList(): HtlSeatRef[] {
   const all: HtlSeatRef[] = []
   for (const i of [1, 2, 0, 3]) all.push({ side: 0, i })
   for (const side of [-1, 1] as const) for (let i = 0; i < 6; i++) all.push({ side, i })
-  return all.filter(r => !htlHasDummy(r, desk))
+  return all
 }
 
-/** slot 超出空座数：取模复用（同批超员时与先上座的人同座；capacity 16 时只有桌面会发生）。 */
+/** slot 超出座数：取模复用（capacity 16 = 座数，正常不会发生）。 */
 export const htlSeatFor = (list: readonly HtlSeatRef[], slot: number): HtlSeatRef => list[((slot % list.length) + list.length) % list.length]
 
 /**
@@ -105,7 +98,7 @@ export function htlSeat(
   desk: boolean,
   load: readonly [number, number] | null,
 ): SeatFn {
-  const list = htlSeatList(desk)
+  const list = htlSeatList()
   const r0 = rest.clone()
   const inv = r0.clone().invert()
   const m = new THREE.Matrix4()

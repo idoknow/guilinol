@@ -2,8 +2,8 @@
  * 高空飞翔分座座位（V1 乘坐流程 `ctx.slot` → 具体飞椅座）：片区 lands/dream/rides.ts 用它替换原单座 localSeat。
  *
  * - 16 只双人飞椅挂在太阳冠转盘上（rides.ts flyingTower 的 swingM：转盘角 flyingAngle + 第 i 臂 + 挂点 5.9 m + 离心外摆 flyingTilt）。
- *   挂点局部系：+x 径向朝外、−z 前进方向；座在挂点下 CH 处，外侧座（x = +0.33）空着，内侧座（x = −0.33）坐着假人（两档都有）。
- *   座表：先 16 个外侧空座（从离上座点最近的那只飞椅起，左右交替往两边排），capacity 32 时第 17 人起坐内侧（与假人同座，V2 让座）。
+ *   挂点局部系：+x 径向朝外、−z 前进方向；座在挂点下 CH 处，外侧座 x = +0.33、内侧座 x = −0.33（V2-A 起不摆假人，座上是坐进来的人流游客）。
+ *   座表：先 16 个外侧空座（从离上座点最近的那只飞椅起，左右交替往两边排），capacity 32 时第 17 人起坐内侧。
  * - 眼位 = 原第一视角座同式（座面上 0.78 m、靠背前），视线朝前进方向略俯；乘坐 / 停稳时完全跟随转盘升降 + 旋转 + 外摆矩阵，
  *   矩阵是相位时钟的解析函数（无数值抖动），第一人称偏航就是转盘角速度本身（峰值 9 rpm），不再额外平滑。
  * - 上座（stage = seating）：上座点在站台西沿、内侧座以内；直线插值会穿过别的飞椅。自带走位：
@@ -33,14 +33,14 @@ const ARC_STEP = 0.2
 export interface FlySeatRef {
   /** 飞椅下标 0..15（rides.ts swingM 的 i）。 */
   readonly i: number
-  /** 1 = 外侧空座，−1 = 内侧（有假人）。 */
+  /** 1 = 外侧座，−1 = 内侧座。 */
   readonly side: 1 | -1
 }
 
 /** 第 k 个就近偏移：0, +1, −1, +2, −2, …, +8。 */
 export const flyOffset = (k: number): number => (k === 0 ? 0 : k % 2 ? (k + 1) / 2 : -k / 2)
 
-/** slot → 座：base = 离上座点最近的飞椅。前 16 人外侧空座，再往后内侧。 */
+/** slot → 座：base = 离上座点最近的飞椅。前 16 人外侧座，再往后内侧。 */
 export function flySeatFor(base: number, slot: number): FlySeatRef {
   const s = ((slot % (FLY_N * 2)) + FLY_N * 2) % (FLY_N * 2)
   const k = s % FLY_N

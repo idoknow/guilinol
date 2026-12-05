@@ -62,25 +62,21 @@ export function steps(k: Kit, x: number, z: number, ry: number, w: number, h: nu
 }
 
 /**
- * 过肩护杠座椅（坐者朝局部 +z）：靠背 + 座面 + 黄色 U 形护杠；rider = 画一位乘客。原点 = 座面中心（座面顶 y = 0.06）。
- * 桌面档 5 件（+ 乘客躯干 / 斜伸的腿 / 头 3 件）；mobile 只画靠背块 + 护杠、不画乘客。
+ * 过肩护杠座椅（坐者朝局部 +z）：靠背 + 座面 + 黄色 U 形护杠。原点 = 座面中心（座面顶 y = 0.06）。
+ * 桌面档 5 件；mobile 只画靠背块 + 护杠。座上的人 = 人群里坐进来的游客（V2-A life/seated.ts），这里不画假人。
  */
-export function harnessSeat(k: Kit, x: number, y: number, z: number, ry: number, seat: number, bar: number, rider: number | null, mobile = false, head = 0xf2d0b0): void {
+export function harnessSeat(k: Kit, x: number, y: number, z: number, ry: number, seat: number, bar: number, mobile = false): void {
   const s = k.at(x, y, z, ry)
   if (mobile) {
     s.block(seat, 0.56, 1.0, 0.5, 0, -0.06, -0.12)
     s.box(bar, 0.5, 0.16, 0.18, 0, 0.62, 0.26)
     return
   }
-  // 桌面：座面 + 靠背 + 两根下压侧杆 + 前护杠（第一视角左右两侧 + 正前都看得见）；乘客 = 躯干 + 斜伸的腿 + 头
+  // 桌面：座面 + 靠背 + 两根下压侧杆 + 前护杠（第一视角左右两侧 + 正前都看得见）
   s.box(seat, 0.56, 0.12, 0.5, 0, 0, 0)
   s.box(seat, 0.6, 1.05, 0.14, 0, 0.55, -0.27)
   for (const e of [-1, 1]) s.box(bar, 0.09, 0.62, 0.09, e * 0.24, 0.62, 0.02, 0, -0.35)
   s.box(bar, 0.52, 0.16, 0.18, 0, 0.42, 0.24)
-  if (rider === null) return
-  s.box(rider, 0.38, 0.55, 0.26, 0, 0.36, -0.06)
-  s.box(0x2a3a5a, 0.32, 0.66, 0.16, 0, -0.14, 0.27, 0, -0.67)
-  s.ball(head, 0.17, 0, 0.82, -0.02, 5, 3)
 }
 
 /**

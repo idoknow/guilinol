@@ -282,3 +282,24 @@ test('V2 喝彩接入：演出段接住 F、灯匾显示、NPC 计入、到点�
   assert.ok(end[0].includes(`${B.length}/${B.length}`) && end[0].includes('最佳观众') && !end[0].includes('\n'), end[0])
   inst.dispose()
 })
+
+test('V2-A 替 NPC 读座：ride 阶段进场走位 / 散场走位回写 pose = walk，看片段保持坐姿（不回写）', () => {
+  const fn = shenmaSeat(H, plat, flow.load)
+  const p = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  const t0 = 500
+  const poseAt = rideT => {
+    const ctx = { stage: 'ride', rideT, slot: 12, npc: true, pose: 'sit' }
+    fn(t0 + rideT, p, f, ctx)
+    return ctx.pose
+  }
+  for (let r = 0; r <= RIDE_S; r += 0.25) poseAt(r)
+  const fn2 = shenmaSeat(H, plat, flow.load)
+  const seen = []
+  for (let r = 0; r <= RIDE_S - 0.05; r += 0.25) {
+    const ctx = { stage: 'ride', rideT: r, slot: 12, npc: true, pose: 'sit' }
+    fn2(t0 + r, p, f, ctx)
+    if (seen[seen.length - 1] !== ctx.pose) seen.push(ctx.pose)
+  }
+  assert.deepEqual(seen, ['walk', 'sit', 'walk'])
+})

@@ -8,7 +8,7 @@
  * - load：框架缺省推导值（入口支路过街后进站 1 m，场内围栏进口外），写死给 seat.ts 走上客梯用。
  * - 下客点 / 出口：缺省 = spec.exit（西端支路），出口闸直接回园路。
  * - 座位：片区 lands/china/rides.ts 登记 ./seat.ts 的 spinSeat（按 slot 分 24 座 + 上客梯走位 + 防晕视线），这里不覆盖；
- *   相机第一人称，环绕 8 m（车盘 Ø7.4 + 中心武士 2.6 m 高，6 m 会钻进盘心）。
+ *   相机第一人称，环绕 8 m（车盘 Ø7.4 + 中心红柱，6 m 会钻进盘心）。
  */
 import type { RideFlowConfig } from '../../mods/host.ts'
 

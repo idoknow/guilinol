@@ -65,21 +65,17 @@ const segDist = (p, a, b) => {
 }
 const polyDist = (p, pl) => pl.slice(1).reduce((d, b, i) => Math.min(d, segDist(p, pl[i], b)), Infinity)
 
-test('过山车：座表只给站台侧够得着的空座，假人公式与 coaster.ts 同步', async () => {
-  const { hasDummy, seatList, seatFor } = await import('./seat.ts')
+test('过山车：座表 = 每节两座（V2-A 不摆假人），首座 = 0 号车外侧座；coaster.ts 不再画假人', async () => {
+  const { seatList, seatFor } = await import('./seat.ts')
   const src = readFileSync(new URL('../../lands/pacific/coaster.ts', import.meta.url), 'utf8')
-  assert.ok(src.includes('desk ? (i + (e > 0 ? 1 : 0)) % 2 === 0 : e > 0 && i % 2 === 0'), 'coaster.ts drawCar 假人公式变了，同步 seat.ts hasDummy')
-  assert.ok(src.includes('drawCar(k, i - 1, desk, i === 1)'), 'coaster.ts 相机座（0 号车外侧座）变了')
+  assert.ok(!/\brider\(/.test(src), 'coaster.ts 又画了积木乘客')
   // o = 外侧座，p = 站台侧座
   const fmt = l => l.map(s => `${s.car}${s.e < 0 ? 'o' : 'p'}`).join(' ')
-  assert.equal(fmt(seatList(8, true)), '0o 0p 2p 4p 6p')
-  assert.equal(fmt(seatList(5, false)), '1o 1p 3o 3p')
-  for (const [cars, desk] of [[8, true], [5, false]]) {
-    const list = seatList(cars, desk)
-    for (const s of list) {
-      assert.equal(hasDummy(s.car, s.e, desk), false, `座 ${s.car}${s.e} 有假人`)
-      assert.equal(hasDummy(s.car, 1, desk), false, `座 ${s.car}${s.e} 要跨过假人`)
-    }
+  assert.equal(fmt(seatList(3)), '0o 0p 1o 1p 2o 2p')
+  for (const cars of [8, 5]) {
+    const list = seatList(cars)
+    assert.equal(list.length, cars * 2)
+    assert.equal(new Set(list.map(s => `${s.car}${s.e}`)).size, cars * 2)
     // 同批 slot 依次分座、超出取模
     assert.deepEqual(seatFor(list, 0), list[0])
     assert.deepEqual(seatFor(list, list.length + 1), list[1])
@@ -106,7 +102,7 @@ test('过山车：上座走位连续、限速、走完贴座，乘坐随车', as
   const flow = (await import('./flow.ts')).default
   const pose = await fakePose()
   for (const [cars, desk] of [[8, true], [5, false]]) {
-    const list = seatList(cars, desk)
+    const list = seatList(cars)
     for (let slot = 0; slot < list.length; slot++) {
       const fn = coasterSeat(pose, cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look)
       const seat = new THREE.Vector3()
@@ -292,4 +288,23 @@ test('过山车：「破浪快门」彩蛋（只有坐车冲过破浪点才拍�
   inst.reset()
   assert.equal(inst.hud(), null)
   inst.dispose()
+})
+
+test('V2-A 替 NPC 读座（ctx.npc）不动玩家的上座走位：玩家走到一半插一次 NPC 读座，玩家下一帧照样接着走、不跳回上客点', async () => {
+  const THREE = await import('three')
+  const { coasterSeat } = await import('./seat.ts')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const pose = await fakePose()
+  const fn = coasterSeat(pose, 8, true, COASTER_SEAT.eye, COASTER_SEAT.look)
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const npc = new THREE.Vector3()
+  let t = 1
+  for (; t < 2.5; t += 1 / 30) fn(t, seat, fwd, { stage: 'seating', slot: 0 })
+  const before = seat.clone()
+  const ctx = { stage: 'ride', rideT: 3, slot: 5, npc: true, pose: 'sit' }
+  assert.equal(fn(t, npc, fwd, ctx), true)
+  assert.equal(ctx.pose, 'sit')
+  fn(t + 1 / 30, seat, fwd, { stage: 'seating', slot: 0 })
+  assert.ok(seat.distanceTo(before) < 0.2, `玩家走位被 NPC 读座打断：跳了 ${seat.distanceTo(before).toFixed(2)} m`)
 })

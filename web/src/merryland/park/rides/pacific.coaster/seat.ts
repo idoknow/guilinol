@@ -1,9 +1,9 @@
 /**
  * 破浪过山车分座座位（V1 乘坐流程 `ctx.slot` → 具体车厢座）：片区 rides.ts 用它替换单座 rigSeat。
  *
- * - 座表：只给玩家「从站台侧够得着」的空座——站台侧座空，或外侧座且同车站台侧座也空（不跨过假人）；前到后、外侧先站台侧后。
- *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）
- *   假人摆位与 coaster.ts drawCar 同式（hasDummy），改那边要同步这里（coaster.test 守着）。
+ * - 座表：每节客车两座全给（V2-A 起不摆假人，座上是坐进来的人流游客）；前到后、外侧先站台侧后。0 号车外侧座 = 原相机座，仍是首座。
+ *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）实座 = 客车节数 × 2（桌面 16 / 移动 10），capacity 16 = 桌面座数；
+ *   移动档 10 座，slot 10–15 取模回绕，人群渲染同座只画一人（life/crowd.ts drawSeated）。分组座位布局见 life/ride-groups.ts SEAT_LAYOUT。
  * - 上座（stage = seating）：不让框架直线插值穿台阶 / 站台栏，自带一条走位：上客点 → 台阶（立柱西侧）→ 站台 → 沿台走到本车厢
  *   → 跨进座位；按自己的时钟在停站剩余时间内走完（≤ 2.4 m/s），走完贴在活座位上。
  * - 乘坐 / 落站：座位随车（部件矩阵 × 眼位）。
@@ -46,20 +46,10 @@ export interface SeatRef {
   readonly e: -1 | 1
 }
 
-/** 车厢 car 的 e 座有没有假人（与 coaster.ts drawCar 同式：0 号车外侧座是相机座，永远空）。 */
-export function hasDummy(car: number, e: number, desk: boolean): boolean {
-  if (car === 0 && e < 0) return false
-  return desk ? (car + (e > 0 ? 1 : 0)) % 2 === 0 : e > 0 && car % 2 === 0
-}
-
-/** 玩家可坐的座（站台侧够得着的空座），前到后、外侧先站台侧后。 */
-export function seatList(cars: number, desk: boolean): SeatRef[] {
+/** 座表：前到后、外侧先站台侧后（cars × 2 座）。 */
+export function seatList(cars: number): SeatRef[] {
   const out: SeatRef[] = []
-  for (let car = 0; car < cars; car++) {
-    if (hasDummy(car, 1, desk)) continue
-    if (!hasDummy(car, -1, desk)) out.push({ car, e: -1 })
-    out.push({ car, e: 1 })
-  }
+  for (let car = 0; car < cars; car++) out.push({ car, e: -1 }, { car, e: 1 })
   return out
 }
 
@@ -97,7 +87,7 @@ const smooth = (x: number) => x * x * (3 - 2 * x)
 
 /** 片区登记用：pose = 片区部件姿态（0 = 机车，1… = 客车），eye / look = 部件局部眼位与视线（外侧座，x 取绝对值按座翻号）。 */
 export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, look: V3): SeatFn {
-  const list = seatList(cars, desk)
+  const list = seatList(cars)
   const m = new THREE.Matrix4()
   const live = new THREE.Vector3()
   const liveF = new THREE.Vector3()
@@ -146,6 +136,12 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     const stage = ctx?.stage ?? 'ride'
     const ref = seatFor(list, ctx?.slot ?? 0)
     at(ref, t, live, liveF)
+    // 替 NPC 读座（人群渲染，只在 ride 阶段）：走位状态只有一份是玩家的，不动它
+    if (ctx?.npc) {
+      seat.copy(live)
+      fwd.copy(liveF)
+      return true
+    }
     if (stage === 'seating' && (lastStage !== 'seating' || !path || t - lastT > 1.5)) build(t, ref)
     if (stage === 'landed') path = null
     lastStage = stage

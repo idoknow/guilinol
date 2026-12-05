@@ -44,7 +44,7 @@ const KIOSK_REACH_M = 2.6
 export const SHOT_TOAST = '咔嚓——破浪那一下被拍下来了，出口照片亭取件'
 export const PICKUP_TOASTS = [
   '取到了：破浪那一下，水花糊了半个镜头',
-  '取到了：这张你闭着眼，旁边的假人倒是笑得很稳',
+  '取到了：这张你闭着眼，旁边那位倒是笑得很稳',
   '取到了：浪头正好在你身后炸开，像海报',
 ] as const
 
