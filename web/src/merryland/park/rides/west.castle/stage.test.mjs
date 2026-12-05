@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  along, backBy, card, cardCount, cards, chair, chooseVolunteer, columns, createShow, holdSeconds, npcSlots, pathLength, pickRaisers, pressShow,
-  raiseFrom, raiseTo, rise, rows, seatedEnd, showBusy, showHud, spot, stairs, stepShow, tripLength, tripPath, vanish, walkMps,
+  along, backBy, card, cardCount, cards, chair, chooseVolunteer, columns, createShow, hatCard, hatTop, holdSeconds, magician, npcSlots, pathLength,
+  pickRaisers, pickView, pressShow, raiseFrom, raiseTo, revealView, rise, rows, seatedEnd, showBusy, showHud, side, spot, stageTop, stageZ, stairs,
+  stepShow, tripLength, tripPath, vanish, walkMps,
 } from './stage.ts'
 
 const seq = (...v) => {
@@ -55,7 +56,7 @@ test('选人：玩家举手必中；没举手从举手游客里挑；没人举�
   assert.equal(s.assisted, false)
 })
 
-test('上台走位：各座经本排、右侧走道、台阶到帽旁，按弧长限速且不穿座椅、墙和台左岩体', () => {
+test('上台走位：各座经本排、就近侧走道、台口正中台阶到台上站位，按弧长限速且不穿座椅、墙、台上道具', () => {
   for (let slot = 0; slot < rows * columns; slot++) {
     const pts = tripPath(slot)
     const c = chair(Math.floor(slot / columns), slot % columns)
@@ -74,19 +75,61 @@ test('上台走位：各座经本排、右侧走道、台阶到帽旁，按弧�
         const k = chair(r, 0)
         const inRow = z > k.z - 0.24 && z < k.z + 0.29
         const own = r === Math.floor(slot / columns) && Math.abs(x - c.x) < 1e-6
-        if (inRow && !own) assert.ok(x >= 1.875 + 0.1, `slot ${slot} 穿过第 ${r} 排椅子 (${x.toFixed(2)}, ${z.toFixed(2)})`)
+        if (inRow && !own) assert.ok(Math.abs(x) >= 1.875 + 0.1, `slot ${slot} 穿过第 ${r} 排椅子 (${x.toFixed(2)}, ${z.toFixed(2)})`)
       }
-      // 台左地标岩体（x < -0.4、z < -4.3）整段不进。
-      if (z < -4.3) assert.ok(x > 0, `slot ${slot} 走进台左岩体 (${x.toFixed(2)}, ${z.toFixed(2)})`)
+      // 台上：只在台口幕柱内、帽前，不碰帽架和魔术师。
+      if (z < stairs.front) {
+        assert.ok(Math.abs(x) < 1.95 - 0.25 && z > stageZ + 0.6, `slot ${slot} 台上走出站位区 (${x.toFixed(2)}, ${z.toFixed(2)})`)
+        assert.ok(Math.hypot(x - magician.x, z - magician.z) > 0.6)
+      }
+    }
+    // 左两列走左走道、右两列走右走道，正中一列按排分两边。
+    assert.ok(pts.some(p => Math.abs(p[0] - side(slot) * 2.15) < 1e-9))
+  }
+  assert.equal(new Set(Array.from({ length: rows * columns }, (_, s) => side(s))).size, 2)
+  for (let i = 0; i < cardCount; i++) {
+    const a = cards[i], b = cards[cardCount - 1 - i]
+    assert.ok(Math.abs(a.x + b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9, '牌扇左右对称')
+    assert.ok(Math.abs(a.x) + card.h / 2 < 1.95 && a.z < stageZ, '牌在台口幕内、帽后')
+  }
+  assert.equal(stairs.x, 0, '台阶在台口正中')
+})
+
+test('台上第一视角拉开：选牌、揭牌都同时框住全部牌、帽口和魔术师', () => {
+  // 第一视角最窄按横屏手机算：水平视角 ≥ 74°，竖直视角约 38°。
+  const deg = r => (r * 180) / Math.PI
+  const frame = (target, pts) => {
+    const [ex, ey, ez] = spot
+    const yaw = Math.atan2(target.x - ex, target.z - ez)
+    const pitch = Math.atan2(target.y - ey, Math.hypot(target.x - ex, target.z - ez))
+    for (const [label, x, y, z] of pts) {
+      let h = Math.atan2(x - ex, z - ez) - yaw
+      h = Math.atan2(Math.sin(h), Math.cos(h))
+      const v = Math.atan2(y - ey, Math.hypot(x - ex, z - ez)) - pitch
+      assert.ok(Math.abs(deg(h)) < 35 && Math.abs(deg(v)) < 19, `${label} 出画 (水平 ${deg(h).toFixed(1)}°, 竖直 ${deg(v).toFixed(1)}°)`)
     }
   }
-  for (const c of cards) assert.ok(c.x - card.w / 2 > 0 && c.x + card.w / 2 < 1.36, '牌架在帽右、幕柱左')
+  const corners = cards.flatMap((c, i) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([sx, sy]) => {
+    const lx = (sx * card.w) / 2, ly = (sy * card.h) / 2
+    return [`牌${i}`, c.x + lx * Math.cos(c.roll) - ly * Math.sin(c.roll), c.y + lx * Math.sin(c.roll) + ly * Math.cos(c.roll), c.z]
+  }))
+  const mx = Math.sin(magician.yaw), mz = Math.cos(magician.yaw)
+  const conjurer = [['魔术师头', magician.x, stageTop + 1.56, magician.z], ['魔术师礼帽顶', magician.x, stageTop + 1.92, magician.z],
+    ['魔术师左肩', magician.x - mz * 0.25, stageTop + 1.38, magician.z + mx * 0.25], ['魔术师右肩', magician.x + mz * 0.25, stageTop + 1.38, magician.z - mx * 0.25]]
+  const hatMouth = [['帽口', hatCard.x, hatTop, hatCard.z]]
+  for (let look = 0; look < cardCount; look++) {
+    const c = cards[look], f = pickView.follow
+    frame({ x: pickView.x + (c.x - pickView.x) * f, y: pickView.y + (c.y - pickView.y) * f, z: pickView.z + (c.z - pickView.z) * f }, [...corners, ...conjurer, ...hatMouth])
+  }
+  frame(revealView, [...conjurer, ...hatMouth, ['升起的牌顶', hatCard.x, hatCard.y1 + card.h / 2, hatCard.z]])
+  // 比 P10 的 0.6 m 拉开一倍多。
+  for (const c of cards) assert.ok(Math.hypot(c.x - spot[0], c.y - spot[1], c.z - spot[2]) > 1.4)
 })
 
 test('来回时序：最远的座位也在散场前坐回；台上按 F 换牌，停手定牌，帽里升起同一张', () => {
   let far = 0
   for (let s = 1; s < rows * columns; s++) if (tripLength(s) > tripLength(far)) far = s
-  assert.equal(far, (rows - 1) * columns, '最远是最后一排最左座')
+  assert.equal(far, (rows - 1) * columns + 2, '最远是最后一排正中座')
   assert.ok(raiseTo + 2 * tripLength(far) / walkMps + holdSeconds + 1 < seatedEnd)
   for (const who of ['player', 'npc']) {
     const s = createShow()

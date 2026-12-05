@@ -105,17 +105,18 @@ function magicCastle(b: ParkBuild): void {
   const CASTLE_ROOF = TONE.magicCastle.spire
   // 城堡（岩壁之后）
   k.block(CASTLE, 12, 8, 7, 0, 0, -4)
-  for (const [x, z, h] of [[-5.4, -6.5, 13], [5.4, -6.5, 12], [0, -6.8, 16]] as const) roundTower(k, CASTLE, CASTLE_ROOF, 1.6, h, 5, x, 0, z)
-  // 瀑布岩壁：五块丹霞层理岩沿弧（半径 6.2、进深压 0.75）排开，外沿 x ±8.4、前沿 z ≤ 2.3（R1b-6a 修 5 的盒碰撞内）。
+  // 三座圆塔贴城堡后墙（前沿 z ≤ −6.3）：让出 west.castle 演出大厅（局部 z −6.2…−1.3），塔底仍在盒碰撞内
+  for (const [x, z, h] of [[-5.4, -7.7, 13], [5.4, -7.7, 12], [0, -7.8, 16]] as const) roundTower(k, CASTLE, CASTLE_ROOF, 1.35, h, 5, x, 0, z)
+  // 瀑布岩壁：五块丹霞层理岩沿浅弧排开，前沿 z ≤ 2.4（R1b-6a 修 5 的盒碰撞内）、后沿 z ≥ −1.1（不进演出大厅）。
   // 两端岩体最高（桁架桥桥台）、中央最低（底部开岩洞口），剪影是「两座方山夹一道峡口」。
   const ARC = 5
   const TALL = [9.6, 7.2, 5.6, 7.2, 9.6] as const
   for (let i = 0; i < ARC; i++) {
     const a = -1.05 + (i / (ARC - 1)) * 2.1
     strataMass(k, {
-      w: i === 2 ? 4.6 : 3.8, d: 3.6, h: TALL[i], bands: mob ? 4 : 6, seams: !mob,
+      w: i === 2 ? 4.6 : 3.8, d: i === 2 ? 2.6 : 2.4, h: TALL[i], bands: mob ? 4 : 6, seams: !mob,
       colors: [DANXIA[i % 3], DANXIA[(i + 1) % 3], DANXIA[(i + 2) % 3]], taper: 0.66, jitter: 0.2, seed: 0x3a61c + i,
-    }, Math.sin(a) * 6.2, 0, Math.cos(a) * 2.2 - 1.9, -a * 0.6)
+    }, Math.sin(a) * 6.2, 0, 0.55 + Math.cos(a) * 0.2, -a * 0.12)
   }
   // 中央岩洞口（幽黑方洞 + 半圆拱，凸出岩面 0.25 m，夹在两道瀑布之间）
   k.box(0x120c0a, 2.4, 2.6, 0.5, 0, 1.3, 2.05)

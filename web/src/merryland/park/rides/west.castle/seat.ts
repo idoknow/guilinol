@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import type { SeatFn } from '../../life/seats.ts'
-import { along, cards, chair, columns, hatCard, rows, showSeconds, spot, stageZ, tripPath, walkSeconds } from './stage.ts'
+import { along, cards, chair, columns, pickView, revealView, rows, showSeconds, spot, stageZ, tripPath, walkSeconds } from './stage.ts'
 
 export { chair, columns, rows, stageZ }
 
@@ -35,7 +35,7 @@ const trips = Array.from({ length: rows * columns }, (_, slot) => tripPath(slot)
 const at = [0, 0, 0]
 const card = new Vector3()
 
-/** 上台走位（大厅局部折线 → 世界眼位）；走路看前方，台上看高亮的牌，揭牌后看帽。 */
+/** 上台走位（大厅局部折线 → 世界眼位）；走路看前方，台上看帽、牌扇、魔术师中间（略跟高亮那张），揭牌后看帽口。 */
 export function tripPose(slot: number, d: number, look: number, back: boolean, eye: Vector3, forward: Vector3) {
   const pts = trips[slot % trips.length]
   const [fx, fz] = along(pts, d, at)
@@ -47,8 +47,10 @@ export function tripPose(slot: number, d: number, look: number, back: boolean, e
     // 起身 / 落座这一步一直看台上，和就座视线接得上。
     forward.subVectors(stage, eye).normalize()
   } else if (onStage) {
-    const k = look >= 0 ? cards[look] : { x: hatCard.x, y: hatCard.y1, z: hatCard.z }
-    forward.subVectors(world(k.x, k.y, k.z, card), eye).normalize()
+    const v = look >= 0 ? pickView : revealView
+    const k = look >= 0 ? cards[look] : v
+    const f = look >= 0 ? pickView.follow : 0
+    forward.subVectors(world(v.x + (k.x - v.x) * f, v.y + (k.y - v.y) * f, v.z + (k.z - v.z) * f, card), eye).normalize()
   } else {
     const sx = back ? -fx : fx, sz = back ? -fz : fz
     forward.set(c * sx + s * sz, -0.12, -s * sx + c * sz).normalize()
