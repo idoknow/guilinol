@@ -59,6 +59,11 @@ export interface HudView {
   photo?: boolean
   /** 触屏互动键文案；缺省「乘车」。 */
   act?: string | null
+  /**
+   * V1 乘坐流程进行中（排队 → 出闸）：摇杆 / 跑键藏起（角色按脚本走）；act = 互动键字（null = 这一阶段藏键）；
+   * cam = 乘坐 / 停稳时的视角（出「视角匾」：环绕开关 + 回正），其余 null。
+   */
+  flow?: { readonly act: string | null; readonly cam: 'first' | 'orbit' | null } | null
 }
 
 export interface TicketHandle {
@@ -294,6 +299,21 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   const actBtn = el('button', 'mld-touch mld-touch--act', '乘车')
   actBtn.type = 'button'
   actBtn.hidden = true
+  // 乘坐视角匾（触屏）：环绕开关（开着 = 宣纸签）+ 回正，各一枚刻线小像，等同键盘 C / R
+  const camPlaque = el('div', 'mld-ridecam')
+  camPlaque.hidden = true
+  camPlaque.setAttribute('role', 'group')
+  camPlaque.setAttribute('aria-label', '乘坐视角')
+  const orbitBtn = el('button', 'mld-ridecam__key mld-ridecam__key--orbit', '环绕')
+  orbitBtn.type = 'button'
+  orbitBtn.dataset.key = 'KeyC'
+  orbitBtn.setAttribute('aria-pressed', 'false')
+  orbitBtn.setAttribute('aria-keyshortcuts', 'C')
+  const recenterBtn = el('button', 'mld-ridecam__key mld-ridecam__key--recenter', '回正')
+  recenterBtn.type = 'button'
+  recenterBtn.dataset.key = 'KeyR'
+  recenterBtn.setAttribute('aria-keyshortcuts', 'R')
+  camPlaque.append(orbitBtn, recenterBtn)
   const sheet = el('div', 'mld-sheet')
   sheet.hidden = true
   sheet.setAttribute('role', 'dialog')
@@ -318,7 +338,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   sheet.addEventListener('pointerdown', e => {
     if (e.target === sheet) openSheet(false)
   })
-  park.append(layer, zone, mapBtn, back, prompt, keys, stick, runBtn, actBtn, atlas, sheet)
+  park.append(layer, zone, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet)
 
   cityRoot.append(pill, card)
   root.append(park, veil)
@@ -586,6 +606,12 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     h.run(running)
   })
   actBtn.addEventListener('click', () => h.interact())
+  const tapKey = (code: string) => {
+    h.key(code, true)
+    h.key(code, false)
+  }
+  orbitBtn.addEventListener('click', () => tapKey('KeyC'))
+  recenterBtn.addEventListener('click', () => tapKey('KeyR'))
 
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('keyup', onKeyUp, true)
@@ -698,7 +724,8 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     },
     setHud(view) {
       const st = view.stamps
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}`
+      const fl = view.flow ?? null
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}`
       if (key === lastHud) return
       lastHud = key
       setText(zoneName, view.zone)
@@ -711,9 +738,21 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       if (photoOn) park.dataset.photo = '1'
       else delete park.dataset.photo
       setHidden(prompt, !view.prompt)
-      setHidden(actBtn, !view.prompt)
+      setHidden(actBtn, !view.prompt || (fl !== null && view.act === null))
       if (view.prompt) setText(promptText, view.prompt)
       setText(actBtn, view.act ?? '乘车')
+      // 乘坐流程：角色按脚本走，摇杆 / 跑键藏起；乘坐 / 停稳才出视角匾
+      if (fl && park.dataset.flow !== '1') {
+        park.dataset.flow = '1'
+        resetStick()
+        if (running) {
+          running = false
+          runBtn.setAttribute('aria-pressed', 'false')
+          h.run(false)
+        }
+      } else if (!fl && park.dataset.flow) delete park.dataset.flow
+      setHidden(camPlaque, !fl?.cam)
+      orbitBtn.setAttribute('aria-pressed', fl?.cam === 'orbit' ? 'true' : 'false')
     },
     openSheet,
     setMap(next) {

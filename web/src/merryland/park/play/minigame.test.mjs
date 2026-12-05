@@ -47,6 +47,11 @@ test('pickSkill 在合理范围；rewardFor 名次奖券；npcName 稳定', () =
   assert.equal(rewardFor(1, 1), 1)
   assert.equal(npcName(3), npcName(3 + 12))
   assert.equal(typeof npcName(-5), 'string')
+  // 同局避重：id 撞名就顺延
+  const used = new Set()
+  for (const id of [3, 15, 27, 3]) used.add(npcName(id, used))
+  assert.equal(used.size, 4)
+  assert.equal(npcName(3, new Set()), npcName(3))
 })
 
 test('本地奖券钱包：持久化、合并别的标签页、坏数据归零', () => {
@@ -67,6 +72,28 @@ test('本地奖券钱包：持久化、合并别的标签页、坏数据归零',
   assert.equal(createLocalLink(st).balance(), 0)
   assert.equal(createLocalLink(null).grantTickets(2, 'x'), 2)
   assert.deepEqual(link.friends(), [])
+})
+
+test('同页多个钱包实例共用存储：交替结算不丢奖券、不丢成就、余额读最新', () => {
+  const st = memStorage()
+  const host = createLocalLink(st)
+  const shoot = createLocalLink(st)
+  const seals = createLocalLink(st)
+  assert.equal(host.grantTickets(4, 'parade'), 4)
+  assert.equal(shoot.grantTickets(5, 'shooting'), 9)
+  // 印章只解锁成就（不发券）：旧写法会把自己内存里的 0 张写回存储
+  assert.equal(seals.achievement('eggs.seals'), true)
+  assert.equal(JSON.parse(st.map.get(MLD_TICKET_STORAGE_KEY)).tickets, 9)
+  assert.equal(host.balance(), 9)
+  assert.equal(host.achievement('merryland.parade.win'), true)
+  assert.equal(shoot.grantTickets(2, 'shooting'), 11)
+  assert.equal(seals.grantTickets(3, 'eggs.seals'), 14)
+  const disk = JSON.parse(st.map.get(MLD_TICKET_STORAGE_KEY))
+  assert.equal(disk.tickets, 14)
+  assert.deepEqual([...disk.ach].sort(), ['eggs.seals', 'merryland.parade.win'])
+  // 别的实例解锁过的成就不再算首次
+  assert.equal(shoot.achievement('eggs.seals'), false)
+  assert.equal(createLocalLink(st).balance(), 14)
 })
 
 test('存储抛错时只记内存', () => {
