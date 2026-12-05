@@ -57,7 +57,8 @@ test('两档礼帽、舞台悬球、取件点、距离裁剪及释放', () => {
     const mat = new MeshBasicMaterial(), player = { x: 195.5, z: 96 }, extra = []
     let blocked = true
     const m = mod.mount({ tier, player, extra, blocked: () => blocked, toon: { slot: () => mat } })
-    assert.equal(m.group.children.length, 1)
+    assert.equal(m.group.children.length, 2)
+    assert.equal(m.group.children[1].visible, false, '不在演出段时请上台整网格隐藏')
     const pos = m.group.children[0].geometry.attributes.position
     assert.ok(pos.count / 3 <= 1500)
     assert.equal(m.group.userData.exitHook.kind, 'photo')
@@ -124,4 +125,55 @@ test('实地图上道具让开入队互动范围，照片架位于出口闸外',
   for (const [x, z] of e.exitPath) assert.ok(Math.hypot(photo.x - x, photo.z - z) > 1)
   m.dispose()
   mat.dispose()
+})
+
+test('请上台：举手窗接 F、玩家上台由座位函数接管且连续、选牌揭牌、成就 toast、landed 让出', async () => {
+  const { volunteer } = await import('./seat.ts')
+  const { raiseFrom, raiseTo, seatedEnd, holdSeconds } = await import('./stage.ts')
+  for (const tier of ['desktop', 'mobile']) {
+    const mat = new MeshBasicMaterial(), player = { x: hall.x, z: hall.z }, extra = []
+    const now = { id: null, stage: 'idle', slot: 12 }
+    const m = mod.mount({ tier, player, extra, agents: [], blocked: () => true, ride: () => now, toon: { slot: () => mat } })
+    const show = m.group.children[1]
+    const tri = show.geometry.attributes.position.count / 3
+    assert.ok(tri <= (tier === 'mobile' ? 800 : 1500), `${tier} 新增 ${tri} △`)
+    assert.equal(m.busy(), false)
+    now.id = mod.id
+    now.stage = 'ride'
+    const dt = 1 / 60
+    let t = 0, toast = null
+    const eye = new Vector3(), forward = new Vector3(), last = new Vector3()
+    let maxStep = 0, picked = 0, stageSeen = false
+    while (t < 40) {
+      t += dt
+      m.step(dt, t)
+      assert.ok(show.visible)
+      if (t > raiseFrom + 0.1 && t < raiseFrom + 0.2) {
+        assert.ok(m.busy())
+        assert.equal(m.hud().act, '举手')
+        assert.ok(m.interact())
+      }
+      if (m.busy() && m.hud()?.act === '换牌' && picked < 1) {
+        assert.ok(m.interact())
+        picked++
+      }
+      castleSeat(0, eye, forward, { stage: 'ride', slot: 12, rideT: t })
+      if (t > 0.1) maxStep = Math.max(maxStep, eye.distanceTo(last))
+      last.copy(eye)
+      if (volunteer.d > 0 && eye.y > 2.08) stageSeen = true
+      toast ??= m.takeToast()
+    }
+    assert.ok(stageSeen, '玩家走上台')
+    assert.ok(maxStep < 0.29, `座位位姿无瞬移（${maxStep.toFixed(3)}）`)
+    assert.equal(volunteer.d, 0)
+    assert.match(toast, /猜中了/)
+    now.stage = 'landed'
+    m.step(dt, t)
+    assert.equal(m.busy(), false)
+    assert.equal(show.visible, false)
+    assert.equal(volunteer.slot, -1)
+    m.dispose()
+    mat.dispose()
+  }
+  void raiseTo, seatedEnd, holdSeconds
 })
