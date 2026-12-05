@@ -450,11 +450,64 @@ function railOk(from: MldXZ, to: MldXZ): boolean {
   return true
 }
 
+/** 一次移动最多这么长一步（0.12 m 薄栏 + 玩家直径 0.7 m：跑步 9 m/s × 0.1 s = 0.9 m 一步会穿栏）。 */
+export const MOVE_SUBSTEP_M = 0.3
+
+/**
+ * 单向闸（IDOK-644 出口闸）：线段 a–b，只许沿 (fx, fz) 穿过；反向穿越被挡。零厚度，不参与推出。
+ */
+export interface MldOneWay {
+  readonly a: readonly [number, number]
+  readonly b: readonly [number, number]
+  readonly fx: number
+  readonly fz: number
+  readonly label: string
+}
+
+/** from → to 是否反向穿过某道单向闸（落在闸线上也算穿过）。 */
+export function oneWayBlocks(from: MldXZ, to: MldXZ, gates: readonly MldOneWay[]): boolean {
+  for (const g of gates) {
+    const d0 = (from.x - g.a[0]) * g.fx + (from.z - g.a[1]) * g.fz
+    const d1 = (to.x - g.a[0]) * g.fx + (to.z - g.a[1]) * g.fz
+    if (!(d0 >= 0 && d1 < 0)) continue
+    // 穿越点在闸杆范围内？
+    const t = d0 / (d0 - d1)
+    const px = from.x + (to.x - from.x) * t
+    const pz = from.z + (to.z - from.z) * t
+    const ux = g.b[0] - g.a[0]
+    const uz = g.b[1] - g.a[1]
+    const L2 = ux * ux + uz * uz
+    const k = L2 > 1e-12 ? ((px - g.a[0]) * ux + (pz - g.a[1]) * uz) / L2 : -1
+    if (k >= 0 && k <= 1) return true
+  }
+  return false
+}
+
 /**
  * 一步移动：先把目标点推出障碍（贴墙滑行），落点若仍不可站（下水 / 出界 / 翻栏杆 / 爬崖），
  * 依次退回只走 x、只走 z，最后原地不动。保证返回值总是可站的（起点可站的前提下）。
+ * 长于 MOVE_SUBSTEP_M 的移动拆成小步逐步推（防穿薄栏）；给了单向闸则反向穿越处停住。
  */
-export function resolveMove(from: MldXZ, to: MldXZ, r: number = MLD_PLAYER.radius, extra: MldExtraObstacles = []): MldXZ {
+export function resolveMove(
+  from: MldXZ,
+  to: MldXZ,
+  r: number = MLD_PLAYER.radius,
+  extra: MldExtraObstacles = [],
+  oneWay: readonly MldOneWay[] = [],
+): MldXZ {
+  const dx = to.x - from.x
+  const dz = to.z - from.z
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / MOVE_SUBSTEP_M))
+  let cur: MldXZ = { x: from.x, z: from.z }
+  for (let k = 0; k < n; k++) {
+    const next = resolveStep(cur, { x: cur.x + dx / n, z: cur.z + dz / n }, r, extra)
+    if (oneWay.length && oneWayBlocks(cur, next, oneWay)) break
+    cur = next
+  }
+  return cur
+}
+
+function resolveStep(from: MldXZ, to: MldXZ, r: number, extra: MldExtraObstacles): MldXZ {
   const y0 = floorAt(from.x, from.z)
   const tryAt = (x: number, z: number): MldXZ | null => {
     const p = pushOutObstacles(x, z, r, extra)

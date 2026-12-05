@@ -1,0 +1,309 @@
+/**
+ * 梦幻旅程 `west.journey`（美国西部，室内暗乘矿车）V1 项目插件。
+ *
+ * 乘坐流程（围合 / 闸 / 出口通道 / 同队 / 自由视角）由框架按 ./flow.ts 全自动；编组与分座 + 进馆走位在 ./seat.ts（片区 rides.ts 登记）。
+ * 本文件：
+ * - 拖挂车厢：编组后 5 节（头车是片区运转层骨），同一份 drawCart 几何并成一个网格，逐帧按 seat.ts 姿态改顶点；
+ *   只在玩家进馆（上座 / 乘坐 / 落站）时显示。
+ * - 排队区陈设：迷宫上空白柱黄檐骑楼（两片），迷宫外沿木桶 / 告示牌（无字色块）/ 矿车轮轮换。
+ * - 出口外照片取件亭（V2 钩子占位）：`group.userData.exitHook`。
+ * - 彩蛋「淘金槽」：迷宫外沿一条木淘金槽，F 晃锡盘，第 5 次淘出一块金块（金块顶点并在静态网格末尾，只改 y）。
+ *
+ * 预算：一个静态 cutout 网格 + 一个拖车网格，二者互斥（进馆藏静态、出馆藏拖车）→ 任意时刻 1 DC（两档）。
+ */
+import * as THREE from 'three'
+import type { MldObstacle } from '../../../contract.ts'
+import { Bucket, Kit } from '../../../kit.ts'
+import { getPathQuery } from '../../core/paths.ts'
+import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import { groundHeight } from '../../terrain.ts'
+import flow from './flow.ts'
+import { HALL, HIDE_M, inHall, MOD_LABEL, planJourney, PROP_R, rectAt, RIDE_ID, TROUGH_R, type XZ } from './layout.ts'
+import { drawCart, JOURNEY_CARS, journeyTrain } from './seat.ts'
+
+const WHITE = 0xf2f0e6
+const YELLOW = 0xf2c94c
+const WOOD = 0x9a6a3e
+const WOOD_D = 0x5e3a22
+const IRON = 0x2b2d30
+const RED = 0xc83a2a
+const WATER = 0x5f9fc0
+const GOLD = 0xf0c030
+const TIN = 0x9a9890
+
+// ── 绘制 ─────────────────────────────────────────────────────────────────────
+
+const ROOF_H = 3.3
+
+/** 骑楼檐（四角 a b c d）：两根木梁 + 黄檐板 + 外沿白挂板红压条。 */
+function drawEave(k: Kit, corners: readonly XZ[], y: number, mobile: boolean): void {
+  const [a, b, , d] = corners
+  const cx = (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4
+  const cz = (corners[0][1] + corners[1][1] + corners[2][1] + corners[3][1]) / 4
+  const lx = Math.hypot(b[0] - a[0], b[1] - a[1])
+  const lz = Math.hypot(d[0] - a[0], d[1] - a[1])
+  const ry = Math.atan2(b[0] - a[0], b[1] - a[1])
+  const p = k.at(cx, y, cz, ry)
+  for (const e of [-1, 1]) p.box(WOOD_D, 0.16, 0.2, lx + 0.4, e * (lz / 2), -0.12, 0)
+  p.box(YELLOW, lz + 0.7, 0.1, lx + 0.2, 0, 0.03, 0)
+  if (mobile) return
+  for (const e of [-1, 1]) {
+    p.box(WHITE, 0.06, 0.32, lx + 0.2, e * (lz / 2 + 0.35), -0.1, 0)
+    p.box(RED, 0.08, 0.06, lx + 0.24, e * (lz / 2 + 0.36), 0.1, 0)
+  }
+}
+
+function drawPost(k: Kit, x: number, y: number, z: number, mobile: boolean): void {
+  k.block(WHITE, 0.34, 0.22, 0.34, x, y, z)
+  k.cyl(WHITE, 0.13, 0.11, ROOF_H - 0.22, mobile ? 5 : 8, x, y + 0.22, z)
+  if (!mobile) k.block(YELLOW, 0.3, 0.12, 0.3, x, y + ROOF_H - 0.32, z)
+}
+
+function drawBarrel(k: Kit, mobile: boolean): void {
+  k.cyl(WOOD, 0.3, 0.3, 0.8, mobile ? 6 : 8, -0.15, 0, 0)
+  if (!mobile) for (const y of [0.12, 0.62]) k.cyl(IRON, 0.31, 0.31, 0.06, 8, -0.15, y, 0, 0, 0, 0, true)
+  k.cyl(WOOD, 0.22, 0.22, 0.56, mobile ? 6 : 8, 0.32, 0, 0.22)
+}
+
+function drawPoster(k: Kit, mobile: boolean): void {
+  // 西部告示牌：两根木腿 + 木框 + 黄底色块（无字：红条 + 黑矿车剪影色块）
+  for (const e of [-1, 1]) k.block(WOOD_D, 0.1, 1.9, 0.1, e * 0.45, 0, 0)
+  k.box(WOOD_D, 1.06, 0.8, 0.08, 0, 1.45, 0)
+  k.box(YELLOW, 0.9, 0.64, 0.02, 0, 1.45, 0.05)
+  if (!mobile) {
+    k.box(RED, 0.9, 0.08, 0.02, 0, 1.73, 0.06)
+    k.box(IRON, 0.4, 0.18, 0.02, 0, 1.38, 0.065)
+    for (const e of [-1, 1]) k.box(IRON, 0.1, 0.1, 0.02, e * 0.13, 1.25, 0.065)
+  }
+}
+
+function drawWheel(k: Kit, mobile: boolean): void {
+  // 斜靠木墩的矿车轮：铁轮圈 + 木毂 + 十字辐条
+  k.block(WOOD, 0.5, 0.18, 0.5, 0.35, 0, -0.3)
+  const p = k.at(0, 0, 0, 0, -0.25)
+  p.cyl(IRON, 0.5, 0.5, 0.08, mobile ? 6 : 10, 0, 0.5, 0, 0, Math.PI / 2, 0, true)
+  p.cyl(WOOD_D, 0.1, 0.1, 0.12, 6, 0, 0.5, -0.06, 0, Math.PI / 2)
+  if (!mobile) for (const r of [0, Math.PI / 2]) p.box(WOOD_D, 0.9, 0.06, 0.04, 0, 0.5, 0, 0, 0, r)
+}
+
+/** 淘金槽（局部：槽身沿 x）：木腿 + 斜槽 + 水面 + 挡条 + 锡盘 + 麻袋。 */
+function drawTrough(k: Kit, mobile: boolean): void {
+  for (const x of [-0.8, 0.8]) for (const z of [-0.22, 0.22]) k.block(WOOD_D, 0.08, x < 0 ? 0.78 : 0.64, 0.08, x, 0, z)
+  k.box(WOOD, 1.9, 0.1, 0.56, 0, 0.72, 0, 0, 0, -0.08)
+  for (const z of [-0.27, 0.27]) k.box(WOOD_D, 1.9, 0.18, 0.04, 0, 0.8, z, 0, 0, -0.08)
+  k.box(WATER, 1.8, 0.02, 0.48, 0, 0.79, 0, 0, 0, -0.08)
+  if (!mobile) for (const x of [-0.4, 0.15, 0.6]) k.box(WOOD_D, 0.04, 0.05, 0.48, x, 0.81 - x * 0.08, 0)
+  k.cyl(TIN, 0.26, 0.2, 0.06, mobile ? 6 : 10, -1.2, 0.05, 0.1)
+  if (!mobile) k.cyl(0xc8a878, 0.2, 0.14, 0.42, 6, 1.2, 0, 0.12)
+}
+
+/** 金块（放在锡盘里），淘出前压到地下。 */
+function drawNugget(k: Kit): void {
+  k.cone(GOLD, 0.12, 0.14, 5, -1.2, 0.11, 0.1)
+  k.cone(GOLD, 0.07, 0.09, 5, -1.1, 0.11, 0.17)
+}
+
+function drawPhoto(k: Kit, x: number, y: number, z: number, ry: number, mobile: boolean): void {
+  const p = k.at(x, y, z, ry)
+  // 白柱黄顶取件亭：台座 + 黄柜台 + 四白柱 + 黄顶红边 + 样片板（V2 照片取件钩子，无字）
+  p.block(WOOD_D, 1.9, 0.12, 1.4, 0, 0, 0)
+  p.block(YELLOW, 1.7, 1.0, 0.45, 0, 0.12, 0.42)
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) p.block(WHITE, 0.12, 2.3, 0.12, sx * 0.85, 0.12, sz * 0.62)
+  p.box(YELLOW, 2.1, 0.12, 1.7, 0, 2.48, 0)
+  if (!mobile) p.box(RED, 2.14, 0.08, 1.74, 0, 2.38, 0)
+  p.box(IRON, 1.2, 0.8, 0.04, 0, 1.6, -0.6)
+  if (!mobile) for (let i = 0; i < 4; i++) p.box([0xf4c9a0, 0x9cc7e0, 0xb8d89a, 0xf6e08a][i], 0.22, 0.26, 0.02, -0.42 + i * 0.28, 1.6, -0.57)
+}
+
+function vcount(b: Bucket): number {
+  let n = 0
+  for (const p of b.parts) n += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count
+  return n
+}
+
+/** 第几盘出金。 */
+export const PAN_GOLD_AT = 5
+const PAN_M = 1.7
+const PAN_TOASTS = ['晃了晃锡盘：只有河沙', '又是一盘沙，盘底亮了一下', '几粒金砂贴在盘沿上', '盘底沉着一层金砂——再来一盘']
+const GOLD_TOAST = '金块！锡盘里躺着一块狗头金——梦幻旅程的金矿就在馆里'
+
+function mount(ctx: ModCtx): ModInstance {
+  const mobile = ctx.tier === 'mobile'
+  const edgeDist = pathEdgeDist(ctx.paths ?? getPathQuery())
+  const L = planJourney(ctx.extra, edgeDist, mobile)
+  const own: MldObstacle[] = []
+  const sb = new Bucket()
+  const k = new Kit(sb)
+
+  if (L.maze) {
+    const m = L.maze
+    for (const p of L.posts) {
+      if (!p) continue
+      drawPost(k, p[0], groundHeight(p[0], p[1]), p[1], mobile)
+      own.push({ kind: 'circle', x: p[0], z: p[1], r: 0.18, label: MOD_LABEL })
+    }
+    const yTop = groundHeight(...rectAt(m, m.depth / 2, m.width / 2)) + ROOF_H
+    for (const [s0, s1] of [[0, m.depth / 2], [m.depth / 2, m.depth]] as const) {
+      drawEave(k, [rectAt(m, s0 + 0.1, -0.45), rectAt(m, s1 - 0.1, -0.45), rectAt(m, s1 - 0.1, m.width + 0.45), rectAt(m, s0 + 0.1, m.width + 0.45)], yTop, mobile)
+    }
+  }
+  for (const pr of L.props) {
+    const [x, z] = pr.at
+    const p = k.at(x, groundHeight(x, z), z, pr.ry)
+    if (pr.kind === 'barrel') drawBarrel(p, mobile)
+    else if (pr.kind === 'poster') drawPoster(p, mobile)
+    else drawWheel(p, mobile)
+    own.push({ kind: 'circle', x, z, r: PROP_R[pr.kind], label: MOD_LABEL })
+  }
+  if (L.photo) {
+    const [x, z] = L.photo.at
+    drawPhoto(k, x, groundHeight(x, z), z, L.photo.ry, mobile)
+    own.push({ kind: 'circle', x, z, r: 1.0, label: MOD_LABEL })
+  }
+  // 淘金槽 + 金块（金块顶点在静态网格末尾，出金前压到地下）
+  let nv0 = 0
+  let nv1 = 0
+  if (L.trough) {
+    const [x, z] = L.trough.at
+    const p = k.at(x, groundHeight(x, z), z, L.trough.ry)
+    drawTrough(p, mobile)
+    own.push({ kind: 'circle', x, z, r: TROUGH_R, label: MOD_LABEL })
+    nv0 = vcount(sb)
+    drawNugget(p)
+    nv1 = vcount(sb)
+  }
+
+  const group = new THREE.Group()
+  group.name = MOD_LABEL
+  const meshes: THREE.Mesh[] = []
+  const sg = sb.build()
+  const stat = sg ? new THREE.Mesh(sg, ctx.toon.slot('cutout', sg)) : null
+  if (stat) {
+    stat.name = `${RIDE_ID}-dress`
+    stat.matrixAutoUpdate = false
+    group.add(stat)
+    meshes.push(stat)
+  }
+
+  // 拖挂车厢（编组第 2…6 节）：同一份车厢几何复制 5 份，逐帧按 seat.ts 姿态改顶点 / 法线
+  const tb = new Bucket()
+  const tk = new Kit(tb)
+  const trailers = JOURNEY_CARS - 1
+  const perCar: number[] = []
+  for (let i = 0; i < trailers; i++) {
+    const v0 = vcount(tb)
+    drawCart(tk, mobile)
+    perCar.push(vcount(tb) - v0)
+  }
+  const tg = tb.build()
+  const train = tg && !tg.index ? new THREE.Mesh(tg, ctx.toon.slot('cutout', tg)) : null
+  const baseP = train ? ((train.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array).slice() : null
+  const nAttr = train ? (train.geometry.attributes.normal as THREE.BufferAttribute | undefined) : undefined
+  const baseN = nAttr ? (nAttr.array as Float32Array).slice() : null
+  if (train) {
+    train.name = `${RIDE_ID}-train`
+    train.matrixAutoUpdate = false
+    train.frustumCulled = false
+    train.visible = false
+    ;(train.geometry.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage)
+    nAttr?.setUsage(THREE.DynamicDrawUsage)
+    group.add(train)
+    meshes.push(train)
+  }
+  const cm = new THREE.Matrix4()
+  const nm = new THREE.Matrix3()
+  const v = new THREE.Vector3()
+  const writeTrain = (t: number) => {
+    const tr = journeyTrain()
+    if (!train || !baseP || !tr) return
+    const P = train.geometry.attributes.position as THREE.BufferAttribute
+    const pa = P.array as Float32Array
+    const na = nAttr ? (nAttr.array as Float32Array) : null
+    let o = 0
+    for (let i = 0; i < trailers; i++) {
+      tr.carLocal(i + 1, t, cm)
+      cm.premultiply(tr.site)
+      nm.getNormalMatrix(cm)
+      for (let j = 0; j < perCar[i]; j++, o++) {
+        v.fromArray(baseP, o * 3).applyMatrix4(cm).toArray(pa, o * 3)
+        if (na && baseN) v.fromArray(baseN, o * 3).applyMatrix3(nm).normalize().toArray(na, o * 3)
+      }
+    }
+    P.needsUpdate = true
+    if (nAttr) nAttr.needsUpdate = true
+  }
+
+  ctx.extra.push(...own)
+  group.userData.exitHook = L.photo ? { x: L.photo.at[0], z: L.photo.at[1], yaw: L.photo.ry, kind: 'photo' } : null
+  group.userData.easterEgg = L.trough ? { x: L.trough.at[0], z: L.trough.at[1], kind: 'gold-pan' } : null
+
+  // 金块显隐：改写静态网格末尾那段顶点的 y
+  const SP = stat ? (stat.geometry.attributes.position as THREE.BufferAttribute) : null
+  const nBase = SP && nv1 > nv0 ? (SP.array as Float32Array).slice(nv0 * 3, nv1 * 3) : null
+  if (SP && nBase) SP.setUsage(THREE.DynamicDrawUsage)
+  const showNugget = (on: boolean) => {
+    if (!SP || !nBase) return
+    const a = SP.array as Float32Array
+    const dy = on ? 0 : -2
+    for (let i = 0; i < nv1 - nv0; i++) a[(nv0 + i) * 3 + 1] = nBase[i * 3 + 1] + dy
+    SP.clearUpdateRanges()
+    SP.addUpdateRange(nv0 * 3, (nv1 - nv0) * 3)
+    SP.needsUpdate = true
+  }
+  showNugget(false)
+
+  let pans = 0
+  const toasts: string[] = []
+  const nearTrough = () => {
+    if (!L.trough || ctx.blocked()) return false
+    return Math.hypot(ctx.player.x - L.trough.at[0], ctx.player.z - L.trough.at[1]) < PAN_M
+  }
+
+  const keys: XZ[] = [HALL]
+  if (L.maze) keys.push(rectAt(L.maze, L.maze.depth / 2, L.maze.width / 2))
+  if (L.photo) keys.push(L.photo.at)
+  const hideM = HIDE_M[ctx.tier]
+
+  return {
+    group,
+    hud: () => (nearTrough() ? { prompt: pans >= PAN_GOLD_AT ? 'F 再晃一盘' : 'F 淘金', act: '淘金' } : null),
+    interact() {
+      if (!nearTrough()) return false
+      pans++
+      if (pans === PAN_GOLD_AT) {
+        showNugget(true)
+        toasts.push(GOLD_TOAST)
+      } else toasts.push(pans > PAN_GOLD_AT ? '金块还在盘里——金矿在馆里头' : PAN_TOASTS[Math.min(pans - 1, PAN_TOASTS.length - 1)])
+      return true
+    },
+    step(_dt, t) {
+      const px = ctx.player.x
+      const pz = ctx.player.z
+      // 进馆（上座 / 乘坐 / 落站）：显示拖车、藏排队陈设；馆外反之（任意时刻 1 DC）
+      const inside = inHall(px, pz, 0.3)
+      if (train) {
+        train.visible = inside
+        if (inside) writeTrain(t)
+      }
+      if (stat) stat.visible = !inside
+      let d = Infinity
+      for (const [x, z] of keys) d = Math.min(d, Math.hypot(px - x, pz - z))
+      group.visible = d < hideM
+    },
+    takeToast: () => toasts.shift() ?? null,
+    reset() {
+      pans = 0
+      showNugget(false)
+      toasts.length = 0
+    },
+    dispose() {
+      for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
+      for (const m of meshes) m.geometry.dispose()
+      group.clear()
+    },
+  }
+}
+
+const mod: ParkMod = { id: RIDE_ID, flow, mount }
+export default mod

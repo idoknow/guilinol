@@ -17,6 +17,8 @@ import {
 } from '../../kits/ride-parts-pirate-pacific.ts'
 import { pirateAngle, rideBone, rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
+import shipFlow from '../../rides/pirate.ship/flow.ts'
+import { shipSeat } from '../../rides/pirate.ship/seat.ts'
 
 const TAU = Math.PI * 2
 const smooth = (x: number): number => {
@@ -500,9 +502,9 @@ export function pirateRides(b: ParkBuild): void {
     },
     pose,
   )
-  // 海盗船：+x 端观景排（行局部 x −0.92 → 船身 z +0.92，空座）朝船外；眼睛 = 座面 0.42 + 0.75
-  const eyeY = KEEL + ROW_FLOOR[3] + 0.42 + 0.75
-  registerSeat(b, 'pirate.ship', rigSeat(pose, 0, [ROW_X[3] - 0.08, eyeY, 0.92], [1, -0.12, 0]))
+  // 海盗船：按 ctx.slot 分到空座（+x 观景排相机座第一），上座走西端台阶上高台（rides/pirate.ship/seat.ts）
+  const plat = ship.rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
+  registerSeat(b, 'pirate.ship', shipSeat(shipPose, plat, KEEL, desk, shipFlow.load ?? null))
   // 惊涛骇浪：0 号舱前排左座，朝外
   registerSeat(b, 'pirate.storm', rigSeat(pose, 1 + 1 + STORM_ARMS, [0.27 + 0.05, -0.2 - 0.31 + 0.14 + 0.75, -0.42], [1, -0.15, 0]))
 }

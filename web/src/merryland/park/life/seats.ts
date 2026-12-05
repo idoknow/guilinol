@@ -8,9 +8,16 @@
  * t = 园区动画时钟（atmo.uTime，和 b.animators / 骨骼相位同一时基）。
  */
 import type * as THREE from 'three'
+import type { SeatCtx } from '../play/ride-flow.ts'
 
-/** 返回 false = 这一帧没有有效座位（相机退回解析路线）。 */
-export type SeatFn = (t: number, seat: THREE.Vector3, fwd: THREE.Vector3) => boolean
+export type { SeatCtx }
+
+/**
+ * 返回 false = 这一帧没有有效座位（相机退回解析路线）。
+ * ctx（V1 乘坐流程，可不读）：stage = seating / ride / landed，rideT = 本趟已乘秒数，slot = 本批第几个座（0..capacity-1）。
+ * 上下客不在同一处的项目（蹦极：塔脚上座、码头下座）按 ctx.stage === 'landed' 返回下客处座位，免得被拉回上客处。
+ */
+export type SeatFn = (t: number, seat: THREE.Vector3, fwd: THREE.Vector3, ctx?: SeatCtx) => boolean
 
 const reg = new WeakMap<object, Map<string, SeatFn>>()
 

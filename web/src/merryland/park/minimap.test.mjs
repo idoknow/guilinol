@@ -19,3 +19,71 @@ test('园区地图：比例与关键点', async () => {
   }
   map.dispose()
 })
+
+// 记录型假 2D 画布：方法一律空跑，只记 arc / fillText（node 下没有 canvas）。
+function fakeCtx(log) {
+  const self = new Proxy({}, {
+    get(t, k) {
+      if (k in t) return t[k]
+      if (k === 'measureText') return s => ({ width: String(s).length * 10 })
+      if (k === 'arc') return (x, y, r) => log.push({ op: 'arc', x, y, r })
+      if (k === 'fillText') return (s, x, y) => log.push({ op: 'text', s, x, y })
+      return () => self
+    },
+    set(t, k, v) {
+      t[k] = v
+      return true
+    },
+  })
+  return self
+}
+
+test('玩法标记：位置取自各玩法选址常量，小地图只画框内的、导览图全画带印文', async () => {
+  globalThis.OffscreenCanvas ??= class {
+    constructor(w, h) {
+      this.width = w
+      this.height = h
+    }
+    getContext() {
+      return fakeCtx([])
+    }
+  }
+  const { PLAY_MARKS } = await import('./play/marks.ts')
+  const { SHOOT_SITE } = await import('./extras/shooting/site.ts')
+  const { PARADE_SITE } = await import('./play/games/sites.ts')
+  const { zoneOfPlan } = await import('./plan.ts')
+  const { createParkMap, MINI_VIEW_M } = await import('./minimap.ts')
+  assert.equal(new Set(PLAY_MARKS.map(p => p.id)).size, PLAY_MARKS.length)
+  for (const p of PLAY_MARKS) {
+    assert.equal([...p.seal].length, 1, `${p.id} 印文须单字`)
+    assert.ok(zoneOfPlan(p.x, p.z, { anyGround: true }), `${p.id} (${p.x},${p.z}) 不在园内陆地`)
+  }
+  const shoot = PLAY_MARKS.find(p => p.id === 'extra.shooting')
+  assert.deepEqual([shoot.x, shoot.z], [...SHOOT_SITE.counter])
+  const parade = PLAY_MARKS.find(p => p.id === PARADE_SITE.id)
+  assert.deepEqual([parade.x, parade.z], [...PARADE_SITE.stations[0]])
+  // 导览图上两枚印不叠（全园约 0.75 px/m、印径 16 px）
+  for (const a of PLAY_MARKS) for (const b of PLAY_MARKS) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 20, `${a.id} 与 ${b.id} 太近`)
+
+  const map = createParkMap('mobile')
+  const size = 150
+  for (const rotate of [true, false]) {
+    const log = []
+    const pose = { x: shoot.x, z: shoot.z, yaw: 0.7, heading: 0.7 }
+    map.mini(fakeCtx(log), size, 1, pose, rotate)
+    const arcs = log.filter(e => e.op === 'arc')
+    const near = PLAY_MARKS.filter(p => Math.hypot(p.x - pose.x, p.z - pose.z) < MINI_VIEW_M * 0.9)
+    const far = PLAY_MARKS.filter(p => Math.hypot(p.x - pose.x, p.z - pose.z) > MINI_VIEW_M * 1.5)
+    assert.ok(arcs.length >= near.length && arcs.length <= PLAY_MARKS.length - far.length, `框内 ${arcs.length}`)
+    // 站在打靶馆柜台上：它的印就在框中心
+    assert.ok(arcs.some(a => Math.hypot(a.x - size / 2, a.y - size / 2) < 1))
+    assert.ok(arcs.every(a => Math.abs(a.x - size / 2) < size / 2 && Math.abs(a.y - size / 2) < size / 2))
+    assert.ok(!log.some(e => e.op === 'text' && e.s !== '车'), '小地图上玩法印不刻字')
+  }
+  const log = []
+  map.atlas(fakeCtx(log), 800, 600, 1, { x: 0, z: 0, yaw: 0, heading: 0 })
+  const seals = new Set(log.filter(e => e.op === 'text').map(e => e.s))
+  for (const p of PLAY_MARKS) assert.ok(seals.has(p.seal), `导览图缺「${p.seal}」`)
+  assert.equal(log.filter(e => e.op === 'arc').length, PLAY_MARKS.length)
+  map.dispose()
+})
