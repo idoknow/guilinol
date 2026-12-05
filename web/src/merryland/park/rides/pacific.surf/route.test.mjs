@@ -77,7 +77,7 @@ function storage() {
 async function ride(tier, pilot) {
   const THREE = await import('three')
   const { dispatch } = await surf()
-  const { surfHelm, surfLive } = await import('./seat.ts')
+  const { surfHelm, surfLive, surfCam, surfView } = await import('./seat.ts')
   surfLive.current = dispatch
   const { createToonSet } = await import('../../style/toon.ts')
   const { rideDuration } = await import('../../play/ride-flow.ts')
@@ -90,13 +90,14 @@ async function ride(tier, pilot) {
   const inst = mod.mount(ctx)
   delete globalThis.localStorage
   const state = inst.group.userData.haulState
-  const eye = new THREE.Vector3(), fwd = new THREE.Vector3(), M = new THREE.Matrix4(), raw = new THREE.Matrix4()
-  const out = { frames: [], inst, st, state, surfHelm, children: [] }
+  const eye = new THREE.Vector3(), fwd = new THREE.Vector3(), M = new THREE.Matrix4(), raw = new THREE.Matrix4(), Ms = new THREE.Matrix4()
+  const out = { frames: [], inst, st, state, surfHelm, children: [], other: null }
   const dt = 1 / 30
   const duration = rideDuration(50)
   let t = 100
   const frame = (rideT, ax) => {
     dispatch.seat(t, eye, fwd, { stage: now.stage, rideT, slot: now.slot })
+    dispatch.boatPose(t, 0, Ms)
     if (inst.steer()) inst.axis(ax, 0)
     inst.step(dt, t, false)
     t += dt
@@ -119,13 +120,21 @@ async function ride(tier, pilot) {
     frame(rideT, ax)
     dispatch.boatPose(t - dt, 0, M)
     dispatch.pose(dispatch.phaseAt(t - dt), 0, raw)
-    out.frames.push({ ...state(), hud: inst.hud(), M: M.clone(), raw: raw.clone() })
+    out.frames.push({ ...state(), hud: inst.hud(), M: M.clone(), raw: raw.clone(), eye: eye.clone(), fwd: fwd.clone(), Ms: Ms.clone(), cam: { ...surfCam }, view: { on: surfView.on, eye: surfView.eye.clone(), dir: surfView.dir.clone() } })
   }
+  // 别的座位（V2-A 上座乘客若按座位函数取位）不跟拾珠机位走
+  const o = new THREE.Vector3()
+  dispatch.seat(t - dt, o, new THREE.Vector3(), { stage: 'ride', rideT: duration - dt, slot: 3 })
+  out.other = { eye: o, M: M.clone() }
   out.children = inst.group.children.map(c => c.name)
   out.tri = state().budget.tri
   now.stage = 'landed'
   frame(duration, 0)
   out.after = { busy: inst.busy(), steer: inst.steer(), helm: { ...surfHelm }, toast: inst.takeToast(), state: state() }
+  // landed 起机位缓回座位，之后座位函数与 V1 一致
+  for (let i = 0; i < 30; i++) frame(duration, 0)
+  dispatch.boatPose(t - dt, 0, M)
+  out.settled = { cam: { ...surfCam }, eye: eye.clone(), M: M.clone() }
   inst.dispose()
   return out
 }
@@ -166,6 +175,48 @@ test('乘坐段：要轴、偏航带着船走、扫珠计数；landed 让出轴�
     assert.ok(r.frames.some(f => f.spray !== null), '够数开水门')
     assert.deepEqual(r.children, ['pacific.surf-queue-dress', 'pacific.surf-haul'])
     assert.ok(r.tri <= (tier === 'mobile' ? 1000 : 2000), `${tier} 三角 ${r.tri}`)
+    // 拾珠机位：落水后在船头上方（船局部 ≈ SURF_HELM_CAM）、离水 2–2.6 m、俯看前方；别的座位不动；landed 后回 V1 座位
+    const { SURF_HELM_CAM } = await import('./seat.ts')
+    const { WATER_Y } = await import('../../terrain.ts')
+    const inv = new THREE.Matrix4()
+    const late = on.filter(f => f.cam.w === 1)
+    assert.ok(late.length > 100, '乘坐段机位缓到位')
+    for (const f of late) {
+      const local = f.eye.clone().applyMatrix4(inv.copy(f.Ms).invert())
+      assert.ok(local.distanceTo(new THREE.Vector3(0, SURF_HELM_CAM.y, SURF_HELM_CAM.z)) < 1e-5, `机位 ${local.toArray().map(v => v.toFixed(3))}`)
+      const h = f.eye.y - WATER_Y
+      assert.ok(h > 2 && h < 2.6, `离水 ${h}`)
+      // 刚落水那两米还带着白槽俯冲的低头
+      if (f.s > 3) assert.ok(f.fwd.y < -0.12 && f.fwd.y > -0.3, `俯角 s=${f.s} ${f.fwd.y}`)
+    }
+    // 视线对着航线前方（不再跟船向）：相机复本（同 ride-camera 缓动）的水平朝向与「眼 → 航线前方 8 m」的夹角，
+    // 落水后到木栏尾前（s 3–40）不超过 35°；击水池到水门前（s 6–34）视线中心前方 10 m 在水里的帧 ≥ 90%
+    // （回港急弯 s 36–40 视线跟着窄槽拐，前方多是岸，不计）。
+    const { route } = await surf()
+    const { worldOf } = await import('./haul.ts')
+    const sEnd = route.s.at(-1)
+    let worst = 0
+    let wet = 0
+    let n = 0
+    for (const f of late) {
+      if (!f.onRoute || f.s < 3 || f.s > 40) continue
+      const [ax, az] = worldOf(route, Math.min(sEnd, f.s + 8), 0)
+      const d = Math.atan2(f.view.dir.x, f.view.dir.z) - Math.atan2(ax - f.view.eye.x, az - f.view.eye.z)
+      worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(d), Math.cos(d))))
+      assert.ok(f.view.on && f.view.eye.distanceTo(f.eye) < 0.05, '相机复本跟座位眼位')
+      const hl = Math.hypot(f.view.dir.x, f.view.dir.z)
+      if (f.s < 6 || f.s > 34) continue
+      n++
+      if (isWater(f.view.eye.x + (f.view.dir.x / hl) * 10, f.view.eye.z + (f.view.dir.z / hl) * 10)) wet++
+    }
+    console.log(tier, 'aim', (worst * 180 / Math.PI).toFixed(1), 'wet', (wet / n).toFixed(2))
+    assert.ok(worst < 35 * Math.PI / 180, `视线偏航线 ${(worst * 180 / Math.PI).toFixed(1)}°`)
+    assert.ok(wet / n >= 0.9, `视线前方 10 m 落水 ${wet}/${n}`)
+    const seat3 = new THREE.Vector3(-0.67 + 3 * 0.45, 0.62 + 0.75, 5.4 / 2 - 1.3).applyMatrix4(r.other.M)
+    assert.ok(r.other.eye.distanceTo(seat3) < 1e-6, '别的座位不跟机位走')
+    assert.deepEqual(r.settled.cam, { w: 0, slot: -1 })
+    const seat6 = new THREE.Vector3(-0.67 + 2 * 0.45, 0.62 + 0.75, 5.4 / 2 - 1.3 - 1.05).applyMatrix4(r.settled.M)
+    assert.ok(r.settled.eye.distanceTo(seat6) < 1e-6, 'landed 后回座位')
     console.log(tier, 'tri', r.tri, 'haul', end.total, '/', end.target, 'mine', end.mine)
     // landed：让出 busy 与轴，偏航清零，船回 V1 位姿；结算一行
     assert.equal(r.after.busy, false)

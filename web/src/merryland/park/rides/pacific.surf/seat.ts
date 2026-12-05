@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { SeatFn } from '../../life/seats.ts'
 import { rideDuration } from '../../play/ride-flow.ts'
 import { SURF_CYCLE, SURF_SEAT_EYE } from '../../lands/pacific/boats.ts'
+import flow from './flow.ts'
 
 type PoseFn = (phase: number, boat: number, out: THREE.Matrix4) => void
 
@@ -11,6 +12,27 @@ type PoseFn = (phase: number, boat: number, out: THREE.Matrix4) => void
  * on 为假（默认）时 boatPose 与 V1 逐位一致。片区 boats.ts 不用改。
  */
 export const surfHelm: { on: boolean; lat: number; roll: number } = { on: false, lat: 0, roll: 0 }
+
+/**
+ * V2 拾珠机位：插件在玩家本班乘坐段把 w 从 0 缓到 1（landed 起缓回 0），只作用于玩家那个座位（slot）。
+ * w > 0 时座位眼位从前排座上抬到船头上方（SURF_HELM_CAM，船局部），俯 12° 看前方水道：水平朝向取船往后
+ * ahead 几个时刻所在点的平均方向（≈ 航线前方 4–16 m），S 弯、回港急弯里也对着水道和珠子，不对着岸。
+ * w = 0（默认）时座位函数与 V1 逐位一致。
+ */
+export const surfCam: { w: number; slot: number } = { w: 0, slot: -1 }
+
+/** 拾珠机位（船局部：+z 船头、+x 左舷）：眼高、前后、俯角（rad）、俯仰跟船的超前（秒）、看前方取的超前时刻（秒）。 */
+export const SURF_HELM_CAM = { y: 2.6, z: 0.8, pitch: 0.21, lead: 0.38, ahead: [1.2, 2.2, 3.2, 4.2, 5.2] } as const
+const CAM_EYE = new THREE.Vector3(0, SURF_HELM_CAM.y, SURF_HELM_CAM.z)
+const SEAT_LOOK = new THREE.Vector3(...SURF_SEAT_EYE.look).normalize()
+/** 乘坐相机第一视角的眼高修正（flow.camera.eyeY）。 */
+const EYE_Y = flow.camera?.eyeY ?? 0
+
+/**
+ * 乘坐相机的复本：ride-camera 第一视角每帧 dir 按 1 − e^(−4 dt) 追座位朝向、眼 = 座位眼位 + eyeY（园区 root 局部）。
+ * 座位函数每帧顺手算一份，插件按它把灯格匾挂在画面左下（view.ts plaqueMatrix）。on = 正在拾珠机位上。
+ */
+export const surfView = { on: false, eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1) }
 
 export interface SurfDispatch {
   /** 船体位姿（含 0 号船偏航）。 */
@@ -34,6 +56,8 @@ export function surfDispatch(pose: PoseFn): SurfDispatch {
   const matrix = new THREE.Matrix4()
   const heading = new THREE.Vector3()
   const target = new THREE.Vector3()
+  const ahead = new THREE.Matrix4()
+  const look = new THREE.Vector3()
   let start = -Infinity
   let lastTime = -Infinity
 
@@ -55,13 +79,50 @@ export function surfDispatch(pose: PoseFn): SurfDispatch {
     const slot = Math.max(0, Math.floor(ctx?.slot ?? 0)) % 16
     const x = -0.67 + (slot % 4) * 0.45
     const z = SURF_SEAT_EYE.eye[2] - Math.floor(slot / 4) * 1.05
-    out.set(x, SURF_SEAT_EYE.eye[1], z).applyMatrix4(matrix)
-    target.set(...SURF_SEAT_EYE.look).transformDirection(matrix)
+    const w = surfCam.w > 0 && slot === surfCam.slot ? surfCam.w * surfCam.w * (3 - 2 * surfCam.w) : 0
+    if (w > 0) {
+      out.set(x, SURF_SEAT_EYE.eye[1], z).lerp(CAM_EYE, w).applyMatrix4(matrix)
+      // 俯仰：lead 秒后的船身俯仰再低 12°（白槽俯冲时跟着低头）
+      boatPose(t + SURF_HELM_CAM.lead, 0, ahead)
+      const fe = ahead.elements
+      const p = Math.asin(Math.max(-1, Math.min(1, fe[9] / (Math.hypot(fe[8], fe[9], fe[10]) || 1)))) - SURF_HELM_CAM.pitch
+      // 朝向：往后几个时刻船所在点的平均方向（夹在本班终点内）；都太近（回港停稳）就用船向
+      let hx = 0
+      let hz = 0
+      const last = start + duration - 1e-3
+      for (const L of SURF_HELM_CAM.ahead) {
+        boatPose(Math.min(t + L, last), 0, ahead)
+        const dx = ahead.elements[12] - out.x
+        const dz = ahead.elements[14] - out.z
+        const l = Math.hypot(dx, dz)
+        if (l > 1) {
+          hx += dx / l
+          hz += dz / l
+        }
+      }
+      if (hx * hx + hz * hz < 1e-4) {
+        hx = fe[8]
+        hz = fe[10]
+      }
+      const hl = Math.hypot(hx, hz) || 1
+      look.set((hx / hl) * Math.cos(p), Math.sin(p), (hz / hl) * Math.cos(p))
+      target.copy(SEAT_LOOK).transformDirection(matrix).lerp(look, w).normalize()
+    } else {
+      out.set(x, SURF_SEAT_EYE.eye[1], z).applyMatrix4(matrix)
+      target.set(...SURF_SEAT_EYE.look).transformDirection(matrix)
+    }
     const dt = t - lastTime
-    if (dt < 0 || dt > 0.25) heading.copy(target)
+    const snap = dt < 0 || dt > 0.25
+    if (snap) heading.copy(target)
     else if (dt > 0) heading.lerp(target, 1 - Math.exp(-dt / 0.13)).normalize()
     fwd.copy(heading)
     lastTime = t
+    // 乘坐相机复本（只给灯格匾定位用，不回写座位）
+    if (snap) surfView.dir.copy(heading)
+    else if (dt > 0) surfView.dir.lerp(heading, 1 - Math.exp(-dt * 4)).normalize()
+    surfView.eye.copy(out)
+    surfView.eye.y += EYE_Y
+    surfView.on = w > 0
     return true
   }
   const api: SurfDispatch = { boatPose, phaseAt, pose, seat }
