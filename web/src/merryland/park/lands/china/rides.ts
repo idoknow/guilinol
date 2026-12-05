@@ -18,7 +18,9 @@ import { DARK, GOLD, WARM, WHITE, glow, place, shade, sign, signBoard, signH, wi
 import { rideBone, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { CAROUSEL_RIG, CHINA_SPEC, SPIN_RIG, SWING_RIG, carouselState, spinState, swingState } from './spec.ts'
-import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame, swingLayout } from '../../rides/china.swing/kin.ts'
+import { chairMatrix, newSwingFrame, swingFrame, swingLayout } from '../../rides/china.swing/kin.ts'
+import swingFlow from '../../rides/china.swing/flow.ts'
+import { swingSeat } from '../../rides/china.swing/seat.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -603,16 +605,8 @@ export function swing(b: ParkBuild): void {
   pose(0)
   b.animators.push(pose)
 
-  // 第一视角：外圈 0 号椅（眼 = 座面 + 0.77，随伞冠升降 / 倾斜 / 逐椅外张），朝前进方向
-  const sfr = newSwingFrame()
-  const sm = new THREE.Matrix4()
-  registerSeat(b, 'china.swing', (t, seat, fwd) => {
-    chairMatrix(swingFrame(t, sfr), 0, lay, sm)
-    seat.set(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(sm)
-    seat.set(seat.x + p.x, seat.y + p.y, seat.z + p.z)
-    fwd.set(0, -0.12, -1).transformDirection(sm)
-    return true
-  })
+  // 第一视角：按 slot 分吊椅（眼 = 座面 + 0.77，随伞冠升降 / 倾斜 / 逐椅外张），上座沿闸口 → 踏步 → 台面外环走到椅前（rides/china.swing/seat.ts）
+  registerSeat(b, 'china.swing', swingSeat({ origin: p, lay, load: swingFlow.load ?? null, aGate, aIn, fr: FR, pr: PR, plat: PLAT }))
 }
 
 // ── 极限旋转（Disk'O：黄 U 轨 + 摆荡自转车盘） ─────────────────────────────────────
