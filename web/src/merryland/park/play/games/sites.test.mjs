@@ -7,8 +7,9 @@ import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
 import { DRAGON, dragonRoute, lobbySpot } from './dragon/rules.ts'
 import { RIDDLE, boardSpot, homeSpot as riddleHome, lanternSpot, riddleWorld } from './riddle/rules.ts'
+import { LANTERN, homeSpot as lanternHome, pathAt, pathLen, stepsSpot } from './lantern/rules.ts'
 import { PARADE, floatS, homeSpot as paradeHome, paradeCourse, shapeSlots, slotWorld, travelS } from './parade/rules.ts'
-import { DRAGON_SITE, PARADE_SITE, RIDDLE_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
+import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RIDDLE_SITE, gameClaims, RING_SHIFT_MAX, RING_SITE, ringAlong, ringBlocked, ringClear, ringFront, ringLane, ringPost, ringShift, XIUQIU_SITE } from './sites.ts'
 
 /** 离各设施占地（圆 / 旋转盒）的最近距离。 */
 function siteGap(x, z) {
@@ -395,4 +396,33 @@ test('梦幻巡游：两趟彩车车身、各阵 12 圈、两站大厅都在可�
     }
   }
   assert.deepEqual(bad, [])
+})
+
+test('放河灯：石埠 / 站位 / 岸线在曼陀罗可走平地上，水路全在水面、离岸点赞够得着，离游湖码头 ≥ 8 m、不压别的场子', () => {
+  const C = LANTERN_SITE.course
+  const ok = (x, z, what) => {
+    assert.equal(zoneAt(x, z), LANTERN_SITE.land, `${what} 片区`)
+    assert.ok(walkable(x, z, 0.3) && !isWater(x, z), `${what} 可走 (${x.toFixed(1)}, ${z.toFixed(1)})`)
+    assert.ok(groundSlope(x, z) <= 0.08, `${what} 坡度 ${groundSlope(x, z).toFixed(3)}`)
+  }
+  ok(C.steps[0], C.steps[1], '石埠')
+  for (let k = 0; k < 3; k++) ok(stepsSpot(C, k).x, stepsSpot(C, k).z, `放灯位 ${k}`)
+  for (let i = 0; i < 8; i++) ok(lanternHome(C, i, 8).x, lanternHome(C, i, 8).z, `大厅 ${i}`)
+  for (let i = 0; i < C.bank.length - 1; i++) for (let t = 0; t <= 1; t += 0.25) ok(C.bank[i][0] + (C.bank[i + 1][0] - C.bank[i][0]) * t, C.bank[i][1] + (C.bank[i + 1][1] - C.bank[i][1]) * t, `岸线 ${i}`)
+  const L = pathLen(C.drift)
+  const pier = MLD_SITES.cruisePier
+  for (let s = 0; s <= L; s += 0.5) {
+    const p = pathAt(C.drift, s)
+    assert.ok(isWater(p.x, p.z) && isWater(p.x + 0.4, p.z) && isWater(p.x - 0.4, p.z), `水路 s=${s} (${p.x.toFixed(1)}, ${p.z.toFixed(1)})`)
+    const c = Math.cos(pier.rot), sn = Math.sin(pier.rot)
+    const dx = p.x - pier.x, dz = p.z - pier.z
+    const gx = Math.max(Math.abs(dx * c - dz * sn) - pier.hw, 0), gz = Math.max(Math.abs(dx * sn + dz * c) - pier.hd, 0)
+    assert.ok(Math.hypot(gx, gz) >= 8, `水路离码头 ${Math.hypot(gx, gz).toFixed(1)} m`)
+  }
+  assert.ok(siteGap(C.steps[0], C.steps[1]) >= 8, `石埠离设施 ${siteGap(C.steps[0], C.steps[1]).toFixed(1)} m`)
+  const claims = gameClaims()
+  const mine = claims.find(c => c.label === 'claim-lantern')
+  assert.ok(mine)
+  for (const o of claims) if (o !== mine && o.kind === 'circle') assert.ok(Math.hypot(o.x - mine.x, o.z - mine.z) > o.r + mine.r + 10)
+  assert.ok(LANTERN.likeR >= 4)
 })
