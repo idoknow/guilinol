@@ -1,0 +1,278 @@
+/**
+ * IDOK-644 V1 乘坐全流程（玩家侧）：只管开了 flow 开关的项目（park/rides/<id>/index.ts 导出 flow）。
+ *
+ * 牌坊旁 / 迷宫里按 F 入队 → 跟 NPC 同一条队（sim.joinQueue）沿迷宫前移 → 轮到过上客闸走到上座点 → F 上座（10 s 不按自动）
+ * → 乘坐自由视角（鼠标 / 触屏拖看，C 第一视角 ⇄ 环绕，R 回正）→ 到点 F 离座（20 s 自动）→ 下客站台 → 出口通道 → 单向出口闸 → 园路交还控制。
+ * 全程不瞬移：位姿由 play/ride-flow.ts 状态机给（限速走折线、上下座位姿过渡），角色按脚本走（ParkPlayer.puppet）。
+ * 排队中 F = 离队（沿迷宫走回牌坊外）。
+ */
+import * as THREE from 'three'
+import { MLD_SITES, type MldSite } from '../contract.ts'
+import { floorAt } from '../collision.ts'
+import type { AttractionSpec, CrowdSim } from './core/types.ts'
+import type { BigRideId, RideLayer } from './life/rides.ts'
+import type { SeatFn } from './life/seats.ts'
+import type { RideFlowConfig } from './mods/host.ts'
+import { createRider, FLOW_BIG, projectOn, makeTrack, rideDuration, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
+import { rideMoving } from './life/ride-phase.ts'
+import type { ParkPlayer } from './player.ts'
+import { createRideCamera, type RideCamera } from './ride-camera.ts'
+import { groundHeight } from './terrain.ts'
+
+/** 牌坊这么近可按 F 入队；已在迷宫折线上（0.9 m 内）也可。 */
+const NEAR_M = 3.5
+/** 站着的眼高（状态机 pose.y = 眼位，上下座过渡从站姿眼位到座位眼位）。 */
+const STAND_EYE_M = 1.6
+/** 骨骼座位点到眼位。 */
+const BONE_EYE_M = 1.0
+/** 摆动类：朝外看。 */
+const FACE_OUT = new Set<BigRideId>(['pirateShip', 'bungee', 'screamSwing'])
+
+export interface FlowProject {
+  readonly spec: AttractionSpec
+  readonly geo: RiderGeo
+  readonly cfg: RideFlowConfig
+}
+
+export interface FlowSessionOptions {
+  readonly projects: readonly FlowProject[]
+  readonly sim: CrowdSim
+  readonly player: ParkPlayer
+  readonly camera: THREE.PerspectiveCamera
+  readonly rides: RideLayer
+  /** 片区登记的真实座位（attractionId → SeatFn）；cfg.seat 优先。 */
+  readonly seats?: ReadonlyMap<string, SeatFn>
+  readonly blocked: () => boolean
+}
+
+export interface FlowSession {
+  update(dt: number, clock?: number): void
+  hud(): string | null
+  interact(): boolean
+  readonly busy: boolean
+  /** 探针：当前项目与阶段（idle = 不在流程里）。 */
+  state(): { stage: RideStage; id: string | null; camera: 'first' | 'orbit' | null; slot: number }
+  /** 触屏：互动键字（null = 这一阶段 F 不做事，藏键）与乘坐视角键（只在 ride / landed 给当前视角，其余 null）。 */
+  touch(): FlowTouch
+}
+
+export interface FlowTouch {
+  readonly act: string | null
+  readonly cam: 'first' | 'orbit' | null
+}
+
+const sites = MLD_SITES as Record<string, MldSite>
+const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
+
+export function createFlowSession(o: FlowSessionOptions): FlowSession {
+  const list = o.projects.filter(p => p.spec.kind !== 'stall')
+  const tracks = new Map(list.map(p => [p.spec.id, makeTrack([...p.geo.queue].reverse())]))
+  const cam: RideCamera = createRideCamera(o.camera, o.player)
+  let cur: FlowProject | null = null
+  let rider: Rider | null = null
+  let near: FlowProject | null = null
+  let clock = 0
+  let cool = 0
+  let info = { ahead: 0, eta: 0 }
+  const seatV = new THREE.Vector3()
+  const fwdV = new THREE.Vector3()
+  const prevSeat = new THREE.Vector3()
+  const eyeV = new THREE.Vector3()
+  let fresh = true
+
+  /** 座位：cfg.seat → 片区登记座位 → 大设施骨骼 → 解析圆环（转圈类兜底）。写 seatV（眼位）与 fwdV。 */
+  function readSeat(p: FlowProject, ctx: SeatCtx): void {
+    const fn = p.cfg.seat ?? o.seats?.get(p.spec.id)
+    fwdV.set(0, 0, 0)
+    if (fn && fn(clock, seatV, fwdV, ctx)) return
+    const s = p.spec.site ? sites[p.spec.site] : undefined
+    const bone = p.spec.site ? (FLOW_BIG[p.spec.site] as BigRideId | undefined) : undefined
+    if (bone && o.rides.seatOf(bone, seatV)) {
+      seatV.y += BONE_EYE_M
+      if (FACE_OUT.has(bone) && s) fwdV.set(seatV.x - s.x, 0, seatV.z - s.z)
+      return
+    }
+    if (!s) {
+      seatV.set(rider!.pose.x, rider!.pose.y, rider!.pose.z)
+      return
+    }
+    const R = footR(s) * 0.7
+    const w = ctx.rideT * 0.45 + ctx.slot * 0.6
+    seatV.set(s.x + Math.cos(w) * R, groundHeight(s.x, s.z) + 2.3, s.z + Math.sin(w) * R)
+  }
+
+  const env: RiderEnv & { moving: boolean | null } = {
+    seat(out: Pose, ctx: SeatCtx) {
+      if (!cur) return false
+      readSeat(cur, ctx)
+      out.x = seatV.x
+      out.y = seatV.y
+      out.z = seatV.z
+      out.yaw = fwdV.lengthSq() > 1e-8 ? Math.atan2(-fwdV.x, -fwdV.z) : rider!.pose.yaw
+      return true
+    },
+    moving: null,
+    ground: (x, z) => floorAt(x, z) + STAND_EYE_M,
+  }
+
+  function findNear(): FlowProject | null {
+    const { x, z } = o.player
+    let best: FlowProject | null = null
+    let bd = Infinity
+    for (const p of list) {
+      const a = p.geo.arch
+      const d = Math.hypot(a.x - x, a.z - z)
+      const onQ = projectOn(tracks.get(p.spec.id)!, x, z).d < 0.9
+      const score = onQ ? 0 : d
+      if ((onQ || d < NEAR_M) && score < bd) {
+        bd = score
+        best = p
+      }
+    }
+    return best
+  }
+
+  function release(): void {
+    cam.exit()
+    o.player.unpuppet()
+    o.player.concealed = false
+    cur = null
+    rider = null
+    cool = 1.2
+  }
+
+  function join(p: FlowProject): boolean {
+    const slot = o.sim.joinQueue?.(p.spec.id)
+    if (slot === undefined || slot < 0) return false
+    cur = p
+    rider = createRider(p.geo, {
+      rideS: rideDuration(p.spec.cycleS),
+      onEvent: ev => {
+        if (ev === 'seat') {
+          fresh = true
+          o.player.concealed = true
+          cam.enter(p.cfg.camera ?? {})
+        } else if (ev === 'platform') {
+          o.player.concealed = false
+          cam.exit()
+        }
+      },
+    })
+    const pose = { x: o.player.x, y: floorAt(o.player.x, o.player.z) + STAND_EYE_M, z: o.player.z, yaw: Math.atan2(-Math.sin(o.player.heading), -Math.cos(o.player.heading)) }
+    rider.join(pose, slot)
+    info = { ahead: slot, eta: 0 }
+    return true
+  }
+
+  // 乘坐中 C / R
+  o.player.rideKeys = (code, down) => {
+    if (!cam.active) return false
+    if (code === 'KeyC') {
+      if (down) cam.toggle()
+      return true
+    }
+    if (code === 'KeyR') {
+      if (down) cam.recenter()
+      return true
+    }
+    return false
+  }
+
+  const name = () => cur?.spec.name ?? ''
+
+  return {
+    update(dt, now) {
+      clock = now ?? clock + dt
+      if (cool > 0) cool -= dt
+      cam.post(dt)
+      if (!rider || !cur) {
+        near = o.blocked() || cool > 0 ? null : findNear()
+        return
+      }
+      near = null
+      const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
+      env.moving = big ? rideMoving(big, clock) : null
+      if (rider.stage === 'queue') {
+        const q = o.sim.playerQueue?.() ?? null
+        if (q && q.id === cur.spec.id && q.boarded) rider.admit(q.seat ?? 0)
+        else if (q && q.id === cur.spec.id) {
+          rider.setSlot(q.ahead)
+          info = { ahead: q.ahead, eta: Math.ceil(q.etaS) }
+        } else rider.leave()
+      }
+      rider.step(dt, env)
+      const st = rider.stage
+      if (st === 'idle') {
+        release()
+        return
+      }
+      const p = rider.pose
+      const riding = st === 'seating' || st === 'ride' || st === 'landed' || st === 'unseating'
+      // 角色：走路阶段脚本走位；车上跟座位（流式 / 片区判定按玩家位置）
+      o.player.puppet(p.x, p.z, Math.atan2(-Math.sin(p.yaw), -Math.cos(p.yaw)))
+      if (riding) {
+        if (fresh) {
+          prevSeat.set(p.x, p.y, p.z)
+          fresh = false
+        }
+        eyeV.set(p.x, p.y, p.z)
+        // 座位朝向：rider.step 里读座位时已写 fwdV；离座过渡不读座位，按位移方向
+        if (st === 'unseating') fwdV.set(0, 0, 0)
+        if (fwdV.lengthSq() < 1e-8) fwdV.subVectors(eyeV, prevSeat)
+        prevSeat.copy(eyeV)
+        cam.frame(dt, eyeV, fwdV)
+      }
+    },
+    hud() {
+      if (rider && cur) {
+        switch (rider.stage) {
+          case 'queue':
+            return `离队 · 前面 ${info.ahead} 人，约 ${info.eta} 秒`
+          case 'load':
+            return rider.canSeat(env) ? `上座 · ${name()}` : `等停稳 · ${name()}`
+          case 'seating':
+          case 'ride':
+            return `C 换视角 · R 回正 · ${name()}`
+          case 'landed':
+            return rider.canUnseat(env) ? `离座 · ${name()}` : `等停稳 · ${name()}`
+          default:
+            return null
+        }
+      }
+      return near ? `排队${near.spec.kind === 'show' || near.spec.kind === 'walkthrough' ? '参观' : '乘坐'} · ${near.spec.name}` : null
+    },
+    interact() {
+      if (o.blocked()) return false
+      if (rider && cur) {
+        switch (rider.stage) {
+          case 'queue':
+            o.sim.leaveQueue?.()
+            rider.leave()
+            return true
+          case 'load':
+            rider.seat(env)
+            return true
+          case 'landed':
+            rider.unseat(env)
+            return true
+          default:
+            // 过闸 / 车上 / 出站途中：F 不做别的事（不让别的互动抢走）
+            return true
+        }
+      }
+      const p = near
+      return p ? join(p) : false
+    },
+    get busy() {
+      return rider !== null
+    },
+    state() {
+      return { stage: rider?.stage ?? 'idle', id: cur?.spec.id ?? null, camera: cam.active ? cam.mode : null, slot: rider?.slot ?? 0 }
+    },
+    touch() {
+      const st = rider?.stage ?? 'idle'
+      const act = st === 'queue' ? '离队' : st === 'load' ? '上座' : st === 'landed' ? '离座' : null
+      return { act, cam: cam.active && (st === 'ride' || st === 'landed') ? cam.mode : null }
+    },
+  }
+}

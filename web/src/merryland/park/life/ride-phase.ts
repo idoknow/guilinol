@@ -72,7 +72,7 @@ export function pirateAngle(t: number): number {
 const FLY_CYCLE = 48
 /** 与轰天雷 / 海盗船 / 蹦极 / 过山车错开（sample-r1b5：任意时刻 ≥ 2 座大设施在转）。 */
 const FLY_OFF = 12
-const FLY_RPM: readonly (readonly [number, number])[] = [[0, 0], [8, 0], [14, 6.5], [22, 9], [36, 9], [42, 4.5], [44, 0], [48, 0]]
+const FLY_RPM: readonly (readonly [number, number])[] = [[0, 0], [8, 0], [14, 6.5], [22, 9], [36, 9], [40, 4.5], [42, 0], [48, 0]]
 const FLY_LIFT: readonly (readonly [number, number])[] = [[0, 0], [8, 0], [14, 0.06], [24, 0.95], [27, 0.62], [30.5, 1], [34, 0.83], [42, 0], [48, 0]]
 const RPM2W = TAU / 60
 const FLY_ACC: number[] = [0]
