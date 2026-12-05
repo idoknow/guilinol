@@ -1,5 +1,5 @@
 /**
- * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙 / 猜灯谜 / 跟彩车五个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
+ * IDOK-644 V1 小游戏宿主（L2）：抢绣球 / 套圈 / 舞龙 / 猜灯谜 / 跟彩车 / 放河灯 / 打竹鼠 / 合影打卡各个场子 = 房间（session-room）+ 借游客（borrow）+ 本局规则 + 场景件 + 面板。
  *
  * - 本机玩家 id = 'me'，只是参与者之一；空位开局前从附近游客借，借不够 min 就退回大厅。
  * - core/park.ts 建一次、每帧 step；runtime 只用 busy / hud / interact / takeToast。
@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -32,6 +32,8 @@ import { LANTERN, LANTERN_ROOM, bankAt, createLantern, homeSpot as lanternHome, 
 import { createLanternView } from './lantern/view.ts'
 import { RAT, RAT_ROOM, createRat, holeAt, holeUnder, nearRatStall, ratFront, type RatGame } from './rat/rules.ts'
 import { createRatView } from './rat/view.ts'
+import { PHOTO, PHOTO_ROOM, createPhoto, nearPhoto, onSpot, photoHome, spotAt, spotOf, type PhotoGame, type ShotGrade } from './photo/rules.ts'
+import { createPhotoView } from './photo/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -78,7 +80,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -88,6 +90,7 @@ export interface GameHostState {
   readonly parade: string
   readonly lantern: string
   readonly rat: string
+  readonly photo: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -1042,10 +1045,105 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles]
+  // ── 合影打卡 ──
+  const hs = PHOTO_SITE
+  const hView = createPhotoView(o.toon, o.tier, hs)
+  group.add(hView.group)
+  let hg: PhotoGame | null = null
+  /** `?verify` 自动笑：倒数最后 0.3 s 按（截图验收用）。 */
+  let autoPhoto = false
+  const GRADE: Record<ShotGrade, string> = { good: '笑得正好', stiff: '笑僵了', blank: '走神了', out: '出框了' }
+  /** 第 i 位入座者此刻该站哪（结算时退到排后散开）。 */
+  const hSpot = (id: string, i: number, n: number) => {
+    if (photo.room.phase === 'result') return photoHome(hs, i)
+    return spotAt(hs, hg && !hg.done ? hg.spot(id) : spotOf(i, 0, n))
+  }
+  const photo: Table = {
+    key: 'photo',
+    name: hs.name,
+    seal: '影',
+    room: createSessionRoom({ rules: PHOTO_ROOM, fill: fill(hs.c, () => photo.room.seats()) }),
+    at: hs.c,
+    canJoin: (x, z) => nearPhoto(hs, x, z),
+    wandered: () => false,
+    walks: true,
+    watchR: hs.joinR + WATCH_M,
+    drop: id => hg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    feat: () => (hg && hg.goods(GAME_ME) === PHOTO.shots ? { id: 'merryland.photo.smile', label: '张张都笑' } : null),
+    begin(seed, ids) {
+      hView.clear()
+      hg = createPhoto({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      hg = null
+      hView.clear()
+    },
+    stepGame(dt) {
+      const g = hg
+      if (!g) return null
+      if (photo.room.seat(GAME_ME)) {
+        g.input(GAME_ME, { kind: 'at', ok: onSpot(hs, g.spot(GAME_ME), o.player.x, o.player.z) })
+        if (verifyProbe && autoPhoto && g.phase === 'count' && g.phaseLeft() < 0.3) g.input(GAME_ME, { kind: 'smile' })
+      }
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) {
+        if (e.type === 'fx' && e.fx.kind === 'shutter') hView.shutter()
+        else if (e.type === 'done') rows = e.rows
+      }
+      photo.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const seats = photo.room.seats()
+      const ids = hg ? hg.players : seats.map(s => s.id)
+      for (const s of seats) {
+        const i = ids.indexOf(s.id)
+        if (i < 0 || i >= PHOTO.spots) continue
+        const p = hSpot(s.id, i, ids.length)
+        if (s.kind === 'npc') borrower.steer(s.id, p.x, p.z, Math.sin(p.face), Math.cos(p.face), hg ? 3 : undefined)
+        else if (s.id === GAME_ME && photo.room.phase !== 'result') o.player.walkTo(p.x, p.z, p.face)
+      }
+    },
+    stepView(dt) {
+      const g = hg && !hg.done ? hg : null
+      const ph = photo.room.phase
+      const seats = photo.room.seats()
+      hView.step(
+        dt,
+        g
+          ? g.players.map(id => ({ spot: g.spot(id), mine: id === GAME_ME, smile: g.smiling(id) }))
+          : ph === 'open' || ph === 'countdown'
+            ? seats.slice(0, PHOTO.spots).map((s, i) => ({ spot: spotOf(i, 0, seats.length), mine: s.id === GAME_ME, smile: false }))
+            : [],
+      )
+    },
+    input: () => !!hg && hg.input(GAME_ME, { kind: 'smile' }),
+    playHud() {
+      const g = hg
+      if (!g || g.done || g.phase !== 'count') return null
+      return { prompt: g.smiling(GAME_ME) ? '笑着别动' : `笑 · ${g.count()}`, act: '笑' }
+    },
+    playStatus() {
+      const g = hg
+      if (!g) return ''
+      const k = `第 ${g.shot + 1} 张`
+      const gr = g.grade(GAME_ME)
+      return g.phase === 'flash' && gr ? `${k} · ${GRADE[gr]}` : g.phase === 'move' ? `${k} · 换位` : k
+    },
+    scores: () => hg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      hView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -1199,6 +1297,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         parade: parade.room.phase,
         lantern: lantern.room.phase,
         rat: rat.room.phase,
+        photo: photo.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1219,6 +1318,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       pView.clear()
       lView.clear()
       tView.clear()
+      hView.clear()
       borrower.releaseAll()
       camReset()
       if (walking) o.player.stopWalk()
@@ -1241,6 +1341,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
       pView.dispose()
       lView.dispose()
       tView.dispose()
+      hView.dispose()
       group.removeFromParent()
     },
   }
@@ -1336,6 +1437,26 @@ export function createGameHost(o: GameHostOptions): GameHost {
           hits: tg ? tg.players.map(id => tg!.hits(id)) : [],
           scores: tg?.scores() ?? [],
           view: tView.probe(),
+        }),
+        /** 合影打卡：本机倒数最后 0.3 s 自动笑。 */
+        autoPhoto(on = true) {
+          autoPhoto = on
+        },
+        /** 合影打卡站位 / 相机 / 本局（取景用）。 */
+        photoAt: () => ({
+          c: hs.c,
+          n: hs.n,
+          cam: [hs.c[0] + hs.n[0] * hs.camD, hs.c[1] + hs.n[1] * hs.camD],
+          spots: Array.from({ length: PHOTO.spots }, (_, j) => spotAt(hs, j)),
+          tri: hView.triangles,
+          meshes: hView.group.children.length,
+          phase: hg?.phase ?? null,
+          shot: hg?.shot ?? -1,
+          spot: hg ? hg.spot(GAME_ME) : -1,
+          grade: hg?.grade(GAME_ME) ?? null,
+          goods: hg ? hg.goods(GAME_ME) : 0,
+          scores: hg?.scores() ?? [],
+          view: hView.probe(),
         }),
         /** 放河灯：本机自动放灯 + 沿岸点赞。 */
         autoLantern(on = true) {
