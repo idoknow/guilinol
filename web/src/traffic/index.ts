@@ -312,11 +312,13 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   }
   function advance(center:THREE.Vector3,vehicle?:Blocker){
     if(!sim)return
-    camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    if(cityFlowEnabled)sim.setCityClock(env.hour,env.weather)
-    sim.setExternalExclusion(getDutyTrafficExclusionZone())
-    sim.setPedestrianExclusions(getCrowdThinningZones(scene))
+    if(!stepped){
+      camera.updateMatrixWorld()
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+      if(cityFlowEnabled)sim.setCityClock(env.hour,env.weather)
+      sim.setExternalExclusion(getDutyTrafficExclusionZone())
+      sim.setPedestrianExclusions(getCrowdThinningZones(scene))
+    }
     const start=verify?performance.now():0
     sim.step(trafficStep,center,warming?undefined:vehicle,warming?undefined:visible,profile)
     if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
