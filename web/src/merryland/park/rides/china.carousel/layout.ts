@@ -105,6 +105,50 @@ function railCenter(rails: readonly [XZ, XZ][]): XZ {
   return [x / (rails.length * 2), z / (rails.length * 2)]
 }
 
+/**
+ * 框架围合的闸（`flow:<id>` 碰撞，见 dress/enclosure.ts enclosureObstacles）：
+ * 出口闸 = 两根 r 0.12 端柱的中点；上客闸 = 离站台中心最近的 hd 0.08 实心横杆。没开围合返回 null。
+ */
+export function deriveFlowGates(extra: readonly MldObstacle[], c: XZ): { exit: XZ | null; load: XZ | null } {
+  const label = `flow:${RIDE_ID}`
+  const posts = extra.filter(o => o.label === label && o.kind === 'circle' && Math.abs(o.r - 0.12) < 1e-3)
+  const exit: XZ | null = posts.length >= 2 ? [(posts[0].x + posts[1].x) / 2, (posts[0].z + posts[1].z) / 2] : null
+  let load: XZ | null = null
+  let bd = Infinity
+  for (const o of extra) {
+    if (o.label !== label || o.kind !== 'box' || Math.abs(o.hd - 0.08) > 1e-3) continue
+    const d = Math.hypot(o.x - c[0], o.z - c[1])
+    if (d < bd) {
+      bd = d
+      load = [o.x, o.z]
+    }
+  }
+  return { exit, load }
+}
+
+/** 点到框架围栏 / 闸（`flow:<id>` 碰撞体）表面的最近距离；没开围合为 Infinity。只看 flow 标签，不受静态表遮挡。 */
+export function flowFenceDist(extra: readonly MldObstacle[], x: number, z: number): number {
+  const label = `flow:${RIDE_ID}`
+  let best = Infinity
+  for (const o of extra) {
+    if (o.label !== label) continue
+    const dx = x - o.x
+    const dz = z - o.z
+    let d: number
+    if (o.kind === 'circle') d = Math.hypot(dx, dz) - o.r
+    else {
+      // rot 口径同 wallBox：长轴 u = (cos, −sin)，短轴 v = (sin, cos)
+      const c = Math.cos(o.rot)
+      const sn = Math.sin(o.rot)
+      const lu = Math.abs(dx * c - dz * sn) - o.hw
+      const lv = Math.abs(dx * sn + dz * c) - o.hd
+      d = lu > 0 || lv > 0 ? Math.hypot(Math.max(lu, 0), Math.max(lv, 0)) : Math.max(lu, lv)
+    }
+    if (d < best) best = d
+  }
+  return best
+}
+
 /** 牌坊：两根 0.5 m 方柱的中点。 */
 export function deriveArch(extra: readonly MldObstacle[]): ArchPose | null {
   const ps = extra.filter((o): o is Extract<MldObstacle, { kind: 'box' }> =>
@@ -246,16 +290,20 @@ export function pickLampPosts(ctx: LayoutCtx, maze: MazeBox): XZ[] {
 /**
  * 灌木环：平台石栏外一圈（r + 0.5），进 / 出口踏步两侧各让 aGap，压路 / 障碍 / 迷宫的段跳过；返回 [起角, 止角] 段（俯视 atan2(x, z)）。
  */
-export function hedgeArcs(ctx: LayoutCtx, ride: Ride, maze: MazeBox, gaps: readonly number[], aGap: number, step = 0.12): [number, number][] {
+export function hedgeArcs(
+  ctx: LayoutCtx, ride: Ride, maze: MazeBox, gaps: readonly number[], aGap: number, step = 0.12,
+  keepOff: (x: number, z: number) => boolean = () => false,
+): [number, number][] {
   const R = ride.r + 0.5
   const n = Math.round((Math.PI * 2) / step)
+  const minRun = Math.ceil(0.36 / step)
   const ok: boolean[] = []
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2
     const x = ride.c[0] + Math.sin(a) * R
     const z = ride.c[1] + Math.cos(a) * R
     const nearGap = gaps.some(g => Math.abs(Math.atan2(Math.sin(a - g), Math.cos(a - g))) < aGap)
-    ok.push(!nearGap && ctx.edgeDist(x, z) >= 0.35 && mazeDist(maze, x, z) >= 0.6 && !ctx.blocked(x, z, 0.3))
+    ok.push(!nearGap && ctx.edgeDist(x, z) >= 0.35 && mazeDist(maze, x, z) >= 0.6 && !ctx.blocked(x, z, 0.3) && !keepOff(x, z))
   }
   // 找一个断点起扫，链成段
   const start = ok.findIndex(v => !v)
@@ -267,7 +315,7 @@ export function hedgeArcs(ctx: LayoutCtx, ride: Ride, maze: MazeBox, gaps: reado
     if (ok[i] && run < 0) run = k
     if ((!ok[i] || k === n) && run >= 0) {
       const end = ok[i] ? k : k - 1
-      if (end - run >= 3) arcs.push([((start + run) / n) * Math.PI * 2, ((start + end) / n) * Math.PI * 2])
+      if (end - run >= minRun) arcs.push([((start + run) / n) * Math.PI * 2, ((start + end) / n) * Math.PI * 2])
       run = -1
     }
   }

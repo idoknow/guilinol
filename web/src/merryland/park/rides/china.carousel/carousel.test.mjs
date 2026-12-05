@@ -41,6 +41,29 @@ async function world() {
   return { extra, paths, edgeDist: pathEdgeDist(paths), plan: plans.get('china.carousel') }
 }
 
+/** world() + 框架围合（只开本项目 flow，同 enclosure.test 口径）：迷宫出口闸换成围合出口闸，围栏 / 闸并进碰撞表。 */
+async function worldWithFlow() {
+  const { getPathQuery } = await import('../../core/paths.ts')
+  const { planQueueMazes, pathEdgeDist, mazeObstacles } = await import('../../dress/queue-maze.ts')
+  const { legacyQueueId } = await import('../../dress/queue-signs.ts')
+  const { planEnclosures, withEnclosureExits, enclosureObstacles } = await import('../../dress/enclosure.ts')
+  const specs = []
+  for (const l of LANDS) {
+    const mod = await import(`../../lands/${l}/spec.ts`)
+    specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
+  }
+  const attractions = specs.flatMap(s => s.attractions)
+  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  const paths = getPathQuery()
+  const edgeDist = pathEdgeDist(paths)
+  const mazes0 = planQueueMazes(attractions, paths, extra)
+  const enc = planEnclosures({ edgeDist, extra: [...extra], mazes: mazes0, attractions, flows: new Map([['china.carousel', {}]]) })
+  for (const p of withEnclosureExits(mazes0, enc).values()) extra.push(...mazeObstacles(p))
+  const e = enc.get('china.carousel')
+  extra.push(...enclosureObstacles(e))
+  return { extra, paths, edgeDist, enc: e }
+}
+
 function ctxOf(w, tier, toon, at = [0, 0]) {
   const player = { x: at[0], z: at[1], walkTo() {}, stopWalk() {} }
   return { toon, tier, player, agents: [], paths: w.paths, extra: [...w.extra], blocked: () => false }
@@ -157,5 +180,57 @@ test('旋转木马：八音盒彩蛋（远处无提示、近处摇、转完三�
   inst.step(1 / 30, 0, 0)
   assert.equal(inst.group.visible, false)
   ctx.blocked = () => true
+  inst.dispose()
+})
+
+test('旋转木马：开框架围合后照片亭贴出口闸、陈设不压上客路 / 出口通道 / 围栏', async () => {
+  const w = await worldWithFlow()
+  const e = w.enc
+  assert.ok(e, '围合没建')
+  const { planCarousel } = await import('./index.ts')
+  const L = planCarousel(w.extra, w.edgeDist)
+  const exitGate = e.gates.find(g => g.kind === 'exit')
+  const loadGate = e.gates.find(g => g.kind === 'load')
+  assert.ok(L.gates.exit && L.gates.load, '没从碰撞表读到围合的闸')
+  assert.ok(Math.hypot(L.gates.exit[0] - exitGate.x, L.gates.exit[1] - exitGate.z) < 0.05, '出口闸位置读错')
+  assert.ok(Math.hypot(L.gates.load[0] - loadGate.x, L.gates.load[1] - loadGate.z) < 0.05, '上客闸位置读错')
+  // 照片亭（V2 出口钩子）贴真实出口闸：出闸就看见
+  const dPhoto = Math.hypot(L.photo.x - exitGate.x, L.photo.z - exitGate.z)
+  assert.ok(dPhoto >= 3 && dPhoto <= 7, `照片亭离出口闸 ${dPhoto.toFixed(2)} m`)
+
+  const { createToonSet } = await import('../../style/toon.ts')
+  const { insideObstacle } = await import('../../../collision.ts')
+  const mod = (await import('./index.ts')).default
+  const ctx = ctxOf(w, 'desktop', createToonSet('desktop'))
+  const n0 = ctx.extra.length
+  const inst = mod.mount(ctx)
+  const own = ctx.extra.slice(n0)
+  assert.equal(inst.group.userData.exitHook?.kind, 'photo')
+  // 上客路（队首闸 → 上客闸 → 上座点）、出口通道（下客点 → 出口闸 → 园路）0.45 m 半宽内没有本插件碰撞体
+  for (const [name, pts] of [['上客路', e.board], ['出口通道', e.exitPath]]) {
+    for (let i = 1; i < pts.length; i++) {
+      for (let k = 0; k <= 40; k++) {
+        const x = pts[i - 1][0] + ((pts[i][0] - pts[i - 1][0]) * k) / 40
+        const z = pts[i - 1][1] + ((pts[i][1] - pts[i - 1][1]) * k) / 40
+        assert.notEqual(insideObstacle(x, z, 0.45, own), 'mod:china.carousel', `${name}被挡 ${x.toFixed(2)},${z.toFixed(2)}`)
+      }
+    }
+  }
+  // 陈设不和围栏 / 闸打架（离 flow 栏 ≥ 0.1–0.15 m；insideObstacle 先查静态表，只认 flow 标签）
+  const FLOW = 'flow:china.carousel'
+  const fence = w.extra.filter(o => o.label === FLOW)
+  assert.ok(fence.length > 10, '围栏碰撞太少')
+  for (const o of own) {
+    if (o.kind === 'circle') {
+      assert.notEqual(insideObstacle(o.x, o.z, o.r + 0.15, fence), FLOW, `陈设压围栏 ${o.x.toFixed(2)},${o.z.toFixed(2)}`)
+      continue
+    }
+    // 盒（绿篱段 / 照片亭）：沿长轴取点（rot 口径同 wallBox：u = (cos, −sin)）
+    for (let k = -4; k <= 4; k++) {
+      const x = o.x + Math.cos(o.rot) * o.hw * (k / 4)
+      const z = o.z - Math.sin(o.rot) * o.hw * (k / 4)
+      assert.notEqual(insideObstacle(x, z, o.hd + 0.1, fence), FLOW, `陈设压围栏 ${x.toFixed(2)},${z.toFixed(2)}`)
+    }
+  }
   inst.dispose()
 })

@@ -407,19 +407,21 @@ export function carousel(b: ParkBuild): void {
     turn.rotation.y = carouselState(t).angle
   })
 
-  // 第一视角：外圈第 1 匹马鞍上（眼 = 鞍面 + 0.75，随转盘 + 起伏），朝前进方向。
-  // 眼在马脊中线上（不外偏，C 环绕看自己时人骑正在鞍上），鞍心后 0.06；金杆在眼前 0.3 m，手扶的位置。
-  const i0 = horses.findIndex(h => h.r === rings[rings.length - 1][0])
-  const h0 = horses[i0]
-  registerSeat(b, 'china.carousel', (t, seat, fwd) => {
+  // 第一视角：按本批座号分马，外圈优先（外圈往外看最敞）；眼随转盘 + 起伏，朝前进方向。
+  // 眼 = 鞍面 + 0.8、鞍心后 0.1、往外 0.1：金杆（马心前 0.14）落到视线内侧 ≈ 16°、距 0.36 m，正前方不挡；
+  // 视线放平（相机另减 0.08 rad），马头只占画面下沿，前方看得到外圈朱柱间的园景。
+  const order = horses.map((_, i) => i).sort((a, c) => horses[c].r - horses[a].r || a - c)
+  registerSeat(b, 'china.carousel', (t, seat, fwd, ctx) => {
+    const i = order[(ctx?.slot ?? 0) % order.length]
+    const h = horses[i]
     const st = carouselState(t)
-    const A = p.ry + st.angle + h0.a
+    const A = p.ry + st.angle + h.a
     const c = Math.cos(A)
     const sn = Math.sin(A)
-    const y = HORSE_Y + CAROUSEL_RIG.bobA * Math.sin(st.crank + (i0 % 2 ? PI : 0)) + 0.32 + 0.75
-    const r = h0.r
-    seat.set(p.x + r * sn - 0.16 * c, p.y + y, p.z + r * c + 0.16 * sn)
-    fwd.set(c, -0.12, -sn)
+    const y = HORSE_Y + CAROUSEL_RIG.bobA * Math.sin(st.crank + (i % 2 ? PI : 0)) + 0.32 + 0.8
+    const r = h.r + 0.1
+    seat.set(p.x + r * sn - 0.2 * c, p.y + y, p.z + r * c + 0.2 * sn)
+    fwd.set(c, 0.02, -sn)
     return true
   })
 }
