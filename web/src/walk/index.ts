@@ -1806,7 +1806,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0&&!emote.holding)emote.stop()})
   let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,poseAlpha=0
   const manualClock=createStepClock()
-  function resetWalkClock(){manualClock.reset();poseAlpha=0}
+  let walkClockEpoch=0
+  function resetWalkClock(){manualClock.reset();poseAlpha=0;walkClockEpoch++;poseInterp.invalidate()}
   const stamina=createStaminaController({runSpeed:cfg.run,walkSpeed:cfg.walk})
   let staminaUnlimited=false
   let lastStaminaVal=-1,lastStaminaSig=''
@@ -3414,7 +3415,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(piloting){resetWalkClock();plannedSteps=0}
     else if(plannedSteps===undefined){manualClock.reset(poseAlpha);manualClock.advance(dt);plannedSteps=manualClock.steps;poseAlpha=manualClock.alpha}
     else poseAlpha=alpha
-    for(let substep=0;substep<plannedSteps;substep++){steps++;simSteps++;elapsed+=step
+    const batchEpoch=walkClockEpoch
+    for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){steps++;simSteps++;elapsed+=step
       const stepBeginBody=sim.body.translation()
       poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
       if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
@@ -3993,6 +3995,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           break
         }
       }
+      if(batchEpoch!==walkClockEpoch)break
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){

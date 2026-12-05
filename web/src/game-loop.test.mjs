@@ -1,6 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createGameLoop, createStepClock, fixedStep, maxSteps} from './game-loop.ts'
+import {PoseInterpolator} from './walk/pose-interp.ts'
+
+test('reset discards the old visual pair even for a sub-millimetre landing correction', () => {
+  const poses = new PoseInterpolator()
+  poses.snap(0, 10, 0)
+  poses.beginSubstep(0, 10, 0); poses.endSubstep(0, 10.1, 0)
+  assert.equal(poses.sample(0, 0, 10.1, 0).y, 10)
+  poses.invalidate()
+  assert.equal(poses.sample(0.5, 0, 10.1001, 0).y, 10.1001)
+})
 
 test('simulates in registry order before one presentation pass and sums CPU time', () => {
   let clock = 0
