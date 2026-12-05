@@ -1018,6 +1018,49 @@ export const MLD_SHOTS_LANDS_6B: readonly MldShot[] = [
  */
 export const MLD_SHOTS_PROBE_28: readonly MldShot[] = [...MLD_SHOTS_PROBE_ALL, ...MLD_SHOTS_LANDS_6B]
 
+// ── 整园边界（IDOK-644 V2-D）：规划系坐标；闭合多边形由 park/dress/perimeter-plan.ts 现算 ──────
+
+export interface MldPerimeterSection {
+  /** 沿哪块园区陆地环走（PLAN 字段名）。 */
+  readonly ring: 'eastMainland' | 'westIsland' | 'mantuoluoWalk'
+  /** 起止点（投影到环上）；via 定绕行方向（取经过 via 那一侧）。 */
+  readonly from: XZ
+  readonly to: XZ
+  readonly via: XZ
+}
+
+/**
+ * 路线（顺时针看图）：正门北塔 → fenceNorth → cityWall → 东陆地外缘（美国西部 / 梦幻世界）→ 水域 → 曼佗罗园外缘
+ * → 水域（风雨桥南侧）→ 西半岛西岸（欧洲 / 海盗）→ 水域（浮桥南侧）→ 正门广场西岸 → fenceSouth → 正门南塔 → 正门。
+ * 水域段只是多边形的边（湖面本就不可走），不出几何、不进碰撞。
+ */
+export const MLD_PERIMETER = {
+  /** 围墙中心线离陆地环边缘（米）：玩家脚底本就离岸 ≥ 1.25 m，墙在其外。 */
+  wallInset: 1.5,
+  /** 湖岸栏杆中心线离岸（米）：压在驳岸压顶上。 */
+  railInset: 0.55,
+  /** 园内侧墙高（米，地面以上）。 */
+  wallHeight: 2.8,
+  railHeight: 1.05,
+  wallThick: 0.5,
+  railThick: 0.12,
+  east: { ring: 'eastMainland', from: [292.4, 191.1], to: [80, -79], via: [341.3, -78.7] } as MldPerimeterSection,
+  /** 东段收尾：绕过九拱桥头小广场，落到湖边（园外陆地上的一小段墙）。 */
+  eastTail: [[76, -84], [70, -87]] as readonly XZ[],
+  /** 东陆地西北角（九拱桥头东侧）→ 曼佗罗园北端（游湖码头、画舫航线都在内侧）。 */
+  waterNorth: [[60, -100], [20, -150], [0, -205]] as readonly XZ[],
+  mantuoluo: { ring: 'mantuoluoWalk', from: [-60, -222], to: [-87.8, -58.5], via: [-182.6, -104.6] } as MldPerimeterSection,
+  /** 曼佗罗园西南 → 西半岛西北（风雨桥在多边形内侧）。 */
+  waterBridge: [] as readonly XZ[],
+  west: { ring: 'westIsland', from: [-17.3, -30.4], to: [-28.1, 126.5], via: [-74.9, 106.9] } as MldPerimeterSection,
+  /** 西半岛西南 → 正门广场西岸（四条浮桥、翡翠湾桥都在内侧）。 */
+  waterSouth: [[-30, 182], [40, 192]] as readonly XZ[],
+  gateCoast: { ring: 'eastMainland', from: [89.0, 181.1], to: [106.8, 320.6], via: [62.8, 246.5] } as MldPerimeterSection,
+  /** 员工门：取离该点最近的一段直墙，门宽 3.2 m，关闭上锁（碰撞不开口）。 */
+  staffDoor: [340, 40] as XZ,
+  staffDoorWidth: 3.2,
+} as const
+
 // ── 性能预算（园区场景单帧） ──────────────────────────────────────────────
 
 export const MLD_BUDGET = {
