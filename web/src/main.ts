@@ -1794,7 +1794,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
     traffic:{
       fixedUpdate(){if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(trafficBlocker(),walker?.active?walker.position:undefined)},
-      update(dt,alpha){if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)},
+      update(dt,alpha){
+        if(trafficFrame)trafficTick?.update(dt,alpha,walker?.active?walker.position:undefined,trafficBlocker(),showTraffic)
+        if(!outdoorFrame)return
+        const stepDt=Math.min(.1,dt)
+        // Duty traffic reads the duty mission's state from the previous frame; the mission itself steps in gameplay.
+        dutyTraffic.step(stepDt,walkerFootPos(),{
+          officerActive:trafficDuty?.getSnapshot().phase==='active',
+          officerYaw:walker?.yaw??0,
+          officerRunning:Boolean(walker?.active&&walker.vehicle==='foot'&&(walker.footSpeed??0)>4.6),
+          vehiclePos:walker?.active&&walker.vehicle!=='foot'?(walkerFootPos()??undefined):undefined,
+        })
+        shizijieSignals.update(walker?.active?walker.position:camera.position,stepDt)
+      },
     },
     gameplay:{update(dt){
       const stepDt=Math.min(.1,dt)
@@ -1817,14 +1829,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         solo?.step(stepDt)
         mifen.step(stepDt)
         drinks?.step(stepDt)
-        dutyTraffic.step(stepDt,walkerFootPos(),{
-          officerActive:trafficDuty?.getSnapshot().phase==='active',
-          officerYaw:walker?.yaw??0,
-          officerRunning:Boolean(walker?.active&&walker.vehicle==='foot'&&(walker.footSpeed??0)>4.6),
-          vehiclePos:walker?.active&&walker.vehicle!=='foot'?(walkerFootPos()??undefined):undefined,
-        })
         trafficDuty?.step(stepDt)
-        shizijieSignals.update(walker?.active?walker.position:camera.position,stepDt)
       }
       if(!switching&&surfaceTransitCount===0){
         if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
@@ -1948,7 +1953,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     if(elapsed>0&&!document.hidden){
       lastRenderMs=gameLoop.systemMs('render')
-      lastTrafficMs=trafficFrame&&trafficTick?gameLoop.systemMs('traffic'):0
+      lastTrafficMs=gameLoop.systemMs('traffic')
       lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
       lastPhysicsMs=walkerPhysicsMs
       lastCameraMs=gameLoop.systemMs('camera')
