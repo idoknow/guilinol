@@ -17,6 +17,7 @@ import { blueSlide, waterSeat } from '../../rides/dream.water/seat.ts'
 import { flyingSeat } from '../../rides/dream.flying/seat.ts'
 import screamFlow from '../../rides/dream.scream/flow.ts'
 import { SCREAM_NS, screamSeat } from '../../rides/dream.scream/seat.ts'
+import { screamRigObstacles } from '../../rides/dream.scream/layout.ts'
 
 /**
  * 林丘顶橘红镂空钢桁架「高空飞翔」（StarFlyer 式升降飞椅，报告第二章 + 第四章修正）：塔身 / 塔冠常驻；
@@ -176,8 +177,6 @@ export function screamSwing(b: ParkBuild): void {
     for (const x of [-1, 1]) {
       bm(R, PURP, x * 8.5, 0, zf, x * 0.4, H, zt, 0.9)
       k.cyl(0x8a8478, 0.95, 0.95, 0.4, 8, x * 8.5, 0, zf)
-      const f = world(p, x * 8.5, zf)
-      b.extra.push({ kind: 'circle', x: f.x, z: f.z, r: 0.95, label: 'dream-scream-leg' })
     }
     for (const [y, res] of [[7, true], [12, false]] as const) {
       if (!res && mob) continue
@@ -218,8 +217,6 @@ export function screamSwing(b: ParkBuild): void {
     const zc = Z0 + e * 5.5
     k.block(DK, 9.6, 0.9, 2.2, 0, 0, zc)
     k.box(YEL, 9.6, 0.06, 0.22, 0, 0.9, Z0 + e * 4.5)
-    const c = world(p, 0, zc)
-    b.extra.push({ kind: 'box', x: c.x, z: c.z, hw: 4.8, hd: 1.1, rot: p.ry, label: 'dream-scream-deck' })
     const top = k.at(0, 0.9, 0)
     const zo = Z0 + e * 6.5
     // 前台两口：入口（对支路端）+ 出口（西端，下台直通主路）；后台一口（备用疏散）
@@ -242,11 +239,8 @@ export function screamSwing(b: ParkBuild): void {
     k.box(YEL, 6.9, 0.14, 0.2, 0, 8.6, zs - 0.1)
     sign(p, 'scream', 6.0, 0, 7.6, zs)
   }
-  // 摆动通道整条不让走（安全包络）
-  {
-    const c = world(p, 0, Z0)
-    b.extra.push({ kind: 'box', x: c.x, z: c.z, hw: 10.2, hd: 4.3, rot: p.ry, label: 'dream-scream-envelope' })
-  }
+  // 架脚 / 上客台 / 摆动通道安全包络（整条不让走）：与迷宫选址预占同一份（rides/dream.scream/layout.ts）
+  b.extra.push(...screamRigObstacles(p.x, p.z, p.ry))
   // ── 夜：前 A 字架腿灯带 + 横梁跑马灯 + 轴承紫灯 + 上客台光池
   for (const x of [-1, 1]) bm(p.neon, 0xd070ff, x * 8.95, 0.4, Z0 + 6.95, x * 0.85, H - 0.6, Z0 + 5.3, 0.12)
   for (let i = 0; i < 9; i++) p.chase.box(0xffe08a, 0.22, 0.22, 0.22, -4.2 + i * 1.05, 7.32, Z0 + 6.6 + (5.0 - 6.6) * (7 / H) + 0.3)

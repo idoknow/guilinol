@@ -56,7 +56,7 @@ function gallery(k: Kit, mobile: boolean, own: MldObstacle[]): void {
   const G = GALLERY
   const aF = -0.25
   const aB = MAZE.depth + 0.3
-  // 前排避牌坊柱（牌坊在 b 7.26，柱在 b 5.41 / 9.11），后排东柱避临街铺面（x ≥ 142）
+  // 前排不立西山柱：牌坊在迷宫西侧临街（迷宫系 a 0.8、b 19.4），西山前角柱会落进牌坊口；后排东柱避临街铺面（x ≥ 142）
   const bE = -0.35
   const front = [bE, 4.75, 8.4]
   const back = [bE, MAZE.width / 2, MAZE.width + 0.3]

@@ -45,16 +45,17 @@ export function inHall(x: number, z: number): boolean {
 
 /**
  * 排队迷宫框（planQueueMazes('china.shenma').frame 抄值）与牌坊。
- * V2-E 起城台西沿挡墙进碰撞，进深 9.6 → 5.55：原框后角压在城台陡肩上（地面高 1.2 m）。
+ * V2-E 第 2 步迷宫不压台地墙脚带（原框进深 5.55、后角贴着城台西墙脚），选址池并入正门步行街摆件（与运行时同池）：
+ * 框斜 −22.5°、进深 6.45，牌坊在迷宫西侧临街（迷宫系 a 0.8、b 19.4）。
  */
 export const MAZE = {
-  o: [122.7715449, 197.05694657] as XZ,
-  u: [0.38268343, 0.92387953] as XZ,
-  v: [-0.92387953, 0.38268343] as XZ,
-  depth: 5.55000019,
+  o: [121.50109058, 200.18419084] as XZ,
+  u: [-0.38268343, 0.92387953] as XZ,
+  v: [-0.92387953, -0.38268343] as XZ,
+  depth: 6.44999981,
   width: 18.48,
 } as const
-export const ARCH: XZ = [102.30887976, 206.39877376]
+export const ARCH: XZ = [103.29015849, 193.50688955]
 
 /** 迷宫系 (a 沿 u 进深, b 沿 v 宽度) → 园区 (x, z)。a < 0 = 迷宫前缘外（临街）。 */
 export function mazeToWorld(a: number, b: number): XZ {

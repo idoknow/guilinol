@@ -5,6 +5,7 @@
  * 引道横穿园路时：路面不设栏，迷宫侧路缘设「队首闸」，站台侧路缘设「上客闸」，轮到时脚本走过。
  * 站台区 R = 占地外扩 ∪ 上座 / 下客点 ∪ 两条站台引道 ∪ 出口通道，扣园路 / 水面 / 迷宫 / 引道 / 别家占地；
  * 0.25 m 栅格 marching squares 取边界，外侧是水面 / 已有栏 / 障碍的段不立栏，其余立栏；出口通道到路缘设单向出口闸。
+ * 站台区只取上座点所在台面（reliefHeight 同高、离放坡 / 台沿 ≥ 0.5 m）且不压台阶 / 火山岩：围栏不跨台边。
  */
 import { MLD_SITES, wallBox, type MldCircleObstacle, type MldObstacle, type MldSite } from '../../contract.ts'
 import { insideObstacle, isWater, type MldOneWay } from '../../collision.ts'
@@ -12,8 +13,9 @@ import type { AttractionSpec, StationBox } from '../core/types.ts'
 import { gameClaims } from '../play/games/sites.ts'
 import type { RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
+import { reliefHeight, reliefMark } from '../relief.ts'
 import { firstAtEdge, planExitPath, platformRoute } from './exit-path.ts'
-import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_PITCH_M, inSite, inZone, segDist, type MazePlan, type MazeZone } from './queue-maze.ts'
+import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_LEVEL_TOL_M, MAZE_PITCH_M, inSite, inZone, segDist, type MazePlan, type MazeZone } from './queue-maze.ts'
 
 /** 引道半宽 = 半条队道。 */
 export const LANE_HALF_M = MAZE_PITCH_M / 2
@@ -42,6 +44,9 @@ const LOAD_GATE_ED_M = 0.4
 const APRON_OUT_M = 1.0
 /** 设计出口点在路边时，出口终点优先落在它附近这么远内。 */
 const EXIT_NEAR_X_M = 4
+
+/** 站台区同台面探针：格心 + 四向 0.5 m。 */
+const LEVEL_PROBE: readonly XZ[] = [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]
 
 export const CROSSING_EXEMPTIONS: readonly string[] = ['mantuoluo.cruise', 'mantuoluo.yuelao', 'pirate.storm']
 
@@ -562,6 +567,14 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
 
   // 6. 站台区 R
   const parade = gameClaims().filter(o => o.label.startsWith('claim-parade') && Math.hypot(o.x - ctr[0], o.z - ctr[1]) < 50)
+  // 站台区只取上座点台面，离放坡 / 台沿 / 台阶 ≥ 0.5 m（墙脚带外扩的平地照用：惊声尖叫包络贴着城堡台的墙脚带）。
+  const level = reliefHeight(load[0], load[1])
+  const onLevel = (x: number, z: number): boolean => {
+    const mk = reliefMark(x, z)
+    if (mk === 2 || mk === 3) return false
+    for (const [dx, dz] of LEVEL_PROBE) if (Math.abs(reliefHeight(x + dx, z + dz) - level) > MAZE_LEVEL_TOL_M) return false
+    return true
+  }
   const inR = (x: number, z: number): boolean => {
     const p: XZ = [x, z]
     const want =
@@ -578,6 +591,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (parade.some(o => inSite(o, x, z, 0.8)) && !boxes.some(b => inSite(b, x, z, 0.2))) return false
     if (ed(x, z) < ROAD_KEEP_M) return false
     if (isWater(x, z)) return false
+    if (!onLevel(x, z)) return false
     if (inZones(x, z, 0.1)) return false
     if (inCorr(p)) return false
     if (inOther(x, z, 0.3)) return false
