@@ -5,6 +5,7 @@ import { MLD_PARK, MLD_ZONE_LABEL, type MldZoneId } from '../contract.ts'
 import { buildPathGraph } from './core/paths.ts'
 import type { MldTier } from './core/types.ts'
 import { PLAN, zoneOfPlan } from './plan.ts'
+import { PLAY_MARKS } from './play/marks.ts'
 import type { Ring, XZ } from './survey.ts'
 
 export interface MapPose {
@@ -289,6 +290,26 @@ function drawBusStop(g: CanvasRenderingContext2D, x: number, y: number, s: numbe
   g.restore()
 }
 
+/** 玩法标记：朱文小圆印（纸底朱边，区别于实心朱印的车站 / 箭头）；导览图上够大时刻单字印文。 */
+function drawPlayMark(g: CanvasRenderingContext2D, x: number, y: number, s: number, seal: string | null): void {
+  g.save()
+  g.beginPath()
+  g.arc(x, y, s * 0.5, 0, Math.PI * 2)
+  g.fillStyle = C.paper
+  g.fill()
+  g.lineWidth = Math.max(1.6, s * 0.15)
+  g.strokeStyle = C.seal
+  g.stroke()
+  if (seal) {
+    g.fillStyle = C.seal
+    g.font = `600 ${Math.round(s * 0.6)}px "Noto Serif SC","Songti SC",serif`
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText(seal, x, y + s * 0.04)
+  }
+  g.restore()
+}
+
 /** 屏幕上的朝向角（0 = 屏幕上方，顺时针为正）：世界方向 (dx, dz)，z 朝屏幕下方。 */
 const screenAngle = (dx: number, dz: number) => Math.atan2(dx, -dz)
 
@@ -335,6 +356,16 @@ export function createParkMap(tier: MldTier): ParkMapPainter {
         sx *= lim / m
         sy *= lim / m
       }
+      // 玩法标记：只画框内的，不夹边（夹边只留给返程车站）
+      const markS = Math.min(8, Math.max(6, size * 0.05)) * dpr
+      for (const p of PLAY_MARKS) {
+        const dx = (p.x - pose.x) * k
+        const dz = (p.z - pose.z) * k
+        const mx = dx * cs - dz * sn
+        const my = dx * sn + dz * cs
+        if ((rotate ? Math.max(Math.abs(mx), Math.abs(my)) : Math.hypot(mx, my)) > px / 2 - markS * 0.6) continue
+        drawPlayMark(g, px / 2 + mx, px / 2 + my, markS, null)
+      }
       drawBusStop(g, px / 2 + sx, px / 2 + sy, busS)
       drawArrow(g, px / 2, px / 2, screenAngle(Math.sin(pose.heading), Math.cos(pose.heading)) + theta, arrowS)
       return theta
@@ -361,14 +392,17 @@ export function createParkMap(tier: MldTier): ParkMapPainter {
       const busS = Math.max(14, Math.min(18, w / 40)) * dpr
       const bx = sx(bus.x)
       const by = sy(bus.z)
+      const markS = Math.max(15, Math.min(19, w / 36)) * dpr
+      const pins = [{ x: bx, y: by, r: busS * 0.6 }, ...PLAY_MARKS.map(p => ({ x: sx(p.x), y: sy(p.z), r: markS * 0.6 }))]
+      for (const p of PLAY_MARKS) drawPlayMark(g, sx(p.x), sy(p.z), markS, p.seal)
       g.font = `600 ${fs}px "Noto Serif SC","Songti SC",serif`
       for (const l of B.labels) {
         const name = MLD_ZONE_LABEL[l.zone].name
         const lx = sx(l.x)
         let ly = sy(l.z)
-        // 片区名别压在返程车站上：重叠就挪到车站上方
-        const half = g.measureText(name).width / 2 + busS * 0.6
-        if (Math.abs(lx - bx) < half && Math.abs(ly - by) < fs * 0.6 + busS * 0.6) ly = by - busS * 0.6 - fs * 0.75
+        // 片区名别压在返程车站 / 玩法印上：重叠就挪到它上方
+        const half = g.measureText(name).width / 2
+        for (const o of pins) if (Math.abs(lx - o.x) < half + o.r && Math.abs(ly - o.y) < fs * 0.6 + o.r) ly = o.y - o.r - fs * 0.75
         g.lineWidth = 4 * dpr
         g.strokeStyle = C.halo
         g.strokeText(name, lx, ly)

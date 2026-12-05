@@ -19,6 +19,8 @@ import type {
 } from '../core/types.ts'
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
+import { rideMoving, type BigRideId } from './ride-phase.ts'
+import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
   desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
@@ -36,6 +38,16 @@ export interface CrowdDestination {
   rounds?: number
   cycleS?: number
   land?: string
+  /** IDOK-644 V1 乘坐流程（项目开关打开的才有）：NPC 与玩家同一套状态机，走牌坊 → 迷宫 → 上客闸 → 上座 → 出口通道。 */
+  flow?: CrowdFlow
+}
+
+export interface CrowdFlow {
+  readonly geo: RiderGeo
+  /** 大设施：按停稳窗放行、转完才下（ride-phase）。 */
+  readonly big?: BigRideId
+  /** 非大设施乘坐时长。 */
+  readonly rideS: number
 }
 
 export interface CrowdSimOptions {
@@ -47,6 +59,8 @@ export interface CrowdSimOptions {
   nearRadiusM?: number
   /** 重生点列表（缺省用目的地园路入口）。 */
   spawn?: readonly XZ[]
+  /** 园区动画时钟（atmo.uTime；大设施停稳窗按它算）。缺省 = 仿真自身时间。 */
+  rideClock?: () => number
 }
 
 const DEFAULT_SEED = 20260644
@@ -116,6 +130,13 @@ interface DestState {
   readonly rideYaw: number
   readonly queueIds: number[]
   nextDispatchAt: number
+  /** V1 乘坐流程：本项目所有在流程里的游客（排队起到出口闸外）。 */
+  readonly flow?: CrowdFlow
+  readonly riders?: Map<number, Rider>
+  readonly flowEnv?: RiderEnv
+  /** 上客路长（米）：大设施按「走到上座点 ≈ 停稳」放行。 */
+  readonly boardLen: number
+  lastWindow: number
 }
 
 interface SpawnState {
@@ -130,6 +151,54 @@ interface PoseScratch {
   x: number
   z: number
   yaw: number
+}
+
+function polyLen(pts: readonly XZ[]): number {
+  let L = 0
+  for (let i = 1; i < pts.length; i++) L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+  return L
+}
+
+/** 流程项目的游客环境：座位 = 上座点（游客上座后隐去，V1 不画在座位上），大设施按时钟判转 / 停。 */
+function flowState(spec: CrowdDestination): { flow?: CrowdFlow; riders?: Map<number, Rider>; flowEnv?: RiderEnv; boardLen: number } {
+  const f = spec.flow
+  if (!f) return { boardLen: 0 }
+  const b = f.geo.board
+  const end = b[b.length - 1]
+  const prev = b[b.length - 2] ?? end
+  const yaw = Math.atan2(-(end[0] - prev[0]), -(end[1] - prev[1]))
+  return {
+    flow: f,
+    riders: new Map(),
+    boardLen: polyLen(b) + polyLen(f.geo.queue.slice(0, 2)),
+    flowEnv: {
+      seat(out: Pose) {
+        out.x = end[0]
+        out.z = end[1]
+        out.y = 0
+        out.yaw = yaw
+        return true
+      },
+      moving: null,
+      ground: () => 0,
+    },
+  }
+}
+
+/** 流程阶段 → 游客活动（排队 / 进站 / 车上隐去 / 出站）。 */
+function flowActivity(st: RideStage): GuestActivity {
+  switch (st) {
+    case 'queue':
+      return 'queue'
+    case 'gate':
+    case 'load':
+      return 'board'
+    case 'exit':
+    case 'leaving':
+      return 'exit'
+    default:
+      return 'ride'
+  }
 }
 
 /** 确定性 32-bit PRNG（Mulberry32）。 */
@@ -555,6 +624,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       rideYaw,
       queueIds: [],
       nextDispatchAt: cycleS,
+      ...flowState(spec),
+      lastWindow: -1,
     })
 
     const w = Math.max(0, spec.weight)
@@ -816,7 +887,71 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   const canQueue = (d: DestState): boolean =>
     (d.queueIds.length + 1) * QUEUE_SPACING_M <= d.queueTotalLen && npcQueued(d) < d.rounds * d.capacity
   const dispatchEvery = (d: DestState): number =>
-    playerDest === d.index ? clamp(d.cycleS, PLAYER_CYCLE_MIN_S, PLAYER_CYCLE_MAX_S) : d.cycleS
+    playerDest === d.index && !d.flow ? clamp(d.cycleS, PLAYER_CYCLE_MIN_S, PLAYER_CYCLE_MAX_S) : d.cycleS
+  const rideClock = opts.rideClock ?? (() => simTime)
+  /** 本轮被放行的玩家：项目 id + 本批座位号（读一次即清）。 */
+  let playerSeat = 0
+
+  /** 流程项目：游客入队（snap = 不在画面里，直接站到队位）。 */
+  function flowJoin(i: number, d: DestState, slot: number, snap: boolean): void {
+    const a = agents[i]
+    const r = createRider(d.flow!.geo, { rideS: d.flow!.rideS, auto: true, walkMps: Math.min(FLOW_WALK_MPS, Math.max(1.1, a.speed)) })
+    const from = { x: a.x, y: 0, z: a.z, yaw: a.yaw }
+    if (snap) {
+      sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose)
+      from.x = tmpPose.x
+      from.z = tmpPose.z
+      from.yaw = tmpPose.yaw
+    }
+    r.join(from, slot)
+    d.riders!.set(i, r)
+    a.x = r.pose.x
+    a.z = r.pose.z
+    a.yaw = r.pose.yaw
+  }
+
+  /** 流程项目放行一批：队首 capacity 人过闸（玩家也在其中就记下座位号）。 */
+  function flowAdmit(d: DestState): void {
+    const q = d.queueIds
+    const batch = Math.min(q.length, d.capacity)
+    for (let k = 0; k < batch; k++) {
+      const aid = q[k]
+      if (aid === PLAYER) {
+        playerBoarded = d.spec.id
+        playerSeat = k
+        playerDest = -1
+        continue
+      }
+      const r = d.riders!.get(aid)
+      if (r?.admit(k)) agents[aid].activity = 'board'
+    }
+    q.splice(0, batch)
+    for (let k = 0; k < q.length; k++) if (q[k] !== PLAYER) d.riders!.get(q[k])?.setSlot(k)
+  }
+
+  /** 流程项目逐游客推进；出口闸外 released → 回园路继续逛。 */
+  function flowStep(i: number, d: DestState, dt: number, night: number): void {
+    const a = agents[i]
+    const r = d.riders!.get(i)!
+    const env = d.flowEnv!
+    ;(env as { moving: boolean | null }).moving = d.flow!.big ? rideMoving(d.flow!.big, rideClock()) : null
+    r.step(dt, env)
+    a.x = r.pose.x
+    a.z = r.pose.z
+    a.yaw = r.pose.yaw
+    if (r.stage === 'idle') {
+      d.riders!.delete(i)
+      const hit = paths.nearest(a.x, a.z)
+      if (hit) {
+        a.edge = hit.edge
+        a.s = hit.s
+      }
+      a.activity = 'walk'
+      startNextLeg(i, d.index, night, true)
+      return
+    }
+    a.activity = flowActivity(r.stage)
+  }
 
   function startNextLeg(i: number, excludeIdx: number, night: number, allowLeave: boolean): void {
     const a = agents[i]
@@ -851,6 +986,10 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   }
 
   function placeInQueue(aid: number, d: DestState, slot: number): void {
+    if (d.flow && aid !== PLAYER) {
+      d.riders!.get(aid)?.setSlot(slot)
+      return
+    }
     sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose)
     if (aid === PLAYER) {
       playerPose.x = tmpPose.x
@@ -925,6 +1064,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     startNextLeg(i, -1, night, false)
   }
 
+  /** onArrive 的调用方是「直接落位」（开场散布 / 人群跟随，画面外）：流程项目直接站进队位。 */
+  let arriveSnap = false
   function onArrive(i: number, destIdx: number, night: number): void {
     const a = agents[i]
     const d = destStates[destIdx]
@@ -956,7 +1097,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       a.until = Infinity
       const slot = d.queueIds.length
       d.queueIds.push(i)
-      placeInQueue(i, d, slot)
+      if (d.flow) flowJoin(i, d, slot, arriveSnap)
+      else placeInQueue(i, d, slot)
       return
     }
 
@@ -1052,11 +1194,22 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     q.length = remain
   }
 
+  function flowDestOf(i: number): DestState | undefined {
+    const di = destIdxArr[i]
+    const d = di >= 0 ? destStates[di] : undefined
+    return d?.riders?.has(i) ? d : undefined
+  }
+
   function stepOneAgent(i: number, agentDt: number, night: number): void {
     const a = agents[i]
     const act = a.activity
     if (act === 'walk' || act === 'leave') {
       advanceAlongRoute(i, a.speed * agentDt, night)
+      return
+    }
+    const fd = act === 'queue' || act === 'board' || act === 'ride' || act === 'exit' ? flowDestOf(i) : undefined
+    if (fd) {
+      flowStep(i, fd, agentDt, night)
       return
     }
     if (act === 'queue') {
@@ -1121,7 +1274,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       agent.s = d.roadS
       agent.x = d.roadX
       agent.z = d.roadZ
+      arriveSnap = true
       onArrive(i, di, 0)
+      arriveSnap = false
     }
   }
 
@@ -1163,7 +1318,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const i = followDonor
       followDonor = (followDonor + 1) % count
       const a = agents[i]
-      if (a.activity === 'queue' || a.activity === 'ride') continue
+      if (a.activity === 'queue' || a.activity === 'ride' || a.activity === 'board' || a.activity === 'exit') continue
       const dx = a.x - fx
       const dz = a.z - fz
       if (dx * dx + dz * dz <= donorR2) continue
@@ -1182,7 +1337,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       routeArr[i] = null
       segIdxArr[i] = 0
       lastUpdateAt[i] = simTime
+      arriveSnap = true
       onArrive(i, di, night)
+      arriveSnap = false
       need--
     }
   }
@@ -1228,9 +1385,25 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     for (let i = 0; i < destCount; i++) {
       const d = destStates[i]
       if (d.spec.kind !== 'attraction') continue
+      const big = d.flow?.big
+      if (big) {
+        // 大设施：一个停稳窗放一批，走到上座点时正好停稳
+        const now = rideClock()
+        if (d.queueIds.length > 0 && bigAdmitDue(big, now, d.boardLen / FLOW_WALK_MPS)) {
+          const w = windowStartAt(big, now)
+          if (w !== d.lastWindow) {
+            d.lastWindow = w
+            flowAdmit(d)
+          }
+        }
+        continue
+      }
       if (simTime >= d.nextDispatchAt) {
         const every = dispatchEvery(d)
-        if (d.queueIds.length > 0) dispatchAttraction(d)
+        if (d.queueIds.length > 0) {
+          if (d.flow) flowAdmit(d)
+          else dispatchAttraction(d)
+        }
         const periods = Math.floor((simTime - d.nextDispatchAt) / every) + 1
         d.nextDispatchAt += periods * every
       }
@@ -1265,7 +1438,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     d.queueIds.push(PLAYER)
     playerDest = d.index
     placeInQueue(PLAYER, d, slot)
-    d.nextDispatchAt = Math.min(d.nextDispatchAt, simTime + PLAYER_FIRST_DISPATCH_S)
+    // 旧流程：玩家入队后最迟 8 s 首发；V1 流程项目不给玩家提速，照常排
+    if (!d.flow) d.nextDispatchAt = Math.min(d.nextDispatchAt, simTime + PLAYER_FIRST_DISPATCH_S)
     return slot
   }
 
@@ -1273,13 +1447,19 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     if (playerBoarded) {
       const id = playerBoarded
       playerBoarded = null
-      return { id, boarded: true, ahead: 0, round: 0, etaS: 0, x: playerPose.x, z: playerPose.z, yaw: playerPose.yaw }
+      return { id, boarded: true, ahead: 0, round: 0, etaS: 0, x: playerPose.x, z: playerPose.z, yaw: playerPose.yaw, seat: playerSeat }
     }
     if (playerDest < 0) return null
     const d = destStates[playerDest]
     const ahead = Math.max(0, d.queueIds.indexOf(PLAYER))
     const round = Math.floor(ahead / d.capacity) + 1
-    const etaS = Math.max(0, d.nextDispatchAt - simTime) + (round - 1) * dispatchEvery(d)
+    const big = d.flow?.big
+    const etaS = big
+      ? (() => {
+          const w = loadWindow(big, rideClock())
+          return (w.open ? 0 : w.in) + (round - 1) * d.cycleS
+        })()
+      : Math.max(0, d.nextDispatchAt - simTime) + (round - 1) * dispatchEvery(d)
     return { id: d.spec.id, boarded: false, ahead, round, etaS, x: playerPose.x, z: playerPose.z, yaw: playerPose.yaw }
   }
 
@@ -1320,11 +1500,24 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       sit: 0,
       ride: 0,
       leave: 0,
+      board: 0,
+      exit: 0,
     }
     for (let i = 0; i < count; i++) {
       counts[agents[i].activity]++
     }
     return counts
+  }
+
+  function flowStage(i: number): RideStage | null {
+    return flowDestOf(i)?.riders!.get(i)!.stage ?? null
+  }
+
+  function flowMoving(i: number): boolean {
+    const r = flowDestOf(i)?.riders!.get(i)
+    if (!r) return false
+    const st = r.stage
+    return st === 'gate' || st === 'exit' || st === 'leaving' || (st === 'queue' && r.gap > 0.03)
   }
 
   return {
@@ -1334,6 +1527,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     joinQueue,
     leaveQueue,
     playerQueue,
+    flowStage,
+    flowMoving,
     nearAgents,
     activityCounts,
   }

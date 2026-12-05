@@ -46,6 +46,9 @@ export const DREAM_SPURS: Readonly<Record<DreamGateId, Spur>> = {
   water: { entrance: [S.waterWorld.x - 12, S.waterWorld.z], from: P(315.4, -108.8) },
 }
 
+/** 欢乐剧场门前闲逛 / 歇脚点：台口已被 extras/theatre 舞台与观众席占用（席外沿 z ≈ −76），沿支路退到席外，NPC 不再走上台。 */
+export const THEATRE_LINGER: XZ = lerpXZ(DREAM_SPURS.theatre.entrance, DREAM_SPURS.theatre.from, 0.75)
+
 /** 惊声尖叫出口：前上客台西端台阶下来（摆动面另一侧），直通主路，与支路端入口分开。 */
 export const SCREAM_EXIT: XZ = [S.screamSwing.x - 8.2, S.screamSwing.z + 2.9]
 
@@ -251,7 +254,7 @@ const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'dream.B20', at: DREAM_SPURS.pixels.entrance, kind: 'look', note: 'PIXELS STATION · 红白螺旋糖果柱' },
   { id: 'dream.B21', at: DREAM_SPURS.water.entrance, kind: 'play', note: '梦幻水世界 · 翻水桶 · 冰雪假山' },
   { id: 'dream.B22', at: DREAM_SPURS.factory.entrance, kind: 'look', note: 'MAGIC FACTORY · 粉红波浪矮墙' },
-  { id: 'dream.B23', at: DREAM_SPURS.theatre.entrance, kind: 'rest', note: '欢乐剧场 · 门前长椅' },
+  { id: 'dream.B23', at: THEATRE_LINGER, kind: 'rest', note: '欢乐剧场 · 门前长椅' },
   // R4：路边小景（实物见 ROAD_STOPS / DREAM_LAYOUT.props）
   ...ROAD_STOPS.map(st => ({ id: st.id, at: snapMain(st.near), kind: st.kind, note: st.note })),
 ]
@@ -330,7 +333,7 @@ export const DREAM_SPEC: LandSpec = {
   obstacles: layoutObstacles(),
   crowd: {
     perHa: 120,
-    linger: [DREAM_SPURS.castle.entrance, DREAM_SPURS.flying.entrance, DREAM_SPURS.water.entrance, DREAM_SPURS.theatre.entrance, lerpXZ(DREAM_SPURS.scream.entrance, DREAM_SPURS.scream.from, 0.5)],
+    linger: [DREAM_SPURS.castle.entrance, DREAM_SPURS.flying.entrance, DREAM_SPURS.water.entrance, THEATRE_LINGER, lerpXZ(DREAM_SPURS.scream.entrance, DREAM_SPURS.scream.from, 0.5)],
     draw: 1.4,
   },
 }
