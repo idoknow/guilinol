@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import type { MldObstacle } from '../contract.ts'
 import { Bucket, GlowSet, Kit, canvasTexture, glowMaterial, neonMaterial, washMaterial, withCamClear, type LitMaterial } from '../kit.ts'
 import { drawContactShadow } from '../bus.ts'
-import { createParkAtlas } from './atlas.ts'
+import { createParkAtlas, createParkGlow } from './atlas.ts'
 import { PATTERN_INDEX, createToonSet, type ToonSet } from './style/toon.ts'
 
 export const REFLECT_LAYER = 1
@@ -50,6 +50,32 @@ export interface ClearDisc {
 /** round 阔叶 / conifer 松 / palm 棕榈 / willow 垂柳 / maple 红枫 / bush 灌丛花坛（茶花按色调）。 */
 export type TreeKind = 'round' | 'conifer' | 'palm' | 'willow' | 'maple' | 'bush'
 export const TREE_KINDS: readonly TreeKind[] = ['round', 'conifer', 'palm', 'willow', 'maple', 'bush']
+
+/** 招牌自发光强度：白天 = 牌面本色微亮（同旧版），入夜 = 灯光图满亮。 */
+const SIGN_DAY = 0.1
+const SIGN_NIGHT = 1
+
+/**
+ * 夜间真灯箱（招牌）：自发光 = mix(牌面 map, 灯光图 emissiveMap, 入夜进度)，入夜进度由 emissiveIntensity
+ * 在 SIGN_DAY→SIGN_NIGHT 间的位置换算（park syncNight 只调强度）。白天进度 0 = 旧版「map 当 emissiveMap」逐像素同。
+ * 先串接原有 onBeforeCompile（宿主 installAtmosphere 挂在 Material.prototype 上的雾 / 大气 uniform，漏了整牌发黑）；
+ * 须在 withCamClear 之前挂：让镜包装会再串接本 onBeforeCompile 与缓存键。
+ */
+function lightboxSign(mat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  const day = SIGN_DAY.toFixed(3)
+  const span = (SIGN_NIGHT - SIGN_DAY).toFixed(3)
+  const host = mat.onBeforeCompile
+  mat.onBeforeCompile = (shader, renderer) => {
+    host.call(mat, shader, renderer)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', () => `
+#ifdef USE_EMISSIVEMAP
+  float mldNight = clamp( ( emissive.r - ${day} ) / ${span}, 0.0, 1.0 );
+  totalEmissiveRadiance *= mix( texture2D( map, vMapUv ).rgb, texture2D( emissiveMap, vEmissiveMapUv ).rgb, mldNight );
+#endif`)
+  }
+  mat.customProgramCacheKey = () => 'mldLightbox'
+  return mat
+}
 
 export interface NightEmissive {
   mat: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial
@@ -159,10 +185,12 @@ export function createBuild(root: THREE.Group): Internal {
   pave.pat = PATTERN_INDEX.brick
   // 移动档图集半分辨率（≤ 8 MB 贴图预算；招牌字在手机屏上仍清晰）
   const atlas = createParkAtlas(toon.tier === 'mobile' ? 0.5 : 1)
+  // 夜间灯光图：同版式半分辨率，黑底只画灯泡 / 灯管（移动 0.25 → 0.7 MB，仍在 8 MB 内）
+  const glow = createParkGlow(toon.tier === 'mobile' ? 0.25 : 0.5)
   // R1b-5b：招牌 / 灯笼字牌也同道具一起近镜头让镜（不糊脸）
-  const signMat = withCamClear(new THREE.MeshStandardMaterial({
-    map: atlas, emissiveMap: atlas, emissive: 0xffffff, emissiveIntensity: 0.1, roughness: 0.6, alphaTest: 0.5, side: THREE.DoubleSide,
-  }))
+  const signMat = withCamClear(lightboxSign(new THREE.MeshStandardMaterial({
+    map: atlas, emissiveMap: glow, emissive: 0xffffff, emissiveIntensity: SIGN_DAY, roughness: 0.6, alphaTest: 0.5, side: THREE.DoubleSide,
+  })))
   const build: ParkBuild = {
     root,
     solid: Object.fromEntries(SOLID_GROUPS.map(g => [g, new Kit(solidB[g])])) as Record<SolidGroup, Kit>,
@@ -180,9 +208,9 @@ export function createBuild(root: THREE.Group): Internal {
     clear: [],
     extra: [],
     lit: [],
-    emissive: [{ mat: signMat, day: 0.1, night: 0.75 }],
+    emissive: [{ mat: signMat, day: SIGN_DAY, night: SIGN_NIGHT }],
     animators: [],
-    textures: [atlas],
+    textures: [atlas, glow],
     atlas,
     signMat,
     toon,

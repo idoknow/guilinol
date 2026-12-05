@@ -3,7 +3,7 @@
  * atlas/land-signs.ts 汇总），本文件不写任何招牌文字，只管版式与配色；唯一自带文字的是返程站牌（游戏换乘指引，
  * 不是园区原型招牌）。透明底（alphaTest）用于云牌、徽标、圆盾等异形牌。
  * V2-C 珐琅灯牌：拱顶铁皮 + 片区色内线 + 灯泡边，片区色跟片区走（atlas/signs.ts 绑定的片区卡前缀）。
- * 白天受光，入夜按 emissive 整张点亮（灯泡边只画在贴图里，不加真灯）。
+ * 白天受光；入夜真灯箱：自发光换成同版式的灯光图（createParkGlow：黑底，只画灯泡 / 内线灯管，牌面不亮），不加真灯。
  */
 import * as THREE from 'three'
 import { MLD_LINE } from '../contract.ts'
@@ -211,13 +211,12 @@ function rectPts(x: number, y: number, w: number, h: number, rr: number): Pt[] {
   return pts
 }
 
-/** 灯泡边：沿闭合折线等距点灯泡（间距按周长取整，首尾不挤）；够大时点一粒高光。入夜靠贴图自发光整体点亮，不加真灯。 */
-function bulbs(ctx: CanvasRenderingContext2D, pts: readonly Pt[], gap: number, r: number, color: string): void {
+/** 沿闭合折线等距取灯泡位（间距按周长取整，首尾不挤）。 */
+function bulbSpots(pts: readonly Pt[], gap: number): Pt[] {
   let total = 0
   for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
   const step = total / Math.max(8, Math.round(total / gap))
-  ctx.fillStyle = color
-  const hi: Pt[] = []
+  const out: Pt[] = []
   let d = 0
   for (let i = 1; i < pts.length; i++) {
     const [ax, ay] = pts[i - 1]
@@ -225,15 +224,43 @@ function bulbs(ctx: CanvasRenderingContext2D, pts: readonly Pt[], gap: number, r
     const seg = Math.hypot(bx - ax, by - ay)
     while (d < seg - 1e-6) {
       const u = d / seg
-      const px = ax + (bx - ax) * u
-      const py = ay + (by - ay) * u
-      ctx.beginPath()
-      ctx.arc(px, py, r, 0, Math.PI * 2)
-      ctx.fill()
-      hi.push([px, py])
+      out.push([ax + (bx - ax) * u, ay + (by - ay) * u])
       d += step
     }
     d -= seg
+  }
+  return out
+}
+
+/**
+ * 灯泡边。白天：color 实心灯泡，够大时点一粒高光。
+ * lit（灯光图）：一律亮暖光，灯泡放大一圈 + 光晕溢到牌面，缩半分辨率后仍成串。
+ */
+function bulbs(ctx: CanvasRenderingContext2D, pts: readonly Pt[], gap: number, r: number, color: string, lit = false): void {
+  const hi = bulbSpots(pts, gap)
+  if (lit) {
+    for (const [px, py] of hi) {
+      const halo = ctx.createRadialGradient(px, py, 0, px, py, r * 2.8)
+      halo.addColorStop(0, 'rgba(255,214,140,0.5)')
+      halo.addColorStop(1, 'rgba(255,214,140,0)')
+      ctx.fillStyle = halo
+      ctx.fillRect(px - r * 2.8, py - r * 2.8, r * 5.6, r * 5.6)
+      ctx.fillStyle = B.bulb
+      ctx.beginPath()
+      ctx.arc(px, py, r * 1.3, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = '#fffbf0'
+      ctx.beginPath()
+      ctx.arc(px, py, r * 0.6, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    return
+  }
+  ctx.fillStyle = color
+  for (const [px, py] of hi) {
+    ctx.beginPath()
+    ctx.arc(px, py, r, 0, Math.PI * 2)
+    ctx.fill()
   }
   if (r < 2.2) return
   ctx.fillStyle = 'rgba(255,252,240,0.85)'
@@ -242,6 +269,19 @@ function bulbs(ctx: CanvasRenderingContext2D, pts: readonly Pt[], gap: number, r
     ctx.arc(px - r * 0.3, py - r * 0.3, r * 0.36, 0, Math.PI * 2)
     ctx.fill()
   }
+}
+
+/** 灯光图里的内线灯管：暖白细管 + 一圈柔光（path 只建路径，不描）。 */
+function tube(ctx: CanvasRenderingContext2D, lw: number, path: () => void): void {
+  ctx.save()
+  ctx.strokeStyle = 'rgba(255,226,176,0.62)'
+  ctx.lineWidth = lw * 1.3
+  ctx.lineJoin = 'round'
+  ctx.shadowColor = 'rgba(255,196,120,0.7)'
+  ctx.shadowBlur = 3
+  path()
+  ctx.stroke()
+  ctx.restore()
 }
 
 /** 招牌字：放得下就按 track（em）加字距，放不下退回 fitText 缩字。 */
@@ -271,7 +311,7 @@ function solidText(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
  * 珐琅灯牌横牌：拱顶铁皮 + 夜底下沿厚度 + 内线 + 灯泡边 + 主字（+ 英文副字）。
  * lines = 招牌原文行（第 1 行主字，第 2 行副字）；face 定三款牌面，z 定片区色。
  */
-function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], face: Face, z: ZoneInk): void {
+function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], face: Face, z: ZoneInk, lit = false): void {
   const [cn, en] = lines
   const [x0, y0, x1, y1] = r
   const W = x1 - x0
@@ -288,18 +328,23 @@ function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], 
   const line = face === 'plate' ? z.c : face === 'zone' ? (z.light ? B.navy : B.cream) : z.c
   const ink = face === 'plate' ? z.ink : face === 'zone' && z.light ? B.navy : B.cream
   const lamp = face === 'plate' ? B.glass : face === 'zone' && z.light ? B.cream : B.bulb
+  const li = h * 0.065
+  const bi = h * 0.15
+  if (lit) {
+    tube(ctx, Math.max(1.5, h * 0.03), () => archPath(ctx, x + li, y + li, w - li * 2, h - li * 2, rise * 0.86, rb * 0.6))
+    bulbs(ctx, archPts(x + bi, y + bi, w - bi * 2, h - bi * 2, rise * 0.72, rb * 0.4), h * 0.1, Math.max(1, h * 0.028), lamp, true)
+    return
+  }
   ctx.fillStyle = B.drop
   archPath(ctx, x, y + dy, w, h, rise, rb)
   ctx.fill()
   ctx.fillStyle = bg
   archPath(ctx, x, y, w, h, rise, rb)
   ctx.fill()
-  const li = h * 0.065
   ctx.strokeStyle = line
   ctx.lineWidth = Math.max(1.5, h * 0.03)
   archPath(ctx, x + li, y + li, w - li * 2, h - li * 2, rise * 0.86, rb * 0.6)
   ctx.stroke()
-  const bi = h * 0.15
   bulbs(ctx, archPts(x + bi, y + bi, w - bi * 2, h - bi * 2, rise * 0.72, rb * 0.4), h * 0.1, Math.max(1, h * 0.028), lamp)
   const maxW = w - (bi + h * 0.2) * 2
   const font = (px: number) => `700 ${px}px ${SLAB}`
@@ -441,18 +486,30 @@ function drawSunLogo(ctx: CanvasRenderingContext2D, r: Rect, logo: string): void
 }
 
 /** 正门白女儿墙：深蓝立体繁体字 + 英文 + 左侧云朵太阳徽标（lines = gate.title：繁体 / 英文 / 徽标字）。 */
-function drawGate(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[]): void {
+function drawGate(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], lit = false): void {
   const [title, en, logo] = lines
   const [x, y, x1, y1] = r
   const w = x1 - x
   const h = y1 - y
+  const tx = x + 236 + (w - 236) / 2
+  const tw = w - 236 - 30
+  if (lit) {
+    // 夜：白墙不亮，只亮发光字（蓝亚克力面透光）
+    ctx.save()
+    ctx.shadowColor = 'rgba(150,180,240,0.8)'
+    ctx.shadowBlur = 6
+    solidText(ctx, title, tx, y + h * 0.4, tw, px => `900 ${px}px ${HEI_TC}`, 112, '#a9c0f2')
+    ctx.globalAlpha = 0.7
+    ctx.font = `800 34px ${SANS}`
+    spacedText(ctx, en, tx, y + h * 0.8, 6, 'center')
+    ctx.restore()
+    return
+  }
   ctx.fillStyle = '#f2efe6'
   ctx.fillRect(x, y, w, h)
   ctx.fillStyle = 'rgba(0,0,0,0.06)'
   ctx.fillRect(x, y + h - 10, w, 10)
   drawSunLogo(ctx, [x + 6, y + 10, x + 6 + 236, y + 246], logo)
-  const tx = x + 236 + (w - 236) / 2
-  const tw = w - 236 - 30
   solidText(ctx, title, tx, y + h * 0.4, tw, px => `900 ${px}px ${HEI_TC}`, 112, '#1d3f9a', '#0c1f55')
   ctx.fillStyle = '#1d3f9a'
   ctx.textBaseline = 'middle'
@@ -730,7 +787,7 @@ function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
 }
 
 /** 神马影院竖匾：中国城红珐琅竖牌 + 瓷白内线 + 灯泡边 + 瓷白竖排字。 */
-function drawShenma(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
+function drawShenma(ctx: CanvasRenderingContext2D, r: Rect, text: string, lit = false): void {
   const [x0, y0, x1, y1] = r
   const W = x1 - x0
   const H = y1 - y0
@@ -739,6 +796,11 @@ function drawShenma(ctx: CanvasRenderingContext2D, r: Rect, text: string): void 
   const w = W - 10
   const h = H - 16
   const rr = w * 0.14
+  if (lit) {
+    tube(ctx, 3, () => roundRect(ctx, x + 7, y + 7, w - 14, h - 14, rr * 0.7))
+    bulbs(ctx, rectPts(x + 17, y + 17, w - 34, h - 34, rr * 0.4), 13, 3.2, B.bulb, true)
+    return
+  }
   ctx.fillStyle = B.drop
   roundRect(ctx, x, y + 6, w, h, rr)
   ctx.fill()
@@ -798,13 +860,24 @@ function drawNoClimb(ctx: CanvasRenderingContext2D, r: Rect, text: string): void
 }
 
 /** 返程站牌（游戏换乘指引）：夜蓝珐琅板 + 瓷白内线 + 灯泡边，顶部红色站名带配公交图标。按 512×256 相对排布。 */
-function drawReturn(ctx: CanvasRenderingContext2D, r: Rect): void {
+function drawReturn(ctx: CanvasRenderingContext2D, r: Rect, lit = false): void {
   const [x0, y0, x1, y1] = r
   const x = x0 + 6
   const y = y0 + 6
   const w = x1 - x0 - 12
   const h = y1 - y0 - 18
   const k = h / 238
+  const hurry = () => bText(ctx, '随时发车', x + w / 2, y + 134 * k, w - 80, px => `700 ${px}px ${DISP}`, Math.round(42 * k), B.bulb, 0.12)
+  if (lit) {
+    tube(ctx, 3, () => roundRect(ctx, x + 8, y + 8, w - 16, h - 16, 11 * k))
+    bulbs(ctx, rectPts(x + 18, y + 18, w - 36, h - 36, 8 * k), 15 * k, 2.8 * k, B.bulb, true)
+    ctx.save()
+    ctx.shadowColor = 'rgba(255,196,120,0.8)'
+    ctx.shadowBlur = 6
+    hurry()
+    ctx.restore()
+    return
+  }
   ctx.fillStyle = B.drop
   roundRect(ctx, x, y + 6, w, h, 16 * k)
   ctx.fill()
@@ -831,7 +904,7 @@ function drawReturn(ctx: CanvasRenderingContext2D, r: Rect): void {
   ctx.fillStyle = B.cream
   ctx.textBaseline = 'middle'
   fitText(ctx, head, cx, bandY + bandH / 2, w - 170, px => `700 ${px}px ${DISP}`, hpx, 'center')
-  bText(ctx, '随时发车', x + w / 2, y + 134 * k, w - 80, px => `700 ${px}px ${DISP}`, Math.round(42 * k), B.bulb, 0.12)
+  hurry()
   ctx.fillStyle = B.cream
   fitText(ctx, `${MLD_LINE.to} → ${MLD_LINE.from}`, x + w / 2, y + 180 * k, w - 80, px => `600 ${px}px ${SANS}`, Math.round(19 * k), 'center')
   ctx.fillStyle = 'rgba(247,237,213,0.72)'
@@ -839,9 +912,13 @@ function drawReturn(ctx: CanvasRenderingContext2D, r: Rect): void {
 }
 
 /** 画整张图集。招牌字一律取自 T（片区卡 spec.signs 原文，见 atlas/signs.ts），本函数只定版式与配色。 */
-function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
+function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines, lit = false): void {
   ctx.clearRect(0, 0, PARK_ATLAS_W, PARK_ATLAS_H)
   const R = ATLAS_RECT
+  if (lit) {
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, PARK_ATLAS_W, PARK_ATLAS_H)
+  }
   const clip = (r: Rect, f: () => void) => {
     ctx.save()
     ctx.beginPath()
@@ -850,20 +927,22 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
     f()
     ctx.restore()
   }
-  const put = (key: AtlasSignCell, face: Face) => clip(R[key], () => sign(ctx, R[key], T[key], face, zoneOf(key)))
+  const put = (key: AtlasSignCell, face: Face) => clip(R[key], () => sign(ctx, R[key], T[key], face, zoneOf(key), lit))
+  // 灯光图只画带灯的牌：实拍原型件 / 纯图形不发光
+  const dark = (r: Rect, f: () => void) => { if (!lit) clip(r, f) }
 
   // 正门 A 票口（女儿墙、AAAAA 云牌、P 徽、5A 红匾、飞翔环带是实拍原型件，保持原样）
-  clip(R.gate, () => drawGate(ctx, R.gate, T.gate))
-  clip(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa, T.aaaaa))
-  clip(R.pBadge, () => drawPBadge(ctx, R.pBadge, T.pBadge[0]))
-  clip(R.fiveA, () => drawFiveA(ctx, R.fiveA, T.fiveA[0]))
-  clip(R.skyBand, () => drawSkyBand(ctx, R.skyBand))
+  clip(R.gate, () => drawGate(ctx, R.gate, T.gate, lit))
+  dark(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa, T.aaaaa))
+  dark(R.pBadge, () => drawPBadge(ctx, R.pBadge, T.pBadge[0]))
+  dark(R.fiveA, () => drawFiveA(ctx, R.fiveA, T.fiveA[0]))
+  dark(R.skyBand, () => drawSkyBand(ctx, R.skyBand))
   put('tickets', 'navy')
-  clip(R.returnSign, () => drawReturn(ctx, R.returnSign))
+  clip(R.returnSign, () => drawReturn(ctx, R.returnSign, lit))
 
   // 欢乐中国城
   put('china', 'zone')
-  clip(R.shenma, () => drawShenma(ctx, R.shenma, T.shenma[0]))
+  clip(R.shenma, () => drawShenma(ctx, R.shenma, T.shenma[0], lit))
   put('carousel', 'plate')
   put('swing', 'navy')
   put('spin', 'zone')
@@ -872,7 +951,7 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
 
   // 美国西部
   put('canyonBridge', 'zone')
-  clip(R.noClimb, () => drawNoClimb(ctx, R.noClimb, T.noClimb[0]))
+  dark(R.noClimb, () => drawNoClimb(ctx, R.noClimb, T.noClimb[0]))
   put('bank1849', 'zone')
   put('hongtianlei', 'navy')
   put('journey', 'plate')
@@ -891,8 +970,8 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
 
   // 海盗村（圆盾、骷髅旗是纯图形）
   put('pirateShip', 'plate')
-  clip(R.jolly, () => drawJolly(ctx, R.jolly))
-  clip(R.flag, () => drawFlag(ctx, R.flag))
+  dark(R.jolly, () => drawJolly(ctx, R.jolly))
+  dark(R.flag, () => drawFlag(ctx, R.flag))
   put('storm', 'zone')
   put('harbor', 'navy')
 
@@ -928,4 +1007,19 @@ export function createParkAtlas(scale = 1): THREE.CanvasTexture {
     if (s !== 1) ctx.scale(s, s)
     drawAll(ctx, T)
   })
+}
+
+/**
+ * 夜间灯光图（招牌 emissiveMap）：与图集同版式（UV 通用），黑底只画灯泡、内线灯管和几处发光字，牌面不亮。
+ * scale 取图集的一半（桌面 0.5 → 1024×512 ≈ 2.8 MB，移动 0.25 → 512×256 ≈ 0.7 MB）：灯光本就要糊一点。
+ */
+export function createParkGlow(scale = 0.5): THREE.CanvasTexture {
+  const s = Math.min(1, Math.max(0.125, scale))
+  const T = resolveAtlasSigns(PARK_SIGNS)
+  const tex = canvasTexture(Math.round(PARK_ATLAS_W * s), Math.round(PARK_ATLAS_H * s), ctx => {
+    ctx.scale(s, s)
+    drawAll(ctx, T, true)
+  })
+  tex.name = 'mld:sign-glow'
+  return tex
 }
