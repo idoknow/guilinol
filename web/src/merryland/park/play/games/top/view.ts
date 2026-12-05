@@ -2,25 +2,23 @@
  * IDOK-644 V1 斗陀螺场景件（L2 · THREE）。
  *
  * 2 网格（toon 槽）：
- *   场子 1 网格：踩实的土圆场 + 一圈白灰线，圈外四个矮石墩。
+ *   场子 1 网格：踩实的土圆场 + 一圈白灰线（不设石墩：矮墩算碰撞体会把镜头吊臂收短、贴到人脸上）。
  *   动件 1 网格：8 只木陀螺（尖底、腰上一道色箍分人）+ 8 根鞭梢；每帧只改顶点（转、晃、倒、鞭梢甩一下），不加网格。
  * 色值只取 style/palette.ts（mantuoluo 色板）；不投影。桌面 / 移动都是 2 DC（移动少分段）。
  */
 import * as THREE from 'three'
 import { Bucket, Kit, triangleCount } from '../../../../kit.ts'
 import type { MldObstacle } from '../../../../contract.ts'
-import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../../style/palette.ts'
+import { MLD_LAND_PALETTE } from '../../../style/palette.ts'
 import type { ToonSet } from '../../../style/toon.ts'
 import type { MldTier } from '../../../core/types.ts'
 import { groundHeight } from '../../../terrain.ts'
 import { TOP, ringAt, type TopSite, type TopState } from './rules.ts'
 
 const M = MLD_LAND_PALETTE.mantuoluo
-const MT = MLD_LAND_TONES.mantuoluo
 const WHITE = M.primary[0]
 const WOOD = M.primary[2]
 const DARK = M.primary[3]
-const STONE = MT.stone[0]
 const DIRT = MLD_LAND_PALETTE.west.ground[1]
 /** 每人一道色箍（入座顺序）。 */
 const BANDS = [M.accent[0], M.roof[0], M.accent[2], M.roof[2], M.accent[3], M.accent[1], M.roof[1], M.primary[1]] as const
@@ -98,14 +96,6 @@ export function createTopView(toon: ToonSet, tier: MldTier, s: TopSite): TopView
     const dx = -Math.sin(th) * s.u[0] + Math.cos(th) * s.u[1]
     const dz = -Math.sin(th) * s.u[1] - Math.cos(th) * s.u[0]
     ck.block(WHITE, 0.09, 0.02, ((Math.PI * 2 * R) / marks) * 1.02, p.x - s.c[0], gy(Math.cos(th) * R, Math.sin(th) * R) + 0.016, p.z - s.c[1], Math.atan2(dx, dz))
-  }
-  const posts = [0.25, 0.75, 1.25, 1.75].map(f => {
-    const th = f * Math.PI
-    return { a: Math.cos(th) * (TOP.roamR - 0.1), b: Math.sin(th) * (TOP.roamR - 0.1) }
-  })
-  for (const q of posts) {
-    const p = ringAt(s, q.a, q.b)
-    ck.cyl(STONE, 0.17, 0.2, 0.3, seg, p.x - s.c[0], gy(q.a, q.b), p.z - s.c[1])
   }
   const cgeo = cb.build()!
   const ring = new THREE.Mesh(cgeo, toon.slot('toon', cgeo))
@@ -218,10 +208,7 @@ export function createTopView(toon: ToonSet, tier: MldTier, s: TopSite): TopView
   return {
     group,
     triangles,
-    obstacles: posts.map((q, i) => {
-      const p = ringAt(s, q.a, q.b)
-      return { kind: 'circle', x: p.x, z: p.z, r: 0.2, label: `top-post-${i}` } as MldObstacle
-    }),
+    obstacles: [],
     step: render,
     clear() {
       angle.fill(0)

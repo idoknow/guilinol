@@ -17,6 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
+import { asideSpot, camLine, laneSide } from './cam-lane.ts'
 import { DODGE_SITE, TOP_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
@@ -64,6 +65,9 @@ export interface GamePlayer {
   /** 舞龙开舞抬镜用（ParkPlayer 有；没有就不动镜头）。 */
   pitch?: number
   zoom?(deltaY: number): void
+  /** 结算让镜推镜头位置用（ParkPlayer 有；没有就不让）。 */
+  yaw?: number
+  cameraDistance?(): number
 }
 
 export interface GameHud {
@@ -1559,6 +1563,33 @@ export function createGameHost(o: GameHostOptions): GameHost {
     }
   }
 
+  // ── 结算让镜（cam-lane.ts）：本机在座或在看的场子结算时，挡在镜头 → 玩家之间的 NPC 让到走廊外，面朝场心 ──
+  /** 已让开的 NPC → 让到哪（结算期每帧盖过场子自己的站位目标）。 */
+  const aside = new Map<string, readonly [number, number]>()
+  const giveCam = () => {
+    const l = camLine(o.player)
+    const keep = new Set<string>()
+    if (l) {
+      for (const t of tables) {
+        if (t.room.phase !== 'result') continue
+        if (!t.room.seat(GAME_ME) && Math.hypot(o.player.x - t.at[0], o.player.z - t.at[1]) > t.watchR) continue
+        for (const s of t.room.seats()) {
+          if (s.kind !== 'npc') continue
+          const b = borrower.get(s.id)
+          if (!b) continue
+          let spot = aside.get(s.id) ?? null
+          if (spot && laneSide(l, spot[0], spot[1]) !== null) spot = null
+          spot ??= asideSpot(l, b.vis.x, b.vis.z, (x, z) => walkable(x, z, 0.3))
+          if (!spot) continue
+          keep.add(s.id)
+          aside.set(s.id, spot)
+          borrower.steer(s.id, spot[0], spot[1], t.at[0] - spot[0], t.at[1] - spot[1])
+        }
+      }
+    }
+    for (const id of aside.keys()) if (!keep.has(id)) aside.delete(id)
+  }
+
   const host: GameHost = {
     group,
     triangles,
@@ -1620,6 +1651,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         if (sitting) shown = viewOf(t, true)
         else if (near && !shown) shown = viewOf(t, false)
       }
+      giveCam()
       borrower.step(dt)
       const hold = tables.some(t => t.walks && !!t.room.seat(GAME_ME) && t.room.phase !== 'result')
       if (walking && !hold) o.player.stopWalk()
@@ -1657,6 +1689,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         t.end()
       }
       yielders.clear()
+      aside.clear()
       coast = null
       pView.clear()
       lView.clear()
@@ -1744,6 +1777,16 @@ export function createGameHost(o: GameHostOptions): GameHost {
           const ok = (a: (typeof o.agents)[number]) => a.activity === 'walk' || a.activity === 'linger' || a.activity === 'photo'
           const all = o.agents.filter(ok).map(a => ({ a, d: Math.hypot(a.x - x, a.z - z) }))
           return { total: o.agents.length, lendable: all.length, near: all.filter(c => c.d <= BORROW_M).length, far: all.filter(c => c.d > BORROW_M && c.d <= BORROW_FAR.reach).length, held: borrower.count }
+        },
+        /** 结算让镜：已让开几个、此刻还在镜头 → 玩家走廊里的借来 NPC（画面位置）。 */
+        camLane: () => {
+          const l = camLine(o.player)
+          const inLane: string[] = []
+          if (l) for (const t of tables) for (const s of t.room.seats()) {
+            const b = s.kind === 'npc' ? borrower.get(s.id) : null
+            if (b && laneSide(l, b.vis.x, b.vis.z) !== null) inLane.push(`${t.key}:${s.id}`)
+          }
+          return { line: l && { cx: +l.cx.toFixed(2), cz: +l.cz.toFixed(2), len: +l.len.toFixed(2) }, aside: aside.size, inLane }
         },
         /** 选址用：(x, z) 周围 r 米内的小件（实例逐个、普通网格按包围球；灌丛等无碰撞件占位表看不到）。树实例按视锥压缩，先把镜头对准那片再查。 */
         sceneryNear(x: number, z: number, r = 12) {
