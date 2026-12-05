@@ -23,6 +23,8 @@ import swingFlow from '../../rides/china.swing/flow.ts'
 import { swingSeat } from '../../rides/china.swing/seat.ts'
 import spinFlow from '../../rides/china.spin/flow.ts'
 import { spinRestPsi, spinSeat } from '../../rides/china.spin/seat.ts'
+import shenmaFlow from '../../rides/china.shenma/flow.ts'
+import { shenmaSeat } from '../../rides/china.shenma/seat.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -808,13 +810,13 @@ export function shenma(b: ParkBuild): void {
   for (const [x0, x1] of segs) wall(x1 - x0, H1, T, (x0 + x1) / 2, 0, zw)
   wall(3.2, H1 - 3.6, T, 0, 3.6, zw)
   wall(1.6, H1 - 3.0, T, xE, 3.0, zw)
-  // 门框 + 敞开的朱红门扇（内开）+ 门钉
+  // 门框 + 敞开的朱红门扇（内开、贴墙收：不挡后横道与侧走道，V1 进出场走位从这里过）
   k.box(GOLD, 3.5, 0.18, T + 0.1, 0, Y0 + 3.69, zw)
   for (const e of [-1, 1]) {
     k.box(GOLD, 0.16, 3.6, T + 0.1, e * 1.68, Y0 + 1.8, zw)
-    k.at(e * 1.6, Y0, zw - T / 2).box(0xa82420, 1.55, 3.5, 0.08, -e * 0.775 * Math.cos(1.2), 1.75, -0.775 * Math.sin(1.2), e * 1.2)
+    k.box(0xa82420, 1.55, 3.5, 0.08, e * (1.6 + 0.8), Y0 + 1.75, zw - T / 2 - 0.12)
   }
-  k.at(xE - 0.8, Y0, zw - T / 2).box(0xa82420, 1.5, 2.9, 0.08, 0.75 * Math.cos(1.3), 1.45, -0.75 * Math.sin(1.3), -1.3)
+  k.box(0xa82420, 1.5, 2.9, 0.08, xE - 0.8 - 0.78, Y0 + 1.45, zw - T / 2 - 0.12)
   p.neon.plane(0x3fd07a, 0.5, 0.22, xE, Y0 + 3.25, zF + 0.03)
   p.neon.plane(0x3fd07a, 0.5, 0.22, xE, Y0 + 3.25, zF - T - 0.03, PI)
 
@@ -931,43 +933,7 @@ export function shenma(b: ParkBuild): void {
   shade(p, 22, 20)
   b.clear.push({ x: s.x, z: s.z, r: 14 })
 
-  // 第一视角（参观路线，40 s 乘坐）：[秒, x, 眼高, z]（局部；眼高相对 p.y）
-  const ROWZ = ROW0 + 2 * 1.2 + 0.75
-  const ROWF = Y0 + 0.6
-  const SEATX = -2.6
-  const KEYS: readonly (readonly [number, number, number, number])[] = [
-    [0, -1.0, 1.6, zP + 4.6],
-    [3.0, -0.4, 1.6, zP + 2.6],
-    [5.5, 0, Y0 + 1.6, zF + 1.2],
-    [7.5, 0, Y0 + 1.6, zF - 1.0],
-    [10.0, -7.4, Y0 + 1.6, zF - 1.4],
-    [14.0, -7.4, Y0 + 1.6, ROWZ - 0.55],
-    [15.5, -6.0, ROWF + 1.6, ROWZ - 0.45],
-    [18.5, SEATX, ROWF + 1.6, ROWZ - 0.45],
-    [20.5, SEATX, ROWF + 0.54 + 0.75, ROWZ],
-  ]
-  const look: [number, number, number] = [0, SY, zbi]
-  let t0 = 0
-  let last = -1e9
-  registerSeat(b, 'china.shenma', (t, seat, fwd) => {
-    if (t - last > 3 || t < last) t0 = t
-    last = t
-    const tau = t - t0
-    let i = 0
-    while (i < KEYS.length - 2 && tau > KEYS[i + 1][0]) i++
-    const a = KEYS[i]
-    const c = KEYS[i + 1]
-    const f = smooth((tau - a[0]) / (c[0] - a[0]))
-    const x = a[1] + (c[1] - a[1]) * f
-    const y = a[2] + (c[2] - a[2]) * f
-    const z = a[3] + (c[3] - a[3]) * f
-    toRoot(p, x, y, z, seat)
-    if (tau >= KEYS[KEYS.length - 2][0]) dirRoot(p, look[0] - x, look[1] - y, look[2] - z, fwd)
-    else {
-      const dx = c[1] - a[1]
-      const dz = c[3] - a[3]
-      dirRoot(p, dx, (c[2] - a[2]) * 0.3 - 0.05 * Math.hypot(dx, dz), dz, fwd)
-    }
-    return true
-  })
+  // 第一视角（V1 乘坐流程，按 slot 分座）：上客点 → 正门踏步 → 正门 → 后横道 → 侧走道 → 本排本座看银幕（4D 抖动）→ 散场走东侧走道出侧出口门（rides/china.shenma/seat.ts）
+  const hall = { Y0, zF, zP, xE, row0: ROW0, rowW: RW, sy: SY, zbi }
+  registerSeat(b, 'china.shenma', shenmaSeat(hall, p.k.at(0, 0, 0).m.clone(), shenmaFlow.load ?? null))
 }
