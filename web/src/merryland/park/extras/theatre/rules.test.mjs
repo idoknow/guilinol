@@ -8,7 +8,8 @@ import { distToPolyline } from '../../survey.ts'
 import { legacyQueueId } from '../../dress/queue-signs.ts'
 import { mazeObstacles, pathEdgeDist, planQueueMazes } from '../../dress/queue-maze.ts'
 import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dress/enclosure.ts'
-import { DRAGON_SITE, RING_SITE, XIUQIU_SITE } from '../../play/games/sites.ts'
+import { DRAGON_SITE, PARADE_SITE, RING_SITE, XIUQIU_SITE } from '../../play/games/sites.ts'
+import { WG_SITE } from '../watergun/site.ts'
 import { EGG_SPOTS } from '../eggs/logic.ts'
 import { FIELD } from '../treasure/sites.ts'
 import { CHART, SHOW, SHOW_ROOM, SHOW_S, TOTAL_S, assignRoles, createShow, maxPoints, warmBonus } from './rules.ts'
@@ -196,7 +197,7 @@ test('落点：台上站位 / 观众站位 / 后台门口都在梦幻世界可�
 })
 
 test('落点：离别家小游戏 / 彩蛋 / 额外项目 ≥ 20 m（跟彩车主路、套圈、水枪预留）', () => {
-  const others = [XIUQIU_SITE.court.at, RING_SITE.counter, DRAGON_SITE.court.at, FIELD.at, [164.5, -49.5], [159.5, -67], [EGG_SPOTS.clock.x, EGG_SPOTS.clock.z], ...EGG_SPOTS.seals.map(s => [s.x, s.z])]
+  const others = [XIUQIU_SITE.court.at, RING_SITE.counter, DRAGON_SITE.court.at, FIELD.at, WG_SITE.at, ...PARADE_SITE.stations, [EGG_SPOTS.clock.x, EGG_SPOTS.clock.z], ...EGG_SPOTS.seals.map(s => [s.x, s.z])]
   for (const [x, z] of [STAGE_C, BACKDOOR.at, ...SEATS]) {
     for (const p of others) assert.ok(Math.hypot(x - p[0], z - p[1]) >= 20, `${x.toFixed(1)},${z.toFixed(1)} 离 ${p} 太近`)
   }

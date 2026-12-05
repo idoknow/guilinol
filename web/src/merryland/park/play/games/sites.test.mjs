@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { insideObstacle, isWater, walkable, zoneAt } from '../../../collision.ts'
 import { groundSlope } from '../../terrain.ts'
+import { reliefMark } from '../../relief.ts'
 import { MLD_SITES } from '../../../contract.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { homeSpot } from './xiuqiu/rules.ts'
@@ -425,4 +426,18 @@ test('放河灯：石埠 / 站位 / 岸线在曼陀罗可走平地上，水路�
   assert.ok(mine)
   for (const o of claims) if (o !== mine && o.kind === 'circle') assert.ok(Math.hypot(o.x - mine.x, o.z - mine.z) > o.r + mine.r + 10)
   assert.ok(LANTERN.likeR >= 4)
+})
+
+test('V2-E 地形：玩法站位占地（全部 gameClaims）都落在平地上，reliefMark = 0（不骑挡墙 / 坡道 / 台阶 / 火山坡）', () => {
+  for (const o of gameClaims()) {
+    const R = o.kind === 'circle' ? o.r : Math.hypot(o.hw, o.hd)
+    let n = 0
+    for (let x = o.x - R; x <= o.x + R; x += 0.25)
+      for (let z = o.z - R; z <= o.z + R; z += 0.25) {
+        if (claimGap(x, z, [o]) > 0) continue
+        n++
+        assert.equal(reliefMark(x, z), 0, `${o.label} (${x.toFixed(2)}, ${z.toFixed(2)}) 压在地形高差带上`)
+      }
+    assert.ok(n > 0, `${o.label} 没采到点`)
+  }
 })

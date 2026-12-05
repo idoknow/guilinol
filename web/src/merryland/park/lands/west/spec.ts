@@ -62,7 +62,8 @@ export const HTL_IN: XZ = [S.hongtianlei.x + 5, S.hongtianlei.z - 1.2]
 export const HTL_YAW = Math.atan2(HTL_IN[0] - S.hongtianlei.x, HTL_IN[1] - S.hongtianlei.z)
 const HTL_EXIT: XZ = (() => { const p = localToWorld(S.hongtianlei.x, S.hongtianlei.z, HTL_YAW, -4.8, 5.2); return [p.x, p.z] })()
 const JOURNEY_IN: XZ = [S.magicalJourney.x + 8, S.magicalJourney.z]
-const JOURNEY_FROM = P(272.5, -114.4)
+/** 梦幻旅程入口支路接 r12 坡道脚（= core/paths 支路；原接点在梦幻高地南缘台面上，翻 3 m 坡道南肩）。 */
+const JOURNEY_FROM = P(295.6, -54.5)
 /** 梦幻旅程出口：假立面左门外（局部 (−8.2, 8.0)，朝向 = 占地 rot，与 legacy 同系），下车往支路端走 6 m。 */
 const JOURNEY_EXIT: XZ = (() => { const s = S.magicalJourney; const p = localToWorld(s.x, s.z, s.rot ?? 0, -8.2, 8.0); return [p.x, p.z] })()
 const RAFT_IN: XZ = [S.raftStation.x + 8, S.raftStation.z]

@@ -9,6 +9,7 @@ import { legacyQueueId } from './queue-signs.ts'
 import { inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
 import { CROSSING_EXEMPTIONS, enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
+import screamFlow from '../rides/dream.scream/flow.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
 /** 公共通道只有一道窄缝（摆架脚与船体之间）的项目：细格才数得出来。 */
@@ -315,7 +316,8 @@ test('stationBox：运动包络全罩进栏内（惊声尖叫自填包络），�
   const c = await setup()
   const a = c.attractions.find(x => x.id === 'dream.scream')
   const box = { x: 202.55, z: -67.92, hw: 11.5, hd: 7.8, rot: 5.8905 }
-  const e = planEnclosure(a, c.mazes0.get(a.id), { edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions }, { stationBox: box })
+  // 出口朝向随 flow.ts（V2-E 起改从尖叫支路出，让开巡游车道）
+  const e = planEnclosure(a, c.mazes0.get(a.id), { edgeDist: c.ed, extra: c.extra, mazes: c.mazes0, attractions: c.attractions }, { stationBox: box, exit: screamFlow.exit })
   assert.ok(e, '没规划出围合')
   const corners = []
   const cs = Math.cos(box.rot)

@@ -105,7 +105,7 @@ export const RELIEF_PADS: readonly ReliefPad[] = [
   { id: 'china-terrace', land: 'china', name: '中国城城台', ring: chinaRing(), top: 2.0, base: 0 },
   {
     id: 'dream-terrace', land: 'dream', name: '梦幻高地',
-    ring: [[156, -108], [270.4, -108], [270.4, -40], [244, -33], [220, -36], [200, -42], [184, -48], [164, -52], [156, -52]],
+    ring: [[156, -108], [262.6, -108], [262.6, -37.9], [244, -33], [220, -36], [200, -42], [184, -48], [164, -52], [156, -52]],
     top: 3.2, base: 0,
     // 南缘 (244, -33)：墙脚让开台下梦幻之旅占地（≥ 0.8 m）
   },
@@ -118,8 +118,13 @@ export const RELIEF_PADS: readonly ReliefPad[] = [
 export const RELIEF_STAIRS: readonly ReliefStair[] = [
   // 梦幻高地南缘 → 西部小镇：大台阶（让开轰天雷排队迷宫与梦幻之旅；旁边 r12 园路即坡道）
   { id: 'dream-grand', land: 'dream', a: [218, -28.4], b: [218, -36.6], half: 3, bottom: 0, top: 3.2 },
-  // 城堡台：台地面 → 城堡前庭（偏西让开城堡排队迷宫）
-  { id: 'dream-castle', land: 'dream', a: [220, -54.9], b: [220, -58.5], half: 3, bottom: 3.2, top: 4.4 },
+  // 中国城西门南侧边门（门墩 z 190.2 与南城楼 z 193.2 之间）：城台 → 城外，神马影院排队从这里出城进城外迷宫。
+  // 脚伸到 x 123：x 124 还在西门坡道南肩上（0.44 m），台阶脚要落平地
+  { id: 'china-west-postern', land: 'china', a: [123, 191.7], b: [128, 191.7], half: 1.3, bottom: 0, top: 2.0 },
+  // 梦幻高地东缘 → 台下水世界前坪（东缘外 4 m 墙脚到水世界西墙之间的平地）：水世界入口支路从这一跑下。半宽 3.2：z −48 / −44 两排网格点都在台阶上；支路端 = 台阶脚，前坪留给排队
+  { id: 'dream-water', land: 'dream', a: [269.2, -47], b: [262.6, -47], half: 3.2, bottom: 0, top: 3.2 },
+  // 城堡台：台地面 → 城堡正门前庭。居中对正门（入口 229 / 出口 228 / 城堡支路 226.7 都从这一跑上下），半宽 4.5 容得下排队、出口两道
+  { id: 'dream-castle', land: 'dream', a: [228.5, -54.9], b: [228.5, -58.5], half: 4.5, bottom: 3.2, top: 4.4 },
   // 欧洲山城台东缘 → 台下平地（往北 20 m 即卡丁车场）。半宽 4.2：z 28 / 32 / 36 三排网格点都在台阶上，整跑等宽（3.5 时只采到 z 32 一排，成楔形）
   { id: 'europe-stair', land: 'europe', a: [-25.6, 32], b: [-32, 32], half: 4.2, bottom: 0, top: 3.2 },
   // 欧洲山城台没有园路穿过：南缘补一条 1:12 无障碍直坡道（台阶旁的坡道）。半宽 2.2：x −40 / −36 两列网格点在坡面上（< 2 m 时 4 m 网格采不到，坡道整条消失、台边剩 3.3 m 陡坎）
@@ -221,19 +226,20 @@ export function padHeight(b: PadBox | ReliefPad, x: number, z: number): number {
   if (insideRing(p.ring, x, z)) return p.top
   const d = distToRing(p.ring, x, z, pb.reach)
   if (d >= pb.reach) return -Infinity
-  const dh = p.top - p.base
-  const rampRun = dh * RAMP_RUN
-  let run = WALL_RUN
-  if (d < rampRun && pb.gates.length) {
-    let dg = Infinity
-    for (const [gx, gz] of pb.gates) dg = Math.min(dg, Math.hypot(x - gx, z - gz))
-    if (dg < rampRun + ROAD_HALF + RAMP_SIDE_OUT) {
-      const k = 1 - smooth(ROAD_HALF + RAMP_SIDE_IN, ROAD_HALF + RAMP_SIDE_OUT, roadDist(x, z, ROAD_HALF + RAMP_SIDE_OUT))
-      run = WALL_RUN + (rampRun - WALL_RUN) * k
-    }
-  }
+  const run = padRun(pb, x, z, d)
   if (d >= run) return -Infinity
-  return p.top - dh * (d / run)
+  return p.top - (p.top - p.base) * (d / run)
+}
+
+/** 环外 d 米处的放坡长度：挡墙 WALL_RUN，路口坡舌 RAMP_RUN·Δh，两者之间按离路距离渐变。 */
+function padRun(pb: PadBox, x: number, z: number, d: number): number {
+  const rampRun = (pb.pad.top - pb.pad.base) * RAMP_RUN
+  if (d >= rampRun || !pb.gates.length) return WALL_RUN
+  let dg = Infinity
+  for (const [gx, gz] of pb.gates) dg = Math.min(dg, Math.hypot(x - gx, z - gz))
+  if (dg >= rampRun + ROAD_HALF + RAMP_SIDE_OUT) return WALL_RUN
+  const k = 1 - smooth(ROAD_HALF + RAMP_SIDE_IN, ROAD_HALF + RAMP_SIDE_OUT, roadDist(x, z, ROAD_HALF + RAMP_SIDE_OUT))
+  return WALL_RUN + (rampRun - WALL_RUN) * k
 }
 
 export function stairHeight(s: ReliefStair, x: number, z: number): number {
@@ -290,6 +296,13 @@ export function reliefHeight(x: number, z: number): number {
   return h > 0 ? h : 0
 }
 
+/**
+ * 墙带 / 坡舌掩码外扩（m）：只盖真放坡的地方（环外 d < 放坡长度）再多 1.5 m，
+ * 让跨墙脚的 zone 图格（移动档一格 1.7 m，半对角 1.2 m）也取到墙带，墙脚一排毛石不被切。
+ * 之前按整块包络（Δh·12 + 1 m）标，梦幻高地外 39 m 平地全是 1，玩法 / 迷宫没法拿它避墙带。
+ */
+const MARK_SKIRT = 1.5
+
 /** 地面着色掩码：0 普通地表 / 1 挡土墙 · 坡道带 / 2 火山岩台层带 / 3 台阶（有无铺装都画踏步）。 */
 export function reliefMark(x: number, z: number): 0 | 1 | 2 | 3 {
   for (const c of RELIEF_CONES) {
@@ -300,9 +313,7 @@ export function reliefMark(x: number, z: number): 0 | 1 | 2 | 3 {
   for (const b of boxes()) {
     if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue
     const d = distToRing(b.pad.ring, x, z, b.reach)
-    const inside = insideRing(b.pad.ring, x, z)
-    if (!inside && d < b.reach) return 1
-    if (inside && d < 1.2) return 1
+    if (insideRing(b.pad.ring, x, z) ? d < 1.2 : d < b.reach && d < padRun(b, x, z, d) + MARK_SKIRT) return 1
   }
   return 0
 }

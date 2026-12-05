@@ -48,7 +48,7 @@ test('玩法标记：位置取自各玩法选址常量，小地图只画框内�
       return fakeCtx([])
     }
   }
-  const { PLAY_MARKS } = await import('./play/marks.ts')
+  const { PLAY_MARKS, paradeEastHall } = await import('./play/marks.ts')
   const { SHOOT_SITE } = await import('./extras/shooting/site.ts')
   const { PARADE_SITE } = await import('./play/games/sites.ts')
   const { zoneOfPlan } = await import('./plan.ts')
@@ -61,7 +61,9 @@ test('玩法标记：位置取自各玩法选址常量，小地图只画框内�
   const shoot = PLAY_MARKS.find(p => p.id === 'extra.shooting')
   assert.deepEqual([shoot.x, shoot.z], [...SHOOT_SITE.counter])
   const parade = PLAY_MARKS.find(p => p.id === PARADE_SITE.id)
-  assert.deepEqual([parade.x, parade.z], [...PARADE_SITE.stations[0]])
+  const [hx, hz] = paradeEastHall()
+  assert.deepEqual([parade.x, parade.z], [hx, hz])
+  assert.ok(Math.hypot(hx - PARADE_SITE.stations[1][0], hz - PARADE_SITE.stations[1][1]) < 12, '印在东站大厅')
   // 导览图上两枚印不叠（全园约 0.75 px/m、印径 16 px）
   for (const a of PLAY_MARKS) for (const b of PLAY_MARKS) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 20, `${a.id} 与 ${b.id} 太近`)
 

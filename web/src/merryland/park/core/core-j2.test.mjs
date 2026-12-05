@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MLD_OBSTACLES, MLD_PLAYER } from '../../contract.ts'
-import { insideObstacle, pushOutObstacles, walkable } from '../../collision.ts'
+import { insideObstacle, pushOutObstacles, reliefObstacles, walkable } from '../../collision.ts'
 import { AtlasOverflowError, packAtlas, validateSignText } from '../atlas/pack.ts'
 
 /** 独立确定性 PRNG（Mulberry32，不依赖 park/build.ts 运行时）。 */
@@ -246,7 +246,7 @@ function brutePushOutObstacles(x, z, r = MLD_PLAYER.radius, extra = []) {
   let px = x
   let pz = z
   for (let pass = 0; pass < 2; pass++) {
-    for (const list of [MLD_OBSTACLES, extra]) {
+    for (const list of [MLD_OBSTACLES, reliefObstacles(), extra]) {
       for (const o of list) {
         const hit = bruteObstaclePush(o, px, pz, r)
         if (hit) {
@@ -260,7 +260,7 @@ function brutePushOutObstacles(x, z, r = MLD_PLAYER.radius, extra = []) {
 }
 
 function bruteInsideObstacle(x, z, r = 0, extra = []) {
-  for (const list of [MLD_OBSTACLES, extra]) {
+  for (const list of [MLD_OBSTACLES, reliefObstacles(), extra]) {
     for (const o of list) {
       if (bruteObstaclePush(o, x, z, r)) return o.label
     }
@@ -332,7 +332,7 @@ test('collision: 16m 网格哈希与暴力版在 2000 个固定种子随机点�
   for (let i = 0; i < 1000; i++) {
     points.push([minX + rnd() * (maxX - minX), minZ + rnd() * (maxZ - minZ)])
   }
-  const pool = [...MLD_OBSTACLES, ...largeExtra]
+  const pool = [...MLD_OBSTACLES, ...reliefObstacles(), ...largeExtra]
   for (let i = 0; i < 1000; i++) {
     const o = pool[Math.floor(rnd() * pool.length)]
     points.push([o.x + (rnd() - 0.5) * 24, o.z + (rnd() - 0.5) * 24])

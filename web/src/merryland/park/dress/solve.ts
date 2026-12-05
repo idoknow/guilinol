@@ -427,6 +427,11 @@ export function solveDressing(input: DressSolveInput = {}): DressingItem[] {
       if (s1 <= s0) continue
       let n = 0
       for (let s = s0 + rule.spacingM * lane.phase; s <= s1; s += rule.spacingM, n++) {
+        // R4（lane.zone）：采样基点不在本区就跳过、不取数 —— 本区取数序列只被本区采样点消耗，别区路网改动不再扰动本区件位
+        if (lane.zone !== undefined) {
+          const b = sampleAt(e, s)
+          if (!b || zoneAt(b.x, b.z) !== lane.zone) continue
+        }
         const js = Math.min(s1, Math.max(s0, s + (rand() - 0.5) * 2 * rule.jitterM))
         const p = sampleAt(e, js)
         if (!p) continue

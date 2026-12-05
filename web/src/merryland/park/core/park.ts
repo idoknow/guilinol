@@ -68,6 +68,7 @@ import { CASTER_LAYER, buildBridgeMeshes, buildFarBatch, groupRings, pieceProduc
 import { createResourceLedger, type LedgerAudit } from './ledger.ts'
 import { createStreamer } from './streamer.ts'
 import type { BudgetCell, LodRing, MldTier, StreamOwner, StreamView } from './types.ts'
+import { MLD_RING_RADII } from './types.ts'
 
 export interface ParkFrameStats {
   calls: number
@@ -381,6 +382,25 @@ export function createPark(): ParkScene {
   // 跨水桥梁：base 常驻，120 m 分块（主画面 + 阴影 pass 逐块剔除）+ 大件镜面代理。
   const bridges = buildBridgeMeshes(internal.buckets.solid.bridges.parts, toon)
   for (const m of bridges.cells) root.add(m)
+  // 远看版（V2-E 预算，piece.ts BridgeMeshes.lod）：块离相机远过近圈就换只含中圈件的几何，近圈内换回；滞回同三圈
+  const bridgeLodM = MLD_RING_RADII[tier].near
+  const bridgeLodH = MLD_RING_RADII[tier].hysteresis
+  const bridgeLod = [...bridges.lod].map(([mesh, g]) => {
+    const s = g.full.boundingSphere!
+    return { mesh, full: g.full, lean: g.far, x: s.center.x, z: s.center.z, r: s.radius, far: false }
+  })
+  const _bridgeEye = new THREE.Vector3()
+  const updateBridgeLod = () => {
+    if (!bridgeLod.length) return
+    root.worldToLocal(_bridgeEye.setFromMatrixPosition(camera.matrixWorld))
+    for (const c of bridgeLod) {
+      const d = Math.hypot(_bridgeEye.x - c.x, _bridgeEye.z - c.z) - c.r
+      const far = c.far ? d > bridgeLodM - bridgeLodH : d > bridgeLodM + bridgeLodH
+      if (far === c.far) continue
+      c.far = far
+      c.mesh.geometry = far ? c.lean : c.full
+    }
+  }
   if (bridges.mirror) {
     bridges.mirror.receiveShadow = true
     root.add(bridges.mirror)
@@ -547,6 +567,7 @@ export function createPark(): ParkScene {
   // ── 资源账本：base 整树入账（流式根此时为空）+ 水面 RT / 贴图 + 高度场等 uniform 贴图 + 共享材质 ──
   const ledger = createResourceLedger()
   ledger.trackObject('base', root, { geometries: true, materials: true, textures: true, label: 'base' })
+  for (const c of bridgeLod) ledger.trackGeometry('base', c.lean, c.lean.name)
   ledger.trackObject('base', dome, { geometries: true, materials: true, textures: true, label: 'sky' })
   ledger.trackObject('base:player', player.avatar, { geometries: true, materials: true, textures: true, label: 'player' })
   ledger.trackRenderTarget('base', water.resources.renderTarget, 'water:mirror')
@@ -938,6 +959,7 @@ export function createPark(): ParkScene {
     dome.update()
     camera.updateMatrixWorld()
     treeCull?.update(camera, root)
+    updateBridgeLod()
     // 远圈视锥压缩用当帧相机（step 里那次读的是上一帧矩阵）；集合不变时 show() 只比签名
     refreshFar(false)
   }

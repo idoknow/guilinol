@@ -15,6 +15,7 @@ import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 import { zoneAt } from '../../../collision.ts'
 import type { XZ } from '../../survey.ts'
 import { P } from '../../plan.ts'
+import { RELIEF_STAIRS } from '../../relief.ts'
 import { fillRoadBeats } from '../beats.ts'
 import { rideHeightK, screamSwingCrossed, SCREAM_SWING_CYCLE } from '../../life/ride-phase.ts'
 import { queueRailObstacles, spurSnake, unitOf, type QueueGroup } from '../queues.ts'
@@ -36,14 +37,19 @@ interface Spur {
   readonly from: XZ
 }
 
+/** 城堡台阶（台地面 → 城堡前庭；施工高差唯一出处 relief.ts）。 */
+const CASTLE_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-castle')!
+
 export const DREAM_SPURS: Readonly<Record<DreamGateId, Spur>> = {
   flying: { entrance: [S.flyingTower.x - 6, S.flyingTower.z], from: P(117.4, -113.9) },
-  theatre: { entrance: [S.joyTheatre.x, S.joyTheatre.z + 9], from: P(151.4, -150.6) },
+  // 接 r12 西坡道低段（高差 0.44 m）；原接点 P(151.4, −150.6) 坡上 1 m，支路要翻坡道北肩
+  theatre: { entrance: [S.joyTheatre.x, S.joyTheatre.z + 9], from: P(142.6, -152.4) },
   pixels: { entrance: [S.pixelsStation.x, S.pixelsStation.z + 5], from: P(200.7, -154.7) },
   scream: { entrance: [S.screamSwing.x, S.screamSwing.z + 7], from: P(234.0, -133.6) },
   castle: { entrance: [S.dreamCastle.x - 2, S.dreamCastle.z + 8], from: P(260.4, -126.7) },
   factory: { entrance: [S.magicFactory.x, S.magicFactory.z + 8], from: P(304.0, -113.4) },
-  water: { entrance: [S.waterWorld.x - 12, S.waterWorld.z], from: P(315.4, -108.8) },
+  // 支路从东缘水世界台阶脚（dream-water.a）进前坪；原接点 P(315.4, −108.8) 在坡道上 2.2 m，翻坡道北肩
+  water: { entrance: [S.waterWorld.x - 12, S.waterWorld.z], from: RELIEF_STAIRS.find(s => s.id === 'dream-water')!.a },
 }
 
 /** 欢乐剧场门前闲逛 / 歇脚点：台口已被 extras/theatre 舞台与观众席占用（席外沿 z ≈ −76），沿支路退到席外，NPC 不再走上台。 */
@@ -62,7 +68,8 @@ export const DREAM_QUEUES: Readonly<Record<DreamQueueId, QueueGroup | null>> = {
   flying: q('flying', 1),
   scream: q('scream', -1),
   castle: q('castle', 1),
-  water: q('water', -1),
+  // 水世界支路止于东缘台阶脚（园路图不进前坪），沿「台阶脚 → 入口」的旧三道栏离园路图 > 4.5 m；排队全交迷宫
+  water: null,
 }
 
 export const dreamQueueLine = (id: DreamQueueId): XZ[] => {
@@ -195,12 +202,13 @@ export const DREAM_LAYOUT = {
   queues: DREAM_QUEUES,
   spurs: DREAM_SPURS,
   props: PROPS,
-  /** D 层：吉祥物在梦幻城堡前庭（扇形马赛克广场）绕圈。 */
+  /** D 层：吉祥物在梦幻城堡台阶脚（扇形马赛克广场南沿、城堡支路上台处）绕圈。 */
   mascotLoop: [0, 1, 2, 3, 4].map(i => {
     const a = (i / 5) * PI * 2
-    const c = DREAM_SPURS.castle.entrance
-    // 圈心南移 2 m：原圈北点压进城堡碰撞（site-dreamCastle）。
-    return [c[0] + Math.sin(a) * 4.2, c[1] + 2 + Math.cos(a) * 4.2] as XZ
+    // 圈只放在高地台面一层：原圈（前庭心南 2 m、半径 4.2）横跨城堡台 1.2 m 台边，西半圈穿压顶段；
+    // 前庭台面只剩 2 m 宽（城堡与台边之间），改到台阶脚西侧，让开东侧城堡排队引道
+    const c = CASTLE_STAIR.a
+    return [c[0] - 1.5 + Math.sin(a) * 2.4, c[1] + 3.7 + Math.cos(a) * 2.4] as XZ
   }) as readonly XZ[],
 } as const
 

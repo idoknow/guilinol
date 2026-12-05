@@ -507,6 +507,10 @@ export function planQueueMazes(
     ...gameClaims().filter(o => o.label.startsWith('claim-parade')),
     { kind: 'circle', x: CASTLE_BOOK[0], z: CASTLE_BOOK[1], r: 0.65, label: 'dream.castle:book' },
     { kind: 'circle', x: 228.87, z: -59.15, r: 0.65, label: 'dream.castle:photo' },
+    // 惊声尖叫西侧空场：V1 巡游东站停在这里，迷宫一直绕着它排；V2-E 巡游东移后空出来，
+    // 不留的话迷宫会挤进去、牌坊贴到摆锤包络边上，围合就圈不住包络。按 V1 东站占地原样留着。
+    { kind: 'box', x: 183.92, z: -67.16, hw: 2.2, hd: 6.4, rot: 1.993, label: 'dream.scream:apron' },
+    { kind: 'box', x: 179.73, z: -64.9, hw: 2.9, hd: 5.45, rot: -1.237, label: 'dream.scream:apron' },
   ]
   const out = new Map<string, MazePlan>()
   const list = attractions.filter(a => hasMaze(a) && (!opts.only || opts.only.includes(a.id)))
