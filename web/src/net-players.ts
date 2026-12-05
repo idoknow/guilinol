@@ -262,7 +262,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
         }else if(action!==view.action){
           view.action?.fadeOut(.12);action.reset().setEffectiveWeight(1).fadeIn(.12).play();view.action=action
         }
-        view.mixerElapsed+=dt
+        view.mixerElapsed=actionChanged ? dt : view.mixerElapsed+dt
         if(visible.size<8 || away<80 || actionChanged || view.mixerElapsed>=.1){
           view.mixer.update(view.mixerElapsed)
           view.mixerElapsed=0
