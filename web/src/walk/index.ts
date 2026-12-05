@@ -67,7 +67,7 @@ import {
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
 import {confineLaunch,evaluateVehicleContact,startLaunch,stepLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
-import {knockRiders,resolveContact,staticSolids,requestCollisionHold,visitTrafficSolids,type Solid} from '../traffic/contact'
+import {createFootContactQuery,knockRiders,resolveContact,staticSolids,requestCollisionHold,visitTrafficSolids,type Solid} from '../traffic/contact'
 import {visitBusSolids} from '../bus/collision'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
@@ -416,6 +416,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     return s?visualFloorAt(wx,wz,s.y):null
   }
   const blockerOut={x:0,y:0,z:0,yaw:0,halfWidth:.4,halfLength:.85}
+  const footContact = createFootContactQuery()
   const trafficMotion = createWalkTrafficMotion(scene, cfg.radius)
   // IDOK-831: the two listeners below read `active`, so it must be initialized before them.
   // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
@@ -3682,8 +3683,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
         const preContactX=next.x,preContactZ=next.z
         const contactFootY=next.y-cfg.height/2
-        const hitBusFoot=resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,visitBusSolids,sim.canTrafficPush)
-        if(resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,undefined,sim.canTrafficPush)||hitBusFoot){
+        const correction = footContact(next,contactFootY,rides?.heading??0,cfg.radius,visitBusSolids,sim.canTrafficPush)
+        if(correction){
+          next.x = correction.x
+          next.z = correction.z
           const pushX=next.x-preContactX,pushZ=next.z-preContactZ
           const hitSlot=trafficMotion.findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
           vx=vz=0

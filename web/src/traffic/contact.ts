@@ -156,6 +156,18 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
   return hit
 }
 
+/** Resolve against a private candidate. The player decides whether to apply the result. */
+export function createFootContactQuery() {
+  const candidate = {x: 0, y: 0, z: 0}
+  return (position: Readonly<Point>, footY: number, heading: number, radius: number,
+          buses: Visit, canPush: NonNullable<Parameters<typeof resolveContact>[6]>) => {
+    Object.assign(candidate, position)
+    const bus = resolveContact(candidate, footY, heading, radius, 0, buses, canPush)
+    const street = resolveContact(candidate, footY, heading, radius, 0, undefined, canPush)
+    return street || bus ? candidate as Readonly<Point> : null
+  }
+}
+
 type Rider=Solid&{kind?:string,speed?:number,scale?:number,leaving?:boolean}
 let riders:Visit|undefined
 /** The two-wheelers a car may throw: the street traffic's own, never those of a duty scene. */
