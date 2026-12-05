@@ -1,0 +1,282 @@
+// IDOK-644 V2 排队人流：demand.ts 分档目标 + sim 稳态（真园区数据：迷宫、围栏、流程项目全开，同 park.ts / crowd.ts 接线）。
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { MLD_PARK, returnDoorPoint } from '../../contract.ts'
+import { QUEUE_ROUNDS } from '../core/types.ts'
+import { getPathQuery } from '../core/paths.ts'
+import { legacyQueueId } from '../dress/queue-signs.ts'
+import { pathEdgeDist, planQueueMazes, withMazeQueues } from '../dress/queue-maze.ts'
+import { planEnclosures, riderGeoOf, withEnclosureQueues } from '../dress/enclosure.ts'
+import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
+import { DEMAND_BAND, FAR_SCALE, HOLD_S, LOCAL, demandGain, demandTierOf, localScale, npcBatch, queueBand } from './demand.ts'
+import { createCrowdSim, FOLLOW } from './sim.ts'
+
+test('分档：老板点名的热门项目归 hot；观演 / 步行游览 / 售票处归 small；园区每个带队项目都登记了', async () => {
+  for (const id of ['pacific.coaster', 'pirate.ship', 'pacific.laser', 'europe.kart', 'china.spin']) assert.equal(demandTierOf(id), 'hot', id)
+  for (const id of ['china.shenma', 'west.castle', 'dream.castle', 'gate.queue-n']) assert.equal(demandTierOf(id), 'small', id)
+  assert.equal(demandTierOf('x.unknown'), null, '没登记 = 不调控（旧行为）')
+  const { dests } = await parkDests()
+  const missing = dests.filter(d => d.kind === 'attraction' && !demandTierOf(d.id)).map(d => d.id)
+  assert.deepEqual(missing, [], '新项目要在 demand.ts DEMAND_TIER 登记一行')
+})
+
+test('目标区间：白天 hot 50–80% / normal 30–50% / small 2–4 人；夜里整体降一档，黄昏线性过渡', () => {
+  const near = (b, lo, hi) => Math.abs(b.lo - lo) < 1e-9 && Math.abs(b.hi - hi) < 1e-9
+  assert.ok(near(queueBand('hot', 48, 0), 24, 38.4))
+  assert.ok(near(queueBand('normal', 80, 0), 24, 40))
+  assert.ok(near(queueBand('small', 48, 0), 2, 4))
+  assert.ok(near(queueBand('small', 3, 0), 2, 3), 'small 不超过队位')
+  assert.ok(near(queueBand('hot', 48, 0, undefined, 0.5), 12, 19.2), '远近系数整段缩放')
+  for (const t of ['hot', 'normal', 'small']) {
+    const d = queueBand(t, 48, 0)
+    const n = queueBand(t, 48, 1)
+    const h = queueBand(t, 48, 0.5)
+    assert.ok(n.hi <= d.lo + 1e-9, `${t}：夜里上沿 ≤ 白天下沿（降一档）`)
+    assert.ok(h.lo < d.lo && h.lo > n.lo, `${t}：黄昏在两档之间`)
+    assert.equal(DEMAND_BAND.night[t].lo < DEMAND_BAND.day[t].lo, true)
+  }
+})
+
+test('远近：玩家附近全额，画不到的远处队降到 FAR_SCALE；增益到上沿为 0；每班放行不超过车容量', () => {
+  for (const t of ['desktop', 'mobile']) {
+    const { fullM, farM } = LOCAL[t]
+    assert.equal(localScale(0, t), 1)
+    assert.equal(localScale(fullM, t), 1)
+    assert.equal(localScale(farM + 50, t), FAR_SCALE)
+    const mid = localScale((fullM + farM) / 2, t)
+    assert.ok(mid < 1 && mid > FAR_SCALE, `${t}：圈边线性过渡`)
+  }
+  assert.ok(LOCAL.mobile.farM <= 130 && LOCAL.desktop.farM <= 190, '降到底的队都在画人半径（桌面 190 / 移动 130 m）以内就开始降')
+  const b = queueBand('hot', 48, 0)
+  assert.equal(demandGain(b.hi, b), 0, '到上沿没人再往那走')
+  assert.equal(demandGain(b.hi + 5, b), 0)
+  assert.ok(demandGain(0, b) > demandGain(b.lo, b) && demandGain(b.lo, b) > 0)
+  assert.equal(npcBatch(0, 24, b), 0)
+  assert.equal(npcBatch(3, 24, b), 1, '队短：每班只走 1 人（整组），队伍往目标长')
+  assert.equal(npcBatch(3, 24, b, HOLD_S - 1), 0, '队短于下沿且刚放过：这班攒人')
+  assert.equal(npcBatch(30, 24, b, 0), 1, '到下沿以上照常放，不攒')
+  assert.ok(npcBatch(48, 24, b) <= 24, '不超车容量')
+  assert.ok(npcBatch(40, 24, b) >= 40 - b.hi, '超上沿：多放，队伍回到区间')
+})
+
+/** 真园区目的地（crowd.ts destinationsOf 同口径）。 */
+async function parkDests() {
+  const specs0 = []
+  for (const l of ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']) {
+    const mod = await import(`../lands/${l}/spec.ts`)
+    specs0.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
+  }
+  const attractions = specs0.flatMap(s => s.attractions)
+  const extra = specs0.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  const paths = getPathQuery()
+  const mazes = planQueueMazes(attractions, paths, extra)
+  const enc = planEnclosures({ edgeDist: pathEdgeDist(paths), extra, mazes, attractions, flows: new Map(attractions.map(a => [a.id, {}])) })
+  const specs = withEnclosureQueues(withMazeQueues(specs0, mazes), enc)
+  const dests = []
+  for (const spec of specs) {
+    const draw = spec.crowd.draw
+    const land = spec.id
+    for (const a of spec.attractions) {
+      if (a.queue.length < 2 || a.capacity <= 0) continue
+      const e = enc.get(a.id)
+      const m = mazes.get(a.id)
+      const flow = e && m ? { geo: riderGeoOf(e, m), big: a.site ? FLOW_BIG[a.site] : undefined, rideS: rideDuration(a.cycleS) } : undefined
+      const w = 2.2 * draw * (a.kind === 'transport' ? 1.5 : 1) * (1 + 0.15 * a.thrill)
+      dests.push({ id: a.id, at: a.entrance, weight: w, kind: 'attraction', queue: flow ? flow.geo.queue : a.queue, capacity: a.capacity, rounds: QUEUE_ROUNDS[a.kind], cycleS: a.cycleS, land, flow })
+    }
+    spec.crowd.linger.forEach((p, i) => dests.push({ id: `${land}.linger-${i}`, at: p, weight: 1.2 * draw, kind: 'linger', land }))
+    for (const b of spec.beats) {
+      const filler = /\.road-\d+$/.test(b.id)
+      if (b.kind === 'photo') dests.push({ id: b.id, at: b.at, weight: 1.5 * draw, kind: 'photo', land })
+      else if (b.kind === 'look' || b.kind === 'buy') dests.push({ id: b.id, at: b.at, weight: (filler ? 0.12 : 0.5) * draw, kind: 'linger', land })
+      else if (b.kind === 'rest') dests.push({ id: b.id, at: b.at, weight: 0.6 * draw, kind: 'bench', land })
+    }
+  }
+  const door = returnDoorPoint()
+  dests.push({ id: 'exit-0', at: [door.x, door.z], weight: 0.4, kind: 'exit' })
+  return { paths, dests }
+}
+
+/** 队位数 = 迷宫折线长 / 0.7 m（登记了需求档的项目 NPC 排队上限同口径）。 */
+const slotsOf = d => {
+  let len = 0
+  for (let k = 1; k < d.queue.length; k++) len += Math.hypot(d.queue[k][0] - d.queue[k - 1][0], d.queue[k][1] - d.queue[k - 1][1])
+  return Math.floor(len / 0.7 + 1e-6)
+}
+
+/** 站在 stand 看 look，跑 simS 秒，返回 → 玩家 130 m 内各项目平均排队人数、全程最大值。 */
+function steady({ paths, dests }, tier, night, stand, look, simS) {
+  const sim = createCrowdSim({ paths, destinations: dests, tier, spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]] })
+  const dx = look[0] - stand[0]
+  const dz = look[1] - stand[1]
+  const L = Math.hypot(dx, dz)
+  const facing = [dx / L, dz / L]
+  const near = dests.filter(d => d.kind === 'attraction' && Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1]) <= 130)
+  const acc = new Map(near.map(d => [d.id, { sum: 0, n: 0, max: 0 }]))
+  const DT = 0.2
+  const warm = simS * 0.5
+  let pile = 0
+  for (let t = 0; t < simS; t += DT) {
+    sim.step(DT, stand, night, facing)
+    if (t < warm) continue
+    for (const d of near) {
+      const q = sim.queueLength(d.id)
+      const a = acc.get(d.id)
+      a.sum += q
+      a.n++
+      a.max = Math.max(a.max, q)
+    }
+    // 队满路过不停：没有游客以「项目」为目标原地逗留（旧行为在迷宫口堆人看热闹）
+    for (const g of sim.agents) if (g.activity === 'linger' && near.some(d => d.id === g.target)) pile++
+  }
+  return { near, acc, pile }
+}
+
+// 热门 / 一般按队位比例，small 按人数；只验玩家 fullM + 10 m 内的队（桌面 70 / 移动 50 m，看得清队里几个人的距离）。
+// 容差：稳态平均有起伏，热门 / 一般下沿 −0.08、上沿 +0.05，small 下沿 −0.6 人；蹦极只有 4 个队位，比例没意义，只验不硬塞。
+const CAMS = [
+  ['镭射战船码头', [87.3, 119.6], [96, 102]],
+  ['D 式漂移', [2.6, -11.1], [11, -12.5]],
+  ['飞艇冲浪', [129, 24], [115, 21]],
+  ['极限旋转', [236.1, 130.5], [236, 150]],
+]
+const BAND = { day: { hot: [0.5, 0.8], normal: [0.3, 0.5], small: [2, 4] }, night: { hot: [0.3, 0.5], normal: [0.15, 0.3], small: [1, 2] } }
+
+function check(park, tier, night) {
+  const bad = []
+  const seen = { hot: [], normal: [], small: [] }
+  for (const [name, stand, look] of CAMS) {
+    const { near, acc, pile } = steady(park, tier, night, stand, look, 600)
+    if (pile > 0) bad.push(`${name}：迷宫口有人堆着看（${pile} 人·帧）`)
+    for (const d of near) {
+      const t = demandTierOf(d.id)
+      const slots = slotsOf(d)
+      const a = acc.get(d.id)
+      const mean = a.sum / a.n
+      if (a.max > slots) bad.push(`${name} ${d.id}：最多 ${a.max} 人 > 队位 ${slots}（硬塞）`)
+      const dist = Math.hypot(d.at[0] - stand[0], d.at[1] - stand[1])
+      if (dist > LOCAL[tier].fullM + 10 || slots < 8) continue
+      // 下沿按离玩家远近折算（demand.localScale：fullM 外开始降），上沿不折
+      const [lo0, hi] = BAND[night > 0.5 ? 'night' : 'day'][t]
+      const lo = lo0 * localScale(dist, tier)
+      const v = t === 'small' ? mean : mean / slots
+      seen[t].push(`${d.id} ${t === 'small' ? v.toFixed(1) + ' 人' : (v * 100).toFixed(0) + '%'}`)
+      const ok = t === 'small' ? v >= lo - 0.6 && v <= hi + 1 : v >= lo - 0.08 && v <= hi + 0.05
+      if (!ok) bad.push(`${name} ${d.id}（${t}）${t === 'small' ? v.toFixed(1) + ' 人' : (v * 100).toFixed(0) + '%'}，目标 ${t === 'small' ? `${lo}–${hi} 人` : `${lo * 100}–${hi * 100}%`}`)
+    }
+  }
+  return { bad, seen }
+}
+
+test('稳态（桌面 400 人，白天）：玩家身边的队落在目标区间、满了不硬塞、迷宫口不堆人', async t => {
+  const { bad, seen } = check(await parkDests(), 'desktop', 0)
+  t.diagnostic(JSON.stringify(seen))
+  assert.deepEqual(bad, [], JSON.stringify(seen))
+  assert.ok(seen.hot.length >= 4 && seen.normal.length >= 2 && seen.small.length >= 1, JSON.stringify(seen))
+})
+
+test('稳态（移动 200 人，白天）：同口径', async t => {
+  const { bad, seen } = check(await parkDests(), 'mobile', 0)
+  t.diagnostic(JSON.stringify(seen))
+  assert.deepEqual(bad, [], JSON.stringify(seen))
+})
+
+test('稳态（桌面，夜里）：整体降一档', async t => {
+  const { bad, seen } = check(await parkDests(), 'desktop', 1)
+  t.diagnostic(JSON.stringify(seen))
+  assert.deepEqual(bad, [], JSON.stringify(seen))
+})
+
+test('走到新区域：队伍边走边补（人从视野外的路上走进去，不在画面里凭空冒），2 分钟内到下沿附近；瞬移那一下附近人数不超过原来的补人上限', async () => {
+  const park = await parkDests()
+  const A = [87.3, 119.6]
+  const B = [236.1, 130.5]
+  const LOOK = [236, 150]
+  const dirOf = (p, q) => {
+    const dx = q[0] - p[0]
+    const dz = q[1] - p[1]
+    const L = Math.hypot(dx, dz)
+    return [dx / L, dz / L]
+  }
+  const spin = park.dests.find(d => d.id === 'china.spin')
+  const lo = queueBand('hot', slotsOf(spin), 0).lo
+  for (const tier of ['desktop', 'mobile']) {
+    for (const mode of ['walk', 'teleport']) {
+      const sim = createCrowdSim({ paths: park.paths, destinations: park.dests, tier, spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]] })
+      const DT = 0.1
+      for (let t = 0; t < 600; t += DT) sim.step(DT, A, 0, dirOf(A, [96, 102]))
+      let pops = 0
+      const prev = sim.agents.map(g => [g.x, g.z])
+      const watch = (p, f) => {
+        // 一步跳 > 30 m 的游客：落点必须在视野外（相机在玩家身后 6 m，夹角 > 72°）或离玩家 > 画人半径
+        const ex = p[0] - f[0] * 6
+        const ez = p[1] - f[1] * 6
+        sim.agents.forEach((g, i) => {
+          if (Math.hypot(g.x - prev[i][0], g.z - prev[i][1]) > 30) {
+            const vx = g.x - ex
+            const vz = g.z - ez
+            const vl = Math.hypot(vx, vz)
+            if (vl < 190 && (vx * f[0] + vz * f[1]) / vl > 0.3) pops++
+          }
+          prev[i][0] = g.x
+          prev[i][1] = g.z
+        })
+      }
+      if (mode === 'walk') {
+        const f = dirOf(A, B)
+        const L = Math.hypot(B[0] - A[0], B[1] - A[1])
+        for (let t = 0; t < L / 3; t += DT) {
+          const k = (t * 3) / L
+          const p = [A[0] + (B[0] - A[0]) * k, A[1] + (B[1] - A[1]) * k]
+          sim.step(DT, p, 0, f)
+          watch(p, f)
+        }
+      }
+      const f = dirOf(B, LOOK)
+      const { r, want } = FOLLOW[tier]
+      const localOf = () => sim.agents.filter(g => Math.hypot(g.x - B[0], g.z - B[1]) <= r).length
+      const before = localOf()
+      sim.step(DT, B, 0, f)
+      const jumped = localOf()
+      if (mode === 'walk') watch(B, f)
+      for (let t = 0; t < 120; t += DT) {
+        sim.step(DT, B, 0, f)
+        if (mode === 'walk') watch(B, f)
+      }
+      const after = sim.queueLength('china.spin')
+      if (mode === 'walk') assert.equal(pops, 0, `${tier}：边走边补时有 ${pops} 人在画面里凭空出现`)
+      // 瞬移（切镜头）那一下只补到原来的 want：画面里的人 / 三角面和调排队前一样，队里缺的由附近游客改道、远处游客走进去慢慢补
+      else assert.ok(jumped <= Math.max(before, want) + 2, `${tier}：瞬移后附近 ${jumped} 人，超过原来的补人上限 ${Math.max(before, want)}`)
+      assert.ok(after >= lo * 0.8, `${tier}：${mode === 'walk' ? '走到' : '瞬移到'}极限旋转 2 分钟后队里 ${after} 人（下沿 ${lo}）`)
+    }
+  }
+})
+
+test('小车项目队长过 rounds 批：玩家入队插在第 rounds 批末尾（不拆组），前面至多 rounds × capacity 人，之后只减不增、轮得到', async () => {
+  const park = await parkDests()
+  const kart = park.dests.find(d => d.id === 'europe.kart')
+  const lim = kart.rounds * kart.capacity
+  const stand = [2.6, -11.1]
+  const look = [0.11, -0.99]
+  const sim = createCrowdSim({ paths: park.paths, destinations: park.dests, tier: 'desktop', spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]] })
+  const DT = 0.1
+  for (let t = 0; t < 400; t += DT) sim.step(DT, stand, 0, look)
+  const before = sim.queueLength('europe.kart')
+  assert.ok(before > lim, `卡丁车队只有 ${before} 人，没长过 ${lim}`)
+  const ahead = sim.joinQueue('europe.kart')
+  assert.ok(ahead >= 0 && ahead <= lim, `玩家前面 ${ahead} 人 > ${lim}`)
+  assert.equal(sim.queueLength('europe.kart'), before, 'NPC 人数变了')
+  let last = ahead
+  let boarded = null
+  for (let t = 0; t < 900 && !boarded; t += DT) {
+    sim.step(DT, stand, 0, look)
+    const q = sim.playerQueue()
+    if (!q) continue
+    if (q.boarded) boarded = q
+    else {
+      assert.ok(q.ahead <= last, '前面人数变多了')
+      last = q.ahead
+    }
+  }
+  assert.ok(boarded, '一直没轮到玩家')
+})
