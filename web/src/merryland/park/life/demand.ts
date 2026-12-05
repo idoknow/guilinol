@@ -140,14 +140,17 @@ export function reach(distM: number): number {
  * 改成「队伍守在目标区间」：每班放走超出设定点（下沿 + SETPOINT × 区间宽）的人；
  * 没超设定点时攒人：离上次放行不到 HOLD_S 秒这班不放，到点至少放 1 人（整组；队伍至少每 HOLD_S 秒往前挪一次，像真乐园的慢队）。
  * 只按下沿攒会把小项目放空：small 下沿 2 人，到 2 人就放 1 组（多是 2 人一组），一班清零，到人又慢，平均掉到 1 人上下。
+ * 放一人就掉到下沿以下（q < lo + 1）时攒到 HOLD_LOW_S：夜里 small 下沿 1 人、5 分钟只到 2–5 人，按 HOLD_S 放
+ * 队长 ≈ 到人率 × 100 s，本来就贴着下沿，远处走来的人早到晚到几个就掉出区间（地形前后都这样，换随机种子 8 个里 1–3 个 < 0.5 人）。
  * 放行人数 ≈ 到队人数，队伍长度稳在区间里（车上 NPC 显隐 V2-A 按此坐）。
  */
 export const SETPOINT = 0.4
 export const HOLD_S = 100
+export const HOLD_LOW_S = 240
 
 export function npcBatch(q: number, capacity: number, band: QueueBand, sinceLastS = Infinity): number {
   if (q <= 0 || capacity <= 0) return 0
   const over = Math.ceil(q - (band.lo + SETPOINT * (band.hi - band.lo)))
-  if (over <= 0 && sinceLastS < HOLD_S) return 0
-  return Math.max(1, Math.min(q, capacity, over))
+  if (over > 0) return Math.min(q, capacity, over)
+  return sinceLastS < (q < band.lo + 1 ? HOLD_LOW_S : HOLD_S) ? 0 : 1
 }

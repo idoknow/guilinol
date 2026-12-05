@@ -8,7 +8,7 @@ import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes, withMazeQueues } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf, withEnclosureQueues } from '../dress/enclosure.ts'
 import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
-import { DEMAND_BAND, FAR_SCALE, HOLD_S, LOCAL, demandGain, demandTierOf, localScale, npcBatch, queueBand } from './demand.ts'
+import { DEMAND_BAND, FAR_SCALE, HOLD_LOW_S, HOLD_S, LOCAL, demandGain, demandTierOf, localScale, npcBatch, queueBand } from './demand.ts'
 import { createCrowdSim, FOLLOW } from './sim.ts'
 
 test('分档：老板点名的热门项目归 hot；观演 / 步行游览 / 售票处归 small；园区每个带队项目都登记了', async () => {
@@ -59,6 +59,10 @@ test('远近：玩家附近全额，画不到的远处队降到 FAR_SCALE；增�
   const s = queueBand('small', 13, 0)
   assert.equal(npcBatch(2, 16, s, 30), 0, '小项目 2 人（下沿）：攒着，不一班放空')
   assert.ok(npcBatch(4, 16, s, 30) >= 1 && 4 - npcBatch(4, 16, s, 30) >= s.lo, '超设定点只放多出的，队留在下沿以上')
+  const n = queueBand('small', 13, 1)
+  assert.equal(npcBatch(1, 16, n, HOLD_S), 0, '夜里小项目只剩下沿 1 人：放了就空，过 HOLD_S 也攒着')
+  assert.equal(npcBatch(1, 16, n, HOLD_LOW_S), 1, '攒到 HOLD_LOW_S 照样放 1 人，队伍不卡死')
+  assert.equal(npcBatch(Math.ceil(b.lo) + 1, 24, b, HOLD_S), 1, '下沿以上、没到设定点：HOLD_S 到点照常放 1 人')
   assert.ok(npcBatch(48, 24, b) <= 24, '不超车容量')
   assert.ok(npcBatch(40, 24, b) >= 40 - b.hi, '超上沿：多放，队伍回到区间')
 })
