@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 
-const { MLD_SITES } = await import('../../../contract.ts')
+const { MLD_SITES, deckById, localToWorld } = await import('../../../contract.ts')
 const { laserPose, drawLaserBoat } = await import('../../lands/pacific/boats.ts')
 const { LASER_CAPACITY, LASER_RUN, laserSeat } = await import('./seat.ts')
 const { default: mod } = await import('./index.ts')
@@ -29,9 +29,15 @@ const pool = MLD_SITES.laserPool
 
 test('西岸木台衔接上下客，八个驾驶位随船出站并回到各自泊位', () => {
   const { stationBox: box, load, unload } = mod.flow
-  assert.ok(Math.hypot(box.x - (pool.x - pool.r - 0.2), box.z - (pool.z - 0.4)) < 0.002)
+  const dock = deckById('laser-dock')
+  assert.equal(dock.kind, 'rect')
+  const north = localToWorld(dock.x, dock.z, dock.rot, 0, box.hd - dock.hd)
+  assert.ok(Math.hypot(box.x - north.x, box.z - north.z) < 0.002)
+  assert.equal(box.hw, dock.hw)
+  assert.equal(box.rot, dock.rot)
   for (const [x, z] of [load, unload]) {
-    assert.ok(Math.abs(x - box.x) < 3 && Math.abs(z - box.z) < 2.8)
+    const p = localToWorld(0, 0, -box.rot, x - box.x, z - box.z)
+    assert.ok(Math.abs(p.x) < box.hw && Math.abs(p.z) < box.hd)
   }
   assert.ok(Math.hypot(load[0] - unload[0], load[1] - unload[1]) > 2)
   const fleet = { ...pool, boats: 10, departedAt: -Infinity }
@@ -65,7 +71,7 @@ for (const tier of ['desktop', 'mobile']) {
     const inst = mod.mount({ tier, player, blocked: () => blocked, toon: { slot: () => new THREE.MeshBasicMaterial() } })
     const group = inst.group
     const { easterEgg: egg, exitHook } = group.userData
-    assert.equal(group.children.length, 1)
+    assert.equal(group.children.length, 2)
     assert.equal(exitHook.kind, 'photo')
     assert.equal(group.visible, false)
     Object.assign(player, { x: egg.x, z: egg.z })

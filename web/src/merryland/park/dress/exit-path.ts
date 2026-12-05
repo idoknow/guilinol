@@ -74,7 +74,7 @@ function rayExit(from: XZ, o: ExitPathOptions): XZ[] | null {
 }
 
 /** 0.5 m 格 A*（8 邻，欧氏启发 = 0 → 实为 Dijkstra，范围小够快）。 */
-function gridExit(from: XZ, o: ExitPathOptions): XZ[] | null {
+function gridExit(from: XZ, o: ExitPathOptions, destination?: XZ): XZ[] | null {
   const GRID_M = o.gridM ?? GRID_DEF_M
   const N = Math.ceil((GRID_R_M * 2) / GRID_M) + 1
   const x0 = from[0] - GRID_R_M
@@ -125,7 +125,7 @@ function gridExit(from: XZ, o: ExitPathOptions): XZ[] | null {
     const j = (k - i) / N
     const x = x0 + i * GRID_M
     const z = z0 + j * GRID_M
-    if (k !== s0 && onRoad(o, x, z)) {
+    if (k !== s0 && (destination ? Math.hypot(x - destination[0], z - destination[1]) <= GRID_M && clearLine(o, [x, z], destination) : onRoad(o, x, z))) {
       goal = k
       break
     }
@@ -150,6 +150,7 @@ function gridExit(from: XZ, o: ExitPathOptions): XZ[] | null {
   for (let k = goal; k >= 0 && k !== s0; k = prev[k]) cells.push([x0 + (k % N) * GRID_M, z0 + Math.floor(k / N) * GRID_M])
   cells.reverse()
   const raw: XZ[] = [from, ...cells]
+  if (destination) raw.push(destination)
   // 视线拉直
   const out: XZ[] = [from]
   let i = 0
@@ -160,6 +161,12 @@ function gridExit(from: XZ, o: ExitPathOptions): XZ[] | null {
     i = j
   }
   return out
+}
+
+/** 上客闸到上座点。站台入口支路伸进站台时，沿路缘绕过支路端头。 */
+export function platformRoute(from: XZ, to: XZ, options: ExitPathOptions): XZ[] | null {
+  if (clearLine(options, from, to)) return [from, to]
+  return gridExit(from, options, to)
 }
 
 /** 下客点 → 园路：折线首点 = from，末点在路面内 ≥ EXIT_ROAD_IN_M。走不出去返回 null。 */

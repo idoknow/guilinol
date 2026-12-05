@@ -18,6 +18,7 @@ import {
   MLD_DECKS, MLD_SHOTS_ALL, MLD_SITES, wallBox, type MldBoxObstacle, type MldCircleObstacle, type MldObstacle, type MldRectDeck, type MldSite,
 } from '../../contract.ts'
 import { deckAt, walkable } from '../../collision.ts'
+import { gameClaims } from '../play/games/sites.ts'
 import { groundHeight } from '../terrain.ts'
 import { QUEUE_ROUNDS, type AttractionSpec, type PathGraph, type PathQuery } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
@@ -37,6 +38,8 @@ export const MAZE_POST_D_M = 0.08
 /** 一格队位（与 life/sim QUEUE_SPACING_M 一致）。 */
 export const MAZE_SLOT_M = 0.7
 export const MAZE_MIN_LANES = 3
+const CASTLE_BOOK: XZ = [240.79, -39.70]
+const CONNECTOR_EDGE_M = MAZE_PITCH_M / 2 + 0.30
 /** 入口牌坊净跨 / 立柱截面（m）。 */
 export const ARCH_CLEAR_M = 3.2
 export const ARCH_PILLAR_M = 0.5
@@ -215,8 +218,9 @@ const SV = P / 2
 const CONN_MAX_M = 9
 /** 前两轮放不下的项目再排一轮：引道可沿可站格绕开占地 / 走桥，最长（m）。 */
 const CONN_FAR_M = 18
-const I0_MAX = Math.ceil(CONN_FAR_M / SU)
-const J0_MAX = Math.ceil(CONN_FAR_M / SV)
+const FOLDED_ROUTE_M = 26
+const I0_MAX = Math.ceil(FOLDED_ROUTE_M / SU)
+const J0_MAX = Math.ceil(FOLDED_ROUTE_M / SV)
 const NI = I0_MAX + 46
 const NJ = J0_MAX + 2 * 14 + 3
 const LAT_W = 2 * NI + 1
@@ -474,6 +478,8 @@ function makeField(
 }
 
 interface Ctx {
+  readonly allowRoad: boolean
+  readonly routeLimit: number
   readonly paths: PathQuery
   readonly extra: readonly MldObstacle[]
   readonly field: Field
@@ -495,6 +501,13 @@ export function planQueueMazes(
   extra: readonly MldObstacle[] = [],
   opts: MazeOptions = {},
 ): Map<string, MazePlan> {
+  // 彩车与城堡互动道具在迷宫之后挂载，选址时先给它们留出空间。
+  extra = [
+    ...extra,
+    ...gameClaims().filter(o => o.label.startsWith('claim-parade')),
+    { kind: 'circle', x: CASTLE_BOOK[0], z: CASTLE_BOOK[1], r: 0.65, label: 'dream.castle:book' },
+    { kind: 'circle', x: 228.87, z: -59.15, r: 0.65, label: 'dream.castle:photo' },
+  ]
   const out = new Map<string, MazePlan>()
   const list = attractions.filter(a => hasMaze(a) && (!opts.only || opts.only.includes(a.id)))
   list.sort((p, q) => mazeTier(q).lanes - mazeTier(p).lanes || q.capacity - p.capacity || (p.id < q.id ? -1 : 1))
@@ -507,24 +520,15 @@ export function planQueueMazes(
   PROBE = opts.probe ?? null
   const edgeDist = pathEdgeDist(paths)
   const ctx: Ctx = {
-    paths, extra, edgeDist, sites, points,
+    paths, extra, edgeDist, sites, points, allowRoad: false, routeLimit: CONN_FAR_M,
     field: makeField(list, extra, edgeDist),
     taken: [],
     planned: new Set(),
   }
   for (const a of list) {
-    let plan = planOne(a, ctx, 4.5, false)
-    if (!plan || plan.length < plan.target) {
-      tick('retry')
-      const p2 = planOne(a, ctx, 2.2, false)
-      if (p2 && (!plan || p2.length > plan.length)) plan = p2
-    }
-    if (!plan || plan.length < plan.target) {
-      // 第三轮：引道放宽到 18 m 并可沿可站格绕开占地 / 走桥（前两轮排不满也再试，取更长的）。
-      tick('pass3')
-      const p3 = planOne(a, ctx, 2.2, true)
-      if (p3 && (!plan || p3.length > plan.length)) plan = p3
-    }
+    // 先找站台同侧空地，无法布置时才计算旧引道。围合层逐段校验实际路缘净距。
+    let plan = edgeDist(...a.entrance) > 0 ? fitMaze(a, ctx) : null
+    plan ??= fitMaze(a, { ...ctx, allowRoad: true })
     ctx.planned.add(a.id)
     if (!plan) continue
     out.set(a.id, plan)
@@ -533,6 +537,26 @@ export function planQueueMazes(
   STATS = null
   PROBE = null
   return out
+}
+
+function fitMaze(a: AttractionSpec, ctx: Ctx): MazePlan | null {
+  let plan = planOne(a, ctx, 4.5, false)
+  if (!plan || plan.length < plan.target) {
+    tick('retry')
+    const p2 = planOne(a, ctx, 2.2, false)
+    if (p2 && (!plan || p2.length > plan.length)) plan = p2
+  }
+  if (!plan || plan.length < plan.target) {
+    // 第三轮：引道放宽到 18 m 并可沿可站格绕开占地 / 走桥（前两轮排不满也再试，取更长的）。
+    tick('pass3')
+    const p3 = planOne(a, ctx, 2.2, true)
+    if (p3 && (!plan || p3.length > plan.length)) plan = p3
+  }
+  if (!ctx.allowRoad && (!plan || plan.length < plan.target)) {
+    const folded = planOne(a, { ...ctx, routeLimit: FOLDED_ROUTE_M }, 2.2, true)
+    if (folded && (!plan || folded.length > plan.length)) plan = folded
+  }
+  return plan
 }
 
 interface Cand {
@@ -623,6 +647,8 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
   }
   const route = far ? connectorRouter(a, own, ctx, near, zonesNear, ix0, iz0) : null
 
+  // 秋千遮阳棚搭在 ≥ 4 m 的直隔栏上，折返口还需 TURN 的净深。
+  const minDepth = a.id === 'china.swing' ? 4 + TURN : D_MIN
   const tier = mazeTier(a)
   const target = mazeTarget(a)
   const tierLen = serpentineLength(tier.lanes, tier.depth)
@@ -667,7 +693,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
     dA[cnt] = D
     cnt++
   }
-  const connMax = far ? CONN_FAR_M : CONN_MAX_M
+  const connMax = far ? ctx.routeLimit : CONN_MAX_M
   const iMax = Math.ceil(connMax / SU)
   const jMax = Math.ceil(connMax / SV)
   const run = new Int16Array(LAT_W * LAT_H)
@@ -728,7 +754,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
             const n = runAt(i0, J0 + s * r)
             prefix = Math.min(prefix, n ? (n - 1) * SU + 0.15 : -1)
             dcap[r] = prefix
-            if (prefix < D_MIN) break
+            if (prefix < minDepth) break
             if (r % 2 === 0 && r >= 2 * MAZE_MIN_LANES) maxN = r / 2
           }
           if (maxN < MAZE_MIN_LANES) {
@@ -744,6 +770,8 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
               const mo = mouthOf(N, D, mouth)
               const mx = ox + ux * mo.m[0] + s * vx * mo.m[1]
               const mz = oz + uz * mo.m[0] + s * vz * mo.m[1]
+              // 牌坊旁是城堡互动立体书；保留伸手能到的路肩。
+              if (a.id === 'dream.castle' && Math.hypot(mx - CASTLE_BOOK[0], mz - CASTLE_BOOK[1]) > CL_MAX + 3) continue
               const em = edgeDist(mx, mz)
               if (em > ARCH_PATH_MAX_M + CL_MAX + 0.6) {
                 tick('far')
@@ -806,7 +834,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
         tick('conn')
         continue
       }
-      const arch = archFit(f, N, D, mouth, archFree, ctx, E, conn.via)
+      const arch = archFit(f, N, D, mouth, archFree, ctx, E, conn.via, a.id)
       if (!arch) {
         tick('arch')
         continue
@@ -849,7 +877,9 @@ function connectorOk(
     for (const s of near) if (s !== own && inSite(s, x, z, 0)) return null
     for (const zn of zonesNear) if (inZone(zn, x, z, 0.3)) return null
     if (inBody(f, N, D, x, z, ROUTE_BODY_PAD_M)) return null
-    if (ctx.edgeDist(x, z) < 0) onPath += L / n
+    const edge = ctx.edgeDist(x, z)
+    if (!ctx.allowRoad && edge < CONNECTOR_EDGE_M) return null
+    if (edge < 0) onPath += L / n
   }
   return { len: L, onPath, via: [] }
 }
@@ -889,6 +919,7 @@ function connectorRouter(
   const cx = (lx: number) => field.x0 + (ix0 + lx + 0.5) * CELL
   const cz = (lz: number) => field.z0 + (iz0 + lz + 0.5) * CELL
   const pass = (x: number, z: number): boolean => {
+    if (!ctx.allowRoad && ctx.edgeDist(x, z) < CONNECTOR_EDGE_M) return false
     if (!field.walk(x, z)) return false
     if (own && Math.hypot(x - E[0], z - E[1]) > 0.8 && inSite(own, x, z, -0.2)) return false
     for (const s of near) if (s !== own && inSite(s, x, z, 0)) return false
@@ -939,7 +970,7 @@ function connectorRouter(
     }
     return top
   }
-  const lim = CONN_FAR_M + 1
+  const lim = ctx.routeLimit + 1
   const STEPS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]] as const
   /** 8 邻 Dijkstra（block = 额外禁走格，用于绕开本迷宫）。 */
   const flood = (dist: Float64Array, prev: Int32Array, block?: (k: number) => boolean): void => {
@@ -1047,7 +1078,7 @@ function connectorRouter(
       const mz = (pts[k][1] + pts[k - 1][1]) / 2
       if (ctx.edgeDist(mx, mz) < 0) onPath += L
     }
-    if (len > CONN_FAR_M + 1.5) {
+    if (len > ctx.routeLimit + 1.5) {
       tick('route:len')
       return null
     }
@@ -1065,7 +1096,8 @@ function archFit(
   free: (p: XZ) => boolean,
   ctx: Ctx,
   E: XZ,
-  via: readonly XZ[] = [],
+  via: readonly XZ[],
+  id: string,
 ): { cl: number; d: number } | null {
   const { m, out, lat } = mouthOf(N, D, mouth)
   const at = (s: number, l: number): XZ => W(f, m[0] + out[0] * s + lat[0] * l, m[1] + out[1] * s + lat[1] * l)
@@ -1073,6 +1105,8 @@ function archFit(
   const H = W(f, 0, P / 2)
   let best: { cl: number; d: number } | null = null
   for (const cl of CLS) {
+    const arch = at(cl, 0)
+    if (id === 'dream.castle' && Math.hypot(arch[0] - CASTLE_BOOK[0], arch[1] - CASTLE_BOOK[1]) >= 3) continue
     let ok = true
     // 窄道（两侧栏线 + 中线）
     for (let s = 0.3; s <= cl + 0.01 && ok; s += 0.45) {

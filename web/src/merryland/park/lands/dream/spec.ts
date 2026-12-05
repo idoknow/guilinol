@@ -239,10 +239,10 @@ function attraction(id: DreamQueueId, name: string, kind: AttractionSpec['kind']
 }
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  attraction('flying', '高空飞翔', 'ride', 'flyingTower', 32, 48, 2),
-  attraction('scream', '惊声尖叫', 'ride', 'screamSwing', 24, SCREAM_SWING_CYCLE.cycle, 3, SCREAM_EXIT),
-  attraction('castle', '梦幻城堡', 'walkthrough', 'dreamCastle', 30, 180, 0),
-  attraction('water', '梦幻水世界', 'ride', 'waterWorld', 20, 120, 2),
+  { ...attraction('flying', '高空飞翔', 'ride', 'flyingTower', 32, 48, 2), entrance: [110, -49] },
+  { ...attraction('scream', '惊声尖叫', 'ride', 'screamSwing', 24, SCREAM_SWING_CYCLE.cycle, 3, SCREAM_EXIT), entrance: [196, -72.5] },
+  { ...attraction('castle', '梦幻城堡', 'walkthrough', 'dreamCastle', 30, 180, 0), entrance: [229, -61.5] },
+  { ...attraction('water', '梦幻水世界', 'ride', 'waterWorld', 20, 120, 2), entrance: [274, -58] },
 ]
 
 // ── 体验节拍 ───────────────────────────────────────────────────────────────────

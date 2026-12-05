@@ -46,6 +46,7 @@ import { bakeStaticCaster, createTreeCaster } from '../base/casters.ts'
 import { createTreeCull } from '../base/treecull.ts'
 import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
+import { buildPerimeter } from '../dress/perimeter.ts'
 import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
 import { pathEdgeDist, withMazeQueues } from '../dress/queue-maze.ts'
 import { enclosureOneWays, planEnclosures, riderGeoOf, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
@@ -352,6 +353,8 @@ export function createPark(): ParkScene {
   buildEnclosures(b, enclosures, mazePlans, tier)
   /** 换上围合队列的片区卡（人群排队 / F 互动 / 护栏都按围合排队折线）。 */
   const queuedSpecs = withEnclosureQueues(withMazeQueues(landSpecs(), mazePlans), enclosures)
+  // IDOK-644 V2-D 整园围墙：墙 / 栏碰撞先进 b.extra（种树、路边带随后让开）；不投影、不进倒影，员工门牌近处才画。
+  const perimeter = buildPerimeter(b, tier)
   plantTrees(b)
   // IDOK-644 V1 小游戏场地先占位：路边带 / 护栏绕开场子，求解完撤掉（每个采样点固定取一次随机数，别处不连带变）。
   const gameClaim = gameClaims()
@@ -1238,6 +1241,7 @@ export function createPark(): ParkScene {
       games.step(dt)
       mods.step(dt, t, night)
       festive.step(player.x, player.z)
+      perimeter.step(player.x, player.z)
       crowd.step(dt, viewOf(), night)
       stepAudio(dt, t, night)
     },

@@ -1,14 +1,106 @@
 /* 乐满地旅游专线 —— 主城站台小签 / 时刻表卡、票根换场幕、园区 HUD 与触屏操控。
-   严格只引用 theme.css「山水印」令牌：墨青纸 = 画面上的控件，宣纸 = 要读的卡片与票根，朱砂 = 唯一主动作与印章。
+   V2-C 珐琅灯牌：只读本文件的 --mld-* 令牌（挂在乐满地两个根节点上），不读桂林OL theme.css 的 --ui-*。
+   珐琅蓝板 = 画面上的控件；瓷白票根 = 要读的卡片；马戏红 = 唯一主动作；黄铜 = 铆钉与键帽外圈；灯泡 = 点缀与夜间。
    不对活画布做 backdrop-filter（IDOK-297）。 */
 
-/* 石刻残边印章遮罩（同 src/ui/home-seal.svg 的路径）。本样式表经 new URL() 原样拷进产物，
-   不走 Vite 的 CSS 资源改写，相对路径 ../ui/home-seal.svg 在产物里会 404，所以内联成 data URI。 */
+.mld-ui,
+.mld-city-ui,
+body[data-merryland-active="1"] > .toast {
+  /* 色 */
+  --mld-navy: #1c2b55;
+  --mld-navy-d: #101934;
+  --mld-navy-soft: #47527a;
+  --mld-cream: #f7edd5;
+  --mld-cream-2: #e4d2a8;
+  --mld-cream-3: #efe2c2;
+  --mld-cream-hi: #fff8e8;
+  --mld-cream-dim: rgba(247, 237, 213, 0.72);
+  --mld-cream-line: rgba(28, 43, 85, 0.16);
+  --mld-cream-line-strong: rgba(28, 43, 85, 0.34);
+  --mld-cream-fill: rgba(28, 43, 85, 0.07);
+  --mld-red: #cf3a2b;
+  --mld-red-hi: #dc4a3a;
+  --mld-red-d: #962619;
+  --mld-red-lt: #f08a74;
+  --mld-red-wash: rgba(207, 58, 43, 0.16);
+  --mld-red-press: rgba(207, 58, 43, 0.72);
+  --mld-mustard: #e8aa36;
+  --mld-brass: #cfa14a;
+  --mld-bulb: #ffe6a0;
+  --mld-bulb-off: #cdbb8e;
+  --mld-teal: #1e8b80;
+  --mld-plate: #1c2b55;
+  --mld-plate-hi: #273a6e;
+  --mld-on-plate: #f7edd5;
+  --mld-on-plate-2: rgba(247, 237, 213, 0.74);
+  --mld-on-plate-3: rgba(247, 237, 213, 0.46);
+  --mld-line: rgba(247, 237, 213, 0.16);
+  --mld-line-strong: rgba(247, 237, 213, 0.34);
+  --mld-line-hover: rgba(247, 237, 213, 0.5);
+  --mld-fill: rgba(247, 237, 213, 0.08);
+  --mld-fill-2: rgba(247, 237, 213, 0.14);
+  --mld-scrim: rgba(16, 25, 52, 0.56);
+  --mld-focus: #ffe6a0;
+  /* 字：中文界面 / 招牌字（冬青黑 700）/ 英文数字（粗衬线）/ 英文小标 */
+  --mld-font: "PingFang SC", "Hiragino Sans GB", "Heiti SC", "Microsoft YaHei", system-ui, sans-serif;
+  --mld-disp: "Hiragino Sans GB", "PingFang SC", "Heiti SC", "Microsoft YaHei", sans-serif;
+  --mld-num: "Rockwell", "American Typewriter", Georgia, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", serif;
+  --mld-caps: "Gill Sans", "Avenir Next", "Segoe UI", "PingFang SC", sans-serif;
+  --mld-fs-xs: 12px;
+  --mld-fs-sm: 14px;
+  --mld-fs-md: 16px;
+  --mld-fs-lg: 20px;
+  --mld-fs-xl: 28px;
+  --mld-fs-key: 12px;
+  --mld-track-body: 0.04em;
+  --mld-track: 0.1em;
+  --mld-track-title: 0.16em;
+  --mld-track-caps: 0.3em;
+  --mld-lh-tight: 1.25;
+  --mld-lh: 1.65;
+  /* 形：珐琅板 r10 + 内双线（底色 3px + 瓷白 1.5px）+ 四角黄铜铆钉；投影 = 一道实心夜底 */
+  --mld-r-xs: 4px;
+  --mld-r-sm: 8px;
+  --mld-r-paper: 10px;
+  --mld-r: 10px;
+  --mld-rule: inset 0 0 0 3px var(--mld-navy), inset 0 0 0 4.5px var(--mld-cream);
+  --mld-drop: 0 3px 0 var(--mld-navy-d);
+  --mld-shadow-lift: 0 4px 0 var(--mld-navy-d), 0 16px 36px rgba(16, 25, 52, 0.34);
+  --mld-rivets:
+    radial-gradient(circle at 8px 8px, var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 8px) 8px, var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at 8px calc(100% - 8px), var(--mld-brass) 2px, #0000 2.6px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), var(--mld-brass) 2px, #0000 2.6px);
+  /* 票根两侧半圆缺口 */
+  --mld-notch:
+    radial-gradient(circle 6px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 6px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+  --mld-frame: 5px;
+  --mld-frame-in: 3px;
+  --mld-s-1: 4px;
+  --mld-s-2: 8px;
+  --mld-s-3: 12px;
+  --mld-s-4: 16px;
+  --mld-s-5: 24px;
+  --mld-h: 38px;
+  --mld-hit: 42px;
+  --mld-key: 24px;
+  --mld-focus-w: 2px;
+  /* 动 */
+  --mld-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --mld-ease-press: cubic-bezier(0.3, 0, 0.5, 1);
+  --mld-fast: 0.15s;
+  --mld-slow: 0.32s;
+  --mld-press-t: 90ms;
+  --mld-rise: 8px;
+  --mld-press: 0.97;
+  --mld-press-deep: 0.94;
+}
+
 :root {
-  --mld-seal-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' preserveAspectRatio='none'%3E%3Cpath d='M0.6 1.4Q0.5 0.4 1.6 0.4L13.6 0.2L14.5 1.8L15.6 0.1L38.4 0.3Q39.6 0.4 39.6 1.6L39.8 11.6L38.2 12.9L39.8 14.4L39.7 38.2Q39.6 39.6 38.3 39.6L26.6 39.8L25.4 38.3L24.2 39.8L1.8 39.7Q0.4 39.6 0.4 38.4L0.2 25.4L1.8 24.2L0.2 22.8Z'/%3E%3C/svg%3E");
-  /* 乘坐视角匾刻线小像（24 网格，黑 = 亮部）：环绕 = 桂林双峰外一道环线 + 燕尾向；回正 = 圆相（同 src/ui/hud-unstuck.svg）。 */
-  --mld-ico-orbit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.9 16.3C7.5 14.6 8.1 9.2 10.1 7.6C11.3 8.3 11.5 10.3 12.2 10.9C12.9 9.4 13.3 6.4 14.5 6.1C16.1 7.3 16.4 14.4 18.1 16.3'/%3E%3Cpath d='M2.4 14.6A9.6 3.4 0 0 0 21.6 14.6'/%3E%3Cpath d='M6.3 11.9A9.6 3.4 0 0 0 2.4 14.6'/%3E%3Cpath d='M21.6 14.6A9.6 3.4 0 0 0 19.2 12.3'/%3E%3C/g%3E%3Cpath d='M16.6 11.5L20.4 10.1L19.4 12.1L20.6 13.7Z'/%3E%3C/svg%3E");
-  --mld-ico-recenter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 7.8L6.9 6.9L8 6.2L9.2 5.7L10.4 5.4L11.7 5.3L13 5.5L14.2 5.8L15.4 6.3L16.5 6.9L17.5 7.7L18.3 8.7L18.9 9.8L19.3 11.1L19.5 12.6L21.7 12.6L21.6 10.7L21.1 8.9L20.2 7.4L19.2 6L17.9 5L16.4 4.1L14.9 3.6L13.3 3.3L11.7 3.2L10.1 3.4L8.5 3.9L7.1 4.7L5.9 5.7L4.8 7Z'/%3E%3Cpath d='M19.5 12.2L19.4 13.5L19.2 14.7L18.7 15.8L18.1 16.7L17.3 17.5L16.4 18.2L15.5 18.8L14.4 19.2L13.2 19.5L12 19.7L10.7 19.6L9.5 19.4L8.2 19L6.9 18.3L6.7 18.5L7.9 19.4L9.2 20.1L10.6 20.6L12 20.9L13.4 20.9L14.8 20.7L16.1 20.4L17.4 19.8L18.6 19L19.6 17.9L20.4 16.7L21.1 15.4L21.5 13.9L21.7 12.2Z'/%3E%3Ccircle cx='20.6' cy='12.4' r='1.1'/%3E%3Cpath d='M3.9 9.5L7.5 8.2L4 5.6Z'/%3E%3Ccircle cx='12.4' cy='12.6' r='2'/%3E%3C/svg%3E");
+  /* 乘坐视角板线描小像（24 网格，描边 1.8 圆头，同 brand/icons.ts 一套笔法）：环绕 = 一道轨道绕中心点；回正 = 回旋箭头 + 中心点。 */
+  --mld-ico-orbit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3.5 12c0-2.6 3.8-4.6 8.5-4.6s8.5 2 8.5 4.6-3.8 4.6-8.5 4.6c-1.9 0-3.6-.3-5-.9M9.2 14.2 7 15.7l2.1 1.6M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --mld-ico-recenter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19.5 12a7.5 7.5 0 1 1-2.2-5.3M17.6 3.2v3.8h-3.8M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0-2.8 0' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 .mld-ui,
@@ -16,8 +108,9 @@
   position: fixed;
   inset: 0;
   pointer-events: none;
-  font-family: var(--ui-serif);
-  color: var(--ui-text);
+  font-family: var(--mld-font);
+  color: var(--mld-on-plate);
+  -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -115,104 +208,155 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   pointer-events: none;
 }
 
-/* ── 共用：印章、按钮、键帽 ─────────────────────────────────────────── */
+/* ── 共用：玩法印、按钮、键帽、图标 ─────────────────────────────────── */
 
+.mld-ic {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 玩法印：马戏红圆章 + 黄铜外圈 + 瓷白内线，印文用招牌字。 */
 .mld-seal {
   flex: none;
   display: grid;
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--ui-r-xs);
-  background: var(--ui-seal);
-  color: var(--ui-paper);
-  font: 600 var(--ui-fs-sm) / 1 var(--ui-serif);
+  border-radius: 50%;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 1.5px var(--mld-brass),
+    inset 0 0 0 3px var(--mld-red),
+    inset 0 0 0 4px var(--mld-cream);
+  font: 700 13px / 1 var(--mld-disp);
   letter-spacing: 0;
 }
 
+/* 珐琅按钮：蓝板 + 内双线 + 一道实心夜底投影；按下压进投影里。 */
 .mld-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--ui-s-2);
-  height: var(--ui-h);
-  min-width: var(--ui-hit);
-  padding: 0 var(--ui-s-4);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-float);
-  color: var(--ui-text);
-  font: 500 var(--ui-fs-sm) / 1 var(--ui-serif);
-  letter-spacing: var(--ui-track);
+  gap: var(--mld-s-2);
+  height: var(--mld-h);
+  min-width: var(--mld-hit);
+  padding: 0 var(--mld-s-4);
+  border: 0;
+  border-radius: var(--mld-r-sm);
+  background: var(--mld-plate);
+  color: var(--mld-on-plate);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  font: 700 var(--mld-fs-sm) / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
   white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
   transition:
-    transform var(--ui-fast) var(--ui-ease),
-    background-color var(--ui-fast) var(--ui-ease),
-    border-color var(--ui-fast) var(--ui-ease);
+    transform var(--mld-fast) var(--mld-ease),
+    background-color var(--mld-fast) var(--mld-ease),
+    box-shadow var(--mld-fast) var(--mld-ease);
 }
 
 .mld-btn:hover {
-  background: var(--ui-surface-2);
-  border-color: var(--ui-line-hover);
+  background: var(--mld-plate-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-plate-hi), inset 0 0 0 4.5px var(--mld-cream), var(--mld-drop);
 }
 
 .mld-btn:active {
-  transform: scale(var(--ui-press));
-  transition-duration: var(--ui-press-t);
-  transition-timing-function: var(--ui-ease-press);
+  transform: translateY(2px);
+  box-shadow: var(--mld-rule), 0 1px 0 var(--mld-navy-d);
+  transition-duration: var(--mld-press-t);
+  transition-timing-function: var(--mld-ease-press);
 }
 
 .mld-btn:focus-visible,
 .mld-pill:focus-visible,
 .mld-touch:focus-visible {
-  outline: var(--ui-focus-w) solid var(--ui-focus);
-  outline-offset: 2px;
+  outline: var(--mld-focus-w) solid var(--mld-focus);
+  outline-offset: 3px;
 }
 
 .mld-btn--seal {
-  border-color: transparent;
-  background: var(--ui-seal);
-  color: var(--ui-paper);
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
 }
 
 .mld-btn--seal:hover {
-  border-color: transparent;
-  background: var(--ui-seal-hi);
+  background: var(--mld-red-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-red-hi), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
 }
 
 .mld-btn--seal:active {
-  transform: scale(var(--ui-press-seal));
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 1px 0 var(--mld-red-d);
 }
 
 .mld-btn--seal:disabled {
-  background: var(--ui-fill-2);
-  color: var(--ui-disabled);
+  background: var(--mld-fill-2);
+  color: var(--mld-on-plate-3);
+  box-shadow: none;
   cursor: default;
   transform: none;
 }
 
 .mld-btn--ghost {
   background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--mld-line-strong);
 }
 
+.mld-btn--ghost:hover {
+  background: var(--mld-fill);
+  box-shadow: inset 0 0 0 1.5px var(--mld-line-hover);
+}
+
+/* 键帽：打字机圆键（瓷白面 + 黄铜圈 + 下沿厚度）；多字为圆角长键。 */
 .mld-key {
+  flex: none;
   display: inline-grid;
+  grid-auto-flow: column;
   place-items: center;
-  min-width: var(--ui-key);
-  height: var(--ui-key);
-  padding: 0 4px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-xs);
-  background: var(--ui-fill);
-  color: var(--ui-text);
-  font: 600 var(--ui-fs-key) / 1 var(--ui-sans);
+  gap: 3px;
+  width: var(--mld-key);
+  height: var(--mld-key);
+  padding: 0 0 1px;
+  border-radius: 50%;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow:
+    inset 0 0 0 1.5px var(--mld-brass),
+    inset 0 0 0 2.5px var(--mld-cream),
+    inset 0 -3px 0 2.5px var(--mld-cream-2),
+    0 2px 0 var(--mld-navy-d);
+  font: 700 var(--mld-fs-key) / 1 var(--mld-num);
   letter-spacing: 0;
 }
 
+.mld-key--w {
+  width: auto;
+  padding: 0 9px 1px;
+  border-radius: 8px;
+}
+
+.mld-key--zh {
+  padding: 0 8px 1px 6px;
+  font: 600 11px / 1 var(--mld-font);
+}
+
+.mld-key .mld-ic {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.2;
+}
+
 @keyframes mld-rise {
-  from { opacity: 0; transform: translateY(var(--ui-rise)); }
+  from { opacity: 0; transform: translateY(var(--mld-rise)); }
   to { opacity: 1; transform: none; }
 }
 
@@ -225,29 +369,29 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   top: calc(246px + env(safe-area-inset-top));
   display: flex;
   align-items: center;
-  gap: var(--ui-s-2);
+  gap: var(--mld-s-2);
   height: 44px;
   max-width: calc(100vw - 28px);
-  padding: 0 var(--ui-s-3) 0 7px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-float);
-  color: var(--ui-text);
-  font-family: var(--ui-serif);
+  padding: 0 var(--mld-s-3) 0 7px;
+  border: 1px solid var(--mld-line-strong);
+  border-radius: var(--mld-r-sm);
+  background: var(--mld-plate);
+  color: var(--mld-on-plate);
+  font-family: var(--mld-font);
   text-align: left;
   cursor: pointer;
   pointer-events: auto;
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
-  transition: background-color var(--ui-fast) var(--ui-ease), border-color var(--ui-fast) var(--ui-ease);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+  transition: background-color var(--mld-fast) var(--mld-ease), border-color var(--mld-fast) var(--mld-ease);
 }
 
 .mld-pill:hover {
-  background: var(--ui-surface-2);
-  border-color: var(--ui-line-hover);
+  background: var(--mld-plate-hi);
+  border-color: var(--mld-line-hover);
 }
 
 .mld-pill:active {
-  transform: scale(var(--ui-press));
+  transform: scale(var(--mld-press));
 }
 
 .mld-pill__text {
@@ -257,34 +401,34 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 }
 
 .mld-pill__title {
-  font-size: var(--ui-fs-sm);
+  font-size: var(--mld-fs-sm);
   font-weight: 600;
   line-height: 1;
-  letter-spacing: var(--ui-track);
+  letter-spacing: var(--mld-track);
   white-space: nowrap;
 }
 
 .mld-pill__detail {
   overflow: hidden;
-  font-size: var(--ui-fs-xs);
+  font-size: var(--mld-fs-xs);
   font-style: normal;
   line-height: 1;
-  color: var(--ui-text-2);
-  letter-spacing: var(--ui-track-body);
+  color: var(--mld-on-plate-2);
+  letter-spacing: var(--mld-track-body);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .mld-pill__count {
-  padding-left: var(--ui-s-2);
-  border-left: 1px solid var(--ui-line);
-  font: 500 var(--ui-fs-md) / 1 var(--ui-num);
+  padding-left: var(--mld-s-2);
+  border-left: 1px solid var(--mld-line);
+  font: 500 var(--mld-fs-md) / 1 var(--mld-num);
   font-variant-numeric: tabular-nums;
-  color: var(--ui-warn);
+  color: var(--mld-bulb);
 }
 
 .mld-pill[data-urgent="1"] .mld-pill__count {
-  color: var(--ui-error);
+  color: var(--mld-red-lt);
 }
 
 /* ── 主城：站台时刻表卡（宣纸） ─────────────────────────────────────── */
@@ -298,22 +442,22 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   max-height: calc(100dvh - 266px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   overflow: auto;
   overscroll-behavior: contain;
-  padding: var(--ui-s-4);
-  border-radius: var(--ui-r-paper);
-  background: var(--ui-paper);
-  color: var(--ui-ink);
-  box-shadow: var(--ui-shadow-2);
+  padding: var(--mld-s-4);
+  border-radius: var(--mld-r-paper);
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: var(--mld-shadow-lift);
   pointer-events: auto;
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
 }
 
 .mld-card::before,
 .mld-sheet__paper::before {
   content: "";
   position: absolute;
-  inset: var(--ui-frame);
-  border: 1px solid var(--ui-paper-line);
-  border-radius: calc(var(--ui-r-paper) - 2px);
+  inset: var(--mld-frame);
+  border: 1px solid var(--mld-cream-line);
+  border-radius: calc(var(--mld-r-paper) - 2px);
   pointer-events: none;
 }
 
@@ -321,8 +465,8 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ui-s-3);
-  margin-bottom: var(--ui-s-3);
+  gap: var(--mld-s-3);
+  margin-bottom: var(--mld-s-3);
 }
 
 .mld-card__headtext {
@@ -331,59 +475,59 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-card__name {
   margin: 0;
-  font-size: var(--ui-fs-md);
+  font-size: var(--mld-fs-md);
   font-weight: 600;
-  line-height: var(--ui-lh-tight);
-  letter-spacing: var(--ui-track-title);
+  line-height: var(--mld-lh-tight);
+  letter-spacing: var(--mld-track-title);
 }
 
 .mld-card__route {
   margin: 3px 0 0;
-  font-size: var(--ui-fs-xs);
-  line-height: var(--ui-lh-tight);
-  color: var(--ui-ink-soft);
-  letter-spacing: var(--ui-track-body);
+  font-size: var(--mld-fs-xs);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-body);
 }
 
 .mld-card__status {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--ui-s-3);
-  padding: var(--ui-s-2) 0;
-  border-top: 1px solid var(--ui-paper-line);
-  border-bottom: 1px solid var(--ui-paper-line);
+  gap: var(--mld-s-3);
+  padding: var(--mld-s-2) 0;
+  border-top: 1px solid var(--mld-cream-line);
+  border-bottom: 1px solid var(--mld-cream-line);
 }
 
 .mld-card__phase {
-  font-size: var(--ui-fs-lg);
+  font-size: var(--mld-fs-lg);
   font-weight: 600;
-  letter-spacing: var(--ui-track);
+  letter-spacing: var(--mld-track);
 }
 
 .mld-card__count {
-  font: 500 var(--ui-fs-xl) / 1 var(--ui-num);
+  font: 500 var(--mld-fs-xl) / 1 var(--mld-num);
   font-variant-numeric: tabular-nums;
   letter-spacing: .02em;
 }
 
 .mld-card[data-urgent="1"] .mld-card__phase,
 .mld-card[data-urgent="1"] .mld-card__count {
-  color: var(--ui-seal);
+  color: var(--mld-red);
 }
 
 .mld-card__detail {
-  margin: var(--ui-s-2) 0 var(--ui-s-3);
-  font-size: var(--ui-fs-sm);
-  line-height: var(--ui-lh-tight);
-  color: var(--ui-ink-soft);
+  margin: var(--mld-s-2) 0 var(--mld-s-3);
+  font-size: var(--mld-fs-sm);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
 }
 
 .mld-card__timeline {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
-  margin: 0 0 var(--ui-s-3);
+  margin: 0 0 var(--mld-s-3);
   padding: 0;
   list-style: none;
 }
@@ -392,33 +536,33 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: grid;
   gap: 3px;
   padding-top: 7px;
-  border-top: 2px solid var(--ui-paper-line-strong);
-  font-size: var(--ui-fs-xs);
+  border-top: 2px solid var(--mld-cream-line-strong);
+  font-size: var(--mld-fs-xs);
   line-height: 1.2;
-  color: var(--ui-ink-soft);
+  color: var(--mld-navy-soft);
 }
 
 .mld-card__step[data-state="done"] {
-  border-top-color: var(--ui-jade-500);
-  color: var(--ui-ink-soft);
+  border-top-color: var(--mld-teal);
+  color: var(--mld-navy-soft);
 }
 
 .mld-card__step[data-state="now"] {
-  border-top-color: var(--ui-seal);
-  color: var(--ui-ink);
+  border-top-color: var(--mld-red);
+  color: var(--mld-navy);
   font-weight: 600;
 }
 
 .mld-card__steptime {
-  font-family: var(--ui-num);
+  font-family: var(--mld-num);
   font-variant-numeric: tabular-nums;
 }
 
 .mld-card__note {
-  margin: 0 0 var(--ui-s-3);
-  font-size: var(--ui-fs-xs);
-  line-height: var(--ui-lh-tight);
-  color: var(--ui-ink-soft);
+  margin: 0 0 var(--mld-s-3);
+  font-size: var(--mld-fs-xs);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
 }
 
 .mld-card__foot {
@@ -426,23 +570,23 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-s-2);
+  gap: var(--mld-s-2);
 }
 
 /* 宣纸底上的提示一律深墨（--ui-ink-soft 起步），不再用浅灰 ink-3。 */
 .mld-card__hint {
   min-width: 0;
-  font-size: var(--ui-fs-xs);
+  font-size: var(--mld-fs-xs);
   font-weight: 500;
-  line-height: var(--ui-lh-tight);
-  color: var(--ui-ink-soft);
+  line-height: var(--mld-lh-tight);
+  color: var(--mld-navy-soft);
   opacity: 1;
 }
 
 .mld-card .mld-btn--seal:disabled {
-  border-color: var(--ui-paper-line-strong);
-  background: var(--ui-paper-2);
-  color: var(--ui-ink-soft);
+  border-color: var(--mld-cream-line-strong);
+  background: var(--mld-cream-2);
+  color: var(--mld-navy-soft);
 }
 
 /* ── 票根换场幕：宣纸底 + 远山，全程不出现黑场 ─────────────────────── */
@@ -454,16 +598,16 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: grid;
   align-content: end;
   justify-items: center;
-  gap: var(--ui-s-4);
-  padding: var(--ui-s-5) var(--ui-s-5) max(7vh, var(--ui-s-5));
+  gap: var(--mld-s-4);
+  padding: var(--mld-s-5) var(--mld-s-5) max(7vh, var(--mld-s-5));
   overflow: hidden;
   /* 车厢侧壁：深青内饰板，顶部压暗，车窗是画面里最亮的一块。 */
   background:
-    radial-gradient(130% 60% at 50% 100%, color-mix(in srgb, var(--ui-jade-700) 70%, #0b1513) 0%, transparent 70%),
-    linear-gradient(180deg, #0f1c19 0%, color-mix(in srgb, var(--ui-jade-700) 62%, #0b1513) 100%);
+    radial-gradient(130% 60% at 50% 100%, color-mix(in srgb, var(--mld-plate-hi) 70%, #0b1513) 0%, transparent 70%),
+    linear-gradient(180deg, #0f1c19 0%, color-mix(in srgb, var(--mld-plate-hi) 62%, #0b1513) 100%);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 420ms var(--ui-ease);
+  transition: opacity 420ms var(--mld-ease);
 }
 
 .mld-veil.is-in {
@@ -494,13 +638,13 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   bottom: 36vh;
   border-radius: 28px;
   overflow: hidden;
-  background: linear-gradient(180deg, #cfe6ec 0%, #e4efe6 52%, var(--ui-paper) 100%);
+  background: linear-gradient(180deg, #cfe6ec 0%, #e4efe6 52%, var(--mld-cream) 100%);
   box-shadow:
-    0 0 0 6px color-mix(in srgb, var(--ui-paper) 46%, var(--ui-jade-700)),
+    0 0 0 6px color-mix(in srgb, var(--mld-cream) 46%, var(--mld-plate-hi)),
     0 0 0 11px #0a1311,
     inset 0 14px 28px rgba(8, 20, 18, 0.28);
   transform: translateY(4px) scale(0.985);
-  transition: transform 1.2s var(--ui-ease);
+  transition: transform 1.2s var(--mld-ease);
 }
 
 .mld-veil.is-in .mld-veil__window {
@@ -543,9 +687,9 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   height: 100%;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ui-jade-500) 34%, transparent) 0%,
-    color-mix(in srgb, var(--ui-jade-500) 22%, transparent) 62%,
-    color-mix(in srgb, var(--ui-jade-500) 10%, transparent) 100%
+    color-mix(in srgb, var(--mld-teal) 34%, transparent) 0%,
+    color-mix(in srgb, var(--mld-teal) 22%, transparent) 62%,
+    color-mix(in srgb, var(--mld-teal) 10%, transparent) 100%
   );
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V120C30 120 34 40 70 40C106 40 110 116 140 116C170 116 176 58 210 58C246 58 250 124 285 124C320 124 326 26 368 26C410 26 414 118 450 118C480 118 486 70 518 70C552 70 556 128 590 128C626 128 632 36 672 36C712 36 716 120 752 120C784 120 790 64 824 64C858 64 862 126 896 126C930 126 936 120 1000 120V200Z'/%3E%3C/svg%3E");
@@ -556,9 +700,9 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   height: 70%;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ui-jade-700) 62%, transparent) 0%,
-    color-mix(in srgb, var(--ui-jade-700) 46%, transparent) 64%,
-    color-mix(in srgb, var(--ui-jade-700) 30%, transparent) 100%
+    color-mix(in srgb, var(--mld-plate-hi) 62%, transparent) 0%,
+    color-mix(in srgb, var(--mld-plate-hi) 46%, transparent) 64%,
+    color-mix(in srgb, var(--mld-plate-hi) 30%, transparent) 100%
   );
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 200' preserveAspectRatio='none'%3E%3Cpath d='M0 200V100C24 100 30 48 60 48C92 48 96 118 128 118C160 118 166 30 204 30C242 30 246 124 282 124C312 124 318 72 350 72C382 72 386 128 420 128C456 128 462 44 500 44C538 44 542 122 578 122C608 122 614 80 646 80C678 80 682 126 716 126C752 126 758 38 798 38C838 38 842 120 878 120C910 120 916 100 1000 100V200Z'/%3E%3C/svg%3E");
@@ -571,7 +715,7 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   inset: auto 0 0 0;
   height: 24%;
   overflow: hidden;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--ui-jade-500) 55%, #6f8f4a) 0%, color-mix(in srgb, var(--ui-jade-700) 70%, #3c5a2c) 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--mld-teal) 55%, #6f8f4a) 0%, color-mix(in srgb, var(--mld-plate-hi) 70%, #3c5a2c) 100%);
 }
 
 .mld-veil__posts::before {
@@ -616,21 +760,21 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 112px;
   width: min(560px, 100%);
-  border-radius: var(--ui-r-paper);
-  background: var(--ui-paper-hi);
-  color: var(--ui-ink);
-  box-shadow: var(--ui-shadow-2);
+  border-radius: var(--mld-r-paper);
+  background: var(--mld-cream-hi);
+  color: var(--mld-navy);
+  box-shadow: var(--mld-shadow-lift);
   opacity: 0;
-  transform: translateY(var(--ui-rise));
-  transition: opacity var(--ui-slow) var(--ui-ease) 80ms, transform var(--ui-slow) var(--ui-ease) 80ms;
+  transform: translateY(var(--mld-rise));
+  transition: opacity var(--mld-slow) var(--mld-ease) 80ms, transform var(--mld-slow) var(--mld-ease) 80ms;
 }
 
 .mld-ticket::before {
   content: "";
   position: absolute;
-  inset: var(--ui-frame);
-  border: 1px solid var(--ui-paper-line);
-  border-radius: calc(var(--ui-r-paper) - 2px);
+  inset: var(--mld-frame);
+  border: 1px solid var(--mld-cream-line);
+  border-radius: calc(var(--mld-r-paper) - 2px);
   pointer-events: none;
 }
 
@@ -641,16 +785,16 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-ticket__main {
   display: grid;
-  gap: var(--ui-s-3);
-  padding: var(--ui-s-5) var(--ui-s-5) var(--ui-s-4);
+  gap: var(--mld-s-3);
+  padding: var(--mld-s-5) var(--mld-s-5) var(--mld-s-4);
   min-width: 0;
 }
 
 .mld-ticket__line {
   margin: 0;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-ink-soft);
-  letter-spacing: var(--ui-track);
+  font-size: var(--mld-fs-xs);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -660,21 +804,21 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: grid;
   grid-template-columns: auto minmax(64px, 1fr) auto;
   align-items: center;
-  gap: var(--ui-s-4);
+  gap: var(--mld-s-4);
 }
 
 .mld-ticket__stop {
-  font-size: var(--ui-fs-lg);
+  font-size: var(--mld-fs-lg);
   font-weight: 600;
-  letter-spacing: var(--ui-track);
+  letter-spacing: var(--mld-track);
   white-space: nowrap;
 }
 
 .mld-ticket__track {
   position: relative;
   height: 2px;
-  margin: 0 var(--ui-s-2);
-  background: repeating-linear-gradient(90deg, var(--ui-paper-line-strong) 0 6px, transparent 6px 11px);
+  margin: 0 var(--mld-s-2);
+  background: repeating-linear-gradient(90deg, var(--mld-cream-line-strong) 0 6px, transparent 6px 11px);
 }
 
 .mld-ticket__track::before,
@@ -685,11 +829,11 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ui-ink);
+  background: var(--mld-navy);
 }
 
 .mld-ticket__track::before { left: -4px; }
-.mld-ticket__track::after { right: -4px; background: var(--ui-seal); }
+.mld-ticket__track::after { right: -4px; background: var(--mld-red); }
 
 /* 小巴：沿虚线驶向终点。车身整段留在虚线内（两端各让 10px），不贴起止站名。 */
 .mld-ticket__bus {
@@ -700,18 +844,18 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   height: 12px;
   margin-left: 0;
   border-radius: 3px 5px 2px 2px;
-  background: var(--ui-seal);
-  box-shadow: inset 4px -5px 0 -2px var(--ui-paper-hi), inset -4px -5px 0 -2px var(--ui-paper-hi);
+  background: var(--mld-red);
+  box-shadow: inset 4px -5px 0 -2px var(--mld-cream-hi), inset -4px -5px 0 -2px var(--mld-cream-hi);
 }
 
 .mld-veil.is-in .mld-ticket__bus {
-  animation: mld-ride 2.4s var(--ui-ease) 260ms both;
+  animation: mld-ride 2.4s var(--mld-ease) 260ms both;
 }
 
 .mld-veil.is-in.is-out .mld-ticket__bus {
   left: calc(100% - 32px);
   animation: none;
-  transition: left 260ms var(--ui-ease);
+  transition: left 260ms var(--mld-ease);
 }
 
 .mld-veil[data-instant="1"] .mld-ticket__bus {
@@ -726,10 +870,10 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-ticket__meta {
   margin: 0;
-  font: var(--ui-fs-xs) / 1.2 var(--ui-num);
+  font: var(--mld-fs-xs) / 1.2 var(--mld-num);
   font-variant-numeric: tabular-nums;
-  color: var(--ui-ink-soft);
-  letter-spacing: var(--ui-track-body);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-body);
 }
 
 /* 副券：打孔线 + 朱砂印。 */
@@ -738,10 +882,10 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: grid;
   place-items: center;
   align-content: center;
-  gap: var(--ui-s-2);
-  padding: var(--ui-s-4) var(--ui-s-2);
-  border-left: 2px dashed var(--ui-paper-line-strong);
-  transition: transform 320ms var(--ui-ease), opacity 320ms var(--ui-ease);
+  gap: var(--mld-s-2);
+  padding: var(--mld-s-4) var(--mld-s-2);
+  border-left: 2px dashed var(--mld-cream-line-strong);
+  transition: transform 320ms var(--mld-ease), opacity 320ms var(--mld-ease);
   transform-origin: 0 100%;
 }
 
@@ -753,7 +897,7 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--ui-paper-3);
+  background: var(--mld-cream-3);
 }
 
 .mld-ticket__stub::before { top: -8px; }
@@ -764,15 +908,15 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   place-items: center;
   width: 64px;
   height: 64px;
-  border: 2px solid var(--ui-seal);
-  border-radius: var(--ui-r-xs);
-  color: var(--ui-seal);
-  font: 700 var(--ui-fs-sm) / 1.1 var(--ui-serif);
+  border: 2px solid var(--mld-red);
+  border-radius: var(--mld-r-xs);
+  color: var(--mld-red);
+  font: 700 var(--mld-fs-sm) / 1.1 var(--mld-font);
   letter-spacing: .12em;
   writing-mode: vertical-rl;
   opacity: 0;
   transform: rotate(-8deg) scale(1.35);
-  transition: opacity 180ms var(--ui-ease) 620ms, transform 220ms var(--ui-ease-press) 620ms;
+  transition: opacity 180ms var(--mld-ease) 620ms, transform 220ms var(--mld-ease-press) 620ms;
 }
 
 .mld-veil.is-in .mld-ticket__stamp {
@@ -786,9 +930,9 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-ticket__stubtext {
   margin: 0;
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-ink-soft);
-  letter-spacing: var(--ui-track-title);
+  font-size: var(--mld-fs-xs);
+  color: var(--mld-navy-soft);
+  letter-spacing: var(--mld-track-title);
 }
 
 /* 撕票揭幕：副券沿打孔线撕下，主券上浮淡出。 */
@@ -799,16 +943,16 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 .mld-veil.is-in.is-out .mld-ticket {
   opacity: 0;
-  transform: translateY(calc(var(--ui-rise) * -1));
+  transform: translateY(calc(var(--mld-rise) * -1));
   transition-delay: 180ms;
 }
 
 .mld-veil__status {
   position: relative;
   margin: 0;
-  font-size: var(--ui-fs-sm);
-  color: color-mix(in srgb, var(--ui-paper) 84%, transparent);
-  letter-spacing: var(--ui-track);
+  font-size: var(--mld-fs-sm);
+  color: color-mix(in srgb, var(--mld-cream) 84%, transparent);
+  letter-spacing: var(--mld-track);
   text-align: center;
 }
 
@@ -838,61 +982,104 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   cursor: none;
 }
 
+/* 片区匾：珐琅蓝板（内双线 + 四角铆钉）+ 瓷白票根（时刻 / 集印）。 */
 .mld-zone {
   position: absolute;
-  left: calc(12px + env(safe-area-inset-left));
+  left: calc(14px + env(safe-area-inset-left));
   top: calc(12px + env(safe-area-inset-top));
   display: flex;
-  align-items: center;
-  gap: var(--ui-s-2);
-  max-width: min(62vw, 380px);
-  padding: 5px var(--ui-s-3) 5px 5px;
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-float);
+  align-items: stretch;
+  gap: 3px;
+  max-width: min(66vw, 420px);
+  filter: drop-shadow(var(--mld-drop));
   pointer-events: none;
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
 }
 
 .mld-zone__text {
   display: grid;
-  gap: 3px;
+  align-content: center;
+  gap: 6px;
   min-width: 0;
+  padding: 10px 22px 11px 20px;
+  border-radius: var(--mld-r);
+  background: var(--mld-rivets), var(--mld-navy);
+  box-shadow: var(--mld-rule);
 }
 
 .mld-zone__name {
   overflow: hidden;
-  font-size: var(--ui-fs-md);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: var(--ui-track);
+  font: 700 22px / 1.1 var(--mld-disp);
+  color: var(--mld-cream);
+  letter-spacing: var(--mld-track);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .mld-zone__en {
   overflow: hidden;
-  font-size: var(--ui-fs-xs);
+  font: 600 10.5px / 1 var(--mld-caps);
   font-style: normal;
-  line-height: 1;
-  color: var(--ui-text-2);
-  letter-spacing: var(--ui-track-body);
+  color: var(--mld-mustard);
+  letter-spacing: var(--mld-track-caps);
+  text-transform: uppercase;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.mld-zone__clock,
-.mld-zone__stamps {
+.mld-zone__ticket {
+  position: relative;
   flex: none;
-  padding-left: var(--ui-s-2);
-  border-left: 1px solid var(--ui-line);
-  font: 500 var(--ui-fs-sm) / 1 var(--ui-num);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 16px 0 18px;
+  border-radius: 6px;
+  background: var(--mld-cream);
+  -webkit-mask: var(--mld-notch);
+  mask: var(--mld-notch);
+}
+
+/* 票根打孔线 */
+.mld-zone__ticket::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 8px;
+  bottom: 8px;
+  border-left: 2px dotted var(--mld-cream-line-strong);
+}
+
+.mld-zone__clock {
+  font: 700 21px / 1 var(--mld-num);
   font-variant-numeric: tabular-nums;
-  color: var(--ui-text-2);
+  color: var(--mld-navy);
+}
+
+.mld-zone__stamps {
+  font: 600 12.5px / 1 var(--mld-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--mld-red);
+  white-space: nowrap;
+}
+
+/* 夜里：票根换成灯箱（夜底 + 灯泡字）。 */
+.mld-zone[data-night="1"] .mld-zone__ticket {
+  background: var(--mld-navy-d);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-zone[data-night="1"] .mld-zone__ticket::before {
+  border-color: rgba(255, 230, 160, 0.4);
 }
 
 .mld-zone[data-night="1"] .mld-zone__clock {
-  color: var(--ui-warn);
+  color: var(--mld-bulb);
+}
+
+.mld-zone[data-night="1"] .mld-zone__stamps {
+  color: var(--mld-red-lt);
 }
 
 /* R5 合影：画面只留人和地标；触屏留右下互动键（退出合影），桌面 F / Esc / 走动退出。 */
@@ -906,39 +1093,42 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: none !important;
 }
 
-/* ── 右上角园区小地图 ─────────────────────────────────────────────
-   触屏：上北圆盘（同主城 .minimap）；桌面精确指针：随视角转的圆角方框（同主城 IDOK-605 .minimap.gta）。
-   「返程回桂林」排在小地图正下方。--mld-map 是小地图边长，返程签据此下移。 */
+/* ── 右上角园区小地图：灯泡镜框 ───────────────────────────────────────
+   触屏：上北圆盘；桌面精确指针：随视角转的圆角方框（同主城 IDOK-605 手感）。
+   蓝框里一圈灯泡（outline dotted 落在边框带内，不占画布）；「返程回桂林」排在小地图正下方。
+   --mld-map 是小地图边长，返程签据此下移。 */
 .mld-park {
   --mld-map: 112px;
 }
 
 .mld-map {
   position: absolute;
-  right: calc(12px + env(safe-area-inset-right));
+  right: calc(14px + env(safe-area-inset-right));
   top: calc(12px + env(safe-area-inset-top));
   box-sizing: border-box;
   width: var(--mld-map);
   height: var(--mld-map);
   padding: 0;
   overflow: hidden;
-  border: 3px solid rgba(244, 239, 226, 0.9);
+  border: 8px solid var(--mld-navy);
   border-radius: 50%;
-  background: #8ab4bf;
-  box-shadow: 0 0 0 1px rgba(28, 44, 42, 0.35), 0 6px 18px rgba(20, 30, 28, 0.28);
+  background: #9fc6cf;
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream), var(--mld-drop);
+  outline: 2.5px dotted var(--mld-bulb);
+  outline-offset: -5.5px;
   cursor: pointer;
   pointer-events: auto;
   -webkit-tap-highlight-color: transparent;
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
-  transition: transform var(--ui-fast) var(--ui-ease);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
+  transition: transform var(--mld-fast) var(--mld-ease);
 }
 
 .mld-map:active {
-  transform: scale(0.97);
+  transform: translateY(2px);
 }
 
 .mld-map:focus-visible {
-  outline: 2px solid var(--ui-seal-hi);
+  outline: 2px solid var(--mld-focus);
   outline-offset: 2px;
 }
 
@@ -948,60 +1138,80 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   height: 100%;
 }
 
-/* 「北」：一方小朱印（石刻残边遮罩，同主城小地图）。 */
+/* 「N」：马戏红小铭牌。 */
 .mld-map__north {
   position: absolute;
   left: 50%;
-  top: 3px;
-  padding: 3px 3px 2px;
-  background: var(--ui-seal);
-  color: var(--ui-paper);
-  font: 600 10px / 1 var(--ui-serif);
+  top: 2px;
+  min-width: 18px;
+  padding: 3px 4px 2px;
+  border-radius: 3px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 1px var(--mld-red), inset 0 0 0 1.8px var(--mld-cream);
+  font: 700 10px / 1 var(--mld-num);
   font-style: normal;
-  transform: translateX(-50%) rotate(-3deg);
-  -webkit-mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
-  mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
+  text-align: center;
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .mld-ui:not([data-touch="1"]) .mld-park {
-    --mld-map: 150px;
+    --mld-map: 154px;
   }
 
   .mld-map[data-spin="1"] {
-    border: 3px solid #0d1114;
+    border-width: 10px;
     border-radius: 18px;
-    box-shadow:
-      0 0 0 1px rgba(13, 17, 20, 0.8),
-      0 0 0 3px rgba(244, 239, 226, 0.34) inset,
-      0 10px 26px rgba(8, 12, 14, 0.42);
+    outline-width: 3px;
+    outline-offset: -7px;
   }
 
   .mld-map[data-spin="1"] .mld-map__north {
     top: 50%;
-    padding: 2px 3px 1px;
-    font-size: 9.5px;
+    font-size: 10.5px;
     transform: translate(-50%, -50%) rotate(var(--north-angle, 0rad)) translateY(calc(-1 * var(--north-r, 62px)))
       rotate(calc(-1 * var(--north-angle, 0rad)));
   }
 }
 
-.mld-return {
+/* 返程回桂林：马戏红珐琅签 + 公交图标。 */
+.mld-btn.mld-return {
   position: absolute;
-  right: calc(12px + env(safe-area-inset-right));
-  top: calc(12px + var(--mld-map) + 10px + env(safe-area-inset-top));
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  right: calc(14px + env(safe-area-inset-right));
+  top: calc(12px + var(--mld-map) + 12px + env(safe-area-inset-top));
+  height: 40px;
+  padding: 0 16px 0 12px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+  font-size: 15px;
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
 }
 
-/* 全园导览：纸本地图摊在画面上；点空处 / M / Esc 收起。 */
+.mld-btn.mld-return:hover {
+  background: var(--mld-red-hi);
+  box-shadow: inset 0 0 0 3px var(--mld-red-hi), inset 0 0 0 4.5px var(--mld-cream), 0 3px 0 var(--mld-red-d);
+}
+
+.mld-btn.mld-return:active {
+  box-shadow: inset 0 0 0 3px var(--mld-red), inset 0 0 0 4.5px var(--mld-cream), 0 1px 0 var(--mld-red-d);
+}
+
+.mld-return__glyph {
+  width: 19px;
+  height: 19px;
+}
+
+/* 全园导览：瓷白铁皮地图摊在画面上；点空处 / M / Esc 收起。 */
 .mld-atlas {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom));
-  background: rgba(10, 16, 15, 0.46);
+  background: var(--mld-scrim);
   pointer-events: auto;
   touch-action: none;
 }
@@ -1016,138 +1226,169 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   box-sizing: border-box;
   width: min(760px, calc(100vw - 48px), calc((100vh - 64px) * var(--atlas-aspect)));
   aspect-ratio: var(--atlas-aspect);
-  padding: 8px;
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-paper);
-  box-shadow: 0 0 0 1px var(--ui-paper-line-strong), var(--ui-shadow-2);
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--mld-rivets), var(--mld-navy);
+  box-shadow: inset 0 0 0 4px var(--mld-navy), inset 0 0 0 5.5px var(--mld-cream), var(--mld-shadow-lift);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
 }
 
 .mld-atlas__canvas {
   display: block;
   width: 100%;
   height: 100%;
-  border-radius: var(--ui-r-xs);
-  box-shadow: 0 0 0 1px var(--ui-paper-line) inset;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px var(--mld-cream);
 }
 
 .mld-atlas__legend {
   position: absolute;
-  left: 18px;
-  bottom: 18px;
+  left: 22px;
+  bottom: 22px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   margin: 0;
-  padding: 4px 8px 4px 4px;
-  border-radius: var(--ui-r-xs);
-  background: rgba(251, 248, 240, 0.92);
-  color: var(--ui-ink);
-  font: 500 var(--ui-fs-xs) / 1 var(--ui-serif);
-  letter-spacing: var(--ui-track-body);
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: 0 2px 0 var(--mld-navy-d);
+  font: 600 var(--mld-fs-xs) / 1 var(--mld-font);
+  letter-spacing: var(--mld-track-body);
   pointer-events: none;
 }
 
 .mld-atlas__bus {
-  width: 20px;
-  height: 20px;
-  font-size: 12px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
 }
 
-/* 收起：一方朱印压在纸角（字压在印上），44 px 热区。 */
+.mld-atlas__bus .mld-ic {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
+/* 收起：马戏红圆章压在铁皮角，44 px 热区。 */
 .mld-atlas__close {
   position: absolute;
   top: -14px;
   right: -14px;
-  isolation: isolate;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
   padding: 0;
   border: 0;
-  background: transparent;
-  color: var(--ui-paper);
-  font: 600 var(--ui-fs-md) / 1 var(--ui-serif);
+  border-radius: 50%;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2px var(--mld-brass),
+    inset 0 0 0 4px var(--mld-red),
+    inset 0 0 0 5px var(--mld-cream),
+    0 3px 0 var(--mld-red-d);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-}
-
-.mld-atlas__close::before {
-  content: "";
-  position: absolute;
-  inset: 5px;
-  z-index: -1;
-  background: var(--ui-seal);
-  -webkit-mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
-  mask: var(--mld-seal-mask) center / 100% 100% no-repeat;
-  transform: rotate(-4deg);
   transition:
-    background-color var(--ui-fast) var(--ui-ease),
-    transform var(--ui-fast) var(--ui-ease);
+    background-color var(--mld-fast) var(--mld-ease),
+    transform var(--mld-fast) var(--mld-ease);
 }
 
-.mld-atlas__close:hover::before {
-  background: var(--ui-seal-hi);
-  transform: rotate(-4deg) scale(1.05);
+.mld-atlas__close .mld-ic {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2.2;
 }
 
-.mld-atlas__close:active::before {
-  transform: rotate(-4deg) scale(0.95);
+.mld-atlas__close:hover {
+  background: var(--mld-red-hi);
+}
+
+.mld-atlas__close:active {
+  transform: translateY(2px);
 }
 
 .mld-atlas__close:focus-visible {
-  outline: 2px solid var(--ui-paper);
-  outline-offset: 0;
-  border-radius: var(--ui-r-xs);
+  outline: 2px solid var(--mld-focus);
+  outline-offset: 2px;
 }
 
-.mld-return__glyph {
-  font-family: var(--ui-sans);
-  font-size: var(--ui-fs-md);
-  line-height: 1;
-}
-
+/* 互动提示：瓷白大圆键 + 马戏红燕尾彩带。 */
 .mld-prompt {
   position: absolute;
   left: 50%;
-  bottom: calc(66px + env(safe-area-inset-bottom));
+  bottom: calc(80px + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  gap: var(--ui-s-2);
-  height: var(--ui-h);
   max-width: calc(100vw - 32px);
-  padding: 0 var(--ui-s-4) 0 var(--ui-s-3);
-  border: 1px solid var(--ui-line-strong);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-float);
-  font-size: var(--ui-fs-sm);
-  letter-spacing: var(--ui-track);
   white-space: nowrap;
+  filter: drop-shadow(var(--mld-drop));
   transform: translateX(-50%);
   pointer-events: none;
 }
 
 .mld-prompt .mld-key {
-  border-color: transparent;
-  background: var(--ui-seal);
-  color: var(--ui-paper);
+  position: relative;
+  z-index: 1;
+  width: 46px;
+  height: 46px;
+  box-shadow:
+    inset 0 0 0 2.5px var(--mld-brass),
+    inset 0 0 0 4.5px var(--mld-cream),
+    inset 0 -5px 0 4.5px var(--mld-cream-2);
+  font-size: 22px;
 }
 
+.mld-prompt__text {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 40px;
+  margin-left: -12px;
+  padding: 0 30px 0 32px;
+  overflow: hidden;
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  font: 700 18px / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
+  text-overflow: ellipsis;
+  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 50%, 100% 100%, 0 100%, 14px 50%);
+}
+
+.mld-prompt__text::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 5px;
+  bottom: 5px;
+  border-block: 1.5px dashed rgba(247, 237, 213, 0.5);
+  pointer-events: none;
+}
+
+/* 底部按键条：珐琅长板，项与项之间一颗芥黄菱形。 */
 .mld-keys {
   position: absolute;
   left: 50%;
   bottom: calc(16px + env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  gap: var(--ui-s-4);
-  padding: 6px var(--ui-s-3);
-  border: 1px solid var(--ui-line);
-  border-radius: var(--ui-r-sm);
-  background: var(--ui-surface-float);
-  color: var(--ui-text-2);
-  font-size: var(--ui-fs-xs);
-  line-height: 1;
+  height: 44px;
+  padding: 0 16px 0 12px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  color: var(--mld-cream);
+  font: 500 13px / 1 var(--mld-font);
   white-space: nowrap;
   transform: translateX(-50%);
   pointer-events: none;
@@ -1159,9 +1400,19 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   gap: 3px;
 }
 
+.mld-keys__item + .mld-keys__item::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 11px 0 9px;
+  background: var(--mld-mustard);
+  transform: rotate(45deg);
+}
+
 .mld-keys__label {
-  margin-left: 3px;
-  letter-spacing: var(--ui-track-body);
+  margin-left: 4px;
+  letter-spacing: var(--mld-track-body);
 }
 
 /* 触屏：摇杆（左下）+ 跑 / 乘车（右下）；拖屏任意处转头。 */
@@ -1182,9 +1433,9 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   place-items: center;
   width: 124px;
   height: 124px;
-  border: 1px solid var(--ui-line-strong);
   border-radius: 50%;
-  background: var(--ui-surface-float);
+  background: rgba(28, 43, 85, 0.82);
+  box-shadow: inset 0 0 0 4px rgba(28, 43, 85, 0.9), inset 0 0 0 5.5px var(--mld-line-strong), var(--mld-drop);
   pointer-events: auto;
   touch-action: none;
 }
@@ -1192,14 +1443,19 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 .mld-stick__knob {
   width: 52px;
   height: 52px;
-  border: 1px solid var(--ui-line-hover);
   border-radius: 50%;
-  background: var(--ui-paper-dim);
-  transition: transform 120ms var(--ui-ease);
+  background: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2px var(--mld-brass),
+    inset 0 0 0 4px var(--mld-cream),
+    inset 0 -5px 0 4px var(--mld-cream-2),
+    0 2px 0 var(--mld-navy-d);
+  opacity: 0.86;
+  transition: transform 120ms var(--mld-ease);
 }
 
 .mld-stick[data-active="1"] .mld-stick__knob {
-  background: var(--ui-paper);
+  opacity: 1;
   transition: none;
 }
 
@@ -1207,21 +1463,22 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   position: absolute;
   display: grid;
   place-items: center;
-  border: 1px solid var(--ui-line-strong);
+  border: 0;
   border-radius: 50%;
-  background: var(--ui-surface-float);
-  color: var(--ui-text);
-  font: 600 var(--ui-fs-md) / 1 var(--ui-serif);
-  letter-spacing: var(--ui-track);
+  background: var(--mld-navy);
+  color: var(--mld-cream);
+  box-shadow: var(--mld-rule), var(--mld-drop);
+  font: 700 var(--mld-fs-md) / 1 var(--mld-disp);
+  letter-spacing: var(--mld-track);
   pointer-events: auto;
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
-  transition: transform var(--ui-press-t) var(--ui-ease-press), background-color var(--ui-fast) var(--ui-ease);
+  transition: transform var(--mld-press-t) var(--mld-ease-press), background-color var(--mld-fast) var(--mld-ease);
 }
 
 .mld-ui[data-touch="1"] .mld-touch:active {
-  transform: scale(var(--ui-press-seal));
+  transform: translateY(2px);
 }
 
 .mld-ui[data-touch="1"] .mld-touch--run {
@@ -1232,8 +1489,9 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 }
 
 .mld-ui[data-touch="1"] .mld-touch--run[aria-pressed="true"] {
-  border-color: var(--ui-jade-300);
-  background: var(--ui-jade-700);
+  background: var(--mld-mustard);
+  color: var(--mld-navy);
+  box-shadow: inset 0 0 0 3px var(--mld-mustard), inset 0 0 0 4.5px var(--mld-navy), var(--mld-drop);
 }
 
 .mld-ui[data-touch="1"] .mld-touch--act {
@@ -1241,10 +1499,14 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   bottom: calc(46px + env(safe-area-inset-bottom));
   width: 72px;
   height: 72px;
-  border-color: transparent;
-  background: var(--ui-seal);
-  color: var(--ui-paper);
-  font-size: var(--ui-fs-sm);
+  background: var(--mld-red);
+  color: var(--mld-cream);
+  box-shadow:
+    inset 0 0 0 2.5px var(--mld-brass),
+    inset 0 0 0 5px var(--mld-red),
+    inset 0 0 0 6.5px var(--mld-cream),
+    0 3px 0 var(--mld-red-d);
+  font-size: var(--mld-fs-sm);
 }
 
 /* 乘坐流程中（排队 → 出闸）角色按脚本走：摇杆 / 跑键藏起。 */
@@ -1253,7 +1515,7 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   display: none;
 }
 
-/* 乘坐视角匾（触屏，乘坐 / 停稳时）：墨青纸面 + 内衬印框；两键各一枚刻线小像 + 两字；环绕开着 = 宣纸签；按下印压。 */
+/* 乘坐视角板（触屏，乘坐 / 停稳时）：珐琅蓝板 + 内双线；两键各一枚线描小像 + 两字；环绕开着 = 瓷白键；按下压进投影。 */
 .mld-ridecam {
   display: none;
 }
@@ -1264,20 +1526,11 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   bottom: calc(46px + env(safe-area-inset-bottom));
   display: flex;
   gap: 2px;
-  padding: 5px;
-  border: 1px solid transparent;
-  border-radius: var(--ui-plaque-r);
-  background: var(--ui-plaque);
+  padding: 6px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: var(--mld-rule), var(--mld-drop);
   pointer-events: auto;
-}
-
-.mld-ridecam::after {
-  content: "";
-  position: absolute;
-  inset: var(--ui-plaque-inset);
-  border: 1px solid var(--ui-plaque-frame);
-  border-radius: var(--ui-r-xs);
-  pointer-events: none;
 }
 
 .mld-ridecam__key {
@@ -1288,25 +1541,25 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   align-content: center;
   gap: 4px;
   width: 56px;
-  height: 62px;
+  height: 60px;
   padding: 0;
   border: 0;
-  border-radius: var(--ui-r-xs);
+  border-radius: 6px;
   background: transparent;
-  color: var(--ui-text);
-  font: 600 var(--ui-fs-xs) / 1 var(--ui-serif);
-  letter-spacing: var(--ui-track);
+  color: var(--mld-cream);
+  font: 600 var(--mld-fs-xs) / 1 var(--mld-font);
+  letter-spacing: var(--mld-track);
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform var(--ui-press-t) var(--ui-ease-press), background-color var(--ui-fast) var(--ui-ease);
+  transition: transform var(--mld-press-t) var(--mld-ease-press), background-color var(--mld-fast) var(--mld-ease);
 }
 
 .mld-ridecam__key::before {
   content: "";
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   background: currentColor;
   -webkit-mask: var(--mld-ico) center / contain no-repeat;
   mask: var(--mld-ico) center / contain no-repeat;
@@ -1321,81 +1574,111 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 }
 
 .mld-ridecam__key:active {
-  background: var(--ui-wash-press);
-  transform: scale(var(--ui-press));
-  transition-duration: var(--ui-press-t);
+  background: var(--mld-red-press);
+  transform: translateY(1px);
 }
 
 .mld-ridecam__key[aria-pressed="true"] {
-  background: var(--ui-paper);
-  color: var(--ui-ink);
+  background: var(--mld-cream);
+  color: var(--mld-navy);
 }
 
 .mld-ridecam__key:focus-visible {
-  outline: var(--ui-focus-w) solid var(--ui-focus);
+  outline: var(--mld-focus-w) solid var(--mld-focus);
   outline-offset: -3px;
 }
 
-/* 触屏：右下「乘车」朱砂圆键就是互动入口，不再显示 PC 键盘的「F …」提示条（去重，也不教手机玩家按 F）。 */
+/* 触屏：右下「乘车」红圆键就是互动入口，不再显示 PC 键盘的「F …」提示条（去重，也不教手机玩家按 F）。 */
 .mld-ui[data-touch="1"] .mld-prompt {
   display: none !important;
 }
 
-/* 返程确认（模态：遮罩 + 宣纸）。 */
+/* 返程确认（模态：遮罩 + 瓷白铁皮牌）。 */
 .mld-sheet {
   position: absolute;
   inset: 0;
   z-index: 2;
   display: grid;
   place-items: center;
-  padding: var(--ui-s-4);
-  background: var(--ui-scrim);
+  padding: var(--mld-s-4);
+  background: var(--mld-scrim);
   pointer-events: auto;
 }
 
 .mld-sheet__paper {
   position: relative;
   width: min(360px, 100%);
-  padding: var(--ui-s-5);
-  border-radius: var(--ui-r-paper);
-  background: var(--ui-paper);
-  color: var(--ui-ink);
-  box-shadow: var(--ui-shadow-2);
-  animation: mld-rise var(--ui-slow) var(--ui-ease) both;
+  padding: 26px 26px 22px;
+  border-radius: 12px;
+  background: var(--mld-rivets), var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: inset 0 0 0 4px var(--mld-cream), inset 0 0 0 5.5px var(--mld-navy), var(--mld-shadow-lift);
+  animation: mld-rise var(--mld-slow) var(--mld-ease) both;
 }
 
 .mld-sheet__title {
   position: relative;
-  margin: 0 0 var(--ui-s-2);
-  font-size: var(--ui-fs-lg);
-  font-weight: 600;
-  line-height: var(--ui-lh-tight);
-  letter-spacing: var(--ui-track-title);
+  margin: 0 0 var(--mld-s-2);
+  font: 700 var(--mld-fs-lg) / var(--mld-lh-tight) var(--mld-disp);
+  letter-spacing: var(--mld-track-title);
 }
 
 .mld-sheet__body {
   position: relative;
-  margin: 0 0 var(--ui-s-5);
-  font-size: var(--ui-fs-sm);
-  line-height: var(--ui-lh);
-  color: var(--ui-ink-soft);
+  margin: 0 0 var(--mld-s-5);
+  font-size: var(--mld-fs-sm);
+  line-height: var(--mld-lh);
+  color: var(--mld-navy-soft);
 }
 
 .mld-sheet__actions {
   position: relative;
   display: flex;
   justify-content: flex-end;
-  gap: var(--ui-s-2);
+  gap: var(--mld-s-3);
 }
 
 .mld-sheet .mld-btn--ghost {
-  border-color: var(--ui-paper-line-strong);
-  color: var(--ui-ink);
+  color: var(--mld-navy);
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream-line-strong);
 }
 
 .mld-sheet .mld-btn--ghost:hover {
-  border-color: var(--ui-paper-line-strong);
-  background: var(--ui-paper-fill);
+  background: var(--mld-cream-fill);
+  box-shadow: inset 0 0 0 1.5px var(--mld-navy);
+}
+
+/* 宿主 toast（园区期间）：瓷白票根，两侧缺口 + 打孔线。 */
+body[data-merryland-active="1"] > .toast {
+  padding: 12px 28px 13px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--mld-cream);
+  color: var(--mld-navy);
+  box-shadow: inset 0 -3px 0 var(--mld-cream-2);
+  font: 600 15px / 1.2 var(--mld-font);
+  letter-spacing: 0.06em;
+  -webkit-mask: radial-gradient(circle 7px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 7px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle 7px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle 7px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+
+body[data-merryland-active="1"] > .toast::before,
+body[data-merryland-active="1"] > .toast::after {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  border-left: 2px dotted var(--mld-cream-line-strong);
+}
+
+body[data-merryland-active="1"] > .toast::before {
+  left: 13px;
+}
+
+body[data-merryland-active="1"] > .toast::after {
+  right: 13px;
 }
 
 /* ── 响应式 ───────────────────────────────────────────────────────── */
@@ -1420,12 +1703,12 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   }
 
   .mld-ticket__main {
-    padding: var(--ui-s-4);
+    padding: var(--mld-s-4);
   }
 
   .mld-ticket__route {
     grid-template-columns: 1fr;
-    gap: var(--ui-s-2);
+    gap: var(--mld-s-2);
   }
 
   .mld-ticket__track {
@@ -1441,7 +1724,7 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
 
 @media (max-width: 420px) {
   .mld-return__text {
-    font-size: var(--ui-fs-xs);
+    font-size: var(--mld-fs-xs);
   }
 
   .mld-zone {
@@ -1479,22 +1762,22 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
     min-width: 240px;
     max-height: 136px;
     margin-inline: auto;
-    padding: 8px var(--ui-s-3);
+    padding: 8px var(--mld-s-3);
   }
 
   .mld-card__head {
-    gap: var(--ui-s-2);
+    gap: var(--mld-s-2);
     margin-bottom: 4px;
   }
 
   .mld-card__seal {
     width: 22px;
     height: 22px;
-    font-size: var(--ui-fs-xs);
+    font-size: var(--mld-fs-xs);
   }
 
   .mld-card__name {
-    font-size: var(--ui-fs-sm);
+    font-size: var(--mld-fs-sm);
   }
 
   .mld-card__route,
@@ -1508,25 +1791,25 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   }
 
   .mld-card__phase {
-    font-size: var(--ui-fs-md);
+    font-size: var(--mld-fs-md);
     line-height: 1;
   }
 
   .mld-card__count {
-    font-size: var(--ui-fs-lg);
+    font-size: var(--mld-fs-lg);
   }
 
   .mld-card__detail {
     margin: 4px 0 5px;
     overflow: hidden;
-    font-size: var(--ui-fs-xs);
+    font-size: var(--mld-fs-xs);
     white-space: nowrap;
     text-overflow: ellipsis;
   }
 
   .mld-card__foot .mld-btn {
     height: 32px;
-    padding: 0 var(--ui-s-3);
+    padding: 0 var(--mld-s-3);
     font-size: 13px;
   }
 
@@ -1550,12 +1833,12 @@ body[data-merryland-active="1"] .mifen-pill--lazy {
   }
 
   .mld-veil {
-    gap: var(--ui-s-3);
+    gap: var(--mld-s-3);
   }
 
   .mld-ticket__main {
-    padding: var(--ui-s-3) var(--ui-s-4);
-    gap: var(--ui-s-2);
+    padding: var(--mld-s-3) var(--mld-s-4);
+    gap: var(--mld-s-2);
   }
 }
 

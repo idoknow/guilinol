@@ -22,6 +22,7 @@ import type { XZ } from '../survey.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
 import type { FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
+import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
   desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
@@ -530,6 +531,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   activityCounts(): Record<GuestActivity, number>
   /** V2-A 真人乘客：流程游客此刻坐哪（项目 id / 阶段 / 乘坐秒数 / 本批座位号）；不在流程里 null。 */
   flowSeat(i: number): FlowSeatInfo | null
+  /** V2 同班分组：游客此刻的组 id（-1 = 单人 / 不在组里）。 */
+  flowGroup(i: number): number
 } {
   const { paths, destinations, tier } = opts
   const graph = paths.graph
@@ -895,6 +898,113 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   /** 本轮被放行的玩家：项目 id + 本批座位号（读一次即清）。 */
   let playerSeat = 0
 
+  // ── V2 同班分组（ride-groups.ts）：只管流程项目；组 id 存 grpOf（-1 = 单人），队列里同组挨着 ──
+  const grpOf = new Int32Array(count).fill(-1)
+  /** 分组用独立随机流（不扰动主 rng 的游客选点序列）。 */
+  const grng = createRng((opts.seed ?? DEFAULT_SEED) ^ 0x5bd1e995)
+  let nextGroup = 0
+  /** 开场 / 跟随直接落位（画面外）时与队尾成组：每个项目当前在凑的组与还差几人。 */
+  const seedGrp = new Int32Array(destCount).fill(-1)
+  const seedLeft = new Int32Array(destCount)
+  /** 已放行过的组（后到的掉队组员不再往队里插，单独排队尾）；超 4096 清一次。 */
+  const boardedGroups = new Set<number>()
+  /** 开场散布中：不拉伴（开场直接落位的另按 seedGrp 成组，免得同伴一个落位一个还在半路）。 */
+  let seeding = true
+  const slotBuf: number[] = []
+  const entryBuf: QueueEntry[] = []
+  function entriesOf(d: DestState): QueueEntry[] {
+    entryBuf.length = 0
+    for (const aid of d.queueIds) entryBuf.push(aid === PLAYER ? { id: PLAYER, group: PLAYER_GROUP, size: 1 + rideParty().length } : { id: aid, group: grpOf[aid] })
+    return entryBuf
+  }
+  /** 流程项目重排队位：同组往组心收拢（queueSlots），玩家按整数队位。 */
+  function reslot(d: DestState): void {
+    const q = d.queueIds
+    const e = entriesOf(d)
+    const s = queueSlots(e, slotBuf)
+    publishQueue(d.spec.id, e)
+    for (let k = 0; k < q.length; k++) {
+      if (q[k] === PLAYER) placeInQueue(PLAYER, d, k)
+      else d.riders!.get(q[k])?.setSlot(s[k])
+    }
+  }
+  /** 游客进流程项目的队：组员后到插到本组最后一人身后；直接落位的按比例与队尾凑组。 */
+  function joinFlowQueue(i: number, d: DestState, snap: boolean): void {
+    const q = d.queueIds
+    let at = q.length
+    if (grpOf[i] >= 0 && boardedGroups.has(grpOf[i])) grpOf[i] = -1
+    const g = grpOf[i]
+    if (g >= 0) {
+      for (let k = q.length - 1; k >= 0; k--) {
+        if (q[k] !== PLAYER && grpOf[q[k]] === g) {
+          at = k + 1
+          break
+        }
+      }
+    } else if (snap) {
+      const tail = q.length > 0 ? q[q.length - 1] : PLAYER
+      if (seedLeft[d.index] > 0 && tail !== PLAYER && grpOf[tail] === seedGrp[d.index]) {
+        grpOf[i] = seedGrp[d.index]
+        seedLeft[d.index]--
+      } else {
+        const n = rollGroupSize(grng())
+        seedLeft[d.index] = n - 1
+        if (n > 1) {
+          grpOf[i] = nextGroup++
+          seedGrp[d.index] = grpOf[i]
+        }
+      }
+    }
+    // 掉队组员不插到玩家前面（玩家「前面 N 人」只减不增）：玩家在插入点之后就单独排队尾
+    if (at < q.length && playerDest === d.index && q.indexOf(PLAYER) >= at) {
+      at = q.length
+      grpOf[i] = -1
+    }
+    if (!snap && at === q.length) seedLeft[d.index] = 0
+    q.splice(at, 0, i)
+    const s = queueSlots(entriesOf(d), slotBuf)
+    flowJoin(i, d, s[at], snap)
+    reslot(d)
+  }
+  /** 出发去流程项目：身边 RECRUIT_M 内正在逛的游客按比例结伴同去（同速、同目的地，一起进牌坊）。 */
+  const recruitIdx: number[] = []
+  const recruitD2: number[] = []
+  function recruit(i: number, destIdx: number): void {
+    if (seeding || grpOf[i] >= 0 || !destStates[destIdx]?.flow) return
+    const want = rollGroupSize(grng()) - 1
+    if (want <= 0) return
+    const a = agents[i]
+    recruitIdx.length = 0
+    recruitD2.length = 0
+    const r2 = RECRUIT_M * RECRUIT_M
+    for (let j = 0; j < count; j++) {
+      const b = agents[j]
+      if (j === i || !b || b.activity !== 'walk' || grpOf[j] >= 0) continue
+      const d2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2
+      if (d2 > r2) continue
+      let k = recruitIdx.length
+      while (k > 0 && recruitD2[k - 1] > d2) k--
+      recruitIdx.splice(k, 0, j)
+      recruitD2.splice(k, 0, d2)
+      if (recruitIdx.length > want) {
+        recruitIdx.length = want
+        recruitD2.length = want
+      }
+    }
+    if (recruitIdx.length === 0) return
+    const g = nextGroup++
+    grpOf[i] = g
+    for (const j of recruitIdx) {
+      grpOf[j] = g
+      if (!assignRouteToDest(j, destIdx, 'walk')) {
+        grpOf[j] = -1
+        continue
+      }
+      agents[j].speed = a.speed
+      lastChoiceAt[j] = simTime
+    }
+  }
+
   /** 流程项目：游客入队（snap = 不在画面里，直接站到队位）。 */
   function flowJoin(i: number, d: DestState, slot: number, snap: boolean): void {
     const a = agents[i]
@@ -913,23 +1023,35 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     a.yaw = r.pose.yaw
   }
 
-  /** 流程项目放行一批：队首 capacity 人过闸（玩家也在其中就记下座位号）。 */
+  /** 流程项目放行一批：按组分座（ride-groups planBoarding：不拆组、放不下整组等下一班、单人补空），玩家也在其中就记下座位号。 */
   function flowAdmit(d: DestState): void {
     const q = d.queueIds
-    const batch = Math.min(q.length, d.capacity)
-    for (let k = 0; k < batch; k++) {
-      const aid = q[k]
+    const layout = seatLayout(d.spec.id, d.capacity)
+    const plan = planBoarding(entriesOf(d).slice(), layout)
+    const seats: BatchSeat[] = []
+    for (const p of plan.picks) {
+      const aid = p.id
       if (aid === PLAYER) {
         playerBoarded = d.spec.id
-        playerSeat = k
+        playerSeat = p.seats[0]
         playerDest = -1
+        seats.push({ seat: p.seats[0], kind: 'player', id: PLAYER, group: PLAYER_GROUP })
+        for (let k = 1; k < p.seats.length; k++) seats.push({ seat: p.seats[k], kind: 'remote', id: k - 1, group: PLAYER_GROUP })
         continue
       }
       const r = d.riders!.get(aid)
-      if (r?.admit(k)) agents[aid].activity = 'board'
+      if (r?.admit(p.seats[0])) agents[aid].activity = 'board'
+      seats.push({ seat: p.seats[0], kind: 'npc', id: aid, group: grpOf[aid] })
+      if (grpOf[aid] >= 0) {
+        if (boardedGroups.size > 4096) boardedGroups.clear()
+        boardedGroups.add(grpOf[aid])
+      }
     }
-    q.splice(0, batch)
-    for (let k = 0; k < q.length; k++) if (q[k] !== PLAYER) d.riders!.get(q[k])?.setSlot(k)
+    const rest = plan.rest.map(k => q[k])
+    q.length = 0
+    for (const aid of rest) q.push(aid)
+    reslot(d)
+    if (seats.length > 0) publishBatch(d.spec.id, layout, seats)
   }
 
   /** 流程项目逐游客推进；出口闸外 released → 回园路继续逛。 */
@@ -944,6 +1066,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     a.yaw = r.pose.yaw
     if (r.stage === 'idle') {
       d.riders!.delete(i)
+      grpOf[i] = -1
       const hit = paths.nearest(a.x, a.z)
       if (hit) {
         a.edge = hit.edge
@@ -977,6 +1100,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const nextIdx = pickRegularDest(compId, excludeIdx, night)
     if (nextIdx >= 0 && assignRouteToDest(i, nextIdx, 'walk')) {
       lastChoiceAt[i] = simTime
+      recruit(i, nextIdx)
       return
     }
 
@@ -1054,6 +1178,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
   function respawnAgent(i: number, night: number): void {
     const a = agents[i]
+    grpOf[i] = -1
     if (spawns.length > 0) {
       const sp = spawns[(rng() * spawns.length) | 0]
       a.edge = sp.edge
@@ -1087,6 +1212,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
 
     if (d.spec.kind === 'attraction' && !canQueue(d)) {
       // 队满（≥ 2 批）：在入口边看一会儿热闹再走，不往队尾硬塞
+      grpOf[i] = -1
       a.activity = 'linger'
       a.target = d.spec.id
       a.until = simTime + 6 + rng() * 14
@@ -1098,10 +1224,14 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       a.activity = 'queue'
       a.target = d.spec.id
       a.until = Infinity
+      if (d.flow) {
+        joinFlowQueue(i, d, arriveSnap)
+        return
+      }
+      grpOf[i] = -1
       const slot = d.queueIds.length
       d.queueIds.push(i)
-      if (d.flow) flowJoin(i, d, slot, arriveSnap)
-      else placeInQueue(i, d, slot)
+      placeInQueue(i, d, slot)
       return
     }
 
@@ -1282,6 +1412,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       arriveSnap = false
     }
   }
+  seeding = false
 
   function followPlayer(fx: number, fz: number, facing: XZ, night: number, teleport: boolean): void {
     const r2 = follow.r * follow.r
@@ -1331,6 +1462,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const di = followCand[c]
       const d = destStates[di]
       if (d.spec.kind === 'attraction' && !canQueue(d)) continue
+      grpOf[i] = -1
       a.activity = 'walk'
       a.edge = d.roadEdge
       a.s = d.roadS
@@ -1428,7 +1560,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const at = q.indexOf(PLAYER)
     if (at < 0) return
     q.splice(at, 1)
-    for (let k = at; k < q.length; k++) placeInQueue(q[k], d, k)
+    if (d.flow) reslot(d)
+    else for (let k = at; k < q.length; k++) placeInQueue(q[k], d, k)
   }
 
   function joinQueue(attractionId: string): number {
@@ -1439,6 +1572,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     playerBoarded = null
     const slot = d.queueIds.length
     d.queueIds.push(PLAYER)
+    seedLeft[d.index] = 0
     playerDest = d.index
     placeInQueue(PLAYER, d, slot)
     // 旧流程：玩家入队后最迟 8 s 首发；V1 流程项目不给玩家提速，照常排
@@ -1539,6 +1673,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     flowStage,
     flowMoving,
     flowSeat,
+    flowGroup: (i: number) => grpOf[i] ?? -1,
     nearAgents,
     activityCounts,
   }

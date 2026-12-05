@@ -2,15 +2,17 @@
  * 园区招牌图集（2048×1024，一张贴图一个材质）。招牌字只从各区片区卡 `spec.signs` 取（atlas/signs.ts 绑定、
  * atlas/land-signs.ts 汇总），本文件不写任何招牌文字，只管版式与配色；唯一自带文字的是返程站牌（游戏换乘指引，
  * 不是园区原型招牌）。透明底（alphaTest）用于云牌、徽标、圆盾等异形牌。
- * 白天受光，入夜按 emissive 微亮（灯箱 / 立体字效果）。
+ * V2-C 珐琅灯牌：拱顶铁皮 + 片区色内线 + 灯泡边，片区色跟片区走（atlas/signs.ts 绑定的片区卡前缀）。
+ * 白天受光，入夜按 emissive 整张点亮（灯泡边只画在贴图里，不加真灯）。
  */
 import * as THREE from 'three'
 import { MLD_LINE } from '../contract.ts'
-import { canvasTexture, SANS, SERIF } from '../kit.ts'
+import { strokeMldIcon } from '../brand/icons.ts'
+import { canvasTexture, SANS } from '../kit.ts'
 import { fitText, spacedText } from '../led.ts'
 import { atlasPlane } from '../station.ts'
 import { PARK_SIGNS } from './atlas/land-signs.ts'
-import { resolveAtlasSigns, type AtlasSignCell, type AtlasSignLines } from './atlas/signs.ts'
+import { ATLAS_SIGN_BIND, resolveAtlasSigns, type AtlasSignCell, type AtlasSignLines } from './atlas/signs.ts'
 
 export const PARK_ATLAS_W = 2048
 export const PARK_ATLAS_H = 1024
@@ -105,31 +107,49 @@ export function atlasRemap<G extends THREE.BufferGeometry>(g: G, key: AtlasKey):
   return g
 }
 
-const KAI = '"Kaiti TC","Kaiti SC","STKaiti","KaiTi","楷体","AR PL UKai CN",' + SERIF
+/** V2-C 珐琅灯牌招牌字：黑体粗（不用楷体 / 宋体）。 */
+const DISP = '"Hiragino Sans GB","PingFang SC","Heiti SC",' + SANS
+/** 招牌主字：拉丁字母 / 数字走老式粗衬线（Rockwell），汉字落到 DISP。 */
+const SLAB = '"Rockwell","American Typewriter",' + DISP
+/** 英文副字：人文无衬线，大写宽字距。 */
+const CAPS = '"Gill Sans","Avenir Next","Segoe UI",' + SANS
 /** 繁体立体字优先繁体字形字体。 */
 const HEI_TC = '"PingFang TC","Noto Sans CJK TC","Microsoft JhengHei",' + SANS
-const SERIF_TC = '"Noto Serif TC","Songti TC",' + SERIF
 
-type Font = 'serif' | 'sans' | 'kai' | 'heiTc' | 'serifTc'
-const FONT: Record<Font, string> = { serif: SERIF, sans: SANS, kai: KAI, heiTc: HEI_TC, serifTc: SERIF_TC }
+/** V2-C 令牌（与 merryland-ui.css 的 --mld-* 同值）。glass = 灯泡未亮的玻璃色。 */
+const B = {
+  navy: '#1c2b55',
+  cream: '#f7edd5',
+  brass: '#cfa14a',
+  bulb: '#ffe6a0',
+  glass: '#cdbb8e',
+  drop: '#0a1026',
+} as const
 
-interface Style {
-  /** 底色（null = 透明底立体字）。 */
-  bg: string | null
-  fg: string
-  /** 边框 / 英文色。 */
-  accent?: string
-  /** 立体字侧面色（向右下偏移）。 */
-  shade?: string
-  font?: Font
-  weight?: number
-  /** 英文副字色（副字 = 招牌第 2 行原文）。 */
-  enColor?: string
-  /** 圆角半径（相对高）。 */
-  round?: number
-  /** 双线金框。 */
-  frame?: boolean
+type Zone = 'gate' | 'china' | 'west' | 'dream' | 'pirate' | 'pacific' | 'europe' | 'mantuoluo'
+interface ZoneInk {
+  /** 片区色（内线 / 片区底）。 */
+  readonly c: string
+  /** 压深一档的字色（瓷白底上读得清）。 */
+  readonly ink: string
+  /** 浅色片区底（芥黄）配夜蓝字。 */
+  readonly light?: boolean
 }
+const ZONE: Record<Zone, ZoneInk> = {
+  gate: { c: '#e8aa36', ink: B.navy, light: true },
+  china: { c: '#cf3a2b', ink: '#b5301f' },
+  west: { c: '#8e5a2c', ink: '#774a22' },
+  dream: { c: '#d2557f', ink: '#b53f68' },
+  pirate: { c: '#2c6e8a', ink: '#235a72' },
+  pacific: { c: '#e0763a', ink: '#c25a22' },
+  europe: { c: '#3d5fb8', ink: '#3453a3' },
+  mantuoluo: { c: '#3e8a4f', ink: '#327342' },
+}
+/** 招牌归属片区 = 绑定的片区卡 key 前缀（片区色跟片区走）。 */
+const zoneOf = (key: AtlasSignCell): ZoneInk => ZONE[ATLAS_SIGN_BIND[key].sign.split('.')[0] as Zone]
+
+/** 牌面三款：plate 瓷白珐琅（片区色字 + 内线，灯泡未亮）；zone 片区色珐琅（瓷白字）；navy 夜蓝灯箱（瓷白字 + 片区色内线）。 */
+type Face = 'plate' | 'zone' | 'navy'
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const rr = Math.min(r, w / 2, h / 2)
@@ -146,6 +166,95 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath()
 }
 
+/** 拱顶珐琅牌外形：上沿半椭圆拱（拱高 rise），下角圆角 rb。 */
+function archPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rise: number, rb: number): void {
+  ctx.beginPath()
+  ctx.moveTo(x, y + rise)
+  ctx.ellipse(x + w / 2, y + rise, w / 2, rise, 0, Math.PI, Math.PI * 2)
+  ctx.lineTo(x + w, y + h - rb)
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rb, y + h)
+  ctx.lineTo(x + rb, y + h)
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rb)
+  ctx.closePath()
+}
+
+type Pt = readonly [number, number]
+
+/** 拱顶外形折线（灯泡沿它排）。 */
+function archPts(x: number, y: number, w: number, h: number, rise: number, rb: number): Pt[] {
+  const pts: Pt[] = []
+  for (let i = 0; i <= 48; i++) {
+    const t = Math.PI * (1 + i / 48)
+    pts.push([x + w / 2 + (w / 2) * Math.cos(t), y + rise + rise * Math.sin(t)])
+  }
+  for (const [cx, a0] of [[x + w - rb, 0], [x + rb, Math.PI / 2]] as const) {
+    for (let i = 0; i <= 6; i++) {
+      const a = a0 + (i / 6) * (Math.PI / 2)
+      pts.push([cx + rb * Math.cos(a), y + h - rb + rb * Math.sin(a)])
+    }
+  }
+  pts.push(pts[0])
+  return pts
+}
+
+/** 圆角矩形折线（顺时针，自上沿左端起）。 */
+function rectPts(x: number, y: number, w: number, h: number, rr: number): Pt[] {
+  const pts: Pt[] = []
+  const corners = [[x + w - rr, y + rr, -Math.PI / 2], [x + w - rr, y + h - rr, 0], [x + rr, y + h - rr, Math.PI / 2], [x + rr, y + rr, Math.PI]] as const
+  for (const [cx, cy, a0] of corners) {
+    for (let i = 0; i <= 6; i++) {
+      const a = a0 + (i / 6) * (Math.PI / 2)
+      pts.push([cx + rr * Math.cos(a), cy + rr * Math.sin(a)])
+    }
+  }
+  pts.push(pts[0])
+  return pts
+}
+
+/** 灯泡边：沿闭合折线等距点灯泡（间距按周长取整，首尾不挤）；够大时点一粒高光。入夜靠贴图自发光整体点亮，不加真灯。 */
+function bulbs(ctx: CanvasRenderingContext2D, pts: readonly Pt[], gap: number, r: number, color: string): void {
+  let total = 0
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+  const step = total / Math.max(8, Math.round(total / gap))
+  ctx.fillStyle = color
+  const hi: Pt[] = []
+  let d = 0
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = pts[i - 1]
+    const [bx, by] = pts[i]
+    const seg = Math.hypot(bx - ax, by - ay)
+    while (d < seg - 1e-6) {
+      const u = d / seg
+      const px = ax + (bx - ax) * u
+      const py = ay + (by - ay) * u
+      ctx.beginPath()
+      ctx.arc(px, py, r, 0, Math.PI * 2)
+      ctx.fill()
+      hi.push([px, py])
+      d += step
+    }
+    d -= seg
+  }
+  if (r < 2.2) return
+  ctx.fillStyle = 'rgba(255,252,240,0.85)'
+  for (const [px, py] of hi) {
+    ctx.beginPath()
+    ctx.arc(px - r * 0.3, py - r * 0.3, r * 0.36, 0, Math.PI * 2)
+    ctx.fill()
+  }
+}
+
+/** 招牌字：放得下就按 track（em）加字距，放不下退回 fitText 缩字。 */
+function bText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, maxW: number, font: (px: number) => string, px: number, color: string, track: number): void {
+  ctx.fillStyle = color
+  ctx.textBaseline = 'middle'
+  ctx.font = font(px)
+  const n = [...text].length
+  const sp = px * track
+  if (ctx.measureText(text).width + sp * (n - 1) <= maxW) spacedText(ctx, text, cx, cy, sp, 'center')
+  else fitText(ctx, text, cx, cy, maxW, font, px, 'center')
+}
+
 /** 文字（可带立体侧面）。 */
 function solidText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, font: (px: number) => string, px: number, fg: string, shade?: string): void {
   ctx.textBaseline = 'middle'
@@ -158,37 +267,51 @@ function solidText(ctx: CanvasRenderingContext2D, text: string, x: number, y: nu
   fitText(ctx, text, x, y, maxW, font, px, 'center')
 }
 
-/** 通用横牌：底板 + 框 + 主字（+ 英文副字）。lines = 招牌原文行（第 1 行主字，第 2 行副字）。 */
-function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], st: Style): void {
+/**
+ * 珐琅灯牌横牌：拱顶铁皮 + 夜底下沿厚度 + 内线 + 灯泡边 + 主字（+ 英文副字）。
+ * lines = 招牌原文行（第 1 行主字，第 2 行副字）；face 定三款牌面，z 定片区色。
+ */
+function sign(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string[], face: Face, z: ZoneInk): void {
   const [cn, en] = lines
-  const [x, y, x1, y1] = r
-  const w = x1 - x
-  const h = y1 - y
-  const pad = Math.max(2, h * 0.05)
-  if (st.bg) {
-    ctx.fillStyle = st.bg
-    roundRect(ctx, x + pad, y + pad, w - pad * 2, h - pad * 2, h * (st.round ?? 0.08))
-    ctx.fill()
-    if (st.frame !== false && st.accent) {
-      ctx.strokeStyle = st.accent
-      ctx.lineWidth = Math.max(1.5, h * 0.035)
-      roundRect(ctx, x + pad * 2.4, y + pad * 2.4, w - pad * 4.8, h - pad * 4.8, h * (st.round ?? 0.08) * 0.7)
-      ctx.stroke()
-    }
+  const [x0, y0, x1, y1] = r
+  const W = x1 - x0
+  const H = y1 - y0
+  const m = Math.max(2, H * 0.035)
+  const dy = Math.max(2, H * 0.045)
+  const x = x0 + m
+  const y = y0 + m
+  const w = W - m * 2
+  const h = H - m * 2 - dy
+  const rise = h * 0.24
+  const rb = h * 0.12
+  const bg = face === 'plate' ? B.cream : face === 'zone' ? z.c : B.navy
+  const line = face === 'plate' ? z.c : face === 'zone' ? (z.light ? B.navy : B.cream) : z.c
+  const ink = face === 'plate' ? z.ink : face === 'zone' && z.light ? B.navy : B.cream
+  const lamp = face === 'plate' ? B.glass : face === 'zone' && z.light ? B.cream : B.bulb
+  ctx.fillStyle = B.drop
+  archPath(ctx, x, y + dy, w, h, rise, rb)
+  ctx.fill()
+  ctx.fillStyle = bg
+  archPath(ctx, x, y, w, h, rise, rb)
+  ctx.fill()
+  const li = h * 0.065
+  ctx.strokeStyle = line
+  ctx.lineWidth = Math.max(1.5, h * 0.03)
+  archPath(ctx, x + li, y + li, w - li * 2, h - li * 2, rise * 0.86, rb * 0.6)
+  ctx.stroke()
+  const bi = h * 0.15
+  bulbs(ctx, archPts(x + bi, y + bi, w - bi * 2, h - bi * 2, rise * 0.72, rb * 0.4), h * 0.1, Math.max(1, h * 0.028), lamp)
+  const maxW = w - (bi + h * 0.2) * 2
+  const font = (px: number) => `700 ${px}px ${SLAB}`
+  if (!en) {
+    bText(ctx, cn, x + w / 2, y + h * 0.56, maxW, font, Math.round(h * 0.5), ink, 0.08)
+    return
   }
-  const fam = FONT[st.font ?? 'serif']
-  const weight = st.weight ?? 800
-  const hasEn = Boolean(en)
-  solidText(ctx, cn, x + w / 2, y + h * (hasEn ? 0.4 : 0.53), w - h * 0.5, px => `${weight} ${px}px ${fam}`, Math.round(h * (hasEn ? 0.46 : 0.62)), st.fg, st.shade)
-  if (en) {
-    ctx.fillStyle = st.enColor ?? st.accent ?? st.fg
-    ctx.textBaseline = 'middle'
-    const px = Math.round(h * 0.17)
-    ctx.font = `700 ${px}px ${SANS}`
-    const tw = ctx.measureText(en).width
-    if (tw > w - h * 0.4) fitText(ctx, en, x + w / 2, y + h * 0.78, w - h * 0.4, p => `700 ${p}px ${SANS}`, px, 'center')
-    else spacedText(ctx, en, x + w / 2, y + h * 0.78, Math.min(h * 0.04, (w - h * 0.4 - tw) / Math.max(1, en.length)), 'center')
-  }
+  bText(ctx, cn, x + w / 2, y + h * 0.46, maxW, font, Math.round(h * 0.38), ink, 0.08)
+  const px = Math.max(8, Math.round(h * 0.12))
+  ctx.globalAlpha = 0.9
+  bText(ctx, en, x + w / 2, y + h * 0.73, maxW, p => `600 ${p}px ${CAPS}`, px, ink, 0.3)
+  ctx.globalAlpha = 1
 }
 
 /** 骷髅交叉骨。cx/cy 为头骨中心，s 为头骨半宽。 */
@@ -606,33 +729,32 @@ function drawFiveA(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
   ctx.fillText(rest, sx + wl + 10, cy)
 }
 
-/** 神马影院竖匾：蓝底金字红龙框。 */
+/** 神马影院竖匾：中国城红珐琅竖牌 + 瓷白内线 + 灯泡边 + 瓷白竖排字。 */
 function drawShenma(ctx: CanvasRenderingContext2D, r: Rect, text: string): void {
-  const [x, y, x1, y1] = r
-  const w = x1 - x
-  const h = y1 - y
-  ctx.fillStyle = '#b8352a'
-  ctx.fillRect(x + 4, y + 4, w - 8, h - 8)
-  // 龙鳞纹边
-  ctx.fillStyle = '#e2b14e'
-  for (let i = 0; i < 18; i++) {
-    const yy = y + 12 + (i * (h - 24)) / 17
-    for (const xx of [x + 10, x1 - 10]) {
-      ctx.beginPath()
-      ctx.arc(xx, yy, 4, 0, Math.PI * 2)
-      ctx.fill()
-    }
-  }
-  ctx.fillStyle = '#1f3f86'
-  ctx.fillRect(x + 18, y + 18, w - 36, h - 36)
-  ctx.strokeStyle = '#e2b14e'
+  const [x0, y0, x1, y1] = r
+  const W = x1 - x0
+  const H = y1 - y0
+  const x = x0 + 5
+  const y = y0 + 5
+  const w = W - 10
+  const h = H - 16
+  const rr = w * 0.14
+  ctx.fillStyle = B.drop
+  roundRect(ctx, x, y + 6, w, h, rr)
+  ctx.fill()
+  ctx.fillStyle = ZONE.china.c
+  roundRect(ctx, x, y, w, h, rr)
+  ctx.fill()
+  ctx.strokeStyle = B.cream
   ctx.lineWidth = 3
-  ctx.strokeRect(x + 22, y + 22, w - 44, h - 44)
+  roundRect(ctx, x + 7, y + 7, w - 14, h - 14, rr * 0.7)
+  ctx.stroke()
+  bulbs(ctx, rectPts(x + 17, y + 17, w - 34, h - 34, rr * 0.4), 13, 3.2, B.bulb)
   const chars = [...text]
-  ctx.textBaseline = 'middle'
-  chars.forEach((ch, i) => {
-    solidText(ctx, ch, x + w / 2, y + 40 + i * ((h - 80) / (chars.length - 0.8)) + 20, w - 50, px => `800 ${px}px ${KAI}`, Math.round(w * 0.55), '#f4d27a', '#6a4a10')
-  })
+  const top = y + 38
+  const slot = (h - 76) / Math.max(1, chars.length)
+  const px = Math.round(Math.min(w * 0.5, slot * 0.78))
+  chars.forEach((ch, i) => bText(ctx, ch, x + w / 2, top + slot * (i + 0.5), w - 44, p => `700 ${p}px ${DISP}`, px, B.cream, 0))
 }
 
 /** 禁止攀爬警示牌：白底红圈斜杠 + 红字。 */
@@ -675,48 +797,45 @@ function drawNoClimb(ctx: CanvasRenderingContext2D, r: Rect, text: string): void
   solidText(ctx, text, x + h + (w - h) / 2 - 4, cy, w - h - 20, px => `900 ${px}px ${SANS}`, Math.round(h * 0.34), '#d0262a')
 }
 
-/** 返程站牌（保留 v1 版式，按 512×256 相对排布）。 */
+/** 返程站牌（游戏换乘指引）：夜蓝珐琅板 + 瓷白内线 + 灯泡边，顶部红色站名带配公交图标。按 512×256 相对排布。 */
 function drawReturn(ctx: CanvasRenderingContext2D, r: Rect): void {
-  const [x, y, x1, y1] = r
-  const w = x1 - x
-  const h = y1 - y
-  const k = h / 192
-  ctx.fillStyle = '#f4efe2'
-  ctx.fillRect(x, y, w, h)
-  ctx.strokeStyle = 'rgba(42,48,44,0.6)'
-  ctx.lineWidth = 3
-  ctx.strokeRect(x + 8, y + 8, w - 16, h - 16)
-  ctx.fillStyle = '#1f5e50'
-  ctx.fillRect(x + 13, y + 13, w - 26, 62 * k)
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#f4efe2'
-  fitText(ctx, '返程专线 · 回桂林', x + w / 2, y + 44 * k, w - 60, px => `700 ${px}px ${SERIF}`, Math.round(34 * k), 'center')
-  ctx.fillStyle = '#a9503c'
-  fitText(ctx, '随时发车', x + w / 2, y + 108 * k, w - 60, px => `700 ${px}px ${SERIF}`, Math.round(40 * k), 'center')
-  ctx.fillStyle = '#2a302c'
-  fitText(ctx, `${MLD_LINE.to} → ${MLD_LINE.from}`, x + w / 2, y + 150 * k, w - 40, px => `500 ${px}px ${SANS}`, Math.round(17 * k), 'center')
-  ctx.fillStyle = 'rgba(42,48,44,0.7)'
-  fitText(ctx, '走到车门前按 F（触屏点「上车」）', x + w / 2, y + 174 * k, w - 40, px => `500 ${px}px ${SANS}`, Math.round(14 * k), 'center')
-}
-
-/** 木牌（西部木屋街 / 港口）：木纹底 + 字。 */
-function woodSign(ctx: CanvasRenderingContext2D, r: Rect, text: string, fg: string, bg = '#6b4226', font: Font = 'serif'): void {
-  const [x, y, x1, y1] = r
-  const w = x1 - x
-  const h = y1 - y
-  ctx.fillStyle = bg
-  roundRect(ctx, x + 3, y + 3, w - 6, h - 6, h * 0.12)
+  const [x0, y0, x1, y1] = r
+  const x = x0 + 6
+  const y = y0 + 6
+  const w = x1 - x0 - 12
+  const h = y1 - y0 - 18
+  const k = h / 238
+  ctx.fillStyle = B.drop
+  roundRect(ctx, x, y + 6, w, h, 16 * k)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(0,0,0,0.25)'
-  ctx.lineWidth = 1
-  for (let i = 1; i < 5; i++) {
-    const yy = y + (h * i) / 5
-    ctx.beginPath()
-    ctx.moveTo(x + 8, yy)
-    ctx.bezierCurveTo(x + w * 0.3, yy - 2, x + w * 0.7, yy + 2, x1 - 8, yy)
-    ctx.stroke()
-  }
-  solidText(ctx, text, x + w / 2, y + h * 0.53, w - h * 0.4, px => `800 ${px}px ${FONT[font]}`, Math.round(h * 0.52), fg, 'rgba(0,0,0,0.45)')
+  ctx.fillStyle = B.navy
+  roundRect(ctx, x, y, w, h, 16 * k)
+  ctx.fill()
+  ctx.strokeStyle = B.cream
+  ctx.lineWidth = 3
+  roundRect(ctx, x + 8, y + 8, w - 16, h - 16, 11 * k)
+  ctx.stroke()
+  bulbs(ctx, rectPts(x + 18, y + 18, w - 36, h - 36, 8 * k), 15 * k, 2.8 * k, B.bulb)
+  const bandY = y + 34 * k
+  const bandH = 62 * k
+  ctx.fillStyle = ZONE.china.c
+  roundRect(ctx, x + 34, bandY, w - 68, bandH, 8 * k)
+  ctx.fill()
+  const head = '返程专线 · 回桂林'
+  const hpx = Math.round(32 * k)
+  ctx.font = `700 ${hpx}px ${DISP}`
+  const tw = Math.min(ctx.measureText(head).width, w - 170)
+  const icon = 34 * k
+  const cx = x + w / 2 + (icon + 12) / 2
+  strokeMldIcon(ctx, 'bus', cx - tw / 2 - 12 - icon / 2, bandY + bandH / 2, icon, B.cream, 2)
+  ctx.fillStyle = B.cream
+  ctx.textBaseline = 'middle'
+  fitText(ctx, head, cx, bandY + bandH / 2, w - 170, px => `700 ${px}px ${DISP}`, hpx, 'center')
+  bText(ctx, '随时发车', x + w / 2, y + 134 * k, w - 80, px => `700 ${px}px ${DISP}`, Math.round(42 * k), B.bulb, 0.12)
+  ctx.fillStyle = B.cream
+  fitText(ctx, `${MLD_LINE.to} → ${MLD_LINE.from}`, x + w / 2, y + 180 * k, w - 80, px => `600 ${px}px ${SANS}`, Math.round(19 * k), 'center')
+  ctx.fillStyle = 'rgba(247,237,213,0.72)'
+  fitText(ctx, '走到车门前按 F（触屏点「上车」）', x + w / 2, y + 208 * k, w - 80, px => `500 ${px}px ${SANS}`, Math.round(15 * k), 'center')
 }
 
 /** 画整张图集。招牌字一律取自 T（片区卡 spec.signs 原文，见 atlas/signs.ts），本函数只定版式与配色。 */
@@ -731,72 +850,71 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines): void {
     f()
     ctx.restore()
   }
-  const put = (key: AtlasSignCell, st: Style) => clip(R[key], () => sign(ctx, R[key], T[key], st))
-  const wood = (key: AtlasSignCell, fg: string, bg?: string, font?: Font) => clip(R[key], () => woodSign(ctx, R[key], T[key][0], fg, bg, font))
+  const put = (key: AtlasSignCell, face: Face) => clip(R[key], () => sign(ctx, R[key], T[key], face, zoneOf(key)))
 
-  // 正门 A 票口
+  // 正门 A 票口（女儿墙、AAAAA 云牌、P 徽、5A 红匾、飞翔环带是实拍原型件，保持原样）
   clip(R.gate, () => drawGate(ctx, R.gate, T.gate))
   clip(R.aaaaa, () => drawAaaaa(ctx, R.aaaaa, T.aaaaa))
   clip(R.pBadge, () => drawPBadge(ctx, R.pBadge, T.pBadge[0]))
   clip(R.fiveA, () => drawFiveA(ctx, R.fiveA, T.fiveA[0]))
   clip(R.skyBand, () => drawSkyBand(ctx, R.skyBand))
-  put('tickets', { bg: '#1d3f9a', fg: '#ffffff', accent: '#ffffff', font: 'sans' })
+  put('tickets', 'navy')
   clip(R.returnSign, () => drawReturn(ctx, R.returnSign))
 
   // 欢乐中国城
-  put('china', { bg: '#14514a', fg: '#f4d27a', accent: '#e2b14e', shade: '#5a4210', font: 'kai', round: 0.03 })
+  put('china', 'zone')
   clip(R.shenma, () => drawShenma(ctx, R.shenma, T.shenma[0]))
-  put('carousel', { bg: '#6d1f4f', fg: '#ffe7a8', accent: '#3fb7a0' })
-  put('swing', { bg: '#1e4f9a', fg: '#ffffff', accent: '#e8f0ff' })
-  put('spin', { bg: '#1b1b1b', fg: '#ffd21f', accent: '#ffd21f', font: 'sans' })
-  put('shop', { bg: '#3b2a20', fg: '#f2d48c', accent: '#c49a4a', font: 'kai' })
-  put('folk', { bg: '#7a4a2a', fg: '#f6e3b4', accent: '#e0b060', font: 'kai' })
+  put('carousel', 'plate')
+  put('swing', 'navy')
+  put('spin', 'zone')
+  put('shop', 'plate')
+  put('folk', 'zone')
 
   // 美国西部
-  wood('canyonBridge', '#f7e2b6', '#4a2c1a')
+  put('canyonBridge', 'zone')
   clip(R.noClimb, () => drawNoClimb(ctx, R.noClimb, T.noClimb[0]))
-  wood('bank1849', '#f7e2b6', '#5a3420', 'serif')
-  put('hongtianlei', { bg: '#4a2a5e', fg: '#ffe14a', accent: '#c27adf', shade: '#2a1030' })
-  put('journey', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', enColor: '#1d3f9a', shade: '#e0a000' })
-  wood('magicCastle', '#fbe6bf', '#4a2c1a')
-  put('qJourney', { bg: '#ffd21f', fg: '#7a1f6e', accent: '#c2185b', shade: '#e0a000' })
+  put('bank1849', 'zone')
+  put('hongtianlei', 'navy')
+  put('journey', 'plate')
+  put('magicCastle', 'plate')
+  put('qJourney', 'plate')
 
   // 梦幻世界
-  put('flying', { bg: '#e2551f', fg: '#ffffff', accent: '#ffe0b0' })
-  put('dreamCastle', { bg: '#b07ad6', fg: '#fff6c8', accent: '#ffe27a' })
-  put('scream', { bg: '#4a2a3a', fg: '#f2cf6a', accent: '#c49a4a' })
-  put('pixels', { bg: '#ffffff', fg: '#d0262a', accent: '#d0262a', font: 'sans', weight: 900, shade: '#7a1010' })
-  put('waterWorld', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', enColor: '#ffe27a', shade: '#0c3a80' })
-  put('qWater', { bg: '#1f6fd0', fg: '#ffffff', accent: '#ffd21f', shade: '#0c3a80' })
-  put('factory', { bg: '#0f7c86', fg: '#ffd23a', accent: '#ffd23a', font: 'sans', weight: 900, shade: '#7a5a00' })
-  put('theatre', { bg: '#8a1f3a', fg: '#ffe7a8', accent: '#f2cf6a' })
+  put('flying', 'zone')
+  put('dreamCastle', 'plate')
+  put('scream', 'navy')
+  put('pixels', 'plate')
+  put('waterWorld', 'zone')
+  put('qWater', 'zone')
+  put('factory', 'plate')
+  put('theatre', 'navy')
 
-  // 海盗村
-  put('pirateShip', { bg: '#efe6d2', fg: '#d0221e', accent: '#7a4a2a', shade: '#5a0e0c', font: 'sans', weight: 900 })
+  // 海盗村（圆盾、骷髅旗是纯图形）
+  put('pirateShip', 'plate')
   clip(R.jolly, () => drawJolly(ctx, R.jolly))
   clip(R.flag, () => drawFlag(ctx, R.flag))
-  put('storm', { bg: '#1446a0', fg: '#ffffff', accent: '#ffd21f' })
-  wood('harbor', '#f7ecd6', '#4a2c1a')
+  put('storm', 'zone')
+  put('harbor', 'navy')
 
   // 南太平洋
-  wood('bungee', '#ffffff', '#c2451e', 'sans')
-  wood('surf', '#fff1c8', '#5a3a1e')
-  put('coaster', { bg: '#7a3a1e', fg: '#ffe0a0', accent: '#d0262a' })
-  put('laser', { bg: '#1f4a3a', fg: '#ffe14a', accent: '#ffe14a' })
-  put('rainbow', { bg: '#f3ecdc', fg: '#8a3a22', accent: '#2f8f9a' })
+  put('bungee', 'zone')
+  put('surf', 'plate')
+  put('coaster', 'navy')
+  put('laser', 'zone')
+  put('rainbow', 'plate')
 
   // 欧洲区
-  put('marco', { bg: '#2b2f6e', fg: '#ffe7a8', accent: '#f2cf6a' })
-  put('nineArch', { bg: '#f3f1ea', fg: '#3a2a20', accent: '#5a4030', font: 'kai' })
-  put('venice', { bg: '#f08a8a', fg: '#ffffff', accent: '#ffffff' })
-  put('panda', { bg: '#3a3a8a', fg: '#ffffff', accent: '#ffd23a' })
-  put('kart', { bg: '#111111', fg: '#ffffff', accent: '#e0262a', font: 'sans', weight: 900 })
+  put('marco', 'zone')
+  put('nineArch', 'plate')
+  put('venice', 'plate')
+  put('panda', 'zone')
+  put('kart', 'navy')
 
   // 曼佗罗园
-  put('windRain', { bg: '#3a1f16', fg: '#f2cf6a', accent: '#c49a4a', font: 'kai' })
-  put('fuman', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai', shade: '#3a2a08' })
-  put('yuelao', { bg: '#121212', fg: '#e8c25a', accent: '#b89040', font: 'kai' })
-  put('cruise', { bg: '#5a1f16', fg: '#ffe7a8', accent: '#f2cf6a', font: 'kai' })
+  put('windRain', 'zone')
+  put('fuman', 'navy')
+  put('yuelao', 'plate')
+  put('cruise', 'zone')
 }
 
 /**

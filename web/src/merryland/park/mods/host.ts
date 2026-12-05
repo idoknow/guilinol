@@ -62,6 +62,13 @@ export interface ModInstance {
   hud?(): ModHud | null
   /** 处理 F；接住返回 true。 */
   interact?(): boolean
+  /**
+   * 乘坐中操控（V1-RIDE-FLOW「乘坐中操控（输入轴，12-05）」）：本项目乘坐段要 WASD / 触屏摇杆时返回动作词（如「开船」），
+   * 不要返回 null。只在 busy() 为 true 时被问；给了词，runtime 每帧把轴经 axis() 交来，按键提示「WASD 行走」换成这个词。
+   */
+  steer?(): string | null
+  /** 输入轴：x 右正、y 前正，各分量 ∈ [-1, 1]，松手回 0；只在 steer() 给词时、step 之前调。 */
+  axis?(x: number, y: number): void
   step?(dt: number, t: number, night: number): void
   takeToast?(): string | null
   /** 离园复位。 */
@@ -83,6 +90,10 @@ export interface ModHost {
   readonly busy: boolean
   hud(): ModHud | null
   interact(): boolean
+  /** 占用中的插件要轴时的动作词（null = 没人要轴，乘坐中照旧）。 */
+  steer(): string | null
+  /** 把合成轴交给要轴的插件（没人要就丢掉）。 */
+  axis(x: number, y: number): void
   step(dt: number, t: number, night: number): void
   takeToast(): string | null
   reset(): void
@@ -141,6 +152,13 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
       if (o) return o.m.interact?.() ?? false
       for (const x of live) if (x.m.hud?.() && x.m.interact?.()) return true
       return false
+    },
+    steer() {
+      return owner()?.m.steer?.() || null
+    },
+    axis(x, y) {
+      const o = owner()
+      if (o?.m.steer?.()) o.m.axis?.(x, y)
     },
     step(dt, t, night) {
       for (const x of live) x.m.step?.(dt, t, night)
