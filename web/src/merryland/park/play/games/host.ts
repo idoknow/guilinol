@@ -17,7 +17,7 @@ import { createLocalLink } from '../glol-link.ts'
 import { browserStampStorage, type StampStorage } from '../stamps.ts'
 import { walkable } from '../../../collision.ts'
 import { createBorrower } from './borrow.ts'
-import { DODGE_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
+import { DODGE_SITE, TOP_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, nearRing, ringClear, ringFront, ringLane } from './sites.ts'
 import { XIUQIU_ROOM, createXiuqiu, homeSpot, inCourt, type XiuqiuGame } from './xiuqiu/rules.ts'
 import { createXiuqiuView } from './xiuqiu/view.ts'
 import { RINGTOSS_ROOM, createRingToss, type RingTossGame } from './ringtoss/rules.ts'
@@ -38,6 +38,8 @@ import { FREEZE, FREEZE_ROOM, atFreezeStart, bellAt, callerAt, createFreeze, fre
 import { createFreezeView } from './freeze/view.ts'
 import { DODGE, DODGE_ROOM, atDodge, courtAt, courtOf, createDodge, dodgeSpot, inCourt as inDodge, nearDodge, sideline, type DodgeGame } from './dodge/rules.ts'
 import { createDodgeView } from './dodge/view.ts'
+import { TOP, TOP_ROOM, atTop, createTop, nearTop, ringAt, ringOf, topSpot, type TopGame } from './top/rules.ts'
+import { createTopView } from './top/view.ts'
 import { DRUM_AHEAD_S, createGamePanel, type DrumView, type PanelRow, type PanelView, type RiddleCard } from './panel.ts'
 
 export const GAME_ME = 'me'
@@ -84,7 +86,7 @@ export interface GameHostOptions {
   readonly storage?: StampStorage | null
 }
 
-export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze' | 'dodge'
+export type GameKey = 'xiuqiu' | 'ringtoss' | 'dragon' | 'riddle' | 'parade' | 'lantern' | 'rat' | 'photo' | 'freeze' | 'dodge' | 'top'
 
 export interface GameHostState {
   readonly xiuqiu: string
@@ -97,6 +99,7 @@ export interface GameHostState {
   readonly photo: string
   readonly freeze: string
   readonly dodge: string
+  readonly top: string
   /** 舞龙全队气势（不在局 null）。 */
   readonly qi: number | null
   readonly seated: GameKey | null
@@ -1373,10 +1376,114 @@ export function createGameHost(o: GameHostOptions): GameHost {
     result: null,
   }
 
-  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo, freeze, dodge] as const
-  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles, ...fView.obstacles, ...sView.obstacles]
+  // ── 斗陀螺 ──
+  const td = TOP_SITE
+  const ttView = createTopView(o.toon, o.tier, td)
+  group.add(ttView.group)
+  let ttg: TopGame | null = null
+  /** 本机正被这桌 walkTo（验收自动追陀螺）。 */
+  let ttWalk = false
+  /** `?verify` 自动：追到自己陀螺外侧、转速低于 0.6 就抽。 */
+  let autoTop = false
+  const ttRelease = () => {
+    if (!ttWalk) return
+    ttWalk = false
+    o.player.stopWalk()
+  }
+  const top: Table = {
+    key: 'top',
+    name: td.name,
+    seal: '陀',
+    room: createSessionRoom({ rules: TOP_ROOM, fill: fill(td.c, () => top.room.seats()) }),
+    at: td.c,
+    canJoin: (x, z) => atTop(td, x, z),
+    wandered: (x, z) => !nearTop(td, x, z, 3),
+    walks: false,
+    watchR: TOP.roamR + WATCH_M,
+    drop: id => ttg?.drop(id),
+    bonus: () => 0,
+    drum: () => null,
+    feat: () => (ttg && ttg.done && !ttg.out(GAME_ME) && ttg.players.length >= 2 ? { id: 'merryland.top.last', label: '转到最后' } : null),
+    begin(seed, ids) {
+      ttView.clear()
+      ttRelease()
+      ttg = createTop({ seed, ids, bots: new Set(ids.filter(isNpc)) })
+    },
+    end() {
+      ttg = null
+      ttRelease()
+      ttView.clear()
+    },
+    stepGame(dt) {
+      const g = ttg
+      if (!g) return null
+      if (top.room.seat(GAME_ME)) {
+        const me = ringOf(td, o.player.x, o.player.z)
+        g.input(GAME_ME, { kind: 'pos', a: me.a, b: me.b })
+        if (verifyProbe && autoTop && !g.out(GAME_ME) && g.phase === 'play') {
+          const t = g.top(GAME_ME)
+          const r = Math.hypot(t.a, t.b) || 1
+          const w = { a: t.a + (t.a / r) * 1.0, b: t.b + (t.b / r) * 1.0 }
+          if (Math.hypot(me.a - w.a, me.b - w.b) > 0.4) {
+            const p = ringAt(td, w.a, w.b)
+            const q = ringAt(td, t.a, t.b)
+            o.player.walkTo(p.x, p.z, Math.atan2(q.x - p.x, q.z - p.z))
+            ttWalk = true
+          } else ttRelease()
+          if (t.spin < 0.6 && g.canWhip(GAME_ME)) g.input(GAME_ME, { kind: 'whip' })
+        } else ttRelease()
+      } else ttRelease()
+      let rows: readonly ResultRow[] | null = null
+      for (const e of g.step(dt)) if (e.type === 'done') rows = e.rows
+      top.stepLobby()
+      return rows
+    },
+    stepLobby() {
+      const g = ttg
+      const seats = top.room.seats()
+      const ids = g ? g.players : seats.map(s => s.id)
+      for (const s of seats) {
+        if (s.kind !== 'npc') continue
+        const i = ids.indexOf(s.id)
+        if (i < 0) continue
+        const h = topSpot(i, ids.length)
+        const q = g ? g.pos(s.id) : h
+        const t = g ? g.top(s.id) : { a: h.ta, b: h.tb }
+        const p = ringAt(td, q.a, q.b)
+        const f = ringAt(td, t.a, t.b)
+        const fx = f.x - p.x
+        const fz = f.z - p.z
+        const n = Math.hypot(fx, fz) || 1
+        borrower.steer(s.id, p.x, p.z, fx / n, fz / n, g && !g.out(s.id) ? 3.6 : undefined)
+      }
+    },
+    stepView(dt) {
+      const g = ttg && !ttg.done ? ttg : null
+      ttView.step(dt, g ? g.players.map(id => ({ top: g.top(id), who: id === GAME_ME ? ringOf(td, o.player.x, o.player.z) : g.pos(id), lash: g.lastWhip(id) })) : null)
+    },
+    input: () => !!ttg && ttg.input(GAME_ME, { kind: 'whip' }),
+    playHud: () => (ttg && !ttg.done && !ttg.out(GAME_ME) && ttg.canWhip(GAME_ME) ? { prompt: '抽一鞭', act: '抽' } : null),
+    playStatus() {
+      const g = ttg
+      if (!g) return ''
+      const t = g.top(GAME_ME)
+      if (t.out) return t.out === 'ring' ? '出圈了 · 场边看' : '倒了 · 场边看'
+      const left = `${Math.ceil(g.timeLeft())} 秒`
+      if (g.phase === 'ready') return `放陀螺 · ${left}`
+      return `转速 ${'●'.repeat(Math.max(1, Math.ceil(t.spin * 5)))} · ${left}`
+    },
+    scores: () => ttg?.scores() ?? null,
+    meter: () => null,
+    setVisible(v) {
+      ttView.group.visible = v
+    },
+    result: null,
+  }
+
+  const tables = [xiuqiu, ringtoss, dragon, riddle, parade, lantern, rat, photo, freeze, dodge, top] as const
+  const obstacles: MldObstacle[] = [...xView.obstacles, ...rView.obstacles, ...dView.obstacles, ...gView.obstacles, ...lView.obstacles, ...tView.obstacles, ...hView.obstacles, ...fView.obstacles, ...sView.obstacles, ...ttView.obstacles]
   o.extra.push(...obstacles)
-  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles + fView.triangles + sView.triangles
+  const triangles = xView.triangles + rView.triangles + dView.triangles + gView.triangles + pView.triangles + lView.triangles + tView.triangles + hView.triangles + fView.triangles + sView.triangles + ttView.triangles
   /** 本机正被套圈 / 舞龙接管走位。 */
   let walking = false
 
@@ -1533,6 +1640,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
         photo: photo.room.phase,
         freeze: freeze.room.phase,
         dodge: dodge.room.phase,
+        top: top.room.phase,
         qi: dgm ? Math.round(dgm.qi * 100) / 100 : null,
         seated: seated()?.key ?? null,
         tickets: link.balance(),
@@ -1717,6 +1825,26 @@ export function createGameHost(o: GameHostOptions): GameHost {
             bag: g?.bag() ?? null,
             scores: g?.scores() ?? [],
             view: sView.probe(),
+          }
+        },
+        /** 斗陀螺：本机自动追自己的陀螺、转速低就抽（false 关）。 */
+        autoTop(on = true) {
+          autoTop = on
+        },
+        /** 斗陀螺圈 / 本局（取景用）。 */
+        topAt: () => {
+          const g = ttg
+          return {
+            c: td.c,
+            ringR: TOP.ringR,
+            home: ringAt(td, topSpot(0, 5).a, topSpot(0, 5).b),
+            tri: ttView.triangles,
+            meshes: ttView.group.children.length,
+            phase: g?.phase ?? null,
+            me: g ? { ...g.pos(GAME_ME), top: g.top(GAME_ME), whips: g.whips(GAME_ME), bumps: g.bumps(GAME_ME), out: g.out(GAME_ME), can: g.canWhip(GAME_ME) } : null,
+            players: g ? g.players.map(id => ({ id, ...g.top(id) })) : [],
+            scores: g?.scores() ?? [],
+            view: ttView.probe(),
           }
         },
         /** 一二三木头人：本机自动跑（safe 转身就停 / greedy 盯着也跑；false 关）。 */
