@@ -25,6 +25,7 @@ import { COASTER_SEAT, coasterRide } from './coaster.ts'
 import { coasterSeat } from '../../rides/pacific.coaster/seat.ts'
 import { surfDispatch } from '../../rides/pacific.surf/seat.ts'
 import { laserSeat } from '../../rides/pacific.laser/seat.ts'
+import { BUNGEE_UNLOAD, bungeeLandBlend, bungeeSlotDx } from '../../rides/pacific.bungee/seat.ts'
 import { lerp, mod, smooth } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -404,17 +405,40 @@ export function pacificRides(b: ParkBuild): void {
   registerSeat(b, 'pacific.coaster', coasterSeat(cPose, coaster.cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look))
   registerSeat(b, 'pacific.surf', dispatch.seat)
   registerSeat(b, 'pacific.laser', laserSeat(bPose, laser))
-  // 蹦极：跳客眼睛（倒挂时头朝下 → 视线朝湖面）；艇上 / 笼里看塔
+  // 蹦极：跳客眼睛（倒挂时头朝下 → 视线朝湖面）；艇上 / 笼里看塔。capacity 2 按 slot 左右分座（rides/pacific.bungee/seat.ts），
+  // 落站（landed）从塔顶缓降到湖边码头下客点，避免瞬移；离座后框架再沿出口通道走上岸。
   const jm = new THREE.Matrix4()
   const jl = new THREE.Matrix4()
   const jt = new THREE.Matrix4()
-  registerSeat(b, 'pacific.bungee', (t, seat, fwd) => {
+  const topP = new THREE.Vector3()
+  const pierP = new THREE.Vector3()
+  const pierF = new THREE.Vector3(-1, -0.08, -0.18).normalize()
+  // 同批最多 capacity 2 名乘客，按 slot 各记一份落站时钟（座位回调对所有 rider 共用）。
+  const lastStage = new Map<number, string>()
+  const landAt = new Map<number, number>()
+  registerSeat(b, 'pacific.bungee', (t, seat, fwd, ctx) => {
     if (!jumperLocal(bg, t, jl, boatRoot, jt)) return false
+    const stage = ctx?.stage ?? 'ride'
+    const slot = Math.max(0, Math.floor(ctx?.slot ?? 0))
+    const dx = bungeeSlotDx(slot)
     jm.copy(bg.m).multiply(jl)
-    seat.set(0, 1.6 * BG_JUMPER_S, 0.12).applyMatrix4(jm)
+    topP.set(dx, 1.6 * BG_JUMPER_S, 0.12).applyMatrix4(jm)
     const c = mod(t, BUNGEE_CYCLE)
-    if (c >= BUNGEE_JUMP && c < BUNGEE_UNHOOK) fwd.set(0, -1, 0.25).transformDirection(bg.m)
-    else fwd.set(0, -0.25, 1).transformDirection(jm)
+    const jump = c >= BUNGEE_JUMP && c < BUNGEE_UNHOOK
+    if (stage === 'landed') {
+      if (lastStage.get(slot) !== 'landed') landAt.set(slot, t)
+      // 码头站位：两名乘客在码头岸端并排（沿甲板宽 z 分开），脸朝出口园路
+      const [ux, uz] = BUNGEE_UNLOAD
+      const side = dx > 0 ? 1 : -1
+      pierP.set(ux, groundHeight(ux, uz) + 1.6, uz + side * 0.35)
+      seat.lerpVectors(topP, pierP, bungeeLandBlend(t - (landAt.get(slot) ?? t)))
+      fwd.copy(pierF)
+    } else {
+      seat.copy(topP)
+      if (jump) fwd.set(0, -1, 0.25).transformDirection(bg.m)
+      else fwd.set(0, -0.25, 1).transformDirection(jm)
+    }
+    lastStage.set(slot, stage)
     return true
   })
 }
