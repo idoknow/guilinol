@@ -5,6 +5,7 @@
  * 新玩法 / 额外项目合入时在这里加一行：seal = 该玩法 HUD 牌匾上的印字，位置取入座点或场心。
  */
 import { BUMP_SITE } from '../extras/bumper/site.ts'
+import { CLAW_SITE } from '../extras/claw/site.ts'
 import { SHOOT_SITE } from '../extras/shooting/site.ts'
 import { DRAGON_SITE, LANTERN_SITE, PARADE_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from './games/sites.ts'
 
@@ -29,4 +30,5 @@ export const PLAY_MARKS: readonly PlayMark[] = [
   mark(LANTERN_SITE.id, '灯', LANTERN_SITE.course.steps),
   mark('extra.shooting', '靶', SHOOT_SITE.counter),
   mark('extra.bumper', '碰', BUMP_SITE.c),
+  mark('extra.claw', '抓', CLAW_SITE.origin),
 ]
