@@ -38,6 +38,8 @@ const ME_NAME = '我'
 const SHOW_M = { desktop: 70, mobile: 40 } as const
 /** 借游客半径。 */
 const BORROW_M = 45
+/** 附近借不满时远处补人：这么远内、直线可走（不穿水 / 房）的游客走过来。 */
+const BORROW_FAR = { reach: 90, clear: (x: number, z: number) => walkable(x, z, 0.3) } as const
 /** 观战半径（场边多远算在看）。 */
 const WATCH_M = 6
 /** 游客步速（估 NPC 走到灯下几秒）。 */
@@ -167,7 +169,7 @@ export function createGameHost(o: GameHostOptions): GameHost {
   /** 从 near 附近借游客补位；名字避开本桌已有座位（同桌不重名）。 */
   const fill = (near: readonly [number, number], seated: () => readonly { readonly name: string }[]) => (n: number, taken: ReadonlySet<string>) => {
     const used = new Set(seated().map(s => s.name))
-    return borrower.take(n, near, BORROW_M, taken).map(b => {
+    return borrower.take(n, near, BORROW_M, taken, BORROW_FAR).map(b => {
       const name = npcName(b.agent.id, used)
       used.add(name)
       return { id: b.id, name }
@@ -1192,6 +1194,12 @@ export function createGameHost(o: GameHostOptions): GameHost {
             meshes: pView.group.children.length,
             view: pView.probe(),
           }
+        },
+        /** 借游客诊断：near 周围可借游客数（45 m 内 / 90 m 内 / 90 m 内直线可走）。 */
+        lendable(x: number, z: number) {
+          const ok = (a: (typeof o.agents)[number]) => a.activity === 'walk' || a.activity === 'linger' || a.activity === 'photo'
+          const all = o.agents.filter(ok).map(a => ({ a, d: Math.hypot(a.x - x, a.z - z) }))
+          return { total: o.agents.length, lendable: all.length, near: all.filter(c => c.d <= BORROW_M).length, far: all.filter(c => c.d > BORROW_M && c.d <= BORROW_FAR.reach).length, held: borrower.count }
         },
         /** 放河灯：本机自动放灯 + 沿岸点赞。 */
         autoLantern(on = true) {
