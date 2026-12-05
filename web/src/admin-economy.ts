@@ -58,7 +58,7 @@ export function economyPage(d: EconomyPageDeps): void {
     d.setQuery(q)
     void load(q)
   })
-  d.main.append(card('金额流水', [form, h('p', {class: 'adm-sub'}, '服务端钱包是余额的唯一来源；每一笔入账、扣款、冲正都在这里。')]), slot)
+  d.main.append(card('查找玩家', [form, h('p', {class: 'adm-sub'}, '服务端钱包是余额的唯一来源；每一笔入账、扣款、冲正都在这里。')]), slot)
   if (d.query) void load(d.query)
   else slot.append(d.emptyState('输入玩家 UID 查看流水', '也可以从「用户与权限」的用户详情跳过来'))
 
