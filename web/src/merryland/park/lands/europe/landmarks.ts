@@ -21,6 +21,8 @@ import {
 } from '../../kits/european.ts'
 import { buildPandaCastle } from './castle.ts'
 import { buildKartCircuit } from './kart-build.ts'
+import { registerSeat } from '../../life/seats.ts'
+import { veniceSeat } from '../../rides/europe.venice/seat.ts'
 
 const PAL = MLD_LAND_PALETTE.europe
 const PI = Math.PI
@@ -132,8 +134,11 @@ function yellowTower(b: ParkBuild, near: boolean): void {
 /** 威尼斯商店（mld_europe_1_08）：珊瑚粉联排楼身 + 中央四级阶梯山墙 + 雉堞 + 挑出角楼 + 三连拱 + 两侧蓝鳞尖塔。 */
 function veniceShop(b: ParkBuild, near: boolean): void {
   const ph = MLD_SITES.pinkHouse
-  const p = place(b, 'europe', ph.x, ph.z, frontToRoad(ph.x, ph.z, ph.rot, ph.hd))
+  const ry = frontToRoad(ph.x, ph.z, ph.rot, ph.hd)
+  const p = place(b, 'europe', ph.x, ph.z, ry)
   const k = p.k
+  // V1 逛店座位（IDOK-644）：店内第一视角参观路线，见 rides/europe.venice/
+  registerSeat(b, 'europe.venice', veniceSeat({ x: ph.x, z: ph.z, ry, hw: ph.hw, hd: ph.hd }, groundHeight))
   const W = ph.hw * 2
   const D = ph.hd * 2
   const fz = ph.hd + 0.03
