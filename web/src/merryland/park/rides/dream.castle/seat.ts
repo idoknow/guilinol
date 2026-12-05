@@ -1,0 +1,52 @@
+import { Matrix4, Vector3 } from 'three'
+import { LoopPath } from '../../kits/ride-parts-west-dream.ts'
+import type { SeatFn } from '../../life/seats.ts'
+import { rideDuration } from '../../play/ride-flow.ts'
+
+export const CAPACITY = 30
+export const DURATION = rideDuration(180)
+const EYE = 1.6
+const UPPER = EYE + 4.2
+
+// 局部米数。绕喷泉两侧进廊下，折回楼梯脚。阳台中心线在前栏以内。
+const route = new LoopPath([
+  [-0.95, EYE, 5.85], [-0.95, EYE, 4.95], [-2.2, EYE, 3.7],
+  [-2.2, EYE, -0.55], [-4.4, EYE, -0.55], [-4.4, EYE, 4.95],
+  [-5.6, EYE, 4.95], [-5.6, UPPER, 0.8], [-5.6, UPPER, -0.6],
+  [5.6, UPPER, -0.6], [5.6, UPPER, 0.8], [5.6, EYE, 4.95],
+  [4.4, EYE, 4.95], [4.4, EYE, -0.55], [2.2, EYE, -0.55],
+  [2.2, EYE, 3.7], [0.95, EYE, 4.95], [0.95, EYE, 5.85],
+], false)
+
+// 一批经过窄门时依次发步。行走中的人同速，间隔恒定；抵达后在出口候离场。
+const HEADWAY_M = 1.65
+const WALK_MPS = (route.length + (CAPACITY - 1) * HEADWAY_M) / DURATION
+export function tourDistance(seconds: number, slot: number): number {
+  return Math.min(route.length, Math.max(0, seconds * WALK_MPS - slot * HEADWAY_M))
+}
+
+export function castleSeat(model: Matrix4): SeatFn {
+  const ahead = new Vector3()
+  return (t, eye, forward, ctx) => {
+    const slot = ctx?.slot ?? 0
+    if (!Number.isInteger(slot) || slot < 0 || slot >= CAPACITY) return false
+    const seconds = ctx?.stage === 'landed' ? DURATION : ctx?.rideT ?? t % DURATION
+    const d = tourDistance(seconds, slot)
+    route.at(d, eye)
+    route.at(d - 0.65, forward)
+    route.at(d + 0.65, ahead)
+    forward.subVectors(ahead, forward)
+    forward.y *= 0.18
+    forward.normalize()
+    // 二层从踏步转入平廊后，视线渐转向窗外的前庭。
+    if (eye.y >= UPPER - 0.01) {
+      const overlook = Math.max(0, Math.min(1, (5 - Math.abs(eye.x)) / 2))
+      forward.multiplyScalar(1 - overlook)
+      forward.y -= 0.24 * overlook
+      forward.z += overlook
+    }
+    forward.transformDirection(model)
+    eye.applyMatrix4(model)
+    return true
+  }
+}

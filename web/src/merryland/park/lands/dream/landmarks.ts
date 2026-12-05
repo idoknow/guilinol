@@ -15,11 +15,12 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { rideHeightK, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
-import { fenceLine, localSeat, Route, steps } from '../../kits/ride-parts-west-dream.ts'
+import { fenceLine, steps } from '../../kits/ride-parts-west-dream.ts'
 import { FAIRY_EXAGGERATION, bulbDome, candyColumn, cartoonWindow, fairyTower, scallopTrim, scaleSpire, wavyWall, windmill } from '../../kits/fairy.ts'
 import { GOLD, bm, faceRoad, frontToRoad, glow, place, shade, sign, world, type ParkBuild } from '../../kits/legacy.ts'
 import { nearestOnPaths } from '../placing.ts'
 import type { XZ } from '../../survey.ts'
+import { castleSeat } from '../../rides/dream.castle/seat.ts'
 import { DREAM_SPEC } from './spec.ts'
 import { flyingTower, screamSwing, waterWorld } from './rides.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
@@ -76,10 +77,11 @@ function dreamCastle(b: ParkBuild): void {
   if (!mob) fenceLine(k.at(0, BAL, 0), -4.95, 0.75, 4.95, 0.75, PINK, CREAM, 1.0, 1.0)
   else k.box(PINK, 9.8, 0.9, 0.12, 0, BAL + 0.45, 0.75)
   // 左右楼梯（x ±5.6，从 z 4.4 向后升到阳台）+ 扶手
-  const STEP_N = mob ? 4 : 6
+  const STEP_N = 12
+  const tread = (4.95 - 0.8) / STEP_N
   for (const e of [-1, 1]) {
-    steps(k, e * 5.6, 4.4, 0, 1.2, BAL, STEP_N, CREAM, 3.6 / STEP_N)
-    if (!mob) bm(k, PINK, e * 6.25, 1.0, 4.4, e * 6.25, BAL + 1.0, 0.8, 0.1)
+    steps(k, e * 5.6, 4.95 - tread / 2, 0, 1.2, BAL, STEP_N, CREAM, tread)
+    if (!mob) bm(k, PINK, e * 6.25, 1.0, 4.95, e * 6.25, BAL + 1.0, 0.8, 0.1)
   }
   // ── 庭院围墙：两侧墙 + 前墙两段 + 拱门门楣 + 粉紫壁柱 + 半圆冠饰；墙顶城垛
   for (const e of [-1, 1]) {
@@ -147,20 +149,7 @@ function dreamCastle(b: ParkBuild): void {
   glow(p, 0, crown - 0.4, -4.2, 0xfff0d0, 1.6)
   glow(p, 0, 1.8, 2.2, 0x9ad8ff, 1.2)
   shade(p, 20, 14)
-  // ── 第一视角：参观循环（眼高 1.6 m，步速 ≈ 1.1 m/s；阳台段停 4 s 俯看前庭与园路）
-  const E = 1.6
-  const UP = BAL + E
-  const front = (d: THREE.Vector3) => d.set(d.x * 0.25, -0.18, 1)
-  const route = new Route([
-    { pts: [[0, E, 9.5], [0, E, FZ], [-3.0, E, 4.9], [-5.6, E, 4.9]], dur: 9 },
-    { pts: [[-5.6, E, 4.9], [-5.6, UP, 0.8], [-5.6, UP, 0.1]], dur: 5, look: d => d.set(d.x, d.y * 0.35, d.z) },
-    { pts: [[-5.6, UP, 0.1], [-1.2, UP, 0.1]], dur: 4.5, look: front },
-    { pts: [[-1.2, UP, 0.1], [-1.2, UP, 0.1]], dur: 4, look: d => d.set(0, -0.22, 1) },
-    { pts: [[-1.2, UP, 0.1], [5.6, UP, 0.1], [5.6, UP, 0.8]], dur: 6.5, look: front },
-    { pts: [[5.6, UP, 0.8], [5.6, E, 4.9]], dur: 4.5, look: d => d.set(d.x, d.y * 0.35, d.z) },
-    { pts: [[5.6, E, 4.9], [3.0, E, 4.9], [0, E, FZ], [0, E, 9.5]], dur: 9 },
-  ])
-  registerSeat(b, 'dream.castle', localSeat(p, (t, eye, dir) => route.at(t, eye, dir)))
+  registerSeat(b, 'dream.castle', castleSeat(p.k.m))
 }
 
 // ── PIXELS STATION ──────────────────────────────────────────────────────

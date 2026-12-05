@@ -41,7 +41,7 @@ export const DREAM_SPURS: Readonly<Record<DreamGateId, Spur>> = {
   theatre: { entrance: [S.joyTheatre.x, S.joyTheatre.z + 9], from: P(151.4, -150.6) },
   pixels: { entrance: [S.pixelsStation.x, S.pixelsStation.z + 5], from: P(200.7, -154.7) },
   scream: { entrance: [S.screamSwing.x, S.screamSwing.z + 7], from: P(234.0, -133.6) },
-  castle: { entrance: [S.dreamCastle.x, S.dreamCastle.z + 8], from: P(260.4, -126.7) },
+  castle: { entrance: [S.dreamCastle.x - 2, S.dreamCastle.z + 8], from: P(260.4, -126.7) },
   factory: { entrance: [S.magicFactory.x, S.magicFactory.z + 8], from: P(304.0, -113.4) },
   water: { entrance: [S.waterWorld.x - 12, S.waterWorld.z], from: P(315.4, -108.8) },
 }
