@@ -378,6 +378,9 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         }
       } else prompt = '乘返程专线回桂林'
     }
+    // V1 乘坐流程：触屏互动键按阶段换字 / 藏起，乘坐中给视角匾
+    const flow = state === 'park' && !park.inTransit && park.flow.busy ? park.flow.touch() : null
+    if (flow && !play.photo && !park.games.busy && !park.mods.busy) act = flow.act
     ui.setHud({
       zone: MLD_ZONE_LABEL[zone].name,
       zoneEn: MLD_ZONE_LABEL[zone].en,
@@ -387,6 +390,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       stamps: play.count(),
       photo: play.photo,
       act,
+      flow,
     })
     const p = park.pose()
     mapPose.x = p.x
@@ -674,7 +678,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       rendererTextures: mem.textures,
       fps: park ? fps : 0,
       budget: { drawCalls: MLD_BUDGET.drawCalls, triangles: MLD_BUDGET.triangles, textureBytes: MLD_BUDGET.textureBytes },
-      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats() } : {}),
+      ...(park ? { stream: park.streamStats(), tier: park.tier, crowd: park.crowdStats(), atmos: park.atmosStats(), frame: park.frameStats(), flow: park.flow.state() } : {}),
       ...(lastLeak ? { leak: { ...lastLeak, unreleased: [...lastLeak.unreleased] } } : {}),
     }
   }

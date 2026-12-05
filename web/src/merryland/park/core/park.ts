@@ -45,12 +45,17 @@ import { bakeStaticCaster, createTreeCaster } from '../base/casters.ts'
 import { createTreeCull } from '../base/treecull.ts'
 import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
-import { beginQueueMazes, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
-import { withMazeQueues } from '../dress/queue-maze.ts'
+import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
+import { pathEdgeDist, withMazeQueues } from '../dress/queue-maze.ts'
+import { enclosureOneWays, planEnclosures, riderGeoOf, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
+import { createFlowSession, type FlowProject, type FlowSession } from '../flow-session.ts'
+import { FLOW_BIG, rideDuration } from '../play/ride-flow.ts'
+import type { CrowdFlow } from '../life/sim.ts'
 import { createPlaySession, type PlaySession } from '../play/session.ts'
 import { createGameHost, type GameHost } from '../play/games/host.ts'
-import { createModHost, type ModHost } from '../mods/host.ts'
+import { gameClaims } from '../play/games/sites.ts'
+import { collectMods, createModHost, flowConfigs, type ModHost } from '../mods/host.ts'
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
 import { getPathQuery } from './paths.ts'
 import { createCrowd } from '../life/crowd.ts'
@@ -83,8 +88,10 @@ export interface ParkScene {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
   readonly player: ParkPlayer
-  /** IDOK-644 项目 F 互动（排队 / 乘坐）。 */
+  /** IDOK-644 项目 F 互动（排队 / 乘坐）：开了 flow 的项目走 V1 全流程，其余走旧会话。 */
   readonly ride: RideSession
+  /** IDOK-644 V1 乘坐全流程（玩家侧；探针 / 截图验收读 state()）。 */
+  readonly flow: FlowSession
   /** IDOK-644 R5 集印 + 合影（场景零几何，只经 HUD / toast 表现；step 内推进，dispose 时清会话态）。 */
   readonly play: PlaySession
   /** IDOK-644 V1 小游戏（抢绣球 / 套圈）：在座时 F 先给这里。 */
@@ -328,14 +335,31 @@ export function createPark(): ParkScene {
   const bus = entrance.bus
   // 迷宫按当前占地 / 入口 / 碰撞现算；先画（栏 / 牌坊 / 亭碰撞进 b.extra、禁入区进 b.clear），种树与路边带随后避开。
   const mazes = planParkMazes(b, landSpecs().flatMap(l => l.attractions), getPathQuery())
-  buildQueueMazes(b, mazes.plans, tier)
-  /** 换上迷宫队列的片区卡（人群排队 / F 互动 / 护栏都按迷宫折线）。 */
-  const queuedSpecs = withMazeQueues(landSpecs(), mazes.plans)
+  // IDOK-644 V1 项目插件（park/rides/<id>/index.ts）：导出 flow 的项目才开乘坐全流程。
+  const modList = collectMods()
+  const flowCfg = flowConfigs(modList)
+  // IDOK-644 V1 乘坐流程围合：迷宫 + 引道 + 站台 + 出口通道围死（只有牌坊进、出口闸出）；迷宫出口闸机挪到围合出口闸。
+  const enclosures = planEnclosures({
+    edgeDist: pathEdgeDist(getPathQuery()),
+    extra: [...b.extra],
+    mazes: mazes.plans,
+    attractions: landSpecs().flatMap(l => l.attractions),
+    flows: flowCfg,
+  })
+  const mazePlans = withEnclosureExits(mazes.plans, enclosures)
+  buildQueueMazes(b, mazePlans, tier)
+  buildEnclosures(b, enclosures, mazePlans, tier)
+  /** 换上围合队列的片区卡（人群排队 / F 互动 / 护栏都按围合排队折线）。 */
+  const queuedSpecs = withEnclosureQueues(withMazeQueues(landSpecs(), mazePlans), enclosures)
   plantTrees(b)
+  // IDOK-644 V1 小游戏场地先占位：路边带 / 护栏绕开场子，求解完撤掉（每个采样点固定取一次随机数，别处不连带变）。
+  const gameClaim = gameClaims()
+  b.extra.push(...gameClaim)
   // 路边带在种树之后：自带种子、不动共享 b.rng，树位逐位不变；求解时避开树干碰撞。
   buildDressing(b)
-  // IDOK-644 项目护栏：路边带之后（只占空地，不压园路 / 排队栏 / 迷宫），薄墙碰撞进 b.extra。
-  buildFences(b, queuedSpecs, tier, mazes.plans)
+  // IDOK-644 项目护栏：路边带之后（只占空地，不压园路 / 排队栏 / 迷宫），薄墙碰撞进 b.extra；有围合的项目不再画。
+  buildFences(b, queuedSpecs, tier, mazePlans, new Set(enclosures.keys()))
+  for (const c of gameClaim) b.extra.splice(b.extra.indexOf(c), 1)
 
   // ── 部件路由：solid（除跨水桥梁）+ cloth → 簇 / 网格散件簇 ──
   const sources: { parts: BucketPart[]; cloth: boolean }[] = []
@@ -378,6 +402,7 @@ export function createPark(): ParkScene {
 
   // 角色也用 Kit 模板拼装：必须在 releaseTemplates() 之前构建。路由部件引用的模板几何只是 CPU 数据（dispose 不清属性）。
   const player = new ParkPlayer(camera, b.extra)
+  player.oneWays = [...enclosures.values()].flatMap(enclosureOneWays)
   scene.add(player.avatar)
   releaseTemplates()
 
@@ -385,7 +410,21 @@ export function createPark(): ParkScene {
   const specs = queuedSpecs
   const door = returnDoorPoint()
   const arrival: XZ = [MLD_PARK.arrival.x, MLD_PARK.arrival.z]
+  // V1 乘坐流程：玩家与 NPC 共用同一份状态机几何
+  const flowProjects: FlowProject[] = []
+  const crowdFlows = new Map<string, CrowdFlow>()
+  for (const a of specs.flatMap(l => l.attractions)) {
+    const e = enclosures.get(a.id)
+    const m = mazes.plans.get(a.id)
+    const cfg = flowCfg.get(a.id)
+    if (!e || !m || !cfg) continue
+    const geo = riderGeoOf(e, m)
+    flowProjects.push({ spec: a, geo, cfg })
+    crowdFlows.set(a.id, { geo, big: a.site ? FLOW_BIG[a.site] : undefined, rideS: rideDuration(a.cycleS) })
+  }
   const crowd = createCrowd({
+    flows: crowdFlows,
+    rideClock: () => atmo.uTime.value as number,
     tier,
     specs,
     paths: getPathQuery(),
@@ -690,16 +729,36 @@ export function createPark(): ParkScene {
     },
   })
   // IDOK-644 项目 F 互动：排队走位 + 第一视角乘坐（相机接管在骨骼推进之后）。
-  const ride = createRideSession({
-    attractions: specs.flatMap(l => l.attractions),
+  const seats = takeSeats(b)
+  const oldRide = createRideSession({
+    attractions: specs.flatMap(l => l.attractions).filter(a => !crowdFlows.has(a.id)),
     sim: crowd.sim,
     player,
     camera,
     rides: rideLayer,
-    seats: takeSeats(b),
+    seats,
     arches: new Map([...mazes.plans.values()].map(m => [m.id, [m.arch.x, m.arch.z] as const])),
     blocked: () => transit.active,
   })
+  const flow = createFlowSession({ projects: flowProjects, sim: crowd.sim, player, camera, rides: rideLayer, seats, blocked: () => transit.active })
+  /** F / HUD / busy 合一：流程项目优先（两边互斥：同一时刻只会有一边 busy）。 */
+  const ride: RideSession = {
+    update(dt, clock) {
+      if (!flow.busy) oldRide.update(dt, clock)
+      if (!oldRide.busy) flow.update(dt, clock)
+    },
+    hud: () => (flow.busy ? flow.hud() : oldRide.busy ? oldRide.hud() : (flow.hud() ?? oldRide.hud())),
+    interact: () => (oldRide.busy ? oldRide.interact() : flow.interact() || oldRide.interact()),
+    get busy() {
+      return flow.busy || oldRide.busy
+    },
+    state() {
+      if (!flow.busy) return oldRide.state()
+      const f = flow.state()
+      const riding = f.stage === 'seating' || f.stage === 'ride' || f.stage === 'landed' || f.stage === 'unseating'
+      return { phase: riding ? 'ride' : 'queue', id: f.id }
+    },
+  }
   // IDOK-644 R5 集印 + 合影：接驳 / 排队 / 乘坐中不盖章、不进合影（集印记录存 localStorage `mld.stamps.v1`）。
   const play = createPlaySession({ specs, player, blocked: () => transit.active || ride.busy })
   // IDOK-644 V1 小游戏：房间 + 借游客 + 场景件（play/games/）；接驳 / 排队 / 乘坐 / 合影中不入座。
@@ -707,7 +766,7 @@ export function createPark(): ParkScene {
   root.add(games.group)
   ledger.trackObject('base:games', games.group, { geometries: true, materials: true, label: 'games' })
   // IDOK-644 V1 项目插件：各项目会话只加自己目录，宿主自动收集。
-  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy })
+  const mods = createModHost({ toon, tier, player, agents: crowd.sim.agents, paths: getPathQuery(), extra: b.extra, blocked: () => transit.active || ride.busy || player.photoActive || games.busy }, modList)
   root.add(mods.group)
   ledger.trackObject('base:mods', mods.group, { geometries: true, materials: true, label: 'mods' })
   // 人群先摆一帧（实例可见 → warm() 的 compileAsync 能编到 crowd 变体，进园首帧不卡）。
@@ -1018,6 +1077,7 @@ export function createPark(): ParkScene {
     camera,
     player,
     ride,
+    flow,
     play,
     games,
     mods,

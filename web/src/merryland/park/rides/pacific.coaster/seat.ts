@@ -1,0 +1,177 @@
+/**
+ * 破浪过山车分座座位（V1 乘坐流程 `ctx.slot` → 具体车厢座）：片区 rides.ts 用它替换单座 rigSeat。
+ *
+ * - 座表：只给玩家「从站台侧够得着」的空座——站台侧座空，或外侧座且同车站台侧座也空（不跨过假人）；前到后、外侧先站台侧后。
+ *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）
+ *   假人摆位与 coaster.ts drawCar 同式（hasDummy），改那边要同步这里（coaster.test 守着）。
+ * - 上座（stage = seating）：不让框架直线插值穿台阶 / 站台栏，自带一条走位：上客点 → 台阶（立柱西侧）→ 站台 → 沿台走到本车厢
+ *   → 跨进座位；按自己的时钟在停站剩余时间内走完（≤ 2.4 m/s），走完贴在活座位上。
+ * - 乘坐 / 落站：座位随车（部件矩阵 × 眼位）。
+ */
+import * as THREE from 'three'
+import { COASTER_CYCLE, COASTER_DWELL } from '../../life/ride-phase.ts'
+import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import { groundHeight } from '../../terrain.ts'
+import { COASTER_STATION_Y } from '../../lands/pacific/coaster-course.ts'
+import flow from './flow.ts'
+
+type V3 = readonly [number, number, number]
+type PoseFn = (t: number, i: number, out: THREE.Matrix4) => void
+
+/** 站立眼高（flow-session STAND_EYE_M）。 */
+const EYE_M = 1.6
+/** 站台面（站台轨面 + 0.15，coaster.ts drawStation top）。 */
+const DECK_Y = COASTER_STATION_Y + 0.15
+/** 入口台阶：台阶脚 / 台阶顶 z，走位 x（让开台阶口那根站房立柱 x 157）。 */
+const STAIR_Z0 = 79.4
+const STAIR_Z1 = 83.95
+const STAIR_X = 156.5
+/** 站台上横走的 z（离北沿立柱 0.9 m）与靠车沿 z（黄线内）。 */
+const DECK_WALK_Z = 84.9
+const DECK_EDGE_Z = 86.9
+/** 上客点（flow.load 缺省时 = 台阶脚前）。 */
+const LOAD: readonly [number, number] = flow.load ?? [155.4, 79.1]
+/** 走位限速与最短时长。 */
+const WALK_MPS = 2.4
+const MIN_DUR_S = 0.9
+/** 末段 1.6 m 视线从走向过渡到座位视线（同段把相机抬高 flow.camera.eyeY 渐进加回）。 */
+const LOOK_M = 1.6
+/** 乘坐相机抬高量：走位时扣掉，相机仍在站立眼高。 */
+const CAM_LIFT = flow.camera?.eyeY ?? 0
+
+export interface SeatRef {
+  /** 客车序号（0 = 紧跟机车那节）。 */
+  readonly car: number
+  /** −1 外侧座（远离站台，乘客右手）/ +1 站台侧座（乘客左手）。 */
+  readonly e: -1 | 1
+}
+
+/** 车厢 car 的 e 座有没有假人（与 coaster.ts drawCar 同式：0 号车外侧座是相机座，永远空）。 */
+export function hasDummy(car: number, e: number, desk: boolean): boolean {
+  if (car === 0 && e < 0) return false
+  return desk ? (car + (e > 0 ? 1 : 0)) % 2 === 0 : e > 0 && car % 2 === 0
+}
+
+/** 玩家可坐的座（站台侧够得着的空座），前到后、外侧先站台侧后。 */
+export function seatList(cars: number, desk: boolean): SeatRef[] {
+  const out: SeatRef[] = []
+  for (let car = 0; car < cars; car++) {
+    if (hasDummy(car, 1, desk)) continue
+    if (!hasDummy(car, -1, desk)) out.push({ car, e: -1 })
+    out.push({ car, e: 1 })
+  }
+  return out
+}
+
+/** slot → 座（按座表取模，同批多人依次分座）。 */
+export const seatFor = (list: readonly SeatRef[], slot: number): SeatRef => list[((Math.floor(slot) % list.length) + list.length) % list.length]
+
+/** 停站剩余秒（行驶中 = 0）。 */
+export function dwellLeft(t: number): number {
+  const c = ((t % COASTER_CYCLE) + COASTER_CYCLE) % COASTER_CYCLE
+  return c < COASTER_DWELL ? COASTER_DWELL - c : 0
+}
+
+/**
+ * 上座走位折线（世界 / 园区 root 系，y = 眼高）：上客点 → 台阶脚 → 台阶顶 → 站台 → 本车厢正对的站台沿 → （外侧座先跨过站台侧座）→ 座位。
+ * seat / rSeat = 目标座与同车站台侧座的眼位（停站时）。
+ */
+export function boardPath(seat: THREE.Vector3, rSeat: THREE.Vector3, outer: boolean): THREE.Vector3[] {
+  const [lx, lz] = LOAD
+  const deck = DECK_Y + EYE_M
+  const pts = [
+    new THREE.Vector3(lx, groundHeight(lx, lz) + EYE_M, lz),
+    new THREE.Vector3(STAIR_X, Math.max(0, groundHeight(STAIR_X, STAIR_Z0 - 0.15)) + EYE_M, STAIR_Z0 - 0.15),
+    new THREE.Vector3(STAIR_X, deck, STAIR_Z1),
+    new THREE.Vector3(STAIR_X, deck, DECK_WALK_Z),
+    new THREE.Vector3(seat.x, deck, DECK_WALK_Z),
+    new THREE.Vector3(seat.x, deck, DECK_EDGE_Z),
+  ]
+  if (outer) pts.push(new THREE.Vector3(rSeat.x, Math.max(rSeat.y, seat.y) + 0.15, rSeat.z))
+  pts.push(seat.clone())
+  // 去掉重合点（座位正对台阶时）
+  return pts.filter((p, i) => i === 0 || p.distanceTo(pts[i - 1]) > 1e-3)
+}
+
+const smooth = (x: number) => x * x * (3 - 2 * x)
+
+/** 片区登记用：pose = 片区部件姿态（0 = 机车，1… = 客车），eye / look = 部件局部眼位与视线（外侧座，x 取绝对值按座翻号）。 */
+export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, look: V3): SeatFn {
+  const list = seatList(cars, desk)
+  const m = new THREE.Matrix4()
+  const live = new THREE.Vector3()
+  const liveF = new THREE.Vector3()
+  const rLive = new THREE.Vector3()
+  const end0 = new THREE.Vector3()
+  const a = new THREE.Vector3()
+  const b = new THREE.Vector3()
+  let path: THREE.Vector3[] | null = null
+  let cum: number[] = []
+  let len = 0
+  let t0 = 0
+  let dur = 1
+  let lastT = -1e9
+  let lastStage: SeatCtx['stage'] | '' = ''
+
+  const at = (ref: SeatRef, t: number, out: THREE.Vector3, f?: THREE.Vector3) => {
+    pose(t, 1 + ref.car, m)
+    out.set(ref.e * Math.abs(eye[0]), eye[1], eye[2]).applyMatrix4(m)
+    if (f) f.set(look[0], look[1], look[2]).transformDirection(m)
+  }
+  /** 折线上弧长 s 处的点。 */
+  const pointAt = (s: number, out: THREE.Vector3) => {
+    const p = path!
+    if (s <= 0) return out.copy(p[0])
+    for (let i = 1; i < p.length; i++) {
+      if (s <= cum[i]) {
+        const k = (s - cum[i - 1]) / Math.max(1e-6, cum[i] - cum[i - 1])
+        return out.lerpVectors(p[i - 1], p[i], k)
+      }
+    }
+    return out.copy(p[p.length - 1])
+  }
+  const build = (t: number, ref: SeatRef) => {
+    at(ref, t, end0)
+    at({ car: ref.car, e: 1 }, t, rLive)
+    path = boardPath(end0, rLive, ref.e < 0)
+    cum = [0]
+    for (let i = 1; i < path.length; i++) cum.push(cum[i - 1] + path[i].distanceTo(path[i - 1]))
+    len = cum[cum.length - 1]
+    t0 = t
+    // 停站剩余时间里走完（留 0.5 s 坐稳）；剩得太少就快步，最快 4.5 m/s（发车后末段追上活座位）
+    dur = Math.max(MIN_DUR_S, len / 4.5, Math.min(len / WALK_MPS, dwellLeft(t) - 0.5))
+  }
+
+  return (t, seat, fwd, ctx) => {
+    const stage = ctx?.stage ?? 'ride'
+    const ref = seatFor(list, ctx?.slot ?? 0)
+    at(ref, t, live, liveF)
+    if (stage === 'seating' && (lastStage !== 'seating' || !path || t - lastT > 1.5)) build(t, ref)
+    if (stage === 'landed') path = null
+    lastStage = stage
+    lastT = t
+    const tau = path ? (t - t0) / dur : 1
+    if (!path || tau >= 1 || stage === 'landed') {
+      path = stage === 'seating' ? path : null
+      seat.copy(live)
+      fwd.copy(liveF)
+      return true
+    }
+    const tc = Math.max(0, tau)
+    const u = 0.5 * tc + 0.5 * smooth(tc)
+    const s = u * len
+    pointAt(s, seat)
+    // 终点跟着活座位（停站时车不动，差值≈0；发车后追上）
+    seat.addScaledVector(b.subVectors(live, end0), u)
+    // 视线：前瞻 LOOK_M 的走向（水平为主、台阶上略抬），末段过渡到座位视线
+    pointAt(Math.min(len, s + LOOK_M), a)
+    a.sub(pointAt(s, b))
+    const h = Math.hypot(a.x, a.z)
+    const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5 - 0.08, a.z / h) : b.copy(liveF)
+    const w = THREE.MathUtils.clamp((len - s) / LOOK_M, 0, 1)
+    fwd.copy(liveF).normalize().multiplyScalar(1 - w).addScaledVector(dir, w)
+    // 坐下前相机不抬：扣掉 eyeY，末段跨进座位时渐进加回（角色此时已隐藏，只影响相机）
+    seat.y -= CAM_LIFT * smooth(w)
+    return true
+  }
+}
