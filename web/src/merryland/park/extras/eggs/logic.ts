@@ -760,8 +760,12 @@ export const JACKPOT = {
   post: 2,
   /** 第三个圈出手后多久开锣（等圈落定，秒）。 */
   delayS: 0.8,
-  /** 敲三下锣的节拍（秒）。 */
+  /** 敲三下锣的节拍（秒）：每下从小锤后摆起算。 */
   gongS: [0, 0.4, 0.8] as readonly number[],
+  /** 每下节拍内小锤砸上锣面的时刻（秒）：锤头到前摆顶点、锣面起闪、锣声起，三者同帧。 */
+  strikeS: 0.2,
+  /** 三下的力度（略递减）。 */
+  gongVel: [1, 0.86, 0.74] as readonly number[],
   /** 熊：晃 → 掉 → 滚到柜台后 → 一蹦坐上台面（秒）。 */
   wobbleS: 0.5,
   fallS: 0.55,
@@ -789,4 +793,48 @@ export function ringJackpot(t: JackpotTally, fx: { readonly id: string; readonly
     return true
   }
   return false
+}
+
+/** 锣 / 小锤的姿态（序列 tt 秒）：ham = 小锤摆角，sway = 锣面晃角，flash = 锣面闪光 0..1。 */
+export function gongPose(tt: number): { ham: number; sway: number; flash: number } {
+  // 每一下：锤后摆 → 砸 → 回弹；锣被砸后小晃
+  const hit = JACKPOT.strikeS
+  let ham = 0
+  let sway = 0
+  let flash = 0
+  for (const at of JACKPOT.gongS) {
+    const u = tt - at
+    if (u < 0 || u > 0.45) continue
+    if (u < 0.12) ham = -0.5 * (u / 0.12)
+    else if (u < hit) ham = -0.5 + 1.48 * ((u - 0.12) / (hit - 0.12))
+    else ham = 0.98 * Math.max(0, 1 - (u - hit) / 0.25)
+    if (u >= hit) {
+      const k = u - hit
+      sway = Math.sin(k * 30) * 0.12 * Math.exp(-k * 6)
+      flash = Math.max(flash, Math.exp(-k * 7))
+    }
+  }
+  // 最后一下之后的余晃 / 余光
+  const last = JACKPOT.gongS[JACKPOT.gongS.length - 1]! + hit
+  if (tt > last + 0.25) {
+    const k = tt - last
+    sway = Math.sin(k * 30) * 0.12 * Math.exp(-k * 6)
+    flash = Math.exp(-k * 7)
+  }
+  return { ham, sway, flash }
+}
+
+/** 第 i 下锣砸上锣面的序列时刻（秒）。 */
+export function gongStrikeAt(i: number): number {
+  return (JACKPOT.gongS[i] ?? Infinity) + JACKPOT.strikeS
+}
+
+/** 本帧（序列时刻 prev → now，左开右闭）里砸上锣面的那几下（下标）；锣声在同一帧起。 */
+export function gongStrikes(prev: number, now: number): number[] {
+  const out: number[] = []
+  for (let i = 0; i < JACKPOT.gongS.length; i++) {
+    const at = gongStrikeAt(i)
+    if (prev < at && at <= now) out.push(i)
+  }
+  return out
 }

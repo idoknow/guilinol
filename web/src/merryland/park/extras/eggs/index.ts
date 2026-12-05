@@ -14,6 +14,9 @@
  *   9 绣球砸中     抢绣球没开局时彩楼偶尔失手，绣球飞到场边路人或你身边，F 接住奖券 +1（stray.ts）
  *  10 套圈大奖     一局三个圈都套最远柱：铜锣自敲三下、头奖棕熊栽下架滚到柜台前（jackpot.ts）
  *
+ * 声音（audio.ts，走 park/audio/oneshot.ts 一次性音效口）：锣三下与小锤砸面同帧；鸽群起飞扑翅、糖果灯亮一声「叮」、
+ * 买到气球「吱」、绣球落地「噗」，每个只一声。
+ *
  * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）；
  * 糖果灯亮着的灯球单独一份夜灯合批（独立夜灯材质，只在亮灯那几秒 +1 DC）。
  * 点位与规则见 logic.ts / PLAN.md。
@@ -31,6 +34,7 @@ import { createLampsEgg } from './lamps.ts'
 import { createBalloonEgg, type BalloonPlayer } from './balloon.ts'
 import { createStrayEgg } from './stray.ts'
 import { createJackpotEgg } from './jackpot.ts'
+import { createEggSound } from './audio.ts'
 import { CHIME, EGG2_SPOTS, EGG_SHOW_M, EGG_SPOTS, FIREWORK, LAMP, REACH_M, STRAY, faceYaw } from './logic.ts'
 import { env } from '../../../../look/time'
 import { browserStampStorage } from '../../play/stamps.ts'
@@ -89,7 +93,8 @@ function mount(ctx: ModCtx): ModInstance {
   // 气球源要在别的彩蛋碰撞件写进 extra 之后取（只认 dress / festive 现成的摊）
   const balloon = createBalloonEgg(batch, { player: pl, tier, extra: ctx.extra })
   const stray = createStrayEgg(batch, { tier, extra: ctx.extra, agents: ctx.agents, seed: 0x5712a })
-  const jackpot = createJackpotEgg(batch, { tier, me: GAME_ME })
+  const sound = createEggSound({ trace: verify })
+  const jackpot = createJackpotEgg(batch, { tier, me: GAME_ME, sound })
   const link = createLocalLink(browserStampStorage())
   /** 灯排中点（显示半径判定）。 */
   const lampMid = lamps.posts[Math.floor(lamps.posts.length / 2)]!
@@ -105,6 +110,8 @@ function mount(ctx: ModCtx): ModInstance {
   group.add(glowMesh)
   const fw = createFireworksEgg({ ...EGG_SPOTS.fireworks, tier })
   group.add(fw.points)
+  /** 鸽群起飞次数里已经响过扑翅的那次（起飞一次只响一声）。 */
+  let pigeonsHeard = pigeons.state.flights
   /** 本夜是否报过烟花（天亮清零）。 */
   let fwTold = false
 
@@ -154,7 +161,9 @@ function mount(ctx: ModCtx): ModInstance {
         return true
       }
       if (balloon.stall(player.x, player.z)) {
-        say(balloon.buy() === 'bought' ? `买到一个${balloon.colorName()}气球，牵好别撒手` : '一人一个，手里这个还牵着呢')
+        const got = balloon.buy() === 'bought'
+        if (got) sound.balloon()
+        say(got ? `买到一个${balloon.colorName()}气球，牵好别撒手` : '一人一个，手里这个还牵着呢')
         return true
       }
       return false
@@ -176,10 +185,23 @@ function mount(ctx: ModCtx): ModInstance {
       if (env.night < FIREWORK.night) fwTold = false
       // 第二批
       pigeons.step(dt, player.x, player.z, pl.speed ?? 0, !!pl.running, near(pigeons.x, pigeons.z, showM))
+      // 每起飞一次 flights +1（跑过惊起 / 探针 startle 都算），一次只响一声扑翅
+      if (pigeons.state.flights !== pigeonsHeard) {
+        pigeonsHeard = pigeons.state.flights
+        sound.pigeons(Math.hypot(player.x - pigeons.x, player.z - pigeons.z))
+      }
+      const litWas = lamps.lit
       lamps.step(dt, player.x, player.z, env.night, near(lampMid.x, lampMid.z, showM))
+      if (litWas === 0 && lamps.lit > 0) {
+        // 亮的第一根就是离玩家最近那根
+        const p = lamps.posts[lamps.run.i0]
+        if (p) sound.lamp(Math.hypot(player.x - p.x, player.z - p.z))
+      }
       glowMat.emissiveIntensity = LAMP.glow * env.night
       balloon.step(dt)
+      const strayWas = stray.phase
       say(stray.step(dt, player.x, player.z, ctx.blocked() || !!pl.concealed, near(stray.home.x, stray.home.z, showM)))
+      if (strayWas === 'fly' && stray.phase === 'ground' && stray.land) sound.xiuqiu(Math.hypot(player.x - stray.land.x, player.z - stray.land.z))
       if (jackpot.at) say(jackpot.step(dt, player.x, player.z, near(jackpot.at.x, jackpot.at.z, showM)))
       if (hidden2) {
         for (let i = n1; i < batch.pieces.length; i++) batch.pieces[i]!.show = false
@@ -209,6 +231,7 @@ function mount(ctx: ModCtx): ModInstance {
     },
     dispose() {
       jackpot.dispose()
+      sound.dispose()
       batch.dispose()
       glow.dispose()
       fw.dispose()
@@ -230,6 +253,7 @@ function mount(ctx: ModCtx): ModInstance {
         balloon: { has: balloon.state.has, color: balloon.colorName(), stalls: balloon.stalls.length, tri: balloon.triangles },
         stray: { phase: stray.phase, forMe: stray.forMe, land: stray.land, tri: stray.triangles },
         jackpot: { ready: jackpot.ready, t: jackpot.t, tally: { ...jackpot.tally }, tri: jackpot.triangles, at: jackpot.at },
+        sound: sound.log.map(e => ({ ...e })),
         tri: batch.triangles,
         elapsed,
       }),
