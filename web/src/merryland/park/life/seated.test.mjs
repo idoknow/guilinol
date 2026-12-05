@@ -4,8 +4,9 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import test from 'node:test'
 import {
   SEATED_RIDES, SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
-  nearAny, readRiderSeat, riderSeats, seatedMatrix, seatedMidMatrix, seatedStage,
+  SEAT_FLOOR_M, SEAT_STAND_EYE_M, WALK_RIDES, nearAny, readRiderSeat, riderSeats, seatWalkU, seatedMatrix, seatedMidMatrix, seatedStage,
 } from './seated.ts'
+import { registerSceneRiders, sceneLook, takeSceneRiders } from './seats.ts'
 
 const v3 = (x = 0, y = 0, z = 0) => ({
   x, y, z,
@@ -70,7 +71,7 @@ test('空座不出人：没登记座位 / 不在 ride 阶段 / 没读数都不�
   const ctx = { stage: 'seating', rideT: 0, slot: 0, npc: false, pose: 'walk' }
   assert.equal(readRiderSeat(null, resolve, 1, eye, fwd, ctx), false)
   assert.equal(readRiderSeat({ id: 'b', stage: 'ride', rideT: 1, slot: 0 }, null, 1, eye, fwd, ctx), false)
-  for (const stage of ['queue', 'gate', 'seating', 'landed', 'unseating', 'exit'])
+  for (const stage of ['queue', 'gate', 'leaving', 'exit', 'idle'])
     assert.equal(readRiderSeat({ id: 'b', stage, rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, stage)
   assert.equal(readRiderSeat({ id: 'nope', stage: 'ride', rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, '不在坐姿项目表里的不画')
   assert.equal(readRiderSeat({ id: 'zz', stage: 'ride', rideT: 1, slot: 0 }, resolve, 1, eye, fwd, ctx), false, '没登记座位的项目不补假人')
@@ -81,7 +82,57 @@ test('空座不出人：没登记座位 / 不在 ride 阶段 / 没读数都不�
   // cfg.seat 优先于片区登记
   assert.equal(readRiderSeat({ id: 'a', stage: 'ride', rideT: 0, slot: 0 }, resolve, 0, eye, fwd, ctx), true)
   assert.deepEqual([eye.x, eye.y, eye.z], [-1, -1, -1])
-  assert.ok(seatedStage('ride') && !seatedStage('landed') && !seatedStage(null))
+  assert.ok(['seating', 'ride', 'landed', 'unseating'].every(seatedStage) && !seatedStage('gate') && !seatedStage('exit') && !seatedStage(null))
+  // 停稳 / 离座：座位回调按 landed 读（离座过渡不额外认 unseating）
+  calls.length = 0
+  assert.equal(readRiderSeat({ id: 'b', stage: 'landed', rideT: 9, slot: 1 }, resolve, 2, eye, fwd, ctx), true)
+  assert.equal(readRiderSeat({ id: 'b', stage: 'unseating', rideT: 9, slot: 1 }, resolve, 2, eye, fwd, ctx), true)
+  assert.deepEqual(calls.map(c => c.stage), ['landed', 'landed'])
+})
+
+test('上下座过渡：从站台点走进 / 走出座位，不再隐去', () => {
+  // 走位进度：seating 0.8 s 走进，unseating 按距离 / 3 m/s（0.8–5 s）走出，ride 恒在座
+  assert.equal(seatWalkU('ride', 0, 9), 1)
+  assert.equal(seatWalkU('seating', 0, 9), 0)
+  assert.equal(seatWalkU('seating', 0.4, 9), 0.5)
+  assert.equal(seatWalkU('seating', 3, 9), 1)
+  assert.equal(seatWalkU('unseating', 0, 6), 1)
+  assert.equal(seatWalkU('unseating', 1, 6), 0.5)
+  assert.equal(seatWalkU('unseating', 99, 6), 0)
+  assert.equal(seatWalkU('unseating', 0.4, 0.1), 0.5, '短距离最短 0.8 s')
+  const seat = (t, eye, fwd, ctx) => (eye.set(6, 3, 0), fwd.set(0, 0, 1), true)
+  const resolve = riderSeats(new Map(), new Map([['b', seat]]), new Set(['b']))
+  const eye = v3()
+  const fwd = v3()
+  const ctx = { stage: 'ride', rideT: 0, slot: 0, npc: false, pose: 'sit' }
+  const ground = () => 0.5
+  // 刚开始上座：站在站台点（x 0，地面 0.5），站姿眼高，朝座位走，pose = walk
+  assert.equal(readRiderSeat({ id: 'b', stage: 'seating', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0 }, resolve, 0, eye, fwd, ctx, ground), true)
+  assert.equal(ctx.pose, 'walk')
+  assert.deepEqual([eye.x, eye.y, eye.z], [0, 0.5 + SEAT_STAND_EYE_M, 0])
+  assert.ok(fwd.x > 0 && fwd.y === 0)
+  // 走到一半：水平在中点，脚在站台地面与座前地板之间
+  readRiderSeat({ id: 'b', stage: 'seating', rideT: 0, slot: 0, stageT: 0.4, x: 0, z: 0 }, resolve, 0, eye, fwd, ctx, ground)
+  assert.ok(Math.abs(eye.x - 3) < 1e-9)
+  assert.ok(Math.abs(eye.y - SEAT_STAND_EYE_M - (0.5 + (3 - SEAT_FLOOR_M - 0.5) / 2)) < 1e-9)
+  // 走完：坐姿眼位原样
+  readRiderSeat({ id: 'b', stage: 'seating', rideT: 0, slot: 0, stageT: 0.8, x: 0, z: 0 }, resolve, 0, eye, fwd, ctx, ground)
+  assert.equal(ctx.pose, 'sit')
+  assert.deepEqual([eye.x, eye.y, eye.z], [6, 3, 0])
+  // 离座刚开始还坐着，走到头回站台点、背对座位
+  readRiderSeat({ id: 'b', stage: 'unseating', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0 }, resolve, 0, eye, fwd, ctx, ground)
+  assert.equal(ctx.pose, 'sit')
+  readRiderSeat({ id: 'b', stage: 'unseating', rideT: 0, slot: 0, stageT: 9, x: 0, z: 0 }, resolve, 0, eye, fwd, ctx, ground)
+  assert.equal(ctx.pose, 'walk')
+  assert.deepEqual([eye.x, eye.z], [0, 0])
+  assert.ok(fwd.x < 0)
+  // 座位回调自带走位 / 站姿（神马进退场）不再插值；不给地面 / 位置的旧调用照旧坐着
+  const walker = (t, eye, fwd, ctx) => (eye.set(6, 3, 0), ctx.pose = 'walk', true)
+  const r2 = riderSeats(new Map(), new Map([['w', walker]]), new Set(['w']))
+  readRiderSeat({ id: 'w', stage: 'seating', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0 }, r2, 0, eye, fwd, ctx, ground)
+  assert.deepEqual([eye.x, eye.y, ctx.pose], [6, 3, 'walk'])
+  readRiderSeat({ id: 'b', stage: 'seating', rideT: 0, slot: 0, stageT: 0 }, resolve, 0, eye, fwd, ctx)
+  assert.deepEqual([eye.x, ctx.pose], [6, 'sit'])
 })
 
 test('同座只画一人：0.3 m 内算同座，并排座（≥ 0.6 m）照画', () => {
@@ -120,13 +171,16 @@ test('座位挂点数 = capacity：海盗船 / 尖叫 / 轰天雷 / 飞椅 / 大
   distinct('china.spin', SPIN_RIG.seats, k => spin.spinSeatFor(SPIN_RIG.seats, 7, k))
   const shenma = await import('../rides/china.shenma/seat.ts')
   assert.ok(shenma.SEATS >= cap['china.shenma'], '神马影院座数 < capacity')
-  // 过山车：实座 = 客车节数 × 2（桌面 16 / 移动 10）< capacity 26——超出的 slot 回绕同座，渲染同座只画一人
+  // 过山车：桌面实座 = 8 节 × 2 = capacity 16（统筹 12-05 拍板降容量）；移动 5 节 10 座，超出的 slot 回绕同座、渲染只画一人
   const co = await import('../rides/pacific.coaster/seat.ts')
-  assert.equal(co.seatList(8).length, 16)
-  assert.equal(new Set(co.seatList(8).map(s => `${s.car}${s.e}`)).size, 16)
+  assert.equal(co.seatList(8).length, cap['pacific.coaster'])
+  distinct('pacific.coaster', cap['pacific.coaster'], k => { const r = co.seatFor(co.seatList(8), k); return `${r.car}${r.e}` })
+  // 分组座位布局与座表同口径：一节两座，同组不跨节
+  const { seatLayout } = await import('./ride-groups.ts')
+  assert.deepEqual(seatLayout('pacific.coaster', cap['pacific.coaster']), { capacity: 16, car: 2, row: 2 })
 })
 
-test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()、HasDummy、harnessSeat 乘客参数、大摆球头武士', () => {
+test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()、HasDummy、harnessSeat 乘客参数、大摆球头武士、卡丁车烤车手、蹦极积木跳客', () => {
   const root = new URL('../', import.meta.url)
   const files = []
   const walk = dir => {
@@ -145,6 +199,11 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
     assert.ok(!/HasDummy|hasDummy/.test(src), `${name} 还按假人分座`)
     // 车上的装饰人偶（肤色球头）同样算积木乘客：大摆中心红甲武士已删
     if (name.startsWith('lands/china/')) assert.ok(!/ball\(0xe8b894/.test(src), `${name} 还在车上摆球头人偶`)
+    // 设施演示人物（卡丁车绕圈车手、蹦极跳客）改走场景乘客，几何里不烤
+    assert.ok(!/drawJumper|driver\s*=\s*true|!driver\b/.test(src), `${name} 还在烤积木车手 / 跳客`)
+  }
+  for (const f of ['lands/europe/karts.ts', 'lands/pacific/rides.ts']) {
+    assert.ok(/registerSceneRiders\(b, \{/.test(readFileSync(new URL(f, root), 'utf8')), `${f} 没登记场景乘客`)
   }
   const kit = readFileSync(new URL('kits/ride-parts-west-dream.ts', root), 'utf8')
   const sig = kit.match(/export function harnessSeat\(([^)]*)\)/)
@@ -153,11 +212,28 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
 
 test('坐姿项目表：逐个核过的座位项目在表里；共用走位状态 / 整趟步行的项目不在表里（照 V1 隐去）', () => {
   for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl']) assert.ok(SEATED_RIDES.has(id), id)
-  for (const id of ['west.journey', 'dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee']) assert.ok(!SEATED_RIDES.has(id), id)
+  for (const id of ['west.journey', 'dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee', 'europe.venice']) assert.ok(!SEATED_RIDES.has(id), id)
+  // 步行项目画走姿：熊猫登廊
+  assert.ok(SEATED_RIDES.has('europe.panda') && WALK_RIDES.has('europe.panda'))
+  for (const id of WALK_RIDES) assert.ok(SEATED_RIDES.has(id), id)
   // 默认表：没给 allow 时走 SEATED_RIDES
   const fn = (t, eye) => (eye.set(1, 2, 3), true)
   const r = riderSeats(new Map(), new Map([['west.journey', fn], ['pirate.ship', fn]]))
   const ctx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
   assert.equal(r('west.journey', 0, v3(), v3(), ctx), false)
   assert.equal(r('pirate.ship', 0, v3(), v3(), ctx), true)
+})
+
+test('场景乘客登记：按构建取走一次、外观号 0..255 且同种子同人', () => {
+  const b = {}
+  const pose = (t, k, out) => (out.k = k, true)
+  registerSceneRiders(b, { n: 4, sit: true, seed: 1, pose })
+  registerSceneRiders(b, { n: 1, sit: false, seed: 2, pose })
+  const got = takeSceneRiders(b)
+  assert.deepEqual(got.map(r => [r.n, r.sit]), [[4, true], [1, false]])
+  assert.equal(takeSceneRiders(b).length, 0, '取走后清空')
+  const looks = Array.from({ length: 64 }, (_, k) => sceneLook(0x6b61, k))
+  for (const l of looks) assert.ok(Number.isInteger(l) && l >= 0 && l < 256, String(l))
+  assert.ok(new Set(looks.slice(0, 4)).size === 4, '同一设施 4 个车手外观各不相同')
+  assert.deepEqual(looks, Array.from({ length: 64 }, (_, k) => sceneLook(0x6b61, k)), '确定性')
 })

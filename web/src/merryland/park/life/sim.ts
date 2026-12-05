@@ -1653,7 +1653,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   function flowSeat(i: number): FlowSeatInfo | null {
     const d = flowDestOf(i)
     const r = d?.riders!.get(i)
-    return d && r ? { id: d.spec.id, stage: r.stage, rideT: r.rideT, slot: r.slot } : null
+    return d && r ? { id: d.spec.id, stage: r.stage, rideT: r.rideT, slot: r.slot, stageT: r.stageT, x: r.pose.x, z: r.pose.z } : null
   }
 
   function flowMoving(i: number): boolean {

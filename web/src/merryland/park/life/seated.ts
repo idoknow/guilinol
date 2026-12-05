@@ -49,7 +49,8 @@ export const SEAT_STAND_EYE_M = 1.6
 /**
  * 画真人乘客的项目（逐个核过座位回调）。不在表里的照 V1 隐去：
  * west.journey（共用一份走位与发车计时）、dream.castle / west.castle / mantuoluo.fuman / mantuoluo.yuelao / dream.water（整趟步行）、
- * pacific.bungee（单人跳台，假人另算）、europe.panda / europe.venice（没核）。
+ * pacific.bungee（倒挂跳客另由场景乘客画，NPC 再画会叠人）、europe.venice（座位按调用间断判开始、全模块共用一份时钟，只能给玩家用）。
+ * europe.panda 登廊是步行：按 ctx.rideT / slot 各走各的，进 WALK_RIDES 画走姿。
  */
 export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'pirate.ship', 'pirate.storm',
@@ -59,10 +60,29 @@ export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'west.htl',
   'europe.kart',
   'mantuoluo.cruise',
+  'europe.panda',
 ])
 
-/** 画坐姿的乘坐阶段。 */
-export const seatedStage = (stage: string | null | undefined): boolean => stage === 'ride'
+/** 乘坐全程是步行的项目：座位回调给站姿眼位（脚底 + SEAT_STAND_EYE_M），默认画走姿带步态。 */
+export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda'])
+
+/** 画在座位上的乘坐阶段：V2-A 起上下座过渡也画（seating 走进座位、ride / landed 坐着、unseating 走回站台），不再隐去。 */
+export const seatedStage = (stage: string | null | undefined): boolean => stage === 'seating' || stage === 'ride' || stage === 'landed' || stage === 'unseating'
+
+/** 上下座走位时长：同玩家过渡（play/ride-flow blendTime：距离 / 3 m/s，夹在 0.8–5 s）；NPC 落座段只有最短的 0.8 s。 */
+export const SEAT_WALK_MPS = 3
+export const SEAT_WALK_MIN_S = 0.8
+export const SEAT_WALK_MAX_S = 5
+/** 座位眼位往下到车厢地板（坐姿眼高 + 座面离地约 0.45 m）：走位进出座位时脚踩这里。 */
+export const SEAT_FLOOR_M = SEAT_EYE_M + 0.45
+
+/** 走位进度（0 = 在站台点，1 = 在座位上）：seating 0 → 1（0.8 s），unseating 1 → 0（按距离），其余恒 1。 */
+export function seatWalkU(stage: string, stageT: number, dist: number): number {
+  if (stage !== 'seating' && stage !== 'unseating') return 1
+  const dur = stage === 'seating' ? SEAT_WALK_MIN_S : Math.min(SEAT_WALK_MAX_S, Math.max(SEAT_WALK_MIN_S, dist / SEAT_WALK_MPS))
+  const u = Math.min(1, Math.max(0, stageT / dur))
+  return stage === 'seating' ? u : 1 - u
+}
 
 /** 游客此刻的座位读数（sim.flowSeat）。 */
 export interface FlowSeatInfo {
@@ -70,6 +90,11 @@ export interface FlowSeatInfo {
   readonly stage: string
   readonly rideT: number
   readonly slot: number
+  /** 本阶段已过秒数（上下座走位进度用）。 */
+  readonly stageT?: number
+  /** 游客流程位置（上座点 / 走向下客点）：上下座走位的站台端。 */
+  readonly x?: number
+  readonly z?: number
 }
 
 /** 项目 id → 座位回调（cfg.seat 优先，其次片区登记）。 */
@@ -95,17 +120,35 @@ export interface RiderSeatCtx {
 }
 
 /**
- * 读一位游客的座位：不在 ride 阶段 / 项目没登记座位 / 不在 SEATED_RIDES → false（不画）。
+ * 读一位游客的座位：不在乘坐阶段（seatedStage）/ 项目没登记座位 / 不在 SEATED_RIDES → false（不画）。
  * 写 eye（园区局部系，同 SeatFn）、fwd 与 ctx.pose。
+ * 上下座过渡（给了 ground 与 info.x / z）：座位回调报坐姿时，按 seatWalkU 在站台点与座前地板之间走位，
+ * 写站姿眼位（脚底 + SEAT_STAND_EYE_M）、朝走向、pose = 'walk'。
  */
-export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: RiderSeatCtx): boolean {
+export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: RiderSeatCtx, ground?: (x: number, z: number) => number): boolean {
   if (!info || !resolve || !seatedStage(info.stage)) return false
-  ctx.stage = 'ride'
+  // 座位回调只认 seating / ride / landed：离座过渡按停稳读座
+  ctx.stage = info.stage === 'ride' || info.stage === 'landed' ? info.stage : info.stage === 'unseating' ? 'landed' : 'seating'
   ctx.rideT = info.rideT
   ctx.slot = info.slot
   ctx.npc = true
-  ctx.pose = 'sit'
-  return resolve(info.id, t, eye, fwd, ctx)
+  ctx.pose = WALK_RIDES.has(info.id) ? 'walk' : 'sit'
+  if (!resolve(info.id, t, eye, fwd, ctx)) return false
+  if (ctx.pose !== 'sit' || !ground || info.x === undefined || info.z === undefined) return true
+  const px = info.x
+  const pz = info.z
+  const dx = eye.x - px
+  const dz = eye.z - pz
+  const u = seatWalkU(info.stage, info.stageT ?? 0, Math.hypot(dx, dz))
+  if (u >= 1) return true
+  const k = u * u * (3 - 2 * u)
+  const py = ground(px, pz)
+  const fy = py + (eye.y - SEAT_FLOOR_M - py) * k
+  eye.set(px + dx * k, fy + SEAT_STAND_EYE_M, pz + dz * k)
+  const s = info.stage === 'seating' ? 1 : -1
+  fwd.set(dx * s, 0, dz * s)
+  ctx.pose = 'walk'
+  return true
 }
 
 /**

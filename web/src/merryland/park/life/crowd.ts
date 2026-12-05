@@ -27,6 +27,7 @@ import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
 import { SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
+import { sceneLook, type SceneRider } from './seats.ts'
 
 /**
  * seatX（V2-A）：近圈名额收紧（峰值档 / 压力下）后，近圈半径内座上的乘客还能借几个近模名额（不超实例容量 near），
@@ -123,6 +124,8 @@ export interface CrowdHandle extends Crowd {
   warm(seconds: number, focus: XZ): void
   /** V2-A 真人乘客：座位回调（项目 id → 片区登记座位）；接上后 ride 阶段的流程游客坐到真实座位上，null = 照旧隐去。 */
   setSeats(fn: RiderSeatFn | null): void
+  /** V2-A 场景乘客（卡丁车绕圈车手、蹦极跳客等设施演示人物）：同模板 / LOD 画，见 life/seats.ts SceneRider。 */
+  setSceneRiders(list: readonly SceneRider[]): void
   /** 帧压力护栏：近 / 中 / 带骨骼名额乘以 s（0.3–1），下一帧生效。 */
   setDrawScale(s: number): void
   /** 附加 pass 让位第 4 级（core/pass-yield.ts peakAt）：人群峰值上限，不画带骨骼 NPC、近圈名额封顶 PEAK_NEAR，下一帧生效。 */
@@ -314,6 +317,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let nSeated = 0
   /** 本帧乘客借走的近模名额（LIFE_DRAW.seatX）。 */
   let nSeatX = 0
+  /** V2-A 场景乘客与各人上一帧偏航（按登记顺序摊平）。 */
+  let scene: readonly SceneRider[] = []
+  let sceneYaw = new Float32Array(0)
+  const sceneM = new THREE.Matrix4()
   const looks = buildLooks()
   const N = sim.agents.length
 
@@ -595,7 +602,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
   const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
     const i = a.id
-    if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx)) return
+    if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
     if (nearAny(seatTaken, nTaken, seatEye.x, seatEye.y, seatEye.z, SEAT_SAME_M)) return
     if (nTaken < SEAT_TAKEN_MAX) {
       seatTaken[nTaken * 3] = seatEye.x
@@ -637,8 +644,15 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       }
       return
     }
+    const y = drawSit(look, view, seatYaw[i])
+    if (y === y) seatYaw[i] = y
+  }
+
+  /** 坐姿一人（眼位 / 视线 = seatEye / seatFwd）：近模 / 中圈色块；返回本帧偏航，没画 = NaN。 */
+  const drawSit = (look: number, view: StreamView, prevYaw: number): number => {
     // 包围球心 = 眼位下约 0.5 m（onCamera 以脚底 + BODY_Y 为心）
-    if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return
+    const s = bodyScale(look)
+    if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return NaN
     const ex = seatEye.x - view.x
     const ez = seatEye.z - view.z
     if (ex * ex + ez * ez <= nearR2 && seatNear()) {
@@ -654,28 +668,116 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
             nH++
           }
         }
-        seatYaw[i] = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], seatYaw[i])
+        const yaw = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], prevYaw)
         r.attrs.gait.setXYZW(r.n, 0, -1, 0, 0)
         r.n++
         nSeated++
-        return
+        return yaw
       }
       const l4 = look * 4
-      seatYaw[i] = seatedMatrix(nearArr, nG * 16, seatEye, seatFwd, s, looks.scale[look], seatYaw[i])
+      const yaw = seatedMatrix(nearArr, nG * 16, seatEye, seatFwd, s, looks.scale[look], prevYaw)
       guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
       guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
       guestAttrs.gait.setXYZW(nG, 0, -1, 0, 0)
       nG++
       nSeated++
+      return yaw
     } else if (nM < capMid) {
       const l4 = look * 4
       const sh = bakedOn ? tplShirt : looks.shirt
       const pa = bakedOn ? tplPants : looks.pants
-      seatYaw[i] = seatedMidMatrix(midArr, nM * 16, seatEye, seatFwd, s, seatYaw[i])
+      const yaw = seatedMidMatrix(midArr, nM * 16, seatEye, seatFwd, s, prevYaw)
       figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
       figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
       nM++
       nSeated++
+      return yaw
+    }
+    return NaN
+  }
+
+  /** 4×4 列主序矩阵按列单位化后乘 k 写进 out[o..o+15]（场景乘客整块照搬，去掉设施矩阵里的缩放）。 */
+  const putFull = (out: Float32Array, o: number, e: ArrayLike<number>, k: number) => {
+    for (const c of [0, 4, 8]) {
+      const l = Math.hypot(e[c], e[c + 1], e[c + 2]) || 1
+      out[o + c] = (e[c] / l) * k
+      out[o + c + 1] = (e[c + 1] / l) * k
+      out[o + c + 2] = (e[c + 2] / l) * k
+      out[o + c + 3] = 0
+    }
+    out[o + 12] = e[12]
+    out[o + 13] = e[13]
+    out[o + 14] = e[14]
+    out[o + 15] = 1
+  }
+  /** 场景乘客站姿（脚底矩阵任意朝向，可倒挂）：不投圆影、不晃步态。 */
+  const drawStandFull = (look: number, e: ArrayLike<number>, near: boolean) => {
+    if (near) {
+      nN++
+      if (bakedOn) {
+        let r = baked[tplOfLook[look]]
+        if (r.hd && nH < capHd && camOn) {
+          const cdx = e[12] + offX - camPos.x
+          const cdy = e[13] + offY - camPos.y
+          const cdz = e[14] + offZ - camPos.z
+          if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
+            r = r.hd
+            nH++
+          }
+        }
+        putFull(r.arr, r.n * 16, e, tplScale[look])
+        r.attrs.gait.setXYZW(r.n, 0, 0, 0, 0)
+        r.n++
+        return
+      }
+      const l4 = look * 4
+      putFull(nearArr, nG * 16, e, looks.scale[look])
+      guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
+      guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
+      guestAttrs.gait.setXYZW(nG, 0, 0, 0, 0)
+      nG++
+      return
+    }
+    const l4 = look * 4
+    const sh = bakedOn ? tplShirt : looks.shirt
+    const pa = bakedOn ? tplPants : looks.pants
+    putFull(midArr, nM * 16, e, bodyScale(look))
+    figAttrs.shirt.setXYZW(nM, sh[l4], sh[l4 + 1], sh[l4 + 2], sh[l4 + 3])
+    figAttrs.pants.setXYZW(nM, pa[l4], pa[l4 + 1], pa[l4 + 2], -1)
+    nM++
+  }
+  /** V2-A 场景乘客：设施演示人物按登记位姿画（坐姿走 drawSit，站姿整块矩阵）；计入 seated。 */
+  const drawScene = (view: StreamView) => {
+    const t = opts.rideClock?.() ?? clock
+    let j = 0
+    for (const r of scene) {
+      const lim = Math.min(r.maxM ?? cfg.midR, cfg.midR)
+      for (let k = 0; k < r.n; k++, j++) {
+        if (nN + nClose >= capNear && nM >= capMid) return
+        if (!r.pose(t, k, sceneM)) continue
+        const e = sceneM.elements
+        const dx = e[12] - view.x
+        const dz = e[14] - view.z
+        const d2 = dx * dx + dz * dz
+        if (d2 > lim * lim) continue
+        const look = sceneLook(r.seed, k)
+        if (r.sit) {
+          seatEye.set(e[12], e[13], e[14])
+          seatFwd.set(e[8], e[9], e[10])
+          const y = drawSit(look, view, sceneYaw[j])
+          if (y === y) sceneYaw[j] = y
+          continue
+        }
+        // 包围球心 = 脚底沿身体上方 BODY_Y（onCamera 自己在 y 上加 BODY_Y·s）
+        const s = bodyScale(look)
+        const ul = Math.hypot(e[4], e[5], e[6]) || 1
+        const h = (BODY_Y * s) / ul
+        if (!onCamera(e[12] + e[4] * h, e[13] + e[5] * h - BODY_Y * s, e[14] + e[6] * h, s)) continue
+        if (d2 <= nearR2 && seatNear()) drawStandFull(look, e, true)
+        else if (nM < capMid) drawStandFull(look, e, false)
+        else continue
+        nSeated++
+      }
     }
   }
 
@@ -711,7 +813,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     seen[i] = frame
     const riding = act === 'ride'
     if (riding && sim.flowStage?.(i)) {
-      // 流程游客：上座到离座全程在设施上；ride 阶段坐到真实座位上（V2-A），上座 / 停稳 / 离座过渡隐去
+      // 流程游客：上座到离座全程在设施上；V2-A 起坐到真实座位上，上下座过渡走进 / 走出座位（不在坐姿项目表里的照旧隐去）
       hidRide[i] = 1
       if (seatFn) drawSeated(a, view, d)
       return
@@ -861,6 +963,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     setSeats(fn) {
       seatFn = fn
     },
+    setSceneRiders(list) {
+      scene = list
+      sceneYaw = new Float32Array(list.reduce((n, r) => n + r.n, 0))
+    },
     warm(seconds, at) {
       focus[0] = at[0]
       focus[1] = at[1]
@@ -907,6 +1013,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         if (nN + nClose >= capNear && nM >= capMid) break
         draw(a, d, view)
       }
+      if (scene.length) drawScene(view)
       if (glolActive) {
         nR = glol.sync(closePool, nClose, capRigged, d, frame)
         for (let k = 0; k < nClose; k++) {
