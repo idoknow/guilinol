@@ -111,10 +111,10 @@ import {
   withRecordedCheckpoint,
   type CheckpointRecord,
   type CheckpointsSaveBlock,
-} from '../../../lib/checkpoints-state'
+} from './checkpoints-state'
 
-export type {CheckpointRecord, CheckpointsSaveBlock} from '../../../lib/checkpoints-state'
-export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from '../../../lib/checkpoints-state'
+export type {CheckpointRecord, CheckpointsSaveBlock} from './checkpoints-state'
+export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from './checkpoints-state'
 
 export interface LocalSaveV1 {
   fishing: FishingSave

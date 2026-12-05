@@ -66,8 +66,8 @@ function installDom() {
 }
 
 test('目录是单一数据源：id 唯一、白名单由目录生成、数量与地标对齐', async () => {
-  const {checkpoints, CHECKPOINT_IDS} = await import('../lib/checkpoints.ts')
-  const {VALID_CHECKPOINT_IDS} = await import('../lib/checkpoints-state.ts')
+  const {checkpoints, CHECKPOINT_IDS} = await import('../web/src/game/checkpoints.ts')
+  const {VALID_CHECKPOINT_IDS} = await import('../web/src/game/checkpoints-state.ts')
   assert.equal(new Set(CHECKPOINT_IDS).size, CHECKPOINT_IDS.length, 'id 必须唯一')
   assert.equal(VALID_CHECKPOINT_IDS.size, CHECKPOINT_IDS.length, '白名单应由目录生成，不手写')
   for (const id of CHECKPOINT_IDS) assert.ok(VALID_CHECKPOINT_IDS.has(id))
@@ -80,7 +80,7 @@ test('目录是单一数据源：id 唯一、白名单由目录生成、数量�
 })
 
 test('记录 / 重记去重并置活跃；墓碑在重记时清除', async () => {
-  const s = await import('../lib/checkpoints-state.ts')
+  const s = await import('../web/src/game/checkpoints-state.ts')
   let block = s.emptyCheckpoints()
   block = s.withRecordedCheckpoint(block, 'plaza', 1000)
   block = s.withRecordedCheckpoint(block, 'bridge', 2000)
@@ -99,7 +99,7 @@ test('记录 / 重记去重并置活跃；墓碑在重记时清除', async () =>
 })
 
 test('删除留墓碑：合并后不会复活（评审意见 6）', async () => {
-  const s = await import('../lib/checkpoints-state.ts')
+  const s = await import('../web/src/game/checkpoints-state.ts')
   // A 设备记录后删除；B 设备（云端）仍有旧记录。
   let local = s.emptyCheckpoints()
   local = s.withRecordedCheckpoint(local, 'plaza', 1000)
@@ -116,7 +116,7 @@ test('删除留墓碑：合并后不会复活（评审意见 6）', async () => 
 })
 
 test('合并：并集去重取更新、活跃点取最后记录较新一侧、上限裁剪', async () => {
-  const s = await import('../lib/checkpoints-state.ts')
+  const s = await import('../web/src/game/checkpoints-state.ts')
   const local = {records: [{id: 'plaza', at: 900}, {id: 'fubo', at: 1500}], activeId: 'fubo', removed: {}}
   const cloud = {records: [{id: 'plaza', at: 500}, {id: 'bridge', at: 200}], activeId: 'bridge', removed: {}}
   const merged = s.mergeCheckpoints(local, cloud)
@@ -125,14 +125,14 @@ test('合并：并集去重取更新、活跃点取最后记录较新一侧、�
 
   const many = []
   const ids = []
-  for (const c of (await import('../lib/checkpoints.ts')).checkpoints) ids.push(c.id)
+  for (const c of (await import('../web/src/game/checkpoints.ts')).checkpoints) ids.push(c.id)
   ids.slice(0, s.CHECKPOINT_LIMIT + 4).forEach((id, i) => many.push({id, at: 1000 + i}))
   const capped = s.mergeCheckpoints({records: many, activeId: many[0].id, removed: {}}, s.emptyCheckpoints())
   assert.equal(capped.records.length, s.CHECKPOINT_LIMIT)
 })
 
 test('消毒：丢弃未知 id / 非法时刻 / 已被删除的记录，容忍损坏块', async () => {
-  const s = await import('../lib/checkpoints-state.ts')
+  const s = await import('../web/src/game/checkpoints-state.ts')
   const block = s.sanitizeCheckpoints({
     records: [
       {id: 'plaza', at: 100},

@@ -30,7 +30,7 @@ import {nearestFishingShore} from '../fishing/zones'
 import {mountCheckpoints, type CheckpointWorld} from './checkpoint-world'
 import {mountCheckpointPanel} from './checkpoint-ui'
 import {getActiveSaveSnapshot, recordCheckpoint} from '../game/save'
-import {checkpointById, checkpointName} from '../../../lib/checkpoints'
+import {checkpointById, checkpointName} from '../game/checkpoints'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -302,6 +302,9 @@ export function play(host:Host) {
   })
   addEventListener('keydown', event => {
     if (event.repeat || event.code !== 'KeyK' || drone.active) return
+    // K 在载具上另有含义：开车时是点火、骑两轮时是撑/收脚撑（walk/index.ts、walk.ts）。
+    // 载具里一律不抢这个键，否则按 K 会和点火/脚撑一起触发（第二轮审核意见 2）。
+    if (riding() || document.body.hasAttribute('data-aboard')) return
     if (isGlobalHotkeyBlocked(event.target)) return
     if (checkpointPanel.isOpen) {
       checkpointPanel.close()

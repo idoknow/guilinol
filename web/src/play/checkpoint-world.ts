@@ -3,7 +3,7 @@
 // 立柱贴地按瓦片地面网格采样；实例矩阵每帧重排，所以关掉 InstancedMesh 的视锥剔除
 // （three 的 boundingSphere 只在首次视锥检测时算一次并缓存，走远后整批会被误剔除——评审意见 4）。
 import * as THREE from 'three'
-import {checkpoints, type CheckpointDef} from '../../../lib/checkpoints'
+import {checkpoints, type CheckpointDef} from '../game/checkpoints'
 
 const ARRIVE = 6
 const REARM = 9

@@ -7,7 +7,7 @@ import {
   setActiveCheckpoint,
   type CheckpointRecord,
 } from '../game/save'
-import {checkpointById, checkpoints, checkpointGlyph, checkpointName} from '../../../lib/checkpoints'
+import {checkpointById, checkpoints, checkpointGlyph, checkpointName} from '../game/checkpoints'
 import {registerPageUI} from '../capture-page'
 
 export interface CheckpointUi {

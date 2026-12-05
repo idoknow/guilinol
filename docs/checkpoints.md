@@ -1,7 +1,7 @@
 # 存档点
 > 状态：现行
 > 负责范围：存档点的分布与坐标、记录/传送/复位/重进的衔接、存档字段与云同步语义
-> 代码入口：`lib/checkpoints.ts`、`lib/checkpoints-state.ts`、`web/src/play/checkpoint-world.ts`、`web/src/play/checkpoint-ui.ts`、`web/src/game/save.ts`、`web/src/main.ts`
+> 代码入口：`web/src/game/checkpoints.ts`、`web/src/game/checkpoints-state.ts`、`web/src/play/checkpoint-world.ts`、`web/src/play/checkpoint-ui.ts`、`web/src/game/save.ts`、`web/src/main.ts`
 > 最后核对：2026-12-05
 
 存档点是「已验证能站住的城市锚点」：走到石碑旁自动记录，之后可以随时回来，复位和重进也优先落在这里。55 处覆盖中区与全域各片区，与景册十景（`play/spots.ts`）解耦——存档点不参与集印、不给赏金。
@@ -17,7 +17,7 @@
 
 ## 设计与接口
 
-### 目录（`lib/checkpoints.ts`）
+### 目录（`web/src/game/checkpoints.ts`）
 
 ```ts
 interface CheckpointDef {
@@ -32,7 +32,7 @@ interface CheckpointDef {
 
 - `checkpoints`：全部 55 处（中区 11 + 全域 44）。
 - `CHECKPOINT_IDS`：唯一 id 列表，**白名单只由这里生成**，不允许在别处手写第二份。
-- 新增/移动存档点时只改这个文件，`lib/checkpoints-state.ts` 的 `VALID_CHECKPOINT_IDS` 自动跟随。
+- 新增/移动存档点时只改这个文件，`web/src/game/checkpoints-state.ts` 的 `VALID_CHECKPOINT_IDS` 自动跟随。
 
 坐标必须落在可站面。地标原点（`map-landmarks.ts`）常落在江心、山体、隧道或建筑内部，**不能直接拿来当坐标**；本目录的坐标是以真实地标坐标为起点取最近道路顶点、再用 `walker.enter()` 实跑校准的结果。
 
@@ -64,6 +64,9 @@ interface CheckpointsSaveBlock {
 
 ## 约束
 
+- **代码必须放在 `web/src/` 内**：CI 的 `route-perf / measure` 只构建 `web/`，根 `lib/` 取的是 main 上的旧版本；
+  新增在 `lib/` 的文件会导致那边构建失败（`Could not resolve "../../../lib/..."`）。存档点目录与状态逻辑因此放在
+  `web/src/game/`，而不是 `lib/`。
 - **坐标必须可站**：新增点先跑 `node scripts/check-checkpoint-spawn.mjs`，要求全部 PASS（落地偏移 < 3 m）。
 - **上限 16 条**：超出按时间淘汰最旧，避免云存档膨胀。
 - **联机远点受限**：`travel-sites` 白名单外的点，联机中「回」会被服务端拒绝；这是反外挂边界，不放宽。

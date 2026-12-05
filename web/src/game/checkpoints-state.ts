@@ -1,6 +1,7 @@
 /**
- * IDOK-501 存档点的纯数据逻辑（无 DOM、无 store 依赖），`web/src/game/save.ts` 直接调用。
- * 放在 `lib/` 是因为它是前后端共用的纯逻辑层，且 `game/` 不应反向依赖 `play/`。
+ * IDOK-501 存档点的纯数据逻辑（无 DOM、无 store 依赖），`save.ts` 直接调用。
+ * 放在 `web/src/game/` 而不是根 `lib/`：CI 的 route-perf 只构建 `web/`，`lib/` 会取 main 上的旧版本，
+ * 新增在 `lib/` 的文件会导致那边构建失败（第二轮审核意见 1）。
  */
 import {CHECKPOINT_IDS} from './checkpoints'
 

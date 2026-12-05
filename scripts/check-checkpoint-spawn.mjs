@@ -16,7 +16,7 @@ const server = await preview({
   preview: {host: '127.0.0.1', port: 0},
 })
 const BASE = `http://127.0.0.1:${server.httpServer.address().port}`
-const {checkpoints} = await import('../lib/checkpoints.ts')
+const {checkpoints} = await import('../web/src/game/checkpoints.ts')
 
 const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],

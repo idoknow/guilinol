@@ -146,20 +146,42 @@ try {
     `far=(${Math.round(farPos.x)},${Math.round(farPos.z)}) back=(${Math.round(backPos.x)},${Math.round(backPos.z)})`,
   )
 
-  // 4) 复位：玩家把某点设为重生点后在全城乱逛，卡住了按复位 → 应回那个点（评审意见 3）。
+  // 4) 复位：分两种情况验（二轮审核要求「只在 300 m 内回存档点」）。
+  // 4a) 存档点在 300 m 内 → 回存档点。
   await openPanel()
   const useBtn = page.locator(`.checkpoint-book li button[data-use="${TARGET.id}"]`)
   if (await useBtn.count()) await useBtn.first().click()
   await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
-  await goPoint(OTHER.x, OTHER.z, '十字街')
+  // 选一个离逍遥楼 <300 m 的点落下去（沿滨江路往东北走 120 m）。
+  const NEARBY = {x: TARGET.x + 90, z: TARGET.z - 80}
+  await goPoint(NEARBY.x, NEARBY.z, '滨江路')
+  const distToTarget = await page.evaluate(({x, z}) => {
+    const p = window.viewer.walk.position
+    return Math.hypot(p.x - x, p.z - z)
+  }, {x: TARGET.x, z: TARGET.z})
   await page.evaluate(() => document.querySelector('.btn-unstuck').click())
   await landedNear(TARGET.x, TARGET.z)
   const unstuckPos = await page.evaluate(() => window.viewer.walk.position)
   check(
-    '复位回到活跃存档点',
+    '复位在 300 m 内回到活跃存档点',
     Math.hypot(unstuckPos.x - TARGET.x, unstuckPos.z - TARGET.z) < NEAR,
-    `at=(${Math.round(unstuckPos.x)},${Math.round(unstuckPos.z)})`,
+    `距存档点 ${Math.round(distToTarget)} m → at=(${Math.round(unstuckPos.x)},${Math.round(unstuckPos.z)})`,
+  )
+
+  // 4b) 存档点在 300 m 外 → 不回存档点，回最近平地（防止落水被甩到几十公里外）。
+  await goPoint(OTHER.x, OTHER.z, '十字街')
+  const farFromTarget = await page.evaluate(({x, z}) => {
+    const p = window.viewer.walk.position
+    return Math.hypot(p.x - x, p.z - z)
+  }, {x: TARGET.x, z: TARGET.z})
+  await page.evaluate(() => document.querySelector('.btn-unstuck').click())
+  await page.waitForTimeout(12000)
+  const unstuckFar = await page.evaluate(() => window.viewer.walk.position)
+  check(
+    '复位在 300 m 外不回存档点',
+    Math.hypot(unstuckFar.x - TARGET.x, unstuckFar.z - TARGET.z) > 300,
+    `距存档点 ${Math.round(farFromTarget)} m → at=(${Math.round(unstuckFar.x)},${Math.round(unstuckFar.z)})，距存档点 ${Math.round(Math.hypot(unstuckFar.x - TARGET.x, unstuckFar.z - TARGET.z))} m`,
   )
 
   // 5) 重进（清 resume 位，模拟换设备）→ 必须落在存档点，而不是出生门（评审意见 2 的主 bug）。

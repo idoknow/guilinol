@@ -84,7 +84,7 @@ import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
 import {emit as emitGameEvent, getState} from './game/state'
 import {loadLocalSave} from './game/save'
-import {checkpointById} from '../../lib/checkpoints'
+import {checkpointById} from './game/checkpoints'
 import * as achievements from './achievements'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from './walk/input-guard'
 import {freezeStatic} from './static-freeze'
@@ -1090,12 +1090,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(preferred){
         landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
       }
-      // IDOK-501（评审意见 3）：还在城内且没有室内/楼梯井特例时，复位优先回活跃存档点——
-      // 存档点本来就是「已验证能站住」的位置，比就近平地更可预期。回不去再退回原来的就近平地。
-      if(!landed&&!preferred){
-        const score = loadLocalSave().save.checkpoints.activeId
-        const checkpoint = score ? checkpointById.get(score) : undefined
-        if(checkpoint){
+      // IDOK-501（二轮审核）：复位只在**存档点足够近**时才回它，且联机模式不走这条分支。
+      // 存档点走近就自动记录，几乎所有玩家都有一两个；不限制距离的话，在漓江边落水按复位
+      // 可能被甩到 30 km 外的机场。300 m 内才算「就近回存档点」，超出照旧回最近平地。
+      if(!landed&&!preferred&&!mpEnabled()){
+        const activeId = loadLocalSave().save.checkpoints.activeId
+        const checkpoint = activeId ? checkpointById.get(activeId) : undefined
+        const near = !!checkpoint && Math.hypot(checkpoint.x-p.x,checkpoint.z-p.z)<=300
+        if(checkpoint&&near){
           landed=await walkTo(checkpoint.x,checkpoint.z,checkpoint.yaw??player.yaw,'unstuck',`存档点 · ${checkpoint.name}`)
           if(landed)showToast(`已回到存档点「${checkpoint.name}」`,3000)
         }
