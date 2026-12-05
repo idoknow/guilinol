@@ -28,10 +28,14 @@ import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial,
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
 import { SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
 
-export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean }>> = {
-  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true },
+/**
+ * seatX（V2-A）：近圈名额收紧（峰值档 / 压力下）后，近圈半径内座上的乘客还能借几个近模名额（不超实例容量 near），
+ * 免得转起来的大摆 / 海盗船上离得近的人降成中圈色块。满借：桌面 8 × 440 ≈ 3.5k △、移动 4 × 210 ≈ 0.8k △。
+ */
+export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number }>> = {
+  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8 },
   // R1b-5b：移动档近圈 40 → 34（≈ −0.9k △；中圈色块便宜，保 80 撑「人多」）
-  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false },
+  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4 },
 }
 
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
@@ -308,6 +312,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const seatTaken = new Float32Array(SEAT_TAKEN_MAX * 3)
   let nTaken = 0
   let nSeated = 0
+  /** 本帧乘客借走的近模名额（LIFE_DRAW.seatX）。 */
+  let nSeatX = 0
   const looks = buildLooks()
   const N = sim.agents.length
 
@@ -580,6 +586,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
 
   /** V2-A：ride 阶段的流程游客按真实座位画成坐姿（同模板 / 同 LOD；不投圆影，不进带骨骼名额）；座位回调报走位 / 站乘就画站立。 */
+  /** 座上的人能不能画近模：名额内照常；名额满了按 seatX 借位（不超实例容量 cfg.near）。 */
+  const seatNear = (): boolean => {
+    if (nN + nClose < capNear) return true
+    if (nSeatX >= cfg.seatX || nN + nClose >= cfg.near) return false
+    nSeatX++
+    return true
+  }
   const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
     const i = a.id
     if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx)) return
@@ -607,7 +620,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       const wx = x - view.x
       const wz = z - view.z
       const walk = seatCtx.pose === 'walk'
-      if (wx * wx + wz * wz <= nearR2 && nN + nClose < capNear) {
+      if (wx * wx + wz * wz <= nearR2 && seatNear()) {
         gaitAmp[i] = walk ? 0.42 : 0
         if (walk) gaitPh[i] = (gaitPh[i] + (d * TAU * 1.6) / (1.35 * s)) % TAU
         writeNearInstance(i, look, x, y, z, seatYaw[i], 0, 0)
@@ -628,7 +641,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return
     const ex = seatEye.x - view.x
     const ez = seatEye.z - view.z
-    if (ex * ex + ez * ez <= nearR2 && nN + nClose < capNear) {
+    if (ex * ex + ez * ez <= nearR2 && seatNear()) {
       nN++
       if (bakedOn) {
         let r = baked[tplOfLook[look]]
@@ -885,6 +898,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       ns = 0
       nTaken = 0
       nSeated = 0
+      nSeatX = 0
       glolActive = glol.ready && capRigged > 0
       syncCamera()
       // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中

@@ -126,7 +126,7 @@ test('座位挂点数 = capacity：海盗船 / 尖叫 / 轰天雷 / 飞椅 / 大
   assert.equal(new Set(co.seatList(8).map(s => `${s.car}${s.e}`)).size, 16)
 })
 
-test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()、HasDummy、harnessSeat 乘客参数', () => {
+test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()、HasDummy、harnessSeat 乘客参数、大摆球头武士', () => {
   const root = new URL('../', import.meta.url)
   const files = []
   const walk = dir => {
@@ -143,6 +143,8 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
     const name = f.pathname.split('/park/')[1]
     assert.ok(!/\brider\(/.test(src), `${name} 还在画 rider() 积木乘客`)
     assert.ok(!/HasDummy|hasDummy/.test(src), `${name} 还按假人分座`)
+    // 车上的装饰人偶（肤色球头）同样算积木乘客：大摆中心红甲武士已删
+    if (name.startsWith('lands/china/')) assert.ok(!/ball\(0xe8b894/.test(src), `${name} 还在车上摆球头人偶`)
   }
   const kit = readFileSync(new URL('kits/ride-parts-west-dream.ts', root), 'utf8')
   const sig = kit.match(/export function harnessSeat\(([^)]*)\)/)

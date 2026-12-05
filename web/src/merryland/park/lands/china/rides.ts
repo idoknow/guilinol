@@ -621,7 +621,7 @@ const SPIN_BLUE = 0x1e4d8c
 const SPIN_DARK = 0x262a33
 
 /**
- * 报告：U 轨 R 19.5（±64°）黄双管 + 蓝箱梁 + 6 组 A 型支腿（常驻层）；车盘 Ø7.4 深蓝 + 中心红甲武士 + 24 座朝外摩托座（靠背护垫 + 把手）
+ * 报告：U 轨 R 19.5（±64°）黄双管 + 蓝箱梁 + 6 组 A 型支腿（常驻层）；车盘 Ø7.4 深蓝 + 中心红柱 + 24 座朝外摩托座（靠背护垫 + 把手）
  * 走大设施骨（1 根）；两侧高站台 + 绿瓦雨棚 + 深灰黄顶围栏 + 操作室 + 「极限旋转」招牌。
  * 运动（第四章）：8 s 上客 → 摆幅 18°→42°→58° 递增 → 满摆 → e^(−0.22t) 刹摆；车盘 10.5 rpm 正转 → 换向 → 反转 → 刹停。
  */
@@ -729,7 +729,7 @@ export function extremeSpin(b: ParkBuild): void {
     return out.multiply(tmp.makeRotationY(ss.psi))
   }
   const bk = rideBone(b, 'extremeSpin', restM, spinPose)
-  // 圆形转向架（绕自转轴对称，自转不穿帮）+ 盘体 + 黄镶边 + 星钉 + 中心红甲武士
+  // 圆形转向架（绕自转轴对称，自转不穿帮）+ 盘体 + 黄镶边 + 星钉 + 中心红柱（V2-A 起不摆红甲武士人偶：远看就是坐在车上的积木人）
   bk.cyl(SPIN_DARK, 1.25, 0.95, hOff - 0.45, 8, 0, -hOff + 0.25, 0, 0, 0, 0, true)
   bk.cyl(0x14161c, 0.55, 0.55, 0.35, 8, 0, -hOff - 0.05, 0)
   bk.cyl(0x1b3b6f, discR, discR - 0.15, 0.5, D ? 18 : 14, 0, -0.2, 0)
@@ -737,13 +737,6 @@ export function extremeSpin(b: ParkBuild): void {
   bk.cyl(0xd93829, 2.05, 2.05, 0.04, 12, 0, 0.3, 0)
   bk.cyl(0xb8292f, 0.62, 0.48, 1.5, 8, 0, 0.3, 0, 0, 0, 0, true)
   bk.cyl(GOLD, 0.66, 0.66, 0.3, 8, 0, 1.0, 0, 0, 0, 0, true)
-  bk.ball(0xe8b894, 0.34, 0, 2.15, 0, 6, 4)
-  bk.cone(GOLD, 0.42, 0.55, 8, 0, 2.3, 0)
-  if (D) {
-    for (const e of [-1, 1]) bk.box(0xb8292f, 0.22, 0.8, 0.22, e * 0.72, 1.35, 0, 0, 0, e * 0.25)
-    bk.cyl(GOLD, 0.05, 0.05, 2.6, 5, 0.95, 0.55, 0)
-    bk.cone(0xd0d4da, 0.12, 0.4, 4, 0.95, 3.15, 0)
-  }
   // 朝外摩托座（座面 + 高靠背护垫 + 把手）
   const nSeat = D ? SPIN_RIG.seats : 12
   const SEAT_Y = 0.3
