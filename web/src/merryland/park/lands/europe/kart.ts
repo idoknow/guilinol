@@ -421,3 +421,45 @@ export function kartPitLanes(): { readonly out: readonly [number, number][]; rea
   const [i0, i1] = KART_PIT_IN
   return { out: sCurve(o0, KART_PIT_Z, o1, KART_LANE_N, 12).concat([[o1, KART_LANE_N]]), in: sCurve(i0, KART_LANE_N, i1, KART_PIT_Z, 12).concat([[i1, KART_PIT_Z]]) }
 }
+
+// ── V2 大奖赛（rides/europe.kart/race.ts）用的纯几何：只新增、不改上面任何导出 ─────────────────
+
+/** 中心线标架：位置、朝向（rotation.y）、平滑曲率；不带甩尾。 */
+export interface KartFrame {
+  x: number
+  z: number
+  psi: number
+  k: number
+}
+
+/** 赛道 / 开放路线上弧长 s 处的中心线标架（闭环按圈取模，开放路线夹在两端）。 */
+export function kartFrame(tr: KartTrack, s: number, out: KartFrame): KartFrame {
+  const L = tr.closed ? tr.length : (tr.n - 1) * tr.step
+  s = tr.closed ? ((s % L) + L) % L : Math.max(0, Math.min(L, s))
+  const f = s / tr.step
+  let a = Math.floor(f)
+  let u = f - a
+  if (!tr.closed && a >= tr.n - 1) {
+    a = tr.n - 2
+    u = 1
+  }
+  a %= tr.n
+  const b = tr.closed ? (a + 1) % tr.n : a + 1
+  out.x = tr.x[a] + (tr.x[b] - tr.x[a]) * u
+  out.z = tr.z[a] + (tr.z[b] - tr.z[a]) * u
+  out.psi = tr.heading[a] + wrapPi(tr.heading[b] - tr.heading[a]) * u
+  out.k = tr.curv[a] + (tr.curv[b] - tr.curv[a]) * u
+  return out
+}
+
+/** 第 i 辆绕圈车在 t 秒的主赛道弧长（与 kartPose 同一相位式，∈ [0, 圈长)）。 */
+export function kartRacerS(i: number, t: number): number {
+  const tr = kartTrack()
+  const tau = t + PHASE0 + (i * tr.total) / KART_RACERS + JITTER_S * Math.sin(0.23 * t + 1.7 * i)
+  return sAtTime(tr, tau)
+}
+
+/** 折线 → 开放路线（等弧长重采样 + 切向 + 平滑曲率；限速剖面按默认横向加速度，不用可忽略）。 */
+export function kartPath(points: readonly (readonly [number, number])[]): KartTrack {
+  return finish(points.map(p => [p[0], p[1]] as [number, number]), false)
+}

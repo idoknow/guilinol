@@ -17,6 +17,7 @@ import { Bucket, Kit } from '../../../kit.ts'
 import type { ParkBuild } from '../../build.ts'
 import { registerSceneRiders, registerSeat } from '../../life/seats.ts'
 import { groundHeight } from '../../terrain.ts'
+import { kartHelm } from '../../rides/europe.kart/helm.ts'
 import {
   KART_RACERS, KART_RIDE_COUNTDOWN_S, KART_SEATS, KART_SPARE_X, KART_SPARE_Z,
   kartPose, kartRideWait, kartSlotDuration, kartSlotWait, kartRidePoseSlot, type KartPose,
@@ -139,6 +140,9 @@ export function buildKarts(b: ParkBuild): void {
   const riding = (k: number, t: number) => t >= rideT0[k] && rideU(k, t) <= kartSlotDuration(k) + 0.5
   /** 第 k 辆乘坐车位姿（不在乘坐 = 候发位怠速）；返回是否在路线上。 */
   const riderPose = (k: number, t: number, out: KartPose): boolean => {
+    // V2 大奖赛接管（rides/europe.kart/helm.ts）：钩子为 null 时行为不变
+    const helm = kartHelm.pose?.(k, t, out, riding(k, t) ? rideU(k, t) : NaN)
+    if (helm != null) return helm
     if (!riding(k, t)) {
       const w = kartSlotWait(k)
       out.x = w.x
