@@ -12,6 +12,8 @@ for (const [season,month] of [['short',7],['long',3],['outer',12]]) {
     assert.equal(short,season==='short',outfit.top)
     assert.ok(!['short','knee'].includes(BOTTOM_CRAFT[outfit.bottom]?.length) && !FEMALE_SKIRT[outfit.bottom],outfit.bottom)
     assert.equal(outfit.shoes==='shoes_starter_office',style==='business')
+    if(style==='business')assert.equal(outfit.top,season==='short'?'top_linen_shirt':'top_starter_office')
+    if(outfit.top==='top_starter_denim')assert.notEqual(BOTTOM_CRAFT[outfit.bottom]?.fabric,'denim',outfit.bottom)
     if(!styles.has(style))styles.set(style,new Set())
     styles.get(style).add(JSON.stringify(outfit))
   }

@@ -157,7 +157,7 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
 export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>):Promise<PasserbyTemplate>{
   const mod=await import('../walk/character')
   await backgroundSlot()
-  const model=await mod.previewCharacter(look)
+  const model=await mod.previewCharacter(look,undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'})
   const hairMesh=model.scene.userData.creatorHair as THREE.Object3D|undefined
   model.scene.userData={}
   // 老人白发 / 花白：发型网格的顶点色是相对底色的比例，换底色即可
@@ -210,7 +210,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
-  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=streetTemplateCount,PREWARM=mobile?6:10
+  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=streetTemplateCount,PREWARM=mobile?0:10
   const MAX_CLONES_PER_SELECT=3,MAX_FREE_POOL=LIMIT+6
   const templates:(Promise<Template>|undefined)[]=new Array(POOL),ready:(Template|undefined)[]=new Array(POOL)
   const active=new Map<Walker,View>()
@@ -218,19 +218,21 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
   let freeTotal=0
   const frustum=new THREE.Frustum(),proj=new THREE.Matrix4(),bound=new THREE.Sphere()
   const season=streetSeason(worldNow())
+  let buildingMobileTemplate=false
   function template(index:number){
     if(!templates[index]){
+      if(mobile&&buildingMobileTemplate)return undefined
+      if(mobile)buildingMobileTemplate=true
       let seed=Math.imul(index+1,2654435761)>>>0
       const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32}
       const {style,outfit}=streetWardrobe(index,season)
       const age=style==='student'?'student':weighted({young:4,middle:3,elder:2},random())
       const look={...randomPasserby(random,age),outfit}
-      templates[index]=buildPasserby(look,random,warm).then(t=>(ready[index]=t))
+      templates[index]=buildPasserby(look,random,warm).then(t=>(ready[index]=t)).finally(()=>{buildingMobileTemplate=false})
       templates[index]!.catch(error=>{templates[index]=undefined;console.warn('passer-by unavailable',error)})
     }
     return ready[index]
   }
-  // IDOK-283: 首屏前 6 个行人模板立即预热，减少冷启动闪现替身
   for(let i=0;i<Math.min(PREWARM,POOL);i++)void template(i)
   function disposeView(view:View){
     view.root.removeFromParent();view.mixer?.stopAllAction()
@@ -325,6 +327,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       let clonesThisStep=0
       for(const walker of near){
         if(active.has(walker)){hideFromBatch.add(walker);continue}
+        if(mobile&&!isVisible?.(walker))continue
         const res=build(walker,clonesThisStep<MAX_CLONES_PER_SELECT)
         if(res.cloned)clonesThisStep++
         if(res.view)hideFromBatch.add(walker)
@@ -388,7 +391,7 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       }
     },
     async prepareTemplates(){
-      for(let i=0;i<POOL;i++) template(i)
+      if(!mobile)for(let i=0;i<POOL;i++) template(i)
       await Promise.all(templates)
     },
     clear(){
