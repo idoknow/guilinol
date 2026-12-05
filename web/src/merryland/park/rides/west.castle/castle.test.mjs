@@ -20,12 +20,15 @@ export async function load(url, ctx, next) {
   return next(url, ctx)
 }`))
 
-import { MeshBasicMaterial, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, MeshBasicMaterial, Vector3 } from 'three'
 import flow from './flow.ts'
 import { castleSeat, chair, columns, facadeYaw, hall, rows, stageZ } from './seat.ts'
 import { MLD_SITES } from '../../../contract.ts'
 import { WEST_SPEC } from '../../lands/west/spec.ts'
 const { default: mod } = await import('./index.ts')
+const { buildHall } = await import('./hall.ts')
+const { crownOf, figureTris, loadMagician, propTris } = await import('./magician.ts')
+const { Bucket, Kit } = await import('../../../kit.ts')
 const { faceRoad } = await import('../../kits/legacy.ts')
 
 test('压缩后的城堡、闸后站点与八排观众席对齐', () => {
@@ -52,6 +55,29 @@ test('压缩后的城堡、闸后站点与八排观众席对齐', () => {
   assert.equal(mod.flow.seat, castleSeat)
 })
 
+test('魔术师：node 里不加载、不退回方块人；加载后整身 + 礼帽魔杖并进大厅', async () => {
+  assert.equal(await loadMagician('desktop'), null)
+  const tri = figure => {
+    const b = new Bucket()
+    buildHall(new Kit(b), 'desktop', figure)
+    return b.build().attributes.position.count / 3
+  }
+  const body = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(9 * 5), 3))
+  body.setAttribute('color', new BufferAttribute(new Float32Array(9 * 5).fill(0.5), 3))
+  const figure = { geometry: body, tris: 5, crown: [0, 1.75, 0], grip: [-0.25, 1.95, 0.07], tip: [-0.2, 2.3, 0.13] }
+  assert.equal(tri(figure) - tri(null), 5 + propTris)
+  assert.ok(figureTris.mobile < figureTris.desktop)
+})
+
+test('礼帽戴在头顶，不跟着举高的手飘', () => {
+  // 头顶一圈 1.74–1.76 m（中心略偏前），举起的手在外侧 0.3 m、高 2.05 m。
+  const pts = [[0, 1.76, 0.02], [0.05, 1.74, 0.02], [-0.05, 1.74, 0.02], [0, 1.6, 0.06], [-0.3, 2.05, 0.15], [-0.32, 1.9, 0.16]]
+  const g = new BufferGeometry().setAttribute('position', new BufferAttribute(new Float32Array(pts.flat()), 3))
+  const [x, y, z] = crownOf(g, { x: 0, y: 1.55, z: 0 })
+  assert.ok(Math.abs(y - 1.76) < 1e-6, `帽落 ${y}`)
+  assert.ok(Math.abs(x) < 0.02 && Math.abs(z - 0.02) < 1e-6)
+})
+
 test('两档礼帽、舞台悬球、取件点、距离裁剪及释放', () => {
   for (const tier of ['mobile', 'desktop']) {
     const mat = new MeshBasicMaterial(), player = { x: 195.5, z: 96 }, extra = []
@@ -65,6 +91,9 @@ test('两档礼帽、舞台悬球、取件点、距离裁剪及释放', () => {
     // 演出段同屏只画大厅 + 请上台：不超过 P10 时（旧 V1 + 请上台）的面数。
     const tris = i => m.group.children[i].geometry.attributes.position.count / 3
     assert.ok(tris(1) + tris(2) <= (tier === 'mobile' ? 1798 : 1870), `${tier} 演出段 ${tris(1) + tris(2)} △`)
+    // 魔术师（桂林OL 角色 + 礼帽魔杖）加载后并进大厅网格：比方块人版（1,852 / 1,772）净增 ≤ 3k / 1.5k △，不加绘制。
+    const staged = tris(1) + tris(2) + figureTris[tier] + propTris
+    assert.ok(staged <= (tier === 'mobile' ? 1772 + 1500 : 1852 + 3000), `${tier} 演出段含魔术师 ${staged} △`)
     assert.equal(m.group.userData.exitHook.kind, 'photo')
     const rest = pos.array.slice()
     assert.equal(m.interact(), false)

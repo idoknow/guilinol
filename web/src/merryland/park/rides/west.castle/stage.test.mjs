@@ -114,8 +114,11 @@ test('台上第一视角拉开：选牌、揭牌都同时框住全部牌、帽�
     return [`牌${i}`, c.x + lx * Math.cos(c.roll) - ly * Math.sin(c.roll), c.y + lx * Math.sin(c.roll) + ly * Math.cos(c.roll), c.z]
   }))
   const mx = Math.sin(magician.yaw), mz = Math.cos(magician.yaw)
-  const conjurer = [['魔术师头', magician.x, stageTop + 1.56, magician.z], ['魔术师礼帽顶', magician.x, stageTop + 1.92, magician.z],
-    ['魔术师左肩', magician.x - mz * 0.25, stageTop + 1.38, magician.z + mx * 0.25], ['魔术师右肩', magician.x + mz * 0.25, stageTop + 1.38, magician.z - mx * 0.25]]
+  // 桂林OL 成年男角色约 1.75 m，礼帽顶再高 0.15 m；举杖手在远离帽子一侧（局部 −x）前上方、眉高（magician.ts wave）。
+  // 杖尖斜指悬球，横屏手机最窄视角下可以出画顶。
+  const local = (lx, y, lz) => [magician.x + lx * mz + lz * mx, stageTop + y, magician.z - lx * mx + lz * mz]
+  const conjurer = [['魔术师头', ...local(0, 1.62, 0)], ['魔术师礼帽顶', ...local(0, 1.9, 0)],
+    ['魔术师左肩', ...local(-0.25, 1.42, 0)], ['魔术师右肩', ...local(0.25, 1.42, 0)], ['魔术师举杖手', ...local(-0.22, 1.78, 0.34)]]
   const hatMouth = [['帽口', hatCard.x, hatTop, hatCard.z]]
   for (let look = 0; look < cardCount; look++) {
     const c = cards[look], f = pickView.follow
