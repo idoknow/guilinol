@@ -65,6 +65,7 @@ export function isSafetyHelmet(hatId: string): boolean {
 export type ReflectiveVestMode = 'auto' | 'none' | 'volunteer' | 'officer'
 
 export interface VisualOutfitOptions {
+  longOfficeSleeves?: boolean
   ridingEbike: boolean
   autoHelmetOnRide: boolean
   /** Optional GLSL reflective vest overlay mode (`'auto'` activates `'officer'` on `top_traffic_police_shirt` and `'volunteer'` on `top_traffic_volunteer`). */
@@ -1434,6 +1435,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
   let ridingEbike = false
   let autoHelmetOnRide = true
   let vestModeOverride: ReflectiveVestMode = 'auto'
+  let longOfficeSleeves=false
   let currentHatId: string | null = null
   let currentBagId: string | null = null
   let builtinPackVisible = false
@@ -1493,7 +1495,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
     const shortSleeve =
       summerTop ||
       outfit.top === 'top_starter_outdoor' ||
-      (!female && outfit.top === 'top_starter_office') ||
+      (!female && !longOfficeSleeves && outfit.top === 'top_starter_office') ||
       outfit.top === 'top_traffic_police_shirt' ||
       outfit.top === 'top_linen_shirt' ||
       topCraft?.sleeve === 'short'
@@ -1737,6 +1739,7 @@ export function createAvatarOutfitController(figure: THREE.Group, rig: AvatarRig
   return {
     applyEquipped(equipped, opts) {
       savedEquipped = {...equipped}
+      longOfficeSleeves=opts?.longOfficeSleeves??false
       if (opts?.ridingEbike !== undefined) ridingEbike = opts.ridingEbike
       if (opts?.autoHelmetOnRide !== undefined) autoHelmetOnRide = opts.autoHelmetOnRide
       if (opts?.vestMode !== undefined) vestModeOverride = opts.vestMode
