@@ -416,6 +416,8 @@ export interface GlolCrowdPool {
   setWarmVisible(on: boolean): void
   /** 为近景候选分配带骨骼槽位并推进动画；返回实际启用人数（被选中者 claimed = true）。 */
   sync(cands: readonly RiggedCandidate[], count: number, maxActive: number, dt: number, frame: number): number
+  /** V2-DIG（寻宝挖铲）：本帧占着真身槽的这位游客的 GLOL 实例（骨名同主城 UE）；没占 = null。只读查，不改分配。 */
+  instanceOf(agentId: number): THREE.Object3D | null
   hideAll(): void
   dispose(): DisposeCounts
 }
@@ -720,6 +722,11 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
 
       for (const slot of freeSlots) slot.root.visible = false
       return active
+    },
+    instanceOf(agentId) {
+      if (disposed || agentId < 0) return null
+      for (const slot of slots) if (slot.agentId === agentId && slot.gait && slot.root.visible) return slot.gait.instance
+      return null
     },
     hideAll,
     dispose() {

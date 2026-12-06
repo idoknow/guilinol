@@ -10,6 +10,46 @@
 import * as THREE from 'three'
 import type { ArmChain, ArmPair } from '../../player.ts'
 
+/**
+ * 借骨记账（本机 poseArms / poseTorso 与寻宝 NPC 真身共用）：借出前记下局部 position + quaternion，restore() 原样还回。
+ * 放这里而不是 player.ts：player.ts 带 TS 参数属性，Node 单测 import 不了；本机还原走的就是这份代码，单测直接覆盖。
+ */
+export interface BoneLease {
+  /** 本轮借过几根。 */
+  readonly size: number
+  /** 记下 o 此刻的局部姿态（同一根本轮重复借只记第一次）。 */
+  lend(o: THREE.Object3D): void
+  /** 按借出逆序还原 position + quaternion，清空本轮（槽位复用，不分配）。 */
+  restore(): void
+}
+
+export function createBoneLease(): BoneLease {
+  const rest: { o: THREE.Object3D | null; p: THREE.Vector3; q: THREE.Quaternion }[] = []
+  let n = 0
+  return {
+    get size() {
+      return n
+    },
+    lend(o) {
+      for (let i = 0; i < n; i++) if (rest[i]!.o === o) return
+      const r = rest[n] ?? (rest[n] = { o: null, p: new THREE.Vector3(), q: new THREE.Quaternion() })
+      r.o = o
+      r.p.copy(o.position)
+      r.q.copy(o.quaternion)
+      n++
+    },
+    restore() {
+      for (let i = n - 1; i >= 0; i--) {
+        const r = rest[i]!
+        r.o!.position.copy(r.p)
+        r.o!.quaternion.copy(r.q)
+        r.o = null
+      }
+      n = 0
+    },
+  }
+}
+
 /** 掌心 = 腕 → 指根这段的 0.6 处（没有指根骨就用腕）。 */
 const PALM_K = 0.6
 /** 右手在杆上可滑的候选握点（铲子局部 y，m，按优先序）：下手握点 0 往上 0.15 / 往下 0.3 都还在杆上。 */

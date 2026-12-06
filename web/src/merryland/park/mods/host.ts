@@ -84,6 +84,11 @@ export interface ModInstance {
    */
   keys?(): readonly ModKey[] | null
   step?(dt: number, t: number, night: number): void
+  /**
+   * 人群步进之后（同帧 crowd.step 之后、渲染之前）：NPC 骨骼 / 烘焙实例本帧已摆定，在这里覆写才不会被 mixer 冲掉（寻宝挖铲）。
+   * 改了人群骨骼的插件自己在下一帧 step 里还原（step 在 crowd.step 之前）。
+   */
+  postCrowd?(dt: number, t: number, night: number): void
   takeToast?(): ModToast | null
   /** 离园复位。 */
   reset?(): void
@@ -111,6 +116,8 @@ export interface ModHost {
   /** 占用中的插件给的底栏按键提示（null = 照旧）。 */
   keys(): readonly ModKey[] | null
   step(dt: number, t: number, night: number): void
+  /** 转发各插件的 postCrowd（park.ts 帧循环 crowd.step 之后调）；没有插件实现时什么都不做。 */
+  postCrowd(dt: number, t: number, night: number): void
   takeToast(): ModToast | null
   reset(): void
   dispose(): void
@@ -181,6 +188,9 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
     },
     step(dt, t, night) {
       for (const x of live) x.m.step?.(dt, t, night)
+    },
+    postCrowd(dt, t, night) {
+      for (const x of live) x.m.postCrowd?.(dt, t, night)
     },
     takeToast() {
       for (const x of live) {
