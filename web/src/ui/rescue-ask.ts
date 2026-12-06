@@ -32,15 +32,17 @@ export function showRescueAsk(options: RescueAskOptions): boolean {
   card.setAttribute('aria-describedby', 'rescue-ask-text')
 
   const initial = clampMinutes(options.defaultMinutes ?? 5)
+  // 只用固定字符串搭骨架，变量一律走属性赋值 —— 这样即使日后有人把
+  // 外部值拼进文案，也不会变成 XSS 入口（审计工具也会一直盯着 innerHTML）。
   card.innerHTML = `
     <h2 id="rescue-ask-title">申请复原位置</h2>
     <p id="rescue-ask-text">复位没能让你脱困？<br>可以回到几分钟前的位置。</p>
     <div class="rescue-field">
       <span>回退</span>
-      <input type="number" inputmode="numeric" min="${RESCUE_MIN_MINUTES}" max="${RESCUE_MAX_MINUTES}" step="1" value="${initial}" aria-label="回退分钟数" autofocus>
+      <input type="number" inputmode="numeric" step="1" aria-label="回退分钟数" autofocus>
       <span>分钟</span>
     </div>
-    <p class="rescue-hint">${RESCUE_MIN_MINUTES}-${RESCUE_MAX_MINUTES} 分钟，需要管理员在群里确认</p>
+    <p class="rescue-hint"></p>
     <div class="rescue-actions">
       <button type="button" class="ghost" data-role="cancel">取消</button>
       <button type="button" class="primary" data-role="submit">申请</button>
@@ -50,7 +52,13 @@ export function showRescueAsk(options: RescueAskOptions): boolean {
   const hint = card.querySelector<HTMLElement>('.rescue-hint')!
   const submit = card.querySelector<HTMLButtonElement>('[data-role="submit"]')!
   const cancel = card.querySelector<HTMLButtonElement>('[data-role="cancel"]')!
-  const defaultHint = hint.textContent ?? ''
+
+  // 数字与范围用属性写，不拼进标记。
+  input.min = String(RESCUE_MIN_MINUTES)
+  input.max = String(RESCUE_MAX_MINUTES)
+  input.value = String(initial)
+  hint.textContent = `${RESCUE_MIN_MINUTES}-${RESCUE_MAX_MINUTES} 分钟，需要管理员在群里确认`
+  const defaultHint = hint.textContent
 
   const close = () => {
     if (card.open) card.close()

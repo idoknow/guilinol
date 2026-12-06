@@ -27,7 +27,7 @@ export interface RescueTrigger {
   dispose: () => void
 }
 
-export function createRescueTrigger(onAsk: () => void): RescueTrigger {
+export function createRescueTrigger(onAsk: () => boolean | void): RescueTrigger {
   const presses: number[] = []
   let holdTimer: number | undefined
   let lastAskedAt = -Infinity
@@ -38,9 +38,12 @@ export function createRescueTrigger(onAsk: () => void): RescueTrigger {
 
   const ask = (now: number) => {
     if (!canAsk(now)) return
+    // 只有真的把卡片弹出来了才进入冷却并清空按键历史。
+    // 否则（单机模式、没在走路、已有别的 modal）玩家会白白错过后面的机会。
+    const shown = onAsk()
+    if (shown === false) return
     lastAskedAt = now
     presses.length = 0
-    onAsk()
   }
 
   const clearHold = () => {

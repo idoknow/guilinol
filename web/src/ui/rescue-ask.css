@@ -1,13 +1,24 @@
 /* 捞人申请：卡住时让玩家申请回退到 N 分钟前的位置。
-   视觉与 gl-lost 一致（同一套 ui 变量、同一种墨青纸卡片），因为它也是
-   「出问题了，给你一条出路」的对话。多一个数字输入和两个按钮。 */
-.rescue-ask{box-sizing:border-box;width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 24px);margin:auto;
-  padding:22px 22px 20px;overflow:auto;
+   视觉与 gl-lost 同源（同一套 ui 变量、同样的墨青纸卡片），居中弹窗。
+   尺寸要同时适配手机和电脑：宽度随视口收敛、高度按 dvh 上限、内容可滚动，
+   小屏（400x400 手表级）也不溢出。 */
+.rescue-ask{box-sizing:border-box;
+  /* 桌面 360px 左右最舒服；窄屏（手机/手表）留出 24px 边距 */
+  width:min(360px,calc(100vw - 24px));
+  /* 上限用 dvh：手机上地址栏收放不会把按钮顶出屏幕 */
+  max-height:calc(100dvh - 32px);
+  margin:auto;padding:20px 22px 18px;overflow:auto;
   border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-lg);background:var(--ui-surface);color:var(--ui-text);
   font:500 var(--ui-fs-sm)/1.7 var(--ui-serif);letter-spacing:var(--ui-track);text-align:center}
 .rescue-ask::backdrop{background:var(--ui-scrim)}
 .rescue-ask h2{margin:0 0 6px;font:700 var(--ui-fs-lg)/1.4 var(--ui-serif)}
 .rescue-ask p{margin:0 0 16px}
+
+/* 屏幕很矮时（横屏手机、手表）压缩留白，保证输入框和按钮都在首屏内 */
+@media (max-height:420px){.rescue-ask{padding:14px 16px 12px}
+  .rescue-ask h2{margin:0 0 4px;font-size:16px}
+  .rescue-ask p{margin:0 0 10px}
+  .rescue-ask .rescue-hint{margin:0 0 10px}}
 .rescue-ask .rescue-field{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 0 6px}
 .rescue-ask input{width:76px;min-height:44px;padding:0 10px;text-align:center;
   border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);

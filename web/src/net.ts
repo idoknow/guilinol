@@ -71,6 +71,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   let travelReply:((reply:TravelReply)=>void)|undefined
   /** 捞人申请的应答回调；同一时刻只允许一条在途申请。 */
   let rescueReply:((reply:RescueReply)=>void)|undefined
+  /** 在途申请的序号：迟到的旧应答不能结掉新的请求。 */
+  let rescueReplySeq=0
   let rescueSequence=0
   let arrival:'restore'|'travel'|'resume'='restore'
   let landingPaused=false,rejoinTimer=0
@@ -188,8 +190,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         const msg=parsed.msg as any
         switch(msg.t){
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
-          // 捞人申请的结果：回调交回给弹窗，成功才关闭卡片
-          case 'rescue_ack':rescueReply?.(msg as RescueReply);break
+          // 捞人申请的结果：只认与在途请求序号匹配的应答，迟到的旧应答直接丢弃
+          case 'rescue_ack':if(msg.seq===rescueReplySeq)rescueReply?.(msg as RescueReply);break
           case 'cheat_capture':{
             const packet=msg as CheatCapturePacket
             if(typeof packet.id==='string'&&typeof packet.token==='string'){
@@ -375,10 +377,14 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   const requestRescue=(minutes:number)=>new Promise<RescueReply>(resolve=>{
     if(state!=='online'||!socket||socket.readyState!==WebSocket.OPEN)return resolve({ok:false,error:'offline'})
     if(rescueReply)return resolve({ok:false,error:'busy'})
+    // 记下这次请求的序号：服务端的应答要能对上，否则一个迟到的旧应答
+    // 会把正在等待的新请求用旧结果结掉。
+    const seq=++rescueSequence
     // 超时必须同时清掉 rescueReply，否则回调一直挂着，之后每次申请都返回 busy。
-    const timeout=setTimeout(()=>{const reply=rescueReply;rescueReply=undefined;reply?.({ok:false,error:'timeout'})},8000)
-    rescueReply=reply=>{clearTimeout(timeout);rescueReply=undefined;resolve(reply)}
-    send({t:'rescue_req',seq:++rescueSequence,minutes})
+    const timeout=setTimeout(()=>{if(rescueReplySeq!==seq)return;const reply=rescueReply;rescueReply=undefined;rescueReplySeq=0;reply?.({ok:false,error:'timeout'})},8000)
+    rescueReply=reply=>{clearTimeout(timeout);rescueReply=undefined;rescueReplySeq=0;resolve(reply)}
+    rescueReplySeq=seq
+    send({t:'rescue_req',seq,minutes})
   })
   rescueRequester=requestRescue
   return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,requestRescue,

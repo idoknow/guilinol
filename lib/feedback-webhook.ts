@@ -41,7 +41,12 @@ export function webhookConfig(env: Record<string, unknown>): WebhookConfig | nul
   return { url, token, timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 3000 }
 }
 
-/** 只把插件需要的字段发出去，不外泄 body 全文以外的任何内部列。 */
+/**
+ * 只把插件需要的字段发出去，不外泄 body 全文以外的任何内部列。
+ *
+ * `seq` 是（同一 id 的）状态转换版本号：两次状态变化几乎同时发生时，
+ * 各自的投递可能乱序到达。带上单调递增的版本，接收端就能丢掉旧的那条。
+ */
 export function toWebhookPayload(row: FeedbackWebhookRow) {
   return {
     id: row.id,
@@ -50,6 +55,8 @@ export function toWebhookPayload(row: FeedbackWebhookRow) {
     body: String(row.body ?? ''),
     status: row.status ?? '',
     updated_at: Number(row.updated_at ?? 0),
+    // 用 updated_at 当版本：它由数据库在每次变更时写新值，天然单调。
+    seq: Number(row.updated_at ?? 0),
     submitter_nickname: row.submitter_nickname ?? null,
     submitter_uid: row.submitter_uid ?? null,
   }
@@ -74,6 +81,9 @@ export async function deliverFeedback(
     try {
       const response = await fetchImpl(cfg.url, {
         method: 'POST',
+        // 关键：禁止跟随重定向。默认的 follow 会把 x-glol-token 一起带到新目标
+        //（可能是别人的域名），等于把令牌交出去。
+        redirect: 'manual',
         headers: {
           'content-type': 'application/json',
           // 插件侧用同一个头名做校验（x-glol-token）。
@@ -83,6 +93,8 @@ export async function deliverFeedback(
         body: JSON.stringify(toWebhookPayload(row)),
         signal: controller.signal,
       })
+      // 3xx 一律当失败：不跟、也不把令牌发第二遍。
+      if (response.status >= 300 && response.status < 400) return false
       return response.ok
     } catch {
       return false
@@ -96,20 +108,42 @@ export async function deliverFeedback(
   return attempt()
 }
 
+/** Cloudflare Workers 的执行上下文；只用到 waitUntil。 */
+export interface WaitUntilLike {
+  waitUntil(promise: Promise<unknown>): void
+}
+
 /**
- * 后台推送，不阻塞调用方。
+ * 后台推送：把投递注册到请求生命周期，避免响应返回后运行时提前结束。
  *
- * 用法：`void notifyFeedback(env, row)` —— 故意不 await。
- * 用 queueMicrotask 而不是裸 void，是为了让 rejection 也能被 catch 到，
- * 否则 Cloudflare Workers 会记一条 unhandled rejection。
+ * 不 await 是为了不拖慢用户提交；但**必须** waitUntil，否则 Cloudflare
+ * 可能在整个 fetch 完成前就回收这次调用，LangBot 收不到状态更新。
  */
 export function notifyFeedback(
   env: Record<string, unknown>,
   row: FeedbackWebhookRow,
+  ctx?: WaitUntilLike,
   fetchImpl: typeof fetch = fetch,
 ): void {
   if (!webhookConfig(env)) return
+  const task = deliverFeedback(env, row, fetchImpl)
+    .then((ok) => {
+      // 两次都失败要留痕：否则「推送挂了」在线上完全不可见。
+      if (!ok) {
+        console.warn(
+          `[feedback-webhook] delivery failed id=${row.id} status=${row.status ?? ''}`,
+        )
+      }
+    })
+    .catch(() => {
+      /* deliverFeedback 内部已兜底，这里只防最后一道 */
+    })
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(task)
+    return
+  }
+  // 没有执行上下文（本地脚本或旧调用点）时退回微任务，至少不阻塞当前请求。
   queueMicrotask(() => {
-    void deliverFeedback(env, row, fetchImpl).catch(() => {})
+    void task
   })
 }
