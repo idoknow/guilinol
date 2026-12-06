@@ -9,7 +9,7 @@
  * - 只新建 park/extras/claw/ 下文件；共享框架只读（mods/host.ts 自动收集）。
  */
 import * as THREE from 'three'
-import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModHud, ModInstance, ModToast, ParkMod } from '../../mods/host.ts'
 import type { ParkPlayer } from '../../player.ts'
 import { npcName } from '../../play/minigame.ts'
 import { MLD_TICKET_STORAGE_KEY, createLocalLink } from '../../play/glol-link.ts'
@@ -119,7 +119,7 @@ function mount(ctx: ModCtx): ModInstance {
   const npcs: Npc[] = []
   const flash = MACHINE_X.map(() => 0)
   const prizes = new Map<string, number>()
-  const toasts: string[] = []
+  const toasts: ModToast[] = []
   let mine = -1
   let doneT = 0
   let lastWon: DollKind | null = null
@@ -176,7 +176,7 @@ function mount(ctx: ModCtx): ModInstance {
     autoTo = null
   }
 
-  const onEvents = (i: number, owner: string | null, evs: readonly ClawEvent[]) => {
+  const onEvents = (i: number, owner: string | null, evs: readonly (ClawEvent | { readonly type: 'prize'; readonly kind: DollKind })[], anyDist = false) => {
     for (const e of evs) {
       if (e.type === 'prize') {
         flash[i] = e.kind === 'gold' ? 4 : 1.6
@@ -190,8 +190,8 @@ function mount(ctx: ModCtx): ModInstance {
           const first = link.achievement(`merryland.${KEY}.${e.kind}`)
           toasts.push(gold ? `隐藏款 金满地 · 奖券 +${n}` : `抓到${DOLL_NAME[e.kind]} · 奖券 +${n}${first ? ' · 新收藏' : ''}`)
           audio.win(gold)
-        } else if (owner && near(i) <= TOAST_M) {
-          toasts.push(`${nameOf(owner)} 抓到${DOLL_NAME[e.kind]}`)
+        } else if (owner && (anyDist || near(i) <= TOAST_M)) {
+          toasts.push({ text: `${nameOf(owner)} 抓到${DOLL_NAME[e.kind]}`, prio: 'npc' })
           if (e.kind === 'gold') audio.win(true)
         }
       } else if (e.type === 'done' && owner === ME && !e.won) audio.miss()
@@ -522,6 +522,15 @@ function mount(ctx: ModCtx): ModInstance {
       },
       npcNow() {
         npcIn = 0
+      },
+      /** 按 NPC 抓中走一遍 onEvents 的 NPC 分支（跳过距离判定）：只为截图验证玩家提示在上。 */
+      npcPrize(i = 0) {
+        const idx = Number.isFinite(i) ? Math.max(0, Math.min(games.length - 1, Math.floor(i))) : 0
+        const g = games[idx]
+        if (!g) return false
+        const kind: DollKind = g.dolls.find(d => d.kind !== 'gold')?.kind ?? g.dolls[0]?.kind ?? 'gold'
+        onEvents(idx, 'npc:verify', [{ type: 'prize', kind }], true)
+        return true
       },
       hide(v = true) {
         forceHide = v
