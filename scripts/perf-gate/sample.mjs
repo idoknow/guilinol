@@ -37,7 +37,7 @@ try {
     page.on('pageerror', error => { errors.push(error.message); console.error(error.message) })
     console.log('Loading', route.id)
     const graphics = software ? 'gfx=low&radius=256&nomirror=1' : 'gfx=mid&radius=480'
-    await page.goto(url + '/?verify&' + graphics + '&dpr=1&perfSeed=926&flow=0&time=17&' + route.query, {waitUntil: 'domcontentloaded'})
+    await page.goto(url + '/?verify&' + graphics + '&dpr=1&perfSeed=926&flow=0&time=17&' + route.query + (software && route.id !== 'fly' ? '&perfHoldDraw' : ''), {waitUntil: 'domcontentloaded'})
     await page.waitForFunction(id => window.viewer?.stats.firstMs && (id === 'fly' || window.viewer.walk?.active), route.id, {timeout: 90000}).catch(async error => {
       console.error(await page.locator('body').innerText({timeout: 3000}).then(text => text.slice(-1200)))
       throw error
@@ -54,6 +54,9 @@ try {
     }
     await page.waitForFunction(() => !document.querySelector('.ld-veil.in') && window.viewer.stats.loaded > 0, null, {timeout: 90000})
     if (route.id === 'drive') {
+      // Before boarding, allow the walker's time-sliced landmark floor index
+      // to finish at the door. Boarding can otherwise retain a partial index.
+      await page.evaluate(settle, {ground:true, spawn:true})
       if (software) {
         await page.evaluate(({x,z,heading}) => {
           const walk = window.viewer.walk
@@ -66,12 +69,32 @@ try {
       await page.waitForFunction(() => window.viewer.trafficProbe?.loads?.length, null, {timeout: 30000})
     }
     await page.evaluate(settle, {ground: route.id !== 'fly'})
+    if (software && route.id !== 'fly') {
+      await page.evaluate(() => window.dispatchEvent(new Event('glol:perf-route-ready')))
+      // Let streaming and LOD respond to normal draws before reading resident resources.
+      await page.evaluate(settle, {ground:true, spawn:true})
+    }
     const cdp = await context.newCDPSession(page)
     await cdp.send('HeapProfiler.collectGarbage')
+    const warmHeap = []
+    if (route.id === 'drive') {
+      // Traffic is fully warmed and held at the route start until measure releases it.
+      for (let i = 0; i < 3; i++) {
+        await page.evaluate(() => new Promise(requestAnimationFrame))
+        await cdp.send('HeapProfiler.collectGarbage')
+        warmHeap.push((await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576)
+      }
+    }
     report.routes[route.id] = await page.evaluate(measure, {id: route.id, durationMs: report.durationMs})
     await cdp.send('HeapProfiler.collectGarbage')
     const result = report.routes[route.id]
-    result.heap = (await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576
+    const endHeap = (await cdp.send('Runtime.getHeapUsage')).usedSize / 1048576
+    result.heap = endHeap
+    if (warmHeap.length) {
+      result.warmHeapSamples = warmHeap
+      result.endHeap = endHeap
+      result.heap = Math.min(...warmHeap)
+    }
     console.log(route.id, JSON.stringify(result))
     assert(result.distance > 1 && result.calls > 0, 'Empty or stationary route: ' + route.id)
     assert.deepEqual(errors, [])

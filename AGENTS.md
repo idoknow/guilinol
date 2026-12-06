@@ -29,6 +29,7 @@
 | 你要做的事 | 先读 |
 |---|---|
 | 任何改动 | 本文件、`docs/README.md`、相关模块文档的"代码入口"一节 |
+| 副玩法（进入/退出、每帧更新、资源释放） | `docs/play-modules.md` |
 | 主循环、每帧逻辑、系统间调用 | `docs/game-loop.md`（主循环重构中，合并前沿用现有循环，但仍不得新增动画循环） |
 | 性能相关、加新物体/新特效 | `docs/perf-budget.md`、`docs/telemetry.md`、`docs/perf-audit.md` |
 | 世界数据、地标、道路、地面 | `docs/chunk-format.md`、`docs/landmark-pipeline.md`、`docs/landmarks.md` |
@@ -54,15 +55,16 @@ uv sync --locked             # 管线 Python 依赖
 
 ## 架构规则（硬性）
 
-1. **不新增动画循环。** 不要新写 `requestAnimationFrame` / `setAnimationLoop`。每帧逻辑注册为系统，按 `docs/game-loop.md` 的顺序运行；纯 UI 小动画用 CSS。
-2. **物理和模拟用固定步长。** 依赖 `dt` 的玩法逻辑放在 `fixedUpdate`，渲染只做插值。不要写依赖帧率的逻辑。
-3. **状态有唯一拥有者。** 不直接改别的系统的字段；通过拥有者提供的命令接口改（所有权表见 `docs/game-loop.md`）。
-4. **数据问题在管线修。** 地面、路沿、桥面、地标位置等错误改 `pipeline/` 或其数据文件，不再在 `web/src/` 新增按地点修补的运行时文件。确实只能在运行时处理的，PR 里写明原因。
+1. **不新增动画循环。** 系统交给主循环的 `createGameLoop(systems)`，不要自行调用 `requestAnimationFrame` / `setAnimationLoop` 或另建调度器。注册键与执行顺序见 [主循环](docs/game-loop.md)，计时字段与[预算表 §4](docs/perf-budget.md) 同名；`main` 是整帧合计，不注册；纯 UI 小动画用 CSS。`npm run check:raf` 按白名单检查直接调用，新增调用要先说明属于哪一类并登记。
+2. **物理和模拟用固定步长。** 在 `fixedUpdate(dt)` 推进模拟，`dt` 为 1/60 秒，每帧最多 6 步。展示在 `update(dt, alpha)` 读取快照并插值，不回写模拟状态。
+3. **状态有唯一拥有者。** 不直接改别的系统的字段；通过拥有者的命令改：模拟中途改别人用排队命令（如 `playerCommands.knockdown`、`trafficCommands.hold`），一次性操作用拥有者导出的同步命令（如钱包的 `creditReward`、乘客座位的 `walker.passenger.board`）。所有权表和命令清单见 `docs/game-loop.md`「状态所有权」；新增核心状态先登记再写。`?debug` 下越权写入会在控制台报警，提交前 `window.__glolOwnership.violations()` 应为空。
+4. **数据问题在管线修。** 地面、路沿、桥面、地标位置等错误改 `pipeline/` 或其数据文件：按地点的修补写进 `pipeline/fixes/<名字>.json`，格式和流程见 `docs/landmark-pipeline.md`「世界数据修补」。不再在 `web/src/` 新增按地点修补的运行时文件。确实只能在运行时处理的，PR 里写明原因，并登记到该文档的 C 类清单。
 5. **守住帧预算。** 新增物体、特效、玩法前对照 `docs/perf-budget.md`；PR 附与 main 的性能对比，变差要说明原因。手机优先，iOS 内存最紧。
 6. **大文件先拆再加。** 单文件超过 1500 行时，不要继续往里加新功能，先按"系统 + 它拥有的状态"拆出去。
-7. **钱和物品不在客户端说了算。** 新增或修改涉及金额、物品、奖励、成就的功能，结算走服务端接口，客户端只提交行为。
+7. **钱和物品不在客户端说了算。** 余额以服务端钱包为准：客户端照常调用钱包命令本地记账，交易经 `POST /api/economy/settle` 由服务端按 `lib/economy.ts` 裁定入账，云存档里的 `money` 被钱包余额覆盖。新增发钱的来源先在 `lib/economy.ts` 的 `REWARD_RULES`（或任务表）登记上限，否则服务端拒绝；服务端发起的扣费用 `server/economy.mjs` 的 `walletCharge`。反作弊检测规则不进公开仓库。见 [服务端权威经济](docs/economy.md)。
 8. **模拟里的随机要可复现。** 新写的模拟逻辑（交通、NPC、任务）用带种子的随机数，不用 `Math.random()`；纯视觉抖动除外。
-9. **副玩法实现统一接口。** 进入、退出、每帧更新、释放资源，退出后 three.js 资源要释放干净。
+9. **副玩法实现统一接口。** 实现 `PlayModule`（`enter` / `exit` / `fixedUpdate` / `update` / `dispose`），进入和退出都经 `playModules`，帧由主循环给，不自己起循环；真正的清理写在 `dispose`，退出后 three.js 资源和自建 WebGL 上下文要释放干净。非副玩法确需的 `requestAnimationFrame` 在 `scripts/check-raf.mjs` 登记理由（`npm run check:raf`）。见 [副玩法模块](docs/play-modules.md)。
+10. **存档字段改动带迁移和样本。** 新增、改名或删除 `glol.save.v1` 的字段，同一个 PR 里要登记 `lib/save-schema.ts`（新增可选字段登记 `SAVE_V2_FIELDS`；改名、改含义、删除要升 `SAVE_SCHEMA_VERSION` 并加迁移函数），补 `scripts/fixtures/saves/` 样本，`npm run test:save` 通过。见 [存档与云存档](docs/cloud-save.md)。
 
 ## 仓库边界
 

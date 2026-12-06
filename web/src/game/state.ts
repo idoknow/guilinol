@@ -20,6 +20,7 @@ import {
   type PersistedEbikeUpgrades,
   type PersistedEbikeVisual,
 } from './catalog'
+import {checkWrite} from '../state-owner'
 
 export type {
   OutfitSlot,
@@ -63,6 +64,8 @@ export interface ActiveMissionState {
   stepIndex?: number
   stepCount?: number
   rewardPreview?: number
+  /** 米粉外卖：骑电动车/步行送达的预览赏金（骑手补贴） */
+  riderRewardPreview?: number
   canAbandon?: boolean
   frozen?: boolean
 }
@@ -72,6 +75,8 @@ export interface OwnedPersonalEbike {
   modelId: PersonalEbikeModelId
   nickname?: string
   purchasedAt: number
+  parking?: {x:number; y:number; z:number; yaw:number}
+  lastRiddenAt?: number
   batteryPct: number // 0..100
   durabilityPct: number // 0..100
   odometerKm: number
@@ -356,6 +361,7 @@ export function _commitPersistedSlice(patch: {
   missionsDone?: string[]
   bumpWalletSeq?: boolean
 }): void {
+  checkWrite('wallet', 'wallet')
   const changed = new Set<keyof GameState>()
   let nextMoney = state.money
   if (patch.money !== undefined) {

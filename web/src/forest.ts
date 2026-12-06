@@ -9,6 +9,7 @@ import {tilePart} from './world-parts'
 import {onXimenBridge} from './ximen-bridge'
 import {isOuterOsmanthus} from './outer-osmanthus'
 import {thinTrees} from './tree-thinning'
+import {bakedFix} from './baked-fixes'
 import {onXinyiBridge} from './xinyi-bridge'
 import {onNanzhouBridge} from './nanzhou-bridge'
 import {inZhongshanNorth} from './zhongshan-north'
@@ -72,6 +73,8 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
   const grade=await treeGroundGrade(tile,signal)
   const thinned=thinTrees(data,tile.x,tile.z)
+  const treeRemovalsBaked=bakedFix('tree-removals'),yueyaBaked=bakedFix('yueya-slope')
+  const sideRoadMouthsBaked=bakedFix('worker-3-side-road-mouths'),vergePinchesBaked=bakedFix('worker-4-verge-pinches'),outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
   // Two matrices and two RGB triples per tree, packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
@@ -86,24 +89,28 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     let z=tile.z+data.getUint16(i+2,true)/100
     if(grade)y=grade.rootHeight(x-tile.x,z-tile.z,y)
     const slopeTree=data.getInt8(i+10)||data.getInt8(i+11)
-    if(slopeTree)y=yueyaShoulderHeight(x,y,z)
-    if(slopeTree&&onOldSouthSlope(x,z)){
+    // Baked by pipeline/fixes/yueya-slope.json (IDOK-1054) on newer packs.
+    if(slopeTree&&!yueyaBaked)y=yueyaShoulderHeight(x,y,z)
+    if(slopeTree&&!yueyaBaked&&onOldSouthSlope(x,z)){
       const start=slopeStart(x),distance=z-start
       z=start+distance*slopeRatio(distance)
     }
     if(treeBlocked(x,y,z))continue
-    if(onXinyiBridge(x,z))continue
-    if(onXimenBridge(x,z))continue
-    if(onNanzhouBridge(x,z))continue
-    if(inZhongshanNorth(x,z))continue
-    if(inGuilinSeventeen(x,z))continue
-    if(inSideRoadMouth(x,z,.8))continue
-    if(inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
-    if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
+    // Baked by pipeline/fixes/tree-removals.json (IDOK-931) except for slope trees, which may have moved above.
+    const placeFilters=slopeTree||!treeRemovalsBaked
+    if(placeFilters&&onXinyiBridge(x,z))continue
+    if(placeFilters&&onXimenBridge(x,z))continue
+    if(placeFilters&&onNanzhouBridge(x,z))continue
+    if(placeFilters&&inZhongshanNorth(x,z))continue
+    if(placeFilters&&inGuilinSeventeen(x,z))continue
+    // Baked by pipeline/fixes/worker-3-side-road-mouths.json except for slope trees.
+    if((slopeTree||!sideRoadMouthsBaked)&&inSideRoadMouth(x,z,.8))continue
+    if((slopeTree||!vergePinchesBaked)&&inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z))continue
+    if((slopeTree||!outerOsmanthusBaked)&&isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
-    if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
+    if(placeFilters&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
     // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
-    if(x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
+    if(placeFilters&&x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
     if(y<minY)minY=y
     if(y>maxY)maxY=y
     const rawKind=data.getUint8(i+6),kind=rawKind<TREE_SPECIES_COUNT?rawKind:0

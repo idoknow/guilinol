@@ -93,7 +93,10 @@ export class MissionRunnerEngine {
   private elapsedSeconds = 0
   private soup = 1.0
   private attemptNonce = ''
+  /** 本次尝试开始的时间（毫秒），作为结算证据交给服务端（IDOK-934）。 */
+  private attemptStartedAt = 0
   private settled = false
+  private deliveredByCar = false
   private simTime = 0
   private brakeCooldownUntil = 0
   private wasCrashed = false
@@ -142,7 +145,9 @@ export class MissionRunnerEngine {
     this.legSeconds = 0
     this.elapsedSeconds = 0
     this.settled = false
-    this.attemptNonce = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    this.deliveredByCar = false
+    this.attemptStartedAt = Date.now()
+    this.attemptNonce = `${this.attemptStartedAt}_${Math.random().toString(36).slice(2, 7)}`
     this.timerRemaining = def.steps[0]?.timer ?? null
     this.brakeCooldownUntil = this.simTime + BRAKE_COOLDOWN_SEC
     this.wasCrashed = false
@@ -291,6 +296,7 @@ export class MissionRunnerEngine {
           emit({type: 'mission:step', id: def.id, stepIndex: this.stepIndex, text: nextStep.text})
           notifyToast(nextStep.text, 2200)
         } else {
+          this.deliveredByCar = frame.mode === 'car'
           this.conclude('completed')
           return
         }
@@ -310,6 +316,8 @@ export class MissionRunnerEngine {
     this.settled = true
     const finalSoup = this.soup
     const nonce = this.attemptNonce
+    const deliveredByCar = this.deliveredByCar
+    this.deliveredByCar = false
 
     this.mission = null
     this.status = outcome
@@ -328,7 +336,9 @@ export class MissionRunnerEngine {
         mission: def,
         soupRatio: finalSoup,
         taxiFare: this.taxiFare,
+        riderBonus: !deliveredByCar,
         attemptNonce: nonce,
+        startedAt: this.attemptStartedAt,
       })
       this.lastOutcome = {
         missionId: def.id,
@@ -345,7 +355,7 @@ export class MissionRunnerEngine {
       })
       const tag = rewardRes.isFirstClear ? '首通赏金' : '日常赏金'
       const raceTime = def.line === 'race' ? `完赛用时 ${this.elapsedSeconds.toFixed(1)} 秒！` : '任务完成！'
-      notifyToast(`${raceTime}${tag} +¥${rewardRes.credited}`, 3400)
+      notifyToast(`${raceTime}${tag} +¥${rewardRes.credited}${rewardRes.riderBonusApplied ? '（含骑手补贴 ×1.3）' : ''}`, 3400)
     } else if (outcome === 'failed') {
       this.lastOutcome = {missionId: def.id, outcome: 'failed', reason}
       emit({type: 'mission:fail', id: def.id, reason: reason ?? 'failed'})
@@ -367,6 +377,9 @@ export class MissionRunnerEngine {
     const step = def.steps[this.stepIndex]
     const isFirst = !hasClaimedMissionFirstClear(def.id)
     const rewardPreview = computeMissionPayout(def, this.soup, isFirst, this.taxiFare)
+    const riderRewardPreview = def.line === 'noodle'
+      ? computeMissionPayout(def, this.soup, isFirst, this.taxiFare, true)
+      : undefined
     setMissionState({
       id: def.id,
       title: def.title,
@@ -379,6 +392,7 @@ export class MissionRunnerEngine {
       stepIndex: this.stepIndex,
       stepCount: def.steps.length,
       rewardPreview,
+      riderRewardPreview,
       canAbandon: true,
       frozen: this.frozen,
     })
@@ -499,6 +513,8 @@ export function listMissionsForUi() {
       nextReward: computeMissionPayout(def, 1.0, !firstClearDone),
       firstClearReward: computeMissionPayout(def, 1.0, true),
       repeatReward: computeMissionPayout(def, 1.0, false),
+      riderFirstClearReward: def.line === 'noodle' ? computeMissionPayout(def, 1.0, true, 0, true) : undefined,
+      riderRepeatReward: def.line === 'noodle' ? computeMissionPayout(def, 1.0, false, 0, true) : undefined,
     }
   })
 }

@@ -14,8 +14,15 @@ const crossroadsBike=[-537,156.5,-76,-1.83,0]
 const slopeBike=[-322,146.4,94,-Math.PI/2,0]
 // These three route fixtures start at exact poses. Give the synthetic bays
 // matching sidewalk cells so real-world roadside snapping does not move them.
+// Height-guard fixture (IDOK-1109): a bicycle parked 2.5 m above the road at the
+// fixture spot. Older world packs had two such floating bicycles here by mistake and
+// the test leaned on them; current packs set them on the road. Inject the bicycle
+// ourselves and drop the real ones nearby so only the guard decides.
+const highDiff=[-743.45,-1833.01]
+const highDiffBike=[-743.5,161.5,-1829.6,-3.1,3]
+const awayFromHighDiff=list=>list.filter(([x,,z])=>Math.hypot(x-highDiff[0],z-highDiff[1])>8)
 const bays=[jiefangBike,crossroadsBike,slopeBike]
-const rideVehicles=gzipSync(JSON.stringify({...withFixtureBays(data,bays),bikes:[...data.bikes,...bays]}))
+const rideVehicles=gzipSync(JSON.stringify({...withFixtureBays(data,[...bays,highDiffBike]),bikes:[...awayFromHighDiff(data.bikes),...bays],bicycles:[...awayFromHighDiff(data.bicycles),highDiffBike]}))
 const atlas=JSON.parse(gunzipSync(await readFile('dist/world/atlas.bin')))
 const output='captures/ride';await mkdir(output,{recursive:true})
 const server=await preview({root:'web',configFile:'web/vite.config.ts',preview:{host:'127.0.0.1',port:0}})
@@ -30,9 +37,12 @@ try{
     const page=await browser.newPage({viewport:mobile?{width:390,height:844}:{width:800,height:450},hasTouch:mobile,isMobile:mobile})
     page.on('pageerror',error=>{errors.push(error.message);console.error(error)})
     if(process.env.TRACE_BRIDGE)page.on('console',message=>{if(message.text().startsWith('bridge-trace'))console.log(mobile?'mobile':'desktop',message.text())})
-    await page.route('**/world/vehicles.bin',route=>route.fulfill({body:rideVehicles}))
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?mode=walk&verify&radius=480`)
+    await page.route(/\/world\/vehicles(?:\.[0-9a-f]{8})?\.bin$/,route=>route.fulfill({body:rideVehicles}))
+    // This route advances the rider in simulated time. An ambient bus on its
+    // real timetable can occupy a waypoint for the entire accelerated test.
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?mode=walk&verify&busFleet=empty&traffic=0&radius=480`)
     await page.waitForFunction(()=>window.viewer?.walk?.active && ![1,2].includes(window.__loading?.level),null,{timeout:90000})
+    assert.equal(await page.evaluate(()=>window.viewer.bus.snapshot().buses.length),0,'ride fixture requires an empty bus fleet')
     if(mobile)await page.getByRole('button',{name:'竖屏继续'}).tap()
     await recordFrames(page)
     if(!mobile){const boat=await lakeChecks(page,data,output);assert(boat.roof<=bounds.boat.roof+1e-6&&boat.head<=bounds.boat.head+1e-6)}
@@ -281,7 +291,7 @@ try{
         try{for(let frame=0;frame<240&&walk.position.x<-318;frame++)walk.tick(1/60)}finally{press('KeyW',false)}
         press('KeyS',true)
         try{for(let frame=0;frame<120&&walk.speed>0;frame++)walk.tick(1/60)}finally{press('KeyS',false)}
-        return {kind:walk.vehicle,x:walk.position.x,z:walk.position.z,speed:walk.speed}
+        return {kind:walk.vehicle,x:walk.position.x,z:walk.position.z,speed:walk.speed,heading:walk.heading}
       })
       assert(parkedSlope.kind==='bike'&&parkedSlope.speed===0&&Math.hypot(parkedSlope.x+317,parkedSlope.z-94)<1,JSON.stringify(parkedSlope))
       await interact('下车')
@@ -305,20 +315,29 @@ try{
         }
         return surfY ?? walk.photoSupport(x,z).y
       },parkedSlope)
-      const slopePark=await page.evaluate(bikeRenderY=>{const w=window.viewer.walk;w.tick(1/60);const p=w.probe();return {vehicle:w.vehicle,pitch:p.bikePitch,bikeY:p.bikeY,bikeRenderY,renderY:p.renderY,inHouse:p.inHouse}},bikeSpotRenderY)
-      console.log('slope park',slopePark);assert(slopePark.vehicle==='foot'&&Math.abs(slopePark.pitch)>.025&&Math.abs(slopePark.bikeY-slopePark.bikeRenderY)<.05&&!slopePark.inHouse,`slope bike pitch/height bad: ${JSON.stringify(slopePark)}`)
-      await fixture(-743.45,-1833.01);await page.evaluate(()=>window.viewer.walk.tick(1/60))
-      const highDiffBlocked=await page.evaluate(async()=>{
+      // IDOK-685 rests each tyre on its own ground, and this spot is now a gently rising pavement (~1.5 %), so
+      // compare the parked pitch with the ground under the two axles instead of a fixed minimum (IDOK-975).
+      const slopePark=await page.evaluate(([bikeRenderY,parked])=>{
+        const w=window.viewer.walk;w.tick(1/60);const p=w.probe()
+        const [x,,z]=w.parked(parked.kind).find(([x,,z])=>Math.hypot(x-parked.x,z-parked.z)<.05),fx=-Math.sin(parked.heading),fz=-Math.cos(parked.heading)
+        const front=w.photoSupport(x+fx*.66,z+fz*.66).y,rear=w.photoSupport(x-fx*.62,z-fz*.62).y
+        return {vehicle:w.vehicle,pitch:p.bikePitch,ground:Math.asin((front-rear)/1.28),bikeY:p.bikeY,bikeRenderY,renderY:p.renderY,inHouse:p.inHouse}
+      },[bikeSpotRenderY,parkedSlope])
+      console.log('slope park',slopePark);assert(slopePark.vehicle==='foot'&&slopePark.pitch>.01&&Math.abs(slopePark.pitch-slopePark.ground)<.012&&Math.abs(slopePark.bikeY-slopePark.bikeRenderY)<.05&&!slopePark.inHouse,`slope bike pitch/height bad: ${JSON.stringify(slopePark)}`)
+      await fixture(...highDiff);await page.evaluate(()=>window.viewer.walk.tick(1/60))
+      const highDiffBlocked=await page.evaluate(async([hx,hz])=>{
         const {walk}=window.viewer
         await new Promise(r=>setTimeout(r,30))
+        const foot=walk.probe().foot,near=walk.parked('bicycle').filter(([x,,z])=>Math.hypot(x-hx,z-hz)<5)
+        const fixtureGap=near.length===1?near[0][1]-foot:null
         const btn=document.querySelector('.vehicle-action')
         const visible=!!btn&&!btn.hidden&&/^骑(电动车|单车)$/.test(btn.textContent??'')
         window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyF'}))
         walk.tick(1/60)
         window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyF'}))
-        return {visible,vehicle:walk.vehicle}
-      })
-      console.log('high-diff mount blocked',highDiffBlocked);assert(!highDiffBlocked.visible&&highDiffBlocked.vehicle==='foot',`should reject >1.5m vertical bike mount: ${JSON.stringify(highDiffBlocked)}`)
+        return {visible,vehicle:walk.vehicle,fixtureGap}
+      },highDiff)
+      console.log('high-diff mount blocked',highDiffBlocked);assert(highDiffBlocked.fixtureGap>1.5,`high-diff fixture bicycle missing: ${JSON.stringify(highDiffBlocked)}`);assert(!highDiffBlocked.visible&&highDiffBlocked.vehicle==='foot',`should reject >1.5m vertical bike mount: ${JSON.stringify(highDiffBlocked)}`)
 
       // --- 新增单车 (bicycle) 专项验收：walk.parked('bicycle') 寻车 + F 上下车 + 平路峰速 4.5–5.1 m/s + 踩踏循环 + 同坡慢于电动车 ---
       const bicycleCount=await page.evaluate(()=>window.viewer.walk.parked('bicycle').length)

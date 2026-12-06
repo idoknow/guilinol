@@ -1,4 +1,7 @@
-import {airportArrival} from './intro/arrival'
+import {airportArrival,arrivalFlowOn} from './intro/arrival'
+import {tickFarProps} from './far-props'
+import {createGameLoop} from './game-loop'
+import {playModules} from './play-module'
 import {addLandmarks} from './landmark-additions'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -18,6 +21,7 @@ import {createWebGLContextGuard,isRendererContextLost,landingWarmBudget,shouldWa
 import {vehicleModel} from './walk/vehicle-model'
 import {bytes, fetchAsset, measureFirstWorldBytes, openingTerrain, startOverview, type Manifest} from './world'
 import {registerWorldHashes} from './world-url'
+import {assertWorldFormat} from './world-format'
 import {Stream} from './stream'
 import {flightFocus} from './flight-focus'
 import {flight} from './flight'
@@ -27,7 +31,7 @@ import {installAtmosphere, outerGround, sky} from './look/atmosphere'
 import {createClouds, type CloudFieldWithFollow} from './look/clouds'
 import {startPeaks} from './peaks'
 import {presets,setPreset,pickSpawn,spawnPool} from './presets'
-import {enterLanding} from './mp-travel'
+import {cancelCreatorClaim,claimCreatorArrival,creatorVerdict,enterLanding} from './mp-travel'
 import {plazaSpawn} from './helicopter/site'
 import {trySoloLandings} from './lib/solo-landing'
 import {helicopter} from './helicopter/runtime'
@@ -47,7 +51,7 @@ import {atmo, env, evaluate, setFogMetrics} from './look/time'
 import {prepareMirror, renderMirror, resetWaterMirror, WATER_LAYER} from './look/water'
 import {invalidateSunShadows} from './look/sun-shadows'
 import {createWebGLRestoreWatchdog, readWebGLDprPenalty, type WebGLRecoveryReport} from './lib/webgl-recovery'
-import {isRapierOomError, isRapierWorldLockedError} from './walk/rapier-guard'
+import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
 import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {rain} from './look/rain'
 import {windowLight} from './look/buildings'
@@ -98,7 +102,9 @@ export let modeSwitchBlocked:()=>string=()=>''
 export function setPaused(on:boolean){paused=on}
 import {mountDevHud} from './ui/hud-dev'
 import {armOrientationGate} from './ui/orientation'
-import {mountStats} from './ui/stats'
+import {countStatsFrame, mountStats} from './ui/stats'
+import {createSystemFrame} from './system-times'
+import {mountSystemPanel} from './ui/system-panel'
 import {mountHotkeys} from './ui/hotkeys'
 import {mountLazyTianyuanMifen} from './mifen/entry'
 import {mountLazyXiaoxianggang} from './xiaoxianggang/entry'
@@ -125,12 +131,29 @@ import {
   type TrafficDutyController,
 } from './traffic-duty'
 import {createDutyTraffic} from './traffic/duty-traffic'
-import {isDown as isKnockdownDown, knockdown, triggerKnockdown} from './walk/knockdown'
+import {applyTrafficCommands} from './traffic/contact'
+import {isDown as isKnockdownDown, knockdown} from './walk/knockdown'
+import {playerCommands} from './walk/commands'
 import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
 import {touchUi} from './ui/input-mode'
 
 export let spawnCreatedCharacter:()=>Promise<void>=async()=>{}
+/**
+ * IDOK-1076: the arrival film is shot with the game's own camera in the live city. While a rig is set it places the
+ * camera every frame, and the stream, traffic/crowd and shops work around `focus` instead of the player (who waits,
+ * frozen and hidden, on the T2 kerb). See intro/director.ts.
+ */
+export type CinemaRig={frame(dt:number):void;focus:THREE.Vector3;npc:THREE.Vector3;aerial:boolean;ahead?:THREE.Vector3}
+let cinemaRig:CinemaRig|undefined
+export function setCinemaRig(rig?:CinemaRig){cinemaRig=rig;cinemaHooks.set(!!rig)}
+const cinemaHooks={set:(_on:boolean)=>{}}
+/** Engine pieces the film needs; undefined until boot has built the scene. */
+export let cinemaHost:import('./intro/director').DirectorHost|undefined
+/** A new character's arrival can wait for the film: the T2 hall and the newcomer guide start when it hands over. */
+let arrivalDeferred=false,pendingArrival:(()=>Promise<void>)|undefined
+export function deferArrival(on:boolean){arrivalDeferred=on}
+export async function finishArrival(){const run=pendingArrival;pendingArrival=undefined;arrivalDeferred=false;if(run)await run()}
 let titleTransition:{signal:AbortSignal;cancel:()=>void;view?:Veil}|undefined
 export function setTitleTransition(value:typeof titleTransition){titleTransition=value}
 async function start(loader:FullLoader,creatorSpawn=false) {
@@ -202,8 +225,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     })
     identifyWorld(manifestBytes)
     const manifest:Manifest = JSON.parse(new TextDecoder().decode(manifestBytes))
+    // IDOK-933：格式版本不在支持范围就带着给玩家看的文案退出（entry-failure 原样显示），不往下解码。
+    try{assertWorldFormat(manifest)}catch(error){record('failure',{category:'world-format'});captureError(error,{stage:'world-format'});throw error}
     registerWorldHashes(manifest)
     if(manifest.version!==4 || manifest.chunkSize!==256 || manifest.grid!==4) throw Error('Unsupported world format')
+    if(params.has('worldDraft')&&applyWorldDraft(manifest))console.info('world draft: preview overlay on')
     addLandmarks(manifest)
     hideLegacyBuildings(manifest)
     phaseStep('manifestReady')
@@ -309,6 +335,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     hideContextLostBanner()
     notifyToast?.('画面已恢复', 2400)
   }
+  // 主画布丢上下文时主循环停摆；自带画布的副玩法（牌桌、鱼类检视）由这一帧兜底继续驱动，恢复后自动停（docs/play-modules.md）。
+  let playLostFrame=0
+  const keepPlayModulesAlive=(now:number)=>{playLostFrame=0;if(!glGuard.lost)return;playModules.pausedFrame(now);playLostFrame=requestAnimationFrame(keepPlayModulesAlive)}
   const glGuard = createWebGLContextGuard(renderer, {
     onLoopStopped: confirmRestoredFrame,
     onLost() {
@@ -316,6 +345,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       walkProgramsReady = false
       showContextLostBanner()
       webglWatchdog.onLost()
+      if(!playLostFrame)playLostFrame=requestAnimationFrame(keepPlayModulesAlive)
       console.warn('[webgl] context lost; rendering paused until restored')
     },
     onRestored(hasLoop) {
@@ -357,7 +387,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
   const drawMark=sessionMarkPass(renderer)
-  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(walker?.active?walker.position:camera.position,cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
+  function drawMain(){if(glGuard.lost)return;if(post)stats.shadowCasters=post.render(cinemaRig?.focus??(walker?.active?walker.position:camera.position),cabinCruise,walker?.active?(walker.vehicle==='foot'?walker.footSpeed:walker.speed):0);else renderer.render(scene,camera);drawMark();tapFrame(renderer.domElement)}
   renderer.info.autoReset=false
   const hemi = new THREE.HemisphereLight(look.hemiSky,look.hemiGround,look.hemiPower); scene.add(hemi)
   const quickWarmBudget=(ms=900):WarmBudget=>({signal:AbortSignal.timeout(ms),progress(){}})
@@ -549,8 +579,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const timer=window.setTimeout(resolve,timeout)
     frameWaiters.push(()=>{clearTimeout(timer);resolve()})
   })
-  function updateAtmosphere(now:number,elapsed:number){
+  function advanceWeather(elapsed:number){
     clock.tick(elapsed/1000); evaluate(clock.hour,clock.weather,1-Math.exp(-elapsed/clock.blendMs))
+  }
+  function presentAtmosphere(now:number,elapsed:number){
     atmo.uTime.value = now/1000
     light.position.copy(light.target.position).addScaledVector(env.sunDir,240); light.color.copy(env.sunColor); light.intensity = env.sunPower
     hemi.color.copy(env.hemiSky); hemi.groundColor.copy(env.hemiGround); hemi.intensity = env.hemiPower
@@ -579,7 +611,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         const elapsed=previous?now-previous:0
         previous=now
         controls(elapsed/1000)
-        updateAtmosphere(now,elapsed)
+        advanceWeather(elapsed);presentAtmosphere(now,elapsed)
         openingStream?.updateBatches(camera.position)
         renderer.info.reset()
         try{
@@ -623,6 +655,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     preloadCityUpgradeIndex(),
   ]))
   playBounds=manifest
+  if(params.has('worldDraft'))showDraftMarks(scene,(manifest as {marks?:Parameters<typeof showDraftMarks>[1]}).marks)
   clampOpening()
   checkpoint()
   reportLandmarks()
@@ -630,7 +663,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Where the boot is about to put the player — the same choice spawnCreatedCharacter / landSolo(true) / toggle(true) make.
   function plannedLanding():{x:number;z:number}|null{
     const fresh=!isDeepLink(openParams)
-    if(creatorSpawn)return fresh?airportArrival:walkConfig.gate
+    if(creatorSpawn)return fresh&&arrivalFlowOn?airportArrival:walkConfig.gate
     if(soloStart){
       const raw=fresh&&!mpEnabled()?readMpSpot(safeStore,Date.now(),SOLO_SPOT_KEY):null
       if(raw)return sanitizeResumeSpot(raw).spot
@@ -656,6 +689,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const cityBus=createCityBusSystem({
     scene,camera,walker:()=>walker,
     sampleGround:(x,z,hintY)=>walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z),
+    // IDOK-984: route heights baked ~2 m under a bridge deck sank the bus into it; busSupportAt reaches up to the deck.
+    sampleWheelGround:(x,z,hintY)=>walker?.busSupportAt(x,z,hintY)?.y??walker?.carSupportAt(x,z,hintY)?.y??walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z),
     surfaceAt:(x,z)=>stream.surfaceAt(x,z),
     walkTo:(x,z,yaw,reason,name)=>walkTo(x,z,yaw,reason,name),
     verify:params.has('verify'),
@@ -1045,13 +1080,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   showMode()
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
-  // IDOK-234 复位：卡进墙 / 掉进水里时，传送到最近的平地。左上「复位」按钮 + 可改键（默认 R）。
+  // IDOK-234 复位：卡进墙 / 掉进水里时，传送到最近的路面（附近没有路面时回最近的平地）。左上「复位」按钮 + 可改键（默认 R）。
   // 坐在车 / 船上时复位会把载具留在原地，所以要 3 秒内再按一次确认，免得骑车时误触。
   const unstuckButton=document.createElement('button');unstuckButton.type='button';unstuckButton.className='btn-unstuck'
   unstuckButton.innerHTML='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 8.2A6 6 0 1 1 4 11.4"/><path d="M3.2 4.6l1.4 3.6 3.6-1.3"/><circle cx="10" cy="10.2" r="1.6"/></svg><span>复位</span>'
   const unstuckText=unstuckButton.querySelector('span')!
   let unstuckArmedUntil=0,unstuckTimer=0
-  const unstuckTitle=()=>{unstuckButton.title=`复位：卡住或掉进水里时回到最近的平地（${bindingLabel('unstuck')}）`;unstuckButton.setAttribute('aria-label',unstuckButton.title)}
+  const unstuckTitle=()=>{unstuckButton.title=`复位：卡住或掉进水里时回到最近的路面（${bindingLabel('unstuck')}）`;unstuckButton.setAttribute('aria-label',unstuckButton.title)}
   const disarmUnstuck=()=>{unstuckArmedUntil=0;clearTimeout(unstuckTimer);unstuckButton.classList.remove('armed');unstuckText.textContent='复位'}
   async function unstuck(){
     const player=walker
@@ -1074,14 +1109,17 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(preferred){
         landed=await walkTo(preferred.x,preferred.z,preferred.yaw,'unstuck','地面安全位置')
       }
+      // IDOK-1036：复位先回最近的路面（路 / 人行道 / 桥面），再退回最近平地。
+      const spot=!landed?player.findUnstuck():null
+      const paved=!!spot&&spot.rule!=='unstuck-ground'
+      if(!landed&&spot&&paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的路面')
       if(!landed){
-        const spot=player.findUnstuck()
-        if(spot)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
+        if(spot&&!paved)landed=await walkTo(spot.x,spot.z,player.yaw,'unstuck','最近的平地')
       }
       if(!landed){
         landed=await walkTo(plazaSpawn.x,plazaSpawn.z,plazaSpawn.yaw,'unstuck','中心广场')
       }
-      if(!landed){showToast('附近没找到能站稳的平地，打开地图（M）换个地方');return}
+      if(!landed){showToast('附近没找到能站稳的地方，打开地图（M）换个地方');return}
       if(getPlayMode()==='solo'&&!mpEnabled()&&walker?.active){
         saveMpSpot({x:walker.position.x,z:walker.position.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
         pushSpot('solo',true)
@@ -1134,7 +1172,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     pushSpot('solo',exit)
   }
   modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
+  addEventListener('glol:title-open',()=>{newcomer.abort();cancelCreatorClaim()})
   leaveLocation=(remember=true)=>{
+    // IDOK-1075: switching mode ends the newcomer guide and its music.
+    newcomer.abort();cancelCreatorClaim()
     if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
     cityBus.abort()
     taxiRide.abort()
@@ -1173,7 +1214,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       scene,
       camera,
       clock,
-      getPlayerPos: () => (walker?.active ? walker.position : null),
+      getPlayerPos: () => cinemaRig?.npc ?? (walker?.active ? walker.position : null),
       walkTo,
       showToast,
       sampleGroundY: sampleMissionGroundY,
@@ -1192,7 +1233,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       const mounted = mod.mountDrinksShop({
         scene,
         camera,
-        getPlayerPos: () => (walker?.active ? walker.position : null),
+        getPlayerPos: () => cinemaRig?.npc ?? (walker?.active ? walker.position : null),
         getWalker: () => walker,
         getHour: () => clock.hour,
         getNightFactor: () => env.night,
@@ -1220,7 +1261,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const v = walker?.active ? (car ? walker.carSupportAt(x, z, refY) : walker.supportAt(x, z, refY))?.y : sampleMissionGroundY(x, z)
     return typeof v === 'number' && Number.isFinite(v) ? v : undefined
   }
-  const dutyOfficers = mountAllDutyOfficers(scene, dutyGroundAt)
+  let dutyKeepsOfficers = false
+  const dutyOfficers = mountAllDutyOfficers(scene, dutyGroundAt, {keepIf: () => dutyKeepsOfficers})
   const jiefangRailings = createJiefangRailingsVisual()
   scene.add(jiefangRailings.group)
   const dutyTraffic = createDutyTraffic({ scene, camera, sampleGround: dutyGroundAt })
@@ -1268,7 +1310,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         visible: dutyProjVec.z >= -1 && dutyProjVec.z <= 1 && Math.abs(dutyProjVec.x) <= 1 && Math.abs(dutyProjVec.y) <= 1,
       }
     },
-    onOfficerStateChange: state => dutyOfficers.setJiefangState(state),
+    onOfficerStateChange: state => { dutyKeepsOfficers = state !== 'available'; dutyOfficers.setJiefangState(state) },
     onOfficerExpression: expr => dutyOfficers.officers.jiefang.setExpression(expr),
     onOfficerLookTarget: pos => dutyOfficers.officers.jiefang.setLookTarget(pos),
     onDutyStateChange: active => {
@@ -1337,9 +1379,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getHandle: () => walker?.getDutyPropsHandle?.() ?? walker?.dutyPropsHandle ?? null,
     },
     knockdownBridge: {
+      // 角色状态归 walker：执勤只排命令，walker 在下一帧控制前处理（IDOK-929）。
       triggerKnockdown: (kind, dir, severity) => {
         if (trafficDuty && !trafficDuty.canStartKnockdown()) return
-        triggerKnockdown(kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
+        playerCommands.knockdown('traffic-duty', kind === 'ebike_fall' ? 'bike_crash' : kind, dir, severity, { yaw: walker?.yaw ?? 0 })
       },
       isDown: () => isKnockdownDown(),
     },
@@ -1493,12 +1536,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
     },
-    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
+    get drinks(){return (import.meta.env.DEV || params.has('verify')) ? (drinks?.getProbe() ?? null) : null},trafficDuty,dutyTraffic,jiefangRailings,playModules,dutyOfficers,shizijieSignals,knockdown,openFineTerminal,getActiveFineTerminalSession,
     get trafficCount(){return (scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined)?.count??0},
     get trafficProbe(){return scene.getObjectByName('G2 traffic')?.userData},
     async trafficPixels(){return (await import('./traffic/visibility-probe')).pixelVisible(renderer,scene,camera)},
     async motorPixelCounts(){return (await import('./traffic/visibility-probe')).motorPixelCounts(renderer,scene,camera)},
-    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');trafficTick(.05)},
+    stepStreetTraffic(){if(!params.has('verify')||walker?.active||!trafficTick)throw Error('Street traffic probe unavailable');for(let tick=0;tick<3;tick++)trafficTick.fixedUpdate();trafficTick.update(.05,0);trafficTick.presentNpcs(.05)},
     get renderRange(){return rangeStore.getConfig()},
     get rangeMetrics(){return rangeStore.getMetrics()},
     setRenderRange(next:unknown, persist=false){return stream.setRenderRange(next as number|string,{persist})},
@@ -1624,6 +1667,11 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     lastView:async()=>(await import('./play/feedback-view')).currentView(host,'saved'),
     setView:async(view)=>(await import('./play/feedback-view')).setView(host,view),
     fly:takeFlight,get cinema(){return cinema},set cinema(on){cinema=on}}
+  cinemaHooks.set=on=>{cinema=on}
+  cinemaHost={scene,camera,renderer,stream,clock,manifest,walker:()=>walker,
+    ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
+    traffic:(sample?:number)=>trafficTick?.stats(sample),
+    paused:()=>paused||glGuard.lost}
   // IDOK-105: declare before `animate` and `publishViewer` so `viewer.resume()` during shader warm-up never hits TDZ.
   const persistView = isDeepLink(openParams) ? null : (() => {
     let lastWrite = 0
@@ -1741,10 +1789,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
   let physicsTrapReported = false
-  function safeWalkerTick(dt:number){
-    if(!walker) return
+  function safeWalkerTick(run:()=>void){
+    if(!walkerEnabled) return
     if(physicsTrapReported) return
-    try{ walker.tick(dt) }
+    try{ run() }
     catch(error){
       if(!isRapierOomError(error) && !isRapierWorldLockedError(error)) throw error
       physicsTrapReported = true
@@ -1766,32 +1814,149 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
 
+  let walkerEnabled=false,stepMsBefore=0,trafficFrame=false,showTraffic=false,outdoorFrame=false
+  const trafficBlocker=()=>walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker
+  let cameraSolve:(()=>void)|undefined
+  function presentWalkerCamera(solve:()=>void){
+    cameraSolve=cinemaRig?undefined:solve
+    try{gameLoop.presentCameraBeforeReaders()}finally{cameraSolve=undefined}
+  }
+  let frameNow=0
+  const gameLoop=createGameLoop({
+    player:{
+      beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps,presentWalkerCamera))},
+      fixedUpdate(){safeWalkerTick(()=>walker!.frame.control())},
+      update(dt){
+        safeWalkerTick(()=>walker!.frame.present())
+        // Free flight and a walker whose tick returned early present here, before helicopter, bus, taxi and carpool may take over the camera.
+        gameLoop.presentCameraBeforeReaders()
+        if(!switching&&outdoorFrame){heli.tick(dt);cityBus.tick(dt);taxiRide.tick(dt);carpool.tick(dt)}
+        cabinCruise=heli.first&&heli.phase==='cruise'
+      },
+    },
+    physics:{fixedUpdate(){safeWalkerTick(()=>walker!.frame.physics())}},
+    traffic:{
+      fixedUpdate(){applyTrafficCommands();if(trafficFrame&&showTraffic)trafficTick?.fixedUpdate(cinemaRig?undefined:trafficBlocker(),cinemaRig?.npc??(walker?.active?walker.position:undefined))},
+      update(dt,alpha){
+        if(trafficFrame)trafficTick?.update(dt,alpha,cinemaRig?.npc??(walker?.active?walker.position:undefined),cinemaRig?undefined:trafficBlocker(),showTraffic)
+        if(!outdoorFrame)return
+        const stepDt=Math.min(.1,dt)
+        // Duty traffic reads the duty mission's state from the previous frame; the mission itself steps in gameplay.
+        dutyTraffic.step(stepDt,walkerFootPos(),{
+          officerActive:trafficDuty?.getSnapshot().phase==='active',
+          officerYaw:walker?.yaw??0,
+          officerRunning:Boolean(walker?.active&&walker.vehicle==='foot'&&(walker.footSpeed??0)>4.6),
+          vehiclePos:walker?.active&&walker.vehicle!=='foot'?(walkerFootPos()??undefined):undefined,
+        })
+        shizijieSignals.update(cinemaRig?.npc??(walker?.active?walker.position:camera.position),stepDt)
+      },
+    },
+    gameplay:{
+      // 已进入的副玩法模块（docs/play-modules.md）随 gameplay 推进。
+      fixedUpdate(dt){playModules.system.fixedUpdate!(dt)},
+      update(dt,alpha,steps){
+      playModules.system.update!(dt,alpha,steps)
+      const stepDt=Math.min(.1,dt)
+      newcomer.tick(dt)
+      // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
+      const achWalker=walker,achPos=achWalker?.active?achWalker.position:camera.position
+      achievements.tick({
+        dt:stepDt,
+        x:achPos.x,z:achPos.z,
+        vehicle:achWalker?.vehicle??'foot',
+        hour:clock.hour,
+        weather:clock.weather,
+        drone:tour?.dronePose??null,
+        heli:heli.flying?{...heli.position,active:true}:null,
+        bikeDown:isKnockdownDown(),
+        landed:!!achWalker?.active,
+      })
+      if(outdoorFrame){
+        tour?.tick(dt)
+        solo?.step(stepDt)
+        mifen.step(stepDt)
+        drinks?.step(stepDt)
+        trafficDuty?.step(stepDt)
+      }
+      if(!switching&&surfaceTransitCount===0){
+        if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
+        if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
+      }
+      persistView?.()
+    }},
+    npc:{update(dt){
+      if(trafficFrame)trafficTick?.presentNpcs(dt)
+      if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
+    }},
+    camera:{update(dt){if(cinemaRig)cinemaRig.frame(dt);else if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
+    stream:{update(){
+      if(!frame||switching||!outdoorFrame)return
+      const target=cinemaRig?.focus??heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
+      const ahead=cinemaRig?cinemaRig.ahead:target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      const aerial=cinemaRig?cinemaRig.aerial:heli.phase==='cruise'
+      stream.tick(target,aerial,ahead)
+      if(frame>=2) syncCityUpgradeProps()
+      stream.updateLandmarks?.(target,undefined,aerial)
+      if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
+    }},
+    env:{
+      beginFrame(dt){
+        gfx.frame(dt*1000)
+        advanceWeather(dt*1000)
+      },
+      update(dt){
+        flagTick(dt);screenTick()
+        const showGrass=outdoorFrame&&gfx.quality!=='low'
+        if(stats.readyMs&&showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
+        grassTick?.(walker?.active?walker.position:camera.position,frameNow/1000,showGrass)
+        presentAtmosphere(frameNow,dt*1000)
+        ambient?.step(Math.min(.1,dt))
+        tickFarProps(camera.position)
+      },
+    },
+    render:{update:draw},
+    ui:{update(dt){
+      sum+=dt*1000;samples++
+      if(sum>=400||frame===0){
+        output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
+        renderUi.refreshStats()
+        sum=0;samples=0
+      }
+    }},
+  })
+  const systemFrame=createSystemFrame()
+  const systemPanel=params.has('debug')&&!params.has('verify')?mountSystemPanel():undefined
+  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
+
+  playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
   function animate(now:number){
     if(glGuard.lost)return
     const start=performance.now()
-    let streamMs=0
+    countStatsFrame()
     geoTick()
     // Resizing clears the canvas, so a resized frame still renders while paused.
     const resized=viewport.sync()
-    if(getPlayMode()==='solo'&&!walker?.active){if(cityBus.active)cityBus.abort();taxiRide.abort();if(awaitingRestoredFrame)draw();return}
+    if(getPlayMode()==='solo'&&!walker?.active){playModules.pausedFrame(now);if(cityBus.active)cityBus.abort();taxiRide.abort();if(awaitingRestoredFrame)draw();return}
     // 牌局面板盖住整座城时不画城，GPU 留给 3D 牌桌。
     // IDOK-852：大地图不再盖住全屏，四周露着城、开着也能走，所以地图打开时照常画、照常跑。
     if((paused||document.body.dataset.cardsOpen==='1')&&frame>2){
       previous=0
-      if(!resized){if(awaitingRestoredFrame)draw();return}
+      if(!resized){playModules.pausedFrame(now);if(awaitingRestoredFrame)draw();return}
     }
+    if(!previous)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
-    gfx.frame(elapsed)
+    frameNow=now
     leaveIndoorIfMoved()
-    flagTick(elapsed/1000)
-    screenTick()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
-    const showGrass=!anyIndoor && gfx.quality!=='low'
-    if(stats.readyMs && showGrass)grassTick??=lawnGrass(scene,manifest.chunks)
-    grassTick?.(walker?.active?walker.position:camera.position,now/1000,showGrass)
-    if(!switching&&!anyIndoor){if(walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)safeWalkerTick(elapsed/1000);else if(!walker?.active){controls(elapsed/1000);clampOpening()}heli.tick(elapsed/1000);cityBus.tick(elapsed/1000);taxiRide.tick(elapsed/1000);carpool.tick(elapsed/1000)}
-    newcomer.tick(elapsed/1000)
-    cabinCruise=heli.first&&heli.phase==='cruise'
+    outdoorFrame=!anyIndoor
+    walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
+    trafficFrame=frame>0&&!switching&&!anyIndoor
+    showTraffic=trafficFrame&&trafficEnabled(getPlayMode(),trafficOverride)
+    gameLoop.beginFrame(elapsed/1000)
+    gameLoop.updateThrough('player')
+    const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
     if(frame===1) {
       if(!first)markFirstFrame()
       void import('./play')
@@ -1811,71 +1976,20 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       faultWebglTriggered=true
       triggerWebGLContextLoss(faultNoRestore ? 0 : 800)
     }
-    if(frame>0&&!switching&&!anyIndoor) {
-      const showTraffic=trafficEnabled(getPlayMode(),trafficOverride)
-      if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
-        trafficRequested=true
-        void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
-      }
-      trafficTick?.(elapsed/1000,walker?.active&&walker.vehicle!=='foot'?walker.roadBlocker:taxiRide.blocker,
-        walker?.active?walker.position:undefined,getPlayMode()==='solo',showTraffic)
-      const target=heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
-      const ahead=target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
-      const streamStart=profiling?performance.now():0
-      stream.tick(target,heli.phase==='cruise',ahead)
-      if(frame>=2) syncCityUpgradeProps()
-      stream.updateLandmarks?.(target,undefined,heli.phase==='cruise')
-      if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
-      if(profiling)streamMs=performance.now()-streamStart
+    if(showTraffic&&!trafficRequested && camera.position.y<250 && !stream.pending.size){
+      trafficRequested=true
+      void import('./traffic').then(mod=>mod.traffic(scene,camera,params.has('verify'),(x,z,y,car)=>(car?walker?.carSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y,warmPrograms,(x,z)=>stream.surfaceAt(x,z),(x,z,y,car)=>(car?walker?.trafficSupportAt(x,z,y):walker?.supportAt(x,z,y))?.y)).then(tick=>{trafficTick=tick}).catch(error=>console.warn('Traffic unavailable',error))
     }
-    updateAtmosphere(now,elapsed)
-    const stepDt = Math.min(0.1, elapsed/1000)
-    // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
-    const achWalker = walker, achPos = achWalker?.active ? achWalker.position : camera.position
-    achievements.tick({
-      dt: stepDt,
-      x: achPos.x, z: achPos.z,
-      vehicle: achWalker?.vehicle ?? 'foot',
-      hour: clock.hour,
-      weather: clock.weather,
-      drone: tour?.dronePose ?? null,
-      heli: heli.flying ? {...heli.position, active: true} : null,
-      bikeDown: isKnockdownDown(),
-      landed: !!achWalker?.active,
-    })
-    if(!anyIndoor){
-      tour?.tick(elapsed/1000)
-      solo?.step(stepDt)
-      mifen.step(stepDt)
-      drinks?.step(stepDt)
-      dutyTraffic.step(stepDt, walkerFootPos(), {
-        officerActive: trafficDuty?.getSnapshot().phase === 'active',
-        officerYaw: walker?.yaw ?? 0,
-        officerRunning: Boolean(walker?.active && walker.vehicle === 'foot' && (walker.footSpeed ?? 0) > 4.6),
-        vehiclePos: walker?.active && walker.vehicle !== 'foot' ? (walkerFootPos() ?? undefined) : undefined,
-      })
-      trafficDuty?.step(stepDt)
-      dutyOfficers.update(stepDt)
-      shizijieSignals.update(walker?.active ? walker.position : camera.position, stepDt)
-    }
-    if(!switching&&surfaceTransitCount===0){
-      if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
-      if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
-      if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
-    }
-    ambient?.step(stepDt)
-    persistView?.()
-    const renderStart=profiling?performance.now():0
-    draw()
+    gameLoop.updateThrough('ui')
+    const loopEnd=profiling?performance.now():0
     if(frameWaiters.length)for(const wake of frameWaiters.splice(0))wake()
-    const renderMs=profiling?performance.now()-renderStart:0
+    const renderMs=profiling?gameLoop.systemMs('render')+gameLoop.systemMs('ui'):0
     if(staticAudit && frame%30===0)staticAudit.check()
-    sampleFrame(elapsed)
     if(!frame)record('firstFrame',{ms:first||performance.now()})
     // IDOK-495: playable = #boot gone and the ground under the player is real (inner ring + collision landmarks), not
     // the whole render radius — with an 8 s post-boot safety bound so a broken edge tile never holds weakHold forever.
     tryMarkPlayable(now)
-    frame++; sum+=elapsed;samples++
+    frame++
     const frameMainMs=performance.now()-start
     if(adaptiveDprEnabled && frame>=45 && !switching){
       const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr,bounds:dprBounds()})
@@ -1883,23 +1997,74 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:currentDpr})
-    if(sum>=400||frame===1) {
-      output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${stats.calls} calls · ${stats.loaded} 块 · ${bytes.toLocaleString()} B`
-      renderUi.refreshStats()
-      sum=0;samples=0
-    }
+    const streamMs=gameLoop.systemMs('stream')
     if(profiling){
-      Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:renderStart-start-streamMs,uploads,triangles:renderer.info.render.triangles})
+      Object.assign(stats,{mainMs:frameMainMs,renderMs,streamMs,simulationMs:loopEnd-start-renderMs-streamMs,uploads,triangles:renderer.info.render.triangles})
       uploads=0
     }
+    if(elapsed>0&&!document.hidden){
+      lastRenderMs=gameLoop.systemMs('render')
+      lastTrafficMs=gameLoop.systemMs('traffic')
+      lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
+      lastPhysicsMs=walkerPhysicsMs
+      lastCameraMs=gameLoop.systemMs('camera')
+      lastStreamMs=streamMs
+      lastEnvMs=gameLoop.systemMs('env')
+      lastGameplayMs=gameLoop.systemMs('gameplay')
+      lastUiMs=gameLoop.systemMs('ui')
+      lastPlayerMs=Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs)
+      lastMainMs=performance.now()-start
+      // perf-budget §4: same order as systemFields; input is not registered yet and reports 0.
+      systemFrame[1]=lastPlayerMs;systemFrame[2]=lastPhysicsMs;systemFrame[3]=lastTrafficMs;systemFrame[4]=lastGameplayMs;systemFrame[5]=lastNpcMs
+      systemFrame[6]=lastCameraMs;systemFrame[7]=lastStreamMs;systemFrame[8]=lastEnvMs;systemFrame[9]=lastRenderMs;systemFrame[10]=lastUiMs;systemFrame[11]=lastMainMs
+      systemPanel?.(systemFrame)
+    }
+    sampleFrame(elapsed,systemFrame)
   }
   // IDOK-904: a new character arrives by air — the film ends at Liangjiang's arrivals door, so that is where they stand.
-  spawnCreatedCharacter=async()=>{const fresh=!isDeepLink(openParams),gate=fresh?airportArrival:walkConfig.gate
+  spawnCreatedCharacter=async()=>{
+    const fresh=!isDeepLink(openParams)&&arrivalFlowOn,gate=walkConfig.gate
+    newcomer.abort()
+    if(fresh&&await arriveAtAirport()){showMode();return}
     if(!await walkTo(gate.x,gate.z,gate.yaw,'creator'))throw Error('出生点暂时无法进入')
-    // IDOK-902: the walker waits at arrivals door 3; the player starts inside, beside carousel 2. A hall that fails to load leaves them on the kerb.
-    if(fresh)await aptHall.enter('spawn').catch(error=>console.warn('Airport hall spawn failed',error))
-    if(fresh)newcomer.start()
     showMode()}
+  /**
+   * IDOK-1075: a new character lands at T2 arrivals door 3 and starts inside, beside carousel 2 (IDOK-902), in both
+   * modes. Online, the server has to accept the landing (a `creator` join claim, or a creator:airport travel grant
+   * when already connected) before the newcomer guide — and its looping music — begins. Every way out of that path
+   * ends the guide, leaves the save without an onboarding block and says why. False = not landed, use the gate.
+   */
+  async function arriveAtAirport():Promise<boolean>{
+    const claim=claimCreatorArrival(airportArrival.x,airportArrival.z)
+    if(!await walkTo(airportArrival.x,airportArrival.z,airportArrival.yaw,'creator')){
+      cancelCreatorClaim()
+      showToast('暂时无法降落到两江机场，已送你到中心广场',4200)
+      return false
+    }
+    const verdict=await creatorVerdict(claim,mpEnabled())
+    // Rejected: the server already put the player back on its spawn (net shows the toast). Late: carry on, no guide.
+    if(verdict===false)return true
+    if(verdict==='late'){
+      const late=async()=>{
+        showToast('联机服务响应较慢，新手引导已跳过',4200)
+        void claim.promise.then(ok=>{if(ok&&!switching&&walker?.active&&Math.hypot(walker.position.x-airportArrival.x,walker.position.z-airportArrival.z)<40)newcomer.start()})
+      }
+      if(arrivalDeferred)pendingArrival=late
+      else await late()
+      return true
+    }
+    // IDOK-1076: with the film playing the player waits on the kerb; the hall and the guide open when the film hands over.
+    const arrive=async()=>{
+      if(!await aptHall.enter('spawn').catch(error=>{console.warn('Airport hall spawn failed',error);return false})){
+        showToast('到达厅暂时无法进入，新手引导已取消',4200)
+        return
+      }
+      newcomer.start()
+    }
+    if(arrivalDeferred)pendingArrival=arrive
+    else await arrive()
+    return true
+  }
   try{
     if(creatorSpawn)await spawnCreatedCharacter()
     else if(soloStart){await landSolo(true);showMode()}
@@ -1932,3 +2097,5 @@ export const boot=start
 import {sessionMarkPass} from './session-mark-pass'
 import {registerPageUI} from './capture-page'
 import {lawnGrass} from './lawn-grass'
+import {applyWorldDraft} from './world-draft'
+import {showDraftMarks} from './world-draft-marks'

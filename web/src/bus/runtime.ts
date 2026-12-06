@@ -76,6 +76,8 @@ export interface CityBusOptions {
   camera: THREE.PerspectiveCamera
   walker: () => Walker | undefined
   sampleGround?: BusGroundSampler
+  /** Wheel support for the baked-route chassis (IDOK-984): tolerates a lane baked below the deck it drives on. */
+  sampleWheelGround?: BusGroundSampler
   surfaceAt?: BusScheduleEnv['surfaceAt']
   walkTo?: (
     x: number,
@@ -133,6 +135,7 @@ function seatById(id: BusSeatId): BusSeatSpec {
 
 export function createCityBusSystem(options: CityBusOptions) {
   const { scene, camera, walker, sampleGround, walkTo, verify = false } = options
+  const sampleWheelGround = options.sampleWheelGround ?? sampleGround
   const busGroup = new THREE.Group()
   busGroup.name = 'guilin-city-buses'
   scene.add(busGroup)
@@ -167,8 +170,18 @@ export function createCityBusSystem(options: CityBusOptions) {
     else modelPool.set(unit.route.id, [model])
   }
 
-  const startEpochSec = worldNow() / 1000
-  for (const route of DATASET.routes) {
+  const params = new URLSearchParams(location.search)
+  const dataset = verify && params.get('busFleet') === 'empty' ? { ...DATASET, routes: [] } : DATASET
+  const seededRoute = verify && params.has('perfSeed') && params.has('solo')
+  const epochMs = Date.UTC(2026, 11, 4, 9)
+  // Use the same timetable pose through setup, then advance at real speed during the route.
+  const fleetNow = () => {
+    if (!seededRoute) return worldNow()
+    const start = scene.userData.perfRouteStartedAt
+    return epochMs + (typeof start === 'number' ? performance.now() - start : 0)
+  }
+  const startEpochSec = fleetNow() / 1000
+  for (const route of dataset.routes) {
     const poly = new BusRoutePolyline(route)
     polylines.set(route.id, poly)
     const fleet = createRouteFleet(poly, startEpochSec)
@@ -194,7 +207,7 @@ export function createCityBusSystem(options: CityBusOptions) {
   }
 
   // IDOK-853：车队的权威状态（联机 = 服务端，离线 = 本机同一份模拟）
-  const authority = createBusAuthority(DATASET, startEpochSec)
+  const authority = createBusAuthority(dataset, startEpochSec)
   if (authority.local.buses.length !== units.length) console.warn('bus fleet size mismatch', authority.local.buses.length, units.length)
 
   // 别人坐在哪辆车哪个座位：画在座位上（net-players 通过 seats.ts 查询）
@@ -480,7 +493,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     setExemptBusCollision(agent.id)
 
     _fromPos.copy(player.heli.figure.position)
-    player.heli.begin()
+    player.passenger.board('bus')
     // Reset neutral look toward window
     player.heli.resetView?.(0, 0.34)
     setPhase('boarding')
@@ -571,7 +584,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       // Fall back safely to baked curbside exit coordinates if world position is missing
       const groundY = sampleGround?.(_exitPos.x, _exitPos.z, _exitPos.y) ?? _exitPos.y
       _exitPos.y = groundY
-      player.heli.end(_exitPos)
+      player.passenger.alight('bus', _exitPos)
     }
   }
 
@@ -668,14 +681,14 @@ export function createCityBusSystem(options: CityBusOptions) {
 
   /** IDOK-853：推进权威车队（离线时本机跑；联机时只收服务端的），再让每辆画出来的车跟上去。 */
   const _localPlayers: { x: number; z: number }[] = []
-  let lastFleetMs = performance.now()
+  let lastFleetMs = seededRoute ? fleetNow() : performance.now()
   const _probeAhead = (agent: BusAgentState) => probeAheadTrafficDistance(agent.id, agent.pose, agent)
   function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
     // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
-    const realMs = performance.now()
+    const realMs = seededRoute ? fleetNow() : performance.now()
     const dt = Math.min(2, Math.max(0, (realMs - lastFleetMs) / 1000))
     lastFleetMs = realMs
-    const nowMs = worldNow()
+    const nowMs = fleetNow()
     const online = authority.online
     // 联机时红绿灯时钟对齐全服时间：服务端的车按这个钟停红灯，本机看到的灯也必须是同一个颜色
     if (online && !verify && getPlayMode() !== 'tour') citySignalClock.now = epochSec
@@ -745,7 +758,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         agent.pose.y,
         dt,
         near,
-        near ? sampleGround : undefined,
+        near ? sampleWheelGround : undefined,
         ground,
       )
 
@@ -914,7 +927,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     } | null = null
     let altInfo: { code: string; etaSec: number } | undefined
 
-    for (const route of DATASET.routes) {
+    for (const route of dataset.routes) {
       const poly = polylines.get(route.id)!
       const found = poly.nearestStop(px, pz, PLATFORM_DETECT_RADIUS)
       if (!found) continue
@@ -1002,7 +1015,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         _actorPos.lerpVectors(_insidePos, _seatPos, easeSmooth((f - 0.65) / 0.35))
         clip = f > 0.88 ? 'sit' : 'walk'
       }
-      player.heli.pose(_actorPos, agent.pose.yaw, clip, dt, false, clip === 'sit' ? _actorQuat : undefined)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw, clip, dt, false, clip === 'sit' ? _actorQuat : undefined)
       if (f >= 1) {
         setPhase('seated')
       }
@@ -1010,7 +1023,7 @@ export function createCityBusSystem(options: CityBusOptions) {
       seatPoint(seatAnchor, _seatPos)
       _actorPos.copy(_seatPos)
       hideAvatar = firstPerson
-      player.heli.pose(_actorPos, agent.pose.yaw, 'sit', dt, hideAvatar, _actorQuat)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw, 'sit', dt, hideAvatar, _actorQuat)
     } else if (phase === 'alighting') {
       const f = Math.min(1, rideClock / ALIGHTING_DUR_SEC)
       seatPoint(seatAnchor, _seatPos)
@@ -1025,7 +1038,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         _actorPos.lerpVectors(_rearInPos, _exitPos, easeSmooth((f - 0.45) / 0.55))
       }
       clip = 'walk'
-      player.heli.pose(_actorPos, agent.pose.yaw - Math.PI * 0.5, clip, dt, false)
+      player.passenger.pose('bus', _actorPos, agent.pose.yaw - Math.PI * 0.5, clip, dt, false)
       if (f >= 1) {
         finishAlighting()
         _rideUi.active = false
@@ -1106,7 +1119,7 @@ export function createCityBusSystem(options: CityBusOptions) {
 
   function tick(dt: number) {
     const safeDt = dt > 0 ? Math.min(0.1, dt) : 0
-    const epochSec = worldNow() / 1000
+    const epochSec = fleetNow() / 1000
 
     // Release post-alighting collision grace window cleanly
     if (exemptReleaseTimer > 0) {
@@ -1209,7 +1222,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         }
       },
       routes() {
-        return DATASET.routes.map(r => ({
+        return dataset.routes.map(r => ({
           id: r.id,
           code: r.code,
           name: r.name,

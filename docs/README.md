@@ -21,10 +21,14 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [chunk-format.md](chunk-format.md) | 世界分块二进制格式 | 现行 |
+| [game-loop.md](game-loop.md) | 固定步长调度器：注册、顺序、读写边界与计时 | 现行 |
+| [play-modules.md](play-modules.md) | 副玩法统一接口：进入、退出、每帧更新、释放资源与泄漏检查 | 现行 |
+| [entry.md](entry.md) | 进场加载阶段、失败文案分档与重试 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
+| [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
@@ -35,7 +39,9 @@
 
 | 文档 | 内容 | 状态 |
 |---|---|---|
+| [world-pack.md](world-pack.md) | 世界包怎么构建、步骤登记、版本号、改动对比与回退 | 现行 |
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
+| [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
 | [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
 | [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |
 | [landmark-alignment-56.md](landmark-alignment-56.md) | 地标成品几何与底图对齐 | 记录 |
@@ -81,8 +87,10 @@
 | 文档 | 内容 | 状态 |
 |---|---|---|
 | [aggregated-login.md](aggregated-login.md) | 聚合登录接入参考 | 记录 |
-| [cloud-save.md](cloud-save.md) | 登录存档同步 | 现行 |
+| [cloud-save.md](cloud-save.md) | 存档 schema、版本迁移与登录存档同步 | 现行 |
+| [economy.md](economy.md) | 服务端权威经济：结算规则、接口、金额流水 | 现行 |
 | [citizen.md](citizen.md) | Guilin Pass（原市民卡）接口 | 现行 |
+| [intro.md](intro.md) | 入场影片：主循环里的实时镜头、世界内客机与两江跑道降落 | 现行 |
 | [onboarding.md](onboarding.md) | 新手引导与 Guilin Pass 领取、打车首单免费 | 现行 |
 | [chat.md](chat.md) | 游戏内聊天 | 现行 |
 | [feedback.md](feedback.md) | 用户反馈与邮箱账号 | 现行 |
@@ -114,6 +122,4 @@
 
 ## 规划中的文档
 
-以下文档会随"地基"重构建立，建立后移到上面对应分类：
-
-- `game-loop.md`：主循环、系统顺序、固定步长、状态所有权表
+暂无。新增"地基"文档建立后直接登记到上面对应分类。

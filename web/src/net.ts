@@ -7,12 +7,13 @@ import {onUser} from './ui/account'
 import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
 import {fingerprint,deviceSummary} from './fingerprint'
-import {bindTravel,prepareTravel,rejectTravel,travelTarget,type TravelReply} from './mp-travel'
+import {bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorClaim,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 import {poseChannel} from './pose-channel'
 
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
+import {myParking,receiveParking,setParkingUid} from './game/room-parking'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
@@ -56,6 +57,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   // 被封禁 / 票据被拒：不会有连接来改位置了，别把人一直停在「正在连接」
   let released=false
   let travelSequence=0
+  let joinClaim:ReturnType<typeof pendingCreatorClaim>
   bindTravel(async(reason,x,z)=>{
     const cur=getPose(),dist=Math.hypot(cur.x-x,cur.z-z)
     if(landingPaused && dist>24)return rejectTravel('cooldown')
@@ -64,7 +66,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(travelReply)return rejectTravel('busy')
     if(!target&&!taxi&&dist>200)return rejectTravel('site')
     const precheck=taxi||dist<=200
-    return prepareTravel(reason,x,z,()=>new Promise(resolve=>{
+    const granted=await prepareTravel(reason,x,z,()=>new Promise(resolve=>{
       const timeout=setTimeout(()=>travelReply?.({ok:false,code:'timeout'}),4000)
       travelReply=result=>{clearTimeout(timeout);travelReply=undefined;resolve(result)}
       send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target:taxi?'taxi':target,...(taxi?{x,z}:{}),...(precheck?{precheck:true}:{})})
@@ -73,6 +75,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       landingPaused=true;stop();arrival='travel'
       return ()=>{if(!disposed)rejoinTimer=window.setTimeout(()=>{landingPaused=false;if(account&&!disposed)void connect()},Math.ceil(Math.max(0,earliest-performance.now())))}
     })
+    // 已在线时新角色落点走普通传送：服务端批了就算确认（IDOK-1075）
+    if(granted===true&&target?.startsWith('creator:'))settleCreatorClaim(true)
+    return granted
   })
   let socket:WebSocket|undefined,attempt=0,generation=0,timer=0,lastSent=-Infinity,lastRoster=-Infinity,lastActCheck=-Infinity,disposed=false
   let lastRosterV=0,rosterPaused=false,subTimer=0
@@ -141,7 +146,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       // 收不到就不建 channel。这里提前建好。
       if(poseBinary)ensureChannel(ws)
       let badFrames=0
-      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival,...(arrival==='restore'?{}:getPose())})}}
+      ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';joinClaim=arrival==='restore'?pendingCreatorClaim():undefined;if(joinClaim)joinClaim.sent=true
+        // IDOK-1075：新角色落在机场时，join 声明 creator 落点，服务端核对后放行或放回原处
+        const joinArrival=joinClaim?'creator':arrival
+        send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
       ws.onmessage=async event=>{
         if(version!==generation)return
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
@@ -190,7 +198,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             peers.combat(msg);onCombat?.(msg,myId);break
           }
           case 'welcome': sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
-            if(msg.relocated){const {x,y,z,code}=msg.relocated
+            const claim=joinClaim,accepted=!!claim&&!!msg.relocated&&Math.hypot(msg.relocated.x-claim.x,msg.relocated.z-claim.z)<=5
+            joinClaim=undefined
+            if(msg.relocated&&!accepted){const {x,y,z,code}=msg.relocated
               let floor=y
               if(restoreHeight&&arrival==='restore'){
                 const valid=()=>version===generation&&ws===socket&&ws.readyState===WebSocket.OPEN
@@ -198,7 +208,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
                 if(!valid())return
               }
               onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
-            welcomed=true;arrival='resume'
+            // 声明了 creator 落点（或声明还没来得及发出）：按服务端结果确认 / 回落
+            if(claim||(arrival==='restore'&&pendingCreatorClaim()))settleCreatorClaim(accepted)
+            welcomed=true;arrival='resume';setParkingUid(myUid);lastParkingPacket=undefined;nextParkingAt=0
             // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
             if(!msg.me?.resumed)clearRide()
             // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
@@ -210,6 +222,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'players':
             peers.clear();for(const player of msg.players)peers.add(player)
             attempt=0;update('online',msg.online);break
+          case 'parking':receiveParking(msg.nearby);break
           case 'online':if(welcomed)update('online',msg.online);break
           case 'roster':far=new Map();for(const [id,name,x,z,joinedAt] of msg.players as [string,string,number,number,number][])if(id!==myId)far.set(id,{id,name,x,z,yaw:0,v:0,bike:false,joinedAt,far:true});lastRoster=-Infinity;break
           // 服务端没认可这次上车/上船/起飞：只处理当前这次请求的拒绝，退回步行并对齐到服务端位置
@@ -295,9 +308,15 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     lastMobKey=key
     send({t:'vstate',seq:++mobilitySeq,mode:next.mode,...(next.id?{id:next.id}:{}),x:pose.x,y:pose.y,z:pose.z})
   }
-  function tick(dt:number){if(state!=='online'||!welcomed)return
+  let lastParkingPacket:string|undefined, nextParkingAt=0
+  function tick(dt:number){if(state!=='online'||!welcomed){if(lastParkingPacket!==undefined){setParkingUid(0);lastParkingPacket=undefined}return}
     flushEmote();const pose=getPose(),now=performance.now()
     syncMobility(pose)
+    if(now>=nextParkingAt){
+      nextParkingAt=now+1500
+      const parked=myParking(getMobility?.().id), packet=JSON.stringify(parked)
+      send({t:'parking',...(packet===lastParkingPacket?{}:{parked}),reset:lastParkingPacket===undefined});lastParkingPacket=packet
+    }
     if(now-lastSent>=50 && socket && socket.bufferedAmount<4096){lastSent=now;send({t:'pos',...pose})}
     if(getActivity&&now-lastActCheck>=500){
       lastActCheck=now
@@ -330,7 +349,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
   return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
     me:()=>({id:myId,uid:myUid,name:myName}),
-    dispose(){disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
+    dispose(){setParkingUid(0);disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
       bindRide();bindTravel();travelReply?.({ok:false})
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)

@@ -25,6 +25,7 @@ import {fitCollectorFoot} from './collector-foot'
 import {isOuterOsmanthusBed} from './outer-osmanthus'
 import * as THREE from 'three'
 import {look} from './look/config'
+import {bakedFix,setBakedFixes} from './baked-fixes'
 type Pair=[number,number]
 export interface StationPavingStyle {retainedCuts?:StationPavingCut[]; curbReturns?:CurbReturn[]; ballastCuts?:ShoulderPlane[]; tracksideShoulders?:ShoulderPlane[]; crossingPanel?:[number,number,number][]; pavementTies?:[number,number,number,number][]; vergeCeilings?:ShoulderPlane[]; parallelFloors?:ShoulderPlane[]; crossingGrades?:ShoulderPlane[]; crossingProfiles?:CrossingProfile[]; plaza?:Pair[]; platformEdges?:[Pair,Pair][]; platformGrades?:PlatformGrade[]; part?:string; tunnels?:1}
 type Path=[number,...Pair[][]]
@@ -33,7 +34,9 @@ type Lower=[number,Pair[],[number,number,number,number][]]
 type CrossingPanel=import('./railways').CrossingPanel
 type LayeredRoad = [...GradePlane, number]
 type CollectorRails=import('./road-divider-profiles').CollectorRailChord[]
-export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?,CollectorRails?,Path[]?]
+/** Street section 28: the 民主路 underpass as pipeline/street_repair.mjs recorded it (faces, boxes, collider cuboids). */
+type BakedUnderpass=[number[][],number[][],number[]]
+export type Streets=[Path[],Pair[],number[][],Pair[]?,Pair[]?,(RoadCtrl|null)?,number[][]?,number[][]?,number[][]?,number[][]?,Pair[][]?,(Lower|null)?,([number,number,number]|null)?,unknown?,StationRoadSegment[]?,StationPavingCut[]?,ShoulderPlane[]?,LayeredRoad[]?,CrossingPanel[]?,CollectorRails?,Path[]?,Path[]?,Path[]?,[number,number,number,number][]?,[Path,Path][]?,Path[]?,Path[]?,DeckLine?,BakedUnderpass?]
 const colors=look.streets.surfaces.map(v=>new THREE.Color(v)),tone=Object.fromEntries((['railing','lampPole','lampHead'] as const).map(k=>[k,new THREE.Color(look.streets[k])]))
 const stoneLight=new THREE.Color(0xa6a39a),stoneMid=new THREE.Color(0x8c8981),stoneBase=new THREE.Color(0x74726b)
 const platformBrick=new THREE.Color(style.station.platformBrick)
@@ -69,7 +72,7 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
-export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
+export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches,repairAdded,repairFlush,repairSkip,bakedPits,mouthAdded,pinchAdded,,bakedUnderpass]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
   const retained=paving?.retainedCuts && stationPaving(paving.retainedCuts, undefined, true)
@@ -279,15 +282,27 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     for(const pt of pts){xyz.push(pt.x,pt.y,pt.z);rgb.push(c.r,c.g,c.b)}
   }
   const checkShizijie=origin?touchesShizijieTile(origin[0],origin[1]):false
-  const repaired=repairStreetPaths(paths,origin)
-  const cornerPits=findCornerPits(repaired.paths,lower?.[0])
+  // worker-1-ground-repair: the pipeline stores the repair (sections 21–23), see pipeline/street_repair.py.
+  const repaired=bakedFix('worker-1-ground-repair')
+    ?{paths:repairAdded?.length?[...paths,...repairAdded]:paths,flushPaths:repairFlush??[],skipCurbEdges:new Set((repairSkip??[]).map(([ax,az,bx,bz])=>curbEdgeKeyCm(ax,az,bx,bz)))}
+    :repairStreetPaths(paths,origin)
+  // worker-2-corner-pits: pits in section 24, their seams already in section 23.
+  const cornerPits:{asphalt:Path,sidewalk:Path,seams:[Pair,Pair][]}[]=bakedFix('worker-2-corner-pits')
+    ?(bakedPits??[]).map(([asphalt,sidewalk])=>({asphalt,sidewalk,seams:[]}))
+    :findCornerPits(repaired.paths,lower?.[0])
   // IDOK-772: side roads that stop at the main road's roadside strips get their mouth opened and paved.
-  const mouths=tileMouths(origin)
-  const opened=mouths.length?openSideRoadMouths(repaired.paths,mouths,Math.min(lower?.[0]??paths.length,platform?.[0]??paths.length,paths.length)):undefined
+  // worker-3-side-road-mouths: paths, decor, beds and lamps are already opened in the pack; additions in section 25.
+  const mouthsBaked=bakedFix('worker-3-side-road-mouths')
+  const mouths=mouthsBaked?[]:tileMouths(origin)
+  const opened=mouthsBaked
+    ?mouthAdded?.length?{paths:repaired.paths,added:mouthAdded}:undefined
+    :mouths.length?openSideRoadMouths(repaired.paths,mouths,Math.min(lower?.[0]??paths.length,platform?.[0]??paths.length,paths.length)):undefined
   // IDOK-777: the planter strip gives way where a building squeezes the cycle lane shut.
-  const pinched=openVergePinches(opened?.paths??repaired.paths,origin)
+  // worker-4-verge-pinches: strip and lane already opened in the pack (hedges and beds too); split-off strip in 26.
+  const pinchesBaked=bakedFix('worker-4-verge-pinches')
+  const pinched=pinchesBaked?{paths:opened?.paths??repaired.paths,added:pinchAdded??[]}:openVergePinches(opened?.paths??repaired.paths,origin)
   const openedPaths=opened||pinched.added.length?[...pinched.paths,...opened?.added??[],...pinched.added]:repaired.paths
-  if(pinched.added.length){
+  if(pinched.added.length&&!pinchesBaked){
     decor=decor.filter(([kind,east,south])=>kind!==5||!inVergePinch(origin,east/10,south/10)) as typeof decor
     beds=beds.filter(([east,south])=>!inVergePinch(origin,east/10,south/10))
   }
@@ -501,9 +516,11 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     panel(.58,2.5,width/10-.15,.12,1.1,awnings[variant]);panel(.12,2.84,width/10-.12,.53,.12,awnings[arterial?2:(variant+1)%4])
     if(variant%2===0){panel(.09,1.25,width/10-.34,2.32,.06,shutter);for(const level of [.48,1.0,1.52,2.04])panel(.14,level,width/10-.38,.035,.03,stoneMid)}
   }
+  const outerOsmanthusBaked=bakedFix('worker-5-outer-osmanthus')
   for(const [east,south,heading,arterial] of beds){
     const x=east/10,z=south/10,y=baseLevel(x,z)+.195,angle=-heading/100
-    if(!arterial&&!(origin&&isOuterOsmanthusBed(origin[0]+x,origin[1]+z,heading/100))){
+    // worker-5-outer-osmanthus: the pack no longer has these beds.
+    if(!arterial&&!(origin&&!outerOsmanthusBaked&&isOuterOsmanthusBed(origin[0]+x,origin[1]+z,heading/100))){
       for(const side of [-1,1]){
         box(x+side*.45*Math.sin(angle),y+.1,z+side*.45*Math.cos(angle),1,.2,.1,angle,stoneMid)
         box(x+side*.45*Math.cos(angle),y+.1,z-side*.45*Math.sin(angle),.1,.2,.8,angle,stoneMid)
@@ -663,7 +680,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox,ballastCuts)
   let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
-  if(underpass){
+  if(underpass&&bakedFix('worker-8-minzu-underpass')){
+    // Baked by pipeline/fixes/worker-8-minzu-underpass.json (IDOK-1054): replay the recorded geometry.
+    const [faces,boxes,bars]=bakedUnderpass??[[],[],[]]
+    for(const [ax,ay,az,bx,by,bz,cx,cy,cz,hex] of faces)railFace(new THREE.Vector3(ax,ay,az),new THREE.Vector3(bx,by,bz),new THREE.Vector3(cx,cy,cz),new THREE.Color(hex),[0,0,0],7)
+    for(const [x,y,z,w,h,d,yaw,pitch,hex] of boxes)box(x,y,z,w,h,d,yaw,hex===undefined?tone.lampHead:new THREE.Color(hex),pitch)
+    roadBarriers=Float32Array.from([...roadBarriers,...bars])
+  }else if(underpass){
     const bars=emitMinzuUnderpass((a,b,c,color)=>railFace(a,b,c,color,[0,0,0],7),box,tone.lampHead)
     roadBarriers=Float32Array.from([...roadBarriers,...bars])
   }
@@ -726,11 +749,13 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
 }
 
 export type StreetData=ReturnType<typeof streetGeometry>
-export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]; roadGraph?:RoadMarkingGraph|null; deckLine?:DeckLine; deckXyz?:Float32Array}
+export interface StreetRequest {id:number; paths:Streets; paving?:StationPavingStyle; roadbeds?:number[]; rails?:RailSection[]; signs?:CrossingSign[]; railCuts?:[number,number][]; step:number; elevations:Float32Array; origin?:readonly [number,number]; roadGraph?:RoadMarkingGraph|null; deckLine?:DeckLine; deckXyz?:Float32Array; baked?:string[]}
 export type StreetResponse={id:number; data:StreetData}|{id:number; error:string}
 
-if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin,roadGraph,deckLine,deckXyz}}:MessageEvent<StreetRequest>)=>{
+if(typeof self!=='undefined')self.onmessage=({data:{id,paths,step,elevations,paving,rails=[],signs=[],railCuts=[],roadbeds=[],origin,roadGraph,deckLine,deckXyz,baked}}:MessageEvent<StreetRequest>)=>{
   try {
+    // bakedFix() reads the same list inside the worker, so street patches moved into the pipeline skip themselves.
+    setBakedFixes(baked)
     const segments=256/step, stride=segments+1
     const sample=(grid:Float32Array)=>(x:number,z:number)=>{
       const col=Math.min(segments-1,Math.max(0,Math.floor(x/step))),row=Math.min(segments-1,Math.max(0,Math.floor(z/step))),at=row*stride+col

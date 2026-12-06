@@ -6,6 +6,8 @@
 import './mobile-layout-editor.css'
 import {DEFAULT_PREFS, prefs, setPrefs, THUMB_SCALE_MAX, THUMB_SCALE_MIN} from './prefs'
 
+export {centreKeepOut, placePrimaryAction} from './primary-action-place'
+
 export const MOBILE_LAYOUT_STORAGE_KEY = 'glol.mobileLayout.v1'
 
 export const MOBILE_CONTROL_IDS = [
@@ -29,7 +31,7 @@ export const MOBILE_CONTROL_LABELS: Record<MobileControlId, string> = {
   view: '远近',
   fpv: '第一视角',
   emote: '表情',
-  hail: '叫车',
+  hail: '寻车',
 }
 
 export const MOBILE_CONTROL_SELECTORS: Record<MobileControlId, string> = {

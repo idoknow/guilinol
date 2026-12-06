@@ -10,6 +10,7 @@
  *  6. Clone -> Validate -> Persist to `localStorage['glol.save.v1']` FIRST -> Commit memory & emit events
  */
 
+import {noteSettleEvidence} from './economy-sync'
 import {
   evaluateSharedEbikeCompEligibility,
   localDayKey,
@@ -47,17 +48,21 @@ import {
   type LocalSaveV1,
 } from './save'
 import {
-  _commitPersistedSlice,
+  _commitPersistedSlice as commitSliceRaw,
   emit,
   getState,
   type OwnedPersonalEbike,
 } from './state'
+import {withOwner} from '../state-owner'
 import {
   EBIKE_UPGRADE_MAX_KMH,
 } from '../walk/tuning'
 import {TITLE_BY_ID} from '../achievements/titles'
 
 import {rules} from '../smoke/data'
+
+// IDOK-929：钱包、衣柜、车库等存档状态归 wallet（commerce.ts + save.ts）；别的模块调本文件导出的命令。
+const _commitPersistedSlice = (patch: Parameters<typeof commitSliceRaw>[0]) => withOwner('wallet', () => commitSliceRaw(patch))
 import {RECENT_ACTION_LIMIT} from '../fishing/limits'
 import {queueCommand} from '../helicopter/queue'
 import {fareForTour} from '../../../lib/helicopter-clock'
@@ -582,6 +587,19 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
 }
 
 /**
+ * 钱包命令：自带扣费流程的模块（公交、奶茶、出租）在写盘成功后，用它把新余额提交到内存状态。
+ * 余额的唯一写入口仍在钱包；调用方负责先 persistSaveSync 再调用。
+ */
+export function commitWalletBalance(money: number): void {
+  _commitPersistedSlice({money, bumpWalletSeq: true})
+}
+
+/** 钱包命令：换装同步写盘后把衣柜提交到内存状态。 */
+export function commitWardrobeSlice(wardrobe: LocalSaveV1['wardrobe']): void {
+  _commitPersistedSlice({wardrobe})
+}
+
+/**
  * Atomic anti-farm reward credit (used by missions, errands, and viewpoint first-check-in bounties).
  */
 export function creditReward(req: RewardRequest): RewardResult {
@@ -844,7 +862,7 @@ export function selectActivePersonalVehicle(vehicleId: string): boolean {
  */
 export function updatePersonalVehicleTelemetry(
   vehicleId: string,
-  patch: {batteryPct?: number; durabilityPct?: number; deltaOdometerKm?: number},
+  patch: {batteryPct?: number; durabilityPct?: number; deltaOdometerKm?: number; parking?:OwnedPersonalEbike['parking']; lastRiddenAt?:number},
   immediate = false,
 ): boolean {
   const baseSave = getActiveSaveSnapshot()
@@ -852,6 +870,8 @@ export function updatePersonalVehicleTelemetry(
   if (!existing) return false
   const nextSave = cloneSave(baseSave)
   const target = nextSave.garage.vehicles[vehicleId]
+  if (patch.parking) target.parking = {...patch.parking}
+  if (patch.lastRiddenAt !== undefined) target.lastRiddenAt = patch.lastRiddenAt
   if (patch.batteryPct !== undefined && Number.isFinite(patch.batteryPct)) {
     target.batteryPct = Math.max(0, Math.min(100, +patch.batteryPct.toFixed(2)))
   }
@@ -924,7 +944,10 @@ export function claimSpotBounty(spotId: string, idempotencyKey = `spot_bounty:${
   })
 }
 
-export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0): number {
+/** IDOK-1006 骑手补贴：米粉外卖以电动车/自行车/步行送达时赏金 ×1.3，开车送达拿基础价。 */
+export const RIDER_BONUS_MULTIPLIER = 1.3
+
+export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: number, isFirstClear: boolean, taxiFare = 0, riderBonus = false): number {
   if (mission.line !== 'noodle') {
     const base = isFirstClear ? mission.reward : (mission.repeatReward ?? Math.round(mission.reward * 0.45))
     return base + (mission.line === 'taxi' ? Math.floor(taxiFare) : 0)
@@ -941,18 +964,22 @@ export function computeMissionPayout(mission: MissionPayoutShape, soupRatio: num
   const spillSteps = Math.floor(spilledPct / 10)
   const penalty = spillSteps * 20
   const bonus = clampedSoup >= 0.90 ? fullBonus : 0
-  return Math.max(floor, base + bonus - penalty)
+  const payout = Math.max(floor, base + bonus - penalty)
+  return riderBonus ? Math.round(payout * RIDER_BONUS_MULTIPLIER) : payout
 }
 
 export function settleMissionReward(params: {
   mission: MissionPayoutShape
   taxiFare?: number
+  riderBonus?: boolean
   soupRatio: number
   attemptNonce: string
-}): RewardResult & {isFirstClear: boolean} {
+  /** 任务开始时间（毫秒），随交易交给服务端核对用时（IDOK-934）。 */
+  startedAt?: number
+}): RewardResult & {isFirstClear: boolean; riderBonusApplied: boolean} {
   const {mission, soupRatio, attemptNonce} = params
   const isFirstClear = !hasClaimedMissionFirstClear(mission.id)
-  const payout = computeMissionPayout(mission, soupRatio, isFirstClear, params.taxiFare)
+  const payout = computeMissionPayout(mission, soupRatio, isFirstClear, params.taxiFare, params.riderBonus === true)
   const source: RewardRequest['source'] = isFirstClear
     ? 'mission_first_clear'
     : mission.line === 'noodle'
@@ -965,7 +992,8 @@ export function settleMissionReward(params: {
     firstClearOnly: isFirstClear,
     idempotencyKey: `mission:${mission.id}:${attemptNonce}`,
   })
-  return {...res, isFirstClear}
+  if (res.code === 'OK' && params.startedAt) noteSettleEvidence(`mission:${mission.id}:${attemptNonce}`, {startedAt: params.startedAt, finishedAt: Date.now()})
+  return {...res, isFirstClear, riderBonusApplied: params.riderBonus === true && mission.line === 'noodle'}
 }
 
 const sharedUnlockInFlight = new Set<string>()

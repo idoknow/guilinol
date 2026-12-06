@@ -1,3 +1,7 @@
+import {createStepClock,fixedStep} from '../game-loop'
+import {reportViolation,withOwner} from '../state-owner'
+import {clearPlayerCommands,drainPlayerCommands} from './commands'
+import {createPhysicsFrame, type WalkPhase} from './physics-frame'
 import {record} from '../telemetry'
 import {nextTask} from '../after-entry'
 import {breadcrumb,captureSignal} from '../sentry'
@@ -63,7 +67,7 @@ import {
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
 import {confineLaunch,evaluateVehicleContact,startLaunch,stepLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
-import {knockRiders,resolveContact,staticSolids,visitTrafficSolids,type Solid} from '../traffic/contact'
+import {knockRiders,resolveContact,staticSolids,trafficCommands,visitTrafficSolids,type Solid} from '../traffic/contact'
 import {visitBusSolids} from '../bus/collision'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
@@ -285,6 +289,8 @@ function solveBicyclePedalIK(phase:number):[number,number]{
   return [alpha+beta,-(Math.PI-Math.acos(cosKnee))]
 }
 
+/** 占用乘客座位的玩法。 */
+export type PassengerSource='bus'|'taxi'|'helicopter'|'carpool'
 type DownedBikeEntry={
   mesh:THREE.Mesh
   kind:'bike'|'bicycle'
@@ -1325,18 +1331,17 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       item.mat.opacity=inReach?.72+.18*wave:.28+.15*wave
     }
   }
-  // Shared-bike hail: L on keyboard, .btn-hail on touch (walk:hail). Returns false when not applicable on foot.
-  function hailSharedBike(boardHint:string){
+  function locateParkedBike(){
     if(!active||isModalOrOverlayOpen()||shopOverlay?.isOpen()||!rides||rides.bike||rides.car||rides.boat)return false
-    const position=sim.body.translation()
-    const ok=rides.hailBike({x:position.x,y:position.y-cfg.height/2,z:position.z},yaw)
-    if(ok)window.dispatchEvent(new CustomEvent('glol:bike-hailed'))
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:ok?`共享电车已送达，${boardHint}`:'附近没有可调度的共享车或安全停车位',ms:2400}}))
+    const {x,z}=sim.body.translation()
+    const target=rides.locateBike(x,z)
+    if(target)window.dispatchEvent(new CustomEvent('walk:locate-bike',{detail:target}))
+    else window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'没有可定位的电动车',ms:2400}}))
     return true
   }
   let sharedWheelieHintAt=0
   let lastDamagedHintAt=0
-  window.addEventListener('walk:hail',()=>{if(!knockdown.isDown)hailSharedBike(getPlayMode()==='solo'?'点「解锁共享电动车（¥2）」出发':'点「骑电动车」出发')})
+  window.addEventListener('walk:hail',()=>{if(!knockdown.isDown)locateParkedBike()})
   window.addEventListener('keydown',event=>{
     if(active&&cigarette.active&&!event.repeat&&!isGlobalHotkeyBlocked(event.target)&&!isModalOrOverlayOpen()){
       if(event.code==='Escape'){selectSlot('hand')}
@@ -1368,7 +1373,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:lit?'船灯已点亮':'船灯已关闭',ms:1400}}))
       return
     }
-    if(active && !knockdown.isDown && event.code==='KeyL' && !event.repeat && !isGlobalHotkeyBlocked(event.target) && hailSharedBike(getPlayMode()==='solo'?'按 F 付 ¥2 解锁':'按 F 上车'))return
+    if(active && !knockdown.isDown && event.code==='KeyL' && !event.repeat && !isGlobalHotkeyBlocked(event.target) && locateParkedBike())return
     if(active&&!event.repeat&&event.code==='KeyO'&&!isGlobalHotkeyBlocked(event.target)&&!isModalOrOverlayOpen()&&!shopOverlay?.isOpen()){
       openSafeWardrobe()
       return
@@ -1804,7 +1809,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const wheel=emoteWheel(canEmote,id=>emote.play(id),{active:()=>emote.holding,release:()=>emote.stop()})
   const saluteEnd=ceremonyButton('礼毕','G',()=>emote.stop())
   canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0&&!emote.holding)emote.stop()})
-  let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,accumulator=0
+  let vx=0,vz=0,velocity=0,grounded=false,wasGroundedFoot=true,crouching=false,jumpStage:'none'|'start'|'air'|'land'='none',jumpStageTimer=0,snapEnabled=true,coyoteTimer=0,jumpTimer=0,poseAlpha=0
+  const manualClock=createStepClock()
+  let walkClockEpoch=0
+  function resetWalkClock(){manualClock.reset();poseAlpha=0;walkClockEpoch++;poseInterp.invalidate()}
   const stamina=createStaminaController({runSpeed:cfg.run,walkSpeed:cfg.walk})
   let staminaUnlimited=false
   let lastStaminaVal=-1,lastStaminaSig=''
@@ -1853,7 +1861,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false}
   sim.onWorldLocked(()=>{
-    vx=vz=velocity=accumulator=0
+    vx=vz=velocity=0;resetWalkClock()
     external=null
     rides?.stop()
     // Persist last verified safe pose (never trap-frame pose) before optional reload.
@@ -1911,7 +1919,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   function setSnap(on:boolean){if(snapEnabled===on)return;snapEnabled=on;if(sim.locked)return;if(on)sim.controller.enableSnapToGround(cfg.snap);else sim.controller.disableSnapToGround()}
   function resetMotion(){endLaunch();vx=vz=velocity=visualSpeed=coyoteTimer=jumpTimer=bankLean=strideLean=prevSpeed=jumpStageTimer=0;grounded=false;wasGroundedFoot=true;crouching=false;wasLandmarkHit=false;jumpStage='none';resetAirTracker();setSnap(true);figure.rotation.x=figure.rotation.z=0;if(traveller)traveller.rotation.set(0,0,0)}
-  const {supportAt,carSupportAt,carTreadAt,trafficSupportAt}=playerSupport(sim)
+  const {supportAt,carSupportAt,carTreadAt,trafficSupportAt,busSupportAt}=playerSupport(sim)
   function loadRides(){if(loading||rides||!active||!manifest.vehicles)return;loading=true
     const file=manifest.vehicles.file
     void import('./vehicles').then(module=>module.vehicles(scene,file,(x,z,bikeHeading,bikeY,kind)=>{sim.sync(x,z,bikeHeading!==undefined)
@@ -2133,7 +2141,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     active=true;rides?.show(true);requestAnimationFrame(()=>requestAnimationFrame(loadRides));figure.visible=true;firstPersonHidden=false
-    yaw=heading;facing=yaw+avatar.yaw;figure.rotation.y=facing;input.show(true);accumulator=0;rig.reset(arm)
+    yaw=heading;facing=yaw+avatar.yaw;figure.rotation.y=facing;input.show(true);resetWalkClock();rig.reset(arm)
     restoreFootLocomotion(avatar.clips.idle)
     emitStamina(stamina.reset(),true)
     syncGameTravelState()
@@ -2216,6 +2224,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(!rides||!body)return {}
     const vk=rides.car?'car':rides.bike?(rides.rideKind==='bicycle'?'bicycle':rides.isShared?'sbike':'bike'):body.name
     return {vk,vp:Number(body.userData.paint)||0,vl:rides.bike?Math.round(rides.lean*100)/100:0,vo:Math.round((body.position.y-y)*100)/100}
+  }
+  let passengerHolder:PassengerSource|null=null
+  function checkSeat(source:PassengerSource,action:string){
+    if(passengerHolder!==source)reportViolation(`player.passenger.${action}`,'player',`${source} (seat: ${passengerHolder??'empty'})`)
   }
   function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
         steles?.aerialView(point)
@@ -2325,14 +2337,19 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                 }
               }
             }
+            // IDOK-848: 联机 setback 也可能在物理 World 锁死期间到达。锁死时整条校正路径都不执行：
+            // 写刚体会重复触发 recursive-use 锁错误（#696 之后帧循环与 tick 以外不得再调 Rapier），
+            // 而只搬船/车的视觉位置会让骑手与载具错位、把服务端坐标写进 safe。锁解除（自动重载）后由服务端重新校正。
+            if(sim.locked)return
             const r=rides,fb=r?.freeBoat
             if(r&&fb){
               // 位置校正时自由船同步复位，人物与刚体跟到船座
               sim.sync(x,z,true)
+              if(sim.locked)return
               if(r.relocateBoat(x,z)){
                 const bpos=fb.position,bp=r.boatProbe(),wy=bp?bp.y:bpos.y,dest={x:bpos.x,y:wy+cfg.height/2,z:bpos.z}
                 sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest);safe.set(dest.x,dest.y,dest.z)
-                external=null;vx=vz=velocity=accumulator=0;boatBoardElapsed=BOAT_BOARD_DUR;follow(0,true)
+                external=null;vx=vz=velocity=0;resetWalkClock();boatBoardElapsed=BOAT_BOARD_DUR;follow(0,true)
                 resetPoseSpeed();checkDutyOutOfShift(bpos.x,wy,bpos.z);return
               }
               // 校正点不在可通航水面：下船回到校正点
@@ -2341,10 +2358,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             if(r&&(r.car||r.bike)){
               // 位置校正时车辆与速度状态同步复位
               sim.sync(x,z,true)
+              if(sim.locked)return
               const sup=r.car?carTreadAt(x,z,y):supportAt(x,z,y)
               const gy=sup?sup.y:y,dest={x,y:gy+cfg.height/2+.055,z}
               sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)
-              safe.set(x,dest.y,z);figure.position.set(x,gy,z);external=null;vx=vz=velocity=accumulator=0
+              safe.set(x,dest.y,z);figure.position.set(x,gy,z);external=null;vx=vz=velocity=0;resetWalkClock()
               coyoteTimer=0;jumpTimer=0;jumpStage='none';r.stop();bikeObstacle=''
               if(r.car){r.consumeCarImpact();prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0;follow(0,true)}
               else{prevTwoWheelSpeed=0;const c=crashSession;if(c){c.bikeOriginX=x;c.bikeOriginZ=z;c.bikeSlideX=c.bikeSlideZ=c.slideSpeed=c.riderOffsetX=c.riderOffsetZ=0}else ebikeMountElapsed=bikeConfig.mountDuration;follow(0,true)}
@@ -2352,9 +2370,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             }
             // 路线船由航线脚本驱动，位置校正时不搬动船体；步行保持原逻辑
             const footY=y-combat.drop,dest={x,y:footY+cfg.height/2,z}
-            sim.sync(x,z);sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('mp:setback')
+            sim.sync(x,z)
+            if(sim.locked)return
+            sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest)
+            // safeStep 自己可能当场锁死（settle:* 各处同写法）：那样就不再写 safe。
+            if(!sim.safeStep('mp:setback')&&sim.locked)return
             safe.set(x,dest.y,z);figure.position.set(x,footY,z)
-            external=null;vx=0;vz=0;velocity=0;accumulator=0;coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
+            external=null;vx=0;vz=0;velocity=0;resetWalkClock();coyoteTimer=0;jumpTimer=0;grounded=false;wasLandmarkHit=false;jumpStage='none'
             crashSession=null;standUpSession=null;pickupSession=null;bikeObstacle='';knockdown.reset();syncKnockdownDomState(false);resetAirTracker(footY)
             resetPoseSpeed()
             checkDutyOutOfShift(x,footY,z)
@@ -2395,7 +2417,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(trafficDutyRef?.getSnapshot().phase==='active')trafficDutyRef.abandonDuty()
     resetWalk()
   }
-  function resetWalk(keepTestRide=false){settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
+  function resetWalk(keepTestRide=false){passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
   function canPlaceCrashOffset(x:number,z:number,refY:number,fromX?:number,fromZ?:number){
     if(!sim.withinBounds(x,z))return false
     if(sim.insideHouse(x,z,refY+.4))return false
@@ -2665,8 +2687,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const bikeGround=createTwoWheelGround(),bikeHeightAt=(x:number,z:number,refY:number)=>supportAt(x,z,refY)?.y
   let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
-  function follow(dt=0,snap=false){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
-    const alpha=(snap||document.body.dataset.drone==='rc')?1:accumulator*60
+  type CameraPass=(solve:()=>void)=>void
+  function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
+    const alpha=(snap||document.body.dataset.drone==='rc')?1:poseAlpha
     const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
     const visHeading=rawHeading!==undefined?pos.yaw:0
     // The part of the figure's height that only keeps its soles on the ground through the clip; the camera leaves it out.
@@ -2984,6 +3007,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
       }
     }
+    if(presentCamera)presentCamera(()=>followCamera(dt,snap,poseLift))
+    else followCamera(dt,snap,poseLift)
+  }
+  function followCamera(dt:number,snap:boolean,poseLift:number){
     if(dt>0&&knockdown.cameraShake>.005)dutyKnockdownShakePhase+=Math.min(.12,dt)*42
     if(dt>0&&bikeTipShake>.002){bikeTipShake=Math.max(0,bikeTipShake-2.4*Math.min(.12,dt));bikeTipShakePhase+=Math.min(.12,dt)*38}
     const kdShake=knockdown.cameraShake
@@ -3127,10 +3154,31 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   // Reverse LIFO reset: apply order below is locomotion.update() -> holdLayer.apply() -> smoking.tick() -> emote.tick() -> ticketHandover.tick() -> combat.tick().
   // A physics trap anywhere in the step must not escape into the animation loop: three would stop it for good (FRONTEND-Y).
-  function tick(dt:number){sim.guardTrap('walk:tick',()=>tickWalk(dt),undefined)}
-  function tickWalk(dt:number){wheel.sync();if(!active)return
+  const physicsFrame=createPhysicsFrame(request=>sim.safeStep(request),()=>walkClockEpoch,()=>active&&!sim.locked&&!document.body.dataset.carpool)
+  // 手动单步在主循环之外：以角色拥有者身份执行，和注册表里的 player 槽同权。
+  function tick(dt:number,steps?:number,alpha=0){withOwner('player',()=>sim.guardTrap('walk:tick',()=>{
+    for(const phase of tickWalk(dt,steps,alpha)){
+      if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)
+    }
+  },undefined))}
+  /** 处理别的系统排给角色的命令（walk/commands.ts），每帧一次，在本帧控制之前。 */
+  function applyPlayerCommands(){
+    drainPlayerCommands(command=>{
+      if(command.type==='knockdown')triggerKnockdownCommand(command.kind,command.dir,command.severity,command.opts)
+    })
+  }
+  function triggerKnockdownCommand(kind:Parameters<typeof triggerKnockdown>[0],dir:Parameters<typeof triggerKnockdown>[1],severity?:number,opts?:Parameters<typeof triggerKnockdown>[3]){
+    if(trafficDutyRef && !trafficDutyRef.canStartKnockdown())return knockdown.getSnapshot()
+    const snap=guarded('walk:knockdown',()=>triggerKnockdown(kind,dir,severity,opts),knockdown.getSnapshot())
+    syncKnockdownDomState(knockdown.isDown)
+    return snap
+  }
+  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active){clearPlayerCommands();return}
+    applyPlayerCommands()
     if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
-    if(sim.locked){vx=vz=velocity=accumulator=0;return}
+    // IDOK-1076: the arrival film owns the camera; the player waits on the kerb, frozen, until it hands over.
+    if(document.body.dataset.intro){vx=vz=velocity=0;resetWalkClock();return}
+    if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
     const stuck=held||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}
     const piloting=document.body.dataset.drone==='rc'
@@ -3152,7 +3200,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       smoking?.tick(dt,cigarette.view(),false)
       selectSlot('hand')
     }
-    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();updateShopShowcaseCamera();return}
+    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera();return}
     updateTrafficActorVelocities()
     // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
     const activeTr=getGameState().garage.activeTestRide
@@ -3214,12 +3262,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       sim.body.setNextKinematicTranslation(boatBody)
       sim.syncCachedBodyPose(boatBody)
       emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}))
-      wasBoat=true;follow(dt,false);combat.hide();net?.tick(dt);return
+      wasBoat=true;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return
     }
-    if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt);combat.hide();net?.tick(dt);return}
+    if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
-      rides.stop();vx=vz=accumulator=0;bikeObstacle='streaming'
+      rides.stop();vx=vz=0;resetWalkClock();bikeObstacle='streaming'
       net?.tick(dt);return // 等碰撞数据时也要继续联机：否则上车状态发不出去，旁人看到的是定住的人（IDOK-839）
     }
     // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
@@ -3249,7 +3297,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       :crouching?cfg.crouch
       :footRunPlan.running?footRunPlan.speedMs
       :cfg.walk
-    const step=1/60;let traveled=0,simSteps=0;lastHits=[];blockedWater=false
+    const step=fixedStep;let traveled=0,simSteps=0;lastHits=[];blockedWater=false
     let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
     if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
       applyFootController()
@@ -3409,8 +3457,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim)jumpTimer=cfg.jumpBuffer
     const preLoopBody=sim.body.translation()
     poseInterp.syncBeforeSubsteps(preLoopBody.x,preLoopBody.y,preLoopBody.z,aboardGround?rides?.heading:undefined)
-    accumulator=piloting?0:accumulator+Math.min(.12,dt)
-    while(accumulator>=step-1e-7){accumulator=Math.max(0,accumulator-step);steps++;simSteps++;elapsed+=step
+    if(piloting){resetWalkClock();plannedSteps=0}
+    else if(plannedSteps===undefined){manualClock.reset(poseAlpha);manualClock.advance(dt);plannedSteps=manualClock.steps;poseAlpha=manualClock.alpha}
+    else poseAlpha=alpha
+    const batchEpoch=walkClockEpoch
+    substeps: for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){
+      yield 'control'
+      if(batchEpoch!==walkClockEpoch)break
+      steps++;simSteps++;elapsed+=step
       const stepBeginBody=sim.body.translation()
       poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
       if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
@@ -3595,7 +3649,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(sub<spatialSubs-1){
             sim.body.setTranslation(next,true)
             sim.body.setNextKinematicTranslation(next)
-            sim.safeStep('vehicle:tick')
+            if((yield 'vehicle:tick')===false)break substeps
           }
           if(sim.controller.numComputedCollisions()>0&&Math.hypot(subMove.x,subMove.z)<subDist*.55){substepBlocked=true;break}
         }
@@ -3829,7 +3883,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
                 launch:{flightSec:hit.flightSec,slideSec:hit.slideSec},
               })
               // The driver stops instead of rolling on over whoever lies in front.
-              if(solid)solid.holdUntil=nowMs+3500
+              if(solid)trafficCommands.hold(solid,nowMs+3500)
               ebikeAudio.playCrashImpact(hit.closing)
               beginLaunch(hit,contactFootY)
               prevContactKnockdownAt=nowMs
@@ -3969,7 +4023,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
       }
       const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
-      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next);sim.safeStep('walk:tick');if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
+      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next)
+      if((yield 'walk:tick')===false)break
+      if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
       if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
         bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
       }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
@@ -3989,15 +4045,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           break
         }
       }
+      if(batchEpoch!==walkClockEpoch)break
       poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
       // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
       if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
-        if(accumulator>=step)accumulator%=step
         poseInterp.snap(next.x,next.y,next.z)
         break
       }
     }
     physicsMs+=performance.now()-before
+    yield 'present'
     const clampedFrameDt=Math.min(.12,Math.max(0,dt))
     if(standUpSession){
       standUpSession.elapsed+=clampedFrameDt
@@ -4351,7 +4408,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
       lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(clampedFrameDt)}
     applyCameraHold(dt)
-    follow(dt)
+    follow(dt,false,presentCamera)
     fishing?.tick(dt)
     if(cigarette.active&&!smoking)smoking=smokeVisual(scene,figure,camera)
     if(smoking){
@@ -4445,6 +4502,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     supportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:supportAt',()=>supportAt(x,z,refY),null),
     carSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:carSupportAt',()=>carSupportAt(x,z,refY),null),
     trafficSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:trafficSupportAt',()=>trafficSupportAt(x,z,refY),null),
+    busSupportAt:(x:number,z:number,refY:number)=>sim.guardTrap('walk:busSupportAt',()=>busSupportAt(x,z,refY),null),
     // Ambient footsteps read the ground kind under the walker.
     supportKindAt:(x:number,z:number,refY:number)=>guarded('walk:supportKindAt',()=>sim.groundSurface(x,z,refY)?.kind,undefined),
     emote,blockedAt:(x:number,y:number,z:number)=>sim.guardTrap('walk:blockedAt',()=>sim.isBlockedAt(x,y,z),false),
@@ -4456,6 +4514,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const heights=data.groundMesh.geometry.getAttribute('position')
       return {corner:(north-tile.z)/4*65+(west-tile.x)/4,water:data.water,bed:data.underlay,ground:index=>heights.getY(index)}
     },(...args:Parameters<typeof sim.coveredWater>)=>guarded('walk:coveredWater',()=>sim.coveredWater(...args),false)),
+    frame:{
+      begin:(dt:number,alpha:number,steps:number,presentCamera?:CameraPass)=>sim.guardTrap('walk:tick',()=>physicsFrame.begin(tickWalk(dt,steps,alpha,presentCamera)),undefined),
+      control:()=>sim.guardTrap('walk:tick',physicsFrame.control,undefined),
+      physics:()=>sim.guardTrap('walk:tick',physicsFrame.physics,undefined),
+      present:()=>sim.guardTrap('walk:tick',physicsFrame.present,undefined),
+    },
     get net(){return net},combat,photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get grounded(){return grounded},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
     stamina:{
       get state(){return stamina.getSnapshot()},
@@ -4467,21 +4531,38 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }:{}),
     },
     heli:{figure,arms:passengerArms(figure),available:()=>active&&!isPassengerRiding()&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen()&&!cigarette.active&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!document.body.matches('[data-fishing=on],[data-drone=rc],[data-photo=on]'),
-      begin(){emote.stop();cancelSmoke();selectSlot('hand');actionButton.hidden=true;resetMotion();locomotion.halt();stopLocomotionActions();yaw=0;pitch=.38},
       resetView(nextYaw=0,nextPitch=.34){yaw=nextYaw;pitch=nextPitch},
-      view:()=>({yaw,pitch,arm}),
-      pose:passengerPose,end(point:THREE.Vector3){steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);if(sim.locked)return;place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)}},
+      view:()=>({yaw,pitch,arm})},
+    // IDOK-929：乘客座位归角色。公交、出租、直升机、拼车先 board 占座，之后只有占座方能摆姿态和下车。
+    passenger:{
+      get holder(){return passengerHolder},
+      board(source:PassengerSource){
+        passengerHolder=source
+        emote.stop();cancelSmoke();selectSlot('hand');actionButton.hidden=true;resetMotion();locomotion.halt();stopLocomotionActions();yaw=0;pitch=.38
+      },
+      pose(source:PassengerSource,point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
+        checkSeat(source,'pose');passengerPose(point,angle,clip,dt,hidden,orientation)
+      },
+      alight(source:PassengerSource,point:THREE.Vector3){
+        checkSeat(source,'alight');passengerHolder=null
+        steles?.aerialView();figure.visible=true;guarded('heli:end',()=>{sim.sync(point.x,point.z);if(sim.locked)return;place(point.x,point.z,'heli-exit');resetMotion();restoreFootLocomotion(avatar.clips.idle);follow(0,true)},undefined)
+      },
+      /** 不走下车流程就离座（中止、改由拼车接手驾驶等）：只清占座，不动角色。 */
+      release(source:PassengerSource){if(passengerHolder===source)passengerHolder=null},
+    },
     carpool:{
       setOccupied(ids:ReadonlySet<string>){rides?.setOccupied(ids)},
       clampCamera(from:THREE.Vector3,to:THREE.Vector3){guarded('carpool:camera',()=>{sim.clampCamera(from,to,cfg.camRadius)},undefined)},
       /** 乘客坐姿：汽车里看不见人，电动车后座摆关节。 */
       sit(point:THREE.Vector3,angle:number,turn:THREE.Quaternion,kind:string,seat:number,speed:number,dt:number){
+        checkSeat('carpool','pose')
         clearAvatarPose(figure)
         passengerPose(point,angle,avatar.clips.idle,dt,kind==='car',turn)
         if(kind!=='car'){seatPose({joints:avatarRig.joints},kind,seat,speed,0);avatarRig.syncPose()}
       },
       /** 下车：先找车旁空位，找不到就站在车的位置上。 */
       exit(mode:'bike'|'car',x:number,y:number,z:number,heading:number){
+        if(passengerHolder==='carpool')passengerHolder=null
         clearAvatarPose(figure)
         guarded('carpool:exit',()=>{sim.sync(x,z,true)
         const found=(mode==='car'?sim.findCarDismount(x,z,heading,y):sim.findLocalDismount(x,z,heading,y))??{x,y:y+cfg.height/2+.055,z,rule:'carpool-origin'}
@@ -4491,6 +4572,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       },
       /** 接手驾驶位（mount）或最后一人下车后把车留在本地。 */
       adopt(spot:{p:number;x:number;y:number;z:number;yaw:number},mount:boolean){
+        if(mount&&passengerHolder==='carpool')passengerHolder=null
         if(mount)guarded('carpool:adopt',()=>{
           clearAvatarPose(figure);sim.sync(spot.x,spot.z,true)
           const dest={x:spot.x,y:spot.y+cfg.height/2+.055,z:spot.z}
@@ -4712,12 +4794,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     dutyProps:{getProbe:()=>dutyProps.getProbe()},
     ticketHandover,
     knockdown:{
-      trigger:(kind:Parameters<typeof triggerKnockdown>[0],dir:Parameters<typeof triggerKnockdown>[1],severity?:number,opts?:Parameters<typeof triggerKnockdown>[3])=>{
-        if(trafficDutyRef && !trafficDutyRef.canStartKnockdown())return knockdown.getSnapshot()
-        const snap=guarded('walk:knockdown',()=>triggerKnockdown(kind,dir,severity,opts),knockdown.getSnapshot())
-        syncKnockdownDomState(knockdown.isDown)
-        return snap
-      },
+      // 同步入口只给验收脚本和调试面板；游戏内其他系统用 playerCommands.knockdown 排队。
+      trigger:(kind:Parameters<typeof triggerKnockdown>[0],dir:Parameters<typeof triggerKnockdown>[1],severity?:number,opts?:Parameters<typeof triggerKnockdown>[3])=>
+        withOwner('player',()=>triggerKnockdownCommand(kind,dir,severity,opts)),
       triggerSlip:(opts?:BikeSlipKnockdownOptions)=>triggerBikeSlipKnockdownAction(opts),
       isDown:isKnockdownDown,
       getSnapshot:()=>knockdown.getSnapshot(),
@@ -4760,11 +4839,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         const p={x:at.x,y:at.y+cfg.height/2,z:at.z}
         sim.body.setTranslation(p,true);sim.body.setNextKinematicTranslation(p)
         if(!sim.safeStep('drone:carry')&&sim.locked)return
-        velocity=0;vx=vz=0;accumulator=0
+        velocity=0;vx=vz=0;resetWalkClock()
         figure.visible=true
         figure.position.set(at.x,at.y,at.z)
       }else{
-        velocity=0;vx=vz=0;accumulator=0
+        velocity=0;vx=vz=0;resetWalkClock()
         resetMotion()
       }
       },undefined)

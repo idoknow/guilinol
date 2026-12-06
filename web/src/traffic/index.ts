@@ -11,6 +11,7 @@ import {alignWheels,staggeredWheels,withDrawnGround} from './wheel-pose'
 import {BIKE_PIVOT} from './knock'
 import type {Blocker} from './overtake'
 import {interactions} from './interactions'
+import {trafficCadence,trafficStep} from './cadence'
 import {SIGNAL_DRIVER_RANK,citySignalClock,citySignalColor,citySignalState,citySignals} from './signals'
 import {signalApproaches} from './signal-approach'
 import {parkingBayLines} from './parking-bays'
@@ -90,20 +91,26 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   let variantRandom = Math.random
   let appearanceRandom = Math.random
   let warming = false
-  if (verify && new URLSearchParams(location.search).has('perfSeed')) {
+  let awaitingRoute = verify && new URLSearchParams(location.search).has('perfSeed')
+  const warmCenter = new THREE.Vector3()
+  if (awaitingRoute) {
     mesh.userData.prepareRoute = async () => {
       await Promise.all([people.prepareTemplates(), riders.prepareTemplates()])
       people.clear()
       riders.clear()
       appearanceRandom = trafficRandom('actor-appearance')
       variantRandom = trafficRandom('vehicle-appearance')
+      awaitingRoute = false
       warming = true
       mesh.userData.routeReady = false
       sim = undefined
       key = ''
-      accumulator = 0
+      cadence.reset();stepped=0
     }
-    mesh.userData.startRoute = () => { warming = false }
+    mesh.userData.startRoute = () => {
+      warming = false
+      scene.userData.perfRouteStartedAt = performance.now()
+    }
   }
   mesh.userData.loads=[]
   sampleContacts(verify);mesh.userData.contactMs=contactSamples;mesh.userData.stepMs=[];let sampleIndex=0
@@ -218,7 +225,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       try{covers?.recheck()}catch(error){console.warn('Manhole covers recheck failed',error)}
     }).catch(error=>{if(target===parkKey){parkKey='';cache.clear()}console.warn('Parking cell unavailable',error)})
   }
-  let accumulator=0
+  const cadence=trafficCadence()
+  let stepped=0,npcLag:number|undefined
   const signalDriver=citySignalClock.driver(SIGNAL_DRIVER_RANK.street)
   const signalProbe={clock:()=>citySignalClock.now,count:()=>citySignals.size,nodes:()=>[...citySignals.nodeIds()],state:(node:number)=>{const state=citySignalState(node,{phase:0,color:'green',remaining:0,cycle:0});return state&&{...state,lanes:citySignals.spec(node)!.phases.map(phase=>phase.lanes)}},color:(node:number,lane:number)=>citySignalColor(node,lane),sim:(node:number,lane:number)=>sim?.getSignalPhase(lane,node)??null,ped:(node:number,dx:number,dz:number)=>sim?.getPedestrianSignalPhase(node,dx,dz)??null}
   if(verify)mesh.userData.signals=signalProbe
@@ -302,7 +310,35 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     const item=riddenSlots.get(actor);if(!item||thrown.has(actor as Actor))return
     show(item.slot,item.variant,x,y,z,yaw,scale,false,item.pitch,item.roll,'scooter')
   }
-  return (dt:number,vehicle?:Blocker,player?:THREE.Vector3,_solo=false,enabled=true)=>{
+  function advance(center:THREE.Vector3,vehicle?:Blocker){
+    if(!sim)return
+    if(!stepped){
+      camera.updateMatrixWorld()
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+      if(cityFlowEnabled)sim.setCityClock(env.hour,env.weather)
+      sim.setExternalExclusion(getDutyTrafficExclusionZone())
+      sim.setPedestrianExclusions(getCrowdThinningZones(scene))
+    }
+    const start=verify?performance.now():0
+    sim.step(trafficStep,center,warming?undefined:vehicle,warming?undefined:visible,profile)
+    if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
+    stepped++
+  }
+  function fixedUpdate(vehicle?:Blocker,player?:THREE.Vector3){
+    if(!sim||warming||awaitingRoute||(verify&&mesh.userData.staticOnly))return
+    const center=player??camera.position
+    if(key!==`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`)return
+    if(cadence.advance())advance(center,vehicle)
+  }
+  function presentNpcs(dt:number){
+    const lag=npcLag
+    if(lag===undefined)return
+    npcLag=undefined
+    people.animate(dt,lag);showThrown(dt);riders.animate(dt,lag,syncRiddenVehicle)
+    if(verify&&mesh.userData.cityFlow)Object.assign(mesh.userData.cityFlow,{crowdCount:people.count,crowdVisible:people.visibleCount,crowdPooled:people.pooledCount})
+  }
+  function update(dt:number,alpha:number,player?:THREE.Vector3,vehicle?:Blocker,enabled=true){
+    npcLag=undefined
     const dutyActive=Boolean(getActiveDutyTraffic())
     useKnockableRiders(enabled&&sim?nearKnockable:undefined)
     if(enabled){useTrafficSolids(near);useTrafficPedestrians(nearPeds)}
@@ -317,7 +353,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     try{if(posts&&heads){posts.sync(heads);posts.update(dt,player??camera.position)}}catch(error){if(!postsFailed){postsFailed=true;console.warn('Bollards unavailable',error)}}
     try{stops?.update(dt,player??camera.position)}catch(error){if(!stopsFailed){stopsFailed=true;console.warn('Bus stops unavailable',error)}}
     if(verify&&mesh.userData.staticOnly){hide(0,STATIC);mesh.count=0;mesh.userData.allMotors=[];heads?.update(dt,player??camera.position);return}
-    const center=player??camera.position
+    const liveCenter=player??camera.position
+    const center=warming ? warmCenter.copy(liveCenter).multiplyScalar(100).round().multiplyScalar(.01) : liveCenter
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
     if(target!==key){
       key=target
@@ -333,18 +370,26 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
+    // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
+    if (awaitingRoute) return
     if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
-    accumulator += warming ? .25 : Math.min(dt,.2)
+    if(warming)for(let tick=0;tick<5;tick++)advance(center)
+    const accumulator=warming?0:cadence.lag(alpha)
+    npcLag=accumulator
+    const elapsed=stepped*trafficStep+accumulator
+    const advanced=stepped>0;stepped=0
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
     signalDriver.advance(Math.min(dt,.2));sim.signalShift=mesh.userData.prepareRoute ? 0 : citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)
-    if(accumulator<.05){
+    if(!advanced){
       const lag=Math.min(.05,Math.max(0,accumulator))
       if(lag>1e-4){
         const actors=sim.actors
         for(let index=0;index<actors.length;index++){
           const actor=actors[index]
           if(actor.kind==='person'||actor.speed<=.05||actor.knock||walking.has(actor)||ridden.has(actor))continue
+          // The far vehicle LOD keeps its 20 Hz simulation pose in busy scenes.
+          if(actors.length>=8 && (actor.x-camera.position.x)**2+(actor.z-camera.position.z)**2>FAR)continue
           const entry=variants.get(actor);if(!entry)continue
           const ex=actor.x+Math.sin(actor.yaw)*actor.speed*lag
           const ez=actor.z+Math.cos(actor.yaw)*actor.speed*lag
@@ -354,17 +399,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
           show(index,entry.full,ex,ey,ez,actor.yaw,actor.scale,false,ep,er,undefined,true)
         }
       }
-      people.animate(dt,accumulator);showThrown(dt);riders.animate(dt,accumulator,syncRiddenVehicle);return
-    }
-    camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
-    if(cityFlowEnabled)sim.setCityClock(env.hour,env.weather)
-    sim.setExternalExclusion(getDutyTrafficExclusionZone())
-    sim.setPedestrianExclusions(getCrowdThinningZones(scene))
-    const elapsed=accumulator
-    while(accumulator>=.05){
-      const start=verify?performance.now():0;sim.step(.05,center,warming?undefined:vehicle,warming?undefined:visible,profile);accumulator-=.05
-      if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
+      return
     }
     mesh.count=sim.actors.length
     walking=people.select(sim.actors)
@@ -441,9 +476,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
       show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
     })
-    people.animate(dt,accumulator)
-    showThrown(dt)
-    riders.animate(dt,accumulator,syncRiddenVehicle)
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)
     if(verify){
@@ -451,9 +483,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
         motors,pedestrians,queued,redStops,
         cityFlow:{
           ...sim.getCityFlowDiagnostics(),
-          crowdCount:people.count,
-          crowdVisible:people.visibleCount,
-          crowdPooled:people.pooledCount,
         },
         ruleStats:{
           totalNpc,compliantNpc,
@@ -468,4 +497,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       })
     }
   }
+  /** IDOK-1076: what the arrival film needs to know before it cuts to a street (sim cell, actors, warmed). */
+  const stats=(sample=0)=>({cell:key,actors:sim?.actors.length??0,people:people.count,ready:!!sim&&!awaitingRoute&&!warming,
+    walkers:sample&&sim?sim.actors.filter(actor=>actor.kind==='person').slice(0,sample).map(actor=>[Math.round(actor.x),Math.round(actor.z)]):undefined})
+  return {fixedUpdate,update,presentNpcs,stats}
 }

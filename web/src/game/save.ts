@@ -7,6 +7,8 @@ import {readPacks, type Pack} from '../smoke/data'
  *  - Non-destructive migration of legacy `localStorage['glol.stamps']` (never deletes old key; dual-writes on spot unlock;
  *    never silently injects cash for legacy stamps — rewards are gated once per spot via `economy.claimedSpotBounties`).
  *  - Corrupt JSON backup to `localStorage['glol.save.v1.corrupt']` + safe default reset + toast notification.
+ *  - Schema versions and the v1->v2 migration chain live in `lib/save-schema.ts` (shared with the server); a save
+ *    from a newer client is read best-effort and its raw text backed up to `glol.save.v1.newer` (docs/cloud-save.md).
  *  - Strict field sanitization & clamping (money, battery/durability, model upgrade caps <= 70 km/h, valid equipped fallback;
  *    `activeTestRide` is NEVER serialized).
  *  - Immediate sync persist for transactions; 1500ms throttled persist + pagehide/visibilitychange flush for telemetry;
@@ -32,16 +34,23 @@ import {
   type PersistedEbikeVisual,
 } from './catalog'
 import {
-  _commitPersistedSlice,
+  _commitPersistedSlice as commitSliceRaw,
   emit,
   type OwnedPersonalEbike,
   type WardrobeState,
 } from './state'
+import {withOwner} from '../state-owner'
+import {SAVE_SCHEMA_VERSION as SCHEMA_VERSION, migrateSave} from '../../../lib/save-schema'
+
+// IDOK-929：钱包、衣柜、车库等存档状态归 wallet（commerce.ts + save.ts）；别的模块调本文件导出的命令。
+const _commitPersistedSlice = (patch: Parameters<typeof commitSliceRaw>[0]) => withOwner('wallet', () => commitSliceRaw(patch))
 
 export const SAVE_STORAGE_KEY = 'glol.save.v1'
 export const SAVE_CORRUPT_BACKUP_KEY = 'glol.save.v1.corrupt'
 export const LEGACY_STAMPS_KEY = 'glol.stamps'
-export const SAVE_SCHEMA_VERSION = 2
+export const SAVE_SCHEMA_VERSION = SCHEMA_VERSION
+/** 比本客户端更新的存档在第一次覆盖前备份到这里（例如旧标签页读到新版本写的档）。 */
+export const SAVE_NEWER_BACKUP_KEY = 'glol.save.v1.newer'
 export const TX_HISTORY_RING_LIMIT = 64
 export const TX_HISTORY_QUOTA_FALLBACK_LIMIT = 16
 export const TELEMETRY_SAVE_THROTTLE_MS = 1500
@@ -102,6 +111,16 @@ import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block
 import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave} from '../achievements/store'
 import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
 import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
+import {
+  emptyCheckpoints,
+  mergeCheckpoints,
+  sanitizeCheckpoints,
+  type CheckpointRecord,
+  type CheckpointsSaveBlock,
+} from './checkpoints-state'
+
+export type {CheckpointRecord, CheckpointsSaveBlock} from './checkpoints-state'
+export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from './checkpoints-state'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
@@ -125,6 +144,8 @@ export interface LocalSaveV1 {
   }
   economy: SaveEconomyBlock
   saveMeta: SaveMetaBlock
+  /** IDOK-501 存档点：记录过的点 + 活跃点 + 删除墓碑（随 schemaVersion 2 走云存档）。 */
+  checkpoints: CheckpointsSaveBlock
 }
 
 export interface StorageLike {
@@ -239,6 +260,9 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     modelId,
     ...(typeof raw.nickname === 'string' && raw.nickname.trim() ? {nickname: raw.nickname.trim().slice(0, 24)} : {}),
     purchasedAt,
+    ...(isPlainObject(raw.parking) && [raw.parking.x,raw.parking.y,raw.parking.z,raw.parking.yaw].every(Number.isFinite)
+      ? {parking:{x:Number(raw.parking.x),y:Number(raw.parking.y),z:Number(raw.parking.z),yaw:Number(raw.parking.yaw)}} : {}),
+    ...(typeof raw.lastRiddenAt==='number' && Number.isFinite(raw.lastRiddenAt) ? {lastRiddenAt: raw.lastRiddenAt} : {}),
     batteryPct: clampPct(raw.batteryPct, 100),
     durabilityPct: clampPct(raw.durabilityPct, 100),
     odometerKm: clampNonNegativeFloat(raw.odometerKm, 0),
@@ -342,6 +366,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
       missionHistory: {},
       txHistoryRing: [],
     },
+    checkpoints: emptyCheckpoints(),
     saveMeta: {
       cloudRevision: 0,
       lastSyncedAt: null,
@@ -396,6 +421,11 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
       missionHistory,
       txHistoryRing: save.economy.txHistoryRing.map(tx => ({...tx})),
     },
+    checkpoints: {
+      records: save.checkpoints.records.map(r => ({...r})),
+      activeId: save.checkpoints.activeId,
+      removed: {...save.checkpoints.removed},
+    },
     saveMeta: {...save.saveMeta},
   }
 }
@@ -413,11 +443,14 @@ export function mirrorOwnedModels(vehicles: Record<string, OwnedPersonalEbike>, 
 /**
  * Sanitizes and upgrades an arbitrary parsed object (v1 or v2) into a guaranteed-valid `LocalSaveV1` (schemaVersion: 2).
  */
-export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSaveV1; migratedFrom?: string} {
-  if (!isPlainObject(raw)) return {save: createDefaultSave(nowMs)}
+export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSaveV1; migratedFrom?: string; newer?: true} {
+  if (!isPlainObject(input)) return {save: createDefaultSave(nowMs)}
 
-  const rawSchema = raw.schemaVersion
-  const migratedFrom = rawSchema === undefined || rawSchema === 1 ? 'v1' : undefined
+  // 结构迁移走 lib/save-schema.ts 的版本链；更新版本的存档尽力按当前结构读取，并告知调用方别直接覆盖。
+  const migrated = migrateSave(input)
+  const raw: Record<string, unknown> = migrated.ok ? migrated.save : input
+  const migratedFrom = migrated.ok && migrated.from < SAVE_SCHEMA_VERSION ? `v${migrated.from}` : undefined
+  const newer = !migrated.ok && migrated.reason === 'newer_version'
   const money = clampMoney(raw.money, DEFAULT_START_MONEY)
   const updatedAt =
     typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
@@ -558,6 +591,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
       missionHistory,
       txHistoryRing: sanitizeTxRing(rawEco?.txHistoryRing),
     },
+    checkpoints: sanitizeCheckpoints(raw.checkpoints),
     saveMeta: {
       cloudRevision,
       lastSyncedAt,
@@ -565,7 +599,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     },
   }
 
-  return {save, ...(migratedFrom ? {migratedFrom} : {})}
+  return {save, ...(migratedFrom ? {migratedFrom} : {}), ...(newer ? {newer: true as const} : {})}
 }
 
 function readLegacyStamps(storage: StorageLike | null): string[] {
@@ -737,7 +771,16 @@ export function loadLocalSave(storageOverride?: StorageLike | null, nowMs = Date
     } catch {
       parseOk = false
     }
-    if (!parseOk) {
+    let upgraded: ReturnType<typeof sanitizeSave> | null = null
+    if (parseOk) {
+      // 清洗代码遇到意料之外的结构也不能白屏：按损坏处理。
+      try {
+        upgraded = sanitizeSave(parsed, nowMs)
+      } catch {
+        upgraded = null
+      }
+    }
+    if (!upgraded) {
       try {
         if (persist) storage?.setItem(SAVE_CORRUPT_BACKUP_KEY, rawText)
         corruptBackedUp = true
@@ -746,7 +789,11 @@ export function loadLocalSave(storageOverride?: StorageLike | null, nowMs = Date
       source = 'default'
       dispatchSaveToast('检测到本地存档损坏，已为您重置安全档案')
     } else {
-      const upgraded = sanitizeSave(parsed, nowMs)
+      if (upgraded.newer && persist) {
+        try {
+          storage?.setItem(SAVE_NEWER_BACKUP_KEY, rawText)
+        } catch {}
+      }
       save = upgraded.save
       migratedFrom = upgraded.migratedFrom
       source = 'local'
@@ -950,6 +997,7 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
       missionHistory,
       txHistoryRing,
     },
+    checkpoints: mergeCheckpoints(local.checkpoints, cloud.checkpoints),
     saveMeta: {
       cloudRevision: Math.max(cloud.saveMeta.cloudRevision, local.saveMeta.cloudRevision),
       lastSyncedAt: nowMs,
