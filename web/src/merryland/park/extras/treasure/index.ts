@@ -219,7 +219,7 @@ function mount(ctx: ModCtx): ModInstance {
   }
   /** 探针：握铲帧数、铲子被手挪的距离（本帧 / 峰值）、右臂长、是不是 GLOL 骨链、弯腰 / 下蹲峰值。 */
   const gripStat = { n: 0, shift: 0, max: 0, reach: 0, glol: false, sh: 0, rgap: 0, lgap: 0, pitch: 0, crouch: 0 }
-  const npcStat = { rig: 0, baked: 0, rshift: 0, rgap: 0, lgap: 0, bshift: 0, blgap: 0, bswing: 0 }
+  const npcStat = { rig: 0, baked: 0, rshift: 0, rgap: 0, lgap: 0, bshift: 0, blgap: 0, bswing: 0, brot: 0, byaw: 0 }
   const _v = new THREE.Vector3()
   const _o = new THREE.Vector3()
   const _ax = new THREE.Vector3()
@@ -227,7 +227,7 @@ function mount(ctx: ModCtx): ModInstance {
   const myBend: DigBend = { pitch: 0, crouch: 0, twist: 0 }
   const npcLease = createBoneLease()
   const npcBend: DigBend = { pitch: 0, crouch: 0, twist: 0 }
-  const bakedOut: BakedGrip = { shift: 0, lgap: 0, raise: 0, swing: 0 }
+  const bakedOut: BakedGrip = { shift: 0, lgap: 0, raise: 0, swing: 0, rot: 0, yaw: 0 }
   /** 手掌心离铲杆轴线的垂直距离（m，复用 _v / _o / _ax）。 */
   const gapOf = (c: ArmChain, m: THREE.Matrix4): number => {
     _o.setFromMatrixPosition(m)
@@ -283,12 +283,15 @@ function mount(ctx: ModCtx): ModInstance {
     }
     const near = bridge.nearOf(b.agent.id)
     if (near) {
-      gripBaked(near.mesh, near.gait, near.index, m, handleY, w, bakedOut)
+      // 铲子世界朝向 = 铲矩阵 YXZ 欧拉的 y（= face − twist，view.ts placeSpade 拼法；组无旋转）+ twist，零分配
+      gripBaked(near.mesh, near.gait, near.index, m, handleY, w, bakedOut, Math.atan2(m.elements[8], m.elements[10]) + pose.twist)
       if (verify) {
         npcStat.baked++
         npcStat.bshift = Math.max(npcStat.bshift, bakedOut.shift)
         npcStat.blgap = Math.max(npcStat.blgap, bakedOut.lgap)
         npcStat.bswing = Math.max(npcStat.bswing, bakedOut.swing)
+        npcStat.brot = Math.max(npcStat.brot, Math.abs(bakedOut.rot))
+        npcStat.byaw = Math.max(npcStat.byaw, Math.abs(bakedOut.yaw))
       }
       return true
     }
@@ -534,6 +537,8 @@ function mount(ctx: ModCtx): ModInstance {
           bshift: f(npcStat.bshift),
           blgap: f(npcStat.blgap),
           bswing: f(npcStat.bswing),
+          brot: f(npcStat.brot),
+          byaw: f(npcStat.byaw),
         }
         npcStat.rig = 0
         npcStat.baked = 0
@@ -543,6 +548,8 @@ function mount(ctx: ModCtx): ModInstance {
         npcStat.bshift = 0
         npcStat.blgap = 0
         npcStat.bswing = 0
+        npcStat.brot = 0
+        npcStat.byaw = 0
         return r
       },
       /** 从沙地外 dist 米、方位角 ang（弧度，0 = 南 +z）看沙地：teleportInPark 参数。 */

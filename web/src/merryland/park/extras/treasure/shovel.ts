@@ -22,6 +22,9 @@ export interface ShovelPose {
 
 /** 铲子局部系：握点在原点，杆朝 +y，铲尖在 −y 这么远。 */
 export const SHOVEL_TIP = 0.79
+/** 铲面中心（铲子局部；两档铲头中心 −0.6…−0.64 取中），甩沙从这儿出。 */
+export const BLADE_Y = -0.63
+export const BLADE_Z = 0.012
 /** 一下铲多久（秒，大约）：玩家 0.9 s 两下，NPC 1.44 s 三下。 */
 export const STROKE_S = 0.45
 /** 拔铲 / 收铲（秒）。 */

@@ -14,7 +14,7 @@ import type { ToonSet } from '../../style/toon.ts'
 import { groundHeight } from '../../terrain.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { HUNT, HUNT_ROOM, type MoundRt } from './rules.ts'
-import { SHOVEL_TIP, STOW_S, freeSlot, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
+import { BLADE_Y, BLADE_Z, SHOVEL_TIP, STOW_S, freeSlot, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, FIELD, FLAG, MOUNDS, PALM } from './sites.ts'
 
 const SAND = 0xe2c48c
@@ -70,6 +70,8 @@ export interface TreasureView {
   regrip(grip: GripFn): void
   /** 探针：铲子槽占用（id@挖了几秒 / stow）。 */
   spades(): string[]
+  /** 探针：活着的沙粒位置（组局部，扁平 x,y,z…）。 */
+  grains(): number[]
   dispose(): void
 }
 
@@ -232,6 +234,10 @@ interface Grain {
   pos: THREE.Vector3
   v: THREE.Vector3
   life: number
+  /** 刚甩出、本帧未积分（留给 postCrowd regrip 修正）。 */
+  fresh: boolean
+  /** 谁甩的（铲槽）；环形复用被别人覆盖时 regrip 不再挪它。 */
+  by: object | null
 }
 
 export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
@@ -310,6 +316,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     pos: new THREE.Vector3(),
     v: new THREE.Vector3(),
     life: 0,
+    fresh: false,
+    by: null,
   }))
   let grainNext = 0
   /** 铲子槽：双档都 = 满房人数（HUNT_ROOM.max = 6，每人一把；移动档单把 36 △，6 把 216 △，整组不在场时随组隐藏）。 */
@@ -328,6 +336,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     base: new THREE.Matrix4(),
     pose: null as ShovelPose | null,
     shown: false,
+    tossA: -1,
+    tossB: -1,
   }))
   const dyn = batch.build(g => toon.slot('toon', g), 'treasure:dynamic')
   group.add(dyn)
@@ -341,8 +351,20 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
   /** 顶上横把（铲子局部 y），见 spade()。 */
   const handleY = mobile ? 0.23 : 0.255
   let gripFn: GripFn | undefined
-  const tip = new THREE.Vector3()
+  const blade = new THREE.Vector3()
+  const blade0 = new THREE.Vector3()
+  const gm = new THREE.Matrix4()
+  const ge = new THREE.Euler()
+  const gq = new THREE.Quaternion()
+  const one = new THREE.Vector3(1, 1, 1)
   let clock = 0
+
+  const setGrain = (g: Grain) => {
+    ge.set(g.life * 5, g.life * 9, 0, 'YXZ')
+    gq.setFromEuler(ge)
+    gm.compose(g.pos, gq, one)
+    g.p.set(gm)
+  }
 
   const hideChest = (c: Chest) => {
     c.body.hide()
@@ -360,10 +382,14 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       sp.stow = -1
       sp.shown = false
       sp.pose = null
+      sp.tossA = -1
+      sp.tossB = -1
       sp.p.hide()
     }
     for (const g of grains) {
       g.life = 0
+      g.fresh = false
+      g.by = null
       g.p.hide()
     }
   }
@@ -384,6 +410,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     g.pos.set(x + Math.sin(a) * 0.3, y + 0.25, z + Math.cos(a) * 0.3)
     g.v.set(Math.sin(a) * 1.4, 2.6 + Math.random() * 1.2, Math.cos(a) * 1.4)
     g.life = 0.7
+    g.fresh = false
+    g.by = null
   }
 
   /** 铲子摆到人手边：人脚底 → 握点（往前 / 往右 / 高）→ 甩、倒、翻；s 缩放（拔出 / 收起）。 */
@@ -408,9 +436,43 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     sp.p.set(m5)
   }
 
+  /** 甩沙：从当帧铲面中心（m5）沿人→铲面水平方向连扬两粒，本帧不积分。 */
+  const toss = (sp: (typeof spades)[number]) => {
+    blade.set(0, BLADE_Y, BLADE_Z).applyMatrix4(m5)
+    let dx = blade.x - sp.x
+    let dz = blade.z - sp.z
+    const len = Math.hypot(dx, dz)
+    if (len < 1e-3) {
+      const a = Math.random() * Math.PI * 2
+      dx = Math.sin(a)
+      dz = Math.cos(a)
+    } else {
+      dx /= len
+      dz /= len
+    }
+    for (let k = 0; k < 2; k++) {
+      const idx = grainNext
+      const g = grains[idx]!
+      grainNext = (grainNext + 1) % grains.length
+      const a = Math.random() * Math.PI * 2
+      g.pos.copy(blade)
+      g.v.set(dx * 1.1 + Math.sin(a) * 0.5, 2.6 + Math.random() * 1.2, dz * 1.1 + Math.cos(a) * 0.5)
+      g.life = 0.7
+      g.fresh = true
+      g.by = sp
+      setGrain(g)
+      if (k === 0) sp.tossA = idx
+      else sp.tossB = idx
+    }
+  }
+
   /** 铲子：在挖的人领槽、按挖的秒数摆 2–3 下；人不挖了就收起（STOW_S 内缩没）再还槽。 */
   const stepSpades = (dt: number, diggers: readonly Digger[], where: WhereFn | undefined) => {
-    for (const sp of spades) sp.seen = false
+    for (const sp of spades) {
+      sp.seen = false
+      sp.tossA = -1
+      sp.tossB = -1
+    }
     for (const d of diggers) {
       let sp = spades.find(x => x.id === d.id)
       if (!sp) {
@@ -430,12 +492,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       sp.dur = d.dur
       sp.t = d.t
       placeSpade(sp, shovelDig(d.t, d.dur))
-      if (tossed(t0, d.t, d.dur)) {
-        // 甩沙：铲尖那儿扬两把
-        tip.set(0, -SHOVEL_TIP, 0).applyMatrix4(m5)
-        spray(tip.x, tip.y - 0.25, tip.z)
-        spray(tip.x, tip.y - 0.25, tip.z)
-      }
+      if (sp.shown && tossed(t0, d.t, d.dur)) toss(sp)
     }
     for (const sp of spades) {
       if (sp.id === null || sp.seen) continue
@@ -510,6 +567,11 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       if (m) faces[i] = Math.atan2(fromX - m.at[0], fromZ - m.at[1])
     },
     spades: () => spades.filter(s => s.id !== null).map(s => `${s.id}@${s.stow >= 0 ? `stow${s.stow.toFixed(2)}` : s.t.toFixed(2)}`),
+    grains() {
+      const out: number[] = []
+      for (const g of grains) if (g.life > 0) out.push(g.pos.x, g.pos.y, g.pos.z)
+      return out
+    },
     step(dt, mounds, diggers, where, grip) {
       clock += dt
       gripFn = grip
@@ -575,9 +637,10 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
           }
         }
       }
-      stepSpades(dt, diggers ?? [], where)
+      // 先积分已有沙粒，再跑 stepSpades：刚甩出的本帧不减寿不积分，且 fresh 留到 postCrowd regrip
       for (const g of grains) {
         if (g.life <= 0) continue
+        g.fresh = false
         g.life -= dt
         if (g.life <= 0) {
           g.p.hide()
@@ -585,8 +648,9 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
         }
         g.v.y -= 9 * dt
         g.pos.addScaledVector(g.v, dt)
-        g.p.set(T(g.pos.x, g.pos.y, g.pos.z, g.life * 9, g.life * 5))
+        setGrain(g)
       }
+      stepSpades(dt, diggers ?? [], where)
       batch.flush()
     },
     regrip(grip) {
@@ -608,6 +672,23 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
         if (grip(sp.id, mw, handleY, sp.pose.s, sp.pose) === true) {
           m5.multiplyMatrices(mInv, mw)
           sp.p.set(m5)
+          if (sp.tossA >= 0 || sp.tossB >= 0) {
+            blade.set(0, BLADE_Y, BLADE_Z).applyMatrix4(m5)
+            blade0.set(0, BLADE_Y, BLADE_Z).applyMatrix4(sp.base)
+            blade.sub(blade0)
+            for (let k = 0; k < 2; k++) {
+              const idx = k === 0 ? sp.tossA : sp.tossB
+              if (idx < 0) continue
+              const g = grains[idx]!
+              if (!g.fresh || g.by !== sp || g.life <= 0) continue
+              g.pos.add(blade)
+              g.fresh = false
+              g.by = null
+              setGrain(g)
+            }
+            sp.tossA = -1
+            sp.tossB = -1
+          }
           any = true
         }
       }

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import {
+  BAKED_ROT_MAX,
   BAKED_SWING_MAX,
+  BAKED_YAW_MAX,
   BEND_CROUCH_MAX,
   BEND_CROUCH_MIN,
   BEND_PITCH_MAX,
@@ -353,7 +355,7 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
   mesh.updateMatrixWorld(true)
 
   const handleY = 0.255
-  const out = { shift: 0, lgap: 0, raise: 0, swing: 0 }
+  const out = { shift: 0, lgap: 0, raise: 0, swing: 0, rot: 0, yaw: 0 }
   const phases = [
     { name: '端着', t: STROKE_S, mustReach: true },
     { name: '最深', t: 0.34 * STROKE_S, mustReach: false },
@@ -393,8 +395,11 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
       assert.ok(out.swing > 0.1, `端着：右臂前摆 out.swing 应 > 0.1，实测 ${out.swing}`)
     }
 
-    // (b) 杆方向不变
-    assert.ok(dirAfter.distanceTo(dirBefore) < 1e-9, `${ph.name}：杆方向应不变`)
+    // (b) 未传 face，杆向只因绕右握点转而变
+    const rodAng = dirBefore.angleTo(dirAfter)
+    assert.ok(rodAng <= BAKED_ROT_MAX + 1e-6, `${ph.name}：杆转角应 ≤ BAKED_ROT_MAX，实测 ${rodAng}`)
+    assert.ok(Math.abs(rodAng - out.rot) < 1e-6, `${ph.name}：杆转角应与 out.rot 一致，实测 ${rodAng} vs ${out.rot}`)
+    assert.strictEqual(out.yaw, 0, `${ph.name}：未传 face 时 out.yaw 应为 0，实测 ${out.yaw}`)
 
     // (c) 左掌心镜像与 out.lgap 一致；全握段因杆上 0.025m 步长采样量化上限 ≤ 0.0125m（端着 sw=0.5 实测 ≈ 0.006m）
     const lPalmW = ba1.palmL.clone().sub(ba1.pivotL)
@@ -438,6 +443,8 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
   out.lgap = 9
   out.raise = 9
   out.swing = 9
+  out.rot = 9
+  out.yaw = 9
   gripBaked(mesh, gait, idx, mSit, handleY, 1, out)
   assert.deepStrictEqual(Array.from(mSit.elements), mSitSnap, '坐姿时矩阵不变')
   assert.deepStrictEqual([gait.getX(idx), gait.getY(idx), gait.getZ(idx), gait.getW(idx)], gSitSnap, '坐姿时 gait 不变')
@@ -445,6 +452,8 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
   assert.strictEqual(out.lgap, 0)
   assert.strictEqual(out.raise, 0)
   assert.strictEqual(out.swing, 0)
+  assert.strictEqual(out.rot, 0)
+  assert.strictEqual(out.yaw, 0)
 
   // (d) w = 0 时 M 与 gait 全不变，out 全 0
   gait.setXYZW(idx, 1.1, 0.5, 0.25, -0.15)
@@ -456,6 +465,8 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
   out.lgap = 9
   out.raise = 9
   out.swing = 9
+  out.rot = 9
+  out.yaw = 9
   gripBaked(mesh, gait, idx, m0, handleY, 0, out)
   assert.deepStrictEqual(Array.from(m0.elements), mSnap, 'w = 0 时矩阵不变')
   assert.deepStrictEqual([gait.getX(idx), gait.getY(idx), gait.getZ(idx), gait.getW(idx)], gSnap, 'w = 0 时 gait 不变')
@@ -463,4 +474,89 @@ test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆
   assert.strictEqual(out.lgap, 0)
   assert.strictEqual(out.raise, 0)
   assert.strictEqual(out.swing, 0)
+  assert.strictEqual(out.rot, 0)
+  assert.strictEqual(out.yaw, 0)
+})
+
+test('7. gripBaked v3：类真人近模在朝向差 ±0.1、缩放 0.9/1.04、全程多相位下左掌心离杆 ≤ 0.05；腿摆 ≤ 0.25；转角 ≤ BAKED_ROT_MAX', () => {
+  const verts = []
+  const limbs = []
+  const pushV = (x, y, z, px, py, pz, code) => {
+    verts.push(x, y, z)
+    limbs.push(px, py, pz, 1 + 10 * code)
+  }
+  pushV(0, 0, 0, 0, 0, 0, 0)
+  pushV(0, 0.8, 0, 0, 0, 0, 0)
+  pushV(0, 1.5, 0, 0, 0, 0, 0)
+  // 右臂（码 3）与左臂（码 4）：沿直线垂到掌心，u = 0.96/1/1.04 三点 y ≤ minY + 0.07 且平均即掌心
+  const armSpecs = [
+    [[-0.17, 1.4, -0.05], [-0.233, 0.76, 0.045], 3],
+    [[0.164, 1.4, -0.056], [0.233, 0.76, 0.036], 4],
+  ]
+  for (const [[px, py, pz], [hx, hy, hz], code] of armSpecs) {
+    for (const u of [0, 0.5, 0.96, 1, 1.04]) {
+      pushV(px + (hx - px) * u, py + (hy - py) * u, pz + (hz - pz) * u, px, py, pz, code)
+    }
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3))
+  geo.setAttribute('aLimb', new THREE.Float32BufferAttribute(limbs, 4))
+  const ba = bakedArmsOf(geo)
+  assert.ok(ba !== null)
+
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial(), 4)
+  const gait = new THREE.InstancedBufferAttribute(new Float32Array(16), 4)
+  const idx = 1
+  const face = 0.6
+  const handleY = 0.255
+  const out = { shift: 0, lgap: 0, raise: 0, swing: 0, rot: 0, yaw: 0 }
+  const yAxis = new THREE.Vector3(0, 1, 0)
+
+  for (const dy of [-0.1, 0, 0.1]) {
+    for (const scale of [0.9, 1.04]) {
+      const instM = new THREE.Matrix4().compose(
+        new THREE.Vector3(3, 0.2, -2),
+        new THREE.Quaternion().setFromAxisAngle(yAxis, face + dy),
+        new THREE.Vector3(scale, scale, scale),
+      )
+      mesh.setMatrixAt(idx, instM)
+      mesh.updateMatrixWorld(true)
+
+      for (let step = 0; step <= 20; step++) {
+        const t = ((40 + step * 5) / 100) * STROKE_S
+        gait.setXYZW(idx, 0, 0, 0, 0)
+        const q = shovelDig(t, 0.9)
+        const m = shovelMatrix(3, 0.2, -2, face, q)
+
+        gripBaked(mesh, gait, idx, m, handleY, q.s, out, face)
+
+        const rodO = new THREE.Vector3().setFromMatrixPosition(m)
+        const dir = new THREE.Vector3().setFromMatrixColumn(m, 1).normalize()
+        const sw = gait.getY(idx) * Math.sin(gait.getX(idx))
+
+        const rPalmW = ba.palmR.clone().sub(ba.pivotR)
+        limbRotate(rPalmW, -0.8 * sw, 0)
+        rPalmW.add(ba.pivotR).applyMatrix4(instM)
+        const rDist = lineDist(rPalmW, rodO, dir)
+
+        const lPalmW = ba.palmL.clone().sub(ba.pivotL)
+        limbRotate(lPalmW, 0.8 * sw + gait.getZ(idx), gait.getW(idx))
+        lPalmW.add(ba.pivotL).applyMatrix4(instM)
+        const lDist = lineDist(lPalmW, rodO, dir)
+
+        const tag = `dy=${dy} scale=${scale} t=${t.toFixed(3)}`
+        assert.ok(rDist < 0.002, `${tag}：右掌心离杆应 < 0.002，实测 rDist=${rDist}`)
+        assert.ok(lDist <= 0.05, `${tag}：左掌心离杆应 ≤ 0.05，实测 lDist=${lDist}`)
+        assert.ok(sw >= -1e-9 && sw <= 0.25 + 1e-9, `${tag}：腿摆 sw 应 ≤ 0.25，实测 ${sw}`)
+        assert.strictEqual(typeof BAKED_ROT_MAX, 'number', '应导出常量 BAKED_ROT_MAX')
+        assert.strictEqual(typeof BAKED_YAW_MAX, 'number', '应导出常量 BAKED_YAW_MAX')
+        assert.ok(Number.isFinite(out.rot) && out.rot >= 0 && out.rot <= BAKED_ROT_MAX + 1e-9, `${tag}：out.rot 应 ≤ BAKED_ROT_MAX，实测 ${out.rot}`)
+        assert.ok(Number.isFinite(out.yaw) && Math.abs(out.yaw) <= BAKED_YAW_MAX + 1e-9, `${tag}：|out.yaw| 应 ≤ BAKED_YAW_MAX，实测 ${out.yaw}`)
+      }
+    }
+  }
+
+  // 腿 ±sw，两脚前后距 ≈ 2·0.8·sin(sw)，0.25 → 0.40 m，0.5 → 0.77 m 像迈大步
+  assert.ok(BAKED_SWING_MAX <= 0.25, `BAKED_SWING_MAX 应 ≤ 0.25，实测 ${BAKED_SWING_MAX}`)
 })
