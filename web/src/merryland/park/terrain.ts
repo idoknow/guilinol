@@ -482,7 +482,7 @@ const FINE_CONE_SKIP = 3
  * §20 台顶例外：格心离锥心不到顶层半径 + 这么多米的格照常加密——观景台台沿、火山口、步道挖方贴着台沿那段要出清楚的边，
  * 粗格三角会把台沿 / 矮墙脚拉成 4 m 斜面（实测只多 ~数百△）。
  */
-const FINE_SUMMIT = 4.5
+const FINE_SUMMIT = 2.6
 
 function trueLand(x: number, z: number): number {
   const s = surfaceAt(x, z)

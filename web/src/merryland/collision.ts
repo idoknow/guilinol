@@ -22,7 +22,7 @@ import type {
   MldZoneId,
 } from './contract.ts'
 import { PLAN, PLAN_ENABLED, zoneOfPlan } from './park/plan.ts'
-import { RAMP_RUN, RELIEF_PADS, WALL_RUN, onStairApron, padEdgeSegments, reliefHeight, reliefMark, volcanoWalls } from './park/relief.ts'
+import { RAMP_RUN, RELIEF_PADS, WALL_RUN, onStairApron, padEdgeSegments, reliefHeight, reliefMark, volcanoScopes, volcanoWalls } from './park/relief.ts'
 import { shoreParapetWalls } from './park/shore-kind.ts'
 import { insideRing, ringBounds, type XZ } from './park/survey.ts'
 import { HILL, groundHeight, groundSlope, inParkRings, isWaterAt } from './park/terrain.ts'
@@ -247,7 +247,7 @@ function getExtraGrid(list: readonly MldObstacle[]): ObstacleGrid | null {
 
 // ── V2-E 台地挡土墙（压顶段 = 盒障碍；landscape 压顶矮墙同一张表） ─────────
 
-/** 一段挡土墙：a–b 在台地边线上，(nx, nz) 指向台外（墙脚方向）。 */
+/** 一段挡土墙：a–b 在台地边线上，(nx, nz) 指向台外（墙脚方向）；trimA/B、capA/B 仅渲染用，碰撞不读。 */
 export interface ReliefWall {
   readonly a: XZ
   readonly b: XZ
@@ -256,6 +256,10 @@ export interface ReliefWall {
   readonly pad: string
   /** 碰撞盒从边线往墙外伸多远（缺省 WALL_RUN = 挡土墙坡脚）；两侧紧挨可走面的矮墙（火山步道 / 观景台）用短的。 */
   readonly run?: number
+  readonly trimA?: number
+  readonly trimB?: number
+  readonly capA?: boolean
+  readonly capB?: boolean
 }
 
 /** 压顶矮墙内侧面离台地边线（m，= landscape PARAPET_IN + PARAPET_T / 2）：盒障碍从这里起往台外盖满整条墙坡。 */
@@ -267,9 +271,13 @@ export const RELIEF_PARAPET_T = 0.36
 export const RELIEF_MAX_SLOPE = 0.45
 /** 施工高差低于该值的坡肩（坡道舌尖两侧的脚踝高土埂）不算墙。 */
 const RELIEF_LOW = 0.5
+/** §20 观景台投币望远镜静态碰撞圆：圆心沿镜筒朝外偏 0.10 m、半径 0.36 m，包住立柱 + 镜头箱 + 前伸镜筒 + 目镜。 */
+const VOLCANO_SCOPE_SHIFT = 0.1
+const VOLCANO_SCOPE_R = 0.36
 
 let reliefWallCache: readonly ReliefWall[] | null = null
 let reliefObstacleCache: readonly MldObstacle[] | null = null
+let reliefAllCache: readonly MldObstacle[] | null = null
 let reliefGridCache: ObstacleGrid | null = null
 
 function insideStatic(x: number, z: number, r: number): boolean {
@@ -336,8 +344,24 @@ export function reliefObstacles(): readonly MldObstacle[] {
   return reliefObstacleCache
 }
 
+/** 全部地形静态障碍 = reliefObstacles（与 reliefWalls 一一对应）+ 火山观景台投币望远镜圆。 */
+export function reliefAll(): readonly MldObstacle[] {
+  if (reliefAllCache) return reliefAllCache
+  reliefAllCache = [
+    ...reliefObstacles(),
+    ...volcanoScopes().map(s => ({
+      kind: 'circle' as const,
+      x: s.x + s.ux * VOLCANO_SCOPE_SHIFT,
+      z: s.z + s.uz * VOLCANO_SCOPE_SHIFT,
+      r: VOLCANO_SCOPE_R,
+      label: 'pacific-volcano-scope',
+    })),
+  ]
+  return reliefAllCache
+}
+
 function getReliefGrid(): ObstacleGrid {
-  if (!reliefGridCache) reliefGridCache = buildObstacleGrid(reliefObstacles())
+  if (!reliefGridCache) reliefGridCache = buildObstacleGrid(reliefAll())
   return reliefGridCache
 }
 
@@ -513,7 +537,7 @@ export function pushOutObstacles(x: number, z: number, r: number = MLD_PLAYER.ra
     const p1 = pushOutList(MLD_OBSTACLES, staticGrid, px, pz, r)
     px = p1.x
     pz = p1.z
-    const pr = pushOutList(reliefObstacles(), getReliefGrid(), px, pz, r)
+    const pr = pushOutList(reliefAll(), getReliefGrid(), px, pz, r)
     px = pr.x
     pz = pr.z
     if (extra.length) {
@@ -531,7 +555,7 @@ export function insideObstacle(x: number, z: number, r = 0, extra: MldExtraObsta
     const o = MLD_OBSTACLES[staticCand[i]]
     if (obstaclePush(o, x, z, r)) return o.label
   }
-  const relief = reliefObstacles()
+  const relief = reliefAll()
   const reliefCand = queryGrid(getReliefGrid(), x, z, r)
   for (let i = 0; i < reliefCand.length; i++) {
     const o = relief[reliefCand[i]]

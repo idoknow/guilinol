@@ -116,11 +116,29 @@ export const PACIFIC_PAVE: readonly LandPaveSet[] = [
   },
 ]
 
-/** §20 火山登顶步道（同 relief 步道中线，石板半宽 2.0，两侧 0.2 m 让给压顶矮墙）+ 观景台一圈石板环（火山口沿外到台沿）。 */
+/** §20 火山登顶步道（同 relief 步道中线，石板半宽 2.0，两侧 0.2 m 让给压顶矮墙；外拐角补短铺装）+ 观景台一圈石板环（火山口沿外到台沿）。 */
 function volcanoPave(): { line: XZ[]; half: number }[] {
   const out: { line: XZ[]; half: number }[] = []
   for (const c of RELIEF_CONES) {
-    if (c.trail) out.push({ line: c.trail.line.map(p => [p[0], p[1]] as XZ), half: 2.0 })
+    if (c.trail) {
+      const line = c.trail.line
+      out.push({ line: line.map(p => [p[0], p[1]] as XZ), half: 2.0 })
+      // 方角平台外拐角补铺：原折线转弯是圆角（半宽 2.0），矮墙内角在离折点 1.72√2 ≈ 2.43 m 处；
+      // 沿外角方向 (u1 − u2) × 0.707 外伸 1 m + half 1.5，盖到 2.50 m 且侧向 2.21 m 贴齐步道边
+      for (let i = 1; i + 1 < line.length; i++) {
+        const a = line[i - 1]
+        const b = line[i]
+        const d = line[i + 1]
+        const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+        const l2 = Math.hypot(d[0] - b[0], d[1] - b[1]) || 1
+        const u1x = (b[0] - a[0]) / l1
+        const u1z = (b[1] - a[1]) / l1
+        const u2x = (d[0] - b[0]) / l2
+        const u2z = (d[1] - b[1]) / l2
+        const q: XZ = [b[0] + (u1x - u2x) * 0.707, b[1] + (u1z - u2z) * 0.707]
+        out.push({ line: [[b[0], b[1]], q], half: 1.5 })
+      }
+    }
     const deckR = c.tiers[c.tiers.length - 1][0]
     const r = (c.crater.r + deckR) / 2 + 0.05
     const ring: XZ[] = []

@@ -437,7 +437,7 @@ export function trailGeo(c: ReliefCone): TrailGeo | null {
   for (let i = 0; i + 1 < t.line.length; i++) {
     const [ax, az] = t.line[i]
     const [bx, bz] = t.line[i + 1]
-    const len = Math.hypot(bx - ax, bz - az)
+    const len = Math.hypot(bx - ax, bz - az) || 1e-9
     segs.push({ ax, az, ux: (bx - ax) / len, uz: (bz - az) / len, len, s0: s })
     s += len
   }
@@ -460,8 +460,9 @@ export function trailRise(g: TrailGeo, u: number): number {
   let prev = 0
   for (const [a, b] of g.flats) {
     if (u <= a) break
-    climb += a - prev
-    prev = b
+    // 短段平台区间重叠时不倒扣升程
+    climb += Math.max(0, a - prev)
+    prev = Math.max(prev, b)
     if (u <= b) return Math.min(g.top, climb / RAMP_RUN)
   }
   if (u > prev) climb += u - prev
@@ -495,20 +496,39 @@ export function trailNearest(g: TrailGeo, x: number, z: number): { d: number; s:
   return { d: best, s: bs }
 }
 
-/** 锥台 + 步道切口：步道半宽内 = 步道面；外 e 米夹在 [T − bank·e, T + bank·e]；包围盒外 = 原锥台。 */
+/**
+ * 锥台 + 步道切口：步道半宽内 = 步道面；外 e 米夹在 [T − bank·e, T + bank·e]；包围盒外 = 原锥台。
+ * 逐段求收坡上下界再取交集（不取「最近段」）：拐角内侧角平分线两边最近段会换，里程跳变让 T 阶跃（审查实测 ~9 cm 断崖）；
+ * 每段的界都随位置连续变，交集也连续。坡道 1/RAMP_RUN ≪ bank，步道面上各段界都包得住本段 T，步道面高程不变。
+ */
 export function coneSurface(c: ReliefCone, x: number, z: number): number {
   const h0 = coneHeight(c, x, z)
   const g = trailGeo(c)
   if (!g || x < g.minX || x > g.maxX || z < g.minZ || z > g.maxZ) return h0
-  const { d, s } = trailNearest(g, x, z)
-  const T = trailRise(g, s)
-  const e = d - g.trail.half
-  if (e <= 0) return T
+  let lo = -Infinity
+  let hi = Infinity
+  const last = g.segs.length - 1
+  const h = g.trail.half
+  for (let i = 0; i <= last; i++) {
+    const q = g.segs[i]
+    const rx = x - q.ax
+    const rz = z - q.az
+    const t = rx * q.ux + rz * q.uz
+    const l = Math.abs(-rx * q.uz + rz * q.ux)
+    const tLo = i > 0 ? -h : 0
+    const tHi = i < last ? q.len + h : q.len
+    const over = t < tLo ? tLo - t : t > tHi ? t - tHi : 0
+    const d = over > 0 ? h + Math.hypot(over, Math.max(0, l - h)) : l
+    const e = Math.max(0, d - h)
+    const T = trailRise(g, q.s0 + Math.max(0, Math.min(q.len, t)))
+    lo = Math.max(lo, T - g.trail.bank * e)
+    hi = Math.min(hi, T + g.trail.bank * e)
+  }
   const base = h0 > 0 ? h0 : 0
-  return Math.min(T + g.trail.bank * e, Math.max(T - g.trail.bank * e, base))
+  return lo >= hi ? (lo + hi) / 2 : Math.min(hi, Math.max(lo, base))
 }
 
-/** 压顶矮墙 / 碰撞盒一段（同 collision.ReliefWall）：a–b，(nx, nz) 指向墙外（落差 / 不可去的一侧）；run 碰撞盒外伸（缺省 WALL_RUN）。 */
+/** 压顶矮墙 / 碰撞盒一段（同 collision.ReliefWall）：a–b，(nx, nz) 指向墙外（落差 / 不可去的一侧）；run 碰撞盒外伸（缺省 WALL_RUN）；trimA/B、capA/B 仅渲染用。 */
 export interface VolcanoWall {
   readonly a: XZ
   readonly b: XZ
@@ -516,6 +536,10 @@ export interface VolcanoWall {
   readonly nz: number
   readonly pad: string
   readonly run?: number
+  readonly trimA?: number
+  readonly trimB?: number
+  readonly capA?: boolean
+  readonly capB?: boolean
 }
 
 /** 步道离锥心这么近起两侧上压顶矮墙（再外是园路口平段 + 低路堤，开敞）。 */
@@ -535,10 +559,19 @@ const WALL_PIECE = 2
  */
 export const VOLCANO_MITER_DEPTH = 0.48
 const VOLCANO_MITER_MAX = 1
+/**
+ * 外拐角（下一段往 −n 拐）渲染回缩参数（m）：矮墙外侧面离边线 = PARAPET_IN − PARAPET_T / 2 = 0.30 − 0.18 = 0.12，
+ * 两段各沿自身方向回缩 VOLCANO_OUTER_OFFSET × tan(折角 / 2) − VOLCANO_OUTER_SEAM（90° 拐角缩 0.11），
+ * 外侧面刚好在拐角对齐且留 1 cm 搭接，不再伸出十字头。
+ */
+const VOLCANO_OUTER_OFFSET = 0.12
+const VOLCANO_OUTER_SEAM = 0.01
+/** 自由端判定半径（m）：按补角前原始端点计，此距离内无其他火山条目端点则渲染封端盖。 */
+const VOLCANO_FREE_END = 0.02
 
 /**
- * §20 观景台投币望远镜（无字，只桌面档）：台面上离锥心 r、方位角 deg（atan2(dz, dx)）。
- * 渲染进 walls 网格（landscape.buildScopes，0 新 DC），碰撞在 pacific/build.ts 登记；两边都读 volcanoScopes()。
+ * §20 观景台投币望远镜（无字，两档均出）：台面上离锥心 r、方位角 deg（atan2(dz, dx)）。
+ * 渲染进 walls 网格（landscape.buildScopes，0 新 DC），碰撞在 collision.reliefAll 登记；两边都读 volcanoScopes()。
  */
 const VOLCANO_SCOPES: readonly { readonly r: number; readonly deg: number }[] = [
   { r: 6.1, deg: -168 },
@@ -652,7 +685,19 @@ let volcanoWallCache: readonly VolcanoWall[] | null = null
  */
 export function volcanoWalls(): readonly VolcanoWall[] {
   if (volcanoWallCache) return volcanoWallCache
-  const out: VolcanoWall[] = []
+  interface PendingWall {
+    readonly a: XZ
+    readonly b: XZ
+    readonly rawA: XZ
+    readonly rawB: XZ
+    readonly nx: number
+    readonly nz: number
+    readonly pad: string
+    readonly run: number | undefined
+    readonly trimA: number
+    readonly trimB: number
+  }
+  const pending: PendingWall[] = []
   const push = (pieces: XZ[][], pad: string, run: number | undefined, nrm: (a: XZ, b: XZ) => XZ) => {
     const ws: { a: XZ; b: XZ; nx: number; nz: number }[] = []
     for (const p of pieces) {
@@ -662,10 +707,13 @@ export function volcanoWalls(): readonly VolcanoWall[] {
       const [nx, nz] = nrm(a, b)
       ws.push({ a, b, nx, nz })
     }
-    // 折点补角（同 shore-kind 临水矮墙）：往墙外侧拐的折点，矮墙往里缩后两段之间张开楔口（火山口一圈、步道内拐角），
-    // 两段各沿自己方向越过折点伸 VOLCANO_MITER_DEPTH × tan(折角 / 2)
+    // 折点处理：
+    // - 往墙外侧（+n）拐（火山口一圈、步道内拐角）：矮墙内缩后张开楔口，两段各外伸 VOLCANO_MITER_DEPTH × tan(折角 / 2)；
+    // - 往墙内侧（−n）拐（步道外拐角、台沿凸弧）：渲染各回缩 max(0, VOLCANO_OUTER_OFFSET × tan(折角 / 2) − VOLCANO_OUTER_SEAM)，碰撞盒 a/b 不动。
     const extA = ws.map(() => 0)
     const extB = ws.map(() => 0)
+    const trimA = ws.map(() => 0)
+    const trimB = ws.map(() => 0)
     for (let k = 0; k < ws.length; k++) {
       const u = ws[k]
       const j = (k + 1) % ws.length
@@ -675,11 +723,20 @@ export function volcanoWalls(): readonly VolcanoWall[] {
       const vl = Math.hypot(v.b[0] - v.a[0], v.b[1] - v.a[1])
       const [ux, uz] = [(u.b[0] - u.a[0]) / ul, (u.b[1] - u.a[1]) / ul]
       const [vx, vz] = [(v.b[0] - v.a[0]) / vl, (v.b[1] - v.a[1]) / vl]
-      if (vx * u.nx + vz * u.nz <= 1e-6) continue
       const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
-      const e = Math.min(VOLCANO_MITER_MAX, VOLCANO_MITER_DEPTH * Math.tan(Math.acos(cos) / 2))
-      extB[k] = e
-      extA[j] = e
+      const ang = Math.acos(cos)
+      const turn = vx * u.nx + vz * u.nz
+      if (turn > 1e-6) {
+        const e = Math.min(VOLCANO_MITER_MAX, VOLCANO_MITER_DEPTH * Math.tan(ang / 2))
+        extB[k] = e
+        extA[j] = e
+      } else if (turn < -1e-6 && ang > 1e-6) {
+        const tr = Math.min(VOLCANO_OUTER_OFFSET, Math.max(0, VOLCANO_OUTER_OFFSET * Math.tan(ang / 2) - VOLCANO_OUTER_SEAM))
+        if (tr > 0) {
+          trimB[k] = tr
+          trimA[j] = tr
+        }
+      }
     }
     ws.forEach((w, k) => {
       const l = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
@@ -687,7 +744,7 @@ export function volcanoWalls(): readonly VolcanoWall[] {
       const uz = (w.b[1] - w.a[1]) / l
       const a: XZ = [w.a[0] - ux * extA[k], w.a[1] - uz * extA[k]]
       const b: XZ = [w.b[0] + ux * extB[k], w.b[1] + uz * extB[k]]
-      out.push(run === undefined ? { a, b, nx: w.nx, nz: w.nz, pad } : { a, b, nx: w.nx, nz: w.nz, pad, run })
+      pending.push({ a, b, rawA: w.a, rawB: w.b, nx: w.nx, nz: w.nz, pad, run, trimA: trimA[k], trimB: trimB[k] })
     })
   }
   const radialOf = (c: ReliefCone) => (a: XZ, b: XZ): XZ => {
@@ -719,13 +776,15 @@ export function volcanoWalls(): readonly VolcanoWall[] {
         }
       }
     }
-    const inA = (x: number, z: number) => {
+    // tol：步道面边界取样带容差（折点取样恰落在半宽线上，浮点误差会随机丢掉拐角点，两段在拐角各断 0.1 m、补角 / 回缩都接不上）
+    const inA = (x: number, z: number, tol: number) => {
       if (onVolcanoDeck(c, x, z)) return true
       if (!g) return false
       const q = trailNearest(g, x, z)
-      return q.d <= g.trail.half && q.s >= sWall
+      return q.d <= g.trail.half + tol && q.s >= sWall
     }
-    const edge = (p: XZ, nx: number, nz: number) => inA(p[0] - nx * 0.25, p[1] - nz * 0.25) && !inA(p[0] + nx * 0.25, p[1] + nz * 0.25)
+    // 里侧取样从宽（外拐角点里侧正落在半宽线上）、外侧取样从严（内拐角点外侧正落在另一段半宽线上）：拐角点一律算墙线
+    const edge = (p: XZ, nx: number, nz: number) => inA(p[0] - nx * 0.25, p[1] - nz * 0.25, 1e-6) && !inA(p[0] + nx * 0.25, p[1] + nz * 0.25, -1e-6)
     if (g && sWall < g.length) {
       // 步道面外轮廓（方角）：左沿 → 末端 → 右沿（逆向）；法向 = 行进方向右手（左沿朝左、右沿朝右、末端朝前）
       const L = offsetLine(g.trail.line, g.trail.half)
@@ -767,6 +826,32 @@ export function volcanoWalls(): readonly VolcanoWall[] {
     // 锥脚：步道面（含两侧墙盒）以外的弧段；端点压进步道墙盒外伸范围内，接缝不漏人
     const footKeep = (p: XZ) => !g || trailNearest(g, p[0], p[1]).d > g.trail.half + RIM_RUN / 2
     push(clipPieces(ring(c, c.tiers[0][0], 480), true, footKeep, radial), `${c.id}:foot`, FOOT_RUN, radial)
+  }
+  const freeEnd = (p: XZ, self: number): boolean => {
+    for (let m = 0; m < pending.length; m++) {
+      if (m === self) continue
+      const q = pending[m]
+      if (Math.hypot(p[0] - q.rawA[0], p[1] - q.rawA[1]) <= VOLCANO_FREE_END) return false
+      if (Math.hypot(p[0] - q.rawB[0], p[1] - q.rawB[1]) <= VOLCANO_FREE_END) return false
+    }
+    return true
+  }
+  const out: VolcanoWall[] = []
+  for (let k = 0; k < pending.length; k++) {
+    const p = pending[k]
+    const render = !p.pad.endsWith(':foot')
+    out.push({
+      a: p.a,
+      b: p.b,
+      nx: p.nx,
+      nz: p.nz,
+      pad: p.pad,
+      ...(p.run === undefined ? {} : { run: p.run }),
+      ...(render && p.trimA > 0 ? { trimA: p.trimA } : {}),
+      ...(render && p.trimB > 0 ? { trimB: p.trimB } : {}),
+      ...(render && freeEnd(p.rawA, k) ? { capA: true } : {}),
+      ...(render && freeEnd(p.rawB, k) ? { capB: true } : {}),
+    })
   }
   volcanoWallCache = out
   return out

@@ -1,9 +1,9 @@
 // V2-E 第 6 步 火山登顶步道 + 观景台（TERRAIN-PLAN §20）单测：坡度、无断头、台沿压顶覆盖、火山口不可走、渲染地面同数、台层封住。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { RELIEF_WALL_INNER, floorAt, reliefWalls, resolveMove, walkable } from '../collision.ts'
+import { RELIEF_WALL_INNER, floorAt, insideObstacle, reliefWalls, resolveMove, walkable } from '../collision.ts'
 import { GRID, groundHeight, terrainCache } from './terrain.ts'
-import { RAMP_RUN, RELIEF_CONES, VOLCANO_MITER_DEPTH, onVolcanoDeck, reliefHeight, trailGeo, trailNearest, trailPoint, volcanoScopes, volcanoWalls } from './relief.ts'
+import { RAMP_RUN, RELIEF_CONES, VOLCANO_MITER_DEPTH, onVolcanoDeck, reliefHeight, trailGeo, trailNearest, trailPoint, trailRise, volcanoScopes, volcanoWalls } from './relief.ts'
 
 const cone = RELIEF_CONES.find(c => c.trail)
 const g = cone && trailGeo(cone)
@@ -129,7 +129,7 @@ test('观景台：台沿压顶覆盖 100%（步道入口除外），往外走掉
     const [bx, bz] = w.b
     const ux = bx - ax
     const uz = bz - az
-    const t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz)))
+    const t = Math.max(0, Math.min(1, ((x - ax) * ux + (z - az) * uz) / (ux * ux + uz * uz || 1)))
     return Math.hypot(x - ax - ux * t, z - az - uz * t)
   }
   let entrance = 0
@@ -251,17 +251,182 @@ test('火山矮墙条目：≤ 2 m 一段（折点补角另伸）、法向单位
   for (const w of vw) assert.ok(all.includes(w), '进 collision.reliefWalls 表')
 })
 
-test('望远镜：落在观景台面上、离开步道入口，靠锥心一侧留得出人走的绕行道', () => {
+test('望远镜：落在观景台面上、离开步道入口，碰撞圆包住渲染外形，靠锥心一侧留得出人走的绕行道', () => {
   const scopes = volcanoScopes()
   assert.ok(scopes.length >= 1 && scopes.length <= 2, '1–2 架')
   const [ex, ez] = trailPoint(g, g.length)
+  // 以下外形尺寸与 landscape.buildScopes 保持同步
+  const POST_H = 0.06
+  const BOX_U = 0.15
+  const BOX_V = 0.16
+  const TUBE_PITCH = 0.16
+  const TUBE_FRONT_U = (0.24 + 0.2) * Math.cos(TUBE_PITCH)
+  const TUBE_HV = 0.065
+  const EYE_U = -0.19
+  const EYE_HU = 0.04
+  const EYE_HV = 0.11
+  const SCOPE_SHIFT = 0.1
+  const SCOPE_R = 0.36
   for (const s of scopes) {
     assert.ok(onVolcanoDeck(cone, s.x, s.z), `(${s.x.toFixed(2)}, ${s.z.toFixed(2)}) 不在台面上`)
     assert.ok(Math.abs(groundHeight(s.x, s.z) - groundHeight(cone.x + s.ux * 5, cone.z + s.uz * 5)) < 0.15, '台面同高')
     assert.ok(Math.hypot(s.x - ex, s.z - ez) > 3, '不堵步道入口')
     assert.ok(Math.abs(Math.hypot(s.ux, s.uz) - 1) < 1e-9, '朝外单位向量')
-    // 靠锥心一侧（镜身 0.26 + 人半径 0.35 再让 0.1）可站
-    const r = Math.hypot(s.x - cone.x, s.z - cone.z) - 0.26 - 0.45
+    const vx = -s.uz
+    const vz = s.ux
+    const pts = [
+      // 立柱四角
+      ['立柱', POST_H, POST_H], ['立柱', POST_H, -POST_H], ['立柱', -POST_H, POST_H], ['立柱', -POST_H, -POST_H],
+      // 镜头箱四角
+      ['镜头箱', BOX_U, BOX_V], ['镜头箱', BOX_U, -BOX_V], ['镜头箱', -BOX_U, BOX_V], ['镜头箱', -BOX_U, -BOX_V],
+      // 镜筒前端两角
+      ['镜筒前端', TUBE_FRONT_U, TUBE_HV], ['镜筒前端', TUBE_FRONT_U, -TUBE_HV],
+      // 目镜两端与后角
+      ['目镜', EYE_U, EYE_HV], ['目镜', EYE_U, -EYE_HV],
+      ['目镜后角', EYE_U - EYE_HU, EYE_HV], ['目镜后角', EYE_U - EYE_HU, -EYE_HV],
+    ]
+    for (const [part, du, dv] of pts) {
+      const px = s.x + s.ux * du + vx * dv
+      const pz = s.z + s.uz * du + vz * dv
+      assert.equal(insideObstacle(px, pz, 0), 'pacific-volcano-scope', `${part} (${px.toFixed(2)}, ${pz.toFixed(2)}) 未被望远镜碰撞圆包住`)
+    }
+    // 圆外靠锥心一侧（圆心外移 0.10 − 碰撞圆半径 0.36 − 留出 0.45）可站
+    const r = Math.hypot(s.x - cone.x, s.z - cone.z) + SCOPE_SHIFT - SCOPE_R - 0.45
     assert.ok(walkable(cone.x + s.ux * r, cone.z + s.uz * r), '内侧绕行可站')
+  }
+})
+
+test('拐角高度场连续：4 个内部折点 ±(half + 3) m 方框内 0.02 m 相邻差 ≤ 2.1×0.02 + 1e-6', () => {
+  const step = 0.02
+  const span = g.trail.half + 3
+  const n = Math.round((span * 2) / step) + 1
+  const limit = 2.1 * step + 1e-6
+  const bad = []
+  let prev = new Float64Array(n)
+  let cur = new Float64Array(n)
+  for (let c = 1; c + 1 < g.trail.line.length; c++) {
+    const [cx, cz] = g.trail.line[c]
+    const x0 = cx - span
+    const z0 = cz - span
+    for (let j = 0; j < n; j++) {
+      const z = z0 + j * step
+      for (let i = 0; i < n; i++) {
+        const x = x0 + i * step
+        const h = reliefHeight(x, z)
+        cur[i] = h
+        if (i > 0) {
+          const d = Math.abs(h - cur[i - 1])
+          if (d > limit && bad.length < 10) bad.push(`拐角#${c} x向 (${x.toFixed(2)}, ${z.toFixed(2)}) Δ=${d.toFixed(4)}`)
+        }
+        if (j > 0) {
+          const d = Math.abs(h - prev[i])
+          if (d > limit && bad.length < 10) bad.push(`拐角#${c} z向 (${x.toFixed(2)}, ${z.toFixed(2)}) Δ=${d.toFixed(4)}`)
+        }
+      }
+      const tmp = prev
+      prev = cur
+      cur = tmp
+    }
+  }
+  assert.deepEqual(bad, [])
+})
+
+test('拐角方台：内部折点 [-1.2, 1.2]² 施工高等于平台高，渲染地面坡度 ≤ 1:12 + 0.005', () => {
+  const step = 0.1
+  const halfSteps = 12
+  const n = halfSteps * 2 + 1
+  const maxSlope = 1 / RAMP_RUN + 0.005
+  const bad = []
+  let prev = new Float64Array(n)
+  let cur = new Float64Array(n)
+  for (let s = 1; s < g.segs.length; s++) {
+    const q = g.segs[s]
+    const flatH = trailRise(g, q.s0)
+    for (let j = 0; j < n; j++) {
+      const z = q.az + (j - halfSteps) * step
+      for (let i = 0; i < n; i++) {
+        const x = q.ax + (i - halfSteps) * step
+        const rh = reliefHeight(x, z)
+        if (Math.abs(rh - flatH) > 1e-6 && bad.length < 10) {
+          bad.push(`方台#${s} (${x.toFixed(2)}, ${z.toFixed(2)}) 施工=${rh.toFixed(5)} 期望=${flatH.toFixed(5)}`)
+        }
+        const gh = groundHeight(x, z)
+        cur[i] = gh
+        if (i > 0) {
+          const sl = Math.abs(gh - cur[i - 1]) / step
+          if (sl > maxSlope && bad.length < 10) bad.push(`方台#${s} x坡 (${x.toFixed(2)}, ${z.toFixed(2)}) ${sl.toFixed(4)}`)
+        }
+        if (j > 0) {
+          const sl = Math.abs(gh - prev[i]) / step
+          if (sl > maxSlope && bad.length < 10) bad.push(`方台#${s} z坡 (${x.toFixed(2)}, ${z.toFixed(2)}) ${sl.toFixed(4)}`)
+        }
+      }
+      const tmp = prev
+      prev = cur
+      cur = tmp
+    }
+  }
+  assert.deepEqual(bad, [])
+})
+
+test('矮墙端头与拐角回缩：自由端 ≥ 4 且 0.02 m 内无他端，外拐角 trim ∈ (0, 0.12]，内拐角无 trim', () => {
+  const vw = volcanoWalls()
+  let caps = 0
+  const checkFree = (p, self, tag) => {
+    for (let m = 0; m < vw.length; m++) {
+      if (m === self) continue
+      const q = vw[m]
+      assert.ok(Math.hypot(p[0] - q.a[0], p[1] - q.a[1]) > 0.02, `${tag} 距第 ${m} 段起点 ≤ 0.02`)
+      assert.ok(Math.hypot(p[0] - q.b[0], p[1] - q.b[1]) > 0.02, `${tag} 距第 ${m} 段终点 ≤ 0.02`)
+    }
+  }
+  for (let k = 0; k < vw.length; k++) {
+    const w = vw[k]
+    if (w.capA) {
+      caps++
+      checkFree(w.a, k, `${w.pad}#${k}.a`)
+    }
+    if (w.capB) {
+      caps++
+      checkFree(w.b, k, `${w.pad}#${k}.b`)
+    }
+    if (w.trimA !== undefined) assert.ok(w.trimA > 0 && w.trimA <= 0.12, `${w.pad}#${k} trimA=${w.trimA}`)
+    if (w.trimB !== undefined) assert.ok(w.trimB > 0 && w.trimB <= 0.12, `${w.pad}#${k} trimB=${w.trimB}`)
+  }
+  assert.ok(caps >= 4, `自由端数 ${caps} < 4`)
+  const dir = w => {
+    const l = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]) || 1
+    return [(w.b[0] - w.a[0]) / l, (w.b[1] - w.a[1]) / l]
+  }
+  const trail = vw.filter(w => w.pad.endsWith(':trail'))
+  let outerCorners = 0
+  let innerCorners = 0
+  for (let k = 0; k + 1 < trail.length; k++) {
+    const u = trail[k]
+    const v = trail[k + 1]
+    const [ux, uz] = dir(u)
+    const [vx, vz] = dir(v)
+    const turn = vx * u.nx + vz * u.nz
+    if (turn < -0.5 && Math.hypot(u.b[0] - v.a[0], u.b[1] - v.a[1]) < 1e-6) {
+      outerCorners++
+      assert.ok(u.trimB > 0 && u.trimB <= 0.12, `外拐角#${k} trimB=${u.trimB}`)
+      assert.ok(v.trimA > 0 && v.trimA <= 0.12, `外拐角#${k + 1} trimA=${v.trimA}`)
+    } else if (turn > 0.5) {
+      const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
+      const e = VOLCANO_MITER_DEPTH * Math.tan(Math.acos(cos) / 2)
+      const pb = [u.b[0] - ux * e, u.b[1] - uz * e]
+      const pa = [v.a[0] + vx * e, v.a[1] + vz * e]
+      if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < 1e-6) {
+        innerCorners++
+        assert.equal(u.trimB, undefined, `内拐角#${k} 不应有 trimB`)
+        assert.equal(v.trimA, undefined, `内拐角#${k + 1} 不应有 trimA`)
+      }
+    }
+  }
+  assert.ok(outerCorners >= 4, `步道外拐角数 ${outerCorners} < 4`)
+  assert.ok(innerCorners >= 4, `步道内拐角数 ${innerCorners} < 4`)
+  for (const w of vw.filter(x => x.pad.endsWith(':crater'))) {
+    assert.equal(w.trimA, undefined, '火山口补角侧不应有 trimA')
+    assert.equal(w.trimB, undefined, '火山口补角侧不应有 trimB')
   }
 })
