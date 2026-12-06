@@ -603,6 +603,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let rides:Awaited<ReturnType<typeof vehicles>>|null=null,loading=false
   let trafficVolunteerActive=false
+  let fittingStage: FittingStageHandle | undefined
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
   function syncWalkOutfit(w=getGameState().wardrobe){
@@ -970,7 +971,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
 
   let shopOverlay: ShopOverlayHandle | undefined
-  let fittingStage: FittingStageHandle | undefined
   function ensureFittingStage(){
     return (fittingStage??=createFittingStage())
   }
