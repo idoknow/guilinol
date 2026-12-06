@@ -7,7 +7,7 @@
  *   按年龄档分给游客；烘好前 / 失败时画 140 △ 方块游客兜底），mid ≤ 190 m（移动 130 m）画 28 △ 色块（衣色取模板）；
  *   ride 中的流程游客（V2-A）按真实座位画成坐姿（life/seated.ts，同模板 / 同名额），上下座过渡隐去。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
  * - 同舱画全（V2 seatx）：玩家那一班（ride-groups playerBatch）在座、离玩家 ≤ CREW_M 的乘客最先发近模名额（LIFE_DRAW.crew 人，同舱在前），
- *   园里的行人随后按剩下的名额排；玩家不在车上 / 船上（离这班的座都远）时这一步不做，名额与以前一致。
+ *   园里的行人随后按剩下的名额排；玩家不在车上 / 船上（最近的在座同班乘客 > CREW_ON_M；玩家不在车上时 CREW_RETRY 帧才再查一次）时这一步不做，名额与以前一致。
  * - R3b 视锥选取：近 / 中名额只发给相机视锥内的人（镜头背后的不占名额、不出三角形）。
  * - 避镜（12-04 老板反馈⑤ 改）：CPU 只做视锥选取，不再整人剔除；贴镜头（≤ 1.2 m）与挡在相机 → 玩家视锥里的部分
  *   由游客材质的 kit.mldClearCut 逐片元抖动渐隐（烘焙游客 / 吉祥物走 toon clear 槽，带骨骼真身材质包 withCamClear），
@@ -96,6 +96,8 @@ function pickWeighted<T>(table: readonly (readonly [T, number])[], u: number): T
 }
 
 const GOLDEN = 2.399963
+/** 玩家不在车上时，同班乘客隔这么多帧再查一次。 */
+const CREW_RETRY = 15
 const SLOTS = 24
 const TAU = Math.PI * 2
 
@@ -329,6 +331,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const crewDone = new WeakSet<CrewBatch>()
   /** 上一帧玩家坐的项目（先查它）。 */
   let crewRide: string | null = null
+  /** 没找到同班乘客（玩家不在车上）后，到这一帧再查（CREW_RETRY 帧一查，不每帧扫全部坐姿项目读座）。 */
+  let crewNext = 0
   /** 本帧先发近模的同班乘客数。 */
   let nCrew = 0
   /** V2-A 场景乘客与各人上一帧偏航（按登记顺序摊平）。 */
@@ -827,11 +831,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
   /**
    * V2 seatx：玩家在自己那一班的车上 / 船上 → 同舱 / 近旁的乘客先画（近模名额只受实例容量限，最多 cfg.crew 位落进画面）。
-   * 先查上一帧那个项目，没有再扫全部坐姿项目（名单都散了的班记 crewDone，不再读座）。
+   * 先查上一帧那个项目，没有再扫全部坐姿项目（名单都散了的班记 crewDone，不再读座）；都没有 → CREW_RETRY 帧后再查。
    */
   const drawCrew = (view: StreamView, d: number) => {
     nCrew = 0
-    if (!seatFn) return
+    if (!seatFn || frame < crewNext) return
     crewT = opts.rideClock?.() ?? clock
     let n = crewRide ? crewOf(crewRide, view) : 0
     if (n === 0) {
@@ -843,6 +847,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
           break
         }
       }
+      if (n === 0) crewNext = frame + CREW_RETRY
     }
     for (let k = 0; k < n && nCrew < cfg.crew; k++) {
       const i = crewPicks[k].id

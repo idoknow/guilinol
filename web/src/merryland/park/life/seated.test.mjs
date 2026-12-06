@@ -5,7 +5,7 @@ import test from 'node:test'
 import {
   SEATED_RIDES, SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
   SEAT_FLOOR_M, SEAT_STAND_EYE_M, WALK_RIDES, nearAny, readRiderSeat, riderSeats, seatWalkU, seatedMatrix, seatedMidMatrix, seatedStage,
-  CREW_M, nearAdmit, pickCrew,
+  CREW_M, CREW_ON_M, nearAdmit, pickCrew,
 } from './seated.ts'
 import { registerSceneRiders, sceneLook, takeSceneRiders } from './seats.ts'
 
@@ -292,6 +292,22 @@ test('同舱画全：玩家不在船上（走远 / 逛园）→ 没人入选；�
   // 名单里没有玩家（不是玩家那一班）
   const noMe = { ...cruiseBatch(3), seats: cruiseBatch(3).seats.filter(s => s.kind !== 'player') }
   assert.equal(pickCrew(RIDE, noMe, seatsOf(), seatAtOf(), me.x, me.z, out), -1)
+})
+
+test('同舱画全：玩家不在车上（还在过闸走向座位 / 先下车站在站台外 / 退队在栏杆外看）→ 0，近旁在座的同班乘客也不先画', () => {
+  const out = []
+  const seat = boatSeat(3)
+  // 玩家坐在自己座上：同舱邻座 ≤ CREW_ON_M
+  assert.ok(pickCrew(RIDE, cruiseBatch(3), seatsOf(), seatAtOf(), seat.x, seat.z, out) > 0)
+  // 船舷外 3 m（站台 / 栏杆外）：同班全在座、都在 CREW_M 内，但最近一座也 > CREW_ON_M
+  const off = { x: SX[3] + CREW_ON_M + 0.8, z: seat.z }
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(), seatAtOf(), off.x, off.z, out), 0)
+  // 同班还在落座 / 离座过渡（都在近旁）也一样
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'seating'), seatAtOf(), off.x, off.z, out), 0)
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'unseating'), seatAtOf(), off.x, off.z, out), 0)
+  // 同舱空着、只有远处几舱有人：玩家一人在舱里 → 0（没有可先画的同舱，近模名额照改前）
+  const far = { ...cruiseBatch(3), seats: cruiseBatch(3).seats.filter(s => s.kind === 'player' || s.seat >= 16) }
+  assert.equal(pickCrew(RIDE, far, seatsOf(), seatAtOf(), seat.x, seat.z, out), 0)
 })
 
 test('同舱画全：还没走到座上的（过闸 / 候座）不入选也不读座，这班仍算没散；离座走位的照画', () => {
