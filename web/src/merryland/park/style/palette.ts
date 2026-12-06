@@ -459,3 +459,27 @@ export const MLD_SKYLINE_TONES: readonly SkylineTone[] = [
   { top: 0x5f7a84, foot: 0x93a8b2 },
   { top: 0x9c9bb8, foot: 0xbab9cf },
 ]
+
+/** IDOK-644 V2 暗部提亮（style/DARKLIFT-PLAN.md）：style/* 内的区域口径。世界坐标旋转矩形：xz 中心 c、长轴单位向量 u（世界 xz）、
+ *  half = [沿 u 半长, 沿 u 左法向 (−u.z, u.x) 半宽]（m）、y = 世界 y 区间（含 MLD_PARK_Y 152）。 */
+export interface MldZone {
+  readonly c: readonly [number, number]
+  readonly u: readonly [number, number]
+  readonly half: readonly [number, number]
+  readonly y: readonly [number, number]
+}
+/** 疯狂秋千青花凉棚（rides/china.swing planShade 三条棚带并集，两档同位）：朝下面天光 × k、不压檐底；双档同区。 */
+export const MLD_UNDER_LIFT: { readonly zone: MldZone; readonly k: number } = {
+  zone: { c: [151.489, 128.623], u: [0.382683, -0.92388], half: [2.95, 4.45], y: [153.8, 156.0] },
+  k: 3.0,
+}
+/** 梦幻旅程馆内（rides/west.journey layout inHall 同框：HALL (234.6, −15.6) 转 π/2，局部 |lx+0.3| < 12.3、|lz+1| < 4.6；屋面板底 y 7 以下）：
+ *  只移动档 —— 太阳按遮挡处理（同桌面阴影贴图结果），天光 × k 补桌面多出的幕灯光斑。
+ *  半宽各外扩 0.1 m：暗色内壳（lands/west/rides.ts innerBox 24.6 × 9.2）的墙面正好压在 inHall 边上，外扩后稳在区内；外壳外墙面在 12.5 / 4.8，仍在区外。 */
+export const MLD_INDOOR_MOBILE: { readonly zone: MldZone; readonly k: number } = {
+  zone: { c: [233.6, -15.3], u: [0, -1], half: [12.4, 4.7], y: [151.0, 158.95] },
+  k: 1.6,
+}
+/** 移动档太阳方向口径（同 core/park.ts placeSun）：atmo uSun 为零向量时兜底 (0.3, 1, 0.2)，仰角下限 y = 0.16。 */
+export const MLD_SUN_FALLBACK: readonly [number, number, number] = [0.3, 1, 0.2]
+export const MLD_SUN_MIN_Y = 0.16
