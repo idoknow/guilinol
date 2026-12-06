@@ -1,5 +1,6 @@
-// IDOK-644 V2-NIGHT 移动档夜灯：灯串并进静态桶的项目（rides/* 六个 + 碰碰车 / 射击 / 猜灯谜）移动档入夜也亮，且不加网格、不加三角。
+// IDOK-644 V2-NIGHT 移动档夜灯：灯串并进静态桶的项目（rides/* 七个 + 碰碰车 / 射击 / 猜灯谜 / 跟彩车）移动档入夜也亮，且不加网格。
 // 修前：移动档 `lb = mobile ? sb : new Bucket()` 把灯串画进静态 cutout 网格、`if (!mobile)` 不建 night 网格 → 入夜灯串和白天一样暗。
+// 补尾：跟彩车移动档灯珠并进彩车网格同样不亮；疯狂秋千移动档根本没画灯笼（drawShade / drawKiosk 移动档提前 return）→ 补棚下灯笼 + 亭角灯（桌面子集）。
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import test from 'node:test'
@@ -132,8 +133,7 @@ test('lampKit：从桶 / 画笔派生，同桶同变换；只标记它画的部�
 // ── 六个灯串并进静态桶的乘坐项目：真挂一遍 ─────────────────────────────
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
-// china.swing 移动档本来就不画灯笼 / 样片（drawShade / drawKiosk 移动档提前 return），没有可点亮的灯串，不在此列。
-const RIDES = ['china.carousel', 'west.htl', 'pirate.ship', 'dream.scream', 'dream.flying', 'pacific.coaster']
+const RIDES = ['china.carousel', 'west.htl', 'pirate.ship', 'dream.scream', 'dream.flying', 'pacific.coaster', 'china.swing']
 
 /** 同 carousel.test：各片区静态障碍（去旧排队）+ 迷宫栏 / 牌坊。 */
 async function world() {
@@ -164,7 +164,7 @@ function meshesOf(group) {
   return out
 }
 
-test('乘坐项目：移动档灯串顶点进夜灯变体、网格数 / night 网格数不变、三角不变；桌面档照旧单独 night 网格', async () => {
+test('乘坐项目：移动档灯串顶点进夜灯变体、网格数 / night 网格数不变（秋千另补灯笼几何，见下）；桌面档照旧单独 night 网格', async () => {
   const w = await world()
   for (const id of RIDES) {
     const mod = (await import(`../rides/${id}/index.ts`)).default
@@ -196,16 +196,18 @@ test('乘坐项目：移动档灯串顶点进夜灯变体、网格数 / night �
   }
 })
 
-test('碰碰车 / 射击馆 / 猜灯谜：移动档灯串进静态网格夜灯变体（网格数不变、无 night 网格）；桌面档照旧 night 网格', async () => {
+test('碰碰车 / 射击馆 / 猜灯谜 / 跟彩车：移动档灯串进静态网格夜灯变体（网格数不变、无 night 网格）；桌面档照旧 night 网格', async () => {
   const { createBumpView } = await import('../extras/bumper/view.ts')
   const { createShootView } = await import('../extras/shooting/view.ts')
   const { createRiddleView } = await import('../play/games/riddle/view.ts')
+  const { createParadeView } = await import('../play/games/parade/view.ts')
   const court = { at: [0, 0], rot: 0, r: 4 }
   for (const [id, make, base] of [
     ['bumper', (t, tier) => createBumpView(t, tier), 'toon'],
     ['shooting', (t, tier) => createShootView(t, tier), 'toon'],
     // 谜面贴图要 canvas：只在这一步给个空 document（getContext 返回 null = 不画字，几何照建）
     ['riddle', (t, tier) => { globalThis.document = { createElement: () => ({ getContext: () => null }) }; try { return createRiddleView(t, tier, court) } finally { delete globalThis.document } }, 'cutout'],
+    ['parade', (t, tier) => createParadeView(t, tier), 'toon'],
   ]) {
     const dv = make(createToonSet('desktop'), 'desktop')
     const dm = meshesOf(dv.group)
@@ -220,6 +222,28 @@ test('碰碰车 / 射击馆 / 猜灯谜：移动档灯串进静态网格夜灯�
     assert.equal(lit.length, 1, `${id} 移动档恰一张静态网格换夜灯变体`)
     assert.ok(lampVertexCount(lit[0].geometry) > 0)
     assert.equal(lit[0].material, lampMaterial(toon, base, lit[0].geometry), `${id} 基于 ${base} 槽`)
+    const u = compile(lit[0].material).uniforms.uMldNight
+    assert.equal(u.value, 0, `${id} 白天不发光`)
+    toon.setNight(1)
+    assert.equal(u.value, NIGHT_SLOT_GLOW.night, `${id} 入夜发光`)
     console.log(`# ${id} mobile meshes=${mm.length} lampVerts=${lampVertexCount(lit[0].geometry)} desktop meshes=${dm.length}`)
   }
+})
+
+test('疯狂秋千移动档灯笼 = 桌面子集：只在静态网格里多夜灯顶点，三角 ≤ 桌面 night 网格、≤ +600；桌面档 night 网格照旧', async () => {
+  const w = await world()
+  const mod = (await import('../rides/china.swing/index.ts')).default
+  const desk = mod.mount(ctxOf(w, 'desktop', createToonSet('desktop')))
+  const dn = meshesOf(desk.group).filter(isNight)
+  assert.equal(dn.length, 1)
+  const dTri = dn[0].geometry.attributes.position.count / 3
+  desk.dispose?.()
+  const mob = mod.mount(ctxOf(w, 'mobile', createToonSet('mobile')))
+  const [stat] = meshesOf(mob.group)
+  const lampTri = lampVertexCount(stat.geometry) / 3
+  assert.ok(lampTri > 0 && lampTri <= dTri && lampTri <= 600, `移动档灯笼 ${lampTri}△（桌面 night ${dTri}△）`)
+  // 自报预算跟着几何走（静态网格非索引：顶点 / 3）
+  assert.equal(mob.group.userData.budget.tri, stat.geometry.attributes.position.count / 3)
+  assert.equal(mob.group.userData.budget.dc, 1)
+  mob.dispose?.()
 })

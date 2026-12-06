@@ -3,7 +3,7 @@
  *
  * 彩车 1 网格（toon 槽，整车跟着 group 变换走）：水鸭蓝糖条裙边 + 鹅黄车台；车尾粉紫城堡（主塔 · 两座小塔 · 城垛），
  *   车头鼓台上坐一只灰蓝小象（象鼻山），鼻子卷着三只气球。
- * 夜灯 1 网格（night 槽，桌面档）：车台一圈灯珠 + 城堡窗；移动档灯珠减半并进彩车网格（2 DC）。
+ * 夜灯 1 网格（night 槽，桌面档）：车台一圈灯珠 + 城堡窗；移动档灯珠减半并进彩车网格（2 DC），记夜灯标记、入夜同样亮（kits/night-lamp.ts）。
  * 圈 1 网格（InstancedMesh）：路面队形圈（空 = 冰雪白，C 位 = 明黄，有人 = 粉红，自己 = 天蓝）+ 到站彩纸（同一个圈几何缩小翻飞）。
  * 色值只取 style/palette.ts（dream 色板）；不投影。碰撞不登记（彩车会动，宿主按车身把人推开）。
  */
@@ -13,6 +13,7 @@ import { MLD_LAND_PALETTE } from '../../../style/palette.ts'
 import type { ToonSet } from '../../../style/toon.ts'
 import type { MldTier } from '../../../core/types.ts'
 import { groundHeight } from '../../../terrain.ts'
+import { lampKit, lightLamps } from '../../../kits/night-lamp.ts'
 import { PARADE, type ParadeFx } from './rules.ts'
 
 const DR = MLD_LAND_PALETTE.dream
@@ -188,12 +189,13 @@ export function createParadeView(toon: ToonSet, tier: MldTier): ParadeView {
   chassis(fk, mobile)
   castle(fk, mobile)
   elephant(fk, mobile)
-  if (mobile) bulbs(fk, true)
+  if (mobile) bulbs(lampKit(fk), true)
   const fg = fb.build()!
   const body = new THREE.Mesh(fg, toon.slot('toon', fg))
   body.name = 'parade:float'
   const meshes: THREE.Mesh[] = [body]
-  if (!mobile) {
+  if (mobile) lightLamps(toon, body, 'toon')
+  else {
     const nb = new Bucket()
     bulbs(new Kit(nb), false)
     const ng = nb.build()!

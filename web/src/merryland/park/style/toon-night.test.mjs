@@ -1,5 +1,5 @@
 // IDOK-644 V2 夜间共享材质：night 槽四个变体（night / +pat / +ao / +pat+ao）共用一个 uMldNight，入夜一起亮、白天 0。
-// 修前：只有 build.ts 里 mld-night 桶那一份进 ParkBuild.emissive，该桶全园没人画 → 设施 / 游戏 / 彩蛋灯入夜自发光恒 0。
+// 修前：入夜自发光只接在 build.ts 园区级夜灯桶那一份 ParkBuild.emissive 上（该桶全园没人画，V2-NIGHT 已删）→ 设施 / 游戏 / 彩蛋灯入夜自发光恒 0。
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import test from 'node:test'

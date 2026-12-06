@@ -375,7 +375,7 @@ export interface ToonUniforms {
   readonly uMldNight: THREE.IUniform<number>
 }
 
-/** night 槽入夜自发光：白天 0、全夜 0.9 × 顶点色（同 build.ts 里 mld-night 那条 ParkBuild.emissive）。 */
+/** night 槽入夜自发光：白天 0、全夜 0.9 × 顶点色（core/park.ts syncNight → ToonSet.setNight 驱动；移动档夜灯 kits/night-lamp.ts 同式同 uniform）。 */
 export const NIGHT_SLOT_GLOW = { day: 0, night: 0.9 } as const
 
 function defineBlock(sh: ToonShading, o: ToonOptions): string {
