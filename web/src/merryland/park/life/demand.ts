@@ -8,7 +8,8 @@
  *
  * 口径：队位数 slots = 迷宫折线长 / 0.7 m（截断活门后真正用到的那几道，sim 的 NPC 排队上限同口径），占满率 = 排队游客 / slots。
  * 小车项目（卡丁车 6 座、镭射战船 8 座）排满迷宫要好几轮：玩家入队插在第 rounds 批末尾（sim.playerSlot），只等 0–rounds 轮不变。
- * 全园迷宫约 1000 个队位，桌面只模拟 400 人：全园同时占满做不到，区间按玩家显示半径内的项目验收（人群跟随把人带到玩家附近）。
+ * 全园迷宫约 1000 个队位，桌面只模拟 400 人：全园同时占满做不到，区间按玩家显示半径内的项目验收（人群跟随把人带到玩家附近）；
+ * 移动档 200 人连身边的队都供不起时，由近到远分人（QUEUE_BUDGET），远处的队先放空。
  */
 
 export type DemandTier = 'hot' | 'normal' | 'small'
@@ -131,8 +132,36 @@ export const ENROUTE_NEAR_M = 120
  * 远处折算后上沿不到整人（如 1.8）时按上沿截，不往外溢。
  */
 export function fillNeed(have: number, band: QueueBand): number {
-  const sp = band.lo + SETPOINT * (band.hi - band.lo)
-  return Math.max(0, Math.min(Math.ceil(sp - have - 1e-6), Math.floor(band.hi - have + 1e-6)))
+  return Math.max(0, Math.min(Math.ceil(setpoint(band) - have - 1e-6), Math.floor(band.hi - have + 1e-6)))
+}
+
+/** 队伍守的设定点（人数）：下沿 + SETPOINT × 区间宽。补队补到这、放行放掉超出这的、人数预算按这分。 */
+export function setpoint(band: QueueBand): number {
+  return band.lo + SETPOINT * (band.hi - band.lo)
+}
+
+/**
+ * 人数预算：带需求档的队由近到远分设定点名额，合计至多 QUEUE_BUDGET × 模拟人数；分不到的远处队按比例降目标（乘在 localScale 上，分不到 = 0，队放空）。
+ * 为什么要：移动档只有 200 人，白天站在旋转木马 / 梦幻城堡，全园各队设定点合计 235–245 人，比全园人数还多——
+ * 人全卡在稍远的队里（走路、乘坐的只剩十几个），身边的过山车反倒排不满（41–49%，下沿 49%），种子 66 梦幻城堡小城堡平均 1 人（下沿 2）。
+ * 先满足近处，玩家看得清的队才排得满；移动档白天这 4 个机位 70–100 m 外的队放空。
+ * 0.9：梦幻城堡 50 m 内 5 条队设定点就要 189 人，0.8 分到尖叫地带只剩 31%（下沿 45%）。桌面 400 人：10 个验收机位合计最多 286（飞艇冲浪白天）< 360，不触发。
+ */
+export const QUEUE_BUDGET = 0.9
+
+/**
+ * 由近到远分名额（零分配）：order[0..n) 是按离玩家远近排好的队下标，need[i] = 第 i 条队（已按远近折算）的设定点人数。
+ * 写 out[i]：分够 = 1，分到一部分 = 分到 / need，分不到 = 0。
+ */
+export function budgetShare(order: ArrayLike<number>, n: number, need: ArrayLike<number>, budget: number, out: { [i: number]: number }): void {
+  let left = budget
+  for (let k = 0; k < n; k++) {
+    const i = order[k]
+    const w = need[i]
+    const f = !(w > 0) || left >= w ? 1 : left > 0 ? left / w : 0
+    out[i] = f
+    left -= w > 0 ? w * f : 0
+  }
 }
 
 export function demandGain(q: number, band: QueueBand, tier: DemandTier = 'normal'): number {
@@ -168,7 +197,7 @@ export const HOLD_LOW_S = 240
 
 export function npcBatch(q: number, capacity: number, band: QueueBand, sinceLastS = Infinity): number {
   if (q <= 0 || capacity <= 0) return 0
-  const over = Math.ceil(q - (band.lo + SETPOINT * (band.hi - band.lo)))
+  const over = Math.ceil(q - setpoint(band))
   if (over > 0) return Math.min(q, capacity, over)
   return sinceLastS < (q < band.lo + 1 ? HOLD_LOW_S : HOLD_S) ? 0 : 1
 }
