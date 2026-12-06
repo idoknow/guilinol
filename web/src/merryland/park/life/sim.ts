@@ -127,7 +127,7 @@ const FOLLOW_REDIRECT_M = 70
  * 队伍补人（V2 排队）：max(r, FAR_FLOOR_M) 内的项目不到设定点（demand.fillNeed：已排 + 近处在途，远处在途的不占缺口 demand.ENROUTE_NEAR_M）时，
  * 每轮先从远处挪人进队，再补 r 内附近人数，走到 / 传送到新区域不用干等几分钟队才长起来。只从 queueDonorM 外挑人（= 画人半径 crowd.ts LIFE_DRAW.midR + 20 m，看不见）。
  * 平时每 0.5 s 至多 perTick 人，落到离那条队最近的视野外路点自己走进去。瞬移（切镜头）时队按远近先补眼前那条：
- * 先从远处挪人直接进队尾（至多 want − 附近人数 + cutQueue），再把附近闲人直接排进队尾（附近人数不变），都没有再让路人改道走过去。
+ * 先从远处挪人直接进队尾（至多 want − 附近人数 + cutQueue），再把附近闲人直接排进队尾（附近人数不变）；剩下的缺口由平时补队慢慢走进去。
  * cutQueue：瞬移（切镜头）时为补队还可多从远处挪进队尾的人数（附近总人数可超 want 这么多）；移动档 want 36 不够一条热门大队的设定点（极限旋转 96 队位设定点约 60 人），
  * 桌面 want 70 够且三角余量紧，所以只有移动档放开；移动档画人名额本身有上限（crowd.ts LIFE_DRAW.mobile near 34 / mid 80），三角不会因此涨过上限。
  */
@@ -1930,7 +1930,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       followCum[nc++] = total
     }
     // 先补缺人的队，再补附近人数。瞬移时队按远近先补眼前那条：先从远处挪人直接进队尾（至多 want − 附近人数 + cutQueue），
-    // 再把附近闲人直接排进队尾（附近人数不变），都没有再让路人改道走过去。平时每 0.5 s 至多 perTick 人从远处走进去补队。
+    // 再把附近闲人直接排进队尾（附近人数不变），剩下的缺口留给平时补队。平时每 0.5 s 至多 perTick 人从远处走进去补队。
     const cap = teleport ? follow.want : follow.perTick
     let qn = Math.min(Math.floor(qNeed), teleport ? follow.want + follow.cutQueue : follow.perTick)
     let moved = 0
@@ -1960,17 +1960,16 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       if (ti < 0) break
       const i = !teleport || moved < localNeed + follow.cutQueue ? nextDonor(fx, fz, queueDonorR2) : -1
       if (i < 0) {
-        // 瞬移时画面本来就是新的：先把附近闲人直接排进队尾（附近人数不变，不新增人）；都没有或平时再让路人改道走过去
+        // 瞬移时画面本来就是新的：把附近闲人直接排进队尾（附近人数不变，不新增人）；闲人已含路人，没有就停。平时让路人改道走过去
         if (teleport) {
           const j = nearestIdle(destStates[ti], fx, fz, r2)
-          if (j >= 0) {
-            relocate(j, ti)
-            arriveSnap = true
-            onArrive(j, ti, night)
-            arriveSnap = false
-            qn--
-            continue
-          }
+          if (j < 0) break
+          relocate(j, ti)
+          arriveSnap = true
+          onArrive(j, ti, night)
+          arriveSnap = false
+          qn--
+          continue
         }
         const j = nearestWalker(destStates[ti], fx, fz, r2)
         if (j < 0 || !assignRouteToDest(j, ti, 'walk')) break
