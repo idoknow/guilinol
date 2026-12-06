@@ -228,7 +228,9 @@ function blend(bones: readonly THREE.Object3D[], at: number, k: number): void {
   if (k >= 1) return
   for (let i = 0; i < bones.length; i++) {
     const q = bones[i]!.quaternion
-    q.copy(_before[at + i]!).slerp(_qk.copy(q), k)
+    // 先存 IK 后的姿态再覆盖（写成一句会先 copy 掉 q，变成自己插自己）
+    _qk.copy(q)
+    q.copy(_before[at + i]!).slerp(_qk, k)
   }
   bones[0]?.updateMatrixWorld(true)
 }

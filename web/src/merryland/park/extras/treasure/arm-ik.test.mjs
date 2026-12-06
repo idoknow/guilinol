@@ -121,6 +121,12 @@ test('V2 收尾二 握铲：右手掌心在杆上（够不着就挪铲子），�
         gripShovel(arms, heading, m2, handleY, 1)
         assert.ok(quats(arms).every((q, i) => Math.abs(q.dot(qs[i])) > 1 - 1e-9), '同输入同结果')
         all.forEach((b, i) => b.quaternion.copy(q0[i]))
+        // 渐入渐出中途（0 < w < 1）：右臂在原姿和满权重姿之间，两头都不是
+        gripShovel(arms, heading, base.clone(), handleY, 0.5)
+        const qh = quats(arms).slice(0, 3)
+        assert.ok(qh.some((q, i) => Math.abs(q.dot(q0[i])) < 1 - 1e-6), 'w = 0.5 右臂已离开原姿')
+        assert.ok(qh.some((q, i) => Math.abs(q.dot(qs[i])) < 1 - 1e-6), 'w = 0.5 右臂未到满权重姿')
+        all.forEach((b, i) => b.quaternion.copy(q0[i]))
       }
     }
   }
