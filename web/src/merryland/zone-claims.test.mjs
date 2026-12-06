@@ -236,7 +236,9 @@ test('c. 认领区外 2,000 随机点与 planZoneAt 保持一致', async () => {
   assert.ok(outside > 1000, `expected > 1000 outside points, got ${outside}`)
 })
 
-test('d. 性能：2,000 点 × 30 遍（5 轮最小值）zoneAt / planZoneAt <= 1.2', async () => {
+// 纯墙钟比值，没有确定工作量可替代（认领区网格在 collision.ts 内部私有），整条只在 MLD_PERF=1 下跑（perf-plan.sh 守门）；
+// 普通全量并行满载时比值会被调度 / GC 抬高，不再在这里判。
+test('d. 性能（MLD_PERF=1 才跑）：2,000 点 × 30 遍（5 轮最小值）zoneAt / planZoneAt <= 1.2', { skip: process.env.MLD_PERF !== '1' && '墙钟比值只在 MLD_PERF=1 下查' }, async () => {
   const { obs, samplePts } = await loadFixture()
   bindZoneClaims(obs)
 
