@@ -171,11 +171,9 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
           fresh = true
           o.player.concealed = true
           const c = p.cfg.camera
-          if (!c) cam.enter({})
-          else {
-            const { orbitYaw: fn, ...rest } = c
-            cam.enter(fn ? { ...rest, orbitYaw: () => fn(r.slot, clock) } : rest)
-          }
+          // 环绕首选角：离座走线 / 台面段（standY 有限）= 人的走向（镜头吊在身后看他沿台沿走），其余 = 项目 orbitYaw（没配 = 无偏好，同改前）
+          const { orbitYaw: fn, ...rest } = c ?? {}
+          cam.enter({ ...rest, orbitYaw: () => (Number.isFinite(r.standY) ? r.pose.yaw : fn ? fn(r.slot, clock) : null) })
         } else if (ev === 'platform') {
           o.player.concealed = false
           cam.exit()
@@ -248,7 +246,9 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
         if (st === 'unseating') fwdV.set(0, 0, 0)
         if (fwdV.lengthSq() < 1e-8) fwdV.subVectors(eyeV, prevSeat)
         prevSeat.copy(eyeV)
-        cam.frame(dt, eyeV, fwdV)
+        // 离座段：脚下台面 = 站姿眼位 − 站姿眼高（env.ground 已加 STAND_EYE_M），镜头不低于它 + 余量
+        const stand = rider.standY
+        cam.frame(dt, eyeV, fwdV, Number.isFinite(stand) ? stand - STAND_EYE_M : undefined)
       }
     },
     hud() {

@@ -8,10 +8,24 @@
  * - 座位朝向自带俯角（dir.y < 0）就不再额外下压，免得近处车体压满下半屏。
  * - 环绕机位不入地（V2-E §7-4）：低于 player.cameraFloor（地面 / 桥面 / 压顶矮墙顶 + 0.5，水面 + 0.3）就抬上去并盯住座位眼位；
  *   第一视角就是座位眼位（含隧道 / 下沉段），不抬。
+ * - 环绕吊臂不穿壳（V2 上下客验收）：同跟拍一套体块三角（player.rideArm → cam-clear.armReach）求臂最多伸多长，
+ *   BoomSmoother 平滑收放、相机进了挡区当帧退出 —— 站台棚 / 挑檐 / 立面挡在臂上就收到壳前，镜头到人的线段不穿壳。
+ * - 离座走线上（frame 给 feet）：环绕镜头中心另不低于脚下台面 + CAM_GROUND_M（甲板 / 出口坡；第一视角 = 人眼，本就高于台面，不套下限）；
+ *   环绕臂收到 ≤ WALK_ORBIT_M（跟拍最近档），吊在人身后看他沿台沿 / 走道走，不伸进船体 / 飞椅这类不进镜头三角的活动件。
  */
 import * as THREE from 'three'
-import { MLD_PARK_Y } from '../contract.ts'
-import type { ParkPlayer } from './player.ts'
+import { MLD_PARK_Y, MLD_PLAYER } from '../contract.ts'
+import { BoomSmoother, CAM_GROUND_M, newArmHit, type ArmHit, type ArmQuery } from './cam-clear.ts'
+
+/** ride-camera 要的玩家接口（ParkPlayer 结构上满足；单测给桩）。 */
+export interface RideCamPlayer {
+  yaw: number
+  pitch: number
+  /** 地形口径的相机落点下限（世界高）。 */
+  cameraFloor(x: number, z: number): number
+  /** 环绕吊臂避壳（缺省 = 不查，臂长恒 orbitM）。walk = 离座走线上（加地形口径收臂）。 */
+  rideArm?(q: ArmQuery, out: ArmHit, walk: boolean): ArmHit
+}
 
 export type RideCamMode = 'first' | 'orbit'
 
@@ -34,8 +48,11 @@ export interface RideCamera {
   exit(): void
   toggle(): void
   recenter(): void
-  /** 乘坐中每帧：eye = 座位眼位（root 局部系），dir = 座位朝向（不必归一化，(0,0,0) = 保持上一帧）。 */
-  frame(dt: number, eye: Readonly<THREE.Vector3>, dir: Readonly<THREE.Vector3>): void
+  /**
+   * 乘坐中每帧：eye = 座位眼位（root 局部系），dir = 座位朝向（不必归一化，(0,0,0) = 保持上一帧）。
+   * feet = 离座走线上人的脚下台面高（root 局部系；缺省 = 坐着，不加台面下限）。
+   */
+  frame(dt: number, eye: Readonly<THREE.Vector3>, dir: Readonly<THREE.Vector3>, feet?: number): void
   /** 离座后每帧（跟拍相机已摆好之后）：从最后的乘坐机位缓回。 */
   post(dt: number): void
 }
@@ -48,6 +65,8 @@ const ORBIT_RETURN_IDLE_S = 1.2
 const ORBIT_FOLLOW_K = 3
 const ORBIT_RETURN_K = 2
 const ORBIT_DONE_RAD = 0.02
+/** 离座走线上环绕臂上限（米）= 跟拍最近档（梦幻旅程馆内 orbitM 同值）。 */
+const WALK_ORBIT_M = MLD_PLAYER.followMin
 
 function wrap(a: number): number {
   let x = (a + Math.PI) % (2 * Math.PI)
@@ -69,7 +88,7 @@ export function firstPersonFov(baseV: number, aspect: number): number {
   return Math.min(FIRST_MAX_VFOV, Math.max(baseV, need))
 }
 
-export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPlayer): RideCamera {
+export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCamPlayer): RideCamera {
   let active = false
   let mode: RideCamMode = 'first'
   let eyeY = 0
@@ -97,6 +116,12 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
   const toQ = new THREE.Quaternion()
   const look = new THREE.Matrix4()
   const target = new THREE.Vector3()
+  /** 环绕吊臂：避壳查询 / 结果 / 平滑臂长（进座、切到环绕时落到 orbitM）。 */
+  const arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
+  const armHit = newArmHit()
+  const boom = new BoomSmoother(6)
+  /** 进座 / 切到环绕后的第一帧：臂长直接落到查壳结果（不从 orbitM 慢收，免得头几帧在壳里）。 */
+  let snapBoom = true
   const ease = (k: number) => k * k * (3 - 2 * k)
 
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
@@ -148,7 +173,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
       mode = o.mode ?? 'first'
       eyeY = o.eyeY ?? 0
       orbitM = o.orbitM ?? 6
+      snapBoom = true
       pref = o.orbitYaw ?? null
+      if (!Number.isFinite(player.yaw)) player.yaw = 0
       yaw0 = player.yaw
       pitch0 = 0
       if (mode === 'first') {
@@ -194,14 +221,22 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
         player.yaw = getPref() ?? baseYaw()
         player.pitch = ORBIT_PITCH
         resetOrbit()
+        snapBoom = true
       }
     },
     recenter() {
       if (active) recenter()
     },
-    frame(dt, eye, d) {
-      if (!active) return
-      if (d.lengthSq() > 1e-8) dir.lerp(toP.copy(d).normalize(), 1 - Math.exp(-dt * 4)).normalize()
+    frame(dt, eye, d, feet) {
+      // 非有限输入不推进（不把镜头写成 NaN）：dt / 眼位坏了跳过这帧，拖拽角坏了回到进座角 / 默认俯角
+      if (!active || !(dt >= 0 && dt < Infinity)) return
+      if (!(Number.isFinite(eye.x) && Number.isFinite(eye.y) && Number.isFinite(eye.z))) return
+      if (!Number.isFinite(player.yaw)) player.yaw = yaw0
+      if (!Number.isFinite(player.pitch)) player.pitch = mode === 'first' ? 0 : ORBIT_PITCH
+      if (Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && d.lengthSq() > 1e-8) {
+        dir.lerp(toP.copy(d).normalize(), 1 - Math.exp(-dt * 4)).normalize()
+      }
+      const walking = feet !== undefined && Number.isFinite(feet)
       const ex = eye.x
       const ey = eye.y + eyeY + MLD_PARK_Y
       const ez = eye.z
@@ -237,12 +272,55 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
           lastYaw = player.yaw
           lastPitch = player.pitch
           hasLast = true
+        } else {
+          // 没有首选角（项目没配 / 非离座段）：不跟、也不记拖拽；等首选角出现那帧从头判，不把旧角当成「刚拖过」
+          touched = false
+          returning = false
+          idle = 0
+          hasLast = false
         }
         const cp = Math.cos(player.pitch)
-        toP.set(ex + Math.sin(player.yaw) * cp * orbitM, ey - Math.sin(player.pitch) * orbitM, ez + Math.cos(player.yaw) * cp * orbitM)
+        const sp = Math.sin(player.pitch)
+        const sy = Math.sin(player.yaw)
+        const cy = Math.cos(player.yaw)
+        // 吊臂方向 = 视线反向；撞壳就收到壳前（同跟拍 armReach + BoomSmoother）
+        const bx = sy * cp
+        const by = -sp
+        const bz = cy * cp
+        // 没注入 rideArm = 不查壳，臂长恒 orbitM（同改前）
+        let reach = orbitM
+        if (player.rideArm) {
+          const want = walking ? Math.min(orbitM, WALK_ORBIT_M) : orbitM
+          const q = arm
+          q.lx = ex
+          q.ly = ey
+          q.lz = ez
+          q.bx = bx
+          q.by = by
+          q.bz = bz
+          // 查到现臂长为止：离座把臂从 orbitM 收到 3.2 m 的途中，3.2 m 外那段也要有挡区（相机在壳里就当帧退出）
+          q.boom = snapBoom ? want : Math.max(want, boom.value)
+          q.feetY = walking ? feet + MLD_PARK_Y : ey
+          q.rx = cy
+          q.ry = 0
+          q.rz = -sy
+          q.ux = sy * sp
+          q.uy = cp
+          q.uz = cy * sp
+          const hit = player.rideArm(q, armHit, walking)
+          const lim = Math.min(want, hit.reach)
+          reach = snapBoom ? boom.snap(lim) : boom.step(lim, hit.zones, hit.nz, dt, hit.by !== 0 && hit.reach < want + 1e-4)
+          snapBoom = false
+        }
+        toP.set(ex + bx * reach, ey + by * reach, ez + bz * reach)
         euler.set(player.pitch, player.yaw, 0)
       }
-      const floor = mode === 'orbit' ? player.cameraFloor(toP.x, toP.z) : -Infinity
+      // 下限只管环绕（第一视角 = 人眼，站着 / 坐着都高于台面）：地形口径；离座走线上再加脚下台面 + 余量（甲板高于地形时地形下限管不到）
+      let floor = -Infinity
+      if (mode === 'orbit') {
+        floor = player.cameraFloor(toP.x, toP.z)
+        if (walking) floor = Math.max(floor, (feet as number) + MLD_PARK_Y + CAM_GROUND_M)
+      }
       if (toP.y < floor) {
         // 抬高后仍盯住座位眼位（仰视时贴地掠过）
         toP.y = floor
@@ -263,7 +341,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
       camera.updateMatrixWorld()
     },
     post(dt) {
-      if (active || outU >= 1) return
+      if (active || outU >= 1 || !(dt >= 0 && dt < Infinity)) return
       outU = Math.min(1, outU + dt / BLEND_S)
       const k = ease(outU)
       toP.copy(camera.position)

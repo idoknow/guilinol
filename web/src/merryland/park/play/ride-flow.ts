@@ -434,6 +434,11 @@ export interface Rider {
   readonly slot: number
   /** 本次落座过渡时长（seating 段 stageT 满它 = 坐稳；上座那一刻定）。 */
   readonly seatS: number
+  /**
+   * 离座段站姿眼位高（env.ground 口径 = 脚下台面 + 站姿眼高）：起身段 = 起身点（走线首点 / 出口口）站姿，走线段 = 当前位姿；
+   * 不在离座段、或没配离座走线也没台面（直线回地面，同改前）= NaN。乘坐镜头按它减站姿眼高得脚下台面（起身途中位姿还在坐姿高，不能拿位姿减）。
+   */
+  readonly standY: number
   canSeat(env: RiderEnv): boolean
   seat(env: RiderEnv): boolean
   canUnseat(env: RiderEnv): boolean
@@ -644,7 +649,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     ctx.stage = stage === 'ride' || stage === 'landed' ? stage : 'seating'
     ctx.rideT = rideT
     ctx.slot = seatSlot
-    if (!env.seat(seatP, ctx)) {
+    // 座位读不到或读出非有限值：原地当座位（不把位姿 / 镜头写成 NaN，也不卡在 seating）
+    if (!env.seat(seatP, ctx) || !(Number.isFinite(seatP.x) && Number.isFinite(seatP.y) && Number.isFinite(seatP.z) && Number.isFinite(seatP.yaw))) {
       seatP.x = pose.x
       seatP.y = pose.y
       seatP.z = pose.z
@@ -670,6 +676,11 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     get seatS() {
       return seatS
+    },
+    get standY() {
+      // 没配离座走线也没台面（直线回地面，同改前）= NaN：镜头不加台面下限、不收臂
+      if (stage !== 'unseating' || (!upT && !(exitH > 0))) return NaN
+      return upT && upWalk ? pose.y : seatP.y
     },
     get gap() {
       return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
@@ -720,6 +731,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     seat(env) {
       if (!rider.canSeat(env)) return false
+      if (!Number.isFinite(pose.yaw)) pose.yaw = 0
       readSeat(env)
       startBlend()
       deckSeat = deck > 0
