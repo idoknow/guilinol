@@ -1,3 +1,4 @@
+import {advanceSimClock} from './sim/clock.ts'
 export const systemOrder = ['input', 'player', 'physics', 'traffic', 'gameplay', 'npc', 'camera', 'stream', 'env', 'render', 'ui'] as const
 export type SystemName = typeof systemOrder[number]
 export interface GameSystem {
@@ -60,6 +61,7 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
       entry.ms += now() - start
     }
     for (let step = 0; step < clock.steps; step++) {
+      advanceSimClock(fixedStep)
       for (const entry of entries) {
         if (!entry.system.fixedUpdate) continue
         const start = now()
@@ -83,7 +85,10 @@ export function createGameLoop(systems: Partial<Record<SystemName, GameSystem>>,
   }
   return {
     beginFrame, updateThrough, presentCameraBeforeReaders,
-    reset() { clock.reset() },
+    /** Restart the step clock; `alpha` restores a recorded phase (replay, docs/replay.md). */
+    reset(alpha = 0) { clock.reset(alpha) },
+    /** Leftover fraction of a fixed step after the last `beginFrame`. */
+    get alpha() { return clock.alpha },
     frame(elapsed: number) { beginFrame(elapsed); updateThrough('ui') },
     systemMs(name: SystemName) { return byName.get(name)?.ms ?? 0 },
     systems() { return Object.fromEntries(entries.map(({name, ms}) => [name, ms])) as Partial<Record<SystemName, number>> },

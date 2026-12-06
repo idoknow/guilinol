@@ -105,7 +105,7 @@ export function resetSculptPart(sculpt: string | undefined, part: SculptPart): s
   return encode(values.map((v, i) => (SCULPT_CONTROLS[i].part === part ? 0 : v)))
 }
 /** Two dice per slider keep most features near the middle: every face differs, few look odd. */
-export function randomSculpt(random: () => number = Math.random): string | undefined {
+export function randomSculpt(random: () => number = Math.random): string | undefined { // rng:ui
   return encode(
     SCULPT_CONTROLS.map((c) => {
       if (!isPick(c)) return Math.round((random() + random() - 1) * 13)

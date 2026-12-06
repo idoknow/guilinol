@@ -182,7 +182,7 @@ export function mountCover(host: HTMLElement, options: CoverOptions): Cover {
       const at = p.at
       const dist = Math.hypot(at.x - camera.position.x, at.z - camera.position.z)
       w.city.light(at.x, at.z, time)
-      w.lanterns.launch(at.x, w.view.ground + 6 + dist * 0.004, at.z, reduced ? 2 : 6 + Math.floor(Math.random() * 3), dist)
+      w.lanterns.launch(at.x, w.view.ground + 6 + dist * 0.004, at.z, reduced ? 2 : 6 + Math.floor(Math.random() * 3), dist) // rng:ui
     } else {
       // 天空：在光标方向 1.6 km 处的上空炸开
       ray.setFromCamera(ndc, camera)

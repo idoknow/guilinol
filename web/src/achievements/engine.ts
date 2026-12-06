@@ -547,7 +547,7 @@ export function claimableCount(): number {
 /** verify-only：给测试造一笔真实余额（走 commerce，保证 money:change / 累计收入口径一致）。 */
 export function debugFund(amount: number) {
   return creditReward({source: 'achievement', refId: 'verify_fund', amount,
-    idempotencyKey: `verify_fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`})
+    idempotencyKey: `verify_fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`}) // rng:id
 }
 
 // ── 事件钩子（main.ts 启动时挂一次） ──

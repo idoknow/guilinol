@@ -1087,7 +1087,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
   const ambientCount = DUST + STEAM + SMOKE
   const seeds = new Float32Array(ambientCount * 4), kinds = new Float32Array(ambientCount)
   for (let i = 0; i < ambientCount; i++) {
-    for (let k = 0; k < 4; k++) seeds[i * 4 + k] = Math.random()
+    for (let k = 0; k < 4; k++) seeds[i * 4 + k] = Math.random() // rng:module
     kinds[i] = i < DUST ? 0 : i < DUST + STEAM ? 1 : 2
   }
   const ambientGeo = own(new THREE.BufferGeometry())
@@ -1422,15 +1422,15 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
 
   // ── 粒子与特效 ──
   const sparksOn = (): boolean => !lazy && tierAt < 4
-  const rand = (lo: number, hi: number): number => lo + Math.random() * (hi - lo)
+  const rand = (lo: number, hi: number): number => lo + Math.random() * (hi - lo) // rng:module
 
   function emit(o: Emit): void {
     if (!sparksOn()) return
     for (let i = 0; i < o.n; i++) {
       const k = spNext
       spNext = (spNext + 1) % SPARKS
-      const a = Math.random() * TAU, el = rand(...o.el), v = rand(...o.speed), j = o.jitter ?? 0
-      sp.pos.set([o.at.x + (Math.random() - .5) * j, o.at.y, o.at.z + (Math.random() - .5) * j], k * 3)
+      const a = Math.random() * TAU, el = rand(...o.el), v = rand(...o.speed), j = o.jitter ?? 0 // rng:module
+      sp.pos.set([o.at.x + (Math.random() - .5) * j, o.at.y, o.at.z + (Math.random() - .5) * j], k * 3) // rng:module
       sp.vel.set([Math.cos(a) * Math.cos(el) * v, Math.sin(el) * v, Math.sin(a) * Math.cos(el) * v], k * 3)
       const tint = rand(.75, 1.25)
       sp.tint.set([o.color[0] * tint, o.color[1] * tint, o.color[2] * tint], k * 3)
@@ -1523,7 +1523,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       punch = Math.max(punch, .5)
       // 揭牌、快进时一口气落好几张，只喊一声。
       const t = performance.now()
-      if (t - lastSlap > 600) { lastSlap = t; comic.pop('slap', Math.random() < .5 ? '啪!' : '啪!!', p.clone()) }
+      if (t - lastSlap > 600) { lastSlap = t; comic.pop('slap', Math.random() < .5 ? '啪!' : '啪!!', p.clone()) } // rng:module
     } else {
       emit({at: p, n: 10, speed: [.6, 1.8], el: [.05, .5], color: [.9, .8, .65], life: [.35, .7], size: [.1, .18], gravity: 2, drag: 3.5, jitter: .5})
       ring(p, 1.6, 420, 0xfff0d0, .32)
@@ -1622,7 +1622,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
     lookAt.lerpVectors(lookA, lookB, b)
     const fov = (seatFov * (b < 1 ? zoom : 1)) * (1 - b) + TOP_FOV * b
     if (Math.abs(camera.fov - fov * (1 - kick)) > 1e-3) { camera.fov = fov * (1 - kick); camera.updateProjectionMatrix() }
-    if (shake) camera.position.add(shakeBy.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(shake * 1.6))
+    if (shake) camera.position.add(shakeBy.set(Math.random() - .5, Math.random() - .5, Math.random() - .5).multiplyScalar(shake * 1.6)) // rng:module
     camera.lookAt(lookAt)
     camera.updateMatrixWorld()
     vista.position.copy(camera.position)
@@ -1880,7 +1880,7 @@ const felt = new THREE.Mesh(own(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rota
       if (apply(piece, now)) {
         moving = true
         // 飞行拖尾：自己出的牌、吃碰杠、赢家摊牌才拖，别人的普通出牌保持干净。
-        if (trails && piece.fx && piece.fx !== 'land' && now > piece.start && Math.random() < dt * 50) {
+        if (trails && piece.fx && piece.fx !== 'land' && now > piece.start && Math.random() < dt * 50) { // rng:module
           const gold = piece.fx === 'slam' ? [1.7, 1.35, .9] as const : [3, 2, .7] as const
           emit({at: piece.mesh.position, n: 1, speed: [.1, .5], el: [-1, 1.5], color: [...gold], life: [.25, .5], size: [.08, .16], gravity: -.6, drag: 3, jitter: .35})
         }

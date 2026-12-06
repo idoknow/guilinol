@@ -13,7 +13,7 @@ installExpectedAbortGuard()
 
 const sampleRate = (import.meta as {env?: Record<string, string | undefined>}).env?.VITE_TELEMETRY_SAMPLE_RATE
 const hasBrowserEnv = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof navigator !== 'undefined' && typeof screen !== 'undefined' && typeof location !== 'undefined'
-const enabled = hasBrowserEnv && typeof crypto?.randomUUID === 'function' && Math.random() < Number(sampleRate ?? 1)
+const enabled = hasBrowserEnv && typeof crypto?.randomUUID === 'function' && Math.random() < Number(sampleRate ?? 1) // rng:net
 const sid = enabled ? crypto.randomUUID() : ''
 type Fields = Record<string, string | number>
 const context: Fields = {}

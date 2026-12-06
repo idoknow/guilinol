@@ -28,7 +28,7 @@ function makeNoiseBuffer(ctx: AudioContext, seconds = 1.4): AudioBuffer {
   const data = buf.getChannelData(0)
   let prev = 0
   for (let i = 0; i < len; i++) {
-    const white = Math.random() * 2 - 1
+    const white = Math.random() * 2 - 1 // rng:module
     prev = prev * 0.72 + white * 0.28
     data[i] = prev
   }
@@ -119,7 +119,7 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
     const osc = ac.createOscillator()
     const g = ac.createGain()
     osc.type = 'sine'
-    const baseFreq = lowFluid ? 520 + Math.random() * 240 : 720 + Math.random() * 260
+    const baseFreq = lowFluid ? 520 + Math.random() * 240 : 720 + Math.random() * 260 // rng:module
     osc.frequency.setValueAtTime(baseFreq, t)
     osc.frequency.exponentialRampToValueAtTime(baseFreq * (lowFluid ? 1.75 : 1.45), t + 0.065)
     g.gain.setValueAtTime(0.0001, t)
@@ -200,7 +200,7 @@ export function createDrinkStrawAudio(opts?: { muted?: boolean; volume?: number 
       const lowFluid = currentFill <= DRINK_LOW_ENERGY_THRESHOLD
       scheduleBubble(lowFluid)
       if (loopFilter && ctx) {
-        const freq = lowFluid ? 2250 + Math.random() * 420 : 1550 + Math.random() * 320
+        const freq = lowFluid ? 2250 + Math.random() * 420 : 1550 + Math.random() * 320 // rng:module
         loopFilter.frequency.setTargetAtTime(freq, ctx.currentTime, 0.03)
       }
     }, currentFill <= DRINK_LOW_ENERGY_THRESHOLD ? 115 : 150)

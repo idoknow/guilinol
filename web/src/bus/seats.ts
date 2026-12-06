@@ -5,6 +5,7 @@
  */
 import type * as THREE from 'three'
 import {BUS_SEATS} from './types.ts'
+import {simRandom} from '../sim/random.ts'
 
 export type RiderPhase = 'b' | 's' | 'a'
 
@@ -58,7 +59,7 @@ export function occupiedSeats(bus: number): Map<number, number> {
 }
 
 /** 在空座里随机挑一个（都满了就随便挑）；rand 可注入，测试用。 */
-export function pickSeat(bus: number, rand: () => number = Math.random, exclude = -1): number {
+export function pickSeat(bus: number, rand: () => number = simRandom.stream('missions'), exclude = -1): number {
   const taken = occupiedSeats(bus)
   const free: number[] = []
   for (let i = 0; i < BUS_SEATS.length; i++) if (!taken.has(i) && i !== exclude) free.push(i)

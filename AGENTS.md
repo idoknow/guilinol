@@ -48,6 +48,7 @@ npm test                     # 基础测试
 npm run test:unit            # 经济、任务、违章判定纯逻辑单测（约 3 s，CI 必跑），分层见 docs/testing.md
 npm run docs:check           # 文档索引、链接、头部检查
 npm run perf                 # 性能采样
+npm run check:random         # 模拟里没有未标记的 Math.random()（见 docs/replay.md）
 npm run verify:walk          # 步行回归（另有 verify:ride / verify:flight 等，见 package.json）
 uv sync --locked             # 管线 Python 依赖
 ```
@@ -63,7 +64,7 @@ uv sync --locked             # 管线 Python 依赖
 5. **守住帧预算。** 新增物体、特效、玩法前对照 `docs/perf-budget.md`；PR 附与 main 的性能对比，变差要说明原因。手机优先，iOS 内存最紧。
 6. **大文件先拆再加。** 单文件超过 1500 行时，不要继续往里加新功能，先按"系统 + 它拥有的状态"拆出去。
 7. **钱和物品不在客户端说了算。** 余额以服务端钱包为准：客户端照常调用钱包命令本地记账，交易经 `POST /api/economy/settle` 由服务端按 `lib/economy.ts` 裁定入账，云存档里的 `money` 被钱包余额覆盖。新增发钱的来源先在 `lib/economy.ts` 的 `REWARD_RULES`（或任务表）登记上限，否则服务端拒绝；服务端发起的扣费用 `server/economy.mjs` 的 `walletCharge`。反作弊检测规则不进公开仓库。见 [服务端权威经济](docs/economy.md)。
-8. **模拟里的随机要可复现。** 新写的模拟逻辑（交通、NPC、任务）用带种子的随机数，不用 `Math.random()`；纯视觉抖动除外。
+8. **模拟里的随机要可复现。** 模拟逻辑（交通、行人、天气、任务）用 `web/src/sim/random.ts` 的 `simRandom.stream('<系统>')`，不用 `Math.random()`；纯视觉/音效抖动、ID、界面挑选可以保留 `Math.random()`，但同一行要写 `// rng:visual|audio|id|ui|net|module` 标记，`npm run check:random` 检查。玩家输入只经 `walkInput` 的 `read()` / `readRideControls()` 和键盘事件进入模拟，这样才能被录制和 `?replay=` 回放；新增输入通道要接入录制。见 [录制与回放](docs/replay.md)。
 9. **副玩法实现统一接口。** 实现 `PlayModule`（`enter` / `exit` / `fixedUpdate` / `update` / `dispose`），进入和退出都经 `playModules`，帧由主循环给，不自己起循环；真正的清理写在 `dispose`，退出后 three.js 资源和自建 WebGL 上下文要释放干净。非副玩法确需的 `requestAnimationFrame` 在 `scripts/check-raf.mjs` 登记理由（`npm run check:raf`）。见 [副玩法模块](docs/play-modules.md)。
 10. **存档字段改动带迁移和样本。** 新增、改名或删除 `glol.save.v1` 的字段，同一个 PR 里要登记 `lib/save-schema.ts`（新增可选字段登记 `SAVE_V2_FIELDS`；改名、改含义、删除要升 `SAVE_SCHEMA_VERSION` 并加迁移函数），补 `scripts/fixtures/saves/` 样本，`npm run test:save` 通过。见 [存档与云存档](docs/cloud-save.md)。
 

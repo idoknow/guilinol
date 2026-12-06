@@ -1,0 +1,132 @@
+# 随机数、输入录制与回放
+
+> 状态：现行
+> 负责范围：模拟用的带种子随机数、每帧输入录制、`?replay=` 确定性回放
+> 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
+> 最后核对：2026-12-06
+
+线上反馈里涉及交通、角色物理的问题，靠 `?view=` 跳到坐标往往复现不了。本模块让模拟可重复：模拟里的随机数都来自一个会话种子，客户端始终在内存里录着最近约 60 秒的输入；把录制文件交给 `?replay=`，同一构建、同一世界包上会按同样的输入走出同样的结果。
+
+## 怎么用
+
+### 导出录制
+
+录制默认开着，只存在内存里，不上传。控制台执行：
+
+```js
+__glolReplay.download()   // 下载最近约 60 秒，文件名 glol-replay-<时间>.json
+__glolReplay.export()     // 返回同样内容的对象
+```
+
+### 回放
+
+把文件放到同源可访问的位置（本地开发可放 `web/public/`，或用 Playwright 的 `page.route` 提供），打开：
+
+```
+/?mode=walk&replay=/glol-replay-xxx.json
+```
+
+可选参数：`replaySpeed=2|4|8`（每 n 帧只画一帧，模拟照常逐帧推进，用于 SwiftShader 加速）、`replayPaused`（就绪后先暂停）。也可以在已加载的页面里执行 `__glolReplay.load(file)`。
+
+回放先把角色放到起点、恢复天色和红绿灯时钟、按录制的种子重新加载当前交通格，然后逐帧喂回录制的帧时间和输入。左上角的回放条：
+
+| 操作 | 按钮 | 键盘 |
+|---|---|---|
+| 暂停 / 继续 | 暂停 | 空格 |
+| 暂停时单步一帧 | 单步 | `.` |
+| 自由相机（只改画面，不影响模拟） | 自由相机 | `C`；WASD 移动、QE 升降、Shift 加速、拖动画面转向 |
+| 倍速 | 1× / 2× / 4× / 8× | — |
+| 从头再放 | 重放 | — |
+
+回放期间真实的键盘、鼠标输入不进游戏。结束后 `__glolReplay.result` 给出终点状态，控制台打印 `[replay] done …`；`__glolReplay.divergence` 非空表示输入读取次数和录制时不一致（多半是构建或世界包不同，或用了下面"约束"里没录到的操作）。
+
+### 写模拟代码时
+
+```ts
+import {simRandom} from '../sim/random'
+const random = simRandom.stream('traffic')   // 模块级拿一次，之后 random() 返回 [0,1)
+```
+
+纯视觉、音效、ID、界面挑选可以继续用 `Math.random()`，但同一行要加标记注释：`// rng:visual`、`rng:audio`、`rng:id`、`rng:ui`、`rng:net`，副玩法内部（牌局、米粉店等，不在回放范围）用 `rng:module`。`npm run check:random` 检查 `web/src` 和 `lib` 里没有标记的 `Math.random()`。
+
+## 设计与接口
+
+### 随机数服务（`web/src/sim/random.ts`）
+
+- 会话种子 `simRandom.seed`；每个命名流的起始状态 = FNV-1a(种子, 流名) 再打散，生成器是 mulberry32（32 位状态）。
+- 流按系统分开，一个系统多抽少抽不影响别的系统：
+
+| 流名 | 使用者 |
+|---|---|
+| `traffic:<格>` | 每个 512 m 交通格的 `Traffic` 模拟（`traffic/index.ts` 的 `trafficRandom`） |
+| `traffic` | `Traffic` 构造的默认随机源 |
+| `traffic:vehicle-appearance` | 车辆外观抽样 |
+| `crowd` | 行人、骑手外观与步态相位，被撞倒的方向（`crowd.ts`、`rider-pool.ts`、`knock.ts`） |
+| `weather` | 雨丝分布（`look/rain.ts`）；天气本身由服务端全服时间决定 |
+| `missions` | 执勤违章生成和逃逸、共享电驴转弯打滑、公交换座（`traffic-duty/*`、`traffic/duty-traffic.ts`、`walk/shared-ebike-logic.ts`、`bus/*`） |
+
+- `stream(name)` 返回的函数始终读同一个流；`reseed(seed)`、`restore(snapshot)` 会把已经发出去的流一起倒回，系统不用重建。`snapshot()` 返回 `{seed, streams}`，`draws()` 返回自上次 reseed/restore 起各流抽了几次。
+- 性能门禁的 `?verify&perfSeed=N` 仍用原来的线性同余序列，保证 route-perf 与 main 可比。
+- 外观类流（名字以 `appearance` 结尾）只跟着画面走：抽多少次取决于相机看见谁，不参与模拟，回放比较时忽略。
+
+### 模拟时钟（`web/src/sim/clock.ts`）
+
+- `simNowMs()`：主循环每个固定步加 1000/60 ms；主循环还没跑（Node 测试、工具脚本）时退回 `performance.now()`。模拟里的计时用它，不用墙钟。交通的让行停车 `holdUntil`（`traffic/sim.ts` 的 `stopActor`、`traffic/contact.ts` 的 `trafficCommands.hold`）已改用它。
+- 世界时钟 `worldNow()`（`global-time.ts`）在回放时被钉住：`pinWorldClock(锚点 worldMs)` 之后 = 锚点时间 + 模拟时钟走过的时间。公交车队按时刻表走、读的就是它；钉住时 `onWorldClockPinned` 通知公交把每辆车按时刻表重置到该时刻（`lib/bus-fleet.mjs` 的 `resync`），本地步进的 dt 也改由世界时钟给。
+
+### 录制（`web/src/sim/replay.ts` 的 `inputTape`）
+
+主循环每帧调用 `replayHost.frame(elapsedMs)`（`main.ts` 的 `animate`）。录制模式下帧时间先量化到 0.01 ms 再交给 `gameLoop.beginFrame`，所以录下来的就是模拟实际用的值。每帧记录：
+
+- 帧时间；
+- 本帧开始前发生的事件：按键按下/松开（输入框里的打字不录）、视角拖动 `rotate(dx,dy)`、缩放、视角切换；
+- 角色每次读取的移动输入 `walkInput.read()`（左右、前后各保留 3 位小数，奔跑/下蹲/跳跃/上浮/下潜按位存：1/2/4/8/16）；
+- 每次读取的载具操控 `readRideControls()`（只存非零字段）。
+
+每 10 秒取一个锚点（只在上一帧角色读过输入、即玩家在操控时取）：角色位置、相机朝向、载具、时刻与天气、世界时钟、红绿灯时钟、固定步余量 `alpha`、所有随机流的状态。保留覆盖最近 60 秒的最早锚点之后的帧，导出从该锚点开始。
+
+### 文件格式（JSON）
+
+```jsonc
+{
+  "format": "glol.replay", "version": 1,
+  "build": "<40 位构建 SHA>", "world": "world-563865fdfc09", "seed": 123456789,
+  "recordedAt": "2026-12-06T12:00:00.000Z", "durationMs": 61234.5,
+  "start": {"x": 0, "y": 0, "z": 0, "yaw": 0, "pitch": 0.38, "vehicle": "foot", "hour": 13.5, "weather": "clear",
+            "worldMs": 1796572800000, "signals": 812.4, "alpha": 0.42, "rng": {"seed": 123456789, "streams": {"traffic:3_-2": 2861541234}}},
+  "frames": [[16.67], [16.7, [["k", "d", "KeyW", "w", 0]], [[0, 1, 0]]], [16.66, 0, [[0.5, 1, 1]], [{"horn": true}]]],
+  "end": {"x": 0, "y": 0, "z": 0, "yaw": 0, "vehicle": "foot", "frames": 3600, "draws": {}, "traffic": "9c1f03aa"}
+}
+```
+
+`frames[i] = [帧时间 ms, 事件[] | 0, 移动读取[] | 0, 载具读取[] | 0]`，末尾空项省略。事件：`["k", "d"|"u", code, key, repeat]`、`["o", dx, dy]`、`["z", delta]`、`["v"]`。`end` 是导出时现场的终点，用于比较回放与原会话。60 秒步行约 3600 帧，文件约 100–200 KiB（gzip 后约 20 KiB）。
+
+### 回放（`web/src/sim/replay-host.ts`）
+
+1. 下载文件，`simRandom.restore(start.rng)`。
+2. 等角色就绪，`walkTo` 到起点；设时刻与天气；等起点周围分块和碰撞就绪。
+3. 等交通模块载入，再次 restore 随机流，交通系统 `replay.reset()`：丢掉当前格（作废还在下载的旧格）并暂停，从恢复后的流重新加载交通格；暂停期间新格既不步进也不做展示（展示会回写 actor）。加载完后再 `walkTo` 一次，等分块和地标全部下载完。
+4. 恢复相机朝向，钉住世界时钟（公交按时刻表重置），`replay.release(signals)` 重置红绿灯时钟，第三次 restore 随机流，`gameLoop.reset(alpha)`，开始逐帧喂入。准备阶段角色收到的输入恒为零。
+5. `?verify` 下每帧记一行 trace（随机流抽取次数、交通哈希、相机位置），`__glolReplay.trace` 可读；`verify:replay` 用它报告两次回放第一次分开的帧。
+
+交通系统对外的回放接口（`traffic()` 返回值的 `replay`）：`signalNow()`、`reset()`、`loaded`、`release(signalNow)`、`hash()`（交通模拟 actor 数、模拟时间和每个 actor 位置按 1 cm 取整的哈希）。
+
+## 约束
+
+- 同一构建、同一世界包才保证一致；版本不同时控制台警告，仍会尝试回放。
+- 回放从锚点开始，锚点时如果在载具上，回放从同一位置步行开始（控制台警告），后面的载具输入会分叉。上下车、交互键（F 等）通过录下的按键事件重放；屏幕上的触摸按钮（非摇杆）目前没录。
+- 交通是从种子重新生成的，和原会话锚点时刻的车流不是同一批车；要复现"某辆车"的问题，录制要从会话开头开始（锚点前没有交通历史）。
+- **已知缺口（还不是 100% 一致）**：同一份录制回放 5 次，多数逐位一致且与原会话终点误差 0.000 m，但仍有约 1/5 的回放在开头几帧出现毫米级差异并累积（实测终点差 0.32 m）。关掉交通、关掉公交都会出现，所以根源在角色物理一侧；最可能是 Rapier 世界里碰撞体的插入顺序随分块异步加载的先后变化（Rapier 只在相同构建顺序下逐位确定）。下一步：回放就绪时按固定顺序重建起点周围的碰撞体，或在释放前比对 `__glolReplay.trace` 与碰撞体列表定位。交通格首帧 actor 位置的两种结果（随机抽取次数一致）可能是同一根源。
+- 仍有读墙钟的模拟逻辑（如格斗硬直的 `performance.now()`、部分玩法计时的 `Date.now()`、坐公交时换座的计时），回放到这类状态时可能分叉；遇到就改成读 `simNowMs()`。
+- 联机多人不回放：回放时其他玩家的位置不在录制里。
+- 反馈单自动附带录制（需求第 4 条）还没接；目前由开发者在控制台导出。
+
+## 验收
+
+```sh
+npm run check:random                     # 没有未标记的 Math.random()（CI unit 工作流也跑）
+npm run test:replay                      # 随机流、模拟时钟、录制往返的单测（约 1 s，CI 也跑）
+CHROMIUM=/usr/bin/chromium npm run verify:replay   # 开着交通和公交录一段步行，再回放 5 次
+```
+
+通过标准：5 次回放的终点（位置、朝向、载具、帧数、交通哈希、模拟随机流的抽取次数）完全一致，且没有 divergence。脚本同时打印每次回放终点与原会话的距离（保真度，仅报告）。可用 `REPLAY_FILE=<文件>` 回放已有录制，`REPLAY_RUNS`、`REPLAY_RECORD_S` 调整次数与录制时长，`REPLAY_TRAFFIC=0` 关掉街道交通，`REPLAY_QUERY=&busFleet=empty` 追加参数。

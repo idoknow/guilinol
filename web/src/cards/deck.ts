@@ -2,7 +2,7 @@ import type {CardColor, CardView} from './types'
 
 /** 可复现随机：验证脚本用固定种子跑完整牌局。 */
 export function makeRng(seed?: number): () => number {
-  let s = (seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0
+  let s = (seed ?? Math.floor(Math.random() * 2 ** 31)) >>> 0 // rng:module
   if (!s) s = 0x9e3779b9
   return () => {
     s ^= s << 13

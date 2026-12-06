@@ -327,7 +327,7 @@ export class PoseLayer {
         if (!busy) this.nextIn -= dt
         if (this.nextIn <= 0) {
           const pool = ACTS.map((_, i) => i).filter((i) => !ACTS[i].onTap && i !== this.last)
-          this.act = this.last = pool[Math.floor(Math.random() * pool.length)]
+          this.act = this.last = pool[Math.floor(Math.random() * pool.length)] // rng:ui
           this.actT = 0
         }
       } else {
@@ -335,7 +335,7 @@ export class PoseLayer {
         if (busy) this.interrupt()
         if (this.actT >= total(ACTS[this.act])) {
           this.act = -1
-          this.nextIn = 5 + Math.random() * 5
+          this.nextIn = 5 + Math.random() * 5 // rng:ui
         }
       }
       for (const [i, at] of [[this.prev, this.prevT], [this.act, this.actT]]) {

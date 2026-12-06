@@ -145,7 +145,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(!quiet)update('offline')
     if(disposed)return
     const backoff=fixed??Math.min(1000*2**Math.min(attempt++,5),16000)
-    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4)))
+    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4))) // rng:net
   }
   async function connect(quiet=false){
     if(landingPaused||disposed)return

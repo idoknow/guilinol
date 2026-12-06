@@ -146,7 +146,7 @@ export class MissionRunnerEngine {
     this.settled = false
     this.deliveredByCar = false
     this.attemptStartedAt = Date.now()
-    this.attemptNonce = `${this.attemptStartedAt}_${Math.random().toString(36).slice(2, 7)}`
+    this.attemptNonce = `${this.attemptStartedAt}_${Math.random().toString(36).slice(2, 7)}` // rng:id
     this.timerRemaining = def.steps[0]?.timer ?? null
     this.brakeCooldownUntil = this.simTime + BRAKE_COOLDOWN_SEC
     this.wasCrashed = false

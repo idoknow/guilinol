@@ -12,6 +12,7 @@ import {isFirstPerson, onViewMode, toggleViewMode} from '../walk/view-mode'
 import {STICK_RUN_MAG, thumbStick} from '../lib/indoor-touch'
 import {touchUi} from './input-mode'
 import {mountThumbLayout} from './thumb-layout'
+import {inputTape} from '../sim/replay'
 import {createVehicleControls, type BoatHudState, type CarGearboxHudSync, type VehicleRideControlInput} from './vehicle-controls'
 
 export interface WalkGearKeyContext {
@@ -46,6 +47,8 @@ function safeCapture(el:Element, pointerId:number) {
 export interface InputSample {right:number;forward:number;run:boolean;crouch:boolean;ascend:boolean;dive:boolean;blocked:boolean}
 
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
+  // IDOK-936: camera input goes through the replay tape (recorded live, fed back from the file during ?replay).
+  inputTape.bindCamera({rotate,zoom,view});rotate=inputTape.rotate(rotate);zoom=inputTape.zoom(zoom);view=inputTape.view(view)
   const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
 // 键位可改：keys 里存物理 code，判定时问 keymap 这个 code 现在是不是在做该动作。
 const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,action))on=true});return on}
@@ -563,11 +566,13 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     /** Movement intent for this frame; consumes the pending jump. */
     read(dt?:number){
       const axes=frameSample??sampleAxes();frameSample=null
-      if(axes.blocked)return {right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false}
+      if(axes.blocked)return inputTape.move({right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false})
       const jumped=jump;jump=false
-      return {right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped,ascend:axes.ascend,dive:axes.dive}
+      return inputTape.move({right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped,ascend:axes.ascend,dive:axes.dive})
     },
-    readRideControls():VehicleRideControlInput{
+    /** Vehicle controls for this frame (horn, gears, toggles); recorded / replayed by the input tape. */
+    readRideControls():VehicleRideControlInput{return inputTape.ride(this.readRideControlsLive())},
+    readRideControlsLive():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){
         // 只开着地图：方向键留着继续开（read() 会读）；喇叭、换挡这些一次性操作本来就进不来，这里照样返回空。
         if(!isOnlyMapOpen()&&(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null))clearTransientInput(true)
