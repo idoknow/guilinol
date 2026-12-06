@@ -231,7 +231,7 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
 export function flyingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   if (!bound) return null
   const tt = t ?? bound.lastT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { P, inv, swing, refs, nearest } = bound
   const ref = refs.get(slot) ?? flySeatFor(nearest(tt), slot)
   const sm = new THREE.Matrix4()

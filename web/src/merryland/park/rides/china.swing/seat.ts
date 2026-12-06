@@ -253,7 +253,7 @@ export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] |
   const b = bound
   if (!b) return null
   const tt = t ?? b.lastT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { origin, lay, pr } = b
   const nChairs = lay.nOut + lay.nIn
   if (nChairs <= 0) return null

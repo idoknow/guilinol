@@ -78,9 +78,10 @@ function hits(o, x, z, r) {
   return Math.hypot(Math.max(ox, 0), Math.max(oz, 0)) < r
 }
 
-/** 碰撞表同源（静态 + 地形墙 + 围合 / 迷宫 / 片区额外）：返回第一个碰到的标签（跳过 skip）。 */
+/** 碰撞表同源（静态 + 地形墙 + 围合 / 迷宫 / 片区额外）：返回第一个碰到的标签（跳过 skip：单个标签或标签 Set）。 */
 export function hitLabel(x, z, r, obs, skip) {
-  for (const list of [MLD_OBSTACLES, reliefAll(), obs]) for (const o of list) if (o.label !== skip && hits(o, x, z, r)) return o.label
+  const skipped = skip instanceof Set ? l => skip.has(l) : l => l === skip
+  for (const list of [MLD_OBSTACLES, reliefAll(), obs]) for (const o of list) if (!skipped(o.label) && hits(o, x, z, r)) return o.label
   return null
 }
 
@@ -128,13 +129,13 @@ export async function checkUnseat(id, unseatPath, opts) {
     for (const [x, z] of samplePath(path)) {
       if (Math.hypot(x - p0[0], z - p0[1]) <= STAND_FREE_M) continue
       const rr = Math.hypot(x - e0[0], z - e0[1]) < 0.5 ? 0.05 : r
-      let hit = hitLabel(x, z, rr, w.obs, own)
-      // 穿越口内可能同时压着几种已登记的栏（上客道栏 + 迷宫隔栏）：逐个剔掉再查，直到没碰或碰到没登记的
-      let obs = w.obs
-      while (hit !== null && (opts.cross ?? []).some(c => c.label === hit && outsideDist(c.zone, x, z) <= 0)) {
-        const skip = hit
-        obs = obs.filter(o => o.label !== skip)
-        hit = hitLabel(x, z, rr, obs, own)
+      // 穿越口内可能同时压着几种已登记的栏（上客道栏 + 迷宫隔栏）：逐个加进跳过集再查，直到没碰或碰到没登记的。
+      // 每轮跳过集严格变大（标签在三张表里都跳），标签有限 → 必停（栏在 MLD_OBSTACLES / reliefAll 里也不会原地打转）。
+      const skipped = new Set(own ? [own] : [])
+      let hit = hitLabel(x, z, rr, w.obs, skipped)
+      while (hit !== null && !skipped.has(hit) && (opts.cross ?? []).some(c => c.label === hit && outsideDist(c.zone, x, z) <= 0)) {
+        skipped.add(hit)
+        hit = hitLabel(x, z, rr, w.obs, skipped)
       }
       assert.ok(hit === null, `${tag}：(${x.toFixed(2)}, ${z.toFixed(2)}) 进了 ${hit}`)
     }

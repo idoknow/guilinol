@@ -226,7 +226,7 @@ export function shipSeat(
 export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   if (!bound) return null
   const tt = t ?? bound.lastT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { pose, plat, inv, keel, list } = bound
   const ref = shipSeatFor(list, slot)
   const local = shipSeatLocal(ref, keel)

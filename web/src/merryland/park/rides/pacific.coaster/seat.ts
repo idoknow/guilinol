@@ -202,7 +202,7 @@ const deckH = (x: number, z: number): number => Math.max(0, DECK_Y - groundHeigh
 export function coasterUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   if (!bound) return null
   const tt = t ?? bound.lastT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const e0 = COASTER_UNSEAT_EXIT
   if (!e0) return null
   const { pose, list, eye } = bound

@@ -262,7 +262,7 @@ export function journeyUnseatPath(slot: number, t?: number): readonly UnseatPt[]
   const tr = bound
   if (!tr) return null
   const tt = t ?? seatT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { car, k } = seatOf(slot)
   const cm = new THREE.Matrix4()
   tr.carLocal(car, tt, cm)

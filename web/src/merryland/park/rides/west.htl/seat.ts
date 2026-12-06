@@ -200,7 +200,7 @@ export function htlSeat(
 export function htlUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   if (!bound) return null
   const tt = t ?? bound.lastT
-  if (!Number.isFinite(tt)) return null
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { rest, lift, desk, list } = bound
   const ref = htlSeatFor(list, slot)
   const s = htlSeatLocal(ref, desk)

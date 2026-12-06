@@ -124,6 +124,8 @@ export const FLOW_BIG: Readonly<Record<string, BigRideId>> = {
 }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+/** 站台台面高（m）：缺省 / 非有限 / 负值都按 0（地面站台）。 */
+const deckOf = (y: number | undefined) => (y !== undefined && Number.isFinite(y) ? Math.max(0, y) : 0)
 const smooth = (u: number) => {
   const x = clamp(u, 0, 1)
   return x * x * (3 - 2 * x)
@@ -491,7 +493,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   }
 
   /** 队位 k 的弧长：队头在轨道末端，k 人之后往牌坊方向退 k × 0.7 m（溢出的停在牌坊）。 */
-  const slotS = (k: number) => clamp(qOff + qOnly.len - k * QUEUE_SPACING_M, qOff + ARCH_OUT_M, track.len)
+  const slotS = (k: number) => clamp(qOff + qOnly.len - (Number.isFinite(k) ? k : 0) * QUEUE_SPACING_M, qOff + ARCH_OUT_M, track.len)
 
   /** 甲板坡：过闸段末尾抬到甲板、出口段开头从 exitH 走下来（smoothstep，峰值坡度 1:3；轨道比坡短就整条当坡）。 */
   function lift(): number {
@@ -583,8 +585,11 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     let pts: XZ[] = []
     upH = []
     for (const p of path) {
+      const h = p.length > 2 ? (p as readonly [number, number, number])[2] : 0
+      // 非有限点（NaN / ±Infinity）：放弃走线照旧直线（否则 blendS / 弧长成 NaN / Infinity，永远到不了 platform）
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(h)) return false
       pts.push([p[0], p[1]])
-      upH.push(p.length > 2 ? Math.max(0, (p as readonly [number, number, number])[2]) : 0)
+      upH.push(Math.max(0, h))
     }
     const e0 = geo.exitPath[0]
     const last = pts[pts.length - 1]
@@ -702,8 +707,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     admit(slot = 0) {
       if (stage !== 'queue') return false
-      seatSlot = Math.max(0, Math.floor(slot))
-      deck = Math.max(0, geo.loadY ?? 0)
+      seatSlot = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0
+      deck = deckOf(geo.loadY)
       const rest = trackTail(track, s)
       track = makeTrack([...rest, ...geo.board.slice(1)])
       s = 0
@@ -743,7 +748,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
         seatP.x = ux
         seatP.z = uz
         const g = env.ground(ux, uz)
-        exitH = Math.max(0, geo.loadY ?? 0)
+        exitH = deckOf(geo.loadY)
         seatP.y = exitH > 0 ? g + exitH : g
         const e1 = geo.exitPath[geo.exitPath.length - 1]
         seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
@@ -752,7 +757,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       return emit('unseat')
     },
     step(dt, env) {
-      if (!(dt > 0)) return
+      if (!(dt > 0 && Number.isFinite(dt))) return
       stageT += dt
       switch (stage) {
         case 'idle':
