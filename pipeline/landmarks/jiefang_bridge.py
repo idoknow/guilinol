@@ -349,7 +349,7 @@ def bridge(model):
             z=side*21.45
             model.mesh([(xa,soffit(xa),z),(xb,soffit(xb),z),(xb,-.36,z),(xa,-.36,z)],[[0,1,2],[0,2,3]],'white')
     west_bank(model)
-    interchange(model)
+    interchange(model,surface)
 
 
 if __name__=='__main__':
