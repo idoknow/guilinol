@@ -8,5 +8,10 @@
 import type { KartPose } from '../../lands/europe/kart.ts'
 
 export type KartHelmPose = (k: number, t: number, out: KartPose, v1u: number) => boolean | null
+/**
+ * 背景绕圈车（P06b 让道 / 独跑陪跑）：karts.ts 画第 i 辆绕圈车前先问 racer(i, t, out)；null = 照 V1 kartPose。
+ * 场景车手读的是同一份车矩阵，所以人跟车走。钩子没挂（或 karts.ts 还没接这一行）时大奖赛照旧把绕圈车当推不动的障碍。
+ */
+export type KartHelmRacer = (i: number, t: number, out: KartPose) => boolean | null
 
-export const kartHelm: { pose: KartHelmPose | null } = { pose: null }
+export const kartHelm: { pose: KartHelmPose | null; racer?: KartHelmRacer | null } = { pose: null, racer: null }

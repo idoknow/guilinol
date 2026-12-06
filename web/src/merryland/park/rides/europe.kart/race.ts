@@ -96,6 +96,29 @@ export const PIT_R2 = PIT_IN_S + LOOP_L * (RACE_LAPS + 1)
 /** 没轮到进站的车停等处（进站口前，西发夹出口外侧）。 */
 const HOLD_BACK = 4
 
+// ── 背景绕圈车（P06b：独跑陪跑 + 让道） ─────────────────────────────
+
+/** karts.ts 最近这么多秒内问过绕圈车位姿（钩子活着）才接管；不活 = 照旧当推不动的障碍。 */
+const BG_LIVE_S = 0.5
+/** 追相位：误差增益、最快 / 最慢（× V1 限速剖面）；落后这么多米以内追，再远就放慢等它套一圈。 */
+const BG_GAIN = 0.8
+const BG_FAST = 1.2
+const BG_SLOW = 0.5
+const BG_CATCH_M = 15
+/** 让道：同横带跟比赛车至少隔（车身长之外）多少米、往前看多远、往后看多远。 */
+const BG_FOLLOW_M = 3
+const BG_LOOK_M = 16
+const BG_BACK_M = 12
+/** V1 绕圈车车身偏航（kart.ts poseAt 同式）：曲率 × 1.6 × min(1, v / 5)，夹 ±0.5。 */
+const BG_YAW_MAX = 0.5
+/** 跑在相位前头超过这么多米（要减速等）就靠边慢行。 */
+const BG_ASIDE_M = 2
+/** 独跑对手集结位：玩家并线那一刻在并线点前后多少米、横向（避开并线车道 d = D_EDGE）。 */
+const OPP_SLOTS: readonly (readonly [number, number])[] = [[3, 1.0], [-6, 0.2], [-15, -0.4]]
+/** 对手配速（× V_TOP）：好好开能赢、光巡航会输。 */
+const OPP_PACE = 0.84
+const OPP_PACE_U = 0.08
+
 const sCurve = (x0: number, z0: number, x1: number, z1: number, n: number): [number, number][] => {
   const out: [number, number][] = []
   for (let i = 0; i <= n; i++) {
@@ -144,10 +167,23 @@ export function rng(seed: number): () => number {
 // ── 状态 ─────────────────────────────────────────────────────────────
 
 export type Phase = 'grid' | 'out' | 'loop' | 'in' | 'park'
+/** 背景绕圈车接管后的角色：back = 让道 + 追回自己的 V1 相位（追上就交还）；form = 独跑对手在出站口集结；race = 对手参赛。 */
+export type BgRole = 'back' | 'form' | 'race'
 
 export interface Car {
+  /** 乘坐车 = 车位号；绕圈车 = 100 + 序号（只用于并列时排序）。 */
   readonly k: number
-  readonly heat: Heat
+  /** 绕圈车序号（−1 = 乘坐车）。 */
+  readonly bg: number
+  /** 绕圈车：未参赛时挂在占位场（不在 heats 里），独跑当对手时并进玩家那一场。 */
+  heat: Heat
+  role: BgRole | null
+  /** form：集结目标（并线点前后米数 fo、横向 fd、到位时刻 ft）。 */
+  fo: number
+  fd: number
+  ft: number
+  /** back：追相位的带符号误差（米）。逐帧连续跟踪，不因被挡落后几米就从「追」翻成「等一圈」；NaN = 刚转回，重新选追 / 等。 */
+  eb: number
   /** 这辆车本趟的 V1 出发时刻（同一场里各车可以不同：先坐上的车在车位上等玩家）。 */
   readonly dep: number
   ph: Phase
@@ -184,6 +220,8 @@ export interface Car {
   side: number
   sideT: number
   pushed: boolean
+  /** 绕圈车：同带前车贴着（自己也走不动），后面的比赛车不能把它往前顶，照常自己停。 */
+  jam: boolean
 }
 
 export interface Heat {
@@ -250,6 +288,16 @@ const STEER_TAU = 0.15
 /** 横移速度 → 车头偏角（分母压到 ≥ 2.5 m/s：停等 / 低速挪车不甩头）。 */
 const steerOf = (lat: number, v: number) => clampAbs(-0.8 * Math.atan2(lat, Math.max(2.5, v)), 0.3)
 export const gapNeed = (s: number, d: number) => CAR_LEN_LOOP / Math.max(0.3, 1 + loopK(s) * d)
+/** V1 限速剖面（kart.ts poseAt 同一插值）。 */
+const profV = (s: number) => {
+  const L = LOOP.length
+  const f = (((s % L) + L) % L) / LOOP.step
+  const a = Math.floor(f) % LOOP.n
+  const b = (a + 1) % LOOP.n
+  return LOOP.speed[a] + (LOOP.speed[b] - LOOP.speed[a]) * (f - Math.floor(f))
+}
+/** V1 绕圈车在弧长 s、车速 v 时的甩尾偏航。 */
+const bgYaw = (s: number, d: number, v: number) => clampAbs(YAW_GAIN * kEff(loopK(s), d) * Math.min(1, v / 5), BG_YAW_MAX)
 
 /** 主赛道位姿：中心线 + 横移；绕前轴甩尾。 */
 function loopPose(c: Car, out: KartPose): KartPose {
@@ -328,9 +376,13 @@ export interface Race {
   view(): RaceView | null
   /** 玩家这班完赛结果（冲线或限时到后才有）。 */
   result(): RaceResult | null
-  /** 还有车归大奖赛管。 */
+  /** 钩子：第 i 辆背景绕圈车位姿；null = 不归大奖赛管（照 V1 kartPose）。 */
+  racer(i: number, t: number, out: KartPose): boolean | null
+  /** 还有车归大奖赛管（含接管中的绕圈车）。 */
   busy(): boolean
   readonly cars: (Car | null)[]
+  /** 接管中的绕圈车（null = 照 V1）。 */
+  readonly bgs: (Car | null)[]
   readonly heats: Heat[]
   clock(): number
   rankOf(c: Car): number
@@ -351,6 +403,11 @@ export function createRace(o: RaceOpts): Race {
   let driving = false
   const inp: RaceInput = { x: 0, y: 0 }
   let fireReq = false
+  /** 背景绕圈车：接管中的车、karts.ts 最后一次问位姿的时刻、未参赛时挂的占位场（不进 heats）。 */
+  const bgs: (Car | null)[] = new Array(KART_RACERS).fill(null)
+  let bgCallT = -Infinity
+  const BG_HEAT: Heat = { id: 0, depT: NaN, go: NaN, closed: false, player: false, wait: false, cars: [] }
+  const isBg = (c: Car | null | undefined): boolean => !!c && c.bg >= 0 && c.role !== 'race'
 
   const goTarget = (h: Heat): number => {
     if (h.wait) return Infinity
@@ -420,10 +477,10 @@ export function createRace(o: RaceOpts): Race {
   const addCar = (k: number, h: Heat, dep: number): Car => {
     const r = rng((o.seed ^ (h.id * 0x9e37)) + k * 7919)
     const c: Car = {
-      k, heat: h, dep, ph: 'grid', q: bayQOut(k), r: 0, d: 0, dl: 0, sy: 0, v: 0,
+      k, bg: -1, heat: h, role: null, fo: 0, fd: 0, ft: NaN, eb: NaN, dep, ph: 'grid', q: bayQOut(k), r: 0, d: 0, dl: 0, sy: 0, v: 0,
       react: 0.1 + 0.3 * r(), u: r(), pace: 0.9, line: 0.5 + 0.5 * r(), bias: (r() - 0.5) * 1.2, drifter: false,
       drift: false, charge: 0, boostT: 0, fullT: -Infinity, yawD: 0,
-      finT: NaN, place: NaN, dnf: 0, pitR: NaN, dEntry: D_EDGE, side: 0, sideT: -Infinity, pushed: false,
+      finT: NaN, place: NaN, dnf: 0, pitR: NaN, dEntry: D_EDGE, side: 0, sideT: -Infinity, pushed: false, jam: false,
     }
     h.cars.push(c)
     cars[k] = c
@@ -445,9 +502,112 @@ export function createRace(o: RaceOpts): Race {
   }
   const removeCar = (c: Car) => {
     cars[c.k] = null
-    const i = c.heat.cars.indexOf(c)
-    if (i >= 0) c.heat.cars.splice(i, 1)
-    if (c.heat.cars.length === 0) heats.splice(heats.indexOf(c.heat), 1)
+    const h = c.heat
+    const i = h.cars.indexOf(c)
+    if (i >= 0) h.cars.splice(i, 1)
+    if (h.cars.some(j => j.bg < 0)) return
+    // 乘坐车都交还了：陪跑的绕圈车退场，回去追自己的 V1 相位
+    for (const j of h.cars) toBack(j)
+    h.cars.length = 0
+    heats.splice(heats.indexOf(h), 1)
+  }
+  const toBack = (c: Car) => {
+    c.heat = BG_HEAT
+    c.role = 'back'
+    c.eb = NaN
+    c.drift = false
+    c.charge = 0
+    c.boostT = 0
+  }
+
+  // ── 背景绕圈车 ──
+  /** 有比赛在跑（或玩家已坐上、要发灯）：绕圈车全部接管，让道 / 陪跑。 */
+  const raceOn = (): boolean => {
+    for (const c of cars) if (c && (c.ph === 'out' || c.ph === 'loop' || c.ph === 'in' || (c.ph === 'grid' && !Number.isNaN(c.heat.go)))) return true
+    for (const h of heats) if (h.player && !h.closed) return true
+    return false
+  }
+  /** 在 t0 时刻按 V1 位姿接过第 i 辆绕圈车（弧长、车速、偏航都与 kartPose 同式 → 不瞬移）。 */
+  const takeBg = (i: number, t0: number) => {
+    const s = kartRacerS(i, t0)
+    const v = profV(s)
+    const r = rng((o.seed ^ 0x6267) + i * 7919)
+    const c: Car = {
+      k: 100 + i, bg: i, heat: BG_HEAT, role: 'back', fo: 0, fd: 0, ft: NaN, eb: NaN, dep: NaN, ph: 'loop', q: 0, r: s, d: 0, dl: 0, sy: 0, v,
+      react: 0, u: r(), pace: 1, line: 0.5 + 0.5 * r(), bias: (r() - 0.5) * 1.2, drifter: false,
+      drift: false, charge: 0, boostT: 0, fullT: -Infinity, yawD: bgYaw(s, 0, v),
+      finT: NaN, place: NaN, dnf: 0, pitR: NaN, dEntry: D_EDGE, side: 0, sideT: -Infinity, pushed: false, jam: false,
+    }
+    bgs[i] = c
+  }
+  /** 独跑（玩家这场灯灭时只有自己）：挑能在玩家并线时赶到并线点前后的绕圈车当对手。 */
+  const recruit = (h: Heat, t: number) => {
+    const me = h.cars.find(isPlayer)
+    if (!me) return
+    const rem = Math.max(0, OUT_LEN - bayQOut(me.k))
+    // 玩家车出站到并线（起步 A_THR 加到巡航，估算）
+    const tA = V_CRUISE / A_THR
+    const dA = (V_CRUISE * tA) / 2
+    const tm = h.go + (rem <= dA ? Math.sqrt((2 * rem) / A_THR) : tA + (rem - dA) / V_CRUISE)
+    const span = Math.max(0, tm - t)
+    const free = bgs.filter((b): b is Car => !!b && b.role === 'back')
+    const used: Car[] = []
+    const predOf = (b: Car) => wrapL(b.r + b.v * span - MERGE_S)
+    for (const [fo, fd] of OPP_SLOTS) {
+      let best: Car | null = null
+      let bestE = Infinity
+      for (const b of free) {
+        if (used.includes(b)) continue
+        // 要少跑 lose 米：最多慢到 2 m/s 等；要多跑只能靠 BG_FAST 追一点
+        const lose = predOf(b) - fo
+        if (lose < -(BG_FAST - 1) * b.v * span - 0.5 || lose > Math.max(0, b.v - 2) * span * 0.85) continue
+        if (Math.abs(lose) < bestE) {
+          bestE = Math.abs(lose)
+          best = b
+        }
+      }
+      if (best) {
+        used.push(best)
+        join(best, h, fo, fd, tm)
+      }
+    }
+    if (used.length > 0 || free.length === 0) return
+    // 兜底（几何上不该发生）：离并线点最近的一辆
+    const b = free.reduce((a, x) => (Math.abs(predOf(x)) < Math.abs(predOf(a)) ? x : a))
+    join(b, h, OPP_SLOTS[0][0], OPP_SLOTS[0][1], tm)
+  }
+  const join = (b: Car, h: Heat, fo: number, fd: number, tm: number) => {
+    b.role = 'form'
+    b.heat = h
+    b.fo = fo
+    b.fd = fd
+    b.ft = tm
+    // 展开弧长挪到并线点同一圈（冲线 / 名次与乘坐车同一把尺）
+    b.r = MERGE_S + wrapL(b.r - MERGE_S)
+    b.finT = NaN
+    b.place = NaN
+    b.dnf = 0
+    b.pace = OPP_PACE + OPP_PACE_U * b.u
+    b.drifter = b.pace > 0.88
+    b.sideT = -Infinity
+    h.cars.push(b)
+  }
+  /**
+   * 没比赛了：接管中的绕圈车全部追上各自 V1 相位（位置、横向、偏航都对上）后一齐交还 V1。
+   * 必须一齐交：交还的车按 V1 走、推不动，接管中的车还在它前面减速追相位时会被 resolve 顶着同速跑，永远收不回来。
+   */
+  const releaseBg = () => {
+    if (raceOn()) return
+    let any = false
+    for (let i = 0; i < KART_RACERS; i++) {
+      const c = bgs[i]
+      if (!c) continue
+      if (c.role !== 'back') return
+      const s = racerS[i]
+      if (Math.abs(wrapL(s - c.r)) >= 0.06 || Math.abs(c.d) >= 0.03 || Math.abs(c.dl) >= 0.05 || Math.abs(c.sy) >= 0.01 || Math.abs(c.yawD - bgYaw(s, 0, profV(s))) >= 0.03) return
+      any = true
+    }
+    if (any) bgs.fill(null)
   }
 
   // ── 一步 ──
@@ -457,7 +617,8 @@ export function createRace(o: RaceOpts): Race {
       c.dnf = progress(c)
       if (Number.isNaN(c.finT)) {
         c.finT = Infinity
-        c.pitR = c.ph === 'loop' && c.r >= PIT_R1 - HOLD_BACK - 2 ? PIT_R2 : PIT_R1
+        // 陪跑的绕圈车不进站（下一步转回追相位）
+        if (c.bg < 0) c.pitR = c.ph === 'loop' && c.r >= PIT_R1 - HOLD_BACK - 2 ? PIT_R2 : PIT_R1
       }
     }
     const places = h.cars.map(rankOf)
@@ -521,6 +682,14 @@ export function createRace(o: RaceOpts): Race {
 
   const stepCar = (c: Car, t: number, dt: number) => {
     const h = c.heat
+    if (c.bg >= 0) {
+      // 陪跑对手冲线 / 收赛：不进站，转回追相位
+      if (c.role === 'race' && mode(c, t) === 'cool') {
+        c.role = 'back'
+        c.eb = NaN
+      }
+      if (c.role !== 'race') return stepBg(c, t, dt)
+    }
     if (c.ph === 'park') return
     if (c.ph === 'grid') {
       if (!Number.isNaN(h.go) && t >= h.go + (isPlayer(c) ? 0 : c.react)) c.ph = 'out'
@@ -575,10 +744,11 @@ export function createRace(o: RaceOpts): Race {
         }
         if (t - c.sideT < 1.2) dt0 = clampAbs(c.d + c.side * (CAR_WID + 0.2), D_MAX)
       }
-      // 背景绕圈车从后面追上来：让到一边
-      for (let i = 0; i < KART_RACERS; i++) {
-        const back = wrapL(c.r - racerS[i])
-        if (back > 0 && back < CAR_LEN + 6 && racerV[i] > c.v - 0.5 && Math.abs(c.d) < CAR_WID + 0.05) dt0 = (c.d >= 0 ? 1 : -1) * (CAR_WID + 0.1)
+      // 背景绕圈车从后面追上来：让到一边（接管后的绕圈车自己会让，这里只是兜底）
+      for (const e of obs) {
+        if (e.lane !== 0 || !(e.c === null || isBg(e.c))) continue
+        const back = wrapL(c.r - e.s)
+        if (back > 0 && back < CAR_LEN + 6 && e.v > c.v - 0.5 && Math.abs(c.d - e.d) < CAR_WID + 0.05) dt0 = clampAbs(e.d + (c.d - e.d >= 0 ? 1 : -1) * (CAR_WID + 0.1), D_MAX)
       }
       // 冷却圈按进站顺序理队：后面有该先进站（车位号更小）的同班车追上来就靠弯心让开、松点油；自己该先进站就走外侧超
       let yieldC = false
@@ -660,9 +830,10 @@ export function createRace(o: RaceOpts): Race {
     c.dl += (latT * lat - c.dl) * (1 - Math.exp(-dt / LAT_TAU))
     let dn = c.d + c.dl * dt
     // 被绕圈车从后面贴上：往一边让（限速横移，让不开就由 resolve 顶着往前走）
-    for (let i = 0; i < KART_RACERS; i++) {
-      const back = wrapL(c.r - racerS[i])
-      if (back > 0 && back < CAR_LEN + 1 && Math.abs(dn) < CAR_WID) dn += clampAbs((dn >= 0 ? 1 : -1) * CAR_WID - dn, 4 * dt)
+    for (const e of obs) {
+      if (e.lane !== 0 || !(e.c === null || isBg(e.c))) continue
+      const back = wrapL(c.r - e.s)
+      if (back > 0 && back < CAR_LEN + 1 && Math.abs(dn - e.d) < CAR_WID) dn += clampAbs(e.d + (dn - e.d >= 0 ? 1 : -1) * CAR_WID - dn, 4 * dt)
     }
     // 并排不许横移进别人的车道
     for (const e of obs) {
@@ -687,13 +858,113 @@ export function createRace(o: RaceOpts): Race {
     c.r += (c.v * dt) / Math.max(0.3, 1 + k * c.d)
   }
 
-  /** 主赛道 / 维修道障碍表（含背景绕圈车）。 */
+  /**
+   * 接管中的绕圈车（不参赛 / 集结中）：
+   * - 让道：同横带不贴近比赛车（隔车身 + BG_FOLLOW_M）；后面有比赛车追上来，先横移到它的另一侧、让开了再松油放它过；
+   *   前面慢车（停等进站的、刹车的）从另一侧绕；
+   * - 追相位：其余时候按「自己 V1 相位 − 当前位置」调车速（快不过限速剖面 ×1.12，慢不过 ×0.5），追上且横向回中就交还 V1；
+   * - 集结（独跑对手）：按玩家并线时刻赶到并线点前后 fo 米、横向 fd，玩家上了主赛道就转成参赛（race）。
+   */
+  const stepBg = (c: Car, t: number, dt: number) => {
+    const k = loopK(c.r)
+    const prof = profV(c.r)
+    let vt: number
+    let dT = 0
+    if (c.role === 'form') {
+      const p = c.heat.cars.find(isPlayer)
+      if (t >= c.ft || !p || p.ph === 'loop' || p.ph === 'in' || p.ph === 'park') {
+        c.role = 'race'
+        stepCar(c, t, dt)
+        return
+      }
+      vt = Math.max(1.5, Math.min(BG_FAST * prof, (MERGE_S + c.fo - c.r) / Math.max(0.3, c.ft - t)))
+      dT = c.fd
+    } else {
+      // c.r 是上一帧（t − dt）的位置：和 V1 同一时刻比误差，前馈用 V1 这一帧实走的速度 → 追上后逐帧重合，交还零跳变
+      const s0 = kartRacerS(c.bg, t - dt)
+      const raw = wrapL(s0 - c.r)
+      let e = raw > BG_CATCH_M ? raw - LOOP_L : raw
+      if (!Number.isNaN(c.eb)) e = c.eb + wrapL(raw - c.eb)
+      c.eb = e
+      vt = Math.max(BG_SLOW * prof, Math.min(BG_FAST * prof, wrapL(racerS[c.bg] - s0) / dt + BG_GAIN * e))
+    }
+    // 想跑的速度（被前车挡之前）：比同带前车快得多就从另一侧超（追相位 / 去集结点）
+    const want = vt
+    // 让谁：比赛车（前 9 m / 后 BG_BACK_M）优先，其次同带要超的慢车；挑最近的一辆，往它的另一侧让
+    let nearDs = Infinity
+    let nearD = 0
+    let nearR = false
+    let keep = 0
+    let blocked = false
+    c.jam = false
+    for (const e of obs) {
+      if (e.lane !== 0 || e.c === c) continue
+      const ds = wrapL(e.s - c.r)
+      const racing = !!e.c && !isBg(e.c)
+      // 同带 = 横距不到一个车宽（与 resolve 同一把尺）：并排贴着（横距 = CAR_WID）不算挡，否则会和要靠边进站的比赛车互相等死
+      const same = Math.abs(e.d - c.d) < CAR_WID - 0.01
+      let near = false
+      if (ds >= 0 && ds < BG_LOOK_M) {
+        if (same) {
+          const gap = ds - gapNeed(c.r + ds / 2, (c.d + e.d) / 2)
+          const room = gap - (racing ? BG_FOLLOW_M : 0.6)
+          vt = Math.min(vt, Math.sqrt(Math.max(0, e.v * e.v + 2 * 4 * room)))
+          blocked = true
+          if (gap < 1 && e.v < c.v + 1) c.jam = true
+        }
+        near = ds < 9 && (racing || e.v < c.v - 0.5 || want > e.v + (same ? 0.5 : 0))
+      } else if (racing && ds < 0 && ds > -BG_BACK_M && e.v > c.v - 0.5) {
+        near = true
+        // 还在同一横带：先别减速（别在它车头前刹车）；让开了再松油
+        if (same) keep = Math.max(keep, Math.min(e.v, BG_FAST * prof))
+        else vt = Math.min(vt, Math.max(BG_SLOW * prof, e.v - 1.2))
+      }
+      if (near && (racing && !nearR ? true : racing === nearR && Math.abs(ds) < Math.abs(nearDs))) {
+        nearDs = ds
+        // 出站并线 / 冲线后回站的比赛车都要贴左边线（D_EDGE）：一律往右让，别挡在它要去的边线上
+        nearD = racing && (e.c!.ph !== 'loop' || Number.isFinite(e.c!.finT)) ? -D_MAX : e.d
+        nearR = racing
+      }
+    }
+    if (Number.isFinite(nearDs)) dT = nearD >= 0 ? -(D_MAX - 0.05) : D_MAX - 0.05
+    // 跑到自己相位前头、正减速等相位：靠边（+ 侧）慢行，让后面的车从另一侧过
+    else if (c.role === 'back' && c.eb < -BG_ASIDE_M) dT = D_MAX - 0.05
+    if (!blocked) vt = Math.max(vt, keep)
+    // 横向（同比赛车：响应平滑、并排不许横移进别人的车道、夹在路内）
+    const latT = clampAbs((dT - c.d) * 2.5, LAT_V)
+    c.dl += (latT - c.dl) * (1 - Math.exp(-dt / LAT_TAU))
+    const d0 = c.d
+    let dn = c.d + c.dl * dt
+    for (const e of obs) {
+      if (e.lane !== 0 || e.c === c) continue
+      const de = wrapL(e.s - c.r)
+      if (Math.abs(de) >= gapNeed(c.r + de / 2, (d0 + e.d) / 2) + 0.1) continue
+      if (Math.abs(d0 - e.d) < CAR_WID - 1e-6) continue
+      if (d0 < e.d) dn = Math.min(dn, e.d - CAR_WID)
+      else dn = Math.max(dn, e.d + CAR_WID)
+    }
+    if (Math.abs(dn) > D_MAX) {
+      dn = clampAbs(dn, D_MAX)
+      c.dl = 0
+    }
+    c.sy += (steerOf((dn - d0) / dt, c.v) - c.sy) * (1 - Math.exp(-dt / STEER_TAU))
+    c.d = dn
+    // 纵向（加速 4、减速 6 m/s²；V1 绕圈车剖面本身 ≤ 3 / 5）
+    c.v = vt > c.v ? Math.min(vt, c.v + 4 * dt) : Math.max(vt, c.v - 6 * dt)
+    c.drift = false
+    c.charge = 0
+    c.yawD += (bgYaw(c.r, c.d, c.v) - c.yawD) * (1 - Math.exp(-dt / YAW_TAU))
+    c.r += (c.v * dt) / Math.max(0.3, 1 + k * c.d)
+  }
+
+  /** 主赛道 / 维修道障碍表（含背景绕圈车：接管中的用实际状态，否则按 V1 相位）。 */
   const collect = (t: number) => {
     obs.length = 0
     for (let i = 0; i < KART_RACERS; i++) {
       racerS[i] = kartRacerS(i, t)
       racerV[i] = wrapL(kartRacerS(i, t + 0.05) - racerS[i]) / 0.05
-      obs.push({ c: null, lane: 0, s: racerS[i], d: 0, v: racerV[i] })
+      const b = bgs[i]
+      obs.push(b ? { c: b, lane: 0, s: b.r, d: b.d, v: b.v } : { c: null, lane: 0, s: racerS[i], d: 0, v: racerV[i] })
     }
     for (const c of cars) {
       if (!c) continue
@@ -720,6 +991,7 @@ export function createRace(o: RaceOpts): Race {
   /** 一维不重叠：后车退到前车车身长度外；被绕圈车（推不动）顶着的车往前推。 */
   const resolve = (t: number) => {
     for (const c of cars) if (c) c.pushed = false
+    for (const c of bgs) if (c) c.pushed = false
     shiftLeft.clear()
     for (let pass = 0; pass < 6; pass++) {
       collect(t)
@@ -736,7 +1008,8 @@ export function createRace(o: RaceOpts): Race {
           if (ds === 0 && a.c && b.c && a.c.k > b.c.k) continue
           const over = need - ds
           let got = 0
-          if (a.c && !a.c.pushed) {
+          // 接管中的绕圈车让比赛车：它在前面被追尾时让它往前让，不把比赛车顶回去
+          if (a.c && !a.c.pushed && !(isBg(b.c) && !isBg(a.c) && !b.c!.jam)) {
             got = -shift(a.c, -over)
             a.c.v = Math.min(a.c.v, b.v)
           } else if (b.c) {
@@ -752,6 +1025,10 @@ export function createRace(o: RaceOpts): Race {
   }
 
   const transitions = (t: number) => {
+    // 陪跑对手：只认冲线（不进站）
+    for (const c of bgs) {
+      if (c && c.role === 'race' && Number.isNaN(c.finT) && !c.heat.closed && c.r >= FINISH_R) c.finT = t - (c.r - FINISH_R) / Math.max(0.5, c.v)
+    }
     for (const c of cars) {
       if (!c) continue
       if (c.ph === 'out' && c.q >= OUT_LEN) {
@@ -788,16 +1065,20 @@ export function createRace(o: RaceOpts): Race {
   }
 
   const step = (t: number, dt: number) => {
+    // 有比赛就接管全部绕圈车（钩子活着才接：没接 karts.ts 钩子时照旧当推不动的障碍）
+    if (t - bgCallT < BG_LIVE_S && raceOn()) for (let i = 0; i < KART_RACERS; i++) if (!bgs[i]) takeBg(i, t - dt)
     for (const h of heats) {
       if (Number.isNaN(h.go) && t >= goTarget(h)) {
         h.go = goTarget(h)
         for (const c of h.cars) setPace(c)
+        // 独跑：绕圈车下场陪跑
+        if (h.player && h.cars.length === 1) recruit(h, t)
       }
       if (!h.closed && !Number.isNaN(h.go) && t >= h.go + CLOSE_S) closeHeat(h)
     }
     collect(t)
     // 前车先算（横移约束读到的是前车新位置）
-    const order = cars.filter((c): c is Car => !!c).sort((a, b) => progress(b) - progress(a))
+    const order = [...cars, ...bgs].filter((c): c is Car => !!c).sort((a, b) => progress(b) - progress(a))
     for (const c of order) {
       stepCar(c, t, dt)
       // 障碍表跟上这辆的新位置（后面的车横移约束读到的是新的）
@@ -809,6 +1090,7 @@ export function createRace(o: RaceOpts): Race {
     }
     resolve(t)
     transitions(t)
+    releaseBg()
     fireReq = false
   }
 
@@ -861,6 +1143,16 @@ export function createRace(o: RaceOpts): Race {
     return carPose(addCar(k, heatFor(depT), depT), out)
   }
 
+  const racer = (i: number, t: number, out: KartPose): boolean | null => {
+    if (!(i >= 0 && i < KART_RACERS)) return null
+    if (Number.isFinite(t)) bgCallT = Math.max(bgCallT, t)
+    advance(t)
+    const c = bgs[i]
+    if (!c) return null
+    loopPose(c, out)
+    return true
+  }
+
   const view = (): RaceView | null => {
     const c = playerCar()
     if (!c) return null
@@ -879,6 +1171,7 @@ export function createRace(o: RaceOpts): Race {
 
   return {
     pose,
+    racer,
     advance,
     setPlayer(k, s, rt, dr) {
       pk = k
@@ -911,8 +1204,9 @@ export function createRace(o: RaceOpts): Race {
       const c = playerCar()
       return c && !c.heat.closed ? null : last
     },
-    busy: () => cars.some(c => !!c),
+    busy: () => cars.some(c => !!c) || bgs.some(c => !!c),
     cars,
+    bgs,
     heats,
     clock: () => T,
     rankOf,

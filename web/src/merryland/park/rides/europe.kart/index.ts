@@ -266,6 +266,12 @@ function mount(ctx: ModCtx): ModInstance {
     }
     return race.pose(k, t, out, v1u)
   }
+  /** 探针：绕圈车钩子最近一次被 karts.ts 问到的时刻。 */
+  let racerCallT = NaN
+  const helmRacer = (i: number, t: number, out: KartPose) => {
+    racerCallT = t
+    return race.racer(i, t, out)
+  }
   const mePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
   const probePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
   const probeFrame: KartFrame = { x: 0, z: 0, psi: 0, k: 0 }
@@ -306,6 +312,9 @@ function mount(ctx: ModCtx): ModInstance {
       budget: { dc: board.mesh ? 1 : 0, tri: board.tri },
       v1: v1Log.map(([a, b]) => [+a.toFixed(2), Number.isFinite(b) ? +b.toFixed(2) : null]),
       heats: race.heats.map(h => ({ id: h.id, depT: +h.depT.toFixed(2), go: Number.isNaN(h.go) ? null : +h.go.toFixed(2), player: h.player, n: h.cars.length, closed: h.closed })),
+      // 背景绕圈车：接管中的角色 / 位置（null = 照 V1）；racerT = karts.ts 最近一次问绕圈车钩子的时刻（NaN = karts.ts 没接钩子）
+      bg: race.bgs.map(c => (c ? { role: c.role, r: +c.r.toFixed(2), d: +c.d.toFixed(2), v: +c.v.toFixed(2), rank: c.heat.player ? race.rankOf(c) : null, fin: Number.isFinite(c.finT) ? +(c.finT - c.heat.go).toFixed(2) : null } : null)),
+      racerT: Number.isFinite(racerCallT) ? +racerCallT.toFixed(2) : null,
       clock: +race.clock().toFixed(2),
     }
   }
@@ -314,6 +323,7 @@ function mount(ctx: ModCtx): ModInstance {
   if (verify) ((globalThis as Record<string, unknown>).__mldKart as Record<string, unknown>).raceState = raceState
   const unhook = () => {
     if (kartHelm.pose === helmPose) kartHelm.pose = null
+    if (kartHelm.racer === helmRacer) kartHelm.racer = null
   }
 
   return {
@@ -403,6 +413,7 @@ function mount(ctx: ModCtx): ModInstance {
       race.input(drive ? axisX : 0, drive ? axisY : 0)
       if (armed || race.busy()) {
         if (kartHelm.pose !== helmPose) kartHelm.pose = helmPose
+        if (kartHelm.racer !== helmRacer) kartHelm.racer = helmRacer
         race.advance(t)
       } else unhook()
       view = armed ? race.view() : null

@@ -157,7 +157,8 @@ export function buildKarts(b: ParkBuild): void {
 
   const update = (t: number) => {
     for (let i = 0; i < KART_RACERS; i++) {
-      kartPose(i, t, pose)
+      // V2 大奖赛让道 / 独跑陪跑（rides/europe.kart/helm.ts）：钩子为 null 或返回 null 时行为不变
+      if (kartHelm.racer?.(i, t, pose) == null) kartPose(i, t, pose)
       put(i, pose.x, 0, pose.z, pose.yaw, pose.roll)
     }
     for (let k = 0; k < SEATS; k++) {
