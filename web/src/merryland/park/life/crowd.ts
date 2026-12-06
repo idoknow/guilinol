@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three'
 import { floorAt, isWater, pushOutObstacles, type MldExtraObstacles } from '../../collision.ts'
+import { footFloor, makeFootState } from './crowd-feet.ts'
 import type { DisposeCounts } from '../../kit.ts'
 import { createPathQuery } from '../core/paths.ts'
 import { QUEUE_ROUNDS, type Crowd, type GuestAgent, type LandSpec, type MldTier, type PathEdge, type PathGraph, type PathNode, type PathQuery, type StreamView } from '../core/types.ts'
@@ -435,9 +436,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const dispX = new Float32Array(N)
   const dispZ = new Float32Array(N)
   const dispYaw = new Float32Array(N)
-  const floorY = new Float32Array(N)
-  const floorX = new Float32Array(N).fill(Infinity)
-  const floorZ = new Float32Array(N).fill(Infinity)
+  const feet = makeFootState(N)
   const gaitPh = new Float32Array(N)
   const gaitAmp = new Float32Array(N)
   const seen = new Int32Array(N).fill(-10)
@@ -940,12 +939,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     }
     const x = dispX[i]
     const z = dispZ[i]
-    if (Math.abs(x - floorX[i]) + Math.abs(z - floorZ[i]) > 0.3) {
-      floorY[i] = floorAt(x, z)
-      floorX[i] = x
-      floorZ[i] = z
-    }
-    const y = floorY[i]
+    const y = footFloor(feet, i, x, z, floorAt)
     const look = a.look & 255
     const sc = bodyScale(look)
     if (!onCamera(x, y, z, sc)) return

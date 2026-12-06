@@ -1,0 +1,127 @@
+// IDOK-644 V2 人群脚高（crowd-feet.ts）：台阶 / 陡坡上 NPC 脚高逐帧跟地（逐帧脚高差 ≤ 0.12 m），平地照旧 0.3 m 一取。
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { floorAt, walkable } from '../../collision.ts'
+import { RELIEF_STAIRS } from '../relief.ts'
+import { FOOT_FLAT_M, footFloor, makeFootState } from './crowd-feet.ts'
+
+const MAX_STEP_DY = 0.12
+
+/** 旧版 crowd.ts 同式：|dx| + |dz| > 0.3 才重取。 */
+function oldFloor() {
+  let fx = Infinity
+  let fz = Infinity
+  let fy = 0
+  return (x, z, floor) => {
+    if (Math.abs(x - fx) + Math.abs(z - fz) > 0.3) {
+      fy = floor(x, z)
+      fx = x
+      fz = z
+    }
+    return fy
+  }
+}
+
+/** 从 from 直线走到 to（v m/s，dt 一帧），逐帧记脚高差、脚底离地。 */
+function walk(from, to, v, dt, pick) {
+  const len = Math.hypot(to[0] - from[0], to[1] - from[1])
+  const n = Math.ceil(len / (v * dt))
+  let prev = null
+  let maxStep = 0
+  let maxOff = 0
+  for (let k = 0; k <= n; k++) {
+    const t = Math.min(1, k / n)
+    const x = from[0] + (to[0] - from[0]) * t
+    const z = from[1] + (to[1] - from[1]) * t
+    const y = pick(x, z, floorAt)
+    if (prev !== null) maxStep = Math.max(maxStep, Math.abs(y - prev))
+    maxOff = Math.max(maxOff, Math.abs(y - floorAt(x, z)))
+    prev = y
+  }
+  return { maxStep, maxOff }
+}
+
+test('人群脚高：每条台阶 / 坡道 × 横偏 × 上下 × 步速 × 帧率，逐帧脚高差 ≤ 0.12 m、脚底贴地；旧版 0.3 m 一取会超', () => {
+  let cases = 0
+  let oldWorst = 0
+  for (const s of RELIEF_STAIRS) {
+    const ux = s.b[0] - s.a[0]
+    const uz = s.b[1] - s.a[1]
+    const len = Math.hypot(ux, uz)
+    const dx = ux / len
+    const dz = uz / len
+    for (const lat of [-0.5, 0, 0.5]) {
+      const lx = -dz * lat * s.half
+      const lz = dx * lat * s.half
+      // 台阶两头外 3 m 起走：先在平地按 0.3 m 取几步，再进台阶（测进台阶第一步）
+      const lo = [s.a[0] - dx * 3 + lx, s.a[1] - dz * 3 + lz]
+      const hi = [s.b[0] + dx * 3 + lx, s.b[1] + dz * 3 + lz]
+      if (!walkable(lo[0], lo[1]) || !walkable(hi[0], hi[1])) continue
+      for (const [from, to] of [[lo, hi], [hi, lo]]) {
+        for (const v of [0.77, 1.65, 5]) {
+          for (const dt of [1 / 60, 1 / 30]) {
+            const st = makeFootState(1)
+            const r = walk(from, to, v, dt, (x, z, f) => footFloor(st, 0, x, z, f))
+            const tag = `${s.id} lat ${lat} ${from === lo ? '上' : '下'} ${v} m/s ${Math.round(1 / dt)} fps`
+            assert.ok(r.maxStep <= MAX_STEP_DY, `${tag} 逐帧脚高差 ${r.maxStep.toFixed(3)} m`)
+            assert.ok(r.maxOff <= 0.06, `${tag} 脚底离地 ${r.maxOff.toFixed(3)} m`)
+            const o = walk(from, to, v, dt, oldFloor())
+            oldWorst = Math.max(oldWorst, o.maxStep)
+            cases++
+          }
+        }
+      }
+    }
+  }
+  assert.ok(cases >= 120, `台阶路太少 ${cases}`)
+  assert.ok(oldWorst > MAX_STEP_DY, `旧版最坏逐帧脚高差 ${oldWorst.toFixed(3)}，这条单测守不住回退`)
+})
+
+test('人群脚高：平地仍按 0.3 m 一取（含前探每步 ≤ 2 次 floorAt）；站着不动不取', () => {
+  let calls = 0
+  const flat = () => {
+    calls++
+    return 1.5
+  }
+  const st = makeFootState(1)
+  const dt = 1 / 60
+  const v = 1.4
+  let x = 0
+  for (let k = 0; k < 600; k++) {
+    x += v * dt
+    assert.equal(footFloor(st, 0, x, 0, flat), 1.5)
+  }
+  const steps = x / FOOT_FLAT_M
+  // 首次取后先密取一步定坡度，之后平地每 0.3 m：重取 1 次 + 前探 1 次
+  assert.ok(calls <= 2 * steps + 4, `平地 ${x.toFixed(1)} m 取了 ${calls} 次`)
+  const before = calls
+  for (let k = 0; k < 120; k++) footFloor(st, 0, x, 0, flat)
+  assert.equal(calls, before, '原地不动不该再取')
+})
+
+test('人群脚高：合成 1:2 台阶，平地 → 台阶 → 平地，进台阶第一步不跳、踏步上每 2 cm 跟地、出台阶回到 0.3 m 一取', () => {
+  // x < 10 平地 0；10–16 坡度 0.5；> 16 平台 3
+  const g = x => (x < 10 ? 0 : x > 16 ? 3 : (x - 10) * 0.5)
+  let calls = 0
+  const floor = x => {
+    calls++
+    return g(x)
+  }
+  const st = makeFootState(1)
+  const dt = 1 / 60
+  let prev = null
+  let maxStep = 0
+  let stairCalls = 0
+  let topCalls = 0
+  for (let x = 0; x <= 26; x += 1.3 * dt) {
+    const c0 = calls
+    const y = footFloor(st, 0, x, 0, floor)
+    if (prev !== null) maxStep = Math.max(maxStep, Math.abs(y - prev))
+    if (x > 10.5 && x < 15.5) stairCalls += calls - c0
+    if (x > 19 && x < 26) topCalls += calls - c0
+    prev = y
+  }
+  assert.ok(maxStep <= 0.05, `逐帧脚高差 ${maxStep.toFixed(3)}`)
+  assert.ok(stairCalls >= 5 / 0.03, `台阶上取得太稀 ${stairCalls}`)
+  assert.ok(topCalls <= 2 * (7 / FOOT_FLAT_M) + 2, `出台阶后没回到稀取 ${topCalls}`)
+})
