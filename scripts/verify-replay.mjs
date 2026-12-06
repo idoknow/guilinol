@@ -19,7 +19,13 @@ const log = (...args) => console.log(new Date().toISOString().slice(11, 19), ...
 
 async function open(url, fixture) {
   const page = await browser.newPage({viewport: {width: 480, height: 270}})
-  const errors = []
+  const errors = [], leaks = []
+  // A replay page must stay offline (docs/replay.md): nothing may reach telemetry, economy, save or the rt socket.
+  page.on('request', request => {
+    const {pathname} = new URL(request.url())
+    if (pathname === '/api/t' || pathname.startsWith('/api/economy/') || /^\/api\/(me\/)?save/.test(pathname) || pathname === '/api/rt/ticket') leaks.push(`${request.method()} ${pathname}`)
+  })
+  page.on('websocket', socket => leaks.push(`WS ${socket.url()}`))
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.text().startsWith('[replay]')) log('  page:', message.text().slice(0, 300)) })
   await page.route('**/favicon.ico', route => route.fulfill({status: 204}))
@@ -27,7 +33,7 @@ async function open(url, fixture) {
   await page.route('**/stats.rcpd.cc/**', route => route.fulfill({status: 204, body: ''}))
   if (fixture) await page.route('**/replay-fixture.json', route => route.fulfill({status: 200, contentType: 'application/json', body: fixture}))
   await page.goto(base + url, {waitUntil: 'domcontentloaded', timeout: 120000})
-  return {page, errors}
+  return {page, errors, leaks}
 }
 
 try {
@@ -59,12 +65,30 @@ try {
     log('recorded', file.frames.length, 'frames,', (file.durationMs / 1000).toFixed(1), 's,', (fixture.length / 1024).toFixed(1), 'KiB; live end', JSON.stringify(file.end))
     await page.close()
   }
+  // Cross-origin replay files are refused before any fetch.
+  {
+    const {page} = await open(`${query}&replay=https://example.invalid/x.json`)
+    await page.waitForFunction(() => window.__glolReplay?.phase === 'error', null, {timeout: 180000, polling: 250})
+    const state = await page.evaluate(() => window.__glolReplay.error)
+    assert.match(state, /同源/)
+    log('cross-origin ?replay refused:', state)
+    await page.close()
+  }
   const recorded = JSON.parse(fixture)
   const results = [], traces = []
   for (let run = 0; run < RUNS; run++) {
     const started = Date.now()
-    const {page, errors} = await open(`${query}&replay=/replay-fixture.json&replaySpeed=4`, fixture)
+    const {page, errors, leaks} = await open(`${query}&replay=/replay-fixture.json&replaySpeed=4`, fixture)
     await page.waitForFunction(() => ['done', 'error'].includes(window.__glolReplay?.phase), null, {timeout: 1200000, polling: 250})
+    // Exercise the write paths while replaying: these must be blocked in the page, not sent.
+    const probe = await page.evaluate(async () => {
+      const settle = await fetch('/api/economy/settle', {method: 'POST', body: '{}'}).then(r => r.status)
+      const save = await fetch('/api/me/save', {method: 'PUT', body: '{}'}).then(r => r.status)
+      let socket = 'opened'
+      try { new WebSocket(`ws://${location.host}/ws`) } catch { socket = 'refused' }
+      return {settle, save, socket, beacon: navigator.sendBeacon('/api/t', 'x'), blocked: [...(window.__glolReplayBlocked ?? [])]}
+    })
+    assert.deepEqual([probe.settle, probe.save, probe.socket], [503, 503, 'refused'], JSON.stringify(probe))
     const state = await page.evaluate(() => ({trace: window.__glolReplay.trace, phase: window.__glolReplay.phase, error: window.__glolReplay.error, result: window.__glolReplay.result, divergence: window.__glolReplay.divergence}))
     if (run === 0) await page.screenshot({path: `${outDir}/replay-end.png`, timeout: 180000}).catch(() => {})
     await page.close()
@@ -74,6 +98,8 @@ try {
     const drift = end ? Math.hypot(r.x - end.x, r.z - end.z) : NaN
     log(`replay ${run + 1}/${RUNS}`, `${((Date.now() - started) / 1000).toFixed(0)} s`, JSON.stringify(r), state.divergence ? `divergence: ${state.divergence}` : 'no divergence', `drift vs live ${drift.toFixed(3)} m`)
     if (errors.length) log('  page errors:', errors.slice(0, 3).join(' | '))
+    assert.deepEqual(leaks, [], `replay sent requests that must stay local: ${leaks.join(', ')}`)
+    log(`  offline: 0 requests to /api/t, /api/economy/*, /api/save*, rt; blocked in page: ${probe.blocked.length} (${[...new Set(probe.blocked)].slice(0, 6).join(', ')})`)
     results.push({...r, divergence: state.divergence ?? null})
     traces.push(state.trace ?? [])
     if (run > 0) {

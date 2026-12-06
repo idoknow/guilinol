@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：模拟用的带种子随机数、每帧输入录制、`?replay=` 确定性回放
-> 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
+> 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`web/src/sim/replay-guard.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
 > 最后核对：2026-12-06
 
 线上反馈里涉及交通、角色物理的问题，靠 `?view=` 跳到坐标往往复现不了。本模块让模拟可重复：模拟里的随机数都来自一个会话种子，客户端始终在内存里录着最近约 60 秒的输入；把录制文件交给 `?replay=`，同一构建、同一世界包上会按同样的输入走出同样的结果。
@@ -20,11 +20,13 @@ __glolReplay.export()     // 返回同样内容的对象
 
 ### 回放
 
-把文件放到同源可访问的位置（本地开发可放 `web/public/`，或用 Playwright 的 `page.route` 提供），打开：
+`?replay=` 只接受同源路径（以 `/` 开头），跨域地址直接报错、不会去下载——防止有人发一个链接让玩家按别人的输入走。把文件放到同源位置（本地开发可放 `web/public/`，或用 Playwright 的 `page.route` 提供），打开：
 
 ```
 /?mode=walk&replay=/glol-replay-xxx.json
 ```
+
+本地文件：打开 `/?mode=walk&replay=local`，把录制文件拖进页面，或点回放条上的“打开文件”；文件只在页面里读取，不上传。
 
 可选参数：`replaySpeed=2|4|8`（每 n 帧只画一帧，模拟照常逐帧推进，用于 SwiftShader 加速）、`replayPaused`（就绪后先暂停）。也可以在已加载的页面里执行 `__glolReplay.load(file)`。
 
@@ -48,6 +50,18 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 ```
 
 纯视觉、音效、ID、界面挑选可以继续用 `Math.random()`，但同一行要加标记注释：`// rng:visual`、`rng:audio`、`rng:id`、`rng:ui`、`rng:net`，副玩法内部（牌局、米粉店等，不在回放范围）用 `rng:module`。`npm run check:random` 检查 `web/src` 和 `lib` 里没有标记的 `Math.random()`。
+
+### 回放时离线、不留痕
+
+带 `?replay` 的页面（含 `replay=local` 和报错的情况）整页离线，由 `web/src/sim/replay-guard.ts` 在 `entry.ts` 最先加载时装好：
+
+- 同源 `/api/*` 的所有写请求（非 GET/HEAD，经 `fetch`、`XMLHttpRequest`、`sendBeacon`）在页面内拦下，`fetch` 返回 503 `{"error":"replay"}`：云存档 `PUT /api/me/save`、`POST /api/economy/settle`、遥测 `/api/t`（漏斗、任务、性能都走它）、rt 取票等都不会发出。读请求（世界数据、NPC 设置）照常。
+- 不建任何 WebSocket：联机连接不会建立，位置不广播；`net.ts` 在回放时也不尝试连接。
+- 遥测模块在回放时整体关闭，不排队。
+- 本地存档只留在内存，不写 `localStorage['glol.save.v1']`，所以下次正常进游戏时既不会读到回放里的进度，也不会把它同步上云。
+- 被拦下的请求记在 `window.__glolReplayBlocked`，方便核对。
+
+这样回放出来的接单、完成、首次移动不会进 IDOK-938 / IDOK-939 的面板。
 
 ## 设计与接口
 
@@ -116,7 +130,7 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 - 同一构建、同一世界包才保证一致；版本不同时控制台警告，仍会尝试回放。
 - 回放从锚点开始，锚点时如果在载具上，回放从同一位置步行开始（控制台警告），后面的载具输入会分叉。上下车、交互键（F 等）通过录下的按键事件重放；屏幕上的触摸按钮（非摇杆）目前没录。
 - 交通是从种子重新生成的，和原会话锚点时刻的车流不是同一批车；要复现"某辆车"的问题，录制要从会话开头开始（锚点前没有交通历史）。
-- **已知缺口（还不是 100% 一致）**：同一份录制回放 5 次，多数逐位一致且与原会话终点误差 0.000 m，但仍有约 1/5 的回放在开头几帧出现毫米级差异并累积（实测终点差 0.32 m）。关掉交通、关掉公交都会出现，所以根源在角色物理一侧；最可能是 Rapier 世界里碰撞体的插入顺序随分块异步加载的先后变化（Rapier 只在相同构建顺序下逐位确定）。下一步：回放就绪时按固定顺序重建起点周围的碰撞体，或在释放前比对 `__glolReplay.trace` 与碰撞体列表定位。交通格首帧 actor 位置的两种结果（随机抽取次数一致）可能是同一根源。
+- **已知缺口（还不是 100% 一致）**：同一份录制回放 5 次，多数逐位一致且与原会话终点误差 0.000 m，但仍有约 1/5 的回放在开头几帧出现毫米级差异并累积（实测终点差 0.32 m）。关掉交通、关掉公交都会出现，所以根源在角色物理一侧；最可能是 Rapier 世界里碰撞体的插入顺序随分块异步加载的先后变化（Rapier 只在相同构建顺序下逐位确定）。下一步：回放就绪时按固定顺序重建起点周围的碰撞体，或在释放前比对 `__glolReplay.trace` 与碰撞体列表定位。交通格首帧 actor 位置的两种结果（随机抽取次数一致）可能是同一根源。续作在 IDOK-1133。
 - 仍有读墙钟的模拟逻辑（如格斗硬直的 `performance.now()`、部分玩法计时的 `Date.now()`、坐公交时换座的计时），回放到这类状态时可能分叉；遇到就改成读 `simNowMs()`。
 - 联机多人不回放：回放时其他玩家的位置不在录制里。
 - 反馈单自动附带录制（需求第 4 条）还没接；目前由开发者在控制台导出。
@@ -129,4 +143,4 @@ npm run test:replay                      # 随机流、模拟时钟、录制往�
 CHROMIUM=/usr/bin/chromium npm run verify:replay   # 开着交通和公交录一段步行，再回放 5 次
 ```
 
-通过标准：5 次回放的终点（位置、朝向、载具、帧数、交通哈希、模拟随机流的抽取次数）完全一致，且没有 divergence。脚本同时打印每次回放终点与原会话的距离（保真度，仅报告）。可用 `REPLAY_FILE=<文件>` 回放已有录制，`REPLAY_RUNS`、`REPLAY_RECORD_S` 调整次数与录制时长，`REPLAY_TRAFFIC=0` 关掉街道交通，`REPLAY_QUERY=&busFleet=empty` 追加参数。
+通过标准：跨域 `?replay=` 被拒绝；每次回放期间浏览器没有发出任何指向 `/api/t`、`/api/economy/*`、`/api/save*`、`/api/me/save`、`/api/rt/ticket` 的请求，也没有建立 WebSocket（脚本还会在回放页里主动调这些写接口，确认返回 503 / 被拒）；5 次回放的终点（位置、朝向、载具、帧数、交通哈希、模拟随机流的抽取次数）完全一致，且没有 divergence。脚本同时打印每次回放终点与原会话的距离（保真度，仅报告）。可用 `REPLAY_FILE=<文件>` 回放已有录制，`REPLAY_RUNS`、`REPLAY_RECORD_S` 调整次数与录制时长，`REPLAY_TRAFFIC=0` 关掉街道交通，`REPLAY_QUERY=&busFleet=empty` 追加参数。

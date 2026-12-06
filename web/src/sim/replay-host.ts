@@ -90,13 +90,35 @@ export function createReplayHost(deps: ReplayHostDeps) {
   addEventListener('keydown', onKey, true)
   addEventListener('keyup', onKey, true)
 
+  /** Only same-origin paths ('/…'): a shared link must not make a player replay someone else's file. */
+  function sameOriginPath(value: string) {
+    if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return false
+    try { return new URL(value, location.href).origin === location.origin } catch { return false }
+  }
   async function load() {
+    if (source === 'local') { phase = 'loading'; error = ''; panel?.sync(); return } // wait for a dropped / picked file
+    if (!sameOriginPath(source!)) { fail(Error('录制文件只能用同源路径（以 / 开头）；本地文件请拖进页面或点“打开文件”')); return }
     try {
       const response = await fetch(source!, {cache: 'no-store'})
       if (!response.ok) throw Error(`录制文件下载失败：${response.status}`)
       const file = await response.json() as ReplayFile
       start(file)
     } catch (cause) { fail(cause) }
+  }
+  /** A local recording (file picker or drag-and-drop): read it in the page, nothing is fetched. */
+  async function loadLocal(file: File) {
+    try {
+      if (phase !== 'loading' && phase !== 'done' && phase !== 'error') throw Error('回放进行中')
+      start(JSON.parse(await file.text()) as ReplayFile)
+    } catch (cause) { fail(cause) }
+  }
+  if (source) {
+    addEventListener('dragover', event => { if (event.dataTransfer?.types.includes('Files')) event.preventDefault() })
+    addEventListener('drop', event => {
+      const file = event.dataTransfer?.files[0]
+      if (!file) return
+      event.preventDefault(); void loadLocal(file)
+    })
   }
   function fail(cause: unknown) {
     phase = 'error'; error = cause instanceof Error ? cause.message : String(cause)
@@ -265,6 +287,8 @@ export function createReplayHost(deps: ReplayHostDeps) {
       + '<button type="button" data-act="cam" title="自由相机（C；WASD 移动，QE 升降，拖动转向）">自由相机</button>'
       + '<button type="button" data-act="speed" title="回放倍速"></button>'
       + '<button type="button" data-act="restart" title="从头再放">重放</button>'
+      + '<button type="button" data-act="open" title="打开本地录制文件（也可以直接拖进页面）">打开文件</button>'
+      + '<input type="file" accept="application/json,.json" hidden>'
     const style = document.createElement('style')
     style.textContent = `.replay-bar{position:fixed;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));z-index:60;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(100vw - 16px);padding:6px 8px;border-radius:10px;background:rgba(18,38,36,.78);color:#e8f1ea;font:12px/1.2 system-ui,sans-serif;backdrop-filter:blur(6px)}
 .replay-bar b{color:#9fd6b8;font-weight:600;letter-spacing:.08em}.replay-bar .replay-pos{min-width:9.5em;font-variant-numeric:tabular-nums;opacity:.9}
@@ -281,9 +305,12 @@ export function createReplayHost(deps: ReplayHostDeps) {
       else if (act === 'cam') toggleFreeCam()
       else if (act === 'speed') { speed = batch = speed >= 8 ? 1 : speed * 2; sync() }
       else if (act === 'restart') { const file = inputTape.file; if (file) start(file) }
+      else if (act === 'open') picker.click()
     })
+    const picker = root.querySelector<HTMLInputElement>('input[type=file]')!
+    picker.addEventListener('change', () => { const file = picker.files?.[0]; picker.value = ''; if (file) void loadLocal(file) })
     function sync() {
-      const label: Record<Phase, string> = {record: '', loading: '载入中', prep: '准备起点', playing: '播放', paused: '已暂停', done: '结束', error: '失败'}
+      const label: Record<Phase, string> = {record: '', loading: source === 'local' && !inputTape.file ? '拖入或打开录制文件' : '载入中', prep: '准备起点', playing: '播放', paused: '已暂停', done: '结束', error: '失败'}
       pos.textContent = phase === 'error' ? `失败：${error}` : `${label[phase]} ${inputTape.frame}/${inputTape.length} 帧${inputTape.divergence ? ' · 已分叉' : ''}`
       button('pause').textContent = phase === 'paused' ? '继续' : '暂停'
       button('pause').disabled = phase !== 'playing' && phase !== 'paused'

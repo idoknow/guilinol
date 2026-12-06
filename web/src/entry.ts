@@ -1,3 +1,5 @@
+// IDOK-936: first, so a ?replay page blocks writes to /api and WebSockets before anything else loads.
+import './sim/replay-guard'
 import './sentry-boot'
 import {getPlayMode, lastPlayMode, linkedPlayMode, setPlayMode, type PlayMode} from './game/play-mode'
 import './telemetry'

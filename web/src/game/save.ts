@@ -123,6 +123,7 @@ import {
   type CheckpointRecord,
   type CheckpointsSaveBlock,
 } from './checkpoints-state'
+import { replayMode } from '../sim/replay-guard.ts'
 
 export type {CheckpointRecord, CheckpointsSaveBlock} from './checkpoints-state'
 export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from './checkpoints-state'
@@ -718,7 +719,9 @@ export function persistSaveSync(candidate: LocalSaveV1, storageOverride?: Storag
   const storage = resolveStorage(storageOverride)
   const toWrite = cloneSave(candidate)
   toWrite.owned = mirrorOwnedModels(toWrite.garage.vehicles, toWrite.owned)
-  if (!storage) {
+  // IDOK-936: a ?replay page keeps the save in memory only, so the player's real save (and the cloud copy synced
+  // from it) never picks up the replayed session (docs/replay.md).
+  if (!storage || (replayMode && !storageOverride)) {
     activeSave = toWrite
     return true
   }

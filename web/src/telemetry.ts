@@ -7,13 +7,15 @@ import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
 import {createSystemWindow, type SystemFrame} from './system-times'
+import {replayMode} from './sim/replay-guard'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
 installExpectedAbortGuard()
 
 const sampleRate = (import.meta as {env?: Record<string, string | undefined>}).env?.VITE_TELEMETRY_SAMPLE_RATE
 const hasBrowserEnv = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof navigator !== 'undefined' && typeof screen !== 'undefined' && typeof location !== 'undefined'
-const enabled = hasBrowserEnv && typeof crypto?.randomUUID === 'function' && Math.random() < Number(sampleRate ?? 1) // rng:net
+// IDOK-936: a replay must not report funnel, mission or perf events (docs/replay.md).
+const enabled = hasBrowserEnv && !replayMode && typeof crypto?.randomUUID === 'function' && Math.random() < Number(sampleRate ?? 1) // rng:net
 const sid = enabled ? crypto.randomUUID() : ''
 type Fields = Record<string, string | number>
 const context: Fields = {}
