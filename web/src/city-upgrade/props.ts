@@ -163,9 +163,17 @@ function createSharedResources(
   const bodyGrad = ctx.createLinearGradient(0, 0, 0, 192)
   bodyGrad.addColorStop(0, '#c7cac4'); bodyGrad.addColorStop(0.18, '#dcded9'); bodyGrad.addColorStop(0.85, '#d1d4ce'); bodyGrad.addColorStop(1, '#b8bcb6')
   ctx.fillStyle = bodyGrad; ctx.fillRect(0, 0, 256, 192)
-  // Top metal lid overhang seam & faint rust stain under lid
+  // Top metal lid overhang seam & authentic Guilin humid rust streaks along lid, bottom edge & brackets
   ctx.fillStyle = '#a3a8ac'; ctx.fillRect(0, 0, 256, 12)
-  ctx.fillStyle = 'rgba(110, 88, 66, 0.24)'; ctx.fillRect(0, 12, 256, 10)
+  ctx.fillStyle = 'rgba(132, 74, 40, 0.42)'; ctx.fillRect(0, 12, 256, 12)
+  ctx.fillStyle = 'rgba(116, 62, 34, 0.36)'; ctx.fillRect(6, 168, 244, 22)
+  for (const rx of [28, 64, 152, 204]) {
+    const g = ctx.createLinearGradient(0, 14, 0, 118)
+    g.addColorStop(0, 'rgba(122, 62, 30, 0.45)')
+    g.addColorStop(1, 'rgba(122, 62, 30, 0.0)')
+    ctx.fillStyle = g
+    ctx.fillRect(rx, 14, 10, 104)
+  }
   ctx.strokeStyle = '#8b9196'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, 252, 188)
   // Circular dark fan cavity + 3 curved turbine blades + crisp concentric & horizontal wire guard
   const fx = 92, fy = 102, fr = 62
@@ -275,7 +283,9 @@ diffuseColor.rgb *= 1.0 + spW * 0.045;
         `#include <emissivemap_fragment>
 float signSunFacing = clamp(dot(normalize(vSignWorldNormal), normalize(uSun)), 0.0, 1.0);
 float signDayFill = mix(0.175, 0.075, smoothstep(0.05, 0.65, signSunFacing)) * (1.0 - uNight);
-totalEmissiveRadiance = totalEmissiveRadiance * (uNight * 1.65) + diffuseColor.rgb * (uNight * 0.58 + signDayFill);`,
+float signLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+float boardGlow = mix(0.30, 0.10, smoothstep(0.30, 0.76, signLum));
+totalEmissiveRadiance = min(vec3(0.90), totalEmissiveRadiance * (uNight * 1.06) + diffuseColor.rgb * (uNight * boardGlow)) + diffuseColor.rgb * signDayFill;`,
       )
   }
   res.fasciaMat.customProgramCacheKey = () => 'city-upgrade-fascias-v2'
@@ -406,9 +416,9 @@ function resolveEaveClearance(eave: EaveTuple, fascias: FasciaTuple[], idx: numb
     return { idx, x1, z1, x2, z2, y: yAdj, nx: enx, nz: enz, kind, reach, drop, thick }
   }
 
-  reach = 0.50
-  drop = 0.14
-  thick = 0.04
+  reach = 0.66
+  drop = 0.19
+  thick = 0.045
   // Press alley awning cleanly below fascia bottom (0.10m physical gap + unobstructed eye-level ray)
   const yAdj = Math.min(ey, minFBot - 0.10)
   if (ey - yAdj > 1.35) return null
@@ -445,7 +455,17 @@ function buildEavesAndWalls(
   const awningColors = [hexRgb(0x535e69), hexRgb(0x525e57), hexRgb(0x6b5350), hexRgb(0x5c6063)]
 
   for (let i = 0; i < resolvedEaves.length; i++) {
-    const { idx: origIdx, x1, z1, x2, z2, y, nx, nz, kind, reach, drop, thick } = resolvedEaves[i]
+    const { idx: origIdx, x1: rawX1, z1: rawZ1, x2: rawX2, z2: rawZ2, y, nx, nz, kind, reach, drop, thick } = resolvedEaves[i]
+    // Inset kind===1 alley awnings >=0.16m from edge corners so they never poke past building walls
+    let x1 = rawX1, z1 = rawZ1, x2 = rawX2, z2 = rawZ2
+    const rawLen = Math.hypot(rawX2 - rawX1, rawZ2 - rawZ1)
+    if (kind !== 0 && rawLen > 1.2) {
+      const inset = Math.min(0.18, rawLen * 0.08) / rawLen
+      x1 = rawX1 + (rawX2 - rawX1) * inset
+      z1 = rawZ1 + (rawZ2 - rawZ1) * inset
+      x2 = rawX2 - (rawX2 - rawX1) * inset
+      z2 = rawZ2 - (rawZ2 - rawZ1) * inset
+    }
 
     const aTop: V3 = [x1, y, z1], bTop: V3 = [x2, y, z2]
     const cTop: V3 = [x2 + nx * reach, y - drop, z2 + nz * reach]

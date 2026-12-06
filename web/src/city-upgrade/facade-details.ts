@@ -1,10 +1,6 @@
 import * as THREE from 'three'
 import type { Building } from '../buildings'
 import { legacyHiddenParts } from '../legacy-hidden'
-
-function isLegacyKuiguangSliver(tileX: number, tileZ: number, part: Building): boolean {
-  return tileX === -1536 && tileZ === -256 && part[5] === 21599642 && part[6][0] === 15316 && part[6][1] === 6529
-}
 import { shareAtmosphere } from '../look/atmosphere'
 import { atmo } from '../look/time'
 import {
@@ -14,27 +10,44 @@ import {
   shardKeyForTile,
   type BuildingOverride,
 } from './state'
-import { edgeFacadeSpan, floorLine, levelFloor, NO_SHOP, storefrontBand, type StorefrontBand } from './storefront'
+import {
+  edgeFacadeSpan,
+  floorLine,
+  levelFloor,
+  matchEdgeFascias,
+  NO_SHOP,
+  SHOP_CORNER_INSET,
+  storefrontBand,
+  type MatchedFasciaBay,
+  type StorefrontBand,
+} from './storefront'
+
+function isLegacyKuiguangSliver(tileX: number, tileZ: number, part: Building): boolean {
+  return tileX === -1536 && tileZ === -256 && part[5] === 21599642 && part[6][0] === 15316 && part[6][1] === 6529
+}
 
 /**
  * Modular 3D near-field facade component builder (IDOK-1041).
  *
- * Generates camera-close architectural relief directly aligned to each building's real wall quads:
+ * Generates camera-close architectural relief directly aligned to each city-upgrade building's real wall quads:
  *   - 3D projecting window sills & lintel hoods
  *   - 3 styles of security window cages (convex stainless cage w/ rain cap, flat wrought-iron grid, planter-shelf cage)
- *   - Clothes drying poles & hung laundry on residential windows/balconies
- *   - Terracotta/ceramic window planters with layered greenery
- *   - Bracketed AC condenser units with L-brackets & refrigerant pipe (avoiding shard props)
- *   - Ground-floor roller shutter boxes + steel side tracks, varied shop awnings with struts, & glowing side lightboxes
+ *   - Organic draped laundry on clothes drying poles & sparse natural multi-tuft window planters
+ *   - Bracketed AC condenser units with fan louver guard, L-brackets & refrigerant pipe (avoiding shard props)
+ *   - Ground-floor roller shutter boxes + steel side tracks, varied shop awnings with struts, & pier lightboxes
+ *     strictly aligned 1:1 to real shard.fascias intervals and inset >= 0.20m from wall corners
  *
- * All components per tile merge into ONE BufferGeometry batched per 3x3-tile Bucket in ChunkBatcher
- * (+1..2 draw calls total, +1 shared material, culled past near-field distance / aerial view).
+ * Guarantees:
+ *   - Unconditional right-handed tangent frame (utx = nz, utz = -nx) -> 0 inverted triangles (FrontSide safe)
+ *   - Skips ov === undefined legacy/curtain/special buildings so 6.0m city-upgrade slots never misalign
+ *   - Street-facing / fascia-bearing primary facades prioritized first within per-building & tile vertex budgets
  */
 
 const STOREY = 3.1
 const MAX_DETAIL_FLOOR = 5
-const MAX_TILE_VERTS = 72000
-const MAX_BLDG_VERTS = 1400
+const MAX_TILE_VERTS = 96000
+const MAX_BLDG_VERTS = 3400
+const AWNING_CORNER_INSET = 0.52
 
 // Material class tags packed into `aMatKind` (Uint8):
 // 0 = matte concrete/stone/wood/pot, 1 = brushed stainless/aluminum, 2 = painted dark iron/bracket,
@@ -55,23 +68,28 @@ export const facadeDetailMaterial = new THREE.MeshStandardMaterial({
 facadeDetailMaterial.onBeforeCompile = shader => {
   shareAtmosphere(shader)
   shader.uniforms.uNight = atmo.uNight
+  shader.uniforms.uSun = atmo.uSun
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
 attribute float aMatKind;
-varying float vMatKind;`)
+varying float vMatKind;
+varying vec3 vDetailWorldNormal;`)
     .replace('#include <begin_vertex>', `#include <begin_vertex>
-vMatKind = aMatKind;`)
+vMatKind = aMatKind;
+vDetailWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`)
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>
 uniform float uNight;
-varying float vMatKind;`)
+uniform vec3 uSun;
+varying float vMatKind;
+varying vec3 vDetailWorldNormal;`)
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
 if (vMatKind > 0.5 && vMatKind < 1.5) {
-  roughnessFactor = 0.26;
-  metalnessFactor = 0.56;
+  roughnessFactor = 0.14;
+  metalnessFactor = 0.78;
 } else if (vMatKind >= 1.5 && vMatKind < 2.5) {
-  roughnessFactor = 0.42;
-  metalnessFactor = 0.40;
+  roughnessFactor = 0.38;
+  metalnessFactor = 0.44;
 } else if (vMatKind >= 2.5 && vMatKind < 3.5) {
   roughnessFactor = 0.88;
   metalnessFactor = 0.0;
@@ -79,18 +97,28 @@ if (vMatKind > 0.5 && vMatKind < 1.5) {
   roughnessFactor = 0.34;
   metalnessFactor = 0.05;
 } else {
-  roughnessFactor = 0.85;
+  roughnessFactor = 0.86;
   metalnessFactor = 0.04;
 }`)
     .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 if (vMatKind >= 3.5) {
-  totalEmissiveRadiance += diffuseColor.rgb * (0.16 * (1.0 - uNight) + 1.55 * uNight);
+  totalEmissiveRadiance += diffuseColor.rgb * (0.14 * (1.0 - uNight) + 1.15 * uNight);
+} else if (vMatKind > 0.5 && vMatKind < 1.5) {
+  // Analytical metallic sheen + sun-glint specular so brushed stainless security cages gleam vs matte walls
+  vec3 dn = normalize(vDetailWorldNormal);
+  float skyCatch = 0.16 + 0.22 * clamp(dn.y * 0.5 + 0.5, 0.0, 1.0);
+  float sunGlint = 0.0;
+  #ifdef USE_FOG
+  vec3 Vd = normalize(cameraPosition - vFogWorld);
+  vec3 H = normalize(normalize(uSun) + Vd);
+  sunGlint = pow(max(0.0, dot(dn, H)), 24.0) * 0.55;
+  #endif
+  totalEmissiveRadiance += diffuseColor.rgb * (skyCatch * (1.0 - uNight) + 0.065 * uNight) + vec3(0.95, 0.97, 1.0) * sunGlint * (1.0 - uNight);
 } else {
-  // Subtle sky-bounce fill so shaded stainless cages, planters, laundry & awnings stay crisp in alleys
-  totalEmissiveRadiance += diffuseColor.rgb * (0.095 * (1.0 - uNight) + 0.052 * uNight);
+  totalEmissiveRadiance += diffuseColor.rgb * (0.088 * (1.0 - uNight) + 0.048 * uNight);
 }`)
 }
-facadeDetailMaterial.customProgramCacheKey = () => 'guilinol-facade-details-v1'
+facadeDetailMaterial.customProgramCacheKey = () => 'guilinol-facade-details-v3'
 
 interface Builder {
   pos: number[]
@@ -99,6 +127,7 @@ interface Builder {
   mat: number[]
   idx: number[]
   vertCount: number
+  vertCap: number
 }
 
 type RGB = [number, number, number]
@@ -113,29 +142,32 @@ const C_SILL_CONCRETE = rgb(0xc4c0b6)
 const C_SILL_STONE = rgb(0x8e9296)
 const C_SILL_WARM = rgb(0xcfc2ae)
 const C_WOOD_DARK = rgb(0x4b2c1d)
-const C_STAINLESS = rgb(0xc8cfd4)
-const C_STAINLESS_DARK = rgb(0x98a2aa)
+const C_STAINLESS = rgb(0xdce3e8)
+const C_STAINLESS_DARK = rgb(0xa6b0b8)
 const C_IRON_DARK = rgb(0x30363c)
-const C_IRON_RUST = rgb(0x473934)
-const C_CAP_BLUE = rgb(0x4c6882)
-const C_CAP_GREEN = rgb(0x496658)
-const C_CAP_SILVER = rgb(0xa8b0b6)
-const C_AC_BODY = rgb(0xdadcd6)
-const C_AC_GRILLE = rgb(0x282d32)
+const C_IRON_RUST = rgb(0x5d3b2c)
+const C_CAP_BLUE = rgb(0x4a647c)
+const C_CAP_GREEN = rgb(0x496255)
+const C_CAP_SILVER = rgb(0xaab2b8)
+const C_AC_BODY = rgb(0xd8dad4)
+const C_AC_GRILLE = rgb(0x24292e)
 const C_AC_PIPE = rgb(0x242628)
-const C_SHUTTER_BOX = rgb(0x9aa2a8)
-const C_SHUTTER_TRACK = rgb(0x4c5258)
+const C_SHUTTER_BOX = rgb(0x98a0a6)
+const C_SHUTTER_TRACK = rgb(0x484e54)
 
-const POT_COLORS: RGB[] = [rgb(0x9f5a3e), rgb(0x7c4836), rgb(0xd6d2c8), rgb(0x5b615d)]
-const LEAF_COLORS: RGB[] = [rgb(0x32562a), rgb(0x426b34), rgb(0x294823), rgb(0x527a3c)]
+// Natural desaturated Guilin terracotta/stoneware pots & botanical foliage (no neon Minecraft green!)
+const POT_COLORS: RGB[] = [rgb(0x7d4c39), rgb(0x685b4e), rgb(0x9b958a), rgb(0x4d544f)]
+const LEAF_COLORS: RGB[] = [rgb(0x3b4d34), rgb(0x49573e), rgb(0x2f3e29), rgb(0x576148)]
+const LEAF_DARK_COLORS: RGB[] = [rgb(0x2a3824), rgb(0x36442d), rgb(0x23301f), rgb(0x424c37)]
 const LAUNDRY_COLORS: RGB[] = [
-  rgb(0xdcdad2), rgb(0x7c9cb8), rgb(0xb8665e), rgb(0xd4c28e), rgb(0x6d8278), rgb(0x525d6e),
+  rgb(0xc7c4bb), rgb(0x6b7e91), rgb(0x8c5a56), rgb(0x9c9076), rgb(0x55645e), rgb(0x48505e),
 ]
+// Sun-faded real Guilin shopfront fabric awnings (weathered muted hues)
 const AWNING_COLORS: RGB[] = [
-  rgb(0x395e4c), rgb(0x7c3a36), rgb(0x3c5876), rgb(0x6c6860), rgb(0x8b6238),
+  rgb(0x3d5c4d), rgb(0x783e3a), rgb(0x3e5670), rgb(0x69645c), rgb(0x825f3c),
 ]
 const LIGHTBOX_COLORS: RGB[] = [
-  rgb(0xebdfbe), rgb(0xf0c27b), rgb(0xd96b52), rgb(0x6ba8cf), rgb(0x74b88a),
+  rgb(0xe3d6b2), rgb(0xe8bb74), rgb(0xcc6852), rgb(0x699ec2), rgb(0x6fa882),
 ]
 
 function hashInt(a: number, b: number, c: number): number {
@@ -145,11 +177,10 @@ function hashInt(a: number, b: number, c: number): number {
 }
 
 /**
- * Append an oriented box anchored on a wall tangent frame:
+ * Append an oriented box anchored on a strictly right-handed wall tangent frame:
  *   origin = (ox, oy, oz)
- *   tx, tz = unit vector along wall (viewer-right)
- *   nx, nz = unit outward wall normal
- *   along in [a0..a1], y in [y0..y1], out in [o0..o1]
+ *   (tx, 0, tz) = (nz, 0, -nx) = viewer-right along wall; det([T, +Y, N]) === +1 ALWAYS
+ *   (nx, 0, nz) = unit outward wall normal
  */
 function addWallBox(
   b: Builder,
@@ -164,7 +195,8 @@ function addWallBox(
   skipBack = true,
 ) {
   const faceCount = skipBack ? 5 : 6
-  if (b.vertCount + faceCount * 4 > MAX_TILE_VERTS) return
+  if (b.vertCount + faceCount * 4 > b.vertCap) return
+  if (a1 <= a0 || y1 <= y0 || o1 <= o0) return
 
   const pt = (a: number, y: number, o: number): [number, number, number] => [
     ox + tx * a + nx * o,
@@ -210,7 +242,7 @@ function addWallBox(
   }
 }
 
-/** Append a sloped canopy/awning slab protruding from the wall. */
+/** Append a sloped canopy/awning slab protruding from the wall (5 quads = 20 verts). */
 function addSlopedSlab(
   b: Builder,
   ox: number, oy: number, oz: number,
@@ -224,7 +256,8 @@ function addSlopedSlab(
   cUnder: RGB,
   matKind: number,
 ) {
-  if (b.vertCount + 16 > MAX_TILE_VERTS) return
+  if (b.vertCount + 20 > b.vertCap) return
+  if (a1 <= a0 || oFront <= oBack) return
   const pt = (a: number, y: number, o: number): [number, number, number] => [
     ox + tx * a + nx * o,
     oy + y,
@@ -258,13 +291,13 @@ function addSlopedSlab(
     b.vertCount += 4
   }
 
-  // Top face
+  // Top face (+slope normal)
   pushQ(t3, t2, t1, t0, snx, sny, snz, cTop)
-  // Underside
+  // Underside (-slope normal)
   pushQ(u0, u1, u2, u3, -snx, -sny, -snz, cUnder)
-  // Front lip
+  // Front lip (+N)
   pushQ(u3, u2, t2, t3, nx, 0, nz, cTop)
-  // Left & Right thin sides
+  // Left (-T) & Right (+T) thin sides
   pushQ(u0, u3, t3, t0, -tx, 0, -tz, cUnder)
   pushQ(u2, u1, t1, t2, tx, 0, tz, cUnder)
 }
@@ -272,8 +305,8 @@ function addSlopedSlab(
 interface WindowSlotSpec {
   uFrac: number  // center within 6.0m texture unit [0..1]
   width: number  // opening width in meters
-  fBot: number   // sill height fraction within 3.1m floor [0..1]
-  fTop: number   // lintel height fraction within 3.1m floor [0..1]
+  fBot: number   // sill height fraction within floor [0..1]
+  fTop: number   // lintel height fraction within floor [0..1]
   isBalcony?: boolean
 }
 
@@ -308,7 +341,7 @@ const UPPER_SLOTS: Record<number, WindowSlotSpec[]> = {
   ],
 }
 
-/** Lightweight 3-face bar (Front + Left + Right = 12 verts) for crisp cage rods & poles. */
+/** Lightweight 3-face vertical bar (Front + Left + Right = 12 verts) for crisp cage rods & poles. */
 function addWallBar(
   b: Builder,
   ox: number, oy: number, oz: number,
@@ -316,7 +349,7 @@ function addWallBar(
   a0: number, a1: number, y0: number, y1: number, o0: number, o1: number,
   c: RGB, matKind: number,
 ) {
-  if (b.vertCount + 12 > MAX_TILE_VERTS) return
+  if (b.vertCount + 12 > b.vertCap || a1 <= a0 || y1 <= y0 || o1 <= o0) return
   const pt = (a: number, y: number, o: number): [number, number, number] => [ox + tx * a + nx * o, oy + y, oz + tz * a + nz * o]
   const p000 = pt(a0, y0, o0), p100 = pt(a1, y0, o0), p110 = pt(a1, y1, o0), p010 = pt(a0, y1, o0)
   const p001 = pt(a0, y0, o1), p101 = pt(a1, y0, o1), p111 = pt(a1, y1, o1), p011 = pt(a0, y1, o1)
@@ -338,7 +371,7 @@ function addWallLedge(
   a0: number, a1: number, y0: number, y1: number, o0: number, o1: number,
   c: RGB, matKind: number,
 ) {
-  if (b.vertCount + 12 > MAX_TILE_VERTS) return
+  if (b.vertCount + 12 > b.vertCap || a1 <= a0 || y1 <= y0 || o1 <= o0) return
   const pt = (a: number, y: number, o: number): [number, number, number] => [ox + tx * a + nx * o, oy + y, oz + tz * a + nz * o]
   const p000 = pt(a0, y0, o0), p100 = pt(a1, y0, o0), p110 = pt(a1, y1, o0), p010 = pt(a0, y1, o0)
   const p001 = pt(a0, y0, o1), p101 = pt(a1, y0, o1), p111 = pt(a1, y1, o1), p011 = pt(a0, y1, o1)
@@ -352,24 +385,59 @@ function addWallLedge(
   q(p000, p100, p101, p001, 0, -1, 0, 0.70)
 }
 
-/** Lightweight 2-sided hanging fabric sheet (8 verts) for laundry. */
-function addHangingSheet(
+/** Natural tapered & softly billowing 2-sided draped garment (shoulders + tapered hem, 16 verts). */
+function addGarmentDrape(
   b: Builder,
   ox: number, oy: number, oz: number,
   tx: number, tz: number, nx: number, nz: number,
-  a0: number, a1: number, y0: number, y1: number, o: number,
+  aCenter: number, wTop: number, wBot: number,
+  yBot: number, yTop: number, oTop: number, billow: number,
   c: RGB,
 ) {
-  if (b.vertCount + 8 > MAX_TILE_VERTS) return
-  const pt = (a: number, y: number): [number, number, number] => [ox + tx * a + nx * o, oy + y, oz + tz * a + nz * o]
-  const p0 = pt(a0, y0), p1 = pt(a1, y0), p2 = pt(a1, y1), p3 = pt(a0, y1)
-  const base = b.vertCount
-  for (const p of [p0, p1, p2, p3]) { b.pos.push(p[0], p[1], p[2]); b.nor.push(nx, 0, nz); b.col.push(c[0], c[1], c[2]); b.mat.push(MAT_FABRIC) }
-  b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
-  const base2 = base + 4
-  for (const p of [p1, p0, p3, p2]) { b.pos.push(p[0], p[1], p[2]); b.nor.push(-nx, 0, -nz); b.col.push(c[0] * 0.85, c[1] * 0.85, c[2] * 0.85); b.mat.push(MAT_FABRIC) }
-  b.idx.push(base2, base2 + 1, base2 + 2, base2, base2 + 2, base2 + 3)
-  b.vertCount += 8
+  if (b.vertCount + 16 > b.vertCap || yTop <= yBot) return
+  const yMid = yTop - (yTop - yBot) * 0.32
+  const wMid = (wTop * 0.72 + wBot * 0.28)
+  const oMid = oTop + billow * 0.45
+  const oBot = oTop + billow
+  const pt = (a: number, y: number, o: number): [number, number, number] => [ox + tx * a + nx * o, oy + y, oz + tz * a + nz * o]
+  const push2Sided = (
+    p0: [number, number, number], p1: [number, number, number],
+    p2: [number, number, number], p3: [number, number, number],
+    shadeTop: number, shadeBot: number,
+  ) => {
+    const e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2]
+    const e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2]
+    let fnx = e1y * e2z - e1z * e2y
+    let fny = e1z * e2x - e1x * e2z
+    let fnz = e1x * e2y - e1y * e2x
+    const fl = Math.hypot(fnx, fny, fnz) || 1
+    fnx /= fl; fny /= fl; fnz /= fl
+    const base = b.vertCount
+    const pts = [p0, p1, p2, p3]
+    const shs = [shadeBot, shadeBot, shadeTop, shadeTop]
+    for (let k = 0; k < 4; k++) {
+      const p = pts[k], s = shs[k]
+      b.pos.push(p[0], p[1], p[2]); b.nor.push(fnx, fny, fnz); b.col.push(c[0] * s, c[1] * s, c[2] * s); b.mat.push(MAT_FABRIC)
+    }
+    b.idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
+    const base2 = base + 4
+    const pts2 = [p1, p0, p3, p2]
+    const shs2 = [shadeBot * 0.84, shadeBot * 0.84, shadeTop * 0.84, shadeTop * 0.84]
+    for (let k = 0; k < 4; k++) {
+      const p = pts2[k], s = shs2[k]
+      b.pos.push(p[0], p[1], p[2]); b.nor.push(-fnx, -fny, -fnz); b.col.push(c[0] * s, c[1] * s, c[2] * s); b.mat.push(MAT_FABRIC)
+    }
+    b.idx.push(base2, base2 + 1, base2 + 2, base2, base2 + 2, base2 + 3)
+    b.vertCount += 8
+  }
+  const tL = pt(aCenter - wTop * 0.5, yTop, oTop)
+  const tR = pt(aCenter + wTop * 0.5, yTop, oTop)
+  const mL = pt(aCenter - wMid * 0.5, yMid, oMid)
+  const mR = pt(aCenter + wMid * 0.5, yMid, oMid)
+  const bL = pt(aCenter - wBot * 0.5, yBot, oBot)
+  const bR = pt(aCenter + wBot * 0.5, yBot, oBot)
+  push2Sided(mL, mR, tR, tL, 1.0, 0.94)
+  push2Sided(bL, bR, mR, mL, 0.94, 0.84)
 }
 
 function addSecurityCage(
@@ -380,16 +448,16 @@ function addSecurityCage(
   style: number,
   hVal: number,
 ) {
-  const hw = w * 0.5 + 0.07
+  const hw = w * 0.5 + 0.06
   if (style === 1) {
-    // Flat wrought-iron dark grille flush near window reveal (~96 verts)
+    // Flat wrought-iron dark grille flush near window reveal (84 verts)
     const depth = 0.16
     const bar = 0.036
     const c = hVal > 0.45 ? C_IRON_DARK : C_IRON_RUST
     addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yBot, yBot + bar, 0.02, depth, c, MAT_IRON)
     addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yTop - bar, yTop, 0.02, depth, c, MAT_IRON)
     addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, (yBot + yTop) * 0.5 - 0.018, (yBot + yTop) * 0.5 + 0.018, depth - bar, depth, c, MAT_IRON)
-    const bars = 5
+    const bars = 4
     for (let i = 0; i < bars; i++) {
       const a = -hw + (i / (bars - 1)) * (hw * 2)
       addWallBar(b, ox, oy, oz, tx, tz, nx, nz, a - 0.018, a + 0.018, yBot, yTop, depth - bar, depth, c, MAT_IRON)
@@ -397,31 +465,32 @@ function addSecurityCage(
     return
   }
 
-  // Convex Guilin stainless-steel security cage protruding 40-46cm (~148 verts, ultra-crisp at 5-30m!)
+  // Convex Guilin brushed stainless-steel security cage protruding 40-46cm (128 verts, ultra-crisp at 5-30m)
   const depth = style === 2 ? 0.46 : 0.40
   const bar = 0.036
   const cMetal = hVal > 0.25 ? C_STAINLESS : C_STAINLESS_DARK
   const capCol = hVal < 0.34 ? C_CAP_BLUE : hVal < 0.62 ? C_CAP_GREEN : C_CAP_SILVER
 
-  // Top sloped corrugated rain canopy over cage
-  addSlopedSlab(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.06, hw + 0.06, yTop + 0.12, 0.09, 0.0, depth + 0.10, 0.044, capCol, C_IRON_DARK, MAT_METAL)
-  // Bottom tray shelf + front top & mid horizontal stainless rails
-  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yBot - 0.055, yBot + 0.025, 0.01, depth, cMetal, MAT_METAL)
-  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yTop - 0.042, yTop, depth - bar, depth, cMetal, MAT_METAL)
+  // Top sloped corrugated rain canopy over cage (20 verts)
+  addSlopedSlab(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.05, hw + 0.05, yTop + 0.11, 0.09, 0.0, depth + 0.09, 0.042, capCol, C_IRON_DARK, MAT_METAL)
+  // Bottom tray shelf + front top & mid horizontal stainless rails (36 verts)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yBot - 0.052, yBot + 0.024, 0.01, depth, cMetal, MAT_METAL)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, yTop - 0.040, yTop, depth - bar, depth, cMetal, MAT_METAL)
   const midY = yBot + (yTop - yBot) * 0.48
   addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw, hw, midY - 0.018, midY + 0.018, depth - bar, depth, cMetal, MAT_METAL)
-  // Front vertical stainless bars (6 crisp rods)
-  const nBars = 6
+  // Front vertical stainless bars (4 crisp rods = 48 verts)
+  const nBars = 4
   for (let i = 0; i < nBars; i++) {
     const a = -hw + (i / (nBars - 1)) * (hw * 2)
     addWallBar(b, ox, oy, oz, tx, tz, nx, nz, a - 0.018, a + 0.018, yBot, yTop, depth - bar, depth, cMetal, MAT_METAL)
   }
-  // Left & right side return frame bars connecting cage cleanly back into wall
+  // Left & right side return frame bars connecting cage cleanly back into wall (24 verts)
   for (const side of [-hw, hw - bar]) {
     addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, side, side + bar, midY - 0.02, midY + 0.02, 0.0, depth, cMetal, MAT_METAL)
   }
 }
 
+/** Sparse, natural window planters with terracotta/stoneware pot + asymmetric multi-tuft muted foliage. */
 function addPlanters(
   b: Builder,
   ox: number, oy: number, oz: number,
@@ -429,22 +498,30 @@ function addPlanters(
   w: number, yShelf: number, outCenter: number,
   h1: number, h2: number,
 ) {
-  const count = h1 > 0.62 ? 3 : 2
-  const span = Math.min(w * 0.74, 1.55)
+  // 1 or 2 asymmetric pots (never robotic identical rows across every window!)
+  const count = h1 > 0.62 ? 2 : 1
+  const span = Math.min(w * 0.62, 1.15)
   for (let i = 0; i < count; i++) {
-    const t = i / (count - 1) - 0.5
-    const a = t * span + (h2 - 0.5) * 0.14
-    const pw = 0.22 + ((i * 7 + Math.floor(h1 * 13)) % 3) * 0.04
-    const ph = 0.20 + ((i * 5 + Math.floor(h2 * 11)) % 3) * 0.035
+    const baseT = count === 1 ? (h2 - 0.5) * 0.65 : (i === 0 ? -0.38 : 0.32) + (h2 - 0.5) * 0.22
+    const a = baseT * span
+    const pw = 0.16 + ((i * 7 + Math.floor(h1 * 13)) % 3) * 0.03
+    const ph = 0.14 + ((i * 5 + Math.floor(h2 * 11)) % 3) * 0.028
     const potC = POT_COLORS[(i + Math.floor(h1 * 17)) % POT_COLORS.length]
-    const leafC = LEAF_COLORS[(i + Math.floor(h2 * 19)) % LEAF_COLORS.length]
-    const o0 = Math.max(0.04, outCenter - pw * 0.45)
-    const o1 = outCenter + pw * 0.45
-    // Compact pot + single lush foliage crown (40 verts/pot)
-    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a - pw * 0.5, a + pw * 0.5, yShelf, yShelf + ph, o0, o1, potC, MAT_MATTE)
-    const fw = pw * 1.52
-    const fh = 0.26 + ((i + Math.floor(h1 * 7)) % 3) * 0.07
-    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a - fw * 0.5, a + fw * 0.5, yShelf + ph - 0.02, yShelf + ph + fh, o0 - 0.03, o1 + 0.06, leafC, MAT_FABRIC)
+    const leafIdx = (i + Math.floor(h2 * 19)) % LEAF_COLORS.length
+    const leafC = LEAF_COLORS[leafIdx]
+    const leafDark = LEAF_DARK_COLORS[leafIdx]
+    const o0 = Math.max(0.03, outCenter - pw * 0.42)
+    const o1 = outCenter + pw * 0.42
+    // Compact pot body (20 verts)
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a - pw * 0.46, a + pw * 0.46, yShelf, yShelf + ph, o0, o1, potC, MAT_MATTE)
+    // 3 staggered asymmetric small foliage tufts (organic botanical silhouette, zero solid green cube!)
+    const hCore = 0.16 + ((i + Math.floor(h1 * 7)) % 3) * 0.045
+    const rCore = pw * 0.62
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a - rCore * 0.85, a + rCore * 0.95, yShelf + ph - 0.01, yShelf + ph + hCore, o0 - 0.01, o1 + 0.03, leafDark, MAT_FABRIC)
+    const shiftA = (h1 > 0.5 ? 1 : -1) * pw * 0.36
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a + shiftA - rCore * 0.65, a + shiftA + rCore * 0.65, yShelf + ph + 0.03, yShelf + ph + hCore * 1.28, o0 + 0.01, o1 + 0.05, leafC, MAT_FABRIC)
+    const shiftB = -shiftA * 0.85
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, a + shiftB - rCore * 0.55, a + shiftB + rCore * 0.55, yShelf + ph - 0.02, yShelf + ph + hCore * 0.72, o0 - 0.02, o1 + 0.02, leafC, MAT_FABRIC)
   }
 }
 
@@ -455,22 +532,24 @@ function addDryingPole(
   w: number, yMount: number,
   h1: number, h2: number,
 ) {
-  const hw = Math.min(w * 0.48, 1.15)
-  const reach = 0.66
+  const hw = Math.min(w * 0.46, 1.05)
+  const reach = 0.62
   // Two protruding stainless bracket arms + horizontal pole (36 verts)
-  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.026, -hw + 0.026, yMount - 0.024, yMount + 0.024, 0.0, reach, C_STAINLESS, MAT_METAL)
-  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, hw - 0.026, hw + 0.026, yMount - 0.024, yMount + 0.024, 0.0, reach, C_STAINLESS, MAT_METAL)
-  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.14, hw + 0.14, yMount - 0.022, yMount + 0.022, reach - 0.044, reach, C_STAINLESS, MAT_METAL)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.022, -hw + 0.022, yMount - 0.020, yMount + 0.020, 0.0, reach, C_STAINLESS, MAT_METAL)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, hw - 0.022, hw + 0.022, yMount - 0.020, yMount + 0.020, 0.0, reach, C_STAINLESS, MAT_METAL)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, -hw - 0.12, hw + 0.12, yMount - 0.018, yMount + 0.018, reach - 0.036, reach, C_STAINLESS, MAT_METAL)
 
-  // 2..3 hanging laundry sheets (8 verts each!)
-  const pieces = h1 > 0.48 ? 3 : 2
+  // 1..2 naturally draped, tapered garments (shirts/towels with wind billow, no stiff rectangular slabs)
+  const pieces = h1 > 0.45 ? 2 : 1
   for (let i = 0; i < pieces; i++) {
-    const t = (i + 0.5) / pieces - 0.5
-    const a = t * hw * 1.65
-    const cw = 0.38 + ((i * 3 + Math.floor(h2 * 10)) % 3) * 0.10
-    const ch = 0.54 + ((i * 5 + Math.floor(h1 * 10)) % 3) * 0.16
+    const t = pieces === 1 ? (h2 - 0.5) * 0.55 : (i === 0 ? -0.36 : 0.34) + (h2 - 0.5) * 0.16
+    const a = t * hw * 1.45
+    const wTop = 0.36 + ((i * 3 + Math.floor(h2 * 10)) % 3) * 0.07
+    const wBot = wTop * (0.76 + 0.14 * ((i + Math.floor(h1 * 7)) % 2))
+    const ch = 0.42 + ((i * 5 + Math.floor(h1 * 10)) % 3) * 0.14
+    const billow = 0.045 + 0.035 * ((i + Math.floor(h2 * 9)) % 2)
     const col = LAUNDRY_COLORS[(i * 2 + Math.floor((h1 + h2) * 19)) % LAUNDRY_COLORS.length]
-    addHangingSheet(b, ox, oy, oz, tx, tz, nx, nz, a - cw * 0.5, a + cw * 0.5, yMount - ch, yMount - 0.01, reach - 0.02, col)
+    addGarmentDrape(b, ox, oy, oz, tx, tz, nx, nz, a, wTop, wBot, yMount - ch, yMount - 0.02, reach - 0.02, billow, col)
   }
 }
 
@@ -481,13 +560,14 @@ function addBracketedAc(
   aCenter: number, yBot: number,
 ) {
   const aw = 0.76, ah = 0.52, ad = 0.30
-  // L-shaped dark steel brackets under condenser
+  // Weathered rusted dark-steel L-brackets under condenser + subtle rust streak plate on wall beneath
   for (const sa of [aCenter - aw * 0.36, aCenter + aw * 0.36]) {
-    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, sa - 0.02, sa + 0.02, yBot - 0.035, yBot, 0.0, ad + 0.04, C_IRON_DARK, MAT_IRON)
-    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, sa - 0.02, sa + 0.02, yBot - 0.28, yBot, 0.0, 0.04, C_IRON_DARK, MAT_IRON)
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, sa - 0.022, sa + 0.022, yBot - 0.036, yBot, 0.0, ad + 0.04, C_IRON_RUST, MAT_IRON)
+    addWallBox(b, ox, oy, oz, tx, tz, nx, nz, sa - 0.022, sa + 0.022, yBot - 0.30, yBot, 0.0, 0.04, C_IRON_RUST, MAT_IRON)
   }
-  // Main white-grey sheet-metal housing
-  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - aw * 0.5, aCenter + aw * 0.5, yBot, yBot + ah, 0.04, 0.04 + ad, C_AC_BODY, MAT_METAL)
+  // Main weathered sheet-metal housing + rusted bottom drip seam
+  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - aw * 0.5, aCenter + aw * 0.5, yBot + 0.04, yBot + ah, 0.04, 0.04 + ad, C_AC_BODY, MAT_METAL)
+  addWallLedge(b, ox, oy, oz, tx, tz, nx, nz, aCenter - aw * 0.5, aCenter + aw * 0.5, yBot, yBot + 0.045, 0.04, 0.045 + ad, C_IRON_RUST, MAT_IRON)
   // Dark recessed fan cavity on left 60% of front + brushed-metal wire guard louvers (crisp at 1:1 close-up!)
   const gx0 = aCenter - aw * 0.42, gx1 = aCenter + aw * 0.14
   const gy0 = yBot + 0.07, gy1 = yBot + ah - 0.07
@@ -509,17 +589,25 @@ function addShopLightbox(
   aCenter: number, yBot: number,
   hVal: number,
 ) {
-  // Perpendicular protruding compact shop lightbox (0.50m out, 0.85m tall, 0.12m thick) with steel brackets
-  const hBox = 0.82
-  const out0 = 0.08, out1 = 0.54
+  const hBox = 0.78
+  const out0 = 0.08, out1 = 0.50
   const col = LIGHTBOX_COLORS[Math.floor(hVal * 17) % LIGHTBOX_COLORS.length]
-  // Top & bottom iron mounting bars
   addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.04, aCenter + 0.04, yBot + 0.04, yBot + 0.08, 0.0, out0 + 0.04, C_IRON_DARK, MAT_IRON)
   addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.04, aCenter + 0.04, yBot + hBox - 0.08, yBot + hBox - 0.04, 0.0, out0 + 0.04, C_IRON_DARK, MAT_IRON)
-  // Dark perimeter frame
-  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.065, aCenter + 0.065, yBot, yBot + hBox, out0, out1, C_IRON_DARK, MAT_IRON, false)
-  // Illuminated side panels (slightly proud along +/-T)
-  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.072, aCenter + 0.072, yBot + 0.05, yBot + hBox - 0.05, out0 + 0.04, out1 - 0.04, col, MAT_LIGHTBOX, false)
+  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.062, aCenter + 0.062, yBot, yBot + hBox, out0, out1, C_IRON_DARK, MAT_IRON, false)
+  addWallBox(b, ox, oy, oz, tx, tz, nx, nz, aCenter - 0.068, aCenter + 0.068, yBot + 0.05, yBot + hBox - 0.05, out0 + 0.04, out1 - 0.04, col, MAT_LIGHTBOX, false)
+}
+
+interface CandidateEdge {
+  edgeIdx: number
+  x: number; z: number; ex: number; ez: number; len: number
+  dx: number; dz: number; nx: number; nz: number
+  flipU: boolean
+  utx: number; utz: number
+  uSpan: number; uScale: number
+  matchedFascias: MatchedFasciaBay[]
+  bays: [number, ...number[]] | undefined
+  priority: number
 }
 
 export function buildTileFacadeDetails(
@@ -537,7 +625,6 @@ export function buildTileFacadeDetails(
   const shardFascias = shard?.fascias ?? []
   const shardEaves = shard?.eaves ?? []
 
-  // Fast local checks against shard-mounted 3D props (world coords vs tile-local coords)
   const nearShardAc = (wx: number, wy: number, wz: number): boolean => {
     for (let i = 0; i < shardAc.length; i++) {
       const a = shardAc[i]
@@ -545,12 +632,14 @@ export function buildTileFacadeDetails(
     }
     return false
   }
-  const nearShardEave = (wx: number, wy: number, wz: number): boolean => {
+  // Only skip procedural 1F awning when a real kind!==0 alley awning already occupies this 1F band
+  const nearShardAlleyAwning = (wx: number, wy: number, wz: number): boolean => {
     for (let i = 0; i < shardEaves.length; i++) {
       const e = shardEaves[i]
+      if (e[7] === 0) continue
       const mx = (e[0] + e[2]) * 0.5, mz = (e[1] + e[3]) * 0.5
-      const halfL = Math.hypot(e[2] - e[0], e[3] - e[1]) * 0.5 + 0.9
-      if (Math.abs(mx - wx) < halfL && Math.abs(mz - wz) < halfL && Math.abs(e[4] - wy) < 1.15) return true
+      const halfL = Math.hypot(e[2] - e[0], e[3] - e[1]) * 0.5 + 0.65
+      if (Math.abs(mx - wx) < halfL && Math.abs(mz - wz) < halfL && Math.abs(e[4] - wy) < 1.65) return true
     }
     return false
   }
@@ -569,9 +658,21 @@ export function buildTileFacadeDetails(
     return clearY
   }
 
-  const b: Builder = { pos: [], nor: [], col: [], mat: [], idx: [], vertCount: 0 }
+  const b: Builder = { pos: [], nor: [], col: [], mat: [], idx: [], vertCount: 0, vertCap: MAX_TILE_VERTS }
   const count = positions.length / 3
   const hidden = legacyHiddenParts(tileX, tileZ, index => parts[index]?.[5])
+
+  // Pre-count active city-upgrade buildings in this tile so every building gets a fair guaranteed budget
+  // and dense downtown tiles (70-80 buildings) never starve late buildings or hit MAX_TILE_VERTS.
+  let activeUpgradedCount = 0
+  for (let pi = 0; pi < parts.length; pi++) {
+    const p = parts[pi]
+    const av = p[3] >= 5 && p[3] <= 7
+    if (!hidden.has(pi) && !av && !p[10] && !p[9] && getBuildingOverride(tileX, tileZ, pi)) {
+      activeUpgradedCount++
+    }
+  }
+  const perBldgBudget = Math.max(680, Math.min(MAX_BLDG_VERTS, Math.floor((MAX_TILE_VERTS * 0.94) / Math.max(1, activeUpgradedCount))))
 
   let cursor = 0
   for (let partIdx = 0; partIdx < parts.length; partIdx++) {
@@ -592,13 +693,14 @@ export function buildTileFacadeDetails(
     const level = ov ? baseY + ov.h : origTop / 10
     const floors = Math.min(MAX_DETAIL_FLOOR, ov ? ov.f : origFloors)
     const hasShop = !!ov && ov.s >= 0
-    const upper = ov ? ov.u : (origKind === 1 ? 5 : origKind === 3 ? 6 : 0)
+    const upper = ov ? ov.u : 0
     const shopStyle = ov ? ov.s : -1
     const slots = UPPER_SLOTS[upper] ?? UPPER_SLOTS[0]
-    const bldgVertCap = Math.min(MAX_TILE_VERTS, b.vertCount + MAX_BLDG_VERTS)
 
-    for (const loop of loops) {
-      let uRun = 0
+    // First pass: advance cursor across ALL loops identically to buildingGeometry and collect outer-ring street edges
+    const edges: CandidateEdge[] = []
+    for (let li = 0; li < loops.length; li++) {
+      const loop = loops[li]
       for (let i = 0; i < loop.length; i++) {
         const [x, z] = [loop[i][0] / 100, loop[i][1] / 100]
         const [ex, ez] = [loop[(i + 1) % loop.length][0] / 100, loop[(i + 1) % loop.length][1] / 100]
@@ -616,269 +718,331 @@ export function buildTileFacadeDetails(
         }
         cursor += 4
 
-        const edgeStartU = uRun
-        uRun += len
-
-        if (isHidden || aviation || walkPlane || raised || len < 2.6 || b.vertCount >= bldgVertCap) continue
+        // Only emit 3D modular relief for city-upgrade buildings (ov !== undefined) on their outer perimeter loop.
+        // Skipping ov === undefined eliminates misaligned 6.0m slots on legacy/glass-curtain/special buildings
+        // and reserves tile vertex budget for street-visible residential & commercial facades.
+        if (li !== 0 || !ov || isHidden || aviation || walkPlane || raised || len < 2.6) continue
         const isEdgeClipped = (x === ex && (x === 0 || x === 256)) || (z === ez && (z === 0 || z === 256))
         if (isEdgeClipped) continue
 
-        // Outward normal & viewer-right tangent matching buildings.ts UV convention
         const rnx = normals[at] / 127
         const rnz = normals[at + 2] / 127
         const nLen = Math.hypot(rnx, rnz)
         if (nLen < 0.5) continue
         const nx = rnx / nLen
         const nz = rnz / nLen
-        // Viewer-right when facing the wall from outside is (nz, 0, -nx)
         const dx = (ex - x) / len
         const dz = (ez - z) / len
-        const flipU = ov !== undefined && ((ex - x) * normals[at + 2] - (ez - z) * normals[at]) < 0
-        // Oriented tangent aligned with increasing shader U (always L->R from viewer)
-        const utx = flipU ? -dx : dx
-        const utz = flipU ? -dz : dz
-        // Exact per-edge bay-snapped U span matching web/src/buildings.ts
-        const uSpan = ov !== undefined ? edgeFacadeSpan(len, upper) : len
+        // Unconditional right-handed frame: T = Up x N = (nz, 0, -nx), det([T, +Y, N]) === +1 ALWAYS!
+        const cross = (ex - x) * nz - (ez - z) * nx
+        const flipU = cross < 0
+        const utx = nz
+        const utz = -nx
+        const uSpan = edgeFacadeSpan(len, upper)
         const uScale = uSpan / len
-        const wallH = Math.max(0.1, level - baseY)
-        const bays = hasShop && loop === loops[0] ? ov?.g?.find(([edge]) => edge === i) : undefined
-        const slopeBands: (StorefrontBand | null)[] | null = bays && ov
-          ? bays.slice(1).map(dm => (dm === NO_SHOP ? null : storefrontBand(dm / 10, ov.h)))
-          : null
-        const slopeStorey = ov ? floorLine(2, ov.h) - floorLine(1, ov.h) : STOREY
-        const slopeSplit = slopeBands && ov
-          ? Math.min(ov.h, Math.max(floorLine(1, ov.h), ...slopeBands.map(sb => sb?.floorLine ?? -Infinity)) + slopeStorey)
-          : 0
+        const bays = hasShop ? ov.g?.find(([edge]) => edge === i) : undefined
+        const matchedFascias = hasShop && shardFascias.length
+          ? matchEdgeFascias(x, z, ex, ez, len, nx, nz, tileX, tileZ, baseY, level, shardFascias)
+          : []
+        const priority = (matchedFascias.length > 0 ? 1000 : 0) + (bays ? 400 : 0) + len
+        edges.push({
+          edgeIdx: i, x, z, ex, ez, len, dx, dz, nx, nz,
+          flipU, utx, utz, uSpan, uScale, matchedFascias, bays, priority,
+        })
+      }
+    }
 
-        // Map a shader U coordinate in [0..uSpan] to exact metric distance sAlong along this edge
-        const uToAlong = (uVal: number): number => {
-          if (ov !== undefined) return flipU ? (uSpan - uVal) / uScale : uVal / uScale
-          return uVal - edgeStartU
+    if (!ov || !edges.length || b.vertCount >= MAX_TILE_VERTS) continue
+
+    // Prioritize street-facing / fascia-bearing primary facades first and weight budget by street frontage
+    // so large multi-street blocks (like 04_alley with 74m of fascia frontage) get enough budget for 1F + 2F cages!
+    edges.sort((a, c) => c.priority - a.priority)
+    let streetEdgeCount = 0
+    let streetTotalLen = 0
+    for (let k = 0; k < edges.length; k++) {
+      if (edges[k].matchedFascias.length > 0 || edges[k].bays) {
+        streetEdgeCount++
+        streetTotalLen += edges[k].len
+      }
+    }
+    const primaryCount = streetEdgeCount > 0 ? streetEdgeCount : Math.min(2, edges.length)
+    let primaryTotalLen = 0
+    for (let k = 0; k < primaryCount; k++) primaryTotalLen += edges[k].len
+    const sizeBoost = streetTotalLen > 50 ? 2.10 : streetTotalLen > 30 ? 1.45 : 1.0
+    const thisBldgBudget = Math.min(MAX_BLDG_VERTS, Math.floor(perBldgBudget * sizeBoost))
+    const bldgStartVerts = b.vertCount
+    const bldgVertCap = Math.min(MAX_TILE_VERTS, bldgStartVerts + thisBldgBudget)
+    const primaryPool = Math.floor(thisBldgBudget * 0.88)
+    const secondaryShare = Math.max(120, Math.floor((thisBldgBudget * 0.12) / Math.max(1, edges.length - primaryCount)))
+
+    for (let ei = 0; ei < edges.length; ei++) {
+      if (b.vertCount >= bldgVertCap) break
+      const e = edges[ei]
+      const { edgeIdx: i, x, z, len, dx, dz, nx, nz, flipU, utx, utz, uSpan, uScale, matchedFascias, bays } = e
+      const isPrimary = ei < primaryCount
+      const edgeBudget = isPrimary
+        ? Math.max(420, Math.floor(primaryPool * (len / Math.max(1, primaryTotalLen))))
+        : secondaryShare
+      b.vertCap = Math.min(bldgVertCap, b.vertCount + edgeBudget)
+
+      const slopeBands: (StorefrontBand | null)[] | null = bays
+        ? bays.slice(1).map(dm => (dm === NO_SHOP ? null : storefrontBand(dm / 10, ov.h)))
+        : null
+      const slopeStorey = floorLine(2, ov.h) - floorLine(1, ov.h)
+      const slopeSplit = slopeBands
+        ? Math.min(ov.h, Math.max(floorLine(1, ov.h), ...slopeBands.map(sb => sb?.floorLine ?? -Infinity)) + slopeStorey)
+        : 0
+
+      // Map a shader U coordinate in [0..uSpan] to metric distance sAlong along edge (x,z)->(ex,ez)
+      const uToAlong = (uVal: number): number => (flipU ? (uSpan - uVal) / uScale : uVal / uScale)
+
+      // --- B-FIRST) Ground-floor shopfront modular details aligned 1:1 to real shard.fascias (inset >= 0.20m from corners!) ---
+      if (hasShop && len >= 2.6 && uSpan >= 2.8) {
+        const emitShopBay = (
+          bay0: number,
+          bay1: number,
+          safe0: number,
+          safe1: number,
+          bayIndex: number,
+          explicitFasciaBot: number | null,
+        ) => {
+          const sMid = (bay0 + bay1) * 0.5
+          let streetY = baseY
+          let shopTopY = baseY + floorLine(1, ov.h)
+          let fasciaBot = explicitFasciaBot ?? (shopTopY - 0.42)
+          if (slopeBands) {
+            const bayIdx = Math.min(slopeBands.length - 1, Math.max(0, Math.floor((sMid / len) * slopeBands.length)))
+            const band = slopeBands[bayIdx]
+            if (!band) return
+            streetY = baseY + band.street
+            shopTopY = baseY + band.shopTop
+            fasciaBot = explicitFasciaBot ?? (baseY + band.fasciaBottom)
+          }
+          if (shopTopY - streetY < 2.3) return
+
+          // Match exact painted door opening within [bay0..bay1] (even index: [24/256..240/256], odd: [16/256..232/256] viewer-L->R)
+          const fL = (bayIndex & 1) === 0 ? 24 / 256 : 16 / 256
+          const fR = (bayIndex & 1) === 0 ? 240 / 256 : 232 / 256
+          const bSpan = bay1 - bay0
+          const rawDoor0 = flipU ? (bay1 - bSpan * fR) : (bay0 + bSpan * fL)
+          const rawDoor1 = flipU ? (bay1 - bSpan * fL) : (bay0 + bSpan * fR)
+          const door0 = Math.max(safe0, rawDoor0)
+          const door1 = Math.min(safe1, rawDoor1)
+          if (door1 - door0 < 1.15) return
+
+          const dMid = (door0 + door1) * 0.5
+          const hw = (door1 - door0) * 0.5
+          const ox = x + dx * dMid
+          const oz = z + dz * dMid
+          const wx = tileX + ox, wz = tileZ + oz
+          const sh1 = hashInt(seed, bayIndex * 29 + i * 7, 901)
+          const sh2 = hashInt(seed, bayIndex * 41 + i * 11, 907)
+
+          const paintedHeader = streetY + (shopTopY - streetY) * 0.742
+          const clearTop = explicitFasciaBot !== null
+            ? Math.min(explicitFasciaBot - 0.06, maxFasciaClearY(wx, wz, streetY, explicitFasciaBot - 0.06))
+            : maxFasciaClearY(wx, wz, streetY, fasciaBot - 0.04)
+          if (clearTop - streetY < 2.08) return
+
+          const boxTop = Math.min(paintedHeader + 0.22, clearTop)
+          const boxBot = Math.max(streetY + 2.00, boxTop - 0.20)
+
+          // 1. Lightweight 3D Roller shutter hood box & pier-aligned vertical steel U-tracks (36 verts/shop, hugs piers!)
+          if (shopStyle === 1 || shopStyle === 3 || (shopStyle === 0 && sh1 < 0.38)) {
+            addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, -hw - 0.02, hw + 0.02, boxBot, boxTop, 0.0, 0.23, C_SHUTTER_BOX, MAT_METAL)
+            addWallBar(b, ox, 0, oz, utx, utz, nx, nz, -hw - 0.04, -hw + 0.02, streetY + 0.02, boxBot, 0.0, 0.08, C_SHUTTER_TRACK, MAT_IRON)
+            addWallBar(b, ox, 0, oz, utx, utz, nx, nz, hw - 0.02, hw + 0.04, streetY + 0.02, boxBot, 0.0, 0.08, C_SHUTTER_TRACK, MAT_IRON)
+          }
+
+          // 2. ONE single-color sloped shop awning per fascia strictly inset >= AWNING_CORNER_INSET (0.52m) from outer wall corners!
+          const awnTop = Math.min(boxBot + 0.02, clearTop - 0.04)
+          if (sh2 < 0.56 && awnTop - streetY >= 2.18 && !nearShardAlleyAwning(wx, awnTop, wz)) {
+            const awn0 = Math.max(AWNING_CORNER_INSET, door0 - 0.02)
+            const awn1 = Math.min(len - AWNING_CORNER_INSET, door1 + 0.02)
+            if (awn1 - awn0 >= 1.2) {
+              const aOff0 = flipU ? (dMid - awn1) : (awn0 - dMid)
+              const aOff1 = flipU ? (dMid - awn0) : (awn1 - dMid)
+              const awnCol = AWNING_COLORS[Math.floor(sh1 * 23) % AWNING_COLORS.length]
+              const underCol: RGB = [awnCol[0] * 0.60, awnCol[1] * 0.60, awnCol[2] * 0.60]
+              const reach = 0.68 + (sh1 * 0.12)
+              addSlopedSlab(b, ox, 0, oz, utx, utz, nx, nz, aOff0, aOff1, awnTop, 0.23, 0.0, reach, 0.046, awnCol, underCol, MAT_FABRIC)
+              for (const sa of [aOff0 + 0.08, aOff1 - 0.08]) {
+                addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, sa - 0.02, sa + 0.02, awnTop - 0.25, awnTop - 0.20, 0.0, reach * 0.72, C_IRON_DARK, MAT_IRON)
+              }
+            }
+          }
+
+          // 3. Compact protruding glowing shop lightbox mounted cleanly on masonry pier between shops
+          if ((bayIndex === 0 || bayIndex === 2) && sh1 > 0.54 && !nearShardAlleyAwning(wx, clearTop, wz)) {
+            const pierS = flipU ? (bay0 + 0.06) : (bay1 - 0.06)
+            const lbY = Math.max(streetY + 1.88, clearTop - 0.82)
+            if (pierS > 0.40 && pierS < len - 0.40 && lbY + 0.78 <= clearTop + 0.02) {
+              const pierA = flipU ? (dMid - pierS) : (pierS - dMid)
+              addShopLightbox(b, ox, 0, oz, utx, utz, nx, nz, pierA, lbY, sh2)
+            }
+          }
         }
 
-        // Exact window-bearing floor rows at position sAlong, matching buildings.ts & look/buildings.ts 1:1
-        interface FloorRow { fl: number; y0: number; y1: number; compressed2F: boolean }
-        const getFloorRowsAt = (sAlong: number): FloorRow[] => {
-          const rows: FloorRow[] = []
-          if (!hasShop) {
-            for (let fl = 1; fl < floors; fl++) {
-              const y0 = baseY + fl * STOREY
-              if (y0 + STOREY > level + 0.15) break
-              rows.push({ fl, y0, y1: y0 + STOREY, compressed2F: false })
-            }
-            return rows
+        if (matchedFascias.length > 0) {
+          for (const mb of matchedFascias) {
+            if (b.vertCount >= b.vertCap) break
+            emitShopBay(mb.bay0, mb.bay1, mb.safe0, mb.safe1, mb.index, mb.fasciaBot)
           }
-          if (!slopeBands || !ov) {
-            // Level shop wall: vFloor interpolates linearly from baseY-3 (-3/3.8) to baseY+ov.h
-            for (let fl = 1; fl < floors; fl++) {
-              const y0 = baseY + floorLine(fl, ov ? ov.h : wallH)
-              const y1 = baseY + floorLine(fl + 1, ov ? ov.h : wallH)
-              if (y1 > level + 0.15) break
-              rows.push({ fl, y0, y1, compressed2F: fl === 1 })
-            }
-            return rows
+        } else {
+          const nBays = Math.max(1, Math.round(uSpan / 3.0))
+          for (let bi = 0; bi < nBays; bi++) {
+            if (b.vertCount >= b.vertCap) break
+            const u0 = bi * 3.0, u1 = Math.min(uSpan, (bi + 1) * 3.0)
+            const sA = uToAlong(u0), sB = uToAlong(u1)
+            const b0 = Math.min(sA, sB), b1 = Math.max(sA, sB)
+            emitShopBay(b0, b1, Math.max(SHOP_CORNER_INSET, b0), Math.min(len - SHOP_CORNER_INSET, b1), bi, null)
           }
-          // SlopingFront wall (buildings.ts:134-160): blank transom [shopTop..floorLine] has NO windows!
-          const bayIdx = Math.min(slopeBands.length - 1, Math.max(0, Math.floor((sAlong / len) * slopeBands.length)))
-          const band = slopeBands[bayIdx]
-          if (band) {
-            // First window row sits at [band.floorLine .. band.floorLine + slopeStorey] (vFloor 1.002..2.002)
-            if (slopeSplit - band.floorLine >= slopeStorey * 0.85) {
-              const y0 = baseY + band.floorLine
-              const y1 = baseY + band.floorLine + slopeStorey
-              if (y1 <= level + 0.15) rows.push({ fl: 1, y0, y1, compressed2F: true })
-            }
-            const startAbove = Math.max(2, Math.ceil(levelFloor(slopeSplit, ov.h) - 0.04))
-            for (let fl = startAbove; fl < floors; fl++) {
-              const y0 = baseY + floorLine(fl, ov.h)
-              const y1 = baseY + floorLine(fl + 1, ov.h)
-              if (y0 < baseY + slopeSplit - 0.08) continue
-              if (y1 > level + 0.15) break
-              rows.push({ fl, y0, y1, compressed2F: false })
-            }
-          } else {
-            // NO_SHOP bay continues ordinary upper storeys from baseY
-            for (let fl = 1; fl < floors; fl++) {
-              const y0 = baseY + floorLine(fl, ov.h)
-              const y1 = baseY + floorLine(fl + 1, ov.h)
-              if (y1 > level + 0.15) break
-              rows.push({ fl, y0, y1, compressed2F: false })
-            }
+        }
+      }
+
+      // --- A) Upper-storey modular window/balcony details in FLOOR-MAJOR order (2F & 3F street level first!) ---
+      interface FloorRow { fl: number; y0: number; y1: number; compressed2F: boolean }
+      const getFloorRowsAt = (sAlong: number): FloorRow[] => {
+        const rows: FloorRow[] = []
+        if (!hasShop) {
+          for (let fl = 1; fl < floors; fl++) {
+            const y0 = baseY + fl * STOREY
+            if (y0 + STOREY > level + 0.15) break
+            rows.push({ fl, y0, y1: y0 + STOREY, compressed2F: false })
           }
           return rows
         }
+        if (!slopeBands) {
+          for (let fl = 1; fl < floors; fl++) {
+            const y0 = baseY + floorLine(fl, ov.h)
+            const y1 = baseY + floorLine(fl + 1, ov.h)
+            if (y1 > level + 0.15) break
+            rows.push({ fl, y0, y1, compressed2F: fl === 1 })
+          }
+          return rows
+        }
+        const bayIdx = Math.min(slopeBands.length - 1, Math.max(0, Math.floor((sAlong / len) * slopeBands.length)))
+        const band = slopeBands[bayIdx]
+        if (band) {
+          if (slopeSplit - band.floorLine >= slopeStorey * 0.85) {
+            const y0 = baseY + band.floorLine
+            const y1 = baseY + band.floorLine + slopeStorey
+            if (y1 <= level + 0.15) rows.push({ fl: 1, y0, y1, compressed2F: true })
+          }
+          const startAbove = Math.max(2, Math.ceil(levelFloor(slopeSplit, ov.h) - 0.04))
+          for (let fl = startAbove; fl < floors; fl++) {
+            const y0 = baseY + floorLine(fl, ov.h)
+            const y1 = baseY + floorLine(fl + 1, ov.h)
+            if (y0 < baseY + slopeSplit - 0.08) continue
+            if (y1 > level + 0.15) break
+            rows.push({ fl, y0, y1, compressed2F: false })
+          }
+        } else {
+          for (let fl = 1; fl < floors; fl++) {
+            const y0 = baseY + floorLine(fl, ov.h)
+            const y1 = baseY + floorLine(fl + 1, ov.h)
+            if (y1 > level + 0.15) break
+            rows.push({ fl, y0, y1, compressed2F: false })
+          }
+        }
+        return rows
+      }
 
-        // --- A) Upper-storey modular window/balcony details (exact 1:1 shader floor/U alignment) ---
-        if (upper !== 4 && floors >= 2 && uSpan >= 2.0) {
-          const bayW = 6.0
-          const uMin = ov !== undefined ? 0 : edgeStartU
-          const uMax = ov !== undefined ? uSpan : edgeStartU + len
-          const unitStart = Math.floor(uMin / bayW)
-          const unitEnd = Math.floor((uMax - 0.01) / bayW)
-
-          for (let unit = unitStart; unit <= unitEnd; unit++) {
-            for (let si = 0; si < slots.length; si++) {
-              const slot = slots[si]
-              const uCenter = (unit + slot.uFrac) * bayW
-              if (uCenter < uMin + 0.05 || uCenter > uMax - 0.05) continue
-              const sAlong = uToAlong(uCenter)
-              const winW = slot.width / uScale
-              const halfNeed = winW * 0.5 + 0.14
-              if (sAlong < halfNeed || sAlong > len - halfNeed) continue
-
-              const ox = x + dx * sAlong
-              const oz = z + dz * sAlong
-              const floorRows = getFloorRowsAt(sAlong)
-
-              for (const row of floorRows) {
-                const { fl, y0: fy0, y1: fy1, compressed2F } = row
-                const fSpan = fy1 - fy0
-                const h1 = hashInt(seed, fl * 31 + unit * 7 + si, i * 13 + 1)
-                const h2 = hashInt(seed, fl * 53 + unit * 11 + si, i * 17 + 2)
-                const h3 = hashInt(seed, fl * 71 + unit * 19 + si, i * 23 + 3)
-
-                // Inverse-map look/buildings.ts 2F transom compression (vFloor 1.00..1.44 -> wall, 1.44..2.00 -> [0.38..1.0])
-                const mapFloorFrac = (ff: number): number => {
-                  if (compressed2F) {
-                    const clamped = Math.max(0.38, ff)
-                    return 0.44 + ((clamped - 0.38) / 0.62) * 0.56
-                  }
-                  return ff
-                }
-                const yBot = fy0 + mapFloorFrac(slot.fBot) * fSpan
-                const yTop = fy0 + mapFloorFrac(slot.fTop) * fSpan
-
-                if (slot.isBalcony) {
-                  if (compressed2F) continue
-                  if (upper === 0 && h1 < 0.58) {
-                    addDryingPole(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.84, yTop + 0.16, h2, h3)
-                  }
-                  if (h2 < 0.55) {
-                    addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.82, yTop + 0.02, 0.14, h1, h3)
-                  }
-                  continue
-                }
-
-                // 1. Projecting 3D window sill aligned flush under painted window bottom
-                const sillCol = upper === 5 ? C_SILL_STONE : upper === 7 ? C_SILL_WARM : C_SILL_CONCRETE
-                const sillW = winW * 0.5 + 0.09
-                addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, -sillW, sillW, yBot - 0.085, yBot + 0.01, 0.0, 0.16, sillCol, MAT_MATTE)
-
-                // Lintel hood on old town / traditional Guilin / washstone buildings
-                if ((upper === 2 || upper === 5 || upper === 6) && h1 < 0.78) {
-                  const hoodCol = upper === 5 ? C_WOOD_DARK : sillCol
-                  addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, -sillW - 0.02, sillW + 0.02, yTop + 0.01, yTop + 0.10, 0.0, 0.17, hoodCol, MAT_MATTE)
-                }
-
-                // 2. Security window cages strictly wrapping [yBot..yTop] on street-visible floors 2F-4F
-                const cageProb = fl > 3 ? 0.25 : (upper === 0 ? 0.76 : upper === 1 ? 0.78 : upper === 2 ? 0.84 : upper === 6 ? 0.42 : upper === 3 ? 0.36 : 0.0)
-                const hasCage = b.vertCount + 160 < bldgVertCap && h1 < cageProb
-                if (hasCage) {
-                  const cageStyle = upper === 6 ? 1 : h2 < 0.58 ? 0 : h2 < 0.84 ? 2 : 1
-                  addSecurityCage(b, ox, 0, oz, utx, utz, nx, nz, winW, yBot, yTop, cageStyle, h3)
-                  if (cageStyle !== 1 && h3 < 0.52) {
-                    addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.78, yBot + 0.03, 0.24, h2, h1)
-                  }
-                  if ((upper === 0 || upper === 1 || upper === 2) && h2 > 0.58 && fl <= 4) {
-                    addDryingPole(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.84, yTop - 0.04, h3, h1)
-                  }
-                } else if ((upper === 0 || upper === 1 || upper === 2 || upper === 5 || upper === 7) && h2 < 0.42) {
-                  addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.72, yBot + 0.01, 0.10, h1, h3)
-                }
-
-                // 3. Supplemental bracketed AC unit on solid masonry pier (never crowding L00/L07 balcony rail!)
-                if ((upper === 0 || upper === 1 || upper === 2 || upper === 3) && h3 > 0.62 && fl >= 2) {
-                  const acSide = upper === 0 ? -1 : (h1 > 0.5 ? 1 : -1)
-                  const acOffset = acSide * (winW * 0.5 + 0.48)
-                  const acS = sAlong + (flipU ? -acOffset : acOffset)
-                  if (acS > 0.58 && acS < len - 0.58) {
-                    const acX = x + dx * acS
-                    const acZ = z + dz * acS
-                    const acY = yBot - 0.64
-                    if (!nearShardAc(tileX + acX, acY, tileZ + acZ)) {
-                      addBracketedAc(b, ox, 0, oz, utx, utz, nx, nz, acOffset, acY)
-                    }
-                  }
-                }
-              }
-            }
+      if (upper !== 4 && floors >= 2 && uSpan >= 2.0 && b.vertCount < b.vertCap) {
+        const bayW = 6.0
+        const unitEnd = Math.floor((uSpan - 0.01) / bayW)
+        // Collect candidate window columns once, then emit floor-by-floor so 2F/3F across the full width never starve!
+        const winCols: { unit: number; si: number; slot: WindowSlotSpec; sAlong: number; winW: number; ox: number; oz: number; rows: FloorRow[] }[] = []
+        let maxRowIdx = 0
+        for (let unit = 0; unit <= unitEnd; unit++) {
+          for (let si = 0; si < slots.length; si++) {
+            const slot = slots[si]
+            const uCenter = (unit + slot.uFrac) * bayW
+            if (uCenter < 0.05 || uCenter > uSpan - 0.05) continue
+            const sAlong = uToAlong(uCenter)
+            const winW = slot.width / uScale
+            const halfNeed = winW * 0.5 + 0.16
+            if (sAlong < halfNeed || sAlong > len - halfNeed) continue
+            const rows = getFloorRowsAt(sAlong)
+            if (!rows.length) continue
+            if (rows.length > maxRowIdx) maxRowIdx = rows.length
+            winCols.push({ unit, si, slot, sAlong, winW, ox: x + dx * sAlong, oz: z + dz * sAlong, rows })
           }
         }
 
-        // --- B) Ground-floor shopfront modular details aligned 1:1 to painted 6.0m shop doors & strictly below fascias ---
-        if (hasShop && loop === loops[0] && len >= 2.6 && uSpan >= 2.8) {
-          const shopBayW = 6.0
-          // Exact pixel door openings in L08..L11: x=24..240 (center 0.258, width 2.53m) & x=272..488 (center 0.742, width 2.53m)
-          const SHOP_DOORS = [0.2578, 0.7422]
-          const nUnits = Math.max(1, Math.ceil(uSpan / shopBayW))
-          let doorSeq = 0
-          for (let unit = 0; unit < nUnits; unit++) {
-            for (let di = 0; di < SHOP_DOORS.length; di++) {
-              const uCenter = (unit + SHOP_DOORS[di]) * shopBayW
-              if (uCenter > uSpan - 0.15) continue
-              const sMid = uToAlong(uCenter)
-              const doorW = (216 / 512 * shopBayW) / uScale
-              if (sMid < doorW * 0.5 + 0.08 || sMid > len - doorW * 0.5 - 0.08) continue
+        for (let ri = 0; ri < maxRowIdx; ri++) {
+          if (b.vertCount >= b.vertCap) break
+          for (let ci = 0; ci < winCols.length; ci++) {
+            if (b.vertCount >= b.vertCap) break
+            const colSpec = winCols[ci]
+            const row = colSpec.rows[ri]
+            if (!row) continue
+            const { unit, si, slot, sAlong, winW, ox, oz } = colSpec
+            const { fl, y0: fy0, y1: fy1, compressed2F } = row
+            const fSpan = fy1 - fy0
+            const h1 = hashInt(seed, fl * 31 + unit * 7 + si, i * 13 + 1)
+            const h2 = hashInt(seed, fl * 53 + unit * 11 + si, i * 17 + 2)
+            const h3 = hashInt(seed, fl * 71 + unit * 19 + si, i * 23 + 3)
 
-              // Exact streetY, shopTopY, and fasciaBottom for the bay containing sMid
-              let streetY = baseY
-              let shopTopY = ov ? baseY + floorLine(1, ov.h) : baseY + 3.1
-              let fasciaBot = shopTopY - 0.42
-              let skipShop = false
-              if (slopeBands) {
-                const bayIdx = Math.min(slopeBands.length - 1, Math.max(0, Math.floor((sMid / len) * slopeBands.length)))
-                const band = slopeBands[bayIdx]
-                if (!band) skipShop = true
-                else {
-                  streetY = baseY + band.street
-                  shopTopY = baseY + band.shopTop
-                  fasciaBot = baseY + band.fasciaBottom
-                }
+            const mapFloorFrac = (ff: number): number => {
+              if (compressed2F) {
+                const clamped = Math.max(0.38, ff)
+                return 0.44 + ((clamped - 0.38) / 0.62) * 0.56
               }
-              if (skipShop || shopTopY - streetY < 2.4) continue
+              return ff
+            }
+            const yBot = fy0 + mapFloorFrac(slot.fBot) * fSpan
+            const yTop = fy0 + mapFloorFrac(slot.fTop) * fSpan
 
-              const ox = x + dx * sMid
-              const oz = z + dz * sMid
-              const wx = tileX + ox, wz = tileZ + oz
-              const sh1 = hashInt(seed, doorSeq * 29 + i * 7, 901)
-              const sh2 = hashInt(seed, doorSeq * 41 + i * 11, 907)
-              doorSeq++
-
-              // Painted door top is at y=132/512 -> floorFrac = 0.742; clamp strictly below BOTH fasciaBot and real shard.fascias!
-              const paintedHeader = streetY + (shopTopY - streetY) * 0.742
-              const clearTop = maxFasciaClearY(wx, wz, streetY, fasciaBot - 0.04)
-              if (clearTop - streetY < 2.10) continue
-
-              const boxTop = Math.min(paintedHeader + 0.22, clearTop)
-              const boxBot = Math.max(streetY + 2.02, boxTop - 0.20)
-              const hw = doorW * 0.5
-
-              // 1. 3D Roller shutter hood box & pier-aligned vertical steel U-tracks (hugging masonry piers, NEVER crossing door!)
-              if (shopStyle === 1 || shopStyle === 3 || (shopStyle === 0 && sh1 < 0.35)) {
-                addWallBox(b, ox, 0, oz, utx, utz, nx, nz, -hw - 0.04, hw + 0.04, boxBot, boxTop, 0.0, 0.24, C_SHUTTER_BOX, MAT_METAL)
-                addWallBox(b, ox, 0, oz, utx, utz, nx, nz, -hw - 0.06, -hw + 0.01, streetY + 0.02, boxBot, 0.0, 0.08, C_SHUTTER_TRACK, MAT_IRON)
-                addWallBox(b, ox, 0, oz, utx, utz, nx, nz, hw - 0.01, hw + 0.06, streetY + 0.02, boxBot, 0.0, 0.08, C_SHUTTER_TRACK, MAT_IRON)
+            if (slot.isBalcony) {
+              if (compressed2F) continue
+              if (upper === 0 && h1 < 0.32) {
+                addDryingPole(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.82, yTop + 0.16, h2, h3)
               }
-
-              // 2. Varied sloped shop awnings strictly BELOW fascia underside (zero sign text occlusion!)
-              const awnTop = Math.min(boxBot + 0.02, clearTop - 0.04)
-              if (sh2 < 0.46 && awnTop - streetY >= 2.22 && !nearShardEave(wx, awnTop, wz)) {
-                const awnCol = AWNING_COLORS[Math.floor(sh1 * 23) % AWNING_COLORS.length]
-                const underCol: RGB = [awnCol[0] * 0.60, awnCol[1] * 0.60, awnCol[2] * 0.60]
-                const reach = 0.84 + (sh1 * 0.24)
-                addSlopedSlab(b, ox, 0, oz, utx, utz, nx, nz, -hw - 0.04, hw + 0.04, awnTop, 0.26, 0.0, reach, 0.048, awnCol, underCol, MAT_FABRIC)
-                for (const sa of [-hw + 0.04, hw - 0.04]) {
-                  addWallBox(b, ox, 0, oz, utx, utz, nx, nz, sa - 0.02, sa + 0.02, awnTop - 0.28, awnTop - 0.22, 0.0, reach * 0.72, C_IRON_DARK, MAT_IRON)
-                }
+              if (h2 < 0.28) {
+                addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.80, yTop + 0.02, 0.14, h1, h3)
               }
+              continue
+            }
 
-              // 3. Compact protruding glowing shop lightbox mounted cleanly on masonry pier below fascia
-              if ((doorSeq === 1 || doorSeq === 3) && sh1 > 0.50 && !nearShardEave(wx, clearTop, wz)) {
-                const pierA = hw + 0.14
-                const pierS = sMid + (flipU ? -pierA : pierA)
-                const lbY = Math.max(streetY + 1.88, clearTop - 0.84)
-                if (pierS > 0.35 && pierS < len - 0.35 && lbY + 0.82 <= clearTop + 0.02) {
-                  addShopLightbox(b, ox, 0, oz, utx, utz, nx, nz, pierA, lbY, sh2)
+            // 1. Projecting 3D window sill aligned flush under painted window bottom
+            const sillCol = upper === 5 ? C_SILL_STONE : upper === 7 ? C_SILL_WARM : C_SILL_CONCRETE
+            const sillW = winW * 0.5 + 0.08
+            addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, -sillW, sillW, yBot - 0.085, yBot + 0.01, 0.0, 0.16, sillCol, MAT_MATTE)
+
+            // Lintel hood on old town / traditional Guilin / washstone buildings
+            if ((upper === 2 || upper === 5 || upper === 6) && h1 < 0.72) {
+              const hoodCol = upper === 5 ? C_WOOD_DARK : sillCol
+              addWallLedge(b, ox, 0, oz, utx, utz, nx, nz, -sillW - 0.02, sillW + 0.02, yTop + 0.01, yTop + 0.10, 0.0, 0.17, hoodCol, MAT_MATTE)
+            }
+
+            // 2. Security window cages strictly wrapping [yBot..yTop] on street-visible floors 2F-4F
+            const cageProb = fl > 3 ? 0.30 : (upper === 0 ? 0.72 : upper === 1 ? 0.76 : upper === 2 ? 0.82 : upper === 3 ? 0.68 : upper === 6 ? 0.42 : 0.0)
+            const hasCage = b.vertCount + 132 <= b.vertCap && h1 < cageProb
+            if (hasCage) {
+              const cageStyle = upper === 6 ? 1 : h2 < 0.58 ? 0 : h2 < 0.84 ? 2 : 1
+              addSecurityCage(b, ox, 0, oz, utx, utz, nx, nz, winW, yBot, yTop, cageStyle, h3)
+              if (cageStyle !== 1 && h3 < 0.28) {
+                addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.76, yBot + 0.03, 0.24, h2, h1)
+              }
+              if ((upper === 0 || upper === 1 || upper === 2) && h2 > 0.74 && fl <= 4) {
+                addDryingPole(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.82, yTop - 0.04, h3, h1)
+              }
+            } else if ((upper === 0 || upper === 1 || upper === 2 || upper === 5 || upper === 7) && h2 < 0.22) {
+              addPlanters(b, ox, 0, oz, utx, utz, nx, nz, winW * 0.70, yBot + 0.01, 0.10, h1, h3)
+            }
+
+            // 3. Supplemental bracketed AC unit on solid masonry pier (clear of balconies & shard ACs)
+            if ((upper === 0 || upper === 1 || upper === 2 || upper === 3) && h3 > 0.42 && (fl >= 2 || (!hasShop && fl >= 1))) {
+              const acSide = upper === 0 ? -1 : (h1 > 0.5 ? 1 : -1)
+              const acOffset = acSide * (winW * 0.5 + 0.46)
+              const acS = sAlong + (flipU ? -acOffset : acOffset)
+              if (acS > 0.58 && acS < len - 0.58) {
+                const acX = x + dx * acS
+                const acZ = z + dz * acS
+                const acY = yBot - 0.62
+                if (!nearShardAc(tileX + acX, acY, tileZ + acZ)) {
+                  addBracketedAc(b, ox, 0, oz, utx, utz, nx, nz, acOffset, acY)
                 }
               }
             }

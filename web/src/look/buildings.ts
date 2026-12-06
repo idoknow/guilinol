@@ -116,10 +116,10 @@ void pickWallMaterial(float upper, float bVar, float floorFrac, out float microL
     else                 { microLayer = 1.0; scaleM = 1.44; tintMod = vec3(0.82, 0.64, 0.55); weatherAmp = 1.28; } // 旧红砖
   } else if (upper < 3.5) {
     // Refurbished commercial podium: architectural paint / strip tile / cut stone
-    if (bVar < 0.5)      { microLayer = 6.0; scaleM = 1.65; tintMod = vec3(1.01, 0.99, 0.95); weatherAmp = 0.62; }
-    else if (bVar < 1.5) { microLayer = 3.0; scaleM = 1.25; tintMod = vec3(0.97, 0.98, 1.00); weatherAmp = 0.68; }
-    else if (bVar < 2.5) { microLayer = 6.0; scaleM = 1.55; tintMod = vec3(0.94, 0.95, 0.92); weatherAmp = 0.60; }
-    else                 { microLayer = 7.0; scaleM = 2.30; tintMod = vec3(0.99, 0.96, 0.90); weatherAmp = 0.52; }
+    if (bVar < 0.5)      { microLayer = 6.0; scaleM = 1.65; tintMod = vec3(1.01, 0.99, 0.95); weatherAmp = 0.84; }
+    else if (bVar < 1.5) { microLayer = 3.0; scaleM = 1.25; tintMod = vec3(0.97, 0.98, 1.00); weatherAmp = 0.88; }
+    else if (bVar < 2.5) { microLayer = 6.0; scaleM = 1.55; tintMod = vec3(0.94, 0.95, 0.92); weatherAmp = 0.82; }
+    else                 { microLayer = 7.0; scaleM = 2.30; tintMod = vec3(0.99, 0.96, 0.90); weatherAmp = 0.78; }
   } else if (upper < 4.5) {
     // Modern stone/glass curtain wall
     microLayer = 7.0; scaleM = 2.40;
@@ -313,20 +313,31 @@ if (vRoof < .5) {
     }
 
     // Per-bay ground-floor shutter variation so neighboring shops on the same block never repeat identically
+    // (small alley shops layer==11 mix ~40% crisp galvanized/painted rolling shutters — full & half-raised — with glazed doors!)
     float procShutterMask = 0.0;
-    if (isGroundShop && layer != 9.0 && shopBayHash < 0.22 && baseUv.y > 0.26 && baseUv.y < 0.96) {
+    float shutterProb = (layer > 10.5 && layer < 11.5) ? 0.40 : 0.24;
+    if (isGroundShop && layer != 9.0 && shopBayHash < shutterProb && baseUv.y > 0.22 && baseUv.y < 0.96) {
       float subU = fract(vFacade / (bayW * 0.5));
-      if (subU > 0.08 && subU < 0.92) {
-        procShutterMask = 1.0;
-        float slatPhase = (baseUv.y - 0.26) * 165.0;
+      // Half of alley shutters are pulled half-down (baseUv.y < 0.56), half fully closed to street!
+      float halfOpen = step(shutterProb * 0.52, shopBayHash);
+      float yMaxShutter = mix(0.96, 0.56, halfOpen);
+      if (subU > 0.08 && subU < 0.92 && baseUv.y < yMaxShutter) {
+        procShutterMask = mix(1.0, 0.35, halfOpen);
+        float slatPhase = (baseUv.y - 0.22) * 165.0;
         float rib = sin(slatPhase);
-        vec3 shutterTone = shopBayHash < 0.08 ? vec3(0.16, 0.21, 0.28) : (shopBayHash < 0.15 ? vec3(0.28, 0.30, 0.32) : vec3(0.24, 0.27, 0.24));
+        // Bright galvanized silver-grey, weathered cream-grey, & muted slate-blue (low metalness avoids dark shade crush!)
+        vec3 shutterTone = shopBayHash < 0.14 ? vec3(0.56, 0.59, 0.62) : (shopBayHash < 0.28 ? vec3(0.60, 0.58, 0.53) : vec3(0.38, 0.46, 0.55));
         float grDust = mix(0.76, 1.0, smoothstep(0.96, 0.62, baseUv.y));
-        col = shutterTone * (0.86 + 0.18 * rib) * grDust;
-        spTanNorm = normalize(vec3(0.0, cos(slatPhase) * 0.55, 0.84));
+        // Top roller shutter hood box band + bottom steel lock rail for crisp street-level readability
+        bool isHood = baseUv.y < 0.28;
+        bool isBottomRail = baseUv.y > (yMaxShutter - 0.045);
+        col = isHood
+          ? vec3(0.62, 0.64, 0.66) * (0.92 + 0.08 * smoothstep(0.28, 0.22, baseUv.y))
+          : (isBottomRail ? shutterTone * 0.62 : shutterTone * (0.76 + 0.26 * rib) * grDust);
+        spTanNorm = isHood ? vec3(0.0, 0.12, 0.99) : normalize(vec3(0.0, cos(slatPhase) * 0.65, 0.76));
         spGlass = 0.0;
-        spRough = 0.32;
-        spMetal = 0.62;
+        spRough = 0.36;
+        spMetal = 0.26;
         wallTintMask = 0.0;
       }
     }
@@ -335,34 +346,36 @@ if (vRoof < .5) {
     #ifdef USE_FOG
     if (wallTintMask > 0.05 && weatherAmp > 0.05) {
       float wGain = weatherAmp * wallTintMask;
-      // 1) Ground capillary rising damp & Guilin moss band along street foot (vFloor < 0.72)
+      // 1) Ground capillary rising damp & Guilin moss band along street foot (vFloor < 0.85)
       float dampWave = wallFbm2(vec2(vFacade * 0.24, vCell.x * 0.37 + vCell.y * 0.51));
-      float dampTop = 0.28 + 0.44 * dampWave;
+      float dampTop = (isGroundShop ? 0.28 : 0.42) + 0.46 * dampWave;
       float dampMask = (1.0 - smoothstep(0.0, dampTop, max(0.0, vFloor))) * smoothstep(-0.15, 0.02, vFloor);
-      float mossPatch = smoothstep(0.36, 0.72, wallFbm2(vec2(vFacade * 0.65 + 4.1, max(0.0, vFloor) * 3.4)));
-      float dampCrev = dampMask * (0.65 + 0.35 * crevice);
-      vec3 dampCol = mix(vec3(0.09, 0.088, 0.078), vec3(0.085, 0.175, 0.068), mossPatch * 0.85);
-      col = mix(col, col * 0.30 + dampCol * 0.46, clamp(dampCrev * 0.86 * wGain, 0.0, 0.84));
-      spRough = mix(spRough, 0.95, dampCrev * 0.56 * wGain);
+      float mossPatch = smoothstep(0.32, 0.70, wallFbm2(vec2(vFacade * 0.65 + 4.1, max(0.0, vFloor) * 3.2)));
+      float dampCrev = dampMask * (0.68 + 0.32 * crevice);
+      vec3 dampCol = mix(vec3(0.075, 0.075, 0.068), vec3(0.075, 0.185, 0.060), mossPatch * 0.88);
+      col = mix(col, col * 0.24 + dampCol * 0.46, clamp(dampCrev * 0.90 * wGain, 0.0, 0.88));
+      spRough = mix(spRough, 0.96, dampCrev * 0.60 * wGain);
 
       // 2) Vertical rain runoff streaks below window sills & storey bands (non-uniform narrow drips)
       float sillBand = smoothstep(0.42, 0.28, floorFrac) * smoothstep(0.0, 0.10, floorFrac);
       float topBand = smoothstep(0.84, 0.99, floorFrac);
       float streakFreq = vNoise2(vec2(vFacade * 3.4, fi * 1.7 + bldgVar * 5.0)) * 0.6
                        + vNoise2(vec2(vFacade * 9.8, fi * 0.7)) * 0.4;
-      float dripMask = smoothstep(0.46, 0.80, streakFreq) * max(sillBand * 1.0, topBand * 0.70);
-      float dripLen = exp(-max(0.0, 0.36 - floorFrac) * (3.6 + (1.0 - streakFreq) * 4.5));
-      float runoff = dripMask * max(dripLen, topBand * 0.60) * (0.68 + 0.32 * crevice);
-      col = mix(col, col * vec3(0.38, 0.37, 0.34), clamp(runoff * 0.68 * wGain, 0.0, 0.58));
+      float dripMask = smoothstep(0.44, 0.78, streakFreq) * max(sillBand * 1.0, topBand * 0.72);
+      float dripLen = exp(-max(0.0, 0.36 - floorFrac) * (3.2 + (1.0 - streakFreq) * 4.2));
+      float runoff = dripMask * max(dripLen, topBand * 0.62) * (0.70 + 0.30 * crevice);
+      col = mix(col, col * vec3(0.35, 0.34, 0.31), clamp(runoff * 0.72 * wGain, 0.0, 0.62));
 
-      // 3) AC condensate rust/soot vertical drip line beside residential window bays
+      // 3) AC condensate rust/soot vertical drip lines beside residential window piers
       if (!isGroundShop && upperLayer < 3.5) {
         float subU = fract(vFacade / bayW);
-        float acLine = exp(-pow((subU - 0.485) / 0.042, 2.0)) * smoothstep(0.58, 0.30, floorFrac) * step(0.32, unitHash2);
-        float acWob = 0.58 + 0.42 * vNoise2(vec2(vFacade * 10.5, vFloor * 4.2));
-        float acStain = acLine * acWob * (0.45 + 0.55 * floorFrac);
-        vec3 rustTone = mix(vec3(0.11, 0.09, 0.08), vec3(0.24, 0.115, 0.06), smoothstep(0.35, 0.85, acWob));
-        col = mix(col, rustTone, clamp(acStain * 0.82 * wGain, 0.0, 0.68));
+        float dMid = exp(-pow((subU - 0.485) / 0.052, 2.0));
+        float dEdge = exp(-pow((min(subU, 1.0 - subU) - 0.050) / 0.044, 2.0));
+        float acLine = max(dMid * step(0.24, unitHash2), dEdge * step(0.32, unitHash)) * smoothstep(0.68, 0.16, floorFrac);
+        float acWob = 0.52 + 0.48 * vNoise2(vec2(vFacade * 10.5, vFloor * 4.2));
+        float acStain = acLine * acWob * (0.48 + 0.52 * floorFrac);
+        vec3 rustTone = mix(vec3(0.11, 0.075, 0.055), vec3(0.30, 0.125, 0.050), smoothstep(0.26, 0.78, acWob));
+        col = mix(col, rustTone, clamp(acStain * 0.94 * wGain, 0.0, 0.78));
       }
 
       // 4) Clustered Guilin humid mildew patches (thresholded organic clusters, stronger on shaded walls)
@@ -385,11 +398,11 @@ if (vRoof < .5) {
       spExtraEmissive += signRgb * signMask * uWindowLight * 0.78;
     }
 
-    // Subtle splash & moss darkening at very bottom 0.65m of shopfront stone plinths too
-    if (isGroundShop && vFloor >= 0.0 && vFloor < 0.24) {
-      float footSplash = (1.0 - smoothstep(0.0, 0.24, vFloor)) * (1.0 - spGlass);
-      float footMoss = smoothstep(0.46, 0.82, wallFbm2(vec2(vFacade * 0.8 + 2.3, vFloor * 6.0)));
-      col = mix(col, mix(col * 0.52, vec3(0.08, 0.13, 0.065), footMoss * 0.55), footSplash * 0.58);
+    // Visible Guilin humid splash & olive-moss capillary band at bottom 0.95m of ground shopfront piers & plinths
+    if (isGroundShop && vFloor >= 0.0 && vFloor < 0.34) {
+      float footSplash = (1.0 - smoothstep(0.0, 0.34, vFloor)) * (1.0 - spGlass);
+      float footMoss = smoothstep(0.34, 0.72, wallFbm2(vec2(vFacade * 0.75 + 2.3, vFloor * 5.2)));
+      col = mix(col, mix(col * 0.38, vec3(0.085, 0.175, 0.065), footMoss * 0.72), footSplash * 0.72);
     }
 
     float groundAo = mix(0.80, 1.0, smoothstep(0.0, 0.35, vFloor));
@@ -440,14 +453,23 @@ if (vRoof < .5) {
         }
       }
 
-      // Realistic sky zenith + horizon + street bounce reflection driven by view angle Fresnel
-      vec3 skyReflDay = mix(vec3(0.18, 0.30, 0.38), vec3(0.56, 0.72, 0.84), clamp(0.25 + winUv.y * 0.75, 0.0, 1.0));
-      vec3 skyReflNight = vec3(0.04, 0.06, 0.10);
+      // Realistic sky zenith + horizon cloud band + opposite-street bounce reflection (crisp even at frontal view!)
+      float reflY = clamp(winUv.y + (1.0 - ndv) * 0.18, 0.0, 1.0);
+      float cloudBand = 0.5 + 0.5 * sin(vFacade * 0.45 + reflY * 7.5);
+      vec3 streetSil = vec3(0.08, 0.11, 0.13);
+      vec3 horizonSky = mix(vec3(0.52, 0.68, 0.78), vec3(0.76, 0.84, 0.90), cloudBand * 0.45);
+      vec3 zenithSky = vec3(0.24, 0.46, 0.68);
+      vec3 skyReflDay = reflY < 0.34
+        ? mix(streetSil, horizonSky, smoothstep(0.12, 0.34, reflY))
+        : mix(horizonSky, zenithSky, smoothstep(0.34, 0.95, reflY));
+      vec3 skyReflNight = mix(vec3(0.05, 0.06, 0.08), vec3(0.02, 0.04, 0.07), reflY);
       vec3 skyRefl = mix(skyReflDay, skyReflNight, uWindowLight);
-      float reflAmt = (0.14 + 0.56 * fresnel) * (1.0 - uWindowLight * 0.55);
+      float reflAmt = (0.28 + 0.58 * fresnel) * (1.0 - uWindowLight * 0.65);
+      // Darken raw interior cavity slightly so Fresnel glass reflection & curtains have genuine depth contrast
+      col *= mix(1.0, 0.62, spGlass * (1.0 - uWindowLight * 0.5));
       col = mix(col, skyRefl, spGlass * reflAmt);
-      spRough = mix(spRough, 0.10, spGlass);
-      spMetal = max(spMetal, 0.18 * spGlass);
+      spRough = mix(spRough, 0.06, spGlass);
+      spMetal = max(spMetal, 0.24 * spGlass);
     }
 
     // Shade-aware day sky-bounce + night streetlamp bounce floor so shaded alley walls show brick/mosaic/curtains clearly
@@ -459,21 +481,31 @@ if (vRoof < .5) {
     spExtraEmissive += col * ((dayBounce * dayBounceTint * (1.0 - uWindowLight)) + nightBounce * uWindowLight * nightBounceTint);
 
     // Night per-window randomized warm amber / warm ivory / cool TV-office interior glow filtered through curtains/blinds
-    float shopOpen = step(0.28, shopBayHash) * (1.0 - procShutterMask);
-    float litProb = isGroundShop ? 1.0 : (0.30 + 0.28 * bldgHash);
-    float isLit = isGroundShop ? mix(0.04, 1.0, shopOpen) : step(1.0 - litProb, unitHash);
+    float shopOpen = step(0.24, shopBayHash) * (1.0 - procShutterMask);
+    // Traditional Guilin vernacular wooden windows (upperLayer == 5) maintain warm scattered lantern presence at night
+    float litProb = isGroundShop ? 1.0 : ((upperLayer > 4.5 && upperLayer < 5.5) ? (0.48 + 0.22 * bldgHash) : (0.30 + 0.28 * bldgHash));
+    float isLit = isGroundShop ? mix(0.03, 1.0, shopOpen) : step(1.0 - litProb, unitHash);
     float shopTone = fract(shopBayHash * 29.7 + bldgHash * 7.3);
-    vec3 shopWarmAmber = vec3(1.0, 0.56, 0.18);
-    vec3 shopWarmIvory = vec3(1.0, 0.84, 0.54);
-    vec3 shopCoolStore = vec3(0.62, 0.86, 1.0);
-    vec3 shopTint = shopTone < 0.42 ? shopWarmAmber : (shopTone < 0.74 ? shopWarmIvory : shopCoolStore);
-    // Traditional Guilin vernacular wooden windows (upperLayer == 5) strongly favor warm lantern amber at night
-    float coolCutoff = (upperLayer > 4.5 && upperLayer < 5.5) ? 0.86 : 0.68;
+    vec3 shopWarmAmber = vec3(1.0, 0.58, 0.20);
+    vec3 shopWarmIvory = vec3(0.98, 0.82, 0.52);
+    vec3 shopCoolStore = vec3(0.58, 0.82, 0.96);
+    vec3 shopTint = shopTone < 0.44 ? shopWarmAmber : (shopTone < 0.76 ? shopWarmIvory : shopCoolStore);
+    float coolCutoff = (upperLayer > 4.5 && upperLayer < 5.5) ? 0.88 : 0.68;
     vec3 roomTint = isGroundShop
       ? shopTint
       : mix(vec3(1.0, 0.72, 0.34), vec3(0.64, 0.85, 1.0), step(coolCutoff, fract(unitHash * 17.3)));
-    float shopPower = mix(0.56, 1.28, fract(shopBayHash * 11.3 + bldgHash * 4.7));
-    float roomPower = isGroundShop ? shopPower : (1.28 + 0.82 * fract(unitHash * 7.1));
+    // 1F glazed shops: ceiling downlight gradient + interior display counter silhouette + side frame depth (NO flat glowing slab!)
+    float shopDepthMod = 1.0;
+    if (isGroundShop) {
+      vec2 sUv = vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.05) / 0.70, 0.0, 1.0));
+      float downlight = mix(0.36, 1.24, smoothstep(0.06, 0.88, sUv.y));
+      float counterSil = 1.0 - 0.40 * smoothstep(0.28, 0.35, sUv.y) * smoothstep(0.47, 0.39, sUv.y);
+      float sideVig = 1.0 - 0.32 * pow((sUv.x - 0.5) * 2.0, 2.0);
+      float spotRib = 0.86 + 0.14 * cos((sUv.x - 0.5) * 9.42);
+      shopDepthMod = downlight * counterSil * sideVig * spotRib;
+    }
+    float shopPower = mix(0.42, 0.84, fract(shopBayHash * 11.3 + bldgHash * 4.7)) * shopDepthMod;
+    float roomPower = isGroundShop ? shopPower : (1.18 + 0.74 * fract(unitHash * 7.1));
     float seamMask = isGroundShop ? smoothstep(0.015, 0.055, baseUv.y) * smoothstep(0.015, 0.055, 1.0 - baseUv.y) : 1.0;
     spExtraEmissive += roomTint * props.g * isLit * roomPower * curtainTransmit * seamMask * uWindowLight;
 
@@ -588,23 +620,32 @@ if (vRoof < .5) {
   #ifdef USE_FOG
   float roofNoise = spMacroNoise(vFogWorld * 1.3);
   vec3 rN = normalize(vWallWorldNormal);
-  // Sloped pitched Guilin roofs (Xiaoqingwa small grey tiles & glazed green tiles): crisp corrugated tile ribs & courses
+  if (rN.y < 0.0) rN = -rN;
+  // Sloped pitched Guilin roofs (Xiaoqingwa small grey tiles & glazed green tiles): perturbed tile-rib normals + weathered clay tone
   if (rN.y > 0.22 && rN.y < 0.96) {
     float rDist = distance(vFogWorld, cameraPosition);
-    float rNear = 1.0 - smoothstep(38.0, 110.0, rDist);
+    float rNear = 1.0 - smoothstep(45.0, 140.0, rDist);
     vec2 eaveDir = normalize(vec2(-rN.z, rN.x) + vec2(1e-4, 0.0));
     float alongEave = dot(vFogWorld.xz, eaveDir);
     float upSlope = vFogWorld.y * 2.15;
-    float rib = sin(alongEave * 25.0);
-    float course = smoothstep(0.0, 0.16, fract(upSlope * 3.4));
-    float tileShade = mix(1.0, 0.78 + 0.26 * (0.5 + 0.5 * rib) * (0.72 + 0.28 * course), rNear);
-    float mossBit = smoothstep(0.62, 0.88, wallFbm2(vFogWorld.xz * 0.45)) * rNear;
-    diffuseColor.rgb = mix(diffuseColor.rgb * tileShade, vec3(0.11, 0.14, 0.10), mossBit * 0.26);
-    diffuseColor.rgb *= 1.0 + roofNoise * 0.08;
+    float ribPhase = alongEave * 23.5;
+    float rib = sin(ribPhase);
+    float ridgeCrest = pow(0.5 + 0.5 * rib, 1.4);
+    float courseFrac = fract(upSlope * 3.2);
+    float courseShadow = smoothstep(0.0, 0.22, courseFrac);
+    float tileShade = mix(1.0, 0.52 + 0.68 * ridgeCrest * (0.64 + 0.36 * courseShadow), rNear);
+    float mossBit = smoothstep(0.56, 0.86, wallFbm2(vFogWorld.xz * 0.52)) * rNear;
+    // Authentic Guilin Xiaoqingwa weathered grey-terracotta clay base with bright rib crests & dark valleys
+    vec3 baseRoof = max(diffuseColor.rgb * 2.15, vec3(0.11, 0.12, 0.135));
+    diffuseColor.rgb = mix(baseRoof * tileShade, vec3(0.14, 0.19, 0.11), mossBit * 0.30);
+    diffuseColor.rgb *= 1.0 + roofNoise * 0.09;
     spActive = true;
-    spRough = 0.80;
-    spMetal = 0.03;
-    spExtraEmissive += diffuseColor.rgb * (0.055 * (1.0 - uWindowLight) + 0.025 * uWindowLight);
+    spUvDeriv = vec2(alongEave, upSlope);
+    spTanNorm = normalize(vec3(cos(ribPhase) * 0.88 * rNear, (courseFrac - 0.5) * 0.52 * rNear, 0.48));
+    spRough = mix(0.68, 0.92, mossBit);
+    spMetal = 0.05;
+    float roofGlint = (0.09 + 0.14 * ridgeCrest * courseShadow) * (1.0 - uWindowLight);
+    spExtraEmissive += diffuseColor.rgb * (roofGlint + 0.032 * uWindowLight);
   } else {
     diffuseColor.rgb *= 1.0 + roofNoise * 0.08;
   }

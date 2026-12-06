@@ -1,8 +1,8 @@
 import * as THREE from 'three'
 import type {Wall} from './wall-occlusion'
 import {buildingColor} from './look/buildings'
-import {getBuildingOverride, type BuildingOverride} from './city-upgrade/state'
-import {floorLine,levelFloor,NO_SHOP,storefrontBand,edgeFacadeSpan} from './city-upgrade/storefront'
+import {getBuildingOverride, getLoadedShard, shardKeyForTile, type BuildingOverride} from './city-upgrade/state'
+import {edgeFacadeSpan, floorLine, levelFloor, matchEdgeFascias, NO_SHOP, storefrontBand, type MatchedFasciaBay} from './city-upgrade/storefront'
 import {legacyHiddenParts} from './legacy-hidden'
 
 type Pair=[number,number]
@@ -73,6 +73,7 @@ export function buildingGeometry(
   const customTint:Array<number|undefined>=new Array(count)
   const trim:number[] = [], occlusion:number[] = []
   const occluders:Wall[]=[]
+  const shardFascias = tileX!==undefined && tileZ!==undefined ? getLoadedShard(shardKeyForTile(tileX,tileZ))?.fascias : undefined
   let cursor=0
   // Packed vertex, generated vertex and occluder offsets at each part start, so hidden parts can be cut out.
   const hidden=legacyHiddenParts(tileX,tileZ,index=>parts[index]?.[5]),marks:[number,number,number][]=[]
@@ -129,23 +130,44 @@ export function buildingGeometry(
       tag(cursor++,1,floors,0,roofTint)
     }
 
+    function pushShopAlignedSpan(
+      at:number, a:Pair, b:Pair, len:number, flipU:boolean,
+      y0:number, f0:number, y1:number, f1:number,
+      s0:number, s1:number, uL:number, uR:number,
+    ){
+      if(s1-s0<.02 || y1-y0<.02)return
+      const t0=s0/len, t1=s1/len
+      const uAt0=flipU?uR:uL, uAt1=flipU?uL:uR
+      const start=xyz.length/3
+      for(const [t,y,f,run] of [[t0,y0,f0,uAt0],[t0,y1,f1,uAt0],[t1,y1,f1,uAt1],[t1,y0,f0,uAt1]]){
+        tag(xyz.length/3,0,f,run,wallTint)
+        xyz.push(a[0]+(b[0]-a[0])*t,baseY+y,a[1]+(b[1]-a[1])*t);normal.push(normals[at]/127,0,normals[at+2]/127)
+      }
+      faces.push(start,start+1,start+2,start,start+2,start+3)
+    }
+
     // A facade whose street is above or below the base: every bay gets its shopfront on the storey that meets
     // the street, and the packed quad keeps only the common storeys above them.
-    function slopingFront(at:number,[,...bays]:readonly number[],a:Pair,b:Pair,uSpan:number,flipU:boolean){
+    function slopingFront(at:number,[,...bays]:readonly number[],a:Pair,b:Pair,len:number,uSpan:number,flipU:boolean,matched:MatchedFasciaBay[]){
       const h=ov!.h, storey=floorLine(2,h)-floorLine(1,h)
       const bands=bays.map(dm=>dm===NO_SHOP?null:storefrontBand(dm/10,h))
       const split=Math.min(h,Math.max(floorLine(1,h),...bands.map(band=>band?.floorLine??-Infinity))+storey)
       const bottom=Math.min((hangingY??baseY-PACKED_SKIRT)-baseY,...bands.map(band=>band?band.street-FOOTING:0))
       xyz[at+1]=xyz[at+10]=baseY+split
       floor[at/3]=floor[at/3+3]=levelFloor(split,h)
+      const hasMatched = matched.length > 0
       bands.forEach((band,bay)=>{
         // [height, vFloor] from the footing up; vFloor in [0..1) draws the shopfront.
-        const rows:[number,number,number,number][]=band?[
+        const rows:[number,number,number,number][]=band?(hasMatched?[
+          [bottom,-1,band.street,-.1],
+          [band.shopTop,1.002,band.floorLine,1.4],
+          [band.floorLine,1.002,split,1.002+(split-band.floorLine)/storey],
+        ]:[
           [bottom,-1,band.street,-.1],
           [band.street,0,band.shopTop,1],
           [band.shopTop,1.002,band.floorLine,1.4],
           [band.floorLine,1.002,split,1.002+(split-band.floorLine)/storey],
-        ]:[[bottom,8+levelFloor(bottom,h),split,8+levelFloor(split,h)]]
+        ]):[[bottom,8+levelFloor(bottom,h),split,8+levelFloor(split,h)]]
         const t0=bay/bands.length, t1=(bay+1)/bands.length
         for(const [y0,f0,y1,f1] of rows){
           if(y1-y0<.02)continue
@@ -158,6 +180,52 @@ export function buildingGeometry(
           faces.push(start,start+1,start+2,start,start+2,start+3)
         }
       })
+      // Emit fascia-aligned 1:1 shopfront bays [band.street..band.shopTop] so every sign owns exactly 1 shop door & night bay!
+      if(hasMatched){
+        const bandAt=(s:number)=>{
+          const bi=Math.min(bands.length-1,Math.max(0,Math.floor((s/len)*bands.length)))
+          return bands[bi]??bands.find(Boolean)??null
+        }
+        let sCur=0
+        for(const mb of matched){
+          if(mb.bay0-sCur>.04){
+            const gb=bandAt((sCur+mb.bay0)*0.5)
+            if(gb)pushShopAlignedSpan(at,a,b,len,flipU,gb.street,0,gb.shopTop,1,sCur,mb.bay0,0.04,0.06)
+          }
+          const bb=bandAt((mb.bay0+mb.bay1)*0.5)
+          if(bb){
+            pushShopAlignedSpan(at,a,b,len,flipU,bb.street,0,bb.shopTop,1,mb.bay0,mb.bay1,mb.index*3.0+0.004,(mb.index+1)*3.0-0.004)
+          }
+          sCur=mb.bay1
+        }
+        if(len-sCur>.04){
+          const gb=bandAt((sCur+len)*0.5)
+          if(gb)pushShopAlignedSpan(at,a,b,len,flipU,gb.street,0,gb.shopTop,1,sCur,len,0.04,0.06)
+        }
+      }
+    }
+
+    // Level shopfront edge with real shard.fascias: split ground shopfront [bottom..floorLine(1,h)] per fascia
+    // while keeping upper storeys [floorLine(1,h)..h] strictly untouched with exact linear floorLine interpolation.
+    function levelFasciaShopFront(at:number,a:Pair,b:Pair,len:number,flipU:boolean,matched:MatchedFasciaBay[]){
+      const h=ov!.h
+      const yTop=floorLine(1,h)
+      if(yTop<=0.2 || yTop>=h-0.1)return
+      const yBot=(hangingY??Math.min(xyz[at+1],xyz[at+10]))-baseY
+      const fBot=levelFloor(yBot,h)
+      xyz[at+1]=xyz[at+10]=baseY+yTop
+      floor[at/3]=floor[at/3+3]=1.0
+      let sCur=0
+      for(const mb of matched){
+        if(mb.bay0-sCur>.04){
+          pushShopAlignedSpan(at,a,b,len,flipU,yBot,fBot,yTop,1.0,sCur,mb.bay0,0.04,0.06)
+        }
+        pushShopAlignedSpan(at,a,b,len,flipU,yBot,fBot,yTop,1.0,mb.bay0,mb.bay1,mb.index*3.0+0.004,(mb.index+1)*3.0-0.004)
+        sCur=mb.bay1
+      }
+      if(len-sCur>.04){
+        pushShopAlignedSpan(at,a,b,len,flipU,yBot,fBot,yTop,1.0,sCur,len,0.04,0.06)
+      }
     }
 
     // 2) Wall quads
@@ -197,7 +265,11 @@ export function buildingGeometry(
           occlusion[index]=(height<.1&&hangingY===undefined?.90:1)*(cross<0?.97:1)
         }
         const bays=hasShop && loop===loops[0] ? ov.g?.find(([edge])=>edge===i) : undefined
-        if(bays)slopingFront(at,bays,[x,z],[ex,ez],uSpan,flipU)
+        const matchedFascias = hasShop && loop===loops[0] && tileX!==undefined && tileZ!==undefined && shardFascias?.length
+          ? matchEdgeFascias(x,z,ex,ez,len,normals[at]/127,normals[at+2]/127,tileX,tileZ,baseY,level,shardFascias)
+          : []
+        if(bays)slopingFront(at,bays,[x,z],[ex,ez],len,uSpan,flipU,matchedFascias)
+        else if(matchedFascias.length)levelFasciaShopFront(at,[x,z],[ex,ez],len,flipU,matchedFascias)
         else if(hangingY!==undefined){
           const start=xyz.length/3
           const u0 = ov !== undefined ? (flipU ? uSpan : 0) : u
@@ -259,8 +331,14 @@ export function buildingGeometry(
           const rh=level+Math.min(4.8, hw*Math.tan((26+seed%5)*Math.PI/180))
           const a=pt(-hl,level,-hw), b=pt(hl,level,-hw), c=pt(hl,level,hw), d=pt(-hl,level,hw)
           const st=pt(-ridge,rh,0), en=pt(ridge,rh,0)
-          const rt=ov.r===2 ? 0x2c6d56 : 0x4b5156
-          face([a,b,en,st],false,rt); face([d,st,en,c],false,rt); face([a,st,d],false,rt); face([b,c,en],false,rt)
+          const rt=ov.r===2 ? 0x2c6d56 : 0x525a62
+          // Flip roof slope winding so every pitched roof normal points UPWARD (+Y) for real sunlight & Xiaoqingwa tile normals!
+          const roofFace=(corners:Vertex[])=>{
+            const p0=new THREE.Vector3(...corners[0]), p1=new THREE.Vector3(...corners[1]), p2=new THREE.Vector3(...corners[2])
+            const ny=(p1.z-p0.z)*(p2.x-p0.x)-(p1.x-p0.x)*(p2.z-p0.z)
+            face(ny<0?[...corners].reverse():corners,false,rt)
+          }
+          roofFace([a,b,en,st]); roofFace([d,st,en,c]); roofFace([a,st,d]); roofFace([b,c,en])
           continue
         }
       }
