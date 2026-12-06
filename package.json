@@ -12,6 +12,7 @@
     "verify:mp": "node scripts/verify-mp.mjs",
     "verify:indoor-touch": "node --import tsx --test web/src/lib/indoor-touch.test.mjs && node scripts/verify-indoor-touch.mjs",
     "test:watermark": "node --import tsx --test scripts/test-watermark.mjs",
+    "test:gpu-probe": "node --import tsx --test scripts/test-gpu-probe.mjs",
     "test:acro": "node --import tsx --test scripts/test-acro.mjs",
     "test:real-world": "node --import tsx --test scripts/test-real-world.mjs",
     "test:weather-zones": "node --experimental-strip-types --test scripts/test-weather-zones.mjs",
