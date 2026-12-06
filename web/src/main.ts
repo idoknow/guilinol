@@ -80,6 +80,7 @@ import {mountCityUpgradeProps} from './city-upgrade/props'
 import {flags} from './debug'
 import {tapFrame} from './gear/frame-tap'
 import {deriveRangeMetrics, isStrictMobileDevice, loadRenderConfig, RenderRangeStore, type RenderRangeConfig} from './render-range'
+import {isApplePlatform} from './apple-device'
 import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
 import {renderRangeControl} from './ui/render-range'
 import type {FeedbackView} from '../../lib/feedback-contract'
@@ -442,7 +443,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ? Math.min(Math.max(forcedDprParam, 0.5), 2)
     : null
   const adaptiveDprEnabled = forcedDpr === null && (dprQuery === 'auto' || !params.has('verify'))
-  const mobilePerfProfile = isStrictMobileDevice()
+  // Apple 设备（iPhone/iPad/Apple Silicon Mac）也算移动性能档：它们的 GPU 是
+  // 共享内存的 Apple GPU，DPR 上限、镜像开关、低分辨率场景都应该按移动档来。
+  // 只靠 isStrictMobileDevice() 会漏掉接了妙控键盘的 iPad（any-pointer: fine）。
+  const mobilePerfProfile = isStrictMobileDevice() || isApplePlatform()
   const isMobileLowNoMirror = () => mobilePerfProfile && gfx.quality === 'low'
   let webglDprPenalty = readWebGLDprPenalty(typeof sessionStorage !== 'undefined' ? sessionStorage : null)
   function dprBounds() {

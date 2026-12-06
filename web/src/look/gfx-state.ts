@@ -1,5 +1,6 @@
 import {gfxDefaults,validGfx,type GfxConfig} from './gfx-config'
 import {isStrictMobileDevice} from '../render-config'
+import {isApplePlatform} from '../apple-device'
 
 export type Tier='low'|'mid'|'high'
 export type Options=Omit<GfxConfig,'presets'>
@@ -10,9 +11,14 @@ export function gfxState(params:URLSearchParams){
   const pinned=params.get('gfx')
   let stored:string|null=null
   try{stored=localStorage.getItem('glol.gfx')}catch{}
-  const mobileDefault=!tier(pinned)&&!tier(stored)&&isStrictMobileDevice()
-  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:isStrictMobileDevice()?'low':'mid'
-  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=mobileDefault
+  // Apple 设备（iPhone/iPad/Apple Silicon Mac）默认压到 low：实测 iPad 在 mid 档
+  // 会渲染到 298,882 三角形并连续丢失 WebGL 上下文三次，FPS 恒为 0。
+  // 只影响**默认值**——URL 的 ?gfx= 和用户手动选过的档位仍然优先。
+  const appleDefault=!tier(pinned)&&!tier(stored)&&isApplePlatform()
+  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:appleDefault?'low':isStrictMobileDevice()?'low':'mid'
+  // 不把 direct 置 true：direct 会跳过 frame() 的卡顿监测，Apple 设备反而更需要
+  // 在真的卡住时继续降档并提示，所以保留自动降级链路。
+  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=false
   const listeners=new Set<(q:Tier)=>void>()
   function select(next:Tier){if(!tier(next))return;const changed=quality!==next;quality=next;direct=false;slow=0;try{localStorage.setItem('glol.gfx',next)}catch{};if(changed)for(const fn of listeners)fn(next)}
   function subscribe(fn:(q:Tier)=>void){listeners.add(fn);return()=>{listeners.delete(fn)}}
