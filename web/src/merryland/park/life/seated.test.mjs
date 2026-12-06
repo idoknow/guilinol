@@ -212,16 +212,17 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
 })
 
 test('坐姿项目表：逐个核过的座位项目在表里；共用走位状态 / 整趟步行的项目不在表里（照 V1 隐去）', () => {
-  for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl']) assert.ok(SEATED_RIDES.has(id), id)
-  for (const id of ['west.journey', 'dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee', 'europe.venice']) assert.ok(!SEATED_RIDES.has(id), id)
+  // west.journey：V2-A 线起座位回调 NPC 分支只给活座位、不碰发车计时，进表
+  for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl', 'west.journey']) assert.ok(SEATED_RIDES.has(id), id)
+  for (const id of ['dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee', 'europe.venice']) assert.ok(!SEATED_RIDES.has(id), id)
   // 步行项目画走姿：熊猫登廊
   assert.ok(SEATED_RIDES.has('europe.panda') && WALK_RIDES.has('europe.panda'))
   for (const id of WALK_RIDES) assert.ok(SEATED_RIDES.has(id), id)
   // 默认表：没给 allow 时走 SEATED_RIDES
   const fn = (t, eye) => (eye.set(1, 2, 3), true)
-  const r = riderSeats(new Map(), new Map([['west.journey', fn], ['pirate.ship', fn]]))
+  const r = riderSeats(new Map(), new Map([['dream.castle', fn], ['pirate.ship', fn]]))
   const ctx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
-  assert.equal(r('west.journey', 0, v3(), v3(), ctx), false)
+  assert.equal(r('dream.castle', 0, v3(), v3(), ctx), false)
   assert.equal(r('pirate.ship', 0, v3(), v3(), ctx), true)
 })
 

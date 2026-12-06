@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import type { GameHostOptions } from '../play/games/host.ts'
 import type { StationBox } from '../core/types.ts'
 import type { SeatFn } from '../life/seats.ts'
-import type { RideStage } from '../play/ride-flow.ts'
+import type { NpcWalk, RideStage } from '../play/ride-flow.ts'
 
 type XZ = readonly [number, number]
 
@@ -35,6 +35,8 @@ export interface RideFlowConfig {
    * t = 此刻乘坐时钟（停站时刻，同座位回调的 t），按它现算座位；缺省 = 项目自记的最近一次读座时刻。
    */
   readonly unseatPath?: (slot: number, t?: number) => readonly (XZ | readonly [number, number, number])[] | null
+  /** V2-A NPC 真走上下座走线，见 ride-flow NpcWalk；只给 NPC 用，玩家不读。 */
+  readonly npcWalk?: NpcWalk
   /** 站台台面高（米，离地）：上客闸尾段平滑上坡（≤ 1:3）、上座点站在台面、离座在台面起身再下坡。缺省 0 = 平地。 */
   readonly loadY?: number
   /**

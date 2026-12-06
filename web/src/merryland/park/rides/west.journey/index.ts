@@ -25,12 +25,13 @@ import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import { carMates, PLAYER_GROUP, playerBatch, rideBatch, rideQueue } from '../../life/ride-groups.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
+import { rideMovingHook } from '../../play/ride-flow.ts'
 import type { RideStage } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { journeyOrbitYaw } from './cam.ts'
 import { HALL, HIDE_M, inHall, MOD_LABEL, planJourney, PROP_R, rectAt, RIDE_ID, TROUGH_R, type XZ } from './layout.ts'
-import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyTrain, journeyUnseatPath, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
+import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyNpcMoving, journeyNpcWalk, journeyTrain, journeyUnseatPath, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
 import { arcOf, crossTau, StampRound, stampHud, STOPS, stampToast, type StampSeat } from './stamp.ts'
 import { createStampView, PAL } from './stamp-view.ts'
 import { ACTS, ActLights, actAt, actRanges, arcNear, CHEST, CHEST_BOX, ChestLid, LID_MAX, type ActRanges } from './acts.ts'
@@ -177,6 +178,8 @@ function mount(ctx: ModCtx): ModInstance {
   const mobile = ctx.tier === 'mobile'
   const edgeDist = pathEdgeDist(ctx.paths ?? getPathQuery())
   const L = planJourney(ctx.extra, edgeDist, mobile)
+  // V2-A：NPC 上下车跟本机玩家这一趟走（见 seat.ts journeyNpcMoving）
+  rideMovingHook.set(RIDE_ID, journeyNpcMoving)
   const own: MldObstacle[] = []
   const sb = new Bucket()
   const k = new Kit(sb)
@@ -596,6 +599,7 @@ function mount(ctx: ModCtx): ModInstance {
     },
     dispose() {
       if (verify) delete (globalThis as Record<string, unknown>).__mldJourney
+      if (rideMovingHook.get(RIDE_ID) === journeyNpcMoving) rideMovingHook.delete(RIDE_ID)
       sv.dispose()
       av.dispose()
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
@@ -605,5 +609,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: journeyUnseatPath, camera: { ...flow.camera, orbitYaw: journeyOrbitYaw } }, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: journeyUnseatPath, npcWalk: journeyNpcWalk, camera: { ...flow.camera, orbitYaw: journeyOrbitYaw } }, mount }
 export default mod

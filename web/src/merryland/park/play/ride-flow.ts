@@ -110,6 +110,19 @@ export const DECK_RAMP_K = 4.5
 export const DECK_TURN_MAX_S = 0.35
 export const DECK_SEAT_MIN_S = 0.6
 export const DECK_SEAT_MAX_S = 1.2
+/** V2-A 线 NPC 真走上下座（npcWalk）：NPC 沿项目给的走线走；步速定值，渲染端（life/seated.ts）按 stageT 复算同一走位，不读游客个体步速。 */
+export const NPC_WALK_MPS = 1.4
+/**
+ * 限时上座（大设施停站窗）最多提速到这里（小跑）；再快这一窗就不上，等下一窗。
+ * 秋千 12 s 窗最远吊椅走线 29.5 m 开窗起需 2.69 m/s：取 2.8 保证等在上座点的人下一窗一定上得去（china.swing 单测互锁）。
+ */
+export const NPC_WALK_MAX_MPS = 2.8
+/** 走到座前 → 坐进座位的过渡秒数。 */
+export const NPC_SIT_S = 0.6
+/** 离座：座位起身 → 站到走线首点的秒数。 */
+export const NPC_STAND_S = 0.5
+/** 限时上座留的余量（秒）。 */
+export const NPC_BOARD_MARGIN_S = 0.4
 
 /** MLD_SITES 键 → 大设施骨 id（只在停稳的装载窗里开闸 / 上下座）。 */
 export const FLOW_BIG: Readonly<Record<string, BigRideId>> = {
@@ -319,6 +332,134 @@ export interface Pose {
 /** V2 下座走线点：[x, z] 或 [x, z, h]（h = 脚离地面高，站在甲板 / 踏步上就填甲板高；缺省 0）。 */
 export type UnseatPt = XZ | readonly [number, number, number]
 
+/** 项目给 NPC 的上下座走线（cfg.npcWalk）。点 = [x, z] 或 [x, z, h]（园区 root 局部系 xz，h = 离地脚高 m，缺省 0）。 */
+export interface NpcWalk {
+  /** slot 号 NPC 在 t（乘坐时钟，上座那一刻）从上座点走到座位的走线：首点 = 上座点（flow.load），末点 = 座位眼位的水平位置（h = 座位所在台面 / 车斗底离地高）。
+   *  同一 (slot, 停站窗) 必须返回同一个数组引用（模块预建 / 缓存）；null = 这位照旧（不走线）。 */
+  board(slot: number, t: number): readonly UnseatPt[] | null
+  /** 离座走线（t = 离座开始时刻）：首点 = 座位眼位水平位置（h = 台面高），末点 = 出口通道起点 exitPath[0]（h 0）。同样返回缓存数组。 */
+  unseat(slot: number, t: number): readonly UnseatPt[] | null
+  /** t 时刻离开车还剩多少秒（大设施停站窗；开动中 = 0）；缺省 = 不限时。 */
+  left?(t: number): number
+}
+
+export interface WalkLine {
+  readonly pts: readonly XZ[]
+  /** 各点离地脚高（≥ 0）。 */
+  readonly h: readonly number[]
+  /** 累计弧长（cum[0] = 0）。 */
+  readonly cum: readonly number[]
+  readonly len: number
+}
+
+export interface WalkAt {
+  x: number
+  z: number
+  h: number
+  dx: number
+  dz: number
+}
+
+/** 按项目缓存的走线数组引用缓存弧长表（含 null 结果，避免渲染每帧重复扫描）。 */
+const walkCache = new WeakMap<object, WalkLine | null>()
+
+/** 走线数组 → 弧长表（按数组引用 WeakMap 缓存，同一数组只算一次）；null / 空 / 含非有限值 = null；相邻重复点（< 1e-4 m）去掉；只剩 1 点 = len 0 的线。 */
+export function walkLine(path: readonly UnseatPt[] | null | undefined): WalkLine | null {
+  if (!path || typeof path !== 'object') return null
+  if (walkCache.has(path)) return walkCache.get(path)!
+  if (path.length === 0) {
+    walkCache.set(path, null)
+    return null
+  }
+  const pts: XZ[] = []
+  const h: number[] = []
+  const cum: number[] = []
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]
+    const x = p[0]
+    const z = p[1]
+    const hi = p.length > 2 ? (p as readonly [number, number, number])[2] : 0
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(hi)) {
+      walkCache.set(path, null)
+      return null
+    }
+    const hv = Math.max(0, hi)
+    const n = pts.length
+    if (n === 0) {
+      pts.push([x, z])
+      h.push(hv)
+      cum.push(0)
+      continue
+    }
+    const prev = pts[n - 1]
+    const d = Math.hypot(x - prev[0], z - prev[1])
+    // 去掉水平重合点，防段长为 0 导致走向退化
+    if (d < 1e-4) continue
+    pts.push([x, z])
+    h.push(hv)
+    cum.push(cum[n - 1] + d)
+  }
+  const res: WalkLine = { pts, h, cum, len: cum[cum.length - 1] }
+  walkCache.set(path, res)
+  return res
+}
+
+/** 弧长 s（夹到 [0, len]）处的位置 / 脚高 / 单位走向（len 0 时 dx = 0, dz = -1），写进 out 并返回 out，不分配。 */
+export function walkLineAt(l: WalkLine, s: number, out: WalkAt): WalkAt {
+  const n = l.pts.length
+  if (n === 0) {
+    out.x = 0
+    out.z = 0
+    out.h = 0
+    out.dx = 0
+    out.dz = -1
+    return out
+  }
+  if (n === 1 || l.len <= 1e-9) {
+    out.x = l.pts[0][0]
+    out.z = l.pts[0][1]
+    out.h = l.h[0] ?? 0
+    out.dx = 0
+    out.dz = -1
+    return out
+  }
+  const ss = Number.isNaN(s) ? 0 : clamp(s, 0, l.len)
+  let i = 0
+  while (i < n - 2 && l.cum[i + 1] < ss) i++
+  const a = l.pts[i]
+  const b = l.pts[i + 1]
+  const L = l.cum[i + 1] - l.cum[i]
+  const u = L > 1e-9 ? (ss - l.cum[i]) / L : 0
+  out.x = a[0] + (b[0] - a[0]) * u
+  out.z = a[1] + (b[1] - a[1]) * u
+  out.h = l.h[i] + (l.h[i + 1] - l.h[i]) * u
+  let j = i
+  while (j < n - 2 && l.cum[j + 1] - l.cum[j] <= 1e-9) j++
+  const Lj = l.cum[j + 1] - l.cum[j]
+  if (Lj > 1e-9) {
+    out.dx = (l.pts[j + 1][0] - l.pts[j][0]) / Lj
+    out.dz = (l.pts[j + 1][1] - l.pts[j][1]) / Lj
+  } else {
+    out.dx = 0
+    out.dz = -1
+  }
+  return out
+}
+
+/** NPC 上座步速：left 非有限 = NPC_WALK_MPS；否则预算 b = left − NPC_SIT_S − NPC_BOARD_MARGIN_S，
+ *  len ≤ 1e-6 时 b ≥ 0 → NPC_WALK_MPS 否则 NaN；b ≤ 0 → NaN；v = max(NPC_WALK_MPS, len / b)，v > NPC_WALK_MAX_MPS → NaN（这一窗来不及）。 */
+export function npcBoardMps(len: number, left: number): number {
+  if (!Number.isFinite(left)) return NPC_WALK_MPS
+  const b = left - NPC_SIT_S - NPC_BOARD_MARGIN_S
+  if (len <= 1e-6) return b >= 0 ? NPC_WALK_MPS : NaN
+  if (b <= 0) return NaN
+  const v = Math.max(NPC_WALK_MPS, len / b)
+  return v > NPC_WALK_MAX_MPS ? NaN : v
+}
+
+/** 各项目（attraction id）NPC 最晚坐好时刻（乘坐时钟）：ride-flow 在 NPC 开走上座那一刻写 max(旧值, now + 上座总时长)；共用载具（梦幻旅程）发车按它推迟。 */
+export const npcBoardEnd: Map<string, number> = new Map()
+
 export interface RiderGeo {
   /** 队列折线：[0] = 队头（上客闸 / 队首闸），末点 = 牌坊。 */
   readonly queue: readonly XZ[]
@@ -336,6 +477,10 @@ export interface RiderGeo {
    * 不依赖渲染侧最近一次读座（NPC 项目不在画面里也对）；缺省 = 项目自记的最近一次读座时刻。
    */
   readonly unseatPath?: (slot: number, t?: number) => readonly UnseatPt[] | null
+  /** V2-A NPC 真走上下座走线（只对 auto rider 生效，玩家不读）。 */
+  readonly npcWalk?: NpcWalk
+  /** 所属项目 id（写 npcBoardEnd 用；withFlowGeo 自动补齐）。 */
+  readonly flowId?: string
   /**
    * V2 上座甲板高（可选，米，脚离地面）：过闸末段按 ≤ 1:3 坡平缓抬到甲板、站在甲板上等上座、落座先转身再坐（≤ DECK_SEAT_MAX_S），
    * 没给 unseatPath 时离座站回甲板高、出口通道开头同坡走下来。缺省 = 站台与地面齐平（旧行为）。
@@ -347,12 +492,13 @@ export interface RiderGeo {
 export interface FlowGeoExtra {
   readonly unseatPath?: RiderGeo['unseatPath']
   readonly loadY?: number
+  readonly npcWalk?: NpcWalk
 }
 export const flowGeoExtra = new Map<string, FlowGeoExtra>()
 const geoWrap = new WeakMap<RiderGeo, RiderGeo>()
 
 /**
- * 给围合几何挂上项目登记的 V2 字段（unseatPath / loadY）：返回带惰性 getter 的同一几何（按 geo 缓存，不重复分配），
+ * 给围合几何挂上项目登记的 V2 字段（unseatPath / loadY / npcWalk）：返回带惰性 getter 的同一几何（按 geo 缓存，不重复分配），
  * 先于登记建的 rider（sim 预热）用到时也读得到。geo 自带字段优先。
  */
 export function withFlowGeo(geo: RiderGeo, id: string): RiderGeo {
@@ -369,6 +515,12 @@ export function withFlowGeo(geo: RiderGeo, id: string): RiderGeo {
       },
       get loadY() {
         return geo.loadY ?? flowGeoExtra.get(id)?.loadY
+      },
+      get npcWalk() {
+        return geo.npcWalk ?? flowGeoExtra.get(id)?.npcWalk
+      },
+      get flowId() {
+        return geo.flowId ?? id
       },
     }
     geoWrap.set(geo, w)
@@ -486,6 +638,11 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let upWalk = false
   /** 出口通道起点的脚高（> 0 时开头同坡走下来）。 */
   let exitH = 0
+  /** V2-A NPC 走线：上座走线 / 步速、离座走线及复用采样点（只对 auto rider 生效）。 */
+  let walkL: WalkLine | null = null
+  let walkV = NPC_WALK_MPS
+  let unL: WalkLine | null = null
+  const wat: WalkAt = { x: 0, z: 0, h: 0, dx: 0, dz: -1 }
   const ctx: { stage: SeatCtx['stage']; rideT: number; slot: number } = { stage: 'seating', rideT: 0, slot: 0 }
 
   const emit = (ev: FlowEvent) => {
@@ -493,6 +650,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     if (!nx) return false
     stage = nx
     stageT = 0
+    if (stage === 'idle') {
+      walkL = null
+      unL = null
+    }
     o.onEvent?.(ev, stage, pose, FLOW_ANIM[ev])
     return true
   }
@@ -690,6 +851,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     join(p, slot) {
       if (stage !== 'idle') return false
+      walkL = null
+      unL = null
       pose.x = p.x
       pose.y = p.y
       pose.z = p.z
@@ -718,6 +881,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     admit(slot = 0) {
       if (stage !== 'queue') return false
+      walkL = null
+      unL = null
       seatSlot = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0
       deck = deckOf(geo.loadY)
       const rest = trackTail(track, s)
@@ -732,6 +897,26 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     seat(env) {
       if (!rider.canSeat(env)) return false
       if (!Number.isFinite(pose.yaw)) pose.yaw = 0
+      // V2-A NPC 真走上座：只对 auto 生效，来不及这一窗就留在 load 等下一窗
+      const nw = o.auto ? geo.npcWalk : undefined
+      if (nw && env.now !== undefined && Number.isFinite(env.now)) {
+        const now = env.now
+        const line = walkLine(nw.board(seatSlot, now))
+        if (line) {
+          const v = npcBoardMps(line.len, nw.left?.(now) ?? Infinity)
+          if (!Number.isFinite(v)) return false
+          walkL = line
+          walkV = v
+          unL = null
+          seatS = line.len / v + NPC_SIT_S
+          blendU = 0
+          deckSeat = false
+          const fid = geo.flowId
+          if (fid) npcBoardEnd.set(fid, Math.max(npcBoardEnd.get(fid) ?? -Infinity, now + seatS))
+          return emit('seat')
+        }
+      }
+      walkL = null
       readSeat(env)
       startBlend()
       deckSeat = deck > 0
@@ -751,6 +936,25 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     unseat(env) {
       if (!rider.canUnseat(env)) return false
+      // V2-A NPC 真走离座：先停首点起身 NPC_STAND_S，再沿走线走到 exitPath[0]
+      const nw = walkL && o.auto ? geo.npcWalk : undefined
+      if (nw && env.now !== undefined && Number.isFinite(env.now)) {
+        const ul = walkLine(nw.unseat(seatSlot, env.now))
+        if (ul) {
+          unL = ul
+          upT = null
+          upH.length = 0
+          upWalk = false
+          const p0 = ul.pts[0]
+          pose.x = p0[0]
+          pose.z = p0[1]
+          pose.y = env.ground(p0[0], p0[1]) + ul.h[0]
+          exitH = ul.h[ul.h.length - 1]
+          return emit('unseat')
+        }
+      }
+      unL = null
+      walkL = null
       startBlend()
       const path = geo.unseatPath?.(seatSlot, env.now) ?? null
       if (!(path && path.length && startUnseatPath(path, env))) {
@@ -789,6 +993,22 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_SEAT_S) rider.seat(env)
           return
         case 'seating': {
+          if (walkL) {
+            // NPC 沿走线走到座前再等坐稳；不读 sim 假座位
+            const sv = Math.min(walkL.len, stageT * walkV)
+            walkLineAt(walkL, sv, wat)
+            pose.x = wat.x
+            pose.z = wat.z
+            pose.y = env.ground(wat.x, wat.z) + wat.h
+            if (sv < walkL.len) turnTo(yawOf(wat.dx, wat.dz), dt)
+            const done = stageT >= seatS - 1e-6
+            if (done && (env.moving === null || env.moving)) {
+              rideT = 0
+              moved = env.moving === true
+              emit('ride-start')
+            }
+            return
+          }
           readSeat(env)
           const done = deckSeat ? deckSeatStep(dt, seatP) : blendStep(dt, seatP)
           if (done && (env.moving === null || env.moving)) {
@@ -799,15 +1019,19 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           return
         }
         case 'ride':
-          readSeat(env)
-          Object.assign(pose, seatP)
+          if (!walkL) {
+            readSeat(env)
+            Object.assign(pose, seatP)
+          }
           rideT += dt
           if (env.moving === true) moved = true
           if (env.moving === null ? rideT >= o.rideS : moved && env.moving === false) emit('ride-end')
           return
         case 'landed':
-          readSeat(env)
-          Object.assign(pose, seatP)
+          if (!walkL) {
+            readSeat(env)
+            Object.assign(pose, seatP)
+          }
           if (env.moving === true) {
             rideT = 0
             moved = true
@@ -817,7 +1041,19 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_UNSEAT_S) rider.unseat(env)
           return
         case 'unseating':
-          if (upT && upWalk) {
+          if (unL) {
+            // ① 原地起身期停首点；② 沿离座走线走到 exitPath[0]
+            if (stageT < NPC_STAND_S) return
+            const sv = Math.min(unL.len, (stageT - NPC_STAND_S) * NPC_WALK_MPS)
+            walkLineAt(unL, sv, wat)
+            pose.x = wat.x
+            pose.z = wat.z
+            pose.y = env.ground(wat.x, wat.z) + wat.h
+            if (unL.len > 1e-6) turnTo(yawOf(wat.dx, wat.dz), dt)
+            if (sv < unL.len - 1e-6) return
+            unL = null
+            walkL = null
+          } else if (upT && upWalk) {
             // ② 沿走线按走速走到 exitPath[0]
             s = stepToward(s, upT.len, walk, dt)
             trackAt(upT, s, tp)
