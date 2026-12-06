@@ -13,12 +13,14 @@ import {tunnelLiningMaterial,tunnelLightMaterial} from './station-tunnels'
 import {freezeStatic} from './static-freeze'
 import {busShelterClearsParked, onBusShelterClearance} from './traffic/bus-shelter-clearance'
 import {
+  getCityUpgradeQuality,
   hasShardForTile,
   isCityUpgradeEnabled,
   isCoordInUpgradedTile,
   onCityUpgradeShard,
   onCityUpgradeToggle,
 } from './city-upgrade/state'
+import {facadeDetailMaterial} from './city-upgrade/facade-details'
 import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
@@ -47,6 +49,7 @@ export interface TileBatchInput {
   maxY:number
   midY:number
   walls:THREE.BufferGeometry|null
+  facadeDetails?:THREE.BufferGeometry|null
   pond:Float32Array|null
   bridge:THREE.BufferGeometry|null
   galleryLining?:THREE.BufferGeometry
@@ -412,6 +415,12 @@ const FENCE_ATTRS:AttrDef[] = [
   {name:'normal',size:3,ctor:'f32'},
   {name:'color',size:3,ctor:'f32'},
 ]
+const FACADE_DETAIL_ATTRS:AttrDef[] = [
+  {name:'position',size:3,ctor:'f32'},
+  {name:'normal',size:3,ctor:'f32'},
+  {name:'color',size:3,ctor:'f32'},
+  {name:'aMatKind',size:1,ctor:'u8'},
+]
 
 // A bucket owns the merged geometry of a small group of tiles. Adding or dropping one tile only
 // rebuilds its own bucket, so the cost stops scaling with how far the player has already walked.
@@ -432,6 +441,7 @@ class Bucket {
   readonly bridges:StaticLayerBatch
   readonly streets:StaticLayerBatch
   fences:StaticLayerBatch|null = null
+  facadeDetails:StaticLayerBatch|null = null
   readonly items = new Map<Tile,TileBatchInput>()
   dirty = false
 
@@ -452,8 +462,10 @@ class Bucket {
     const bridgeList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     const streetList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     const fenceList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
+    const detailList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     for(const [tile, item] of this.items) {
       if(item.walls) wallList.push({tile, geom:item.walls})
+      if(item.facadeDetails) detailList.push({tile, geom:item.facadeDetails})
       if(item.pond?.length) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position',new THREE.BufferAttribute(item.pond,3))
@@ -479,22 +491,36 @@ class Bucket {
       this.fences.mesh.geometry.dispose()
       this.fences = null
     }
+    if(detailList.length){
+      if(!this.facadeDetails){
+        this.facadeDetails = new StaticLayerBatch(facadeDetailMaterial,FACADE_DETAIL_ATTRS)
+        this.facadeDetails.mesh.userData.noShadowCast = true
+        this.scene.add(this.facadeDetails.mesh)
+      }
+      this.facadeDetails.rebuild(detailList, focus)
+    }else if(this.facadeDetails){
+      this.scene.remove(this.facadeDetails.mesh)
+      this.facadeDetails.mesh.geometry.dispose()
+      this.facadeDetails = null
+    }
   }
 
-  cull(visible:Set<Tile>, far:Set<Tile>, visibleStreets:Set<Tile>) {
+  cull(visible:Set<Tile>, far:Set<Tile>, visibleStreets:Set<Tile>, nearDetails?:Set<Tile>) {
     this.buildings.cull(visible,far)
     this.water.cull(visible)
     this.bridges.cull(visible)
     this.streets.cull(visibleStreets)
     this.fences?.cull(visibleStreets)
+    if(this.facadeDetails && nearDetails) this.facadeDetails.cull(nearDetails)
   }
 
   dispose() {
-    for(const mesh of [this.buildings.mesh,this.water.mesh,this.bridges.mesh,this.streets.mesh,...(this.fences?[this.fences.mesh]:[])]) {
+    for(const mesh of [this.buildings.mesh,this.water.mesh,this.bridges.mesh,this.streets.mesh,...(this.fences?[this.fences.mesh]:[]),...(this.facadeDetails?[this.facadeDetails.mesh]:[])]) {
       this.scene.remove(mesh)
       mesh.geometry.dispose()
     }
     this.fences = null
+    this.facadeDetails = null
   }
 }
 
@@ -589,6 +615,7 @@ export class ChunkBatcher {
       shiftPositions(geom,tile.x,tile.z);this.tunnelDirty=true
     }
     if(input.walls) shiftPositions(input.walls,tile.x,tile.z)
+    if(input.facadeDetails) shiftPositions(input.facadeDetails,tile.x,tile.z)
     if(input.bridge) shiftPositions(input.bridge,tile.x,tile.z)
     if(input.streetSurface) shiftPositions(input.streetSurface,tile.x,tile.z)
     if(input.streetLining) shiftPositions(input.streetLining,tile.x,tile.z)
@@ -604,14 +631,18 @@ export class ChunkBatcher {
     bucket.dirty = true
   }
 
-  replaceWalls(tile:Tile, nextWalls:THREE.BufferGeometry|null, nextMaxY?:number) {
+  replaceWalls(tile:Tile, nextWalls:THREE.BufferGeometry|null, nextMaxY?:number, nextFacadeDetails?:THREE.BufferGeometry|null) {
     const item = this.items.get(tile)
     if(!item) return
     const prev = item.walls
+    const prevDetails = item.facadeDetails
     if(nextWalls) shiftPositions(nextWalls, tile.x, tile.z)
+    if(nextFacadeDetails) shiftPositions(nextFacadeDetails, tile.x, tile.z)
     item.walls = nextWalls
+    if(nextFacadeDetails !== undefined) item.facadeDetails = nextFacadeDetails
     if(nextMaxY !== undefined) item.maxY = nextMaxY
     prev?.dispose()
+    if(nextFacadeDetails !== undefined) prevDetails?.dispose()
     const bucket = this.buckets.get(bucketKey(tile))
     if(bucket) bucket.dirty = true
     this.furnitureStale = true
@@ -699,6 +730,9 @@ export class ChunkBatcher {
     const visibleChunks = new Set<Tile>()
     const farBuildings = new Set<Tile>()
     const visibleStreets = new Set<Tile>()
+    const nearDetails = new Set<Tile>()
+    const detailQ = getCityUpgradeQuality()
+    const detailDist = (!isCityUpgradeEnabled() || camera.position.y > 220) ? 0 : detailQ === 'low' ? 48 : detailQ === 'high' ? 105 : 78
     let furnMask = ''
 
     for(const [tile, item] of this.items) {
@@ -717,6 +751,10 @@ export class ChunkBatcher {
       if(vis) {
         visibleChunks.add(tile)
         if(this.pt.set(cx,cy,cz).distanceTo(camera.position)-radius>buildingFarLod)farBuildings.add(tile)
+        if(detailDist > 0 && item.facadeDetails) {
+          const edgeDist = Math.hypot(Math.max(0, Math.abs(camera.position.x - cx) - 128), Math.max(0, Math.abs(camera.position.z - cz) - 128))
+          if(edgeDist <= detailDist) nearDetails.add(tile)
+        }
         const nearStreet = Math.hypot(
           Math.max(0,Math.abs(focus.x-cx)-128),
           Math.max(0,Math.abs(focus.z-cz)-128),
@@ -731,7 +769,7 @@ export class ChunkBatcher {
       furnMask += '0'
     }
 
-    for(const bucket of this.buckets.values()) bucket.cull(visibleChunks,farBuildings,visibleStreets)
+    for(const bucket of this.buckets.values()) bucket.cull(visibleChunks,farBuildings,visibleStreets,nearDetails)
     this.tunnelLining.cull(visibleChunks)
     this.tunnelLights.cull(visibleStreets)
 
