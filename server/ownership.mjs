@@ -1,5 +1,6 @@
 // IDOK-934 物品所有权：云存档上传时，新出现的服装、套装、电动车、改装等级必须有已入账的购买流水，
 // 原来云存档里就有的一律保留（期初）。规则见 docs/economy.md「物品所有权」。
+// IDOK-1115：电动车外观也按车记已拥有（vehicle.ownedVisualIds），新出现的要有 ebike_visual 购买流水。
 import {splitRef} from '../lib/economy.ts'
 
 const isObj = v => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -15,6 +16,11 @@ export function ownershipCatalog(c) {
     itemSlot: Object.fromEntries(Object.values(c.OUTFIT_ITEMS_BY_ID).map(i => [i.id, i.slot])),
     defaultEquipped: {...c.DEFAULT_EQUIPPED_OUTFIT},
     upgrades: Object.fromEntries(Object.values(c.EBIKE_UPGRADES_BY_ID).map(u => [u.id, {field: FIELDS[u.kind], level: u.level}])),
+    isModel: c.isPersonalEbikeModelId,
+    visualAllowed: c.isEbikeVisualAllowed,
+    legacyVisuals: c.legacyOwnedVisualIds,
+    attributeVisuals: c.attributeVisualPurchases,
+    defaultVisuals: c.defaultOwnedVisualIds,
   }
 }
 
@@ -23,7 +29,7 @@ export function ownershipCatalog(c) {
  * `prev`：数据库里现有的存档（可为 null）；`purchases`：该账号已入账、未冲正的购买 refId 列表。
  */
 export function enforceOwnership(prev, next, purchases, catalog) {
-  const bought = {outfit_item: new Set(), outfit_preset: new Set(), ebike_model: [], ebike_upgrade: new Set()}
+  const bought = {outfit_item: new Set(), outfit_preset: new Set(), ebike_model: [], ebike_upgrade: new Set(), ebike_visual: new Set()}
   for (const refId of purchases) {
     const {source, rest} = splitRef(refId)
     if (source === 'ebike_model') bought.ebike_model.push(rest)
@@ -60,6 +66,9 @@ export function enforceOwnership(prev, next, purchases, catalog) {
       const u = catalog.upgrades[id]
       if (u) purchasedMax[u.field] = Math.max(purchasedMax[u.field] ?? 0, u.level)
     }
+    // 旧档（库里车辆没有 ownedVisualIds）按服务端流水补登：车库里恰好一辆车能装的才归它。
+    const modelsOf = Object.fromEntries(Object.entries(next.garage.vehicles).filter(([, v]) => isObj(v) && catalog.isModel?.(v.modelId)))
+    const ledgerVisuals = catalog.attributeVisuals ? catalog.attributeVisuals(modelsOf, bought.ebike_visual) : {}
     const vehicles = {}
     for (const [id, v] of Object.entries(next.garage.vehicles)) {
       if (!isObj(v)) continue
@@ -73,7 +82,17 @@ export function enforceOwnership(prev, next, purchases, catalog) {
         const allowed = Math.max(Number(old?.upgrades?.[field]) || 0, purchasedMax[field] ?? 0)
         if (typeof up[field] === 'number' && up[field] > allowed) { removed.push(`ebike_upgrade:${field}:${up[field]}`); up[field] = allowed }
       }
-      vehicles[id] = {...v, upgrades: up}
+      const nv = {...v, upgrades: up}
+      if (Array.isArray(v.ownedVisualIds) && catalog.legacyVisuals) {
+        const legacyPrev = old && !Array.isArray(old.ownedVisualIds)
+        const allowed = new Set([...bought.ebike_visual, ...strings(old?.ownedVisualIds)])
+        if (catalog.isModel(v.modelId)) for (const x of catalog.defaultVisuals(v.modelId)) allowed.add(x)
+        if (legacyPrev && catalog.isModel(old.modelId) && isObj(old.visual)) for (const x of catalog.legacyVisuals(old.modelId, old.visual)) allowed.add(x)
+        const owned = strings(v.ownedVisualIds).filter(x => allowed.has(x) || !removed.push(`ebike_visual:${x}`))
+        if (legacyPrev) for (const x of ledgerVisuals[id] ?? []) if (!owned.includes(x)) owned.push(x)
+        nv.ownedVisualIds = catalog.isModel(v.modelId) ? owned.filter(x => catalog.visualAllowed(v.modelId, x)) : owned
+      }
+      vehicles[id] = nv
     }
     const garage = {...next.garage, vehicles}
     if (garage.activeVehicleId && !vehicles[garage.activeVehicleId]) garage.activeVehicleId = null
@@ -90,7 +109,7 @@ export function enforceOwnership(prev, next, purchases, catalog) {
 export function ownershipStore(pool, catalog) {
   return async function enforce(user, prev, next) {
     const {rows} = await pool.query(`SELECT ref_id FROM player_ledger_txns t WHERE user_id=$1 AND kind='purchase'
-      AND source IN ('outfit_item','outfit_preset','ebike_model','ebike_upgrade')
+      AND source IN ('outfit_item','outfit_preset','ebike_model','ebike_upgrade','ebike_visual')
       AND NOT EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id)`, [user])
     return enforceOwnership(prev, next, rows.map(r => r.ref_id), catalog)
   }
