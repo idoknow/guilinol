@@ -11,7 +11,6 @@ import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
-import {thinBeds,thinTrees} from './tree-thinning'
 import {setBakedFixes} from './baked-fixes'
 import {openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
 import {look} from './look/config'
@@ -477,19 +476,6 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
 }
 
 
-/** Street tree pits of the trees that survive thinning; the same small payload the forest streams (HTTP-cached). */
-async function plantedBeds<T extends readonly number[]>(tile:Tile,beds:T[],signal:AbortSignal){
-  try{
-    const raw=await fetchAsset(tile.file.replace('.glc','.trees'),signal)
-    const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
-    return thinBeds(beds,data,thinTrees(data,tile.x,tile.z))
-  }catch(error){
-    signal.throwIfAborted()
-    console.error(error)   // an empty pit is better than a missing street
-    return beds
-  }
-}
-
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
   const buffer=await readDetailBuffer(tile,signal)
@@ -523,7 +509,6 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  if(paths[7]?.length)paths[7]=await plantedBeds(tile,paths[7],signal)
   const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   if(tunnels)cutPortalStreets(tile,tunnels,streets)
