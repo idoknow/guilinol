@@ -77,7 +77,7 @@ test('人群脚高：每条台阶 / 坡道 × 横偏 × 上下 × 步速 × 帧�
   assert.ok(oldWorst > MAX_STEP_DY, `旧版最坏逐帧脚高差 ${oldWorst.toFixed(3)}，这条单测守不住回退`)
 })
 
-test('人群脚高：平地仍按 0.3 m 一取（含走向 + 四向前探每步 ≤ 6 次 floorAt）；站着不动不取', () => {
+test('人群脚高：平地仍按 0.3 m 一取（含前、左、右前探每步 ≤ 4 次 floorAt）；站着不动不取', () => {
   let calls = 0
   const flat = () => {
     calls++
@@ -92,8 +92,8 @@ test('人群脚高：平地仍按 0.3 m 一取（含走向 + 四向前探每步 
     assert.equal(footFloor(st, 0, x, 0, flat), 1.5)
   }
   const steps = x / FOOT_FLAT_M
-  // 首次取后先密取一步定坡度，之后平地每 0.3 m：重取 1 次 + 走向 1 次 + 四向 4 次
-  assert.ok(calls <= 6 * steps + 8, `平地 ${x.toFixed(1)} m 取了 ${calls} 次`)
+  // 首次取后先密取一步定坡度，之后平地每 0.3 m：重取 1 次 + 前、左、右各 1 次
+  assert.ok(calls <= 4 * steps + 8, `平地 ${x.toFixed(1)} m 取了 ${calls} 次`)
   const before = calls
   for (let k = 0; k < 120; k++) footFloor(st, 0, x, 0, flat)
   assert.equal(calls, before, '原地不动不该再取')
@@ -123,8 +123,8 @@ test('人群脚高：合成 1:2 台阶，平地 → 台阶 → 平地，进台�
   }
   assert.ok(maxStep <= 0.05, `逐帧脚高差 ${maxStep.toFixed(3)}`)
   assert.ok(stairCalls >= 5 / 0.03, `台阶上取得太稀 ${stairCalls}`)
-  // 平地每 0.3 m 至多 6 次（重取 + 五向前探）；逐帧密取要 7 / (1.3 / 60) ≈ 323 次
-  assert.ok(topCalls <= 6 * (7 / FOOT_FLAT_M) + 6, `出台阶后没回到稀取 ${topCalls}`)
+  // 平地每 0.3 m 至多 4 次（重取 + 前左右前探）；逐帧密取要 7 / (1.3 / 60) ≈ 323 次
+  assert.ok(topCalls <= 4 * (7 / FOOT_FLAT_M) + 6, `出台阶后没回到稀取 ${topCalls}`)
 })
 
 /** 合成 1:2 台阶（沿 +z 上，x 方向无限宽）：z < 10 平地 0，10–16 坡度 0.5，> 16 平台 3。 */
@@ -157,7 +157,7 @@ test('人群脚高：沿台阶口横走、路口 90° 拐上台阶（拐点离�
   for (const z0 of [9.6, 9.7, 9.75, 9.8, 9.85, 9.9, 9.95, 9.99])
     for (const run of [0.31, 0.45, 0.6, 0.9, 1.33, 2.0])
       for (const v of [0.77, 1.65, 5])
-        for (const dt of [1 / 60, 1 / 30]) {
+        for (const dt of [1 / 60, 1 / 30, 1 / 10]) {
           const st = makeFootState(1)
           const pts = [[-3, z0], [run, z0], [run, 14]]
           const r = walkPath(pts, v, dt, (x, z, f) => footFloor(st, 0, x, z, f), stairZ)
@@ -166,7 +166,7 @@ test('人群脚高：沿台阶口横走、路口 90° 拐上台阶（拐点离�
           assert.ok(r.maxOff <= 0.06, `${tag} 脚底离地 ${r.maxOff.toFixed(3)}`)
           cases++
         }
-  assert.ok(cases >= 200)
+  assert.ok(cases >= 400)
 })
 
 test('人群脚高：大跨度落点（重生 / 落站台 / 出圈再进）落在台阶上或台阶口，下一帧起照样逐帧跟地', () => {

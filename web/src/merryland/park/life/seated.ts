@@ -220,10 +220,10 @@ export function seatedMidMatrix(out: Float32Array | number[], o: number, eye: { 
 /** 近旁半径（米，座位眼位到玩家脚底的水平距离）：玩家这一班里离玩家这么近的乘客（同舱、邻舱、前后节）先画。 */
 export const CREW_M = 8
 /**
- * 玩家在车上的判据（米）：离玩家脚底最近的在座同班乘客座位 ≤ CREW_ON_M（同舱邻座 1–2 m）。
+ * 玩家在车上的判据（米）：离玩家脚底最近的在座同班乘客座位 ≤ CREW_ON_M（画舫排距 2.2 m、斜对座 2.9 m，再留脚底到座位眼位的偏差）。
  * 更远 = 玩家还没走到座上 / 已先下车站到站台外 / 退队在栏杆外看，这一班不先画任何人（不乘坐时近模名额与改前逐一相同）。
  */
-export const CREW_ON_M = 2.5
+export const CREW_ON_M = 3.5
 
 /** 同班名单（ride-groups RideBatch 的只读子集）。 */
 export interface CrewBatch {
@@ -245,7 +245,8 @@ const onBatch = (info: FlowSeatInfo | null, rideId: string, seat: number): info 
  * 玩家同班同舱 / 近旁的流程乘客（人群渲染先给他们发近模名额，再轮到园里的行人）。
  * - flowSeat：游客此刻的座位读数（sim.flowSeat）；seatAt(info, id)：读座眼位（同 readRiderSeat，失败 = null，返回值读完即弃）。
  *   只读名单上在座阶段（seatedStage）的乘客，和人群主循环读座同一口径，不替玩家读座（不少项目的座位回调按首位读者校准班次时钟）。
- * - 玩家在车上（最近的在座同班乘客 ≤ CREW_ON_M）才有人入选；否则 0。
+ * - 玩家在车上才有人入选，否则 0：aboard = 调用方确知玩家坐在这个项目上（人流会话给的）；
+ *   不知道时按「最近的坐稳（ride / landed）同班乘客 ≤ CREW_ON_M」推断。
  * - 入选：座位眼位离玩家脚底 (px, pz) 水平 ≤ CREW_M（玩家坐在车上 / 船上时同舱、邻舱都在这个圈里）；
  *   同节车厢（layout.car）在前，再由近到远；视锥外的也在单里，由调用方剔。
  * 返回 -1 = 这一班已散（名单上没人还在本项目本座号，调用方记过期、不再读座）；0 = 没人在座 / 玩家不在车上；
@@ -259,6 +260,7 @@ export function pickCrew(
   px: number,
   pz: number,
   out: CrewPick[],
+  aboard = false,
 ): number {
   let ps = -1
   for (const s of batch.seats) if (s.kind === 'player') ps = s.seat
@@ -277,7 +279,8 @@ export function pickCrew(
     const e = seatAt(info, s.id)
     if (!e) continue
     const d2 = (e.x - px) ** 2 + (e.z - pz) ** 2
-    if (d2 < near) near = d2
+    // 在车上的证据只认坐稳的座（上下座过渡的眼位插在站台走位上，玩家站台边候车 / 下车也会挨着）
+    if (d2 < near && (info.stage === 'ride' || info.stage === 'landed')) near = d2
     if (d2 > CREW_M * CREW_M) continue
     const o = out[n] ?? (out[n] = { id: 0, car: false, d2: 0 })
     o.id = s.id
@@ -286,7 +289,7 @@ export function pickCrew(
     n++
   }
   if (!alive) return -1
-  if (near > CREW_ON_M * CREW_ON_M) return 0
+  if (!aboard && near > CREW_ON_M * CREW_ON_M) return 0
   // 插入排序（≤ 一班人数）：同舱在前，再由近到远
   for (let i = 1; i < n; i++) {
     const o = out[i]

@@ -2,8 +2,8 @@
  * IDOK-644 V2 人群脚高：NPC 显示位按需重取脚下地面高（`crowd.ts` 逐人调用）。
  * - 平地每走 FOOT_FLAT_M 才取一次 floorAt（省调用）。
  * - 台阶 / 陡坡（量到的坡度 > FOOT_STEEP_SLOPE）每走 FOOT_STEEP_M 就取，脚高逐帧跟地，不再一顿一顿。
- * - 判成平地那一步再往走向和东南西北四向各探 FOOT_FLAT_M：身边 0.3 m 内有台阶（含拐弯踏上去、大跨度落点）就改密取，
- *   进台阶第一步不跳一大截。跨度 > FOOT_JUMP_M（重生 / 落站台 / 出圈再进）不拿两点连线判坡，只靠四向探。
+ * - 判成平地那一步再往前、左、右各探 FOOT_FLAT_M（身后就是上一个取样点）：身边 0.3 m 内有台阶（含路口拐弯踏上去）就改密取，
+ *   进台阶第一步不跳一大截；平地每 0.3 m 共 4 次 floorAt。跨度 > FOOT_JUMP_M（重生 / 落站台 / 出圈再进）不拿两点连线判坡，改探东南西北。
  * 位移用 |dx| + |dz|（与旧版 0.3 m 门限同口径），坡度用水平直线距离。
  */
 
@@ -42,7 +42,7 @@ export function footFloor(s: FootState, i: number, x: number, z: number, floor: 
     // 首次取（moved = Infinity）没有走向可探：先按陡处密取一步，下一步再判
     const h = Math.hypot(dx, dz)
     steep = h <= FOOT_JUMP_M && Math.abs(y - s.y[i]) > FOOT_STEEP_SLOPE * h ? 1 : 0
-    if (!steep) steep = stairNear(x, z, y, h <= FOOT_JUMP_M ? dx / h : 0, h <= FOOT_JUMP_M ? dz / h : 0, floor)
+    if (!steep) steep = h <= FOOT_JUMP_M ? stairAhead(x, z, y, dx / h, dz / h, floor) : stairNear(x, z, y, floor)
   }
   s.x[i] = x
   s.z[i] = z
@@ -53,10 +53,17 @@ export function footFloor(s: FootState, i: number, x: number, z: number, floor: 
 
 const PROBE_DY = FOOT_STEEP_SLOPE * FOOT_FLAT_M
 
-/** (x, z) 周边 FOOT_FLAT_M 内有台阶 / 陡坡 → 1：先探走向（ux, uz 单位向量；0 = 不探），再探东南西北。 */
-function stairNear(x: number, z: number, y: number, ux: number, uz: number, floor: (x: number, z: number) => number): number {
+/** 走过来的（ux, uz 走向单位向量）：前、左、右各探 FOOT_FLAT_M（身后 0.3 m 就是上一个取样点，已知平）。 */
+function stairAhead(x: number, z: number, y: number, ux: number, uz: number, floor: (x: number, z: number) => number): number {
   const r = FOOT_FLAT_M
-  if ((ux !== 0 || uz !== 0) && Math.abs(floor(x + ux * r, z + uz * r) - y) > PROBE_DY) return 1
+  if (Math.abs(floor(x + ux * r, z + uz * r) - y) > PROBE_DY) return 1
+  if (Math.abs(floor(x - uz * r, z + ux * r) - y) > PROBE_DY) return 1
+  return Math.abs(floor(x + uz * r, z - ux * r) - y) > PROBE_DY ? 1 : 0
+}
+
+/** 瞬移来的（没有走向）：东南西北各探 FOOT_FLAT_M。 */
+function stairNear(x: number, z: number, y: number, floor: (x: number, z: number) => number): number {
+  const r = FOOT_FLAT_M
   if (Math.abs(floor(x + r, z) - y) > PROBE_DY) return 1
   if (Math.abs(floor(x - r, z) - y) > PROBE_DY) return 1
   if (Math.abs(floor(x, z + r) - y) > PROBE_DY) return 1

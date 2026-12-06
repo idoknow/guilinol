@@ -305,9 +305,15 @@ test('同舱画全：玩家不在车上（还在过闸走向座位 / 先下车�
   // 同班还在落座 / 离座过渡（都在近旁）也一样
   assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'seating'), seatAtOf(), off.x, off.z, out), 0)
   assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'unseating'), seatAtOf(), off.x, off.z, out), 0)
-  // 同舱空着、只有远处几舱有人：玩家一人在舱里 → 0（没有可先画的同舱，近模名额照改前）
-  const far = { ...cruiseBatch(3), seats: cruiseBatch(3).seats.filter(s => s.kind === 'player' || s.seat >= 16) }
-  assert.equal(pickCrew(RIDE, far, seatsOf(), seatAtOf(), seat.x, seat.z, out), 0)
+  // 同班在上下座过渡（眼位插在站台走位上）从玩家身边走过：不算玩家在车上
+  const passBy = () => ({ x: off.x + 0.4, y: 1.5, z: off.z })
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'seating'), passBy, off.x, off.z, out), 0)
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'unseating'), passBy, off.x, off.z, out), 0)
+  // 邻舱才有人（同舱 CREW_ON_M 内没人）：推断不出在车上 → 0；人流会话确知玩家在座（aboard）→ 邻舱 ≤ CREW_M 的照先画
+  const sparse = { ...cruiseBatch(3), seats: cruiseBatch(3).seats.filter(s => s.kind === 'player' || s.seat >= 12) }
+  assert.equal(pickCrew(RIDE, sparse, seatsOf(), seatAtOf(), seat.x, seat.z, out), 0)
+  const n = pickCrew(RIDE, sparse, seatsOf(), seatAtOf(), seat.x, seat.z, out, true)
+  assert.ok(n > 0 && out.slice(0, n).every(o => Math.sqrt(o.d2) <= CREW_M + 1e-9 && o.id - 100 >= 12))
 })
 
 test('同舱画全：还没走到座上的（过闸 / 候座）不入选也不读座，这班仍算没散；离座走位的照画', () => {
