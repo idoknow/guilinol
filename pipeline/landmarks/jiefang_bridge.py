@@ -253,9 +253,9 @@ EAST_APRON=150.5
 def bridge(model):
     from c_kit import landmark_surface
     from jiefang_layout import deck_level
-    surface = landmark_surface('jiefang_bridge')
+    frame = landmark_surface('jiefang_bridge')
     from jiefang_east import portal_furniture
-    portal_furniture(model,surface)
+    portal_furniture(model,frame)
     length=281; width=43
     # The west portal has a curved soffit and a thinner slab above the crown.
     for left,right,depth in ((-140.5,-136,1.22),(-136,-103,.36),(-103,140.5,1.22)):
@@ -289,7 +289,7 @@ def bridge(model):
         # stays visible through the arch from the oblique bank stations.
         for side in (-1,1):
             z=side*(width/2-.35)
-            bed, water = surface.sample(pier,z)
+            bed, water = frame.sample(pier,z)
             base = bed-deck_level(pier)-.12
             if base < -5.63:
                 model.beam([pier,base,z],[pier,-5.63,z],1.84,'stone',10)
@@ -337,7 +337,7 @@ def bridge(model):
         x,z=stair_section(way)[0][0]
         for start,end in ((-96,x-1.65),(x+1.65,140.5)):
             stone_balustrade(model,start,end,(int(np.sign(z)),))
-        east_stairs(model,way,surface)
+        east_stairs(model,way,frame)
     # Shallow barrel vault over Binjiang Road; road and walk pass below its crown.
     for xa,xb in zip(np.linspace(-136,-103,19)[:-1],np.linspace(-136,-103,19)[1:]):
         def soffit(x):
@@ -349,7 +349,7 @@ def bridge(model):
             z=side*21.45
             model.mesh([(xa,soffit(xa),z),(xb,soffit(xb),z),(xb,-.36,z),(xa,-.36,z)],[[0,1,2],[0,2,3]],'white')
     west_bank(model)
-    interchange(model,surface)
+    interchange(model,frame)
 
 
 if __name__=='__main__':

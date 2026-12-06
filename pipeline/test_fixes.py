@@ -186,18 +186,30 @@ class JiefangFootwaysTest(unittest.TestCase):
         import tempfile
         from pathlib import Path
         import jiefang_footways
+        import tile_json
         folder = Path(tempfile.mkdtemp())
-        # One kind-1 footway extending into the clip box [0..10, 0..10] and continuing to z=20,
-        # plus one unrelated kind-0 road and one lower-road kind-1 path after lower[0].
+        # Index 0: overlapping kind-0 carriageway (must remain untouched)
+        # Index 1: kind-1 footway extending through clip box [0..10, 0..10] to z=20 (trimmed to z=10..20)
+        # Index 2: kind-1 sliver wholly inside clip box (deleted)
+        # Index 3: lower-road kind-0 path at lower[0]=3 (untouched, shifted to index 2; roadbeds remapped)
+        road = [0, [[0, 0], [500, 0], [500, 1000], [0, 1000]]]
         footway = [1, [[100, 0], [400, 0], [400, 2000], [100, 2000]]]
         sliver = [1, [[100, 100], [120, 100], [120, 500], [100, 500]]]
-        lower_path = [1, [[100, 100], [400, 100], [400, 500], [100, 500]]]
+        lower_road = [0, [[100, 100], [400, 100], [400, 500], [100, 500]]]
         ctrl = [145000, [3000] * (35 * 35)]
-        collision = [[], [[footway, sliver, lower_path], [], [], [], [], ctrl, [], [], [], [], [], [2]]]
+        collision = [[], [[road, footway, sliver, lower_road], [], [], [], [], ctrl, [], [], [], [], [], [3]]]
         payload = json.dumps(collision, separators=(',', ':')).encode()
         head = b'GL04' + struct.pack('<3I', 0, 0, len(payload)) + bytes(8 + 16900)
         (folder / '0_0.glc').write_bytes(gzip.compress(head + payload))
-        manifest = {'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}]}
+        # Neighbouring tile at x=-256 shares the B-spline halo column x=0 (col 33).
+        nb_col = [[], [[], [], [], [], [], [145000, [3000] * (35 * 35)]]]
+        nb_pay = json.dumps(nb_col, separators=(',', ':')).encode()
+        nb_head = b'GL04' + struct.pack('<3I', 0, 0, len(nb_pay)) + bytes(8 + 16900)
+        (folder / '-1_0.glc').write_bytes(gzip.compress(nb_head + nb_pay))
+        manifest = {'version': 7, 'chunks': [
+            {'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9, 'roadbeds': [0, -4]},
+            {'x': -256, 'z': 0, 'file': '-1_0.glc', 'bytes': 9},
+        ]}
         (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
         fix_data = {
             'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
@@ -212,10 +224,42 @@ class JiefangFootwaysTest(unittest.TestCase):
         jiefang_footways.check(fix_data)
         summary = jiefang_footways.apply(folder, fix_data)
         self.assertIn('2 footway paths clipped', summary)
-        import tile_json
+        self.assertIn('across 2 tiles', summary)
         _, _, _, after = tile_json.read(folder / '0_0.glc')
-        self.assertEqual(len(after[1][0]), 2)       # sliver dropped, footway trimmed, lower_path kept
-        self.assertEqual(after[1][11][0], 1)        # lower[0] shifted down by 1
-        self.assertEqual(after[1][5][1][35 + 1], 600)  # (0, 0) clamped to 145.6 m (600 mm above 145000)
+        self.assertEqual(len(after[1][0]), 3)           # road kept, footway trimmed, sliver dropped, lower_road kept
+        self.assertEqual(after[1][0][0], road)          # kind-0 road untouched
+        trimmed = after[1][0][1]
+        self.assertEqual(trimmed[0], 1)
+        self.assertEqual((min(p[0] for p in trimmed[1]), max(p[0] for p in trimmed[1])), (100, 400))
+        self.assertEqual((min(p[1] for p in trimmed[1]), max(p[1] for p in trimmed[1])), (1000, 2000))
+        self.assertEqual(after[1][11][0], 2)            # lower[0] shifted down by 1
+        updated = json.loads((folder / 'manifest.json').read_text())
+        self.assertEqual(updated['chunks'][0]['roadbeds'], [0, -3])  # protected index 3 remapped to 2 (-3)
+        self.assertEqual(after[1][5][1][1 * 35 + 1], 600)   # (0, 0) inside bspline clamped to 145.6 m
+        self.assertEqual(after[1][5][1][4 * 35 + 4], 3000)  # (24, 24) outside bspline untouched
+        _, _, _, nb_after = tile_json.read(folder / '-1_0.glc')
+        self.assertEqual(nb_after[1][5][1][1 * 35 + 33], 600)  # shared halo node (0, 0) synced on neighbour tile
         self.assertEqual(jiefang_footways.apply(folder, fix_data),
                          '0 footway paths clipped, 0 B-spline nodes lowered across 0 tiles')
+
+    def test_check_rejects_bad_params(self):
+        import jiefang_footways
+        base = {
+            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'summary': 'test', 'crs': 'world',
+            'places': [{
+                'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
+                'geometry': {'type': 'Polygon', 'coordinates': [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+                'params': {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': 145.6},
+            }],
+        }
+        for bad_params in (
+            {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': True},
+            {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': float('nan')},
+            {'bspline': [[0, 0], ['bad', 0], [20, 20], [0, 20]], 'floor': 145.6},
+            {'bspline': [[0, 0], [0, 0], [0, 0], [0, 0]], 'floor': 145.6},
+        ):
+            case = copy.deepcopy(base)
+            case['places'][0]['params'] = bad_params
+            with self.assertRaises(fixes.FixError):
+                jiefang_footways.check(case)

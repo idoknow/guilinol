@@ -11,18 +11,22 @@ B-spline road control surface (street section 5) was never lowered over the exca
 west-bank footway trenches, floating those prongs and the adjoining native walkways
 0.5-2.3 m above the ground and creating tall black curtain walls ("道路分层").
 
-Each place supplies:
-- `geometry`: world-space Polygon (crs="world") to subtract from kind-1 street paths
-  before the lower-road block (street section 11), dropping slivers < 0.5 m^2.
-- `params.bspline`: world-space Polygon ring where B-spline control nodes (section 5)
-  are clamped down to `params.floor` (metres) so native footways sit on the terrain.
+Each place supplies (all required, no defaults):
+- `geometry`: world-space Polygon (crs="world", exterior ring plus optional holes) to
+  subtract from kind-1 street paths before the lower-road block (street section 11),
+  dropping slivers < 0.5 m^2 and remapping manifest `roadbeds` indices in place.
+- `params.bspline`: world-space Polygon ring (list of `[x, z]` pairs in metres) where
+  B-spline control nodes (section 5) are clamped down to `params.floor` across the
+  target tile and any neighbouring tile whose 35x35 control grid overlaps the polygon.
+- `params.floor`: finite elevation ceiling in world metres (number, booleans rejected).
 
 Idempotent: a second run finds no overlapping slivers and no nodes above `floor`.
 """
 import json
+import math
 from pathlib import Path
 
-from shapely.geometry import Point, Polygon
+from shapely.geometry import Point, Polygon, box
 from shapely.validation import make_valid
 
 import tile_json
@@ -54,23 +58,35 @@ def _polygons(geom):
     return []
 
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def clip_footways(paths, lower, ox, oz, clip_poly):
-    """Subtract `clip_poly` (world m) from kind-1 paths before `lower[0]`. Returns change count."""
+    """Subtract `clip_poly` (world m) from kind-1 paths before `lower[0]`.
+
+    Returns `(changed_count, index_map)` where `index_map` maps every surviving
+    non-split old path index to its new index (or `None` when unchanged).
+    """
     limit = lower[0] if lower else len(paths)
     changed = 0
     new_paths = []
+    index_map = {}
     for index, path in enumerate(paths):
         if index >= limit or path[0] != 1 or len(path) < 2 or len(path[1]) < 3:
+            index_map[index] = len(new_paths)
             new_paths.append(path)
             continue
         shell = _ring_world(path[1], ox, oz)
         holes = [_ring_world(h, ox, oz) for h in path[2:] if len(h) >= 3]
         poly = make_valid(Polygon(shell, holes))
         if poly.is_empty or not poly.intersects(clip_poly):
+            index_map[index] = len(new_paths)
             new_paths.append(path)
             continue
         inter_area = poly.intersection(clip_poly).area
         if inter_area < .05:
+            index_map[index] = len(new_paths)
             new_paths.append(path)
             continue
         rem = poly.difference(clip_poly)
@@ -88,16 +104,47 @@ def clip_footways(paths, lower, ox, oz, clip_poly):
                     rings.append(hole)
             kept.append([1, *rings])
         if kept == [path]:
+            index_map[index] = len(new_paths)
             new_paths.append(path)
             continue
+        if len(kept) == 1:
+            index_map[index] = len(new_paths)
         new_paths.extend(kept)
         changed += 1
-    if changed:
-        delta = len(new_paths) - len(paths)
-        paths[:] = new_paths
-        if lower:
-            lower[0] += delta
-    return changed
+    if not changed:
+        return 0, None
+    delta = len(new_paths) - len(paths)
+    paths[:] = new_paths
+    if lower:
+        lower[0] += delta
+    return changed, index_map
+
+
+def remap_roadbeds(world, file, index_map):
+    """Update a chunk's manifest `roadbeds` indices in place, leaving all other bytes identical."""
+    manifest_path = world / 'manifest.json'
+    text = manifest_path.read_text()
+    chunk = next((c for c in json.loads(text)['chunks'] if c['file'] == file), None)
+    if not chunk or 'roadbeds' not in chunk:
+        return
+    remapped = []
+    for ref in chunk['roadbeds']:
+        if ref >= 0:
+            if ref in index_map:
+                remapped.append(index_map[ref])
+        else:
+            old_idx = -ref - 1
+            if old_idx in index_map:
+                remapped.append(-index_map[old_idx] - 1)
+    if remapped == chunk['roadbeds']:
+        return
+    old = '"roadbeds":' + json.dumps(chunk['roadbeds'], separators=(',', ':'))
+    new = '"roadbeds":' + json.dumps(remapped, separators=(',', ':'))
+    head = text.index(f'"file":"{file}"')
+    at = text.find(old, head)
+    if at < 0 or at > text.find('}', head):
+        raise ValueError(f'Cannot locate roadbeds of {file} in the manifest')
+    manifest_path.write_text(text[:at] + new + text[at + len(old):])
 
 
 def lower_bspline(ctrl, ox, oz, area_poly, floor_m):
@@ -123,15 +170,19 @@ def check(fix):
     """Validate place-specific params during `pipeline/fixes.py check`."""
     from fixes import FixError
     for place in fix.get('places', []):
+        pid = place['id']
         geom = place.get('geometry')
         if not geom or geom.get('type') != 'Polygon':
-            raise FixError(f'jiefang-footways {place["id"]}: requires a Polygon geometry')
+            raise FixError(f'jiefang-footways {pid}: requires a Polygon geometry')
         params = place.get('params', {})
         ring = params.get('bspline')
-        if not isinstance(ring, list) or len(ring) < 4:
-            raise FixError(f'jiefang-footways {place["id"]}: params.bspline ring required')
-        if not isinstance(params.get('floor'), (int, float)):
-            raise FixError(f'jiefang-footways {place["id"]}: params.floor number required')
+        if (not isinstance(ring, list) or len(ring) < 4
+                or not all(isinstance(pt, list) and len(pt) == 2 and all(_is_number(v) for v in pt) for pt in ring)):
+            raise FixError(f'jiefang-footways {pid}: params.bspline must be a ring of >=4 finite [x, z] pairs')
+        if make_valid(Polygon(ring)).area <= 0:
+            raise FixError(f'jiefang-footways {pid}: params.bspline must form a non-empty polygon')
+        if not _is_number(params.get('floor')):
+            raise FixError(f'jiefang-footways {pid}: params.floor must be a finite number')
 
 
 def apply(world, fix):
@@ -139,13 +190,21 @@ def apply(world, fix):
     world = Path(world)
     manifest = json.loads((world / 'manifest.json').read_text())
     origins = {c['file']: (c['x'], c['z']) for c in manifest['chunks']}
-    clipped = nodes = tiles = 0
+    clipped = nodes = 0
+    touched = set()
     for place in fix['places']:
-        clip_poly = make_valid(Polygon(place['geometry']['coordinates'][0]))
+        coords = place['geometry']['coordinates']
+        clip_poly = make_valid(Polygon(coords[0], coords[1:]))
         bs_poly = make_valid(Polygon(place['params']['bspline']))
         floor_m = float(place['params']['floor'])
-        for name in place.get('tiles', []):
-            fname = f'{name}.glc'
+        clip_files = {f'{name}.glc' for name in place.get('tiles', [])}
+        # Sync B-spline nodes across both target tiles and any neighbouring tile whose
+        # 35x35 control grid ([ox-8, ox+264] x [oz-8, oz+264]) overlaps `bs_poly`.
+        candidates = set(clip_files)
+        for fname, (ox, oz) in origins.items():
+            if box(ox - 8.0, oz - 8.0, ox + 264.0, oz + 264.0).intersects(bs_poly):
+                candidates.add(fname)
+        for fname in sorted(candidates):
             path = world / fname
             if not path.exists() or fname not in origins:
                 continue
@@ -153,11 +212,14 @@ def apply(world, fix):
             data, start, size, collision = tile_json.read(path)
             streets = collision[1]
             lower = streets[11] if len(streets) > 11 else None
-            c_cnt = clip_footways(streets[0], lower, ox, oz, clip_poly)
+            c_cnt, index_map = (clip_footways(streets[0], lower, ox, oz, clip_poly)
+                                if fname in clip_files else (0, None))
             n_cnt = lower_bspline(streets[5] if len(streets) > 5 else None, ox, oz, bs_poly, floor_m)
             if c_cnt or n_cnt:
                 tile_json.write(path, data, start, size, collision)
+                if index_map is not None:
+                    remap_roadbeds(world, fname, index_map)
                 clipped += c_cnt
                 nodes += n_cnt
-                tiles += 1
-    return f'{clipped} footway paths clipped, {nodes} B-spline nodes lowered across {tiles} tiles'
+                touched.add(fname)
+    return f'{clipped} footway paths clipped, {nodes} B-spline nodes lowered across {len(touched)} tiles'
