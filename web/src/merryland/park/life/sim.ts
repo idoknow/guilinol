@@ -125,16 +125,26 @@ const FOLLOW_QUEUE_NEAR_M = 35
 const FOLLOW_REDIRECT_M = 70
 /**
  * 队伍补人（V2 排队）：max(r, FAR_FLOOR_M) 内的项目不到设定点（demand.fillNeed：已排 + 近处在途，远处在途的不占缺口 demand.ENROUTE_NEAR_M）时，
- * 每轮先从远处挪人进队，再补 r 内附近人数，走到 / 传送到新区域不用干等几分钟队才长起来。只从 queueDonorM 外挑人（= 画人半径 crowd.ts LIFE_DRAW.midR + 20 m，看不见）。
+ * 每轮先从远处挪人进队，再补 r 内附近人数，走到 / 传送到新区域不用干等几分钟队才长起来。只从 queueDonorM 外挑人（看不见）。
  * 平时每 0.5 s 至多 perTick 人，落到离那条队最近的视野外路点自己走进去。瞬移（切镜头）时队按远近先补眼前那条：
  * 先从远处挪人直接进队尾（至多 want − 附近人数 + cutQueue），再把附近闲人直接排进队尾（附近人数不变）；剩下的缺口由平时补队慢慢走进去。
  * cutQueue：瞬移（切镜头）时为补队还可多从远处挪进队尾的人数（附近总人数可超 want 这么多）；移动档 want 36 不够一条热门大队的设定点（极限旋转 96 队位设定点约 60 人），
  * 桌面 want 70 够且三角余量紧，所以只有移动档放开；移动档画人名额本身有上限（crowd.ts LIFE_DRAW.mobile near 34 / mid 80），三角不会因此涨过上限。
+ * queueDonorM：桌面 = 画人半径 LIFE_DRAW.desktop.midR 190 + 20 m；移动 = LIFE_DRAW.mobile.midR 130 + 6 m（V2 midcrowd：画人按玩家位置截 midR，
+ * 圈外的人一帧都不画；原 +20 m 让 130–150 m 那圈的队（城堡切木马时西部 htl / 西游记队尾，约 43 人）既画不出来又挪不动，中景只剩 34.5 人）。
+ * 中景圈（V2 midcrowd，仅移动档）：midIn–FAR_FLOOR_M（= LIFE_DRAW.mobile nearR 42 – midR 130，低模色块圈）人数少于 cutMid 时，
+ * 瞬移那一下从 queueDonorM 外挪人补到 cutMid，落在 r + 2 m – midR − 8 m 的驻足 / 拍照 / 长椅点（画面本来就切了；视野内权重同 FOLLOW_TELEPORT_IN_VIEW_W）。
+ * 落点在 r 外：瞬移那一下 r 内人数上限（want + cutQueue）不变。平时不补（平时补队优先，见 QFLOW-PLAN「中景人流」）。桌面 cutMid 0。
  */
-export const FOLLOW: Readonly<Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number; readonly queueDonorM: number; readonly cutQueue: number }>> = {
-  desktop: { r: 130, want: 70, perTick: 2, queueDonorM: 210, cutQueue: 0 },
-  mobile: { r: 90, want: 36, perTick: 2, queueDonorM: 150, cutQueue: 40 },
+export const FOLLOW: Readonly<
+  Record<MldTier, { readonly r: number; readonly want: number; readonly perTick: number; readonly queueDonorM: number; readonly cutQueue: number; readonly midIn: number; readonly cutMid: number }>
+> = {
+  desktop: { r: 130, want: 70, perTick: 2, queueDonorM: 210, cutQueue: 0, midIn: 60, cutMid: 0 },
+  mobile: { r: 90, want: 36, perTick: 2, queueDonorM: 136, cutQueue: 40, midIn: 42, cutMid: 50 },
 }
+/** 中景圈补人落点：r 外留 2 m（瞬移那一下 r 内人数不变），midR 内留 8 m（驻足散开 / 走一步不出圈）。 */
+const MID_PLACE_IN_PAD_M = 2
+const MID_PLACE_OUT_PAD_M = 8
 const AVOID_FERRY: readonly PathEdgeKind[] = ['ferry']
 
 interface RouteSeg {
@@ -2077,6 +2087,57 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return -1
   }
 
+  const midIn2 = follow.midIn * follow.midIn
+  const midOut2 = FAR_FLOOR_M[tier] ** 2
+  const midPlaceIn2 = (follow.r + MID_PLACE_IN_PAD_M) ** 2
+  const midPlaceOut2 = (FAR_FLOOR_M[tier] - MID_PLACE_OUT_PAD_M) ** 2
+  /**
+   * 中景圈（FOLLOW.cutMid）：瞬移那一下（画面本来就切了），midIn–FAR_FLOOR_M 圈里少于 cutMid 人时，
+   * 从 queueDonorM 外（看不见：闲人，没有就让远处超设定点的队尾 shedFarTail）挪人补到 cutMid，落在 r + 2 m – midR − 8 m 的驻足 / 拍照 / 长椅点。
+   * 排在补队、补附近人数之后（它们先挑人）；不进队（队伍名额由 allotQueues 管）。循环每轮 need-- 或 return。
+   */
+  function cutMidRing(fx: number, fz: number, facing: XZ, night: number): void {
+    if (!(follow.cutMid > 0)) return
+    let ring = 0
+    for (let i = 0; i < count; i++) {
+      const dx = agents[i].x - fx
+      const dz = agents[i].z - fz
+      const d2 = dx * dx + dz * dz
+      if (d2 > midIn2 && d2 <= midOut2) ring++
+    }
+    let need = follow.cutMid - ring
+    if (need <= 0) return
+    const w = night > 0.5 ? nightWeights : dayWeights
+    const ex = fx - facing[0] * 6
+    const ez = fz - facing[1] * 6
+    let nc = 0
+    let total = 0
+    for (let k = 0; k < destCount; k++) {
+      const d = destStates[k]
+      const kind = d.spec.kind
+      if (kind === 'exit' || kind === 'attraction' || !(w[k] > 0)) continue
+      const dd = (d.roadX - fx) ** 2 + (d.roadZ - fz) ** 2
+      if (dd <= midPlaceIn2 || dd > midPlaceOut2) continue
+      total += inViewOf(d, ex, ez, facing) ? w[k] * FOLLOW_TELEPORT_IN_VIEW_W : w[k]
+      followCand[nc] = k
+      followCum[nc++] = total
+    }
+    if (nc === 0) return
+    while (need > 0) {
+      const i = nextDonor(fx, fz, queueDonorR2)
+      if (i < 0) return
+      need--
+      const pick = rng() * total
+      let c = 0
+      while (c < nc - 1 && followCum[c] < pick) c++
+      const di = followCand[c]
+      relocate(i, di)
+      arriveSnap = true
+      onArrive(i, di, night)
+      arriveSnap = false
+    }
+  }
+
   /** 玩家 √r2 内、离队 t 最近（FOLLOW_REDIRECT_M 内，很快走到）的闲逛路人（在走路、不是去排队、不在同班组里、不是去出口）；没有返回 -1。 */
   function nearestWalker(t: DestState, fx: number, fz: number, r2: number): number {
     let best = -1
@@ -2187,6 +2248,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       if (teleport || followClock <= 0) {
         followClock = FOLLOW_TICK_S
         followPlayer(fx, fz, facing, nFactor, teleport)
+        if (teleport) cutMidRing(fx, fz, facing, nFactor)
       }
     }
 
