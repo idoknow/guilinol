@@ -40,12 +40,12 @@ test('full fishing bag rejects cast and catch without writes; worst populated fi
   before.fishing.collected=Array.from({length:27},(_,index)=>String(index+1).padStart(3,'0'));assert.equal(before.economy.txHistoryRing.length,TX_HISTORY_RING_LIMIT)
   assert.equal(before.fishing.recentActions.length,RECENT_ACTION_LIMIT);assert.ok(validateCloudPayload(before).ok);const bytes=Buffer.byteLength(JSON.stringify(before));assert.ok(bytes<=65536);context.diagnostic(`full save: ${bytes} UTF-8 bytes`)
 })
-test('merging a newer unsold inventory with an older sale credits at most one sale',()=>{
+test('merging a newer unsold inventory with an older sale credits at most one sale (money stays on the cloud side)',()=>{
   fresh();const item=specimen();assert.ok(collect(item).ok);const newer=cloneSave(getActiveSaveSnapshot());assert.ok(removeCatch([item.id],true).ok)
   const sold=cloneSave(getActiveSaveSnapshot());newer.updatedAt=sold.updatedAt+1
   for(const [local,cloud] of [[sold,newer],[newer,sold]]){
-    const merged=mergeCloudAndLocalSave(local,cloud);assert.equal(merged.money,newer.money);persistSaveSync(merged)
-    assert.ok(removeCatch([item.id],true).ok);assert.equal(getActiveSaveSnapshot().money,sold.money);assert.equal(removeCatch([item.id],true).code,'INVALID_ITEM')
+    const merged=mergeCloudAndLocalSave(local,cloud);assert.equal(merged.money,cloud.money);persistSaveSync(merged)
+    assert.equal(removeCatch([item.id],true).ok,cloud===newer);assert.equal(getActiveSaveSnapshot().money,sold.money);assert.equal(removeCatch([item.id],true).code,'INVALID_ITEM')
   }
 })
 

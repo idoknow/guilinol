@@ -1,5 +1,5 @@
 // IDOK-934 服务端权威经济端到端：真实 Postgres + 真实 API 处理函数。npm run test:economy-server（需要 docker）
-// 覆盖：期初导入、改 localStorage / 伪造请求都不能加服务端余额、米粉/出租/夜赛按客户端算法结算后余额与流水一致、游客合并上限、后台查流水与冲正、直升机票扣钱包。
+// 覆盖：期初导入、改 localStorage / 伪造请求都不能加服务端余额、米粉/出租/夜赛按客户端算法结算后余额与流水一致、登录时本地存档的钱和物品不入账（IDOK-1117 删除游客合并）、后台查流水与冲正、直升机票扣钱包。
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFile} from 'node:fs/promises'
@@ -123,13 +123,33 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   for (let i = 1; i < rows.length; i++) assert.equal(rows[i].balance_after, rows[i - 1].balance_after + rows[i].delta, `流水第 ${i} 笔余额链`)
   assert.equal(await balance('A'), expected)
 
-  // 4. 游客合并：B 只有头像行，按起始资金建钱包；本地 1,000,000 最多折算 2000，且只一次
+  // 4. 没有游客账户（IDOK-1117）：本地存档的钱和物品登录后都不入账，游客合并接口已删除
+  // B 只有头像行，按起始资金建钱包；旧客户端还会调的 guest-merge 不存在，余额和流水都不变
   assert.equal(await balance('B'), 200)
-  assert.deepEqual((await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})).body, {balance: 2200, credited: 2000})
-  assert.deepEqual((await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})).body, {balance: 2200, credited: 0})
-  // 新账号第一次上传游客存档，余额仍是服务端的
-  const putC = await call('C', 'PUT', 'me/save', save(5_000_000, {updatedAt: T0}), {'If-Match': '"0"'})
-  assert.equal(putC.body.save.money, 200)
+  const merge = await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})
+  assert.equal(merge.status, 404, JSON.stringify(merge.body))
+  assert.equal(await balance('B'), 200)
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM player_ledger_txns WHERE user_id='B' AND kind<>'opening'")).rows[0].n, 0)
+  // 新账号第一次登录：伪造 localStorage 余额和衣服、车，上传后余额仍是起始资金，没买过的东西都去掉
+  {
+    const {OUTFIT_ITEMS_BY_ID, PERSONAL_EBIKE_MODELS, DEFAULT_OWNED_OUTFIT_ITEMS} = catalogModule
+    const forgedItem = Object.values(OUTFIT_ITEMS_BY_ID).find(i => !DEFAULT_OWNED_OUTFIT_ITEMS.includes(i.id) && i.price > 0).id
+    const forgedModel = Object.keys(PERSONAL_EBIKE_MODELS)[0]
+    const bike = {id: 'vf', modelId: forgedModel, purchasedAt: T0, batteryPct: 100, durabilityPct: 100, odometerKm: 0, upgrades: {motorLevel: 3, controllerLevel: 3, batteryLevel: 3}, visual: {}}
+    const forgedLocal = save(5_000_000, {updatedAt: T0,
+      wardrobe: {ownedItemIds: [...DEFAULT_OWNED_OUTFIT_ITEMS, forgedItem], ownedPresetIds: [], equipped: {top: forgedItem}},
+      garage: {activeVehicleId: 'vf', vehicles: {vf: bike}}, owned: [forgedModel]})
+    const putC = await call('C', 'PUT', 'me/save', forgedLocal, {'If-Match': '"0"'})
+    assert.equal(putC.status, 200, JSON.stringify(putC.body))
+    assert.equal(putC.body.save.money, 200)
+    assert.ok(!putC.body.save.wardrobe.ownedItemIds.includes(forgedItem))
+    assert.deepEqual(Object.keys(putC.body.save.garage.vehicles), [])
+    assert.deepEqual(putC.body.save.owned, [])
+    assert.equal(await balance('C'), 200)
+    assert.deepEqual((await pool.query("SELECT kind, delta FROM player_ledger_txns WHERE user_id='C'")).rows, [{kind: 'opening', delta: 200}])
+  }
+  // 后面直升机测试要 B 有钱：走后台调整（必须写原因）
+  assert.equal((await store.adjust('ADMIN', 'B', 2000, '测试资金')).code, 'OK')
 
   // 5. 后台：按 uid 查完整流水、冲正一笔、不能重复冲正、调整需写原因
   const ledger = await store.ledger('100001')

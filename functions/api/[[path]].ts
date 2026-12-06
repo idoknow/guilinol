@@ -59,7 +59,7 @@ async function handle(request:Request,env:Env) {
   if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
   if(path==='me/save')return cloudSave(request,env)
   // IDOK-934：客户端只报告交易，服务端裁定入账，返回权威余额。见 docs/economy.md。
-  if(path==='economy/settle'||path==='economy/wallet'||path==='economy/guest-merge'){
+  if(path==='economy/settle'||path==='economy/wallet'){
     const want=path==='economy/wallet'?'GET':'POST'
     if(method!==want)throw new Problem(405,'method','需要 '+want)
     if(method!=='GET'&&request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
@@ -68,7 +68,6 @@ async function handle(request:Request,env:Env) {
     if(!env.economy)throw new Problem(503,'economy_disabled','结算服务暂不可用')
     if(path==='economy/wallet')return json(await env.economy.wallet(account.id))
     const body=await request.json().catch(()=>null) as Record<string,unknown>|null
-    if(path==='economy/guest-merge')return json(await env.economy.guestMerge(account.id,body?.money))
     const batch=parseSettleBatch(body)
     if(!batch.ok)throw new Problem(400,'invalid_settle',batch.reason)
     return json(await env.economy.settle(account.id,batch.txs))
