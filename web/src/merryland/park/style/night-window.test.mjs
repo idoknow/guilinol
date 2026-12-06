@@ -194,3 +194,27 @@ test('桌面窗格存在（窗玻璃分片数高于修前且无单块橱窗盒�
   assert.ok(maxWinPartTris <= 6, `仍存在旧 12△ 整块橱窗盒: maxPartTris=${maxWinPartTris}`)
   assert.ok(fourTriArches.length > 0, '缺少 paneArch 4 段半圆拱玻璃片')
 })
+
+test('移动档台阶街窗格（0 DC，19 扇窗各 4 片玻璃）', (t) => {
+  // 修前移动档窗玻璃共 28 个部件（19 扇整片窗各 1 片 2△ + 9 个门楣半圆 6△）；
+  // 修后 19 扇窗改 paneRect 十字窗格，各 4 片 2△ 玻璃 → 76 片 2△ + 9 个门楣半圆 = 85 个部件。
+  const winColor = new THREE.Color(STAIR_WINDOW_GLASS)
+
+  const { build, buckets } = makeFakeBuild('mobile')
+  buildStairStreet(build)
+
+  const winParts = buckets.neon.parts.filter((part) => colorEq(part.color, winColor))
+  const twoTriPanes = winParts.filter((part) => partTris(part) === 2)
+
+  t.diagnostic(`mobile neon 窗玻璃部件=${winParts.length}（修前 28），2△窗格片=${twoTriPanes.length}`)
+  assert.ok(winParts.length >= 85, `移动档窗玻璃部件数不足 85: ${winParts.length}`)
+  assert.ok(twoTriPanes.length >= 76, `移动档 2△ 窗玻璃片数不足 76: ${twoTriPanes.length}`)
+
+  // 移动档 Bucket 数量不变：仅用到 makeFakeBuild 已有的 solid.europe / neon / cloth 三个桶
+  assert.deepEqual(Object.keys(build.solid), ['europe'], `移动档不应新增 solid 桶: ${Object.keys(build.solid).join(', ')}`)
+  assert.ok(buckets.solid.parts.length > 0, '移动档 solid.europe 桶不应为空')
+  assert.ok(buckets.neon.parts.length > 0, '移动档 neon 桶不应为空')
+  assert.ok(buckets.cloth.parts.length > 0, '移动档 cloth 桶不应为空')
+  assert.equal(buckets.sign.parts.length, 0, `移动档不应写入 sign 桶: ${buckets.sign.parts.length}`)
+  assert.equal(buckets.chase.parts.length, 0, `移动档不应写入 chase 桶: ${buckets.chase.parts.length}`)
+})
