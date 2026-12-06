@@ -454,6 +454,11 @@ export function createPark(): ParkScene {
   const crowd = createCrowd({
     flows: crowdFlows,
     rideClock: () => atmo.uTime.value as number,
+    // 同舱先画（life/crowd.ts）：玩家在座时报所乘项目，不在座 = null；flow 在下面才建，回调惰性，warm 不调
+    playerRide: () => {
+      const f = flow.state()
+      return f.stage === 'seating' || f.stage === 'ride' || f.stage === 'landed' ? f.id : null
+    },
     tier,
     specs,
     paths: getPathQuery(),

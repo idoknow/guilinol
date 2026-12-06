@@ -6,6 +6,8 @@
  * - 渲染：near ≤ 60 m（移动 42 m）画主城路人烘焙游客（glol-bake.ts：桌面 6 / 移动 4 个模板 × ≈ 520 / 320 △，
  *   按年龄档分给游客；烘好前 / 失败时画 140 △ 方块游客兜底），mid ≤ 190 m（移动 130 m）画 28 △ 色块（衣色取模板）；
  *   ride 中的流程游客（V2-A）按真实座位画成坐姿（life/seated.ts，同模板 / 同名额），上下座过渡隐去。桌面档离相机 ≤ 14 m 的最多 2 位升级为同模板的带骨骼真身，并从实例化近圈剔除不重复画。
+ * - 同舱画全（V2 seatx）：玩家那一班（ride-groups playerBatch）在座、离玩家 ≤ CREW_M 的乘客最先发近模名额（LIFE_DRAW.crew 人，同舱在前），
+ *   园里的行人随后按剩下的名额排；玩家不在车上 / 船上（最近的在座同班乘客 > CREW_ON_M；连着两帧找不到时 CREW_RETRY 帧才再查一次）时这一步不做，名额与以前一致。
  * - R3b 视锥选取：近 / 中名额只发给相机视锥内的人（镜头背后的不占名额、不出三角形）。
  * - 避镜（12-04 老板反馈⑤ 改）：CPU 只做视锥选取，不再整人剔除；贴镜头（≤ 1.2 m）与挡在相机 → 玩家视锥里的部分
  *   由游客材质的 kit.mldClearCut 逐片元抖动渐隐（烘焙游客 / 吉祥物走 toon clear 槽，带骨骼真身材质包 withCamClear），
@@ -16,6 +18,7 @@
  */
 import * as THREE from 'three'
 import { floorAt, isWater, pushOutObstacles, type MldExtraObstacles } from '../../collision.ts'
+import { footFloor, makeFootState } from './crowd-feet.ts'
 import type { DisposeCounts } from '../../kit.ts'
 import { createPathQuery } from '../core/paths.ts'
 import { QUEUE_ROUNDS, type Crowd, type GuestAgent, type LandSpec, type MldTier, type PathEdge, type PathGraph, type PathNode, type PathQuery, type StreamView } from '../core/types.ts'
@@ -26,17 +29,20 @@ import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type
 import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
-import { SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAny, readRiderSeat, seatedMatrix, seatedMidMatrix, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
+import { playerBatch } from './ride-groups.ts'
+import { SEATED_RIDES, SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAdmit, nearAny, pickCrew, readRiderSeat, seatedMatrix, seatedMidMatrix, type CrewBatch, type CrewPick, type FlowSeatInfo, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
 import { sceneLook, type SceneRider } from './seats.ts'
 
 /**
  * seatX（V2-A）：近圈名额收紧（峰值档 / 压力下）后，近圈半径内座上的乘客还能借几个近模名额（不超实例容量 near），
  * 免得转起来的大摆 / 海盗船上离得近的人降成中圈色块。满借：桌面 8 × 440 ≈ 3.5k △、移动 4 × 210 ≈ 0.8k △。
+ * crew（V2 seatx）：玩家坐着时，同班同舱 / 近旁乘客最多几位先发近模（画舫一舱 7 位 + 邻舱近旁）；他们占的是行人的名额，
+ * 近模总数不超过以前（≤ max(名额, crew) ≤ near），三角形 / DC 不加。
  */
-export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number }>> = {
-  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8 },
+export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number; crew: number }>> = {
+  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8, crew: 16 },
   // R1b-5b：移动档近圈 40 → 34（≈ −0.9k △；中圈色块便宜，保 80 撑「人多」）
-  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4 },
+  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4, crew: 12 },
 }
 
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
@@ -90,6 +96,8 @@ function pickWeighted<T>(table: readonly (readonly [T, number])[], u: number): T
 }
 
 const GOLDEN = 2.399963
+/** 玩家不在车上时，同班乘客隔这么多帧再查一次。 */
+const CREW_RETRY = 15
 const SLOTS = 24
 const TAU = Math.PI * 2
 
@@ -117,6 +125,11 @@ export interface CrowdOptions {
   readonly flows?: ReadonlyMap<string, CrowdFlow>
   /** 园区动画时钟（atmo.uTime），大设施停稳窗按它放行。 */
   readonly rideClock?: () => number
+  /**
+   * 玩家此刻坐在哪个项目上（人流会话 seating / ride / landed 阶段的项目 id；不在座 = null）。
+   * 给了：同班先画只看它，不在座一个座都不读；没给：按同班坐稳乘客离玩家远近推断（seated.ts CREW_ON_M）。
+   */
+  readonly playerRide?: () => string | null
 }
 
 export interface CrowdHandle extends Crowd {
@@ -136,8 +149,8 @@ export interface CrowdHandle extends Crowd {
   waitGlol(timeoutMs?: number): Promise<boolean>
   /** warm() 期间临时展开全部带骨骼 NPC 槽位以便 compileAsync 编译着色器。 */
   setGlolWarmVisible(on: boolean): void
-  /** seated = 本帧画成坐姿的乘客（近 + 中圈）。 */
-  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number }
+  /** seated = 本帧画成坐姿的乘客（近 + 中圈）；crew = 其中玩家同班同舱 / 近旁、先发近模的人数（玩家不在座上 = 0）。 */
+  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number; crew: number }
 }
 
 // ── 子图 ────────────────────────────────────────────────────────────────
@@ -317,12 +330,29 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let nSeated = 0
   /** 本帧乘客借走的近模名额（LIFE_DRAW.seatX）。 */
   let nSeatX = 0
+  // V2 seatx 同舱画全：玩家这一班的同舱 / 近旁乘客（pickCrew）本帧已先画（crewMark = frame），主循环跳过
+  const crewPicks: CrewPick[] = []
+  /** 名单上的人都已离开本项目的班（不再读座）。 */
+  const crewDone = new WeakSet<CrewBatch>()
+  /** 上一帧玩家坐的项目（先查它）。 */
+  let crewRide: string | null = null
+  /** 连着两帧没找到同班乘客（玩家不在车上）后，到这一帧再查（CREW_RETRY 帧一查，不每帧扫全部坐姿项目读座）。 */
+  let crewNext = 0
+  /** 上一帧入选的同班乘客数（车上偶有一帧 0 不进节流，下一帧照查）。 */
+  let crewLast = 0
+  /** 本帧先发近模的同班乘客数。 */
+  let nCrew = 0
   /** V2-A 场景乘客与各人上一帧偏航（按登记顺序摊平）。 */
   let scene: readonly SceneRider[] = []
   let sceneYaw = new Float32Array(0)
   const sceneM = new THREE.Matrix4()
   const looks = buildLooks()
   const N = sim.agents.length
+  const crewMark = new Int32Array(N).fill(-1)
+  /** pickCrew 读过的座（眼位 xyz + 视线 xyz + 身姿），drawCrew 直接用，不再读第二遍。 */
+  const crewSeat = new Float32Array(N * 6)
+  const crewPose = new Uint8Array(N)
+  const POSES = ['sit', 'stand', 'walk'] as const
 
   const destInfo = new Map<string, DestInfo>()
   for (const d of dests) {
@@ -417,9 +447,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const dispX = new Float32Array(N)
   const dispZ = new Float32Array(N)
   const dispYaw = new Float32Array(N)
-  const floorY = new Float32Array(N)
-  const floorX = new Float32Array(N).fill(Infinity)
-  const floorZ = new Float32Array(N).fill(Infinity)
+  const feet = makeFootState(N)
   const gaitPh = new Float32Array(N)
   const gaitAmp = new Float32Array(N)
   const seen = new Int32Array(N).fill(-10)
@@ -593,16 +621,20 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
 
   /** V2-A：ride 阶段的流程游客按真实座位画成坐姿（同模板 / 同 LOD；不投圆影，不进带骨骼名额）；座位回调报走位 / 站乘就画站立。 */
-  /** 座上的人能不能画近模：名额内照常；名额满了按 seatX 借位（不超实例容量 cfg.near）。 */
-  const seatNear = (): boolean => {
-    if (nN + nClose < capNear) return true
-    if (nSeatX >= cfg.seatX || nN + nClose >= cfg.near) return false
-    nSeatX++
-    return true
+  /** 座上的人能不能画近模：名额内照常；名额满了按 seatX 借位（不超实例容量 cfg.near）；crew = 玩家同班同舱，只受实例容量限。 */
+  const seatNear = (crew: boolean): boolean => {
+    const r = nearAdmit(crew ? 'crew' : 'seat', nN + nClose, capNear, cfg.near, nSeatX, cfg.seatX)
+    if (r === 2) nSeatX++
+    return r > 0
   }
+  /** crew = 玩家同班同舱 / 近旁（drawCrew 先画）：不看近圈半径、先拿近模名额。 */
   const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
+    if (!readRiderSeat(sim.flowSeat(a.id), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
+    drawSeatRead(a, view, d, false)
+  }
+  /** 座位已读进 seatEye / seatFwd / seatCtx.pose 后画这一位。 */
+  const drawSeatRead = (a: GuestAgent, view: StreamView, d: number, crew: boolean) => {
     const i = a.id
-    if (!readRiderSeat(sim.flowSeat(i), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
     if (nearAny(seatTaken, nTaken, seatEye.x, seatEye.y, seatEye.z, SEAT_SAME_M)) return
     if (nTaken < SEAT_TAKEN_MAX) {
       seatTaken[nTaken * 3] = seatEye.x
@@ -627,7 +659,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       const wx = x - view.x
       const wz = z - view.z
       const walk = seatCtx.pose === 'walk'
-      if (wx * wx + wz * wz <= nearR2 && seatNear()) {
+      if ((crew || wx * wx + wz * wz <= nearR2) && seatNear(crew)) {
         gaitAmp[i] = walk ? 0.42 : 0
         if (walk) gaitPh[i] = (gaitPh[i] + (d * TAU * 1.6) / (1.35 * s)) % TAU
         writeNearInstance(i, look, x, y, z, seatYaw[i], 0, 0)
@@ -644,18 +676,18 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       }
       return
     }
-    const y = drawSit(look, view, seatYaw[i])
+    const y = drawSit(look, view, seatYaw[i], crew)
     if (y === y) seatYaw[i] = y
   }
 
   /** 坐姿一人（眼位 / 视线 = seatEye / seatFwd）：近模 / 中圈色块；返回本帧偏航，没画 = NaN。 */
-  const drawSit = (look: number, view: StreamView, prevYaw: number): number => {
+  const drawSit = (look: number, view: StreamView, prevYaw: number, crew = false): number => {
     // 包围球心 = 眼位下约 0.5 m（onCamera 以脚底 + BODY_Y 为心）
     const s = bodyScale(look)
     if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return NaN
     const ex = seatEye.x - view.x
     const ez = seatEye.z - view.z
-    if (ex * ex + ez * ez <= nearR2 && seatNear()) {
+    if ((crew || ex * ex + ez * ez <= nearR2) && seatNear(crew)) {
       nN++
       if (bakedOn) {
         let r = baked[tplOfLook[look]]
@@ -773,11 +805,74 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         const ul = Math.hypot(e[4], e[5], e[6]) || 1
         const h = (BODY_Y * s) / ul
         if (!onCamera(e[12] + e[4] * h, e[13] + e[5] * h - BODY_Y * s, e[14] + e[6] * h, s)) continue
-        if (d2 <= nearR2 && seatNear()) drawStandFull(look, e, true)
+        if (d2 <= nearR2 && seatNear(false)) drawStandFull(look, e, true)
         else if (nM < capMid) drawStandFull(look, e, false)
         else continue
         nSeated++
       }
+    }
+  }
+
+  /** 读座（pickCrew 用，和 drawSeated 同一口径）：结果按游客下标存进 crewSeat / crewPose，drawCrew 不再读第二遍。 */
+  let crewT = 0
+  const crewSeatAt = (info: FlowSeatInfo, i: number) => {
+    if (!readRiderSeat(info, seatFn, crewT, seatEye, seatFwd, seatCtx, floorAt)) return null
+    const o = i * 6
+    crewSeat[o] = seatEye.x
+    crewSeat[o + 1] = seatEye.y
+    crewSeat[o + 2] = seatEye.z
+    crewSeat[o + 3] = seatFwd.x
+    crewSeat[o + 4] = seatFwd.y
+    crewSeat[o + 5] = seatFwd.z
+    crewPose[i] = POSES.indexOf(seatCtx.pose)
+    return seatEye
+  }
+  const flowSeatOf = (i: number) => sim.flowSeat(i)
+  /** 这个项目上玩家那一班离玩家 ≤ CREW_M 的在座乘客数（写进 crewPicks）；这班散了记 crewDone。 */
+  const crewOf = (id: string, view: StreamView, aboard = false): number => {
+    const b = playerBatch(id)
+    if (!b || crewDone.has(b)) return 0
+    const n = pickCrew(id, b, flowSeatOf, crewSeatAt, view.x, view.z, crewPicks, aboard)
+    if (n < 0) crewDone.add(b)
+    return n > 0 ? n : 0
+  }
+  /**
+   * V2 seatx：玩家在自己那一班的车上 / 船上 → 同舱 / 近旁的乘客先画（近模名额只受实例容量限，最多 cfg.crew 位落进画面）。
+   * 先查上一帧那个项目，没有再扫全部坐姿项目（名单都散了的班记 crewDone，不再读座）；都没有 → CREW_RETRY 帧后再查。
+   */
+  const drawCrew = (view: StreamView, d: number) => {
+    nCrew = 0
+    if (!seatFn || frame < crewNext) return
+    crewT = opts.rideClock?.() ?? clock
+    let n = 0
+    if (opts.playerRide) {
+      const id = opts.playerRide()
+      if (id && SEATED_RIDES.has(id)) n = crewOf(id, view, true)
+    } else if ((n = crewRide ? crewOf(crewRide, view) : 0) === 0) {
+      for (const id of SEATED_RIDES) {
+        if (id === crewRide) continue
+        n = crewOf(id, view)
+        if (n > 0) {
+          crewRide = id
+          break
+        }
+      }
+      if (n === 0 && crewLast === 0) crewNext = frame + CREW_RETRY
+    }
+    crewLast = n
+    for (let k = 0; k < n && nCrew < cfg.crew; k++) {
+      const i = crewPicks[k].id
+      const a = sim.agents[i]
+      if (!a || a.id !== i) continue
+      crewMark[i] = frame
+      hidRide[i] = 1
+      const o = i * 6
+      seatEye.set(crewSeat[o], crewSeat[o + 1], crewSeat[o + 2])
+      seatFwd.set(crewSeat[o + 3], crewSeat[o + 4], crewSeat[o + 5])
+      seatCtx.pose = POSES[crewPose[i]] ?? 'sit'
+      const n0 = nN
+      drawSeatRead(a, view, d, true)
+      nCrew += nN - n0
     }
   }
 
@@ -815,7 +910,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     if (riding && sim.flowStage?.(i)) {
       // 流程游客：上座到离座全程在设施上；V2-A 起坐到真实座位上，上下座过渡走进 / 走出座位（不在坐姿项目表里的照旧隐去）
       hidRide[i] = 1
-      if (seatFn) drawSeated(a, view, d)
+      if (seatFn && crewMark[i] !== frame) drawSeated(a, view, d)
       return
     }
     if (hidRide[i]) {
@@ -860,12 +955,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     }
     const x = dispX[i]
     const z = dispZ[i]
-    if (Math.abs(x - floorX[i]) + Math.abs(z - floorZ[i]) > 0.3) {
-      floorY[i] = floorAt(x, z)
-      floorX[i] = x
-      floorZ[i] = z
-    }
-    const y = floorY[i]
+    const y = footFloor(feet, i, x, z, floorAt)
     const look = a.look & 255
     const sc = bodyScale(look)
     if (!onCamera(x, y, z, sc)) return
@@ -1007,6 +1097,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       nSeatX = 0
       glolActive = glol.ready && capRigged > 0
       syncCamera()
+      // 玩家这一班的同舱 / 近旁乘客先发近模名额，园里的人再按剩下的排
+      drawCrew(view, d)
       // 视锥外的人不占名额：取半径内全部（按距离排序），逐个判可见后再分近 / 中
       list = sim.nearAgents(focus, cfg.midR, N, list)
       for (const a of list) {
@@ -1037,7 +1129,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       shadows.visible = cfg.blob && ns > 0
       flush()
     },
-    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR, seated: nSeated }),
+    stats: () => ({ simulated: N, near: nN + nR, mid: nM, rigged: nR, seated: nSeated, crew: nCrew }),
     dispose(): DisposeCounts {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
