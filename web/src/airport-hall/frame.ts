@@ -28,15 +28,15 @@ export const HALL_DOOR_HALF_WIDTH = 1.4
 
 // Wall points and outward normals sampled from the T2 solid footprint at each door (see the file comment).
 // The kerb height is the pick-up sidewalk 1.5 m out (world with fixes/airport-frontage.json, IDOK-1122: the arrival
-// forecourt is level with the terminal floor, about 160.0 m, under the departure viaduct; sidewalk +0.2 m).
+// forecourt is level with the terminal floor, about 160.2 m, under the departure viaduct; sidewalk +0.2 m).
 const DOOR_SPECS: readonly [number, number, number, number, number][] = [
   // [indoor z, world wall x, out x, out z, kerb y]
-  [-45, -25495.33, 0.994, -0.108, 160.3],
-  [-27, -25493.42, 0.997, -0.077, 160.24],
-  [-9, -25492.63, 1, -0.018, 160.28],
-  [9, -25492.89, 0.992, 0.124, 160.2],
-  [27, -25497.55, 0.953, 0.302, 160.2],
-  [45, -25503.25, 0.953, 0.302, 160.2],
+  [-45, -25495.33, 0.994, -0.108, 160.42],
+  [-27, -25493.42, 0.997, -0.077, 160.41],
+  [-9, -25492.63, 1, -0.018, 160.44],
+  [9, -25492.89, 0.992, 0.124, 160.4],
+  [27, -25497.55, 0.953, 0.302, 160.4],
+  [45, -25503.25, 0.953, 0.302, 160.4],
 ]
 
 export const HALL_DOORS: readonly HallDoor[] = DOOR_SPECS.map(([z, wx, ox, oz, groundY], index) => ({

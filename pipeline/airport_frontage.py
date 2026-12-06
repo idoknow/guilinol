@@ -577,7 +577,7 @@ def make(world):
         note='T2 到达层（接客通道、上客区、高架下方）和楼前停车场：屋顶和雨棚混进 DEM，路面比航站楼一层地面高 2.5–4 m、停车场起伏 2–3 m，路悬空、车陷地。整平到航站楼一层地面高度。',
         geometry=dict(type='Polygon', coordinates=[ring]),
         params=dict(role='forecourt', feather=20.0,
-                    level=[[6700, 160.95], [7100, 160.45], [7300, 160.15], [7450, 160.0], [7600, 159.85], [7800, 159.75]])))
+                    level=[[6700, 160.95], [7100, 160.45], [7300, 160.25], [7450, 160.2], [7600, 160.2], [7800, 159.75]])))
     # Pick-up kerb along the T2 doors: 2.5 m on the terminal side of the covered arrival road (the solid's wall is the
     # 6 m passage edge, airport.airfield), so the carriageway keeps 3.5 m from its centre line.
     covered = LineString(points(osm[843500806]))

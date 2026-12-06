@@ -177,6 +177,9 @@ def terminal_two(batch, footprint, solid, kerb=None):
     batch.slab(solid,-.3,7,'airport_concrete')
     ground_glazing(batch,solid,-.3,5.8)
     batch.slab(upper,7,sill,'airport_glass_lit')
+    # Over the kerb only a glazed fascia hangs under the roof edge, about 8.5 m above the deck (no collision). Inset 0.3 m
+    # so its walls do not coincide with the body's and survive hidden-face pruning.
+    batch.slab(kerb.buffer(-.3,join_style=2).simplify(.2),7.2,sill,"airport_glass_lit")
     west,north,east,south = footprint.bounds
     span = south-north
     bands = (0,.16,.35,.65,.84,1)

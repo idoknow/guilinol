@@ -30,9 +30,8 @@ SPAN = 23.0              # m between piers
 FASCIA = 1.2             # the client draws the deck edge this deep (pipeline/vessel-bounds.json bridgeDepth)
 CAP = 1.2                # pier cap depth below the fascia
 PARAPET = (1.1, .35)     # height, thickness (m)
-OUTSET = .15             # outer face beyond the packed deck edge, so it never z-fights the client's deck fascia
 MIN_CLEAR = 2.6          # no pier where the deck soffit is lower than this above the ground
-COLORS = dict(parapet=(188, 186, 178), pier=(168, 166, 158), cap=(176, 174, 166), coping=(204, 202, 194))
+COLORS = dict(parapet=(188, 186, 178), pier=(168, 166, 158), cap=(176, 174, 166))
 
 
 class Builder:
@@ -84,41 +83,98 @@ def ground(tiles, x, z):
     return drawn_ground(tile, x - tile.x, z - tile.z)
 
 
-def others(decks, deck):
-    return [d for d in decks if d is not deck]
+def deck_edges(tiles, decks):
+    """Open edges of the packed deck triangles of our ways (world metres, deck height), with the inward normal."""
+    from bridge_landings import deck_triangles
+    tris = []
+    for tile in tiles.values():
+        _, tri = deck_triangles(tile)
+        tris.extend(tri)
+    key = lambda p: (round(p[0]*20), round(p[2]*20))
+    count = {}
+    for t in tris:
+        for k in range(3):
+            a, c = key(t[k]), key(t[(k+1) % 3])
+            edge = (a, c) if a < c else (c, a)
+            count[edge] = count.get(edge, 0) + 1
+    out = []
+    for t in tris:
+        centre = Point(t[:, 0].mean(), t[:, 2].mean())
+        deck = min(decks, key=lambda d: d.line.distance(centre))
+        if deck.line.distance(centre) > deck.half + 2:
+            continue
+        for k in range(3):
+            a, c, o = t[k], t[(k+1) % 3], t[(k+2) % 3]
+            ka, kc = key(a), key(c)
+            if count[(ka, kc) if ka < kc else (kc, ka)] != 1 or np.hypot(*(c - a)[::2]) < .05:
+                continue
+            along = (c - a)[::2]/np.hypot(*(c - a)[::2])
+            inward = np.array([-along[1], along[0]])
+            if np.dot(inward, (o - a)[::2]) < 0:
+                inward = -inward
+            out.append((deck, a, c, inward))
+    return out
 
 
-def parapets(b, decks):
-    for deck in decks:
-        line = deck.line
-        stations = np.arange(3.0, line.length - 3.0, 4.0)
-        for side in (-1, 1):
-            run = []
-            for s in stations:
-                c, t, n = frame(line, s)
-                edge = c + n*side*(deck.half - PARAPET[1]/2)
-                # No wall where another deck carries on beside this one.
-                if any(o.line.distance(Point(*edge)) < o.half + .6 for o in others(decks, deck)):
-                    run.append(None)
-                    continue
-                run.append((s, c, t, n))
-            for k in range(len(run) - 1):
-                if run[k] is None or run[k+1] is None:
-                    continue
-                (s0, c0, _, n0), (s1, c1, _, n1) = run[k], run[k+1]
-                y0, y1 = float(deck.height(s0)), float(deck.height(s1))
-                outer = [c0 + n0*side*(deck.half + OUTSET), c1 + n1*side*(deck.half + OUTSET)]
-                inner = [c0 + n0*side*(deck.half - PARAPET[1]), c1 + n1*side*(deck.half - PARAPET[1])]
-                corners = [tuple(outer[0]), tuple(outer[1]), tuple(inner[1]), tuple(inner[0])]
-                if side < 0:
-                    corners = corners[::-1]
-                lows = [y0 - FASCIA - .05, y1 - FASCIA - .05, y1 - .02, y0 - .02]
-                highs = [y0 + PARAPET[0], y1 + PARAPET[0], y1 + PARAPET[0], y0 + PARAPET[0]]
-                if side < 0:
-                    lows, highs = lows[::-1], highs[::-1]
-                b.box('parapet', corners, lows, highs, faces='tnesw')
-                # A lighter coping along the top.
-                b.box('coping', corners, [h - .08 for h in highs], [h + .04 for h in highs], solid=False, faces='t')
+def chains(edges):
+    """Join open edges that share end points into polylines (lists of (x, y, z)), each with its inward normal side."""
+    key = lambda p: (round(p[0]*20), round(p[2]*20))
+    nxt = {}
+    for deck, a, c, inward in edges:
+        nxt.setdefault(key(a), []).append((deck, a, c, inward))
+    used, out = set(), []
+    for deck, a, c, inward in edges:
+        if id(a) in used:
+            continue
+        line, side = [a, c], inward
+        used.add(id(a))
+        while True:
+            options = [e for e in nxt.get(key(line[-1]), []) if id(e[1]) not in used and e[0] is deck]
+            if not options:
+                break
+            used.add(id(options[0][1]))
+            line.append(options[0][2])
+        out.append((deck, np.array(line), side))
+    return out
+
+
+def parapets(b, decks, tiles):
+    """A 1.1 m wall along every open side of the packed decks; none across the deck ends, where they meet a road."""
+    from shapely.geometry import LineString as Line
+    for deck, line, _ in chains(deck_edges(tiles, decks)):
+        if len(line) < 2:
+            continue
+        flat = Line(line[:, ::2]).simplify(.1)
+        pts = np.array(flat.coords)
+        # Heights at the kept points, from the nearest original vertex.
+        ys = np.array([line[np.argmin(np.hypot(line[:, 0] - x, line[:, 2] - z)), 1] for x, z in pts])
+        previous = False
+        for k in range(len(pts) - 1):
+            a, c = pts[k], pts[k+1]
+            length = np.hypot(*(c - a))
+            if length < .05:
+                previous = False
+                continue
+            along = (c - a)/length
+            mid = Point(*(a + c)/2)
+            s = deck.line.project(mid)
+            _, tangent, normal = frame(deck.line, s)
+            if abs(float(np.dot(along, tangent))) < .5 and min(s, deck.line.length - s) < 25:
+                previous = False
+                continue   # the deck end, or the joint with the next deck
+            inward = np.array([-along[1], along[0]])
+            # Inward points back towards the deck's centre line.
+            centre = np.array(deck.line.interpolate(s).coords[0])
+            if np.dot(inward, centre - (a + c)/2) < 0:
+                inward = -inward
+            thick = PARAPET[1]
+            corners = [tuple(a), tuple(c), tuple(c + inward*thick), tuple(a + inward*thick)]
+            lows = [ys[k] - .02, ys[k+1] - .02, ys[k+1] - .02, ys[k] - .02]   # stands on the deck
+            highs = [ys[k] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k] + PARAPET[0]]
+            # Outer face, top and inner face; end caps only where a run starts or stops.
+            last = k == len(pts) - 2
+            b.box('parapet', corners, lows, highs, faces='tns' + ('' if previous else 'w') + ('e' if last else ''))
+            previous = True
 
 
 def piers(b, decks, tiles, roads, report):
@@ -139,7 +195,8 @@ def piers(b, decks, tiles, roads, report):
                 size = (1.2, 1.2) if len(feet) > 1 else (2.0, 1.2)
                 foot_shapes = [Polygon([tuple(f + t*a*size[0]/2 + n*q*size[1]/2) for a, q in
                                         ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for f in feet]
-                levels = [ground(tiles, *f) for f in feet]
+                # Seat each footing on the highest of its corners, 0.25 m deep (audit tolerance −0.30…+0.15 m).
+                levels = [max(ground(tiles, *q) for q in list(p.exterior.coords)[:4]) for p in foot_shapes]
                 if min(top - CAP - g for g in levels) < MIN_CLEAR:
                     break
                 if any(roads.buffer(.8).intersects(p) for p in foot_shapes):
@@ -152,7 +209,7 @@ def piers(b, decks, tiles, roads, report):
                 b.box('cap', cap, [top - CAP]*4, [top + .02]*4)
                 for shape, g in zip(foot_shapes, levels):
                     corners = list(shape.exterior.coords)[:4]
-                    b.box('pier', corners, [g - .4]*4, [top - CAP + .02]*4, faces='nesw')
+                    b.box('pier', corners, [g - .25]*4, [top - CAP + .02]*4, faces='nesw')
                     taken.append(shape)
                 report['piers'] += len(feet)
                 placed = True
@@ -173,7 +230,7 @@ def build():
     roads = carriageways(tiles)
     b = Builder()
     report = dict(piers=0, skipped=0)
-    parapets(b, decks)
+    parapets(b, decks, tiles)
     piers(b, decks, tiles, roads, report)
     print('liangjiang_frontage', report, file=sys.stderr)
     return b
@@ -186,8 +243,6 @@ def export(target):
         group = f'lod{level}'
         scene.graph.update(frame_to=group)
         for part, faces in b.parts.items():
-            if level and part == 'coping':
-                continue
             vertices = np.array(faces, float).reshape(-1, 3)
             mesh = trimesh.Trimesh(vertices, np.arange(len(vertices)).reshape(-1, 3), process=False)
             material = trimesh.visual.material.PBRMaterial(name=part, baseColorFactor=[*COLORS[part], 255],
