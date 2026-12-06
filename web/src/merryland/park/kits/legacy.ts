@@ -10,6 +10,7 @@ import { ATLAS_RECT, atlasGeo, type AtlasKey } from '../atlas.ts'
 import { contactShadow, type ParkBuild, type SolidGroup } from '../build.ts'
 import { roadDistance } from '../landscape.ts'
 import { groundHeight, groundMinUnder } from '../terrain.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 // 片区只允许引 core/types · style/* · kits/* · L0 数据（ARCHITECTURE D1）：旧 ParkBuild 管线的入口统一从这里转出。
 export { ATLAS_RECT, atlasGeo, atlasRemap, type AtlasKey } from '../atlas.ts'
@@ -110,7 +111,7 @@ export function signBoard(p: Place, key: AtlasKey, w: number, lx: number, lz: nu
   p.b.glows.add(wp.x, p.y + (y + h / 2 + 0.3) * ky, wp.z, 0xfff0d0, 0.9, Math.abs(lx * 0.21) % 1)
 }
 
-export function win(p: Place, lx: number, ly: number, lz: number, w: number, h: number, ry = 0, c = WIN): void {
+export function win(p: Place, lx: number, ly: number, lz: number, w: number, h: number, ry = 0, c = WINDOW_GLASS): void {
   p.neon.box(c, w, h, 0.08, lx, ly, lz, ry)
 }
 

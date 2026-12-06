@@ -42,6 +42,7 @@ import { buildBridges } from '../bridges.ts'
 import { ParkPlayer, type ParkPose } from '../player.ts'
 import { createParkTransit } from '../transit.ts'
 import { detectTier } from '../style/toon.ts'
+import { aimSun } from '../style/sun.ts'
 import { bakeStaticCaster, createTreeCaster } from '../base/casters.ts'
 import { createTreeCull } from '../base/treecull.ts'
 import { buildDressing } from '../dress/build.ts'
@@ -884,7 +885,9 @@ export function createPark(): ParkScene {
   }
   const _bc = new THREE.Vector3()
   const placeSun = (): boolean => {
-    if (!desktop || sun.shadow.intensity <= 0) return false
+    // 移动档只按 env.sunDir 摆方向（style/sun.ts，口径同下），不做任何阴影工作。
+    if (!desktop) return aimSun(sun, env.sunDir, sunDir)
+    if (sun.shadow.intensity <= 0) return false
     const now = performance.now()
     const cx = player.x - Math.sin(player.yaw) * SHADOW_LEAD
     const cz = player.z - Math.cos(player.yaw) * SHADOW_LEAD

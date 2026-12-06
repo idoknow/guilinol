@@ -15,6 +15,7 @@ import { queueAt, queueLanesArgs } from '../queues.ts'
 import { mantuoluoLandmarks } from './landmarks.ts'
 import { CAUSE, MANTUOLUO_GATE, MANTUOLUO_LAYOUT, MANTUOLUO_PAVE, MANTUOLUO_QUEUES, MANTUOLUO_SPEC, type MantuoluoProp, type MantuoluoQueueId } from './spec.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 export const mantuoluoLand: LegacyLandAdapter & { readonly spec: typeof MANTUOLUO_SPEC } = {
   land: 'mantuoluo',
@@ -138,7 +139,7 @@ function gate(b: ParkBuild): void {
     const a = (i / 10) * PI * 2
     k.block(MARBLE, 0.5, 0.6, 0.35, span + Math.sin(a) * 1.7, yT + 7.5, Math.cos(a) * 1.7, a)
   }
-  for (const y of [2.0, 4.4]) p.neon.box(0xffd08a, 0.35, 0.6, 0.06, span - 1.62, yT + y, 0, PI / 2)
+  for (const y of [2.0, 4.4]) p.neon.box(WINDOW_GLASS, 0.35, 0.6, 0.06, span - 1.62, yT + y, 0, PI / 2)
   // 方柱（左）
   k.block(MARBLE, 1.4, 5.6, 1.4, -span, yP - 0.3, 0)
   k.block(0xe6e1d6, 1.7, 0.3, 1.7, -span, yP + 5.3, 0)

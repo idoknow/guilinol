@@ -1,7 +1,7 @@
 // @frame plan
 // 欧洲区「台阶街」店铺立面几何生成。
 // 画法：每间以正立面中点与门槛高为局部原点，勒脚落到占地最低地面下 5 cm，门在上坡端、橱窗与遮阳篷在下坡端。
-// 预算与渲染：桌面档 2,912△（solid 2,112 + neon 400 + cloth×2 400） / 移动档 700△（solid 544 + neon 92 + cloth×2 64；cloth 双面计 ×2，单测卡 3k / 1k）；全部并入 europe / kart 簇不新增网格；夜间只用 neon 桶与 glow。
+// 预算与渲染：桌面档 2,912△（solid 2,112 + neon 400 + cloth×2 400） / 移动档 852△（solid 582 + neon 206 + cloth×2 64，darklift2 移动档 19 扇窗补十字窗格 +152△；cloth 双面计 ×2，单测卡 3k / 1k）；全部并入 europe / kart 簇不新增网格；夜间只用 neon 桶与 glow。
 
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../../core/types.ts'
@@ -228,7 +228,8 @@ function drawWindowAndAwning(p: Place, s: StairShop, w: number, up: number, desk
   const awnRx = -Math.atan2(0.9, 0.45)
 
   if (!desktop) {
-    p.neon.plane(WIN, ww, 1.3, wx, 1.4, 0.03)
+    // 移动档同桌面十字窗格（窗套底板进 europe 实体桶、玻璃进 neon 桶，都并进已有合批：0 DC，+8△）
+    paneRect(p.k, p.neon, ww, 1.3, wx, 1.4, TRIM)
     p.cloth.plane(awnC, aw, awnLen, wx, 2.725, 0.45, 0, awnRx)
     p.cloth.plane(awnC, aw, 0.22, wx, 2.39, 0.9)
     return
@@ -254,7 +255,7 @@ function drawWindowAndAwning(p: Place, s: StairShop, w: number, up: number, desk
 function drawUpper(p: Place, s: StairShop, w: number, desktop: boolean): void {
   const yW = upperY(s.eave)
   if (!desktop) {
-    p.neon.plane(WIN, 0.7, 1.0, 0, yW, 0.03)
+    paneRect(p.k, p.neon, 0.7, 1.0, 0, yW, TRIM)
     return
   }
 
@@ -330,11 +331,11 @@ function drawMouth(p: Place, s: StairShop, w: number, up: number, desktop: boole
   const ex = -up * (w / 2)
   const ry = -up * (Math.PI / 2)
   const nk = p.neon.at(ex, 0, -d / 2, ry)
+  const k = p.k.at(ex, 0, -d / 2, ry)
   if (!desktop) {
-    nk.plane(WIN, 1.3, 1.1, 0, 1.45, 0.03)
+    paneRect(k, nk, 1.3, 1.1, 0, 1.45, TRIM)
     return
   }
-  const k = p.k.at(ex, 0, -d / 2, ry)
   const ck = p.cloth.at(ex, 0, -d / 2, ry)
   // 2 扇街口橱窗改 2 × 2 窗格（+16△），正好由 8 扇正立面橱窗从 12△ box 改 10△ 窗格（−16△）抵消，总三角持平 2,912△
   paneRect(k, nk, 1.4, 1.2, 0, 1.45, TRIM)

@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { glow, type Kit, type Place } from './legacy.ts'
 import { MLD_LAND_TONES } from '../style/palette.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 type P3 = readonly [number, number, number]
 
@@ -125,7 +126,7 @@ export interface FalseFrontAnchors {
  * 移动档只画窗芯（与 R1b 版同代价），框 / 台 / 棂 / 百叶全省。
  */
 export function framedWindow(p: Place, k: Kit, x: number, y: number, z: number, w: number, h: number, trim: number, mobile: boolean, mullion = false, shutter = 0, ry = 0): void {
-  p.neon.at(x, y, z, ry).box(0xffe2a8, w, h, 0.06, 0, 0, 0.05)
+  p.neon.at(x, y, z, ry).box(WINDOW_GLASS, w, h, 0.06, 0, 0, 0.05)
   if (mobile) return
   const f = k.at(x, y, z, ry)
   f.box(trim, w + 0.28, h + 0.28, 0.1, 0, 0, 0)
@@ -190,7 +191,7 @@ export function falseFront(p: Place, o: FalseFrontOpts): FalseFrontAnchors {
     for (const t of [-1, 0, 1]) k.box(o.timber, 0.16, 0.42, 0.34, t * (W / 2 - 0.6), o.frontH - 0.34, fz + 0.3)
     for (const e of [-1, 1]) k.block(o.trim, 0.32, o.frontH - 0.2, 0.18, e * (o.hw + 0.02), 0, fz + 0.12)
     k.box(o.trim, 1.62, doorH + 0.22, 0.1, 0, 0.3 + doorH / 2, fz + 0.16)
-    p.neon.box(0xffe2a8, 1.2, 0.34, 0.06, 0, 0.3 + doorH + 0.3, fz + 0.2)
+    p.neon.box(WINDOW_GLASS, 1.2, 0.34, 0.06, 0, 0.3 + doorH + 0.3, fz + 0.2)
   }
   // 一层两扇店窗 + 二层（桌面两扇带棂 / 百叶，移动一扇宽窗）
   const wx = o.hw * 0.56

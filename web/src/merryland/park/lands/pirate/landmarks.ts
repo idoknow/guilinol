@@ -26,6 +26,7 @@ import {
   type SkullPaint,
 } from '../../kits/pirate.ts'
 import { pirateRides } from './rides.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PAL = MLD_LAND_PALETTE.pirate
 const TONE = MLD_LAND_TONES.pirate
@@ -123,7 +124,7 @@ function pirateCastle(b: ParkBuild): void {
     k.box(TIMBER, 1.3, 0.1, 0.1, bx, wallH - 0.05, fz + 0.08)
   }
   // 两侧墙面券窗（夜里窗芯暖亮）
-  for (const e of [-1, 1]) archWindow(p, e * (wallW / 2 + 0.01), 3.2, 0, 0.62, 0.9, STONE_CAP, WIN, e * PI / 2)
+  for (const e of [-1, 1]) archWindow(p, e * (wallW / 2 + 0.01), 3.2, 0, 0.62, 0.9, STONE_CAP, WINDOW_GLASS, e * PI / 2)
   if (!lite) glow(p, 0, 3.2, fz + 1.0, FIRE, 1.2)
   shade(p, hw * 2 + 2, hd * 2 + 2)
 }
@@ -181,7 +182,7 @@ function harborRestaurant(b: ParkBuild): void {
   const dz = hd * 0.35
   const dy = eaveY + roofH * (1 - (dz + 0.8) / hd)
   k.block(HARBOR_WALL, 1.6, 1.3, 1.6, 0, dy, dz)
-  p.neon.box(WIN, 0.8, 0.75, 0.06, 0, dy + 0.62, dz + 0.83)
+  p.neon.box(WINDOW_GLASS, 0.8, 0.75, 0.06, 0, dy + 0.62, dz + 0.83)
   k.box(TIMBER, 1.0, 0.95, 0.04, 0, dy + 0.62, dz + 0.81)
   steepGable(k, { w: 1.7, d: 1.6, h: 0.95, over: 0.15, thick: 0.12, roof: TIMBER, ridge: HARBOR_RIDGE, barge: HARBOR_RIDGE, end: HARBOR_WALL, lite }, 0, dy + 1.3, dz, PI / 2)
   // 石烟囱（后坡偏右）

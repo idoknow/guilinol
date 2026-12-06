@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three'
 import { GOLD, MARBLE, WARM, glow, shade, world, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 export const PROP_COLORS = {
   flags: [0xd8452f, 0xf0b23a, 0x2f7fc0, 0x3a9a5e, 0xe8e2d2] as const,
@@ -153,7 +154,7 @@ export function kiosk(p: Place, body: number, roof: number, awning: readonly [nu
   k.block(0xbdb5a5, 3.1, 0.3, 2.3, 0, 0, 0)
   k.box(roof, 3.6, 0.22, 2.8, 0, 2.62, 0)
   k.cone(roof, 2.3, 0.7, 4, 0, 2.72, 0, Math.PI / 4, 1, 0.78)
-  p.neon.box(0xfff0d0, 2.4, 0.9, 0.06, 0, 1.55, 1.12)
+  p.neon.box(WINDOW_GLASS, 2.4, 0.9, 0.06, 0, 1.55, 1.12)
   k.box(0xe8dcc0, 2.7, 0.08, 0.5, 0, 1.02, 1.3)
   // 条纹遮阳篷（交替色）
   for (let i = 0; i < 6; i++) p.cloth.box(awning[i % 2], 0.5, 0.06, 0.95, -1.25 + i * 0.5, 2.3, 1.45, 0, -0.42)

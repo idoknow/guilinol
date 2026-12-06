@@ -17,6 +17,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { glow, rockGeo, triGeo, type Kit, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -166,7 +167,7 @@ export function archGate(k: Kit, o: ArchGateOpts, x: number, y: number, z: numbe
 }
 
 /** 券窗（窗芯进 neon：白天暖玻璃，入夜透亮）+ 券框 + 窗台。(x, y, z) = 窗芯底中点，贴局部 +z 面。 */
-export function archWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, glass = 0xffe2a8, ry = 0): void {
+export function archWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, glass = WINDOW_GLASS, ry = 0): void {
   const n = p.neon.at(x, y, z, ry)
   n.box(glass, w, h, 0.06, 0, h / 2, 0.03)
   n.geo(glass, new THREE.CircleGeometry(w / 2, 8, 0, PI), 0, h, 0.03)
@@ -242,7 +243,7 @@ export function halfTimber(k: Kit, c: number, w: number, h: number, girt: number
 }
 
 /** 百叶窗：窗芯进 neon（入夜暖亮）+ 深框 + 窗台 + 两扇外开百叶（贴墙）。(x, y, z) = 窗心，贴局部 +z 面。 */
-export function shutterWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, shutter: number, glass = 0xffe2a8, ry = 0): void {
+export function shutterWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, shutter: number, glass = WINDOW_GLASS, ry = 0): void {
   const k = p.k.at(x, y, z, ry)
   k.box(frame, w + 0.18, h + 0.18, 0.06, 0, 0, 0.02)
   p.neon.at(x, y, z, ry).box(glass, w, h, 0.05, 0, 0, 0.05)

@@ -18,6 +18,7 @@ import {
   KART_LANE_N, KART_PIT_WALL_X, KART_PIT_WALL_Z, KART_PODIUM, KART_TOWER, KART_WAIT, canopyPosts, kartPitLanes, kartTrack,
 } from './kart.ts'
 import { buildKarts } from './karts.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const ASPHALT = 0x3c3f44
 const PIT_ASPHALT = 0x50535a
@@ -335,11 +336,11 @@ function tower(b: ParkBuild, desktop: boolean): void {
   const D = T.hd * 2
   p.k.block(WALL, W - 0.4, 2.8, D - 0.4, 0, 0, 0)
   p.k.box(0x2a2a2a, 0.9, 2.0, 0.06, -0.6, 1.0, D / 2 - 0.18)
-  p.neon.box(0xffe2a8, 1.1, 0.7, 0.06, 0.8, 1.7, D / 2 - 0.18)
+  p.neon.box(WINDOW_GLASS, 1.1, 0.7, 0.06, 0.8, 1.7, D / 2 - 0.18)
   p.k.block(RED, W + 0.1, 0.26, D + 0.1, 0, 2.8, 0)
   p.k.block(0x2a3340, W - 0.1, 2.2, D - 0.1, 0, 3.06, 0)
-  p.neon.box(GLASS, W - 0.4, 1.35, 0.06, 0, 4.2, D / 2 - 0.02)
-  for (const e of [-1, 1]) p.neon.box(GLASS, 0.06, 1.35, D - 0.5, e * (W / 2 - 0.02), 4.2, 0)
+  p.neon.box(WINDOW_GLASS, W - 0.4, 1.35, 0.06, 0, 4.2, D / 2 - 0.02)
+  for (const e of [-1, 1]) p.neon.box(WINDOW_GLASS, 0.06, 1.35, D - 0.5, e * (W / 2 - 0.02), 4.2, 0)
   p.k.block(KERB_W, W + 0.5, 0.24, D + 0.5, 0, 5.26, 0)
   p.k.box(RED, W + 0.54, 0.14, D + 0.54, 0, 5.3, 0)
   // 计时牌（朝赛道 +z）

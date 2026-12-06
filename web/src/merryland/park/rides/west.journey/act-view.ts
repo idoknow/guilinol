@@ -4,7 +4,7 @@
  *
  * - 顶点建在占地局部，首次乘 site 定死；只有星河旋臂的星点逐帧绕银心转（重算那一小段位置）。
  * - 每个顶点记一个通道：0…4 = 五幕（亮度 = ActLights.level），5 = 宝箱金光（亮度 = 盖子进度）；逐帧颜色 = 底色 × 通道亮度，没变就不上传。
- * - 只在玩家进馆时显示（和拖挂车厢同一套互斥显示）；移动档每幕只留 1–2 个光点。
+ * - 只在玩家进馆时显示（和拖挂车厢同一套互斥显示）；移动档光斑落点同桌面，只降分段数并减少星点 / 晶簇密度。
  */
 import * as THREE from 'three'
 import { ACTS, CHEST } from './acts.ts'
@@ -115,9 +115,7 @@ export function createActView(mobile: boolean): ActView {
   const gold = (k: number) => col(ACTS[GOLD].color, k)
 
   // ── ① 荧光矿洞（A 道 z 2.4 西行，北墙 z 3.6）：北墙根 + 岩墙顶的荧光晶簇，脚下青色光池、墙上晕光；矿灯下暖光池 ──
-  const clusters: V3[] = mobile
-    ? [[-5.6, 0, 3.32], [-1.2, 1.0, 1.2]]
-    : [[-8.8, 0, 3.32], [-5.9, 0, 3.36], [-3.1, 0, 3.32], [-0.3, 0, 3.36], [2.8, 0, 3.3], [-6.2, 1.0, 1.2], [-1.4, 1.0, 1.2]]
+  const clusters: V3[] = [[-8.8, 0, 3.32], [-5.9, 0, 3.36], [-3.1, 0, 3.32], [-0.3, 0, 3.36], [2.8, 0, 3.3], [-6.2, 1.0, 1.2], [-1.4, 1.0, 1.2]]
   for (const [x, y, z] of clusters) {
     const n = mobile ? 2 : 3
     for (let i = 0; i < n; i++) {
@@ -127,21 +125,21 @@ export function createActView(mobile: boolean): ActView {
     }
     if (y < 0.5) {
       B.pool(x, z - 0.4, 1.0, 0.7, cyan(0.42), MINE, mobile ? 8 : 10)
-      if (!mobile) B.halo(x, 0.7, 3.57, 'z', 1.1, 0.9, cyan(0.3), MINE, 8)
-    } else B.halo(x, 1.35, 1.36, 'z', 0.7, 0.5, cyan(0.32), MINE, 8)
+      B.halo(x, 0.7, 3.57, 'z', 1.1, 0.9, cyan(0.3), MINE, mobile ? 6 : 8)
+    } else B.halo(x, 1.35, 1.36, 'z', 0.7, 0.5, cyan(0.32), MINE, mobile ? 6 : 8)
   }
   // 车道底色：A 道一长条青光（停站 / 回站都在这）
   B.pool(-1.5, 2.4, 9.5, 0.9, cyan(0.12), MINE, mobile ? 10 : 14)
-  if (!mobile) for (const x of [-7, -4.5, -2]) B.pool(x, 2.4, 0.9, 0.8, col(0xffb050, 0.3), MINE, 8)
+  for (const x of [-7, -4.5, -2]) B.pool(x, 2.4, 0.9, 0.8, col(0xffb050, 0.3), MINE, mobile ? 6 : 8)
 
   // ── ② 奇幻峡谷（B 道西半 z 0 东行）：石笋背后橙色逆光（剪影）、脚下橙光池、头顶一片「晚霞」 ──
-  const spires: V3[] = mobile ? [[-3.0, 0, 1.2]] : [[-6.8, 0, -1.2], [-3.0, 0, 1.2], [0.0, 0, -1.2]]
+  const spires: V3[] = [[-6.8, 0, -1.2], [-3.0, 0, 1.2], [0.0, 0, -1.2]]
   for (const [x, , z] of spires) {
     B.halo(x + 0.45, 1.5, z, 'x', 1.1, 1.7, orange(0.55), CANYON, mobile ? 8 : 12)
     B.pool(x - 0.3, z * 0.55, 1.0, 0.75, orange(0.38), CANYON, mobile ? 8 : 10)
   }
   B.fan([-4.5, 5.55, 0], [1, 0, 0], [0, 0, 1], 6.2, 3.2, mobile ? 10 : 16, orange(0.22), CANYON)
-  B.pool(-4.5, 0, 5.6, 0.85, orange(0.1), CANYON, mobile ? 10 : 12)
+  B.pool(-4.5, 0, 5.6, 0.85, orange(0.1), CANYON, mobile ? 8 : 12)
 
   // ── ③ 星河漩涡（B 道东半 + 东 U 弯）：东墙迎面一团旋转星河（银心 + 两条旋臂）+ 东半顶棚散星，脚下冷紫光池 ──
   const wallU: V3 = [0, 0, 1]
@@ -176,12 +174,12 @@ export function createActView(mobile: boolean): ActView {
       if (Math.hypot((z - GAL.z) / 2.7, (y - GAL.y) / 1.9) < 1.05) continue
       B.star([GAL.x - 0.02, y, z], wallU, wallV, 0.035 + R() * 0.04, col(0xffffff, 0.8), STARS)
     }
-    for (const x of [3.0, 6.5]) B.pool(x, 0, 1.6, 0.8, violet(0.2), STARS, 10)
-  } else B.pool(5.0, 0, 2.6, 0.8, violet(0.18), STARS, 8)
+  }
+  for (const x of [3.0, 6.5]) B.pool(x, 0, 1.6, 0.8, violet(0.2), STARS, mobile ? 8 : 10)
 
   // ── ④ 蒸汽火车（C 道 z −2.4 西行，迎面西墙火车头）：大灯灯面 + 晕光 + 地上一道光柱、炉膛橙光、西墙暖光 ──
   const HL: V3 = [-11.57, 2.3, -2.4]
-  B.fan(HL, [0, 0, 1], [0, 1, 0], 0.15, 0.15, 10, col(0xfffbe8, 1.0), TRAIN, col(0xfff0c0, 0.9))
+  B.fan(HL, [0, 0, 1], [0, 1, 0], 0.15, 0.15, mobile ? 8 : 10, col(0xfffbe8, 1.0), TRAIN, col(0xfff0c0, 0.9))
   B.fan([HL[0] + 0.02, HL[1], HL[2]], [0, 0, 1], [0, 1, 0], 1.0, 0.85, mobile ? 10 : 14, warm(0.55), TRAIN)
   {
     // 光柱：从车头脚下往东铺到 x −2.8，近亮远灭、越远越宽（贴地 4 cm）
@@ -195,17 +193,17 @@ export function createActView(mobile: boolean): ActView {
     B.quad([x0, y, z - 0.45], [x1, y, z - 0.95], [x1, y, z + 0.95], [x0, y, z + 0.45], n0, n1, n1, n0, TRAIN)
     B.quad([x1, y, z - 0.95], [x2, y, z - 1.05], [x2, y, z + 1.05], [x1, y, z + 0.95], n1, BLACK, BLACK, n1, TRAIN)
   }
-  B.halo(-11.5, 0.55, -2.4, 'x', 0.7, 0.4, orange(0.5), TRAIN, 8)
-  if (!mobile) B.fan([-12.55, 1.9, -2.4], [0, 0, 1], [0, 1, 0], 2.6, 1.9, 14, warm(0.24), TRAIN)
+  B.halo(-11.5, 0.55, -2.4, 'x', 0.7, 0.4, orange(0.5), TRAIN, mobile ? 6 : 8)
+  B.fan([-12.55, 1.9, -2.4], [0, 0, 1], [0, 1, 0], 2.6, 1.9, mobile ? 10 : 14, warm(0.24), TRAIN)
   B.pool(-6.5, -2.4, 4.5, 0.8, warm(0.08), TRAIN, mobile ? 8 : 12)
 
   // ── ⑤ 黄金归途（D 道 z −4.6 东行）：金堆背后金色晕光 + 闪点、脚下金光池、南墙暖光；宝箱金光（通道 5，跟盖子） ──
-  const piles = mobile ? [1] : [-1, 2, 5]
+  const piles = [-1, 2, 5]
   for (const x of piles) {
     B.halo(x, 1.35, -3.82, 'z', 0.85, 0.6, gold(0.5), GOLD, mobile ? 8 : 12)
     B.pool(x, -4.4, 1.1, 0.7, gold(0.3), GOLD, mobile ? 8 : 10)
+    B.halo(x, 1.1, -5.55, 'z', 1.7, 1.1, gold(0.08), GOLD, mobile ? 10 : 14)
     if (!mobile) {
-      B.halo(x, 1.1, -5.55, 'z', 1.7, 1.1, gold(0.08), GOLD, 14)
       for (let i = 0; i < 2; i++) {
         const sx = x + (R() - 0.5) * 0.6
         const sy = 1.35 + R() * 0.35
@@ -219,7 +217,7 @@ export function createActView(mobile: boolean): ActView {
     // 宝箱金光：箱口一片 + 往上两片交叉的光柱 + 朝车道的晕光
     const [cx, cy, cz] = CHEST.at
     const top = cy + 0.5
-    B.fan([cx, top, cz], [Math.cos(CHEST.ry), 0, -Math.sin(CHEST.ry)], [Math.sin(CHEST.ry), 0, Math.cos(CHEST.ry)], 0.4, 0.24, 8, col(0xfff0c0, 1.0), CH_CHEST)
+    B.fan([cx, top, cz], [Math.cos(CHEST.ry), 0, -Math.sin(CHEST.ry)], [Math.sin(CHEST.ry), 0, Math.cos(CHEST.ry)], 0.4, 0.24, mobile ? 6 : 8, col(0xfff0c0, 1.0), CH_CHEST)
     const g0 = gold(0.6)
     for (const [ux, uz] of [[1, 0], [0, 1]] as const) {
       B.quad([cx - ux * 0.32, top, cz - uz * 0.32], [cx - ux * 0.55, top + 1.6, cz - uz * 0.55], [cx + ux * 0.55, top + 1.6, cz + uz * 0.55], [cx + ux * 0.32, top, cz + uz * 0.32], g0, BLACK, BLACK, g0, CH_CHEST)

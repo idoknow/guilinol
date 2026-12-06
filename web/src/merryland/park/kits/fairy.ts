@@ -14,6 +14,7 @@ import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import type { Kit, Place } from './legacy.ts'
 import { MLD_LAND_TONES } from '../style/palette.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 /** C3 梦幻区夸张系数（单一出处；调用方乘进参数）。 */
 export const FAIRY_EXAGGERATION = { spire: 1.5, taper: 0.85, candy: 1.3, frame: 1.4 } as const
@@ -158,8 +159,8 @@ export function cartoonWindow(p: Place, k: Kit, x: number, y: number, z: number,
   const n = p.neon.at(x, y, z, ry)
   const r = w / 2
   f.box(frame, w + ft * 2, h + ft, 0.12, 0, -ft / 2, 0)
-  n.box(0xffe2a8, w, h, 0.06, 0, 0, 0.05)
-  n.geo(0xffe2a8, new THREE.CircleGeometry(r, mobile ? 4 : 8, 0, Math.PI), 0, h / 2, 0.05)
+  n.box(WINDOW_GLASS, w, h, 0.06, 0, 0, 0.05)
+  n.geo(WINDOW_GLASS, new THREE.CircleGeometry(r, mobile ? 4 : 8, 0, Math.PI), 0, h / 2, 0.05)
   if (!mobile) f.geo(frame, new THREE.RingGeometry(r, r + ft, 8, 1, 0, Math.PI), 0, h / 2, 0.08)
   f.box(frame, w + ft * 2 + 0.2, 0.16, 0.32, 0, -h / 2 - ft, 0.1)
 }

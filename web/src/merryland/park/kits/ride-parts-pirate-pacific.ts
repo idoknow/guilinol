@@ -14,6 +14,7 @@ import type { ParkBuild } from '../build.ts'
 import type { SeatFn } from '../life/seats.ts'
 import { createToonMaterial } from '../style/toon.ts'
 import { glow, sign, signH, type AtlasKey, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 export const PART_MAX = 16
 
@@ -236,9 +237,9 @@ export function booth(p: Place, x: number, z: number, ry: number, w: number, d: 
   k.block(wall, w, h, d, 0, 0, 0)
   k.block(roof, w + 0.5, 0.22, d + 0.5, 0, h, 0)
   k.block(0x2a2a2e, w * 0.9, 0.12, d * 0.9, 0, h + 0.22, 0)
-  nk.box(0xbfe6ff, w * 0.8, h * 0.32, 0.06, 0, h * 0.62, d / 2 + 0.02)
-  nk.box(0xbfe6ff, 0.06, h * 0.32, d * 0.6, w / 2 + 0.02, h * 0.62, 0)
-  nk.box(0xbfe6ff, 0.06, h * 0.32, d * 0.6, -w / 2 - 0.02, h * 0.62, 0)
+  nk.box(WINDOW_GLASS, w * 0.8, h * 0.32, 0.06, 0, h * 0.62, d / 2 + 0.02)
+  nk.box(WINDOW_GLASS, 0.06, h * 0.32, d * 0.6, w / 2 + 0.02, h * 0.62, 0)
+  nk.box(WINDOW_GLASS, 0.06, h * 0.32, d * 0.6, -w / 2 - 0.02, h * 0.62, 0)
   k.box(0x3a3f47, w * 0.7, 0.12, 0.45, 0, h * 0.42, d / 2 + 0.2)
   for (let i = 0; i < 3; i++) nk.box([0xff3b30, 0x34c759, 0xffcc00][i], 0.1, 0.06, 0.1, -0.3 + i * 0.3, h * 0.42 + 0.09, d / 2 + 0.25)
   k.block(0x5a4a3a, 0.8, 2.0, 0.06, w / 2 - 0.6, 0, -d / 2 - 0.02)
