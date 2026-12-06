@@ -53,7 +53,7 @@ body[data-home] :is(.hud-me,.dock,.sky-ui,.hint,footer,.walk-ui,.vehicle-action,
 .home-seal{position:absolute;left:4.7%;bottom:0;width:41.7%;margin:0}
 .home-seal img{display:block;width:100%;height:auto}
 
-/* 目录：三行，发丝线分隔。行、发丝线、悬停底色、焦点框四者同宽，左右对齐；内容在行内缩进 12px */
+/* 目录：两行（联机 / 游览），发丝线分隔。行、发丝线、悬停底色、焦点框四者同宽，左右对齐；内容在行内缩进 12px */
 .home-modes{display:grid;margin:0}
 /* 目录上沿 = 一笔桂林山水线（home-skyline.svg：左起象鼻山、背上普贤塔、鼻下水月洞，漓江水面，一簇峰林，最高是独秀峰）。
    山靠右，左边是一条平水线；底边 y=39.5 就是第一行的上发丝线，所以第一行不再画自己的上线。书名在山上，目录在水里。
@@ -70,11 +70,10 @@ body[data-home] :is(.hud-me,.dock,.sky-ui,.hint,footer,.walk-ui,.vehicle-action,
   transition:background var(--ui-fast)}
 .home-mode:hover{background:var(--ui-fill)}
 .home-mode:focus-visible{outline:2px solid var(--ui-focus);outline-offset:-2px;border-radius:var(--ui-r-ctl)}
-/* 三枚肖形印：不再刻「联 / 游 / 街」（模式名就在右边），各刻一处桂林——
-   联机 = 日月双塔（两塔并立杉湖，月牙挂在月塔上）；游览 = 象鼻山（鼻插漓江、水月洞、背上普贤塔，洞影合成一轮圆）；
-   单人 = 漓江竹筏（一人斗笠蓑衣撑篙，身后两座峰）。
+/* 两枚肖形印：不再刻「联 / 游」（模式名就在右边），各刻一处桂林——
+   联机 = 日月双塔（两塔并立杉湖，月牙挂在月塔上）；游览 = 象鼻山（鼻插漓江、水月洞、背上普贤塔，洞影合成一轮圆）。
    画面是 home-seal-*.svg 遮罩，颜色取 currentColor：朱印上是纸色，墨印上是 --ui-text-2，悬停上朱，续游当前行变朱印，规则都不用改。
-   外框仍是石刻残边遮罩（home-seal.svg：四角磨圆、三处崩口），三枚各歪一点，不是同一个模子压出来的 */
+   外框仍是石刻残边遮罩（home-seal.svg：四角磨圆、三处崩口），略歪一点，不是同一个模子压出来的 */
 .home-mode-seal{position:relative;font-size:23px;-webkit-mask:url("./home-seal.svg") center/100% 100% no-repeat;mask:url("./home-seal.svg") center/100% 100% no-repeat}
 .home-mode-seal::before{content:"";position:absolute;inset:0;background:currentColor}
 .home-mode--mp .home-mode-seal::before{-webkit-mask:url("./home-seal-mp.svg") center/100% 100% no-repeat;mask:url("./home-seal-mp.svg") center/100% 100% no-repeat}
@@ -240,8 +239,8 @@ kbd{display:inline-block;min-width:1.5em;padding:1px 5px;margin:0 1px;border-rad
   .home-resume-row{padding:0 12px 4px calc(12px + 30px + var(--ui-s-3));margin-top:-4px}
   .home-foot{padding-bottom:calc(6px + env(safe-area-inset-bottom));padding-left:calc(clamp(20px,5vw,56px) + env(safe-area-inset-left))}
 }
-/* --- 手机收起（IDOK-468）：竖屏和横屏手机默认只留「印章 + 模式名 + 动作」，联机那行保留一句说明（主推）。
-   游览 / 单人的说明、底部链接、署名收进「更多」；钱包、印章进度、在线人数、续游是状态，始终显示。
+/* --- 手机收起（IDOK-468 / IDOK-1129）：竖屏和横屏手机默认只留「印章 + 模式名 + 动作」，联机那行保留一句说明（主推）。
+   游览说明、底部链接、署名与单人注脚收进「更多」（仅已在单人模式里打开暂停菜单时露出底栏「继续单人」）；钱包、印章进度、在线人数、续游是状态，始终显示。
    唯一状态 = .home-more 的 aria-expanded；桌面不显示按钮，内容始终展开。 ---------------------------------- */
 .home-more{display:none}
 @media (max-width:760px),(max-height:520px) and (orientation:landscape){
@@ -252,9 +251,10 @@ kbd{display:inline-block;min-width:1.5em;padding:1px 5px;margin:0 1px;border-rad
   .home-more::after{content:"";width:6px;height:6px;margin:-3px 0 0 2px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform var(--ui-fast)}
   .home-more[aria-expanded=true]::after{margin-top:3px;transform:rotate(-135deg)}
   .home-more:hover{color:var(--ui-text);background:none}
-  /* 展开时链接重新播一次进场动画：去掉首屏错落的 180ms 延迟，点了立刻出来 */
+  /* 展开时链接重新播一次进场动画：去掉首屏错落的 140ms 延迟，点了立刻出来 */
   .home:has(.home-more[aria-expanded=true]) .home-links{animation-delay:0ms}
-  .home-main:has(.home-more[aria-expanded=false]){min-height:100dvh}
+  .home:not(.resume) .home-main:has(.home-more[aria-expanded=false]),
+  .home.resume:not(:has(.home-solo-link.is-current)) .home-main:has(.home-more[aria-expanded=false]){min-height:100dvh}
 }
 /* 竖屏：「更多」紧跟目录下方；书名上方的 margin:auto 把整组推到拇指区，展开后链接也跟在目录下面 */
 @media (max-width:760px){

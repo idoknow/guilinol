@@ -74,13 +74,18 @@ export interface EntryFsEnv{
 }
 
 const DESKTOP_UA_PLATFORM=/^(windows|macos|linux|chrome os|chromium os|freebsd|openbsd|netbsd)$/i
+const MOBILE_UA_PLATFORM=/^(android|ios|harmonyos)$/i
 
 /** True for desktop / laptop PCs (including Windows touchscreen laptops / 2-in-1s in tablet mode and desktop browsers with touch). */
 export function isDesktopDevice(env:Pick<EntryFsEnv,'maxTouchPoints'|'pointerCoarse'|'anyPointerFine'|'anyHover'|'userAgent'|'uaPlatform'>):boolean{
   if(env.uaPlatform&&DESKTOP_UA_PLATFORM.test(env.uaPlatform))return true
-  if(/Windows NT|Win64|WOW64|CrOS|X11/i.test(env.userAgent))return true
-  if(/Linux/i.test(env.userAgent)&&!/Android/i.test(env.userAgent))return true
-  if(/Macintosh|Mac OS X/i.test(env.userAgent)&&env.maxTouchPoints<=1)return true
+  // Android browsers in "Desktop site" mode spoof X11/Linux in userAgent while uaPlatform still reports Android.
+  const mobilePlatform=!!(env.uaPlatform&&MOBILE_UA_PLATFORM.test(env.uaPlatform))
+  if(!mobilePlatform){
+    if(/Windows NT|Win64|WOW64|CrOS|X11/i.test(env.userAgent))return true
+    if(/Linux/i.test(env.userAgent)&&!/Android/i.test(env.userAgent))return true
+    if(/Macintosh|Mac OS X/i.test(env.userAgent)&&env.maxTouchPoints<=1)return true
+  }
   if(env.anyPointerFine||env.anyHover)return true
   if(!env.pointerCoarse||env.maxTouchPoints<=0)return true
   return false
@@ -106,7 +111,7 @@ export function browserEntryFsEnv(pointerType?:string):EntryFsEnv{
 export function shouldAutoFullscreenOnEntry(env:EntryFsEnv):boolean{
   if(!env.autoFullscreen)return false
   if(isDesktopDevice(env))return false
-  if(env.pointerType!==undefined&&env.pointerType!=='touch')return false
+  if(env.pointerType!=='touch')return false
   return true
 }
 

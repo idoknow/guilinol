@@ -325,11 +325,25 @@ test('IDOK-1129: desktop PCs never auto-fullscreen on entry, even with touchscre
   assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, anyHover: true}), false)
 })
 
-test('IDOK-1129: phone finger tap honours autoFullscreen, while mouse/pen/keyboard clicks never auto-fullscreen', () => {
+test('IDOK-1129: phone finger tap honours autoFullscreen, while mouse/pen/keyboard/missing pointerType never auto-fullscreen', () => {
   assert.equal(isDesktopDevice(ANDROID_PHONE), false)
   assert.equal(shouldAutoFullscreenOnEntry(ANDROID_PHONE), true)
   assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, autoFullscreen: false}), false)
   assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: 'mouse'}), false)
   assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: 'pen'}), false)
   assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: ''}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: undefined}), false)
+})
+
+test('IDOK-1129: Android desktop-site mode (uaPlatform=Android with X11/Linux UA) keeps touch eligibility unless fine pointer/hover is present', () => {
+  const androidDesktopSite = {
+    ...ANDROID_PHONE,
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    uaPlatform: 'Android',
+  }
+  assert.equal(isDesktopDevice(androidDesktopSite), false)
+  assert.equal(shouldAutoFullscreenOnEntry(androidDesktopSite), true)
+  assert.equal(shouldAutoFullscreenOnEntry({...androidDesktopSite, anyPointerFine: true}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...androidDesktopSite, anyHover: true}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...androidDesktopSite, pointerType: 'mouse'}), false)
 })

@@ -193,8 +193,76 @@ try {
       if (captureDir) { await page.waitForTimeout(400); await page.screenshot({path:`${captureDir}/${name}-more.png`}) } // 等链接进场动画走完
       await page.click('.home-more')
       assert.equal((await fold()).expanded, 'false', `${name}: 收起 folds back`)
+
+      // IDOK-1129：手机端已在单人模式里打开暂停菜单（.home.resume + .home-solo-link.is-current）且「更多」折叠时，
+      // 底栏与「继续单人」必须完整落在首屏视口内，不能被 .home-main{min-height:100dvh} 顶出底边。
+      const soloResume = await page.evaluate(() => {
+        const home = document.querySelector('.home')
+        const solo = document.querySelector('.home-solo-link')
+        const soloGo = document.querySelector('.home-go--solo')
+        const foot = document.querySelector('.home-foot')
+        const prevText = soloGo.textContent
+        home.classList.add('resume')
+        solo.classList.add('is-current')
+        soloGo.textContent = '继续单人'
+        const sr = solo.getBoundingClientRect()
+        const fr = foot.getBoundingClientRect()
+        const out = {
+          footDisplay: getComputedStyle(foot).display,
+          soloHeight: sr.height,
+          soloBottom: sr.bottom,
+          footBottom: fr.bottom,
+          innerHeight,
+        }
+        home.classList.remove('resume')
+        solo.classList.remove('is-current')
+        soloGo.textContent = prevText
+        return out
+      })
+      assert.equal(soloResume.footDisplay, 'flex', `${name}: solo resume menu reveals footer on phone`)
+      assert.ok(soloResume.soloHeight > 10, `${name}: solo resume link has visible height`)
+      assert.ok(soloResume.soloBottom <= viewport.height + 2,
+        `${name}: solo resume link must stay within viewport (${soloResume.soloBottom.toFixed(1)} <= ${viewport.height})`)
+      assert.ok(soloResume.footBottom <= viewport.height + 2,
+        `${name}: solo resume footer must stay within viewport (${soloResume.footBottom.toFixed(1)} <= ${viewport.height})`)
     }
   }
+
+  // 额外用触屏粗指针上下文验证手机端单人暂停态（覆盖 @media (pointer:coarse) 的点击区扩张规则）
+  const touchCtx = await browser.newContext({viewport:{width:390, height:844}, hasTouch:true, isMobile:true})
+  const touchPage = await touchCtx.newPage()
+  await touchPage.route('**/api/t', route => route.fulfill({status:204}))
+  await touchPage.route('**/favicon.ico', route => route.fulfill({status:204}))
+  await touchPage.route('**/api/live', route => route.fulfill({json:{online:24, mp:12}}))
+  await touchPage.route('**/api/me', route => route.fulfill({status:401, json:{error:{code:'unauthorized'}}}))
+  await touchPage.goto(origin, {waitUntil:'domcontentloaded', timeout:90000})
+  await touchPage.waitForSelector('.home.show', {timeout:30000})
+  for (const [name, viewport] of [['touch-phone', {width:390, height:844}], ['touch-small', {width:360, height:640}], ['touch-landscape', {width:844, height:390}]]) {
+    await touchPage.setViewportSize(viewport)
+    const soloResume = await touchPage.evaluate(() => {
+      const home = document.querySelector('.home')
+      const solo = document.querySelector('.home-solo-link')
+      const soloGo = document.querySelector('.home-go--solo')
+      const foot = document.querySelector('.home-foot')
+      const prevText = soloGo.textContent
+      home.classList.add('resume')
+      solo.classList.add('is-current')
+      soloGo.textContent = '继续单人'
+      const sr = solo.getBoundingClientRect()
+      const fr = foot.getBoundingClientRect()
+      const out = {soloBottom: sr.bottom, footBottom: fr.bottom, soloHeight: sr.height}
+      home.classList.remove('resume')
+      solo.classList.remove('is-current')
+      soloGo.textContent = prevText
+      return out
+    })
+    assert.ok(soloResume.soloHeight > 10, `${name}: solo resume link visible`)
+    assert.ok(soloResume.soloBottom <= viewport.height + 2,
+      `${name}: touch solo resume link fits viewport (${soloResume.soloBottom.toFixed(1)} <= ${viewport.height})`)
+    assert.ok(soloResume.footBottom <= viewport.height + 2,
+      `${name}: touch solo resume footer fits viewport (${soloResume.footBottom.toFixed(1)} <= ${viewport.height})`)
+  }
+  await touchCtx.close()
 
   assert.deepEqual(errors, [], 'home page must not throw errors')
   console.log('Home multiplayer-first hierarchy, solo demotion, focus defaults, phone fold and responsive layout passed')
