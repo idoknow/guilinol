@@ -934,14 +934,14 @@ body[data-shop-open] .gl-mission-result { display: none; }
   .mr-pay b { font-size: 22px; }
   .gl-mission-result footer button { height: 34px; font-size: 12px; letter-spacing: .06em; }
 }
-/* 横屏手机：放在任务条原位（右上，工具栏左边），同样紧凑 */
+/* 横屏手机：右上是工具栏和小地图、右下是动作键，任务条已占右侧；结算卡放左列「视野」牌下方、摇杆上方，
+   不越过屏幕中线，也不压工具栏。任务结束后导航卡已收起，这一格是空的。 */
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 500px) {
   .gl-mission-result {
-    left: auto;
-    right: calc(122px + env(safe-area-inset-right));
-    top: calc(46px + env(safe-area-inset-top));
+    left: calc(12px + env(safe-area-inset-left));
+    top: calc(112px + env(safe-area-inset-top));
     transform: none;
-    width: 264px;
+    width: min(272px, calc(50vw - 40px));
     padding: 9px 11px;
     gap: 6px;
     animation-name: gl-result-in-side;
@@ -951,9 +951,6 @@ body[data-shop-open] .gl-mission-result { display: none; }
   .gl-mission-result .mr-goal small { display: none; }
   .mr-pay b { font-size: 21px; }
   .gl-mission-result footer button { height: 32px; font-size: 12px; letter-spacing: .06em; }
-}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height: 430px) {
-  .gl-mission-result { right: calc(182px + env(safe-area-inset-right)); top: calc(56px + env(safe-area-inset-top)); }
 }
 @keyframes gl-result-in-side {
   from { opacity: 0; transform: translateY(-8px); }
