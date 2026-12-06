@@ -256,14 +256,15 @@ function attraction(id: PacificQueueId, name: string, site: string, spur: Spur, 
 export const PACIFIC_EXITS = {
   bungee: [S.bungee.x + S.bungee.r + 2.1, S.bungee.z - 3.2],
   surf: [S.surfStation.x + S.surfStation.hw + 1.5, S.surfStation.z + 5],
-  coaster: [S.coasterStation.x + S.coasterStation.hw - 5.5, S.coasterStation.z - S.coasterStation.hd - 2.5],
+  // V2 台阶互换（12-06）：入口走东台阶（x 164）、出口走西台阶（x 156.5，让开 x 157 立柱）；出口闸在西台阶脚正北 ≈ 2 m
+  coaster: [S.coasterStation.x - 0.5, S.coasterStation.z - S.coasterStation.hd - 4],
   laser: [S.laserPool.x - S.laserPool.r - 3.5, S.laserPool.z - 3.4],
 } as const satisfies Record<string, XZ>
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
   { ...attraction('bungee', '蹦极跳', 'bungee', PACIFIC_SPURS.bungee, 2, 30, 3, PACIFIC_EXITS.bungee), entrance: [86, 47] },
   { ...attraction('surf', '飞艇冲浪', 'surfStation', PACIFIC_SPURS.surf, 16, 50, 2, PACIFIC_EXITS.surf), entrance: [114, 21] },
-  { ...attraction('coaster', '破浪过山车', 'coasterStation', PACIFIC_SPURS.coaster, 16, 48, 3, PACIFIC_EXITS.coaster), entrance: [155, 80] },
+  { ...attraction('coaster', '破浪过山车', 'coasterStation', PACIFIC_SPURS.coaster, 16, 48, 3, PACIFIC_EXITS.coaster), entrance: [164, 78.6] },
   { id: 'pacific.laser', name: '镭射战船', land: 'pacific', kind: 'ride', site: 'laserPool', entrance: [97, 92], exit: PACIFIC_EXITS.laser, queue: [], capacity: 8, cycleS: 60, thrill: 1 },
 ]
 

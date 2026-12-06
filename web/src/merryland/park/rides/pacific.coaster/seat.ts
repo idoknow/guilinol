@@ -4,7 +4,7 @@
  * - 座表：每节客车两座全给（V2-A 起不摆假人，座上是坐进来的人流游客）；前到后、外侧先站台侧后。0 号车外侧座 = 原相机座，仍是首座。
  *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）实座 = 客车节数 × 2：双档都 COASTER_CARS = 8 节 = 16 座 = capacity 16
  *   （V2-A 线起移动档也挂满 8 节，部件同一个 partRig 合批 0 新增 DC；不再取模回绕叠座）。分组座位布局见 life/ride-groups.ts SEAT_LAYOUT。
- * - 上座（stage = seating）：不让框架直线插值穿台阶 / 站台栏，自带一条走位：上客点 → 台阶（立柱西侧）→ 站台 → 沿台走到本车厢
+ * - 上座（stage = seating）：不让框架直线插值穿台阶 / 站台栏，自带一条走位：上客点 → 东台阶（x 164，让开 x 162.5 立柱）→ 站台 → 沿台走到本车厢
  *   → 跨进座位；按自己的时钟在停站剩余时间内走完（≤ 2.4 m/s），走完贴在活座位上。
  * - 乘坐 / 落站：座位随车（部件矩阵 × 眼位）。
  */
@@ -26,17 +26,22 @@ type PoseFn = (t: number, i: number, out: THREE.Matrix4) => void
 const EYE_M = 1.6
 /** 站台面（站台轨面 + 0.15，coaster.ts drawStation top）。 */
 const DECK_Y = COASTER_STATION_Y + 0.15
-/** 入口台阶：台阶脚 / 台阶顶 z，走位 x（让开台阶口那根站房立柱 x 157）。 */
+/**
+ * 入口台阶（V2 台阶互换后 = 东台阶，lands/pacific/coaster.ts drawStation x 163.2–164.8）：台阶脚 / 台阶顶 z，走位 x 164（台阶中线，离 x 162.5 立柱 1.5 m）。
+ * 互换前入口在西台阶（x 156.5）、迷宫在东：引道与出口线必在西台阶脚交叉（dress/ENCL-PLAN「越界建议」）。
+ */
 const STAIR_Z0 = 79.4
 const STAIR_Z1 = 83.95
-const STAIR_X = 156.5
+const STAIR_X = 164
 /** 站台上横走的 z（离北沿立柱 0.9 m）与靠车沿 z（黄线内）。 */
 const DECK_WALK_Z = 84.9
 const DECK_EDGE_Z = 86.9
+/** 站台上斜走插点间距（m）：一段不跨过两根北沿立柱的间距（5.5 m）。 */
+const DECK_STEP_M = 5
 /** 上客点（flow.load 缺省时 = 台阶脚前）。 */
-const LOAD: readonly [number, number] = flow.load ?? [155.4, 79.1]
-/** 出口台阶（lands/pacific/coaster.ts drawStation 出口口 x 163.1–164.9、宽 1.6，台阶顶 z 83.95、台阶脚 z 79.4）。 */
-const EXIT_STAIR_X = 164
+const LOAD: readonly [number, number] = flow.load ?? [164, 79.0]
+/** 出口台阶（V2 互换后 = 西台阶，drawStation x 156.1–157.9、宽 1.8，台阶顶 z 83.95、台阶脚 z 79.4）：走位 x 156.5（让开台阶口 x 157 立柱）。 */
+const EXIT_STAIR_X = 156.5
 const EXIT_STAIR_TOP_Z = 83.95
 const EXIT_STAIR_FOOT_Z = 79.4
 /** 下客通道起点世界 xz：取 flow.unload（镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红）。 */
@@ -73,8 +78,9 @@ export function dwellLeft(t: number): number {
 }
 
 /**
- * 上座走位折线（世界 / 园区 root 系，y = 眼高）：上客点 → 台阶脚 → 台阶顶 → 站台 → 本车厢正对的站台沿 → （外侧座先跨过站台侧座）→ 座位。
- * seat / rSeat = 目标座与同车站台侧座的眼位（停站时）。
+ * 上座走位折线（世界 / 园区 root 系，y = 眼高）：上客点 → 台阶脚 → 台阶顶 → 站台横走线 → 斜走到本车厢正对的站台沿 → （外侧座先跨过站台侧座）→ 座位。
+ * 东台阶在车头端、尾车离台阶 14 m：先横走再直角折向车沿，尾车要在 8 s 停站里快步 > 4.5 m/s；斜走省 ≈ 1.9 m（z 只增不减，离北沿立柱始终 ≥ 0.9 m）。
+ * 斜走段按 DECK_STEP_M 插点。seat / rSeat = 目标座与同车站台侧座的眼位（停站时）。
  */
 export function boardPath(seat: THREE.Vector3, rSeat: THREE.Vector3, outer: boolean): THREE.Vector3[] {
   const [lx, lz] = LOAD
@@ -84,9 +90,11 @@ export function boardPath(seat: THREE.Vector3, rSeat: THREE.Vector3, outer: bool
     new THREE.Vector3(STAIR_X, Math.max(0, groundHeight(STAIR_X, STAIR_Z0 - 0.15)) + EYE_M, STAIR_Z0 - 0.15),
     new THREE.Vector3(STAIR_X, deck, STAIR_Z1),
     new THREE.Vector3(STAIR_X, deck, DECK_WALK_Z),
-    new THREE.Vector3(seat.x, deck, DECK_WALK_Z),
-    new THREE.Vector3(seat.x, deck, DECK_EDGE_Z),
   ]
+  const dx = seat.x - STAIR_X
+  const dz = DECK_EDGE_Z - DECK_WALK_Z
+  const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / DECK_STEP_M))
+  for (let i = 1; i <= n; i++) pts.push(new THREE.Vector3(STAIR_X + (dx * i) / n, deck, DECK_WALK_Z + (dz * i) / n))
   if (outer) pts.push(new THREE.Vector3(rSeat.x, Math.max(rSeat.y, seat.y) + 0.15, rSeat.z))
   pts.push(seat.clone())
   // 去掉重合点（座位正对台阶时）

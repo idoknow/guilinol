@@ -78,6 +78,12 @@ export function planCoaster(extra: readonly MldObstacle[], edgeDist: LayoutCtx['
   const avoid: XZ[][] = [[[ux, uz], exit, [exit[0] + ((exit[0] - ux) / el) * 1.5, exit[1] + ((exit[1] - uz) / el) * 1.5]]]
   if (head) avoid.push(queueConn(maze, head))
   for (const q of gates) if (q !== head && flow.load) avoid.push([q, flow.load])
+  // 引道（闸 → 迷宫口）：V2 台阶互换后上客闸在东台阶，引道斜贴迷宫西沿进口；迷宫口位置不进碰撞表，按闸最近的两个迷宫角夹住引道
+  for (const q of gates) {
+    const cs = ([[0, 0], [maze.depth, 0], [0, maze.width], [maze.depth, maze.width]] as const).map(([s, t]) => mazeAt(maze, s, t))
+    cs.sort((a, b) => Math.hypot(a[0] - q[0], a[1] - q[1]) - Math.hypot(b[0] - q[0], b[1] - q[1]))
+    avoid.push([q, cs[0]], [q, cs[1]])
+  }
   let parasols = pickParasols(ctx, maze, arch, avoid, 2.4)
   const torches = pickTorches(ctx, maze, arch, avoid)
   let shrubs = pickShrubs(ctx, maze, arch, avoid, 1.8, [...parasols, ...torches])

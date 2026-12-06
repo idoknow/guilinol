@@ -84,9 +84,9 @@ test('破浪过山车 unseatPath：桌面 16 座与移动 10 座全走出口台�
       for (const idx of [1, 2, 3, 4]) {
         assert.ok(outsideDist(deck, p1[idx][0], p1[idx][1]) <= 0, `cars=${cars} slot ${slot} P${idx} 不在站台内`)
       }
-      // 台阶段 P4→P5 沿 x = 164；P5 与末点落地（h = 0）
-      assert.equal(p1[4][0], 164)
-      assert.equal(p1[5][0], 164)
+      // 台阶段 P4→P5 沿 x = 156.5（V2 互换后出口 = 西台阶）；P5 与末点落地（h = 0）
+      assert.equal(p1[4][0], 156.5)
+      assert.equal(p1[5][0], 156.5)
       assert.equal(p1[5][2] ?? 0, 0)
       const last = p1[p1.length - 1]
       assert.equal(last[2] ?? 0, 0)
@@ -252,4 +252,23 @@ test('破浪过山车 unseatPath 多周期停稳：双档连续三周期同相�
       }
     }
   }
+})
+
+test('破浪过山车 V2 台阶互换：上客闸 / 上客点 / 上座走位在东台阶（x 164），下客点与出口在西台阶（x 156.5）', async () => {
+  const THREE = await import('three')
+  const flow = (await import('./flow.ts')).default
+  const { boardPath, COASTER_UNSEAT_EXIT } = await import('./seat.ts')
+  const { PACIFIC_SPEC, PACIFIC_EXITS } = await import('../../lands/pacific/spec.ts')
+  const a = PACIFIC_SPEC.attractions.find(x => x.id === 'pacific.coaster')
+  assert.equal(a.entrance[0], 164, `入口闸 x ${a.entrance[0]}（应在东台阶）`)
+  assert.equal(PACIFIC_EXITS.coaster[0], 156.5, `出口 x ${PACIFIC_EXITS.coaster[0]}（应在西台阶）`)
+  assert.deepEqual(flow.load, [164, 79.0])
+  assert.deepEqual(flow.unload, [156.5, 79.0])
+  assert.deepEqual(COASTER_UNSEAT_EXIT, [156.5, 79.0])
+  // 尾车（离东台阶最远）外侧座：折线从上客点起、沿东台阶上站台；站台段离北沿立柱（z 84）≥ 0.9 m
+  const seat = new THREE.Vector3(149.65 - 0.34, 3, 88)
+  const p = boardPath(seat, new THREE.Vector3(149.65 + 0.34, 3, 88), true)
+  assert.ok(Math.hypot(p[0].x - 164, p[0].z - 79) < 1e-6, `首点 ${p[0].x},${p[0].z}`)
+  for (const i of [1, 2, 3]) assert.equal(p[i].x, 164, `第 ${i} 点不在东台阶 x ${p[i].x}`)
+  for (let i = 3; i < p.length - 2; i++) assert.ok(p[i].z >= 84.9 - 1e-9, `站台段第 ${i} 点贴立柱 z ${p[i].z}`)
 })
