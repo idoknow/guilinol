@@ -57,6 +57,7 @@ import {avatar} from '../look/avatar'
 import {bikeConfig, carConfig, EBIKE_SHARED_MAX_KMH, walkConfig as cfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal, type EbikeUpgradeMods} from './config'
 import {createStaminaController, type StaminaSnapshot} from './stamina'
 import {createPhysics} from './physics'
+import {escapeCrease} from './crease-escape'
 import {playerSupport} from './support'
 import {BICYCLE_AXLES, EBIKE_AXLES, createTwoWheelGround} from './two-wheel-ground'
 import {
@@ -3595,8 +3596,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       let substepHit:''|'collision'|'building'=''
       let substepBlocked=false
       if(spatialSubs===1){
-        sim.controller.computeColliderMovement(sim.capsule,{x:stepDx,y:velocity*step,z:stepDz},undefined,undefined,filterRoad)
+        const desired={x:stepDx,y:velocity*step,z:stepDz}
+        sim.controller.computeColliderMovement(sim.capsule,desired,undefined,undefined,filterRoad)
         move=sim.controller.computedMovement()
+        if(!aboardGround&&grounded)move=escapeCrease(sim.controller,sim.capsule,desired,move,filterRoad)??move
         next={x:pos.x+move.x,y:pos.y+move.y,z:pos.z+move.z}
         if(rides?.bike&&Math.abs(bikeSpeed)>1e-4){
           const bikeSign=bikeSpeed>=0?1:-1,dirX=wish.x*bikeSign,dirZ=wish.y*bikeSign

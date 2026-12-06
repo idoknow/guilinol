@@ -15,7 +15,9 @@ export async function stationWalk(page) {
       back, ramp, platformSide, platform, platformSide, stairSide,
       stairs, landing, bridge, landing, stairs, stairSide, platformSide,
       ramp, back, exit, [-2143.95, 1768.37],
-      [-2098.646, 1799.15], [-2079, 1802.9],
+      // End on the at-grade Zhongshan South Road link (OSM 246520686). The trunk carriageway at x -2079
+      // climbs to the Shanghai Road interchange here and sits 1.4 m above the pavement behind a wall.
+      [-2098.646, 1799.15], [-2087.7, 1802.9],
     ]
     walk.leave()
     if (!(await walk.enter(...exit, 0, 'station')))
