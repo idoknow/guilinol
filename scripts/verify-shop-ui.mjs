@@ -256,9 +256,19 @@ async function measureShop(page, vp, {street}) {
 
     const buttons = [
       ...document.querySelectorAll(
-        '.shop-footer button:not([hidden]), .shop-tabs button, .shop-outfit-bar:not([hidden]) button, .shop-style-filter:not([hidden]) button',
+        '.shop-footer button:not([hidden]), .shop-tabs button, .shop-outfit-bar:not([hidden]) button, .shop-style-filter:not([hidden]) button, .shop-stage-views:not([hidden]) button',
       ),
     ]
+    const stageViewsEl = document.querySelector('.shop-stage-views')
+    const orbitPillEl = document.querySelector('.shop-orbit-pill')
+    if (shown(stageViewsEl) && shown(orbitPillEl)) {
+      const vr = stageViewsEl.getBoundingClientRect()
+      const pr = orbitPillEl.getBoundingClientRect()
+      if (!inside(vr, stage)) barIssues.push('stage views outside stage')
+      if (intersect(vr, drawer) > 0) barIssues.push('stage views overlap drawer')
+      if (intersect(vr, pr) > 1) barIssues.push('stage views overlap orbit pill')
+      if (bar && intersect(vr, bar) > 1) barIssues.push('stage views overlap draft bar')
+    }
     const tooSmall = buttons
       .map(b => ({text: b.textContent.trim(), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height)}))
       .filter(b => b.h < minTouch || b.w < minTouch)

@@ -1669,6 +1669,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
       if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
+      if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
