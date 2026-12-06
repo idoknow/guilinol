@@ -14,6 +14,7 @@ from shapely.prepared import prep
 
 from common import OUT, ll2xz, load_osm
 from traffic_parking import allowed, bake_parking
+from traffic_topology import build_intersections
 from landmarks.jiefang_layout import SPAN_WAYS, deck_level
 
 # Keep surface pedestrian tracks strictly on outer sidewalks around Shizijie (IDOK-412;
@@ -166,7 +167,11 @@ def bake(output, manifest, rendered_roads=None):
     # Streets meeting at each node, including those traffic does not enter (quiet zones, car-free
     # areas): they are still drawn, so where they meet is still a junction to keep parking out of.
     street_arms = defaultdict(set)
+    street_edge_data = defaultdict(list)
+    lane_sources = {}
     sections = {road['way']:road['width'] for road in json.loads((output/'street-report.json').read_text())}
+    road_names = {element['id']:element.get('tags', {}).get('name', '') for element in elements
+                  if element.get('type') == 'way'}
     from dingjiang_structures import motorway_sections
     from rail_sections import motorway_sections as graded_motorways
     # Append the modeled motorway segments after the existing network so every
@@ -238,6 +243,8 @@ def bake(output, manifest, rendered_roads=None):
                 continue
             street_arms[start_id].add(end_id)
             street_arms[end_id].add(start_id)
+            street_edge_data[tuple(sorted((start_id, end_id)))].append(
+                {'way': way['id'], 'width': paved, 'name': tags.get('name', '')})
             if forbidden.intersects(LineString([start,end]).buffer(count*size/2+2)):
                 continue
             for sign in ([-1] if direction=='-1' else [1] if single else [1,-1]):
@@ -257,6 +264,7 @@ def bake(output, manifest, rendered_roads=None):
                     if linear or way['id'] in SPAN_WAYS:
                         lane['gradeSeparated'] = 'linear' if linear else 'jiefang'
                     lanes.append(lane)
+                    lane_sources[lane['id']] = way['id']
                     incoming[tail].append(lane)
 
     # Connect the 4 corner staircase portals linearly from surface grade down to the -4.2m 15-way network
@@ -298,7 +306,12 @@ def bake(output, manifest, rendered_roads=None):
             group.extend(nearby)
         schedule = signal_schedule((lane for ref in group for lane in incoming[ref]), nodes)
         signals.extend(dict(node=ref,group=group[0],offset=group[0]%31,phases=schedule) for ref in group)
-    result = dict(nodes=[node for node in nodes.values() if node['y'] is not None],lanes=lanes,signals=signals,quiet=quiet,walks=walks)
+    intersections, topology_log, legacy_summary = build_intersections(
+        signals, lanes, nodes, street_arms, street_edge_data, lane_sources, road_names, sections)
+    for event in topology_log:
+        print('Traffic topology pair:', json.dumps(event, ensure_ascii=False, separators=(',', ':')))
+    result = dict(nodes=[node for node in nodes.values() if node['y'] is not None],lanes=lanes,
+                  signals=signals,intersections=intersections,quiet=quiet,walks=walks)
     dest = output/'roads'/'graph.json.gz'
     dest.parent.mkdir(exist_ok=True)
     dest.write_bytes(gzip.compress(json.dumps(result, ensure_ascii=False, separators=(',',':')).encode(),mtime=0))
@@ -315,10 +328,13 @@ def bake(output, manifest, rendered_roads=None):
     for (col,row),cell in cells.items():
         refs=cell.pop('refs');cell['nodes']=[nodes[ref] for ref in sorted(refs)]
         cell['signals']=[signal for signal in signals if signal['node'] in refs]
+        cell['intersections']=[intersection for intersection in intersections
+                               if any(node in refs for node in intersection['nodes'])]
         (dest.parent/f'{col}_{row}.json.gz').write_bytes(gzip.compress(json.dumps(cell,separators=(',',':')).encode(),mtime=0))
     (dest.parent/'cells.json').write_text(json.dumps([f'{col}_{row}' for col,row in sorted(cells)]))
     print('Traffic:', {key:len(value) for key,value in result.items()}, dest.stat().st_size, 'bytes')
     bake_parking(output, parking_segments, street_arms, elements, nodes, forbidden, height)
+    print('Traffic topology old/new groups:', json.dumps(legacy_summary, ensure_ascii=False, separators=(',', ':')))
 
 
 if __name__ == '__main__':
