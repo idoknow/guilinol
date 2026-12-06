@@ -1,0 +1,984 @@
+{
+  "controllerId": 2303787615,
+  "counts": {
+    "lanes": 24,
+    "nodes": 12,
+    "signals": 4
+  },
+  "lanes": [
+    {
+      "cls": "secondary",
+      "floor": "ANLtAQAJEv4UAgACCAAGBADkBIADABEKABgAAA==",
+      "from": 2656179145,
+      "heights": [
+        0,
+        154,
+        0.3279354646,
+        154,
+        0.3737212864,
+        154.1,
+        1,
+        154.1
+      ],
+      "id": 3651,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2068.5545,
+          2449.1193,
+          -2056.0303,
+          2448.8124
+        ],
+        [
+          -2014.4867,
+          2447.7946,
+          -1914.6737,
+          2445.3493
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 6484104242,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "APLxAQALAAAHBQDBAr8EAAIDAAEHBAgD/gUCAAQGBgYN/QQC/Q==",
+      "from": 2656179149,
+      "heights": [
+        0,
+        154.39,
+        0.0833194635,
+        154.3,
+        0.1753052057,
+        154.3,
+        0.2672909479,
+        154.2,
+        0.3592766901,
+        154.2,
+        0.4512624323,
+        154.1,
+        0.5432481745,
+        154.1,
+        0.6352339167,
+        154,
+        1,
+        154
+      ],
+      "id": 3937,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2098.4783,
+          2424.3577,
+          -2094.8991,
+          2344.1297
+        ],
+        [
+          -2073.3276,
+          2421.5384,
+          -2070.4631,
+          2357.3294
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2303787615,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "APLxAQAOAQAMEQC5ArEEAAEBAAERCAICAxALAwoABA==",
+      "from": 2656179149,
+      "heights": [
+        0,
+        154.39,
+        0.0848568472,
+        154.3,
+        0.1768425894,
+        154.3,
+        0.2688283316,
+        154.2,
+        0.3608140738,
+        154.2,
+        0.452799816,
+        154.1,
+        0.5447855582,
+        154.1,
+        0.6367713004,
+        154,
+        1,
+        154
+      ],
+      "id": 3938,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2303787615,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "APLxAQAOAQAMEQC5ArEEAAEBAAET8gUD9gEH/AcA/AULBgEDBgIGAAcE/A==",
+      "from": 2656179149,
+      "heights": [
+        0,
+        154.39,
+        0.0863942309,
+        154.3,
+        0.1783799731,
+        154.3,
+        0.2698366256,
+        154.2,
+        0.3661177665,
+        154.2,
+        0.4543371997,
+        154.1,
+        0.546322942,
+        154.1,
+        0.6383086842,
+        154,
+        1,
+        154
+      ],
+      "id": 3939,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2303787615,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AM7vAQALBQAJDQBJtQEAAQMAARUQAwMNAQkGBwMDBAn7BAYBBgQE",
+      "from": 2656179142,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10130,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2093.1861,
+          2464.9456,
+          -2093.0189,
+          2452.2908
+        ],
+        [
+          -2066.2111,
+          2467.0217,
+          -2065.9735,
+          2449.0351
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179145,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AM7vAQALBQAJDQBHsQEAAREMAQX/AQX4AQb/BQn+FAX+",
+      "from": 2656179142,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10131,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179145,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "ANDvAQAMBwAIDQBHsQEAARHzBQX4AQf+FgMB",
+      "from": 2656179142,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10132,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179145,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AJztAf0FAv8ECAYGDf0HAP0BA/sFAPsBBQAFAAABBvsHBvwDAP0ECgUJB/8CBAM=",
+      "from": 2303787615,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10133,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2097.7414,
+          2420.3895,
+          -2098.131,
+          2424.3504
+        ],
+        [
+          -2100.4749,
+          2448.18,
+          -2100.6929,
+          2450.3969
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 8263156339,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AJbtAQQEAAQGBwMSAQMFAgADAgQOAQMKCAY=",
+      "from": 2303787615,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10134,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 8263156339,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AIrtAf0GAPwGDwYDCP4HBvsEAvwCBAAGAAABA/wDAPwIBf8FBwYJDPo=",
+      "from": 2303787615,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10135,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 8263156339,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AJTtAfsBBP4IAv4DCgQIBf4FBAYBCgBOxAEABgoADgwA",
+      "from": 8263156339,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10136,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2099.1476,
+          2468.4427,
+          -2101.1413,
+          2448.1755
+        ],
+        [
+          -2072.4541,
+          2464.0013,
+          -2073.6134,
+          2452.2172
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179141,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AIztAQMKAgMHCgUFAAMDAQYBBgUBFABNwAEAFBgA",
+      "from": 8263156339,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10137,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179141,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AIbtAfwICQYFCv4IBPwBCvQDBPIBFAABBABNwAEACQ4ACwoA",
+      "from": 8263156339,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10138,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179141,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "ANztAQUHAwIEC/oDCAEIBgUDAgQBBAAHAQABBwcEAQcBAQQIAwEECfoDCAEHBgU=",
+      "from": 2656179145,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10184,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2073.5036,
+          2455.8623,
+          -2073.4714,
+          2452.2192
+        ],
+        [
+          -2073.1999,
+          2421.5413,
+          -2073.1668,
+          2417.8051
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 9385960931,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AObtAf4MBf4QAv8FB/4cBPw=",
+      "from": 2656179145,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10185,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 9385960931,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "AOjtAf4WAwIRBwAWBP8=",
+      "from": 2656179145,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 10186,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 9385960931,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "ANDtAQQGAQIECfoFDAMHAgYBCAwEBA0BEgAECAC+AvQDAAgGAAoBAA==",
+      "from": 9385960931,
+      "heights": [
+        0,
+        154,
+        0.3643791584,
+        154,
+        0.4565238256,
+        154.1,
+        0.5486684927,
+        154.1,
+        0.6408131598,
+        154.2,
+        0.7329578269,
+        154.2,
+        0.8222024035,
+        154.3,
+        0.9172471612,
+        154.3,
+        1,
+        154.39
+      ],
+      "id": 10187,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2066.4224,
+          2345.1061,
+          -2068.1215,
+          2423.9888
+        ],
+        [
+          -2091.1742,
+          2356.5331,
+          -2092.5648,
+          2421.094
+        ]
+      ],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179148,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "ANrtAf0XBP0EBv4BA/sBEgADBgC+AvQDAAgGAAoBAA==",
+      "from": 9385960931,
+      "heights": [
+        0,
+        154,
+        0.3651232435,
+        154,
+        0.4572679106,
+        154.1,
+        0.5494125777,
+        154.1,
+        0.6415572449,
+        154.2,
+        0.733701912,
+        154.2,
+        0.8258465791,
+        154.3,
+        0.9179912463,
+        154.3,
+        1,
+        154.39
+      ],
+      "id": 10188,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179148,
+      "width": 3
+    },
+    {
+      "cls": "trunk",
+      "floor": "ANztAQAVBP8GBvkBCgDCAvwDAAgGAAoBAA==",
+      "from": 9385960931,
+      "heights": [
+        0,
+        154,
+        0.3658673285,
+        154,
+        0.4580119957,
+        154.1,
+        0.5501566628,
+        154.1,
+        0.6423013299,
+        154.2,
+        0.7344459971,
+        154.2,
+        0.8265906642,
+        154.3,
+        0.9187353313,
+        154.3,
+        1,
+        154.39
+      ],
+      "id": 10189,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2656179148,
+      "width": 3
+    },
+    {
+      "cls": "secondary",
+      "floor": "AIznAQADCAAQFACZAr4FAAEo/wIN/wEB/wIG/wMFABUi/w==",
+      "from": 8263156342,
+      "heights": [
+        0,
+        153.8,
+        0.0799328512,
+        153.8,
+        0.1832386364,
+        153.9,
+        0.2865444215,
+        153.9,
+        0.3898502066,
+        154,
+        0.4931559917,
+        153.9,
+        0.5964617769,
+        154,
+        1,
+        154
+      ],
+      "id": 42967,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2098.3369,
+          2450.329,
+          -2165.86,
+          2450.1807
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 8263156339,
+      "width": 3
+    },
+    {
+      "cls": "secondary",
+      "floor": "AIDtAQAUIAADAPwEAf4CA/oBAAIBPPgCAwACBP8EBwAKFv4LAgA=",
+      "from": 8263156339,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 42968,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2066.3209,
+          2450.0421,
+          -2068.5647,
+          2449.9239
+        ],
+        [
+          -2098.533,
+          2448.345,
+          -2101.8545,
+          2448.17
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 2656179145,
+      "width": 3
+    },
+    {
+      "cls": "secondary",
+      "floor": "APzwAQAWAAACBQAMBwDgBP0CABALAAED/RQD/wkTAA==",
+      "from": 9385960932,
+      "heights": [
+        0,
+        154.1,
+        0.6245964367,
+        154.1,
+        0.6724261629,
+        154,
+        1,
+        154
+      ],
+      "id": 52433,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2068.1501,
+          2421.95,
+          -2010.4595,
+          2420.6083
+        ],
+        [
+          -1954.8649,
+          2419.3153,
+          -1950.8961,
+          2419.223
+        ],
+        [
+          -1937.8751,
+          2418.9201,
+          -1914.7735,
+          2418.3829
+        ],
+        [
+          -2067.6417,
+          2436.4421,
+          -2065.5044,
+          2436.3924
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 9385960931,
+      "width": 3
+    },
+    {
+      "cls": "secondary",
+      "floor": "AN7tAf8LAf8KEwAEBv8DAf8CEP8BOwEEAfsEAQAQF/8CAfw=",
+      "from": 9385960931,
+      "heights": [
+        0,
+        154,
+        1,
+        154
+      ],
+      "id": 52434,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2100.3633,
+          2423.4357,
+          -2097.9408,
+          2423.4653
+        ],
+        [
+          -2068.1968,
+          2423.8289,
+          -2066.0212,
+          2423.8555
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 2303787615,
+      "width": 3
+    },
+    {
+      "cls": "secondary",
+      "floor": "AJztAf0CAAAOEwAEBfwCAvsFAQMCBPsBEwkBDQADBwCaAr8FABUfAA==",
+      "from": 2303787615,
+      "heights": [
+        0,
+        154,
+        0.4108527132,
+        154,
+        0.5085367396,
+        153.9,
+        0.6097129126,
+        154,
+        0.7108890856,
+        153.9,
+        0.8120652586,
+        153.9,
+        0.9132414316,
+        153.8,
+        1,
+        153.8
+      ],
+      "id": 52435,
+      "kind": "motor",
+      "npcWalks": [
+        [
+          -2156.7827,
+          2448.0505,
+          -2165.86,
+          2448.2422
+        ],
+        [
+          -2097.8113,
+          2422.2995,
+          -2166.7097,
+          2423.7547
+        ]
+      ],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": true,
+      "speedKmh": 40,
+      "street": "建安路",
+      "to": 9385960935,
+      "width": 3
+    }
+  ],
+  "nodes": [
+    {
+      "id": 2303787615,
+      "x": -2087.79,
+      "y": 154,
+      "z": 2431.59
+    },
+    {
+      "id": 2656179141,
+      "x": -2086.21,
+      "y": 154,
+      "z": 2467.17
+    },
+    {
+      "id": 2656179142,
+      "x": -2079.21,
+      "y": 154,
+      "z": 2466.85
+    },
+    {
+      "id": 2656179145,
+      "x": -2078.88,
+      "y": 154,
+      "z": 2441.87
+    },
+    {
+      "id": 2656179148,
+      "x": -2076.92,
+      "y": 154.4,
+      "z": 2344.88
+    },
+    {
+      "id": 2656179149,
+      "x": -2083.91,
+      "y": 154.4,
+      "z": 2344.62
+    },
+    {
+      "id": 6484104242,
+      "x": -1911.53,
+      "y": 154.1,
+      "z": 2437.77
+    },
+    {
+      "id": 8263156339,
+      "x": -2088.75,
+      "y": 154,
+      "z": 2441.35
+    },
+    {
+      "id": 8263156342,
+      "x": -2166.19,
+      "y": 153.8,
+      "z": 2441.18
+    },
+    {
+      "id": 9385960931,
+      "x": -2078.79,
+      "y": 154,
+      "z": 2431.7
+    },
+    {
+      "id": 9385960932,
+      "x": -1911.53,
+      "y": 154.1,
+      "z": 2427.81
+    },
+    {
+      "id": 9385960935,
+      "x": -2166.86,
+      "y": 153.8,
+      "z": 2433.26
+    }
+  ],
+  "signals": [
+    {
+      "group": 2303787615,
+      "node": 2303787615,
+      "offset": 16,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            3937,
+            3938,
+            3939,
+            10130,
+            10131,
+            10132,
+            10133,
+            10134,
+            10135,
+            10184,
+            10185,
+            10186
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            42967,
+            42968,
+            52433,
+            52434
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2303787615,
+      "node": 2656179145,
+      "offset": 16,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            3937,
+            3938,
+            3939,
+            10130,
+            10131,
+            10132,
+            10133,
+            10134,
+            10135,
+            10184,
+            10185,
+            10186
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            42967,
+            42968,
+            52433,
+            52434
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2303787615,
+      "node": 8263156339,
+      "offset": 16,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            3937,
+            3938,
+            3939,
+            10130,
+            10131,
+            10132,
+            10133,
+            10134,
+            10135,
+            10184,
+            10185,
+            10186
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            42967,
+            42968,
+            52433,
+            52434
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2303787615,
+      "node": 9385960931,
+      "offset": 16,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            3937,
+            3938,
+            3939,
+            10130,
+            10131,
+            10132,
+            10133,
+            10134,
+            10135,
+            10184,
+            10185,
+            10186
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            42967,
+            42968,
+            52433,
+            52434
+          ],
+          "yellow": 3
+        }
+      ]
+    }
+  ]
+}

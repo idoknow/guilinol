@@ -1,0 +1,2775 @@
+{
+  "approaches": [
+    {
+      "entryLanes": [
+        9870
+      ],
+      "from": 13149939610,
+      "group": 480331822,
+      "key": "13149939610>2643390937",
+      "movements": [
+        {
+          "angleDeg": -175.9,
+          "lane": 9861,
+          "movement": "uturn",
+          "street": "中山南路",
+          "to": 9379033874
+        },
+        {
+          "angleDeg": -83.7,
+          "lane": 9785,
+          "movement": "right",
+          "street": "南环路",
+          "to": 13340602962
+        },
+        {
+          "angleDeg": -1.4,
+          "lane": 9716,
+          "movement": "through",
+          "street": "中山中路",
+          "to": 13340602956
+        },
+        {
+          "angleDeg": 96.5,
+          "lane": 11461,
+          "movement": "left",
+          "street": "南环路",
+          "to": 13340602965
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2643390937
+    },
+    {
+      "entryLanes": [
+        10791
+      ],
+      "from": 13340602957,
+      "group": 480331822,
+      "key": "13340602957>480331822",
+      "movements": [
+        {
+          "angleDeg": -83.9,
+          "lane": 11461,
+          "movement": "right",
+          "street": "南环路",
+          "to": 13340602965
+        },
+        {
+          "angleDeg": 3.7,
+          "lane": 9861,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 9379033874
+        },
+        {
+          "angleDeg": 95.9,
+          "lane": 9785,
+          "movement": "left",
+          "street": "南环路",
+          "to": 13340602962
+        },
+        {
+          "angleDeg": 178.3,
+          "lane": 9716,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 13340602956
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 480331822
+    },
+    {
+      "entryLanes": [
+        52
+      ],
+      "from": 13340602963,
+      "group": 480331822,
+      "key": "13340602963>2643390938",
+      "movements": [
+        {
+          "angleDeg": -178.7,
+          "lane": 9785,
+          "movement": "uturn",
+          "street": "南环路",
+          "to": 13340602962
+        },
+        {
+          "angleDeg": -96.3,
+          "lane": 9716,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 13340602956
+        },
+        {
+          "angleDeg": 1.5,
+          "lane": 11461,
+          "movement": "through",
+          "street": "南环路",
+          "to": 13340602965
+        },
+        {
+          "angleDeg": 89.1,
+          "lane": 9861,
+          "movement": "left",
+          "street": "中山南路",
+          "to": 9379033874
+        }
+      ],
+      "primary": "through",
+      "street": "南环路",
+      "to": 2643390938
+    },
+    {
+      "entryLanes": [
+        9783
+      ],
+      "from": 13340602964,
+      "group": 480331822,
+      "key": "13340602964>2643390939",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 11461,
+          "movement": "uturn",
+          "street": "南环路",
+          "to": 13340602965
+        },
+        {
+          "angleDeg": -92.4,
+          "lane": 9861,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 9379033874
+        },
+        {
+          "angleDeg": -0.2,
+          "lane": 9785,
+          "movement": "through",
+          "street": "南环路",
+          "to": 13340602962
+        },
+        {
+          "angleDeg": 82.1,
+          "lane": 9716,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 13340602956
+        }
+      ],
+      "primary": "through",
+      "street": "南环路",
+      "to": 2643390939
+    },
+    {
+      "entryLanes": [
+        9264
+      ],
+      "from": 13680946241,
+      "group": 480331861,
+      "key": "13680946241>480331861",
+      "movements": [
+        {
+          "angleDeg": -81.5,
+          "lane": 31228,
+          "movement": "right",
+          "street": "自由路",
+          "to": 13680946242
+        },
+        {
+          "angleDeg": -2.9,
+          "lane": 9266,
+          "movement": "through",
+          "street": "东江二路",
+          "to": 13681289320
+        },
+        {
+          "angleDeg": 97,
+          "lane": 31224,
+          "movement": "left",
+          "street": "自由路",
+          "to": 2642095317
+        },
+        {
+          "angleDeg": 178.8,
+          "lane": 9251,
+          "movement": "uturn",
+          "street": "穿山路",
+          "to": 14367646303
+        }
+      ],
+      "primary": "through",
+      "street": "穿山路",
+      "to": 480331861
+    },
+    {
+      "entryLanes": [
+        9273
+      ],
+      "from": 2642095347,
+      "group": 480331861,
+      "key": "2642095347>2642095314",
+      "movements": [
+        {
+          "angleDeg": -80.2,
+          "lane": 31224,
+          "movement": "right",
+          "street": "自由路",
+          "to": 2642095317
+        },
+        {
+          "angleDeg": 1.6,
+          "lane": 9251,
+          "movement": "through",
+          "street": "穿山路",
+          "to": 14367646303
+        },
+        {
+          "angleDeg": 101.3,
+          "lane": 31228,
+          "movement": "left",
+          "street": "自由路",
+          "to": 13680946242
+        },
+        {
+          "angleDeg": 179.8,
+          "lane": 9266,
+          "movement": "uturn",
+          "street": "东江二路",
+          "to": 13681289320
+        }
+      ],
+      "primary": "through",
+      "street": "东江二路",
+      "to": 2642095314
+    },
+    {
+      "entryLanes": [
+        56
+      ],
+      "from": 6398595876,
+      "group": 480331861,
+      "key": "6398595876>2642095307",
+      "movements": [
+        {
+          "angleDeg": -99.1,
+          "lane": 9251,
+          "movement": "right",
+          "street": "穿山路",
+          "to": 14367646303
+        },
+        {
+          "angleDeg": 0.6,
+          "lane": 31228,
+          "movement": "through",
+          "street": "自由路",
+          "to": 13680946242
+        },
+        {
+          "angleDeg": 79.2,
+          "lane": 9266,
+          "movement": "left",
+          "street": "东江二路",
+          "to": 13681289320
+        },
+        {
+          "angleDeg": 179.1,
+          "lane": 31224,
+          "movement": "uturn",
+          "street": "自由路",
+          "to": 2642095317
+        }
+      ],
+      "primary": "through",
+      "street": "自由路",
+      "to": 2642095307
+    },
+    {
+      "entryLanes": [
+        9425
+      ],
+      "from": 6488647577,
+      "group": 480331861,
+      "key": "6488647577>2642095312",
+      "movements": [
+        {
+          "angleDeg": -179.4,
+          "lane": 31228,
+          "movement": "uturn",
+          "street": "自由路",
+          "to": 13680946242
+        },
+        {
+          "angleDeg": -100.8,
+          "lane": 9266,
+          "movement": "right",
+          "street": "东江二路",
+          "to": 13681289320
+        },
+        {
+          "angleDeg": -0.8,
+          "lane": 31224,
+          "movement": "through",
+          "street": "自由路",
+          "to": 2642095317
+        },
+        {
+          "angleDeg": 80.9,
+          "lane": 9251,
+          "movement": "left",
+          "street": "穿山路",
+          "to": 14367646303
+        }
+      ],
+      "primary": "through",
+      "street": "自由路",
+      "to": 2642095312
+    },
+    {
+      "entryLanes": [
+        3649
+      ],
+      "from": 2305037788,
+      "group": 626322679,
+      "key": "2305037788>626322679",
+      "movements": [
+        {
+          "angleDeg": -85.2,
+          "lane": 1191,
+          "movement": "right",
+          "street": "民主路",
+          "to": 2457187881
+        },
+        {
+          "angleDeg": 56.6,
+          "lane": 11448,
+          "movement": "left",
+          "street": "民主路",
+          "to": 2705946637
+        },
+        {
+          "angleDeg": 103,
+          "lane": 34840,
+          "movement": "left",
+          "street": "宁远路",
+          "to": 6335395045
+        }
+      ],
+      "primary": "left",
+      "street": "@tertiary:626322679",
+      "to": 626322679
+    },
+    {
+      "entryLanes": [
+        1192
+      ],
+      "from": 2457187881,
+      "group": 626322679,
+      "key": "2457187881>626322679",
+      "movements": [
+        {
+          "angleDeg": -38.2,
+          "lane": 11448,
+          "movement": "right",
+          "street": "民主路",
+          "to": 2705946637
+        },
+        {
+          "angleDeg": 8.2,
+          "lane": 34840,
+          "movement": "through",
+          "street": "宁远路",
+          "to": 6335395045
+        },
+        {
+          "angleDeg": 85.2,
+          "lane": 3650,
+          "movement": "left",
+          "street": "@tertiary:626322679",
+          "to": 2305037788
+        }
+      ],
+      "primary": "through",
+      "street": "民主路",
+      "to": 626322679
+    },
+    {
+      "entryLanes": [
+        11458
+      ],
+      "from": 2705946638,
+      "group": 626322679,
+      "key": "2705946638>626322679",
+      "movements": [
+        {
+          "angleDeg": -141.5,
+          "lane": 34840,
+          "movement": "uturn",
+          "street": "宁远路",
+          "to": 6335395045
+        },
+        {
+          "angleDeg": -64.5,
+          "lane": 3650,
+          "movement": "right",
+          "street": "@tertiary:626322679",
+          "to": 2305037788
+        },
+        {
+          "angleDeg": 30.3,
+          "lane": 1191,
+          "movement": "left",
+          "street": "民主路",
+          "to": 2457187881
+        },
+        {
+          "angleDeg": 172.1,
+          "lane": 11448,
+          "movement": "uturn",
+          "street": "民主路",
+          "to": 2705946637
+        }
+      ],
+      "primary": "left",
+      "street": "民主路",
+      "to": 626322679
+    },
+    {
+      "entryLanes": [
+        34839
+      ],
+      "from": 6335395045,
+      "group": 626322679,
+      "key": "6335395045>626322679",
+      "movements": [
+        {
+          "angleDeg": -103,
+          "lane": 3650,
+          "movement": "right",
+          "street": "@tertiary:626322679",
+          "to": 2305037788
+        },
+        {
+          "angleDeg": -8.2,
+          "lane": 1191,
+          "movement": "through",
+          "street": "民主路",
+          "to": 2457187881
+        },
+        {
+          "angleDeg": 133.6,
+          "lane": 11448,
+          "movement": "left",
+          "street": "民主路",
+          "to": 2705946637
+        }
+      ],
+      "primary": "through",
+      "street": "宁远路",
+      "to": 626322679
+    },
+    {
+      "entryLanes": [
+        9714
+      ],
+      "from": 2643281999,
+      "group": 626322720,
+      "key": "2643281999>2642187965",
+      "movements": [
+        {
+          "angleDeg": -179.9,
+          "lane": 9365,
+          "movement": "uturn",
+          "street": "@primary:2642187973",
+          "to": 9112708587
+        },
+        {
+          "angleDeg": -97.6,
+          "lane": 9421,
+          "movement": "right",
+          "street": "@trunk:2642187965",
+          "to": 2643281987
+        },
+        {
+          "angleDeg": -0.2,
+          "lane": 37954,
+          "movement": "through",
+          "street": "@primary:626322720",
+          "to": 2643390963
+        },
+        {
+          "angleDeg": 85.9,
+          "lane": 37956,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 6325549710
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:626322720",
+      "to": 2642187965
+    },
+    {
+      "entryLanes": [
+        610
+      ],
+      "from": 2643390958,
+      "group": 626322720,
+      "key": "2643390958>626322720",
+      "movements": [
+        {
+          "angleDeg": -82.1,
+          "lane": 37954,
+          "movement": "right",
+          "street": "@primary:626322720",
+          "to": 2643390963
+        },
+        {
+          "angleDeg": 4,
+          "lane": 37956,
+          "movement": "through",
+          "street": "中山中路",
+          "to": 6325549710
+        },
+        {
+          "angleDeg": 98.2,
+          "lane": 9365,
+          "movement": "left",
+          "street": "@primary:2642187973",
+          "to": 9112708587
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 626322720
+    },
+    {
+      "entryLanes": [
+        38036
+      ],
+      "from": 6325549698,
+      "group": 626322720,
+      "key": "6325549698>2642187974",
+      "movements": [
+        {
+          "angleDeg": -86.2,
+          "lane": 9382,
+          "movement": "right",
+          "street": "解放西路",
+          "to": 6325549704
+        },
+        {
+          "angleDeg": -86.1,
+          "lane": 9365,
+          "movement": "right",
+          "street": "@primary:2642187973",
+          "to": 9112708587
+        },
+        {
+          "angleDeg": -3.9,
+          "lane": 9421,
+          "movement": "through",
+          "street": "@trunk:2642187965",
+          "to": 2643281987
+        },
+        {
+          "angleDeg": 93.5,
+          "lane": 37954,
+          "movement": "left",
+          "street": "@primary:626322720",
+          "to": 2643390963
+        },
+        {
+          "angleDeg": 179.6,
+          "lane": 37956,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 6325549710
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 2642187974
+    },
+    {
+      "entryLanes": [
+        9381
+      ],
+      "from": 6325549705,
+      "group": 626322720,
+      "key": "6325549705>2642187973",
+      "movements": [
+        {
+          "angleDeg": -94.1,
+          "lane": 37956,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 6325549710
+        },
+        {
+          "angleDeg": 0.2,
+          "lane": 9365,
+          "movement": "through",
+          "street": "@primary:2642187973",
+          "to": 9112708587
+        }
+      ],
+      "primary": "through",
+      "street": "解放东路",
+      "to": 2642187973
+    },
+    {
+      "entryLanes": [
+        9366
+      ],
+      "from": 9112708587,
+      "group": 626322720,
+      "key": "9112708587>2642187974",
+      "movements": [
+        {
+          "angleDeg": -94.3,
+          "lane": 37956,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 6325549710
+        },
+        {
+          "angleDeg": -0.1,
+          "lane": 9382,
+          "movement": "through",
+          "street": "解放西路",
+          "to": 6325549704
+        },
+        {
+          "angleDeg": 82.1,
+          "lane": 9421,
+          "movement": "left",
+          "street": "@trunk:2642187965",
+          "to": 2643281987
+        },
+        {
+          "angleDeg": 179.6,
+          "lane": 37954,
+          "movement": "uturn",
+          "street": "@primary:626322720",
+          "to": 2643390963
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:2642187973",
+      "to": 2642187974
+    },
+    {
+      "entryLanes": [
+        728
+      ],
+      "from": 2535550430,
+      "group": 730899335,
+      "key": "2535550430>2712403327",
+      "movements": [
+        {
+          "angleDeg": -83.6,
+          "lane": 11615,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 2712403323
+        },
+        {
+          "angleDeg": 76.9,
+          "lane": 37969,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 2535550418
+        }
+      ],
+      "primary": "left",
+      "street": "@secondary:730899335",
+      "to": 2712403327
+    },
+    {
+      "entryLanes": [
+        11614
+      ],
+      "from": 2712403331,
+      "group": 730899335,
+      "key": "2712403331>2712403327",
+      "movements": [
+        {
+          "angleDeg": -178.3,
+          "lane": 37969,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 2535550418
+        },
+        {
+          "angleDeg": -75.2,
+          "lane": 727,
+          "movement": "right",
+          "street": "@secondary:730899335",
+          "to": 2535550430
+        },
+        {
+          "angleDeg": 21.2,
+          "lane": 11615,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 2712403323
+        }
+      ],
+      "primary": "left",
+      "street": "中山中路",
+      "to": 2712403327
+    },
+    {
+      "entryLanes": [
+        37968
+      ],
+      "from": 6595660217,
+      "group": 730899335,
+      "key": "6595660217>730899335",
+      "movements": [
+        {
+          "angleDeg": -24.2,
+          "lane": 37969,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 2535550418
+        },
+        {
+          "angleDeg": 78.9,
+          "lane": 727,
+          "movement": "left",
+          "street": "@secondary:730899335",
+          "to": 2535550430
+        },
+        {
+          "angleDeg": 175.3,
+          "lane": 11615,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 2712403323
+        }
+      ],
+      "primary": "right",
+      "street": "中山中路",
+      "to": 730899335
+    },
+    {
+      "entryLanes": [
+        37976
+      ],
+      "from": 2535550428,
+      "group": 730901623,
+      "key": "2535550428>730901623",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 11606,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 2712403343
+        },
+        {
+          "angleDeg": -60.6,
+          "lane": 12730,
+          "movement": "right",
+          "street": "凤北路",
+          "to": 2633674322
+        },
+        {
+          "angleDeg": 17,
+          "lane": 11629,
+          "movement": "through",
+          "street": "中山北路",
+          "to": 6595660222
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 730901623
+    },
+    {
+      "entryLanes": [
+        12729
+      ],
+      "from": 2633674322,
+      "group": 730901623,
+      "key": "2633674322>730901623",
+      "movements": [
+        {
+          "angleDeg": -102.3,
+          "lane": 11629,
+          "movement": "right",
+          "street": "中山北路",
+          "to": 6595660222
+        },
+        {
+          "angleDeg": 60.6,
+          "lane": 11606,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 2712403343
+        }
+      ],
+      "primary": "left",
+      "street": "凤北路",
+      "to": 730901623
+    },
+    {
+      "entryLanes": [
+        11669
+      ],
+      "from": 6595660221,
+      "group": 730901623,
+      "key": "6595660221>2712403346",
+      "movements": [
+        {
+          "angleDeg": -17.9,
+          "lane": 11606,
+          "movement": "through",
+          "street": "中山中路",
+          "to": 2712403343
+        },
+        {
+          "angleDeg": 101.4,
+          "lane": 12730,
+          "movement": "left",
+          "street": "凤北路",
+          "to": 2633674322
+        },
+        {
+          "angleDeg": 179.1,
+          "lane": 11629,
+          "movement": "uturn",
+          "street": "中山北路",
+          "to": 6595660222
+        }
+      ],
+      "primary": "through",
+      "street": "中山北路",
+      "to": 2712403346
+    },
+    {
+      "entryLanes": [
+        9726
+      ],
+      "from": 2645705070,
+      "group": 1165065809,
+      "key": "2645705070>2645705075",
+      "movements": [
+        {
+          "angleDeg": -179.6,
+          "lane": 10781,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 2645705073
+        },
+        {
+          "angleDeg": -87.3,
+          "lane": 9981,
+          "movement": "right",
+          "street": "文明路",
+          "to": 2645705071
+        },
+        {
+          "angleDeg": 0,
+          "lane": 10056,
+          "movement": "through",
+          "street": "中山中路",
+          "to": 2645705080
+        },
+        {
+          "angleDeg": 100.1,
+          "lane": 1188,
+          "movement": "left",
+          "street": "五美路",
+          "to": 2645705082
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 2645705075
+    },
+    {
+      "entryLanes": [
+        10017
+      ],
+      "from": 2645705072,
+      "group": 1165065809,
+      "key": "2645705072>2642197671",
+      "movements": [
+        {
+          "angleDeg": -93,
+          "lane": 10056,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 2645705080
+        },
+        {
+          "angleDeg": 7.1,
+          "lane": 1188,
+          "movement": "through",
+          "street": "五美路",
+          "to": 2645705082
+        },
+        {
+          "angleDeg": 87.4,
+          "lane": 10781,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 2645705073
+        },
+        {
+          "angleDeg": 179.7,
+          "lane": 9981,
+          "movement": "uturn",
+          "street": "文明路",
+          "to": 2645705071
+        }
+      ],
+      "primary": "through",
+      "street": "文明路",
+      "to": 2642197671
+    },
+    {
+      "entryLanes": [
+        9947
+      ],
+      "from": 2645705081,
+      "group": 1165065809,
+      "key": "2645705081>2645705077",
+      "movements": [
+        {
+          "angleDeg": -101.2,
+          "lane": 10781,
+          "movement": "right",
+          "street": "中山中路",
+          "to": 2645705073
+        },
+        {
+          "angleDeg": -9,
+          "lane": 9981,
+          "movement": "through",
+          "street": "文明路",
+          "to": 2645705071
+        },
+        {
+          "angleDeg": 78.4,
+          "lane": 10056,
+          "movement": "left",
+          "street": "中山中路",
+          "to": 2645705080
+        },
+        {
+          "angleDeg": 178.5,
+          "lane": 1188,
+          "movement": "uturn",
+          "street": "五美路",
+          "to": 2645705082
+        }
+      ],
+      "primary": "through",
+      "street": "五美路",
+      "to": 2645705077
+    },
+    {
+      "entryLanes": [
+        2345
+      ],
+      "from": 2645705083,
+      "group": 1165065809,
+      "key": "2645705083>1165065809",
+      "movements": [
+        {
+          "angleDeg": -80.3,
+          "lane": 1188,
+          "movement": "right",
+          "street": "五美路",
+          "to": 2645705082
+        },
+        {
+          "angleDeg": 0,
+          "lane": 10781,
+          "movement": "through",
+          "street": "中山中路",
+          "to": 2645705073
+        },
+        {
+          "angleDeg": 92.2,
+          "lane": 9981,
+          "movement": "left",
+          "street": "文明路",
+          "to": 2645705071
+        },
+        {
+          "angleDeg": 179.6,
+          "lane": 10056,
+          "movement": "uturn",
+          "street": "中山中路",
+          "to": 2645705080
+        }
+      ],
+      "primary": "through",
+      "street": "中山中路",
+      "to": 1165065809
+    },
+    {
+      "entryLanes": [
+        11542
+      ],
+      "from": 1426428630,
+      "group": 1165065837,
+      "key": "1426428630>1165065837",
+      "movements": [
+        {
+          "angleDeg": -84.3,
+          "lane": 11567,
+          "movement": "right",
+          "street": "南环路",
+          "to": 2710787371
+        },
+        {
+          "angleDeg": 97,
+          "lane": 11537,
+          "movement": "left",
+          "street": "@secondary:480331815",
+          "to": 2710787383
+        }
+      ],
+      "primary": "right",
+      "street": "西城路",
+      "to": 1165065837
+    },
+    {
+      "entryLanes": [
+        11550
+      ],
+      "from": 2710787372,
+      "group": 1165065837,
+      "key": "2710787372>2710787377",
+      "movements": [
+        {
+          "angleDeg": -177.4,
+          "lane": 11567,
+          "movement": "uturn",
+          "street": "南环路",
+          "to": 2710787371
+        },
+        {
+          "angleDeg": 3.9,
+          "lane": 11537,
+          "movement": "through",
+          "street": "@secondary:480331815",
+          "to": 2710787383
+        },
+        {
+          "angleDeg": 86.9,
+          "lane": 11541,
+          "movement": "left",
+          "street": "西城路",
+          "to": 1426428630
+        }
+      ],
+      "primary": "through",
+      "street": "南环路",
+      "to": 2710787377
+    },
+    {
+      "entryLanes": [
+        10064
+      ],
+      "from": 480331815,
+      "group": 1165065837,
+      "key": "480331815>1165065837",
+      "movements": [
+        {
+          "angleDeg": -179.2,
+          "lane": 11537,
+          "movement": "uturn",
+          "street": "@secondary:480331815",
+          "to": 2710787383
+        },
+        {
+          "angleDeg": -96.2,
+          "lane": 11541,
+          "movement": "right",
+          "street": "西城路",
+          "to": 1426428630
+        },
+        {
+          "angleDeg": -0.4,
+          "lane": 11567,
+          "movement": "through",
+          "street": "南环路",
+          "to": 2710787371
+        }
+      ],
+      "primary": "through",
+      "street": "@secondary:480331815",
+      "to": 1165065837
+    },
+    {
+      "entryLanes": [
+        31314
+      ],
+      "from": 6395705800,
+      "group": 1165065837,
+      "key": "6395705800>2710787377",
+      "movements": [
+        {
+          "angleDeg": -83.4,
+          "lane": 11537,
+          "movement": "right",
+          "street": "@secondary:480331815",
+          "to": 2710787383
+        },
+        {
+          "angleDeg": -0.4,
+          "lane": 11541,
+          "movement": "through",
+          "street": "西城路",
+          "to": 1426428630
+        },
+        {
+          "angleDeg": 95.3,
+          "lane": 11567,
+          "movement": "left",
+          "street": "南环路",
+          "to": 2710787371
+        }
+      ],
+      "primary": "through",
+      "street": "西城路",
+      "to": 2710787377
+    },
+    {
+      "entryLanes": [
+        60996
+      ],
+      "from": 2705930557,
+      "group": 1426422696,
+      "key": "2705930557>2705893847",
+      "movements": [
+        {
+          "angleDeg": -86.7,
+          "lane": 11393,
+          "movement": "right",
+          "street": "漓江路",
+          "to": 2705930601
+        },
+        {
+          "angleDeg": 3.2,
+          "lane": 11225,
+          "movement": "through",
+          "street": "辅星路",
+          "to": 2705930665
+        },
+        {
+          "angleDeg": 93.3,
+          "lane": 11408,
+          "movement": "left",
+          "street": "漓江路",
+          "to": 2705930617
+        },
+        {
+          "angleDeg": 179.1,
+          "lane": 3957,
+          "movement": "uturn",
+          "street": "穿山东路",
+          "to": 2705930561
+        }
+      ],
+      "primary": "through",
+      "street": "穿山东路",
+      "to": 2705893847
+    },
+    {
+      "entryLanes": [
+        11402
+      ],
+      "from": 2705930594,
+      "group": 1426422696,
+      "key": "2705930594>2705893846",
+      "movements": [
+        {
+          "angleDeg": -94.2,
+          "lane": 3957,
+          "movement": "right",
+          "street": "穿山东路",
+          "to": 2705930561
+        },
+        {
+          "angleDeg": 0,
+          "lane": 11393,
+          "movement": "through",
+          "street": "漓江路",
+          "to": 2705930601
+        },
+        {
+          "angleDeg": 89.9,
+          "lane": 11225,
+          "movement": "left",
+          "street": "辅星路",
+          "to": 2705930665
+        },
+        {
+          "angleDeg": 180,
+          "lane": 11408,
+          "movement": "uturn",
+          "street": "漓江路",
+          "to": 2705930617
+        }
+      ],
+      "primary": "through",
+      "street": "漓江路",
+      "to": 2705893846
+    },
+    {
+      "entryLanes": [
+        11406
+      ],
+      "from": 2705930627,
+      "group": 1426422696,
+      "key": "2705930627>1426422696",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 11393,
+          "movement": "uturn",
+          "street": "漓江路",
+          "to": 2705930601
+        },
+        {
+          "angleDeg": -90.1,
+          "lane": 11225,
+          "movement": "right",
+          "street": "辅星路",
+          "to": 2705930665
+        },
+        {
+          "angleDeg": 0,
+          "lane": 11408,
+          "movement": "through",
+          "street": "漓江路",
+          "to": 2705930617
+        },
+        {
+          "angleDeg": 85.9,
+          "lane": 3957,
+          "movement": "left",
+          "street": "穿山东路",
+          "to": 2705930561
+        }
+      ],
+      "primary": "through",
+      "street": "漓江路",
+      "to": 1426422696
+    },
+    {
+      "entryLanes": [
+        11221
+      ],
+      "from": 2705930670,
+      "group": 1426422696,
+      "key": "2705930670>2705893871",
+      "movements": [
+        {
+          "angleDeg": -179.9,
+          "lane": 11225,
+          "movement": "uturn",
+          "street": "辅星路",
+          "to": 2705930665
+        },
+        {
+          "angleDeg": -89.8,
+          "lane": 11408,
+          "movement": "right",
+          "street": "漓江路",
+          "to": 2705930617
+        },
+        {
+          "angleDeg": -4,
+          "lane": 3957,
+          "movement": "through",
+          "street": "穿山东路",
+          "to": 2705930561
+        },
+        {
+          "angleDeg": 90.2,
+          "lane": 11393,
+          "movement": "left",
+          "street": "漓江路",
+          "to": 2705930601
+        }
+      ],
+      "primary": "through",
+      "street": "辅星路",
+      "to": 2705893871
+    },
+    {
+      "entryLanes": [
+        6778,
+        6779,
+        6780
+      ],
+      "from": 2643394456,
+      "group": 2229140650,
+      "key": "2643394456>2354404372",
+      "movements": [
+        {
+          "angleDeg": -88.6,
+          "lane": 9742,
+          "movement": "right",
+          "street": "@primary:2229140650",
+          "to": 2643394463
+        },
+        {
+          "angleDeg": 1.9,
+          "lane": 9865,
+          "movement": "through",
+          "street": "@primary:2229140650",
+          "to": 6346506498
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2354404372
+    },
+    {
+      "entryLanes": [
+        34847
+      ],
+      "from": 2643394462,
+      "group": 2229140650,
+      "key": "2643394462>2229140724",
+      "movements": [
+        {
+          "angleDeg": -92,
+          "lane": 6881,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2643394455
+        },
+        {
+          "angleDeg": -0.1,
+          "lane": 9742,
+          "movement": "through",
+          "street": "@primary:2229140650",
+          "to": 2643394463
+        },
+        {
+          "angleDeg": 90.4,
+          "lane": 9865,
+          "movement": "left",
+          "street": "@primary:2229140650",
+          "to": 6346506498
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:2229140650",
+      "to": 2229140724
+    },
+    {
+      "entryLanes": [
+        9741
+      ],
+      "from": 2643394465,
+      "group": 2229140650,
+      "key": "2643394465>2229140650",
+      "movements": [
+        {
+          "angleDeg": -86.3,
+          "lane": 3301,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2643394474
+        },
+        {
+          "angleDeg": 0.6,
+          "lane": 9730,
+          "movement": "through",
+          "street": "@primary:2229140650",
+          "to": 2643394464
+        },
+        {
+          "angleDeg": 90.9,
+          "lane": 9853,
+          "movement": "left",
+          "street": "@primary:2229140650",
+          "to": 6346506501
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:2229140650",
+      "to": 2229140650
+    },
+    {
+      "entryLanes": [
+        6925
+      ],
+      "from": 2643394472,
+      "group": 2229140650,
+      "key": "2643394472>2535549992",
+      "movements": [
+        {
+          "angleDeg": -91.5,
+          "lane": 9730,
+          "movement": "right",
+          "street": "@primary:2229140650",
+          "to": 2643394464
+        },
+        {
+          "angleDeg": -1.2,
+          "lane": 9853,
+          "movement": "through",
+          "street": "@primary:2229140650",
+          "to": 6346506501
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2535549992
+    },
+    {
+      "entryLanes": [
+        9866
+      ],
+      "from": 6346506498,
+      "group": 2229140650,
+      "key": "6346506498>2229140650",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 9853,
+          "movement": "uturn",
+          "street": "@primary:2229140650",
+          "to": 6346506501
+        },
+        {
+          "angleDeg": 2.8,
+          "lane": 3301,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2643394474
+        },
+        {
+          "angleDeg": 89.7,
+          "lane": 9730,
+          "movement": "left",
+          "street": "@primary:2229140650",
+          "to": 2643394464
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:2229140650",
+      "to": 2229140650
+    },
+    {
+      "entryLanes": [
+        9854
+      ],
+      "from": 6346506501,
+      "group": 2229140650,
+      "key": "6346506501>2229140724",
+      "movements": [
+        {
+          "angleDeg": -2.5,
+          "lane": 6881,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2643394455
+        },
+        {
+          "angleDeg": 89.5,
+          "lane": 9742,
+          "movement": "left",
+          "street": "@primary:2229140650",
+          "to": 2643394463
+        },
+        {
+          "angleDeg": 180,
+          "lane": 9865,
+          "movement": "uturn",
+          "street": "@primary:2229140650",
+          "to": 6346506498
+        }
+      ],
+      "primary": "through",
+      "street": "@primary:2229140650",
+      "to": 2229140724
+    },
+    {
+      "entryLanes": [
+        10130,
+        10131,
+        10132
+      ],
+      "from": 2656179142,
+      "group": 2303787615,
+      "key": "2656179142>2656179145",
+      "movements": [
+        {
+          "angleDeg": -173.6,
+          "lane": 10136,
+          "movement": "uturn",
+          "street": "中山南路",
+          "to": 2656179141
+        },
+        {
+          "angleDeg": -87.8,
+          "lane": 3651,
+          "movement": "right",
+          "street": "建安路",
+          "to": 6484104242
+        },
+        {
+          "angleDeg": -0.5,
+          "lane": 10187,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2656179148
+        },
+        {
+          "angleDeg": 92,
+          "lane": 52435,
+          "movement": "left",
+          "street": "建安路",
+          "to": 9385960935
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2656179145
+    },
+    {
+      "entryLanes": [
+        3937,
+        3938,
+        3939
+      ],
+      "from": 2656179149,
+      "group": 2303787615,
+      "key": "2656179149>2303787615",
+      "movements": [
+        {
+          "angleDeg": -178.7,
+          "lane": 10187,
+          "movement": "uturn",
+          "street": "中山南路",
+          "to": 2656179148
+        },
+        {
+          "angleDeg": -86.2,
+          "lane": 52435,
+          "movement": "right",
+          "street": "建安路",
+          "to": 9385960935
+        },
+        {
+          "angleDeg": 8.2,
+          "lane": 10136,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2656179141
+        },
+        {
+          "angleDeg": 94,
+          "lane": 3651,
+          "movement": "left",
+          "street": "建安路",
+          "to": 6484104242
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2303787615
+    },
+    {
+      "entryLanes": [
+        42967
+      ],
+      "from": 8263156342,
+      "group": 2303787615,
+      "key": "8263156342>8263156339",
+      "movements": [
+        {
+          "angleDeg": -178.7,
+          "lane": 52435,
+          "movement": "uturn",
+          "street": "建安路",
+          "to": 9385960935
+        },
+        {
+          "angleDeg": -84.3,
+          "lane": 10136,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2656179141
+        },
+        {
+          "angleDeg": 1.5,
+          "lane": 3651,
+          "movement": "through",
+          "street": "建安路",
+          "to": 6484104242
+        },
+        {
+          "angleDeg": 88.9,
+          "lane": 10187,
+          "movement": "left",
+          "street": "中山南路",
+          "to": 2656179148
+        }
+      ],
+      "primary": "through",
+      "street": "建安路",
+      "to": 8263156339
+    },
+    {
+      "entryLanes": [
+        52433
+      ],
+      "from": 9385960932,
+      "group": 2303787615,
+      "key": "9385960932>9385960931",
+      "movements": [
+        {
+          "angleDeg": -179.9,
+          "lane": 3651,
+          "movement": "uturn",
+          "street": "建安路",
+          "to": 6484104242
+        },
+        {
+          "angleDeg": -92.6,
+          "lane": 10187,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2656179148
+        },
+        {
+          "angleDeg": -0.1,
+          "lane": 52435,
+          "movement": "through",
+          "street": "建安路",
+          "to": 9385960935
+        },
+        {
+          "angleDeg": 94.3,
+          "lane": 10136,
+          "movement": "left",
+          "street": "中山南路",
+          "to": 2656179141
+        }
+      ],
+      "primary": "through",
+      "street": "建安路",
+      "to": 9385960931
+    },
+    {
+      "entryLanes": [
+        9464
+      ],
+      "from": 1675749548,
+      "group": 2303787954,
+      "key": "1675749548>2303787954",
+      "movements": [
+        {
+          "angleDeg": -112.1,
+          "lane": 9487,
+          "movement": "right",
+          "street": "西凤路",
+          "to": 6432769051
+        },
+        {
+          "angleDeg": 13.7,
+          "lane": 3550,
+          "movement": "through",
+          "street": "信义路",
+          "to": 2303787957
+        },
+        {
+          "angleDeg": 71,
+          "lane": 9486,
+          "movement": "left",
+          "street": "西凤路",
+          "to": 6085720725
+        }
+      ],
+      "primary": "through",
+      "street": "信义路",
+      "to": 2303787954
+    },
+    {
+      "entryLanes": [
+        3549
+      ],
+      "from": 2303787957,
+      "group": 2303787954,
+      "key": "2303787957>2303787954",
+      "movements": [
+        {
+          "angleDeg": -122.7,
+          "lane": 9486,
+          "movement": "right",
+          "street": "西凤路",
+          "to": 6085720725
+        },
+        {
+          "angleDeg": -13.7,
+          "lane": 9463,
+          "movement": "through",
+          "street": "信义路",
+          "to": 1675749548
+        },
+        {
+          "angleDeg": 54.2,
+          "lane": 9487,
+          "movement": "left",
+          "street": "西凤路",
+          "to": 6432769051
+        }
+      ],
+      "primary": "through",
+      "street": "信义路",
+      "to": 2303787954
+    },
+    {
+      "entryLanes": [
+        9485
+      ],
+      "from": 6085720725,
+      "group": 2303787954,
+      "key": "6085720725>2303787954",
+      "movements": [
+        {
+          "angleDeg": -71,
+          "lane": 9463,
+          "movement": "right",
+          "street": "信义路",
+          "to": 1675749548
+        },
+        {
+          "angleDeg": -3.1,
+          "lane": 9487,
+          "movement": "through",
+          "street": "西凤路",
+          "to": 6432769051
+        },
+        {
+          "angleDeg": 122.7,
+          "lane": 3550,
+          "movement": "left",
+          "street": "信义路",
+          "to": 2303787957
+        }
+      ],
+      "primary": "through",
+      "street": "西凤路",
+      "to": 2303787954
+    },
+    {
+      "entryLanes": [
+        9488
+      ],
+      "from": 6432769051,
+      "group": 2303787954,
+      "key": "6432769051>2303787954",
+      "movements": [
+        {
+          "angleDeg": -54.2,
+          "lane": 3550,
+          "movement": "right",
+          "street": "信义路",
+          "to": 2303787957
+        },
+        {
+          "angleDeg": 3.1,
+          "lane": 9486,
+          "movement": "through",
+          "street": "西凤路",
+          "to": 6085720725
+        },
+        {
+          "angleDeg": 112.1,
+          "lane": 9463,
+          "movement": "left",
+          "street": "信义路",
+          "to": 1675749548
+        }
+      ],
+      "primary": "through",
+      "street": "西凤路",
+      "to": 2303787954
+    },
+    {
+      "entryLanes": [
+        3419
+      ],
+      "from": 2303788008,
+      "group": 2303788009,
+      "key": "2303788008>2303788009",
+      "movements": [
+        {
+          "angleDeg": -80.6,
+          "lane": 11641,
+          "movement": "right",
+          "street": "中山北路",
+          "to": 730899255
+        },
+        {
+          "angleDeg": 86.8,
+          "lane": 11657,
+          "movement": "left",
+          "street": "中山北路",
+          "to": 2712403376
+        }
+      ],
+      "primary": "right",
+      "street": "叠彩路",
+      "to": 2303788009
+    },
+    {
+      "entryLanes": [
+        11656
+      ],
+      "from": 2712403382,
+      "group": 2303788009,
+      "key": "2712403382>2712403379",
+      "movements": [
+        {
+          "angleDeg": -179.5,
+          "lane": 11641,
+          "movement": "uturn",
+          "street": "中山北路",
+          "to": 730899255
+        },
+        {
+          "angleDeg": -12.2,
+          "lane": 11657,
+          "movement": "through",
+          "street": "中山北路",
+          "to": 2712403376
+        },
+        {
+          "angleDeg": 81.1,
+          "lane": 3420,
+          "movement": "left",
+          "street": "叠彩路",
+          "to": 2303788008
+        }
+      ],
+      "primary": "through",
+      "street": "中山北路",
+      "to": 2712403379
+    },
+    {
+      "entryLanes": [
+        11640
+      ],
+      "from": 730899016,
+      "group": 2303788009,
+      "key": "730899016>2303788009",
+      "movements": [
+        {
+          "angleDeg": -86.8,
+          "lane": 3420,
+          "movement": "right",
+          "street": "叠彩路",
+          "to": 2303788008
+        },
+        {
+          "angleDeg": 12.6,
+          "lane": 11641,
+          "movement": "through",
+          "street": "中山北路",
+          "to": 730899255
+        },
+        {
+          "angleDeg": 180,
+          "lane": 11657,
+          "movement": "uturn",
+          "street": "中山北路",
+          "to": 2712403376
+        }
+      ],
+      "primary": "through",
+      "street": "中山北路",
+      "to": 2303788009
+    },
+    {
+      "entryLanes": [
+        11781
+      ],
+      "from": 2594722104,
+      "group": 2308219968,
+      "key": "2594722104>2712429502",
+      "movements": [
+        {
+          "angleDeg": -93.1,
+          "lane": 11689,
+          "movement": "right",
+          "street": "中山北路",
+          "to": 2712429495
+        },
+        {
+          "angleDeg": 7.6,
+          "lane": 9590,
+          "movement": "through",
+          "street": "驿前横里",
+          "to": 6126140885
+        },
+        {
+          "angleDeg": 89.8,
+          "lane": 3909,
+          "movement": "left",
+          "street": "中山北路",
+          "to": 2308219988
+        }
+      ],
+      "primary": "through",
+      "street": "芦笛路",
+      "to": 2712429502
+    },
+    {
+      "entryLanes": [
+        3908
+      ],
+      "from": 2712429494,
+      "group": 2308219968,
+      "key": "2712429494>2308219968",
+      "movements": [
+        {
+          "angleDeg": -79.3,
+          "lane": 9590,
+          "movement": "right",
+          "street": "驿前横里",
+          "to": 6126140885
+        },
+        {
+          "angleDeg": 2.9,
+          "lane": 3909,
+          "movement": "through",
+          "street": "中山北路",
+          "to": 2308219988
+        },
+        {
+          "angleDeg": 93.1,
+          "lane": 11780,
+          "movement": "left",
+          "street": "芦笛路",
+          "to": 2594722104
+        },
+        {
+          "angleDeg": 180,
+          "lane": 11689,
+          "movement": "uturn",
+          "street": "中山北路",
+          "to": 2712429495
+        }
+      ],
+      "primary": "through",
+      "street": "中山北路",
+      "to": 2308219968
+    },
+    {
+      "entryLanes": [
+        9589
+      ],
+      "from": 6126140885,
+      "group": 2308219968,
+      "key": "6126140885>2308219968",
+      "movements": [
+        {
+          "angleDeg": -97.8,
+          "lane": 3909,
+          "movement": "right",
+          "street": "中山北路",
+          "to": 2308219988
+        },
+        {
+          "angleDeg": -7.6,
+          "lane": 11780,
+          "movement": "through",
+          "street": "芦笛路",
+          "to": 2594722104
+        },
+        {
+          "angleDeg": 79.3,
+          "lane": 11689,
+          "movement": "left",
+          "street": "中山北路",
+          "to": 2712429495
+        }
+      ],
+      "primary": "through",
+      "street": "驿前横里",
+      "to": 2308219968
+    },
+    {
+      "entryLanes": [
+        11688
+      ],
+      "from": 6783049155,
+      "group": 2308219968,
+      "key": "6783049155>2712429502",
+      "movements": [
+        {
+          "angleDeg": -89.9,
+          "lane": 11780,
+          "movement": "right",
+          "street": "芦笛路",
+          "to": 2594722104
+        },
+        {
+          "angleDeg": -3,
+          "lane": 11689,
+          "movement": "through",
+          "street": "中山北路",
+          "to": 2712429495
+        },
+        {
+          "angleDeg": 97.7,
+          "lane": 9590,
+          "movement": "left",
+          "street": "驿前横里",
+          "to": 6126140885
+        },
+        {
+          "angleDeg": 179.9,
+          "lane": 3909,
+          "movement": "uturn",
+          "street": "中山北路",
+          "to": 2308219988
+        }
+      ],
+      "primary": "through",
+      "street": "中山北路",
+      "to": 2712429502
+    },
+    {
+      "entryLanes": [
+        3704
+      ],
+      "from": 6594636793,
+      "group": 2643282016,
+      "key": "6594636793>2643282017",
+      "movements": [
+        {
+          "angleDeg": -83.6,
+          "lane": 3658,
+          "movement": "right",
+          "street": "翊武路",
+          "to": 6594636795
+        },
+        {
+          "angleDeg": 2.7,
+          "lane": 3706,
+          "movement": "through",
+          "street": "解放西路",
+          "to": 6594636798
+        },
+        {
+          "angleDeg": 96.8,
+          "lane": 9433,
+          "movement": "left",
+          "street": "翊武路",
+          "to": 6594636801
+        },
+        {
+          "angleDeg": 177.3,
+          "lane": 38034,
+          "movement": "uturn",
+          "street": "解放西路",
+          "to": 6594636792
+        }
+      ],
+      "primary": "through",
+      "street": "解放西路",
+      "to": 2643282017
+    },
+    {
+      "entryLanes": [
+        9431
+      ],
+      "from": 6594636796,
+      "group": 2643282016,
+      "key": "6594636796>2643282016",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 3658,
+          "movement": "uturn",
+          "street": "翊武路",
+          "to": 6594636795
+        },
+        {
+          "angleDeg": -93.7,
+          "lane": 3706,
+          "movement": "right",
+          "street": "解放西路",
+          "to": 6594636798
+        },
+        {
+          "angleDeg": 0.4,
+          "lane": 9433,
+          "movement": "through",
+          "street": "翊武路",
+          "to": 6594636801
+        },
+        {
+          "angleDeg": 81,
+          "lane": 38034,
+          "movement": "left",
+          "street": "解放西路",
+          "to": 6594636792
+        }
+      ],
+      "primary": "through",
+      "street": "翊武路",
+      "to": 2643282016
+    },
+    {
+      "entryLanes": [
+        38032
+      ],
+      "from": 6594636799,
+      "group": 2643282016,
+      "key": "6594636799>2643282018",
+      "movements": [
+        {
+          "angleDeg": -86.1,
+          "lane": 9433,
+          "movement": "right",
+          "street": "翊武路",
+          "to": 6594636801
+        },
+        {
+          "angleDeg": -5.6,
+          "lane": 38034,
+          "movement": "through",
+          "street": "解放西路",
+          "to": 6594636792
+        },
+        {
+          "angleDeg": 93.5,
+          "lane": 3658,
+          "movement": "left",
+          "street": "翊武路",
+          "to": 6594636795
+        },
+        {
+          "angleDeg": 179.8,
+          "lane": 3706,
+          "movement": "uturn",
+          "street": "解放西路",
+          "to": 6594636798
+        }
+      ],
+      "primary": "through",
+      "street": "解放西路",
+      "to": 2643282018
+    },
+    {
+      "entryLanes": [
+        3656
+      ],
+      "from": 6594636800,
+      "group": 2643282016,
+      "key": "6594636800>2643282019",
+      "movements": [
+        {
+          "angleDeg": -180,
+          "lane": 9433,
+          "movement": "uturn",
+          "street": "翊武路",
+          "to": 6594636801
+        },
+        {
+          "angleDeg": -99.4,
+          "lane": 38034,
+          "movement": "right",
+          "street": "解放西路",
+          "to": 6594636792
+        },
+        {
+          "angleDeg": -0.4,
+          "lane": 3658,
+          "movement": "through",
+          "street": "翊武路",
+          "to": 6594636795
+        },
+        {
+          "angleDeg": 85.9,
+          "lane": 3706,
+          "movement": "left",
+          "street": "解放西路",
+          "to": 6594636798
+        }
+      ],
+      "primary": "through",
+      "street": "翊武路",
+      "to": 2643282019
+    },
+    {
+      "entryLanes": [
+        9791
+      ],
+      "from": 2643390885,
+      "group": 2643390887,
+      "key": "2643390885>2643390887",
+      "movements": [
+        {
+          "angleDeg": -95.6,
+          "lane": 10583,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2643390896
+        },
+        {
+          "angleDeg": -4.6,
+          "lane": 579,
+          "movement": "through",
+          "street": "银锭路",
+          "to": 6085718477
+        },
+        {
+          "angleDeg": 84.3,
+          "lane": 10573,
+          "movement": "left",
+          "street": "中山南路",
+          "to": 2643390880
+        }
+      ],
+      "primary": "through",
+      "street": "雉山路",
+      "to": 2643390887
+    },
+    {
+      "entryLanes": [
+        580
+      ],
+      "from": 6085718477,
+      "group": 2643390887,
+      "key": "6085718477>6085718478",
+      "movements": [
+        {
+          "angleDeg": -91.1,
+          "lane": 10573,
+          "movement": "right",
+          "street": "中山南路",
+          "to": 2643390880
+        },
+        {
+          "angleDeg": 4.6,
+          "lane": 9790,
+          "movement": "through",
+          "street": "雉山路",
+          "to": 2643390885
+        },
+        {
+          "angleDeg": 89,
+          "lane": 10583,
+          "movement": "left",
+          "street": "中山南路",
+          "to": 2643390896
+        }
+      ],
+      "primary": "through",
+      "street": "银锭路",
+      "to": 6085718478
+    },
+    {
+      "entryLanes": [
+        9852
+      ],
+      "from": 626322710,
+      "group": 2643390887,
+      "key": "626322710>6085718478",
+      "movements": [
+        {
+          "angleDeg": -89.5,
+          "lane": 579,
+          "movement": "right",
+          "street": "银锭路",
+          "to": 6085718477
+        },
+        {
+          "angleDeg": -0.6,
+          "lane": 10573,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2643390880
+        },
+        {
+          "angleDeg": 95.1,
+          "lane": 9790,
+          "movement": "left",
+          "street": "雉山路",
+          "to": 2643390885
+        },
+        {
+          "angleDeg": 179.5,
+          "lane": 10583,
+          "movement": "uturn",
+          "street": "中山南路",
+          "to": 2643390896
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 6085718478
+    },
+    {
+      "entryLanes": [
+        9840
+      ],
+      "from": 6484104240,
+      "group": 2643390887,
+      "key": "6484104240>2643390887",
+      "movements": [
+        {
+          "angleDeg": -84.3,
+          "lane": 9790,
+          "movement": "right",
+          "street": "雉山路",
+          "to": 2643390885
+        },
+        {
+          "angleDeg": 0.1,
+          "lane": 10583,
+          "movement": "through",
+          "street": "中山南路",
+          "to": 2643390896
+        },
+        {
+          "angleDeg": 91.1,
+          "lane": 579,
+          "movement": "left",
+          "street": "银锭路",
+          "to": 6085718477
+        },
+        {
+          "angleDeg": 180,
+          "lane": 10573,
+          "movement": "uturn",
+          "street": "中山南路",
+          "to": 2643390880
+        }
+      ],
+      "primary": "through",
+      "street": "中山南路",
+      "to": 2643390887
+    },
+    {
+      "entryLanes": [
+        9765
+      ],
+      "from": 13340723157,
+      "group": 2705946651,
+      "key": "13340723157>2705946651",
+      "movements": [
+        {
+          "angleDeg": -96.7,
+          "lane": 9999,
+          "movement": "right",
+          "street": "文明路",
+          "to": 2705946647
+        },
+        {
+          "angleDeg": -3.7,
+          "lane": 6540,
+          "movement": "through",
+          "street": "滨江路",
+          "to": 13340723158
+        },
+        {
+          "angleDeg": 83.4,
+          "lane": 10001,
+          "movement": "left",
+          "street": "文明路",
+          "to": 13340723160
+        }
+      ],
+      "primary": "through",
+      "street": "南环路",
+      "to": 2705946651
+    },
+    {
+      "entryLanes": [
+        6541
+      ],
+      "from": 13340723158,
+      "group": 2705946651,
+      "key": "13340723158>6129947901",
+      "movements": [
+        {
+          "angleDeg": -92.9,
+          "lane": 10001,
+          "movement": "right",
+          "street": "文明路",
+          "to": 13340723160
+        },
+        {
+          "angleDeg": 3.7,
+          "lane": 9766,
+          "movement": "through",
+          "street": "南环路",
+          "to": 13340723157
+        },
+        {
+          "angleDeg": 87,
+          "lane": 9999,
+          "movement": "left",
+          "street": "文明路",
+          "to": 2705946647
+        }
+      ],
+      "primary": "through",
+      "street": "滨江路",
+      "to": 6129947901
+    },
+    {
+      "entryLanes": [
+        9998
+      ],
+      "from": 13340723159,
+      "group": 2705946651,
+      "key": "13340723159>2705946651",
+      "movements": [
+        {
+          "angleDeg": -179.6,
+          "lane": 10001,
+          "movement": "uturn",
+          "street": "文明路",
+          "to": 13340723160
+        },
+        {
+          "angleDeg": -83,
+          "lane": 9766,
+          "movement": "right",
+          "street": "南环路",
+          "to": 13340723157
+        },
+        {
+          "angleDeg": 0.4,
+          "lane": 9999,
+          "movement": "through",
+          "street": "文明路",
+          "to": 2705946647
+        },
+        {
+          "angleDeg": 93.4,
+          "lane": 6540,
+          "movement": "left",
+          "street": "滨江路",
+          "to": 13340723158
+        }
+      ],
+      "primary": "through",
+      "street": "文明路",
+      "to": 2705946651
+    },
+    {
+      "entryLanes": [
+        10000
+      ],
+      "from": 2705946646,
+      "group": 2705946651,
+      "key": "2705946646>6129947901",
+      "movements": [
+        {
+          "angleDeg": -178.6,
+          "lane": 9999,
+          "movement": "uturn",
+          "street": "文明路",
+          "to": 2705946647
+        },
+        {
+          "angleDeg": -85.6,
+          "lane": 6540,
+          "movement": "right",
+          "street": "滨江路",
+          "to": 13340723158
+        },
+        {
+          "angleDeg": 1.4,
+          "lane": 10001,
+          "movement": "through",
+          "street": "文明路",
+          "to": 13340723160
+        },
+        {
+          "angleDeg": 98,
+          "lane": 9766,
+          "movement": "left",
+          "street": "南环路",
+          "to": 13340723157
+        }
+      ],
+      "primary": "through",
+      "street": "文明路",
+      "to": 6129947901
+    },
+    {
+      "entryLanes": [
+        62522
+      ],
+      "from": 12557937432,
+      "group": 12557937427,
+      "key": "12557937432>12557937433",
+      "movements": [
+        {
+          "angleDeg": 0.3,
+          "lane": 62524,
+          "movement": "through",
+          "street": "@residential:2321902892",
+          "to": 6328726030
+        }
+      ],
+      "primary": "through",
+      "street": "@residential:2321902892",
+      "to": 12557937433
+    },
+    {
+      "entryLanes": [
+        6995
+      ],
+      "from": 2705893730,
+      "group": 12557937427,
+      "key": "2705893730>12557937429",
+      "movements": [
+        {
+          "angleDeg": -0.1,
+          "lane": 6997,
+          "movement": "through",
+          "street": "穿山小街",
+          "to": 9500008307
+        }
+      ],
+      "primary": "through",
+      "street": "穿山小街",
+      "to": 12557937429
+    },
+    {
+      "entryLanes": [
+        62525
+      ],
+      "from": 6328726030,
+      "group": 12557937427,
+      "key": "6328726030>12557937433",
+      "movements": [
+        {
+          "angleDeg": -0.3,
+          "lane": 62523,
+          "movement": "through",
+          "street": "@residential:2321902892",
+          "to": 12557937432
+        }
+      ],
+      "primary": "through",
+      "street": "@residential:2321902892",
+      "to": 12557937433
+    },
+    {
+      "entryLanes": [
+        6998
+      ],
+      "from": 9500008307,
+      "group": 12557937427,
+      "key": "9500008307>12557937429",
+      "movements": [
+        {
+          "angleDeg": 0.1,
+          "lane": 6996,
+          "movement": "through",
+          "street": "穿山小街",
+          "to": 2705893730
+        }
+      ],
+      "primary": "through",
+      "street": "穿山小街",
+      "to": 12557937429
+    },
+    {
+      "entryLanes": [
+        58605
+      ],
+      "from": 9707329613,
+      "group": 12557937427,
+      "key": "9707329613>12557937427",
+      "movements": [
+        {
+          "angleDeg": -0.9,
+          "lane": 58606,
+          "movement": "through",
+          "street": "毅峰路",
+          "to": 9500008307
+        }
+      ],
+      "primary": "through",
+      "street": "毅峰路",
+      "to": 12557937427
+    }
+  ],
+  "note": "Angle is from the approach travel heading to the exit travel heading, signed east-north (positive = left). |deg|<20 through; 20–135 left/right; >135 uturn. One entry per distinct exit node; `primary` is the smallest-|angle| movement.",
+  "perGroup": [
+    {
+      "controllerId": 480331822,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 480331861,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 626322679,
+      "left": 2,
+      "none": 0,
+      "right": 0,
+      "through": 2,
+      "uturn": 0
+    },
+    {
+      "controllerId": 626322720,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 5,
+      "uturn": 0
+    },
+    {
+      "controllerId": 730899335,
+      "left": 2,
+      "none": 0,
+      "right": 1,
+      "through": 0,
+      "uturn": 0
+    },
+    {
+      "controllerId": 730901623,
+      "left": 1,
+      "none": 0,
+      "right": 0,
+      "through": 2,
+      "uturn": 0
+    },
+    {
+      "controllerId": 1165065809,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 1165065837,
+      "left": 0,
+      "none": 0,
+      "right": 1,
+      "through": 3,
+      "uturn": 0
+    },
+    {
+      "controllerId": 1426422696,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2229140650,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 6,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2303787615,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2303787954,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2303788009,
+      "left": 0,
+      "none": 0,
+      "right": 1,
+      "through": 2,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2308219968,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2643282016,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2643390887,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 2705946651,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 4,
+      "uturn": 0
+    },
+    {
+      "controllerId": 12557937427,
+      "left": 0,
+      "none": 0,
+      "right": 0,
+      "through": 5,
+      "uturn": 0
+    }
+  ],
+  "thresholds": {
+    "throughMaxDeg": 20,
+    "uturnMinDeg": 135
+  },
+  "totalsByApproach": {
+    "left": 5,
+    "right": 3,
+    "through": 65,
+    "uturn": 0
+  }
+}

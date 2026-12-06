@@ -1,0 +1,589 @@
+{
+  "controllerId": 2229140650,
+  "counts": {
+    "lanes": 18,
+    "nodes": 14,
+    "signals": 4
+  },
+  "lanes": [
+    {
+      "cls": "primary",
+      "from": 2229140650,
+      "heights": [
+        0,
+        154.01,
+        1,
+        153.97
+      ],
+      "id": 3301,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2643394474,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2229140650,
+      "heights": [
+        0,
+        154.01,
+        0.073152049,
+        153.9,
+        0.6859440827,
+        153.9,
+        1,
+        154.4
+      ],
+      "id": 4185,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2535549992,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2643394456,
+      "heights": [
+        0,
+        153.75,
+        0.3619909986,
+        153.75,
+        0.432317878,
+        153.8,
+        1,
+        153.86
+      ],
+      "id": 6778,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2354404372,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2643394456,
+      "heights": [
+        0,
+        153.98,
+        1,
+        154.01
+      ],
+      "id": 6779,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2354404372,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2643394456,
+      "heights": [
+        0,
+        154.2,
+        1,
+        154.21
+      ],
+      "id": 6780,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2354404372,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2229140724,
+      "heights": [
+        0,
+        154.19,
+        1,
+        154.16
+      ],
+      "id": 6881,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": -3,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2643394455,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2229140724,
+      "heights": [
+        0,
+        154.38,
+        1,
+        154.38
+      ],
+      "id": 6882,
+      "kind": "motor",
+      "offset": 0,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2643394455,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2229140724,
+      "heights": [
+        0,
+        154.4,
+        1,
+        154.4
+      ],
+      "id": 6883,
+      "kind": "motor",
+      "offset": 3,
+      "oneway": true,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2643394455,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "floor": "AJTxAQAMBgAUKgAXAAA=",
+      "from": 2643394472,
+      "heights": [
+        0,
+        154.4,
+        1,
+        154.4
+      ],
+      "id": 6925,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "中山南路",
+      "to": 2535549992,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "floor": "AMTxAQAXAAANGwAKBQA=",
+      "from": 2535549992,
+      "heights": [
+        0,
+        154.4,
+        1,
+        154.4
+      ],
+      "id": 9730,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2643394464,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2229140724,
+      "heights": [
+        0,
+        154.38,
+        0.2923371648,
+        153.86,
+        0.9053639847,
+        153.86,
+        1,
+        154.01
+      ],
+      "id": 9734,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2354404372,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2643394465,
+      "heights": [
+        0,
+        154.39,
+        0.1186685972,
+        154.39,
+        1,
+        154.01
+      ],
+      "id": 9741,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2229140650,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2354404372,
+      "heights": [
+        0,
+        154.01,
+        0.8303303293,
+        154.4,
+        1,
+        154.4
+      ],
+      "id": 9742,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2643394463,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "floor": "AMTxAQBGAAA=",
+      "from": 2535549992,
+      "heights": [
+        0,
+        154.4,
+        1,
+        154.38
+      ],
+      "id": 9853,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 6346506501,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "floor": "AMTxAQA/AAA=",
+      "from": 6346506501,
+      "heights": [
+        0,
+        154.38,
+        1,
+        154.38
+      ],
+      "id": 9854,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2229140724,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 2354404372,
+      "heights": [
+        0,
+        154.01,
+        0.3064220183,
+        154.05,
+        1,
+        154.04
+      ],
+      "id": 9865,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 6346506498,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "from": 6346506498,
+      "heights": [
+        0,
+        154.04,
+        1,
+        154.01
+      ],
+      "id": 9866,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2229140650,
+      "width": 3
+    },
+    {
+      "cls": "primary",
+      "floor": "ALjxAQAOBgAEBgAeAAA=",
+      "from": 2643394462,
+      "heights": [
+        0,
+        154.4,
+        1,
+        154.38
+      ],
+      "id": 34847,
+      "kind": "motor",
+      "npcWalks": [],
+      "offset": 0,
+      "oneway": true,
+      "sidewalkFace": false,
+      "speedKmh": 40,
+      "street": "@primary:2229140650",
+      "to": 2229140724,
+      "width": 3
+    }
+  ],
+  "nodes": [
+    {
+      "id": 2229140650,
+      "x": -2054.09,
+      "y": 153.9,
+      "z": 1916.15
+    },
+    {
+      "id": 2229140724,
+      "x": -2079.63,
+      "y": 154.4,
+      "z": 1939.45
+    },
+    {
+      "id": 2354404372,
+      "x": -2053.53,
+      "y": 154.4,
+      "z": 1939.34
+    },
+    {
+      "id": 2535549992,
+      "x": -2080.2,
+      "y": 154.4,
+      "z": 1916.38
+    },
+    {
+      "id": 2643394455,
+      "x": -2079.79,
+      "y": 154.4,
+      "z": 1947.95
+    },
+    {
+      "id": 2643394456,
+      "x": -2053.61,
+      "y": 154.4,
+      "z": 1947.6
+    },
+    {
+      "id": 2643394462,
+      "x": -2086.38,
+      "y": 154.4,
+      "z": 1939.56
+    },
+    {
+      "id": 2643394463,
+      "x": -2046.87,
+      "y": 154.4,
+      "z": 1939.24
+    },
+    {
+      "id": 2643394464,
+      "x": -2086.68,
+      "y": 154.4,
+      "z": 1916.5
+    },
+    {
+      "id": 2643394465,
+      "x": -2047.18,
+      "y": 154.4,
+      "z": 1916.09
+    },
+    {
+      "id": 2643394472,
+      "x": -2080.59,
+      "y": 154.4,
+      "z": 1907.78
+    },
+    {
+      "id": 2643394474,
+      "x": -2054.73,
+      "y": 153.9,
+      "z": 1907.43
+    },
+    {
+      "id": 6346506498,
+      "x": -2053.79,
+      "y": 154.4,
+      "z": 1928.44
+    },
+    {
+      "id": 6346506501,
+      "x": -2079.89,
+      "y": 154.4,
+      "z": 1928.85
+    }
+  ],
+  "signals": [
+    {
+      "group": 2229140650,
+      "node": 2229140650,
+      "offset": 28,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            6778,
+            6779,
+            6780,
+            6925,
+            9854,
+            9866
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            4185,
+            9734,
+            9741,
+            34847
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2229140650,
+      "node": 2229140724,
+      "offset": 28,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            6778,
+            6779,
+            6780,
+            6925,
+            9854,
+            9866
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            4185,
+            9734,
+            9741,
+            34847
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2229140650,
+      "node": 2354404372,
+      "offset": 28,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            6778,
+            6779,
+            6780,
+            6925,
+            9854,
+            9866
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            4185,
+            9734,
+            9741,
+            34847
+          ],
+          "yellow": 3
+        }
+      ]
+    },
+    {
+      "group": 2229140650,
+      "node": 2535549992,
+      "offset": 28,
+      "phases": [
+        {
+          "green": 18,
+          "lanes": [
+            6778,
+            6779,
+            6780,
+            6925,
+            9854,
+            9866
+          ],
+          "yellow": 3
+        },
+        {
+          "green": 18,
+          "lanes": [
+            4185,
+            9734,
+            9741,
+            34847
+          ],
+          "yellow": 3
+        }
+      ]
+    }
+  ]
+}

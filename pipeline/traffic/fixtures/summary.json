@@ -1,0 +1,148 @@
+{
+  "approaches": 73,
+  "generatedBy": "scripts/extract-traffic-fixtures.mjs",
+  "graph": {
+    "lanes": 8462,
+    "nodes": 6540,
+    "quiet": 21,
+    "signals": 52,
+    "walks": 2089
+  },
+  "groups": 18,
+  "intersections": [
+    {
+      "controllerId": 480331822,
+      "lanes": 15,
+      "name": "intersection-480331822.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 480331861,
+      "lanes": 12,
+      "name": "intersection-480331861.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 626322679,
+      "lanes": 8,
+      "name": "intersection-626322679.json",
+      "nodes": 6,
+      "signals": 1
+    },
+    {
+      "controllerId": 626322720,
+      "lanes": 13,
+      "name": "intersection-626322720.json",
+      "nodes": 13,
+      "signals": 4
+    },
+    {
+      "controllerId": 730899335,
+      "lanes": 8,
+      "name": "intersection-730899335.json",
+      "nodes": 7,
+      "signals": 2
+    },
+    {
+      "controllerId": 730901623,
+      "lanes": 8,
+      "name": "intersection-730901623.json",
+      "nodes": 7,
+      "signals": 2
+    },
+    {
+      "controllerId": 1165065809,
+      "lanes": 12,
+      "name": "intersection-1165065809.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 1165065837,
+      "lanes": 9,
+      "name": "intersection-1165065837.json",
+      "nodes": 8,
+      "signals": 2
+    },
+    {
+      "controllerId": 1426422696,
+      "lanes": 12,
+      "name": "intersection-1426422696.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 2229140650,
+      "lanes": 18,
+      "name": "intersection-2229140650.json",
+      "nodes": 14,
+      "signals": 4
+    },
+    {
+      "controllerId": 2303787615,
+      "lanes": 24,
+      "name": "intersection-2303787615.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 2303787954,
+      "lanes": 8,
+      "name": "intersection-2303787954.json",
+      "nodes": 5,
+      "signals": 1
+    },
+    {
+      "controllerId": 2303788009,
+      "lanes": 8,
+      "name": "intersection-2303788009.json",
+      "nodes": 7,
+      "signals": 2
+    },
+    {
+      "controllerId": 2308219968,
+      "lanes": 10,
+      "name": "intersection-2308219968.json",
+      "nodes": 8,
+      "signals": 2
+    },
+    {
+      "controllerId": 2643282016,
+      "lanes": 12,
+      "name": "intersection-2643282016.json",
+      "nodes": 12,
+      "signals": 4
+    },
+    {
+      "controllerId": 2643390887,
+      "lanes": 10,
+      "name": "intersection-2643390887.json",
+      "nodes": 8,
+      "signals": 2
+    },
+    {
+      "controllerId": 2705946651,
+      "lanes": 10,
+      "name": "intersection-2705946651.json",
+      "nodes": 8,
+      "signals": 2
+    },
+    {
+      "controllerId": 12557937427,
+      "lanes": 12,
+      "name": "intersection-12557937427.json",
+      "nodes": 11,
+      "signals": 4
+    }
+  ],
+  "movementTotals": {
+    "left": 5,
+    "right": 3,
+    "through": 65,
+    "uturn": 0
+  },
+  "signalNodes": 52,
+  "source": "public/world/roads/graph.json.gz"
+}
