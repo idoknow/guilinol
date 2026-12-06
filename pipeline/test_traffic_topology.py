@@ -15,6 +15,7 @@ class TrafficTopologyTests(unittest.TestCase):
         self.assertEqual(len(expected), 18)
         self.assertEqual(len({row['groupId'] for row in expected}), 18)
         self.assertTrue(all(row['nodes'] > 0 and row['approaches'] > 0 for row in expected))
+        self.assertTrue(all(row['approachCountSource'] == 'V2.4 Appendix A' for row in expected))
         cross = next(row for row in expected if row.get('name') == '十字街')
         self.assertEqual((cross['nodes'], cross['groupId']), (4, 626322720))
 
@@ -66,22 +67,99 @@ class TrafficTopologyTests(unittest.TestCase):
             target = node_id * 100 + 90
             nodes[target] = {'x': x + 24, 'z': z + 24}
             lanes.append({'id': len(lanes), 'from': node_id, 'to': target})
+        lanes.append({'id': len(lanes), 'from': 1, 'to': 2})
         for node in nodes:
             street_arms.setdefault(node, set())
         for a in (1, 2, 3, 4):
             for b in (1, 2, 3, 4):
                 if a != b:
                     street_arms[a].add(b)
-        signals = [{'node': node} for node in (1, 2, 3, 4)]
-        intersections, events = build_intersections(signals, lanes, nodes, street_arms)
+        signals = [{'node': node, 'group': 1} for node in (1, 2, 3, 4)]
+        intersections, events, legacy_summary = build_intersections(signals, lanes, nodes, street_arms)
         self.assertEqual(len(intersections), 1)
         intersection = intersections[0]
         self.assertEqual(intersection['nodes'], [1, 2, 3, 4])
         self.assertEqual(intersection['controllerId'], '1')
         self.assertTrue(intersection['approaches'])
         self.assertTrue(intersection['conflictMatrix'])
-        self.assertTrue(intersection['internalLinks'] == [])
-        self.assertEqual(len([event for event in events if event['action'] == 'merge']), 3)
+        self.assertEqual(intersection['internalLinks'], [len(lanes) - 1])
+        self.assertEqual(len(events), len({tuple(event['nodes']) for event in events}))
+        self.assertEqual(len([event for event in events if event['decision'] == 'merge']), 6)
+        self.assertEqual(legacy_summary['legacyGroups'][0]['controllerIds'], ['1'])
+        self.assertEqual(len(intersection['approaches']), 16)
+        self.assertTrue(all(approach['from'] not in intersection['nodes']
+                            for approach in intersection['approaches']))
+        self.assertTrue(any(len(approach['movements']) > 1 for approach in intersection['approaches']))
+
+    def test_road_width_core_overlaps_at_26m_signal_separation(self):
+        nodes = {
+            1: {'x': 0, 'z': 0}, 2: {'x': 26.1, 'z': 0},
+            10: {'x': 10, 'z': 0}, 11: {'x': 16.1, 'z': 0},
+            12: {'x': 0, 'z': 12}, 13: {'x': 0, 'z': -12},
+            14: {'x': 26.1, 'z': 12}, 15: {'x': 26.1, 'z': -12},
+        }
+        arms = {1: {2, 10, 12, 13}, 2: {1, 11, 14, 15}, 10: {1, 11}, 11: {10, 2},
+                12: {1}, 13: {1}, 14: {2}, 15: {2}}
+        lanes = []
+        for node, sources in ((1, (10, 12)), (2, (11, 14))):
+            for source in sources:
+                lanes.append({'id': len(lanes), 'from': source, 'to': node, 'width': 4})
+        edge_data = {tuple(sorted((a, b))): [{'width': 18}] for a, ns in arms.items() for b in ns}
+        groups, decisions = group_signals([1, 2], nodes, lanes,
+                                          {1: lanes[:2], 2: lanes[2:]}, arms,
+                                          edge_data=edge_data)
+        self.assertEqual(groups, [[1, 2]], decisions)
+        pair = next(row for row in decisions if row['nodes'] == [1, 2])
+        self.assertEqual(pair['checks']['coreOverlap'], True)
+
+    def test_all_exit_movements_and_downstream_controller_are_emitted(self):
+        nodes = {
+            1: {'x': 0, 'z': 0}, 10: {'x': -12, 'z': 0}, 11: {'x': 0, 'z': -12},
+            20: {'x': 12, 'z': 0}, 21: {'x': 0, 'z': 12}, 30: {'x': 100, 'z': 0},
+            31: {'x': 112, 'z': 0},
+        }
+        lanes = [
+            {'id': 0, 'from': 10, 'to': 1, 'width': 3},
+            {'id': 1, 'from': 11, 'to': 1, 'width': 3},
+            {'id': 2, 'from': 1, 'to': 20, 'width': 3},
+            {'id': 3, 'from': 1, 'to': 21, 'width': 3},
+            {'id': 4, 'from': 20, 'to': 30, 'width': 3},
+            {'id': 5, 'from': 30, 'to': 31, 'width': 3},
+        ]
+        arms = {node: set() for node in nodes}
+        for lane in lanes:
+            arms[lane['from']].add(lane['to'])
+            arms[lane['to']].add(lane['from'])
+        signals = [{'node': 1, 'group': 1}, {'node': 30, 'group': 30}]
+        intersections, _, summary = build_intersections(signals, lanes, nodes, arms)
+        main = next(item for item in intersections if item['controllerId'] == '1')
+        west_approach = next(item for item in main['approaches'] if item['lane'] == 0)
+        self.assertEqual({item['kind'] for item in west_approach['movements']}, {'through', 'right'})
+        eastbound_through = next(item for item in west_approach['movements'] if item['to'] == 20)
+        self.assertEqual(eastbound_through['downstreamId'], '30')
+        self.assertTrue(main['conflictMatrix'])
+        self.assertEqual(summary['movementDistribution'], {'left': 1, 'right': 1, 'through': 3})
+
+    def test_legacy_45m_merge_is_split_and_logged_once(self):
+        nodes = {
+            1: {'x': 0, 'z': 0}, 2: {'x': 18, 'z': 0},
+            10: {'x': -10, 'z': 0}, 11: {'x': 10, 'z': 0},
+            20: {'x': 8, 'z': 0}, 21: {'x': 28, 'z': 0},
+        }
+        lanes = [
+            {'id': 0, 'from': 10, 'to': 1, 'width': 3},
+            {'id': 1, 'from': 11, 'to': 1, 'width': 3},
+            {'id': 2, 'from': 20, 'to': 2, 'width': 3},
+            {'id': 3, 'from': 21, 'to': 2, 'width': 3},
+        ]
+        arms = {1: {2, 10, 11}, 2: {1, 20, 21}, 10: {1}, 11: {1}, 20: {2}, 21: {2}}
+        signals = [{'node': 1, 'group': 1}, {'node': 2, 'group': 1}]
+        intersections, decisions, summary = build_intersections(signals, lanes, nodes, arms)
+        self.assertEqual([item['nodes'] for item in intersections], [[1], [2]])
+        self.assertEqual(summary['legacyGroups'][0]['action'], 'split')
+        self.assertEqual(summary['legacyGroups'][0]['controllerIds'], ['1', '2'])
+        self.assertEqual(len(decisions), 1)
+        self.assertIn('complementaryApproaches', decisions[0]['reason'])
 
 
 if __name__ == '__main__':

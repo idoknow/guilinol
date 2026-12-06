@@ -2,11 +2,11 @@
 
 ## 路口分组与拓扑检查
 
-管线在 `pipeline/traffic.py` 中仍按 45 m 找信号节点候选；`pipeline/traffic_topology.py` 对候选分组依次检查道路连通、进口方向互补、12 m 路口核心范围相交和控制结构兼容。任何合并与拒绝合并都会在烘焙日志中说明检查结果和原因。
+管线在 `pipeline/traffic.py` 中仍按 45 m 找信号节点候选；`pipeline/traffic_topology.py` 对候选分组依次检查道路连通、进口方向互补、按相邻道路宽度生成的路口核心多边形相交和控制结构兼容。每一对候选只记录一次结论，烘焙末尾输出旧 `signals.group` 与新控制器映射；拆分行会列出导致拆分的拓扑检查原因。
 
-路网图新增 `intersections[]`，每个路口含 `controllerId`、`name`、`nodes[]`、`center`、`approaches[]`、`conflictMatrix`、`internalLinks[]` 与 `downstreamId[]`。进口由驶入信号节点的车道生成，并按相邻出口方向标为 `through`、`left`、`right` 或 `uturn`。一个含多个信号节点的复杂路口共用一个控制器；原 `signals[{node,group,offset,phases}]` 字段继续保留供旧运行时读取。
+路网图与分块数据新增 `intersections[]`，每个路口含 `controllerId`、`name`、`roads[]`、`nodes[]`、`center`、`approaches[]`、`conflictMatrix`、`internalLinks[]` 与 `downstreamId[]`。`approaches[]` 只列从组外驶入的车道，组内 lane 单列为 `internalLinks[]`；每个进口的 `movements[]` 列出所有组内可达出口，含出口车道、目标节点、`through/left/right/uturn` 类型和最近下游控制器。`conflictMatrix` 按 movement 两两判断。名称优先使用相交道路名；附录 A 给出俗名的路口使用其名称。一个含多个信号节点的复杂路口共用一个控制器；原 `signals[{node,group,offset,phases}]` 字段继续保留供旧运行时读取。
 
-`pipeline/traffic/expected-groups.json` 记录 V2.4 附录 A 的本地 18 组中心、节点数、进口数和道路名；运行 `uv run pytest pipeline/test_traffic_topology.py` 检查期望表和拓扑合成用例。重烘焙真实世界包后，还需核对 18 组的节点/进口统计，并确认旧 `signals` 与基线逐项一致。
+`pipeline/traffic/expected-groups.json` 记录 V2.4 附录 A 的本地 18 组中心、节点数、进口数和道路名；`approachCountSource` 明确标出进口数来自附录 A，而非从当前输出倒推。运行 `uv run pytest pipeline/test_traffic_topology.py` 检查期望表、路宽核心、旧组拆分、全出口转向、内部连接过滤和下游查找。烘焙日志尾部还包含 movement 类型计数；验收应使用真实 18 组子图 fixture 核对 18/18，并与 main 对拍旧 `signals` 字段。
 
 > 状态：现行
 > 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
