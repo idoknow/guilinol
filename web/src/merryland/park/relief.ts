@@ -97,13 +97,19 @@ function offsetLine(line: readonly XZ[], off: number): XZ[] {
 /**
  * 中国城城台：西缘 = 西城墙 x = 128（城门坐在台口，门外园路放坡上来）；南缘退进南城墙内 CITY_WALL_INSET
  * （墙外就是停车场环路，没地方放坡，城墙脚落原地坪、墙里收台）；北面临翡翠湾（台边即驳岸），东北接西部区。
+ *
+ * 北缘画在湾心水面上（z = CHINA_BAY_EDGE_Z）：湾南岸 / 湾东头的岸线水侧网格点在台内（取台顶高，驳岸顶 = 台面），
+ * 放坡脚（WALL_RUN）收在湾心水里，到不了湾北岸（岸线 z ≈ 144–146.6）——北岸陆地和北岸岸线水侧网格点都不抬，
+ * 渲染地面与 groundHeight 同读这一份 4 m 网格。湾东北角 (192, 152) → (196, 148) 斜收上岸接东北角陆上挡墙。
  */
+const CHINA_BAY_EDGE_Z = 152
+
 function chinaRing(): Ring {
   const x = MLD_PARK.chinaWallX
   const wall = offsetLine(MLD_PARK.cityWall, CITY_WALL_INSET)
   const south = wall.filter(p => p[0] > x + 2)
   // 东南角让开停车场环路 r11 斜段（≥ 7 m）
-  return [[x, 148], [196, 148], [204, 124], [296, 124], [296, 176], ...[...south].reverse(), [x, south[0][1]]]
+  return [[x, CHINA_BAY_EDGE_Z], [192, CHINA_BAY_EDGE_Z], [196, 148], [204, 124], [296, 124], [296, 176], ...[...south].reverse(), [x, south[0][1]]]
 }
 
 export const RELIEF_PADS: readonly ReliefPad[] = [
