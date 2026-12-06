@@ -247,7 +247,7 @@ test('走到新区域：队伍边走边补（人从视野外的路上走进去�
         }
       }
       const f = dirOf(B, LOOK)
-      const { r, want } = FOLLOW[tier]
+      const { r, want, cutQueue } = FOLLOW[tier]
       const localOf = () => sim.agents.filter(g => Math.hypot(g.x - B[0], g.z - B[1]) <= r).length
       const before = localOf()
       sim.step(DT, B, 0, f)
@@ -259,8 +259,8 @@ test('走到新区域：队伍边走边补（人从视野外的路上走进去�
       }
       const after = sim.queueLength('china.spin')
       if (mode === 'walk') assert.equal(pops, 0, `${tier}：边走边补时有 ${pops} 人在画面里凭空出现`)
-      // 瞬移（切镜头）那一下只补到原来的 want：画面里的人 / 三角面和调排队前一样，队里缺的由附近游客改道、远处游客走进去慢慢补
-      else assert.ok(jumped <= Math.max(before, want) + 2, `${tier}：瞬移后附近 ${jumped} 人，超过原来的补人上限 ${Math.max(before, want)}`)
+      // 瞬移（切镜头）那一下附近人数至多补到 want（移动档另加 cutQueue 人直接排进队尾：want 36 不够一条热门大队，移动档画人名额有上限，三角不涨过上限），其余由附近游客改道、远处游客走进去慢慢补
+      else assert.ok(jumped <= Math.max(before, want + cutQueue) + 2, `${tier}：瞬移后附近 ${jumped} 人，超过补人上限 ${Math.max(before, want + cutQueue)}`)
       assert.ok(after >= lo * 0.8, `${tier}：${mode === 'walk' ? '走到' : '瞬移到'}极限旋转 2 分钟后队里 ${after} 人（下沿 ${lo}）`)
     }
   }
@@ -451,7 +451,7 @@ test('移动档人手紧的机位（白天旋转木马 / 梦幻城堡）：4 个
   assert.deepEqual(bad, [])
 })
 
-// 蹦极（78 个队位，每班 2 座）夜里放得慢，队贴着上沿：桌面 8 个种子平均 21–32%（上沿 30%，最多超 1.5 人），容差内。
+// 蹦极 78 个队位、每班 2 座。原来队首会排着 3–4 人组（组不拆、一班坐不下）把整条队冻住、贴着上沿；同组人数按项目座位数封顶后，桌面 8 个种子均值约 21%（demand-qflow.test.mjs 另验 8 个种子 ≤ 30% 且队首不卡死）。
 test('夜里蹦极（飞艇冲浪机位）：桌面 / 移动换 4 个种子都在带宽内（贴上沿的种子 33 也在）', async () => {
   const park = await parkDests()
   const bad = []
