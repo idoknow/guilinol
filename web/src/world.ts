@@ -8,6 +8,7 @@ import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
 import {legacyHiddenParts} from './legacy-hidden'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
+import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
@@ -582,6 +583,8 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     foundations,
   } : undefined
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
+  // Build 3D facade details BEFORE buildingGeometry mutates part[0] to hangingY/foundationY for collisions.
+  const facadeDetails = vertices ? buildTileFacadeDetails(positions,normals,activeRings,tile.x,tile.z,foundations) : null
   const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
@@ -590,7 +593,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
-    walls, pond:pond?.positions ?? null, bridge,
+    walls, facadeDetails, pond:pond?.positions ?? null, bridge,
     streetSurface:streets.surface,
     streetLining:northLining?.geometry,
     galleryLining,
@@ -615,7 +618,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
         }
         if(!tunnel.fringe)tunnel.floor.material.dispose()
       }
-      pond?.dispose(); streets.surface?.dispose(); streets.fence?.dispose(); bridge?.dispose(); geometry.dispose(); batch.walls?.dispose()
+      pond?.dispose(); streets.surface?.dispose(); streets.fence?.dispose(); bridge?.dispose(); geometry.dispose(); batch.walls?.dispose(); batch.facadeDetails?.dispose()
       material.map!.image.close(); material.map!.dispose(); material.dispose()
     },
   }

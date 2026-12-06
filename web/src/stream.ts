@@ -19,6 +19,7 @@ import {
 import {physicalBuildingRings,detail, type Manifest, type Tile} from './world'
 import {buildingGeometry, type Building} from './buildings'
 import {ensureShardForTile, hasShardForTile, releaseUnusedShards, shardKeyForTile} from './city-upgrade/state'
+import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {registerTunnels, loadShizijieUnderground} from './tunnels'
 import {freezeStatic} from './static-freeze'
 import {breadcrumb,captureError,captureSignal} from './sentry'
@@ -399,11 +400,13 @@ export class Stream {
       const raw=item.cityUpgradeRaw
       if(!raw)continue
       const nextRings=raw.origRings.map(b=>[...b] as Building)
+      // Build 3D facade details BEFORE buildingGeometry mutates part[0] to hangingY/foundationY for collisions.
+      const nextDetails=buildTileFacadeDetails(raw.positions,raw.normals,nextRings,tile.x,tile.z,raw.foundations)
       const nextWalls=buildingGeometry(raw.positions,raw.normals,raw.indices,nextRings,tile.x,tile.z,raw.foundations)
       let nextMaxY=item.batch.maxY
       for(const [,topLevel] of nextRings)if(topLevel/10+8>nextMaxY)nextMaxY=topLevel/10+8
       item.rings=physicalBuildingRings(tile,nextRings)
-      this.batches.replaceWalls(tile,nextWalls,nextMaxY)
+      this.batches.replaceWalls(tile,nextWalls,nextMaxY,nextDetails)
       changed++
     }
     this.batches.invalidateFurniture()
