@@ -63,7 +63,7 @@ import {streamIndicator,veil,type FullLoader,type Veil} from './ui/loading'
 import {assertModuleExports,isChunkLoadError,loadPageChunk} from './lib/chunk-recovery'
 import {ENGINE_SHARE,OPENING_SHARE,phaseProgress,phaseStep,stepReported} from './loading-phase'
 import {nextTask} from './after-entry'
-import {entrySnapshot,finishEntry,previousEntry,traceMark} from './entry-trace'
+import {entryAgeMs,entrySnapshot,finishEntry,previousEntry,traceMark} from './entry-trace'
 import {isWeakNetwork} from './lib/network'
 import {warmWorldPrecache} from './precache'
 import {recoverFromChunkError} from './ui/update-check'
@@ -321,7 +321,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     onReport(report: WebGLRecoveryReport) {
       // IDOK-781: a loss during the entry carries the entry's phase marks and its longest main-thread stalls.
       const entry = entrySnapshot()
-      const detail = entry && entry.elapsed < 120_000 ? { ...report, entry } : { ...report }
+      const detail = entry && entryAgeMs() < 120_000 ? { ...report, entry } : { ...report }
       breadcrumb('webglRecovery', detail)
       // 只有没恢复成功才值得一条 error：恢复成功也上报会把 H/9 的结局重复记一遍（IDOK-715 W）
       if (!report.recovered) captureSignal('webgl_recovery_failed', detail, { fingerprint: ['webgl_recovery_failed'] })
