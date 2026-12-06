@@ -352,7 +352,8 @@ function mount(ctx: ModCtx): ModInstance {
       const playing = room.phase === 'playing'
       const open = !blocked && scrollOpen(game, playing, near)
       roll = blocked ? 0 : rollScroll(roll, open, dtIn)
-      if (open && game) lastClues = game.clues().map(c => ({ clue: c.clue, by: c.by ? nameOf(c.by) : null }))
+      // 卷起那 0.45 s 里线索照样跟（收局同帧刚挖开的那条也要划掉、署名）；卷完才冻住。
+      if (!blocked && roll > 0 && game) lastClues = game.clues().map(c => ({ clue: c.clue, by: c.by ? nameOf(c.by) : null }))
       scroll.set(roll > 0 ? { heat: open ? sealHeat(game, playing, sitting, px, pz) : null, clues: lastClues, roll } : null)
       if (freezeIn >= 0) {
         freezeIn -= dtIn

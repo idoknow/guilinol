@@ -5,6 +5,9 @@
  *   指针锁定时准星在屏幕中心。触屏按住 = 朝手指处喷，拖动 = 移准星。
  * - V2 转头：鼠标右键拖 → onLook（宿主交给玩家 look，再在炮台上夹 ±60° / ±15°）；指针锁定时宿主 ui 照常转；
  *   触屏第二指不拦，交给画面层原有的拖拽转头。
+ * - 鼠标左右键共用一个 pointerId：先按的键来 pointerdown，后按的键 / 先松的键只来 pointermove（规范的「和弦键」），
+ *   最后一个键松开才来 pointerup。所以按 e.buttons 对齐「喷 / 转头」两路（`mouseChord`），边喷边转、松开顺序随意都不卡。
+ * - 上水时画面层上的右键菜单在捕获阶段拦掉（macOS 按下即弹、Windows 松手才弹，拖到面板上松手也算）。
  * - 捕获阶段拦截只针对画面层（.mld-park__layer），按钮 / 地图 / 弹窗照常。
  * - 准星：朱砂圆环 + 四刻 + 中心点（--ui-seal）；喷水中圈变赭。飘分从命中处上浮淡出，减弱动效时只淡出。
  * - 自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css / ui.ts。
@@ -12,6 +15,19 @@
 
 const STYLE_ID = 'mld-wg-style'
 const POPS_MAX = 6
+/** 右键拖完这么久内的 contextmenu 也拦（Windows 松手后才派发，可能落在面板上）。 */
+const MENU_GRACE_MS = 500
+
+/**
+ * 鼠标两路状态（纯函数，单测 watergun.test.mjs）：按 buttons 位（1 = 左、2 = 右）算「喷 / 转头」此刻开不开。
+ * own = 这只鼠标已在本插件手里（左或右按着）或这一下按在画面层上；没 own 的新按键不认领（按在面板上的不算）。
+ * 指针锁定时右键交给宿主 ui（这里永远不转头）。
+ */
+export function mouseChord(buttons: number, own: boolean, locked: boolean, was: { readonly spray: boolean; readonly look: boolean }): { spray: boolean; look: boolean } {
+  const l = (buttons & 1) !== 0
+  const r = (buttons & 2) !== 0 && !locked
+  return { spray: l && (was.spray || own), look: r && (was.look || own) }
+}
 
 const CSS = `
 .mld-ui .mld-park[data-watergun="1"] .mld-park__layer { cursor: none; touch-action: none; }
@@ -131,6 +147,7 @@ export function createWaterInput(): WaterInput {
   let lookId = -1
   let lookX = 0
   let lookY = 0
+  let lookEnd = -Infinity
 
   const home = () => {
     const r = rect()
@@ -155,23 +172,43 @@ export function createWaterInput(): WaterInput {
     return !!l && e.target === l
   }
 
+  /** 鼠标：按 buttons 对齐喷 / 转头两路；返回这只鼠标此前或此刻是否在本插件手里。 */
+  const syncMouse = (e: PointerEvent, own: boolean): boolean => {
+    const id = e.pointerId
+    const was = { spray: downs.has(id), look: lookId === id }
+    // pointerdown 的 buttons 个别合成事件里没带上刚按的键，按 button 补上
+    const b = e.type === 'pointerdown' ? e.buttons | (e.button === 0 ? 1 : e.button === 2 ? 2 : 0) : e.buttons
+    const now = mouseChord(b, own, locked(), was)
+    if (now.spray && !was.spray) {
+      downs.add(id)
+      if (!locked()) mouse = local(e)
+      place()
+    } else if (!now.spray && was.spray) downs.delete(id)
+    if (now.look && !was.look) {
+      lookId = id
+      lookX = e.clientX
+      lookY = e.clientY
+    } else if (!now.look && was.look) {
+      lookId = -1
+      lookEnd = performance.now()
+    }
+    return was.spray || was.look || now.spray || now.look
+  }
+
   const onDown = (e: PointerEvent) => {
     if (!onLayer(e)) return
     api.onGesture?.()
     if (!armed) return
-    if (e.pointerType === 'mouse' && e.button === 2) {
-      // 右键拖 = 转头（指针锁定时 ui 自己转，这里不管）
-      if (locked()) return
+    if (e.pointerType === 'mouse') {
+      // 左键 = 喷水；右键拖 = 转头（指针锁定时右键交给 ui，这里不管）；中键等不管
+      if (e.button !== 0 && !(e.button === 2 && !locked())) return
       e.stopPropagation()
       e.preventDefault()
-      lookId = e.pointerId
-      lookX = e.clientX
-      lookY = e.clientY
+      syncMouse(e, true)
       return
     }
-    if (e.pointerType === 'mouse' && e.button !== 0) return
     // 触屏已有一指在喷：第二指交给画面层拖拽转头。
-    if (e.pointerType !== 'mouse' && downs.size > 0) return
+    if (downs.size > 0) return
     // 按下 = 喷水，不再交给画面层做拖拽转头。
     e.stopPropagation()
     e.preventDefault()
@@ -180,30 +217,50 @@ export function createWaterInput(): WaterInput {
     place()
   }
   const onUp = (e: PointerEvent) => {
-    if (e.pointerId === lookId && (e.pointerType !== 'mouse' || e.button === 2 || e.type === 'pointercancel')) {
-      lookId = -1
-      if (armed) e.stopPropagation()
+    const id = e.pointerId
+    if (e.pointerType === 'mouse') {
+      const had = downs.has(id) || lookId === id
+      if (e.type === 'pointercancel') {
+        downs.delete(id)
+        if (lookId === id) {
+          lookId = -1
+          lookEnd = performance.now()
+        }
+      } else syncMouse(e, false) // 最后一个键松开才有 pointerup（buttons = 0）
+      if (had && armed) e.stopPropagation()
       return
     }
-    if (!downs.delete(e.pointerId)) return
+    if (!downs.delete(id)) return
     if (armed) e.stopPropagation()
   }
   const onMove = (e: PointerEvent) => {
-    if (!armed || locked()) return
-    if (e.pointerId === lookId) {
-      if (!(e.buttons & 2)) lookId = -1
-      else {
+    if (!armed) return
+    const id = e.pointerId
+    if (e.pointerType === 'mouse') {
+      // 和弦键：第二个键按下 / 先松的键只来 pointermove
+      const had = downs.has(id) || lookId === id
+      if (had) syncMouse(e, true)
+      if (locked()) return
+      if (lookId === id) {
         const dx = e.clientX - lookX
         const dy = e.clientY - lookY
         lookX = e.clientX
         lookY = e.clientY
         if (dx || dy) api.onLook?.(dx, dy)
       }
+      if (had) e.stopPropagation()
+      mouse = local(e)
+      place()
+      return
     }
-    if (e.pointerType !== 'mouse' && !downs.has(e.pointerId)) return
-    if (downs.has(e.pointerId)) e.stopPropagation()
+    if (locked() || !downs.has(id)) return
+    e.stopPropagation()
     mouse = local(e)
     place()
+  }
+  const onMenu = (e: MouseEvent) => {
+    if (!armed || locked()) return
+    if (onLayer(e) || lookId >= 0 || performance.now() - lookEnd < MENU_GRACE_MS) e.preventDefault()
   }
   const onDbl = (e: MouseEvent) => {
     if (armed && onLayer(e)) e.stopPropagation()
@@ -214,6 +271,7 @@ export function createWaterInput(): WaterInput {
   window.addEventListener('pointercancel', onUp, true)
   window.addEventListener('pointermove', onMove, true)
   window.addEventListener('dblclick', onDbl, true)
+  window.addEventListener('contextmenu', onMenu, true)
 
   const api: WaterInput = {
     arm(on) {
@@ -278,6 +336,7 @@ export function createWaterInput(): WaterInput {
       window.removeEventListener('pointercancel', onUp, true)
       window.removeEventListener('pointermove', onMove, true)
       window.removeEventListener('dblclick', onDbl, true)
+      window.removeEventListener('contextmenu', onMenu, true)
       for (const p of pops.splice(0)) p.remove()
       if (ownStyle) style?.remove()
     },

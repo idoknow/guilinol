@@ -220,6 +220,14 @@ export function clampLook(baseYaw: number, yaw: number, basePitch: number, pitch
 /** 镜头追目标转头量（指数阻尼）。 */
 export const dampLook = (cur: number, want: number, dt: number) => cur + (want - cur) * (1 - Math.exp(-LOOK.damp * Math.max(0, dt)))
 
+/**
+ * 上炮台自动站正（settle）：离站岗位 > near 米或身体没转正（> face 弧度）就继续自动走；最多 maxS 秒，
+ * 过时一律交还移动键（直线被炮台 / 围栏挡住时不至于一直吞键盘；交还后还离得远，宿主照「走开」下炮台）。
+ */
+export const SETTLE = { near: 0.15, face: 0.12, maxS: 2.5 } as const
+export const settling = (d: number, face: number, heading: number, t: number): boolean =>
+  t < SETTLE.maxS && (d > SETTLE.near || Math.abs(wrapA(face - heading)) > SETTLE.face)
+
 /** 把落点夹进 post 能打的范围：场内、炮台前方、射程内。 */
 export function clampAim(post: number, u: number, v: number): [number, number] {
   const sg = sideOf(teamOfPost(post))

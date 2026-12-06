@@ -22,7 +22,7 @@ import { createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
-import { WG, WG_ROOM, clampLook, createWaterFight, dampLook, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
+import { WG, WG_ROOM, clampLook, createWaterFight, dampLook, settling, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
 import {
   BUBBLE_Y,
   BODY_Y,
@@ -131,6 +131,8 @@ function mount(ctx: ModCtx): ModInstance {
   let walking = false
   /** 刚上炮台：自动站正到站岗位。 */
   let settle = false
+  /** settle 已走了几秒（超时交还移动键，见 rules SETTLE）。 */
+  let settleT = 0
   /** NPC 离场路（世界点）。 */
   const exits = new Map<string, XZ[]>()
   /** 探针：暂停 / 强制隐藏 / 指定落点 / 某种效果出现后几秒暂停。 */
@@ -335,7 +337,7 @@ function mount(ctx: ModCtx): ModInstance {
    * 本机自动走：进场走到站岗位 / 收局走出口（自动走时移动键不起作用，到位即交还）。
    * 上炮台先自动站正到站岗位（settle），之后不再钉住：自己走开 > STAND_OFF 就下炮台，回来按 F 再上。
    */
-  const stepMe = (blocked: boolean) => {
+  const stepMe = (blocked: boolean, dt: number) => {
     const s = me()
     let hold = false
     if (!blocked && s && s.mounted) {
@@ -347,9 +349,10 @@ function mount(ctx: ModCtx): ModInstance {
         pl.walkTo(x, z, face)
         // walkTo 挂上了自动走（期间移动键不起作用），站正 + 转正后必须由下面 stopWalk 摘掉。
         // V1 在已站到位（≤ 0.15 m）时上炮台：hold 一上来就是 false、walking 也是 false，stopWalk 永远不调，
-        // 自动走一直挂着 → 键盘走不开。现在算作在走，并等身体转正再交还。
+        // 自动走一直挂着 → 键盘走不开。现在算作在走，并等身体转正再交还；直线被挡住时 2.5 s 超时也交还。
         walking = true
-        hold = d > 0.15 || Math.abs(Math.atan2(Math.sin(face - pl.heading), Math.cos(face - pl.heading))) > 0.12
+        settleT += dt
+        hold = settling(d, face, pl.heading, settleT)
         settle = hold
       } else if (d > STAND_OFF && game) {
         game.drop(ME)
@@ -376,7 +379,8 @@ function mount(ctx: ModCtx): ModInstance {
   }
 
   // ── 上炮台镜头 ──
-  const fp = { k: 0, fov: MLD_PLAYER.fovDeg as number, on: false, post: -1 }
+  /** active = 这一趟上炮台已定过转头基准（下炮台即清，0.5 s 退镜里重上也重新朝对面）。 */
+  const fp = { k: 0, fov: MLD_PLAYER.fovDeg as number, on: false, post: -1, active: false }
   /** 炮台转头：上炮台时的玩家 yaw / pitch 基准、镜头当前（阻尼后）的转头量。 */
   const turn = { baseYaw: 0, basePitch: 0, yaw: 0, pitch: 0 }
   const eyeV = new THREE.Vector3()
@@ -388,18 +392,33 @@ function mount(ctx: ModCtx): ModInstance {
   const RIGHT = new THREE.Vector3(1, 0, 0)
   const stepCamera = (dt: number) => {
     const s = me()
-    const want = !!s && s.mounted && !ctx.blocked() && room.phase === 'playing'
+    // 被宿主挡住（过场 / 合影 / 乘坐 / 别的小游戏）= 别家要接管镜头：当帧还原 fov、不再衰减着覆写位姿。
+    if (ctx.blocked()) {
+      if (fp.on) {
+        cam.fov = fp.fov
+        cam.updateProjectionMatrix()
+      }
+      fp.k = 0
+      fp.on = false
+      fp.post = -1
+      fp.active = false
+      turn.yaw = 0
+      turn.pitch = 0
+      return
+    }
+    const want = !!s && s.mounted && room.phase === 'playing'
+    if (!want) fp.active = false
     if (want && s) {
       if (fp.k === 0) fp.fov = cam.fov
-      if (fp.post !== s.post) {
+      if (!fp.active || fp.post !== s.post) {
+        fp.active = true
         fp.post = s.post
         const [dx, dz] = dirWorld(S, -sideOf(s.team), 0)
         pl.yaw = Math.atan2(-dx, -dz)
         pl.pitch = MLD_PLAYER.pitchDefault
         turn.baseYaw = pl.yaw
         turn.basePitch = pl.pitch
-        turn.yaw = 0
-        turn.pitch = 0
+        // 退镜中途重上：转头量不清零，跟着阻尼回正（不跳帧）；从头上炮台时本来就是 0。
       }
       // 拖动改的是玩家 yaw / pitch：相对基准夹进 ±60° / ±15° 再写回（拖过头不攒暗量，松手停在原处不回弹）。
       const [wy, wp] = clampLook(turn.baseYaw, pl.yaw, turn.basePitch, pl.pitch)
@@ -413,6 +432,8 @@ function mount(ctx: ModCtx): ModInstance {
       if (fp.on) {
         fp.on = false
         fp.post = -1
+        turn.yaw = 0
+        turn.pitch = 0
         cam.fov = fp.fov
         cam.updateProjectionMatrix()
       }
@@ -508,6 +529,7 @@ function mount(ctx: ModCtx): ModInstance {
           if (canMountNow() && game.mount(ME)) {
             route = []
             settle = true
+            settleT = 0
             return true
           }
           return false
@@ -564,7 +586,7 @@ function mount(ctx: ModCtx): ModInstance {
         if (rows) room.finish(rows)
       }
 
-      stepMe(blocked)
+      stepMe(blocked, dt)
       stepNpcs()
       borrower.step(dt)
 
@@ -614,6 +636,7 @@ function mount(ctx: ModCtx): ModInstance {
       if (walking) pl.stopWalk()
       walking = false
       settle = false
+      settleT = 0
       toasts.length = 0
       panel.set(null)
       if (fp.on) {
@@ -623,6 +646,7 @@ function mount(ctx: ModCtx): ModInstance {
       fp.k = 0
       fp.on = false
       fp.post = -1
+      fp.active = false
       turn.yaw = 0
       turn.pitch = 0
       paused = false
@@ -658,6 +682,8 @@ function mount(ctx: ModCtx): ModInstance {
           post: s?.post ?? null,
           mounted: !!s?.mounted,
           spraying: game ? game.spraying(ME) : false,
+          /** 本机输入此刻按着喷（不看硬直 / 水量）。 */
+          held: input.held(),
           route: route.length,
           cam: +fp.k.toFixed(2),
           /** 炮台转头（度，镜头阻尼后）：[偏航, 俯仰]。 */
@@ -710,6 +736,7 @@ function mount(ctx: ModCtx): ModInstance {
         if (!game) return false
         route = []
         settle = true
+        settleT = 0
         return game.mount(ME)
       },
       /** 落点对准：board n（对面第 n 块活着的靶）/ duck / man（对面第 n 个在炮台上的人）；hold = 按住喷。 */

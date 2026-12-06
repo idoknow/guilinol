@@ -52,7 +52,7 @@ function keyAt(s: number): [number, number, number, number, number] {
   const a = KEYS[i]!
   const b = KEYS[i + 1]!
   const k = smooth(clamp01((s - a[0]) / (b[0] - a[0])))
-  return [1, 2, 3, 4, 5].map(j => a[j]! + (b[j]! - a[j]!) * k) as [number, number, number, number, number]
+  return [a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k, a[4] + (b[4] - a[4]) * k, a[5] + (b[5] - a[5]) * k]
 }
 
 /** 挖了 t 秒（一堆要 dur 秒）时的铲子姿态。 */
@@ -76,6 +76,14 @@ export function tossed(t0: number, t1: number, dur: number): boolean {
 export function shovelStow(t: number): ShovelPose {
   const k = smooth(clamp01(t / STOW_S))
   return { up: 0.95 + 0.05 * k, fwd: 0.3 - 0.08 * k, right: RIGHT + 0.04 * k, tilt: 0.35 * (1 - k), twist: 0, flick: 0, s: 1 - smooth(clamp01((t - STOW_S * 0.4) / (STOW_S * 0.6))) }
+}
+
+/**
+ * 新开挖的人领哪个铲子槽：先空槽，再正在收的；本机（me）还没有就从别人手里抢一把（移动档槽少，NPC 占满时本机也有铲子）。
+ * 都没有返回 undefined（这人空手挖）。
+ */
+export function freeSlot<S extends { readonly id: string | null; readonly stow: number }>(slots: readonly S[], id: string, me = 'me'): S | undefined {
+  return slots.find(x => x.id === null) ?? slots.find(x => x.stow >= 0) ?? (id === me ? slots.find(x => x.id !== me) : undefined)
 }
 
 /** 姿态下铲尖离地高（m，单测用：铲进去那一刻要扎到地里）。 */

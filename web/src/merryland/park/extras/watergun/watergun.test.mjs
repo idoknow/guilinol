@@ -10,7 +10,8 @@ import { EXIT_HALF_M, planEnclosures, withEnclosureExits } from '../../dress/enc
 import { RAT_SITE, gameClaims } from '../../play/games/sites.ts'
 import { reliefHeight, reliefMark } from '../../relief.ts'
 import { groundHeight } from '../../terrain.ts'
-import { LOOK, WG, WG_ROOM, clampLook, createWaterFight, dampLook, postOfSeat, ticketsFor } from './rules.ts'
+import { LOOK, SETTLE, WG, WG_ROOM, clampLook, createWaterFight, dampLook, postOfSeat, settling, ticketsFor } from './rules.ts'
+import { mouseChord } from './input.ts'
 import {
   IN_OUT,
   JOIN_R,
@@ -256,4 +257,40 @@ test('V2 键盘走开：站岗位往后退（围栏）/ 往两侧都能走出 st
     const side = Math.min(...[0, 1, 2].filter(j => TURRET_V[j] !== sv).map(j => Math.abs(TURRET_V[j] - sv)), S.H - 0.08 - MLD_PLAYER.radius - Math.abs(sv))
     assert.ok(side > WG.standOff + 0.05, `炮台 ${i} 侧移只有 ${side.toFixed(2)} m`)
   }
+})
+
+test('V2 鼠标左右键和弦：两种按下顺序 × 两种松开顺序都不卡喷水 / 转头；锁定时右键不归插件；面板上新按的不认领', () => {
+  const run = (seq, locked = false) => {
+    let st = { spray: false, look: false }
+    const out = []
+    for (const [buttons, own] of seq) {
+      // 宿主：pointerdown / 已在手里的 pointermove 传 own = true，pointerup 传 false
+      st = mouseChord(buttons, own, locked, st)
+      out.push(`${st.spray ? 'S' : '-'}${st.look ? 'L' : '-'}`)
+    }
+    return out.join(' ')
+  }
+  // 左先按 → 右和弦（move）→ 先松左（move，buttons 只剩 2）→ 松右（up）
+  assert.equal(run([[1, true], [3, true], [2, true], [0, false]]), 'S- SL -L --')
+  // 左先按 → 右和弦 → 先松右（move）→ 松左（up）
+  assert.equal(run([[1, true], [3, true], [1, true], [0, false]]), 'S- SL S- --')
+  // 右先按 → 左和弦 → 先松右 → 松左
+  assert.equal(run([[2, true], [3, true], [1, true], [0, false]]), '-L SL S- --')
+  // 右先按 → 左和弦 → 先松左 → 松右
+  assert.equal(run([[2, true], [3, true], [2, true], [0, false]]), '-L SL -L --')
+  // 指针锁定：右键交给 ui，只认左
+  assert.equal(run([[1, true], [3, true], [2, true], [0, false]], true), 'S- S- -- --')
+  // 没在手里的新按键（按在面板上）不认领；已按着的照样认
+  assert.equal(mouseChord(1, false, false, { spray: false, look: false }).spray, false)
+  assert.equal(mouseChord(3, false, false, { spray: true, look: false }).spray, true)
+  assert.equal(mouseChord(3, false, false, { spray: true, look: false }).look, false)
+})
+
+test('V2 上炮台自动站正：到位 + 转正就交还；直线被挡住最多 SETTLE.maxS 秒也交还移动键', () => {
+  assert.equal(settling(0.05, 1, 1, 0), false)
+  assert.equal(settling(0.05, 1, 1 + SETTLE.face * 2, 0.1), true)
+  assert.equal(settling(0.05, Math.PI - 0.02, -Math.PI + 0.02, 0.1), false) // 跨 ±π 也算转正
+  assert.equal(settling(0.8, 0, 0, 1), true)
+  assert.equal(settling(0.8, 0, 0, SETTLE.maxS), false)
+  assert.ok(SETTLE.maxS > WG.mountR / MLD_PLAYER.walk + 0.6, '超时要够从上炮台半径边上正常走到位')
 })

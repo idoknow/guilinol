@@ -14,7 +14,7 @@ import type { ToonSet } from '../../style/toon.ts'
 import { groundHeight } from '../../terrain.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { HUNT, type MoundRt } from './rules.ts'
-import { SHOVEL_TIP, STOW_S, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
+import { SHOVEL_TIP, STOW_S, freeSlot, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, FIELD, FLAG, MOUNDS, PALM } from './sites.ts'
 
 const SAND = 0xe2c48c
@@ -384,10 +384,12 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     for (const d of diggers) {
       let sp = spades.find(x => x.id === d.id)
       if (!sp) {
-        sp = spades.find(x => x.id === null)
+        // 先拿空槽，再拿正在收的；本机还没有就从 NPC 手里抢一把（移动档 4 槽被 NPC 占满时本机也有铲子）
+        sp = freeSlot(spades, d.id)
         if (!sp) continue
         sp.id = d.id
         sp.t = 0
+        sp.stow = -1
       }
       const t0 = sp.stow >= 0 ? d.t : sp.t
       sp.seen = true

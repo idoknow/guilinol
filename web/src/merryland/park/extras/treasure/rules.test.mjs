@@ -12,7 +12,7 @@ import { DRAGON_SITE, LANTERN_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from '
 import { EGG_SPOTS } from '../eggs/logic.ts'
 import { SHOOT_SITE } from '../shooting/site.ts'
 import { HUNT, SCROLL_ROLL_S, createTreasureHunt, goldCount, rollScroll, scrollOpen, sealHeat } from './rules.ts'
-import { DRAW_S, STOW_S, shovelDig, shovelStow, strokesFor, tipHeight, tossed } from './shovel.ts'
+import { DRAW_S, STOW_S, freeSlot, shovelDig, shovelStow, strokesFor, tipHeight, tossed } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, DIG_REACH, FIELD, FLAG, LEAVE_M, MOUNDS, PALM, boardFront, lobbySpot } from './sites.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -249,4 +249,14 @@ test('V2 铲子：玩家 2 下 / NPC 3 下铲沙起落，铲尖扎进沙里，�
   }
   assert.equal(shovelStow(0).s, 1)
   assert.equal(shovelStow(STOW_S).s, 0)
+})
+
+test('V2 铲子槽：先空槽、再收着的；槽满时本机从 NPC 手里抢一把，NPC 不抢', () => {
+  const slots = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: -1 }, { id: null, stow: -1 }, { id: 'npc:3', stow: 0.1 }]
+  assert.equal(freeSlot(slots, 'npc:4'), slots[2])
+  const full = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: 0.1 }, { id: 'npc:3', stow: -1 }, { id: 'npc:4', stow: -1 }]
+  assert.equal(freeSlot(full, 'npc:5'), full[1])
+  const busy = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: -1 }, { id: 'npc:3', stow: -1 }, { id: 'npc:4', stow: -1 }]
+  assert.equal(freeSlot(busy, 'npc:5'), undefined)
+  assert.ok(freeSlot(busy, 'me'), '本机必有铲子')
 })
