@@ -471,6 +471,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   let currentDpr = initialAdaptiveDpr(dprBounds(), mobilePerfProfile)
   const dprController = new AdaptiveDprController({mobile: mobilePerfProfile})
+  let pendingDpr: number | null = null
   function applyDpr(next: number) {
     const rounded = Math.round(next * 20) / 20
     if (Math.abs(rounded - currentDpr) < 0.01) return
@@ -1979,6 +1980,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(!resized){playModules.pausedFrame(now);if(awaitingRestoredFrame)draw();return}
     }
     if(!previous)gameLoop.reset()
+    // IDOK-989: setPixelRatio resizes the canvas and clears its buffer. Applying it after this frame's draw
+    // presented a blank canvas (black flash); apply it here, right before the draw that refills the buffer.
+    if(pendingDpr!==null){const next=pendingDpr;pendingDpr=null;applyDpr(next)}
     const elapsed = previous?now-previous:0;previous=now
     frameNow=now
     leaveIndoorIfMoved()
@@ -2026,7 +2030,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const frameMainMs=performance.now()-start
     if(adaptiveDprEnabled && frame>=45 && !switching){
       const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr,bounds:dprBounds()})
-      if(nextDpr!==null)applyDpr(nextDpr)
+      if(nextDpr!==null)pendingDpr=nextDpr
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:currentDpr})
