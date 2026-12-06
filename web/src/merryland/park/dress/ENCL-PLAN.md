@@ -1,6 +1,6 @@
 # V2-ENCL 过山车围合残留 复核与改法（IDOK-644 V2，基线 8b44b5cd）
 
-截图根目录 `/Users/pan-work/z-rubbish/mld-v2-encl/shots/`（`before/` 修前、`after/` 修后、`pair-*.jpg` 同画面拼图）；俯视几何图 `/Users/pan-work/z-rubbish/mld-v2-encl/probe/*-before.png` / `*-after.png`；全园体检脚本 `probe/check.mjs`、`probe/check2.mjs`。
+截图根目录 `/Users/pan-work/z-rubbish/mld-v2-encl/shots/`（`before2/` 修前、`after/` 修后，两档各一轮、机位同序同参；拼图 `pair-<tag>.jpg` 每张标 dc / tri，总览 `pairs-all.jpg`）；俯视几何图 `/Users/pan-work/z-rubbish/mld-v2-encl/probe/*-before.png` / `*-after.png`；全园体检脚本 `probe/check.mjs`、`probe/check2.mjs`。
 
 | # | 现状（V2-B 排队重排 + V2-E 迷宫框统一之后） | 处理 |
 |---|---|---|
@@ -17,7 +17,21 @@
 - mantuoluo.cruise 出口线离上客线 0.40 m 但不相交（共用码头路，已记录的场地例外），保留；单测只判严格相交。
 - 「压台阶」按 relief 标记（2/3）+ 台边墙判；过山车台阶是站房网格（lands/pacific/coaster.ts），不在 relief 里，单测扫不到，靠截图。
 
-## 越界建议（需统筹派给 seatflow / 片区）
+## 挪位的亭（flows 配置 8 处；默认配置 6 处，不含过山车 / 激光）
+| 项目 | 原因 | 挪动 | 新位离上客闸 |
+|---|---|---|---|
+| china.spin | 压自家栏 | 0.69 m | 3.0 m |
+| china.shenma | 压自家栏 | 0.84 m | 2.2 m |
+| dream.flying | 压自家栏 | 1.07 m | 2.6 m |
+| dream.water | 压自家栏 | 0.88 m | 4.4 m |
+| pirate.ship | 压自家栏 | 1.88 m | 5.0 m |
+| pacific.coaster | 离出口线 0.07 m、离上客线 0.30 m、压栏 | 2.23 m | 3.6 m |
+| pacific.laser | 离上客线 0.31 m | **5.70 m** | **5.6 m**（搜索圈上限 6.0 m，单测上限 6.2 m，已贴边） |
+| europe.panda | 压自家栏 | 0.83 m | 3.2 m |
+
+激光 1.6–5.4 m 各圈都没有合规点（站台、栏、引道、园路挤在一起），落到 5.6 m 圈；以后激光站台再扩，亭可能放不下（放不下时不画，`ctx.debug` 记一条）。
+
+## 越界建议（统筹已排进后续「上下客遗留」单，本单不改）
 根因：过山车入口台阶在西（x 157）、出口台阶在东（x 164），迷宫在东、出口闸在西北——引道从东往西走到西台阶脚，出口线从东台阶脚往西走到出口闸，两条必在入口台阶脚交叉，围合层无解。
 建议入口 / 出口台阶互换：`lands/pacific/spec.ts` 过山车 `entrance` 改到东台阶脚约 [164, 78.6]、`PACIFIC_EXITS.coaster` 改到西台阶脚外约 [155.5, 76]；`rides/pacific.coaster/flow.ts` `load` ≈ [164, 79.0]、`unload` ≈ [155.4, 79.1]；`rides/pacific.coaster/seat.ts` `STAIR_X` 156.5 → 164（让开 x 162.5 立柱）。迷宫要随入口重排，需片区 + seatflow 一起验。
 试算（z-rubbish 副本，不提交；只改 spec 入口 / 出口 + flow load / unload）：迷宫照常排上，引道 7 段只在东台阶前，出口线从西台阶脚直北 3.5 m 出闸，与上客线 / 引道零交叉，亭自然落在引道北侧（`probe/coaster-swap.png`）；围合 / 迷宫 / zone-claims 单测全过，`coaster.test` 6 条挂（seat.ts 台阶走位与陈设落点仍按旧台阶），须 seatflow 同步改。
