@@ -54,8 +54,8 @@ import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
 import {holdBackground,releaseBackground} from './after-entry'
 import {playIntro,stopIntro} from './intro'
-const title = home((mode,online) => {
-  if (!started && !entering) fullscreenOnEntry()
+const title = home((mode,online,pointerType) => {
+  if (!started && !entering) fullscreenOnEntry(pointerType)
   void enter(mode,true,online)
 })
 const openTitle = (resumed: boolean) => {

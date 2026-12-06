@@ -40,6 +40,8 @@ const {
   toggleFullscreen,
   lockOrientation,
   requestFs,
+  isDesktopDevice,
+  shouldAutoFullscreenOnEntry,
 } = mod
 
 function makeEnv(opts = {}) {
@@ -256,4 +258,78 @@ test('fs gesture guard: scrollable panels, sliders and text fields keep native m
   h.fire('touchstart', [c])
   assert.equal(h.fire('touchmove', [c]), true)
   h.fire('touchend', [], [a, b, c])
+})
+
+// IDOK-1129: desktop PCs (including Windows touchscreen laptops / 2-in-1s in tablet mode and desktop browsers
+// with touch) must never auto-fullscreen on entry; only non-desktop touch devices tapped by finger may do so.
+const ANDROID_PHONE = {
+  autoFullscreen: true,
+  maxTouchPoints: 5,
+  pointerCoarse: true,
+  anyPointerFine: false,
+  anyHover: false,
+  userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  uaMobile: true,
+  uaPlatform: 'Android',
+  pointerType: 'touch',
+}
+
+test('IDOK-1129: desktop PCs never auto-fullscreen on entry, even with touchscreen or tablet-mode media queries', () => {
+  // Standard desktop mouse
+  assert.equal(shouldAutoFullscreenOnEntry({
+    ...ANDROID_PHONE,
+    maxTouchPoints: 0,
+    pointerCoarse: false,
+    anyPointerFine: true,
+    anyHover: true,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+    uaMobile: false,
+    uaPlatform: 'Windows',
+    pointerType: 'mouse',
+  }), false)
+
+  // Windows touchscreen laptop / 2-in-1 in slate mode where Chrome reports coarse-only
+  const winTouch = {
+    ...ANDROID_PHONE,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+    uaMobile: false,
+    uaPlatform: 'Windows',
+    pointerType: 'touch',
+  }
+  assert.equal(isDesktopDevice(winTouch), true)
+  assert.equal(shouldAutoFullscreenOnEntry(winTouch), false)
+
+  // macOS desktop with external touch / Chrome DevTools touch
+  const macTouch = {
+    ...ANDROID_PHONE,
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+    uaMobile: false,
+    uaPlatform: 'macOS',
+    pointerType: 'touch',
+  }
+  assert.equal(isDesktopDevice(macTouch), true)
+  assert.equal(shouldAutoFullscreenOnEntry(macTouch), false)
+
+  // Linux / ChromeOS desktop with touch
+  for (const [userAgent, uaPlatform] of [
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'Linux'],
+    ['Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36', 'Chrome OS'],
+  ]) {
+    const env = {...ANDROID_PHONE, userAgent, uaMobile: false, uaPlatform}
+    assert.equal(isDesktopDevice(env), true)
+    assert.equal(shouldAutoFullscreenOnEntry(env), false)
+  }
+
+  // Device with fine pointer or hover capability (e.g. tablet with mouse/keyboard)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, anyPointerFine: true}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, anyHover: true}), false)
+})
+
+test('IDOK-1129: phone finger tap honours autoFullscreen, while mouse/pen/keyboard clicks never auto-fullscreen', () => {
+  assert.equal(isDesktopDevice(ANDROID_PHONE), false)
+  assert.equal(shouldAutoFullscreenOnEntry(ANDROID_PHONE), true)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, autoFullscreen: false}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: 'mouse'}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: 'pen'}), false)
+  assert.equal(shouldAutoFullscreenOnEntry({...ANDROID_PHONE, pointerType: ''}), false)
 })
