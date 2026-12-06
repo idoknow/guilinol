@@ -1,9 +1,9 @@
 # 用户反馈 → AI 建模 + 邮箱账号（IDOK-52）
 
 > 状态：现行
-> 负责范围：邮箱账号、用户反馈（照片、视角、状态机、对话、邮件提醒）与反馈桥接口
-> 代码入口：`lib/feedback.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`
-> 最后核对：2026-12-04
+> 负责范围：邮箱账号、用户反馈（照片、视角、状态机、对话、邮件提醒）、反馈桥接口与出站推送
+> 代码入口：`lib/feedback.ts`、`lib/feedback-webhook.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`
+> 最后核对：2026-12-06
 
 Rock 2026-11-19 需求：用户提交反馈（带位置、多视角照片），收到后由 AI 直接精细建模，用户能跟踪进度；顺带做账号体系，先只开放邮箱注册。
 
@@ -91,6 +91,23 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 | POST | /api/feedback/:id/supplement | need_info 时补充 |
 | GET | /api/bridge/pending | bridge 用，`Authorization: Bearer $BRIDGE_TOKEN` |
 | POST | /api/bridge/feedback/:id/status | bridge 回写状态 + 时间线 |
+
+### 出站推送（LangBot Webhook）
+
+状态变更成功后，服务端**主动**把这条反馈推给 LangBot 插件，群聊里秒级收到，
+不再依赖插件每 120 秒拉一次 `/api/bridge/pending`。
+
+- 代码：`lib/feedback-webhook.ts`，调用点在 `lib/feedback.ts` 的 `DB.batch` 之后，
+  条件为 `changed.meta.changes`（真的改成功了才推）。
+- 配置（两个都填才启用，缺一个等于关闭）：
+  - `LANGBOT_WEBHOOK_URL`：插件详情页「Webhook 地址」卡片里的完整地址
+  - `LANGBOT_WEBHOOK_TOKEN`：插件配置里的 `webhook_token`，放在 `x-glol-token` 头里
+  - `LANGBOT_WEBHOOK_TIMEOUT_MS`：单次超时，默认 3000
+- 只接受 `https://`（以及 `http://127.0.0.1` 本机调试），防止令牌走明文。
+- 载荷是单条对象：`id,kind,title,body,status,updated_at,submitter_nickname,submitter_uid`。
+- **推送是 fire-and-forget**：不 await、不抛错，最多重试一次；推送失败不影响用户提交，
+  插件侧按 `id + status` 去重，重复推送安全。
+- 轮询保留为兜底：插件配置里 `feedback_poll_seconds` 默认 0（关），站点无法出站时才调回 30+。
 
 ### D1 表（草案）
 

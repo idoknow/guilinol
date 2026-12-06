@@ -3,6 +3,7 @@ import { ll2xz } from './projection'
 import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
+import {notifyFeedback} from './feedback-webhook'
 
 const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
@@ -580,6 +581,21 @@ export async function feedback(request: Request, env: Env, path: string) {
     ...(admin?[audit(env.DB,user,target==='approved'?'start_ai':'status','feedback',id,{from:row.status,to:target})]:[]),
     ...(action==='supplement'?[stmt("INSERT INTO feedback_messages(feedback_id,author_kind,author_name,body) SELECT ?,'user','提交人',? WHERE changes()=1",id,message)]:[]),
   ])
+  // 反馈状态变更后立刻推给 LangBot 插件（替代插件侧轮询）。
+  // 只在真的改成功时发；没配 LANGBOT_WEBHOOK_URL 时 notifyFeedback 内部直接返回，
+  // 行为与未接入前一致。故意不 await：推送慢或失败都不该拖住用户提交。
+  if (changed.meta.changes) {
+    notifyFeedback(env as unknown as Record<string, unknown>, {
+      id,
+      kind: row.kind,
+      title: row.title,
+      body: row.body,
+      status: target,
+      updated_at: Math.floor(Date.now() / 1000),
+      submitter_nickname: row.submitter_nickname,
+      submitter_uid: row.submitter_uid,
+    })
+  }
   if (!changed.meta.changes) {
     if (action === 'submit' && !priorityAdmin) {
       const quota = await stmt(
