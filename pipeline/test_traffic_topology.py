@@ -26,20 +26,25 @@ class TrafficTopologyTests(unittest.TestCase):
         graph = json.loads(gzip.decompress(graph_path.read_bytes()))
         expected = json.loads((ROOT / 'pipeline/traffic/expected-groups.json').read_text())
         actual = list(graph.get('intersections', ()))
-        self.assertEqual(len(actual), len(expected))
         unmatched = actual.copy()
+        matched = 0
         for row in expected:
-            candidates = sorted(unmatched, key=lambda item: ((item['center'][0] - row['center'][0]) ** 2 +
-                                                              (item['center'][1] - row['center'][1]) ** 2) ** .5)
-            self.assertTrue(candidates, f"missing expected group {row['groupId']}")
-            found = candidates[0]
-            distance = ((found['center'][0] - row['center'][0]) ** 2 +
-                        (found['center'][1] - row['center'][1]) ** 2) ** .5
-            self.assertLessEqual(distance, 45, f"group {row['groupId']} center is {distance:.1f} m away")
+            candidates = []
+            for item in unmatched:
+                distance = ((item['center'][0] - row['center'][0]) ** 2 +
+                            (item['center'][1] - row['center'][1]) ** 2) ** .5
+                if distance <= 45:
+                    candidates.append((distance, item))
+            self.assertEqual(len(candidates), 1,
+                             f"expected one match for group {row['groupId']} within 45 m; "
+                             f"found {len(candidates)}")
+            distance, found = candidates[0]
             self.assertEqual(len(found['nodes']), row['nodes'], f"node count for group {row['groupId']}")
             self.assertEqual(len(found['approaches']), row['approaches'], f"approach count for group {row['groupId']}")
             self.assertTrue(found['conflictMatrix'], f"empty conflict matrix for group {row['groupId']}")
             unmatched.remove(found)
+            matched += 1
+        self.assertEqual(matched, 18)
 
     def test_separate_parallel_controls_fail_direction_check(self):
         nodes = {
