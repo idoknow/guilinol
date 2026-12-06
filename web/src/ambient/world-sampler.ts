@@ -1,6 +1,6 @@
 import {env} from '../look/time.ts'
 import {distanceToWater} from '../look/water.ts'
-import {isPointInQuietZone} from '../game/quiet-zones.ts'
+import {isInsideQixingPark} from '../qixing/sites.ts'
 import {insideMinzuUnderpass, MINZU_SOFFIT_Y, isMinzuUnderpassTile} from '../minzu-underpass.ts'
 import {getLatestTraffic} from '../traffic/sim.ts'
 import {tunnelFloor, underpassFloor, type GroundCutout, type ShizijieUnderpass, type Tunnel} from '../tunnels.ts'
@@ -157,10 +157,9 @@ export function sampleTrafficMetrics(
   }
 }
 
-/** Public Seven Star Park grounds (excluding campus quiet zones such as Longyin Primary). */
+/** Public Seven Star Park grounds matching OSM `way/243874128` (excluding campus quiet zones & surrounding arterials). */
 export function inSevenStarPark(x: number, z: number): boolean {
-  if (x < 88 || x > 1060 || z < 250 || z > 965) return false
-  return !isPointInQuietZone(x, z)
+  return isInsideQixingPark(x, z)
 }
 
 export function sampleNatureProximity(opts: {

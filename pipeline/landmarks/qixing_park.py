@@ -84,20 +84,31 @@ def _build_huaqiao_east(b: QixingBuilder, level: int):
     # Granite landscaped planter pedestal (terrain-hugging base!) + engraved karst scenic boulder "七星公园"
     b.grounded_box(rx, rz, 4.6, 2.2, 0.44, 'granite_dark', skirt=0.09, collide=True, yaw=0.45)
     b.box((rx, rg + 0.52, rz), (4.2, 0.14, 1.85), 'foliage_bed', yaw=0.45)
-    # Stepped karst boulder mass resting solidly inside planter pedestal;
-    # side shoulders offset strictly along local X (rotated by yaw=0.45) and thinner (0.64 m)
-    # so they frame the boulder cleanly without ever protruding through the front/back plaques.
+    # Asymmetric sculpted karst boulder cluster (high crag left, low wide rock right, tilted apex)
     byaw = 0.45
     bc, bs = math.cos(byaw), math.sin(byaw)
-    b.box((rx, rg + 1.55, rz), (3.1, 2.35, 0.92), 'stone_rock', collide=True, yaw=byaw)
-    for wing_lx, wing_h, wing_w in ((-1.58, 1.65, 1.05), (1.60, 1.75, 1.05)):
+    b.tapered_rock((rx, rg + 1.56, rz), 3.40, 2.20, 2.38, 1.24, 0.86,
+                   top_shift_x=-0.34, top_shift_z=-0.06, collide=True, yaw=byaw)
+    # Asymmetric flanking crags: tall slender crag on left, lower broad shoulder rock on right
+    for wing_lx, bw, tw, wh, bd, td, shift in (
+        (-1.72, 1.48, 0.50, 2.08, 0.92, 0.50, 0.34),
+        (1.68, 1.58, 0.78, 1.32, 0.90, 0.58, -0.22),
+    ):
         wx = rx + bc * wing_lx
         wz = rz - bs * wing_lx
-        b.box((wx, rg + 0.44 + wing_h / 2.0, wz), (wing_w, wing_h, 0.64), 'stone_rock', collide=True, yaw=byaw)
-    # Engraved red-lettered "七星公园" front & back faces (warm night uplight glow)
+        b.tapered_rock((wx, rg + 0.42 + wh / 2.0, wz), bw, tw, wh, bd, td,
+                       top_shift_x=shift, collide=True, yaw=byaw)
+    # Organic low foreground karst stones framing planter corners
+    if level < 2:
+        for lx_s, lz_s, bw, tw, wh in ((-1.38, 0.62, 0.95, 0.44, 0.68), (1.35, -0.58, 0.88, 0.40, 0.56)):
+            ax_r = rx + bc * lx_s + bs * lz_s
+            az_r = rz - bs * lx_s + bc * lz_s
+            b.tapered_rock((ax_r, rg + 0.42 + wh / 2.0, az_r), bw, tw, wh, 0.66, 0.38,
+                           top_shift_x=0.10, collide=False, yaw=byaw + 0.28)
+    # High-contrast engraved red-lettered "七星公园" front & back dressed-stone faces
     for side in (-1, 1):
-        nx, nz = bs * side * 0.48, bc * side * 0.48
-        b.box((rx + nx, rg + 1.58, rz + nz), (2.45, 0.72, 0.02), 'sign_qixing',
+        nx, nz = bs * side * 0.56, bc * side * 0.56
+        b.box((rx + nx, rg + 1.48, rz + nz), (2.48, 0.76, 0.04), 'sign_qixing',
               glow=True, yaw=byaw + (math.pi if side < 0 else 0.0))
     # Subtle warm ground uplight strip at boulder base
     if level < 2:
@@ -173,12 +184,11 @@ def _build_huaxia_plaza(b: QixingBuilder, level: int):
     if level < 2:
         b.box((cx + nx * 1.05, cg + 2.66, cz + nz * 1.05), (4.8, 0.08, 0.08), 'granite_light', lit=True, yaw=face_yaw)
 
-    # Perimeter stone benches, courtyard lanterns & park guide board
-    if level < 2:
-        for deg in (-155, -128, 32, 65, 115, 165):
-            rad = math.radians(deg)
-            lx, lz = 24.5 * math.cos(rad), 24.5 * math.sin(rad)
-            b.garden_lamp(lx, lz, height=3.35, collide=True)
+    # Perimeter stone benches, courtyard lanterns (kept at all LODs so night lamps never vanish at mid-range)
+    for deg in (-155, -128, 32, 65, 115, 165):
+        rad = math.radians(deg)
+        lx, lz = 24.5 * math.cos(rad), 24.5 * math.sin(rad)
+        b.garden_lamp(lx, lz, height=3.35, collide=True)
     if level == 0:
         for deg in (-142, 48, 92, 145):
             rad = math.radians(deg)
@@ -361,25 +371,38 @@ def _build_camel_lookout(b: QixingBuilder, level: int):
     if level < 2:
         b.lantern(px, eave_y - 0.08, pz, detail=(level == 0))
 
-    # 3. Engraved "骆驼山 · 壶山赤霞" scenic boulder plaque on open SW terrace (world 863.2, 848.8)
-    # Placed completely clear of pavilion columns so all seven carved characters read unobstructed.
-    rx, rz = 863.2 - ax, 848.8 - az
+    # 3. Asymmetric sculpted karst boulder "骆驼山 · 壶山赤霞" on open SE terrace (world 870.2, 851.6),
+    # angled toward SW/SE afternoon sunlight (yaw=0.36) and 8.9 m clear of balustrade & 13.3 m south of pavilion.
+    rx, rz = 870.2 - ax, 851.6 - az
     rg = b.floor(rx, rz, include_peaks=False)
-    rock_yaw = pav_yaw + 0.52
+    rock_yaw = 0.36
     rs, rc = math.sin(rock_yaw), math.cos(rock_yaw)
-    b.grounded_box(rx, rz, 3.0, 1.20, 0.42, 'granite_dark', skirt=0.09, collide=True, yaw=rock_yaw)
-    b.box((rx, rg + 1.24, rz), (2.48, 1.56, 0.60), 'stone_rock', collide=True, yaw=rock_yaw)
+    b.grounded_box(rx, rz, 4.3, 1.72, 0.38, 'granite_dark', skirt=0.09, collide=True, yaw=rock_yaw)
+    b.tapered_rock((rx, rg + 1.34, rz), 2.98, 2.05, 1.94, 1.02, 0.74,
+                   top_shift_x=-0.30, top_shift_z=-0.05, collide=True, yaw=rock_yaw)
+    for wing_lx, bw, tw, wh, bd, td, shift in (
+        (-1.56, 1.24, 0.44, 1.66, 0.80, 0.44, 0.30),
+        (1.52, 1.38, 0.66, 1.08, 0.78, 0.48, -0.18),
+    ):
+        wx = rx + rc * wing_lx
+        wz = rz - rs * wing_lx
+        b.tapered_rock((wx, rg + 0.36 + wh / 2.0, wz), bw, tw, wh, bd, td,
+                       top_shift_x=shift, collide=True, yaw=rock_yaw)
+    if level < 2:
+        fx_r = rx + rc * 1.22 + rs * 0.58
+        fz_r = rz - rs * 1.22 + rc * 0.58
+        b.tapered_rock((fx_r, rg + 0.64, fz_r), 0.84, 0.42, 0.56, 0.58, 0.34,
+                       top_shift_x=-0.10, collide=False, yaw=rock_yaw - 0.25)
     for side in (-1, 1):
-        b.box((rx + rs * side * 0.32, rg + 1.28, rz + rc * side * 0.32), (2.22, 0.58, 0.02),
+        b.box((rx + rs * side * 0.48, rg + 1.26, rz + rc * side * 0.48), (2.36, 0.64, 0.04),
               'sign_camel', glow=True, yaw=rock_yaw + (math.pi if side < 0 else 0.0))
 
     # 4. Lakeside stone benches, garden lamps & guide board
-    if level < 2:
-        b.garden_lamp(864.5 - ax, 854.0 - az, height=3.2, collide=True)
-        b.garden_lamp(875.5 - ax, 823.5 - az, height=3.2, collide=True)
+    b.garden_lamp(864.5 - ax, 854.0 - az, height=3.2, collide=True)
+    b.garden_lamp(875.5 - ax, 823.5 - az, height=3.2, collide=True)
     if level == 0:
-        b.stone_bench(868.5 - ax, 849.5 - az, yaw=pav_yaw, length=1.85, collide=True)
-        b.guide_board(867.2 - ax, 856.0 - az, yaw=pav_yaw, collide=True)
+        b.stone_bench(866.2 - ax, 845.5 - az, yaw=pav_yaw, length=1.85, collide=True)
+        b.guide_board(873.5 - ax, 856.2 - az, yaw=pav_yaw, collide=True)
 
 
 def _build_trail_rest_nodes(b: QixingBuilder, level: int):

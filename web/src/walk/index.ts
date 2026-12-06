@@ -4756,11 +4756,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       physics:()=>sim.guardTrap('walk:tick',physicsFrame.physics,undefined),
       present:()=>sim.guardTrap('walk:tick',physicsFrame.present,undefined),
     },
-    get net(){return net},combat,photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get grounded(){return grounded},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
+    get net(){return net},combat,canRescue:()=>combat.hasRescueTarget(),photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get grounded(){return grounded},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
     stamina:{
       get state(){return stamina.getSnapshot()},
       getSnapshot:()=>stamina.getSnapshot(),
-      recover:()=>{const snap=stamina.reset();emitStamina(snap,true);return snap},
+      recover:()=>withOwner('player',()=>{const snap=stamina.reset();emitStamina(snap,true);return snap}),
       ...(verify?{
         setValue:(sec:number,exhausted?:boolean)=>{const snap=stamina.setValue(sec,exhausted);emitStamina(snap,true);return snap},
         reset:()=>{const snap=stamina.reset();emitStamina(snap,true);return snap},

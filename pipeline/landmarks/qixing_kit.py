@@ -1,9 +1,15 @@
 """Shared procedural textures and architectural builders for Seven Star Park (IDOK-398).
 
-Produces a single deterministic 1024x1024 atlas (`qixing_atlas`) shared byte-for-byte across
+Produces a single deterministic 1024x1024 atlas shared byte-for-byte across
 `guihai_gate`, `qixing_tuofeng_gate`, and `qixing_park` so the runtime KTX2 content cache
-keeps only one GPU texture for the entire park suite. Emissive fixtures use `qixing_lantern_lit`
-which `web/src/look/night.ts` multiplies by `uNight` automatically (zero dynamic lights).
+keeps only one GPU texture (1.33 MB VRAM) for the entire park suite.
+Each packed LOD emits up to 3 merged draw batches (`qixing_park_mat` non-emissive surfaces,
+`qixing_plaque_lit` warm night-wash plaques/reliefs sharing the same atlas, and
+`qixing_lantern_lit` warm palace lanterns) with zero dynamic light sources. The base
+material deliberately avoids the `*_atlas`/`*_surfaces`/`*_pave` suffixes so `night.ts`
+`landmarkNight` never misclassifies grey roof tiles as lit office-tower glazing.
+CJK serif plaque text falls back deterministically from Songti / NotoSerifCJK-Bold to
+NotoSansCJK-Bold / Hiragino Sans GB / STHeiti Medium.
 """
 from functools import cache
 from io import BytesIO
@@ -249,14 +255,23 @@ def _paint_guide_board(img, rect):
 
 
 def _paint_rock(arr, rect):
+    """Organic Guilin karst limestone texture (horizontal strata + weathered pockets, zero vertical stripes)."""
     x0, y0, w, h = rect
     rng = np.random.default_rng(3989)
-    yy, xx = np.mgrid[0:h, 0:w]
-    streaks = np.sin(xx * 0.14) * 10 + np.cos(yy * 0.09 + np.sin(xx * 0.05) * 3) * 8
-    noise = rng.integers(-8, 9, (h, w))
-    r = np.clip(164 + streaks + noise, 90, 215)
-    g = np.clip(161 + streaks + noise, 90, 212)
-    b = np.clip(151 + streaks * 0.9 + noise, 85, 202)
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    # Multi-frequency organic mottled limestone with gentle irregular horizontal sedimentary strata
+    strata = np.sin(yy * 0.11 + np.sin(xx * 0.035) * 2.8 + np.cos(xx * 0.017 + yy * 0.02) * 2.0) * 9.0
+    mottle = (
+        np.sin(xx * 0.028 + yy * 0.041) * 8.0
+        + np.cos(xx * 0.063 - yy * 0.052) * 6.0
+        + np.sin((xx + yy * 1.4) * 0.09) * 4.0
+    )
+    # Subtle karst pitting & mineral warmth variation
+    grain = rng.integers(-7, 8, (h, w)).astype(float)
+    base = 158.0 + strata + mottle + grain
+    r = np.clip(base * 1.01, 86, 214)
+    g = np.clip(base * 0.99, 86, 210)
+    b = np.clip(base * 0.93, 80, 198)
     arr[y0:y0 + h, x0:x0 + w] = np.stack([r, g, b], axis=-1).astype(np.uint8)
 
 
@@ -288,12 +303,12 @@ def qixing_atlas_image() -> Image.Image:
 
     img = Image.fromarray(arr, 'RGB')
     _paint_huaxia_relief(img, RECTS['huaxia_relief'])
-    _paint_plaque(img, RECTS['sign_tuofeng'], '七星景区 · 驼峰门', (44, 28, 22), (212, 174, 96), (238, 204, 120), 46)
-    _paint_plaque(img, RECTS['sign_guihai'], '桂海碑林', (42, 26, 20), (214, 176, 98), (242, 210, 128), 62)
-    _paint_plaque(img, RECTS['sign_qixing'], '七星公园', (186, 180, 168), (132, 126, 116), (158, 48, 36), 62)
-    _paint_plaque(img, RECTS['sign_camel'], '骆驼山 · 壶山赤霞', (178, 173, 162), (126, 122, 114), (148, 46, 36), 44)
+    _paint_plaque(img, RECTS['sign_tuofeng'], '七星景区 · 驼峰门', (44, 28, 22), (212, 174, 96), (242, 210, 128), 46)
+    _paint_plaque(img, RECTS['sign_guihai'], '桂海碑林', (42, 26, 20), (218, 180, 102), (246, 216, 136), 68)
+    _paint_plaque(img, RECTS['sign_qixing'], '七星公园', (242, 236, 224), (72, 82, 76), (188, 34, 24), 68)
+    _paint_plaque(img, RECTS['sign_camel'], '骆驼山 · 壶山赤霞', (242, 236, 224), (72, 82, 76), (188, 34, 24), 48)
     _paint_guide_board(img, RECTS['sign_guide'])
-    _paint_plaque(img, RECTS['sign_huaxia'], '华夏之光', (58, 56, 54), (206, 172, 102), (236, 204, 126), 72)
+    _paint_plaque(img, RECTS['sign_huaxia'], '华夏之光', (54, 52, 50), (214, 178, 104), (244, 214, 134), 74)
     return img
 
 
@@ -631,15 +646,44 @@ class QixingBuilder:
                      'granite_dark', collide=collide, yaw=yaw)
         self.box((lx, g + y_offset + 0.46, lz), (length, 0.09, 0.48), 'granite_light', collide=collide, yaw=yaw)
 
+    def tapered_rock(self, center, base_w, top_w, height, base_d, top_d, *,
+                     top_shift_x=0.0, top_shift_z=0.0, collide=True, yaw=0.0):
+        """Organic tapered karst stone frustum (avoids boxy rectangular slab look)."""
+        hw0, hd0 = base_w / 2.0, base_d / 2.0
+        hw1, hd1 = top_w / 2.0, top_d / 2.0
+        hh = height / 2.0
+        verts = np.array([
+            [-hw0, -hh, -hd0], [hw0, -hh, -hd0], [hw0, -hh, hd0], [-hw0, -hh, hd0],
+            [-hw1 + top_shift_x, hh, -hd1 + top_shift_z],
+            [hw1 + top_shift_x, hh, -hd1 + top_shift_z],
+            [hw1 + top_shift_x, hh, hd1 + top_shift_z],
+            [-hw1 + top_shift_x, hh, hd1 + top_shift_z],
+        ], float)
+        faces = np.array([
+            [0, 1, 2], [0, 2, 3],
+            [4, 6, 5], [4, 7, 6],
+            [0, 5, 1], [0, 4, 5],
+            [1, 6, 2], [1, 5, 6],
+            [2, 7, 3], [2, 6, 7],
+            [3, 4, 0], [3, 7, 4],
+        ], int)
+        mesh = _orient_outward(verts, faces, (0.0, 0.0, 0.0))
+        _apply_planar_uv(mesh, 'stone_rock')
+        if yaw:
+            mesh.apply_transform(trimesh.transformations.rotation_matrix(yaw, [0, 1, 0]))
+        mesh.apply_translation(center)
+        self.add_mesh(mesh, collide=collide)
+        return mesh
+
     def garden_lamp(self, lx, lz, *, height=3.15, collide=True):
-        """Traditional Chinese stone-and-timber courtyard lantern post."""
+        """Traditional Chinese stone-and-timber courtyard lantern post with unobstructed glowing shade."""
         g = self.floor(lx, lz)
         self.box((lx, g + 0.14 - 0.08, lz), (0.44, 0.44, 0.44), 'granite_dark', collide=collide)
         self.box((lx, g + height / 2.0, lz), (0.14, height, 0.14), 'timber_dark', collide=collide)
-        # Lantern head
-        self.box((lx, g + height + 0.04, lz), (0.38, 0.08, 0.38), 'timber_dark')
-        self.box((lx, g + height + 0.24, lz), (0.28, 0.32, 0.28), 'granite_light', lit=True)
-        for part in swept_hip_roof(lx, g + height + 0.42, lz, 0.62, 0.62, 0.24, flare=0.06):
+        # Tall unobstructed warm lantern head below compact eaves (clearly visible from every angle)
+        self.box((lx, g + height + 0.04, lz), (0.36, 0.08, 0.36), 'timber_dark')
+        self.box((lx, g + height + 0.30, lz), (0.34, 0.44, 0.34), 'granite_light', lit=True)
+        for part in swept_hip_roof(lx, g + height + 0.56, lz, 0.56, 0.56, 0.22, flare=0.05):
             self.add_mesh(part)
 
     def guide_board(self, lx, lz, yaw=0.0, *, collide=True):
@@ -681,14 +725,15 @@ class QixingBuilder:
                 uv=uv,
                 image=qixing_atlas_image(),
                 material=trimesh.visual.material.PBRMaterial(
-                    name='qixing_atlas',
+                    # Avoid *_atlas/*_surfaces/*_pave so night.ts landmarkNight never lights up roof tiles as glazing.
+                    name='qixing_park_mat',
                     baseColorTexture=qixing_atlas_image(),
                     metallicFactor=0.0,
                     roughnessFactor=0.86,
                     doubleSided=True,
                 ),
             )
-            self.scene.add_geometry(merged, node_name=f'{group}_qixing_atlas', parent_node_name=group)
+            self.scene.add_geometry(merged, node_name=f'{group}_qixing_park_mat', parent_node_name=group)
         if self._glow_parts:
             merged_glow = trimesh.util.concatenate(self._glow_parts)
             uv_glow = np.vstack([p._qx_uv for p in self._glow_parts])
@@ -700,7 +745,7 @@ class QixingBuilder:
                     name='qixing_plaque_lit',
                     baseColorTexture=atlas_img,
                     emissiveTexture=atlas_img,
-                    emissiveFactor=[0.44, 0.37, 0.27],
+                    emissiveFactor=[0.48, 0.41, 0.31],
                     metallicFactor=0.0,
                     roughnessFactor=0.82,
                     doubleSided=True,
@@ -712,10 +757,10 @@ class QixingBuilder:
             merged_lit.visual = trimesh.visual.TextureVisuals(
                 material=trimesh.visual.material.PBRMaterial(
                     name='qixing_lantern_lit',
-                    baseColorFactor=[248, 212, 146, 255],
-                    emissiveFactor=[0.95, 0.55, 0.20],
+                    baseColorFactor=[255, 224, 162, 255],
+                    emissiveFactor=[1.0, 0.72, 0.34],
                     metallicFactor=0.0,
-                    roughnessFactor=0.45,
+                    roughnessFactor=0.38,
                     doubleSided=True,
                 ),
             )

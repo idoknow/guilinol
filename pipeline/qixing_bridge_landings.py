@@ -143,6 +143,14 @@ def _prune_repair_triangles(tile_path, origin, line, half_span):
     return removed
 
 
+def _resolve_in_world(world: Path, rel: str) -> Path:
+    root = world.resolve()
+    target = (world / rel).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f'chunk path escapes world directory: {rel!r}')
+    return target
+
+
 def land_bridge(world, manifest, place, crs, base_params):
     params = {**base_params, **place.get('params', {})}
     line = _world_line(place['geometry'], crs)
@@ -156,6 +164,7 @@ def land_bridge(world, manifest, place, crs, base_params):
     for chunk in manifest['chunks']:
         x0, z0 = chunk['x'], chunk['z']
         if x0 <= maxx and x0 + CHUNK >= minx and z0 <= maxz and z0 + CHUNK >= minz:
+            _resolve_in_world(world, chunk['file'])
             tiles[(x0, z0)] = Tile(world, chunk)
     if not tiles:
         return f'{place["id"]}: outside pack'
@@ -239,6 +248,7 @@ def apply(world, fix):
     base_params = fix.get('params', {})
     notes = [land_bridge(world, manifest, place, crs, base_params) for place in fix['places']]
     for chunk in manifest['chunks']:
-        chunk['bytes'] = (world/chunk['file']).stat().st_size
+        chunk_path = _resolve_in_world(world, chunk['file'])
+        chunk['bytes'] = chunk_path.stat().st_size
     patch_bytes(world, manifest, before)
     return '; '.join(notes)

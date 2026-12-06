@@ -339,10 +339,16 @@ export function combatController(h: Host) {
     preview = { spec, t0: performance.now() }
     return poseDebug
   }
+  function hasRescueTarget(closerThan = Infinity): boolean {
+    if (!free() || requested || performance.now() - last < config.punchCooldownMs[f.kind]) return false
+    const p = nearest(closerThan)
+    return Boolean(p && !p.helper)
+  }
   return {
     f,
     start,
     stop,
+    hasRescueTarget,
     receive,
     tick,
     hide,

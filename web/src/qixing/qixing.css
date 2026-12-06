@@ -93,10 +93,22 @@
 
 .qx-bar {
   bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  max-width: min(84vw, 460px);
+  max-width: min(84vw, 440px);
   padding: 8px 12px;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* Desktop walking HUD hotbar + HP/stamina gauge clearance (mirrors mifen-ui.css >= 154px) */
+body[data-hotbar="on"] .qx-prompt,
+body[data-hotbar="on"] .qx-bar {
+  bottom: calc(158px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 900px) {
+  .qx-bar {
+    max-width: min(calc(100vw - 560px), 440px);
+  }
 }
 
 .qx-bar-meta {
@@ -104,7 +116,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  flex: 1 1 200px;
+  flex: 1 1 180px;
 }
 
 .qx-bar-head {
@@ -161,16 +173,40 @@
   background: var(--ui-seal, #a9503c);
 }
 
+/* Portrait phone & narrow viewports */
 @media (max-width: 640px) {
-  .qx-prompt {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+  .qx-prompt,
+  .qx-bar {
+    bottom: calc(120px + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 24px);
+  }
+  body[data-hotbar="on"] .qx-prompt,
+  body[data-hotbar="on"] .qx-bar {
+    bottom: calc(162px + env(safe-area-inset-bottom, 0px));
   }
   .qx-key {
     display: none;
   }
   .qx-bar {
-    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
-    padding: 9px 12px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+}
+
+/* Landscape phone (short viewport) */
+@media (max-height: 500px) {
+  .qx-prompt,
+  .qx-bar {
+    bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+    max-width: min(76vw, 440px);
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  body[data-hotbar="on"] .qx-prompt,
+  body[data-hotbar="on"] .qx-bar {
+    bottom: calc(138px + env(safe-area-inset-bottom, 0px));
+  }
+  .qx-note {
+    font-size: 11px;
   }
 }

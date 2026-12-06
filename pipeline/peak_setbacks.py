@@ -403,6 +403,14 @@ def apply(world, fix):
 
     active = [rec for rec in moved_records if isinstance(rec[2], dict)]
     if not active:
+        # Guard against an interrupted earlier run where peaks.bin changed before manifest bytes committed.
+        actual_bytes = peaks_path.stat().st_size
+        if actual_bytes != peaks_meta['bytes']:
+            old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
+            new_meta = f'"file":"{peaks_meta["file"]}","bytes":{actual_bytes}'
+            manifest_text = manifest_path.read_text()
+            if manifest_text.count(old_meta) == 1:
+                manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
         notes = [f'{pid}: {"absent" if info is None else "already clear"}' for pid, _, info in moved_records]
         return '; '.join(notes)
 

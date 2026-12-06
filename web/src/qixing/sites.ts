@@ -14,12 +14,43 @@ export interface QixingParkBounds {
   readonly maxZ: number
 }
 
-/** Public Seven Star Park promenade envelope (excludes Longyin Primary school quiet zone z >= 996.9). */
+/** Fast AABB envelope of Seven Star Park OSM boundary `way/243874128` (excludes campus quiet zones). */
 export const QIXING_PARK_BOUNDS: QixingParkBounds = {
-  minX: 88,
-  maxX: 1060,
-  minZ: 250,
-  maxZ: 965,
+  minX: 28,
+  maxX: 1646,
+  minZ: 40,
+  maxZ: 1184,
+}
+
+/**
+ * Simplified 6 m-tolerance polygon derived directly from OSM `way/243874128` (Seven Star Park).
+ * Tightly follows the real park perimeter so surrounding urban arterials (自由路, 栖霞路, 龙隐路, 七星路)
+ * and Longyin Primary campus remain strictly outside.
+ */
+export const QIXING_PARK_POLYGON: readonly (readonly [number, number])[] = [
+  [416.0, 184.3], [511.0, 40.3], [593.1, 40.2], [618.9, 60.5], [637.7, 57.3],
+  [761.1, 83.9], [827.5, 116.3], [903.7, 189.2], [956.1, 199.7], [1045.3, 240.1],
+  [1091.9, 281.8], [1243.4, 384.9], [1354.8, 392.2], [1407.9, 407.3], [1605.4, 558.2],
+  [1645.1, 715.8], [1641.2, 755.1], [1604.7, 813.2], [1591.4, 868.5], [1573.1, 887.2],
+  [1489.9, 899.8], [1489.9, 918.7], [1310.9, 918.8], [1296.2, 980.2], [1265.9, 1040.3],
+  [1268.7, 1062.8], [1300.2, 1073.6], [1297.4, 1148.6], [1256.8, 1183.4], [1239.4, 1181.6],
+  [1197.4, 1149.7], [1186.9, 1098.6], [1153.7, 1041.4], [986.3, 1039.6], [980.4, 1003.0],
+  [943.5, 996.9], [818.7, 1027.8], [798.4, 1043.8], [734.9, 962.4], [694.5, 930.5],
+  [109.0, 724.0], [28.2, 702.8], [52.7, 642.4], [108.9, 578.4], [173.4, 576.4],
+  [357.5, 460.7], [396.6, 384.3], [422.2, 360.6], [392.9, 308.4], [373.8, 328.0],
+  [325.7, 286.0], [331.5, 234.5], [319.1, 217.4], [344.0, 201.0], [337.6, 182.5],
+  [373.0, 182.9], [383.0, 243.6], [435.1, 353.2], [408.6, 219.1],
+] as const
+
+function pointInPolygon(x: number, z: number, poly: readonly (readonly [number, number])[]): boolean {
+  let inside = false
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], zi = poly[i][1]
+    const xj = poly[j][0], zj = poly[j][1]
+    const intersects = (zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi || 1e-12) + xi
+    if (intersects) inside = !inside
+  }
+  return inside
 }
 
 export interface QixingScenicSite {
@@ -83,8 +114,8 @@ export const QIXING_SITES: readonly QixingScenicSite[] = [
     name: '揽胜亭双桥',
     seal: '亭',
     note: '南北石桥渡水入心岛，六角重檐映碧潭。',
-    x: 657.2,
-    z: 639.0,
+    x: 661.2,
+    z: 644.6,
     lookAt: [654.0, 157.8, 636.0],
     radius: 14,
     pitch: 0.09,
@@ -140,7 +171,7 @@ export const QIXING_LEISURE_HOOKS: readonly QixingLeisureHook[] = [
     seal: '憩',
     x: 654.0,
     z: 636.0,
-    radius: 5.5,
+    radius: 3.6,
     enabled: true,
     note: '湖心六角亭长椅小憩，恢复体力。',
   },
@@ -151,7 +182,7 @@ export const QIXING_LEISURE_HOOKS: readonly QixingLeisureHook[] = [
     seal: '憩',
     x: 874.5,
     z: 839.0,
-    radius: 5.5,
+    radius: 3.6,
     enabled: true,
     note: '临水观驼亭倚栏小憩，恢复体力。',
   },
@@ -162,7 +193,7 @@ export const QIXING_LEISURE_HOOKS: readonly QixingLeisureHook[] = [
     seal: '憩',
     x: 560.8,
     z: 391.6,
-    radius: 5.0,
+    radius: 3.6,
     enabled: true,
     note: '桂荫石凳稍作歇息，恢复体力。',
   },
@@ -173,7 +204,7 @@ export const QIXING_LEISURE_HOOKS: readonly QixingLeisureHook[] = [
     seal: '憩',
     x: 822.9,
     z: 533.9,
-    radius: 6.0,
+    radius: 4.0,
     enabled: true,
     note: '普陀山麓环道林荫小憩，恢复体力。',
   },
@@ -223,11 +254,16 @@ export function isInsideQixingPark(x: number, z: number): boolean {
   ) {
     return false
   }
+  if (!pointInPolygon(x, z, QIXING_PARK_POLYGON)) return false
   return !isPointInQuietZone(x, z)
 }
 
+/**
+ * Yaw in Guilin walker convention where forward sightline points along (-sin(yaw), -cos(yaw)),
+ * matching `web/src/play/spots.ts` `yawToward` and `walker.face(yaw, pitch)`.
+ */
 export function yawToTarget(fromX: number, fromZ: number, toX: number, toZ: number): number {
-  return Math.atan2(toX - fromX, toZ - fromZ)
+  return Math.atan2(-(toX - fromX), -(toZ - fromZ))
 }
 
 export function findNearestQixingSite(x: number, z: number): {site: QixingScenicSite; distance: number} | null {

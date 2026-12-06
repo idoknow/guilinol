@@ -300,7 +300,9 @@ export function tick(info: TickInfo) {
     for (const lm of EXPLORE_LANDMARKS) {
       if (lm.pending || s.landmarks.includes(lm.id)) continue
       if (lm.night && !night) continue
-      if (Math.hypot(spot.x - lm.x, spot.z - lm.z) <= lm.r) s.landmarks.push(lm.id)
+      const inMain = Math.hypot(spot.x - lm.x, spot.z - lm.z) <= lm.r
+      const inExtra = lm.extraZones?.some(z => Math.hypot(spot.x - z.x, spot.z - z.z) <= z.r) ?? false
+      if (inMain || inExtra) s.landmarks.push(lm.id)
     }
   }
 

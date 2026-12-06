@@ -1262,6 +1262,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       const ft = getActiveFineTerminalSession()
       return paused || Boolean(tour?.map?.active) || isModalOrOverlayOpen() || document.body.dataset.photo === 'on' || Boolean(ft) || xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()
     },
+    canRescue: () => Boolean(walker?.canRescue?.()),
     faceWalker: (yaw, pitch = 0.1) => {
       walker?.face(yaw, pitch)
     },

@@ -28,6 +28,8 @@ export interface QixingParkDeps {
   getPlayerPos: () => {x: number; y: number; z: number} | null
   isWalkingOnFoot: () => boolean
   isUiBlocked: () => boolean
+  /** Returns true when a downed player/NPC rescue on KeyE should take precedence. */
+  canRescue?: () => boolean
   faceWalker: (yaw: number, pitch?: number) => void
   recoverStamina: () => boolean
   openPhoto?: () => void
@@ -82,6 +84,9 @@ function loadVisits(): Set<string> {
 
 function saveVisits(visits: Set<string>): void {
   try {
+    // Union with the latest persisted visits so concurrent tabs never overwrite each other's progress.
+    const latest = loadVisits()
+    for (const id of latest) visits.add(id)
     globalThis.localStorage?.setItem(VISITS_STORAGE_KEY, JSON.stringify([...visits]))
   } catch {
     // Ignore private-mode storage errors
@@ -110,7 +115,7 @@ export function mountQixingPark(deps: QixingParkDeps): QixingParkController {
   let barNextBtn: HTMLButtonElement | null = null
 
   function ensureDom(): void {
-    if (domReady || typeof document === 'undefined' || !document.body) return
+    if (domReady || typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return
     domReady = true
 
     promptEl = document.createElement('button')
@@ -246,7 +251,7 @@ export function mountQixingPark(deps: QixingParkDeps): QixingParkController {
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
     if (e.code === 'Escape' && activeSite) {
       e.preventDefault()
       closePanel()
@@ -254,8 +259,9 @@ export function mountQixingPark(deps: QixingParkDeps): QixingParkController {
     }
     if (e.code !== 'KeyE') return
     if (!insidePark || !currentPrompt || activeSite) return
-    if (deps.isUiBlocked() || isDutyScopeActive() || isGlobalHotkeyBlocked(e.target)) return
+    if (deps.isUiBlocked() || deps.canRescue?.() || isDutyScopeActive() || (typeof document !== 'undefined' && isGlobalHotkeyBlocked(e.target))) return
     e.preventDefault()
+    e.stopImmediatePropagation()
     trigger()
   }
 

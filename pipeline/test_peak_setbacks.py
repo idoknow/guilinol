@@ -304,7 +304,10 @@ class PeakSetbacksTest(unittest.TestCase):
         self.assertIn('east-north-corridor(辅星山)', summary)
         glc = gzip.decompress((folder/'0_0.glc').read_bytes())
         terrain = np.frombuffer(glc, '<i2', 4225, 24).reshape(65, 65)
-        # Both corridors lowered dry terrain to underlay 1550 (neither re-imprinted by first pass)
+        # Assert exclusive cells inside BOTH corridors (south z=164 -> row 41, north z=92 -> row 23,
+        # plus shared junction z=128 -> row 32) lowered to underlay 1550 without re-imprinting.
+        self.assertEqual(int(terrain[41, 49]), 1550)
+        self.assertEqual(int(terrain[23, 49]), 1550)
         self.assertEqual(int(terrain[32, 49]), 1550)
 
 

@@ -624,11 +624,14 @@ test('共享 AudioContext：后台静音、回前台解除静音后结清挂起�
   await shared.resume()
 })
 
-test('七星公园自然声景保底与低城噪采样（排除龙隐小学校园静默区）', () => {
+test('七星公园自然声景保底与低城噪采样（贴合 OSM 公园多边形，排除园外干道与龙隐小学校园静默区）', () => {
   assert.equal(inSevenStarPark(578, 405), true, '华夏之光广场应在七星公园声景区内')
   assert.equal(inSevenStarPark(868, 840), true, '骆驼山观景台应在七星公园声景区内')
   assert.equal(inSevenStarPark(112, 688), true, '桂海碑林西门段应在七星公园声景区内')
   assert.equal(inSevenStarPark(905, 1052), false, '龙隐小学校园必须排除在七星公园范围外')
+  assert.equal(inSevenStarPark(250, 310), false, '园外西北自由路必须排除在七星公园范围外')
+  assert.equal(inSevenStarPark(180, 930), false, '园外西南龙隐路必须排除在七星公园范围外')
+  assert.equal(inSevenStarPark(750, 985), false, '园外南侧七星路必须排除在七星公园范围外')
   assert.equal(inSevenStarPark(-863, 133), false, '中心广场不在七星公园内')
 
   const parkNature = sampleNatureProximity({x: 578, z: 405, peaks: []})
