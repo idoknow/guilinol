@@ -661,7 +661,7 @@ function buildParapets(walls: Stream, desktop: boolean): number {
       }
     }
   }
-  // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y；首端 trimA/capA 与末端 trimB/capB 供火山矮墙渲染
+  // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y；首端 trimA/capA 与末端 trimB/capB 供全部矮墙渲染
   type Run = { w: ReliefWall; a: XZ; b: XZ; s: number[]; y: number[]; trimA: number; trimB: number; capA: boolean; capB: boolean }
   let run: Run | null = null
   // 观景台扶手立杆：每段起点一根，台沿断开（入口两头）处终点补一根
@@ -674,7 +674,7 @@ function buildParapets(walls: Stream, desktop: boolean): number {
       let b = r.b
       let ya = r.y[0]
       let yb = r.y[r.y.length - 1]
-      if (volcano && (r.trimA > 0 || r.trimB > 0)) {
+      if (r.trimA > 0 || r.trimB > 0) {
         const len = Math.hypot(b[0] - a[0], b[1] - a[1])
         if (len > r.trimA + r.trimB + 1e-4) {
           const ux = (b[0] - a[0]) / len
@@ -689,7 +689,7 @@ function buildParapets(walls: Stream, desktop: boolean): number {
           }
         }
       }
-      emit(a, b, ya, yb, r.w.nx, r.w.nz, volcano ? basalt : stone, volcano && r.capA, volcano && r.capB)
+      emit(a, b, ya, yb, r.w.nx, r.w.nz, volcano ? basalt : stone, r.capA, r.capB)
       if (desktop && volcano && r.w.pad.endsWith(':deck')) {
         const postA = !lastRailEnd || Math.hypot(lastRailEnd[0] - a[0], lastRailEnd[1] - a[1]) > 0.35
         rail(a, b, ya, yb, r.w.nx, r.w.nz, postA, true)
@@ -699,8 +699,6 @@ function buildParapets(walls: Stream, desktop: boolean): number {
     run = null
   }
   for (const w of reliefWalls()) {
-    // 锥脚一圈只碰撞（台层陡坎本身是火山岩砌面），不出矮墙
-    if (w.pad.startsWith(VOLCANO_PAD) && w.pad.endsWith(':foot')) continue
     const yb = topAt(w.b, w.nx, w.nz)
     if (run && run.w.pad === w.pad && run.b[0] === w.a[0] && run.b[1] === w.a[1] && Math.abs(run.w.nx - w.nx) < 1e-6 && Math.abs(run.w.nz - w.nz) < 1e-6) {
       const r: Run = run

@@ -636,8 +636,11 @@ const TRAIL_WALL_FROM = 31
 const DECK_TOL = 0.05
 /** 步道 / 观景台矮墙的碰撞盒外伸（m）：两侧紧挨着台层 / 下一圈步道，不能照台地挡土墙那样外伸 WALL_RUN。 */
 const RIM_RUN = 0.6
-/** 锥脚一圈碰撞盒外伸（m）：只为挡人上台层，别占锥脚外的园路。 */
-const FOOT_RUN = 1
+/**
+ * 锥脚一圈碰撞盒外伸（m）：锥脚台沿起玄武岩矮墙（同步道 / 台沿矮墙，进 walls 网格），盒只伸到台沿外 0.3 m，
+ * 人沿 1 : 1.5 陡坎爬到台沿下就贴着矮墙停住，看得见是什么挡的（原 1 m、不渲染 = 半坡空气墙，§21）。
+ */
+const FOOT_RUN = 0.3
 /** 墙线取样步长（m）与一段碰撞 / 压顶最长（m）。 */
 const WALL_SAMPLE = 0.1
 const WALL_PIECE = 2
@@ -769,7 +772,7 @@ let volcanoWallCache: readonly VolcanoWall[] | null = null
  * - `:trail` 步道两侧 + 末端（离锥心 TRAIL_WALL_FROM 内起，并进观景台处断开），盒外伸 RIM_RUN；
  * - `:deck` 观景台台沿（顶层台面边线，步道挖方削掉处跟着收进），盒外伸 RIM_RUN；
  * - `:crater` 火山口沿一圈（朝里，口内不可进）；
- * - `:foot` 锥脚（最外层台边）一圈，只碰撞不渲染（台层陡坎照旧挡），步道经过处让给步道两侧墙。
+ * - `:foot` 锥脚（最外层台边）一圈，台沿起玄武岩矮墙（§21，原先只碰撞不渲染），步道经过处让给步道两侧墙。
  */
 export function volcanoWalls(): readonly VolcanoWall[] {
   if (volcanoWallCache) return volcanoWallCache
@@ -927,7 +930,6 @@ export function volcanoWalls(): readonly VolcanoWall[] {
   const out: VolcanoWall[] = []
   for (let k = 0; k < pending.length; k++) {
     const p = pending[k]
-    const render = !p.pad.endsWith(':foot')
     out.push({
       a: p.a,
       b: p.b,
@@ -935,10 +937,10 @@ export function volcanoWalls(): readonly VolcanoWall[] {
       nz: p.nz,
       pad: p.pad,
       ...(p.run === undefined ? {} : { run: p.run }),
-      ...(render && p.trimA > 0 ? { trimA: p.trimA } : {}),
-      ...(render && p.trimB > 0 ? { trimB: p.trimB } : {}),
-      ...(render && freeEnd(p.rawA, k) ? { capA: true } : {}),
-      ...(render && freeEnd(p.rawB, k) ? { capB: true } : {}),
+      ...(p.trimA > 0 ? { trimA: p.trimA } : {}),
+      ...(p.trimB > 0 ? { trimB: p.trimB } : {}),
+      ...(freeEnd(p.rawA, k) ? { capA: true } : {}),
+      ...(freeEnd(p.rawB, k) ? { capB: true } : {}),
     })
   }
   volcanoWallCache = out

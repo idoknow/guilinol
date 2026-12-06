@@ -287,6 +287,172 @@ function insideStatic(x: number, z: number, r: number): boolean {
 }
 
 /**
+ * 外拐角回缩 / 补角上限参数（同 relief.ts VOLCANO_OUTER_OFFSET / VOLCANO_OUTER_SEAM / VOLCANO_MITER_MAX）。
+ * 接头容差比火山（VOLCANO_FREE_END 0.02）宽到 0.05：临水矮墙链与台地边在城台东北角差 2.4 cm 对不齐，按 0.02 会在拐角里补两片假端盖。
+ */
+const WALL_OUTER_OFFSET = 0.12
+const WALL_OUTER_SEAM = 0.01
+const WALL_FREE_END = 0.05
+const WALL_MITER_MAX = 1
+/** 火山条目前缀：已在 relief.volcanoWalls 内算好 trim / cap，保持原对象不动。 */
+const VOLCANO_PAD_PREFIX = 'pacific-volcano'
+
+/** 点 p 到线段 a–b 的最短距离。 */
+function distPointSeg(px: number, pz: number, a: XZ, b: XZ): number {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const l2 = dx * dx + dz * dz
+  if (l2 <= 1e-12) return Math.hypot(px - a[0], pz - a[1])
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2))
+  return Math.hypot(px - (a[0] + dx * t), pz - (a[1] + dz * t))
+}
+
+/**
+ * 判两端点是否由同一原始折点往墙外拐（内拐角）各补角伸长得到：
+ * (ux, uz) 沿 i 段指向 pi，(vx, vz) 沿 j 段离开 pj；先按 RELIEF_WALL_INNER * tan(ang / 2)
+ * （封顶 WALL_MITER_MAX，同 relief.ts）反推原始折点，再沿 (u + v) 对称拟合伸长量兜底。
+ */
+function isMiterInnerCorner(
+  pi: XZ,
+  ux: number,
+  uz: number,
+  nxi: number,
+  nzi: number,
+  lenI: number,
+  pj: XZ,
+  vx: number,
+  vz: number,
+  nxj: number,
+  nzj: number,
+  lenJ: number,
+): boolean {
+  const turnI = vx * nxi + vz * nzi
+  const turnJ = -ux * nxj - uz * nzj
+  if (turnI <= 1e-6 || turnJ <= 1e-6) return false
+  const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
+  const ang = Math.acos(cos)
+  if (ang <= 1e-6) return false
+  const eRaw = RELIEF_WALL_INNER * Math.tan(ang / 2)
+  const eCap = Math.min(WALL_MITER_MAX, eRaw)
+  if (Math.hypot(pi[0] - ux * eCap - (pj[0] + vx * eCap), pi[1] - uz * eCap - (pj[1] + vz * eCap)) <= WALL_FREE_END) {
+    return true
+  }
+  const wx = ux + vx
+  const wz = uz + vz
+  const w2 = wx * wx + wz * wz
+  if (w2 <= 1e-4) return false
+  const eFit = ((pi[0] - pj[0]) * wx + (pi[1] - pj[1]) * wz) / w2
+  if (eFit <= 0 || eFit > eRaw + WALL_FREE_END) return false
+  if (eFit > Math.max(WALL_MITER_MAX, Math.min(lenI, lenJ)) + WALL_FREE_END) return false
+  return Math.hypot(pi[0] - ux * eFit - (pj[0] + vx * eFit), pi[1] - uz * eFit - (pj[1] + vz * eFit)) <= WALL_FREE_END
+}
+
+/** 为非火山条目补算自由端端盖（capA/B）与外拐角回缩（trimA/B）；顺序、条数、碰撞几何及火山条目引用不变。 */
+function applyNonVolcanoCapsAndTrims(walls: ReliefWall[]): void {
+  interface WallMeta {
+    readonly idx: number
+    readonly w: ReliefWall
+    readonly len: number
+    readonly ux: number
+    readonly uz: number
+    readonly minX: number
+    readonly maxX: number
+    readonly minZ: number
+    readonly maxZ: number
+    connA: boolean
+    connB: boolean
+    trimA: number
+    trimB: number
+  }
+  const items: WallMeta[] = []
+  for (let idx = 0; idx < walls.length; idx++) {
+    const w = walls[idx]!
+    if (w.pad.startsWith(VOLCANO_PAD_PREFIX)) continue
+    const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+    if (len <= 1e-9) continue
+    items.push({
+      idx,
+      w,
+      len,
+      ux: (w.b[0] - w.a[0]) / len,
+      uz: (w.b[1] - w.a[1]) / len,
+      minX: Math.min(w.a[0], w.b[0]),
+      maxX: Math.max(w.a[0], w.b[0]),
+      minZ: Math.min(w.a[1], w.b[1]),
+      maxZ: Math.max(w.a[1], w.b[1]),
+      connA: false,
+      connB: false,
+      trimA: 0,
+      trimB: 0,
+    })
+  }
+  // 补角内拐角两端距恒 ≤ 2 * RELIEF_WALL_INNER * sin(ang / 2) ≤ 0.96 m，外扩 1 m 粗筛无损
+  const reach = 2 * RELIEF_WALL_INNER + WALL_FREE_END + 0.02
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i]!
+    for (let j = i + 1; j < items.length; j++) {
+      const b = items[j]!
+      if (a.maxX + reach < b.minX || b.maxX + reach < a.minX || a.maxZ + reach < b.minZ || b.maxZ + reach < a.minZ) {
+        continue
+      }
+      for (let ei = 0; ei < 2; ei++) {
+        const pi = ei === 0 ? a.w.a : a.w.b
+        const sI = ei === 0 ? -1 : 1
+        const ux = a.ux * sI
+        const uz = a.uz * sI
+        for (let ej = 0; ej < 2; ej++) {
+          const pj = ej === 0 ? b.w.a : b.w.b
+          const sJ = ej === 0 ? 1 : -1
+          const vx = b.ux * sJ
+          const vz = b.uz * sJ
+          const d = Math.hypot(pi[0] - pj[0], pi[1] - pj[1])
+          if (d <= WALL_FREE_END) {
+            if (ei === 0) a.connA = true
+            else a.connB = true
+            if (ej === 0) b.connA = true
+            else b.connB = true
+            const turnI = vx * a.w.nx + vz * a.w.nz
+            const turnJ = -ux * b.w.nx - uz * b.w.nz
+            if (turnI < -1e-6 && turnJ < -1e-6) {
+              const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
+              const ang = Math.acos(cos)
+              if (ang > 1e-6) {
+                const tr = Math.min(WALL_OUTER_OFFSET, Math.max(0, WALL_OUTER_OFFSET * Math.tan(ang / 2) - WALL_OUTER_SEAM))
+                if (tr > 0) {
+                  if (ei === 0) a.trimA = Math.max(a.trimA, tr)
+                  else a.trimB = Math.max(a.trimB, tr)
+                  if (ej === 0) b.trimA = Math.max(b.trimA, tr)
+                  else b.trimB = Math.max(b.trimB, tr)
+                }
+              }
+            }
+          } else if (isMiterInnerCorner(pi, ux, uz, a.w.nx, a.w.nz, a.len, pj, vx, vz, b.w.nx, b.w.nz, b.len)) {
+            if (ei === 0) a.connA = true
+            else a.connB = true
+            if (ej === 0) b.connA = true
+            else b.connB = true
+          }
+        }
+      }
+      if (!a.connA && distPointSeg(a.w.a[0], a.w.a[1], b.w.a, b.w.b) <= WALL_FREE_END) a.connA = true
+      if (!a.connB && distPointSeg(a.w.b[0], a.w.b[1], b.w.a, b.w.b) <= WALL_FREE_END) a.connB = true
+      if (!b.connA && distPointSeg(b.w.a[0], b.w.a[1], a.w.a, a.w.b) <= WALL_FREE_END) b.connA = true
+      if (!b.connB && distPointSeg(b.w.b[0], b.w.b[1], a.w.a, a.w.b) <= WALL_FREE_END) b.connB = true
+    }
+  }
+  for (const m of items) {
+    const w = m.w
+    walls[m.idx] = {
+      ...w,
+      ...(m.trimA > 0 ? { trimA: m.trimA } : {}),
+      ...(m.trimB > 0 ? { trimB: m.trimB } : {}),
+      ...(!m.connA ? { capA: true } : {}),
+      ...(!m.connB ? { capB: true } : {}),
+    }
+  }
+}
+
+/**
  * 台地挡土墙段（压顶矮墙渲染与碰撞同源）：padEdgeSegments（已留坡道口 / 台阶口 / 桥头）再去掉
  * 临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段；再接火山登顶条目（relief.volcanoWalls）；
  * 末尾接城台临水矮墙条目（shore-kind.shoreParapetWalls，下水口子已留开口）。
@@ -317,6 +483,7 @@ export function reliefWalls(): readonly ReliefWall[] {
   // 火山登顶（TERRAIN-PLAN §20）：步道两侧、观景台台沿、火山口沿、锥脚一圈（步道口留开）；排在临水矮墙前（临水条目保持表尾）
   for (const w of volcanoWalls()) out.push(w)
   for (const w of shoreParapetWalls()) out.push(w)
+  applyNonVolcanoCapsAndTrims(out)
   reliefWallCache = out
   return out
 }

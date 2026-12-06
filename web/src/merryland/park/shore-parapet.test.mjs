@@ -110,7 +110,9 @@ function shoreTable() {
   const all = reliefWalls()
   const sp = shoreParapetWalls()
   const tail = all.slice(all.length - sp.length)
-  assert.deepEqual(tail, [...sp], '临水矮墙进挡墙表表尾')
+  // 表尾条目只比几何（§21 起 reliefWalls 给全部矮墙补渲染用的 trim / cap，碰撞不读）
+  const geo = w => ({ a: w.a, b: w.b, nx: w.nx, nz: w.nz, pad: w.pad, run: w.run })
+  assert.deepEqual(tail.map(geo), sp.map(geo), '临水矮墙进挡墙表表尾')
   return { walls: tail, boxes: reliefObstacles().slice(all.length - sp.length) }
 }
 
