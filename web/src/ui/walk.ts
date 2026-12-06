@@ -43,7 +43,7 @@ function safeCapture(el:Element, pointerId:number) {
 }
 
 /** One frame of held movement input; `blocked` = a modal or knockdown swallows it. */
-export interface InputSample {right:number;forward:number;run:boolean;crouch:boolean;blocked:boolean}
+export interface InputSample {right:number;forward:number;run:boolean;crouch:boolean;ascend:boolean;dive:boolean;blocked:boolean}
 
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
   const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
@@ -97,7 +97,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const syncSoundBtn=()=>{const on=!rideSoundMuted();soundBtn.setAttribute('aria-pressed',String(on));soundBtn.title=on?'骑行音效：开（点击静音）':'骑行音效：关（点击打开）'}
   syncSoundBtn()
 
-  let jump=false, crouch=false, stickPointer=-1
+  let jump=false, jumpTouch=false, jumpPointer=-1, crouch=false, stickPointer=-1
   function syncCrouch(){
     btnCrouch.classList.toggle('on',crouch)
     btnCrouch.setAttribute('aria-pressed',String(crouch))
@@ -123,7 +123,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   }
   function clearTransientInput(clearKeys=true,preserveRecover=false){
     if(clearKeys)keys.clear()
-    jump=false;crouch=false;syncCrouch();endView()
+    jump=false;jumpTouch=false;jumpPointer=-1;crouch=false;syncCrouch();endView()
     resetRideTouchControls(preserveRecover)
     touches.clear();mouseDown=false;pinchDist=0
     resetStick()
@@ -175,8 +175,17 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     if(event.pointerId===hornPointer){hornTouch=false;hornPointer=-1;hornBtn.classList.remove('on');if(document.body.dataset.ride==='car'&&!keys.has('KeyH'))vc.noteCarHorn(false,'click')}
   })
 
-  btnJump.onpointerdown=event=>{event.preventDefault();event.stopPropagation();crouch=false;syncCrouch();jump=true}
+  btnJump.onpointerdown=event=>{event.preventDefault();event.stopPropagation();jumpPointer=event.pointerId;safeCapture(btnJump,event.pointerId);jumpTouch=true;crouch=false;syncCrouch();jump=true}
+  const endJump=(event:PointerEvent)=>{if(event.pointerId===jumpPointer){jumpTouch=false;jumpPointer=-1}}
+  btnJump.onpointerup=endJump;btnJump.onpointercancel=endJump;btnJump.onlostpointercapture=endJump
   btnCrouch.onpointerdown=event=>{event.preventDefault();event.stopPropagation();crouch=!crouch;syncCrouch()}
+  window.addEventListener('walk:swim',(event:Event)=>{
+    const phase=(event as CustomEvent<{phase?:string}>).detail?.phase
+    const inSwim=phase==='surface'||phase==='diving'
+    btnJump.setAttribute('aria-label',inSwim?'上浮或上岸':'跳')
+    btnCrouch.setAttribute('aria-label',inSwim?'下潜':'蹲伏')
+    if(!inSwim&&crouch&&(phase==='dry'||phase==='climbing')){crouch=false;syncCrouch()}
+  })
   // 远近（IDOK-256）：按住后上下拖动连续变焦（上近下远），轻点（<8px 且 <220ms）仍在近/远两档间切换。
   // 按下时在按钮上方展开一条竖向滑轨，刻度跟着实际视距走；松手后 0.6 s 收起。
   const viewDot=btnView.querySelector<HTMLElement>('.view-rail s')!
@@ -514,7 +523,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     if((isModalOrOverlayOpen()&&!isOnlyMapOpen())||document.body.dataset.tdKnockdown==='1'){
       const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
       if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
-      return {right:0,forward:0,run:false,crouch:false,blocked:true}
+      return {right:0,forward:0,run:false,crouch:false,ascend:false,dive:false,blocked:true}
     }
     const aboard=document.body.hasAttribute('data-aboard')
     if(aboard&&crouch){crouch=false;syncCrouch()}
@@ -525,8 +534,11 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     const forward=aboard?vc.gateForward(rawForward):rawForward
     if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
     const run=held('run')||stick.mag>STICK_RUN_MAG
-    if(run&&crouch){crouch=false;syncCrouch()}
-    return {right,forward,run,crouch,blocked:false}
+    const swimming=document.body.dataset.swim==='surface'||document.body.dataset.swim==='diving'
+    if(run&&crouch&&!swimming){crouch=false;syncCrouch()}
+    const ascend=held('jump')||jumpTouch
+    const dive=held('crouch')||keys.has('ControlLeft')||keys.has('ControlRight')||(swimming&&crouch)
+    return {right,forward,run,crouch,ascend,dive,blocked:false}
   }
   let frameSample:InputSample|null=null
 
@@ -551,9 +563,9 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     /** Movement intent for this frame; consumes the pending jump. */
     read(dt?:number){
       const axes=frameSample??sampleAxes();frameSample=null
-      if(axes.blocked)return {right:0,forward:0,run:false,crouch:false,jump:false}
+      if(axes.blocked)return {right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false}
       const jumped=jump;jump=false
-      return {right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped}
+      return {right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped,ascend:axes.ascend,dive:axes.dive}
     },
     readRideControls():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){

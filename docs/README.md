@@ -77,6 +77,7 @@
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
+| [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
