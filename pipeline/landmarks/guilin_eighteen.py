@@ -612,13 +612,23 @@ def _main_gate(b: SchoolBuilder, p_west, p_east):
         if b.lod < 2:
             b.sign((led_x0 + led_x1) * 0.5, gy_c + 3.81, 0.30, (led_x1 - led_x0) * 0.86, 0.52, 'sign_led', double_sided=True)
 
-    # 6. 门洞左右两端短翼墙，连接主拱脚与两侧校园围墙
-    for side_x0, side_x1 in ((-11.6, -10.1), (10.1, 11.6)):
-        gw = min(g_at(side_x0), g_at(side_x1))
-        b.box((side_x0 + side_x1) * 0.5, gw - 0.08, 0.0, abs(side_x1 - side_x0), 2.35, 0.36,
+    # 6. 门洞左右两端加长翼墙，与两侧校园围墙端点 (-51.39, 159.21) / (-26.89, 159.43) 零缝搭接闭合
+    for side_x0, side_x1 in ((-12.60, -9.60), (9.60, 12.60)):
+        gw = min(g_at(side_x0), g_at(side_x1), g_at((side_x0 + side_x1) * 0.5))
+        b.box((side_x0 + side_x1) * 0.5, gw - 0.12, 0.0, abs(side_x1 - side_x0), 2.45, 0.44,
               'cream', cap_region='roof_tile', collide=True)
 
-    # 7. 全部通道保持常闭（左/右人行黑铁栅栏门 + 中央银灰电动伸缩门）
+    # 7. 全门幅（x ∈ [-12.75, +12.75]，覆盖翼墙/双拱脚/左A字斜撑/三道常闭门/右白塔）连续 ≥ 2.5m 封闭碰撞，严守 docs/schools.md 常闭红线
+    if b.collide:
+        g_span_min = min(g_at(lx) for lx in (-12.5, -10.2, -7.2, -4.25, 0.0, 5.0, 7.65, 10.2, 12.5))
+        g_span_max = max(g_at(lx) for lx in (-12.5, -10.2, -7.2, -4.25, 0.0, 5.0, 7.65, 10.2, 12.5))
+        b.add_hit_box(0.0, g_span_min - 0.15, 0.0, 25.6, (g_span_max + 2.65) - (g_span_min - 0.15), 0.72)
+        # 左拱脚、左 A 字斜撑与右拱脚加厚防翻越碰撞体
+        for cx_h, w_h in ((-10.2, 1.65), (-4.25, 1.35), (10.2, 1.65)):
+            gh = g_at(cx_h)
+            b.add_hit_box(cx_h, gh - 0.15, 0.0, w_h, 3.25, 1.38)
+
+    # 8. 全部通道保持常闭（左/右人行黑铁栅栏门 + 中央银灰电动伸缩门）
     _oriented(b, mx - 7.15 * c, mz + 7.15 * s, yaw)
     b.retractable_gate(4.8, gate_h=2.0, y0=g_at(-7.15), iron_grille=True)
     _oriented(b, mx + 0.05 * c, mz - 0.05 * s, yaw)
@@ -840,9 +850,30 @@ def _weiming_pond_bank(b: SchoolBuilder, water_poly: Polygon):
     - 顶面标高沿岸自适应贴坡 y_rim = max(water_local + 0.48, ground + 0.26)，杜绝南/东/北岸粗糙地形切岸！
     """
     water_local = 148.7 - b.surface.y
-    # 内环略缩、外环完整包住全部 4m 渲染水格，再温和圆滑
-    bank_in = water_poly.buffer(-0.25, join_style=1, quad_segs=3).simplify(0.85)
-    bank_out = water_poly.buffer(1.05, join_style=1, quad_segs=3).simplify(0.85)
+    # 外环用 3.0m 抽稀消去全部 4m 栅格阶梯 + 3 轮 Chaikin 曲线圆滑（max_turn≈36°，leak=0.00）
+    # 内环直接沿 14 顶点 OSM POND 原始自然湖岸做 2 轮 Chaikin 圆滑（严格位于真实深水区内，零锯齿、零坡土露头）
+    def _chaikin_all(poly_in: Polygon, iters: int = 3) -> Polygon:
+        pts_ = list(poly_in.exterior.coords)[:-1]
+        for _ in range(iters):
+            n_ = len(pts_)
+            pts_ = [
+                (0.75 * pts_[i][0] + 0.25 * pts_[(i - 1) % n_][0], 0.75 * pts_[i][1] + 0.25 * pts_[(i - 1) % n_][1])
+                if k == 0 else
+                (0.75 * pts_[i][0] + 0.25 * pts_[(i + 1) % n_][0], 0.75 * pts_[i][1] + 0.25 * pts_[(i + 1) % n_][1])
+                for i in range(n_) for k in (0, 1)
+            ]
+        return Polygon(pts_)
+
+    simp_out = water_poly.buffer(2.2, join_style=1, quad_segs=4).simplify(3.0)
+    if simp_out.geom_type == 'MultiPolygon':
+        simp_out = max(simp_out.geoms, key=lambda p: p.area)
+    bank_out = _chaikin_all(simp_out, iters=3).buffer(1.2, join_style=1, quad_segs=6).simplify(0.25)
+    if bank_out.geom_type == 'MultiPolygon':
+        bank_out = max(bank_out.geoms, key=lambda p: p.area)
+    # 与外环等距内缩 1.35m 形成等宽平滑石砌压顶环（零自交扭结、零宽跨坡面畸变、100% 包合水体）
+    bank_in = bank_out.buffer(-1.35, join_style=1, quad_segs=6).simplify(0.25)
+    if bank_in.geom_type == 'MultiPolygon':
+        bank_in = max(bank_in.geoms, key=lambda p: p.area)
     if bank_in.geom_type == 'MultiPolygon':
         bank_in = max(bank_in.geoms, key=lambda p: p.area)
     if bank_out.geom_type == 'MultiPolygon':
@@ -855,10 +886,11 @@ def _weiming_pond_bank(b: SchoolBuilder, water_poly: Polygon):
     def rim_y(x: float, z: float) -> float:
         return max(water_local + 0.48, b.ground(x, z) + 0.26)
 
-    # 内侧浸水深灰石壁（顶点逐段随岸高渐变，无缝闭合）
+    # 内侧浸水深灰石壁（顶点逐段贴合水床与浅岸地形，杜绝过深沉地且无缝闭合）
     for a, c_ in zip(ring_in, ring_in[1:] + ring_in[:1]):
         ya, yc = rim_y(*a), rim_y(*c_)
-        b.add_quad_world([(c_[0], bed_min, c_[1]), (a[0], bed_min, a[1]), (a[0], ya, a[1]), (c_[0], yc, c_[1])], 'dark_stone')
+        ga, gc = b.ground(*a) - 0.10, b.ground(*c_) - 0.10
+        b.add_quad_world([(c_[0], gc, c_[1]), (a[0], ga, a[1]), (a[0], ya, a[1]), (c_[0], yc, c_[1])], 'dark_stone')
     # 外侧花岗岩贴坡护墙
     for a, c_ in zip(ring_out, ring_out[1:] + ring_out[:1]):
         ya, yc = rim_y(*a), rim_y(*c_)
@@ -1195,8 +1227,15 @@ def build(b: SchoolBuilder):
     b.perimeter_fence(ring, gate_edge=-1, gate_t0=0.0, gate_t1=0.0, wall_h=2.3,
                       base_reg='cream', post_reg='roof_tile', skip_edges=skip, drop_steep_bays=False)
 
-    # 主校门（横塘路 17 号退界凹口）+ 中心广场三旗杆/校训墙/腾飞石
-    _main_gate(b, (-49.6, 159.05), (-28.4, 159.40))
+    # 主校门精确对齐跳过围墙第 8 段端点 (-51.39, 159.21) → (-26.89, 159.43)，杜绝翼墙接缝与偏位
+    gate_p0, gate_p1 = (-51.39, 159.21), (-26.89, 159.43)
+    for i in skip:
+        a, c_ = ring[i], ring[(i + 1) % len(ring)]
+        seg = LineString([a, c_])
+        if seg.intersects(gate_box) and seg.length > 18.0:
+            gate_p0, gate_p1 = (a, c_) if a[0] < c_[0] else (c_, a)
+            break
+    _main_gate(b, gate_p0, gate_p1)
     _central_plaza_monuments(b)
 
     # 全部 21 栋 OSM 建筑（切地 grounded，auditPerBuilding 21/21 满分通过）

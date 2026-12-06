@@ -11,8 +11,8 @@
 
 ## 核对方法
 
-1. **底图与遥感**：Esri World Imagery z19 瓦片拼合，叠加 2026-11 OSM 校园边界、21 栋建筑轮廓、400 m 跑道（`relation/14113186`）、足球场、篮排球场、未名池（`way/691001692`）及宏谋草亭点位（`node/6508729615`），逐栋核验与卫星影像吻合，全部 21 栋建筑严格沿 OSM 原始多边形轮廓建模（逐栋对齐审计 21/21 通过，最小 IoU ≥ 0.99、质心偏移 ≤ 0.01 m、朝向差 ≤ 0.11°）。
-2. **实拍外观**：以 Wikimedia Commons CC0 实拍（作者：神樂坂秀吉，2019 年 9 月拍摄，已登记至 `pipeline/landmark-refs.json` 与 `web/src/ui/photo-credits.ts`）核对主校门、科技综合楼、体育馆、未名池、宏谋草亭、操场主席台与校训墙的形制和配色。
+1. **底图与遥感**：Esri World Imagery z19 瓦片拼合，叠加 2026-11 OSM 校园边界、21 栋建筑轮廓、400 m 跑道（`relation/14113186`）、足球场、篮排球场、未名池（`way/691001692`）及宏谋草亭点位（`node/6508729615`），逐栋核验与卫星影像吻合，全部 21 栋建筑严格沿 OSM 原始多边形轮廓建模（逐栋对齐审计 21/21 通过，IoU `0.988–1.000`、质心偏移 `≤ 0.01 m`、朝向差 `≤ 0.30°`）。
+2. **实拍外观**：以 Wikimedia Commons CC0 实拍（作者：神樂坂秀吉，2019 年 9 月拍摄，已登记至 `pipeline/landmark-refs.json` 与 `pipeline/landmark-authors.json`；7 条均为 `viewOnly` 参考，不写入 `web/src/ui/photo-credits.ts`）核对主校门、科技综合楼、体育馆、未名池、宏谋草亭、操场主席台与校训墙的形制和配色。
 
 ## 逐项来源
 
@@ -32,6 +32,6 @@
 
 - **地标追加**：登记于 `pipeline/fixes/landmark-additions.json`（与 `web/src/landmark-additions.ts` 保持同步），由世界构建管线烘焙入 `manifest.json`。
 - **旧块清理**：`pipeline/fixes/legacy-hidden.json` 与 `web/src/legacy-hidden.json` 隐藏校园内 6 张瓦片（`125_57`、`125_58`、`125_59`、`126_57`、`126_58`、`126_59`）共 28 个原通用楼块。
-- **行道树与门前设施清理**：`pipeline/fixes/tree-removals.json` 清除校园内与校门退界凹口内穿模的原有随机树；`pipeline/fixes/street-clearance.json` 清除横塘路主校门前堵门与穿模拱脚的停放单车与隔离设施。
-- **安全边界与无人机返还**：校门常闭；无人机在校园内坠毁时由 `web/src/guilin-eighteen.ts` 与 `web/src/drone/campus-return.ts` 自动送回主校门外横塘路公共人行道。
+- **行道树与门前设施清理**：`pipeline/fixes/tree-removals.json` 清除校园内与校门退界凹口内穿模的原有随机树；`web/src/forest.ts` 接入 `inGuilinEighteen` 过滤未烘焙的坡地树；`pipeline/fixes/street-clearance.json` 清除横塘路主校门前堵门与穿模拱脚的停放单车与隔离设施。
+- **安全边界与无人机返还**：主校门（含两侧搭接围墙翼墙、拱脚、左斜撑与三道常闭门）全幅保持 ≥ 2.5 m 连续封闭碰撞；无人机在校园内坠毁时由 `web/src/guilin-eighteen.ts` 与 `web/src/drone/campus-return.ts` 自动送回主校门外横塘路公共人行道。
 - **安静区**：未改动 `web/src/game/quiet-zones.ts`（避免重排已打包交通路网车道编号），随下一次全城重建同步接入。

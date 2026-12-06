@@ -55,6 +55,6 @@ test('a wreck inside No.17 Middle School is handed back on Tiexi Middle Road', (
 
 test('a wreck inside No.18 High School is handed back on Hengtang Road', () => {
   const back = campusReturn(5350,5020)
-  assert.deepEqual([back.x,back.z],[5310,5190])
+  assert.deepEqual(back,{name:'桂林市第十八中学',x:5310,z:5190})
   assert.equal(campusReturn(back.x,back.z),null)
 })

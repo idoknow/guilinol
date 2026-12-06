@@ -13,6 +13,7 @@ import {onXinyiBridge} from './xinyi-bridge'
 import {onNanzhouBridge} from './nanzhou-bridge'
 import {inZhongshanNorth} from './zhongshan-north'
 import {inGuilinSeventeen} from './guilin-seventeen'
+import {inGuilinEighteen} from './guilin-eighteen'
 import {inSideRoadMouth} from './side-road-mouths'
 import {inVergePinch} from './verge-pinches'
 import {bakedFix} from './baked-fixes'
@@ -114,7 +115,7 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
     if(treeBlocked(x,y,z))continue
     // tree-removals, worker-3/4/5 are baked into .trees (pipeline/fixes/); slope trees are not, so the
     // place filters still run on them (C class, docs/landmark-pipeline.md).
-    if(slopeTree&&(onXinyiBridge(x,z)||onXimenBridge(x,z)||onNanzhouBridge(x,z)||inZhongshanNorth(x,z)||inGuilinSeventeen(x,z)
+    if(slopeTree&&(onXinyiBridge(x,z)||onXimenBridge(x,z)||onNanzhouBridge(x,z)||inZhongshanNorth(x,z)||inGuilinSeventeen(x,z)||inGuilinEighteen(x,z)
       ||inSideRoadMouth(x,z,.8)||inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z)||isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7))))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
     if(slopeTree&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
