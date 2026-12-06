@@ -888,6 +888,11 @@ const CLAIM_CELL = 8
 const INV_CLAIM_CELL = 1 / CLAIM_CELL
 /** 凸包与粗格边界的浮点容差（米），避免恰好落在边 / 顶点的牌坊与闸口被舍入误拒。 */
 const CLAIM_EPS = 1e-7
+/**
+ * 认领区外扩（米）：凸包外这么近也算该项目（取最近的凸包），盖住排队口牌坊前那一截园路 / 草边。
+ * 旋转木马排队口外 1.2 m 的 (145.9, 107.6)（china.swing PLAN 里老板圈的「秋千牌坊一带」）原来落回 Voronoi 判成南太平洋区。
+ */
+const CLAIM_PAD = 3
 /** 外接正八边形切点偏移系数（tan(π/8) = √2 − 1）。 */
 const OCT_TAN = Math.SQRT2 - 1
 
@@ -1082,10 +1087,10 @@ function buildClaimGrid(claims: readonly ZoneClaim[]): ClaimGrid {
 
   for (let idx = 0; idx < claims.length; idx++) {
     const c = claims[idx]!
-    const i0 = Math.floor((c.minX - CLAIM_EPS) * INV_CLAIM_CELL)
-    const i1 = Math.floor((c.maxX + CLAIM_EPS) * INV_CLAIM_CELL)
-    const j0 = Math.floor((c.minZ - CLAIM_EPS) * INV_CLAIM_CELL)
-    const j1 = Math.floor((c.maxZ + CLAIM_EPS) * INV_CLAIM_CELL)
+    const i0 = Math.floor((c.minX - CLAIM_PAD - CLAIM_EPS) * INV_CLAIM_CELL)
+    const i1 = Math.floor((c.maxX + CLAIM_PAD + CLAIM_EPS) * INV_CLAIM_CELL)
+    const j0 = Math.floor((c.minZ - CLAIM_PAD - CLAIM_EPS) * INV_CLAIM_CELL)
+    const j1 = Math.floor((c.maxZ + CLAIM_PAD + CLAIM_EPS) * INV_CLAIM_CELL)
     if (i0 < minI) minI = i0
     if (i1 > maxI) maxI = i1
     if (j0 < minJ) minJ = j0
@@ -1135,15 +1140,44 @@ function queryClaimGrid(claims: readonly ZoneClaim[], grid: ClaimGrid, x: number
   if (ci < grid.minI || ci > grid.maxI || cj < grid.minJ || cj > grid.maxJ) return null
   const bucket = grid.cells.get(cellKey(ci, cj))
   if (!bucket) return null
+  const pad = CLAIM_PAD + CLAIM_EPS
+  let near: MldZoneId | null = null
+  let nearD = Infinity
   for (let k = 0; k < bucket.length; k++) {
     const c = claims[bucket[k]!]!
-    if (x < c.minX - CLAIM_EPS || x > c.maxX + CLAIM_EPS || z < c.minZ - CLAIM_EPS || z > c.maxZ + CLAIM_EPS) continue
+    if (x < c.minX - pad || x > c.maxX + pad || z < c.minZ - pad || z > c.maxZ + pad) continue
     if (pointInConvexHull(c.hull, x, z)) return c.zone
+    // 桶按面积升序：严格小于才换，等距时面积小的先到先得
+    const d = hullDistance(c.hull, x, z)
+    if (d <= pad && d < nearD) {
+      nearD = d
+      near = c.zone
+    }
   }
-  return null
+  return near
 }
 
-/** 查点所在项目认领区：落入多个凸包时取面积最小者，都不在返回 null（8 m 粗格 O(1) 预筛）。 */
+/** 凸包外一点到凸包边界的最短距离（米）。 */
+function hullDistance(hull: readonly XZ[], x: number, z: number): number {
+  let best = Infinity
+  const n = hull.length
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const l2 = dx * dx + dz * dz
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)) : 0
+    const d = Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)
+    if (d < best) best = d
+  }
+  return best
+}
+
+/**
+ * 查点所在项目认领区：落入多个凸包时取面积最小者；都不在但离某凸包 ≤ CLAIM_PAD 时取最近的凸包；
+ * 都不沾返回 null（8 m 粗格 O(1) 预筛）。
+ */
 export function claimZoneAt(x: number, z: number, claims: readonly ZoneClaim[]): MldZoneId | null {
   const grid = getClaimGrid(claims)
   if (!grid) return null
@@ -1221,7 +1255,7 @@ export function planZoneAt(x: number, z: number): MldZoneId {
 /**
  * HUD 顶部片区名（顺序即优先级）：
  * 1. 桥面优先（跨水实桥始终显示桥区）；
- * 2. 项目认领区（已绑定 extra 时，压缩布局下避免跨区排队迷宫 / 围合被 Voronoi 判给邻区）；
+ * 2. 项目认领区（已绑定 extra 时，压缩布局下避免跨区排队迷宫 / 围合被 Voronoi 判给邻区；凸包外 CLAIM_PAD 内取最近项目）；
  * 3. planZoneAt 回退（认领区外与未绑定时保持规划 / 测绘口径）。
  */
 export function zoneAt(x: number, z: number): MldZoneId {

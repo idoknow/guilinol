@@ -163,6 +163,48 @@ test('a. 疯狂秋千（china.swing）牌坊、排队首末点与场地圆心均
   }
 })
 
+test('g. 认领区外扩 3 m：PLAN 圈的牌坊点 (145.9, 107.6) 判 china；离所有凸包 > 3 m 的点照旧走 planZoneAt', async () => {
+  const { obs, claims, samplePts } = await loadFixture()
+  bindZoneClaims(obs)
+  // 旋转木马排队口外约 1.2 m 的草边（rides/china.swing/PLAN.md 遗留 3 里老板圈的点），Voronoi 落在南太平洋格子
+  assert.equal(planZoneAt(145.9, 107.6), 'pacific', '前提：规划口径判南太平洋')
+  assert.equal(zoneAt(145.9, 107.6), 'china', '牌坊一带')
+  const segd = (x, z, a, b) => {
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const l2 = dx * dx + dz * dz
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)) : 0
+    return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)
+  }
+  const inHull = (h, x, z) => h.every((a, i) => {
+    const b = h[(i + 1) % h.length]
+    return (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) >= -1e-9
+  })
+  const dist = (h, x, z) => (inHull(h, x, z) ? 0 : Math.min(...h.map((a, i) => segd(x, z, a, h[(i + 1) % h.length]))))
+  let far = 0
+  let pad = 0
+  for (let i = 0; i < samplePts.length; i++) {
+    const [x, z] = samplePts[i]
+    let best = Infinity
+    let zone = null
+    for (const c of claims) {
+      const d = dist(c.hull, x, z)
+      if (d < best - 1e-9 || (Math.abs(d - best) <= 1e-9 && zone === null)) {
+        best = d
+        zone = c.zone
+      }
+    }
+    if (best > 3 + 1e-6) {
+      far++
+      assert.equal(zoneAt(x, z), planZoneAt(x, z), `far #${i} (${x.toFixed(2)}, ${z.toFixed(2)})`)
+    } else if (best > 0) {
+      pad++
+      assert.equal(zoneAt(x, z), zone, `pad #${i} (${x.toFixed(2)}, ${z.toFixed(2)}) d=${best.toFixed(2)}`)
+    }
+  }
+  assert.ok(far > 1000 && pad > 0, `far ${far} pad ${pad}`)
+})
+
 test('b. 每个有迷宫的项目 arch 与 queue 中点均判为项目前缀片区', async () => {
   const { mazes, obs } = await loadFixture()
   bindZoneClaims(obs)
