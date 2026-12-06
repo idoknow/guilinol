@@ -45,7 +45,8 @@ export const seatOffset = (k: number): number => (k === 0 ? 0 : k % 2 ? (k + 1) 
 /** slot → 吊椅下标（零分配）：前 nOut 人坐外圈（base = 最近的外圈椅），再往后内圈（baseIn = 最近的内圈椅），超出回绕。 */
 export function swingChairIndex(lay: SwingLayout, base: number, baseIn: number, slot: number): number {
   const n = lay.nOut + lay.nIn
-  const s = ((slot % n) + n) % n
+  if (n <= 0 || !Number.isFinite(slot)) return Number.NaN
+  const s = ((Math.floor(slot) % n) + n) % n
   if (s < lay.nOut) return (((base + seatOffset(s)) % lay.nOut) + lay.nOut) % lay.nOut
   const k = s - lay.nOut
   return lay.nOut + ((((baseIn - lay.nOut + seatOffset(k)) % lay.nIn) + lay.nIn) % lay.nIn)

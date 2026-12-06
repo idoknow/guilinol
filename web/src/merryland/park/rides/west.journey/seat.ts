@@ -225,6 +225,7 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   }
 
   const seat: SeatFn = (t, out, fwd, ctx) => {
+    if (!Number.isFinite(t) || !Number.isFinite(ctx?.slot ?? 0)) return false
     if (ctx?.npc) {
       // NPC 只读此刻活座位，不碰玩家走位、发车计时与 seatT
       const { car, k } = seatOf(ctx.slot ?? 0)
@@ -285,6 +286,8 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   }
   bound = train
   seatT = Number.NaN
+  // 上一局时钟写下的「NPC 坐好」时刻不跨绑定（时钟归零后会把发车顶到 run.end − 12）
+  npcBoardEnd.delete('west.journey')
   npcBoardCache.fill(null)
   npcUnseatCache.fill(null)
   return train

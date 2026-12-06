@@ -147,8 +147,10 @@ test('d) 发车等 NPC：npcBoardEnd 推迟 dep 并受 run.end − 12 夹紧，�
   const fwd = new THREE.Vector3()
   const boardFrames = 600
   const T = 100 + boardFrames * DT
-  const runToRide = frames => {
+  // 重绑会清 npcBoardEnd 残留（Carbon R1），所以 nb 在绑定之后写
+  const runToRide = (frames, nb) => {
     const tr = bindJourney(SITE, TRACK)
+    if (nb !== undefined) npcBoardEnd.set('west.journey', nb)
     for (let i = 0; i < frames; i++) {
       assert.equal(tr.seat(100 + i * DT, out, fwd, { stage: 'seating', rideT: 0, slot: 0 }), true)
     }
@@ -165,16 +167,13 @@ test('d) 发车等 NPC：npcBoardEnd 推迟 dep 并受 run.end − 12 夹紧，�
     // 未走完 seating 进 ride：按原公式算 walkEnd + 0.6；过期 npcBoardEnd 不影响它
     const baseMid = runToRide(60)
     assert.ok(baseMid.run.dep > 0.3 && baseMid.run.dep <= baseMid.run.end - 12)
-    npcBoardEnd.set('west.journey', 50)
-    assert.equal(runToRide(60).run.dep, baseMid.run.dep)
+    assert.equal(runToRide(60, 50).run.dep, baseMid.run.dep)
 
-    npcBoardEnd.set('west.journey', T + 15)
-    const waited = runToRide(boardFrames)
+    const waited = runToRide(boardFrames, T + 15)
     assert.ok(waited.run.dep >= 15 + 0.6 - 1e-9, `dep 应 ≥ 15.6，实得 ${waited.run.dep}`)
     assert.ok(waited.run.dep <= waited.run.end - 12, `dep 应 ≤ run.end − 12，实得 ${waited.run.dep}`)
 
-    npcBoardEnd.set('west.journey', T + 100)
-    const clamped = runToRide(boardFrames)
+    const clamped = runToRide(boardFrames, T + 100)
     assert.ok(Math.abs(clamped.run.dep - (clamped.run.end - 12)) <= 1e-9, `超大延迟未夹紧：${clamped.run.dep}`)
   } finally {
     npcBoardEnd.delete('west.journey')
@@ -206,4 +205,18 @@ test('f) rideMovingHook：本机玩家这一趟内报在开（NPC 不新上座�
 
 test('e) SEATED_RIDES 包含 west.journey', () => {
   assert.equal(SEATED_RIDES.has('west.journey'), true)
+})
+
+test('非有限 t / slot 读座返回 false 不抛错；重绑清掉 npcBoardEnd 残留（Carbon R1）', () => {
+  const tr = bindJourney(SITE, TRACK)
+  const out = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  for (const npc of [true, false]) {
+    assert.equal(tr.seat(Number.NaN, out, fwd, { stage: 'ride', rideT: 0, slot: 0, npc }), false)
+    assert.equal(tr.seat(100, out, fwd, { stage: 'ride', rideT: 0, slot: Number.NaN, npc }), false)
+    assert.equal(tr.seat(100, out, fwd, { stage: 'seating', rideT: 0, slot: Number.POSITIVE_INFINITY, npc }), false)
+  }
+  npcBoardEnd.set('west.journey', 600)
+  bindJourney(SITE, TRACK)
+  assert.equal(npcBoardEnd.has('west.journey'), false)
 })

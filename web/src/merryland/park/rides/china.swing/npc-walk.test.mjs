@@ -14,6 +14,7 @@ import {
   SWING_LOAD_OPEN,
   SWING_NPC_REST_S,
   SWING_UNSEAT_EXIT,
+  swingChairIndex,
   swingLoadLeft,
   swingNpcWalk,
   swingSeat,
@@ -262,5 +263,18 @@ test('上座可达：双档 20 窗全座从开窗起限速内走得完（不会�
     t.diagnostic(
       `china.swing ${name}（${total} 座 × 20 窗）：min=${sorted[0].toFixed(2)} m, median=${sorted[sorted.length >> 1].toFixed(2)} m, max=${sorted[sorted.length - 1].toFixed(2)} m, 开窗起所需最高步速 ${worst.toFixed(2)} m/s（上限 ${NPC_WALK_MAX_MPS}）`,
     )
+  }
+})
+
+test('swingChairIndex：非整数 slot 取整、非有限 slot 与空布局给 NaN（Carbon R1）', () => {
+  for (const lay of [swingLayout(true), swingLayout(false)]) {
+    const bi = lay.nOut + Math.min(2, Math.max(0, lay.nIn - 1))
+    for (const s of [0, 1, 2, 5, 17, lay.nOut, lay.nOut + lay.nIn + 3]) {
+      assert.equal(swingChairIndex(lay, 3, bi, s + 0.7), swingChairIndex(lay, 3, bi, s), `slot ${s} + 0.7`)
+    }
+    assert.ok(Number.isInteger(swingChairIndex(lay, 3, bi, 2.5)))
+    assert.ok(Number.isNaN(swingChairIndex(lay, 3, bi, Number.NaN)))
+    assert.ok(Number.isNaN(swingChairIndex(lay, 3, bi, Number.POSITIVE_INFINITY)))
+    assert.ok(Number.isNaN(swingChairIndex({ ...lay, nOut: 0, nIn: 0 }, 0, 0, 1)))
   }
 })

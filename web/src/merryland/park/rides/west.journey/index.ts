@@ -25,7 +25,7 @@ import { pathEdgeDist } from '../../dress/queue-maze.ts'
 import { carMates, PLAYER_GROUP, playerBatch, rideBatch, rideQueue } from '../../life/ride-groups.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
-import { rideMovingHook } from '../../play/ride-flow.ts'
+import { npcBoardEnd, rideMovingHook } from '../../play/ride-flow.ts'
 import type { RideStage } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
@@ -600,6 +600,7 @@ function mount(ctx: ModCtx): ModInstance {
     dispose() {
       if (verify) delete (globalThis as Record<string, unknown>).__mldJourney
       if (rideMovingHook.get(RIDE_ID) === journeyNpcMoving) rideMovingHook.delete(RIDE_ID)
+      npcBoardEnd.delete(RIDE_ID)
       sv.dispose()
       av.dispose()
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
