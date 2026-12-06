@@ -144,6 +144,17 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
 .adm-funnel-label{font-family:var(--ui-serif);letter-spacing:.06em}
 .adm-funnel-num{font:600 14px var(--num);font-variant-numeric:tabular-nums}
 .adm-funnel-num small{color:var(--ui-ink-soft);font-weight:400}
+.adm-funnel--play li.is-worst{box-shadow:inset 3px 0 0 var(--ui-seal)}
+.adm-funnel--play li.is-worst .adm-funnel-step{color:var(--ui-seal);font-weight:600}
+.adm-retention{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+.adm-retention-tile{display:grid;gap:2px;padding:10px 12px;border-radius:var(--ui-r-sm);background:var(--ui-paper-3)}
+.adm-retention-tile span{font-family:var(--ui-serif);letter-spacing:.06em;color:var(--ui-ink-soft)}
+.adm-retention-tile b{font:600 22px var(--num);font-variant-numeric:tabular-nums;color:var(--ui-jade-700)}
+.adm-retention-tile small,.adm-retention-note{color:var(--ui-ink-soft);font-size:12px}
+.adm-retention-note{grid-column:1/-1}
+.adm-funnel-split td.adm-fcell{background:rgba(79,127,122,calc(var(--heat) * .38));white-space:nowrap}
+.adm-funnel-split td.adm-fcell b{font:600 13px var(--num);font-variant-numeric:tabular-nums}
+.adm-funnel-split td.adm-fcell small{display:block;color:var(--ui-ink-soft);font-size:11px}
 
 /* ── 图表 ── */
 .adm-chart{position:relative;min-width:0}

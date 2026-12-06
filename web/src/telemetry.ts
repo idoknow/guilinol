@@ -67,7 +67,8 @@ export function operation(kind: string, start: number, completed=true) {
   record(kind, {ms: Math.round(performance.now() - start)})
 }
 
-const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk'])
+// 进城阶段（IDOK-495）和新手漏斗玩法步骤（IDOK-939）独立成批：旧后端不认识新 step 时只拒收这一批。
+const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk', 'firstMove', 'firstBoard', 'firstJob', 'firstMissionDone', 'firstSpend'])
 // 分系统耗时（kind=systems，perf-budget §4.2）也单独成批：后端未上线时只丢这一批。
 const batchGroup = (event: Fields) => isLoadingFunnel(event) ? 1 : event.kind === 'systems' ? 2 : 0
 const isLoadingFunnel = (event: Fields) =>
