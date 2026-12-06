@@ -1955,6 +1955,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
     let need = Math.min(localNeed, cap) - moved
     if (need <= 0 || nc === 0) return
+    let miss = 0
     while (need > 0) {
       const i = nextDonor(fx, fz, donorR2)
       if (i < 0) return
@@ -1963,8 +1964,16 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       while (c < nc - 1 && followCum[c] < pick) c++
       const di = followCand[c]
       const d = destStates[di]
-      // 候选权重是本轮开头算的：期间排到目标上沿的项目跳过（瞬移一次补满时不往一个队里灌）
-      if (d.spec.kind === 'attraction' && (!canQueue(d) || !(attractionGain(d, night) > 0))) continue
+      // 候选权重是本轮开头算的：期间排到目标上沿的项目跳过（瞬移一次补满时不往一个队里灌）。
+      // 跳过的候选从累计权重里剔掉再抽：只 continue 不剔时，附近候选全排满 → need 永不减、nextDonor 总有人 → 死循环卡主线程（12-06 tpfreeze）。
+      // 每剔一个就少一个候选，miss 上限 = 候选数兜底（零宽候选被浮点边界抽中时也一定收手）。
+      if (d.spec.kind === 'attraction' && (!canQueue(d) || !(attractionGain(d, night) > 0))) {
+        const wc = followCum[c] - (c > 0 ? followCum[c - 1] : 0)
+        for (let k = c; k < nc; k++) followCum[k] -= wc
+        total -= wc
+        if (!(total > 1e-9) || ++miss > nc) return
+        continue
+      }
       need--
       relocate(i, di)
       arriveSnap = true
