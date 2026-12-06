@@ -123,11 +123,17 @@ test('台阶判定：踏步上 true（坡道不算）、两端外 false；NPC �
   assert.equal(playerMaxSpeed(1.65, 9, true, true), STAIR_RUN_MAX)
 })
 
-test('台阶口：梦幻大台阶顶西侧坡肩楔不再是空气墙；中国城西边门台阶脚南侧真坡肩照旧挡', () => {
+test('台阶口：梦幻大台阶顶西侧坡肩楔不再是空气墙；中国城西边门台阶整宽下到城外，北侧坡肩收成陡坎', () => {
   // 顶端外 0.2–0.6 m、踏步宽内西侧（施工高差 ≤ 0.6 m）
   assert.ok(walkable(216.2, -37.0), '梦幻大台阶顶西侧仍挡')
   assert.ok(onStairApron(216.2, -37.0, reliefHeight(216.2, -37.0)))
-  // 西边门台阶脚南侧：坡肩比踏步脚高 ~1 m，不是台阶口
-  assert.equal(onStairApron(121.5, 190.8, reliefHeight(121.5, 190.8)), false)
-  assert.equal(walkable(121.5, 190.8), false)
+  // 西边门台阶（foot 2 m）：北半跑 / 脚外 2 m 原压着西门坡道南肩（~1 m），现台阶优先、落平地
+  for (const [x, z] of [[121.5, 190.8], [122.5, 190.6], [124, 190.8], [121.2, 191.7]]) {
+    assert.ok(walkable(x, z), `便门脚 (${x}, ${z})`)
+  }
+  assert.ok(reliefHeight(121.5, 190.8) < 0.01)
+  assert.ok(Math.abs(reliefHeight(124, 190.8) - 0.4) < 0.01, '北半跑按踏步')
+  // 让出后北侧坡肩是陡坎（> 0.5 m），仍挡
+  assert.ok(reliefHeight(121.5, 190.0) > 0.5)
+  assert.equal(walkable(121.5, 190.0), false)
 })

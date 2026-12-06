@@ -150,7 +150,7 @@ function lerpTV(a: TV, b: TV, t: number): TV {
 const MERGE_MAX = 8
 
 function buildFineTerrain(ground: Stream, walls: Stream): void {
-  const { land, sdf, surf } = terrainCache()
+  const { land, sdf, surf, fine } = terrainCache()
   const { x0, z0, step, nx, nz } = GRID
   const cnx = nx - 1
   const cnz = nz - 1
@@ -171,6 +171,63 @@ function buildFineTerrain(ground: Stream, walls: Stream): void {
       nodeC[k] = groundColor(x0 + i * step, z0 + j * step, land[k], Math.hypot(dx, dz), surf[k])
     }
   }
+  // V2-E 台边加密格（terrain.fine，groundHeight 同一组三角）：三角面法线；碰到加密格的 4 m 网格点法线改按
+  // 四周实际三角（加密格的重剖分三角 / 普通格的两三角）面积加权，加密格与普通格在网格点上光照连续。
+  const faceN = (f: ArrayLike<number>, q: number): RGB => {
+    const ux = f[q + 3] - f[q], uy = f[q + 4] - f[q + 1], uz = f[q + 5] - f[q + 2]
+    const vx = f[q + 6] - f[q], vy = f[q + 7] - f[q + 1], vz = f[q + 8] - f[q + 2]
+    let a = uy * vz - uz * vy
+    let b = uz * vx - ux * vz
+    let c = ux * vy - uy * vx
+    if (b < 0) {
+      a = -a
+      b = -b
+      c = -c
+    }
+    return [a, b, c]
+  }
+  if (fine.size) {
+    const acc = new Map<number, RGB>()
+    const add = (k: number, n: RGB) => {
+      const o = acc.get(k)
+      if (o) {
+        o[0] += n[0]
+        o[1] += n[1]
+        o[2] += n[2]
+      } else acc.set(k, [n[0], n[1], n[2]])
+    }
+    const near = new Set<number>()
+    for (const c of fine.keys()) {
+      const i = c % cnx
+      const j = (c - i) / cnx
+      for (const k of [j * nx + i, j * nx + i + 1, (j + 1) * nx + i, (j + 1) * nx + i + 1]) near.add(k)
+    }
+    for (const k of near) {
+      const ni = k % nx
+      const nj = (k - ni) / nx
+      for (const [ci, cj] of [[ni - 1, nj - 1], [ni, nj - 1], [ni - 1, nj], [ni, nj]]) {
+        if (ci < 0 || cj < 0 || ci >= cnx || cj >= cnz) continue
+        const f = fine.get(cj * cnx + ci)
+        const px = x0 + ni * step
+        const pz = z0 + nj * step
+        if (f) {
+          for (let q = 0; q < f.length; q += 9) {
+            for (let v = q; v < q + 9; v += 3) if (Math.abs(f[v] - px) < 1e-3 && Math.abs(f[v + 2] - pz) < 1e-3) add(k, faceN(f, q))
+          }
+          continue
+        }
+        const a = cj * nx + ci
+        const tri = (p: number, q: number, r: number) => [x0 + (p % nx) * step, land[p], z0 + Math.floor(p / nx) * step, x0 + (q % nx) * step, land[q], z0 + Math.floor(q / nx) * step, x0 + (r % nx) * step, land[r], z0 + Math.floor(r / nx) * step]
+        // 普通格对角线 b–c：(a, c, b) 含 a、b、c，(b, c, d) 含 b、c、d
+        if (k !== a + nx + 1) add(k, faceN(tri(a, a + nx, a + 1), 0))
+        if (k !== a) add(k, faceN(tri(a + 1, a + nx, a + nx + 1), 0))
+      }
+    }
+    for (const [k, n] of acc) {
+      const l = Math.hypot(n[0], n[1], n[2])
+      if (l > 1e-9) nodeN[k] = [n[0] / l, n[1] / l, n[2] / l]
+    }
+  }
   const tv = (i: number, j: number): TV => {
     const k = j * nx + i
     return { x: x0 + i * step, z: z0 + j * step, y: land[k], s: sdf[k], c: nodeC[k], n: nodeN[k] }
@@ -186,6 +243,25 @@ function buildFineTerrain(ground: Stream, walls: Stream): void {
     }
   }
   const used = new Uint8Array(cnx * cnz)
+  for (const [c, f] of fine) {
+    used[c] = 1
+    const ci = c % cnx
+    const s = surf[((c - ci) / cnx) * nx + ci]
+    for (let q = 0; q < f.length; q += 9) {
+      const n = faceN(f, q)
+      const l = Math.hypot(n[0], n[1], n[2]) || 1
+      const fn: RGB = [n[0] / l, n[1] / l, n[2] / l]
+      const slope = Math.hypot(fn[0], fn[2]) / Math.max(1e-6, fn[1])
+      for (let v = q; v < q + 9; v += 3) {
+        const gi = (f[v] - x0) / step
+        const gj = (f[v + 2] - z0) / step
+        const ni = Math.round(gi)
+        const nj = Math.round(gj)
+        if (Math.abs(gi - ni) < 1e-3 && Math.abs(gj - nj) < 1e-3) emit(tv(ni, nj))
+        else ground.vert(f[v], f[v + 1], f[v + 2], fn[0], fn[1], fn[2], groundColor(f[v], f[v + 2], f[v + 1], slope, s))
+      }
+    }
+  }
   const free = (i: number, j: number) => full[j * cnx + i] === 1 && used[j * cnx + i] === 0
   const planar = (i: number, j: number, w: number, h: number): boolean => {
     const A = land[j * nx + i]

@@ -22,7 +22,8 @@ import { PIRATE_SPEC } from '../lands/pirate/spec.ts'
 import { WEST_SPEC } from '../lands/west/spec.ts'
 import { PLAN } from '../plan.ts'
 import { insideRing, type Ring, type XZ } from '../survey.ts'
-import { surfaceAt } from '../terrain.ts'
+import { reliefHeight } from '../relief.ts'
+import { groundHeight, surfaceAt } from '../terrain.ts'
 
 export type PerimeterKind = 'wall' | 'rail' | 'water' | 'existing' | 'gate'
 
@@ -645,6 +646,144 @@ export function perimeterObstacles(): MldBoxObstacle[] {
     const b = lerp(s.a, s.b, 1 + ext)
     const hd = (s.kind === 'wall' ? MLD_PERIMETER.wallThick : Math.max(0.2, MLD_PERIMETER.railThick)) / 2
     out.push(wallBox(a, b, hd, s.kind === 'wall' ? 'perimeter-wall' : 'perimeter-rail'))
+  }
+  return out
+}
+
+// ── 墙 / 栏跟地剖面（V2-E 第 5 步；perimeter.ts 出网格，单测直接核对） ─────────────
+
+/** 墙板 / 扶手最长这么一截。 */
+const TERRAIN_M = 12
+/** 跟地取点步长（米）与折线化容差（米）：板接缝落在地面折点上，墙脚 / 扶手离地不超过容差。 */
+const FOLLOW_STEP = 0.5
+export const FOLLOW_TOL = 0.12
+/**
+ * 墙顶跟台：墙斜穿台地挡墙带（沿墙 ≤ LIFT_RUN 米内施工高差变 ≥ LIFT_MIN 米）时，带内墙顶抬平到台面那侧，
+ * 低侧墙身加高（挡土墙接围墙），低端立阶柱收口；整段顺着挡墙带走的（中国城东墙）不抬。
+ */
+const LIFT_MIN = 0.5
+const LIFT_RUN = 10
+
+/** 段内 0.5 m 取点的地面高 / 墙顶抬高（取点 j 在段参数 j / n 处）。 */
+export interface SegProfile {
+  readonly n: number
+  readonly g: Float64Array
+  readonly lift: Float64Array
+}
+
+/** 阶柱：抬高段低端（墙顶落差处）。 */
+export interface StepPost {
+  readonly seg: number
+  readonly c: XZ
+  readonly top: number
+}
+
+/** 两通道 Douglas–Peucker：返回保留的内部取点下标（升序）。 */
+function keepPoints(a: Float64Array, b: Float64Array, tol: number): number[] {
+  const keep: number[] = []
+  const rec = (i0: number, i1: number) => {
+    let worst = -1
+    let e = tol
+    for (let k = i0 + 1; k < i1; k++) {
+      const f = (k - i0) / (i1 - i0)
+      const v = Math.max(Math.abs(a[k] - a[i0] - (a[i1] - a[i0]) * f), Math.abs(b[k] - b[i0] - (b[i1] - b[i0]) * f))
+      if (v > e) {
+        e = v
+        worst = k
+      }
+    }
+    if (worst < 0) return
+    rec(i0, worst)
+    keep.push(worst)
+    rec(worst, i1)
+  }
+  rec(0, a.length - 1)
+  return keep
+}
+
+/** 各段跟地取点 + 墙顶跟台（连续墙段串成一条线算挡墙带穿越）。 */
+export function perimeterProfiles(segs: readonly PerimeterSeg[]): { prof: Map<number, SegProfile>; steps: StepPost[] } {
+  const prof = new Map<number, SegProfile>()
+  for (const [i, s] of segs.entries()) {
+    if (s.kind !== 'wall' && s.kind !== 'rail') continue
+    const n = Math.max(1, Math.ceil(s.length / FOLLOW_STEP))
+    const g = new Float64Array(n + 1)
+    for (let j = 0; j <= n; j++) g[j] = groundHeight(s.a[0] + ((s.b[0] - s.a[0]) * j) / n, s.a[1] + ((s.b[1] - s.a[1]) * j) / n)
+    prof.set(i, { n, g, lift: new Float64Array(n + 1) })
+  }
+  const steps: StepPost[] = []
+  for (let i0 = 0; i0 < segs.length; ) {
+    if (segs[i0].kind !== 'wall') {
+      i0++
+      continue
+    }
+    let i1 = i0
+    while (i1 + 1 < segs.length && segs[i1 + 1].kind === 'wall') i1++
+    // 串：取点（段首与上段段尾重合只记一次）
+    const at: { seg: number; j: number; x: number; z: number; arc: number; r: number }[] = []
+    let arc = 0
+    for (let i = i0; i <= i1; i++) {
+      const s = segs[i]
+      const n = (prof.get(i) as SegProfile).n
+      for (let j = i === i0 ? 0 : 1; j <= n; j++) {
+        const x = s.a[0] + ((s.b[0] - s.a[0]) * j) / n
+        const z = s.a[1] + ((s.b[1] - s.a[1]) * j) / n
+        at.push({ seg: i, j, x, z, arc: arc + (s.length * j) / n, r: reliefHeight(x, z) })
+      }
+      arc += s.length
+    }
+    const lift = new Float64Array(at.length)
+    for (let k = 0; k < at.length - 1; ) {
+      if (Math.abs(at[k + 1].r - at[k].r) <= 1e-4) {
+        k++
+        continue
+      }
+      let e = k + 1
+      while (e < at.length - 1 && Math.abs(at[e + 1].r - at[e].r) > 1e-4) e++
+      const dr = at[e].r - at[k].r
+      // 两端都得是串内台面（不是串头 / 串尾），且短跑内高差够大
+      if (k > 0 && e < at.length - 1 && Math.abs(dr) >= LIFT_MIN && at[e].arc - at[k].arc <= LIFT_RUN) {
+        const hi = Math.max(at[k].r, at[e].r)
+        for (let q = k; q <= e; q++) lift[q] = Math.max(0, hi - at[q].r)
+        // 低端：落差在低台面末点与带首点之间
+        const [p, q] = dr > 0 ? [k - 1, k] : [e + 1, e]
+        const P = at[p]
+        const Q = at[q]
+        const gp = (prof.get(P.seg) as SegProfile).g[P.j]
+        const gq = (prof.get(Q.seg) as SegProfile).g[Q.j]
+        steps.push({ seg: Q.seg, c: [(P.x + Q.x) / 2, (P.z + Q.z) / 2], top: Math.max(gp + lift[p], gq + lift[q]) })
+      }
+      k = e
+    }
+    for (const [k, v] of at.entries()) (prof.get(v.seg) as SegProfile).lift[v.j] = lift[k]
+    // 段首取点 = 上段段尾（只记了一次）
+    for (let i = i0 + 1; i <= i1; i++) {
+      const pv = prof.get(i - 1) as SegProfile
+      ;(prof.get(i) as SegProfile).lift[0] = pv.lift[pv.n]
+    }
+    i0 = i1 + 1
+  }
+  return { prof, steps }
+}
+
+/** 段参数 u 处的墙顶抬高（取点间线性）。 */
+export function liftAt(p: SegProfile, u: number): number {
+  const f = Math.min(p.n, Math.max(0, u * p.n))
+  const j = Math.min(p.n - 1, Math.floor(f))
+  return p.lift[j] + (p.lift[j + 1] - p.lift[j]) * (f - j)
+}
+
+/** 板接缝（段参数 0..1，含两端）：地面 / 墙顶两通道折线化，再按 TERRAIN_M 细分。 */
+export function panelBreaks(s: PerimeterSeg, p: SegProfile): number[] {
+  const top = new Float64Array(p.n + 1)
+  for (let j = 0; j <= p.n; j++) top[j] = p.g[j] + p.lift[j]
+  const idx = [0, ...keepPoints(p.g, top, FOLLOW_TOL), p.n]
+  const out = [0]
+  for (let k = 1; k < idx.length; k++) {
+    const u0 = idx[k - 1] / p.n
+    const u1 = idx[k] / p.n
+    const m = Math.max(1, Math.ceil(((u1 - u0) * s.length) / TERRAIN_M))
+    for (let q = 1; q <= m; q++) out.push(u0 + ((u1 - u0) * q) / m)
   }
   return out
 }

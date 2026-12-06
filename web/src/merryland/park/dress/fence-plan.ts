@@ -7,9 +7,12 @@
  *   验收机位 3 m 内 —— 整段跳过。所以一圈常是几截，这是有意的：护栏只圈「空地」，从不横穿园路和排队通道。
  * - 商店（stall）与正门售票处不圈。
  * - 有排队迷宫（queue-maze.ts）时：段离迷宫任一栏 0.9 m 内、或落进迷宫禁入区（+0.4 m）也跳过 —— 护栏不与迷宫栏打架。
+ * - V2-E 跟台：段上地面离中点高差 > FENCE_GROUND_DEV（斜穿台地挡墙带 / 陡坡）整段跳过 —— 栏是平的、按中点落地，
+ *   跨坡就一头悬空一头埋土（海盗船东坡 0.86 m）。
  */
 import { MLD_SHOTS_ALL, MLD_SITES, localToWorld, wallBox, type MldBoxObstacle, type MldSite } from '../../contract.ts'
 import { walkable } from '../../collision.ts'
+import { groundHeight } from '../terrain.ts'
 import type { AttractionSpec, PathQuery } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 import { inZone, segSegDist, type MazePlan } from './queue-maze.ts'
@@ -23,6 +26,8 @@ const QUEUE_CLEAR_M = 1.0
 const SHOT_CLEAR_M = 3
 const MAZE_CLEAR_M = 0.9
 const MAZE_ZONE_PAD_M = 0.4
+/** 段上地面（5 点）离中点的最大高差（m）。 */
+export const FENCE_GROUND_DEV = 0.25
 
 export interface FenceSeg {
   readonly a: XZ
@@ -125,9 +130,17 @@ export function planFence(a: AttractionSpec, paths: PathQuery, mazes: MazePlan |
     const M: XZ = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2]
     if (blocked(A) || blocked(M) || blocked(B)) continue
     if (near.some(m => mazeClash(m, A, B))) continue
+    if (groundDev(A, B) > FENCE_GROUND_DEV) continue
     segs.push({ a: A, b: B })
   }
   return { id: a.id, land: a.land, ring, segs, doors }
+}
+
+/** 段 AB 上地面离中点高差（端点、四分点取大）。 */
+export function groundDev(A: XZ, B: XZ): number {
+  const at = (u: number) => groundHeight(A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u)
+  const m = at(0.5)
+  return Math.max(...[0, 0.25, 0.75, 1].map(u => Math.abs(at(u) - m)))
 }
 
 /** 护栏段 AB 是否压到迷宫（离任一栏 < 0.9 m，或端点 / 中点落进禁入区 + 0.4 m）。 */

@@ -2,7 +2,8 @@
  * IDOK-644 V2-D 整园围墙 / 湖岸栏杆（three 构建；边界几何见 perimeter-plan.ts，语汇见 PERIMETER.md）。
  *
  * - 一种材质（ctx.toon 共享 'toon' 槽 + aPat 程序纹样），桌面按路线切 2 块网格、移动 1 块；不投影、不进倒影；
- * - 墙按 6 m（移动 10 m）一板逐板取 groundHeight 落地（墙脚下沉 0.35 m），地形起伏后自动跟随；
+ * - 墙 / 栏沿线 0.5 m 取 groundHeight 折线化出板接缝（最长 12 m 一板，墙脚下沉 0.35 m），地形起伏后自动跟随；
+ * - 墙斜穿台地挡墙带时墙顶抬平到台面那侧、低端立阶柱（V2-E 墙顶跟台）；
  * - 墙外侧一圈低多边形树冠带（五棱锥），挡住墙头以上的园外空地；
  * - 员工门：门扇关死（碰撞沿用整段墙），门楣上一块「员工通道」小牌（独立贴图，近处才画）。
  */
@@ -13,7 +14,7 @@ import type { ParkBuild } from '../build.ts'
 import { PATTERN_INDEX, type MldTier, type PatternId } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 import { groundHeight, surfaceAt } from '../terrain.ts'
-import { distToBarrier, insidePerimeter, perimeterObstacles, perimeterPlan, type PerimeterSeg, type PerimeterStyle, type StaffDoor } from './perimeter-plan.ts'
+import { distToBarrier, insidePerimeter, liftAt, panelBreaks, perimeterObstacles, perimeterPlan, perimeterProfiles, type PerimeterSeg, type PerimeterStyle, type SegProfile, type StaffDoor } from './perimeter-plan.ts'
 
 // ── 语汇 ────────────────────────────────────────────────────────────────
 
@@ -240,12 +241,10 @@ interface Ctx {
   readonly cfg: TierCfg
   readonly inward: number
   readonly door: StaffDoor
+  readonly prof: ReadonlyMap<number, SegProfile>
   /** 当前连续同类同风格段的累计弧长（壁柱 / 花窗按它等距排，不随短段重复）。 */
   acc: number
 }
-
-/** 地形跟随：墙板 / 扶手最长这么一截取一次地面高。 */
-const TERRAIN_M = 12
 
 /** 弧长 [acc, acc + len) 内、位于 k·every + phase 的点（返回段内参数 0..1）。 */
 function events(acc: number, len: number, every: number, phase: number): number[] {
@@ -288,8 +287,7 @@ function drawWall(ch: Chunk, s: PerimeterSeg, ctx: Ctx, segIndex: number): void 
   // 两端外伸半个墙厚，折角处不露缝。
   const a: XZ = [s.a[0] - t[0] * half, s.a[1] - t[1] * half]
   const b: XZ = [s.b[0] + t[0] * half, s.b[1] + t[1] * half]
-  const len = s.length + half * 2
-  const k = Math.max(1, Math.ceil(len / TERRAIN_M))
+  const pr = ctx.prof.get(segIndex) as SegProfile
   const door = ctx.door.seg === segIndex ? ctx.door : null
   const P = ctx.cfg.panelM
   // 壁柱 / 花窗 / 缆绳：按整条墙的累计弧长等距（段首的外伸半墙厚不计）。
@@ -297,12 +295,13 @@ function drawWall(ch: Chunk, s: PerimeterSeg, ctx: Ctx, segIndex: number): void 
     const c = lerpXZ(s.a, s.b, u)
     const g = groundHeight(c[0], c[1])
     if (door && Math.hypot(c[0] - door.x, c[1] - door.z) < door.width / 2 + 0.4) continue
-    post(ch.s(L.postPat), c, t, n, 0.28, half + 0.12, g - SINK, g + L.h + (L.top === 'tiles' ? 0.1 : 0.3), L.post, false)
+    post(ch.s(L.postPat), c, t, n, 0.28, half + 0.12, g - SINK, g + liftAt(pr, u) + L.h + (L.top === 'tiles' ? 0.1 : 0.3), L.post, false)
   }
   if (ctx.cfg.extras) {
     for (const u of events(ctx.acc, s.length, P, P / 2)) {
       const c = lerpXZ(s.a, s.b, u)
-      const g = groundHeight(c[0], c[1])
+      // 花窗 / 缆绳按墙顶走（抬高段贴在墙顶下）
+      const g = groundHeight(c[0], c[1]) + liftAt(pr, u)
       if (door && Math.hypot(c[0] - door.x, c[1] - door.z) < door.width / 2 + 1.2) continue
       if (L.window) wallWindow(ch, c, t, n, half, g, L.window)
       if (L.rope) {
@@ -316,17 +315,22 @@ function drawWall(ch: Chunk, s: PerimeterSeg, ctx: Ctx, segIndex: number): void 
     }
   }
   ctx.acc += s.length
-  for (let i = 0; i < k; i++) {
-    const p = lerpXZ(a, b, i / k)
-    const q = lerpXZ(a, b, (i + 1) / k)
-    const gp = groundHeight(p[0], p[1])
-    const gq = groundHeight(q[0], q[1])
+  // 板接缝：跟地折线化；首尾板外伸到半墙厚处
+  const us = panelBreaks(s, pr)
+  const pts = us.map((u, i): XZ => (i === 0 ? a : i === us.length - 1 ? b : lerpXZ(s.a, s.b, u)))
+  const gs = pts.map(p => groundHeight(p[0], p[1]))
+  const tops = us.map((u, i) => gs[i] + liftAt(pr, u) + L.h)
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const p = pts[i]
+    const q = pts[i + 1]
+    const gp = gs[i]
+    const gq = gs[i + 1]
     const y0p = gp - SINK
     const y0q = gq - SINK
     const ph = gp + 0.6
     const qh = gq + 0.6
-    const tp = gp + L.h
-    const tq = gq + L.h
+    const tp = tops[i]
+    const tq = tops[i + 1]
     // 勒脚（略凸）+ 墙身 + 压顶
     if (ctx.cfg.extras) {
       face(ch.s(L.plinthPat), p, q, n, half + 0.06, y0p, y0q, ph, qh, L.plinth)
@@ -372,7 +376,7 @@ function drawWall(ch: Chunk, s: PerimeterSeg, ctx: Ctx, segIndex: number): void 
   if (door) drawDoor(ch, door, L)
 }
 
-function drawRail(ch: Chunk, s: PerimeterSeg, ctx: Ctx): void {
+function drawRail(ch: Chunk, s: PerimeterSeg, ctx: Ctx, segIndex: number): void {
   const R = RAIL[s.style]
   const { t, n } = segFrame(s, ctx.inward)
   const th = MLD_PERIMETER.railThick / 2
@@ -396,10 +400,10 @@ function drawRail(ch: Chunk, s: PerimeterSeg, ctx: Ctx): void {
     }
   }
   ctx.acc += s.length
-  const k = Math.max(1, Math.ceil(s.length / TERRAIN_M))
-  for (let i = 0; i < k; i++) {
-    const p = lerpXZ(s.a, s.b, i / k)
-    const q = lerpXZ(s.a, s.b, (i + 1) / k)
+  const us = panelBreaks(s, ctx.prof.get(segIndex) as SegProfile)
+  for (let i = 0; i + 1 < us.length; i++) {
+    const p = lerpXZ(s.a, s.b, us[i])
+    const q = lerpXZ(s.a, s.b, us[i + 1])
     const gp = groundHeight(p[0], p[1])
     const gq = groundHeight(q[0], q[1])
     const tp = gp + R.h
@@ -517,7 +521,8 @@ export function buildPerimeter(b: ParkBuild, tier: MldTier): PerimeterLayer {
     const q = plan.ring[(i + 1) % plan.ring.length]
     area += p[0] * q[1] - q[0] * p[1]
   }
-  const ctx: Ctx = { cfg, inward: area > 0 ? 1 : -1, door: plan.staffDoor, acc: 0 }
+  const { prof, steps } = perimeterProfiles(plan.segs)
+  const ctx: Ctx = { cfg, inward: area > 0 ? 1 : -1, door: plan.staffDoor, prof, acc: 0 }
 
   // 按路线把会画的段切成 cfg.chunks 块（每块沿路线连续，包围球紧）。
   const drawn = plan.segs.map((s, i) => ({ s, i })).filter(o => o.s.kind === 'wall' || o.s.kind === 'rail')
@@ -526,22 +531,26 @@ export function buildPerimeter(b: ParkBuild, tier: MldTier): PerimeterLayer {
   let acc = 0
   let trees = 0
   let prev: { s: PerimeterSeg; i: number } | null = null
+  const drawnChunk = new Map<number, number>()
   for (const o of drawn) {
-    const ch = chunks[Math.min(cfg.chunks - 1, Math.floor((acc / total) * cfg.chunks))]
+    const ci = Math.min(cfg.chunks - 1, Math.floor((acc / total) * cfg.chunks))
+    drawnChunk.set(o.i, ci)
+    const ch = chunks[ci]
     acc += o.s.length
     if (!prev || prev.i !== o.i - 1 || prev.s.kind !== o.s.kind || prev.s.style !== o.s.style) ctx.acc = 0
     prev = o
     if (o.s.kind === 'wall') {
       drawWall(ch, o.s, ctx, o.i)
       trees += drawTrees(ch, o.s, ctx)
-    } else drawRail(ch, o.s, ctx)
+    } else drawRail(ch, o.s, ctx, o.i)
   }
   // 片区交界 / 墙栏转换收口柱（比墙高 0.5 m，压顶同片区）。
   const postCh = chunks[0]
   for (const pp of plan.posts) {
-    const s = plan.segs.find(q => q.a[0] === pp.x && q.a[1] === pp.z) ?? plan.segs[0]
+    const si = plan.segs.findIndex(q => q.a[0] === pp.x && q.a[1] === pp.z)
+    const s = plan.segs[Math.max(0, si)]
     const { t, n } = segFrame(s, ctx.inward)
-    const g = groundHeight(pp.x, pp.z)
+    const g = groundHeight(pp.x, pp.z) + (pp.kind === 'wall' ? (prof.get(si)?.lift[0] ?? 0) : 0)
     if (pp.kind === 'wall') {
       const L = WALL[pp.style]
       post(postCh.s(L.postPat), [pp.x, pp.z], t, n, 0.45, MLD_PERIMETER.wallThick / 2 + 0.22, g - SINK, g + L.h + 0.55, L.post, true)
@@ -550,6 +559,17 @@ export function buildPerimeter(b: ParkBuild, tier: MldTier): PerimeterLayer {
       const R = RAIL[pp.style]
       post(postCh.s(R.postPat), [pp.x, pp.z], t, n, 0.3, 0.3, g - 0.2, g + R.h + 0.35, R.post, true)
     }
+  }
+
+  // 墙顶跟台阶柱：同收口柱样式，压住墙顶落差
+  for (const sp of steps) {
+    const s = plan.segs[sp.seg]
+    const L = WALL[s.style]
+    const { t, n } = segFrame(s, ctx.inward)
+    const g = groundHeight(sp.c[0], sp.c[1])
+    const ch = chunks[Math.min(cfg.chunks - 1, drawnChunk.get(sp.seg) ?? 0)]
+    post(ch.s(L.postPat), sp.c, t, n, 0.4, MLD_PERIMETER.wallThick / 2 + 0.2, g - SINK, sp.top + L.h + 0.4, L.post, true)
+    post(ch.s(L.capPat), sp.c, t, n, 0.5, MLD_PERIMETER.wallThick / 2 + 0.3, sp.top + L.h + 0.4, sp.top + L.h + 0.58, L.cap, true)
   }
 
   const group = new THREE.Group()
