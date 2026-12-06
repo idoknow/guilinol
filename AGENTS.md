@@ -34,7 +34,7 @@
 | 性能相关、加新物体/新特效 | `docs/perf-budget.md`、`docs/telemetry.md`、`docs/perf-audit.md` |
 | 世界数据、地标、道路、地面 | `docs/chunk-format.md`、`docs/landmark-pipeline.md`、`docs/landmarks.md` |
 | 画面、材质、UI、HUD | `docs/style.md`、`docs/ui.md`、`docs/design-rules.md` |
-| 玩法、任务、经济 | `docs/plan-2.md`、对应玩法文档 |
+| 玩法、任务、经济 | `docs/plan-2.md`、对应玩法文档、`docs/testing.md` |
 | 联机 | `docs/multiplayer.md` |
 
 ## 常用命令
@@ -45,6 +45,7 @@ npm run world:dev            # 下载并校验开发用世界包（旧市中心�
 npm run dev                  # 开发服务器
 npm run build                # 类型检查（tsc）+ 生产构建
 npm test                     # 基础测试
+npm run test:unit            # 经济、任务、违章判定纯逻辑单测（约 3 s，CI 必跑），分层见 docs/testing.md
 npm run docs:check           # 文档索引、链接、头部检查
 npm run perf                 # 性能采样
 npm run verify:walk          # 步行回归（另有 verify:ride / verify:flight 等，见 package.json）

@@ -8,8 +8,7 @@ import {browserOptions} from './qa-browser.mjs'
 const ROOT = resolve(import.meta.dirname, '..')
 const CAPTURE_DIR = resolve(ROOT, 'captures/nikoniko-shop')
 
-// nikoniko bay 5+6 facade geometry (world space)
-const SHOP_WALL = {x: -926.1913, z: -105.4394, nx: 0.965353, nz: 0.260949}
+// nikoniko bay 5+6 trigger point (world space)
 const SHOP_TRIGGER = {x: -924.31, z: -104.93}
 
 async function waitForWalkReady(page) {

@@ -3,15 +3,15 @@
  * `POST /api/economy/settle`。本地照常先记账保证手感；服务端裁定后，下一次拉云存档时余额以服务端钱包为准，
  * 被拒绝的交易随之从余额里消失。规则见 lib/economy.ts、docs/economy.md。
  *
- * 只在登录后由 cloud-session 调用。游客的钱只在本地，登录时按 `guest-merge` 一次性折算。
+ * 只在登录后由 cloud-session 调用。没有游客账户，本地存档里的钱和物品不会入账（IDOK-1117 删除了游客合并）。
  */
 import {SETTLE_BATCH_MAX, parseSettleBatch, type SettleEvidence, type SettleTx} from '../../../lib/economy'
 import {SAVE_STORAGE_KEY} from './save'
 
 const ACK_PREFIX = 'glol.economy.acked.'
 const EVIDENCE_KEY = 'glol.economy.evidence'
-/** 游客进度并入账号时由 cloud-session 写下：{owner, money}。 */
-export const GUEST_MERGE_KEY = 'glol.economy.guest'
+/** IDOK-934 游客合并留下的本地键，IDOK-1117 起只用于清理旧数据。 */
+export const LEGACY_GUEST_MERGE_KEY = 'glol.economy.guest'
 const ACK_LIMIT = 512
 const EVIDENCE_LIMIT = 64
 
@@ -52,8 +52,8 @@ function toSettle(tx: RingTx, evidence: Record<string, SettleEvidence>): SettleT
 export type SettleOutcome = 'disabled' | 'baseline' | 'settled' | 'idle' | 'failed'
 
 /**
- * 提交未结算的交易。第一次在这台设备上为某账号运行时，只把现有账本记为基线（老交易已体现在云存档余额里），
- * 若刚把游客进度并入该账号，就按游客合并规则折算一次。
+ * 提交未结算的交易。第一次在这台设备上为某账号运行时，只把现有账本记为基线：
+ * 这些交易要么已体现在云存档余额里，要么是登录前的本地记录，都不再提交。
  */
 export async function settleEconomy(owner: string, headers: Record<string, string>, signal: AbortSignal): Promise<SettleOutcome> {
   const ackKey = ACK_PREFIX + owner
@@ -61,13 +61,6 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
   const ring = ringOf()
   const post = (path: string, body: unknown) => fetch(path, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(body), signal})
   if (!stored) {
-    const guest = readJson<{owner?: string; money?: number} | null>(GUEST_MERGE_KEY, null)
-    if (guest?.owner === owner) {
-      const res = await post('/api/economy/guest-merge', {money: guest.money})
-      if (res.status === 503) return 'disabled'
-      if (!res.ok) return 'failed'
-      localStorage.removeItem(GUEST_MERGE_KEY)
-    }
     localStorage.setItem(ackKey, JSON.stringify(ring.map(tx => tx.idempotencyKey).slice(-ACK_LIMIT)))
     return 'baseline'
   }

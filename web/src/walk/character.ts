@@ -3,7 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
 import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
-import {createAvatarOutfitController} from './outfits'
+import {createAvatarOutfitController, type VisualOutfitOptions} from './outfits'
 import {sculptWeights} from '../../../lib/face-sculpt'
 import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
@@ -375,10 +375,10 @@ export function resolveAvatarOutfit(a: Avatar, override?: Partial<EquippedOutfit
 }
 
 /** @param outfit 默认读取 `a.outfit` 并回退该外形的初始穿搭；封面主角传专属一套 */
-export async function previewCharacter(a: Avatar, outfit?: EquippedOutfit) {
+export async function previewCharacter(a: Avatar, outfit?: EquippedOutfit, options?: Partial<VisualOutfitOptions>) {
   const model = await characterModel(a),
     rig = ensureAvatarRig(model.scene)
   const outfitController = styleCharacter(model.scene, rig, a)
-  outfitController.applyEquipped(resolveAvatarOutfit(a, outfit))
+  outfitController.applyEquipped(resolveAvatarOutfit(a, outfit),options)
   return {...model, outfitController}
 }

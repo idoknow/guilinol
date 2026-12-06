@@ -19,6 +19,7 @@ import {
   EBIKE_SERVICE_CATALOG,
   EBIKE_UPGRADE_CATALOG,
   EBIKE_VISUAL_CATALOG,
+  isEbikeVisualApplied,
   OUTFIT_ITEMS,
   OUTFIT_ITEMS_BY_ID,
   OUTFIT_PRESETS,
@@ -96,6 +97,7 @@ export interface ShopOverlayHandle {
   openSmoke: (message?:string) => boolean
   openWardrobe: () => boolean
   openGarage: () => boolean
+  setFacingBack: (back: boolean) => void
   close: (reason?: ShopCloseReason) => void
   isOpen: () => boolean
   dispose: () => void
@@ -339,7 +341,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   root.innerHTML = `
     <div class="shop-stage" aria-label="360度展示台">
       <div class="shop-stage-top">
-        <span class="shop-orbit-pill"><span class="shop-orbit-desktop">↔ 拖动 360° 预览 · 滚轮/双指缩放</span><span class="shop-orbit-touch">↔ 拖动 360° · 双指缩放</span></span>
+        <span class="shop-orbit-pill"><span class="shop-orbit-desktop">↔ 拖动 360° 预览 · 滚轮/双指缩放</span><span class="shop-orbit-touch">↔ 拖动 360°· 双指缩放</span></span>
         <div class="shop-stage-views" role="group" aria-label="试衣视角" hidden>
           <button type="button" class="shop-view-btn shop-view-flip" aria-pressed="false">看背面</button>
           <button type="button" class="shop-view-btn shop-view-reset">复位</button>
@@ -851,11 +853,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       return EBIKE_VISUAL_CATALOG.map(vis => {
         const modelDef = activeVeh ? PERSONAL_EBIKE_MODELS[activeVeh.modelId] : null
         const allowed = !!modelDef && modelDef.allowedVisuals.includes(vis.slotKey)
-        const applied =
-          !!activeVeh &&
-          Object.entries(vis.patch).every(
-            ([k, val]) => (activeVeh.visual as unknown as Record<string, unknown>)[k] === val,
-          )
+        const applied = !!activeVeh && isEbikeVisualApplied(activeVeh.visual, vis.id)
+        // IDOK-1115：已拥有按这辆车的购买记录，不按当前外观（否则换装后会被重复收费）。
+        const owned = !!activeVeh && activeVeh.ownedVisualIds.includes(vis.id)
         const disabledReason = !activeVeh ? '请先购入个人电摩' : !allowed ? '当前车型不支持该外观槽位' : undefined
         const colorNum = vis.patch.paintColor ?? vis.patch.underglowColor ?? vis.patch.angelEyeColor
         const swatchHex = colorNum !== undefined ? `#${colorNum.toString(16).padStart(6, '0')}` : undefined
@@ -866,8 +866,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
           name: vis.name,
           desc: disabledReason ? `${disabledReason} · ${vis.summary}` : vis.summary,
           price: vis.price,
-          owned: applied,
-          active: applied,
+          owned,
+          active: owned && applied,
           swatchHex,
           targetVehicleId: activeVeh?.id,
           disabledReason,
@@ -1238,6 +1238,36 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
             render()
           }
         }
+      } else if (activeCard.itemType === 'ebike_visual' && activeCard.targetVehicleId) {
+        // 占位文案，视觉之后统一调。
+        primaryBtn.textContent = activeCard.active ? '使用中' : '已拥有 · 装上'
+        primaryBtn.disabled = busyPurchasing || activeCard.active
+        primaryBtn.onclick = () => {
+          if (busyPurchasing) return
+          busyPurchasing = true
+          primaryBtn.disabled = true
+          try {
+            const shopId = currentShop?.shopId ?? mode
+            const res = executePurchase({
+              shopId,
+              itemType: 'ebike_visual',
+              itemId: activeCard.itemId,
+              targetVehicleId: activeCard.targetVehicleId,
+              expectedPrice: activeCard.price,
+              idempotencyKey: `${shopId}:ebike_visual:${activeCard.itemId}:${++clickSessionNonce}`,
+            })
+            if (res.code === 'ALREADY_OWNED') {
+              previewingLabel = ''
+              previewBannerEl.hidden = true
+              setStatus(`已装上：${activeCard.name}（已拥有，不再收费）`, 'ok')
+            } else {
+              setStatus(`操作未完成（${res.code}）`, 'warn')
+            }
+          } finally {
+            busyPurchasing = false
+            render()
+          }
+        }
       } else {
         primaryBtn.textContent = '已装备'
         primaryBtn.disabled = true
@@ -1481,6 +1511,12 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     },
     openGarage() {
       return openInternal('garage', null, 'models')
+    },
+    setFacingBack(back: boolean) {
+      if (!open || !isOutfitMode()) return
+      if (facingBack === back) return
+      facingBack = back
+      syncViewButtons()
     },
     close,
     isOpen: () => open,

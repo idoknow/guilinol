@@ -87,3 +87,55 @@ test('createFittingStage isolates subject from world scene, updates rotation/zoo
   body.geometry.dispose()
   body.material.dispose()
 })
+
+test('facing state stays in sync when switching front/back tabs after turnTo("back") or manual 360 drag', () => {
+  const worldScene = new THREE.Scene()
+  const figure = new THREE.Group()
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.72, 0.3))
+  body.position.y = 0.86
+  figure.add(body)
+  worldScene.add(figure)
+
+  const facingEvents = []
+  const stage = createFittingStage()
+  stage.open(figure, {
+    soleOffset: 0.02,
+    mode: 'shop',
+    initialTab: 'presets',
+    reducedMotion: true,
+    onFacingChange: back => facingEvents.push(back),
+  })
+  assert.equal(stage.isFacingBack(), false)
+  assert.deepEqual(facingEvents, [false])
+
+  // Click 看背面 -> switch to top/presets/hat must rotate back to FRONT_YAW and report facingBack=false
+  stage.turnTo('back')
+  stage.update(0.016)
+  assert.equal(stage.isFacingBack(), true)
+  assert.ok(Math.cos(stage.getProbe().subjectYaw) < -0.5, 'turnTo("back") must face back')
+
+  stage.setTab('bottom')
+  stage.update(0.016)
+  assert.equal(stage.isFacingBack(), true, 'neutral tab (bottom) preserves back view')
+  assert.ok(Math.cos(stage.getProbe().subjectYaw) < -0.5)
+
+  stage.setTab('top')
+  stage.update(0.016)
+  assert.equal(stage.isFacingBack(), false, 'explicit front tab (top) after turnTo("back") must turn back to front')
+  assert.ok(Math.cos(stage.getProbe().subjectYaw) > 0.85, `expected front yaw, got ${stage.getProbe().subjectYaw}`)
+
+  // Manual 180-degree drag to back -> button syncs to back -> switching to hat returns to front
+  stage.drag(280, 0)
+  stage.update(0.016)
+  assert.equal(stage.isFacingBack(), true, 'manual drag past 180° must sync facingBack=true')
+
+  stage.setTab('hat')
+  stage.update(0.016)
+  assert.equal(stage.isFacingBack(), false, 'hat tab after manual back drag must rotate back to front')
+  assert.ok(Math.cos(stage.getProbe().subjectYaw) > 0.85)
+
+  stage.close(worldScene)
+  stage.dispose()
+  body.geometry.dispose()
+  body.material.dispose()
+})

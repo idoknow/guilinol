@@ -9,6 +9,14 @@ Rock 2026-11-22: the default look should be simple. After registering, players e
 customise their character. Make the people look Chinese and dress them in what young people in China
 actually wear today.
 
+### 街面 NPC 搭配
+
+`web/src/traffic/street-wardrobe.ts` 按已有行人 ID 选择人设和套装，不依赖设备或出场顺序。通勤、休闲、运动、学生、家政、游客、商务各有三种组合；每类只使用列出的鞋包和素色长裤。进入街景时按全服时钟的桂林月份选择短袖（5–9 月）、外套（12–2 月）或长袖。玩家衣柜和职业制服不参与抽取。
+
+触屏端不预热整套街面人设；有行人进入视野时才按 ID 构建模板，每次最多构建一个，等待期间保留远景替身。桌面端沿用预热。
+
+验收：`node --import tsx scripts/test-street-wardrobe.mjs` 检查目录、季节、各类组合数和 50 个行人 ID 的重载结果。
+
 ### 1. 外观方向
 
 参考广西街头日常穿着。角色采用原创低多边形几何、柔和过渡的主光、随夜色减弱的亮度和深色外轮廓（`#1f2326`）。描边仅用于角色，以背面外扩生成，身体宽约 1.5 cm，随距离自然缩小。四肢略壮，肩线圆润，头身比约 1:6.5。男、女约 1.72 m 和 1.62 m，女性略收腰、胯略宽、肩窄约一成。

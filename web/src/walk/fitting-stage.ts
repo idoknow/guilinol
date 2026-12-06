@@ -20,6 +20,7 @@ export interface FittingStageOpenOptions {
   readonly initialTab?: FittingTabId
   readonly stageEl?: HTMLElement | null
   readonly reducedMotion?: boolean
+  readonly onFacingChange?: (facingBack: boolean) => void
 }
 
 export interface FittingStageProbe {
@@ -40,6 +41,7 @@ export interface FittingStageHandle {
   open(subject: THREE.Object3D, opts: FittingStageOpenOptions): void
   close(restoreParent: THREE.Object3D): void
   isActive(): boolean
+  isFacingBack(): boolean
   setTab(tab: FittingTabId): void
   drag(dx: number, dy: number): void
   zoom(delta: number): void
@@ -536,6 +538,8 @@ export function createFittingStage(): FittingStageHandle {
   let currentTab: FittingTabId = 'presets'
   let mountedSubject: THREE.Object3D | null = null
   let stageEl: HTMLElement | null = null
+  let onFacingChange: ((facingBack: boolean) => void) | null = null
+  let facingBackReported = false
   let reducedMotion = false
   let crownHeight = 1.72
   let currentSoleOffset = 0
@@ -563,6 +567,18 @@ export function createFittingStage(): FittingStageHandle {
   const tmpSize = new THREE.Vector2()
   const savedClearColor = new THREE.Color()
 
+  function reportFacing(nextBack: boolean, force = false): void {
+    if (!force && nextBack === facingBackReported) return
+    facingBackReported = nextBack
+    onFacingChange?.(nextBack)
+  }
+
+  function syncFacingFromYaw(yaw: number): void {
+    const c = Math.cos(yaw)
+    if (c < -0.15) reportFacing(true)
+    else if (c > 0.15) reportFacing(false)
+  }
+
   function applyTabFraming(tab: FittingTabId, immediate: boolean): void {
     currentTab = tab
     const preset = resolveFittingFraming(tab, crownHeight)
@@ -570,13 +586,11 @@ export function createFittingStage(): FittingStageHandle {
     targetSpanY = preset.spanY
     targetSpanX = preset.spanX
     targetPitch = preset.pitch
-    if (tab === 'bag') {
-      targetYaw = shortestAngleTarget(subjectYaw, BACK_YAW)
-      yawVelocity = 0
-      userRotated = false
-    } else if (preset.preferredYaw !== undefined && !userRotated) {
+    if (preset.preferredYaw !== undefined) {
       targetYaw = shortestAngleTarget(subjectYaw, preset.preferredYaw)
       yawVelocity = 0
+      userRotated = false
+      reportFacing(Math.cos(preset.preferredYaw) < 0)
     }
     if (immediate || reducedMotion) {
       focusY = targetFocusY
@@ -634,6 +648,7 @@ export function createFittingStage(): FittingStageHandle {
       currentSoleOffset = opts.soleOffset
       mode = opts.mode
       stageEl = opts.stageEl ?? null
+      onFacingChange = opts.onFacingChange ?? null
       reducedMotion = Boolean(
         opts.reducedMotion ??
           (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
@@ -661,6 +676,7 @@ export function createFittingStage(): FittingStageHandle {
       subjectYaw = FRONT_YAW
       targetYaw = FRONT_YAW
       applyTabFraming(opts.initialTab ?? 'presets', true)
+      reportFacing(Math.cos(targetYaw) < 0, true)
       subjectPivot.rotation.set(0, subjectYaw, 0)
       subjectPivot.scale.setScalar(1)
 
@@ -673,6 +689,8 @@ export function createFittingStage(): FittingStageHandle {
       active = false
       mode = null
       stageEl = null
+      onFacingChange = null
+      facingBackReported = false
       if (mountedSubject) {
         subjectPivot.remove(mountedSubject)
         mountedSubject.scale.setScalar(1)
@@ -688,6 +706,10 @@ export function createFittingStage(): FittingStageHandle {
       return active
     },
 
+    isFacingBack() {
+      return facingBackReported
+    },
+
     setTab(tab) {
       if (!active) return
       applyTabFraming(tab, false)
@@ -700,6 +722,7 @@ export function createFittingStage(): FittingStageHandle {
       subjectYaw += dYaw
       targetYaw = subjectYaw
       yawVelocity = reducedMotion ? 0 : THREE.MathUtils.clamp(dYaw * 14, -6, 6)
+      syncFacingFromYaw(subjectYaw)
       targetPitch = THREE.MathUtils.clamp(targetPitch + dy * 0.0045, MIN_PITCH, MAX_PITCH)
       if (reducedMotion) pitch = targetPitch
     },
@@ -716,9 +739,11 @@ export function createFittingStage(): FittingStageHandle {
       if (preset === 'front') {
         userRotated = false
         targetYaw = shortestAngleTarget(subjectYaw, FRONT_YAW)
+        reportFacing(false)
       } else if (preset === 'back') {
         userRotated = true
         targetYaw = shortestAngleTarget(subjectYaw, BACK_YAW)
+        reportFacing(true)
       } else {
         userRotated = false
         targetZoomScale = 1
@@ -727,7 +752,9 @@ export function createFittingStage(): FittingStageHandle {
         targetFocusY = framing.focusY
         targetSpanY = framing.spanY
         targetSpanX = framing.spanX
-        targetYaw = shortestAngleTarget(subjectYaw, currentTab === 'bag' ? BACK_YAW : FRONT_YAW)
+        const resetBack = currentTab === 'bag'
+        targetYaw = shortestAngleTarget(subjectYaw, resetBack ? BACK_YAW : FRONT_YAW)
+        reportFacing(resetBack)
       }
       if (reducedMotion) {
         subjectYaw = targetYaw
@@ -776,6 +803,7 @@ export function createFittingStage(): FittingStageHandle {
           subjectYaw += yawVelocity * step
           targetYaw = subjectYaw
           yawVelocity *= Math.exp(-step * 7)
+          syncFacingFromYaw(subjectYaw)
         } else {
           yawVelocity = 0
           subjectYaw += (targetYaw - subjectYaw) * k
