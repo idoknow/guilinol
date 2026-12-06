@@ -14,8 +14,10 @@
  *   9 绣球砸中     抢绣球没开局时彩楼偶尔失手，绣球飞到场边路人或你身边，F 接住奖券 +1（stray.ts）
  *  10 套圈大奖     一局三个圈都套最远柱：铜锣自敲三下、头奖棕熊栽下架滚到柜台前（jackpot.ts）
  *
- * 声音（audio.ts，走 park/audio/oneshot.ts 一次性音效口）：锣三下与小锤砸面同帧；鸽群起飞扑翅、糖果灯亮一声「叮」、
- * 买到气球「吱」、绣球落地「噗」，每个只一声。
+ * 声音（audio.ts，走 park/audio/oneshot.ts 一次性音效口），每个瞬间只一声、与画面关键帧同帧：
+ *   第一批：钟锤砸上钟身「当」（整点几点敲几下，楼脚 F 自敲一下）、烟花出水哨音 + 散开炸响（按距离 / 343 m/s 晚到）、
+ *           击掌「啪」（彩纸同帧）、合影快门、头粒鱼食落水「扑通」+ 头条锦鲤咬饵水花、印面贴纸「咚」；
+ *   第二批：锣三下与小锤砸面同帧；鸽群起飞扑翅、糖果灯亮一声「叮」、买到气球「吱」、绣球落地「噗」。
  *
  * 全部场景件进一份 CPU 合批网格（batch.ts）= 1 DC，只排入玩家显示半径内的件；烟花单独一组点精灵（夜里 +1 DC）；
  * 糖果灯亮着的灯球单独一份夜灯合批（独立夜灯材质，只在亮灯那几秒 +1 DC）。
@@ -57,6 +59,7 @@ function mount(ctx: ModCtx): ModInstance {
   const group = new THREE.Group()
   group.name = 'mod:extra.eggs'
   const batch = new Batch()
+  const sound = createEggSound({ trace: verify })
 
   // 吉祥物家在入园主路（钟楼前），一进园就容易撞见。
   const mascot = createMascotEgg(batch, {
@@ -65,6 +68,7 @@ function mount(ctx: ModCtx): ModInstance {
     blocked: ctx.blocked,
     seed: 0x5eed,
     home: { x: EGG_SPOTS.clock.x - 8, z: EGG_SPOTS.clock.z + 6 },
+    sound,
   })
 
   /** 朝最近园路的 rotation.y（局部 +z 朝路）。 */
@@ -76,9 +80,9 @@ function mount(ctx: ModCtx): ModInstance {
   }
 
   const clockRy = facePath(EGG_SPOTS.clock.x, EGG_SPOTS.clock.z)
-  const clock = createClockEgg(batch, { ...EGG_SPOTS.clock, ry: clockRy, tier, extra: ctx.extra })
-  const koi = createKoiEgg(batch, { spot: EGG_SPOTS.koi, tier, extra: ctx.extra, seed: 0xc01 })
-  const seals = createSealsEgg(batch, { tier, extra: ctx.extra, facePath })
+  const clock = createClockEgg(batch, { ...EGG_SPOTS.clock, ry: clockRy, tier, extra: ctx.extra, sound, ear: player })
+  const koi = createKoiEgg(batch, { spot: EGG_SPOTS.koi, tier, extra: ctx.extra, seed: 0xc01, sound, ear: player })
+  const seals = createSealsEgg(batch, { tier, extra: ctx.extra, facePath, sound })
 
   // ── 第二批 ──
   /** 玩家的跑速 / 跑键 / 脚下高度 / 是否在车上（宿主 ParkPlayer 都有，类型上 EggPlayer 没列）。 */
@@ -93,7 +97,6 @@ function mount(ctx: ModCtx): ModInstance {
   // 气球源要在别的彩蛋碰撞件写进 extra 之后取（只认 dress / festive 现成的摊）
   const balloon = createBalloonEgg(batch, { player: pl, tier, extra: ctx.extra })
   const stray = createStrayEgg(batch, { tier, extra: ctx.extra, agents: ctx.agents, seed: 0x5712a })
-  const sound = createEggSound({ trace: verify })
   const jackpot = createJackpotEgg(batch, { tier, me: GAME_ME, sound })
   const link = createLocalLink(browserStampStorage())
   /** 灯排中点（显示半径判定）。 */
@@ -108,7 +111,7 @@ function mount(ctx: ModCtx): ModInstance {
   glowMesh.name = 'eggs:glow'
   glowMesh.visible = false
   group.add(glowMesh)
-  const fw = createFireworksEgg({ ...EGG_SPOTS.fireworks, tier })
+  const fw = createFireworksEgg({ ...EGG_SPOTS.fireworks, tier, sound })
   group.add(fw.points)
   /** 鸽群起飞次数里已经响过扑翅的那次（起飞一次只响一声）。 */
   let pigeonsHeard = pigeons.state.flights
@@ -177,8 +180,7 @@ function mount(ctx: ModCtx): ModInstance {
       if (!wasChiming && clock.chiming && near(clock.x, clock.z, CHIME.toastM)) say(`钟楼报时 · ${Math.floor(((env.hour % 24) + 24) % 24)} 点`)
       koi.step(dt, near(koi.x, koi.z, showM))
       seals.step(dt, player.x, player.z, showM)
-      const fwDist = Math.hypot(player.x - EGG_SPOTS.fireworks.x, player.z - EGG_SPOTS.fireworks.z)
-      if (fw.step(dt, env.night, fwDist) && !fwTold) {
+      if (fw.step(dt, env.night, player.x, player.z) && !fwTold) {
         fwTold = true
         say('夜场烟花开始了 · 抬头看中央湖')
       }
@@ -244,10 +246,10 @@ function mount(ctx: ModCtx): ModInstance {
     ;(globalThis as Record<string, unknown>).__mldEggs = {
       state: () => ({
         mascot: { ...mascot.pos, mode: mascot.brain.mode },
-        clock: { chiming: clock.chiming, tri: clock.triangles },
+        clock: { chiming: clock.chiming, hammer: clock.hammer, tri: clock.triangles },
         koi: { feeding: koi.feeding, tri: koi.triangles },
         fireworks: { active: fw.active, visible: fw.points.visible, t: fw.volleyT, night: env.night },
-        seals: { got: seals.got(), tri: seals.triangles },
+        seals: { got: seals.got(), t: seals.stations.map(s => s.t), tri: seals.triangles },
         pigeons: { flying: pigeons.flying, t: pigeons.state.t, tri: pigeons.triangles },
         lamps: { lit: lamps.lit, t: lamps.run.t, i0: lamps.run.i0, tri: lamps.triangles, glowTri: glow.triangles, glowVisible: glowMesh.visible, emissive: glowMat.emissiveIntensity, posts: lamps.posts },
         balloon: { has: balloon.state.has, color: balloon.colorName(), stalls: balloon.stalls.length, tri: balloon.triangles },
@@ -294,6 +296,7 @@ function mount(ctx: ModCtx): ModInstance {
         return [x, z, Math.atan2(x - t.x, z - t.z) + turn]
       },
       chime: (h = 9) => clock.chime(h),
+      ring: () => clock.ring(),
       feed: () => koi.feed(),
       fire: () => fw.fire(),
       /** 远眺机位：离 name 彩蛋约 dist 米的园路点里挑一个，面朝它，返回 [x, z, yaw]。 */

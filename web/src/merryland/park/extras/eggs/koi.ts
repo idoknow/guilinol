@@ -1,6 +1,7 @@
 /**
  * 彩蛋 3 · 锦鲤喂食（L1）：中华区湖岸一个小木台 + 投食机。平时锦鲤在台前水面慢游；
  * 走到投食机前按 F，鱼食抛进水里、水面起涟漪，锦鲤聚过来抢食，九秒后散开。
+ * 声音（eggs/audio.ts）：头一粒鱼食落水那一帧「扑通」，头一条锦鲤咬上饵（抢食姿态）那一帧一阵水花；每次投喂各一声。
  */
 import * as THREE from 'three'
 import { floorAt, isWater } from '../../../collision.ts'
@@ -8,6 +9,7 @@ import type { MldObstacle } from '../../../contract.ts'
 import { WATER_Y } from '../../terrain.ts'
 import { kitPiece, type Batch, type Piece } from './batch.ts'
 import { KOI, faceYaw, koiFeedSlot, rng, wrapAngle, type EggTier } from './logic.ts'
+import type { EggSound } from './audio.ts'
 
 const WOOD = 0xa8754a
 const WOOD_D = 0x7a5235
@@ -72,7 +74,7 @@ interface Fish {
   speed: number
 }
 
-export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }; tier: EggTier; extra: MldObstacle[]; seed: number }): KoiEgg {
+export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }; tier: EggTier; extra: MldObstacle[]; seed: number; sound?: EggSound; ear?: { readonly x: number; readonly z: number } }): KoiEgg {
   const lo = opt.tier === 'mobile'
   const r = rng(opt.seed)
   const a = waterDir(opt.spot.x, opt.spot.z)
@@ -160,6 +162,10 @@ export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }
   }
 
   let feedT = -1
+  /** 本次投喂已响过「扑通」/ 水花（每次投喂各一声）。 */
+  let plopped = true
+  let splashed = true
+  const ear = (x: number, z: number) => (opt.ear ? Math.hypot(opt.ear.x - x, opt.ear.z - z) : 0)
   let cd = 0
   let ripNext = 0
   let time = 0
@@ -214,6 +220,8 @@ export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }
       if (cd > 0) return false
       cd = KOI.cooldownS
       feedT = 0
+      plopped = false
+      splashed = false
       // 从投食口抛出：落点在饵点 ±0.6 m
       const sx = feeder.x + dx * 0.3
       const sz = feeder.z + dz * 0.3
@@ -254,6 +262,11 @@ export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }
         if (p.y <= wy) {
           p.live = false
           p.p.show = false
+          if (!plopped) {
+            // 头一粒落水（鱼食消失）这一帧「扑通」
+            plopped = true
+            opt.sound?.plop(ear(p.x, p.z))
+          }
           if (r() < 0.6) ripple(p.x, p.z)
         } else if (show) {
           m.makeTranslation(p.x, p.y, p.z)
@@ -292,6 +305,11 @@ export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }
         const ddz = tz - f.z
         const d = Math.hypot(ddx, ddz)
         if (feedT < 0 && d < 0.6) pickIdle(f)
+        if (!splashed && feedT > 0.4 && d < 0.5) {
+          // 头一条咬上饵（下面同帧切抢食姿态）：一阵水花
+          splashed = true
+          opt.sound?.splash(ear(f.x, f.z))
+        }
         const want = faceYaw(ddx, ddz)
         const turn = wrapAngle(want - f.ry)
         f.ry = wrapAngle(f.ry + Math.max(-2.2 * dt, Math.min(2.2 * dt, turn)))
@@ -319,6 +337,7 @@ export function createKoiEgg(batch: Batch, opt: { spot: { x: number; z: number }
     },
     reset() {
       feedT = -1
+      plopped = splashed = true
       cd = 0
       for (const p of pellets) {
         p.live = false
