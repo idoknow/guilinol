@@ -34,7 +34,7 @@ const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],weath
 /** 天气服务实例：CF Pages 兜底路由与 Node 服务共用 server/weather.mjs（含小米备用源）。 */
 const weatherService=createWeatherService()
 
-async function handle(request:Request,env:Env) {
+async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>):void}) {
   const url=new URL(request.url), path=url.pathname.slice(5), method=request.method, db=env.DB
   const stmt=(sql:string,...args:(string|number)[])=>db.prepare(sql).bind(...args)
   if(method==='GET'&&path==='unsubscribe')return unsubscribe(env,url)
@@ -56,7 +56,7 @@ async function handle(request:Request,env:Env) {
     return env.traceTile(Number(account.uid))
   }
   if(env.updateCards && /^(?:admin\/)?updates(?:\/|$)/.test(path)) return env.updateCards(request,path)
-  if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
+  if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path,ctx)
   if(path==='me/save')return cloudSave(request,env)
   // IDOK-934：客户端只报告交易，服务端裁定入账，返回权威余额。见 docs/economy.md。
   if(path==='economy/settle'||path==='economy/wallet'){
@@ -259,8 +259,8 @@ async function handle(request:Request,env:Env) {
   if(!used.meta.changes) throw bad()
   return reset?json({ok:true}):json(profile({...user,verified:1}),200,cookie(token))
 }
-export const onRequest:PagesFunction<Env>=async ({request,env})=>{
-  try { return await handle(request,env) } catch(error) {
+export const onRequest:PagesFunction<Env>=async ({request,env,waitUntil})=>{
+  try { return await handle(request,env,{waitUntil}) } catch(error) {
     if(!(error instanceof Problem)) console.error(error)
     const problem=error instanceof Problem?error:new Problem(500,'internal','服务暂时不可用')
     if(problem.code==='weak_password')await env.countProtection?.('weak')
