@@ -11,7 +11,7 @@
  * 与 park.ts 的尖叫触发同拍。
  */
 import * as THREE from 'three'
-import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SHOTS_ALL, MLD_SITES, chinaWallSouthEnd, localToWorld, wallBox, type MldSite } from '../../../contract.ts'
+import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SITES, chinaWallSouthEnd, localToWorld, wallBox, type MldSite } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { PATTERN_INDEX, type LegacyLandAdapter } from '../../core/types.ts'
 import type { XZ } from '../../survey.ts'
@@ -27,8 +27,9 @@ import {
 } from '../../kits/legacy.ts'
 import { PROP_COLORS, flowerbed, kiosk, parasol, queueLanes } from '../../kits/props.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
+import { mazeYield } from '../../dress/queue-maze.ts'
 import {
-  CHINA_LAYOUT, CHINA_PAVE, CHINA_QUEUES, CHINA_SPEC, FOLK_PAVE, SPIN_RIG, SWING_RIG, shopYaw, spinState, swingState, type ChinaQueueId, type LanternRun,
+  CHINA_LAYOUT, CHINA_PAVE, CHINA_QUEUES, CHINA_SPEC, FOLK_PAVE, FOLK_TREE_PIT_R, SPIN_RIG, SWING_RIG, folkTreeSpots, shopYaw, spinState, swingState, type ChinaQueueId, type LanternRun,
 } from './spec.ts'
 
 export const chinaLand: LegacyLandAdapter & { readonly spec: typeof CHINA_SPEC } = {
@@ -335,65 +336,21 @@ function folkPlaza(b: ParkBuild): void {
   for (const run of CHINA_LAYOUT.plazaRuns) hangRun(b, run, 1.0)
 }
 
-/** 机位视线走廊（机位 → 落点前方 14 m，近宽 3.5 m、每米外扩 0.3 m）：手种树不进。 */
-function inShotCorridor(x: number, z: number): boolean {
-  for (const s of MLD_SHOTS_ALL) {
-    const back = s.boom * Math.cos(s.pitch)
-    const fx = -Math.sin(s.yaw)
-    const fz = -Math.cos(s.yaw)
-    const vx = x - (s.x - fx * back)
-    const vz = z - (s.z - fz * back)
-    const along = vx * fx + vz * fz
-    if (along < -3 || along > back + 14) continue
-    if (Math.abs(vx * fz - vz * fx) < 3.5 + Math.max(0, along) * 0.3) return true
-  }
-  return false
-}
-
 /**
  * 民俗广场树池（R3b，手种：不受 plantTrees 清空圈限制）：广场外沿 5 株（让开南侧园路 / 木马队列口与东出口）
  * + #150 前庭带南侧行道树（10 m 一株）；让开秋千甩幅（≤ 9 m）、排队区、伞位、机位视线。树干进碰撞。
  */
 function folkTrees(b: ParkBuild): void {
-  const s = MLD_SITES.folkPlaza
-  const sw = MLD_SITES.swing
-  const ring = [45, 135, 180, 225, 270].map((deg): XZ => [s.x + Math.sin((deg / 180) * PI) * 21.8, s.z + Math.cos((deg / 180) * PI) * 21.8])
-  const lane: XZ[] = []
-  for (const l of FOLK_PAVE.lines) {
-    const off = l.half - 0.8
-    let acc = 4
-    for (let i = 0; i + 1 < l.line.length; i++) {
-      const [ax, az] = l.line[i]
-      const [cx, cz] = l.line[i + 1]
-      const len = Math.hypot(cx - ax, cz - az)
-      const tx = (cx - ax) / len
-      const tz = (cz - az) / len
-      // 左法向 (−tz, tx)：#150 此段自西向东，指向南侧（背离广场）
-      for (; acc < len; acc += 10) lane.push([ax + tx * acc - tz * off, az + tz * acc + tx * off])
-      acc -= len
-    }
-  }
-  const queues = (Object.keys(CHINA_QUEUES) as ChinaQueueId[]).map(id => {
-    const g = CHINA_QUEUES[id]
-    const [x, z] = queueAt(g, (g.s0 + g.s1) / 2, (g.rails[0] + g.rails[g.rails.length - 1]) / 2)
-    return { x, z, r: (g.s1 - g.s0) / 2 + 3 }
-  })
-  const parasols = CHINA_LAYOUT.props.filter(p => p.kind === 'parasol').map(p => p.at)
-  const ok = ([x, z]: XZ): boolean =>
-    Math.hypot(x - sw.x, z - sw.z) >= 12.5 &&
-    !queues.some(q => Math.hypot(x - q.x, z - q.z) < q.r) &&
-    !parasols.some(([px, pz]) => Math.hypot(x - px, z - pz) < 4) &&
-    !inShotCorridor(x, z)
-  const keep = [...ring.filter(ok), ...lane.filter(p => Math.hypot(p[0] - s.x, p[1] - s.z) > s.r + 3 && ok(p))]
-  keep.forEach(([x, z], n) => {
-    const sc = 1.0 + ((n * 7) % 5) * 0.05
-    b.trees.round.push({ x, z, s: sc, rot: n * 1.37, tint: 0.95 })
+  for (const { x, z, s: sc, rot } of folkTreeSpots()) {
+    // 树池压到排队迷宫就不种（迷宫先排，dress/queue-maze mazeYield）
+    if (mazeYield(x, z, FOLK_TREE_PIT_R)) continue
+    b.trees.round.push({ x, z, s: sc, rot, tint: 0.95 })
     b.extra.push({ kind: 'circle', x, z, r: 0.28 * sc, label: 'tree' })
     // 树池：褐灰条石圈 + 种植土
     const k = place(b, 'china', x, z, 0).k
-    k.cyl(0x8c7f6e, 0.85, 0.85, 0.16, 8, 0, 0, 0)
+    k.cyl(0x8c7f6e, FOLK_TREE_PIT_R, FOLK_TREE_PIT_R, 0.16, 8, 0, 0, 0)
     k.cyl(0x4e3a2a, 0.7, 0.7, 0.18, 8, 0, 0, 0)
-  })
+  }
 }
 
 // ── 雅趣精舍 + 跨街灯笼串 ─────────────────────────────────────────────────────────

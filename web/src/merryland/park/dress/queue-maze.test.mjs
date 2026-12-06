@@ -6,7 +6,7 @@ import { reliefWallAt } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import { planFence } from './fence-plan.ts'
-import { QUEUE_SIGNS, legacyQueueId, mazeSign } from './queue-signs.ts'
+import { QUEUE_SIGNS, mazeSign } from './queue-signs.ts'
 import { resolveAtlasSigns } from '../atlas/signs.ts'
 import { PARK_SIGNS } from '../atlas/land-signs.ts'
 import { reliefHeight, reliefMark } from '../relief.ts'
@@ -14,7 +14,7 @@ import screamFlow from '../rides/dream.scream/flow.ts'
 import { screamRigObstacles } from '../rides/dream.scream/layout.ts'
 import {
   ARCH_PATH_MAX_M, MAZE_LEVEL_TOL_M, MAZE_MIN_LANES, MAZE_SLOT_M, MAZE_SWEEPS, hasMaze, inSite, inZone, mazeObstacles, pathEdgeDist,
-  planQueueMazes, polyLength, segDist, segSegDist, withMazeQueues,
+  mazeSpecPool, planQueueMazes, polyLength, segDist, segSegDist, withMazeQueues,
 } from './queue-maze.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -28,8 +28,8 @@ async function setup() {
     specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
   }
   const attractions = specs.flatMap(s => s.attractions)
-  // 与 park.ts 同口径：旧装饰排队栏（正门售票处除外）让位给迷宫
-  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  // 与 park.ts 同一份底池：旧装饰排队栏（正门售票处除外）让位给迷宫；片区手种树 / 路灯 / 墩在 planQueueMazes 里预占
+  const extra = mazeSpecPool(specs)
   const paths = getPathQuery()
   const plans = planQueueMazes(attractions, paths, extra)
   cache = { specs, attractions, extra, paths, plans }

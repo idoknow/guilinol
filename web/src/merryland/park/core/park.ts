@@ -48,7 +48,7 @@ import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
 import { buildPerimeter } from '../dress/perimeter.ts'
 import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
-import { pathEdgeDist, withMazeQueues } from '../dress/queue-maze.ts'
+import { mazeSpecPool, pathEdgeDist, planQueueMazes, setMazeYield, withMazeQueues } from '../dress/queue-maze.ts'
 import { enclosureOneWays, planEnclosures, riderGeoOf, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
 import { createFlowSession, type FlowProject, type FlowSession } from '../flow-session.ts'
@@ -324,6 +324,10 @@ export function createPark(): ParkScene {
   const toon = b.toon
   // 移动档：之后新建的 Kit 圆柱 / 圆锥 / 球模板减段（releaseTemplates() 复位为 1）
   setKitDetail(desktop ? 1 : MOBILE_CURVE_DETAIL)
+  // V2-E 迷宫先排（纯函数，与单测同一调用、两档同框）：地景路灯 / 片区手种树落笔时让开迷宫（mazeYield），
+  // 魔术城堡岩壁 / 过山车墩等结构反过来在 planQueueMazes 里预占。
+  const mazeFirst = planQueueMazes(landSpecs().flatMap(l => l.attractions), getPathQuery(), mazeSpecPool(landSpecs()))
+  setMazeYield(mazeFirst)
   const land = buildLandscape(b)
   const water = createWater(root)
   buildBridges(b)
@@ -337,7 +341,8 @@ export function createPark(): ParkScene {
   if (!entrance) entrance = buildReturnStop(b)
   const bus = entrance.bus
   // 迷宫按当前占地 / 入口 / 碰撞现算；先画（栏 / 牌坊 / 亭碰撞进 b.extra、禁入区进 b.clear），种树与路边带随后避开。
-  const mazes = planParkMazes(b, landSpecs().flatMap(l => l.attractions), getPathQuery())
+  const mazes = planParkMazes(b, landSpecs(), getPathQuery(), mazeFirst)
+  setMazeYield(null)
   // IDOK-644 V1 项目插件（park/rides/<id>/index.ts）：导出 flow 的项目才开乘坐全流程。
   const modList = collectMods()
   const flowCfg = flowConfigs(modList)

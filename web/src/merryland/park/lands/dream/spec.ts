@@ -21,6 +21,7 @@ import { rideHeightK, screamSwingCrossed, SCREAM_SWING_CYCLE } from '../../life/
 import { queueRailObstacles, spurSnake, unitOf, type QueueGroup } from '../queues.ts'
 import { freeSpot, lerpXZ, nearestOnPaths, spurQueueFree } from '../placing.ts'
 import type { LandPaveSet } from '../pave.ts'
+import { PATH_WIDTH_SECONDARY, WATERGUN_SPUR } from '../../core/paths.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
 const REF = '.research-idok644/refs/04_dreamworld/'
@@ -121,7 +122,11 @@ export const DREAM_PAVE: readonly LandPaveSet[] = [
     style: 'dream-mosaic',
     prio: 3,
     circles: (Object.keys(DREAM_SPURS) as DreamGateId[]).map(id => ({ x: DREAM_SPURS[id].entrance[0], z: DREAM_SPURS[id].entrance[1], r: PLAZA_R[id] })),
-    lines: (Object.keys(DREAM_SPURS) as DreamGateId[]).map(id => ({ line: [DREAM_SPURS[id].entrance, DREAM_SPURS[id].from], half: id in DREAM_QUEUES ? 3.8 : 2.4 })),
+    lines: [
+      ...(Object.keys(DREAM_SPURS) as DreamGateId[]).map(id => ({ line: [DREAM_SPURS[id].entrance, DREAM_SPURS[id].from], half: id in DREAM_QUEUES ? 3.8 : 2.4 })),
+      // V2-E 水枪大战支路（绕水世界馆一圈）：路面同宽
+      { line: WATERGUN_SPUR, half: PATH_WIDTH_SECONDARY / 2 },
+    ],
   },
 ]
 
