@@ -283,6 +283,8 @@ const NAMED_BEATS: readonly BeatSpec[] = [
   { id: 'pacific.B39', at: [175.6, 54.0], kind: 'look', note: '破浪过山车外圈东弯 · 车厢压弯掠过' },
   { id: 'pacific.B39b', at: [140.3, 105.0], kind: 'photo', note: '破浪过山车外圈南段 · 红黑蒸汽机车与双轨同框' },
   { id: 'pacific.B35b', at: [86.7, 121.0], kind: 'look', note: '南太平洋南口 · 北望南洋礼堂薄荷绿顶与蹦极塔' },
+  // §21：火山登顶步道进园路图后，观景台（步道终点 = paths VOLCANO_DECK_REF 节点）做驻足点，游客上山在台上停留张望。
+  { id: 'pacific.B40', at: [38, 94], kind: 'look', note: '火山观景台 · 西望中央湖 · 东北望过山车' },
 ]
 
 const mapRing = (ring: readonly XZ[]): XZ[] => ring.map(([x, z]) => P(x, z))

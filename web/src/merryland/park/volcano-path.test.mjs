@@ -173,3 +173,16 @@ test('小地图底图画出步道线（园路循环画全部图边，步道折�
   }
   assert.equal(hits, 2, '描边 + 填芯各一笔')
 })
+
+test('观景台驻足节拍 pacific.B40：落在 vista 节点上，人流目的地吸附到观景台（不改 life/*，按节拍进 linger 目的地）', async () => {
+  const { PACIFIC_SPEC } = await import('./lands/pacific/spec.ts')
+  const beat = PACIFIC_SPEC.beats.find(b => b.id === 'pacific.B40')
+  assert.ok(beat, '南太平洋有观景台节拍')
+  assert.equal(beat.kind, 'look', 'look 节拍 → crowd linger 目的地')
+  assert.ok(onVolcanoDeck(cone, beat.at[0], beat.at[1]), '节拍点在观景台面上')
+  // crowd 目的地按 paths.nearest(at, 14) 吸附：最近点就是观景台节点、落在步道边上
+  const hit = getPathQuery().nearest(beat.at[0], beat.at[1], 14)
+  assert.ok(hit && hit.edge === trailEdge.id && hit.dist < 0.05, '吸附到步道边终点（观景台）')
+  // 补的沿路节拍（主路 24 m 一档）不因多一个命名节拍换解：观景台离南太平洋主路采样 > 24 m
+  assert.ok(!PACIFIC_SPEC.beats.some(b => b.id !== 'pacific.B40' && Math.hypot(b.at[0] - beat.at[0], b.at[1] - beat.at[1]) < 24), '附近没有别的节拍被它吃掉')
+})
