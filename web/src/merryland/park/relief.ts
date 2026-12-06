@@ -109,8 +109,9 @@ export const RELIEF_PADS: readonly ReliefPad[] = [
     top: 3.2, base: 0,
     // 南缘 (244, -33)：墙脚让开台下梦幻之旅占地（≥ 0.8 m）
   },
-  // 东缘 x = 241 让开魔法工厂占地；南缘 z = -58.5 让开城堡排队迷宫
-  { id: 'dream-castle', land: 'dream', name: '城堡台', ring: rect(212, -80, 241, -58.5), top: 4.4, base: 3.2 },
+  // 东缘 x = 241 让开魔法工厂占地；南缘 z = -58.5 让开城堡排队迷宫；
+  // 西缘 x = 220 = 城堡西墙（城堡西侧石基兼挡墙）：墙脚带（216–220）让开惊声尖叫东架脚 / 后上客台（4 m 网格点 216 落台下面）
+  { id: 'dream-castle', land: 'dream', name: '城堡台', ring: rect(220, -80, 241, -58.5), top: 4.4, base: 3.2 },
   // 北缘 z = 24 退出灵湖东岸（再往北只剩 4–8 m 宽的临湖窄条，抬起来就成一道干沟）
   { id: 'europe-terrace', land: 'europe', name: '欧洲山城台', ring: rect(-76, 24, -32, 44), top: 3.2, base: 0 },
 ]

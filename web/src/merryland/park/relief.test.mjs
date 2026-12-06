@@ -3,6 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MLD_DECKS, MLD_PARK, MLD_SITES } from '../contract.ts'
 import { PLAN } from './plan.ts'
+import { CASTLE_PLINTH } from './lands/dream/spec.ts'
+import { groundHeight } from './terrain.ts'
 import { distToPolyline, distToRing, insideRing, ringBounds } from './survey.ts'
 import {
   RAMP_RUN,
@@ -18,6 +20,13 @@ import {
 const ROAD_CORRIDOR = 6.6
 
 const roadDist = (x, z) => Math.min(...PLAN.internalRoads.map(l => distToPolyline(l, x, z)))
+
+/** 城堡西侧石基的世界范围（城堡占地朝向 0 / π 都在西侧；z 两向各放 0.1 m 盖住朝向翻转时的 z 偏移）。 */
+function inCastlePlinth(x, z) {
+  const s = MLD_SITES.dreamCastle
+  const P = CASTLE_PLINTH
+  return x >= s.x - P.x - P.w / 2 - 1e-6 && x <= s.x - P.x + P.w / 2 && Math.abs(z - s.z) <= P.d / 2 + Math.abs(P.z) + 1e-6
+}
 
 /** 站点占地采样点（圆按半径、盒按 hw / hd + rot）。 */
 function footprint(s, n = 8) {
@@ -107,7 +116,7 @@ test('正门广场、各水池不抬', () => {
   }
 })
 
-test('设施占地落在同一台面（扣除园路走廊；神马影院后墙贴城墙，落地另做）', () => {
+test('设施占地落在同一台面（扣除园路走廊；神马影院后墙贴城墙、台基下探与城堡西缘石基另验）', () => {
   const allow = new Set(['shenma'])
   const bad = []
   for (const [id, s] of Object.entries(MLD_SITES)) {
@@ -116,6 +125,7 @@ test('设施占地落在同一台面（扣除园路走廊；神马影院后墙�
     let hi = -Infinity
     for (const [x, z] of footprint(s)) {
       if (roadDist(x, z) < ROAD_CORRIDOR) continue
+      if (id === 'dreamCastle' && inCastlePlinth(x, z)) continue
       const h = reliefHeight(x, z)
       lo = Math.min(lo, h)
       hi = Math.max(hi, h)
@@ -124,6 +134,21 @@ test('设施占地落在同一台面（扣除园路走廊；神马影院后墙�
     if (hi - lo > 0.2) bad.push(`${id} ${lo.toFixed(2)}..${hi.toFixed(2)}`)
   }
   assert.deepEqual(bad, [])
+})
+
+test('城堡台西缘 = 城堡西墙：石基盖住西角塔 / 院墙下的放坡，石基底不高于台下地面', () => {
+  const s = MLD_SITES.dreamCastle
+  const pad = RELIEF_PADS.find(p => p.id === 'dream-castle')
+  let n = 0
+  for (const [x, z] of footprint(s, 16)) {
+    const h = reliefHeight(x, z)
+    if (h >= pad.top - 1e-6) continue
+    n++
+    assert.ok(inCastlePlinth(x, z), `城堡占地 (${x.toFixed(1)}, ${z.toFixed(1)}) 落在放坡 ${h.toFixed(2)}，石基没盖到`)
+    // 4 m 网格插值同样要在石基底之上（渲染地面 = groundHeight）
+    for (const g of [h, groundHeight(x, z)]) assert.ok(g >= pad.top - CASTLE_PLINTH.h + 0.05, `石基底悬空 (${x.toFixed(1)}, ${z.toFixed(1)}) 地面 ${g.toFixed(2)}`)
+  }
+  assert.ok(n > 0, '城堡西缘不在放坡上了：石基可去掉')
 })
 
 test('台阶 1:2 ~ 1:3.5、直坡道 ≤ 1:12：底 / 顶接上两侧台面', () => {

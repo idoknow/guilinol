@@ -39,6 +39,11 @@ interface Spur {
 
 /** 城堡台阶（台地面 → 城堡前庭；施工高差唯一出处 relief.ts）。 */
 const CASTLE_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-castle')!
+/**
+ * 城堡西侧石基（城堡局部系，西 = 局部 −x；landmarks.ts 绘制）：城堡台西缘 = 城堡西墙（relief dream-castle x = 220，墙脚带让开惊声尖叫东架脚），
+ * 西角塔（中心 x −7.6、r 1.5）/ 西院墙落在台边放坡上，石基从台顶下探 h = 台高差 1.2 + 0.1 m 压住放坡接缝；外沿 −9.5 = 城堡占地西沿（碰撞盒同边）。
+ */
+export const CASTLE_PLINTH = { x: 7.75, w: 3.5, h: 1.3, z: -0.1, d: 14.6 } as const
 
 export const DREAM_SPURS: Readonly<Record<DreamGateId, Spur>> = {
   flying: { entrance: [S.flyingTower.x - 6, S.flyingTower.z], from: P(117.4, -113.9) },

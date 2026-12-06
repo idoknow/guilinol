@@ -25,6 +25,12 @@ export const HALL = {
   zbi: -8.24,
 } as const
 
+/**
+ * 台基（影院局部系，中心 (0, cz)、半宽 hw / 半深 hd；lands/china/rides.ts `shenma()` 绘制）：后墙贴南城墙，后半落在中国城城台南缘放坡上，
+ * 台基按占地最低地面下探（kits/legacy.ts sinkUnder），rides/ground.test 验底不悬空。
+ */
+export const HALL_BASE = { hw: 10, hd: 8.4, cz: -1.5 } as const
+
 /** 影院局部 → 园区 (x, z)。 */
 export function hallToWorld(lx: number, lz: number): XZ {
   const c = Math.cos(SITE.rot)
