@@ -53,6 +53,12 @@ export interface ModHud {
   readonly act?: string
 }
 
+/** 底栏按键提示一条（同宿主 ui 底栏）：键帽多键用空格隔开（「W A S D」），中文键帽 = 鼠标手势（带鼠标小像）。 */
+export interface ModKey {
+  readonly k: string
+  readonly label: string
+}
+
 /** 插件挂好后的实例。全部可选：只摆陈设的项目只给 group。 */
 export interface ModInstance {
   readonly group?: THREE.Object3D
@@ -69,6 +75,11 @@ export interface ModInstance {
   steer?(): string | null
   /** 输入轴：x 右正、y 前正，各分量 ∈ [-1, 1]，松手回 0；只在 steer() 给词时、step 之前调。 */
   axis?(x: number, y: number): void
+  /**
+   * 底栏按键提示（V2 小游戏收尾二）：只在 busy() 为 true 时被问；给了就整段换掉「行走 / 跑 / 转头 / 锁定视角 / 互动」几条，
+   * 「M 地图」「Esc 返程」宿主保留；不实现或返回 null = 照旧。只管键鼠底栏（触屏布局不显示底栏，触屏提示写在插件自己的触屏件上）。
+   */
+  keys?(): readonly ModKey[] | null
   step?(dt: number, t: number, night: number): void
   takeToast?(): string | null
   /** 离园复位。 */
@@ -94,6 +105,8 @@ export interface ModHost {
   steer(): string | null
   /** 把合成轴交给要轴的插件（没人要就丢掉）。 */
   axis(x: number, y: number): void
+  /** 占用中的插件给的底栏按键提示（null = 照旧）。 */
+  keys(): readonly ModKey[] | null
   step(dt: number, t: number, night: number): void
   takeToast(): string | null
   reset(): void
@@ -159,6 +172,9 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
     axis(x, y) {
       const o = owner()
       if (o?.m.steer?.()) o.m.axis?.(x, y)
+    },
+    keys() {
+      return owner()?.m.keys?.() ?? null
     },
     step(dt, t, night) {
       for (const x of live) x.m.step?.(dt, t, night)

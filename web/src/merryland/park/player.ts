@@ -172,6 +172,28 @@ export interface ParkPose {
   pitch: number
 }
 
+/**
+ * IDOK-644 V2 收尾二：一条可临时摆的手臂（`ParkPlayer.poseArms()` 借出）。
+ * GLOL 人物 = 上臂 / 前臂 / 手三节骨（tip = 中指根，估掌心用）；方块小人只有肩枢轴一节（lower / hand / tip 为 null，
+ * reach = 肩到手球心的局部长度）。
+ */
+export interface ArmChain {
+  readonly upper: THREE.Object3D
+  readonly lower: THREE.Object3D | null
+  readonly hand: THREE.Object3D | null
+  readonly tip: THREE.Object3D | null
+  readonly reach: number
+}
+
+/** 左右两条手臂（以人物自己为准：右 = 人物右手）。 */
+export interface ArmPair {
+  readonly right: ArmChain
+  readonly left: ArmChain
+}
+
+/** 方块小人肩枢轴 → 手球心（局部 m，见 makeAvatar 的 arm()）。 */
+const BLOCK_ARM_REACH = 0.57
+
 interface Avatar {
   readonly root: THREE.Group
   readonly body: THREE.Group
@@ -347,6 +369,10 @@ export class ParkPlayer {
   private glol: GlolPlayerHandle | null = null
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
+  /** poseArms 口子：借出的手臂链（按 GLOL 是否在场缓存）、借出前的骨骼朝向、本帧是否借过。 */
+  private arms: { glol: GlolPlayerHandle | null; pair: ArmPair | null } | null = null
+  private readonly armRest: { o: THREE.Object3D; q: THREE.Quaternion }[] = []
+  private armsPosed = false
   /** 跟拍臂长平滑（cam-clear.ts）。 */
   private readonly smooth = new BoomSmoother(MLD_PLAYER.follow)
   private readonly arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
@@ -442,6 +468,50 @@ export class ParkPlayer {
       onTrack?.(handle.root, 'player-glol')
       return true
     })
+  }
+
+  /**
+   * IDOK-644 V2 收尾二 手臂姿态覆盖口子（可选，默认不生效）：插件本帧要摆手（寻宝握铲）时调用，借出左右手臂链随便转；
+   * 下一帧动画求值前宿主把借过的骨骼还原成借出那一刻的姿态，不借就什么都不发生。
+   * 必须在本帧 update() 之后调（插件 step 里即可）；藏人（换场）/ 已释放 / 骨骼不全返回 null。
+   */
+  poseArms(): ArmPair | null {
+    if (this.disposed || this.concealed) return null
+    if (!this.arms || this.arms.glol !== this.glol) this.arms = { glol: this.glol, pair: this.armChains() }
+    const pair = this.arms.pair
+    if (!pair) return null
+    if (!this.armsPosed) {
+      this.armsPosed = true
+      let i = 0
+      for (const c of [pair.right, pair.left]) {
+        for (const o of [c.upper, c.lower, c.hand]) {
+          if (!o) continue
+          const slot = this.armRest[i] ?? (this.armRest[i] = { o, q: new THREE.Quaternion() })
+          slot.o = o
+          slot.q.copy(o.quaternion)
+          i++
+        }
+      }
+      this.armRest.length = i
+    }
+    return pair
+  }
+
+  /** 手臂链：GLOL 按主城骨名取（upperarm_r / lowerarm_r / hand_r / middle_01_r），方块小人取肩枢轴。 */
+  private armChains(): ArmPair | null {
+    if (!this.glol) return { right: { upper: this.rig.armR, lower: null, hand: null, tip: null, reach: BLOCK_ARM_REACH }, left: { upper: this.rig.armL, lower: null, hand: null, tip: null, reach: BLOCK_ARM_REACH } }
+    const root = this.glol.root
+    const side = (s: 'l' | 'r'): ArmChain | null => {
+      const upper = root.getObjectByName(`upperarm_${s}`)
+      const lower = root.getObjectByName(`lowerarm_${s}`)
+      const hand = root.getObjectByName(`hand_${s}`)
+      if (!upper || !lower || !hand) return null
+      const tip = root.getObjectByName(`middle_01_${s}`) ?? root.getObjectByName(`index_01_${s}`) ?? null
+      return { upper, lower, hand, tip, reach: 0 }
+    }
+    const right = side('r')
+    const left = side('l')
+    return right && left ? { right, left } : null
   }
 
   /** 等待 GLOL 玩家加载完成（默认 4 s 超时，超时保留方块兜底）。 */
@@ -793,6 +863,11 @@ export class ParkPlayer {
 
   private animate(dt: number): void {
     const r = this.rig
+    // poseArms 借过手臂：先还原成借出前的姿态，再让动画照常求值（插件不借就不进这里）
+    if (this.armsPosed) {
+      this.armsPosed = false
+      for (const a of this.armRest) a.o.quaternion.copy(a.q)
+    }
     r.root.position.set(this.x, this.feetY, this.z)
     r.root.rotation.y = this.heading
     if (this.glol) {

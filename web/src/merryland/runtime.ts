@@ -410,6 +410,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       act,
       flow,
       steer: flow ? park.mods.steer() : null,
+      // 插件占用中（如水枪上炮台）可换底栏按键提示；乘坐流程 / 合影 / 别的小游戏照旧
+      keys: state === 'park' && !park.inTransit && park.mods.busy && !park.games.busy && !play.photo && !flow ? park.mods.keys() : null,
     })
     const p = park.pose()
     mapPose.x = p.x

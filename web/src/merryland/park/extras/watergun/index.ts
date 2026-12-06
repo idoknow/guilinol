@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PLAYER, type MldObstacle } from '../../../contract.ts'
-import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModHud, ModInstance, ModKey, ParkMod } from '../../mods/host.ts'
 import type { ParkPlayer } from '../../player.ts'
 import { createSessionRoom, type RoomEvent } from '../../play/session-room.ts'
 import { npcName } from '../../play/minigame.ts'
@@ -22,7 +22,7 @@ import { createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
-import { WG, WG_ROOM, clampLook, createWaterFight, dampLook, settling, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
+import { LOOK, WG, WG_ROOM, clampLook, createWaterFight, dampLook, settling, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
 import {
   BUBBLE_Y,
   BODY_Y,
@@ -69,6 +69,12 @@ const CAM_OUT_S = 0.5
 const AIM_Y = 0.9
 /** 上了炮台后离站岗位这么远 = 下炮台（rules WG.standOff，单测核过往后 / 两侧都走得出）。 */
 const STAND_OFF = WG.standOff
+/** 上炮台后的底栏按键提示（键鼠）：左键按住喷、右键拖转头、往后走开下炮台；F 点喷在 F 提示条上，不重复。 */
+const TURRET_KEYS: readonly ModKey[] = [
+  { k: '左键', label: '喷水' },
+  { k: '右键拖', label: '转头' },
+  { k: 'S', label: '下炮台' },
+]
 
 const isNpc = (id: string) => id.startsWith('npc:')
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -107,7 +113,7 @@ function mount(ctx: ModCtx): ModInstance {
   const input = createWaterInput()
   input.onGesture = () => audio.wake()
   // 右键拖转头：和画面层拖拽同一条路（玩家 look），转头量在 stepCamera 里相对上炮台基准夹住。
-  input.onLook = (dx, dy) => pl.look(dx, dy, false)
+  input.onLook = (dx, dy, touch) => pl.look(dx, dy, touch)
   const gateW = W(IN_OUT)
   const room = createSessionRoom({
     rules: WG_ROOM,
@@ -139,6 +145,9 @@ function mount(ctx: ModCtx): ModInstance {
   let paused = false
   let forceHide = false
   let probeAim: XZ | null = null
+  /** 本机按下喷水的次数（探针：触屏转头扇拖动前后应不变）。 */
+  let holdN = 0
+  let heldWas = false
   let probeHold = false
   let freezeOn: { kind: WgFx['kind']; after: number; mine: boolean } | null = null
   let freezeIn = -1
@@ -519,6 +528,7 @@ function mount(ctx: ModCtx): ModInstance {
       if ((ph === 'open' || ph === 'countdown') && nearGate()) return { prompt: `一起打水仗 · ${WG_NAME}`, act: '入队' }
       return null
     },
+    keys: () => (!ctx.blocked() && room.phase === 'playing' && mounted() ? TURRET_KEYS : null),
     interact() {
       if (ctx.blocked()) return false
       audio.wake()
@@ -567,12 +577,16 @@ function mount(ctx: ModCtx): ModInstance {
       if (armed && game && s) {
         const p = probeAim ?? aimLocal(input.aim().x, input.aim().y)
         game.aim(ME, p[0], p[1])
-        game.hold(ME, probeAim ? probeHold : input.held())
+        const held = input.held()
+        if (held && !heldWas) holdN++
+        heldWas = held
+        game.hold(ME, probeAim ? probeHold : held)
         const on = game.spraying(ME)
         input.setState(on, s.stun > 0)
         if (on && !paused) audio.spray(dt)
       }
       stepCamera(dtIn)
+      if (input.armed) input.setTurn(turn.yaw / LOOK.yaw, turn.pitch / LOOK.pitch)
 
       if (game && room.phase === 'playing') {
         let rows = null
@@ -684,6 +698,8 @@ function mount(ctx: ModCtx): ModInstance {
           spraying: game ? game.spraying(ME) : false,
           /** 本机输入此刻按着喷（不看硬直 / 水量）。 */
           held: input.held(),
+          /** 本机按下喷水累计次数。 */
+          holds: holdN,
           route: route.length,
           cam: +fp.k.toFixed(2),
           /** 炮台转头（度，镜头阻尼后）：[偏航, 俯仰]。 */
