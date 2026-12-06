@@ -149,18 +149,62 @@ export function setpoint(band: QueueBand): number {
  */
 export const QUEUE_BUDGET = 0.9
 
+/** 远队保底半径（米）= crowd.ts LIFE_DRAW[tier].midR（低模圈半径：这圈里的远队画得出来，就不清空；改 LIFE_DRAW.midR 时同步，单测比对）。 */
+export const FAR_FLOOR_M: Readonly<Record<'desktop' | 'mobile', number>> = { desktop: 190, mobile: 130 }
+/** 远队保底至少几人（低模占位：远处看得出这条队有人在排）。 */
+export const FAR_FLOOR_PEOPLE = 2
+/** 第 i 条队的保底人数：低模圈内 = min(全额设定点, max(FAR_FLOOR_PEOPLE, FAR_SCALE × 全额设定点))；圈外 0。full = 不按远近折算的设定点人数。 */
+export function farFloor(full: number, distM: number, tier: 'desktop' | 'mobile'): number {
+  if (!(full > 0) || !(distM <= FAR_FLOOR_M[tier])) return 0
+  return Math.min(full, Math.max(FAR_FLOOR_PEOPLE, FAR_SCALE * full))
+}
+
 /**
  * 由近到远分名额（零分配）：order[0..n) 是按离玩家远近排好的队下标，need[i] = 第 i 条队（已按远近折算）的设定点人数。
+ * 传 floor 时先发保底名额（保底合计超 budget 按比例缩），余下预算再由近到远分；不传 floor 时全部由近到远分。
  * 写 out[i]：分够 = 1，分到一部分 = 分到 / need，分不到 = 0。
  */
-export function budgetShare(order: ArrayLike<number>, n: number, need: ArrayLike<number>, budget: number, out: { [i: number]: number }): void {
-  let left = budget
+export function budgetShare(
+  order: ArrayLike<number>,
+  n: number,
+  need: ArrayLike<number>,
+  budget: number,
+  out: { [i: number]: number },
+  floor?: ArrayLike<number>,
+): void {
+  if (!floor) {
+    let left = budget
+    for (let k = 0; k < n; k++) {
+      const i = order[k]
+      const w = need[i]
+      const f = !(w > 0) || left >= w ? 1 : left > 0 ? left / w : 0
+      out[i] = f
+      left -= w > 0 ? w * f : 0
+    }
+    return
+  }
+  let fsum = 0
   for (let k = 0; k < n; k++) {
     const i = order[k]
     const w = need[i]
-    const f = !(w > 0) || left >= w ? 1 : left > 0 ? left / w : 0
-    out[i] = f
-    left -= w > 0 ? w * f : 0
+    const fl = floor[i]
+    if (w > 0 && fl > 0) fsum += fl < w ? fl : w
+  }
+  const fk = fsum > budget ? (budget > 0 ? budget / fsum : 0) : 1
+  let left = Math.max(0, budget - fsum * fk)
+  for (let k = 0; k < n; k++) {
+    const i = order[k]
+    const w = need[i]
+    if (!(w > 0)) {
+      out[i] = 1
+      continue
+    }
+    const fl = floor[i]
+    const f0 = (fl > 0 ? (fl < w ? fl : w) : 0) * fk
+    const rest = w - f0
+    const g = rest <= 0 ? 0 : left >= rest ? rest : left > 0 ? left : 0
+    left -= g
+    out[i] = (f0 + g) / w
   }
 }
 
