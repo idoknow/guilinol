@@ -550,7 +550,8 @@ const PARAPET_IN = RELIEF_WALL_INNER - PARAPET_T / 2
 const PARAPET_MERGE_TOL = 0.05
 
 /**
- * 台地挡土墙顶一圈压顶矮墙（collision.reliefWalls：碰撞盒同一张表，已去掉坡道口 / 台阶口 / 桥头 / 临水 / 骑城墙 / 落差 < 0.8 m 段）：
+ * 台地挡土墙顶一圈压顶矮墙（collision.reliefWalls：碰撞盒同一张表，已去掉坡道口 / 台阶口 / 桥头 / 临水 / 骑城墙 / 落差 < 0.8 m 段；
+ * 表尾的城台临水岸段 / 墙脚入水台边同样式出，见 shore-kind.shoreParapetWalls）：
  * 外立面下探 0.5 m 压住挡土墙坡面接缝，3 面 6 三角，进驳岸网格（同材质条石纹，0 新增 DC）。
  * 碰撞仍按 2 m 一段；渲染把同一条边上首尾相接、顶高近乎共线（偏差 ≤ PARAPET_MERGE_TOL）的段并成一段——条石纹按世界坐标，
  * 看不出差别；393 段 2.4k△ → 101 段 0.6k△，主画面 / 倒影 / 阴影三处都省（内侧面下沿多压 5 cm 盖住并段容差）。

@@ -23,6 +23,7 @@ import type {
 } from './contract.ts'
 import { PLAN, PLAN_ENABLED, zoneOfPlan } from './park/plan.ts'
 import { RAMP_RUN, RELIEF_PADS, WALL_RUN, onStairApron, padEdgeSegments, reliefHeight, reliefMark } from './park/relief.ts'
+import { shoreParapetWalls } from './park/shore-kind.ts'
 import { insideRing, ringBounds, type XZ } from './park/survey.ts'
 import { HILL, groundHeight, groundSlope, inParkRings, isWaterAt } from './park/terrain.ts'
 
@@ -277,7 +278,7 @@ function insideStatic(x: number, z: number, r: number): boolean {
 
 /**
  * 台地挡土墙段（压顶矮墙渲染与碰撞同源）：padEdgeSegments（已留坡道口 / 台阶口 / 桥头）再去掉
- * 临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段。
+ * 临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段；末尾接城台临水矮墙条目（shore-kind.shoreParapetWalls，下水口子已留开口）。
  */
 export function reliefWalls(): readonly ReliefWall[] {
   if (reliefWallCache) return reliefWallCache
@@ -302,6 +303,7 @@ export function reliefWalls(): readonly ReliefWall[] {
     if (groundHeight(mx - nx * 0.3, mz - nz * 0.3) - groundHeight(mx + nx * 5, mz + nz * 5) < 0.8) continue
     out.push({ a: seg.a, b: seg.b, nx, nz, pad: seg.pad })
   }
+  for (const w of shoreParapetWalls()) out.push(w)
   reliefWallCache = out
   return out
 }
