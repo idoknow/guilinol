@@ -230,10 +230,17 @@ export function reliefCreasePoints(gap = 0.5): XZ[] {
     const uz = (s.b[1] - s.a[1]) / len
     const at = (t: number, l: number): XZ => [s.a[0] + ux * t - uz * l, s.a[1] + uz * t + ux * l]
     const t0 = -(s.foot ?? 0)
-    seg(at(t0, -s.half), at(len, -s.half))
-    seg(at(t0, s.half), at(len, s.half))
+    seg(at(t0, -s.half), at(stairEnd(s, -s.half, len), -s.half))
+    seg(at(t0, s.half), at(stairEnd(s, s.half, len), s.half))
     seg(at(0, -s.half), at(0, s.half))
-    seg(at(len, -s.half), at(len, s.half))
+    if (stairEdgesOf(s).length) {
+      // 顶端斜交台边：顶边沿台边逐道取
+      const n = Math.max(1, Math.ceil((2 * s.half) / gap))
+      for (let k = 0; k <= n; k++) {
+        const l = -s.half + (2 * s.half * k) / n
+        out.push(at(stairEnd(s, l, len), l))
+      }
+    } else seg(at(len, -s.half), at(len, s.half))
     if (t0 < 0) seg(at(t0, -s.half), at(t0, s.half))
   }
   for (const p of RELIEF_PADS) for (const v of p.ring) out.push([v[0], v[1]])
@@ -320,6 +327,73 @@ function padRun(pb: PadBox, x: number, z: number, d: number): number {
   return WALL_RUN + (rampRun - WALL_RUN) * k
 }
 
+/** 台阶顶端对到顶层台地边的一段（台阶坐标：横偏 l0→l1 处沿轴里程 t0→t1）。 */
+type StairEdge = readonly [l0: number, t0: number, l1: number, t1: number]
+
+const stairEdges = new Map<string, readonly StairEdge[]>()
+
+/**
+ * 顶端斜交台地边的台阶（同顶高台地的环边斜穿踏步宽）：环边投到台阶坐标，按 id 缓存；顶端与台边对齐的台阶为空表。
+ * 只认顶端 ±半宽内的环边，横向多算 1 m（padEdgeSegments 按半宽 + 0.6 m 查）。
+ */
+function stairEdgesOf(s: ReliefStair): readonly StairEdge[] {
+  let out = stairEdges.get(s.id)
+  if (out) return out
+  const ax = s.b[0] - s.a[0]
+  const az = s.b[1] - s.a[1]
+  const len = Math.hypot(ax, az)
+  const ux = ax / len
+  const uz = az / len
+  const proj = (q: XZ): [number, number] => {
+    const rx = q[0] - s.a[0]
+    const rz = q[1] - s.a[1]
+    return [-rx * uz + rz * ux, rx * ux + rz * uz]
+  }
+  const list: StairEdge[] = []
+  let oblique = false
+  for (const p of RELIEF_PADS) {
+    if (p.top !== s.top) continue
+    for (let i = 0; i < p.ring.length; i++) {
+      const [l0, t0] = proj(p.ring[i])
+      const [l1, t1] = proj(p.ring[(i + 1) % p.ring.length])
+      if (l0 === l1 || Math.max(l0, l1) < -s.half - 1 || Math.min(l0, l1) > s.half + 1) continue
+      // 踏步宽内（含外扩 1 m）这段环边的里程都得落在顶端 ±半宽内，才算顶端那条台边
+      const lo = Math.max(Math.min(l0, l1), -s.half - 1)
+      const hi = Math.min(Math.max(l0, l1), s.half + 1)
+      const tLo = t0 + ((t1 - t0) * (lo - l0)) / (l1 - l0)
+      const tHi = t0 + ((t1 - t0) * (hi - l0)) / (l1 - l0)
+      if (Math.abs(tLo - len) >= s.half || Math.abs(tHi - len) >= s.half) continue
+      list.push([l0, t0, l1, t1])
+      if (Math.abs(tLo - len) > 1e-6 || Math.abs(tHi - len) > 1e-6) oblique = true
+    }
+  }
+  out = oblique ? list : []
+  stairEdges.set(s.id, out)
+  return out
+}
+
+/**
+ * 横偏 side 处（有符号，同 stairHeight 的横向）台阶顶端的沿轴里程（m）：顶端对齐台边的台阶恒 = 跑长。
+ * 梦幻大台阶顶 b 落在台边折角 (220, −36) 西 2 m，台边斜 17°：东半台边在 b 线之前（x 221 处早 0.73 m）、西半在之后（x 215 处晚 0.9 m）。
+ * 原来踏面一律到 b 线才封顶——东半最后一段被台地挡墙坡（Δh / WALL_RUN = 1 : 1.25）顶出折角（走台阶东侧 5 m/s、30 fps 一帧升 0.131 m），
+ * 西半顶外留一块往下凹的坡肩楔；现逐道把顶端对到台边，踏面坡度随之 0.35–0.43（各道仍是直坡，横向连续）。
+ */
+function stairEnd(s: ReliefStair, side: number, len: number): number {
+  const list = stairEdgesOf(s)
+  if (!list.length) return len
+  let best = len
+  let gap = Infinity
+  for (const [l0, t0, l1, t1] of list) {
+    if (side < Math.min(l0, l1) || side > Math.max(l0, l1)) continue
+    const t = t0 + ((t1 - t0) * (side - l0)) / (l1 - l0)
+    if (Math.abs(t - len) < gap) {
+      gap = Math.abs(t - len)
+      best = t
+    }
+  }
+  return best
+}
+
 export function stairHeight(s: ReliefStair, x: number, z: number): number {
   const ax = s.b[0] - s.a[0]
   const az = s.b[1] - s.a[1]
@@ -329,9 +403,12 @@ export function stairHeight(s: ReliefStair, x: number, z: number): number {
   const rx = x - s.a[0]
   const rz = z - s.a[1]
   const t = (rx * ux + rz * uz) / len
-  const lat = Math.abs(-rx * uz + rz * ux)
-  if (t < 0 || t > 1 || lat > s.half) return -Infinity
-  return s.bottom + (s.top - s.bottom) * t
+  const side = -rx * uz + rz * ux
+  if (t < 0 || Math.abs(side) > s.half) return -Infinity
+  const end = stairEnd(s, side, len)
+  if (end === len) return t > 1 ? -Infinity : s.bottom + (s.top - s.bottom) * t
+  const k = (t * len) / end
+  return k > 1 ? -Infinity : s.bottom + (s.top - s.bottom) * k
 }
 
 let stairBoxes: { readonly s: ReliefStair; readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number }[] | null = null
@@ -347,9 +424,20 @@ export function onStair(x: number, z: number): boolean {
   }))
   for (const b of stairBoxes) {
     if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue
-    if (stairHeight(b.s, x, z) > -Infinity) return true
+    if (stairHeight(b.s, x, z) > -Infinity || inStairRect(b.s, x, z)) return true
   }
   return false
+}
+
+/** a–b 名义矩形（顶端没按斜台边逐道收）：限速区不随斜台边缩短，台顶斜边那侧跑下来照旧在名义顶端就收速。 */
+function inStairRect(s: ReliefStair, x: number, z: number): boolean {
+  const ax = s.b[0] - s.a[0]
+  const az = s.b[1] - s.a[1]
+  const len2 = ax * ax + az * az
+  const rx = x - s.a[0]
+  const rz = z - s.a[1]
+  const t = (rx * ax + rz * az) / len2
+  return t >= 0 && t <= 1 && Math.abs(-rx * az + rz * ax) <= s.half * Math.sqrt(len2)
 }
 
 /** 台阶 / 坡道口外这么远（米）内算「口」：台面坡肩楔（台阶顶与台地边线没对齐处）不当墙。 */

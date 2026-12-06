@@ -661,15 +661,23 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
       const cz = z0 + j * step
       const k = j * nx + i
       const vtx = (x: number, z: number, y: number, r: number): FV => ({ x, z, y, r })
-      const onEdge = (x: number, z: number): FV => vtx(x, z, trueLand(x, z), reliefHeight(x, z))
+      // 峡谷岩体格内照粗格 4 m 插值（顶点高、剖分取舍都按插值后的岩体）：剖分只看施工高差时，岩壁真高落到稀疏顶点上
+      // 会随手挑对角线、扇出偏粗格 2–3 m、坡度 4–5 的斜面（276–284, −5…−20 坡道舌旁）。无岩体格 rl ≡ 0，结果不变。
+      const rock = [canyonRock(cx, cz), canyonRock(cx + step, cz), canyonRock(cx, cz + step), canyonRock(cx + step, cz + step)]
+      const rl = (x: number, z: number) => cellLerp(rock[0], rock[1], rock[2], rock[3], (x - cx) / step, (z - cz) / step)
+      const yAt = (x: number, z: number) => trueLand(x, z) - canyonRock(x, z) + rl(x, z)
+      const S = (x: number, z: number) => reliefHeight(x, z) + rl(x, z)
+      const onEdge = (x: number, z: number): FV => vtx(x, z, yAt(x, z), S(x, z))
       const get = (ei: number, ej: number, v: boolean) => edges.get((ej * nx + ei) * 2 + (v ? 1 : 0)) ?? []
-      const poly: FV[] = [vtx(cx, cz, land[k], rAt(i, j))]
+      const poly: FV[] = [vtx(cx, cz, land[k], rAt(i, j) + rock[0])]
       for (const t of get(i, j, false)) poly.push(onEdge(cx + t, cz))
-      poly.push(vtx(cx + step, cz, land[k + 1], rAt(i + 1, j)))
+      const ib = poly.length
+      poly.push(vtx(cx + step, cz, land[k + 1], rAt(i + 1, j) + rock[1]))
       for (const t of get(i + 1, j, true)) poly.push(onEdge(cx + step, cz + t))
-      poly.push(vtx(cx + step, cz + step, land[k + nx + 1], rAt(i + 1, j + 1)))
+      poly.push(vtx(cx + step, cz + step, land[k + nx + 1], rAt(i + 1, j + 1) + rock[3]))
       for (const t of [...get(i, j + 1, false)].reverse()) poly.push(onEdge(cx + t, cz + step))
-      poly.push(vtx(cx, cz + step, land[k + nx], rAt(i, j + 1)))
+      const ic = poly.length
+      poly.push(vtx(cx, cz + step, land[k + nx], rAt(i, j + 1) + rock[2]))
       for (const t of [...get(i, j, true)].reverse()) poly.push(onEdge(cx, cz + t))
       let rs = rel.get(c)
       if (!rs) {
@@ -677,8 +685,13 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
         for (let jj = 0; jj <= N; jj++) for (let ii = 0; ii <= N; ii++) rs[jj * W1 + ii] = reliefHeight(cx + ii * FINE_SAMPLE, cz + jj * FINE_SAMPLE)
       }
       const pts: FV[] = []
-      for (let jj = 0; jj <= N; jj++) for (let ii = 0; ii <= N; ii++) pts.push(vtx(cx + ii * FINE_SAMPLE, cz + jj * FINE_SAMPLE, NaN, rs[jj * W1 + ii]))
-      const tris = triangulate(poly, pts)
+      for (let jj = 0; jj <= N; jj++) {
+        for (let ii = 0; ii <= N; ii++) {
+          const x = cx + ii * FINE_SAMPLE
+          const z = cz + jj * FINE_SAMPLE
+          pts.push(vtx(x, z, NaN, rs[jj * W1 + ii] + rl(x, z)))
+        }
+      }
       // 补点：0.5 m 候选里施工高差误差最大的内点；每补一点做一轮数据相关翻边（两三角取点平方差和变小才翻）
       const P = Math.round(step / FINE_PICK)
       const cand: FV[] = []
@@ -687,14 +700,22 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
           const x = cx + ii * FINE_PICK
           const z = cz + jj * FINE_PICK
           const q = (ii * FINE_PICK) % FINE_SAMPLE === 0 && (jj * FINE_PICK) % FINE_SAMPLE === 0 ? pts[(jj * FINE_PICK) / FINE_SAMPLE * W1 + (ii * FINE_PICK) / FINE_SAMPLE] : undefined
-          cand.push(q ?? vtx(x, z, NaN, reliefHeight(x, z)))
+          cand.push(q ?? vtx(x, z, NaN, S(x, z)))
         }
       }
       const P1 = P + 1
+      // 有岩体的格沿粗格对角线 b–c（fx + fz = 1）切成两半各自剖分、翻边不翻对角线上的边：插值岩体在对角线上折，半格内是平面
+      const diag = rock.some(v => v !== 0)
+      const onDiag = (p: FV) => Math.abs(p.x - cx + p.z - cz - step) < 1e-6
+      const fixed = diag ? (u: FV, v: FV) => onDiag(u) && onDiag(v) : undefined
+      const tris = diag ? [...triangulate([...poly.slice(ic), ...poly.slice(0, ib + 1)], pts), ...triangulate(poly.slice(ib, ic + 1), pts)] : triangulate(poly, pts)
       // 格内台阶外框 / 台地环顶点（折线上的点）排在网格候选之后
-      for (const v of crease.get(c) ?? []) cand.push(v)
+      for (const v of crease.get(c) ?? []) {
+        v.r += rl(v.x, v.z)
+        cand.push(v)
+      }
       const tread = cand.map(v => stairs.some(s => stairHeight(s, v.x, v.z) > -Infinity))
-      flipOptimize(tris, cand)
+      flipOptimize(tris, cand, fixed)
       for (let added = 0; added < FINE_MAX_PTS_STAIR; added++) {
         let worst = -1
         let e = 0
@@ -712,9 +733,9 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
         }
         if (worst < 0) break
         const p = cand[worst]
-        p.y = trueLand(p.x, p.z)
+        p.y = yAt(p.x, p.z)
         insertPoint(tris, p)
-        flipOptimize(tris, cand)
+        flipOptimize(tris, cand, fixed)
       }
       const f = new Float32Array(tris.length * 9)
       tris.forEach((t, q) => {
@@ -813,9 +834,9 @@ function triRelief(tris: readonly FT[], x: number, z: number): number {
 
 /**
  * 数据相关翻边：共边两三角拼成严格凸四边形时，换对角线能让两三角 triCost 之和变小就翻；
- * 补点只会拆三角，格内折线（台阶侧缘、坡肩）斜穿时要靠翻边把对角线转到折线上。
+ * 补点只会拆三角，格内折线（台阶侧缘、坡肩）斜穿时要靠翻边把对角线转到折线上。fixed(u, v) 为真的边不翻（岩体格的粗格对角线）。
  */
-function flipOptimize(tris: FT[], pts: readonly FV[]): void {
+function flipOptimize(tris: FT[], pts: readonly FV[], fixed?: (u: FV, v: FV) => boolean): void {
   const side = (a: FV, b: FV, p: FV) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)
   for (let pass = 0; pass < 24; pass++) {
     let flipped = false
@@ -825,6 +846,7 @@ function flipOptimize(tris: FT[], pts: readonly FV[]): void {
         const u = t[e]
         const v = t[(e + 1) % 3]
         const w = t[(e + 2) % 3]
+        if (fixed?.(u, v)) continue
         const o = tris.findIndex((s, r) => r !== q && s.includes(u) && s.includes(v))
         if (o < 0) continue
         const s = tris[o]

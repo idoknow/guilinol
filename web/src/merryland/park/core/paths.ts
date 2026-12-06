@@ -8,7 +8,7 @@
 import { isWater, walkable, zoneAt } from '../../collision.ts'
 import { MLD_CRUISE_FERRY_OUT, MLD_CRUISE_GANGWAY, MLD_DECKS, MLD_PARK, MLD_PONTOON_SHORE, MLD_SITES, deckById, type MldLineDeck } from '../../contract.ts'
 import { P, PLAN, PLAN_BRIDGES } from '../plan.ts'
-import { RELIEF_STAIRS } from '../relief.ts'
+import { RELIEF_CONES, RELIEF_STAIRS } from '../relief.ts'
 import {
   distToRing,
   insideRing,
@@ -1103,6 +1103,82 @@ export function cruiseWalkLine(): readonly XZ[] | null {
 }
 
 /** 收集并构造成标准园路图（纯函数，无副作用）。 */
+// ── 火山步道接线（TERRAIN-PLAN §21）：只进图、不重铺、不让别处换解 ─────────────────────
+// relief.ts RELIEF_CONES 的登顶步道（§20 已铺装、已削坡）接成园路边。它若进 splitPolylines，口部那条主路会被切成两段：
+// 其后边 id 全部顺移，路边带（R4 按边序吃随机流）与主路节拍采样（每边从 0 起步 5 m）一起换解。所以图建完后再追加：
+//   口部节点 J（步道起点在宿主园路中线上的投影）+ 两条接驳边（宿主 a→J、J→宿主 b：与宿主同几何、同宽、同向）
+//   + 步道边 J→观景台（vista 节点，ref VOLCANO_DECK_REF）。
+// 接驳边与步道都记 'stairs'：路边带 dressEdge / 主路节拍（只采 main）/ 排队带 queueNear（只认 main、secondary）都不认，
+// 宿主边原样保留；路宽净空（pathClearance / 迷宫 pathEdgeDist / 围合 keepClear）对接驳边是同几何同宽，取最小值不变。
+// nearest 等距取后者，宿主上的点会落到接驳边上（同点、同切向、同宽），从宿主中段去观景台直接拐进 J，不绕端点。
+
+/** 火山步道顶端观景台节点的 ref（PathNode kind 'vista'）。 */
+export const VOLCANO_DECK_REF = 'volcanoDeck'
+
+/** 步道起点离宿主园路中线最多这么远才算接上（米）。 */
+const VOLCANO_TRAIL_MOUTH_M = 1
+
+function attachVolcanoTrail(nodes: MutableNode[], edges: PathEdge[], adj: number[][]): void {
+  const trail = RELIEF_CONES.find(c => c.trail)?.trail
+  if (!trail || trail.line.length < 2) return
+  const mouth = trail.line[0]
+
+  // 宿主：离步道起点最近的平地园路（主 / 次路），须在 VOLCANO_TRAIL_MOUTH_M 内
+  let host: PathEdge | null = null
+  let hostS = 0
+  let hostDist = VOLCANO_TRAIL_MOUTH_M
+  for (const e of edges) {
+    if (e.kind !== 'main' && e.kind !== 'secondary') continue
+    let acc = 0
+    for (let i = 1; i < e.points.length; i++) {
+      const pr = projectPointToSeg(mouth[0], mouth[1], e.points[i - 1], e.points[i])
+      const len = Math.hypot(e.points[i][0] - e.points[i - 1][0], e.points[i][1] - e.points[i - 1][1])
+      if (pr.dist < hostDist) {
+        hostDist = pr.dist
+        host = e
+        hostS = acc + pr.t * len
+      }
+      acc += len
+    }
+  }
+  if (!host) throw new Error(`火山步道起点 (${mouth[0]}, ${mouth[1]}) ${VOLCANO_TRAIL_MOUTH_M} m 内没有园路`)
+
+  const addNode = (pt: XZ, kind: PathNodeKind, ref?: string): number => {
+    const id = nodes.length
+    nodes.push({ id, x: pt[0], z: pt[1], kind, ...(ref ? { ref } : {}) })
+    adj[id] = []
+    return id
+  }
+  const addEdge = (a: number, b: number, kind: PathEdgeKind, widthM: number, pts: XZ[], land: LandId): void => {
+    pts[0] = [nodes[a].x, nodes[a].z]
+    pts[pts.length - 1] = [nodes[b].x, nodes[b].z]
+    const id = edges.length
+    edges.push({ id, a, b, kind, widthM, lengthM: polylineLength(pts), land, points: pts })
+    adj[a].push(id)
+    adj[b].push(id)
+  }
+
+  // 口部节点：落在宿主端点 2.5 m 内就用端点，否则在中线上新开 J 并补两条接驳边
+  const hostA = nodes[host.a]
+  const hostB = nodes[host.b]
+  const p = samplePolyline(host.points, host.lengthM, hostS)
+  let j: number
+  if (Math.hypot(hostA.x - p.x, hostA.z - p.z) <= PATH_SNAP_M) j = host.a
+  else if (Math.hypot(hostB.x - p.x, hostB.z - p.z) <= PATH_SNAP_M) j = host.b
+  else j = addNode([p.x, p.z], 'junction')
+
+  const deckPt = trail.line[trail.line.length - 1]
+  const deck = addNode(deckPt, 'vista', VOLCANO_DECK_REF)
+  const trailPts: XZ[] = trail.line.map(q => [q[0], q[1]] as XZ)
+  const mid = samplePolyline(trailPts, polylineLength(trailPts), polylineLength(trailPts) / 2)
+  addEdge(j, deck, 'stairs', trail.half * 2, trailPts, zoneAt(mid.x, mid.z))
+
+  if (j !== host.a && j !== host.b) {
+    addEdge(host.a, j, 'stairs', host.widthM, sliceEdgePoints(host, 0, hostS), host.land)
+    addEdge(j, host.b, 'stairs', host.widthM, sliceEdgePoints(host, hostS, host.lengthM), host.land)
+  }
+}
+
 function constructPathGraph(): PathGraph {
   const raw: RawPolyline[] = []
   let mantuoluoStart: XZ = P(-114.9, -146.2)
@@ -1298,6 +1374,10 @@ function constructPathGraph(): PathGraph {
     adj[a].push(id)
     adj[b].push(id)
   }
+
+  // 6. 火山步道：既有节点 / 边全部建完后追加（见 attachVolcanoTrail）
+  ensureAdj(mNodes.length - 1)
+  attachVolcanoTrail(mNodes, edges, adj)
 
   ensureAdj(mNodes.length - 1)
 
