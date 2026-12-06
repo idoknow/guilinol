@@ -8,7 +8,8 @@
  *   只画亮着的格（无底板、无暗格）：这个位置车身上什么都没有、第一人称也看不到车身，
  *   常驻的暗底板 + 暗格就是「车头前悬着一根棕木条」（12-05 修，见 PLAN.md「悬空木条」）。
  *   锚点（12-06，PLAN.md「亮格锚视线」）：玩家第一人称 = 本帧渲染相机的视线（相机局部系前 POD_FWD、下 POD_DOWN，
- *   沿相机右向量横排，屏上位置恒定，发夹弯不再出画）；环绕机位 / 没有相机 = 照旧挂车头仪表位（车局部 POD_Y / POD_Z）。
+ *   沿相机右向量横排，屏上位置恒定，发夹弯不再出画）；环绕机位 / 没有相机 = 照旧挂车头仪表位（车局部 POD_Y / POD_Z）；
+ *   两者在 POD_FP_M ± POD_BLEND_HALF 混合带内按 smoothstep 逐顶点插值，切镜头过渡不再跳帧。
  *   相机：牌网格 onBeforeRender 记下主画面那台（渲染目标为空 + 透视相机，倒影 / 阴影 pass 不算），
  *   插件 step 时读它此刻的 matrixWorld——宿主 park.step 里乘坐相机（ride.update）先于插件（mods.step）、两者都先于 render，
  *   所以读到的就是这一帧要画的相机位姿，不落后一帧。
@@ -56,6 +57,25 @@ export const POD_DOWN = 0.275
  * 环绕机位 orbitM = 6 m，但大角度仰视贴地抬高时水平距离只剩 6·cos(pitch)（pitch 1.2 ≈ 2.2 m），所以取 1.8 不取 3。
  */
 export const POD_FP_M = 1.8
+/**
+ * 视线锚 ↔ 车头锚混合带半宽（米）：[1.45, 2.15]。
+ * 下界距第一人称眼位（≈ 0.95 m）留 0.5 m 裕量，上界低于环绕极限仰视距离（6·cos1.2 ≈ 2.17 m），环绕机位恒走纯车头锚；0.7 m 带宽把过渡斜率压平滑。
+ */
+export const POD_BLEND_HALF = 0.35
+
+/**
+ * 蓄力条锚点混合权重：0 = 纯车头锚（dist ≥ POD_FP_M + POD_BLEND_HALF），1 = 纯视线锚（dist ≤ POD_FP_M − POD_BLEND_HALF）。
+ * 带内走 smoothstep，消除第一人称 ↔ 环绕过渡跨过 1.8 m 时的一帧跳变。纯函数。
+ */
+export function podBlend(dist: number): number {
+  const lo = POD_FP_M - POD_BLEND_HALF
+  const hi = POD_FP_M + POD_BLEND_HALF
+  if (dist <= lo) return 1
+  if (!(dist < hi)) return 0
+  const u = (hi - dist) / (hi - lo)
+  return u * u * (3 - 2 * u)
+}
+
 /** 亮格两三角 6 个角相对中心的半宽 / 半高符号（quadAt 与 podViewQuad 共用，免得每帧分配）。 */
 const QUAD_L = [[-1, 1], [-1, -1], [1, 1], [-1, -1], [1, -1], [1, 1]] as const
 const _e = new THREE.Vector3()
@@ -218,7 +238,7 @@ export interface Board {
   /**
    * show = null：只留牌（灯灭、数字清空）；pose = 玩家车位姿（kart 局部），null = 蓄力条收起；
    * view = 本帧渲染相机（board.view() 给），null / 缺省 = 不用视线锚（照旧挂车头）。
-   * 漂移亮格：view 非空且相机离车底盘 < POD_FP_M（第一人称）→ 视线锚；否则车头仪表位。收起条件与改前一致。
+   * 漂移亮格：按相机到车底盘距离算 podBlend 权重，带外纯视线 / 纯车头，带内逐顶点线性插值；权重 ≥ 0.5 记 'view'，否则 'car'。收起条件与改前一致。
    */
   update(show: BoardShow | null, pose: KartPose | null, t: number, view?: PodView | null): void
   /** 主画面相机此刻的位姿（牌网格局部系，复用同一个对象）；还没画过一帧主画面 = null。 */
@@ -311,6 +331,9 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   let liveCam: THREE.Camera | null = null
   const inv = new THREE.Matrix4()
   const live = podView()
+  /** 混合带内单格 6 顶点暂存（一次分配，每帧 0 分配）。 */
+  const tmpV = new Float32Array(18)
+  const tmpC = new Float32Array(18)
   mesh.onBeforeRender = (renderer, _scene, camera) => {
     if (renderer.getRenderTarget() === null && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) liveCam = camera
   }
@@ -339,23 +362,24 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
       fill(d.v0 + i * 6, d.v0 + i * 6 + 6, rows && rows[r][c] === '#' ? AMBER : DIM)
     }
   }
-  // 蓄力条几何：车局部 (lx, ly, lz) → 世界；面朝车手（DoubleSide 不管绕序）
+  // 蓄力条几何：车局部 (lx, ly, lz) → 世界写进 dst[v0·3 …]；面朝车手（DoubleSide 不管绕序）
   let podUp = false
-  const quadAt = (v0: number, p: KartPose, bx: number, by: number, bz: number, lx: number, ly: number, lz: number, w: number, h: number) => {
+  const quadAt = (dst: Float32Array, v0: number, p: KartPose, bx: number, by: number, bz: number, lx: number, ly: number, lz: number, w: number, h: number) => {
     const s = Math.sin(p.yaw)
     const c = Math.cos(p.yaw)
     const cr = Math.cos(p.roll)
     const sr = Math.sin(p.roll)
-    // 车局部 +x（横）→ 世界 (c, 0, −s)，+z（前）→ (s, 0, c)；侧倾只转横向
+    // 车局部 +x（横）→ 世界 (c, 0, −s) = 车手左向，+z（前）→ (s, 0, c)；侧倾只转横向
+    // 横向取反 = 沿车手右向排（与 podViewQuad 沿相机 r 同向）：两锚格序 / 角序一致，混合带逐顶点插值不对穿坍缩
     const hw = w / 2
     const hh = h / 2
     for (let i = 0; i < 6; i++) {
-      const X = lx + QUAD_L[i][0] * hw
+      const X = -(lx + QUAD_L[i][0] * hw)
       const Y = ly + QUAD_L[i][1] * hh
       const o = (v0 + i) * 3
-      P[o] = bx + X * cr * c + lz * s
-      P[o + 1] = by + Y + X * sr
-      P[o + 2] = bz - X * cr * s + lz * c
+      dst[o] = bx + X * cr * c + lz * s
+      dst[o + 1] = by + Y + X * sr
+      dst[o + 2] = bz - X * cr * s + lz * c
     }
   }
   const collapse = (v0 = pod0, v1 = total) => {
@@ -391,7 +415,7 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
         const bx = cx + pose.x
         const bz = cz + pose.z
         const by = groundHeight(bx, bz) + 0.045
-        const fp = view !== null && Math.hypot(view.ex - bx, view.ey - by, view.ez - bz) < POD_FP_M
+        const w = view !== null ? podBlend(Math.hypot(view.ex - bx, view.ey - by, view.ez - bz)) : 0
         const n = show.boost || show.flash ? POD_N : Math.floor(show.charge * POD_N + 1e-6)
         const blink = Math.floor(t / 0.08) % 2 === 0
         for (let i = 0; i < POD_N; i++) {
@@ -400,15 +424,22 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
             collapse(v0, v0 + 6)
             continue
           }
-          if (fp && view) podViewQuad(P, v0, i, view)
-          else quadAt(v0, pose, bx, by, bz, (i - (POD_N - 1) / 2) * POD_GAP, POD_Y, POD_Z, POD_W, POD_H)
+          const lx = (i - (POD_N - 1) / 2) * POD_GAP
+          if (w >= 1 && view) podViewQuad(P, v0, i, view)
+          else if (w <= 0 || !view) quadAt(P, v0, pose, bx, by, bz, lx, POD_Y, POD_Z, POD_W, POD_H)
+          else {
+            podViewQuad(tmpV, 0, i, view)
+            quadAt(tmpC, 0, pose, bx, by, bz, lx, POD_Y, POD_Z, POD_W, POD_H)
+            const o = v0 * 3
+            for (let j = 0; j < 18; j++) P[o + j] = tmpC[j] + (tmpV[j] - tmpC[j]) * w
+          }
           fill(v0, v0 + 6, show.boost ? POD_FULL : show.flash ? (blink ? POD_FULL : POD_ON) : n >= POD_N ? POD_HOT : POD_ON)
         }
         pos.clearUpdateRanges()
         pos.addUpdateRange(pod0 * 3, (total - pod0) * 3)
         pos.needsUpdate = true
         podUp = true
-        pod = fp ? 'view' : 'car'
+        pod = w >= 0.5 ? 'view' : 'car'
       } else {
         if (podUp) {
           collapse()
