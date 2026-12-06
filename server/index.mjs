@@ -22,6 +22,7 @@ import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
 import {createEconomy} from './economy.mjs'
+import {economyStats} from './economy-stats.mjs'
 import {ownershipCatalog,ownershipStore} from './ownership.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
@@ -116,9 +117,21 @@ async function screenAdmin(request,user){
   return json(await readScreen())
 }
 // 后台：按玩家查金额流水、冲正、调整（IDOK-934）。
-function economyAdmin(store){
+function economyAdmin(store,stats){
   return async (path,request,actor)=>{
     const url=new URL(request.url)
+    // IDOK-1130 全服统计与实时流水（只读）
+    if(path==='admin/economy/overview'&&request.method==='GET'){
+      const from=Date.parse(url.searchParams.get('from')??''),to=Date.parse(url.searchParams.get('to')??'')
+      const bucket=Number(url.searchParams.get('bucket')),tz=Number(url.searchParams.get('tz')??0)
+      if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from||to-from>92*86400e3||![300e3,3600e3,86400e3].includes(bucket)||!Number.isInteger(tz)||Math.abs(tz)>840)
+        return json({error:{code:'invalid',message:'时间范围不对'}},400)
+      return json(await stats.overview({from,to,bucket,tz}))
+    }
+    if(path==='admin/economy/feed'&&request.method==='GET'){
+      const after=url.searchParams.get('after')
+      return json(await stats.feed({after:/^\d{1,15}$/.test(after??'')?Number(after):null,limit:url.searchParams.get('limit')}))
+    }
     if(path==='admin/economy/ledger'&&request.method==='GET'){
       const before=url.searchParams.get('before')
       const result=await store.ledger(url.searchParams.get('q'),{limit:url.searchParams.get('limit'),before:/^\d{1,15}$/.test(before??'')?Number(before):null})
@@ -157,7 +170,7 @@ async function enableEconomy(){
   const store=await createEconomy(connections,{rules:economyRules})
   if(!store)return false
   env.economy=store
-  env.economyAdmin=economyAdmin(store)
+  env.economyAdmin=economyAdmin(store,economyStats(connections))
   // 物品所有权要用商品目录；镜像里没有目录时只核对钱，不核对物品。
   const catalog=await import('../web/src/game/catalog.ts').catch(error=>{console.error('ownership check disabled: catalog not found',error.code??error.message);return null})
   if(catalog)env.ownership=ownershipStore(connections,ownershipCatalog(catalog))
