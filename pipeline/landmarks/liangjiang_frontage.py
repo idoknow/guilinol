@@ -30,6 +30,8 @@ SPAN = 23.0              # m between piers
 FASCIA = 1.2             # the client draws the deck edge this deep (pipeline/vessel-bounds.json bridgeDepth)
 CAP = 1.2                # pier cap depth below the fascia
 PARAPET = (1.1, .35)     # height, thickness (m)
+OUTSET = .1              # outer face beyond the packed deck edge (in front of the client's 1.2 m fascia)
+GIRDER = 1.45            # edge beam depth below the deck top (box girder 1.4 m)
 MIN_CLEAR = 2.6          # no pier where the deck soffit is lower than this above the ground
 COLORS = dict(parapet=(188, 186, 178), pier=(168, 166, 158), cap=(176, 174, 166))
 
@@ -190,8 +192,12 @@ def parapets(b, decks, tiles):
                 previous = False
                 continue
             thick = PARAPET[1]
-            corners = [tuple(a), tuple(c), tuple(c + inward*thick), tuple(a + inward*thick)]
-            lows = [ys[k] - .02, ys[k+1] - .02, ys[k+1] - .02, ys[k] - .02]   # stands on the deck
+            oa, oc = a - inward*OUTSET, c - inward*OUTSET
+            corners = [tuple(oa), tuple(oc), tuple(c + inward*thick), tuple(a + inward*thick)]
+            # The inner face stands on the deck; the outer face carries on down as the girder's edge beam (in front of
+            # the client's fascia) to the pier caps, clear of the ground on the ramps.
+            drop = [max(y - GIRDER, ground(tiles, *q) + .05) for y, q in ((ys[k], oa), (ys[k+1], oc))]
+            lows = [drop[0], drop[1], ys[k+1] - .02, ys[k] - .02]
             highs = [ys[k] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k] + PARAPET[0]]
             # Outer face, top and inner face; end caps only where a run starts or stops.
             last = k == len(pts) - 2
@@ -217,21 +223,21 @@ def piers(b, decks, tiles, roads, report):
                 size = (1.2, 1.2) if len(feet) > 1 else (2.0, 1.2)
                 foot_shapes = [Polygon([tuple(f + t*a*size[0]/2 + n*q*size[1]/2) for a, q in
                                         ((-1, -1), (1, -1), (1, 1), (-1, 1))]) for f in feet]
-                # Seat each footing on the highest of its corners, 0.25 m deep (audit tolerance −0.30…+0.15 m).
-                levels = [max(ground(tiles, *q) for q in list(p.exterior.coords)[:4]) for p in foot_shapes]
-                if min(top - CAP - g for g in levels) < MIN_CLEAR:
+                # Each footing corner sits 0.25 m into the ground under it (audit tolerance −0.30…+0.15 m).
+                levels = [[ground(tiles, *q) for q in list(p.exterior.coords)[:4]] for p in foot_shapes]
+                if min(top - CAP - max(g) for g in levels) < MIN_CLEAR:
                     break
                 if any(roads.buffer(.8).intersects(p) for p in foot_shapes):
                     continue
                 if any(p.buffer(1.5).intersects(q) for p in foot_shapes for q in taken):
                     continue
                 # Pier cap across the deck soffit, then the columns down to the ground.
-                w = deck.half - .6
+                w = deck.half + OUTSET
                 cap = [tuple(c - t*.8 - n*w), tuple(c + t*.8 - n*w), tuple(c + t*.8 + n*w), tuple(c - t*.8 + n*w)]
                 b.box('cap', cap, [top - CAP]*4, [top + .02]*4)
                 for shape, g in zip(foot_shapes, levels):
                     corners = list(shape.exterior.coords)[:4]
-                    b.box('pier', corners, [g - .25]*4, [top - CAP + .02]*4, faces='nesw')
+                    b.box('pier', corners, [h - .25 for h in g], [top - CAP + .02]*4, faces='nesw')
                     taken.append(shape)
                 report['piers'] += len(feet)
                 placed = True
