@@ -5,6 +5,8 @@
  *     顶排五盏起跑灯（红灯逐盏亮、灯灭转绿闪一下）
  *     一行「圈 n/N」、一行「第 n 名」（汉字点阵静态只建亮点；数字 5×7 全点阵，暗点当底纹）
  * - 蓄力条：玩家车头罩上方一排 6 格，漂移时按蓄力逐格亮，蓄满白闪一下（不做粒子），冲刺时全亮。
+ *   只画亮着的格（无底板、无暗格）：这个位置车身上什么都没有、第一人称也看不到车身，
+ *   常驻的暗底板 + 暗格就是「车头前悬着一根棕木条」（12-05 修，见 PLAN.md「悬空木条」）。
  * 不在本项目乘坐时整张隐藏（插件 step 管）。三角数 ≈ 0.55k（两档同一份）。
  */
 import * as THREE from 'three'
@@ -25,10 +27,11 @@ const PLATE = 0x111318
 const LAMP_OFF = 0x2a1210
 const RED = 0xff2a1c
 const GREEN = 0x35e070
-const POD_OFF = 0x24170c
 const POD_ON = 0xffa020
+const POD_HOT = 0xff6a20
 const POD_FULL = 0xfff3c4
-const POD_N = 6
+/** 蓄力格数（只画亮着的格；不亮的格塌成零面积）。 */
+export const POD_N = 6
 /** 蓄力条在车身局部的高度 / 前后（车头仪表位）。 */
 const POD_Y = 0.62
 const POD_Z = 0.95
@@ -169,10 +172,9 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   const dRank = glyph(DIGITS[1], x, y2 - 2 * PITCH, true, AMBER)
   x += 7 * PITCH
   glyph(G_MING, x, y2, false, AMBER)
-  // 蓄力条：底板 + 6 格（位置每帧按玩家车位姿重写）
+  // 蓄力条：6 格（位置每帧按玩家车位姿重写；不亮 = 塌成零面积）
   const pod0 = vcount(bucket)
-  k.plane(POD_OFF, 0.01, 0.01, 0, 0, 0)
-  for (let i = 0; i < POD_N; i++) k.plane(POD_OFF, 0.01, 0.01, 0, 0, 0)
+  for (let i = 0; i < POD_N; i++) k.plane(POD_ON, 0.01, 0.01, 0, 0, 0)
   const total = vcount(bucket)
   const tri = Math.round(total / 3)
 
@@ -241,8 +243,8 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
     const L = [[-hw, hh], [-hw, -hh], [hw, hh], [-hw, -hh], [hw, -hh], [hw, hh]] as const
     for (let i = 0; i < 6; i++) corner(L[i][0], L[i][1], (v0 + i) * 3)
   }
-  const collapse = () => {
-    for (let v = pod0; v < total; v++) {
+  const collapse = (v0 = pod0, v1 = total) => {
+    for (let v = v0; v < v1; v++) {
       P[v * 3] = cx
       P[v * 3 + 1] = gy
       P[v * 3 + 2] = cz
@@ -261,20 +263,23 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
       digit(dLap, show ? show.lap : -1)
       digit(dLaps, show ? show.laps : -1)
       digit(dRank, show ? show.rank : -1)
-      if (show && pose) {
-        // 车头仪表位：眼前 0.9 m、低 0.33 m，宽 0.27 m（约 17° 视角），落在提示条上方不挡路
-        quadAt(pod0, pose, 0, POD_Y, POD_Z + 0.005, 0.27, 0.05)
-        for (let i = 0; i < POD_N; i++) quadAt(pod0 + 6 + i * 6, pose, (i - (POD_N - 1) / 2) * 0.041, POD_Y, POD_Z, 0.032, 0.03)
+      if (show && pose && (show.drift || show.flash || show.boost)) {
+        // 车头仪表位：眼前 0.9 m、低 0.33 m，6 格共宽 0.24 m（约 15° 视角），落在提示条上方不挡路；只画亮格
+        const n = show.boost || show.flash ? POD_N : Math.floor(show.charge * POD_N + 1e-6)
+        const blink = Math.floor(t / 0.08) % 2 === 0
+        for (let i = 0; i < POD_N; i++) {
+          const v0 = pod0 + i * 6
+          if (i >= n) {
+            collapse(v0, v0 + 6)
+            continue
+          }
+          quadAt(v0, pose, (i - (POD_N - 1) / 2) * 0.041, POD_Y, POD_Z, 0.032, 0.03)
+          fill(v0, v0 + 6, show.boost ? POD_FULL : show.flash ? (blink ? POD_FULL : POD_ON) : n >= POD_N ? POD_HOT : POD_ON)
+        }
         pos.clearUpdateRanges()
         pos.addUpdateRange(pod0 * 3, (total - pod0) * 3)
         pos.needsUpdate = true
         podUp = true
-        const n = Math.floor(show.charge * POD_N + 1e-6)
-        const blink = Math.floor(t / 0.08) % 2 === 0
-        for (let i = 0; i < POD_N; i++) {
-          const hex = show.boost ? POD_FULL : show.flash ? (blink ? POD_FULL : POD_ON) : show.drift && i < n ? (n >= POD_N ? 0xff6a20 : POD_ON) : POD_OFF
-          fill(pod0 + 6 + i * 6, pod0 + 12 + i * 6, hex)
-        }
       } else if (podUp) {
         collapse()
         pos.clearUpdateRanges()
