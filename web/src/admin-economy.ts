@@ -25,10 +25,11 @@ export interface EconomyPageDeps {
 type Tx = {seq: number; txId: string; key: string; kind: string; source: string; delta: number; balanceAfter: number; refId: string
   clientAt: number | null; serverAt: number; actor: string | null; reversalOf: string | null; reversed: boolean; note: string}
 type Reject = {key: string; kind: string; delta: number; refId: string; code: string; clientAt: number | null; serverAt: number}
-type Ledger = {user: {id: string; uid: number; nickname: string}; wallet: {balance: number; guestMerged: boolean; updatedAt: number} | null; txs: Tx[]; rejects: Reject[]}
+type Ledger = {user: {id: string; uid: number; nickname: string}; wallet: {balance: number; updatedAt: number} | null; txs: Tx[]; rejects: Reject[]}
 
 const KIND: Record<string, string> = {
   purchase: '购买', service: '服务', fine: '罚款', refund: '退款', reward: '奖励',
+  // guest_merge：IDOK-1117 已删除游客合并，只用于显示历史流水。
   opening: '期初', guest_merge: '游客合并', adjust: '后台调整', reversal: '冲正',
 }
 const SOURCE: Record<string, string> = {
@@ -82,7 +83,7 @@ export function economyPage(d: EconomyPageDeps): void {
       [d.userLink(user.id, user.nickname || '（未设置昵称）'), h('span', {class: 'adm-sub'}, ` · UID ${user.uid}`)],
       [
         h('div', {class: 'adm-now-big'}, h('b', null, wallet ? yuan(wallet.balance) : '—'), h('span', null, wallet ? '当前余额' : '还没有钱包（第一次结算时按云存档建立）')),
-        wallet && h('p', {class: 'adm-sub'}, `更新于 ${when(wallet.updatedAt)}${wallet.guestMerged ? ' · 已做过游客合并' : ''}`),
+        wallet && h('p', {class: 'adm-sub'}, `更新于 ${when(wallet.updatedAt)}`),
         adjustForm(q, user.id),
       ],
       {className: 'adm-eco-summary'},

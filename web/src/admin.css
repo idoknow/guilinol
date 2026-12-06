@@ -144,6 +144,41 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
 .adm-funnel-label{font-family:var(--ui-serif);letter-spacing:.06em}
 .adm-funnel-num{font:600 14px var(--num);font-variant-numeric:tabular-nums}
 .adm-funnel-num small{color:var(--ui-ink-soft);font-weight:400}
+.adm-funnel--play li.is-worst{box-shadow:inset 3px 0 0 var(--ui-seal)}
+.adm-funnel--play li.is-worst .adm-funnel-step{color:var(--ui-seal);font-weight:600}
+.adm-retention{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+.adm-retention-tile{display:grid;gap:2px;padding:10px 12px;border-radius:var(--ui-r-sm);background:var(--ui-paper-3)}
+.adm-retention-tile span{font-family:var(--ui-serif);letter-spacing:.06em;color:var(--ui-ink-soft)}
+.adm-retention-tile b{font:600 22px var(--num);font-variant-numeric:tabular-nums;color:var(--ui-jade-700)}
+.adm-retention-tile small,.adm-retention-note{color:var(--ui-ink-soft);font-size:12px}
+.adm-retention-note{grid-column:1/-1}
+/* IDOK-938 玩法循环：指标牌达标描青边、未达标描朱边；失败结构是一条按原因分段的条 */
+.adm-loop-kpis{margin-top:12px}
+.adm-loop-tile.is-ok{box-shadow:inset 3px 0 0 var(--ui-jade-700)}
+.adm-loop-tile.is-bad{box-shadow:inset 3px 0 0 var(--ui-seal)}
+.adm-loop-tile.is-bad b{color:var(--ui-seal)}
+.adm-loop-tile .adm-loop-target{font-family:var(--ui-serif);letter-spacing:.04em}
+.adm-loop-facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;color:var(--ui-ink-soft);font-size:13px}
+.adm-loop-facts b{font:600 14px var(--num);font-variant-numeric:tabular-nums;color:var(--ui-ink)}
+.adm-loop-fails{margin-top:14px;display:grid;gap:6px}
+.adm-loop-fails-title{font-family:var(--ui-serif);letter-spacing:.06em;font-size:13px}
+.adm-loop-bar{display:flex;height:10px;border-radius:2px;overflow:hidden;background:var(--ui-paper-3)}
+.adm-loop-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ui-ink-soft)}
+.adm-loop-legend i{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:2px;vertical-align:-1px}
+.adm-loop-bar .r-timeout,.adm-loop-legend .r-timeout{background:#b8873a}
+.adm-loop-bar .r-spill,.adm-loop-legend .r-spill,.adm-loop-bar .r-brake,.adm-loop-legend .r-brake{background:#b5523f}
+.adm-loop-bar .r-crash,.adm-loop-legend .r-crash{background:#7f3b30}
+.adm-loop-bar .r-user,.adm-loop-legend .r-user{background:#4f7f7a}
+.adm-loop-bar .r-unfinished,.adm-loop-legend .r-unfinished{background:#9aa3a0}
+.adm-loop-bar .r-other,.adm-loop-legend .r-other{background:#c9c3b4}
+.adm-loop-cell b{font:600 13px var(--num);font-variant-numeric:tabular-nums}
+.adm-loop-cell small{display:block;color:var(--ui-ink-soft);font-size:11px}
+.adm-loop-cell.is-ok b{color:var(--ui-jade-700)}
+.adm-loop-cell.is-bad b{color:var(--ui-seal)}
+.adm-table tr.is-few td{opacity:.62}
+.adm-funnel-split td.adm-fcell{background:rgba(79,127,122,calc(var(--heat) * .38));white-space:nowrap}
+.adm-funnel-split td.adm-fcell b{font:600 13px var(--num);font-variant-numeric:tabular-nums}
+.adm-funnel-split td.adm-fcell small{display:block;color:var(--ui-ink-soft);font-size:11px}
 
 /* ── 图表 ── */
 .adm-chart{position:relative;min-width:0}

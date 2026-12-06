@@ -5,6 +5,8 @@ import './admin.css'
 import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
 import {economyPage} from './admin-economy'
+import {funnelPage} from './admin-funnel'
+import {loopPage} from './admin-loop'
 
 /* ───────────── DOM helpers ───────────── */
 type Child = Node | string | number | null | undefined | false | Child[]
@@ -323,6 +325,8 @@ const views: View[] = [
   { key: 'overview', label: '运营总览', icon: '◎', domain: 'biz', group: '概览与联机', ranged: true },
   { key: 'mp', label: '联机运营', icon: '⇋', domain: 'biz', group: '概览与联机' },
   { key: 'trends', label: '数据趋势', icon: '〰', domain: 'biz', group: '概览与联机', ranged: true },
+  { key: 'newbie', label: '新手漏斗', icon: '⏬', domain: 'biz', group: '概览与联机', ranged: true },
+  { key: 'loop', label: '玩法循环', icon: '↻', domain: 'biz', group: '概览与联机', ranged: true },
   { key: 'feedback', label: '反馈处理', icon: '✉', domain: 'biz', group: '用户与社区' },
   { key: 'chat', label: '聊天管理', icon: '❝', domain: 'biz', group: '用户与社区' },
   { key: 'users', label: '用户与权限', icon: '☺', domain: 'biz', group: '用户与社区' },
@@ -1361,6 +1365,18 @@ const pages: Record<string, (view: View) => void> = {
     economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, query: params.get('q'),
       setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
       userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
+  },
+  // IDOK-939 新手漏斗：实现在 admin-funnel.ts，这里只注入后台工具函数。默认看近 7 天。
+  newbie() {
+    if (!params.get('range')) return go({ range: '7d' }, true, true)
+    funnelPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
+      param: (name) => params.get(name), go: (next) => go(next, true), rangeLabel: rangeWindow().label})
+  },
+  // IDOK-938 玩法循环：实现在 admin-loop.ts。默认看近 7 天、按版本对比。
+  loop() {
+    if (!params.get('range')) return go({ range: '7d' }, true, true)
+    loopPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
+      param: (name) => params.get(name), go: (next) => go(next, true), rangeLabel: rangeWindow().label})
   },
   world() {
     // IDOK-932：地图编辑器单独成模块（docs/world-editor.md），本文件只挂入口。

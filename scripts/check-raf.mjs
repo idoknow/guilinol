@@ -15,7 +15,6 @@ export const allowed = {
   'ui/creator-stage.ts': {max: 8, kind: 'screen', why: '捏人台独立画布，关闭即停；另有 220 ms 颜色过渡'},
   'ui/compensation-banner.ts': {max: 2, kind: 'bounded', why: '420 ms 金额滚动'},
   'cards/anim.ts': {max: 1, kind: 'once', why: '指针倾斜合并为每帧一次（数字滚动已改由 playModules 驱动）'},
-  'play/index.ts': {max: 3, kind: 'bounded', why: 'flyCamera 定时镜头过渡（待迁入 camera）；另两处加 class'},
   'traffic/parking-bay-audit.ts': {max: 2, kind: 'bounded', why: '验收脚本数 30 帧绘制'},
   'landmarks.ts': {max: 1, kind: 'bounded', why: '地标解码队列每帧取一个，队列空即停'},
   'tile-grid.ts': {max: 2, kind: 'bounded', why: '分块任务按毫秒预算切片，任务做完即停'},

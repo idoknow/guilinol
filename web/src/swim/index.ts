@@ -9,7 +9,7 @@ import './swim.css'
 import type * as THREE from 'three'
 import type {Stream} from '../stream'
 import type {AvatarRig} from '../walk/avatar-rig'
-import {resetCharacterLight, setCharacterLight} from '../walk/character-light'
+import {resetCharacterLight, setCharacterLight, STREET_LIGHT} from '../walk/character-light'
 import {walkConfig as cfg} from '../walk/config'
 import type {createPhysics} from '../walk/physics'
 import {createSwimAudio} from './audio'
@@ -387,6 +387,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
         shade: '#b6c3ce',
         contrast: 0.27,
         rim: 0.08,
+        rimColor: STREET_LIGHT.rimColor,
       })
     } else {
       resetCharacterLight()

@@ -49,6 +49,11 @@ export interface Host {
   /** Leave walk mode; flight controls are suspended while `cinema` is on. */
   fly():void
   cinema:boolean
+  /**
+   * Hand a timed camera move to the main loop's `camera` system (docs/game-loop.md). `step` runs once per camera
+   * slot and returns false when done; a newer shot replaces this one and calls `cancel`.
+   */
+  cameraShot(step:(dt:number)=>boolean,cancel?:()=>void):void
   /** Render one frame (mirror + scene) right now, for the shutter. */
   draw():void
   refreshMode():void
