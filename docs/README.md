@@ -45,6 +45,7 @@
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
 | [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
 | [audit-connectivity.md](audit-connectivity.md) | 全城地形/道路/水岸/桥头/碰撞衔接审计（六类问题、回归门） | 现行 |
+| [map-landmarks.md](map-landmarks.md) | 地图徽标：地标点位清单、坐标口径、密度约束与验收 | 现行 |
 | [landmarks.md](landmarks.md) | 地标精模清单 | 记录 |
 | [landmark-roadmap-open-world.md](landmark-roadmap-open-world.md) | 全域地标梳理与建模优先级 | 记录 |
 | [landmark-alignment-56.md](landmark-alignment-56.md) | 地标成品几何与底图对齐 | 记录 |

@@ -20,7 +20,9 @@ export interface CheckpointDef {
 }
 
 /**
- * 全部存档点。id 与 `map-landmarks.ts` 一一对应（地图检索/导航共用），
+ * 全部存档点。区域存档点的 id 与 `map-landmarks.ts` 同名（地图检索/导航共用），
+ * 中区 11 个对应景册十景。**新增地图徽标不会自动变成存档点**：存档点要求坐标是能站人的地面，
+ * 新增要先按 `check-checkpoint-spawn.mjs` 逐个落地校准。
  * 白名单由本文件的 `CHECKPOINT_IDS` 单一生成，`game/save.ts` 不再手写（评审意见 7）。
  */
 const CENTRAL: CheckpointDef[] = [
