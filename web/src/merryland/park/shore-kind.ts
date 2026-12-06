@@ -117,6 +117,8 @@ export const SHORE_PARAPET_PROBE = 0.6
 const SHORE_PARAPET_FLAT = 0.45
 /** 岸线链折线化容差（米）：矮墙外侧面离岸线 0.12 m、压顶条石陆侧宽 0.55 m，0.08 m 内都还坐在压顶上。 */
 const SHORE_PARAPET_TOL = 0.08
+/** 岸线链首尾 / 折点视为同一点的距离（米），与串链 key 的 mm 取整同精度。 */
+const SHORE_CHAIN_EPS = 1e-3
 /** 碰撞按 ≤ 2 m 一段（同台边挡墙表）；渲染按共线并段。 */
 const SHORE_PARAPET_SEG = 2
 /**
@@ -130,7 +132,7 @@ const SHORE_PARAPET_MITER_MAX = 1
 export const SHORE_OPEN_PAD = 1.5
 
 /** 岸段陆侧点在城台台面上（施工高 ≥ TERRACE_SHORE_R 且不是挡墙坡）。 */
-function onTerraceTop(x: number, z: number): boolean {
+export function onTerraceTop(x: number, z: number): boolean {
   if (reliefHeight(x, z) < TERRACE_SHORE_R) return false
   const h = 0.25
   const gx = reliefHeight(x + h, z) - reliefHeight(x - h, z)
@@ -174,17 +176,27 @@ export interface ShoreParapet {
   readonly pad: string
 }
 
+/** 一段折线化矮墙（补角伸出后的端点）：a–b 在岸线上，(nx, nz) 指向水侧。 */
+export interface ParapetLine {
+  readonly a: XZ
+  readonly b: XZ
+  readonly nx: number
+  readonly nz: number
+}
+
 /** 二维 Douglas–Peucker：保留点下标（含首尾）。 */
 function simplify(pts: readonly XZ[], tol: number): number[] {
   const keep = [0]
   const rec = (i0: number, i1: number) => {
     const [ax, az] = pts[i0]
     const [bx, bz] = pts[i1]
-    const L = Math.hypot(bx - ax, bz - az) || 1e-9
+    const L = Math.hypot(bx - ax, bz - az)
     let worst = -1
     let e = tol
     for (let k = i0 + 1; k < i1; k++) {
-      const d = Math.abs((pts[k][0] - ax) * (bz - az) - (pts[k][1] - az) * (bx - ax)) / L
+      const d = L > SHORE_CHAIN_EPS
+        ? Math.abs((pts[k][0] - ax) * (bz - az) - (pts[k][1] - az) * (bx - ax)) / L
+        : Math.hypot(pts[k][0] - ax, pts[k][1] - az)
       if (d > e) {
         e = d
         worst = k
@@ -198,6 +210,61 @@ function simplify(pts: readonly XZ[], tol: number): number[] {
   rec(0, pts.length - 1)
   keep.push(pts.length - 1)
   return keep.sort((a, b) => a - b)
+}
+
+/**
+ * 一条岸线链 → 折线化矮墙线（未切段、未判开口）：xz 为链上交点（闭合环首尾同点），normals[m] 为 xz[m]→xz[m+1] 那段岸线朝水法向。
+ * 折线化（Douglas–Peucker，SHORE_PARAPET_TOL）、按所含岸段法向和定朝向、往水侧拐的折点补角（含闭合环首尾那个折点）。
+ */
+export function parapetChainLines(xz: readonly XZ[], normals: readonly (readonly [number, number])[]): ParapetLine[] {
+  if (xz.length < 2) return []
+  const keep = simplify(xz, SHORE_PARAPET_TOL)
+  // 折线段：端点、单位方向、朝水法向（各段岸线切口法向和定向）
+  const lines: { a: XZ; b: XZ; dx: number; dz: number; nx: number; nz: number }[] = []
+  for (let k = 0; k + 1 < keep.length; k++) {
+    const [ax, az] = xz[keep[k]]
+    const [bx, bz] = xz[keep[k + 1]]
+    const L = Math.hypot(bx - ax, bz - az)
+    if (L < 0.05) continue
+    let sx = 0
+    let sz = 0
+    for (let m = keep[k]; m < keep[k + 1]; m++) {
+      const [mx, mz] = normals[m]
+      sx += mx
+      sz += mz
+    }
+    let nx = -(bz - az) / L
+    let nz = (bx - ax) / L
+    if (nx * sx + nz * sz < 0) {
+      nx = -nx
+      nz = -nz
+    }
+    lines.push({ a: [ax, az], b: [bx, bz], dx: (bx - ax) / L, dz: (bz - az) / L, nx, nz })
+  }
+  // 折点补角：往水侧拐的折点，两段各越过折点伸出（含闭合环首尾那个折点，见 SHORE_PARAPET_MITER_DEPTH）
+  const extA = lines.map(() => 0)
+  const extB = lines.map(() => 0)
+  for (let k = 0; k < lines.length && lines.length > 1; k++) {
+    const p = (k + lines.length - 1) % lines.length
+    const u = lines[p]
+    const v = lines[k]
+    if (Math.hypot(u.b[0] - v.a[0], u.b[1] - v.a[1]) > SHORE_CHAIN_EPS) continue
+    if (v.dx * u.nx + v.dz * u.nz <= 1e-6) continue
+    const cos = Math.max(-1, Math.min(1, u.dx * v.dx + u.dz * v.dz))
+    const e = Math.min(SHORE_PARAPET_MITER_MAX, SHORE_PARAPET_MITER_DEPTH * Math.tan(Math.acos(cos) / 2))
+    extB[p] = e
+    extA[k] = e
+  }
+  const out: ParapetLine[] = []
+  for (let k = 0; k < lines.length; k++) {
+    const { dx, dz, nx, nz } = lines[k]
+    const ax = lines[k].a[0] - dx * extA[k]
+    const az = lines[k].a[1] - dz * extA[k]
+    const bx = lines[k].b[0] + dx * extB[k]
+    const bz = lines[k].b[1] + dz * extB[k]
+    out.push({ a: [ax, az], b: [bx, bz], nx, nz })
+  }
+  return out
 }
 
 function padOf(x: number, z: number): string {
@@ -241,48 +308,10 @@ function shoreLineParapets(): ShoreParapet[] {
       }
     }
     const xz: XZ[] = pts.map(p => [p.x, p.z])
-    const keep = simplify(xz, SHORE_PARAPET_TOL)
-    // 折线段：端点、单位方向、朝水法向（各段岸线切口法向和定向）
-    const lines: { a: XZ; b: XZ; dx: number; dz: number; nx: number; nz: number }[] = []
-    for (let k = 0; k + 1 < keep.length; k++) {
-      const [ax, az] = xz[keep[k]]
-      const [bx, bz] = xz[keep[k + 1]]
-      const L = Math.hypot(bx - ax, bz - az)
-      if (L < 0.05) continue
-      let sx = 0
-      let sz = 0
-      for (let m = keep[k]; m < keep[k + 1]; m++) {
-        const [mx, mz] = shoreCutNormal(segs[m])
-        sx += mx
-        sz += mz
-      }
-      let nx = -(bz - az) / L
-      let nz = (bx - ax) / L
-      if (nx * sx + nz * sz < 0) {
-        nx = -nx
-        nz = -nz
-      }
-      lines.push({ a: [ax, az], b: [bx, bz], dx: (bx - ax) / L, dz: (bz - az) / L, nx, nz })
-    }
-    // 折点补角：往水侧拐的折点，两段各越过折点伸出（见 SHORE_PARAPET_MITER_DEPTH）
-    const extA = lines.map(() => 0)
-    const extB = lines.map(() => 0)
-    for (let k = 1; k < lines.length; k++) {
-      const u = lines[k - 1]
-      const v = lines[k]
-      if (u.b[0] !== v.a[0] || u.b[1] !== v.a[1]) continue
-      if (v.dx * u.nx + v.dz * u.nz <= 1e-6) continue
-      const cos = Math.max(-1, Math.min(1, u.dx * v.dx + u.dz * v.dz))
-      const e = Math.min(SHORE_PARAPET_MITER_MAX, SHORE_PARAPET_MITER_DEPTH * Math.tan(Math.acos(cos) / 2))
-      extB[k - 1] = e
-      extA[k] = e
-    }
-    for (let k = 0; k < lines.length; k++) {
-      const { dx, dz, nx, nz } = lines[k]
-      const ax = lines[k].a[0] - dx * extA[k]
-      const az = lines[k].a[1] - dz * extA[k]
-      const bx = lines[k].b[0] + dx * extB[k]
-      const bz = lines[k].b[1] + dz * extB[k]
+    for (const line of parapetChainLines(xz, segs.map(shoreCutNormal))) {
+      const [ax, az] = line.a
+      const [bx, bz] = line.b
+      const { nx, nz } = line
       const L = Math.hypot(bx - ax, bz - az)
       const pad = padOf((ax + bx) / 2 - nx * SHORE_PARAPET_PROBE, (az + bz) / 2 - nz * SHORE_PARAPET_PROBE)
       const n = Math.max(1, Math.ceil(L / SHORE_PARAPET_SEG))
@@ -298,15 +327,15 @@ function shoreLineParapets(): ShoreParapet[] {
 }
 
 /** 线段上从 from 往 to 走，第一个陆地点（0.05 m 精度）；全在水里返回 null。 */
-function firstLand(from: XZ, to: XZ): XZ | null {
-  if (!isWaterAt(from[0], from[1])) return from
+function firstLand(from: XZ, to: XZ, isWater: (x: number, z: number) => boolean = isWaterAt): XZ | null {
+  if (!isWater(from[0], from[1])) return from
   let lo = 0
   let hi = 1
-  if (isWaterAt(to[0], to[1])) return null
+  if (isWater(to[0], to[1])) return null
   const L = Math.hypot(to[0] - from[0], to[1] - from[1])
   while ((hi - lo) * L > 0.05) {
     const m = (lo + hi) / 2
-    if (isWaterAt(from[0] + (to[0] - from[0]) * m, from[1] + (to[1] - from[1]) * m)) lo = m
+    if (isWater(from[0] + (to[0] - from[0]) * m, from[1] + (to[1] - from[1]) * m)) lo = m
     else hi = m
   }
   return [from[0] + (to[0] - from[0]) * hi, from[1] + (to[1] - from[1]) * hi]
@@ -315,10 +344,22 @@ function firstLand(from: XZ, to: XZ): XZ | null {
 /**
  * 台边线段中点在陆上、墙脚（台外 3 m）入水的台边（collision.reliefWalls 按「临水」去掉的那几段）：台顶边照样立矮墙，
  * 端点落水的截到岸线。欧洲山城台北缘 x −46…−42、中国城湾东北角斜边首段。
+ * 台面与开口都按截断后的 a–b 中点判（墙实际立在 a–b）：台内 SHORE_PARAPET_PROBE 处不是城台台面（低垫 / 挡墙坡，同 terraceShoreCuts 判据）不立，
+ * 中点在下水口子里不立。参数默认取园区实数据；单测注入合成台边段 / 水面 / 台面 / 开口判定。
  */
-function edgeOverWaterParapets(): ShoreParapet[] {
+export function edgeOverWaterParapets(
+  segs: readonly { readonly a: XZ; readonly b: XZ; readonly pad: string }[] = padEdgeSegments(),
+  env: {
+    readonly isWater?: (x: number, z: number) => boolean
+    readonly terraceTop?: (x: number, z: number) => boolean
+    readonly opening?: (x: number, z: number) => string | null
+  } = {},
+): ShoreParapet[] {
+  const isWater = env.isWater ?? isWaterAt
+  const terraceTop = env.terraceTop ?? onTerraceTop
+  const opening = env.opening ?? shoreOpeningAt
   const out: ShoreParapet[] = []
-  for (const seg of padEdgeSegments()) {
+  for (const seg of segs) {
     const pad = RELIEF_PADS.find(p => p.id === seg.pad)
     if (!pad) continue
     const [ax, az] = seg.a
@@ -333,11 +374,13 @@ function edgeOverWaterParapets(): ShoreParapet[] {
       nx = -nx
       nz = -nz
     }
-    if (isWaterAt(mx, mz) || !isWaterAt(mx + nx * 3, mz + nz * 3)) continue
-    const a = firstLand(seg.a, [mx, mz])
-    const b = firstLand(seg.b, [mx, mz])
+    if (isWater(mx, mz) || !isWater(mx + nx * 3, mz + nz * 3)) continue
+    const a = firstLand(seg.a, [mx, mz], isWater)
+    const b = firstLand(seg.b, [mx, mz], isWater)
     if (!a || !b || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.2) continue
-    if (shoreOpeningAt(mx, mz)) continue
+    const cx = (a[0] + b[0]) / 2
+    const cz = (a[1] + b[1]) / 2
+    if (!terraceTop(cx - nx * SHORE_PARAPET_PROBE, cz - nz * SHORE_PARAPET_PROBE) || opening(cx, cz)) continue
     out.push({ a, b, nx, nz, pad: seg.pad })
   }
   return out

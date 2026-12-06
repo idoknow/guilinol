@@ -6,7 +6,7 @@ import { RELIEF_PARAPET_T, RELIEF_WALL_INNER, reliefObstacles, reliefWalls, reso
 import { reliefHeight } from './relief.ts'
 import { distToSegment } from './survey.ts'
 import { GRID, groundHeight, isWaterAt, landHeight, shoreDistance, terrainCache } from './terrain.ts'
-import { SHORE_PARAPET_MITER_DEPTH, SHORE_PARAPET_PROBE, shoreCutNormal, shoreCuts, shoreKind, shoreOpeningAt, shoreParapetWalls, terraceShoreCuts } from './shore-kind.ts'
+import { SHORE_PARAPET_MITER_DEPTH, SHORE_PARAPET_PROBE, edgeOverWaterParapets, onTerraceTop, parapetChainLines, shoreCutNormal, shoreCuts, shoreKind, shoreOpeningAt, shoreParapetWalls, terraceShoreCuts } from './shore-kind.ts'
 
 const { x0, z0, step, nx } = GRID
 
@@ -260,4 +260,101 @@ test('下水口子照旧能过：桥 / 栈道 / 浮桥 / 码头 / 栈台面上�
     }
   }
   assert.ok(n > 300, `桥 / 栈台取点 ${n}`)
+})
+
+test('矮墙折线化喂合成闭合岸线环：不坍缩成 0 段，首尾那个折点照样补角（池塘环、首尾在边中、岛环、首尾差 1e-9）', () => {
+  const m = SHORE_PARAPET_MITER_DEPTH
+  const ring = (start, waterInside, noise = 0) => {
+    const corners = [[0, 0], [4, 0], [4, 4], [0, 4]]
+    const loop = []
+    for (let e = 0; e < 4; e++) {
+      const [ax, az] = corners[e]
+      const [bx, bz] = corners[(e + 1) % 4]
+      for (let s = 0; s < 8; s++) loop.push([ax + ((bx - ax) * s) / 8, az + ((bz - az) * s) / 8])
+    }
+    const n = loop.length
+    const xz = []
+    for (let k = 0; k < n; k++) xz.push(loop[(start + k) % n])
+    xz.push([xz[0][0] + noise, xz[0][1] - noise])
+    const normals = []
+    for (let k = 0; k < n; k++) {
+      const [ax, az] = xz[k]
+      const [bx, bz] = xz[k + 1]
+      const L = Math.hypot(bx - ax, bz - az)
+      let nx = -(bz - az) / L
+      let nz = (bx - ax) / L
+      const toCenter = nx * (2 - (ax + bx) / 2) + nz * (2 - (az + bz) / 2)
+      if (waterInside ? toCenter < 0 : toCenter > 0) {
+        nx = -nx
+        nz = -nz
+      }
+      normals.push([nx, nz])
+    }
+    return { xz, normals }
+  }
+  const run = (start, waterInside, noise = 0) => {
+    const { xz, normals } = ring(start, waterInside, noise)
+    return parapetChainLines(xz, normals)
+  }
+  const lenOf = w => Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+  const nearPt = (p, q, eps, msg) => assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) <= eps, `${msg} (${p[0]}, ${p[1]}) vs (${q[0]}, ${q[1]})`)
+  const checkNormals = (lines, waterInside, label) => {
+    for (const w of lines) {
+      assert.ok(Math.abs(Math.hypot(w.nx, w.nz) - 1) < 1e-9, `${label} 法向长度`)
+      const mx = (w.a[0] + w.b[0]) / 2
+      const mz = (w.a[1] + w.b[1]) / 2
+      const dot = w.nx * (2 - mx) + w.nz * (2 - mz)
+      assert.ok(waterInside ? dot > 0.5 : dot < -0.5, `${label} 法向朝向 ${dot.toFixed(3)}`)
+    }
+  }
+
+  // 池塘环（水在环内）：四个 90° 角（含首尾折点）都补角
+  const pond = run(0, true, 0)
+  assert.equal(pond.length, 4, '池塘环不坍缩')
+  checkNormals(pond, true, '池塘环')
+  for (const w of pond) assert.ok(Math.abs(lenOf(w) - (4 + 2 * m)) < 1e-9, `池塘环段长 ${lenOf(w)}`)
+  nearPt(pond[0].a, [-m, 0], 1e-9, '池塘环首段起点补角')
+  nearPt(pond[3].b, [0, -m], 1e-9, '池塘环尾段终点补角')
+
+  // 首尾有 1e-9 浮点误差：照样闭合、首尾折点照样补角
+  const noisy = run(0, true, 1e-9)
+  assert.equal(noisy.length, 4, '首尾差 1e-9 不坍缩')
+  checkNormals(noisy, true, '首尾差 1e-9')
+  for (const w of noisy) assert.ok(Math.abs(lenOf(w) - (4 + 2 * m)) < 1e-6, `首尾差 1e-9 段长 ${lenOf(w)}`)
+  nearPt(noisy[0].a, [-m, 0], 1e-6, '首尾差 1e-9 首段起点补角')
+  nearPt(noisy[3].b, [0, -m], 1e-6, '首尾差 1e-9 尾段终点补角')
+
+  // 首尾在边中 (2, 0)：共线接缝不伸出，其余四角都伸出
+  const mid = run(4, true, 0)
+  assert.equal(mid.length, 5, '边中起环拆成 5 段')
+  checkNormals(mid, true, '边中起环')
+  nearPt(mid[0].a, [2, 0], 1e-6, '边中起首段起点不伸')
+  nearPt(mid[4].b, [2, 0], 1e-6, '边中起尾段终点不伸')
+  const total = mid.reduce((s, w) => s + lenOf(w), 0)
+  assert.ok(Math.abs(total - (16 + 8 * m)) < 1e-6, `边中起环总长 ${total}`)
+
+  // 岛环（水在环外）：每个角往陆侧拐，不补角
+  const island = run(0, false, 0)
+  assert.equal(island.length, 4, '岛环不坍缩')
+  checkNormals(island, false, '岛环')
+  for (const w of island) assert.ok(Math.abs(lenOf(w) - 4) < 1e-9, `岛环段长 ${lenOf(w)}`)
+})
+
+test('临水矮墙每段都立在城台台面边上、自己不压下水口子（台边入水段按截断后中点判开口、低垫边不立）', () => {
+  const { walls } = shoreTable()
+  assert.ok(walls.length >= 30, `临水矮墙 ${walls.length} 段`)
+  for (const w of walls) {
+    const mx = (w.a[0] + w.b[0]) / 2
+    const mz = (w.a[1] + w.b[1]) / 2
+    const tag = `${w.pad} (${mx.toFixed(1)}, ${mz.toFixed(1)})`
+    assert.equal(shoreOpeningAt(mx, mz), null, `${tag} 压在下水口子上`)
+    assert.ok(onTerraceTop(mx - w.nx * SHORE_PARAPET_PROBE, mz - w.nz * SHORE_PARAPET_PROBE), `${tag} 台内不是城台台面`)
+  }
+  // 合成半截入水台边段（远离园区）：原中点 x = −899 在陆上，b 端入水截到 x ≈ −898.9，实际墙段中点偏到 x ≈ −899.45
+  const edges = [{ a: [-900, -900], b: [-898, -900], pad: walls[0].pad }]
+  const isWater = (x, z) => Math.abs(z + 900) > 1 || x > -898.9
+  assert.equal(edgeOverWaterParapets(edges, { isWater, terraceTop: () => true, opening: () => null }).length, 1, '城台半入水台边段截到岸线立墙')
+  assert.equal(edgeOverWaterParapets(edges, { isWater, terraceTop: () => true, opening: x => (x < -899.2 ? 'pier' : null) }).length, 0, '截断后中点落进开口不立')
+  assert.equal(edgeOverWaterParapets(edges, { isWater, terraceTop: () => false, opening: () => null }).length, 0, '低垫 / 挡墙坡边不立')
+  assert.equal(edgeOverWaterParapets(edges, { isWater, terraceTop: x => x > -899.2, opening: () => null }).length, 0, '截断后中点身后不是台面不立')
 })
