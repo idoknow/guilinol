@@ -144,6 +144,11 @@
 ### NPC 先下（插件内做不到）
 - 游客下车由 `park/play/ride-flow.ts:572` 决定：`env.moving === null ? rideT >= o.rideS : moved && env.moving === false`。`env.moving` 在 `park/life/sim.ts:1155` 只给大型设施（`d.flow!.big ? rideMoving(...) : null`），卡丁车拿到 null，只能按 40 s 乘坐时长到点下车。插件的 `busy()` / 位姿钩子都不在这条路径上。
 - 建议（要改 `park/life/*`，本单不做）：给小型设施开一个插件可挂的 `moving(座位, t)`，sim.ts:1155 变成 `d.flow!.big ? rideMoving(...) : (rideMovingHook.get(d.id)?.(座位, rideClock()) ?? null)`。卡丁车挂 `race.pose` 的返回值（true = 在跑，false = 停在车位，null = 不归大奖赛管）。ride-flow 现成的 `moved && env.moving === false` 分支就会让 NPC 等车进位停稳再下。
+- **已做（12-05 V2 simflow）**：钩子表 `rideMovingHook` 放在 `play/ride-flow.ts`，本插件挂 `npc.ts` 的 `kartNpcMoving`。插件不自己调 `race.pose`（它有副作用），而是常驻包一层 `kartHelm.pose`，每帧把 karts.ts 问到的 V1 进度 u 和大奖赛返回值记进 `v1Log` / `raceLog`（固定数组，不分配）。钩子只读这些记录：
+  - 记录超过 0.5 s 没更新（车没画）→ null，照 rideS 计时；
+  - 大奖赛接管中 → 用它的返回值；
+  - 否则走 V1：`u < 时长 && 没回到车位` = 在跑。车位 5 的 V1 路线终点离车位 4.5 cm，`v1AtBay` 永远不成立，所以「u ≥ 时长」也算停稳。
+  - 下车时刻从「车还在跑道上，提前约 3–7 s」变成「停稳后 0.6 s」。时序全文见 `V1-RIDE-FLOW.md`「V2 上下车时序（12-05）」；`raceState().npc` 是钩子此刻对每辆车的回答。
 
 ### 预算
 0 DC / 0 △：只改绕圈车位姿，不加网格、不加材质。

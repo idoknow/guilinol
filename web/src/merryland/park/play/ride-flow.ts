@@ -329,6 +329,15 @@ export interface RiderEnv {
   ground(x: number, z: number): number
 }
 
+/**
+ * 小型设施（非 big）的「载具此刻在开」钩子：宿主每帧对 load / seating / ride / landed 段的 NPC 问一次 moving(座位号, t)。
+ * true = 这个座位的载具在开（不上座、坐着的等它开走、到点不下）；false = 停在站台（坐着的等发车、开过一趟的下车）；
+ * null = 不归钩子管（照 rideS 计时，行为同没挂钩子）。t = 宿主乘坐时钟（座位回调同一口径）。
+ * 插件 mount 时 rideMovingHook.set(项目 id, fn)、dispose 时删自己那条；钩子里不许分配对象。
+ */
+export type RideMovingFn = (slot: number, t: number) => boolean | null
+export const rideMovingHook = new Map<string, RideMovingFn>()
+
 export interface RiderOptions {
   /** 非大设施乘坐时长（rideDuration(cycleS)）。 */
   readonly rideS: number
@@ -347,6 +356,8 @@ export interface Rider {
   readonly rideT: number
   /** 队列 / 过闸轨道上离目标还差多少米（HUD / 卡住探针）。 */
   readonly gap: number
+  /** 排队中离队首还有多少米（放行只放走得到的人）；不在排队 = 0。 */
+  readonly left: number
   /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位。 */
   join(from: Readonly<Pose>, slot: number): boolean
   /** 队位变了（前面有人上车 / 离队）。 */
@@ -471,6 +482,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     get gap() {
       return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
+    },
+    get left() {
+      return stage === 'queue' ? Math.max(0, track.len - s) : 0
     },
     join(p, slot) {
       if (stage !== 'idle') return false
