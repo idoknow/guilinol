@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import {existsSync, readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {gunzipSync} from 'node:zlib'
-import {DEFAULT_ALL_RED_SEC, SIGNAL_DRIVER_RANK, SignalClock, SignalPlan} from '../web/src/traffic/signals.ts'
-import {Traffic} from '../web/src/traffic/sim.ts'
+globalThis.location = {search: '?trafficProgram=1'}
+const {DEFAULT_ALL_RED_SEC, SIGNAL_DRIVER_RANK, SignalClock, SignalPlan, citySignalClock, citySignalColor, citySignalState, citySignals, setCitySignalProgram} = await import('../web/src/traffic/signals.ts')
+const {SignalProgram, programFromSignals, trafficProgramFlag} = await import('../web/src/traffic/plan/program.ts')
+const {Traffic} = await import('../web/src/traffic/sim.ts')
 
 // Reference cycle arithmetic including the 2s all-red clearance between conflicting phases.
 function referencePhase(signal, lane, time) {
@@ -38,6 +40,18 @@ const synthetic = [
 ]
 const worldGraph = 'public/world/roads/graph.json.gz'
 const world = existsSync(worldGraph) ? JSON.parse(gunzipSync(readFileSync(worldGraph))).signals : []
+const expectedGroupsPath = 'pipeline/traffic/expected-groups.json'
+
+test('18 controller grouping expectations (report-only until IDOK-1061 lands)', () => {
+  if (!existsSync(expectedGroupsPath)) {
+    console.log(`REPORT ONLY: ${expectedGroupsPath} is not present; IDOK-1061 expected-group data has not landed`)
+    return
+  }
+  const data = JSON.parse(readFileSync(expectedGroupsPath, 'utf8'))
+  const groups = Array.isArray(data) ? data : data.groups ?? data.expectedGroups
+  assert.ok(Array.isArray(groups), `${expectedGroupsPath} must contain an array or groups[]`)
+  assert.equal(groups.length, 18, 'the acceptance table must cover 18 expected groups')
+})
 
 test('SignalPlan.color matches the legacy sim arithmetic for every signal, lane and sampled second', () => {
   const signals = [...synthetic, ...world]
@@ -104,6 +118,58 @@ test('SignalClock takes time from the best-ranked driver that is ticking, never 
   assert.equal(street.advance(Number.NaN), true)
   assert.equal(street.advance(-1), true)
   near(4 + 1 / 60, 'bad dt never moves the clock')
+})
+
+test('SignalProgram selects a controller segment before phase modulo and shares phase across its nodes', () => {
+  const fixture = JSON.parse(readFileSync('scripts/fixtures/traffic/signal-program.json', 'utf8'))
+  assert.equal(fixture.format, 'signal-program-fixture-v1')
+  const program = new SignalProgram(fixture.controllers)
+  const phases = fixture.controllers[0].segments[0].specs[0].phases
+  const reference = new SignalPlan([{node: 100, group: 100, offset: 0, phases}])
+  assert.equal(program.size, 2)
+  assert.equal(program.controllerId(100), program.controllerId(101))
+  assert.equal(program.planVersion(100), fixture.controllers[0].planVersion)
+  assert.deepEqual({...program.state(100, 12)}, {phase: 0, color: 'green', remaining: 18, cycle: 46})
+  assert.equal(program.state(100, 11.95)?.phase, 1, 'before segmentStart uses deterministic cycle wrap')
+  for (let frame = 0; frame < 46 * 3 * 20; frame++) {
+    const now = 12 + frame * 0.05
+    assert.deepEqual({...program.state(100, now)}, {...program.state(101, now)}, `shared controller at ${now}`)
+    assert.equal(program.color(100, 10, now), reference.color(100, 10, now - 12))
+  }
+  assert.equal(trafficProgramFlag(''), false)
+  assert.equal(trafficProgramFlag('?trafficProgram=1'), true)
+  const invalid = new SignalProgram([{...fixture.controllers[0], controllerId: 'invalid', segments: [{
+    segmentStart: 0,
+    specs: [
+      {node: 100, group: 100, offset: 0, phases},
+      {node: 101, group: 100, offset: 1, phases},
+    ],
+  }]}])
+  assert.equal(invalid.size, 0, 'nodes in one controller cannot carry different clocks/phase timings')
+})
+
+test('programFromSignals groups topology fields and leaves missing intersection rows on the legacy plan path', () => {
+  const enriched = [
+    {node: 100, group: 100, offset: 0, intersection: 'crossing-A', phaseId: 'ns', tod: 'day', phases: [{lanes: [10], green: 18, yellow: 3}, {lanes: [20], green: 18, yellow: 3}]},
+    {node: 101, group: 100, offset: 0, intersection: 'crossing-A', phaseId: 'ew', tod: 'day', phases: [{lanes: [11], green: 18, yellow: 3}, {lanes: [21], green: 18, yellow: 3}]},
+    {node: 200, group: 200, offset: 7, phases: [{lanes: [30], green: 20, yellow: 3}, {lanes: [31], green: 20, yellow: 3}]},
+  ]
+  const program = programFromSignals(enriched)
+  const legacy = new SignalPlan(enriched)
+  citySignals.add(enriched)
+  setCitySignalProgram(program)
+  assert.equal(program.controllerId(100), 'crossing-A')
+  assert.equal(program.controllerId(101), 'crossing-A')
+  assert.equal(program.controllerId(200), null, 'no intersection field means no program entry')
+  for (let tick = 0; tick <= 3 * 46 * 20; tick++) {
+    const now = tick * 0.05
+    citySignalClock.now = now
+    assert.equal(program.state(200, now), null)
+    assert.equal(citySignalColor(200, 30), legacy.color(200, 30, now), `legacy color fallback t=${now}`)
+    assert.deepEqual({...citySignalState(200)}, {...legacy.state(200, now)}, `legacy state fallback t=${now}`)
+    assert.equal(citySignalColor(100, 10), program.color(100, 10, now), `topology plan enabled t=${now}`)
+  }
+  setCitySignalProgram(null)
 })
 
 test('Traffic reads lights at time + signalShift, so every sim can follow the one clock', () => {

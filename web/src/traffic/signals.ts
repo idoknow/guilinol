@@ -8,6 +8,8 @@
 //
 // The module is pure TypeScript with no three.js or DOM dependency, so node tests import it directly.
 
+import {trafficProgramFlag} from './plan/flag.ts'
+
 export type SignalColor = 'green' | 'yellow' | 'red'
 export type SignalPhaseSpec = {lanes: number[], green: number, yellow: number, allRed?: number}
 export type SignalSpec = {node: number, group: number, offset: number, phases: SignalPhaseSpec[]}
@@ -25,6 +27,23 @@ export type SignalState = {
   remaining: number
   /** Full cycle length in seconds. */
   cycle: number
+}
+
+type CitySignalProgram = {
+  state(node: number, clockNow: number, out?: SignalState): SignalState | null
+  color(node: number, lane: number, clockNow: number): SignalColor | null
+}
+
+let stagedSignalProgram: CitySignalProgram | null = null
+const stagedSignalFlag = trafficProgramFlag()
+
+/** Install the controller programme data; evaluation remains legacy unless ?trafficProgram=1. */
+export function setCitySignalProgram(program: CitySignalProgram | null): void {
+  stagedSignalProgram = program
+}
+
+function useStagedSignalProgram(): boolean {
+  return stagedSignalProgram !== null && stagedSignalFlag
 }
 
 type Compiled = {
@@ -198,11 +217,19 @@ export const citySignals = new SignalPlan()
 
 /** Colour for a lane at a signalised node right now; `null` when the node is not loaded. */
 export function citySignalColor(node: number, lane: number): SignalColor | null {
+  if (useStagedSignalProgram()) {
+    const color = stagedSignalProgram!.color(node, lane, citySignalClock.now)
+    if (color !== null) return color
+  }
   return citySignals.color(node, lane, citySignalClock.now)
 }
 
 /** Active phase at a signalised node right now; `null` when the node is not loaded. */
 export function citySignalState(node: number, out?: SignalState): SignalState | null {
+  if (useStagedSignalProgram()) {
+    const state = stagedSignalProgram!.state(node, citySignalClock.now, out)
+    if (state !== null) return state
+  }
   return citySignals.state(node, citySignalClock.now, out)
 }
 

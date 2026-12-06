@@ -6,7 +6,11 @@ import {glHookScript} from './gl-perf.mjs'
 import {telemetryPreview} from './telemetry-preview.mjs'
 
 const MB = 1048576
-const SPOT_TIMEOUT_MS = 240_000
+const SPOT_TIMEOUT_MS = envNumber('PERF_SPOT_TIMEOUT', 240_000)
+const WAIT_TIMEOUT_MS = envNumber('PERF_WAIT_TIMEOUT', 120_000)
+const RENDER_RANGE = process.env.PERF_RENDER_RANGE === undefined || process.env.PERF_RENDER_RANGE === ''
+  ? null
+  : envNumber('PERF_RENDER_RANGE', 1)
 const QUERY = 'verify&solo=1&flow=0&time=17&traffic=1'
 // Optional directory laid out like the site root (`<dir>/world/roads/<cell>.json.gz`). Road cells found
 // there replace the build's own, e.g. to measure with production road data when the local world is older.
@@ -91,6 +95,16 @@ function p95(values) {
   return sorted.length ? round(percentile(sorted, 0.95)) : null
 }
 
+function percentiles(values) {
+  if (!Array.isArray(values)) return null
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  return sorted.length ? {
+    p50: round(percentile(sorted, 0.5)),
+    p95: round(percentile(sorted, 0.95)),
+    p99: round(percentile(sorted, 0.99)),
+  } : null
+}
+
 function fmt(value, digits = 2) {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '-'
 }
@@ -127,6 +141,11 @@ function mergeRuns(results) {
   if (merged.trafficStepPartsP95) {
     merged.trafficStepPartsP95 = Object.fromEntries(
       Object.keys(merged.trafficStepPartsP95).map(key => [key, median(good.map(result => result.trafficStepPartsP95?.[key]))]),
+    )
+  }
+  if (merged.trafficTick) {
+    merged.trafficTick = Object.fromEntries(
+      ['p50', 'p95', 'p99'].map(key => [key, median(good.map(result => result.trafficTick?.[key]))]),
     )
   }
   for (const key of ['consoleErrors', 'pageErrors', 'failedRequests']) merged[key] = results.flatMap(result => result[key] ?? [])
@@ -254,8 +273,9 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
     await cdp.send('Performance.enable')
     await cdp.send('Emulation.setCPUThrottlingRate', {rate: profile.cpuRate})
 
-    await page.goto(`${baseUrl}/?${QUERY}`, {timeout: 120_000})
-    await page.waitForFunction(() => Boolean(window.viewer?.walk?.active), null, {timeout: 120_000})
+    await page.goto(`${baseUrl}/?${QUERY}`, {timeout: WAIT_TIMEOUT_MS})
+    await page.waitForFunction(() => Boolean(window.viewer?.walk?.active), null, {timeout: WAIT_TIMEOUT_MS})
+    if (RENDER_RANGE !== null) await page.evaluate(range => window.viewer.setRenderRange(range, false), RENDER_RANGE)
 
     // Teleport walker to the fixed spot and pin the camera each walk tick.
     await page.evaluate(
@@ -298,7 +318,7 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
         })
       },
       null,
-      {timeout: 120_000},
+      {timeout: WAIT_TIMEOUT_MS},
     )
 
     // Street traffic loads its road cell asynchronously; sampling before that measures an empty city.
@@ -469,6 +489,8 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
       gcDrops: sample.hasMem ? sample.gcDrops : null,
       gcDropMB: sample.hasMem ? round(sample.gcDropBytes / MB) : null,
       trafficStepP95: p95(sample.stepMs),
+      // The fixedUpdate simulation sample in traffic/index.ts, in milliseconds per traffic tick.
+      trafficTick: percentiles(sample.stepMs),
       trafficContactP95: p95(sample.contactMs),
       trafficStepPartsP95: sample.stepParts
         ? Object.fromEntries(Object.entries(sample.stepParts).map(([k, v]) => [k, p95(v)]))
@@ -511,7 +533,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
     `- Browser: \`${report.browser}\``,
     `- Renderer: \`${report.renderer}\``,
     `- Build: \`${buildText}\``,
-    `- Settle: \`${report.settleMs}ms\` | Sample: \`${report.sampleMs}ms\`${report.runs > 1 ? ` | Runs: \`${report.runs}\`（表内为各轮中位数）` : ''}${report.hot ? ' | 带剖析采样，FPS 偏低，不用于前后对比' : ''}`,
+    `- Settle: \`${report.settleMs}ms\` | Sample: \`${report.sampleMs}ms\`${report.renderRange !== null ? ` | Render range: \`${report.renderRange}\`` : ''}${report.runs > 1 ? ` | Runs: \`${report.runs}\`（表内为各轮中位数）` : ''}${report.hot ? ' | 带剖析采样，FPS 偏低，不用于前后对比' : ''}`,
     ...(report.worldOverlay ? [`- Road cells overlay: \`${report.worldOverlay}\``] : []),
     '',
   ]
@@ -522,7 +544,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
     lines.push(
       `## ${profileName} (${cfg.viewport.width}x${cfg.viewport.height}, dpr ${cfg.deviceScaleFactor}, cpu ${cfg.cpuRate}x)`,
       '',
-      '| 机位 | FPS | 帧 ms 均值/P95/最大 | 主线程 ms/帧 | 脚本 ms/帧 | draw call | 三角形(万) | 车 | 人 | 分配 MB/s | GC 次数 | traffic step P95 |',
+      '| 机位 | FPS | 帧 ms 均值/P95/最大 | 主线程 ms/帧 | 脚本 ms/帧 | draw call | 三角形(万) | 车 | 人 | 分配 MB/s | GC 次数 | trafficTick P50/P95/P99 (ms) |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     )
     const notes = []
@@ -536,7 +558,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
         const frameTriple = `${fmt(m.frameMsMean)} / ${fmt(m.frameMsP95)} / ${fmt(m.frameMsMax)}`
         const trisWan = typeof m.trianglesAvg === 'number' ? fmt(m.trianglesAvg / 10000) : '-'
         lines.push(
-          `| ${spot.label} (${spot.id}) | ${fmt(m.fps)} | ${frameTriple} | ${fmt(m.mainThreadMsPerFrame)} | ${fmt(m.scriptMsPerFrame)} | ${fmt(m.drawCallsAvg)} | ${trisWan} | ${fmt(m.motorsAvg)} | ${fmt(m.pedestriansAvg)} | ${fmt(m.allocMBps)} | ${m.gcDrops ?? '-'} | ${fmt(m.trafficStepP95)} |`,
+          `| ${spot.label} (${spot.id}) | ${fmt(m.fps)} | ${frameTriple} | ${fmt(m.mainThreadMsPerFrame)} | ${fmt(m.scriptMsPerFrame)} | ${fmt(m.drawCallsAvg)} | ${trisWan} | ${fmt(m.motorsAvg)} | ${fmt(m.pedestriansAvg)} | ${fmt(m.allocMBps)} | ${m.gcDrops ?? '-'} | ${m.trafficTick ? `${fmt(m.trafficTick.p50)} / ${fmt(m.trafficTick.p95)} / ${fmt(m.trafficTick.p99)}` : '-'} |`,
         )
       }
       if (m?.failedRuns?.length) {
@@ -664,6 +686,7 @@ try {
     worldOverlay: WORLD_OVERLAY,
     settleMs: SETTLE_MS,
     sampleMs: SAMPLE_MS,
+    renderRange: RENDER_RANGE,
     runs: RUNS,
     hot: HOT,
     profiles: {},

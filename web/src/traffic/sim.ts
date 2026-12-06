@@ -324,6 +324,7 @@ export type Actor = {
   track:Track,dist:number,speed:number,pace?:number,kind:'car'|'scooter'|'person',down:number,dodge:number,
   x:number,y:number,z:number,yaw:number,scale:number,leaving:boolean,halfWidth:number,halfLength:number,height:number,
   holdUntil?:number,waitingFor?:Actor,waitingSince?:number,waitingAtGate?:boolean,waitingForSignal?:boolean,squeeze?:number,backing?:boolean,
+  lastSignalStopGroup?:number,signalStopActiveGroup?:number,
   violation?:TrafficViolation,violations?:ActiveTrafficViolation[],violationMask?:number,vehicleSubtype?:VehicleSubtype,stoppedUntil?:number,cited?:boolean,
   laneCompliant?:boolean,encroachmentKind?:LaneEncroachmentKind,encroachOffset?:number,
   wrongWay?:boolean,redLightActive?:boolean,redLightTrailDist?:number,
@@ -1180,6 +1181,10 @@ export class Traffic {
   time=0
   crossed=0
   stopped=0
+  /** Diagnostic count of a vehicle stopping again at the same junction group in one simulation run. */
+  readonly signalDoubleStops=new Map<number,number>()
+  /** Diagnostic count of distinct stop episodes per junction group. */
+  readonly signalStopsByGroup=new Map<number,number>()
   pedCrossed=0
   pedStopped=0
   transitions=0
@@ -4846,6 +4851,7 @@ export class Traffic {
       const sigTrack=!person&&!reverse
         ?(track.signalControlled?track:track.downstreamSignalTrack)
         :undefined
+      if(actor.signalStopActiveGroup!==undefined&&(!sigTrack||actor.speed>0.1||(sigTrack.junctionGroup??sigTrack.to)!==actor.signalStopActiveGroup))actor.signalStopActiveGroup=undefined
       const sigPhase=sigTrack?this.phase(sigTrack):'green'
       const distToLine=sigTrack
         ?(sigTrack===track
@@ -4891,9 +4897,19 @@ export class Traffic {
             const gap=Math.max(0,distToLine-0.35)
             const limit=gap<=0.06?0:Math.min(gap,Math.sqrt(2*3.4*gap)*dt)
             if(advance>gap&&sigPhase!=='green')this.stopped++
+            const atStopLine=sigPhase!=='green'&&gap<=0.08&&actor.speed<=0.1
+            if(atStopLine&&actor.signalStopActiveGroup!==grpId){
+              this.signalStopsByGroup.set(grpId,(this.signalStopsByGroup.get(grpId)??0)+1)
+              if(actor.lastSignalStopGroup===grpId)this.signalDoubleStops.set(grpId,(this.signalDoubleStops.get(grpId)??0)+1)
+              actor.lastSignalStopGroup=grpId
+              actor.signalStopActiveGroup=grpId
+            }else if(!atStopLine&&actor.signalStopActiveGroup===grpId&&(!mustHoldAtStopLine||actor.speed>0.1)){
+              actor.signalStopActiveGroup=undefined
+            }
             if(limit<1e-6&&exitBlocker)actor.waitingFor=exitBlocker
             advance=Math.min(advance,limit)
           }
+          if(!mustHoldAtStopLine)actor.signalStopActiveGroup=undefined
         }
       }
       if(hasRedLight){
