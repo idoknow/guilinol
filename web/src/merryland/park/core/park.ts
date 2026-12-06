@@ -1305,6 +1305,8 @@ export function createPark(): ParkScene {
       festive.step(player.x, player.z)
       perimeter.step(player.x, player.z)
       crowd.step(dt, viewOf(), night)
+      // 人群骨骼 / 烘焙实例本帧已摆定：插件在这之后覆写 NPC 姿态（寻宝挖铲），不实现 postCrowd 的插件零影响
+      mods.postCrowd?.(dt, t, night)
       stepAudio(dt, t, night)
     },
     render(renderer) {

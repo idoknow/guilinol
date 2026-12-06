@@ -7,13 +7,15 @@
  * - 75 s 或真宝挖光结束，按箱数名次发奖券（与小游戏同一个钱包 / 成就键）。
  * - 彩蛋：有时埋着一只假宝箱，盖一开小螃蟹蹦出来横着溜走；第一次挖到解锁成就、奖券 +2。
  * - V2：挖的人手边一把铲子（2–3 下铲沙起落，挖完收起）；收局卷轴卷起、热度印不再显示，下一局开局再展开。
- * - V2 收尾二：本机挖的时候借 player.poseArms() 两手握杆（arm-ik.ts），下一帧宿主自动还原；NPC 是人群烘焙件，手不跟。
+ * - V2 收尾二：本机挖的时候借 player.poseArms() 两手握杆（arm-ik.ts），下一帧宿主自动还原。
+ * - V2-DIG：本机挖铲弯腰下蹲（poseTorso）；NPC 在 postCrowd（crowd.step 之后）握铲——占到真身槽的 GLOL NPC 弯腰 + 两手 IK，烘焙 / 方块近模把铲子贴到右掌心、左臂抬去握杆（移动档全走这条）；借的骨下一帧 step 开头还原。
  * - 只新建 park/extras/treasure/ 下文件；共享框架只读（mods/host.ts 自动收集）。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
 import type { ModCtx, ModHud, ModInstance, ModToast, ParkMod } from '../../mods/host.ts'
 import type { ArmChain, ParkPlayer } from '../../player.ts'
+import { crowdPoseOf } from '../../life/crowd.ts'
 import { createSessionRoom, type ResultRow, type RoomEvent } from '../../play/session-room.ts'
 import { npcName, rewardFor } from '../../play/minigame.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
@@ -23,7 +25,8 @@ import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
 import { HUNT, HUNT_ROOM, createTreasureHunt, rollScroll, scrollOpen, sealHeat, type HuntFx, type TreasureHunt } from './rules.ts'
 import { BOARD, DIG_REACH, FIELD, LEAVE_M, MOUNDS, SHOW_M, boardFront, lobbySpot } from './sites.ts'
 import { createTreasureView, type Digger, type GripFn } from './view.ts'
-import { armReach, gripShovel, palmOf } from './arm-ik.ts'
+import type { ShovelPose } from './shovel.ts'
+import { armReach, createBoneLease, digBend, glolRigOf, gripBaked, gripShovelWithBody, palmOf, type BakedGrip, type DigBend } from './arm-ik.ts'
 import { createTreasureScroll } from './scroll.ts'
 
 const ME = 'me'
@@ -214,18 +217,33 @@ function mount(ctx: ModCtx): ModInstance {
     }
     return out
   }
-  /** 探针：握铲帧数、铲子被手挪的距离（本帧 / 峰值）、右臂长、是不是 GLOL 骨链。 */
-  const gripStat = { n: 0, shift: 0, max: 0, reach: 0, glol: false, sh: 0, rgap: 0, lgap: 0 }
+  /** 探针：握铲帧数、铲子被手挪的距离（本帧 / 峰值）、右臂长、是不是 GLOL 骨链、弯腰 / 下蹲峰值。 */
+  const gripStat = { n: 0, shift: 0, max: 0, reach: 0, glol: false, sh: 0, rgap: 0, lgap: 0, pitch: 0, crouch: 0 }
+  const npcStat = { rig: 0, baked: 0, rshift: 0, rgap: 0, lgap: 0, bshift: 0, blgap: 0, bswing: 0 }
   const _v = new THREE.Vector3()
   const _o = new THREE.Vector3()
   const _ax = new THREE.Vector3()
-  /** 本机握铲：右手握杆、左手握横把，够不着就让铲子顺到手里（NPC 不摆）。 */
-  const gripOf: GripFn = (id, m, handleY, w) => {
-    // w≈0（拔铲首帧 / 收铲末帧）gripShovel 本来就不摆，别白借骨
+  const _hd = new THREE.Vector3()
+  const myBend: DigBend = { pitch: 0, crouch: 0, twist: 0 }
+  const npcLease = createBoneLease()
+  const npcBend: DigBend = { pitch: 0, crouch: 0, twist: 0 }
+  const bakedOut: BakedGrip = { shift: 0, lgap: 0, raise: 0, swing: 0 }
+  /** 手掌心离铲杆轴线的垂直距离（m，复用 _v / _o / _ax）。 */
+  const gapOf = (c: ArmChain, m: THREE.Matrix4): number => {
+    _o.setFromMatrixPosition(m)
+    _ax.setFromMatrixColumn(m, 1).normalize()
+    palmOf(c, _v).sub(_o)
+    return _v.addScaledVector(_ax, -_v.dot(_ax)).length()
+  }
+  /** 本机握铲：弯腰下蹲 + 右手握杆、左手握横把，够不着就让铲子顺到手里（NPC 在 postCrowd 里握）。 */
+  const gripOf: GripFn = (id, m, handleY, w, pose) => {
+    // w≈0（拔铲首帧 / 收铲末帧）本来就不摆，别白借骨
     if (id !== ME || w <= 1e-4) return
     const arms = pl.poseArms()
     if (!arms) return
-    const d = gripShovel(arms, pl.heading, m, handleY, w)
+    const torso = pl.poseTorso()
+    digBend(pose.up, pose.twist, w, myBend)
+    const d = gripShovelWithBody(arms, torso, pl.heading, m, handleY, w, myBend)
     if (verify) {
       gripStat.n++
       gripStat.shift = d
@@ -233,16 +251,48 @@ function mount(ctx: ModCtx): ModInstance {
       gripStat.reach = armReach(arms.right)
       gripStat.glol = arms.right.lower !== null
       gripStat.sh = arms.right.upper.getWorldPosition(_v).y - pl.pose().y
-      // 两手掌心离杆轴多远（m）
-      _o.setFromMatrixPosition(m)
-      _ax.setFromMatrixColumn(m, 1).normalize()
-      const gap = (c: ArmChain) => {
-        palmOf(c, _v).sub(_o)
-        return _v.addScaledVector(_ax, -_v.dot(_ax)).length()
-      }
-      gripStat.rgap = Math.max(gripStat.rgap, gap(arms.right))
-      gripStat.lgap = Math.max(gripStat.lgap, gap(arms.left))
+      gripStat.rgap = Math.max(gripStat.rgap, gapOf(arms.right, m))
+      gripStat.lgap = Math.max(gripStat.lgap, gapOf(arms.left, m))
+      gripStat.pitch = Math.max(gripStat.pitch, myBend.pitch)
+      gripStat.crouch = Math.max(gripStat.crouch, myBend.crouch)
     }
+  }
+  /** NPC 握铲（postCrowd：crowd.step 之后）：占真身槽走弯腰 + 两手 IK，烘焙 / 方块近模贴右掌心并抬左臂。 */
+  const gripNpc = (id: string, m: THREE.Matrix4, handleY: number, w: number, pose: ShovelPose): boolean => {
+    if (id === ME || w <= 1e-4) return false
+    const bridge = crowdPoseOf(ctx.agents)
+    const b = borrower.get(id)
+    if (!bridge || !b) return false
+    const rigObj = bridge.rigOf(b.agent.id)
+    const rig = rigObj ? glolRigOf(rigObj) : null
+    if (rigObj && rig) {
+      for (let i = 0; i < rig.bones.length; i++) npcLease.lend(rig.bones[i]!)
+      const slot = rigObj.parent ?? rigObj
+      slot.updateWorldMatrix(true, false)
+      _hd.setFromMatrixColumn(slot.matrixWorld, 2)
+      const heading = Math.atan2(_hd.x, _hd.z)
+      digBend(pose.up, pose.twist, w, npcBend)
+      const shift = gripShovelWithBody(rig.arms, rig.torso, heading, m, handleY, w, npcBend)
+      if (verify) {
+        npcStat.rig++
+        npcStat.rshift = Math.max(npcStat.rshift, shift)
+        npcStat.rgap = Math.max(npcStat.rgap, gapOf(rig.arms.right, m))
+        npcStat.lgap = Math.max(npcStat.lgap, gapOf(rig.arms.left, m))
+      }
+      return true
+    }
+    const near = bridge.nearOf(b.agent.id)
+    if (near) {
+      gripBaked(near.mesh, near.gait, near.index, m, handleY, w, bakedOut)
+      if (verify) {
+        npcStat.baked++
+        npcStat.bshift = Math.max(npcStat.bshift, bakedOut.shift)
+        npcStat.blgap = Math.max(npcStat.blgap, bakedOut.lgap)
+        npcStat.bswing = Math.max(npcStat.bswing, bakedOut.swing)
+      }
+      return true
+    }
+    return false
   }
   const whereOf = (id: string): readonly [number, number, number] | null => {
     if (id === ME) return [pl.x, pl.z, pl.heading]
@@ -313,6 +363,7 @@ function mount(ctx: ModCtx): ModInstance {
       return false
     },
     step(dtIn) {
+      npcLease.restore()
       const dt = paused ? 0 : dtIn
       const blocked = ctx.blocked()
       const px = pl.x
@@ -393,8 +444,12 @@ function mount(ctx: ModCtx): ModInstance {
         if (freezeIn < 0) paused = true
       }
     },
+    postCrowd() {
+      if (group.visible) view.regrip(gripNpc)
+    },
     takeToast: () => toasts.shift() ?? null,
     reset() {
+      npcLease.restore()
       borrower.release(room.abort())
       borrower.releaseAll()
       game = null
@@ -449,10 +504,45 @@ function mount(ctx: ModCtx): ModInstance {
       /** 握铲统计（读完峰值清零）。 */
       grip() {
         const f = (v: number) => +v.toFixed(3)
-        const r = { ...gripStat, shift: f(gripStat.shift), max: f(gripStat.max), reach: f(gripStat.reach), sh: f(gripStat.sh), rgap: f(gripStat.rgap), lgap: f(gripStat.lgap) }
+        const r = {
+          ...gripStat,
+          shift: f(gripStat.shift),
+          max: f(gripStat.max),
+          reach: f(gripStat.reach),
+          sh: f(gripStat.sh),
+          rgap: f(gripStat.rgap),
+          lgap: f(gripStat.lgap),
+          pitch: f(gripStat.pitch),
+          crouch: f(gripStat.crouch),
+        }
         gripStat.max = 0
         gripStat.rgap = 0
         gripStat.lgap = 0
+        gripStat.pitch = 0
+        gripStat.crouch = 0
+        return r
+      },
+      /** NPC 握铲统计（读完全部清零）。 */
+      npcGrip() {
+        const f = (v: number) => +v.toFixed(3)
+        const r = {
+          rig: npcStat.rig,
+          baked: npcStat.baked,
+          rshift: f(npcStat.rshift),
+          rgap: f(npcStat.rgap),
+          lgap: f(npcStat.lgap),
+          bshift: f(npcStat.bshift),
+          blgap: f(npcStat.blgap),
+          bswing: f(npcStat.bswing),
+        }
+        npcStat.rig = 0
+        npcStat.baked = 0
+        npcStat.rshift = 0
+        npcStat.rgap = 0
+        npcStat.lgap = 0
+        npcStat.bshift = 0
+        npcStat.blgap = 0
+        npcStat.bswing = 0
         return r
       },
       /** 从沙地外 dist 米、方位角 ang（弧度，0 = 南 +z）看沙地：teleportInPark 参数。 */

@@ -45,6 +45,7 @@ import {
 import { PHOTO_BOOM, clampPhotoOrbit, type PhotoFrame, type PhotoOrbit } from './play/photo.ts'
 import { followFeet, playerMaxSpeed } from './life/gait-rules.ts'
 import { onStair } from './relief.ts'
+import { createBoneLease } from './extras/treasure/arm-ik.ts'
 
 type Dir = 'f' | 'b' | 'l' | 'r'
 
@@ -190,6 +191,23 @@ export interface ArmChain {
 export interface ArmPair {
   readonly right: ArmChain
   readonly left: ArmChain
+}
+
+/** 一条腿（GLOL thigh / calf / foot；`ParkPlayer.poseTorso()` 借出，下蹲时屈膝保脚贴地）。 */
+export interface LegChain {
+  readonly upper: THREE.Object3D
+  readonly lower: THREE.Object3D
+  readonly foot: THREE.Object3D
+}
+
+/**
+ * IDOK-644 V2-DIG 可临时摆的躯干（`ParkPlayer.poseTorso()` 借出）：root = 骨盆（GLOL pelvis）/ 方块身体（可下移 + 前倾），
+ * spine = 胸椎（GLOL spine_02，分摊弯腰；方块 null），legs = 两腿（方块小人腿挂在 root 上、不跟身体，空数组 = 不下蹲）。
+ */
+export interface TorsoChain {
+  readonly root: THREE.Object3D
+  readonly spine: THREE.Object3D | null
+  readonly legs: readonly LegChain[]
 }
 
 /** 方块小人肩枢轴 → 手球心（局部 m，见 makeAvatar 的 arm()）。 */
@@ -370,10 +388,12 @@ export class ParkPlayer {
   private glol: GlolPlayerHandle | null = null
   private glolLoad: Promise<boolean> | null = null
   private disposed = false
-  /** poseArms 口子：借出的手臂链（按 GLOL 是否在场缓存）、借出前的骨骼朝向、本帧是否借过。 */
+  /** poseArms / poseTorso 口子：借出的手臂 / 躯干链（按 GLOL 是否在场缓存）、借出前的骨骼姿态（position + quaternion）、本帧借过哪些。 */
   private arms: { glol: GlolPlayerHandle | null; pair: ArmPair | null } | null = null
-  private readonly armRest: { o: THREE.Object3D; q: THREE.Quaternion }[] = []
+  private torso: { glol: GlolPlayerHandle | null; chain: TorsoChain | null } | null = null
+  private readonly poseRest = createBoneLease()
   private armsPosed = false
+  private torsoPosed = false
   /** 跟拍臂长平滑（cam-clear.ts）。 */
   private readonly smooth = new BoomSmoother(MLD_PLAYER.follow)
   private readonly arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
@@ -483,19 +503,53 @@ export class ParkPlayer {
     if (!pair) return null
     if (!this.armsPosed) {
       this.armsPosed = true
-      let i = 0
-      for (const c of [pair.right, pair.left]) {
-        for (const o of [c.upper, c.lower, c.hand]) {
-          if (!o) continue
-          const slot = this.armRest[i] ?? (this.armRest[i] = { o, q: new THREE.Quaternion() })
-          slot.o = o
-          slot.q.copy(o.quaternion)
-          i++
-        }
+      for (let k = 0; k < 2; k++) {
+        const c = k === 0 ? pair.right : pair.left // 不建数组字面量：挖铲时每帧都走这里（V2-DIG 每帧 0 分配）
+        this.poseRest.lend(c.upper)
+        if (c.lower) this.poseRest.lend(c.lower)
+        if (c.hand) this.poseRest.lend(c.hand)
       }
-      this.armRest.length = i
     }
     return pair
+  }
+
+  /**
+   * IDOK-644 V2-DIG 躯干姿态覆盖口子（可选，默认不生效）：插件本帧要弯腰下蹲（寻宝挖铲）时调用，借出骨盆 / 胸椎 / 两腿随便摆
+   * （position + quaternion 都可改）；下一帧动画求值前宿主和 poseArms 同一段还原，不借就什么都不发生。调用时机同 poseArms。
+   */
+  poseTorso(): TorsoChain | null {
+    if (this.disposed || this.concealed) return null
+    if (!this.torso || this.torso.glol !== this.glol) this.torso = { glol: this.glol, chain: this.torsoChain() }
+    const chain = this.torso.chain
+    if (!chain) return null
+    if (!this.torsoPosed) {
+      this.torsoPosed = true
+      this.poseRest.lend(chain.root)
+      if (chain.spine) this.poseRest.lend(chain.spine)
+      for (const l of chain.legs) {
+        this.poseRest.lend(l.upper)
+        this.poseRest.lend(l.lower)
+        this.poseRest.lend(l.foot)
+      }
+    }
+    return chain
+  }
+
+  /** 躯干链：GLOL 按主城骨名取（pelvis / spine_02 / thigh·calf·foot），方块小人取身体组（腿不跟身体，不下蹲）。 */
+  private torsoChain(): TorsoChain | null {
+    if (!this.glol) return { root: this.rig.body, spine: null, legs: [] }
+    const root = this.glol.root
+    const pelvis = root.getObjectByName('pelvis')
+    if (!pelvis) return null
+    const leg = (s: 'l' | 'r'): LegChain | null => {
+      const upper = root.getObjectByName(`thigh_${s}`)
+      const lower = root.getObjectByName(`calf_${s}`)
+      const foot = root.getObjectByName(`foot_${s}`)
+      return upper && lower && foot ? { upper, lower, foot } : null
+    }
+    const r = leg('r')
+    const l = leg('l')
+    return { root: pelvis, spine: root.getObjectByName('spine_02') ?? null, legs: r && l ? [r, l] : [] }
   }
 
   /** 手臂链：GLOL 按主城骨名取（upperarm_r / lowerarm_r / hand_r / middle_01_r），方块小人取肩枢轴。 */
@@ -864,10 +918,11 @@ export class ParkPlayer {
 
   private animate(dt: number): void {
     const r = this.rig
-    // poseArms 借过手臂：先还原成借出前的姿态，再让动画照常求值（插件不借就不进这里）
-    if (this.armsPosed) {
+    // poseArms / poseTorso 借过骨骼：先还原成借出前的姿态（position + quaternion），再让动画照常求值（插件不借就不进这里）
+    if (this.armsPosed || this.torsoPosed) {
       this.armsPosed = false
-      for (const a of this.armRest) a.o.quaternion.copy(a.q)
+      this.torsoPosed = false
+      this.poseRest.restore()
     }
     r.root.position.set(this.x, this.feetY, this.z)
     r.root.rotation.y = this.heading

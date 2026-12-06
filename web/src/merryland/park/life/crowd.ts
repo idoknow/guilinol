@@ -134,6 +134,35 @@ export interface CrowdOptions {
   readonly playerRide?: () => string | null
 }
 
+/**
+ * V2-DIG 姿态桥（寻宝挖铲，12-06）：插件在 mods.postCrowd（crowd.step 之后、渲染之前）里摆借来 NPC 的手、把铲子贴到手上。
+ * 为什么在这里登记：ModCtx 只给 crowd.sim.agents、拿不到人群实例，park.ts / host.ts 按拍板只加 postCrowd 一行、不加 ctx 字段，
+ * 所以按 agents 数组（ModCtx.agents 就是它）登记，插件 crowdPoseOf(ctx.agents) 取；人群 dispose 时注销。
+ * 只读本帧画法 + 改本帧已写好的那一格 aGait（左臂抬角），不改人流 / 名额 / 画法；不调用就零开销（每格近模多记 3 个数）。
+ */
+export interface CrowdNearPose {
+  /** 烘焙 / 方块近模网格（geometry 带 aLimb：肢体枢轴 xyz + 部位码）。 */
+  readonly mesh: THREE.InstancedMesh
+  /** 同网格的 aGait（x 步相、y 摆幅、z 左臂前抬、w 左臂侧抬，rad；见 mesh.ts mldLimbRot）。 */
+  readonly gait: THREE.InstancedBufferAttribute
+  /** 本帧这位游客在网格里的下标。 */
+  readonly index: number
+}
+
+export interface CrowdPoseBridge {
+  /** 本帧这位游客的带骨骼真身（GLOL 实例）；没占到真身槽 = null。postCrowd 里可改骨，下一帧 crowd.step 之前须还原（隔帧求值时 mixer 不冲）。 */
+  rigOf(agentId: number): THREE.Object3D | null
+  /** 本帧这位游客画成烘焙 / 方块近模的那一格（返回对象复用，下次调用前有效）；没画近模 = null。 */
+  nearOf(agentId: number): CrowdNearPose | null
+}
+
+const poseBridges = new WeakMap<readonly GuestAgent[], CrowdPoseBridge>()
+
+/** 插件拿画这批游客（ModCtx.agents）的人群姿态桥；人群没建 / 已释放返回 null。 */
+export function crowdPoseOf(agents: readonly GuestAgent[]): CrowdPoseBridge | null {
+  return poseBridges.get(agents) ?? null
+}
+
 export interface CrowdHandle extends Crowd {
   /** 入园前预跑模拟（让人流先落到排队 / 广场上）。 */
   warm(seconds: number, focus: XZ): void
@@ -462,6 +491,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const spreadRaiseZ = new Float32Array(N)
   const spreadOk = new Uint8Array(N)
 
+  /** V2-DIG 姿态桥：本帧每人写进哪个近模网格第几格（nearStamp === frame 才算本帧）。 */
+  const nearMeshOf: (THREE.InstancedMesh | null)[] = new Array(N).fill(null)
+  const nearGaitOf: (THREE.InstancedBufferAttribute | null)[] = new Array(N).fill(null)
+  const nearIdx = new Int32Array(N)
+  const nearStamp = new Int32Array(N).fill(-1)
+  const nearOut = { mesh: null as unknown as THREE.InstancedMesh, gait: null as unknown as THREE.InstancedBufferAttribute, index: 0 }
+
   let frame = 0
   let clock = 0
   let nN = 0
@@ -616,10 +652,18 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       }
       writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
       r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
+      nearMeshOf[agentId] = r.mesh
+      nearGaitOf[agentId] = r.attrs.gait
+      nearIdx[agentId] = r.n
+      nearStamp[agentId] = frame
       r.n++
       return
     }
     const l4 = look * 4
+    nearMeshOf[agentId] = near
+    nearGaitOf[agentId] = guestAttrs.gait
+    nearIdx[agentId] = nG
+    nearStamp[agentId] = frame
     writeMatrix(nearArr, nG, x, y, z, yaw, looks.scale[look])
     guestAttrs.shirt.setXYZW(nG, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
     guestAttrs.pants.setXYZW(nG, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], looks.pants[l4 + 3])
@@ -1038,6 +1082,20 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
 
   let disposed = false
 
+  poseBridges.set(sim.agents, {
+    rigOf: agentId => (disposed ? null : glol.instanceOf(agentId)),
+    nearOf(agentId) {
+      if (disposed || agentId < 0 || agentId >= N || nearStamp[agentId] !== frame) return null
+      const mesh = nearMeshOf[agentId]
+      const gait = nearGaitOf[agentId]
+      if (!mesh || !gait) return null
+      nearOut.mesh = mesh
+      nearOut.gait = gait
+      nearOut.index = nearIdx[agentId]
+      return nearOut
+    },
+  })
+
   return {
     sim,
     setDrawScale(s) {
@@ -1141,6 +1199,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     dispose(): DisposeCounts {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
+      poseBridges.delete(sim.agents)
+      nearMeshOf.fill(null)
+      nearGaitOf.fill(null)
       const glolCounts = glol.dispose()
       const bakedMeshes = baked.flatMap(r => (r.hd ? [r.mesh, r.hd.mesh] : [r.mesh]))
       opts.parent.remove(near, mid, shadows, ...mascots.map(w => w.mesh), ...bakedMeshes)

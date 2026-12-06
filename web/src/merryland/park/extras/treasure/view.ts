@@ -52,9 +52,9 @@ export type WhereFn = (id: string) => readonly [number, number, number] | null
 
 /**
  * 握铲（V2 收尾二）：铲子摆好后交给持铲人的手——m = 铲子世界矩阵（局部 +y 朝把、原点 = 下手握点），可就地挪；
- * handleY = 顶上横把（局部 y）；w = 0..1 拔铲 / 收铲权重。
+ * handleY = 顶上横把（局部 y）；w = 0..1 拔铲 / 收铲权重；pose = 本帧铲子姿态（弯腰下蹲用）；返回 true = 动过 m。
  */
-export type GripFn = (id: string, m: THREE.Matrix4, handleY: number, w: number) => void
+export type GripFn = (id: string, m: THREE.Matrix4, handleY: number, w: number, pose: ShovelPose) => boolean | void
 
 export interface TreasureView {
   readonly group: THREE.Group
@@ -66,6 +66,8 @@ export interface TreasureView {
   face(i: number, fromX: number, fromZ: number): void
   /** diggers：此刻在挖的人（本机排最前，铲子槽不够时先给本机）；where：收铲时人在哪；grip：持铲人的手握住铲子。 */
   step(dt: number, mounds: readonly MoundRt[] | null, diggers?: readonly Digger[], where?: WhereFn, grip?: GripFn): void
+  /** crowd.step 之后（插件 postCrowd）：对场上每把铲子从握前矩阵重来一遍 grip（NPC 的手这时才摆定）；有动过就重写实例并 flush。没铲子 / 组隐藏时零开销。 */
+  regrip(grip: GripFn): void
   /** 探针：铲子槽占用（id@挖了几秒 / stow）。 */
   spades(): string[]
   dispose(): void
@@ -322,6 +324,10 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     z: 0,
     face: 0,
     seen: false,
+    /** 握之前的组局部矩阵（postCrowd 重握用）。 */
+    base: new THREE.Matrix4(),
+    pose: null as ShovelPose | null,
+    shown: false,
   }))
   const dyn = batch.build(g => toon.slot('toon', g), 'treasure:dynamic')
   group.add(dyn)
@@ -352,6 +358,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     for (const sp of spades) {
       sp.id = null
       sp.stow = -1
+      sp.shown = false
+      sp.pose = null
       sp.p.hide()
     }
     for (const g of grains) {
@@ -381,15 +389,20 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
   /** 铲子摆到人手边：人脚底 → 握点（往前 / 往右 / 高）→ 甩、倒、翻；s 缩放（拔出 / 收起）。 */
   const placeSpade = (sp: (typeof spades)[number], q: ShovelPose) => {
     if (q.s <= 0.01) {
+      sp.shown = false
+      sp.pose = null
       sp.p.hide()
       return
     }
     m4.copy(T(sp.x, gy(sp.x, sp.z), sp.z, sp.face))
     m5.multiplyMatrices(m4, T(-q.right, q.up, q.fwd, -q.twist, -q.tilt, q.flick, q.s, q.s, q.s))
+    sp.base.copy(m5)
+    sp.pose = q
+    sp.shown = true
     if (gripFn && sp.id !== null) {
       // 手握杆：换到世界系交给持铲人，挪完再换回本组局部
       mw.multiplyMatrices(dyn.matrixWorld, m5)
-      gripFn(sp.id, mw, handleY, q.s)
+      gripFn(sp.id, mw, handleY, q.s, q)
       m5.multiplyMatrices(mInv, mw)
     }
     sp.p.set(m5)
@@ -437,6 +450,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
         sp.p.hide()
         sp.id = null
         sp.stow = -1
+        sp.shown = false
+        sp.pose = null
         continue
       }
       placeSpade(sp, shovelStow(sp.stow))
@@ -573,6 +588,30 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
         g.p.set(T(g.pos.x, g.pos.y, g.pos.z, g.life * 9, g.life * 5))
       }
       batch.flush()
+    },
+    regrip(grip) {
+      if (!group.visible) return
+      let has = false
+      for (const sp of spades) {
+        if (sp.shown && sp.id !== null && sp.pose) {
+          has = true
+          break
+        }
+      }
+      if (!has) return
+      dyn.updateWorldMatrix(true, false)
+      mInv.copy(dyn.matrixWorld).invert()
+      let any = false
+      for (const sp of spades) {
+        if (!sp.shown || sp.id === null || !sp.pose) continue
+        mw.multiplyMatrices(dyn.matrixWorld, sp.base)
+        if (grip(sp.id, mw, handleY, sp.pose.s, sp.pose) === true) {
+          m5.multiplyMatrices(mInv, mw)
+          sp.p.set(m5)
+          any = true
+        }
+      }
+      if (any) batch.flush()
     },
     dispose() {
       batch.dispose()
