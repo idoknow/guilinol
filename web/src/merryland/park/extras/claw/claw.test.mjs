@@ -12,7 +12,8 @@ import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dr
 import { gameClaims } from '../../play/games/sites.ts'
 import { EGG_SPOTS } from '../eggs/logic.ts'
 import { CLAW_SITE as S, MACHINE_X, footprints, machineYaw, nearMachine, standSpot, toLocal, toWorld } from './site.ts'
-import { CLAW, createClaw, createWallet, grabChance, rng } from './rules.ts'
+import { CLAW, CLAW_SPENT_KEY, createClaw, createCoinSlot, grabChance, rng } from './rules.ts'
+import { MLD_TICKET_STORAGE_KEY, absorbLegacySpent, createLocalLink } from '../../play/glol-link.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
 
@@ -235,21 +236,107 @@ test('全流程：爪下落—合拢—上提—回出口—松手，超时自�
   assert.ok(h.dolls.filter(o => o.state === 'pile').length >= 6, '补货')
 })
 
-test('钱包：首抓免费，之后每局扣 2 券，不够拒绝；不写共用钱包', () => {
+const kvStore = () => {
   const kv = new Map()
-  const store = { getItem: k => kv.get(k) ?? null, setItem: (k, v) => kv.set(k, v) }
-  let total = 3
-  const w = createWallet(() => total, store)
-  assert.equal(w.pay(), 'free')
-  assert.equal(w.balance(), 3)
-  assert.equal(w.pay(), 'paid')
-  assert.equal(w.balance(), 1)
-  assert.equal(w.pay(), null)
-  total += 5
-  assert.equal(w.balance(), 6)
-  w.reset()
-  assert.equal(w.pay(), 'free')
-  assert.equal(w.balance(), 6)
+  return { kv, getItem: k => kv.get(k) ?? null, setItem: (k, v) => kv.set(k, String(v)), removeItem: k => kv.delete(k) }
+}
+
+// V2：旧「钱包」用例（不写共用钱包、余额 = 共用 − 本机已花）作废——抓娃娃改走共用钱包 spendTickets，
+// 扣券写进共用钱包是本单的目的；首抓免费 / 每局 2 券 / 不够拒绝的断言照旧保留。
+test('投币口：首抓免费，之后每局走共用钱包扣 2 券，不够拒绝不扣；别的游戏读到同一净余额', () => {
+  const st = kvStore()
+  const link = createLocalLink(st)
+  const theatre = createLocalLink(st)
+  theatre.grantTickets(3, 'merryland:theatre')
+  const slot = createCoinSlot(link)
+  assert.equal(slot.pay(), 'free')
+  assert.equal(link.balance(), 3)
+  assert.equal(slot.pay(), 'paid')
+  assert.equal(link.balance(), 1)
+  assert.equal(theatre.balance(), 1, '剧场读到的余额 = 抓娃娃扣后')
+  const disk = st.kv.get(MLD_TICKET_STORAGE_KEY)
+  assert.equal(slot.pay(), null)
+  assert.equal(st.kv.get(MLD_TICKET_STORAGE_KEY), disk, '不够：存储不变')
+  assert.equal(link.balance(), 1)
+  theatre.grantTickets(5, 'merryland:theatre')
+  assert.equal(link.balance(), 6)
+  slot.reset()
+  assert.equal(slot.pay(), 'free', '再次入园首抓免费')
+  assert.equal(link.balance(), 6)
+  assert.equal(slot.pay(), 'paid')
+  assert.equal(theatre.balance(), 4)
+  assert.equal(st.kv.has(CLAW_SPENT_KEY), false, '不再写旧已花账')
+})
+
+test('旧已花账迁移：并进共用钱包一次、删键、余额与 V1 抓娃娃看到的一致', () => {
+  const st = kvStore()
+  // V1 存档：共用钱包旧格式 10 张，抓娃娃本机花了 4 张 → V1 抓娃娃余额 6（剧场当时显示 10）
+  st.setItem(MLD_TICKET_STORAGE_KEY, JSON.stringify({ tickets: 10, ach: ['merryland.claw.dog'] }))
+  st.setItem(CLAW_SPENT_KEY, '4')
+  const early = createLocalLink(st) // 先挂载的别的游戏（迁移前就建好实例）
+  assert.equal(early.balance(), 10)
+  assert.equal(absorbLegacySpent(st, CLAW_SPENT_KEY), 4)
+  assert.equal(st.kv.has(CLAW_SPENT_KEY), false, '并完删键')
+  const link = createLocalLink(st)
+  assert.equal(link.balance(), 6)
+  assert.equal(early.balance(), 6, '早建的实例也读到净余额，不被内存取大顶回 10')
+  assert.equal(absorbLegacySpent(st, CLAW_SPENT_KEY), 0, '再加载：没有旧键，不再并')
+  // 部署窗口里旧版页签又写回旧键：标记在，只删键不重复扣
+  st.setItem(CLAW_SPENT_KEY, '6')
+  assert.equal(absorbLegacySpent(st, CLAW_SPENT_KEY), 0)
+  assert.equal(st.kv.has(CLAW_SPENT_KEY), false)
+  assert.equal(createLocalLink(st).balance(), 6)
+  assert.deepEqual(JSON.parse(st.kv.get(MLD_TICKET_STORAGE_KEY)).ach, ['merryland.claw.dog'])
+  // 迁移后首抓仍免费，之后照扣
+  const slot = createCoinSlot(link)
+  assert.equal(slot.pay(), 'free')
+  assert.equal(slot.pay(), 'paid')
+  assert.equal(early.balance(), 4)
+})
+
+test('旧已花账比已发还多（共用钱包坏过）：照原数并入，余额 0，之后发券先还欠账，与 V1 抓娃娃一致', () => {
+  const st = kvStore()
+  st.setItem(MLD_TICKET_STORAGE_KEY, JSON.stringify({ tickets: 2, ach: [] }))
+  st.setItem(CLAW_SPENT_KEY, '6')
+  assert.equal(absorbLegacySpent(st, CLAW_SPENT_KEY), 6)
+  const link = createLocalLink(st)
+  assert.equal(link.balance(), 0)
+  assert.equal(link.grantTickets(5, 'x'), 1) // V1：max(0, 7 − 6) = 1
+  // 旧键坏数据：按 0 并、照样删键打标记
+  const st2 = kvStore()
+  st2.setItem(CLAW_SPENT_KEY, 'abc')
+  assert.equal(absorbLegacySpent(st2, CLAW_SPENT_KEY), 0)
+  assert.equal(st2.kv.has(CLAW_SPENT_KEY), false)
+  assert.deepEqual(JSON.parse(st2.kv.get(MLD_TICKET_STORAGE_KEY)).absorbed, [CLAW_SPENT_KEY])
+})
+
+test('旧已花账迁移：写钱包失败不删旧键（下次再并）且本实例内存照扣，没有存储什么都不做', () => {
+  const st = kvStore()
+  st.setItem(MLD_TICKET_STORAGE_KEY, JSON.stringify({ tickets: 10 }))
+  st.setItem(CLAW_SPENT_KEY, '4')
+  const full = { getItem: k => st.getItem(k), setItem() { throw new Error('quota') }, removeItem: k => st.removeItem(k) }
+  assert.equal(absorbLegacySpent(full, CLAW_SPENT_KEY), 0)
+  assert.equal(st.kv.get(CLAW_SPENT_KEY), '4')
+  // 抓娃娃的实例：存储写不进时旧账只并进内存，V1 花掉的 4 张不复活
+  const claw = createLocalLink(full, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY])
+  assert.equal(claw.balance(), 6)
+  assert.equal(st.kv.get(CLAW_SPENT_KEY), '4', '写失败不删旧键')
+  assert.equal(createCoinSlot(claw).pay(), 'free')
+  assert.equal(claw.spendTickets(2, 'claw'), 4)
+  assert.equal(claw.balance(), 4, '后续读盘取大不把内存里并的旧账冲掉')
+  // 存储恢复：下次进园正常并一次、删键，余额按存储（这次进园在内存里扣的 2 张没写进去，与发券写失败的既有行为一致）
+  assert.equal(createLocalLink(st, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY]).balance(), 6)
+  assert.equal(st.kv.has(CLAW_SPENT_KEY), false)
+  assert.equal(createLocalLink(st, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY]).balance(), 6, '只并一次')
+  const broken = { getItem() { throw new Error('x') }, setItem() {}, removeItem() {} }
+  assert.equal(absorbLegacySpent(broken, CLAW_SPENT_KEY), 0)
+  assert.equal(absorbLegacySpent(null, CLAW_SPENT_KEY), 0)
+  // 没有 removeItem 的存储：标记照写，键留着也不会再并
+  const plain = { kv: new Map([[CLAW_SPENT_KEY, '2']]), getItem(k) { return this.kv.get(k) ?? null }, setItem(k, v) { this.kv.set(k, v) } }
+  plain.kv.set(MLD_TICKET_STORAGE_KEY, JSON.stringify({ tickets: 5 }))
+  assert.equal(absorbLegacySpent(plain, CLAW_SPENT_KEY), 2)
+  assert.equal(absorbLegacySpent(plain, CLAW_SPENT_KEY), 0)
+  assert.equal(createLocalLink(plain).balance(), 3)
 })
 
 test('金娃娃：补货 1/40 出，全排同时最多 1 只', () => {

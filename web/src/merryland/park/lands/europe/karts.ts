@@ -38,6 +38,19 @@ const SEAT_GAP_S = 0.75
 const BATCH_S = 5
 /** 视线偏航平滑时间常数（秒）：弯里车头甩尾，头不跟着甩。 */
 const LOOK_TAU_S = 0.22
+/**
+ * 截图探针（只认 `?verify`，线上恒 false）：页内置 `globalThis.__mldKartSolo = true` 后 NPC 坐上卡丁车也不发车、车留在车位，
+ * 玩家这一班只剩自己一辆 → 大奖赛走「独跑 + 绕圈车陪跑」。车位 0 在最东、出站向东穿过低号车位：
+ * 脚本要在玩家坐 0 号车时才开（过闸见 slot ≠ 0 就关掉，NPC 照常并进这一班）。
+ */
+const VERIFY = (() => {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).has('verify')
+  } catch {
+    return false
+  }
+})()
+const soloProbe = (): boolean => VERIFY && (globalThis as { __mldKartSolo?: unknown }).__mldKartSolo === true
 
 function geoOf(draw: (k: Kit) => void): THREE.BufferGeometry | null {
   const bucket = new Bucket()
@@ -191,6 +204,15 @@ export function buildKarts(b: ParkBuild): void {
   registerSeat(b, 'europe.kart', (t, seat, fwd, ctx) => {
     const slot = Math.max(0, Math.min(KART_SEATS - 1, Math.floor(ctx?.slot ?? 0)))
     const k = slot % SEATS
+    if (ctx?.npc && soloProbe()) {
+      // ?verify 截图探针（独跑起跑）：NPC 读座只拿车此刻的位姿、不记坐车时刻（不发车）
+      riderPose(k, t, seatPose)
+      const lx = seatPose.x + Math.sin(seatPose.yaw) * EYE_Z
+      const lz = seatPose.z + Math.cos(seatPose.yaw) * EYE_Z
+      seat.set(kt.x + lx, gy(lx, lz) + EYE_Y, kt.z + lz)
+      fwd.set(Math.sin(seatPose.yaw), -0.06, Math.cos(seatPose.yaw))
+      return true
+    }
     if (!(t >= seatT[k] && t - seatT[k] < SEAT_GAP_S)) {
       // 新一趟：5 s 内陆续坐进来的共用出发时刻（等待秒数只算一次，车队整体插进两车之间）
       if (!(t >= batchT0 && t - batchT0 < BATCH_S)) {

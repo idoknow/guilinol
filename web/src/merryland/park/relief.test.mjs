@@ -14,6 +14,8 @@ import {
   padEdgeSegments,
   reliefHeight,
   reliefMark,
+  trailGeo,
+  trailNearest,
 } from './relief.ts'
 
 /** 园路走廊半宽：路面 2.4 m + 坡道两侧挡墙带 4.2 m（设施占地包络压在路上的部分不算设施）。 */
@@ -195,7 +197,18 @@ test('火山坡：台层逐级升高、火山口下凹、着色掩码为岩带',
     for (const [r, top] of c.tiers) {
       assert.ok(top > prev)
       prev = top
-      assert.ok(Math.abs(reliefHeight(c.x + r - 0.2, c.z) - top) < 0.05, `${c.id} r${r}`)
+      // 登顶步道（§20）绕山一圈、每条射线总会在某层切过台面：按方位抽 72 处，步道挖填收坡以外的照旧是台面高
+      const g = trailGeo(c)
+      let n = 0
+      for (let k = 0; k < 72; k++) {
+        const t = (k / 72) * Math.PI * 2
+        const x = c.x + (r - 0.2) * Math.cos(t)
+        const z = c.z + (r - 0.2) * Math.sin(t)
+        if (g && trailNearest(g, x, z).d < g.trail.half + 6 / g.trail.bank) continue
+        n++
+        assert.ok(Math.abs(reliefHeight(x, z) - top) < 0.05, `${c.id} r${r} (${x.toFixed(1)}, ${z.toFixed(1)})`)
+      }
+      assert.ok(n >= 8, `${c.id} r${r} 步道外台面方位 ${n}/72`)
     }
     const rim = c.tiers[c.tiers.length - 1][1]
     assert.ok(reliefHeight(c.x, c.z) < rim - c.crater.depth * 0.9)

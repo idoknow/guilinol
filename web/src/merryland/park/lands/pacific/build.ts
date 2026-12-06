@@ -15,6 +15,7 @@ import { queueAt, queueLanesArgs } from '../queues.ts'
 import { pacificLandmarks } from './landmarks.ts'
 import { fringe, swallowtail, tikiTorch, totemFace, totemPole, type TorchPaint, type TotemPal } from '../../kits/polynesian.ts'
 import { PACIFIC_GATE, PACIFIC_LAYOUT, PACIFIC_PAVE, PACIFIC_QUEUES, PACIFIC_SPEC, type PacificProp, type PacificQueueId } from './spec.ts'
+import { RELIEF_CONES } from '../../relief.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 export const pacificLand: LegacyLandAdapter & { readonly spec: typeof PACIFIC_SPEC } = {
@@ -219,11 +220,19 @@ function paveClears(b: ParkBuild): void {
   }
 }
 
+/**
+ * §20 火山台顶：观景台连火山口清树（投币望远镜碰撞已迁入 collision.reliefAll，渲染在 landscape.buildScopes 进 walls 网格）。
+ */
+function volcanoSummit(b: ParkBuild): void {
+  for (const c of RELIEF_CONES) b.clear.push({ x: c.x, z: c.z, r: c.tiers[c.tiers.length - 1][0] + 1 })
+}
+
 function southPacificLand(b: ParkBuild): void {
   pacificLandmarks(b)
   tikiGate(b)
   layoutProps(b)
   queueGroups(b)
   paveClears(b)
+  volcanoSummit(b)
   b.extra.push(...PACIFIC_SPEC.obstacles)
 }

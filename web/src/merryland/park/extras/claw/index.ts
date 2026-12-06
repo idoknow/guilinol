@@ -12,11 +12,11 @@ import * as THREE from 'three'
 import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
 import type { ParkPlayer } from '../../player.ts'
 import { npcName } from '../../play/minigame.ts'
-import { createLocalLink } from '../../play/glol-link.ts'
+import { MLD_TICKET_STORAGE_KEY, createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
-import { CLAW, DOLL_NAME, botTarget, createClaw, createWallet, rng, type ClawEvent, type ClawGame, type DollKind, type KV } from './rules.ts'
+import { CLAW, CLAW_SPENT_KEY, DOLL_NAME, botTarget, createClaw, createCoinSlot, rng, type ClawEvent, type ClawGame, type DollKind } from './rules.ts'
 import { CLAW_SHOW_M, CLAW_SITE, MACHINE_X, machineYaw, standSpot, toWorld } from './site.ts'
 import { createClawView } from './view.ts'
 
@@ -85,14 +85,6 @@ function createAudio() {
   }
 }
 
-function kvStore(): KV | null {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : null
-  } catch {
-    return null
-  }
-}
-
 interface Npc {
   id: string
   name: string
@@ -114,8 +106,9 @@ function mount(ctx: ModCtx): ModInstance {
   const obstacles = [...view.obstacles]
   ctx.extra.push(...obstacles)
 
-  const link = createLocalLink(browserStampStorage())
-  const wallet = createWallet(() => link.balance(), kvStore())
+  // V1 自建已花账并进共用钱包（只并一次；存储写不进时只在本实例内存扣）；之后扣券、读余额都走 link，全园同一个净余额。
+  const link = createLocalLink(browserStampStorage(), MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY])
+  const slot = createCoinSlot(link)
   const borrower = createBorrower(ctx.agents, ctx.paths)
   const panel = createGamePanel()
   const audio = createAudio()
@@ -161,9 +154,9 @@ function mount(ctx: ModCtx): ModInstance {
   }
 
   const start = (i: number): boolean => {
-    const paid = wallet.pay()
+    const paid = slot.pay()
     if (!paid) {
-      toasts.push(`奖券不足 · 一局 ${CLAW.cost} 券，余 ${wallet.balance()}`)
+      toasts.push(`奖券不足 · 一局 ${CLAW.cost} 券，余 ${link.balance()}`)
       return true
     }
     audio.coin()
@@ -328,7 +321,7 @@ function mount(ctx: ModCtx): ModInstance {
     if (g.phase === 'aim') return `${Math.ceil(g.timeLeft())} 秒`
     if (g.phase !== 'done') return '下爪'
     if (lastWon) return lastWon === 'gold' ? '隐藏款 金满地' : `抓到${DOLL_NAME[lastWon]}`
-    return `没抓住 · 余券 ${wallet.balance()}`
+    return `没抓住 · 余券 ${link.balance()}`
   }
 
   const rowsOf = (): PanelRow[] =>
@@ -447,7 +440,7 @@ function mount(ctx: ModCtx): ModInstance {
       cv.on = false
       paused = false
       freeze = null
-      wallet.reset()
+      slot.reset()
     },
     dispose() {
       inst.reset?.()
@@ -474,7 +467,7 @@ function mount(ctx: ModCtx): ModInstance {
         visible: group.visible,
         tri: view.triangles,
         dc: view.drawCalls,
-        tickets: wallet.balance(),
+        tickets: link.balance(),
         dolls: games.map(g => g.dolls.map(d => `${d.kind}:${d.state}`)),
       }),
       /** 机器排正前方 dist 米、沿排偏 side 米处，面朝机器：teleportInPark 参数。 */
@@ -487,6 +480,14 @@ function mount(ctx: ModCtx): ModInstance {
       spot(i = 0) {
         const p = standSpot(S, i)
         return [p.x, p.z, machineYaw(S)]
+      },
+      /** 把共用钱包净余额调到 n（差额走 grantTickets / spendTickets，不直接写存储）：截余额足 / 不足。 */
+      fund(n: number) {
+        const target = Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(n))) : link.balance()
+        const d = target - link.balance()
+        if (d > 0) link.grantTickets(d, 'merryland:verify')
+        else if (d < 0) link.spendTickets(-d, 'merryland:verify')
+        return link.balance()
       },
       /** 在第 i 台投币开局（不看距离）。 */
       play(i = 0) {
