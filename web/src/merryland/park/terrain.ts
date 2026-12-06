@@ -11,7 +11,7 @@
 import { MLD_SITES } from '../contract.ts'
 import { P, PLAN, PLAN_BRIDGES, PLAN_ENABLED, PLAN_TERRAIN } from './plan.ts'
 import { distToPolyline, distToRing, distToSegment, insideRing, type Ring, type XZ } from './survey.ts'
-import { RELIEF_CONES, RELIEF_STAIRS, reliefCreasePoints, reliefExtents, reliefHeight, stairHeight } from './relief.ts'
+import { RELIEF_CONES, RELIEF_STAIRS, reliefCreasePoints, reliefExtents, reliefHeight, reliefQuiet, stairHeight } from './relief.ts'
 
 export const WATER_Y = -0.75
 export const BED_Y = -3.0
@@ -353,7 +353,8 @@ export function landHeight(x: number, z: number, surface: Surface = 'park'): num
   const w = woodsAt(x, z)
   if (w > 0) {
     const amp = w === 1 ? 1.2 : 1.7
-    h += amp * fbm(x * 0.03 + w * 7, z * 0.03) * smoothstep(0, 12, distToRing(PLAN.woods[w - 1], x, z, 12))
+    // §20：火山锥与登顶步道上压平林地起伏（台面 / 步道面就是施工高差，坡度按 1:12 设计不叠自然坡）
+    h += amp * fbm(x * 0.03 + w * 7, z * 0.03) * smoothstep(0, 12, distToRing(PLAN.woods[w - 1], x, z, 12)) * reliefQuiet(x, z)
   }
   if (surface === 'outer') {
     const [ocx, ocz] = outerCenter()
@@ -477,6 +478,11 @@ const FINE_MAX_PTS_STAIR = 8
  * 桌面峰值预算不够；台层带靠火山岩着色（reliefMark 2）。
  */
 const FINE_CONE_SKIP = 3
+/**
+ * §20 台顶例外：格心离锥心不到顶层半径 + 这么多米的格照常加密——观景台台沿、火山口、步道挖方贴着台沿那段要出清楚的边，
+ * 粗格三角会把台沿 / 矮墙脚拉成 4 m 斜面（实测只多 ~数百△）。
+ */
+const FINE_SUMMIT = 2.6
 
 function trueLand(x: number, z: number): number {
   const s = surfaceAt(x, z)
@@ -539,7 +545,10 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
     if (!(sdf[k] > 0 && sdf[k + 1] > 0 && sdf[k + nx] > 0 && sdf[k + nx + 1] > 0)) return false
     const mx = x0 + (i + 0.5) * step
     const mz = z0 + (j + 0.5) * step
-    return !RELIEF_CONES.some(c => Math.hypot(mx - c.x, mz - c.z) < c.tiers[0][0] + c.run + FINE_CONE_SKIP)
+    return !RELIEF_CONES.some(c => {
+      const d = Math.hypot(mx - c.x, mz - c.z)
+      return d < c.tiers[0][0] + c.run + FINE_CONE_SKIP && d >= c.tiers[c.tiers.length - 1][0] + FINE_SUMMIT
+    })
   }
   // 结构（折点位置、剖分取舍）只看施工高差 reliefHeight（峡谷岩壁 / 林丘等自然起伏维持 4 m 原样），顶点高取真高
   const ext = reliefExtents()

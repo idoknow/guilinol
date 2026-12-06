@@ -10,6 +10,7 @@
 import * as THREE from 'three'
 import { MLD_PARK, MLD_SITES, type MldSite } from '../contract.ts'
 import { RELIEF_PARAPET_H, RELIEF_PARAPET_T, RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
+import { volcanoScopes } from './relief.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
 import { P, PLAN } from './plan.ts'
@@ -546,6 +547,15 @@ const PARAPET_T = RELIEF_PARAPET_T
 /** 矮墙中线离台地边线：内侧面恰在碰撞盒内沿 RELIEF_WALL_INNER。 */
 const PARAPET_IN = RELIEF_WALL_INNER - PARAPET_T / 2
 
+/**
+ * §20 火山登顶矮墙：玄武岩（同 style/ground RELIEF_STONE.lavaA / lavaB 一族）+ 压顶略浅；观景台台沿加铁扶手（移动档不出扶手）。
+ */
+const VOLCANO_PAD = 'pacific-volcano:'
+const VOLCANO_PARAPET = { face: 0x5a4f4a, faceLo: 0x403835, cap: 0x6e655e, rail: 0x2f2c2a } as const
+/** 扶手离矮墙顶（m，矮墙 0.62 + 0.42 ≈ 1.05 m 护栏高）与扶手 / 立杆截面边长（m）。 */
+const RAIL_H = 0.42
+const RAIL_W = 0.06
+
 /** 压顶矮墙并段：同一条边上相邻段顶高偏离直线不超过该值就并成一段（米）。 */
 const PARAPET_MERGE_TOL = 0.05
 
@@ -556,16 +566,66 @@ const PARAPET_MERGE_TOL = 0.05
  * 碰撞仍按 2 m 一段；渲染把同一条边上首尾相接、顶高近乎共线（偏差 ≤ PARAPET_MERGE_TOL）的段并成一段——条石纹按世界坐标，
  * 看不出差别；393 段 2.4k△ → 101 段 0.6k△，主画面 / 倒影 / 阴影三处都省（内侧面下沿多压 5 cm 盖住并段容差）。
  */
-function buildParapets(walls: Stream): number {
-  const face = rgb(0xb3a994)
-  const faceLo = rgb(0x8f8574)
-  const cap = C.coping
+function buildParapets(walls: Stream, desktop: boolean): number {
+  const stone = { face: rgb(0xb3a994), faceLo: rgb(0x8f8574), cap: C.coping }
+  const basalt = { face: rgb(VOLCANO_PARAPET.face), faceLo: rgb(VOLCANO_PARAPET.faceLo), cap: rgb(VOLCANO_PARAPET.cap) }
+  const iron = rgb(VOLCANO_PARAPET.rail)
   const up: RGB = [0, 1, 0]
   const o = PARAPET_IN
   const t = PARAPET_T
   const topAt = (p: XZ, nx: number, nz: number) => groundHeight(p[0] - nx * o, p[1] - nz * o)
   let n = 0
-  const emit = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number) => {
+  /** 竖杆 + 扶手（观景台台沿）：矮墙顶上 RAIL_H 一道铁扶手，两端立杆。 */
+  const rail = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number, postA: boolean, postB: boolean) => {
+    const w = RAIL_W / 2
+    const cx = (p: XZ) => [p[0] - nx * o, p[1] - nz * o]
+    const [ax, az] = cx(a)
+    const [bx, bz] = cx(b)
+    const ta = ya + PARAPET_H
+    const tb = yb + PARAPET_H
+    const ra = ta + RAIL_H
+    const rb = tb + RAIL_H
+    // 扶手：顶面 + 内外两面
+    const oA = [ax + nx * w, ra, az + nz * w]
+    const oB = [bx + nx * w, rb, bz + nz * w]
+    const iA = [ax - nx * w, ra, az - nz * w]
+    const iB = [bx - nx * w, rb, bz - nz * w]
+    const oA0 = [oA[0], ra - RAIL_W, oA[2]]
+    const oB0 = [oB[0], rb - RAIL_W, oB[2]]
+    const iA0 = [iA[0], ra - RAIL_W, iA[2]]
+    const iB0 = [iB[0], rb - RAIL_W, iB[2]]
+    walls.flatTri(oA, oB, iA, up, iron, iron, iron)
+    walls.flatTri(oB, iB, iA, up, iron, iron, iron)
+    walls.flatTri(oA, oA0, oB, [nx, 0, nz], iron, iron, iron)
+    walls.flatTri(oB, oA0, oB0, [nx, 0, nz], iron, iron, iron)
+    walls.flatTri(iA, iB, iA0, [-nx, 0, -nz], iron, iron, iron)
+    walls.flatTri(iB, iB0, iA0, [-nx, 0, -nz], iron, iron, iron)
+    n += 6
+    const len = Math.hypot(bx - ax, bz - az) || 1
+    const ux = (bx - ax) / len
+    const uz = (bz - az) / len
+    const post = (px: number, pz: number, y0: number, y1: number) => {
+      const c: [number, number][] = [[-w, -w], [w, -w], [w, w], [-w, w]]
+      for (let k = 0; k < 4; k++) {
+        const [s0, l0] = c[k]
+        const [s1, l1] = c[(k + 1) % 4]
+        const p0 = [px + ux * s0 + nx * l0, y0, pz + uz * s0 + nz * l0]
+        const p1 = [px + ux * s1 + nx * l1, y0, pz + uz * s1 + nz * l1]
+        const q0 = [p0[0], y1, p0[2]]
+        const q1 = [p1[0], y1, p1[2]]
+        const mx = (s0 + s1) / 2
+        const ml = (l0 + l1) / 2
+        const want: RGB = [ux * mx + nx * ml, 0, uz * mx + nz * ml]
+        walls.flatTri(p0, p1, q0, want, iron, iron, iron)
+        walls.flatTri(p1, q1, q0, want, iron, iron, iron)
+      }
+      n += 8
+    }
+    if (postA) post(ax, az, ta, ra)
+    if (postB) post(bx, bz, tb, rb)
+  }
+  const emit = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number, col: typeof stone, capA: boolean, capB: boolean) => {
+    const { face, faceLo, cap } = col
     const [ax, az] = a
     const [bx, bz] = b
     const oA = [ax - nx * (o - t / 2), ya + PARAPET_H, az - nz * (o - t / 2)]
@@ -585,15 +645,62 @@ function buildParapets(walls: Stream): number {
     walls.flatTri(oA, oB, iA, up, cap, cap, cap)
     walls.flatTri(oB, iB, iA, up, cap, cap, cap)
     n += 6
+    if (capA || capB) {
+      const len = Math.hypot(bx - ax, bz - az) || 1
+      const ux = (bx - ax) / len
+      const uz = (bz - az) / len
+      if (capA) {
+        walls.flatTri(oA, iA, oA0, [-ux, 0, -uz], face, face, faceLo)
+        walls.flatTri(iA, iA0, oA0, [-ux, 0, -uz], face, faceLo, faceLo)
+        n += 2
+      }
+      if (capB) {
+        walls.flatTri(oB, iB, oB0, [ux, 0, uz], face, face, faceLo)
+        walls.flatTri(iB, iB0, oB0, [ux, 0, uz], face, faceLo, faceLo)
+        n += 2
+      }
+    }
   }
-  // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y
-  type Run = { w: ReliefWall; a: XZ; b: XZ; s: number[]; y: number[] }
+  // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y；首端 trimA/capA 与末端 trimB/capB 供火山矮墙渲染
+  type Run = { w: ReliefWall; a: XZ; b: XZ; s: number[]; y: number[]; trimA: number; trimB: number; capA: boolean; capB: boolean }
   let run: Run | null = null
+  // 观景台扶手立杆：每段起点一根，台沿断开（入口两头）处终点补一根
+  let lastRailEnd: XZ | null = null
   const flush = () => {
-    if (run) emit(run.a, run.b, run.y[0], run.y[run.y.length - 1], run.w.nx, run.w.nz)
+    if (run) {
+      const r: Run = run
+      const volcano = r.w.pad.startsWith(VOLCANO_PAD)
+      let a = r.a
+      let b = r.b
+      let ya = r.y[0]
+      let yb = r.y[r.y.length - 1]
+      if (volcano && (r.trimA > 0 || r.trimB > 0)) {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+        if (len > r.trimA + r.trimB + 1e-4) {
+          const ux = (b[0] - a[0]) / len
+          const uz = (b[1] - a[1]) / len
+          if (r.trimA > 0) {
+            a = [a[0] + ux * r.trimA, a[1] + uz * r.trimA]
+            ya = topAt(a, r.w.nx, r.w.nz)
+          }
+          if (r.trimB > 0) {
+            b = [b[0] - ux * r.trimB, b[1] - uz * r.trimB]
+            yb = topAt(b, r.w.nx, r.w.nz)
+          }
+        }
+      }
+      emit(a, b, ya, yb, r.w.nx, r.w.nz, volcano ? basalt : stone, volcano && r.capA, volcano && r.capB)
+      if (desktop && volcano && r.w.pad.endsWith(':deck')) {
+        const postA = !lastRailEnd || Math.hypot(lastRailEnd[0] - a[0], lastRailEnd[1] - a[1]) > 0.35
+        rail(a, b, ya, yb, r.w.nx, r.w.nz, postA, true)
+        lastRailEnd = b
+      }
+    }
     run = null
   }
   for (const w of reliefWalls()) {
+    // 锥脚一圈只碰撞（台层陡坎本身是火山岩砌面），不出矮墙
+    if (w.pad.startsWith(VOLCANO_PAD) && w.pad.endsWith(':foot')) continue
     const yb = topAt(w.b, w.nx, w.nz)
     if (run && run.w.pad === w.pad && run.b[0] === w.a[0] && run.b[1] === w.a[1] && Math.abs(run.w.nx - w.nx) < 1e-6 && Math.abs(run.w.nz - w.nz) < 1e-6) {
       const r: Run = run
@@ -604,13 +711,80 @@ function buildParapets(walls: Stream): number {
         r.b = w.b
         r.s.push(sb)
         r.y.push(yb)
+        r.trimB = w.trimB ?? 0
+        r.capB = Boolean(w.capB)
         continue
       }
     }
     flush()
-    run = { w, a: w.a, b: w.b, s: [0, Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])], y: [topAt(w.a, w.nx, w.nz), yb] }
+    run = {
+      w,
+      a: w.a,
+      b: w.b,
+      s: [0, Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])],
+      y: [topAt(w.a, w.nx, w.nz), yb],
+      trimA: w.trimA ?? 0,
+      trimB: w.trimB ?? 0,
+      capA: Boolean(w.capA),
+      capB: Boolean(w.capB),
+    }
   }
   flush()
+  n += buildScopes(walls)
+  return n
+}
+
+/** §20 观景台投币望远镜漆色（铁件同扶手）。 */
+const SCOPE_PAINT = 0x3d6b66
+
+/**
+ * §20 观景台投币望远镜（无字，两档均出，对应 collision.reliefAll 静态碰撞圆）：
+ * 立柱 + 镜头箱 + 上仰镜筒（朝外）+ 目镜（朝锥心），4 个定向方盒直接进 walls 网格
+ * （放进片区 kit 会按网格散件新开一簇 = 多 DC，因此进 walls 保持 0 新 DC），38△/架。
+ */
+function buildScopes(walls: Stream): number {
+  const iron = rgb(VOLCANO_PARAPET.rail)
+  const paint = rgb(SCOPE_PAINT)
+  let n = 0
+  /** 定向方盒：中心 c、三条互相垂直的半轴 a / s / h；caps = 出 ±h 哪几面（'none' / 'top' / 'both'）。 */
+  const cuboid = (c: number[], a: number[], s: number[], h: number[], col: RGB, caps: 'none' | 'top' | 'both') => {
+    const axes = [a, s, h]
+    const at = (u: number[]) => [0, 1, 2].map((d) => c[d] + a[d] * u[0] + s[d] * u[1] + h[d] * u[2])
+    const quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+    for (let ax = 0; ax < 3; ax++) {
+      for (const sg of [-1, 1]) {
+        if (ax === 2 && (caps === 'none' || (caps === 'top' && sg < 0))) continue
+        const o = [(ax + 1) % 3, (ax + 2) % 3]
+        const p = quad.map(([i, j]) => {
+          const u = [0, 0, 0]
+          u[ax] = sg
+          u[o[0]] = i
+          u[o[1]] = j
+          return at(u)
+        })
+        const v = axes[ax]
+        const want: RGB = [v[0] * sg, v[1] * sg, v[2] * sg]
+        walls.flatTri(p[0], p[1], p[2], want, col, col, col)
+        walls.flatTri(p[0], p[2], p[3], want, col, col, col)
+        n += 2
+      }
+    }
+  }
+  const scale = (v: number[], k: number) => v.map((x) => x * k)
+  for (const { x, z, ux, uz } of volcanoScopes()) {
+    const y0 = groundHeight(x, z)
+    const u = [ux, 0, uz]
+    const v = [-uz, 0, ux]
+    const up = [0, 1, 0]
+    cuboid([x, y0 + 0.49, z], scale(u, 0.06), scale(v, 0.06), scale(up, 0.49), iron, 'none')
+    cuboid([x, y0 + 1.08, z], scale(u, 0.15), scale(v, 0.16), scale(up, 0.12), paint, 'top')
+    const p = 0.16
+    const t = [ux * Math.cos(p), Math.sin(p), uz * Math.cos(p)]
+    const tn = [-ux * Math.sin(p), Math.cos(p), -uz * Math.sin(p)]
+    const tc = [x + t[0] * 0.24, y0 + 1.13 + t[1] * 0.24, z + t[2] * 0.24]
+    cuboid(tc, scale(t, 0.2), scale(v, 0.065), scale(tn, 0.065), paint, 'top')
+    cuboid([x - ux * 0.19, y0 + 1.13, z - uz * 0.19], scale(u, 0.04), scale(v, 0.11), scale(up, 0.045), iron, 'top')
+  }
   return n
 }
 
@@ -949,9 +1123,18 @@ function inSite(s: MldSite, x: number, z: number, pad: number): boolean {
   return Math.abs(lx) < (s.hw ?? 1) + pad && Math.abs(lz) < (s.hd ?? 1) + pad
 }
 
+/** 候选格 (ix, iz) 的 32 位哈希种子：每格独立随机流，避免局部避让改动洗牌远处机位树位。 */
+function treeCellSeed(ix: number, iz: number): number {
+  let h = (77101 ^ Math.imul(ix + 0x9e3779b9, 0x85ebca6b)) >>> 0
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0
+  h = (h ^ Math.imul(iz + 0x7f4a7c15, 0x27d4eb2d)) >>> 0
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b) >>> 0
+  return (h ^ (h >>> 16)) >>> 0
+}
+
 export function plantTrees(b: ParkBuild): void {
-  const rnd = seeded(77101)
-  const cand: Record<TreeKind, TreeSpot[]> = { round: [], conifer: [], palm: [], willow: [], maple: [], bush: [] }
+  type RankedSpot = { readonly spot: TreeSpot; readonly key: number }
+  const cand: Record<TreeKind, RankedSpot[]> = { round: [], conifer: [], palm: [], willow: [], maple: [], bush: [] }
   const [mtX, mtZ] = P(-40, -120)
   const pacCorners: readonly XZ[] = [P(60, -75), P(175, -75), P(60, 60), P(175, 60)]
   let pacMinX = Infinity
@@ -965,12 +1148,25 @@ export function plantTrees(b: ParkBuild): void {
     if (cz > pacMaxZ) pacMaxZ = cz
   }
   const SP = 7
-  for (let z = GRID.z0 + 3; z < GRID.z0 + (GRID.nz - 1) * GRID.step - 3; z += SP) {
-    for (let x = GRID.x0 + 3; x < GRID.x0 + (GRID.nx - 1) * GRID.step - 3; x += SP) {
+  const zEnd = GRID.z0 + (GRID.nz - 1) * GRID.step - 3
+  const xEnd = GRID.x0 + (GRID.nx - 1) * GRID.step - 3
+  // 每格按 (ix, iz) 独立设种，并在任何过滤 continue 前固定取完本格所有随机数与截断排序键；
+  // 过去全园共用一条随机流，局部增删 clear / 障碍会错位后续全园树位并洗牌远处机位（台阶街、火山都吃过亏）。
+  for (let iz = 0, z = GRID.z0 + 3; z < zEnd; iz++, z += SP) {
+    for (let ix = 0, x = GRID.x0 + 3; x < xEnd; ix++, x += SP) {
+      const rnd = seeded(treeCellSeed(ix, iz))
       const px = x + (rnd() - 0.5) * SP * 0.9
       const pz = z + (rnd() - 0.5) * SP * 0.9
       const roll = rnd()
       const roll2 = rnd()
+      const scaleR = rnd()
+      const rotR = rnd()
+      const tintR = rnd()
+      const colR = rnd()
+      const rank = rnd()
+      const add = (kind: TreeKind, s: number, palette?: readonly number[]) => {
+        cand[kind].push({ spot: spot(px, pz, s, rotR, tintR, colR, palette), key: rank })
+      }
       const surf = surfaceAt(px, pz)
       if (surf === 'water') continue
       if (insideRing(PLAN.parkingLot, px, pz)) continue
@@ -986,65 +1182,60 @@ export function plantTrees(b: ParkBuild): void {
       if (surf === 'outer') {
         if (PLAN.s202Roads.some(l => distToPolyline(l, px, pz, 8) < S202_HALF + 2)) continue
         const grove = noise2(px * 0.012 + 4, pz * 0.012 - 2)
-        if (roll < (grove > 0.68 ? 0.22 : 0.025)) cand.round.push(spot(px, pz, 0.9 + roll2 * 0.5, rnd))
+        if (roll < (grove > 0.68 ? 0.22 : 0.025)) add('round', 0.9 + roll2 * 0.5)
         continue
       }
       const dh = Math.hypot(px - HILL.x, pz - HILL.z)
       if (dh < HILL.r - 2) {
         if (dh < 9) continue
-        if (roll < 0.85) (roll2 < 0.8 ? cand.conifer : cand.round).push(spot(px, pz, 0.9 + rnd() * 0.5, rnd))
+        if (roll < 0.85) add(roll2 < 0.8 ? 'conifer' : 'round', 0.9 + scaleR * 0.5)
         continue
       }
       if (canyonRock(px, pz) > 3) {
-        if (roll < 0.22) (roll2 < 0.6 ? cand.conifer : cand.bush).push(spot(px, pz, 0.7 + rnd() * 0.4, rnd, BUSH_GREEN))
+        if (roll < 0.22) add(roll2 < 0.6 ? 'conifer' : 'bush', 0.7 + scaleR * 0.4, BUSH_GREEN)
         continue
       }
       if (woodsAt(px, pz) > 0) {
-        if (roll < 0.7) (roll2 < 0.75 ? cand.round : cand.conifer).push(spot(px, pz, 0.9 + rnd() * 0.5, rnd))
+        if (roll < 0.7) add(roll2 < 0.75 ? 'round' : 'conifer', 0.9 + scaleR * 0.5)
         continue
       }
       const shoreBand = sl < 6
       const west = px < mtX
       if (west && pz < mtZ) {
         // 曼佗罗园：茶花谷 / 红枫步道 / 岸边垂柳
-        if (shoreBand && roll < 0.3) cand.willow.push(spot(px, pz, 0.9 + rnd() * 0.3, rnd))
+        if (shoreBand && roll < 0.3) add('willow', 0.9 + scaleR * 0.3)
         else if (roll < 0.38) {
-          if (roll2 < 0.5) cand.bush.push(spot(px, pz, 0.8 + rnd() * 0.5, rnd, FLOWER))
-          else if (roll2 < 0.78) cand.maple.push(spot(px, pz, 0.85 + rnd() * 0.35, rnd))
-          else cand.round.push(spot(px, pz, 0.9 + rnd() * 0.4, rnd))
+          if (roll2 < 0.5) add('bush', 0.8 + scaleR * 0.5, FLOWER)
+          else if (roll2 < 0.78) add('maple', 0.85 + scaleR * 0.35)
+          else add('round', 0.9 + scaleR * 0.4)
         }
         continue
       }
       const pacific = px > pacMinX && px < pacMaxX && pz > pacMinZ && pz < pacMaxZ
       if (pacific) {
-        if (roll < (shoreBand ? 0.3 : 0.14)) cand.palm.push(spot(px, pz, 0.85 + rnd() * 0.35, rnd))
-        else if (roll < 0.2) cand.bush.push(spot(px, pz, 0.8 + rnd() * 0.4, rnd, BUSH_GREEN))
+        if (roll < (shoreBand ? 0.3 : 0.14)) add('palm', 0.85 + scaleR * 0.35)
+        else if (roll < 0.2) add('bush', 0.8 + scaleR * 0.4, BUSH_GREEN)
         continue
       }
       if (shoreBand && roll < 0.14) {
-        ;(roll2 < 0.6 ? cand.willow : cand.maple).push(spot(px, pz, 0.85 + rnd() * 0.3, rnd))
+        add(roll2 < 0.6 ? 'willow' : 'maple', 0.85 + scaleR * 0.3)
         continue
       }
-      if (roll < 0.06) cand.round.push(spot(px, pz, 0.85 + rnd() * 0.45, rnd))
+      if (roll < 0.06) add('round', 0.85 + scaleR * 0.45)
       else if (roll < 0.13) {
         // R3b：gate / china 草坪上的单色花丛（红 / 粉二十面体）远看像倒地的伞 / 怪石 —— 两区改绿灌丛，花色交给花坛件。
-        // spot() 无论色板都消耗同样多的随机数，树位与其他区花丛逐位不变。
+        // spot() 无论色板都使用预取好的固定随机数，树位与其他区花丛逐位不变。
         const zone = zoneAt(px, pz)
         const plain = zone === 'gate' || zone === 'china'
-        cand.bush.push(spot(px, pz, 0.7 + rnd() * 0.5, rnd, roll2 < 0.3 && !plain ? FLOWER : BUSH_GREEN))
+        add('bush', 0.7 + scaleR * 0.5, roll2 < 0.3 && !plain ? FLOWER : BUSH_GREEN)
       }
     }
   }
   for (const kind of TREE_KINDS) {
     const list = cand[kind]
-    // 均匀抽样到上限（避免按扫描顺序截断造成南北偏置）。
-    for (let i = list.length - 1; i > 0; i--) {
-      const j = Math.floor(rnd() * (i + 1))
-      const t = list[i]
-      list[i] = list[j]
-      list[j] = t
-    }
-    const keep = list.slice(0, TREE_CAP[kind])
+    // 按每格独立排序键升序截断到上限（避免南北扫描偏置，且局部增删候选最多只动表尾边界一两个入选者）
+    list.sort((a, b) => a.key - b.key)
+    const keep = list.slice(0, TREE_CAP[kind]).map(e => e.spot)
     b.trees[kind].push(...keep)
     if (kind !== 'bush') {
       for (const t of keep) if (surfaceAt(t.x, t.z) === 'park') b.extra.push({ kind: 'circle', x: t.x, z: t.z, r: 0.28 * t.s, label: 'tree' })
@@ -1053,9 +1244,9 @@ export function plantTrees(b: ParkBuild): void {
   buildTreeMeshes(b)
 }
 
-function spot(x: number, z: number, s: number, rnd: () => number, palette?: readonly number[]): TreeSpot {
-  const t: TreeSpot = { x, z, s, rot: rnd() * Math.PI * 2, tint: 0.86 + rnd() * 0.24 }
-  if (palette) t.color = palette[Math.floor(rnd() * palette.length)]
+function spot(x: number, z: number, s: number, rotR: number, tintR: number, colR: number, palette?: readonly number[]): TreeSpot {
+  const t: TreeSpot = { x, z, s, rot: rotR * Math.PI * 2, tint: 0.86 + tintR * 0.24 }
+  if (palette) t.color = palette[Math.floor(colR * palette.length)]
   return t
 }
 
@@ -1105,7 +1296,7 @@ export function buildLandscape(b: ParkBuild): Landscape {
   const groundS = new Stream()
   const wallS = new Stream()
   buildFineTerrain(groundS, wallS)
-  buildParapets(wallS)
+  buildParapets(wallS, b.toon.tier !== 'mobile')
   const center = buildCoarseRing(groundS)
 
   // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。
