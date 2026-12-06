@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import {
+  BAKED_SWING_MAX,
   BEND_CROUCH_MAX,
   BEND_CROUCH_MIN,
   BEND_PITCH_MAX,
   BEND_PITCH_MIN,
   BEND_TWIST_MAX,
+  LEFT_FAR,
   LEFT_NEAR,
   applyDigBody,
   bakedArmsOf,
@@ -304,7 +306,7 @@ test('5. glolRigOf：识别假骨架、WeakMap 缓存同一对象、bones 含 pe
   assert.strictEqual(glolRigOf(broken.root), null, '缓存 null 第二次仍返回 null')
 })
 
-test('6. gripBaked + bakedArmsOf：右掌心贴杆、杆向不变、左手镜像贴杆或够不着不抬、w=0 不动、缓存命中', () => {
+test('6. gripBaked + bakedArmsOf：右臂前摆减 shift、右掌心贴杆、杆向不变、左手镜像一致、坐姿保护、w=0 不动、缓存命中', () => {
   // 假近模：身体肢码 0，右臂肢码 3 枢轴 (-0.2, 1.35, 0) 垂到 y=0.75，左臂肢码 4 枢轴 (0.2, 1.35, 0) 垂到 y=0.75
   const verts = []
   const limbs = []
@@ -351,7 +353,7 @@ test('6. gripBaked + bakedArmsOf：右掌心贴杆、杆向不变、左手镜像
   mesh.updateMatrixWorld(true)
 
   const handleY = 0.255
-  const out = { shift: 0, lgap: 0, raise: 0 }
+  const out = { shift: 0, lgap: 0, raise: 0, swing: 0 }
   const phases = [
     { name: '端着', t: STROKE_S, mustReach: true },
     { name: '最深', t: 0.34 * STROKE_S, mustReach: false },
@@ -367,8 +369,15 @@ test('6. gripBaked + bakedArmsOf：右掌心贴杆、杆向不变、左手镜像
 
     gripBaked(mesh, gait, idx, m, handleY, q.s, out)
 
+    // sw 写入范围与 gait.x/y 同步
+    assert.ok(out.swing >= 0 && out.swing <= BAKED_SWING_MAX + 1e-9, `${ph.name}：out.swing 应在 [0, BAKED_SWING_MAX]，实测 ${out.swing}`)
+    assert.ok(Math.abs(gait.getX(idx) - Math.PI / 2) < 1e-6, `${ph.name}：gait.x 应为 π/2，实测 ${gait.getX(idx)}`)
+    assert.ok(Math.abs(gait.getY(idx) - out.swing) < 1e-6, `${ph.name}：gait.y 应等于 out.swing，实测 ${gait.getY(idx)} vs ${out.swing}`)
+
     const rodO = new THREE.Vector3().setFromMatrixPosition(m)
-    const dirAfter = new THREE.Vector3().setFromMatrixColumn(m, 1).normalize()
+    const colY = new THREE.Vector3().setFromMatrixColumn(m, 1)
+    const sc = colY.length()
+    const dirAfter = colY.clone().divideScalar(sc)
     const sw = Math.max(gait.getY(idx), 0) * Math.sin(gait.getX(idx))
 
     // (a) 右掌心离杆轴 < 0.001
@@ -378,21 +387,64 @@ test('6. gripBaked + bakedArmsOf：右掌心贴杆、杆向不变、左手镜像
     const rDist = lineDist(rPalmW, rodO, dirAfter)
     assert.ok(rDist < 0.001, `${ph.name}：右掌心离杆轴应 < 0.001，实测 ${rDist}`)
 
+    // 核心断言（改前失败）：假模型「端着」改前 sw=0 时 shift≈0.349m，改后 sw=0.5 前摆 0.4rad 使 shift≈0.143m
+    if (ph.name === '端着') {
+      assert.ok(out.shift < 0.25, `端着：右臂前摆后 out.shift 应 < 0.25，实测 ${out.shift}`)
+      assert.ok(out.swing > 0.1, `端着：右臂前摆 out.swing 应 > 0.1，实测 ${out.swing}`)
+    }
+
     // (b) 杆方向不变
     assert.ok(dirAfter.distanceTo(dirBefore) < 1e-9, `${ph.name}：杆方向应不变`)
 
-    // (c) 左掌心镜像离杆轴 < 0.005 或 out.raise === 0（够不着）；端着必须够得着且 < 0.005
+    // (c) 左掌心镜像与 out.lgap 一致；全握段因杆上 0.025m 步长采样量化上限 ≤ 0.0125m（端着 sw=0.5 实测 ≈ 0.006m）
     const lPalmW = ba1.palmL.clone().sub(ba1.pivotL)
     limbRotate(lPalmW, 0.8 * sw + gait.getZ(idx), gait.getW(idx))
     lPalmW.add(ba1.pivotL).applyMatrix4(instM)
     const lDist = lineDist(lPalmW, rodO, dirAfter)
     assert.ok(Math.abs(lDist - out.lgap) < 1e-6, `${ph.name}：out.lgap 应与镜像一致`)
+
+    const lPivotW = ba1.pivotL.clone().applyMatrix4(instM)
+    const reachLW = ba1.reachL * scale
+    const ry = Math.max(-0.3, Math.min(0.15, rPalmW.clone().sub(rodO).dot(dirAfter) / sc))
+    const lo = ry + 0.15
+    let minDiff = Infinity
+    if (lo <= handleY + 1e-6) {
+      for (let y = lo; y <= handleY + 1e-6; y += 0.025) {
+        const cy = Math.min(y, handleY)
+        const d = Math.abs(rodO.clone().addScaledVector(dirAfter, cy * sc).distanceTo(lPivotW) - reachLW)
+        if (d < minDiff) minDiff = d
+      }
+    }
+    const dEnd = Math.abs(rodO.clone().addScaledVector(dirAfter, handleY * sc).distanceTo(lPivotW) - reachLW)
+    if (dEnd < minDiff) minDiff = dEnd
     if (ph.mustReach) {
-      assert.ok(out.raise > 0 && lDist < 0.005, `${ph.name}：左手必须够得着且离杆 < 0.005，实测 raise=${out.raise} lDist=${lDist}`)
+      assert.ok(out.raise > 0 && lDist < 0.01, `${ph.name}：左手必须够得着且离杆 < 0.01，实测 raise=${out.raise} lDist=${lDist}`)
+    } else if (minDiff <= LEFT_NEAR) {
+      assert.ok(lDist < 0.01, `${ph.name}：左手全握离杆应 < 0.01，实测 lDist=${lDist}`)
+    } else if (minDiff >= LEFT_FAR) {
+      assert.strictEqual(out.raise, 0, `${ph.name}：左手够不着应不抬，实测 raise=${out.raise}`)
     } else {
-      assert.ok(lDist < 0.005 || out.raise === 0, `${ph.name}：左手离杆 < 0.005 或不抬，实测 raise=${out.raise} lDist=${lDist}`)
+      assert.ok(out.raise > 0, `${ph.name}：左手过渡带应有部分抬臂，实测 raise=${out.raise} minDiff=${minDiff}`)
     }
   }
+
+  // (f) 坐姿保护：gait.y < -0.5 时 w = 1 也不改矩阵与 gait，out 全 0
+  gait.setXYZW(idx, 0, -1, 0, 0)
+  const qSit = shovelDig(STROKE_S, 0.9)
+  const mSit = shovelMatrix(pos[0], pos[1], pos[2], yaw, qSit)
+  const mSitSnap = Array.from(mSit.elements)
+  const gSitSnap = [gait.getX(idx), gait.getY(idx), gait.getZ(idx), gait.getW(idx)]
+  out.shift = 9
+  out.lgap = 9
+  out.raise = 9
+  out.swing = 9
+  gripBaked(mesh, gait, idx, mSit, handleY, 1, out)
+  assert.deepStrictEqual(Array.from(mSit.elements), mSitSnap, '坐姿时矩阵不变')
+  assert.deepStrictEqual([gait.getX(idx), gait.getY(idx), gait.getZ(idx), gait.getW(idx)], gSitSnap, '坐姿时 gait 不变')
+  assert.strictEqual(out.shift, 0)
+  assert.strictEqual(out.lgap, 0)
+  assert.strictEqual(out.raise, 0)
+  assert.strictEqual(out.swing, 0)
 
   // (d) w = 0 时 M 与 gait 全不变，out 全 0
   gait.setXYZW(idx, 1.1, 0.5, 0.25, -0.15)
@@ -403,10 +455,12 @@ test('6. gripBaked + bakedArmsOf：右掌心贴杆、杆向不变、左手镜像
   out.shift = 9
   out.lgap = 9
   out.raise = 9
+  out.swing = 9
   gripBaked(mesh, gait, idx, m0, handleY, 0, out)
   assert.deepStrictEqual(Array.from(m0.elements), mSnap, 'w = 0 时矩阵不变')
   assert.deepStrictEqual([gait.getX(idx), gait.getY(idx), gait.getZ(idx), gait.getW(idx)], gSnap, 'w = 0 时 gait 不变')
   assert.strictEqual(out.shift, 0)
   assert.strictEqual(out.lgap, 0)
   assert.strictEqual(out.raise, 0)
+  assert.strictEqual(out.swing, 0)
 })

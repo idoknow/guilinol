@@ -502,7 +502,8 @@ export class ParkPlayer {
     if (!pair) return null
     if (!this.armsPosed) {
       this.armsPosed = true
-      for (const c of [pair.right, pair.left]) {
+      for (let k = 0; k < 2; k++) {
+        const c = k === 0 ? pair.right : pair.left // 不建数组字面量：挖铲时每帧都走这里（V2-DIG 每帧 0 分配）
         this.poseRest.lend(c.upper)
         if (c.lower) this.poseRest.lend(c.lower)
         if (c.hand) this.poseRest.lend(c.hand)
