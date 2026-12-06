@@ -6,12 +6,14 @@
  *   第一人称偏航就是伞冠角速度本身（满速 8.1 rpm），不再额外平滑。
  * - 上座走位（seating 起 dur 秒，跨进 ride 阶段也走完）：上座点 → 栅栏闸口外 / 内 → 进口踏步 → 台面外环走道（r 6.8，在外圈吊椅外）
  *   → 沿环走到本椅方位 → 椅前 0.75 m → 坐进座位。非大设施框架不等停稳就开座：伞冠在转时最后一段直接追上活动座位（遗留，见 PLAN.md）。
+ * - NPC（ctx.npc）：按 (slot, 停站窗) 纯函数分座、不碰玩家状态；npcWalk 给 NPC 上下座走线（框架按 ride-flow NPC_WALK_* 步速走，限时按 left 提速，来不及就等下一窗）。
  */
 import * as THREE from 'three'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
-import type { UnseatPt } from '../../play/ride-flow.ts'
-import { SWING_RIG } from '../../lands/china/spec.ts'
-import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame, type SwingLayout } from './kin.ts'
+import type { NpcWalk, UnseatPt } from '../../play/ride-flow.ts'
+import { SWING_CYCLE_S, SWING_RIG } from '../../lands/china/spec.ts'
+import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame } from './kin.ts'
+import type { SwingLayout } from './kin.ts'
 
 type XZ = readonly [number, number]
 
@@ -19,6 +21,11 @@ type XZ = readonly [number, number]
 export const SWING_AISLE_R = 6.8
 /** 镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
 export const SWING_UNSEAT_EXIT: readonly [number, number] = [177.5135, 125.7441]
+/** 停站窗在周期内的起止相位（秒，与 ride-phase rideMoving('swing') 对齐，单测互锁）。 */
+export const SWING_LOAD_OPEN = 78
+export const SWING_LOAD_CLOSE = 10
+/** 停稳 7 s 后的窗内采样相位：外张回摆已衰减到毫米级，用于 NPC 静态分座与走线。 */
+export const SWING_NPC_REST_S = 5
 const STAND_EYE_M = 1.6
 const FRONT_M = 0.75
 const WALK_MPS = 2.6
@@ -35,13 +42,38 @@ export interface SwingSeatRef {
 /** 第 k 个就近偏移：0, +1, −1, +2, −2, … */
 export const seatOffset = (k: number): number => (k === 0 ? 0 : k % 2 ? (k + 1) / 2 : -k / 2)
 
+/** slot → 吊椅下标（零分配）：前 nOut 人坐外圈（base = 最近的外圈椅），再往后内圈（baseIn = 最近的内圈椅），超出回绕。 */
+export function swingChairIndex(lay: SwingLayout, base: number, baseIn: number, slot: number): number {
+  const n = lay.nOut + lay.nIn
+  if (n <= 0 || !Number.isFinite(slot)) return Number.NaN
+  const s = ((Math.floor(slot) % n) + n) % n
+  if (s < lay.nOut) return (((base + seatOffset(s)) % lay.nOut) + lay.nOut) % lay.nOut
+  const k = s - lay.nOut
+  return lay.nOut + ((((baseIn - lay.nOut + seatOffset(k)) % lay.nIn) + lay.nIn) % lay.nIn)
+}
+
 /** slot → 吊椅：前 nOut 人坐外圈（base = 最近的外圈椅），再往后内圈（baseIn = 最近的内圈椅），超出回绕。 */
 export function swingSeatFor(lay: SwingLayout, base: number, baseIn: number, slot: number): SwingSeatRef {
-  const n = lay.nOut + lay.nIn
-  const s = ((slot % n) + n) % n
-  if (s < lay.nOut) return { i: (((base + seatOffset(s)) % lay.nOut) + lay.nOut) % lay.nOut }
-  const k = s - lay.nOut
-  return { i: lay.nOut + ((((baseIn - lay.nOut + seatOffset(k)) % lay.nIn) + lay.nIn) % lay.nIn) }
+  return { i: swingChairIndex(lay, base, baseIn, slot) }
+}
+
+/**
+ * t 时刻对应本趟的上座停站窗编号（W_n = [80n − 2, 80n + 10]）。
+ * seating 在窗内取当前窗；ride / landed 按「上一次关窗」回溯（t − 10 取整）：
+ * 乘坐跨到下一窗开窗（tau ≥ 78）那一两帧、或落站后在新窗里，仍落回上座那一窗，不换椅。
+ */
+export function swingBoardWindow(t: number, stage: 'seating' | 'ride' | 'landed'): number {
+  if (stage === 'seating') return Math.floor((t + (SWING_CYCLE_S - SWING_LOAD_OPEN)) / SWING_CYCLE_S)
+  return Math.floor((t - SWING_LOAD_CLOSE) / SWING_CYCLE_S)
+}
+
+/** t 时刻距本停站窗关窗起转的剩余秒数；运转中返回 0。 */
+export function swingLoadLeft(t: number): number {
+  if (!Number.isFinite(t)) return 0
+  const tau = ((t % SWING_CYCLE_S) + SWING_CYCLE_S) % SWING_CYCLE_S
+  if (tau >= SWING_LOAD_OPEN) return SWING_CYCLE_S - tau + SWING_LOAD_CLOSE
+  if (tau <= SWING_LOAD_CLOSE) return SWING_LOAD_CLOSE - tau
+  return 0
 }
 
 export interface SwingSeatOpts {
@@ -73,13 +105,25 @@ const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** 方位角（局部 atan2(x, z)）+ 半径 → 局部点。 */
 const polar = (a: number, r: number, y: number) => new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r)
 
+interface SwingPathCache {
+  n: number
+  path: readonly UnseatPt[]
+}
+
 interface SwingBound {
   readonly origin: { readonly x: number; readonly y: number; readonly z: number }
   readonly lay: SwingLayout
+  readonly aGate: number
+  readonly aIn: number
+  readonly fr: number
   readonly pr: number
   readonly plat: number
+  readonly load: XZ | null
   readonly loadL: XZ | null
   readonly refs: Map<number, SwingSeatRef>
+  readonly npcChair: (slot: number, t: number, stage: 'seating' | 'ride' | 'landed') => number
+  readonly boardCache: (SwingPathCache | undefined)[]
+  readonly unseatCache: (SwingPathCache | undefined)[]
   lastT: number
 }
 /** 片区每档只登记一次；多次调用以最后一次生效。 */
@@ -118,8 +162,8 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
     return best
   }
   /** 座位眼位 / 视线（设施局部系）与椅前点。 */
-  const at = (r: SwingSeatRef, t: number) => {
-    chair(t, r.i)
+  const at = (i: number, t: number) => {
+    chair(t, i)
     live.set(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(m)
     liveF.set(LOOK[0], LOOK[1], LOOK[2]).transformDirection(m)
     front.set(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(m)
@@ -167,22 +211,84 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
   }
   const toRoot = (v: THREE.Vector3) => v.set(v.x + origin.x, v.y + origin.y, v.z + origin.z)
 
+  // NPC 纯函数分座：独立 frame / matrix，不碰玩家 fr / m 与任何玩家状态
+  const npcBaseFr = newSwingFrame()
+  const npcBaseM = new THREE.Matrix4()
+  const npcNearest = (from: number, to: number): number => {
+    if (!loadL) return from
+    let best = from
+    let bd = Infinity
+    for (let i = from; i < to; i++) {
+      chairMatrix(npcBaseFr, i, lay, npcBaseM)
+      const d = Math.hypot(npcBaseM.elements[12] - loadL.x, npcBaseM.elements[14] - loadL.z)
+      if (d < bd) {
+        bd = d
+        best = i
+      }
+    }
+    return best
+  }
+  // 2 槽窗缓存：停站期内可能同时有上座（n）与刚落站（n − 1）的 NPC，避免每帧来回重算
+  let c0N = Number.NaN
+  let c0Out = 0
+  let c0In = lay.nOut
+  let c1N = Number.NaN
+  let c1Out = 0
+  let c1In = lay.nOut
+  let cFlip = false
+  const npcChair = (slot: number, t: number, stage: 'seating' | 'ride' | 'landed'): number => {
+    const n = swingBoardWindow(t, stage)
+    if (n === c0N) return swingChairIndex(lay, c0Out, c0In, slot)
+    if (n === c1N) return swingChairIndex(lay, c1Out, c1In, slot)
+    swingFrame(n * SWING_CYCLE_S + SWING_NPC_REST_S, npcBaseFr)
+    const bo = npcNearest(0, lay.nOut)
+    const bi = lay.nIn > 0 ? npcNearest(lay.nOut, nChairs) : lay.nOut
+    if (cFlip) {
+      c1N = n
+      c1Out = bo
+      c1In = bi
+    } else {
+      c0N = n
+      c0Out = bo
+      c0In = bi
+    }
+    cFlip = !cFlip
+    return swingChairIndex(lay, bo, bi, slot)
+  }
+
   const state: SwingBound = {
     origin: { x: origin.x, y: origin.y, z: origin.z },
     lay: { nOut: lay.nOut, nIn: lay.nIn },
+    aGate: o.aGate,
+    aIn: o.aIn,
+    fr: o.fr,
     pr: o.pr,
     plat: o.plat,
+    load: o.load ? [o.load[0], o.load[1]] : null,
     loadL: loadL ? [loadL.x, loadL.z] : null,
     refs,
+    npcChair,
+    boardCache: new Array<SwingPathCache | undefined>(Math.max(0, nChairs)),
+    unseatCache: new Array<SwingPathCache | undefined>(Math.max(0, nChairs)),
     lastT: Number.NaN,
   }
   bound = state
 
   return (t, seat, fwd, ctx) => {
     if (nChairs <= 0) return false
-    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
+    if (ctx?.npc) {
+      if (!Number.isFinite(t) || !Number.isFinite(slot)) return false
+      const npcStage = stage === 'landed' ? 'landed' : stage === 'seating' ? 'seating' : 'ride'
+      const i = npcChair(slot, t, npcStage)
+      if (!Number.isFinite(i)) return false
+      at(i, t)
+      toRoot(seat.copy(live))
+      fwd.copy(liveF)
+      return true
+    }
+    state.lastT = t
     // 新一趟（进 seating，或这个 slot 久未出现）重新就近分座
     const fresh = (stage === 'seating' && lastStage.get(slot) !== 'seating') || t - (lastT.get(slot) ?? -Infinity) > 1.5
     let ref = refs.get(slot)
@@ -192,7 +298,7 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
     }
     lastT.set(slot, t)
     lastStage.set(slot, stage)
-    at(ref, t)
+    at(ref.i, t)
     let w = walks.get(slot) ?? null
     if (stage === 'seating' && fresh) {
       w = build(t)
@@ -245,29 +351,16 @@ function nearestChair(
   return best
 }
 
-/**
- * 离座走线：停稳座位 → 椅前 → 外环走道弧绕至出口方位 → 出口两级踏步 → 出口栅口。
- * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
- */
-export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
-  const b = bound
-  if (!b) return null
-  const tt = t ?? b.lastT
-  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
-  const { origin, lay, pr } = b
-  const nChairs = lay.nOut + lay.nIn
-  if (nChairs <= 0) return null
-  const fr = swingFrame(tt, newSwingFrame())
-  const mat = new THREE.Matrix4()
-  const ref = b.refs.get(slot) ?? swingSeatFor(
-    lay,
-    nearestChair(fr, lay, b.loadL, 0, lay.nOut, mat),
-    nearestChair(fr, lay, b.loadL, lay.nOut, nChairs, mat),
-    slot,
-  )
-  chairMatrix(fr, ref.i, lay, mat)
-  const eye = new THREE.Vector3(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(mat)
-  const front = new THREE.Vector3(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(mat)
+const pathFr = newSwingFrame()
+const pathMat = new THREE.Matrix4()
+const pathEye = new THREE.Vector3()
+const pathFront = new THREE.Vector3()
+
+/** 给定停稳时刻的吊椅矩阵 → 离座走线（眼位 → 椅前 → 外环弧 → 出口两级踏步 → 出口栅口）。 */
+function buildUnseatPath(b: SwingBound, mat: THREE.Matrix4): readonly UnseatPt[] {
+  const { origin, pr } = b
+  pathEye.set(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(mat)
+  pathFront.set(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(mat)
   const hPlat = Math.max(0, b.plat)
   const pts: [number, number, number][] = []
   const push = (x: number, z: number, h: number) => {
@@ -276,9 +369,9 @@ export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] |
     if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
     pts.push([x, z, hh])
   }
-  push(eye.x + origin.x, eye.z + origin.z, hPlat)
-  push(front.x + origin.x, front.z + origin.z, hPlat)
-  const aF = Math.atan2(front.x, front.z)
+  push(pathEye.x + origin.x, pathEye.z + origin.z, hPlat)
+  push(pathFront.x + origin.x, pathFront.z + origin.z, hPlat)
+  const aF = Math.atan2(pathFront.x, pathFront.z)
   const aE = Math.atan2(SWING_UNSEAT_EXIT[0] - origin.x, SWING_UNSEAT_EXIT[1] - origin.z)
   const da = wrapPi(aE - aF)
   const n = Math.max(1, Math.ceil(Math.abs(da) / ARC_STEP))
@@ -295,4 +388,113 @@ export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] |
     prev[2] = 0
   } else pts.push([SWING_UNSEAT_EXIT[0], SWING_UNSEAT_EXIT[1], 0])
   return pts
+}
+
+/** 给定停稳时刻的吊椅矩阵 → 上座走线（上座点 → 闸口外 / 内 → 进口踏步 → 外环弧 → 椅前 → 眼位）。 */
+function buildBoardPath(b: SwingBound, load: XZ, mat: THREE.Matrix4): readonly UnseatPt[] {
+  const { origin, aGate, aIn, fr, pr } = b
+  pathEye.set(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(mat)
+  pathFront.set(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(mat)
+  const hPlat = Math.max(0, b.plat)
+  const pts: [number, number, number][] = []
+  const push = (x: number, z: number, h: number) => {
+    const hh = Math.max(0, h)
+    const prev = pts[pts.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    pts.push([x, z, hh])
+  }
+  push(load[0], load[1], 0)
+  push(Math.sin(aGate) * (fr + 0.6) + origin.x, Math.cos(aGate) * (fr + 0.6) + origin.z, 0)
+  push(Math.sin(aGate) * (fr - 0.6) + origin.x, Math.cos(aGate) * (fr - 0.6) + origin.z, 0)
+  push(Math.sin(aIn) * (pr + 0.5) + origin.x, Math.cos(aIn) * (pr + 0.5) + origin.z, 0)
+  push(Math.sin(aIn) * (pr - 0.4) + origin.x, Math.cos(aIn) * (pr - 0.4) + origin.z, hPlat)
+  const aF = Math.atan2(pathFront.x, pathFront.z)
+  const da = wrapPi(aF - aIn)
+  const n = Math.max(1, Math.ceil(Math.abs(da) / ARC_STEP))
+  for (let j = 0; j <= n; j++) {
+    const a = aIn + (da * j) / n
+    push(Math.sin(a) * SWING_AISLE_R + origin.x, Math.cos(a) * SWING_AISLE_R + origin.z, hPlat)
+  }
+  push(pathFront.x + origin.x, pathFront.z + origin.z, hPlat)
+  const ex = pathEye.x + origin.x
+  const ez = pathEye.z + origin.z
+  const prev = pts[pts.length - 1]
+  if (prev && Math.hypot(ex - prev[0], ez - prev[1]) < 1e-3) {
+    prev[0] = ex
+    prev[1] = ez
+    prev[2] = hPlat
+  } else pts.push([ex, ez, hPlat])
+  return pts
+}
+
+/**
+ * 离座走线：停稳座位 → 椅前 → 外环走道弧绕至出口方位 → 出口两级踏步 → 出口栅口。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  const b = bound
+  if (!b) return null
+  const tt = t ?? b.lastT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const { lay } = b
+  const nChairs = lay.nOut + lay.nIn
+  if (nChairs <= 0) return null
+  swingFrame(tt, pathFr)
+  const ref = b.refs.get(slot) ?? swingSeatFor(
+    lay,
+    nearestChair(pathFr, lay, b.loadL, 0, lay.nOut, pathMat),
+    nearestChair(pathFr, lay, b.loadL, lay.nOut, nChairs, pathMat),
+    slot,
+  )
+  chairMatrix(pathFr, ref.i, lay, pathMat)
+  return buildUnseatPath(b, pathMat)
+}
+
+/** V2-A 线 NPC 上下座走线：按 (吊椅下标, 停站窗) 缓存同一数组引用，供 sim 与渲染端复算同位。 */
+export const swingNpcWalk: NpcWalk = {
+  board(slot, t) {
+    const b = bound
+    if (!b || !b.load || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+    const nChairs = b.lay.nOut + b.lay.nIn
+    if (nChairs <= 0) return null
+    const n = swingBoardWindow(t, 'seating')
+    const i = b.npcChair(slot, t, 'seating')
+    if (!Number.isFinite(i)) return null
+    const canCache = Number.isInteger(i) && i >= 0 && i < nChairs
+    const hit = canCache ? b.boardCache[i] : undefined
+    if (hit && hit.n === n) return hit.path
+    swingFrame(n * SWING_CYCLE_S + SWING_NPC_REST_S, pathFr)
+    chairMatrix(pathFr, i, b.lay, pathMat)
+    const path = buildBoardPath(b, b.load, pathMat)
+    if (canCache) {
+      if (hit) {
+        hit.n = n
+        hit.path = path
+      } else b.boardCache[i] = { n, path }
+    }
+    return path
+  },
+  unseat(slot, t) {
+    const b = bound
+    if (!b || !Number.isFinite(slot) || !Number.isFinite(t)) return null
+    const nChairs = b.lay.nOut + b.lay.nIn
+    if (nChairs <= 0) return null
+    const i = b.npcChair(slot, t, 'landed')
+    if (!Number.isFinite(i)) return null
+    const n2 = swingBoardWindow(t, 'seating')
+    const canCache = Number.isInteger(i) && i >= 0 && i < nChairs
+    const hit = canCache ? b.unseatCache[i] : undefined
+    if (hit && hit.n === n2) return hit.path
+    swingFrame(n2 * SWING_CYCLE_S + SWING_NPC_REST_S, pathFr)
+    chairMatrix(pathFr, i, b.lay, pathMat)
+    const path = buildUnseatPath(b, pathMat)
+    if (canCache) {
+      if (hit) {
+        hit.n = n2
+        hit.path = path
+      } else b.unseatCache[i] = { n: n2, path }
+    }
+    return path
+  },
+  left: swingLoadLeft,
 }

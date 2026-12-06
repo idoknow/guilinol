@@ -7,11 +7,15 @@
  * - 发车：本机玩家坐好（走位走完）才发车，按 journeyCart 的速度曲线（含五幕减速）走完一整圈，
  *   在框架乘坐时长 RIDE_S 内回到停站点 → 落站与发车同一位置，全程连续。没人坐时整列停站。
  * - 上座走位（stage = seating）：上客点 → 入口门外 → 门内 → 沿车道与墙之间的走道 → 跨进本座（不穿墙）。
+ * - NPC（ctx.npc）：只读活座位不碰玩家走位与发车计时；journeyNpcWalk 给停站位姿下的上下座走线；
+ *   玩家发车等同班 NPC 走完坐好（npcBoardEnd）。没有玩家时编组停站，NPC 坐在停站车里按框架时长乘坐
+ *   （玩家这一趟里 rideMovingHook 报在开：NPC 不新上座、落站不起身；遗留：起身 0.5 s 过渡内恰逢发车会被车带偏一点）。
  */
 import * as THREE from 'three'
 import { JOURNEY_CYCLE, journeyCart } from '../../life/ride-phase.ts'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
-import type { UnseatPt } from '../../play/ride-flow.ts'
+import { npcBoardEnd } from '../../play/ride-flow.ts'
+import type { NpcWalk, UnseatPt } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 
@@ -39,7 +43,8 @@ const DOOR_OUT_Z = 4.6
 const DOOR_IN_Z = 3.2
 const AISLE_Z = 3.22
 /** 车斗底高（米，离地；镜像 lands/west/rides.ts JOURNEY_TRACK_Y）。 */
-const CART_FLOOR_H = 0.3
+export const CART_FLOOR_H = 0.3
+const DEFAULT_LOAD: readonly [number, number] = [239.61, -17.04]
 /** 镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
 export const JOURNEY_UNSEAT_EXIT: readonly [number, number] = [241.2034, -8.8316]
 const WALK_MPS = 2.4
@@ -109,11 +114,18 @@ export function leadS(run: Readonly<JourneyRun>, t: number, L: number): number {
   return PARK_S + journeyCart(J.dwell + x * (J.cycle - J.dwell) * 0.99999) * L
 }
 
+const SEAT_TOTAL = JOURNEY_CARS * CART_SEATS
+/** 预建分座表，热路径零分配。 */
+const SEAT_TABLE: readonly { car: number; k: number }[] = Array.from(
+  { length: SEAT_TOTAL },
+  (_, i) => ({ car: Math.floor(i / CART_SEATS), k: i % CART_SEATS }),
+)
+const normSlot = (slot: number) => ((Math.floor(slot) % SEAT_TOTAL) + SEAT_TOTAL) % SEAT_TOTAL
+
 /** slot → (节, 座)：前车先坐满（头车前排视野最好），超出按 24 取模。 */
 export function seatOf(slot: number): { car: number; k: number } {
-  const n = JOURNEY_CARS * CART_SEATS
-  const i = ((Math.floor(slot) % n) + n) % n
-  return { car: Math.floor(i / CART_SEATS), k: i % CART_SEATS }
+  const i = normSlot(slot)
+  return Number.isFinite(i) ? SEAT_TABLE[i] : { car: Number.NaN, k: Number.NaN }
 }
 
 export interface JourneyTrain {
@@ -131,10 +143,27 @@ export interface JourneyTrain {
 let bound: JourneyTrain | null = null
 /** 最近一次读座时钟（bindJourney 时重置为 NaN；片区每档只登记一次）。 */
 let seatT = Number.NaN
+/** 停站位姿下 24 座 NPC 上 / 离座走线缓存（bindJourney 重绑时清空，同座恒返回同引用）。 */
+const npcBoardCache: (readonly UnseatPt[] | null)[] = Array(SEAT_TOTAL).fill(null)
+const npcUnseatCache: (readonly UnseatPt[] | null)[] = Array(SEAT_TOTAL).fill(null)
+const tmpPa = new THREE.Vector3()
+const tmpPb = new THREE.Vector3()
+const tmpPc = new THREE.Vector3()
+const tmpCm = new THREE.Matrix4()
+const tmpLoc = new THREE.Vector3()
+const tmpW = new THREE.Vector3()
 /** 片区建造时绑定的编组（插件画拖车要用；没建梦幻旅程 = null）。 */
 export const journeyTrain = (): JourneyTrain | null => bound
 
 const smooth = (x: number) => x * x * (3 - 2 * x)
+
+/** 按轨道弧长算车厢占地局部姿态（carLocal 与停站 npcWalk 共用，保证停站位姿一致）。 */
+function carAtS(track: TrackPath, s: number, out: THREE.Matrix4): THREE.Matrix4 {
+  track.at(s, tmpPc)
+  track.at(s + 0.8, tmpPa)
+  track.at(s - 0.8, tmpPb)
+  return out.makeRotationY(Math.atan2(tmpPa.x - tmpPb.x, tmpPa.z - tmpPb.z)).setPosition(tmpPc)
+}
 
 /** 片区登记：site = p.k.m，pts = journeyTrack()（占地局部）。 */
 export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTrain {
@@ -142,16 +171,7 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   const track = new TrackPath(pts)
   const L = track.length
   const run: JourneyRun = { start: -1e9, dep: 0, end: 0 }
-  const pa = new THREE.Vector3()
-  const pb = new THREE.Vector3()
-  const pc = new THREE.Vector3()
-  const carLocal = (i: number, t: number, out: THREE.Matrix4) => {
-    const s = leadS(run, t, L) - i * CART_GAP
-    track.at(s, pc)
-    track.at(s + 0.8, pa)
-    track.at(s - 0.8, pb)
-    return out.makeRotationY(Math.atan2(pa.x - pb.x, pa.z - pb.z)).setPosition(pc)
-  }
+  const carLocal = (i: number, t: number, out: THREE.Matrix4) => carAtS(track, leadS(run, t, L) - i * CART_GAP, out)
 
   const cm = new THREE.Matrix4()
   const live = new THREE.Vector3()
@@ -188,7 +208,7 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   const build = (t: number, car: number, k: number) => {
     seatAt(car, k, t, end0)
     const lx = loc.x
-    const [x0, z0] = flow.load ?? [239.61, -17.04]
+    const [x0, z0] = flow.load ?? DEFAULT_LOAD
     const pts = [
       new THREE.Vector3(x0, groundHeight(x0, z0) + EYE_M, z0),
       siteP(DOOR_X, EYE_M, DOOR_OUT_Z),
@@ -205,15 +225,30 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   }
 
   const seat: SeatFn = (t, out, fwd, ctx) => {
+    if (!Number.isFinite(t) || !Number.isFinite(ctx?.slot ?? 0)) return false
+    if (ctx?.npc) {
+      // NPC 只读此刻活座位，不碰玩家走位、发车计时与 seatT
+      const { car, k } = seatOf(ctx.slot ?? 0)
+      seatAt(car, k, t, out, fwd)
+      return true
+    }
     const stage = ctx?.stage ?? 'ride'
     const { car, k } = seatOf(ctx?.slot ?? 0)
     if (stage === 'seating' && (lastStage !== 'seating' || !path || t - lastT > 1.5)) build(t, car, k)
     if (stage === 'ride' && lastStage !== 'ride') {
-      // 乘坐开始：走位走完 + 坐稳才发车，RIDE_S 内回站
+      // 乘坐开始：本机走位走完 + 同班 NPC 坐好 + 坐稳才发车，RIDE_S 内回站
       run.start = t - (ctx?.rideT ?? 0)
       const walkEnd = path ? t0 + dur - run.start : 0
       run.end = RIDE_S - ARRIVE_PAD
-      run.dep = Math.min(run.end - 12, Math.max(0.3, walkEnd + SETTLE_S))
+      let dep = Math.max(0.3, walkEnd + SETTLE_S)
+      // 'west.journey' 与 ./index.ts RIDE_ID 同；等已开始走线的 NPC 坐好
+      const nb = npcBoardEnd.get('west.journey')
+      if (nb !== undefined && Number.isFinite(nb)) {
+        const npcDep = nb - run.start + SETTLE_S
+        if (npcDep > dep) dep = npcDep
+      }
+      // 仍夹到 run.end − 12 留足跑圈时间；极端情况 NPC 在发车后才坐好，渲染按活座位贴上
+      run.dep = Math.min(run.end - 12, dep)
     }
     if (stage === 'landed') path = null
     lastStage = stage
@@ -251,7 +286,74 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   }
   bound = train
   seatT = Number.NaN
+  // 上一局时钟写下的「NPC 坐好」时刻不跨绑定（时钟归零后会把发车顶到 run.end − 12）
+  npcBoardEnd.delete('west.journey')
+  npcBoardCache.fill(null)
+  npcUnseatCache.fill(null)
   return train
+}
+
+/** 给定车厢占地局部矩阵与座号 k → 离座走线点（园区 root xz + 脚高 h）。 */
+function buildUnseatPts(site: THREE.Matrix4, cm: THREE.Matrix4, k: number): readonly UnseatPt[] {
+  const e = CART_EYES[k]
+  tmpLoc.set(e[0], e[1], e[2]).applyMatrix4(cm)
+  const lx = tmpLoc.x
+  tmpW.copy(tmpLoc).applyMatrix4(site)
+  const pts: [number, number, number][] = []
+  const push = (x: number, z: number, h: number) => {
+    const hh = Math.max(0, h)
+    const prev = pts[pts.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    pts.push([x, z, hh])
+  }
+  const pushSite = (x: number, z: number, h: number) => {
+    tmpW.set(x, 0, z).applyMatrix4(site)
+    push(tmpW.x, tmpW.z, h)
+  }
+  push(tmpW.x, tmpW.z, CART_FLOOR_H)
+  pushSite(lx, AISLE_Z, 0)
+  pushSite(EXIT_DOOR_X, AISLE_Z, 0)
+  pushSite(EXIT_DOOR_X, DOOR_OUT_Z, 0)
+  const prev = pts[pts.length - 1]
+  if (prev && Math.hypot(JOURNEY_UNSEAT_EXIT[0] - prev[0], JOURNEY_UNSEAT_EXIT[1] - prev[1]) < 1e-3) {
+    prev[0] = JOURNEY_UNSEAT_EXIT[0]
+    prev[1] = JOURNEY_UNSEAT_EXIT[1]
+    prev[2] = 0
+  } else pts.push([JOURNEY_UNSEAT_EXIT[0], JOURNEY_UNSEAT_EXIT[1], 0])
+  return pts
+}
+
+/** 给定车厢占地局部矩阵与座号 k → 上座走线点（园区 root xz + 脚高 h）。 */
+function buildBoardPts(site: THREE.Matrix4, cm: THREE.Matrix4, k: number): readonly UnseatPt[] {
+  const e = CART_EYES[k]
+  tmpLoc.set(e[0], e[1], e[2]).applyMatrix4(cm)
+  const lx = tmpLoc.x
+  tmpW.copy(tmpLoc).applyMatrix4(site)
+  const seatX = tmpW.x
+  const seatZ = tmpW.z
+  const [x0, z0] = flow.load ?? DEFAULT_LOAD
+  const pts: [number, number, number][] = []
+  const push = (x: number, z: number, h: number) => {
+    const hh = Math.max(0, h)
+    const prev = pts[pts.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    pts.push([x, z, hh])
+  }
+  const pushSite = (x: number, z: number, h: number) => {
+    tmpW.set(x, 0, z).applyMatrix4(site)
+    push(tmpW.x, tmpW.z, h)
+  }
+  push(x0, z0, 0)
+  pushSite(DOOR_X, DOOR_OUT_Z, 0)
+  pushSite(DOOR_X, DOOR_IN_Z, 0)
+  pushSite(lx, AISLE_Z, 0)
+  const prev = pts[pts.length - 1]
+  if (prev && Math.hypot(seatX - prev[0], seatZ - prev[1]) < 1e-3) {
+    prev[0] = seatX
+    prev[1] = seatZ
+    prev[2] = CART_FLOOR_H
+  } else pts.push([seatX, seatZ, CART_FLOOR_H])
+  return pts
 }
 
 /**
@@ -264,32 +366,48 @@ export function journeyUnseatPath(slot: number, t?: number): readonly UnseatPt[]
   const tt = t ?? seatT
   if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
   const { car, k } = seatOf(slot)
-  const cm = new THREE.Matrix4()
-  tr.carLocal(car, tt, cm)
-  const e = CART_EYES[k]
-  const loc = new THREE.Vector3(e[0], e[1], e[2]).applyMatrix4(cm)
-  const lx = loc.x
-  const w = loc.clone().applyMatrix4(tr.site)
-  const pts: [number, number, number][] = []
-  const push = (x: number, z: number, h: number) => {
-    const hh = Math.max(0, h)
-    const prev = pts[pts.length - 1]
-    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
-    pts.push([x, z, hh])
-  }
-  const pushSite = (x: number, z: number, h: number) => {
-    w.set(x, 0, z).applyMatrix4(tr.site)
-    push(w.x, w.z, h)
-  }
-  push(w.x, w.z, CART_FLOOR_H)
-  pushSite(lx, AISLE_Z, 0)
-  pushSite(EXIT_DOOR_X, AISLE_Z, 0)
-  pushSite(EXIT_DOOR_X, DOOR_OUT_Z, 0)
-  const prev = pts[pts.length - 1]
-  if (prev && Math.hypot(JOURNEY_UNSEAT_EXIT[0] - prev[0], JOURNEY_UNSEAT_EXIT[1] - prev[1]) < 1e-3) {
-    prev[0] = JOURNEY_UNSEAT_EXIT[0]
-    prev[1] = JOURNEY_UNSEAT_EXIT[1]
-    prev[2] = 0
-  } else pts.push([JOURNEY_UNSEAT_EXIT[0], JOURNEY_UNSEAT_EXIT[1], 0])
-  return pts
+  tr.carLocal(car, tt, tmpCm)
+  return buildUnseatPts(tr.site, tmpCm, k)
+}
+
+/** V2-A 线 NPC 上下座走线（停站位姿；不设 left，共用载具发车按 npcBoardEnd 等人）。 */
+export const journeyNpcWalk: NpcWalk = {
+  board(slot) {
+    const tr = bound
+    if (!tr || !Number.isFinite(slot)) return null
+    const idx = normSlot(slot)
+    let pts = npcBoardCache[idx]
+    if (!pts) {
+      const { car, k } = SEAT_TABLE[idx]
+      carAtS(tr.track, PARK_S - car * CART_GAP, tmpCm)
+      pts = buildBoardPts(tr.site, tmpCm, k)
+      npcBoardCache[idx] = pts
+    }
+    return pts
+  },
+  unseat(slot) {
+    const tr = bound
+    if (!tr || !Number.isFinite(slot)) return null
+    const idx = normSlot(slot)
+    let pts = npcUnseatCache[idx]
+    if (!pts) {
+      const { car, k } = SEAT_TABLE[idx]
+      carAtS(tr.track, PARK_S - car * CART_GAP, tmpCm)
+      pts = buildUnseatPts(tr.site, tmpCm, k)
+      npcUnseatCache[idx] = pts
+    }
+    return pts
+  },
+}
+
+/**
+ * V2-A 线 NPC 上下车钩子（rideMovingHook，index.ts mount 时挂）：本机玩家这一趟（run.start 起到回站 run.end）= true
+ * → NPC 不在发车前后开始上座、坐着的跟车跑完再下、落站的不在开动中起身；其余 = null（照 rideS 计时，同没挂钩子）。
+ * 同班已在走线上的 NPC 由 npcBoardEnd 推迟发车等齐。零分配。
+ */
+export function journeyNpcMoving(_slot: number, t: number): boolean | null {
+  const tr = bound
+  if (!tr || !Number.isFinite(t)) return null
+  const tau = t - tr.run.start
+  return tau >= 0 && tau < tr.run.end ? true : null
 }

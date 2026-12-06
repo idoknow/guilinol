@@ -82,6 +82,21 @@ test('过山车：座表 = 每节两座（V2-A 不摆假人），首座 = 0 号�
   }
 })
 
+test('过山车：双档实座 ≥ capacity（移动档不再 10 座取模叠座）', async () => {
+  const { seatList, COASTER_CARS } = await import('./seat.ts')
+  const { PACIFIC_SPEC } = await import('../../lands/pacific/spec.ts')
+  const cap = PACIFIC_SPEC.attractions.find(a => a.id === 'pacific.coaster').capacity
+  assert.equal(cap, 16)
+  for (const tier of ['desk', 'mobile']) {
+    const n = seatList(COASTER_CARS[tier]).length
+    assert.ok(n >= cap, `${tier} 实座 ${n} < capacity ${cap}`)
+  }
+  // 挂车节数要落到片区几何（partRig 部件上限 16：机车 + 客车 + 3 件蹦极）
+  const src = readFileSync(new URL('../../lands/pacific/coaster.ts', import.meta.url), 'utf8')
+  assert.match(src, /const cars = desk \? COASTER_CARS\.desk : COASTER_CARS\.mobile/)
+  assert.ok(1 + COASTER_CARS.desk + 3 <= 16 && 1 + COASTER_CARS.mobile + 3 <= 16)
+})
+
 /** 假姿态：停站时车头朝 +x，客车 j 中心 x = 162.95 − 1.9 j（与片区实测一致）；moving 后整列往 +x 走。 */
 async function fakePose() {
   const THREE = await import('three')

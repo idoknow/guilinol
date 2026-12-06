@@ -11,8 +11,11 @@
  * - 同座只画一人（座少于 capacity 时 slot 回绕到同座）；贴着镜头的座（玩家第一视角那座）不画。
  * - 身体朝向：座位视线 fwd 的偏航 + 俯仰（视线自带的 ±0.15 rad 低头量不算进身体）；fwd 为零时沿用上一帧偏航。
  * - 坐姿：腿在顶点着色器里折（mesh.ts crowdMaterial，aGait.y < 0 = 坐）；这里只算实例矩阵。
+ * - npcWalk 项目的上下座走位按 ride-flow 同一套公式复算（同一走线、同一步速、同一 stageT），与 NPC rider 位姿逐帧一致。
  */
 import type * as THREE from 'three'
+import { flowGeoExtra, walkLine, walkLineAt, npcBoardMps, NPC_WALK_MPS, NPC_WALK_MAX_MPS, NPC_SIT_S, NPC_STAND_S } from '../play/ride-flow.ts'
+import type { WalkAt } from '../play/ride-flow.ts'
 import type { SeatCtx, SeatFn, SeatPose } from './seats.ts'
 
 /** 成人髋关节高（= mesh.ts GUEST.hipY；不 import mesh.ts，保持本文件零 DOM 依赖可单测）。 */
@@ -47,8 +50,8 @@ export function nearAny(buf: ArrayLike<number>, n: number, x: number, y: number,
 export const SEAT_STAND_EYE_M = 1.6
 
 /**
- * 画真人乘客的项目（逐个核过座位回调）。不在表里的照 V1 隐去：
- * west.journey（共用一份走位与发车计时）、dream.castle / west.castle / mantuoluo.fuman / mantuoluo.yuelao / dream.water（整趟步行）、
+ * 画真人乘客的项目（逐个核过座位回调）。west.journey 起（V2-A 线）座位回调 NPC 分支只给活座位、不碰共用走位 / 发车计时，进表；上下座走位由 npcWalk 画。
+ * 不在表里的照 V1 隐去：dream.castle / west.castle / mantuoluo.fuman / mantuoluo.yuelao / dream.water（整趟步行）、
  * pacific.bungee（倒挂跳客另由场景乘客画，NPC 再画会叠人）、europe.venice（座位按调用间断判开始、全模块共用一份时钟，只能给玩家用）。
  * europe.panda 登廊是步行：按 ctx.rideT / slot 各走各的，进 WALK_RIDES 画走姿。
  */
@@ -57,7 +60,7 @@ export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'pacific.coaster', 'pacific.laser', 'pacific.surf',
   'china.spin', 'china.swing', 'china.shenma', 'china.carousel',
   'dream.scream', 'dream.flying',
-  'west.htl',
+  'west.htl', 'west.journey',
   'europe.kart',
   'mantuoluo.cruise',
   'europe.panda',
@@ -119,11 +122,15 @@ export interface RiderSeatCtx {
   pose: NonNullable<SeatPose['pose']>
 }
 
+/** 模块级暂存对象：npcWalk 每帧复算零分配。 */
+const seatE = { x: 0, y: 0, z: 0 }
+const seatF = { x: 0, y: 0, z: 0 }
+const walkAt: WalkAt = { x: 0, z: 0, h: 0, dx: 0, dz: -1 }
+
 /**
  * 读一位游客的座位：不在乘坐阶段（seatedStage）/ 项目没登记座位 / 不在 SEATED_RIDES → false（不画）。
  * 写 eye（园区局部系，同 SeatFn）、fwd 与 ctx.pose。
- * 上下座过渡（给了 ground 与 info.x / z）：座位回调报坐姿时，按 seatWalkU 在站台点与座前地板之间走位，
- * 写站姿眼位（脚底 + SEAT_STAND_EYE_M）、朝走向、pose = 'walk'。
+ * 配了 npcWalk 的项目上下座段按走线复算（与 ride-flow 同公式）；其余项目沿用原 seatWalkU 直线过渡。
  */
 export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | null, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: RiderSeatCtx, ground?: (x: number, z: number) => number): boolean {
   if (!info || !resolve || !seatedStage(info.stage)) return false
@@ -134,6 +141,79 @@ export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | 
   ctx.npc = true
   ctx.pose = WALK_RIDES.has(info.id) ? 'walk' : 'sit'
   if (!resolve(info.id, t, eye, fwd, ctx)) return false
+  // V2-A npcWalk：先拿活座位（已通过 resolve / SEATED_RIDES 判定），再按 stageT 复算走线与坐下 / 起身过渡
+  const w = flowGeoExtra.get(info.id)?.npcWalk
+  if (w && ground && (info.stage === 'seating' || info.stage === 'unseating')) {
+    seatE.x = eye.x
+    seatE.y = eye.y
+    seatE.z = eye.z
+    seatF.x = fwd.x
+    seatF.y = fwd.y
+    seatF.z = fwd.z
+    const st = info.stageT ?? 0
+    const t0 = t - st
+    if (info.stage === 'seating') {
+      const line = walkLine(w.board(info.slot, t0))
+      if (line) {
+        const rawV = npcBoardMps(line.len, w.left?.(t0) ?? Infinity)
+        const v = Number.isFinite(rawV) ? rawV : NPC_WALK_MAX_MPS
+        const walkS = line.len / v
+        if (st < walkS) {
+          walkLineAt(line, st * v, walkAt)
+          eye.set(walkAt.x, ground(walkAt.x, walkAt.z) + walkAt.h + SEAT_STAND_EYE_M, walkAt.z)
+          fwd.set(walkAt.dx, 0, walkAt.dz)
+          ctx.pose = 'walk'
+          return true
+        }
+        const u = Math.min(1, Math.max(0, (st - walkS) / NPC_SIT_S))
+        if (u >= 1) {
+          eye.set(seatE.x, seatE.y, seatE.z)
+          fwd.set(seatF.x, seatF.y, seatF.z)
+          ctx.pose = 'sit'
+          return true
+        }
+        walkLineAt(line, line.len, walkAt)
+        const sx = walkAt.x
+        const sy = ground(sx, walkAt.z) + walkAt.h + SEAT_STAND_EYE_M
+        const sz = walkAt.z
+        const k = u * u * (3 - 2 * u)
+        eye.set(sx + (seatE.x - sx) * k, sy + (seatE.y - sy) * k, sz + (seatE.z - sz) * k)
+        const fx = walkAt.dx * (1 - k) + seatF.x * k
+        const fy = seatF.y * k
+        const fz = walkAt.dz * (1 - k) + seatF.z * k
+        if (fx * fx + fy * fy + fz * fz > 1e-8) fwd.set(fx, fy, fz)
+        else fwd.set(seatF.x, seatF.y, seatF.z)
+        ctx.pose = k < 0.5 ? 'stand' : 'sit'
+        return true
+      }
+    } else {
+      const line = walkLine(w.unseat(info.slot, t0))
+      if (line) {
+        if (st < NPC_STAND_S) {
+          const u = Math.min(1, Math.max(0, st / NPC_STAND_S))
+          const k = u * u * (3 - 2 * u)
+          walkLineAt(line, 0, walkAt)
+          const ex = walkAt.x
+          const ey = ground(ex, walkAt.z) + walkAt.h + SEAT_STAND_EYE_M
+          const ez = walkAt.z
+          eye.set(seatE.x + (ex - seatE.x) * k, seatE.y + (ey - seatE.y) * k, seatE.z + (ez - seatE.z) * k)
+          const fx = seatF.x * (1 - k) + walkAt.dx * k
+          const fy = seatF.y * (1 - k)
+          const fz = seatF.z * (1 - k) + walkAt.dz * k
+          if (fx * fx + fy * fy + fz * fz > 1e-8) fwd.set(fx, fy, fz)
+          else if (k < 0.5) fwd.set(seatF.x, seatF.y, seatF.z)
+          else fwd.set(walkAt.dx, 0, walkAt.dz)
+          ctx.pose = k < 0.5 ? 'sit' : 'stand'
+          return true
+        }
+        walkLineAt(line, Math.min(line.len, (st - NPC_STAND_S) * NPC_WALK_MPS), walkAt)
+        eye.set(walkAt.x, ground(walkAt.x, walkAt.z) + walkAt.h + SEAT_STAND_EYE_M, walkAt.z)
+        fwd.set(walkAt.dx, 0, walkAt.dz)
+        ctx.pose = 'walk'
+        return true
+      }
+    }
+  }
   if (ctx.pose !== 'sit' || !ground || info.x === undefined || info.z === undefined) return true
   const px = info.x
   const pz = info.z

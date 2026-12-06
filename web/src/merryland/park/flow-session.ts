@@ -13,7 +13,7 @@ import type { AttractionSpec, CrowdSim } from './core/types.ts'
 import type { BigRideId, RideLayer } from './life/rides.ts'
 import type { SeatFn } from './life/seats.ts'
 import type { RideFlowConfig } from './mods/host.ts'
-import { createRider, FLOW_BIG, flowGeoExtra, projectOn, makeTrack, rideDuration, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
+import { createRider, FLOW_BIG, flowGeoExtra, npcBoardEnd, projectOn, makeTrack, rideDuration, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
 import { rideMoving } from './life/ride-phase.ts'
 import type { FlowPlayerMoving } from './life/sim.ts'
 import type { ParkPlayer } from './player.ts'
@@ -67,11 +67,13 @@ const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
 
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
-  // V2 上下客几何（下座走线 / 甲板高）：按项目配置登记，sim 的 NPC rider 经 withFlowGeo 读同一份
-  // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）
+  // V2 上下客几何（下座走线 / 甲板高 / V2-A NPC 走线 npcWalk）：按项目配置登记，sim 的 NPC rider 与渲染端 seated.ts 读同一份
+  // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）；npcBoardEnd（NPC 坐好时刻）同理整表清，新会话时钟可能归零
+  npcBoardEnd.clear()
   for (const p of list) {
-    if (p.cfg.unseatPath || p.cfg.loadY !== undefined) flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY })
-    else flowGeoExtra.delete(p.spec.id)
+    if (p.cfg.unseatPath || p.cfg.loadY !== undefined || p.cfg.npcWalk) {
+      flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY, npcWalk: p.cfg.npcWalk })
+    } else flowGeoExtra.delete(p.spec.id)
   }
   const tracks = new Map(list.map(p => [p.spec.id, makeTrack([...p.geo.queue].reverse())]))
   const cam: RideCamera = createRideCamera(o.camera, o.player)

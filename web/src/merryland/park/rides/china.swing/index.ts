@@ -27,7 +27,7 @@ import {
   MOD_LABEL, RIDE_ID, SWING_C, mazePt, planSwing, slipperCycle, slipperTime, throwAt, throwFrom,
   type PlaceCtx, type ShadeStrip, type Spot, type SwingMaze, type Throw, type XZ,
 } from './layout.ts'
-import { swingUnseatPath } from './seat.ts'
+import { swingNpcWalk, swingUnseatPath } from './seat.ts'
 
 const HIDE_M = { desktop: 70, mobile: 40 } as const
 
@@ -360,5 +360,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: swingUnseatPath }, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: swingUnseatPath, npcWalk: swingNpcWalk }, mount }
 export default mod

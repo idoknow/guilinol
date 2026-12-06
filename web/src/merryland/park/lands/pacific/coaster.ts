@@ -19,6 +19,7 @@ import { COASTER_LIFT_X, COASTER_STATION_Y, COASTER_STATION_Z } from './coaster-
 import { coasterPierSpots, coasterTrack, pierGap, pierObstacle } from './coaster-piers.ts'
 import { lerp, mod, smooth, sweep, trackAt, trackPose, trackPts, trackTurn, rect, type Prof, type Track } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import { COASTER_CARS } from '../../rides/pacific.coaster/seat.ts'
 
 const RAIL = 0xa8662e
 const RAIL_D = 0x7a4420
@@ -345,7 +346,8 @@ function drawCar(k: Kit, desk: boolean): void {
 
 export function coasterRide(b: ParkBuild, desk: boolean): CoasterRide {
   const tr = coasterTrack(desk)
-  const cars = desk ? 8 : 5
+  // 双档同节数（实座 = capacity，V2-A 线）：移动档多 3 节只多几块盒子，partRig 合批不加 DC
+  const cars = desk ? COASTER_CARS.desk : COASTER_CARS.mobile
   const T = timing(tr)
   drawTrack(b, tr, T, desk)
   drawPiers(b, tr, T, desk)

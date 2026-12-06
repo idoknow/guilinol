@@ -2,8 +2,8 @@
  * 破浪过山车分座座位（V1 乘坐流程 `ctx.slot` → 具体车厢座）：片区 rides.ts 用它替换单座 rigSeat。
  *
  * - 座表：每节客车两座全给（V2-A 起不摆假人，座上是坐进来的人流游客）；前到后、外侧先站台侧后。0 号车外侧座 = 原相机座，仍是首座。
- *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）实座 = 客车节数 × 2（桌面 16 / 移动 10），capacity 16 = 桌面座数；
- *   移动档 10 座，slot 10–15 取模回绕，人群渲染同座只画一人（life/crowd.ts drawSeated）。分组座位布局见 life/ride-groups.ts SEAT_LAYOUT。
+ *   （车头朝 +x 进站：站台侧座 = 乘客左手，外侧座 = 乘客右手。）实座 = 客车节数 × 2：双档都 COASTER_CARS = 8 节 = 16 座 = capacity 16
+ *   （V2-A 线起移动档也挂满 8 节，部件同一个 partRig 合批 0 新增 DC；不再取模回绕叠座）。分组座位布局见 life/ride-groups.ts SEAT_LAYOUT。
  * - 上座（stage = seating）：不让框架直线插值穿台阶 / 站台栏，自带一条走位：上客点 → 台阶（立柱西侧）→ 站台 → 沿台走到本车厢
  *   → 跨进座位；按自己的时钟在停站剩余时间内走完（≤ 2.4 m/s），走完贴在活座位上。
  * - 乘坐 / 落站：座位随车（部件矩阵 × 眼位）。
@@ -17,6 +17,9 @@ import { COASTER_STATION_Y } from '../../lands/pacific/coaster-course.ts'
 import flow from './flow.ts'
 
 type V3 = readonly [number, number, number]
+
+/** 客车节数（片区 lands/pacific/coaster.ts 按它挂车）：双档同 8 节，实座 16 = spec capacity 16（单测互锁）。 */
+export const COASTER_CARS: Readonly<{ desk: number; mobile: number }> = { desk: 8, mobile: 8 }
 type PoseFn = (t: number, i: number, out: THREE.Matrix4) => void
 
 /** 站立眼高（flow-session STAND_EYE_M）。 */
