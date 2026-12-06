@@ -31,7 +31,7 @@ export const POST_ENTRY_PHASES: ReadonlySet<string> = new Set(['loop', 'playable
 const KEEP = 6
 const TAIL_MS = 8000
 const HEARTBEAT_MS = 100
-const MAX_HIDDEN_RANGES = 128
+const MAX_HIDDEN_RANGES = 512
 
 export function signalThresholdForPhase(phase: string): number {
   return POST_ENTRY_PHASES.has(phase) ? POST_ENTRY_SIGNAL_MS : SIGNAL_MS
@@ -64,6 +64,7 @@ export interface EntryTraceController {
   traceMark(name: string): void
   entrySnapshot(): EntrySnapshot | null
   finishEntry(): void
+  wallElapsed(): number
   dispose(): void
 }
 
@@ -128,25 +129,32 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     (deps.record ?? record)(kind, fields)
 
   let previous: LastEntry | null = null
+  let loadedPrevious = false
   let startedAt = -1
   let traceId = 0
   let mode = ''
   let phase = 'idle'
   let finished = false
   const marks = new Map<string, number>()
-  /** [phase, visibleAt, duration] for every stall over STALL_MS. */
+  let marksRaw: [string, number][] = []
+  /** [phase, visibleAt, duration] for top stalls over STALL_MS. */
   let stalls: [string, number, number][] = []
+  let worstByPhase: Record<string, number> = {}
+  let bestOverall: [string, number] | null = null
+  let bestSignal: [string, number] | null = null
+  let settledSnapshot: EntrySnapshot | null = null
   let stop: (() => void) | undefined
   let source: EntrySnapshot['source'] = 'heartbeat'
 
   let hiddenSince: number | null = null
   let hiddenRanges: [number, number][] = []
+  let evictedBefore = -Infinity
   let evictedHiddenMs = 0
   let heartbeatLast: number | null = null
   let tailState: {
     traceId: number
     remainingMs: number
-    segmentStart: number | null
+    segmentVisibleStart: number | null
     timer: unknown
   } | null = null
 
@@ -161,13 +169,16 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     hiddenRanges.push([s, e])
     if (hiddenRanges.length > MAX_HIDDEN_RANGES) {
       const oldest = hiddenRanges.shift()!
+      evictedBefore = Math.max(evictedBefore, oldest[1])
       evictedHiddenMs += oldest[1] - oldest[0]
     }
   }
 
   function hiddenMsUntil(t: number): number {
     if (startedAt < 0 || t <= startedAt) return 0
-    let hidden = evictedHiddenMs
+    let hidden = t >= evictedBefore
+      ? evictedHiddenMs
+      : Math.min(evictedHiddenMs, Math.max(0, t - startedAt))
     for (const [s, e] of hiddenRanges) {
       if (t <= s) break
       hidden += Math.min(t, e) - s
@@ -178,12 +189,17 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     return hidden
   }
 
-  function visibleElapsed(t: number): number {
+  function visibleElapsedRaw(t: number): number {
     if (startedAt < 0) return 0
-    return Math.max(0, Math.round(t - startedAt - hiddenMsUntil(t)))
+    return Math.max(0, t - startedAt - hiddenMsUntil(t))
+  }
+
+  function visibleElapsed(t: number): number {
+    return Math.round(visibleElapsedRaw(t))
   }
 
   function overlapsHidden(start: number, end: number): boolean {
+    if (start < evictedBefore) return true
     if (hiddenSince !== null && end > hiddenSince) return true
     for (const [s, e] of hiddenRanges) {
       if (end > s && start < e) return true
@@ -197,9 +213,10 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
 
   function pauseTailTimer(now: number) {
     if (!tailState) return
-    if (tailState.segmentStart !== null) {
-      tailState.remainingMs = Math.max(0, tailState.remainingMs - Math.max(0, now - tailState.segmentStart))
-      tailState.segmentStart = null
+    if (tailState.segmentVisibleStart !== null) {
+      const visNow = visibleElapsedRaw(now)
+      tailState.remainingMs = Math.max(0, tailState.remainingMs - Math.max(0, visNow - tailState.segmentVisibleStart))
+      tailState.segmentVisibleStart = null
     }
     if (tailState.timer !== undefined) {
       disarmTimeout(tailState.timer)
@@ -211,7 +228,7 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     if (!tailState || finished || tailState.traceId !== traceId) return
     if (!isVisible() || hiddenSince !== null) return
     if (tailState.timer !== undefined) return
-    tailState.segmentStart = now
+    tailState.segmentVisibleStart = visibleElapsedRaw(now)
     const waitMs = Math.max(0, tailState.remainingMs)
     const expectedId = tailState.traceId
     tailState.timer = armTimeout(() => {
@@ -219,9 +236,10 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
       tailState.timer = undefined
       const t = getNow()
       if (!syncVisibility(t)) return
-      if (tailState.segmentStart !== null) {
-        tailState.remainingMs = Math.max(0, tailState.remainingMs - Math.max(0, t - tailState.segmentStart))
-        tailState.segmentStart = null
+      if (tailState.segmentVisibleStart !== null) {
+        const visNow = visibleElapsedRaw(t)
+        tailState.remainingMs = Math.max(0, tailState.remainingMs - Math.max(0, visNow - tailState.segmentVisibleStart))
+        tailState.segmentVisibleStart = null
       }
       if (tailState.remainingMs > 0) {
         resumeTailTimer(t)
@@ -250,30 +268,47 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     return true
   }
 
-  function phaseAt(visibleAt: number): string {
+  function phaseAt(visibleAtRaw: number): string {
     let current = 'start'
     let best = -Infinity
-    for (const [name, at] of marks) if (at <= visibleAt && at >= best) { best = at; current = name }
+    for (const [name, at] of marksRaw) if (at <= visibleAtRaw && at >= best) { best = at; current = name }
     return current
   }
 
   function note(start: number, duration: number) {
     if (duration < STALL_MS || startedAt < 0 || finished) return
-    if (!isVisible() || hiddenSince !== null) return
     const end = start + duration
     if (end <= startedAt) return
     if (overlapsHidden(start, end)) return
-    const visibleAt = visibleElapsed(start)
-    stalls.push([phaseAt(visibleAt), visibleAt, Math.round(duration)])
+    const visibleAtRaw = visibleElapsedRaw(start)
+    const visibleAt = Math.round(visibleAtRaw)
+    const stallPhase = phaseAt(visibleAtRaw)
+    const ms = Math.round(duration)
+    worstByPhase[stallPhase] = Math.max(worstByPhase[stallPhase] ?? 0, ms)
+    if (!bestOverall || ms > bestOverall[1]) bestOverall = [stallPhase, ms]
+    if (ms >= signalThresholdForPhase(stallPhase) && (!bestSignal || ms > bestSignal[1])) {
+      bestSignal = [stallPhase, ms]
+    }
+    stalls.push([stallPhase, visibleAt, ms])
     if (stalls.length > 64) stalls = stalls.sort((a, b) => b[2] - a[2]).slice(0, 32)
   }
 
   function observe(): () => void {
-    const unlistenVis = attachVisibility(() => { syncVisibility(getNow()) })
-    const stopLongTasks = startLongTaskObserver(entries => {
-      if (!syncVisibility(getNow())) return
-      for (const entry of entries) note(entry.startTime, entry.duration)
+    const unlistenVis = attachVisibility(() => {
+      const now = getNow()
+      const prevHiddenSince = hiddenSince
+      syncVisibility(now)
+      if (isVisible() && prevHiddenSince === null) discardAccumulatingWindow(now)
     })
+    let stopLongTasks: (() => void) | null = null
+    try {
+      stopLongTasks = startLongTaskObserver(entries => {
+        syncVisibility(getNow())
+        for (const entry of entries) note(entry.startTime, entry.duration)
+      })
+    } catch {
+      stopLongTasks = null
+    }
     if (stopLongTasks) {
       source = 'longtask'
       return () => {
@@ -283,17 +318,23 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     }
     source = 'heartbeat'
     heartbeatLast = isVisible() ? getNow() : null
-    const timer = armInterval(() => {
-      const now = getNow()
-      const wasHidden = hiddenSince !== null
-      if (!syncVisibility(now)) return
-      if (wasHidden || heartbeatLast === null) {
+    let timer: unknown
+    try {
+      timer = armInterval(() => {
+        const now = getNow()
+        const wasHidden = hiddenSince !== null
+        if (!syncVisibility(now)) return
+        if (wasHidden || heartbeatLast === null) {
+          heartbeatLast = now
+          return
+        }
+        note(heartbeatLast + HEARTBEAT_MS, now - heartbeatLast - HEARTBEAT_MS)
         heartbeatLast = now
-        return
-      }
-      note(heartbeatLast + HEARTBEAT_MS, now - heartbeatLast - HEARTBEAT_MS)
-      heartbeatLast = now
-    }, HEARTBEAT_MS)
+      }, HEARTBEAT_MS)
+    } catch (err) {
+      unlistenVis()
+      throw err
+    }
     if (typeof (timer as {unref?: () => void})?.unref === 'function') {
       (timer as {unref: () => void}).unref()
     }
@@ -305,7 +346,9 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
 
   function traceMarkAt(name: string, now: number) {
     if (startedAt < 0 || finished || marks.has(name)) return
-    const ms = visibleElapsed(now)
+    const raw = visibleElapsedRaw(now)
+    const ms = Math.round(raw)
+    marksRaw.push([name, raw])
     marks.set(name, ms)
     phase = name
     remember(ms)
@@ -314,14 +357,12 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
 
   function snapshotAt(now: number): EntrySnapshot | null {
     if (startedAt < 0) return null
-    const worst: Record<string, number> = {}
-    for (const [name, , ms] of stalls) worst[name] = Math.max(worst[name] ?? 0, ms)
     return {
       mode,
       marks: Object.fromEntries(marks),
       phase,
       elapsed: visibleElapsed(now),
-      worst,
+      worst: {...worstByPhase},
       stalls: [...stalls].sort((a, b) => b[2] - a[2]).slice(0, KEEP).map(([name, at, ms]) => ({phase: name, at, ms})),
       source,
     }
@@ -346,18 +387,16 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     stop = undefined
     const snapshot = snapshotAt(now)
     if (!snapshot) return
+    settledSnapshot = snapshot
     emitBreadcrumb('entryTrace', {...snapshot, stalls: snapshot.stalls.map(s => `${s.phase}@${s.at}:${s.ms}`).join(' ')})
-    const sorted = [...stalls].sort((a, b) => b[2] - a[2])
-    const worst = sorted[0]
     // IDOK-846: every entry, stalled or not, so each platform has a denominator (release canary compares builds).
     emitRecord('entryStall', {
-      ms: worst ? worst[2] : 0,
+      ms: bestOverall ? bestOverall[1] : 0,
       total: snapshot.stalls.reduce((sum, s) => sum + s.ms, 0),
-      phase: worst ? worst[0] : 'none',
+      phase: bestOverall ? bestOverall[0] : 'none',
     })
-    const signalStall = sorted.find(([stallPhase, , ms]) => ms >= signalThresholdForPhase(stallPhase))
-    if (signalStall) {
-      emitSignal('entry_main_thread_stall', {...snapshot}, {fingerprint: ['entry_main_thread_stall', signalStall[0]]})
+    if (bestSignal) {
+      emitSignal('entry_main_thread_stall', {...snapshot}, {fingerprint: ['entry_main_thread_stall', bestSignal[0]]})
     }
   }
 
@@ -365,20 +404,29 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
     previousEntry() { return previous },
     traceEntry(playMode: string) {
       stopActive()
-      if (startedAt < 0) try { previous = JSON.parse(readStorage()?.getItem(LAST) ?? 'null') } catch { previous = null }
+      if (!loadedPrevious) {
+        loadedPrevious = true
+        try { previous = JSON.parse(readStorage()?.getItem(LAST) ?? 'null') } catch { previous = null }
+      }
       traceId++
       const now = getNow()
       startedAt = now
       mode = playMode
       phase = 'start'
       finished = false
+      settledSnapshot = null
       hiddenRanges = []
+      evictedBefore = -Infinity
       evictedHiddenMs = 0
       hiddenSince = isVisible() ? null : now
       marks.clear()
       marks.set('start', 0)
+      marksRaw = [['start', 0]]
       remember(0)
       stalls = []
+      worstByPhase = {}
+      bestOverall = null
+      bestSignal = null
       try { stop = observe() } catch { stop = undefined }
       perfMark('glol:entry:start')
     },
@@ -389,8 +437,17 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
       traceMarkAt(name, now)
     },
     entrySnapshot() {
+      if (startedAt < 0) return null
+      if (finished && settledSnapshot) {
+        return {
+          ...settledSnapshot,
+          marks: {...settledSnapshot.marks},
+          worst: {...settledSnapshot.worst},
+          stalls: settledSnapshot.stalls.map(s => ({...s})),
+        }
+      }
       const now = getNow()
-      if (startedAt >= 0 && !finished) syncVisibility(now)
+      syncVisibility(now)
       return snapshotAt(now)
     },
     finishEntry() {
@@ -398,13 +455,18 @@ export function createEntryTrace(deps: EntryTraceDeps = {}): EntryTraceControlle
       const now = getNow()
       syncVisibility(now)
       traceMarkAt('playable', now)
-      tailState = {traceId, remainingMs: TAIL_MS, segmentStart: null, timer: undefined}
+      tailState = {traceId, remainingMs: TAIL_MS, segmentVisibleStart: null, timer: undefined}
       resumeTailTimer(now)
+    },
+    wallElapsed() {
+      if (startedAt < 0) return Infinity
+      return Math.max(0, Math.round(getNow() - startedAt))
     },
     dispose() {
       stopActive()
       startedAt = -1
       finished = true
+      settledSnapshot = null
     },
   }
 }
@@ -421,6 +483,9 @@ export function traceEntry(playMode: string) { shared.traceEntry(playMode) }
 export function traceMark(name: string) { shared.traceMark(name) }
 
 export function entrySnapshot(): EntrySnapshot | null { return shared.entrySnapshot() }
+
+/** Wall-clock ms since the current trace started (or Infinity when none is active). */
+export function entryAgeMs(): number { return shared.wallElapsed() }
 
 /** Called once the player can move: keeps watching a little longer, then reports and stops. */
 export function finishEntry() { shared.finishEntry() }

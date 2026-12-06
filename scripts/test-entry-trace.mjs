@@ -118,6 +118,9 @@ test('hidden 10s then visible produces no signal or false stall (Safari heartbea
   trace.traceEntry('solo')
   now += 100
   t.mock.timers.tick(100)
+  // Visible foreground control stall (450ms between 100ms ticks -> 350ms excess stall).
+  now += 450
+  t.mock.timers.tick(100)
   trace.traceMark('loop')
 
   // Hidden for 10s: heartbeat pauses & discards any window across the visibility flip.
@@ -136,10 +139,10 @@ test('hidden 10s then visible produces no signal or false stall (Safari heartbea
 
   const snap = trace.entrySnapshot()
   assert.equal(snap.source, 'heartbeat')
-  assert.deepEqual(snap.stalls, [])
-  assert.equal(snap.elapsed, 8_100)
+  assert.deepEqual(snap.stalls, [{phase: 'start', at: 200, ms: 350}])
+  assert.equal(snap.elapsed, 8_550)
   assert.equal(signals.length, 0)
-  assert.deepEqual(records, [{kind: 'entryStall', fields: {ms: 0, total: 0, phase: 'none'}}])
+  assert.deepEqual(records, [{kind: 'entryStall', fields: {ms: 350, total: 350, phase: 'start'}}])
   trace.dispose()
 })
 
@@ -248,12 +251,14 @@ test('post-entry phases (loop/playable) raise signal threshold to 5000ms while e
   assert.equal(postSevere.signals.length, 1)
   assert.deepEqual(postSevere.signals[0].opts.fingerprint, ['entry_main_thread_stall', 'loop'])
 
-  // 3) 2200ms in start + 2600ms in playable -> start stall (>= 2000ms) still alerts Sentry with start fingerprint
+  // 3) 2200ms starting in start at t=50 with playable mark at t=500 mid-task -> delivered after task ends at 2250ms, still alerts Sentry with start fingerprint
   const entryAndPost = runScenario([
-    {advance: 100, stall: {startTime: 50, duration: 2200}},
+    {advance: 50},
+    {advance: 450},
     {finish: true},
-    {advance: 1000, stall: {startTime: 500, duration: 2600}},
-    {advance: 7000},
+    {advance: 1750, stall: {startTime: 50, duration: 2200}},
+    {advance: 500, stall: {startTime: 2250, duration: 2600}},
+    {advance: 6000},
   ])
   assert.equal(entryAndPost.signals.length, 1)
   assert.deepEqual(entryAndPost.signals[0].opts.fingerprint, ['entry_main_thread_stall', 'start'])
@@ -305,4 +310,110 @@ test('module-level entry-trace globals handle PerformanceObserver hidden 10s -> 
     if (prevObserver === undefined) delete globalThis.PerformanceObserver
     else globalThis.PerformanceObserver = prevObserver
   }
+})
+
+test('preserves visible stalls delivered after hide, compaction-immune signal/worst, sub-ms marks, frozen settled snapshot, and fallback listener cleanup', async t => {
+  const {createEntryTrace} = await import('../web/src/entry-trace.ts')
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  let now = 0
+  const doc = createDomStub('visible')
+  let visListeners = 0
+  let emitLongTasks = () => {}
+  const signals = []
+  const records = []
+  const storageMap = new Map([['glol.entryLast', JSON.stringify({mode: 'solo', phase: 'landWarm', ms: 4200})]])
+  const storage = {getItem: k => storageMap.get(k) ?? null, setItem: (k, v) => storageMap.set(k, v)}
+
+  // 1) Long task finishing while visible, delivered after hide + sub-ms phase tie + compaction > 64 loop stalls + frozen settled snapshot
+  const trace = createEntryTrace({
+    now: () => now,
+    getVisibilityState: () => doc.visibilityState,
+    addVisibilityListener: fn => {
+      visListeners++
+      doc.addEventListener('visibilitychange', fn)
+      return () => {
+        visListeners--
+        doc.removeEventListener('visibilitychange', fn)
+      }
+    },
+    observeLongTasks: cb => {
+      emitLongTasks = cb
+      return () => { emitLongTasks = () => {} }
+    },
+    getStorage: () => storage,
+    markPerf: () => {},
+    breadcrumb: () => {},
+    record: (kind, fields) => records.push({kind, fields}),
+    captureSignal: (msg, ctx, opts) => signals.push({msg, ctx, opts}),
+  })
+
+  trace.traceEntry('solo')
+  now = 100.125
+  const startTaskStart = now
+  now = 100.25
+  trace.traceMark('loop')
+  now = 2300.125
+  // Task [100.125, 2300.125] started in `start` before sub-ms `loop` mark at 100.25, finished visible at 2300.125;
+  // page hides at 2400 BEFORE PerformanceObserver delivers the entry at 2500.
+  now = 2400
+  doc.setVisibility('hidden')
+  now = 2500
+  emitLongTasks([{startTime: startTaskStart, duration: 2200}])
+  doc.setVisibility('visible')
+  now = 2600
+
+  // Flood 70 loop stalls of 2600ms (all < 5000ms threshold, all > 2200ms `start` stall) to trigger compaction.
+  for (let i = 0; i < 70; i++) {
+    emitLongTasks([{startTime: 2700 + i * 3000, duration: 2600}])
+  }
+  now = 220_000
+  trace.finishEntry()
+  now += 8_000
+  t.mock.timers.tick(8_000)
+
+  const settled = trace.entrySnapshot()
+  assert.equal(settled.worst.start, 2200, 'start worst must survive >64 stall compaction')
+  assert.equal(settled.worst.loop, 2600)
+  assert.equal(signals.length, 1, 'start >= 2000ms signal must survive compaction')
+  assert.deepEqual(signals[0].opts.fingerprint, ['entry_main_thread_stall', 'start'])
+  assert.equal(records[0].fields.ms, 2600)
+
+  // Post-settlement hidden sleep must NOT inflate settledSnapshot.elapsed, while wallElapsed() advances.
+  doc.setVisibility('hidden')
+  now += 30_000
+  assert.equal(trace.entrySnapshot().elapsed, settled.elapsed)
+  assert.ok(trace.wallElapsed() >= 258_000)
+
+  // Dispose & restart preserves page-level previousEntry (landWarm), not self-written settled mark.
+  trace.dispose()
+  assert.equal(visListeners, 0)
+  trace.traceEntry('tour')
+  assert.deepEqual(trace.previousEntry(), {mode: 'solo', phase: 'landWarm', ms: 4200})
+  trace.dispose()
+  assert.equal(visListeners, 0)
+
+  // 2) Observer setup throwing must fall back to heartbeat without leaking visibility listener.
+  const fallbackTrace = createEntryTrace({
+    now: () => now,
+    getVisibilityState: () => doc.visibilityState,
+    addVisibilityListener: fn => {
+      visListeners++
+      doc.addEventListener('visibilitychange', fn)
+      return () => {
+        visListeners--
+        doc.removeEventListener('visibilitychange', fn)
+      }
+    },
+    observeLongTasks: () => { throw new Error('observer unsupported') },
+    getStorage: () => null,
+    markPerf: () => {},
+    breadcrumb: () => {},
+    record: () => {},
+    captureSignal: () => {},
+  })
+  fallbackTrace.traceEntry('solo')
+  assert.equal(fallbackTrace.entrySnapshot().source, 'heartbeat')
+  assert.equal(visListeners, 1)
+  fallbackTrace.dispose()
+  assert.equal(visListeners, 0)
 })

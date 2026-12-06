@@ -4,25 +4,61 @@ import './mp-roster-panel.css'
 import {bearing, locatePlayer, onRoster, roster, type Roster, type RosterPlayer} from '../mp-roster'
 
 // 面板未打开时不触发 ../net 的同步静态依赖，避免把联机运行时打进首屏 main chunk（IDOK-834）。
+const NET_IMPORT_TIMEOUT_MS = 15_000
 let desiredRoster = false
 let appliedRoster = false
 let rosterSyncPending = false
+let rosterImportFailed = false
+let netMod: {requestRoster: (on: boolean) => void} | undefined
+
+function applyRosterSync() {
+  if (!netMod) return
+  while (appliedRoster !== desiredRoster) {
+    const next = desiredRoster
+    appliedRoster = next
+    netMod.requestRoster(next)
+  }
+}
+
+function loadNet(): Promise<{requestRoster: (on: boolean) => void}> {
+  if (netMod) return Promise.resolve(netMod)
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('mp roster net import timeout')), NET_IMPORT_TIMEOUT_MS)
+    void import('../net').then(
+      mod => {
+        clearTimeout(timer)
+        netMod = mod
+        resolve(mod)
+      },
+      err => {
+        clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
+
 function syncRoster(on: boolean) {
   desiredRoster = on
-  if (rosterSyncPending || appliedRoster === desiredRoster) return
+  if (!on && !netMod) {
+    appliedRoster = false
+    return
+  }
+  if (netMod) {
+    applyRosterSync()
+    return
+  }
+  if (rosterSyncPending || rosterImportFailed || appliedRoster === desiredRoster) return
   rosterSyncPending = true
-  void import('../net')
-    .then(mod => {
-      while (appliedRoster !== desiredRoster) {
-        const next = desiredRoster
-        appliedRoster = next
-        mod.requestRoster(next)
-      }
+  void loadNet()
+    .then(() => {
+      applyRosterSync()
     })
-    .catch(() => {})
+    .catch(() => {
+      rosterImportFailed = true
+    })
     .finally(() => {
       rosterSyncPending = false
-      if (appliedRoster !== desiredRoster) syncRoster(desiredRoster)
     })
 }
 
@@ -101,6 +137,7 @@ export function openRoster() {
   delete list.dataset.signature
   requestAnimationFrame(() => { if (unsubscribe) panel!.classList.add('show') })
   unsubscribe ??= onRoster(paint)
+  rosterImportFailed = false
   syncRoster(true)
   paint(roster())
 }
