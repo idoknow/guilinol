@@ -480,6 +480,21 @@ test('切镜头连续性：眼位 0.9 m 直线退至 3.0 m 无跳变，首尾与
       assert.equal(board.pod, podBlend(dist) >= 0.5 ? 'view' : 'car')
 
       const cur = podSlice(board)
+      // 每格沿相机右向不坍缩、格序左→右单调（两锚横向镜像时混合带中点整排塌成零宽、前后格序翻转）
+      let prevProj = -Infinity
+      for (let c = 0; c < POD_N; c++) {
+        let lo = Infinity
+        let hi = -Infinity
+        for (let k = 0; k < 6; k++) {
+          const o = (c * 6 + k) * 3
+          const proj = cur[o] * view.rx + cur[o + 1] * view.ry + cur[o + 2] * view.rz
+          if (proj < lo) lo = proj
+          if (proj > hi) hi = proj
+        }
+        assert.ok(hi - lo >= 0.02, `第 ${i} 步（d=${dist.toFixed(2)}）第 ${c} 格横向坍缩：宽投影 ${(hi - lo).toFixed(4)}`)
+        assert.ok(lo > prevProj, `第 ${i} 步（d=${dist.toFixed(2)}）第 ${c} 格格序翻转`)
+        prevProj = lo
+      }
       if (i === 0) {
         near(dist, 0.9, 1e-5, '起点距底盘 0.9 m')
         assert.equal(board.pod, 'view')

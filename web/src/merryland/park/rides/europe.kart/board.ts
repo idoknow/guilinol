@@ -58,10 +58,10 @@ export const POD_DOWN = 0.275
  */
 export const POD_FP_M = 1.8
 /**
- * 视线锚 ↔ 车头锚混合带半宽（米）：[1.4, 2.2]。
- * 下界距第一人称眼位（≈ 0.95 m）留 0.45 m 裕量，上界贴合环绕极限仰视距离（≈ 2.2 m），0.8 m 带宽把过渡斜率压平滑。
+ * 视线锚 ↔ 车头锚混合带半宽（米）：[1.45, 2.15]。
+ * 下界距第一人称眼位（≈ 0.95 m）留 0.5 m 裕量，上界低于环绕极限仰视距离（6·cos1.2 ≈ 2.17 m），环绕机位恒走纯车头锚；0.7 m 带宽把过渡斜率压平滑。
  */
-export const POD_BLEND_HALF = 0.4
+export const POD_BLEND_HALF = 0.35
 
 /**
  * 蓄力条锚点混合权重：0 = 纯车头锚（dist ≥ POD_FP_M + POD_BLEND_HALF），1 = 纯视线锚（dist ≤ POD_FP_M − POD_BLEND_HALF）。
@@ -369,11 +369,12 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
     const c = Math.cos(p.yaw)
     const cr = Math.cos(p.roll)
     const sr = Math.sin(p.roll)
-    // 车局部 +x（横）→ 世界 (c, 0, −s)，+z（前）→ (s, 0, c)；侧倾只转横向
+    // 车局部 +x（横）→ 世界 (c, 0, −s) = 车手左向，+z（前）→ (s, 0, c)；侧倾只转横向
+    // 横向取反 = 沿车手右向排（与 podViewQuad 沿相机 r 同向）：两锚格序 / 角序一致，混合带逐顶点插值不对穿坍缩
     const hw = w / 2
     const hh = h / 2
     for (let i = 0; i < 6; i++) {
-      const X = lx + QUAD_L[i][0] * hw
+      const X = -(lx + QUAD_L[i][0] * hw)
       const Y = ly + QUAD_L[i][1] * hh
       const o = (v0 + i) * 3
       dst[o] = bx + X * cr * c + lz * s
