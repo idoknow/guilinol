@@ -6,7 +6,7 @@
 
 路网图与分块数据新增 `intersections[]`，每个路口含 `controllerId`、`name`、`roads[]`、`nodes[]`、`center`、`approaches[]`、`conflictMatrix`、`internalLinks[]` 与 `downstreamId[]`。`approaches[]` 只列从组外驶入的车道，组内 lane 单列为 `internalLinks[]`；每个进口的 `movements[]` 列出所有组内可达出口，含出口车道、目标节点、`through/left/right/uturn` 类型和最近下游控制器。`conflictMatrix` 按 movement 两两判断。名称优先使用相交道路名；附录 A 给出俗名的路口使用其名称。一个含多个信号节点的复杂路口共用一个控制器；原 `signals[{node,group,offset,phases}]` 字段继续保留供旧运行时读取。
 
-`pipeline/traffic/expected-groups.json` 记录 V2.4 附录 A 的本地 18 组中心、节点数、进口数和道路名；`approachCountSource` 明确标出进口数来自附录 A，而非从当前输出倒推。运行 `uv run pytest pipeline/test_traffic_topology.py` 检查期望表、路宽核心、旧组拆分、全出口转向、内部连接过滤和下游查找。烘焙日志尾部还包含 movement 类型计数；验收应使用真实 18 组子图 fixture 核对 18/18，并与 main 对拍旧 `signals` 字段。
+`pipeline/traffic/expected-groups.json` 记录 V2.4 附录 A 的本地 18 组中心、节点数、进口数和道路名；`approachCountSource` 明确标出进口数来自附录 A，`fixtureApproaches` 是随真实子图 fixture 测出的 lane 级进口记录数。`pipeline/testdata/graph-1061-slice.json.gz` 是全量开发图的信号路口邻域切片，测试按 `signals[].group` 核对 18 组、节点数、中心、冲突矩阵和转向分布。运行 `uv run pytest pipeline/test_traffic_topology.py` 检查 fixture 和合成拓扑场景。烘焙日志尾部还包含 movement 类型计数；`traffic.py` 中原有 `signals` 构造逻辑保持不变。
 
 > 状态：现行
 > 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
