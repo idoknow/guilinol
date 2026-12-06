@@ -13,7 +13,7 @@ import { Bucket, Kit, T, triangleCount } from '../../../kit.ts'
 import type { ToonSet } from '../../style/toon.ts'
 import { groundHeight } from '../../terrain.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
-import { HUNT, type MoundRt } from './rules.ts'
+import { HUNT, HUNT_ROOM, type MoundRt } from './rules.ts'
 import { SHOVEL_TIP, STOW_S, freeSlot, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, FIELD, FLAG, MOUNDS, PALM } from './sites.ts'
 
@@ -50,6 +50,12 @@ export interface Digger {
 /** 人此刻在哪（收铲时跟着人走）。 */
 export type WhereFn = (id: string) => readonly [number, number, number] | null
 
+/**
+ * 握铲（V2 收尾二）：铲子摆好后交给持铲人的手——m = 铲子世界矩阵（局部 +y 朝把、原点 = 下手握点），可就地挪；
+ * handleY = 顶上横把（局部 y）；w = 0..1 拔铲 / 收铲权重。
+ */
+export type GripFn = (id: string, m: THREE.Matrix4, handleY: number, w: number) => void
+
 export interface TreasureView {
   readonly group: THREE.Group
   readonly obstacles: readonly MldObstacle[]
@@ -58,8 +64,8 @@ export interface TreasureView {
   clear(): void
   /** 沙堆 i 被挖开时谁在旁边（宝箱正面朝他）。 */
   face(i: number, fromX: number, fromZ: number): void
-  /** diggers：此刻在挖的人（本机排最前，铲子槽不够时先给本机）；where：收铲时人在哪。 */
-  step(dt: number, mounds: readonly MoundRt[] | null, diggers?: readonly Digger[], where?: WhereFn): void
+  /** diggers：此刻在挖的人（本机排最前，铲子槽不够时先给本机）；where：收铲时人在哪；grip：持铲人的手握住铲子。 */
+  step(dt: number, mounds: readonly MoundRt[] | null, diggers?: readonly Digger[], where?: WhereFn, grip?: GripFn): void
   /** 探针：铲子槽占用（id@挖了几秒 / stow）。 */
   spades(): string[]
   dispose(): void
@@ -304,8 +310,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     life: 0,
   }))
   let grainNext = 0
-  /** 铲子槽：桌面 6（满房每人一把）/ 移动 4（npcFill 4 人够用）；不够时后来的人空手挖。 */
-  const spades = Array.from({ length: mobile ? 4 : 6 }, () => ({
+  /** 铲子槽：双档都 = 满房人数（HUNT_ROOM.max = 6，每人一把；移动档单把 36 △，6 把 216 △，整组不在场时随组隐藏）。 */
+  const spades = Array.from({ length: HUNT_ROOM.max }, () => ({
     p: batch.draw(k => spade(k, mobile)),
     id: null as string | null,
     t: 0,
@@ -324,6 +330,11 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
   const last: string[] = MOUNDS.map(() => '')
   const m4 = new THREE.Matrix4()
   const m5 = new THREE.Matrix4()
+  const mw = new THREE.Matrix4()
+  const mInv = new THREE.Matrix4()
+  /** 顶上横把（铲子局部 y），见 spade()。 */
+  const handleY = mobile ? 0.23 : 0.255
+  let gripFn: GripFn | undefined
   const tip = new THREE.Vector3()
   let clock = 0
 
@@ -375,6 +386,12 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     }
     m4.copy(T(sp.x, gy(sp.x, sp.z), sp.z, sp.face))
     m5.multiplyMatrices(m4, T(-q.right, q.up, q.fwd, -q.twist, -q.tilt, q.flick, q.s, q.s, q.s))
+    if (gripFn && sp.id !== null) {
+      // 手握杆：换到世界系交给持铲人，挪完再换回本组局部
+      mw.multiplyMatrices(dyn.matrixWorld, m5)
+      gripFn(sp.id, mw, handleY, q.s)
+      m5.multiplyMatrices(mInv, mw)
+    }
     sp.p.set(m5)
   }
 
@@ -384,7 +401,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     for (const d of diggers) {
       let sp = spades.find(x => x.id === d.id)
       if (!sp) {
-        // 先拿空槽，再拿正在收的；本机还没有就从 NPC 手里抢一把（移动档 4 槽被 NPC 占满时本机也有铲子）
+        // 先拿空槽，再拿正在收的；本机还没有就从 NPC 手里抢一把（槽数 = 满房人数，抢只在收铲未完时兜底）
         sp = freeSlot(spades, d.id)
         if (!sp) continue
         sp.id = d.id
@@ -478,8 +495,13 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       if (m) faces[i] = Math.atan2(fromX - m.at[0], fromZ - m.at[1])
     },
     spades: () => spades.filter(s => s.id !== null).map(s => `${s.id}@${s.stow >= 0 ? `stow${s.stow.toFixed(2)}` : s.t.toFixed(2)}`),
-    step(dt, mounds, diggers, where) {
+    step(dt, mounds, diggers, where, grip) {
       clock += dt
+      gripFn = grip
+      if (grip) {
+        dyn.updateWorldMatrix(true, false)
+        mInv.copy(dyn.matrixWorld).invert()
+      }
       if (mounds) {
         for (const m of mounds) {
           const [x, z] = m.at

@@ -200,7 +200,7 @@ test('恒等实例（createPlan enabled=false）：500 随机点误差 < 1e-9、
   assert.equal(idPlan.Pyaw(120, -40, 1.23), 1.23)
 })
 
-test('新总图实例：求解 < 50ms、零折叠、锚点误差 < 0.05m、核内 J≈I、pin 零位移、陆地环无自交、桥头落位与分区', () => {
+test('新总图实例：求解 ≤ 60 iters、零折叠、锚点误差 < 0.05m、核内 J≈I、pin 零位移、陆地环无自交、桥头落位与分区', () => {
   const plan = createPlan({ enabled: true, anchors: PLAN_ANCHORS })
 
   const t0 = performance.now()
@@ -208,7 +208,14 @@ test('新总图实例：求解 < 50ms、零折叠、锚点误差 < 0.05m、核�
   const lazyMs = performance.now() - t0
   const field = solveField({ anchors: PLAN_ANCHORS, pins: PLAN_PINS, pivot: PLAN_PIVOT }, DEFAULT_FIELD_FRAME)
   console.log(`[plan.test] V0 solve: lazy=${lazyMs.toFixed(2)} ms, hot=${field.ms.toFixed(2)} ms (${field.iterations} iters)`)
-  assert.ok(field.ms < 50, `求解耗时超 50 ms: ${field.ms.toFixed(2)} ms`)
+  // 墙钟耗时在 node --test 并行全量里受调度 / GC 抖动，改断言确定性工作量：固定输入下网格规模与迭代步数恒定（现 157×193、40 iters），
+  // 迭代上限 60 留 +50% 余量、能拦多重网格退化回 SOR 的百步级回归；真实耗时只在 MLD_PERF=1 时守 50 ms。
+  const gridCells = field.frame.nx * field.frame.nz
+  assert.ok(gridCells <= 32_000, `求解网格规模膨胀: ${field.frame.nx}×${field.frame.nz}=${gridCells} > 32000`)
+  assert.ok(field.iterations > 0 && field.iterations <= 60, `求解迭代步数超上限 60: ${field.iterations} iters`)
+  if (process.env.MLD_PERF === '1') {
+    assert.ok(field.ms < 50, `求解耗时超 50 ms: ${field.ms.toFixed(2)} ms`)
+  }
 
   // 1) 每个锚点 P(from) 与 to 误差 < 0.05 m
   for (const a of PLAN_ANCHORS) {
