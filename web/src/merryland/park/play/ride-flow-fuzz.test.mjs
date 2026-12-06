@@ -1,14 +1,31 @@
-// IDOK-644 V2 上下客框架有界性模糊单测：公共审查项「循环每条分支都要有进展或有上限」的回归网。
-// 固定种子 LCG 生成 60 组退化/随机几何（玩家与 NPC 双环境共 120 趟），验证不卡阶段、阶段单调前进、位姿全有限且离座有界。
+// IDOK-644 V2 上下客框架有界性模糊与退化输入单测：公共审查项「循环每条分支都要有进展或有上限」的回归网。
+// 固定种子 LCG 生成 60 组退化/随机几何（玩家与 NPC 双环境共 120 趟），验证不卡阶段、阶段单调前进、位姿全有限且离座按当例紧上限有界。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createRider, makeTrack, projectOn, trackAt, trackTail } from './ride-flow.ts'
+import {
+  FLOW_BLEND_MPS,
+  FLOW_WALK_MPS,
+  UNSEAT_SNAP_M,
+  UNSEAT_STAND_MAX_S,
+  createRider,
+  makeTrack,
+  projectOn,
+  trackAt,
+  trackTail,
+} from './ride-flow.ts'
 
 const DT = 1 / 60
 const MAX_SIM_S = 240
 const MAX_FRAMES = Math.round(MAX_SIM_S / DT)
 const MAX_UNSEAT_S = 60
 const CASE_COUNT = 60
+/** play/ride-flow.ts 未导出常量：BLEND_MIN_S = 0.8、BLEND_MAX_S = 5。 */
+const BLEND_MIN_S = 0.8
+const BLEND_MAX_S = 5
+/** 同 play/ride-flow.ts standReach = (UNSEAT_STAND_MAX_S * walk) / 1.5（默认 walk = FLOW_WALK_MPS）。 */
+const STAND_REACH_M = (UNSEAT_STAND_MAX_S * FLOW_WALK_MPS) / 1.5
+/** 帧余量（6 帧 = 0.1 s）：覆盖 blendU 步进浮点误差、起身切走线过渡帧及步长向上取整（理论 ≤ 3·DT = 0.05 s）。 */
+const FRAME_MARGIN_S = 0.1
 
 const BASE = {
   queue: [[0, 0], [0, 4], [1.3, 4], [1.3, 8], [0, 8], [0, 10]],
@@ -133,15 +150,18 @@ function buildUnseatPath(rng, kind, e0, seatPt) {
 function buildCases(count = CASE_COUNT) {
   const rng = makeRng(0x644f0225)
   const cases = []
+  let nonNullIdx = 0
   for (let i = 0; i < count; i++) {
     const slot = i % 4
     const s0 = seatOf(slot)
     const seatPt = [s0.x, s0.z]
     const e0 = polar(LOAD_PT[0], LOAD_PT[1], rng.range(0.5, 12), rng.range(0, Math.PI * 2))
-    const hasLoadY = ((i >> 1) & 1) === 1
-    const loadY = hasLoadY ? (i === 2 ? 0 : rng.range(0, 1.2)) : undefined
-    const isNull = (i & 1) === 0
-    const kind = isNull ? 'null' : KINDS[(i >> 1) % KINDS.length]
+    // 60 例里 i % 9 === 0 共 7 例为 null（7/60 ≈ 11.7% ≤ 1/8），且交替覆盖无/有 loadY；
+    // i === 1 为非 null 的 normal 走线并配 loadY = 0。
+    const isNull = i % 9 === 0
+    const hasLoadY = (i & 1) === 1
+    const loadY = hasLoadY ? (i === 1 ? 0 : rng.range(0, 1.2)) : undefined
+    const kind = isNull ? 'null' : KINDS[nonNullIdx++ % KINDS.length]
     const pts = isNull ? null : buildUnseatPath(rng, kind, e0, seatPt)
     const geo = {
       ...BASE,
@@ -149,12 +169,86 @@ function buildCases(count = CASE_COUNT) {
       ...(loadY !== undefined ? { loadY } : {}),
       unseatPath: () => pts,
     }
-    cases.push({ id: i, slot, kind, loadY, geo })
+    cases.push({ id: i, slot, kind, loadY, pts, geo })
   }
   return cases
 }
 
 const CASES = buildCases()
+
+/** 走线弧长 sv 处的脚高（同 play/ride-flow.ts upHeight 线性插值）。 */
+function heightAt(tr, hs, sv) {
+  const n = tr.pts.length
+  if (n < 2 || tr.len < 1e-9) return hs[0] ?? 0
+  const ss = Math.min(tr.len, Math.max(0, sv))
+  let i = 0
+  while (i < n - 2 && tr.cum[i + 1] < ss) i++
+  const L = tr.cum[i + 1] - tr.cum[i]
+  const u = L > 1e-9 ? (ss - tr.cum[i]) / L : 1
+  return hs[i] + (hs[i + 1] - hs[i]) * u
+}
+
+/**
+ * 按 play/ride-flow.ts 源码推导当例离座时长紧上限（秒），并夹在总上限 MAX_UNSEAT_S 内：
+ * 1. null 或直线回退（startUnseatPath 返回 false）：
+ *    直线过渡到 exitPath[0]（脚高 exitH = deckOf(loadY)），blendS = clamp(d3 / FLOW_BLEND_MPS, 0.8, 5)；
+ *    blendStep 每帧累加 dt/blendS，算上向上取整与浮点累积误差最多多 2 帧，总时长 ≤ blendS + FRAME_MARGIN_S（0.1 s）。
+ * 2. 走线成功（startUnseatPath 返回 true）：
+ *    ① 起身段 blendS ≤ UNSEAT_STAND_MAX_S（0.6 s），占用 ≤ ceil(blendS / DT) + 1 帧（起身到位当帧设 upWalk=true、s=0，下一帧开走）；
+ *    ② 走线段：先把末点补到 exitPath[0] 得弧长 L0；若首点距座位 > UNSEAT_SNAP_M 且接入成功（prj.d ≤ UNSEAT_SNAP_M 且坡度 ≤ 1:3），
+ *       则从 prj.s 走余下折线（三角不等式保证 len(tail) ≤ L0 - prj.s）；
+ *       若起走首点距座位 firstD > standReach（0.66 m），在连线 standReach 处插起身点，额外走 firstD - standReach；
+ *       走线段耗时 ≤ walkLen / FLOW_WALK_MPS + DT；
+ *    ①+② 合计 ≤ UNSEAT_STAND_MAX_S + walkLen / FLOW_WALK_MPS + 3·DT < UNSEAT_STAND_MAX_S + walkLen / FLOW_WALK_MPS + FRAME_MARGIN_S。
+ * 3. 若距接入判定阈值在 1e-6 内，取两支较大值防浮点边界误报；最终不超过 MAX_UNSEAT_S（60 s）。
+ */
+function unseatLimitS(c, seatPose, groundFn) {
+  const e0 = c.geo.exitPath[0]
+  const exitH = c.loadY !== undefined && Number.isFinite(c.loadY) ? Math.max(0, c.loadY) : 0
+  const toY = groundFn(e0[0], e0[1]) + exitH
+  const d3 = Math.hypot(e0[0] - seatPose.x, toY - seatPose.y, e0[1] - seatPose.z)
+  const straightLimit = Math.min(BLEND_MAX_S, Math.max(BLEND_MIN_S, d3 / FLOW_BLEND_MPS)) + FRAME_MARGIN_S
+
+  if (!c.pts || c.pts.length === 0) return Math.min(MAX_UNSEAT_S, straightLimit)
+
+  const pts = []
+  const hs = []
+  for (const p of c.pts) {
+    const h = p.length > 2 ? p[2] : 0
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(h)) {
+      return Math.min(MAX_UNSEAT_S, straightLimit)
+    }
+    pts.push([p[0], p[1]])
+    hs.push(Math.max(0, h))
+  }
+  const last = pts[pts.length - 1]
+  if (Math.hypot(last[0] - e0[0], last[1] - e0[1]) > 1e-3) {
+    pts.push([e0[0], e0[1]])
+    hs.push(0)
+  }
+
+  const tr = makeTrack(pts)
+  const d0 = Math.hypot(pts[0][0] - seatPose.x, pts[0][1] - seatPose.z)
+  if (d0 <= UNSEAT_SNAP_M) {
+    const walkLen = tr.len + Math.max(0, d0 - STAND_REACH_M)
+    const pathLimit = UNSEAT_STAND_MAX_S + walkLen / FLOW_WALK_MPS + FRAME_MARGIN_S
+    return Math.min(MAX_UNSEAT_S, pathLimit)
+  }
+
+  const prj = projectOn(tr, seatPose.x, seatPose.z)
+  const hPose = Math.max(0, seatPose.y - groundFn(seatPose.x, seatPose.z))
+  const h0 = heightAt(tr, hs, prj.s)
+  const maxDh = Math.max(0, prj.d - STAND_REACH_M) / 3 + 0.02
+  const dh = Math.abs(h0 - hPose)
+  const snapFail = prj.d > UNSEAT_SNAP_M || dh > maxDh
+  const nearEdge = Math.abs(prj.d - UNSEAT_SNAP_M) < 1e-6 || Math.abs(dh - maxDh) < 1e-6
+
+  const tailLen = prj.s > 1e-6 ? Math.max(0, tr.len - prj.s) : tr.len
+  const firstD = prj.s > 1e-6 ? prj.d : d0
+  const snapLimit = UNSEAT_STAND_MAX_S + (tailLen + Math.max(0, firstD - STAND_REACH_M)) / FLOW_WALK_MPS + FRAME_MARGIN_S
+  const raw = nearEdge ? Math.max(snapLimit, straightLimit) : snapFail ? straightLimit : snapLimit
+  return Math.min(MAX_UNSEAT_S, raw)
+}
 
 function assertFinitePose(pose, label) {
   assert.ok(
@@ -168,6 +262,10 @@ function assertFuzzRun(c, mode, { auto, rideS, groundFn, seatFn }) {
   const evs = []
   const r = createRider(c.geo, { rideS, auto, onEvent: ev => evs.push(ev) })
   const env = { moving: null, ground: groundFn, seat: seatFn }
+  const seatPose = { x: 0, y: 0, z: 0, yaw: 0 }
+  seatFn(seatPose, { stage: 'landed', rideT: 0, slot: c.slot })
+  const limitS = unseatLimitS(c, seatPose, groundFn)
+
   assert.equal(r.join({ x: 0.4, y: groundFn(0.4, 12), z: 12, yaw: auto ? 0 : 0.3 }, 0), true, `${tag} join 失败`)
   assertFinitePose(r.pose, `${tag} 初始`)
 
@@ -201,11 +299,64 @@ function assertFuzzRun(c, mode, { auto, rideS, groundFn, seatFn }) {
   assert.equal(reachedIdle, true, `${tag} 超过 ${MAX_SIM_S} s 未到达 idle（停在 ${r.stage}，evs=${evs.join(',')}）`)
   assert.equal(evs.join(','), EVS, `${tag} 事件序列不匹配`)
   const unseatS = unseatFrames * DT
-  assert.ok(unseatS <= MAX_UNSEAT_S, `${tag} 离座超时：${unseatS.toFixed(2)} s > ${MAX_UNSEAT_S} s`)
+  assert.ok(unseatS <= limitS, `${tag} 离座超当例紧上限：${unseatS.toFixed(2)} s > ${limitS.toFixed(2)} s`)
+  assert.ok(unseatS <= MAX_UNSEAT_S, `${tag} 离座超总上限：${unseatS.toFixed(2)} s > ${MAX_UNSEAT_S} s`)
 }
 
-test('模糊几何（60 组 · 玩家环境）：全流程 ≤ 240 s 到达 idle、事件完整、位姿全有限、阶段单调前进且离座 ≤ 60 s', () => {
+function recordRun(geo, { slot = 0, auto = true, rideS = 4, groundFn = ground } = {}) {
+  const evs = []
+  const frames = []
+  const seatSlots = []
+  const r = createRider(geo, { rideS, auto, onEvent: ev => evs.push(ev) })
+  const env = {
+    moving: null,
+    ground: groundFn,
+    seat(out, ctx) {
+      seatSlots.push(ctx.slot)
+      Object.assign(out, seatOf(ctx.slot))
+      return true
+    },
+  }
+  assert.equal(r.join({ x: 0.4, y: groundFn(0.4, 12), z: 12, yaw: 0.3 }, 0), true)
+  let admitted = false
+  let unseatFrames = 0
+  for (let i = 0; i < MAX_FRAMES && r.stage !== 'idle'; i++) {
+    if (!admitted && r.stage === 'queue' && r.gap < 1e-6) {
+      assert.equal(r.admit(slot), true)
+      admitted = true
+    }
+    const stBefore = r.stage
+    r.step(DT, env)
+    if (!auto && r.stage === 'load' && r.stageT > 0.5) r.seat(env)
+    if (!auto && r.stage === 'landed' && r.stageT > 0.5) r.unseat(env)
+    if (stBefore === 'unseating') unseatFrames++
+    assertFinitePose(r.pose, `recordRun 帧 ${i} (${r.stage})`)
+    frames.push({ st: r.stage, x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw })
+  }
+  return { evs: evs.join(','), frames, seatSlots, unseatFrames, r }
+}
+
+function assertSameFrames(a, b, label) {
+  assert.equal(a.evs, EVS, `${label} 事件序列不匹配`)
+  assert.equal(a.frames.length, b.frames.length, `${label} 总帧数不一致：${a.frames.length} vs ${b.frames.length}`)
+  for (let i = 0; i < a.frames.length; i++) {
+    const fa = a.frames[i]
+    const fb = b.frames[i]
+    assert.equal(fa.st, fb.st, `${label} 帧 ${i} 阶段不一致：${fa.st} vs ${fb.st}`)
+    assert.ok(
+      fa.x === fb.x && fa.y === fb.y && fa.z === fb.z && fa.yaw === fb.yaw,
+      `${label} 帧 ${i} 位姿不一致：${JSON.stringify(fa)} vs ${JSON.stringify(fb)}`,
+    )
+  }
+}
+
+test('模糊几何（60 组 · 玩家环境）：null 占比 ≤ 1/8、loadY=0 覆盖非 null 走线，全流程到达 idle 且离座不超当例紧上限', () => {
   assert.equal(CASES.length, CASE_COUNT)
+  const nullCount = CASES.filter(c => c.pts === null).length
+  assert.ok(nullCount <= CASE_COUNT / 8, `null 用例过多：${nullCount}/${CASE_COUNT}`)
+  assert.ok(CASES.some(c => c.loadY === 0 && c.pts !== null), 'loadY=0 未覆盖非 null 走线')
+  for (const kind of KINDS) assert.ok(CASES.some(c => c.kind === kind), `缺少走线类型 ${kind}`)
+
   for (const c of CASES) {
     assertFuzzRun(c, 'player', {
       auto: false,
@@ -219,7 +370,7 @@ test('模糊几何（60 组 · 玩家环境）：全流程 ≤ 240 s 到达 idle
   }
 })
 
-test('模糊几何（60 组 · NPC 环境）：全流程 ≤ 240 s 到达 idle、事件完整、位姿全有限、阶段单调前进且离座 ≤ 60 s', () => {
+test('模糊几何（60 组 · NPC 环境）：全流程 ≤ 240 s 到达 idle、事件完整、位姿全有限、阶段单调前进且离座不超当例紧上限', () => {
   for (const c of CASES) {
     assertFuzzRun(c, 'npc', {
       auto: true,
@@ -233,7 +384,7 @@ test('模糊几何（60 组 · NPC 环境）：全流程 ≤ 240 s 到达 idle�
   }
 })
 
-test('退化输入有界返回：非正或 NaN 步长、负数座位号与空/单点/重复/零长折线均不卡死且位姿有限', () => {
+test('退化输入有界返回：非正或非有限步长、负数与非有限座位号及空/单点/重复/零长折线均不卡死且位姿有限', () => {
   const tracks = [
     [],
     [[2, -3]],
@@ -256,6 +407,16 @@ test('退化输入有界返回：非正或 NaN 步长、负数座位号与空/�
     for (const [x, z] of tail) assert.ok(Number.isFinite(x) && Number.isFinite(z))
   }
 
+  // 非有限队位按 0 处理（join / setSlot 与 slot=0 保持同一 gap）
+  const r0 = createRider(BASE, { rideS: 4, auto: true })
+  const rBadQueue = createRider(BASE, { rideS: 4, auto: true })
+  const startPose = { x: 0.4, y: ground(0.4, 12), z: 12, yaw: 0.3 }
+  r0.join(startPose, 0)
+  rBadQueue.join(startPose, Number.NaN)
+  assert.equal(rBadQueue.gap, r0.gap)
+  rBadQueue.setSlot(Number.POSITIVE_INFINITY)
+  assert.equal(rBadQueue.gap, r0.gap)
+
   const evs = []
   const r = createRider(BASE, { rideS: 4, auto: true, onEvent: ev => evs.push(ev) })
   const env = {
@@ -266,12 +427,15 @@ test('退化输入有界返回：非正或 NaN 步长、负数座位号与空/�
       return true
     },
   }
-  r.join({ x: 0.4, y: ground(0.4, 12), z: 12, yaw: 0.3 }, 0)
-  for (const badDt of [0, -DT, -1e6, Number.NaN]) {
-    const before = { ...r.pose, stage: r.stage }
+  r.join(startPose, 0)
+  for (const badDt of [0, -DT, -1, -1e6, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const before = { stage: r.stage, stageT: r.stageT, x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw }
     r.step(badDt, env)
-    assert.equal(r.stage, before.stage)
-    assert.deepEqual({ x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw }, { x: before.x, y: before.y, z: before.z, yaw: before.yaw })
+    assert.deepEqual(
+      { stage: r.stage, stageT: r.stageT, x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw },
+      before,
+      `step(${badDt}) 不应改变阶段与位姿`,
+    )
   }
 
   let admitted = false
@@ -282,8 +446,16 @@ test('退化输入有界返回：非正或 NaN 步长、负数座位号与空/�
       assert.equal(r.slot, 0)
       admitted = true
     }
-    if (i % 120 === 0) r.step(Number.NaN, env)
-    if (i % 120 === 60) r.step(-DT, env)
+    const phase = i % 120
+    if (phase === 0 || phase === 30 || phase === 60 || phase === 90) {
+      const badDt = phase === 0 ? Number.NaN : phase === 30 ? Number.POSITIVE_INFINITY : phase === 60 ? -DT : -1
+      const before = { stage: r.stage, stageT: r.stageT, x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw }
+      r.step(badDt, env)
+      assert.deepEqual(
+        { stage: r.stage, stageT: r.stageT, x: r.pose.x, y: r.pose.y, z: r.pose.z, yaw: r.pose.yaw },
+        before,
+      )
+    }
     r.step(DT, env)
     const curOrder = STAGE_ORDER[r.stage]
     assert.ok(curOrder !== undefined && curOrder >= prevOrder)
@@ -292,4 +464,56 @@ test('退化输入有界返回：非正或 NaN 步长、负数座位号与空/�
   }
   assert.equal(r.stage, 'idle')
   assert.equal(evs.join(','), EVS)
+
+  // admit(NaN / ±Infinity / 负值)：r.slot、seat 回调 ctx.slot 与 unseatPath 收到座位号均为 0
+  for (const badSlot of [-5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const unseatSlots = []
+    const res = recordRun(
+      { ...BASE, unseatPath: s => (unseatSlots.push(s), null) },
+      { slot: badSlot },
+    )
+    assert.equal(res.r.stage, 'idle', `admit(${badSlot}) 未完成全流程`)
+    assert.equal(res.r.slot, 0, `admit(${badSlot}) 后 r.slot 应为 0`)
+    assert.ok(res.seatSlots.length > 0 && res.seatSlots.every(s => s === 0), `admit(${badSlot}) 座位回调 ctx.slot 应全为 0`)
+    assert.deepEqual(unseatSlots, [0], `admit(${badSlot}) 传给 unseatPath 的 slot 应为 0`)
+    assert.equal(res.evs, EVS)
+  }
+})
+
+test('退化走线：unseatPath 含 NaN / ±Infinity（x、z、h）时退回直线，与 null 逐帧一致且有界发 platform 并进 exit', () => {
+  const baseNull = recordRun({ ...BASE, unseatPath: () => null })
+  assert.equal(baseNull.evs, EVS)
+  const straightLimit = unseatLimitS({ geo: BASE, loadY: undefined, pts: null }, seatOf(0), ground)
+
+  const badCases = [
+    ['x=NaN', [[Number.NaN, -6.5], [3, -5]]],
+    ['x=Infinity', [[-0.8, -7.0], [Number.POSITIVE_INFINITY, -6.0], [3, -5]]],
+    ['z=NaN', [[-0.8, Number.NaN], [3, -5]]],
+    ['z=-Infinity', [[-0.8, -7.0], [1.2, Number.NEGATIVE_INFINITY], [3, -5]]],
+    ['h=NaN', [[-0.8, -7.0, Number.NaN], [3, -5]]],
+    ['h=Infinity', [[-0.8, -7.0, 0.3], [1.2, -6.0, Number.POSITIVE_INFINITY], [3, -5]]],
+  ]
+
+  for (const [label, badPts] of badCases) {
+    const res = recordRun({ ...BASE, unseatPath: () => badPts })
+    assertSameFrames(res, baseNull, label)
+    assert.ok(res.frames.some(f => f.st === 'exit'), `${label} 未进入 exit`)
+    const unseatS = res.unseatFrames * DT
+    assert.ok(unseatS <= straightLimit, `${label} 离座超时：${unseatS.toFixed(2)} s > ${straightLimit.toFixed(2)} s`)
+  }
+})
+
+test('退化甲板高：loadY 为 NaN / ±Infinity / 负值时按 0 处理，与不配 loadY 逐帧一致', () => {
+  const basePlain = recordRun(BASE)
+  assert.equal(basePlain.evs, EVS)
+
+  for (const [label, badLoadY] of [
+    ['loadY=NaN', Number.NaN],
+    ['loadY=Infinity', Number.POSITIVE_INFINITY],
+    ['loadY=-Infinity', Number.NEGATIVE_INFINITY],
+    ['loadY=-0.5', -0.5],
+  ]) {
+    const res = recordRun({ ...BASE, loadY: badLoadY })
+    assertSameFrames(res, basePlain, label)
+  }
 })
