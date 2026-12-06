@@ -119,7 +119,8 @@ const DESKTOP_EAST_WALL_STARS = (() => {
   return kept
 })()
 const EXPECTED_DESKTOP_TRI = DESKTOP_STATIC_TRI + DESKTOP_EAST_WALL_STARS * 2
-const EXPECTED_MOBILE_TRI = 458
+// 晚霞扇 / 星河紫扇移动档 10 → 14 段（V2-POLISH3，边缘不再棱）：各 +4△，共 +8△
+const EXPECTED_MOBILE_TRI = 466
 
 /**
  * 修前移动档每通道光斑中心数（按原 act-view.ts 逐幕数出）：

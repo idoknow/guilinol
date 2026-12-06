@@ -138,13 +138,13 @@ export function createActView(mobile: boolean): ActView {
     B.halo(x + 0.45, 1.5, z, 'x', 1.1, 1.7, orange(0.55), CANYON, mobile ? 8 : 12)
     B.pool(x - 0.3, z * 0.55, 1.0, 0.75, orange(0.38), CANYON, mobile ? 8 : 10)
   }
-  B.fan([-4.5, 5.55, 0], [1, 0, 0], [0, 0, 1], 6.2, 3.2, mobile ? 10 : 16, orange(0.22), CANYON)
+  B.fan([-4.5, 5.55, 0], [1, 0, 0], [0, 0, 1], 6.2, 3.2, mobile ? 14 : 16, orange(0.22), CANYON)
   B.pool(-4.5, 0, 5.6, 0.85, orange(0.1), CANYON, mobile ? 8 : 12)
 
   // ── ③ 星河漩涡（B 道东半 + 东 U 弯）：东墙迎面一团旋转星河（银心 + 两条旋臂）+ 东半顶棚散星，脚下冷紫光池 ──
   const wallU: V3 = [0, 0, 1]
   const wallV: V3 = [0, 1, 0]
-  B.fan([GAL.x, GAL.y, GAL.z], wallU, wallV, 2.7, 1.9, mobile ? 10 : 16, violet(0.3), STARS)
+  B.fan([GAL.x, GAL.y, GAL.z], wallU, wallV, 2.7, 1.9, mobile ? 14 : 16, violet(0.3), STARS)
   B.fan([GAL.x - 0.01, GAL.y, GAL.z], wallU, wallV, 0.75, 0.6, mobile ? 8 : 12, col(0xeef0ff, 0.85), STARS)
   const armA = B.n
   const nArm = mobile ? 10 : 30

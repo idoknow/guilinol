@@ -77,7 +77,11 @@ test('镜头避台：全园随机可走站位 × 随机朝向，被地形收短�
   let seed = 7
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const spots = []
+  // 采样次数上限（不耗 rnd，不改采样口径）：基线 6108 次采满 2000 个（可走约 1/3），留 3 倍余量；walkable 退化时清楚失败而不是卡死
+  const maxTries = 20000
+  let tries = 0
   while (spots.length < 2000) {
+    if (++tries > maxTries) assert.fail(`随机站位采样 ${maxTries} 次只采到 ${spots.length} / 2000 个可走点（walkable 退化？）`)
     const x = -260 + rnd() * 600
     const z = -260 + rnd() * 520
     if (walkable(x, z)) spots.push([x, z, rnd() * Math.PI * 2])
