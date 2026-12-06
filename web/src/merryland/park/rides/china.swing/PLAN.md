@@ -37,4 +37,6 @@
 | 离座走线 | `seat.ts` `swingUnseatPath`、`index.ts` | 按 `bound.lastT` 现算此刻停稳吊椅：座位眼位 → 椅前（`−FRONT_M`）→ 外环走道（`SWING_AISLE_R` 6.8，取短弧、0.2 rad 分段绕至出口方位 `aE`）→ 出口踏步顶（`pr − 0.4`）→ 踏步下（`pr + 0.5`）→ 出口栅口 `E0`；未绑定或未读座时返回 `null` |
 | 脚高 `h` | `seat.ts` | 座位 / 椅前 / 外环走道 / 踏步顶 `h = plat`（0.6 m），踏步下与 `E0` 为 `0` |
 | `E0` 常量 | `seat.ts` `SWING_UNSEAT_EXIT` | `[177.5135, 125.7441]`（镜像围合规划 `exitPath[0]`，与 `checkUnseat` 互锁） |
-| 单测 | `unseat.test.mjs` | 未绑定 / 未读座返回 `null`；桌面 48 座 + 移动 16 座各两停角（`80·2+1`、`80·3+1`）全座过 `checkUnseat`（含圆台沿带、障碍、玩家 / NPC 状态机），并验外环半径、出站台方位与首末 `h` |
+| 单测 | `unseat.test.mjs` | 未绑定 / 未读座返回 `null`；桌面 48 座 + 移动 16 座各两停角（`SWING_CYCLE·2+1`、`SWING_CYCLE·3+1`，跟 spec 周期走）全座过 `checkUnseat`（含圆台沿带、障碍、玩家 / NPC 状态机），并验外环半径、出站台方位与首末 `h` |
+
+新遗留：乘坐要求 40 s，现参数运转 68 s（升冠起到降冠落，周期 80 s、停稳窗 12 s）。要改 `lands/china/spec.ts` 的 `SWING_SEGS` / `SWING_CYCLE_S`（本单无权），建议补丁 `/Users/pan-work/z-rubbish/mld-v2-seatflow/spec-clock-suggest.diff`（周期 52 s、`SLIPPER_TAU` 35，副本上本目录单测全绿）。

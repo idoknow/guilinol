@@ -89,3 +89,14 @@
 
 遗留（要动共享文件，未改）：木马不是大设施，框架按 40 s 计时放行，常在转动中上 / 下座（座位过渡追着马走）。
 建议 `ride-phase.ts` 加木马时钟（`CAROUSEL_SEGS` 头 10 s 为上下客窗）+ `ride-flow.ts` `FLOW_BIG` 加 `carousel`，让一窗一批、停稳上下。
+
+## V2 上下客框架（12-06）
+
+| 项 | 文件 | 说明 |
+|---|---|---|
+| 停稳窗 | `life/ride-phase.ts` | `carousel` 并入 `FLOW_BIG`，`rideMoving` = `carouselState(t).speed > 0`（画面同一函数），只在停稳窗上下马、一窗一批 |
+| 站台面 `loadY` | 未落地 | 见下 |
+
+遗留：
+1. `loadY` 未上。拟 `load: [179.01, 108.23]`（入口踏步方位、圆台上 r 9.4，原缺省点在台下 r 12.5）+ `loadY: 0.45`（圆台面高），会触发 `dress/queue-continuity.test.mjs`「上客闸离站台 4.06 m」（测试不认闸后 2 m 上台引坡）。改那条测试本单无权，`flow.ts` 保持 `{}`。补丁：`/Users/pan-work/z-rubbish/mld-v2-seatflow/carousel-loadY.patch`。
+2. 停稳窗现 10 s，要 ≥ 12 s 需改 `lands/china/spec.ts` 的 `CAROUSEL_SEGS`（首段 10 → 12、匀速段 46 → 44），建议补丁 `/Users/pan-work/z-rubbish/mld-v2-seatflow/spec-clock-suggest.diff`。
