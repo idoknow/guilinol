@@ -7,6 +7,8 @@
 
 全城红绿灯只有一份相位算法和一只时钟，都在 `web/src/traffic/signals.ts`。车流、执勤区车流、灯头显示、玩法判定、验证探针都从这里读，任何模块不得再自己写周期取模或自己计时。
 
+周期、全红与相位的最终口径以 `web/src/traffic/signals.ts` 的 `compile()` 为准，本文只是说明；发现文档与代码不一致，以代码为准并在本文修正。
+
 ## 数据
 
 路网每个 cell（`public/world/roads/<col>_<row>.json.gz`）的 `signals` 数组，一项一个信号节点：
@@ -17,7 +19,8 @@
             {"lanes": [610, 9420],  "green": 18, "yellow": 3}]}
 ```
 
-- 定时控制：相位依次放行，周期 = 各相位 `green + yellow` 之和。
+- 定时控制：相位依次放行。每相位 span = `green + yellow + allRed`，周期 = 各相位 span 之和（`green + yellow + allRed` 逐个相加）。
+- 全红（`allRed`）是相邻相位之间的清空时间：单相位 `allRed = 0`，多相位每相位默认 2 s（`DEFAULT_ALL_RED_SEC`），可在 phase 上写 `allRed` 覆盖。现行两相位全城周期 = (18+3+2) + (18+3+2) = **46 s**。
 - `lanes` 是驶向该节点、在该相位有路权的车道 id；不在当前相位里的车道一律红灯。
 - 车道 id 每次重建路网都会重新编号。代码里不要写死车道 id；要按方向取灯就按相位序号读 `citySignalState(node).phase`。
 - `offset` 秒加在时钟上，用来错开相邻路口。
