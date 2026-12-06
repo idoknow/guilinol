@@ -122,7 +122,8 @@ function economyAdmin(store){
     if(path==='admin/economy/ledger'&&request.method==='GET'){
       const before=url.searchParams.get('before')
       const result=await store.ledger(url.searchParams.get('q'),{limit:url.searchParams.get('limit'),before:/^\d{1,15}$/.test(before??'')?Number(before):null})
-      return result?json(result):json({error:{code:'not_found',message:'找不到这个玩家'}},404)
+      if(result?.ambiguous)return json({error:{code:'ambiguous',message:`有 ${result.ambiguous.length>10?'10 个以上':result.ambiguous.length+' 个'}玩家叫这个昵称，请改用 UID：${result.ambiguous.slice(0,10).map(u=>u.uid).join('、')}`}},409)
+      return result?json(result):json({error:{code:'not_found',message:'找不到这个玩家（可输入 UID、账号 id 或完整昵称）'}},404)
     }
     if(request.method!=='POST')return json({error:{code:'method',message:'不支持的请求方式'}},405)
     const body=await request.json().catch(()=>null)

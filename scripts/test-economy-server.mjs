@@ -164,6 +164,14 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   assert.equal((await store.adjust('ADMIN', 'A', 10, '')).code, 'NOTE_REQUIRED')
   assert.equal((await store.adjust('ADMIN', 'A', 10, '补偿')).balance, expected - 110)
   assert.ok((await store.ledger('A')).txs.find(t => t.txId === bounty.txId).reversed)
+  // IDOK-1130：040 迁移前的旧账本行 server_at 为空，created_at 是秒（INTEGER），换算毫秒不能 int4 溢出；可按昵称查，重名给候选
+  await pool.query("INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source) VALUES('legacy-1','A','legacy-1','reward',1,1,'',$1,'client')", [Math.floor(T0 / 1000) - 7200])
+  const legacy = (await store.ledger('100001', {limit: 500})).txs.find(t => t.txId === 'legacy-1')
+  assert.equal(legacy.serverAt, (Math.floor(T0 / 1000) - 7200) * 1000)
+  assert.equal((await store.ledger('a')).user.uid, 100001)
+  await pool.query("INSERT INTO users(id,uid,nickname) VALUES('D',100005,'Twin'),('E',100006,'twin')")
+  assert.deepEqual((await store.ledger('TWIN')).ambiguous.map(u => u.uid), [100005, 100006])
+  assert.equal(await store.ledger('nobody'), null)
 
   // 8. 期初之前记的账（另一台设备上线前的账本随云存档拉过来）按已处理返回，不重复入账；线上 taxi-01 首通 282 元可以入账
   {
