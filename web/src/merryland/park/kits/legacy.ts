@@ -120,19 +120,8 @@ export function winRow(p: Place, n: number, span: number, ly: number, lz: number
 }
 
 /** 圆形 / 无朝向占地：朝最近园路（16 向采样 reach 米外离园路最近的方向）。 */
-export function faceRoad(x: number, z: number, reach: number): number {
-  let best = 0
-  let bestD = Infinity
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2
-    const d = roadDistance(x + Math.sin(a) * reach, z + Math.cos(a) * reach, 60)
-    if (d < bestD - 1e-3) {
-      bestD = d
-      best = a
-    }
-  }
-  return best
-}
+// 纯数据实现在 dress/park-roads.ts（迷宫规划预占的魔术城堡盒同用这一朝向）。
+export { faceRoad } from '../dress/park-roads.ts'
 
 /** 盒形占地：rot 与 rot + π 是同一碰撞盒，取正面离园路更近的那个。 */
 export function frontToRoad(x: number, z: number, rot: number, hd: number): number {

@@ -12,13 +12,12 @@ import * as THREE from 'three'
 import { MLD_SITES } from '../../../contract.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { fringe, swallowtail, tapaBand } from '../../kits/polynesian.ts'
-import { bm, glow, hip, isWater, place, rockGeo, shade, type Kit, type ParkBuild } from '../../kits/legacy.ts'
+import { bm, glow, hip, place, rockGeo, shade, type Kit, type ParkBuild } from '../../kits/legacy.ts'
 import { BAR_Y, CONCRETE, STEEL, barSeat, booth, fenceLine, litSign, stairs } from '../../kits/ride-parts-pirate-pacific.ts'
 import { COASTER_BRAKE_AT, COASTER_CREST_AT, COASTER_CYCLE, COASTER_DWELL, rideStatic } from '../../life/rides.ts'
-import { BED_Y, groundHeight } from '../../terrain.ts'
-import { pathClearance } from '../placing.ts'
-import { COASTER_LIFT_X, COASTER_PTS, COASTER_STATION_Y, COASTER_STATION_Z } from './coaster-course.ts'
-import { lerp, makeTrack, mod, smooth, sweep, trackAt, trackPose, trackPts, trackTurn, rect, type Prof, type Track } from './track.ts'
+import { COASTER_LIFT_X, COASTER_STATION_Y, COASTER_STATION_Z } from './coaster-course.ts'
+import { coasterPierSpots, coasterTrack, pierGap, pierObstacle } from './coaster-piers.ts'
+import { lerp, mod, smooth, sweep, trackAt, trackPose, trackPts, trackTurn, rect, type Prof, type Track } from './track.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
 const RAIL = 0xa8662e
@@ -38,8 +37,6 @@ const LOCO_L = 3.0
 const RIDE_LIFT = 0.32
 const BANK_MAX = (38 * Math.PI) / 180
 
-/** 立柱落脚高：水面落湖床、陆地落地面。 */
-const footY = (x: number, z: number): number => (isWater(x, z) ? BED_Y : groundHeight(x, z))
 
 export interface CoasterRide {
   readonly tr: Track
@@ -184,11 +181,6 @@ function railProf(desk: boolean, side: number): Prof {
 }
 const SPINE: Prof = rect(-0.2, 0.2, -0.82, -0.32)
 
-function inStation(x: number, z: number): boolean {
-  const s = MLD_SITES.coasterStation
-  return Math.abs(x - s.x) < s.hw + 0.5 && Math.abs(z - s.z) < s.hd + 0.5
-}
-
 function drawTrack(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
   const lift0 = nearestS(tr, COASTER_LIFT_X[0], 66.5) - 6
   const keep = mod(T.sCrest + 34 - lift0, tr.len)
@@ -233,31 +225,13 @@ function drawTrack(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
 function drawPiers(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
   const lift0 = nearestS(tr, COASTER_LIFT_X[0], 66.5) - 6
   const keepEnd = lift0 + mod(T.sCrest + 34 - lift0, tr.len)
-  const P = new THREE.Vector3()
-  const Q = new THREE.Vector3()
-  const gap = desk ? 6.5 : 12
-  for (let s0 = 0; s0 < tr.len; s0 += gap) {
-    // 落脚：压园路 / 站房内就沿轨挪 ±1 … ±3 m，挪不开就跳过（跨度 ≤ 2 倍间距）
-    let s: number | null = null
-    for (const d of [0, 1, -1, 2, -2, 3, -3]) {
-      trackAt(tr, s0 + d, P)
-      if (P.y < 1.0 || inStation(P.x, P.z)) break
-      if (pathClearance(P.x, P.z) > 0.6) {
-        s = s0 + d
-        break
-      }
-    }
-    if (s === null) continue
-    trackAt(tr, s, P)
-    trackAt(tr, s + 0.8, Q)
-    const yaw = Math.atan2(Q.x - P.x, Q.z - P.z)
+  const gap = pierGap(desk)
+  // 墩位纯数据（coaster-piers.ts，迷宫预占同一份）
+  for (const pier of coasterPierSpots(tr, desk)) {
+    const { s0, s, x, z, yaw, g, h } = pier
     const resident = desk && mod(s - lift0, tr.len) < keepEnd - lift0
     const k = resident ? b.solid.pacific.on(rideStatic(b)) : b.solid.pacific
-    const top = P.y - 0.82
-    const g = footY(P.x, P.z)
-    const h = top - g
-    if (h < 0.4) continue
-    const c = k.at(P.x, g, P.z, yaw)
+    const c = k.at(x, g, z, yaw)
     if (h < 16 || !desk) {
       c.cyl(PIER, 0.34, 0.3, h, desk ? 8 : 4, 0, 0, 0)
       c.box(RAIL_D, 1.1, 0.22, 0.4, 0, h - 0.11, 0)
@@ -272,12 +246,11 @@ function drawPiers(b: ParkBuild, tr: Track, T: Timing, desk: boolean): void {
       c.box(RAIL_D, 1.3, 0.26, 0.45, 0, h - 0.13, 0)
     }
     // 陆上墩：登记碰撞 + 清树 + 火山岩墩脚（桌面隔一个）
-    if (!isWater(P.x, P.z)) {
-      const r = h < 16 ? 0.45 : 0.6 + 0.07 * h * 0.6
-      b.extra.push({ kind: 'circle', x: P.x, z: P.z, r, label: 'coaster-support' })
-      b.clear.push({ x: P.x, z: P.z, r: 2.2 })
+    if (pier.land) {
+      b.extra.push(pierObstacle(pier))
+      b.clear.push({ x: x, z: z, r: 2.2 })
       if (desk && Math.round(s0 / gap) % 2 === 0) {
-        b.solid.pacific.geo(ROCK, rockGeo(1, Math.round(s * 7), 1.4, 0.9, 1.2), P.x + 0.9, g, P.z - 0.6, yaw)
+        b.solid.pacific.geo(ROCK, rockGeo(1, Math.round(s * 7), 1.4, 0.9, 1.2), x + 0.9, g, z - 0.6, yaw)
       }
     }
   }
@@ -371,7 +344,7 @@ function drawCar(k: Kit, desk: boolean): void {
 }
 
 export function coasterRide(b: ParkBuild, desk: boolean): CoasterRide {
-  const tr = makeTrack(COASTER_PTS, true, desk ? 14 : 10)
+  const tr = coasterTrack(desk)
   const cars = desk ? 8 : 5
   const T = timing(tr)
   drawTrack(b, tr, T, desk)

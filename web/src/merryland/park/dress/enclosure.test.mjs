@@ -5,8 +5,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { MLD_SITES, wallBox } from '../../contract.ts'
 import { isWater, oneWayBlocks, reliefWallAt, resolveMove, walkable } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
-import { legacyQueueId } from './queue-signs.ts'
-import { MAZE_LEVEL_TOL_M, SCREAM_SWEEP_HW_M, inSite, mazeObstacles, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
+import { MAZE_LEVEL_TOL_M, SCREAM_SWEEP_HW_M, inSite, mazeObstacles, mazeSpecPool, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
 import { reliefHeight, reliefMark } from '../relief.ts'
 import { CROSSING_EXEMPTIONS, enclosureObstacles, enclosureOneWays, planEnclosure, planEnclosures, RELEASE_PAST_GATE_M, riderGeoOf, withEnclosureExits } from './enclosure.ts'
 import { EXIT_ROAD_IN_M, firstAtEdge, planExitPath } from './exit-path.ts'
@@ -27,7 +26,7 @@ async function setup() {
     specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
   }
   const attractions = specs.flatMap(s => s.attractions)
-  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  const extra = mazeSpecPool(specs)
   const paths = getPathQuery()
   const mazes0 = planQueueMazes(attractions, paths, extra)
   const ed = pathEdgeDist(paths)

@@ -21,6 +21,7 @@ import { rideHeightK } from '../../life/ride-phase.ts'
 import { queueRailObstacles, spurSnake, unitOf, type QueueGroup } from '../queues.ts'
 import { freeSpot, lerpXZ, nearestOnPaths, spurQueueFree } from '../placing.ts'
 import type { LandPaveSet } from '../pave.ts'
+import { faceRoad } from '../../dress/park-roads.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
 const REF = '.research-idok644/refs/03_wild_west/'
@@ -53,6 +54,17 @@ const gl = (lx: number, lz: number): XZ => {
 }
 
 export const CASTLE_IN: XZ = [S.magicCastle.x, S.magicCastle.z + 13]
+
+/**
+ * 魔术城堡岩壁 + 城堡实体盒碰撞（place 局部 x ±10.6、z −8.8…2.4：含岩体外沿与后排圆塔）。
+ * landmarks.ts 落笔登记与排队迷宫规划预占同一份（朝向 = faceRoad，与 place 一致）。
+ */
+export function magicCastleBox(): MldObstacle {
+  const s = S.magicCastle
+  const ry = faceRoad(s.x, s.z, s.r + 4)
+  const c = localToWorld(s.x, s.z, ry, 0, -3.2)
+  return { kind: 'box', x: c.x, z: c.z, hw: 10.6, hd: 5.6, rot: ry, label: 'magic-castle' }
+}
 const CASTLE_U = unitOf(CASTLE_IN, ST_S)
 /** 轰天雷入口支路折点（#145 → 折点 → 塔脚入口）。 */
 export const HTL_BEND = P(248, -106)

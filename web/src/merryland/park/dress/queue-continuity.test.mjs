@@ -5,8 +5,7 @@ import { getPathQuery } from '../core/paths.ts'
 import { walkable } from '../../collision.ts'
 import { berthAngle, LASER_CAPACITY, LASER_RADIUS } from '../rides/pacific.laser/seat.ts'
 import { CROSSING_EXEMPTIONS, planEnclosures, RAIL_ROAD_M } from './enclosure.ts'
-import { legacyQueueId } from './queue-signs.ts'
-import { inSite, MAZE_PITCH_M, pathEdgeDist, polyDist, planQueueMazes, polyLength } from './queue-maze.ts'
+import { inSite, MAZE_PITCH_M, mazeSpecPool, pathEdgeDist, polyDist, planQueueMazes, polyLength } from './queue-maze.ts'
 
 // 78aaee8b；引道按 E 到第一道端盖开口的折线弧长计（含绕行拐点）。
 const baseline = {
@@ -40,7 +39,7 @@ const specs = await Promise.all(lands.map(async land => {
   return Object.values(mod).find(v => Array.isArray(v?.attractions))
 }))
 const attractions = specs.flatMap(s => s.attractions)
-const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+const extra = mazeSpecPool(specs)
 const paths = getPathQuery()
 const edge = pathEdgeDist(paths)
 const mazes = planQueueMazes(attractions, paths, extra)

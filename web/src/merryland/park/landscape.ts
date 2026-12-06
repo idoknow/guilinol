@@ -8,7 +8,7 @@
  *   实例化低多边形树（树冠顶亮底暗顶点渐变；林丘松林、南太棕榈、湖畔垂柳红枫、茶花谷）。
  */
 import * as THREE from 'three'
-import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SITES, type MldSite } from '../contract.ts'
+import { MLD_PARK, MLD_SITES, type MldSite } from '../contract.ts'
 import { RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
@@ -23,6 +23,8 @@ import { MLD_FOLIAGE, MLD_GROUND_STYLES, MLD_TERRAIN } from './style/palette.ts'
 import { ROAD_HALF, S202_HALF, createGround, insideGroundMap, installHeightField } from './style/ground.ts'
 import { buildSkyline } from './base/skyline.ts'
 import { inGateSight } from './lands/gate/spec.ts'
+import { LAMP_R, PARK_ROADS, SHOT_EYES, lampObstacle, lampSpots, roadDistance } from './dress/park-roads.ts'
+import { mazeYield } from './dress/queue-maze.ts'
 import { linearRgb } from './style/toon.ts'
 
 // ── 色板（全部来自 style/palette.ts；sRGB 十六进制，入顶点色前转线性） ──────────
@@ -584,17 +586,8 @@ function buildFarDisc(center: THREE.Vector2): THREE.BufferGeometry {
 
 // ── 园路（地面铺装在 style/ground.ts 着色器里画；这里只留距离查询 + 地图外条带） ─────────
 
-export const PARK_ROADS: readonly (readonly XZ[])[] = PLAN.internalRoads
-
-/** 到最近园路中线的距离（cap 内）。 */
-export function roadDistance(x: number, z: number, cap = 12): number {
-  let d = cap
-  for (const l of PARK_ROADS) {
-    d = Math.min(d, distToPolyline(l, x, z, d))
-    if (d <= 0.01) break
-  }
-  return d
-}
+// 园路距离 / 路灯位是纯数据（dress/park-roads.ts，迷宫规划预占同一份灯位）。
+export { PARK_ROADS, roadDistance } from './dress/park-roads.ts'
 
 function ribbon(s: Stream, line: readonly XZ[], half: number, col: RGB, lift: number, onLand: (x: number, z: number) => boolean, step = 3): void {
   const pts: [number, number][] = []
@@ -677,13 +670,6 @@ function buildPaving(b: ParkBuild): void {
 
 // ── 路灯 ────────────────────────────────────────────────────────────────
 
-/** 验收机位的相机水平位置 + 朝向（与 player.ts 机位求法一致：target 后退 boom·cos(pitch)）。 */
-// R3b：机位 6–9 也计入（随机树 / 园路老灯不进 R3 机位前景）；R1b-6a：三区机位 17–22 同样让出近景；R1b-6b：23–28 同
-const SHOT_EYES = [...MLD_SHOTS_ALL, ...MLD_SHOTS_LANDS, ...MLD_SHOTS_LANDS_6B].map((s) => {
-  const back = s.boom * Math.cos(s.pitch)
-  return { x: s.x + Math.sin(s.yaw) * back, z: s.z + Math.cos(s.yaw) * back, fx: -Math.sin(s.yaw), fz: -Math.cos(s.yaw) }
-})
-
 const shotClear = (x: number, z: number, r: number): { readonly x: number; readonly z: number; readonly r: number } => {
   const [px, pz] = P(x, z)
   return { x: px, z: pz, r }
@@ -719,19 +705,6 @@ function blocksShot(x: number, z: number): boolean {
   return false
 }
 
-/** 灯杆是否落在某个验收机位的前景画框里（前方 0–32 m、半视角 ≈ 50° 内）。 */
-function inShotForeground(x: number, z: number): { lat: number; e: (typeof SHOT_EYES)[number] } | null {
-  for (const e of SHOT_EYES) {
-    const vx = x - e.x
-    const vz = z - e.z
-    const along = vx * e.fx + vz * e.fz
-    if (along < -1 || along > 32) continue
-    const lat = vx * e.fz - vz * e.fx
-    if (Math.abs(lat) < Math.max(0, along) * 1.2 + 1.5) return { lat, e }
-  }
-  return null
-}
-
 /** 贴地暖白光晕（4×4 细分平面逐顶点贴 groundHeight，夜间点亮；全部进 pools 桶 = 1 draw call）。 */
 function groundHalo(b: ParkBuild, color: number, size: number, cx: number, cz: number, lift: number): void {
   const g = new THREE.PlaneGeometry(size, size, 4, 4).rotateX(-Math.PI / 2)
@@ -748,50 +721,19 @@ const LAMP_POLE = 0x4a565c
 
 function buildLamps(b: ParkBuild): void {
   const k = b.solid.common
-  const rnd = seeded(913)
-  let count = 0
-  const okAt = (x: number, z: number) =>
-    surfaceAt(x, z) !== 'water' && !deckAt(x, z) && !insideObstacle(x, z, 1.6, b.extra) && signedLand(x, z, 3) >= 1 && roadDistance(x, z, 4) > ROAD_HALF + 0.4 &&
-    !inGateSight(x, z, 0.8)
-  for (const l of PARK_ROADS) {
-    let acc = rnd() * 20
-    for (let i = 0; i + 1 < l.length && count < 150; i++) {
-      const [ax, az] = l[i]
-      const [bx, bz] = l[i + 1]
-      const len = Math.hypot(bx - ax, bz - az)
-      if (len < 1e-3) continue
-      const nx = -(bz - az) / len
-      const nz = (bx - ax) / len
-      while (acc < len) {
-        const t = acc / len
-        const side = count % 2 ? 1 : -1
-        let x = ax + (bx - ax) * t + nx * side * (ROAD_HALF + 0.7)
-        let z = az + (bz - az) * t + nz * side * (ROAD_HALF + 0.7)
-        acc += 26
-        // 机位前景灯杆：沿路法向外移 3.5 m（取离视轴更远的一侧），仍在前景 / 落点不可用则不立。
-        const hit = inShotForeground(x, z)
-        if (hit) {
-          const out = Math.sign(hit.lat || 1) * Math.sign((nx * side) * hit.e.fz - (nz * side) * hit.e.fx || 1)
-          x += nx * side * 3.5 * out
-          z += nz * side * 3.5 * out
-          if (inShotForeground(x, z)) continue
-        }
-        if (!okAt(x, z)) continue
-        const y = groundHeight(x, z)
-        const hx = x - nx * side * 0.62
-        const hz = z - nz * side * 0.62
-        k.cyl(LAMP_POLE, 0.1, 0.075, 3.9, 6, x, y, z)
-        k.cyl(LAMP_POLE, 0.16, 0.16, 0.4, 6, x, y, z)
-        k.box(LAMP_POLE, 0.08, 0.08, 0.7, x - nx * side * 0.3, y + 3.85, z - nz * side * 0.3, Math.atan2(nx, nz))
-        k.box(LAMP_POLE, 0.36, 0.08, 0.36, hx, y + 3.87, hz)
-        b.neon.box(0xffe2a8, 0.3, 0.16, 0.3, hx, y + 3.75, hz)
-        b.glows.add(hx, y + 3.7, hz, 0xffd9a0, 0.9, rnd())
-        groundHalo(b, 0xffd8a6, 6.5, hx, hz, 0.16)
-        b.extra.push({ kind: 'circle', x, z, r: 0.16, label: 'lamp' })
-        count++
-      }
-      acc -= len
-    }
+  for (const l of lampSpots(b.extra)) {
+    // 灯杆压到排队迷宫就不立（迷宫先排，dress/queue-maze mazeYield；其余灯位逐盏不变）
+    if (mazeYield(l.x, l.z, LAMP_R)) continue
+    const { x, z, hx, hz, nx, nz, side } = l
+    const y = groundHeight(x, z)
+    k.cyl(LAMP_POLE, 0.1, 0.075, 3.9, 6, x, y, z)
+    k.cyl(LAMP_POLE, 0.16, 0.16, 0.4, 6, x, y, z)
+    k.box(LAMP_POLE, 0.08, 0.08, 0.7, x - nx * side * 0.3, y + 3.85, z - nz * side * 0.3, Math.atan2(nx, nz))
+    k.box(LAMP_POLE, 0.36, 0.08, 0.36, hx, y + 3.87, hz)
+    b.neon.box(0xffe2a8, 0.3, 0.16, 0.3, hx, y + 3.75, hz)
+    b.glows.add(hx, y + 3.7, hz, 0xffd9a0, 0.9, l.phase)
+    groundHalo(b, 0xffd8a6, 6.5, hx, hz, 0.16)
+    b.extra.push(lampObstacle(l))
   }
 }
 

@@ -15,13 +15,13 @@ import { MLD_SITES, MLD_WEST_STREET, type MldSite } from '../../../contract.ts'
 import { rideHeightK } from '../../life/rides.ts'
 import { boardGable, boardWall, falseFront, strataArch, strataMass, steelTruss, type FalseFrontTop } from '../../kits/western.ts'
 import {
-  WARM, faceRoad, frontToRoad, glow, isWater, place, roundTower, sign, signBoard, world,
+  WARM, faceRoad, frontToRoad, glow, isWater, place, roundTower, sign, signBoard,
   type ParkBuild,
 } from '../../kits/legacy.ts'
 import { WATER_Y, groundHeight } from '../../terrain.ts'
 import { nearestOnPaths } from '../placing.ts'
 import type { XZ } from '../../survey.ts'
-import { HTL_YAW, WEST_SPEC } from './spec.ts'
+import { HTL_YAW, WEST_SPEC, magicCastleBox } from './spec.ts'
 import { hongtianlei, magicalJourney } from './rides.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -137,8 +137,7 @@ function magicCastle(b: ParkBuild): void {
   glow(p, 2.4, 6.4, 3.1, 0xd8a0ff, 1.1)
   // 占地本身不做碰撞（站点圆含跌水池前场），只给岩壁 + 城堡实体补一块盒碰撞
   // 局部 x ±10.6、z −8.8…2.4：含岩体外沿与后排圆塔（z −8.4）
-  const c = world(p, 0, -3.2)
-  b.extra.push({ kind: 'box', x: c.x, z: c.z, hw: 10.6, hd: 5.6, rot: p.ry, label: 'magic-castle' })
+  b.extra.push(magicCastleBox())
 }
 
 // ── 1849 木屋街 ─────────────────────────────────────────────────────────
