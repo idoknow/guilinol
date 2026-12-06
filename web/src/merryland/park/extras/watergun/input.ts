@@ -5,7 +5,7 @@
  *   指针锁定时准星在屏幕中心。触屏按住 = 朝手指处喷，拖动 = 移准星。
  * - V2 转头：鼠标右键拖 → onLook（宿主交给玩家 look，再在炮台上夹 ±60° / ±15°）；指针锁定时宿主 ui 照常转；
  *   触屏第二指不拦，交给画面层原有的拖拽转头。
- * - V2 收尾二 触屏单指转头：上水且触屏布局时左下出一把「转头扇」（折扇匾，摇杆上方 / 横屏摇杆右侧），
+ * - V2 收尾二 触屏单指转头：上水且触屏布局时左下出一把「转头扇」（折扇匾，贴宿主发布的摇杆旁附件位：竖屏摇杆上方 / 横屏摇杆右侧），
  *   单指按住扇面拖 = 只转头不喷；画面上单指按住照旧 = 喷水 + 准星跟手；左手扇、右手喷可同时。
  *   触屏分流是纯逻辑 `createTouchRouter`（单测），扇面上的朱印跟着镜头转头量走（setTurn）。
  * - 鼠标左右键共用一个 pointerId：先按的键来 pointerdown，后按的键 / 先松的键只来 pointermove（规范的「和弦键」），
@@ -196,12 +196,12 @@ const CSS = `
   animation: mld-wg-rise 0.8s ease-out forwards;
 }
 .mld-wg-pop[data-kind="loss"] { color: var(--mld-red); font-size: 20px; }
-/* 转头扇：只在触屏布局上水时出现（桌面右键拖转头，不占画面）。左下摇杆上方；横屏矮屏挪到摇杆右侧。 */
+/* 转头扇：只在触屏布局上水时出现（桌面右键拖转头，不占画面）。贴宿主发布的摇杆旁附件位（--mld-touch-aux-x / -y：竖屏摇杆正上方、横屏摇杆右侧，见 park/extras/TOUCHLAY-PLAN.md）；扇面 SVG 左侧留 ~9px 空，left 回 10px 让扇缘对齐附件位。 */
 .mld-wg-fan { display: none; }
 .mld-ui[data-touch="1"] .mld-park[data-watergun="1"] .mld-wg-fan {
   position: absolute;
-  left: calc(12px + env(safe-area-inset-left));
-  bottom: calc(168px + env(safe-area-inset-bottom));
+  left: calc(var(--mld-touch-aux-x, 22px) - 10px);
+  bottom: var(--mld-touch-aux-y, 168px);
   display: block;
   width: 160px;
   height: 96px;
@@ -225,12 +225,6 @@ const CSS = `
 .mld-wg-fan__pin { fill: var(--mld-navy-d); }
 .mld-wg-fan[data-on="1"] .mld-wg-fan__fold0 { fill: var(--mld-plate-hi); }
 .mld-wg-fan[data-on="1"] .mld-wg-fan__fold1 { fill: var(--mld-navy-soft); }
-@media (max-height: 480px) {
-  .mld-ui[data-touch="1"] .mld-park[data-watergun="1"] .mld-wg-fan {
-    left: calc(140px + env(safe-area-inset-left));
-    bottom: calc(14px + env(safe-area-inset-bottom));
-  }
-}
 @keyframes mld-wg-rise { from { opacity: 1; translate: 0 0; } 45% { opacity: 1; } to { opacity: 0; translate: 0 -26px; } }
 @keyframes mld-wg-fade { from { opacity: 1; } 45% { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
