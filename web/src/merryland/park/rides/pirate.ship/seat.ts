@@ -219,14 +219,19 @@ export function shipSeat(
   }
 }
 
-/** V2 离座走线：停稳座位 → 舷边内 → 船与高台空隙 → （−x 排先往东留足下坡段）→ 空隙下坡至 E0 同 x → 出口通道起点。 */
-export function shipUnseatPath(slot: number): readonly UnseatPt[] | null {
-  if (!bound || !Number.isFinite(bound.lastT)) return null
-  const { pose, plat, inv, keel, list, lastT } = bound
+/**
+ * V2 离座走线：停稳座位 → 舷边内 → 船与高台空隙 → （−x 排先往东留足下坡段）→ 空隙下坡至 E0 同 x → 出口通道起点。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(tt)) return null
+  const { pose, plat, inv, keel, list } = bound
   const ref = shipSeatFor(list, slot)
   const local = shipSeatLocal(ref, keel)
   const m = new THREE.Matrix4()
-  pose(lastT, m)
+  pose(tt, m)
   const eyeW = new THREE.Vector3(local.eye[0], local.eye[1], local.eye[2]).applyMatrix4(m)
   const eyeL = eyeW.clone().applyMatrix4(inv)
   const hj = Math.max(0, eyeL.y - SEAT_EYE_H)

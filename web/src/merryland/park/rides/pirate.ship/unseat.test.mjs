@@ -75,3 +75,42 @@ test('海盗船 unseatPath：40 座全走空隙下坡至出口，通用验收与
     decks: [{ kind: 'box', x: 82, z: -23.675, hw: 7.2, hd: 1.025, rot: 0 }],
   })
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', () => {
+  const K = rideHeightK('pirateShip')
+  const PIVY = 17 * K
+  const KEEL = -(PIVY - 1.0)
+  const rest = new THREE.Matrix4().makeTranslation(82, 1.2 + PIVY, -28)
+  const rz = new THREE.Matrix4()
+  const shipPose = (t, out) => {
+    out.copy(rest).multiply(rz.makeRotationZ(pirateAngle(t)))
+  }
+  const plat = rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const slot = 0
+  const t0 = PIRATE_CYCLE.cycle * 3 + 40
+  let t1 = PIRATE_CYCLE.cycle * 3 + 20
+  for (let dt = 0; dt < 10; dt += 0.5) {
+    if (Math.abs(pirateAngle(PIRATE_CYCLE.cycle * 3 + 15 + dt)) > 0.2) {
+      t1 = PIRATE_CYCLE.cycle * 3 + 15 + dt
+      break
+    }
+  }
+  assert.ok(Math.abs(pirateAngle(t1)) > 0.2, 't1 时船应在摆动中')
+
+  const fn = shipSeat(shipPose, plat, KEEL, true, flow.load ?? null)
+  assert.equal(fn(t0, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
+  const ref = shipUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(shipUnseatPath(slot, t0), ref)
+
+  assert.equal(fn(t1, seat, fwd, { stage: 'ride', rideT: 15, slot }), true)
+  assert.notDeepEqual(shipUnseatPath(slot), ref)
+  assert.deepEqual(shipUnseatPath(slot, t0), ref)
+
+  // 工厂重建后不调 SeatFn（lastT = NaN）
+  shipSeat(shipPose, plat, KEEL, true, flow.load ?? null)
+  assert.equal(shipUnseatPath(slot), null)
+  assert.deepEqual(shipUnseatPath(slot, t0), ref)
+})

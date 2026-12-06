@@ -67,3 +67,27 @@ test('两档 16 座离座走线：checkUnseat、不穿站台栏、高度与确�
     }
   }
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', () => {
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  const slot = 0
+  const t0 = 0
+  const t1 = 15
+  const lift = (t, m) => m.makeTranslation(t === t0 ? 0 : 5, t === t0 ? 0 : 20, 0)
+
+  const fn = htlSeat(REST, lift, true, flow.load)
+  assert.ok(fn(t0, v, f, { stage: 'landed', rideT: 9, slot }))
+  const ref = htlUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(htlUnseatPath(slot, t0), ref)
+
+  assert.ok(fn(t1, v, f, { stage: 'ride', rideT: 15, slot }))
+  assert.notDeepEqual(htlUnseatPath(slot), ref)
+  assert.deepEqual(htlUnseatPath(slot, t0), ref)
+
+  // 工厂重建后不调 SeatFn（lastT = NaN）
+  htlSeat(REST, lift, true, flow.load)
+  assert.equal(htlUnseatPath(slot), null)
+  assert.deepEqual(htlUnseatPath(slot, t0), ref)
+})

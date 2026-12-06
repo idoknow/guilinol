@@ -32,8 +32,9 @@ export interface RideFlowConfig {
   /**
    * 离座走位（V2 上下客框架 12-06）：本 slot 从座位走到出口通道的折线（世界 xz，可带第 3 分量 = 离地脚高 m）。
    * 离座先原地起身（≤ 0.6 s）再按步行速度沿折线走，末点自动接 exitPath[0]；null / 缺省 = 旧的直线缓到下客点。玩家与 NPC 同一条。
+   * t = 此刻乘坐时钟（停站时刻，同座位回调的 t），按它现算座位；缺省 = 项目自记的最近一次读座时刻。
    */
-  readonly unseatPath?: (slot: number) => readonly (XZ | readonly [number, number, number])[] | null
+  readonly unseatPath?: (slot: number, t?: number) => readonly (XZ | readonly [number, number, number])[] | null
   /** 站台台面高（米，离地）：上客闸尾段平滑上坡（≤ 1:3）、上座点站在台面、离座在台面起身再下坡。缺省 0 = 平地。 */
   readonly loadY?: number
   /**

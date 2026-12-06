@@ -245,14 +245,19 @@ function nearestChair(
   return best
 }
 
-/** 离座走线：停稳座位 → 椅前 → 外环走道弧绕至出口方位 → 出口两级踏步 → 出口栅口。 */
-export function swingUnseatPath(slot: number): readonly UnseatPt[] | null {
+/**
+ * 离座走线：停稳座位 → 椅前 → 外环走道弧绕至出口方位 → 出口两级踏步 → 出口栅口。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   const b = bound
-  if (!b || !Number.isFinite(b.lastT)) return null
+  if (!b) return null
+  const tt = t ?? b.lastT
+  if (!Number.isFinite(tt)) return null
   const { origin, lay, pr } = b
   const nChairs = lay.nOut + lay.nIn
   if (nChairs <= 0) return null
-  const fr = swingFrame(b.lastT, newSwingFrame())
+  const fr = swingFrame(tt, newSwingFrame())
   const mat = new THREE.Matrix4()
   const ref = b.refs.get(slot) ?? swingSeatFor(
     lay,

@@ -68,7 +68,11 @@ const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
   // V2 上下客几何（下座走线 / 甲板高）：按项目配置登记，sim 的 NPC rider 经 withFlowGeo 读同一份
-  for (const p of list) if (p.cfg.unseatPath || p.cfg.loadY !== undefined) flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY })
+  // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）
+  for (const p of list) {
+    if (p.cfg.unseatPath || p.cfg.loadY !== undefined) flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY })
+    else flowGeoExtra.delete(p.spec.id)
+  }
   const tracks = new Map(list.map(p => [p.spec.id, makeTrack([...p.geo.queue].reverse())]))
   const cam: RideCamera = createRideCamera(o.camera, o.player)
   let cur: FlowProject | null = null
@@ -113,7 +117,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     seatV.set(s.x + Math.cos(w) * R, groundHeight(s.x, s.z) + 2.3, s.z + Math.sin(w) * R)
   }
 
-  const env: RiderEnv & { moving: boolean | null } = {
+  const env: RiderEnv & { moving: boolean | null; now: number } = {
     seat(out: Pose, ctx: SeatCtx) {
       if (!cur) return false
       readSeat(cur, ctx)
@@ -125,6 +129,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     },
     moving: null,
     ground: (x, z) => floorAt(x, z) + STAND_EYE_M,
+    now: 0,
   }
 
   function findNear(): FlowProject | null {
@@ -220,6 +225,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
       }
       const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
       env.moving = big ? rideMoving(big, clock) : (boardSim.flowPlayerMoving?.(cur.spec.id, rider, settled, clock) ?? null)
+      env.now = clock
       rider.step(dt, env)
       const st = rider.stage
       if (st === 'idle') {

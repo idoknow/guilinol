@@ -254,13 +254,18 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   return train
 }
 
-/** 离座走线：停稳座位 → 跨出车斗到走道 → 沿走道至出口门内 → 出门 → 出口通道起点。 */
-export function journeyUnseatPath(slot: number): readonly UnseatPt[] | null {
+/**
+ * 离座走线：停稳座位 → 跨出车斗到走道 → 沿走道至出口门内 → 出门 → 出口通道起点。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function journeyUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
   const tr = bound
-  if (!tr || !Number.isFinite(seatT)) return null
+  if (!tr) return null
+  const tt = t ?? seatT
+  if (!Number.isFinite(tt)) return null
   const { car, k } = seatOf(slot)
   const cm = new THREE.Matrix4()
-  tr.carLocal(car, seatT, cm)
+  tr.carLocal(car, tt, cm)
   const e = CART_EYES[k]
   const loc = new THREE.Vector3(e[0], e[1], e[2]).applyMatrix4(cm)
   const lx = loc.x

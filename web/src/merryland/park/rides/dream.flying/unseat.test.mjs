@@ -72,3 +72,27 @@ test('两趟不同停角 32 座离座走线：checkUnseat、走道半径、高�
     }
   }
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', () => {
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  const slot = 0
+  const t0 = 12 + 48 * 3 + 0.5
+  const t1 = t0 + 24
+
+  const fn = flyingSeat(PLACE, swingM, flow.load)
+  assert.ok(fn(t0, v, f, { stage: 'landed', rideT: 9, slot }))
+  const ref = flyingUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(flyingUnseatPath(slot, t0), ref)
+
+  // 另一座在运转中途读座（写脏共享 lastT，不触发被测 slot 的 fresh 重分座）
+  assert.ok(fn(t1, v, f, { stage: 'ride', rideT: 24, slot: slot + 1 }))
+  assert.notDeepEqual(flyingUnseatPath(slot), ref)
+  assert.deepEqual(flyingUnseatPath(slot, t0), ref)
+
+  // 工厂重建后不调 SeatFn（lastT = NaN）
+  flyingSeat(PLACE, swingM, flow.load)
+  assert.equal(flyingUnseatPath(slot), null)
+  assert.deepEqual(flyingUnseatPath(slot, t0), ref)
+})

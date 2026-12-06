@@ -1316,6 +1316,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const r = d.riders!.get(i)!
     const env = d.flowEnv!
     ;(env as { moving: boolean | null }).moving = stepMoving(i, d, r)
+    // 离座走线按此刻乘坐时钟现算座位（不靠渲染侧读座，项目不在画面里也对）
+    ;(env as { now?: number }).now = rideClock()
     r.step(dt, env)
     a.x = r.pose.x
     a.z = r.pose.z

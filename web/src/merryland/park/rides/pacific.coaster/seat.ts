@@ -195,15 +195,20 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
 
 const deckH = (x: number, z: number): number => Math.max(0, DECK_Y - groundHeight(x, z))
 
-/** V2 离座走线：停站座位 → 站台沿 → 站台横走线 → 出口台阶口 → 台阶顶 → 台阶脚 → 出口通道起点。 */
-export function coasterUnseatPath(slot: number): readonly UnseatPt[] | null {
-  if (!bound || !Number.isFinite(bound.lastT)) return null
+/**
+ * V2 离座走线：停站座位 → 站台沿 → 站台横走线 → 出口台阶口 → 台阶顶 → 台阶脚 → 出口通道起点。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function coasterUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(tt)) return null
   const e0 = COASTER_UNSEAT_EXIT
   if (!e0) return null
-  const { pose, list, eye, lastT } = bound
+  const { pose, list, eye } = bound
   const ref = seatFor(list, slot)
   const m = new THREE.Matrix4()
-  pose(lastT, 1 + ref.car, m)
+  pose(tt, 1 + ref.car, m)
   const eyeW = new THREE.Vector3(ref.e * Math.abs(eye[0]), eye[1], eye[2]).applyMatrix4(m)
   const sx = eyeW.x
   const mid: readonly (readonly [number, number, number])[] = [

@@ -78,3 +78,28 @@ test('桌面档 48 座双停角离座走线全检', { timeout: 180000 }, async (
 test('移动档 16 座双停角离座走线全检', { timeout: 180000 }, async () => {
   await verifyTier(MOB)
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', () => {
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const slot = 0
+  const t0 = STOPS[0]
+  const t1 = t0 + SWING_CYCLE * 0.5
+  const opts = { origin: ORIGIN, lay: DESK, load: flow.load, aGate, aIn: aGate, fr: 10.1, pr: 7.9, plat: 0.6 }
+
+  const fn = swingSeat(opts)
+  assert.equal(fn(t0, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
+  const ref = swingUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(swingUnseatPath(slot, t0), ref)
+
+  // 另一座在运转中途读座（写脏共享 lastT，不触发被测 slot 的 fresh 重分座）
+  assert.equal(fn(t1, seat, fwd, { stage: 'ride', rideT: 15, slot: slot + 1 }), true)
+  assert.notDeepEqual(swingUnseatPath(slot), ref)
+  assert.deepEqual(swingUnseatPath(slot, t0), ref)
+
+  // 工厂重建后不调 SeatFn（lastT = NaN）
+  swingSeat(opts)
+  assert.equal(swingUnseatPath(slot), null)
+  assert.deepEqual(swingUnseatPath(slot, t0), ref)
+})

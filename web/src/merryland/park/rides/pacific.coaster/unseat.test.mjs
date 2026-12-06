@@ -100,3 +100,32 @@ test('破浪过山车 unseatPath：桌面 16 座与移动 10 座全走出口台�
     })
   }
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', async () => {
+  const THREE = await import('three')
+  const { COASTER_CYCLE, COASTER_DWELL } = await import('../../life/ride-phase.ts')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const { coasterSeat, coasterUnseatPath } = await import('./seat.ts')
+
+  const pose = await fakePose()
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const slot = 0
+  const t0 = 1
+  const t1 = COASTER_DWELL + (COASTER_CYCLE - COASTER_DWELL) / 2
+
+  const fn = coasterSeat(pose, 8, true, COASTER_SEAT.eye, COASTER_SEAT.look)
+  assert.equal(fn(t0, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
+  const ref = coasterUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(coasterUnseatPath(slot, t0), ref)
+
+  assert.equal(fn(t1, seat, fwd, { stage: 'ride', rideT: 15, slot }), true)
+  assert.notDeepEqual(coasterUnseatPath(slot), ref)
+  assert.deepEqual(coasterUnseatPath(slot, t0), ref)
+
+  // 工厂重建后不调 SeatFn（lastT = NaN）
+  coasterSeat(pose, 8, true, COASTER_SEAT.eye, COASTER_SEAT.look)
+  assert.equal(coasterUnseatPath(slot), null)
+  assert.deepEqual(coasterUnseatPath(slot, t0), ref)
+})

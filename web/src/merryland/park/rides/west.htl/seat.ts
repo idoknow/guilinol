@@ -194,14 +194,17 @@ export function htlSeat(
 /**
  * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：停稳座位眼位 → 绕开 U 框角柱与右前栏 → 左前出站台阶下台 → 出口通道起点。
  * 未绑定或停稳时刻无效时返回 null，交框架按旧行为直线过渡。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
  */
-export function htlUnseatPath(slot: number): readonly UnseatPt[] | null {
-  if (!bound || !Number.isFinite(bound.lastT)) return null
-  const { rest, lift, desk, list, lastT } = bound
+export function htlUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(tt)) return null
+  const { rest, lift, desk, list } = bound
   const ref = htlSeatFor(list, slot)
   const s = htlSeatLocal(ref, desk)
   const m = new THREE.Matrix4()
-  lift(lastT, m)
+  lift(tt, m)
   m.premultiply(rest)
   const p0 = new THREE.Vector3(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(m)
 

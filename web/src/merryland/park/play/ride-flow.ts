@@ -330,9 +330,10 @@ export interface RiderGeo {
   /**
    * V2 下座走线（可选，世界 xz）：座位号 → 座脚点 → … → exitPath[0]，绕开立面 / 车体、不擦站台沿；返回 null = 这个座位照旧直线过渡。
    * 末点不是 exitPath[0] 自动补上（h = 0）。离座 = ① 起身（≤ UNSEAT_STAND_MAX_S，座姿 → 首点站姿）② 按走速沿线走完再发 platform。
-   * 只在离座那一刻调一次（可分配）。
+   * 只在离座那一刻调一次（可分配）。t = 宿主此刻的乘坐时钟（RiderEnv.now，停稳待下时 = 停站位姿时刻），座位按它现算，
+   * 不依赖渲染侧最近一次读座（NPC 项目不在画面里也对）；缺省 = 项目自记的最近一次读座时刻。
    */
-  readonly unseatPath?: (slot: number) => readonly UnseatPt[] | null
+  readonly unseatPath?: (slot: number, t?: number) => readonly UnseatPt[] | null
   /**
    * V2 上座甲板高（可选，米，脚离地面）：过闸末段按 ≤ 1:3 坡平缓抬到甲板、站在甲板上等上座、落座先转身再坐（≤ DECK_SEAT_MAX_S），
    * 没给 unseatPath 时离座站回甲板高、出口通道开头同坡走下来。缺省 = 站台与地面齐平（旧行为）。
@@ -387,6 +388,8 @@ export interface RiderEnv {
   readonly moving: boolean | null
   /** 地面高度（走路时 y）。 */
   ground(x: number, z: number): number
+  /** 此刻乘坐时钟（同座位回调的 t；玩家 = flow-session clock，NPC = sim rideClock）；离座时传给 unseatPath 现算停站座位。 */
+  readonly now?: number
 }
 
 /**
@@ -720,7 +723,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     unseat(env) {
       if (!rider.canUnseat(env)) return false
       startBlend()
-      const path = geo.unseatPath?.(seatSlot) ?? null
+      const path = geo.unseatPath?.(seatSlot, env.now) ?? null
       if (path && path.length) startUnseatPath(path, env)
       else {
         upT = null

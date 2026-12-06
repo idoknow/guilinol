@@ -67,3 +67,28 @@ test('24 座停站离座走线全检：不穿立面与侧墙、必经出口门�
     seatAt: slot => poses[slot],
   })
 })
+
+test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座', () => {
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const slot = 0
+  const t0 = 1
+  const t1 = 60
+
+  const tr = bindJourney(SITE, TRACK)
+  assert.equal(tr.seat(t0, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
+  const ref = journeyUnseatPath(slot)
+  assert.ok(ref)
+  assert.deepEqual(journeyUnseatPath(slot, t0), ref)
+
+  assert.equal(tr.seat(t1, seat, fwd, { stage: 'ride', rideT: 20, slot }), true)
+  assert.equal(tr.moving(t1), true)
+  assert.equal(tr.moving(t0), false)
+  assert.notDeepEqual(journeyUnseatPath(slot), ref)
+  assert.deepEqual(journeyUnseatPath(slot, t0), ref)
+
+  // 工厂重建后重置模块级 seatT = NaN，不调 SeatFn
+  bindJourney(SITE, TRACK)
+  assert.equal(journeyUnseatPath(slot), null)
+  assert.deepEqual(journeyUnseatPath(slot, t0), ref)
+})

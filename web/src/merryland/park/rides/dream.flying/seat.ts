@@ -226,14 +226,17 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
 /**
  * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：停稳飞椅眼位 → 座前点 → 4.45 m 离座走道 → 短弧到出口方位 → 出口通道起点（台面上）。
  * 未绑定或停稳时刻无效时返回 null，交框架按旧行为直线过渡。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
  */
-export function flyingUnseatPath(slot: number): readonly UnseatPt[] | null {
-  if (!bound || !Number.isFinite(bound.lastT)) return null
-  const { P, inv, swing, refs, nearest, lastT } = bound
-  const ref = refs.get(slot) ?? flySeatFor(nearest(lastT), slot)
+export function flyingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(tt)) return null
+  const { P, inv, swing, refs, nearest } = bound
+  const ref = refs.get(slot) ?? flySeatFor(nearest(tt), slot)
   const sm = new THREE.Matrix4()
   const tmp = new THREE.Matrix4()
-  swing(lastT, ref.i, sm, tmp)
+  swing(tt, ref.i, sm, tmp)
   const s = flySeatLocal(ref)
   const wm = sm.clone().premultiply(P)
   const p0 = new THREE.Vector3(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(wm)
