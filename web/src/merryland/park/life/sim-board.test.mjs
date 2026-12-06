@@ -10,7 +10,7 @@ import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf } from '../dress/enclosure.ts'
-import { createRider, rideDuration, rideMovingHook } from '../play/ride-flow.ts'
+import { createRider, FLOW_BLEND_MPS, rideDuration, rideMovingHook } from '../play/ride-flow.ts'
 import { createKartNpcHook, kartNpcMoving, kartOfSlot } from '../rides/europe.kart/npc.ts'
 import { KART_RIDE_COUNTDOWN_S, kartRidePoseSlot, kartRideWait, kartSlotDuration, kartSlotWait } from '../lands/europe/kart.ts'
 import { boatMatrix, cruiseSession } from '../rides/mantuoluo.cruise/seat.ts'
@@ -26,6 +26,33 @@ const BACK_GAP_S = 1
 /** NPC 落座过渡帧数（SEAT_SETTLE_S 0.8 s）。 */
 const SETTLE_F = Math.round(0.8 / DT)
 const src = f => readFileSync(new URL(f, import.meta.url), 'utf8')
+
+/**
+ * 仿 flow-session 的玩家：上座那一刻按 ride-flow blendTime 记落座时长 seatS，seating 段 stageT 满 seatS = 坐稳（settled）。
+ * seat(o, ctx) 写座位（眼位）；返回 { rider, settled() }。
+ */
+function playerRider(geo, rideS, seat) {
+  const at = { x: 0, y: 0, z: 0 }
+  let seatS = 0.8
+  const env = {
+    seat(o, ctx) {
+      seat(o, ctx)
+      at.x = o.x
+      at.y = o.y
+      at.z = o.z
+      return true
+    },
+    moving: null,
+    ground: () => 1.6,
+  }
+  const rider = createRider(geo, {
+    rideS,
+    onEvent: (ev, _st, pose) => {
+      if (ev === 'seat') seatS = Math.min(5, Math.max(0.8, Math.hypot(at.x - pose.x, at.y - pose.y, at.z - pose.z) / FLOW_BLEND_MPS))
+    },
+  })
+  return { rider, env, settled: () => rider.stage === 'seating' && rider.stageT >= seatS - 1e-6 }
+}
 
 /** 真园区里某个流程项目的围合 / 迷宫 / 上客路（同 sim-flow.test.mjs），flow 配置用项目自己的 flow.ts。 */
 async function ride(id) {
@@ -335,6 +362,107 @@ test('卡丁车假钩子：发车前倒数 / 等灯（停着）不误下车，�
   }
 })
 
+test('卡丁车玩家（挂钩子）：玩家与 NPC 同帧问同一座位只问一次（钩子缓存按乘坐时钟）；玩家坐稳后车开了就跟车进 ride，不被同班锁在座位过渡里；车停稳才下', async () => {
+  const { a, geo, paths, dests } = await ride('europe.kart')
+  const TRIP = 52
+  // 发车间隔 40 s（< 一趟 54 s）：下一班同座位号的 NPC 在玩家车上时就到上座点等车 / 上一班同座位的还在车上，玩家与 NPC 同帧问同一座位
+  const ds = dests.map(d => ({ ...d }))
+  ds[0].cycleS = 40
+  ds[0].flow = { ...ds[0].flow, rideS: rideDuration(40) }
+  // lead：玩家上座时这辆车已倒数了多久（1.5 = 坐下 0.5 s 车就开出，落座过渡还没走完；同班 NPC 多半还没坐稳）
+  for (const { mode, lead } of [{ mode: 'eager', lead: 0 }, { mode: 'eager', lead: 1.5 }, { mode: 'auto', lead: 0 }, { mode: 'auto', lead: 1.5 }]) {
+    const kart = fakeKart(TRIP)
+    const hook = onceGuard(kart.fn)
+    rideMovingHook.set(a.id, hook)
+    try {
+      let t = 0
+      // 同 park.ts：乘坐时钟（atmo.uTime）本帧先给 flow-session 玩家、再给 crowd.step 里的 NPC，同一个值
+      const sim = createCrowdSim({ paths, destinations: ds, tier: 'desktop', seed: 2644, rideClock: () => t })
+      const n = sim.agents.length
+      const last = new Array(n).fill(null)
+      const [bx, bz] = geo.board[geo.board.length - 1]
+      const pr = playerRider(geo, ds[0].flow.rideS, o => {
+        o.x = bx + 1
+        o.y = 1
+        o.z = bz
+        o.yaw = 0
+      })
+      const P = { admitF: -1, rideF: -1, landF: -1, idleF: -1, moved: false, dep: NaN }
+      const bad = []
+      let settled = false
+      let joined = false
+      for (let k = 0; k < 400 / DT; k++) {
+        t += DT
+        const rider = pr.rider
+        if (!joined && t >= 60) {
+          joined = true
+          const slot = sim.joinQueue(a.id)
+          assert.ok(slot >= 0)
+          rider.join({ x: geo.arch.x, y: 1.6, z: geo.arch.z, yaw: 0 }, slot)
+        }
+        if (joined && P.idleF < 0) {
+          if (rider.stage === 'queue') {
+            const q = sim.playerQueue()
+            if (q && q.id === a.id && q.boarded) {
+              rider.admit(q.seat ?? 0)
+              P.admitF = k
+            } else if (q && q.id === a.id) rider.setSlot(q.ahead)
+            else assert.fail('玩家被挤出队')
+          }
+          const before = rider.stage
+          if (mode === 'eager' && rider.stage === 'load') rider.seat(pr.env)
+          pr.env.moving = sim.flowPlayerMoving(a.id, rider, settled, t)
+          // 到站停稳就按 F 离座（假车队一座一车：在车上干坐 20 s 会让下一班同座位号的 NPC 坐进同一辆车把人再带一圈）
+          if (rider.stage === 'landed') rider.unseat(pr.env)
+          rider.step(DT, pr.env)
+          const st = rider.stage
+          if (st === 'seating' && before !== 'seating') kart.dep.set(rider.slot, t - lead)
+          if (st === 'ride' && before === 'seating') {
+            P.rideF = k
+            P.dep = kart.dep.get(rider.slot)
+          }
+          if (st === 'ride' && kart.state(rider.slot, t) === 'run') P.moved = true
+          if (st === 'landed' && before === 'ride') {
+            P.landF = k
+            if (P.moved && !(t - P.dep >= 2 + TRIP - 1e-6)) bad.push(`玩家 发车后 ${(t - P.dep).toFixed(2)} s 车没停稳就到站`)
+          }
+          settled = pr.settled()
+          // 坐稳了、车已开出：这一步就该跟车进 ride（玩家的车在跑，人还在座位过渡里 = 车开走了人没跟上）
+          if (settled && kart.state(rider.slot, t) === 'run') bad.push(`玩家 t ${t.toFixed(1)} s 坐稳了车在跑还在 seating`)
+          if (st === 'idle') P.idleF = k
+        }
+        sim.step(DT, [geo.arch.x, geo.arch.z], 0)
+        for (let i = 0; i < n; i++) {
+          const info = sim.flowSeat(i)
+          const st = info?.stage ?? null
+          if (st === 'seating' && last[i] !== 'seating') kart.dep.set(info.slot, t)
+          last[i] = st
+        }
+      }
+      const tag = `${mode} / 车已倒数 ${lead} s`
+      assert.ok(P.admitF > 0 && P.rideF > 0 && P.landF > 0 && P.idleF > 0, `${tag}：玩家放行 ${P.admitF} / 进 ride ${P.rideF} / 到站 ${P.landF} / 走完 ${P.idleF}`)
+      assert.ok(P.moved, `${tag}：玩家这一趟车没开过（场景没测到）`)
+      assert.deepEqual(bad.slice(0, 5), [], `${tag}：${bad.length} 处`)
+      assert.equal(hook.dup, 0, `${tag}：同一帧同一座位重复问钩子 ${hook.dup} 次`)
+    } finally {
+      rideMovingHook.delete(a.id)
+    }
+  }
+})
+
+test('落座过渡时长：flow-session 判坐稳用的上下限 / 速度与 ride-flow blendTime 一致（按时长判，不按离座位多近）', () => {
+  const rf = src('../play/ride-flow.ts')
+  assert.match(rf, /\nconst BLEND_MIN_S = 0\.8\n/)
+  assert.match(rf, /\nconst BLEND_MAX_S = 5\n/)
+  assert.match(rf, /const blendTime = \(to: Readonly<Pose>\) => clamp\(Math\.hypot\(to\.x - pose\.x, to\.y - pose\.y, to\.z - pose\.z\) \/ FLOW_BLEND_MPS, BLEND_MIN_S, BLEND_MAX_S\)/)
+  const fs = src('../flow-session.ts')
+  assert.match(fs, /\nconst SEAT_BLEND_MIN_S = 0\.8\n/)
+  assert.match(fs, /\nconst SEAT_BLEND_MAX_S = 5\n/)
+  assert.match(fs, /Math\.hypot\(seatV\.x - pose\.x, seatV\.y - pose\.y, seatV\.z - pose\.z\) \/ FLOW_BLEND_MPS/)
+  assert.match(fs, /settled = st === 'seating' && rider\.stageT >= seatS - 1e-6\n/)
+  assert.match(fs, /flowPlayerMoving\?\.\(cur\.spec\.id, rider, settled, clock\)/)
+})
+
 test('没挂钩子的小设施：下车时刻不变（进 ride 后正好 rideS 下）', async () => {
   for (const id of ['china.carousel', 'europe.kart']) {
     const { geo, paths, dests, rideS } = await ride(id)
@@ -411,9 +539,10 @@ test('放行只放离队首 ≤ REACH_M 的 NPC：更远的不进本班，下一
  * 画舫一趟仿真（同 park.ts 帧序：flow-session 玩家 update → crowd.step（sim.step + 逐个读座））。
  * 座位回调同一份 cruiseSession 船班时钟（首位 ride 读者校准）；记每次进 ride：帧号、离上一帧画的位置多远、船离岸多远。
  * player：joinAt 秒入队；mode = auto（不按键，10 s 自动上座）/ eager（一到上座点就上座）/ slow（被放行后 15 s 不动，同班最后坐好）
- * / stall（被放行后 50 s 不动，慢客超时）。
+ * / stall（被放行后 50 s 不动，慢客超时）。dtAt(k)：第 k 帧步长（默认 DT；大帧仿切后台 / 卡顿）。
+ * overlap：有人进 ride 时船上已有更早一帧进 ride 的人（一条船两趟叠在一起 = 后上的跳上没回岸的船）。
  */
-function cruiseRun(sim, geo, seconds, player) {
+function cruiseRun(sim, geo, seconds, player, dtAt) {
   const run1 = cruiseSession()
   const n = sim.agents.length
   const seat = new Vector3()
@@ -424,6 +553,7 @@ function cruiseRun(sim, geo, seconds, player) {
   const drawn = Array.from({ length: n }, () => new Vector3())
   const out = {
     jumps: [],
+    overlap: [],
     entries: 0,
     /** 每位 NPC：放行帧 / 进 seating 帧 / 进 ride 帧。 */
     gateF: new Int32Array(n).fill(-1),
@@ -435,36 +565,30 @@ function cruiseRun(sim, geo, seconds, player) {
   }
   const boatOff = t => new Vector3().setFromMatrixPosition(boatMatrix(run1.elapsed(t), m)).distanceTo(dock)
   // 玩家（仿 flow-session：queue 段问 playerQueue、admit；env.moving = flowPlayerMoving；落座过渡走完 = settled）
-  let rider = null
+  let pr = null
   let settled = false
   let frozenUntil = -1
-  const pSeat = new Vector3()
   const pv = new Vector3()
   const pf = new Vector3()
   let t = 0
-  const env = {
-    seat(o, ctx) {
-      run1.seat(t, pv, pf, ctx)
-      o.x = pv.x
-      o.y = pv.y
-      o.z = pv.z
-      o.yaw = 0
-      pSeat.copy(pv)
-      return true
-    },
-    moving: null,
-    ground: () => 1.6,
-  }
   const P = player && { admitF: -1, settledF: -1, seatF: -1, rideF: -1, idleF: -1 }
   out.p = P
-  for (let k = 0; k < seconds / DT; k++) {
-    t += DT
-    if (player && !rider && P.idleF < 0 && t >= player.joinAt) {
+  for (let k = 0; dtAt ? t < seconds : k < seconds / DT; k++) {
+    const dt = dtAt?.(k) ?? DT
+    t += dt
+    if (player && !pr && P.idleF < 0 && t >= player.joinAt) {
       const slot = sim.joinQueue(player.id)
       assert.ok(slot >= 0)
-      rider = createRider(geo, { rideS: player.rideS })
-      rider.join({ x: geo.arch.x, y: 1.6, z: geo.arch.z, yaw: 0 }, slot)
+      pr = playerRider(geo, player.rideS, (o, ctx) => {
+        run1.seat(t, pv, pf, ctx)
+        o.x = pv.x
+        o.y = pv.y
+        o.z = pv.z
+        o.yaw = 0
+      })
+      pr.rider.join({ x: geo.arch.x, y: 1.6, z: geo.arch.z, yaw: 0 }, slot)
     }
+    const rider = pr?.rider
     if (rider && k >= frozenUntil) {
       if (rider.stage === 'queue') {
         const q = sim.playerQueue()
@@ -477,12 +601,12 @@ function cruiseRun(sim, geo, seconds, player) {
         else assert.fail('玩家被挤出队')
       }
       if (k >= frozenUntil) {
-        if (player.mode === 'eager' && rider.stage === 'load') rider.seat(env)
-        env.moving = sim.flowPlayerMoving(player.id, rider, settled)
+        if (player.mode === 'eager' && rider.stage === 'load') rider.seat(pr.env)
+        pr.env.moving = sim.flowPlayerMoving(player.id, rider, settled, t)
         const before = rider.stage
         const bx = rider.pose.x
         const bz = rider.pose.z
-        rider.step(DT, env)
+        rider.step(dt, pr.env)
         const st = rider.stage
         if (st === 'seating' && before !== 'seating') P.seatF = k
         if (st === 'ride' && before === 'seating') {
@@ -492,18 +616,18 @@ function cruiseRun(sim, geo, seconds, player) {
           const boat = boatOff(t)
           if (d > 0.5 || boat > 0.5) out.jumps.push(`玩家 座 ${rider.slot} 跳 ${d.toFixed(2)} m · 船离岸 ${boat.toFixed(2)} m`)
         }
-        const p = rider.pose
-        settled = st === 'seating' && rider.stageT >= 0.8 - 1e-6 && Math.hypot(p.x - pSeat.x, p.y - pSeat.y, p.z - pSeat.z) < 1e-3
+        settled = pr.settled()
         if (settled && P.settledF < 0) P.settledF = k
         if (st === 'idle') {
           P.idleF = k
-          rider = null
+          pr = null
           settled = false
         }
       }
     }
-    sim.step(DT, [geo.arch.x, geo.arch.z], 0)
+    sim.step(dt, [geo.arch.x, geo.arch.z], 0)
     // 同 crowd.ts：每帧逐个读座（座位回调同一份船班时钟，首位 ride 读者校准）
+    let entered = false
     for (let i = 0; i < n; i++) {
       const info = sim.flowSeat(i)
       const st = info?.stage ?? null
@@ -512,6 +636,7 @@ function cruiseRun(sim, geo, seconds, player) {
         run1.seat(t, seat, fwd, { stage: st, rideT: info.rideT, slot: info.slot })
         if (st === 'seating' && prevStage[i] !== 'seating') out.seatF[i] = k
         if (st === 'ride' && prevStage[i] === 'seating') {
+          entered = true
           out.entries++
           out.rideF[i] = k
           if (!out.rideFrames.has(k)) out.rideFrames.set(k, [])
@@ -523,6 +648,13 @@ function cruiseRun(sim, geo, seconds, player) {
         drawn[i].copy(seat)
       }
       prevStage[i] = st
+    }
+    // 本帧有人上船：船上（ride 段）所有人（含玩家）都得是同一帧上的
+    if (entered || (P && P.rideF === k)) {
+      const fs = new Set()
+      for (let i = 0; i < n; i++) if (prevStage[i] === 'ride') fs.add(out.rideF[i])
+      if (pr?.rider.stage === 'ride') fs.add(P.rideF)
+      if (fs.size > 1) out.overlap.push(`t ${t.toFixed(1)} s 船上 ${fs.size} 趟（进 ride 帧 ${[...fs].join(' / ')}）`)
     }
   }
   return out
@@ -545,6 +677,7 @@ test('画舫不瞬移：任一乘客进 ride 那帧离座位 ≤ 0.5 m（船没�
   const r = cruiseRun(sim, geo, 1500)
   assert.ok(r.entries >= 24, `上船 ${r.entries} 人`)
   assert.deepEqual(r.jumps.slice(0, 5), [], `${r.jumps.length}/${r.entries} 人进 ride 时瞬移`)
+  assert.deepEqual(r.overlap.slice(0, 5), [], `${r.overlap.length} 次跳上没回岸的船`)
   // 同一帧放行的一班：进 ride 帧号一致（最后落座的不独自抢先 / 落后一帧）；放行满 45 s 才可能拆成两趟
   let multi = 0
   for (const [gf, ids] of byAdmit(r)) {
@@ -554,6 +687,29 @@ test('画舫不瞬移：任一乘客进 ride 那帧离座位 ≤ 0.5 m（船没�
     if (frames.size > 1) assert.ok(Math.min(...frames) - gf >= HOLD_MAX_S / DT - 1, `放行帧 ${gf} 一班分 ${frames.size} 帧进 ride：${[...frames]}`)
   }
   assert.ok(multi >= 3, `多人同班 ${multi} 班`)
+})
+
+test('画舫大帧：放行后下一帧卡顿 / 切后台（上一班晚进 ride、晚回岸），下一班等船上的人都下了再隔 1 s 才开，不跳上没回岸的船', async () => {
+  const base = await ride('mantuoluo.cruise')
+  // 发车间隔 15 s（rideS 18）：下一班在船回岸前就坐稳，船一回岸就放（最容易撞上上一班晚进 ride、晚回岸）
+  const CYCLE = 15
+  const ds = base.dests.map(d => ({ ...d }))
+  ds[0].cycleS = CYCLE
+  ds[0].flow = { ...ds[0].flow, rideS: rideDuration(CYCLE) }
+  const rideS = ds[0].flow.rideS
+  for (const big of [1.5, 3]) {
+    // 固定种子：约三成帧是大帧
+    let seed = 644
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32)
+    const sim = createCrowdSim({ paths: base.paths, destinations: ds, tier: 'desktop', seed: 644 })
+    const r = cruiseRun(sim, base.geo, 1500, null, () => (rnd() < 0.3 ? big : DT))
+    const tag = `大帧 ${big} s`
+    assert.ok(r.entries >= 24, `${tag}：上船 ${r.entries} 人`)
+    assert.ok(r.rideFrames.size >= 10, `${tag}：${r.rideFrames.size} 趟`)
+    assert.deepEqual(r.overlap.slice(0, 5), [], `${tag}：${r.overlap.length} 次跳上没回岸的船`)
+    assert.deepEqual(r.jumps.slice(0, 5), [], `${tag}：${r.jumps.length}/${r.entries} 人进 ride 时瞬移`)
+  }
+  assert.ok(rideS > CYCLE, '船一趟比发车间隔长：下一班总在码头等船')
 })
 
 test('画舫玩家同班：玩家与同班 NPC 同帧进 ride、谁都不瞬移；玩家先坐好也不先开；玩家掉队超 45 s 先开走的不等、玩家等船回岸再上；上一班推迟开船下一班不跳上没回岸的船', async () => {
@@ -580,6 +736,7 @@ test('画舫玩家同班：玩家与同班 NPC 同帧进 ride、谁都不瞬移�
     const tag = `${c.mode} / 发车间隔 ${c.cycleS} s`
     assert.ok(P.admitF > 0 && P.rideF > 0 && P.idleF > 0, `${tag}：玩家放行 ${P.admitF} / 进 ride ${P.rideF} / 走完 ${P.idleF}`)
     assert.deepEqual(r.jumps.slice(0, 5), [], `${tag}：${r.jumps.length}/${r.entries} 人进 ride 时瞬移`)
+    assert.deepEqual(r.overlap.slice(0, 5), [], `${tag}：${r.overlap.length} 次跳上没回岸的船`)
     // 玩家那一班：sim 放行（上一帧 step）同帧过闸的 NPC
     const mates = byAdmit(r).get(P.admitF - 1) ?? []
     assert.ok(mates.length >= 2, `${tag}：同班 NPC ${mates.length} 人`)
