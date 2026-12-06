@@ -5,6 +5,7 @@
  *   座位眼位 = 排中心往背后 0.08 m、座面 0.42 + 0.75；视线朝排的朝向（中间 6 排朝船心、两端观景排朝船外），略俯。
  * - 上座（stage = seating）：上客点在南侧高台下，框架直线插值会穿 2.9 m 高台。自带走位：
  *   上客点 → 高台下往西 → 西端台阶脚 → 台阶顶 → 平台口 → 沿平台走到本排闸门 → 跨进本排 → 座位；停稳剩余时间内走完（2.6–4.5 m/s）。
+ * - V2 下船（shipUnseatPath）：上客走南台、下客走北台，两线不交；经北侧高台 → 西端台阶 → 台阶脚出口（旧版空隙隐形坡已删）。
  * - 乘坐 / 停稳：座位随船体（rideBone 同一姿态矩阵 × 眼位），摆动时贴座不悬空。
  * - 每个 slot 自带走位状态（同批多人各走各的）。
  */
@@ -31,12 +32,12 @@ const WALK_MPS = 2.6
 const FAST_MPS = 4.5
 const MIN_DUR_S = 0.9
 const LOOK_M = 1.6
-/** 下客通道起点世界 xz：镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
-export const SHIP_UNSEAT_EXIT: readonly [number, number] = [77.2481, -24.8321]
-/** 离座走线（平台局部系）：舷边内侧 z、船与高台之间空隙 z、−x 半边下坡起折 x、眼位相对该排船底高度。 */
+/** 下客通道起点世界 xz：= flow.unload = 北台西端台阶脚（STAIR_FOOT 镜像到 −lz），单测 checkUnseat 互锁。 */
+export const SHIP_UNSEAT_EXIT: readonly [number, number] = [72.4, -33.95]
+/** 离座走线（平台局部系）：舷边内侧 z、眼位相对该排船底高度。 */
 const UNSEAT_HULL_Z = 2.4
-const UNSEAT_GAP_Z = 2.98
-const UNSEAT_SLOPE_X = 1.5
+/** 台阶最低踏面中线外延到地面的 lx，踏面中心连线 h = 0.604·(lx + 9.15)。 */
+const STAIR_BASE_X = -9.15
 const SEAT_EYE_H = 0.42 + 0.75
 
 export interface ShipSeatRef {
@@ -220,7 +221,8 @@ export function shipSeat(
 }
 
 /**
- * V2 离座走线：停稳座位 → 舷边内 → 船与高台空隙 → （−x 排先往东留足下坡段）→ 空隙下坡至 E0 同 x → 出口通道起点。
+ * V2 下船走线（上客走南台、下客走北台，两线不交；旧版空隙隐形坡已删）：
+ * 停稳座位 → 船舱北舷边内侧 → 跨过空隙上北台本排闸门 → 台上走道 → 西端平台口 → 台阶顶 → 沿踏面中线下到台阶底 → 北台西端台阶脚出口。
  * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
  */
 export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
@@ -236,7 +238,6 @@ export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | 
   const eyeL = eyeW.clone().applyMatrix4(inv)
   const hj = Math.max(0, eyeL.y - SEAT_EYE_H)
   const xr = eyeL.x
-  const e0L = new THREE.Vector3(SHIP_UNSEAT_EXIT[0], 0, SHIP_UNSEAT_EXIT[1]).applyMatrix4(inv)
   const v = new THREE.Vector3()
   const toW = (x: number, z: number, h: number): readonly [number, number, number] => {
     v.set(x, 0, z).applyMatrix4(plat)
@@ -244,10 +245,13 @@ export function shipUnseatPath(slot: number, t?: number): readonly UnseatPt[] | 
   }
   const mid: readonly (readonly [number, number, number])[] = [
     [eyeW.x, eyeW.z, hj],
-    toW(xr, UNSEAT_HULL_Z, hj),
-    toW(xr, UNSEAT_GAP_Z, hj),
-    toW(Math.max(xr, UNSEAT_SLOPE_X), UNSEAT_GAP_Z, hj),
-    toW(e0L.x, UNSEAT_GAP_Z, 0),
+    toW(xr, -UNSEAT_HULL_Z, hj),
+    toW(xr, -GATE_Z, PLAT_Y),
+    toW(xr, -WALK_Z, PLAT_Y),
+    toW(LANDING[0], -WALK_Z, PLAT_Y),
+    toW(LANDING[0], -LANDING[1], PLAT_Y),
+    toW(STAIR_TOP[0], -STAIR_TOP[1], PLAT_Y),
+    toW(STAIR_BASE_X, -STAIR_TOP[1], 0),
   ]
   const end: readonly [number, number, number] = [SHIP_UNSEAT_EXIT[0], SHIP_UNSEAT_EXIT[1], 0]
   const out: (readonly [number, number, number])[] = []
