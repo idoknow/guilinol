@@ -403,6 +403,14 @@ def apply(world, fix):
 
     active = [rec for rec in moved_records if isinstance(rec[2], dict)]
     if not active:
+        # Guard against an interrupted earlier run where peaks.bin changed before manifest bytes committed.
+        actual_bytes = peaks_path.stat().st_size
+        if actual_bytes != peaks_meta['bytes']:
+            old_meta = f'"file":"{peaks_meta["file"]}","bytes":{peaks_meta["bytes"]}'
+            new_meta = f'"file":"{peaks_meta["file"]}","bytes":{actual_bytes}'
+            manifest_text = manifest_path.read_text()
+            if manifest_text.count(old_meta) == 1:
+                manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
         notes = [f'{pid}: {"absent" if info is None else "already clear"}' for pid, _, info in moved_records]
         return '; '.join(notes)
 
@@ -436,15 +444,34 @@ def apply(world, fix):
         terrain[t.window] = t.terrain
         dry[t.window] = (t.water == -32768)
 
+    # Deduplicate by peak name: when multiple places retract the same peak, use the final
+    # geometry for new_grid and replant slope trees once across the union of moved faces.
+    by_peak = {}
+    for _, name, info in active:
+        if name not in by_peak:
+            by_peak[name] = {
+                'entry': info['entry'],
+                'seed': info['seed'],
+                'was_list': [info['was']],
+                'now': info['now'],
+                'moved_mask': info['moved_mask'].copy(),
+            }
+        else:
+            rec = by_peak[name]
+            rec['was_list'].append(info['was'])
+            rec['now'] = info['now']
+            rec['moved_mask'] |= info['moved_mask']
+
     old_grid, new_grid = ground.copy(), ground.copy()
-    for _, _, info in active:
-        imprint(old_grid, left, top, info['was'])
-        imprint(new_grid, left, top, info['now'][:, :, :3])
+    for rec in by_peak.values():
+        for was in rec['was_list']:
+            imprint(old_grid, left, top, was)
+        imprint(new_grid, left, top, rec['now'][:, :, :3])
     # Restrict lowering strictly to dry cells inside loaded tiles so wet cells keep their
     # water surface elevation in both GL04 tiles and overview.i16 / opening.bin.
     lowered = (old_grid > new_grid) & dry
 
-    active_names = {name for _, name, _ in active}
+    active_names = set(by_peak)
     grid_box = box(left, top, left + (cols - 1)*GRID, top + (rows - 1)*GRID)
     for other in peaks_meta['entries']:
         if other.get('model') or other['name'] in active_names:
@@ -467,8 +494,8 @@ def apply(world, fix):
     keepouts = shapely.union_all([info['keepout'] for _, _, info in active])
     excluded = shapely.union_all([streets.buffer(0.45), keepouts])
     grown = []
-    for _, _, info in active:
-        grown.extend(_hill_trees(info['now'][info['moved_mask']], info['seed'], excluded, veg_cfg))
+    for rec in by_peak.values():
+        grown.extend(_hill_trees(rec['now'][rec['moved_mask']], rec['seed'], excluded, veg_cfg))
 
     trees_removed = 0
     trees_added = 0
@@ -501,7 +528,7 @@ def apply(world, fix):
     _set_overview(world, manifest, {(int(xs[c]), int(zs[r])): int(terrain[r, c]) for r, c in np.argwhere(lowered)})
 
     # Commit peak meshes and manifest bytes last so any earlier write failure stays retryable.
-    _sync_peak_sectors(world, manifest, [info['entry'] for _, _, info in active], final_peaks)
+    _sync_peak_sectors(world, manifest, [rec['entry'] for rec in by_peak.values()], final_peaks)
     peaks_path.write_bytes(packed)
     manifest_path.write_text(manifest_text.replace(old_meta, new_meta))
 

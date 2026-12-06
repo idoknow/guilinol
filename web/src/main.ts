@@ -89,6 +89,9 @@ import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
 import {renderRangeControl} from './ui/render-range'
 import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
+import './qixing/qixing.css'
+import {mountQixingPark} from './qixing'
+import {yawToTarget} from './qixing/sites'
 import {emit as emitGameEvent, getState} from './game/state'
 import {loadLocalSave} from './game/save'
 import * as achievements from './achievements'
@@ -1253,6 +1256,33 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     { eagerVerify: params.has('mifen') },
   )
+  const qixingPark = mountQixingPark({
+    getPlayerPos: () => (walker?.active ? (walker.footPosition ?? walker.position) : null),
+    isWalkingOnFoot: () => Boolean(walker?.active && walker.vehicle === 'foot' && !heli.active && !cityBus.active && !taxiRide.active && !carpool.active),
+    isUiBlocked: () => {
+      const ft = getActiveFineTerminalSession()
+      return paused || Boolean(tour?.map?.active) || isModalOrOverlayOpen() || document.body.dataset.photo === 'on' || Boolean(ft) || xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()
+    },
+    canRescue: () => Boolean(walker?.canRescue?.()),
+    faceWalker: (yaw, pitch = 0.1) => {
+      walker?.face(yaw, pitch)
+    },
+    recoverStamina: () => {
+      if (!walker?.active) return false
+      walker.stamina.recover()
+      return true
+    },
+    openPhoto: () => {
+      document.querySelector<HTMLButtonElement>('.dock-photo')?.click()
+    },
+    walkToSite: async site => {
+      const yaw = yawToTarget(site.x, site.z, site.lookAt[0], site.lookAt[2])
+      const ok = await walkTo(site.x, site.z, yaw, `qixing:${site.id}`, site.name)
+      if (ok) walker?.face(yaw, site.pitch)
+      return ok
+    },
+    showToast,
+  })
   if (shouldMountDrinksShop({ isDev: import.meta.env.DEV, search: location.search })) {
     const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
     const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')
@@ -1562,7 +1592,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
-  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},get newcomer(){return newcomer},
+  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get qixing(){return qixingPark.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},get newcomer(){return newcomer},
     cityUpgrade: {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
@@ -1915,6 +1945,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         tour?.tick(dt)
         solo?.step(stepDt)
         mifen.step(stepDt)
+        qixingPark.step(stepDt)
         drinks?.step(stepDt)
         trafficDuty?.step(stepDt)
       }
