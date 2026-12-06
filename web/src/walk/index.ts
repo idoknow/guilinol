@@ -1647,6 +1647,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   swim=createSwimSystem({
     scene,sim,stream,figure,traveller,rig:avatarRig,enabled:swimOn,
     onToast:(text,ms)=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms:ms??2200}})),
+    onClearToast:(matchText)=>{
+      const el=document.querySelector<HTMLElement>('.toast')
+      if(el&&el.classList.contains('show')&&el.textContent===matchText){
+        el.classList.remove('show')
+      }
+    },
   })
   // 钓点可发现（IDOK-336 线上反馈）：40 m 内就亮出鱼竿格；切竿不移动玩家。
   const FISH_NEAR=40
@@ -1792,7 +1798,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     sim.controller.setMinSlopeSlideAngle(cfg.slope)
   }
   const mixer=new THREE.AnimationMixer(figure),actions=new Map(model.animations.map(clip=>[clip.name,mixer.clipAction(clip)]))
-  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
+  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,swimArmCap=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
   function stopLocomotionActions(){
     for(const act of actions.values())act.stop()
     action=undefined
@@ -3078,8 +3084,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     // Open-stairwell blend: pull the arm in with the blend so its collision ray never reaches the well lip or the slab over
     // the landing; a clamp kicking in or letting go mid-blend is a visible camera jump.
     // IDOK-696: on the figure itself the camera bobbed with every breath and the whole ground crawled on screen.
+    // Pull the swimming camera smoothly into close-medium range so surface stroke, breathing, wake, and underwater bubbles read clearly.
+    const desiredSwimCap=swimSnapForCam?.phase==='diving'?3.4:swimSnapForCam?.phase==='surface'?4.1:arm
+    swimArmCap=snap?desiredSwimCap:THREE.MathUtils.damp(swimArmCap,desiredSwimCap,6,Math.min(.1,Math.max(0,dt)))
+    const baseWalkArm=Math.min(arm,swimArmCap)
     camAnchor.copy(figure.position);camAnchor.y-=poseLift
-    rig.update(camera,camAnchor,camYaw,camPitch,(arm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null,swim?.getUnderwaterCameraFloorY())
+    rig.update(camera,camAnchor,camYaw,camPitch,(baseWalkArm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null,swim?.getUnderwaterCameraFloorY())
     if(sim.clampCamera(camAnchor,camera.position,firstPerson?.18:cfg.camRadius)&&!firstPerson){
       camera.lookAt(rig.focus)
     }
@@ -3224,10 +3234,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
     combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
-    if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down))ticketHandover.stop()
-    if(emote.id&&(rides?.boat||rides?.car||rides?.bike)){emote.stop();emote.tick(.24,false)}
+    const deepSwimHead=inDeepSwim()
+    if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down||deepSwimHead))ticketHandover.stop()
+    if(emote.id&&(rides?.boat||rides?.car||rides?.bike||deepSwimHead)){emote.stop();emote.tick(.24,false)}
+    if(deepSwimHead){
+      crouching=false
+      fishing?.interruptCast()
+      if(hotbarSlot()==='fishing')selectSlot('hand')
+    }
     const before=performance.now(),start=rides?.boat?.position??sim.body.translation();syncSceneObstacleVolumes();sim.sync(start.x,start.z,true);const footYNow=rides?.boat?start.y:start.y-cfg.height/2;rides?.nearby(start.x,start.z,footYNow);rides?.syncBoatLanterns(env.night,start.x,start.z);interactArbiter.sync(actionButton);syncGameTravelState();updateShopHintRings(start.x,start.z,footYNow)
-    showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&!inDeepSwim()&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
+    showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&!deepSwimHead&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
     fishMarks?.tick(start.x,start.z,dt,hotbarSlot()==='fishing',start.y)
     steles?.tick(start.x,start.z)
     spotSigns.tick(start.x,start.z)
@@ -3235,7 +3251,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(cigarette.active||hotbarSlot()==='smoke'){
         cancelSmokeForDuty(cigarette.active,dt)
       }
-    }else if(cigarette.active && (rides?.bike||rides?.boat||rides?.car)){
+    }else if((cigarette.active||hotbarSlot()==='smoke') && (rides?.bike||rides?.boat||rides?.car||deepSwimHead)){
       cancelSmoke()
       smoking?.tick(dt,cigarette.view(),false)
       selectSlot('hand')
@@ -3610,6 +3626,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const pos=sim.body.translation()
       const preStepFootY=pos.y-cfg.height/2, wasGroundedStep=grounded
       if(!aboardGround&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&!launch&&swim?.active){
+        const prevSwimSnap=swim.getSnapshot()
+        const prevSwimPhase=prevSwimSnap.phase
+        const prevWaterY=prevSwimSnap.waterY
         const swimSprint=swimOverrideInput?.sprint!==undefined?swimOverrideInput.sprint:wantsRun
         const swimAscend=swimOverrideInput?.ascend!==undefined?swimOverrideInput.ascend:Boolean(keys.ascend)
         const swimDive=swimOverrideInput?.dive!==undefined?swimOverrideInput.dive:Boolean(keys.dive)
@@ -3624,6 +3643,19 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           canSprint:staminaUnlimited||stamina.getSnapshot().canRun,
         })
         stepJumpPulse=false
+        const enteredDeepNow=prevSwimPhase==='wading'&&(sRes.snapshot.phase==='surface'||sRes.snapshot.phase==='diving'||sRes.snapshot.phase==='climbing')
+        if(enteredDeepNow){
+          setSnap(false);crouching=false;jumpTimer=0
+          if(ticketHandover.active)ticketHandover.stop()
+          if(emote.id){emote.stop();emote.tick(.24,false)}
+          if(cigarette.active||hotbarSlot()==='smoke'){
+            cancelSmoke()
+            smoking?.tick(step,cigarette.view(),false)
+            selectSlot('hand')
+          }
+          fishing?.interruptCast()
+          if(hotbarSlot()==='fishing')selectSlot('hand')
+        }
         let next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
         if(sRes.justClimbedOut&&sRes.climbLandPos){
           const land=sRes.climbLandPos
@@ -3637,7 +3669,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           vx=vz=velocity=0;grounded=false;setSnap(false)
         }else if(sRes.snapshot.phase==='dry'){
           const drySup=sim.groundSurface(pos.x,pos.z,preStepFootY)??supportAt(pos.x,pos.z,preStepFootY)
-          const dryY=drySup?drySup.y:sRes.resolvedFootY
+          const maxStepY=Number.isFinite(prevWaterY)?Math.max(preStepFootY,prevWaterY)+.55:preStepFootY+.65
+          const dryY=drySup&&drySup.y<=maxStepY?drySup.y:sRes.resolvedFootY
           next={x:pos.x,y:dryY+cfg.height/2+cfg.skin+.01,z:pos.z}
           vx=sRes.vx;vz=sRes.vz;velocity=0;grounded=true;setSnap(true)
           applyFootController()
@@ -3646,19 +3679,46 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           setSnap(false)
           sim.controller.computeColliderMovement(sim.capsule,{x:sRes.moveX,y:0,z:sRes.moveZ},undefined,undefined,swimWallFilter)
           const swMove=sim.controller.computedMovement()
-          next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
-          const candTile=sim.tileAt(next.x,next.z)
-          if(!sim.withinBounds(next.x,next.z)||(candTile&&!stream.loaded.has(candTile))||sim.insideHouse(next.x,next.z,next.y)){
-            next.x=pos.x;next.z=pos.z
-            vx=0;vz=0
-          }else{
+          const curPhase=sRes.snapshot.phase
+          const curWaterY=sRes.snapshot.waterY
+          const curBodyY=sRes.snapshot.bodyY
+          const candOk=(cx:number,cz:number,mdx:number,mdz:number)=>{
+            const cTile=sim.tileAt(cx,cz)
+            if(!sim.withinBounds(cx,cz)||(cTile&&!stream.loaded.has(cTile))||sim.insideHouse(cx,cz,sRes.resolvedFootY+cfg.height/2)){
+              return false
+            }
+            if(!swim.canMoveTo(curPhase,cx,cz,curWaterY,curBodyY,sRes.resolvedFootY))return false
+            const mLen=Math.hypot(mdx,mdz)
+            if(mLen>1e-4){
+              const probeX=cx+(mdx/mLen)*0.28
+              const probeZ=cz+(mdz/mLen)*0.28
+              if(!swim.canMoveTo(curPhase,probeX,probeZ,curWaterY,curBodyY,sRes.resolvedFootY))return false
+            }
+            return true
+          }
+          if(candOk(pos.x+swMove.x,pos.z+swMove.z,swMove.x,swMove.z)){
+            next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
             vx=sRes.vx;vz=sRes.vz
+          }else{
+            // Steep embankment / underwater dry-shore barrier: slide smoothly along the unobstructed axis.
+            const tryX=Math.abs(swMove.x)>1e-5&&candOk(pos.x+swMove.x,pos.z,swMove.x,0)
+            const tryZ=Math.abs(swMove.z)>1e-5&&candOk(pos.x,pos.z+swMove.z,0,swMove.z)
+            if(tryX&&(!tryZ||Math.abs(swMove.x)>=Math.abs(swMove.z))){
+              next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
+              vx=sRes.vx;vz=0
+            }else if(tryZ){
+              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
+              vx=0;vz=sRes.vz
+            }else{
+              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
+              vx=0;vz=0
+            }
           }
           if(sRes.snapshot.phase==='wading'){
             const nextSample=swim.sampleAt(next.x,next.z,sRes.resolvedFootY)
             if(!nextSample.water.inWater||nextSample.onDryBridge){
               const drySup=supportAt(next.x,next.z,sRes.resolvedFootY)
-              if(drySup)next.y=drySup.y+cfg.height/2+cfg.skin+.01
+              if(drySup&&drySup.y<=Math.max(curWaterY,sRes.resolvedFootY)+.55)next.y=drySup.y+cfg.height/2+cfg.skin+.01
             }
           }
           velocity=sRes.vy
@@ -3880,7 +3940,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
             vx=enterRes.vx;vz=enterRes.vz;velocity=enterRes.vy
             grounded=enterRes.snapshot.phase==='wading'
             if(enterRes.snapshot.phase==='surface'){
-              setSnap(false);crouching=false;jumpTimer=0;emote.stop();cancelSmoke();fishing?.interruptCast()
+              setSnap(false);crouching=false;jumpTimer=0
+              if(ticketHandover.active)ticketHandover.stop()
+              if(emote.id){emote.stop();emote.tick(.24,false)}
+              if(cigarette.active||hotbarSlot()==='smoke'){
+                cancelSmoke()
+                smoking?.tick(step,cigarette.view(),false)
+                selectSlot('hand')
+              }
+              fishing?.interruptCast()
+              if(hotbarSlot()==='fishing')selectSlot('hand')
             }
           }
         }
@@ -4696,7 +4765,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         reset:()=>{swim?.reset();wasDeepSwim=false;swimOverrideInput=null},
       }:{}),
     },
-    heli:{figure,arms:passengerArms(figure),available:()=>active&&!isPassengerRiding()&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen()&&!cigarette.active&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!document.body.matches('[data-fishing=on],[data-drone=rc],[data-photo=on]'),
+    heli:{figure,arms:passengerArms(figure),available:()=>active&&!isPassengerRiding()&&!rides?.car&&!rides?.bike&&!rides?.boat&&!inDeepSwim()&&!shopOverlay?.isOpen()&&!cigarette.active&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!document.body.matches('[data-fishing=on],[data-drone=rc],[data-photo=on]'),
       resetView(nextYaw=0,nextPitch=.34){yaw=nextYaw;pitch=nextPitch},
       view:()=>({yaw,pitch,arm})},
     // IDOK-929：乘客座位归角色。公交、出租、直升机、拼车先 board 占座，之后只有占座方能摆姿态和下车。

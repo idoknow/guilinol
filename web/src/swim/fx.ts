@@ -79,34 +79,43 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     return seed / 4294967296
   }
 
-  // 1) Feathered surface foam ripple rings with true per-instance alpha fade (zero hard white bullseye edges).
+  // 1) Organic noise-broken surface foam wisps with per-instance fade & angular variation (zero bullseye rings).
   const ringGeo = new THREE.PlaneGeometry(2, 2)
   ringGeo.rotateX(-Math.PI / 2)
   const ringAlphas = new Float32Array(RING_POOL)
   const ringAlphaAttr = new THREE.InstancedBufferAttribute(ringAlphas, 1)
   ringAlphaAttr.setUsage(THREE.DynamicDrawUsage)
   ringGeo.setAttribute('aAlpha', ringAlphaAttr)
+  const ringSeeds = new Float32Array(RING_POOL)
+  const ringSeedAttr = new THREE.InstancedBufferAttribute(ringSeeds, 1)
+  ringSeedAttr.setUsage(THREE.DynamicDrawUsage)
+  ringGeo.setAttribute('aSeed', ringSeedAttr)
   const ringColorUniform = {value: new THREE.Color(0xeef8f5)}
   const ringMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {uColor: ringColorUniform},
-    vertexShader: `attribute float aAlpha; varying vec2 vUv; varying float vAlpha;
+    vertexShader: `attribute float aAlpha; attribute float aSeed; varying vec2 vUv; varying float vAlpha; varying float vSeed;
       void main() {
         vUv = uv;
         vAlpha = aAlpha;
+        vSeed = aSeed;
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }`,
-    fragmentShader: `uniform vec3 uColor; varying vec2 vUv; varying float vAlpha;
+    fragmentShader: `uniform vec3 uColor; varying vec2 vUv; varying float vAlpha; varying float vSeed;
       void main() {
         if (vAlpha <= 0.004) discard;
-        float r = length(vUv * 2.0 - 1.0);
+        vec2 d = vUv * 2.0 - 1.0;
+        float r = length(d);
         if (r >= 1.0) discard;
-        float outer = exp(-pow((r - 0.84) / 0.085, 2.0));
-        float inner = 0.38 * exp(-pow((r - 0.56) / 0.11, 2.0));
-        float edge = smoothstep(1.0, 0.90, r);
-        float a = clamp((outer + inner) * edge * vAlpha * 0.36, 0.0, 0.42);
+        float ang = atan(d.y, d.x);
+        float wob = sin(ang * 4.0 + vSeed * 6.283) * 0.065 + sin(ang * 7.0 - vSeed * 11.3) * 0.04;
+        float gap = 0.58 + 0.42 * sin(ang * 3.0 + vSeed * 9.4) * cos(ang * 5.0 - vSeed * 5.2);
+        float rw = r + wob;
+        float crest = exp(-pow((rw - 0.78) / 0.12, 2.0));
+        float edge = smoothstep(1.0, 0.84, r);
+        float a = clamp(crest * gap * edge * vAlpha * 0.30, 0.0, 0.34);
         if (a <= 0.004) discard;
         gl_FragColor = vec4(uColor, a);
       }`,
@@ -116,37 +125,101 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
   ringMesh.renderOrder = 6
   group.add(ringMesh)
 
-  // 2) Splash droplets & spray (fine sparkling water spray around hands & kicking feet).
-  const dropGeo = new THREE.SphereGeometry(0.036, 6, 5)
-  const dropMat = new THREE.MeshBasicMaterial({
-    color: 0xf6fcfb,
+  // 2) Soft camera-facing feathered water mist & spray particles with per-instance alpha fade (zero hard dot stickers).
+  const dropGeo = new THREE.PlaneGeometry(0.16, 0.16)
+  const dropAlphas = new Float32Array(DROP_POOL)
+  const dropAlphaAttr = new THREE.InstancedBufferAttribute(dropAlphas, 1)
+  dropAlphaAttr.setUsage(THREE.DynamicDrawUsage)
+  dropGeo.setAttribute('aAlpha', dropAlphaAttr)
+  const dropSeeds = new Float32Array(DROP_POOL)
+  const dropSeedAttr = new THREE.InstancedBufferAttribute(dropSeeds, 1)
+  dropSeedAttr.setUsage(THREE.DynamicDrawUsage)
+  dropGeo.setAttribute('aSeed', dropSeedAttr)
+  const dropColorUniform = {value: new THREE.Color(0xf4fbf9)}
+  const dropMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.72,
     depthWrite: false,
+    uniforms: {uColor: dropColorUniform},
+    vertexShader: `attribute float aAlpha; attribute float aSeed; varying vec2 vUv; varying float vAlpha; varying float vSeed;
+      void main() {
+        vUv = uv;
+        vAlpha = aAlpha;
+        vSeed = aSeed;
+        vec4 mvCenter = modelViewMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float sx = length(instanceMatrix[0].xyz);
+        float sy = length(instanceMatrix[1].xyz);
+        mvCenter.xy += position.xy * vec2(sx, sy);
+        gl_Position = projectionMatrix * mvCenter;
+      }`,
+    fragmentShader: `uniform vec3 uColor; varying vec2 vUv; varying float vAlpha; varying float vSeed;
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        vec2 d = vUv * 2.0 - 1.0;
+        float r = length(d);
+        if (r >= 1.0) discard;
+        float ang = atan(d.y, d.x);
+        float wisp = 0.82 + 0.18 * sin(ang * 3.0 + vSeed * 6.283) * cos(ang * 2.0 - vSeed * 4.1);
+        float core = exp(-r * r * 5.2 / max(wisp, 0.45));
+        float mist = exp(-r * r * 2.2) * 0.40;
+        float edge = smoothstep(1.0, 0.24, r);
+        float a = clamp((core * 0.72 + mist) * edge * vAlpha * 0.72, 0.0, 0.68);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uColor * 0.90, vec3(1.0), core * 0.34);
+        gl_FragColor = vec4(col, a);
+      }`,
   })
   const dropMesh = new THREE.InstancedMesh(dropGeo, dropMat, DROP_POOL)
   dropMesh.frustumCulled = false
   dropMesh.renderOrder = 7
   group.add(dropMesh)
 
-  // 3) Underwater rising pearl air bubbles (smooth spheres, clearly readable near mouth/head).
-  const bubbleGeo = new THREE.SphereGeometry(0.052, 8, 6)
-  const bubbleMat = new THREE.MeshBasicMaterial({
-    color: 0xeafcf9,
+  // 3) Translucent Fresnel rim-lit underwater air bubbles (hollow crystal center, bright aqua rim + specular pearl).
+  const bubbleGeo = new THREE.SphereGeometry(0.062, 14, 12)
+  const bubbleAlphas = new Float32Array(BUBBLE_POOL)
+  const bubbleAlphaAttr = new THREE.InstancedBufferAttribute(bubbleAlphas, 1)
+  bubbleAlphaAttr.setUsage(THREE.DynamicDrawUsage)
+  bubbleGeo.setAttribute('aAlpha', bubbleAlphaAttr)
+  const bubbleColorUniform = {value: new THREE.Color(0xeafcf9)}
+  const bubbleMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.80,
     depthWrite: false,
+    uniforms: {uColor: bubbleColorUniform},
+    vertexShader: `attribute float aAlpha; varying vec3 vNormalV; varying vec3 vViewPos; varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        vec3 nV = mat3(modelViewMatrix) * (mat3(instanceMatrix) * normal);
+        vNormalV = length(nV) > 1e-5 ? normalize(nV) : vec3(0.0, 0.0, 1.0);
+        gl_Position = projectionMatrix * mvPos;
+      }`,
+    fragmentShader: `uniform vec3 uColor; varying vec3 vNormalV; varying vec3 vViewPos; varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.004) discard;
+        vec3 n = normalize(vNormalV);
+        vec3 v = normalize(vViewPos);
+        float ndv = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 1.95);
+        vec3 lDir = normalize(vec3(0.32, 0.84, 0.44));
+        vec3 h = normalize(lDir + v);
+        float spec = pow(max(dot(n, h), 0.0), 32.0);
+        vec3 rimCol = mix(vec3(0.32, 0.84, 0.82), vec3(0.95, 1.0, 0.99), 0.38 + 0.62 * fresnel);
+        vec3 col = mix(rimCol, uColor, 0.25) + vec3(1.0) * spec * 1.05;
+        float a = clamp((0.04 + fresnel * 0.74 + spec * 0.88) * vAlpha, 0.0, 0.92);
+        if (a <= 0.004) discard;
+        gl_FragColor = vec4(col, a);
+      }`,
   })
   const bubbleMesh = new THREE.InstancedMesh(bubbleGeo, bubbleMat, BUBBLE_POOL)
   bubbleMesh.frustumCulled = false
   bubbleMesh.renderOrder = 7
   group.add(bubbleMesh)
 
-  // 4) Underwater emerald-jade horizon enclosure (only visible when camera is submerged):
-  // hides distant tile horizon cracks below `uWaterY` while discarding above `uWaterY` so Snell's window gleams overhead.
+  // 4) Cohesive underwater emerald-jade backdrop dome + 6-shell distance-fog mist volume (only visible when submerged):
+  // exact same `uwFogCol` as `water.ts` underside fuses water ceiling, riverbed, and horizon seamlessly with zero hard line.
   const uwDomeWaterY = {value: 0}
   const uwDomeNight = {value: 0}
-  const uwDomeGeo = new THREE.SphereGeometry(34, 16, 12)
+  const uwDomeGeo = new THREE.SphereGeometry(34, 18, 12)
   const uwDomeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthTest: true,
@@ -161,11 +234,11 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
       }`,
     fragmentShader: `uniform float uWaterY; uniform float uNight; varying vec3 vWorldPos;
       void main() {
-        if (vWorldPos.y > uWaterY + 0.04) discard;
-        float depthFrac = clamp((uWaterY - vWorldPos.y) / 14.0, 0.0, 1.0);
-        vec3 nearSurf = mix(vec3(0.14, 0.44, 0.42), vec3(0.04, 0.14, 0.15), uNight);
-        vec3 deepCol  = mix(vec3(0.05, 0.22, 0.23), vec3(0.02, 0.07, 0.09), uNight);
-        gl_FragColor = vec4(mix(nearSurf, deepCol, smoothstep(0.0, 1.0, depthFrac)), 1.0);
+        if (vWorldPos.y > uWaterY + 0.30) discard;
+        float depthFrac = clamp((uWaterY - vWorldPos.y) / 18.0, 0.0, 1.0);
+        vec3 uwFogCol = mix(vec3(0.08, 0.31, 0.31), vec3(0.025, 0.085, 0.105), uNight);
+        vec3 deepCol  = mix(vec3(0.055, 0.22, 0.23), vec3(0.018, 0.065, 0.085), uNight);
+        gl_FragColor = vec4(mix(uwFogCol, deepCol, smoothstep(0.0, 1.0, depthFrac) * 0.65), 1.0);
       }`,
   })
   const uwDomeMesh = new THREE.Mesh(uwDomeGeo, uwDomeMat)
@@ -173,6 +246,67 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
   uwDomeMesh.visible = false
   uwDomeMesh.renderOrder = 1
   scene.add(uwDomeMesh)
+
+  // Merged 6-shell underwater distance-fog volume (r = 4.8..29 m -> 1 draw call only when camera is submerged):
+  // keeps diver (<4 m) crystal-clear while smoothly absorbing coarse riverbed mosaic & eliminating any horizon seam.
+  const fogShellRadii = [4.8, 7.6, 11.2, 16.0, 22.0, 29.0] as const
+  const fogBaseGeo = new THREE.SphereGeometry(1, 16, 10)
+  const basePos = fogBaseGeo.getAttribute('position')
+  const baseIdx = fogBaseGeo.getIndex()!
+  const vPerShell = basePos.count
+  const iPerShell = baseIdx.count
+  const fogPositions = new Float32Array(vPerShell * fogShellRadii.length * 3)
+  const fogIndices = new Uint16Array(iPerShell * fogShellRadii.length)
+  for (let s = 0; s < fogShellRadii.length; s++) {
+    const rad = fogShellRadii[s]
+    const vOff = s * vPerShell
+    for (let i = 0; i < vPerShell; i++) {
+      fogPositions[(vOff + i) * 3] = basePos.getX(i) * rad
+      fogPositions[(vOff + i) * 3 + 1] = basePos.getY(i) * rad
+      fogPositions[(vOff + i) * 3 + 2] = basePos.getZ(i) * rad
+    }
+    const iOff = s * iPerShell
+    for (let i = 0; i < iPerShell; i++) {
+      fogIndices[iOff + i] = baseIdx.getX(i) + vOff
+    }
+  }
+  fogBaseGeo.dispose()
+  const uwFogGeo = new THREE.BufferGeometry()
+  uwFogGeo.setAttribute('position', new THREE.BufferAttribute(fogPositions, 3))
+  uwFogGeo.setIndex(new THREE.BufferAttribute(fogIndices, 1))
+  const uwFogMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    fog: false,
+    uniforms: {uWaterY: uwDomeWaterY, uNight: uwDomeNight},
+    vertexShader: `varying vec3 vWorldPos; varying vec3 vDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `uniform float uWaterY; uniform float uNight; varying vec3 vWorldPos; varying vec3 vDir;
+      void main() {
+        // Apply progressive absorption mist to horizontal/downward riverbed & banks; fade cleanly before Snell's window.
+        float belowSurf = smoothstep(0.08, -0.03, vDir.y);
+        if (belowSurf <= 0.005) discard;
+        float depthFrac = clamp((uWaterY - vWorldPos.y) / 18.0, 0.0, 1.0);
+        vec3 uwFogCol = mix(vec3(0.08, 0.31, 0.31), vec3(0.025, 0.085, 0.105), uNight);
+        vec3 deepCol  = mix(vec3(0.055, 0.22, 0.23), vec3(0.018, 0.065, 0.085), uNight);
+        vec3 col = mix(uwFogCol, deepCol, depthFrac * 0.40);
+        // Extra horizon mist concentration fuses distant riverbed 100% into uwFogCol before the horizon edge.
+        float horizonBand = exp(-pow(vDir.y / 0.14, 2.0)) * 0.26;
+        gl_FragColor = vec4(col, clamp((0.35 + horizonBand) * belowSurf, 0.0, 0.72));
+      }`,
+  })
+  const uwFogMesh = new THREE.Mesh(uwFogGeo, uwFogMat)
+  uwFogMesh.frustumCulled = false
+  uwFogMesh.visible = false
+  uwFogMesh.renderOrder = 2
+  scene.add(uwFogMesh)
 
   const rings: RingSlot[] = Array.from({length: RING_POOL}, () => ({
     active: false, x: 0, y: 0, z: 0, age: 0, dur: 1, startScale: 0.3, endScale: 2, opacity: 0,
@@ -202,17 +336,20 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
   for (let i = 0; i < BUBBLE_POOL; i++) bubbleMesh.setMatrixAt(i, _zeroMat)
 
   function spawnRing(x: number, y: number, z: number, startScale: number, endScale: number, dur: number): void {
-    const slot = rings[ringCursor]
+    const idx = ringCursor
+    const slot = rings[idx]
     ringCursor = (ringCursor + 1) % RING_POOL
     slot.active = true
     slot.x = x
-    slot.y = y + 0.038
+    slot.y = y + 0.036
     slot.z = z
     slot.age = 0
     slot.dur = dur
     slot.startScale = startScale
     slot.endScale = endScale
     slot.opacity = 1
+    ringSeeds[idx] = nextRand()
+    ringSeedAttr.needsUpdate = true
   }
 
   function spawnDrop(
@@ -226,7 +363,8 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     scale: number,
     dur: number,
   ): void {
-    const slot = drops[dropCursor]
+    const idx = dropCursor
+    const slot = drops[idx]
     dropCursor = (dropCursor + 1) % DROP_POOL
     slot.active = true
     slot.x = x
@@ -239,6 +377,8 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     slot.age = 0
     slot.dur = dur
     slot.scale = scale
+    dropSeeds[idx] = nextRand()
+    dropSeedAttr.needsUpdate = true
   }
 
   function spawnBubble(x: number, y: number, z: number, waterY: number, scale: number): void {
@@ -359,9 +499,11 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     }
 
     if (ev.kind === 'bubble') {
-      const count = p > 1.0 ? 6 : 4
+      const count = p > 1.0 ? 8 : 6
       for (let i = 0; i < count; i++) {
-        spawnBubble(ev.x, ev.y, ev.z, ev.y + 4.0, 0.72 + nextRand() * 0.85)
+        // Clear hierarchy: 1-2 larger translucent lead pearl bubbles near mouth + fine trailing bubbles.
+        const sz = i === 0 ? 1.05 + nextRand() * 0.42 : i === 1 ? 0.72 + nextRand() * 0.32 : 0.34 + nextRand() * 0.36
+        spawnBubble(ev.x, ev.y, ev.z, ev.y + 4.0, sz)
       }
     }
   }
@@ -382,19 +524,19 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
           : snap.phase === 'wading'
             ? Math.min(0.75, 0.22 + snap.swimSpeed * 0.25)
             : Math.min(1.0, 0.45 + snap.swimSpeed * 0.22)
-      setSwimWaterRipple(x, snap.waterY, z, rippleStrength, snap.flowX, snap.flowZ)
+      setSwimWaterRipple(x, snap.waterY, z, rippleStrength, snap.flowX, snap.flowZ, snap.vx, snap.vz)
 
-      // Ambient continuous surface wake ring centered around torso (subtle & compact).
+      // Ambient continuous surface wake wisp centered around torso (subtle & compact).
       if (snap.phase === 'surface' || (snap.phase === 'wading' && snap.swimSpeed > 0.25)) {
         wakeRingTimer += dt
-        const interval = snap.swimSpeed > 2.2 ? 0.32 : snap.swimSpeed > 0.4 ? 0.50 : 0.92
+        const interval = snap.swimSpeed > 2.2 ? 0.36 : snap.swimSpeed > 0.4 ? 0.56 : 1.05
         if (wakeRingTimer >= interval) {
           wakeRingTimer = 0
-          spawnRing(x, snap.waterY, z, 0.20, 0.72 + Math.min(0.45, snap.swimSpeed * 0.14), 0.76)
+          spawnRing(x, snap.waterY, z, 0.18, 0.62 + Math.min(0.36, snap.swimSpeed * 0.12), 0.70)
         }
       }
     } else {
-      setSwimWaterRipple(0, 0, 0, 0, 0, 0)
+      setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0)
       wakeRingTimer = 0
     }
 
@@ -402,17 +544,20 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     const night = Math.max(0, Math.min(1, env.night))
     _tmpColor.copy(_dayColor).lerp(_nightColor, night * 0.82)
     ringColorUniform.value.copy(_tmpColor)
-    dropMat.color.copy(_tmpColor)
-    bubbleMat.color.copy(_tmpColor)
+    dropColorUniform.value.copy(_tmpColor)
+    bubbleColorUniform.value.copy(_tmpColor)
 
-    // Toggle underwater horizon dome only when camera is actually submerged.
+    // Toggle underwater horizon dome + distance-fog shells only when camera is actually submerged.
     if (snap.inWater && Number.isFinite(snap.waterY) && cameraPos && cameraPos.y < snap.waterY - 0.02) {
       uwDomeMesh.visible = true
       uwDomeMesh.position.copy(cameraPos)
+      uwFogMesh.visible = true
+      uwFogMesh.position.copy(cameraPos)
       uwDomeWaterY.value = snap.waterY
       uwDomeNight.value = night
     } else {
       uwDomeMesh.visible = false
+      uwFogMesh.visible = false
     }
 
     let rCount = 0
@@ -456,7 +601,13 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     let dropDirty = false
     for (let i = 0; i < DROP_POOL; i++) {
       const d = drops[i]
-      if (!d.active) continue
+      if (!d.active) {
+        if (dropAlphas[i] !== 0) {
+          dropAlphas[i] = 0
+          dropDirty = true
+        }
+        continue
+      }
       d.age += dt
       d.vy -= 9.8 * dt
       d.x += d.vx * dt
@@ -464,27 +615,40 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
       d.z += d.vz * dt
       if (d.age >= d.dur || d.y < d.waterY - 0.05) {
         d.active = false
+        dropAlphas[i] = 0
         dropMesh.setMatrixAt(i, _zeroMat)
         dropDirty = true
         continue
       }
       const u = d.age / d.dur
-      const s = d.scale * (1 - u * 0.72)
+      const fadeIn = Math.min(1, u * 8)
+      const fadeOut = Math.pow(1 - u, 1.55)
+      dropAlphas[i] = fadeIn * fadeOut
+      const s = d.scale * (0.72 + u * 0.55)
       _pos.set(d.x, d.y, d.z)
-      _scl.set(s, s * (1 + Math.abs(d.vy) * 0.14), s)
+      _scl.set(s, s * (1 + Math.abs(d.vy) * 0.12), s)
       _mat.compose(_pos, _quat, _scl)
       dropMesh.setMatrixAt(i, _mat)
       dropDirty = true
       dCount++
     }
-    if (dropDirty) dropMesh.instanceMatrix.needsUpdate = true
+    if (dropDirty) {
+      dropMesh.instanceMatrix.needsUpdate = true
+      dropAlphaAttr.needsUpdate = true
+    }
 
     let bCount = 0
     let bubbleDirty = false
     const surfaceCap = Number.isFinite(snap.waterY) ? snap.waterY - 0.04 : Infinity
     for (let i = 0; i < BUBBLE_POOL; i++) {
       const b = bubbles[i]
-      if (!b.active) continue
+      if (!b.active) {
+        if (bubbleAlphas[i] !== 0) {
+          bubbleAlphas[i] = 0
+          bubbleDirty = true
+        }
+        continue
+      }
       b.age += dt
       const capY = Math.min(b.waterY, surfaceCap)
       b.x += (b.vx + Math.sin(b.age * 7 + b.phase) * 0.14) * dt
@@ -492,12 +656,17 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
       b.z += (b.vz + Math.cos(b.age * 6.3 + b.phase) * 0.14) * dt
       if (b.age >= b.dur || b.y >= capY) {
         b.active = false
+        bubbleAlphas[i] = 0
         bubbleMesh.setMatrixAt(i, _zeroMat)
         bubbleDirty = true
         continue
       }
       const u = b.age / b.dur
-      const s = b.scale * (0.65 + 0.45 * Math.sin(Math.min(1, u * 1.4) * Math.PI * 0.5))
+      const fadeIn = Math.min(1, u * 6)
+      const fadeOut = Math.min(1, (1 - u) * 3.5)
+      const surfFade = Math.min(1, Math.max(0, (capY - b.y) / 0.22))
+      bubbleAlphas[i] = fadeIn * fadeOut * surfFade
+      const s = b.scale * (0.68 + 0.42 * Math.sin(Math.min(1, u * 1.35) * Math.PI * 0.5))
       _pos.set(b.x, b.y, b.z)
       _scl.setScalar(s)
       _mat.compose(_pos, _quat, _scl)
@@ -505,7 +674,10 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
       bubbleDirty = true
       bCount++
     }
-    if (bubbleDirty) bubbleMesh.instanceMatrix.needsUpdate = true
+    if (bubbleDirty) {
+      bubbleMesh.instanceMatrix.needsUpdate = true
+      bubbleAlphaAttr.needsUpdate = true
+    }
 
     activeRings = rCount
     activeDrops = dCount
@@ -521,26 +693,32 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     }
     for (let i = 0; i < DROP_POOL; i++) {
       drops[i].active = false
+      dropAlphas[i] = 0
       dropMesh.setMatrixAt(i, _zeroMat)
     }
     for (let i = 0; i < BUBBLE_POOL; i++) {
       bubbles[i].active = false
+      bubbleAlphas[i] = 0
       bubbleMesh.setMatrixAt(i, _zeroMat)
     }
     ringMesh.instanceMatrix.needsUpdate = true
     ringAlphaAttr.needsUpdate = true
     dropMesh.instanceMatrix.needsUpdate = true
+    dropAlphaAttr.needsUpdate = true
     bubbleMesh.instanceMatrix.needsUpdate = true
+    bubbleAlphaAttr.needsUpdate = true
     activeRings = activeDrops = activeBubbles = 0
     group.visible = false
     uwDomeMesh.visible = false
-    setSwimWaterRipple(0, 0, 0, 0, 0, 0)
+    uwFogMesh.visible = false
+    setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0)
   }
 
   function dispose(): void {
     clear()
     group.removeFromParent()
     uwDomeMesh.removeFromParent()
+    uwFogMesh.removeFromParent()
     ringGeo.dispose()
     ringMat.dispose()
     dropGeo.dispose()
@@ -549,6 +727,8 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     bubbleMat.dispose()
     uwDomeGeo.dispose()
     uwDomeMat.dispose()
+    uwFogGeo.dispose()
+    uwFogMat.dispose()
   }
 
   return {

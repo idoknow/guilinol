@@ -94,33 +94,33 @@ export function computeSwimPoseAngles(
   }
 
   if (stroke === 'breaststroke') {
-    // Symmetric Guilin river breaststroke: reach/glide -> wide catch pull -> frog kick snap.
+    // Symmetric head-up Guilin river breaststroke: surface reach/glide -> wide catch pull -> submerged frog kick.
     const u = ((p % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2)
     // Pull peaks at u ≈ 0.38; recovery sweeps forward u = 0.55..1.0
     const reach = 0.5 + 0.5 * Math.cos(u * Math.PI * 2) // 1 at glide, 0 at pull end
     const sweepOut = Math.sin(u * Math.PI * 2) // + during outsweep, - during recovery tuck
     const breathLift = Math.max(0, Math.sin((u - 0.18) * Math.PI * 2))
 
-    // Frog kick lags arm pull by ~half cycle (draws knees in during recovery, whips straight on glide).
+    // Frog kick lags arm pull by ~half cycle while keeping knees & heels comfortably below the waterline.
     const kickDraw = Math.max(0, Math.sin((u - 0.52) * Math.PI * 2))
-    const figPitch = -pitch + breathLift * 0.10
+    const figPitch = -pitch + breathLift * 0.09
 
-    j.Hips = [0.08 - breathLift * 0.06, 0, 0]
-    j.Torso = [0.18 + breathLift * 0.14, 0, 0]
-    j.Head = [0.84 + breathLift * 0.16, 0, 0]
+    j.Hips = [0.06 - breathLift * 0.04, 0, 0]
+    j.Torso = [0.16 + breathLift * 0.10, 0, 0]
+    j.Head = [0.54 + breathLift * 0.18, 0, 0]
 
-    const armX = lerp(0.82, 2.48, reach)
-    const armAbduct = 0.18 + Math.max(0, sweepOut) * 1.02 + Math.max(0, -sweepOut) * 0.22
-    const elbowBend = lerp(1.18, 0.24, reach) + Math.max(0, -sweepOut) * 0.45
+    const armX = lerp(1.18, 2.38, reach)
+    const armAbduct = 0.22 + Math.max(0, sweepOut) * 1.05 + Math.max(0, -sweepOut) * 0.18
+    const elbowBend = lerp(0.92, 0.22, reach) + Math.max(0, -sweepOut) * 0.35
 
-    j.ArmL = [armX, -sweepOut * 0.26, -armAbduct]
-    j.ArmR = [armX, sweepOut * 0.26, armAbduct]
+    j.ArmL = [armX, -sweepOut * 0.24, -armAbduct]
+    j.ArmR = [armX, sweepOut * 0.24, armAbduct]
     j.ForearmL = [elbowBend, 0, 0]
     j.ForearmR = [elbowBend, 0, 0]
 
-    const thighX = lerp(-0.06, 0.72, kickDraw)
-    const thighOut = kickDraw * 0.42
-    const shinX = lerp(-0.10, -1.48, kickDraw)
+    const thighX = lerp(0.14, 0.68, kickDraw)
+    const thighOut = 0.10 + kickDraw * 0.38
+    const shinX = lerp(-0.14, -0.92, kickDraw)
 
     j.ThighL = [thighX, 0, -thighOut]
     j.ThighR = [thighX, 0, thighOut]
@@ -131,73 +131,81 @@ export function computeSwimPoseAngles(
   }
 
   if (stroke === 'freestyle') {
-    // High-tempo alternating front crawl with torso roll and 6-beat flutter kick.
-    const cL = Math.cos(p)
-    const sL = Math.sin(p)
-    const cR = Math.cos(p + Math.PI)
-    const sR = Math.sin(p + Math.PI)
+    // Authentic full-360 high-elbow front crawl: one arm visibly arcs above water in recovery while the other pulls,
+    // head lifts smoothly for breathing, and flutter kick stays submerged below the waterline (zero floating shoes).
+    const TAU = Math.PI * 2
+    const uL = ((p % TAU) + TAU) % TAU
+    const uR = (((p + Math.PI) % TAU) + TAU) % TAU
+    const sL = Math.sin(uL)
+    const sR = Math.sin(uR)
+    const pullL = Math.max(0, sL)
+    const pullR = Math.max(0, sR)
+    const recovL = Math.max(0, -sL)
+    const recovR = Math.max(0, -sR)
 
-    // Torso/body rolls smoothly toward the pulling arm.
-    const bodyRoll = sL * 0.22
-    const breathTurn = Math.max(0, Math.sin(p * 0.5)) * 0.36
-    const figPitch = -pitch
+    // Roll torso/shoulders smoothly so the recovering shoulder lifts clear of the waterline.
+    const bodyRoll = sL * 0.28
+    const breathCycle = Math.max(0, Math.sin(p * 0.5))
+    const breathTurn = 0.24 + recovL * 0.32
+    const figPitch = -pitch + breathCycle * 0.05
 
-    j.Hips = [0.04, sL * 0.14, bodyRoll * 0.45]
-    j.Torso = [0.12, -sL * 0.24, bodyRoll * 0.65]
-    j.Head = [0.94, breathTurn, -bodyRoll * 0.65]
+    j.Hips = [0.05, sL * 0.12, bodyRoll * 0.38]
+    j.Torso = [0.18, -sL * 0.22, bodyRoll * 0.68]
+    j.Head = [0.72 + recovL * 0.14, breathTurn, -bodyRoll * 0.58]
 
-    // Left arm full circular stroke: overhead entry (+2.75) -> underwater pull (-0.15) -> high-elbow recovery.
-    const armLX = 1.25 + cL * 1.48
-    const armRX = 1.25 + cR * 1.48
-    const recovL = Math.max(0, sL)
-    const recovR = Math.max(0, sR)
-    const pullL = Math.max(0, -sL)
-    const pullR = Math.max(0, -sR)
+    // Continuous 360-degree shoulder revolution:
+    // u = 0 -> +2.55 (forward catch at surface) -> u = PI -> -0.59 (underwater pull exit)
+    // -> u = 3PI/2 -> -2.16 (high-elbow over-water recovery arc) -> wraps smoothly back to +2.55.
+    const armLX = 2.55 - uL
+    const armRX = 2.55 - uR
 
-    j.ArmL = [armLX, -pullL * 0.22, -0.18 - recovL * 0.52 - pullL * 0.16]
-    j.ArmR = [armRX, pullR * 0.22, 0.18 + recovR * 0.52 + pullR * 0.16]
-    j.ForearmL = [0.24 + recovL * 0.92 + pullL * 0.55, 0, 0]
-    j.ForearmR = [0.24 + recovR * 0.92 + pullR * 0.55, 0, 0]
+    j.ArmL = [armLX, -pullL * 0.18 + recovL * 0.14, -0.24 - recovL * 0.58 - pullL * 0.14]
+    j.ArmR = [armRX, pullR * 0.18 - recovR * 0.14, 0.24 + recovR * 0.58 + pullR * 0.14]
+    j.ForearmL = [0.22 + recovL * 1.02 + pullL * 0.44, 0, 0]
+    j.ForearmR = [0.22 + recovR * 1.02 + pullR * 0.44, 0, 0]
 
-    // 6-beat flutter kick (3x arm cadence) with knee lag for fluid whip.
+    // Sleek 6-beat flutter kick kept comfortably submerged (positive hip flexion + minimal knee bend).
     const kL = Math.sin(p * 3.0)
     const kR = Math.sin(p * 3.0 + Math.PI)
-    const kLagL = Math.sin(p * 3.0 - 0.75)
-    const kLagR = Math.sin(p * 3.0 + Math.PI - 0.75)
+    const kLagL = Math.sin(p * 3.0 - 0.7)
+    const kLagR = Math.sin(p * 3.0 + Math.PI - 0.7)
 
-    j.ThighL = [0.04 + kL * 0.28, 0, -0.05]
-    j.ThighR = [0.04 + kR * 0.28, 0, 0.05]
-    j.ShinL = [-0.22 - Math.max(0, -kLagL) * 0.36, 0, 0]
-    j.ShinR = [-0.22 - Math.max(0, -kLagR) * 0.36, 0, 0]
+    j.ThighL = [0.28 + kL * 0.14, 0, -0.05]
+    j.ThighR = [0.28 + kR * 0.14, 0, 0.05]
+    j.ShinL = [-0.08 - Math.max(0, -kLagL) * 0.14, 0, 0]
+    j.ShinR = [-0.08 - Math.max(0, -kLagR) * 0.14, 0, 0]
 
-    return {figPitch, figRoll: bodyRoll * 0.4, travellerY: -SWIM_PIVOT_HEIGHT, travellerZ: 0, joints: j}
+    return {figPitch, figRoll: bodyRoll * 0.45, travellerY: -SWIM_PIVOT_HEIGHT, travellerZ: 0, joints: j}
   }
 
   if (stroke === 'underwater') {
-    // Graceful horizontal underwater gliding breaststroke + flutter undulation.
+    // Graceful horizontal underwater glide: wide expressive breaststroke sweep + streamlined 180° anti-phase flutter kick
+    // (gentle knee flex, never synchronized upward U-bend).
     const reach = 0.5 + 0.5 * Math.cos(p)
     const sweep = Math.sin(p)
-    const undulate = Math.sin(p * 1.5)
-    const kickLag = Math.sin(p * 1.5 - 0.8)
-    const figPitch = -clamp(pitch, 1.15, 1.74)
+    const kL = Math.sin(p * 2.2)
+    const kR = Math.sin(p * 2.2 + Math.PI)
+    const kLagL = Math.sin(p * 2.2 - 0.65)
+    const kLagR = Math.sin(p * 2.2 + Math.PI - 0.65)
+    const figPitch = -clamp(pitch, 1.15, 1.72)
 
-    j.Hips = [undulate * 0.12, 0, 0]
-    j.Torso = [0.14 - undulate * 0.08, 0, 0]
-    j.Head = [0.58, 0, 0]
+    j.Hips = [kL * 0.06, 0, kL * 0.05]
+    j.Torso = [0.16 - kL * 0.04, 0, -kL * 0.04]
+    j.Head = [0.64, 0, 0]
 
-    const armX = lerp(0.68, 2.38, reach)
-    const armOut = 0.18 + Math.max(0, sweep) * 0.92 + Math.max(0, -sweep) * 0.18
-    const elbow = lerp(0.92, 0.24, reach) + Math.max(0, -sweep) * 0.32
+    const armX = lerp(0.85, 2.25, reach)
+    const armOut = 0.26 + Math.max(0, sweep) * 1.04 + Math.max(0, -sweep) * 0.24
+    const elbow = lerp(0.88, 0.28, reach) + Math.max(0, -sweep) * 0.30
 
-    j.ArmL = [armX, -sweep * 0.22, -armOut]
-    j.ArmR = [armX, sweep * 0.22, armOut]
+    j.ArmL = [armX, -sweep * 0.24, -armOut]
+    j.ArmR = [armX, sweep * 0.24, armOut]
     j.ForearmL = [elbow, 0, 0]
     j.ForearmR = [elbow, 0, 0]
 
-    j.ThighL = [0.05 + undulate * 0.22, 0, -0.07]
-    j.ThighR = [0.05 + Math.sin(p * 1.5 + 0.5) * 0.22, 0, 0.07]
-    j.ShinL = [-0.22 - Math.max(0, -kickLag) * 0.34, 0, 0]
-    j.ShinR = [-0.22 - Math.max(0, -Math.sin(p * 1.5 + 0.5 - 0.8)) * 0.34, 0, 0]
+    j.ThighL = [0.10 + kL * 0.18, 0, -0.06]
+    j.ThighR = [0.10 + kR * 0.18, 0, 0.06]
+    j.ShinL = [-0.06 - Math.max(0, -kLagL) * 0.16, 0, 0]
+    j.ShinR = [-0.06 - Math.max(0, -kLagR) * 0.16, 0, 0]
 
     return {figPitch, figRoll: 0, travellerY: -SWIM_PIVOT_HEIGHT, travellerZ: 0, joints: j}
   }

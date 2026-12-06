@@ -9,13 +9,14 @@ import './swim.css'
 import type * as THREE from 'three'
 import type {Stream} from '../stream'
 import type {AvatarRig} from '../walk/avatar-rig'
+import {resetCharacterLight, setCharacterLight} from '../walk/character-light'
 import {walkConfig as cfg} from '../walk/config'
 import type {createPhysics} from '../walk/physics'
 import {createSwimAudio} from './audio'
 import {createSwimFx} from './fx'
 import {createSwimHud, WALK_SWIM_OXYGEN_EVENT} from './oxygen-hud'
 import {applySwimPose, clearSwimPose} from './pose'
-import {createSwimController, type SwimStepResult} from './state'
+import {createSwimController, evaluateSwimBankMove, type SwimStepResult} from './state'
 import {
   DEFAULT_SWIM_CONFIG,
   DRY_WATER_SAMPLE,
@@ -47,6 +48,7 @@ export interface SwimSystemDeps {
   readonly enabled?: boolean
   readonly config?: Partial<SwimConfig>
   readonly onToast?: (text: string, ms?: number) => void
+  readonly onClearToast?: (matchText: string) => void
 }
 
 export interface SwimSystemHandle {
@@ -68,6 +70,8 @@ export interface SwimSystemHandle {
   applyPose(x: number, z: number, facingYaw: number): boolean
   /** Clears procedural swim pose when leaving swimming/wading/walking. */
   clearPose(): void
+  /** Validates horizontal movement against steep banks & underwater dry-land barriers. */
+  canMoveTo(phase: SwimPhase, x: number, z: number, waterY: number, bodyY: number, footY: number): boolean
   /** Attempts to climb onto the nearest climbable dry bank/dock. */
   climbShore(): boolean
   /** Returns active shore climb prompt for `interact-arbiter.ts`, if any. */
@@ -85,10 +89,11 @@ export interface SwimSystemHandle {
 }
 
 const CLIMB_ANGLES = [0, 0.42, -0.42, 0.85, -0.85] as const
-const CLIMB_DISTANCES = [1.05, 1.55, 2.15, 2.75] as const
+const CLIMB_DISTANCES = [0.75, 1.05, 1.55, 2.15, 2.75] as const
+export const SWIM_EMERGENCY_TOAST = '氧气耗尽，正在自动上浮换气'
 
 export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
-  const {scene, sim, stream, figure, traveller, rig, onToast} = deps
+  const {scene, sim, stream, figure, traveller, rig, onToast, onClearToast} = deps
   const enabled = deps.enabled !== false
   const controller = createSwimController(deps.config)
   const fx = createSwimFx(scene)
@@ -97,7 +102,9 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
 
   let lastDomPhase: SwimPhase = 'dry'
   let lastPoseOwned = false
+  let charLightMode: 'none' | 'surface' | 'underwater' = 'none'
   let lastEmergencyToastAt = -Infinity
+  let emergencyToastActive = false
   let lastOxygenEmitKey = ''
   let climbProbeThrottle = 0
   let cachedClimbCandidate: ShoreClimbTarget | null = null
@@ -134,6 +141,57 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     const dryY = sampleDrySupportAboveWater(x, z, footY, water.waterY)
     const onDryBridge = isDryAboveWater(footY, water, dryY)
     return {water, onDryBridge}
+  }
+
+  function sampleDryBankTop(x: number, z: number, waterY: number): number | null {
+    if (sim.locked) return null
+    const refY = Number.isFinite(waterY) ? waterY : 148
+    const origin = refY + 12.0
+    const reach = 14.0
+    let best: number | null = null
+    for (const kind of ['deck', 'landmark', 'sidewalk', 'road', 'ground'] as const) {
+      const hit = sim.surface(x, z, kind, origin, reach)
+      if (hit && (best === null || hit.y > best)) best = hit.y
+    }
+    return best
+  }
+
+  function sampleLowEmbankmentWall(x: number, z: number, waterY: number): number | null {
+    if (sim.locked || !Number.isFinite(waterY)) return null
+    // Probe strictly below overhead bridge clearances (`waterY + 2.15`) to catch low quay curbs / steep bank edges.
+    const origin = waterY + 2.15
+    const reach = 2.65
+    let best: number | null = null
+    for (const kind of ['sidewalk', 'road'] as const) {
+      const hit = sim.surface(x, z, kind, origin, reach)
+      if (hit && hit.y > waterY + 0.35 && (best === null || hit.y > best)) best = hit.y
+    }
+    return best
+  }
+
+  function canMoveTo(
+    phase: SwimPhase,
+    x: number,
+    z: number,
+    waterY: number,
+    bodyY: number,
+    footY: number,
+  ): boolean {
+    if (phase === 'dry' || phase === 'climbing') return true
+    const cand = sampleAt(x, z, footY)
+    const candInOpenWater = cand.water.inWater && !cand.onDryBridge
+    const candDryY = candInOpenWater ? null : sampleDryBankTop(x, z, waterY)
+    const candLowWallY = candInOpenWater ? sampleLowEmbankmentWall(x, z, waterY) : null
+    return evaluateSwimBankMove({
+      phase,
+      waterY,
+      bodyY,
+      footY,
+      candWater: cand.water,
+      candOnDryBridge: cand.onDryBridge,
+      candDryY,
+      candLowWallY,
+    })
   }
 
   function probeShoreClimb(
@@ -278,11 +336,13 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
       input,
     )
 
+    let breached = false
     for (const ev of result.events) {
       fx.emit(ev)
       audio.playEvent(ev)
-      if (ev.kind === 'breach' && ev.power > 1.1) {
-        audio.playGasp()
+      if (ev.kind === 'breach') {
+        breached = true
+        if (ev.power > 1.1) audio.playGasp()
       }
     }
 
@@ -290,11 +350,47 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
       const now = typeof performance !== 'undefined' ? performance.now() : 0
       if (now - lastEmergencyToastAt > 2500) {
         lastEmergencyToastAt = now
-        onToast?.('氧气耗尽，正在自动上浮换气', 2200)
+        emergencyToastActive = true
+        onToast?.(SWIM_EMERGENCY_TOAST, 2200)
       }
+    } else if (
+      emergencyToastActive &&
+      (breached ||
+        (!result.snapshot.oxygen.emergencySurfacing &&
+          (result.snapshot.phase !== 'diving' || result.snapshot.oxygen.ratio >= 0.99)))
+    ) {
+      emergencyToastActive = false
+      onClearToast?.(SWIM_EMERGENCY_TOAST)
     }
 
     return result
+  }
+
+  function syncSwimCharacterLight(mode: 'none' | 'surface' | 'underwater'): void {
+    if (mode === charLightMode) return
+    charLightMode = mode
+    if (mode === 'underwater') {
+      // Absorb harsh white cloth/sneaker glare under emerald river water so the diver blends naturally.
+      setCharacterLight({
+        level: 0.68,
+        lit: '#9edcd6',
+        shade: '#336b6c',
+        contrast: 0.30,
+        rim: 0.16,
+        rimColor: '#86e2da',
+      })
+    } else if (mode === 'surface') {
+      // Soften midday zenith glare on wet white shirts without altering dry-land look.
+      setCharacterLight({
+        level: 0.86,
+        lit: '#f4f1e8',
+        shade: '#b6c3ce',
+        contrast: 0.27,
+        rim: 0.08,
+      })
+    } else {
+      resetCharacterLight()
+    }
   }
 
   function present(
@@ -308,6 +404,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     const snap = controller.getSnapshot()
     if (!enabled || !isWalkActive) {
       syncDomPhase('dry')
+      syncSwimCharacterLight('none')
       hud.hide()
       fx.update(dt, {...snap, inWater: false, phase: 'dry'}, x, z)
       return
@@ -323,6 +420,13 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
         ? snap.waterY - cameraPos.y
         : 0
     hud.updateUnderwater(cameraSubDepth, snap.oxygen.tone)
+    syncSwimCharacterLight(
+      cameraSubDepth > 0.02
+        ? 'underwater'
+        : snap.phase === 'surface' || snap.phase === 'diving'
+          ? 'surface'
+          : 'none',
+    )
   }
 
   function applyPose(x: number, z: number, facingYaw: number): boolean {
@@ -371,7 +475,12 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     controller.reset()
     cachedClimbCandidate = null
     climbProbeThrottle = 0
+    if (emergencyToastActive) {
+      emergencyToastActive = false
+      onClearToast?.(SWIM_EMERGENCY_TOAST)
+    }
     clearPose()
+    syncSwimCharacterLight('none')
     fx.clear()
     hud.hide()
     syncDomPhase('dry')
@@ -398,6 +507,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     present,
     applyPose,
     clearPose,
+    canMoveTo,
     climbShore,
     getShorePrompt,
     getUnderwaterCameraFloorY,

@@ -11,9 +11,12 @@ import {
   isDryAboveWater,
   sampleTileWater,
   sampleWaterFlow,
+  stepSwimFlowPhase,
 } from './water-query.ts'
 import {
+  SWIM_WALKOUT_MAX_RISE,
   createSwimController,
+  evaluateSwimBankMove,
   resolveOxygenTone,
   wadeSpeedScale,
 } from './state.ts'
@@ -350,16 +353,22 @@ test('pose: all swim strokes are finite, breaststroke symmetric, freestyle anti-
     }
   }
 
-  const breast = computeSwimPoseAngles('breaststroke', 0.9, 1.26)
+  const breast = computeSwimPoseAngles('breaststroke', 0.9, 0.88)
   assert.equal(breast.joints.ArmL[0], breast.joints.ArmR[0])
   assert.ok(Math.abs(breast.joints.ArmL[2] + breast.joints.ArmR[2]) < 1e-6)
   assert.equal(breast.joints.ThighL[0], breast.joints.ThighR[0])
+  assert.ok(breast.joints.ThighL[0] > 0, 'breaststroke thighs stay angled down below waterline')
   assert.equal(breast.travellerZ, 0, 'prone swim keeps travellerZ=0 so Rx never lifts feet above water')
   assert.ok(breast.travellerY < -0.9, 'prone swim pivots around chest via negative travellerY')
 
-  const free = computeSwimPoseAngles('freestyle', 0, 1.38)
+  const free = computeSwimPoseAngles('freestyle', 0, 1.02)
   assert.ok(Math.abs(free.joints.ArmL[0] - free.joints.ArmR[0]) > 2.0, 'freestyle arms are 180 deg out of phase')
   assert.equal(free.travellerZ, 0)
+  // Verify over-water recovery arc clears above shoulder line while flutter kick stays submerged.
+  const freeRecov = computeSwimPoseAngles('freestyle', Math.PI * 1.5, 1.02)
+  assert.ok(freeRecov.joints.ArmL[0] < -1.5, `freestyle recovering arm arcs above water: ${freeRecov.joints.ArmL[0]}`)
+  assert.ok(freeRecov.joints.ThighL[0] > 0 && freeRecov.joints.ThighR[0] > 0, 'freestyle thighs stay angled downward')
+  assert.ok(freeRecov.joints.ShinL[0] >= -0.35 && freeRecov.joints.ShinR[0] >= -0.35, 'freestyle knees do not hook shoes out of water')
 })
 
 test('oxygen-hud: view model, ARIA contract, zero-write diff cache, and CSS design-rules guard', () => {
@@ -433,4 +442,122 @@ test('interact-arbiter: swimming near shore prioritizes climb_shore action', () 
   assert.equal(decision.action, 'climb_shore')
   assert.equal(decision.label, '上岸')
   assert.equal(decision.disabled, false)
+})
+
+test('state: steep embankment & underwater dry-bank barrier blocks teleporting out of water', () => {
+  const openDeep = makeWaterSample(2.8, {waterY: 148.0})
+  const risingShoal = makeWaterSample(0.45, {waterY: 148.0}) // bedY = 147.55
+
+  // Diving must NEVER cross horizontally onto dry land (regardless of bank height) or burrow into a shallow rising bank.
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'diving', waterY: 148.0, bodyY: 146.6, footY: 145.75,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 148.1,
+    }),
+    false,
+    'diving blocked from exiting onto even low dry bank',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'diving', waterY: 148.0, bodyY: 146.6, footY: 145.75,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 150.5,
+    }),
+    false,
+    'diving blocked from clipping through high stone embankment',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'diving', waterY: 148.0, bodyY: 146.6, footY: 145.75,
+      candWater: risingShoal, candOnDryBridge: false, candDryY: null,
+    }),
+    false,
+    'diving blocked from horizontal burrowing into rising riverbed',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'diving', waterY: 148.0, bodyY: 146.6, footY: 145.75,
+      candWater: openDeep, candOnDryBridge: false, candDryY: null,
+    }),
+    true,
+    'diving allowed in open deep water',
+  )
+
+  // Surface swimming: steep banks (> waterY + SWIM_WALKOUT_MAX_RISE) are blocked; gentle beaches are passable.
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'surface', waterY: 148.0, bodyY: 147.87, footY: 147.02,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 148.0 + SWIM_WALKOUT_MAX_RISE + 0.45,
+    }),
+    false,
+    'surface blocked from swimming straight onto steep embankment',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'surface', waterY: 148.0, bodyY: 147.87, footY: 147.02,
+      candWater: openDeep, candOnDryBridge: false, candDryY: null, candLowWallY: 149.1,
+    }),
+    false,
+    'surface blocked by low overhanging stone quay curb inside wet cell',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'surface', waterY: 148.0, bodyY: 147.87, footY: 147.02,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 148.0 + 0.20,
+    }),
+    true,
+    'surface allowed to walk onto gentle beach slope',
+  )
+
+  // Wading: sheer vertical wall blocked, gentle shore step-up allowed.
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'wading', waterY: 148.0, bodyY: 147.5, footY: 147.5,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 149.8,
+    }),
+    false,
+    'wading blocked from stepping through tall stone wall',
+  )
+  assert.equal(
+    evaluateSwimBankMove({
+      phase: 'wading', waterY: 148.0, bodyY: 147.7, footY: 147.7,
+      candWater: DRY_WATER_SAMPLE, candOnDryBridge: true, candDryY: 148.25,
+    }),
+    true,
+    'wading allowed onto gentle dry bank',
+  )
+})
+
+test('water-query & shader guards: periodic flow advection never jumps on bank gradients or leaks into calm lakes', () => {
+  let st = {phase1: 0, phase2: 0, weight: 0}
+  // Calm lake (flow = 0): weight stays 0 and phase does not drift.
+  for (let i = 0; i < 60; i++) {
+    st = stepSwimFlowPhase(st, 0, 0, 1, 1 / 60)
+  }
+  assert.equal(st.weight, 0)
+  assert.equal(st.phase1, 0)
+  assert.equal(st.phase2, 0)
+
+  // Flowing Lijiang -> bank gradient taper -> dry exit: bounded per-step phase change, always wrapped in [0, 2π).
+  const TAU = Math.PI * 2
+  for (let i = 0; i < 240; i++) {
+    const flowZ = i < 120 ? 0.46 : i < 180 ? 0.46 * (1 - (i - 120) / 60) : 0
+    const prev = st
+    st = stepSwimFlowPhase(st, -0.1, flowZ, i < 180 ? 1 : 0, 1 / 60)
+    assert.ok(st.phase1 >= 0 && st.phase1 < TAU && st.phase2 >= 0 && st.phase2 < TAU)
+    const d1 = Math.min(Math.abs(st.phase1 - prev.phase1), TAU - Math.abs(st.phase1 - prev.phase1))
+    const d2 = Math.min(Math.abs(st.phase2 - prev.phase2), TAU - Math.abs(st.phase2 - prev.phase2))
+    assert.ok(d1 < 0.08 && d2 < 0.16, `bounded phase step across bank gradient: d1=${d1}, d2=${d2}`)
+  }
+  assert.ok(st.weight < 0.15, 'flow weight smoothly fades out after leaving river')
+
+  // Guard against regressions in water.ts and swim.css
+  const waterSrc = readFileSync(new URL('../look/water.ts', import.meta.url), 'utf8')
+  assert.equal(waterSrc.includes('uSwimFlow * (uTime'), false, 'water.ts must never multiply mutable flow by unbounded uTime')
+  assert.equal(waterSrc.includes('sin((p.x + p.y) * 2.4'), false, 'water.ts must not use orthogonal sin*cos checkerboard caustics')
+
+  const css = readFileSync(new URL('./swim.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  assert.equal(/body\[data-swim\]\s/.test(css) || /body\[data-swim\]:/.test(css), false, 'narrow-desktop swim.css rules must not match wading via bare body[data-swim]')
+  assert.ok(css.includes(':not([data-hud="street"])'), 'swim.css excludes street HUD')
+  assert.ok(css.includes(':not(:has(.chat-dock[data-open="1"]))'), 'swim.css excludes open chat drawer')
+  assert.ok(css.includes(':not(:has(.mp-roster:not([hidden])))'), 'swim.css excludes open roster panel')
 })

@@ -110,6 +110,72 @@ export function wadeSpeedScale(depth: number, cfg: Pick<SwimConfig, 'wadeEnterDe
   return lerp(0.92, 0.56, t)
 }
 
+export const SWIM_WALKOUT_MAX_RISE = 0.35
+export const WADE_WALKOUT_MAX_RISE = 0.45
+
+export interface SwimBankMoveCheck {
+  readonly phase: SwimPhase
+  readonly waterY: number
+  readonly bodyY: number
+  readonly footY: number
+  readonly candWater: WaterSample
+  readonly candOnDryBridge: boolean
+  /** Highest solid dry bank/sidewalk/road/deck elevation at candidate point (m), or null if none. */
+  readonly candDryY: number | null
+  /** Optional low overhanging embankment/curb blocking body level inside a wet boundary cell (m). */
+  readonly candLowWallY?: number | null
+}
+
+/**
+ * Pure horizontal shore-crossing & embankment collision guard (IDOK-951).
+ *
+ * Prevents bypassing steep stone embankments or teleporting out of water via unbounded `supportAt()`:
+ * - `diving` may NEVER cross horizontally onto dry land or burrow into a rising shallow bank.
+ * - `surface` may only exit directly onto a gentle shore (`dryY <= waterY + 0.35 m`); steeper banks must be
+ *   slid along and climbed via `[F] / Space` (`maxClimbRise = 1.85 m`).
+ * - `wading` may only step onto terrain within natural foot step-up (`<= max(waterY, footY) + 0.45 m`).
+ */
+export function evaluateSwimBankMove(check: SwimBankMoveCheck): boolean {
+  const {phase, waterY, bodyY, footY, candWater, candOnDryBridge, candDryY, candLowWallY} = check
+  if (phase === 'dry' || phase === 'climbing') return true
+
+  const hasWaterY = Number.isFinite(waterY)
+  const candInOpenWater = candWater.inWater && !candOnDryBridge
+
+  if (phase === 'diving') {
+    if (!candInOpenWater) return false
+    // Prevent diving horizontally straight into a steeply rising riverbed/bank.
+    if (candWater.depth < 0.72 && Number.isFinite(candWater.bedY) && candWater.bedY > bodyY - 0.22) {
+      return false
+    }
+    if (candLowWallY !== undefined && candLowWallY !== null && Number.isFinite(candLowWallY)) {
+      if (hasWaterY && candLowWallY > waterY + SWIM_WALKOUT_MAX_RISE && candLowWallY < waterY + 2.2) {
+        return false
+      }
+    }
+    return true
+  }
+
+  if (phase === 'surface') {
+    if (candInOpenWater) {
+      if (candLowWallY !== undefined && candLowWallY !== null && Number.isFinite(candLowWallY)) {
+        if (hasWaterY && candLowWallY > waterY + SWIM_WALKOUT_MAX_RISE && candLowWallY < waterY + 2.2) {
+          return false
+        }
+      }
+      return true
+    }
+    if (!hasWaterY || candDryY === null || !Number.isFinite(candDryY)) return false
+    return candDryY <= waterY + SWIM_WALKOUT_MAX_RISE
+  }
+
+  // `wading`
+  if (candInOpenWater) return true
+  if (candDryY === null || !Number.isFinite(candDryY)) return false
+  const refY = hasWaterY ? Math.max(waterY, footY) : footY
+  return candDryY <= refY + WADE_WALKOUT_MAX_RISE
+}
+
 export function createSwimController(overrides?: Partial<SwimConfig>): SwimController {
   const cfg: SwimConfig = {...DEFAULT_SWIM_CONFIG, ...overrides}
 
@@ -658,7 +724,9 @@ export function createSwimController(overrides?: Partial<SwimConfig>): SwimContr
     if (phase === 'surface') {
       // Surface buoyancy & stroke selection.
       stroke = !moving ? 'tread' : sprinting ? 'freestyle' : 'breaststroke'
-      const targetPitch = stroke === 'tread' ? 0.14 : stroke === 'freestyle' ? 1.38 : 1.26
+      // Streamlined head-up surface posture (0.98 breaststroke / 1.14 freestyle) so head, neck, shoulders,
+      // upper torso, and high-elbow over-water arm recovery read clearly without clipping or orphan shoes.
+      const targetPitch = stroke === 'tread' ? 0.14 : stroke === 'freestyle' ? 1.14 : 0.98
       bodyPitch = lerp(bodyPitch, targetPitch, Math.min(1, dt * 8.5))
       poseWeight = lerp(poseWeight, 1, Math.min(1, dt * 10))
 
@@ -675,12 +743,15 @@ export function createSwimController(overrides?: Partial<SwimConfig>): SwimContr
       swimSpeed = Math.hypot(vx - flowX * cfg.flowInfluence, vz - flowZ * cfg.flowInfluence)
 
       // Buoyancy equilibrium for chest pivot (`H_PIVOT = 1.02`):
-      // worldY(h) = bodyY + (h - 1.02) * cos(bodyPitch).
-      // Keeping chest (h=1.28) at `waterY - 0.08` puts chin/head cleanly above water while chest, torso & legs stay submerged!
-      const eqPivotY = waterY - 0.08 - 0.26 * Math.cos(bodyPitch)
+      // worldY(h) = bodyY + (h - 1.02) * cos(bodyPitch) + dz * sin(bodyPitch).
+      // - tread (0.14 rad): bodyY ≈ waterY - 0.32 -> clean upright tread.
+      // - breaststroke (0.98 rad): bodyY ≈ waterY - 0.12 -> head + shoulders unbroken above waterline.
+      // - freestyle (1.14 rad): bodyY ≈ waterY - 0.05 -> streamlined torso + breathing head + recovering arm above water,
+      //   hips/legs smoothly submerged below waterline.
+      const eqPivotY = waterY + 0.14 - 0.46 * Math.cos(bodyPitch)
       const minPivotY = bedY + 0.36
       const ceilingMaxPivotY = Number.isFinite(env.ceilingY) ? env.ceilingY - 0.52 : Infinity
-      const targetY = clamp(eqPivotY, minPivotY, Math.min(waterY - 0.06, ceilingMaxPivotY))
+      const targetY = clamp(eqPivotY, minPivotY, Math.min(waterY - 0.02, ceilingMaxPivotY))
 
       if (plungeDipTimer > 0) plungeDipTimer = Math.max(0, plungeDipTimer - dt)
       // Spring-damper buoyancy so plunging in feels weighty then floats smoothly back to surface.
@@ -688,7 +759,7 @@ export function createSwimController(overrides?: Partial<SwimConfig>): SwimContr
       const dampC = 6.8
       const accelY = (targetY - bodyY) * springK - vy * dampC
       vy += accelY * dt
-      bodyY = clamp(bodyY + vy * dt, minPivotY, Math.min(waterY - 0.04, ceilingMaxPivotY))
+      bodyY = clamp(bodyY + vy * dt, minPivotY, Math.min(waterY - 0.015, ceilingMaxPivotY))
       if (Math.abs(bodyY - targetY) < 0.01 && Math.abs(vy) < 0.04) vy = 0
 
       bobOffset = Math.sin(bobTime * (moving ? 3.8 : 2.3)) * (moving ? 0.028 : 0.038)

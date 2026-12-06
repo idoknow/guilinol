@@ -76,7 +76,7 @@ async function waitUntil(page, label, fn, timeoutMs = 240000) {
   }
 }
 
-const walkUrl = `${baseUrl}/?verify&mode=walk&flow=0&time=10.5&spawn=elephant&radius=192`
+const walkUrl = `${baseUrl}/?verify&mode=walk&gfx=mid&flow=0&time=10.5&spawn=elephant&radius=192`
 let browser = await chromium.launch({
   ...browserOptions(),
   args: [...browserOptions().args, '--disable-dev-shm-usage'],
@@ -196,16 +196,21 @@ try {
     breastSpeed = breastProbe.swim.swimSpeed
     flowSpeed = breastProbe.swim.flowSpeed
 
-    // 自由泳冲刺 1.5s
+    // 自由泳冲刺：步进到左臂过水高肘移臂清晰可见的相位（uL ≈ 1.48π），展示水平流线躯干、抬头换气、高肘划水与柔和 V 形尾沫
     w.drive(chosenDir[0], chosenDir[1], true)
-    for (let i = 0; i < 90; i++) w.tick(1 / 60)
+    for (let i = 0; i < 84; i++) w.tick(1 / 60)
+    for (let i = 0; i < 60; i++) {
+      const ph = ((w.probe().swim?.strokePhase ?? 0) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)
+      if (ph >= Math.PI * 1.38 && ph <= Math.PI * 1.62) break
+      w.tick(1 / 60)
+    }
     const freeProbe = w.probe()
     freestyleSpeed = freeProbe.swim.swimSpeed
     fxDuringSwim = w.swim.getFxCounts()
 
-    // 摆好 3/4 前侧实拍机位（水面俯角 +0.28，清楚呈现胸肩吃水、双臂划水、羽化波纹与白色水花）
-    const yaw = Math.atan2(-chosenDir[0], -chosenDir[1]) + 0.62
-    w.face(yaw, 0.28)
+    // 摆好前左 3/4 实拍机位（正对抬头换气面与高肘移臂的左臂侧，同时带出后方柔和 V 形尾沫与羽化水雾）
+    const yaw = Math.atan2(chosenDir[0], chosenDir[1]) + 0.88
+    w.face(yaw, 0.24)
     w.tick(1 / 60)
     v.resume()
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -247,6 +252,7 @@ try {
       maxDepth: freeProbe.swim.depth,
       flowSpeed,
       figPitch: freeProbe.figPitch,
+      heliAvailableInSwim: Boolean(w.heli?.available?.()),
       fxDuringSwim,
       o2Visible: Boolean(o2El && !o2El.hidden),
       o2Label: o2El?.querySelector('.swim-o2-label')?.textContent?.trim(),
@@ -260,6 +266,8 @@ try {
   assert.equal(entryCheck.breastStroke, 'breaststroke')
   assert.equal(entryCheck.freestyleStroke, 'freestyle')
   assert.ok(entryCheck.freestyleSpeed > entryCheck.breastSpeed + 0.4, 'freestyle faster than breaststroke')
+  assert.ok(Math.abs(entryCheck.figPitch) <= 1.22, `head-up surface pitch readable: figPitch=${entryCheck.figPitch}`)
+  assert.equal(entryCheck.heliAvailableInSwim, false, 'helicopter must be unavailable while swimming')
   assert.equal(entryCheck.o2Visible, true, 'oxygen meter visible on water surface')
   assert.equal(entryCheck.o2Label, '氧', 'oxygen meter uses 山水印 single-character seal')
   assert.equal(entryCheck.keysCtx, '游泳', 'keys-card switches to 游泳 context while swimming')
@@ -296,12 +304,12 @@ try {
       if (w.swim.getFxCounts().bubbles > 0) sawBubbles = true
     }
 
-    // 松开下潜键水平滑行 0.4s，让潜泳姿态拉平离底，再用 3/4 侧仰角镜头展示人物 + 口鼻气泡 + 头顶水面透光
+    // 松开下潜键水平滑行 0.45s，让潜泳交替打腿与张臂划水拉平离底，再用近距 3/4 侧仰角镜头展示人物 + Fresnel 珠光气泡 + 头顶水面透光
     w.swim.setControl({dive: false, ascend: false, sprint: false})
-    for (let i = 0; i < 24; i++) w.tick(1 / 60)
+    for (let i = 0; i < 28; i++) w.tick(1 / 60)
     w.swim.setOxygen(5.2, false)
-    const diveYaw = Math.atan2(-dir[0], -dir[1]) + 0.62
-    w.face(diveYaw, -0.14)
+    const diveYaw = Math.atan2(-dir[0], -dir[1]) + 0.92
+    w.face(diveYaw, -0.10)
     w.tick(1 / 60)
     v.resume()
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -335,7 +343,49 @@ try {
   await page.screenshot({path: divingShot, timeout: 180000})
   log('Captured:', divingShot)
 
-  // 4) 氧气耗尽强制自动上浮 + 回岸上岸边界检验
+  // 3b) 潜泳直撞岸边严禁横穿瞬移上岸检验
+  const diveBarrierCheck = await page.evaluate(async dir => {
+    const v = window.viewer
+    const w = v.walk
+    await v.freeze()
+    const startWaterY = w.probe().swim?.waterY ?? 148
+    w.swim.setOxygen(20, false)
+    w.swim.setControl({dive: true, ascend: false, sprint: false})
+    w.drive(-dir[0], -dir[1], false)
+    let escapedToDryWhileDiving = false
+    let maxFootWhileDiving = -Infinity
+    for (let i = 0; i < 240; i++) {
+      w.tick(1 / 60)
+      const p = w.probe()
+      if (p.foot > maxFootWhileDiving) maxFootWhileDiving = p.foot
+      if (p.swim?.phase === 'dry') {
+        escapedToDryWhileDiving = true
+        break
+      }
+      if (p.swim?.phase !== 'diving') break
+    }
+    // 退回深水区继续测缺氧自动上浮
+    w.drive(dir[0], dir[1], false)
+    for (let i = 0; i < 120; i++) {
+      w.tick(1 / 60)
+      if ((w.probe().swim?.depth ?? 0) >= 1.55 && w.probe().swim?.phase === 'diving') break
+    }
+    w.drive(0, 0, false)
+    return {
+      escapedToDryWhileDiving,
+      maxFootWhileDiving: +maxFootWhileDiving.toFixed(2),
+      startWaterY: +startWaterY.toFixed(2),
+      endPhase: w.probe().swim?.phase,
+    }
+  }, entryCheck.dir)
+  log('3b) diving dry-bank barrier check:', JSON.stringify(diveBarrierCheck))
+  assert.equal(diveBarrierCheck.escapedToDryWhileDiving, false, 'diving must never clip through shoreline to dry land')
+  assert.ok(
+    diveBarrierCheck.maxFootWhileDiving <= diveBarrierCheck.startWaterY + 0.55,
+    `diving must never teleport upward onto bank: foot=${diveBarrierCheck.maxFootWhileDiving}, waterY=${diveBarrierCheck.startWaterY}`,
+  )
+
+  // 4) 氧气耗尽强制自动上浮 + 回岸上岸边界检验 + 窄宽 HUD（wading / chat / roster / street）避让检验
   const surfaceAndShoreCheck = await page.evaluate(async dir => {
     const v = window.viewer
     const w = v.walk
@@ -357,14 +407,19 @@ try {
     for (let i = 0; i < 90; i++) w.tick(1 / 60)
     const recoveredO2 = w.probe().swim.oxygen
 
-    // 反向游回岸边
+    // 反向游回岸边（并监控任意帧高度跳变，确保未调用 climbShore 时绝不穿高岸瞬移）
     w.drive(-dir[0], -dir[1], true)
     let sawShorePrompt = false
     let climbedToDry = false
     let promptLabel = ''
+    let maxStepJumpM = 0
+    let prevFootY = w.probe().foot
     for (let i = 0; i < 1000; i++) {
       w.tick(1 / 60)
       const p = w.probe()
+      const dy = p.foot - prevFootY
+      if (dy > maxStepJumpM) maxStepJumpM = dy
+      prevFootY = p.foot
       const dec = w.shop.getInteractDecision()
       if (p.swim.canClimbShore || dec.action === 'climb_shore') {
         sawShorePrompt = true
@@ -377,12 +432,16 @@ try {
       }
     }
     w.drive(0, 0, false)
-    // 相机切到开阔江面一侧（dir 指向江心），3/4 回望人物与河岸及 [F] 上岸横幅，杜绝贴岸穿模
-    const openWaterYaw = Math.atan2(dir[0], dir[1]) - 0.36
-    w.face(openWaterYaw, 0.24)
+    // 相机切到开阔江面一侧，3/4 侧望近岸踩水人物、柔漾水纹、河岸及 [F] 上岸横幅，避开树干深影重叠
+    const openWaterYaw = Math.atan2(dir[0], dir[1]) - 0.62
+    w.face(openWaterYaw, 0.22)
     w.tick(1 / 60)
     v.resume()
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const toastEl = document.querySelector('.toast')
+    const staleEmergencyToast = Boolean(
+      toastEl && toastEl.classList.contains('show') && (toastEl.textContent ?? '').includes('氧气耗尽'),
+    )
     const shoreBoxes = ['.swim-o2', '.cb-hp', '.hotbar', '.keys-card', '.hud-stats', '.vehicle-action'].map(sel => {
       const el = document.querySelector(sel)
       if (!el) return null
@@ -401,15 +460,117 @@ try {
         if (ox * oy > 2) shoreHudOverlaps.push({a: a.sel, b: b.sel, ox: +ox.toFixed(1), oy: +oy.toFixed(1)})
       }
     }
+
+    // 窄宽桌面（1024×576）涉水态 + 聊天抽屉 + 同城名册 + 街头 HUD 避让零重叠检验（测完完整还原 DOM）
+    const boxOf = sel => {
+      const el = document.querySelector(sel)
+      if (!el) return null
+      const st = getComputedStyle(el)
+      if (el.hasAttribute('hidden') || st.display === 'none' || st.visibility === 'hidden') return null
+      const r = el.getBoundingClientRect()
+      return r.width >= 2 && r.height >= 2 ? {left: +r.left.toFixed(1), top: +r.top.toFixed(1), right: +r.right.toFixed(1), bottom: +r.bottom.toFixed(1)} : null
+    }
+    const overlapArea = (a, b) => {
+      if (!a || !b) return 0
+      const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+      const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+      return +(ox * oy).toFixed(1)
+    }
+    const origSwim = document.body.dataset.swim
+    const origHud = document.body.dataset.hud
+    const narrowHudAudit = {}
+    try {
+      // (a) wading 态：.keys-card 退回 6 行步行卡，.cb-vitals 由 combat.css 让到右侧，零重叠
+      document.body.dataset.swim = 'wading'
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      narrowHudAudit.wadingKeysOverlap = overlapArea(boxOf('.cb-vitals'), boxOf('.keys-card'))
+
+      // (b) surface + street HUD：swim.css 不覆写，与 dry 态（combat.css）定位完全一致且零重叠街头小地图
+      delete document.body.dataset.swim
+      document.body.dataset.hud = 'street'
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const dryStreetVitals = boxOf('.cb-vitals')
+      document.body.dataset.swim = 'surface'
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const streetVitals = boxOf('.cb-vitals')
+      narrowHudAudit.streetVitalsMatchesDry = Boolean(
+        dryStreetVitals &&
+          streetVitals &&
+          Math.abs(dryStreetVitals.left - streetVitals.left) <= 0.5 &&
+          Math.abs(dryStreetVitals.bottom - streetVitals.bottom) <= 0.5,
+      )
+      narrowHudAudit.streetMinimapOverlap = overlapArea(streetVitals, boxOf('.minimap'))
+      if (origHud === undefined) delete document.body.dataset.hud
+      else document.body.dataset.hud = origHud
+
+      // (c) surface + chat-dock[data-open="1"]：.cb-vitals 退让到聊屉右侧（>=350px），零重叠
+      let chatDock = document.querySelector('.chat-dock')
+      let createdChat = false
+      let prevChatOpen = null
+      let prevChatHidden = false
+      if (!chatDock) {
+        chatDock = document.createElement('div')
+        chatDock.className = 'chat-dock'
+        chatDock.innerHTML = '<div class="chat-panel" style="position:fixed;left:12px;bottom:84px;width:340px;height:220px"></div>'
+        document.body.append(chatDock)
+        createdChat = true
+      } else {
+        prevChatOpen = chatDock.getAttribute('data-open')
+        prevChatHidden = chatDock.hidden
+        chatDock.hidden = false
+      }
+      chatDock.setAttribute('data-open', '1')
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const chatVitals = boxOf('.cb-vitals')
+      narrowHudAudit.chatVitalsLeft = chatVitals?.left ?? null
+      narrowHudAudit.chatPanelOverlap = overlapArea(chatVitals, boxOf('.chat-panel'))
+      if (createdChat) chatDock.remove()
+      else {
+        if (prevChatOpen === null) chatDock.removeAttribute('data-open')
+        else chatDock.setAttribute('data-open', prevChatOpen)
+        chatDock.hidden = prevChatHidden
+      }
+
+      // (d) surface + mp-roster:not([hidden])：.cb-vitals 退让到名册右侧（>=310px），零重叠
+      let roster = document.querySelector('.mp-roster')
+      let createdRoster = false
+      let prevRosterHidden = false
+      if (!roster) {
+        roster = document.createElement('aside')
+        roster.className = 'mp-roster'
+        roster.style.cssText = 'position:fixed;left:12px;bottom:84px;width:300px;height:220px'
+        document.body.append(roster)
+        createdRoster = true
+      } else {
+        prevRosterHidden = roster.hidden
+        roster.hidden = false
+      }
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      const rosterVitals = boxOf('.cb-vitals')
+      narrowHudAudit.rosterVitalsLeft = rosterVitals?.left ?? null
+      narrowHudAudit.rosterOverlap = overlapArea(rosterVitals, boxOf('.mp-roster'))
+      if (createdRoster) roster.remove()
+      else roster.hidden = prevRosterHidden
+    } finally {
+      if (origSwim === undefined) delete document.body.dataset.swim
+      else document.body.dataset.swim = origSwim
+      if (origHud === undefined) delete document.body.dataset.hud
+      else document.body.dataset.hud = origHud
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    }
+
     return {
       emergencyTriggered,
       resurfaced,
       recoveredO2,
+      staleEmergencyToast,
+      maxStepJumpM: +maxStepJumpM.toFixed(2),
       sawShorePrompt,
       promptLabel,
       climbedToDry,
       camDist: +w.probe().camDist.toFixed(2),
       shoreHudOverlaps,
+      narrowHudAudit,
       phaseBeforeShot: w.probe().swim.phase,
     }
   }, entryCheck.dir)
@@ -417,8 +578,27 @@ try {
   assert.equal(surfaceAndShoreCheck.emergencyTriggered, true, 'oxygen depletion triggers emergency surface')
   assert.equal(surfaceAndShoreCheck.resurfaced, true, 'emergency surface brings player back to surface')
   assert.ok(surfaceAndShoreCheck.recoveredO2 > 4.0, `oxygen recovers on surface: ${surfaceAndShoreCheck.recoveredO2}`)
+  assert.equal(surfaceAndShoreCheck.staleEmergencyToast, false, 'stale emergency-surfacing toast must clear after breaching')
+  assert.ok(surfaceAndShoreCheck.maxStepJumpM <= 0.65, `surface shore approach must not teleport up steep bank: maxStepJumpM=${surfaceAndShoreCheck.maxStepJumpM}`)
   assert.ok(surfaceAndShoreCheck.camDist >= 2.0, `shore shot camera clear of avatar: camDist=${surfaceAndShoreCheck.camDist}`)
   assert.deepEqual(surfaceAndShoreCheck.shoreHudOverlaps, [], `shore HUD overlaps: ${JSON.stringify(surfaceAndShoreCheck.shoreHudOverlaps)}`)
+  assert.equal(surfaceAndShoreCheck.narrowHudAudit.wadingKeysOverlap, 0, `wading keys-card vs vitals overlap: ${JSON.stringify(surfaceAndShoreCheck.narrowHudAudit)}`)
+  assert.equal(
+    surfaceAndShoreCheck.narrowHudAudit.streetVitalsMatchesDry,
+    true,
+    `street HUD swim.css must not override combat.css: ${JSON.stringify(surfaceAndShoreCheck.narrowHudAudit)}`,
+  )
+  assert.equal(surfaceAndShoreCheck.narrowHudAudit.streetMinimapOverlap, 0, 'street HUD vitals vs minimap overlap')
+  assert.ok(
+    surfaceAndShoreCheck.narrowHudAudit.chatVitalsLeft !== null && surfaceAndShoreCheck.narrowHudAudit.chatVitalsLeft >= 350,
+    `chat-dock open moves vitals right: ${JSON.stringify(surfaceAndShoreCheck.narrowHudAudit)}`,
+  )
+  assert.equal(surfaceAndShoreCheck.narrowHudAudit.chatPanelOverlap, 0, 'open chat panel vs vitals overlap')
+  assert.ok(
+    surfaceAndShoreCheck.narrowHudAudit.rosterVitalsLeft !== null && surfaceAndShoreCheck.narrowHudAudit.rosterVitalsLeft >= 310,
+    `mp-roster open moves vitals right: ${JSON.stringify(surfaceAndShoreCheck.narrowHudAudit)}`,
+  )
+  assert.equal(surfaceAndShoreCheck.narrowHudAudit.rosterOverlap, 0, 'open mp-roster vs vitals overlap')
 
   const shoreShot = `${outDir}/swim-shore.png`
   await page.screenshot({path: shoreShot, timeout: 180000})

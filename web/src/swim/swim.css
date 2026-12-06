@@ -146,27 +146,27 @@
   color: var(--ui-error, #f0b9a6);
 }
 
-/* 窄宽桌面（<=1100px，如 1024×576）：.hud-stats 会上移到 bottom:52px（顶至 76px），
-   游泳态把左下按键卡抬至 84px、把 .cb-vitals（氧/体/血）抬至按键卡上方 240px，全栈零重叠。 */
+/* 窄宽桌面（<=1280px / <=1100px，如 1024×576）：仅限定在深水/上岸三态（对应 5 行「游泳」按键卡），
+   不干扰 wading（仍为 6 行「步行」卡），且严格排除街头 HUD、聊屉与同城名册展开态（由 combat.css 接管避让）。 */
 @media (pointer: fine) and (max-width: 1280px) {
-  body[data-swim]:has(.keys-card:not(.folded)) .cb-vitals {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card:not(.folded)) .cb-vitals {
     left: calc(12px + env(safe-area-inset-left));
     bottom: calc(214px + env(safe-area-inset-bottom));
   }
-  body[data-swim]:has(.keys-card.folded) .cb-vitals {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card.folded) .cb-vitals {
     left: calc(12px + env(safe-area-inset-left));
     bottom: calc(92px + env(safe-area-inset-bottom));
   }
 }
 @media (pointer: fine) and (max-width: 1100px) {
-  body[data-swim] .keys-card {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))) .keys-card {
     bottom: calc(84px + env(safe-area-inset-bottom));
   }
-  body[data-swim]:has(.keys-card:not(.folded)) .cb-vitals {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card:not(.folded)) .cb-vitals {
     left: calc(12px + env(safe-area-inset-left));
     bottom: calc(242px + env(safe-area-inset-bottom));
   }
-  body[data-swim]:has(.keys-card.folded) .cb-vitals {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card.folded) .cb-vitals {
     left: calc(12px + env(safe-area-inset-left));
     bottom: calc(128px + env(safe-area-inset-bottom));
   }

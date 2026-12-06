@@ -209,3 +209,50 @@ export function isDryAboveWater(footY: number, water: WaterSample, drySupportY: 
   // On a bridge deck, wharf, or riverside stairs clearly above water surface.
   return drySupportY >= water.waterY + 0.08 && footY >= water.waterY + 0.05 && Math.abs(footY - drySupportY) <= 1.8
 }
+
+// Unit wave directions & spatial frequencies matching the two fine wind-ripple waves in `web/src/look/water.ts`.
+const FINE_W1_LEN = Math.hypot(0.7, -0.8)
+const FINE_W1_X = 0.7 / FINE_W1_LEN
+const FINE_W1_Z = -0.8 / FINE_W1_LEN
+const FINE_W1_FREQ = 1.3
+const FINE_W2_LEN = Math.hypot(-0.9, -0.2)
+const FINE_W2_X = -0.9 / FINE_W2_LEN
+const FINE_W2_Z = -0.2 / FINE_W2_LEN
+const FINE_W2_FREQ = 2.9
+const FLOW_TAU = Math.PI * 2
+
+export interface SwimFlowPhaseState {
+  readonly phase1: number
+  readonly phase2: number
+  readonly weight: number
+}
+
+/**
+ * Pure per-frame periodic advection integrator for river ripples (IDOK-951).
+ *
+ * Accumulates 1D wave phase offsets modulo `2π` directly from `flow * dt` instead of multiplying
+ * a changing `uSwimFlow` by unbounded `uTime`, eliminating phase snap/reversal across bank gradients
+ * and keeping calm lakes (`flow = 0`) completely undisturbed.
+ */
+export function stepSwimFlowPhase(
+  prev: SwimFlowPhaseState,
+  flowX: number,
+  flowZ: number,
+  activeStrength: number,
+  dt: number,
+): SwimFlowPhaseState {
+  const cdt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1)
+  const fx = Number.isFinite(flowX) ? flowX : 0
+  const fz = Number.isFinite(flowZ) ? flowZ : 0
+  const flowSpd = Math.hypot(fx, fz)
+  const targetWeight = activeStrength > 0.02 && flowSpd > 0.02 ? clamp(flowSpd / 0.18, 0, 1) : 0
+  const nextWeight = prev.weight + (targetWeight - prev.weight) * (1 - Math.exp(-3.2 * cdt))
+  const advScale = 1.35 * cdt
+  const p1 = prev.phase1 - (fx * FINE_W1_X + fz * FINE_W1_Z) * FINE_W1_FREQ * advScale
+  const p2 = prev.phase2 - (fx * FINE_W2_X + fz * FINE_W2_Z) * FINE_W2_FREQ * advScale
+  return {
+    phase1: ((p1 % FLOW_TAU) + FLOW_TAU) % FLOW_TAU,
+    phase2: ((p2 % FLOW_TAU) + FLOW_TAU) % FLOW_TAU,
+    weight: nextWeight < 1e-4 ? 0 : nextWeight,
+  }
+}
