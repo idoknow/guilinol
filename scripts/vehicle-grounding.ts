@@ -14,7 +14,7 @@
 // surface of the lane's own layer under each wheel. A station whose layer is
 // ambiguous (two surfaces near the lane) is counted apart, not scored.
 //
-//   [SHARD=i/n] [LANES=k] tsx scripts/vehicle-grounding.ts <world dir> <output dir>
+//   [SHARD=i/n] [LANES=k] [BOX=w,n,e,s] tsx scripts/vehicle-grounding.ts <world dir> <output dir>
 import fs from 'node:fs'
 import path from 'node:path'
 import {gunzipSync} from 'node:zlib'
@@ -161,7 +161,10 @@ const [shard,shards]=(process.env.SHARD??'0/1').split('/').map(Number)
 const band=lanesAll.slice(Math.floor(shard*lanesAll.length/shards),Math.floor((shard+1)*lanesAll.length/shards))
 // LANE_IDS=a,b,...: only these lanes, whatever the shard (fixed-point checks).
 const only=process.env.LANE_IDS?new Set(process.env.LANE_IDS.split(',').map(Number)):null
-const lanes=only?lanesAll.filter(l=>only.has(l.id)):band.slice(0,Number(process.env.LANES||Infinity))
+// BOX=west,north,east,south: only lanes with an end inside this world box (one site, e.g. the T2 frontage).
+const box=process.env.BOX?.split(',').map(Number)
+const inBox=(p:{x:number,z:number})=>!box||(p.x>=box[0]&&p.z>=box[1]&&p.x<=box[2]&&p.z<=box[3])
+const lanes=(only?lanesAll.filter(l=>only.has(l.id)):band.slice(0,Number(process.env.LANES||Infinity))).filter(l=>inBox(l.start)||inBox(l.end))
 
 // supports: every wheel exactly on its physics support, i.e. what the physics itself gets wrong (IDOK-883).
 const MODES=['near','supports','baked','drawn'] as const

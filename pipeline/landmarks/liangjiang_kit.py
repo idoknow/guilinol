@@ -8,6 +8,7 @@ import numpy as np
 import trimesh
 from shapely.affinity import translate
 from shapely.geometry import box, LineString, Polygon
+import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from airport import airfield
@@ -157,11 +158,25 @@ def roof_panel(batch, panel, arch, rise, cuts, sill):
     if faces: batch.mesh(vertices,faces,'airport_roof_metal')
 
 
-def terminal_two(batch, footprint, solid):
+def departure_kerb(center, footprint):
+    """Where the F3 departure deck runs under the T2 roof (IDOK-1122), in model metres: the deck plus 1 m, and the
+    strips of the mapped roof outline east of it. Only the roof covers them; the terminal body stops at the kerb."""
+    fix = json.loads((Path(__file__).resolve().parents[1]/'fixes/airport-frontage.json').read_text())
+    place = next(p for p in fix['places'] if p['id'] == 'f3-departure-viaduct')
+    deck = LineString(place['geometry']['coordinates']).buffer(place['params']['halfWidth'] + 1.0, cap_style='flat')
+    deck = translate(deck, -center.x, -center.y)
+    body = max(polygons(footprint.difference(deck)), key=lambda part: part.area)
+    return footprint.difference(body)
+
+
+def terminal_two(batch, footprint, solid, kerb=None):
     sill = 11
+    kerb = kerb if kerb is not None else Polygon()
+    upper = footprint.difference(kerb)
+    solid = solid.difference(kerb)
     batch.slab(solid,-.3,7,'airport_concrete')
     ground_glazing(batch,solid,-.3,5.8)
-    batch.slab(footprint,7,sill,'airport_glass_lit')
+    batch.slab(upper,7,sill,'airport_glass_lit')
     west,north,east,south = footprint.bounds
     span = south-north
     bands = (0,.16,.35,.65,.84,1)
@@ -181,22 +196,23 @@ def terminal_two(batch, footprint, solid):
         rim = footprint.difference(footprint.buffer(-.45))
         batch.slab(rim,sill-.6,sill,'airport_structure')
         front = footprint.intersection(box(east-14,north,east,south))
-        batch.slab(front,7.05,7.55,'airport_concrete')
-        batch.slab(front,sill-.15,sill+.25,'airport_roof_metal')
+        batch.slab(front.difference(kerb),7.05,7.55,'airport_concrete')
+        batch.slab(front.difference(kerb),sill-.15,sill+.25,'airport_roof_metal')
         inset = footprint.buffer(-.22)
         for polygon in polygons(inset):
             ring = polygon.exterior
             step = 3 if batch.detail else 9
             for station in np.arange(0,ring.length,step):
                 point = ring.interpolate(station)
+                if kerb.buffer(.3).contains(point):
+                    continue
                 batch.beam((point.x,7,point.y),(point.x,sill+1.9,point.y),.18,'airport_structure',4)
         def front_x(south_coord):
             return footprint.intersection(LineString([(west-1,south_coord),(east+1,south_coord)])).bounds[2]
         frontage=front_x(0)
-        for lower,upper,depth,material in [(6.5,7,8,'airport_concrete'),(11,11.45,10,'airport_roof_metal')]:
-            batch.slab(box(frontage-2,-24,frontage+depth,24),lower,upper,material)
-        for station in [-21,-7,7,21]:
-            batch.beam((frontage+7,-.04,station),(frontage+7,11.05,station),.32,'airport_structure')
+        # The departure decks now stand in front of the terminal (IDOK-1122): only the canopy over the kerb is left,
+        # cantilevered from the roof, with no platform or columns on the viaduct.
+        batch.slab(box(frontage-2,-24,frontage+10,24),11,11.45,'airport_roof_metal')
         batch.slab(box(frontage+9.5,-17.8,frontage+10.1,17.8),11.4,12,'airport_structure')
         front_sign(batch,'桂林两江国际机场',frontage+10.05,12.4,34,3.6)
 
@@ -280,16 +296,17 @@ def generate(name, way):
     center = foot.centroid
     grade=Grade(name,center)
     foot,solid = (translate(poly,-center.x,-center.y) for poly in (foot,solid))
+    kerb = departure_kerb(center,foot) if name=='t2' else Polygon()
     scene = trimesh.Scene()
     for level in range(3):
         batch = Batch(level)
         if name=='t1': terminal_one(batch,foot,solid)
-        elif name=='t2': terminal_two(batch,foot,solid)
+        elif name=='t2': terminal_two(batch,foot,solid,kerb)
         elif name=='tower': tower(batch,foot)
         else: warehouse(batch,foot,name=='hangar')
         batch.finish(scene,f'lod{level}',grade)
     collision = Batch(2)
-    collision.slab(solid,-.3,7 if name in ('t1','t2') else {'tower':23,'hangar':13,'cargo':6}[name], 'airport_concrete')
-    if name in ('t1','t2'): collision.slab(foot,7,9,'airport_concrete')
+    collision.slab(solid.difference(kerb),-.3,7 if name in ('t1','t2') else {'tower':23,'hangar':13,'cargo':6}[name], 'airport_concrete')
+    if name in ('t1','t2'): collision.slab(foot.difference(kerb),7,9,'airport_concrete')
     scene.add_geometry(grade.fit(trimesh.util.concatenate(collision.parts['airport_concrete'])),node_name='collision_surface')
     scene.export(Path(sys.argv[1])/f'liangjiang_{name}.glb',include_normals=True)
