@@ -1032,6 +1032,26 @@ export function reliefHeight(x: number, z: number): number {
  */
 const MARK_SKIRT = 1.5
 
+/** 火山口焦土沿口沿外扩过渡宽（米）：style/ground.ts 着色器判定严格止于 crater.r + CRATER_FADE。 */
+export const CRATER_FADE = 0.35
+
+/**
+ * 火山口焦土权重（0..1）：口内 d ≤ r 为 1，口沿外 CRATER_FADE 内平滑过渡、外沿锁死；远景像素足迹 fw 大时过渡带只往里展宽。
+ * style/ground.ts 的 GLSL mldCraterMix 同式（node 单测读不了 ground.ts，纯函数放这里）。
+ */
+export function craterMix(x: number, z: number, fw: number): number {
+  const w = Math.max(CRATER_FADE, fw)
+  let k = 0
+  for (const c of RELIEF_CONES) {
+    const d = Math.hypot(x - c.x, z - c.z)
+    const edge = c.crater.r + CRATER_FADE
+    const t = Math.min(1, Math.max(0, (d - (edge - w)) / w))
+    const s = 1 - t * t * (3 - 2 * t)
+    if (s > k) k = s
+  }
+  return k
+}
+
 /** 地面着色掩码：0 普通地表 / 1 挡土墙 · 坡道带 / 2 火山岩台层带 / 3 台阶（有无铺装都画踏步）。 */
 export function reliefMark(x: number, z: number): 0 | 1 | 2 | 3 {
   for (const c of RELIEF_CONES) {
