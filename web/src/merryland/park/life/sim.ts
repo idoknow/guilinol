@@ -23,7 +23,7 @@ import { rideMoving, type BigRideId } from './ride-phase.ts'
 import { onStair } from '../relief.ts'
 import { STAIR_NPC_PACE } from './gait-rules.ts'
 import type { FlowSeatInfo } from './seated.ts'
-import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, rideMovingHook, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
+import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, rideMovingHook, windowStartAt, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
 import { budgetShare, demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, fillNeed, localScale, npcBatch, QUEUE_BUDGET, queueBand, reach, setpoint, type DemandTier, type QueueBand } from './demand.ts'
 
@@ -1215,7 +1215,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   /** 流程项目：游客入队（snap = 不在画面里，直接站到队位）。 */
   function flowJoin(i: number, d: DestState, slot: number, snap: boolean): void {
     const a = agents[i]
-    const r = createRider(d.flow!.geo, { rideS: d.flow!.rideS, auto: true, walkMps: Math.min(FLOW_WALK_MPS, Math.max(1.1, a.speed)) })
+    const r = createRider(withFlowGeo(d.flow!.geo, d.spec.id), { rideS: d.flow!.rideS, auto: true, walkMps: Math.min(FLOW_WALK_MPS, Math.max(1.1, a.speed)) })
     const from = { x: a.x, y: 0, z: a.z, yaw: a.yaw }
     if (snap) {
       sampleQueueSlot(d.queuePts, d.queueCumLen, d.queueTotalLen, slot, tmpPose)

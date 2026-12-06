@@ -99,6 +99,17 @@ export const AUTO_UNSEAT_S = 20
 const NPC_PAUSE_S = 0.6
 /** 牌坊外这么远起步 / 收尾（离队走到这里交还操控）。 */
 export const ARCH_OUT_M = 1.0
+/** V2 离座 ① 起身时长上下限（秒）；离走线首点水平太远就在半路站起，余下照走速走过去（起身段水平速度峰值也不超走速）。 */
+export const UNSEAT_STAND_MIN_S = 0.3
+export const UNSEAT_STAND_MAX_S = 0.6
+/** V2 离座：流程位姿离走线首点超过这么远（NPC 位姿在上座点）就从走线上最近处接入。 */
+export const UNSEAT_SNAP_M = 2
+/** V2 甲板坡：smoothstep 抬升段长 = 甲板高 × DECK_RAMP_K（峰值坡度 1.5 / K = 1:3）。 */
+export const DECK_RAMP_K = 4.5
+/** V2 甲板落座：先转身（≤ DECK_TURN_MAX_S）面向座位再坐下，总时长按距离夹在 [DECK_SEAT_MIN_S, DECK_SEAT_MAX_S]。 */
+export const DECK_TURN_MAX_S = 0.35
+export const DECK_SEAT_MIN_S = 0.6
+export const DECK_SEAT_MAX_S = 1.2
 
 /** MLD_SITES 键 → 大设施骨 id（只在停稳的装载窗里开闸 / 上下座）。 */
 export const FLOW_BIG: Readonly<Record<string, BigRideId>> = {
@@ -303,6 +314,9 @@ export interface Pose {
   yaw: number
 }
 
+/** V2 下座走线点：[x, z] 或 [x, z, h]（h = 脚离地面高，站在甲板 / 踏步上就填甲板高；缺省 0）。 */
+export type UnseatPt = XZ | readonly [number, number, number]
+
 export interface RiderGeo {
   /** 队列折线：[0] = 队头（上客闸 / 队首闸），末点 = 牌坊。 */
   readonly queue: readonly XZ[]
@@ -313,6 +327,50 @@ export interface RiderGeo {
   /** 下客点 → 园路（中途过单向出口闸）。 */
   readonly exitPath: readonly XZ[]
   readonly exitGate: XZ
+  /**
+   * V2 下座走线（可选，世界 xz）：座位号 → 座脚点 → … → exitPath[0]，绕开立面 / 车体、不擦站台沿；返回 null = 这个座位照旧直线过渡。
+   * 末点不是 exitPath[0] 自动补上（h = 0）。离座 = ① 起身（≤ UNSEAT_STAND_MAX_S，座姿 → 首点站姿）② 按走速沿线走完再发 platform。
+   * 只在离座那一刻调一次（可分配）。
+   */
+  readonly unseatPath?: (slot: number) => readonly UnseatPt[] | null
+  /**
+   * V2 上座甲板高（可选，米，脚离地面）：过闸末段按 ≤ 1:3 坡平缓抬到甲板、站在甲板上等上座、落座先转身再坐（≤ DECK_SEAT_MAX_S），
+   * 没给 unseatPath 时离座站回甲板高、出口通道开头同坡走下来。缺省 = 站台与地面齐平（旧行为）。
+   */
+  readonly loadY?: number
+}
+
+/** 项目登记的 V2 几何扩展（attraction id → RideFlowConfig 同名字段）；flow-session 建会话时按配置登记，玩家与 NPC 读同一份。 */
+export interface FlowGeoExtra {
+  readonly unseatPath?: RiderGeo['unseatPath']
+  readonly loadY?: number
+}
+export const flowGeoExtra = new Map<string, FlowGeoExtra>()
+const geoWrap = new WeakMap<RiderGeo, RiderGeo>()
+
+/**
+ * 给围合几何挂上项目登记的 V2 字段（unseatPath / loadY）：返回带惰性 getter 的同一几何（按 geo 缓存，不重复分配），
+ * 先于登记建的 rider（sim 预热）用到时也读得到。geo 自带字段优先。
+ */
+export function withFlowGeo(geo: RiderGeo, id: string): RiderGeo {
+  let w = geoWrap.get(geo)
+  if (!w) {
+    w = {
+      queue: geo.queue,
+      arch: geo.arch,
+      board: geo.board,
+      exitPath: geo.exitPath,
+      exitGate: geo.exitGate,
+      get unseatPath() {
+        return geo.unseatPath ?? flowGeoExtra.get(id)?.unseatPath
+      },
+      get loadY() {
+        return geo.loadY ?? flowGeoExtra.get(id)?.loadY
+      },
+    }
+    geoWrap.set(geo, w)
+  }
+  return w
 }
 
 /** 读座位时带的乘坐上下文：stage = 上座过渡 / 乘坐中 / 停稳待下；slot = 本批第几个座（0..capacity-1）。 */
@@ -369,6 +427,8 @@ export interface Rider {
   admit(slot?: number): boolean
   /** 本批座位号。 */
   readonly slot: number
+  /** 本次落座过渡时长（seating 段 stageT 满它 = 坐稳；上座那一刻定）。 */
+  readonly seatS: number
   canSeat(env: RiderEnv): boolean
   seat(env: RiderEnv): boolean
   canUnseat(env: RiderEnv): boolean
@@ -387,6 +447,8 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   const qOnly = makeTrack([archOut, ...queueRev])
   const exitT = makeTrack(geo.exitPath)
   const exitGateS = projectOn(exitT, geo.exitGate[0], geo.exitGate[1]).s
+  /** 起身段水平最远（smoothstep 峰速 1.5 × 平均速 ≤ 走速）。 */
+  const standReach = (UNSEAT_STAND_MAX_S * walk) / 1.5
 
   let stage: RideStage = 'idle'
   let stageT = 0
@@ -398,9 +460,22 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let qOff = 0
   let blendS = 1
   let blendU = 0
+  let seatS = BLEND_MIN_S
   let gatePassed = false
   let moved = false
   let seatSlot = 0
+  /** V2 甲板高（放行那一刻读 geo.loadY；0 = 地面齐平，走旧路径）。 */
+  let deck = 0
+  /** V2 甲板落座：转身段占比与转向（0 = 旧直线过渡）。 */
+  let turnF = 0
+  let faceYaw = 0
+  let deckSeat = false
+  /** V2 离座走线（null = 旧直线过渡）、各点脚高；upWalk = 已站起在走。 */
+  let upT: Track | null = null
+  let upH: number[] = []
+  let upWalk = false
+  /** 出口通道起点的脚高（> 0 时开头同坡走下来）。 */
+  let exitH = 0
   const ctx: { stage: SeatCtx['stage']; rideT: number; slot: number } = { stage: 'seating', rideT: 0, slot: 0 }
 
   const emit = (ev: FlowEvent) => {
@@ -415,6 +490,19 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   /** 队位 k 的弧长：队头在轨道末端，k 人之后往牌坊方向退 k × 0.7 m（溢出的停在牌坊）。 */
   const slotS = (k: number) => clamp(qOff + qOnly.len - k * QUEUE_SPACING_M, qOff + ARCH_OUT_M, track.len)
 
+  /** 甲板坡：过闸段末尾抬到甲板、出口段开头从 exitH 走下来（smoothstep，峰值坡度 1:3；轨道比坡短就整条当坡）。 */
+  function lift(): number {
+    if (stage === 'gate' && deck > 0) {
+      const run = Math.min(deck * DECK_RAMP_K, track.len)
+      return run > 1e-9 ? deck * smooth(1 - (track.len - s) / run) : deck
+    }
+    if (stage === 'exit' && exitH > 0) {
+      const run = Math.min(exitH * DECK_RAMP_K, track.len)
+      return run > 1e-9 ? exitH * (1 - smooth(s / run)) : 0
+    }
+    return 0
+  }
+
   /** 沿当前轨道走向 target（限速），朝向跟走向。 */
   function walkStep(dt: number, env: RiderEnv): void {
     const s0 = s
@@ -422,7 +510,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     trackAt(track, s, tp)
     pose.x = tp.x
     pose.z = tp.z
-    pose.y = env.ground(tp.x, tp.z)
+    const g = env.ground(tp.x, tp.z)
+    const h = lift()
+    pose.y = h > 0 ? g + h : g
     const dir = Math.sign(s - s0) || (stage === 'queue' ? 1 : 0)
     if (dir) turnTo(yawOf(tp.dx * dir, tp.dz * dir), dt)
   }
@@ -452,7 +542,84 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     return blendU >= 1
   }
 
+  /** 甲板落座：前 turnF 原地转向座位，余下位置过渡到座位、朝向从面向座位转到座位朝向。 */
+  function deckSeatStep(dt: number, to: Readonly<Pose>): boolean {
+    blendU = Math.min(1, blendU + dt / blendS)
+    if (blendU < turnF) {
+      pose.yaw = wrap(from.yaw + wrap(faceYaw - from.yaw) * smooth(blendU / turnF))
+      return false
+    }
+    const k = smooth(turnF < 1 ? (blendU - turnF) / (1 - turnF) : 1)
+    pose.x = from.x + (to.x - from.x) * k
+    pose.y = from.y + (to.y - from.y) * k
+    pose.z = from.z + (to.z - from.z) * k
+    pose.yaw = wrap(faceYaw + wrap(to.yaw - faceYaw) * k)
+    return blendU >= 1
+  }
+
   const blendTime = (to: Readonly<Pose>) => clamp(Math.hypot(to.x - pose.x, to.y - pose.y, to.z - pose.z) / FLOW_BLEND_MPS, BLEND_MIN_S, BLEND_MAX_S)
+
+  /** 走线上弧长 s 处的脚高（按段线性插值，不分配）。 */
+  function upHeight(sv: number): number {
+    const t = upT!
+    const n = t.pts.length
+    if (n < 2 || t.len < 1e-9) return upH[0] ?? 0
+    const ss = clamp(sv, 0, t.len)
+    let i = 0
+    while (i < n - 2 && t.cum[i + 1] < ss) i++
+    const L = t.cum[i + 1] - t.cum[i]
+    const u = L > 1e-9 ? (ss - t.cum[i]) / L : 1
+    return upH[i] + (upH[i + 1] - upH[i]) * u
+  }
+
+  /**
+   * 离座走线：首点起身（太远就在连线上 standReach 处站起，再走过去），末点补到 exitPath[0]。
+   * 位姿离首点超过 UNSEAT_SNAP_M（NPC 的流程位姿停在上座点、不在真座位上）：改从走线上离位姿最近处接入，走余下一段。
+   */
+  function startUnseatPath(path: readonly UnseatPt[], env: RiderEnv): void {
+    let pts: XZ[] = []
+    upH = []
+    for (const p of path) {
+      pts.push([p[0], p[1]])
+      upH.push(p.length > 2 ? Math.max(0, (p as readonly [number, number, number])[2]) : 0)
+    }
+    const e0 = geo.exitPath[0]
+    const last = pts[pts.length - 1]
+    if (Math.hypot(last[0] - e0[0], last[1] - e0[1]) > 1e-3) {
+      pts.push([e0[0], e0[1]])
+      upH.push(0)
+    }
+    if (Math.hypot(pts[0][0] - pose.x, pts[0][1] - pose.z) > UNSEAT_SNAP_M && pts.length > 1) {
+      upT = makeTrack(pts)
+      const s0 = projectOn(upT, pose.x, pose.z).s
+      if (s0 > 1e-6) {
+        const h0 = upHeight(s0)
+        const tail = trackTail(upT, s0)
+        const hs = [h0]
+        for (let i = 0; i < pts.length; i++) if (upT.cum[i] > s0 + 1e-6) hs.push(upH[i])
+        pts = tail
+        upH = hs
+      }
+    }
+    const dx = pts[0][0] - pose.x
+    const dz = pts[0][1] - pose.z
+    const d = Math.hypot(dx, dz)
+    if (d > standReach) {
+      const k = standReach / d
+      pts.unshift([pose.x + dx * k, pose.z + dz * k])
+      upH.unshift(upH[0])
+    }
+    upT = makeTrack(pts)
+    upWalk = false
+    seatP.x = pts[0][0]
+    seatP.z = pts[0][1]
+    seatP.y = env.ground(seatP.x, seatP.z) + upH[0]
+    trackAt(upT, 0, tp)
+    seatP.yaw = upT.len > 1e-6 ? yawOf(tp.dx, tp.dz) : pose.yaw
+    const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
+    blendS = clamp(Math.max(Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, (1.5 * dh) / walk), UNSEAT_STAND_MIN_S, UNSEAT_STAND_MAX_S)
+    exitH = upH[upH.length - 1]
+  }
 
   function readSeat(env: RiderEnv): void {
     ctx.stage = stage === 'ride' || stage === 'landed' ? stage : 'seating'
@@ -481,6 +648,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     get slot() {
       return seatSlot
+    },
+    get seatS() {
+      return seatS
     },
     get gap() {
       return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
@@ -519,6 +689,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     admit(slot = 0) {
       if (stage !== 'queue') return false
       seatSlot = Math.max(0, Math.floor(slot))
+      deck = Math.max(0, geo.loadY ?? 0)
       const rest = trackTail(track, s)
       track = makeTrack([...rest, ...geo.board.slice(1)])
       s = 0
@@ -532,7 +703,15 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       if (!rider.canSeat(env)) return false
       readSeat(env)
       startBlend()
-      blendS = blendTime(seatP)
+      deckSeat = deck > 0
+      if (deckSeat) {
+        const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
+        faceYaw = dh > 0.25 ? yawOf(seatP.x - pose.x, seatP.z - pose.z) : seatP.yaw
+        const turnS = Math.min(DECK_TURN_MAX_S, Math.abs(wrap(faceYaw - pose.yaw)) / YAW_RATE)
+        blendS = clamp(turnS + Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, DECK_SEAT_MIN_S, DECK_SEAT_MAX_S)
+        turnF = turnS / blendS
+      } else blendS = blendTime(seatP)
+      seatS = blendS
       return emit('seat')
     },
     canUnseat(env) {
@@ -541,13 +720,20 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     unseat(env) {
       if (!rider.canUnseat(env)) return false
       startBlend()
-      const [ux, uz] = geo.exitPath[0]
-      seatP.x = ux
-      seatP.z = uz
-      seatP.y = env.ground(ux, uz)
-      const e1 = geo.exitPath[geo.exitPath.length - 1]
-      seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
-      blendS = blendTime(seatP)
+      const path = geo.unseatPath?.(seatSlot) ?? null
+      if (path && path.length) startUnseatPath(path, env)
+      else {
+        upT = null
+        const [ux, uz] = geo.exitPath[0]
+        seatP.x = ux
+        seatP.z = uz
+        const g = env.ground(ux, uz)
+        exitH = Math.max(0, geo.loadY ?? 0)
+        seatP.y = exitH > 0 ? g + exitH : g
+        const e1 = geo.exitPath[geo.exitPath.length - 1]
+        seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
+        blendS = blendTime(seatP)
+      }
       return emit('unseat')
     },
     step(dt, env) {
@@ -572,7 +758,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           return
         case 'seating': {
           readSeat(env)
-          const done = blendStep(dt, seatP)
+          const done = deckSeat ? deckSeatStep(dt, seatP) : blendStep(dt, seatP)
           if (done && (env.moving === null || env.moving)) {
             rideT = 0
             moved = env.moving === true
@@ -599,13 +785,27 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
           if (o.auto ? stageT >= NPC_PAUSE_S : stageT >= AUTO_UNSEAT_S) rider.unseat(env)
           return
         case 'unseating':
-          if (blendStep(dt, seatP)) {
-            track = exitT
+          if (upT && upWalk) {
+            // ② 沿走线按走速走到 exitPath[0]
+            s = stepToward(s, upT.len, walk, dt)
+            trackAt(upT, s, tp)
+            pose.x = tp.x
+            pose.z = tp.z
+            pose.y = env.ground(tp.x, tp.z) + upHeight(s)
+            turnTo(yawOf(tp.dx, tp.dz), dt)
+            if (s < upT.len - 1e-6) return
+          } else if (!blendStep(dt, seatP)) return
+          else if (upT) {
+            // ① 起身到位，下一帧起沿线走
+            upWalk = true
             s = 0
-            target = exitT.len
-            gatePassed = false
-            emit('platform')
+            if (upT.len > 1e-6) return
           }
+          track = exitT
+          s = 0
+          target = exitT.len
+          gatePassed = false
+          emit('platform')
           return
         case 'exit':
           walkStep(dt, env)

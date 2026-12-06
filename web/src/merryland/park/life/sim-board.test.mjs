@@ -10,7 +10,7 @@ import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf } from '../dress/enclosure.ts'
-import { createRider, FLOW_BLEND_MPS, rideDuration, rideMovingHook } from '../play/ride-flow.ts'
+import { createRider, rideDuration, rideMovingHook } from '../play/ride-flow.ts'
 import { createKartNpcHook, kartNpcMoving, kartOfSlot } from '../rides/europe.kart/npc.ts'
 import { KART_RIDE_COUNTDOWN_S, kartRidePoseSlot, kartRideWait, kartSlotDuration, kartSlotWait } from '../lands/europe/kart.ts'
 import { boatMatrix, cruiseSession } from '../rides/mantuoluo.cruise/seat.ts'
@@ -28,18 +28,14 @@ const SETTLE_F = Math.round(0.8 / DT)
 const src = f => readFileSync(new URL(f, import.meta.url), 'utf8')
 
 /**
- * 仿 flow-session 的玩家：上座那一刻按 ride-flow blendTime 记落座时长 seatS，seating 段 stageT 满 seatS = 坐稳（settled）。
+ * 仿 flow-session 的玩家：上座那一刻取 rider.seatS（ride-flow 本次落座过渡时长），seating 段 stageT 满 seatS = 坐稳（settled）。
  * seat(o, ctx) 写座位（眼位）；返回 { rider, settled() }。
  */
 function playerRider(geo, rideS, seat) {
-  const at = { x: 0, y: 0, z: 0 }
   let seatS = 0.8
   const env = {
     seat(o, ctx) {
       seat(o, ctx)
-      at.x = o.x
-      at.y = o.y
-      at.z = o.z
       return true
     },
     moving: null,
@@ -47,8 +43,8 @@ function playerRider(geo, rideS, seat) {
   }
   const rider = createRider(geo, {
     rideS,
-    onEvent: (ev, _st, pose) => {
-      if (ev === 'seat') seatS = Math.min(5, Math.max(0.8, Math.hypot(at.x - pose.x, at.y - pose.y, at.z - pose.z) / FLOW_BLEND_MPS))
+    onEvent: ev => {
+      if (ev === 'seat') seatS = rider.seatS
     },
   })
   return { rider, env, settled: () => rider.stage === 'seating' && rider.stageT >= seatS - 1e-6 }
@@ -450,15 +446,16 @@ test('卡丁车玩家（挂钩子）：玩家与 NPC 同帧问同一座位只问
   }
 })
 
-test('落座过渡时长：flow-session 判坐稳用的上下限 / 速度与 ride-flow blendTime 一致（按时长判，不按离座位多近）', () => {
+test('落座过渡时长：flow-session 判坐稳用 Rider 报的 seatS（= ride-flow blendTime / 台面落座时长，按时长判，不按离座位多近）', () => {
   const rf = src('../play/ride-flow.ts')
   assert.match(rf, /\nconst BLEND_MIN_S = 0\.8\n/)
   assert.match(rf, /\nconst BLEND_MAX_S = 5\n/)
   assert.match(rf, /const blendTime = \(to: Readonly<Pose>\) => clamp\(Math\.hypot\(to\.x - pose\.x, to\.y - pose\.y, to\.z - pose\.z\) \/ FLOW_BLEND_MPS, BLEND_MIN_S, BLEND_MAX_S\)/)
+  // V2 上下客框架：落座时长由 Rider 自己报（seatS = 本次 seating 的 blendS），flow-session 直接拿，不再另算一遍
+  assert.match(rf, /seatS = blendS/)
+  assert.match(rf, /get seatS\(\)/)
   const fs = src('../flow-session.ts')
-  assert.match(fs, /\nconst SEAT_BLEND_MIN_S = 0\.8\n/)
-  assert.match(fs, /\nconst SEAT_BLEND_MAX_S = 5\n/)
-  assert.match(fs, /Math\.hypot\(seatV\.x - pose\.x, seatV\.y - pose\.y, seatV\.z - pose\.z\) \/ FLOW_BLEND_MPS/)
+  assert.match(fs, /seatS = r\.seatS/)
   assert.match(fs, /settled = st === 'seating' && rider\.stageT >= seatS - 1e-6\n/)
   assert.match(fs, /flowPlayerMoving\?\.\(cur\.spec\.id, rider, settled, clock\)/)
 })
