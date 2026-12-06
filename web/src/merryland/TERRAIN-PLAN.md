@@ -713,9 +713,25 @@
 - 锥脚一圈原来只有碰撞（§20），站陡坎下沿碰上去是空气墙。改成渲染一圈玄武岩矮墙（并进 walls 网格，`basalt` 色，0 新 DC），步道豁口两端带端盖；`FOOT_RUN` 1 → 0.3：碰撞盒只伸到台沿外 0.3 m，和看得见的墙对齐。
 - 取舍：矮墙 +358△（两档都画）；没把碰撞线挪到视觉陡处（要改锥台剖面、连带步道削坡）。代价是锥脚多一圈深色线，远看锥体底边更硬。
 
+### 8. 第 29 号标准验收机位：火山观景台 → 全园（调度台追加；`contract.ts`、`types.ts` 只动机位行；`6d9e5132`）
+
+- 落位：新表 `MLD_SHOTS_VISTA`（1 格），追加在 `shot(n)` 实读的 `MLD_SHOTS_PROBE_28` 末尾 = 29 号。没按字面加进 `MLD_SHOTS_ALL`：那张表是 1–9，`MLD_SHOTS_PROBE = [...ALL, ...SAMPLE]`，加进去 10–28 全部顺移一号（`sample-r1b5.test` 锁 16、`dress/solve.ts` SHOT_EYES 与 `queue-maze.test` 也读它）。表名沿用 `_28`（`core/park.ts` 读它、本单禁改）。
+- 机位：人站台面东北段，锥心 (38, 88) 方位 47°、离心 6 m（东架投币望远镜 54° 左侧 0.75 m），朝 47° 看出去；吊臂 6、俯 0.06（相机在火山口上空，口沿矮墙在画下沿）。选向：临时构建在台顶 10° / 20° / 30° / 40° / 47° / 62° / 72° 七向（另 3 个吊臂 / 俯仰变体）逐个 `shot` 等 pending = 0 实测，47° 与 62° 视锥内转动设施最多（9 个：轰天雷、梦幻旅程、高空飞翔、惊声尖叫、海盗船、旋转木马等），47° 左半还有欧洲岛城堡与海盗船，62° 右半被南太平洋岛厅大屋顶占掉，取 47°；吊臂 8 / 俯 0.12 相机抬高后大设施顶部出画（设施数 6–8），不取。候选原图 `/Users/pan-work/z-rubbish/mld-v2-hudterr/shot29/cand/sheet.jpg`。
+- 不换解：lands 摆件避让（`placing.SHOT_CAMS`）读 `MLD_SHOTS_PROBE_28`，新相机会进去——10 个候选机位全加上时，pacific / pirate / europe / mantuoluo / west / dream spec、gate 步道摆件、过山车墩共 65 个导出逐个 sha1 与改前相同（`dream / west landmarks` 两个 node 直接 import 不了，离火山 150 m 以上不受影响）；`dress/solve.ts` 不读新表。
+- 单测：`lands-r1b6b` / `r1b6c` 机位数 28 → 29；`volcano-path.test` 加 1 条（第 29 号 = `MLD_SHOTS_VISTA[0]`、落在观景台台面且可走、视线朝台外、离望远镜留角色半径、吊臂相机在火山口上空）。
+- 预算（终版 `mld-v2-hudterr-f29`）：调度台 `b1340/sweep.mjs` 原样复制改构建名，双档扫 29 机位（`shot29/budget-f29.json`）：29 号桌面 77 DC / 245,123△、移动 43 / 109,927；同构建单拍 29 号等 pending = 0 后取 3 次（`shot29/final/shot29.json`）：桌面 84 / 266,987、84 / 266,187、87 / 267,604，移动 43 / 102,901、43 / 102,873、43 / 102,817。整园峰值不变：桌面 276,928△（机位 9）/ 88 DC（机位 2），移动 140,984△（机位 14）/ 52 DC（机位 2）；1–28 与 `budget-final.json` 逐机位差桌面 −1 ~ +1 DC / −1.1k ~ +1.9k△、移动 −2 ~ +1 DC / −0.4k ~ +0.5k△（动态噪声）；两档 console 0 报错。台顶 29 号等稳后桌面 87 DC 已贴近整园 DC 峰（88）、离上限 95 / 280k 还有 8 DC / 12k△，以后台顶加东西要先看这一格。截图 `shot29/final/shot29-{desktop,mobile}.png`。
+- Carbon 快审（`6d9e5132`）：「可合入」，无建议；原文 `/Users/pan-work/z-rubbish/mld-v2-hudterr/agy/out-review-shot29.txt`。
+
+### 观景台同机位「+21 DC」复测（调度台追问）
+
+- 结论：不是流式没加载完，也不是本单多画了东西——拼图修前那格的读数配错了图。修前格的图是 05:09 补拍（`deck-base-desktop`，落位 (32.5, 90.5)，读数 62 / 191,226 与 68 / 207,817），而 `cmp/mk.py` 读数取的是 04:52 旧版 acc 脚本那一轮（`acc-base-desktop.log`：49 / 157,701，`getState` 落位 (52.53, 99.53)、离地 3.4 m，人在锥坡上不在台上；05:00 改脚本落位后补拍，拼图没换读数）。移动档同理（修前格 33 / 94,606 也来自那一轮），所以移动只差 +3。
+- 同一修前构建（`mld-v2-hudterr-base`）与修后构建（`mld-v2-hudterr-f`）、同一机位 (32.5, 90.5)、等 pending = 0 再 3 s，各取 3 次（`deckcmp/deckcmp.json`）：修前 69 / 208,435、69 / 208,435、68 / 207,817；修后 70 / 210,177、71 / 210,619、70 / 210,001 → +1 ~ +2 DC、+1.7k△。分帧：主画面 52 → 54 call、155,650 → 157,372△；倒影 10 → 10 call、35,576 → 35,986△；阴影 7 → 7 call、17,209 → 17,261△；三次 yieldStage 0、pressure 1。按 05:00 版 acc 脚本原样重放（同一顺序拍完前面各机位再上台，`deckcmp/repro-*.log`）：修前 70 / 221,542 ×2，修后 69–71 / 221,784–222,844（首拍 62 / 204,745 是低谷帧）。
+- 视锥内分网格差（修后多出来的，3 次平均）：`mld-crowd-glol-baked-2` +1 网格 / +878△、`mld-crowd-glol-baked-5` +1 / +440△（步道进图后有游客上步道 / 台面，人群烘焙变体多两组 → +2 DC，动态）、`mld-shore-walls` +410△（§21-7 锥脚矮墙 + §21-6 端盖，并进 walls 网格不加 DC；倒影里同一份 +410）、`mld-crowd-shadow` +6△、`mld-terrain` −12△。其余网格逐个相同。
+- 已改拼图：`mk.py` 修前读数补读 `deck-base-*.log`，`cmp/compare-hudterr.jpg` 观景台格现为 桌面 62 / 191,226 → 70 / 222,198、移动 37 / 94,634 → 36 / 91,811（同一次补拍的下一帧桌面 68 / 207,817）。
+
 ### 自检
 
-- `npx tsc -p web --noEmit` 0 错；`mld.sh test` 918 条过 916：不过的 2 条是同一条 `life/follow-r1b6c.test.mjs`「人群跟随：平时只往视野外挪人」（tap 记两次，根因与建议 diff 见遗留；`life/*` 本单禁改）；`mld.sh build` OK（`http://127.0.0.1:4250/mld-v2-hudterr/?merryland=park&verify`）。
+- 第 29 号机位提交后（含调度台 `d60c92ae`）：`mld.sh build` 带 tsc 0 错，`mld.sh test` 919 条全过。此前：`npx tsc -p web --noEmit` 0 错；`mld.sh test` 918 条过 916：不过的 2 条是同一条 `life/follow-r1b6c.test.mjs`「人群跟随：平时只往视野外挪人」（tap 记两次，根因与建议 diff 见遗留；`life/*` 本单禁改）；`mld.sh build` OK（`http://127.0.0.1:4250/mld-v2-hudterr/?merryland=park&verify`）。
 - 预算（双档 28 机位 + 火山 4 机位 + 两处游戏视角，终版构建 `mld-v2-hudterr-f`，`/Users/pan-work/z-rubbish/mld-v2-hudterr/budget-final.json`；同脚本扫基线 `budget-base.json`，基线 feat 04693f7c 与 4c857945 运行时等价——两者只差 plan.test 与文档）：桌面峰值 276,883△（机位 9）/ 88 DC（机位 2），基线 275,832 / 91 → +1,051△、−3 DC；移动峰值 140,981△（机位 14）/ 52 DC，基线 140,430 / 52 → +551△、0 DC。在本单额度（桌面 ≤ +1,500、移动 ≤ +600）与整园上限（桌面 95 DC / 280k、移动 60 / 160k）内。静态网格增量 +396△（矮墙端盖 +52、锥脚矮墙 +358、地形三角 −14），0 新 DC。逐机位桌面 −14.6k ~ +12.4k△ / ±7 DC、移动 −1.4k ~ +1.3k△ / −1 ~ +2 DC 是动态噪声（人群近 / 中层实例、设施转动、提示框；28 机位平均差桌面 +46△、移动 +269△）。火山 4 机位（桌面 / 移动，DC / △）：步道口 66 / 202,620 与 37 / 96,252，半山腰 57 / 196,319 与 40 / 102,994，观景台东北 78 / 238,426 与 43 / 104,951，陡坎下沿 49 / 165,499 与 33 / 94,788。终版扫描同时跑 `perf-plan.sh`：`PERF_PLAN pass idle=56.2% waited=600s hot_ms=17.12,19.10,17.78`。
 - console 两档 0 报错、钩子在。
 
@@ -733,7 +749,7 @@
 
 ### 遗留
 
-- `life/follow-r1b6c.test.mjs`「人群跟随：平时只往视野外挪人」在本分支不过（`jumps > 0`「慢走期间应有人被挪过来」）。根因是断言吃随机余量：marcoPlaza 起点 90 m 内人数基线 36 = want（排队缺口挪 1 人，174 m 外），本单 37 > want（0 人）——B40 节拍 / 步道进图改了目的地分布；同测换起点：dreamCastle 基线 2 次 / 本单 4 次，carousel 0 / 3。`life/*` 本单禁改，建议 diff（life 会话处理）：`const a = [MLD_SITES.dreamCastle.x, MLD_SITES.dreamCastle.z]`，或几个起点 `jumps` 求和再断言 > 0。
+- （已由调度台 `d60c92ae` 改成几个起点 `jumps` 合计，本分支现全过）`life/follow-r1b6c.test.mjs`「人群跟随：平时只往视野外挪人」在本分支不过（`jumps > 0`「慢走期间应有人被挪过来」）。根因是断言吃随机余量：marcoPlaza 起点 90 m 内人数基线 36 = want（排队缺口挪 1 人，174 m 外），本单 37 > want（0 人）——B40 节拍 / 步道进图改了目的地分布；同测换起点：dreamCastle 基线 2 次 / 本单 4 次，carousel 0 / 3。`life/*` 本单禁改，建议 diff（life 会话处理）：`const a = [MLD_SITES.dreamCastle.x, MLD_SITES.dreamCastle.z]`，或几个起点 `jumps` 求和再断言 > 0。
 - 观景台上台 NPC：桌面能上但少——实机蹲守第 1 次 4 min 台上 0 人，第 2 次约 3 min 抓到 2 人（`shots/new/deck-npc-desktop.png`）；移动档蹲守 4 min 0 人（离线 sim 同：桌面 8–31% 时刻台上 ≥ 1 人、移动 0）。要稳定上台得动 `life/*` 目的地权重（禁改）。建议：crowd 目的地对 `vista` 节点的 linger 权重 ×3，或 pacific `crowd.linger` 加台面三点（离线变体桌面 16%，移动仍 0——移动档人少，台面要占 1 / 120 的目的地才见得到人）。
 - 台阶侧沿：dream-grand 东侧沿 (221, −31.6) 0.2785、西侧沿 (214.85, −31.9) 0.2532 的侧沿落差（见 §21-4），需要台阶颊墙或侧坡收口（`relief.ts` 台阶剖面），不在本单范围。
 - 离园解绑认领表（Carbon 第 1 轮建议 2）：需在 `core/park.ts` dispose 里 `unbindZoneClaims(b.extra)`（`collision.ts` 加按实例解绑），本单禁改 `core/park.ts`；现状残留绑定指向已清空的表，行为等同解绑。
