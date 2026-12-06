@@ -624,10 +624,10 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   }
   // The terrain below a graded bore follows its carriageway. Track-bed slopes,
   // masts and fences above it are supported by the tunnel roof.
-  const bores=shoulderPlanes?.length?stationCuts?.filter(([ax,az,bx,bz,,,,open,footprint])=>
-    !open&&!footprint&&shoulderPlanes.some(([x,z,u,v])=>
-      Math.abs(x-ax)+Math.abs(z-az)<1e-6 && (u-x)*(bx-ax)+(v-z)*(bz-az)>0 &&
-      Math.abs((u-x)*(bz-az)-(v-z)*(bx-ax))<1e-6)):undefined
+  const shoulderCut=([ax,az,bx,bz]:readonly [number,number,number,number,...unknown[]])=>!!shoulderPlanes?.some(([x,z,u,v])=>
+    Math.abs(x-ax)+Math.abs(z-az)<1e-6 && (u-x)*(bx-ax)+(v-z)*(bz-az)>0 &&
+    Math.abs((u-x)*(bz-az)-(v-z)*(bx-ax))<1e-6)
+  const bores=shoulderPlanes?.length?stationCuts?.filter(cut=>!cut[7]&&!cut[8]&&shoulderCut(cut)):undefined
   const railSupport=bores?.length||coveredRoads?.length?(x:number,z:number)=>{
     let height=railGround(x,z)
     for(const [ax,az,bx,bz,width,ay,by] of bores??[]){
@@ -654,9 +654,9 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     box(x,y,z,w,h,d,yaw,tint)
     sleepers.push(...mats.splice(-16));sleeperColors.push(...cols.splice(-3))
   }
-  const openRailBores=!shoulderPlanes?.length&&stationCuts?.length&&rails.length
+  const openRailBores=stationCuts?.length&&rails.length
     ? stationCuts
-      .filter((cut):cut is [number,number,number,number,number,number,number,boolean]=>!cut[7]&&!cut[8])
+      .filter((cut):cut is [number,number,number,number,number,number,number,boolean]=>!cut[7]&&!cut[8]&&!shoulderCut(cut))
       .map(([ax,az,bx,bz,width,ay,by])=>{
         const len=Math.hypot(bx-ax,bz-az)
         const pad=width<5?width+4:width
@@ -698,7 +698,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         if(hi-lo<1e-4)continue
         const tm=(lo+hi)/2,am=along0+tm*alongD,ym=y0+tm*dy
         if(ym<bore.ay+(bore.by-bore.ay)*Math.min(1,Math.max(0,am/bore.len))+3.5)continue
-        spans.push([lo,hi])
+        spans.push([lo<=1e-3?0:lo,hi>=1-1e-3?1:hi])
       }
       if(!spans.length)return [section]
       spans.sort((p,q)=>p[0]-q[0])
@@ -708,9 +708,15 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         else merged[merged.length-1][1]=Math.max(merged[merged.length-1][1],hi)
       }
       const makePart=(t0:number,t1:number,isBridge:boolean):RailSection=>[
-        Math.round(ax+(bx-ax)*t0),Math.round(az+(bz-az)*t0),Math.round(ay+(by-ay)*t0),
-        Math.round(ax+(bx-ax)*t1),Math.round(az+(bz-az)*t1),Math.round(ay+(by-ay)*t1),
-        Math.round(chainage+segLenCm*t0),isBridge?(flags|1):flags,...rest,
+        t0===0?ax:Math.round(ax+(bx-ax)*t0),
+        t0===0?az:Math.round(az+(bz-az)*t0),
+        t0===0?ay:Math.round(ay+(by-ay)*t0),
+        t1===1?bx:Math.round(ax+(bx-ax)*t1),
+        t1===1?bz:Math.round(az+(bz-az)*t1),
+        t1===1?by:Math.round(ay+(by-ay)*t1),
+        t0===0?chainage:Math.round(chainage+segLenCm*t0),
+        isBridge?(flags|1):flags,
+        ...rest,
       ] as RailSection
       const parts:RailSection[]=[]
       let cur=0
