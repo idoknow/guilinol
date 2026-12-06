@@ -11,6 +11,7 @@
 import * as THREE from 'three'
 import { PIRATE_CYCLE } from '../../life/ride-phase.ts'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
 
 /** 船体参数（rides.ts 同名常量的镜像）。 */
 export const SHIP_ROW_X = [1.5, 3.1, 4.7, 6.3] as const
@@ -30,6 +31,13 @@ const WALK_MPS = 2.6
 const FAST_MPS = 4.5
 const MIN_DUR_S = 0.9
 const LOOK_M = 1.6
+/** 下客通道起点世界 xz：镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
+export const SHIP_UNSEAT_EXIT: readonly [number, number] = [77.2481, -24.8321]
+/** 离座走线（平台局部系）：舷边内侧 z、船与高台之间空隙 z、−x 半边下坡起折 x、眼位相对该排船底高度。 */
+const UNSEAT_HULL_Z = 2.4
+const UNSEAT_GAP_Z = 2.98
+const UNSEAT_SLOPE_X = 1.5
+const SEAT_EYE_H = 0.42 + 0.75
 
 export interface ShipSeatRef {
   /** 排号 0..3（离船心由近到远）。 */
@@ -109,6 +117,18 @@ interface Walk {
   end0: THREE.Vector3
 }
 
+interface ShipBound {
+  readonly pose: (t: number, out: THREE.Matrix4) => void
+  readonly plat: THREE.Matrix4
+  readonly inv: THREE.Matrix4
+  readonly keel: number
+  readonly list: readonly ShipSeatRef[]
+  lastT: number
+}
+
+/** 最近一次 shipSeat 登记的实例（片区每档只登记一次）。 */
+let bound: ShipBound | null = null
+
 /**
  * 片区登记用。pose = 船体姿态（rest × Rz(angle)）；plat = 摆架底座局部 → 世界（平台局部系）；keel = 龙骨 y（枢轴起算）；
  * load = 上座点世界 xz（flow 规划；null = 不走台阶，直接贴座）。
@@ -159,7 +179,11 @@ export function shipSeat(
     return { path, cum, len, t0: t, dur, lastT: t, end0 }
   }
 
+  const state: ShipBound = { pose, plat: plat.clone(), inv, keel, list, lastT: NaN }
+  bound = state
+
   return (t, seat, fwd, ctx) => {
+    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
     const ref = shipSeatFor(list, slot)
@@ -193,4 +217,41 @@ export function shipSeat(
     fwd.copy(liveF).normalize().multiplyScalar(1 - k).addScaledVector(dir, k)
     return true
   }
+}
+
+/** V2 离座走线：停稳座位 → 舷边内 → 船与高台空隙 → （−x 排先往东留足下坡段）→ 空隙下坡至 E0 同 x → 出口通道起点。 */
+export function shipUnseatPath(slot: number): readonly UnseatPt[] | null {
+  if (!bound || !Number.isFinite(bound.lastT)) return null
+  const { pose, plat, inv, keel, list, lastT } = bound
+  const ref = shipSeatFor(list, slot)
+  const local = shipSeatLocal(ref, keel)
+  const m = new THREE.Matrix4()
+  pose(lastT, m)
+  const eyeW = new THREE.Vector3(local.eye[0], local.eye[1], local.eye[2]).applyMatrix4(m)
+  const eyeL = eyeW.clone().applyMatrix4(inv)
+  const hj = Math.max(0, eyeL.y - SEAT_EYE_H)
+  const xr = eyeL.x
+  const e0L = new THREE.Vector3(SHIP_UNSEAT_EXIT[0], 0, SHIP_UNSEAT_EXIT[1]).applyMatrix4(inv)
+  const v = new THREE.Vector3()
+  const toW = (x: number, z: number, h: number): readonly [number, number, number] => {
+    v.set(x, 0, z).applyMatrix4(plat)
+    return [v.x, v.z, h]
+  }
+  const mid: readonly (readonly [number, number, number])[] = [
+    [eyeW.x, eyeW.z, hj],
+    toW(xr, UNSEAT_HULL_Z, hj),
+    toW(xr, UNSEAT_GAP_Z, hj),
+    toW(Math.max(xr, UNSEAT_SLOPE_X), UNSEAT_GAP_Z, hj),
+    toW(e0L.x, UNSEAT_GAP_Z, 0),
+  ]
+  const end: readonly [number, number, number] = [SHIP_UNSEAT_EXIT[0], SHIP_UNSEAT_EXIT[1], 0]
+  const out: (readonly [number, number, number])[] = []
+  for (const p of mid) {
+    const prev = out[out.length - 1]
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= 1e-3) out.push(p)
+  }
+  const prev = out[out.length - 1]
+  if (!prev || Math.hypot(end[0] - prev[0], end[1] - prev[1]) >= 1e-3) out.push(end)
+  else if (out.length > 1) out[out.length - 1] = end
+  return out
 }

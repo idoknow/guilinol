@@ -20,6 +20,7 @@ import { PIRATE_CYCLE, pirateAngle, rideHeightK } from '../../life/ride-phase.ts
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
+import { shipUnseatPath } from './seat.ts'
 
 type XZ = readonly [number, number]
 
@@ -487,5 +488,5 @@ function mount(ctx: ModCtx): ModInstance {
 
 export const PIRATE_SHIP_CYCLE_S = PIRATE_CYCLE.cycle
 
-const mod: ParkMod = { id: RIDE_ID, flow, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: shipUnseatPath }, mount }
 export default mod

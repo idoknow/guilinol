@@ -20,6 +20,7 @@ import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import type { XZ } from '../../survey.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
+import { coasterUnseatPath } from './seat.ts'
 import {
   PHOTO_FOAM, PHOTO_SEA, PHOTO_SKY, SCREEN_BLINK, SCREEN_DIM, drawHeightTiki, drawParasol, drawPhotoKiosk, drawShrub, drawSplashCam, drawTorch,
   type ScreenParts,
@@ -270,5 +271,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const coasterMod: ParkMod = { id: RIDE_ID, flow, mount }
+const coasterMod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: coasterUnseatPath }, mount }
 export default coasterMod
