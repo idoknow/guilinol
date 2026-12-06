@@ -18,9 +18,62 @@ mirrorTarget.texture.colorSpace = THREE.SRGBColorSpace
 const textureMatrix = new THREE.Matrix4()
 const body = {value:new THREE.Color()}, sunLight = {value:new THREE.Color()}
 
+const swimPosUniform = {value: new THREE.Vector4(0, 0, 0, 0)}
+const swimFlowUniform = {value: new THREE.Vector2(0, 0)}
+const swimWakeUniform = {
+  value: [
+    new THREE.Vector4(0, 0, 9, 0),
+    new THREE.Vector4(0, 0, 9, 0),
+    new THREE.Vector4(0, 0, 9, 0),
+    new THREE.Vector4(0, 0, 9, 0),
+  ],
+}
+let swimWakeIdx = 0
+let swimWakeLastX = Infinity
+let swimWakeLastZ = Infinity
+let swimWakeLastMs = 0
+
+/**
+ * IDOK-951: zero-allocation interactive ripple/wake & river-flow feed into the planar water shader.
+ * When `strength <= 0`, the shader skips the ripple loop via a uniform branch (0 extra GPU work on land).
+ */
+export function setSwimWaterRipple(x: number, y: number, z: number, strength: number, flowX = 0, flowZ = 0) {
+  const s = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 0))
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : 0
+  const dt = swimWakeLastMs > 0 ? Math.min(0.1, Math.max(0, (nowMs - swimWakeLastMs) / 1000)) : 0
+  swimWakeLastMs = nowMs
+
+  for (let i = 0; i < 4; i++) {
+    const w = swimWakeUniform.value[i]
+    if (w.w > 0.005) {
+      w.z += dt
+      w.w = Math.max(0, w.w - dt * 0.52)
+    }
+  }
+
+  swimPosUniform.value.set(x, y, z, s)
+  swimFlowUniform.value.set(flowX, flowZ)
+
+  if (s > 0.05) {
+    const movedSq = (x - swimWakeLastX) ** 2 + (z - swimWakeLastZ) ** 2
+    if (movedSq >= 0.85 * 0.85 || !Number.isFinite(swimWakeLastX)) {
+      const slot = swimWakeUniform.value[swimWakeIdx]
+      swimWakeIdx = (swimWakeIdx + 1) & 3
+      slot.set(x, z, 0, Math.min(1, s * 0.95))
+      swimWakeLastX = x
+      swimWakeLastZ = z
+    }
+  } else {
+    swimWakeLastX = Infinity
+    swimWakeLastZ = Infinity
+  }
+}
+
 export const waterMaterial = new THREE.ShaderMaterial({
-  fog:true, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
-  uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0}}]),
+  fog:true, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
+  uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{
+    tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0},
+  }]),
   vertexShader:`uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_vertex>
     void main(){
@@ -35,16 +88,19 @@ export const waterMaterial = new THREE.ShaderMaterial({
       #include <fog_vertex>
     }`,
   fragmentShader:`uniform sampler2D tMirror; uniform vec3 uBody; uniform vec3 uSunLight; uniform vec3 uSun;
-    uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady; varying vec4 vProj; varying float vMismatch;
+    uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady;
+    uniform vec4 uSwimPos; uniform vec2 uSwimFlow; uniform vec4 uSwimWake[4];
+    varying vec4 vProj; varying float vMismatch;
     #include <fog_pars_fragment>
     float rh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
     vec2 wave(vec2 p, vec2 d, float f, float a, float s){ float k = dot(p, d) * f + uTime * s; return d * (a * f * cos(k)); }
     void main(){
       vec2 p = vFogWorld.xz;
       float dist = length(vFogWorld - cameraPosition);
-      // Calm 漓江: long slow swells plus fine wind ripples, faded out before they alias.
+      // Calm 漓江: long slow swells plus fine wind ripples, subtly advected by downstream river flow.
+      vec2 fp = p - uSwimFlow * (uTime * 1.35);
       vec2 g = wave(p, normalize(vec2(1.0, .3)), .21, .06, .55) + wave(p, normalize(vec2(-.45, 1.0)), .37, .035, .8)
-             + wave(p, normalize(vec2(.7, -.8)), 1.3, .009, 1.7) + wave(p, normalize(vec2(-.9, -.2)), 2.9, .004, 2.6);
+             + wave(fp, normalize(vec2(.7, -.8)), 1.3, .009, 1.7) + wave(fp, normalize(vec2(-.9, -.2)), 2.9, .004, 2.6);
       float fine = 1.0 - smoothstep(.15, .9, fwidth(p.x) + fwidth(p.y));
       g *= mix(.35, 1.0, fine);
       // Rain: expanding rings in a jittered 1.6 m grid.
@@ -58,14 +114,54 @@ export const waterMaterial = new THREE.ShaderMaterial({
           g += (dv / max(d, 1e-3)) * ring * .22 * uRain * fine;
         }
       }
-      vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+      // IDOK-951: real-time concentric swimmer ripples & trailing V-wake distortion + foam crest.
+      float swimFoam = 0.0;
+      if (uSwimPos.w > .01) {
+        vec2 sd = p - uSwimPos.xz;
+        float sr = length(sd);
+        if (sr < 7.5) {
+          float envR = exp(-sr * .58) * uSwimPos.w;
+          float sw = sin(sr * 9.5 - uTime * 7.2);
+          g += (sd / max(sr, .05)) * sw * .24 * envR * fine;
+          swimFoam += smoothstep(.55, .98, sw) * exp(-sr * 1.05) * uSwimPos.w * .34;
+        }
+        for (int i = 0; i < 4; i++) {
+          vec4 wk = uSwimWake[i];
+          if (wk.w > .01) {
+            vec2 wd = p - wk.xy;
+            float wr = length(wd);
+            float rad = .35 + wk.z * 2.1;
+            float band = exp(-abs(wr - rad) * 4.2) * wk.w;
+            if (band > .01) {
+              g += (wd / max(wr, .05)) * sin((wr - rad) * 14.0) * .16 * band * fine;
+              swimFoam += band * .22;
+            }
+          }
+        }
+      }
       vec3 v = normalize(cameraPosition - vFogWorld);
+      if (!gl_FrontFacing) {
+        vec3 nUp = normalize(vec3(g.x * 1.6, -1.0, g.y * 1.6));
+        float upDot = clamp(dot(nUp, v), 0.0, 1.0);
+        float windowMask = smoothstep(.18, .66, upDot);
+        float caustic = pow(clamp(.5 + .5 * sin((p.x + p.y) * 2.4 + uTime * 2.8) * cos((p.x - p.y) * 1.9 - uTime * 2.1), 0.0, 1.0), 3.0);
+        vec3 deepWater = mix(vec3(.07, .29, .28), vec3(.03, .10, .12), uNight);
+        vec3 skyThrough = mix(vec3(.32, .68, .66), uHorizon * .88 + vec3(.14, .28, .26), .45) * (1.0 - uNight * .72);
+        vec3 underCol = mix(deepWater, skyThrough, windowMask * .86);
+        underCol += vec3(.22, .52, .48) * caustic * (.25 + .45 * windowMask) * (1.0 - uNight * .75);
+        underCol += uSunLight * pow(max(dot(reflect(-v, nUp), -uSun), 0.0), 38.0) * .72 * windowMask;
+        gl_FragColor = vec4(underCol, 1.0);
+        #include <fog_fragment>
+        return;
+      }
+      vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
       float cosT = clamp(dot(n, v), 0.0, 1.0);
       float fresnel = mix(.3, 1.0, pow(1.0 - cosT, 3.0)) * (1.0 - .25 * uRain);
       vec2 uv = vProj.xy / vProj.w + n.xz * (.035 + .05 * uRain) * mix(1.0, .35, smoothstep(60.0, 900.0, dist));
       vec3 refl = texture2D(tMirror, clamp(uv, .001, .999)).rgb;
       refl = mix(refl, mix(uHorizon, uBody, .35), max(vMismatch, 1.0 - uMirrorReady));
       vec3 col = mix(uBody, refl, fresnel * .94);
+      col = mix(col, mix(vec3(.88, .96, .94), uBody, .28 + uNight * .55), clamp(swimFoam, 0.0, .32));
       // Sun / moon glitter on the ripples.
       float spec = pow(max(dot(reflect(-v, n), uSun), 0.0), 220.0);
       col += uSunLight * spec * 1.4;
@@ -73,7 +169,13 @@ export const waterMaterial = new THREE.ShaderMaterial({
       #include <fog_fragment>
     }`,
 })
-Object.assign(waterMaterial.uniforms,atmo,{uBody:body,uSunLight:sunLight})
+Object.assign(waterMaterial.uniforms,atmo,{
+  uBody:body,
+  uSunLight:sunLight,
+  uSwimPos:swimPosUniform,
+  uSwimFlow:swimFlowUniform,
+  uSwimWake:swimWakeUniform,
+})
 waterMaterial.uniforms.tMirror.value = mirrorTarget.texture
 waterMaterial.uniforms.textureMatrix.value = textureMatrix
 

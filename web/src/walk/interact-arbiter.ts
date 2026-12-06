@@ -28,6 +28,7 @@ export type InteractionActionKind =
   | 'mount_vehicle'
   | 'damaged_vehicle'
   | 'board_boat'
+  | 'climb_shore'
 
 export interface VehicleCandidateSnapshot {
   kind: 'car' | 'bike' | 'bicycle'
@@ -90,6 +91,7 @@ export interface InteractionContext {
   nearVehicle: VehicleCandidateSnapshot | null
   nearDamagedVehicle?: VehicleCandidateSnapshot | null
   nearBoat: BoatCandidateSnapshot | null
+  nearSwimShore?: {label: string; distance: number} | null
 }
 
 export interface InteractionDecision {
@@ -143,6 +145,16 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       label,
       disabled: false,
       ...(softHint ? {softHint} : {}),
+    }
+  }
+
+  // Priority 2.5: Swimming near a climbable embankment / dock -> climb onto dry shore
+  if (ctx.nearSwimShore) {
+    return {
+      priority: 2,
+      action: 'climb_shore',
+      label: ctx.nearSwimShore.label,
+      disabled: false,
     }
   }
 
@@ -292,6 +304,7 @@ export interface InteractArbiterCallbacks {
   onTalkOfficer?: () => void
   onWhistleCite?: () => void
   onVehicleOrBoatInteract: () => void
+  onSwimClimbShore?: () => void
   onDamagedVehicleInteract?: () => void
   onSoftHint?: (text: string) => void
   onDecisionChange?: (decision: InteractionDecision) => void
@@ -382,6 +395,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     }
     if (decision.action === 'whistle_cite') {
       callbacks.onWhistleCite?.()
+      return decision
+    }
+    if (decision.action === 'climb_shore') {
+      callbacks.onSwimClimbShore?.()
       return decision
     }
     if (decision.action === 'damaged_vehicle') {
