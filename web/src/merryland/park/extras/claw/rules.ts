@@ -5,6 +5,7 @@
  * → carry（回出口）→ open（松手，娃娃掉进出口 = 抓中）→ done。
  * 机器局部系：原点 = 娃娃堆底面中心；+x 右、+z 朝玩家；y 向上。爪高 drop ∈ 0（顶）..1（贴堆）。
  */
+import type { GlolPlayLink } from '../../play/glol-link.ts'
 
 export const CLAW = {
   aimS: 20,
@@ -346,52 +347,29 @@ export function createClaw(opts: { seed: number; dolls: number }): ClawGame {
   return game
 }
 
-/** 钱包：奖券 = 共用钱包余额 − 本机已花（glol-link 没有扣券接口）；每次入园首抓免费。 */
-export interface ClawWallet {
-  balance(): number
-  /** 付一局：成功返回 'free' | 'paid'，不够返回 null。 */
+/**
+ * V1 抓娃娃自建的本机已花账（余额 = 共用钱包 − 它）。V2 起不再读写，进园时由 glol-link 的
+ * absorbLegacySpent 并进共用钱包 spent（只并一次，并完删键）。
+ */
+export const CLAW_SPENT_KEY = 'mld.claw.spent.v1'
+
+/** 投币口：每次入园首抓免费，之后每局走共用钱包 spendTickets 扣 CLAW.cost；余额直接读 link.balance()。 */
+export interface ClawCoinSlot {
+  /** 付一局：成功返回 'free' | 'paid'；奖券不足返回 null（不扣）。 */
   pay(): 'free' | 'paid' | null
   /** 入园复位（首抓免费）。 */
   reset(): void
 }
 
-export const CLAW_SPENT_KEY = 'mld.claw.spent.v1'
-
-export interface KV {
-  getItem(k: string): string | null
-  setItem(k: string, v: string): void
-}
-
-export function createWallet(total: () => number, kv: KV | null): ClawWallet {
-  let mem = 0
+export function createCoinSlot(link: Pick<GlolPlayLink, 'spendTickets'>): ClawCoinSlot {
   let free = true
-  const spent = (): number => {
-    try {
-      const v = Number(kv?.getItem(CLAW_SPENT_KEY) ?? mem)
-      return Number.isFinite(v) && v >= 0 ? v : 0
-    } catch {
-      return mem
-    }
-  }
-  const setSpent = (v: number) => {
-    mem = v
-    try {
-      kv?.setItem(CLAW_SPENT_KEY, String(v))
-    } catch {
-      /* 只记内存 */
-    }
-  }
-  const balance = () => Math.max(0, total() - spent())
   return {
-    balance,
     pay() {
       if (free) {
         free = false
         return 'free'
       }
-      if (balance() < CLAW.cost) return null
-      setSpent(spent() + CLAW.cost)
-      return 'paid'
+      return link.spendTickets(CLAW.cost, 'merryland:claw') === null ? null : 'paid'
     },
     reset() {
       free = true

@@ -2,8 +2,9 @@
  * IDOK-644 V1 海盗寻宝场景（L1 · THREE）：骷髅岩南脚的沙地。
  *
  * - 静态 1 网格（ctx.toon 共享材质）：铺沙、椰树、骷髅旗杆、倒扣破舢板、半埋铁锚、沙地边的乱石、告示牌 + 卷轴桶。
- * - 动态 1 网格（batch.ts 合批）：9 个沙堆（挖时塌下去）、挖开后的坑、宝箱（升起、开盖、金币）、螃蟹、扬沙。
- * - 双档都是 2 DC；桌面约 4k △，移动约 3k △。超出显示半径整组隐藏（index.ts）。
+ * - 动态 1 网格（batch.ts 合批）：13 个沙堆（挖时塌下去）、挖开后的坑、宝箱（升起、开盖、金币）、螃蟹、扬沙、
+ *   挖宝铲（V2：谁在挖谁手边一把，2–3 下铲进去 / 端起 / 甩沙，挖完收起；只改矩阵，人物模型不动）。
+ * - 双档都是 2 DC；桌面约 4.6k △，移动约 3.1k △。超出显示半径整组隐藏（index.ts）。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
@@ -13,6 +14,7 @@ import type { ToonSet } from '../../style/toon.ts'
 import { groundHeight } from '../../terrain.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { HUNT, type MoundRt } from './rules.ts'
+import { SHOVEL_TIP, STOW_S, freeSlot, shovelDig, shovelStow, tossed, type ShovelPose } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, FIELD, FLAG, MOUNDS, PALM } from './sites.ts'
 
 const SAND = 0xe2c48c
@@ -33,6 +35,20 @@ const GOLD2 = 0xf2d26a
 const INK = 0x2a231e
 const STONE = 0x8e8a80
 const CRAB = 0xd5532e
+const STEEL = 0x7b7d78
+
+/** 正在挖的人（园区局部脚底、身体朝向 heading 系），t = 挖了几秒、dur = 一堆要几秒。 */
+export interface Digger {
+  readonly id: string
+  readonly x: number
+  readonly z: number
+  readonly face: number
+  readonly t: number
+  readonly dur: number
+}
+
+/** 人此刻在哪（收铲时跟着人走）。 */
+export type WhereFn = (id: string) => readonly [number, number, number] | null
 
 export interface TreasureView {
   readonly group: THREE.Group
@@ -42,7 +58,10 @@ export interface TreasureView {
   clear(): void
   /** 沙堆 i 被挖开时谁在旁边（宝箱正面朝他）。 */
   face(i: number, fromX: number, fromZ: number): void
-  step(dt: number, mounds: readonly MoundRt[] | null): void
+  /** diggers：此刻在挖的人（本机排最前，铲子槽不够时先给本机）；where：收铲时人在哪。 */
+  step(dt: number, mounds: readonly MoundRt[] | null, diggers?: readonly Digger[], where?: WhereFn): void
+  /** 探针：铲子槽占用（id@挖了几秒 / stow）。 */
+  spades(): string[]
   dispose(): void
 }
 
@@ -168,6 +187,23 @@ function chestLid(k: Kit, fake: boolean): void {
   k.box(GOLD, 0.1, 0.12, 0.04, 0, 0.0, 0.43)
 }
 
+/** 挖宝铲（局部系：下手握点在原点，杆朝 +y，铲尖在 −y SHOVEL_TIP）。桌面 68 △ / 移动 36 △。 */
+function spade(k: Kit, mobile: boolean): void {
+  if (mobile) {
+    k.box(WOOD, 0.04, 0.68, 0.04, 0, -0.14, 0)
+    k.box(WOOD_DK, 0.12, 0.04, 0.045, 0, 0.23, 0)
+    k.box(STEEL, 0.19, 0.3, 0.022, 0, -SHOVEL_TIP + 0.15, 0.01)
+    return
+  }
+  k.cyl(WOOD, 0.022, 0.02, 0.63, 5, 0, -0.45, 0, 0, 0, 0, true)
+  k.box(WOOD_DK, 0.032, 0.08, 0.032, 0, 0.21, 0)
+  k.box(WOOD_DK, 0.12, 0.034, 0.038, 0, 0.255, 0)
+  k.cyl(IRON, 0.03, 0.025, 0.09, 5, 0, -0.53, 0, 0, 0, 0, true)
+  k.box(STEEL, 0.19, 0.2, 0.018, 0, -0.6, 0.012)
+  // 铲尖：转 45° 的方片，下半截从铲面底下露出个尖
+  k.box(STEEL, 0.134, 0.134, 0.018, 0, -0.7, 0.012, 0, 0, Math.PI / 4)
+}
+
 function crab(k: Kit): void {
   k.ball(CRAB, 0.14, 0, 0.1, 0, 6, 4, 0.55, 1.25, 1)
   for (const s of [-1, 1]) {
@@ -268,6 +304,19 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     life: 0,
   }))
   let grainNext = 0
+  /** 铲子槽：桌面 6（满房每人一把）/ 移动 4（npcFill 4 人够用）；不够时后来的人空手挖。 */
+  const spades = Array.from({ length: mobile ? 4 : 6 }, () => ({
+    p: batch.draw(k => spade(k, mobile)),
+    id: null as string | null,
+    t: 0,
+    dur: 1,
+    /** 收铲进度（秒）；−1 = 还在挖。 */
+    stow: -1,
+    x: 0,
+    z: 0,
+    face: 0,
+    seen: false,
+  }))
   const dyn = batch.build(g => toon.slot('toon', g), 'treasure:dynamic')
   group.add(dyn)
 
@@ -275,6 +324,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
   const last: string[] = MOUNDS.map(() => '')
   const m4 = new THREE.Matrix4()
   const m5 = new THREE.Matrix4()
+  const tip = new THREE.Vector3()
   let clock = 0
 
   const hideChest = (c: Chest) => {
@@ -288,6 +338,11 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     slotOf.clear()
     crabAt = -1
     crabP.hide()
+    for (const sp of spades) {
+      sp.id = null
+      sp.stow = -1
+      sp.p.hide()
+    }
     for (const g of grains) {
       g.life = 0
       g.p.hide()
@@ -310,6 +365,65 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
     g.pos.set(x + Math.sin(a) * 0.3, y + 0.25, z + Math.cos(a) * 0.3)
     g.v.set(Math.sin(a) * 1.4, 2.6 + Math.random() * 1.2, Math.cos(a) * 1.4)
     g.life = 0.7
+  }
+
+  /** 铲子摆到人手边：人脚底 → 握点（往前 / 往右 / 高）→ 甩、倒、翻；s 缩放（拔出 / 收起）。 */
+  const placeSpade = (sp: (typeof spades)[number], q: ShovelPose) => {
+    if (q.s <= 0.01) {
+      sp.p.hide()
+      return
+    }
+    m4.copy(T(sp.x, gy(sp.x, sp.z), sp.z, sp.face))
+    m5.multiplyMatrices(m4, T(-q.right, q.up, q.fwd, -q.twist, -q.tilt, q.flick, q.s, q.s, q.s))
+    sp.p.set(m5)
+  }
+
+  /** 铲子：在挖的人领槽、按挖的秒数摆 2–3 下；人不挖了就收起（STOW_S 内缩没）再还槽。 */
+  const stepSpades = (dt: number, diggers: readonly Digger[], where: WhereFn | undefined) => {
+    for (const sp of spades) sp.seen = false
+    for (const d of diggers) {
+      let sp = spades.find(x => x.id === d.id)
+      if (!sp) {
+        // 先拿空槽，再拿正在收的；本机还没有就从 NPC 手里抢一把（移动档 4 槽被 NPC 占满时本机也有铲子）
+        sp = freeSlot(spades, d.id)
+        if (!sp) continue
+        sp.id = d.id
+        sp.t = 0
+        sp.stow = -1
+      }
+      const t0 = sp.stow >= 0 ? d.t : sp.t
+      sp.seen = true
+      sp.stow = -1
+      sp.x = d.x
+      sp.z = d.z
+      sp.face = d.face
+      sp.dur = d.dur
+      sp.t = d.t
+      placeSpade(sp, shovelDig(d.t, d.dur))
+      if (tossed(t0, d.t, d.dur)) {
+        // 甩沙：铲尖那儿扬两把
+        tip.set(0, -SHOVEL_TIP, 0).applyMatrix4(m5)
+        spray(tip.x, tip.y - 0.25, tip.z)
+        spray(tip.x, tip.y - 0.25, tip.z)
+      }
+    }
+    for (const sp of spades) {
+      if (sp.id === null || sp.seen) continue
+      sp.stow = sp.stow < 0 ? 0 : sp.stow + dt
+      const w = where?.(sp.id)
+      if (w) {
+        sp.x = w[0]
+        sp.z = w[1]
+        sp.face = w[2]
+      }
+      if (sp.stow >= STOW_S) {
+        sp.p.hide()
+        sp.id = null
+        sp.stow = -1
+        continue
+      }
+      placeSpade(sp, shovelStow(sp.stow))
+    }
   }
 
   /** 挖开后的宝箱 / 螃蟹：升起、开盖；坑快填平时沉回沙里。 */
@@ -363,7 +477,8 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
       const m = MOUNDS[i]
       if (m) faces[i] = Math.atan2(fromX - m.at[0], fromZ - m.at[1])
     },
-    step(dt, mounds) {
+    spades: () => spades.filter(s => s.id !== null).map(s => `${s.id}@${s.stow >= 0 ? `stow${s.stow.toFixed(2)}` : s.t.toFixed(2)}`),
+    step(dt, mounds, diggers, where) {
       clock += dt
       if (mounds) {
         for (const m of mounds) {
@@ -423,6 +538,7 @@ export function createTreasureView(toon: ToonSet, tier: MldTier): TreasureView {
           }
         }
       }
+      stepSpades(dt, diggers ?? [], where)
       for (const g of grains) {
         if (g.life <= 0) continue
         g.life -= dt

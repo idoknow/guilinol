@@ -1,4 +1,4 @@
-// IDOK-644 V2 人群脚高（crowd-feet.ts）：台阶 / 陡坡上 NPC 脚高逐帧跟地（逐帧脚高差 ≤ 0.12 m），平地照旧 0.3 m 一取。
+// IDOK-644 V2 人群脚高（crowd-feet.ts）：台阶 / 陡坡上 NPC 脚高逐帧跟地（逐帧脚高差 ≤ 0.12 m），平地每 0.3 m 一取（含半距前探每步 ≤ 5 次）。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { floorAt, walkable } from '../../collision.ts'
@@ -6,11 +6,15 @@ import { RELIEF_STAIRS } from '../relief.ts'
 import { FOOT_FLAT_M, FOOT_JUMP_M, footFloor, makeFootState } from './crowd-feet.ts'
 
 const MAX_STEP_DY = 0.12
+const MAX_OFF = 0.06
+const SPIKE_CAP = 0.2
 /**
- * 已知地形毛刺（不是采样器的错，地面自己一帧就跳 > 0.12 m）：地形小遗留单修掉后删条目。
- * - china-west-postern lat 0：台阶西 3 m 园路上一道 ~0.19 m 高、~0.2 m 宽的尖棱（x≈120.0–120.2，z 191.7，71d1b98f 台边加密后出现）。
+ * 已知地形毛刺（不是采样器的错，地面自己一帧就跳 > 0.12 m）：地形小遗留单修掉后删条目；
+ * 地面自身不再跳时这个上限自动退回 0.12，留着也不放水。
+ * 离地不进白名单（一律 ≤ MAX_OFF）：离地纯属采样器自己的误差（每帧取 floorAt 的理想采样器离地恒为 0），白名单兜它就等于兜采样器的错。
+ * - china-west-postern lat 0：台阶西 3 m 园路上一道 ~0.19 m 高、~0.2 m 宽的尖棱（x≈120.0–120.2，z 191.7，71d1b98f 台边加密后出现）；
+ *   其中 0.77 m/s 60 fps 那例地面每帧只跳 0.074 m，现在按严格 0.12 判。
  * - dream-grand lat 0.5：台顶东侧折角，5 m/s 30 fps 地面一帧差 0.131 m。
- * 白名单里仍设上限：逐帧 ≤ 0.2 m、离地 ≤ 0.08 m。
  */
 const KNOWN_TERRAIN_SPIKES = new Set(['china-west-postern lat 0', 'dream-grand lat 0.5'])
 
@@ -71,8 +75,10 @@ test('人群脚高：每条台阶 / 坡道 × 横偏 × 上下 × 步速 × 帧�
             const r = walk(from, to, v, dt, (x, z, f) => footFloor(st, 0, x, z, f))
             const tag = `${s.id} lat ${lat} ${from === lo ? '上' : '下'} ${v} m/s ${Math.round(1 / dt)} fps`
             const spike = KNOWN_TERRAIN_SPIKES.has(`${s.id} lat ${lat}`)
-            assert.ok(r.maxStep <= (spike ? 0.2 : MAX_STEP_DY), `${tag} 逐帧脚高差 ${r.maxStep.toFixed(3)} m`)
-            assert.ok(r.maxOff <= (spike ? 0.08 : 0.06), `${tag} 脚底离地 ${r.maxOff.toFixed(3)} m`)
+            const raw = spike ? walk(from, to, v, dt, (x, z, f) => f(x, z)) : null
+            const stepCap = raw ? Math.min(SPIKE_CAP, Math.max(MAX_STEP_DY, raw.maxStep + 0.02)) : MAX_STEP_DY
+            assert.ok(r.maxStep <= stepCap, `${tag} 逐帧脚高差 ${r.maxStep.toFixed(3)} m`)
+            assert.ok(r.maxOff <= MAX_OFF, `${tag} 脚底离地 ${r.maxOff.toFixed(3)} m`)
             const o = walk(from, to, v, dt, oldFloor())
             oldWorst = Math.max(oldWorst, o.maxStep)
             cases++
@@ -85,7 +91,7 @@ test('人群脚高：每条台阶 / 坡道 × 横偏 × 上下 × 步速 × 帧�
   assert.ok(oldWorst > MAX_STEP_DY, `旧版最坏逐帧脚高差 ${oldWorst.toFixed(3)}，这条单测守不住回退`)
 })
 
-test('人群脚高：平地仍按 0.3 m 一取（含前、左、右前探每步 ≤ 4 次 floorAt）；站着不动不取', () => {
+test('人群脚高：平地仍按 0.3 m 一取（每步 ≤ 5 次 floorAt：重取 + 半距前、前、左、右前探）；站着不动不取', () => {
   let calls = 0
   const flat = () => {
     calls++
@@ -100,14 +106,14 @@ test('人群脚高：平地仍按 0.3 m 一取（含前、左、右前探每步 
     assert.equal(footFloor(st, 0, x, 0, flat), 1.5)
   }
   const steps = x / FOOT_FLAT_M
-  // 首次取后先密取一步定坡度，之后平地每 0.3 m：重取 1 次 + 前、左、右各 1 次
-  assert.ok(calls <= 4 * steps + 8, `平地 ${x.toFixed(1)} m 取了 ${calls} 次`)
+  // 首次取后先密取一步定坡度，之后平地每 0.3 m ≤ 5 次（重取 + 半距前、前、左、右前探）
+  assert.ok(calls <= 5 * steps + 8, `平地 ${x.toFixed(1)} m 取了 ${calls} 次`)
   const before = calls
   for (let k = 0; k < 120; k++) footFloor(st, 0, x, 0, flat)
   assert.equal(calls, before, '原地不动不该再取')
 })
 
-test('人群脚高：合成 1:2 台阶，平地 → 台阶 → 平地，进台阶第一步不跳、踏步上每 2 cm 跟地、出台阶回到 0.3 m 一取', () => {
+test('人群脚高：合成 1:2 台阶，平地 → 台阶 → 平地，进台阶第一步不跳、踏步上逐帧跟地、出台阶回到 0.3 m 一取', () => {
   // x < 10 平地 0；10–16 坡度 0.5；> 16 平台 3
   const g = x => (x < 10 ? 0 : x > 16 ? 3 : (x - 10) * 0.5)
   let calls = 0
@@ -131,8 +137,8 @@ test('人群脚高：合成 1:2 台阶，平地 → 台阶 → 平地，进台�
   }
   assert.ok(maxStep <= 0.05, `逐帧脚高差 ${maxStep.toFixed(3)}`)
   assert.ok(stairCalls >= 5 / 0.03, `台阶上取得太稀 ${stairCalls}`)
-  // 平地每 0.3 m 至多 4 次（重取 + 前左右前探）；逐帧密取要 7 / (1.3 / 60) ≈ 323 次
-  assert.ok(topCalls <= 4 * (7 / FOOT_FLAT_M) + 6, `出台阶后没回到稀取 ${topCalls}`)
+  // 平地每 0.3 m 至多 5 次（重取 + 半距前、前、左、右前探）；逐帧密取要 7 / (1.3 / 60) ≈ 323 次
+  assert.ok(topCalls <= 5 * (7 / FOOT_FLAT_M) + 6, `出台阶后没回到稀取 ${topCalls}`)
 })
 
 /** 合成 1:2 台阶（沿 +z 上，x 方向无限宽）：z < 10 平地 0，10–16 坡度 0.5，> 16 平台 3。 */
@@ -193,4 +199,34 @@ test('人群脚高：大跨度落点（重生 / 落站台 / 出圈再进）落�
         assert.ok(r.maxOff <= 0.03, `${tag} 脚底离地 ${r.maxOff.toFixed(3)}`)
       }
     }
+})
+
+// 前探格距 0.3 m 时这组会漏（棱整个夹在取样点与 +0.3 m 前探点之间，脚陷进棱）；更窄的棱低于采样分辨率，不在保证范围。
+test('人群脚高：平地上横穿一道窄棱（高 0.19 m、宽 0.2–0.3 m 三角棱），任意相位都不漏：脚底贴地、逐帧脚高差不超过地面自身', () => {
+  const ridge = w => x => {
+    const d = Math.abs(x - 5)
+    return d < w / 2 ? 0.19 * (1 - d / (w / 2)) : 0
+  }
+  let cases = 0
+  for (const w of [0.2, 0.25, 0.3]) {
+    const g = ridge(w)
+    for (let p = 0; p < 30; p++) {
+      const ph = p * 0.01
+      for (const dir of [1, -1]) {
+        const pts = dir > 0 ? [[2 + ph, 0], [8, 0]] : [[8 - ph, 0], [2, 0]]
+        for (const v of [0.77, 1.65, 5]) {
+          for (const dt of [1 / 60, 1 / 30]) {
+            const st = makeFootState(1)
+            const r = walkPath(pts, v, dt, (x, z, f) => footFloor(st, 0, x, z, f), g)
+            const raw = walkPath(pts, v, dt, (x, z, f) => f(x, z), g)
+            const tag = `w=${w} ph=${ph.toFixed(2)} ${dir > 0 ? '+x' : '-x'} ${v} m/s ${Math.round(1 / dt)} fps`
+            assert.ok(r.maxOff <= MAX_OFF, `${tag} 脚底离地 ${r.maxOff.toFixed(3)} m`)
+            assert.ok(r.maxStep <= Math.max(MAX_STEP_DY, raw.maxStep + 0.02), `${tag} 逐帧脚高差 ${r.maxStep.toFixed(3)} m（地面 ${raw.maxStep.toFixed(3)} m）`)
+            cases++
+          }
+        }
+      }
+    }
+  }
+  assert.ok(cases >= 1000)
 })
