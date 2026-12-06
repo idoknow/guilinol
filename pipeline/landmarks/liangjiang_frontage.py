@@ -138,9 +138,27 @@ def chains(edges):
     return out
 
 
+def deck_cover(tiles):
+    """All packed deck triangles of the loaded tiles as 2D polygons, for "is there deck here" tests."""
+    from shapely import STRtree
+    from bridge_landings import deck_triangles
+    shapes = []
+    for tile in tiles.values():
+        _, tri = deck_triangles(tile)
+        shapes += [Polygon(t[:, ::2]) for t in tri if Polygon(t[:, ::2]).area > 1e-4]
+    return STRtree(shapes), shapes
+
+
 def parapets(b, decks, tiles):
-    """A 1.1 m wall along every open side of the packed decks; none across the deck ends, where they meet a road."""
+    """A 1.1 m wall along every open side of the packed decks; none across the deck ends, where they meet a road, and
+    none where another deck carries on beyond the edge (overlapping decks at a branch)."""
     from shapely.geometry import LineString as Line
+    tree, shapes = deck_cover(tiles)
+
+    def on_deck(x, z):
+        here = Point(x, z)
+        return any(shapes[i].covers(here) for i in tree.query(here))
+
     for deck, line, _ in chains(deck_edges(tiles, decks)):
         if len(line) < 2:
             continue
@@ -167,6 +185,10 @@ def parapets(b, decks, tiles):
             centre = np.array(deck.line.interpolate(s).coords[0])
             if np.dot(inward, centre - (a + c)/2) < 0:
                 inward = -inward
+            outside = (a + c)/2 - inward*.3
+            if on_deck(*outside):
+                previous = False
+                continue
             thick = PARAPET[1]
             corners = [tuple(a), tuple(c), tuple(c + inward*thick), tuple(a + inward*thick)]
             lows = [ys[k] - .02, ys[k+1] - .02, ys[k+1] - .02, ys[k] - .02]   # stands on the deck
