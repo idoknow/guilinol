@@ -10,6 +10,7 @@ import {bindingLabel, hits} from './input/keymap'
 import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
+import {trackPlayFunnel} from './play-funnel'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
@@ -1691,11 +1692,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       // Never block recovery reload on save errors.
     }
   }
-  const sampleFrame=instrument(renderer,()=>{
+  const telemetryState=()=>{
     const mode=tour?.map?.active?'map':paused?'menu':walker?.active?(walker.vehicle==='foot'?'walk':'drive'):'fly'
     const position=walker && (mode==='walk'||mode==='drive')?walker.position:camera.position
     return {mode,x:position.x,z:position.z,chunks:stream.loaded.size}
-  })
+  }
+  const sampleFrame=instrument(renderer,telemetryState)
+  trackPlayFunnel(record,telemetryState)
   const geoTick=installGeolocation({
     ready:()=>!!walker?.active&&!walker.geoHeld&&walker.vehicle==='foot'&&!walker.shop.isOpen()&&!switching&&!cinema&&!paused&&!tour?.map?.active,
     inside:point=>inRegion(manifest,point.x,point.z),position:()=>walker!.position,

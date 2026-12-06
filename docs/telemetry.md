@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：浏览器性能遥测的上报格式、隐私口径、服务端存储与管理员统计接口。
-> 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`web/src/play-funnel.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`、`web/src/admin-funnel.ts`
+> 最后核对：2026-12-06
 
 浏览器向同源的 `POST /api/t` 发送 JSON。默认全量采样，构建时通过 `VITE_TELEMETRY_SAMPLE_RATE` 设为 0–1。会话标识是每次打开页面生成的 UUID。每 30 秒发送一次，切到后台或离开页面时补发。单批 UTF-8 正文上限 3900 B，服务端流式拒绝超过 4096 B 的请求。每个来源 IP 每分钟最多 90 批。成功返回 204，格式错误返回 400，跨域返回 403，超限返回 413 或 429。
 
@@ -59,7 +59,26 @@
 | vitals | lcp、fcp、inp 单位 ms，cls 无单位。隐藏时输出浏览器支持且已观测的指标。INP 取已观测交互最大耗时的第 98 百分位，CLS 取最大布局偏移窗口。 |
 | failure / retry | 每次失败或重试一条，category 为 chunk/landmark/manifest。主动取消加载不计失败。 |
 | error | count、errorKind（error/rejection/webgl/chunk/script；script 为跨域脚本的无详情错误）及 8 位十六进制 signature。签名只使用文件名和行号。可选 message（≤160 字符，去掉查询串和邮箱）与 stack（前 5 帧 `文件:行:列`，以 `|` 分隔），IDOK-627。没有来源位置时，同种错误合并为一组。 |
-| funnel | step 为 manifestReady/landmarkReady/firstChunk/loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。前三步是进城加载阶段（IDOK-495），独立成批上报（防灰度期旧后端拒收整批连累其它指标），每会话各报一次并带 ms（页面打开起的 performance.now()，取整）：manifestReady 为 manifest.json 下载并解析完成；landmarkReady 为总览山水就绪且目标视角近处必需的碰撞地标已挂载（无待等地标时于首轮近景筛选确认 0 待等后触发）；firstChunk 为首个 .glc 瓦片挂进场景，与该会话第一条 chunk 事件同一时刻。登录、反馈步骤不带 ms。首次可操作复用 playable 事件：当前角色或相机位置的内圈瓦片与近处碰撞地标就绪、进城遮罩放行且画面在跑时记录（若个别内圈边缘瓦片持续失败退避，于 #boot 收起满 8 s 且已有瓦片挂载时兜底记录，避免永久阻塞预热与弱网恢复），不再等完整视野半径的外圈瓦片。 |
+| funnel | step 为 manifestReady/landmarkReady/firstChunk/firstMove/firstBoard/firstJob/firstMissionDone/firstSpend/loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。first* 五步见下文「新手漏斗」。前三步是进城加载阶段（IDOK-495），独立成批上报（防灰度期旧后端拒收整批连累其它指标），每会话各报一次并带 ms（页面打开起的 performance.now()，取整）：manifestReady 为 manifest.json 下载并解析完成；landmarkReady 为总览山水就绪且目标视角近处必需的碰撞地标已挂载（无待等地标时于首轮近景筛选确认 0 待等后触发）；firstChunk 为首个 .glc 瓦片挂进场景，与该会话第一条 chunk 事件同一时刻。登录、反馈步骤不带 ms。首次可操作复用 playable 事件：当前角色或相机位置的内圈瓦片与近处碰撞地标就绪、进城遮罩放行且画面在跑时记录（若个别内圈边缘瓦片持续失败退避，于 #boot 收起满 8 s 且已有瓦片挂载时兜底记录，避免永久阻塞预热与弱网恢复），不再等完整视野半径的外圈瓦片。 |
+
+## 新手漏斗
+
+回答"新玩家玩到哪一步离开"。不新增上报通道和身份字段：步骤是 `funnel` 行，只带 step 和 ms（页面打开起的 `performance.now()`，取整），回访由已有的匿名 `vid` 推出。每个页面会话每步最多一条。和进城三步一样独立成批上报，旧后端不认识新 step 时只丢这一批。
+
+| 顺序 | 步骤 | 来源与口径 |
+| --- | --- | --- |
+| 1 | open 打开页面 | 会话的 `navigation` 行（页面 load 完成后记录）。漏斗分母 |
+| 2 | playable 可以操作 | 已有的 `playable` 行 |
+| 3 | firstMove 第一次移动 | `web/src/play-funnel.ts` 每秒采样：步行或驾驶模式、不在公交/出租/直升机乘客座位上时累计水平位移，单秒位移超过 30 m 视为传送不计，累计 ≥ 5 m 记录 |
+| 4 | firstBoard 第一次上车 | 采样到驾驶模式（电动车、自行车、汽车、船），或 `body` 上有 `data-bus`、`data-taxi-ride`、`data-helicopter` |
+| 5 | firstJob 第一次接单 | 游戏事件 `mission:start`（米粉外卖、出租、夜赛、跑腿等所有任务） |
+| 6 | firstMissionDone 第一次完成任务 | 游戏事件 `mission:done` |
+| 7 | firstSpend 第一次消费 | 游戏事件 `money:change` 且 delta < 0；罚款（同一轮紧跟 `fine` 事件）不算 |
+| — | 次日回访 / 7 日回访 | 区间内首次访问（`returnVisit=0`）的访客，在首访 UTC 日之后的第 1 天 / 第 1–7 天再次产生 `navigation` 行的比例。首访满 2 天 / 8 天才进入分母，所以近 7 天的区间里 7 日回访通常为空，看 30 天 |
+
+步骤之间不要求先后顺序，每步独立按会话去重，所以后一步可能高于前一步（例如没有 playable 行的旧会话也有 firstMove）。采样率小于 1 时每次打开页面独立抽样，回访会被低估，比较版本时保持采样率不变。
+
+管理页 `/admin/?view=newbie`（运营侧「新手漏斗」，默认近 7 天）：上方是总漏斗，标出上一步到这一步转化最差的一步，下方是次日、7 日回访；可选「首次访问 / 全部会话」，按设备、来源、版本（Git SHA 前 7 位）、系统切分出热力表。版本发布后切到「版本」对比前后漏斗。
 
 ## 新版管理接口
 
@@ -71,6 +90,7 @@
 | timeseries | from,to,metric,bucket,group | [{t,value,samples}]，t 为 UTC 桶起点，无样本桶省略。bucket 取 5m/1h/1d，默认 1h。group 为 device/region，设置后每行多一个 group，按区间样本量保留前六组。注册、反馈和服务端指标缺少设备和地区信息，分组查询时归入 unknown。 |
 | breakdown | from,to,dim,metric | [{label,samples,sessions,p50,p95}]。dim 为 region/city/isp/device/os/browser/gpu/build/language/referrer/mode，缺省 device。metric 使用性能指标及分位后缀，缺省 fps.p50。两个分位数均返回。 |
 | funnel | from,to | [{step,sessions}]，固定八步，依次为 manifestReady、landmarkReady、firstChunk、playable、loginOpen、loginSuccess、feedbackOpen、feedbackSuccess，按触发过该步的会话独立去重，包含零计数。 |
+| funnel?view=play | from,to,group,cohort | 新手漏斗。group 为 all（默认）/device/referrer/build/os/browser，cohort 为 new（默认，仅首次访问的会话和访客）/all。返回 {group,cohort,steps,total,items}；total 与 items 每项为 {label,steps:[{step,sessions}],retention:{visitors,d1,d1Eligible,d7,d7Eligible}}，steps 固定七步 open、playable、firstMove、firstBoard、firstJob、firstMissionDone、firstSpend。后续步骤只数区间内有 navigation 行的会话，查找到 to 之后 1 天；回访查找到 to 之后 8 天。items 按打开页面数取前 6 组，其余合并为 other；group=all 时 items 为空。只读 navigation、playable、funnel 三类行（走 kind+received 索引），不扫 window 等大表行 |
 | errors | from,to | [{kind,signature,build,count,sessions,first,last}]，按次数降序取前 50 个签名与版本组合。旧的无签名事件只计入错误率。 |
 | live | 无 | {online,modes,regions,server}。最近五分钟按每个会话最后的状态归类；modes/regions 含 mode、region、level 和人数 n。server 为 {minute,sample,errors5xx} 或 null，sample 字段同 perf/server。 |
 | users | role,q,cursor | role 可传 admin 或 user。返回 {items,next_cursor}。 |

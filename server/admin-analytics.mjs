@@ -38,6 +38,49 @@ function measurement(name){
   return {base:match[1],expr:`(fields->>'${key}')::float`,where:`kind='${kind}'`+(api?` AND fields->>'api'='${api}'`:'')+ok,q:match[2]==='p50'?.5:.95}
 }
 const steps=['manifestReady','landmarkReady','firstChunk','playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess']
+// 新手漏斗（IDOK-939，docs/telemetry.md「新手漏斗」）：open 为 navigation 事件，其余为 playable 或 funnel 行。
+export const playSteps=['open','playable','firstMove','firstBoard','firstJob','firstMissionDone','firstSpend']
+const playGroups={all:"'all'",device:'device',referrer:"context->>'referrer'",build:'left(build,7)',os:"context->>'os'",browser:"context->>'browser'"}
+async function playFunnel(rows,params,start,end){
+  const group=params.get('group')??'all',cohort=params.get('cohort')??'new'
+  if(!Object.hasOwn(playGroups,group)||!['new','all'].includes(cohort))return null
+  const label=`coalesce(${playGroups[group]},'unknown')`,isNew=cohort==='new'?` AND ${firstVisit}`:''
+  // 打开页面的会话为分母；后续步骤只数这些会话，晚到一天以内的行（跨零点、后台补发）也算。
+  const counts=await rows(`WITH base AS (SELECT DISTINCT ON (session) session,${label} AS label FROM perf_event
+      WHERE received>=$1 AND received<$2 AND kind='navigation'${isNew} ORDER BY session,received),
+    hits AS (SELECT DISTINCT session,CASE WHEN kind='funnel' THEN fields->>'step' ELSE kind END AS step FROM perf_event
+      WHERE received>=$1 AND received<$2::timestamptz+interval '1 day' AND (kind='playable' OR kind='funnel' AND fields->>'step' = ANY($3)))
+    SELECT label,'open' AS step,count(*)::int AS sessions FROM base GROUP BY 1
+    UNION ALL SELECT b.label,h.step,count(*)::int FROM base b JOIN hits h USING(session) GROUP BY 1,2`,[new Date(start),new Date(end),playSteps.slice(2)])
+  // 留存按访客：区间内首次访问的 vid，在之后第 1 天 / 第 1–7 天（UTC）再次打开页面。只有窗口已结束的访客计入分母。
+  const retention=await rows(`WITH c AS (SELECT DISTINCT ON (vid) context->>'vid' AS vid,${label} AS label,(received AT TIME ZONE 'UTC')::date AS d
+      FROM perf_event WHERE received>=$1 AND received<$2 AND kind='navigation' AND context ? 'vid' AND ${firstVisit} ORDER BY context->>'vid',received),
+    r AS (SELECT DISTINCT context->>'vid' AS vid,(received AT TIME ZONE 'UTC')::date AS d FROM perf_event
+      WHERE received>=$1 AND received<$2::timestamptz+interval '8 days' AND kind='navigation' AND context ? 'vid' AND NOT (${firstVisit})),
+    ret AS (SELECT c.vid,bool_or(r.d=c.d+1) AS d1,bool_or(r.d BETWEEN c.d+1 AND c.d+7) AS d7 FROM c JOIN r USING(vid) GROUP BY c.vid)
+    SELECT c.label,count(*)::int AS visitors,
+      count(*) filter(where c.d+2<=$3::date)::int AS d1_eligible,
+      count(*) filter(where c.d+2<=$3::date AND ret.d1)::int AS d1,
+      count(*) filter(where c.d+8<=$3::date)::int AS d7_eligible,
+      count(*) filter(where c.d+8<=$3::date AND ret.d7)::int AS d7
+    FROM c LEFT JOIN ret USING(vid) GROUP BY 1`,[new Date(start),new Date(end),new Date(Date.now()).toISOString().slice(0,10)])
+  const byLabel=new Map()
+  const entry=label=>byLabel.get(label)??byLabel.set(label,{label,steps:Object.fromEntries(playSteps.map(s=>[s,0])),retention:{visitors:0,d1:0,d1Eligible:0,d7:0,d7Eligible:0}}).get(label)
+  for(const r of counts)if(playSteps.includes(r.step))entry(r.label).steps[r.step]+=Number(r.sessions)
+  for(const r of retention)Object.assign(entry(r.label).retention,{visitors:Number(r.visitors),d1:Number(r.d1),d1Eligible:Number(r.d1_eligible),d7:Number(r.d7),d7Eligible:Number(r.d7_eligible)})
+  // 最多 6 组，按打开页面会话数排序，其余合并为 other。
+  const sorted=[...byLabel.values()].sort((a,b)=>b.steps.open-a.steps.open||b.retention.visitors-a.retention.visitors||a.label.localeCompare(b.label))
+  const groups=sorted.slice(0,6)
+  if(sorted.length>6){
+    const rest={label:'other',steps:Object.fromEntries(playSteps.map(s=>[s,0])),retention:{visitors:0,d1:0,d1Eligible:0,d7:0,d7Eligible:0}}
+    for(const g of sorted.slice(6)){for(const s of playSteps)rest.steps[s]+=g.steps[s];for(const k in rest.retention)rest.retention[k]+=g.retention[k]}
+    groups.push(rest)
+  }
+  const total={label:'all',steps:Object.fromEntries(playSteps.map(s=>[s,0])),retention:{visitors:0,d1:0,d1Eligible:0,d7:0,d7Eligible:0}}
+  for(const g of sorted){for(const s of playSteps)total.steps[s]+=g.steps[s];for(const k in total.retention)total.retention[k]+=g.retention[k]}
+  const shape=g=>({label:g.label,steps:playSteps.map(step=>({step,sessions:g.steps[step]})),retention:g.retention})
+  return {group,cohort,steps:playSteps,total:shape(total),items:group==='all'?[]:groups.map(shape)}
+}
 const invalid=()=>Response.json({error:{code:'invalid',message:'无效查询参数'}},{status:400})
 
 export async function analytics(pool,path,params){
@@ -58,6 +101,10 @@ export async function analytics(pool,path,params){
   if(path==='admin/errors')return json(await rows(`SELECT fields->>'errorKind' AS kind,fields->>'signature' AS signature,build,
     sum((fields->>'count')::int) AS count,count(distinct session) AS sessions,min(received) AS first,max(received) AS last
     FROM perf_event WHERE ${range} AND kind='error' AND fields ? 'signature' GROUP BY 1,2,3 ORDER BY count DESC LIMIT 50`))
+  if(path==='admin/funnel'&&params.get('view')==='play'){
+    const data=await playFunnel(rows,params,start,end)
+    return data?json(data):invalid()
+  }
   if(path==='admin/funnel'){
     const counts=await rows(`SELECT coalesce(fields->>'step',kind) step,count(distinct session) AS sessions FROM perf_event
       WHERE ${range} AND kind IN ('funnel','playable') GROUP BY 1`)
