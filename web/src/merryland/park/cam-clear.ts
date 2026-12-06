@@ -364,6 +364,215 @@ export class TriSet implements TriCaster {
   }
 }
 
+/** 骨骼网格分块登记的一块：紧凑三角汤（网格局部系，已乘停站矩阵）+ 局部包围盒 + 门控。 */
+export interface RigOccPart {
+  readonly pos: Float32Array
+  readonly total: number
+  readonly min: readonly [number, number, number]
+  readonly max: readonly [number, number, number]
+  readonly bone: number
+  /** 会动的骨：此刻是否停在登记位姿（null = 静态骨，恒参与）。 */
+  readonly live: (() => boolean) | null
+}
+
+/** 会动骨的停站登记（第二段由 life/rides.ts 写进 mesh.userData.mldRideOcc）。m = 骨局部 → 网格局部（列主序 16 数）。 */
+export interface RigOccBone {
+  readonly bone: number
+  readonly m: ArrayLike<number>
+  readonly live: () => boolean
+}
+
+/** 骨骼网格分块 XZ 格边长（米）。 */
+export const RIG_OCC_CELL_M = 24
+/** 骨骼网格每块最多三角（超了同格再分块）。 */
+export const RIG_OCC_MAX_TRIS = 2048
+
+interface RigOccGroup {
+  readonly bone: number
+  readonly m: ArrayLike<number> | null
+  readonly live: (() => boolean) | null
+  count: number
+  partOffset: number
+  written: number
+}
+
+/**
+ * 大设施骨骼网格按骨号与 XZ 格分块（登记时调用，两遍扫描少分配）：
+ * 只收 staticBone（原样坐标，live = null）与 tagged 列出的骨（乘停站矩阵，live = tagged.live）；
+ * 三顶点骨号不一致、非有限坐标及未登记骨跳过，重复 tag 以先出现者为准，骨号 = staticBone 的 tag 忽略。
+ */
+export function rigOccParts(
+  pos: ArrayLike<number>,
+  bone: ArrayLike<number>,
+  staticBone: number,
+  tagged: readonly RigOccBone[] | null,
+  cellM = RIG_OCC_CELL_M,
+  maxTris = RIG_OCC_MAX_TRIS,
+): RigOccPart[] {
+  const nTris = Math.min(Math.floor(pos.length / 9), Math.floor(bone.length / 3))
+  if (nTris <= 0 || !Number.isFinite(cellM) || cellM <= 0) return []
+  const cap = Number.isFinite(maxTris) && maxTris >= 1 ? Math.floor(maxTris) : RIG_OCC_MAX_TRIS
+
+  let tagMap: Map<number, RigOccBone> | null = null
+  if (tagged && tagged.length > 0) {
+    tagMap = new Map()
+    for (let i = 0; i < tagged.length; i++) {
+      const it = tagged[i]
+      if (!it) continue
+      const b = it.bone
+      if (!Number.isInteger(b) || b < 0 || b === staticBone || tagMap.has(b)) continue
+      if (!it.m || it.m.length < 16 || typeof it.live !== 'function') continue
+      tagMap.set(b, it)
+    }
+    if (!tagMap.size) tagMap = null
+  }
+
+  // 第一遍：筛选、算分组与各组三角数
+  const triGroup = new Int32Array(nTris)
+  triGroup.fill(-1)
+  const keyToGroup = new Map<string, number>()
+  const groups: RigOccGroup[] = []
+
+  for (let t = 0; t < nTris; t++) {
+    const v0 = t * 3
+    const b0 = Math.round(bone[v0])
+    if (!Number.isFinite(b0) || Math.round(bone[v0 + 1]) !== b0 || Math.round(bone[v0 + 2]) !== b0) continue
+    let m: ArrayLike<number> | null = null
+    let live: (() => boolean) | null = null
+    if (b0 !== staticBone) {
+      const tag = tagMap?.get(b0)
+      if (!tag) continue
+      m = tag.m
+      live = tag.live
+    }
+    const o = t * 9
+    let x0 = pos[o], y0 = pos[o + 1], z0 = pos[o + 2]
+    let x1 = pos[o + 3], y1 = pos[o + 4], z1 = pos[o + 5]
+    let x2 = pos[o + 6], y2 = pos[o + 7], z2 = pos[o + 8]
+    if (
+      !Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0) ||
+      !Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(z1) ||
+      !Number.isFinite(x2) || !Number.isFinite(y2) || !Number.isFinite(z2)
+    ) continue
+    if (m) {
+      const m0 = m[0], m1 = m[1], m2 = m[2]
+      const m4 = m[4], m5 = m[5], m6 = m[6]
+      const m8 = m[8], m9 = m[9], m10 = m[10]
+      const m12 = m[12], m13 = m[13], m14 = m[14]
+      const ax = m0 * x0 + m4 * y0 + m8 * z0 + m12
+      const ay = m1 * x0 + m5 * y0 + m9 * z0 + m13
+      const az = m2 * x0 + m6 * y0 + m10 * z0 + m14
+      const bx = m0 * x1 + m4 * y1 + m8 * z1 + m12
+      const by = m1 * x1 + m5 * y1 + m9 * z1 + m13
+      const bz = m2 * x1 + m6 * y1 + m10 * z1 + m14
+      const cx = m0 * x2 + m4 * y2 + m8 * z2 + m12
+      const cy = m1 * x2 + m5 * y2 + m9 * z2 + m13
+      const cz = m2 * x2 + m6 * y2 + m10 * z2 + m14
+      if (
+        !Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az) ||
+        !Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz) ||
+        !Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)
+      ) continue
+      x0 = ax; y0 = ay; z0 = az
+      x1 = bx; y1 = by; z1 = bz
+      x2 = cx; y2 = cy; z2 = cz
+    }
+    const gx = Math.floor(((x0 + x1 + x2) / 3) / cellM)
+    const gz = Math.floor(((z0 + z1 + z2) / 3) / cellM)
+    if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue
+    const key = `${b0}|${gx}|${gz}`
+    let gi = keyToGroup.get(key)
+    if (gi === undefined) {
+      gi = groups.length
+      keyToGroup.set(key, gi)
+      groups.push({ bone: b0, m, live, count: 0, partOffset: 0, written: 0 })
+    }
+    groups[gi].count++
+    triGroup[t] = gi
+  }
+
+  if (!groups.length) return []
+
+  // 按每组精确三角数一次性分配输出块（顺序确定：组首次出现序 → 组内块序）
+  const parts: {
+    readonly pos: Float32Array
+    readonly total: number
+    readonly min: [number, number, number]
+    readonly max: [number, number, number]
+    readonly bone: number
+    readonly live: (() => boolean) | null
+  }[] = []
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]
+    g.partOffset = parts.length
+    let rem = g.count
+    while (rem > 0) {
+      const n = rem > cap ? cap : rem
+      parts.push({
+        pos: new Float32Array(n * 9),
+        total: n,
+        min: [Infinity, Infinity, Infinity],
+        max: [-Infinity, -Infinity, -Infinity],
+        bone: g.bone,
+        live: g.live,
+      })
+      rem -= n
+    }
+  }
+
+  // 第二遍：拷贝变换后坐标，并用写入后的 float32 值更新局部包围盒（确保严格包住块内顶点）
+  for (let t = 0; t < nTris; t++) {
+    const gi = triGroup[t]
+    if (gi < 0) continue
+    const g = groups[gi]
+    const idx = g.written++
+    const p = parts[g.partOffset + Math.floor(idx / cap)]
+    const w = (idx % cap) * 9
+    const o = t * 9
+    let x0 = pos[o], y0 = pos[o + 1], z0 = pos[o + 2]
+    let x1 = pos[o + 3], y1 = pos[o + 4], z1 = pos[o + 5]
+    let x2 = pos[o + 6], y2 = pos[o + 7], z2 = pos[o + 8]
+    const m = g.m
+    if (m) {
+      const m0 = m[0], m1 = m[1], m2 = m[2]
+      const m4 = m[4], m5 = m[5], m6 = m[6]
+      const m8 = m[8], m9 = m[9], m10 = m[10]
+      const m12 = m[12], m13 = m[13], m14 = m[14]
+      const ax = m0 * x0 + m4 * y0 + m8 * z0 + m12
+      const ay = m1 * x0 + m5 * y0 + m9 * z0 + m13
+      const az = m2 * x0 + m6 * y0 + m10 * z0 + m14
+      const bx = m0 * x1 + m4 * y1 + m8 * z1 + m12
+      const by = m1 * x1 + m5 * y1 + m9 * z1 + m13
+      const bz = m2 * x1 + m6 * y1 + m10 * z1 + m14
+      const cx = m0 * x2 + m4 * y2 + m8 * z2 + m12
+      const cy = m1 * x2 + m5 * y2 + m9 * z2 + m13
+      const cz = m2 * x2 + m6 * y2 + m10 * z2 + m14
+      x0 = ax; y0 = ay; z0 = az
+      x1 = bx; y1 = by; z1 = bz
+      x2 = cx; y2 = cy; z2 = cz
+    }
+    const dst = p.pos
+    dst[w] = x0; dst[w + 1] = y0; dst[w + 2] = z0
+    dst[w + 3] = x1; dst[w + 4] = y1; dst[w + 5] = z1
+    dst[w + 6] = x2; dst[w + 7] = y2; dst[w + 8] = z2
+    const mn = p.min
+    const mx = p.max
+    for (let k = 0; k < 9; k += 3) {
+      const vx = dst[w + k]
+      const vy = dst[w + k + 1]
+      const vz = dst[w + k + 2]
+      if (vx < mn[0]) mn[0] = vx
+      if (vx > mx[0]) mx[0] = vx
+      if (vy < mn[1]) mn[1] = vy
+      if (vy > mx[1]) mx[1] = vy
+      if (vz < mn[2]) mn[2] = vz
+      if (vz > mx[2]) mx[2] = vz
+    }
+  }
+
+  return parts
+}
+
 // ── 臂长 ────────────────────────────────────────────────────────────────
 
 export interface ArmQuery {

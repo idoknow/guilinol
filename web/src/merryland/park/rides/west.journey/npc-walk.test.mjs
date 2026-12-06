@@ -43,10 +43,11 @@ function expectedLiveSeat(tr, slot, t) {
   return new THREE.Vector3(e[0], e[1], e[2]).applyMatrix4(cm).applyMatrix4(SITE)
 }
 
-test('未绑定时 journeyNpcWalk 返回 null', () => {
+test('未绑定时 journeyNpcWalk.board / unseat 与 journeyNpcMoving 返回 null', () => {
   assert.equal(journeyNpcWalk.board(0, 1), null)
   assert.equal(journeyNpcWalk.unseat(0, 1), null)
-  assert.equal(journeyNpcWalk.left, undefined)
+  assert.equal(journeyNpcMoving(0, 1), null)
+  assert.equal(typeof journeyNpcWalk.left, 'function')
 })
 
 test('a) NPC 读座不动玩家发车计时，且返回编组此刻活座位', () => {
@@ -72,8 +73,9 @@ test('a) NPC 读座不动玩家发车计时，且返回编组此刻活座位', (
     assert.equal(tr.moving(c.t), true, `t=${c.t} 编组应在跑`)
     assert.equal(tr.seat(c.t, out, fwd, { stage: c.stage, rideT: 0, slot: c.slot, npc: true }), true)
     assert.deepEqual(tr.run, snap, `NPC(${c.stage}, slot=${c.slot}) 改动了玩家 run`)
-    const exp = expectedLiveSeat(tr, c.slot, c.t)
-    assert.ok(out.distanceTo(exp) <= 1e-6, `NPC(${c.stage}, slot=${c.slot}) 活座偏差 ${out.distanceTo(exp)}`)
+    // landed（含离座起身段）锁停站位姿不随车走；其余 stage 读编组此刻活座位
+    const exp = expectedLiveSeat(tr, c.slot, c.stage === 'landed' ? 0 : c.t)
+    assert.ok(out.distanceTo(exp) <= 1e-6, `NPC(${c.stage}, slot=${c.slot}) 座位偏差 ${out.distanceTo(exp)}`)
   }
   // 玩家后续继续读 ride 也不应因前面 NPC 读过 seating/landed 而重建 run
   assert.equal(tr.seat(T + 7, out, fwd, { stage: 'ride', rideT: 7, slot: 0 }), true)
@@ -180,17 +182,17 @@ test('d) 发车等 NPC：npcBoardEnd 推迟 dep 并受 run.end − 12 夹紧，�
   }
 })
 
-test('f) rideMovingHook：本机玩家这一趟内报在开（NPC 不新上座、落站不起身），其余 null', () => {
+test('f) rideMovingHook：本机玩家这一趟内报在开（NPC 不新上座、落站不起身），其余 false（停站）；未绑定 / 非有限 t 仍 null', () => {
   const out = new THREE.Vector3()
   const fwd = new THREE.Vector3()
   const tr = bindJourney(SITE, TRACK)
-  // 没人坐过：整列停站，不归钩子管
-  assert.equal(journeyNpcMoving(0, 50), null)
+  // 没人坐过：整列停站
+  assert.equal(journeyNpcMoving(0, 50), false)
   for (let i = 0; i < 600; i++) tr.seat(100 + i * DT, out, fwd, { stage: 'seating', rideT: 0, slot: 0 })
   const T = 100 + 600 * DT
   tr.seat(T, out, fwd, { stage: 'ride', rideT: 0, slot: 0 })
   const { start, dep, end } = tr.run
-  assert.equal(journeyNpcMoving(3, start - 0.5), null)
+  assert.equal(journeyNpcMoving(3, start - 0.5), false)
   // 发车前等人（停站但这一趟已开始）也报在开：新来的 NPC 不再开始上座
   assert.equal(journeyNpcMoving(3, start + dep * 0.5), true)
   for (let k = 1; k < 20; k++) {
@@ -198,9 +200,10 @@ test('f) rideMovingHook：本机玩家这一趟内报在开（NPC 不新上座�
     assert.equal(journeyNpcMoving(k, t), true, `跑圈中 t=${t} 应报在开`)
     assert.equal(tr.moving(t), true)
   }
-  assert.equal(journeyNpcMoving(0, start + end + 0.01), null)
+  assert.equal(journeyNpcMoving(0, start + end + 0.01), false)
   assert.equal(tr.moving(start + end + 0.01), false)
   assert.equal(journeyNpcMoving(0, Number.NaN), null)
+  assert.equal(journeyNpcMoving(0, Number.POSITIVE_INFINITY), null)
 })
 
 test('e) SEATED_RIDES 包含 west.journey', () => {

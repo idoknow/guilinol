@@ -30,8 +30,10 @@ import {
   armMode,
   armReach,
   newArmHit,
+  rigOccParts,
   type ArmHit,
   type ArmQuery,
+  type RigOccBone,
 } from './cam-clear.ts'
 import { cameraFloorAt } from './cam-floor.ts'
 import type { MldTier } from './core/types.ts'
@@ -44,6 +46,7 @@ import {
 } from './life/glol-people.ts'
 import { PHOTO_BOOM, clampPhotoOrbit, type PhotoFrame, type PhotoOrbit } from './play/photo.ts'
 import { followFeet, playerMaxSpeed } from './life/gait-rules.ts'
+import { RIDE_MAX_BONES } from './life/rides.ts'
 import { onStair } from './relief.ts'
 import { createBoneLease } from './extras/treasure/arm-ik.ts'
 
@@ -73,6 +76,8 @@ const SHOT_BOOM_MAX = 40
 const FAR_MESH = 'mld-far'
 /** 镜头体块数据 ②：玩家附近的近圈簇网格（core/piece.ts nearJob `${簇}:near:toon`，流式进出；城门 / 外墙 / 站台棚等全件在这）。 */
 const NEAR_MESH = /:near:toon$/
+/** 镜头体块数据 ③：大设施骨骼合成网格（life/rides.ts finishRideLayer 同名；单测按源码互锁）。 */
+const RIG_MESH = 'mld-ride-rig'
 /** 隔这么久（秒）扫一遍场景，收新进来的簇网格、丢掉已移走的。 */
 const OCC_SCAN_S = 1
 /** 场景扫描分帧：每帧最多遍历这么久（毫秒），一遍扫完再结算移走的网格。 */
@@ -133,6 +138,16 @@ interface OccEntry {
   /** 已收到第几个三角。 */
   done: number
   idle: number
+  /** 会动的骨：此刻是否停在登记位姿（null = 静态网格 / 静态骨，恒参与）。 */
+  readonly live: (() => boolean) | null
+}
+
+/** 大设施骨骼网格的 occ 登记（几何或 tag 变了重登）。 */
+interface OccRig {
+  readonly mesh: THREE.Mesh
+  readonly geo: THREE.BufferGeometry
+  readonly tag: unknown
+  readonly parts: OccEntry[]
 }
 
 /** o 到 scene 一路都可见（流式器藏起 / 摘下的簇网格不算）。 */
@@ -403,9 +418,12 @@ export class ParkPlayer {
   private footLen = -1
   private footFirst: MldObstacle | undefined = undefined
   private footLast: MldObstacle | undefined = undefined
-  /** 体块三角：本帧参与判定的网格（远圈总表 + 附近簇）。 */
+  /** 体块三角：本帧参与判定的网格（远圈总表 + 附近簇 + 大设施骨骼分块）。 */
   private readonly occ = new TriSet()
   private readonly occMeshes = new Map<THREE.Mesh, OccEntry>()
+  private readonly occRig = new Map<THREE.Mesh, OccRig>()
+  /** occRig 的平铺副本（登记 / 扫完时同步）：每帧按下标遍历，不建 Map 迭代器。 */
+  private readonly occRigList: OccRig[] = []
   private occScan = 0
   /** 分帧扫描：待访问节点栈与本遍见过的网格（栈空 = 本遍扫完）。 */
   private readonly scanStack: THREE.Object3D[] = []
@@ -430,10 +448,15 @@ export class ParkPlayer {
   /** 跟拍镜头避障统计：体块三角数、占地数、每帧判定耗时（均值 / 峰值）、当前臂长与挡住来源（0 无 / 1 占地 / 2 体块）。 */
   camClipStats(): CamClipStats {
     const c = this.clip
+    let building = 0
+    for (const e of this.occMeshes.values()) if (e.grid && e.done < e.total) building++
+    for (const r of this.occRig.values()) {
+      for (const e of r.parts) if (e.grid && e.done < e.total) building++
+    }
     return {
       tris: this.occ.count,
       meshes: this.occ.grids.length,
-      building: [...this.occMeshes.values()].filter(e => e.grid && e.done < e.total).length,
+      building,
       footprints: this.foot?.size ?? 0,
       frames: c.frames,
       avgMs: c.frames ? c.ms / c.frames : 0,
@@ -981,6 +1004,8 @@ export class ParkPlayer {
       if (!stack.length) {
         this.scanning = false
         for (const o of [...this.occMeshes.keys()]) if (!this.scanSeen.has(o)) this.occMeshes.delete(o)
+        for (const o of this.occRig.keys()) if (!this.scanSeen.has(o)) this.occRig.delete(o)
+        this.occRigSync()
       }
     }
     // 本帧参与判定的网格 + 分帧建
@@ -989,28 +1014,57 @@ export class ParkPlayer {
     const deadline = performance.now() + OCC_BUILD_MS
     for (const [o, e] of this.occMeshes) {
       const use = e.far || (shown(o, scene) && boxNear(e.box, this.x, this.z, OCC_RANGE_M))
-      if (!use) {
-        if (e.grid && (e.idle += dt) > OCC_IDLE_S) {
-          e.grid = null
-          e.done = 0
-        }
-        continue
+      this.occUse(e, use, use, dt, deadline, grids)
+    }
+    const rigs = this.occRigList
+    for (let k = 0; k < rigs.length; k++) {
+      const r = rigs[k]
+      const vis = shown(r.mesh, scene)
+      const parts = r.parts
+      for (let i = 0; i < parts.length; i++) {
+        const e = parts[i]
+        // 先判近圈再问 live：远处块不调回调；近圈里动骨开走只停用不释放，回站不重建
+        const near = vis && boxNear(e.box, this.x, this.z, OCC_RANGE_M)
+        this.occUse(e, near, near && (e.live === null || e.live()), dt, deadline, grids)
       }
-      e.idle = 0
-      if (!e.grid) e.grid = new TriGrid(e.total, e.far ? TRI_CELL_M : OCC_NEAR_CELL_M)
-      while (e.done < e.total && performance.now() < deadline) {
-        const to = Math.min(e.total, e.done + OCC_BUILD_CHUNK)
-        const t0 = performance.now()
-        e.grid.add(e.pos, e.done, to, e.m, e.far ? 0 : OCC_MIN_EDGE_M)
-        this.clip.buildMs += performance.now() - t0
-        e.done = to
-      }
-      grids.push(e.grid)
     }
   }
 
-  /** 扫描到的网格：远圈总表 / 近圈簇网格登记进 occMeshes（几何换了重登）。 */
+  /** occRig → occRigList（登记 / 扫完时调，不在每帧路径上）。 */
+  private occRigSync(): void {
+    const list = this.occRigList
+    list.length = 0
+    for (const r of this.occRig.values()) list.push(r)
+  }
+
+  /** 单块体块网格的每帧门控：keep 为假计 idle 超时释放；keep 则保活并分帧建 TriGrid，use 才推入本帧 grids。 */
+  private occUse(e: OccEntry, keep: boolean, use: boolean, dt: number, deadline: number, grids: TriGrid[]): void {
+    if (!keep) {
+      if (e.grid && (e.idle += dt) > OCC_IDLE_S) {
+        e.grid = null
+        e.done = 0
+      }
+      return
+    }
+    e.idle = 0
+    if (!use && !e.grid) return
+    if (!e.grid) e.grid = new TriGrid(e.total, e.far ? TRI_CELL_M : OCC_NEAR_CELL_M)
+    while (e.done < e.total && performance.now() < deadline) {
+      const to = Math.min(e.total, e.done + OCC_BUILD_CHUNK)
+      const t0 = performance.now()
+      e.grid.add(e.pos, e.done, to, e.m, e.far ? 0 : OCC_MIN_EDGE_M)
+      this.clip.buildMs += performance.now() - t0
+      e.done = to
+    }
+    if (use) grids.push(e.grid)
+  }
+
+  /** 扫描到的网格：骨骼网格走 occRigRegister；远圈总表 / 近圈簇网格登记进 occMeshes（几何换了重登）。 */
   private occRegister(o: THREE.Mesh): void {
+    if (o.name === RIG_MESH) {
+      this.occRigRegister(o)
+      return
+    }
     const far = o.name === FAR_MESH
     if (!far && !NEAR_MESH.test(o.name)) return
     const e = this.occMeshes.get(o)
@@ -1026,7 +1080,74 @@ export class ParkPlayer {
     o.updateWorldMatrix(true, false)
     const box = geo.boundingBox!.clone().applyMatrix4(o.matrixWorld)
     this.scanSeen.add(o)
-    this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0 })
+    this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0, live: null })
+  }
+
+  /** 大设施骨骼网格登记：静态骨 + userData.mldRideOcc 停站骨按空间分块进 occRig（几何或 tag 变了重登）。 */
+  private occRigRegister(o: THREE.Mesh): void {
+    const prev = this.occRig.get(o)
+    const rawTag: unknown = o.userData.mldRideOcc
+    if (prev && prev.geo === o.geometry && prev.tag === rawTag) {
+      this.scanSeen.add(o)
+      return
+    }
+    const geo = o.geometry as THREE.BufferGeometry
+    const pos = geo.getAttribute('position')
+    const aBone = geo.getAttribute('aBone')
+    if (
+      geo.index ||
+      !(pos instanceof THREE.BufferAttribute) || pos.itemSize !== 3 || pos.normalized ||
+      !(aBone instanceof THREE.BufferAttribute) || aBone.itemSize !== 1
+    ) return
+    let tagged: RigOccBone[] | null = null
+    if (Array.isArray(rawTag)) {
+      tagged = []
+      for (let i = 0; i < rawTag.length; i++) {
+        const it = rawTag[i] as Record<string, unknown> | null | undefined
+        if (!it || typeof it !== 'object') continue
+        const bone = it.bone
+        const m = it.m
+        const live = it.live
+        if (
+          typeof bone !== 'number' || !Number.isInteger(bone) || bone < 0 || bone >= RIDE_MAX_BONES - 1 ||
+          !m || typeof m !== 'object' || typeof (m as ArrayLike<number>).length !== 'number' || (m as ArrayLike<number>).length < 16 ||
+          typeof live !== 'function'
+        ) continue
+        tagged.push({ bone, m: m as ArrayLike<number>, live: live as () => boolean })
+      }
+      if (!tagged.length) tagged = null
+    }
+    const rigParts = rigOccParts(pos.array, aBone.array, RIDE_MAX_BONES - 1, tagged)
+    o.updateWorldMatrix(true, false)
+    const m = o.matrixWorld.elements.slice()
+    const parts: OccEntry[] = []
+    for (let i = 0; i < rigParts.length; i++) {
+      const part = rigParts[i]
+      const box = new THREE.Box3(
+        new THREE.Vector3(part.min[0], part.min[1], part.min[2]),
+        new THREE.Vector3(part.max[0], part.max[1], part.max[2]),
+      ).applyMatrix4(o.matrixWorld)
+      parts.push({
+        geo,
+        pos: part.pos,
+        total: part.total,
+        far: false,
+        box,
+        m,
+        grid: null,
+        done: 0,
+        idle: 0,
+        live: part.live,
+      })
+    }
+    this.scanSeen.add(o)
+    this.occRig.set(o, { mesh: o, geo, tag: rawTag, parts })
+    if (!prev) this.occRigSync()
+    else {
+      const at = this.occRigList.indexOf(prev)
+      if (at >= 0) this.occRigList[at] = this.occRig.get(o)!
+      else this.occRigSync()
+    }
   }
 
   /** 地形口径的相机落点下限（世界高）：乘坐环绕镜头也按它抬。 */

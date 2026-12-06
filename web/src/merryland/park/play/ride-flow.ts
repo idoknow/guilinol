@@ -493,6 +493,8 @@ export interface FlowGeoExtra {
   readonly unseatPath?: RiderGeo['unseatPath']
   readonly loadY?: number
   readonly npcWalk?: NpcWalk
+  /** V2 NPC 读真座位（flow-session 按项目登记；sim 的 NPC env.seat 先问它，返回 false 回退上座点）。out 写 NPC 口径位姿：x/z = 座位眼位水平位置，y = 脚离地高，yaw 按视线。零分配。 */
+  readonly npcSeat?: (out: Pose, ctx: SeatCtx, t: number) => boolean
 }
 export const flowGeoExtra = new Map<string, FlowGeoExtra>()
 const geoWrap = new WeakMap<RiderGeo, RiderGeo>()

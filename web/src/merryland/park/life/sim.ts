@@ -22,8 +22,8 @@ import type { XZ } from '../survey.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
 import { onStair } from '../relief.ts'
 import { STAIR_NPC_PACE } from './gait-rules.ts'
-import type { FlowSeatInfo } from './seated.ts'
-import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, rideMovingHook, windowStartAt, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
+import type { FlowSeatBuf, FlowSeatInfo } from './seated.ts'
+import { bigAdmitDue, createRider, FLOW_WALK_MPS, flowGeoExtra, loadWindow, rideMovingHook, windowStartAt, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
 import { budgetShare, demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, FAR_FLOOR_M, farFloor, fillNeed, localScale, npcBatch, QUEUE_BUDGET, queueBand, reach, setpoint, type DemandTier, type QueueBand } from './demand.ts'
 
@@ -85,8 +85,6 @@ const REACH_M = 10
  * 到点先走坐好的，没坐好的改编进新一班、等载具回站再走（boardLatch）。
  */
 const HOLD_MAX_S = 45
-/** NPC 落座过渡时长（ride-flow BLEND_MIN_S：NPC 座位 = 上座点，过渡恒为最短）。 */
-const SEAT_SETTLE_S = 0.8
 /**
  * 上一班开走后至少 rideS + BACK_GAP_S 秒才放下一班开（一船 / 一车的小设施：上一班没回站，下一班坐好也不开）。
  * 画舫船班时钟 40 s、开船超 40.5 s 才认新一班（mantuoluo.cruise/seat.ts cruiseSession）：rideS 40 + 1 > 40.5，新一班从码头起航。
@@ -232,7 +230,7 @@ function polyLen(pts: readonly XZ[]): number {
   return L
 }
 
-/** 流程项目的游客环境：座位 = 上座点（游客上座后隐去，V1 不画在座位上），大设施按时钟判转 / 停。 */
+/** 流程项目的游客环境：已登记 npcSeat 时读真座位（乘坐中不读，由渲染端画），否则回退上座点；大设施按时钟判转 / 停。 */
 function flowState(spec: CrowdDestination): { flow?: CrowdFlow; riders?: Map<number, Rider>; flowEnv?: RiderEnv; boardLen: number } {
   const f = spec.flow
   if (!f) return { boardLen: 0 }
@@ -240,21 +238,29 @@ function flowState(spec: CrowdDestination): { flow?: CrowdFlow; riders?: Map<num
   const end = b[b.length - 1]
   const prev = b[b.length - 2] ?? end
   const yaw = Math.atan2(-(end[0] - prev[0]), -(end[1] - prev[1]))
+  const flowEnv: RiderEnv = {
+    seat(out: Pose, ctx: SeatCtx) {
+      const ns = flowGeoExtra.get(spec.id)?.npcSeat
+      if (ns) {
+        // 乘坐中不读：ride-flow readSeat 回退 = 原地（NPC 乘坐中由渲染端按活座位画，位姿不用动，省 CPU）
+        if (ctx.stage === 'ride') return false
+        const t = flowEnv.now
+        if (t !== undefined && Number.isFinite(t) && ns(out, ctx, t)) return true
+      }
+      out.x = end[0]
+      out.z = end[1]
+      out.y = 0
+      out.yaw = yaw
+      return true
+    },
+    moving: null,
+    ground: () => 0,
+  }
   return {
     flow: f,
     riders: new Map(),
     boardLen: polyLen(b) + polyLen(f.geo.queue.slice(0, 2)),
-    flowEnv: {
-      seat(out: Pose) {
-        out.x = end[0]
-        out.z = end[1]
-        out.y = 0
-        out.yaw = yaw
-        return true
-      },
-      moving: null,
-      ground: () => 0,
-    },
+    flowEnv,
   }
 }
 
@@ -609,7 +615,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[]
   activityCounts(): Record<GuestActivity, number>
   /** V2-A 真人乘客：流程游客此刻坐哪（项目 id / 阶段 / 乘坐秒数 / 本批座位号）；不在流程里 null。 */
-  flowSeat(i: number): FlowSeatInfo | null
+  flowSeat(i: number, out?: FlowSeatBuf): FlowSeatInfo | null
   /** V2 同班分组：游客此刻的组 id（-1 = 单人 / 不在组里）。 */
   flowGroup(i: number): number
   /** V2 上下车时序：排队中离队首还有多少米（不在排队 = 0）。 */
@@ -1414,10 +1420,10 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return m
   }
 
-  /** 这位 NPC 还没坐稳（在过闸 / 上座点 / 落座过渡没走完）：本帧步进完后算，下一步一定落座完才算稳。 */
+  /** 这位 NPC 还没坐稳（在过闸 / 上座点 / 按本次落座时长 rider.seatS 还没走完）：本帧步进完后算，下一步一定落座完才算稳。 */
   const unsettled = (rm: Rider): boolean => {
     const st = rm.stage
-    return st === 'gate' || st === 'load' || (st === 'seating' && rm.stageT < SEAT_SETTLE_S - 1e-6)
+    return st === 'gate' || st === 'load' || (st === 'seating' && rm.stageT < rm.seatS - 1e-6)
   }
   /** 玩家在 d 的 s 班里、还在上客（没坐稳 / 坐稳了等开）。 */
   const playerIn = (d: DestState, s: number): boolean => pDest === d.index && pSerial === s && pPhase < 2
@@ -2428,10 +2434,23 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return flowDestOf(i)?.riders!.get(i)!.stage ?? null
   }
 
-  function flowSeat(i: number): FlowSeatInfo | null {
+  function flowSeat(i: number, out?: FlowSeatBuf): FlowSeatInfo | null {
     const d = flowDestOf(i)
     const r = d?.riders!.get(i)
-    return d && r ? { id: d.spec.id, stage: r.stage, rideT: r.rideT, slot: r.slot, stageT: r.stageT, x: r.pose.x, z: r.pose.z } : null
+    if (!d || !r) return null
+    const h = Math.max(0, r.pose.y)
+    if (out) {
+      out.id = d.spec.id
+      out.stage = r.stage
+      out.rideT = r.rideT
+      out.slot = r.slot
+      out.stageT = r.stageT
+      out.x = r.pose.x
+      out.z = r.pose.z
+      out.h = h
+      return out
+    }
+    return { id: d.spec.id, stage: r.stage, rideT: r.rideT, slot: r.slot, stageT: r.stageT, x: r.pose.x, z: r.pose.z, h }
   }
 
   function flowMoving(i: number): boolean {

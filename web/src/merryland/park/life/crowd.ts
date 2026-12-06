@@ -30,7 +30,7 @@ import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, guestGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
 import { playerBatch } from './ride-groups.ts'
-import { SEATED_RIDES, SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAdmit, nearAny, pickCrew, readRiderSeat, seatedMatrix, seatedMidMatrix, type CrewBatch, type CrewPick, type FlowSeatInfo, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
+import { SEATED_RIDES, SEAT_CAM_M, SEAT_SAME_M, SEAT_STAND_EYE_M, nearAdmit, nearAny, pickCrew, readRiderSeat, seatedMatrix, seatedMidMatrix, type CrewBatch, type CrewPick, type FlowSeatBuf, type FlowSeatInfo, type RiderSeatCtx, type RiderSeatFn } from './seated.ts'
 import { sceneLook, type SceneRider } from './seats.ts'
 
 /**
@@ -353,6 +353,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const seatEye = new THREE.Vector3()
   const seatFwd = new THREE.Vector3()
   const seatCtx: RiderSeatCtx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
+  const flowSeatOut: FlowSeatBuf = { id: '', stage: '', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0, h: 0 }
   const seatYaw = new Float32Array(sim.agents.length)
   /** 本帧已占的座（眼位 xyz）：同座只画一人。 */
   const SEAT_TAKEN_MAX = 512
@@ -680,7 +681,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
   /** crew = 玩家同班同舱 / 近旁（drawCrew 先画）：不看近圈半径、先拿近模名额。 */
   const drawSeated = (a: GuestAgent, view: StreamView, d: number) => {
-    if (!readRiderSeat(sim.flowSeat(a.id), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
+    if (!readRiderSeat(sim.flowSeat(a.id, flowSeatOut), seatFn, opts.rideClock?.() ?? clock, seatEye, seatFwd, seatCtx, floorAt)) return
     drawSeatRead(a, view, d, false)
   }
   /** 座位已读进 seatEye / seatFwd / seatCtx.pose 后画这一位。 */
@@ -879,7 +880,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     crewPose[i] = POSES.indexOf(seatCtx.pose)
     return seatEye
   }
-  const flowSeatOf = (i: number) => sim.flowSeat(i)
+  const flowSeatOf = (i: number) => sim.flowSeat(i, flowSeatOut)
   /** 这个项目上玩家那一班离玩家 ≤ CREW_M 的在座乘客数（写进 crewPicks）；这班散了记 crewDone。 */
   const crewOf = (id: string, view: StreamView, aboard = false): number => {
     const b = playerBatch(id)
@@ -1007,7 +1008,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     }
     const x = dispX[i]
     const z = dispZ[i]
-    const y = footFloor(feet, i, x, z, floorAt)
+    const info = act === 'board' || act === 'exit' ? sim.flowSeat(i, flowSeatOut) : null
+    const y = footFloor(feet, i, x, z, floorAt) + (info?.h ?? 0)
     const look = a.look & 255
     const sc = bodyScale(look)
     if (!onCamera(x, y, z, sc)) return
