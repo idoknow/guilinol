@@ -98,8 +98,9 @@ export function arrivalShots(rw: Runway): Shot[] {
         fly(ctx, -150 + 8 * t)
         // From the empty window seat one row ahead: out of its window at the karst, then back over the headrest to you.
         const k = ease(Math.min(1, Math.max(0, (t - 0.42) / 0.45)))
-        const eye = local(ctx, lerp(-1.1, -1.02, k), lerp(4.74, 4.66, k), lerp(-1.1, -1.12, k))
-        const out = local(ctx, -60, -34, 4)
+        const eye = local(ctx, lerp(-1.05, -1.02, k), lerp(4.92, 4.66, k), lerp(-1.1, -1.12, k))
+        // Through the centre of that seat's window (row WINDOW_Z0 − 1 pitch), a little downhill to the karst.
+        const out = local(ctx, -1.05 - 0.85 * 90, 4.92 - 0.2 * 90, -1.1 + 0.025 * 90)
         const face = ctx.player() ? local(ctx, -1.32, 4.36, -0.08) : local(ctx, -1.9, 4.72, -0.125)
         return {pos: eye, look: mix(out, face, k), fov: lerp(56, 46, k)}
       }},
