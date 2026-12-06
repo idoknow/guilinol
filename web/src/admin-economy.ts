@@ -1,5 +1,5 @@
 /**
- * 管理后台「金额流水」页（IDOK-934）：按玩家 UID / 账号 id 查服务端钱包、完整流水、被拒绝的提交；冲正、调整余额。
+ * 管理后台「金额流水」页（IDOK-934）：按玩家 UID / 账号 id / 昵称查服务端钱包、完整流水、被拒绝的提交；冲正、调整余额。
  * 接口：GET admin/economy/ledger?q=&before=、POST admin/economy/reverse {txId,note}、POST admin/economy/adjust {userId,delta,note}。
  * 后台的 h/card/api 等工具函数由 admin.ts 注入，避免继续加长 admin.ts。
  */
@@ -49,7 +49,7 @@ const when = (ms: number | null) => ms == null ? '—' : new Date(ms).toLocaleSt
 
 export function economyPage(d: EconomyPageDeps): void {
   const {h, card, api, toast} = d
-  const input = h('input', {type: 'search', class: 'adm-input', placeholder: '玩家 UID 或账号 id', 'aria-label': '玩家 UID 或账号 id', value: d.query ?? '', maxlength: 64})
+  const input = h('input', {type: 'search', class: 'adm-input', placeholder: '玩家 UID、账号 id 或昵称', 'aria-label': '玩家 UID、账号 id 或昵称', value: d.query ?? '', maxlength: 64})
   const form = h('form', {class: 'adm-search', role: 'search'}, input, h('button', {class: 'adm-btn', type: 'submit'}, '查看'))
   const slot = h('div', {class: 'adm-stack'})
   form.addEventListener('submit', event => {
@@ -61,7 +61,7 @@ export function economyPage(d: EconomyPageDeps): void {
   })
   d.main.append(card('查找玩家', [form, h('p', {class: 'adm-sub'}, '服务端钱包是余额的唯一来源；每一笔入账、扣款、冲正都在这里。')]), slot)
   if (d.query) void load(d.query)
-  else slot.append(d.emptyState('输入玩家 UID 查看流水', '也可以从「用户与权限」的用户详情跳过来'))
+  else slot.append(d.emptyState('输入玩家 UID 或昵称查看流水', '也可以从「用户与权限」的用户详情跳过来'))
 
   let rows: Tx[] = []
   async function load(q: string, before?: number) {

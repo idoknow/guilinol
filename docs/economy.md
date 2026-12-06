@@ -19,7 +19,7 @@
 
 - **新玩法要发钱或扣钱**：仍调用钱包拥有者的命令（`web/src/game/commerce.ts` 的 `creditReward` / `applyFine` / `executePurchase`，或写入 `economy.txHistoryRing` 的同类函数），`refId` 用 `来源:引用`。发钱的来源要先登记到 `lib/economy.ts` 的 `REWARD_RULES` 或任务表，否则服务端拒绝入账（`UNKNOWN_SOURCE`），玩家下次同步时钱会消失。
 - **任务奖励**：`settleMissionReward` 传 `startedAt`，会登记开始/结束时间作为证据一起提交。
-- **查某个玩家的钱**：管理后台「用户与社区 → 金额流水」，输入 UID；或在用户详情点「金额流水 →」。可以冲正某一笔、加减余额（必须写原因，进流水和操作记录）。
+- **查某个玩家的钱**：管理后台「用户与社区 → 金额流水」，输入 UID、账号 id 或完整昵称（不分大小写，重名时提示改用 UID）；或在用户详情点「金额流水 →」。可以冲正某一笔、加减余额（必须写原因，进流水和操作记录）。
 
 ## 数据流
 
@@ -85,7 +85,7 @@ sequenceDiagram
 |---|---|
 | `POST /api/economy/settle` | 请求体 `{txs: SettleTx[]}`，1–32 笔。返回 `{balance, results: [{key, status: 'ok' \| 'replay' \| 'rejected', delta, code?}]}`。`replay` 表示同一幂等键已处理过。格式错误整批 400 |
 | `GET /api/economy/wallet` | `{balance}` |
-| `GET /api/admin/economy/ledger?q=<uid 或账号 id>&before=<seq>` | 钱包、流水（新到旧，每页 200 笔）、最近 100 笔被拒绝的提交 |
+| `GET /api/admin/economy/ledger?q=<uid、账号 id 或完整昵称>&before=<seq>` | 钱包、流水（新到旧，每页 200 笔）、最近 100 笔被拒绝的提交；找不到 404，昵称重名 409（消息里列出 UID） |
 | `POST /api/admin/economy/reverse` | `{txId, note}`：反向记一笔（余额不够扣到 0），每笔只能冲正一次 |
 | `POST /api/admin/economy/adjust` | `{userId, delta, note}`：加减余额，`note` 必填 |
 
