@@ -5,6 +5,7 @@ import unittest
 
 import fixes
 from test_peak_setbacks import PeakSetbacksTest  # noqa: F401 (discovered by unittest)
+from test_road_depressions import RoadDepressionsTest  # noqa: F401 (discovered by unittest)
 
 
 def place(**extra):
