@@ -8,9 +8,11 @@ import { MLD_SITES } from '../../contract.ts'
 import { PLAN_ENABLED } from '../plan.ts'
 import { PLAN_PROFILE } from '../plan/anchors.ts'
 import type { SoundSourceSpec } from '../core/types.ts'
+// 与 china/spec.ts 构成 ESM 环（spec.ts import rideHeightK）：只在函数体内用对方，不在模块顶层调用或读其 const。
+import { CAROUSEL_CYCLE_S, SWING_CYCLE_S, carouselState, swingState } from '../lands/china/spec.ts'
 
 /** R1b-6a：screamSwing（梦幻世界「惊声尖叫」大摆锤）并入运转层骨（同 1 DC、同一时钟），不再是静置摆臂。 */
-export type BigRideId = 'flyingTower' | 'bungee' | 'pirateShip' | 'hongtianlei' | 'coaster' | 'extremeSpin' | 'screamSwing' | 'waterWorld' | 'magicalJourney'
+export type BigRideId = 'flyingTower' | 'bungee' | 'pirateShip' | 'hongtianlei' | 'coaster' | 'extremeSpin' | 'screamSwing' | 'waterWorld' | 'magicalJourney' | 'carousel' | 'swing'
 
 /** L1 大设施高度夸张系数：规划启用时取锚点 k（SCALE-PLAN §2），否则 1（测绘原尺寸）。 */
 export function rideHeightK(anchorId: string): number {
@@ -326,6 +328,9 @@ export function screamSwingCrossed(t0: number, t1: number): boolean {
   return Math.cos(f0) > 0 && Math.cos(f1) <= 0 && Math.sin(f1) > 0 && screamEnv(p1) >= 0.8
 }
 
+/** 中国城旋转木马 / 疯狂秋千周期（live binding，不在顶层求值）；停稳窗 / 乘坐时长跟 spec.ts 分段表走。 */
+export { CAROUSEL_CYCLE_S as CAROUSEL_CYCLE, SWING_CYCLE_S as SWING_CYCLE }
+
 /** 此刻是否在运转（atmos.ridesMovingInView 口径：上下客 / 停站不算）。 */
 export function rideMoving(id: BigRideId, t: number): boolean {
   switch (id) {
@@ -355,6 +360,12 @@ export function rideMoving(id: BigRideId, t: number): boolean {
     }
     case 'magicalJourney':
       return mod(t, JOURNEY_CYCLE.cycle) >= JOURNEY_CYCLE.dwell
+    case 'carousel':
+      return carouselState(t).speed > 0
+    case 'swing': {
+      const s = swingState(t)
+      return s.speed > 0 || s.lift > 0
+    }
   }
 }
 

@@ -108,6 +108,8 @@ export const FLOW_BIG: Readonly<Record<string, BigRideId>> = {
   pirateShip: 'pirateShip',
   hongtianlei: 'hongtianlei',
   coasterStation: 'coaster',
+  carousel: 'carousel',
+  swing: 'swing',
 }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
