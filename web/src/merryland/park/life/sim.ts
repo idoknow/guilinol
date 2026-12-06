@@ -80,10 +80,18 @@ const PLAYER = -1
  * reachM = max(REACH_M, 一班满座排紧的队长 capacity × 0.7 m)：排紧的整班照放（不掉运力），只截掉队的。
  */
 const REACH_M = 10
-/** 同班一起开：坐好的 NPC 等同班 NPC 全坐好（落座过渡走完）再一起进 ride；放行后最多等这么久（防有人卡在路上）。 */
+/**
+ * 同班一起开：坐好的乘客（NPC 与同班玩家）等同班全坐好（落座过渡走完）再一起进 ride；放行后最多等这么久（防有人卡在路上），
+ * 到点先走坐好的，没坐好的改编进新一班、等载具回站再走（boardLatch）。
+ */
 const HOLD_MAX_S = 45
 /** NPC 落座过渡时长（ride-flow BLEND_MIN_S：NPC 座位 = 上座点，过渡恒为最短）。 */
 const SEAT_SETTLE_S = 0.8
+/**
+ * 上一班开走后至少 rideS + BACK_GAP_S 秒才放下一班开（一船 / 一车的小设施：上一班没回站，下一班坐好也不开）。
+ * 画舫船班时钟 40 s、开船超 40.5 s 才认新一班（mantuoluo.cruise/seat.ts cruiseSession）：rideS 40 + 1 > 40.5，新一班从码头起航。
+ */
+const BACK_GAP_S = 1
 const reachM = (capacity: number): number => Math.max(REACH_M, capacity * QUEUE_SPACING_M)
 /** 钩子一直说「在开」的兜底（秒）：上座点干等 / 车上坐着超过它就按没挂钩子算（远超正常一趟，只防插件卡死）。 */
 const stuckS = (rideS: number): number => Math.max(3 * rideS, 90)
@@ -182,11 +190,11 @@ interface DestState {
   /** 上客路长（米）：大设施按「走到上座点 ≈ 停稳」放行。 */
   readonly boardLen: number
   lastWindow: number
-  /** 还在上客的 NPC（按 batchOf 分班；放行时剔掉已进 ride / 离开的）；同班一起开的判定按帧 + 班号缓存。 */
+  /** 还在上客的 NPC（按 batchOf 分班；放行时剔掉已进 ride / 离开的）。 */
   readonly batch: number[]
-  holdKey: number
-  holdSerial: number
-  holdN: number
+  /** 同班一起开（boardLatch）：最近放开的班号（这班坐好的下一帧一起进 ride）与放开时刻。 */
+  goSerial: number
+  goneAt: number
   /** moving 钩子按座位逐帧缓存（hookT = 本帧 simTime 时 hookV 有效：-1 null / 0 false / 1 true），一座一帧最多问一次。 */
   readonly hookT: Float64Array
   readonly hookV: Int8Array
@@ -576,6 +584,13 @@ function sortNearBuffers(idxs: Int32Array, dist2s: Float64Array, lo: number, hi:
   if (i < hi) sortNearBuffers(idxs, dist2s, i, hi)
 }
 
+/**
+ * V2 上下车时序：玩家（flow-session）这一帧的 env.moving（小设施；big 宿主自己按停稳窗算）。
+ * id = 项目 id，r = 玩家的 Rider（读阶段 / 座位号 / 计时），settled = 上一步落座过渡已走完（位姿到座位）。
+ * 每帧 rider.step 前调一次：同时把玩家进度报给 sim（同班一起开把玩家算进未坐稳人数）。
+ */
+export type FlowPlayerMoving = (id: string, r: Rider, settled: boolean) => boolean | null
+
 /** 创建乐满地园区游客纯模拟实例。 */
 export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   nearAgents(focus: XZ, radius: number, max: number, out?: GuestAgent[]): GuestAgent[]
@@ -586,6 +601,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   flowGroup(i: number): number
   /** V2 上下车时序：排队中离队首还有多少米（不在排队 = 0）。 */
   flowLeft(i: number): number
+  flowPlayerMoving: FlowPlayerMoving
 } {
   const { paths, destinations, tier } = opts
   const graph = paths.graph
@@ -690,9 +706,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       ...flowState(spec),
       lastWindow: -1,
       batch: [],
-      holdKey: NaN,
-      holdSerial: -1,
-      holdN: 0,
+      goSerial: -1,
+      goneAt: -Infinity,
       hookT: new Float64Array(Math.max(1, capacity)).fill(NaN),
       hookV: new Int8Array(Math.max(1, capacity)),
     })
@@ -1082,6 +1097,14 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   const batchOf = new Int32Array(count).fill(-1)
   const admitAt = new Float64Array(count)
   let serialN = 0
+  /**
+   * 玩家所在班（同班一起开把玩家也算进去）：项目下标（-1 = 不在哪班）/ 班号 / 放行时刻 /
+   * 阶段（flow-session 每帧经 flowPlayerMoving 报：0 = 还没坐稳，1 = 坐稳了，2 = 已开 / 走了）。
+   */
+  let pDest = -1
+  let pSerial = -1
+  let pAdmitAt = 0
+  let pPhase = 2
   /** 分组用独立随机流（不扰动主 rng 的游客选点序列）。 */
   const grng = createRng((opts.seed ?? DEFAULT_SEED) ^ 0x5bd1e995)
   let nextGroup = 0
@@ -1239,7 +1262,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     for (let k = reach; k < cut; k++) if (entries[k].id === PLAYER) pick.push(entries[k])
     const plan = planBoarding(pick, layout)
     const seats: BatchSeat[] = []
-    // 本班有 NPC 放行才开新班号；上一班还在上客的人留在 batch 里照等自己那班（不被新班顶掉）
+    // 本班放出了人（NPC 或玩家）才开新班号；上一班还在上客的人留在 batch 里照等自己那班（不被新班顶掉）
     let serial = -1
     for (const p of plan.picks) {
       const aid = p.id
@@ -1247,6 +1270,14 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         playerBoarded = d.spec.id
         playerSeat = p.seats[0]
         playerDest = -1
+        if (serial < 0) {
+          serial = ++serialN
+          pruneBatch(d)
+        }
+        pDest = d.index
+        pSerial = serial
+        pAdmitAt = simTime
+        pPhase = 0
         seats.push({ seat: p.seats[0], kind: 'player', id: PLAYER, group: PLAYER_GROUP })
         for (let k = 1; k < p.seats.length; k++) seats.push({ seat: p.seats[k], kind: 'remote', id: k - 1, group: PLAYER_GROUP })
         continue
@@ -1282,7 +1313,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const a = agents[i]
     const r = d.riders!.get(i)!
     const env = d.flowEnv!
-    ;(env as { moving: boolean | null }).moving = stepMoving(i, d, r, dt)
+    ;(env as { moving: boolean | null }).moving = stepMoving(i, d, r)
     r.step(dt, env)
     a.x = r.pose.x
     a.z = r.pose.z
@@ -1306,60 +1337,150 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   /**
    * 本帧给这位游客的 env.moving（V2 上下车时序）：
    * - big：照停稳窗时钟（不变）；
-   * - 小设施挂了 rideMovingHook（如卡丁车）：load / seating / ride / landed 段每帧每座位最多问一次（hookT / hookV 缓存）
+   * - 小设施挂了 rideMovingHook（如卡丁车）：load / seating / ride / landed 段每帧每座位最多问一次（askHook）
    *   （true = 在开：不上座、到点不下；false = 停着：坐好的等发车、开过一趟的下车）；
    *   防卡死：钩子说「停着」但这一段已满 rideS（车一直没开）/ 说「在开」但在上座点干等或车上坐满 stuckS，就按没挂钩子算；
-   * - 没挂钩子 / 钩子给 null：照 rideS 计时，另外坐好的先等同班 NPC 全坐好再一起开（boardOpen）。
+   *   ride 段「停着」只在开过之后才下（ride-flow `moved && moving === false`），发车前的车位倒数 / 等灯不会被当成到站；
+   * - 没挂钩子 / 钩子给 null：照 rideS 计时；seating 段坐好的等本班被放开（boardLatch，goSerial）再一起进 ride。
    */
-  function stepMoving(i: number, d: DestState, r: Rider, dt: number): boolean | null {
+  function stepMoving(i: number, d: DestState, r: Rider): boolean | null {
     const f = d.flow!
     if (f.big) return rideMoving(f.big, rideClock())
     const st = r.stage
     if (st !== 'load' && st !== 'seating' && st !== 'ride' && st !== 'landed') return null
-    const hook = rideMovingHook.get(d.spec.id)
-    let m: boolean | null = null
-    if (hook) {
-      const k = r.slot
-      if (k >= 0 && k < d.hookT.length && d.hookT[k] === simTime) {
-        const v = d.hookV[k]
-        m = v < 0 ? null : v === 1
-      } else {
-        m = hook(k, rideClock())
-        if (k >= 0 && k < d.hookT.length) {
-          d.hookT[k] = simTime
-          d.hookV[k] = m === null ? -1 : m ? 1 : 0
-        }
-      }
-    }
-    if (m === false && (st === 'ride' ? r.rideT : r.stageT) >= f.rideS) m = null
-    else if (m === true && (st === 'ride' ? r.rideT : st === 'load' ? r.stageT : 0) >= stuckS(f.rideS)) m = null
-    if (m === null && st === 'seating' && !boardOpen(i, d, r, dt)) m = false
+    const m = guardHook(askHook(d, r.slot), st, r, f.rideS)
+    if (m === null && st === 'seating' && batchOf[i] >= 0 && batchOf[i] !== d.goSerial) return false
     return m
   }
 
+  /** 问 rideMovingHook（没挂 = null）；同一座位同一帧只问一次（hookT / hookV 按座位缓存，玩家与 NPC 共用）。 */
+  function askHook(d: DestState, k: number): boolean | null {
+    const hook = rideMovingHook.get(d.spec.id)
+    if (!hook) return null
+    if (k >= 0 && k < d.hookT.length && d.hookT[k] === simTime) {
+      const v = d.hookV[k]
+      return v < 0 ? null : v === 1
+    }
+    const m = hook(k, rideClock())
+    if (k >= 0 && k < d.hookT.length) {
+      d.hookT[k] = simTime
+      d.hookV[k] = m === null ? -1 : m ? 1 : 0
+    }
+    return m
+  }
+
+  /** 钩子防卡死：「停着」但这一段已满 rideS / 「在开」但上座点干等或车上坐满 stuckS → 按没挂钩子算（null）。 */
+  function guardHook(m: boolean | null, st: RideStage, r: Rider, rideS: number): boolean | null {
+    if (m === false && (st === 'ride' ? r.rideT : r.stageT) >= rideS) return null
+    if (m === true && (st === 'ride' ? r.rideT : st === 'load' ? r.stageT : 0) >= stuckS(rideS)) return null
+    return m
+  }
+
+  /** 这位 NPC 还没坐稳（在过闸 / 上座点 / 落座过渡没走完）：本帧步进完后算，下一步一定落座完才算稳。 */
+  const unsettled = (rm: Rider): boolean => {
+    const st = rm.stage
+    return st === 'gate' || st === 'load' || (st === 'seating' && rm.stageT < SEAT_SETTLE_S - 1e-6)
+  }
+  /** 玩家在 d 的 s 班里、还在上客（没坐稳 / 坐稳了等开）。 */
+  const playerIn = (d: DestState, s: number): boolean => pDest === d.index && pSerial === s && pPhase < 2
+
   /**
-   * 同班一起开：i 不在哪班 / 放行已满 HOLD_MAX_S / 同班 NPC 全已坐好（或走了）→ true；
-   * 只剩自己没坐稳、这一步就落座完 → 也 true（单人班、最后一位不多等一帧）。未坐稳人数每项目每帧按班号算一次。
+   * 同班一起开（小设施，每帧全员步进完后按项目判一次；放开的班下一帧一起进 ride，帧号一致、跟步进顺序无关）：
+   * - 上一班放开后不满 rideS + BACK_GAP_S（载具还没回站）→ 谁都不放；
+   * - 否则逐个看待开班（班号从小到大）：全员（含同班玩家）都坐稳 → 就绪；放行满 HOLD_MAX_S 且有人坐稳 → 没坐稳的改编进新一班
+   *   （admitAt = 现在，等这一趟回站再走），坐稳的就绪；一个都没坐稳 / 没满 HOLD_MAX_S 还有人没坐稳 → 这一班接着等。
+   * - 就绪的几班并成最小那一班一起放开（载具回站时码头上坐稳的人一趟走，不让后一班干等再一趟）。
+   * 只扫 batch（预分配数组原地读写），不分配。
    */
-  function boardOpen(i: number, d: DestState, r: Rider, dt: number): boolean {
-    const s = batchOf[i]
-    if (s < 0 || simTime - admitAt[i] >= HOLD_MAX_S) return true
-    if (d.holdKey !== simTime || d.holdSerial !== s) {
-      let n = 0
-      for (const m of d.batch) {
+  function boardLatch(d: DestState): void {
+    const f = d.flow!
+    if (simTime < d.goneAt + f.rideS + BACK_GAP_S) return
+    const b = d.batch
+    const pIn = pDest === d.index && pPhase < 2 && pSerial >= 0
+    if (b.length === 0 && !pIn) return
+    let prev = -1
+    let go = -1
+    for (;;) {
+      // 下一个待开班号（> prev 的最小值；上次放开的那班不再判）
+      let s = Infinity
+      for (let k = 0; k < b.length; k++) {
+        const sm = batchOf[b[k]]
+        if (sm > prev && sm < s && sm !== d.goSerial) {
+          const st = d.riders!.get(b[k])?.stage
+          if (st === 'gate' || st === 'load' || st === 'seating') s = sm
+        }
+      }
+      if (pIn && pSerial > prev && pSerial < s && pSerial !== d.goSerial) s = pSerial
+      if (s === Infinity) break
+      prev = s
+      let un = 0
+      let ok = 0
+      let at = Infinity
+      for (let k = 0; k < b.length; k++) {
+        const m = b[k]
         if (batchOf[m] !== s) continue
         const rm = d.riders!.get(m)
         if (!rm) continue
-        const st = rm.stage
-        if (st === 'gate' || st === 'load' || (st === 'seating' && rm.stageT < SEAT_SETTLE_S)) n++
+        at = admitAt[m]
+        if (unsettled(rm)) un++
+        else if (rm.stage === 'seating') ok++
       }
-      d.holdKey = simTime
-      d.holdSerial = s
-      d.holdN = n
+      if (playerIn(d, s)) {
+        at = pAdmitAt
+        if (pPhase === 0) un++
+        else ok++
+      }
+      if (ok === 0) continue
+      if (un > 0) {
+        if (simTime - at < HOLD_MAX_S) continue
+        splitLate(d, s)
+      }
+      if (go < 0) {
+        go = s
+        continue
+      }
+      // 并进最小的就绪班（坐稳的才在 s 班里：没坐稳的 splitLate 已挪走）
+      for (let k = 0; k < b.length; k++) if (batchOf[b[k]] === s) batchOf[b[k]] = go
+      if (playerIn(d, s)) pSerial = go
     }
-    const n = d.holdN
-    if (n === 0) return true
-    return n === 1 && r.stage === 'seating' && r.stageT < SEAT_SETTLE_S && r.stageT + dt >= SEAT_SETTLE_S - 1e-9
+    if (go < 0) return
+    d.goSerial = go
+    d.goneAt = simTime
+  }
+
+  /** s 班放行满 HOLD_MAX_S：还没坐稳的（含玩家）改编进新一班、从现在起重新计 HOLD_MAX_S；载具回站前 boardLatch 不放它。 */
+  function splitLate(d: DestState, s: number): void {
+    const s2 = ++serialN
+    const b = d.batch
+    for (let k = 0; k < b.length; k++) {
+      const m = b[k]
+      const rm = batchOf[m] === s ? d.riders!.get(m) : undefined
+      if (!rm || !unsettled(rm)) continue
+      batchOf[m] = s2
+      admitAt[m] = simTime
+    }
+    if (playerIn(d, s) && pPhase === 0) {
+      pSerial = s2
+      pAdmitAt = simTime
+    }
+  }
+
+  /**
+   * 玩家这一帧的 env.moving（flow-session 在 rider.step 前调；big 不走这里）。顺带报玩家进度：settled = 上一步落座过渡已走完。
+   * - load / ride / landed 段问 rideMovingHook（同 NPC，防卡死同 guardHook）：车在开不上座，开过一趟停稳才下；
+   * - seating 段不问钩子：卡丁车大奖赛「乘坐段开始 + 1 s」才亮灯发车、玩家进 ride 才能开车，在 seating 等「车开了」会互等；
+   *   seating 段只看同班一起开（玩家坐好也等本班放开，boardLatch）。
+   */
+  function flowPlayerMoving(id: string, r: Rider, settled: boolean): boolean | null {
+    const idx = destById.get(id)
+    const d = idx === undefined ? undefined : destStates[idx]
+    const f = d?.flow
+    if (!d || !f || f.big) return null
+    const st = r.stage
+    if (pDest === d.index) pPhase = st === 'gate' || st === 'load' || (st === 'seating' && !settled) ? 0 : st === 'seating' ? 1 : 2
+    if (st === 'seating') return pDest === d.index && pSerial >= 0 && pSerial !== d.goSerial ? false : null
+    if (st !== 'load' && st !== 'ride' && st !== 'landed') return null
+    return guardHook(askHook(d, r.slot), st, r, f.rideS)
   }
 
   /** 放行开新班前：batch 里只留还在上客（gate / load / seating）的人，原地压紧不分配。 */
@@ -1372,7 +1493,6 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       if (st === 'gate' || st === 'load' || st === 'seating') b[w++] = m
     }
     b.length = w
-    d.holdKey = NaN
   }
 
   function startNextLeg(i: number, excludeIdx: number, night: number, allowLeave: boolean): void {
@@ -1970,6 +2090,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         }
         continue
       }
+      // 同班一起开：全员步进完后按项目判一次放不放（放开的班下一帧一起进 ride）
+      if (d.flow) boardLatch(d)
       if (simTime >= d.nextDispatchAt) {
         const every = dispatchEvery(d)
         if (d.queueIds.length > 0) {
@@ -2007,6 +2129,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     if (!d || d.spec.kind !== 'attraction') return -1
     leaveQueue()
     playerBoarded = null
+    pDest = -1
     const q = d.queueIds
     const slot = playerSlot(d)
     seedLeft[d.index] = 0
@@ -2132,6 +2255,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     flowSeat,
     flowGroup: (i: number) => grpOf[i] ?? -1,
     flowLeft: (i: number) => flowDestOf(i)?.riders!.get(i)?.left ?? 0,
+    flowPlayerMoving,
     nearAgents,
     activityCounts,
   }

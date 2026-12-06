@@ -149,6 +149,7 @@
   - 大奖赛接管中 → 用它的返回值；
   - 否则走 V1：`u < 时长 && 没回到车位` = 在跑。车位 5 的 V1 路线终点离车位 4.5 cm，`v1AtBay` 永远不成立，所以「u ≥ 时长」也算停稳。
   - 下车时刻从「车还在跑道上，提前约 3–7 s」变成「停稳后 0.6 s」。时序全文见 `V1-RIDE-FLOW.md`「V2 上下车时序（12-05）」；`raceState().npc` 是钩子此刻对每辆车的回答。
+- **12-06 复审后**：记录和钩子收进 `npc.ts` 的 `createKartNpcHook(seats)`（`log` / `moving` / `v1Log`），index.ts 的 `helmPose` 调 `npc.log`、钩子表挂 `npc.moving`，单测直接拿它配 karts.ts 开趟规则跑。玩家也问这个钩子，但只在 load / ride / landed 段（车在跑不能上座、车停稳才自动离座）；seating 段不问，因为大奖赛「乘坐段开始 + 1 s」才亮灯、玩家进 ride 才能开车，seating 等「车开了」会互等。发车前（倒数 / 等出站 / 等灯）的 false 不会让坐着的人下车：ride-flow 要 `moved`（见过一次 true）才认到站。
 
 ### 预算
 0 DC / 0 △：只改绕圈车位姿，不加网格、不加材质。

@@ -149,12 +149,12 @@ export default mod
 
 ## V2 上下车时序（12-05）
 
-修了两处 NPC 上下车时序：卡丁车 NPC 比车先下，以及晚到乘客被瞬移上船（P16 画舫等）。改动在 `park/life/sim.ts`，另在 `play/ride-flow.ts` 加了 `Rider.left` 和钩子表，挂钩子的是 `rides/europe.kart/`。阶段机一字没动。单测 `life/sim-board.test.mjs`。0 DC / 0 △。
+修了两处上下车时序：卡丁车 NPC 比车先下，以及晚到乘客被瞬移上船（P16 画舫等）。改动在 `park/life/sim.ts`，另在 `play/ride-flow.ts` 加了 `Rider.left` 和钩子表，挂钩子的是 `rides/europe.kart/`（`npc.ts` 的 `createKartNpcHook`）。12-06 复审后把玩家也算进同班（`park/flow-session.ts` 报玩家进度、玩家也问钩子）。阶段机一字没动。单测 `life/sim-board.test.mjs`。0 DC / 0 △。
 
 ### 小设施的 moving 钩子
 - **入口**：`play/ride-flow.ts` 导出 `rideMovingHook: Map<项目 id, (slot, t) => boolean | null>`。
   - 插件在 mount 时 `set`，dispose 时只删自己那一条。插件只 import ride-flow，life 不反向依赖插件。
-- **调用方**：`sim.ts` 的 `stepMoving()`，只对非 big 项目、处在 load / seating / ride / landed 段的 NPC 问。按座位逐帧缓存（`hookT` / `hookV`，建项目时预分配），所以同一座位一帧最多问一次，前后两班同座重叠时也一样。
+- **调用方**：`sim.ts` 的 `stepMoving()`（NPC）和 `flowPlayerMoving()`（玩家，flow-session 每帧调），只对非 big 项目问。NPC 问 load / seating / ride / landed 段；玩家问 load / ride / landed 段（seating 段不问，见下「玩家」）。按座位逐帧缓存（`askHook`：`hookT` / `hookV`，建项目时预分配，玩家与 NPC 共用），所以同一座位一帧最多问一次，前后两班同座重叠时也一样。
   - `t` 用 `rideClock()`，跟座位回调是同一个时钟。
   - big 项目照旧走 `rideMoving`。
   - 没挂钩子 = null，ride-flow 照 `rideS` 计时。
@@ -165,14 +165,29 @@ export default mod
   - 改前：V1 路线 41.5–43.2 s，再加倒计时 1.6 s 和发车等待 0–2.3 s；rideS 只有 40 s，所以 NPC 在车还在跑道上时就下车，约提前 3–7 s。
   - 改后：车停稳 → 钩子给 false → `moved && moving === false` → 停顿 0.6 s 后下车。
   - 车在跑时坐着的 NPC 不会下；车没开走前，上座的 NPC 也不会进 ride。
+  - 钩子对象在 `npc.ts` 的 `createKartNpcHook(seats)`：`log` 由 index.ts 的 `kartHelm.pose` 包装每次调用，`moving` 挂进钩子表；单测直接拿它配 karts.ts 的开趟规则（源码断言钉住常数）跑。
+- **ride 段「停着」怎么算（Carbon 12-06 复审第 1 条，判误报）**：复审说发车前的「停着」（V1 倒数、后车等出站、大奖赛等灯）会被当成到站、0.6 s 后误下车；实跑 ≥ rideS 时回站那帧 false 被改 null 吃掉 0.6 s 停稳。两条都不成立：
+  - ride-flow 的 ride 段只在 `moved && moving === false` 时结束；`moved` 要见过一次 true（车真开过）才置位。发车前一直是 false 时 `moved` 为 false，不会下车。seating 段 null 先进 ride、进 ride 后才开始倒数的情形也一样（单测「进 ride 才开趟」专测这条）。
+  - 发车前 false 被 `guardHook` 改成 null，只在这一段已满 rideS（车一直没开）时发生，那是设计好的防卡死兜底。
+  - 车开过（moved）且 rideT ≥ rideS 时，回站那帧 false 改成 null，ride 段照样当帧结束（null 走 `rideT >= rideS`，已满足）；结束后进 landed 段，NPC 在 landed 段停 `NPC_PAUSE_S` 0.6 s 才离座。两条路下车时刻一样，0.6 s 停稳没被吃掉。复审给的 `rideMoved` 改法行为等价，不改。
+  - 单测断言：真钩子和假钩子（实跑 52 s > rideS、20 s < rideS）下车时刻都 ≥ 发车 + 实跑 + 0.6 s。
 
 ### 同班一起开（没挂钩子 / 钩子给 null 的小设施）
-- **问题**：原来 NPC 各自坐好就各自进 ride。插件座位（画舫 `cruiseSession` 等）按第一位进 ride 的人校准时钟，晚到的人进 ride 那一帧，就被摆到已经开出去的船 / 车上，也就是瞬移。
-- **改法**：放行时给本班 NPC 记班号（`batchOf`）和放行时刻（`admitAt`），名单放进 `DestState.batch`。坐好的 NPC 在 seating 段拿 moving = false 等着，直到同班 NPC 全部坐好（落座过渡 0.8 s 走完），全班一起进 ride。
-  - 只剩自己没坐稳、并且这一步就能落座完时，照常放行。所以单人班和全班最后一位不会多等一帧，没挂钩子的单人下车时刻跟原来一样。
-  - 只有放出了 NPC 才开新班号。开新班前，`batch` 原地剔掉已经进 ride / 离开的人；上一班还在上客的人留着，照样等自己那班，不会被新一班顶掉。
-  - 未坐稳人数每个项目每帧、每个班号只算一次（`holdKey` / `holdSerial` / `holdN`）。
-  - 放行满 `HOLD_MAX_S` 45 s 就不再等，防止有人卡在路上把全班拖住。
+- **问题**：原来乘客各自坐好就各自进 ride。插件座位（画舫 `cruiseSession` 等）按第一位进 ride 的人校准时钟，晚到的人进 ride 那一帧，就被摆到已经开出去的船 / 车上，也就是瞬移。
+- **改法（12-06 复审后重写，`boardLatch`）**：
+  - 放行时给本班 NPC 记班号（`batchOf`）和放行时刻（`admitAt`），名单放进 `DestState.batch`；同班玩家记 `pDest` / `pSerial` / `pAdmitAt`。只有放出了人（NPC 或玩家）才开新班号；开新班前 `batch` 原地剔掉已进 ride / 离开的人，上一班还在上客的人留着照等自己那班。
+  - seating 段坐好的乘客拿 moving = false 等着，直到本班被「放开」（`DestState.goSerial` = 本班号）。
+  - 每帧全员步进完，每个项目判一次放不放（`boardLatch`，在发车循环里）：全班（含同班玩家）都坐稳（NPC 落座过渡 0.8 s 走完；玩家由 flow-session 报）→ 放开。放开的班下一帧一起进 ride，帧号一致，跟谁先步进无关。改前「最后一位当帧进、先坐好的晚一帧」的 1 帧差（复审第 3 条）没了。
+  - **一船一趟**：上一班放开后不满 `rideS + BACK_GAP_S`（1 s）不放下一班（`goneAt`）。画舫船班时钟 40 s、开船超过 40.5 s 才认新一班，rideS 40 + 1 > 40.5，下一班一定从码头起航。所有小设施 cycleS 都 > rideS + 1（最短 yuelao 45 s 对 28 s），正常运转不受影响；只在上一班被慢客拖晚开时生效（复审第 2 条之二：上一班推迟开、下一班坐好直接跳上没回岸的船）。
+  - **超时**：放行满 `HOLD_MAX_S` 45 s 还有人没坐稳、且有人坐稳了 → 没坐稳的（含玩家）改编进新一班（`splitLate`，admitAt = 现在），坐稳的放开先走；新一班照「一船一趟」等这一趟回岸再走。改前超时后掉队的人落座当帧直接进 ride，会跳上已开走的船（复审第 2 条之一）。
+  - **几班同时就绪**：船回岸那帧码头上坐稳的几班（掉队改编的那班 + 下一班）并成班号最小那班一起走，不让后一班干等再一趟。没坐齐、也没满 45 s 的班接着等，不挡后面已就绪的班。
+  - 只扫 batch（预分配数组原地读写），不分配。big 项目不走这里（停稳窗，见下）。
+- **玩家（12-06 放开 `flow-session.ts` 后）**：
+  - flow-session 每帧 rider.step 前调 `sim.flowPlayerMoving(id, rider, settled)` 拿玩家的 env.moving，顺带报进度：settled = 上一步 seating 段落座过渡已走完（位姿到座位、stageT ≥ 0.8 s）。sim 记 `pPhase`（0 没坐稳 / 1 坐稳等开 / 2 已开），`boardLatch` 把玩家算进本班未坐稳人数。
+  - 玩家先坐好：seating 段拿 false 等本班放开，不先开；玩家最后坐好：坐好的 NPC 等玩家，flow-session 下一帧报上来、当帧放开、再下一帧一起进 ride（比 NPC 多 1 帧，全班仍同帧）。
+  - 玩家 load / ride / landed 段也问 `rideMovingHook`（卡丁车玩家车在跑不能上座、车停稳才自动离座）；seating 段不问：卡丁车大奖赛「乘坐段开始 + 1 s」才亮灯、玩家进 ride 才能开车，seating 等「车开了」会互等到 40 s 兜底。
+  - 玩家 10 s 自动上座、上座过渡最多 5 s，正常远在 45 s 内；flow-session 中途被销毁（换场景）时玩家停在 pPhase 0，同班 NPC 最多等 45 s 后先走。
+  - 画舫 `seat.ts` 专用改法（等同舱坐齐再起航）没用：通用做法已覆盖。
 
 ### 走不到的不放（改法 A）
 - `Rider.left` = 排队中离队首还剩多少米。
@@ -185,7 +200,7 @@ export default mod
 - **big 项目不截，量过**：改前改后都是 seatInLt08 = 0、seatClosed = 0。big 有停稳窗，`canSeat` 要求没在开，晚到的人在站台等下一个停稳窗，没人一帧上已开动的车。截了反而少坐一窗。
 
 ### 实测（离线人流 900 s，种子 644，`z-rubbish/mld-v2-simflow/probe/late.mjs`）
-`spreadMax` 是同班 NPC 进 ride 的最大时间差（秒）；超过 0.5 s，就有人会被摆到已经开出去的载具上。下表是桌面档，改前 → 改后：
+`spreadMax` 是同班 NPC 进 ride 的最大时间差（秒）；超过 0.5 s，就有人会被摆到已经开出去的载具上。下表是桌面档，改前 → 0884707f（12-05）：
 
 | 项目 | spreadMax | 班数 | 每班人数 |
 |---|---|---|---|
@@ -196,16 +211,22 @@ export default mod
 | west.castle | 81.2 → 0.03 | 2 → 2 | 3.5 → 2.5 |
 | europe.kart | 3.3 → 0.03 | 8 → 8 | 4.8 → 4.4 |
 
-- 其余小设施桌面、移动两档都变成 ≤ 0.03 s。这 0.03 s 是一帧：最后坐好的那位当帧就进 ride，先坐好在等的人晚一帧进。
+- 0884707f 时其余小设施桌面、移动两档都 ≤ 0.03 s，那 0.03 s 是一帧（最后一位当帧进、先坐好的晚一帧）。12-06 改成 `boardLatch` 后两档所有小设施 spreadMax = 0（`probe/c900.txt` / `c900m.txt`）；小设施乘坐人次桌面 410 → 393、移动 173 → 183，随机流分叉的正常波动。
 - big 的 spreadMax（flying / coaster 48 s）不是瞬移。那是停稳窗外晚到的人改坐下一窗；seatInLt08 和 seatClosed 两档都是 0。
 - 班数、每班人数基本持平。画舫每班人数变少，是因为原本会被瞬移上船的人挪到了下一班。
 
-### 单测（`life/sim-board.test.mjs`）
-- 卡丁车 6 座 / 4 座各车位：钩子判断和 `kartRidePoseSlot` 一致（在路线上且没回车位 = 在开）。
-- 卡丁车挂假钩子，一趟 52 s：车在跑时 0 人下车、0 人进 ride；每人乘坐 ≥ 51 s。
-- 没挂钩子的小设施（china.carousel、europe.kart）：乘坐时长 = rideS，误差在一个 DT 内，下车时刻不变。
-- REACH：被截的人（10 m < left ≤ 15 m，班里还有空座）≥ 80% 坐下一班；放进本班的人 left ≤ reachM。
-- 画舫真 `cruiseSession` 逐帧读座位：任一 NPC 进 ride 那一帧离上一帧位置 ≤ 0.5 m，船这一帧位移 ≤ 0.5 m。
+### 单测（`life/sim-board.test.mjs`，7 条）
+- 卡丁车判定：6 座 / 4 座各车位，钩子判断和 `kartRidePoseSlot` 一致（在路线上且没回车位 = 在开）；`createKartNpcHook` 的大奖赛返回 true / false / null 映射、座位号 → 车号、记录过期。
+- 卡丁车真钩子：源码断言 index.ts 挂 / 卸的是 `npc.moving`、`helmPose` 每次都 `npc.log`，karts.ts 开趟常数（SEAT_GAP 0.75 s / BATCH 5 s）和传给钩子的 u 跟仿真一致；仿 karts.ts 读座开趟跑 600 s：车开出才进 ride，回位停稳才到站，离座 ≥ 发车 + 实跑 + 0.6 s，一座一帧只问一次。移动档 4 车 6 座两人共车、读座不断就不开新一趟（V1 原样），这几位照 rideS 下。
+- 卡丁车假钩子 4 种：进 ride 才开趟（seating 段 null → ride → 倒数 false，不误下）× 实跑 52 s / 20 s；一落座就开趟；跑 10 s 后钩子变 null（退回 rideS）。断言到站 ∈ [发车 + 实跑, + 1 DT]，离座 ≥ 发车 + 实跑 + 0.6 s（停 1.2 s，不再被 0.5 s 掩盖）。
+- 没挂钩子的小设施（china.carousel、europe.kart）：乘坐时长 = rideS，误差在一个 DT 内。
+- REACH：被截的人 ≥ 80% 坐下一班；放进本班的人 left ≤ reachM。
+- 画舫 NPC：真 `cruiseSession` 逐帧读座位，任一 NPC 进 ride 那帧离上一帧位置 ≤ 0.5 m、船离岸 ≤ 0.5 m；同一帧放行的一班进 ride 帧号一致。
+- 画舫玩家同班（仿 flow-session：queue 段 `playerQueue` / admit、`flowPlayerMoving`、settled，玩家先于 sim.step 更新，座位同一份船班时钟），5 种：
+  - auto（10 s 自动上座）/ eager（一到上座点就上座，玩家先坐好）/ slow（放行后 15 s 不动，玩家最后坐好）：玩家与同班 NPC 同帧进 ride；eager 在最后一位 NPC 坐好的下一帧开，slow 在玩家坐好后第 2 帧开。
+  - stall（放行后 50 s 不动）：同班 NPC 满 45 s 同帧先开，玩家等这一趟回岸（≥ rideS + 1 s）再上；发车间隔改 70 s / 50 s：下一班在船回岸前坐好也等回岸，50 s 那档回岸时跟掉队玩家并成一趟。
+  - 每种都断言：任一乘客（含玩家）进 ride 那帧位移 ≤ 0.5 m、船离岸 ≤ 0.5 m；相邻两趟间隔 ≥ rideS + 1 s。
+- 变异自检（`z-rubbish/mld-v2-simflow/mut/`）：去掉一船一趟、去掉超时改编、不数玩家、ride-flow 去掉 `moved`，各自都有用例挂。
 
 ### 实机（桌面 / 移动两档，截图在 `z-rubbish/mld-v2-simflow/`）
 - 卡丁车 0 号车一班（站在维修道东头往西看）：
@@ -213,23 +234,18 @@ export default mod
   - u 41.55 s：车停进黄框，钩子转 false，人仍坐着。
   - 停稳后 0.9 s：人站到车边。1.7 s：人走开。
   - 两档一致，console 0 错。
-- P16 画舫合影帧（先逛 70 s 再排队，修前修后同一机位）：两档修前、修后都是同舱 4 位 NPC + 玩家，提示「同舱 5 人」= 舱内 5 人。
-  - 实机这几趟队短，没复现原来放行时有人还在 15–25 m 外的情况，所以修前修后画面一样。
-  - 改法 A 的效果以上面的离线实测和单测为准。
-- 28 机位扫图：桌面峰值 90 DC / 272,942 △，移动 51 DC / 139,553 △（feat 是 91 / 272.8k、51 / 139.4k），0 增量；console 0 错，没有 hook-missing。
+- P16 画舫合影帧（12-05，先逛 70 s 再排队，修前修后同一机位）：两档修前、修后都是同舱 4 位 NPC + 玩家，提示「同舱 5 人」= 舱内 5 人。
+- P16 画舫玩家同班（12-06，`p16v3/`，先逛 70 s 再排队，到上座点立刻按 F，玩家先坐好）：
+  - 两档都是玩家 + 4 位 NPC 同一班同一舱。玩家进 seating 后 4.3 s 才进 ride（落座过渡 0.8 s，其余在等同班 NPC 坐稳），ride 不先开。
+  - 起航帧（rt 6.4 s）：同舱 4 人都已在船上坐好。合影帧（rt 18 s）：4 人在座，提示「拍好了 · 同舱 5 人」。console 0 错。
+  - 页内逐帧盯人群实例（从 seating 到 rt 16 s，每档约 2,330 帧）：统计离镜头 4.5 m 内、上一帧 0.5 m 内没人的「冒出来」。画面中间 0 次。
+  - 画面边缘 1–3 次，都在 rt ≤ 2 s 码头登船段：大家从同一上座点走同一条路（seat.ts `board`），离镜头 < 0.45 m 的人不画（crowd.ts `SEAT_CAM_M`），走开时在镜头侧面出现，不是瞬移。船开后（rt ≥ 6 s）0 次。
+- 28 机位扫图：
+  - 12-05：桌面峰值 90 DC / 272,942 △，移动 51 DC / 139,553 △（feat 是 91 / 272.8k、51 / 139.4k）。
+  - 12-06：桌面 91 / 272,968，移动 51 / 139,555。逐机位跟 12-05 比有增有减（±1–5 DC、±1.6k △，随游客走位变），本单只改逻辑、不加网格。
+  - console 0 错，没有 hook-missing。
 
 ### 遗留（本单没改，留给能改对应文件的单）
-- **玩家和 NPC 同一班**：同班一起开只数 NPC，不数玩家。玩家的 Rider 在 `park/flow-session.ts`，sim 看不到玩家走到哪一段了。
-  - 玩家先坐好先进 ride → 画舫时钟按玩家校准，同班还在上座的 NPC 晚进 ride，会被摆到按 rt 走了一截的位置。放行时 NPC 离上座点 ≤ reachM，最多晚约 6 s，比改前（晚 15–25 m）小得多，但跳动仍不是 0。
-  - 玩家最后到 → 玩家自己镜头跳一下，改前就有。
-  - 建议改法（要动 `flow-session.ts`，本单不在白名单）：
-    ```ts
-    // a) 玩家也问小设施钩子（卡丁车玩家车停稳再下）
-    env.moving = big ? rideMoving(big, clock)
-      : (rideMovingHook.get(cur.spec.id)?.(rider.slot, clock) ?? null)
-    // b) sim 加 flowPlayerStage(stage) 收玩家阶段，boardOpen 把玩家算进本班未坐稳人数；
-    //    flow-session 在 rider.stage === 'seating' && !o.sim.flowBoardOpen?.(cur.spec.id) 时 env.moving = false
-    ```
-    或者在画舫 `seat.ts` 里等同舱全部坐好再起航（上限 12 s）。
+- ~~玩家和 NPC 同一班~~：12-06 已修（见上「同班一起开 · 玩家」）。
 - **移动档卡丁车 4 辆车 6 个座**：座 4 / 5 落在车 0 / 1 上，改前就这样（`kartOfSlot`）。钩子按落到的那辆车回答。
 - **卡丁车没画出来时**：karts.ts 0.5 s 没问位姿（玩家走远、卡丁车片区没加载），钩子给 null，退回 rideS 计时 + 同班一起开。人看不见那片，不影响画面；走近后下一帧就切回按车判断。

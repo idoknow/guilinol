@@ -15,6 +15,7 @@ import type { SeatFn } from './life/seats.ts'
 import type { RideFlowConfig } from './mods/host.ts'
 import { createRider, FLOW_BIG, projectOn, makeTrack, rideDuration, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
 import { rideMoving } from './life/ride-phase.ts'
+import type { FlowPlayerMoving } from './life/sim.ts'
 import type { ParkPlayer } from './player.ts'
 import { createRideCamera, type RideCamera } from './ride-camera.ts'
 import { groundHeight } from './terrain.ts'
@@ -25,6 +26,8 @@ const NEAR_M = 3.5
 const STAND_EYE_M = 1.6
 /** 骨骼座位点到眼位。 */
 const BONE_EYE_M = 1.0
+/** 落座过渡最短时长（play/ride-flow.ts BLEND_MIN_S）：站姿恰在座位上时位姿一开始就到位，也要过完这段才算坐稳。 */
+const SEAT_BLEND_MIN_S = 0.8
 /** 摆动类：朝外看。 */
 const FACE_OUT = new Set<BigRideId>(['pirateShip', 'bungee', 'screamSwing'])
 
@@ -79,6 +82,10 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const prevSeat = new THREE.Vector3()
   const eyeV = new THREE.Vector3()
   let fresh = true
+  /** V2 上下车时序（life/sim.ts flowPlayerMoving）：小设施玩家也问 rideMovingHook、也算进同班一起开；sim 没这个接口 = null（照旧）。 */
+  const boardSim = o.sim as CrowdSim & { flowPlayerMoving?: FlowPlayerMoving }
+  /** 上一步落座过渡已走完（seating 段位姿到座位），报给 sim。 */
+  let settled = false
 
   /** 座位：cfg.seat → 片区登记座位 → 大设施骨骼 → 解析圆环（转圈类兜底）。写 seatV（眼位）与 fwdV。 */
   function readSeat(p: FlowProject, ctx: SeatCtx): void {
@@ -138,6 +145,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     o.player.concealed = false
     cur = null
     rider = null
+    settled = false
     cool = 1.2
   }
 
@@ -190,8 +198,6 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
         return
       }
       near = null
-      const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
-      env.moving = big ? rideMoving(big, clock) : null
       if (rider.stage === 'queue') {
         const q = o.sim.playerQueue?.() ?? null
         if (q && q.id === cur.spec.id && q.boarded) rider.admit(q.seat ?? 0)
@@ -200,6 +206,8 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
           info = { ahead: q.ahead, eta: Math.ceil(q.etaS) }
         } else rider.leave()
       }
+      const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
+      env.moving = big ? rideMoving(big, clock) : (boardSim.flowPlayerMoving?.(cur.spec.id, rider, settled) ?? null)
       rider.step(dt, env)
       const st = rider.stage
       if (st === 'idle') {
@@ -207,6 +215,8 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
         return
       }
       const p = rider.pose
+      // seating 段这一步读的座位在 seatV（env.seat → readSeat）；位姿到座位 = 落座过渡走完
+      settled = st === 'seating' && rider.stageT >= SEAT_BLEND_MIN_S - 1e-6 && Math.hypot(p.x - seatV.x, p.y - seatV.y, p.z - seatV.z) < 1e-3
       const riding = st === 'seating' || st === 'ride' || st === 'landed' || st === 'unseating'
       // 角色：走路阶段脚本走位；车上跟座位（流式 / 片区判定按玩家位置）
       o.player.puppet(p.x, p.z, Math.atan2(-Math.sin(p.yaw), -Math.cos(p.yaw)))
