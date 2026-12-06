@@ -83,6 +83,7 @@ try {
     assert(fallback.progress.length&&fallback.progress.every((value,index)=>!index||value>=fallback.progress[index-1]))
     noOpening=false;failLimit=0
     await page.goto(origin,{waitUntil:'domcontentloaded'});const saved=await page.evaluate(()=>localStorage.getItem('glol.playMode'));tileDelay=20000
+    if(await page.locator('.home-more').isVisible()&&await page.locator('.home-more').getAttribute('aria-expanded')!=='true')await page.locator('.home-more').click()
     await page.locator('[data-umami-event=home-solo]').click();await page.getByRole('button',{name:'取消',exact:true}).click()
     await page.waitForFunction(()=>document.body?.hasAttribute('data-home'));await wait(6000)
     assert.equal(await page.evaluate(()=>localStorage.getItem('glol.playMode')),saved);assert.equal(await page.locator('body[data-mode=fly]').count(),0)

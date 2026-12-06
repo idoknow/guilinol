@@ -1,6 +1,6 @@
 import {getPlayMode, lastPlayMode, type PlayMode} from '../game/play-mode'
 import {openGuide} from './guide'
-import {mpEnabled, mpExplicitlyDisabled} from './mp-pref'
+import {mpEnabled} from './mp-pref'
 import {onMpOnline, startLive} from './live'
 import './home.css'
 import {spots} from '../play/spots'
@@ -24,7 +24,7 @@ export interface Home {open(resume:boolean):void; close():void; idle():void; rea
   /** Resolves once the entry dive (started by a mode card) has played far enough for the loader to cover it. */
   launch():Promise<void>}
 
-export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
+export function home(play:(mode:PlayMode,online?:boolean,pointerType?:string)=>void):Home {
   const root = document.createElement('section')
   root.className = 'home'; root.setAttribute('aria-label','网上桂林 · 主界面')
   const stamps = (()=>{try{return (JSON.parse(localStorage.getItem('glol.stamps')??'[]') as unknown[]).length}catch{return 0}})()
@@ -60,13 +60,6 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
           </button>
         </div>
       </div>
-      <div class="home-row home-row--solo" role="listitem">
-        <button type="button" class="home-mode home-mode--solo" data-umami-event="home-solo">
-          <span class="home-mode-seal ui-seal ui-seal--ink" aria-hidden="true"></span>
-          <span class="home-mode-text"><b>单人模式</b><span>离线逛街，进度照存</span></span>
-          <span class="home-go home-go--solo">进入</span>
-        </button>
-      </div>
     </div>
     <nav class="home-links" id="home-links" aria-label="更多">
       <button type="button" class="ui-btn ui-btn--ghost" data-act="guide" data-umami-event="home-guide">玩法说明</button>
@@ -80,7 +73,7 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
     <img class="home-douyin-code" src="./icons/douyin-code.webp" width="560" height="560" decoding="async" loading="lazy" alt="">
     <span class="home-douyin-text"><img class="home-douyin-mark" src="./icons/douyin-mark.webp" width="284" height="120" alt=""><b>${DOUYIN_NAME}</b></span>
   </button>
-  <div class="home-foot"><span class="home-caption" aria-live="off"></span><span class="home-credit">受 <a href="https://nanningol.com" target="_blank" rel="noopener" data-umami-event="home-thanks-nanning">网上南宁</a> 启发 · 地图 © OpenStreetMap 贡献者 <span class="home-ver">· v${__APP_VERSION__}</span></span></div>`
+  <div class="home-foot"><span class="home-caption" aria-live="off"></span><span class="home-credit">受 <a href="https://nanningol.com" target="_blank" rel="noopener" data-umami-event="home-thanks-nanning">网上南宁</a> 启发 · 地图 © OpenStreetMap 贡献者 <span class="home-meta"><span class="home-ver">v${__APP_VERSION__}</span><span class="home-solo-wrap"> · <button type="button" class="home-mode--solo home-solo-link" data-umami-event="home-solo"><span class="home-go home-go--solo">单人模式</span></button></span></span></span></div>`
   const progress = root.querySelector('.home-progress')!
   progress.textContent = stamps ? `已集 ${Math.min(stamps,spots.length)} / ${spots.length} 枚印章` : ''
   const go = root.querySelector<HTMLElement>('.home-go--tour')!, tour = root.querySelector<HTMLButtonElement>('.home-mode--tour')!
@@ -112,12 +105,14 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
     const timer = setTimeout(()=>button.setAttribute('aria-busy','true'),120)
     void task().finally(()=>{clearTimeout(timer); button.removeAttribute('aria-busy')})
   }
-  solo.onclick = ()=>press(solo,'正在进入',()=>play('solo',false))
-  tour.onclick = ()=>press(tour,'正在进入',()=>play('tour',false))
+  const pointerTypeOf = (event?: Event) =>
+    event && 'pointerType' in event ? (event as PointerEvent).pointerType : undefined
+  solo.onclick = event => press(solo,'正在进入',()=>play('solo',false,pointerTypeOf(event)))
+  tour.onclick = event => press(tour,'正在进入',()=>play('tour',false,pointerTypeOf(event)))
   // IDOK-105: a slim strip under the tour card, shown only when a usable last view is stored.
   // 开始游览 still opens on a random frame; this is the opt-in way back.
   const resumeRow = root.querySelector<HTMLElement>('.home-resume-row')!, resumeAgo = root.querySelector('.home-resume-ago')!
-  root.querySelector<HTMLButtonElement>('.home-resume')!.onclick = ()=>press(tour,'正在进入',()=>{requestRestore(); play('tour')})
+  root.querySelector<HTMLButtonElement>('.home-resume')!.onclick = event => press(tour,'正在进入',()=>{requestRestore(); play('tour',false,pointerTypeOf(event))})
   root.querySelector<HTMLButtonElement>('[data-act=guide]')!.onclick = ()=>openGuide('play')
   const about = root.querySelector<HTMLButtonElement>('[data-act=about]')!
   about.onclick = ()=>pending(about,()=>import('./about').then(m=>m.openAbout()))
@@ -132,7 +127,7 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
   const mp = root.querySelector<HTMLButtonElement>('.home-mode--mp')!, mpGo = root.querySelector('.home-go--mp')!
   const mpLive = root.querySelector<HTMLElement>('.home-mp-live')!
   startLive()
-  mp.onclick = ()=>press(mp,'正在连接',()=>play('solo',true))
+  mp.onclick = event => press(mp,'正在连接',()=>play('solo',true,pointerTypeOf(event)))
   onMpOnline(value=>{mpLive.hidden = !value; if(value) mpLive.textContent = String(value)})
   const account = root.querySelector<HTMLButtonElement>('.home-account')!
   account.onclick = ()=>pending(account,openAccount)
@@ -204,8 +199,8 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
   const focusTarget = (resume:boolean) => {
     const mode = resume ? getPlayMode() : lastPlayMode()
     if (mode === 'tour') return tour
-    if (resume) return mpEnabled() ? mp : solo
-    return mpExplicitlyDisabled() ? solo : mp
+    if (resume && !mpEnabled()) return solo
+    return mp
   }
   // Keys must not reach the paused game underneath (V/J/P/M toggle things).
   addEventListener('keydown',event=>{if(shown&&!(event.target as Element)?.closest?.('dialog,.about-mask')) {event.stopImmediatePropagation()
@@ -232,7 +227,7 @@ export function home(play:(mode:PlayMode,online?:boolean)=>void):Home {
       solo.classList.toggle('is-current', inSolo)
       tour.classList.toggle('is-current', inTour)
       mpGo.textContent = inMp ? '继续联机' : '进入联机'
-      soloGo.textContent = inSolo ? '继续单人' : '进入'
+      soloGo.textContent = inSolo ? '继续单人' : '单人模式'
       wallet.textContent = hasProgress && money!==null ? `钱包 ¥${money.toLocaleString('zh-CN')}` : ''
       go.textContent = inTour ? '继续游览' : '开始游览'
       // IDOK-105: only on a fresh entry (not the mid-game 继续游览 menu) and only with a usable record.

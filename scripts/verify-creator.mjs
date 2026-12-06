@@ -84,8 +84,13 @@ try {
         body: await response.text(),
       })
     })
+    const clickSolo = async () => {
+      const more = page.locator('.home-more')
+      if (await more.isVisible() && (await more.getAttribute('aria-expanded')) !== 'true') await more.click()
+      await page.click('[data-umami-event=home-solo]')
+    }
     await page.goto(origin + '/?time=10&weather=clear&flow=0')
-    await page.click('[data-umami-event=home-solo]')
+    await clickSolo()
     await page.click('button[data-to=register]')
     // The dialog focuses its first field on the next animation frame.
     await page.waitForFunction(() => document.activeElement === document.querySelector('input[name=email]'))
@@ -168,7 +173,7 @@ try {
     // Clear browser data to prove the second session restores from the cloud avatar.
     await page.evaluate(() => localStorage.clear())
     await page.reload()
-    await page.click('[data-umami-event=home-solo]')
+    await clickSolo()
     await page.waitForSelector('body[data-mode=walk]', {timeout: 300000})
     await page.waitForFunction(()=>!document.querySelector('.ld-veil,#boot:not([hidden])'))
     assert.equal(await creator.count(), 0)
@@ -206,7 +211,7 @@ try {
         .run(JSON.stringify({money: 784, updatedAt: Date.now(), wardrobe: {ownedItemIds: ['hat_karst_cap']}}), user.email)
       await page.emulateMedia({reducedMotion: 'reduce'})
       await page.reload()
-      await page.click('[data-umami-event=home-solo]')
+      await clickSolo()
       await creator.locator('[data-random]').click()
       await click('重置')
       await click('跳过')

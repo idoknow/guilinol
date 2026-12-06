@@ -60,8 +60,67 @@ export function mountLandscapeEntry(host:HTMLElement){
   host.append(entry)
 }
 
-export function fullscreenOnEntry() {
-  if (prefs().autoFullscreen && coarseOnly()) {
+export interface EntryFsEnv{
+  autoFullscreen:boolean
+  maxTouchPoints:number
+  pointerCoarse:boolean
+  anyPointerFine:boolean
+  anyHover:boolean
+  userAgent:string
+  uaMobile?:boolean
+  uaPlatform?:string
+  /** Event pointerType ('touch' | 'mouse' | 'pen' | '' for keyboard) when known. */
+  pointerType?:string
+}
+
+const DESKTOP_UA_PLATFORM=/^(windows|macos|linux|chrome os|chromium os|freebsd|openbsd|netbsd)$/i
+const MOBILE_UA_PLATFORM=/^(android|ios|harmonyos)$/i
+
+/** True for desktop / laptop PCs (including Windows touchscreen laptops / 2-in-1s in tablet mode and desktop browsers with touch). */
+export function isDesktopDevice(env:Pick<EntryFsEnv,'maxTouchPoints'|'pointerCoarse'|'anyPointerFine'|'anyHover'|'userAgent'|'uaPlatform'>):boolean{
+  if(env.uaPlatform&&DESKTOP_UA_PLATFORM.test(env.uaPlatform))return true
+  // Android browsers in "Desktop site" mode spoof X11/Linux in userAgent while uaPlatform still reports Android.
+  const mobilePlatform=!!(env.uaPlatform&&MOBILE_UA_PLATFORM.test(env.uaPlatform))
+  if(!mobilePlatform){
+    if(/Windows NT|Win64|WOW64|CrOS|X11/i.test(env.userAgent))return true
+    if(/Linux/i.test(env.userAgent)&&!/Android/i.test(env.userAgent))return true
+    if(/Macintosh|Mac OS X/i.test(env.userAgent)&&env.maxTouchPoints<=1)return true
+  }
+  if(env.anyPointerFine||env.anyHover)return true
+  if(!env.pointerCoarse||env.maxTouchPoints<=0)return true
+  return false
+}
+
+export function browserEntryFsEnv(pointerType?:string):EntryFsEnv{
+  const nav=navigator as Navigator&{userAgentData?:{mobile?:boolean,platform?:string}}
+  const mq=(q:string)=>typeof matchMedia==='function'&&matchMedia(q).matches
+  return {
+    autoFullscreen:prefs().autoFullscreen,
+    maxTouchPoints:nav.maxTouchPoints??0,
+    pointerCoarse:mq('(pointer: coarse)'),
+    anyPointerFine:mq('(any-pointer: fine)'),
+    anyHover:mq('(any-hover: hover)'),
+    userAgent:nav.userAgent??'',
+    uaMobile:nav.userAgentData?.mobile,
+    uaPlatform:nav.userAgentData?.platform,
+    pointerType,
+  }
+}
+
+/** Auto-fullscreen on game entry is strictly for non-desktop touch devices tapped by finger (IDOK-1129: never on desktop PCs). */
+export function shouldAutoFullscreenOnEntry(env:EntryFsEnv):boolean{
+  if(!env.autoFullscreen)return false
+  if(isDesktopDevice(env))return false
+  if(env.pointerType!=='touch')return false
+  return true
+}
+
+export function supportsAutoFullscreenOnEntry(env:Pick<EntryFsEnv,'maxTouchPoints'|'pointerCoarse'|'anyPointerFine'|'anyHover'|'userAgent'|'uaPlatform'>=browserEntryFsEnv()):boolean{
+  return !isDesktopDevice(env)
+}
+
+export function fullscreenOnEntry(pointerType?:string) {
+  if (shouldAutoFullscreenOnEntry(browserEntryFsEnv(pointerType))) {
     void lockLandscape(true)
   }
 }
@@ -217,7 +276,7 @@ export async function toggleFullscreen(env:FsEnv):Promise<FsOutcome>{
 }
 
 function coarseOnly(){
-  return navigator.maxTouchPoints>0&&matchMedia('(pointer: coarse)').matches&&!matchMedia('(any-pointer: fine)').matches
+  return !isDesktopDevice(browserEntryFsEnv())
 }
 function standaloneApp(){
   return matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches||
