@@ -13,7 +13,7 @@
 
 `uv run python pipeline/refresh_osm.py` 从原始交接查询扩充街道节点，可传 `--endpoint`。仅在结果完整且为 2026-11 快照时替换 `raw/osm-2026-11.json`；没有新文件时可用交接底图构建。`npm run world` 写出逐路段 `street-report.json`，标明 `width`、`lanes`、`frontage` 和估算来源。GL04 街道段追加可选的第 4 项：信号灯杆位置，单位同灯位。
 
-`web/src/look/tiles.ts` 控制近景贴图开关、距离与各类平铺米数；白色 KTX2 为乘色占位。`npm run verify:walk` 默认快速版，固定步长运行真实角色控制器。长路线、逐帧检查和原有截图改用 `npm run verify:walk:full`。`CHROMIUM=/usr/bin/chromium node scripts/street-views.mjs` 重拍街景。
+`web/src/look/tiles.ts` 控制近景贴图开关、距离与各类平铺米数；白色 KTX2 为乘色占位。`npm run verify:walk` 默认快速版，固定步长运行真实角色控制器。长路线、逐帧检查和原有截图改用 `npm run verify:walk:full`。`npm run test:underpass` 校验民主路箱涵与桂林站上海路/翠竹路下穿路（含轨段切分、桥底嵌墙、零道砟侵入与净空元数据；其中无世界包用例亦随 `npm run test:unit` 在 CI 执行）。`CHROMIUM=/usr/bin/chromium node scripts/street-views.mjs` 重拍街景。
 
 ## 承重底面审计
 
@@ -123,6 +123,7 @@ npm run test:fixes                                             # check + 格式�
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 已删除客户端调用，烘焙于 `worker-4-verge-pinches`（段 26；绿篱、树池、行道树一起去掉，坡地树仍由客户端过滤）；切线坐标仍在 `VERGE_PINCHES` |
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已删除客户端调用，烘焙于 `street-clearance`、`tree-removals` |
 | `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口；路堤端头 | B＋C | 已删除客户端调用：清理烘焙于 `street-clearance`；箱涵几何烘焙于 `worker-8-minzu-underpass`（管线用客户端原代码生成一次，写进街道段 28，worker 照着画）。`retainEmbankment` 为 C：它裁的是客户端运行时生成的铁路路堤三角形，管线里没有 |
+| `street-worker.ts`（`openRailBores` / `activeRails` / `slopeCut`） | 桂林站上海路/翠竹路下穿路（96_46）：高架 `RESERVED` 轨段按桥台边界切分为 `BRIDGE` 箱梁，并裁剪伸入涵洞的道砟边坡（IDOK-736） | C | 与 `minzu-underpass.ts` 的 `retainEmbankment` 同属 C 类：`ballastSide` 铁路路堤三角形由客户端 `railways.ts` 在运行时按地形动态生成，世界包里没有这些三角形；同时按单条未匹配 `shoulderPlanes` 的覆顶下穿孔洞将跨洞高架轨段切分升格为 `BRIDGE`，避免未重打世界包前南侧车道被道砟封死（后续世界包重焙可把 `96_46` 跨洞轨段的 `BRIDGE` 位写入分块，运行时路堤裁剪仍留 C 类）。验收：`npm run test:underpass` |
 | `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 已删除客户端调用，四角铺装烘焙于 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线、信号灯、装饰抑制留在客户端（C 类，见下行） |
 | `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 烘焙于 `legacy-hidden`，客户端只读清单块条目的 `hiddenParts`（`legacy-hidden.ts` 里旧表分支未删：`legacy-hidden.json` 同时是 `pipeline/test_fixes.py` 的输入）：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 已删除客户端调用，烘焙于 `worker-6-lize-median`（护栏进装饰段 9，支撑线进段 27，worker 直接读） |
