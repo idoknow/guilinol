@@ -117,7 +117,15 @@ export function reachArm(c: ArmChain, target: THREE.Vector3, pole: THREE.Vector3
 }
 
 /** 手臂链上会被 IK 改的骨（还原 / 渐入渐出用）。 */
-const bonesOf = (c: ArmChain): THREE.Object3D[] => [c.upper, c.lower, c.hand].filter((b): b is THREE.Object3D => !!b)
+const bonesOf = (c: ArmChain, out: THREE.Object3D[]): THREE.Object3D[] => {
+  out.length = 0
+  out.push(c.upper)
+  if (c.lower) out.push(c.lower)
+  if (c.hand) out.push(c.hand)
+  return out
+}
+const _rb: THREE.Object3D[] = []
+const _lb: THREE.Object3D[] = []
 
 const _m = new THREE.Matrix4()
 const _g0 = new THREE.Vector3()
@@ -139,10 +147,10 @@ export function gripShovel(arms: ArmPair, heading: number, m: THREE.Matrix4, han
   if (k <= 0) return 0
   _fw.set(Math.sin(heading), 0, Math.cos(heading))
   _rt.set(-Math.cos(heading), 0, Math.sin(heading))
-  const rb = bonesOf(arms.right)
-  const lb = bonesOf(arms.left)
-  rb.forEach((b, i) => _before[i]!.copy(b.quaternion))
-  lb.forEach((b, i) => _before[rb.length + i]!.copy(b.quaternion))
+  const rb = bonesOf(arms.right, _rb)
+  const lb = bonesOf(arms.left, _lb)
+  for (let i = 0; i < rb.length; i++) _before[i]!.copy(rb[i]!.quaternion)
+  for (let i = 0; i < lb.length; i++) _before[rb.length + i]!.copy(lb[i]!.quaternion)
 
   // 右手：杆上挑一段够得着的（下手握点优先，往把那头、再往铲头那头滑）
   arms.right.upper.updateWorldMatrix(true, true)

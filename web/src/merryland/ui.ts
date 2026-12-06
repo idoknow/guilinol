@@ -318,7 +318,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   keys.append(...baseKeys, ...tailKeys)
   let keysKey = ''
   const setKeys = (list: readonly HudKey[] | null) => {
-    const k = list ? list.map(x => `${x.k}:${x.label}`).join(',') : ''
+    const k = list ? `1:${list.map(x => `${x.k}:${x.label}`).join(',')}` : ''
     if (k === keysKey) return
     keysKey = k
     keys.replaceChildren(...(list ? list.map(x => keyItem(x.k, x.label)) : baseKeys), ...tailKeys)
@@ -761,7 +761,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     setHud(view) {
       const st = view.stamps
       const fl = view.flow ?? null
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}|${view.keys ? view.keys.map(x => `${x.k}:${x.label}`).join(',') : ''}`
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}|${view.keys ? `1:${view.keys.map(x => `${x.k}:${x.label}`).join(',')}` : ''}`
       if (key === lastHud) return
       lastHud = key
       setKeys(view.keys ?? null)

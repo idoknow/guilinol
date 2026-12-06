@@ -221,7 +221,8 @@ function mount(ctx: ModCtx): ModInstance {
   const _ax = new THREE.Vector3()
   /** 本机握铲：右手握杆、左手握横把，够不着就让铲子顺到手里（NPC 不摆）。 */
   const gripOf: GripFn = (id, m, handleY, w) => {
-    if (id !== ME) return
+    // w≈0（拔铲首帧 / 收铲末帧）gripShovel 本来就不摆，别白借骨
+    if (id !== ME || w <= 1e-4) return
     const arms = pl.poseArms()
     if (!arms) return
     const d = gripShovel(arms, pl.heading, m, handleY, w)
@@ -362,7 +363,7 @@ function mount(ctx: ModCtx): ModInstance {
 
       const show = !forceHide && (sitting || dField <= SHOW_M[ctx.tier])
       group.visible = show
-      if (show || shown) view.step(dt, shown ? shown.mounds : null, show ? diggersOf(shown) : [], whereOf, gripOf)
+      if (show || shown) view.step(dt, shown ? shown.mounds : null, show ? diggersOf(shown) : [], whereOf, show ? gripOf : undefined)
 
       if (live && !sitting && dField <= FIELD.r + 5) room.watch(ME)
       else room.unwatch(ME)

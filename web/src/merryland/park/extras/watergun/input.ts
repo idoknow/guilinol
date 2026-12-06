@@ -453,7 +453,7 @@ export function createWaterInput(): WaterInput {
       if (locked()) return
       mouse = local(e)
       place()
-    } else if (m[0] || m[1]) api.onLook?.(m[0], m[1], e.pointerType !== 'mouse')
+    } else if (m[0] || m[1]) api.onLook?.(m[0], m[1], true) // 扇面增量已按触屏标定（FAN_GAIN），鼠标拖扇也按触屏走
   }
   /** 扇面丢了指针捕获却没来 pointerup（系统手势抢走等）：当松手。 */
   const onLost = (e: PointerEvent) => {
