@@ -3,7 +3,7 @@
  *
  * 2 网格（toon 槽）：
  *   场子 1 网格：黄漆边线 + 中线、四角石墩、两头扔沙包站的短线。
- *   动件 1 网格：两头扔沙包的小孩（扔的那只胳膊绕肩转：拿着时举到脑后、出手往前甩）+ 一只拼布沙包；
+ *   动件 1 网格：两头扔沙包的小孩（GLOL 同款学生模板缩到 1.35 m；扔的那只胳膊绕肩转：拿着时举到脑后、出手往前甩；模板到了才加进动件）+ 一只拼布沙包；
  *     每帧只改这几段顶点（横移 / 甩臂 / 沙包跟着走），不加网格。
  * 色值只取 style/palette.ts（mantuoluo 色板）；不投影。桌面 / 移动都是 2 DC（移动少分段）。
  */
@@ -14,29 +14,32 @@ import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../../style/palette.ts'
 import type { ToonSet } from '../../../style/toon.ts'
 import type { MldTier } from '../../../core/types.ts'
 import { groundHeight } from '../../../terrain.ts'
+import { armOnSide, figureGeometry, figureRest, posedTip, swingLimbs, type FigureRest } from '../../../life/glol-bake.ts'
+import { glolCrowdTemplates } from '../../../life/glol-people.ts'
+import { LIMB_ARM_R, LIMB_NONE } from '../../../life/guest-codes.ts'
 import { DODGE, courtAt, type DodgeBag, type DodgeSite } from './rules.ts'
 
 const M = MLD_LAND_PALETTE.mantuoluo
 const MT = MLD_LAND_TONES.mantuoluo
 const WHITE = M.primary[0]
-const WOOD = M.primary[2]
-const DARK = M.primary[3]
-const NAVY = M.roof[0]
 const YELLOW = M.roof[2]
 const RED = M.accent[0]
 const GREEN = M.accent[2]
-const PINK = M.accent[3]
 const STONE = MT.stone[0]
-const SKIN = MLD_LAND_PALETTE.west.ground[0]
 
-/** 小孩放大（站场子另一头也看得清甩臂）。 */
-const KID_S = 1.2
-/** 肩轴（局部，未放大）。 */
-const SHOULDER = { x: 0.2, y: 1.08 }
+/** 小孩目标身高（m）。 */
+const KID_H = 1.35
+/** 模板未到时，按旧肩轴与臂长推算手位，让沙包照常跟手。 */
+const FALLBACK_SH_X = -0.24
+const FALLBACK_SH_Y = 1.3
+const FALLBACK_ARM_L = 0.76
 /** 胳膊角：垂着 / 拿着举到脑后 / 出手往前甩到。 */
 const ARM_IDLE = 0.15
 const ARM_HOLD = 2.5
 const ARM_THROW = -1.3
+
+const SIDES: readonly [0, 1] = [0, 1]
+const IDLE_THROWER = { b: 0, arm: 0 } as const
 
 export interface DodgeView {
   readonly group: THREE.Group
@@ -47,43 +50,6 @@ export interface DodgeView {
   clear(): void
   probe(): { bag: { a: number; b: number; y: number; state: string }; throwers: number[] }
   dispose(): void
-}
-
-function vertsOf(draw: (k: Kit) => void): number {
-  const b = new Bucket()
-  draw(new Kit(b))
-  const g = b.build()!
-  const n = g.attributes.position.count
-  g.dispose()
-  return n
-}
-
-/** 小孩身子（局部 +z 朝场里，脚底 y = 0，不含扔沙包的右臂）。 */
-function kid(k: Kit, shirt: number, seg: number): void {
-  for (const sx of [-1, 1]) {
-    k.block(DARK, 0.13, 0.1, 0.22, sx * 0.09, 0, 0.02)
-    k.block(SKIN, 0.1, 0.36, 0.11, sx * 0.09, 0.1, 0)
-    k.block(NAVY, 0.15, 0.2, 0.17, sx * 0.09, 0.42, 0)
-  }
-  k.block(shirt, 0.36, 0.48, 0.22, 0, 0.6, 0)
-  // 左臂垂着
-  k.block(shirt, 0.1, 0.24, 0.12, -0.23, 0.82, 0)
-  k.block(SKIN, 0.08, 0.24, 0.09, -0.23, 0.6, 0)
-  k.block(SKIN, 0.1, 0.07, 0.1, 0, 1.08, 0)
-  k.block(SKIN, 0.28, 0.28, 0.26, 0, 1.13, 0)
-  // 眼睛、嘴；后脑头发
-  for (const sx of [-1, 1]) k.box(DARK, 0.04, 0.05, 0.02, sx * 0.065, 1.3, 0.135)
-  k.box(RED, 0.08, 0.02, 0.02, 0, 1.2, 0.135)
-  k.block(DARK, 0.3, 0.12, 0.28, 0, 1.36, -0.01)
-  k.block(DARK, 0.29, 0.2, 0.04, 0, 1.2, -0.13)
-  // 小圆帽
-  k.cyl(shirt, 0.15, 0.15, 0.04, seg, 0, 1.44, 0)
-}
-
-/** 扔沙包的右臂（肩在原点，垂直往下）。 */
-function arm(k: Kit, shirt: number): void {
-  k.block(shirt, 0.1, 0.24, 0.12, 0, -0.24, 0)
-  k.block(SKIN, 0.08, 0.26, 0.09, 0, -0.5, 0)
 }
 
 /** 拼布沙包（中心在原点）。 */
@@ -127,19 +93,10 @@ export function createDodgeView(toon: ToonSet, tier: MldTier, s: DodgeSite): Dod
   court.receiveShadow = false
   group.add(court)
 
-  // ── 动件：小孩 0 身子、右臂，小孩 1 身子、右臂，沙包（都建在原点，顶点按段改） ──
-  const shirts = [RED, PINK] as const
-  const parts: ((k: Kit) => void)[] = [
-    k => kid(k.at(0, 0, 0, 0, 0, 0, KID_S), shirts[0], seg),
-    k => arm(k.at(0, 0, 0, 0, 0, 0, KID_S), shirts[0]),
-    k => kid(k.at(0, 0, 0, 0, 0, 0, KID_S), shirts[1], seg),
-    k => arm(k.at(0, 0, 0, 0, 0, 0, KID_S), shirts[1]),
-    k => sack(k),
-  ]
-  const counts = parts.map(vertsOf)
-  const db = new Bucket()
-  for (const p of parts) p(new Kit(db))
-  const dgeo = db.build()!
+  // ── 动件：初始只有沙包；GLOL 学生模板就绪后再重建成 [小孩 0, 小孩 1, 沙包] 三段 ──
+  const db0 = new Bucket()
+  sack(new Kit(db0))
+  let dgeo = db0.build()!
   const dyn = new THREE.Mesh(dgeo, toon.slot('toon', dgeo))
   dyn.name = 'dodge:kids'
   dyn.castShadow = false
@@ -147,80 +104,107 @@ export function createDodgeView(toon: ToonSet, tier: MldTier, s: DodgeSite): Dod
   // 顶点每帧改，包围球直接罩住整片场子
   dgeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(s.c[0], g0 + 1, s.c[1]), T + 2)
   group.add(dyn)
-  const triangles = triangleCount(court) + triangleCount(dyn)
 
-  const pos = dgeo.attributes.position as THREE.BufferAttribute
-  const nrm = dgeo.attributes.normal as THREE.BufferAttribute
-  const basePos = Float32Array.from(pos.array as Float32Array)
-  const baseNrm = Float32Array.from(nrm.array as Float32Array)
-  const starts: number[] = []
-  counts.reduce((o, n) => (starts.push(o), o + n), 0)
+  let pos = dgeo.attributes.position as THREE.BufferAttribute
+  let nrm = dgeo.attributes.normal as THREE.BufferAttribute
+  let basePos = Float32Array.from(pos.array as Float32Array)
+  let baseNrm = Float32Array.from(nrm.array as Float32Array)
+  const sackCount = pos.count
+  let starts: number[] = [0]
+  let counts: number[] = [sackCount]
+  let sackPart = 0
 
-  /** 把第 part 段顶点：先（可选）绕肩 x 轴转 phi，再绕 y 转 yaw、平移到 (x, y, z)。 */
-  const place = (part: number, x: number, y: number, z: number, yaw: number, phi = 0, pivot: [number, number, number] = [0, 0, 0]) => {
+  let rest: FigureRest | null = null
+  let throwArm: number = LIMB_ARM_R
+  let scratchP = new Float32Array(0)
+  let scratchN = new Float32Array(0)
+  const angles = new Float32Array(5)
+  const tip = { x: 0, y: 0, z: 0 }
+  const hands: [{ x: number; y: number; z: number }, { x: number; y: number; z: number }] = [
+    { x: 0, y: 0, z: 0 },
+    { x: 0, y: 0, z: 0 },
+  ]
+
+  /** 把第 part 段顶点（沙包）绕 y 转 yaw、平移到 (x, y, z)。 */
+  const place = (part: number, x: number, y: number, z: number, yaw: number) => {
     const cy = Math.cos(yaw)
     const sy = Math.sin(yaw)
-    const cp = Math.cos(phi)
-    const sp = Math.sin(phi)
     const i0 = starts[part]
-    for (let i = i0; i < i0 + counts[part]; i++) {
-      let vx = basePos[i * 3]
-      let vy = basePos[i * 3 + 1]
-      let vz = basePos[i * 3 + 2]
-      let nx = baseNrm[i * 3]
-      let ny = baseNrm[i * 3 + 1]
-      let nz = baseNrm[i * 3 + 2]
-      if (phi) {
-        const ry = vy * cp - vz * sp
-        const rz = vy * sp + vz * cp
-        vy = ry
-        vz = rz
-        const qy = ny * cp - nz * sp
-        const qz = ny * sp + nz * cp
-        ny = qy
-        nz = qz
-      }
-      vx += pivot[0]
-      vy += pivot[1]
-      vz += pivot[2]
+    const end = i0 + counts[part]
+    for (let i = i0; i < end; i++) {
+      const o = i * 3
+      const vx = basePos[o]
+      const vy = basePos[o + 1]
+      const vz = basePos[o + 2]
+      const nx = baseNrm[o]
+      const ny = baseNrm[o + 1]
+      const nz = baseNrm[o + 2]
       pos.setXYZ(i, x + vx * cy + vz * sy, y + vy, z - vx * sy + vz * cy)
       nrm.setXYZ(i, nx * cy + nz * sy, ny, -nx * sy + nz * cy)
     }
   }
 
-  const sh = { x: -SHOULDER.x * KID_S, y: SHOULDER.y * KID_S }
-  const ARM_L = 0.63 * KID_S
   const shownB = [0, 0]
   const shownPhi = [ARM_IDLE, ARM_IDLE]
-  let last: { a: number; b: number; y: number; state: string } = { a: -T, b: 0, y: DODGE.handY, state: 'hold' }
+  const last: { a: number; b: number; y: number; state: string } = { a: -T, b: 0, y: DODGE.handY, state: 'hold' }
+  let lastBag: DodgeBag | null = null
+  let lastTh: ((k: 0 | 1) => { b: number; arm: number }) | null = null
+  let disposed = false
 
-  /** 小孩 k 站在 (±T, b)，面朝场里；返回手的位置（世界）。 */
+  /** 小孩 k 站在 (±T, b)，面朝场里；更新对应顶点与 hands[k]（世界坐标）。 */
   const drawKid = (k: 0 | 1, b: number, phi: number) => {
     const a = k === 0 ? -T : T
     const p = courtAt(s, a, b)
-    const y = g0 + gy(a, b)
+    const y = groundHeight(p.x, p.z)
     const yaw = k === 0 ? along : along + Math.PI
-    place(k * 2, p.x, y, p.z, yaw)
-    // 右臂在局部 −x 侧（面朝 +z 时的右手）
-    place(k * 2 + 1, p.x, y, p.z, yaw, phi, [sh.x, sh.y, 0])
-    const hy = sh.y - ARM_L * Math.cos(phi)
-    const hz = -ARM_L * Math.sin(phi)
     const cy = Math.cos(yaw)
     const sy = Math.sin(yaw)
-    return { x: p.x + sh.x * cy + hz * sy, y: y + hy, z: p.z - sh.x * sy + hz * cy }
+    const hand = hands[k]
+    if (rest) {
+      angles.fill(0)
+      angles[throwArm] = phi
+      swingLimbs(rest, angles, scratchP, scratchN)
+      const i0 = starts[k]
+      const n = counts[k]
+      for (let j = 0; j < n; j++) {
+        const o = j * 3
+        const vx = scratchP[o]
+        const vy = scratchP[o + 1]
+        const vz = scratchP[o + 2]
+        const nx = scratchN[o]
+        const ny = scratchN[o + 1]
+        const nz = scratchN[o + 2]
+        pos.setXYZ(i0 + j, p.x + vx * cy + vz * sy, y + vy, p.z - vx * sy + vz * cy)
+        nrm.setXYZ(i0 + j, nx * cy + nz * sy, ny, -nx * sy + nz * cy)
+      }
+      if (posedTip(rest, throwArm, phi, tip)) {
+        hand.x = p.x + tip.x * cy + tip.z * sy
+        hand.y = y + tip.y
+        hand.z = p.z - tip.x * sy + tip.z * cy
+        return
+      }
+    }
+    const hy = FALLBACK_SH_Y - FALLBACK_ARM_L * Math.cos(phi)
+    const hz = -FALLBACK_ARM_L * Math.sin(phi)
+    hand.x = p.x + FALLBACK_SH_X * cy + hz * sy
+    hand.y = y + hy
+    hand.z = p.z - FALLBACK_SH_X * sy + hz * cy
   }
 
   const render = (dt: number, bag: DodgeBag | null, th: ((k: 0 | 1) => { b: number; arm: number }) | null) => {
+    lastBag = bag
+    lastTh = th
     const k = 1 - Math.exp(-dt * 18)
-    const hands: { x: number; y: number; z: number }[] = []
-    for (const i of [0, 1] as const) {
-      const t = th ? th(i) : { b: 0, arm: 0 }
+    const stepT = dt > 0 ? k : 1
+    for (let idx = 0; idx < 2; idx++) {
+      const i = SIDES[idx]
+      const t = th ? th(i) : IDLE_THROWER
       const holding = bag ? bag.state === 'hold' && bag.side === i : i === 0
       const want = holding ? ARM_HOLD : t.arm > 0 ? ARM_THROW * t.arm : ARM_IDLE
-      shownB[i] += (t.b - shownB[i]) * (dt > 0 ? k : 1)
+      shownB[i] += (t.b - shownB[i]) * stepT
       // 出手那一下直接甩，不缓
-      shownPhi[i] = t.arm > 0.7 ? want : shownPhi[i] + (want - shownPhi[i]) * (dt > 0 ? k : 1)
-      hands.push(drawKid(i, shownB[i], shownPhi[i]))
+      shownPhi[i] = t.arm > 0.7 ? want : shownPhi[i] + (want - shownPhi[i]) * stepT
+      drawKid(i, shownB[i], shownPhi[i])
     }
     let bx: number
     let by: number
@@ -235,21 +219,70 @@ export function createDodgeView(toon: ToonSet, tier: MldTier, s: DodgeSite): Dod
       const p = courtAt(s, bag.a, bag.b)
       bx = p.x
       bz = p.z
-      by = g0 + gy(bag.a, bag.b) + bag.y
+      by = groundHeight(p.x, p.z) + bag.y
       spin = bag.state === 'ground' ? 0 : performance.now() / 90
     }
-    place(4, bx, by, bz, along + spin)
-    last = bag ? { a: bag.a, b: bag.b, y: bag.y, state: bag.state } : { a: -T, b: 0, y: DODGE.handY, state: 'hold' }
+    place(sackPart, bx, by, bz, along + spin)
+    if (bag) {
+      last.a = bag.a
+      last.b = bag.b
+      last.y = bag.y
+      last.state = bag.state
+    } else {
+      last.a = -T
+      last.b = 0
+      last.y = DODGE.handY
+      last.state = 'hold'
+    }
     pos.needsUpdate = true
     nrm.needsUpdate = true
   }
   render(0, null, null)
 
+  glolCrowdTemplates().then(list => {
+    if (disposed || list.length === 0) return
+    const tpl = list.find(t => t.age === 0) ?? list[0]
+    const rawTop = figureRest(tpl.geometry).top
+    const scale = rawTop > 1e-4 ? KID_H / rawTop : 1
+    const nextRest = figureRest(tpl.geometry, { scale })
+    const foundArm = armOnSide(nextRest, -1)
+    throwArm = foundArm === LIMB_NONE ? LIMB_ARM_R : foundArm
+
+    const db = new Bucket()
+    const dk = new Kit(db)
+    dk.geo(0xffffff, figureGeometry(nextRest), 0, 0, 0, 0, 0, 0, 1, true)
+    dk.geo(0xffffff, figureGeometry(nextRest), 0, 0, 0, 0, 0, 0, 1, true)
+    sack(dk)
+    const nextGeo = db.build()!
+    nextGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(s.c[0], g0 + 1, s.c[1]), T + 2)
+
+    const oldGeo = dgeo
+    dgeo = nextGeo
+    dyn.geometry = nextGeo
+    oldGeo.dispose()
+
+    pos = nextGeo.attributes.position as THREE.BufferAttribute
+    nrm = nextGeo.attributes.normal as THREE.BufferAttribute
+    basePos = Float32Array.from(pos.array as Float32Array)
+    baseNrm = Float32Array.from(nrm.array as Float32Array)
+    const n = nextRest.n
+    starts = [0, n, n * 2]
+    counts = [n, n, sackCount]
+    sackPart = 2
+    rest = nextRest
+    scratchP = new Float32Array(n * 3)
+    scratchN = new Float32Array(n * 3)
+
+    render(0, lastBag, lastTh)
+  })
+
   const ends = [-1, 1].flatMap(sa => [-1, 1].map(sb => courtAt(s, sa * (A + 0.25), sb * (B + 0.25))))
 
   return {
     group,
-    triangles,
+    get triangles() {
+      return triangleCount(court) + triangleCount(dyn)
+    },
     obstacles: ends.map((p, i) => ({ kind: 'circle', x: p.x, z: p.z, r: 0.19, label: `dodge-post-${i}` }) as MldObstacle),
     step: render,
     clear() {
@@ -262,6 +295,7 @@ export function createDodgeView(toon: ToonSet, tier: MldTier, s: DodgeSite): Dod
       throwers: shownB.map(b => Math.round(b * 100) / 100),
     }),
     dispose() {
+      disposed = true
       cgeo.dispose()
       dgeo.dispose()
     },
