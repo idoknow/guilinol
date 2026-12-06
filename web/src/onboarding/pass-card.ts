@@ -1,23 +1,26 @@
 import './pass-card.css'
-import qrCode from 'qrcode-generator'
-import {cardUrl} from '../citizen/items'
 import {currentAvatar} from '../walk/character'
 import {PASS_NAME} from './pass'
 
 /**
- * 柜台领卡（IDOK-1121）：卡片从柜台递出 → 盖印 → 玩家左右滑动看「正面 / 背面 / 用途」三页 → 点「确认」才收进背包。
- * 正面头像：已有云端卡面照片就用它；没有（新号）就用当前角色现拍一张半身像，登录了顺手上传成卡面照片，
- * 扫码页和背包里看到的是同一张。只用 CSS 动画，不自开动画循环；头像拍完舞台和它的 WebGL 上下文立即释放。
+ * 柜台领卡（IDOK-1121）：一张卡从柜台递出 → 盖印 → 玩家左右滑动把卡转过来看背面（简单山水图案）→ 点「确认」收进背包。
+ * 正面只有头像、昵称、卡号。头像：已有云端卡面照片就用它；没有（新号）就用当前角色现拍一张半身像，登录了顺手上传成卡面照片，
+ * 扫码页和背包里看到的是同一张。只用 CSS 过渡，不自开动画循环；头像拍完舞台和它的 WebGL 上下文立即释放。
  */
-export interface PassCardInfo {uid?:number;nickname?:string;freeRide:boolean}
+export interface PassCardInfo {uid?:number;nickname?:string}
 
-const PAGES = ['正面','背面','用途'] as const
 const esc = (s:string)=>s.replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`)
-const coarse = ()=>matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches
 
-function issuedOn() {
-  return new Date().toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).replace(/\//g,'.')
-}
+/** 背面：两层圆顶喀斯特峰丛 + 漓江一弯 + 一轮日，纯 SVG */
+const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs><pattern id="gp-dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#f4efe2" opacity=".14"/></pattern></defs>
+  <rect width="856" height="540" fill="#2f4a45"/><rect width="856" height="540" fill="url(#gp-dots)"/>
+  <circle cx="640" cy="170" r="64" fill="#e9c58a" opacity=".9"/>
+  <path d="M0 340 L20 340 C30.4 220 139.6 220 150 340 L120 340 C131.2 150 248.8 150 260 340 L240 340 C247.2 230 322.8 230 330 340 L330 340 C341.2 125 458.8 125 470 340 L450 340 C458.8 210 551.2 210 560 340 L560 340 C571.2 165 688.8 165 700 340 L690 340 C698.8 220 791.2 220 800 340 L780 340 C786.08 250 849.92 250 856 340 L856 340 V540 H0Z" fill="#4f7a6e"/>
+  <path d="M0 400 L0 400 C8.8 310 101.2 310 110 400 L90 400 C102.8 250 237.2 250 250 400 L230 400 C238.0 305 322.0 305 330 400 L380 400 C391.2 260 508.8 260 520 400 L500 400 C508.0 315 592.0 315 600 400 L620 400 C631.2 270 748.8 270 760 400 L740 400 C749.28 300 846.72 300 856 400 L856 400 V540 H0Z" fill="#6f9b86"/>
+  <path d="M0 450 C160 410 300 470 430 440 S700 400 856 440 V540 H0Z" fill="#8fc1b5" opacity=".85"/>
+  <path d="M0 485 C170 455 320 505 470 478 S720 450 856 480" fill="none" stroke="#f4efe2" stroke-width="3" opacity=".5"/>
+</svg>`
 
 /** 头像：云端已有卡面照片 → 用它；否则现拍。返回可直接放进 <img> 的地址，失败返回 null（保留剪影占位）。 */
 async function portraitUrl(uid:string):Promise<string|null> {
@@ -43,45 +46,19 @@ async function portraitUrl(uid:string):Promise<string|null> {
 
 export function presentPassCard(info:PassCardInfo):Promise<void> {
   const uid = typeof info.uid==='number'?String(info.uid):''
-  const name = info.nickname||'新市民'
   const root = document.createElement('div'); root.className = 'gp-claim'
   root.setAttribute('role','dialog'); root.setAttribute('aria-modal','true'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
-  const perks = [
-    ['随身','收在背包里，账号资料里点「我的背包」随时拿出来看'],
-    ['扫码',uid?'朋友扫背面的二维码，就能看到你的名片':'登录后背面会生成你的扫码名片'],
-    ...(info.freeRide?[['首单','龟龟打车第一单免费，门口就能叫车进城']]:[]),
-  ]
-  root.innerHTML = `<p class="gp-line"><b>柜员</b><span>欢迎来到桂林！这是你的 ${PASS_NAME}，左右滑动看看。</span></p>
-    <div class="gp-deck">
-      <button type="button" class="gp-nav gp-prev" aria-label="上一页">‹</button>
-      <div class="gp-pages" tabindex="-1">
-        <section class="gp-page" aria-label="正面"><div class="gp-card gp-front">
-          <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
-          <div class="gp-body"><div class="gp-photo"><span></span></div>
-            <dl><dt>昵称</dt><dd>${esc(name)}</dd><dt>签发</dt><dd>两江国际机场</dd><dt>日期</dt><dd class="ui-num">${issuedOn()}</dd></dl></div>
-          <div class="gp-foot"><span>卡号</span><b>${uid||'——'}</b><i class="gp-seal">桂</i></div>
-        </div></section>
-        <section class="gp-page" aria-label="背面"><div class="gp-card gp-back">
-          <div class="gp-stripe"></div>
-          <div class="gp-back-body"><div class="gp-qr">${uid?'':'<span>登录后<br>生成</span>'}</div>
-            <div class="gp-back-text"><b>扫码看名片</b><p>朋友扫这个码，就能看到你的头像、昵称和卡号。</p><small>持卡人 ${esc(name)}</small></div></div>
-          <div class="gp-back-foot">桂林山水甲天下 · 欢迎常来</div>
-        </div></section>
-        <section class="gp-page" aria-label="用途"><div class="gp-card gp-perks">
-          <h3>这张卡能做什么</h3>
-          <ul>${perks.map(([k,v])=>`<li><i>${k}</i><span>${v}</span></li>`).join('')}</ul>
-        </div></section>
+  root.innerHTML = `<div class="gp-hand"><div class="gp-turn">
+      <div class="gp-face gp-front">
+        <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><b>${PASS_NAME}</b></div>
+        <div class="gp-body"><div class="gp-photo"><span></span></div>
+          <div class="gp-who"><b>${esc(info.nickname||'新市民')}</b><span class="gp-no">${uid||'——'}</span></div>
+          <i class="gp-seal">桂</i></div>
       </div>
-      <button type="button" class="gp-nav gp-next" aria-label="下一页">›</button>
-    </div>
-    <div class="gp-dots" role="tablist">${PAGES.map((p,i)=>`<button type="button" role="tab" data-i="${i}" aria-label="${p}"><i></i><span>${p}</span></button>`).join('')}</div>
-    <button type="button" class="gp-ok">确认 · 收进背包</button>`
-  if(uid) {
-    const qr = qrCode(0,'M'); qr.addData(cardUrl(Number(uid))); qr.make()
-    const code = new Image(); code.alt = `${PASS_NAME} 扫码链接`; code.src = qr.createDataURL(4,0)
-    root.querySelector('.gp-qr')!.append(code)
-  }
-  if(!coarse()) root.classList.add('gp-fine')
+      <div class="gp-face gp-back">${BACK_ART}<div class="gp-mark"><img src="./brand/emblem.webp" alt="" width="371" height="144"><span>GUILIN PASS</span></div></div>
+    </div></div>
+    <p class="gp-hint">左右滑动翻面</p>
+    <button type="button" class="gp-ok">确认</button>`
   document.body.append(root)
   try {document.exitPointerLock?.()} catch {/* not locked */}
 
@@ -97,43 +74,35 @@ export function presentPassCard(info:PassCardInfo):Promise<void> {
     img.onload = ()=>{photoBox.replaceChildren(img); photoBox.classList.add('gp-shot')}
   })
 
-  // --- 翻页：原生横向滚动吸附（触屏滑动、触控板），鼠标可拖拽，桌面有左右键和方向键 -------------------------
-  const pages = root.querySelector<HTMLElement>('.gp-pages')!
-  const dots = Array.from(root.querySelectorAll<HTMLButtonElement>('.gp-dots button'))
-  const prev = root.querySelector<HTMLButtonElement>('.gp-prev')!, next = root.querySelector<HTMLButtonElement>('.gp-next')!
-  let index = 0
-  const width = ()=>(pages.querySelector<HTMLElement>('.gp-page')?.offsetWidth||1)+parseFloat(getComputedStyle(pages).columnGap||'0')
-  function mark(i:number) {
-    index = i
-    dots.forEach((d,j)=>{d.setAttribute('aria-selected',String(j===i)); d.classList.toggle('on',j===i)})
-    prev.disabled = i===0; next.disabled = i===PAGES.length-1
-    root.dataset.page = String(i)
+  // --- 翻面：手指 / 鼠标横向拖动时卡跟着转，松手吸到最近的一面；←/→ 和点一下也能翻 ---------------------
+  const hand = root.querySelector<HTMLElement>('.gp-hand')!, turn = root.querySelector<HTMLElement>('.gp-turn')!
+  let angle = 0, dragging = false, startX = 0, startAngle = 0, moved = 0
+  const set = (deg:number, snap:boolean)=>{
+    angle = deg; turn.classList.toggle('free',!snap); turn.style.transform = `rotateY(${deg}deg)`
+    root.dataset.face = ((Math.round(deg/180)%2)+2)%2===0?'front':'back'
   }
-  const go = (i:number)=>{const k = Math.max(0,Math.min(PAGES.length-1,i)); pages.scrollTo({left:k*width(),behavior:'smooth'}); mark(k)}
-  pages.addEventListener('scroll',()=>{if(!dragging) mark(Math.max(0,Math.min(PAGES.length-1,Math.round(pages.scrollLeft/width()))))},{passive:true})
-  prev.onclick = ()=>go(index-1); next.onclick = ()=>go(index+1)
-  dots.forEach((d,i)=>d.onclick = ()=>go(i))
-  mark(0)
-
-  let dragging = false, startX = 0, startLeft = 0, moved = 0
-  pages.addEventListener('pointerdown',e=>{
-    if(e.pointerType!=='mouse'||e.button!==0) return
-    dragging = true; moved = 0; startX = e.clientX; startLeft = pages.scrollLeft
-    pages.classList.add('drag'); pages.setPointerCapture(e.pointerId)
+  const flip = (dir:number)=>set(Math.round(angle/180)*180+dir*180,true)
+  hand.addEventListener('pointerdown',e=>{
+    if(e.button!==0) return
+    dragging = true; moved = 0; startX = e.clientX; startAngle = angle
+    hand.setPointerCapture(e.pointerId)
   })
-  pages.addEventListener('pointermove',e=>{
+  hand.addEventListener('pointermove',e=>{
     if(!dragging) return
-    moved = e.clientX-startX; pages.scrollLeft = startLeft-moved
+    moved = e.clientX-startX
+    set(startAngle+moved/hand.offsetWidth*200,false)
   })
-  const endDrag = ()=>{
+  const release = ()=>{
     if(!dragging) return
-    dragging = false; pages.classList.remove('drag')
-    const w = width(), base = Math.round(startLeft/w)
-    go(Math.abs(moved)>w*.18?base+(moved<0?1:-1):base)
+    dragging = false
+    if(Math.abs(moved)<6) return flip(1) // 点一下也翻
+    const base = Math.round(startAngle/180)*180, d = angle-base
+    set(Math.abs(d)>40?base+Math.sign(d)*180:base,true)
   }
-  pages.addEventListener('pointerup',endDrag); pages.addEventListener('pointercancel',endDrag)
+  hand.addEventListener('pointerup',release); hand.addEventListener('pointercancel',release)
+  set(0,true)
 
-  // 游戏世界收不到弹窗里的指针和按键
+  // 游戏世界收不到弹窗里的指针
   for(const type of ['pointerdown','pointermove','pointerup','wheel','touchstart','touchmove'] as const)
     root.addEventListener(type,e=>e.stopPropagation(),{passive:true})
 
@@ -145,23 +114,21 @@ export function presentPassCard(info:PassCardInfo):Promise<void> {
       if(stowed) return
       stowed = true
       removeEventListener('keydown',onKey,true)
-      // 收起时卡片回到正面再飞向背包
-      const bag = document.querySelector('.hud-me')?.getBoundingClientRect()
-      const card = root.querySelectorAll<HTMLElement>('.gp-card')[index]
-      const r = card?.getBoundingClientRect()
-      if(bag&&bag.width&&r) {
+      set(Math.round(angle/360)*360,true) // 转回正面再飞向背包
+      const bag = document.querySelector('.hud-me')?.getBoundingClientRect(), r = hand.getBoundingClientRect()
+      if(bag&&bag.width) {
         root.style.setProperty('--to-x',`${Math.round(bag.left+bag.width/2-(r.left+r.width/2))}px`)
         root.style.setProperty('--to-y',`${Math.round(bag.top+bag.height/2-(r.top+r.height/2))}px`)
       }
       root.classList.add('stow')
-      setTimeout(()=>{root.remove(); if(objectUrl) URL.revokeObjectURL(objectUrl); resolve()},700)
+      setTimeout(()=>{root.remove(); if(objectUrl) URL.revokeObjectURL(objectUrl); resolve()},750)
     }
     ok.onclick = e=>{e.stopPropagation(); stow()}
     function onKey(e:KeyboardEvent) {
-      // 弹窗开着时吃掉所有按键（不让人物走动）；只认翻页和确认
+      // 弹窗开着时吃掉所有按键（不让人物走动）；只认翻面和确认
       e.stopImmediatePropagation()
-      if(e.key==='ArrowLeft'||e.code==='KeyA'){e.preventDefault(); go(index-1)}
-      else if(e.key==='ArrowRight'||e.code==='KeyD'){e.preventDefault(); go(index+1)}
+      if(e.key==='ArrowLeft'||e.code==='KeyA'){e.preventDefault(); flip(-1)}
+      else if(e.key==='ArrowRight'||e.code==='KeyD'){e.preventDefault(); flip(1)}
       else if((e.key==='Enter'||e.key===' ')&&!e.repeat&&performance.now()-opened>600){e.preventDefault(); stow()}
       else if(e.key!=='Tab') e.preventDefault()
     }

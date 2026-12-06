@@ -10,7 +10,7 @@ import {presentPassCard} from './pass-card'
 
 /**
  * 新手引导（IDOK-903）。入场动画交还操作后：
- *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（卡片可左右滑看正面/背面/用途，点确认收进背包）；
+ *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（左右滑动转卡看背面，点确认收进背包）；
  *   2. 地面导航线引到 3 号门，出门就是上客区；
  *   3. 叫龟龟打车，地图预选十字街，新手首单免费；到站引导结束。
  * 引导期间 BGM 小声循环，上车淡出。只在本机演出，联机同样适用。
@@ -55,10 +55,10 @@ interface Me {uid?:number;nickname?:string}
 let me:Promise<Me>|undefined
 const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Me>:({} as Me)).catch(()=>({} as Me))
 
-/** 领卡卡片（IDOK-1121）：三页可滑动，玩家点「确认」才收进背包，见 ./pass-card。 */
-async function presentCard(freeRide:boolean):Promise<void> {
+/** 领卡卡片（IDOK-1121）：滑动转卡看背面，玩家点「确认」才收进背包，见 ./pass-card。 */
+async function presentCard():Promise<void> {
   const who = await Promise.race([readMe(),new Promise<Me>(r=>setTimeout(()=>r({}),600))])
-  await presentPassCard({uid:who.uid,nickname:who.nickname,freeRide})
+  await presentPassCard({uid:who.uid,nickname:who.nickname})
 }
 
 export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
@@ -117,7 +117,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     if(hasPass()){toast(`你已经有 ${PASS_NAME} 了`); return}
     if(!claimPass()){toast('存档写入失败，请再试一次'); return}
     claiming = true; action('','',null)
-    void presentCard(welcome&&freeRideAvailable()).finally(()=>{
+    void presentCard().finally(()=>{
       claiming = false
       toast(`${PASS_NAME} 已放进背包`)
       if(mode==='counter') dispose()
