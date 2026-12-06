@@ -25,6 +25,7 @@ import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {landingFailureMessage} from './lib/entry-failure'
 import {registerPrecache} from './precache'
+import {maybeShowGpuGuide} from './ui/gpu-guide'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
 // only boots on 开始游览. Deep links — shares, feedback views, test harnesses — skip the title screen and boot directly.
@@ -36,6 +37,8 @@ onUser(user => markSession(user?.uid ?? null))
 mountMarkOverlay()
 // Playing requires a signed-in account (IDOK-99). Local test harnesses (Playwright on 127.0.0.1 with deep-link params) skip it.
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
+// IDOK-962: desktop browsers drawing on the CPU (硬件加速 off) get a settings guide before the title screen.
+if (!harness || params.get('gpucheck') === 'force') maybeShowGpuGuide(params)
 
 let engine: Promise<typeof import('./main')> | undefined
 const loadEngine = () =>

@@ -25,6 +25,7 @@
 | [play-modules.md](play-modules.md) | 副玩法统一接口：进入、退出、每帧更新、释放资源与泄漏检查 | 现行 |
 | [entry.md](entry.md) | 进场加载阶段、失败文案分档与重试 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
+| [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
