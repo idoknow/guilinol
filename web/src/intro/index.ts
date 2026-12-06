@@ -1,4 +1,5 @@
 import './intro.css'
+import {safePlay} from '../lib/safe-media'
 
 // Arrival film (IDOK-904): plays once after a new character is created, over the loading screen, while the city
 // streams in around Liangjiang Airport underneath; 玩法指南 can replay it. This module is the light shell (overlay,
@@ -104,7 +105,7 @@ async function run(options: {replay?: boolean}): Promise<IntroResult> {
   const tryMusic = () => {
     if (!music.volume) return
     if (Math.abs(music.currentTime - time) > 0.3) { try { music.currentTime = time } catch { /* not seekable yet */ } }
-    void music.play().then(() => { soundButton.hidden = true }, () => { soundButton.hidden = false })
+    void safePlay(music).then(() => { soundButton.hidden = true }, () => { soundButton.hidden = false })
   }
   tryMusic()
   const unlock = () => { if (music.paused && !ended) tryMusic() }

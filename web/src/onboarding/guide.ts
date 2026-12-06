@@ -1,3 +1,4 @@
+import {safePlay} from '../lib/safe-media'
 import './guide.css'
 import {hits} from '../input/keymap'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
@@ -88,7 +89,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     music.src = LOOP+(music.canPlayType('audio/ogg; codecs="vorbis"')?'ogg':'mp3')
     music.volume = 0; target = musicVolume()*QUIET
   }
-  const play = ()=>{if(music&&target>0&&music.paused&&!fading) void music.play().catch(()=>{})}
+  const play = ()=>{if(music&&target>0&&music.paused&&!fading) void safePlay(music).then(()=>{},()=>{})}
   const unlock = ()=>play()
   addEventListener('pointerdown',unlock,true); addEventListener('keydown',unlock,true)
   const onHidden = ()=>{if(!music) return; if(document.hidden) music.pause(); else play()}

@@ -227,6 +227,16 @@ export function isInjectedRejectionEvent(event: SentryEventLike): boolean {
 
 /** 纯传输失败的 TypeError（Safari「Load failed」/ Chrome「Failed to fetch」/ Firefox「NetworkError」）。 */
 const TRANSPORT_MESSAGE_RE = /load failed|failed to fetch|networkerror when attempting|network request failed|the network connection was lost/i
+/**
+ * AbortSignal.timeout() 触发的超时（Sentry GUILINOL-FRONTEND-12 `TimeoutError: signal timed out`）。
+ * 这类是「后端尾延迟超过我们设的预算」，属于性能问题而不是代码缺陷：降成 warning，
+ * 固定指纹，避免每次发版各开一条 issue。
+ */
+export function isTimeoutAbort(event: SentryEventLike & { exception?: { values?: Array<{type?: string; value?: string}> } }): boolean {
+  const values = event.exception?.values ?? []
+  return values.some(value => value.type === 'TimeoutError' || /^signal timed out$/i.test(value.value ?? ''))
+}
+
 export function isTransportTypeError(event: SentryEventLike): boolean {
   const values = event.exception?.values ?? []
   const hit = values.find((value) => value.type === 'TypeError')

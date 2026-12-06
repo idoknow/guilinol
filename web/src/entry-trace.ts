@@ -139,7 +139,9 @@ export function finishEntry() {
     // IDOK-846: every entry, stalled or not, so each platform has a denominator (release canary compares builds).
     record('entryStall', {ms: worst?.ms ?? 0, total: snapshot.stalls.reduce((sum, s) => sum + s.ms, 0), phase: worst?.phase ?? 'none'})
     if (worst && worst.ms >= SIGNAL_MS) {
-      captureSignal('entry_main_thread_stall', {...snapshot}, {fingerprint: ['entry_main_thread_stall', worst.phase]})
+      // 指纹只按信号名聚合：以前把 phase 也拼进指纹，每个入场阶段 × 每个发版各开一条 issue
+      // （Sentry 里裂成 12 条、1138 次事件），一条卡顿被读成十几个 bug。阶段信息留在 extra.worst 里。
+      captureSignal('entry_main_thread_stall', {...snapshot}, {fingerprint: ['entry_main_thread_stall']})
     }
   }, TAIL_MS)
 }

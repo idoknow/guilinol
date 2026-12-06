@@ -3,6 +3,7 @@ import {SCREEN_VIDEOS, normalizeScreen, screenDefaults, screenVideo, type Screen
 import {ceremonyButton} from '../flag/dock'
 import {hits} from '../input/keymap'
 import {shareAtmosphere} from '../look/atmosphere'
+import {safePlay} from '../lib/safe-media'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked, isModalOrOverlayOpen} from '../walk/input-guard'
 import {RIDE_SOUND_EVENT, VOLUME_EVENT, masterVolume, rideSoundMuted} from '../walk/ride-sound-pref'
 import {ADMIN_RANGE, RANGE, SCREEN, SCREEN_GAIN, SCREEN_LIFT, STATE_POLL_MS, frontDistance, loopDrift, loopPosition, soundFade} from './layout'
@@ -110,12 +111,12 @@ export function centralSquareScreen(scene: THREE.Scene, options: {lowRes: boolea
   function start() {
     const v = ensureVideo()
     volume()
-    void v.play().then(show).catch((error: unknown) => {
+    void safePlay(v).then(show, (error: unknown) => {
       // Sound without a gesture yet: play silently, and turn it up after the next tap or key.
       if (error instanceof DOMException && error.name === 'NotAllowedError' && !v.muted) {
         unlocked = false
         v.muted = true
-        void v.play().then(show).catch(() => {})
+        void safePlay(v).then(show, () => {})
       }
     })
   }

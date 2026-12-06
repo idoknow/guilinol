@@ -5,7 +5,7 @@ import type {AssetFetchFailure} from './lib/rapier-wasm'
 import {isUserScriptThrow} from './lib/error-normalize'
 import type {SeverityLevel} from '@sentry/browser'
 import {identityTags} from './lib/identity'
-import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedBrowserScriptError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTransportTypeError} from './lib/error-normalize'
+import {EXPECTED_ABORT_MESSAGE_RE, INJECTED_JSBRIDGE_RE, THIRD_PARTY_WEBVIEW_ERROR_RE, hasOwnOriginFrame, isExpectedAbort, isFramelessSyntaxError, isInjectedBrowserScriptError, isInjectedRejectionEvent, isInjectedRejectionObject, isThirdPartyWebViewError, isTimeoutAbort, isTransportTypeError} from './lib/error-normalize'
 
 const PRODUCTION_HOSTNAMES = new Set(['glol.rcpd.cc'])
 const PRIVATE_OR_LOCAL_HOST_RE = /^(?:localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+|\[?(?:::1|fe80:.*|fc[0-9a-f]{2}:.*|fd[0-9a-f]{2}:.*)\]?)$/i
@@ -119,6 +119,11 @@ export function initSentry(loc?: Pick<Location, 'protocol' | 'hostname'>) {
       if (!ownFrame && isTransportTypeError(event)) {
         event.level = 'warning'
         event.fingerprint = ['network-transport']
+      }
+      // AbortSignal.timeout 超时同样不是代码缺陷：后端尾延迟超预算（feedback p95 13.4 s）。降级不丢弃。
+      if (isTimeoutAbort(event)) {
+        event.level = 'warning'
+        event.fingerprint = ['request-timeout']
       }
       const snapshot = state?.()
       if (snapshot) {

@@ -1,4 +1,5 @@
 import {registerFarProp} from '../far-props'
+import {safePlay} from '../lib/safe-media'
 import * as THREE from 'three'
 import {hits} from '../input/keymap'
 import {shareAtmosphere} from '../look/atmosphere'
@@ -103,7 +104,7 @@ export function centralSquareFlag(scene: THREE.Scene, verify = false) {
     audio.currentTime = 0
     volume()
     // A blocked or missing recording still raises the flag, on the recording's clock.
-    audio.play().then(() => (sounding = true)).catch((error) => console.warn('anthem unavailable', error))
+    void safePlay(audio).then(() => (sounding = true), (error) => console.warn('anthem unavailable', error))
   }
   function finish() {
     raising = false
@@ -123,7 +124,7 @@ export function centralSquareFlag(scene: THREE.Scene, verify = false) {
   document.addEventListener('visibilitychange', () => {
     if (!raising || !audio) return
     if (document.hidden) audio.pause()
-    else if (sounding) void audio.play().catch(() => {})
+    else if (sounding) void safePlay(audio).then(() => {}, () => {})
   })
 
   return {

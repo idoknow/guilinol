@@ -15,6 +15,7 @@
  *  - 任何浏览器自动播放限制或网络失败均静默降级，绝不抛未捕获异常
  */
 
+import {safePlay} from '../lib/safe-media.ts'
 import { masterVolume, RIDE_SOUND_EVENT, rideSoundMuted, VOLUME_EVENT } from '../walk/ride-sound-pref.ts'
 import type { BusRouteId } from './types.ts'
 
@@ -150,12 +151,7 @@ export function createBusAnnouncer(): BusAnnouncerController {
     audio.onended = finish
     audio.onerror = finish
 
-    const playPromise = audio.play()
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        finish()
-      })
-    }
+    void safePlay(audio).then(() => {}, () => finish())
   }
 
   function enqueue(clipId: string, priority: 'normal' | 'urgent' = 'normal'): boolean {
