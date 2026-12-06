@@ -63,7 +63,29 @@ export interface MissionStatusSnapshot {
     elapsedSeconds?: number
     payout?: number
     isFirstClear?: boolean
+    /** 以下仅米粉外卖：送达结算卡用（IDOK-938） */
+    line?: MissionDef['line']
+    soup?: number
+    /** 未暂停的计时秒数（开店、飞行、P 挡锁车时不计） */
+    activeSeconds?: number
+    crashes?: number
+    hardBrakes?: number
+    riderBonus?: boolean
   } | null
+}
+
+/** 米粉外卖洒汤时派发的窗口事件，HUD 用来做汤条抖动和扣减浮标。 */
+export const MISSION_SPILL_EVENT = 'mission:spill'
+export interface MissionSpillDetail {
+  drop: number
+  soup: number
+  cause: 'brake' | 'crash' | 'other'
+}
+
+function notifySpill(detail: MissionSpillDetail): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MISSION_SPILL_EVENT, {detail}))
+  }
 }
 
 const BRAKE_COOLDOWN_SEC = 0.85
@@ -91,6 +113,9 @@ export class MissionRunnerEngine {
   private legMeters = 0
   private legSeconds = 0
   private elapsedSeconds = 0
+  private activeSeconds = 0
+  private crashes = 0
+  private hardBrakes = 0
   private soup = 1.0
   private attemptNonce = ''
   /** 本次尝试开始的时间（毫秒），作为结算证据交给服务端（IDOK-934）。 */
@@ -144,6 +169,9 @@ export class MissionRunnerEngine {
     this.legMeters = 0
     this.legSeconds = 0
     this.elapsedSeconds = 0
+    this.activeSeconds = 0
+    this.crashes = 0
+    this.hardBrakes = 0
     this.settled = false
     this.deliveredByCar = false
     this.attemptStartedAt = Date.now()
@@ -176,10 +204,11 @@ export class MissionRunnerEngine {
 
   forceSpillDrop(amount: number, reason = 'spill'): void {
     if (!this.mission || this.mission.line !== 'noodle' || this.settled) return
+    const before = this.soup
     this.soup = Math.max(0, Number((this.soup - Math.max(0, amount)).toFixed(4)))
+    if (this.soup < before) notifySpill({drop: before - this.soup, soup: this.soup, cause: 'other'})
     if (this.soup <= 0 && this.mission.failOn.includes('spill')) {
       this.conclude('failed', reason)
-      notifyToast('汤粉洒光了，任务失败！可重新接单')
       return
     }
     this.syncState()
@@ -211,14 +240,15 @@ export class MissionRunnerEngine {
         this.wasCrashed = true
         this.brakeCooldownUntil = this.simTime + 1.0
         this.prevSpeedMs = 0
+        const before = this.soup
         this.soup = Math.max(0, Number((this.soup - CRASH_SOUP_DROP).toFixed(4)))
+        this.crashes += 1
         emit({type: 'crash', severity: 1, vehicleId: getState().vehicle?.id})
+        notifySpill({drop: before - this.soup, soup: this.soup, cause: 'crash'})
         if (this.soup <= 0 && def.failOn.includes('spill')) {
           this.conclude('failed', 'soup_spilled_crash')
-          notifyToast('摔车把汤全洒了，任务失败！')
           return
         }
-        notifyToast(`摔车洒汤 -${Math.round(CRASH_SOUP_DROP * 100)}%！`)
       } else if (!crashedNow) {
         this.wasCrashed = false
       }
@@ -243,13 +273,14 @@ export class MissionRunnerEngine {
           this.brakeCooldownUntil = this.simTime + BRAKE_COOLDOWN_SEC
           const mul = getActiveDeliverySoupSpillMultiplier()
           const drop = Number((HARD_BRAKE_SOUP_DROP * mul).toFixed(4))
+          const before = this.soup
           this.soup = Math.max(0, Number((this.soup - drop).toFixed(4)))
+          this.hardBrakes += 1
+          notifySpill({drop: before - this.soup, soup: this.soup, cause: 'brake'})
           if (this.soup <= 0 && def.failOn.includes('spill')) {
             this.conclude('failed', 'soup_spilled_brake')
-            notifyToast('急刹洒光了汤，任务失败！')
             return
           }
-          notifyToast(`急刹洒汤 -${Math.round(drop * 100)}%`)
         }
       }
       this.prevSpeedMs = twoWheel && !crashedNow ? frame.speedMs : 0
@@ -259,11 +290,12 @@ export class MissionRunnerEngine {
     this.prevMode = frame.mode
 
     // 2. Step timer progression (frozen when shop open / paused / fly / P-locked non-race)
+    if (!isFrozen) this.activeSeconds += dt
     if (this.timerRemaining !== null && !isFrozen) {
       this.timerRemaining = Math.max(0, this.timerRemaining - dt)
       if (this.timerRemaining <= 0 && def.failOn.includes('timeout')) {
         this.conclude('failed', 'timeout')
-        notifyToast(`任务超时：${def.title}，可重新接单`)
+        if (def.line !== 'noodle') notifyToast(`任务超时：${def.title}，可重新接单`)
         return
       }
     }
@@ -318,6 +350,9 @@ export class MissionRunnerEngine {
     const nonce = this.attemptNonce
     const deliveredByCar = this.deliveredByCar
     this.deliveredByCar = false
+    const noodleExtra = def.line === 'noodle'
+      ? {line: def.line, soup: finalSoup, activeSeconds: this.activeSeconds, crashes: this.crashes, hardBrakes: this.hardBrakes}
+      : {line: def.line}
 
     this.mission = null
     this.status = outcome
@@ -346,6 +381,8 @@ export class MissionRunnerEngine {
         payout: rewardRes.credited,
         elapsedSeconds: def.line === 'race' ? this.elapsedSeconds : undefined,
         isFirstClear: rewardRes.isFirstClear,
+        ...noodleExtra,
+        riderBonus: rewardRes.riderBonusApplied,
       }
       emit({
         type: 'mission:done',
@@ -355,9 +392,10 @@ export class MissionRunnerEngine {
       })
       const tag = rewardRes.isFirstClear ? '首通赏金' : '日常赏金'
       const raceTime = def.line === 'race' ? `完赛用时 ${this.elapsedSeconds.toFixed(1)} 秒！` : '任务完成！'
-      notifyToast(`${raceTime}${tag} +¥${rewardRes.credited}${rewardRes.riderBonusApplied ? '（含骑手补贴 ×1.3）' : ''}`, 3400)
+      // 米粉外卖由送达结算卡（mission-ui.ts）展示，不再弹 toast
+      if (def.line !== 'noodle') notifyToast(`${raceTime}${tag} +¥${rewardRes.credited}${rewardRes.riderBonusApplied ? '（含骑手补贴 ×1.3）' : ''}`, 3400)
     } else if (outcome === 'failed') {
-      this.lastOutcome = {missionId: def.id, outcome: 'failed', reason}
+      this.lastOutcome = {missionId: def.id, outcome: 'failed', reason, ...noodleExtra}
       emit({type: 'mission:fail', id: def.id, reason: reason ?? 'failed'})
     } else {
       this.lastOutcome = {missionId: def.id, outcome: 'abandoned', reason}
