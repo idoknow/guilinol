@@ -1,0 +1,30 @@
+/* 捞人申请：卡住时让玩家申请回退到 N 分钟前的位置。
+   视觉与 gl-lost 一致（同一套 ui 变量、同一种墨青纸卡片），因为它也是
+   「出问题了，给你一条出路」的对话。多一个数字输入和两个按钮。 */
+.rescue-ask{box-sizing:border-box;width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 24px);margin:auto;
+  padding:22px 22px 20px;overflow:auto;
+  border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-lg);background:var(--ui-surface);color:var(--ui-text);
+  font:500 var(--ui-fs-sm)/1.7 var(--ui-serif);letter-spacing:var(--ui-track);text-align:center}
+.rescue-ask::backdrop{background:var(--ui-scrim)}
+.rescue-ask h2{margin:0 0 6px;font:700 var(--ui-fs-lg)/1.4 var(--ui-serif)}
+.rescue-ask p{margin:0 0 16px}
+.rescue-ask .rescue-field{display:flex;align-items:center;justify-content:center;gap:8px;margin:0 0 6px}
+.rescue-ask input{width:76px;min-height:44px;padding:0 10px;text-align:center;
+  border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-xs);
+  background:var(--ui-paper);color:var(--ui-ink);font:600 15px/1 var(--ui-serif);
+  -moz-appearance:textfield}
+.rescue-ask input::-webkit-outer-spin-button,
+.rescue-ask input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.rescue-ask input:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
+.rescue-ask .rescue-hint{margin:0 0 16px;font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.rescue-ask .rescue-actions{display:flex;gap:8px}
+.rescue-ask button{flex:1;min-height:44px;border:0;border-radius:var(--ui-r-xs);
+  font:600 15px/1 var(--ui-serif);letter-spacing:inherit;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.rescue-ask button.primary{background:var(--ui-paper);color:var(--ui-ink)}
+.rescue-ask button.primary:hover{background:var(--ui-paper-hi)}
+.rescue-ask button.primary:active{transform:scale(var(--ui-press))}
+.rescue-ask button.ghost{background:transparent;color:var(--ui-text);border:1px solid var(--ui-line-strong)}
+.rescue-ask button.ghost:hover{background:var(--ui-surface-2)}
+.rescue-ask button:disabled{opacity:.5;cursor:default;transform:none}
+.rescue-ask button:focus-visible{outline:2px solid var(--ui-focus);outline-offset:2px}
