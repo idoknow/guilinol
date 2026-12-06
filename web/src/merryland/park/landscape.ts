@@ -26,6 +26,7 @@ import { inGateSight } from './lands/gate/spec.ts'
 import { LAMP_R, PARK_ROADS, SHOT_EYES, lampObstacle, lampSpots, roadDistance } from './dress/park-roads.ts'
 import { mazeYield } from './dress/queue-maze.ts'
 import { linearRgb } from './style/toon.ts'
+import { TERRACE_SHORE_FACE, TERRACE_SHORE_WET, isMasonryShore, shoreKind, type ShoreKind } from './shore-kind.ts'
 
 // ── 色板（全部来自 style/palette.ts；sRGB 十六进制，入顶点色前转线性） ──────────
 
@@ -364,10 +365,9 @@ const SHORE_MERGE_MAX = 24
 /** 低岸压顶条石向陆侧宽（米）。 */
 const COPING_W = 0.55
 
-/** 低岸（顶 < 2.2 m、不在峡谷）：青灰条石 + 压顶；其余为崖壁立面。 */
-function isLowShore(p: TV, q: TV): boolean {
-  return Math.max(p.y, q.y) < 2.2 && !inCanyon((p.x + q.x) / 2, (p.z + q.z) / 2)
-}
+/** 城台驳岸立面色（shore-kind.ts，同压顶矮墙）。 */
+const TERRACE_FACE = rgb(TERRACE_SHORE_FACE)
+const TERRACE_WET = rgb(TERRACE_SHORE_WET)
 
 function shoreNormal(p: TV, q: TV, wx: number, wz: number): [number, number] {
   const len = Math.hypot(q.x - p.x, q.z - p.z)
@@ -381,19 +381,31 @@ function shoreNormal(p: TV, q: TV, wx: number, wz: number): [number, number] {
 }
 
 /**
- * 驳岸立面出网格。4 m 网格逐三角切出的岸线段平均才 1.9 m；低岸段（6△ / 段，占九成）按交点首尾串成链，
+ * 驳岸立面出网格（类别见 shore-kind.ts：青灰条石低岸 / 城台石砌驳岸 / 峡谷、灰岩崖壁）。
+ * 4 m 网格逐三角切出的岸线段平均才 1.9 m；石砌段（6△ / 段，占九成）同类按交点首尾串成链，
  * 链上贪心并成直段：中间折点离直线 ≤ SHORE_MERGE_XZ、高差 ≤ SHORE_MERGE_Y，压顶内沿地面也贴着直线（同容差）才并。
  * 地面网格岸线不动，只是立面 + 压顶换成更长的直段：1365 段 → ≈ 620 段，驳岸网格 8.5k△ → 4.1k△（主画面 / 倒影 / 阴影三处）。
- * 崖壁段（峡谷 / 灰岩，2△ / 段、按层理换色）原样逐段出。
+ * 崖壁段（2△ / 段、按层理换色）原样逐段出。
  */
 function buildShoreWalls(walls: Stream, cuts: readonly ShoreCut[]): void {
   const UP: RGB = [0, 1, 0]
-  const low: ShoreCut[] = []
+  const masonry = new Map<ShoreKind, ShoreCut[]>()
   for (const s of cuts) {
     if (Math.hypot(s.q.x - s.p.x, s.q.z - s.p.z) < 0.05) continue
-    if (isLowShore(s.p, s.q)) low.push(s)
-    else shoreWall(walls, s.p, s.q, s.wx, s.wz, UP)
+    const kind = shoreKind(s.p, s.q)
+    if (!isMasonryShore(kind)) {
+      shoreWall(walls, s.p, s.q, s.wx, s.wz, UP, kind)
+      continue
+    }
+    const group = masonry.get(kind)
+    if (group) group.push(s)
+    else masonry.set(kind, [s])
   }
+  for (const [kind, low] of masonry) mergeShoreChains(walls, low, kind, UP)
+}
+
+/** 同类石砌岸段串链并段（见 buildShoreWalls）。 */
+function mergeShoreChains(walls: Stream, low: readonly ShoreCut[], kind: ShoreKind, UP: RGB): void {
   // 交点按毫米取键串链（相邻三角共边上的交点同值）
   const key = (v: TV) => `${Math.round(v.x * 1000)},${Math.round(v.z * 1000)}`
   const ends = new Map<string, number[]>()
@@ -439,7 +451,7 @@ function buildShoreWalls(walls: Stream, cuts: readonly ShoreCut[]): void {
         sx += nx
         sz += nz
       }
-      shoreWall(walls, p, q, (p.x + q.x) / 2 + sx, (p.z + q.z) / 2 + sz, UP, true)
+      shoreWall(walls, p, q, (p.x + q.x) / 2 + sx, (p.z + q.z) / 2 + sz, UP, kind)
       a = b
     }
   }
@@ -486,8 +498,8 @@ function shoreRun(pts: readonly TV[], wet: readonly XZ[], a: number, b: number):
   return true
 }
 
-/** 驳岸 / 崖壁立面（+ 低岸压顶条石）。 */
-function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB, low = isLowShore(p, q)): void {
+/** 驳岸 / 崖壁立面（+ 石砌岸压顶条石）。 */
+function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB, kind: ShoreKind): void {
   const ex = q.x - p.x
   const ez = q.z - p.z
   const len = Math.hypot(ex, ez)
@@ -502,9 +514,9 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB,
   }
   const want: RGB = [nx, 0, nz]
   const top = Math.max(p.y, q.y)
-  const canyon = inCanyon(mx, mz)
-  const colTop = low ? C.stone : canyon ? (Math.floor(top / 1.7) % 2 ? C.rockRed : C.rockRed2) : C.lime
-  const colBot = low ? C.stoneWet : canyon ? C.redWet : C.limeWet
+  const low = isMasonryShore(kind)
+  const colTop = kind === 'quay' ? C.stone : kind === 'terrace' ? TERRACE_FACE : kind === 'canyon' ? (Math.floor(top / 1.7) % 2 ? C.rockRed : C.rockRed2) : C.lime
+  const colBot = kind === 'quay' ? C.stoneWet : kind === 'terrace' ? TERRACE_WET : kind === 'canyon' ? C.redWet : C.limeWet
   const pt = [p.x, p.y, p.z]
   const qt = [q.x, q.y, q.z]
   const pb = [p.x, WALL_FOOT_Y, p.z]
