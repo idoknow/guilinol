@@ -8,14 +8,14 @@
  * 站台区只取上座点所在台面（reliefHeight 同高、离放坡 / 台沿 ≥ 0.5 m）且不压台阶 / 火山岩：围栏不跨台边。
  */
 import { MLD_SITES, wallBox, type MldCircleObstacle, type MldObstacle, type MldSite } from '../../contract.ts'
-import { insideObstacle, isWater, type MldOneWay } from '../../collision.ts'
+import { insideObstacle, isWater, reliefWallAt, type MldOneWay } from '../../collision.ts'
 import type { AttractionSpec, StationBox } from '../core/types.ts'
 import { gameClaims } from '../play/games/sites.ts'
 import type { RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
 import { reliefHeight, reliefMark } from '../relief.ts'
 import { firstAtEdge, planExitPath, platformRoute } from './exit-path.ts'
-import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_LEVEL_TOL_M, MAZE_PITCH_M, inSite, inZone, segDist, type MazePlan, type MazeZone } from './queue-maze.ts'
+import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_LEVEL_TOL_M, MAZE_PITCH_M, inSite, inZone, mazeObstacles, segDist, type MazePlan, type MazePose, type MazeZone } from './queue-maze.ts'
 
 /** 引道半宽 = 半条队道。 */
 export const LANE_HALF_M = MAZE_PITCH_M / 2
@@ -44,6 +44,16 @@ const LOAD_GATE_ED_M = 0.4
 const APRON_OUT_M = 1.0
 /** 设计出口点在路边时，出口终点优先落在它附近这么远内。 */
 const EXIT_NEAR_X_M = 4
+/** 出口闸外通道半宽（< 出口闸半长 EXIT_HALF_M + GATE_OVER_M = 0.92）。 */
+const EXIT_OUT_HALF_M = 0.6
+/** 迷宫操作亭半边长（与 queue-maze 亭碰撞盒一致）。 */
+const BOOTH_HALF_M = 0.8
+/** 迷宫亭与上客线 / 出口线最小净距。 */
+const BOOTH_WALK_M = 0.5
+/** 迷宫亭与闸杆最小净距。 */
+const BOOTH_GATE_M = 0.3
+/** 迷宫亭挪位选址时的外扩安全余量。 */
+const BOOTH_MARGIN_M = 0.15
 
 /** 站台区同台面探针：格心 + 四向 0.5 m。 */
 const LEVEL_PROBE: readonly XZ[] = [[0, 0], [0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]
@@ -89,6 +99,8 @@ export interface Enclosure {
   readonly crossing: boolean
   /** 牌坊（排队唯一入口）。 */
   readonly arch: XZ
+  /** 迷宫操作亭新位（亭压上客线 / 出口线 / 闸 / 栏 / 台阶时挪；null = 放不下不画；undefined = 不动）。 */
+  readonly booth?: MazePose | null
 }
 
 /** 项目开关里与围合有关的字段（park/mods/host.ts RideFlowConfig 的子集）。 */
@@ -179,6 +191,64 @@ function polyCapsuleDist(p: XZ, pts: readonly XZ[], flatFirst = false): number {
   let d = Infinity
   for (let i = 1; i < pts.length; i++) d = Math.min(d, capsuleDist(p, pts[i - 1], pts[i], flatFirst && i === 1))
   return d
+}
+
+function polyMinDist(p: XZ, pts: readonly XZ[]): number {
+  if (pts.length === 1) return Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1])
+  return polyCapsuleDist(p, pts)
+}
+
+const BOOTH_GRID: readonly number[] = [-1, -0.5, 0, 0.5, 1]
+const GEOM_EPS = 1e-9
+
+/** 亭局部 5×5 网格采样（局部 +x = (cos yaw, -sin yaw)，局部 +z = (sin yaw, cos yaw)）。 */
+function boothSamples(pose: MazePose, half: number): XZ[] {
+  const c = Math.cos(pose.yaw)
+  const s = Math.sin(pose.yaw)
+  const out: XZ[] = []
+  for (let i = 0; i < BOOTH_GRID.length; i++) {
+    const u = BOOTH_GRID[i] * half
+    for (let j = 0; j < BOOTH_GRID.length; j++) {
+      const v = BOOTH_GRID[j] * half
+      out.push([pose.x + u * c + v * s, pose.z - u * s + v * c])
+    }
+  }
+  return out
+}
+
+/** 线段 [a, b] 与旋转盒（中心 pose、半边长 half）相交判定（Liang–Barsky，端点在边算相交，零长段退化为点判）。 */
+function segHitsBox(a: XZ, b: XZ, pose: MazePose, half: number): boolean {
+  const c = Math.cos(pose.yaw)
+  const s = Math.sin(pose.yaw)
+  const ax = a[0] - pose.x
+  const az = a[1] - pose.z
+  const bx = b[0] - pose.x
+  const bz = b[1] - pose.z
+  const u0 = ax * c - az * s
+  const v0 = ax * s + az * c
+  const u1 = bx * c - bz * s
+  const v1 = bx * s + bz * c
+  const h = half + GEOM_EPS
+  const du = u1 - u0
+  const dv = v1 - v0
+  if (Math.abs(du) <= 1e-12 && Math.abs(dv) <= 1e-12) {
+    return u0 >= -h && u0 <= h && v0 >= -h && v0 <= h
+  }
+  let t0 = 0
+  let t1 = 1
+  const clip = (p: number, q: number): boolean => {
+    if (Math.abs(p) <= 1e-12) return q >= 0
+    const r = q / p
+    if (p < 0) {
+      if (r > t1) return false
+      if (r > t0) t0 = r
+    } else {
+      if (r < t0) return false
+      if (r < t1) t1 = r
+    }
+    return true
+  }
+  return clip(-du, u0 + h) && clip(du, h - u0) && clip(-dv, v0 + h) && clip(dv, h - v0) && t0 <= t1
 }
 
 /** 从 p 朝 c 推进，直到挪了 ≥ minMove 且离路缘 ≥ minEd（最多 maxMove）。 */
@@ -557,13 +627,15 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     const q: XZ = [end[0] + exitFwd[0] * (0.75 - past), end[1] + exitFwd[1] * (0.75 - past)]
     if (ctx.edgeDist(...q) <= -0.6 && !isWater(...q) && !insideObstacle(q[0], q[1], 0.4, ctx.extra)) exitPath.push(q)
   }
-  // 出口通道段（下客点 → 出口闸）
+  // 出口通道段（下客点 → 出口闸）与闸外出口通道（出口闸 → 园路）
+  const exitCum = cumLen(exitRaw)
   const exitInner: XZ[] = []
-  {
-    const c = cumLen(exitRaw)
-    for (let i = 0; i < exitRaw.length && c[i] < exitHit.s; i++) exitInner.push(exitRaw[i])
-    exitInner.push(exitGateP)
-  }
+  for (let i = 0; i < exitRaw.length && exitCum[i] < exitHit.s; i++) exitInner.push(exitRaw[i])
+  exitInner.push(exitGateP)
+  const exitOuter: XZ[] = [exitGateP]
+  for (let i = 0; i < exitRaw.length; i++) if (exitCum[i] > exitHit.s + 1e-6) exitOuter.push(exitRaw[i])
+  if (exitPath.length > exitRaw.length) exitOuter.push(exitPath[exitPath.length - 1])
+  if (exitOuter.length < 2) exitOuter.push([exitGateP[0] + exitFwd[0] * 0.75, exitGateP[1] + exitFwd[1] * 0.75])
 
   // 6. 站台区 R
   const parade = gameClaims().filter(o => o.label.startsWith('claim-parade') && Math.hypot(o.x - ctr[0], o.z - ctr[1]) < 50)
@@ -596,6 +668,11 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (inCorr(p)) return false
     if (inOther(x, z, 0.3)) return false
     if (inApron(p, 1.0)) return false
+    if (
+      ((x - exitGateP[0]) * exitFwd[0] + (z - exitGateP[1]) * exitFwd[1] >= 0 ||
+        Math.hypot(x - exitGateP[0], z - exitGateP[1]) >= EXIT_HALF_M + EXIT_OUT_HALF_M) &&
+      polyCapsuleDist(p, exitOuter, true) < EXIT_OUT_HALF_M
+    ) return false
     return true
   }
 
@@ -731,7 +808,88 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (touchesRoad) throw new Error(`${a.id} 排队或上客引道侵入公共园路`)
   }
 
-  return {
+  // 9. 亭让走道：原亭压上客线 / 出口线 / 闸 / 栏 / 台阶时，绕上客闸搜新位；放不下则不画（null）
+  let booth: MazePose | null | undefined = undefined
+  if (maze.booth) {
+    const orig = maze.booth
+    const boothHit = (pose: MazePose): boolean => {
+      const pts = boothSamples(pose, BOOTH_HALF_M)
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i]
+        if (polyMinDist(p, board) < BOOTH_WALK_M || polyMinDist(p, exitPath) < BOOTH_WALK_M) return true
+        const mk = reliefMark(p[0], p[1])
+        if (mk === 2 || mk === 3 || reliefWallAt(p[0], p[1])) return true
+        for (let gi = 0; gi < gates.length; gi++) {
+          if (segDist(p, gates[gi].a, gates[gi].b) < BOOTH_GATE_M) return true
+        }
+      }
+      for (let i = 0; i < fence.length; i++) if (segHitsBox(fence[i].a, fence[i].b, pose, BOOTH_HALF_M)) return true
+      for (let i = 0; i < corridor.length; i++) if (segHitsBox(corridor[i].a, corridor[i].b, pose, BOOTH_HALF_M)) return true
+      return false
+    }
+    if (boothHit(orig)) {
+      const loadGate = gates.find(gt => gt.kind === 'load')
+      const L: XZ = loadGate ? [loadGate.x, loadGate.z] : load
+      const candHalf = BOOTH_HALF_M + BOOTH_MARGIN_M
+      const boothObs: MldObstacle[] = [
+        ...ctx.extra,
+        ...mazeObstacles({ ...maze, booth: null, exitGate: { x: exitGate.x, z: exitGate.z, yaw: exitGate.yaw } }),
+      ]
+      const candOk = (cand: MazePose): boolean => {
+        for (let i = 0; i < fence.length; i++) if (segHitsBox(fence[i].a, fence[i].b, cand, candHalf)) return false
+        for (let i = 0; i < corridor.length; i++) if (segHitsBox(corridor[i].a, corridor[i].b, cand, candHalf)) return false
+        for (let gi = 0; gi < gates.length; gi++) if (segHitsBox(gates[gi].a, gates[gi].b, cand, candHalf)) return false
+        const pts = boothSamples(cand, candHalf)
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i]
+          const x = p[0]
+          const z = p[1]
+          if (inR(x, z)) return false
+          if (ed(x, z) < ROAD_KEEP_M) return false
+          if (isWater(x, z)) return false
+          if (!onLevel(x, z) || reliefWallAt(x, z)) return false
+          if (inZones(x, z, 0.2)) return false
+          if (inOther(x, z, 0.3)) return false
+          if (inApron(p, 1.2)) return false
+          if (insideObstacle(x, z, 0.1, boothObs) !== null) return false
+          if (polyMinDist(p, board) < BOOTH_WALK_M || polyMinDist(p, exitPath) < BOOTH_WALK_M) return false
+          for (let gi = 0; gi < gates.length; gi++) {
+            if (segDist(p, gates[gi].a, gates[gi].b) < BOOTH_GATE_M) return false
+          }
+          for (let ci = 0; ci < corridor.length; ci++) {
+            if (segDist(p, corridor[ci].a, corridor[ci].b) < 0.25) return false
+          }
+        }
+        return !boothHit(cand)
+      }
+      let best: MazePose | null = null
+      let bestScore = Infinity
+      for (let ri = 0; ri <= 22; ri++) {
+        const r = 1.6 + ri * 0.2
+        for (let k = 0; k < 32; k++) {
+          const th = (k / 32) * Math.PI * 2
+          const cx = L[0] + Math.sin(th) * r
+          const cz = L[1] + Math.cos(th) * r
+          const cand: MazePose = { x: cx, z: cz, yaw: Math.atan2(L[0] - cx, L[1] - cz) }
+          if (!candOk(cand)) continue
+          const sc = Math.hypot(cx - L[0], cz - L[1]) + 0.3 * Math.hypot(cx - orig.x, cz - orig.z)
+          if (sc < bestScore) {
+            bestScore = sc
+            best = cand
+          }
+        }
+        if (best) break
+      }
+      if (best) {
+        booth = best
+      } else {
+        booth = null
+        ctx.debug?.(a.id, '迷宫亭无处可挪')
+      }
+    }
+  }
+
+  const base: Enclosure = {
     id: a.id,
     queue,
     board,
@@ -744,6 +902,7 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     crossing,
     arch: [maze.arch.x, maze.arch.z],
   }
+  return booth !== undefined ? { ...base, booth } : base
 }
 
 // ── 碰撞 ────────────────────────────────────────────────────────────────
@@ -803,12 +962,21 @@ export function withEnclosureQueues<T extends { readonly attractions: readonly A
   }))
 }
 
-/** 迷宫自带的出口三辊闸挪到围合出口闸处（朝外）；没围合的照旧。 */
+/** 迷宫自带的出口三辊闸挪到围合出口闸处（朝外），并同步挪位后的操作亭；没围合的照旧。 */
 export function withEnclosureExits(mazes: ReadonlyMap<string, MazePlan>, enc: ReadonlyMap<string, Enclosure>): Map<string, MazePlan> {
   const out = new Map<string, MazePlan>()
   for (const [id, m] of mazes) {
-    const g = enc.get(id)?.gates.find(g => g.kind === 'exit')
-    out.set(id, g ? { ...m, exitGate: { x: g.x, z: g.z, yaw: g.yaw } } : m)
+    const e = enc.get(id)
+    const g = e?.gates.find(gt => gt.kind === 'exit')
+    const booth = e?.booth
+    if (!g && booth === undefined) {
+      out.set(id, m)
+      continue
+    }
+    let next: MazePlan = m
+    if (g) next = { ...next, exitGate: { x: g.x, z: g.z, yaw: g.yaw } }
+    if (booth !== undefined) next = { ...next, booth }
+    out.set(id, next)
   }
   return out
 }
