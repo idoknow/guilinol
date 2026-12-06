@@ -194,6 +194,7 @@ function polyCapsuleDist(p: XZ, pts: readonly XZ[], flatFirst = false): number {
 }
 
 function polyMinDist(p: XZ, pts: readonly XZ[]): number {
+  if (pts.length === 0) return Infinity
   if (pts.length === 1) return Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1])
   return polyCapsuleDist(p, pts)
 }
@@ -349,6 +350,30 @@ export function planEnclosures(ctx: EnclosureCtx): Map<string, Enclosure> {
     if (!m) continue
     const e = planEnclosure(a, m, ctx, ctx.flows?.get(a.id))
     if (e) out.set(a.id, e)
+  }
+  // 挪位亭终检：单项目规划时别家围合还没出，全部出齐后再查别家栏 / 闸 / 引道 / 上客线 / 出口线与别家新亭，撞了就不画
+  for (const [id, e] of out) {
+    const b = e.booth
+    if (!b) continue
+    const pts = boothSamples(b, BOOTH_HALF_M)
+    let hit = false
+    for (const [oid, o] of out) {
+      if (oid === id) continue
+      if (
+        o.fence.some(s => segHitsBox(s.a, s.b, b, BOOTH_HALF_M)) ||
+        o.corridor.some(s => segHitsBox(s.a, s.b, b, BOOTH_HALF_M)) ||
+        o.gates.some(g => segHitsBox(g.a, g.b, b, BOOTH_HALF_M)) ||
+        pts.some(p => polyMinDist(p, o.board) < BOOTH_WALK_M || polyMinDist(p, o.exitPath) < BOOTH_WALK_M) ||
+        (o.booth && Math.hypot(o.booth.x - b.x, o.booth.z - b.z) < BOOTH_HALF_M * 2 * Math.SQRT2 + BOOTH_MARGIN_M)
+      ) {
+        hit = true
+        break
+      }
+    }
+    if (hit) {
+      out.set(id, { ...e, booth: null })
+      ctx.debug?.(id, '迷宫亭新位撞别家围合 / 新亭，不画')
+    }
   }
   return out
 }
@@ -647,7 +672,12 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     for (const [dx, dz] of LEVEL_PROBE) if (Math.abs(reliefHeight(x + dx, z + dz) - level) > MAZE_LEVEL_TOL_M) return false
     return true
   }
-  const inR = (x: number, z: number): boolean => {
+  /** 出口闸外通道带：闸口平头（闸内 1.4 m 只裁闸外半边），不往站台里裁。 */
+  const exitCarve = (x: number, z: number): boolean =>
+    ((x - exitGateP[0]) * exitFwd[0] + (z - exitGateP[1]) * exitFwd[1] >= 0 ||
+      Math.hypot(x - exitGateP[0], z - exitGateP[1]) >= EXIT_HALF_M + EXIT_OUT_HALF_M) &&
+    polyCapsuleDist([x, z], exitOuter, true) < EXIT_OUT_HALF_M
+  const inR0 = (x: number, z: number): boolean => {
     const p: XZ = [x, z]
     const want =
       (site !== undefined && inSite(site, x, z, PAD_M)) ||
@@ -668,13 +698,9 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     if (inCorr(p)) return false
     if (inOther(x, z, 0.3)) return false
     if (inApron(p, 1.0)) return false
-    if (
-      ((x - exitGateP[0]) * exitFwd[0] + (z - exitGateP[1]) * exitFwd[1] >= 0 ||
-        Math.hypot(x - exitGateP[0], z - exitGateP[1]) >= EXIT_HALF_M + EXIT_OUT_HALF_M) &&
-      polyCapsuleDist(p, exitOuter, true) < EXIT_OUT_HALF_M
-    ) return false
     return true
   }
+  const inR = (x: number, z: number): boolean => inR0(x, z) && !exitCarve(x, z)
 
   // 7. 上客路 + 上客闸（横穿时在站台侧路缘）
   const board: XZ[] = [[headGate.x, headGate.z]]
@@ -710,7 +736,50 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
   x0 -= C
   z0 -= C
   const grid = new Uint8Array(nx * nz)
-  for (let j = 1; j < nz - 1; j++) for (let i = 1; i < nx - 1; i++) grid[j * nx + i] = inR(x0 + i * C, z0 + j * C) ? 1 : 0
+  const grid0 = new Uint8Array(nx * nz)
+  let carved = false
+  for (let j = 1; j < nz - 1; j++) {
+    for (let i = 1; i < nx - 1; i++) {
+      const x = x0 + i * C
+      const z = z0 + j * C
+      if (!inR0(x, z)) continue
+      grid0[j * nx + i] = 1
+      if (exitCarve(x, z)) carved = true
+      else grid[j * nx + i] = 1
+    }
+  }
+  // 出口带从主站台切下的边角（切前连着上客 / 下客点，切后不连）不立栏：防孤立小栏圈
+  if (carved) {
+    const label = (gr: Uint8Array): Int32Array => {
+      const lab = new Int32Array(nx * nz)
+      const stack: number[] = []
+      let n = 0
+      for (let k0 = 0; k0 < gr.length; k0++) {
+        if (!gr[k0] || lab[k0]) continue
+        lab[k0] = ++n
+        stack.push(k0)
+        while (stack.length > 0) {
+          const k = stack.pop() as number
+          const i = k % nx
+          for (const q of [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, k - nx, k + nx]) {
+            if (q < 0 || q >= gr.length || !gr[q] || lab[q]) continue
+            lab[q] = n
+            stack.push(q)
+          }
+        }
+      }
+      return lab
+    }
+    const seeds = [load, ...(unloadApart ? [] : [unloadP])]
+      .map(p => [Math.round((p[0] - x0) / C), Math.round((p[1] - z0) / C)])
+      .filter(([i, j]) => i >= 0 && i < nx && j >= 0 && j < nz)
+      .map(([i, j]) => j * nx + i)
+    const lab0 = label(grid0)
+    const lab = label(grid)
+    const main0 = new Set(seeds.map(k => lab0[k]).filter(v => v > 0))
+    const keepL = new Set(seeds.map(k => lab[k]).filter(v => v > 0))
+    for (let k = 0; k < grid.length; k++) if (grid[k] && !keepL.has(lab[k]) && main0.has(lab0[k])) grid[k] = 0
+  }
   const g = (i: number, j: number) => grid[j * nx + i]
   const hPos = (i: number, j: number): XZ => [x0 + (i + 0.5) * C, z0 + j * C]
   const vPos = (i: number, j: number): XZ => [x0 + i * C, z0 + (j + 0.5) * C]
@@ -829,12 +898,14 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     }
     if (boothHit(orig)) {
       const loadGate = gates.find(gt => gt.kind === 'load')
-      const L: XZ = loadGate ? [loadGate.x, loadGate.z] : load
+      // 锚点 = 上客口：横穿项目是站台侧上客闸，其余队首闸本身就是 load 闸（窗朝它）
+      const L: XZ = loadGate ? [loadGate.x, loadGate.z] : [headGate.x, headGate.z]
       const candHalf = BOOTH_HALF_M + BOOTH_MARGIN_M
       const boothObs: MldObstacle[] = [
         ...ctx.extra,
         ...mazeObstacles({ ...maze, booth: null, exitGate: { x: exitGate.x, z: exitGate.z, yaw: exitGate.yaw } }),
       ]
+      for (const m of ctx.mazes.values()) if (m.id !== maze.id) boothObs.push(...mazeObstacles(m))
       const candOk = (cand: MazePose): boolean => {
         for (let i = 0; i < fence.length; i++) if (segHitsBox(fence[i].a, fence[i].b, cand, candHalf)) return false
         for (let i = 0; i < corridor.length; i++) if (segHitsBox(corridor[i].a, corridor[i].b, cand, candHalf)) return false
@@ -845,7 +916,8 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
           const x = p[0]
           const z = p[1]
           if (inR(x, z)) return false
-          if (ed(x, z) < ROAD_KEEP_M) return false
+          // 自家占地里的园路支线也不放（ed 在占地内抬高过）
+          if (ed(x, z) < ROAD_KEEP_M || ctx.edgeDist(x, z) < ROAD_KEEP_M) return false
           if (isWater(x, z)) return false
           if (!onLevel(x, z) || reliefWallAt(x, z)) return false
           if (inZones(x, z, 0.2)) return false

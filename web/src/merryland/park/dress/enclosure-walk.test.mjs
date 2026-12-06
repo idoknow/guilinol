@@ -5,7 +5,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { reliefWallAt } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { reliefMark } from '../relief.ts'
-import { mazeSpecPool, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
+import { mazeObstacles, mazeSpecPool, pathEdgeDist, planQueueMazes } from './queue-maze.ts'
 import { planEnclosures, withEnclosureExits } from './enclosure.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -78,7 +78,39 @@ function segCross(p1, p2, q1, q2) {
   const d4 = cross2(q1, q2, p2)
   const s1 = (d1 > CROSS_EPS && d2 < -CROSS_EPS) || (d1 < -CROSS_EPS && d2 > CROSS_EPS)
   const s2 = (d3 > CROSS_EPS && d4 < -CROSS_EPS) || (d3 < -CROSS_EPS && d4 > CROSS_EPS)
-  return s1 && s2
+  if (s1 && s2) return true
+  // 共线：一维投影重叠长度 > 1e-6 才算（首尾端点相接重叠为 0，不误报）
+  if (Math.abs(d1) <= CROSS_EPS && Math.abs(d2) <= CROSS_EPS) {
+    const dx = p2[0] - p1[0]
+    const dz = p2[1] - p1[1]
+    const L = Math.hypot(dx, dz)
+    if (L <= 1e-12) return false
+    const t = q => ((q[0] - p1[0]) * dx + (q[1] - p1[1]) * dz) / L
+    const lo = Math.max(0, Math.min(t(q1), t(q2)))
+    const hi = Math.min(L, Math.max(t(q1), t(q2)))
+    return hi - lo > 1e-6
+  }
+  // T 型触碰 / 折点压线：一段的端点落在另一段内部（端点对端点不算）
+  return onInterior(q1, p1, p2) || onInterior(q2, p1, p2) || onInterior(p1, q1, q2) || onInterior(p2, q1, q2)
+}
+
+function onInterior(p, a, b) {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const L2 = dx * dx + dz * dz
+  if (L2 <= 1e-12) return false
+  const t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L2
+  if (t <= 1e-6 || t >= 1 - 1e-6) return false
+  return Math.hypot(p[0] - (a[0] + dx * t), p[1] - (a[1] + dz * t)) <= 1e-6
+}
+
+function obstacleHit(p, o) {
+  const dx = p[0] - o.x
+  const dz = p[1] - o.z
+  if (o.kind === 'circle') return Math.hypot(dx, dz) < o.r
+  const c = Math.cos(o.rot)
+  const sn = Math.sin(o.rot)
+  return Math.abs(dx * c - dz * sn) < o.hw && Math.abs(dx * sn + dz * c) < o.hd
 }
 
 function boothPts(pose, half) {
@@ -251,6 +283,11 @@ test('迷宫亭不压上客线 / 出口线 / 闸 / 栏 / 台阶', async () => {
         if (minG < 0.25) fails.push(`${tag} 离${g.kind}闸 ${minG.toFixed(2)}`)
       }
       for (const [oid, oe] of enc) {
+        if (oid !== id) {
+          let ob = Infinity
+          for (let i = 0; i < pts.length; i++) ob = Math.min(ob, polyD(pts[i], oe.board), polyD(pts[i], oe.exitPath))
+          if (ob < 0.45) fails.push(`${tag} 离 ${oid} 上客 / 出口线 ${ob.toFixed(2)}`)
+        }
         for (const s of oe.fence) {
           if (segHitsBox(s.a, s.b, booth, 0.8)) fails.push(`${tag} 压 ${oid} 围栏`)
         }
@@ -259,6 +296,13 @@ test('迷宫亭不压上客线 / 出口线 / 闸 / 栏 / 台阶', async () => {
         }
         for (const g of oe.gates) {
           if (segHitsBox(g.a, g.b, booth, 0.8)) fails.push(`${tag} 压 ${oid} ${g.kind}闸`)
+        }
+      }
+      // 别家迷宫的牌坊柱 / 测高尺 / 亭 / 出口闸机箱（挪位后的终态）
+      for (const [mid, m] of mazes) {
+        if (mid === id) continue
+        for (const o of mazeObstacles(m)) {
+          if (pts.some(p => obstacleHit(p, o))) fails.push(`${tag} 压 ${mid} 迷宫障碍 ${o.label}`)
         }
       }
     }
@@ -361,11 +405,51 @@ test('工作量守门：迷宫亭挪位项目数有上限、挪了就有新位�
           const L = g ? [g.x, g.z] : e.load
           const r = Math.hypot(e.booth.x - L[0], e.booth.z - L[1])
           if (r > 6.2) fails.push(`[${name}] ${id} 新亭位离上客闸 ${r.toFixed(2)} m > 6.2`)
+          // 窗朝上客口（局部 +z = (sin yaw, cos yaw)）
+          const dot = r > 1e-6 ? (Math.sin(e.booth.yaw) * (L[0] - e.booth.x) + Math.cos(e.booth.yaw) * (L[1] - e.booth.z)) / r : 1
+          if (dot < 0.99) fails.push(`[${name}] ${id} 新亭窗不朝上客口 dot=${dot.toFixed(3)}`)
         }
       }
     }
     if (moved.length > 12) {
       fails.push(`[${name}] 迷宫亭挪位项目数 ${moved.length} > 12 (${moved.join(', ')})`)
+    }
+  }
+  assert.deepEqual([...new Set(fails)], [])
+})
+
+// 出口带裁剪不许切出孤立小栏圈：自成闭环、周长 < 6 m 的栏组 = 切下的边角
+test('站台栏无孤立小栏圈', async () => {
+  const { modes } = await setup()
+  const fails = []
+  const key = p => `${p[0].toFixed(3)},${p[1].toFixed(3)}`
+  for (const { name, enc } of modes) {
+    for (const [id, e] of enc) {
+      const adj = new Map()
+      e.fence.forEach((s, k) => {
+        for (const q of [key(s.a), key(s.b)]) adj.set(q, [...(adj.get(q) ?? []), k])
+      })
+      const seen = new Uint8Array(e.fence.length)
+      for (let k0 = 0; k0 < e.fence.length; k0++) {
+        if (seen[k0]) continue
+        const comp = []
+        const stack = [k0]
+        seen[k0] = 1
+        while (stack.length > 0) {
+          const k = stack.pop()
+          comp.push(k)
+          for (const q of [key(e.fence[k].a), key(e.fence[k].b)]) {
+            for (const n of adj.get(q)) if (!seen[n]) { seen[n] = 1; stack.push(n) }
+          }
+        }
+        const nodes = new Set(comp.flatMap(k => [key(e.fence[k].a), key(e.fence[k].b)]))
+        const closed = [...nodes].every(q => adj.get(q).length === 2)
+        const len = comp.reduce((t, k) => t + Math.hypot(e.fence[k].b[0] - e.fence[k].a[0], e.fence[k].b[1] - e.fence[k].a[1]), 0)
+        if (closed && len < 6) {
+          const a = e.fence[comp[0]].a
+          fails.push(`[${name}] ${id} 孤立小栏圈 (${a[0].toFixed(1)},${a[1].toFixed(1)}) 周长 ${len.toFixed(2)}`)
+        }
+      }
     }
   }
   assert.deepEqual([...new Set(fails)], [])
