@@ -7,7 +7,7 @@ import {stationShoulders,type GradePlane,type ShoulderPlane} from './station-sho
 import {clearTerrain} from './roadbed-clearance'
 import style from '../../pipeline/railway-style.json'
 import {inRing} from './polygon'
-import {stationPaving,type StationPavingCut} from './station-paving'
+import {split,stationPaving,type StationPavingCut} from './station-paving'
 import {stationRoadSurface,type StationRoadSegment} from './station-road-surface'
 import {bikeSlotOpen,type RailLevels} from './rail-bike-clearance'
 import {railwayGeometry,type RailSection,type RailFace,type CrossingSign} from './railways'
@@ -654,7 +654,111 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     box(x,y,z,w,h,d,yaw,tint)
     sleepers.push(...mats.splice(-16));sleeperColors.push(...cols.splice(-3))
   }
-  const railBarriers=railwayGeometry(rails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox,ballastCuts)
+  const openRailBores=!shoulderPlanes?.length&&stationCuts?.length&&rails.length
+    ? stationCuts
+      .filter((cut):cut is [number,number,number,number,number,number,number,boolean]=>!cut[7]&&!cut[8])
+      .map(([ax,az,bx,bz,width,ay,by])=>{
+        const len=Math.hypot(bx-ax,bz-az)
+        const pad=width<5?width+4:width
+        return {ax,az,bx,bz,len,dx:len?(bx-ax)/len:0,dz:len?(bz-az)/len:0,pad,ay,by}
+      })
+      .filter(bore=>bore.len>1e-3 && rails.some(([ax,az,ay,bx,bz,by,,flags])=>{
+        if(flags&(2|16|128))return false
+        const mx=(ax+bx)/200,mz=(az+bz)/200,my=(ay+by)/200
+        const along=(mx-bore.ax)*bore.dx+(mz-bore.az)*bore.dz
+        if(along<0||along>bore.len)return false
+        const lat=Math.abs((mz-bore.az)*bore.dx-(mx-bore.ax)*bore.dz)
+        return lat<=bore.pad && my>=bore.ay+(bore.by-bore.ay)*along/bore.len+3.5
+      }))
+    : undefined
+  const activeRails=openRailBores?.length
+    ? rails.flatMap(section=>{
+      const [ax,az,ay,bx,bz,by,chainage,flags,...rest]=section
+      if((flags&(1|2|16|128))||!(flags&32))return [section]
+      const x0=ax/100,z0=az/100,y0=ay/100,dx=(bx-ax)/100,dz=(bz-az)/100,dy=(by-ay)/100
+      const segLenCm=Math.hypot(bx-ax,bz-az)
+      const spans:[number,number][]=[]
+      for(const bore of openRailBores){
+        // Clip the rail segment against the same abutment-to-abutment pad used by slopeCut
+        // so every railway bridge girder embeds solidly into both concrete abutments with zero gap.
+        const bridgePad=bore.pad+.85
+        const along0=(x0-bore.ax)*bore.dx+(z0-bore.az)*bore.dz
+        const alongD=dx*bore.dx+dz*bore.dz
+        const lat0=(z0-bore.az)*bore.dx-(x0-bore.ax)*bore.dz
+        const latD=dz*bore.dx-dx*bore.dz
+        let lo=0,hi=1
+        const clip=(v0:number,vd:number)=>{
+          if(Math.abs(vd)<1e-9)return v0>=0
+          const t=-v0/vd
+          if(vd>0)lo=Math.max(lo,t)
+          else hi=Math.min(hi,t)
+          return lo<=hi
+        }
+        if(!clip(along0,alongD)||!clip(bore.len-along0,-alongD)||!clip(lat0+bridgePad,latD)||!clip(bridgePad-lat0,-latD))continue
+        if(hi-lo<1e-4)continue
+        const tm=(lo+hi)/2,am=along0+tm*alongD,ym=y0+tm*dy
+        if(ym<bore.ay+(bore.by-bore.ay)*Math.min(1,Math.max(0,am/bore.len))+3.5)continue
+        spans.push([lo,hi])
+      }
+      if(!spans.length)return [section]
+      spans.sort((p,q)=>p[0]-q[0])
+      const merged:[number,number][]=[]
+      for(const [lo,hi] of spans){
+        if(!merged.length||lo>merged[merged.length-1][1]+1e-4)merged.push([lo,hi])
+        else merged[merged.length-1][1]=Math.max(merged[merged.length-1][1],hi)
+      }
+      const makePart=(t0:number,t1:number,isBridge:boolean):RailSection=>[
+        Math.round(ax+(bx-ax)*t0),Math.round(az+(bz-az)*t0),Math.round(ay+(by-ay)*t0),
+        Math.round(ax+(bx-ax)*t1),Math.round(az+(bz-az)*t1),Math.round(ay+(by-ay)*t1),
+        Math.round(chainage+segLenCm*t0),isBridge?(flags|1):flags,...rest,
+      ] as RailSection
+      const parts:RailSection[]=[]
+      let cur=0
+      for(const [lo,hi] of merged){
+        if(lo-cur>1e-3)parts.push(makePart(cur,lo,false))
+        parts.push(makePart(Math.max(cur,lo),hi,true))
+        cur=hi
+      }
+      if(1-cur>1e-3)parts.push(makePart(cur,1,false))
+      return parts
+    })
+    : rails
+  const slopeCut=openRailBores?.length
+    ? (a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>{
+      let pieces:THREE.Vector3[][]=[[a,b,c]]
+      for(const bore of openRailBores){
+        // Keep embankment toes behind the concrete bridge abutments on both sides of the underpass.
+        const clipPad=bore.pad+.85
+        const planes=[
+          (p:THREE.Vector3)=>(p.x-bore.ax)*bore.dx+(p.z-bore.az)*bore.dz,
+          (p:THREE.Vector3)=>bore.len-((p.x-bore.ax)*bore.dx+(p.z-bore.az)*bore.dz),
+          (p:THREE.Vector3)=>clipPad+((p.z-bore.az)*bore.dx-(p.x-bore.ax)*bore.dz),
+          (p:THREE.Vector3)=>clipPad-((p.z-bore.az)*bore.dx-(p.x-bore.ax)*bore.dz),
+        ]
+        const next:THREE.Vector3[][]=[]
+        for(const poly of pieces){
+          if(planes.some(plane=>poly.every(p=>plane(p)<=1e-7))){next.push(poly);continue}
+          let inner=poly
+          const outside:THREE.Vector3[][]=[]
+          for(const plane of planes){
+            const [inPart,outPart]=split(inner,plane)
+            if(outPart.length>=3)outside.push(outPart)
+            inner=inPart
+            if(inner.length<3)break
+          }
+          if(inner.length<3)next.push(poly)
+          else next.push(...outside)
+        }
+        pieces=next
+        if(!pieces.length)break
+      }
+      if(!ballastCuts)return pieces
+      const clipped:THREE.Vector3[][]=[]
+      for(const poly of pieces)for(let i=1;i+1<poly.length;i++)clipped.push(...ballastCuts(poly[0],poly[i],poly[i+1]))
+      return clipped
+    }
+    : ballastCuts
+  const railBarriers=railwayGeometry(activeRails,signs,railSupport,crossingHeight,underpass?retainEmbankment(railFace):railFace,box,levelFace,inspectSlope,panels,sleeperBox,slopeCut)
   let roadBarriers=buildRoadBarriers(decor,railLevel,origin)
   if(underpass){
     // Baked by pipeline/fixes/worker-8-minzu-underpass.json (IDOK-1054): replay the recorded geometry.
