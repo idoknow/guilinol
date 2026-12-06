@@ -15,6 +15,7 @@ import { existingCityAudio, resumeCityAudio } from '../../../../city-audio.ts'
 import { playNote } from '../../audio/voices.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { CHINA_SPEC } from '../../lands/china/spec.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
@@ -78,7 +79,7 @@ function mount(ctx: ModCtx): ModInstance {
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
-  const lit = new Kit(lb)
+  const lit = lampKit(lb, mobile)
 
   // 1) 八音盒（先占位，遮阳廊柱让开它）
   let mbGeo: ReturnType<typeof drawMusicBox> | null = null
@@ -125,6 +126,7 @@ function mount(ctx: ModCtx): ModInstance {
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
   if (!mobile) add(lb.build(), 'night', `${RIDE_ID}-lamps`)
+  else lightLamps(ctx.toon, stat, 'cutout')
   ctx.extra.push(...own)
 
   // 出口 V2 钩子：纪念品店 / 照片取件接这里

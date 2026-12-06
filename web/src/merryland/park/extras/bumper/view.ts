@@ -14,6 +14,7 @@ import type { ToonSet } from '../../style/toon.ts'
 import type { MldTier } from '../../core/types.ts'
 import { groundHeight } from '../../terrain.ts'
 import { HAIR_TONES, SKIN_TONES } from '../../life/mesh.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { paintSign } from './sign.ts'
 import type { CarView } from './rules.ts'
@@ -325,7 +326,7 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
   const sb = new Bucket()
   const nb = new Bucket()
   const k = new Kit(sb).at(S.c[0], gy, S.c[1])
-  const kn = mobile ? k : new Kit(nb).at(S.c[0], gy, S.c[1])
+  const kn = mobile ? lampKit(k) : new Kit(nb).at(S.c[0], gy, S.c[1])
   arena(k, kn, mobile, temp)
   const sg = sb.build()!
   for (const g of temp.splice(0)) g.dispose()
@@ -340,7 +341,7 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
       bulbs.name = 'bumper:bulbs'
       group.add(bulbs)
     }
-  }
+  } else lightLamps(toon, stat, 'toon')
 
   // 动态合批
   const batch = new DynBatch()
