@@ -22,6 +22,7 @@ import type { LandPaveSet } from '../pave.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 import { KART_EXIT, KART_FLOODS, KART_GANTRY_X, KART_GANTRY_Z, KART_LANE_N, KART_PIT_WALL_X, KART_PIT_WALL_Z, KART_PODIUM, KART_TOWER, canopyPosts } from './kart.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
+import { stairStreetObstacles } from './stair-street.ts'
 
 const REF = '.research-idok644/refs/07_europe_island/'
 const S = MLD_SITES
@@ -241,6 +242,7 @@ function layoutObstacles(): MldObstacle[] {
     }
     out.push({ kind: 'circle', x: p.at[0], z: p.at[1], r: EUROPE_PROP_R[p.kind], label: `europe-${p.kind}` })
   }
+  out.push(...stairStreetObstacles())
   return out
 }
 

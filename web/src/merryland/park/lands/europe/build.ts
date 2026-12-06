@@ -14,6 +14,7 @@ import { bench, flowerbed, queueLanes } from '../../kits/props.ts'
 import { groundHeight } from '../../terrain.ts'
 import { queueAt, queueLanesArgs } from '../queues.ts'
 import { europeLandmarks } from './landmarks.ts'
+import { buildStairStreet } from './stair-street-build.ts'
 import { EUROPE_GATE, EUROPE_LAYOUT, EUROPE_PAVE, EUROPE_QUEUES, EUROPE_SPEC, type EuropeProp, type EuropeQueueId } from './spec.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -205,5 +206,6 @@ function europeLandBuild(b: ParkBuild): void {
   layoutProps(b)
   queueGroups(b)
   paveClears(b)
+  buildStairStreet(b)
   b.extra.push(...EUROPE_SPEC.obstacles)
 }
