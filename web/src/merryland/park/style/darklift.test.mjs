@@ -326,3 +326,9 @@ test('6. 区域不漏：凉棚区与馆内区边界准确，且馆内区与 layo
   assert.ok(checked >= 200, `有效网格采样点应 ≥ 200，实得 ${checked}`)
   assert.ok(insideCount > 0 && outsideCount > 0, '采样应同时覆盖馆内与馆外')
 })
+
+// 定值护栏（DARKLIFT-PLAN「定值」）：馆内 k 在实测候选 1.2–1.9 内且不过上限 2.5（再高内壳发灰、失去暗乘气氛）；凉棚 k 只提亮不压暗。
+test('7. 定值护栏：馆内 k ∈ [1.2, 2.5]，凉棚 k ∈ (1, 4]', () => {
+  assert.ok(MLD_INDOOR_MOBILE.k >= 1.2 && MLD_INDOOR_MOBILE.k <= 2.5, `MLD_INDOOR_MOBILE.k = ${MLD_INDOOR_MOBILE.k}`)
+  assert.ok(MLD_UNDER_LIFT.k > 1 && MLD_UNDER_LIFT.k <= 4, `MLD_UNDER_LIFT.k = ${MLD_UNDER_LIFT.k}`)
+})
