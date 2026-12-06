@@ -1,12 +1,13 @@
 // IDOK-644 V2 NPC 真座位起身走线、甲板脚高 h、离站闩按真实落座时长 rider.seatS 回归单测。
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Vector3 } from 'three'
+import { Matrix4, Vector3 } from 'three'
 import { getPathQuery } from '../core/paths.ts'
 import { legacyQueueId } from '../dress/queue-signs.ts'
 import { pathEdgeDist, planQueueMazes } from '../dress/queue-maze.ts'
 import { planEnclosures, riderGeoOf } from '../dress/enclosure.ts'
-import { flowGeoExtra, NPC_SIT_S, NPC_WALK_MPS, rideDuration } from '../play/ride-flow.ts'
+import { flowGeoExtra, npcBoardEnd, NPC_SIT_S, NPC_WALK_MPS, rideDuration, rideMovingHook } from '../play/ride-flow.ts'
+import { bindJourney, journeyNpcMoving, journeyNpcWalk, NPC_DEP_S } from '../rides/west.journey/seat.ts'
 import { npcSeatOf, readRiderSeat, SEAT_FLOOR_M, SEAT_STAND_EYE_M } from './seated.ts'
 import { createCrowdSim } from './sim.ts'
 
@@ -54,49 +55,6 @@ function run(sim, focus, seconds, clock, onStage, onFrame) {
     }
     onFrame?.(k, clock.t)
   }
-}
-
-/** 按 readRiderSeat 形参名绑定实参，避免参数顺序或中间可选参数差异导致误调。 */
-function callReadRiderSeat(resolve, info, t, eye, fwd, ctx, ground) {
-  const src = readRiderSeat.toString()
-  const i0 = src.indexOf('(')
-  let depth = 0
-  let i1 = -1
-  for (let i = i0; i < src.length; i++) {
-    const ch = src[i]
-    if (ch === '(') depth++
-    else if (ch === ')' && --depth === 0) {
-      i1 = i
-      break
-    }
-  }
-  if (i0 < 0 || i1 <= i0) return readRiderSeat(resolve, info, t, eye, fwd, ctx, ground)
-  const raw = src.slice(i0 + 1, i1)
-  const parts = []
-  let start = 0
-  let pDepth = 0
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]
-    if (ch === '(' || ch === '[' || ch === '{') pDepth++
-    else if (ch === ')' || ch === ']' || ch === '}') pDepth--
-    else if (ch === ',' && pDepth === 0) {
-      parts.push(raw.slice(start, i))
-      start = i + 1
-    }
-  }
-  if (raw.slice(start).trim()) parts.push(raw.slice(start))
-  const byName = { info, eye, fwd, ctx, ground, resolve, t }
-  const args = []
-  for (const part of parts) {
-    const name = part.trim().match(/^[A-Za-z_$][\w$]*/)?.[0]
-    if (!name) return readRiderSeat(resolve, info, t, eye, fwd, ctx, ground)
-    if (name in byName) args.push(byName[name])
-    else if (/^(t|time|now|clock)$/i.test(name)) args.push(t)
-    else if (/^(resolve|seatFn|seats|fn|read|getSeat|seatOf|seat)$/i.test(name)) args.push(resolve)
-    else if (part.includes('=') || /^allow$/i.test(name)) args.push(undefined)
-    else return readRiderSeat(resolve, info, t, eye, fwd, ctx, ground)
-  }
-  return readRiderSeat(...args)
 }
 
 test('(a) loadY 项目 NPC 等座 / 离座走线脚高 = 甲板高', async () => {
@@ -175,11 +133,11 @@ test('(b) readRiderSeat 兜底：站台端脚高带 h', () => {
     const ctx = { stage: 'seating', rideT: 0, slot: 0, npc: true, pose: 'sit' }
 
     const infoSeat = { id, stage: 'seating', rideT: 0, slot: 0, stageT: 0, x: 12, z: 5, h: 0.4 }
-    assert.equal(callReadRiderSeat(resolve, infoSeat, 0, eye, fwd, ctx, ground), true)
+    assert.equal(readRiderSeat(infoSeat, resolve, 0, eye, fwd, ctx, ground), true)
     assert.ok(Math.abs(eye.y - (0.2 + 0.4 + 1.6)) <= 1e-9, `seating eye.y=${eye.y}`)
 
     const infoUnseat = { id, stage: 'unseating', rideT: 0, slot: 0, stageT: 10, x: 12, z: 5, h: 0.4 }
-    assert.equal(callReadRiderSeat(resolve, infoUnseat, 0, eye, fwd, ctx, ground), true)
+    assert.equal(readRiderSeat(infoUnseat, resolve, 0, eye, fwd, ctx, ground), true)
     assert.ok(Math.abs(eye.y - (0.2 + 0.4 + 1.6)) <= 1e-9, `unseating eye.y=${eye.y}`)
   } finally {
     flowGeoExtra.delete(id)
@@ -400,5 +358,87 @@ test('(d) 离站闩：共用载具放班时全班都已坐好', async () => {
     assert.ok(multi.length >= 3, `多人班次不足: ${multi.length}`)
   } finally {
     flowGeoExtra.delete(id)
+  }
+})
+
+test('(e) 旅程无玩家：真园区 sim 里 NPC 不坐不开的车，发车时全员已坐好', async () => {
+  const id = 'west.journey'
+  const { geo, paths, dests } = await ride(id)
+  const Y = 0.3
+  const arc = (cx, cz, r, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => {
+    const a = a0 + ((a1 - a0) * i) / n
+    return [cx + Math.sin(a) * r, Y, cz + Math.cos(a) * r]
+  })
+  const raw = [
+    [9.0, Y, 2.4],
+    ...arc(-10, 1.2, 1.2, 0, -Math.PI, 6),
+    ...arc(8.2, -1.2, 1.2, 0, Math.PI, 6),
+    ...arc(-10, -3.5, 1.1, 0, -Math.PI, 6),
+    ...arc(10.4, -3.8, 0.8, Math.PI, Math.PI / 2, 3),
+    ...arc(10.4, 1.6, 0.8, Math.PI / 2, 0, 3),
+  ]
+  const TRACK = raw.filter((q, i) => i === 0 || Math.hypot(q[0] - raw[i - 1][0], q[2] - raw[i - 1][2]) > 1e-3)
+  const SITE = new Matrix4().makeRotationY(Math.PI / 2).setPosition(234.6, 0, -15.6)
+
+  const tr = bindJourney(SITE, TRACK)
+  flowGeoExtra.set(id, { npcWalk: journeyNpcWalk })
+  rideMovingHook.set(id, journeyNpcMoving)
+  npcBoardEnd.delete(id)
+  try {
+    const clock = { t: 0 }
+    const sim = createCrowdSim({ paths, destinations: dests, tier: 'desktop', seed: 3644, rideClock: () => clock.t })
+    const focus = [geo.arch.x, geo.arch.z]
+    const n = sim.agents.length
+    const buf = { id: '', stage: '', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0, h: 0 }
+    let prevMoving = false
+    let pendingCheck = false
+    let departures = 0
+    let rideStarts = 0
+    let rideEnds = 0
+
+    run(
+      sim,
+      focus,
+      900,
+      clock,
+      (_k, t, i, old, st) => {
+        const tPrev = t - DT
+        if (old === 'seating' && st === 'ride') {
+          // 钩子从本期期首（NPC_DEP_S 前）报在开：进 ride 必须在班期内，且车 NPC_DEP_S 内真开走（不在不开的停站车里干坐）
+          assert.equal(journeyNpcMoving(0, tPrev), true, `NPC 在班期外开乘: i=${i} t=${tPrev.toFixed(2)}`)
+          assert.equal(tr.moving(tPrev + NPC_DEP_S + 0.5), true, `NPC 在停站车里开乘: i=${i} t=${tPrev.toFixed(2)}`)
+          rideStarts++
+        } else if (old === 'ride' && st !== 'ride') {
+          assert.equal(tr.moving(tPrev), false, `车没回站就下: i=${i} t=${tPrev.toFixed(2)}`)
+          rideEnds++
+        }
+      },
+      (_k, t) => {
+        const tPrev = t - DT
+        const movingNow = tr.moving(tPrev)
+        if (pendingCheck) {
+          let seating = 0
+          for (let i = 0; i < n; i++) {
+            const info = sim.flowSeat(i, buf)
+            if (info && info.id === id && info.stage === 'seating') seating++
+          }
+          assert.equal(seating, 0, `发车后仍有 NPC 在走线上座: ${seating} 人 (t=${tPrev.toFixed(2)})`)
+          pendingCheck = false
+        }
+        if (!prevMoving && movingNow) {
+          departures++
+          pendingCheck = true
+        }
+        prevMoving = movingNow
+      },
+    )
+
+    assert.ok(departures >= 3, `发车次数不足: ${departures}`)
+    assert.ok(rideStarts >= 6, `上车开乘次数不足: ${rideStarts}`)
+    assert.ok(rideEnds >= 3, `回站下车次数不足: ${rideEnds}`)
+  } finally {
+    flowGeoExtra.delete(id)
+    rideMovingHook.delete(id)
+    npcBoardEnd.delete(id)
   }
 })

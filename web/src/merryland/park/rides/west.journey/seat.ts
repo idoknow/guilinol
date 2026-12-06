@@ -6,7 +6,7 @@
  * - 停站：编组停在 A 道（入口门 / 出口门背后那条），头车贴出口门、尾车过入口门；进门就看见整列车。
  * - 发车：本机玩家坐好（走位走完）才发车，按 journeyCart 的速度曲线（含五幕减速）走完一整圈，
  *   在框架乘坐时长 RIDE_S 内回到停站点 → 落站与发车同一位置，全程连续。没人坐时按 NPC 班期发车
- *   （近一期有 NPC 上过座才跑，空车停站）。
+ *   （上次发车后有 NPC 上过座才跑，空车停站；车回站后才开 30 s 上座窗）。
  * - 上座走位（stage = seating）：上客点 → 入口门外 → 门内 → 沿车道与墙之间的走道 → 跨进本座（不穿墙）。
  * - NPC（ctx.npc）：只读活座位不碰玩家走位与发车计时（landed / 离座起身锁在停站位姿，不随车带走）；
  *   journeyNpcWalk 给停站位姿下的上下座走线与上座时间窗（left）；玩家发车等同班 NPC 走完坐好（npcBoardEnd），
@@ -42,6 +42,8 @@ export const NPC_DEP_S = 0.6
 export const NPC_RUN_S = 30
 /** NPC 上座预算上限（= 26.2 s）：保证任何时刻起的玩家这一趟（dep 被 npcBoardEnd 推迟但夹到 run.end − 12）都不会在 NPC 坐好前开。 */
 export const NPC_LEFT_MAX_S = RIDE_S - ARRIVE_PAD - 12 - SETTLE_S
+/** NPC 上座窗（= 30 s，下次发车前多久起才许上座）：车回站后才开窗，坐好干等 ≤ 30 s < RIDE_S，sim guardHook 不会因久等回退成停站车里计时乘坐。 */
+export const NPC_BOARD_WIN_S = NPC_PERIOD_S - NPC_RUN_S
 /** 站立眼高（flow-session STAND_EYE_M）。 */
 const EYE_M = 1.6
 /** 入口门（假立面右门，局部 x −1.0）门外 / 门内、走道 z（车道 z 2.4 与内壳 3.6 之间）。 */
@@ -185,6 +187,8 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
   // 两格期闩缓存（按期号奇偶槽）：每期首次观察定闩，避免热路径分配或半途改态
   const latK = [Number.NaN, Number.NaN]
   const latOn = [false, false]
+  /** 上一班 NPC 期次发车时刻（期闩定开时记）：判「上次发车后有没有 NPC 上过座」。 */
+  let npcLastDep = Number.NEGATIVE_INFINITY
   let lastT = -1e9
   let lastStage: SeatCtx['stage'] | '' = ''
 
@@ -197,15 +201,19 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
     if (latK[j] === k) return latOn[j]
     const kStart = k * NPC_PERIOD_S
     const nb = npcBoardEnd.get('west.journey')
-    // 玩家正在上座不能把车开走；近一期有 NPC 上过座才跑（空车停站，旧单测保持停站）
+    // 上次发车（NPC 期次或玩家一趟，取晚的）之后有 NPC 上过座才跑：空车停站，跟玩家走完的那批不再空跑一趟
+    const pDep = run.start + run.dep
+    const lastDep = Number.isFinite(pDep) && pDep > npcLastDep ? pDep : npcLastDep
+    // 玩家正在上座不能把车开走
     const on = !playerCovers(kStart)
       && !playerCovers(t)
       && !(lastStage === 'seating' && t - lastT <= 1.5)
       && nb !== undefined
       && Number.isFinite(nb)
-      && nb > kStart - NPC_PERIOD_S
+      && nb > lastDep
     latK[j] = k
     latOn[j] = on
+    if (on) npcLastDep = kStart + NPC_DEP_S
     return on
   }
   const runAt = (t: number): JourneyRun => {
@@ -436,7 +444,7 @@ export function journeyUnseatPath(slot: number, t?: number): readonly UnseatPt[]
   return buildUnseatPts(tr.site, tmpCm, k)
 }
 
-/** V2-A 线 NPC 上下座走线（停站位姿；left 按纯时间表给上座预算，夹到 NPC_LEFT_MAX_S）。 */
+/** V2-A 线 NPC 上下座走线（停站位姿；left 按纯时间表给上座预算：下次发车前 NPC_BOARD_WIN_S 内开窗、夹到 NPC_LEFT_MAX_S，窗外 0）。 */
 export const journeyNpcWalk: NpcWalk = {
   board(slot) {
     const tr = bound
@@ -470,7 +478,10 @@ export const journeyNpcWalk: NpcWalk = {
     const kStart = k * NPC_PERIOD_S
     const tau = t - kStart
     const nextDep = (tau < NPC_DEP_S ? kStart : kStart + NPC_PERIOD_S) + NPC_DEP_S
-    return Math.max(0, Math.min(nextDep - t, NPC_LEFT_MAX_S))
+    const due = nextDep - t
+    // 窗外给 0（npcBoardMps → NaN，留在上座点等开窗）
+    if (due > NPC_BOARD_WIN_S) return 0
+    return Math.max(0, Math.min(due, NPC_LEFT_MAX_S))
   },
 }
 

@@ -189,65 +189,99 @@ test('3) 空车不跑', () => {
 })
 
 test('4) 起身锁在站台、不被玩家这一趟带走', () => {
+  const ground = () => 0
+  const slot = 5
+  const t0 = 100
+  const P0 = new THREE.Vector3()
+  const E = new THREE.Vector3()
+  const tmpF = new THREE.Vector3()
+  const wa = { x: 0, z: 0, h: 0, dx: 0, dz: 0 }
+  const pEye = new THREE.Vector3()
+  const pFwd = new THREE.Vector3()
+  const eye = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const exp = new THREE.Vector3()
+  const liveEye = new THREE.Vector3()
+  const pCtx = { stage: 'seating', rideT: 0, slot: 0 }
+  const liveCtx = { stage: 'ride', rideT: 30, slot, npc: true }
+  const ctx = { stage: 'landed', rideT: 0, slot, npc: true, pose: 'sit' }
+  const info = { id: ID, stage: 'unseating', rideT: 30, slot, stageT: 0, x: Number.NaN, z: Number.NaN, h: 0 }
+
   try {
-    clean()
-    const tr = bindJourney(SITE, TRACK)
-    flowGeoExtra.set(ID, { npcWalk: journeyNpcWalk })
-    const ground = () => 0
-    const resolve = riderSeats(new Map([[ID, tr.seat]]), undefined)
-    const slot = 5
-    const t0 = 100
+    for (const s0 of [0, 1, 2, 4, 8]) {
+      clean()
+      const tr = bindJourney(SITE, TRACK)
+      flowGeoExtra.set(ID, { npcWalk: journeyNpcWalk })
+      const resolve = riderSeats(new Map([[ID, tr.seat]]), undefined)
 
-    // 玩家尚未发车前读 slot 5 停站 landed 眼位 P0
-    const P0 = new THREE.Vector3()
-    const tmpF = new THREE.Vector3()
-    assert.equal(tr.seat(0, P0, tmpF, { stage: 'landed', rideT: 0, slot, npc: true }), true)
+      // 玩家尚未发车前读 slot 5 停站 landed 眼位 P0
+      assert.equal(tr.seat(0, P0, tmpF, { stage: 'landed', rideT: 0, slot, npc: true }), true)
 
-    const uLine = walkLine(journeyNpcWalk.unseat(slot, t0))
-    assert.ok(uLine)
-    const wa = { x: 0, z: 0, h: 0, dx: 0, dz: 0 }
-    walkLineAt(uLine, 0, wa)
-    const E = new THREE.Vector3(wa.x, ground(wa.x, wa.z) + wa.h + SEAT_STAND_EYE_M, wa.z)
+      const uLine = walkLine(journeyNpcWalk.unseat(slot, t0))
+      assert.ok(uLine)
+      walkLineAt(uLine, 0, wa)
+      E.set(wa.x, ground(wa.x, wa.z) + wa.h + SEAT_STAND_EYE_M, wa.z)
 
-    const pEye = new THREE.Vector3()
-    const pFwd = new THREE.Vector3()
-    const eye = new THREE.Vector3()
-    const fwd = new THREE.Vector3()
-    const exp = new THREE.Vector3()
-    const ctx = { stage: 'landed', rideT: 0, slot, npc: true, pose: 'sit' }
+      // 玩家提前 10 s 开始 seating，确保到 t0 走位早已走完、dep 取最小 0.3 s
+      pCtx.stage = 'seating'
+      pCtx.rideT = 0
+      for (let i = -300; i < 0; i++) {
+        assert.equal(tr.seat(t0 + i / 30, pEye, pFwd, pCtx), true)
+      }
+      npcBoardEnd.delete(ID)
 
-    // 玩家提前 10 s 开始 seating，确保到 t0 + 0.1 走位早已走完、dep 取最小 0.3 s
-    for (let i = -300; i < 0; i++) {
-      assert.equal(tr.seat(t0 + i / 30, pEye, pFwd, { stage: 'seating', rideT: 0, slot: 0 }), true)
-    }
-    npcBoardEnd.delete(ID)
+      // 玩家进 ride，读出 dep 后按 1/30 s 推进到发车后 s0 … s0 + 0.5
+      pCtx.stage = 'ride'
+      pCtx.rideT = 0
+      assert.equal(tr.seat(t0, pEye, pFwd, pCtx), true)
+      assert.ok(Number.isFinite(tr.run.start), `s0=${s0} 玩家 run.start 应为有限值`)
+      const dep = tr.run.dep
+      assert.ok(dep >= 0.3 - 1e-9 && dep <= 0.6 + 1e-9, `s0=${s0} 玩家 dep 应落在 0.3–0.6 s，实得 ${dep}`)
 
-    for (let i = 0; i <= 15; i++) {
-      const st = i / 30
-      const t = t0 + st
-      if (i < 3) {
-        assert.equal(tr.seat(t, pEye, pFwd, { stage: 'seating', rideT: 0, slot: 0 }), true)
-      } else {
-        assert.equal(tr.seat(t, pEye, pFwd, { stage: 'ride', rideT: (i - 3) / 30, slot: 0 }), true)
-        if (i === 3) {
-          assert.ok(Number.isFinite(tr.run.start), '玩家 run.start 应为有限值')
-          assert.ok(tr.run.dep >= 0.3 - 1e-9 && tr.run.dep <= 0.6 + 1e-9, `玩家 dep 应落在 0.3–0.6 s，实得 ${tr.run.dep}`)
+      const winStart = t0 + dep + s0
+      const preSteps = Math.max(0, Math.ceil((dep + s0) * 30 - 1e-9))
+      for (let step = 1; step < preSteps; step++) {
+        pCtx.rideT = step / 30
+        assert.equal(tr.seat(t0 + step / 30, pEye, pFwd, pCtx), true)
+      }
+
+      for (let i = 0; i <= 15; i++) {
+        const st = i / 30
+        const t = winStart + st
+        pCtx.rideT = t - t0
+        assert.equal(tr.seat(t, pEye, pFwd, pCtx), true)
+
+        ctx.stage = 'landed'
+        ctx.rideT = 0
+        ctx.slot = slot
+        ctx.npc = true
+        ctx.pose = 'sit'
+        info.stageT = st
+        assert.equal(readRiderSeat(info, resolve, t, eye, fwd, ctx, ground), true)
+        const u = Math.min(1, Math.max(0, st / NPC_STAND_S))
+        const k = u * u * (3 - 2 * u)
+        exp.lerpVectors(P0, E, k)
+        assert.ok(
+          eye.distanceTo(exp) <= 1e-6,
+          `s0=${s0} 起身帧 i=${i} (st=${st.toFixed(3)}) 被车带偏 ${eye.distanceTo(exp)}`,
+        )
+
+        if (s0 >= 1) {
+          assert.equal(tr.seat(t, liveEye, tmpF, liveCtx), true)
+          const drift = liveEye.distanceTo(P0)
+          assert.ok(
+            drift > 0.05,
+            `s0=${s0} 起身帧 i=${i} (st=${st.toFixed(3)}) 活座距 P0 仅 ${drift.toFixed(4)} m，应 > 0.05 m`,
+          )
         }
       }
 
-      const info = { id: ID, stage: 'unseating', rideT: 30, slot, stageT: st, x: Number.NaN, z: Number.NaN, h: 0 }
-      assert.equal(readRiderSeat(info, resolve, t, eye, fwd, ctx, ground), true)
-      const u = Math.min(1, Math.max(0, st / NPC_STAND_S))
-      const k = u * u * (3 - 2 * u)
-      exp.lerpVectors(P0, E, k)
-      assert.ok(eye.distanceTo(exp) <= 1e-6, `起身帧 i=${i} (st=${st.toFixed(3)}) 被车带偏 ${eye.distanceTo(exp)}`)
+      const tEnd = winStart + 0.5
+      assert.equal(tr.moving(tEnd), true, `s0=${s0} 起身窗末 t=${tEnd.toFixed(2)} 时编组应已开动`)
+      // 验证活座确实已随车移离 P0，起身段锁在停站位姿
+      assert.equal(tr.seat(tEnd, liveEye, tmpF, liveCtx), true)
+      assert.ok(liveEye.distanceTo(P0) > 0, `s0=${s0} 车已开动时活座应离开 P0`)
     }
-
-    assert.equal(tr.moving(t0 + 0.5), true, '起身窗末 t0 + 0.5 时编组应已开动')
-    // 验证活座确实已随车移离 P0，起身段锁在停站位姿
-    const liveEye = new THREE.Vector3()
-    assert.equal(tr.seat(t0 + 0.5, liveEye, tmpF, { stage: 'ride', rideT: 30, slot, npc: true }), true)
-    assert.ok(liveEye.distanceTo(P0) > 0, '车已开动时活座应离开 P0')
   } finally {
     clean()
   }
@@ -266,8 +300,9 @@ test('5) left 纯时间表', () => {
 
   for (const k of [0, 1, 2, 5]) {
     const v10 = left(k * NPC_PERIOD_S + 10)
-    assert.equal(v10, NPC_LEFT_MAX_S)
-    assert.ok(Math.abs(v10 - 26.2) <= 1e-9, `k=${k} t+10 应被夹到 26.2，实得 ${v10}`)
+    assert.equal(v10, 0, `k=${k} t+10 离下次发车 50.6 s > 上座窗 30 s，应给 0，实得 ${v10}`)
+    const v31 = left(k * NPC_PERIOD_S + 31)
+    assert.ok(Math.abs(v31 - 26.2) <= 1e-9, `k=${k} t+31 开窗后应被夹到 26.2，实得 ${v31}`)
 
     const v40 = left(k * NPC_PERIOD_S + 40)
     assert.ok(Math.abs(v40 - 20.6) <= 1e-9, `k=${k} t+40 应为 20.6，实得 ${v40}`)
