@@ -21,6 +21,8 @@ export function ownershipCatalog(c) {
     legacyVisuals: c.legacyOwnedVisualIds,
     attributeVisuals: c.attributeVisualPurchases,
     defaultVisuals: c.defaultOwnedVisualIds,
+    coveredVisuals: c.visualIdsCoveredBy,
+    expandVisuals: c.expandOwnedVisualIds,
   }
 }
 
@@ -29,10 +31,10 @@ export function ownershipCatalog(c) {
  * `prev`：数据库里现有的存档（可为 null）；`purchases`：该账号已入账、未冲正的购买 refId 列表。
  */
 export function enforceOwnership(prev, next, purchases, catalog) {
-  const bought = {outfit_item: new Set(), outfit_preset: new Set(), ebike_model: [], ebike_upgrade: new Set(), ebike_visual: new Set()}
+  const bought = {outfit_item: new Set(), outfit_preset: new Set(), ebike_model: [], ebike_upgrade: new Set(), ebike_visual: []}
   for (const refId of purchases) {
     const {source, rest} = splitRef(refId)
-    if (source === 'ebike_model') bought.ebike_model.push(rest)
+    if (source === 'ebike_model' || source === 'ebike_visual') bought[source].push(rest)
     else if (bought[source]) bought[source].add(rest)
   }
   const removed = []
@@ -69,6 +71,21 @@ export function enforceOwnership(prev, next, purchases, catalog) {
     // 旧档（库里车辆没有 ownedVisualIds）按服务端流水补登：车库里恰好一辆车能装的才归它。
     const modelsOf = Object.fromEntries(Object.entries(next.garage.vehicles).filter(([, v]) => isObj(v) && catalog.isModel?.(v.modelId)))
     const ledgerVisuals = catalog.attributeVisuals ? catalog.attributeVisuals(modelsOf, bought.ebike_visual) : {}
+    // 外观额度按「购买次数」记：一次购买只能让一辆车多一件。库里车辆已拥有的付费外观先占掉额度
+    // （出厂自带、被已拥有套装覆盖的单品不占额度）。
+    const visualCredit = {}
+    for (const x of bought.ebike_visual) visualCredit[x] = (visualCredit[x] ?? 0) + 1
+    const prevOwnedVisuals = {}
+    if (catalog.legacyVisuals) for (const [id, v] of Object.entries(pv)) {
+      if (!isObj(v) || !catalog.isModel(v.modelId)) continue
+      const list = Array.isArray(v.ownedVisualIds)
+        ? strings(v.ownedVisualIds)
+        : [...(isObj(v.visual) ? catalog.legacyVisuals(v.modelId, v.visual) : []), ...(ledgerVisuals[id] ?? [])]
+      prevOwnedVisuals[id] = list
+      const free = new Set(catalog.defaultVisuals(v.modelId))
+      for (const y of list) for (const x of catalog.coveredVisuals(v.modelId, y)) if (x !== y) free.add(x)
+      for (const x of new Set(list)) if (!free.has(x) && visualCredit[x]) visualCredit[x]--
+    }
     const vehicles = {}
     for (const [id, v] of Object.entries(next.garage.vehicles)) {
       if (!isObj(v)) continue
@@ -83,14 +100,20 @@ export function enforceOwnership(prev, next, purchases, catalog) {
         if (typeof up[field] === 'number' && up[field] > allowed) { removed.push(`ebike_upgrade:${field}:${up[field]}`); up[field] = allowed }
       }
       const nv = {...v, upgrades: up}
-      if (Array.isArray(v.ownedVisualIds) && catalog.legacyVisuals) {
+      if (catalog.legacyVisuals && catalog.isModel(v.modelId)) {
+        // 库里没有该字段的旧车：按库里当时的外观和流水回填一次；之后每次上传都写回数组，不会再回填。
+        const base = new Set([...catalog.defaultVisuals(v.modelId), ...(prevOwnedVisuals[id] ?? [])])
+        const candidates = Array.isArray(v.ownedVisualIds) ? strings(v.ownedVisualIds) : [...base]
+        const valid = [...new Set(candidates)].filter(x => catalog.visualAllowed(v.modelId, x))
         const legacyPrev = old && !Array.isArray(old.ownedVisualIds)
-        const allowed = new Set([...bought.ebike_visual, ...strings(old?.ownedVisualIds)])
-        if (catalog.isModel(v.modelId)) for (const x of catalog.defaultVisuals(v.modelId)) allowed.add(x)
-        if (legacyPrev && catalog.isModel(old.modelId) && isObj(old.visual)) for (const x of catalog.legacyVisuals(old.modelId, old.visual)) allowed.add(x)
-        const owned = strings(v.ownedVisualIds).filter(x => allowed.has(x) || !removed.push(`ebike_visual:${x}`))
-        if (legacyPrev) for (const x of ledgerVisuals[id] ?? []) if (!owned.includes(x)) owned.push(x)
-        nv.ownedVisualIds = catalog.isModel(v.modelId) ? owned.filter(x => catalog.visualAllowed(v.modelId, x)) : owned
+        const ledgerBackfill = legacyPrev ? (ledgerVisuals[id] ?? []).filter(x => catalog.visualAllowed(v.modelId, x)) : []
+        let owned = catalog.expandVisuals(v.modelId, [...valid.filter(x => base.has(x)), ...ledgerBackfill])
+        for (const x of valid) {
+          if (owned.includes(x)) continue
+          if (visualCredit[x] > 0) { visualCredit[x]--; owned = catalog.expandVisuals(v.modelId, [...owned, x]) }
+        }
+        for (const x of valid) if (!owned.includes(x)) removed.push(`ebike_visual:${x}`)
+        nv.ownedVisualIds = owned
       }
       vehicles[id] = nv
     }

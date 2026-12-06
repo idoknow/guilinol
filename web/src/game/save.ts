@@ -29,6 +29,7 @@ import {
   clampPersonalUpgrades,
   createDefaultVisualForModel,
   defaultOwnedVisualIds,
+  expandOwnedVisualIds,
   isPersonalEbikeModelId,
   legacyOwnedVisualIds,
   sanitizeOwnedVisualIds,
@@ -275,8 +276,8 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     visual,
     // IDOK-1115：旧档没有该字段，按当前外观回填（流水回填在 normalizeSave 里补）。
     ownedVisualIds: Array.isArray(raw.ownedVisualIds)
-      ? [...new Set([...defaultOwnedVisualIds(modelId), ...sanitizeOwnedVisualIds(modelId, raw.ownedVisualIds)])]
-      : [...new Set([...defaultOwnedVisualIds(modelId), ...legacyOwnedVisualIds(modelId, visual)])],
+      ? expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...sanitizeOwnedVisualIds(modelId, raw.ownedVisualIds)])
+      : expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...legacyOwnedVisualIds(modelId, visual)]),
   }
 }
 
@@ -341,7 +342,7 @@ function backfillVisualsFromRing(
   for (const [vehicleId, ids] of Object.entries(attributeVisualPurchases(vehicles, bought))) {
     const v = vehicles[vehicleId]
     if (!v || !legacy.has(vehicleId)) continue
-    for (const id of ids) if (!v.ownedVisualIds.includes(id)) v.ownedVisualIds.push(id)
+    v.ownedVisualIds = expandOwnedVisualIds(v.modelId, [...v.ownedVisualIds, ...ids])
   }
 }
 

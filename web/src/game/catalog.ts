@@ -813,6 +813,26 @@ export function attributeVisualPurchases(
   return out
 }
 
+/**
+ * 套装 patch 已完整包含的外观商品（含套装自身）。买了套装就算这些单品也已拥有，
+ * 避免玩家为套装已装上的避震、尾翼等再付一次钱。
+ */
+export function visualIdsCoveredBy(modelId: PersonalEbikeModelId, visualId: string): string[] {
+  const kit = EBIKE_VISUALS_BY_ID[visualId]
+  if (!kit || !isEbikeVisualAllowed(modelId, visualId)) return []
+  const kitPatch = kit.patch as unknown as Record<string, unknown>
+  return EBIKE_VISUAL_CATALOG
+    .filter(vis => isEbikeVisualAllowed(modelId, vis.id) && Object.entries(vis.patch).every(([k, v]) => kitPatch[k] === v))
+    .map(vis => vis.id)
+}
+
+/** 已拥有列表补上每件已拥有套装覆盖的单品（保持原顺序，去重）。 */
+export function expandOwnedVisualIds(modelId: PersonalEbikeModelId, ids: readonly string[]): string[] {
+  const out = [...new Set(ids)]
+  for (const id of [...out]) for (const x of visualIdsCoveredBy(modelId, id)) if (!out.includes(x)) out.push(x)
+  return out
+}
+
 /** 出厂外观已含的商品（例如象山 GT 自带熏黑风挡）：新车即拥有。 */
 export function defaultOwnedVisualIds(modelId: PersonalEbikeModelId): string[] {
   return legacyOwnedVisualIds(modelId, PERSONAL_EBIKE_MODELS[modelId].defaultVisual)

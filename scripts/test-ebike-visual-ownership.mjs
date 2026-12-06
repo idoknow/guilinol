@@ -58,12 +58,16 @@ try {
     assert.equal(game.getState().money, money)
     assert.equal(vehicle(id).visual.preset, 'ghostfire')
     assert.equal(vehicle(id).visual.underglowColor, 0xffc53d)
-    assert.deepEqual(new Set(vehicle(id).ownedVisualIds), new Set([...factory, 'visual:ghostfire', 'visual:neon']))
+    assert.deepEqual(new Set(vehicle(id).ownedVisualIds), new Set(game.expandOwnedVisualIds('xiangshan_gt', [...factory, 'visual:ghostfire', 'visual:neon'])))
+    assert(vehicle(id).ownedVisualIds.includes('visual:gold_shock') && vehicle(id).ownedVisualIds.includes('visual:tail_wing'))
     // 已在用：再点仍不扣钱
     assert.equal(buy('ebike_visual', 'visual:ghostfire', id).charged, 0)
     // 写盘后重新加载仍算已拥有
     const reloaded = game.loadLocalSave()
-    assert.deepEqual(new Set(reloaded.save.garage.vehicles[id].ownedVisualIds), new Set([...factory, 'visual:ghostfire', 'visual:neon']))
+    assert.deepEqual(new Set(reloaded.save.garage.vehicles[id].ownedVisualIds), new Set(game.expandOwnedVisualIds('xiangshan_gt', [...factory, 'visual:ghostfire', 'visual:neon'])))
+    // 套装已带的单品（鎏金避震、尾翼）不再单独收费
+    assert.equal(buy('ebike_visual', 'visual:gold_shock', id).charged, 0)
+    assert.equal(buy('ebike_visual', 'visual:tail_wing', id).charged, 0)
     assert.equal(reloaded.save.garage.vehicles[id].visual.preset, 'ghostfire')
   })
 
@@ -90,7 +94,7 @@ try {
       garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: legacyVehicle(neonVis)}},
       economy: {txHistoryRing: [tx('a', 'ebike_visual:visual:ghostfire', -520), tx('b', 'ebike_visual:visual:neon', -380)]}})
     const v = res.save.garage.vehicles.ebike_old
-    assert.deepEqual(new Set(v.ownedVisualIds), new Set([...factory, 'visual:ghostfire', 'visual:neon']))
+    assert.deepEqual(new Set(v.ownedVisualIds), new Set(game.expandOwnedVisualIds('xiangshan_gt', [...factory, 'visual:ghostfire', 'visual:neon'])))
     // 已有字段的新档不再回填（只保留出厂自带）
     const res2 = fresh({...res.save, garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...v, ownedVisualIds: []}}}})
     assert.deepEqual(res2.save.garage.vehicles.ebike_old.ownedVisualIds, factory)
@@ -120,15 +124,49 @@ try {
     // 旧车（库里无字段）：承认当时外观里的鬼火；霓虹无流水被去掉；流水里的尾喉补登
     const next = {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...legacyVehicle(ghostVis), ownedVisualIds: ['visual:ghostfire', 'visual:neon']}}}}
     const r1 = enforceOwnership(prev, next, ['ebike_visual:visual:exhaust'], cat)
-    assert.deepEqual(r1.save.garage.vehicles.ebike_old.ownedVisualIds, ['visual:ghostfire', 'visual:exhaust'])
+    // 套装覆盖的单品（鎏金避震、尾翼）随鬼火一起算已拥有
+    assert.deepEqual(r1.save.garage.vehicles.ebike_old.ownedVisualIds, ['visual:ghostfire', 'visual:exhaust', 'visual:gold_shock', 'visual:tail_wing'])
     assert(!r1.removed.some(x => factory.includes(x.slice('ebike_visual:'.length))))
     assert.deepEqual(r1.removed, ['ebike_visual:visual:neon'])
     // 已有字段：只认原有的 + 流水
     const prev2 = r1.save
-    const next2 = {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...legacyVehicle(base), ownedVisualIds: ['visual:ghostfire', 'visual:exhaust', 'visual:tail_wing', 'visual:neon']}}}}
+    const next2 = {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...legacyVehicle(base), ownedVisualIds: ['visual:ghostfire', 'visual:exhaust', 'visual:angel_eye', 'visual:neon']}}}}
     const r2 = enforceOwnership(prev2, next2, ['ebike_visual:visual:neon'], cat)
-    assert.deepEqual(r2.save.garage.vehicles.ebike_old.ownedVisualIds, ['visual:ghostfire', 'visual:exhaust', 'visual:neon'])
-    assert.deepEqual(r2.removed, ['ebike_visual:visual:tail_wing'])
+    assert.deepEqual(r2.save.garage.vehicles.ebike_old.ownedVisualIds, ['visual:ghostfire', 'visual:exhaust', 'visual:gold_shock', 'visual:tail_wing', 'visual:neon'])
+    assert.deepEqual(r2.removed, ['ebike_visual:visual:angel_eye'])
+  })
+
+  await test('服务端：上传不带 ownedVisualIds 也写回数组，旧档回填只发生一次', () => {
+    const cat = ownershipCatalog(game)
+    const ghostVis = {...base, preset: 'ghostfire', underglow: true, underglowColor: 0xffc53d, angelEye: true, goldShock: true, tailWing: true}
+    // 库里已是新档（无鬼火），客户端改 visual 为鬼火并去掉字段
+    const prev = {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...legacyVehicle(base), ownedVisualIds: [...factory]}}}}
+    const r1 = enforceOwnership(prev, {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: legacyVehicle(ghostVis)}}}, [], cat)
+    assert.deepEqual(r1.save.garage.vehicles.ebike_old.ownedVisualIds, factory)
+    // 下一次上传再带上鬼火：没有流水，去掉
+    const r2 = enforceOwnership(r1.save, {garage: {activeVehicleId: 'ebike_old', vehicles: {ebike_old: {...legacyVehicle(ghostVis), ownedVisualIds: [...factory, 'visual:ghostfire']}}}}, [], cat)
+    assert(!r2.save.garage.vehicles.ebike_old.ownedVisualIds.includes('visual:ghostfire'))
+    assert.deepEqual(r2.removed, ['ebike_visual:visual:ghostfire'])
+  })
+
+  await test('服务端：一次外观购买只算一辆车', () => {
+    const cat = ownershipCatalog(game)
+    const bike = id => ({...legacyVehicle(base), id, ownedVisualIds: [...factory]})
+    const prev = {garage: {activeVehicleId: 'a', vehicles: {a: bike('a'), b: bike('b')}}}
+    const next = {garage: {activeVehicleId: 'a', vehicles: {
+      a: {...bike('a'), ownedVisualIds: [...factory, 'visual:neon']},
+      b: {...bike('b'), ownedVisualIds: [...factory, 'visual:neon']},
+    }}}
+    const r = enforceOwnership(prev, next, ['ebike_visual:visual:neon'], cat)
+    assert(r.save.garage.vehicles.a.ownedVisualIds.includes('visual:neon'))
+    assert(!r.save.garage.vehicles.b.ownedVisualIds.includes('visual:neon'))
+    assert.deepEqual(r.removed, ['ebike_visual:visual:neon'])
+    // 下次上传：a 已占掉这次购买，b 仍拿不到
+    const r2 = enforceOwnership(r.save, next, ['ebike_visual:visual:neon'], cat)
+    assert(!r2.save.garage.vehicles.b.ownedVisualIds.includes('visual:neon'))
+    // 第二次购买后 b 才有
+    const r3 = enforceOwnership(r.save, next, ['ebike_visual:visual:neon', 'ebike_visual:visual:neon'], cat)
+    assert(r3.save.garage.vehicles.b.ownedVisualIds.includes('visual:neon'))
   })
 
   console.log(`\nALL ${passed} EBIKE VISUAL OWNERSHIP CHECKS PASSED`)

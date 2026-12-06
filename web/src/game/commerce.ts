@@ -24,6 +24,7 @@ import {
   EBIKE_UPGRADES_BY_ID,
   EBIKE_VISUALS_BY_ID,
   defaultOwnedVisualIds,
+  expandOwnedVisualIds,
   isEbikeVisualApplied,
   MAX_SAFE_MONEY,
   OUTFIT_ITEMS_BY_ID,
@@ -450,7 +451,7 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
       }
       realPrice = vis.price
       vehicle.visual = {...vehicle.visual, ...vis.patch}
-      vehicle.ownedVisualIds = [...vehicle.ownedVisualIds, vis.id]
+      vehicle.ownedVisualIds = expandOwnedVisualIds(vehicle.modelId, [...vehicle.ownedVisualIds, vis.id])
       postCommitEvents.push(() =>
         emit({type: 'garage:mod', vehicleId: vehicle.id, upgrades: {...vehicle.upgrades}, visual: {...vehicle.visual}}),
       )
