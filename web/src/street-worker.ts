@@ -360,6 +360,14 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
       const segments=2**Math.ceil(Math.log2(Math.max(1,(right-left)*length/4)))
       for(let segment=0;segment<segments;segment++){
         const first=vector(start.clone().lerp(end,left+(right-left)*segment/segments),height),second=vector(start.clone().lerp(end,left+(right-left)*(segment+1)/segments),height)
+        if(remaining){
+          const ex=second.x-first.x,ez=second.z-first.z,d=Math.hypot(ex,ez)
+          if(d>1e-4){
+            const ox=-ez/d*.02,oz=ex/d*.02,mx=(first.x+second.x)/2,my=(first.y+second.y)/2,mz=(first.z+second.z)/2
+            if(!remaining(first,second,new THREE.Vector3(mx+ox,my,mz+oz)).length
+              && !remaining(first,second,new THREE.Vector3(mx-ox,my,mz-oz)).length)continue
+          }
+        }
         const low=first.clone(),next=second.clone();low.y=protectedDeck?first.y-.18:railGround(low.x,low.z)-.04;next.y=protectedDeck?second.y-.18:railGround(next.x,next.z)-.04
         triangle(first,second,next,3);triangle(first,next,low,3)
       }

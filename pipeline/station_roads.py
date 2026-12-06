@@ -66,6 +66,20 @@ def tunnel_sections(profiles):
     cuizhu = ((265411001, 815082649, 815082646), (815082648, 265411005, 815082645))
     opposite = {way_id: [profiles[other][1] for other in cuizhu[1-side] if other in profiles]
                 for side, carriageway in enumerate(cuizhu) for way_id in carriageway}
+    # IDOK-723: clamp Cuizhu underpass bores (tunnel=yes has no pairedWidth and would fall back
+    # to trunk halfWidth=9 m inside 5.8-6.5 m spacings) and their tight west portal approaches.
+    cuizhu_caps = {
+        (690911289, (11652039196, 11652039194)): 2.85,
+        (680548455, (11652039197, 11652039192)): 2.831,
+        (680548451, (11652039188, 11652039202)): 2.832,
+        (691060994, (11652039190, 11652039198)): 2.75,
+        (815082651, (11652039194, 9385962101)): 2.85,
+        (815082645, (11652039192, 7613466320)): 2.831,
+        (815082646, (7613466321, 11652039188)): 2.65,
+        (815082650, (9386005818, 11652039190)): 2.65,
+        (264940314, (2705893801, 6372238754)): 3.0,
+        (410101928, (2705893793, 2705893789)): 3.0,
+    }
     for way, line, heights in profiles.values():
         covered = way['tags'].get('tunnel') == 'yes'
         if way['tags']['highway'] in ('footway','pedestrian'):
@@ -84,6 +98,8 @@ def tunnel_sections(profiles):
                 segment = LineString(coords[i:i+2])
                 if segment.distance(Point(-2395, 1935)) < 160:
                     width = min(width, min(segment.distance(other) for other in opposite[way['id']])/2)
+            if (way['id'], chord) in cuizhu_caps:
+                width = min(width, cuizhu_caps[way['id'], chord])
             bores.append(dict(way=way['id'], nodes=way['nodes'][i:i+2], portals=portals,
                               length=end-start, halfWidth=width, clearance=4.5,
                               approach=0, openCut=not covered, openEnds=[0,0] if covered else [end-start,0], mouths=mouths,

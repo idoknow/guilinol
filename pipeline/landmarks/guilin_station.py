@@ -13,6 +13,7 @@ from shapely.geometry import LineString
 from shapely.affinity import translate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import load_osm
 from features import area, points
 from seam_streets import Streets
@@ -25,6 +26,47 @@ RAILWAY_STYLE = json.loads((ROOT / "pipeline/railway-style.json").read_text())
 STYLE = RAILWAY_STYLE["station"]
 LEVELS = RAILWAY_STYLE["stationLevels"]
 NAME = "guilin_station"
+
+# Cuizhu Road 4-bore underpass box beneath the south end of Guilin Station (IDOK-723).
+# Matches station-tunnels.ts roof(p) = floor + clearance + stationRoofDepth - 0.35 so
+# platform skirts, canopy plinths and track fences rest on the tunnel roof slab instead
+# of dropping through the ceiling into the four carriageways below.
+_CUIZHU_X = (-2304.0, -2206.0)
+_CUIZHU_NORTH_Z = ((-2303.6, 1917.25), (-2208.3, 1916.36))
+_CUIZHU_SOUTH_Z = ((-2300.6, 1943.23), (-2206.0, 1943.76))
+_CUIZHU_PROFILE = json.loads((ROOT / "pipeline/station-road-profiles.json").read_text())["680548455"]
+_CUIZHU_STATIONS = np.asarray(_CUIZHU_PROFILE, dtype=float)
+_CUIZHU_ROOF_OFFSET = LEVELS["roadClearance"] + LEVELS["structureDepth"] - 0.35
+
+
+def _cuizhu_z_bounds(wx):
+    (x0, z0), (x1, z1) = _CUIZHU_NORTH_Z
+    z_north = z0 + (z1 - z0) * (wx - x0) / (x1 - x0)
+    (x0, z0), (x1, z1) = _CUIZHU_SOUTH_Z
+    z_south = z0 + (z1 - z0) * (wx - x0) / (x1 - x0)
+    return z_north, z_south
+
+
+def underpass_roof(wx, wz, pad=0.0):
+    """World elevation (m) of the Cuizhu underpass roof slab at (wx, wz), or None outside."""
+    if wx < _CUIZHU_X[0] - pad or wx > _CUIZHU_X[1] + pad:
+        return None
+    z_north, z_south = _cuizhu_z_bounds(wx)
+    if wz < z_north - pad or wz > z_south + pad:
+        return None
+    # Way 680548455 runs east (-2208.17) -> west (-2302.65), length 94.48 m.
+    station = float(np.clip(-2208.168075 - wx, 0.0, _CUIZHU_STATIONS[-1, 0]))
+    floor = float(np.interp(station, _CUIZHU_STATIONS[:, 0], _CUIZHU_STATIONS[:, 1]))
+    return floor + _CUIZHU_ROOF_OFFSET
+
+
+def _support_grade(b, x, z, pad=0.0):
+    g = b.grade(x, z)
+    px, py, pz = b.xf((x, 0, z))
+    roof = underpass_roof(px + CENTER[0], pz + CENTER[1], pad=pad)
+    if roof is None:
+        return g
+    return max(g, roof - b.surface.y - py)
 
 
 def local(poly):
@@ -107,8 +149,12 @@ def plinth(b, x, z, width, top):
     half = width / 2
     ring = [(x - half, z - half), (x + half, z - half),
             (x + half, z + half), (x - half, z + half)]
-    low = min(b.grade(*p) for p in ring) - 0.05
-    b.prism(ring, low, max(0.05, top - low), "frame", footing=True)
+    over_underpass = any(
+        underpass_roof(b.xf((px, 0, pz))[0] + CENTER[0], b.xf((px, 0, pz))[2] + CENTER[1], pad=0.2) is not None
+        for px, pz in ring
+    )
+    low = min(_support_grade(b, *p, pad=0.2) for p in ring) - (0.045 if over_underpass else 0.05)
+    b.prism(ring, low, max(0.05, top - low), "frame", footing=not over_underpass)
 
 
 def platform(b, poly):
@@ -121,10 +167,34 @@ def platform(b, poly):
     old = b.set_frame((mid[0], 0, mid[1]), front)
     # The corridor produces a level 1.25 m platform above the station railhead.
     platform_y = LEVELS["hallFloor"] + LEVELS["platformRise"] - b.surface.y
-    along = np.linspace(-length / 2 + 0.45, length / 2 - 0.45,
-                        math.ceil(length / (12 if b.detail else 36)) + 1)
+    lo_x, hi_x = -length / 2 + 0.45, length / 2 - 0.45
+    along = list(np.linspace(lo_x, hi_x, math.ceil(length / (12 if b.detail else 36)) + 1))
     half = width / 2 - 0.35
     across = [-half, half]
+    # Insert exact knot stations at the Cuizhu underpass roof boundaries so no
+    # skirt quad bridges across a wall and dips below the tunnel ceiling.
+    if abs(b.ex[2]) > 1e-6:
+        for edge_z in across:
+            base_pt = b.origin + edge_z * b.ez
+            for sign, bound_z in ((-1, _CUIZHU_NORTH_Z), (1, _CUIZHU_SOUTH_Z)):
+                z_ref = 0.5 * (bound_z[0][1] + bound_z[1][1])
+                for delta in (0.1, 0.6):
+                    x_est = ((z_ref + sign * delta) - CENTER[1] - base_pt[2]) / b.ex[2]
+                    if lo_x < x_est < hi_x:
+                        wx = CENTER[0] + base_pt[0] + x_est * b.ex[0]
+                        zn, zs = _cuizhu_z_bounds(wx)
+                        target_z = (zn if sign < 0 else zs) + sign * delta
+                        x_hit = (target_z - CENTER[1] - base_pt[2]) / b.ex[2]
+                        if lo_x < x_hit < hi_x and _CUIZHU_X[0] - 2 <= wx <= _CUIZHU_X[1] + 2:
+                            along.append(float(x_hit))
+    along = sorted(along)
+    dedup = [along[0]]
+    for val in along[1:]:
+        if val - dedup[-1] > 0.05:
+            dedup.append(val)
+    if dedup[-1] < hi_x - 1e-4:
+        dedup[-1] = hi_x
+    along = dedup
 
     def row_at(x):
         return [(x, platform_y + 0.025, z) for z in across]
@@ -138,7 +208,7 @@ def platform(b, poly):
             toe_z = p[2] + side * 0.25
 
             def base(vertex):
-                return (vertex[0], b.grade(vertex[0], toe_z) - 0.04, toe_z)
+                return (vertex[0], _support_grade(b, vertex[0], toe_z, pad=0.2) - 0.04, toe_z)
 
             def shoulder(vertex):
                 return (vertex[0], max(base(vertex)[1], vertex[1] - 0.22), vertex[2])
@@ -235,9 +305,14 @@ def track_limits(ways, platforms):
 def block_tracks(b, envelope):
     for polygon in get_parts(envelope):
         for ring in [polygon.exterior, *polygon.interiors]:
-            coordinates = list(ring.segmentize(8).coords)
+            coordinates = list(ring.segmentize(4).coords)
             for (x, z), (xx, zz) in zip(coordinates, coordinates[1:]):
-                low, far = b.grade(x, z) - 0.08, b.grade(xx, zz) - 0.08
+                def fence_low(lx, lz):
+                    g = b.grade(lx, lz) - 0.08
+                    roof = underpass_roof(lx + CENTER[0], lz + CENTER[1], pad=5.0)
+                    return g if roof is None else max(g, roof + 0.15 - b.surface.y)
+
+                low, far = fence_low(x, z), fence_low(xx, zz)
                 fence_top = LEVELS["hallFloor"] + LEVELS["platformRise"] + 2.2 - b.surface.y
                 b.hit_quad(
                     [
