@@ -1,5 +1,13 @@
 # 红绿灯：唯一真源
 
+## 路口分组与拓扑检查
+
+管线在 `pipeline/traffic.py` 中仍按 45 m 找信号节点候选；`pipeline/traffic_topology.py` 对候选分组依次检查道路连通、进口方向互补、12 m 路口核心范围相交和控制结构兼容。任何合并与拒绝合并都会在烘焙日志中说明检查结果和原因。
+
+路网图新增 `intersections[]`，每个路口含 `controllerId`、`name`、`nodes[]`、`center`、`approaches[]`、`conflictMatrix`、`internalLinks[]` 与 `downstreamId[]`。进口由驶入信号节点的车道生成，并按相邻出口方向标为 `through`、`left`、`right` 或 `uturn`。一个含多个信号节点的复杂路口共用一个控制器；原 `signals[{node,group,offset,phases}]` 字段继续保留供旧运行时读取。
+
+`pipeline/traffic/expected-groups.json` 记录 V2.4 附录 A 的本地 18 组中心、节点数、进口数和道路名；运行 `uv run pytest pipeline/test_traffic_topology.py` 检查期望表和拓扑合成用例。重烘焙真实世界包后，还需核对 18 组的节点/进口统计，并确认旧 `signals` 与基线逐项一致。
+
 > 状态：现行
 > 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
 > 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/sim.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`

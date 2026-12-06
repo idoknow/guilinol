@@ -14,6 +14,7 @@ from shapely.prepared import prep
 
 from common import OUT, ll2xz, load_osm
 from traffic_parking import allowed, bake_parking
+from traffic_topology import build_intersections
 from landmarks.jiefang_layout import SPAN_WAYS, deck_level
 
 # Keep surface pedestrian tracks strictly on outer sidewalks around Shizijie (IDOK-412;
@@ -298,7 +299,11 @@ def bake(output, manifest, rendered_roads=None):
             group.extend(nearby)
         schedule = signal_schedule((lane for ref in group for lane in incoming[ref]), nodes)
         signals.extend(dict(node=ref,group=group[0],offset=group[0]%31,phases=schedule) for ref in group)
-    result = dict(nodes=[node for node in nodes.values() if node['y'] is not None],lanes=lanes,signals=signals,quiet=quiet,walks=walks)
+    intersections, topology_log = build_intersections(signals, lanes, nodes, street_arms)
+    for event in topology_log:
+        print('Traffic topology:', json.dumps(event, ensure_ascii=False, separators=(',', ':')))
+    result = dict(nodes=[node for node in nodes.values() if node['y'] is not None],lanes=lanes,
+                  signals=signals,intersections=intersections,quiet=quiet,walks=walks)
     dest = output/'roads'/'graph.json.gz'
     dest.parent.mkdir(exist_ok=True)
     dest.write_bytes(gzip.compress(json.dumps(result, ensure_ascii=False, separators=(',',':')).encode(),mtime=0))
@@ -315,6 +320,8 @@ def bake(output, manifest, rendered_roads=None):
     for (col,row),cell in cells.items():
         refs=cell.pop('refs');cell['nodes']=[nodes[ref] for ref in sorted(refs)]
         cell['signals']=[signal for signal in signals if signal['node'] in refs]
+        cell['intersections']=[intersection for intersection in intersections
+                               if any(node in refs for node in intersection['nodes'])]
         (dest.parent/f'{col}_{row}.json.gz').write_bytes(gzip.compress(json.dumps(cell,separators=(',',':')).encode(),mtime=0))
     (dest.parent/'cells.json').write_text(json.dumps([f'{col}_{row}' for col,row in sorted(cells)]))
     print('Traffic:', {key:len(value) for key,value in result.items()}, dest.stat().st_size, 'bytes')
