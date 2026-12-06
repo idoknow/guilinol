@@ -11,6 +11,7 @@
 import { MLD_SITES } from '../contract.ts'
 import { P, PLAN, PLAN_BRIDGES, PLAN_ENABLED, PLAN_TERRAIN } from './plan.ts'
 import { distToPolyline, distToRing, distToSegment, insideRing, type Ring, type XZ } from './survey.ts'
+import { reliefHeight } from './relief.ts'
 
 export const WATER_Y = -0.75
 export const BED_Y = -3.0
@@ -343,11 +344,12 @@ function outerCenter(): XZ {
 }
 
 /**
- * 陆地高程（对水面点给「若是陆地」的延拓值，切岸时陆地片顶点插值用）。
+ * 陆地高程（对水面点给「若是陆地」的延拓值，切岸时陆地片顶点插值用）；含 V2-E 施工高差 reliefHeight。
  * surface = 'outer' 时叠加园外缓丘。
  */
 export function landHeight(x: number, z: number, surface: Surface = 'park'): number {
-  let h = hillHeight(x, z) + canyonRock(x, z) + mantuoluoSlope(x, z)
+  // V2-E：施工台地 / 坡道 / 台阶 / 火山台层（relief.ts）叠在自然起伏上
+  let h = hillHeight(x, z) + canyonRock(x, z) + mantuoluoSlope(x, z) + reliefHeight(x, z)
   const w = woodsAt(x, z)
   if (w > 0) {
     const amp = w === 1 ? 1.2 : 1.7
@@ -470,6 +472,26 @@ export function groundHeight(x: number, z: number): number {
   const { fx, fz } = cell
   if (fx + fz <= 1) return a + (b - a) * fx + (c - a) * fz
   return d + (c - d) * (1 - fx) + (b - d) * (1 - fz)
+}
+
+/**
+ * 占地局部矩形里渲染地面最低处（MldSite 约定：锚点 (x, z)、朝向 ry，局部中心 (cx, cz)、半宽 hw / 半深 hd）。
+ * groundHeight 是 4 m 网格三角插值，最低点落在网格点 / 三角边上，1 m 取点够用（台基 / 底座下探量 = 锚点高 − 这个）。
+ */
+export function groundMinUnder(x: number, z: number, ry: number, hw: number, hd: number, cx = 0, cz = 0, step = 1): number {
+  const c = Math.cos(ry)
+  const s = Math.sin(ry)
+  const nx = Math.max(1, Math.ceil((2 * hw) / step))
+  const nz = Math.max(1, Math.ceil((2 * hd) / step))
+  let lo = Infinity
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0; j <= nz; j++) {
+      const u = cx - hw + (2 * hw * i) / nx
+      const v = cz - hd + (2 * hd * j) / nz
+      lo = Math.min(lo, groundHeight(x + u * c + v * s, z - u * s + v * c))
+    }
+  }
+  return lo
 }
 
 /** 地面坡度（|∇h|，同一三角）。 */

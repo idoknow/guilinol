@@ -8,6 +8,9 @@
  * - 第 0 道是队首：u = 0 端盖留口，接一小段引道到 `a.entrance`（队列折线首点 = 上客闸）；
  * - 道与道之间隔栏，折返口在两端交替；最后一道的进口端盖留口，接 0.9–3.8 m 进口窄道 + 入口牌坊，牌坊离园路 ≤ 3 m；
  * - 不压园路 / 水 / 桥面 / 碰撞体 / 其他项目占地 / 验收机位 2.7 m / 其他项目出入口 / 已排好的迷宫；
+ * - 不压台地墙脚带 / 台阶 / 火山岩（reliefMark ≠ 0），迷宫本体 + 进口窄道 + 牌坊落在同一台面（reliefHeight 一致）；
+ *   上客闸可在另一台面（城堡 / 神码），引道走台阶上下，墙体由 walkable 挡住；引道离台边墙面 ≥ 半道 + 0.15 m，两侧栏落在踏步上；
+ *   运动包络（MAZE_SWEEPS）只挡迷宫本体 / 牌坊，引道可穿过去接站台里的上客闸；
  *   桥面里只有标了 `queue` 的临水整块平台（MldRectDeck，如海盗船白拱平台）可铺，离台边留出周边栏杆，部件落在台面高（mazeFloorY）；
  * - 队列满额（QUEUE_ROUNDS[kind] × capacity × 0.7 m，与 life/sim 排队上限同口径）用不满整座迷宫时，进口侧多余几道的隔栏在进口端开「截断活门」，
  *   队列折线从第 m 道直接横穿活门走廊到进口：仿真只排在用得上的几道里，玩家进门不用绕空迷宫。
@@ -17,11 +20,20 @@
 import {
   MLD_DECKS, MLD_SHOTS_ALL, MLD_SITES, wallBox, type MldBoxObstacle, type MldCircleObstacle, type MldObstacle, type MldRectDeck, type MldSite,
 } from '../../contract.ts'
-import { deckAt, walkable } from '../../collision.ts'
+import { deckAt, reliefWallAt, walkable } from '../../collision.ts'
 import { gameClaims } from '../play/games/sites.ts'
 import { groundHeight } from '../terrain.ts'
+import { reliefHeight, reliefMark } from '../relief.ts'
 import { QUEUE_ROUNDS, type AttractionSpec, type PathGraph, type PathQuery } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
+import flyingFlow from '../rides/dream.flying/flow.ts'
+import screamFlow from '../rides/dream.scream/flow.ts'
+import { screamRigObstacles } from '../rides/dream.scream/layout.ts'
+import { PROMENADE_OBSTACLES } from '../lands/gate/promenade.ts'
+import { WG_SITE } from '../extras/watergun/site.ts'
+import { magicCastleBox } from '../lands/west/spec.ts'
+import { coasterPierObstacles } from '../lands/pacific/coaster-piers.ts'
+import { legacyQueueId } from './queue-signs.ts'
 
 /** 单列净宽（m）。 */
 export const MAZE_LANE_CLEAR_M = 1.2
@@ -394,6 +406,54 @@ interface Field {
   walk(x: number, z: number): boolean
 }
 
+/** 同一台面容差（m）：台顶 / 地面的 reliefHeight 都是常数，跨台边才会差出台高。 */
+export const MAZE_LEVEL_TOL_M = 0.05
+/** 迷宫格心离施工高差（坡脚 / 台沿 / 坡舌侧坡）的净距（m）：坡舌侧坡没有外扩墙脚带，只靠掩码时栏会贴着坡脚。 */
+export const MAZE_RELIEF_CLEAR_M = 1.2
+const RING8: readonly XZ[] = Array.from({ length: 8 }, (_, k) => [Math.sin((k * Math.PI) / 4), Math.cos((k * Math.PI) / 4)] as XZ)
+/** 引道离台边墙面的净距（m）= 引道两侧栏半距（enclosure.ts LANE_HALF_M）+ 0.15：走台阶时两侧栏落在踏步上，不立到台阶侧坡 / 挡土墙面上。 */
+const CONN_WALL_CLEAR_M = MAZE_PITCH_M / 2 + 0.15
+/** 引道采样点：本身或一圈 CONN_WALL_CLEAR_M 内有台边墙面（collision.reliefWallAt）。 */
+function nearReliefWall(x: number, z: number): boolean {
+  if (reliefWallAt(x, z)) return true
+  for (const [dx, dz] of RING8) if (reliefWallAt(x + dx * CONN_WALL_CLEAR_M, z + dz * CONN_WALL_CLEAR_M)) return true
+  return false
+}
+
+/**
+ * 台地墙脚带 / 台阶 / 火山岩（reliefMark ≠ 0）不铺迷宫；h > 0 时（粗格）四角也要是 0。
+ * 另按 reliefHeight 量一圈（格心外 MAZE_RELIEF_CLEAR_M + h）：同台面才算平地。
+ */
+function reliefFlat(x: number, z: number, h: number): boolean {
+  if (reliefMark(x, z) !== 0) return false
+  const k = h * Math.SQRT1_2
+  if (h > 0) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) if (reliefMark(x + sx * k, z + sz * k) !== 0) return false
+  const y = reliefHeight(x, z)
+  const r = MAZE_RELIEF_CLEAR_M + h
+  for (const [dx, dz] of RING8) if (Math.abs(reliefHeight(x + dx * r, z + dz * r) - y) > MAZE_LEVEL_TOL_M) return false
+  return true
+}
+
+/** 迷宫本体 + 进口窄道 + 牌坊整片 reliefHeight 一致（1 m 采样，含四边）。 */
+function levelOk(f: Frame, N: number, D: number, mouth: 0 | 1, cl: number): boolean {
+  let lo = Infinity
+  let hi = -Infinity
+  const take = (p: XZ): boolean => {
+    const h = reliefHeight(p[0], p[1])
+    lo = Math.min(lo, h)
+    hi = Math.max(hi, h)
+    return hi - lo <= MAZE_LEVEL_TOL_M
+  }
+  const nu = Math.max(1, Math.ceil(D))
+  const nv = Math.max(1, Math.ceil(N * P))
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) if (!take(W(f, (D * i) / nu, (N * P * j) / nv))) return false
+  const { m, out, lat } = mouthOf(N, D, mouth)
+  const half = ARCH_CLEAR_M / 2 + ARCH_PILLAR_M
+  for (let s = 0; s <= cl + 0.01; s += 0.8) if (!take(W(f, m[0] + out[0] * s, m[1] + out[1] * s))) return false
+  for (const l of [-half, 0, half]) if (!take(W(f, m[0] + out[0] * cl + lat[0] * l, m[1] + out[1] * cl + lat[1] * l))) return false
+  return true
+}
+
 function makeField(
   attractions: readonly AttractionSpec[],
   extra: readonly MldObstacle[],
@@ -422,6 +482,7 @@ function makeField(
   const staticAt = (x: number, z: number, h: number): boolean => {
     for (const s of shots) if (Math.hypot(s.x - x, s.z - z) < MAZE_SHOT_CLEAR_M + 0.35 + h) return false
     if (edgeDist(x, z) < 0.8 + h) return false
+    if (!reliefFlat(x, z, h)) return false
     if (deckBlocks(x, z, 0.42 + h)) return false
     return walkable(x, z, 0.42 + h, extra)
   }
@@ -490,8 +551,83 @@ interface Ctx {
   readonly planned: Set<string>
 }
 
+/** 惊声尖叫摆臂低位扫掠半宽（m，沿摆动方向；rides/dream.scream/layout.ts RIG_CLEAR_M = 此值 + 1 m 让距）。 */
+export const SCREAM_SWEEP_HW_M = 11.5
 /**
- * 给全部项目规划迷宫（大档先排，先到先占）。extra = 已有碰撞（片区 spec.obstacles 等，不含树）。
+ * 运动包络保留区：迷宫本体 / 牌坊不进，引道可穿过去接站台里的上客闸（围合要把整块包络圈进站台区）。
+ * 迷宫先于 flow 规划，这里只登记包络会被迷宫挤占的项目（enclosure.test「已开 flow 的项目…围死」兜底）：
+ * - 惊声尖叫：flow.ts 包络只罩架脚（hw 9），座环 5 m 以下的扫掠半径约 11.5 m；
+ * - 高空飞翔：flow.ts 包络（甩出座舱扫掠圈）北沿紧贴林丘坡脚，迷宫贴着坡脚排时会伸进来。
+ */
+export const MAZE_SWEEPS: readonly MldSite[] = [{ ...screamFlow.stationBox!, hw: SCREAM_SWEEP_HW_M }, flyingFlow.stationBox!]
+
+/** 碰撞体采样点：圆取圆心，盒沿长轴取 5 点（与 inZone 同号：盒局部 x = (cos, −sin)、z = (sin, cos)）。 */
+export function obstaclePoints(o: MldObstacle): XZ[] {
+  if (o.kind === 'circle') return [[o.x, o.z]]
+  const c = Math.cos(o.rot ?? 0)
+  const s = Math.sin(o.rot ?? 0)
+  const long = o.hd >= o.hw
+  const h = long ? o.hd : o.hw
+  const out: XZ[] = []
+  for (let i = 0; i <= 4; i++) {
+    const t = -h + (i * 2 * h) / 4
+    out.push(long ? [o.x + s * t, o.z + c * t] : [o.x + c * t, o.z - s * t])
+  }
+  return out
+}
+
+/**
+ * 压到迷宫本体 / 进口窄道 / 牌坊栏线的碰撞（zones 前三块 = 栏线外扩 0.15 m；引道可穿台阶 / 站台，不查）：
+ * 圆 = 圆盘碰到栏线（圆心进 zone 外扩 r − 0.15），盒 = 长轴采样点进 zone。
+ */
+export function mazePoolMisses(
+  plans: ReadonlyMap<string, MazePlan>,
+  obs: readonly MldObstacle[],
+): { readonly id: string; readonly label: string; readonly x: number; readonly z: number }[] {
+  const out: { id: string; label: string; x: number; z: number }[] = []
+  for (const p of plans.values()) {
+    for (const o of obs) {
+      const pad = o.kind === 'circle' ? Math.max(0, o.r - 0.15) : 0
+      if (obstaclePoints(o).some(q => p.zones.slice(0, 3).some(z => inZone(z, q[0], q[1], pad)))) out.push({ id: p.id, label: o.label ?? '', x: o.x, z: o.z })
+    }
+  }
+  return out
+}
+
+let LAND_POOL: readonly MldObstacle[] | null = null
+
+/**
+ * 片区落笔现画、不在 spec.obstacles 里的结构碰撞（V2-E，纯数据）：魔术城堡岩壁盒、过山车陆上墩（两档同位，见 pierGap）。
+ * 运行时由同一批函数落笔，迷宫规划在 planQueueMazes 里预占同一份。装饰（手种树、园路路灯）反过来让迷宫：见 mazeYield。
+ */
+export function mazeLandPool(): readonly MldObstacle[] {
+  LAND_POOL ??= [magicCastleBox(), ...coasterPierObstacles()]
+  return LAND_POOL
+}
+
+let YIELD_ZONES: readonly MazeZone[] = []
+
+/** core/park.ts：片区落笔前先排好整园迷宫（与单测同一个 planQueueMazes 调用），落笔期间树 / 路灯按它让开；排完传 null。 */
+export function setMazeYield(plans: ReadonlyMap<string, MazePlan> | null): void {
+  YIELD_ZONES = plans ? [...plans.values()].flatMap(p => p.zones.slice(0, 3)) : []
+}
+
+/**
+ * 装饰（半径 r：树干 / 灯杆）压到迷宫本体 / 进口窄道 / 牌坊栏线（zones 前三块 = 栏线外扩 0.15 m）再留 0.2 m 内就不落笔。
+ * plans 缺省 = setMazeYield 登记的整园迷宫（运行时）；单测直接传 planQueueMazes 结果。
+ */
+export function mazeYield(x: number, z: number, r: number, plans?: ReadonlyMap<string, MazePlan>): boolean {
+  const zones = plans ? [...plans.values()].flatMap(p => p.zones.slice(0, 3)) : YIELD_ZONES
+  return zones.some(zn => inZone(zn, x, z, r + 0.2))
+}
+
+/** 迷宫规划底池：片区 spec.obstacles 去掉旧排队栏（旧栏由取代它的迷宫接手）。运行时与单测同用这一份。 */
+export function mazeSpecPool(specs: readonly { readonly obstacles: readonly MldObstacle[] }[]): MldObstacle[] {
+  return specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+}
+
+/**
+ * 给全部项目规划迷宫（大档先排，先到先占）。extra = 底池（mazeSpecPool：片区 spec.obstacles）；片区现画的岩壁 / 墩在函数内预占。
  * 先给还没排的项目入口留 4.5 m，自己排不满再缩到 2.2 m 重排一次。
  * 放不下（连 3 道 × 4.9 m 都摆不开）的项目不出现在结果里。
  */
@@ -502,11 +638,20 @@ export function planQueueMazes(
   opts: MazeOptions = {},
 ): Map<string, MazePlan> {
   // 彩车与城堡互动道具在迷宫之后挂载，选址时先给它们留出空间。
+  // 运行时片区落笔推进、不在 spec.obstacles 里的纯数据碰撞（惊声尖叫架脚 / 上客台 / 摆动包络、正门步行街摆件、
+  // 过山车墩 / 魔术城堡岩壁）这里预占同一份：单测池 = 运行时池（手种树 / 路灯反过来让迷宫，mazeYield）。
+  const rig = screamFlow.stationBox!
   extra = [
     ...extra,
+    ...mazeLandPool(),
     ...gameClaims().filter(o => o.label.startsWith('claim-parade')),
+    ...screamRigObstacles(MLD_SITES.screamSwing.x, MLD_SITES.screamSwing.z, rig.rot ?? 0),
+    ...PROMENADE_OBSTACLES,
     { kind: 'circle', x: CASTLE_BOOK[0], z: CASTLE_BOOK[1], r: 0.65, label: 'dream.castle:book' },
     { kind: 'circle', x: 228.87, z: -59.15, r: 0.65, label: 'dream.castle:photo' },
+    // 水枪大战场地（extras/watergun）：围栏外 1 m 外沿再让 3 m（watergun.test 落点口径：围合 / 排队离外沿 ≥ 3 m）。
+    // V2-E 门外支路通到北草坪后，水世界迷宫不许顺着新路伸到水枪门口。
+    { kind: 'box', x: WG_SITE.at[0], z: WG_SITE.at[1], hw: WG_SITE.L + 4, hd: WG_SITE.H + 4, rot: WG_SITE.rot, label: 'claim-watergun' },
   ]
   const out = new Map<string, MazePlan>()
   const list = attractions.filter(a => hasMaze(a) && (!opts.only || opts.only.includes(a.id)))
@@ -595,6 +740,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
   const near = ctx.sites.filter(s => Math.hypot(s.x - ex, s.z - ez) < R + 45)
   const pts = ctx.points.filter(q => Math.hypot(q.p[0] - ex, q.p[1] - ez) < R + 6)
   const zonesNear = ctx.taken.filter(z => Math.hypot(z.x - ex, z.z - ez) < R + 30)
+  const sweepsNear = MAZE_SWEEPS.filter(s => Math.hypot(s.x - ex, s.z - ez) < R + 45)
   // 出口与入口重合（< 2 m）时不另设出口闸，也不给出口留空。
   const ownExitR = Math.hypot(a.exit[0] - ex, a.exit[1] - ez) < 2 ? 0 : 1.8
   const ix0 = Math.floor((ex - GRID_R - field.x0) / CELL)
@@ -607,6 +753,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
     }
     for (const s of near) if (inSite(s, x, z, loose ? 0.4 : (s === own ? 0.6 : 0.9) + 0.35)) return false
     for (const zn of zonesNear) if (inZone(zn, x, z, loose ? 0.4 : 0.6 + 0.35)) return false
+    for (const s of sweepsNear) if (inSite(s, x, z, loose ? 0.4 : 0.6 + 0.35)) return false
     return true
   }
   const freeXZ = (x: number, z: number): boolean => {
@@ -638,7 +785,7 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
     if (amask[k]) return amask[k] === 1
     const x = field.x0 + (gx + 0.5) * CELL
     const z = field.z0 + (gz + 0.5) * CELL
-    let ok = field.walk(x, z) && edgeDist(x, z) >= ARCH_EDGE_M
+    let ok = field.walk(x, z) && edgeDist(x, z) >= ARCH_EDGE_M && reliefMark(x, z) === 0
     if (ok) for (const sh of MLD_SHOTS_ALL) if (Math.hypot(sh.x - x, sh.z - z) < MAZE_SHOT_CLEAR_M) ok = false
     if (ok && deckBlocks(x, z, 0.42)) ok = false
     ok = ok && walkable(x, z, 0.42, ctx.extra) && localAt(x, z, true)
@@ -839,6 +986,10 @@ function planOne_(a: AttractionSpec, ctx: Ctx, keepOut: number, far: boolean): M
         tick('arch')
         continue
       }
+      if (!levelOk(f, N, D, mouth, arch.cl)) {
+        tick('level')
+        continue
+      }
       const len = serpentineLength(N, D) + arch.cl + conn.len
       const tilt = Math.abs(Math.sin(2 * (th - pathAxis)))
       const score = len >= target
@@ -873,6 +1024,7 @@ function connectorOk(
     const x = E[0] + (H[0] - E[0]) * t
     const z = E[1] + (H[1] - E[1]) * t
     if (!ctx.field.walk(x, z)) return null
+    if (t * L > 0.8 && nearReliefWall(x, z)) return null
     if (own && t * L > 0.8 && inSite(own, x, z, -0.2)) return null
     for (const s of near) if (s !== own && inSite(s, x, z, 0)) return null
     for (const zn of zonesNear) if (inZone(zn, x, z, 0.3)) return null
@@ -921,6 +1073,7 @@ function connectorRouter(
   const pass = (x: number, z: number): boolean => {
     if (!ctx.allowRoad && ctx.edgeDist(x, z) < CONNECTOR_EDGE_M) return false
     if (!field.walk(x, z)) return false
+    if (Math.hypot(x - E[0], z - E[1]) > 0.8 && nearReliefWall(x, z)) return false
     if (own && Math.hypot(x - E[0], z - E[1]) > 0.8 && inSite(own, x, z, -0.2)) return false
     for (const s of near) if (s !== own && inSite(s, x, z, 0)) return false
     for (const zn of zonesNear) if (inZone(zn, x, z, 0.3)) return false

@@ -14,6 +14,7 @@ import { insideObstacle, isWater } from '../../../collision.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { COASTER_BRAKE_AT, COASTER_CREST_AT, COASTER_CYCLE } from '../../life/ride-phase.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import type { XZ } from '../../survey.ts'
@@ -145,7 +146,7 @@ function mount(ctx: ModCtx): ModInstance {
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
-  const lit = new Kit(lb)
+  const lit = lampKit(lb, mobile)
 
   // 1) 茅草伞 / 火把 / 灌木 / 身高尺图腾
   L.parasols.forEach(([x, z], i) => {
@@ -181,7 +182,7 @@ function mount(ctx: ModCtx): ModInstance {
     return mesh
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
-  const lamps = mobile ? stat : add(lb.build(), 'night', `${RIDE_ID}-lamps`)
+  const lamps = mobile ? lightLamps(ctx.toon, stat, 'cutout') : add(lb.build(), 'night', `${RIDE_ID}-lamps`)
   ctx.extra.push(...own)
 
   // 出口 V2 钩子：纪念品店 / 照片取件接这里

@@ -8,6 +8,7 @@
 import { isWater, walkable, zoneAt } from '../../collision.ts'
 import { MLD_CRUISE_FERRY_OUT, MLD_CRUISE_GANGWAY, MLD_DECKS, MLD_PARK, MLD_PONTOON_SHORE, MLD_SITES, deckById, type MldLineDeck } from '../../contract.ts'
 import { P, PLAN, PLAN_BRIDGES } from '../plan.ts'
+import { RELIEF_STAIRS } from '../relief.ts'
 import {
   distToRing,
   insideRing,
@@ -225,6 +226,28 @@ const PONTOON_SHORE_WALK: readonly XZ[] = [
   P(105.0, 138.6),
 ]
 
+/** 梦幻高地东缘水世界台阶（施工高差唯一出处 relief.ts）：b = 台边顶，a = 前坪底。 */
+const WATER_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-water')!
+/**
+ * V2-E 水枪大战支路中线（extras/watergun 站位 (277, −80)，水世界馆北草坪）：台阶脚 → 先朝南让开水世界出口闸 / 分流栏 →
+ * 馆南 → 馆东 → 馆北 → 门外，一路施工高 0 平地（北 = −z）。
+ * 前坪 8 m 整条是水世界排队迷宫、西边贴高地挡墙：直穿要么压迷宫、要么把迷宫挤没；绕馆是唯一不压迷宫 / 不翻墙的走法。
+ * 门外端停在围栏外 4.6 m（场地 + 1 m 外沿、门外落脚点离路缘 ≥ 0.5 m，watergun.test 落点口径）。铺装（梦幻马赛克）用同一条线。
+ */
+export const WATERGUN_SPUR: readonly XZ[] = [
+  WATER_STAIR.a,
+  [270.2, -42.8],
+  [272.0, -40.8],
+  [297.4, -40.8],
+  [299.4, -42.8],
+  [299.4, -68.4],
+  [297.4, -70.4],
+  [277.0, -70.4],
+]
+
+/** 梦幻高地南缘大台阶：轰天雷支路沿台阶下到台阶脚。 */
+const GRAND_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-grand')!
+
 /** 静态陆地连接件：正门广场、落客港湾、海盗栈道岸口及各 MLD_SITES 设施入口短连。 */
 const STATIC_CONNECTORS: readonly RawPolyline[] = [
   // 正门落客港湾与公交站接停车场南环路
@@ -431,7 +454,9 @@ const STATIC_CONNECTORS: readonly RawPolyline[] = [
     points: [
       P(260.4, -126.7),
       P(248, -106),
-      [MLD_SITES.hongtianlei.x + 5, MLD_SITES.hongtianlei.z - 1.2],
+      // 支路端 = 梦幻大台阶脚（dream-grand.a）。原端点（塔前 htl.x + 5, z − 1.2）从台阶西侧 1 m 高处侧跨下台，
+      // 且正压在新迷宫引道上；塔朝向 HTL_YAW 仍按原端点（west/spec），站台不动
+      GRAND_STAIR.a,
     ],
     kind: 'secondary',
     widthM: PATH_WIDTH_SECONDARY,
@@ -440,8 +465,9 @@ const STATIC_CONNECTORS: readonly RawPolyline[] = [
     endRef: 'hongtianlei',
   },
   {
+    // 接 r12 坡道脚（施工高差 0）：原接点 P(272.5, −114.4) 在梦幻高地南缘台面上，支路要翻 3 m 高的坡道南肩
     points: [
-      P(272.5, -114.4),
+      P(295.6, -54.5),
       [MLD_SITES.magicalJourney.x + 8, MLD_SITES.magicalJourney.z],
     ],
     kind: 'secondary',
@@ -497,15 +523,28 @@ const STATIC_CONNECTORS: readonly RawPolyline[] = [
     endRef: 'pixelsStation',
   },
   {
+    // 台面（与魔法工厂支路同一接点）→ 沿东缘内侧 2 m → 东缘水世界台阶（dream-water）下到前坪，支路端 = 台阶脚。
+    // 原接点 P(315.4, −108.8) 在东南角坡道上 2.2 m，支路要翻坡道北肩；前坪只 8 m 宽，再伸到入口门前就把排队迷宫挤没了
     points: [
-      P(315.4, -108.8),
-      [MLD_SITES.waterWorld.x - 12, MLD_SITES.waterWorld.z],
+      P(304.0, -113.4),
+      [WATER_STAIR.b[0] - 2, -41],
+      [WATER_STAIR.b[0] - 2, WATER_STAIR.b[1]],
+      WATER_STAIR.a,
     ],
     kind: 'secondary',
     widthM: PATH_WIDTH_SECONDARY,
     planarSplit: true,
     endKind: 'entrance',
     endRef: 'waterWorld',
+  },
+  {
+    // V2-E 水枪大战支路（WATERGUN_SPUR 注释）。
+    points: WATERGUN_SPUR,
+    kind: 'secondary',
+    widthM: PATH_WIDTH_SECONDARY,
+    planarSplit: true,
+    endKind: 'entrance',
+    endRef: 'watergun',
   },
   {
     points: [
@@ -520,7 +559,8 @@ const STATIC_CONNECTORS: readonly RawPolyline[] = [
   },
   {
     points: [
-      P(151.4, -150.6),
+      // 接 r12 梦幻西坡道低段（施工高差 0.44 m）：原接点 P(151.4, −150.6) 在坡上 1 m，支路要翻坡道北肩（同 DREAM_SPURS.theatre）
+      P(142.6, -152.4),
       [MLD_SITES.joyTheatre.x, MLD_SITES.joyTheatre.z + 9],
     ],
     kind: 'secondary',

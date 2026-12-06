@@ -16,9 +16,10 @@ const ALL = SPECS.flatMap(s => s.lights)
 const flat = () => 0
 const L = (o) => ({ kind: 'lantern', at: [0, 0], y: 3, color: 0xff6a3a, sizeM: 1.2, ...o })
 
-test('八区夜灯声明共 122 条，全部有坐标、颜色和尺寸', () => {
-  // 119 = C 组接线时的总数；R4-B1（0decb257）梦幻区补命名节拍新增 3 根糖果柱灯，片区卡按道具派生 3 条 neon
-  assert.equal(ALL.length, 122)
+test('八区夜灯声明共 123 条，全部有坐标、颜色和尺寸', () => {
+  // 119 = C 组接线时的总数；R4-B1（0decb257）梦幻区补命名节拍新增 3 根糖果柱灯，片区卡按道具派生 3 条 neon；
+  // V2-E 地形：水世界支路改从梦幻高地东缘台阶下到前坪，入口环多落 1 根糖果柱灯（≈ (270.1, −49.0)）→ 1 条 neon
+  assert.equal(ALL.length, 123)
   for (const l of ALL) {
     assert.ok(Number.isFinite(l.at[0]) && Number.isFinite(l.at[1]), `${l.kind} at`)
     assert.ok(Number.isFinite(l.y) && l.y >= 0, `${l.kind} y`)

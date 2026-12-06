@@ -48,7 +48,7 @@ import { buildDressing } from '../dress/build.ts'
 import { buildFences } from '../dress/fences.ts'
 import { buildPerimeter } from '../dress/perimeter.ts'
 import { beginQueueMazes, buildEnclosures, buildQueueMazes, planParkMazes } from '../dress/queue-dress.ts'
-import { pathEdgeDist, withMazeQueues } from '../dress/queue-maze.ts'
+import { mazeSpecPool, pathEdgeDist, planQueueMazes, setMazeYield, withMazeQueues } from '../dress/queue-maze.ts'
 import { enclosureOneWays, planEnclosures, riderGeoOf, withEnclosureExits, withEnclosureQueues } from '../dress/enclosure.ts'
 import { createRideSession, type RideSession } from '../ride-session.ts'
 import { createFlowSession, type FlowProject, type FlowSession } from '../flow-session.ts'
@@ -69,6 +69,7 @@ import { CASTER_LAYER, buildBridgeMeshes, buildFarBatch, groupRings, pieceProduc
 import { createResourceLedger, type LedgerAudit } from './ledger.ts'
 import { createStreamer } from './streamer.ts'
 import type { BudgetCell, LodRing, MldTier, StreamOwner, StreamView } from './types.ts'
+import { MLD_RING_RADII } from './types.ts'
 
 export interface ParkFrameStats {
   calls: number
@@ -323,6 +324,10 @@ export function createPark(): ParkScene {
   const toon = b.toon
   // 移动档：之后新建的 Kit 圆柱 / 圆锥 / 球模板减段（releaseTemplates() 复位为 1）
   setKitDetail(desktop ? 1 : MOBILE_CURVE_DETAIL)
+  // V2-E 迷宫先排（纯函数，与单测同一调用、两档同框）：地景路灯 / 片区手种树落笔时让开迷宫（mazeYield），
+  // 魔术城堡岩壁 / 过山车墩等结构反过来在 planQueueMazes 里预占。
+  const mazeFirst = planQueueMazes(landSpecs().flatMap(l => l.attractions), getPathQuery(), mazeSpecPool(landSpecs()))
+  setMazeYield(mazeFirst)
   const land = buildLandscape(b)
   const water = createWater(root)
   buildBridges(b)
@@ -336,7 +341,8 @@ export function createPark(): ParkScene {
   if (!entrance) entrance = buildReturnStop(b)
   const bus = entrance.bus
   // 迷宫按当前占地 / 入口 / 碰撞现算；先画（栏 / 牌坊 / 亭碰撞进 b.extra、禁入区进 b.clear），种树与路边带随后避开。
-  const mazes = planParkMazes(b, landSpecs().flatMap(l => l.attractions), getPathQuery())
+  const mazes = planParkMazes(b, landSpecs(), getPathQuery(), mazeFirst)
+  setMazeYield(null)
   // IDOK-644 V1 项目插件（park/rides/<id>/index.ts）：导出 flow 的项目才开乘坐全流程。
   const modList = collectMods()
   const flowCfg = flowConfigs(modList)
@@ -382,6 +388,25 @@ export function createPark(): ParkScene {
   // 跨水桥梁：base 常驻，120 m 分块（主画面 + 阴影 pass 逐块剔除）+ 大件镜面代理。
   const bridges = buildBridgeMeshes(internal.buckets.solid.bridges.parts, toon)
   for (const m of bridges.cells) root.add(m)
+  // 远看版（V2-E 预算，piece.ts BridgeMeshes.lod）：块离相机远过近圈就换只含中圈件的几何，近圈内换回；滞回同三圈
+  const bridgeLodM = MLD_RING_RADII[tier].near
+  const bridgeLodH = MLD_RING_RADII[tier].hysteresis
+  const bridgeLod = [...bridges.lod].map(([mesh, g]) => {
+    const s = g.full.boundingSphere!
+    return { mesh, full: g.full, lean: g.far, x: s.center.x, z: s.center.z, r: s.radius, far: false }
+  })
+  const _bridgeEye = new THREE.Vector3()
+  const updateBridgeLod = () => {
+    if (!bridgeLod.length) return
+    root.worldToLocal(_bridgeEye.setFromMatrixPosition(camera.matrixWorld))
+    for (const c of bridgeLod) {
+      const d = Math.hypot(_bridgeEye.x - c.x, _bridgeEye.z - c.z) - c.r
+      const far = c.far ? d > bridgeLodM - bridgeLodH : d > bridgeLodM + bridgeLodH
+      if (far === c.far) continue
+      c.far = far
+      c.mesh.geometry = far ? c.lean : c.full
+    }
+  }
   if (bridges.mirror) {
     bridges.mirror.receiveShadow = true
     root.add(bridges.mirror)
@@ -548,6 +573,7 @@ export function createPark(): ParkScene {
   // ── 资源账本：base 整树入账（流式根此时为空）+ 水面 RT / 贴图 + 高度场等 uniform 贴图 + 共享材质 ──
   const ledger = createResourceLedger()
   ledger.trackObject('base', root, { geometries: true, materials: true, textures: true, label: 'base' })
+  for (const c of bridgeLod) ledger.trackGeometry('base', c.lean, c.lean.name)
   ledger.trackObject('base', dome, { geometries: true, materials: true, textures: true, label: 'sky' })
   ledger.trackObject('base:player', player.avatar, { geometries: true, materials: true, textures: true, label: 'player' })
   ledger.trackRenderTarget('base', water.resources.renderTarget, 'water:mirror')
@@ -816,6 +842,8 @@ export function createPark(): ParkScene {
     land.groundNight.value = night
     setNight(b.lit, night)
     for (const e of b.emissive) e.mat.emissiveIntensity = e.day + (e.night - e.day) * night
+    // night 槽四个变体（设施 / 游戏 / 彩蛋 / 卡丁车灯）与移动档夜灯变体（kits/night-lamp.ts）共用一个 uMldNight。
+    b.toon.setNight(night)
     const fx = night >= NIGHT_FX_MIN
     if (pools) pools.visible = fx
     if (glows) glows.visible = fx
@@ -942,6 +970,7 @@ export function createPark(): ParkScene {
     dome.update()
     camera.updateMatrixWorld()
     treeCull?.update(camera, root)
+    updateBridgeLod()
     // 远圈视锥压缩用当帧相机（step 里那次读的是上一帧矩阵）；集合不变时 show() 只比签名
     refreshFar(false)
   }

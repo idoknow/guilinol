@@ -2,15 +2,19 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MLD_SHOTS_ALL, MLD_SITES } from '../../contract.ts'
+import { reliefWallAt } from '../../collision.ts'
 import { getPathQuery } from '../core/paths.ts'
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import { planFence } from './fence-plan.ts'
-import { QUEUE_SIGNS, legacyQueueId, mazeSign } from './queue-signs.ts'
+import { QUEUE_SIGNS, mazeSign } from './queue-signs.ts'
 import { resolveAtlasSigns } from '../atlas/signs.ts'
 import { PARK_SIGNS } from '../atlas/land-signs.ts'
+import { reliefHeight, reliefMark } from '../relief.ts'
+import screamFlow from '../rides/dream.scream/flow.ts'
+import { screamRigObstacles } from '../rides/dream.scream/layout.ts'
 import {
-  ARCH_PATH_MAX_M, MAZE_MIN_LANES, MAZE_SLOT_M, hasMaze, inSite, inZone, mazeObstacles, pathEdgeDist, planQueueMazes,
-  polyLength, segDist, segSegDist, withMazeQueues,
+  ARCH_PATH_MAX_M, MAZE_LEVEL_TOL_M, MAZE_MIN_LANES, MAZE_SLOT_M, MAZE_SWEEPS, hasMaze, inSite, inZone, mazeObstacles, pathEdgeDist,
+  mazeSpecPool, planQueueMazes, polyLength, segDist, segSegDist, withMazeQueues,
 } from './queue-maze.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -24,8 +28,8 @@ async function setup() {
     specs.push(Object.values(mod).find(v => v && typeof v === 'object' && Array.isArray(v.attractions)))
   }
   const attractions = specs.flatMap(s => s.attractions)
-  // 与 park.ts 同口径：旧装饰排队栏（正门售票处除外）让位给迷宫
-  const extra = specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+  // 与 park.ts 同一份底池：旧装饰排队栏（正门售票处除外）让位给迷宫；片区手种树 / 路灯 / 墩在 planQueueMazes 里预占
+  const extra = mazeSpecPool(specs)
   const paths = getPathQuery()
   const plans = planQueueMazes(attractions, paths, extra)
   cache = { specs, attractions, extra, paths, plans }
@@ -139,4 +143,75 @@ test('IDOK-644 迷宫：牌坊只挂项目名（图集字 = AttractionSpec.name�
     if (s.key === 'qJourney' || s.key === 'qWater') assert.equal(atlas[s.key].length, 1, `${s.key} 不该带英文副标`)
   }
   for (const s of Object.values(QUEUE_SIGNS)) assert.ok(!/桂林|GLOL/.test(s.text))
+})
+
+/** 栏 / 牌坊离台边（reliefHeight 变化处）的最小净距（m）。 */
+const RELIEF_EDGE_CLEAR_M = 0.8
+const RING8 = Array.from({ length: 8 }, (_, k) => [Math.sin((k * Math.PI) / 4), Math.cos((k * Math.PI) / 4)])
+
+test('V2-E 迷宫接地形：栏 / 本体 / 牌坊同一台面，不压墙脚带 / 台阶 / 火山岩、离台边 ≥ 0.8 m，不进运动包络', async () => {
+  const { plans } = await setup()
+  for (const m of plans.values()) {
+    const base = reliefHeight(m.frame.o[0], m.frame.o[1])
+    const flat = (p, what) => {
+      const at = `${m.id} ${what} (${p[0].toFixed(1)}, ${p[1].toFixed(1)})`
+      // 栏落在格边上，可贴着墙脚带外沿（≤ 0.15 m）；台阶 / 火山岩一律不碰
+      const mk = reliefMark(p[0], p[1])
+      const edgeTouch = mk === 1 && RING8.some(([dx, dz]) => reliefMark(p[0] + dx * 0.15, p[1] + dz * 0.15) === 0)
+      assert.ok(mk === 0 || (what === '栏' && edgeTouch), `${at} 压台地墙脚带 / 台阶 / 火山岩（mark ${mk}）`)
+      const h = reliefHeight(p[0], p[1])
+      assert.ok(Math.abs(h - base) <= MAZE_LEVEL_TOL_M, `${at} 跨台面：${h.toFixed(2)} ≠ ${base.toFixed(2)}`)
+      for (const [dx, dz] of RING8) {
+        const d = Math.abs(reliefHeight(p[0] + dx * RELIEF_EDGE_CLEAR_M, p[1] + dz * RELIEF_EDGE_CLEAR_M) - h)
+        assert.ok(d <= MAZE_LEVEL_TOL_M, `${at} 离台边不到 ${RELIEF_EDGE_CLEAR_M} m`)
+      }
+      for (const s of MAZE_SWEEPS) assert.ok(!inSite(s, p[0], p[1], 0), `${at} 进 ${s.label} 运动包络`)
+    }
+    for (const r of m.rails) for (const p of samples(r.a, r.b)) flat(p, '栏')
+    flat([m.arch.x, m.arch.z], '牌坊')
+    // 本体 / 进口窄道 / 牌坊内（zones 前 3 块）里的队列
+    const own = m.zones.slice(0, 3)
+    for (let i = 0; i + 1 < m.queue.length; i++) {
+      for (const p of samples(m.queue[i], m.queue[i + 1])) if (own.some(z => inZone(z, p[0], p[1], -0.05))) flat(p, '队列')
+    }
+  }
+})
+
+test('V2-E 迷宫接地形：整条队列（含引道）不翻台边墙面，换台面只走台阶 / 坡道', async () => {
+  const { plans } = await setup()
+  for (const m of plans.values()) {
+    for (let i = 0; i + 1 < m.queue.length; i++) {
+      for (const p of samples(m.queue[i], m.queue[i + 1], 0.25)) assert.ok(!reliefWallAt(p[0], p[1]), `${m.id} 队列在 (${p[0].toFixed(1)}, ${p[1].toFixed(1)}) 翻台边墙面`)
+    }
+  }
+})
+
+/** 点离障碍（圆 / 旋转盒，与 collision 同号）< r。 */
+function nearObstacle(o, x, z, r) {
+  if (o.kind === 'circle') return Math.hypot(x - o.x, z - o.z) < o.r + r
+  const c = Math.cos(o.rot ?? 0)
+  const s = Math.sin(o.rot ?? 0)
+  const dx = x - o.x
+  const dz = z - o.z
+  return Math.abs(dx * c - dz * s) < o.hw + r && Math.abs(dx * s + dz * c) < o.hd + r
+}
+
+test('V2-E 惊声尖叫：运行时片区碰撞（架脚 / 上客台 / 摆动包络）下迷宫照样排上，队列与栏不进这些碰撞', async () => {
+  const { plans } = await setup()
+  const m = plans.get('dream.scream')
+  assert.ok(m, '惊声尖叫没排上迷宫（队首闸落进摆动包络时运行时排不上）')
+  const s = MLD_SITES.screamSwing
+  const rig = screamRigObstacles(s.x, s.z, screamFlow.stationBox.rot)
+  for (let i = 0; i + 1 < m.queue.length; i++) {
+    for (const p of samples(m.queue[i], m.queue[i + 1], 0.25)) {
+      const o = rig.find(o => nearObstacle(o, p[0], p[1], 0.3))
+      assert.ok(!o, `队列 (${p[0].toFixed(1)}, ${p[1].toFixed(1)}) 进 ${o?.label}`)
+    }
+  }
+  for (const r of m.rails) {
+    for (const p of samples(r.a, r.b)) {
+      const o = rig.find(o => nearObstacle(o, p[0], p[1], 0.05))
+      assert.ok(!o, `栏 (${p[0].toFixed(1)}, ${p[1].toFixed(1)}) 压 ${o?.label}`)
+    }
+  }
 })

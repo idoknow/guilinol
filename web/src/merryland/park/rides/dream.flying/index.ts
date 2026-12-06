@@ -14,6 +14,7 @@ import type { MldObstacle } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
@@ -137,7 +138,7 @@ function mount(ctx: ModCtx): ModInstance {
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
-  const lit = new Kit(lb)
+  const lit = lampKit(lb, mobile)
 
   // 遮阳篷（立柱在栏线上，不另加碰撞）
   if (L.maze) {
@@ -178,6 +179,7 @@ function mount(ctx: ModCtx): ModInstance {
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
   if (!mobile) add(lb.build(), 'night', `${RIDE_ID}-lamps`)
+  else lightLamps(ctx.toon, stat, 'cutout')
   // 气球会飘到塔外 50 m 高空：包围球装不下，交给整组显示半径管
   if (stat) stat.frustumCulled = false
   ctx.extra.push(...own)

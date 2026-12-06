@@ -14,6 +14,7 @@ import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import { PATTERN_INDEX, type ToonSet } from '../../style/toon.ts'
 import type { MldTier } from '../../core/types.ts'
 import { groundHeight } from '../../terrain.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { paintSign } from './sign.ts'
 import { LANE, type ShotFx, type ShotSurface, type TargetView, type Vec3 } from './rules.ts'
@@ -278,7 +279,7 @@ export function createShootView(toon: ToonSet, tier: MldTier): ShootView {
   const sb = new Bucket()
   const nb = new Bucket()
   const k = new Kit(sb).at(S.counter[0], gy, S.counter[1], ry)
-  const kn = mobile ? k : new Kit(nb).at(S.counter[0], gy, S.counter[1], ry)
+  const kn = mobile ? lampKit(k) : new Kit(nb).at(S.counter[0], gy, S.counter[1], ry)
   booth(k, kn, mobile, temp)
   const sg = sb.build()!
   for (const g of temp) g.dispose()
@@ -293,7 +294,7 @@ export function createShootView(toon: ToonSet, tier: MldTier): ShootView {
       bulbs.name = 'shooting:bulbs'
       group.add(bulbs)
     }
-  }
+  } else lightLamps(toon, stat, 'toon')
 
   // 动态合批
   const batch = new DynBatch()

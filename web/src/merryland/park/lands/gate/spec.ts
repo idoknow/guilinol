@@ -115,6 +115,39 @@ export function inGateSight(x: number, z: number, pad = 0): boolean {
   return false
 }
 
+/** 手种树位（x, z, 缩放 s；rot 为种树相位）：片区 build 照此落笔，压到排队迷宫的那棵不种（dress/queue-maze mazeYield）。 */
+export interface HandTree {
+  readonly x: number
+  readonly z: number
+  readonly s: number
+  readonly rot: number
+}
+
+/** 白围墙前行道树（离墙 4.3 m、间距 6 m，起点让开八角阁楼、终点让开环路）；side = 墙左法向 (−dz, dx) 的符号，指向广场一侧。 */
+export function fenceTreeSpots(a: XZ, c: XZ, side: number): HandTree[] {
+  const dx = c[0] - a[0]
+  const dz = c[1] - a[1]
+  const len = Math.hypot(dx, dz)
+  const tx = dx / len
+  const tz = dz / len
+  const nx = (-tz) * side
+  const nz = tx * side
+  const out: HandTree[] = []
+  for (let t = 5 + 1.5; t < len - 3; t += 6) {
+    out.push({ x: a[0] + tx * t + nx * 4.3, z: a[1] + tz * t + nz * 4.3, s: 0.95 + ((t * 13) % 7) * 0.02, rot: t })
+  }
+  return out
+}
+
+/** 白围墙行道树树池圈半径（让迷宫按它算）。 */
+export const FENCE_TREE_RING_R = 0.75
+
+/** 正门南北两道白围墙前的行道树（11 个树位）。 */
+export const GATE_FENCE_TREES: readonly HandTree[] = [
+  ...fenceTreeSpots(MLD_PARK.fenceNorth[0], MLD_PARK.fenceNorth[1], 1),
+  ...fenceTreeSpots(MLD_PARK.fenceSouth[0], MLD_PARK.fenceSouth[1], -1),
+]
+
 export const GATE_LAYOUT = {
   queue: GATE_QUEUE,
   props: [

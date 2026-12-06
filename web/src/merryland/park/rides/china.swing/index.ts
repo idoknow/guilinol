@@ -7,6 +7,8 @@
  * 满速段某把吊椅甩飞一只粉拖鞋（真弹道，落在园路上），走过去 F 捡起，送到失物招领亭 F 交还，柜台上摆出物归原主的拖鞋。
  *
  * 预算：桌面 2 DC（静态 cutout + 夜灯 night），移动 1 DC；拖鞋顶点并在静态网格末尾逐帧改写（不另起 DC）。
+ * 移动档夜灯（V2-NIGHT）：棚下灯笼（盏数同桌面、球面从简）+ 取件亭角灯并进静态网格，记夜灯标记、入夜同样亮（kits/night-lamp.ts，0 DC）；
+ * 取件亭样片、红垂边仍只桌面画。
  * 离秋千 / 迷宫 / 牌坊 / 取件亭 / 拖鞋都超 70 m（移动 40 m）整组隐藏。落点全由碰撞表 / 园路 / 水面现算。
  */
 import * as THREE from 'three'
@@ -15,6 +17,7 @@ import { insideObstacle, isWater } from '../../../collision.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { SWING_CYCLE_S } from '../../lands/china/spec.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
@@ -50,8 +53,9 @@ const LITTER_S = SWING_CYCLE_S * 2
 
 // ── 绘制 ─────────────────────────────────────────────────────────────────
 
-/** 青花凉棚一条：栏线上朱漆方柱 + 两檐金枋 + 双坡蓝白斜条棚 + 红垂边；桌面隔条在棚下中线挂小红灯笼（night）。
- *  三角预算（桌面）：柱 12 × n + 枋 / 脊 / 垂边 60 + 斜条 24 × ⌈len / 2.2⌉ + 灯笼 36 × ⌊len / 5⌋ ≈ 350–460 / 条。 */
+/** 青花凉棚一条：栏线上朱漆方柱 + 两檐金枋 + 双坡蓝白斜条棚 + 红垂边（桌面）；隔条在棚下中线挂小红灯笼（夜灯）。
+ *  三角预算（桌面）：柱 12 × n + 枋 / 脊 / 垂边 60 + 斜条 24 × ⌈len / 2.2⌉ + 灯笼 36 × ⌊len / 5⌋ ≈ 350–460 / 条；
+ *  移动档斜条 1 × 2、无垂边，灯笼同盏数、球面 5 × 3（20△ / 盏）。 */
 function drawShade(k: Kit, lit: Kit, m: SwingMaze, st: ShadeStrip, mobile: boolean, lamps: boolean): void {
   const sc = (st.s0 + st.s1) / 2
   const tc = (st.t0 + st.t1) / 2
@@ -76,14 +80,13 @@ function drawShade(k: Kit, lit: Kit, m: SwingMaze, st: ShadeStrip, mobile: boole
     }
   }
   p.box(GOLD, 0.14, 0.12, len + 0.4, 0, RIDGE_H + 0.16, 0)
-  if (mobile) return
-  for (const e of [-1, 1]) p.box(FRINGE, 0.03, 0.2, len + 0.4, e * (span - 0.01), EAVE_H + 0.02, 0)
-  const lp = lit.at(cx, y0, cz, Math.atan2(m.u[0], m.u[1]))
+  if (!mobile) for (const e of [-1, 1]) p.box(FRINGE, 0.03, 0.2, len + 0.4, e * (span - 0.01), EAVE_H + 0.02, 0)
   if (!lamps) return
+  const lp = lit.at(cx, y0, cz, Math.atan2(m.u[0], m.u[1]))
   const nl = Math.max(1, Math.floor(len / 5))
   for (let i = 0; i < nl; i++) {
     const f = -len / 2 + (i + 0.5) * (len / nl)
-    lp.ball(LANTERN, 0.15, 0, EAVE_H - 0.25, f, 6, 4, 1.25)
+    lp.ball(LANTERN, 0.15, 0, EAVE_H - 0.25, f, mobile ? 5 : 6, mobile ? 3 : 4, 1.25)
   }
 }
 
@@ -124,11 +127,12 @@ function drawKiosk(k: Kit, lit: Kit, s: Spot, mobile: boolean): MldObstacle {
   // 正面（+z）：取件窗 + 柜台板（交还的拖鞋摆在柜台右端）
   p.box(0x3a2a24, 0.9, 0.7, 0.02, -0.4, 1.35, D / 2 + 0.01)
   p.box(LACQUER, 1.7, 0.08, 0.34, 0, 0.98, D / 2 + 0.14)
-  // 样片板：金框 + 四张样片（桌面夜里亮）
+  // 样片板：金框 + 四张样片（桌面夜里亮）；角灯两档都画（移动档并进静态，夜灯标记）
   p.box(GOLD, 0.6, 0.8, 0.03, 0.5, 1.5, D / 2 + 0.015)
-  if (mobile) return { kind: 'box', x: s.x, z: s.z, hw: W / 2 + 0.1, hd: D / 2 + 0.3, rot: s.ry, label: MOD_LABEL }
-  const pics = [0x8fc4e8, 0xf4c9a0, 0xb8d89a, 0xf0a8b8]
-  for (let i = 0; i < 4; i++) l.plane(pics[i], 0.22, 0.26, 0.37 + (i % 2) * 0.26, 1.67 - Math.floor(i / 2) * 0.32, D / 2 + 0.035)
+  if (!mobile) {
+    const pics = [0x8fc4e8, 0xf4c9a0, 0xb8d89a, 0xf0a8b8]
+    for (let i = 0; i < 4; i++) l.plane(pics[i], 0.22, 0.26, 0.37 + (i % 2) * 0.26, 1.67 - Math.floor(i / 2) * 0.32, D / 2 + 0.035)
+  }
   l.box(0xffd9a0, 0.16, 0.2, 0.16, W / 2 + 0.02, 2.0, D / 2 + 0.16)
   return { kind: 'box', x: s.x, z: s.z, hw: W / 2 + 0.1, hd: D / 2 + 0.3, rot: s.ry, label: MOD_LABEL }
 }
@@ -162,7 +166,7 @@ function mount(ctx: ModCtx): ModInstance {
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
-  const lit = new Kit(lb)
+  const lit = lampKit(lb, mobile)
 
   if (L.maze) L.shade.forEach((st, i) => drawShade(k, lit, L.maze!, st, mobile, i % 2 === 0))
   for (const j of L.jars) {
@@ -194,6 +198,7 @@ function mount(ctx: ModCtx): ModInstance {
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
   if (!mobile) add(lb.build(), 'night', `${RIDE_ID}-lamps`)
+  else lightLamps(ctx.toon, stat, 'cutout')
   // 拖鞋会飞出迷宫 / 亭子的包围球：交给整组显示半径管
   if (stat) stat.frustumCulled = false
   ctx.extra.push(...own)

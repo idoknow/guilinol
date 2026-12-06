@@ -10,6 +10,7 @@ import { SHOOT_SITE } from '../extras/shooting/site.ts'
 import { STAGE_C } from '../extras/theatre/sites.ts'
 import { FIELD } from '../extras/treasure/sites.ts'
 import { DODGE_SITE, DRAGON_SITE, FREEZE_SITE, LANTERN_SITE, PARADE_SITE, PHOTO_SITE, RAT_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE, TOP_SITE } from './games/sites.ts'
+import { PARADE, homeSpot, paradeCourse } from './games/parade/rules.ts'
 
 export interface PlayMark {
   readonly id: string
@@ -22,16 +23,29 @@ export interface PlayMark {
 type XZ = readonly [number, number]
 const mark = (id: string, seal: string, [x, z]: XZ): PlayMark => ({ id, seal, x, z })
 
+/** 巡游东站大厅（反向那趟开局方阵）中心。 */
+export function paradeEastHall(): XZ {
+  const c = paradeCourse(PARADE_SITE.raw, PARADE_SITE.stations[0], PARADE_SITE.stations[1], 1)
+  let x = 0
+  let z = 0
+  for (let i = 0; i < PARADE.maxSlots; i++) {
+    const p = homeSpot(c, i)
+    x += p.x / PARADE.maxSlots
+    z += p.z / PARADE.maxSlots
+  }
+  return [x, z]
+}
+
 export const PLAY_MARKS: readonly PlayMark[] = [
   mark(XIUQIU_SITE.id, '绣', XIUQIU_SITE.court.at),
   mark(RING_SITE.id, '圈', RING_SITE.counter),
   mark(DRAGON_SITE.id, '龙', DRAGON_SITE.court.at),
   mark(RIDDLE_SITE.id, '谜', RIDDLE_SITE.court.at),
-  // 彩车在两站间往返，开园停西站（东站离套圈太近，两枚印会叠）
-  mark(PARADE_SITE.id, '游', PARADE_SITE.stations[0]),
+  // 彩车在两站间往返；两站离套圈柜台都不到 20 m、西站北面还是打竹鼠摊，印落东站大厅（方阵中心，离套圈 ≈ 25 m）
+  mark(PARADE_SITE.id, '游', paradeEastHall()),
   mark(LANTERN_SITE.id, '灯', LANTERN_SITE.course.steps),
-  // 打竹鼠摊心离套圈柜台仅 14.1 m（导览图印径约 21 m 会叠），印落摊东头
-  mark(RAT_SITE.id, '鼠', [RAT_SITE.c[0] + RAT_SITE.n[1] * 7 + RAT_SITE.n[0] * 2.5, RAT_SITE.c[1] - RAT_SITE.n[0] * 7 + RAT_SITE.n[1] * 2.5]),
+  // 打竹鼠摊心离套圈柜台仅 14.6 m（导览图印径约 21 m 会叠），印落摊西头（摊后 2.5 m）
+  mark(RAT_SITE.id, '鼠', [RAT_SITE.c[0] - RAT_SITE.n[1] * 7 + RAT_SITE.n[0] * 2.5, RAT_SITE.c[1] + RAT_SITE.n[0] * 7 + RAT_SITE.n[1] * 2.5]),
   // 合影站位排离猜灯谜场心仅 16.6 m，印落相机后 2 m
   mark(PHOTO_SITE.id, '影', [PHOTO_SITE.c[0] + PHOTO_SITE.n[0] * (PHOTO_SITE.camD + 2), PHOTO_SITE.c[1] + PHOTO_SITE.n[1] * (PHOTO_SITE.camD + 2)]),
   // 印落跑道中段

@@ -17,6 +17,7 @@ import type { MldObstacle } from '../../../contract.ts'
 import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { pathEdgeDist } from '../../dress/queue-maze.ts'
+import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { screamSwingCrossed } from '../../life/ride-phase.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
@@ -129,7 +130,7 @@ function mount(ctx: ModCtx): ModInstance {
   const sb = new Bucket()
   const lb = mobile ? sb : new Bucket()
   const k = new Kit(sb)
-  const lit = new Kit(lb)
+  const lit = lampKit(lb, mobile)
 
   // 遮阳篷：立柱 0..5 = 三排 × 两侧；两张帆盖迷宫两半
   if (L.maze) {
@@ -186,6 +187,7 @@ function mount(ctx: ModCtx): ModInstance {
   }
   const stat = add(sb.build(), 'cutout', `${RIDE_ID}-dress`)
   if (!mobile) add(lb.build(), 'night', `${RIDE_ID}-lamps`)
+  else lightLamps(ctx.toon, stat, 'cutout')
   ctx.extra.push(...own)
   group.userData.exitHook = L.photo ? { x: L.photo.at[0], z: L.photo.at[1], yaw: L.photo.ry, kind: 'photo' } : null
   group.userData.easterEgg = meter ? { x: meter.at[0], z: meter.at[1], kind: 'scream-meter' } : null

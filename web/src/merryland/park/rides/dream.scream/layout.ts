@@ -3,7 +3,7 @@
  * 遮阳篷立柱 / 糖果软糖墩按碰撞表里本项目迷宫栏（`queue:dream.scream`）现算；照片取件亭与尖叫计在出口闸外、
  * 园路与围合外栏之间那条路肩上按候选点取第一个空位（不压园路、不碰栏 / 别家、不进水）。
  */
-import type { MldObstacle } from '../../../contract.ts'
+import { localToWorld, type MldObstacle } from '../../../contract.ts'
 import { insideObstacle, isWater } from '../../../collision.ts'
 
 export type XZ = readonly [number, number]
@@ -19,6 +19,26 @@ export const EXIT_GATE: XZ = [192.6, -59.79]
  *  尖叫计在出口闸西侧路肩；照相取件亭在出口闸东侧、前台外栏与排队板栏夹出的路肩凹口里。 */
 export const METER_AT: readonly XZ[] = [[190.75, -61.7], [190.3, -62.25], [189.8, -62.75], [191.2, -61.15]]
 export const PHOTO_AT: readonly XZ[] = [[195.2, -58.9], [195.0, -59.1], [195.5, -58.7], [194.7, -58.6]]
+/**
+ * 摆锤实体碰撞：双 A 字架脚 4 根、前后上客台、摆动通道安全包络（片区 place 局部系：site + ry，摆动面后退 3 m）。
+ * lands/dream/rides.ts 落笔时推进 b.extra；dress/queue-maze.ts 选址前预占同一份，单测与运行时用同一障碍池。
+ */
+export function screamRigObstacles(x: number, z: number, ry: number): MldObstacle[] {
+  const Z0 = -3
+  const at = (lx: number, lz: number) => localToWorld(x, z, ry, lx, lz)
+  const out: MldObstacle[] = []
+  for (const e of [-1, 1]) {
+    for (const s of [-1, 1]) {
+      const f = at(s * 8.5, Z0 + e * 6.6)
+      out.push({ kind: 'circle', x: f.x, z: f.z, r: 0.95, label: 'dream-scream-leg' })
+    }
+    const c = at(0, Z0 + e * 5.5)
+    out.push({ kind: 'box', x: c.x, z: c.z, hw: 4.8, hd: 1.1, rot: ry, label: 'dream-scream-deck' })
+  }
+  const c = at(0, Z0)
+  out.push({ kind: 'box', x: c.x, z: c.z, hw: 10.2, hd: 4.3, rot: ry, label: 'dream-scream-envelope' })
+  return out
+}
 /** 摆臂低位扫掠（座环 5 m 以下的水平半径约 11.5 m）外再让 1 m：篷 / 墩不进这个圈。 */
 const RIG_CLEAR_M = 12.5
 

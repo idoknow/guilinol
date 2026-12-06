@@ -5,7 +5,8 @@
  * - 反照率：顶点色 × 饱和度 × 亮度上限（sRGB 0.85，防全白）× 程序纹样（aPat，世界坐标出图，按像素足迹与距离淡出为均色）；
  * - 直射：dotNL × 阴影 → 3 阶 ramp（边缘软化、保留 30 % 原渐变）；阴影系数 = directLight.color / 太阳原色（园区只有一盏方向光）；
  * - 天光：HemisphereLight 辐照 × 天 / 地色偏 × 影色（#5B5F9A，按受光档淡出）× AO（檐底、墙脚 0.5 m、可选 aAO 顶点通道）；
- * - 菲涅尔墨线：掠射角向墨色混合（水平面除外）；夜灯槽：自发光 = 顶点色 × emissiveIntensity（ParkBuild.emissive 日夜插值）。
+ * - 菲涅尔墨线：掠射角向墨色混合（水平面除外）；夜灯槽：自发光 = 顶点色 × 共享 uMldNight（ToonSet.setNight 每次入夜进度变化写一次，
+ *   night / +pat / +ao / +pat+ao 四个变体同时生效；make() 出的专用夜光材质仍用各自的 emissiveIntensity）。
  *
  * 宿主 installAtmosphere() 接管了 Material.prototype.onBeforeCompile（共享雾 / 大气 uniform），这里先链式调用再注入。
  * 缺属性不依赖 defaultAttributeValues（WebGL 通用顶点属性值是全局状态，会被别的程序改写）：按几何实际属性取变体，
@@ -227,6 +228,9 @@ varying float vMldPat;
 #ifdef MLD_AO_ATTR
 varying float vMldAO;
 #endif
+#ifdef MLD_NIGHT_SHARED
+uniform float uMldNight;
+#endif
 #define MLD_LUMA vec3( 0.2126, 0.7152, 0.0722 )
 ${MLD_GLSL_NOISE}
 ${FRAG_PATTERNS}
@@ -293,7 +297,9 @@ ${hook ? `{\n${hook}\n}` : ''}
   diffuseColor.rgb *= mldPattern( mldPid, mldUv, mldFw, length( vMldW - cameraPosition ) );
 }
 #endif
-#ifdef MLD_NIGHT
+#if defined( MLD_NIGHT_SHARED )
+totalEmissiveRadiance = vec3( uMldNight ) * diffuseColor.rgb;
+#elif defined( MLD_NIGHT )
 totalEmissiveRadiance *= diffuseColor.rgb;
 #endif
 `
@@ -349,6 +355,8 @@ export interface ToonOptions {
   readonly soffit?: boolean
   /** 自发光 = 顶点色 × emissiveIntensity。 */
   readonly night?: boolean
+  /** 与 night 同用：强度改读共享 uMldNight（随 ToonSet.setNight 日夜插值），emissiveIntensity 读写都指向它。 */
+  readonly sharedNight?: boolean
   readonly polygonOffset?: readonly [number, number]
   /** 片元全局段（uniform / 函数），可用 mldH* / mldNoise。 */
   readonly fragmentPars?: string
@@ -363,7 +371,12 @@ export interface ToonUniforms {
   readonly uMldHeight: THREE.IUniform<THREE.Texture | null>
   readonly uMldHeightXf: THREE.IUniform<THREE.Vector4>
   readonly uMldHeightRange: THREE.IUniform<THREE.Vector2>
+  /** night 槽共享自发光强度（白天 0 → 全夜 NIGHT_SLOT_GLOW.night）。 */
+  readonly uMldNight: THREE.IUniform<number>
 }
+
+/** night 槽入夜自发光：白天 0、全夜 0.9 × 顶点色（core/park.ts syncNight → ToonSet.setNight 驱动；移动档夜灯 kits/night-lamp.ts 同式同 uniform）。 */
+export const NIGHT_SLOT_GLOW = { day: 0, night: 0.9 } as const
 
 function defineBlock(sh: ToonShading, o: ToonOptions): string {
   const R = MLD_TOON_RAMP
@@ -396,6 +409,7 @@ function defineBlock(sh: ToonShading, o: ToonOptions): string {
   if (o.footAO) L.push('#define MLD_AO_FOOT')
   if (o.soffit) L.push('#define MLD_SOFFIT')
   if (o.night) L.push('#define MLD_NIGHT')
+  if (o.night && o.sharedNight) L.push('#define MLD_NIGHT_SHARED')
   return L.join('\n') + '\n'
 }
 
@@ -418,7 +432,18 @@ export function createToonMaterial(tier: MldTier, opts: ToonOptions, shared: Too
   }
   if (opts.night) {
     mat.emissive.setHex(0xffffff)
-    mat.emissiveIntensity = 0
+    if (opts.sharedNight) {
+      // 读写都落到共享 uniform：旧代码按材质读写 emissiveIntensity（猜灯谜纸面、ParkBuild.emissive）仍成立。
+      const u = shared.uMldNight
+      Object.defineProperty(mat, 'emissiveIntensity', {
+        configurable: true,
+        enumerable: true,
+        get: () => u.value,
+        set: (v: number) => { u.value = v },
+      })
+    } else {
+      mat.emissiveIntensity = 0
+    }
   }
   const defs = defineBlock(sh, opts)
   const extra = opts.uniforms ?? {}
@@ -458,6 +483,8 @@ export interface ToonSet {
   slot(slot: MaterialSlot, geo?: THREE.BufferGeometry | null): THREE.MeshLambertMaterial
   /** 专用变体（地面 / 天际线 / 驳岸 / 铺装贴片），同 key 复用。 */
   make(opts: ToonOptions): THREE.MeshLambertMaterial
+  /** 入夜进度 0–1 → night 槽共享自发光（写一次，四个变体同时生效）。 */
+  setNight(night: number): void
   /** 墙脚 AO 用地面高度场（世界坐标矩形 + 世界 y = lo + r × span）。 */
   setHeightField(tex: THREE.Texture, x0: number, z0: number, width: number, depth: number, lo: number, span: number): void
   readonly materials: () => readonly THREE.MeshLambertMaterial[]
@@ -466,7 +493,7 @@ export interface ToonSet {
 const SLOT_OPTIONS: Readonly<Record<MaterialSlot, Omit<ToonOptions, 'key'>>> = {
   toon: { ink: true, footAO: true, soffit: true, clear: true },
   cutout: { ink: true, footAO: true, soffit: true, side: THREE.DoubleSide, clear: true },
-  night: { night: true, soffit: true, clear: true },
+  night: { night: true, sharedNight: true, soffit: true, clear: true },
 }
 
 export function createToonSet(tier: MldTier = detectTier()): ToonSet {
@@ -474,6 +501,7 @@ export function createToonSet(tier: MldTier = detectTier()): ToonSet {
     uMldHeight: { value: null },
     uMldHeightXf: { value: new THREE.Vector4(0, 0, 1, 1) },
     uMldHeightRange: { value: new THREE.Vector2(0, 0) },
+    uMldNight: { value: NIGHT_SLOT_GLOW.day },
   }
   const cache = new Map<string, THREE.MeshLambertMaterial>()
   const make = (opts: ToonOptions): THREE.MeshLambertMaterial => {
@@ -498,6 +526,10 @@ export function createToonSet(tier: MldTier = detectTier()): ToonSet {
     night: slot('night'),
     slot,
     make,
+    setNight(night) {
+      const n = Number.isFinite(night) ? Math.min(1, Math.max(0, night)) : 0
+      uniforms.uMldNight.value = NIGHT_SLOT_GLOW.day + (NIGHT_SLOT_GLOW.night - NIGHT_SLOT_GLOW.day) * n
+    },
     setHeightField(tex, x0, z0, width, depth, lo, span) {
       uniforms.uMldHeight.value = tex
       uniforms.uMldHeightXf.value.set(x0, z0, 1 / Math.max(1e-3, width), 1 / Math.max(1e-3, depth))

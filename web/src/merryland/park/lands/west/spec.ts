@@ -21,6 +21,7 @@ import { rideHeightK } from '../../life/ride-phase.ts'
 import { queueRailObstacles, spurSnake, unitOf, type QueueGroup } from '../queues.ts'
 import { freeSpot, lerpXZ, nearestOnPaths, spurQueueFree } from '../placing.ts'
 import type { LandPaveSet } from '../pave.ts'
+import { faceRoad } from '../../dress/park-roads.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
 const REF = '.research-idok644/refs/03_wild_west/'
@@ -53,6 +54,17 @@ const gl = (lx: number, lz: number): XZ => {
 }
 
 export const CASTLE_IN: XZ = [S.magicCastle.x, S.magicCastle.z + 13]
+
+/**
+ * 魔术城堡岩壁 + 城堡实体盒碰撞（place 局部 x ±10.6、z −8.8…2.4：含岩体外沿与后排圆塔）。
+ * landmarks.ts 落笔登记与排队迷宫规划预占同一份（朝向 = faceRoad，与 place 一致）。
+ */
+export function magicCastleBox(): MldObstacle {
+  const s = S.magicCastle
+  const ry = faceRoad(s.x, s.z, s.r + 4)
+  const c = localToWorld(s.x, s.z, ry, 0, -3.2)
+  return { kind: 'box', x: c.x, z: c.z, hw: 10.6, hd: 5.6, rot: ry, label: 'magic-castle' }
+}
 const CASTLE_U = unitOf(CASTLE_IN, ST_S)
 /** 轰天雷入口支路折点（#145 → 折点 → 塔脚入口）。 */
 export const HTL_BEND = P(248, -106)
@@ -62,7 +74,8 @@ export const HTL_IN: XZ = [S.hongtianlei.x + 5, S.hongtianlei.z - 1.2]
 export const HTL_YAW = Math.atan2(HTL_IN[0] - S.hongtianlei.x, HTL_IN[1] - S.hongtianlei.z)
 const HTL_EXIT: XZ = (() => { const p = localToWorld(S.hongtianlei.x, S.hongtianlei.z, HTL_YAW, -4.8, 5.2); return [p.x, p.z] })()
 const JOURNEY_IN: XZ = [S.magicalJourney.x + 8, S.magicalJourney.z]
-const JOURNEY_FROM = P(272.5, -114.4)
+/** 梦幻旅程入口支路接 r12 坡道脚（= core/paths 支路；原接点在梦幻高地南缘台面上，翻 3 m 坡道南肩）。 */
+const JOURNEY_FROM = P(295.6, -54.5)
 /** 梦幻旅程出口：假立面左门外（局部 (−8.2, 8.0)，朝向 = 占地 rot，与 legacy 同系），下车往支路端走 6 m。 */
 const JOURNEY_EXIT: XZ = (() => { const s = S.magicalJourney; const p = localToWorld(s.x, s.z, s.rot ?? 0, -8.2, 8.0); return [p.x, p.z] })()
 const RAFT_IN: XZ = [S.raftStation.x + 8, S.raftStation.z]

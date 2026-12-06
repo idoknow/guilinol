@@ -55,7 +55,6 @@ export const CONTENT_PREFIX: readonly string[] = [
   'mld-avatar',
   'mld-return-bus',
   'mld-cloth',
-  'mld-night',
   'mld-neon',
   'mld-chase',
   'mld-signs',

@@ -22,7 +22,8 @@ import type {
   MldZoneId,
 } from './contract.ts'
 import { PLAN, PLAN_ENABLED, zoneOfPlan } from './park/plan.ts'
-import { insideRing } from './park/survey.ts'
+import { RAMP_RUN, RELIEF_PADS, WALL_RUN, onStairApron, padEdgeSegments, reliefHeight, reliefMark } from './park/relief.ts'
+import { insideRing, ringBounds, type XZ } from './park/survey.ts'
 import { HILL, groundHeight, groundSlope, inParkRings, isWaterAt } from './park/terrain.ts'
 
 /** 脚底离水陆岸线的最小余量（米，另加人体半径）。 */
@@ -243,6 +244,127 @@ function getExtraGrid(list: readonly MldObstacle[]): ObstacleGrid | null {
   return built
 }
 
+// ── V2-E 台地挡土墙（压顶段 = 盒障碍；landscape 压顶矮墙同一张表） ─────────
+
+/** 一段挡土墙：a–b 在台地边线上，(nx, nz) 指向台外（墙脚方向）。 */
+export interface ReliefWall {
+  readonly a: XZ
+  readonly b: XZ
+  readonly nx: number
+  readonly nz: number
+  readonly pad: string
+}
+
+/** 压顶矮墙内侧面离台地边线（m，= landscape PARAPET_IN + PARAPET_T / 2）：盒障碍从这里起往台外盖满整条墙坡。 */
+export const RELIEF_WALL_INNER = 0.48
+/** 压顶矮墙高 / 厚（米）：内侧面贴 RELIEF_WALL_INNER；landscape 渲染、player 镜头落点同一组值。 */
+export const RELIEF_PARAPET_H = 0.62
+export const RELIEF_PARAPET_T = 0.36
+/** 施工高差（不含自然起伏）坡度超过该值即「墙面」：坡道口两肩、拐角楔、临水墙段都靠它挡（1:12 坡道 0.083、台阶另算）。 */
+export const RELIEF_MAX_SLOPE = 0.45
+/** 施工高差低于该值的坡肩（坡道舌尖两侧的脚踝高土埂）不算墙。 */
+const RELIEF_LOW = 0.5
+
+let reliefWallCache: readonly ReliefWall[] | null = null
+let reliefObstacleCache: readonly MldObstacle[] | null = null
+let reliefGridCache: ObstacleGrid | null = null
+
+function insideStatic(x: number, z: number, r: number): boolean {
+  const cand = queryGrid(getStaticGrid(), x, z, r)
+  for (let i = 0; i < cand.length; i++) if (obstaclePush(MLD_OBSTACLES[cand[i]], x, z, r)) return true
+  return false
+}
+
+/**
+ * 台地挡土墙段（压顶矮墙渲染与碰撞同源）：padEdgeSegments（已留坡道口 / 台阶口 / 桥头）再去掉
+ * 临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段。
+ */
+export function reliefWalls(): readonly ReliefWall[] {
+  if (reliefWallCache) return reliefWallCache
+  const out: ReliefWall[] = []
+  for (const seg of padEdgeSegments()) {
+    const pad = RELIEF_PADS.find(p => p.id === seg.pad)
+    if (!pad) continue
+    const [ax, az] = seg.a
+    const [bx, bz] = seg.b
+    const len = Math.hypot(bx - ax, bz - az)
+    if (len < 0.2) continue
+    let nx = -(bz - az) / len
+    let nz = (bx - ax) / len
+    const mx = (ax + bx) / 2
+    const mz = (az + bz) / 2
+    if (insideRing(pad.ring, mx + nx * 0.5, mz + nz * 0.5)) {
+      nx = -nx
+      nz = -nz
+    }
+    if (isWaterAt(mx, mz) || isWaterAt(mx + nx * 3, mz + nz * 3)) continue
+    if (insideStatic(mx, mz, 0.8)) continue
+    if (groundHeight(mx - nx * 0.3, mz - nz * 0.3) - groundHeight(mx + nx * 5, mz + nz * 5) < 0.8) continue
+    out.push({ a: seg.a, b: seg.b, nx, nz, pad: seg.pad })
+  }
+  reliefWallCache = out
+  return out
+}
+
+/** 每段挡土墙一个有向盒：沿边 hw = 半段长 + 0.05（相邻段搭接、拐角不漏），横向从压顶内侧盖到墙脚（WALL_RUN）。 */
+export function reliefObstacles(): readonly MldObstacle[] {
+  if (reliefObstacleCache) return reliefObstacleCache
+  const off = (WALL_RUN - RELIEF_WALL_INNER) / 2
+  const hd = (WALL_RUN + RELIEF_WALL_INNER) / 2
+  reliefObstacleCache = reliefWalls().map(w => {
+    const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+    const ux = (w.b[0] - w.a[0]) / len
+    const uz = (w.b[1] - w.a[1]) / len
+    return {
+      kind: 'box' as const,
+      x: (w.a[0] + w.b[0]) / 2 + w.nx * off,
+      z: (w.a[1] + w.b[1]) / 2 + w.nz * off,
+      hw: len / 2 + 0.05,
+      hd,
+      rot: Math.atan2(-uz, ux),
+      label: `relief-wall:${w.pad}`,
+    }
+  })
+  return reliefObstacleCache
+}
+
+function getReliefGrid(): ObstacleGrid {
+  if (!reliefGridCache) reliefGridCache = buildObstacleGrid(reliefObstacles())
+  return reliefGridCache
+}
+
+let reliefBoundsCache: readonly { minX: number; maxX: number; minZ: number; maxZ: number }[] | null = null
+function reliefBounds(): readonly { minX: number; maxX: number; minZ: number; maxZ: number }[] {
+  if (reliefBoundsCache) return reliefBoundsCache
+  reliefBoundsCache = RELIEF_PADS.map(p => {
+    const b = ringBounds(p.ring)
+    const reach = (p.top - p.base) * RAMP_RUN + 1
+    return { minX: b.minX - reach, maxX: b.maxX + reach, minZ: b.minZ - reach, maxZ: b.maxZ + reach }
+  })
+  return reliefBoundsCache
+}
+
+/**
+ * 施工高差的墙面（挡土墙坡、坡道口两肩、拐角楔）：只看 reliefHeight（自然起伏不算），台阶与火山台层不算。
+ * 盒障碍挡住整段墙；这里兜住没压顶的地方（坡道肩、临水墙段），寻路 / 排队规划走 walkable 同一判据。
+ */
+export function reliefWallAt(x: number, z: number): boolean {
+  let near = false
+  for (const b of reliefBounds()) {
+    if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+      near = true
+      break
+    }
+  }
+  if (!near || reliefMark(x, z) !== 1) return false
+  const h0 = reliefHeight(x, z)
+  if (h0 < RELIEF_LOW || onStairApron(x, z, h0)) return false
+  const h = 0.25
+  const gx = reliefHeight(x + h, z) - reliefHeight(x - h, z)
+  const gz = reliefHeight(x, z + h) - reliefHeight(x, z - h)
+  return Math.hypot(gx, gz) / (2 * h) > RELIEF_MAX_SLOPE
+}
+
 function cellIndices(grid: ObstacleGrid, cx: number, cz: number): readonly number[] {
   if (cx < grid.minI || cx > grid.maxI || cz < grid.minJ || cz > grid.maxJ) return EMPTY_IDX
   return grid.cells.get(cellKey(cx, cz)) ?? EMPTY_IDX
@@ -383,6 +505,9 @@ export function pushOutObstacles(x: number, z: number, r: number = MLD_PLAYER.ra
     const p1 = pushOutList(MLD_OBSTACLES, staticGrid, px, pz, r)
     px = p1.x
     pz = p1.z
+    const pr = pushOutList(reliefObstacles(), getReliefGrid(), px, pz, r)
+    px = pr.x
+    pz = pr.z
     if (extra.length) {
       const p2 = pushOutList(extra, extraGrid, px, pz, r)
       px = p2.x
@@ -396,6 +521,12 @@ export function insideObstacle(x: number, z: number, r = 0, extra: MldExtraObsta
   const staticCand = queryGrid(getStaticGrid(), x, z, r)
   for (let i = 0; i < staticCand.length; i++) {
     const o = MLD_OBSTACLES[staticCand[i]]
+    if (obstaclePush(o, x, z, r)) return o.label
+  }
+  const relief = reliefObstacles()
+  const reliefCand = queryGrid(getReliefGrid(), x, z, r)
+  for (let i = 0; i < reliefCand.length; i++) {
+    const o = relief[reliefCand[i]]
     if (obstaclePush(o, x, z, r)) return o.label
   }
   if (!extra.length) return null
@@ -435,6 +566,7 @@ export function walkable(x: number, z: number, r: number = MLD_PLAYER.radius, ex
   if (insideObstacle(x, z, r * 0.92, extra)) return false
   if (deckAt(x, z)) return true
   if (!landOk(x, z)) return false
+  if (reliefWallAt(x, z)) return false
   if (onPad(x, z)) return true
   const c = SHORE_CLEAR + r
   for (const [ox, oz] of RING8) if (!landOk(x + ox * c, z + oz * c)) return false

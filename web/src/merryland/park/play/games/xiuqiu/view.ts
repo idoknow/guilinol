@@ -27,6 +27,9 @@ const SILK = CN.accent[2]
 const BALL = CN.accent[3]
 const WOOD = CN.roof[1]
 
+/** 旁听口（园区彩蛋只读）：场上此刻有没有开局。只写不读，不影响本游戏任何行为。 */
+export const xiuqiuTap = { live: false }
+
 export interface XiuqiuView {
   readonly group: THREE.Group
   readonly triangles: number
@@ -184,6 +187,7 @@ export function createXiuqiuView(toon: ToonSet, tier: MldTier, court: XiuqiuCour
     triangles: triangleCount(group),
     obstacles,
     step(game, dt) {
+      xiuqiuTap.live = !!game
       spin += dt * 7
       const b = game?.ball() ?? null
       const m = game?.mark() ?? null

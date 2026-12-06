@@ -17,7 +17,8 @@ import { createLocalLink } from '../../play/glol-link.ts'
 import flow from './flow.ts'
 import { createBoardEgg, drawRack } from './dress.ts'
 import { MOD_LABEL, RIDE_ID, chooseRack } from './layout.ts'
-import { SURF_HELM_CAM, surfCam, surfHelm, surfLive, surfView, type SurfDispatch } from './seat.ts'
+import { SURF_HELM_CAM, surfAim, surfCam, surfHelm, surfLive, surfView, type SurfDispatch } from './seat.ts'
+import { isWater } from '../../../collision.ts'
 import { createHaul, crewRate, layoutPearls, leanOf, SEED, targetOf, type Crew, type Haul, type HaulResult, type Pearl, type Route } from './haul.ts'
 import { buildRoute } from './route.ts'
 import { createHaulView, plaqueMatrix, type HaulView } from './view.ts'
@@ -77,6 +78,8 @@ function mount(ctx: ModCtx): ModInstance {
   const PM = new THREE.Matrix4()
   const EYE = new THREE.Vector3()
   const DIR = new THREE.Vector3()
+  /** 探针用：本模块 update 时那一帧的乘坐相机复本（帧末同船 NPC 座位还会调座位函数，事后读 surfView 可能是别的座位）。 */
+  const seen = { on: false, eye: new THREE.Vector3(), dir: new THREE.Vector3(0, 0, 1), aim: 0 }
   const riding = () => {
     const r = ctx.ride?.()
     return !!r && r.id === RIDE_ID && r.stage === 'ride'
@@ -88,6 +91,7 @@ function mount(ctx: ModCtx): ModInstance {
       built.view.dispose()
     }
     const route = buildRoute((u, out) => live.pose(u, 0, out))
+    live.aim()
     const pearls = layoutPearls(route, SEED)
     const view = createHaulView(ctx, route, pearls, targetOf(pearls.length))
     if (view.mesh) group.add(view.mesh)
@@ -132,7 +136,16 @@ function mount(ctx: ModCtx): ModInstance {
       next: h && h.on ? h.pearls.map((p, i) => ({ i, s: +p.s.toFixed(2), lat: +p.lat.toFixed(2) })).filter(p => h.owner[p.i] < 0 && p.s > h.s - 3).slice(0, 4) : [],
       helm: { ...surfHelm }, cam: { ...surfCam }, live: !!surfLive.current, last, visible: built?.view.mesh?.visible ?? false,
       budget: { dc: built?.view.mesh ? 1 : 0, tri: built?.view.tri ?? 0 },
+      view: viewState(),
     }
+  }
+  /** 乘坐相机复本的水平朝向（度）、这一帧视线修正（度）、视线中心前方 10 m 是否在水里。 */
+  const viewState = () => {
+    if (!seen.on) return null
+    const d = seen.dir
+    const l = Math.hypot(d.x, d.z) || 1
+    const r = (v: number) => +((v * 180) / Math.PI).toFixed(1)
+    return { yaw: r(Math.atan2(d.x, d.z)), aim: r(seen.aim), aimOn: surfAim.on, wet10: isWater(seen.eye.x + (d.x / l) * 10, seen.eye.z + (d.z / l) * 10) }
   }
   group.userData.haulState = haulState
   const verify = (() => {
@@ -142,7 +155,16 @@ function mount(ctx: ModCtx): ModInstance {
       return false
     }
   })()
-  if (verify) (globalThis as Record<string, unknown>).__mldSurf = { haulState }
+  if (verify) {
+    (globalThis as Record<string, unknown>).__mldSurf = {
+      haulState,
+      /** 视线修正开关：aim(false) 关、aim(true) 开、aim() 只读。 */
+      aim: (on?: boolean) => {
+        if (typeof on === 'boolean') surfAim.on = on
+        return surfAim.on
+      },
+    }
+  }
 
   return {
     group,
@@ -202,13 +224,19 @@ function mount(ctx: ModCtx): ModInstance {
         surfHelm.lat = haul.helm.lat
         surfHelm.roll = leanOf(haul.helm)
         // 灯格匾挂在乘坐相机左下（座位函数这一帧算好的相机复本）；没有（探针直调）就按船上拾珠机位、船向摆
-        if (surfView.on) plaqueMatrix(surfView.eye, surfView.dir, PM)
-        else {
+        seen.on = surfView.on
+        if (surfView.on) {
+          plaqueMatrix(surfView.eye, surfView.dir, PM)
+          seen.eye.copy(surfView.eye)
+          seen.dir.copy(surfView.dir)
+          seen.aim = surfView.aim
+        } else {
           live.boatPose(t, 0, M)
           plaqueMatrix(EYE.set(0, SURF_HELM_CAM.y, SURF_HELM_CAM.z).applyMatrix4(M), DIR.set(0, -Math.sin(SURF_HELM_CAM.pitch), Math.cos(SURF_HELM_CAM.pitch)).transformDirection(M), PM)
         }
         b.view.update(haul, PM, t)
       } else {
+        seen.on = false
         if (haul) endHaul()
         // landed 起机位缓回座位；回到 0 后座位函数与 V1 逐位一致
         if (surfCam.w > 0) {

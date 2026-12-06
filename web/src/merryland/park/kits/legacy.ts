@@ -9,7 +9,7 @@ import type { Kit } from '../../kit.ts'
 import { ATLAS_RECT, atlasGeo, type AtlasKey } from '../atlas.ts'
 import { contactShadow, type ParkBuild, type SolidGroup } from '../build.ts'
 import { roadDistance } from '../landscape.ts'
-import { groundHeight } from '../terrain.ts'
+import { groundHeight, groundMinUnder } from '../terrain.ts'
 
 // 片区只允许引 core/types · style/* · kits/* · L0 数据（ARCHITECTURE D1）：旧 ParkBuild 管线的入口统一从这里转出。
 export { ATLAS_RECT, atlasGeo, atlasRemap, type AtlasKey } from '../atlas.ts'
@@ -64,6 +64,11 @@ export function world(p: Place, lx: number, lz: number): MldXZ {
   return localToWorld(p.x, p.z, p.ry, lx, lz)
 }
 
+/** 占地局部矩形（place 局部系，中心 (cx, cz)、半宽 hw / 半深 hd）里渲染地面比锚点低多少（≥ 0，m）：台基 / 底座落在台边放坡上时按这个下探。 */
+export function sinkUnder(p: Place, hw: number, hd: number, cx = 0, cz = 0, step = 1): number {
+  return Math.max(0, p.y - groundMinUnder(p.x, p.z, p.ry, hw, hd, cx, cz, step))
+}
+
 export function glow(p: Place, lx: number, ly: number, lz: number, color = WARM, size = 1.2): void {
   const w = world(p, lx, lz)
   p.b.glows.add(w.x, p.y + ly * (p.ky ?? 1), w.z, color, size, Math.abs(lx * 0.37 + lz * 0.11) % 1)
@@ -115,19 +120,8 @@ export function winRow(p: Place, n: number, span: number, ly: number, lz: number
 }
 
 /** 圆形 / 无朝向占地：朝最近园路（16 向采样 reach 米外离园路最近的方向）。 */
-export function faceRoad(x: number, z: number, reach: number): number {
-  let best = 0
-  let bestD = Infinity
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2
-    const d = roadDistance(x + Math.sin(a) * reach, z + Math.cos(a) * reach, 60)
-    if (d < bestD - 1e-3) {
-      bestD = d
-      best = a
-    }
-  }
-  return best
-}
+// 纯数据实现在 dress/park-roads.ts（迷宫规划预占的魔术城堡盒同用这一朝向）。
+export { faceRoad } from '../dress/park-roads.ts'
 
 /** 盒形占地：rot 与 rot + π 是同一碰撞盒，取正面离园路更近的那个。 */
 export function frontToRoad(x: number, z: number, rot: number, hd: number): number {

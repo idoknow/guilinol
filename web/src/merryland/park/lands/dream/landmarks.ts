@@ -21,7 +21,7 @@ import { GOLD, bm, faceRoad, frontToRoad, glow, place, shade, sign, world, type 
 import { nearestOnPaths } from '../placing.ts'
 import type { XZ } from '../../survey.ts'
 import { castleSeat } from '../../rides/dream.castle/seat.ts'
-import { DREAM_SPEC } from './spec.ts'
+import { CASTLE_PLINTH, DREAM_SPEC } from './spec.ts'
 import { flyingTower, screamSwing, waterWorld } from './rides.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 
@@ -57,6 +57,9 @@ function dreamCastle(b: ParkBuild): void {
   const WALL_H = 5.0
   const BAL = 4.2
   const FZ = 5.8
+  // V2-E 城堡西墙兼城堡台西挡墙（relief dream-castle 西缘 x = 220）：西角塔 / 院墙落在台边放坡上，石基垫到台下地面（同压顶条石色）
+  const west = Math.cos(p.ry) >= 0 ? -1 : 1
+  k.block(0xb3a994, CASTLE_PLINTH.w, CASTLE_PLINTH.h, CASTLE_PLINTH.d, west * CASTLE_PLINTH.x, -CASTLE_PLINTH.h, CASTLE_PLINTH.z)
   // 庭院地坪
   k.block(0xe8dcc4, 13.0, 0.08, 7.6, 0, 0, 2.2)
   // ── 主楼（后排）：鹅黄墙 3 层 + 粉紫顶层 + 城垛 + 檐下扇贝；正面一楼拱门（暗）+ 两排卡通拱窗
