@@ -26,4 +26,9 @@ test('phones are skipped', () => {
   assert.ok(isMobileDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'))
   assert.ok(isMobileDevice(WIN, {mobile: true}))
   assert.ok(!isMobileDevice(WIN))
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+  assert.ok(isMobileDevice(MAC, null, false, 5), 'iPadOS desktop site with a trackpad is a tablet')
+  assert.ok(!isMobileDevice(MAC, null, false, 0), 'a real Mac is a desktop')
+  assert.ok(!isMobileDevice(WIN, null, true, 0), 'coarse-only without touch hardware stays desktop')
+  assert.ok(isMobileDevice(WIN, null, true, 10), 'touch-only device with desktop UA is skipped')
 })

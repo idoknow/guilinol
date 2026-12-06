@@ -38,7 +38,7 @@ mountMarkOverlay()
 // Playing requires a signed-in account (IDOK-99). Local test harnesses (Playwright on 127.0.0.1 with deep-link params) skip it.
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
 // IDOK-962: desktop browsers drawing on the CPU (硬件加速 off) get a settings guide before the title screen.
-if (!harness) maybeShowGpuGuide(params)
+if (!harness || params.get('gpucheck') === 'force') maybeShowGpuGuide(params)
 
 let engine: Promise<typeof import('./main')> | undefined
 const loadEngine = () =>

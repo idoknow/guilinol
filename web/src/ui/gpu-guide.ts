@@ -24,13 +24,14 @@ export function maybeShowGpuGuide(params: URLSearchParams = new URLSearchParams(
   const uaData = (navigator as Navigator & {userAgentData?: {brands?: {brand: string}[]; mobile?: boolean}}).userAgentData
   const coarseOnly = matchMedia('(pointer:coarse)').matches && !matchMedia('(any-pointer:fine)').matches
   if (!force) {
-    // Automated browsers (Playwright on SwiftShader) and phones (no such switch) never see it.
-    if (navigator.webdriver || isMobileDevice(navigator.userAgent, uaData, coarseOnly)) return null
+    // Automated browsers (Playwright on SwiftShader) and phones / tablets (no such switch) never see it.
+    if (navigator.webdriver || isMobileDevice(navigator.userAgent, uaData, coarseOnly, navigator.maxTouchPoints ?? 0)) return null
     if (store(() => localStorage, MUTE_KEY) || store(() => sessionStorage, SEEN_KEY)) return null
   }
   const probe = force ? {verdict: 'software' as const, renderer: ''} : probeGpu()
   if (probe.verdict === 'hardware') return probe
-  store(() => sessionStorage, SEEN_KEY, '1')
+  // A forced preview must not hide the real check later in this tab.
+  if (!force) store(() => sessionStorage, SEEN_KEY, '1')
   show(probe, detectBrowser(navigator.userAgent, uaData))
   return probe
 }
@@ -38,19 +39,22 @@ export function maybeShowGpuGuide(params: URLSearchParams = new URLSearchParams(
 function show(probe: GpuProbe, browser: ReturnType<typeof detectBrowser>) {
   const guide = browserGuide(browser)
   const card = document.createElement('dialog')
-  card.className = 'gpu-guide'
+  card.className = 'ui-panel gpu-guide'
+  card.tabIndex = -1
   card.setAttribute('aria-labelledby', 'gpu-guide-title')
   card.dataset.verdict = probe.verdict
   const why = probe.verdict === 'none'
     ? '浏览器现在没法调用显卡（WebGL 不可用），3D 城市可能打不开。多数是因为关掉了「硬件加速」。'
     : '浏览器正在用 CPU 代替显卡画 3D 画面，会非常卡（通常每秒只有几帧）。多数是因为关掉了「硬件加速」。'
   card.innerHTML = `
-<div class="gpu-guide-head"><span class="gpu-guide-seal" aria-hidden="true">显</span><h2 id="gpu-guide-title">打开硬件加速，画面才流畅</h2></div>
+<header class="gpu-guide-head"><span class="gpu-guide-seal" aria-hidden="true">显</span><h2 id="gpu-guide-title">打开硬件加速，画面才流畅</h2></header>
+<div class="gpu-guide-body">
 <p class="gpu-guide-why"></p>
 <ol></ol>
 <div class="gpu-guide-url" hidden><input readonly aria-label="设置页地址"><button type="button" class="ui-btn ui-btn--line" data-act="copy">复制</button></div>
 <p class="gpu-guide-note"></p>
-<div class="gpu-guide-actions"><button type="button" class="ui-btn ui-btn--ghost" data-act="mute">不再提示</button><button type="button" class="ui-btn ui-btn--paper" data-act="ok" autofocus>知道了</button></div>`
+</div>
+<footer class="gpu-guide-actions"><button type="button" class="ui-btn ui-btn--ghost" data-act="mute">不再提示</button><button type="button" class="ui-btn ui-btn--paper" data-act="ok">知道了</button></footer>`
   card.querySelector('.gpu-guide-why')!.textContent = why
   const list = card.querySelector('ol')!
   for (const step of guide.steps) list.append(Object.assign(document.createElement('li'), {textContent: step}))
@@ -74,10 +78,16 @@ function show(probe: GpuProbe, browser: ReturnType<typeof detectBrowser>) {
       copy.textContent = ok ? '已复制' : '请手动复制'
     })
   }
-  const close = () => { card.close(); card.remove() }
+  // safeShowModal falls back to the open attribute where <dialog> is not native; close() may not exist there.
+  const close = () => {
+    try { if (typeof card.close === 'function' && card.open) card.close() } catch { /* fallback below */ }
+    card.removeAttribute('open')
+    card.remove()
+  }
   card.querySelector('[data-act=ok]')!.addEventListener('click', close)
   card.querySelector('[data-act=mute]')!.addEventListener('click', () => { store(() => localStorage, MUTE_KEY, '1'); close() })
   card.addEventListener('close', () => card.remove())
   document.body.append(card)
   safeShowModal(card)
+  card.focus({preventScroll: true})
 }

@@ -17,12 +17,11 @@ const SOFTWARE_RENDERER = /swiftshader|basic render|llvmpipe|softpipe|software (
 
 export const isSoftwareRenderer = (renderer: string) => SOFTWARE_RENDERER.test(renderer)
 
-type GL = WebGLRenderingContext | WebGL2RenderingContext
+type GL = WebGL2RenderingContext
+// three ≥ r163 renders with WebGL 2 only, so a browser that offers just WebGL 1 counts as 'none'.
 const context = (canvas: HTMLCanvasElement, caveat: boolean): GL | null => {
   const opts = {failIfMajorPerformanceCaveat: caveat, antialias: false, depth: false, stencil: false, powerPreference: 'high-performance' as const}
-  try {
-    return (canvas.getContext('webgl2', opts) as WebGL2RenderingContext | null) ?? (canvas.getContext('webgl', opts) as WebGLRenderingContext | null)
-  } catch { return null }
+  try { return canvas.getContext('webgl2', opts) as GL | null } catch { return null }
 }
 const release = (gl: GL | null) => { try { gl?.getExtension('WEBGL_lose_context')?.loseContext() } catch { /* ignore */ } }
 
@@ -68,12 +67,15 @@ export function detectBrowser(ua: string, uaData?: UAData | null): BrowserId {
   return 'other'
 }
 
-/** Phones and tablets have no hardware-acceleration switch; the guide is desktop-only. */
-export function isMobileDevice(ua: string, uaData?: UAData | null, coarseOnly = false): boolean {
+/** Phones and tablets have no hardware-acceleration switch; the guide is desktop-only.
+ *  `coarseOnly`: the page sees only coarse pointers; `maxTouchPoints`: navigator.maxTouchPoints. */
+export function isMobileDevice(ua: string, uaData?: UAData | null, coarseOnly = false, maxTouchPoints = 0): boolean {
   if (uaData?.mobile) return true
   if (/Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(ua)) return true
-  // iPadOS reports a Mac UA; it has touch and no fine pointer.
-  return coarseOnly
+  // iPadOS "desktop site" sends a Mac UA, even with a mouse or trackpad attached; real Macs report no touch points.
+  if (/Macintosh/i.test(ua) && maxTouchPoints > 1) return true
+  // Touch-only device with a desktop UA; a desktop without touch hardware is never skipped here.
+  return coarseOnly && maxTouchPoints > 0
 }
 
 export interface BrowserGuide {
