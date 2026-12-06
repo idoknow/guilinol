@@ -1,5 +1,5 @@
 // IDOK-644 V2 暗部提亮（style/DARKLIFT-PLAN.md）：
-// - 移动档太阳方向改用宿主 atmo uSun（同 core/park.ts placeSun 兜底与仰角下限），解决城台临水矮墙等竖直面在移动档落全影档；
+// - 移动档太阳由 core/park.ts placeSun → style/sun.ts aimSun 摆（同 mldSunDir 兜底与仰角下限），解决城台临水矮墙等竖直面在移动档落全影档；根治后着色器兜底宏 MLD_SUN_ATMO 多余已删，测试 2 同步改为验证双档均不含该宏；
 // - 疯狂秋千青花凉棚底（双档同区）朝下面取消檐底压暗并提升天光；
 // - 梦幻旅程馆内（仅移动档）太阳置遮挡（sh = 0，等同桌面阴影贴图结果）并补天光；
 // - 桌面档非凉棚区片元数学与参数快照逐项不变。
@@ -165,7 +165,7 @@ test('1. 桌面快照不变：MLD_TOON / MLD_SHADE / MLD_TOON_RAMP 与原值逐�
   })
 })
 
-test('2. 着色器宏分档：桌面档不含 MLD_SUN_ATMO / MLD_INDOOR / uSun，移动档全含；两档同含凉棚区与不同缓存键', () => {
+test('2. 着色器宏分档：两档均不含 MLD_SUN_ATMO / uSun，仅移动档含 MLD_INDOOR；两档同含凉棚区与不同缓存键', () => {
   const dSet = createToonSet('desktop')
   const mSet = createToonSet('mobile')
   const dMat = dSet.slot('toon')
@@ -175,22 +175,20 @@ test('2. 着色器宏分档：桌面档不含 MLD_SUN_ATMO / MLD_INDOOR / uSun�
   const dActive = activeMldGlsl(dFrag)
   const mActive = activeMldGlsl(mFrag)
 
-  assert.doesNotMatch(dFrag, /#define MLD_SUN_ATMO\b/)
-  assert.doesNotMatch(dFrag, /#define MLD_INDOOR\b/)
-  assert.doesNotMatch(dActive, /\bMLD_SUN_ATMO\b/)
-  assert.doesNotMatch(dActive, /\bMLD_INDOOR\b/)
-  assert.doesNotMatch(dActive, /uniform\s+vec3\s+uSun\b/)
-
-  assert.match(mFrag, /#define MLD_SUN_ATMO\b/)
-  assert.match(mFrag, /#define MLD_INDOOR\b/)
-  assert.match(mActive, /\bMLD_SUN_ATMO\b/)
-  assert.match(mActive, /\bMLD_INDOOR\b/)
-  assert.match(mActive, /uniform\s+vec3\s+uSun;/)
-
-  for (const [label, frag] of [['desktop', dFrag], ['mobile', mFrag]]) {
+  for (const [label, frag, active] of [['desktop', dFrag, dActive], ['mobile', mFrag, mActive]]) {
+    assert.doesNotMatch(frag, /#define MLD_SUN_ATMO\b/, `${label} 不应含 #define MLD_SUN_ATMO`)
+    assert.doesNotMatch(active, /\bMLD_SUN_ATMO\b/, `${label} 活动代码不应含 MLD_SUN_ATMO`)
+    assert.doesNotMatch(frag, /uniform\s+vec3\s+uSun\b/, `${label} 不应含 uniform vec3 uSun`)
+    assert.doesNotMatch(active, /uniform\s+vec3\s+uSun\b/, `${label} 活动代码不应含 uniform vec3 uSun`)
     assert.match(frag, /#define MLD_UNDER_K\b/, `${label} 应含 MLD_UNDER_K`)
     assert.match(frag, /mldInZone\(/, `${label} 应含 mldInZone(`)
   }
+
+  assert.doesNotMatch(dFrag, /#define MLD_INDOOR\b/)
+  assert.doesNotMatch(dActive, /\bMLD_INDOOR\b/)
+  assert.match(mFrag, /#define MLD_INDOOR\b/)
+  assert.match(mActive, /\bMLD_INDOOR\b/)
+
   assert.notEqual(dMat.customProgramCacheKey(), mMat.customProgramCacheKey())
 })
 

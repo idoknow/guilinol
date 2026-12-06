@@ -7,7 +7,8 @@
  * - 天光：HemisphereLight 辐照 × 天 / 地色偏 × 影色（#5B5F9A，按受光档淡出）× AO（檐底、墙脚 0.5 m、可选 aAO 顶点通道）；
  * - 菲涅尔墨线：掠射角向墨色混合（水平面除外）；夜灯槽：自发光 = 顶点色 × 共享 uMldNight（ToonSet.setNight 每次入夜进度变化写一次，
  *   night / +pat / +ao / +pat+ao 四个变体同时生效；make() 出的专用夜光材质仍用各自的 emissiveIntensity）；
- * - 暗部提亮（IDOK-644 V2，见 style/DARKLIFT-PLAN.md）：移动档太阳改读宿主 atmo uSun（同 placeSun 仰角口径），双档凉棚底免檐底压暗并提天光，移动档馆内太阳置遮挡并补天光。
+ * - 暗部提亮（IDOK-644 V2，见 style/DARKLIFT-PLAN.md）：双档凉棚底免檐底压暗并提天光，移动档馆内太阳置遮挡并补天光。
+ *   移动档太阳方向由 core/park.ts placeSun → style/sun.ts aimSun 摆（同桌面口径），着色器不再另算。
  *
  * 宿主 installAtmosphere() 接管了 Material.prototype.onBeforeCompile（共享雾 / 大气 uniform），这里先链式调用再注入。
  * 缺属性不依赖 defaultAttributeValues（WebGL 通用顶点属性值是全局状态，会被别的程序改写）：按几何实际属性取变体，
@@ -45,7 +46,7 @@ export function detectTier(): MldTier {
   return coarse ? 'mobile' : 'desktop'
 }
 
-/** 移动档太阳方向（世界空间，单位向量）：同 park.ts placeSun 口径；out 复用，零分配。 */
+/** 太阳方向（世界空间，单位向量）：同 park.ts placeSun 口径（移动档 style/sun.ts aimSun 直接用它摆光源）；out 复用，零分配。 */
 export function mldSunDir(src: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
   out.set(src.x, src.y, src.z)
   if (!(out.lengthSq() > 1e-8)) out.set(MLD_SUN_FALLBACK[0], MLD_SUN_FALLBACK[1], MLD_SUN_FALLBACK[2])
@@ -276,9 +277,6 @@ varying float vMldAO;
 #ifdef MLD_NIGHT_SHARED
 uniform float uMldNight;
 #endif
-#ifdef MLD_SUN_ATMO
-uniform vec3 uSun;
-#endif
 #define MLD_LUMA vec3( 0.2126, 0.7152, 0.0722 )
 ${MLD_GLSL_NOISE}
 ${FRAG_PATTERNS}
@@ -317,25 +315,12 @@ void RE_Direct_MldToon( const in IncidentLight directLight, const in vec3 geomet
     reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor );
     return;
   }
-  float mldNL = dotNL;
-#ifdef MLD_SUN_ATMO
-  {
-    vec3 s = dot( uSun, uSun ) > 1e-8 ? normalize( uSun ) : normalize( MLD_SUN_FB );
-    if ( s.y < MLD_SUN_MIN_Y ) {
-      float h = max( length( s.xz ), 1e-5 );
-      float k = sqrt( 1.0 - MLD_SUN_MIN_Y * MLD_SUN_MIN_Y ) / h;
-      s = vec3( s.x * k, MLD_SUN_MIN_Y, s.z * k );
-    }
-    vec3 sv = normalize( ( viewMatrix * vec4( s, 0.0 ) ).xyz );
-    mldNL = saturate( dot( geometryNormal, sv ) );
-  }
-#endif
   float peak = max( max( sunColor.r, sunColor.g ), max( sunColor.b, 1e-5 ) );
   float sh = clamp( max( max( directLight.color.r, directLight.color.g ), directLight.color.b ) / peak, 0.0, 1.0 );
 #ifdef MLD_INDOOR
   sh *= 1.0 - mldInZone( vMldW, MLD_IN_C, MLD_IN_U, MLD_IN_H, MLD_IN_Y );
 #endif
-  float band = mldRamp( mldNL * sh );
+  float band = mldRamp( dotNL * sh );
   mldLit = clamp( band / MLD_R_LIT, 0.0, 1.0 );
   reflectedLight.directDiffuse += band * sunColor * BRDF_Lambert( material.diffuseColor );
 }
@@ -525,9 +510,6 @@ export function createToonMaterial(tier: MldTier, opts: ToonOptions, shared: Too
   }
   const mobileDefs = tier === 'mobile'
     ? [
-      '#define MLD_SUN_ATMO',
-      `#define MLD_SUN_MIN_Y ${glslFloat(MLD_SUN_MIN_Y)}`,
-      `#define MLD_SUN_FB ${glslVec3(MLD_SUN_FALLBACK)}`,
       '#define MLD_INDOOR',
       ...zoneDefines('MLD_IN', MLD_INDOOR_MOBILE.zone),
       `#define MLD_IN_K ${glslFloat(MLD_INDOOR_MOBILE.k)}`,
