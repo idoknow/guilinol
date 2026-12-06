@@ -54,9 +54,22 @@
 
 ## 遗留
 
-1. 下客（unseating）是框架从座位直线插值到下客点（左前出站台阶外 214.48, −24.45），会穿座架护杠 / 站台栏；seat 回调管不到这一段。需要框架给 `RideFlowConfig` 加下客走位钩子（如 `unseatPath?(slot, from) => XZY[]`，`ride-flow.ts` `unseating` 分支按折线走），属共享文件，未改（与海盗船遗留 1 同一需求）。
-2. 上座点（框架推导）在台面上（离塔心 3.5 m），`load` 阶段站姿眼位按地面算（`floorAt` 不认站台），按 F 前人物脚陷进 0.6 m 台面；上座点挪到台阶前会落在支路端路面、闸生成不出来。需要框架给 load 点加站台高（如 `RideFlowConfig.loadY`）或让 `floorAt` 认片区站台，属共享文件，未改。
+1. ~~下客（unseating）是框架从座位直线插值到下客点（左前出站台阶外 214.48, −24.45），会穿座架护杠 / 站台栏；seat 回调管不到这一段。需要框架给 `RideFlowConfig` 加下客走位钩子（如 `unseatPath?(slot, from) => XZY[]`，`ride-flow.ts` `unseating` 分支按折线走），属共享文件，未改（与海盗船遗留 1 同一需求）。~~ V2 已做，见下。
+2. ~~上座点（框架推导）在台面上（离塔心 3.5 m），`load` 阶段站姿眼位按地面算（`floorAt` 不认站台），按 F 前人物脚陷进 0.6 m 台面；上座点挪到台阶前会落在支路端路面、闸生成不出来。需要框架给 load 点加站台高（如 `RideFlowConfig.loadY`）或让 `floorAt` 认片区站台，属共享文件，未改。~~ V2 已做，见下。
 3. 桌面空座只有 6 个（其余 10 座有假人），capacity 16：同批超过 6 人时按座表取模，会与别人 / 假人同座。要多人坐满需片区按在线人数让出假人座（改 `hongtianlei()` 的 `seat()`，V2）。
 4. 出口闸与上客闸都在支路端，相距约 2 m（spec.exit 设计就是左前出站台阶回到入口支路端）；V1 未改动线方向。
-5. 环绕视角（C）初始落在塔身里：`ride-camera.ts` 把相机放在「座位朝向的正后方 orbitM」，轰天雷座位朝外、背后就是塔，7 m 退到塔芯里，开 C 第一眼被塔身挡住（拖动视角可转出来）。需要框架给 `RideFlowConfig.camera` 加 `orbitYaw?: number`（环绕初始偏角，本项目填 π，从座位正前方看人和塔），`ride-camera.ts` 切环绕时 `player.yaw = baseYaw() + (cfg.orbitYaw ?? 0)`；属共享文件，未改。
+5. ~~环绕视角（C）初始落在塔身里：`ride-camera.ts` 把相机放在「座位朝向的正后方 orbitM」，轰天雷座位朝外、背后就是塔，7 m 退到塔芯里，开 C 第一眼被塔身挡住（拖动视角可转出来）。需要框架给 `RideFlowConfig.camera` 加 `orbitYaw?: number`（环绕初始偏角，本项目填 π，从座位正前方看人和塔），`ride-camera.ts` 切环绕时 `player.yaw = baseYaw() + (cfg.orbitYaw ?? 0)`；属共享文件，未改。~~ V2 已做（见 `cam.ts htlOrbitYaw`）。
 6. 截图里的「排队中」是闸口阶段（截图时迷宫里没有 NPC 排队），满队列下的数字没有单测。
+
+## V2 上下客框架（12-06）
+
+| 项 | 文件 | 说明 |
+| --- | --- | --- |
+| 下座走线 | `seat.ts` `htlUnseatPath` | 绑定塔 `rest` / `lift` / `desk` 与 `lastT`，停稳眼位起走：前排 `(x, SEAT_D+0.45) → (x, 3.05)`；左侧 `(-(SEAT_D+0.45), z) → (-3.15, z) → (-3.15, 2.6)`；右侧 `(SEAT_D+0.45, z) → (3.15, z) → (3.15, 2.2) → (2.6, 2.85)` 绕开 U 框角柱，离右前上客引道两栏交点 (≈3.0, 3.0) ≥ 0.4 m；公共尾段 `STAIR_TOP (-3.2, 3.2) → STAIR_EDGE (-3.39, 3.39) → STAIR_FOOT (-3.85, 3.85) → HTL_UNSEAT_EXIT` |
+| 台面高 `h` / `loadY` | `flow.ts`、`seat.ts` | `flow.loadY = 0.6`（`= HTL_DECK`）；下座台面段到 `STAIR_EDGE` 为 `h = 0.6`，`STAIR_FOOT` 与末点 `h = 0`；上座走位 `htlBoardLocal` 首点眼高抬至 `HTL_DECK + 1.6` |
+| E0 与接线 | `seat.ts`、`index.ts` | 导出 `HTL_UNSEAT_EXIT = [214.4766, -24.4461]`（镜像围合 `exitPath[0]`）；`index.ts` 并入 `flow.unseatPath = htlUnseatPath` |
+| 单测 | `unseat.test.mjs` | 未绑定返回 `null`、`loadY === HTL_DECK`、双档 16 座跑 `checkUnseat`（八角台沿 `r = 4.8` + 引道栏 `cross` 白名单），加验 `[4.65, 5.15]` 半径点仅从左前 `−π/4 ± 0.3` 下台、首尾高与确定性 |
+
+新遗留：
+
+1. 出站台阶脚 → 出口通道起点（`HTL_UNSEAT_EXIT`）要横穿上客引道（围合把出口放在引道东侧），单测以 `cross` 豁免 `flow:west.htl`；建议 `dress/enclosure` 规划时让出口通道从左前台阶直接朝西北出，或在引道栏上给出口留口。
