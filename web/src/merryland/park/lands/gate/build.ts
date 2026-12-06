@@ -17,6 +17,7 @@ import { PROP_COLORS, balloonStall, bench, flagPole, flowerbed, kiosk, lampPost,
 import { FENCE_TREE_RING_R, GATE_LAYOUT, GATE_QUEUE, GATE_QUEUE_YAW, GATE_SPEC, MASCOT_ROCK_K, fenceTreeSpots, gateRoadPoint } from './spec.ts'
 import { mazeYield } from '../../dress/queue-maze.ts'
 import { PROMENADE_CLEAR, PROMENADE_LAYOUT, PROMENADE_OBSTACLES } from './promenade.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const VERMILION = 0xb3231e
 const BEAM_RED = 0x9e2a22
@@ -138,11 +139,11 @@ function octTower(b: ParkBuild, k: Kit, lx: number): void {
     const sz = Math.cos(a)
     const r2 = 4.2 * ci + 0.04
     const w2 = localToWorld(g.x, g.z, g.yaw, lx + sx * r2, sz * r2)
-    b.neon.box(WARM, 0.9, 1.5 * GATE_H, 0.12, w2.x, 7.0 * GATE_H, w2.z, g.yaw + a)
+    b.neon.box(WINDOW_GLASS, 0.9, 1.5 * GATE_H, 0.12, w2.x, 7.0 * GATE_H, w2.z, g.yaw + a)
     if (sz > 0.3 && i !== 0) {
       const r1 = 5.1 * ci + 0.04
       const w1 = localToWorld(g.x, g.z, g.yaw, lx + sx * r1, sz * r1)
-      b.neon.box(WARM, 1.0, 1.9 * GATE_H, 0.12, w1.x, 1.6 * GATE_H, w1.z, g.yaw + a)
+      b.neon.box(WINDOW_GLASS, 1.0, 1.9 * GATE_H, 0.12, w1.x, 1.6 * GATE_H, w1.z, g.yaw + a)
     }
   }
   // 正面竖幅：底色 + 白圆日 + 黄波带 + 上下横杆（不拉伸画笔：日轮保持正圆，只按 GATE_H 抬位 / 加长底幅）
@@ -194,7 +195,7 @@ function turnstiles(b: ParkBuild, k: Kit): void {
       const wz = lz > 0 ? 1 : -1
       for (const wx of [-1.6, 0, 1.6]) {
         const w = gw(ox + wx, lz)
-        b.neon.box(0xfff0d0, 1.2, 1.1, 0.06, w.x, 1.75, w.z, MLD_PARK.gate.yaw)
+        b.neon.box(WINDOW_GLASS, 1.2, 1.1, 0.06, w.x, 1.75, w.z, MLD_PARK.gate.yaw)
       }
       b.sign.at(...gateAt()).geo(0xffffff, atlasGeo('tickets', 1.8), ox, 2.65, lz + wz * 0.02, wz > 0 ? 0 : Math.PI)
     }

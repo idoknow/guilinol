@@ -16,6 +16,7 @@ import { pandaSeat } from '../../rides/europe.panda/seat.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const CASTLE = MLD_LAND_TONES.europe.castle
 const WALL = CASTLE.wall
@@ -57,7 +58,7 @@ const MIRROR_X = [-0.95, 0, 0.95] as const
 function slit(p: Place, x: number, z: number, r: number, a: number, y: number): void {
   const sx = Math.sin(a)
   const cz = Math.cos(a)
-  p.neon.plane(WIN, 0.34, 0.85, x + sx * (r + 0.01), y, z + cz * (r + 0.01), a)
+  p.neon.plane(WINDOW_GLASS, 0.34, 0.85, x + sx * (r + 0.01), y, z + cz * (r + 0.01), a)
   p.k.box(CREAM, 0.6, 0.1, 0.18, x + sx * (r + 0.04), y - 0.48, z + cz * (r + 0.04), a)
 }
 
@@ -229,7 +230,7 @@ export function buildPandaCastle(b: ParkBuild): void {
     const tx = -FT_X
     const tz = FT_Z + FT_R - 0.05
     k.box(CREAM, 1.0, 1.25, 0.22, tx, 1.55, tz)
-    p.neon.box(0xffe7b0, 0.72, 0.62, 0.06, tx, 1.65, tz + 0.12)
+    p.neon.box(WINDOW_GLASS, 0.72, 0.62, 0.06, tx, 1.65, tz + 0.12)
     k.box(STONE, 1.05, 0.08, 0.3, tx, 1.24, tz + 0.16)
     k.box(BRICK, 1.2, 0.08, 0.5, tx, 2.32, tz + 0.22, 0, 0.35)
     glow(p, tx, 1.7, tz + 0.5, 0xffe2a8, 0.9)

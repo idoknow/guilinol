@@ -26,6 +26,7 @@ import { spinRestPsi, spinSeat } from '../../rides/china.spin/seat.ts'
 import shenmaFlow from '../../rides/china.shenma/flow.ts'
 import { shenmaSeat } from '../../rides/china.shenma/seat.ts'
 import { HALL_BASE } from '../../rides/china.shenma/layout.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -176,8 +177,8 @@ function booth(p: Place, x: number, y: number, z: number, ry: number, w: number,
   k.block(0xe8e2d4, w + 0.12, 0.12, d + 0.12, 0, h, 0)
   k.block(0x3a3a3e, w + 0.06, 0.16, d + 0.06, 0, 0, 0)
   const n = p.neon.at(x, y, z, ry)
-  n.plane(0xa6d4fa, w - 0.5, 0.75, 0, h * 0.64, d / 2 + 0.02)
-  for (const e of [-1, 1]) n.plane(0xa6d4fa, d - 0.5, 0.75, e * (w / 2 + 0.02), h * 0.64, 0, (e * PI) / 2)
+  n.plane(WINDOW_GLASS, w - 0.5, 0.75, 0, h * 0.64, d / 2 + 0.02)
+  for (const e of [-1, 1]) n.plane(WINDOW_GLASS, d - 0.5, 0.75, e * (w / 2 + 0.02), h * 0.64, 0, (e * PI) / 2)
   k.box(0x6a2a20, 0.72, 1.9, 0.05, 0, 0.95, -d / 2 - 0.02)
   k.box(0x3a3a3e, w - 0.3, 0.06, 0.4, 0, h * 0.64 - 0.42, d / 2 + 0.2)
   paintRoof(k, { ...hipShape(w + 0.7, d + 0.7, Math.max(0.3, w - d)), h: 0.7, curl: 0.22, flare: 0.15, thick: 0.1, rows: 1, cols: 3 }, roof, 0, h + 0.12, 0)
@@ -874,7 +875,7 @@ export function shenma(b: ParkBuild): void {
   }
   // 售票窗（嵌在正立面，不占门前空地）：金框 + 玻璃（夜亮）+ 石台 + 小雨搭
   k.plane(GOLD, 1.7, 1.4, -4.4, Y0 + 1.75, zF + 0.05)
-  p.neon.plane(0xa6d4fa, 1.4, 1.05, -4.4, Y0 + 1.8, zF + 0.08)
+  p.neon.plane(WINDOW_GLASS, 1.4, 1.05, -4.4, Y0 + 1.8, zF + 0.08)
   k.box(0x3a2a22, 0.05, 1.05, 0.06, -4.4, Y0 + 1.8, zF + 0.14)
   k.box(MARBLE_W, 1.9, 0.1, 0.5, -4.4, Y0 + 1.05, zF + 0.25)
   k.box(COL_RED, 2.0, 0.08, 0.75, -4.4, Y0 + 2.62, zF + 0.36, 0, 0.18)
@@ -925,7 +926,7 @@ export function shenma(b: ParkBuild): void {
   k.box(GOLD, RW, 0.06, 0.06, 0, Y0 + 1.2 + 0.95, ROW0 + 6.0 - 0.03)
   for (let j = 0; j < 4; j++) k.box(GOLD, 0.05, 0.95, 0.05, -RW / 2 + (j * RW) / 3, Y0 + 1.2 + 0.47, ROW0 + 6.0 - 0.03)
   for (const e of [-1, 1]) for (const z of [-5.5, -1.5, 2.5]) p.neon.plane(0xffc890, 0.3, 0.42, e * (xi - 0.04), Y0 + 3.2, z, (-e * PI) / 2)
-  p.neon.plane(0xfff6e0, 0.9, 0.5, -2.5, Y0 + H1 - 0.6, zfi - 0.03, PI)
+  p.neon.plane(WINDOW_GLASS, 0.9, 0.5, -2.5, Y0 + H1 - 0.6, zfi - 0.03, PI)
 
   shade(p, 22, 20)
   b.clear.push({ x: s.x, z: s.z, r: 14 })

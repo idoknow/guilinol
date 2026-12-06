@@ -197,3 +197,5 @@ export const WINDOW_PEAK_CAP = 0.95
 /** 台阶街店铺窗玻璃（neon 桶顶点色，sRGB）：入夜峰值 ≈ #F5C771 暖黄（线性最亮通道 0.914 < 0.95），跑马低谷 ≈ #E0B666；
  *  白天 × 0.62 ≈ #7D6536 深琥珀玻璃。双档同色。 */
 export const STAIR_WINDOW_GLASS = 0x9c7e45
+/** 全园夜窗玻璃（darklift2 普查：凡 neon 桶里的建筑窗 / 玻璃一律用它，口径同台阶街，入夜不截白）。 */
+export const WINDOW_GLASS = STAIR_WINDOW_GLASS

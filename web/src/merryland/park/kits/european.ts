@@ -16,6 +16,7 @@ import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { roofGeo, hipShape } from './chinese.ts'
 import { glow, win, type Kit, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 const PI = Math.PI
 /** 兜底色（调用方未传时）：金顶珠、尖针、铸铁、窗光。 */
@@ -23,7 +24,7 @@ const GOLD = 0xd9a53f
 const NEEDLE = 0x2a2e36
 const IRON = 0x1c1e22
 const LAMP = 0xfff0c8
-const WIN = 0xffe2a8
+const WIN = WINDOW_GLASS
 
 // ── 圆塔 + 圆锥顶 ───────────────────────────────────────────────────────
 

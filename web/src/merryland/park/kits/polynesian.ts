@@ -15,6 +15,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { glow, hip, shade, triGeo, type Kit, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -157,7 +158,7 @@ export function mintHip(k: Kit, roof: number, fascia: number, w: number, d: numb
  * 山花门廊：沿局部 z 伸出的双坡（脊沿 z）+ 正面白色山花三角 + 圆窗（neon）+ 薄荷封檐。
  * (x, y, z) = 前檐中点（y = 檐口高），深 len（向 −z 插进主屋顶），跨 span，脊高 h。
  */
-export function pediment(p: Place, roof: number, wall: number, trim: number, span: number, len: number, h: number, x: number, y: number, z: number, glass = 0xffe2a8): void {
+export function pediment(p: Place, roof: number, wall: number, trim: number, span: number, len: number, h: number, x: number, y: number, z: number, glass = WINDOW_GLASS): void {
   const k = p.k
   const cz = z - len / 2
   const tilt = Math.atan2(h, span / 2)
@@ -177,7 +178,7 @@ export function pediment(p: Place, roof: number, wall: number, trim: number, spa
 }
 
 /** 老虎窗：白窗身 + 窗（neon）+ 薄荷小双坡（脊沿 z）。(x, y, z) = 窗身底面中心，正面朝 +z。 */
-export function dormer(p: Place, roof: number, wall: number, w: number, h: number, d: number, x: number, y: number, z: number, glass = 0xffe2a8): void {
+export function dormer(p: Place, roof: number, wall: number, w: number, h: number, d: number, x: number, y: number, z: number, glass = WINDOW_GLASS): void {
   const k = p.k
   k.block(wall, w, h, d, x, y, z)
   p.neon.box(glass, w * 0.56, h * 0.62, 0.06, x, y + h * 0.5, z + d / 2 + 0.02)
@@ -194,7 +195,7 @@ export function dormer(p: Place, roof: number, wall: number, w: number, h: numbe
  * 屋脊八角小亭：白八角亭身 + 四面窗（neon）+ 薄荷攒尖 + 金宝顶。y = 屋脊高。返回顶高。
  * lite（移动档）：不出窗（neon 是全园常驻桶）。
  */
-export function cupola(p: Place, wall: number, roof: number, finial: number, r: number, h: number, x: number, y: number, z: number, glass = 0xffe2a8, lite = false): number {
+export function cupola(p: Place, wall: number, roof: number, finial: number, r: number, h: number, x: number, y: number, z: number, glass = WINDOW_GLASS, lite = false): number {
   const k = p.k
   k.cyl(wall, r * 1.1, r, 0.3, 8, x, y - 0.1, z, PI / 8)
   k.cyl(wall, r, r, h, 8, x, y + 0.2, z, PI / 8)
@@ -231,7 +232,7 @@ export function scallop(k: Kit, c: number, w: number, r: number, x: number, y: n
 }
 
 /** 薄荷百叶长窗：窗芯（neon，入夜暖亮）+ 白框 + 窗楣 + 两扇百叶（横条）。(x, y, z) = 窗心，贴局部 +z 面。 */
-export function louverWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, louver: number, glass = 0xffe2a8): void {
+export function louverWindow(p: Place, x: number, y: number, z: number, w: number, h: number, frame: number, louver: number, glass = WINDOW_GLASS): void {
   const k = p.k
   p.neon.box(glass, w, h, 0.05, x, y, z + 0.03)
   k.box(frame, w + 0.2, h + 0.2, 0.05, x, y, z)

@@ -13,6 +13,7 @@
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../core/types.ts'
 import { glow, type Kit, type Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 type P2 = readonly [number, number]
 
@@ -350,14 +351,14 @@ export function jingshe(p: Place, o: JingsheOpts): void {
   for (const ex of [-1, 1]) {
     const cx = ex * (o.hw / 2 + 0.55)
     k.box(o.trim, winW + 0.28, 1.95, 0.12, cx, 0.4 + 0.75 + 0.98, fz)
-    p.neon.box(0xffe2a8, winW, 1.65, 0.06, cx, 0.4 + 0.75 + 0.98, fz + 0.05)
+    p.neon.box(WINDOW_GLASS, winW, 1.65, 0.06, cx, 0.4 + 0.75 + 0.98, fz + 0.05)
     // 窗棂（竖分）
     for (const m of [-1, 0, 1]) k.box(o.trim, 0.06, 1.65, 0.05, cx + (m * winW) / 3, 0.4 + 0.75 + 0.98, fz + 0.09)
   }
   k.box(o.trim, 1.7, 2.5, 0.12, 0, 0.4 + 1.25, fz)
   k.box(0x3a1c14, 1.4, 2.3, 0.06, 0, 0.4 + 1.15, fz + 0.06)
   // 侧窗（后侧一排小窗）
-  for (const ez of [-1, 1]) p.neon.box(0xffe2a8, 0.9, 0.9, 0.06, ez * (o.hw + 0.04), 0.4 + 1.9, 0, Math.PI / 2)
+  for (const ez of [-1, 1]) p.neon.box(WINDOW_GLASS, 0.9, 0.9, 0.06, ez * (o.hw + 0.04), 0.4 + 1.9, 0, Math.PI / 2)
   xieshan(k, {
     w: W, d: D, h: Math.min(2.4, D * 0.38), overhang: o.overhang, curl: o.curl,
     paint: { tile: o.tile, under: o.under, ridge: o.ridge }, gable: o.trim, finial: o.ridge,

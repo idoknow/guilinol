@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { Bucket, Kit } from '../../kit.ts'
 import type { SeatFn } from '../life/seats.ts'
 import type { Place } from './legacy.ts'
+import { WINDOW_GLASS } from '../style/night.ts'
 
 const TAU = Math.PI * 2
 
@@ -47,7 +48,7 @@ export function booth(p: Place, x: number, z: number, ry: number, wall: number, 
   k.block(wall, 1.8, 2.3, 1.6, 0, 0.25, 0)
   k.cone(roof, 1.65, 0.9, 4, 0, 2.55, 0, Math.PI / 4)
   k.box(trim, 1.95, 0.14, 1.75, 0, 2.55, 0)
-  p.neon.at(x, y, z, ry).box(0xfff0c8, 1.3, 0.7, 0.06, 0, 1.75, 0.81)
+  p.neon.at(x, y, z, ry).box(WINDOW_GLASS, 1.3, 0.7, 0.06, 0, 1.75, 0.81)
   if (mobile) return
   k.box(trim, 1.4, 0.08, 0.3, 0, 1.25, 0.9)
   k.box(0x3a3a44, 0.9, 0.08, 0.35, 0, 1.2, 0.55)

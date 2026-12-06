@@ -23,6 +23,7 @@ import { buildPandaCastle } from './castle.ts'
 import { buildKartCircuit } from './kart-build.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { veniceSeat } from '../../rides/europe.venice/seat.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PAL = MLD_LAND_PALETTE.europe
 const PI = Math.PI
@@ -123,7 +124,7 @@ function yellowTower(b: ParkBuild, near: boolean): void {
       const k = p.k.at(Math.sin(f.a) * rr, H + 0.75, Math.cos(f.a) * rr, f.a)
       k.block(YELLOW, 0.95, 1.05, 1.3, 0, 0, 0.1)
       k.cone(SPIRE_GREY, 0.78, 0.75, 4, 0, 1.05, 0.1, PI / 4)
-      p.neon.at(Math.sin(f.a) * rr, H + 0.75, Math.cos(f.a) * rr, f.a).plane(0xffe2a8, 0.42, 0.55, 0, 0.5, 0.76)
+      p.neon.at(Math.sin(f.a) * rr, H + 0.75, Math.cos(f.a) * rr, f.a).plane(WINDOW_GLASS, 0.42, 0.55, 0, 0.5, 0.76)
     }
   }
   // 尖针三角旗

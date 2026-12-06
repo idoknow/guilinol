@@ -17,6 +17,7 @@ import { rideHeightK } from '../../life/ride-phase.ts'
 import { WARM, WHITE, WIN, frontToRoad, glow, place, shade, type ParkBuild } from '../../kits/legacy.ts'
 import { colonnade, cupola, dormer, louverWindow, mintHip, pediment, scallop, tapaBand } from '../../kits/polynesian.ts'
 import { pacificRides } from './rides.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PAL = MLD_LAND_PALETTE.pacific
 const PI = Math.PI
@@ -81,7 +82,7 @@ function islandHall(b: ParkBuild): void {
   k.box(WHITE, 2.5, 3.9, 0.1, 0, floor + 1.95, fz + 0.02)
   k.box(TEAK, 1.9, 2.8, 0.08, 0, floor + 1.4, fz + 0.08)
   k.box(TOTEM_BLACK, 0.04, 2.8, 0.04, 0, floor + 1.4, fz + 0.13)
-  p.neon.geo(WIN, new THREE.CircleGeometry(0.85, 8, 0, PI), 0, floor + 2.85, fz + 0.09)
+  p.neon.geo(WINDOW_GLASS, new THREE.CircleGeometry(0.85, 8, 0, PI), 0, floor + 2.85, fz + 0.09)
   // 六柱白回廊（中间开间是入口，不设栏）+ 额枋 tapa 橙黑三角纹饰带
   const colZ = hd - 0.5
   colonnade(k, WHITE, -hw + 1.4, hw - 1.4, 6, 4.6, 0.28, floor, colZ, [2])
@@ -102,7 +103,7 @@ function islandHall(b: ParkBuild): void {
     dormer(p, MINT, WHITE, 1.6, 1.3, 1.2, e * hw * 0.6, dy, dz)
   }
   // 屋脊八角小亭
-  cupola(p, WHITE, MINT, GOLD, 0.85, 1.2, 0, eaveY + roofH, 0, WIN, b.toon.tier !== 'desktop')
+  cupola(p, WHITE, MINT, GOLD, 0.85, 1.2, 0, eaveY + roofH, 0, WINDOW_GLASS, b.toon.tier !== 'desktop')
   glow(p, 0, 4.2, hd + 0.2, WARM, 1.2)
   shade(p, hw * 2 + 2, hd * 2 + 2)
 }

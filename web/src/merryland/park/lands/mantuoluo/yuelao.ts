@@ -15,6 +15,7 @@ import { GOLD, glow, place, shade, sign, type Kit, type ParkBuild, type Place } 
 import { registerTour, tourDuration } from '../../kits/ride-parts-europe-mantuoluo.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
+import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PAL = MLD_LAND_PALETTE.mantuoluo
 const WALL = PAL.primary[0]
@@ -31,7 +32,7 @@ const SILK = 0xc92a2a
 const PLAQUE = 0x1c1f22
 const DOOR = 0xa8322a
 const BRONZE = 0x7a5a2a
-const LATTICE = 0xffd9a0
+const LATTICE = WINDOW_GLASS
 
 const PI8 = Math.PI / 8
 /** 八角：边心距 → 外接圆半径。 */
