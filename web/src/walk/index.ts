@@ -88,6 +88,7 @@ import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from 
 import {createLocomotionAnimator} from './locomotion-anim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
 import {createInteractArbiter} from './interact-arbiter'
+import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
 import {getPlayMode, onPlayMode, soloServices} from '../game/play-mode'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
@@ -636,7 +637,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     outfitController=styleCharacter(figure,avatarRig,a)
     appliedMeshKey=nextMeshKey
     syncWalkOutfit()
-    if(active&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
+    if(fittingStage?.isActive())fittingStage.refreshSubject(soleOffset)
+    if(active&&!fittingStage?.isActive()&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
   })
   {
     syncWalkOutfit()
@@ -956,9 +958,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
 
   let shopOverlay: ShopOverlayHandle | undefined
+  let fittingStage: FittingStageHandle | undefined
+  function ensureFittingStage(){
+    return (fittingStage??=createFittingStage())
+  }
   function mountOverlay(mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay){
     return mountShopOverlay({
-    onBeforeOpen(shop,overlayMode){
+    onBeforeOpen(shop,overlayMode,stageEl){
       fishing?.suspend()
       input.clearTransientInput(true)
       held=true;external=null;rides?.stop();vx=vz=0
@@ -971,9 +977,26 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         fov:camera.fov,
       }
       smoking?.setFirstPerson(false)
-      if(!rides?.bike&&!rides?.boat&&!rides?.car&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&(overlayMode==='wardrobe'||shop?.kind==='clothing')){
+      const isOutfitFitting=overlayMode==='wardrobe'||shop?.kind==='clothing'
+      if(isOutfitFitting){
         emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.halt()
+        if(rides?.bike||rides?.boat)clearAvatarPose(figure)
         restoreFootLocomotion(avatar.clips.idle)
+        mixer.update(0)
+        outfitController.applyEquipped(getGameState().wardrobe.equipped,{
+          ridingEbike:false,
+          autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
+        })
+        shopCam=null
+        shopEbikeShowcaseRig.root.visible=false
+        ensureFittingStage().open(figure,{
+          soleOffset,
+          mode:overlayMode==='wardrobe'?'wardrobe':'shop',
+          initialTab:'presets',
+          stageEl,
+        })
+        document.body.dataset.shopFitting='1'
+        return
       }
       const isEbikeShowcase=shop?.kind==='ebike'||overlayMode==='garage'||overlayMode==='service'
       if(shop){
@@ -990,31 +1013,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           targetHeightOffset:shop.cameraRig.targetHeightOffset,
           fovDeg:shop.cameraRig.fovDeg,
         }
-        if(shop.kind==='clothing'){
-          shopEbikeShowcaseRig.root.visible=false
-          figure.position.set(sx,sy+soleOffset,sz)
-          figure.rotation.y=shop.cameraRig.stageYaw+avatar.yaw
-          figure.visible=true
-        }else if(isEbikeShowcase){
+        if(isEbikeShowcase){
           figure.visible=false
           shopEbikeShowcaseRig.root.visible=true
-        }
-        camera.fov=shopCam.fovDeg
-        camera.updateProjectionMatrix()
-        updateShopShowcaseCamera()
-      }else if(overlayMode==='wardrobe'){
-        shopEbikeShowcaseRig.root.visible=false
-        figure.visible=true
-        shopCam={
-          stagePos:figure.position.clone(),
-          subjectYaw:figure.rotation.y,
-          orbitYaw:figure.rotation.y+Math.PI+0.16,
-          orbitPitch:.12,
-          orbitRadius:2.55,
-          minRadius:1.75,
-          maxRadius:4.0,
-          targetHeightOffset:.96,
-          fovDeg:40,
         }
         camera.fov=shopCam.fovDeg
         camera.updateProjectionMatrix()
@@ -1048,24 +1049,39 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       shopEbikeShowcaseRig.applyMods(preview.visual,paintIdx)
       syncShopShowcaseBike()
     },
+    onStageTabChange(tab){
+      if(fittingStage?.isActive())fittingStage.setTab(tab)
+    },
+    onViewPreset(preset){
+      if(fittingStage?.isActive())fittingStage.turnTo(preset)
+    },
     onOrbitDrag(dx,dy){
+      if(fittingStage?.isActive()){
+        fittingStage.drag(dx,dy)
+        return
+      }
       if(!shopCam)return
       shopCam.orbitYaw-=dx*.008
       shopCam.orbitPitch=THREE.MathUtils.clamp(shopCam.orbitPitch+dy*.005,.04,.65)
       updateShopShowcaseCamera()
     },
     onOrbitZoom(delta){
+      if(fittingStage?.isActive()){
+        fittingStage.zoom(delta)
+        return
+      }
       if(!shopCam)return
       shopCam.orbitRadius=THREE.MathUtils.clamp(shopCam.orbitRadius+delta*.003,shopCam.minRadius,shopCam.maxRadius)
       updateShopShowcaseCamera()
     },
     onPreviewOutfit(equipped){
       outfitController.setPreview(equipped)
+      if(fittingStage?.isActive())fittingStage.pulseSwap()
     },
     onPreviewRollback(equipped){
       outfitController.clearPreview()
       outfitController.applyEquipped(equipped,{
-        ridingEbike:Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
+        ridingEbike:!fittingStage?.isActive()&&Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
         autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
       })
     },
@@ -1088,6 +1104,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     onAfterClose(_shopId,reason:ShopCloseReason){
       const restored=savedStreetPose
       savedStreetPose=null
+      const wasFitting=Boolean(fittingStage?.isActive())
+      if(wasFitting){
+        fittingStage?.close(scene)
+        delete document.body.dataset.shopFitting
+      }
       shopCam=null
       shopEbikeShowcaseRig.root.visible=false
       firstPersonHidden=false
@@ -1104,6 +1125,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           if(active)follow(0,true)
         }
       }
+      if(wasFitting)syncWalkOutfit()
       held=false
       input.clearTransientInput(true)
       fishing?.resume()
@@ -1121,6 +1143,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       window.addEventListener('game:open-wardrobe', openSafeWardrobe)
     } else {
       shopOverlay=undefined
+      if(fittingStage){
+        fittingStage.close(scene)
+        fittingStage.dispose()
+        fittingStage=undefined
+      }
       scene.remove(shopHintGroup, shopEbikeShowcaseRig.root)
       window.removeEventListener('game:open-garage', openGarage)
       window.removeEventListener('game:open-wardrobe', openSafeWardrobe)
@@ -2291,9 +2318,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     {
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
-          const poseY=body?body.y-cfg.height/2:figure.position.y+combat.drop,craft=rides?.car??rides?.bike??rides?.boat
-          return {x:body?.x??figure.position.x,y:poseY,z:body?.z??figure.position.z,
-          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,bu:document.body.dataset.bus?document.body.dataset.busSeat:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
+          const fittingPose=fittingStage?.isActive()?savedStreetPose:null
+          const poseX=fittingPose?fittingPose.figurePos.x:(body?.x??figure.position.x)
+          const poseY=fittingPose?fittingPose.figurePos.y+combat.drop:(body?body.y-cfg.height/2:figure.position.y+combat.drop)
+          const poseZ=fittingPose?fittingPose.figurePos.z:(body?.z??figure.position.z)
+          const poseYaw=fittingPose?fittingPose.figureYaw:figure.rotation.y
+          const craft=rides?.car??rides?.bike??rides?.boat
+          return {x:poseX,y:poseY,z:poseZ,
+          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,bu:document.body.dataset.bus?document.body.dataset.busSeat:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:poseYaw,v:rc||fittingPose?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
           bike:rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):'',bx:craft?.position.x??0,bz:craft?.position.z??0,byaw:rides?.heading??0,
           ...vehiclePose(poseY),...(document.body.dataset.carpool?{rd:1}:{}),cr:Number(crouching),...(crashSession||knockdown.isDown?{kd:1}:{})}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
@@ -3200,7 +3232,19 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       smoking?.tick(dt,cigarette.view(),false)
       selectSlot('hand')
     }
-    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera();return}
+    if(shopOverlay?.isOpen()){
+      const safeDt=Math.min(.12,Math.max(0,dt))
+      emitStamina(stamina.step(safeDt,{onFoot:false,wantsRun:false,moving:false,walking:false}))
+      combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide()
+      if(fittingStage?.isActive()){
+        mixer.update(safeDt)
+        avatarRig.syncPose()
+        fittingStage.update(safeDt)
+        return
+      }
+      if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera()
+      return
+    }
     updateTrafficActorVelocities()
     // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
     const activeTr=getGameState().garage.activeTestRide
@@ -4701,7 +4745,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       })),
       ringsVisible:()=>shopHintGroup.visible&&shopRings.some(item=>item.ring.visible),
       showcaseVisible:()=>shopEbikeShowcaseRig.root.visible,
+      fittingStage:()=>fittingStage?.getProbe()??{active:false,mode:null,tab:'presets',subjectYaw:0,pitch:0,zoomScale:1,focusY:0.86,dist:4.2,cameraPos:[0,0,0],inFittingScene:false,peerCount:0},
     },
+    renderFittingStage:(targetRenderer:THREE.WebGLRenderer)=>Boolean(fittingStage?.render(targetRenderer)),
     outfit:{
       getSnapshot:()=>outfitController.getSnapshot(),
       setPreview:(equipped:EquippedOutfit|null)=>outfitController.setPreview(equipped),

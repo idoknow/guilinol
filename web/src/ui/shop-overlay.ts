@@ -52,10 +52,12 @@ export type ShopOverlayMode = 'smoke' | 'shop' | 'service' | 'wardrobe' | 'garag
 export type ShopCloseReason = 'user' | 'esc' | 'fly' | 'teleport' | 'testride'
 
 export interface ShopOverlayHooks {
-  onBeforeOpen?: (shop: ShopTriggerDef | null, mode: ShopOverlayMode) => void
+  onBeforeOpen?: (shop: ShopTriggerDef | null, mode: ShopOverlayMode, stageEl: HTMLElement) => void
   onAfterClose?: (shopId: string, reason: ShopCloseReason) => void
   onOrbitDrag?: (dx: number, dy: number) => void
   onOrbitZoom?: (delta: number) => void
+  onStageTabChange?: (tab: string) => void
+  onViewPreset?: (preset: 'front' | 'back' | 'reset') => void
   onPreviewOutfit?: (equipped: EquippedOutfit) => void
   onPreviewRollback?: (equipped: EquippedOutfit) => void
   onPreviewEbike?: (preview: {modelId: PersonalEbikeModelId; visual: PersistedEbikeVisual}) => void
@@ -337,7 +339,11 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   root.innerHTML = `
     <div class="shop-stage" aria-label="360度展示台">
       <div class="shop-stage-top">
-        <span class="shop-orbit-pill">↔ 拖动 360° 预览 · 滚轮/双指缩放</span>
+        <span class="shop-orbit-pill"><span class="shop-orbit-desktop">↔ 拖动 360° 预览 · 滚轮/双指缩放</span><span class="shop-orbit-touch">↔ 拖动 360° · 双指缩放</span></span>
+        <div class="shop-stage-views" role="group" aria-label="试衣视角" hidden>
+          <button type="button" class="shop-view-btn shop-view-flip" aria-pressed="false">看背面</button>
+          <button type="button" class="shop-view-btn shop-view-reset">复位</button>
+        </div>
       </div>
       <div class="shop-stage-foot">
         <div class="shop-preview-banner" hidden></div>
@@ -380,6 +386,9 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   document.body.append(root)
 
   const stageEl = root.querySelector<HTMLElement>('.shop-stage')!
+  const stageViewsEl = root.querySelector<HTMLElement>('.shop-stage-views')!
+  const viewFlipBtn = root.querySelector<HTMLButtonElement>('.shop-view-flip')!
+  const viewResetBtn = root.querySelector<HTMLButtonElement>('.shop-view-reset')!
   const previewBannerEl = root.querySelector<HTMLElement>('.shop-preview-banner')!
   const badgeEl = root.querySelector<HTMLElement>('.shop-badge')!
   const titleEl = root.querySelector<HTMLElement>('.shop-title')!
@@ -422,6 +431,14 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   let busyPurchasing = false
   let statusMessage = ''
   let statusTone: 'ok' | 'warn' = 'ok'
+  let facingBack = false
+
+  function syncViewButtons(): void {
+    const outfitMode = isOutfitMode()
+    stageViewsEl.hidden = !outfitMode
+    viewFlipBtn.textContent = facingBack ? '看正面' : '看背面'
+    viewFlipBtn.setAttribute('aria-pressed', String(facingBack))
+  }
 
   /** Cross-slot try-on draft: survives tab / filter switches and purchases, discarded on close. */
   let previewDraft: EquippedOutfit = {...DEFAULT_EQUIPPED_OUTFIT}
@@ -536,6 +553,10 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       const first = unowned[0]
       const firstStyle = outfitStyleOf(first.item)
       activeTab = first.slot
+      if (activeTab === 'bag') facingBack = true
+      else if (activeTab === 'presets' || activeTab === 'top' || activeTab === 'hat') facingBack = false
+      syncViewButtons()
+      hooks.onStageTabChange?.(activeTab)
       if (styleFilter !== 'all' && firstStyle !== null && firstStyle !== styleFilter) styleFilter = 'all'
       selectedKey = `outfit_item:${first.item.id}`
       revealSelected = true
@@ -993,6 +1014,12 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
       btn.textContent = tab.label
       btn.onclick = () => {
         activeTab = tab.id
+        if (isOutfitMode()) {
+          if (activeTab === 'bag') facingBack = true
+          else if (activeTab === 'presets' || activeTab === 'top' || activeTab === 'hat') facingBack = false
+          syncViewButtons()
+          hooks.onStageTabChange?.(activeTab)
+        }
         // Outfit tabs land on the draft's piece for that slot, so switching 上衣 → 下装 never drops the try-on.
         selectedKey = draftKeyForTab()
         revealSelected = true
@@ -1291,9 +1318,13 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
 
     root.classList.toggle('wardrobe-overlay', nextMode === 'wardrobe')
     root.classList.toggle('garage-overlay', nextMode === 'garage')
+    root.classList.toggle('shop-overlay--fitting', isOutfitMode())
+    facingBack = activeTab === 'bag'
+    syncViewButtons()
     root.classList.add('show')
     document.body.dataset.shopOpen = '1'
-    hooks.onBeforeOpen?.(shop, nextMode)
+    hooks.onBeforeOpen?.(shop, nextMode, stageEl)
+    if (isOutfitMode()) hooks.onStageTabChange?.(activeTab)
 
     if (shop) {
       setActiveShop({shopId: shop.shopId, kind: shop.kind, openedAt: Date.now()})
@@ -1314,7 +1345,8 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     if (!open) return
     const closedShopId = currentShop?.shopId ?? mode
     open = false
-    root.classList.remove('show', 'wardrobe-overlay', 'garage-overlay')
+    root.classList.remove('show', 'wardrobe-overlay', 'garage-overlay', 'shop-overlay--fitting')
+    stageViewsEl.hidden = true
     delete document.body.dataset.shopOpen
 
     // Strict rollback of any unpurchased preview back to real persisted equipped state
@@ -1339,6 +1371,18 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   randomBtn.onclick = randomizeDraft
   revertBtn.onclick = revertDraft
   wearBtn.onclick = wearDraft
+  viewFlipBtn.onclick = () => {
+    if (!open || !isOutfitMode()) return
+    facingBack = !facingBack
+    syncViewButtons()
+    hooks.onViewPreset?.(facingBack ? 'back' : 'front')
+  }
+  viewResetBtn.onclick = () => {
+    if (!open || !isOutfitMode()) return
+    facingBack = activeTab === 'bag'
+    syncViewButtons()
+    hooks.onViewPreset?.('reset')
+  }
 
   // 360° orbit drag & wheel/pinch zoom on the 3D preview stage
   const stagePointers = new Map<number, {x: number; y: number}>()
@@ -1350,11 +1394,18 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
   stageEl.addEventListener('pointerdown', event => {
     if (!open) return
     event.stopPropagation()
-    // The draft bar lives on the stage: capturing its pointer would retarget pointerup and swallow the button click.
-    if (event.target instanceof Element && event.target.closest('.shop-outfit-bar')) return
+    // The draft bar & stage view controls live on the stage: capturing their pointer would swallow button clicks.
+    if (event.target instanceof Element && event.target.closest('.shop-outfit-bar, .shop-stage-views')) return
     try { stageEl.setPointerCapture(event.pointerId) } catch {}
     stagePointers.set(event.pointerId, {x: event.clientX, y: event.clientY})
     if (stagePointers.size === 2) stagePinch = pinchDist()
+  })
+  stageEl.addEventListener('dblclick', event => {
+    if (!open || !isOutfitMode()) return
+    if (event.target instanceof Element && event.target.closest('.shop-outfit-bar, .shop-stage-views')) return
+    facingBack = activeTab === 'bag'
+    syncViewButtons()
+    hooks.onViewPreset?.('reset')
   })
   stageEl.addEventListener('pointermove', event => {
     if (!open) return
