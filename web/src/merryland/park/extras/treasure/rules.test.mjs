@@ -11,7 +11,8 @@ import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dr
 import { DRAGON_SITE, LANTERN_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from '../../play/games/sites.ts'
 import { EGG_SPOTS } from '../eggs/logic.ts'
 import { SHOOT_SITE } from '../shooting/site.ts'
-import { HUNT, createTreasureHunt, goldCount } from './rules.ts'
+import { HUNT, SCROLL_ROLL_S, createTreasureHunt, goldCount, rollScroll, scrollOpen, sealHeat } from './rules.ts'
+import { DRAW_S, STOW_S, freeSlot, shovelDig, shovelStow, strokesFor, tipHeight, tossed } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, DIG_REACH, FIELD, FLAG, LEAVE_M, MOUNDS, PALM, boardFront, lobbySpot } from './sites.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
@@ -173,4 +174,89 @@ test('落点：离打卡点 ≥ 3 m，离别家小游戏 / 彩蛋 / 额外项目
     for (const p of spots) assert.ok(Math.hypot(x - p[0], z - p[1]) >= 3, `${x},${z} 贴着打卡点`)
     for (const p of others) assert.ok(Math.hypot(x - p[0], z - p[1]) >= 20, `${x},${z} 离 ${p} 太近`)
   }
+})
+
+test('V2 卷轴：结算阶段 heat 不再驱动热度印，下一局开局恢复', () => {
+  const ids = ['me', 'npc:1', 'npc:2']
+  const g = createTreasureHunt({ seed: 11, ids, bots: new Set(ids.slice(1)) })
+  const gold = g.mounds.find(m => m.what === 'gold')
+  const [x, z] = gold.at
+  assert.equal(scrollOpen(g, true, true), true)
+  assert.equal(sealHeat(g, true, true, x, z), 3)
+  // 观战 / 没开局：不显示印
+  assert.equal(sealHeat(g, true, false, x, z), null)
+  assert.equal(sealHeat(null, true, true, x, z), null)
+  g.skipTo(HUNT.durationS)
+  const evs = g.step(0.05)
+  assert.ok(g.done && evs.some(e => e.type === 'done'))
+  // 收局那一帧（房间还没切到结算）和结算阶段：印都收掉，卷轴往卷起走；规则里的 heat 仍可查（只是不再驱动印）
+  assert.equal(sealHeat(g, true, true, x, z), null)
+  assert.equal(sealHeat(g, false, true, x, z), null)
+  assert.equal(scrollOpen(g, true, true), false)
+  assert.equal(scrollOpen(g, false, true), false)
+  // 下一局：展开、印回来
+  const g2 = createTreasureHunt({ seed: 12, ids, bots: new Set(ids.slice(1)) })
+  const gold2 = g2.mounds.find(m => m.what === 'gold')
+  assert.equal(scrollOpen(g2, true, true), true)
+  assert.equal(sealHeat(g2, true, true, gold2.at[0], gold2.at[1]), 3)
+})
+
+test('V2 卷轴卷合：≥ 0.4 s 卷起 / 展开，不一帧跳，卷到头停住', () => {
+  assert.ok(SCROLL_ROLL_S >= 0.4)
+  const dt = 1 / 60
+  let k = 1
+  let t = 0
+  k = rollScroll(k, false, dt)
+  assert.ok(k > 0.9 && k < 1, `一帧只卷一点：${k}`)
+  for (t = dt; k > 0; t += dt) k = rollScroll(k, false, dt)
+  assert.ok(t >= 0.4, `卷起用了 ${t.toFixed(2)} s`)
+  assert.equal(rollScroll(0, false, 1), 0)
+  for (t = 0; k < 1; t += dt) k = rollScroll(k, true, dt)
+  assert.ok(t >= 0.4, `展开用了 ${t.toFixed(2)} s`)
+  assert.equal(rollScroll(1, true, 1), 1)
+  // 卷到一半又开局：从半截往回展开，不跳
+  const half = rollScroll(rollScroll(1, false, 0.2), true, dt)
+  assert.ok(half > 0.5 && half < 0.6)
+})
+
+test('V2 铲子：玩家 2 下 / NPC 3 下铲沙起落，铲尖扎进沙里，每下甩一次沙，挖完收起缩没', () => {
+  for (const [dur, n] of [
+    [HUNT.digS, 2],
+    [HUNT.digS * HUNT.npcDig, 3],
+  ]) {
+    assert.equal(strokesFor(dur), n)
+    const dt = 1 / 60
+    let tosses = 0
+    let low = Infinity
+    let prev = shovelDig(0, dur)
+    let jump = 0
+    assert.equal(prev.s, 0, '拔铲从手里长出来')
+    for (let t = dt; t <= dur + 1e-9; t += dt) {
+      if (tossed(t - dt, t, dur)) tosses++
+      const q = shovelDig(t, dur)
+      if (q.s >= 1) low = Math.min(low, tipHeight(q))
+      jump = Math.max(jump, Math.abs(q.tilt - prev.tilt), Math.abs(q.up - prev.up), Math.abs(q.twist - prev.twist))
+      prev = q
+    }
+    assert.equal(tosses, n, `${dur} s 甩沙 ${tosses} 次`)
+    assert.ok(low < 0.15 && low > -0.05, `铲尖最低离地 ${low.toFixed(3)} m`)
+    assert.ok(jump < 0.2, `每帧姿态变化 ≤ 0.2（${jump.toFixed(3)}）`)
+    assert.equal(shovelDig(DRAW_S, dur).s, 1)
+    // 挖完那一刻回到「端着」，和收铲起点接得上
+    const end = shovelDig(dur, dur)
+    const st = shovelStow(0)
+    assert.ok(Math.abs(end.up - st.up) < 1e-6 && Math.abs(end.tilt - st.tilt) < 1e-6 && Math.abs(end.fwd - st.fwd) < 1e-6)
+  }
+  assert.equal(shovelStow(0).s, 1)
+  assert.equal(shovelStow(STOW_S).s, 0)
+})
+
+test('V2 铲子槽：先空槽、再收着的；槽满时本机从 NPC 手里抢一把，NPC 不抢', () => {
+  const slots = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: -1 }, { id: null, stow: -1 }, { id: 'npc:3', stow: 0.1 }]
+  assert.equal(freeSlot(slots, 'npc:4'), slots[2])
+  const full = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: 0.1 }, { id: 'npc:3', stow: -1 }, { id: 'npc:4', stow: -1 }]
+  assert.equal(freeSlot(full, 'npc:5'), full[1])
+  const busy = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: -1 }, { id: 'npc:3', stow: -1 }, { id: 'npc:4', stow: -1 }]
+  assert.equal(freeSlot(busy, 'npc:5'), undefined)
+  assert.ok(freeSlot(busy, 'me'), '本机必有铲子')
 })

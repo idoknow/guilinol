@@ -33,6 +33,25 @@ export const HUNT = {
   crabChance: 0.4,
 } as const
 
+/** 线索卷轴开合（秒）：进结算卷起、下一局开局展开（index.ts 每帧推进，scroll.ts 只改 transform）。 */
+export const SCROLL_ROLL_S = 0.45
+
+/**
+ * 卷轴卷开程度（0 卷起 … 1 展开）：open 时往展开推，否则往卷起推，匀速 SCROLL_ROLL_S 走完，不一帧跳。
+ * 缓动交给界面（scroll.ts），这里只管进度。
+ */
+export function rollScroll(k: number, open: boolean, dt: number): number {
+  return Math.min(1, Math.max(0, k + ((open ? 1 : -1) * Math.max(0, dt)) / SCROLL_ROLL_S))
+}
+
+/** 卷轴该不该展开：局在进行（没收局）且本机在场。 */
+export const scrollOpen = (g: Pick<TreasureHunt, 'done'> | null, playing: boolean, near: boolean): boolean => !!g && playing && !g.done && near
+
+/** 热度印：只在局进行中、本机在座时按离最近未挖真宝的距离显示；结算 / 观战 / 没开局 = null（印收起，不再显示「凉」）。 */
+export function sealHeat(g: Pick<TreasureHunt, 'done' | 'heat'> | null, playing: boolean, sitting: boolean, x: number, z: number): 0 | 1 | 2 | 3 | null {
+  return g && playing && sitting && !g.done ? g.heat(x, z) : null
+}
+
 export const HUNT_ROOM: RoomRules = { min: 2, max: 6, spectators: 10, lobbyS: 8, countdownS: 3, resultS: 7, npcFill: 4, lateJoin: false }
 
 /** 真宝箱数：2–3 人 3 箱，4–6 人 4 箱。 */
