@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：全屏地图/小地图上的地标徽标清单、坐标来源与覆盖口径
-> 代码入口：`web/src/play/map-landmarks.ts`、`web/src/play/map.ts`、`web/src/game/checkpoints.ts`、`scripts/test-map-landmarks.mjs`
+> 代码入口：`web/src/play/map-landmarks.ts`、`web/src/play/map.ts`、`scripts/test-map-landmarks.mjs`
 > 最后核对：2026-12-06
 
 地图上除了景册十景的朱印，还有一层八边形徽标（`mapLandmarks`），表示可以检索、标记导航、打车前往的地标。本文说明这一层覆盖什么、坐标从哪来、多密算合适、怎么验收。
@@ -13,10 +13,9 @@
 |---|---|---|---|
 | 景册十景 | `web/src/play/spots.ts` | 集印进度、实体立牌、直升机环线 | 朱印，走近 24 m 盖章 |
 | 地标徽标 | `web/src/play/map-landmarks.ts` | 检索、标记导航、打车目的地 | 八边形，按类型着色 |
-| 存档点 | `web/src/game/checkpoints.ts` | 传送、重生位置 | 只出现在传送列表 |
 | 世界模型 | `pipeline/landmarks.json` → 世界包 `manifest.landmarks` | 场景里的 GLB | 只在场景里 |
 
-徽标**不并入** `spots`：加一个徽标不会改变集印进度，也不会多一块实体立牌。徽标也**不等于**存档点：存档点要求坐标是能站人的地面，新增徽标不会自动变成存档点。
+徽标**不并入** `spots`：加一个徽标不会改变集印进度，也不会多一块实体立牌。
 
 ## 字段与显示规则
 
@@ -53,7 +52,6 @@
 - 检索：`map.ts` 的 `input.oninput` 把 `mapLandmarks`、`spots`、`shops`、`waterDocks`、公交站、`atlas.search` 合并成结果列表，徽标命中排在道路/山峰之前。
 - 拍照/成就：`play/index.ts` 的 `photoLandmarkId()` 用 160 m 半径判「这张照片拍的是哪个徽标」，给地标收集类成就用。
 - 出租车：目的地取自徽标弹窗，`campus` 徽标不出租车按钮；无人机残骸与商铺走各自入口。
-- 存档点：与徽标同名的区域存档点在 `web/src/game/checkpoints.ts`，坐标是另外校准过的可站立地面点，允许与徽标相差两三百米；徽标挪动后如果差到 400 m 以上，要一起挪存档点。
 
 ## 验收
 
@@ -85,4 +83,4 @@ console.log(mapLandmarks.filter(l => !inRegion(m, l.x, l.z)).map(l => l.name))
 - 徽标只保证「点得动、导航得到」，不保证模型跟得上：桂林西站、南站、机场 T2 有模型，荷韵公园、燕湖公园、1001 乐园这类只有场地体块，进去看到的是批量街道。
 - 不做逐栋标记：桥、校门、指廊只标一层。
 - 新增徽标不需要重烘世界包；`map-landmarks.ts` 是纯客户端数据，随下一次定时发版上线。
-- 新增徽标不会自动出现在存档点列表里，要单独加 `checkpoints.ts` 条目并按 `scripts/check-checkpoint-spawn.mjs` 落地校准。
+- 徽标坐标落在建筑或水面上不影响点选，但「标记导航」走过去时玩家会在最近可站面停下；要求精确进门的位置用景册印章，那里有实体立牌。
