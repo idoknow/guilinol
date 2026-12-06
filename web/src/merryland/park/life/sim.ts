@@ -23,7 +23,7 @@ import { rideMoving, type BigRideId } from './ride-phase.ts'
 import type { FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
-import { demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, fillNeed, localScale, npcBatch, queueBand, reach, type DemandTier, type QueueBand } from './demand.ts'
+import { budgetShare, demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, fillNeed, localScale, npcBatch, QUEUE_BUDGET, queueBand, reach, setpoint, type DemandTier, type QueueBand } from './demand.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
   desktop: { simulated: 400, nearDraw: 120, midDraw: 300, nearHz: 30, farHz: 2 },
@@ -974,11 +974,44 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   }
   const bandBuf: QueueBand = { lo: 0, hi: 0 }
   const pickW = new Float64Array(destStride)
-  /** 项目此刻的选点增益（已排游客 + 在路上的人 → demand.demandGain，到目标上沿 = 0）。 */
   let curFx = Number.NaN
   let curFz = Number.NaN
-  /** 离玩家远近系数（demand.localScale）：画不到的远处队目标降下来，人留给玩家身边的队。 */
-  const scaleOf = (d: DestState): number => (Number.isFinite(curFx) ? localScale(Math.hypot(d.roadX - curFx, d.roadZ - curFz), tier) : 1)
+  /**
+   * 各队目标系数 = 离玩家远近（demand.localScale：画不到的远处队目标降下来，人留给玩家身边的队）
+   * × 人数预算份额（demand.budgetShare：全园设定点合计超过 QUEUE_BUDGET × 模拟人数时由近到远分，分不到的远处队再降）。
+   * step 开头按玩家位置重算（allotQueues）；没登记需求档的不用。
+   */
+  const queueScale = new Float64Array(destStride).fill(1)
+  const queueShare = new Float64Array(destStride)
+  const queueNeed = new Float64Array(destStride)
+  const queueDist = new Float64Array(destStride)
+  /** 带需求档的队下标，按离玩家园路点远近排（插入排序：玩家走动时近乎有序，几乎不挪）。 */
+  const queueOrder = Int32Array.from(destStates.filter(d => d.tier).map(d => d.index))
+  const queueBudget = QUEUE_BUDGET * count
+  function allotQueues(fx: number, fz: number, night: number): void {
+    const n = queueOrder.length
+    for (let k = 0; k < n; k++) {
+      const d = destStates[queueOrder[k]]
+      const dist = Math.hypot(d.roadX - fx, d.roadZ - fz)
+      const s = localScale(dist, tier)
+      queueDist[d.index] = dist
+      queueScale[d.index] = s
+      queueNeed[d.index] = setpoint(queueBand(d.tier!, d.slots, night, bandBuf, s))
+    }
+    for (let k = 1; k < n; k++) {
+      const v = queueOrder[k]
+      let j = k - 1
+      while (j >= 0 && queueDist[queueOrder[j]] > queueDist[v]) {
+        queueOrder[j + 1] = queueOrder[j]
+        j--
+      }
+      queueOrder[j + 1] = v
+    }
+    budgetShare(queueOrder, n, queueNeed, queueBudget, queueShare)
+    for (let k = 0; k < n; k++) queueScale[queueOrder[k]] *= queueShare[queueOrder[k]]
+  }
+  const scaleOf = (d: DestState): number => (Number.isFinite(curFx) ? queueScale[d.index] : 1)
+  /** 项目此刻的选点增益（已排游客 + 在路上的人 → demand.demandGain，到目标上沿 = 0）。 */
   function attractionGain(d: DestState, night: number): number {
     if (!d.tier) return 1
     queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
@@ -1750,6 +1783,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     const fz = focus[1]
     curFx = fx
     curFz = fz
+    allotQueues(fx, fz, nFactor)
     if (facing) {
       const teleport = !Number.isFinite(lastFx) || Math.hypot(fx - lastFx, fz - lastFz) > FOLLOW_TELEPORT_M
       lastFx = fx
