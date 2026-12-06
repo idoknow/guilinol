@@ -9,7 +9,7 @@ import type { Kit } from '../../kit.ts'
 import { ATLAS_RECT, atlasGeo, type AtlasKey } from '../atlas.ts'
 import { contactShadow, type ParkBuild, type SolidGroup } from '../build.ts'
 import { roadDistance } from '../landscape.ts'
-import { groundHeight } from '../terrain.ts'
+import { groundHeight, groundMinUnder } from '../terrain.ts'
 
 // 片区只允许引 core/types · style/* · kits/* · L0 数据（ARCHITECTURE D1）：旧 ParkBuild 管线的入口统一从这里转出。
 export { ATLAS_RECT, atlasGeo, atlasRemap, type AtlasKey } from '../atlas.ts'
@@ -62,6 +62,11 @@ export function place(b: ParkBuild, g: SolidGroup, x: number, z: number, ry = 0,
 
 export function world(p: Place, lx: number, lz: number): MldXZ {
   return localToWorld(p.x, p.z, p.ry, lx, lz)
+}
+
+/** 占地局部矩形（place 局部系，中心 (cx, cz)、半宽 hw / 半深 hd）里渲染地面比锚点低多少（≥ 0，m）：台基 / 底座落在台边放坡上时按这个下探。 */
+export function sinkUnder(p: Place, hw: number, hd: number, cx = 0, cz = 0, step = 1): number {
+  return Math.max(0, p.y - groundMinUnder(p.x, p.z, p.ry, hw, hd, cx, cz, step))
 }
 
 export function glow(p: Place, lx: number, ly: number, lz: number, color = WARM, size = 1.2): void {

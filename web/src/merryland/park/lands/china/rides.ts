@@ -14,7 +14,7 @@ import { Bucket, Kit } from '../../../kit.ts'
 import { getPathQuery } from '../../core/paths.ts'
 import { PATTERN_INDEX } from '../../core/types.ts'
 import { hipShape, louge, octRoof, paintRoof, palaceLantern, polyShape, type RoofPaint } from '../../kits/chinese.ts'
-import { DARK, GOLD, WARM, WHITE, glow, place, shade, sign, signBoard, signH, win, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { DARK, GOLD, WARM, WHITE, glow, place, shade, sign, signBoard, signH, sinkUnder, win, type ParkBuild, type Place } from '../../kits/legacy.ts'
 import { rideBone, rideStatic } from '../../life/rides.ts'
 import { registerSeat } from '../../life/seats.ts'
 import { CAROUSEL_RIG, CHINA_SPEC, SPIN_RIG, SWING_RIG, carouselState, spinState, swingState } from './spec.ts'
@@ -25,6 +25,7 @@ import spinFlow from '../../rides/china.spin/flow.ts'
 import { spinRestPsi, spinSeat } from '../../rides/china.spin/seat.ts'
 import shenmaFlow from '../../rides/china.shenma/flow.ts'
 import { shenmaSeat } from '../../rides/china.shenma/seat.ts'
+import { HALL_BASE } from '../../rides/china.shenma/layout.ts'
 
 const PI = Math.PI
 const TAU = PI * 2
@@ -786,11 +787,13 @@ export function shenma(b: ParkBuild): void {
   const zB = ZC - D1 / 2
   const xE = Math.min(W1 / 2 - 1.6, Math.max(4.4, ex))
 
-  // 台基 + 正面五级踏步 + 侧出口踏步
+  // 台基 + 正面五级踏步 + 侧出口踏步。V2-E：后墙贴南城墙、台基后半落在中国城城台南缘放坡上（地面低到 0.1 m），
+  // 台基按占地最低地面下探（HALL_BASE，ground.test 验），后沿 / 东西两侧不悬空
   const base = k.at()
   base.pat = PATTERN_INDEX.ashlar
-  base.block(0xeae5dc, 20, Y0 + 0.2, 16.8, 0, -0.2, ZC + 0.1)
-  const zP = ZC + 0.1 + 8.4
+  const sink = sinkUnder(p, HALL_BASE.hw, HALL_BASE.hd, 0, HALL_BASE.cz) + 0.05
+  base.block(0xeae5dc, HALL_BASE.hw * 2, Y0 + 0.2 + sink, HALL_BASE.hd * 2, 0, -0.2 - sink, HALL_BASE.cz)
+  const zP = HALL_BASE.cz + HALL_BASE.hd
   for (let i = 0; i < 5; i++) k.block(0xd8d2c4, 7.2, Y0 - 0.15 * (i + 1) + 0.2, 0.4, 0, -0.2, zP + 0.2 + i * 0.4)
   for (const e of [-1, 1]) k.block(0xd8d2c4, 0.4, Y0 + 0.2, 2.0, e * 3.8, -0.2, zP + 1.0)
   for (let i = 0; i < 4; i++) k.block(0xd8d2c4, 2.2, Y0 - 0.18 * (i + 1) + 0.2, 0.36, xE, -0.2, zP + 0.18 + i * 0.36)

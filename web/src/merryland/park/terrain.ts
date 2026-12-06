@@ -474,6 +474,26 @@ export function groundHeight(x: number, z: number): number {
   return d + (c - d) * (1 - fx) + (b - d) * (1 - fz)
 }
 
+/**
+ * 占地局部矩形里渲染地面最低处（MldSite 约定：锚点 (x, z)、朝向 ry，局部中心 (cx, cz)、半宽 hw / 半深 hd）。
+ * groundHeight 是 4 m 网格三角插值，最低点落在网格点 / 三角边上，1 m 取点够用（台基 / 底座下探量 = 锚点高 − 这个）。
+ */
+export function groundMinUnder(x: number, z: number, ry: number, hw: number, hd: number, cx = 0, cz = 0, step = 1): number {
+  const c = Math.cos(ry)
+  const s = Math.sin(ry)
+  const nx = Math.max(1, Math.ceil((2 * hw) / step))
+  const nz = Math.max(1, Math.ceil((2 * hd) / step))
+  let lo = Infinity
+  for (let i = 0; i <= nx; i++) {
+    for (let j = 0; j <= nz; j++) {
+      const u = cx - hw + (2 * hw * i) / nx
+      const v = cz - hd + (2 * hd * j) / nz
+      lo = Math.min(lo, groundHeight(x + u * c + v * s, z - u * s + v * c))
+    }
+  }
+  return lo
+}
+
 /** 地面坡度（|∇h|，同一三角）。 */
 export function groundSlope(x: number, z: number): number {
   const cell = cellOf(x, z)
