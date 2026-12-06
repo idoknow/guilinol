@@ -442,3 +442,111 @@ test('(e) 旅程无玩家：真园区 sim 里 NPC 不坐不开的车，发车时
     npcBoardEnd.delete(id)
   }
 })
+
+test('(f) 登记 npcSeat、无 npcWalk 的项目：渲染端 readRiderSeat 上下座全程连续', async () => {
+  const id = 'mantuoluo.cruise'
+  const { geo, paths, dests } = await ride(id)
+  const b = geo.board
+  const end = b[b.length - 1]
+  const prev = b[b.length - 2] ?? [end[0] - 1, end[1]]
+  let dx = end[0] - prev[0]
+  let dz = end[1] - prev[1]
+  const dl = Math.hypot(dx, dz) || 1
+  dx /= dl
+  dz /= dl
+  const nx = -dz
+  const nz = dx
+  const seatXZ = slot => {
+    const off = 2 + (slot % 4)
+    return [end[0] + nx * off, end[1] + nz * off]
+  }
+  const [ex, ez] = geo.exitPath[0]
+  const unseatCache = new Map()
+  const fnCruise = (_t, e, f, c) => {
+    const [sx, sz] = seatXZ(c?.slot ?? 0)
+    e.set(sx, 1.6, sz)
+    f.set(dx, 0, dz)
+    return true
+  }
+  const ground = () => 0
+  const seatEye = new Vector3()
+  const seatFwd = new Vector3()
+  const eye = new Vector3()
+  const fwd = new Vector3()
+  const rctx = { stage: 'seating', rideT: 0, slot: 0, npc: true, pose: 'sit' }
+  const resolve = (_id, t, e, f, c) => fnCruise(t, e, f, c)
+
+  flowGeoExtra.set(id, {
+    npcSeat: (o, c, t) => npcSeatOf(fnCruise, id, c, t, ground, seatEye, seatFwd, o),
+    unseatPath: slot => {
+      let p = unseatCache.get(slot)
+      if (!p) {
+        const [sx, sz] = seatXZ(slot)
+        p = [[sx, sz, 0.4], [ex, ez]]
+        unseatCache.set(slot, p)
+      }
+      return p
+    },
+  })
+  try {
+    const clock = { t: 0 }
+    const sim = createCrowdSim({ paths, destinations: dests, tier: 'desktop', seed: 2644, rideClock: () => clock.t })
+    const focus = [geo.arch.x, geo.arch.z]
+    const n = sim.agents.length
+    const prevStage = new Array(n).fill(null)
+    const prevX = new Float64Array(n).fill(NaN)
+    const prevZ = new Float64Array(n).fill(NaN)
+    const chain = new Int8Array(n)
+    const doneSet = new Set()
+    const buf = { id: '', stage: '', rideT: 0, slot: 0, stageT: 0, x: 0, z: 0, h: 0 }
+    const isChecked = st => st === 'seating' || st === 'ride' || st === 'landed' || st === 'unseating' || st === 'exit'
+
+    run(
+      sim,
+      focus,
+      400,
+      clock,
+      (_k, _t, i, _old, st) => {
+        if (st === 'seating') chain[i] = 1
+        else if (st === 'ride' && chain[i] === 1) chain[i] = 2
+        else if (st === 'landed' && chain[i] === 2) chain[i] = 3
+        else if (st === 'unseating' && chain[i] === 3) chain[i] = 4
+        else if (st === 'exit' && chain[i] === 4) {
+          chain[i] = 5
+          doneSet.add(i)
+        } else if (st === null || st === 'queue') chain[i] = 0
+      },
+      (k, t) => {
+        for (let i = 0; i < n; i++) {
+          const info = sim.flowSeat(i, buf)
+          const st = info ? info.stage : null
+          let rx = NaN
+          let rz = NaN
+          if (info) {
+            if (readRiderSeat(info, resolve, t, eye, fwd, rctx, ground)) {
+              rx = eye.x
+              rz = eye.z
+            } else if (Number.isFinite(info.x) && Number.isFinite(info.z)) {
+              rx = info.x
+              rz = info.z
+            }
+          }
+          if (isChecked(st) && isChecked(prevStage[i]) && Number.isFinite(rx) && Number.isFinite(prevX[i])) {
+            const stepM = Math.hypot(rx - prevX[i], rz - prevZ[i])
+            // 渲染端落座固定 0.8 s（seatWalkU，改前同口径）：远座 5 m 的 smoothstep 峰速 1.5 × 5 / 0.8 m/s，
+            // 加 sim 位姿同向走 FLOW 3 m/s，单帧上限 (9.375 + 3) × DT ≈ 1.24 m；其余阶段按步速 ≤ 0.5 m（无瞬移）
+            const lim = prevStage[i] === 'seating' && st === 'seating' ? 1.25 : 0.5
+            assert.ok(stepM <= lim, `k=${k} i=${i} ${prevStage[i]}->${st} 渲染点位移过大 stepM=${stepM}`)
+          }
+          prevX[i] = rx
+          prevZ[i] = rz
+          prevStage[i] = st
+        }
+      },
+    )
+
+    assert.ok(doneSet.size >= 3, `完整走完流程人数不足: ${doneSet.size}`)
+  } finally {
+    flowGeoExtra.delete(id)
+  }
+})

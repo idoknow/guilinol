@@ -315,3 +315,67 @@ test('5) left 纯时间表', () => {
   assert.equal(left(Number.POSITIVE_INFINITY), 0)
   assert.equal(left(Number.NEGATIVE_INFINITY), 0)
 })
+
+test('6) 玩家坐着没下车（landed）时 NPC 期次不发车', () => {
+  const pEye = new THREE.Vector3()
+  const pFwd = new THREE.Vector3()
+  const pCtx = { stage: 'seating', rideT: 0, slot: 0 }
+
+  try {
+    clean()
+    const tr = bindJourney(SITE, TRACK)
+    flowGeoExtra.set(ID, { npcWalk: journeyNpcWalk })
+
+    // 玩家先 seating 若干帧，再进 ride 走完一趟回站
+    let step = 0
+    const seatSteps = Math.round(1 / DT)
+    for (; step < seatSteps; step++) {
+      assert.equal(tr.seat(step * DT, pEye, pFwd, pCtx), true)
+    }
+
+    const tRide0 = step * DT
+    pCtx.stage = 'ride'
+    let moved = false
+    let returned = false
+    const rideMaxStep = step + Math.round(60 / DT)
+    for (; step <= rideMaxStep; step++) {
+      const t = step * DT
+      pCtx.rideT = t - tRide0
+      assert.equal(tr.seat(t, pEye, pFwd, pCtx), true)
+      const mv = tr.moving(t)
+      if (mv) moved = true
+      else if (moved) {
+        returned = true
+        break
+      }
+    }
+    assert.equal(moved, true, '玩家这一趟应开动')
+    assert.equal(returned, true, '玩家这一趟应在 60 s 内回站')
+
+    const tLand = step * DT
+    const pDep = tr.run.start + tr.run.dep
+    assert.ok(tLand > pDep, `回站时刻 ${tLand.toFixed(2)} 应晚于发车时刻 ${pDep.toFixed(2)}`)
+    // 模拟回站后有 NPC 上过座（晚于玩家这一趟发车时刻）
+    npcBoardEnd.set(ID, tLand + 1)
+
+    // 玩家 landed 持续读座 >= 2 个 NPC_PERIOD_S：不能把没下车的玩家开走
+    pCtx.stage = 'landed'
+    pCtx.rideT = 0
+    const landedEndStep = step + Math.ceil((2 * NPC_PERIOD_S + 5) / DT)
+    for (step++; step <= landedEndStep; step++) {
+      const t = step * DT
+      assert.equal(tr.seat(t, pEye, pFwd, pCtx), true)
+      assert.equal(tr.moving(t), false, `玩家 landed 未下车时 t=${t.toFixed(2)} 不应发车`)
+      assert.notEqual(journeyNpcMoving(0, t), true, `玩家 landed 未下车时 t=${t.toFixed(2)} hook 不应报开动`)
+    }
+
+    // 停止玩家读座超过 1.5 s 后，下一个 NPC 期次应恢复正常发车（非永久封死）
+    const tStop = landedEndStep * DT
+    const nextK = Math.floor((tStop + 2) / NPC_PERIOD_S) + 1
+    const tNextDep = nextK * NPC_PERIOD_S + NPC_DEP_S + 0.5
+    assert.ok(tNextDep - tStop > 1.5, '下一期发车检验点距停读座应超过 1.5 s')
+    assert.equal(tr.moving(tNextDep), true, `玩家离开后下期 t=${tNextDep.toFixed(2)} 应正常发车`)
+  } finally {
+    clean()
+  }
+})

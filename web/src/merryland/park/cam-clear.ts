@@ -420,7 +420,7 @@ export function rigOccParts(
       const it = tagged[i]
       if (!it) continue
       const b = it.bone
-      if (!Number.isInteger(b) || b === staticBone || tagMap.has(b)) continue
+      if (!Number.isInteger(b) || b < 0 || b === staticBone || tagMap.has(b)) continue
       if (!it.m || it.m.length < 16 || typeof it.live !== 'function') continue
       tagMap.set(b, it)
     }

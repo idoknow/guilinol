@@ -204,10 +204,10 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
     // 上次发车（NPC 期次或玩家一趟，取晚的）之后有 NPC 上过座才跑：空车停站，跟玩家走完的那批不再空跑一趟
     const pDep = run.start + run.dep
     const lastDep = Number.isFinite(pDep) && pDep > npcLastDep ? pDep : npcLastDep
-    // 玩家正在上座不能把车开走
+    // 玩家正在上座 / 乘坐 / 坐着没下车（1.5 s 内读过座）不能把车开走
     const on = !playerCovers(kStart)
       && !playerCovers(t)
-      && !(lastStage === 'seating' && t - lastT <= 1.5)
+      && !(lastStage !== '' && t - lastT <= 1.5)
       && nb !== undefined
       && Number.isFinite(nb)
       && nb > lastDep

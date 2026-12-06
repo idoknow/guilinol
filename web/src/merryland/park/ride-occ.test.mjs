@@ -68,6 +68,10 @@ test('源码互锁：life/rides.ts 与 player.ts 对齐 mld-ride-rig、RIDE_MAX_
   const playerSrc = readFileSync(new URL('./player.ts', import.meta.url), 'utf8')
   assert.ok(playerSrc.includes("'mld-ride-rig'"))
   assert.ok(playerSrc.includes('rigOccParts('))
+  // 先判近圈再问 live（近圈保活）、按下标遍历平铺副本、剔除越界或静态骨号
+  assert.ok(playerSrc.includes('this.occUse(e, near, near && (e.live === null || e.live())'))
+  assert.ok(playerSrc.includes('const rigs = this.occRigList'))
+  assert.ok(playerSrc.includes('bone < 0 || bone >= RIDE_MAX_BONES - 1'))
 })
 
 test('rigOccParts：静态骨分块、包围盒约束、超 maxTris 拆块与异常三角跳过', () => {
