@@ -2,7 +2,9 @@
  * 水枪大战喷水输入 + 准星 / 飘分（L1 · DOM，照 shooting/input.ts 改成「按住喷」）。
  *
  * - 只在上了炮台后「上水」：鼠标在画面上移动 = 准星跟手（藏系统光标），按住左键 = 喷水，松开停；
- *   指针锁定时准星在屏幕中心。触屏按住 = 朝手指处喷，拖动 = 移准星（上炮台后镜头固定，不转头）。
+ *   指针锁定时准星在屏幕中心。触屏按住 = 朝手指处喷，拖动 = 移准星。
+ * - V2 转头：鼠标右键拖 → onLook（宿主交给玩家 look，再在炮台上夹 ±60° / ±15°）；指针锁定时宿主 ui 照常转；
+ *   触屏第二指不拦，交给画面层原有的拖拽转头。
  * - 捕获阶段拦截只针对画面层（.mld-park__layer），按钮 / 地图 / 弹窗照常。
  * - 准星：朱砂圆环 + 四刻 + 中心点（--ui-seal）；喷水中圈变赭。飘分从命中处上浮淡出，减弱动效时只淡出。
  * - 自带一段 <style>，dispose 一并摘掉；不碰 merryland-ui.css / ui.ts。
@@ -85,6 +87,8 @@ export interface WaterInput {
   pop(at: Ndc, text: string, loss: boolean): void
   /** 每次按下画面（含没上水时）：给音频解锁用。 */
   onGesture: (() => void) | null
+  /** 上水时右键拖的像素增量（转头）。 */
+  onLook: ((dx: number, dy: number) => void) | null
   dispose(): void
 }
 
@@ -97,6 +101,7 @@ export function createWaterInput(): WaterInput {
     setState() {},
     pop() {},
     onGesture: null,
+    onLook: null,
     dispose() {},
   }
   if (typeof document === 'undefined' || typeof window === 'undefined') return noop
@@ -122,6 +127,10 @@ export function createWaterInput(): WaterInput {
   /** 准星在画面里的位置（px，相对画面层）；null = 中心偏下。 */
   let mouse: { x: number; y: number } | null = null
   const downs = new Set<number>()
+  /** 右键拖转头的指针（−1 = 没有）与上一点。 */
+  let lookId = -1
+  let lookX = 0
+  let lookY = 0
 
   const home = () => {
     const r = rect()
@@ -150,7 +159,19 @@ export function createWaterInput(): WaterInput {
     if (!onLayer(e)) return
     api.onGesture?.()
     if (!armed) return
+    if (e.pointerType === 'mouse' && e.button === 2) {
+      // 右键拖 = 转头（指针锁定时 ui 自己转，这里不管）
+      if (locked()) return
+      e.stopPropagation()
+      e.preventDefault()
+      lookId = e.pointerId
+      lookX = e.clientX
+      lookY = e.clientY
+      return
+    }
     if (e.pointerType === 'mouse' && e.button !== 0) return
+    // 触屏已有一指在喷：第二指交给画面层拖拽转头。
+    if (e.pointerType !== 'mouse' && downs.size > 0) return
     // 按下 = 喷水，不再交给画面层做拖拽转头。
     e.stopPropagation()
     e.preventDefault()
@@ -159,11 +180,26 @@ export function createWaterInput(): WaterInput {
     place()
   }
   const onUp = (e: PointerEvent) => {
+    if (e.pointerId === lookId && (e.pointerType !== 'mouse' || e.button === 2 || e.type === 'pointercancel')) {
+      lookId = -1
+      if (armed) e.stopPropagation()
+      return
+    }
     if (!downs.delete(e.pointerId)) return
     if (armed) e.stopPropagation()
   }
   const onMove = (e: PointerEvent) => {
     if (!armed || locked()) return
+    if (e.pointerId === lookId) {
+      if (!(e.buttons & 2)) lookId = -1
+      else {
+        const dx = e.clientX - lookX
+        const dy = e.clientY - lookY
+        lookX = e.clientX
+        lookY = e.clientY
+        if (dx || dy) api.onLook?.(dx, dy)
+      }
+    }
     if (e.pointerType !== 'mouse' && !downs.has(e.pointerId)) return
     if (downs.has(e.pointerId)) e.stopPropagation()
     mouse = local(e)
@@ -184,6 +220,7 @@ export function createWaterInput(): WaterInput {
       if (on === armed) return
       armed = on
       downs.clear()
+      lookId = -1
       const root = park()
       if (on) {
         mouse = null
@@ -233,6 +270,7 @@ export function createWaterInput(): WaterInput {
       while (pops.length > POPS_MAX) pops.shift()?.remove()
     },
     onGesture: null,
+    onLook: null,
     dispose() {
       api.arm(false)
       window.removeEventListener('pointerdown', onDown, true)

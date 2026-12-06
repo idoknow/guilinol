@@ -4,6 +4,8 @@
  * - 进口门外按 F 入队（房间 session-room，空位从附近游客借 NPC 补到 4 人）；座位按入座顺序轮流分蓝 / 粉。
  * - 开局后人人从进口走进场、沿过道走到自己炮台后（本机 walkTo 一路走过去，不瞬移），到了按 F 上炮台。
  * - 上炮台后镜头落到炮台后上方：鼠标 / 触屏按住喷水，准星跟手；F 点一下喷一小股。
+ *   V2：在炮台上能转头——鼠标右键拖 / 指针锁定移动 / 触屏第二指拖，偏航 ±60°、俯仰 ±15°，松手不回弹，镜头阻尼追；
+ *   准星仍是屏幕点、射线从转过的镜头打出去（clampAim 照旧），落点自然跟着转。离开炮台回原跟随镜头。
  *   打破对面泡泡靶 +3（4 s 后重新吹起）；浇中对面炮台上的人 +1，对方 −1 且短暂硬直。
  * - NPC 自己走进场、上炮台，挑靶 / 挑人 / 偶尔逗鸭子，按手感瞄、一阵一阵地喷。
  * - 80 s 收局，按队伍胜负 + 个人最高分发奖券（与小游戏同一个钱包）；收局后从出口走出去。
@@ -20,7 +22,7 @@ import { createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
-import { WG, WG_ROOM, createWaterFight, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
+import { WG, WG_ROOM, clampLook, createWaterFight, dampLook, ticketsFor, type WaterFight, type WgFx } from './rules.ts'
 import {
   BUBBLE_Y,
   BODY_Y,
@@ -65,8 +67,8 @@ const CAM_IN_S = 0.6
 const CAM_OUT_S = 0.5
 /** 瞄准平面离地高。 */
 const AIM_Y = 0.9
-/** 上了炮台后离站岗位这么远 = 下炮台。 */
-const STAND_OFF = 0.8
+/** 上了炮台后离站岗位这么远 = 下炮台（rules WG.standOff，单测核过往后 / 两侧都走得出）。 */
+const STAND_OFF = WG.standOff
 
 const isNpc = (id: string) => id.startsWith('npc:')
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -104,6 +106,8 @@ function mount(ctx: ModCtx): ModInstance {
   const audio = createWaterAudio()
   const input = createWaterInput()
   input.onGesture = () => audio.wake()
+  // 右键拖转头：和画面层拖拽同一条路（玩家 look），转头量在 stepCamera 里相对上炮台基准夹住。
+  input.onLook = (dx, dy) => pl.look(dx, dy, false)
   const gateW = W(IN_OUT)
   const room = createSessionRoom({
     rules: WG_ROOM,
@@ -339,8 +343,13 @@ function mount(ctx: ModCtx): ModInstance {
       const d = Math.hypot(pl.x - x, pl.z - z)
       if (settle) {
         const [fx, fz] = dirWorld(S, -sideOf(s.team), 0)
-        pl.walkTo(x, z, Math.atan2(fx, fz))
-        hold = d > 0.15
+        const face = Math.atan2(fx, fz)
+        pl.walkTo(x, z, face)
+        // walkTo 挂上了自动走（期间移动键不起作用），站正 + 转正后必须由下面 stopWalk 摘掉。
+        // V1 在已站到位（≤ 0.15 m）时上炮台：hold 一上来就是 false、walking 也是 false，stopWalk 永远不调，
+        // 自动走一直挂着 → 键盘走不开。现在算作在走，并等身体转正再交还。
+        walking = true
+        hold = d > 0.15 || Math.abs(Math.atan2(Math.sin(face - pl.heading), Math.cos(face - pl.heading))) > 0.12
         settle = hold
       } else if (d > STAND_OFF && game) {
         game.drop(ME)
@@ -368,10 +377,15 @@ function mount(ctx: ModCtx): ModInstance {
 
   // ── 上炮台镜头 ──
   const fp = { k: 0, fov: MLD_PLAYER.fovDeg as number, on: false, post: -1 }
+  /** 炮台转头：上炮台时的玩家 yaw / pitch 基准、镜头当前（阻尼后）的转头量。 */
+  const turn = { baseYaw: 0, basePitch: 0, yaw: 0, pitch: 0 }
   const eyeV = new THREE.Vector3()
   const lookV = new THREE.Vector3()
   const mq = new THREE.Matrix4()
   const qq = new THREE.Quaternion()
+  const qTurn = new THREE.Quaternion()
+  const UP = new THREE.Vector3(0, 1, 0)
+  const RIGHT = new THREE.Vector3(1, 0, 0)
   const stepCamera = (dt: number) => {
     const s = me()
     const want = !!s && s.mounted && !ctx.blocked() && room.phase === 'playing'
@@ -382,7 +396,17 @@ function mount(ctx: ModCtx): ModInstance {
         const [dx, dz] = dirWorld(S, -sideOf(s.team), 0)
         pl.yaw = Math.atan2(-dx, -dz)
         pl.pitch = MLD_PLAYER.pitchDefault
+        turn.baseYaw = pl.yaw
+        turn.basePitch = pl.pitch
+        turn.yaw = 0
+        turn.pitch = 0
       }
+      // 拖动改的是玩家 yaw / pitch：相对基准夹进 ±60° / ±15° 再写回（拖过头不攒暗量，松手停在原处不回弹）。
+      const [wy, wp] = clampLook(turn.baseYaw, pl.yaw, turn.basePitch, pl.pitch)
+      pl.yaw = turn.baseYaw + wy
+      pl.pitch = turn.basePitch + wp
+      turn.yaw = dampLook(turn.yaw, wy, dt)
+      turn.pitch = dampLook(turn.pitch, wp, dt)
     }
     fp.k = clamp(fp.k + (want ? dt / CAM_IN_S : -dt / CAM_OUT_S), 0, 1)
     if (fp.k <= 0) {
@@ -402,6 +426,11 @@ function mount(ctx: ModCtx): ModInstance {
     lookV.copy(view.worldOf(-sg * 4.2, tv * 0.25, 0)).applyMatrix4(toWorldM)
     mq.lookAt(eyeV, lookV, cam.up)
     qq.setFromRotationMatrix(mq)
+    // 转头：绕世界竖轴偏航、绕镜头自身横轴俯仰（眼位不动，像人站在炮台后扭头）。
+    if (turn.yaw || turn.pitch) {
+      qq.premultiply(qTurn.setFromAxisAngle(UP, turn.yaw))
+      qq.multiply(qTurn.setFromAxisAngle(RIGHT, turn.pitch))
+    }
     if (cam.parent) {
       cam.parent.worldToLocal(eyeV)
       const pq = new THREE.Quaternion()
@@ -594,6 +623,8 @@ function mount(ctx: ModCtx): ModInstance {
       fp.k = 0
       fp.on = false
       fp.post = -1
+      turn.yaw = 0
+      turn.pitch = 0
       paused = false
       freezeIn = -1
       freezeOn = null
@@ -629,6 +660,9 @@ function mount(ctx: ModCtx): ModInstance {
           spraying: game ? game.spraying(ME) : false,
           route: route.length,
           cam: +fp.k.toFixed(2),
+          /** 炮台转头（度，镜头阻尼后）：[偏航, 俯仰]。 */
+          look: [+((turn.yaw * 180) / Math.PI).toFixed(1), +((turn.pitch * 180) / Math.PI).toFixed(1)],
+          standOff: STAND_OFF,
           visible: group.visible,
           meshes: group.children.filter(c => c.visible).length,
           tri: view.triangles,
@@ -715,6 +749,18 @@ function mount(ctx: ModCtx): ModInstance {
         const r = l.getBoundingClientRect()
         const p = ndcOf(b.at[0], b.at[1], BUBBLE_Y)
         return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height]
+      },
+      /** 照拖拽同一条路转头（像素增量，同 ui 的 look）。 */
+      turn(dx: number, dy = 0) {
+        pl.look(dx, dy, false)
+        return [pl.yaw, pl.pitch]
+      },
+      /** 本机离站岗位多远（m）。 */
+      off() {
+        const s = me()
+        if (!s) return null
+        const [x, z] = W(standLocal(s.post))
+        return +Math.hypot(pl.x - x, pl.z - z).toFixed(2)
       },
       pause(v = true) {
         paused = v

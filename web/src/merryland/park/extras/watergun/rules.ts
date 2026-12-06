@@ -56,6 +56,11 @@ export const WG = {
   burstS: 0.9,
   /** 离站岗位多近能上炮台。 */
   mountR: 1.1,
+  /**
+   * 上了炮台后离站岗位这么远 = 下炮台（V2 0.8 → 0.5）：站岗位离身后围栏内侧只有 0.97 m，
+   * 减去人身半径 0.35 只能退 0.62 m，0.8 时按 S 往后退被围栏挡住、永远走不开。
+   */
+  standOff: 0.5,
   /** NPC 步速范围。 */
   walk: [1.35, 1.75] as const,
 } as const
@@ -195,6 +200,25 @@ export interface WaterFight {
 }
 
 const S = WG_SITE
+
+/**
+ * V2 炮台转头：上了炮台后拖动（鼠标右键拖 / 指针锁定移动 / 触屏第二指拖）转镜头，
+ * 偏航 ±60°、俯仰 ±15°（相对上炮台时的朝向），松手不回弹；镜头按 damp 指数阻尼追，不一帧跳。
+ * 瞄准不另算：准星仍是屏幕点，射线从转过的镜头打出去，再经 clampAim 夹进能打的范围（落点自然跟着转）。
+ */
+export const LOOK = { yaw: Math.PI / 3, pitch: Math.PI / 12, damp: 10 } as const
+
+const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/** 玩家此刻 yaw / pitch 相对上炮台基准的转头量，夹进 LOOK 范围（宿主把夹过的写回玩家，拖过头不攒暗量）。 */
+export function clampLook(baseYaw: number, yaw: number, basePitch: number, pitch: number): [number, number] {
+  const dy = Math.max(-LOOK.yaw, Math.min(LOOK.yaw, wrapA(yaw - baseYaw)))
+  const dp = Math.max(-LOOK.pitch, Math.min(LOOK.pitch, pitch - basePitch))
+  return [dy, dp]
+}
+
+/** 镜头追目标转头量（指数阻尼）。 */
+export const dampLook = (cur: number, want: number, dt: number) => cur + (want - cur) * (1 - Math.exp(-LOOK.damp * Math.max(0, dt)))
 
 /** 把落点夹进 post 能打的范围：场内、炮台前方、射程内。 */
 export function clampAim(post: number, u: number, v: number): [number, number] {

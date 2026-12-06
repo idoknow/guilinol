@@ -10,13 +10,14 @@ import { EXIT_HALF_M, planEnclosures, withEnclosureExits } from '../../dress/enc
 import { RAT_SITE, gameClaims } from '../../play/games/sites.ts'
 import { reliefHeight, reliefMark } from '../../relief.ts'
 import { groundHeight } from '../../terrain.ts'
-import { WG, WG_ROOM, createWaterFight, postOfSeat, ticketsFor } from './rules.ts'
+import { LOOK, WG, WG_ROOM, clampLook, createWaterFight, dampLook, postOfSeat, ticketsFor } from './rules.ts'
 import {
   IN_OUT,
   JOIN_R,
   LEAVE_M,
   OUT_OUT,
   POSTS,
+  TURRET_V,
   WG_SITE as S,
   blockGap,
   blocks,
@@ -222,4 +223,37 @@ test('落点：场地 + 1 m 外沿 + 进出口门外都在梦幻世界可走地�
   }
   // 离打竹鼠摊、欢乐剧场台前广场够远
   for (const p of [RAT_SITE.c, [132.4, -86.35]]) assert.ok(Math.hypot(S.at[0] - p[0], S.at[1] - p[1]) >= 20)
+})
+
+test('V2 炮台转头：偏航 ±60°、俯仰 ±15° 夹住（跨 ±π 也对），阻尼追、不一帧跳', () => {
+  const base = 3.0
+  assert.deepEqual(clampLook(base, base, -0.16, -0.16), [0, 0])
+  const [y1, p1] = clampLook(base, base + 2, -0.16, 0.5)
+  assert.ok(Math.abs(y1 - LOOK.yaw) < 1e-9 && Math.abs(p1 - LOOK.pitch) < 1e-9)
+  const [y2, p2] = clampLook(base, base - 2, -0.16, -0.9)
+  assert.ok(Math.abs(y2 + LOOK.yaw) < 1e-9 && Math.abs(p2 + LOOK.pitch) < 1e-9)
+  // 跨 ±π：base 3.0、yaw −3.0（差 0.28 rad，不是 −6）
+  const [y3] = clampLook(base, -3.0, 0, 0)
+  assert.ok(Math.abs(y3 - (2 * Math.PI - 6)) < 1e-9, `wrap ${y3}`)
+  assert.ok(Math.abs(LOOK.yaw - Math.PI / 3) < 1e-9 && Math.abs(LOOK.pitch - Math.PI / 12) < 1e-9)
+  // 阻尼：一帧只追一小段，0.5 s 内追到 99%
+  const dt = 1 / 60
+  let c = dampLook(0, 1, dt)
+  assert.ok(c > 0.05 && c < 0.25, `一帧 ${c}`)
+  for (let t = dt; t < 0.5; t += dt) c = dampLook(c, 1, dt)
+  assert.ok(c > 0.99)
+  assert.equal(dampLook(0.4, 0.4, dt), 0.4)
+})
+
+test('V2 键盘走开：站岗位往后退（围栏）/ 往两侧都能走出 standOff 下炮台', () => {
+  const fenceIn = S.L - 0.08
+  for (let i = 0; i < POSTS; i++) {
+    const [su, sv] = standLocal(i)
+    // 身后围栏内侧 − 人身半径 = 最多能退多远
+    const back = fenceIn - MLD_PLAYER.radius - Math.abs(su)
+    assert.ok(back > WG.standOff + 0.05, `炮台 ${i} 往后只能退 ${back.toFixed(2)} m < standOff ${WG.standOff}`)
+    // 两侧：离相邻站岗位 / 场边都比 standOff 远
+    const side = Math.min(...[0, 1, 2].filter(j => TURRET_V[j] !== sv).map(j => Math.abs(TURRET_V[j] - sv)), S.H - 0.08 - MLD_PLAYER.radius - Math.abs(sv))
+    assert.ok(side > WG.standOff + 0.05, `炮台 ${i} 侧移只有 ${side.toFixed(2)} m`)
+  }
 })

@@ -6,19 +6,21 @@
  * - NPC 也在找（准的照线索直奔，手潮的乱挖），全程步行（目标点每帧只往前挪一小段，不触发人群追位的落位）。
  * - 75 s 或真宝挖光结束，按箱数名次发奖券（与小游戏同一个钱包 / 成就键）。
  * - 彩蛋：有时埋着一只假宝箱，盖一开小螃蟹蹦出来横着溜走；第一次挖到解锁成就、奖券 +2。
+ * - V2：挖的人手边一把铲子（2–3 下铲沙起落，挖完收起）；收局卷轴卷起、热度印不再显示，下一局开局再展开。
  * - 只新建 park/extras/treasure/ 下文件；共享框架只读（mods/host.ts 自动收集）。
  */
 import type { MldObstacle } from '../../../contract.ts'
 import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ParkPlayer } from '../../player.ts'
 import { createSessionRoom, type ResultRow, type RoomEvent } from '../../play/session-room.ts'
 import { npcName, rewardFor } from '../../play/minigame.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
-import { HUNT, HUNT_ROOM, createTreasureHunt, type HuntFx, type TreasureHunt } from './rules.ts'
+import { HUNT, HUNT_ROOM, createTreasureHunt, rollScroll, scrollOpen, sealHeat, type HuntFx, type TreasureHunt } from './rules.ts'
 import { BOARD, DIG_REACH, FIELD, LEAVE_M, MOUNDS, SHOW_M, boardFront, lobbySpot } from './sites.ts'
-import { createTreasureView } from './view.ts'
+import { createTreasureView, type Digger } from './view.ts'
 import { createTreasureScroll } from './scroll.ts'
 
 const ME = 'me'
@@ -46,7 +48,7 @@ const verify = (() => {
 })()
 
 function mount(ctx: ModCtx): ModInstance {
-  const pl = ctx.player
+  const pl = ctx.player as unknown as ParkPlayer
   const view = createTreasureView(ctx.toon, ctx.tier)
   const group = view.group
   const obstacles: MldObstacle[] = [...view.obstacles]
@@ -81,6 +83,10 @@ function mount(ctx: ModCtx): ModInstance {
   let paused = false
   let forceHide = false
   let freezeIn = -1
+  /** 卷轴卷开程度（0 卷起 … 1 展开）；卷着的时候界面不挂。 */
+  let roll = 0
+  /** 卷轴最后一次展开时的线索（卷起动画期间照旧显示）。 */
+  let lastClues: { clue: string; by: string | null }[] = []
 
   const seated = () => room.seat(ME) !== null
   const nameOf = (id: string) => (id === ME ? ME_NAME : (room.seats().find(s => s.id === id)?.name ?? '游客'))
@@ -185,6 +191,33 @@ function mount(ctx: ModCtx): ModInstance {
         steer(s.id, b.x, b.z, m ? m.at[0] - b.x : b.fx, m ? m.at[1] - b.z : b.fz, b.speed)
       } else steer(s.id, b.x, b.z, b.fx, b.fz, b.speed)
     })
+  }
+
+  /** 此刻在挖的人：本机排最前（铲子槽不够先给本机），NPC 用画面上借来游客的位置、面朝沙堆。 */
+  const diggersOf = (g: TreasureHunt | null): Digger[] => {
+    const out: Digger[] = []
+    // 收局后没挖完的沙堆停在半截：铲子照样收起。
+    if (!g || g.done) return out
+    for (const m of g.mounds) {
+      if (m.state !== 'dig' || !m.by) continue
+      const dur = HUNT.digS * (g.bots.has(m.by) ? HUNT.npcDig : 1)
+      if (m.by === ME) {
+        out.unshift({ id: ME, x: pl.x, z: pl.z, face: pl.heading, t: m.t, dur })
+        continue
+      }
+      const b = borrower.get(m.by)
+      if (!b) continue
+      out.push({ id: m.by, x: b.vis.x, z: b.vis.z, face: Math.atan2(m.at[0] - b.vis.x, m.at[1] - b.vis.z), t: m.t, dur })
+    }
+    return out
+  }
+  const whereOf = (id: string): readonly [number, number, number] | null => {
+    if (id === ME) return [pl.x, pl.z, pl.heading]
+    const b = borrower.get(id)
+    const bot = game?.bots.get(id)
+    if (!b) return null
+    const m = bot ? MOUNDS[bot.target] : undefined
+    return [b.vis.x, b.vis.z, m ? Math.atan2(m.at[0] - b.vis.x, m.at[1] - b.vis.z) : Math.atan2(bot?.fx ?? 0, bot?.fz ?? 1)]
   }
 
   const rowsOf = (): PanelRow[] => {
@@ -297,7 +330,7 @@ function mount(ctx: ModCtx): ModInstance {
 
       const show = !forceHide && (sitting || dField <= SHOW_M[ctx.tier])
       group.visible = show
-      if (show || shown) view.step(dt, shown ? shown.mounds : null)
+      if (show || shown) view.step(dt, shown ? shown.mounds : null, show ? diggersOf(shown) : [], whereOf)
 
       if (live && !sitting && dField <= FIELD.r + 5) room.watch(ME)
       else room.unwatch(ME)
@@ -315,11 +348,12 @@ function mount(ctx: ModCtx): ModInstance {
               meter: null,
             },
       )
-      scroll.set(
-        !blocked && game && near && (room.phase === 'playing' || room.phase === 'result')
-          ? { heat: sitting && room.phase === 'playing' ? game.heat(px, pz) : 0, clues: game.clues().map(c => ({ clue: c.clue, by: c.by ? nameOf(c.by) : null })) }
-          : null,
-      )
+      // 线索卷轴：局进行中展开；收局（进结算）卷起、热度印收掉；下一局开局再展开。
+      const playing = room.phase === 'playing'
+      const open = !blocked && scrollOpen(game, playing, near)
+      roll = blocked ? 0 : rollScroll(roll, open, dtIn)
+      if (open && game) lastClues = game.clues().map(c => ({ clue: c.clue, by: c.by ? nameOf(c.by) : null }))
+      scroll.set(roll > 0 ? { heat: open ? sealHeat(game, playing, sitting, px, pz) : null, clues: lastClues, roll } : null)
       if (freezeIn >= 0) {
         freezeIn -= dtIn
         if (freezeIn < 0) paused = true
@@ -339,6 +373,8 @@ function mount(ctx: ModCtx): ModInstance {
       toasts.length = 0
       panel.set(null)
       scroll.set(null)
+      roll = 0
+      lastClues = []
       paused = false
       freezeIn = -1
     },
@@ -370,6 +406,9 @@ function mount(ctx: ModCtx): ModInstance {
         found: game?.found() ?? null,
         scores: game?.scores() ?? null,
         heat: game ? game.heat(pl.x, pl.z) : null,
+        seal: sealHeat(game, room.phase === 'playing', seated(), pl.x, pl.z),
+        roll: +roll.toFixed(2),
+        spades: view.spades(),
         mounds: (shown ?? game)?.mounds.map(m => `${m.i}${m.what[0]}${m.state[0]}`) ?? null,
         bots: game ? [...game.bots.values()].map(b => `${b.mode}@${b.x.toFixed(1)},${b.z.toFixed(1)}`) : null,
       }),
@@ -409,6 +448,15 @@ function mount(ctx: ModCtx): ModInstance {
       pause(v = true) {
         paused = v
         freezeIn = -1
+      },
+      /** 继续走 s 秒后再暂停（截铲子第二帧）。 */
+      freeze(s: number) {
+        paused = false
+        freezeIn = s
+      },
+      /** 镜头推拉 n 格（负 = 拉近，同滚轮）。 */
+      zoom(n: number) {
+        pl.zoom(n * 120)
       },
       finish() {
         game?.skipTo(HUNT.durationS)
