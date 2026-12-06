@@ -42,6 +42,9 @@ function safeCapture(el:Element, pointerId:number) {
   try { el.setPointerCapture(pointerId) } catch {}
 }
 
+/** One frame of held movement input; `blocked` = a modal or knockdown swallows it. */
+export interface InputSample {right:number;forward:number;run:boolean;crouch:boolean;blocked:boolean}
+
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
   const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
 // 键位可改：keys 里存物理 code，判定时问 keymap 这个 code 现在是不是在做该动作。
@@ -506,6 +509,27 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const syncRideOpts={wheelieHeld:false}
   const syncCarOpts:{hornHeld:boolean;carGearbox?:CarGearboxHudSync|null}={hornHeld:false,carGearbox:null}
 
+  /** Held movement state for this frame. Side effects (modal clears, crouch release, pad gating) match the old read(). */
+  function sampleAxes():InputSample{
+    if((isModalOrOverlayOpen()&&!isOnlyMapOpen())||document.body.dataset.tdKnockdown==='1'){
+      const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
+      if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
+      return {right:0,forward:0,run:false,crouch:false,blocked:true}
+    }
+    const aboard=document.body.hasAttribute('data-aboard')
+    if(aboard&&crouch){crouch=false;syncCrouch()}
+    const vcAxes=aboard?vc.axes():AXES_ZERO
+    const kbFwd=held('forward'), kbBack=held('back'), kbLeft=held('left'), kbRight=held('right')
+    const right=Math.max(-1,Math.min(1,+kbRight-+kbLeft+stick.x+vcAxes.right))
+    const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
+    const forward=aboard?vc.gateForward(rawForward):rawForward
+    if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
+    const run=held('run')||stick.mag>STICK_RUN_MAG
+    if(run&&crouch){crouch=false;syncCrouch()}
+    return {right,forward,run,crouch,blocked:false}
+  }
+  let frameSample:InputSample|null=null
+
   return {
     show(on:boolean){
       shown=on;panel.hidden=!on||!touchUi()
@@ -516,25 +540,20 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     clearRun(){
       syncRun()
     },
-    /** Movement intent for this frame. */
+    /**
+     * Input system (docs/game-loop.md): sample keyboard, touch stick and vehicle pad once per frame, before `player`.
+     * The next `read()` returns this sample; without one (manual walk.tick, verify scripts) `read()` samples live.
+     */
+    sample():Readonly<InputSample>{
+      frameSample=sampleAxes()
+      return frameSample
+    },
+    /** Movement intent for this frame; consumes the pending jump. */
     read(dt?:number){
-      if((isModalOrOverlayOpen()&&!isOnlyMapOpen())||document.body.dataset.tdKnockdown==='1'){
-        const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
-        if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
-        return {right:0,forward:0,run:false,crouch:false,jump:false}
-      }
-      const aboard=document.body.hasAttribute('data-aboard')
-      if(aboard&&crouch){crouch=false;syncCrouch()}
-      const vcAxes=aboard?vc.axes():AXES_ZERO
-      const kbFwd=held('forward'), kbBack=held('back'), kbLeft=held('left'), kbRight=held('right')
-      const right=Math.max(-1,Math.min(1,+kbRight-+kbLeft+stick.x+vcAxes.right))
-      const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
-      const forward=aboard?vc.gateForward(rawForward):rawForward
-      if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
-      const run=held('run')||stick.mag>STICK_RUN_MAG
-      if(run&&crouch){crouch=false;syncCrouch()}
+      const axes=frameSample??sampleAxes();frameSample=null
+      if(axes.blocked)return {right:0,forward:0,run:false,crouch:false,jump:false}
       const jumped=jump;jump=false
-      return {right,forward,run,crouch,jump:jumped}
+      return {right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped}
     },
     readRideControls():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){
