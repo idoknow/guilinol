@@ -92,7 +92,7 @@ export const chinaQueueLine = (id: ChinaQueueId): XZ[] => queueSnake(CHINA_QUEUE
 // 实机一轮 210–240 s；玩家单次乘坐 ≤ 40 s，上下客段压短，转速 / 摆角 / 缓动照实。
 
 export const CAROUSEL_CYCLE_S = 90
-export const SWING_CYCLE_S = 80
+export const SWING_CYCLE_S = 52
 export const SPIN_CYCLE_S = 90
 /** 旋转木马：转速 / 马匹起伏幅（m）/ 曲柄每转起伏次数（0.35 Hz ÷ 3.2 rpm）。 */
 export const CAROUSEL_RIG = { rpm: 3.2, bobA: 0.175, bobPerRev: 6.5625 } as const
@@ -122,8 +122,8 @@ function integrate(segs: readonly OmegaSeg[], tau: number): [number, number] {
 const cycleSum = (segs: readonly OmegaSeg[]) => integrate(segs, Infinity)[0]
 
 const CAROUSEL_W = CAROUSEL_RIG.rpm * RPM
-/** 90 s：10 s 上下客 → 18 s 起转（172.8°）→ 46 s 匀速 3.2 rpm → 16 s 停（153.6°）。 */
-const CAROUSEL_SEGS: readonly OmegaSeg[] = [[10, 0, 0, 0], [18, 0, CAROUSEL_W, 0], [46, CAROUSEL_W, CAROUSEL_W, 0], [16, CAROUSEL_W, 0, 0]]
+/** 90 s：12 s 上下客 → 18 s 起转（172.8°）→ 44 s 匀速 3.2 rpm → 16 s 停（153.6°）。 */
+const CAROUSEL_SEGS: readonly OmegaSeg[] = [[12, 0, 0, 0], [18, 0, CAROUSEL_W, 0], [44, CAROUSEL_W, CAROUSEL_W, 0], [16, CAROUSEL_W, 0, 0]]
 const CAROUSEL_PER = cycleSum(CAROUSEL_SEGS)
 
 export interface CarouselState {
@@ -144,8 +144,8 @@ export function carouselState(t: number): CarouselState {
 
 const SWING_W1 = 6.5 * RPM
 const SWING_WP = 8.1 * RPM
-/** 80 s：10 s 上客 → 4 s 升冠 → 10 s 0→6.5 rpm → 6 s 6.5→8.1 rpm（伞冠起倾）→ 28 s 满速 12° 进动 → 12 s 减速 → 4 s 阻尼回摆 → 4 s 降冠 → 2 s。 */
-const SWING_SEGS: readonly OmegaSeg[] = [[14, 0, 0, 0], [10, 0, SWING_W1, 0], [6, SWING_W1, SWING_WP, 0], [28, SWING_WP, SWING_WP, 0], [12, SWING_WP, 0, 0], [10, 0, 0, 0]]
+/** 52 s（乘坐 40 s = 升冠起到降冠落）：10 s 上客 → 4 s 升冠 → 6 s 0→6.5 rpm → 4 s 6.5→8.1 rpm（伞冠起倾）→ 12 s 满速 12° 进动 → 8 s 减速 → 停转后阻尼回摆（44–50 s，与降冠叠，落冠时已衰到 < 0.001 rad）→ 46–50 s 降冠 → 2 s（停稳窗 [50, 52) ∪ [0, 10] = 12 s）。 */
+const SWING_SEGS: readonly OmegaSeg[] = [[14, 0, 0, 0], [6, 0, SWING_W1, 0], [4, SWING_W1, SWING_WP, 0], [12, SWING_WP, SWING_WP, 0], [8, SWING_WP, 0, 0], [8, 0, 0, 0]]
 const SWING_PER = cycleSum(SWING_SEGS)
 
 export interface SwingState {
@@ -171,9 +171,9 @@ export function swingState(t: number): SwingState {
   const { outerR, chainL } = SWING_RIG
   let flare = 0
   for (let i = 0; i < 4; i++) flare = Math.atan((w * w * (outerR + chainL * Math.sin(flare))) / 9.81)
-  if (tau > 70 && tau < 74) flare += 0.12 * Math.exp(-0.8 * (tau - 70)) * Math.sin(4 * (tau - 70))
-  const lift = tau < 14 ? easeSine((tau - 10) / 4) : tau < 74 ? 1 : easeSine((78 - tau) / 4)
-  const tilt = SWING_RIG.tilt * (tau < 30 ? easeSine((tau - 24) / 6) : easeSine((64 - tau) / 6))
+  if (tau > 44 && tau < 50) flare += 0.12 * Math.exp(-0.8 * (tau - 44)) * Math.sin(4 * (tau - 44))
+  const lift = tau < 14 ? easeSine((tau - 10) / 4) : tau < 46 ? 1 : easeSine((50 - tau) / 4)
+  const tilt = SWING_RIG.tilt * (tau < 24 ? easeSine((tau - 20) / 4) : easeSine((40 - tau) / 4))
   return { angle: mod(n * SWING_PER + a, TAU), speed: w / SWING_WP, flare, lift, tilt, tiltDir: mod(-SWING_RIG.precessRpm * RPM * tau, TAU) }
 }
 
