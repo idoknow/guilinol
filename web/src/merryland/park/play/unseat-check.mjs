@@ -3,7 +3,7 @@
 // - 末点 = exitPath[0]；折线每 0.1 m 采样不进障碍（半径 0.2；只豁免本项目自己的 site-<站点> 体：站台本就在它里面）；
 // - 站台沿外 0.3 m 带：只许横穿（每段连续落带 ≤ 0.45 m），不许贴着沿走；
 // - 状态机实跑（玩家：座位 = 真座位眼位；NPC：座位 = 上座点，同 sim flowEnv）：事件序列不变、离座每帧水平位移 ≤ 走速 × dt + 1e-3、
-//   NPC 离座最后一段连续落在玩家那条线上、走到末点（同一条线）。
+//   NPC 离座最后一段连续落在玩家那条线上、走到末点（同一条线）；或接入不成（离线 > UNSEAT_SNAP_M / 接入陡于 1:3）时整段与不挂 unseatPath 的旧直线逐帧一致。
 import assert from 'node:assert/strict'
 import { readdirSync, existsSync } from 'node:fs'
 import { MLD_OBSTACLES } from '../../contract.ts'
@@ -111,6 +111,8 @@ export async function checkUnseat(id, unseatPath, opts) {
   const e0 = geo0.exitPath[0]
   const r = opts.r ?? 0.2
   const step = FLOW_WALK_MPS * DT + 1e-3
+  /** NPC 接入不成、照旧直线的座位号（返回给项目单测，可断言 / 写进 PLAN）。 */
+  const fallback = []
   for (const slot of opts.slots) {
     const tag = `${id} slot ${slot}`
     const path = unseatPath(slot)
@@ -151,9 +153,9 @@ export async function checkUnseat(id, unseatPath, opts) {
     }
     // 状态机实跑：玩家（真座位）与 NPC（座位 = 上座点）
     const geo = { ...geo0, unseatPath }
-    const runOne = seatFn => {
+    const runOne = (seatFn, g = geo, walkCheck = true) => {
       const evs = []
-      const rd = createRider(geo, { rideS: 3, auto: true, onEvent: ev => evs.push(ev) })
+      const rd = createRider(g, { rideS: 3, auto: true, onEvent: ev => evs.push(ev) })
       const env = { moving: null, ground: () => 0, seat: (out, ctx) => (Object.assign(out, seatFn(ctx.slot)), true) }
       const q0 = geo.queue[geo.queue.length - 1]
       rd.join({ x: q0[0], y: 0, z: q0[1], yaw: 0 }, 0)
@@ -164,7 +166,7 @@ export async function checkUnseat(id, unseatPath, opts) {
         const st0 = rd.stage
         rd.step(DT, env)
         if (st0 === 'unseating' || rd.stage === 'unseating') {
-          if (prev) assert.ok(Math.hypot(rd.pose.x - prev[0], rd.pose.z - prev[1]) <= step, `${tag}：离座一帧走了 ${Math.hypot(rd.pose.x - prev[0], rd.pose.z - prev[1]).toFixed(3)} m`)
+          if (prev && walkCheck) assert.ok(Math.hypot(rd.pose.x - prev[0], rd.pose.z - prev[1]) <= step, `${tag}：离座一帧走了 ${Math.hypot(rd.pose.x - prev[0], rd.pose.z - prev[1]).toFixed(3)} m`)
           un.push([rd.pose.x, rd.pose.z])
         }
         prev = [rd.pose.x, rd.pose.z]
@@ -175,7 +177,16 @@ export async function checkUnseat(id, unseatPath, opts) {
     }
     const pl = runOne(opts.seatAt)
     const end = geo0.board[geo0.board.length - 1]
-    const npc = runOne(() => ({ x: end[0], y: 0, z: end[1], yaw: 0 }))
+    const npcSeat = () => ({ x: end[0], y: 0, z: end[1], yaw: 0 })
+    // NPC 接入不成 → 照旧直线（V1 同款过渡，不验走速）：与不挂 unseatPath 的一趟逐帧一致即过
+    const npcOld = runOne(npcSeat, geo0, false)
+    const npcTry = runOne(npcSeat, geo, false)
+    if (npcTry.length === npcOld.length && npcTry.every((p, i) => p[0] === npcOld[i][0] && p[1] === npcOld[i][1])) {
+      fallback.push(slot)
+      assert.ok(pl.length > 0)
+      continue
+    }
+    const npc = runOne(npcSeat)
     const line = makeTrack(ptsOf(path).concat(Math.hypot(last[0] - e0[0], last[1] - e0[1]) > 1e-3 ? [e0] : []))
     // 同一条线：NPC 离座的最后一段连续在线（≤ 1e-3）一直走到末点，且最晚从「起身那一刻在这条线上的投影」处开始
     // （起身 + 走到接入点那一小段可以不在线上；离座位 ≤ 2 m 的 NPC 先走到首点、途中可能横穿这条线，不算离线）
@@ -188,4 +199,7 @@ export async function checkUnseat(id, unseatPath, opts) {
     assert.ok(line.len - pr[pr.length - 1].s < 0.05, `${tag}：NPC 没走到末点`)
     assert.ok(pl.length > 0 && npc.length > 0)
   }
+  // UNSEAT_LOG=1 node --test …：打印 NPC 照旧直线的座位号（写 PLAN / 排查用）
+  if (process.env.UNSEAT_LOG) console.log(`[unseat] ${id} NPC 照旧直线 ${fallback.length}/${opts.slots.length}：${fallback.join(',')}`)
+  return { fallback }
 }

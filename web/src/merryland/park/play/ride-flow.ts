@@ -106,7 +106,7 @@ export const UNSEAT_STAND_MAX_S = 0.6
 export const UNSEAT_SNAP_M = 2
 /** V2 甲板坡：smoothstep 抬升段长 = 甲板高 × DECK_RAMP_K（峰值坡度 1.5 / K = 1:3）。 */
 export const DECK_RAMP_K = 4.5
-/** V2 甲板落座：先转身（≤ DECK_TURN_MAX_S）面向座位再坐下，总时长按距离夹在 [DECK_SEAT_MIN_S, DECK_SEAT_MAX_S]。 */
+/** V2 甲板落座：先转身（≤ DECK_TURN_MAX_S）面向座位再坐下；DECK_SEAT_MAX_S 为座旁（离上座点 ≤ 0.9 m）转身 + 坐下上限，更远多出的是按走速走过去的时间。 */
 export const DECK_TURN_MAX_S = 0.35
 export const DECK_SEAT_MIN_S = 0.6
 export const DECK_SEAT_MAX_S = 1.2
@@ -577,9 +577,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
 
   /**
    * 离座走线：首点起身（太远就在连线上 standReach 处站起，再走过去），末点补到 exitPath[0]。
-   * 位姿离首点超过 UNSEAT_SNAP_M（NPC 的流程位姿停在上座点、不在真座位上）：改从走线上离位姿最近处接入，走余下一段。
+   * 位姿离首点超过 UNSEAT_SNAP_M（NPC 的流程位姿停在上座点、不在真座位上）：改从走线上离位姿最近处接入，过远或陡于 1:3 则返回 false 放弃走线。
    */
-  function startUnseatPath(path: readonly UnseatPt[], env: RiderEnv): void {
+  function startUnseatPath(path: readonly UnseatPt[], env: RiderEnv): boolean {
     let pts: XZ[] = []
     upH = []
     for (const p of path) {
@@ -592,16 +592,26 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       pts.push([e0[0], e0[1]])
       upH.push(0)
     }
+    let snapped = false
+    let hPose = 0
     if (Math.hypot(pts[0][0] - pose.x, pts[0][1] - pose.z) > UNSEAT_SNAP_M && pts.length > 1) {
       upT = makeTrack(pts)
-      const s0 = projectOn(upT, pose.x, pose.z).s
-      if (s0 > 1e-6) {
-        const h0 = upHeight(s0)
-        const tail = trackTail(upT, s0)
+      const prj = projectOn(upT, pose.x, pose.z)
+      hPose = Math.max(0, pose.y - env.ground(pose.x, pose.z))
+      const h0 = upHeight(prj.s)
+      // 离线过远（直线接入必穿东西）或接入陡于 1:3（浮空 / 钻台）：放弃走线，照旧直线
+      if (prj.d > UNSEAT_SNAP_M || Math.abs(h0 - hPose) > Math.max(0, prj.d - standReach) / 3 + 0.02) {
+        upT = null
+        upH.length = 0
+        return false
+      }
+      if (prj.s > 1e-6) {
+        const tail = trackTail(upT, prj.s)
         const hs = [h0]
-        for (let i = 0; i < pts.length; i++) if (upT.cum[i] > s0 + 1e-6) hs.push(upH[i])
+        for (let i = 0; i < pts.length; i++) if (upT.cum[i] > prj.s + 1e-6) hs.push(upH[i])
         pts = tail
         upH = hs
+        snapped = true
       }
     }
     const dx = pts[0][0] - pose.x
@@ -610,7 +620,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     if (d > standReach) {
       const k = standReach / d
       pts.unshift([pose.x + dx * k, pose.z + dz * k])
-      upH.unshift(upH[0])
+      upH.unshift(snapped ? hPose : upH[0])
     }
     upT = makeTrack(pts)
     upWalk = false
@@ -622,6 +632,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
     blendS = clamp(Math.max(Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, (1.5 * dh) / walk), UNSEAT_STAND_MIN_S, UNSEAT_STAND_MAX_S)
     exitH = upH[upH.length - 1]
+    return true
   }
 
   function readSeat(env: RiderEnv): void {
@@ -709,9 +720,10 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       deckSeat = deck > 0
       if (deckSeat) {
         const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
-        faceYaw = dh > 0.25 ? yawOf(seatP.x - pose.x, seatP.z - pose.z) : seatP.yaw
-        const turnS = Math.min(DECK_TURN_MAX_S, Math.abs(wrap(faceYaw - pose.yaw)) / YAW_RATE)
-        blendS = clamp(turnS + Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, DECK_SEAT_MIN_S, DECK_SEAT_MAX_S)
+        faceYaw = dh > 0.25 ? yawOf(seatP.x - pose.x, seatP.z - pose.z) : pose.yaw
+        const turnS = dh > 0.25 ? Math.min(DECK_TURN_MAX_S, Math.abs(wrap(faceYaw - pose.yaw)) / YAW_RATE) : 0
+        const moveS = Math.max(Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, (1.5 * dh) / walk)
+        blendS = Math.max(DECK_SEAT_MIN_S, turnS + Math.min(BLEND_MAX_S, moveS))
         turnF = turnS / blendS
       } else blendS = blendTime(seatP)
       seatS = blendS
@@ -724,9 +736,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       if (!rider.canUnseat(env)) return false
       startBlend()
       const path = geo.unseatPath?.(seatSlot, env.now) ?? null
-      if (path && path.length) startUnseatPath(path, env)
-      else {
+      if (!(path && path.length && startUnseatPath(path, env))) {
         upT = null
+        upH.length = 0
         const [ux, uz] = geo.exitPath[0]
         seatP.x = ux
         seatP.z = uz

@@ -6,6 +6,7 @@ import {
   DECK_RAMP_K,
   DECK_SEAT_MAX_S,
   FLOW_WALK_MPS,
+  UNSEAT_SNAP_M,
   UNSEAT_STAND_MAX_S,
   createRider,
   flowGeoExtra,
@@ -29,7 +30,7 @@ function seatOf(slot) {
 }
 
 /** 跑一趟全流程，逐帧记 { st, x, y, z, yaw }；walkMps 缺省 FLOW_WALK_MPS。 */
-function run(geo, { auto = true, slot = 0, walkMps } = {}) {
+function run(geo, { auto = true, slot = 0, walkMps, seatAt = seatOf } = {}) {
   const evs = []
   const frames = []
   const r = createRider(geo, { rideS: 6, auto, walkMps, onEvent: ev => evs.push(ev) })
@@ -37,7 +38,7 @@ function run(geo, { auto = true, slot = 0, walkMps } = {}) {
     moving: null,
     ground,
     seat(out, ctx) {
-      Object.assign(out, seatOf(ctx.slot))
+      Object.assign(out, seatAt(ctx.slot))
       return true
     },
   }
@@ -95,8 +96,8 @@ test('unseatPath：① 起身 ≤ 0.6 s 到首点站姿 ② 按走速沿线走�
   }
 })
 
-test('unseatPath：首点离座位太远就半路站起（起身段水平峰速 ≤ 走速），再照走速走过去', () => {
-  const far = [[2.6, -7.5], [3, -5]]
+test('unseatPath：首点离座位超过起身可达（≤ UNSEAT_SNAP_M）就半路站起（起身段水平峰速 ≤ 走速），再照走速走过去', () => {
+  const far = [[0.9, -7.5], [3, -5]]
   const { evs, frames } = run({ ...BASE, unseatPath: () => far }, { walkMps: 1.3 })
   assert.equal(evs, EVS)
   const un = segment(frames, 'unseating')
@@ -105,7 +106,7 @@ test('unseatPath：首点离座位太远就半路站起（起身段水平峰速 
     assert.ok(Math.hypot(f.x - prev.x, f.z - prev.z) <= 1.3 * DT + 1e-3)
     prev = f
   }
-  // 3.6 m 外的首点不可能 0.6 s 内到：起身后仍在走
+  // 1.9 m 外的首点不可能 0.6 s 内到：起身后仍在走（1.9 + 3.3 m 按 1.3 m/s ≥ 3.5 s）
   assert.ok(un.length * DT > UNSEAT_STAND_MAX_S + 3)
 })
 
@@ -168,16 +169,20 @@ test('loadY：过闸末段 ≤ 1:3 平缓上甲板、上座点站在甲板（±0
   for (const f of segment(frames, 'load')) assert.ok(Math.abs(f.y - (ground(0, -5) + D)) <= 0.02, `甲板脚高 ${f.y}`)
 })
 
-test('loadY：甲板落座先转身面向座位再坐（≤ 1.2 s），离座站回甲板高、出口通道开头同坡走下来', () => {
+test('loadY：甲板落座先转身面向座位再坐（≤ 1.2 s（近座）/ 远座按走速），离座站回甲板高、出口通道开头同坡走下来', () => {
   const D = 0.6
   const { frames } = run({ ...BASE, loadY: D })
   const seating = segment(frames, 'seating')
-  assert.ok(seating[0].seatS <= DECK_SEAT_MAX_S + 1e-9, `seatS ${seating[0].seatS}`)
-  assert.ok(seating.length * DT <= DECK_SEAT_MAX_S + DT + 1e-9)
   // 转身段：位置不动、只转向
   const at = frames[frames.indexOf(seating[0]) - 1]
   const turn = seating.filter(f => f.x === at.x && f.z === at.z)
   assert.ok(turn.length >= 2, '先原地转身')
+  let prev = at
+  for (const f of [...seating, frames[frames.indexOf(seating[seating.length - 1]) + 1]]) {
+    const dh = Math.hypot(f.x - prev.x, f.z - prev.z)
+    assert.ok(dh <= FLOW_WALK_MPS * DT + 1e-3, `落座水平 ${dh.toFixed(4)}`)
+    prev = f
+  }
   for (let i = 1; i < frames.length; i++) assert.ok(Math.abs(frames[i].y - frames[i - 1].y) <= 0.06, `Δy @${frames[i].st}`)
   // 离座过渡走完那一帧即发 platform（进 exit），这一帧位姿 = 下客点甲板站姿
   const ex = segment(frames, 'exit')
@@ -190,6 +195,14 @@ test('loadY：甲板落座先转身面向座位再坐（≤ 1.2 s），离座站
   const far = ex.filter(f => Math.hypot(f.x - 3, f.z + 5) > D * DECK_RAMP_K + 0.05)
   assert.ok(far.length > 0)
   for (const f of far) assert.ok(Math.abs(f.y - ground(f.x, f.z)) < 1e-9, '下坡后贴地')
+  // 近座（离上座点 0.7 m）：总时长 ≤ DECK_SEAT_MAX_S（1.2 s）
+  const near = run({ ...BASE, loadY: D }, {
+    seatAt: () => ({ x: -0.7, y: ground(-0.7, -5) + D + 0.7, z: -5, yaw: -Math.PI / 2 }),
+  })
+  assert.equal(near.evs, EVS)
+  const nearSeat = segment(near.frames, 'seating')
+  assert.ok(nearSeat[0].seatS <= DECK_SEAT_MAX_S + 1e-9, `near seatS ${nearSeat[0].seatS}`)
+  assert.ok(nearSeat.length * DT <= DECK_SEAT_MAX_S + DT + 1e-9, `near dur ${(nearSeat.length * DT).toFixed(3)}`)
 })
 
 test('unseatPath 带 h：甲板上起身走到台沿、末点 h > 0 时出口通道开头同坡走下来', () => {
@@ -221,5 +234,75 @@ test('withFlowGeo：按几何缓存同一包装；登记晚于建 rider 也读�
     assert.equal(withFlowGeo(own, 'test.v2').loadY, 0.2)
   } finally {
     flowGeoExtra.delete('test.v2')
+  }
+})
+
+/** NPC 环境（同 sim flowEnv：env.seat 恒返回上座点 (0, 0, −5)，ground 0），逐帧记位姿与 stageT。 */
+function runNpc(geo) {
+  const evs = []
+  const frames = []
+  const r = createRider(geo, { rideS: 4, auto: true, onEvent: ev => evs.push(ev) })
+  const env = { moving: null, ground: () => 0, seat: out => Object.assign(out, { x: 0, y: 0, z: -5, yaw: Math.PI }) }
+  r.join({ x: 0.4, y: 0, z: 12, yaw: 0 }, 0)
+  for (let i = 0; i < 120 / DT && r.stage !== 'idle'; i++) {
+    if (r.stage === 'queue' && r.gap < 1e-6) r.admit(0)
+    r.step(DT, env)
+    const p = r.pose
+    frames.push({ st: r.stage, stageT: r.stageT, x: p.x, y: p.y, z: p.z, yaw: p.yaw })
+  }
+  return { evs: evs.join(','), frames }
+}
+
+test('NPC 接入：位姿离走线 > UNSEAT_SNAP_M → 放弃走线照旧直线（与没挂字段逐帧一致）', () => {
+  const path = [[-6, -9], [-6, -12], [3, -12]]
+  for (const [x, z] of [...path, BASE.exitPath[0]]) assert.ok(Math.hypot(x, z + 5) > UNSEAT_SNAP_M)
+  const a = runNpc({ ...BASE, unseatPath: () => path })
+  const b = runNpc(BASE)
+  assert.equal(a.evs, EVS)
+  assert.equal(a.frames.length, b.frames.length)
+  for (let i = 0; i < a.frames.length; i++) {
+    const fa = a.frames[i]
+    const fb = b.frames[i]
+    assert.ok(fa.x === fb.x && fa.y === fb.y && fa.z === fb.z && fa.yaw === fb.yaw, `帧 ${i} 不一致`)
+  }
+})
+
+test('NPC 接入：接入点高出位姿陡于 1:3 → 放弃走线照旧直线', () => {
+  const geo = { ...BASE, unseatPath: () => [[-3, -8, 1.5], [-3, -5.5, 1.5], [1, -5.5, 1.5], [3, -5, 1.5]] }
+  const a = runNpc(geo)
+  const b = runNpc(BASE)
+  assert.equal(a.evs, EVS)
+  assert.equal(a.frames.length, b.frames.length)
+  for (let i = 0; i < a.frames.length; i++) {
+    const fa = a.frames[i]
+    const fb = b.frames[i]
+    assert.ok(fa.x === fb.x && fa.y === fb.y && fa.z === fb.z && fa.yaw === fb.yaw, `帧 ${i} 不一致`)
+  }
+})
+
+test('NPC 接入成功：起身点脚高 = 位姿站姿脚高（平地不拔高）', () => {
+  // 接入点 (0, −6.8) 离上座点 (0, −5) 距离 d = 1.8 ≤ UNSEAT_SNAP_M，且 (1.8 − 0.66) / 3 = 0.38 ≥ 0.3（1:3 允许），触发插入起身点
+  const geo = { ...BASE, unseatPath: () => [[-3, -8, 0.3], [-3, -6.8, 0.3], [1, -6.8, 0.3], [3, -5, 0.3]] }
+  const { evs, frames } = runNpc(geo)
+  assert.equal(evs, EVS)
+  const un = segment(frames, 'unseating')
+  assert.ok(un.length > 10)
+  const i0 = frames.indexOf(un[0])
+  const landed = frames[i0 - 1]
+  assert.equal(landed.st, 'landed')
+  assert.ok(Math.abs(un[0].y - landed.y) <= 0.06, `首帧 Δy=${Math.abs(un[0].y - landed.y)}`)
+  const stand = un.filter(f => f.stageT <= UNSEAT_STAND_MAX_S + 1e-9)
+  assert.ok(stand.length > 10)
+  for (let i = 0; i < stand.length; i++) {
+    const prevY = i === 0 ? landed.y : stand[i - 1].y
+    assert.ok(Math.abs(stand[i].y - prevY) <= 0.06, `起身 Δy=${Math.abs(stand[i].y - prevY)}`)
+    assert.ok(Math.abs(stand[i].y - landed.y) < 1e-6, `起身拔高 y=${stand[i].y}`)
+  }
+  assert.ok(un.some(f => f.y >= 0.29), '未接入甲板走线')
+  let prev = landed
+  for (const f of [...un, frames[frames.indexOf(un[un.length - 1]) + 1]]) {
+    const dh = Math.hypot(f.x - prev.x, f.z - prev.z)
+    assert.ok(dh <= FLOW_WALK_MPS * DT + 1e-3, `水平 ${dh.toFixed(4)}`)
+    prev = f
   }
 })
