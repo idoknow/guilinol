@@ -165,7 +165,7 @@ test('R1b-6c 画舫泊位：放大 ≥ 1.5 倍，整船包围盒落水、不压�
 })
 
 test('R1b-6c 机位 28：站在栈台上 3/4 斜看画舫；吊臂 5.5 m 不进画舫、船心在镜头前方 ±35° 内、瞄向朝湖；1–27 原样', () => {
-  assert.equal(MLD_SHOTS_PROBE_28.length, 28)
+  assert.equal(MLD_SHOTS_PROBE_28.length, 29)
   const s = MLD_SHOTS_LANDS_6B[5]
   assert.equal(MLD_SHOTS_PROBE_28[27], s)
   assert.ok(walkable(s.x, s.z), `机位 28 (${f1(s.x)}, ${f1(s.z)}) 不可走`)

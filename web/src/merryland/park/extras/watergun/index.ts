@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PLAYER, type MldObstacle } from '../../../contract.ts'
-import type { ModCtx, ModHud, ModInstance, ModKey, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModHud, ModInstance, ModKey, ModToast, ParkMod } from '../../mods/host.ts'
 import type { ParkPlayer } from '../../player.ts'
 import { createSessionRoom, type RoomEvent } from '../../play/session-room.ts'
 import { npcName } from '../../play/minigame.ts'
@@ -131,7 +131,7 @@ function mount(ctx: ModCtx): ModInstance {
   /** 场上还摆着的那局（结算展示）。 */
   let shown: WaterFight | null = null
   let result: { outcome: 1 | 0 | -1; tickets: number } | null = null
-  const toasts: string[] = []
+  const toasts: ModToast[] = []
   /** 本机自动走的路（世界点）；进场 / 离场。 */
   let route: XZ[] = []
   let walking = false
@@ -231,7 +231,7 @@ function mount(ctx: ModCtx): ModInstance {
       case 'duck': {
         if (near) audio.quack()
         if (fx.by !== ME) {
-          if (near) toasts.push(`小黄鸭朝 ${nameOf(fx.by)} 喷了一口水`)
+          if (near) toasts.push({ text: `小黄鸭朝 ${nameOf(fx.by)} 喷了一口水`, prio: 'npc' })
           return
         }
         const first = link.achievement(`merryland.${KEY}.duck`)

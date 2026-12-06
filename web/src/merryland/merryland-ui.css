@@ -1727,8 +1727,33 @@ body[data-merryland-active="1"] > .toast::after {
     font-size: var(--mld-fs-xs);
   }
 
+  /* 竖屏窄屏（≥360 宽）：片区匾让到小地图左侧 10px，收英文副行、缩字距与内边距，
+     五字片区名整名放下；「正门广场 · 停车场」只留主名。短名表见 TERRAIN-PLAN §21。 */
   .mld-zone {
-    max-width: calc(100vw - 168px);
+    max-width: calc(100vw - var(--mld-map) - 38px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  }
+
+  .mld-zone__text {
+    padding: 9px 12px 10px 12px;
+  }
+
+  .mld-zone__name {
+    font-size: 19px;
+    letter-spacing: 0.04em;
+    text-overflow: clip;
+  }
+
+  .mld-zone__en,
+  .mld-zone__tail {
+    display: none;
+  }
+
+  .mld-zone__ticket {
+    padding: 0 10px 0 13px;
+  }
+
+  .mld-zone__clock {
+    font-size: 19px;
   }
 }
 

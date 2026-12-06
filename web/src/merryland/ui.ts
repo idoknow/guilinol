@@ -119,6 +119,21 @@ function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text
 }
 
+/** 片区名「主名 · 副名」拆成两段：窄竖屏只藏副名（正门广场 · 停车场 → 正门广场），整名不靠省略号截字；data-name 留整名给探针。 */
+function setZoneName(node: HTMLElement, name: string): void {
+  if (node.dataset.name === name) return
+  node.dataset.name = name
+  const cut = name.indexOf(' · ')
+  if (cut < 0) {
+    node.textContent = name
+    return
+  }
+  const tail = document.createElement('span')
+  tail.className = 'mld-zone__tail'
+  tail.textContent = name.slice(cut)
+  node.replaceChildren(name.slice(0, cut), tail)
+}
+
 function setHidden(node: HTMLElement, hidden: boolean): void {
   if (node.hidden !== hidden) node.hidden = hidden
 }
@@ -765,7 +780,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       if (key === lastHud) return
       lastHud = key
       setKeys(view.keys ?? null)
-      setText(zoneName, view.zone)
+      setZoneName(zoneName, view.zone)
       setText(zoneEn, view.zoneEn)
       setText(zoneClock, view.clock)
       zone.dataset.night = view.night ? '1' : '0'

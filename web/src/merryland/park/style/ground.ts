@@ -26,11 +26,11 @@ import { EUROPE_PAVE } from '../lands/europe/spec.ts'
 import { MANTUOLUO_PAVE } from '../lands/mantuoluo/spec.ts'
 import type { LandPaveSet } from '../lands/pave.ts'
 import { GRID, terrainCache } from '../terrain.ts'
-import { reliefMark } from '../relief.ts'
+import { CRATER_FADE, RELIEF_CONES, reliefMark } from '../relief.ts'
 import { MLD_GROUND_EDGE, MLD_GROUND_STYLES, MLD_LAWN, MLD_MARKING, MLD_SHADE, type GroundStyleKey } from './palette.ts'
 import { glslColor, glslFloat, glslVec3, linearRgb, ratioRgb, type ToonSet } from './toon.ts'
 
-/** V2-E 挡土墙 / 火山台层石色（sRGB）：暖灰毛石 + 深缝；火山玄武岩 + 火山土。 */
+/** V2-E 挡土墙 / 火山台层石色（sRGB）：暖灰毛石 + 深缝；火山玄武岩 + 火山土 + 火山口焦岩与冷却缝。 */
 const RELIEF_STONE = {
   a: 0xb3a994,
   b: 0x978d7b,
@@ -38,6 +38,9 @@ const RELIEF_STONE = {
   lavaA: 0x5a4f4a,
   lavaB: 0x403835,
   lavaEarth: 0x8a5a44,
+  scorchA: 0x2f2a28,
+  scorchB: 0x46403b,
+  crust: 0x6b3f2c,
 } as const
 
 export const ROAD_HALF = 2.4
@@ -354,6 +357,17 @@ function lumaNormalized(hex: number): [number, number, number] {
 
 function buildGroundPars(): string {
   const marks = planMarks()
+  const craterDefines = RELIEF_CONES.map(
+    (c, i) => `#define MLD_CRATER_${i} vec3( ${f(c.x)}, ${f(c.z)}, ${f(c.crater.r)} )`,
+  ).join('\n')
+  const craterChecks = RELIEF_CONES.map(
+    (_, i) => `  {
+    vec3 c = MLD_CRATER_${i};
+    float d = length( wp - c.xy );
+    float edge = c.z + MLD_CRATER_FADE;
+    k = max( k, 1.0 - smoothstep( edge - w, edge, d ) );
+  }`,
+  ).join('\n')
   return /* glsl */ `
 uniform sampler2D uMldGround;
 uniform vec4 uMldGroundXf;
@@ -385,6 +399,11 @@ uniform float uMldNight;
 #define MLD_LAVA_A ${glslColor(RELIEF_STONE.lavaA)}
 #define MLD_LAVA_B ${glslColor(RELIEF_STONE.lavaB)}
 #define MLD_LAVA_EARTH ${glslColor(RELIEF_STONE.lavaEarth)}
+#define MLD_SCORCH_A ${glslColor(RELIEF_STONE.scorchA)}
+#define MLD_SCORCH_B ${glslColor(RELIEF_STONE.scorchB)}
+#define MLD_SCORCH_CRUST ${glslColor(RELIEF_STONE.crust)}
+#define MLD_CRATER_FADE ${f(CRATER_FADE)}
+${craterDefines}
 #define MLD_MARK_YELLOW ${glslColor(MLD_MARKING.yellow)}
 
 float mldBox( vec2 p, vec4 b, float aa ) {
@@ -412,7 +431,14 @@ vec3 mldMarks( vec2 p, vec3 col, float aa ) {
   return mix( col, MLD_MARK_YELLOW, mldBox( p, ${v4(marks.bay)}, aa ) );
 }
 
-// V2-E 施工地形：挡土墙（毛石错缝）/ 台阶（踏步明暗）/ 火山台层（玄武岩 + 火山土）。
+float mldCraterMix( vec2 wp, float fwm ) {
+  float w = max( MLD_CRATER_FADE, fwm );
+  float k = 0.0;
+${craterChecks}
+  return k;
+}
+
+// V2-E 施工地形：挡土墙（毛石错缝）/ 台阶（踏步明暗）/ 火山台层（玄武岩 + 火山土 + 火山口焦岩）。
 // 面法线由世界坐标导数求（地形网格逐三角平面），坡度 = tan。
 vec3 mldRelief( int mark, vec3 col, vec3 w, float paved, float fwm ) {
   vec3 fn = normalize( cross( dFdx( w ), dFdy( w ) ) );
@@ -454,7 +480,32 @@ vec3 mldRelief( int mark, vec3 col, vec3 w, float paved, float fwm ) {
   stone = mix( mix( sa, sb, 0.5 ), stone, max( near, 0.35 ) );
   vec3 top = col;
   if ( lava ) top = mix( col, MLD_LAVA_EARTH, 0.18 );
-  return mix( top, stone, wall );
+  vec3 outCol = mix( top, stone, wall );
+  if ( lava ) {
+    float crater = mldCraterMix( w.xz, fwm );
+    if ( crater > 0.0 ) {
+      vec2 sp = w.xz + vec2( w.y * 0.4, - w.y * 0.3 );
+      // 0.6–1.2 m 级焦岩块状斑驳 + 扭曲块明暗
+      float sn = mldNoise( sp * 0.85 ) * 0.58 + mldNoise( sp * 1.65 + vec2( 5.3, 2.7 ) ) * 0.42;
+      vec2 cid = floor( sp / 0.95 + ( sn - 0.5 ) * 0.55 );
+      float bh = mldH2( cid + 3.7 );
+      vec3 scorch = mix( MLD_SCORCH_A, MLD_SCORCH_B, smoothstep( 0.25, 0.78, sn ) );
+      scorch *= ( 0.88 + 0.24 * mix( 0.5, bh, near ) ) * ( 1.0 - 0.12 * wall );
+      // 冷却熔岩暗褐细裂缝（近处才显）
+      vec2 q1 = sp * 1.15 + vec2( mldNoise( sp * 2.1 + 1.3 ) - 0.5, mldNoise( sp * 2.1 + 7.9 ) - 0.5 ) * 0.45;
+      vec2 q2 = vec2( sp.x * 0.8 - sp.y * 0.6, sp.x * 0.6 + sp.y * 0.8 ) * 1.55 + vec2( 11.3, 4.1 );
+      float c1 = abs( mldNoise( q1 ) - 0.5 );
+      float c2 = abs( mldNoise( q2 ) - 0.5 );
+      float crack = max(
+        1.0 - smoothstep( 0.015, 0.038 + fwm * 0.45, c1 ),
+        ( 1.0 - smoothstep( 0.012, 0.032 + fwm * 0.6, c2 ) ) * 0.7
+      );
+      crack *= 0.55 + 0.45 * mldNoise( sp * 2.6 + 3.1 );
+      scorch = mix( scorch, MLD_SCORCH_CRUST, crack * near * 0.85 );
+      outCol = mix( outCol, scorch, crater );
+    }
+  }
+  return outCol;
 }
 
 vec3 mldPave( int sid, vec2 wp, float fwm ) {

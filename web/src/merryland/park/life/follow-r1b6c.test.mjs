@@ -24,27 +24,31 @@ test('人群跟随：瞬移到园区边角，一步之内把身边 90 m 补到 �
 })
 
 test('人群跟随：平时只往视野外挪人（相机朝向 ±72° 以内不凭空冒人）', () => {
-  const a = [MLD_SITES.marcoPlaza.x, MLD_SITES.marcoPlaza.z]
-  const sim = createCrowdSim({ paths, destinations: DESTS, tier: 'mobile' })
-  sim.step(1 / 30, a, 0, [0, 1])
-  // 往东慢走 30 s（每帧 < 40 m，不算瞬移），统计每帧「一步跳 > 30 m」的游客落点方位。
-  const facing = [1, 0]
-  let f = a.slice()
+  // 两个起点合计：单起点「有没有人被挪过来」吃人流目的地分布的余量（12-06 火山步道 / B40 后马可广场 90 m 内刚好够数、0 次挪人），
+  // 合计判 jumps > 0 才稳；视野内不冒人的断言对每一次挪人都照判。
   let jumps = 0
-  for (let k = 0; k < 900; k++) {
-    const prev = sim.agents.map(g => [g.x, g.z])
-    f = [a[0] + k * 0.04, a[1]]
-    sim.step(1 / 30, f, 0, facing)
-    sim.agents.forEach((g, i) => {
-      if (Math.hypot(g.x - prev[i][0], g.z - prev[i][1]) <= 30) return
-      jumps++
-      const ex = f[0] - facing[0] * 6
-      const ez = f[1] - facing[1] * 6
-      const vx = g.x - ex
-      const vz = g.z - ez
-      const cos = (vx * facing[0] + vz * facing[1]) / Math.hypot(vx, vz)
-      assert.ok(cos <= 0.4, `游客 #${i} 落在视野内（cos=${cos.toFixed(2)}）`)
-    })
+  for (const site of [MLD_SITES.marcoPlaza, MLD_SITES.dreamCastle]) {
+    const a = [site.x, site.z]
+    const sim = createCrowdSim({ paths, destinations: DESTS, tier: 'mobile' })
+    sim.step(1 / 30, a, 0, [0, 1])
+    // 往东慢走 30 s（每帧 < 40 m，不算瞬移），统计每帧「一步跳 > 30 m」的游客落点方位。
+    const facing = [1, 0]
+    let f = a.slice()
+    for (let k = 0; k < 900; k++) {
+      const prev = sim.agents.map(g => [g.x, g.z])
+      f = [a[0] + k * 0.04, a[1]]
+      sim.step(1 / 30, f, 0, facing)
+      sim.agents.forEach((g, i) => {
+        if (Math.hypot(g.x - prev[i][0], g.z - prev[i][1]) <= 30) return
+        jumps++
+        const ex = f[0] - facing[0] * 6
+        const ez = f[1] - facing[1] * 6
+        const vx = g.x - ex
+        const vz = g.z - ez
+        const cos = (vx * facing[0] + vz * facing[1]) / Math.hypot(vx, vz)
+        assert.ok(cos <= 0.4, `游客 #${i} 落在视野内（cos=${cos.toFixed(2)}）`)
+      })
+    }
   }
   assert.ok(jumps > 0, '慢走期间应有人被挪过来')
 })

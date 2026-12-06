@@ -24,7 +24,7 @@
  * 点位与规则见 logic.ts / PLAN.md。
  */
 import * as THREE from 'three'
-import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModInstance, ModToast, ParkMod } from '../../mods/host.ts'
 import { Batch } from './batch.ts'
 import { createMascotEgg, type EggPlayer } from './mascot.ts'
 import { createClockEgg } from './clock.ts'
@@ -120,9 +120,9 @@ function mount(ctx: ModCtx): ModInstance {
 
   const near = (x: number, z: number, r: number) => Math.hypot(player.x - x, player.z - z) <= r
   let elapsed = 0
-  const toasts: string[] = []
-  const say = (s: string | null) => {
-    if (s && toasts.length < 4) toasts.push(s)
+  const toasts: ModToast[] = []
+  const say = (s: string | null, prio?: 'npc') => {
+    if (s && toasts.length < 4) toasts.push(prio ? { text: s, prio } : s)
   }
 
   const inst: ModInstance = {
@@ -177,12 +177,12 @@ function mount(ctx: ModCtx): ModInstance {
       say(mascot.takeToast())
       const wasChiming = clock.chiming
       clock.step(dt, env.hour, near(clock.x, clock.z, showM))
-      if (!wasChiming && clock.chiming && near(clock.x, clock.z, CHIME.toastM)) say(`钟楼报时 · ${Math.floor(((env.hour % 24) + 24) % 24)} 点`)
+      if (!wasChiming && clock.chiming && near(clock.x, clock.z, CHIME.toastM)) say(`钟楼报时 · ${Math.floor(((env.hour % 24) + 24) % 24)} 点`, 'npc')
       koi.step(dt, near(koi.x, koi.z, showM))
       seals.step(dt, player.x, player.z, showM)
       if (fw.step(dt, env.night, player.x, player.z) && !fwTold) {
         fwTold = true
-        say('夜场烟花开始了 · 抬头看中央湖')
+        say('夜场烟花开始了 · 抬头看中央湖', 'npc')
       }
       if (env.night < FIREWORK.night) fwTold = false
       // 第二批
