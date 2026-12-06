@@ -131,6 +131,21 @@ test('不换解：原有节点 / 边 id 不动，接驳边与宿主同几何同�
   assert.ok(n > 30000)
 })
 
+test('每条边的中点吸附回它自己（人群 sim 按「当前边中点 → 目的地」算路；宿主中点吸到接驳边会让宿主上的人瞬移 30+ m）', () => {
+  const q = getPathQuery()
+  for (const e of [host, ...links, trailEdge]) {
+    const m = q.pointAt(e.id, e.lengthM / 2)
+    const hit = q.nearest(m.x, m.z)
+    assert.equal(hit.edge, e.id, `边 ${e.id}（${e.kind}）中点吸到了边 ${hit.edge}`)
+    assert.ok(Math.abs(hit.s - e.lengthM / 2) < 1e-6)
+    const r = q.route([m.x, m.z], [deck.x, deck.z], ['ferry'])
+    assert.equal(r.edges[0], e.id, `边 ${e.id} 中点出发的路线首段不在本边`)
+  }
+  // 宿主上中点以外的点仍落接驳边：从宿主中段去台上直接拐进步道口（上一条 BFS 单测守）
+  const off = q.pointAt(host.id, host.lengthM / 2 + 3)
+  assert.ok(links.some(l => l.id === q.nearest(off.x, off.z).edge))
+})
+
 test('小地图底图画出步道线（园路循环画全部图边，步道折线原样落笔）', async () => {
   const log = []
   const ctx = new Proxy({}, {
