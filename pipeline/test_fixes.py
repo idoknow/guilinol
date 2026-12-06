@@ -174,3 +174,45 @@ class LegacyHiddenTest(unittest.TestCase):
         self.assertIn('"file":"0_0.glc","bytes":9,"hiddenParts":[0,2]}', text)
         legacy_hidden_parts.apply(folder, fix)
         self.assertEqual((folder/'manifest.json').read_text(), text)
+
+
+class JiefangFootwaysTest(unittest.TestCase):
+    def test_clip_and_lower_idempotent(self):
+        import gzip
+        import struct
+        import tempfile
+        from pathlib import Path
+        import jiefang_footways
+        folder = Path(tempfile.mkdtemp())
+        # One kind-1 footway extending into the clip box [0..10, 0..10] and continuing to z=20,
+        # plus one unrelated kind-0 road and one lower-road kind-1 path after lower[0].
+        footway = [1, [[100, 0], [400, 0], [400, 2000], [100, 2000]]]
+        sliver = [1, [[100, 100], [120, 100], [120, 500], [100, 500]]]
+        lower_path = [1, [[100, 100], [400, 100], [400, 500], [100, 500]]]
+        ctrl = [145000, [3000] * (35 * 35)]
+        collision = [[], [[footway, sliver, lower_path], [], [], [], [], ctrl, [], [], [], [], [], [2]]]
+        payload = json.dumps(collision, separators=(',', ':')).encode()
+        head = b'GL04' + struct.pack('<3I', 0, 0, len(payload)) + bytes(8 + 16900)
+        (folder / '0_0.glc').write_bytes(gzip.compress(head + payload))
+        manifest = {'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}]}
+        (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
+        fix_data = {
+            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'summary': 'test', 'crs': 'world',
+            'places': [{
+                'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
+                'geometry': {'type': 'Polygon', 'coordinates': [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+                'params': {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': 145.6},
+            }],
+        }
+        fixes.validate(fix_data, 'jiefang-footways')
+        jiefang_footways.check(fix_data)
+        summary = jiefang_footways.apply(folder, fix_data)
+        self.assertIn('2 footway paths clipped', summary)
+        import tile_json
+        _, _, _, after = tile_json.read(folder / '0_0.glc')
+        self.assertEqual(len(after[1][0]), 2)       # sliver dropped, footway trimmed, lower_path kept
+        self.assertEqual(after[1][11][0], 1)        # lower[0] shifted down by 1
+        self.assertEqual(after[1][5][1][35 + 1], 600)  # (0, 0) clamped to 145.6 m (600 mm above 145000)
+        self.assertEqual(jiefang_footways.apply(folder, fix_data),
+                         '0 footway paths clipped, 0 B-spline nodes lowered across 0 tiles')
