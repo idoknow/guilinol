@@ -34,6 +34,7 @@ import { buildFestive, propKindsInView, type PropAnchor } from '../life/festive.
 import { REFLECT_BRIDGE_LAYER, REFLECT_LAYER, REFLECT_LEAN_LAYER, SOLID_GROUPS, createBuild, finalize } from '../build.ts'
 import { createEntryYieldState, createYieldState, mirrorLevelAt, splitAt, peakAt, shadowNearAt, stepYield, type PassCost } from './pass-yield.ts'
 import { contentShare } from './content-share.ts'
+import { createHudZone } from '../hud-zone.ts'
 import { nightGlows } from '../style/night.ts'
 import { groundHeight } from '../terrain.ts'
 import { buildLandscape, plantTrees } from '../landscape.ts'
@@ -804,6 +805,7 @@ export function createPark(): ParkScene {
       return { phase: riding ? 'ride' : 'queue', id: f.id }
     },
   }
+  const hudZone = createHudZone(specs.flatMap(l => l.attractions), zoneAt)
   // IDOK-644 R5 集印 + 合影：接驳 / 排队 / 乘坐中不盖章、不进合影（集印记录存 localStorage `mld.stamps.v1`）。
   const play = createPlaySession({ specs, player, blocked: () => transit.active || ride.busy })
   // IDOK-644 V1 小游戏：房间 + 借游客 + 场景件（play/games/）；接驳 / 排队 / 乘坐 / 合影中不入座。
@@ -1187,7 +1189,7 @@ export function createPark(): ParkScene {
     pose: () => player.pose(),
     teleport(x, z, yaw) {
       const p = player.place(x, z, yaw ?? player.yaw)
-      currentZone = zoneAt(p.x, p.z)
+      currentZone = hudZone(p.x, p.z, ride.busy ? ride.state() : null)
       if (!disposed) {
         camera.updateMatrixWorld()
         lastX = player.x
@@ -1238,7 +1240,7 @@ export function createPark(): ParkScene {
       player.release()
       player.place(s.x, s.z, s.yaw, s.pitch)
       player.setShot(s.boom, s.pitch)
-      currentZone = zoneAt(player.x, player.z)
+      currentZone = hudZone(player.x, player.z, ride.busy ? ride.state() : null)
       lastX = player.x
       lastZ = player.z
       settleNow()
@@ -1261,7 +1263,7 @@ export function createPark(): ParkScene {
       zoneClock -= dt
       if (zoneClock <= 0) {
         zoneClock = 0.25
-        currentZone = zoneAt(player.x, player.z)
+        currentZone = hudZone(player.x, player.z, ride.busy ? ride.state() : null)
       }
       const moved = Math.hypot(player.x - lastX, player.z - lastZ)
       speed = dt > 1e-4 ? moved / dt : 0
