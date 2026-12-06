@@ -6,6 +6,8 @@
  * - 进出座位时相机从原机位缓过去（0.7 s），不跳。
  * - 竖屏 / 窄屏第一视角：竖直 FOV 放宽到水平 ≥ FIRST_MIN_HFOV（上限 FIRST_MAX_VFOV），免得近处的马头 / 立柱 / 护杆占半屏；离座缓回原 FOV。
  * - 座位朝向自带俯角（dir.y < 0）就不再额外下压，免得近处车体压满下半屏。
+ * - 环绕机位不入地（V2-E §7-4）：低于 player.cameraFloor（地面 / 桥面 / 压顶矮墙顶 + 0.5，水面 + 0.3）就抬上去并盯住座位眼位；
+ *   第一视角就是座位眼位（含隧道 / 下沉段），不抬。
  */
 import * as THREE from 'three'
 import { MLD_PARK_Y } from '../contract.ts'
@@ -72,6 +74,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
   const euler = new THREE.Euler(0, 0, 0, 'YXZ')
   const toP = new THREE.Vector3()
   const toQ = new THREE.Quaternion()
+  const look = new THREE.Matrix4()
+  const target = new THREE.Vector3()
   const ease = (k: number) => k * k * (3 - 2 * k)
 
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
@@ -159,7 +163,12 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
         toP.set(ex + Math.sin(player.yaw) * cp * orbitM, ey - Math.sin(player.pitch) * orbitM, ez + Math.cos(player.yaw) * cp * orbitM)
         euler.set(player.pitch, player.yaw, 0)
       }
-      toQ.setFromEuler(euler)
+      const floor = mode === 'orbit' ? player.cameraFloor(toP.x, toP.z) : -Infinity
+      if (toP.y < floor) {
+        // 抬高后仍盯住座位眼位（仰视时贴地掠过）
+        toP.y = floor
+        toQ.setFromRotationMatrix(look.lookAt(toP, target.set(ex, ey, ez), camera.up))
+      } else toQ.setFromEuler(euler)
       const toFov = mode === 'first' ? firstPersonFov(fov0, camera.aspect) : fov0
       if (u < 1) {
         u = Math.min(1, u + dt / BLEND_S)

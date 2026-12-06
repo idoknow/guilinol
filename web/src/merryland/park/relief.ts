@@ -257,6 +257,50 @@ export function stairHeight(s: ReliefStair, x: number, z: number): number {
   return s.bottom + (s.top - s.bottom) * t
 }
 
+let stairBoxes: { readonly s: ReliefStair; readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number }[] | null = null
+
+/** 点在台阶踏步上（坡道不算）：主角跑步限速、NPC 台阶步速（`life/gait-rules.ts`）用；先过包围盒，人流逐帧调也便宜。 */
+export function onStair(x: number, z: number): boolean {
+  stairBoxes ??= RELIEF_STAIRS.filter(s => s.kind !== 'ramp').map(s => ({
+    s,
+    x0: Math.min(s.a[0], s.b[0]) - s.half,
+    x1: Math.max(s.a[0], s.b[0]) + s.half,
+    z0: Math.min(s.a[1], s.b[1]) - s.half,
+    z1: Math.max(s.a[1], s.b[1]) + s.half,
+  }))
+  for (const b of stairBoxes) {
+    if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue
+    if (stairHeight(b.s, x, z) > -Infinity) return true
+  }
+  return false
+}
+
+/** 台阶 / 坡道口外这么远（米）内算「口」：台面坡肩楔（台阶顶与台地边线没对齐处）不当墙。 */
+export const STAIR_APRON_M = 1.5
+/** 口内施工高与该端踏步高差不超过该值（米，= 一步能迈上的高度）才算口；更高 = 真坡肩 / 挡墙（中国城西边门台阶脚南侧）。 */
+export const STAIR_APRON_DH = 0.6
+
+/**
+ * 点在台阶 / 坡道两端口外 STAIR_APRON_M 内、横向在踏步宽内，且施工高 h 与该端高差 ≤ STAIR_APRON_DH：
+ * collision.reliefWallAt 不把这里当墙面（梦幻大台阶顶西侧原有 1.4 m 宽坡肩楔，人走台阶西侧上到顶被空气墙卡住）。
+ */
+export function onStairApron(x: number, z: number, h: number): boolean {
+  for (const s of RELIEF_STAIRS) {
+    const ax = s.b[0] - s.a[0]
+    const az = s.b[1] - s.a[1]
+    const len = Math.hypot(ax, az)
+    const ux = ax / len
+    const uz = az / len
+    const rx = x - s.a[0]
+    const rz = z - s.a[1]
+    const t = rx * ux + rz * uz
+    if (Math.abs(-rx * uz + rz * ux) > s.half) continue
+    if (t > len && t <= len + STAIR_APRON_M && Math.abs(h - s.top) <= STAIR_APRON_DH) return true
+    if (t < 0 && t >= -STAIR_APRON_M && Math.abs(h - s.bottom) <= STAIR_APRON_DH) return true
+  }
+  return false
+}
+
 export function coneHeight(c: ReliefCone, x: number, z: number): number {
   const d = Math.hypot(x - c.x, z - c.z)
   const outer = c.tiers[0][0] + c.run

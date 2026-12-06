@@ -22,7 +22,7 @@ import type {
   MldZoneId,
 } from './contract.ts'
 import { PLAN, PLAN_ENABLED, zoneOfPlan } from './park/plan.ts'
-import { RAMP_RUN, RELIEF_PADS, WALL_RUN, padEdgeSegments, reliefHeight, reliefMark } from './park/relief.ts'
+import { RAMP_RUN, RELIEF_PADS, WALL_RUN, onStairApron, padEdgeSegments, reliefHeight, reliefMark } from './park/relief.ts'
 import { insideRing, ringBounds, type XZ } from './park/survey.ts'
 import { HILL, groundHeight, groundSlope, inParkRings, isWaterAt } from './park/terrain.ts'
 
@@ -257,6 +257,9 @@ export interface ReliefWall {
 
 /** 压顶矮墙内侧面离台地边线（m，= landscape PARAPET_IN + PARAPET_T / 2）：盒障碍从这里起往台外盖满整条墙坡。 */
 export const RELIEF_WALL_INNER = 0.48
+/** 压顶矮墙高 / 厚（米）：内侧面贴 RELIEF_WALL_INNER；landscape 渲染、player 镜头落点同一组值。 */
+export const RELIEF_PARAPET_H = 0.62
+export const RELIEF_PARAPET_T = 0.36
 /** 施工高差（不含自然起伏）坡度超过该值即「墙面」：坡道口两肩、拐角楔、临水墙段都靠它挡（1:12 坡道 0.083、台阶另算）。 */
 export const RELIEF_MAX_SLOPE = 0.45
 /** 施工高差低于该值的坡肩（坡道舌尖两侧的脚踝高土埂）不算墙。 */
@@ -353,7 +356,9 @@ export function reliefWallAt(x: number, z: number): boolean {
       break
     }
   }
-  if (!near || reliefMark(x, z) !== 1 || reliefHeight(x, z) < RELIEF_LOW) return false
+  if (!near || reliefMark(x, z) !== 1) return false
+  const h0 = reliefHeight(x, z)
+  if (h0 < RELIEF_LOW || onStairApron(x, z, h0)) return false
   const h = 0.25
   const gx = reliefHeight(x + h, z) - reliefHeight(x - h, z)
   const gz = reliefHeight(x, z + h) - reliefHeight(x, z - h)

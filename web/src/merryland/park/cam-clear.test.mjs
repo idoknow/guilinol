@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   BoomSmoother,
+  CAM_GROUND_M,
   CamLead,
   FootprintIndex,
   HARD_GAP,
   IN_S,
   LEAD_MAX_M,
   MIN_REACH,
+  ParapetIndex,
   RAIL_TOP_M,
   RELEASE_HOLD_S,
   TriGrid,
@@ -17,6 +19,7 @@ import {
   armReach,
   footTop,
   newArmHit,
+  terrainReach,
 } from './cam-clear.ts'
 import { MLD_PLAYER } from '../contract.ts'
 
@@ -40,16 +43,16 @@ function grid(...boxes) {
   return TriGrid.fromSoup(Float32Array.from(soup), soup.length / 9)
 }
 
-/** 玩家站 (x, 0, z)、yaw / pitch（同 player.ts 约定：臂 = (sin·cp, −sin p, cos·cp)）。 */
-function query(x, z, yaw, pitch, boom) {
+/** 玩家站 (x, feet, z)、yaw / pitch（同 player.ts 约定：臂 = (sin·cp, −sin p, cos·cp)）。 */
+function query(x, z, yaw, pitch, boom, feet = 0) {
   const cp = Math.cos(pitch)
   const sp = Math.sin(pitch)
   const sy = Math.sin(yaw)
   const cy = Math.cos(yaw)
   return {
-    lx: x, ly: 1.45, lz: z,
+    lx: x, ly: feet + 1.45, lz: z,
     bx: sy * cp, by: -sp, bz: cy * cp,
-    boom, feetY: 0,
+    boom, feetY: feet,
     rx: cy, ry: 0, rz: -sy,
     ux: sy * sp, uy: cp, uz: cy * sp,
   }
@@ -313,4 +316,131 @@ test('性能：1 万个散布三角，单次 5 射线臂长求解 < 0.5 ms', () 
   for (let i = 0; i < 500; i++) armReach(q, null, g)
   const ms = (performance.now() - t0) / 500
   assert.ok(ms < 0.5, `${ms} ms`)
+})
+
+// ── 地形（V2-E §7-4 镜头避台）──────────────────────────────────────────────
+
+/** 墙脚：低地 z < 0.5；斜挡墙 0.5 → 4.5 升到 2.9（1:1.38）；台边 z = 4.5；压顶矮墙体在边线内 0.12–0.48（顶 3.52），条带外扩 R；台面 2.9。 */
+const WALL_EDGE = 4.5
+const STRIP0 = WALL_EDGE + 0.12 - R
+const wallGround = (x, z) => (z < 0.5 ? 0 : z < WALL_EDGE ? (z - 0.5) * 0.725 : 2.9)
+const wallParapet = (x, z) => (z >= STRIP0 && z <= WALL_EDGE + 0.48 + R ? 2.9 + 0.62 : -Infinity)
+const wallFloor = (x, z) => Math.max(wallGround(x, z), wallParapet(x, z)) + CAM_GROUND_M
+const reachOf = (q, floor, boom = q.boom) => terrainReach(q.lx, q.ly, q.lz, q.bx, q.by, q.bz, boom, floor)
+/** 相机落点：臂上高与地形下限取高（= player.clampCamera）。 */
+const camAt = (q, v, floor) => {
+  const x = q.lx + q.bx * v
+  const z = q.lz + q.bz * v
+  return [x, Math.max(q.ly + q.by * v, floor(x, z)), z]
+}
+
+test('地形：平地仰视贴地、匀坡（≤ 0.85）、台阶接台面 —— 只抬不收', () => {
+  const flat = () => CAM_GROUND_M
+  for (const pitch of [-1.15, -0.16, 0, 0.3, 0.5]) for (const boom of [3.2, 6.5, 16]) assert.equal(reachOf(query(0, 0, 0, pitch, boom), flat), boom, `平地 pitch ${pitch}`)
+  for (const s of [0.3, 0.53, 0.85]) {
+    const slope = (x, z) => Math.max(0, (z - 0.35) * s) + CAM_GROUND_M
+    for (const pitch of [-0.16, 0.3, 0.5]) assert.equal(reachOf(query(0, 0, 0, pitch, 6.5), slope), 6.5, `匀坡 ${s} pitch ${pitch}`)
+  }
+  // 1:2.6 台阶 8.2 m 升 3.2 接台面：相机抬高（贴着踏步上方）但臂不收；长臂越过台阶顶棱、视线擦棱时只微收
+  const stair = (x, z) => Math.min(3.2, Math.max(0, (z - 1) / 2.6)) + CAM_GROUND_M
+  for (const boom of [6.5, 12]) {
+    const q = query(0, 0, 0, -0.16, boom)
+    const r = reachOf(q, stair)
+    if (boom < 8) assert.equal(r, boom)
+    else assert.ok(r >= boom * 0.9, `长臂台阶收太多 ${r}`)
+    const [, y, z] = camAt(q, r, stair)
+    assert.ok(y > q.ly + q.by * r + 0.05 && y >= stair(0, z) - 1e-9, `台阶没抬 ${y}`)
+  }
+})
+
+test('地形：墙脚背对挡墙 → 收在压顶矮墙条带前再留半径，相机贴挡墙坡面不越矮墙；俯视够高越过矮墙不收', () => {
+  for (const pitch of [-0.16, 0.2, 0.5]) {
+    const q = query(0, 0, 0, pitch, 6.5)
+    const r = reachOf(q, wallFloor)
+    const [, y, z] = camAt(q, r, wallFloor)
+    assert.ok(z <= STRIP0 - R + 0.05 && z > STRIP0 - R - 0.4, `pitch ${pitch} 相机 z ${z}`)
+    assert.ok(y >= wallGround(0, z) + CAM_GROUND_M - 1e-9, `pitch ${pitch} 相机入地`)
+  }
+  const high = query(0, 0, 0, -0.6, 6.5)
+  assert.equal(reachOf(high, wallFloor), 6.5)
+  const [, y, z] = camAt(high, 6.5, wallFloor)
+  assert.ok(z > WALL_EDGE + 0.48 && y > 2.9 + 0.62 + CAM_GROUND_M, '俯视越过矮墙')
+})
+
+test('地形：台上往台外仰视 → 收在台沿（视线不擦台沿）；平视够远不收', () => {
+  const terrace = (x, z) => (z < 4 ? 3.2 : 0) + CAM_GROUND_M
+  assert.equal(reachOf(query(0, 0, 0, -0.16, 6.5, 3.2), terrace), 6.5)
+  const q = query(0, 0, 0, 0.5, 6.5, 3.2)
+  const r = reachOf(q, terrace)
+  const [, y, z] = camAt(q, r, terrace)
+  assert.ok(r < 6.5 && z <= 4.05, `仰视越出台沿 z ${z}`)
+  // 视线在台沿处不低于台面 + 0.1 − 余量
+  const at = (4 - q.lz) / (z - q.lz)
+  if (at < 1) assert.ok(q.ly + (y - q.ly) * at >= 3.2 + 0.09, '视线擦台沿')
+})
+
+test('地形：倒退走向墙脚（走 / 跑）、原地转镜头扫向台墙 —— 相机每帧不跳、始终不进矮墙条带', () => {
+  for (const speed of [MLD_PLAYER.walk, MLD_PLAYER.run]) {
+    const s = new BoomSmoother(6.5)
+    const hit = newArmHit()
+    let z = -8
+    let prev = null
+    while (z < -0.05) {
+      z = Math.min(-0.05, z + speed * DT)
+      const q = query(0, z, 0, -0.16, 6.5)
+      armReach(q, null, null, hit, wallFloor)
+      const v = s.step(hit.reach, hit.zones, hit.nz, DT, hit.by !== 0)
+      const c = camAt(q, v, wallFloor)
+      assert.ok(c[2] < STRIP0, `速度 ${speed} 相机进矮墙条带 z ${c[2]}`)
+      if (prev) assert.ok(Math.hypot(c[1] - prev[1], c[2] - prev[2]) < speed * DT + 0.08, `速度 ${speed} 单帧跳 ${Math.hypot(c[1] - prev[1], c[2] - prev[2])}`)
+      prev = c
+    }
+  }
+  // 原地转（2 rad/s）：臂从平行墙扫到正对墙；6.5 m 臂端自然线速度 13 m/s ≈ 0.22 m / 帧
+  const s = new BoomSmoother(6.5)
+  const lead = new CamLead()
+  const hit = newArmHit()
+  let prev = null
+  for (let yaw = Math.PI / 2; yaw > -0.2; yaw -= 2 * DT) {
+    const q = query(0, 0, yaw, -0.16, 6.5)
+    lead.step(q.lx + q.bx * 6.5, q.ly + q.by * 6.5, q.lz + q.bz * 6.5, q.bx, q.by, q.bz, DT)
+    Object.assign(q, { ax: lead.x, ay: lead.y, az: lead.z })
+    armReach(q, null, null, hit, wallFloor)
+    const v = s.step(hit.reach, hit.zones, hit.nz, DT, hit.by !== 0)
+    const c = camAt(q, v, wallFloor)
+    assert.ok(c[2] < STRIP0, `扫墙 yaw ${yaw} 相机进矮墙条带 z ${c[2]}`)
+    if (prev) assert.ok(Math.hypot(c[0] - prev[0], c[1] - prev[1], c[2] - prev[2]) < 0.3, `扫墙 yaw ${yaw} 单帧跳`)
+    prev = c
+  }
+})
+
+test('地形接进 armReach：被地形收 by = 3、陡坎记挡区（坎前半个球半径起）；平地 by = 0、无挡区', () => {
+  const hit = newArmHit()
+  armReach(query(0, 0, 0, -0.16, 6.5), null, null, hit, () => CAM_GROUND_M)
+  assert.equal(hit.by, 0)
+  assert.equal(hit.nz, 0)
+  assert.equal(hit.reach, 6.5)
+  const q = query(0, 0, 0, -0.16, 6.5)
+  armReach(q, null, null, hit, wallFloor)
+  assert.equal(hit.by, 3)
+  assert.equal(hit.nz, 1)
+  assert.ok(hit.zones[0] > hit.reach && hit.zones[0] < STRIP0 / q.bz, `挡区前沿 ${hit.zones[0]} vs 臂长 ${hit.reach}`)
+  assert.equal(hit.zones[1], Infinity)
+  // 不传地形 = 旧行为
+  armReach(q, null, null, hit)
+  assert.equal(hit.by, 0)
+  assert.equal(hit.reach, 6.5)
+})
+
+test('压顶矮墙索引：条带（墙体外扩 pad）内返回沿边插值顶高，条带外 / 边线外侧远处 −Infinity', () => {
+  // 边线 (0,0) → (10,0)，台外 = +z（n = (0, 1)），墙体在边线内 0.12–0.48（z −0.48…−0.12），两端顶高 3.6 → 4.6
+  const idx = new ParapetIndex([{ a: [0, 0], b: [10, 0], nx: 0, nz: 1, ya: 3.6, yb: 4.6 }], 0.12, 0.48, R)
+  assert.ok(Math.abs(idx.top(5, -0.3) - 4.1) < 1e-9)
+  assert.ok(Math.abs(idx.top(0, -0.3) - 3.6) < 1e-9)
+  assert.ok(Math.abs(idx.top(-0.2, -0.3) - 3.6) < 1e-9, '端外 pad 内按端点高')
+  assert.ok(idx.top(5, 0.12) > -Infinity, '台外 pad 内')
+  assert.equal(idx.top(5, 0.2), -Infinity)
+  assert.equal(idx.top(5, -0.8), -Infinity)
+  assert.equal(idx.top(-0.5, -0.3), -Infinity)
+  assert.equal(idx.top(40, 40), -Infinity)
 })
