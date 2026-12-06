@@ -11,6 +11,7 @@ import {inRegion,nearestPlayable} from '../../lib/play-region'
 import {installGeolocation} from './geolocation'
 import {identifyWorld,instrument,operation,record} from './telemetry'
 import {trackPlayFunnel} from './play-funnel'
+import {trackMissions} from './mission-telemetry'
 import {createExpectedAbort,isAbortError} from './lib/error-normalize'
 import * as THREE from 'three'
 import {createViewportSync} from './viewport'
@@ -1729,6 +1730,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   const sampleFrame=instrument(renderer,telemetryState)
   trackPlayFunnel(record,telemetryState)
+  trackMissions(record)
   const geoTick=installGeolocation({
     ready:()=>!!walker?.active&&!walker.geoHeld&&walker.vehicle==='foot'&&!walker.shop.isOpen()&&!switching&&!cinema&&!paused&&!tour?.map?.active,
     inside:point=>inRegion(manifest,point.x,point.z),position:()=>walker!.position,
