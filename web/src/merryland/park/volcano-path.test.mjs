@@ -3,8 +3,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { VOLCANO_DECK_REF, buildPathGraph, createPathQuery, findPathNodeByRef, getPathQuery, reachableNodeIds } from './core/paths.ts'
-import { RAMP_RUN, RELIEF_CONES, onVolcanoDeck, reliefHeight } from './relief.ts'
+import { RAMP_RUN, RELIEF_CONES, onVolcanoDeck, reliefHeight, volcanoScopes } from './relief.ts'
 import { groundHeight } from './terrain.ts'
+import { MLD_SHOTS_PROBE_28, MLD_SHOTS_VISTA } from '../contract.ts'
+import { walkable } from '../collision.ts'
 
 const g = buildPathGraph()
 const cone = RELIEF_CONES.find(c => c.trail)
@@ -209,4 +211,27 @@ test('观景台驻足节拍 pacific.B40：落在 vista 节点上，人流目的�
   assert.ok(hit && hit.edge === trailEdge.id && hit.dist < 0.05, '吸附到步道边终点（观景台）')
   // 补的沿路节拍（主路 24 m 一档）不因多一个命名节拍换解：观景台离南太平洋主路采样 > 24 m
   assert.ok(!PACIFIC_SPEC.beats.some(b => b.id !== 'pacific.B40' && Math.hypot(b.at[0] - beat.at[0], b.at[1] - beat.at[1]) < 24), '附近没有别的节拍被它吃掉')
+})
+
+test('机位 29（火山观景台 → 全园）：追加在 1–28 之后、站台面可走、朝外看、吊臂相机不撞望远镜', () => {
+  assert.equal(MLD_SHOTS_PROBE_28.length, 29)
+  const s = MLD_SHOTS_PROBE_28[28]
+  assert.equal(s, MLD_SHOTS_VISTA[0])
+  assert.equal(s.name, '火山观景台 → 全园')
+  // contract 写死的锥心与 relief 同源
+  const deckR = Math.hypot(s.x - cone.x, s.z - cone.z)
+  assert.ok(Math.abs(deckR - 6) < 1e-9, `离心 ${deckR}`)
+  assert.ok(onVolcanoDeck(cone, s.x, s.z), '落在观景台台面')
+  assert.ok(walkable(s.x, s.z), `机位 29 (${s.x.toFixed(2)}, ${s.z.toFixed(2)}) 不可走`)
+  // 朝外：视线方向与「锥心 → 落位」同向
+  const fx = -Math.sin(s.yaw)
+  const fz = -Math.cos(s.yaw)
+  assert.ok((fx * (s.x - cone.x) + fz * (s.z - cone.z)) / deckR > 0.999, '视线朝台外')
+  // 望远镜（碰撞圆 r 0.36）离落位留出角色半径
+  for (const sc of volcanoScopes()) assert.ok(Math.hypot(sc.x - s.x, sc.z - s.z) > 0.36 + 0.3, '贴着望远镜')
+  // 吊臂相机（落位后退 boom·cos(pitch)）在火山口上空、不出台沿
+  const back = s.boom * Math.cos(s.pitch)
+  const cx = s.x + Math.sin(s.yaw) * back
+  const cz = s.z + Math.cos(s.yaw) * back
+  assert.ok(Math.hypot(cx - cone.x, cz - cone.z) < cone.crater.r, '相机在火山口上空')
 })
