@@ -1,14 +1,308 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 
-test('the next page can read the phase the killed page had reached (IDOK-781)',async()=>{
-  const data=new Map([['glol.entryLast',JSON.stringify({mode:'solo',phase:'landWarm',ms:4200})]])
-  globalThis.sessionStorage={getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)}
-  const {traceEntry,traceMark,previousEntry}=await import('../web/src/entry-trace.ts')
-  traceEntry('solo');traceMark('engine')
-  assert.deepEqual(previousEntry(),{mode:'solo',phase:'landWarm',ms:4200})
-  assert.equal(JSON.parse(data.get('glol.entryLast')).phase,'engine')
+function createDomStub(initialVisibility = 'visible') {
+  let visibilityState = initialVisibility
+  const listeners = new Map()
+  return {
+    get visibilityState() { return visibilityState },
+    setVisibility(next, emit = true) {
+      visibilityState = next
+      if (emit) for (const fn of listeners.get('visibilitychange') ?? []) fn()
+    },
+    addEventListener(type, fn) {
+      let set = listeners.get(type)
+      if (!set) { set = new Set(); listeners.set(type, set) }
+      set.add(fn)
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn)
+    },
+  }
+}
+
+test('the next page can read the phase the killed page had reached (IDOK-781)', async t => {
+  const data = new Map([['glol.entryLast', JSON.stringify({mode: 'solo', phase: 'landWarm', ms: 4200})]])
+  globalThis.sessionStorage = {getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value)}
+  const {traceEntry, traceMark, previousEntry, disposeEntryTrace} = await import('../web/src/entry-trace.ts')
+  t.after(() => disposeEntryTrace())
+  traceEntry('solo'); traceMark('engine')
+  assert.deepEqual(previousEntry(), {mode: 'solo', phase: 'landWarm', ms: 4200})
+  assert.equal(JSON.parse(data.get('glol.entryLast')).phase, 'engine')
   traceEntry('tour')
-  assert.equal(previousEntry().phase,'landWarm','a mode switch is not a new page')
-  process.exitCode=0
+  assert.equal(previousEntry().phase, 'landWarm', 'a mode switch is not a new page')
+  process.exitCode = 0
+})
+
+test('hidden 10s then visible produces no signal or false stall (PerformanceObserver longtask)', async t => {
+  const {createEntryTrace} = await import('../web/src/entry-trace.ts')
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  let now = 0
+  const doc = createDomStub('visible')
+  let emitLongTasks = () => {}
+  const signals = []
+  const records = []
+
+  const trace = createEntryTrace({
+    now: () => now,
+    getVisibilityState: () => doc.visibilityState,
+    addVisibilityListener: fn => {
+      doc.addEventListener('visibilitychange', fn)
+      return () => doc.removeEventListener('visibilitychange', fn)
+    },
+    observeLongTasks: cb => {
+      emitLongTasks = cb
+      return () => { emitLongTasks = () => {} }
+    },
+    getStorage: () => null,
+    markPerf: () => {},
+    breadcrumb: () => {},
+    record: (kind, fields) => records.push({kind, fields}),
+    captureSignal: (msg, ctx, opts) => signals.push({msg, ctx, opts}),
+  })
+
+  trace.traceEntry('solo')
+  now += 100
+  trace.traceMark('firstFrame')
+
+  // User switches tab / locks screen for 10s, then returns.
+  doc.setVisibility('hidden')
+  now += 10_000
+  doc.setVisibility('visible')
+
+  // Chromium longtask entries spanning or occurring inside the hidden gap must be discarded.
+  emitLongTasks([
+    {startTime: 100, duration: 10_000},
+    {startTime: 80, duration: 10_040},
+    {startTime: 500, duration: 9_600},
+  ])
+
+  trace.finishEntry()
+  for (let d = 0; d < 8_000; d += 100) {
+    now += 100
+    t.mock.timers.tick(100)
+  }
+
+  const snap = trace.entrySnapshot()
+  assert.equal(snap.source, 'longtask')
+  assert.deepEqual(snap.stalls, [])
+  assert.equal(snap.elapsed, 8_100, 'elapsed excludes the 10s hidden interval')
+  assert.equal(signals.length, 0, 'must not emit entry_main_thread_stall after hidden 10s -> visible')
+  assert.deepEqual(records, [{kind: 'entryStall', fields: {ms: 0, total: 0, phase: 'none'}}])
+  trace.dispose()
+})
+
+test('hidden 10s then visible produces no signal or false stall (Safari heartbeat + delayed visibilitychange)', async t => {
+  const {createEntryTrace} = await import('../web/src/entry-trace.ts')
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  let now = 0
+  const doc = createDomStub('visible')
+  const signals = []
+  const records = []
+
+  const trace = createEntryTrace({
+    now: () => now,
+    getVisibilityState: () => doc.visibilityState,
+    addVisibilityListener: fn => {
+      doc.addEventListener('visibilitychange', fn)
+      return () => doc.removeEventListener('visibilitychange', fn)
+    },
+    observeLongTasks: () => null,
+    getStorage: () => null,
+    markPerf: () => {},
+    breadcrumb: () => {},
+    record: (kind, fields) => records.push({kind, fields}),
+    captureSignal: (msg, ctx, opts) => signals.push({msg, ctx, opts}),
+  })
+
+  trace.traceEntry('solo')
+  now += 100
+  t.mock.timers.tick(100)
+  trace.traceMark('loop')
+
+  // Hidden for 10s: heartbeat pauses & discards any window across the visibility flip.
+  doc.setVisibility('hidden')
+  now += 10_000
+  // Even if visibilityState flips back before visibilitychange runs on wake-up, the heartbeat tick must discard it.
+  doc.setVisibility('visible', false)
+  t.mock.timers.tick(100)
+  doc.setVisibility('visible', true)
+
+  trace.finishEntry()
+  for (let d = 0; d < 8_000; d += 100) {
+    now += 100
+    t.mock.timers.tick(100)
+  }
+
+  const snap = trace.entrySnapshot()
+  assert.equal(snap.source, 'heartbeat')
+  assert.deepEqual(snap.stalls, [])
+  assert.equal(snap.elapsed, 8_100)
+  assert.equal(signals.length, 0)
+  assert.deepEqual(records, [{kind: 'entryStall', fields: {ms: 0, total: 0, phase: 'none'}}])
+  trace.dispose()
+})
+
+test('finishEntry pauses TAIL_MS while hidden and resumes for remaining visible duration', async t => {
+  const {createEntryTrace} = await import('../web/src/entry-trace.ts')
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  let now = 0
+  const doc = createDomStub('visible')
+  const records = []
+  const signals = []
+
+  const trace = createEntryTrace({
+    now: () => now,
+    getVisibilityState: () => doc.visibilityState,
+    addVisibilityListener: fn => {
+      doc.addEventListener('visibilitychange', fn)
+      return () => doc.removeEventListener('visibilitychange', fn)
+    },
+    observeLongTasks: () => () => {},
+    getStorage: () => null,
+    markPerf: () => {},
+    breadcrumb: () => {},
+    record: (kind, fields) => records.push({kind, fields}),
+    captureSignal: (msg, ctx, opts) => signals.push({msg, ctx, opts}),
+  })
+
+  trace.traceEntry('solo')
+  now += 1_000
+  trace.finishEntry()
+
+  // 2s visible in playable tail, then hidden for 15s.
+  now += 2_000
+  t.mock.timers.tick(2_000)
+  assert.equal(records.length, 0)
+  doc.setVisibility('hidden')
+  now += 15_000
+  t.mock.timers.tick(15_000)
+  assert.equal(records.length, 0, 'tail timer must not settle while hidden')
+
+  // Return visible: still needs 6000ms visible before settling.
+  doc.setVisibility('visible')
+  now += 5_900
+  t.mock.timers.tick(5_900)
+  assert.equal(records.length, 0, 'must wait remaining 6000ms visible tail')
+
+  now += 100
+  t.mock.timers.tick(100)
+  assert.equal(records.length, 1)
+  assert.equal(trace.entrySnapshot().marks.settled, 9_000)
+  assert.equal(signals.length, 0)
+  trace.dispose()
+})
+
+test('post-entry phases (loop/playable) raise signal threshold to 5000ms while entry phases stay at 2000ms', async t => {
+  const {createEntryTrace, POST_ENTRY_SIGNAL_MS, SIGNAL_MS} = await import('../web/src/entry-trace.ts')
+  assert.equal(SIGNAL_MS, 2000)
+  assert.equal(POST_ENTRY_SIGNAL_MS, 5000)
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+
+  const runScenario = tasks => {
+    let now = 0
+    let emitLongTasks = () => {}
+    const signals = []
+    const records = []
+    const trace = createEntryTrace({
+      now: () => now,
+      getVisibilityState: () => 'visible',
+      addVisibilityListener: () => () => {},
+      observeLongTasks: cb => {
+        emitLongTasks = cb
+        return () => {}
+      },
+      getStorage: () => null,
+      markPerf: () => {},
+      breadcrumb: () => {},
+      record: (kind, fields) => records.push({kind, fields}),
+      captureSignal: (msg, ctx, opts) => signals.push({msg, ctx, opts}),
+    })
+    trace.traceEntry('solo')
+    for (const step of tasks) {
+      if (step.mark) trace.traceMark(step.mark)
+      if (step.finish) trace.finishEntry()
+      if (step.advance) { now += step.advance; t.mock.timers.tick(step.advance) }
+      if (step.stall) emitLongTasks([step.stall])
+    }
+    trace.dispose()
+    return {signals, records}
+  }
+
+  // 1) 2500ms in playable (< 5000ms) -> entryStall still recorded for IDOK-846, zero Sentry noise
+  const postMinor = runScenario([
+    {finish: true},
+    {advance: 1000, stall: {startTime: 500, duration: 2500}},
+    {advance: 7000},
+  ])
+  assert.equal(postMinor.signals.length, 0)
+  assert.deepEqual(postMinor.records, [{kind: 'entryStall', fields: {ms: 2500, total: 2500, phase: 'playable'}}])
+
+  // 2) 5200ms visible freeze in loop (>= 5000ms) -> fires Sentry signal
+  const postSevere = runScenario([
+    {mark: 'loop'},
+    {advance: 100, stall: {startTime: 50, duration: 5200}},
+    {finish: true},
+    {advance: 8000},
+  ])
+  assert.equal(postSevere.signals.length, 1)
+  assert.deepEqual(postSevere.signals[0].opts.fingerprint, ['entry_main_thread_stall', 'loop'])
+
+  // 3) 2200ms in start + 2600ms in playable -> start stall (>= 2000ms) still alerts Sentry with start fingerprint
+  const entryAndPost = runScenario([
+    {advance: 100, stall: {startTime: 50, duration: 2200}},
+    {finish: true},
+    {advance: 1000, stall: {startTime: 500, duration: 2600}},
+    {advance: 7000},
+  ])
+  assert.equal(entryAndPost.signals.length, 1)
+  assert.deepEqual(entryAndPost.signals[0].opts.fingerprint, ['entry_main_thread_stall', 'start'])
+  assert.deepEqual(entryAndPost.records, [{kind: 'entryStall', fields: {ms: 2600, total: 4800, phase: 'playable'}}])
+})
+
+test('module-level entry-trace globals handle PerformanceObserver hidden 10s -> visible with no signal', async t => {
+  t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const doc = createDomStub('visible')
+  const prevDoc = globalThis.document
+  const prevObserver = globalThis.PerformanceObserver
+  let emitEntries = () => {}
+
+  class FakePerformanceObserver {
+    static supportedEntryTypes = ['longtask']
+    constructor(cb) { this.cb = cb }
+    observe() {
+      emitEntries = entries => this.cb({getEntries: () => entries})
+    }
+    disconnect() {}
+  }
+
+  globalThis.document = doc
+  globalThis.PerformanceObserver = FakePerformanceObserver
+  try {
+    const {traceEntry, finishEntry, entrySnapshot, disposeEntryTrace} = await import('../web/src/entry-trace.ts')
+    traceEntry('solo')
+    now += 200
+    doc.setVisibility('hidden')
+    now += 10_000
+    doc.setVisibility('visible')
+    emitEntries([{startTime: 200, duration: 10_000}])
+    finishEntry()
+    now += 8_000
+    t.mock.timers.tick(8_000)
+    const snap = entrySnapshot()
+    assert.deepEqual(snap.stalls, [])
+    assert.equal(snap.elapsed, 8_200)
+    // Restart at the same mock timestamp (t = now) must not collide with previous trace
+    traceEntry('tour')
+    assert.equal(entrySnapshot().mode, 'tour')
+    assert.equal(entrySnapshot().elapsed, 0)
+    disposeEntryTrace()
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document
+    else globalThis.document = prevDoc
+    if (prevObserver === undefined) delete globalThis.PerformanceObserver
+    else globalThis.PerformanceObserver = prevObserver
+  }
 })

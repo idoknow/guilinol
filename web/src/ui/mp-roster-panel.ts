@@ -2,7 +2,29 @@
 // 点一行 = 在地图上找到他。只读 mp-roster，不碰 three。
 import './mp-roster-panel.css'
 import {bearing, locatePlayer, onRoster, roster, type Roster, type RosterPlayer} from '../mp-roster'
-import {requestRoster} from '../net'
+
+// 面板未打开时不触发 ../net 的同步静态依赖，避免把联机运行时打进首屏 main chunk（IDOK-834）。
+let desiredRoster = false
+let appliedRoster = false
+let rosterSyncPending = false
+function syncRoster(on: boolean) {
+  desiredRoster = on
+  if (rosterSyncPending || appliedRoster === desiredRoster) return
+  rosterSyncPending = true
+  void import('../net')
+    .then(mod => {
+      while (appliedRoster !== desiredRoster) {
+        const next = desiredRoster
+        appliedRoster = next
+        mod.requestRoster(next)
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      rosterSyncPending = false
+      if (appliedRoster !== desiredRoster) syncRoster(desiredRoster)
+    })
+}
 
 let panel: HTMLElement | undefined
 let list: HTMLOListElement
@@ -79,14 +101,14 @@ export function openRoster() {
   delete list.dataset.signature
   requestAnimationFrame(() => { if (unsubscribe) panel!.classList.add('show') })
   unsubscribe ??= onRoster(paint)
-  requestRoster(true)
+  syncRoster(true)
   paint(roster())
 }
 export function closeRoster() {
   if (!panel || !unsubscribe) return
   panel.classList.remove('show')
   unsubscribe?.(); unsubscribe = undefined
-  requestRoster(false)
+  syncRoster(false)
   setTimeout(() => { if (panel && !panel.classList.contains('show')) panel.hidden = true }, 180)
 }
 export function toggleRoster() { if (!panel || panel.hidden) openRoster(); else closeRoster() }
