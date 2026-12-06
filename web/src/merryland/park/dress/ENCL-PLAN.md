@@ -1,6 +1,6 @@
 # V2-ENCL 过山车围合残留 复核与改法（IDOK-644 V2，基线 8b44b5cd）
 
-截图根目录 `/Users/pan-work/z-rubbish/mld-v2-encl/shots/`（`before2/` 修前、`after/` 修后，两档各一轮、机位同序同参；拼图 `pair-<tag>.jpg` 每张标 dc / tri，总览 `pairs-all.jpg`）；俯视几何图 `/Users/pan-work/z-rubbish/mld-v2-encl/probe/*-before.png` / `*-after.png`；全园体检脚本 `probe/check.mjs`、`probe/check2.mjs`。
+截图根目录 `/Users/pan-work/z-rubbish/mld-v2-encl/shots/`（`before2/` 修前、`after/` 修后，两档各一轮、机位同序同参；c1 / c3 / c4 用 `fix-before/` · `fix-after/` 补拍——镜头臂会撞亭被拉近，换了避开新旧两处亭的机位；拼图 `pair-<tag>.jpg` 每张标 dc / tri，总览 `pairs-all.jpg`，重出命令见 `pair-cmd.txt`）；俯视几何图 `/Users/pan-work/z-rubbish/mld-v2-encl/probe/*-before.png` / `*-after.png`；全园体检脚本 `probe/check.mjs`、`probe/check2.mjs`。
 
 | # | 现状（V2-B 排队重排 + V2-E 迷宫框统一之后） | 处理 |
 |---|---|---|
