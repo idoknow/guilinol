@@ -230,10 +230,17 @@ export function reliefCreasePoints(gap = 0.5): XZ[] {
     const uz = (s.b[1] - s.a[1]) / len
     const at = (t: number, l: number): XZ => [s.a[0] + ux * t - uz * l, s.a[1] + uz * t + ux * l]
     const t0 = -(s.foot ?? 0)
-    seg(at(t0, -s.half), at(len, -s.half))
-    seg(at(t0, s.half), at(len, s.half))
+    seg(at(t0, -s.half), at(stairEnd(s, -s.half, len), -s.half))
+    seg(at(t0, s.half), at(stairEnd(s, s.half, len), s.half))
     seg(at(0, -s.half), at(0, s.half))
-    seg(at(len, -s.half), at(len, s.half))
+    if (stairEdgesOf(s).length) {
+      // 顶端斜交台边：顶边沿台边逐道取
+      const n = Math.max(1, Math.ceil((2 * s.half) / gap))
+      for (let k = 0; k <= n; k++) {
+        const l = -s.half + (2 * s.half * k) / n
+        out.push(at(stairEnd(s, l, len), l))
+      }
+    } else seg(at(len, -s.half), at(len, s.half))
     if (t0 < 0) seg(at(t0, -s.half), at(t0, s.half))
   }
   for (const p of RELIEF_PADS) for (const v of p.ring) out.push([v[0], v[1]])
@@ -320,6 +327,78 @@ function padRun(pb: PadBox, x: number, z: number, d: number): number {
   return WALL_RUN + (rampRun - WALL_RUN) * k
 }
 
+/** 台阶顶端对到顶层台地边的一段（台阶坐标：横偏 l0→l1 处沿轴里程 t0→t1）。 */
+type StairEdge = readonly [l0: number, t0: number, l1: number, t1: number]
+
+const stairEdges = new Map<string, readonly StairEdge[]>()
+
+/**
+ * 顶端斜交台地边的台阶（同顶高台地的环边斜穿踏步宽）：环边投到台阶坐标，按 id 缓存；顶端与台边对齐的台阶为空表。
+ * 只认顶端 ±半宽内的环边，横向多算 1 m（padEdgeSegments 按半宽 + 0.6 m 查）。
+ */
+function stairEdgesOf(s: ReliefStair): readonly StairEdge[] {
+  let out = stairEdges.get(s.id)
+  if (out) return out
+  const ax = s.b[0] - s.a[0]
+  const az = s.b[1] - s.a[1]
+  const len = Math.hypot(ax, az)
+  const ux = ax / len
+  const uz = az / len
+  const proj = (q: XZ): [number, number] => {
+    const rx = q[0] - s.a[0]
+    const rz = q[1] - s.a[1]
+    return [-rx * uz + rz * ux, rx * ux + rz * uz]
+  }
+  const list: StairEdge[] = []
+  let oblique = false
+  for (const p of RELIEF_PADS) {
+    if (p.top !== s.top) continue
+    for (let i = 0; i < p.ring.length; i++) {
+      const [l0, t0] = proj(p.ring[i])
+      const [l1, t1] = proj(p.ring[(i + 1) % p.ring.length])
+      if (l0 === l1 || Math.max(l0, l1) < -s.half - 1 || Math.min(l0, l1) > s.half + 1) continue
+      // 踏步宽内（含外扩 1 m）这段环边的里程都得落在顶端 ±半宽内，才算顶端那条台边
+      const lo = Math.max(Math.min(l0, l1), -s.half - 1)
+      const hi = Math.min(Math.max(l0, l1), s.half + 1)
+      const tLo = t0 + ((t1 - t0) * (lo - l0)) / (l1 - l0)
+      const tHi = t0 + ((t1 - t0) * (hi - l0)) / (l1 - l0)
+      if (Math.abs(tLo - len) >= s.half || Math.abs(tHi - len) >= s.half) continue
+      list.push([l0, t0, l1, t1])
+      if (Math.abs(tLo - len) > 1e-6 || Math.abs(tHi - len) > 1e-6) oblique = true
+    }
+  }
+  out = oblique ? list : []
+  stairEdges.set(s.id, out)
+  return out
+}
+
+/**
+ * 横偏 side 处（有符号，同 stairHeight 的横向）台阶顶端的沿轴里程（m）：顶端对齐台边的台阶恒 = 跑长。
+ * 梦幻大台阶顶 b 落在台边折角 (220, −36) 西 2 m，台边斜 17°：东半台边在 b 线之前（x 221 处早 0.73 m）、西半在之后（x 215 处晚 0.9 m）。
+ * 原来踏面一律到 b 线才封顶——东半最后一段被台地挡墙坡（Δh / WALL_RUN = 1 : 1.25）顶出折角（走台阶东侧 5 m/s、30 fps 一帧升 0.131 m），
+ * 西半顶外留一块往下凹的坡肩楔；现逐道把顶端对到台边，踏面坡度随之 0.35–0.43（各道仍是直坡，横向连续）。
+ */
+function stairEnd(s: ReliefStair, side: number, len: number): number {
+  const list = stairEdgesOf(s)
+  if (!list.length) return len
+  let best: number | null = null
+  let gap = Infinity
+  // 没有台边区间盖住 side 时夹到横向最近的台边端点（不退回跑长，免得在折角纵线上切出踏面阶跃；现有台阶全宽都盖住）
+  let near = Infinity
+  let clampT = len
+  for (const [l0, t0, l1, t1] of list) {
+    if (Math.abs(side - l0) < near) { near = Math.abs(side - l0); clampT = t0 }
+    if (Math.abs(side - l1) < near) { near = Math.abs(side - l1); clampT = t1 }
+    if (side < Math.min(l0, l1) || side > Math.max(l0, l1)) continue
+    const t = t0 + ((t1 - t0) * (side - l0)) / (l1 - l0)
+    if (Math.abs(t - len) < gap) {
+      gap = Math.abs(t - len)
+      best = t
+    }
+  }
+  return best ?? clampT
+}
+
 export function stairHeight(s: ReliefStair, x: number, z: number): number {
   const ax = s.b[0] - s.a[0]
   const az = s.b[1] - s.a[1]
@@ -329,9 +408,12 @@ export function stairHeight(s: ReliefStair, x: number, z: number): number {
   const rx = x - s.a[0]
   const rz = z - s.a[1]
   const t = (rx * ux + rz * uz) / len
-  const lat = Math.abs(-rx * uz + rz * ux)
-  if (t < 0 || t > 1 || lat > s.half) return -Infinity
-  return s.bottom + (s.top - s.bottom) * t
+  const side = -rx * uz + rz * ux
+  if (t < 0 || Math.abs(side) > s.half) return -Infinity
+  const end = stairEnd(s, side, len)
+  if (end === len) return t > 1 ? -Infinity : s.bottom + (s.top - s.bottom) * t
+  const k = (t * len) / end
+  return k > 1 ? -Infinity : s.bottom + (s.top - s.bottom) * k
 }
 
 let stairBoxes: { readonly s: ReliefStair; readonly x0: number; readonly x1: number; readonly z0: number; readonly z1: number }[] | null = null
@@ -347,9 +429,20 @@ export function onStair(x: number, z: number): boolean {
   }))
   for (const b of stairBoxes) {
     if (x < b.x0 || x > b.x1 || z < b.z0 || z > b.z1) continue
-    if (stairHeight(b.s, x, z) > -Infinity) return true
+    if (stairHeight(b.s, x, z) > -Infinity || inStairRect(b.s, x, z)) return true
   }
   return false
+}
+
+/** a–b 名义矩形（顶端没按斜台边逐道收）：限速区不随斜台边缩短，台顶斜边那侧跑下来照旧在名义顶端就收速。 */
+function inStairRect(s: ReliefStair, x: number, z: number): boolean {
+  const ax = s.b[0] - s.a[0]
+  const az = s.b[1] - s.a[1]
+  const len2 = ax * ax + az * az
+  const rx = x - s.a[0]
+  const rz = z - s.a[1]
+  const t = (rx * ax + rz * az) / len2
+  return t >= 0 && t <= 1 && Math.abs(-rx * az + rz * ax) <= s.half * Math.sqrt(len2)
 }
 
 /** 台阶 / 坡道口外这么远（米）内算「口」：台面坡肩楔（台阶顶与台地边线没对齐处）不当墙。 */
@@ -548,8 +641,11 @@ const TRAIL_WALL_FROM = 31
 const DECK_TOL = 0.05
 /** 步道 / 观景台矮墙的碰撞盒外伸（m）：两侧紧挨着台层 / 下一圈步道，不能照台地挡土墙那样外伸 WALL_RUN。 */
 const RIM_RUN = 0.6
-/** 锥脚一圈碰撞盒外伸（m）：只为挡人上台层，别占锥脚外的园路。 */
-const FOOT_RUN = 1
+/**
+ * 锥脚一圈碰撞盒外伸（m）：锥脚台沿起玄武岩矮墙（同步道 / 台沿矮墙，进 walls 网格），盒只伸到台沿外 0.3 m，
+ * 人沿 1 : 1.5 陡坎爬到台沿下就贴着矮墙停住，看得见是什么挡的（原 1 m、不渲染 = 半坡空气墙，§21）。
+ */
+const FOOT_RUN = 0.3
 /** 墙线取样步长（m）与一段碰撞 / 压顶最长（m）。 */
 const WALL_SAMPLE = 0.1
 const WALL_PIECE = 2
@@ -681,7 +777,7 @@ let volcanoWallCache: readonly VolcanoWall[] | null = null
  * - `:trail` 步道两侧 + 末端（离锥心 TRAIL_WALL_FROM 内起，并进观景台处断开），盒外伸 RIM_RUN；
  * - `:deck` 观景台台沿（顶层台面边线，步道挖方削掉处跟着收进），盒外伸 RIM_RUN；
  * - `:crater` 火山口沿一圈（朝里，口内不可进）；
- * - `:foot` 锥脚（最外层台边）一圈，只碰撞不渲染（台层陡坎照旧挡），步道经过处让给步道两侧墙。
+ * - `:foot` 锥脚（最外层台边）一圈，台沿起玄武岩矮墙（§21，原先只碰撞不渲染），步道经过处让给步道两侧墙。
  */
 export function volcanoWalls(): readonly VolcanoWall[] {
   if (volcanoWallCache) return volcanoWallCache
@@ -839,7 +935,6 @@ export function volcanoWalls(): readonly VolcanoWall[] {
   const out: VolcanoWall[] = []
   for (let k = 0; k < pending.length; k++) {
     const p = pending[k]
-    const render = !p.pad.endsWith(':foot')
     out.push({
       a: p.a,
       b: p.b,
@@ -847,10 +942,10 @@ export function volcanoWalls(): readonly VolcanoWall[] {
       nz: p.nz,
       pad: p.pad,
       ...(p.run === undefined ? {} : { run: p.run }),
-      ...(render && p.trimA > 0 ? { trimA: p.trimA } : {}),
-      ...(render && p.trimB > 0 ? { trimB: p.trimB } : {}),
-      ...(render && freeEnd(p.rawA, k) ? { capA: true } : {}),
-      ...(render && freeEnd(p.rawB, k) ? { capB: true } : {}),
+      ...(p.trimA > 0 ? { trimA: p.trimA } : {}),
+      ...(p.trimB > 0 ? { trimB: p.trimB } : {}),
+      ...(freeEnd(p.rawA, k) ? { capA: true } : {}),
+      ...(freeEnd(p.rawB, k) ? { capB: true } : {}),
     })
   }
   volcanoWallCache = out
@@ -943,6 +1038,26 @@ export function reliefHeight(x: number, z: number): number {
  * 之前按整块包络（Δh·12 + 1 m）标，梦幻高地外 39 m 平地全是 1，玩法 / 迷宫没法拿它避墙带。
  */
 const MARK_SKIRT = 1.5
+
+/** 火山口焦土沿口沿外扩过渡宽（米）：style/ground.ts 着色器判定严格止于 crater.r + CRATER_FADE。 */
+export const CRATER_FADE = 0.35
+
+/**
+ * 火山口焦土权重（0..1）：口内 d ≤ r 为 1，口沿外 CRATER_FADE 内平滑过渡、外沿锁死；远景像素足迹 fw 大时过渡带只往里展宽。
+ * style/ground.ts 的 GLSL mldCraterMix 同式（node 单测读不了 ground.ts，纯函数放这里）。
+ */
+export function craterMix(x: number, z: number, fw: number): number {
+  const w = Math.max(CRATER_FADE, fw)
+  let k = 0
+  for (const c of RELIEF_CONES) {
+    const d = Math.hypot(x - c.x, z - c.z)
+    const edge = c.crater.r + CRATER_FADE
+    const t = Math.min(1, Math.max(0, (d - (edge - w)) / w))
+    const s = 1 - t * t * (3 - 2 * t)
+    if (s > k) k = s
+  }
+  return k
+}
 
 /** 地面着色掩码：0 普通地表 / 1 挡土墙 · 坡道带 / 2 火山岩台层带 / 3 台阶（有无铺装都画踏步）。 */
 export function reliefMark(x: number, z: number): 0 | 1 | 2 | 3 {

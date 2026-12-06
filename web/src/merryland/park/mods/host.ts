@@ -76,6 +76,9 @@ export interface ModKey {
   readonly label: string
 }
 
+/** 插件 / 园区提示：字符串或不标 prio = 玩家提示（高优），prio: 'npc' = NPC / 环境播报（低优）。 */
+export type ModToast = string | { readonly text: string; readonly prio?: 'self' | 'npc' }
+
 /** 插件挂好后的实例。全部可选：只摆陈设的项目只给 group。 */
 export interface ModInstance {
   readonly group?: THREE.Object3D
@@ -98,7 +101,7 @@ export interface ModInstance {
    */
   keys?(): readonly ModKey[] | null
   step?(dt: number, t: number, night: number): void
-  takeToast?(): string | null
+  takeToast?(): ModToast | null
   /** 离园复位。 */
   reset?(): void
   dispose?(): void
@@ -125,7 +128,7 @@ export interface ModHost {
   /** 占用中的插件给的底栏按键提示（null = 照旧）。 */
   keys(): readonly ModKey[] | null
   step(dt: number, t: number, night: number): void
-  takeToast(): string | null
+  takeToast(): ModToast | null
   reset(): void
   dispose(): void
 }
@@ -208,6 +211,75 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
       for (const x of live) x.m.dispose?.()
       live.length = 0
       group.removeFromParent()
+    },
+  }
+}
+
+export function toastText(t: ModToast): string {
+  return typeof t === 'string' ? t : t.text
+}
+
+export function toastPrio(t: ModToast): 'self' | 'npc' {
+  return typeof t === 'string' ? 'self' : (t.prio ?? 'self')
+}
+
+export interface ToastGateOptions {
+  selfMs?: number
+  npcMs?: number
+  npcHold?: number
+  npcKeep?: number
+  npcStale?: number
+}
+
+export interface ToastGate {
+  push(t: ModToast, now: number): void
+  pull(now: number): { text: string; ms: number } | null
+  reset(): void
+}
+
+/** 园内提示优先级门控：玩家反馈立即出队并顶掉 NPC 播报，NPC 播报在无玩家提示且满足停留间隔时才出。 */
+export function createToastGate(opt?: ToastGateOptions): ToastGate {
+  const selfMs = opt?.selfMs ?? 2600
+  const npcMs = opt?.npcMs ?? 2200
+  const npcHold = opt?.npcHold ?? 1200
+  const npcKeep = opt?.npcKeep ?? 2
+  const npcStale = opt?.npcStale ?? 4000
+  const selfQ: string[] = []
+  const npcQ: { text: string; at: number }[] = []
+  let selfUntil = -Infinity
+  let npcHoldUntil = -Infinity
+
+  return {
+    push(t, now) {
+      const text = toastText(t)
+      if (!text) return
+      if (toastPrio(t) === 'self') {
+        selfQ.push(text)
+        return
+      }
+      if (npcKeep <= 0) return
+      npcQ.push({ text, at: now })
+      while (npcQ.length > npcKeep) npcQ.shift()
+    },
+    pull(now) {
+      while (npcQ.length > 0 && now - npcQ[0]!.at > npcStale) npcQ.shift()
+      const self = selfQ.shift()
+      if (self !== undefined) {
+        selfUntil = now + selfMs
+        npcHoldUntil = -Infinity
+        return { text: self, ms: selfMs }
+      }
+      if (now < selfUntil || now < npcHoldUntil) return null
+      const npc = npcQ.shift()
+      if (!npc) return null
+      npcHoldUntil = now + npcHold
+      return { text: npc.text, ms: npcMs }
+    },
+    reset() {
+      selfQ.length = 0
+      npcQ.length = 0
+      selfUntil = -Infinity
+      npcHoldUntil = -Infinity
     },
   }
 }

@@ -106,6 +106,79 @@ export interface MldUi {
   dispose(): void
 }
 
+/** 触屏控件占位盒（px，相对 .mld-park 盒：x 从左边量到盒左缘，y 从底边量到盒底缘；含安全区）。 */
+export interface TouchBox {
+  readonly x: number
+  readonly y: number
+  readonly w: number
+  readonly h: number
+}
+
+/** touchLayVars 的输入（ui.ts 从实际 DOM 量出来；单测直接喂）。 */
+export interface TouchLayIn {
+  /** .mld-park 宽高（px）。 */
+  readonly w: number
+  readonly h: number
+  /** 摇杆槽位（藏起时仍给槽位，附件位跟槽位走）；null = 不在触屏布局。 */
+  readonly stick: TouchBox | null
+  /** 摇杆此刻显示（乘坐流程 data-flow="1" / 合影中藏起 = false）。 */
+  readonly stickOn: boolean
+  /** 右下按键区此刻占位：互动键槽位（常驻，提示没出也占）、跑键（显示时）、乘坐视角匾（显示时）。 */
+  readonly keys: readonly TouchBox[]
+}
+
+/**
+ * 宿主在 .mld-park 上发布的触屏占位变量（全是整数 px，已含安全区；不在触屏布局时整组移除）。
+ * 插件只用这些变量 calc() 定位，见 park/extras/TOUCHLAY-PLAN.md。
+ */
+export const TOUCH_VARS = [
+  /** 底部让位线：显示中的摇杆与右下按键区最高点离 park 底边的距离。 */
+  '--mld-touch-bottom',
+  /** 左侧让位：摇杆右缘离 park 左边（摇杆藏起 = 0）。 */
+  '--mld-touch-left',
+  /** 右侧让位：右下按键区最左缘离 park 右边。 */
+  '--mld-touch-right',
+  /** 摇杆槽位：左缘、底缘（从底量）、直径。 */
+  '--mld-touch-stick-x',
+  '--mld-touch-stick-y',
+  '--mld-touch-stick-w',
+  /** 摇杆旁附件位左下角：竖屏（h ≥ w）= 摇杆正上方隔 TOUCH_AUX_GAP、左缘对齐；横屏 = 摇杆右侧隔 TOUCH_AUX_GAP、底对齐。 */
+  '--mld-touch-aux-x',
+  '--mld-touch-aux-y',
+] as const
+export type TouchVar = (typeof TOUCH_VARS)[number]
+/** 摇杆旁附件位与摇杆的间距（px）。 */
+export const TOUCH_AUX_GAP = 14
+
+/** 触屏占位计算（纯函数）：只在尺寸 / 横竖屏 / 控件显隐变化时调，不进帧循环。 */
+export function touchLayVars(i: TouchLayIn): Record<TouchVar, string> | null {
+  if (!i.stick || !(i.w > 0) || !(i.h > 0)) return null
+  const { stick, stickOn } = i
+  let bottom = stickOn ? stick.y + stick.h : 0
+  let right = 0
+  for (const k of i.keys) {
+    const top = k.y + k.h
+    if (top > bottom) bottom = top
+    const r = i.w - k.x
+    if (r > right) right = r
+  }
+  const left = stickOn ? stick.x + stick.w : 0
+  const stacked = i.h >= i.w
+  const auxX = stacked ? stick.x : stick.x + stick.w + TOUCH_AUX_GAP
+  const auxY = stacked ? stick.y + stick.h + TOUCH_AUX_GAP : stick.y
+  const px = (v: number) => `${Math.max(0, Math.round(v))}px`
+  return {
+    '--mld-touch-bottom': px(bottom),
+    '--mld-touch-left': px(left),
+    '--mld-touch-right': px(right),
+    '--mld-touch-stick-x': px(stick.x),
+    '--mld-touch-stick-y': px(stick.y),
+    '--mld-touch-stick-w': px(stick.w),
+    '--mld-touch-aux-x': px(auxX),
+    '--mld-touch-aux-y': px(auxY),
+  }
+}
+
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -117,6 +190,21 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: s
 
 function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text
+}
+
+/** 片区名「主名 · 副名」拆成两段：窄竖屏只藏副名（正门广场 · 停车场 → 正门广场），整名不靠省略号截字；data-name 留整名给探针。 */
+function setZoneName(node: HTMLElement, name: string): void {
+  if (node.dataset.name === name) return
+  node.dataset.name = name
+  const cut = name.indexOf(' · ')
+  if (cut < 0) {
+    node.textContent = name
+    return
+  }
+  const tail = document.createElement('span')
+  tail.className = 'mld-zone__tail'
+  tail.textContent = name.slice(cut)
+  node.replaceChildren(name.slice(0, cut), tail)
 }
 
 function setHidden(node: HTMLElement, hidden: boolean): void {
@@ -379,6 +467,64 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   root.append(park, veil)
   document.body.append(cityRoot, root)
 
+  // ── 触屏占位变量：量实际控件，写到 .mld-park 上给插件 calc() 用（见 park/extras/TOUCHLAY-PLAN.md）──
+  const pxOf = (s: string): number | null => (s.endsWith('px') ? parseFloat(s) : null)
+  /** 显示中：读布局（offset*，不吃按下的 transform）；display:none：读计算样式里的槽位（px）；读不出 = null。 */
+  const boxOf = (e: HTMLElement, pw: number, ph: number): TouchBox | null => {
+    if (e.offsetParent === park) return { x: e.offsetLeft, y: ph - e.offsetTop - e.offsetHeight, w: e.offsetWidth, h: e.offsetHeight }
+    const cs = getComputedStyle(e)
+    if (cs.position !== 'absolute') return null
+    const w = pxOf(cs.width)
+    const h = pxOf(cs.height)
+    const y = pxOf(cs.bottom)
+    if (w === null || h === null || y === null) return null
+    const l = pxOf(cs.left)
+    const r = pxOf(cs.right)
+    const x = l ?? (r === null ? null : pw - r - w)
+    return x === null ? null : { x, y, w, h }
+  }
+  const shown = (e: HTMLElement) => e.offsetParent === park
+  let touchKey = ''
+  /** 重算并发布触屏占位变量；值没变不写 style。只在尺寸 / 触屏切换 / 流程·合影·跑键·视角匾显隐变化时调。 */
+  function relayoutTouch(): void {
+    const pw = park.clientWidth
+    const ph = park.clientHeight
+    if (!pw || !ph) return
+    let v: Record<TouchVar, string> | null = null
+    if (root.dataset.touch === '1') {
+      const boxes: TouchBox[] = []
+      const add = (e: HTMLElement) => {
+        const b = boxOf(e, pw, ph)
+        if (b) boxes.push(b)
+      }
+      add(actBtn)
+      if (shown(runBtn)) add(runBtn)
+      if (shown(camPlaque)) add(camPlaque)
+      v = touchLayVars({ w: pw, h: ph, stick: boxOf(stick, pw, ph), stickOn: shown(stick), keys: boxes })
+    }
+    const vars = v
+    const k = vars ? TOUCH_VARS.map(n => vars[n]).join(' ') : ''
+    if (k === touchKey) return
+    touchKey = k
+    if (vars) {
+      for (const n of TOUCH_VARS) park.style.setProperty(n, vars[n])
+    } else {
+      for (const n of TOUCH_VARS) park.style.removeProperty(n)
+    }
+  }
+  const touchRo = typeof ResizeObserver === 'function' ? new ResizeObserver(() => relayoutTouch()) : null
+  touchRo?.observe(park)
+  // 180° 横屏翻转时宽高不变不触发 ResizeObserver，且 orientationchange 常早于 safe-area 重算，故 rAF + 300ms 补测
+  let orientRaf = 0
+  let orientTimer: ReturnType<typeof setTimeout> | undefined
+  function onOrient(): void {
+    relayoutTouch()
+    cancelAnimationFrame(orientRaf)
+    clearTimeout(orientTimer)
+    orientRaf = requestAnimationFrame(() => { orientRaf = 0; relayoutTouch() })
+    orientTimer = setTimeout(() => { orientTimer = undefined; relayoutTouch() }, 300)
+  }
+
   // ── 园区输入 ─────────────────────────────────────────────────────────
   let parkOn = false
   /** R5 合影中（setHud 写入）：Esc 退出合影而不是弹返程，M 不开地图。 */
@@ -400,7 +546,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
 
   const markTouch = (touch: boolean) => {
     const v = touch ? '1' : '0'
-    if (root.dataset.touch !== v) root.dataset.touch = v
+    if (root.dataset.touch !== v) {
+      root.dataset.touch = v
+      relayoutTouch()
+    }
   }
   markTouch(typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches)
 
@@ -651,6 +800,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('keyup', onKeyUp, true)
   window.addEventListener('blur', onBlur)
+  window.addEventListener('orientationchange', onOrient)
   document.addEventListener('visibilitychange', onVisibility)
   document.addEventListener('pointerlockchange', onLockChange)
   document.addEventListener('mousemove', onMouseMove)
@@ -659,6 +809,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   let lastPill = ''
   let lastCard = ''
   let lastHud = ''
+  let hudLay = -1
 
   return {
     setPill(view) {
@@ -744,6 +895,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         setHidden(pill, true)
         setHidden(card, true)
         lastPill = lastCard = ''
+        relayoutTouch()
       } else {
         openSheet(false)
         openAtlas(false)
@@ -756,6 +908,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         setKeys(null)
         photoOn = false
         delete park.dataset.photo
+        hudLay = -1
       }
     },
     setHud(view) {
@@ -765,7 +918,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       if (key === lastHud) return
       lastHud = key
       setKeys(view.keys ?? null)
-      setText(zoneName, view.zone)
+      setZoneName(zoneName, view.zone)
       setText(zoneEn, view.zoneEn)
       setText(zoneClock, view.clock)
       zone.dataset.night = view.night ? '1' : '0'
@@ -794,6 +947,12 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       } else if (!fl && park.dataset.flow) delete park.dataset.flow
       setHidden(camPlaque, !fl?.cam)
       orbitBtn.setAttribute('aria-pressed', fl?.cam === 'orbit' ? 'true' : 'false')
+      // 摇杆 / 跑键 / 视角匾显隐变了才重算占位（整数位码比较，不分配）
+      const lay = (park.dataset.flow === '1' ? 1 : park.dataset.flow === 'steer' ? 2 : 0) | (photoOn ? 4 : 0) | (runBtn.hidden ? 8 : 0) | (camPlaque.hidden ? 0 : 16)
+      if (lay !== hudLay) {
+        hudLay = lay
+        relayoutTouch()
+      }
     },
     openSheet,
     setMap(next) {
@@ -833,12 +992,16 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
       window.removeEventListener('blur', onBlur)
+      window.removeEventListener('orientationchange', onOrient)
+      cancelAnimationFrame(orientRaf)
+      clearTimeout(orientTimer)
       document.removeEventListener('visibilitychange', onVisibility)
       document.removeEventListener('pointerlockchange', onLockChange)
       document.removeEventListener('mousemove', onMouseMove)
       if (document.pointerLockElement === layer) document.exitPointerLock()
       painter?.dispose()
       painter = null
+      touchRo?.disconnect()
       cityRoot.remove()
       root.remove()
       styleLink?.remove()

@@ -10,12 +10,12 @@ import { RELIEF_STAIRS, WALL_RUN } from './relief.ts'
 const LOOK_Y = 1.45
 
 /** 臂（同 player.ts）：yaw / pitch → 单位方向；返回地形收后的臂长与相机落点（= clampCamera）。 */
-function shoot(x, z, yaw, pitch, boom) {
+function shoot(x, z, yaw, pitch, boom, floor = cameraFloorAt) {
   const feet = MLD_PARK_Y + floorAt(x, z)
   const cp = Math.cos(pitch)
   const b = [Math.sin(yaw) * cp, -Math.sin(pitch), Math.cos(yaw) * cp]
   const o = [x, feet + LOOK_Y, z]
-  const r = terrainReach(o[0], o[1], o[2], b[0], b[1], b[2], boom, cameraFloorAt)
+  const r = terrainReach(o[0], o[1], o[2], b[0], b[1], b[2], boom, floor)
   const cx = o[0] + b[0] * r
   const cz = o[2] + b[2] * r
   return { o, r, c: [cx, Math.max(o[1] + b[1] * r, cameraFloorAt(cx, cz)), cz] }
@@ -73,7 +73,7 @@ test('镜头避台：台阶上（上 / 下行、平视）只抬不收，相机�
   }
 })
 
-test('镜头避台：全园随机可走站位 × 随机朝向，被地形收短的 ≤ 2%（平地 / 缓坡照旧），单次求解 < 0.2 ms', () => {
+test('镜头避台：全园随机可走站位 × 随机朝向，被地形收短的 ≤ 2%（平地 / 缓坡照旧），单次采样均 ≤ 32 / 峰 ≤ 38（MLD_PERF=1 再查 < 0.2 ms）', () => {
   let seed = 7
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const spots = []
@@ -83,14 +83,34 @@ test('镜头避台：全园随机可走站位 × 随机朝向，被地形收短�
     if (walkable(x, z)) spots.push([x, z, rnd() * Math.PI * 2])
   }
   let short = 0
+  let totalSamples = 0
+  let maxSamples = 0
+  let curSamples = 0
+  const countedFloor = (x, z) => {
+    curSamples++
+    return cameraFloorAt(x, z)
+  }
   const t0 = performance.now()
   for (const [x, z, yaw] of spots) {
-    const { o, r, c } = shoot(x, z, yaw, -0.16, 6.5)
+    curSamples = 0
+    const { o, r, c } = shoot(x, z, yaw, -0.16, 6.5, countedFloor)
+    totalSamples += curSamples
+    if (curSamples > maxSamples) maxSamples = curSamples
     if (r < 6.5 - 1e-6) short++
     assert.ok(c[1] >= cameraFloorAt(c[0], c[2]) - 1e-9)
     void o
   }
   const ms = (performance.now() - t0) / spots.length
+  const avgSamples = totalSamples / spots.length
+  console.log(
+    `[cam-terrain.test] 2000 random spots: avg=${avgSamples.toFixed(2)} samples/call, max=${maxSamples}, total=${totalSamples}, short=${short}, hot=${ms.toFixed(3)} ms/call`,
+  )
   assert.ok(short <= spots.length * 0.02, `收短 ${short} / ${spots.length}`)
-  assert.ok(ms < 0.2, `单次 ${ms.toFixed(3)} ms`)
+  // 固定 boom=6.5、pitch=-0.16、CAM_STEP=0.35、TERRAIN_REFINE=4：满臂约 21 次采样、末步二分最坏约 25 次；
+  // 均次 ≤ 32 / 峰 ≤ 38 留 ~50% 余量，拦步长退化、二分膨胀或视线检查退化成 O(N²)；真实 0.2 ms 只在 MLD_PERF=1 守。
+  assert.ok(avgSamples > 0 && avgSamples <= 32, `单次平均采样超上限 32: ${avgSamples.toFixed(2)} (total=${totalSamples})`)
+  assert.ok(maxSamples <= 38, `单次峰值采样超上限 38: ${maxSamples}`)
+  if (process.env.MLD_PERF === '1') {
+    assert.ok(ms < 0.2, `单次 ${ms.toFixed(3)} ms`)
+  }
 })

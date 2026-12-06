@@ -28,7 +28,7 @@ const { groundHeight } = await import('../../terrain.ts')
 const { walkable, insideObstacle } = await import('../../../collision.ts')
 const { getPathQuery } = await import('../../core/paths.ts')
 const { mazeObstacles, mazeSpecPool, pathEdgeDist, planQueueMazes } = await import('../../dress/queue-maze.ts')
-const { STAIR_SHOPS, STAIR_TREAD, STAIR_KART_REACH, STAIR_SHOP_LABEL, stairShopRect, stairStreetObstacles } = await import('./stair-street.ts')
+const { STAIR_SHOPS, STAIR_TREAD, STAIR_KART_REACH, STAIR_SHOP_LABEL, STAIR_SHOP_ZONE, stairShopRect, stairStreetObstacles } = await import('./stair-street.ts')
 const { buildStairStreet, stairShopLevels } = await import('./stair-street-build.ts')
 const { EUROPE_SPEC } = await import('./spec.ts')
 
@@ -437,6 +437,9 @@ test('预算 + 路由 + 净空', (t) => {
         dist <= STAIR_KART_REACH.r,
         `${tier} 部件中心 (${center.x.toFixed(2)}, ${center.z.toFixed(2)}) 距卡丁车簇 ${dist.toFixed(2)} m > ${STAIR_KART_REACH.r}`,
       )
+      // 拆网格：每个店铺件都落进 kart 外缘子块（registry fringe = STAIR_SHOP_ZONE），近 / 中网格里排末段、单独剔除
+      const dz = Math.hypot(center.x - STAIR_SHOP_ZONE.center[0], center.z - STAIR_SHOP_ZONE.center[1])
+      assert.ok(dz <= STAIR_SHOP_ZONE.radius, `${tier} 部件中心 (${center.x.toFixed(2)}, ${center.z.toFixed(2)}) 出外缘子块 ${dz.toFixed(2)} m > ${STAIR_SHOP_ZONE.radius.toFixed(2)}`)
     }
 
     // 头顶净空：进入踏面（含零厚竖直面片）或伸出店铺碰撞盒 > 0.05 m 的部件，min.y ≥ 地面高 + 2.1

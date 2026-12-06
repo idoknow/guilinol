@@ -1,5 +1,5 @@
 /**
- * IDOK-644 V1 海盗寻宝线索卷轴（L1 · DOM）：画面底部中间一块珐琅线索牌（V2-C 珐琅灯牌）。
+ * IDOK-644 V1 海盗寻宝线索卷轴（L1 · DOM）：画面底部中间一块珐琅线索牌（V2-C 珐琅灯牌）；触屏时底边跟宿主触屏让位线走（--mld-touch-bottom）。
  *
  * - 左头一枚热度印（凉 / 温 / 热 / 烫，越近越红），后面是本局真宝的线索；挖开的划掉、写上是谁挖的。
  * - V2 卷合：roll 0 卷起 … 1 展开（进度由 rules.rollScroll 推），这里只改 transform（两头往中间合），不动布局；
@@ -82,6 +82,11 @@ const CSS = `
     bottom: calc(24px + var(--mld-h) + 10px + env(safe-area-inset-bottom));
   }
   .mld-treasure-scroll li { font-size: 13px; }
+}
+/* 触屏：底边让到宿主发布的触屏让位线之上（摇杆 / 跑键 / 互动键 / 视角匾，已含安全区；见 park/extras/TOUCHLAY-PLAN.md）。
+   桌面不吃这条（变量只在触屏布局发布），横屏 812×375 正好 124 + 14 = 138，与原位一致。 */
+.mld-ui[data-touch="1"] .mld-treasure-scroll {
+  bottom: calc(var(--mld-touch-bottom, 154px) + 14px);
 }
 `
 

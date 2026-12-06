@@ -83,7 +83,7 @@ test('R1b-6b 摆件：三区 ≥ 12 件、不落水、不压园路面；吉祥�
 test('R1b-6b 验收机位：23–28 追加 6 格、人尺度、落在可走地面；1–22 原样', () => {
   assert.equal(MLD_SHOTS_LANDS_6B.length, 6)
   assert.equal(MLD_SHOTS_PROBE_ALL.length, 22)
-  assert.equal(MLD_SHOTS_PROBE_28.length, 28)
+  assert.equal(MLD_SHOTS_PROBE_28.length, 29)
   for (let i = 0; i < MLD_SHOTS_PROBE_ALL.length; i++) assert.equal(MLD_SHOTS_PROBE_28[i], MLD_SHOTS_PROBE_ALL[i])
   for (let i = 0; i < MLD_SHOTS_LANDS_6B.length; i++) assert.equal(MLD_SHOTS_PROBE_28[22 + i], MLD_SHOTS_LANDS_6B[i])
   for (const s of MLD_SHOTS_LANDS_6B) {

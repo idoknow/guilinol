@@ -6,7 +6,8 @@
  * - 直射：dotNL × 阴影 → 3 阶 ramp（边缘软化、保留 30 % 原渐变）；阴影系数 = directLight.color / 太阳原色（园区只有一盏方向光）；
  * - 天光：HemisphereLight 辐照 × 天 / 地色偏 × 影色（#5B5F9A，按受光档淡出）× AO（檐底、墙脚 0.5 m、可选 aAO 顶点通道）；
  * - 菲涅尔墨线：掠射角向墨色混合（水平面除外）；夜灯槽：自发光 = 顶点色 × 共享 uMldNight（ToonSet.setNight 每次入夜进度变化写一次，
- *   night / +pat / +ao / +pat+ao 四个变体同时生效；make() 出的专用夜光材质仍用各自的 emissiveIntensity）。
+ *   night / +pat / +ao / +pat+ao 四个变体同时生效；make() 出的专用夜光材质仍用各自的 emissiveIntensity）；
+ * - 暗部提亮（IDOK-644 V2，见 style/DARKLIFT-PLAN.md）：移动档太阳改读宿主 atmo uSun（同 placeSun 仰角口径），双档凉棚底免檐底压暗并提天光，移动档馆内太阳置遮挡并补天光。
  *
  * 宿主 installAtmosphere() 接管了 Material.prototype.onBeforeCompile（共享雾 / 大气 uniform），这里先链式调用再注入。
  * 缺属性不依赖 defaultAttributeValues（WebGL 通用顶点属性值是全局状态，会被别的程序改写）：按几何实际属性取变体，
@@ -15,7 +16,16 @@
 import * as THREE from 'three'
 import type { Hex, MaterialSlot, MldTier, PatternId, ToonShading } from '../core/types.ts'
 import { PATTERN_INDEX } from '../core/types.ts'
-import { MLD_SHADE, MLD_TOON, MLD_TOON_RAMP } from './palette.ts'
+import {
+  MLD_INDOOR_MOBILE,
+  MLD_SHADE,
+  MLD_SUN_FALLBACK,
+  MLD_SUN_MIN_Y,
+  MLD_TOON,
+  MLD_TOON_RAMP,
+  MLD_UNDER_LIFT,
+  type MldZone,
+} from './palette.ts'
 import { CAM_CLEAR, CAM_CLEAR_GLSL } from '../../kit.ts'
 
 /** aPat 顶点属性取值（Kit.pat）：唯一定义在 core/types.ts，这里转出。 */
@@ -33,6 +43,28 @@ export function detectTier(): MldTier {
   }
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
   return coarse ? 'mobile' : 'desktop'
+}
+
+/** 移动档太阳方向（世界空间，单位向量）：同 park.ts placeSun 口径；out 复用，零分配。 */
+export function mldSunDir(src: { x: number; y: number; z: number }, out: THREE.Vector3): THREE.Vector3 {
+  out.set(src.x, src.y, src.z)
+  if (!(out.lengthSq() > 1e-8)) out.set(MLD_SUN_FALLBACK[0], MLD_SUN_FALLBACK[1], MLD_SUN_FALLBACK[2])
+  out.normalize()
+  if (out.y < MLD_SUN_MIN_Y) {
+    const h = Math.hypot(out.x, out.z) || 1
+    const k = Math.sqrt(1 - MLD_SUN_MIN_Y * MLD_SUN_MIN_Y) / h
+    out.set(out.x * k, MLD_SUN_MIN_Y, out.z * k)
+  }
+  return out
+}
+
+/** 点 (x, y, z) 是否在区内（1 / 0），与 GLSL mldInZone 同式。 */
+export function inZone(z: MldZone, x: number, y: number, zz: number): number {
+  const dx = x - z.c[0]
+  const dz = zz - z.c[1]
+  const qx = Math.abs(dx * z.u[0] + dz * z.u[1])
+  const qy = Math.abs(dx * -z.u[1] + dz * z.u[0])
+  return qx <= z.half[0] && qy <= z.half[1] && y >= z.y[0] && y <= z.y[1] ? 1 : 0
 }
 
 // ── GLSL 字面量工具（ground.ts 共用） ────────────────────────────────────
@@ -57,12 +89,25 @@ export function linearRgb(hex: Hex, lift = 0): [number, number, number] {
   return [srgbToLinear(s[0] + (1 - s[0]) * lift), srgbToLinear(s[1] + (1 - s[1]) * lift), srgbToLinear(s[2] + (1 - s[2]) * lift)]
 }
 
+function glslVec2(v: readonly [number, number]): string {
+  return `vec2(${glslFloat(v[0])}, ${glslFloat(v[1])})`
+}
+
 export function glslVec3(c: RGB3): string {
   return `vec3(${glslFloat(c[0])}, ${glslFloat(c[1])}, ${glslFloat(c[2])})`
 }
 
 export function glslColor(hex: Hex): string {
   return glslVec3(linearRgb(hex))
+}
+
+function zoneDefines(prefix: string, zone: MldZone): string[] {
+  return [
+    `#define ${prefix}_C ${glslVec2(zone.c)}`,
+    `#define ${prefix}_U ${glslVec2(zone.u)}`,
+    `#define ${prefix}_H ${glslVec2(zone.half)}`,
+    `#define ${prefix}_Y ${glslVec2(zone.y)}`,
+  ]
 }
 
 /** 色偏乘子：sRGB 下由白向 hex 混 amount，转线性后按亮度归一（只偏色相、不改明度）。 */
@@ -231,10 +276,18 @@ varying float vMldAO;
 #ifdef MLD_NIGHT_SHARED
 uniform float uMldNight;
 #endif
+#ifdef MLD_SUN_ATMO
+uniform vec3 uSun;
+#endif
 #define MLD_LUMA vec3( 0.2126, 0.7152, 0.0722 )
 ${MLD_GLSL_NOISE}
 ${FRAG_PATTERNS}
 ${FRAG_FOOT}
+float mldInZone( vec3 w, vec2 c, vec2 u, vec2 h, vec2 y ) {
+  vec2 d = w.xz - c;
+  vec2 q = abs( vec2( dot( d, u ), dot( d, vec2( - u.y, u.x ) ) ) );
+  return step( q.x, h.x ) * step( q.y, h.y ) * step( y.x, w.y ) * step( w.y, y.y );
+}
 `
 
 /** 3 阶 ramp 直射（替换 RE_Direct_Lambert），并记下受光档 mldLit 供影色混合。 */
@@ -264,9 +317,25 @@ void RE_Direct_MldToon( const in IncidentLight directLight, const in vec3 geomet
     reflectedLight.directDiffuse += dotNL * directLight.color * BRDF_Lambert( material.diffuseColor );
     return;
   }
+  float mldNL = dotNL;
+#ifdef MLD_SUN_ATMO
+  {
+    vec3 s = dot( uSun, uSun ) > 1e-8 ? normalize( uSun ) : normalize( MLD_SUN_FB );
+    if ( s.y < MLD_SUN_MIN_Y ) {
+      float h = max( length( s.xz ), 1e-5 );
+      float k = sqrt( 1.0 - MLD_SUN_MIN_Y * MLD_SUN_MIN_Y ) / h;
+      s = vec3( s.x * k, MLD_SUN_MIN_Y, s.z * k );
+    }
+    vec3 sv = normalize( ( viewMatrix * vec4( s, 0.0 ) ).xyz );
+    mldNL = saturate( dot( geometryNormal, sv ) );
+  }
+#endif
   float peak = max( max( sunColor.r, sunColor.g ), max( sunColor.b, 1e-5 ) );
   float sh = clamp( max( max( directLight.color.r, directLight.color.g ), directLight.color.b ) / peak, 0.0, 1.0 );
-  float band = mldRamp( dotNL * sh );
+#ifdef MLD_INDOOR
+  sh *= 1.0 - mldInZone( vMldW, MLD_IN_C, MLD_IN_U, MLD_IN_H, MLD_IN_Y );
+#endif
+  float band = mldRamp( mldNL * sh );
   mldLit = clamp( band / MLD_R_LIT, 0.0, 1.0 );
   reflectedLight.directDiffuse += band * sunColor * BRDF_Lambert( material.diffuseColor );
 }
@@ -310,18 +379,25 @@ const FRAG_TINT = /* glsl */ `
   vec3 mldHemi = mix( MLD_HEMI_G, MLD_HEMI_S, 0.5 + 0.5 * mldN.y );
   vec3 mldShade = mix( MLD_SHADE_T, vec3( 1.0 ), mldLit );
   float mldAo = 1.0;
+  float mldLift = 1.0;
   #ifdef MLD_AO_ATTR
   mldAo *= mix( 1.0, vMldAO, MLD_AO_K );
   #endif
   #ifdef MLD_SOFFIT
-  mldAo *= 1.0 - MLD_SOFFIT_K * smoothstep( 0.25, 0.9, - mldN.y );
+  float mldDown = smoothstep( 0.25, 0.9, - mldN.y );
+  float mldUnder = mldDown * mldInZone( vMldW, MLD_UNDER_C, MLD_UNDER_U, MLD_UNDER_H, MLD_UNDER_Y );
+  mldAo *= 1.0 - MLD_SOFFIT_K * mldDown * ( 1.0 - mldUnder );
+  mldLift *= mix( 1.0, MLD_UNDER_K, mldUnder );
+  #endif
+  #ifdef MLD_INDOOR
+  mldLift *= mix( 1.0, MLD_IN_K, mldInZone( vMldW, MLD_IN_C, MLD_IN_U, MLD_IN_H, MLD_IN_Y ) );
   #endif
   #ifdef MLD_AO_FOOT
   float mldFoot = mldFootAO( vMldW, mldN );
   #else
   float mldFoot = 1.0;
   #endif
-  reflectedLight.indirectDiffuse *= mldHemi * mldShade * ( mldAo * mldFoot );
+  reflectedLight.indirectDiffuse *= mldHemi * mldShade * ( mldAo * mldFoot ) * mldLift;
   reflectedLight.directDiffuse *= mix( 1.0, mldAo, 0.5 ) * mldFoot;
 }
 `
@@ -407,7 +483,9 @@ function defineBlock(sh: ToonShading, o: ToonOptions): string {
   if (o.fixedPattern && o.fixedPattern !== 'none') L.push(`#define MLD_PAT_FIXED ${PATTERN_INDEX[o.fixedPattern]}`)
   if (o.aoAttr) L.push('#define MLD_AO_ATTR')
   if (o.footAO) L.push('#define MLD_AO_FOOT')
-  if (o.soffit) L.push('#define MLD_SOFFIT')
+  if (o.soffit) {
+    L.push('#define MLD_SOFFIT', ...zoneDefines('MLD_UNDER', MLD_UNDER_LIFT.zone), `#define MLD_UNDER_K ${glslFloat(MLD_UNDER_LIFT.k)}`)
+  }
   if (o.night) L.push('#define MLD_NIGHT')
   if (o.night && o.sharedNight) L.push('#define MLD_NIGHT_SHARED')
   return L.join('\n') + '\n'
@@ -445,7 +523,17 @@ export function createToonMaterial(tier: MldTier, opts: ToonOptions, shared: Too
       mat.emissiveIntensity = 0
     }
   }
-  const defs = defineBlock(sh, opts)
+  const mobileDefs = tier === 'mobile'
+    ? [
+      '#define MLD_SUN_ATMO',
+      `#define MLD_SUN_MIN_Y ${glslFloat(MLD_SUN_MIN_Y)}`,
+      `#define MLD_SUN_FB ${glslVec3(MLD_SUN_FALLBACK)}`,
+      '#define MLD_INDOOR',
+      ...zoneDefines('MLD_IN', MLD_INDOOR_MOBILE.zone),
+      `#define MLD_IN_K ${glslFloat(MLD_INDOOR_MOBILE.k)}`,
+    ].join('\n') + '\n'
+    : ''
+  const defs = defineBlock(sh, opts) + mobileDefs
   const extra = opts.uniforms ?? {}
   mat.onBeforeCompile = (shader, renderer) => {
     THREE.Material.prototype.onBeforeCompile.call(mat, shader, renderer)

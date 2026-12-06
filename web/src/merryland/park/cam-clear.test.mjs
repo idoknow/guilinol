@@ -299,7 +299,7 @@ test('模式：只有跟拍走新避障；固定机位 / 合影 / 开场运镜�
   assert.equal(armMode({ shotLock: false, photo: false, intro: true }), 'legacy')
 })
 
-test('性能：1 万个散布三角，单次 5 射线臂长求解 < 0.5 ms', () => {
+test('性能：1 万个散布三角，单次 5 射线臂长求解实测三角数 ≤ 102（MLD_PERF=1 再查 < 0.5 ms）', () => {
   const soup = []
   let seed = 7
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
@@ -312,10 +312,17 @@ test('性能：1 万个散布三角，单次 5 射线臂长求解 < 0.5 ms', () 
   const g = TriGrid.fromSoup(Float32Array.from(soup), 10000)
   const q = query(0, 0, 0.7, -0.3, 16)
   for (let i = 0; i < 50; i++) armReach(q, null, g)
+  // 确定性工作量：固定种子三角汤 + 固定臂，5 射线实测三角数（ArmHit.tested）恒定；上限 = 实测 × 1.5，
+  // 拦网格失效退化成全表扫描（≈ 5 × 1 万）或格距变粗的回归。真实耗时只在 MLD_PERF=1 下守 0.5 ms（perf-plan.sh）。
+  const tested = armReach(q, null, g).tested
   const t0 = performance.now()
   for (let i = 0; i < 500; i++) armReach(q, null, g)
   const ms = (performance.now() - t0) / 500
-  assert.ok(ms < 0.5, `${ms} ms`)
+  console.log(`[cam-clear.test] 1 万三角 5 射线：tested=${tested}（全表 ${5 * g.count}），hot=${ms.toFixed(3)} ms`)
+  assert.ok(tested > 0 && tested <= 102, `5 射线实测三角数超上限 102: ${tested}`)
+  if (process.env.MLD_PERF === '1') {
+    assert.ok(ms < 0.5, `${ms} ms`)
+  }
 })
 
 // ── 地形（V2-E §7-4 镜头避台）──────────────────────────────────────────────

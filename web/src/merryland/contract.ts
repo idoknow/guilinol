@@ -1016,11 +1016,24 @@ export const MLD_SHOTS_LANDS_6B: readonly MldShot[] = [
   cruisePierShot(),
 ]
 
+/** 火山观景台台顶落位：锥心 (38, 88)（= park/relief.ts RELIEF_CONES pacific-volcano，单测对位）沿方位 deg 离心 r 米，朝同一方位看出去。 */
+function volcanoDeckShot(name: string, deg: number, r: number, pitch: number, boom: number): MldShot {
+  const t = (deg * Math.PI) / 180
+  return { name, x: 38 + Math.sin(t) * r, z: 88 - Math.cos(t) * r, yaw: bearingYaw(deg), pitch, boom }
+}
+
 /**
- * 探针 shot(n) 全表（R1b-6b）：1–22 = MLD_SHOTS_PROBE_ALL，23–28 = MLD_SHOTS_LANDS_6B。
- * 旧表长度（22 / 16 / 9 / 5）原样不动；core/park.ts 的 shot(n) 需改读本表才能取到 23–28（宿主侧一行切换）。
+ * V2 第 29 号标准验收机位（12-06）：火山观景台台顶 → 全园。人站台面东北段（方位 47°、离心 6 m，东架投币望远镜 54° 左侧），
+ * 朝 47° 看出去：台顶 10° … 72° 七个方位实测这一向视锥内转动中的设施最多（9 个：轰天雷 / 梦幻旅程 / 高空飞翔 / 惊声尖叫 / 海盗船 /
+ * 旋转木马 …）、画面也最满（同为台顶预算最重的一向）。吊臂 6、俯 0.06 同地面机位口径（相机落在火山口上空，口沿矮墙在画下沿）。
  */
-export const MLD_SHOTS_PROBE_28: readonly MldShot[] = [...MLD_SHOTS_PROBE_ALL, ...MLD_SHOTS_LANDS_6B]
+export const MLD_SHOTS_VISTA: readonly MldShot[] = [volcanoDeckShot('火山观景台 → 全园', 47, 6, -0.06, 6)]
+
+/**
+ * 探针 shot(n) 全表（R1b-6b）：1–22 = MLD_SHOTS_PROBE_ALL，23–28 = MLD_SHOTS_LANDS_6B，29 = MLD_SHOTS_VISTA（V2 火山观景台）。
+ * 旧表长度（22 / 16 / 9 / 5）原样不动；core/park.ts 的 shot(n) 读本表（表名沿用 _28，宿主侧不动）。
+ */
+export const MLD_SHOTS_PROBE_28: readonly MldShot[] = [...MLD_SHOTS_PROBE_ALL, ...MLD_SHOTS_LANDS_6B, ...MLD_SHOTS_VISTA]
 
 // ── 整园边界（IDOK-644 V2-D）：规划系坐标；闭合多边形由 park/dress/perimeter-plan.ts 现算 ──────
 
