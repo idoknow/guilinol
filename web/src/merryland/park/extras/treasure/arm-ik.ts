@@ -535,30 +535,47 @@ export function limbRotate(v: THREE.Vector3, ax: number, az: number): THREE.Vect
   return v
 }
 
-/** 近模弓步摆幅上限（rad）：腿 ±0.5、右臂前摆 0.4。 */
-export const BAKED_SWING_MAX = 0.5
+/** 近模弓步摆幅上限（rad）：腿 ±0.25 rad（两脚前后约 0.4 m）远看站稳弯腰铲；右臂前摆 0.2 rad。 */
+export const BAKED_SWING_MAX = 0.25
+/** 铲子绕右握点最多转这么多去够左掌心（rad）；真人近模实测 ≤ 0.38，甩沙那下杆甩得最开。 */
+export const BAKED_ROT_MAX = 0.45
+/** 朝向对齐最多转这么多（rad）。 */
+export const BAKED_YAW_MAX = 0.5
+/** 左掌心高过横把时铲子沿杆最多上滑（m，世界）。 */
+const BAKED_SLIDE_MAX = 0.05
 
 export interface BakedGrip {
   shift: number
   lgap: number
   raise: number
   swing: number
+  rot: number
+  yaw: number
 }
 
 const _instM = new THREE.Matrix4()
 const _instW = new THREE.Matrix4()
 const _instWInv = new THREE.Matrix4()
+const _rotM = new THREE.Matrix4()
+const _trM = new THREE.Matrix4()
+const _pivotO = new THREE.Vector3()
 const _rPalm = new THREE.Vector3()
 const _rPt = new THREE.Vector3()
 const _shiftV = new THREE.Vector3()
 const _lPivotW = new THREE.Vector3()
 const _lTargetW = new THREE.Vector3()
 const _lTargetL = new THREE.Vector3()
+const _lFullW = new THREE.Vector3()
+const _lv = new THREE.Vector3()
+const _rotAx = new THREE.Vector3()
 const _r0 = new THREE.Vector3()
 const _ld = new THREE.Vector3()
 const _lu = new THREE.Vector3()
 const _lPalm = new THREE.Vector3()
 const _tmpV = new THREE.Vector3()
+let _bestY = 0
+let _aimX = 0
+let _aimZ = 0
 
 /** 角度包到 (−π, π]。 */
 function wrapPi(a: number): number {
@@ -567,12 +584,73 @@ function wrapPi(a: number): number {
   return x - Math.PI
 }
 
+function zeroBaked(out: BakedGrip): BakedGrip {
+  out.shift = 0
+  out.lgap = 0
+  out.raise = 0
+  out.swing = 0
+  out.rot = 0
+  out.yaw = 0
+  return out
+}
+
+/** 杆上 [lo, handleY] 每 0.025 + 端点 handleY 搜最接近世界左臂长的握点；返回最小差并把握点写入 _bestY。 */
+function leftBest(handleY: number, lo: number, sc: number, reachLW: number): number {
+  let bestY = handleY
+  let bestDiff = Infinity
+  if (lo <= handleY + 1e-6) {
+    for (let i = 0, y = lo; i < 256 && y <= handleY + 1e-6; i++, y = lo + i * 0.025) {
+      const cy = Math.min(y, handleY)
+      const diff = Math.abs(_lTargetW.copy(_g0).addScaledVector(_ax, cy * sc).distanceTo(_lPivotW) - reachLW)
+      if (diff < bestDiff) {
+        bestDiff = diff
+        bestY = cy
+      }
+    }
+  }
+  const diffEnd = Math.abs(_lTargetW.copy(_g0).addScaledVector(_ax, handleY * sc).distanceTo(_lPivotW) - reachLW)
+  if (diffEnd < bestDiff) {
+    bestDiff = diffEnd
+    bestY = handleY
+  }
+  _bestY = bestY
+  return bestDiff
+}
+
+/** 求解左臂指向世界点 targetW 的 (ax, az)，结果写入 _aimX / _aimZ；退化时返回 false。 */
+function aimLeft(ba: NonNullable<ReturnType<typeof bakedArmsOf>>, targetW: THREE.Vector3): boolean {
+  _lTargetL.copy(targetW).applyMatrix4(_instWInv)
+  _r0.subVectors(ba.palmL, ba.pivotL)
+  _ld.subVectors(_lTargetL, ba.pivotL)
+  if (!(_r0.lengthSq() > 1e-10 && _ld.lengthSq() > 1e-10)) return false
+  _r0.normalize()
+  _ld.normalize()
+  const rho = Math.hypot(_r0.y, _r0.z)
+  let ax = 0
+  if (rho > 1e-6) {
+    const phi = Math.atan2(_r0.z, _r0.y)
+    const s = Math.asin(Math.max(-1, Math.min(1, _ld.z / rho)))
+    const ax1 = wrapPi(s - phi)
+    const ax2 = wrapPi(Math.PI - s - phi)
+    ax = Math.abs(ax1) <= Math.abs(ax2) ? ax1 : ax2
+  }
+  _lu.copy(_r0)
+  limbRotate(_lu, ax, 0)
+  let az = 0
+  if (Math.hypot(_lu.x, _lu.y) > 1e-6 && Math.hypot(_ld.x, _ld.y) > 1e-6) {
+    az = wrapPi(Math.atan2(_ld.y, _ld.x) - Math.atan2(_lu.y, _lu.x))
+  }
+  _aimX = ax
+  _aimZ = az
+  return true
+}
+
 /**
- * 近模 NPC 握铲：坐姿（gait.y < −0.5）或 w ≤ 0 或 bakedArmsOf 为 null 时什么都不改、out 全清零；
- * 右手先在 sw ∈ [0, BAKED_SWING_MAX] 等分 10 档里挑右掌心离杆轴最近的 sw*，按 w 与人群本帧 sw 过渡写进 gait.x/y（π/2, swT），再把铲子平移到杆过右掌心（杆上局部 y ∈ [−0.3, 0.15]，只平移不改倾角）；
- * 左手——在杆上 [右手握点 y + 0.15, handleY] 里每 0.025 取点，挑离左肩枢轴距离最接近左臂长（世界，乘实例缩放）的那点，解 aGait.z / aGait.w 让左臂刚好指过去
- * （差 ≤ LEFT_NEAR 全抬、≥ LEFT_FAR 不抬，中间 smoothstep 过渡，抬角按比例缩向 0），写进 gait 第 index 格（z 要减掉 0.8·swT）并 gait.needsUpdate = true。
- * out.shift = 铲子平移距离，out.lgap = 左掌心镜像离杆轴距离，out.raise = 实际写入的左臂前抬角绝对值，out.swing = 实际写入的 swT。
+ * 近模 NPC 握铲 v3（零分配）：坐姿（gait.y < −0.5）、w ≤ 0 或缺臂数据时原样不动、out 全清零；
+ * 传入 face 时先绕实例原点竖直轴朝向对齐（|yaw| ≤ BAKED_YAW_MAX）；
+ * 右手在 sw ∈ [0, BAKED_SWING_MAX]（≤ 0.25）等分 10 档取右掌心离杆轴最近的 sw* 写入 gait.x/y，再平移铲子使杆过右掌心；
+ * 左手先在 [ry + LEFT_GAP, handleY] 搜候选握点并解全抬左掌心，若在右握点上方且残差 < LEFT_FAR 则绕右握点预转杆（≤ BAKED_ROT_MAX）并按需沿杆上滑（≤ 0.05 m），够不着则不转不滑；转杆后在最终杆上按旧法重找握点并抬臂；
+ * 写 gait.z/w 并以最终矩阵与 gait 镜像计算 out.lgap，输出 out.shift / raise / swing / rot / yaw。
  */
 export function gripBaked(
   mesh: THREE.InstancedMesh,
@@ -582,47 +660,43 @@ export function gripBaked(
   handleY: number,
   w: number,
   out: BakedGrip,
+  face = NaN,
 ): BakedGrip {
   const k = Math.max(0, Math.min(1, w))
-  if (k <= 0 || gait.getY(index) < -0.5) {
-    out.shift = 0
-    out.lgap = 0
-    out.raise = 0
-    out.swing = 0
-    return out
-  }
+  if (k <= 0 || gait.getY(index) < -0.5) return zeroBaked(out)
   const ba = bakedArmsOf(mesh.geometry)
-  if (!ba) {
-    out.shift = 0
-    out.lgap = 0
-    out.raise = 0
-    out.swing = 0
-    return out
-  }
+  if (!ba) return zeroBaked(out)
   _g0.setFromMatrixPosition(m)
   _ax.setFromMatrixColumn(m, 1)
   const sc = _ax.length()
-  if (sc < 1e-4) {
-    out.shift = 0
-    out.lgap = 0
-    out.raise = 0
-    out.swing = 0
-    return out
-  }
+  if (sc < 1e-4) return zeroBaked(out)
   _ax.divideScalar(sc)
 
   mesh.updateWorldMatrix(true, false)
   mesh.getMatrixAt(index, _instM)
   _instW.multiplyMatrices(mesh.matrixWorld, _instM)
   const instScale = _tmpV.setFromMatrixColumn(_instW, 1).length()
-  if (instScale < 1e-4) {
-    out.shift = 0
-    out.lgap = 0
-    out.raise = 0
-    out.swing = 0
-    return out
-  }
+  if (instScale < 1e-4) return zeroBaked(out)
   _instWInv.copy(_instW).invert()
+
+  // 朝向对齐：把铲子绕过实例世界原点的竖直轴转到实例当前朝向
+  let yaw = 0
+  if (Number.isFinite(face)) {
+    _tmpV.setFromMatrixColumn(_instW, 2)
+    const instHeading = Math.atan2(_tmpV.x, _tmpV.z)
+    const dy = Math.max(-BAKED_YAW_MAX, Math.min(BAKED_YAW_MAX, wrapPi(instHeading - face))) * k
+    if (Math.abs(dy) > 1e-9) {
+      _pivotO.setFromMatrixPosition(_instW)
+      _rotM.makeRotationY(dy)
+      _m.makeTranslation(_pivotO.x, _pivotO.y, _pivotO.z)
+        .multiply(_rotM)
+        .multiply(_trM.makeTranslation(-_pivotO.x, -_pivotO.y, -_pivotO.z))
+      m.premultiply(_m)
+      _g0.setFromMatrixPosition(m)
+      _ax.setFromMatrixColumn(m, 1).normalize()
+      yaw = dy
+    }
+  }
 
   // 右臂前摆：sw 在 [0, BAKED_SWING_MAX] 等分 10 档，取右掌心离杆轴线垂直距离最小的（并列取小）
   let bestSw = 0
@@ -646,7 +720,7 @@ export function gripBaked(
   gait.setY(index, swT)
   gait.needsUpdate = true
 
-  // 右掌心世界位（按着色器 mldRotX(-0.8·swT)）
+  // 右掌心世界位（按着色器 mldRotX(-0.8·swT)），平移使杆过右掌心
   _rPalm.subVectors(ba.palmR, ba.pivotR)
   limbRotate(_rPalm, -0.8 * swT, 0)
   _rPalm.add(ba.pivotR).applyMatrix4(_instW)
@@ -659,69 +733,76 @@ export function gripBaked(
     _g0.setFromMatrixPosition(m)
   }
 
-  // 左手：杆上 [ry + LEFT_GAP, handleY] 每 0.025 取点，挑最接近世界左臂长的
+  // 左手预调：搜候选握点并解全抬掌心 Lf，全抬能转铲够着则绕右握点预转并按需上滑
   _lPivotW.copy(ba.pivotL).applyMatrix4(_instW)
   const reachLW = ba.reachL * instScale
   const lo = ry + LEFT_GAP
-  let bestY = handleY
-  let bestDiff = Infinity
-  if (lo <= handleY + 1e-6) {
-    for (let y = lo; y <= handleY + 1e-6; y += 0.025) {
-      const cy = Math.min(y, handleY)
-      const diff = Math.abs(_lTargetW.copy(_g0).addScaledVector(_ax, cy * sc).distanceTo(_lPivotW) - reachLW)
-      if (diff < bestDiff) {
-        bestDiff = diff
-        bestY = cy
+  let rot = 0
+
+  leftBest(handleY, lo, sc, reachLW)
+  if (aimLeft(ba, _lTargetW.copy(_g0).addScaledVector(_ax, _bestY * sc))) {
+    _lFullW.subVectors(ba.palmL, ba.pivotL)
+    limbRotate(_lFullW, _aimX, _aimZ)
+    _lFullW.add(ba.pivotL).applyMatrix4(_instW)
+    _rPt.copy(_g0).addScaledVector(_ax, ry * sc)
+    _lv.subVectors(_lFullW, _rPt)
+    const vDot = _lv.dot(_ax)
+    if (vDot > 1e-6) {
+      const vLen = _lv.length()
+      const ang = Math.acos(Math.max(-1, Math.min(1, vDot / vLen)))
+      const rotA = Math.min(ang, BAKED_ROT_MAX)
+      const res = vLen * Math.sin(ang - rotA)
+      if (res < LEFT_FAR) {
+        _rotAx.crossVectors(_ax, _lv)
+        const axLen = _rotAx.length()
+        if (axLen >= 1e-9) {
+          const rotK = rotA * k
+          if (rotK > 1e-9) {
+            _rotAx.divideScalar(axLen)
+            _rotM.makeRotationAxis(_rotAx, rotK)
+            _m.makeTranslation(_rPt.x, _rPt.y, _rPt.z)
+              .multiply(_rotM)
+              .multiply(_trM.makeTranslation(-_rPt.x, -_rPt.y, -_rPt.z))
+            m.premultiply(_m)
+            _g0.setFromMatrixPosition(m)
+            _ax.setFromMatrixColumn(m, 1).normalize()
+            rot = rotK
+          }
+        }
+        // 左掌心高过横把时沿杆上滑
+        const yL = _tmpV.subVectors(_lFullW, _g0).dot(_ax) / sc
+        if (yL > handleY) {
+          const slide = Math.min((yL - handleY) * sc, BAKED_SLIDE_MAX) * k
+          if (slide > 1e-9) {
+            m.premultiply(_m.makeTranslation(_ax.x * slide, _ax.y * slide, _ax.z * slide))
+            _g0.setFromMatrixPosition(m)
+          }
+        }
       }
     }
   }
-  // 横把端点总要测：深挖右掌心高、lo 越过 handleY 时左手不会从「抬」一帧跳到「不抬」
-  const diffEnd = Math.abs(_lTargetW.copy(_g0).addScaledVector(_ax, handleY * sc).distanceTo(_lPivotW) - reachLW)
-  if (diffEnd < bestDiff) {
-    bestDiff = diffEnd
-    bestY = handleY
-  }
 
-  const t = Math.max(0, Math.min(1, (bestDiff - LEFT_NEAR) / (LEFT_FAR - LEFT_NEAR)))
-  const lw = k * (1 - t * t * (3 - 2 * t))
-  // 从人群本帧写的左臂角（合影举手等）往握杆角过渡，lw = 0 原样不动
+  // 转杆后在最终杆上按旧法重找握点并抬臂
   const z0 = gait.getZ(index)
   const w0 = gait.getW(index)
   let writeZ = z0
   let writeW = w0
-  if (lw > 0) {
-    _lTargetW.copy(_g0).addScaledVector(_ax, bestY * sc)
-    _lTargetL.copy(_lTargetW).applyMatrix4(_instWInv)
-    _r0.subVectors(ba.palmL, ba.pivotL)
-    _ld.subVectors(_lTargetL, ba.pivotL)
-    if (_r0.lengthSq() > 1e-10 && _ld.lengthSq() > 1e-10) {
-      _r0.normalize()
-      _ld.normalize()
-      const rho = Math.hypot(_r0.y, _r0.z)
-      let ax = 0
-      if (rho > 1e-6) {
-        const phi = Math.atan2(_r0.z, _r0.y)
-        const s = Math.asin(Math.max(-1, Math.min(1, _ld.z / rho)))
-        const ax1 = wrapPi(s - phi)
-        const ax2 = wrapPi(Math.PI - s - phi)
-        ax = Math.abs(ax1) <= Math.abs(ax2) ? ax1 : ax2
-      }
-      _lu.copy(_r0)
-      limbRotate(_lu, ax, 0)
-      let az = 0
-      if (Math.hypot(_lu.x, _lu.y) > 1e-6 && Math.hypot(_ld.x, _ld.y) > 1e-6) {
-        az = wrapPi(Math.atan2(_ld.y, _ld.x) - Math.atan2(_lu.y, _lu.x))
-      }
-      writeZ = z0 + (ax - 0.8 * swT - z0) * lw
-      writeW = w0 + (az - w0) * lw
-    }
+  const bestDiff = leftBest(handleY, lo, sc, reachLW)
+  const t = Math.max(0, Math.min(1, (bestDiff - LEFT_NEAR) / (LEFT_FAR - LEFT_NEAR)))
+  const lw = k * (1 - t * t * (3 - 2 * t))
+  if (lw > 0 && aimLeft(ba, _lTargetW.copy(_g0).addScaledVector(_ax, _bestY * sc))) {
+    writeZ = z0 + (_aimX - 0.8 * swT - z0) * lw
+    writeW = w0 + (_aimZ - w0) * lw
   }
+
   if (writeZ !== z0 || writeW !== w0) {
     gait.setZ(index, writeZ)
     gait.setW(index, writeW)
     gait.needsUpdate = true
   }
 
+  _g0.setFromMatrixPosition(m)
+  _ax.setFromMatrixColumn(m, 1).normalize()
   const wz = gait.getZ(index)
   const ww = gait.getW(index)
   _lPalm.subVectors(ba.palmL, ba.pivotL)
@@ -733,5 +814,7 @@ export function gripBaked(
   out.lgap = _tmpV.length()
   out.raise = Math.abs(wz)
   out.swing = swT
+  out.rot = rot
+  out.yaw = yaw
   return out
 }
