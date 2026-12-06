@@ -8,6 +8,7 @@ import {randomBytes} from 'node:crypto'
 import pg from 'pg'
 import {database} from '../server/postgres.mjs'
 import {economyStore, loadMissions} from '../server/economy.mjs'
+import {economyStats} from '../server/economy-stats.mjs'
 import {missionPayoutCap} from '../lib/economy.ts'
 import {helicopterStore} from '../server/helicopter.mjs'
 import {ownershipCatalog, ownershipStore} from '../server/ownership.mjs'
@@ -172,6 +173,30 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   await pool.query("INSERT INTO users(id,uid,nickname) VALUES('D',100005,'Twin'),('E',100006,'twin')")
   assert.deepEqual((await store.ledger('TWIN')).ambiguous.map(u => u.uid), [100005, 100006])
   assert.equal(await store.ledger('nobody'), null)
+  // IDOK-1130 全服统计：存量与钱包表一致，创造 - 销毁 + 期初 = 区间内账本净额；实时流水不含期初，after 只返回新的
+  {
+    const stats = economyStats(pool)
+    const o = await stats.overview({from: 0, to: Date.now() + 86_400_000 * 30, bucket: 86_400_000, tz: 480})
+    const w = (await pool.query('SELECT count(*)::int n, sum(balance)::bigint s FROM player_wallets')).rows[0]
+    assert.equal(o.stock.wallets, w.n); assert.equal(o.stock.total, Number(w.s))
+    const net = Number((await pool.query('SELECT sum(delta)::bigint s FROM player_ledger_txns')).rows[0].s)
+    assert.equal(o.flow.created - o.flow.destroyed + o.flow.opening, net)
+    assert.equal(o.series.reduce((a, r) => a + r.created - r.destroyed + r.opening, 0), net)
+    assert.equal(o.sources.created.reduce((a, r) => a + r.amount, 0), o.flow.created)
+    assert.equal(o.sources.destroyed.reduce((a, r) => a + r.amount, 0), o.flow.destroyed)
+    assert.ok(o.sources.created.some(r => r.cat === 'spot_bounty'))
+    assert.ok(o.sources.destroyed.some(r => r.cat === 'reversal' && r.admin))
+    assert.equal(o.distribution.reduce((a, r) => a + r.players, 0), w.n)
+    assert.equal(o.top[0].balance, o.stock.max)
+    assert.equal(o.rejects.reduce((a, r) => a + r.n, 0), 8)
+    assert.ok(o.recentRejects.length > 0 && o.recentRejects[0].user.uid)
+    for (const r of o.series) assert.equal((r.t + 480 * 60000) % 86_400_000, 0)
+    const f = await stats.feed({limit: 5})
+    assert.equal(f.txs.length, 5); assert.ok(f.txs.every(t => t.kind !== 'opening' && t.user.uid))
+    assert.ok(f.txs[0].seq > f.txs[4].seq)
+    assert.equal((await stats.feed({after: f.txs[0].seq})).txs.length, 0)
+    assert.equal((await stats.feed({after: f.txs[1].seq})).txs.length, 1)
+  }
 
   // 8. 期初之前记的账（另一台设备上线前的账本随云存档拉过来）按已处理返回，不重复入账；线上 taxi-01 首通 282 元可以入账
   {
