@@ -570,6 +570,31 @@ try {
     assert.equal(p4.shopId, 'shop_nikoniko_apparel')
     assert.equal(p4.label, '进店 · 漓尚服饰')
 
+    // Priority 4 exception: a vehicle the player is standing beside (closer than the shop door)
+    // must stay mountable — otherwise parking at the storefront traps the player (载具开到店门口无法上载具).
+    const p4MountAtDoor = arbiter.resolveInteraction({
+      ...base,
+      nearShop: {...base.nearShop, distance: 2.6},
+      nearVehicle: {kind: 'bike', downed: false, distance: 1.1, ownership: 'personal', ebikeTier: 'normal'},
+    })
+    assert.equal(p4MountAtDoor.priority, 5)
+    assert.equal(p4MountAtDoor.action, 'mount_vehicle')
+    assert.equal(p4MountAtDoor.label, '骑我的电摩')
+
+    // Same rule for a charging/repair bay: remount when the bike is closer than the bay; the bay
+    // still wins when the bike is farther away.
+    const bayBase = {
+      ...base,
+      nearShop: null,
+      nearVehicle: {kind: 'bike', downed: false, distance: 1.0, ownership: 'personal', ebikeTier: 'normal'},
+      nearServiceBay: {shopId: 'shop_shizijie_ebike', displayName: '漓行电驴行', distance: 2.4},
+    }
+    assert.equal(arbiter.resolveInteraction(bayBase).action, 'mount_vehicle')
+    assert.equal(
+      arbiter.resolveInteraction({...bayBase, nearVehicle: {...bayBase.nearVehicle, distance: 3.4}}).action,
+      'open_service',
+    )
+
     // Quiet zone blocks shop trigger -> falls through to vehicle mount (Priority 5)
     const p4Quiet = arbiter.resolveInteraction({...base, inQuietZone: true})
     assert.equal(p4Quiet.priority, 5)
