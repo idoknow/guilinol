@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {env} from './time'
 import type {Options,Tier} from './gfx-state'
+import {qualityFor} from './quality-table'
 
 const blockerFilter=`
   if(uGfxPCSS){
@@ -39,7 +40,7 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
     const active=tier!=='low'&&settings.enabled&&env.sunDir.y>0&&env.night<.99
     light.castShadow=renderer.shadowMap.enabled=active
     if(!active){frames=Infinity;return 0}
-    high.value=tier==='high';strength.value=shadow.intensity=settings.strength;shadow.radius=settings.softness
+    high.value=qualityFor(tier).shadowQuality==='pcss';strength.value=shadow.intensity=settings.strength;shadow.radius=settings.softness
     if(shadow.mapSize.x!==settings.mapSize){shadow.map?.dispose();shadow.map=null;shadow.mapSize.setScalar(settings.mapSize)}
     const interval=cabin?Math.max(4,settings.updateEvery):tier==='high'?1:settings.updateEvery
     const threshold=cabin?Math.max(settings.moveThreshold,settings.distance*.15):settings.moveThreshold

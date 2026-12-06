@@ -34,12 +34,17 @@ export function gfxState(params:URLSearchParams){
       if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 点「视野」可调`,ms:4200}}))}
     }}
 }
+const timeKeys=[[0,'night'],[5,'night'],[6,'dusk'],[8,'day'],[16,'day'],[18.1,'dusk'],[20.4,'night'],[24,'night']] as const
+/** Index of the day/dusk/night segment `hour` falls in; temporal AA resets on a new segment. */
+export function timeSegment(hour:number){
+  const time=((hour%24)+24)%24
+  return Math.max(1,timeKeys.findIndex(([end])=>end>time))
+}
 export function sample(config:GfxConfig,hour:number):Options{
   const {presets,...base}=config
-  const keys=[[0,'night'],[5,'night'],[6,'dusk'],[8,'day'],[16,'day'],[18.1,'dusk'],[20.4,'night'],[24,'night']] as const
   const time=((hour%24)+24)%24
-  const index=keys.findIndex(([end])=>end>time)
-  const [start,from]=keys[index-1], [end,to]=keys[index]
+  const index=timeSegment(hour)
+  const [start,from]=timeKeys[index-1], [end,to]=timeKeys[index]
   const mix=(time-start)/(end-start)
   function blend(defaults:Record<string,unknown>,first:Record<string,unknown>,second:Record<string,unknown>):Record<string,unknown>{
     return Object.fromEntries(Object.entries(defaults).map(([key,value])=>{
