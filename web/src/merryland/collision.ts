@@ -287,6 +287,172 @@ function insideStatic(x: number, z: number, r: number): boolean {
 }
 
 /**
+ * 外拐角回缩 / 补角上限参数（同 relief.ts VOLCANO_OUTER_OFFSET / VOLCANO_OUTER_SEAM / VOLCANO_MITER_MAX）。
+ * 接头容差比火山（VOLCANO_FREE_END 0.02）宽到 0.05：临水矮墙链与台地边在城台东北角差 2.4 cm 对不齐，按 0.02 会在拐角里补两片假端盖。
+ */
+const WALL_OUTER_OFFSET = 0.12
+const WALL_OUTER_SEAM = 0.01
+const WALL_FREE_END = 0.05
+const WALL_MITER_MAX = 1
+/** 火山条目前缀：已在 relief.volcanoWalls 内算好 trim / cap，保持原对象不动。 */
+const VOLCANO_PAD_PREFIX = 'pacific-volcano'
+
+/** 点 p 到线段 a–b 的最短距离。 */
+function distPointSeg(px: number, pz: number, a: XZ, b: XZ): number {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const l2 = dx * dx + dz * dz
+  if (l2 <= 1e-12) return Math.hypot(px - a[0], pz - a[1])
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2))
+  return Math.hypot(px - (a[0] + dx * t), pz - (a[1] + dz * t))
+}
+
+/**
+ * 判两端点是否由同一原始折点往墙外拐（内拐角）各补角伸长得到：
+ * (ux, uz) 沿 i 段指向 pi，(vx, vz) 沿 j 段离开 pj；先按 RELIEF_WALL_INNER * tan(ang / 2)
+ * （封顶 WALL_MITER_MAX，同 relief.ts）反推原始折点，再沿 (u + v) 对称拟合伸长量兜底。
+ */
+function isMiterInnerCorner(
+  pi: XZ,
+  ux: number,
+  uz: number,
+  nxi: number,
+  nzi: number,
+  lenI: number,
+  pj: XZ,
+  vx: number,
+  vz: number,
+  nxj: number,
+  nzj: number,
+  lenJ: number,
+): boolean {
+  const turnI = vx * nxi + vz * nzi
+  const turnJ = -ux * nxj - uz * nzj
+  if (turnI <= 1e-6 || turnJ <= 1e-6) return false
+  const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
+  const ang = Math.acos(cos)
+  if (ang <= 1e-6) return false
+  const eRaw = RELIEF_WALL_INNER * Math.tan(ang / 2)
+  const eCap = Math.min(WALL_MITER_MAX, eRaw)
+  if (Math.hypot(pi[0] - ux * eCap - (pj[0] + vx * eCap), pi[1] - uz * eCap - (pj[1] + vz * eCap)) <= WALL_FREE_END) {
+    return true
+  }
+  const wx = ux + vx
+  const wz = uz + vz
+  const w2 = wx * wx + wz * wz
+  if (w2 <= 1e-4) return false
+  const eFit = ((pi[0] - pj[0]) * wx + (pi[1] - pj[1]) * wz) / w2
+  if (eFit <= 0 || eFit > eRaw + WALL_FREE_END) return false
+  if (eFit > Math.max(WALL_MITER_MAX, Math.min(lenI, lenJ)) + WALL_FREE_END) return false
+  return Math.hypot(pi[0] - ux * eFit - (pj[0] + vx * eFit), pi[1] - uz * eFit - (pj[1] + vz * eFit)) <= WALL_FREE_END
+}
+
+/** 为非火山条目补算自由端端盖（capA/B）与外拐角回缩（trimA/B）；顺序、条数、碰撞几何及火山条目引用不变。 */
+function applyNonVolcanoCapsAndTrims(walls: ReliefWall[]): void {
+  interface WallMeta {
+    readonly idx: number
+    readonly w: ReliefWall
+    readonly len: number
+    readonly ux: number
+    readonly uz: number
+    readonly minX: number
+    readonly maxX: number
+    readonly minZ: number
+    readonly maxZ: number
+    connA: boolean
+    connB: boolean
+    trimA: number
+    trimB: number
+  }
+  const items: WallMeta[] = []
+  for (let idx = 0; idx < walls.length; idx++) {
+    const w = walls[idx]!
+    if (w.pad.startsWith(VOLCANO_PAD_PREFIX)) continue
+    const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])
+    if (len <= 1e-9) continue
+    items.push({
+      idx,
+      w,
+      len,
+      ux: (w.b[0] - w.a[0]) / len,
+      uz: (w.b[1] - w.a[1]) / len,
+      minX: Math.min(w.a[0], w.b[0]),
+      maxX: Math.max(w.a[0], w.b[0]),
+      minZ: Math.min(w.a[1], w.b[1]),
+      maxZ: Math.max(w.a[1], w.b[1]),
+      connA: false,
+      connB: false,
+      trimA: 0,
+      trimB: 0,
+    })
+  }
+  // 补角内拐角两端距恒 ≤ 2 * RELIEF_WALL_INNER * sin(ang / 2) ≤ 0.96 m，外扩 1 m 粗筛无损
+  const reach = 2 * RELIEF_WALL_INNER + WALL_FREE_END + 0.02
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i]!
+    for (let j = i + 1; j < items.length; j++) {
+      const b = items[j]!
+      if (a.maxX + reach < b.minX || b.maxX + reach < a.minX || a.maxZ + reach < b.minZ || b.maxZ + reach < a.minZ) {
+        continue
+      }
+      for (let ei = 0; ei < 2; ei++) {
+        const pi = ei === 0 ? a.w.a : a.w.b
+        const sI = ei === 0 ? -1 : 1
+        const ux = a.ux * sI
+        const uz = a.uz * sI
+        for (let ej = 0; ej < 2; ej++) {
+          const pj = ej === 0 ? b.w.a : b.w.b
+          const sJ = ej === 0 ? 1 : -1
+          const vx = b.ux * sJ
+          const vz = b.uz * sJ
+          const d = Math.hypot(pi[0] - pj[0], pi[1] - pj[1])
+          if (d <= WALL_FREE_END) {
+            if (ei === 0) a.connA = true
+            else a.connB = true
+            if (ej === 0) b.connA = true
+            else b.connB = true
+            const turnI = vx * a.w.nx + vz * a.w.nz
+            const turnJ = -ux * b.w.nx - uz * b.w.nz
+            if (turnI < -1e-6 && turnJ < -1e-6) {
+              const cos = Math.max(-1, Math.min(1, ux * vx + uz * vz))
+              const ang = Math.acos(cos)
+              if (ang > 1e-6) {
+                const tr = Math.min(WALL_OUTER_OFFSET, Math.max(0, WALL_OUTER_OFFSET * Math.tan(ang / 2) - WALL_OUTER_SEAM))
+                if (tr > 0) {
+                  if (ei === 0) a.trimA = Math.max(a.trimA, tr)
+                  else a.trimB = Math.max(a.trimB, tr)
+                  if (ej === 0) b.trimA = Math.max(b.trimA, tr)
+                  else b.trimB = Math.max(b.trimB, tr)
+                }
+              }
+            }
+          } else if (isMiterInnerCorner(pi, ux, uz, a.w.nx, a.w.nz, a.len, pj, vx, vz, b.w.nx, b.w.nz, b.len)) {
+            if (ei === 0) a.connA = true
+            else a.connB = true
+            if (ej === 0) b.connA = true
+            else b.connB = true
+          }
+        }
+      }
+      if (!a.connA && distPointSeg(a.w.a[0], a.w.a[1], b.w.a, b.w.b) <= WALL_FREE_END) a.connA = true
+      if (!a.connB && distPointSeg(a.w.b[0], a.w.b[1], b.w.a, b.w.b) <= WALL_FREE_END) a.connB = true
+      if (!b.connA && distPointSeg(b.w.a[0], b.w.a[1], a.w.a, a.w.b) <= WALL_FREE_END) b.connA = true
+      if (!b.connB && distPointSeg(b.w.b[0], b.w.b[1], a.w.a, a.w.b) <= WALL_FREE_END) b.connB = true
+    }
+  }
+  for (const m of items) {
+    const w = m.w
+    walls[m.idx] = {
+      ...w,
+      ...(m.trimA > 0 ? { trimA: m.trimA } : {}),
+      ...(m.trimB > 0 ? { trimB: m.trimB } : {}),
+      ...(!m.connA ? { capA: true } : {}),
+      ...(!m.connB ? { capB: true } : {}),
+    }
+  }
+}
+
+/**
  * 台地挡土墙段（压顶矮墙渲染与碰撞同源）：padEdgeSegments（已留坡道口 / 台阶口 / 桥头）再去掉
  * 临水、骑在城墙 / 建筑上、落差 < 0.8 m 的段；再接火山登顶条目（relief.volcanoWalls）；
  * 末尾接城台临水矮墙条目（shore-kind.shoreParapetWalls，下水口子已留开口）。
@@ -317,6 +483,7 @@ export function reliefWalls(): readonly ReliefWall[] {
   // 火山登顶（TERRAIN-PLAN §20）：步道两侧、观景台台沿、火山口沿、锥脚一圈（步道口留开）；排在临水矮墙前（临水条目保持表尾）
   for (const w of volcanoWalls()) out.push(w)
   for (const w of shoreParapetWalls()) out.push(w)
+  applyNonVolcanoCapsAndTrims(out)
   reliefWallCache = out
   return out
 }
@@ -704,14 +871,363 @@ export function nearestWalkable(x: number, z: number, r: number = MLD_PLAYER.rad
 
 // ── 片区 ─────────────────────────────────────────────────────────────────
 
+/** 项目认领区：单个 queue:* / flow:* 障碍组的 2D 凸包（逆时针顶点）。 */
+export interface ZoneClaim {
+  readonly label: string
+  readonly zone: MldZoneId
+  readonly hull: readonly XZ[]
+  readonly minX: number
+  readonly maxX: number
+  readonly minZ: number
+  readonly maxZ: number
+  readonly area: number
+}
+
+/** 项目认领区空间哈希粗格边长（米）。 */
+const CLAIM_CELL = 8
+const INV_CLAIM_CELL = 1 / CLAIM_CELL
+/** 凸包与粗格边界的浮点容差（米），避免恰好落在边 / 顶点的牌坊与闸口被舍入误拒。 */
+const CLAIM_EPS = 1e-7
 /**
- * HUD 顶部片区名（按地块判定，顺序即优先级）：
- * 桥面 → 规划系 Voronoi 陆地片区（PLAN_ENABLED 时）→ 恒等测绘系阈值回退：
- * 曼佗罗园（西北岸 / 北湾）→ 正门广场 · 停车场 → 梦幻世界（中央林丘 + 东陆地北部）→ 美国西部（峡谷带）
- * → 欢乐中国城（东陆地南部 + 翡翠湾）→ 海盗村（西半岛东北）→ 南太平洋（双内湾）→ 欧洲区（西半岛其余）。
+ * 认领区外扩（米）：凸包外这么近也算该项目（取最近的凸包），盖住排队口牌坊前那一截园路 / 草边。
+ * 旋转木马排队口外 1.2 m 的 (145.9, 107.6)（china.swing PLAN 里老板圈的「秋千牌坊一带」）原来落回 Voronoi 判成南太平洋区。
  */
-export function zoneAt(x: number, z: number): MldZoneId {
-  if (onBridge(x, z)) return 'bridge'
+const CLAIM_PAD = 3
+/** 外接正八边形切点偏移系数（tan(π/8) = √2 − 1）。 */
+const OCT_TAN = Math.SQRT2 - 1
+
+const CLAIM_ZONE_LIST: readonly MldZoneId[] = [
+  'gate',
+  'china',
+  'west',
+  'dream',
+  'pirate',
+  'pacific',
+  'europe',
+  'mantuoluo',
+  'bridge',
+]
+const CLAIM_ZONES: ReadonlySet<string> = new Set<string>(CLAIM_ZONE_LIST)
+
+interface ClaimGrid {
+  readonly n: number
+  readonly first: ZoneClaim | undefined
+  readonly last: ZoneClaim | undefined
+  readonly minI: number
+  readonly maxI: number
+  readonly minJ: number
+  readonly maxJ: number
+  readonly cells: Map<number, number[]>
+}
+
+interface BoundClaimsCache {
+  readonly extra: readonly MldObstacle[]
+  readonly n: number
+  readonly first: MldObstacle | undefined
+  readonly last: MldObstacle | undefined
+  readonly claims: readonly ZoneClaim[]
+  readonly grid: ClaimGrid | null
+}
+
+const claimGridCache = new WeakMap<readonly ZoneClaim[], ClaimGrid>()
+let boundExtra: readonly MldObstacle[] | null = null
+let boundClaimsCache: BoundClaimsCache | null = null
+/** 认领区生效开关：园区同步构建期间关着（装饰求解 / 围栏 / 撒树等构建期 zoneAt 照旧走规划口径，不换解），建完的下一个微任务才开。 */
+let claimsArmed = false
+
+function parseClaimZone(label: string): MldZoneId | null {
+  let rest: string
+  if (label.startsWith('queue:')) rest = label.slice(6)
+  else if (label.startsWith('flow:')) rest = label.slice(5)
+  else return null
+  const dot = rest.indexOf('.')
+  if (dot <= 0) return null
+  const prefix = rest.slice(0, dot)
+  return CLAIM_ZONES.has(prefix) ? (prefix as MldZoneId) : null
+}
+
+function collectObstaclePoints(o: MldObstacle, out: XZ[]): void {
+  if (o.kind === 'circle') {
+    const r = o.r
+    if (r <= 0) return
+    const t = r * OCT_TAN
+    out.push(
+      [o.x + r, o.z + t],
+      [o.x + r, o.z - t],
+      [o.x - r, o.z + t],
+      [o.x - r, o.z - t],
+      [o.x + t, o.z + r],
+      [o.x - t, o.z + r],
+      [o.x + t, o.z - r],
+      [o.x - t, o.z - r],
+    )
+    return
+  }
+  // 旋转约定同 obstaclePush / wallBox：局部 +x = (cos rot, -sin rot)，局部 +z = (sin rot, cos rot)。
+  const c = Math.cos(o.rot)
+  const s = Math.sin(o.rot)
+  const ux = o.hw * c
+  const uz = -o.hw * s
+  const vx = o.hd * s
+  const vz = o.hd * c
+  out.push(
+    [o.x + ux + vx, o.z + uz + vz],
+    [o.x + ux - vx, o.z + uz - vz],
+    [o.x - ux + vx, o.z - uz + vz],
+    [o.x - ux - vx, o.z - uz - vz],
+  )
+}
+
+function cross2(o: XZ, a: XZ, b: XZ): number {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/** Andrew 单调链求 2D 凸包（逆时针，去重并剔除共线冗余点）。 */
+function convexHull(raw: readonly XZ[]): XZ[] {
+  if (raw.length <= 1) return raw.slice()
+  const pts = raw.slice().sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+  const uniq: XZ[] = []
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!
+    const prev = uniq[uniq.length - 1]
+    if (!prev || Math.abs(p[0] - prev[0]) > 1e-9 || Math.abs(p[1] - prev[1]) > 1e-9) {
+      uniq.push(p)
+    }
+  }
+  if (uniq.length <= 2) return uniq
+  const lower: XZ[] = []
+  for (let i = 0; i < uniq.length; i++) {
+    const p = uniq[i]!
+    while (lower.length >= 2 && cross2(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) {
+      lower.pop()
+    }
+    lower.push(p)
+  }
+  const upper: XZ[] = []
+  for (let i = uniq.length - 1; i >= 0; i--) {
+    const p = uniq[i]!
+    while (upper.length >= 2 && cross2(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) {
+      upper.pop()
+    }
+    upper.push(p)
+  }
+  lower.pop()
+  upper.pop()
+  for (let i = 0; i < upper.length; i++) lower.push(upper[i]!)
+  return lower
+}
+
+function polygonArea(hull: readonly XZ[]): number {
+  let sum = 0
+  const n = hull.length
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    sum += a[0] * b[1] - a[1] * b[0]
+  }
+  return Math.abs(sum) * 0.5
+}
+
+function pointInConvexHull(hull: readonly XZ[], x: number, z: number): boolean {
+  const n = hull.length
+  if (n < 3) return false
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    if ((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) < -1e-9) return false
+  }
+  return true
+}
+
+/**
+ * 提取项目认领区：按完整 label 分组收集 queue:* / flow:* 障碍角点（盒 4 角、圆外接 8 点），
+ * 求凸包并附 bbox 与面积；项目 id 点前缀不是合法片区的组丢弃。
+ */
+export function zoneClaims(extra: readonly MldObstacle[]): ZoneClaim[] {
+  const groups = new Map<string, { readonly zone: MldZoneId; readonly pts: XZ[] }>()
+  for (let i = 0; i < extra.length; i++) {
+    const o = extra[i]!
+    const zone = parseClaimZone(o.label)
+    if (!zone) continue
+    let g = groups.get(o.label)
+    if (!g) {
+      g = { zone, pts: [] }
+      groups.set(o.label, g)
+    }
+    collectObstaclePoints(o, g.pts)
+  }
+  const out: ZoneClaim[] = []
+  for (const [label, g] of groups) {
+    const hull = convexHull(g.pts)
+    if (hull.length < 3) continue
+    const area = polygonArea(hull)
+    if (area <= 1e-9) continue
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    for (let i = 0; i < hull.length; i++) {
+      const p = hull[i]!
+      if (p[0] < minX) minX = p[0]
+      if (p[0] > maxX) maxX = p[0]
+      if (p[1] < minZ) minZ = p[1]
+      if (p[1] > maxZ) maxZ = p[1]
+    }
+    out.push({ label, zone: g.zone, hull, minX, maxX, minZ, maxZ, area })
+  }
+  return out
+}
+
+function buildClaimGrid(claims: readonly ZoneClaim[]): ClaimGrid {
+  const cells = new Map<number, number[]>()
+  let minI = Infinity
+  let maxI = -Infinity
+  let minJ = Infinity
+  let maxJ = -Infinity
+
+  for (let idx = 0; idx < claims.length; idx++) {
+    const c = claims[idx]!
+    const i0 = Math.floor((c.minX - CLAIM_PAD - CLAIM_EPS) * INV_CLAIM_CELL)
+    const i1 = Math.floor((c.maxX + CLAIM_PAD + CLAIM_EPS) * INV_CLAIM_CELL)
+    const j0 = Math.floor((c.minZ - CLAIM_PAD - CLAIM_EPS) * INV_CLAIM_CELL)
+    const j1 = Math.floor((c.maxZ + CLAIM_PAD + CLAIM_EPS) * INV_CLAIM_CELL)
+    if (i0 < minI) minI = i0
+    if (i1 > maxI) maxI = i1
+    if (j0 < minJ) minJ = j0
+    if (j1 > maxJ) maxJ = j1
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = cellKey(i, j)
+        let bucket = cells.get(k)
+        if (!bucket) cells.set(k, (bucket = []))
+        bucket.push(idx)
+      }
+    }
+  }
+  // 每格内按面积升序预排，首个命中的凸包即面积最小者。
+  for (const bucket of cells.values()) {
+    if (bucket.length > 1) {
+      bucket.sort((a, b) => claims[a]!.area - claims[b]!.area || a - b)
+    }
+  }
+
+  return {
+    n: claims.length,
+    first: claims[0],
+    last: claims[claims.length - 1],
+    minI,
+    maxI,
+    minJ,
+    maxJ,
+    cells,
+  }
+}
+
+function getClaimGrid(claims: readonly ZoneClaim[]): ClaimGrid | null {
+  if (!claims.length) return null
+  const cached = claimGridCache.get(claims)
+  if (cached && cached.n === claims.length && cached.first === claims[0] && cached.last === claims[claims.length - 1]) {
+    return cached
+  }
+  const built = buildClaimGrid(claims)
+  claimGridCache.set(claims, built)
+  return built
+}
+
+function queryClaimGrid(claims: readonly ZoneClaim[], grid: ClaimGrid, x: number, z: number): MldZoneId | null {
+  const ci = Math.floor(x * INV_CLAIM_CELL)
+  const cj = Math.floor(z * INV_CLAIM_CELL)
+  if (ci < grid.minI || ci > grid.maxI || cj < grid.minJ || cj > grid.maxJ) return null
+  const bucket = grid.cells.get(cellKey(ci, cj))
+  if (!bucket) return null
+  const pad = CLAIM_PAD + CLAIM_EPS
+  let near: MldZoneId | null = null
+  let nearD = Infinity
+  for (let k = 0; k < bucket.length; k++) {
+    const c = claims[bucket[k]!]!
+    if (x < c.minX - pad || x > c.maxX + pad || z < c.minZ - pad || z > c.maxZ + pad) continue
+    if (pointInConvexHull(c.hull, x, z)) return c.zone
+    // 桶按面积升序：严格小于才换，等距时面积小的先到先得
+    const d = hullDistance(c.hull, x, z)
+    if (d <= pad && d < nearD) {
+      nearD = d
+      near = c.zone
+    }
+  }
+  return near
+}
+
+/** 凸包外一点到凸包边界的最短距离（米）。 */
+function hullDistance(hull: readonly XZ[], x: number, z: number): number {
+  let best = Infinity
+  const n = hull.length
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    const dx = b[0] - a[0]
+    const dz = b[1] - a[1]
+    const l2 = dx * dx + dz * dz
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / l2)) : 0
+    const d = Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)
+    if (d < best) best = d
+  }
+  return best
+}
+
+/**
+ * 查点所在项目认领区：落入多个凸包时取面积最小者；都不在但离某凸包 ≤ CLAIM_PAD 时取最近的凸包；
+ * 都不沾返回 null（8 m 粗格 O(1) 预筛）。
+ */
+export function claimZoneAt(x: number, z: number, claims: readonly ZoneClaim[]): MldZoneId | null {
+  const grid = getClaimGrid(claims)
+  if (!grid) return null
+  return queryClaimGrid(claims, grid, x, z)
+}
+
+/**
+ * 绑定运行时活障碍表（如园区构建 b.extra）；表内容变动时惰性重建认领区索引，传 null 解绑。
+ * afterBuild：在同步构建开头绑定时传，认领区等本轮同步代码跑完（下一个微任务）才生效——
+ * createPark 全程同步，构建期所有 zoneAt（dress/solve、perimeter-plan、placing、ground 路面色等）结果与改前逐位相同，只有运行时 HUD / 背景乐换口径。
+ */
+export function bindZoneClaims(extra: readonly MldObstacle[] | null, opt?: { readonly afterBuild?: boolean }): void {
+  boundExtra = extra
+  boundClaimsCache = null
+  claimsArmed = !opt?.afterBuild
+  if (extra && opt?.afterBuild) {
+    queueMicrotask(() => {
+      if (boundExtra === extra) claimsArmed = true
+    })
+  }
+}
+
+function getBoundClaims(): BoundClaimsCache | null {
+  const list = boundExtra
+  if (!list || !claimsArmed) return null
+  const cached = boundClaimsCache
+  if (
+    cached &&
+    cached.extra === list &&
+    cached.n === list.length &&
+    cached.first === list[0] &&
+    cached.last === list[list.length - 1]
+  ) {
+    return cached
+  }
+  const claims = zoneClaims(list)
+  const grid = getClaimGrid(claims)
+  const built: BoundClaimsCache = {
+    extra: list,
+    n: list.length,
+    first: list[0],
+    last: list[list.length - 1],
+    claims,
+    grid,
+  }
+  boundClaimsCache = built
+  return built
+}
+
+function planLandZoneAt(x: number, z: number): MldZoneId {
   // 规划系：下面那串矩形是测绘系坐标，新总图下不成立，水面 / 岛也按最近片区种子归区。
   if (PLAN_ENABLED) return zoneOfPlan(x, z, { anyGround: true }) ?? 'gate'
   if ((x < -60 && z < -125) || (z < -215 && x < 60)) return 'mantuoluo'
@@ -722,4 +1238,32 @@ export function zoneAt(x: number, z: number): MldZoneId {
   if (x >= 8 && x < 118 && z < -42) return 'pirate'
   if (x >= 30 && z <= 62) return 'pacific'
   return 'europe'
+}
+
+/**
+ * 地块片区（按地块判定，顺序即优先级）：
+ * 桥面 → 规划系 Voronoi 陆地片区（PLAN_ENABLED 时）→ 恒等测绘系阈值回退：
+ * 曼佗罗园（西北岸 / 北湾）→ 正门广场 · 停车场 → 梦幻世界（中央林丘 + 东陆地北部）→ 美国西部（峡谷带）
+ * → 欢乐中国城（东陆地南部 + 翡翠湾）→ 海盗村（西半岛东北）→ 南太平洋（双内湾）→ 欧洲区（西半岛其余）。
+ * 园路定区、铺装、撒树沿用此口径，避免被项目排队 / 围合改变底图。
+ */
+export function planZoneAt(x: number, z: number): MldZoneId {
+  if (onBridge(x, z)) return 'bridge'
+  return planLandZoneAt(x, z)
+}
+
+/**
+ * HUD 顶部片区名（顺序即优先级）：
+ * 1. 桥面优先（跨水实桥始终显示桥区）；
+ * 2. 项目认领区（已绑定 extra 时，压缩布局下避免跨区排队迷宫 / 围合被 Voronoi 判给邻区；凸包外 CLAIM_PAD 内取最近项目）；
+ * 3. planZoneAt 回退（认领区外与未绑定时保持规划 / 测绘口径）。
+ */
+export function zoneAt(x: number, z: number): MldZoneId {
+  if (onBridge(x, z)) return 'bridge'
+  const bound = getBoundClaims()
+  if (bound && bound.grid) {
+    const hit = queryClaimGrid(bound.claims, bound.grid, x, z)
+    if (hit) return hit
+  }
+  return planLandZoneAt(x, z)
 }

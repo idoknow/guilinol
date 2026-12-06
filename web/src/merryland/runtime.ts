@@ -16,6 +16,7 @@ import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
 import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
 import { createMerrylandUi, type CardView, type TimelineItem } from './ui.ts'
 import { createSteerInput } from './park/mods/steer.ts'
+import { createToastGate } from './park/mods/host.ts'
 import type { ParkScene } from './park/index.ts'
 import type {
   MldEnterOptions,
@@ -263,6 +264,9 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   })
 
   const toast = (text: string, ms = 2600) => ctx.toast?.(text, ms)
+  /** 园内提示优先级门控：玩家反馈立即显示，NPC / 环境播报让路。 */
+  const toastGate = createToastGate()
+  let toastPark: ParkScene | null = null
 
   const setBodyFlag = (on: boolean) => {
     if (on) document.body.dataset[ctx.bodyFlag] = '1'
@@ -304,6 +308,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   }
 
   function stepCity(dt: number): void {
+    // 离园回到主城时复位门控并释放旧园区引用。
+    if (toastPark) {
+      toastGate.reset()
+      toastPark = null
+    }
     snap = scheduleAt(worldNow(), offsetMs)
     // 本地 dev 非彩排模式下，非发车时段也让大巴常驻站台开门候客，随时可体验登车。
     const stationSnap: MldScheduleSnapshot =
@@ -352,6 +361,11 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
 
   function stepPark(dt: number): void {
     if (!park) return
+    // 首次进园或园区实例切换时复位门控，避免沿用上次入园的冷却或未播 NPC 提示。
+    if (park !== toastPark) {
+      toastGate.reset()
+      toastPark = park
+    }
     snap = scheduleAt(worldNow(), offsetMs)
     // 乘坐中操控：轴在 step 之前交给要轴的插件（没人要就不给，乘坐照旧）
     if (state === 'park' && !park.inTransit && park.mods.steer()) {
@@ -359,15 +373,27 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       park.mods.axis(a.x, a.y)
     }
     park.step(dt)
-    // R5 集印：park.step 内已推进（接驳运镜期间不判），盖到就 toast，印名只用片区卡原名。
+    // R5 集印：park.step 内已推进（接驳运镜期间不判），盖到就作为玩家提示入队，印名只用片区卡原名。
+    const now = performance.now()
     const play = park.play
     const stamped = play.takeStamp()
     if (stamped) {
       const c = play.count()
-      toast(`${stamped.name} · 集印 ${c.got}/${c.total}`)
+      toastGate.push(`${stamped.name} · 集印 ${c.got}/${c.total}`, now)
     }
-    const gameToast = park.games.takeToast() ?? park.mods.takeToast()
-    if (gameToast) toast(gameToast)
+    // 本帧把小游戏与项目插件提示都取空（每帧上限 8 条防死循环），按优先级门控放行。
+    for (let n = 0; n < 8; n++) {
+      const t = park.games.takeToast()
+      if (!t) break
+      toastGate.push(t, now)
+    }
+    for (let n = 0; n < 8; n++) {
+      const t = park.mods.takeToast()
+      if (!t) break
+      toastGate.push(t, now)
+    }
+    const show = toastGate.pull(now)
+    if (show) toast(show.text, show.ms)
     const dist = park.returnDistance()
     if (!returnArmed && !park.inTransit && dist > MLD_PLAYER.returnRadius + 1) returnArmed = true
     const near = returnArmed && dist <= MLD_PLAYER.returnRadius
@@ -534,6 +560,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
         parkDisposes++
         park = null
       }
+      toastGate.reset()
+      toastPark = null
       ui.showPark(false)
       ui.setMap(null)
       setBodyFlag(false)
@@ -555,6 +583,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (disposed || busy || (state !== 'park' && state !== 'entering')) return false
     busy = true
     state = 'exiting'
+    toastGate.reset()
     if (!instant && !prefersCalm() && park) {
       try {
         await park.depart()

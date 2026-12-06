@@ -161,8 +161,8 @@ export interface MldAtmos {
   peopleInView: number
 }
 
-/** 验收机位编号（contract.MLD_SHOTS_PROBE_28；1–9 = R3 验收，10–16 = R1b-5 样板分镜 t = 0 … 30 s，17–22 = R1b-6a 西部 / 梦幻 / 海盗，23–28 = R1b-6b 南太平洋 / 欧洲 / 曼陀罗，各 2 格）。 */
-export type MldShotNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28
+/** 验收机位编号（contract.MLD_SHOTS_PROBE_28；1–9 = R3 验收，10–16 = R1b-5 样板分镜 t = 0 … 30 s，17–22 = R1b-6a 西部 / 梦幻 / 海盗，23–28 = R1b-6b 南太平洋 / 欧洲 / 曼陀罗，各 2 格，29 = V2 火山观景台 → 全园）。 */
+export type MldShotNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29
 
 export interface MldLeakReport {
   /** dispose 前场景树里未入账的几何 / 材质 / 贴图（应 0）。 */
@@ -202,7 +202,7 @@ export interface MldProbe {
   /** 回站台：园区内先离园；主城内 DEV / `?verify` 可直传，线上严守 canTravel（单人 / 执勤中只提示，不传送）。 */
   teleportToStop(): Promise<boolean>
   teleportInPark(x: number, z: number, yaw?: number): boolean
-  /** 固定验收机位（contract.MLD_SHOTS_ALL[n − 1]：1–5 Phase A，6–9 R3）：仅园区内有效，直接落位角色 + 吊臂 + 俯仰。 */
+  /** 固定验收机位（contract.MLD_SHOTS_PROBE_28[n − 1]，1–29 见 MldShotNo）：仅园区内有效，直接落位角色 + 吊臂 + 俯仰。 */
   shot(n: MldShotNo): boolean
   /** 秒到发车；不传 = 默认彩排（马上进站候客），null = 清除偏移。 */
   setRehearsalOffset(sec?: number | null): Promise<MldScheduleSnapshot>

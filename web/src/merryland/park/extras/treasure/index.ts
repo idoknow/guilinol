@@ -12,7 +12,7 @@
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
-import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
+import type { ModCtx, ModHud, ModInstance, ModToast, ParkMod } from '../../mods/host.ts'
 import type { ArmChain, ParkPlayer } from '../../player.ts'
 import { createSessionRoom, type ResultRow, type RoomEvent } from '../../play/session-room.ts'
 import { npcName, rewardFor } from '../../play/minigame.ts'
@@ -78,7 +78,7 @@ function mount(ctx: ModCtx): ModInstance {
   let shown: TreasureHunt | null = null
   let keep = 0
   let result: { rank: number; tickets: number } | null = null
-  const toasts: string[] = []
+  const toasts: ModToast[] = []
   /** 本机正在挖的沙堆（−1 = 没挖）。 */
   let myDig = -1
   let walking = false
@@ -172,8 +172,8 @@ function mount(ctx: ModCtx): ModInstance {
       return
     }
     if (!near) return
-    if (fx.what === 'gold') toasts.push(`${nameOf(fx.id)} 挖到一箱`)
-    else if (fx.what === 'crab') toasts.push(`${nameOf(fx.id)} 挖出一只螃蟹`)
+    if (fx.what === 'gold') toasts.push({ text: `${nameOf(fx.id)} 挖到一箱`, prio: 'npc' })
+    else if (fx.what === 'crab') toasts.push({ text: `${nameOf(fx.id)} 挖出一只螃蟹`, prio: 'npc' })
   }
 
   /** NPC 摆位：大厅排在牌子前，开局后跟着规则里的步行位置。 */

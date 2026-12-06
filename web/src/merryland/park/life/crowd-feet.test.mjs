@@ -12,11 +12,8 @@ const SPIKE_CAP = 0.2
  * 已知地形毛刺（不是采样器的错，地面自己一帧就跳 > 0.12 m）：地形小遗留单修掉后删条目；
  * 地面自身不再跳时这个上限自动退回 0.12，留着也不放水。
  * 离地不进白名单（一律 ≤ MAX_OFF）：离地纯属采样器自己的误差（每帧取 floorAt 的理想采样器离地恒为 0），白名单兜它就等于兜采样器的错。
- * - china-west-postern lat 0：台阶西 3 m 园路上一道 ~0.19 m 高、~0.2 m 宽的尖棱（x≈120.0–120.2，z 191.7，71d1b98f 台边加密后出现）；
- *   其中 0.77 m/s 60 fps 那例地面每帧只跳 0.074 m，现在按严格 0.12 判。
- * - dream-grand lat 0.5：台顶东侧折角，5 m/s 30 fps 地面一帧差 0.131 m。
  */
-const KNOWN_TERRAIN_SPIKES = new Set(['china-west-postern lat 0', 'dream-grand lat 0.5'])
+const KNOWN_TERRAIN_SPIKES = new Set()
 
 /** 旧版 crowd.ts 同式：|dx| + |dz| > 0.3 才重取。 */
 function oldFloor() {

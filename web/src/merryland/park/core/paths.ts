@@ -2,13 +2,13 @@
 /**
  * 乐满地园路图（L0 纯逻辑，零 THREE / DOM）：
  * - 来源：PLAN.internalRoads（裁掉园外段）+ MLD_DECKS（5 座跨水桥 / 4 条浮桥 / 海盗栈道）+ 手工连接件；
- * - 处理：端点 2.5 m 吸附、陆地平面交点打断、按来源定 kind 与宽度、按 collision.zoneAt 定片区；
+ * - 处理：端点 2.5 m 吸附、陆地平面交点打断、按来源定 kind 与宽度、按 collision.planZoneAt 定片区；
  * - 查询：最近边、A* 寻路（可避开指定 kind）、按弧长取点与切向；图与默认查询模块内 memo。
  */
-import { isWater, walkable, zoneAt } from '../../collision.ts'
+import { isWater, walkable, planZoneAt } from '../../collision.ts'
 import { MLD_CRUISE_FERRY_OUT, MLD_CRUISE_GANGWAY, MLD_DECKS, MLD_PARK, MLD_PONTOON_SHORE, MLD_SITES, deckById, type MldLineDeck } from '../../contract.ts'
 import { P, PLAN, PLAN_BRIDGES } from '../plan.ts'
-import { RELIEF_STAIRS } from '../relief.ts'
+import { RELIEF_CONES, RELIEF_STAIRS } from '../relief.ts'
 import {
   distToRing,
   insideRing,
@@ -1103,6 +1103,90 @@ export function cruiseWalkLine(): readonly XZ[] | null {
 }
 
 /** 收集并构造成标准园路图（纯函数，无副作用）。 */
+// ── 火山步道接线（TERRAIN-PLAN §21）：只进图、不重铺、不让别处换解 ─────────────────────
+// relief.ts RELIEF_CONES 的登顶步道（§20 已铺装、已削坡）接成园路边。它若进 splitPolylines，口部那条主路会被切成两段：
+// 其后边 id 全部顺移，路边带（R4 按边序吃随机流）与主路节拍采样（每边从 0 起步 5 m）一起换解。所以图建完后再追加：
+//   口部节点 J（步道起点在宿主园路中线上的投影）+ 两条接驳边（宿主 a→J、J→宿主 b：与宿主同几何、同宽、同向）
+//   + 步道边 J→观景台（vista 节点，ref VOLCANO_DECK_REF）。
+// 接驳边与步道都记 'stairs'：路边带 dressEdge / 主路节拍（只采 main）/ 排队带 queueNear（只认 main、secondary）都不认，
+// 宿主边原样保留；路宽净空（pathClearance / 迷宫 pathEdgeDist / 围合 keepClear）对接驳边是同几何同宽，取最小值不变。
+// nearest 对宿主带上的点只看接驳边（同点、同切向、同宽），从宿主中段去观景台直接拐进 J，不绕端点。
+// 唯一例外是宿主中点：人群 sim 按「当前边中点 → 目的地」算路（getCachedRoute 取 pointAt(边, 长 / 2)），起点若吸到接驳边，
+// compileRouteSegments 会让走在宿主上的人先走到端点、再跳回接驳边上的投影点（一步瞬移 30+ m，follow-r1b6c 抓到）。
+// 宿主中点只归宿主（TRAIL_HOST_ANCHOR），每条边的中点都归它自己，sim 的路线首段恒为人所在的边。
+
+/** 图 → 宿主中点、宿主边与两条接驳边 id（只认 constructPathGraph 产出的那份 edges 数组；截取 / 克隆的图照常等距取后者）。 */
+const TRAIL_HOST_ANCHOR = new WeakMap<readonly PathEdge[], { readonly x: number; readonly z: number; readonly host: number; readonly links: readonly number[] }>()
+
+/** 火山步道顶端观景台节点的 ref（PathNode kind 'vista'）。 */
+export const VOLCANO_DECK_REF = 'volcanoDeck'
+
+/** 步道起点离宿主园路中线最多这么远才算接上（米）。 */
+const VOLCANO_TRAIL_MOUTH_M = 1
+
+function attachVolcanoTrail(nodes: MutableNode[], edges: PathEdge[], adj: number[][]): void {
+  const trail = RELIEF_CONES.find(c => c.trail)?.trail
+  if (!trail || trail.line.length < 2) return
+  const mouth = trail.line[0]
+
+  // 宿主：离步道起点最近的平地园路（主 / 次路），须在 VOLCANO_TRAIL_MOUTH_M 内
+  let host: PathEdge | null = null
+  let hostS = 0
+  let hostDist = VOLCANO_TRAIL_MOUTH_M
+  for (const e of edges) {
+    if (e.kind !== 'main' && e.kind !== 'secondary') continue
+    let acc = 0
+    for (let i = 1; i < e.points.length; i++) {
+      const pr = projectPointToSeg(mouth[0], mouth[1], e.points[i - 1], e.points[i])
+      const len = Math.hypot(e.points[i][0] - e.points[i - 1][0], e.points[i][1] - e.points[i - 1][1])
+      if (pr.dist < hostDist) {
+        hostDist = pr.dist
+        host = e
+        hostS = acc + pr.t * len
+      }
+      acc += len
+    }
+  }
+  if (!host) throw new Error(`火山步道起点 (${mouth[0]}, ${mouth[1]}) ${VOLCANO_TRAIL_MOUTH_M} m 内没有园路`)
+
+  const addNode = (pt: XZ, kind: PathNodeKind, ref?: string): number => {
+    const id = nodes.length
+    nodes.push({ id, x: pt[0], z: pt[1], kind, ...(ref ? { ref } : {}) })
+    adj[id] = []
+    return id
+  }
+  const addEdge = (a: number, b: number, kind: PathEdgeKind, widthM: number, pts: XZ[], land: LandId): void => {
+    pts[0] = [nodes[a].x, nodes[a].z]
+    pts[pts.length - 1] = [nodes[b].x, nodes[b].z]
+    const id = edges.length
+    edges.push({ id, a, b, kind, widthM, lengthM: polylineLength(pts), land, points: pts })
+    adj[a].push(id)
+    adj[b].push(id)
+  }
+
+  // 口部节点：落在宿主端点 2.5 m 内就用端点，否则在中线上新开 J 并补两条接驳边
+  const hostA = nodes[host.a]
+  const hostB = nodes[host.b]
+  const p = samplePolyline(host.points, host.lengthM, hostS)
+  let j: number
+  if (Math.hypot(hostA.x - p.x, hostA.z - p.z) <= PATH_SNAP_M) j = host.a
+  else if (Math.hypot(hostB.x - p.x, hostB.z - p.z) <= PATH_SNAP_M) j = host.b
+  else j = addNode([p.x, p.z], 'junction')
+
+  const deckPt = trail.line[trail.line.length - 1]
+  const deck = addNode(deckPt, 'vista', VOLCANO_DECK_REF)
+  const trailPts: XZ[] = trail.line.map(q => [q[0], q[1]] as XZ)
+  const mid = samplePolyline(trailPts, polylineLength(trailPts), polylineLength(trailPts) / 2)
+  addEdge(j, deck, 'stairs', trail.half * 2, trailPts, planZoneAt(mid.x, mid.z))
+
+  if (j !== host.a && j !== host.b) {
+    addEdge(host.a, j, 'stairs', host.widthM, sliceEdgePoints(host, 0, hostS), host.land)
+    addEdge(j, host.b, 'stairs', host.widthM, sliceEdgePoints(host, hostS, host.lengthM), host.land)
+    const m = samplePolyline(host.points, host.lengthM, host.lengthM * 0.5)
+    TRAIL_HOST_ANCHOR.set(edges, { x: m.x, z: m.z, host: host.id, links: [edges.length - 2, edges.length - 1] })
+  }
+}
+
 function constructPathGraph(): PathGraph {
   const raw: RawPolyline[] = []
   let mantuoluoStart: XZ = P(-114.9, -146.2)
@@ -1281,7 +1365,7 @@ function constructPathGraph(): PathGraph {
     }
     if (duplicate) continue
 
-    const land: LandId = piece.bridge ? 'bridge' : zoneAt(mid.x, mid.z)
+    const land: LandId = piece.bridge ? 'bridge' : planZoneAt(mid.x, mid.z)
     const id = edges.length
     edges.push({
       id,
@@ -1299,6 +1383,10 @@ function constructPathGraph(): PathGraph {
     adj[b].push(id)
   }
 
+  // 6. 火山步道：既有节点 / 边全部建完后追加（见 attachVolcanoTrail）
+  ensureAdj(mNodes.length - 1)
+  attachVolcanoTrail(mNodes, edges, adj)
+
   ensureAdj(mNodes.length - 1)
 
   // 根据度数整理普通 junction / end 语义，并补全片区归属
@@ -1312,7 +1400,7 @@ function constructPathGraph(): PathGraph {
       x: n.x,
       z: n.z,
       kind,
-      land: zoneAt(n.x, n.z),
+      land: planZoneAt(n.x, n.z),
       ...(n.ref ? { ref: n.ref } : {}),
     }
   })
@@ -1412,8 +1500,14 @@ function nearestOnGraph(
 ): PathHit | null {
   let best: PathHit | null = null
   let bestDist = maxDist
+  // 宿主中点只归宿主；其余点不看宿主、只看两条接驳边（同几何，插了口部点后折线段有 ~1e-15 m 法向差，
+  // 等距取后者靠不住：实测宿主带 1,990 个采样点有 53 个吸回宿主，去观景台要绕端点折返）。避开台阶时接驳边本就不认，宿主照常。
+  const anchor = TRAIL_HOST_ANCHOR.get(graph.edges)
+  const onHostMid = anchor !== undefined && Math.hypot(x - anchor.x, z - anchor.z) < 1e-6
+  const skip = anchor ? (onHostMid ? anchor.links : avoid?.has('stairs') ? null : [anchor.host]) : null
   for (const edge of graph.edges) {
     if (avoid && avoid.has(edge.kind)) continue
+    if (skip && skip.includes(edge.id)) continue
     const pts = edge.points
     let acc = 0
     for (let i = 1; i < pts.length; i++) {
