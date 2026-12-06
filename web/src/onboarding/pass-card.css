@@ -24,7 +24,8 @@
 @keyframes gp-shine{to{background-position:-120% 0}}
 .gp-band{display:flex;align-items:center;gap:.7em;padding:.7em 1.1em;background:var(--ui-jade-700,#2f4a45);color:var(--ui-paper,#f4efe2)}
 .gp-band img{height:2.2em;width:auto;border-radius:3px;background:var(--ui-paper,#f4efe2);padding:2px}
-.gp-band b{font-size:1.45em;letter-spacing:.12em;font-weight:700}
+.gp-band b{display:block;font-size:1.45em;letter-spacing:.12em;font-weight:700}
+.gp-band small{display:block;margin-top:.15em;font-size:.72em;letter-spacing:.2em;opacity:.75}
 .gp-body{position:relative;display:grid;grid-template-columns:38% 1fr;gap:1.1em;align-items:center;padding:1em 1.1em}
 .gp-photo{position:relative;aspect-ratio:1;border-radius:8px;overflow:hidden;display:grid;place-items:center;
   background:linear-gradient(180deg,#dfe8e3,#efe8d8);box-shadow:inset 0 0 0 1px var(--ui-paper-line,rgba(60,60,50,.16))}
@@ -35,7 +36,9 @@
 @keyframes gp-wait{from{background-position:120% 0}to{background-position:-120% 0}}
 .gp-photo.gp-shot::after{content:"";position:absolute;inset:0;background:#fff;animation:gp-flash .5s ease-out forwards}
 @keyframes gp-flash{from{opacity:.95}to{opacity:0}}
-.gp-who{display:grid;gap:.5em;min-width:0;align-self:center}
+.gp-who{display:grid;gap:.45em;min-width:0;align-self:center}
+.gp-since{font-size:.9em;color:var(--ui-ink-soft,#5d655f);letter-spacing:.2em}
+.gp-since em{font-style:normal;letter-spacing:.04em;color:var(--ui-ink,#2a302c)}
 .gp-who b{font-size:1.5em;font-weight:700;letter-spacing:.06em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gp-no{font:700 1.45em/1 "Bahnschrift","DIN Alternate","Roboto Condensed",ui-monospace,monospace;letter-spacing:.14em;color:var(--ui-jade-700,#2f4a45)}
 .gp-seal{position:absolute;right:1em;bottom:.9em;width:2.4em;height:2.4em;display:grid;place-items:center;font-style:normal;font-weight:700;font-size:1.1em;

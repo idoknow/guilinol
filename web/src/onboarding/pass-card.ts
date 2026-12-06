@@ -4,12 +4,19 @@ import {PASS_NAME} from './pass'
 
 /**
  * 柜台领卡（IDOK-1121）：一张卡从柜台递出 → 盖印 → 玩家左右滑动把卡转过来看背面（简单山水图案）→ 点「确认」收进背包。
- * 正面只有头像、昵称、卡号。头像：已有云端卡面照片就用它；没有（新号）就用当前角色现拍一张半身像，登录了顺手上传成卡面照片，
+ * 正面只有头像、昵称、注册日期、卡号。头像：已有云端卡面照片就用它；没有（新号）就用当前角色现拍一张半身像，登录了顺手上传成卡面照片，
  * 扫码页和背包里看到的是同一张。只用 CSS 过渡，不自开动画循环；头像拍完舞台和它的 WebGL 上下文立即释放。
  */
 export interface PassCardInfo {uid?:number;nickname?:string}
 
 const esc = (s:string)=>s.replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`)
+const ymd = (ms:number)=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).replace(/\//g,'.')
+
+/** 公开卡片信息（`GET /api/citizen/:uid`）：注册时间和已有卡面照片。读不到返回 null。 */
+interface Citizen {registeredAt?:number;photoUrl?:string|null}
+const readCitizen = (uid:string)=>uid
+  ?fetch(`/api/citizen/${uid}`,{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Citizen>:null).catch(()=>null)
+  :Promise.resolve(null)
 
 /** 背面：两层圆顶喀斯特峰丛 + 漓江一弯 + 一轮日，纯 SVG */
 const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -23,14 +30,9 @@ const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio=
 </svg>`
 
 /** 头像：云端已有卡面照片 → 用它；否则现拍。返回可直接放进 <img> 的地址，失败返回 null（保留剪影占位）。 */
-async function portraitUrl(uid:string):Promise<string|null> {
-  if(uid) {
-    const existing = await new Promise<boolean>(resolve=>{
-      const probe = new Image(); probe.onload = ()=>resolve(true); probe.onerror = ()=>resolve(false)
-      probe.src = `/api/citizen/${uid}/photo`
-    })
-    if(existing) return `/api/citizen/${uid}/photo`
-  }
+async function portraitUrl(uid:string, citizen:Promise<Citizen|null>):Promise<string|null> {
+  const existing = (await citizen)?.photoUrl
+  if(existing) return existing
   const avatar = currentAvatar()
   if(!avatar) return null
   try {
@@ -50,9 +52,9 @@ export function presentPassCard(info:PassCardInfo):Promise<void> {
   root.setAttribute('role','dialog'); root.setAttribute('aria-modal','true'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
   root.innerHTML = `<div class="gp-hand"><div class="gp-turn">
       <div class="gp-face gp-front">
-        <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><b>${PASS_NAME}</b></div>
+        <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
         <div class="gp-body"><div class="gp-photo"><span></span></div>
-          <div class="gp-who"><b>${esc(info.nickname||'新市民')}</b><span class="gp-no">${uid||'——'}</span></div>
+          <div class="gp-who"><b>${esc(info.nickname||'新市民')}</b><span class="gp-since">注册 <em class="ui-num">${ymd(Date.now())}</em></span><span class="gp-no">${uid||'——'}</span></div>
           <i class="gp-seal">桂</i></div>
       </div>
       <div class="gp-face gp-back">${BACK_ART}<div class="gp-mark"><img src="./brand/emblem.webp" alt="" width="371" height="144"><span>GUILIN PASS</span></div></div>
@@ -66,7 +68,10 @@ export function presentPassCard(info:PassCardInfo):Promise<void> {
   const photoBox = root.querySelector<HTMLElement>('.gp-photo')!
   photoBox.classList.add('gp-shooting')
   let objectUrl = ''
-  void portraitUrl(uid).then(url=>{
+  // 注册时间：先按今天占位（新号就是今天），读到账号的注册时间再换上
+  const citizen = readCitizen(uid)
+  void citizen.then(c=>{if(typeof c?.registeredAt==='number') root.querySelector('.gp-since em')!.textContent = ymd(c.registeredAt*1000)})
+  void portraitUrl(uid,citizen).then(url=>{
     photoBox.classList.remove('gp-shooting')
     if(!url||!root.isConnected) {if(url?.startsWith('blob:')) URL.revokeObjectURL(url); return}
     if(url.startsWith('blob:')) objectUrl = url
