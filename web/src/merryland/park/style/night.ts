@@ -188,3 +188,12 @@ export function nightGlows(
   }
   return { glows, dropped }
 }
+
+/** 全园共享 neon 桶（park/build.ts finalize 里 neonMaterial({ speed: 0.22, chase: 0.1, day: 0.62, gain: 2.5 })）的白天 / 入夜倍率；
+ *  入夜峰值倍率 = gain × (1 + chase)。night-window.test 正则读 build.ts 防两边漂移。 */
+export const NEON_BUCKET = { day: 0.62, gain: 2.5, chase: 0.1 } as const
+/** 夜窗显示峰值上限（线性、最亮通道）：< 1 才不截成纯白。 */
+export const WINDOW_PEAK_CAP = 0.95
+/** 台阶街店铺窗玻璃（neon 桶顶点色，sRGB）：入夜峰值 ≈ #F5C771 暖黄（线性最亮通道 0.914 < 0.95），跑马低谷 ≈ #E0B666；
+ *  白天 × 0.62 ≈ #7D6536 深琥珀玻璃。双档同色。 */
+export const STAIR_WINDOW_GLASS = 0x9c7e45

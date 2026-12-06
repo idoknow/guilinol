@@ -1,12 +1,12 @@
 // @frame plan
 // 欧洲区「台阶街」店铺立面几何生成。
 // 画法：每间以正立面中点与门槛高为局部原点，勒脚落到占地最低地面下 5 cm，门在上坡端、橱窗与遮阳篷在下坡端。
-// 预算与渲染：桌面档 2,912△ / 移动档 700△（cloth 双面计 ×2，单测卡 3k / 1k）；全部并入 europe / kart 簇不新增网格；夜间只用 neon 桶与 glow。
+// 预算与渲染：桌面档 2,912△（solid 2,112 + neon 400 + cloth×2 400） / 移动档 700△（solid 544 + neon 92 + cloth×2 64；cloth 双面计 ×2，单测卡 3k / 1k）；全部并入 europe / kart 簇不新增网格；夜间只用 neon 桶与 glow。
 
 import * as THREE from 'three'
 import { PATTERN_INDEX } from '../../core/types.ts'
-import { archWindowFlat } from '../../kits/european.ts'
 import { WARM, gable, glow, hip, place, type Kit, type ParkBuild, type Place } from '../../kits/legacy.ts'
+import { STAIR_WINDOW_GLASS } from '../../style/night.ts'
 import { MLD_LAND_TONES } from '../../style/palette.ts'
 import { groundHeight } from '../../terrain.ts'
 import {
@@ -32,7 +32,9 @@ const SLATE = 0x6b7c8c
 const BRICK = 0xb5482e
 const TEAL = 0x3fa08a
 const BLUE = TONE.scaleBlue
-const WIN = 0xffe2a8
+const WIN = STAIR_WINDOW_GLASS
+const LAMP = 0xffe2a8
+const PANE_BAR = 0.06
 
 const WALL_COLOR: Record<StairTone, number> = {
   coral: CORAL,
@@ -131,6 +133,34 @@ function upperY(eave: number): number {
   return Math.min(3.0 + (eave - 3.0) * 0.45, eave - 1.32)
 }
 
+/** 贴墙拱窗（带窗格）：窗套板 + 半圆窗套（同 archWindowFlat，2 + 6△）；玻璃 = 竖棂分开的两扇矩形（2 × 2△）+ 横楣上方 4 段半圆（4△），
+ *  棂 / 楣宽 PANE_BAR，露出后面的窗套色当窗格。玻璃 8△ 与 archWindowFlat 相同（0 新三角）。 */
+function paneArch(k: Kit, neon: Kit, w: number, h: number, y: number, trim: number): void {
+  k.plane(trim, w + 0.3, h + 0.2, 0, y, 0.012)
+  k.geo(trim, new THREE.CircleGeometry(w / 2 + 0.15, 6, 0, Math.PI), 0, y + h / 2 + 0.1, 0.012)
+  const pw = (w - PANE_BAR) / 2
+  const ph = h - PANE_BAR
+  const ox = (w + PANE_BAR) / 4
+  for (const side of [-1, 1]) {
+    neon.plane(WIN, pw, ph, side * ox, y - PANE_BAR / 2, 0.03)
+  }
+  neon.geo(WIN, new THREE.CircleGeometry(w / 2, 4, 0, Math.PI), 0, y + h / 2, 0.03)
+}
+
+/** 贴墙矩形橱窗（带十字窗格，10△）：窗套底板（2△，z = 0.012）+ 十字棂分开的 2 × 2 四扇玻璃（8△，z = 0.03），均收在 z < 0.05。 */
+function paneRect(k: Kit, neon: Kit, w: number, h: number, x: number, y: number, trim: number): void {
+  k.plane(trim, w, h, x, y, 0.012)
+  const pw = (w - PANE_BAR) / 2
+  const ph = (h - PANE_BAR) / 2
+  const ox = (pw + PANE_BAR) / 2
+  const oy = (ph + PANE_BAR) / 2
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      neon.plane(WIN, pw, ph, x + sx * ox, y + sy * oy, 0.03)
+    }
+  }
+}
+
 // 同一 x 平面内连接两点的细铁杆（3 棱无盖圆柱，6△）
 function strut(k: Kit, x: number, ay: number, az: number, by: number, bz: number, r: number): void {
   const dy = by - ay
@@ -182,7 +212,7 @@ function drawDoorAndLamp(p: Place, dx: number, desktop: boolean): void {
     k.block(TRIM, 0.16, 2.1, 0.08, dx + side * (DOOR_W / 2 + 0.08), 0, 0.005)
   }
   strut(k, dx, 2.93, 0, 2.93, 0.2, 0.022)
-  p.neon.box(WIN, 0.16, 0.2, 0.16, dx, 2.93, 0.22)
+  p.neon.box(LAMP, 0.16, 0.2, 0.16, dx, 2.93, 0.22)
   k.cyl(IRON, 0.15, 0.01, 0.08, 4, dx, 3.03, 0.22, Math.PI / 4, 0, 0, true)
 }
 
@@ -206,7 +236,7 @@ function drawWindowAndAwning(p: Place, s: StairShop, w: number, up: number, desk
 
   // 低处橱窗与窗台收在踏面边线前（z < 0.05），保证踏面全宽无低矮侵占
   // 雨棚：篷根 2.95（贴腰线下沿）→ 前沿 2.5、垂帘底 2.28；台上段地面东高西低约 0.1 m，仍留 2.1 m 净空
-  p.neon.box(WIN, ww, 1.3, 0.04, wx, 1.4, 0.005)
+  paneRect(p.k, p.neon, ww, 1.3, wx, 1.4, TRIM)
   p.k.box(TRIM, ww + 0.2, 0.1, 0.14, wx, 0.7, -0.022)
 
   const stripeW = aw / 5
@@ -233,7 +263,7 @@ function drawUpper(p: Place, s: StairShop, w: number, desktop: boolean): void {
   if (s.upper === 'shutters2' || s.upper === 'shutters1') {
     const xs = s.upper === 'shutters2' ? [-Math.min(0.8, w / 4 + 0.1), Math.min(0.8, w / 4 + 0.1)] : [0]
     for (const x of xs) {
-      archWindowFlat(k.at(x, 0, 0), p.neon.at(x, 0, 0), 0.62, 1.0, yW, TRIM)
+      paneArch(k.at(x, 0, 0), p.neon.at(x, 0, 0), 0.62, 1.0, yW, TRIM)
       for (const side of [-1, 1]) k.plane(shutterC, 0.3, 1.0, x + side * 0.5, yW, 0.015)
       k.box(TRIM, 0.9, 0.08, 0.16, x, yW - 0.58, 0.07)
     }
@@ -241,7 +271,7 @@ function drawUpper(p: Place, s: StairShop, w: number, desktop: boolean): void {
   }
 
   if (s.upper === 'balcony') {
-    archWindowFlat(k, p.neon, 0.8, 1.5, 3.85, TRIM)
+    paneArch(k, p.neon, 0.8, 1.5, 3.85, TRIM)
     k.block(TRIM, 1.6, 0.12, 0.6, 0, 3.08, 0.3)
     k.box(IRON, 1.6, 0.05, 0.05, 0, 3.95, 0.58)
     for (const x of [-0.6, -0.2, 0.2, 0.6]) {
@@ -251,7 +281,7 @@ function drawUpper(p: Place, s: StairShop, w: number, desktop: boolean): void {
   }
 
   // flower
-  archWindowFlat(k, p.neon, 0.62, 1.0, yW, TRIM)
+  paneArch(k, p.neon, 0.62, 1.0, yW, TRIM)
   k.block(0xb5643a, 0.9, 0.24, 0.26, 0, yW - 0.62, 0.13)
   k.box(TONE.hedge[1], 0.86, 0.1, 0.22, 0, yW - 0.33, 0.13)
 }
@@ -306,7 +336,8 @@ function drawMouth(p: Place, s: StairShop, w: number, up: number, desktop: boole
   }
   const k = p.k.at(ex, 0, -d / 2, ry)
   const ck = p.cloth.at(ex, 0, -d / 2, ry)
-  nk.plane(WIN, 1.4, 1.2, 0, 1.45, 0.03)
+  // 2 扇街口橱窗改 2 × 2 窗格（+16△），正好由 8 扇正立面橱窗从 12△ box 改 10△ 窗格（−16△）抵消，总三角持平 2,912△
+  paneRect(k, nk, 1.4, 1.2, 0, 1.45, TRIM)
   k.box(TRIM, 1.6, 0.1, 0.12, 0, 0.8, -0.02)
   const awnC = AWNING_COLOR[s.awning]
   const aw = 1.8
@@ -319,7 +350,7 @@ function drawMouth(p: Place, s: StairShop, w: number, up: number, desktop: boole
     ck.plane(c, aw / 5, 0.2, xi, 2.3, 0.8)
   }
   const yW = upperY(s.eave)
-  for (const x of [-0.85, 0.85]) archWindowFlat(k.at(x, 0, 0), nk.at(x, 0, 0), 0.62, 1.0, yW, TRIM)
+  for (const x of [-0.85, 0.85]) paneArch(k.at(x, 0, 0), nk.at(x, 0, 0), 0.62, 1.0, yW, TRIM)
 }
 
 function drawShop(p: Place, s: StairShop, lv: StairShopLevels, desktop: boolean): void {
@@ -363,7 +394,7 @@ function drawShop(p: Place, s: StairShop, lv: StairShopLevels, desktop: boolean)
     const wx = up * (w / 2)
     const wz = -d / 2 + 0.3
     const wry = up * (Math.PI / 2)
-    archWindowFlat(
+    paneArch(
       k.at(wx, 0, wz, wry),
       p.neon.at(wx, 0, wz, wry),
       0.62,
