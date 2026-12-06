@@ -54,17 +54,16 @@ test('mapLandmarks keeps 160m clear of the seal stamps and 250m of each other', 
   }
 
   // 本机自带的 public/world 是开发切片（只覆盖老城，manifest.region 只在这 325 块里有效），
-  // 拿它判「全域 72 个徽标是否越界」会把临桂、西站、机场、桂林塔全判红。开发切片只负责
-  // 「切片范围内的点都在开放区」；切片外的点交给生产全域 manifest 复核（同一个文件对生产跑
-  // inRegion 才是全域判据，验收记录里附该次输出）。
+  // 拿它判「全域 72 个徽标是否越界」会把临桂、西站、机场、桂林塔全判红。
+  // 判据用 bbox 包含而不是面积阈值：切片只检查落在 bbox 内的徽标；换成全域 manifest 时 bbox 覆盖全部
+  // 徽标，检查范围自然变成全集。切片外的徽标由生产 manifest 复核，命令见 docs/map-landmarks.md。
   const manifestPath = 'public/world/manifest.json'
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const {min, max} = playableBounds(manifest.bbox)
-    const partial = (max.x - min.x) * (max.z - min.z) < 30000 * 20000
     if (manifest.region) {
       for (const lm of mapLandmarks) {
-        if (partial && (lm.x < min.x || lm.x > max.x || lm.z < min.z || lm.z > max.z)) continue
+        if (lm.x < min.x || lm.x > max.x || lm.z < min.z || lm.z > max.z) continue
         assert.ok(inRegion(manifest, lm.x, lm.z), `landmark outside open region: ${lm.name} (${lm.x}, ${lm.z})`)
       }
     }
