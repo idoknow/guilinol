@@ -70,6 +70,25 @@ export function stairShopRect(s: StairShop): {
   }
 }
 
+/**
+ * 店铺外缘子块（registry 的 kart 簇 `fringe`）：9 间占地外接矩形的外接圆 + 1.5 m（雨棚 / 挂牌伸出占地）。
+ * 店铺件中心都在圈内（单测逐件卡）；卡丁车场自有件最近离圈心 17 m，不会被划进外缘。
+ */
+export const STAIR_SHOP_ZONE: { readonly center: readonly [number, number]; readonly radius: number } = (() => {
+  let x0 = Infinity
+  let x1 = -Infinity
+  let z0 = Infinity
+  let z1 = -Infinity
+  for (const s of STAIR_SHOPS) {
+    const r = stairShopRect(s)
+    x0 = Math.min(x0, r.x0)
+    x1 = Math.max(x1, r.x1)
+    z0 = Math.min(z0, r.z0)
+    z1 = Math.max(z1, r.z1)
+  }
+  return { center: [(x0 + x1) / 2, (z0 + z1) / 2] as const, radius: Math.hypot(x1 - x0, z1 - z0) / 2 + 1.5 }
+})()
+
 export function stairStreetObstacles(): MldObstacle[] {
   return STAIR_SHOPS.map((s) => {
     const r = stairShopRect(s)

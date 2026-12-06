@@ -65,7 +65,7 @@ import { createAmbience } from '../audio/ambience.ts'
 import { existingCityAudio, resumeCityAudio } from '../../../city-audio.ts'
 import type { AmbienceListener, BgmSpec, LandId, LandSpec, SoundSourceSpec } from './types.ts'
 import { distToRing, insideRing, type XZ } from '../survey.ts'
-import { CASTER_LAYER, buildBridgeMeshes, buildFarBatch, groupRings, pieceProducer, pinCasterLayers, routeParts, type BucketPart, type PartGroup } from './piece.ts'
+import { CASTER_LAYER, buildBridgeMeshes, buildFarBatch, cullSplitMesh, groupRings, pieceProducer, pinCasterLayers, routeParts, type BucketPart, type PartGroup } from './piece.ts'
 import { createResourceLedger, type LedgerAudit } from './ledger.ts'
 import { createStreamer } from './streamer.ts'
 import type { BudgetCell, LodRing, MldTier, StreamOwner, StreamView } from './types.ts'
@@ -261,7 +261,9 @@ function liveTriangles(root: THREE.Object3D, into?: Map<string, number>, frustum
       if (g.boundingSphere && !frustum.intersectsSphere(_liveSphere.copy(g.boundingSphere).applyMatrix4(obj.matrixWorld))) return
     }
     const total = g.index ? g.index.count : g.attributes.position?.count ?? 0
-    const drawn = Math.max(0, Math.min(total, g.drawRange.count) - Math.max(0, g.drawRange.start))
+    // 同 three：画 [start, min(total, start + count))（外缘子块只画末段时 start > 0）
+    const from = Math.max(0, g.drawRange.start)
+    const drawn = Math.max(0, Math.min(total, from + g.drawRange.count) - from)
     const tris = (Number.isFinite(drawn) ? drawn : total) / 3
     const t = obj instanceof THREE.InstancedMesh ? tris * obj.count : tris
     n += t
@@ -379,7 +381,7 @@ export function createPark(): ParkScene {
   const specByKey = new Map(clusters.map(c => [c.key, c]))
   const groups: PartGroup[] = routeParts(
     sources,
-    clusters.map(c => ({ key: c.key, x: c.spec.center[0], z: c.spec.center[1], r: c.spec.radius })),
+    clusters.map(c => ({ key: c.key, x: c.spec.center[0], z: c.spec.center[1], r: c.spec.radius, fringe: c.spec.fringe })),
     ROUTE_MARGIN_M,
     GRID_CELL_M,
   )
@@ -607,6 +609,9 @@ export function createPark(): ParkScene {
     estimateCost: (unit, ring) => costOf(groupByKey.get(unit.key), ring),
   })
   const pieceMats = { toon, caster: casterMat }
+  /** 外缘子块分段网格（ClusterSpec.fringe，现只有 europe/kart 近 / 中 toon）：prepare 里主相机每帧判一次两段。 */
+  const splitMeshes = new Set<THREE.Mesh>()
+  const onSplit = (m: THREE.Mesh) => splitMeshes.add(m)
   for (const g of groups) {
     const spec = specByKey.get(g.key)
     const owner: StreamOwner = spec ? spec.land : 'dress'
@@ -622,7 +627,7 @@ export function createPark(): ParkScene {
         reflect: spec ? spec.spec.reflect : false,
         cast,
       },
-      pieceProducer(g, pieceMats, cast),
+      pieceProducer(g, pieceMats, cast, onSplit),
     )
   }
 
@@ -964,6 +969,23 @@ export function createPark(): ParkScene {
     sm.needsUpdate = prev.needsUpdate
   }
 
+  // 外缘子块分段剔除：只按主相机、每帧一次；流式器已卸下的网格（宿主组脱离场景）出表，宿主组隐藏时跳过。
+  // 分段网格不在倒影层（kart reflect = false）也不在 CASTER_LAYER（阴影走独立代理），倒影 / 阴影 pass 都画不到它们。
+  const splitFrustum = new THREE.Frustum()
+  const splitPV = new THREE.Matrix4()
+  const cullSplit = () => {
+    if (!splitMeshes.size) return
+    splitFrustum.setFromProjectionMatrix(splitPV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    for (const m of splitMeshes) {
+      const host = m.parent
+      if (!host?.parent) {
+        splitMeshes.delete(m)
+        continue
+      }
+      if (host.visible) cullSplitMesh(m, splitFrustum)
+    }
+  }
+
   const prepare = (renderer: THREE.WebGLRenderer) => {
     renderer.getSize(SIZE)
     const aspect = SIZE.y > 0 ? SIZE.x / SIZE.y : camera.aspect
@@ -975,6 +997,7 @@ export function createPark(): ParkScene {
     dome.update()
     camera.updateMatrixWorld()
     treeCull?.update(camera, root)
+    cullSplit()
     updateBridgeLod()
     // 远圈视锥压缩用当帧相机（step 里那次读的是上一帧矩阵）；集合不变时 show() 只比签名
     refreshFar(false)

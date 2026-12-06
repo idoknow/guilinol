@@ -406,6 +406,16 @@ export interface ClusterSpec {
   /** 近圈投太阳阴影。 */
   readonly cast: boolean
   readonly landmarks: readonly string[]
+  /**
+   * 外缘子块（世界坐标圆，可选）：部件中心落在圆内的件排在近 / 中网格末段，主相机按「核心 | 外缘」两段各自剔除
+   * （core/piece.ts splitRange）。只给被远处挂件撑大包围球的簇填；不填的簇产物逐字节不变。
+   */
+  readonly fringe?: ClusterFringe
+}
+
+export interface ClusterFringe {
+  readonly center: XZ
+  readonly radius: number
 }
 
 export type ClusterKey = `${LandId}/${string}`
