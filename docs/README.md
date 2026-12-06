@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：全部开发文档的目录和规范
 > 代码入口：`docs/`、`scripts/docs-check.mjs`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-06
 
 写文档和改文档的规则见仓库根目录 [`AGENTS.md`](../AGENTS.md)「文档规则」。新文档从 [`_template.md`](_template.md) 复制。**每个 `docs/` 下的 Markdown 文件和子目录都必须在本页登记**，`npm run docs:check` 会检查。
 
@@ -58,7 +58,7 @@
 | [helicopter-site.md](helicopter-site.md) | 直升机停机坪选址 | 记录 |
 | [reference.md](reference.md) | 实景参考 | 记录 |
 | [refpack.md](refpack.md) | 建模前实景参考包规范 | 现行 |
-| [layout/](layout/) | 北站、桂林十七、中山北路等局部布局说明 | 现行 |
+| [layout/](layout/) | 北站、桂林十七、桂林十八、中山北路等局部布局说明 | 现行 |
 | [refs/](refs/) | 各地标实景参考资料（每个子目录一个地标，管线 `pipeline/landmark-refs.json` 引用） | 记录 |
 | [schools/](schools/) | 学校参考图（[schools.md](schools.md) 配图） | 现行 |
 | [rail-sections/](rail-sections/) | 铁路分段数据与截图 | 记录 |
