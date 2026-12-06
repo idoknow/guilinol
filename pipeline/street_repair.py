@@ -12,24 +12,31 @@ the pack gets exactly what the street worker used to compute. File names keep th
   median rebuilt and the 南环路 99_42 merge gaps closed.
 - `worker-2-corner-pits`: `findCornerPits` (web/src/corner-pits.ts): sidewalk corners bitten by junction
   clearance circles are paved, asphalt outside a rounded kerb return.
+- `worker-3-side-road-mouths`: `openSideRoadMouths` (web/src/side-road-mouths.ts, places in
+  side-road-mouths.json): kerbs and planter strips across 29 side-road mouths are cut and the mouth paved;
+  hedges, tree pits, lamps (sections 9, 7, 1) and street trees (`.trees`, except slope trees) in the mouths go.
 
 Street list sections written (collision JSON, second element):
 - `[0]` the repaired paths, same count and order (road beds, lower and platform ranges address them by index);
 - `[21]` paths the repair adds (drawn after every original path, never lowered or platform);
 - `[22]` flush paths (crossing aprons drawn without kerb walls);
 - `[23]` kerb edges to skip, `[x1, z1, x2, z2]` chunk-local cm (repair and corner-pit seams);
-- `[24]` corner pits, `[asphalt path, sidewalk path]` each.
+- `[24]` corner pits, `[asphalt path, sidewalk path]` each;
+- `[25]` paths the side-road mouths add (cut-off strip pieces and mouth paving).
 Shorter lists are padded with each section's empty value. These classes have no params; `places` stays empty.
 """
+import gzip
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
+import numpy as np
+
 import tile_json
 
 RUNNER = Path(__file__).with_name('street_repair.mjs')
-ADDED, FLUSH, SKIP, PITS = 21, 22, 23, 24
+ADDED, FLUSH, SKIP, PITS, MOUTHS = 21, 22, 23, 24, 25
 # Empty value of each street section, as the client destructures them (defaults apply only to missing entries).
 EMPTY = {5: None, 11: None, 12: None, 14: None, 15: None}  # 14, 15: the worker tests them for truthiness
 
@@ -49,9 +56,11 @@ def _node():
     return node
 
 
-def run(stage, tiles):
-    """{name: result} from the Node runner; `tiles` maps name -> street lists."""
-    payload = ''.join(json.dumps({'tile': name, 'origin': _origin(name), 'streets': streets}, separators=(',', ':')) + '\n'
+def run(stage, tiles, baked, extra=None):
+    """{name: result} from the Node runner; `tiles` maps name -> street lists, `extra` name -> more input."""
+    extra = extra or {}
+    payload = ''.join(json.dumps({'tile': name, 'origin': _origin(name), 'streets': streets, 'baked': baked,
+                                  **extra.get(name, {})}, separators=(',', ':')) + '\n'
                       for name, streets in tiles.items())
     out = subprocess.run([_node(), str(RUNNER), stage], input=payload, capture_output=True, text=True, check=False)
     if out.returncode:
@@ -86,26 +95,67 @@ def _corner_pits(streets, result):
     return lists
 
 
+def _side_road_mouths(streets, result):
+    if 'paths' not in result:
+        return None
+    new = {0: result['paths'], 1: result['lamps'], 7: result['beds'], 9: result['decor']}
+    if not result['mouthAdded'] and all(value == (streets[k] if k < len(streets) else []) for k, value in new.items()):
+        return None
+    lists = _padded(streets, MOUTHS)
+    for k, value in new.items():
+        lists[k] = value
+    lists[MOUTHS] = result['mouthAdded']
+    return lists
+
+
+def _tree_records(world, name):
+    path = world/f'{name}.trees'
+    if not path.exists():
+        return path, None
+    return path, np.frombuffer(gzip.decompress(path.read_bytes()), np.uint8).reshape(-1, 12)
+
+
+def _tree_input(rec):
+    xs = rec[:, 0:2].copy().view('<u2')[:, 0]
+    zs = rec[:, 2:4].copy().view('<u2')[:, 0]
+    slope = (rec[:, 10] != 0) | (rec[:, 11] != 0)
+    return {'trees': [[int(x), int(z), int(s)] for x, z, s in zip(xs, zs, slope)]}
+
+
 # fix name -> (runner stage, section the fix must not find filled yet, merge(streets, result) -> lists or None)
 STAGES = {
     'worker-1-ground-repair': ('ground-repair', ADDED, _ground_repair),
     'worker-2-corner-pits': ('corner-pits', PITS, _corner_pits),
+    'worker-3-side-road-mouths': ('side-road-mouths', MOUTHS, _side_road_mouths),
 }
+TREE_STAGES = {'side-road-mouths'}
 
 
 def apply(world, fix):
     stage, guard, merge = STAGES[fix['fix']]
     world = Path(world)
+    baked = json.loads((world/'manifest.json').read_text()).get('bakedFixes', [])
     files = sorted(world.glob('*.glc'))
-    tiles, read = {}, {}
+    tiles, read, extra, records = {}, {}, {}, {}
     for path in files:
         data, start, size, collision = tile_json.read(path)
         if len(collision[1]) > guard:
             raise SystemExit(f'{path.name}: street lists already have {len(collision[1])} sections')
         tiles[path.stem] = collision[1]
         read[path.stem] = (path, data, start, size, collision)
-    results = run(stage, tiles)
-    changed = 0
+        if stage in TREE_STAGES:
+            records[path.stem] = _tree_records(world, path.stem)
+            if records[path.stem][1] is not None:
+                extra[path.stem] = _tree_input(records[path.stem][1])
+    results = run(stage, tiles, baked, extra)
+    changed = trees = 0
+    for name, (tree_path, rec) in records.items():
+        drop = results[name].get('dropTrees') or []
+        if drop:
+            keep = np.ones(len(rec), bool)
+            keep[drop] = False
+            tree_path.write_bytes(gzip.compress(rec[keep].tobytes(), mtime=0))
+            trees += len(drop)
     for name, (path, data, start, size, collision) in read.items():
         lists = merge(collision[1], results[name])
         if lists is None:
@@ -113,4 +163,4 @@ def apply(world, fix):
         collision[1] = lists
         tile_json.write(path, data, start, size, collision)
         changed += 1
-    return f'{changed} of {len(files)} tiles changed'
+    return f'{changed} of {len(files)} tiles changed' + (f', {trees} trees removed' if stage in TREE_STAGES else '')
