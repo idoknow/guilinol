@@ -1,5 +1,6 @@
 import {KNOCK_SPEED,startKnock,type Knock} from './knock.ts'
 import {checkWrite,currentWriter} from '../state-owner.ts'
+import {simNowMs} from '../sim/clock.ts'
 export type Solid={
   x:number,y:number,z:number,yaw:number,halfWidth:number,halfLength:number,height:number,
   holdUntil?:number,knock?:Knock,
@@ -21,7 +22,7 @@ type KnockImpulse=Parameters<typeof startKnock>[1]
 // traffic 槽在自己的固定步开头 applyTrafficCommands() 统一写入；traffic 自己调用时立即生效。
 const pendingHold=new Map<Solid,number>(),pendingKnock=new Map<Solid,KnockImpulse>()
 export const trafficCommands={
-  /** 让这辆车至少停到 untilMs（performance.now() 毫秒），等前面的人或车让开。 */
+  /** 让这辆车至少停到 untilMs（`simNowMs()` 模拟时钟毫秒，见 docs/replay.md），等前面的人或车让开。 */
   hold(solid:Solid,untilMs:number){
     if(currentWriter()==='traffic'){solid.holdUntil=Math.max(solid.holdUntil??0,untilMs);return}
     pendingHold.set(solid,Math.max(pendingHold.get(solid)??0,untilMs))
@@ -167,7 +168,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
     }
     if(!canPush||canPush(point,pushX,pushZ,yaw,length)){point.x+=pushX;point.z+=pushZ}
     hit=true
-    trafficCommands.hold(solid,performance.now()+250)
+    trafficCommands.hold(solid,simNowMs()+250)
   })
   if(sampling)contactSamples[sampleIndex++%1024]=performance.now()-start
   return hit

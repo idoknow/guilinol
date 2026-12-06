@@ -69,7 +69,7 @@ export function whoosh(step: Step, pan = 0, distance = 0) {
       panner.pan.linearRampToValueAtTime(0, at + dur)
       gain.connect(panner).connect(ctx.destination)
     } else gain.connect(ctx.destination)
-    src.start(at, Math.random() * 0.4)
+    src.start(at, Math.random() * 0.4) // rng:module
     src.stop(at + dur + 0.02)
   } catch {}
 }
@@ -101,7 +101,7 @@ function hitSound(heavy: boolean, head: boolean, self: boolean, strength: number
     sg.gain.setValueAtTime(0.14 * att, at)
     sg.gain.exponentialRampToValueAtTime(0.001, at + 0.04)
     slap.connect(hp).connect(sg).connect(ctx.destination)
-    slap.start(at, Math.random() * 0.4)
+    slap.start(at, Math.random() * 0.4) // rng:module
     slap.stop(at + 0.05)
     if (head) {
       const tick = ctx.createOscillator(),
@@ -195,7 +195,7 @@ export function impact(o: Impact) {
   if (room > 0) {
     const main = head ? look.gold : look.paper,
       soft = head ? look.goldSoft : look.paperSoft,
-      spin = Math.random() * 40 - 20
+      spin = Math.random() * 40 - 20 // rng:module
     // 紧实亮核闪点（克制小径向核，不再大面积雾晕糊住人物脸部）
     piece(
       box(x, y, s * 0.78) + `border-radius:50%;background:radial-gradient(circle,${look.paper} 0,${soft} 50%,transparent 75%)`,
@@ -282,10 +282,10 @@ export function impact(o: Impact) {
       const lines = look.lines + (heavy ? 3 : 0)
       for (let i = 0; i < lines && budget > 0; i++, budget--) {
         const along = i < lines * 0.65,
-          a = along ? deg + (Math.random() * 2 - 1) * 52 : (i / lines) * 360 + Math.random() * 28,
-          w = s * (0.42 + Math.random() * 0.38) * (along ? 1.15 : 0.85),
+          a = along ? deg + (Math.random() * 2 - 1) * 52 : (i / lines) * 360 + Math.random() * 28, // rng:module
+          w = s * (0.42 + Math.random() * 0.38) * (along ? 1.15 : 0.85), // rng:module
           h = 3.5 + (i % 3) * 1.4,
-          reach = s * (0.88 + Math.random() * 0.48)
+          reach = s * (0.88 + Math.random() * 0.48) // rng:module
         piece(
           `left:${x.toFixed(1)}px;top:${(y - h / 2).toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;` +
             `clip-path:${streakShape};background:${i % 2 === 0 && head ? look.gold : look.paper};` +
@@ -294,7 +294,7 @@ export function impact(o: Impact) {
             { transform: `rotate(${a}deg) translateX(${(s * 0.22).toFixed(1)}px) scaleX(1)`, opacity: 0.98 },
             { transform: `rotate(${a}deg) translateX(${reach.toFixed(1)}px) scaleX(.32)`, opacity: 0 },
           ],
-          { duration: T * (0.72 + Math.random() * 0.32), easing: 'ease-out' },
+          { duration: T * (0.72 + Math.random() * 0.32), easing: 'ease-out' }, // rng:module
         )
       }
       // 重击：喜剧感四芒金星（墨边衬底）+ 轻快纸色小气团

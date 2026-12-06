@@ -30,6 +30,7 @@ import {
   setCrowdThinningZone,
   type CrowdThinningZone,
 } from './crowd-thinning.ts'
+import {simRandom} from '../sim/random.ts'
 export {
   CROWD_THINNING_KEY,
   getCrowdThinningZones,
@@ -173,7 +174,7 @@ export async function buildPasserby(look:ReturnType<typeof randomPasserby>,rando
 }
 
 /** Clones a passer-by with walk and idle clips at random phases, already posed (never the bind T-pose). */
-export function passerbyInstance(t:PasserbyTemplate,speed:number,phaseRandom=Math.random):PasserbyGait{
+export function passerbyInstance(t:PasserbyTemplate,speed:number,phaseRandom=simRandom.stream('crowd:appearance')):PasserbyGait{
   const instance=clone(t.scene)
   const mixer=new THREE.AnimationMixer(instance)
   const clip=(name:string)=>t.clips.find(item=>item.name===name)
@@ -206,7 +207,7 @@ export function passerbyGait(view:PasserbyGait,speed:number,dt:number){
   if(view.walk)view.walk.timeScale=THREE.MathUtils.clamp(speed/STRIDE,.45,1.25)
 }
 
-export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>,appearanceRandom=Math.random){
+export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>,appearanceRandom=simRandom.stream('crowd:appearance')){
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.

@@ -26,7 +26,7 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 1.2): AudioBuffer {
   const ch = buf.getChannelData(0)
   let prev = 0
   for (let i = 0; i < len; i++) {
-    prev = prev * 0.65 + (Math.random() * 2 - 1) * 0.35
+    prev = prev * 0.65 + (Math.random() * 2 - 1) * 0.35 // rng:audio
     ch[i] = prev
   }
   return buf

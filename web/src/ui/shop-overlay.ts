@@ -329,7 +329,7 @@ function presetSwatchHtml(items: Readonly<EquippedOutfit>): string {
 }
 
 function pickRandom<T>(list: readonly T[]): T {
-  return list[Math.floor(Math.random() * list.length)]
+  return list[Math.floor(Math.random() * list.length)] // rng:ui
 }
 
 export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandle {

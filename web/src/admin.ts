@@ -774,7 +774,7 @@ const snapshot = (data: unknown) => {
   try {
     return JSON.stringify(data) ?? ''
   } catch {
-    return String(Math.random())
+    return String(Math.random()) // rng:id
   }
 }
 /** Fills `slot` with the result of `load`: cached content first (then a quiet refresh), else skeleton → content / error+retry. Ignores stale renders. */

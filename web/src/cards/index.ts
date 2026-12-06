@@ -993,7 +993,7 @@ function newRound(next?: CardGameId, nextStake?: number): void {
   if (next && GAMES[next]) gameId = next
   if (nextStake !== undefined) stake = nextStake
   if (getActiveSaveSnapshot().money < stake) { toast(`钱包不足 ¥${stake}，换个底注吧`); return }
-  const id = `cards-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const id = `cards-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` // rng:module
   state = GAMES[gameId].newGame(stake, rng, id)
   aiTimer = DEAL_SECONDS
   render()
@@ -1058,7 +1058,7 @@ window.cardsDebug = {
   },
   seed(value) { rng = makeRng(value) },
   fund(amount) {
-    const key = `debug:card-fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`
+    const key = `debug:card-fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}` // rng:module
     return cardsTransaction(key, 'debug', () => Math.max(0, Math.floor(amount)))
   },
   suggest: () => state ? doudizhuSuggest(state, mySeat()) : null,

@@ -274,7 +274,7 @@ const BUBBLE_FADE_FAR_END = 20.0
 
 function pickRandom<T>(arr: readonly T[], fallback: T): T {
   if (!arr.length) return fallback
-  return arr[Math.floor(Math.random() * arr.length)]
+  return arr[Math.floor(Math.random() * arr.length)] // rng:module
 }
 
 function readRuntimeHour(events: CustomerEvents): number {
@@ -1096,7 +1096,7 @@ export function createCustomerManager(
       }
       // Fisher-Yates shuffle
       for (let i = roleBag.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
+        const j = Math.floor(Math.random() * (i + 1)) // rng:module
         const t = roleBag[i]
         roleBag[i] = roleBag[j]
         roleBag[j] = t
@@ -1237,7 +1237,7 @@ export function createCustomerManager(
     const used = new Set(customers.map(c => c.seatId).filter((id): id is string => !!id))
     const free = shop.seats.filter(s => !used.has(s.id))
     if (!free.length) return null
-    return free[Math.floor(Math.random() * free.length)]
+    return free[Math.floor(Math.random() * free.length)] // rng:module
   }
 
   function portionToCount(p: MifenRecipe['portion']): 1 | 2 | 3 {
@@ -1342,9 +1342,9 @@ export function createCustomerManager(
     const rig = figureTemplate ? buildFigureCustomerRig(figureTemplate) : buildCustomerRig(shirt, roleKind)
 
     const entLocal = getEntranceLocal()
-    const side: -1 | 1 = Math.random() < 0.5 ? -1 : 1
-    const startLocalX = immediate ? entLocal.x + side * 1.3 : entLocal.x + side * (9.0 + Math.random() * 4.0)
-    const sidewalkZ = entLocal.z + (immediate ? 1.8 : 3.2 + Math.random() * 0.9)
+    const side: -1 | 1 = Math.random() < 0.5 ? -1 : 1 // rng:module
+    const startLocalX = immediate ? entLocal.x + side * 1.3 : entLocal.x + side * (9.0 + Math.random() * 4.0) // rng:module
+    const sidewalkZ = entLocal.z + (immediate ? 1.8 : 3.2 + Math.random() * 0.9) // rng:module
     const spawnWorld = coords.localToWorld(startLocalX, 0, sidewalkZ, new THREE.Vector3())
     spawnWorld.y = coords.sampleWalkY(spawnWorld.x, spawnWorld.z, false)
 
@@ -1368,7 +1368,7 @@ export function createCustomerManager(
         waypoints: [glancePoint, leavePoint],
         targetPos: glancePoint.clone(),
         speed: 1.7,
-        walkPhase: Math.random() * Math.PI * 2,
+        walkPhase: Math.random() * Math.PI * 2, // rng:module
         patienceMax: 20,
         patienceLeft: 0,
         queueSlot: -1,
@@ -1417,8 +1417,8 @@ export function createCustomerManager(
       rig,
       waypoints: immediate ? [doorInside, queuePos] : [doorOutside, doorInside, queuePos],
       targetPos: (immediate ? doorInside : doorOutside).clone(),
-      speed: baseSpeed + Math.random() * 0.25,
-      walkPhase: Math.random() * Math.PI * 2,
+      speed: baseSpeed + Math.random() * 0.25, // rng:module
+      walkPhase: Math.random() * Math.PI * 2, // rng:module
       patienceMax,
       patienceLeft: patienceMax,
       queueSlot,
@@ -1596,7 +1596,7 @@ export function createCustomerManager(
         if (spawnCooldown <= 0 && activeCount < maxCap) {
           spawnCustomerNow(false)
           const baseInterval = nearShop ? (level === 3 ? 4.8 : level === 2 ? 6.2 : 7.8) : 12.0
-          spawnCooldown = baseInterval + Math.random() * 2.4
+          spawnCooldown = baseInterval + Math.random() * 2.4 // rng:module
         }
       }
 
@@ -1675,7 +1675,7 @@ export function createCustomerManager(
                 startLeaving(c, false, true)
               } else {
                 c.phase = 'toppings'
-                c.stateTimer = 2.2 + Math.random() * 1.0
+                c.stateTimer = 2.2 + Math.random() * 1.0 // rng:module
                 const toppingStand = getToppingStandWorldPos(i)
                 c.waypoints = [toppingStand]
                 c.targetPos.copy(toppingStand)
@@ -1719,7 +1719,7 @@ export function createCustomerManager(
                 c.seatWorldYaw = shop.group.rotation.y
               }
               c.phase = 'seated'
-              c.stateTimer = 6.0 + Math.random() * 2.5
+              c.stateTimer = 6.0 + Math.random() * 2.5 // rng:module
               updateBubble(c)
               updateRosterUserData()
             }

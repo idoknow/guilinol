@@ -282,7 +282,7 @@ export async function vehicles(
   const personalMeshes = new Map<string,T.Mesh>()
   let activeTestRideMesh: T.Mesh | null = null
   let sharedRideSessionId = 0
-  const sharedUnlockBootNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  const sharedUnlockBootNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}` // rng:id
   type UnlockedSharedSession = {
     sessionKey: string
     bikeId: string
@@ -1378,7 +1378,7 @@ export async function vehicles(
               const fit = fitTwoWheelPose(env.supportYAt,mesh.position.x,mesh.position.z,mesh.rotation.y,centre,EBIKE_AXLES)
               const moved = Number.isFinite(fit.y) && (Math.abs(mesh.position.y-fit.y)>.012 || Math.abs(mesh.rotation.x-fit.pitch)>.012)
               // Spread the rechecks so a full rack does not probe in one frame.
-              mesh.userData.nextGroundProbe = now + (moved ? 1000 : 2000) + Math.random()*500
+              mesh.userData.nextGroundProbe = now + (moved ? 1000 : 2000) + Math.random()*500 // rng:visual — wall-clock recheck schedule, not simulation
               if (moved) {
                 mesh.position.y=fit.y; mesh.rotation.x=fit.pitch; mesh.updateMatrix()
                 if (mesh.userData.parkedModel) { parkedCells.get(cell)!.invalidate(mesh.userData.parkedModel); visibilityChanged=true }

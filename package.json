@@ -160,6 +160,9 @@
     "audit:station-road-grades": "tsx scripts/audit-station-road-grades.ts",
     "verify:fishing:suspend": "node scripts/verify-fishing-suspend.mjs",
     "check:raf": "node scripts/check-raf.mjs && node --test scripts/check-raf-test.mjs",
+    "check:random": "node scripts/check-random.mjs",
+    "verify:replay": "node scripts/verify-replay.mjs",
+    "test:replay": "node --import tsx --test web/src/sim/replay.test.mjs",
     "docs:check": "node scripts/docs-check.mjs"
   },
   "dependencies": {

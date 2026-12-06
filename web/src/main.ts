@@ -1,6 +1,7 @@
 import {airportArrival,arrivalFlowOn} from './intro/arrival'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
+import {createReplayHost} from './sim/replay-host'
 import {playModules} from './play-module'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -1954,7 +1955,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         tickFarProps(camera.position)
       },
     },
-    render:{update:draw},
+    render:{update(){replayHost.render(draw)}},
     ui:{update(dt){
       sum+=dt*1000;samples++
       if(sum>=400||frame===0){
@@ -1965,6 +1966,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }},
   })
   const systemFrame=createSystemFrame()
+  // IDOK-936: rolling input recording, and ?replay=<file> playback (docs/replay.md).
+  const replayHost=createReplayHost({params,canvas:renderer.domElement,camera,walker:()=>walker,walkTo:(x,z,yaw,reason)=>walkTo(x,z,yaw,reason),
+    sky:clock as {hour:number;weather:string},traffic:()=>trafficTick?.replay,trafficExpected:()=>trafficEnabled(getPlayMode(),trafficOverride),
+    innerReady:at=>stream.isInnerReady(at),settled:()=>!stream.pending.size&&!(stream.updateLandmarks?.pendingCount()??0),
+    streamKey:()=>`${[...stream.loaded.keys()].map(tile=>tile.file).sort().join(',')}|${[...stream.collisionLandmarks.keys()].map(entry=>entry.id).sort().join(',')}`,loop:gameLoop,build:()=>typeof __BUILD_SHA__==='string'?__BUILD_SHA__:'',
+    world:()=>(manifest as {source_world?:{tag?:string}}).source_world?.tag??''})
   const systemPanel=params.has('debug')&&!params.has('verify')?mountSystemPanel():undefined
   let lastMainMs=0,lastInputMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
   Object.assign(window,{__glolPerf:{systems:()=>({input:lastInputMs,render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
@@ -1984,8 +1991,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       previous=0
       if(!resized){playModules.pausedFrame(now);if(awaitingRestoredFrame)draw();return}
     }
-    if(!previous)gameLoop.reset()
+    if(!previous&&!replayHost.replaying)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
+    const frameDt=replayHost.frame(elapsed)
+    if(frameDt===null){replayHost.render(draw);return}
     frameNow=now
     leaveIndoorIfMoved()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
@@ -1993,7 +2002,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     trafficFrame=frame>0&&!switching&&!anyIndoor
     showTraffic=trafficFrame&&trafficEnabled(getPlayMode(),trafficOverride)
-    gameLoop.beginFrame(elapsed/1000)
+    gameLoop.beginFrame(frameDt)
     gameLoop.updateThrough('player')
     const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
     if(frame===1) {
