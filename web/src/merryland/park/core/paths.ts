@@ -228,6 +228,23 @@ const PONTOON_SHORE_WALK: readonly XZ[] = [
 
 /** 梦幻高地东缘水世界台阶（施工高差唯一出处 relief.ts）：b = 台边顶，a = 前坪底。 */
 const WATER_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-water')!
+/**
+ * V2-E 水枪大战支路中线（extras/watergun 站位 (277, −80)，水世界馆北草坪）：台阶脚 → 先朝南让开水世界出口闸 / 分流栏 →
+ * 馆南 → 馆东 → 馆北 → 门外，一路施工高 0 平地（北 = −z）。
+ * 前坪 8 m 整条是水世界排队迷宫、西边贴高地挡墙：直穿要么压迷宫、要么把迷宫挤没；绕馆是唯一不压迷宫 / 不翻墙的走法。
+ * 门外端停在围栏外 4.6 m（场地 + 1 m 外沿、门外落脚点离路缘 ≥ 0.5 m，watergun.test 落点口径）。铺装（梦幻马赛克）用同一条线。
+ */
+export const WATERGUN_SPUR: readonly XZ[] = [
+  WATER_STAIR.a,
+  [270.2, -42.8],
+  [272.0, -40.8],
+  [297.4, -40.8],
+  [299.4, -42.8],
+  [299.4, -68.4],
+  [297.4, -70.4],
+  [277.0, -70.4],
+]
+
 /** 梦幻高地南缘大台阶：轰天雷支路沿台阶下到台阶脚。 */
 const GRAND_STAIR = RELIEF_STAIRS.find(s => s.id === 'dream-grand')!
 
@@ -519,6 +536,15 @@ const STATIC_CONNECTORS: readonly RawPolyline[] = [
     planarSplit: true,
     endKind: 'entrance',
     endRef: 'waterWorld',
+  },
+  {
+    // V2-E 水枪大战支路（WATERGUN_SPUR 注释）。
+    points: WATERGUN_SPUR,
+    kind: 'secondary',
+    widthM: PATH_WIDTH_SECONDARY,
+    planarSplit: true,
+    endKind: 'entrance',
+    endRef: 'watergun',
   },
   {
     points: [

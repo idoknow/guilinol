@@ -30,6 +30,10 @@ import flyingFlow from '../rides/dream.flying/flow.ts'
 import screamFlow from '../rides/dream.scream/flow.ts'
 import { screamRigObstacles } from '../rides/dream.scream/layout.ts'
 import { PROMENADE_OBSTACLES } from '../lands/gate/promenade.ts'
+import { WG_SITE } from '../extras/watergun/site.ts'
+import { magicCastleBox } from '../lands/west/spec.ts'
+import { coasterPierObstacles } from '../lands/pacific/coaster-piers.ts'
+import { legacyQueueId } from './queue-signs.ts'
 
 /** 单列净宽（m）。 */
 export const MAZE_LANE_CLEAR_M = 1.2
@@ -557,8 +561,73 @@ export const SCREAM_SWEEP_HW_M = 11.5
  */
 export const MAZE_SWEEPS: readonly MldSite[] = [{ ...screamFlow.stationBox!, hw: SCREAM_SWEEP_HW_M }, flyingFlow.stationBox!]
 
+/** 碰撞体采样点：圆取圆心，盒沿长轴取 5 点（与 inZone 同号：盒局部 x = (cos, −sin)、z = (sin, cos)）。 */
+export function obstaclePoints(o: MldObstacle): XZ[] {
+  if (o.kind === 'circle') return [[o.x, o.z]]
+  const c = Math.cos(o.rot ?? 0)
+  const s = Math.sin(o.rot ?? 0)
+  const long = o.hd >= o.hw
+  const h = long ? o.hd : o.hw
+  const out: XZ[] = []
+  for (let i = 0; i <= 4; i++) {
+    const t = -h + (i * 2 * h) / 4
+    out.push(long ? [o.x + s * t, o.z + c * t] : [o.x + c * t, o.z - s * t])
+  }
+  return out
+}
+
 /**
- * 给全部项目规划迷宫（大档先排，先到先占）。extra = 已有碰撞（片区 spec.obstacles 等，不含树）。
+ * 压到迷宫本体 / 进口窄道 / 牌坊栏线的碰撞（zones 前三块 = 栏线外扩 0.15 m；引道可穿台阶 / 站台，不查）：
+ * 圆 = 圆盘碰到栏线（圆心进 zone 外扩 r − 0.15），盒 = 长轴采样点进 zone。
+ */
+export function mazePoolMisses(
+  plans: ReadonlyMap<string, MazePlan>,
+  obs: readonly MldObstacle[],
+): { readonly id: string; readonly label: string; readonly x: number; readonly z: number }[] {
+  const out: { id: string; label: string; x: number; z: number }[] = []
+  for (const p of plans.values()) {
+    for (const o of obs) {
+      const pad = o.kind === 'circle' ? Math.max(0, o.r - 0.15) : 0
+      if (obstaclePoints(o).some(q => p.zones.slice(0, 3).some(z => inZone(z, q[0], q[1], pad)))) out.push({ id: p.id, label: o.label ?? '', x: o.x, z: o.z })
+    }
+  }
+  return out
+}
+
+let LAND_POOL: readonly MldObstacle[] | null = null
+
+/**
+ * 片区落笔现画、不在 spec.obstacles 里的结构碰撞（V2-E，纯数据）：魔术城堡岩壁盒、过山车陆上墩（两档同位，见 pierGap）。
+ * 运行时由同一批函数落笔，迷宫规划在 planQueueMazes 里预占同一份。装饰（手种树、园路路灯）反过来让迷宫：见 mazeYield。
+ */
+export function mazeLandPool(): readonly MldObstacle[] {
+  LAND_POOL ??= [magicCastleBox(), ...coasterPierObstacles()]
+  return LAND_POOL
+}
+
+let YIELD_ZONES: readonly MazeZone[] = []
+
+/** core/park.ts：片区落笔前先排好整园迷宫（与单测同一个 planQueueMazes 调用），落笔期间树 / 路灯按它让开；排完传 null。 */
+export function setMazeYield(plans: ReadonlyMap<string, MazePlan> | null): void {
+  YIELD_ZONES = plans ? [...plans.values()].flatMap(p => p.zones.slice(0, 3)) : []
+}
+
+/**
+ * 装饰（半径 r：树干 / 灯杆）压到迷宫本体 / 进口窄道 / 牌坊栏线（zones 前三块 = 栏线外扩 0.15 m）再留 0.2 m 内就不落笔。
+ * plans 缺省 = setMazeYield 登记的整园迷宫（运行时）；单测直接传 planQueueMazes 结果。
+ */
+export function mazeYield(x: number, z: number, r: number, plans?: ReadonlyMap<string, MazePlan>): boolean {
+  const zones = plans ? [...plans.values()].flatMap(p => p.zones.slice(0, 3)) : YIELD_ZONES
+  return zones.some(zn => inZone(zn, x, z, r + 0.2))
+}
+
+/** 迷宫规划底池：片区 spec.obstacles 去掉旧排队栏（旧栏由取代它的迷宫接手）。运行时与单测同用这一份。 */
+export function mazeSpecPool(specs: readonly { readonly obstacles: readonly MldObstacle[] }[]): MldObstacle[] {
+  return specs.flatMap(s => s.obstacles).filter(o => !legacyQueueId(o.label))
+}
+
+/**
+ * 给全部项目规划迷宫（大档先排，先到先占）。extra = 底池（mazeSpecPool：片区 spec.obstacles）；片区现画的岩壁 / 墩在函数内预占。
  * 先给还没排的项目入口留 4.5 m，自己排不满再缩到 2.2 m 重排一次。
  * 放不下（连 3 道 × 4.9 m 都摆不开）的项目不出现在结果里。
  */
@@ -569,15 +638,20 @@ export function planQueueMazes(
   opts: MazeOptions = {},
 ): Map<string, MazePlan> {
   // 彩车与城堡互动道具在迷宫之后挂载，选址时先给它们留出空间。
-  // 运行时片区落笔推进、不在 spec.obstacles 里的纯数据碰撞（惊声尖叫架脚 / 上客台 / 摆动包络、正门步行街摆件）这里预占同一份：单测池 = 运行时池。
+  // 运行时片区落笔推进、不在 spec.obstacles 里的纯数据碰撞（惊声尖叫架脚 / 上客台 / 摆动包络、正门步行街摆件、
+  // 过山车墩 / 魔术城堡岩壁）这里预占同一份：单测池 = 运行时池（手种树 / 路灯反过来让迷宫，mazeYield）。
   const rig = screamFlow.stationBox!
   extra = [
     ...extra,
+    ...mazeLandPool(),
     ...gameClaims().filter(o => o.label.startsWith('claim-parade')),
     ...screamRigObstacles(MLD_SITES.screamSwing.x, MLD_SITES.screamSwing.z, rig.rot ?? 0),
     ...PROMENADE_OBSTACLES,
     { kind: 'circle', x: CASTLE_BOOK[0], z: CASTLE_BOOK[1], r: 0.65, label: 'dream.castle:book' },
     { kind: 'circle', x: 228.87, z: -59.15, r: 0.65, label: 'dream.castle:photo' },
+    // 水枪大战场地（extras/watergun）：围栏外 1 m 外沿再让 3 m（watergun.test 落点口径：围合 / 排队离外沿 ≥ 3 m）。
+    // V2-E 门外支路通到北草坪后，水世界迷宫不许顺着新路伸到水枪门口。
+    { kind: 'box', x: WG_SITE.at[0], z: WG_SITE.at[1], hw: WG_SITE.L + 4, hd: WG_SITE.H + 4, rot: WG_SITE.rot, label: 'claim-watergun' },
   ]
   const out = new Map<string, MazePlan>()
   const list = attractions.filter(a => hasMaze(a) && (!opts.only || opts.only.includes(a.id)))

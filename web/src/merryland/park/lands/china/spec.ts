@@ -10,13 +10,13 @@
  *
  * 乘坐件时钟（疯狂秋千 / 极限旋转）也在这里：纯函数，build 的动画与 park.ts 的尖叫触发共用，画面与声音同拍。
  */
-import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SITES, localToWorld, wallBox, type MldObstacle, type MldSite } from '../../../contract.ts'
+import { MLD_CHINA_SHOPS, MLD_PARK, MLD_SHOTS_ALL, MLD_SITES, localToWorld, wallBox, type MldObstacle, type MldSite } from '../../../contract.ts'
 import { MLD_LAND_PALETTE } from '../../style/palette.ts'
 import type { XZ } from '../../survey.ts'
 import { P, Pline } from '../../plan.ts'
 import { fillRoadBeats } from '../beats.ts'
 import { rideHeightK } from '../../life/ride-phase.ts'
-import { queueRailObstacles, queueSnake, unitOf, type QueueGroup } from '../queues.ts'
+import { queueAt, queueRailObstacles, queueSnake, unitOf, type QueueGroup } from '../queues.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
 const CG = MLD_PARK.chinaGate
@@ -451,6 +451,63 @@ export const CHINA_LAYOUT = {
     { kind: 'long-bed', at: P(124.0, 186.0), yaw: HALF },
   ] as readonly ChinaProp[],
 } as const
+
+/** 机位视线走廊（机位 → 落点前方 14 m，近宽 3.5 m、每米外扩 0.3 m）：手种树不进。 */
+export function inShotCorridor(x: number, z: number): boolean {
+  for (const s of MLD_SHOTS_ALL) {
+    const back = s.boom * Math.cos(s.pitch)
+    const fx = -Math.sin(s.yaw)
+    const fz = -Math.cos(s.yaw)
+    const vx = x - (s.x - fx * back)
+    const vz = z - (s.z - fz * back)
+    const along = vx * fx + vz * fz
+    if (along < -3 || along > back + 14) continue
+    if (Math.abs(vx * fz - vz * fx) < 3.5 + Math.max(0, along) * 0.3) return true
+  }
+  return false
+}
+
+/**
+ * 民俗广场树位（R3b 手种，纯数据：china/build.ts 照此种树池，压到排队迷宫的那棵不种 —— dress/queue-maze mazeYield）：
+ * 广场外沿 5 株（让开南侧园路 / 木马队列口与东出口）+ #150 前庭带南侧行道树（10 m 一株）；
+ * 让开秋千甩幅（≤ 9 m）、排队区、伞位、机位视线。
+ */
+/** 民俗广场树池外圈半径（让迷宫按它算）。 */
+export const FOLK_TREE_PIT_R = 0.85
+
+export function folkTreeSpots(): { readonly x: number; readonly z: number; readonly s: number; readonly rot: number }[] {
+  const s = MLD_SITES.folkPlaza
+  const sw = MLD_SITES.swing
+  const ring = [45, 135, 180, 225, 270].map((deg): XZ => [s.x + Math.sin((deg / 180) * PI) * 21.8, s.z + Math.cos((deg / 180) * PI) * 21.8])
+  const lane: XZ[] = []
+  for (const l of FOLK_PAVE.lines) {
+    const off = l.half - 0.8
+    let acc = 4
+    for (let i = 0; i + 1 < l.line.length; i++) {
+      const [ax, az] = l.line[i]
+      const [cx, cz] = l.line[i + 1]
+      const len = Math.hypot(cx - ax, cz - az)
+      const tx = (cx - ax) / len
+      const tz = (cz - az) / len
+      // 左法向 (−tz, tx)：#150 此段自西向东，指向南侧（背离广场）
+      for (; acc < len; acc += 10) lane.push([ax + tx * acc - tz * off, az + tz * acc + tx * off])
+      acc -= len
+    }
+  }
+  const queues = (Object.keys(CHINA_QUEUES) as ChinaQueueId[]).map(id => {
+    const g = CHINA_QUEUES[id]
+    const [x, z] = queueAt(g, (g.s0 + g.s1) / 2, (g.rails[0] + g.rails[g.rails.length - 1]) / 2)
+    return { x, z, r: (g.s1 - g.s0) / 2 + 3 }
+  })
+  const parasols = CHINA_LAYOUT.props.filter(p => p.kind === 'parasol').map(p => p.at)
+  const ok = ([x, z]: XZ): boolean =>
+    Math.hypot(x - sw.x, z - sw.z) >= 12.5 &&
+    !queues.some(q => Math.hypot(x - q.x, z - q.z) < q.r) &&
+    !parasols.some(([px, pz]) => Math.hypot(x - px, z - pz) < 4) &&
+    !inShotCorridor(x, z)
+  const keep = [...ring.filter(ok), ...lane.filter(p => Math.hypot(p[0] - s.x, p[1] - s.z) > s.r + 3 && ok(p))]
+  return keep.map(([x, z], n) => ({ x, z, s: 1.0 + ((n * 7) % 5) * 0.05, rot: n * 1.37 }))
+}
 
 const PROP_RADIUS: Readonly<Record<ChinaProp['kind'], number>> = {
   parasol: 1.1, kiosk: 1.7, lion: 0.85, 'gate-lantern': 0.22, 'long-bed': 0,

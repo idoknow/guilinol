@@ -11,12 +11,12 @@
  *   桌面 = 立柱 + 上横杆 + 下护板（每段 ≤ 2.5 m，36 △）；移动 = 同向段合并成一根横杆 + 转折处立柱。碰撞两档一致。
  */
 import type { MldObstacle } from '../../contract.ts'
-import type { AttractionSpec, MldTier, PathQuery } from '../core/types.ts'
+import type { LandSpec, MldTier, PathQuery } from '../core/types.ts'
 import { GOLD, WHITE, glow, hip, place, shade, sign, signH, win, type ParkBuild, type Place, type SolidGroup } from '../kits/legacy.ts'
 import { QUEUE_STYLE, deferQueueLanes, flushQueueLanes, type QueueTheme } from '../kits/props.ts'
 import {
-  ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_POST_STEP_M, MAZE_RAIL_H_M, inZone, mazeFloorY, mazeObstacles, planQueueMazes,
-  type MazePlan, type MazeRail,
+  ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_POST_STEP_M, MAZE_RAIL_H_M, inZone, mazeFloorY, mazeObstacles, mazePoolMisses, mazeSpecPool, obstaclePoints,
+  planQueueMazes, type MazePlan, type MazeRail,
 } from './queue-maze.ts'
 import type { XZ } from '../survey.ts'
 import { gaugeLine, legacyQueueId, mazeSign } from './queue-signs.ts'
@@ -32,21 +32,6 @@ export function beginQueueMazes(): void {
 }
 
 /** 障碍沿长轴的采样点（盒取中线 5 点，圆取圆心）。 */
-function obstaclePoints(o: MldObstacle): XZ[] {
-  if (o.kind === 'circle') return [[o.x, o.z]]
-  const c = Math.cos(o.rot ?? 0)
-  const s = Math.sin(o.rot ?? 0)
-  // 盒局部 x = (cos, -sin)、z = (sin, cos)（与 inZone 同号）
-  const long = o.hd >= o.hw
-  const h = long ? o.hd : o.hw
-  const out: XZ[] = []
-  for (let i = 0; i <= 4; i++) {
-    const t = -h + (i * 2 * h) / 4
-    out.push(long ? [o.x + s * t, o.z + c * t] : [o.x + c * t, o.z - s * t])
-  }
-  return out
-}
-
 function clashes(plans: ReadonlyMap<string, MazePlan>, obs: readonly MldObstacle[]): boolean {
   for (const p of plans.values()) {
     for (const o of obs) {
@@ -66,11 +51,14 @@ export interface ParkMazes {
 /**
  * 片区构建后、种树 / 路边带之前调用：按当前占地 / 入口 / 碰撞规划迷宫，
  * 被迷宫取代的旧排队栏碰撞移出 b.extra、旧栏不补画；没排上的项目旧栏照画。
+ * first = 片区落笔前已排好的同一份结果（core/park.ts，树 / 路灯按它让开），缺省现排。
  */
-export function planParkMazes(b: ParkBuild, attractions: readonly AttractionSpec[], paths: PathQuery): ParkMazes {
+export function planParkMazes(b: ParkBuild, specs: readonly LandSpec[], paths: PathQuery, first?: Map<string, MazePlan>): ParkMazes {
   const t0 = performance.now()
-  const base = b.extra.filter(o => !legacyQueueId(o.label))
-  let plans = planQueueMazes(attractions, paths, base)
+  const attractions = specs.flatMap(l => l.attractions)
+  // V2-E 迷宫框统一：底池 = 片区 spec.obstacles（单测同一份）；城堡岩壁 / 过山车墩由 planQueueMazes 预占同款纯数据，树 / 路灯让迷宫。
+  const base = mazeSpecPool(specs)
+  let plans = first ?? planQueueMazes(attractions, paths, base)
   // 没排上迷宫的项目旧栏还在：新迷宫压到它们就带着这些旧栏重排（最多两轮）。
   for (let round = 0; round < 2; round++) {
     const kept = b.extra.filter(o => {
@@ -93,6 +81,10 @@ export function planParkMazes(b: ParkBuild, attractions: readonly AttractionSpec
       bb[3] = Math.max(bb[3], z)
     }
     boxes.set(id, bb)
+  }
+  // 底池以外、片区落笔现画的碰撞压到迷宫 = 单测池漏项（单测框 ≠ 运行时框）：报错，verify 当 console 失败。
+  for (const m of mazePoolMisses(plans, b.extra.filter(o => !legacyQueueId(o.label)))) {
+    console.error(`[merryland] maze-pool-miss ${m.id} ← ${m.label} (${m.x.toFixed(1)}, ${m.z.toFixed(1)})`)
   }
   const keep = b.extra.filter(o => {
     const id = legacyQueueId(o.label)

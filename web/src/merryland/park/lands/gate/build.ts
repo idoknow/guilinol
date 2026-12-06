@@ -14,7 +14,8 @@ import { PATTERN_INDEX, type LegacyLandAdapter } from '../../core/types.ts'
 import { octRoof, paintRoof, polyShape, type RoofPaint } from '../../kits/chinese.ts'
 import { WALL_ASHLAR, atlasGeo, contactShadow, createBus, crenelWall, place, type BusModel, type Kit, type ParkBuild, type Place, type XZ } from '../../kits/legacy.ts'
 import { PROP_COLORS, balloonStall, bench, flagPole, flowerbed, kiosk, lampPost, mapBoard, parasol, queueLanes, signpost } from '../../kits/props.ts'
-import { GATE_LAYOUT, GATE_QUEUE, GATE_QUEUE_YAW, GATE_SPEC, MASCOT_ROCK_K, gateRoadPoint } from './spec.ts'
+import { FENCE_TREE_RING_R, GATE_LAYOUT, GATE_QUEUE, GATE_QUEUE_YAW, GATE_SPEC, MASCOT_ROCK_K, fenceTreeSpots, gateRoadPoint } from './spec.ts'
+import { mazeYield } from '../../dress/queue-maze.ts'
 import { PROMENADE_CLEAR, PROMENADE_LAYOUT, PROMENADE_OBSTACLES } from './promenade.ts'
 
 const VERMILION = 0xb3231e
@@ -401,13 +402,12 @@ function fencePlanting(b: ParkBuild, a: XZ, c: XZ, side: number): void {
     const [x, z] = at(t, 0.75)
     b.trees.bush.push({ x, z, s: 0.62, rot: t * 0.9, tint: 1, color: BED_GREEN[Math.floor(t) % 3] })
   }
-  // 行道树（离墙 4.3 m，间距 6 m）
-  for (let t = t0 + 1.5; t < t1; t += 6) {
-    const [x, z] = at(t, 4.3)
-    const s = 0.95 + ((t * 13) % 7) * 0.02
-    b.trees.round.push({ x, z, s, rot: t, tint: 0.95 })
+  // 行道树（离墙 4.3 m，间距 6 m；树位纯数据，树池压到排队迷宫就不种）
+  for (const { x, z, s, rot } of fenceTreeSpots(a, c, side)) {
+    if (mazeYield(x, z, FENCE_TREE_RING_R)) continue
+    b.trees.round.push({ x, z, s, rot, tint: 0.95 })
     b.extra.push({ kind: 'circle', x, z, r: 0.28 * s, label: 'tree' })
-    k.cyl(0xb8b0a0, 0.75, 0.75, 0.14, 8, x, 0, z)
+    k.cyl(0xb8b0a0, FENCE_TREE_RING_R, FENCE_TREE_RING_R, 0.14, 8, x, 0, z)
   }
 }
 
