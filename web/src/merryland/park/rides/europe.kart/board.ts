@@ -4,9 +4,14 @@
  * - 计时牌：挂在控制塔 KART_TOWER 西立面（迎着北直道开过来的车），黑底琥珀点阵：
  *     顶排五盏起跑灯（红灯逐盏亮、灯灭转绿闪一下）
  *     一行「圈 n/N」、一行「第 n 名」（汉字点阵静态只建亮点；数字 5×7 全点阵，暗点当底纹）
- * - 蓄力条：玩家车头罩上方一排 6 格，漂移时按蓄力逐格亮，蓄满白闪一下（不做粒子），冲刺时全亮。
+ * - 蓄力条：一排 6 格，漂移时按蓄力逐格亮，蓄满白闪一下（不做粒子），冲刺时全亮。
  *   只画亮着的格（无底板、无暗格）：这个位置车身上什么都没有、第一人称也看不到车身，
  *   常驻的暗底板 + 暗格就是「车头前悬着一根棕木条」（12-05 修，见 PLAN.md「悬空木条」）。
+ *   锚点（12-06，PLAN.md「亮格锚视线」）：玩家第一人称 = 本帧渲染相机的视线（相机局部系前 POD_FWD、下 POD_DOWN，
+ *   沿相机右向量横排，屏上位置恒定，发夹弯不再出画）；环绕机位 / 没有相机 = 照旧挂车头仪表位（车局部 POD_Y / POD_Z）。
+ *   相机：牌网格 onBeforeRender 记下主画面那台（渲染目标为空 + 透视相机，倒影 / 阴影 pass 不算），
+ *   插件 step 时读它此刻的 matrixWorld——宿主 park.step 里乘坐相机（ride.update）先于插件（mods.step）、两者都先于 render，
+ *   所以读到的就是这一帧要画的相机位姿，不落后一帧。
  * 不在本项目乘坐时整张隐藏（插件 step 管）。三角数 ≈ 0.55k（两档同一份）。
  */
 import * as THREE from 'three'
@@ -32,9 +37,31 @@ const POD_HOT = 0xff6a20
 const POD_FULL = 0xfff3c4
 /** 蓄力格数（只画亮着的格；不亮的格塌成零面积）。 */
 export const POD_N = 6
-/** 蓄力条在车身局部的高度 / 前后（车头仪表位）。 */
+/** 蓄力条在车身局部的高度 / 前后（车头仪表位；环绕机位 / 没有相机时用）。 */
 const POD_Y = 0.62
 const POD_Z = 0.95
+/** 格距 / 格宽 / 格高（米，两种锚点同一口径：6 格共宽 0.24 m）。 */
+export const POD_GAP = 0.041
+export const POD_W = 0.032
+export const POD_H = 0.03
+/**
+ * 第一人称锚点（相机局部系，米）：视线前方 POD_FWD、往下 POD_DOWN。
+ * 取值 = 改前车头仪表位在直道上的相机系坐标（眼前 0.91 m、低 0.33 m，座位视线俯 0.06 rad → 前 0.93 / 下 0.275，
+ * 屏上中线下方约 16.5°）：直道上与改前同屏位、同大小，只是弯里不再跟着车头甩出画。
+ */
+export const POD_FWD = 0.93
+export const POD_DOWN = 0.275
+/**
+ * 相机离玩家车底盘点（车局部原点、地面 + 0.045 m）不到这么远 = 第一人称（眼位 ≈ 0.95 m 高）。
+ * 环绕机位 orbitM = 6 m，但大角度仰视贴地抬高时水平距离只剩 6·cos(pitch)（pitch 1.2 ≈ 2.2 m），所以取 1.8 不取 3。
+ */
+export const POD_FP_M = 1.8
+/** 亮格两三角 6 个角相对中心的半宽 / 半高符号（quadAt 与 podViewQuad 共用，免得每帧分配）。 */
+const QUAD_L = [[-1, 1], [-1, -1], [1, 1], [-1, -1], [1, -1], [1, 1]] as const
+const _e = new THREE.Vector3()
+const _r = new THREE.Vector3()
+const _u = new THREE.Vector3()
+const _f = new THREE.Vector3()
 
 const G_QUAN = [
   '###########',
@@ -106,11 +133,96 @@ export interface BoardShow {
   readonly boost: boolean
 }
 
+/** 本帧渲染相机，换算到牌网格局部系（= 园区根局部系，与 quadAt 写的坐标同系）：眼位 e，右 r / 上 u / 前 f 三个单位向量。 */
+export interface PodView {
+  ex: number
+  ey: number
+  ez: number
+  rx: number
+  ry: number
+  rz: number
+  ux: number
+  uy: number
+  uz: number
+  fx: number
+  fy: number
+  fz: number
+}
+
+export const podView = (): PodView => ({ ex: 0, ey: 0, ez: 0, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, fx: 0, fy: 0, fz: -1 })
+
+/** 蓄力条此刻挂在哪：off = 收起；car = 车头仪表位（环绕 / 没相机）；view = 第一人称视线。 */
+export type PodMode = 'off' | 'car' | 'view'
+
+/**
+ * 相机世界矩阵 → 牌网格局部系：e = 相机世界位置 × inv；r / u / f = matrixWorld 第 0 / 1 / −2 列经 inv 转方向后归一。
+ * inv = 牌网格 matrixWorld 的逆（null = 牌网格就在世界原点）。不分配（模块级暂存）。
+ */
+export function viewFromCamera(cam: THREE.Camera, inv: THREE.Matrix4 | null, out: PodView): PodView {
+  const m = cam.matrixWorld
+  _e.setFromMatrixPosition(m)
+  _r.setFromMatrixColumn(m, 0)
+  _u.setFromMatrixColumn(m, 1)
+  _f.setFromMatrixColumn(m, 2).negate()
+  if (inv) {
+    _e.applyMatrix4(inv)
+    _r.transformDirection(inv)
+    _u.transformDirection(inv)
+    _f.transformDirection(inv)
+  } else {
+    _r.normalize()
+    _u.normalize()
+    _f.normalize()
+  }
+  out.ex = _e.x
+  out.ey = _e.y
+  out.ez = _e.z
+  out.rx = _r.x
+  out.ry = _r.y
+  out.rz = _r.z
+  out.ux = _u.x
+  out.uy = _u.y
+  out.uz = _u.z
+  out.fx = _f.x
+  out.fy = _f.y
+  out.fz = _f.z
+  return out
+}
+
+/**
+ * 第一人称第 i 格（0..POD_N−1）的 6 个顶点写进 P[v0·3 …]：
+ * 中心 = e + f·POD_FWD − u·POD_DOWN + r·(i − (POD_N−1)/2)·POD_GAP；宽 POD_W 沿 r、高 POD_H 沿 u；角序同 quadAt（DoubleSide 不管绕序）。纯函数。
+ */
+export function podViewQuad(P: Float32Array, v0: number, i: number, v: PodView): void {
+  const sx = (i - (POD_N - 1) / 2) * POD_GAP
+  const cx = v.ex + v.fx * POD_FWD - v.ux * POD_DOWN + v.rx * sx
+  const cy = v.ey + v.fy * POD_FWD - v.uy * POD_DOWN + v.ry * sx
+  const cz = v.ez + v.fz * POD_FWD - v.uz * POD_DOWN + v.rz * sx
+  const hw = POD_W / 2
+  const hh = POD_H / 2
+  for (let k = 0; k < 6; k++) {
+    const dx = QUAD_L[k][0] * hw
+    const dy = QUAD_L[k][1] * hh
+    const o = (v0 + k) * 3
+    P[o] = cx + v.rx * dx + v.ux * dy
+    P[o + 1] = cy + v.ry * dx + v.uy * dy
+    P[o + 2] = cz + v.rz * dx + v.uz * dy
+  }
+}
+
 export interface Board {
   readonly mesh: THREE.Mesh | null
   readonly tri: number
-  /** show = null：只留牌（灯灭、数字清空）；pose = 玩家车位姿（kart 局部），null = 蓄力条收起。 */
-  update(show: BoardShow | null, pose: KartPose | null, t: number): void
+  /** 上一次 update 后蓄力条挂在哪（截图探针 / 单测读）。 */
+  readonly pod: PodMode
+  /**
+   * show = null：只留牌（灯灭、数字清空）；pose = 玩家车位姿（kart 局部），null = 蓄力条收起；
+   * view = 本帧渲染相机（board.view() 给），null / 缺省 = 不用视线锚（照旧挂车头）。
+   * 漂移亮格：view 非空且相机离车底盘 < POD_FP_M（第一人称）→ 视线锚；否则车头仪表位。收起条件与改前一致。
+   */
+  update(show: BoardShow | null, pose: KartPose | null, t: number, view?: PodView | null): void
+  /** 主画面相机此刻的位姿（牌网格局部系，复用同一个对象）；还没画过一帧主画面 = null。 */
+  view(): PodView | null
   dispose(): void
 }
 
@@ -179,7 +291,7 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   const tri = Math.round(total / 3)
 
   const g = bucket.build()
-  if (!g) return { mesh: null, tri: 0, update() {}, dispose() {} }
+  if (!g) return { mesh: null, tri: 0, pod: 'off', update() {}, view: () => null, dispose() {} }
   // 包围球罩住整个场地（蓄力条跟着车满场跑）
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, gy + 2, cz), 48)
   const pos = g.attributes.position as THREE.BufferAttribute
@@ -195,6 +307,13 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   mesh.matrixAutoUpdate = false
   mesh.castShadow = false
   mesh.visible = false
+  let pod: PodMode = 'off'
+  let liveCam: THREE.Camera | null = null
+  const inv = new THREE.Matrix4()
+  const live = podView()
+  mesh.onBeforeRender = (renderer, _scene, camera) => {
+    if (renderer.getRenderTarget() === null && (camera as THREE.PerspectiveCamera).isPerspectiveCamera) liveCam = camera
+  }
 
   const tmp = new THREE.Color()
   const P = pos.array as Float32Array
@@ -222,26 +341,22 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   }
   // 蓄力条几何：车局部 (lx, ly, lz) → 世界；面朝车手（DoubleSide 不管绕序）
   let podUp = false
-  const quadAt = (v0: number, p: KartPose, lx: number, ly: number, lz: number, w: number, h: number) => {
+  const quadAt = (v0: number, p: KartPose, bx: number, by: number, bz: number, lx: number, ly: number, lz: number, w: number, h: number) => {
     const s = Math.sin(p.yaw)
     const c = Math.cos(p.yaw)
     const cr = Math.cos(p.roll)
     const sr = Math.sin(p.roll)
-    const bx = cx + p.x
-    const bz = cz + p.z
-    const by = groundHeight(bx, bz) + 0.045
     // 车局部 +x（横）→ 世界 (c, 0, −s)，+z（前）→ (s, 0, c)；侧倾只转横向
-    const corner = (dx: number, dy: number, o: number) => {
-      const X = lx + dx
-      const Y = ly + dy
+    const hw = w / 2
+    const hh = h / 2
+    for (let i = 0; i < 6; i++) {
+      const X = lx + QUAD_L[i][0] * hw
+      const Y = ly + QUAD_L[i][1] * hh
+      const o = (v0 + i) * 3
       P[o] = bx + X * cr * c + lz * s
       P[o + 1] = by + Y + X * sr
       P[o + 2] = bz - X * cr * s + lz * c
     }
-    const hw = w / 2
-    const hh = h / 2
-    const L = [[-hw, hh], [-hw, -hh], [hw, hh], [-hw, -hh], [hw, -hh], [hw, hh]] as const
-    for (let i = 0; i < 6; i++) corner(L[i][0], L[i][1], (v0 + i) * 3)
   }
   const collapse = (v0 = pod0, v1 = total) => {
     for (let v = v0; v < v1; v++) {
@@ -255,7 +370,15 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
   return {
     mesh,
     tri,
-    update(show, pose, t) {
+    get pod() {
+      return pod
+    },
+    view() {
+      if (!liveCam) return null
+      inv.copy(mesh.matrixWorld).invert()
+      return viewFromCamera(liveCam, inv, live)
+    },
+    update(show, pose, t, view = null) {
       dirty0 = Infinity
       dirty1 = -1
       const lit = show ? show.lit : 0
@@ -265,6 +388,10 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
       digit(dRank, show ? show.rank : -1)
       if (show && pose && (show.drift || show.flash || show.boost)) {
         // 车头仪表位：眼前 0.9 m、低 0.33 m，6 格共宽 0.24 m（约 15° 视角），落在提示条上方不挡路；只画亮格
+        const bx = cx + pose.x
+        const bz = cz + pose.z
+        const by = groundHeight(bx, bz) + 0.045
+        const fp = view !== null && Math.hypot(view.ex - bx, view.ey - by, view.ez - bz) < POD_FP_M
         const n = show.boost || show.flash ? POD_N : Math.floor(show.charge * POD_N + 1e-6)
         const blink = Math.floor(t / 0.08) % 2 === 0
         for (let i = 0; i < POD_N; i++) {
@@ -273,19 +400,24 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
             collapse(v0, v0 + 6)
             continue
           }
-          quadAt(v0, pose, (i - (POD_N - 1) / 2) * 0.041, POD_Y, POD_Z, 0.032, 0.03)
+          if (fp && view) podViewQuad(P, v0, i, view)
+          else quadAt(v0, pose, bx, by, bz, (i - (POD_N - 1) / 2) * POD_GAP, POD_Y, POD_Z, POD_W, POD_H)
           fill(v0, v0 + 6, show.boost ? POD_FULL : show.flash ? (blink ? POD_FULL : POD_ON) : n >= POD_N ? POD_HOT : POD_ON)
         }
         pos.clearUpdateRanges()
         pos.addUpdateRange(pod0 * 3, (total - pod0) * 3)
         pos.needsUpdate = true
         podUp = true
-      } else if (podUp) {
-        collapse()
-        pos.clearUpdateRanges()
-        pos.addUpdateRange(pod0 * 3, (total - pod0) * 3)
-        pos.needsUpdate = true
-        podUp = false
+        pod = fp ? 'view' : 'car'
+      } else {
+        if (podUp) {
+          collapse()
+          pos.clearUpdateRanges()
+          pos.addUpdateRange(pod0 * 3, (total - pod0) * 3)
+          pos.needsUpdate = true
+          podUp = false
+        }
+        pod = 'off'
       }
       if (dirty1 > dirty0) {
         col.clearUpdateRanges()
@@ -294,6 +426,8 @@ export function createBoard(ctx: Pick<ModCtx, 'toon'>): Board {
       }
     },
     dispose() {
+      liveCam = null
+      mesh.onBeforeRender = () => {}
       g.dispose()
     },
   }
