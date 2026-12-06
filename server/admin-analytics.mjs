@@ -1,5 +1,6 @@
 import {firstVisit,isSessionMetric,partitions,sessionSeries,sessionTotals,weighted,membership} from './day-summary.mjs'
 import {metrics} from './telemetry.mjs'
+import {loopMetrics} from './admin-loop.mjs'
 
 const dimensions={region:'region',city:'city',isp:'isp',device:'device',gpu:'gpu',build:'build',mode:'mode'}
 for(const name of ['os','browser','language','referrer'])dimensions[name]=`context->>'${name}'`
@@ -101,6 +102,10 @@ export async function analytics(pool,path,params){
   if(path==='admin/errors')return json(await rows(`SELECT fields->>'errorKind' AS kind,fields->>'signature' AS signature,build,
     sum((fields->>'count')::int) AS count,count(distinct session) AS sessions,min(received) AS first,max(received) AS last
     FROM perf_event WHERE ${range} AND kind='error' AND fields ? 'signature' GROUP BY 1,2,3 ORDER BY count DESC LIMIT 50`))
+  if(path==='admin/funnel'&&params.get('view')==='loop'){
+    const data=await loopMetrics(rows,params,start,end)
+    return data?json(data):invalid()
+  }
   if(path==='admin/funnel'&&params.get('view')==='play'){
     const data=await playFunnel(rows,params,start,end)
     return data?json(data):invalid()

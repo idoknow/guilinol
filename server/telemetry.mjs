@@ -6,7 +6,7 @@ const numeric = 'cores memory width height dpr rtt downlink ms dns tcp tls ttfb 
 const sessionKeys=['total','visible','grids','teleports','mapOpens',...['walk','menu','fly','drive','map'].flatMap(m=>[m+'Meters',m+'Seconds'])]
 // 分系统耗时 p95（perf-budget §4.2），顺序同 web/src/system-times.ts。
 export const systemKeys=['input','player','physics','traffic','gameplay','npc','camera','stream','env','render','ui','main']
-numeric.push(...sessionKeys,...systemKeys,'returnVisit','maxTextureSize','webgl2','lcp','inp','cls','fcp')
+numeric.push(...sessionKeys,...systemKeys,'returnVisit','maxTextureSize','webgl2','lcp','inp','cls','fcp','n','soup','sec')
 const labels = {vid:/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,firstDay:/^\d{4}-\d\d-\d\d$/,language:/^[a-z]{2,8}$/,referrer:/^(direct|internal|social|search|other)$/,
   signature:/^[a-f0-9]{8}$/,message:/^\P{C}{1,160}$/u,stack:/^(?:user-script:)?[\w.-]{1,60}:\d{1,7}:\d{1,7}(?:\|(?:user-script:)?[\w.-]{1,60}:\d{1,7}:\d{1,7}){0,4}$/,errorKind:/^(error|rejection|webgl|chunk|script)$/,step:/^(manifestReady|landmarkReady|firstChunk|firstMove|firstBoard|firstJob|firstMissionDone|firstSpend|loginOpen|loginSuccess|feedbackOpen|feedbackSuccess)$/,source:/^probe$/,node:/^(cn-gz-tencent-02|cn-sh-tencent-01)$/,target:/^(home|manifest|chunk[1-5]|health)$/,cfCache:/^(|HIT|MISS|BYPASS|EXPIRED|STALE|UPDATING|REVALIDATED|DYNAMIC)$/,device:/^(desktop|mobile)$/,os:/^(Android|iPhone|iPad|Windows|Mac OS X|Linux|other)$/i,browser:/^(Edg|Firefox|Chrome|Safari|other)$/,
   playMode:/^(tour|solo)$/,mode:/^(menu|walk|fly|map|drive)$/,grid:/^(|-?\d{1,6},-?\d{1,6})$/,category:/^(manifest|landmark|chunk|basis|other)$/,
@@ -16,7 +16,9 @@ const labels = {vid:/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-
   // 身份（IDOK-835）：必须在这里放行，否则登录玩家带 uid/nick/device_fp 的整批遥测会被 400 丢掉。
   uid:/^[0-9a-zA-Z-]{1,40}$/,nick:/^\P{C}{1,40}$/u,device_fp:/^[0-9a-zA-Z_-]{1,64}$/,
   phase:/^[a-zA-Z]{1,16}$/,
-  kind:/^(entryStall|firstFrame|playable|navigation|window|chunk|teleport|switch|mapOpen|resource|api|contextLost|error|probe|session|vitals|retry|failure|funnel|collisionTimeout|systems)$/}
+  // 玩法循环（IDOK-938）
+  line:/^(noodle|errand|taxi|race)$/,mission:/^[a-z0-9-]{1,32}$/,outcome:/^(start|done|fail|abandon)$/,reason:/^(timeout|spill|brake|crash|user|other)$/,
+  kind:/^(entryStall|firstFrame|playable|navigation|window|chunk|teleport|switch|mapOpen|resource|api|contextLost|error|probe|session|vitals|retry|failure|funnel|collisionTimeout|systems|mission)$/}
 const contextKeys = new Set('vid firstDay returnVisit language referrer maxTextureSize webgl2 source node device os browser cores memory width height dpr effectiveType rtt downlink quality build world gpu ua uid nick device_fp'.split(' '))
 function valid(fields,context) {
   return fields && typeof fields==='object' && !Array.isArray(fields) && Object.entries(fields).every(([k,v])=>
@@ -31,6 +33,7 @@ const eventFields = {
   window:['fps','frameP95','longFrames','calls','triangles','geometries','textures','chunks','heap'],
   systems:systemKeys,
   entryStall:['ms','total','phase'],
+  mission:['outcome','line','mission','n','ms','reason','soup','sec'],
   api:['ms','api'],error:['count','signature','errorKind','message','stack'],contextLost:['count']
 }
 for(const kind of ['firstFrame','playable','chunk','teleport','switch','mapOpen'])eventFields[kind]=['ms']

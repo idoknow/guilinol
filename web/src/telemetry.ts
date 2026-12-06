@@ -69,8 +69,8 @@ export function operation(kind: string, start: number, completed=true) {
 
 // 进城阶段（IDOK-495）和新手漏斗玩法步骤（IDOK-939）独立成批：旧后端不认识新 step 时只拒收这一批。
 const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk', 'firstMove', 'firstBoard', 'firstJob', 'firstMissionDone', 'firstSpend'])
-// 分系统耗时（kind=systems，perf-budget §4.2）也单独成批：后端未上线时只丢这一批。
-const batchGroup = (event: Fields) => isLoadingFunnel(event) ? 1 : event.kind === 'systems' ? 2 : 0
+// 分系统耗时（kind=systems，perf-budget §4.2）和玩法循环（kind=mission，IDOK-938）也各自单独成批：后端未上线时只丢这一批。
+const batchGroup = (event: Fields) => isLoadingFunnel(event) ? 1 : event.kind === 'systems' ? 2 : event.kind === 'mission' ? 3 : 0
 const isLoadingFunnel = (event: Fields) =>
   event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
 
@@ -89,7 +89,7 @@ function flush() {
   // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
   // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
   // 身份不同的行也分开成批：同一批只能有一份 context，否则会跨账号串数据。
-  for (const group of [0, 1, 2]) {
+  for (const group of [0, 1, 2, 3]) {
     while (true) {
       const indices: number[] = []
       const rows: Fields[] = []

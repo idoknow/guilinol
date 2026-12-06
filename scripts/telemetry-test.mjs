@@ -191,6 +191,11 @@ test('anonymous session context and event schemas',()=>{
     {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190},
     ...['firstMove','firstBoard','firstJob','firstMissionDone','firstSpend'].map((step,i)=>({kind:'funnel',step,ms:5000+i*1000,mode:'walk',grid:'1,2'}))]
   assert.ok(validate({...batch(),context,rows}))
+  // 玩法循环（IDOK-938）
+  assert.ok(validate({...batch(),context,rows:[{kind:'mission',outcome:'start',line:'noodle',mission:'noodle-03',n:1,ms:5000,mode:'drive',grid:'1,2'},
+    {kind:'mission',outcome:'fail',line:'noodle',mission:'noodle-03',n:1,ms:9000,reason:'brake',soup:0,sec:4}]}))
+  for(const bad of [{outcome:'win'},{line:'fishing'},{reason:'admin@example.test'},{mission:'Noodle 3'},{soup:-1}])
+    assert.equal(validate({...batch(),context,rows:[{kind:'mission',outcome:'done',line:'noodle',mission:'noodle-03',n:1,ms:1,...bad}]}),false)
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))
   const error={kind:'error',count:1,errorKind:'error',signature:'deadbeef'}
   assert.ok(validate({...batch(),context,rows:[{...error,message:'TypeError: 无法读取 x',stack:'main-a1.js:1:2|stream-b.js:30:4'}]}))

@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：浏览器性能遥测的上报格式、隐私口径、服务端存储与管理员统计接口。
-> 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`web/src/play-funnel.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`、`web/src/admin-funnel.ts`
+> 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`web/src/play-funnel.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`、`web/src/admin-funnel.ts`、`web/src/mission-telemetry.ts`、`server/admin-loop.mjs`、`web/src/admin-loop.ts`
 > 最后核对：2026-12-06
 
 浏览器向同源的 `POST /api/t` 发送 JSON。默认全量采样，构建时通过 `VITE_TELEMETRY_SAMPLE_RATE` 设为 0–1。会话标识是每次打开页面生成的 UUID。每 30 秒发送一次，切到后台或离开页面时补发。单批 UTF-8 正文上限 3900 B，服务端流式拒绝超过 4096 B 的请求。每个来源 IP 每分钟最多 90 批。成功返回 204，格式错误返回 400，跨域返回 403，超限返回 413 或 429。
@@ -60,6 +60,7 @@
 | failure / retry | 每次失败或重试一条，category 为 chunk/landmark/manifest。主动取消加载不计失败。 |
 | error | count、errorKind（error/rejection/webgl/chunk/script；script 为跨域脚本的无详情错误）及 8 位十六进制 signature。签名只使用文件名和行号。可选 message（≤160 字符，去掉查询串和邮箱）与 stack（前 5 帧 `文件:行:列`，以 `|` 分隔），IDOK-627。没有来源位置时，同种错误合并为一组。 |
 | funnel | step 为 manifestReady/landmarkReady/firstChunk/firstMove/firstBoard/firstJob/firstMissionDone/firstSpend/loginOpen/loginSuccess/feedbackOpen/feedbackSuccess。first* 五步见下文「新手漏斗」。前三步是进城加载阶段（IDOK-495），独立成批上报（防灰度期旧后端拒收整批连累其它指标），每会话各报一次并带 ms（页面打开起的 performance.now()，取整）：manifestReady 为 manifest.json 下载并解析完成；landmarkReady 为总览山水就绪且目标视角近处必需的碰撞地标已挂载（无待等地标时于首轮近景筛选确认 0 待等后触发）；firstChunk 为首个 .glc 瓦片挂进场景，与该会话第一条 chunk 事件同一时刻。登录、反馈步骤不带 ms。首次可操作复用 playable 事件：当前角色或相机位置的内圈瓦片与近处碰撞地标就绪、进城遮罩放行且画面在跑时记录（若个别内圈边缘瓦片持续失败退避，于 #boot 收起满 8 s 且已有瓦片挂载时兜底记录，避免永久阻塞预热与弱网恢复），不再等完整视野半径的外圈瓦片。 |
+| mission | 玩法循环：outcome/line/mission/n/ms，结束行另带 reason/soup/sec，见下文「玩法循环」。单独成批上报 |
 
 ## 新手漏斗
 
@@ -80,6 +81,35 @@
 
 管理页 `/admin/?view=newbie`（运营侧「新手漏斗」，默认近 7 天）：上方是总漏斗，标出上一步到这一步转化最差的一步，下方是次日、7 日回访；可选「首次访问 / 全部会话」，按设备、来源、版本（Git SHA 前 7 位）、系统切分出热力表。版本发布后切到「版本」对比前后漏斗。
 
+## 玩法循环
+
+回答"任务线好不好玩、玩法改动后有没有变好"（IDOK-938）。`web/src/mission-telemetry.ts` 监听任务事件，每次接单、送达、失败、放弃各报一行 `mission`，客户端单独成批（旧后端只拒收这一批）。不带账号以外的新身份字段，也不带金额。
+
+| 字段 | 含义 |
+| --- | --- |
+| outcome | start（接单）/ done（送达）/ fail（失败）/ abandon（主动放弃） |
+| line、mission | 任务线 noodle/errand/taxi/race 和任务编号（如 `noodle-03`） |
+| n | 本页面会话里第几次接单，同一单的几行 n 相同 |
+| ms | 页面打开起的 `performance.now()`，取整 |
+| reason | 仅 fail/abandon：timeout 超时、spill/brake/crash 洒光（急刹、摔车）、user 主动放弃、other |
+| soup | 仅米粉外卖结束行：结束时汤量 0–100；洒光判失败时为 0 |
+| sec | 仅结束行：接单到结束的秒数（含开店、P 挡等暂停时间） |
+
+指标（目标 IDOK-938 第 1 步定，管理页上达标描青、未达标描朱）：
+
+| 指标 | 口径 | 目标 |
+| --- | --- | --- |
+| 第一单完成率 | 接过该线的会话里，该线第一单（n 最小）送达的比例 | ≥ 60%，且比基线高 15 个百分点 |
+| 第二单接单率 | 第一单送达的会话里，送达后 5 分钟内又接了一单（任何任务线）的比例 | ≥ 45% |
+| 每个接单者送达 | 该线送达单数 ÷ 接单者会话数 | ≥ 2.0 单 |
+| 主动放弃占比（护栏） | abandon ÷ 该线所有接单（含没结束的） | ≤ 20% |
+| 送达后 30 分钟内消费 | 第一单送达的会话里，`firstSpend` 落在送达后 30 分钟内的比例；送达前已消费过的会话不计入分子 | 比基线提升 |
+
+"没结束"指只有 start 没有结束行（关页面、掉线），单独显示，不算失败也不算放弃。
+
+管理页 `/admin/?view=loop`（运营侧「玩法循环」，默认近 7 天、米粉外卖、首次访问、按版本对比）：上方五个指标牌和失败结构条，中间按版本（或设备、系统）对比，接单者少于 30 的行变淡只作参考，下方每条路线的接单数、送达率、中位用时、中位汤量和失败原因，用于调难度。
+
+
 ## 新版管理接口
 
 路径前缀为 `/api/admin/`，GET 使用管理员会话，POST 同时需要同源 Origin。未登录返回 401，普通用户返回 403；错误体为 `{"error":{"code":"…","message":"…"}}`。统计接口的 from、to 沿用上文的半开区间。服务端时间为 ISO 时间字符串，账户和审计的 created_at 为 Unix 秒。
@@ -90,6 +120,7 @@
 | timeseries | from,to,metric,bucket,group | [{t,value,samples}]，t 为 UTC 桶起点，无样本桶省略。bucket 取 5m/1h/1d，默认 1h。group 为 device/region，设置后每行多一个 group，按区间样本量保留前六组。注册、反馈和服务端指标缺少设备和地区信息，分组查询时归入 unknown。 |
 | breakdown | from,to,dim,metric | [{label,samples,sessions,p50,p95}]。dim 为 region/city/isp/device/os/browser/gpu/build/language/referrer/mode，缺省 device。metric 使用性能指标及分位后缀，缺省 fps.p50。两个分位数均返回。 |
 | funnel | from,to | [{step,sessions}]，固定八步，依次为 manifestReady、landmarkReady、firstChunk、playable、loginOpen、loginSuccess、feedbackOpen、feedbackSuccess，按触发过该步的会话独立去重，包含零计数。 |
+| funnel?view=loop | from,to,line,group,cohort | 玩法循环。line 为 noodle（默认）/errand/taxi/race，group 为 build（默认，版本前 7 位）/device/os/all，cohort 同 view=play。返回 {line,group,cohort,total,items,missions}；每项为 {label,sessions,takers,firstDone,secondOrder,spend30,attempts,done,fail,abandon,unfinished,ended,reasons,medianSec,medianSoup}，口径见「玩法循环」。只读 navigation、mission、funnel(firstSpend) 三类行，mission 行查找到 to 之后 1 天、单次最多 20 万行；计算在 `server/admin-loop.mjs` 的 `computeLoop` |
 | funnel?view=play | from,to,group,cohort | 新手漏斗。group 为 all（默认）/device/referrer/build/os/browser，cohort 为 new（默认，仅首次访问的会话和访客）/all。返回 {group,cohort,steps,total,items}；total 与 items 每项为 {label,steps:[{step,sessions}],retention:{visitors,d1,d1Eligible,d7,d7Eligible}}，steps 固定七步 open、playable、firstMove、firstBoard、firstJob、firstMissionDone、firstSpend。后续步骤只数区间内有 navigation 行的会话，查找到 to 之后 1 天；回访查找到 to 之后 8 天。items 按打开页面数取前 6 组，其余合并为 other；group=all 时 items 为空。只读 navigation、playable、funnel 三类行（走 kind+received 索引），不扫 window 等大表行 |
 | errors | from,to | [{kind,signature,build,count,sessions,first,last}]，按次数降序取前 50 个签名与版本组合。旧的无签名事件只计入错误率。 |
 | live | 无 | {online,modes,regions,server}。最近五分钟按每个会话最后的状态归类；modes/regions 含 mode、region、level 和人数 n。server 为 {minute,sample,errors5xx} 或 null，sample 字段同 perf/server。 |
