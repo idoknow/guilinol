@@ -58,13 +58,14 @@ export interface TouchRouter {
 
 export function createTouchRouter(): TouchRouter {
   const spray = new Set<number>()
-  let fan = -1
+  // pointerId 是有符号整数（个别浏览器触屏会给负数），空位用 null 不用 −1
+  let fan: number | null = null
   let fx = 0
   let fy = 0
   return {
     down(id, on, x, y) {
       if (on === 'fan') {
-        if (fan >= 0) return 'none'
+        if (fan !== null) return 'none'
         fan = id
         fx = x
         fy = y
@@ -85,7 +86,7 @@ export function createTouchRouter(): TouchRouter {
     },
     up(id) {
       if (id === fan) {
-        fan = -1
+        fan = null
         return 'turn'
       }
       return spray.delete(id) ? 'spray' : null
@@ -95,11 +96,11 @@ export function createTouchRouter(): TouchRouter {
       return spray.size
     },
     get turning() {
-      return fan >= 0
+      return fan !== null
     },
     clear() {
       spray.clear()
-      fan = -1
+      fan = null
     },
   }
 }

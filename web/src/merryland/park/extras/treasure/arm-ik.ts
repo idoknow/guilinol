@@ -189,7 +189,9 @@ export function gripShovel(arms: ArmPair, heading: number, m: THREE.Matrix4, han
   _pole.y -= 0.5
   reachArm(arms.left, _goal, _pole, _palm)
   // 够不着就别伸直抓空气：差得越多越退回动画原姿（差 ≤ LEFT_NEAR 全握，≥ LEFT_FAR 不摆，中间平滑过渡）
-  const t = Math.max(0, Math.min(1, (_palm.distanceTo(_goal) - LEFT_NEAR) / (LEFT_FAR - LEFT_NEAR)))
+  // 方块小人是一节直棍：近处够得着时掌心会穿过握点，按「肩到握点超出臂长多少」算差
+  const miss = arms.left.lower ? _palm.distanceTo(_goal) : _goal.distanceTo(_sh) - arms.left.reach
+  const t = Math.max(0, Math.min(1, (miss - LEFT_NEAR) / (LEFT_FAR - LEFT_NEAR)))
   blend(lb, rb.length, k * (1 - t * t * (3 - 2 * t)))
   return shift
 }
