@@ -5,7 +5,9 @@
  * 图层：0 = 主相机；REFLECT_LAYER = 水面镜像相机只看这一层（天空、地形、群峰、建筑、树、光晕），
  * 招牌 / 铺装 / 光池 / 角色 / 大巴不进倒影，省 draw call。
  *
- * R2a：实体 / 布料 / 铺装贴片 / 夜灯桶统一走 MldToon 共享材质组（style/toon.ts），招牌 / 霓虹 / 光晕 / 光池 / 水面不变。
+ * R2a：实体 / 布料 / 铺装贴片统一走 MldToon 共享材质组（style/toon.ts），招牌 / 霓虹 / 光晕 / 光池 / 水面不变。
+ * V2-NIGHT：园区级夜灯桶（mld-night）全园没人画、已删；设施 / 游戏 / 彩蛋夜灯各自走 night 槽（共享 uMldNight），
+ * 移动档并进静态桶的灯串走 kits/night-lamp.ts（静态网格夜灯顶点自发光，0 DC）。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../contract.ts'
@@ -108,8 +110,6 @@ export interface ParkBuild {
   readonly neon: Kit
   /** 跑马彩灯。 */
   readonly chase: Kit
-  /** 夜灯自发光实体（MldToon night 槽：自发光 = 顶点色，日夜插值）。 */
-  readonly night: Kit
   /** 图集招牌（uv，alphaTest 异形）。 */
   readonly sign: Kit
   readonly glows: GlowSet
@@ -126,7 +126,7 @@ export interface ParkBuild {
   readonly textures: THREE.Texture[]
   readonly atlas: THREE.CanvasTexture
   readonly signMat: THREE.MeshStandardMaterial
-  /** MldToon 共享材质组（toon / cutout / night 三槽 + 地面 / 天际线 / 驳岸变体）。 */
+  /** MldToon 共享材质组（toon / cutout / night 三槽 + 地面 / 天际线 / 驳岸变体）；night 槽入夜强度由 toon.setNight 统一驱动。 */
   readonly toon: ToonSet
   readonly rng: () => number
   addMesh(geo: THREE.BufferGeometry | null, mat: THREE.Material | THREE.Material[], opts?: MeshOpts): THREE.Mesh | null
@@ -151,7 +151,6 @@ export interface Internal {
     cloth: Bucket
     neon: Bucket
     chase: Bucket
-    night: Bucket
     sign: Bucket
     pools: Bucket
     shadows: Bucket
@@ -175,7 +174,6 @@ export function createBuild(root: THREE.Group): Internal {
     // 移动档灯珠 4×2 段（8 面双四棱锥；手机上 1–3 px，白天看不出棱角；夜里靠发光）。R1b-6：4×3 → 4×2，给南太平洋设备腾三角预算。
     neon: new Bucket(toon.tier === 'mobile' ? { bulbSeg: [4, 2] } : {}),
     chase: new Bucket(),
-    night: new Bucket(),
     sign: new Bucket({ uv: true }),
     pools: new Bucket({ uv: true }),
     shadows: new Bucket({ uv: true }),
@@ -199,7 +197,6 @@ export function createBuild(root: THREE.Group): Internal {
     neon: new Kit(buckets.neon),
     // R1b-6a：移动档跑马灯并进霓虹桶（同一 neonMaterial，近圈每簇省 1 DC；失去追逐相位，夜景仍亮）
     chase: new Kit(toon.tier === 'mobile' ? buckets.neon : buckets.chase),
-    night: new Kit(buckets.night),
     sign: new Kit(buckets.sign),
     glows: new GlowSet(),
     pools: new Kit(buckets.pools),
@@ -305,14 +302,6 @@ export function finalize(internal: Internal, opts: FinalizeOptions = {}): void {
   if (!routed) {
     const clothGeo = buckets.cloth.build()
     b.addMesh(clothGeo, b.toon.slot('cutout', clothGeo), { name: 'mld-cloth', cast: true, reflect: true })
-  }
-
-  // 夜灯自发光实体（有人画才建网格）：白天 0、入夜 0.9 × 顶点色。
-  const nightGeo = buckets.night.build()
-  if (nightGeo) {
-    const nightMat = b.toon.slot('night', nightGeo)
-    b.emissive.push({ mat: nightMat, day: 0, night: 0.9 })
-    b.addMesh(nightGeo, nightMat, { name: 'mld-night', reflect: !routed })
   }
 
   const neon = neonMaterial({ speed: 0.22, chase: 0.1, day: 0.62, gain: 2.5 })

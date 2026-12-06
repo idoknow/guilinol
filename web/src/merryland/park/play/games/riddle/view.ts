@@ -15,6 +15,7 @@ import { MLD_LAND_PALETTE } from '../../../style/palette.ts'
 import type { ToonSet } from '../../../style/toon.ts'
 import type { MldTier } from '../../../core/types.ts'
 import { groundHeight } from '../../../terrain.ts'
+import { lampKit, lightLamps } from '../../../kits/night-lamp.ts'
 import { RIDDLE, boardSpot, lanternSpot, riddleWorld, type Riddle, type RiddleCourt, type RiddleFx, type Spot } from './rules.ts'
 
 const CN = MLD_LAND_PALETTE.china
@@ -259,7 +260,7 @@ export function createRiddleView(toon: ToonSet, tier: MldTier, court: RiddleCour
 
   // ── 夜灯（移动档并进静态） ──
   const nb = mobile ? sb : new Bucket()
-  const nk = mobile ? k : new Kit(nb)
+  const nk = mobile ? lampKit(k) : new Kit(nb)
   /** 三盏挑灯在夜灯桶里的顶点区间（改顶点色用）。 */
   const ranges: [number, number][] = []
   const vcount = (b: Bucket, from: number) => b.parts.slice(from).reduce((n, p) => n + (p.geo.index ? p.geo.index.count : p.geo.attributes.position.count), 0)
@@ -316,7 +317,7 @@ export function createRiddleView(toon: ToonSet, tier: MldTier, court: RiddleCour
     meshes.push(night)
     lampCol = ng.getAttribute('color') as THREE.BufferAttribute
     lampBase = Float32Array.from(lampCol.array as Float32Array)
-  }
+  } else lightLamps(toon, stat, 'cutout')
 
   // ── 谜面 / 谜签贴图 ──
   const scale = mobile ? 0.5 : 1
