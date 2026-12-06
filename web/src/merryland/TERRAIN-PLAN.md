@@ -566,6 +566,8 @@
 
 截图：`/Users/pan-work/z-rubbish/mld-v2-volcano/shots/compare-volcano-r2.jpg`（列：feat `ded4c48b` / `f75afcec` 快审前 / 本轮修后 × 桌面 / 移动；行：山脚看步道口、步道半山腰、观景台朝西（西架望远镜）、观景台朝东北、远看全貌，近景：步道外拐角、步道内拐角、东架望远镜、台沿入口扶手、矮墙起点端盖）。原图 `shots/cmp/{ded4,f75,r2}-*-{desktop,mobile}.png`。
 
+复审：`5b98c810` 增量 diff 交 agy Carbon（gemini-4-carbon-high）复审，5 条全判「已修」、无新问题，结论「可合入」；第 1 条 cam24 根因判「误报（根因部分）」（两态跳是噪声，撒树跨区洗牌隐患本身成立、已修）。原文 `/Users/pan-work/z-rubbish/mld-v2-volcano/carbon-r2/review.txt`。
+
 遗留（新）：
 
 - 撒树重排是一次性的全园换景：树种配比 / 概率 / 上限都没变，但每棵树位置都变了，其他会话的截图基线要重拍才可比。
