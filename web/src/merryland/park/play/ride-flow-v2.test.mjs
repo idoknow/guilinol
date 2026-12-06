@@ -267,6 +267,19 @@ test('NPC 接入：位姿离走线 > UNSEAT_SNAP_M → 放弃走线照旧直线�
   }
 })
 
+test('NPC 接入：单点走线（= exitPath[0]）离位姿 > UNSEAT_SNAP_M 也放弃走线照旧直线（Carbon r2 低）', () => {
+  assert.ok(Math.hypot(BASE.exitPath[0][0], BASE.exitPath[0][1] + 5) > UNSEAT_SNAP_M)
+  const a = runNpc({ ...BASE, unseatPath: () => [[BASE.exitPath[0][0], BASE.exitPath[0][1]]] })
+  const b = runNpc(BASE)
+  assert.equal(a.evs, EVS)
+  assert.equal(a.frames.length, b.frames.length)
+  for (let i = 0; i < a.frames.length; i++) {
+    const fa = a.frames[i]
+    const fb = b.frames[i]
+    assert.ok(fa.x === fb.x && fa.y === fb.y && fa.z === fb.z && fa.yaw === fb.yaw, `帧 ${i} 不一致`)
+  }
+})
+
 test('NPC 接入：接入点高出位姿陡于 1:3 → 放弃走线照旧直线', () => {
   const geo = { ...BASE, unseatPath: () => [[-3, -8, 1.5], [-3, -5.5, 1.5], [1, -5.5, 1.5], [3, -5, 1.5]] }
   const a = runNpc(geo)

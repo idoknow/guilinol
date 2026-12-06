@@ -594,7 +594,7 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     }
     let snapped = false
     let hPose = 0
-    if (Math.hypot(pts[0][0] - pose.x, pts[0][1] - pose.z) > UNSEAT_SNAP_M && pts.length > 1) {
+    if (Math.hypot(pts[0][0] - pose.x, pts[0][1] - pose.z) > UNSEAT_SNAP_M) {
       upT = makeTrack(pts)
       const prj = projectOn(upT, pose.x, pose.z)
       hPose = Math.max(0, pose.y - env.ground(pose.x, pose.z))
