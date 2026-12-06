@@ -256,7 +256,7 @@ export const EXPLORE_REGIONS: ExploreRegion[] = [
 export interface ExploreLandmark {id: string; name: string; x: number; z: number; r: number; night?: boolean; pending?: boolean}
 export const EXPLORE_LANDMARKS: ExploreLandmark[] = [
   {id: 'elephant', name: '象鼻山', x: -685, z: 1182, r: 90},
-  {id: 'qixing', name: '七星岩·花桥', x: 849, z: 608, r: 160},
+  {id: 'qixing', name: '七星公园·花桥', x: 620, z: 600, r: 380},
   {id: 'ludi', name: '芦笛岩', x: -3316, z: -3523, r: 160},
   {id: 'liangjiang', name: '两江四湖', x: -905, z: 520, r: 120, night: true},
   {id: 'jingwang', name: '靖江王府', x: -525, z: -595, r: 120},

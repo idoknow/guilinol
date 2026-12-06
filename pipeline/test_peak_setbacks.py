@@ -274,6 +274,39 @@ class PeakSetbacksTest(unittest.TestCase):
         self.assertEqual(int(overview[4, 6]), 1550)
         self.assertEqual(int(overview[4, 7]), 1552)
 
+    def test_multiple_places_on_same_peak_lower_all_corridors(self):
+        folder = _synthetic_world(with_sectors=True)
+        fix = {
+            'fix': 'peak-setbacks',
+            'class': 'B',
+            'step': 'peak_setbacks',
+            'summary': '同峰双通道测试',
+            'crs': 'world',
+            'places': [
+                {
+                    'id': 'east-south-corridor',
+                    'issue': 'IDOK-398',
+                    'note': '东偏南通道',
+                    'geometry': {'type': 'LineString', 'coordinates': [[196, 128], [196, 200]]},
+                    'params': {'peak': '辅星山', 'clearance': 8.0, 'feather': 2},
+                },
+                {
+                    'id': 'east-north-corridor',
+                    'issue': 'IDOK-398',
+                    'note': '东偏北通道',
+                    'geometry': {'type': 'LineString', 'coordinates': [[196, 56], [196, 128]]},
+                    'params': {'peak': '辅星山', 'clearance': 8.0, 'feather': 2},
+                },
+            ],
+        }
+        summary = peak_setbacks.apply(folder, fix)
+        self.assertIn('east-south-corridor(辅星山)', summary)
+        self.assertIn('east-north-corridor(辅星山)', summary)
+        glc = gzip.decompress((folder/'0_0.glc').read_bytes())
+        terrain = np.frombuffer(glc, '<i2', 4225, 24).reshape(65, 65)
+        # Both corridors lowered dry terrain to underlay 1550 (neither re-imprinted by first pass)
+        self.assertEqual(int(terrain[32, 49]), 1550)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -90,8 +90,9 @@ test('ecological habitat distribution maps karst slopes, waterfronts, parks, and
   }
   assert.ok(riverBanyans >= 40, `expected cohesive waterfront banyans, got ${riverBanyans}/200`)
 
-  // Seven Star Park reinforces Osmanthus (2)
+  // Seven Star Park (including Guihai Beilin west gate valley) reinforces Osmanthus (2)
   assert.equal(inOsmanthusParkZone(740, 300), true)
+  assert.equal(inOsmanthusParkZone(120, 680), true)
   let parkOsm = 0
   for (let i = 0; i < 200; i++) {
     const x = 350 + (i % 10) * 80

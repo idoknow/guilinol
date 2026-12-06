@@ -4760,6 +4760,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     stamina:{
       get state(){return stamina.getSnapshot()},
       getSnapshot:()=>stamina.getSnapshot(),
+      recover:()=>{const snap=stamina.reset();emitStamina(snap,true);return snap},
       ...(verify?{
         setValue:(sec:number,exhausted?:boolean)=>{const snap=stamina.setValue(sec,exhausted);emitStamina(snap,true);return snap},
         reset:()=>{const snap=stamina.reset();emitStamina(snap,true);return snap},
