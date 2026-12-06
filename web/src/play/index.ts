@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {mpJoining,mpOnline,soloOffline} from '../ui/mp-pref'
+import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -27,10 +27,6 @@ import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
 import {bindAchievementsEntry,openAchievements} from '../achievements'
 import {isNight,isSunriseSet} from '../achievements/catalog'
 import {nearestFishingShore} from '../fishing/zones'
-import {mountCheckpoints, type CheckpointWorld} from './checkpoint-world'
-import {mountCheckpointPanel} from './checkpoint-ui'
-import {getActiveSaveSnapshot, recordCheckpoint} from '../game/save'
-import {checkpointById, checkpointName} from '../game/checkpoints'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -146,11 +142,13 @@ export function play(host:Host) {
     }
     return bounty
   }
-  function arrive(m:typeof marks[number]) {
+  // IDOK-1132: 走进圆圈只静默盖印（首次给一句提示），不再自动弹景点卡片；只有从景册点「前往」到达时才展开卡片。
+  function arrive(m:typeof marks[number], open=true) {
     m.armed = false; const fresh = !stamps.has(m.spot.id)
     if(fresh){stamps.add(m.spot.id); save(); soloServices()?.commerce.recordSpotFound(m.spot.id); restamp(m.spot.id); refreshCount()}
-    awardSpot(m.spot)
-    showCard(m.spot,fresh)
+    const bounty = awardSpot(m.spot)
+    if(open) showCard(m.spot,fresh)
+    else if(fresh&&!(bounty?.ok&&bounty.credited>0)) window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`已盖印「${m.spot.name}」，可在景册查看`,ms:2400}}))
   }
 
   // Teleport to an arbitrary map point. Peaks, lakes and parks resolve to the nearest road vertex first,
@@ -255,79 +253,6 @@ export function play(host:Host) {
     })
   }
   buttons.append(aboutEntry)
-  // IDOK-501 存档点：工具册页「存档」入口 + 世界层立碑 + 走近自动记录。
-  const checkpointPanel = mountCheckpointPanel({
-    playerPosition: () => {
-      const w = host.walker()
-      return w?.active ? {x: w.position.x, z: w.position.z} : null
-    },
-  })
-  const cpEntry = button('存档', '存档点：记录位置并随时回来', 'dock-checkpoint')
-  cpEntry.setAttribute('aria-keyshortcuts', 'K')
-  buttons.append(cpEntry)
-  cpEntry.onclick = () => (checkpointPanel.isOpen ? checkpointPanel.close() : checkpointPanel.open())
-  let checkpointWorld: CheckpointWorld | undefined
-  let lastCheckpointKey = ''
-  function syncCheckpointWorld() {
-    const snap = getActiveSaveSnapshot().checkpoints
-    const key = `${snap.records.map(r => `${r.id}:${r.at}`).join(',')}|${snap.activeId}`
-    if (key === lastCheckpointKey) return
-    lastCheckpointKey = key
-    for (const record of snap.records) checkpointWorld?.restamp(record.id)
-  }
-  checkpointWorld = mountCheckpoints(host, {
-    onArrive: (id, fresh) => {
-      if (recordCheckpoint(id)) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {
-            detail: {text: fresh ? `已记录存档点「${checkpointName(id)}」` : `已更新存档点「${checkpointName(id)}」`, ms: 2600},
-          }),
-        )
-      }
-      syncCheckpointWorld()
-    },
-    isRecorded: id => getActiveSaveSnapshot().checkpoints.records.some(r => r.id === id),
-    paused: () => photo.active || drone.active || document.body.dataset.photo === 'on' || checkpointPanel.isOpen,
-  })
-  // 「回」：从存档点面板出发，走 host.walkTo 的合法传送通道（联机中经 enterLanding/travel 协议，服务端裁决）。
-  window.addEventListener('glol:checkpoint-go', event => {
-    const id = (event as CustomEvent<{id?: string}>).detail?.id
-    const def = id ? checkpointById.get(id) : undefined
-    if (!def) return
-    void (async () => {
-      closeAll()
-      const yaw = def.yaw ?? (host.walker()?.active ? host.walker()!.yaw : 0)
-      const wasOnline = mpOnline()
-      const ok = await host.walkTo(def.x, def.z, yaw, `checkpoint:${def.id}`, def.name)
-      // 失败时不要统一盖一条「附近还在加载」：联机失败的原因（如「此位置不支持联机传送」）
-      // 已经由 rejectTravel 弹过了，再叠一条会把真正原因冲掉（三轮审核意见）。
-      if (ok) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: `已回到存档点「${def.name}」`, ms: 3000}}),
-        )
-      } else if (!wasOnline) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {detail: {text: '存档点附近还在加载，稍后再试', ms: 3000}}),
-        )
-      }
-    })()
-  })
-  addEventListener('keydown', event => {
-    if (event.repeat || event.code !== 'KeyK' || drone.active) return
-    // K 在载具上另有含义：开车时是点火、骑两轮时是撑/收脚撑（walk/index.ts、walk.ts）。
-    // 载具里一律不抢这个键，否则按 K 会和点火/脚撑一起触发（第二轮审核意见 2）。
-    if (riding() || document.body.hasAttribute('data-aboard')) return
-    if (isGlobalHotkeyBlocked(event.target)) return
-    if (checkpointPanel.isOpen) {
-      checkpointPanel.close()
-      event.preventDefault()
-      return
-    }
-    if (photo.active || document.body.dataset.photo === 'on') return
-    if (!host.walker()?.active) return
-    event.preventDefault()
-    checkpointPanel.open()
-  })
   bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
   // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
@@ -363,7 +288,7 @@ export function play(host:Host) {
       <h2>${spot.name}</h2><p class="card-sub">${spot.sub}</p><p class="card-intro">${spot.intro}</p>
       <p class="card-best"><span>最佳时段</span><b>${spot.best.label}</b><button data-act="hour">换到此时</button></p>
       <div class="card-actions"><button data-act="aim">取景</button>${getPlayMode()==='tour'&&spot.summit?'<button data-act="summit">登顶</button>':''}<button data-act="photo">拍照</button></div>`
-    card.hidden = false; requestAnimationFrame(()=>card.classList.add('show'))
+    card.hidden = false; void card.offsetWidth; card.classList.add('show')  // reflow so the transition starts from hidden
     registerPageUI(card)
     card.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeCard
     for(const b of Array.from(card.querySelectorAll<HTMLButtonElement>('[data-act]'))) b.onclick = ()=>act(spot,b.dataset.act!)
@@ -384,10 +309,11 @@ export function play(host:Host) {
     const camera = host.camera, from = camera.position.clone(), q0 = camera.quaternion.clone()
     const probe = camera.clone(); probe.position.copy(eye); probe.lookAt(target); const q1 = probe.quaternion.clone()
     host.cinema = true; const start = performance.now()
-    await new Promise<void>(resolve=>{const step = ()=>{if(getPlayMode()==='solo'){resolve();return}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
+    // Driven by the main loop's camera system, not a private rAF (docs/game-loop.md).
+    await new Promise<void>(resolve=>host.cameraShot(()=>{if(getPlayMode()==='solo'){resolve();return false}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
       camera.position.lerpVectors(from,eye,k); camera.position.y += Math.sin(Math.PI*k)*Math.min(160,from.distanceTo(eye)*.25)
       camera.quaternion.slerpQuaternions(q0,q1,k)
-      if(t<1) requestAnimationFrame(step); else resolve()}; step()})
+      if(t<1) return true; resolve(); return false},resolve))
     camera.rotation.setFromQuaternion(camera.quaternion,'YXZ'); host.cinema = false
   }
   async function climb(spot:Spot) {
@@ -422,7 +348,7 @@ export function play(host:Host) {
         <div><h3>${s.name}</h3><p>${s.sub}${badge}</p></div>${claimBtn}${commerce?'':`<button data-id="${s.id}">前往</button>`}</li>`
       }).join('')}</ol>
       <div class="book-docks" role="group" aria-label="水边开船直达" ${commerce?'hidden':''}><div>${waterDocks.map(d=>`<button data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div></div>`
-    sheet.hidden = false; requestAnimationFrame(()=>sheet.classList.add('show'))
+    sheet.hidden = false; void sheet.offsetWidth; sheet.classList.add('show')
     sheet.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeBook
     for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('[data-claim]'))) b.onclick = ()=>{
       const sp = spots.find(s=>s.id===b.dataset.claim)
@@ -581,9 +507,6 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-501：存档点世界层（立碑贴地、走近 6 m 自动记录）与面板同步。
-    checkpointWorld?.tick(dt)
-    syncCheckpointWorld()
     // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
     // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
     // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
@@ -626,7 +549,7 @@ export function play(host:Host) {
         ;(m.ring.material as THREE.MeshBasicMaterial).opacity = .35+.25*Math.sin(pulse*2.4)
         m.ring.position.y = .18
       }
-      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m)
+      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m,false)
       if(d>REARM) {m.armed = true; if(shown===m.spot&&walking) closeCard()}
     }
     if(summit&&host.camera.position.distanceTo(summit.eye)>220) leaveSummit()
@@ -640,8 +563,6 @@ export function play(host:Host) {
       guide:(to:{x:number,z:number,name:string})=>{if(nav.target) return; nav.set(to,{source:'map'}); map?.setNavTarget(to,false)},
       unguide:(to:{x:number,z:number})=>{if(nav.target&&Math.hypot(nav.target.x-to.x,nav.target.z-to.z)<1){nav.set(null,{source:'map'}); map?.setNavTarget(null,false)}}},
     // IDOK-643: 成就引擎读无人机飞行姿态（含高度），不直接依赖遥控模块。
-    get dronePose(){return drone.flightPose()},
-    // IDOK-501: 无头验收探针（记录态 + 6 m 内石碑）。
-    checkpoints:()=>checkpointWorld?.probe()??{recorded:[],near:null}}
+    get dronePose(){return drone.flightPose()}}
 }
 import {registerPageUI} from '../capture-page'

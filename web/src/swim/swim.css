@@ -1,0 +1,240 @@
+/* IDOK-951 游泳氧气匣与水下视界 —— 严格遵循「山水印」令牌（docs/ui.md / docs/design-rules.md）。
+   墨青漆面 + 内衬 2px 细框 + 四段玉尺氧槽，零 backdrop-filter、零装饰渐变、零循环动画。
+   桌面端自然堆叠在 .cb-vitals（气血匣 + 体力匣上方），继承全部 6 种避让规则；
+   手机端绝对贴在 .cb-vitals 正上方，不挤占 360px 窄竖屏的横向预算。 */
+
+.swim-vitals-fallback {
+  position: fixed;
+  z-index: 5;
+  left: calc(12px + env(safe-area-inset-left));
+  bottom: calc(90px + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+
+.swim-o2 {
+  --o2: 1;
+  --o2-tone: var(--ui-jade-300, #8fc1b5);
+  --o2-deep: var(--ui-jade-500, #4f7f7a);
+  --o2-badge-bg: color-mix(in srgb, var(--ui-jade-500, #4f7f7a) 34%, var(--ui-ink-900, #14211e));
+  --o2-badge-line: color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 58%, transparent);
+  --o2-dot: var(--ui-jade-300, #8fc1b5);
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 5px;
+  border-radius: var(--ui-plaque-r, 4px);
+  background: var(--ui-plaque, rgba(20, 32, 29, .88));
+  border: 1px solid color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 36%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
+  box-shadow: var(--ui-shadow-1, 0 1px 3px rgba(8, 14, 13, .28));
+  color: var(--ui-paper, #f4efe2);
+  font: 11px/1 var(--ui-serif, serif);
+  letter-spacing: .06em;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+  transition: opacity .24s var(--ui-ease, ease), background .24s, border-color .24s;
+}
+.swim-o2[hidden] { display: none !important; }
+.swim-o2::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: var(--ui-r-xs, 2px);
+  border: 1px solid var(--ui-line, rgba(244, 239, 226, .14));
+  pointer-events: none;
+}
+
+/* 「氧」单字方印：契合「山水印」风格，同时收窄氧气条总宽以留足窄屏呼吸位 */
+.swim-o2-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  box-sizing: border-box;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--o2-badge-bg);
+  border: 1px solid var(--o2-badge-line);
+  color: var(--ui-paper, #f4efe2);
+  font: 700 10.5px/1 var(--ui-serif, serif);
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.swim-o2-track {
+  position: relative;
+  z-index: 1;
+  overflow: hidden;
+  width: 86px;
+  height: 7px;
+  border-radius: var(--ui-r-xs, 2px);
+  background: var(--ui-ink-950, #0e1614);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .58), inset 0 0 0 1px rgba(244, 239, 226, .16);
+}
+/* 四段玉尺刻度线（25% / 50% / 75%） */
+.swim-o2-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 1px), rgba(14, 22, 20, .62) calc(25% - 1px) 25%);
+}
+
+.swim-o2-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  transform-origin: left center;
+  transform: scaleX(var(--o2));
+  background: var(--o2-tone);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--ui-paper-hi, #fbf8f0) 42%, transparent);
+  transition: transform .12s linear, background-color .18s;
+}
+
+.swim-o2-text {
+  position: relative;
+  z-index: 1;
+  min-width: 3ch;
+  text-align: right;
+  font: 700 11px/1 var(--ui-num, ui-monospace, monospace);
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-paper, #f4efe2);
+}
+
+/* 换气恢复中：填充带一点宣纸亮色 */
+.swim-o2[data-oxygen-recovering="1"] {
+  --o2-tone: color-mix(in srgb, var(--ui-jade-300, #8fc1b5) 74%, var(--ui-paper, #f4efe2));
+}
+.swim-o2[data-oxygen-tone="full"] {
+  opacity: .76;
+}
+/* 氧气偏低（<=35%）：赭黄预警 */
+.swim-o2[data-oxygen-tone="low"] {
+  --o2-tone: var(--ui-warn, #e2b878);
+  --o2-badge-bg: color-mix(in srgb, var(--ui-ochre, #c49a4a) 28%, var(--ui-ink-900, #14211e));
+  --o2-badge-line: color-mix(in srgb, var(--ui-warn, #e2b878) 62%, transparent);
+  --o2-dot: var(--ui-warn, #e2b878);
+  border-color: color-mix(in srgb, var(--ui-warn, #e2b878) 46%, var(--ui-line-strong, rgba(244, 239, 226, .3)));
+}
+.swim-o2[data-oxygen-tone="low"] .swim-o2-text {
+  color: var(--ui-warn, #e2b878);
+}
+/* 氧气告急 / 缺氧上浮（<=18% 或 exhausted）：朱砂警示 */
+.swim-o2[data-oxygen-tone="critical"],
+.swim-o2[data-oxygen-tone="exhausted"],
+.swim-o2[data-oxygen-emergency="1"] {
+  --o2-tone: var(--ui-seal-light, #d0694c);
+  --o2-badge-bg: var(--ui-seal, #a9503c);
+  --o2-badge-line: color-mix(in srgb, var(--ui-paper, #f4efe2) 48%, transparent);
+  --o2-dot: var(--ui-paper, #f4efe2);
+  background: color-mix(in srgb, var(--ui-seal, #a9503c) 24%, var(--ui-plaque, rgba(20, 32, 29, .9)));
+  border-color: color-mix(in srgb, var(--ui-seal-light, #d0694c) 72%, transparent);
+  opacity: 1;
+}
+.swim-o2[data-oxygen-tone="critical"] .swim-o2-text,
+.swim-o2[data-oxygen-tone="exhausted"] .swim-o2-text,
+.swim-o2[data-oxygen-emergency="1"] .swim-o2-text {
+  color: var(--ui-error, #f0b9a6);
+}
+
+/* 窄宽桌面（<=1280px / <=1100px，如 1024×576）：仅限定在深水/上岸三态（对应 5 行「游泳」按键卡），
+   不干扰 wading（仍为 6 行「步行」卡），且严格排除街头 HUD、聊屉与同城名册展开态（由 combat.css 接管避让）。 */
+@media (pointer: fine) and (max-width: 1280px) {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card:not(.folded)) .cb-vitals {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(214px + env(safe-area-inset-bottom));
+  }
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card.folded) .cb-vitals {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: fine) and (max-width: 1100px) {
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))) .keys-card {
+    bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card:not(.folded)) .cb-vitals {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(242px + env(safe-area-inset-bottom));
+  }
+  body:is([data-swim="surface"], [data-swim="diving"], [data-swim="climbing"]):not([data-hud="street"]):not(:has(.chat-dock[data-open="1"])):not(:has(.mp-roster:not([hidden]))):has(.keys-card.folded) .cb-vitals {
+    left: calc(12px + env(safe-area-inset-left));
+    bottom: calc(128px + env(safe-area-inset-bottom));
+  }
+}
+
+/* 手机端：独立浮在 .cb-vitals 正上方 4px，绝不横向撑爆 360px 窄竖屏 */
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  .cb-vitals .swim-o2 {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    height: 21px;
+    padding: 0 7px 0 4px;
+    gap: 5px;
+  }
+  .cb-vitals .swim-o2-label { width: 15px; height: 15px; font-size: 9.5px; }
+  .cb-vitals .swim-o2-track { width: 82px; height: 6.5px; }
+  .cb-vitals .swim-o2-text { font-size: 10px; min-width: 2.6ch; }
+  body[data-thumb-hand=left] .cb-vitals .swim-o2 {
+    left: auto;
+    right: 0;
+  }
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) and (max-height: 500px) {
+  .cb-vitals .swim-o2 {
+    left: auto;
+    right: 0;
+  }
+  body[data-thumb-hand=left] .cb-vitals .swim-o2 {
+    right: auto;
+    left: 0;
+  }
+}
+
+/* 水中收起拳击键；与主界面、拍照、商店遮罩让位 */
+body[data-swim="surface"] .cb-controls,
+body[data-swim="diving"] .cb-controls,
+body[data-swim="climbing"] .cb-controls {
+  display: none !important;
+}
+body[data-home] .swim-o2,
+body[data-photo="on"] .swim-o2,
+body[data-shop-open="1"] .swim-o2,
+body[data-home] .swim-underwater,
+body[data-photo="on"] .swim-underwater,
+body[data-shop-open="1"] .swim-underwater {
+  display: none !important;
+}
+
+/* 水下潜泳轻柔青绿水色滤罩（无 backdrop-filter，零 GPU 开销；不过度压暗水下能见度） */
+.swim-underwater {
+  --uw-a: 0.16;
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: rgba(16, 72, 68, var(--uw-a));
+  box-shadow: inset 0 0 88px rgba(8, 30, 32, .46);
+  transition: background-color .18s var(--ui-ease, ease), box-shadow .22s var(--ui-ease, ease);
+}
+.swim-underwater[data-o2-tone="low"] {
+  box-shadow: inset 0 0 110px rgba(92, 62, 24, .46);
+}
+.swim-underwater[data-o2-tone="critical"],
+.swim-underwater[data-o2-tone="exhausted"] {
+  box-shadow: inset 0 0 128px rgba(169, 80, 60, .62);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swim-o2, .swim-o2-fill, .swim-underwater { transition: none; }
+}

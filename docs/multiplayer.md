@@ -28,6 +28,19 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 - 旁人看到的载具：`pos` 里带 `vk`（外观：bike / sbike / bicycle / car / 船型）、`vp` 涂装、`vl` 倾角、`vo` 车身高度差，乘车的人带 `vh`（车）与 `vs`（座位号）。附近有人正在用的路边车（`vid`）本地隐藏，不能重复上。
 - 验收：`npm run verify:carpool`（加 `--mobile` 跑手机视口）。
 
+## 捞人（位置复原）
+
+玩家卡住、复位也救不回来时的救济通道。
+
+- **客户端 → 服务端**：`{t:'rescue_req', seq, minutes}`。`seq` 单调递增，用于把应答对上是哪一次请求；`minutes` 必须是 1-30 的整数。
+- **服务端 → 客户端**：`{t:'rescue_ack', seq, ok, error?, id?, minutes?, effectiveMinutes?, retryAfterMs?, min?, max?}`。`seq` 原样回显，客户端只认与在途请求序号一致的那条，迟到的旧应答直接丢弃。
+- `error` 取值：`bad_minutes`（越界或非整数，附 `min`/`max`）、`not_online`（玩家不在线）、`no_history`（刚进服不到一分钟，还没有可回退的位置）、`cooldown`（10 分钟内重复申请，附 `retryAfterMs`，单位毫秒）。
+- 申请成功后进入待审队列，5 分钟内有效，由运营管理群里的 `/捞人` 审批；批准才会真的传送，拒绝只回话不动人。
+- 传送复用 GM 的传送许可链路（`gmPermit` + `setback` + 反作弊重置），落点优先用采样时的地面高度，不会悬空、也不会被反作弊弹回去。
+- **触发方式**（客户端）：1 分钟内按 3 次复位，或一直按住复位 5 秒；触发后静默 60 秒。只在联机模式弹卡片。
+- 服务端实现在私有部署仓库（`/admin/rescue/*`），本仓库只含客户端与协议。
+- 验收：`node --import tsx --test web/src/ui/rescue-trigger.test.mjs`（触发器 8 项：窗口滑动、长按、冷却、dispose 后不再触发）。
+
 ## 视野裁剪（AOI）
 
 作者：HelloFHZ（fhzit）

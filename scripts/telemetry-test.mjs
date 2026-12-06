@@ -188,8 +188,14 @@ test('anonymous session context and event schemas',()=>{
   const rows=[{kind:'vitals',cls:0},{kind:'session',total:42,walkMeters:10,walkSeconds:4},{kind:'error',count:1,errorKind:'error',signature:'deadbeef'},
     {kind:'error',count:1,errorKind:'script',signature:'feedface'},
     {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'},
-    {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190}]
+    {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190},
+    ...['firstMove','firstBoard','firstJob','firstMissionDone','firstSpend'].map((step,i)=>({kind:'funnel',step,ms:5000+i*1000,mode:'walk',grid:'1,2'}))]
   assert.ok(validate({...batch(),context,rows}))
+  // 玩法循环（IDOK-938）
+  assert.ok(validate({...batch(),context,rows:[{kind:'mission',outcome:'start',line:'noodle',mission:'noodle-03',n:1,ms:5000,mode:'drive',grid:'1,2'},
+    {kind:'mission',outcome:'fail',line:'noodle',mission:'noodle-03',n:1,ms:9000,reason:'brake',soup:0,sec:4}]}))
+  for(const bad of [{outcome:'win'},{line:'fishing'},{reason:'admin@example.test'},{mission:'Noodle 3'},{soup:-1}])
+    assert.equal(validate({...batch(),context,rows:[{kind:'mission',outcome:'done',line:'noodle',mission:'noodle-03',n:1,ms:1,...bad}]}),false)
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))
   const error={kind:'error',count:1,errorKind:'error',signature:'deadbeef'}
   assert.ok(validate({...batch(),context,rows:[{...error,message:'TypeError: 无法读取 x',stack:'main-a1.js:1:2|stream-b.js:30:4'}]}))
@@ -206,6 +212,30 @@ test('admin funnel returns four loading stages followed by playable and account/
   const items=await res.json()
   assert.deepEqual(items.map(r=>r.step),['manifestReady','landmarkReady','firstChunk','playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess'])
   assert.deepEqual(items.slice(0,5).map(r=>r.sessions),[10,9,8,7,5])
+})
+test('admin play funnel: navigation base, per-group steps, retention only for elapsed windows',async()=>{
+  const {analytics,playSteps}=await import('../server/admin-analytics.mjs')
+  const calls=[]
+  const db={async query(sql,values){calls.push({sql,values});return {rows:calls.length===1?[
+    {label:'mobile',step:'open',sessions:10},{label:'desktop',step:'open',sessions:4},{label:'mobile',step:'playable',sessions:8},
+    {label:'mobile',step:'firstMove',sessions:6},{label:'desktop',step:'firstSpend',sessions:1},{label:'mobile',step:'loginOpen',sessions:9}]:
+    [{label:'mobile',visitors:9,d1_eligible:7,d1:2,d7_eligible:3,d7:1}]}}}
+  const res=await analytics(db,'admin/funnel',new URLSearchParams({view:'play',group:'device',from:'2026-11-28T00:00:00Z',to:'2026-12-05T00:00:00Z'}))
+  assert.equal(res.status,200)
+  const body=await res.json()
+  assert.deepEqual(body.steps,playSteps)
+  assert.deepEqual(body.total.steps.map(s=>s.sessions),[14,8,6,0,0,0,1])
+  assert.deepEqual(body.items.map(g=>g.label),['mobile','desktop'])
+  assert.deepEqual(body.items[0].retention,{visitors:9,d1:2,d1Eligible:7,d7:1,d7Eligible:3})
+  assert.deepEqual(body.items[1].retention,{visitors:0,d1:0,d1Eligible:0,d7:0,d7Eligible:0})
+  assert.match(calls[0].sql,/kind='navigation'.*returnVisit/s)
+  assert.deepEqual(calls[0].values[2],['firstMove','firstBoard','firstJob','firstMissionDone','firstSpend'])
+  for(const bad of [{group:'uid'},{cohort:'old'}]){
+    const r=await analytics(db,'admin/funnel',new URLSearchParams({view:'play',...bad}))
+    assert.equal(r.status,400)
+  }
+  const all=await analytics({async query(){return {rows:[]}}},'admin/funnel',new URLSearchParams({view:'play',cohort:'all'}))
+  assert.deepEqual((await all.json()).items,[])
 })
 test('postgres read-only queries skip BEGIN and global advisory lock while writes stay serialized',async()=>{
   assert.equal(isReadOnlySql('SELECT id FROM users WHERE id=?'),true)

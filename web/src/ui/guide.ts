@@ -20,7 +20,7 @@ import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getKeyPHotkeyHint} from './hotkeys'
 import {touchUi} from './input-mode'
 
-type Ctx = 'walk' | 'duty' | 'fly' | 'bike' | 'bicycle' | 'car' | 'boat'
+type Ctx = 'walk' | 'swim' | 'duty' | 'fly' | 'bike' | 'bicycle' | 'car' | 'boat'
 type Row = {keys: string[]; label: string; solo?: boolean; free?: boolean; id?: string}
 
 const touch = touchUi
@@ -28,7 +28,7 @@ const solo = () => getPlayMode() === 'solo'
 const k = (action: Action) => bindingLabel(action).split(' / ')[0]
 const move = () => [k('forward'), k('left'), k('back'), k('right')]
 
-const CTX_NAME: Record<Ctx, string> = {walk: '步行', duty: '执勤', fly: '飞行', bike: '骑电驴', bicycle: '骑单车', car: '开车', boat: '划船'}
+const CTX_NAME: Record<Ctx, string> = {walk: '步行', swim: '游泳', duty: '执勤', fly: '飞行', bike: '骑电驴', bicycle: '骑单车', car: '开车', boat: '划船'}
 
 // 每个场景最多 10 格（两列五行），按「最常用」排序。free = 只在可以飞的模式（游览 / 联机）里出现。
 function rows(ctx: Ctx): Row[] {
@@ -43,6 +43,11 @@ function rows(ctx: Ctx): Row[] {
       ...(isAdminUserFromDom()
         ? [{keys: ['P'], label: '报错 / 反馈（管理员）'}, {keys: ['Shift', 'P'], label: '拍照'}]
         : [{keys: ['P'], label: '拍照'}]),
+    ]
+    case 'swim': return [
+      {keys: move(), label: '游动'}, {keys: [k('run')], label: '自由泳冲刺'},
+      {keys: [k('crouch'), 'Ctrl'], label: '下潜'}, {keys: [k('jump')], label: '上浮 / 上岸'},
+      {keys: [k('interact')], label: '靠岸上岸'},
     ]
     case 'duty': return getDutyCardRows()
     case 'fly': return [
@@ -89,6 +94,7 @@ function current(): Ctx {
     if (ride === 'bike' || ride === 'bicycle' || ride === 'car' || ride === 'boat') return ride
   }
   if (body.duty === 'active' || body.tdDutyActive === '1') return 'duty'
+  if (body.swim === 'surface' || body.swim === 'diving' || body.swim === 'climbing') return 'swim'
   return 'walk'
 }
 
@@ -131,7 +137,7 @@ function renderCard() {
   card.querySelector('.keys-list')!.innerHTML = rows(ctx).filter(visible).slice(0, CARD_ROWS)
     .map(row => `<li${row.id ? ` data-id="${row.id}"` : ''}><span class="keys-caps">${caps(row.keys)}</span><span>${row.label}</span></li>`).join('')
   // 第一次上某种车：卡片自动展开并闪一下，告诉玩家「这辆车的键在这儿」。
-  if (lastCtx && ctx !== lastCtx && ctx !== 'walk' && ctx !== 'fly' && ctx !== 'duty') {
+  if (lastCtx && ctx !== lastCtx && ctx !== 'walk' && ctx !== 'swim' && ctx !== 'fly' && ctx !== 'duty') {
     const seen = `glol.keys.seen.${ctx}`
     if (!localStorage.getItem(seen)) {
       localStorage.setItem(seen, '1')
@@ -255,7 +261,7 @@ export function openGuide(tab: Tab = 'play') {
         <nav class="guide-tabs" role="tablist"><button type="button" role="tab" data-tab="play">${TAB_ICO}<span>玩法</span></button><button type="button" role="tab" data-tab="keys"></button></nav>
         <button type="button" class="about-close" aria-label="关闭">关闭</button></header>
       <div class="guide-body"></div>
-      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button>${new URLSearchParams(location.search).get('intro')==='1'?'<button type="button" class="ui-btn guide-film">重看入场动画</button>':''}</div>
+      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button><button type="button" class="ui-btn guide-film">重看入场动画</button></div>
     </div>`
     const close = () => { sheet!.hidden = true }
     sheet.querySelector('.about-close')!.addEventListener('click', close)
@@ -427,7 +433,7 @@ export function mountGuide(opts: {autoTour: boolean}) {
   })
 
   renderCard()
-  new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role']})
+  new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role', 'data-swim']})
   onPrefs(renderCard)
 
   if (!opts.autoTour || localStorage.getItem(TOUR_KEY)) return

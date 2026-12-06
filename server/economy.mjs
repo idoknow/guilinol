@@ -1,8 +1,8 @@
-// IDOK-934 服务端权威经济：钱包、金额流水、结算、游客合并、后台查流水与冲正。规则见 lib/economy.ts、docs/economy.md。
+// IDOK-934 服务端权威经济：钱包、金额流水、结算、后台查流水与冲正。规则见 lib/economy.ts、docs/economy.md。
 import {randomUUID} from 'node:crypto'
 import {readdirSync, readFileSync} from 'node:fs'
 import {
-  ECONOMY_MAX_MONEY, MISSION_SOURCES, REWARD_RULES, guestMergeCredit, judgeTx, openingBalance, rewardRuleFor, shanghaiDay, splitRef,
+  ECONOMY_MAX_MONEY, MISSION_SOURCES, REWARD_RULES, judgeTx, openingBalance, rewardRuleFor, shanghaiDay, splitRef,
 } from '../lib/economy.ts'
 
 /** 任务表：读 web/src/missions/*.json（镜像里要带上这个目录）。读不到返回空表。 */
@@ -20,10 +20,13 @@ export function loadMissions(dir = new URL('../web/src/missions/', import.meta.u
 const sec = ms => Math.floor(ms / 1000)
 const lockUser = (client, user) => client.query('SELECT pg_advisory_xact_lock(934, hashtext($1))', [user])
 
-/** 读钱包（行锁）。没有就按云存档余额（或起始资金）建一行并记一笔期初。须在事务里、已持有用户锁时调用。 */
+/**
+ * 读钱包（行锁）。没有就按云存档余额（或起始资金）建一行并记一笔期初。须在事务里、已持有用户锁时调用。
+ * `player_wallets.guest_merged` 列是 IDOK-934 游客合并留下的，IDOK-1117 起不再读写（见 docs/economy.md）。
+ */
 export async function ensureWallet(client, user, now) {
-  const row = (await client.query('SELECT balance, guest_merged FROM player_wallets WHERE user_id=$1 FOR UPDATE', [user])).rows[0]
-  if (row) return {balance: Number(row.balance), guestMerged: row.guest_merged}
+  const row = (await client.query('SELECT balance FROM player_wallets WHERE user_id=$1 FOR UPDATE', [user])).rows[0]
+  if (row) return {balance: Number(row.balance)}
   const save = (await client.query('SELECT payload_json FROM player_saves WHERE user_id=$1', [user])).rows[0]
   let payload = null
   try { payload = save ? JSON.parse(save.payload_json) : null } catch {}
@@ -32,7 +35,7 @@ export async function ensureWallet(client, user, now) {
   await client.query(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source,server_at,note)
     VALUES($1,$2,'opening','opening',$3,$3,$4,$5,'opening',$6,$7) ON CONFLICT DO NOTHING`,
   ['opening:' + user, user, balance, save ? 'opening:cloud_save' : 'opening:start', sec(now), now, save ? '由云存档余额导入' : '起始资金'])
-  return {balance, guestMerged: false}
+  return {balance}
 }
 
 /** 记一笔流水并更新钱包。`delta` 已裁定。 */
@@ -109,8 +112,12 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
     return inTx(user, async client => {
       const now = clock()
       let {balance} = await ensureWallet(client, user, now)
+      // 期初之前记的账已经算进期初余额（导入时的云存档余额），再交上来按已处理返回，不重复入账。
+      // 典型情况：另一台设备上线前的账本随云存档拉到新设备，新设备把它当成未结算提交。
+      const opened = Number((await one(client, "SELECT server_at FROM player_ledger_txns WHERE user_id=$1 AND kind='opening'", [user]))?.server_at ?? 0)
       const results = []
       for (const tx of txs) {
+        if (tx.at < opened) { results.push({key: tx.key, status: 'replay', delta: 0}); continue }
         const done = await one(client, 'SELECT delta FROM player_ledger_txns WHERE user_id=$1 AND idempotency_key=$2', [user, tx.key])
         if (done) { results.push({key: tx.key, status: 'replay', delta: Number(done.delta)}); continue }
         const verdict = judgeTx(tx, await context(client, user, tx, now, balance))
@@ -132,28 +139,22 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
     return inTx(user, async client => ensureWallet(client, user, clock()))
   }
 
-  /** 游客登录合并：本地多出来的钱最多折算 GUEST_MERGE_CAP，每个账号一次。 */
-  async function guestMerge(user, localMoney) {
-    return inTx(user, async client => {
-      const now = clock()
-      const w = await ensureWallet(client, user, now)
-      const credit = Math.min(guestMergeCredit(localMoney, w.guestMerged), ECONOMY_MAX_MONEY - w.balance)
-      await client.query('UPDATE player_wallets SET guest_merged=true WHERE user_id=$1', [user])
-      if (credit <= 0) return {balance: w.balance, credited: 0}
-      const {balance} = await post(client, user, {key: 'guest_merge', kind: 'guest_merge', delta: credit, refId: 'guest_merge:local', note: `游客本地余额 ${localMoney}`}, w.balance, now)
-      return {balance, credited: credit}
-    })
-  }
-
   /** 后台：按账号 id 或 uid 查钱包、流水（新到旧，`before` 传上一页最后一笔的 seq）和被拒绝的提交。 */
   async function ledger(query, {limit = 200, before = null} = {}) {
     const q = String(query ?? '').trim()
-    const target = (await pool.query(/^\d{1,12}$/.test(q) ? 'SELECT id, uid, nickname FROM users WHERE uid=$1' : 'SELECT id, uid, nickname FROM users WHERE id=$1', [q])).rows[0]
+    if (!q) return null
+    // 纯数字按 UID，其次按账号 id，最后按昵称（不分大小写，完全相同）；同名多个时返回候选让管理员按 UID 选（IDOK-1130）
+    let target = (await pool.query(/^\d{1,12}$/.test(q) ? 'SELECT id, uid, nickname FROM users WHERE uid=$1' : 'SELECT id, uid, nickname FROM users WHERE id=$1', [q])).rows[0]
+    if (!target) {
+      const named = (await pool.query('SELECT id, uid, nickname FROM users WHERE lower(nickname)=lower($1) ORDER BY uid LIMIT 11', [q])).rows
+      if (named.length > 1) return {ambiguous: named.map(r => ({id: r.id, uid: Number(r.uid), nickname: r.nickname}))}
+      target = named[0]
+    }
     if (!target) return null
     const n = Math.max(1, Math.min(500, Number(limit) || 200))
     const [w, rows, rejects] = await Promise.all([
-      pool.query('SELECT balance, guest_merged, updated_at FROM player_wallets WHERE user_id=$1', [target.id]),
-      pool.query(`SELECT seq, tx_id, idempotency_key, kind, source, delta, balance_after, ref_id, client_at, coalesce(server_at, created_at*1000) AS server_at, actor_id, reversal_of, note,
+      pool.query('SELECT balance, updated_at FROM player_wallets WHERE user_id=$1', [target.id]),
+      pool.query(`SELECT seq, tx_id, idempotency_key, kind, source, delta, balance_after, ref_id, client_at, coalesce(server_at, created_at::bigint*1000) AS server_at, actor_id, reversal_of, note,
         EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id) AS reversed
         FROM player_ledger_txns t WHERE user_id=$1 AND ($2::bigint IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3`, [target.id, before, n]),
       pool.query('SELECT idempotency_key, kind, delta, ref_id, code, client_at, server_at FROM player_ledger_rejects WHERE user_id=$1 ORDER BY server_at DESC LIMIT 100', [target.id]),
@@ -161,7 +162,7 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
     const wr = w.rows[0]
     return {
       user: {id: target.id, uid: Number(target.uid), nickname: target.nickname},
-      wallet: wr ? {balance: Number(wr.balance), guestMerged: wr.guest_merged, updatedAt: Number(wr.updated_at) * 1000} : null,
+      wallet: wr ? {balance: Number(wr.balance), updatedAt: Number(wr.updated_at) * 1000} : null,
       txs: rows.rows.map(r => ({seq: Number(r.seq), txId: r.tx_id, key: r.idempotency_key, kind: r.kind, source: r.source, delta: Number(r.delta), balanceAfter: Number(r.balance_after), refId: r.ref_id,
         clientAt: r.client_at == null ? null : Number(r.client_at), serverAt: Number(r.server_at), actor: r.actor_id, reversalOf: r.reversal_of, reversed: r.reversed, note: r.note})),
       rejects: rejects.rows.map(r => ({key: r.idempotency_key, kind: r.kind, delta: Number(r.delta), refId: r.ref_id, code: r.code, clientAt: r.client_at == null ? null : Number(r.client_at), serverAt: Number(r.server_at)})),
@@ -199,7 +200,7 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
     })
   }
 
-  return {settle, wallet, guestMerge, ledger, reverse, adjust, missions}
+  return {settle, wallet, ledger, reverse, adjust, missions}
 }
 
 /** 启动时检查表和任务表是否就绪；没就绪返回 null，服务按旧逻辑运行（云存档余额仍由客户端提交）。 */

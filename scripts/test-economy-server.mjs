@@ -1,5 +1,5 @@
 // IDOK-934 服务端权威经济端到端：真实 Postgres + 真实 API 处理函数。npm run test:economy-server（需要 docker）
-// 覆盖：期初导入、改 localStorage / 伪造请求都不能加服务端余额、米粉/出租/夜赛按客户端算法结算后余额与流水一致、游客合并上限、后台查流水与冲正、直升机票扣钱包。
+// 覆盖：期初导入、改 localStorage / 伪造请求都不能加服务端余额、米粉/出租/夜赛按客户端算法结算后余额与流水一致、登录时本地存档的钱和物品不入账（IDOK-1117 删除游客合并）、后台查流水与冲正、直升机票扣钱包。
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFile} from 'node:fs/promises'
@@ -8,6 +8,8 @@ import {randomBytes} from 'node:crypto'
 import pg from 'pg'
 import {database} from '../server/postgres.mjs'
 import {economyStore, loadMissions} from '../server/economy.mjs'
+import {economyStats} from '../server/economy-stats.mjs'
+import {missionPayoutCap} from '../lib/economy.ts'
 import {helicopterStore} from '../server/helicopter.mjs'
 import {ownershipCatalog, ownershipStore} from '../server/ownership.mjs'
 import * as catalogModule from '../web/src/game/catalog.ts'
@@ -18,7 +20,7 @@ import {computeMissionPayout} from '../web/src/game/commerce.ts'
 
 pg.types.setTypeParser(20, Number)
 const ORIGIN = 'http://glol.test'
-const T0 = Date.UTC(2026, 11, 5, 4, 0, 0)
+const T0 = Date.now() - 3_600_000
 
 async function withDatabase(run) {
   const password = randomBytes(18).toString('hex')
@@ -45,6 +47,8 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   await pool.query('INSERT INTO player_saves(user_id,payload_json,client_updated_at,updated_at) VALUES($1,$2,0,0),($3,$4,0,0)', ['A', JSON.stringify(save(1234)), 'B', JSON.stringify({'glol.avatar.v1': {}})])
   const sql = await readFile('deploy/postgres/040-economy.sql', 'utf8')
   await pool.query(sql); await pool.query(sql) // 可重复执行
+  // 迁移按真实时间记期初；测试时钟早一小时，把期初挪到测试时钟之前（期初之前的账会按已处理返回）
+  await pool.query("UPDATE player_ledger_txns SET server_at=$1 WHERE kind='opening'", [T0 - 86_400_000])
   assert.deepEqual((await pool.query('SELECT user_id, balance FROM player_wallets ORDER BY user_id')).rows, [{user_id: 'A', balance: 1234}])
   assert.deepEqual((await pool.query("SELECT user_id, kind, delta FROM player_ledger_txns")).rows, [{user_id: 'A', kind: 'opening', delta: 1234}])
 
@@ -120,13 +124,33 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   for (let i = 1; i < rows.length; i++) assert.equal(rows[i].balance_after, rows[i - 1].balance_after + rows[i].delta, `流水第 ${i} 笔余额链`)
   assert.equal(await balance('A'), expected)
 
-  // 4. 游客合并：B 只有头像行，按起始资金建钱包；本地 1,000,000 最多折算 2000，且只一次
+  // 4. 没有游客账户（IDOK-1117）：本地存档的钱和物品登录后都不入账，游客合并接口已删除
+  // B 只有头像行，按起始资金建钱包；旧客户端还会调的 guest-merge 不存在，余额和流水都不变
   assert.equal(await balance('B'), 200)
-  assert.deepEqual((await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})).body, {balance: 2200, credited: 2000})
-  assert.deepEqual((await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})).body, {balance: 2200, credited: 0})
-  // 新账号第一次上传游客存档，余额仍是服务端的
-  const putC = await call('C', 'PUT', 'me/save', save(5_000_000, {updatedAt: T0}), {'If-Match': '"0"'})
-  assert.equal(putC.body.save.money, 200)
+  const merge = await call('B', 'POST', 'economy/guest-merge', {money: 1_000_000})
+  assert.equal(merge.status, 404, JSON.stringify(merge.body))
+  assert.equal(await balance('B'), 200)
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM player_ledger_txns WHERE user_id='B' AND kind<>'opening'")).rows[0].n, 0)
+  // 新账号第一次登录：伪造 localStorage 余额和衣服、车，上传后余额仍是起始资金，没买过的东西都去掉
+  {
+    const {OUTFIT_ITEMS_BY_ID, PERSONAL_EBIKE_MODELS, DEFAULT_OWNED_OUTFIT_ITEMS} = catalogModule
+    const forgedItem = Object.values(OUTFIT_ITEMS_BY_ID).find(i => !DEFAULT_OWNED_OUTFIT_ITEMS.includes(i.id) && i.price > 0).id
+    const forgedModel = Object.keys(PERSONAL_EBIKE_MODELS)[0]
+    const bike = {id: 'vf', modelId: forgedModel, purchasedAt: T0, batteryPct: 100, durabilityPct: 100, odometerKm: 0, upgrades: {motorLevel: 3, controllerLevel: 3, batteryLevel: 3}, visual: {}}
+    const forgedLocal = save(5_000_000, {updatedAt: T0,
+      wardrobe: {ownedItemIds: [...DEFAULT_OWNED_OUTFIT_ITEMS, forgedItem], ownedPresetIds: [], equipped: {top: forgedItem}},
+      garage: {activeVehicleId: 'vf', vehicles: {vf: bike}}, owned: [forgedModel]})
+    const putC = await call('C', 'PUT', 'me/save', forgedLocal, {'If-Match': '"0"'})
+    assert.equal(putC.status, 200, JSON.stringify(putC.body))
+    assert.equal(putC.body.save.money, 200)
+    assert.ok(!putC.body.save.wardrobe.ownedItemIds.includes(forgedItem))
+    assert.deepEqual(Object.keys(putC.body.save.garage.vehicles), [])
+    assert.deepEqual(putC.body.save.owned, [])
+    assert.equal(await balance('C'), 200)
+    assert.deepEqual((await pool.query("SELECT kind, delta FROM player_ledger_txns WHERE user_id='C'")).rows, [{kind: 'opening', delta: 200}])
+  }
+  // 后面直升机测试要 B 有钱：走后台调整（必须写原因）
+  assert.equal((await store.adjust('ADMIN', 'B', 2000, '测试资金')).code, 'OK')
 
   // 5. 后台：按 uid 查完整流水、冲正一笔、不能重复冲正、调整需写原因
   const ledger = await store.ledger('100001')
@@ -141,6 +165,49 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   assert.equal((await store.adjust('ADMIN', 'A', 10, '')).code, 'NOTE_REQUIRED')
   assert.equal((await store.adjust('ADMIN', 'A', 10, '补偿')).balance, expected - 110)
   assert.ok((await store.ledger('A')).txs.find(t => t.txId === bounty.txId).reversed)
+  // IDOK-1130：040 迁移前的旧账本行 server_at 为空，created_at 是秒（INTEGER），换算毫秒不能 int4 溢出；可按昵称查，重名给候选
+  await pool.query("INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source) VALUES('legacy-1','A','legacy-1','reward',1,1,'',$1,'client')", [Math.floor(T0 / 1000) - 7200])
+  const legacy = (await store.ledger('100001', {limit: 500})).txs.find(t => t.txId === 'legacy-1')
+  assert.equal(legacy.serverAt, (Math.floor(T0 / 1000) - 7200) * 1000)
+  assert.equal((await store.ledger('a')).user.uid, 100001)
+  await pool.query("INSERT INTO users(id,uid,nickname) VALUES('D',100005,'Twin'),('E',100006,'twin')")
+  assert.deepEqual((await store.ledger('TWIN')).ambiguous.map(u => u.uid), [100005, 100006])
+  assert.equal(await store.ledger('nobody'), null)
+  // IDOK-1130 全服统计：存量与钱包表一致，创造 - 销毁 + 期初 = 区间内账本净额；实时流水不含期初，after 只返回新的
+  {
+    const stats = economyStats(pool)
+    const o = await stats.overview({from: 0, to: Date.now() + 86_400_000 * 30, bucket: 86_400_000, tz: 480})
+    const w = (await pool.query('SELECT count(*)::int n, sum(balance)::bigint s FROM player_wallets')).rows[0]
+    assert.equal(o.stock.wallets, w.n); assert.equal(o.stock.total, Number(w.s))
+    const net = Number((await pool.query('SELECT sum(delta)::bigint s FROM player_ledger_txns')).rows[0].s)
+    assert.equal(o.flow.created - o.flow.destroyed + o.flow.opening, net)
+    assert.equal(o.series.reduce((a, r) => a + r.created - r.destroyed + r.opening, 0), net)
+    assert.equal(o.sources.created.reduce((a, r) => a + r.amount, 0), o.flow.created)
+    assert.equal(o.sources.destroyed.reduce((a, r) => a + r.amount, 0), o.flow.destroyed)
+    assert.ok(o.sources.created.some(r => r.cat === 'spot_bounty'))
+    assert.ok(o.sources.destroyed.some(r => r.cat === 'reversal' && r.admin))
+    assert.equal(o.distribution.reduce((a, r) => a + r.players, 0), w.n)
+    assert.equal(o.top[0].balance, o.stock.max)
+    assert.equal(o.rejects.reduce((a, r) => a + r.n, 0), 8)
+    assert.ok(o.recentRejects.length > 0 && o.recentRejects[0].user.uid)
+    for (const r of o.series) assert.equal((r.t + 480 * 60000) % 86_400_000, 0)
+    const f = await stats.feed({limit: 5})
+    assert.equal(f.txs.length, 5); assert.ok(f.txs.every(t => t.kind !== 'opening' && t.user.uid))
+    assert.ok(f.txs[0].seq > f.txs[4].seq)
+    assert.equal((await stats.feed({after: f.txs[0].seq})).txs.length, 0)
+    assert.equal((await stats.feed({after: f.txs[1].seq})).txs.length, 1)
+  }
+
+  // 8. 期初之前记的账（另一台设备上线前的账本随云存档拉过来）按已处理返回，不重复入账；线上 taxi-01 首通 282 元可以入账
+  {
+    const opened = (await pool.query("SELECT server_at FROM player_ledger_txns WHERE user_id='A' AND kind='opening'")).rows[0].server_at
+    const before = await balance('A')
+    const old = await call('A', 'POST', 'economy/settle', {txs: [{key: 'pre1', kind: 'reward', delta: 500, refId: 'fishing:sale', at: opened - 60_000}]})
+    assert.deepEqual(old.body.results[0], {key: 'pre1', status: 'replay', delta: 0})
+    assert.equal(old.body.balance, before)
+    const taxi = loadMissions().get('taxi-01')
+    assert.ok(missionPayoutCap(taxi, true) >= 282, `taxi-01 cap ${missionPayoutCap(taxi, true)}`)
+  }
 
   // 7. 物品所有权：没买的服装、套装、电动车、改装等级上传后被去掉；买过的（流水里有）和原有的保留
   {

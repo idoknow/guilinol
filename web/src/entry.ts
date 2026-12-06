@@ -25,6 +25,7 @@ import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {landingFailureMessage} from './lib/entry-failure'
 import {registerPrecache} from './precache'
+import {maybeShowGpuGuide} from './ui/gpu-guide'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
 // only boots on 开始游览. Deep links — shares, feedback views, test harnesses — skip the title screen and boot directly.
@@ -36,6 +37,8 @@ onUser(user => markSession(user?.uid ?? null))
 mountMarkOverlay()
 // Playing requires a signed-in account (IDOK-99). Local test harnesses (Playwright on 127.0.0.1 with deep-link params) skip it.
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
+// IDOK-962: desktop browsers drawing on the CPU (硬件加速 off) get a settings guide before the title screen.
+if (!harness || params.get('gpucheck') === 'force') maybeShowGpuGuide(params)
 
 let engine: Promise<typeof import('./main')> | undefined
 const loadEngine = () =>
@@ -54,8 +57,8 @@ import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
 import {holdBackground,releaseBackground} from './after-entry'
 import {playIntro,stopIntro} from './intro'
-const title = home((mode,online) => {
-  if (!started && !entering) fullscreenOnEntry()
+const title = home((mode,online,pointerType) => {
+  if (!started && !entering) fullscreenOnEntry(pointerType)
   void enter(mode,true,online)
 })
 const openTitle = (resumed: boolean) => {
@@ -86,9 +89,9 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
     // The title camera dives on the press; let it play before the loader covers it (~0.8 s, 0 without a live cover).
     await title.launch()
     const creator=consumeCreatorSpawn()
-    // IDOK-904/1076: a freshly created character watches the arrival film, shot live in the booted city (only with
-    // ?intro=1 until the rework is accepted). The T2 hall and the newcomer guide wait for its hand-over.
-    const film=params.get('intro')==='1'&&(creator&&!harness||initial)
+    // IDOK-904/1076: a freshly created character watches the arrival film, shot live in the booted city (?intro=1 forces
+    // it on test pages). The T2 hall and the newcomer guide wait for its hand-over.
+    const film=creator&&!harness||params.get('intro')==='1'&&initial
     if(initial){
       // IDOK-495: four real stages (清单 · 地标 · 首瓦片 · 可操作). The resource layer reports through loading-phase;
       // this card only listens, so the ink bar never moves on a timer.

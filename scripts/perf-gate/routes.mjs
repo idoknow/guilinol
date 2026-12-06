@@ -107,7 +107,9 @@ export async function settle({ground = false, spawn = false} = {}) {
   const start = performance.now()
   let idleSince = start
   let samePopulationSince = start
+  let sameShapeSince = start
   let previous
+  let previousShape
   let prepared = false
   while (performance.now() - start < 90000) {
     const {stream, trafficProbe} = window.viewer
@@ -117,14 +119,24 @@ export async function settle({ground = false, spawn = false} = {}) {
     const population = [trafficProbe?.motorLanes?.length, trafficProbe?.pedestriansDetail?.length].join('/')
     if (population !== previous) samePopulationSince = now
     previous = population
+    // 行人/车道「数量」稳定并不代表场景形状稳定：车辆模型是异步加载的，
+    // 落盘后 renderer 的 geometry/texture 计数会各跳一次（实测 127→129、
+    // 99→101），而 motorLanes.length 早在之前就不变了。
+    // 这里同时盯住可见网格数，等它连续两次采样不变再开始测量，
+    // 否则同一份代码会随机测出 A/B 两套结果，gate 变成假阳性。
+    // page.evaluate 只序列化 settle 本身，外部函数在页面里不存在，计数必须写在这里。
+    let shape = 0
+    stream.scene.traverseVisible(object => { if (object.isMesh) shape++ })
+    if (shape !== previousShape) sameShapeSince = now
+    previousShape = shape
     if (ground && !trafficProbe?.loads?.length) idleSince = now
     if (now - start > 5000 && now - idleSince >= 2000) {
       if (spawn) return
       if (!prepared && trafficProbe?.prepareRoute && trafficProbe.loads?.length) {
         await trafficProbe.prepareRoute()
         prepared = true
-        samePopulationSince = idleSince = performance.now()
-      } else if ((!prepared || trafficProbe.routeReady) && now - samePopulationSince >= 400) return
+        samePopulationSince = sameShapeSince = idleSince = performance.now()
+      } else if ((!prepared || trafficProbe.routeReady) && now - samePopulationSince >= 400 && now - sameShapeSince >= 400) return
     }
     await new Promise(done => setTimeout(done, 200))
   }
