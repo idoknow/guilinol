@@ -22,9 +22,11 @@ import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import { KART_SEATS, KART_TOWER, kartFrame, kartTrack, type KartFrame, type KartPose } from '../../lands/europe/kart.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
+import { rideMovingHook } from '../../play/ride-flow.ts'
 import { createBoard } from './board.ts'
 import flow from './flow.ts'
 import { kartHelm } from './helm.ts'
+import { createKartNpcHook } from './npc.ts'
 import { carPose, createRace, type RaceView } from './race.ts'
 import {
   FAULT_S, KART_C, LIGHT_N, MOD_LABEL, REACT_MAX_S, RIDE_ID, deriveArch, deriveExitGate, faultAt, holdFor, lightsAt, pickBesideExit,
@@ -257,15 +259,17 @@ function mount(ctx: ModCtx): ModInstance {
   const riding = () => rideNow()?.stage === 'ride'
   let view: RaceView | null = null
   const steering = () => riding() && !!view && view.driving
-  /** 探针：每辆车最近一次钩子调用的 (t, v1u)。 */
-  const v1Log: [number, number][] = Array.from({ length: seats }, () => [NaN, NaN])
+  /** NPC 等车停稳再下：每辆车最近一次钩子调用的 (t, v1u, 大奖赛返回)，npc.moving 挂 rideMovingHook（sim 每帧每座位最多问一次；不分配）。 */
+  const npc = createKartNpcHook(seats)
+  /** 大奖赛接管乘坐车中（kartHelm.pose 常挂着记 V1 读数；不接管时返回 null = V1 行为不变）。 */
+  let live = false
   const helmPose = (k: number, t: number, out: KartPose, v1u: number) => {
-    if (k >= 0 && k < seats) {
-      v1Log[k][0] = t
-      v1Log[k][1] = v1u
-    }
-    return race.pose(k, t, out, v1u)
+    const res = live ? race.pose(k, t, out, v1u) : null
+    npc.log(k, t, v1u, res)
+    return res
   }
+  kartHelm.pose = helmPose
+  rideMovingHook.set(RIDE_ID, npc.moving)
   /** 探针：绕圈车钩子最近一次被 karts.ts 问到的时刻。 */
   let racerCallT = NaN
   const helmRacer = (i: number, t: number, out: KartPose) => {
@@ -295,7 +299,7 @@ function mount(ctx: ModCtx): ModInstance {
   const raceState = () => {
     const r = rideNow()
     return {
-      stage: r?.stage ?? null, slot: r ? r.slot : null, races, hooked: kartHelm.pose === helmPose, steer: steering(), axis: [axisX, axisY],
+      stage: r?.stage ?? null, slot: r ? r.slot : null, races, hooked: live && kartHelm.pose === helmPose, steer: steering(), axis: [axisX, axisY],
       view, last: lastRes, board: board.mesh?.visible ?? false,
       // 截图探针：玩家车位姿与牌面中心（都是 kart 局部系）
       me: (() => {
@@ -310,7 +314,9 @@ function mount(ctx: ModCtx): ModInstance {
       boardAt: [KART_TOWER.x - KART_TOWER.hw - 0.12, KART_TOWER.z],
       cars: race.cars.map(c => (c ? { k: c.k, ph: c.ph, r: +c.r.toFixed(2), q: +c.q.toFixed(2), d: +c.d.toFixed(2), v: +c.v.toFixed(2), fin: Number.isFinite(c.finT) ? +(c.finT - c.heat.go).toFixed(2) : null } : null)),
       budget: { dc: board.mesh ? 1 : 0, tri: board.tri },
-      v1: v1Log.map(([a, b]) => [+a.toFixed(2), Number.isFinite(b) ? +b.toFixed(2) : null]),
+      v1: npc.v1Log.map(([a, b]) => [+a.toFixed(2), Number.isFinite(b) ? +b.toFixed(2) : null]),
+      // NPC 上下车钩子此刻对每辆车的回答（true = 在跑，false = 停在车位，null = 照 rideS）
+      npc: npc.v1Log.map((_, k) => npc.moving(k, clock)),
       heats: race.heats.map(h => ({ id: h.id, depT: +h.depT.toFixed(2), go: Number.isNaN(h.go) ? null : +h.go.toFixed(2), player: h.player, n: h.cars.length, closed: h.closed })),
       // 背景绕圈车：接管中的角色 / 位置（null = 照 V1）；racerT = karts.ts 最近一次问绕圈车钩子的时刻（NaN = karts.ts 没接钩子）
       bg: race.bgs.map(c => (c ? { role: c.role, r: +c.r.toFixed(2), d: +c.d.toFixed(2), v: +c.v.toFixed(2), rank: c.heat.player ? race.rankOf(c) : null, fin: Number.isFinite(c.finT) ? +(c.finT - c.heat.go).toFixed(2) : null } : null)),
@@ -322,7 +328,7 @@ function mount(ctx: ModCtx): ModInstance {
   group.userData.raceBudget = { dc: board.mesh ? 1 : 0, tri: board.tri }
   if (verify) ((globalThis as Record<string, unknown>).__mldKart as Record<string, unknown>).raceState = raceState
   const unhook = () => {
-    if (kartHelm.pose === helmPose) kartHelm.pose = null
+    live = false
     if (kartHelm.racer === helmRacer) kartHelm.racer = null
   }
 
@@ -413,6 +419,7 @@ function mount(ctx: ModCtx): ModInstance {
       race.input(drive ? axisX : 0, drive ? axisY : 0)
       if (armed || race.busy()) {
         if (kartHelm.pose !== helmPose) kartHelm.pose = helmPose
+        live = true
         if (kartHelm.racer !== helmRacer) kartHelm.racer = helmRacer
         race.advance(t)
       } else unhook()
@@ -451,6 +458,8 @@ function mount(ctx: ModCtx): ModInstance {
     },
     dispose() {
       unhook()
+      if (kartHelm.pose === helmPose) kartHelm.pose = null
+      if (rideMovingHook.get(RIDE_ID) === npc.moving) rideMovingHook.delete(RIDE_ID)
       board.dispose()
       if (verify) delete (globalThis as Record<string, unknown>).__mldKart
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
