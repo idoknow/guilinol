@@ -2,6 +2,7 @@
  * 碰碰车动态件合批（L1 · THREE）：8 辆车、司机、火花、彩纸、两道闸杆塞进一份动态网格 = 1 个 draw call。
  *
  * - 布局固定：每个件建好就占一段顶点，不重排；藏起 = 该段写成退化三角形（全零），不动别的件。
+ * - 后加的件追加在末尾，limit 只画前面一段（藏起的尾段不进三角数）。
  * - 每帧只重写矩阵动过的件，上传一段覆盖全部脏件的连续区间（一次 bufferSubData）。
  * - 件的局部系 = 关节 / 转轴；矩阵 = 园区局部（park root 下），由调用方算好。
  */
@@ -49,6 +50,7 @@ export class DynBatch {
   private posA!: THREE.BufferAttribute
   private norA!: THREE.BufferAttribute
   private total = 0
+  private drawEnd = Infinity
 
   add(geo: THREE.BufferGeometry): DynPiece {
     const p = new DynPiece(geo)
@@ -69,8 +71,7 @@ export class DynBatch {
     return p
   }
 
-  /** 件全部加完后建网格（颜色一次写死）。 */
-  build(material: (geo: THREE.BufferGeometry) => THREE.Material, name: string): THREE.Mesh {
+  private makeGeo(): THREE.BufferGeometry {
     const n = this.total
     const geo = new THREE.BufferGeometry()
     this.posA = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage)
@@ -82,6 +83,13 @@ export class DynBatch {
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
     geo.setAttribute('aPhase', new THREE.BufferAttribute(new Float32Array(n), 1))
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5)
+    if (this.drawEnd !== Infinity) geo.setDrawRange(0, this.drawEnd)
+    return geo
+  }
+
+  /** 件全部加完后建网格（颜色一次写死）。 */
+  build(material: (geo: THREE.BufferGeometry) => THREE.Material, name: string): THREE.Mesh {
+    const geo = this.makeGeo()
     const mesh = new THREE.Mesh(geo, material(geo))
     mesh.name = name
     mesh.frustumCulled = false
@@ -90,6 +98,22 @@ export class DynBatch {
     this.mesh = mesh
     for (const p of this.pieces) p.dirty = true
     return mesh
+  }
+
+  /** build() 之后又加了新件：按新总顶点数重建几何缓冲并保留 limit 上限。 */
+  grow(): void {
+    if (!this.mesh) return
+    const old = this.mesh.geometry
+    this.mesh.geometry = this.makeGeo()
+    old.dispose()
+    for (const p of this.pieces) p.dirty = true
+  }
+
+  /** 只画前面一段顶点（Infinity = 全画）；值未变不动几何，零分配。 */
+  limit(vertexEnd: number): void {
+    if (vertexEnd === this.drawEnd) return
+    this.drawEnd = vertexEnd
+    this.mesh?.geometry.setDrawRange(0, vertexEnd)
   }
 
   get triangles(): number {

@@ -3,9 +3,9 @@
  *
  * - 静态 1 网格：暖灰底座 · 石板灰车场（钢板缝 + 中心鹅黄圈 + 车位白线）· 黑橡胶护栏腰缠鹅黄条 · 白石矮墙 + 铸铁栏 ·
  *   深蓝紫立柱托起的灯架（三角彩旗垂边 + 横跨场子的灯串）· 东面入口匾「碰碰车」· 两口之间的珊瑚粉售票亭 · 闸座。
- * - 动态合批 1 网格（batch.ts）：8 辆车（裙边 · 车盆 · 后背罩 · 前鼻 · 座椅 · 方向盘 · 导电杆小旗）、8 位司机、火花、彩纸、两道闸杆。
+ * - 动态合批 1 网格（batch.ts）：8 辆车（裙边 · 车盆 · 后背罩 · 前鼻 · 座椅 · 方向盘 · 导电杆小旗）、8 位司机（GLOL 同款游客，坐姿、手扶方向盘；模板到了才追加）、火花、彩纸、两道闸杆。
  * - 桌面档灯泡单独进夜灯槽（+1 DC，入夜发光）；移动档灯泡并进静态、少一半。合计桌面 3 DC、移动 2 DC。
- * - 色值只取 style/palette.ts（europe 色板 + 细分色）与 life/mesh.ts 肤色；不投影。局部系见 site.ts（园区平移，不转）。
+ * - 色值只取 style/palette.ts（europe 色板 + 细分色），司机沿用烘焙游客色；不投影。局部系见 site.ts（园区平移，不转）。
  */
 import * as THREE from 'three'
 import { Bucket, Kit, triangleCount } from '../../../kit.ts'
@@ -13,7 +13,9 @@ import { MLD_LAND_PALETTE, MLD_LAND_TONES } from '../../style/palette.ts'
 import type { ToonSet } from '../../style/toon.ts'
 import type { MldTier } from '../../core/types.ts'
 import { groundHeight } from '../../terrain.ts'
-import { HAIR_TONES, SKIN_TONES } from '../../life/mesh.ts'
+import { LIMB_LEG_L, LIMB_LEG_R } from '../../life/guest-codes.ts'
+import { figureGeometry, figureRest, swingLimbs } from '../../life/glol-bake.ts'
+import { glolCrowdTemplates } from '../../life/glol-people.ts'
 import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import { DynBatch, type DynPiece } from './batch.ts'
 import { paintSign } from './sign.ts'
@@ -40,6 +42,11 @@ const BULB = E.nightWarm
 
 /** 车场地面（局部 y）。 */
 export const FLOOR_Y = 0.065
+/** 座椅顶面 y（座椅 box 中心 0.56、高 0.1）与司机髋部 z。 */
+const SEAT_TOP = 0.61
+const HIP_Z = -0.2
+/** 坐姿手扶方向盘摆臂角（只摆两臂）。 */
+const STEER_ANGLES = [0, 0, 0, -0.95, -0.95] as const
 /** 车身 / 压边色：0 号车（本机）砖红。 */
 const CAR: readonly (readonly [number, number])[] = [
   [BRICK, CREAM],
@@ -51,7 +58,6 @@ const CAR: readonly (readonly [number, number])[] = [
   [CREAM, BRICK],
   [SLATE, CREAM],
 ]
-const SHIRT = [CREAM, BRICK, YELLOW, CORAL, BLUE, STONE, TEAL, YELLOW]
 const CONFETTI = [YELLOW, CORAL, CREAM, TEAL, BLUE]
 const V2 = THREE.Vector2
 
@@ -285,16 +291,6 @@ function car(k: Kit, body: number, trim: number, flagC: number, mobile: boolean,
   k.geo(flagC, fl, 0, 2.18, -0.56, Math.PI / 2, 0, 0, 1, false)
 }
 
-/** 司机（局部同车）。 */
-function driver(k: Kit, shirt: number, skin: number, hair: number, mobile: boolean, temp: THREE.BufferGeometry[]): void {
-  k.box(shirt, 0.36, 0.42, 0.24, 0, 0.82, -0.16)
-  const head = new THREE.OctahedronGeometry(0.145)
-  temp.push(head)
-  k.geo(skin, head, 0, 1.19, -0.14, 0, 0, 0, 1, false)
-  k.ball(hair, 0.15, 0, 1.24, -0.17, mobile ? 5 : 6, 3, 0.6)
-  if (!mobile) for (const s of [-1, 1]) k.box(shirt, 0.09, 0.09, 0.36, s * 0.17, 0.9, 0.04, 0, 0.5)
-}
-
 interface Spark {
   readonly p: DynPiece
   readonly v: THREE.Vector3
@@ -343,12 +339,12 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
     }
   } else lightLamps(toon, stat, 'toon')
 
-  // 动态合批
+  // 动态合批（初始不含司机，等游客烘焙模板到达再追加到末尾）
   const batch = new DynBatch()
   const cars = CAR.map(([body, trim], i) => batch.draw(kk => car(kk, body, trim, i === 0 ? YELLOW : trim === CREAM ? CREAM : CORAL, mobile, temp)))
-  const drivers = SHIRT.map((shirt, i) =>
-    batch.draw(kk => driver(kk, shirt, SKIN_TONES[(i * 3) % SKIN_TONES.length]!, HAIR_TONES[(i * 2) % 4]!, mobile, temp)),
-  )
+  const drivers: (DynPiece | null)[] = CAR.map(() => null)
+  let driverFrom = -1
+  let disposed = false
   const sparkN = mobile ? 8 : 16
   const sparks: Spark[] = []
   for (let i = 0; i < sparkN; i++) {
@@ -387,6 +383,42 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
   for (const g of temp.splice(0)) g.dispose()
   const dyn = batch.build(g => toon.slot('toon', g), 'bumper:dynamic')
   group.add(dyn)
+
+  glolCrowdTemplates().then(list => {
+    if (disposed || list.length === 0) return
+    for (let i = 0; i < drivers.length; i++) {
+      const rest = figureRest(list[i % list.length]!.geometry, { sit: true })
+      const dPos = new Float32Array(rest.n * 3)
+      const dNor = new Float32Array(rest.n * 3)
+      swingLimbs(rest, STEER_ANGLES, dPos, dNor)
+      const zR = rest.pivots[LIMB_LEG_R * 3 + 2]!
+      const zL = rest.pivots[LIMB_LEG_L * 3 + 2]!
+      let hipZ = 0
+      let zn = 0
+      if (Number.isFinite(zR)) {
+        hipZ += zR
+        zn++
+      }
+      if (Number.isFinite(zL)) {
+        hipZ += zL
+        zn++
+      }
+      if (zn > 0) hipZ /= zn
+      const dy = SEAT_TOP + 0.1 - rest.hipY
+      const dz = HIP_Z - hipZ
+      for (let j = 0; j < dPos.length; j += 3) {
+        dPos[j + 1] = dPos[j + 1]! + dy
+        dPos[j + 2] = dPos[j + 2]! + dz
+      }
+      const geo = figureGeometry(rest, dPos, dNor)
+      drivers[i] = batch.add(geo)
+      geo.dispose()
+    }
+    batch.grow()
+    driverFrom = drivers[0]!.at
+    batch.limit(driverFrom)
+    batch.flush()
+  })
 
   for (const m of [stat, bulbs, dyn]) {
     if (!m) continue
@@ -470,12 +502,15 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
 
   return {
     group,
-    triangles: triangleCount(group),
+    get triangles() {
+      return triangleCount(group)
+    },
     floorY,
     step(dt, list, riders, gate) {
       clock += dt
       pos.clear()
       if (list) for (const c of list) pos.set(c.slot, { x: c.x, z: c.z, h: c.h })
+      let last = -1
       for (let i = 0; i < cars.length; i++) {
         let p = pos.get(i)
         if (!p) {
@@ -494,9 +529,15 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
         const roll = w.roll * Math.sin(w.t * 17 + 0.6) * decay
         const hop = w.hop * Math.abs(Math.sin(w.t * 11)) * Math.exp(-w.t * 6)
         put(cars[i]!, p.x, FLOOR_Y + hop, p.z, p.h, pitch, roll)
-        if (riders.has(i)) put(drivers[i]!, p.x, FLOOR_Y + hop, p.z, p.h, pitch, roll)
-        else drivers[i]!.hide()
+        const d = drivers[i]
+        if (riders.has(i) && d) {
+          put(d, p.x, FLOOR_Y + hop, p.z, p.h, pitch, roll)
+          last = d.at + d.n
+        } else {
+          d?.hide()
+        }
       }
+      batch.limit(driverFrom < 0 ? Infinity : last >= 0 ? last : driverFrom)
       stepBits(sparks, dt, FLOOR_Y + 0.04)
       stepBits(confetti, dt, FLOOR_Y + 0.01)
       // 闸杆：抬起绕 x 轴（杆沿 +z）
@@ -530,6 +571,7 @@ export function createBumpView(toon: ToonSet, tier: MldTier): BumpView {
       for (const w of wobs) w.t = 9
     },
     dispose() {
+      disposed = true
       batch.dispose()
       sg.dispose()
       bulbs?.geometry.dispose()

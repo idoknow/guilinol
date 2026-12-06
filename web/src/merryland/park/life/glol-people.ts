@@ -437,7 +437,37 @@ function toneOf(look: { skin: number; hairColor: number; hairTint?: string }): n
 
 const yieldFrame = () => new Promise<void>(r => setTimeout(r, 0))
 
+interface TemplatesDeferred {
+  readonly promise: Promise<readonly GlolBakedTemplate[]>
+  readonly resolve: (list: readonly GlolBakedTemplate[]) => void
+  owner: object | null
+}
+
+function makeTemplatesDeferred(owner: object | null): TemplatesDeferred {
+  let resolve!: (list: readonly GlolBakedTemplate[]) => void
+  const promise = new Promise<readonly GlolBakedTemplate[]>(r => {
+    resolve = r
+  })
+  return { promise, resolve, owner }
+}
+
+let crowdTemplatesDeferred: TemplatesDeferred = makeTemplatesDeferred(null)
+
+/** 园区游客烘焙模板共享出口（城堡助手 / 碰碰车司机 / 丢沙包小孩合并进自家网格用）。
+ *  人群 createGlolCrowdPool 全部模板烘完（baked.push 之后）resolve 同一份 baked 数组；
+ *  Node / 加载失败 / 本档不开 / 池先被 dispose 时一直 pending（调用方就不画人，不回退积木人）。
+ *  每建一个人群池换一个新期约；该池 dispose 时若期约还是它的，就换回一个新的 pending 期约。 */
+export function glolCrowdTemplates(): Promise<readonly GlolBakedTemplate[]> {
+  return crowdTemplatesDeferred.promise
+}
+
 export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): GlolCrowdPool {
+  const owner = {}
+  // 设施若早于人群池挂载并订阅了未认领期约，直接认领；已有池占着则换新期约。
+  const templatesDeferred =
+    crowdTemplatesDeferred.owner === null
+      ? ((crowdTemplatesDeferred.owner = owner), crowdTemplatesDeferred)
+      : (crowdTemplatesDeferred = makeTemplatesDeferred(owner))
   const budget = GLOL_PEOPLE_BUDGET[tier]
   const halfRateDistSq = budget.halfRateDist * budget.halfRateDist
   const group = new THREE.Group()
@@ -612,6 +642,7 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
           }
           // 一次性公布：人群只在全部模板烘完后整体切换，不会半套模板分配外观。
           baked.push(...done)
+          if (done.length > 0 && !disposed) templatesDeferred.resolve(baked)
 
           for (let t = 0; t < templates.length && slots.length < budget.maxRigged; t++) {
             const slotRoot = new THREE.Group()
@@ -733,6 +764,7 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
       ready = false
+      if (crowdTemplatesDeferred.owner === owner) crowdTemplatesDeferred = makeTemplatesDeferred(null)
       let geometries = 0
       let materials = 0
 

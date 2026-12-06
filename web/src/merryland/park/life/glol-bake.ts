@@ -972,3 +972,285 @@ export function templateOfLook(lookAge: number, look: number, ages: readonly num
   for (let t = 0; t < ages.length; t++) if (ages[t] === want && k-- === 0) return t
   return 0
 }
+
+// ── CPU 摆姿底稿（非人群着色器网格合并用）──────────────────────────────────
+
+/** 烘焙人形的 CPU 摆姿底稿：给不走人群着色器、要把人形合并进自家网格的地方用（每帧摆肢零分配）。 */
+export interface FigureRest {
+  /** 顶点数（= 三角数 × 3）。 */
+  readonly n: number
+  /** 静止姿势位置 / 法线 / 线性色（n × 3）：已按 opts 折好坐腿、缩放；人形局部系（脚底原点、面朝 +z）。 */
+  readonly pos: Float32Array
+  readonly nor: Float32Array
+  readonly col: Float32Array
+  /** 逐顶点肢码 0..4。 */
+  readonly limb: Uint8Array
+  /** 各肢码关节点 xyz（下标 limb × 3，长度 15；没有该肢 = NaN），已缩放。 */
+  readonly pivots: Float32Array
+  /** 各肢码末端（离关节点最远的那个顶点）静止位置 xyz（同上下标），已折腿、缩放。 */
+  readonly tips: Float32Array
+  /** 最高点 y；两腿关节点平均 y（髋高，没有腿 = 0）；都已缩放。 */
+  readonly top: number
+  readonly hipY: number
+}
+
+export interface FigureRestOpts {
+  /** 按人群坐姿规则折腿（默认 false）。 */
+  readonly sit?: boolean
+  /** 绕脚底原点等比缩放（默认 1）；先折腿再缩放。 */
+  readonly scale?: number
+}
+
+export function figureRest(g: THREE.BufferGeometry, opts?: FigureRestOpts): FigureRest {
+  const sit = opts?.sit ?? false
+  const scale = opts?.scale ?? 1
+  const P = g.getAttribute('position')
+  const N = g.getAttribute('normal')
+  const C = g.getAttribute('color')
+  const L = g.getAttribute('aLimb')
+  const n = P ? P.count : 0
+  const pos = new Float32Array(n * 3)
+  const nor = new Float32Array(n * 3)
+  const col = new Float32Array(n * 3)
+  const limb = new Uint8Array(n)
+  const pivots = new Float32Array(15).fill(NaN)
+  const tips = new Float32Array(15).fill(NaN)
+
+  let top = n > 0 ? -Infinity : 0
+  if (P) {
+    for (let i = 0; i < n; i++) {
+      const x = P.getX(i)
+      let y = P.getY(i)
+      let z = P.getZ(i)
+      const nx = N ? N.getX(i) : 0
+      let ny = N ? N.getY(i) : 1
+      let nz = N ? N.getZ(i) : 0
+      const cr = C ? C.getX(i) : 1
+      const cg = C ? C.getY(i) : 1
+      const cb = C ? C.getZ(i) : 1
+      const raw = L ? (Math.round(L.getW(i)) / 10) | 0 : LIMB_NONE
+      const code = raw >= LIMB_LEG_R && raw <= LIMB_ARM_L ? raw : LIMB_NONE
+      limb[i] = code
+      if (code !== LIMB_NONE) {
+        const po = code * 3
+        if (L && Number.isNaN(pivots[po])) {
+          pivots[po] = L.getX(i)
+          pivots[po + 1] = L.getY(i)
+          pivots[po + 2] = L.getZ(i)
+        }
+        if (sit && (code === LIMB_LEG_R || code === LIMB_LEG_L)) {
+          const py = pivots[po + 1]
+          const pz = pivots[po + 2]
+          const knee = py * 0.5
+          if (py - y <= knee) {
+            const ry = y - py
+            const rz = z - pz
+            y = py + rz
+            z = pz - ry
+            const ony = ny
+            ny = nz
+            nz = -ony
+          } else {
+            y += knee
+            z += knee
+          }
+        }
+      }
+      const sx = scale === 1 ? x : x * scale
+      const sy = scale === 1 ? y : y * scale
+      const sz = scale === 1 ? z : z * scale
+      const k = i * 3
+      pos[k] = sx
+      pos[k + 1] = sy
+      pos[k + 2] = sz
+      nor[k] = nx
+      nor[k + 1] = ny
+      nor[k + 2] = nz
+      col[k] = cr
+      col[k + 1] = cg
+      col[k + 2] = cb
+      if (sy > top) top = sy
+    }
+  }
+
+  if (scale !== 1) {
+    for (let c = LIMB_LEG_R; c <= LIMB_ARM_L; c++) {
+      const o = c * 3
+      if (!Number.isNaN(pivots[o])) {
+        pivots[o] *= scale
+        pivots[o + 1] *= scale
+        pivots[o + 2] *= scale
+      }
+    }
+  }
+
+  let legY = 0
+  let legN = 0
+  if (!Number.isNaN(pivots[LIMB_LEG_R * 3 + 1])) {
+    legY += pivots[LIMB_LEG_R * 3 + 1]
+    legN++
+  }
+  if (!Number.isNaN(pivots[LIMB_LEG_L * 3 + 1])) {
+    legY += pivots[LIMB_LEG_L * 3 + 1]
+    legN++
+  }
+  const hipY = legN > 0 ? legY / legN : 0
+
+  const maxD2 = new Float64Array(5).fill(-1)
+  for (let i = 0; i < n; i++) {
+    const code = limb[i]
+    if (code === LIMB_NONE) continue
+    const o = code * 3
+    const k = i * 3
+    const dx = pos[k] - pivots[o]
+    const dy = pos[k + 1] - pivots[o + 1]
+    const dz = pos[k + 2] - pivots[o + 2]
+    const d2 = dx * dx + dy * dy + dz * dz
+    if (d2 > maxD2[code]) {
+      maxD2[code] = d2
+      tips[o] = pos[k]
+      tips[o + 1] = pos[k + 1]
+      tips[o + 2] = pos[k + 2]
+    }
+  }
+
+  return { n, pos, nor, col, limb, pivots, tips, top, hipY }
+}
+
+/** 每帧摆肢：每个顶点绕其肢码的关节点 rotX(angles[limb])（与 mldRotX 同号；0 号肢 / 角为 0 原样拷贝），
+ *  写进 outPos / outNor 从 offset（float 下标，默认 0）起的 n × 3 段。零分配。angles 长度 ≥ 5，下标 0 忽略。 */
+export function swingLimbs(
+  rest: FigureRest,
+  angles: ArrayLike<number>,
+  outPos: Float32Array,
+  outNor: Float32Array,
+  offset = 0,
+): void {
+  const { n, pos, nor, limb, pivots } = rest
+  const a1 = angles[LIMB_LEG_R] || 0
+  const a2 = angles[LIMB_LEG_L] || 0
+  const a3 = angles[LIMB_ARM_R] || 0
+  const a4 = angles[LIMB_ARM_L] || 0
+  if (a1 === 0 && a2 === 0 && a3 === 0 && a4 === 0) {
+    outPos.set(pos, offset)
+    outNor.set(nor, offset)
+    return
+  }
+  const c1 = a1 !== 0 ? Math.cos(a1) : 1
+  const s1 = a1 !== 0 ? Math.sin(a1) : 0
+  const c2 = a2 !== 0 ? Math.cos(a2) : 1
+  const s2 = a2 !== 0 ? Math.sin(a2) : 0
+  const c3 = a3 !== 0 ? Math.cos(a3) : 1
+  const s3 = a3 !== 0 ? Math.sin(a3) : 0
+  const c4 = a4 !== 0 ? Math.cos(a4) : 1
+  const s4 = a4 !== 0 ? Math.sin(a4) : 0
+  const p1y = pivots[LIMB_LEG_R * 3 + 1]
+  const p1z = pivots[LIMB_LEG_R * 3 + 2]
+  const p2y = pivots[LIMB_LEG_L * 3 + 1]
+  const p2z = pivots[LIMB_LEG_L * 3 + 2]
+  const p3y = pivots[LIMB_ARM_R * 3 + 1]
+  const p3z = pivots[LIMB_ARM_R * 3 + 2]
+  const p4y = pivots[LIMB_ARM_L * 3 + 1]
+  const p4z = pivots[LIMB_ARM_L * 3 + 2]
+  for (let i = 0; i < n; i++) {
+    const k = i * 3
+    const o = offset + k
+    const code = limb[i]
+    let c = 1
+    let s = 0
+    let py = 0
+    let pz = 0
+    if (code === LIMB_LEG_R && a1 !== 0) {
+      c = c1
+      s = s1
+      py = p1y
+      pz = p1z
+    } else if (code === LIMB_LEG_L && a2 !== 0) {
+      c = c2
+      s = s2
+      py = p2y
+      pz = p2z
+    } else if (code === LIMB_ARM_R && a3 !== 0) {
+      c = c3
+      s = s3
+      py = p3y
+      pz = p3z
+    } else if (code === LIMB_ARM_L && a4 !== 0) {
+      c = c4
+      s = s4
+      py = p4y
+      pz = p4z
+    } else {
+      outPos[o] = pos[k]
+      outPos[o + 1] = pos[k + 1]
+      outPos[o + 2] = pos[k + 2]
+      outNor[o] = nor[k]
+      outNor[o + 1] = nor[k + 1]
+      outNor[o + 2] = nor[k + 2]
+      continue
+    }
+    const ry = pos[k + 1] - py
+    const rz = pos[k + 2] - pz
+    outPos[o] = pos[k]
+    outPos[o + 1] = py + c * ry - s * rz
+    outPos[o + 2] = pz + s * ry + c * rz
+    const ny = nor[k + 1]
+    const nz = nor[k + 2]
+    outNor[o] = nor[k]
+    outNor[o + 1] = c * ny - s * nz
+    outNor[o + 2] = s * ny + c * nz
+  }
+}
+
+/** 肢末端绕关节点 rotX(angle) 后的位置（人形局部）写进 out；没有该肢返回 false（out 不动）。零分配。 */
+export function posedTip(rest: FigureRest, limb: number, angle: number, out: { x: number; y: number; z: number }): boolean {
+  if (limb !== LIMB_LEG_R && limb !== LIMB_LEG_L && limb !== LIMB_ARM_R && limb !== LIMB_ARM_L) return false
+  const o = limb * 3
+  const tx = rest.tips[o]
+  const py = rest.pivots[o + 1]
+  const pz = rest.pivots[o + 2]
+  if (Number.isNaN(tx) || Number.isNaN(py) || Number.isNaN(pz)) return false
+  if (angle === 0) {
+    out.x = tx
+    out.y = rest.tips[o + 1]
+    out.z = rest.tips[o + 2]
+    return true
+  }
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const ry = rest.tips[o + 1] - py
+  const rz = rest.tips[o + 2] - pz
+  out.x = tx
+  out.y = py + c * ry - s * rz
+  out.z = pz + s * ry + c * rz
+  return true
+}
+
+/** 关节点 x 与 side 同号的那只胳膊的肢码（LIMB_ARM_R / LIMB_ARM_L 之一）；找不到 = LIMB_NONE。面朝 +z 时人的右手在 −x 侧（side = −1）。 */
+export function armOnSide(rest: FigureRest, side: -1 | 1): number {
+  const rs = rest.pivots[LIMB_ARM_R * 3] * side
+  const ls = rest.pivots[LIMB_ARM_L * 3] * side
+  const rOk = rs > 0
+  const lOk = ls > 0
+  if (rOk && lOk) return rs >= ls ? LIMB_ARM_R : LIMB_ARM_L
+  if (rOk) return LIMB_ARM_R
+  if (lOk) return LIMB_ARM_L
+  return LIMB_NONE
+}
+
+/** 底稿（或 swingLimbs 写出的 pos / nor）→ 新的非索引 BufferGeometry（position / normal / color 三个属性，拷贝数组），
+ *  给 Kit.geo / DynBatch.add 吃；调用方用完自己 dispose。 */
+export function figureGeometry(rest: FigureRest, pos?: Float32Array, nor?: Float32Array): THREE.BufferGeometry {
+  const len = rest.n * 3
+  const srcPos = pos ?? rest.pos
+  const srcNor = nor ?? rest.nor
+  const pCopy = srcPos.length === len ? new Float32Array(srcPos) : new Float32Array(srcPos.subarray(0, len))
+  const nCopy = srcNor.length === len ? new Float32Array(srcNor) : new Float32Array(srcNor.subarray(0, len))
+  const cCopy = new Float32Array(rest.col)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(pCopy, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(nCopy, 3))
+  g.setAttribute('color', new THREE.BufferAttribute(cCopy, 3))
+  g.computeBoundingSphere()
+  return g
+}
