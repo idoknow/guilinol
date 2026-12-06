@@ -11,6 +11,7 @@ import { MLD_SITES, type MldSite } from '../contract.ts'
 import { floorAt } from '../collision.ts'
 import type { AttractionSpec, CrowdSim } from './core/types.ts'
 import type { BigRideId, RideLayer } from './life/rides.ts'
+import { npcSeatOf, SEATED_RIDES } from './life/seated.ts'
 import type { SeatFn } from './life/seats.ts'
 import type { RideFlowConfig } from './mods/host.ts'
 import { createRider, FLOW_BIG, flowGeoExtra, npcBoardEnd, projectOn, makeTrack, rideDuration, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
@@ -67,13 +68,23 @@ const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
 
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
-  // V2 上下客几何（下座走线 / 甲板高 / V2-A NPC 走线 npcWalk）：按项目配置登记，sim 的 NPC rider 与渲染端 seated.ts 读同一份
+  // V2 上下客几何（下座走线 / 甲板高 / V2-A NPC 走线 npcWalk / NPC 真座位 npcSeat）：按项目配置登记，sim 的 NPC rider 与渲染端 seated.ts 读同一份
   // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）；npcBoardEnd（NPC 坐好时刻）同理整表清，新会话时钟可能归零
   npcBoardEnd.clear()
+  const npcEye = new THREE.Vector3()
+  const npcFwd = new THREE.Vector3()
   for (const p of list) {
-    if (p.cfg.unseatPath || p.cfg.loadY !== undefined || p.cfg.npcWalk) {
-      flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY, npcWalk: p.cfg.npcWalk })
-    } else flowGeoExtra.delete(p.spec.id)
+    const id = p.spec.id
+    // 座位表可能晚于会话登记，调用时再查 fn；两个暂存向量全项目共用，热路径零分配
+    const npcSeat = SEATED_RIDES.has(id)
+      ? (out: Pose, ctx: SeatCtx, t: number) => {
+          const fn = p.cfg.seat ?? o.seats?.get(id)
+          return !!fn && npcSeatOf(fn, id, ctx, t, floorAt, npcEye, npcFwd, out)
+        }
+      : undefined
+    if (p.cfg.unseatPath || p.cfg.loadY !== undefined || p.cfg.npcWalk || npcSeat) {
+      flowGeoExtra.set(id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY, npcWalk: p.cfg.npcWalk, npcSeat })
+    } else flowGeoExtra.delete(id)
   }
   const tracks = new Map(list.map(p => [p.spec.id, makeTrack([...p.geo.queue].reverse())]))
   const cam: RideCamera = createRideCamera(o.camera, o.player)

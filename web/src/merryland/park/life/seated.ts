@@ -98,7 +98,11 @@ export interface FlowSeatInfo {
   /** 游客流程位置（上座点 / 走向下客点）：上下座走位的站台端。 */
   readonly x?: number
   readonly z?: number
+  /** 游客脚离地高（米：loadY 台面等座 / 带高度离座线；缺省 0）。 */
+  readonly h?: number
 }
+/** 可写复用槽（供 sim.flowSeat(i, out) 每帧零分配写入）。 */
+export type FlowSeatBuf = { -readonly [K in keyof FlowSeatInfo]: FlowSeatInfo[K] }
 
 /** 项目 id → 座位回调（cfg.seat 优先，其次片区登记）。 */
 export type RiderSeatFn = (id: string, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: SeatCtx & SeatPose) => boolean
@@ -122,10 +126,45 @@ export interface RiderSeatCtx {
   pose: NonNullable<SeatPose['pose']>
 }
 
-/** 模块级暂存对象：npcWalk 每帧复算零分配。 */
+/** 模块级暂存对象：npcWalk 与 npcSeatOf 每帧复算零分配。 */
 const seatE = { x: 0, y: 0, z: 0 }
 const seatF = { x: 0, y: 0, z: 0 }
 const walkAt: WalkAt = { x: 0, z: 0, h: 0, dx: 0, dz: -1 }
+const npcCtx: RiderSeatCtx = { stage: 'seating', rideT: 0, slot: 0, npc: true, pose: 'sit' }
+
+/**
+ * V2 NPC 读真座位（供 flow-session 登记到 flowGeoExtra.npcSeat，零分配）：
+ * 调 SeatFn（npc = true），把眼位换算成 NPC 口径位姿（x/z = 座位眼位水平位置，y = 脚离地高，yaw 按水平视线）。
+ */
+export function npcSeatOf(
+  fn: SeatFn,
+  id: string,
+  ctx: SeatCtx,
+  t: number,
+  ground: (x: number, z: number) => number,
+  eye: THREE.Vector3,
+  fwd: THREE.Vector3,
+  out: { x: number; y: number; z: number; yaw: number },
+): boolean {
+  if (!Number.isFinite(t)) return false
+  npcCtx.stage = ctx.stage
+  npcCtx.rideT = ctx.rideT
+  npcCtx.slot = ctx.slot
+  npcCtx.npc = true
+  npcCtx.pose = WALK_RIDES.has(id) ? 'walk' : 'sit'
+  fwd.set(0, 0, 0)
+  if (!fn(t, eye, fwd, npcCtx)) return false
+  if (!(Number.isFinite(eye.x) && Number.isFinite(eye.y) && Number.isFinite(eye.z))) return false
+  const standing = npcCtx.pose !== 'sit'
+  const h = eye.y - (standing ? SEAT_STAND_EYE_M : SEAT_FLOOR_M) - ground(eye.x, eye.z)
+  if (!Number.isFinite(h)) return false
+  out.x = eye.x
+  out.y = Math.max(0, h)
+  out.z = eye.z
+  const f2 = fwd.x * fwd.x + fwd.z * fwd.z
+  if (Number.isFinite(f2) && f2 > 1e-8) out.yaw = Math.atan2(-fwd.x, -fwd.z)
+  return true
+}
 
 /**
  * 读一位游客的座位：不在乘坐阶段（seatedStage）/ 项目没登记座位 / 不在 SEATED_RIDES → false（不画）。
@@ -222,7 +261,7 @@ export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | 
   const u = seatWalkU(info.stage, info.stageT ?? 0, Math.hypot(dx, dz))
   if (u >= 1) return true
   const k = u * u * (3 - 2 * u)
-  const py = ground(px, pz)
+  const py = ground(px, pz) + (info.h ?? 0)
   const fy = py + (eye.y - SEAT_FLOOR_M - py) * k
   eye.set(px + dx * k, fy + SEAT_STAND_EYE_M, pz + dz * k)
   const s = info.stage === 'seating' ? 1 : -1
