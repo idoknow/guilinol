@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
-> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-economy-server.mjs`
+> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`
 > 最后核对：2026-12-06
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
@@ -139,6 +139,7 @@ sequenceDiagram
 
 ```sh
 npm run test:economy          # 规则单测，约 1 s
+npm run test:unit             # 经济/任务/违章纯逻辑单测 + 覆盖率门槛，约 3 s，CI 每个 PR 跑（见 testing.md）
 npm run test:economy-server   # 真实 Postgres（docker）+ 真实 API 处理函数，约 15 s
 npm run test:ebike-visual-ownership  # 电动车外观已拥有：重复购买不收费、旧档回填、G 键预设、服务端过滤，约 2 s
 ```

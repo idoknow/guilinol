@@ -1,6 +1,7 @@
 import type {Camera, Scene} from 'three'
 import {createGameDebugProbe} from './index'
-import {createMissionBeacon, listMissionsForUi, MissionRunnerEngine} from './missions'
+import {createMissionBeacon} from './mission-beacon'
+import {listMissionsForUi, MissionRunnerEngine} from './missions'
 import {flushThrottledSave} from './save'
 import {mountMissionUi} from './mission-ui'
 import {getState, onState, type PlayerMode} from './state'

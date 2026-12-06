@@ -31,6 +31,7 @@
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
+| [testing.md](testing.md) | 测试分层：单测、浏览器回归、截图、性能，改什么跑什么 | 现行 |
 | [perf-audit.md](perf-audit.md) | 城区渲染体检 | 记录 |
 | [perf-g5.md](perf-g5.md) | G5 默认街头车流复测 | 记录 |
 
