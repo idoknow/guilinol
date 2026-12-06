@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
+import { SWING_CYCLE } from '../../life/ride-phase.ts'
 import { checkUnseat, samplePath } from '../../play/unseat-check.mjs'
 import flow from './flow.ts'
 import { swingLayout } from './kin.ts'
@@ -15,7 +16,8 @@ const bearing = (x, z) => Math.atan2(x - ORIGIN.x, z - ORIGIN.z)
 const wrapPi = a => Math.atan2(Math.sin(a), Math.cos(a))
 const aGate = bearing(flow.load[0], flow.load[1])
 const aE = bearing(SWING_UNSEAT_EXIT[0], SWING_UNSEAT_EXIT[1])
-const STOPS = [80 * 2 + 1, 80 * 3 + 1]
+// 停稳窗里两个不同停角（周期起点后 1 s，在上客段内）：跟 spec 周期走，改周期不用改这里
+const STOPS = [SWING_CYCLE * 2 + 1, SWING_CYCLE * 3 + 1]
 
 test('未绑定时 swingUnseatPath 返回 null', () => {
   assert.equal(swingUnseatPath(0), null)
