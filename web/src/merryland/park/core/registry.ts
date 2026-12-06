@@ -29,6 +29,7 @@ import { pacificLand } from '../lands/pacific/build.ts'
 import { PACIFIC_LAYOUT } from '../lands/pacific/spec.ts'
 import { europeLand } from '../lands/europe/build.ts'
 import { EUROPE_LAYOUT } from '../lands/europe/spec.ts'
+import { STAIR_SHOP_ZONE } from '../lands/europe/stair-street.ts'
 import { mantuoluoLand } from '../lands/mantuoluo/build.ts'
 import { MANTUOLUO_LAYOUT } from '../lands/mantuoluo/spec.ts'
 
@@ -120,7 +121,8 @@ export const MLD_LANDS: readonly LandEntry[] = [
     spec: europeLand.spec,
     clusters: [
       c('town', -11, -130, 24, true, ['yellowTower', 'pinkHouse', 'blueCastle', 'marcoPlaza']),
-      c('kart', -6, -56, 30, false, ['kart']),
+      // 台阶街 9 间店只能并进 kart（唯一在并簇余量内的簇），划成外缘子块：朝西看台阶街时身后的车场整段剔掉（TERRAIN-PLAN §19 拆网格）
+      { ...c('kart', -6, -56, 30, false, ['kart']), fringe: STAIR_SHOP_ZONE },
     ],
   },
   {

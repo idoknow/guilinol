@@ -4,6 +4,7 @@
  * 旧 ParkBuild 管线（lands/<区>/legacy.ts）照常往 solid / cloth 桶里画；core/park.ts 在 finalize 前把这些桶的部件
  * 按世界包围盒中心路由进簇（core/registry.ts 的 ClusterSpec；离所有簇外缘 > ROUTE_MARGIN_M 的散件进 80 m 网格簇），此后：
  * - near：簇内全部部件原样合批（布料烘正反两面，toon 1 DC），外加一份只在 CASTER_LAYER 的位置流阴影代理（= mid 部件）；
+ *         簇带外缘子块（ClusterSpec.fringe）时近 / 中 toon 网格按 [核心 | 外缘] 排件，主相机每帧按两段包围球设 drawRange（仍 1 DC）；
  * - mid ：去小件（两大边几何平均 ≥ 1.2 m 或最长边 ≥ 3 m），按尺寸降序截到 5 000 tris，布料烘成正反两面，1 DC；
  * - far ：地标体量（≥ 4 m，或最长边 ≥ 12 m 且次长边 ≥ 0.6 m），截到 900 tris；全园远圈合成一张网格，
  *         索引重排只画远圈驻留簇（FarBatch，整园 1 DC；簇自报 0 DC）。
@@ -12,7 +13,7 @@
 import * as THREE from 'three'
 import type { Bucket } from '../../kit.ts'
 import type { ToonSet } from '../style/toon.ts'
-import type { LandBuildResult, LodRing, PieceJob } from './types.ts'
+import type { ClusterFringe, LandBuildResult, LodRing, PieceJob } from './types.ts'
 
 /** 水面倒影图层（与 build.ts REFLECT_LAYER 一致）。 */
 const REFLECT_LAYER = 1
@@ -40,6 +41,8 @@ export interface RouteTarget {
   readonly x: number
   readonly z: number
   readonly r: number
+  /** 外缘子块（只排件序、不改路由）。 */
+  readonly fringe?: ClusterFringe
 }
 
 export interface PartGroup {
@@ -50,6 +53,8 @@ export interface PartGroup {
   /** 覆盖全部部件中心的半径（≥ 预设半径）。 */
   radius: number
   readonly cell: boolean
+  /** 外缘子块（网格簇 / 未配置的簇为 null）。 */
+  readonly fringe: ClusterFringe | null
   readonly parts: RoutedPart[]
   mid: readonly RoutedPart[]
   far: readonly RoutedPart[]
@@ -121,10 +126,10 @@ export function routeParts(
   cellM: number,
 ): PartGroup[] {
   const groups = new Map<string, PartGroup>()
-  const make = (key: string, x: number, z: number, r: number, cell: boolean): PartGroup => ({
-    key, cx: x, cz: z, radius: r, cell, parts: [], mid: [], far: [], nearTris: 0, midTris: 0, farTris: 0,
+  const make = (key: string, x: number, z: number, r: number, cell: boolean, fringe: ClusterFringe | null): PartGroup => ({
+    key, cx: x, cz: z, radius: r, cell, fringe, parts: [], mid: [], far: [], nearTris: 0, midTris: 0, farTris: 0,
   })
-  for (const t of targets) groups.set(t.key, make(t.key, t.x, t.z, t.r, false))
+  for (const t of targets) groups.set(t.key, make(t.key, t.x, t.z, t.r, false, t.fringe ?? null))
   for (const src of sources) {
     for (const p of src.parts) {
       const rp = measurePart(p, src.cloth)
@@ -143,7 +148,7 @@ export function routeParts(
         const key = `dress/cell:${Math.floor(rp.cx / cellM)}:${Math.floor(rp.cz / cellM)}`
         g = groups.get(key)
         if (!g) {
-          g = make(key, 0, 0, 0, true)
+          g = make(key, 0, 0, 0, true, null)
           groups.set(key, g)
         }
       }
@@ -269,6 +274,119 @@ export function runSync<T>(gen: Generator<void, T, void>): T {
   }
 }
 
+// ── 外缘子块：[核心 | 外缘] 两段剔除 ─────────────────────────────────────────
+
+/** 近 / 中 toon 网格的分段剔除信息（userData.mldSplit）。 */
+export interface SplitInfo {
+  /** 核心段顶点数 = 外缘段起点（非索引几何，drawRange 按顶点计）。 */
+  readonly at: number
+  readonly total: number
+  /** 两段各自的几何空间包围球（同 three computeBoundingSphere：包围盒中心 + 最远顶点），覆盖段内全部顶点。 */
+  readonly core: THREE.Sphere
+  readonly fringe: THREE.Sphere
+}
+
+export const inFringe = (p: RoutedPart, f: ClusterFringe): boolean => Math.hypot(p.cx - f.center[0], p.cz - f.center[1]) <= f.radius
+
+/**
+ * 件序：无外缘配置、或核心 / 外缘任一段为空 → 原数组原样返回、at = -1（产物与未配置时逐字节一致）；
+ * 否则 [核心 | 外缘]（段内保持原序），at = 核心段顶点数（布料按 flipCloth 双面计）。
+ */
+export function fringeOrder(parts: readonly RoutedPart[], f: ClusterFringe | null): { list: readonly RoutedPart[]; at: number } {
+  if (!f) return { list: parts, at: -1 }
+  const core: RoutedPart[] = []
+  const edge: RoutedPart[] = []
+  let at = 0
+  let rest = 0
+  for (const p of parts) {
+    if (inFringe(p, f)) {
+      edge.push(p)
+      rest += p.verts * sides(p, true)
+    } else {
+      core.push(p)
+      at += p.verts * sides(p, true)
+    }
+  }
+  // 按顶点数判空（0 顶点退化件不算一段），保证两段都非空：at ∈ (0, total)
+  if (at === 0 || rest === 0) return { list: parts, at: -1 }
+  return { list: core.concat(edge), at }
+}
+
+/** 顶点 [from, to) 的包围球（与 three BufferGeometry.computeBoundingSphere 同法）。 */
+export function rangeSphere(pos: ArrayLike<number>, from: number, to: number, out = new THREE.Sphere()): THREE.Sphere {
+  if (from >= to) return out.makeEmpty()
+  let x0 = Infinity
+  let y0 = Infinity
+  let z0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  let z1 = -Infinity
+  for (let i = from; i < to; i++) {
+    const x = pos[i * 3]
+    const y = pos[i * 3 + 1]
+    const z = pos[i * 3 + 2]
+    if (x < x0) x0 = x
+    if (x > x1) x1 = x
+    if (y < y0) y0 = y
+    if (y > y1) y1 = y
+    if (z < z0) z0 = z
+    if (z > z1) z1 = z
+  }
+  const cx = (x0 + x1) / 2
+  const cy = (y0 + y1) / 2
+  const cz = (z0 + z1) / 2
+  let r2 = 0
+  for (let i = from; i < to; i++) {
+    const dx = pos[i * 3] - cx
+    const dy = pos[i * 3 + 1] - cy
+    const dz = pos[i * 3 + 2] - cz
+    r2 = Math.max(r2, dx * dx + dy * dy + dz * dz)
+  }
+  out.center.set(cx, cy, cz)
+  out.radius = Math.sqrt(r2)
+  return out
+}
+
+export interface SplitRange {
+  visible: boolean
+  start: number
+  count: number
+}
+
+/** 两段可见性 → 绘制范围：只一段可见画那段；两段都可见画全段（count = Infinity，同 three 默认）；都不可见隐藏（不发 count 0 的绘制）。 */
+export function splitRange(core: boolean, fringe: boolean, at: number, total: number, out: SplitRange = { visible: false, start: 0, count: Infinity }): SplitRange {
+  out.visible = core || fringe
+  out.start = core || !fringe ? 0 : at
+  out.count = core && fringe ? Infinity : core ? at : fringe ? total - at : Infinity
+  return out
+}
+
+function markSplit(m: THREE.Mesh, at: number, onSplit?: (m: THREE.Mesh) => void): void {
+  const pos = m.geometry.attributes.position
+  if (!(at > 0 && at < pos.count)) return
+  const info: SplitInfo = { at, total: pos.count, core: rangeSphere(pos.array, 0, at), fringe: rangeSphere(pos.array, at, pos.count) }
+  m.userData.mldSplit = info
+  onSplit?.(m)
+}
+
+const _splitSphere = new THREE.Sphere()
+const _splitRange: SplitRange = { visible: false, start: 0, count: Infinity }
+
+/**
+ * 主相机每帧一次（core/park.ts prepare）：两段包围球（随网格世界矩阵）判视锥 → drawRange / visible。
+ * 几何整体包围球保持两段的并集，three 自己的视锥剔除照常；这里只在并集可见时再细分到段。
+ */
+export function cullSplitMesh(m: THREE.Mesh, frustum: THREE.Frustum): void {
+  const s = m.userData.mldSplit as SplitInfo | undefined
+  if (!s) return
+  m.updateWorldMatrix(true, false)
+  const a = frustum.intersectsSphere(_splitSphere.copy(s.core).applyMatrix4(m.matrixWorld))
+  const b = frustum.intersectsSphere(_splitSphere.copy(s.fringe).applyMatrix4(m.matrixWorld))
+  const r = splitRange(a, b, s.at, s.total, _splitRange)
+  m.visible = r.visible
+  if (r.visible) m.geometry.setDrawRange(r.start, r.count)
+}
+
 // ── 簇三档作业 ───────────────────────────────────────────────────────────
 
 /** 流式器兼容扩展（core/streamer.ts MountedBuildResult）：附带场景节点，流式器自动挂接 + 几何入账。 */
@@ -307,9 +425,10 @@ export function casterOrder(src: readonly RoutedPart[]): { list: RoutedPart[]; v
   return { list: head.concat(rest), verts }
 }
 
-function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJob {
+function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean, onSplit?: (m: THREE.Mesh) => void): PieceJob {
   // cutout 槽 = toon 槽 + DoubleSide：布料烘成正反两面并进同一 toon 网格，光照 / 描边 / 阴影覆盖与双面材质等价，近圈每簇 1 DC。
-  const sg = yield* flattenParts(g.parts, { flipCloth: true })
+  const order = fringeOrder(g.parts, g.fringe)
+  const sg = yield* flattenParts(order.list, { flipCloth: true })
   // 阴影代理 = 中圈子集（网格簇无中圈，取其细高件远圈子集）。
   const ko = casters ? casterOrder(g.cell ? g.far : g.mid) : null
   const kg = ko ? yield* flattenParts(ko.list, { positionOnly: true, flipCloth: true }) : null
@@ -320,6 +439,7 @@ function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJo
     const m = new THREE.Mesh(sg, mats.toon.slot('toon', sg))
     m.name = `${g.key}:near:toon`
     m.receiveShadow = true
+    if (order.at > 0) markSplit(m, order.at, onSplit)
     group.add(m)
     dc++
   }
@@ -336,13 +456,23 @@ function* nearJob(g: PartGroup, mats: PieceMaterials, casters: boolean): PieceJo
   return res
 }
 
-function* midJob(g: PartGroup, mats: PieceMaterials): PieceJob {
-  const geo = yield* flattenParts(g.mid, { flipCloth: true })
-  let obj: THREE.Mesh | null = null
+function* midJob(g: PartGroup, mats: PieceMaterials, onSplit?: (m: THREE.Mesh) => void): PieceJob {
+  const order = fringeOrder(g.mid, g.fringe)
+  const geo = yield* flattenParts(order.list, { flipCloth: true })
+  let obj: THREE.Object3D | null = null
   if (geo) {
-    obj = new THREE.Mesh(geo, mats.toon.slot('toon', geo))
-    obj.name = `${g.key}:mid`
-    obj.receiveShadow = true
+    const m = new THREE.Mesh(geo, mats.toon.slot('toon', geo))
+    m.name = `${g.key}:mid`
+    m.receiveShadow = true
+    obj = m
+    if (order.at > 0) {
+      // 分段剔除改网格自身 visible，流式器改 piece.object 的 visible：包一层组，两边互不覆盖
+      const host = new THREE.Group()
+      host.name = `${g.key}:mid`
+      host.add(m)
+      markSplit(m, order.at, onSplit)
+      obj = host
+    }
   }
   const res: MountedPiece = { object: obj, animators: [], cost: { drawCalls: geo ? 1 : 0, triangles: g.midTris } }
   return res
@@ -355,9 +485,9 @@ function* farJob(g: PartGroup): PieceJob {
   return res
 }
 
-/** 簇的 produce(ring)（交给 Streamer.register）。casters = 桌面档且该簇投影。 */
-export function pieceProducer(g: PartGroup, mats: PieceMaterials, casters: boolean): (ring: LodRing) => PieceJob {
-  return ring => (ring === 'near' ? nearJob(g, mats, casters) : ring === 'mid' ? midJob(g, mats) : farJob(g))
+/** 簇的 produce(ring)（交给 Streamer.register）。casters = 桌面档且该簇投影；onSplit = 分段网格建好时登记（主相机每帧 cullSplitMesh）。 */
+export function pieceProducer(g: PartGroup, mats: PieceMaterials, casters: boolean, onSplit?: (m: THREE.Mesh) => void): (ring: LodRing) => PieceJob {
+  return ring => (ring === 'near' ? nearJob(g, mats, casters, onSplit) : ring === 'mid' ? midJob(g, mats, onSplit) : farJob(g))
 }
 
 /** 簇提供的档（缺档由流式器取更粗一档）。 */
