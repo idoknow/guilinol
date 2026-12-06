@@ -59,7 +59,6 @@ test('内容：簇 / 散件簇 / 人群 / 树 / 路边带 / 设施 / 招牌 / �
     'mld-avatar-body',
     'mld-return-bus',
     'mld-cloth',
-    'mld-night',
     'mld-neon',
     'mld-chase',
     'mld-signs',

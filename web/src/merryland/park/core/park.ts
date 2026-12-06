@@ -837,7 +837,7 @@ export function createPark(): ParkScene {
     land.groundNight.value = night
     setNight(b.lit, night)
     for (const e of b.emissive) e.mat.emissiveIntensity = e.day + (e.night - e.day) * night
-    // night 槽四个变体（设施 / 游戏 / 彩蛋 / 卡丁车灯）共用一个 uMldNight：不依赖 mld-night 桶有没有画东西。
+    // night 槽四个变体（设施 / 游戏 / 彩蛋 / 卡丁车灯）与移动档夜灯变体（kits/night-lamp.ts）共用一个 uMldNight。
     b.toon.setNight(night)
     const fx = night >= NIGHT_FX_MIN
     if (pools) pools.visible = fx
