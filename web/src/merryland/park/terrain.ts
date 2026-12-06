@@ -737,6 +737,97 @@ function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Ar
         insertPoint(tris, p)
         flipOptimize(tris, cand, fixed)
       }
+      // 格边两平地点扇到坡上点跨过坡脚（形心施工高 0 但插值超差）时，补坡脚侧平地候选把对角线翻回坡脚
+      if (!diag) {
+        // 补点只在格内 0.25 m 取点真高超差总量变小时保留（268, −40 坡脚格补点反把 0.5 m 坡面拉进平地）
+        const probe: [number, number, number][] = []
+        const excess = () => probe.reduce((s, [x, z, y]) => s + Math.max(0, Math.abs(y - triHeight(tris, x, z)) - FINE_TOL), 0)
+        let before = 0
+        let snap: FT[] | undefined
+        const added: FV[] = []
+        const add = (p: FV) => {
+          if (!snap) {
+            for (let jj = 0; jj <= 16; jj++) for (let ii = 0; ii <= 16; ii++) probe.push([cx + ii * step / 16, cz + jj * step / 16, yAt(cx + ii * step / 16, cz + jj * step / 16)])
+            before = excess()
+            snap = tris.map(t => [...t] as FT)
+          }
+          p.y = yAt(p.x, p.z)
+          insertPoint(tris, p)
+          flipOptimize(tris, cand, fixed)
+          added.push(p)
+        }
+        const innerFlat = (m: FV, q: number) => {
+          const ii = q % P1
+          const jj = (q - ii) / P1
+          if (q < P1 * P1 && (ii === 0 || jj === 0 || ii === P || jj === P)) return false
+          return Number.isNaN(m.y) && Math.abs(m.r) <= 1e-6 && !tris.some(t => t.some(v => Math.hypot(v.x - m.x, v.z - m.z) < 0.05))
+        }
+        const sameBorder = (a: FV, b: FV) =>
+          (Math.abs(a.x - b.x) < 1e-6 && (Math.abs(a.x - cx) < 1e-6 || Math.abs(a.x - cx - step) < 1e-6)) ||
+          (Math.abs(a.z - b.z) < 1e-6 && (Math.abs(a.z - cz) < 1e-6 || Math.abs(a.z - cz - step) < 1e-6))
+        const picked: FV[] = []
+        for (let pass = 0; pass < 2; pass++) {
+          const hit = tris.find(t => {
+            for (let e = 0; e < 3; e++) {
+              const u = t[e]
+              const v = t[(e + 1) % 3]
+              const w = t[(e + 2) % 3]
+              if (!sameBorder(u, v) || Math.abs(u.r) > 1e-6 || Math.abs(v.r) > 1e-6 || w.r / 3 <= FINE_TOL) continue
+              if (Math.abs(S((u.x + v.x + w.x) / 3, (u.z + v.z + w.z) / 3)) <= 1e-6) return true
+            }
+            return false
+          })
+          if (!hit) break
+          const mx = (hit[0].x + hit[1].x + hit[2].x) / 3
+          const mz = (hit[0].z + hit[1].z + hit[2].z) / 3
+          let best: FV | undefined
+          let bd = 3 * FINE_PICK
+          for (let q = 0; q < cand.length; q++) {
+            if (!innerFlat(cand[q], q)) continue
+            const d = Math.hypot(cand[q].x - mx, cand[q].z - mz)
+            if (d < bd) {
+              bd = d
+              best = cand[q]
+            }
+          }
+          if (!best) break
+          add(best)
+          picked.push(best)
+        }
+        // 新补坡脚点连出的平地弦若仍斜切凸坡角（弦中点施工高超差），在全平邻三角内补拐角平地点闭合坡脚
+        for (const h of picked) {
+          for (const t of [...tris]) {
+            if (!tris.includes(t) || !t.includes(h) || !t.some(v => v.r > FINE_TOL)) continue
+            const d = t.find(v => v !== h && Math.abs(v.r) <= 1e-6)
+            if (!d || S((h.x + d.x) / 2, (h.z + d.z) / 2) <= FINE_TOL) continue
+            const flat = tris.find(s => s !== t && s.includes(h) && s.includes(d) && s.every(v => Math.abs(v.r) <= 1e-6))
+            if (!flat) continue
+            const ex = (h.x + d.x) / 2
+            const ez = (h.z + d.z) / 2
+            let best: FV | undefined
+            let bd = Infinity
+            for (let q = 0; q < cand.length; q++) {
+              const m = cand[q]
+              if (!innerFlat(m, q)) continue
+              const l = bary(flat[0], flat[1], flat[2], m.x, m.z)
+              if (!l || l[0] < -1e-6 || l[1] < -1e-6 || l[2] < -1e-6) continue
+              if (S((h.x + m.x) / 2, (h.z + m.z) / 2) > FINE_TOL || S((m.x + d.x) / 2, (m.z + d.z) / 2) > FINE_TOL) continue
+              const dist = Math.hypot(m.x - ex, m.z - ez)
+              if (dist < bd) {
+                bd = dist
+                best = m
+              }
+            }
+            if (best) {
+              add(best)
+            }
+          }
+        }
+        if (snap && excess() >= before) {
+          tris.splice(0, tris.length, ...snap)
+          for (const v of added) v.y = NaN
+        }
+      }
       const f = new Float32Array(tris.length * 9)
       tris.forEach((t, q) => {
         // 绕序同 4 m 格（a, c, b：xz 有向面积 < 0）
@@ -814,6 +905,22 @@ function triangulate(poly: readonly FV[], pts: readonly FV[]): FT[] {
   }
   emit(0, n - 1)
   return out
+}
+
+/** 剖分在 (x, z) 的插值真高（顶点 y；同 triRelief 取最内三角）。 */
+function triHeight(tris: readonly FT[], x: number, z: number): number {
+  let bestMin = -Infinity
+  let y = 0
+  for (const t of tris) {
+    const l = bary(t[0], t[1], t[2], x, z)
+    if (!l) continue
+    const lo = Math.min(l[0], l[1], l[2])
+    if (lo > bestMin) {
+      bestMin = lo
+      y = l[0] * t[0].y + l[1] * t[1].y + l[2] * t[2].y
+    }
+  }
+  return y
 }
 
 function triRelief(tris: readonly FT[], x: number, z: number): number {
