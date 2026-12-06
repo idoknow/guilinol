@@ -214,3 +214,94 @@ export function seatedMidMatrix(out: Float32Array | number[], o: number, eye: { 
   for (const c of [4, 5, 6]) out[o + c] *= SEAT_MID_KY
   return yaw
 }
+
+// ── V2 同舱画全（12-05 seatx）：玩家同班同舱 / 近旁的乘客先拿近模名额 ─────────────────────
+
+/** 近旁半径（米，座位眼位到玩家脚底的水平距离）：玩家这一班里离玩家这么近的乘客（同舱、邻舱、前后节）先画。 */
+export const CREW_M = 8
+
+/** 同班名单（ride-groups RideBatch 的只读子集）。 */
+export interface CrewBatch {
+  readonly layout: { readonly car: number }
+  readonly seats: readonly { readonly seat: number; readonly kind: string; readonly id: number }[]
+}
+
+/** 一位入选乘客：游客下标 / 是否同节车厢 / 离玩家眼位距离平方。 */
+export interface CrewPick {
+  id: number
+  car: boolean
+  d2: number
+}
+
+/** 名单上这位游客还在本项目、本座号上（离开本班 = 不再是这班的人）。 */
+const onBatch = (info: FlowSeatInfo | null, rideId: string, seat: number): info is FlowSeatInfo => !!info && info.id === rideId && info.slot === seat
+
+/**
+ * 玩家同班同舱 / 近旁的流程乘客（人群渲染先给他们发近模名额，再轮到园里的行人）。
+ * - flowSeat：游客此刻的座位读数（sim.flowSeat）；seatAt(info, id)：读座眼位（同 readRiderSeat，失败 = null，返回值读完即弃）。
+ *   只读名单上在座阶段（seatedStage）的乘客，和人群主循环读座同一口径，不替玩家读座（不少项目的座位回调按首位读者校准班次时钟）。
+ * - 入选：座位眼位离玩家脚底 (px, pz) 水平 ≤ CREW_M（玩家坐在车上 / 船上时同舱、邻舱都在这个圈里；玩家走远 = 没人入选）；
+ *   同节车厢（layout.car）在前，再由近到远；视锥外的也在单里，由调用方剔。
+ * 返回 -1 = 这一班已散（名单上没人还在本项目本座号，调用方记过期、不再读座）；0 = 没人在座 / 都离玩家太远；
+ * n > 0 = 入选人数（写进 out[0..n)，out 里的对象按下标复用）。
+ */
+export function pickCrew(
+  rideId: string,
+  batch: CrewBatch,
+  flowSeat: (i: number) => FlowSeatInfo | null,
+  seatAt: (info: FlowSeatInfo, id: number) => { readonly x: number; readonly y: number; readonly z: number } | null,
+  px: number,
+  pz: number,
+  out: CrewPick[],
+): number {
+  let ps = -1
+  for (const s of batch.seats) if (s.kind === 'player') ps = s.seat
+  if (ps < 0) return -1
+  const car = Math.max(1, Math.floor(batch.layout.car))
+  const myCar = Math.floor(ps / car)
+  let alive = false
+  let n = 0
+  for (const s of batch.seats) {
+    if (s.kind !== 'npc') continue
+    const info = flowSeat(s.id)
+    if (!onBatch(info, rideId, s.seat)) continue
+    alive = true
+    if (!seatedStage(info.stage)) continue
+    const e = seatAt(info, s.id)
+    if (!e) continue
+    const d2 = (e.x - px) ** 2 + (e.z - pz) ** 2
+    if (d2 > CREW_M * CREW_M) continue
+    const o = out[n] ?? (out[n] = { id: 0, car: false, d2: 0 })
+    o.id = s.id
+    o.car = Math.floor(s.seat / car) === myCar
+    o.d2 = d2
+    n++
+  }
+  if (!alive) return -1
+  // 插入排序（≤ 一班人数）：同舱在前，再由近到远
+  for (let i = 1; i < n; i++) {
+    const o = out[i]
+    let j = i - 1
+    while (j >= 0 && (out[j].car === o.car ? out[j].d2 > o.d2 : o.car)) {
+      out[j + 1] = out[j]
+      j--
+    }
+    out[j + 1] = o
+  }
+  return n
+}
+
+/**
+ * 近模名额判定（crowd.ts 每帧共用一套计数）：used = 本帧已发近模数，cap = 行人名额（压力 / 峰值档会收），
+ * size = 实例容量（LIFE_DRAW.near），lent / seatX = 座上乘客已借 / 可借。
+ * - walk：园里的人，名额内才画近模；
+ * - seat：座上的人，名额满了再按 seatX 借位（不超实例容量）；
+ * - crew：玩家同班同舱 / 近旁的乘客（pickCrew），只受实例容量限——他们先发，行人的名额相应少几个。
+ * 返回 0 = 不画近模，1 = 名额内，2 = 借位（调用方 lent + 1）。
+ */
+export function nearAdmit(kind: 'walk' | 'seat' | 'crew', used: number, cap: number, size: number, lent: number, seatX: number): 0 | 1 | 2 {
+  if (kind === 'crew') return used < size ? 1 : 0
+  if (used < cap) return 1
+  if (kind === 'walk' || lent >= seatX || used >= size) return 0
+  return 2
+}

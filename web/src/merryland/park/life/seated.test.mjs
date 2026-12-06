@@ -5,6 +5,7 @@ import test from 'node:test'
 import {
   SEATED_RIDES, SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
   SEAT_FLOOR_M, SEAT_STAND_EYE_M, WALK_RIDES, nearAny, readRiderSeat, riderSeats, seatWalkU, seatedMatrix, seatedMidMatrix, seatedStage,
+  CREW_M, nearAdmit, pickCrew,
 } from './seated.ts'
 import { registerSceneRiders, sceneLook, takeSceneRiders } from './seats.ts'
 
@@ -236,4 +237,114 @@ test('场景乘客登记：按构建取走一次、外观号 0..255 且同种子
   for (const l of looks) assert.ok(Number.isInteger(l) && l >= 0 && l < 256, String(l))
   assert.ok(new Set(looks.slice(0, 4)).size === 4, '同一设施 4 个车手外观各不相同')
   assert.deepEqual(looks, Array.from({ length: 64 }, (_, k) => sceneLook(0x6b61, k)), '确定性')
+})
+
+
+// ── V2 seatx：玩家同班同舱乘客先拿近模名额 ─────────────────────────────
+
+const RIDE = 'mantuoluo.cruise'
+/** 画舫座位（crew.ts seatXZ 同口径）：一排 4 座 x = −1.78 / −0.92 / 0.92 / 1.78，排距 2.2 m，24 座 = 3 舱 × 8。 */
+const SX = [-1.78, -0.92, 0.92, 1.78]
+const boatSeat = (slot, ox = 0, oz = 0) => ({ x: ox + SX[slot % 4], y: 1.5, z: oz + (2.5 - Math.floor(slot / 4)) * 2.2 })
+/** 一班 24 座：玩家坐 me，其余座 = 游客 100 + 座号。 */
+const cruiseBatch = (me = 3, n = 24) => ({
+  layout: { car: 8, row: 2, capacity: 24 },
+  seats: Array.from({ length: n }, (_, seat) => (seat === me ? { seat, kind: 'player', id: -1, group: 1 << 30 } : { seat, kind: 'npc', id: 100 + seat, group: -1 })),
+})
+/** 游客座位读数桩：stage(i) 给阶段（null = 已离开本项目）。 */
+const seatsOf = (stage = () => 'ride') => (i) => {
+  const st = stage(i)
+  return st ? { id: RIDE, stage: st, rideT: 20, slot: i - 100 } : null
+}
+const seatAtOf = (ox = 0, oz = 0, log = []) => (info, id) => {
+  log.push(id)
+  return boatSeat(info.slot, ox, oz)
+}
+
+test('同舱画全：玩家坐在船上 → 同舱 7 人全入选且排在前面，邻舱按距离补在后面，远舱不入选', () => {
+  const me = boatSeat(3)
+  const out = []
+  const n = pickCrew(RIDE, cruiseBatch(3), seatsOf(), seatAtOf(), me.x, me.z, out)
+  const ids = out.slice(0, n).map(o => o.id - 100)
+  // 同舱（0–7，除玩家 3）在前
+  assert.deepEqual(ids.slice(0, 7).sort((a, b) => a - b), [0, 1, 2, 4, 5, 6, 7])
+  assert.ok(out.slice(0, 7).every(o => o.car), '前 7 位同舱')
+  // 同舱内由近到远：同排右手邻座（2）最近
+  assert.equal(ids[0], 2)
+  for (let k = 1; k < 7; k++) assert.ok(out[k - 1].d2 <= out[k].d2, '同舱由近到远')
+  // 邻舱（8–15）在后、只要 ≤ CREW_M 的；远舱（16–23）离玩家 ≥ 8.8 m 不入选
+  for (const o of out.slice(7, n)) {
+    assert.ok(!o.car && o.id - 100 >= 8 && o.id - 100 < 16, `邻舱 ${o.id - 100}`)
+    assert.ok(Math.sqrt(o.d2) <= CREW_M + 1e-9)
+  }
+  assert.ok(n > 7 && n < 23)
+})
+
+test('同舱画全：玩家不在船上（走远 / 逛园）→ 没人入选；名单上的人全离开本项目 → -1（这班过期，不再读座）', () => {
+  const me = boatSeat(3)
+  const out = []
+  // 船开到湖心、玩家站在码头：离这班每个座都 > CREW_M
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(), seatAtOf(0, 60), me.x, me.z, out), 0)
+  // 全员已离座出站（flowSeat = null）
+  const log = []
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => null), seatAtOf(0, 0, log), me.x, me.z, out), -1)
+  assert.equal(log.length, 0, '散了的班不读座')
+  // 名单里没有玩家（不是玩家那一班）
+  const noMe = { ...cruiseBatch(3), seats: cruiseBatch(3).seats.filter(s => s.kind !== 'player') }
+  assert.equal(pickCrew(RIDE, noMe, seatsOf(), seatAtOf(), me.x, me.z, out), -1)
+})
+
+test('同舱画全：还没走到座上的（过闸 / 候座）不入选也不读座，这班仍算没散；离座走位的照画', () => {
+  const me = boatSeat(3)
+  const out = []
+  const log = []
+  // 座 5–7 还在过闸，其余在座
+  const stage = (i) => (i - 100 >= 5 && i - 100 <= 7 ? 'gate' : 'ride')
+  const n = pickCrew(RIDE, cruiseBatch(3), seatsOf(stage), seatAtOf(0, 0, log), me.x, me.z, out)
+  assert.ok(n > 0)
+  assert.ok(!out.slice(0, n).some(o => o.id - 100 >= 5 && o.id - 100 <= 7))
+  assert.ok(!log.some(id => id - 100 >= 5 && id - 100 <= 7), '过闸的不读座')
+  assert.equal(pickCrew(RIDE, cruiseBatch(3), seatsOf(() => 'gate'), seatAtOf(), me.x, me.z, out), 0, '全在过闸 = 0（没散）')
+  const n2 = pickCrew(RIDE, cruiseBatch(3), seatsOf(i => (i === 104 ? 'unseating' : 'ride')), seatAtOf(), me.x, me.z, out)
+  assert.ok(out.slice(0, n2).some(o => o.id === 104), '离座走位的同舱照画')
+  // 座号对不上（这位已经排进下一班）不算这班的人
+  const moved = (i) => (i === 102 ? { id: RIDE, stage: 'ride', rideT: 3, slot: 9 } : { id: RIDE, stage: 'ride', rideT: 20, slot: i - 100 })
+  const n3 = pickCrew(RIDE, cruiseBatch(3), moved, seatAtOf(), me.x, me.z, out)
+  assert.ok(!out.slice(0, n3).some(o => o.id === 102))
+})
+
+test('近模名额：行人 / 座上乘客口径与改前一致（逛园名额不变）；crew 只受实例容量限', () => {
+  // 改前 crowd.ts：行人 used < cap；座上 seatNear = used < cap ? 是 : (lent ≥ seatX || used ≥ size ? 否 : 借位)
+  const before = (kind, used, cap, size, lent, seatX) => (used < cap ? 1 : kind === 'walk' || lent >= seatX || used >= size ? 0 : 2)
+  for (const kind of ['walk', 'seat'])
+    for (let used = 0; used <= 40; used++)
+      for (const cap of [16, 17, 34, 96])
+        for (const lent of [0, 3, 4, 8]) assert.equal(nearAdmit(kind, used, cap, 34, lent, 4), before(kind, used, cap, 34, lent, 4), `${kind} ${used}/${cap} lent ${lent}`)
+  assert.equal(nearAdmit('crew', 33, 16, 34, 9, 4), 1, '峰值档名额 16 也照发')
+  assert.equal(nearAdmit('crew', 34, 34, 34, 0, 4), 0, '不超实例容量')
+})
+
+test('近模名额：同舱 7 人先发，园里 40 个更近的行人只拿剩下的，近模总数不超改前（移动档平时 34 / 峰值 16 + 借 4）', () => {
+  const frame = (cap, crew, walkers, riders) => {
+    let used = 0
+    let lent = 0
+    const got = { crew: 0, walk: 0, seat: 0 }
+    const take = (kind) => {
+      const r = nearAdmit(kind, used, cap, 34, lent, 4)
+      if (!r) return
+      if (r === 2) lent++
+      used++
+      got[kind]++
+    }
+    for (let k = 0; k < crew; k++) take('crew')
+    for (let k = 0; k < walkers; k++) take('walk')
+    for (let k = 0; k < riders; k++) take('seat')
+    return { used, ...got }
+  }
+  // 平时：逛园 34 个行人；坐船时同舱 7 人先拿，行人让出 7 个，总数不变
+  assert.deepEqual(frame(34, 0, 40, 6), { used: 34, crew: 0, walk: 34, seat: 0 })
+  assert.deepEqual(frame(34, 7, 40, 6), { used: 34, crew: 7, walk: 27, seat: 0 })
+  // 峰值（名额收到 16）：别的项目座上乘客照旧借 4；同舱 7 人先拿，总数仍 20
+  assert.deepEqual(frame(16, 0, 40, 6), { used: 20, crew: 0, walk: 16, seat: 4 })
+  assert.deepEqual(frame(16, 7, 40, 6), { used: 20, crew: 7, walk: 9, seat: 4 })
 })
