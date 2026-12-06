@@ -4,6 +4,7 @@ import test from 'node:test'
 import * as THREE from 'three'
 import { checkUnseat, samplePath } from '../../play/unseat-check.mjs'
 import { bindJourney, CART_SEATS, JOURNEY_CARS, JOURNEY_UNSEAT_EXIT, journeyUnseatPath } from './seat.ts'
+import { JOURNEY_CYCLE } from '../../life/ride-phase.ts'
 
 const Y = 0.3
 const arc = (cx, cz, r, a0, a1, n) => Array.from({ length: n + 1 }, (_, i) => {
@@ -91,4 +92,68 @@ test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座'
   bindJourney(SITE, TRACK)
   assert.equal(journeyUnseatPath(slot), null)
   assert.deepEqual(journeyUnseatPath(slot, t0), ref)
+})
+
+function assertBoundedPathOrNull(path, label) {
+  if (path === null) return
+  assert.ok(Array.isArray(path) && path.length > 0 && path.length <= 32, `${label} 点数异常: ${path?.length}`)
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]
+    assert.ok(Array.isArray(p) && p.length >= 2, `${label} 点 ${i} 格式异常`)
+    const h = p.length > 2 ? p[2] : 0
+    assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]), `${label} 点 ${i} 坐标非有限`)
+    assert.ok(Number.isFinite(h) && h >= 0, `${label} 点 ${i} 高度异常: ${h}`)
+  }
+}
+
+test('退化时刻：非有限 t 返回 null，零与超大有限 t 有界快速返回', () => {
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const tr = bindJourney(SITE, TRACK)
+  assert.equal(tr.seat(1, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
+
+  for (const t of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(journeyUnseatPath(0, t), null, `t=${t} 应返回 null`)
+  }
+  for (const t of [0, 1e9]) {
+    const t0 = performance.now()
+    const path = journeyUnseatPath(0, t)
+    const dt = performance.now() - t0
+    assert.ok(dt < 50, `t=${t} 单次调用耗时过长: ${dt.toFixed(2)} ms`)
+    assertBoundedPathOrNull(path, `t=${t}`)
+  }
+})
+
+test('越界与非整数座位号不抛异常且返回 null 或有限折线', () => {
+  bindJourney(SITE, TRACK)
+  const total = JOURNEY_CARS * CART_SEATS
+  for (const slot of [-1, total, 1e9, 2.5]) {
+    const path = journeyUnseatPath(slot, 1)
+    assertBoundedPathOrNull(path, `slot=${slot}`)
+  }
+})
+
+test('多周期同相位停稳时刻全座走线确定、有界且落至出口起点', () => {
+  bindJourney(SITE, TRACK)
+  const total = JOURNEY_CARS * CART_SEATS
+  const tStop = 1
+  const times = [tStop, tStop + JOURNEY_CYCLE.cycle, tStop + JOURNEY_CYCLE.cycle * 2]
+  for (const t of times) {
+    for (let slot = 0; slot < total; slot++) {
+      const p1 = journeyUnseatPath(slot, t)
+      const p2 = journeyUnseatPath(slot, t)
+      assert.ok(Array.isArray(p1) && p1.length > 0 && p1.length <= 32, `t=${t} slot=${slot} 点数异常`)
+      assert.deepEqual(p2, p1, `t=${t} slot=${slot} 两次结果不一致`)
+      const h0 = p1[0].length > 2 ? p1[0][2] : 0
+      assert.ok(
+        Number.isFinite(p1[0][0]) && Number.isFinite(p1[0][1]) && Number.isFinite(h0),
+        `t=${t} slot=${slot} 首点非有限`,
+      )
+      const last = p1[p1.length - 1]
+      assert.ok(
+        Math.hypot(last[0] - JOURNEY_UNSEAT_EXIT[0], last[1] - JOURNEY_UNSEAT_EXIT[1]) <= 1e-3,
+        `t=${t} slot=${slot} 末点偏离 JOURNEY_UNSEAT_EXIT`,
+      )
+    }
+  }
 })

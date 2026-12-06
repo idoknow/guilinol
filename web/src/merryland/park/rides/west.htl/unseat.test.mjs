@@ -91,3 +91,76 @@ test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座'
   assert.equal(htlUnseatPath(slot), null)
   assert.deepEqual(htlUnseatPath(slot, t0), ref)
 })
+
+function assertFinitePathOrNull(p, label) {
+  if (p === null) return
+  assert.ok(Array.isArray(p) && p.length >= 1 && p.length <= 32, `${label} 点数越界: ${p?.length}`)
+  for (let i = 0; i < p.length; i++) {
+    const pt = p[i]
+    const h = pt.length > 2 ? pt[2] : 0
+    assert.ok(Number.isFinite(pt[0]) && Number.isFinite(pt[1]) && Number.isFinite(h) && h >= 0, `${label} 点 ${i} 非有限或负高`)
+  }
+}
+
+test('退化时刻：非有限时刻返回 null，0 与 1e9 有界返回且单次耗时 < 50 ms', () => {
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  const fn = htlSeat(REST, LIFT_STOP, true, flow.load)
+  assert.ok(fn(0, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
+
+  for (const t of [NaN, Infinity, -Infinity]) {
+    assert.equal(htlUnseatPath(0, t), null, `t=${t} 应返回 null`)
+  }
+  for (const t of [0, 1e9]) {
+    let p
+    const t0 = performance.now()
+    assert.doesNotThrow(() => {
+      p = htlUnseatPath(0, t)
+    }, `t=${t} 不应抛异常`)
+    const dt = performance.now() - t0
+    assert.ok(dt < 50, `t=${t} 单次耗时 ${dt.toFixed(2)} ms >= 50 ms`)
+    assertFinitePathOrNull(p, `htl t=${t}`)
+  }
+})
+
+test('越界座位号：-1、总数、1e9、2.5 不抛异常且返回 null 或有限折线', () => {
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  const fn = htlSeat(REST, LIFT_STOP, true, flow.load)
+  assert.ok(fn(0, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
+
+  for (const slot of [-1, SLOTS.length, 1e9, 2.5]) {
+    let p
+    assert.doesNotThrow(() => {
+      p = htlUnseatPath(slot, 0)
+    }, `slot=${slot} 不应抛异常`)
+    assertFinitePathOrNull(p, `htl slot=${slot}`)
+  }
+})
+
+test('多个停稳时刻全座确定：基准及后续两周期同相位两次调用逐点一致且有界', () => {
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  // 现有用例以 tStop = 0 与常值停稳矩阵 LIFT_STOP 建模（无显式周期常量），按固定周期步长取后续 2 个同相位停稳时刻
+  const HTL_PERIOD_S = 60
+  const stops = [0, HTL_PERIOD_S, HTL_PERIOD_S * 2]
+
+  for (const desk of [true, false]) {
+    for (const tStop of stops) {
+      const fn = htlSeat(REST, LIFT_STOP, desk, flow.load)
+      for (const slot of SLOTS) {
+        assert.ok(fn(tStop, v, f, { stage: 'landed', rideT: 9, slot }))
+        const p1 = htlUnseatPath(slot, tStop)
+        const p2 = htlUnseatPath(slot, tStop)
+        assert.ok(Array.isArray(p1) && p1.length >= 1 && p1.length <= 32, `desk=${desk} t=${tStop} slot=${slot} 点数越界`)
+        assert.deepEqual(p2, p1, `desk=${desk} t=${tStop} slot=${slot} 非确定`)
+        assert.ok(Number.isFinite(p1[0][0]) && Number.isFinite(p1[0][1]), `desk=${desk} t=${tStop} slot=${slot} 首点非有限`)
+        const last = p1[p1.length - 1]
+        assert.ok(
+          Math.hypot(last[0] - HTL_UNSEAT_EXIT[0], last[1] - HTL_UNSEAT_EXIT[1]) <= 1e-3,
+          `desk=${desk} t=${tStop} slot=${slot} 末点偏离 HTL_UNSEAT_EXIT`,
+        )
+      }
+    }
+  }
+})

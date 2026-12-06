@@ -53,7 +53,8 @@ export function htlSeatList(): HtlSeatRef[] {
 }
 
 /** slot 超出座数：取模复用（capacity 16 = 座数，正常不会发生）。 */
-export const htlSeatFor = (list: readonly HtlSeatRef[], slot: number): HtlSeatRef => list[((slot % list.length) + list.length) % list.length]
+/** 座位号先取整再回绕（整数座位号与原式逐位一致；非整数不再取到 undefined）。 */
+export const htlSeatFor = (list: readonly HtlSeatRef[], slot: number): HtlSeatRef => list[((Math.floor(slot) % list.length) + list.length) % list.length]
 
 /**
  * 座位眼位 + 视线（塔局部系，座架未升起时）。

@@ -129,3 +129,93 @@ test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座'
   assert.equal(coasterUnseatPath(slot), null)
   assert.deepEqual(coasterUnseatPath(slot, t0), ref)
 })
+
+function assertNullOrFiniteCoasterPath(path, label) {
+  if (path === null) return
+  assert.ok(Array.isArray(path) && path.length >= 2 && path.length <= 32, `${label} 折线点数异常: ${path?.length}`)
+  for (const p of path) {
+    assert.ok(Array.isArray(p) && p.length >= 2, `${label} 点格式异常`)
+    const h = p.length > 2 ? p[2] : 0
+    assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(h) && h >= 0, `${label} 点坐标或高度非法: ${String(p)}`)
+  }
+}
+
+test('破浪过山车 unseatPath 退化时刻：非有限时刻返回 null，0 与 1e9 有界返回且单次耗时低于 50ms', async () => {
+  const THREE = await import('three')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const { coasterSeat, coasterUnseatPath } = await import('./seat.ts')
+
+  const pose = await fakePose()
+  const fn = coasterSeat(pose, 8, true, COASTER_SEAT.eye, COASTER_SEAT.look)
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  assert.equal(fn(1, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
+
+  for (const badT of [NaN, Infinity, -Infinity]) {
+    assert.equal(coasterUnseatPath(0, badT), null, `t=${badT} 应返回 null`)
+  }
+
+  for (const t of [1e9, 0]) {
+    const t0 = performance.now()
+    const path = coasterUnseatPath(0, t)
+    const dt = performance.now() - t0
+    assert.ok(dt < 50, `t=${t} 单次耗时 ${dt.toFixed(2)}ms 超出 50ms`)
+    assertNullOrFiniteCoasterPath(path, `t=${t}`)
+  }
+})
+
+test('破浪过山车 unseatPath 越界座位号：双档下负值、总座数、1e9 与小数均不抛错且返回 null 或有限折线', async () => {
+  const THREE = await import('three')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const { coasterSeat, coasterUnseatPath } = await import('./seat.ts')
+
+  const pose = await fakePose()
+  const tStop = 1
+  for (const [cars, desk] of [[8, true], [5, false]]) {
+    const fn = coasterSeat(pose, cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look)
+    const seat = new THREE.Vector3()
+    const fwd = new THREE.Vector3()
+    assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
+
+    const total = cars * 2
+    for (const slot of [-1, total, 1e9, 2.5]) {
+      const path = coasterUnseatPath(slot, tStop)
+      assertNullOrFiniteCoasterPath(path, `cars=${cars} slot=${slot}`)
+    }
+  }
+})
+
+test('破浪过山车 unseatPath 多周期停稳：双档连续三个周期同相位全座结果确定、点数有界且末点落在出口', async () => {
+  const THREE = await import('three')
+  const { COASTER_CYCLE } = await import('../../life/ride-phase.ts')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const { COASTER_UNSEAT_EXIT, coasterSeat, coasterUnseatPath } = await import('./seat.ts')
+
+  const pose = await fakePose()
+  const tStop = 1
+  const times = [tStop, tStop + COASTER_CYCLE, tStop + COASTER_CYCLE * 2]
+
+  for (const [cars, desk] of [[8, true], [5, false]]) {
+    const fn = coasterSeat(pose, cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look)
+    const seat = new THREE.Vector3()
+    const fwd = new THREE.Vector3()
+    assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
+
+    const total = cars * 2
+    for (const t of times) {
+      for (let slot = 0; slot < total; slot++) {
+        const p1 = coasterUnseatPath(slot, t)
+        const p2 = coasterUnseatPath(slot, t)
+        assert.ok(Array.isArray(p1) && p1.length >= 2 && p1.length <= 32, `cars=${cars} t=${t} slot=${slot} 折线点数异常`)
+        assert.deepEqual(p1, p2, `cars=${cars} t=${t} slot=${slot} 两次调用结果不一致`)
+        const first = p1[0]
+        const h0 = first.length > 2 ? first[2] : 0
+        assert.ok(Number.isFinite(first[0]) && Number.isFinite(first[1]) && Number.isFinite(h0) && h0 >= 0, `cars=${cars} t=${t} slot=${slot} 首点非有限`)
+        if (COASTER_UNSEAT_EXIT) {
+          const last = p1[p1.length - 1]
+          assert.ok(Math.hypot(last[0] - COASTER_UNSEAT_EXIT[0], last[1] - COASTER_UNSEAT_EXIT[1]) <= 1e-3, `cars=${cars} t=${t} slot=${slot} 末点偏离出口`)
+        }
+      }
+    }
+  }
+})
