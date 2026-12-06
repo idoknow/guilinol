@@ -2,10 +2,10 @@
 /**
  * 乐满地园路图（L0 纯逻辑，零 THREE / DOM）：
  * - 来源：PLAN.internalRoads（裁掉园外段）+ MLD_DECKS（5 座跨水桥 / 4 条浮桥 / 海盗栈道）+ 手工连接件；
- * - 处理：端点 2.5 m 吸附、陆地平面交点打断、按来源定 kind 与宽度、按 collision.zoneAt 定片区；
+ * - 处理：端点 2.5 m 吸附、陆地平面交点打断、按来源定 kind 与宽度、按 collision.planZoneAt 定片区；
  * - 查询：最近边、A* 寻路（可避开指定 kind）、按弧长取点与切向；图与默认查询模块内 memo。
  */
-import { isWater, walkable, zoneAt } from '../../collision.ts'
+import { isWater, walkable, planZoneAt } from '../../collision.ts'
 import { MLD_CRUISE_FERRY_OUT, MLD_CRUISE_GANGWAY, MLD_DECKS, MLD_PARK, MLD_PONTOON_SHORE, MLD_SITES, deckById, type MldLineDeck } from '../../contract.ts'
 import { P, PLAN, PLAN_BRIDGES } from '../plan.ts'
 import { RELIEF_CONES, RELIEF_STAIRS } from '../relief.ts'
@@ -1171,7 +1171,7 @@ function attachVolcanoTrail(nodes: MutableNode[], edges: PathEdge[], adj: number
   const deck = addNode(deckPt, 'vista', VOLCANO_DECK_REF)
   const trailPts: XZ[] = trail.line.map(q => [q[0], q[1]] as XZ)
   const mid = samplePolyline(trailPts, polylineLength(trailPts), polylineLength(trailPts) / 2)
-  addEdge(j, deck, 'stairs', trail.half * 2, trailPts, zoneAt(mid.x, mid.z))
+  addEdge(j, deck, 'stairs', trail.half * 2, trailPts, planZoneAt(mid.x, mid.z))
 
   if (j !== host.a && j !== host.b) {
     addEdge(host.a, j, 'stairs', host.widthM, sliceEdgePoints(host, 0, hostS), host.land)
@@ -1357,7 +1357,7 @@ function constructPathGraph(): PathGraph {
     }
     if (duplicate) continue
 
-    const land: LandId = piece.bridge ? 'bridge' : zoneAt(mid.x, mid.z)
+    const land: LandId = piece.bridge ? 'bridge' : planZoneAt(mid.x, mid.z)
     const id = edges.length
     edges.push({
       id,
@@ -1392,7 +1392,7 @@ function constructPathGraph(): PathGraph {
       x: n.x,
       z: n.z,
       kind,
-      land: zoneAt(n.x, n.z),
+      land: planZoneAt(n.x, n.z),
       ...(n.ref ? { ref: n.ref } : {}),
     }
   })

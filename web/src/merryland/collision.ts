@@ -871,14 +871,329 @@ export function nearestWalkable(x: number, z: number, r: number = MLD_PLAYER.rad
 
 // ── 片区 ─────────────────────────────────────────────────────────────────
 
+/** 项目认领区：单个 queue:* / flow:* 障碍组的 2D 凸包（逆时针顶点）。 */
+export interface ZoneClaim {
+  readonly label: string
+  readonly zone: MldZoneId
+  readonly hull: readonly XZ[]
+  readonly minX: number
+  readonly maxX: number
+  readonly minZ: number
+  readonly maxZ: number
+  readonly area: number
+}
+
+/** 项目认领区空间哈希粗格边长（米）。 */
+const CLAIM_CELL = 8
+const INV_CLAIM_CELL = 1 / CLAIM_CELL
+/** 凸包与粗格边界的浮点容差（米），避免恰好落在边 / 顶点的牌坊与闸口被舍入误拒。 */
+const CLAIM_EPS = 1e-7
+/** 外接正八边形切点偏移系数（tan(π/8) = √2 − 1）。 */
+const OCT_TAN = Math.SQRT2 - 1
+
+const CLAIM_ZONE_LIST: readonly MldZoneId[] = [
+  'gate',
+  'china',
+  'west',
+  'dream',
+  'pirate',
+  'pacific',
+  'europe',
+  'mantuoluo',
+  'bridge',
+]
+const CLAIM_ZONES: ReadonlySet<string> = new Set<string>(CLAIM_ZONE_LIST)
+
+interface ClaimGrid {
+  readonly n: number
+  readonly first: ZoneClaim | undefined
+  readonly last: ZoneClaim | undefined
+  readonly minI: number
+  readonly maxI: number
+  readonly minJ: number
+  readonly maxJ: number
+  readonly cells: Map<number, number[]>
+}
+
+interface BoundClaimsCache {
+  readonly extra: readonly MldObstacle[]
+  readonly n: number
+  readonly first: MldObstacle | undefined
+  readonly last: MldObstacle | undefined
+  readonly claims: readonly ZoneClaim[]
+  readonly grid: ClaimGrid | null
+}
+
+const claimGridCache = new WeakMap<readonly ZoneClaim[], ClaimGrid>()
+let boundExtra: readonly MldObstacle[] | null = null
+let boundClaimsCache: BoundClaimsCache | null = null
+/** 认领区生效开关：园区同步构建期间关着（装饰求解 / 围栏 / 撒树等构建期 zoneAt 照旧走规划口径，不换解），建完的下一个微任务才开。 */
+let claimsArmed = false
+
+function parseClaimZone(label: string): MldZoneId | null {
+  let rest: string
+  if (label.startsWith('queue:')) rest = label.slice(6)
+  else if (label.startsWith('flow:')) rest = label.slice(5)
+  else return null
+  const dot = rest.indexOf('.')
+  if (dot <= 0) return null
+  const prefix = rest.slice(0, dot)
+  return CLAIM_ZONES.has(prefix) ? (prefix as MldZoneId) : null
+}
+
+function collectObstaclePoints(o: MldObstacle, out: XZ[]): void {
+  if (o.kind === 'circle') {
+    const r = o.r
+    if (r <= 0) return
+    const t = r * OCT_TAN
+    out.push(
+      [o.x + r, o.z + t],
+      [o.x + r, o.z - t],
+      [o.x - r, o.z + t],
+      [o.x - r, o.z - t],
+      [o.x + t, o.z + r],
+      [o.x - t, o.z + r],
+      [o.x + t, o.z - r],
+      [o.x - t, o.z - r],
+    )
+    return
+  }
+  // 旋转约定同 obstaclePush / wallBox：局部 +x = (cos rot, -sin rot)，局部 +z = (sin rot, cos rot)。
+  const c = Math.cos(o.rot)
+  const s = Math.sin(o.rot)
+  const ux = o.hw * c
+  const uz = -o.hw * s
+  const vx = o.hd * s
+  const vz = o.hd * c
+  out.push(
+    [o.x + ux + vx, o.z + uz + vz],
+    [o.x + ux - vx, o.z + uz - vz],
+    [o.x - ux + vx, o.z - uz + vz],
+    [o.x - ux - vx, o.z - uz - vz],
+  )
+}
+
+function cross2(o: XZ, a: XZ, b: XZ): number {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+/** Andrew 单调链求 2D 凸包（逆时针，去重并剔除共线冗余点）。 */
+function convexHull(raw: readonly XZ[]): XZ[] {
+  if (raw.length <= 1) return raw.slice()
+  const pts = raw.slice().sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+  const uniq: XZ[] = []
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i]!
+    const prev = uniq[uniq.length - 1]
+    if (!prev || Math.abs(p[0] - prev[0]) > 1e-9 || Math.abs(p[1] - prev[1]) > 1e-9) {
+      uniq.push(p)
+    }
+  }
+  if (uniq.length <= 2) return uniq
+  const lower: XZ[] = []
+  for (let i = 0; i < uniq.length; i++) {
+    const p = uniq[i]!
+    while (lower.length >= 2 && cross2(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 0) {
+      lower.pop()
+    }
+    lower.push(p)
+  }
+  const upper: XZ[] = []
+  for (let i = uniq.length - 1; i >= 0; i--) {
+    const p = uniq[i]!
+    while (upper.length >= 2 && cross2(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 0) {
+      upper.pop()
+    }
+    upper.push(p)
+  }
+  lower.pop()
+  upper.pop()
+  for (let i = 0; i < upper.length; i++) lower.push(upper[i]!)
+  return lower
+}
+
+function polygonArea(hull: readonly XZ[]): number {
+  let sum = 0
+  const n = hull.length
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    sum += a[0] * b[1] - a[1] * b[0]
+  }
+  return Math.abs(sum) * 0.5
+}
+
+function pointInConvexHull(hull: readonly XZ[], x: number, z: number): boolean {
+  const n = hull.length
+  if (n < 3) return false
+  for (let i = 0; i < n; i++) {
+    const a = hull[i]!
+    const b = hull[(i + 1) % n]!
+    if ((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]) < -1e-9) return false
+  }
+  return true
+}
+
 /**
- * HUD 顶部片区名（按地块判定，顺序即优先级）：
- * 桥面 → 规划系 Voronoi 陆地片区（PLAN_ENABLED 时）→ 恒等测绘系阈值回退：
- * 曼佗罗园（西北岸 / 北湾）→ 正门广场 · 停车场 → 梦幻世界（中央林丘 + 东陆地北部）→ 美国西部（峡谷带）
- * → 欢乐中国城（东陆地南部 + 翡翠湾）→ 海盗村（西半岛东北）→ 南太平洋（双内湾）→ 欧洲区（西半岛其余）。
+ * 提取项目认领区：按完整 label 分组收集 queue:* / flow:* 障碍角点（盒 4 角、圆外接 8 点），
+ * 求凸包并附 bbox 与面积；项目 id 点前缀不是合法片区的组丢弃。
  */
-export function zoneAt(x: number, z: number): MldZoneId {
-  if (onBridge(x, z)) return 'bridge'
+export function zoneClaims(extra: readonly MldObstacle[]): ZoneClaim[] {
+  const groups = new Map<string, { readonly zone: MldZoneId; readonly pts: XZ[] }>()
+  for (let i = 0; i < extra.length; i++) {
+    const o = extra[i]!
+    const zone = parseClaimZone(o.label)
+    if (!zone) continue
+    let g = groups.get(o.label)
+    if (!g) {
+      g = { zone, pts: [] }
+      groups.set(o.label, g)
+    }
+    collectObstaclePoints(o, g.pts)
+  }
+  const out: ZoneClaim[] = []
+  for (const [label, g] of groups) {
+    const hull = convexHull(g.pts)
+    if (hull.length < 3) continue
+    const area = polygonArea(hull)
+    if (area <= 1e-9) continue
+    let minX = Infinity
+    let maxX = -Infinity
+    let minZ = Infinity
+    let maxZ = -Infinity
+    for (let i = 0; i < hull.length; i++) {
+      const p = hull[i]!
+      if (p[0] < minX) minX = p[0]
+      if (p[0] > maxX) maxX = p[0]
+      if (p[1] < minZ) minZ = p[1]
+      if (p[1] > maxZ) maxZ = p[1]
+    }
+    out.push({ label, zone: g.zone, hull, minX, maxX, minZ, maxZ, area })
+  }
+  return out
+}
+
+function buildClaimGrid(claims: readonly ZoneClaim[]): ClaimGrid {
+  const cells = new Map<number, number[]>()
+  let minI = Infinity
+  let maxI = -Infinity
+  let minJ = Infinity
+  let maxJ = -Infinity
+
+  for (let idx = 0; idx < claims.length; idx++) {
+    const c = claims[idx]!
+    const i0 = Math.floor((c.minX - CLAIM_EPS) * INV_CLAIM_CELL)
+    const i1 = Math.floor((c.maxX + CLAIM_EPS) * INV_CLAIM_CELL)
+    const j0 = Math.floor((c.minZ - CLAIM_EPS) * INV_CLAIM_CELL)
+    const j1 = Math.floor((c.maxZ + CLAIM_EPS) * INV_CLAIM_CELL)
+    if (i0 < minI) minI = i0
+    if (i1 > maxI) maxI = i1
+    if (j0 < minJ) minJ = j0
+    if (j1 > maxJ) maxJ = j1
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = cellKey(i, j)
+        let bucket = cells.get(k)
+        if (!bucket) cells.set(k, (bucket = []))
+        bucket.push(idx)
+      }
+    }
+  }
+  // 每格内按面积升序预排，首个命中的凸包即面积最小者。
+  for (const bucket of cells.values()) {
+    if (bucket.length > 1) {
+      bucket.sort((a, b) => claims[a]!.area - claims[b]!.area || a - b)
+    }
+  }
+
+  return {
+    n: claims.length,
+    first: claims[0],
+    last: claims[claims.length - 1],
+    minI,
+    maxI,
+    minJ,
+    maxJ,
+    cells,
+  }
+}
+
+function getClaimGrid(claims: readonly ZoneClaim[]): ClaimGrid | null {
+  if (!claims.length) return null
+  const cached = claimGridCache.get(claims)
+  if (cached && cached.n === claims.length && cached.first === claims[0] && cached.last === claims[claims.length - 1]) {
+    return cached
+  }
+  const built = buildClaimGrid(claims)
+  claimGridCache.set(claims, built)
+  return built
+}
+
+function queryClaimGrid(claims: readonly ZoneClaim[], grid: ClaimGrid, x: number, z: number): MldZoneId | null {
+  const ci = Math.floor(x * INV_CLAIM_CELL)
+  const cj = Math.floor(z * INV_CLAIM_CELL)
+  if (ci < grid.minI || ci > grid.maxI || cj < grid.minJ || cj > grid.maxJ) return null
+  const bucket = grid.cells.get(cellKey(ci, cj))
+  if (!bucket) return null
+  for (let k = 0; k < bucket.length; k++) {
+    const c = claims[bucket[k]!]!
+    if (x < c.minX - CLAIM_EPS || x > c.maxX + CLAIM_EPS || z < c.minZ - CLAIM_EPS || z > c.maxZ + CLAIM_EPS) continue
+    if (pointInConvexHull(c.hull, x, z)) return c.zone
+  }
+  return null
+}
+
+/** 查点所在项目认领区：落入多个凸包时取面积最小者，都不在返回 null（8 m 粗格 O(1) 预筛）。 */
+export function claimZoneAt(x: number, z: number, claims: readonly ZoneClaim[]): MldZoneId | null {
+  const grid = getClaimGrid(claims)
+  if (!grid) return null
+  return queryClaimGrid(claims, grid, x, z)
+}
+
+/**
+ * 绑定运行时活障碍表（如园区构建 b.extra）；表内容变动时惰性重建认领区索引，传 null 解绑。
+ * afterBuild：在同步构建开头绑定时传，认领区等本轮同步代码跑完（下一个微任务）才生效——
+ * createPark 全程同步，构建期所有 zoneAt（dress/solve、perimeter-plan、placing、ground 路面色等）结果与改前逐位相同，只有运行时 HUD / 背景乐换口径。
+ */
+export function bindZoneClaims(extra: readonly MldObstacle[] | null, opt?: { readonly afterBuild?: boolean }): void {
+  boundExtra = extra
+  boundClaimsCache = null
+  claimsArmed = !opt?.afterBuild
+  if (extra && opt?.afterBuild) {
+    queueMicrotask(() => {
+      if (boundExtra === extra) claimsArmed = true
+    })
+  }
+}
+
+function getBoundClaims(): BoundClaimsCache | null {
+  const list = boundExtra
+  if (!list || !claimsArmed) return null
+  const cached = boundClaimsCache
+  if (
+    cached &&
+    cached.extra === list &&
+    cached.n === list.length &&
+    cached.first === list[0] &&
+    cached.last === list[list.length - 1]
+  ) {
+    return cached
+  }
+  const claims = zoneClaims(list)
+  const grid = getClaimGrid(claims)
+  const built: BoundClaimsCache = {
+    extra: list,
+    n: list.length,
+    first: list[0],
+    last: list[list.length - 1],
+    claims,
+    grid,
+  }
+  boundClaimsCache = built
+  return built
+}
+
+function planLandZoneAt(x: number, z: number): MldZoneId {
   // 规划系：下面那串矩形是测绘系坐标，新总图下不成立，水面 / 岛也按最近片区种子归区。
   if (PLAN_ENABLED) return zoneOfPlan(x, z, { anyGround: true }) ?? 'gate'
   if ((x < -60 && z < -125) || (z < -215 && x < 60)) return 'mantuoluo'
@@ -889,4 +1204,32 @@ export function zoneAt(x: number, z: number): MldZoneId {
   if (x >= 8 && x < 118 && z < -42) return 'pirate'
   if (x >= 30 && z <= 62) return 'pacific'
   return 'europe'
+}
+
+/**
+ * 地块片区（按地块判定，顺序即优先级）：
+ * 桥面 → 规划系 Voronoi 陆地片区（PLAN_ENABLED 时）→ 恒等测绘系阈值回退：
+ * 曼佗罗园（西北岸 / 北湾）→ 正门广场 · 停车场 → 梦幻世界（中央林丘 + 东陆地北部）→ 美国西部（峡谷带）
+ * → 欢乐中国城（东陆地南部 + 翡翠湾）→ 海盗村（西半岛东北）→ 南太平洋（双内湾）→ 欧洲区（西半岛其余）。
+ * 园路定区、铺装、撒树沿用此口径，避免被项目排队 / 围合改变底图。
+ */
+export function planZoneAt(x: number, z: number): MldZoneId {
+  if (onBridge(x, z)) return 'bridge'
+  return planLandZoneAt(x, z)
+}
+
+/**
+ * HUD 顶部片区名（顺序即优先级）：
+ * 1. 桥面优先（跨水实桥始终显示桥区）；
+ * 2. 项目认领区（已绑定 extra 时，压缩布局下避免跨区排队迷宫 / 围合被 Voronoi 判给邻区）；
+ * 3. planZoneAt 回退（认领区外与未绑定时保持规划 / 测绘口径）。
+ */
+export function zoneAt(x: number, z: number): MldZoneId {
+  if (onBridge(x, z)) return 'bridge'
+  const bound = getBoundClaims()
+  if (bound && bound.grid) {
+    const hit = queryClaimGrid(bound.claims, bound.grid, x, z)
+    if (hit) return hit
+  }
+  return planLandZoneAt(x, z)
 }

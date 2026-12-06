@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PARK, MLD_SITES, type MldSite } from '../contract.ts'
-import { RELIEF_PARAPET_H, RELIEF_PARAPET_T, RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
+import { RELIEF_PARAPET_H, RELIEF_PARAPET_T, RELIEF_WALL_INNER, bindZoneClaims, deckAt, insideObstacle, planZoneAt, reliefWalls, type ReliefWall } from '../collision.ts'
 import { volcanoScopes } from './relief.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
@@ -1223,7 +1223,7 @@ export function plantTrees(b: ParkBuild): void {
       else if (roll < 0.13) {
         // R3b：gate / china 草坪上的单色花丛（红 / 粉二十面体）远看像倒地的伞 / 怪石 —— 两区改绿灌丛，花色交给花坛件。
         // spot() 无论色板都使用预取好的固定随机数，树位与其他区花丛逐位不变。
-        const zone = zoneAt(px, pz)
+        const zone = planZoneAt(px, pz)
         const plain = zone === 'gate' || zone === 'china'
         add('bush', 0.7 + scaleR * 0.5, roll2 < 0.3 && !plain ? FLOWER : BUSH_GREEN)
       }
@@ -1291,6 +1291,9 @@ export interface Landscape {
 }
 
 export function buildLandscape(b: ParkBuild): Landscape {
+  // 绑定活障碍表给 HUD 项目认领区（迷宫 / 围合随后 push 进来；dispose 清空后自动退回 Voronoi）。
+  // afterBuild：本轮同步构建跑完才生效，构建期 zoneAt 照旧走规划口径（装饰 / 围栏 / 撒树不换解）。
+  bindZoneClaims(b.extra, { afterBuild: true })
   const groundS = new Stream()
   const wallS = new Stream()
   buildFineTerrain(groundS, wallS)
