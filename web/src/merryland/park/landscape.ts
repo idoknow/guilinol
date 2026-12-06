@@ -10,6 +10,7 @@
 import * as THREE from 'three'
 import { MLD_PARK, MLD_SITES, type MldSite } from '../contract.ts'
 import { RELIEF_PARAPET_H, RELIEF_PARAPET_T, RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
+import { volcanoScopes } from './relief.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
 import { P, PLAN } from './plan.ts'
@@ -546,6 +547,15 @@ const PARAPET_T = RELIEF_PARAPET_T
 /** 矮墙中线离台地边线：内侧面恰在碰撞盒内沿 RELIEF_WALL_INNER。 */
 const PARAPET_IN = RELIEF_WALL_INNER - PARAPET_T / 2
 
+/**
+ * §20 火山登顶矮墙：玄武岩（同 style/ground RELIEF_STONE.lavaA / lavaB 一族）+ 压顶略浅；观景台台沿加铁扶手（移动档不出扶手）。
+ */
+const VOLCANO_PAD = 'pacific-volcano:'
+const VOLCANO_PARAPET = { face: 0x5a4f4a, faceLo: 0x403835, cap: 0x6e655e, rail: 0x2f2c2a } as const
+/** 扶手离矮墙顶（m，矮墙 0.62 + 0.42 ≈ 1.05 m 护栏高）与扶手 / 立杆截面边长（m）。 */
+const RAIL_H = 0.42
+const RAIL_W = 0.06
+
 /** 压顶矮墙并段：同一条边上相邻段顶高偏离直线不超过该值就并成一段（米）。 */
 const PARAPET_MERGE_TOL = 0.05
 
@@ -556,16 +566,66 @@ const PARAPET_MERGE_TOL = 0.05
  * 碰撞仍按 2 m 一段；渲染把同一条边上首尾相接、顶高近乎共线（偏差 ≤ PARAPET_MERGE_TOL）的段并成一段——条石纹按世界坐标，
  * 看不出差别；393 段 2.4k△ → 101 段 0.6k△，主画面 / 倒影 / 阴影三处都省（内侧面下沿多压 5 cm 盖住并段容差）。
  */
-function buildParapets(walls: Stream): number {
-  const face = rgb(0xb3a994)
-  const faceLo = rgb(0x8f8574)
-  const cap = C.coping
+function buildParapets(walls: Stream, desktop: boolean): number {
+  const stone = { face: rgb(0xb3a994), faceLo: rgb(0x8f8574), cap: C.coping }
+  const basalt = { face: rgb(VOLCANO_PARAPET.face), faceLo: rgb(VOLCANO_PARAPET.faceLo), cap: rgb(VOLCANO_PARAPET.cap) }
+  const iron = rgb(VOLCANO_PARAPET.rail)
   const up: RGB = [0, 1, 0]
   const o = PARAPET_IN
   const t = PARAPET_T
   const topAt = (p: XZ, nx: number, nz: number) => groundHeight(p[0] - nx * o, p[1] - nz * o)
   let n = 0
-  const emit = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number) => {
+  /** 竖杆 + 扶手（观景台台沿）：矮墙顶上 RAIL_H 一道铁扶手，两端立杆。 */
+  const rail = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number, postA: boolean, postB: boolean) => {
+    const w = RAIL_W / 2
+    const cx = (p: XZ) => [p[0] - nx * o, p[1] - nz * o]
+    const [ax, az] = cx(a)
+    const [bx, bz] = cx(b)
+    const ta = ya + PARAPET_H
+    const tb = yb + PARAPET_H
+    const ra = ta + RAIL_H
+    const rb = tb + RAIL_H
+    // 扶手：顶面 + 内外两面
+    const oA = [ax + nx * w, ra, az + nz * w]
+    const oB = [bx + nx * w, rb, bz + nz * w]
+    const iA = [ax - nx * w, ra, az - nz * w]
+    const iB = [bx - nx * w, rb, bz - nz * w]
+    const oA0 = [oA[0], ra - RAIL_W, oA[2]]
+    const oB0 = [oB[0], rb - RAIL_W, oB[2]]
+    const iA0 = [iA[0], ra - RAIL_W, iA[2]]
+    const iB0 = [iB[0], rb - RAIL_W, iB[2]]
+    walls.flatTri(oA, oB, iA, up, iron, iron, iron)
+    walls.flatTri(oB, iB, iA, up, iron, iron, iron)
+    walls.flatTri(oA, oA0, oB, [nx, 0, nz], iron, iron, iron)
+    walls.flatTri(oB, oA0, oB0, [nx, 0, nz], iron, iron, iron)
+    walls.flatTri(iA, iB, iA0, [-nx, 0, -nz], iron, iron, iron)
+    walls.flatTri(iB, iB0, iA0, [-nx, 0, -nz], iron, iron, iron)
+    n += 6
+    const len = Math.hypot(bx - ax, bz - az) || 1
+    const ux = (bx - ax) / len
+    const uz = (bz - az) / len
+    const post = (px: number, pz: number, y0: number, y1: number) => {
+      const c: [number, number][] = [[-w, -w], [w, -w], [w, w], [-w, w]]
+      for (let k = 0; k < 4; k++) {
+        const [s0, l0] = c[k]
+        const [s1, l1] = c[(k + 1) % 4]
+        const p0 = [px + ux * s0 + nx * l0, y0, pz + uz * s0 + nz * l0]
+        const p1 = [px + ux * s1 + nx * l1, y0, pz + uz * s1 + nz * l1]
+        const q0 = [p0[0], y1, p0[2]]
+        const q1 = [p1[0], y1, p1[2]]
+        const mx = (s0 + s1) / 2
+        const ml = (l0 + l1) / 2
+        const want: RGB = [ux * mx + nx * ml, 0, uz * mx + nz * ml]
+        walls.flatTri(p0, p1, q0, want, iron, iron, iron)
+        walls.flatTri(p1, q1, q0, want, iron, iron, iron)
+      }
+      n += 8
+    }
+    if (postA) post(ax, az, ta, ra)
+    if (postB) post(bx, bz, tb, rb)
+  }
+  const emit = (a: XZ, b: XZ, ya: number, yb: number, nx: number, nz: number, col: typeof stone) => {
+    const { face, faceLo, cap } = col
     const [ax, az] = a
     const [bx, bz] = b
     const oA = [ax - nx * (o - t / 2), ya + PARAPET_H, az - nz * (o - t / 2)]
@@ -589,11 +649,26 @@ function buildParapets(walls: Stream): number {
   // 当前并段：首段 w（朝向 / 台地）、起止点、各节点（含起点）沿边距离 s 与顶高 y
   type Run = { w: ReliefWall; a: XZ; b: XZ; s: number[]; y: number[] }
   let run: Run | null = null
+  // 观景台扶手立杆：每段起点一根，台沿断开（入口两头）处终点补一根
+  let lastRailEnd: XZ | null = null
   const flush = () => {
-    if (run) emit(run.a, run.b, run.y[0], run.y[run.y.length - 1], run.w.nx, run.w.nz)
+    if (run) {
+      const r: Run = run
+      const volcano = r.w.pad.startsWith(VOLCANO_PAD)
+      const ya = r.y[0]
+      const yb = r.y[r.y.length - 1]
+      emit(r.a, r.b, ya, yb, r.w.nx, r.w.nz, volcano ? basalt : stone)
+      if (desktop && r.w.pad.endsWith(':deck')) {
+        const postA = !lastRailEnd || Math.hypot(lastRailEnd[0] - r.a[0], lastRailEnd[1] - r.a[1]) > 0.05
+        rail(r.a, r.b, ya, yb, r.w.nx, r.w.nz, postA, true)
+        lastRailEnd = r.b
+      }
+    }
     run = null
   }
   for (const w of reliefWalls()) {
+    // 锥脚一圈只碰撞（台层陡坎本身是火山岩砌面），不出矮墙
+    if (w.pad.startsWith(VOLCANO_PAD) && w.pad.endsWith(':foot')) continue
     const yb = topAt(w.b, w.nx, w.nz)
     if (run && run.w.pad === w.pad && run.b[0] === w.a[0] && run.b[1] === w.a[1] && Math.abs(run.w.nx - w.nx) < 1e-6 && Math.abs(run.w.nz - w.nz) < 1e-6) {
       const r: Run = run
@@ -611,6 +686,60 @@ function buildParapets(walls: Stream): number {
     run = { w, a: w.a, b: w.b, s: [0, Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1])], y: [topAt(w.a, w.nx, w.nz), yb] }
   }
   flush()
+  if (desktop) n += buildScopes(walls)
+  return n
+}
+
+/** §20 观景台投币望远镜漆色（铁件同扶手）。 */
+const SCOPE_PAINT = 0x3d6b66
+
+/**
+ * §20 观景台投币望远镜（无字，只桌面档）：立柱 + 镜头箱 + 上仰镜筒（朝外）+ 目镜（朝锥心），
+ * 4 个定向方盒直接进 walls 网格（同扶手，0 新 DC；放进片区 kit 会按网格散件新开一簇 = 多 DC），40△/架。
+ */
+function buildScopes(walls: Stream): number {
+  const iron = rgb(VOLCANO_PARAPET.rail)
+  const paint = rgb(SCOPE_PAINT)
+  let n = 0
+  /** 定向方盒：中心 c、三条互相垂直的半轴 a / s / h；caps = 出 ±h 哪几面（'none' / 'top' / 'both'）。 */
+  const cuboid = (c: number[], a: number[], s: number[], h: number[], col: RGB, caps: 'none' | 'top' | 'both') => {
+    const axes = [a, s, h]
+    const at = (u: number[]) => [0, 1, 2].map((d) => c[d] + a[d] * u[0] + s[d] * u[1] + h[d] * u[2])
+    const quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+    for (let ax = 0; ax < 3; ax++) {
+      for (const sg of [-1, 1]) {
+        if (ax === 2 && (caps === 'none' || (caps === 'top' && sg < 0))) continue
+        const o = [(ax + 1) % 3, (ax + 2) % 3]
+        const p = quad.map(([i, j]) => {
+          const u = [0, 0, 0]
+          u[ax] = sg
+          u[o[0]] = i
+          u[o[1]] = j
+          return at(u)
+        })
+        const v = axes[ax]
+        const want: RGB = [v[0] * sg, v[1] * sg, v[2] * sg]
+        walls.flatTri(p[0], p[1], p[2], want, col, col, col)
+        walls.flatTri(p[0], p[2], p[3], want, col, col, col)
+        n += 2
+      }
+    }
+  }
+  const scale = (v: number[], k: number) => v.map((x) => x * k)
+  for (const { x, z, ux, uz } of volcanoScopes()) {
+    const y0 = groundHeight(x, z)
+    const u = [ux, 0, uz]
+    const v = [-uz, 0, ux]
+    const up = [0, 1, 0]
+    cuboid([x, y0 + 0.49, z], scale(u, 0.06), scale(v, 0.06), scale(up, 0.49), iron, 'none')
+    cuboid([x, y0 + 1.08, z], scale(u, 0.15), scale(v, 0.16), scale(up, 0.12), paint, 'top')
+    const p = 0.16
+    const t = [ux * Math.cos(p), Math.sin(p), uz * Math.cos(p)]
+    const tn = [-ux * Math.sin(p), Math.cos(p), -uz * Math.sin(p)]
+    const tc = [x + t[0] * 0.24, y0 + 1.13 + t[1] * 0.24, z + t[2] * 0.24]
+    cuboid(tc, scale(t, 0.2), scale(v, 0.065), scale(tn, 0.065), paint, 'both')
+    cuboid([x - ux * 0.19, y0 + 1.13, z - uz * 0.19], scale(u, 0.04), scale(v, 0.11), scale(up, 0.045), iron, 'both')
+  }
   return n
 }
 
@@ -1105,7 +1234,7 @@ export function buildLandscape(b: ParkBuild): Landscape {
   const groundS = new Stream()
   const wallS = new Stream()
   buildFineTerrain(groundS, wallS)
-  buildParapets(wallS)
+  buildParapets(wallS, b.toon.tier !== 'mobile')
   const center = buildCoarseRing(groundS)
 
   // R2a：地面 1 DC（区号图 RG8 + 程序铺装 / 草坪色斑 / 路缘线）；墙脚 AO 高度场供全部 MldToon 共用。

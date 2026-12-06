@@ -20,6 +20,7 @@ import { queueRailObstacles, spurSnake, type QueueGroup } from '../queues.ts'
 import { freeSpot, gatePosts, lerpXZ, nearShotCamera, queueMid, queueNear, spurQueueFree, walkableLoop } from '../placing.ts'
 import { PIRATE_QUEUES } from '../pirate/spec.ts'
 import type { LandPaveSet } from '../pave.ts'
+import { RELIEF_CONES } from '../../relief.ts'
 import type { AttractionSpec, BeatSpec, LandSpec, SignSpec } from '../../core/types.ts'
 
 const REF = '.research-idok644/refs/06_south_pacific/'
@@ -108,9 +109,26 @@ export const PACIFIC_PAVE: readonly LandPaveSet[] = [
       ...(Object.keys(PACIFIC_SPURS) as PacificGateId[]).map(id => ({ x: PACIFIC_SPURS[id].entrance[0], z: PACIFIC_SPURS[id].entrance[1], r: PLAZA_R[id] })),
       ...(PACIFIC_GATE ? [{ x: PACIFIC_GATE.at[0], z: PACIFIC_GATE.at[1], r: 5.5 }] : []),
     ],
-    lines: (Object.keys(PACIFIC_SPURS) as PacificGateId[]).map(id => ({ line: [PACIFIC_SPURS[id].entrance, PACIFIC_SPURS[id].from] as XZ[], half: 2.0 })),
+    lines: [
+      ...(Object.keys(PACIFIC_SPURS) as PacificGateId[]).map(id => ({ line: [PACIFIC_SPURS[id].entrance, PACIFIC_SPURS[id].from] as XZ[], half: 2.0 })),
+      ...volcanoPave(),
+    ],
   },
 ]
+
+/** §20 火山登顶步道（同 relief 步道中线，石板半宽 2.0，两侧 0.2 m 让给压顶矮墙）+ 观景台一圈石板环（火山口沿外到台沿）。 */
+function volcanoPave(): { line: XZ[]; half: number }[] {
+  const out: { line: XZ[]; half: number }[] = []
+  for (const c of RELIEF_CONES) {
+    if (c.trail) out.push({ line: c.trail.line.map(p => [p[0], p[1]] as XZ), half: 2.0 })
+    const deckR = c.tiers[c.tiers.length - 1][0]
+    const r = (c.crater.r + deckR) / 2 + 0.05
+    const ring: XZ[] = []
+    for (let k = 0; k <= 20; k++) ring.push([c.x + r * Math.cos((k / 20) * Math.PI * 2), c.z + r * Math.sin((k / 20) * Math.PI * 2)])
+    out.push({ line: ring, half: (deckR - c.crater.r) / 2 - 0.2 })
+  }
+  return out
+}
 
 // ── 摆件 ─────────────────────────────────────────────────────────────────────────
 
