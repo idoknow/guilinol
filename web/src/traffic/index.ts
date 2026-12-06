@@ -230,6 +230,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const signalDriver=citySignalClock.driver(SIGNAL_DRIVER_RANK.street)
   const signalProbe={clock:()=>citySignalClock.now,count:()=>citySignals.size,nodes:()=>[...citySignals.nodeIds()],state:(node:number)=>{const state=citySignalState(node,{phase:0,color:'green',remaining:0,cycle:0});return state&&{...state,lanes:citySignals.spec(node)!.phases.map(phase=>phase.lanes)}},color:(node:number,lane:number)=>citySignalColor(node,lane),sim:(node:number,lane:number)=>sim?.getSignalPhase(lane,node)??null,ped:(node:number,dx:number,dz:number)=>sim?.getPedestrianSignalPhase(node,dx,dz)??null}
   if(verify)mesh.userData.signals=signalProbe
+  if(verify)mesh.userData.signalDoubleStops=()=>Object.fromEntries(sim?.signalDoubleStops??[])
   // IDOK-399: a signal head for every approach of the loaded road cell. They read `citySignals`; they never drive the clock.
   const heads=surfaceAt&&signalHeads(scene,surfaceAt)
   if(verify&&heads)mesh.userData.signalHeads=heads.probe

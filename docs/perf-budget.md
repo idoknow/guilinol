@@ -145,6 +145,10 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 - 精度：Safari 在非跨源隔离页面把 `performance.now()` 截到 1 ms，所以 iPhone 上单帧读数只有 0 或 1。窗口 p95 取约 300 帧，仍能看出量级，但毫秒以下的分配在 iOS 上读不出来。
 - 开销：每帧约 20 次 `performance.now()`，不得引入额外分配（用预分配的数组）。
 
+### 4.4 交通 tick 离线采样
+
+`npm run perf:city` 在 `?verify` 场景里复用 `traffic/index.ts` 已有的 `stepMs` 采样环形数组，输出 `trafficTick.p50`、`trafficTick.p95`、`trafficTick.p99`（单位 ms/次固定步交通模拟）。它表示一次 `sim.step()` 的耗时，不代表每个显示帧的交通总耗时；报告样本最多 256 次。feature flag 关闭时这是旧路径的基线。报告 JSON 和 Markdown 保存在 `captures/perf-city/`；执行机器、渲染器、构建版本和采样参数随报告记录。
+
 ### 4.2 遥测
 
 - 新事件 `kind=systems`，与 `window` 同一个 10 秒窗口各发一条，字段为 4.1 的十二个字段名，值为窗口内各系统每帧耗时的 p95（ms，保留 1 位小数）。外加通用的 `mode`、`grid`。

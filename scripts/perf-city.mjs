@@ -91,6 +91,16 @@ function p95(values) {
   return sorted.length ? round(percentile(sorted, 0.95)) : null
 }
 
+function percentiles(values) {
+  if (!Array.isArray(values)) return null
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b)
+  return sorted.length ? {
+    p50: round(percentile(sorted, 0.5)),
+    p95: round(percentile(sorted, 0.95)),
+    p99: round(percentile(sorted, 0.99)),
+  } : null
+}
+
 function fmt(value, digits = 2) {
   return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : '-'
 }
@@ -127,6 +137,17 @@ function mergeRuns(results) {
   if (merged.trafficStepPartsP95) {
     merged.trafficStepPartsP95 = Object.fromEntries(
       Object.keys(merged.trafficStepPartsP95).map(key => [key, median(good.map(result => result.trafficStepPartsP95?.[key]))]),
+    )
+  }
+  if (merged.trafficTick) {
+    merged.trafficTick = Object.fromEntries(
+      ['p50', 'p95', 'p99'].map(key => [key, median(good.map(result => result.trafficTick?.[key]))]),
+    )
+  }
+  if (merged.trafficState?.signalDoubleStops) {
+    const groups = new Set(good.flatMap(result => Object.keys(result.trafficState?.signalDoubleStops ?? {})))
+    merged.trafficState.signalDoubleStops = Object.fromEntries(
+      [...groups].map(group => [group, median(good.map(result => result.trafficState?.signalDoubleStops?.[group] ?? 0))]),
     )
   }
   for (const key of ['consoleErrors', 'pageErrors', 'failedRequests']) merged[key] = results.flatMap(result => result[key] ?? [])
@@ -405,7 +426,7 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
         motorsSum,
         pedestriansSum,
         trafficState: probe
-          ? {simTime: probe.simTime ?? null, loads: probe.loads?.length ?? 0, allMotors: probe.allMotors?.length ?? 0, parked: probe.parked ?? 0, queued: probe.queued ?? 0, redStops: probe.redStops ?? 0, staticOnly: Boolean(probe.staticOnly), signals: probe.signals ? signalSnapshot(probe.signals) : null}
+          ? {simTime: probe.simTime ?? null, loads: probe.loads?.length ?? 0, allMotors: probe.allMotors?.length ?? 0, parked: probe.parked ?? 0, queued: probe.queued ?? 0, redStops: probe.redStops ?? 0, signalDoubleStops: typeof probe.signalDoubleStops === 'function' ? probe.signalDoubleStops() : {}, staticOnly: Boolean(probe.staticOnly), signals: probe.signals ? signalSnapshot(probe.signals) : null}
           : null,
         hasMem,
         heapStartBytes,
@@ -469,6 +490,8 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
       gcDrops: sample.hasMem ? sample.gcDrops : null,
       gcDropMB: sample.hasMem ? round(sample.gcDropBytes / MB) : null,
       trafficStepP95: p95(sample.stepMs),
+      // The fixedUpdate simulation sample in traffic/index.ts, in milliseconds per traffic tick.
+      trafficTick: percentiles(sample.stepMs),
       trafficContactP95: p95(sample.contactMs),
       trafficStepPartsP95: sample.stepParts
         ? Object.fromEntries(Object.entries(sample.stepParts).map(([k, v]) => [k, p95(v)]))
@@ -522,7 +545,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
     lines.push(
       `## ${profileName} (${cfg.viewport.width}x${cfg.viewport.height}, dpr ${cfg.deviceScaleFactor}, cpu ${cfg.cpuRate}x)`,
       '',
-      '| 机位 | FPS | 帧 ms 均值/P95/最大 | 主线程 ms/帧 | 脚本 ms/帧 | draw call | 三角形(万) | 车 | 人 | 分配 MB/s | GC 次数 | traffic step P95 |',
+      '| 机位 | FPS | 帧 ms 均值/P95/最大 | 主线程 ms/帧 | 脚本 ms/帧 | draw call | 三角形(万) | 车 | 人 | 分配 MB/s | GC 次数 | trafficTick P50/P95/P99 (ms) |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     )
     const notes = []
@@ -536,7 +559,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
         const frameTriple = `${fmt(m.frameMsMean)} / ${fmt(m.frameMsP95)} / ${fmt(m.frameMsMax)}`
         const trisWan = typeof m.trianglesAvg === 'number' ? fmt(m.trianglesAvg / 10000) : '-'
         lines.push(
-          `| ${spot.label} (${spot.id}) | ${fmt(m.fps)} | ${frameTriple} | ${fmt(m.mainThreadMsPerFrame)} | ${fmt(m.scriptMsPerFrame)} | ${fmt(m.drawCallsAvg)} | ${trisWan} | ${fmt(m.motorsAvg)} | ${fmt(m.pedestriansAvg)} | ${fmt(m.allocMBps)} | ${m.gcDrops ?? '-'} | ${fmt(m.trafficStepP95)} |`,
+          `| ${spot.label} (${spot.id}) | ${fmt(m.fps)} | ${frameTriple} | ${fmt(m.mainThreadMsPerFrame)} | ${fmt(m.scriptMsPerFrame)} | ${fmt(m.drawCallsAvg)} | ${trisWan} | ${fmt(m.motorsAvg)} | ${fmt(m.pedestriansAvg)} | ${fmt(m.allocMBps)} | ${m.gcDrops ?? '-'} | ${m.trafficTick ? `${fmt(m.trafficTick.p50)} / ${fmt(m.trafficTick.p95)} / ${fmt(m.trafficTick.p99)}` : '-'} |`,
         )
       }
       if (m?.failedRuns?.length) {

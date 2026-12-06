@@ -1,0 +1,20 @@
+{
+  "format": "signal-program-fixture-v1",
+  "controllers": [
+    {
+      "controllerId": "fixture-crossing",
+      "planVersion": "fixture-v1",
+      "nodes": [100, 101],
+      "segments": [
+        {
+          "segmentStart": 12,
+          "transition": null,
+          "specs": [
+            {"node": 100, "group": 100, "offset": 0, "phases": [{"lanes": [10], "green": 18, "yellow": 3}, {"lanes": [20], "green": 18, "yellow": 3}]},
+            {"node": 101, "group": 100, "offset": 0, "phases": [{"lanes": [10], "green": 18, "yellow": 3}, {"lanes": [20], "green": 18, "yellow": 3}]}
+          ]
+        }
+      ]
+    }
+  ]
+}

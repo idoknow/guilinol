@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
-> 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/sim.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/plan/program.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/index.ts`、`scripts/perf-city.mjs`、`scripts/probe-signal-double-stop.mjs`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 最后核对：2026-12-06
 
 全城红绿灯只有一份相位算法和一只时钟，都在 `web/src/traffic/signals.ts`。车流、执勤区车流、灯头显示、玩法判定、验证探针都从这里读，任何模块不得再自己写周期取模或自己计时。
 
@@ -35,6 +35,12 @@
 
 `null` 表示该节点没有信号或所在 cell 还没加载。查询不分配对象；`state()` 不传 `out` 时返回共享对象，读完即用，要留着就传自己的 `out`。
 
+### 控制器计划骨架（一期）
+
+`web/src/traffic/plan/program.ts` 的 `SignalProgram` 按 `controllerId` 归组节点，记录 `planVersion`，并以 `segments[]`、绝对 `segmentStart` 和预留的 `transition` 组织计划。查询先选段，再以 `clockNow - segmentStart` 在该段内取周期；单段固定周期可直接用，多段安全切换与过渡周期留待后续实现。节点只读控制器时钟，不保存自己的相位时间。
+
+启用新计划需先安装 `setCitySignalProgram(program)`，再在 URL 加 `?trafficProgram=1`。开关默认关闭；未安装计划或未加开关时，`citySignalState` / `citySignalColor` 继续读旧 `citySignals`，接口签名不变。`scripts/fixtures/traffic/signal-program.json` 是管线数据到位前的控制器共享时钟 fixture。
+
 车流 sim 内部仍用 `sim.phase(track)` / `sim.green(track)` / `sim.getSignalPhase(lane, node)`，它们只负责选时间，算法在 `SignalPlan`。
 
 ## 时钟由谁推
@@ -59,12 +65,14 @@
 
 ## 验证
 
-- 单元测试：`npm run verify:signals`（纯 node，约 1 秒）。逐秒对拍旧公式、时钟仲裁、`signalShift`。
+- 单元测试：`npm run verify:signals`（纯 node）。逐秒对拍旧公式、时钟仲裁、`signalShift`；fixture 连续 3 个 46 s 周期按 0.05 s 检查同控制器节点相位一致。18 组真实路口期望表在 `pipeline/traffic/expected-groups.json` 可用后接入；表尚未合入时仅报告缺失，不阻断 fixture 回归。
 - 十字街灯头：`node --test web/src/traffic-duty/traffic-duty.test.mjs`。灯头按相位序号读灯（东西 0、南北 1），测试用路网几何核对这个顺序；路网重建后顺序变了会在这里报错。
 - 浏览器探针（`?verify`）：`viewer.trafficProbe.signals`
   - `clock()` 当前信号时间；`count()` / `nodes()` 已加载节点
   - `state(node)` 相位、颜色、剩余秒、各相位车道
   - `color(node, lane)` 真源读数；`sim(node, lane)` 街面 sim 读数（两者应始终相同）
+
+- 重复停车基线：`npm run perf:city` 将每个 junction group 内车辆第二次停车计数写入报告 `trafficState.signalDoubleStops`；`npm run probe:signal-double-stop` 汇总报告。该计数仅用于基线观察，不参与交通行为。
 
 # 全城信号灯头
 

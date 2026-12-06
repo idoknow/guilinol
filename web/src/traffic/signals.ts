@@ -27,6 +27,23 @@ export type SignalState = {
   cycle: number
 }
 
+type CitySignalProgram = {
+  state(node: number, clockNow: number, out?: SignalState): SignalState | null
+  color(node: number, lane: number, clockNow: number): SignalColor | null
+}
+
+let stagedSignalProgram: CitySignalProgram | null = null
+
+/** Install the controller programme data; evaluation remains legacy unless ?trafficProgram=1. */
+export function setCitySignalProgram(program: CitySignalProgram | null): void {
+  stagedSignalProgram = program
+}
+
+function useStagedSignalProgram(): boolean {
+  return stagedSignalProgram !== null && typeof location !== 'undefined' &&
+    new URLSearchParams(location.search).get('trafficProgram') === '1'
+}
+
 type Compiled = {
   spec: SignalSpec
   cycle: number
@@ -198,11 +215,13 @@ export const citySignals = new SignalPlan()
 
 /** Colour for a lane at a signalised node right now; `null` when the node is not loaded. */
 export function citySignalColor(node: number, lane: number): SignalColor | null {
+  if (useStagedSignalProgram()) return stagedSignalProgram!.color(node, lane, citySignalClock.now)
   return citySignals.color(node, lane, citySignalClock.now)
 }
 
 /** Active phase at a signalised node right now; `null` when the node is not loaded. */
 export function citySignalState(node: number, out?: SignalState): SignalState | null {
+  if (useStagedSignalProgram()) return stagedSignalProgram!.state(node, citySignalClock.now, out)
   return citySignals.state(node, citySignalClock.now, out)
 }
 
