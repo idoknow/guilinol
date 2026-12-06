@@ -534,6 +534,7 @@ export class ChunkBatcher {
   private lastHorizon = NaN
   private lastBuildingLod = NaN
   private lastStreetRadius = NaN
+  private lastDetailDist = -1
   private frustum = new THREE.Frustum()
   private projScreen = new THREE.Matrix4()
   private pt = new THREE.Vector3()
@@ -705,6 +706,8 @@ export class ChunkBatcher {
     const cullHorizon = range?.cullHorizon ?? look.fogHorizonTo
     const buildingFarLod = range?.buildingFarLod ?? 280
     const streetRadius = range?.streetRadius ?? 300
+    const detailQ = getCityUpgradeQuality()
+    const detailDist = (!isCityUpgradeEnabled() || camera.position.y > 220) ? 0 : detailQ === 'low' ? 48 : detailQ === 'high' ? 105 : 78
     if(!this.items.size) {
       this.rebuildDirty(focus)
       if(this.furniture) this.furniture.visible = false
@@ -717,12 +720,13 @@ export class ChunkBatcher {
       cullHorizon!==this.lastHorizon ||
       buildingFarLod!==this.lastBuildingLod ||
       streetRadius!==this.lastStreetRadius ||
+      detailDist!==this.lastDetailDist ||
       !(mirrorLevel===this.lastMirror || (Number.isFinite(mirrorLevel) && Number.isFinite(this.lastMirror) && Math.abs(mirrorLevel-this.lastMirror)<.5))
     if(!moved && !this.anyDirty() && !this.furnitureStale) return
 
     this.rebuildDirty(focus)
     this.lastFocus.copy(focus); this.lastPos.copy(camera.position); this.lastQuat.copy(camera.quaternion); this.lastMirror = mirrorLevel
-    this.lastHorizon = cullHorizon; this.lastBuildingLod = buildingFarLod; this.lastStreetRadius = streetRadius
+    this.lastHorizon = cullHorizon; this.lastBuildingLod = buildingFarLod; this.lastStreetRadius = streetRadius; this.lastDetailDist = detailDist
     camera.updateMatrixWorld()
     this.frustum.setFromProjectionMatrix(this.projScreen.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const mirrorOn = Number.isFinite(mirrorLevel) && camera.position.y>=mirrorLevel+.2 && camera.position.y<=4000
@@ -731,8 +735,6 @@ export class ChunkBatcher {
     const farBuildings = new Set<Tile>()
     const visibleStreets = new Set<Tile>()
     const nearDetails = new Set<Tile>()
-    const detailQ = getCityUpgradeQuality()
-    const detailDist = (!isCityUpgradeEnabled() || camera.position.y > 220) ? 0 : detailQ === 'low' ? 48 : detailQ === 'high' ? 105 : 78
     let furnMask = ''
 
     for(const [tile, item] of this.items) {

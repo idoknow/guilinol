@@ -583,8 +583,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     foundations,
   } : undefined
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
-  const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
+  // Build 3D facade details BEFORE buildingGeometry mutates part[0] to hangingY/foundationY for collisions.
   const facadeDetails = vertices ? buildTileFacadeDetails(positions,normals,activeRings,tile.x,tile.z,foundations) : null
+  const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
   const repairedDeck = bakedDeckRepair(deck,thin,deckRepair)

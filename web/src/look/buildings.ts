@@ -314,7 +314,7 @@ if (vRoof < .5) {
 
     // Per-bay ground-floor shutter variation so neighboring shops on the same block never repeat identically
     // (small alley shops layer==11 mix ~40% crisp galvanized/painted rolling shutters — full & half-raised — with glazed doors!)
-    float procShutterMask = 0.0;
+    float shutterCover = 0.0;
     float shutterProb = (layer > 10.5 && layer < 11.5) ? 0.40 : 0.24;
     if (isGroundShop && layer != 9.0 && shopBayHash < shutterProb && baseUv.y > 0.22 && baseUv.y < 0.96) {
       float subU = fract(vFacade / (bayW * 0.5));
@@ -322,17 +322,17 @@ if (vRoof < .5) {
       float halfOpen = step(shutterProb * 0.52, shopBayHash);
       float yMaxShutter = mix(0.96, 0.56, halfOpen);
       if (subU > 0.08 && subU < 0.92 && baseUv.y < yMaxShutter) {
-        procShutterMask = mix(1.0, 0.35, halfOpen);
+        shutterCover = 1.0;
         float slatPhase = (baseUv.y - 0.22) * 165.0;
         float rib = sin(slatPhase);
         // Bright galvanized silver-grey, weathered cream-grey, & muted slate-blue (low metalness avoids dark shade crush!)
         vec3 shutterTone = shopBayHash < 0.14 ? vec3(0.56, 0.59, 0.62) : (shopBayHash < 0.28 ? vec3(0.60, 0.58, 0.53) : vec3(0.38, 0.46, 0.55));
-        float grDust = mix(0.76, 1.0, smoothstep(0.96, 0.62, baseUv.y));
+        float grDust = mix(0.76, 1.0, 1.0 - smoothstep(0.62, 0.96, baseUv.y));
         // Top roller shutter hood box band + bottom steel lock rail for crisp street-level readability
         bool isHood = baseUv.y < 0.28;
         bool isBottomRail = baseUv.y > (yMaxShutter - 0.045);
         col = isHood
-          ? vec3(0.62, 0.64, 0.66) * (0.92 + 0.08 * smoothstep(0.28, 0.22, baseUv.y))
+          ? vec3(0.62, 0.64, 0.66) * (0.92 + 0.08 * (1.0 - smoothstep(0.22, 0.28, baseUv.y)))
           : (isBottomRail ? shutterTone * 0.62 : shutterTone * (0.76 + 0.26 * rib) * grDust);
         spTanNorm = isHood ? vec3(0.0, 0.12, 0.99) : normalize(vec3(0.0, cos(slatPhase) * 0.65, 0.76));
         spGlass = 0.0;
@@ -357,7 +357,7 @@ if (vRoof < .5) {
       spRough = mix(spRough, 0.96, dampCrev * 0.60 * wGain);
 
       // 2) Vertical rain runoff streaks below window sills & storey bands (non-uniform narrow drips)
-      float sillBand = smoothstep(0.42, 0.28, floorFrac) * smoothstep(0.0, 0.10, floorFrac);
+      float sillBand = (1.0 - smoothstep(0.28, 0.42, floorFrac)) * smoothstep(0.0, 0.10, floorFrac);
       float topBand = smoothstep(0.84, 0.99, floorFrac);
       float streakFreq = vNoise2(vec2(vFacade * 3.4, fi * 1.7 + bldgVar * 5.0)) * 0.6
                        + vNoise2(vec2(vFacade * 9.8, fi * 0.7)) * 0.4;
@@ -369,9 +369,11 @@ if (vRoof < .5) {
       // 3) AC condensate rust/soot vertical drip lines beside residential window piers
       if (!isGroundShop && upperLayer < 3.5) {
         float subU = fract(vFacade / bayW);
-        float dMid = exp(-pow((subU - 0.485) / 0.052, 2.0));
-        float dEdge = exp(-pow((min(subU, 1.0 - subU) - 0.050) / 0.044, 2.0));
-        float acLine = max(dMid * step(0.24, unitHash2), dEdge * step(0.32, unitHash)) * smoothstep(0.68, 0.16, floorFrac);
+        float acMid = (subU - 0.485) / 0.052;
+        float acEdge = (min(subU, 1.0 - subU) - 0.050) / 0.044;
+        float dMid = exp(-(acMid * acMid));
+        float dEdge = exp(-(acEdge * acEdge));
+        float acLine = max(dMid * step(0.24, unitHash2), dEdge * step(0.32, unitHash)) * (1.0 - smoothstep(0.16, 0.68, floorFrac));
         float acWob = 0.52 + 0.48 * vNoise2(vec2(vFacade * 10.5, vFloor * 4.2));
         float acStain = acLine * acWob * (0.48 + 0.52 * floorFrac);
         vec3 rustTone = mix(vec3(0.11, 0.075, 0.055), vec3(0.30, 0.125, 0.050), smoothstep(0.26, 0.78, acWob));
@@ -481,7 +483,7 @@ if (vRoof < .5) {
     spExtraEmissive += col * ((dayBounce * dayBounceTint * (1.0 - uWindowLight)) + nightBounce * uWindowLight * nightBounceTint);
 
     // Night per-window randomized warm amber / warm ivory / cool TV-office interior glow filtered through curtains/blinds
-    float shopOpen = step(0.24, shopBayHash) * (1.0 - procShutterMask);
+    float shopOpen = step(0.24, shopBayHash) * (1.0 - shutterCover);
     // Traditional Guilin vernacular wooden windows (upperLayer == 5) maintain warm scattered lantern presence at night
     float litProb = isGroundShop ? 1.0 : ((upperLayer > 4.5 && upperLayer < 5.5) ? (0.48 + 0.22 * bldgHash) : (0.30 + 0.28 * bldgHash));
     float isLit = isGroundShop ? mix(0.03, 1.0, shopOpen) : step(1.0 - litProb, unitHash);
@@ -499,15 +501,16 @@ if (vRoof < .5) {
     if (isGroundShop) {
       vec2 sUv = vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.05) / 0.70, 0.0, 1.0));
       float downlight = mix(0.36, 1.24, smoothstep(0.06, 0.88, sUv.y));
-      float counterSil = 1.0 - 0.40 * smoothstep(0.28, 0.35, sUv.y) * smoothstep(0.47, 0.39, sUv.y);
-      float sideVig = 1.0 - 0.32 * pow((sUv.x - 0.5) * 2.0, 2.0);
+      float counterSil = 1.0 - 0.40 * smoothstep(0.28, 0.35, sUv.y) * (1.0 - smoothstep(0.39, 0.47, sUv.y));
+      float sDx = (sUv.x - 0.5) * 2.0;
+      float sideVig = 1.0 - 0.32 * (sDx * sDx);
       float spotRib = 0.86 + 0.14 * cos((sUv.x - 0.5) * 9.42);
       shopDepthMod = downlight * counterSil * sideVig * spotRib;
     }
     float shopPower = mix(0.42, 0.84, fract(shopBayHash * 11.3 + bldgHash * 4.7)) * shopDepthMod;
     float roomPower = isGroundShop ? shopPower : (1.18 + 0.74 * fract(unitHash * 7.1));
     float seamMask = isGroundShop ? smoothstep(0.015, 0.055, baseUv.y) * smoothstep(0.015, 0.055, 1.0 - baseUv.y) : 1.0;
-    spExtraEmissive += roomTint * props.g * isLit * roomPower * curtainTransmit * seamMask * uWindowLight;
+    spExtraEmissive += roomTint * props.g * isLit * roomPower * curtainTransmit * seamMask * (1.0 - shutterCover) * uWindowLight;
 
     diffuseColor.rgb = col;
   } else {
@@ -526,14 +529,15 @@ if (vRoof < .5) {
     #ifdef USE_FOG
     lCamDist = distance(vFogWorld, cameraPosition);
     #endif
-    float lNear = (1.0 - smoothstep(32.0, 90.0, lCamDist)) * (uWallMicroReady ? 1.0 : 0.0);
-    vec4 lAlb = uWallMicroReady
+    bool legacyMicroOn = uCityUpgradeEnabled > 0.5 && uWallMicroReady;
+    float lNear = legacyMicroOn ? (1.0 - smoothstep(32.0, 90.0, lCamDist)) : 0.0;
+    vec4 lAlb = legacyMicroOn
       ? textureGrad(uWallMicroAlb, vec3(wallMetricUv / lScale, lMicro), wallMetricDx / lScale, wallMetricDy / lScale)
       : vec4(0.5, 0.5, 0.5, 1.0);
-    vec4 lNrm = uWallMicroReady
+    vec4 lNrm = legacyMicroOn
       ? textureGrad(uWallMicroNrm, vec3(wallMetricUv / lScale, lMicro), wallMetricDx / lScale, wallMetricDy / lScale)
       : vec4(0.5, 0.5, 0.6, 1.0);
-    float lCrev = uWallMicroReady ? (1.0 - smoothstep(0.24, 0.56, lNrm.b)) : 0.0;
+    float lCrev = legacyMicroOn ? (1.0 - smoothstep(0.24, 0.56, lNrm.b)) : 0.0;
     wall *= mix(vec3(1.0), lAlb.rgb * 2.0, lNear * 0.85);
     // Ground rising damp along foot
     float lDamp = (1.0 - smoothstep(0.0, 0.38, max(0.0, f))) * smoothstep(-0.1, 0.02, f);
@@ -630,7 +634,7 @@ if (vRoof < .5) {
     float upSlope = vFogWorld.y * 2.15;
     float ribPhase = alongEave * 23.5;
     float rib = sin(ribPhase);
-    float ridgeCrest = pow(0.5 + 0.5 * rib, 1.4);
+    float ridgeCrest = pow(max(0.0, 0.5 + 0.5 * rib), 1.4);
     float courseFrac = fract(upSlope * 3.2);
     float courseShadow = smoothstep(0.0, 0.22, courseFrac);
     float tileShade = mix(1.0, 0.52 + 0.68 * ridgeCrest * (0.64 + 0.36 * courseShadow), rNear);

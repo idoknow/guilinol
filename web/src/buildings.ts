@@ -207,10 +207,10 @@ export function buildingGeometry(
 
     // Level shopfront edge with real shard.fascias: split ground shopfront [bottom..floorLine(1,h)] per fascia
     // while keeping upper storeys [floorLine(1,h)..h] strictly untouched with exact linear floorLine interpolation.
-    function levelFasciaShopFront(at:number,a:Pair,b:Pair,len:number,flipU:boolean,matched:MatchedFasciaBay[]){
+    function levelFasciaShopFront(at:number,a:Pair,b:Pair,len:number,flipU:boolean,matched:MatchedFasciaBay[]):boolean{
       const h=ov!.h
       const yTop=floorLine(1,h)
-      if(yTop<=0.2 || yTop>=h-0.1)return
+      if(yTop<=0.2 || yTop>=h-0.1)return false
       const yBot=(hangingY??Math.min(xyz[at+1],xyz[at+10]))-baseY
       const fBot=levelFloor(yBot,h)
       xyz[at+1]=xyz[at+10]=baseY+yTop
@@ -226,6 +226,7 @@ export function buildingGeometry(
       if(len-sCur>.04){
         pushShopAlignedSpan(at,a,b,len,flipU,yBot,fBot,yTop,1.0,sCur,len,0.04,0.06)
       }
+      return true
     }
 
     // 2) Wall quads
@@ -269,7 +270,7 @@ export function buildingGeometry(
           ? matchEdgeFascias(x,z,ex,ez,len,normals[at]/127,normals[at+2]/127,tileX,tileZ,baseY,level,shardFascias)
           : []
         if(bays)slopingFront(at,bays,[x,z],[ex,ez],len,uSpan,flipU,matchedFascias)
-        else if(matchedFascias.length)levelFasciaShopFront(at,[x,z],[ex,ez],len,flipU,matchedFascias)
+        else if(matchedFascias.length && levelFasciaShopFront(at,[x,z],[ex,ez],len,flipU,matchedFascias)){}
         else if(hangingY!==undefined){
           const start=xyz.length/3
           const u0 = ov !== undefined ? (flipU ? uSpan : 0) : u
@@ -283,7 +284,7 @@ export function buildingGeometry(
         }
         u+=len
         const isEdgeClipped=(x===ex&&(x===0||x===256))||(z===ez&&(z===0||z===256))
-        if(ov && (ov.r===0||ov.r===3) && !isEdgeClipped){
+        if(ov && (ov.r===0||ov.r===3) && !isEdgeClipped && len>0.01){
           const ph=ov.r===3 ? 1.25 : 1.05
           face([[x,level,z],[x,level+ph,z],[ex,level+ph,ez],[ex,level,ez]],true,wallTint)
           const dx=ex-x, dz=ez-z, l=len||1, inX=-dz/l*0.26, inZ=dx/l*0.26
@@ -333,10 +334,21 @@ export function buildingGeometry(
           const st=pt(-ridge,rh,0), en=pt(ridge,rh,0)
           const rt=ov.r===2 ? 0x2c6d56 : 0x525a62
           // Flip roof slope winding so every pitched roof normal points UPWARD (+Y) for real sunlight & Xiaoqingwa tile normals!
+          // Deduplicate adjacent identical vertices (e.g. square hip roof where ridge===0 makes st===en) to prevent zero normals.
           const roofFace=(corners:Vertex[])=>{
-            const p0=new THREE.Vector3(...corners[0]), p1=new THREE.Vector3(...corners[1]), p2=new THREE.Vector3(...corners[2])
-            const ny=(p1.z-p0.z)*(p2.x-p0.x)-(p1.x-p0.x)*(p2.z-p0.z)
-            face(ny<0?[...corners].reverse():corners,false,rt)
+            const clean:Vertex[]=[]
+            for(const v of corners){
+              const prev=clean[clean.length-1]
+              if(!prev || (v[0]-prev[0])**2+(v[1]-prev[1])**2+(v[2]-prev[2])**2>1e-8)clean.push(v)
+            }
+            if(clean.length>1){
+              const first=clean[0], last=clean[clean.length-1]
+              if((last[0]-first[0])**2+(last[1]-first[1])**2+(last[2]-first[2])**2<=1e-8)clean.pop()
+            }
+            if(clean.length<3)return
+            const p0=clean[0], p1=clean[1], p2=clean[2]
+            const ny=(p1[2]-p0[2])*(p2[0]-p0[0])-(p1[0]-p0[0])*(p2[2]-p0[2])
+            face(ny<0?[...clean].reverse():clean,false,rt)
           }
           roofFace([a,b,en,st]); roofFace([d,st,en,c]); roofFace([a,st,d]); roofFace([b,c,en])
           continue

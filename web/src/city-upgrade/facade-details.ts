@@ -673,6 +673,8 @@ export function buildTileFacadeDetails(
     }
   }
   const perBldgBudget = Math.max(680, Math.min(MAX_BLDG_VERTS, Math.floor((MAX_TILE_VERTS * 0.94) / Math.max(1, activeUpgradedCount))))
+  const tailReserveUnit = Math.min(perBldgBudget, Math.floor((MAX_TILE_VERTS * 0.94) / Math.max(1, activeUpgradedCount)))
+  let remainingUpgraded = activeUpgradedCount
 
   let cursor = 0
   for (let partIdx = 0; partIdx < parts.length; partIdx++) {
@@ -752,6 +754,7 @@ export function buildTileFacadeDetails(
       }
     }
 
+    if (!isHidden && !aviation && !walkPlane && !raised && ov && remainingUpgraded > 0) remainingUpgraded--
     if (!ov || !edges.length || b.vertCount >= MAX_TILE_VERTS) continue
 
     // Prioritize street-facing / fascia-bearing primary facades first and weight budget by street frontage
@@ -769,7 +772,9 @@ export function buildTileFacadeDetails(
     let primaryTotalLen = 0
     for (let k = 0; k < primaryCount; k++) primaryTotalLen += edges[k].len
     const sizeBoost = streetTotalLen > 50 ? 2.10 : streetTotalLen > 30 ? 1.45 : 1.0
-    const thisBldgBudget = Math.min(MAX_BLDG_VERTS, Math.floor(perBldgBudget * sizeBoost))
+    const boostedBudget = Math.min(MAX_BLDG_VERTS, Math.floor(perBldgBudget * sizeBoost))
+    const availAfterReserve = MAX_TILE_VERTS - b.vertCount - remainingUpgraded * tailReserveUnit
+    const thisBldgBudget = Math.min(boostedBudget, Math.max(tailReserveUnit, availAfterReserve))
     const bldgStartVerts = b.vertCount
     const bldgVertCap = Math.min(MAX_TILE_VERTS, bldgStartVerts + thisBldgBudget)
     const primaryPool = Math.floor(thisBldgBudget * 0.88)
