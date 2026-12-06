@@ -67,6 +67,17 @@ export interface HudView {
   flow?: { readonly act: string | null; readonly cam: 'first' | 'orbit' | null } | null
   /** V2 乘坐中操控：插件要轴时的动作词——按键提示「W A S D 行走」换成它，触屏摇杆照常显示（跑键藏起）；null = 照旧。 */
   steer?: string | null
+  /**
+   * V2 小游戏收尾二：插件占用中给的底栏按键提示（如水枪上炮台「左键 喷水」「右键拖 转头」「S 下炮台」），
+   * 整段换掉行走 / 跑 / 转头 / 锁定视角 / 互动几条，「M 地图」「Esc 返程」保留；缺省 / null = 默认底栏。
+   */
+  keys?: readonly HudKey[] | null
+}
+
+/** 底栏按键提示一条：键帽多键用空格隔开（「W A S D」），中文键帽 = 鼠标手势（带鼠标小像）。 */
+export interface HudKey {
+  readonly k: string
+  readonly label: string
 }
 
 export interface TicketHandle {
@@ -298,15 +309,22 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   }
   const walkKeys = keyItem('W A S D', '行走')
   const walkLabel = walkKeys.lastElementChild as HTMLElement
-  keys.append(
-    walkKeys,
-    keyItem('Shift', '跑'),
-    keyItem('拖拽', '转头'),
-    keyItem('双击', '锁定视角'),
-    keyItem('F', '互动'),
-    keyItem('M', '地图'),
-    keyItem('Esc', '返程'),
-  )
+  // 窄屏（≤ 860）先藏的次要一条
+  const lockKeys = keyItem('双击', '锁定视角')
+  lockKeys.classList.add('mld-keys__item--minor')
+  // 底栏 = 可换段（插件占用时整段换成它给的提示，见 HudView.keys）+ 固定尾段
+  const baseKeys = [walkKeys, keyItem('Shift', '跑'), keyItem('拖拽', '转头'), lockKeys, keyItem('F', '互动')]
+  const tailKeys = [keyItem('M', '地图'), keyItem('Esc', '返程')]
+  keys.append(...baseKeys, ...tailKeys)
+  let keysKey = ''
+  const setKeys = (list: readonly HudKey[] | null) => {
+    const k = list ? list.map(x => `${x.k}:${x.label}`).join(',') : ''
+    if (k === keysKey) return
+    keysKey = k
+    keys.replaceChildren(...(list ? list.map(x => keyItem(x.k, x.label)) : baseKeys), ...tailKeys)
+    if (list) keys.dataset.mod = '1'
+    else delete keys.dataset.mod
+  }
   const stick = el('div', 'mld-stick')
   const knob = el('i', 'mld-stick__knob')
   stick.append(knob)
@@ -735,6 +753,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         h.run(false)
         if (document.pointerLockElement === layer) document.exitPointerLock()
         lastHud = ''
+        setKeys(null)
         photoOn = false
         delete park.dataset.photo
       }
@@ -742,9 +761,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     setHud(view) {
       const st = view.stamps
       const fl = view.flow ?? null
-      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}`
+      const key = `${view.zone}|${view.zoneEn}|${view.clock}|${view.night}|${view.prompt ?? ''}|${st ? `${st.got}/${st.total}` : ''}|${view.photo ? 1 : 0}|${view.act ?? ''}|${fl ? `${fl.act ?? '-'}/${fl.cam ?? '-'}` : ''}|${view.steer ?? ''}|${view.keys ? view.keys.map(x => `${x.k}:${x.label}`).join(',') : ''}`
       if (key === lastHud) return
       lastHud = key
+      setKeys(view.keys ?? null)
       setText(zoneName, view.zone)
       setText(zoneEn, view.zoneEn)
       setText(zoneClock, view.clock)

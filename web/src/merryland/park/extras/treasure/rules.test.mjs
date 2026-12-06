@@ -11,7 +11,7 @@ import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dr
 import { DRAGON_SITE, LANTERN_SITE, RIDDLE_SITE, RING_SITE, XIUQIU_SITE } from '../../play/games/sites.ts'
 import { EGG_SPOTS } from '../eggs/logic.ts'
 import { SHOOT_SITE } from '../shooting/site.ts'
-import { HUNT, SCROLL_ROLL_S, createTreasureHunt, goldCount, rollScroll, scrollOpen, sealHeat } from './rules.ts'
+import { HUNT, HUNT_ROOM, SCROLL_ROLL_S, createTreasureHunt, goldCount, rollScroll, scrollOpen, sealHeat } from './rules.ts'
 import { DRAW_S, STOW_S, freeSlot, shovelDig, shovelStow, strokesFor, tipHeight, tossed } from './shovel.ts'
 import { ANCHOR, BOARD, BOAT, DIG_REACH, FIELD, FLAG, LEAVE_M, MOUNDS, PALM, boardFront, lobbySpot } from './sites.ts'
 
@@ -259,4 +259,22 @@ test('V2 铲子槽：先空槽、再收着的；槽满时本机从 NPC 手里抢
   const busy = [{ id: 'npc:1', stow: -1 }, { id: 'npc:2', stow: -1 }, { id: 'npc:3', stow: -1 }, { id: 'npc:4', stow: -1 }]
   assert.equal(freeSlot(busy, 'npc:5'), undefined)
   assert.ok(freeSlot(busy, 'me'), '本机必有铲子')
+})
+
+test('V2 收尾二 满房铲子：槽数 = HUNT_ROOM.max（双档同数，view.ts 按它建槽），6 人同时挖人人一把、谁也不抢谁', () => {
+  assert.equal(HUNT_ROOM.max, 6)
+  const slots = Array.from({ length: HUNT_ROOM.max }, () => ({ id: null, stow: -1 }))
+  const ids = ['npc:1', 'npc:2', 'npc:3', 'npc:4', 'npc:5', 'me']
+  for (const id of ids) {
+    const s = freeSlot(slots, id)
+    assert.ok(s, `${id} 领到铲子`)
+    assert.equal(s.id, null, `${id} 拿的是空槽，没抢别人的`)
+    s.id = id
+  }
+  assert.deepEqual(slots.map(s => s.id).sort(), [...ids].sort())
+  // 第 5、6 人（移动档旧 4 槽时空手的）这回都有
+  assert.ok(slots.some(s => s.id === 'npc:5') && slots.some(s => s.id === 'me'))
+  // 有人收铲中，再来的人先拿收着的那把
+  slots[2].stow = 0.1
+  assert.equal(freeSlot(slots, 'npc:6'), slots[2])
 })

@@ -1684,7 +1684,7 @@ body[data-merryland-active="1"] > .toast::after {
 /* ── 响应式 ───────────────────────────────────────────────────────── */
 
 @media (max-width: 860px) {
-  .mld-keys__item:nth-child(4) {
+  .mld-keys__item--minor {
     display: none;
   }
 }

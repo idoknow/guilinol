@@ -7,11 +7,13 @@
  * - 75 s 或真宝挖光结束，按箱数名次发奖券（与小游戏同一个钱包 / 成就键）。
  * - 彩蛋：有时埋着一只假宝箱，盖一开小螃蟹蹦出来横着溜走；第一次挖到解锁成就、奖券 +2。
  * - V2：挖的人手边一把铲子（2–3 下铲沙起落，挖完收起）；收局卷轴卷起、热度印不再显示，下一局开局再展开。
+ * - V2 收尾二：本机挖的时候借 player.poseArms() 两手握杆（arm-ik.ts），下一帧宿主自动还原；NPC 是人群烘焙件，手不跟。
  * - 只新建 park/extras/treasure/ 下文件；共享框架只读（mods/host.ts 自动收集）。
  */
+import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
 import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
-import type { ParkPlayer } from '../../player.ts'
+import type { ArmChain, ParkPlayer } from '../../player.ts'
 import { createSessionRoom, type ResultRow, type RoomEvent } from '../../play/session-room.ts'
 import { npcName, rewardFor } from '../../play/minigame.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
@@ -20,7 +22,8 @@ import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
 import { HUNT, HUNT_ROOM, createTreasureHunt, rollScroll, scrollOpen, sealHeat, type HuntFx, type TreasureHunt } from './rules.ts'
 import { BOARD, DIG_REACH, FIELD, LEAVE_M, MOUNDS, SHOW_M, boardFront, lobbySpot } from './sites.ts'
-import { createTreasureView, type Digger } from './view.ts'
+import { createTreasureView, type Digger, type GripFn } from './view.ts'
+import { armReach, gripShovel, palmOf } from './arm-ik.ts'
 import { createTreasureScroll } from './scroll.ts'
 
 const ME = 'me'
@@ -211,6 +214,35 @@ function mount(ctx: ModCtx): ModInstance {
     }
     return out
   }
+  /** 探针：握铲帧数、铲子被手挪的距离（本帧 / 峰值）、右臂长、是不是 GLOL 骨链。 */
+  const gripStat = { n: 0, shift: 0, max: 0, reach: 0, glol: false, sh: 0, rgap: 0, lgap: 0 }
+  const _v = new THREE.Vector3()
+  const _o = new THREE.Vector3()
+  const _ax = new THREE.Vector3()
+  /** 本机握铲：右手握杆、左手握横把，够不着就让铲子顺到手里（NPC 不摆）。 */
+  const gripOf: GripFn = (id, m, handleY, w) => {
+    if (id !== ME) return
+    const arms = pl.poseArms()
+    if (!arms) return
+    const d = gripShovel(arms, pl.heading, m, handleY, w)
+    if (verify) {
+      gripStat.n++
+      gripStat.shift = d
+      gripStat.max = Math.max(gripStat.max, d)
+      gripStat.reach = armReach(arms.right)
+      gripStat.glol = arms.right.lower !== null
+      gripStat.sh = arms.right.upper.getWorldPosition(_v).y - pl.pose().y
+      // 两手掌心离杆轴多远（m）
+      _o.setFromMatrixPosition(m)
+      _ax.setFromMatrixColumn(m, 1).normalize()
+      const gap = (c: ArmChain) => {
+        palmOf(c, _v).sub(_o)
+        return _v.addScaledVector(_ax, -_v.dot(_ax)).length()
+      }
+      gripStat.rgap = Math.max(gripStat.rgap, gap(arms.right))
+      gripStat.lgap = Math.max(gripStat.lgap, gap(arms.left))
+    }
+  }
   const whereOf = (id: string): readonly [number, number, number] | null => {
     if (id === ME) return [pl.x, pl.z, pl.heading]
     const b = borrower.get(id)
@@ -330,7 +362,7 @@ function mount(ctx: ModCtx): ModInstance {
 
       const show = !forceHide && (sitting || dField <= SHOW_M[ctx.tier])
       group.visible = show
-      if (show || shown) view.step(dt, shown ? shown.mounds : null, show ? diggersOf(shown) : [], whereOf)
+      if (show || shown) view.step(dt, shown ? shown.mounds : null, show ? diggersOf(shown) : [], whereOf, gripOf)
 
       if (live && !sitting && dField <= FIELD.r + 5) room.watch(ME)
       else room.unwatch(ME)
@@ -413,6 +445,15 @@ function mount(ctx: ModCtx): ModInstance {
         mounds: (shown ?? game)?.mounds.map(m => `${m.i}${m.what[0]}${m.state[0]}`) ?? null,
         bots: game ? [...game.bots.values()].map(b => `${b.mode}@${b.x.toFixed(1)},${b.z.toFixed(1)}`) : null,
       }),
+      /** 握铲统计（读完峰值清零）。 */
+      grip() {
+        const f = (v: number) => +v.toFixed(3)
+        const r = { ...gripStat, shift: f(gripStat.shift), max: f(gripStat.max), reach: f(gripStat.reach), sh: f(gripStat.sh), rgap: f(gripStat.rgap), lgap: f(gripStat.lgap) }
+        gripStat.max = 0
+        gripStat.rgap = 0
+        gripStat.lgap = 0
+        return r
+      },
       /** 从沙地外 dist 米、方位角 ang（弧度，0 = 南 +z）看沙地：teleportInPark 参数。 */
       ext(d = 16, ang = 0.9) {
         const x = FIELD.at[0] + Math.sin(ang) * d
@@ -424,10 +465,46 @@ function mount(ctx: ModCtx): ModInstance {
         const [x, z] = boardFront(d)
         return look(x, z, BOARD.at[0], BOARD.at[1])
       },
-      play() {
+      /** 入队 + 准备；n > 1 时先多借 n − 1 个游客入座（满房 6 人局用；移动档人少，验收时全园借），不够的开局照常按 npcFill 补。 */
+      play(n = 0) {
         const r = room.join(ME, 'local', ME_NAME)
+        if (n > 1) {
+          const taken = new Set(room.seats().map(s => s.id))
+          const used = new Set(room.seats().map(s => s.name))
+          for (const b of borrower.take(n - room.seats().length, BOARD.at, 1e4, taken)) {
+            const name = npcName(b.agent.id, used)
+            used.add(name)
+            room.join(b.id, 'npc', name)
+          }
+        }
         room.setReady(ME, true)
         return r
+      },
+      /** 每个 NPC 各挑一堆没挖的沙堆（本机脚边那堆除外）、站到旁边下一帧开挖（截满员铲子）；返回 NPC 数。 */
+      rush() {
+        if (!game) return 0
+        // 本机脚边那堆留给本机挖
+        const mine = game.reach(pl.x, pl.z)
+        const free = game.mounds.filter(m => m.state === 'sand' && m.i !== mine)
+        let n = 0
+        for (const b of game.bots.values()) {
+          const m = free.shift()
+          if (!m) break
+          const dx = FIELD.at[0] - m.at[0]
+          const dz = FIELD.at[1] - m.at[1]
+          const d = Math.hypot(dx, dz) || 1
+          b.x = m.at[0] + (dx / d) * HUNT.npcStand * 0.8
+          b.z = m.at[1] + (dz / d) * HUNT.npcStand * 0.8
+          b.target = m.i
+          b.mode = 'walk'
+          const v = borrower.get(b.id)?.vis
+          if (v) {
+            v.x = b.x
+            v.z = b.z
+          }
+          n++
+        }
+        return n
       },
       /** 离第 n 个未挖真宝（或螃蟹箱）0.95 m、从沙地外侧看过去：teleportInPark 参数。 */
       spot(what: 'gold' | 'crab' = 'gold', n = 0) {

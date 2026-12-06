@@ -11,7 +11,7 @@ import { RAT_SITE, gameClaims } from '../../play/games/sites.ts'
 import { reliefHeight, reliefMark } from '../../relief.ts'
 import { groundHeight } from '../../terrain.ts'
 import { LOOK, SETTLE, WG, WG_ROOM, clampLook, createWaterFight, dampLook, postOfSeat, settling, ticketsFor } from './rules.ts'
-import { mouseChord } from './input.ts'
+import { FAN_GAIN, createTouchRouter, mouseChord } from './input.ts'
 import {
   IN_OUT,
   JOIN_R,
@@ -293,4 +293,59 @@ test('V2 上炮台自动站正：到位 + 转正就交还；直线被挡住最�
   assert.equal(settling(0.8, 0, 0, 1), true)
   assert.equal(settling(0.8, 0, 0, SETTLE.maxS), false)
   assert.ok(SETTLE.maxS > WG.mountR / MLD_PLAYER.walk + 0.6, '超时要够从上炮台半径边上正常走到位')
+})
+
+test('V2 收尾二 触屏单指转头：转头扇单指拖只改 yaw / pitch、不喷；画面单指照旧喷；两指（喷 + 画面第二指）照旧交给宿主', () => {
+  const r = createTouchRouter()
+  // 玩家 look 同 player.ts（触屏每像素弧度），转头量按炮台基准夹进 LOOK
+  const pl = { yaw: 0.4, pitch: -0.2 }
+  const base = { ...pl }
+  const look = ([dx, dy]) => {
+    pl.yaw -= dx * MLD_PLAYER.touchLookRadPerPx
+    pl.pitch -= dy * MLD_PLAYER.touchLookRadPerPx
+  }
+  // 1) 单指按扇面拖：只转头，喷水指数始终 0
+  assert.equal(r.down(1, 'fan', 90, 600), 'turn')
+  assert.equal(r.spraying, 0)
+  let moved = 0
+  for (let i = 1; i <= 10; i++) {
+    const d = r.move(1, 90 + i * 12, 600 + i * 2)
+    assert.ok(Array.isArray(d), '扇面指 move 给转头增量')
+    look(d)
+    moved++
+    assert.equal(r.spraying, 0, '扇面拖动不进喷水')
+  }
+  assert.equal(moved, 10)
+  const [wy, wp] = clampLook(base.yaw, pl.yaw, base.pitch, pl.pitch)
+  assert.ok(wy < -0.5, `往右拖一扇宽多一点 → 右转 ${((wy * 180) / Math.PI).toFixed(1)}°（> 28°）`)
+  assert.ok(wy >= -LOOK.yaw && Math.abs(wp) <= LOOK.pitch, '仍夹在炮台转头范围内')
+  assert.ok(Math.abs(120 * FAN_GAIN * MLD_PLAYER.touchLookRadPerPx - Math.abs(base.yaw - pl.yaw)) < 1e-9, '增量 = 像素 × FAN_GAIN × 触屏每像素弧度')
+  assert.equal(r.up(1), 'turn')
+  assert.equal(r.turning, false)
+  // 2) 画面单指 = 喷水 + 准星跟手（不变）
+  assert.equal(r.down(2, 'layer', 200, 300), 'spray')
+  assert.equal(r.spraying, 1)
+  assert.equal(r.move(2, 210, 310), 'aim')
+  // 3) 已在喷，画面第二指 → 交给宿主画面层拖拽转头（V2 旧两指手势不回退），不多算一指喷
+  assert.equal(r.down(3, 'layer', 260, 300), 'host')
+  assert.equal(r.spraying, 1)
+  assert.equal(r.move(3, 300, 300), null)
+  assert.equal(r.up(3), null)
+  // 4) 边喷边用扇面转头（左手扇、右手喷）
+  assert.equal(r.down(4, 'fan', 90, 600), 'turn')
+  assert.deepEqual(r.move(4, 100, 600), [10 * FAN_GAIN, 0])
+  assert.equal(r.spraying, 1)
+  // 扇面已被一指占着，再按吞掉；按在按钮 / 面板上的交给宿主
+  assert.equal(r.down(5, 'fan', 120, 600), 'none')
+  assert.equal(r.down(6, 'other', 10, 10), 'host')
+  assert.equal(r.up(2), 'spray')
+  assert.equal(r.spraying, 0)
+  assert.equal(r.up(4), 'turn')
+  // 5) 收水清空：残留指头不粘
+  r.down(7, 'layer', 1, 1)
+  r.down(8, 'fan', 1, 1)
+  r.clear()
+  assert.equal(r.spraying, 0)
+  assert.equal(r.turning, false)
+  assert.equal(r.owns(7) || r.owns(8), false)
 })
