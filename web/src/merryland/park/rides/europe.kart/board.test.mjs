@@ -23,7 +23,18 @@ import test from 'node:test'
 import * as THREE from 'three'
 
 const { groundHeight } = await import('../../terrain.ts')
-const { POD_N, createBoard } = await import('./board.ts')
+const {
+  POD_N,
+  POD_GAP,
+  POD_W,
+  POD_H,
+  POD_FWD,
+  POD_DOWN,
+  podView,
+  viewFromCamera,
+  podViewQuad,
+  createBoard,
+} = await import('./board.ts')
 const { KART_C } = await import('./layout.ts')
 
 const POD_Y = 0.62
@@ -104,4 +115,303 @@ test('蓄满白闪 / 冲刺：6 格全亮；网格三角数不增', () => {
   // P06 版 = 牌 + 底板 1 片 + 6 格；修后去掉底板（−2 三角）
   assert.equal(board.tri, board.mesh.geometry.attributes.position.count / 3)
   assert.equal(board.mesh.geometry.attributes.position.count % 6, 0)
+})
+
+const ROOT_Y = 152
+const POD_VERTS = POD_N * 6
+const fullDrift = { ...idle, drift: true, charge: 1 }
+const POSES = [
+  pose,
+  { x: -19, z: 1.3, yaw: Math.PI, roll: 0.05 },
+  { x: -6, z: -4, yaw: Math.PI / 2, roll: 0 },
+]
+
+/** 园区根平移 (0, 152, 0) 挂牌网格；bind = true 时模拟一次主画面 onBeforeRender。 */
+function rig(bind = true) {
+  const board = make()
+  const parent = new THREE.Group()
+  parent.position.set(0, ROOT_Y, 0)
+  parent.add(board.mesh)
+  const scene = new THREE.Scene()
+  scene.add(parent)
+  scene.updateMatrixWorld(true)
+  const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.15, 5000)
+  if (bind) board.mesh.onBeforeRender({ getRenderTarget: () => null }, scene, cam)
+  return { board, parent, scene, cam }
+}
+
+/** 座位眼位（园区根局部系）。 */
+function eyeLocal(p) {
+  const bx = KART_C[0] + p.x
+  const bz = KART_C[1] + p.z
+  const by = groundHeight(bx, bz) + 0.045
+  return new THREE.Vector3(bx + Math.sin(p.yaw) * 0.04, by + 0.95, bz + Math.cos(p.yaw) * 0.04)
+}
+
+/** 第一人称相机：位于座位眼位世界坐标，视线偏航落后车头 delta，俯 0.06 rad。 */
+function fpCam(cam, p, delta = 0) {
+  const eye = eyeLocal(p)
+  cam.position.set(eye.x, eye.y + ROOT_Y, eye.z)
+  const L = p.yaw - delta
+  cam.rotation.set(-0.06, L + Math.PI, 0, 'YXZ')
+  cam.updateMatrixWorld(true)
+  return eye
+}
+
+/** 亮格最后 36 个顶点原始坐标拷贝（园区根局部系）。 */
+function podSlice(board) {
+  const P = board.mesh.geometry.attributes.position.array
+  return P.slice(P.length - POD_VERTS * 3)
+}
+
+/** 亮格最后 36 个顶点转世界系并投影到 NDC。 */
+function pods(board, cam) {
+  const P = board.mesh.geometry.attributes.position.array
+  const start = P.length - POD_VERTS * 3
+  const out = []
+  for (let i = 0; i < POD_VERTS; i++) {
+    const o = start + i * 3
+    out.push(new THREE.Vector3(P[o], P[o + 1] + ROOT_Y, P[o + 2]).project(cam))
+  }
+  return out
+}
+
+function near(a, b, eps = 1e-5, msg) {
+  assert.ok(Math.abs(a - b) <= eps, msg ?? `${a} vs ${b} (> ${eps})`)
+}
+
+function maxNdcDiff(a, b) {
+  assert.equal(a.length, b.length)
+  let worst = 0
+  for (let i = 0; i < a.length; i++) {
+    assert.ok(Number.isFinite(a[i].x) && Number.isFinite(a[i].y) && Number.isFinite(a[i].z))
+    assert.ok(Number.isFinite(b[i].x) && Number.isFinite(b[i].y) && Number.isFinite(b[i].z))
+    const d = Math.max(Math.abs(a[i].x - b[i].x), Math.abs(a[i].y - b[i].y), Math.abs(a[i].z - b[i].z))
+    if (d > worst) worst = d
+  }
+  return worst
+}
+
+/** 车头锚与视线锚对比（车局部 +x 与相机右向量 +r 反向，6 格整体镜像重合，取双向最近顶点偏差）。 */
+function maxNdcMatchGap(a, b) {
+  const oneWay = (src, dst) => {
+    let worst = 0
+    for (const p of src) {
+      assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z))
+      let best = Infinity
+      for (const q of dst) {
+        assert.ok(Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z))
+        const d = Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y), Math.abs(p.z - q.z))
+        if (d < best) best = d
+      }
+      if (best > worst) worst = best
+    }
+    return worst
+  }
+  return Math.max(oneWay(a, b), oneWay(b, a))
+}
+
+test('第一人称视线锚：夹角 0/±30/±60/±90° 六格全在视锥内、屏幕位置恒定', () => {
+  const { board, cam } = rig()
+  const degs = [0, 30, -30, 60, -60, 90, -90]
+  let ref0 = null
+  for (const p of POSES) {
+    let base = null
+    for (const deg of degs) {
+      fpCam(cam, p, deg * Math.PI / 180)
+      const view = board.view()
+      assert.ok(view, '主画面相机已记录')
+      board.update(fullDrift, p, 5, view)
+      assert.equal(board.pod, 'view')
+      const ndc = pods(board, cam)
+      assert.equal(ndc.length, POD_VERTS)
+      for (const v of ndc) {
+        assert.ok(Math.abs(v.x) <= 0.98, `x 越界：${v.x}`)
+        assert.ok(Math.abs(v.y) <= 0.98, `y 越界：${v.y}`)
+        assert.ok(v.z > -1 && v.z < 1, `z 越界：${v.z}`)
+        assert.ok(v.y < -0.2, `应在画面下方：${v.y}`)
+      }
+      if (deg === 0) base = ndc
+      if (!ref0) ref0 = ndc
+      assert.ok(maxNdcDiff(ndc, base) <= 0.01, `同位姿 ${deg}° 屏位漂移`)
+      assert.ok(maxNdcDiff(ndc, ref0) <= 0.01, `跨位姿 ${deg}° 屏位漂移`)
+    }
+  }
+})
+
+test('修前对照：车头锚在 60° / 90° 出画', () => {
+  for (const p of POSES) {
+    const { board, cam } = rig()
+    // delta = 0：先算视线锚（防空实现复用旧顶点），再算车头锚对比同屏位
+    fpCam(cam, p, 0)
+    const view = board.view()
+    assert.ok(view)
+    board.update(fullDrift, p, 5, view)
+    assert.equal(board.pod, 'view')
+    const viewNdc = pods(board, cam)
+    board.update(fullDrift, p, 5, null)
+    assert.equal(board.pod, 'car')
+    const carNdc = pods(board, cam)
+    assert.ok(maxNdcMatchGap(carNdc, viewNdc) <= 0.03, '直道上与改前同屏位')
+
+    for (const deg of [60, -60, 90, -90]) {
+      fpCam(cam, p, deg * Math.PI / 180)
+      board.update(fullDrift, p, 5, null)
+      assert.equal(board.pod, 'car')
+      const ndc = pods(board, cam)
+      const out = ndc.some((v) => !(Math.abs(v.x) <= 1) || !(v.z > -1 && v.z < 1))
+      assert.ok(out, `车头锚在 ${deg}° 应出画`)
+    }
+  }
+})
+
+test('环绕机位：照旧挂车头', () => {
+  for (const p of POSES) {
+    const { board, cam } = rig()
+    const eye = eyeLocal(p)
+    cam.position.set(
+      eye.x - Math.sin(p.yaw) * 5.77,
+      eye.y + 1.66 + ROOT_Y,
+      eye.z - Math.cos(p.yaw) * 5.77,
+    )
+    cam.lookAt(eye.x, eye.y + ROOT_Y, eye.z)
+    cam.updateMatrixWorld(true)
+
+    const view = board.view()
+    assert.ok(view)
+    board.update(fullDrift, p, 5, view)
+    assert.equal(board.pod, 'car')
+    const withView = podSlice(board)
+
+    board.update(fullDrift, p, 5, null)
+    assert.equal(board.pod, 'car')
+    const withoutView = podSlice(board)
+    assert.deepEqual(withView, withoutView)
+  }
+})
+
+test('不漂移 / 没车位姿：亮格全收起，与改前一致', () => {
+  const collapsed = podSlice(make())
+  const { board, cam } = rig()
+  fpCam(cam, pose, 0)
+  const view = board.view()
+  assert.ok(view)
+
+  board.update(fullDrift, pose, 5, view)
+  assert.equal(board.pod, 'view')
+  assert.notDeepEqual(podSlice(board), collapsed)
+  board.update(idle, pose, 6, view)
+  assert.equal(board.pod, 'off')
+  assert.deepEqual(podSlice(board), collapsed)
+
+  board.update(fullDrift, pose, 7, view)
+  assert.equal(board.pod, 'view')
+  board.update(fullDrift, null, 8, view)
+  assert.equal(board.pod, 'off')
+  assert.deepEqual(podSlice(board), collapsed)
+})
+
+test('只记主画面相机', () => {
+  const { board, scene, cam } = rig(false)
+  assert.equal(board.view(), null)
+  // 倒影 pass
+  board.mesh.onBeforeRender({ getRenderTarget: () => ({}) }, scene, cam)
+  assert.equal(board.view(), null)
+  // 阴影 pass
+  board.mesh.onBeforeRender({ getRenderTarget: () => null }, scene, new THREE.OrthographicCamera())
+  assert.equal(board.view(), null)
+  // 主画面 pass
+  fpCam(cam, pose, 0)
+  board.mesh.onBeforeRender({ getRenderTarget: () => null }, scene, cam)
+  const v1 = board.view()
+  assert.ok(v1)
+  const v2 = board.view()
+  assert.equal(v1, v2, '复用同一个 PodView 对象')
+
+  // 后续倒影 / 阴影 pass 不覆盖主画面相机
+  const snap = { ex: v1.ex, ey: v1.ey, ez: v1.ez }
+  const mirror = new THREE.PerspectiveCamera(62, 16 / 9, 0.15, 5000)
+  mirror.position.set(cam.position.x + 100, cam.position.y + 100, cam.position.z + 100)
+  mirror.updateMatrixWorld(true)
+  board.mesh.onBeforeRender({ getRenderTarget: () => ({}) }, scene, mirror)
+  board.mesh.onBeforeRender({ getRenderTarget: () => null }, scene, new THREE.OrthographicCamera())
+  const v3 = board.view()
+  assert.equal(v3, v1)
+  assert.deepEqual({ ex: v3.ex, ey: v3.ey, ez: v3.ez }, snap)
+})
+
+test('viewFromCamera / podViewQuad 纯函数', () => {
+  const cam = new THREE.PerspectiveCamera(62, 16 / 9, 0.15, 5000)
+  cam.updateMatrixWorld(true)
+  const out = podView()
+  // 先写脏值，避免空实现碰巧等于默认值
+  Object.assign(out, { ex: 9, ey: 9, ez: 9, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0, fx: 0, fy: 0, fz: 0 })
+  const r1 = viewFromCamera(cam, null, out)
+  assert.equal(r1, out)
+  near(out.ex, 0); near(out.ey, 0); near(out.ez, 0)
+  near(out.rx, 1); near(out.ry, 0); near(out.rz, 0)
+  near(out.ux, 0); near(out.uy, 1); near(out.uz, 0)
+  near(out.fx, 0); near(out.fy, 0); near(out.fz, -1)
+
+  // 用单位相机测 podViewQuad 全部 6 格
+  const unit = { ...out }
+  const buf = new Float32Array(18)
+  for (let i = 0; i < POD_N; i++) {
+    podViewQuad(buf, 0, i, unit)
+    let sx = 0
+    let sy = 0
+    let sz = 0
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    for (let k = 0; k < 6; k++) {
+      const x = buf[k * 3]
+      const y = buf[k * 3 + 1]
+      const z = buf[k * 3 + 2]
+      sx += x
+      sy += y
+      sz += z
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+    near(sx / 6, (i - (POD_N - 1) / 2) * POD_GAP, 1e-5, `格 ${i} 中心 x`)
+    near(sy / 6, -POD_DOWN, 1e-5, `格 ${i} 中心 y`)
+    near(sz / 6, -POD_FWD, 1e-5, `格 ${i} 中心 z`)
+    near(maxX - minX, POD_W, 1e-5, `格 ${i} 宽`)
+    near(maxY - minY, POD_H, 1e-5, `格 ${i} 高`)
+  }
+
+  // 父节点平移 (0, 152, 0) 的逆作 inv，相机在 (1, 153, 2) → e ≈ (1, 1, 2)
+  const parent = new THREE.Group()
+  parent.position.set(0, ROOT_Y, 0)
+  parent.updateMatrixWorld(true)
+  const inv = parent.matrixWorld.clone().invert()
+  cam.position.set(1, 153, 2)
+  cam.updateMatrixWorld(true)
+  const r2 = viewFromCamera(cam, inv, out)
+  assert.equal(r2, out)
+  near(out.ex, 1)
+  near(out.ey, 1)
+  near(out.ez, 2)
+})
+
+test('顶点数 / 三角数不变', () => {
+  const { board, cam } = rig()
+  const count0 = board.mesh.geometry.attributes.position.count
+  assert.equal(count0 % 6, 0)
+  assert.equal(board.tri, count0 / 3)
+
+  fpCam(cam, pose, 0)
+  const view = board.view()
+  assert.ok(view)
+  board.update(fullDrift, pose, 5, view)
+  assert.equal(board.mesh.geometry.attributes.position.count, count0)
+  assert.equal(board.tri, count0 / 3)
+  board.update(fullDrift, pose, 6, null)
+  assert.equal(board.mesh.geometry.attributes.position.count, count0)
+  board.update(idle, pose, 7, view)
+  assert.equal(board.mesh.geometry.attributes.position.count, count0)
 })
