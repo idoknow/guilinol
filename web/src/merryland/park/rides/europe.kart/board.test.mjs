@@ -30,6 +30,9 @@ const {
   POD_H,
   POD_FWD,
   POD_DOWN,
+  POD_FP_M,
+  POD_BLEND_HALF,
+  podBlend,
   podView,
   viewFromCamera,
   podViewQuad,
@@ -414,4 +417,96 @@ test('顶点数 / 三角数不变', () => {
   assert.equal(board.mesh.geometry.attributes.position.count, count0)
   board.update(idle, pose, 7, view)
   assert.equal(board.mesh.geometry.attributes.position.count, count0)
+})
+
+test('podBlend：带外严格 0 / 1、带内单调、边界连续', () => {
+  const lo = POD_FP_M - POD_BLEND_HALF
+  const hi = POD_FP_M + POD_BLEND_HALF
+  for (const d of [0, 0.5, 0.9, lo - 1e-4, lo]) assert.equal(podBlend(d), 1, `dist=${d} 应严格 1`)
+  for (const d of [hi, hi + 1e-4, 3, 6, Infinity]) assert.equal(podBlend(d), 0, `dist=${d} 应严格 0`)
+  near(podBlend(POD_FP_M), 0.5, 1e-12, '带中点应为 0.5')
+
+  // 相机靠近（dist 从 hi 减至 lo）权重单调不减（等价于 dist 增大单调不增）
+  let prev = podBlend(hi)
+  const steps = 200
+  for (let i = 1; i <= steps; i++) {
+    const d = hi - (hi - lo) * (i / steps)
+    const w = podBlend(d)
+    assert.ok(w >= prev, `带内单调：d=${d}, ${w} < ${prev}`)
+    assert.ok(w >= 0 && w <= 1, `权重越界：${w}`)
+    prev = w
+  }
+
+  const eps = 1e-6
+  assert.ok(Math.abs(podBlend(lo - eps) - podBlend(lo + eps)) <= 1e-3, '下界连续')
+  assert.ok(Math.abs(podBlend(hi - eps) - podBlend(hi + eps)) <= 1e-3, '上界连续')
+})
+
+test('切镜头连续性：眼位 0.9 m 直线退至 3.0 m 无跳变，首尾与两锚一致', () => {
+  for (const p of POSES) {
+    const { board, cam } = rig()
+    const bx = KART_C[0] + p.x
+    const bz = KART_C[1] + p.z
+    const by = groundHeight(bx, bz) + 0.045
+    const fx = Math.sin(p.yaw)
+    const fz = Math.cos(p.yaw)
+    // 起点 = 眼位（距底盘 0.9 m），终点 = 车后上方（距底盘 3.0 m）
+    const sx = bx
+    const sy = by + 0.9
+    const sz = bz
+    const endDy = 1.5
+    const endBack = Math.sqrt(3 * 3 - endDy * endDy)
+    const ex = bx - fx * endBack
+    const ey = by + endDy
+    const ez = bz - fz * endBack
+    const len = Math.hypot(ex - sx, ey - sy, ez - sz)
+    const steps = Math.ceil(len / 0.02)
+
+    let prev = null
+    let lastVerts = null
+    for (let i = 0; i <= steps; i++) {
+      const frac = Math.min(i * 0.02, len) / len
+      const cx = sx + (ex - sx) * frac
+      const cy = sy + (ey - sy) * frac
+      const cz = sz + (ez - sz) * frac
+      cam.position.set(cx, cy + ROOT_Y, cz)
+      cam.lookAt(bx + fx * 5, by + 0.9 + ROOT_Y, bz + fz * 5)
+      cam.updateMatrixWorld(true)
+
+      const view = board.view()
+      assert.ok(view)
+      board.update(fullDrift, p, 5, view)
+      const dist = Math.hypot(view.ex - bx, view.ey - by, view.ez - bz)
+      assert.equal(board.pod, podBlend(dist) >= 0.5 ? 'view' : 'car')
+
+      const cur = podSlice(board)
+      if (i === 0) {
+        near(dist, 0.9, 1e-5, '起点距底盘 0.9 m')
+        assert.equal(board.pod, 'view')
+        const refView = new Float32Array(POD_VERTS * 3)
+        for (let c = 0; c < POD_N; c++) podViewQuad(refView, c * 6, c, view)
+        for (let j = 0; j < cur.length; j++) near(cur[j], refView[j], 1e-5, `首端与纯视线锚一致[${j}]`)
+      }
+      if (prev) {
+        let worst = 0
+        for (let v = 0; v < POD_VERTS; v++) {
+          const o = v * 3
+          const d = Math.hypot(cur[o] - prev[o], cur[o + 1] - prev[o + 1], cur[o + 2] - prev[o + 2])
+          if (d > worst) worst = d
+        }
+        assert.ok(worst <= 0.08, `第 ${i} 步（d=${dist.toFixed(2)}）顶点跳变 ${worst.toFixed(4)} m > 0.08 m`)
+      }
+      prev = cur
+      if (i === steps) {
+        near(dist, 3.0, 1e-5, '终点距底盘 3.0 m')
+        assert.equal(board.pod, 'car')
+        lastVerts = cur
+      }
+    }
+
+    assert.ok(lastVerts)
+    board.update(fullDrift, p, 5, null)
+    const refCar = podSlice(board)
+    for (let j = 0; j < lastVerts.length; j++) near(lastVerts[j], refCar[j], 1e-5, `尾端与纯车头锚一致[${j}]`)
+  }
 })

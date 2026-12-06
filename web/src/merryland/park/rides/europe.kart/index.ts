@@ -23,7 +23,7 @@ import { groundHeight } from '../../terrain.ts'
 import { KART_SEATS, KART_TOWER, kartFrame, kartTrack, type KartFrame, type KartPose } from '../../lands/europe/kart.ts'
 import { createLocalLink } from '../../play/glol-link.ts'
 import { rideMovingHook } from '../../play/ride-flow.ts'
-import { createBoard } from './board.ts'
+import { createBoard, type BoardShow } from './board.ts'
 import flow from './flow.ts'
 import { kartHelm } from './helm.ts'
 import { createKartNpcHook } from './npc.ts'
@@ -280,6 +280,10 @@ function mount(ctx: ModCtx): ModInstance {
     return race.racer(i, t, out)
   }
   const mePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
+  /** 复用传给 board.update，免得 step 每帧建对象。 */
+  const boardShow: { -readonly [K in keyof BoardShow]: BoardShow[K] } = {
+    lit: 0, green: false, lap: 0, laps: 0, rank: 0, charge: 0, drift: false, flash: false, boost: false,
+  }
   const probePose: KartPose = { x: 0, z: 0, yaw: 0, roll: 0 }
   const probeFrame: KartFrame = { x: 0, z: 0, psi: 0, k: 0 }
   let probeTr: ReturnType<typeof kartTrack> | null = null
@@ -442,7 +446,16 @@ function mount(ctx: ModCtx): ModInstance {
         if (!view.go) goSeenT = -Infinity
         const me = pk >= 0 ? race.cars[pk] : null
         const posed = !!me && me.heat.player && stage === 'ride' && carPose(me, mePose)
-        board.update({ lit: view.lit, green: view.go && t - goSeenT < GREEN_S, lap: view.lap, laps: view.laps, rank: view.rank, charge: view.charge, drift: view.drift, flash: view.flash, boost: view.boost }, posed ? mePose : null, t, posed && !podCarProbe() ? board.view() : null)
+        boardShow.lit = view.lit
+        boardShow.green = view.go && t - goSeenT < GREEN_S
+        boardShow.lap = view.lap
+        boardShow.laps = view.laps
+        boardShow.rank = view.rank
+        boardShow.charge = view.charge
+        boardShow.drift = view.drift
+        boardShow.flash = view.flash
+        boardShow.boost = view.boost
+        board.update(boardShow, posed ? mePose : null, t, posed && !podCarProbe() ? board.view() : null)
       }
       const px = ctx.player.x
       const pz = ctx.player.z
