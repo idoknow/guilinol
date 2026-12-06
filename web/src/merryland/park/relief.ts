@@ -381,9 +381,14 @@ function stairEdgesOf(s: ReliefStair): readonly StairEdge[] {
 function stairEnd(s: ReliefStair, side: number, len: number): number {
   const list = stairEdgesOf(s)
   if (!list.length) return len
-  let best = len
+  let best: number | null = null
   let gap = Infinity
+  // 没有台边区间盖住 side 时夹到横向最近的台边端点（不退回跑长，免得在折角纵线上切出踏面阶跃；现有台阶全宽都盖住）
+  let near = Infinity
+  let clampT = len
   for (const [l0, t0, l1, t1] of list) {
+    if (Math.abs(side - l0) < near) { near = Math.abs(side - l0); clampT = t0 }
+    if (Math.abs(side - l1) < near) { near = Math.abs(side - l1); clampT = t1 }
     if (side < Math.min(l0, l1) || side > Math.max(l0, l1)) continue
     const t = t0 + ((t1 - t0) * (side - l0)) / (l1 - l0)
     if (Math.abs(t - len) < gap) {
@@ -391,7 +396,7 @@ function stairEnd(s: ReliefStair, side: number, len: number): number {
       best = t
     }
   }
-  return best
+  return best ?? clampT
 }
 
 export function stairHeight(s: ReliefStair, x: number, z: number): number {

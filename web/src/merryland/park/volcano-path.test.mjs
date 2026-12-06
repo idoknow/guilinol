@@ -144,6 +144,15 @@ test('每条边的中点吸附回它自己（人群 sim 按「当前边中点 �
   // 宿主上中点以外的点仍落接驳边：从宿主中段去台上直接拐进步道口（上一条 BFS 单测守）
   const off = q.pointAt(host.id, host.lengthM / 2 + 3)
   assert.ok(links.some(l => l.id === q.nearest(off.x, off.z).edge))
+  // 宿主带逐点（沿线 400 份 × 横偏 ±1.5 m）：除宿主中点外一个都不吸回宿主（插口部点后折线有 ~1e-15 m 法向差，不能靠等距取后者）
+  let back = 0
+  for (let k = 1; k < 400; k++) {
+    if (k === 200) continue
+    const p = q.pointAt(host.id, (host.lengthM * k) / 400)
+    const l = Math.hypot(p.dx, p.dz)
+    for (const o of [-1.5, -0.5, 0, 0.5, 1.5]) if (q.nearest(p.x - (p.dz / l) * o, p.z + (p.dx / l) * o).edge === host.id) back++
+  }
+  assert.equal(back, 0, `宿主带有 ${back} 个点吸回宿主`)
 })
 
 test('小地图底图画出步道线（园路循环画全部图边，步道折线原样落笔）', async () => {

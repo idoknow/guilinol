@@ -1110,13 +1110,13 @@ export function cruiseWalkLine(): readonly XZ[] | null {
 //   + 步道边 J→观景台（vista 节点，ref VOLCANO_DECK_REF）。
 // 接驳边与步道都记 'stairs'：路边带 dressEdge / 主路节拍（只采 main）/ 排队带 queueNear（只认 main、secondary）都不认，
 // 宿主边原样保留；路宽净空（pathClearance / 迷宫 pathEdgeDist / 围合 keepClear）对接驳边是同几何同宽，取最小值不变。
-// nearest 等距取后者，宿主上的点会落到接驳边上（同点、同切向、同宽），从宿主中段去观景台直接拐进 J，不绕端点。
+// nearest 对宿主带上的点只看接驳边（同点、同切向、同宽），从宿主中段去观景台直接拐进 J，不绕端点。
 // 唯一例外是宿主中点：人群 sim 按「当前边中点 → 目的地」算路（getCachedRoute 取 pointAt(边, 长 / 2)），起点若吸到接驳边，
 // compileRouteSegments 会让走在宿主上的人先走到端点、再跳回接驳边上的投影点（一步瞬移 30+ m，follow-r1b6c 抓到）。
 // 宿主中点只归宿主（TRAIL_HOST_ANCHOR），每条边的中点都归它自己，sim 的路线首段恒为人所在的边。
 
-/** 图 → 宿主中点与两条接驳边 id（只认 constructPathGraph 产出的那份 edges 数组；截取 / 克隆的图照常等距取后者）。 */
-const TRAIL_HOST_ANCHOR = new WeakMap<readonly PathEdge[], { readonly x: number; readonly z: number; readonly links: readonly number[] }>()
+/** 图 → 宿主中点、宿主边与两条接驳边 id（只认 constructPathGraph 产出的那份 edges 数组；截取 / 克隆的图照常等距取后者）。 */
+const TRAIL_HOST_ANCHOR = new WeakMap<readonly PathEdge[], { readonly x: number; readonly z: number; readonly host: number; readonly links: readonly number[] }>()
 
 /** 火山步道顶端观景台节点的 ref（PathNode kind 'vista'）。 */
 export const VOLCANO_DECK_REF = 'volcanoDeck'
@@ -1183,7 +1183,7 @@ function attachVolcanoTrail(nodes: MutableNode[], edges: PathEdge[], adj: number
     addEdge(host.a, j, 'stairs', host.widthM, sliceEdgePoints(host, 0, hostS), host.land)
     addEdge(j, host.b, 'stairs', host.widthM, sliceEdgePoints(host, hostS, host.lengthM), host.land)
     const m = samplePolyline(host.points, host.lengthM, host.lengthM * 0.5)
-    TRAIL_HOST_ANCHOR.set(edges, { x: m.x, z: m.z, links: [edges.length - 2, edges.length - 1] })
+    TRAIL_HOST_ANCHOR.set(edges, { x: m.x, z: m.z, host: host.id, links: [edges.length - 2, edges.length - 1] })
   }
 }
 
@@ -1500,8 +1500,11 @@ function nearestOnGraph(
 ): PathHit | null {
   let best: PathHit | null = null
   let bestDist = maxDist
+  // 宿主中点只归宿主；其余点不看宿主、只看两条接驳边（同几何，插了口部点后折线段有 ~1e-15 m 法向差，
+  // 等距取后者靠不住：实测宿主带 1,990 个采样点有 53 个吸回宿主，去观景台要绕端点折返）。避开台阶时接驳边本就不认，宿主照常。
   const anchor = TRAIL_HOST_ANCHOR.get(graph.edges)
-  const skip = anchor && Math.hypot(x - anchor.x, z - anchor.z) < 1e-6 ? anchor.links : null
+  const onHostMid = anchor !== undefined && Math.hypot(x - anchor.x, z - anchor.z) < 1e-6
+  const skip = anchor ? (onHostMid ? anchor.links : avoid?.has('stairs') ? null : [anchor.host]) : null
   for (const edge of graph.edges) {
     if (avoid && avoid.has(edge.kind)) continue
     if (skip && skip.includes(edge.id)) continue
