@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { MLD_SHOTS_ALL, MLD_SITES } from '../../contract.ts'
 import { getPathQuery } from '../core/paths.ts'
-import { FENCE_DOOR_HALF_M, fenceObstacles, onPath, planFence } from './fence-plan.ts'
+import { FENCE_DOOR_HALF_M, FENCE_GROUND_DEV, fenceObstacles, groundDev, onPath, planFence } from './fence-plan.ts'
 
 const LANDS = ['gate', 'china', 'west', 'dream', 'pirate', 'pacific', 'europe', 'mantuoluo']
 
@@ -50,4 +50,14 @@ test('IDOK-644 护栏：入口 / 出口留口，不压园路、排队折线、�
     assert.equal(fenceObstacles(plan).length, plan.segs.length)
   }
   assert.ok(fencedCount >= 18, `圈上护栏的项目只有 ${fencedCount} 个`)
+})
+
+test('V2-E 护栏跟台：画出来的段不跨挡墙带 / 陡坡（段上地面离中点 ≤ FENCE_GROUND_DEV，不悬空不埋土）', async () => {
+  const paths = getPathQuery()
+  const bad = []
+  for (const a of await attractions()) {
+    const plan = planFence(a, paths)
+    for (const s of plan?.segs ?? []) if (groundDev(s.a, s.b) > FENCE_GROUND_DEV) bad.push(`${a.id} (${s.a.map(v => v.toFixed(1))})`)
+  }
+  assert.deepEqual(bad, [])
 })

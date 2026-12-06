@@ -5,15 +5,19 @@ import test from 'node:test'
 import { MLD_DECKS, MLD_PARK, MLD_PERIMETER, MLD_PLAYER, MLD_SITES, chinaWallSouthEnd, wallBox } from '../../contract.ts'
 import { insideObstacle, nearestWalkable, resolveMove, walkable } from '../../collision.ts'
 import { buildPathGraph } from '../core/paths.ts'
-import { surfaceAt } from '../terrain.ts'
+import { reliefHeight } from '../relief.ts'
+import { groundHeight, surfaceAt } from '../terrain.ts'
 import {
+  FOLLOW_TOL,
   LAND_SPECS,
   PERIMETER_CLEAR_M,
   distToBarrier,
   forecourt,
   insidePerimeter,
+  panelBreaks,
   perimeterObstacles,
   perimeterPlan,
+  perimeterProfiles,
   segCross,
   segProject,
   siteOutline,
@@ -209,4 +213,50 @@ test('V2-D 碰撞洪水填充：不封正门时能从票口走到门外落客区
   // 走出去的格子都在门外（正门东侧），不是从别处翻出去的
   for (const p of escaped) assert.ok(p.x > MLD_PARK.gate.x - 1, `从正门以外出园：(${p.x.toFixed(1)}, ${p.z.toFixed(1)})`)
   void MLD_PERIMETER
+})
+
+// ── V2-E 第 5 步：墙 / 栏跟地、墙顶跟台 ─────────────────────────────────────
+
+const follow = perimeterProfiles(plan.segs)
+
+test('V2-E 围墙跟地：墙脚 / 扶手按板接缝连线，与 0.5 m 取点地面差 ≤ FOLLOW_TOL（林丘 / 曼佗罗坡 / 挡墙带不再悬空 1 m 级）', () => {
+  const bad = []
+  for (const [i, pr] of follow.prof) {
+    const s = plan.segs[i]
+    const us = panelBreaks(s, pr)
+    const at = u => [s.a[0] + (s.b[0] - s.a[0]) * u, s.a[1] + (s.b[1] - s.a[1]) * u]
+    const gb = us.map(u => groundHeight(...at(u)))
+    let k = 0
+    for (let j = 0; j <= pr.n; j++) {
+      const u = j / pr.n
+      while (k + 2 < us.length && us[k + 1] < u) k++
+      const lin = gb[k] + ((gb[k + 1] - gb[k]) * (u - us[k])) / (us[k + 1] - us[k])
+      if (Math.abs(lin - pr.g[j]) > FOLLOW_TOL + 1e-3) {
+        bad.push(`段 ${i} ${s.kind} u=${u.toFixed(2)} 差 ${(lin - pr.g[j]).toFixed(2)}`)
+        break
+      }
+    }
+  }
+  assert.deepEqual(bad, [])
+})
+
+test('V2-E 墙顶跟台：梦幻高地斜穿挡墙带处墙顶抬平到台面、低端立阶柱；中国城东墙顺挡墙带走不抬', () => {
+  const lifted = new Set()
+  for (const [i, pr] of follow.prof) if (pr.lift.some(v => v > 0.01)) lifted.add(`${plan.segs[i].style}`)
+  assert.deepEqual([...lifted], ['dream'])
+  // 抬高处墙顶 = 台面高 + 自然起伏（施工高差被抬平）：取点墙顶施工高 = 两端台面里高的那个
+  for (const [i, pr] of follow.prof) {
+    const s = plan.segs[i]
+    for (let j = 0; j <= pr.n; j++) {
+      if (pr.lift[j] <= 0.01) continue
+      const u = j / pr.n
+      const r = reliefHeight(s.a[0] + (s.b[0] - s.a[0]) * u, s.a[1] + (s.b[1] - s.a[1]) * u)
+      assert.ok([3.2, 4.4].some(h => Math.abs(r + pr.lift[j] - h) < 1e-3), `段 ${i} u=${u.toFixed(2)} 抬到 ${(r + pr.lift[j]).toFixed(2)}`)
+    }
+  }
+  assert.equal(follow.steps.length, 4)
+  for (const sp of follow.steps) {
+    // 阶柱落在低台面那侧（地面比柱顶基准低一截台高）
+    assert.ok(sp.top - groundHeight(...sp.c) > 0.9, `阶柱 (${sp.c.map(v => v.toFixed(1))}) 落差 ${(sp.top - groundHeight(...sp.c)).toFixed(2)}`)
+  }
 })

@@ -49,7 +49,12 @@ export interface ReliefStair {
   readonly half: number
   readonly bottom: number
   readonly top: number
+  /** 台阶脚外这么远（米）连同整跑踏步宽内，台阶压过台地放坡（坡道坡肩让出台阶脚，两侧按 STAIR_BANK 收成陡坎）。 */
+  readonly foot?: number
 }
+
+/** foot 台阶让出的坡肩坎坡度（高 / 水平）：> collision.RELIEF_MAX_SLOPE，坎高 ≥ 0.5 m 处仍是墙。 */
+const STAIR_BANK = 2
 
 /** 同心台层（火山）：tiers 由外到内 [半径, 顶高]；每层边外 run 米收到下一层；crater 火山口。 */
 export interface ReliefCone {
@@ -120,8 +125,9 @@ export const RELIEF_STAIRS: readonly ReliefStair[] = [
   // 梦幻高地南缘 → 西部小镇：大台阶（让开轰天雷排队迷宫与梦幻之旅；旁边 r12 园路即坡道）
   { id: 'dream-grand', land: 'dream', a: [218, -28.4], b: [218, -36.6], half: 3, bottom: 0, top: 3.2 },
   // 中国城西门南侧边门（门墩 z 190.2 与南城楼 z 193.2 之间）：城台 → 城外，神马影院排队从这里出城进城外迷宫。
-  // 脚伸到 x 123：x 124 还在西门坡道南肩上（0.44 m），台阶脚要落平地
-  { id: 'china-west-postern', land: 'china', a: [123, 191.7], b: [128, 191.7], half: 1.3, bottom: 0, top: 2.0 },
+  // 脚伸到 x 123：x 124 还在西门坡道南肩上（0.44 m），台阶脚要落平地。北半跑与脚外压着西门坡道南肩（高 ~1 m），
+  // foot 2 m：踏步宽内、脚外 2 m 台阶优先，坡肩收成北侧陡坎，整宽 2.6 m 都能下到城外
+  { id: 'china-west-postern', land: 'china', a: [123, 191.7], b: [128, 191.7], half: 1.3, bottom: 0, top: 2.0, foot: 2 },
   // 梦幻高地东缘 → 台下水世界前坪（东缘外 4 m 墙脚到水世界西墙之间的平地）：水世界入口支路从这一跑下。半宽 3.2：z −48 / −44 两排网格点都在台阶上；支路端 = 台阶脚，前坪留给排队
   { id: 'dream-water', land: 'dream', a: [269.2, -47], b: [262.6, -47], half: 3.2, bottom: 0, top: 3.2 },
   // 城堡台：台地面 → 城堡正门前庭。居中对正门（入口 229 / 出口 228 / 城堡支路 226.7 都从这一跑上下），半宽 4.5 容得下排队、出口两道
@@ -161,6 +167,46 @@ function boxes(): readonly PadBox[] {
     return { pad, reach, gates: crossings(pad.ring), minX: b.minX - reach, maxX: b.maxX + reach, minZ: b.minZ - reach, maxZ: b.maxZ + reach }
   })
   return padBoxes
+}
+
+/** 施工高差影响范围（包围盒：台地含放坡、台阶 / 坡道含半宽、火山含外缘）：盒外 reliefHeight 恒 0（terrain 台边加密先过这个）。 */
+export function reliefExtents(): readonly { minX: number; maxX: number; minZ: number; maxZ: number }[] {
+  const out = boxes().map(b => ({ minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ }))
+  for (const s of RELIEF_STAIRS) {
+    const r = s.half + 0.5
+    out.push({ minX: Math.min(s.a[0], s.b[0]) - r, maxX: Math.max(s.a[0], s.b[0]) + r, minZ: Math.min(s.a[1], s.b[1]) - r, maxZ: Math.max(s.a[1], s.b[1]) + r })
+  }
+  for (const c of RELIEF_CONES) {
+    const r = c.tiers[0][0] + c.run + 0.5
+    out.push({ minX: c.x - r, maxX: c.x + r, minZ: c.z - r, maxZ: c.z + r })
+  }
+  return out
+}
+
+/**
+ * 施工高差的格内折线取点（台阶 / 坡道外框四边含脚外延伸、台地环顶点），每 gap 米一点：
+ * terrain 台边加密补点候选——这些折线落在 0.5 m 取点之间时，补点能直接落在折线上。
+ */
+export function reliefCreasePoints(gap = 0.5): XZ[] {
+  const out: XZ[] = []
+  const seg = (p: XZ, q: XZ) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / gap))
+    for (let k = 0; k <= n; k++) out.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n])
+  }
+  for (const s of RELIEF_STAIRS) {
+    const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1])
+    const ux = (s.b[0] - s.a[0]) / len
+    const uz = (s.b[1] - s.a[1]) / len
+    const at = (t: number, l: number): XZ => [s.a[0] + ux * t - uz * l, s.a[1] + uz * t + ux * l]
+    const t0 = -(s.foot ?? 0)
+    seg(at(t0, -s.half), at(len, -s.half))
+    seg(at(t0, s.half), at(len, s.half))
+    seg(at(0, -s.half), at(0, s.half))
+    seg(at(len, -s.half), at(len, s.half))
+    if (t0 < 0) seg(at(t0, -s.half), at(t0, s.half))
+  }
+  for (const p of RELIEF_PADS) for (const v of p.ring) out.push([v[0], v[1]])
+  return out
 }
 
 /** 园路折线与环的交点。 */
@@ -323,6 +369,30 @@ export function bridgeEndDist(x: number, z: number): number {
   return d
 }
 
+/**
+ * 带 foot 的台阶对台地放坡的压顶：踏步宽内、脚外 foot 米到顶端，台地高不超过该处踏步高（脚外 = bottom）；
+ * 出这块后按 STAIR_BANK 抬回去（坡肩收成陡坎）。不受影响处 +∞。
+ */
+function stairCap(x: number, z: number): number {
+  let cap = Infinity
+  for (const s of RELIEF_STAIRS) {
+    if (!s.foot) continue
+    const ax = s.b[0] - s.a[0]
+    const az = s.b[1] - s.a[1]
+    const len = Math.hypot(ax, az)
+    const ux = ax / len
+    const uz = az / len
+    const rx = x - s.a[0]
+    const rz = z - s.a[1]
+    const t = rx * ux + rz * uz
+    if (t > len) continue
+    const over = Math.max(0, Math.abs(-rx * uz + rz * ux) - s.half) + Math.max(0, -t - s.foot)
+    const step = s.bottom + (s.top - s.bottom) * clamp01(t / len)
+    cap = Math.min(cap, step + over * STAIR_BANK)
+  }
+  return cap
+}
+
 /** 施工高差（m，≥ 0），叠加到 terrain.landHeight。 */
 export function reliefHeight(x: number, z: number): number {
   let h = 0
@@ -330,6 +400,7 @@ export function reliefHeight(x: number, z: number): number {
     const v = padHeight(b, x, z)
     if (v > h) h = v
   }
+  h = Math.min(h, stairCap(x, z))
   for (const s of RELIEF_STAIRS) {
     const v = stairHeight(s, x, z)
     if (v > h) h = v

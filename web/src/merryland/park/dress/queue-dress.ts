@@ -163,15 +163,21 @@ const HAND_R = 0.028
 const POST_R = 0.04
 const POST_R_END = 0.05
 const BAR_R = 0.012
+/**
+ * 桌面档方柱（V2-E 第 5 步削三角）：4 棱柱外接半径 = 原 6 棱半径 × SQ（面宽 ≈ 原 6 棱对边宽），面朝栏向；
+ * 柱帽 = 无底四棱锥（4 △，原 6 棱锥 12 △），端柱底座方台。中间柱 24 → 12 △、端柱 36 → 20 △，全园 ≈ −20k△。
+ */
+const SQ = 1.2
+const SQ_FACE = Math.PI / 4
 
 function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, tier: MldTier): { spans: number; posts: number } {
   const desktop = tier === 'desktop'
-  const posts = new Map<string, { x: number; z: number; end: boolean }>()
-  const post = (x: number, z: number, end: boolean) => {
+  const posts = new Map<string, { x: number; z: number; end: boolean; ry: number }>()
+  const post = (x: number, z: number, end: boolean, ry: number) => {
     const k = `${Math.round(x * 20)},${Math.round(z * 20)}`
     const o = posts.get(k)
     if (o) o.end ||= end
-    else posts.set(k, { x, z, end })
+    else posts.set(k, { x, z, end, ry })
   }
   let spans = 0
   const rail = (r: MazeRail) => {
@@ -180,11 +186,11 @@ function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, t
     const L = Math.hypot(dx, dz)
     if (L < 0.05) return
     const ry = Math.atan2(dx, dz)
-    post(r.a[0], r.a[1], true)
-    post(r.b[0], r.b[1], true)
+    post(r.a[0], r.a[1], true, ry)
+    post(r.b[0], r.b[1], true, ry)
     const n = Math.max(1, Math.ceil(L / MAZE_POST_STEP_M - 1e-6))
     const ls = L / n
-    for (let i = 1; i < n; i++) post(r.a[0] + (dx * i) / n, r.a[1] + (dz * i) / n, false)
+    for (let i = 1; i < n; i++) post(r.a[0] + (dx * i) / n, r.a[1] + (dz * i) / n, false, ry)
     if (!desktop) {
       // 移动档：整条一根扶手（12 △）
       const p = mazePlace(b, group, (r.a[0] + r.b[0]) / 2, (r.a[1] + r.b[1]) / 2, ry)
@@ -203,13 +209,16 @@ function drawRails(b: ParkBuild, plan: MazePlan, st: Style, group: SolidGroup, t
     const p = mazePlace(b, group, pt.x, pt.z)
     const k = p.k
     const r = pt.end ? POST_R_END : POST_R
-    k.cyl(st.post, r, r, RAIL_TOP - 0.02, desktop ? 6 : 4, 0, 0, 0, 0, 0, 0, true)
-    if (desktop) {
-      // 柱顶尖帽直接扣在柱顶（省掉 3.5 cm 帽箍：每柱 −12 △，全园 ≈ −22k）
-      k.cone(st.cap, r + 0.014, 0.07, 6, 0, RAIL_TOP - 0.02, 0)
-      // 端柱底座
-      if (pt.end) k.cyl(st.cap, r + 0.025, r + 0.025, 0.05, 6, 0, 0, 0, 0, 0, 0, true)
+    if (!desktop) {
+      k.cyl(st.post, r, r, RAIL_TOP - 0.02, 4, 0, 0, 0, 0, 0, 0, true)
+      continue
     }
+    const face = pt.ry + SQ_FACE
+    k.cyl(st.post, r * SQ, r * SQ, RAIL_TOP - 0.02, 4, 0, 0, 0, face, 0, 0, true)
+    // 柱帽：无底四棱锥直接扣在柱顶（帽箍早已省掉）
+    k.cyl(st.cap, (r + 0.014) * SQ, 0, 0.07, 4, 0, RAIL_TOP - 0.02, 0, face, 0, 0, true)
+    // 端柱底座
+    if (pt.end) k.cyl(st.cap, (r + 0.025) * SQ, (r + 0.025) * SQ, 0.05, 4, 0, 0, 0, face, 0, 0, true)
   }
   if (desktop) for (const g of plan.gates) gateLeaf(b, g, st, group)
   return { spans, posts: posts.size }

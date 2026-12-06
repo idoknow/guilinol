@@ -11,7 +11,7 @@
 import { MLD_SITES } from '../contract.ts'
 import { P, PLAN, PLAN_BRIDGES, PLAN_ENABLED, PLAN_TERRAIN } from './plan.ts'
 import { distToPolyline, distToRing, distToSegment, insideRing, type Ring, type XZ } from './survey.ts'
-import { reliefHeight } from './relief.ts'
+import { RELIEF_CONES, RELIEF_STAIRS, reliefCreasePoints, reliefExtents, reliefHeight, stairHeight } from './relief.ts'
 
 export const WATER_Y = -0.75
 export const BED_Y = -3.0
@@ -384,6 +384,11 @@ export interface TerrainCache {
   readonly sdf: Float32Array
   /** 0 水 / 1 园区 / 2 园外。 */
   readonly surf: Uint8Array
+  /**
+   * V2-E 台边加密格（键 = 格号 j·(nx − 1) + i）：施工高差折线不落网格线、4 m 插值超差的格按特征重剖分，
+   * 值为三角世界坐标 [x, y, z] × 3 依次排（绕序同 4 m 格 a, c, b）。landscape 出网格、groundHeight 取高同一份。
+   */
+  readonly fine: ReadonlyMap<number, Float32Array>
 }
 
 let cache: TerrainCache | null = null
@@ -439,8 +444,447 @@ export function terrainCache(): TerrainCache {
     land[j * nx] = edgeAt(0, j, 'z')
     land[j * nx + nx - 1] = edgeAt(nx - 1, j, 'z')
   }
-  cache = { land, sdf, surf }
+  cache = { land, sdf, surf, fine: buildFine(land, sdf) }
   return cache
+}
+
+// ── 台边加密（V2-E §7-5） ────────────────────────────────────────────────
+//
+// 台地挡墙带 / 台阶 / 坡道的折线（台边、墙脚线）多数不落在 4 m 网格线上，4 m 三角把 2–3 m 高差抹进两侧平地
+// （站台、墙脚设施悬空 / 下沉 0.5 m 级）。1 m 规则加密要 +15k△（倒影再翻倍，超预算），这里按特征重剖分：
+// 格边 0.25 m 取点一维折线化得到折点（两侧格共用，无裂缝），格内按 1 m 取点选最优三角剖分，仍超差从 0.5 m 候选 +
+// 台阶 / 坡肩折线点里贪心补点，每补一点做一轮数据相关翻边；细长三角按形状罚分，避免踏面坡度失真。
+// 只动施工高差不平且超差的格（及因共边折点被带上的邻格）；全陆地格才动，岸线格照旧 marching-triangles。
+
+/** 格内取点施工高差与网格插值差超过该值（m）即重剖分 / 继续补点。 */
+export const FINE_TOL = 0.1
+/** 格边取点步长 / 一维折线化容差（m）；折点再按两侧直线求交定位。 */
+const FINE_EDGE_STEP = 0.25
+const FINE_EDGE_TOL = 0.04
+/** 格内取点步长（m，最优剖分用）与每格贪心补点上限（每点 +2△）。 */
+const FINE_SAMPLE = 1
+const FINE_MAX_PTS = 4
+/** 补点候选 / 翻边代价取点步长（m）：台阶侧缘、坡肩这类格内折线落在 1 m 取点之间，靠 0.5 m 候选 + 翻边贴上。 */
+const FINE_PICK = 0.5
+/**
+ * 台阶 / 坡道踏面上的候选更严（m）与补点上限：踏面是走路面，跨侧缘的细长三角哪怕只差 0.08 m，
+ * 局部坡度也会 > 1（脚底跟不上，见 life/stair-gait.test）。
+ */
+const FINE_TOL_STAIR = 0.03
+const FINE_MAX_PTS_STAIR = 8
+/**
+ * 火山台层（RELIEF_CONES）不加密（外缘再让这么多米）：同心台层全是弧线，重剖分要 +0.8k△（地面进倒影再翻倍），
+ * 桌面峰值预算不够；台层带靠火山岩着色（reliefMark 2）。
+ */
+const FINE_CONE_SKIP = 3
+
+function trueLand(x: number, z: number): number {
+  const s = surfaceAt(x, z)
+  return landHeight(x, z, s === 'water' ? 'park' : s)
+}
+
+/** 4 m 格三角插值（对角线 b–c）。 */
+function cellLerp(a: number, b: number, c: number, d: number, fx: number, fz: number): number {
+  return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz)
+}
+
+/** 一维折线化（Douglas–Peucker）：返回保留的内部取点下标（升序）。 */
+function simplify1d(h: Float64Array, tol: number): number[] {
+  const keep: number[] = []
+  const rec = (i0: number, i1: number) => {
+    let worst = -1
+    let e = tol
+    for (let k = i0 + 1; k < i1; k++) {
+      const v = Math.abs(h[k] - (h[i0] + ((h[i1] - h[i0]) * (k - i0)) / (i1 - i0)))
+      if (v > e) {
+        e = v
+        worst = k
+      }
+    }
+    if (worst < 0) return
+    rec(i0, worst)
+    keep.push(worst)
+    rec(worst, i1)
+  }
+  rec(0, h.length - 1)
+  return keep
+}
+
+interface FV {
+  x: number
+  z: number
+  /** 真高（顶点出网格用）。 */
+  y: number
+  /** 施工高差（剖分取舍用）。 */
+  r: number
+}
+
+/** 点在三角（xz）内的重心坐标；退化返回 null。 */
+function bary(a: FV, b: FV, c: FV, x: number, z: number): [number, number, number] | null {
+  const det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z)
+  if (Math.abs(det) < 1e-9) return null
+  const l1 = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / det
+  const l2 = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / det
+  return [l1, l2, 1 - l1 - l2]
+}
+
+function buildFine(land: Float32Array, sdf: Float32Array): Map<number, Float32Array> {
+  const { x0, z0, step, nx, nz } = GRID
+  const cnx = nx - 1
+  const cnz = nz - 1
+  const out = new Map<number, Float32Array>()
+  const ok = (i: number, j: number) => {
+    if (i < 1 || j < 1 || i >= cnx - 1 || j >= cnz - 1) return false
+    const k = j * nx + i
+    if (!(sdf[k] > 0 && sdf[k + 1] > 0 && sdf[k + nx] > 0 && sdf[k + nx + 1] > 0)) return false
+    const mx = x0 + (i + 0.5) * step
+    const mz = z0 + (j + 0.5) * step
+    return !RELIEF_CONES.some(c => Math.hypot(mx - c.x, mz - c.z) < c.tiers[0][0] + c.run + FINE_CONE_SKIP)
+  }
+  // 结构（折点位置、剖分取舍）只看施工高差 reliefHeight（峡谷岩壁 / 林丘等自然起伏维持 4 m 原样），顶点高取真高
+  const ext = reliefExtents()
+  const near = (i: number, j: number) => {
+    const ax = x0 + i * step
+    const az = z0 + j * step
+    return ext.some(e => ax + step >= e.minX && ax <= e.maxX && az + step >= e.minZ && az <= e.maxZ)
+  }
+  const N = Math.round(step / FINE_SAMPLE)
+  const W1 = N + 1
+  const rel = new Map<number, Float64Array>()
+  const cornerR = new Float64Array(nx * nz).fill(NaN)
+  const rAt = (i: number, j: number) => {
+    const k = j * nx + i
+    if (Number.isNaN(cornerR[k])) cornerR[k] = reliefHeight(x0 + i * step, z0 + j * step)
+    return cornerR[k]
+  }
+
+  // 1. 种子格：施工高差四角 + 中心不全等，且格内取点施工高差与 4 m 插值差 > FINE_TOL
+  const seed = new Uint8Array(cnx * cnz)
+  for (let j = 1; j < cnz - 1; j++) {
+    for (let i = 1; i < cnx - 1; i++) {
+      if (!near(i, j) || !ok(i, j)) continue
+      const cx = x0 + i * step
+      const cz = z0 + j * step
+      const a = rAt(i, j)
+      const b = rAt(i + 1, j)
+      const c = rAt(i, j + 1)
+      const d = rAt(i + 1, j + 1)
+      if (a === b && a === c && a === d && a === reliefHeight(cx + step / 2, cz + step / 2)) continue
+      const rs = new Float64Array(W1 * W1)
+      let e = 0
+      for (let jj = 0; jj <= N; jj++) {
+        for (let ii = 0; ii <= N; ii++) {
+          const v = (ii === 0 || ii === N) && (jj === 0 || jj === N) ? cellLerp(a, b, c, d, ii / N, jj / N) : reliefHeight(cx + ii * FINE_SAMPLE, cz + jj * FINE_SAMPLE)
+          rs[jj * W1 + ii] = v
+          e = Math.max(e, Math.abs(v - cellLerp(a, b, c, d, ii / N, jj / N)))
+        }
+      }
+      rel.set(j * cnx + i, rs)
+      if (e > FINE_TOL) seed[j * cnx + i] = 1
+    }
+  }
+
+  // 2. 种子格四边折点：施工高差 0.25 m 取点一维折线化，折点按两侧直线求交定位；对侧全陆地格跟着重剖分
+  const M = Math.round(step / FINE_EDGE_STEP)
+  const edges = new Map<number, number[]>()
+  const refine = new Uint8Array(seed)
+  const edge = (i: number, j: number, vertical: boolean): number[] => {
+    const key = (j * nx + i) * 2 + (vertical ? 1 : 0)
+    let pts = edges.get(key)
+    if (pts) return pts
+    const ex = x0 + i * step
+    const ez = z0 + j * step
+    const at = (t: number) => (vertical ? reliefHeight(ex, ez + t) : reliefHeight(ex + t, ez))
+    const h = new Float64Array(M + 1)
+    for (let m = 0; m <= M; m++) h[m] = m === 0 ? rAt(i, j) : m === M ? (vertical ? rAt(i, j + 1) : rAt(i + 1, j)) : at(m * FINE_EDGE_STEP)
+    pts = []
+    for (const m of simplify1d(h, FINE_EDGE_TOL)) {
+      let t = m * FINE_EDGE_STEP
+      // 折点在 (m − 1, m + 1) 之间：两侧各两点连线求交
+      if (m >= 2 && m <= M - 2) {
+        const s0 = h[m - 1] - h[m - 2]
+        const s1 = h[m + 2] - h[m + 1]
+        if (Math.abs(s1 - s0) > 1e-6) {
+          const u = (h[m + 1] - s1 * (m + 1) - (h[m - 1] - s0 * (m - 1))) / (s0 - s1)
+          if (u > m - 1 && u < m + 1) t = u * FINE_EDGE_STEP
+        }
+      }
+      if (t > 0.05 && t < step - 0.05 && (!pts.length || t - pts[pts.length - 1] > 0.05)) pts.push(t)
+    }
+    edges.set(key, pts)
+    return pts
+  }
+  const sides = (i: number, j: number): [number, number, number, number, boolean][] => [
+    [i, j, i, j - 1, false],
+    [i, j + 1, i, j + 1, false],
+    [i, j, i - 1, j, true],
+    [i + 1, j, i + 1, j, true],
+  ]
+  for (let j = 1; j < cnz - 1; j++) {
+    for (let i = 1; i < cnx - 1; i++) {
+      if (!seed[j * cnx + i]) continue
+      for (const [ei, ej, oi, oj, v] of sides(i, j)) {
+        if (ok(oi, oj) && edge(ei, ej, v).length) refine[oj * cnx + oi] = 1
+      }
+    }
+  }
+
+  // 3. 逐格：边界多边形（四角 + 折点）最优剖分（格内取点施工高差平方差和最小），仍超差贪心补内点；顶点高 = 真高
+  const stairs = RELIEF_STAIRS
+  const crease = new Map<number, FV[]>()
+  for (const [x, z] of reliefCreasePoints(FINE_PICK)) {
+    const i = Math.floor((x - x0) / step)
+    const j = Math.floor((z - z0) / step)
+    const fx = x - x0 - i * step
+    const fz = z - z0 - j * step
+    if (i < 1 || j < 1 || i >= cnx - 1 || j >= cnz - 1 || !refine[j * cnx + i]) continue
+    if (fx < 0.05 || fz < 0.05 || fx > step - 0.05 || fz > step - 0.05) continue
+    const c = j * cnx + i
+    let list = crease.get(c)
+    if (!list) crease.set(c, (list = []))
+    list.push({ x, z, y: NaN, r: reliefHeight(x, z) })
+  }
+  for (let j = 1; j < cnz - 1; j++) {
+    for (let i = 1; i < cnx - 1; i++) {
+      const c = j * cnx + i
+      if (!refine[c]) continue
+      const cx = x0 + i * step
+      const cz = z0 + j * step
+      const k = j * nx + i
+      const vtx = (x: number, z: number, y: number, r: number): FV => ({ x, z, y, r })
+      const onEdge = (x: number, z: number): FV => vtx(x, z, trueLand(x, z), reliefHeight(x, z))
+      const get = (ei: number, ej: number, v: boolean) => edges.get((ej * nx + ei) * 2 + (v ? 1 : 0)) ?? []
+      const poly: FV[] = [vtx(cx, cz, land[k], rAt(i, j))]
+      for (const t of get(i, j, false)) poly.push(onEdge(cx + t, cz))
+      poly.push(vtx(cx + step, cz, land[k + 1], rAt(i + 1, j)))
+      for (const t of get(i + 1, j, true)) poly.push(onEdge(cx + step, cz + t))
+      poly.push(vtx(cx + step, cz + step, land[k + nx + 1], rAt(i + 1, j + 1)))
+      for (const t of [...get(i, j + 1, false)].reverse()) poly.push(onEdge(cx + t, cz + step))
+      poly.push(vtx(cx, cz + step, land[k + nx], rAt(i, j + 1)))
+      for (const t of [...get(i, j, true)].reverse()) poly.push(onEdge(cx, cz + t))
+      let rs = rel.get(c)
+      if (!rs) {
+        rs = new Float64Array(W1 * W1)
+        for (let jj = 0; jj <= N; jj++) for (let ii = 0; ii <= N; ii++) rs[jj * W1 + ii] = reliefHeight(cx + ii * FINE_SAMPLE, cz + jj * FINE_SAMPLE)
+      }
+      const pts: FV[] = []
+      for (let jj = 0; jj <= N; jj++) for (let ii = 0; ii <= N; ii++) pts.push(vtx(cx + ii * FINE_SAMPLE, cz + jj * FINE_SAMPLE, NaN, rs[jj * W1 + ii]))
+      const tris = triangulate(poly, pts)
+      // 补点：0.5 m 候选里施工高差误差最大的内点；每补一点做一轮数据相关翻边（两三角取点平方差和变小才翻）
+      const P = Math.round(step / FINE_PICK)
+      const cand: FV[] = []
+      for (let jj = 0; jj <= P; jj++) {
+        for (let ii = 0; ii <= P; ii++) {
+          const x = cx + ii * FINE_PICK
+          const z = cz + jj * FINE_PICK
+          const q = (ii * FINE_PICK) % FINE_SAMPLE === 0 && (jj * FINE_PICK) % FINE_SAMPLE === 0 ? pts[(jj * FINE_PICK) / FINE_SAMPLE * W1 + (ii * FINE_PICK) / FINE_SAMPLE] : undefined
+          cand.push(q ?? vtx(x, z, NaN, reliefHeight(x, z)))
+        }
+      }
+      const P1 = P + 1
+      // 格内台阶外框 / 台地环顶点（折线上的点）排在网格候选之后
+      for (const v of crease.get(c) ?? []) cand.push(v)
+      const tread = cand.map(v => stairs.some(s => stairHeight(s, v.x, v.z) > -Infinity))
+      flipOptimize(tris, cand)
+      for (let added = 0; added < FINE_MAX_PTS_STAIR; added++) {
+        let worst = -1
+        let e = 0
+        for (let q = 0; q < cand.length; q++) {
+          const ii = q % P1
+          const jj = (q - ii) / P1
+          if (q < P1 * P1 && (ii === 0 || jj === 0 || ii === P || jj === P)) continue
+          // 普通点补到 FINE_MAX_PTS 为止，踏面点补到 FINE_MAX_PTS_STAIR
+          if (!tread[q] && added >= FINE_MAX_PTS) continue
+          const v = Math.abs(cand[q].r - triRelief(tris, cand[q].x, cand[q].z)) - (tread[q] ? FINE_TOL_STAIR : FINE_TOL)
+          if (v > e) {
+            e = v
+            worst = q
+          }
+        }
+        if (worst < 0) break
+        const p = cand[worst]
+        p.y = trueLand(p.x, p.z)
+        insertPoint(tris, p)
+        flipOptimize(tris, cand)
+      }
+      const f = new Float32Array(tris.length * 9)
+      tris.forEach((t, q) => {
+        // 绕序同 4 m 格（a, c, b：xz 有向面积 < 0）
+        const [p0, p1, p2] = (t[1].x - t[0].x) * (t[2].z - t[0].z) - (t[1].z - t[0].z) * (t[2].x - t[0].x) > 0 ? [t[0], t[2], t[1]] : t
+        f.set([p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z], q * 9)
+      })
+      out.set(c, f)
+    }
+  }
+  return out
+}
+
+type FT = [FV, FV, FV]
+
+/**
+ * 细长三角惩罚系数（× 形状比，正三角 = 1）：取点落不进的细长三角平方差和恒 0，不加这项最优剖分 / 翻边会留扇形细条，
+ * 细条斜穿台阶踏面时局部坡度 > 1（中国城西边门、梦幻水上台阶脚）。只在平方差和打平时起作用。
+ */
+const FINE_SLIVER = 1e-4
+
+/** 三角代价：落在其内（含边）的取点施工高差与三角平面的平方差和 + 细长惩罚；退化三角 = Infinity。 */
+function triCost(A: FV, B: FV, C: FV, pts: readonly FV[]): number {
+  const area = (B.x - A.x) * (C.z - A.z) - (B.z - A.z) * (C.x - A.x)
+  if (Math.abs(area) <= 1e-6) return Infinity
+  const l2 = (B.x - A.x) ** 2 + (B.z - A.z) ** 2 + (C.x - B.x) ** 2 + (C.z - B.z) ** 2 + (A.x - C.x) ** 2 + (A.z - C.z) ** 2
+  let v = (FINE_SLIVER * l2) / (2 * Math.sqrt(3) * Math.abs(area))
+  for (const p of pts) {
+    const l = bary(A, B, C, p.x, p.z)
+    if (!l || l[0] < -1e-6 || l[1] < -1e-6 || l[2] < -1e-6) continue
+    const d = p.r - (l[0] * A.r + l[1] * B.r + l[2] * C.r)
+    v += d * d
+  }
+  return v
+}
+
+/** 凸多边形（边上可有共线点）最优三角剖分：总代价（triCost 之和）最小。 */
+function triangulate(poly: readonly FV[], pts: readonly FV[]): FT[] {
+  const n = poly.length
+  const memo = new Map<number, number>()
+  const cost = (a: number, b: number, c: number): number => {
+    const key = (a * n + b) * n + c
+    let v = memo.get(key)
+    if (v === undefined) {
+      v = triCost(poly[a], poly[b], poly[c], pts)
+      memo.set(key, v)
+    }
+    return v
+  }
+  const best: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0))
+  const cut: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(-1))
+  for (let len = 2; len < n; len++) {
+    for (let a = 0; a + len < n; a++) {
+      const c = a + len
+      let bv = Infinity
+      let bj = -1
+      for (let b = a + 1; b < c; b++) {
+        const v = best[a][b] + best[b][c] + cost(a, b, c)
+        if (v < bv) {
+          bv = v
+          bj = b
+        }
+      }
+      best[a][c] = bv
+      cut[a][c] = bj
+    }
+  }
+  const out: FT[] = []
+  const emit = (a: number, c: number) => {
+    if (c - a < 2) return
+    const b = cut[a][c]
+    if (b < 0) return
+    out.push([poly[a], poly[b], poly[c]])
+    emit(a, b)
+    emit(b, c)
+  }
+  emit(0, n - 1)
+  return out
+}
+
+function triRelief(tris: readonly FT[], x: number, z: number): number {
+  let bestMin = -Infinity
+  let y = 0
+  for (const t of tris) {
+    const l = bary(t[0], t[1], t[2], x, z)
+    if (!l) continue
+    const lo = Math.min(l[0], l[1], l[2])
+    if (lo > bestMin) {
+      bestMin = lo
+      y = l[0] * t[0].r + l[1] * t[1].r + l[2] * t[2].r
+      if (lo >= -1e-9) return y
+    }
+  }
+  return y
+}
+
+/**
+ * 数据相关翻边：共边两三角拼成严格凸四边形时，换对角线能让两三角 triCost 之和变小就翻；
+ * 补点只会拆三角，格内折线（台阶侧缘、坡肩）斜穿时要靠翻边把对角线转到折线上。
+ */
+function flipOptimize(tris: FT[], pts: readonly FV[]): void {
+  const side = (a: FV, b: FV, p: FV) => (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)
+  for (let pass = 0; pass < 24; pass++) {
+    let flipped = false
+    for (let q = 0; q < tris.length; q++) {
+      for (let e = 0; e < 3; e++) {
+        const t = tris[q]
+        const u = t[e]
+        const v = t[(e + 1) % 3]
+        const w = t[(e + 2) % 3]
+        const o = tris.findIndex((s, r) => r !== q && s.includes(u) && s.includes(v))
+        if (o < 0) continue
+        const s = tris[o]
+        const x = s.find(m => m !== u && m !== v) as FV
+        // 凸：u、v 分居对角线 w–x 两侧（严格）
+        const su = side(w, x, u)
+        const sv = side(w, x, v)
+        if (!(su * sv < -1e-6)) continue
+        const now = triCost(u, v, w, pts) + triCost(s[0], s[1], s[2], pts)
+        const alt = triCost(w, u, x, pts) + triCost(w, x, v, pts)
+        if (!(alt < now - 1e-6)) continue
+        tris[q] = [w, u, x]
+        tris[o] = [w, x, v]
+        flipped = true
+        break
+      }
+    }
+    if (!flipped) return
+  }
+}
+
+/** 内点插入：落在三角内拆 3；落在内部边上拆相邻两三角为 4（格边上的点不插，免得和邻格裂缝）。 */
+function insertPoint(tris: FT[], p: FV): void {
+  for (let q = 0; q < tris.length; q++) {
+    const t = tris[q]
+    const l = bary(t[0], t[1], t[2], p.x, p.z)
+    if (!l || l[0] < -1e-6 || l[1] < -1e-6 || l[2] < -1e-6) continue
+    const zero = l.findIndex(v => Math.abs(v) <= 1e-6)
+    if (zero < 0) {
+      tris.splice(q, 1, [t[0], t[1], p], [t[1], t[2], p], [t[2], t[0], p])
+      return
+    }
+    // 在 zero 对边上：u–v 为该边
+    const u = t[(zero + 1) % 3]
+    const v = t[(zero + 2) % 3]
+    const w = t[zero]
+    const o = tris.findIndex((s, r) => r !== q && s.includes(u) && s.includes(v))
+    if (o < 0) return
+    const s = tris[o]
+    const x = s.find(m => m !== u && m !== v) as FV
+    const keep = [[w, u, p], [v, w, p], [u, x, p], [x, v, p]] as FT[]
+    tris.splice(Math.max(q, o), 1)
+    tris.splice(Math.min(q, o), 1)
+    tris.push(...keep)
+    return
+  }
+}
+
+/** 加密格内取高（三角重心插值）。 */
+function fineHeight(f: Float32Array, x: number, z: number): number {
+  let bestMin = -Infinity
+  let y = f[1]
+  for (let q = 0; q < f.length; q += 9) {
+    const ax = f[q], ay = f[q + 1], az = f[q + 2]
+    const bx = f[q + 3], by = f[q + 4], bz = f[q + 5]
+    const cx = f[q + 6], cy = f[q + 7], cz = f[q + 8]
+    const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if (Math.abs(det) < 1e-9) continue
+    const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det
+    const l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det
+    const l3 = 1 - l1 - l2
+    const lo = Math.min(l1, l2, l3)
+    if (lo > bestMin) {
+      bestMin = lo
+      y = l1 * ay + l2 * by + l3 * cy
+      if (lo >= -1e-6) return y
+    }
+  }
+  return y
 }
 
 function cellOf(x: number, z: number): { i: number; j: number; fx: number; fz: number } | null {
@@ -454,7 +898,8 @@ function cellOf(x: number, z: number): { i: number; j: number; fx: number; fz: n
 
 /**
  * 可见地面高（网格三角插值，与 landscape 地形网格逐三角一致）。
- * 三角剖分：a(i,j) b(i+1,j) c(i,j+1) d(i+1,j+1)，对角线 b–c：fx + fz ≤ 1 → (a, c, b)，否则 (b, c, d)。
+ * 三角剖分：a(i,j) b(i+1,j) c(i,j+1) d(i+1,j+1)，对角线 b–c：fx + fz ≤ 1 → (a, c, b)，否则 (b, c, d)；
+ * 台边加密格按 `fine` 里同一组三角取高。
  */
 export function groundHeight(x: number, z: number): number {
   const cell = cellOf(x, z)
@@ -462,8 +907,10 @@ export function groundHeight(x: number, z: number): number {
     const s = surfaceAt(x, z)
     return landHeight(x, z, s === 'water' ? 'park' : s)
   }
-  const { land } = terrainCache()
+  const { land, fine } = terrainCache()
   const nx = GRID.nx
+  const f = fine.size ? fine.get(cell.j * (nx - 1) + cell.i) : undefined
+  if (f) return fineHeight(f, x, z)
   const k = cell.j * nx + cell.i
   const a = land[k]
   const b = land[k + 1]
@@ -476,7 +923,7 @@ export function groundHeight(x: number, z: number): number {
 
 /**
  * 占地局部矩形里渲染地面最低处（MldSite 约定：锚点 (x, z)、朝向 ry，局部中心 (cx, cz)、半宽 hw / 半深 hd）。
- * groundHeight 是 4 m 网格三角插值，最低点落在网格点 / 三角边上，1 m 取点够用（台基 / 底座下探量 = 锚点高 − 这个）。
+ * groundHeight 是 4 m 网格（台边加密格为重剖分）三角插值，最低点落在网格点 / 三角边上，1 m 取点够用（台基 / 底座下探量 = 锚点高 − 这个）。
  */
 export function groundMinUnder(x: number, z: number, ry: number, hw: number, hd: number, cx = 0, cz = 0, step = 1): number {
   const c = Math.cos(ry)
@@ -494,7 +941,11 @@ export function groundMinUnder(x: number, z: number, ry: number, hw: number, hd:
   return lo
 }
 
-/** 地面坡度（|∇h|，同一三角）。 */
+/**
+ * 地面坡度（|∇h|，同一三角）。
+ * 只看 4 m 网格、不看台边加密：可走坡度判的是自然起伏；台边陡坎由 reliefWallAt 解析判，
+ * 加密后的窄三角会把 1 m 内的放坡读成几倍陡，误挡台阶两缘与坡肩。
+ */
 export function groundSlope(x: number, z: number): number {
   const cell = cellOf(x, z)
   if (!cell) return 0

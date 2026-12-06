@@ -158,8 +158,8 @@ test('V2-E 水枪支路：施工高 0、坡度 ≤ 1:12、全程梦幻世界陆�
   const half = spur.widthM / 2
   // 起点 = 水世界台阶脚（与台阶支路、水世界出口通道共用的路口）：头 3.5 m 只查中线高度，路缘贴着台阶末级与出口闸
   const JUNCTION_M = 3.5
-  // 实际地面坡度从 8 m 起查：台阶脚两格 4 m 地形网格把台阶高差插值成 ≈ 1:9 的缓坡（施工高仍是 0，relief.test 坡度口径只看施工高）
-  const GROUND_M = 8
+  // 实际地面坡度从起点查：V2-E 第 5 步台边加密后台阶脚不再被 4 m 网格插值成 ≈ 1:9 缓坡（改前从 8 m 起查）
+  const GROUND_M = 0
   let prev = null
   let prevH = null
   for (const [cx, cz, tx, tz, s] of walk(WATERGUN_SPUR, 0.5)) {
