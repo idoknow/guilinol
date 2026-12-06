@@ -627,7 +627,8 @@ export function createPark(): ParkScene {
         reflect: spec ? spec.spec.reflect : false,
         cast,
       },
-      pieceProducer(g, pieceMats, cast, onSplit),
+      // 分段只按主相机剔除：进倒影层的簇（reflect）不登记，镜面 pass 照画全段
+      pieceProducer(g, pieceMats, cast, spec && !spec.spec.reflect ? onSplit : undefined),
     )
   }
 

@@ -164,6 +164,14 @@ test('fringe: 两段包围球包住各自全部顶点，与 three computeBoundin
   assert.equal(toon.frustumCulled, true)
 })
 
+test('fringe: 退化边界：空区间包围球为空球；外缘段只有 0 顶点件时不分段', () => {
+  assert.ok(rangeSphere(new Float32Array(9), 2, 2).isEmpty())
+  const g = route(FRINGE)
+  const zero = { ...g.parts.find(p => !inFringe(p, FRINGE)), cx: FRINGE.center[0], cz: FRINGE.center[1], verts: 0 }
+  const core = g.parts.filter(p => !inFringe(p, FRINGE))
+  assert.deepEqual(fringeOrder([...core, zero], FRINGE), { list: [...core, zero], at: -1 })
+})
+
 test('fringe: splitRange 四种可见组合', () => {
   const at = 120
   const total = 300

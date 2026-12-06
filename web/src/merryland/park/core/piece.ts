@@ -297,20 +297,24 @@ export function fringeOrder(parts: readonly RoutedPart[], f: ClusterFringe | nul
   const core: RoutedPart[] = []
   const edge: RoutedPart[] = []
   let at = 0
+  let rest = 0
   for (const p of parts) {
     if (inFringe(p, f)) {
       edge.push(p)
+      rest += p.verts * sides(p, true)
     } else {
       core.push(p)
       at += p.verts * sides(p, true)
     }
   }
-  if (!core.length || !edge.length) return { list: parts, at: -1 }
+  // 按顶点数判空（0 顶点退化件不算一段），保证两段都非空：at ∈ (0, total)
+  if (at === 0 || rest === 0) return { list: parts, at: -1 }
   return { list: core.concat(edge), at }
 }
 
 /** 顶点 [from, to) 的包围球（与 three BufferGeometry.computeBoundingSphere 同法）。 */
 export function rangeSphere(pos: ArrayLike<number>, from: number, to: number, out = new THREE.Sphere()): THREE.Sphere {
+  if (from >= to) return out.makeEmpty()
   let x0 = Infinity
   let y0 = Infinity
   let z0 = Infinity
@@ -359,6 +363,7 @@ export function splitRange(core: boolean, fringe: boolean, at: number, total: nu
 
 function markSplit(m: THREE.Mesh, at: number, onSplit?: (m: THREE.Mesh) => void): void {
   const pos = m.geometry.attributes.position
+  if (!(at > 0 && at < pos.count)) return
   const info: SplitInfo = { at, total: pos.count, core: rangeSphere(pos.array, 0, at), fringe: rangeSphere(pos.array, at, pos.count) }
   m.userData.mldSplit = info
   onSplit?.(m)
