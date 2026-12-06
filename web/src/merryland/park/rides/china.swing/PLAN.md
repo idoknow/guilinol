@@ -23,9 +23,18 @@
 
 ## 遗留 / 下一步
 
-1. **共享请求：秋千走上客窗。** 秋千不在 `ride-flow` 的 FLOW_BIG，`env.moving = null`：转着也能上座 / 离座（走位最后一段追活动吊椅），乘坐固定 40 s 不跟伞冠周期。建议 `ride-flow.ts` 把 `china.swing` 并入大设施，`rideMoving` 接 `swingState`（周期 80 s，0–10 s 停稳放下、74–78 s 落下）。
-2. 下客走位：同轰天雷遗留 unseatPath（现为座位直线 lerp 到 exitPath[0]，会穿过吊椅 / 栅栏）。
+1. ~~**共享请求：秋千走上客窗。** 秋千不在 `ride-flow` 的 FLOW_BIG，`env.moving = null`：转着也能上座 / 离座（走位最后一段追活动吊椅），乘坐固定 40 s 不跟伞冠周期。建议 `ride-flow.ts` 把 `china.swing` 并入大设施，`rideMoving` 接 `swingState`（周期 80 s，0–10 s 停稳放下、74–78 s 落下）。~~ V2 已做（已并入 FLOW_BIG，按 `swingState` 80 s 周期停稳上下客），见下。
+2. ~~下客走位：同轰天雷遗留 unseatPath（现为座位直线 lerp 到 exitPath[0]，会穿过吊椅 / 栅栏）。~~ V2 已做，见下。
 3. **片区名探针（老板疑点）**：牌坊 (145.9, 107.6) 一带 HUD 显示「南太平洋区」，秋千中心 / 出口 / 入口支路显示「欢乐中国城」。原因：`collision.ts` 的 `zoneAt` 在 PLAN_ENABLED 分支走 `zoneOfPlan`（按片区种子 Voronoi 最近），秋千排队迷宫和牌坊被压缩布局拉到西北、贴着太平洋过山车站，落进 pacific 格子。共享文件未改，建议 `zoneOfPlan` 先按 `queue:* / flow:*` 碰撞盒所属项目片区判，再退回 Voronoi。
 4. NPC 乘客上座后框架隐藏（sim.ts），吊椅上看不到别的游客；飞鞋「前面那把椅上有人」只是文案。
 5. 双档四机位截图已跑（`z-rubbish/mld-r-china-swing/{desktop,mobile}/`）：全程 gate→load→seating→ride→landed→unseating→exit→idle 无瞬移（步行峰值 1.9 m/s），控制台 0 报错；峰值桌面 68 DC / 257k△、移动 45 DC / 134k△。
 6. 凉棚底面在 toon 光照下偏黑（朝下的面全进暗部），斜看蓝白条有抖动纹；下一步给棚底加一层暖白顶棚板或改走 night 槽的半亮色，再复拍「排队中」。
+
+## V2 上下客框架（12-06）
+
+| 项 | 文件 | 说明 |
+|---|---|---|
+| 离座走线 | `seat.ts` `swingUnseatPath`、`index.ts` | 按 `bound.lastT` 现算此刻停稳吊椅：座位眼位 → 椅前（`−FRONT_M`）→ 外环走道（`SWING_AISLE_R` 6.8，取短弧、0.2 rad 分段绕至出口方位 `aE`）→ 出口踏步顶（`pr − 0.4`）→ 踏步下（`pr + 0.5`）→ 出口栅口 `E0`；未绑定或未读座时返回 `null` |
+| 脚高 `h` | `seat.ts` | 座位 / 椅前 / 外环走道 / 踏步顶 `h = plat`（0.6 m），踏步下与 `E0` 为 `0` |
+| `E0` 常量 | `seat.ts` `SWING_UNSEAT_EXIT` | `[177.5135, 125.7441]`（镜像围合规划 `exitPath[0]`，与 `checkUnseat` 互锁） |
+| 单测 | `unseat.test.mjs` | 未绑定 / 未读座返回 `null`；桌面 48 座 + 移动 16 座各两停角（`80·2+1`、`80·3+1`）全座过 `checkUnseat`（含圆台沿带、障碍、玩家 / NPC 状态机），并验外环半径、出站台方位与首末 `h` |

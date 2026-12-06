@@ -30,7 +30,7 @@ import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { journeyOrbitYaw } from './cam.ts'
 import { HALL, HIDE_M, inHall, MOD_LABEL, planJourney, PROP_R, rectAt, RIDE_ID, TROUGH_R, type XZ } from './layout.ts'
-import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyTrain, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
+import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyTrain, journeyUnseatPath, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
 import { arcOf, crossTau, StampRound, stampHud, STOPS, stampToast, type StampSeat } from './stamp.ts'
 import { createStampView, PAL } from './stamp-view.ts'
 import { ACTS, ActLights, actAt, actRanges, arcNear, CHEST, CHEST_BOX, ChestLid, LID_MAX, type ActRanges } from './acts.ts'
@@ -605,5 +605,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, camera: { ...flow.camera, orbitYaw: journeyOrbitYaw } }, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: journeyUnseatPath, camera: { ...flow.camera, orbitYaw: journeyOrbitYaw } }, mount }
 export default mod
