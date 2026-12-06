@@ -74,6 +74,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | 联机身份与他人状态 | `net`（`web/src/net.ts`） | `walker.net.me()`、`list()`、`vehicles()` | 通过 `net.send` 发消息，由服务器广播回来 |
 | Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 物理快照只读 | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
 | 信号灯时钟 | `traffic`（`citySignalClock`） | 交通、公交、执勤只读 | 执勤交通经 `dutyTraffic.step` 的参数影响 |
+| 信号重复停车基线计数（`signalStopsByGroup`、`signalDoubleStops`） | `traffic`（`web/src/traffic/sim.ts`） | Node 基线探针只读 | 交通固定步中记录每个 `junctionGroup` 的停稳事件和同组重复停稳次数；不影响模拟决策 |
 | 人群、骑手、执勤警员展示 | `npc` | 展示只读 | 警员状态由执勤任务回调 `setJiefangState` 设置 |
 | 商店、通缉、试驾、交互提示 | `gameplay`（`game/state.ts`） | `getState()`、`onState()` | `setActiveShop`、`setWanted`、`setActiveTestRide`、`setPrompt` 等 setter，再由 `onState` 广播 |
 | 成就进度 | `gameplay`（`achievements.tick`） | 成就面板只读 | 只喂每帧观测值，结算走服务端 |

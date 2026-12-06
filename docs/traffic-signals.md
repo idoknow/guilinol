@@ -72,7 +72,9 @@
   - `state(node)` 相位、颜色、剩余秒、各相位车道
   - `color(node, lane)` 真源读数；`sim(node, lane)` 街面 sim 读数（两者应始终相同）
 
-- 重复停车基线：`npm run perf:city` 将每个 junction group 内车辆第二次停车计数写入报告 `trafficState.signalDoubleStops`；`npm run probe:signal-double-stop` 汇总报告。该计数仅用于基线观察，不参与交通行为。
+- 重复停车基线：`npm run probe:signal-double-stop` 是纯 Node 探针，读取老城道路 cell，使用固定种子和 1/60 s 步长各模拟至少 600 s，输出每个 `junctionGroup` 的总停车与第二次停车次数。IDOK-1061 合入前以 `junctionGroup` 暂代 `controllerId`；计数仅用于基线观察，不参与交通行为。`perf:city` 只测 tick 耗时，不用于这项停车统计。
+
+本机开发世界（`-3_-1,-2_-1,-1_0`，600 s，seed `0x1062`）的基线输出：共 13 个信号节点、4 个 `junctionGroup`、100 辆模拟结束时仍在场；总停车 38 次，第二次停车 0 次（group `626322720` 有 38 次，其余三个组为 0）。探针约运行 267 s；0 是本次固定种子和开发世界的实测值，不推断其他种子或全城结果。
 
 # 全城信号灯头
 

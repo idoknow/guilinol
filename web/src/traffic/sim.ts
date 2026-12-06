@@ -1183,6 +1183,8 @@ export class Traffic {
   stopped=0
   /** Diagnostic count of a vehicle stopping again at the same junction group in one simulation run. */
   readonly signalDoubleStops=new Map<number,number>()
+  /** Diagnostic count of distinct stop episodes per junction group. */
+  readonly signalStopsByGroup=new Map<number,number>()
   pedCrossed=0
   pedStopped=0
   transitions=0
@@ -4897,6 +4899,7 @@ export class Traffic {
             if(advance>gap&&sigPhase!=='green')this.stopped++
             const atStopLine=sigPhase!=='green'&&gap<=0.08&&actor.speed<=0.1
             if(atStopLine&&actor.signalStopActiveGroup!==grpId){
+              this.signalStopsByGroup.set(grpId,(this.signalStopsByGroup.get(grpId)??0)+1)
               if(actor.lastSignalStopGroup===grpId)this.signalDoubleStops.set(grpId,(this.signalDoubleStops.get(grpId)??0)+1)
               actor.lastSignalStopGroup=grpId
               actor.signalStopActiveGroup=grpId

@@ -4,9 +4,10 @@ import assert from 'node:assert/strict'
 import {existsSync, readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {gunzipSync} from 'node:zlib'
-import {DEFAULT_ALL_RED_SEC, SIGNAL_DRIVER_RANK, SignalClock, SignalPlan} from '../web/src/traffic/signals.ts'
-import {SignalProgram, trafficProgramFlag} from '../web/src/traffic/plan/program.ts'
-import {Traffic} from '../web/src/traffic/sim.ts'
+globalThis.location = {search: '?trafficProgram=1'}
+const {DEFAULT_ALL_RED_SEC, SIGNAL_DRIVER_RANK, SignalClock, SignalPlan, citySignalClock, citySignalColor, citySignalState, citySignals, setCitySignalProgram} = await import('../web/src/traffic/signals.ts')
+const {SignalProgram, programFromSignals, trafficProgramFlag} = await import('../web/src/traffic/plan/program.ts')
+const {Traffic} = await import('../web/src/traffic/sim.ts')
 
 // Reference cycle arithmetic including the 2s all-red clearance between conflicting phases.
 function referencePhase(signal, lane, time) {
@@ -145,6 +146,30 @@ test('SignalProgram selects a controller segment before phase modulo and shares 
     ],
   }]}])
   assert.equal(invalid.size, 0, 'nodes in one controller cannot carry different clocks/phase timings')
+})
+
+test('programFromSignals groups topology fields and leaves missing intersection rows on the legacy plan path', () => {
+  const enriched = [
+    {node: 100, group: 100, offset: 0, intersection: 'crossing-A', phaseId: 'ns', tod: 'day', phases: [{lanes: [10], green: 18, yellow: 3}, {lanes: [20], green: 18, yellow: 3}]},
+    {node: 101, group: 100, offset: 0, intersection: 'crossing-A', phaseId: 'ew', tod: 'day', phases: [{lanes: [11], green: 18, yellow: 3}, {lanes: [21], green: 18, yellow: 3}]},
+    {node: 200, group: 200, offset: 7, phases: [{lanes: [30], green: 20, yellow: 3}, {lanes: [31], green: 20, yellow: 3}]},
+  ]
+  const program = programFromSignals(enriched)
+  const legacy = new SignalPlan(enriched)
+  citySignals.add(enriched)
+  setCitySignalProgram(program)
+  assert.equal(program.controllerId(100), 'crossing-A')
+  assert.equal(program.controllerId(101), 'crossing-A')
+  assert.equal(program.controllerId(200), null, 'no intersection field means no program entry')
+  for (let tick = 0; tick <= 3 * 46 * 20; tick++) {
+    const now = tick * 0.05
+    citySignalClock.now = now
+    assert.equal(program.state(200, now), null)
+    assert.equal(citySignalColor(200, 30), legacy.color(200, 30, now), `legacy color fallback t=${now}`)
+    assert.deepEqual({...citySignalState(200)}, {...legacy.state(200, now)}, `legacy state fallback t=${now}`)
+    assert.equal(citySignalColor(100, 10), program.color(100, 10, now), `topology plan enabled t=${now}`)
+  }
+  setCitySignalProgram(null)
 })
 
 test('Traffic reads lights at time + signalShift, so every sim can follow the one clock', () => {

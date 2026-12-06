@@ -6,7 +6,11 @@ import {glHookScript} from './gl-perf.mjs'
 import {telemetryPreview} from './telemetry-preview.mjs'
 
 const MB = 1048576
-const SPOT_TIMEOUT_MS = 240_000
+const SPOT_TIMEOUT_MS = envNumber('PERF_SPOT_TIMEOUT', 240_000)
+const WAIT_TIMEOUT_MS = envNumber('PERF_WAIT_TIMEOUT', 120_000)
+const RENDER_RANGE = process.env.PERF_RENDER_RANGE === undefined || process.env.PERF_RENDER_RANGE === ''
+  ? null
+  : envNumber('PERF_RENDER_RANGE', 1)
 const QUERY = 'verify&solo=1&flow=0&time=17&traffic=1'
 // Optional directory laid out like the site root (`<dir>/world/roads/<cell>.json.gz`). Road cells found
 // there replace the build's own, e.g. to measure with production road data when the local world is older.
@@ -144,12 +148,6 @@ function mergeRuns(results) {
       ['p50', 'p95', 'p99'].map(key => [key, median(good.map(result => result.trafficTick?.[key]))]),
     )
   }
-  if (merged.trafficState?.signalDoubleStops) {
-    const groups = new Set(good.flatMap(result => Object.keys(result.trafficState?.signalDoubleStops ?? {})))
-    merged.trafficState.signalDoubleStops = Object.fromEntries(
-      [...groups].map(group => [group, median(good.map(result => result.trafficState?.signalDoubleStops?.[group] ?? 0))]),
-    )
-  }
   for (const key of ['consoleErrors', 'pageErrors', 'failedRequests']) merged[key] = results.flatMap(result => result[key] ?? [])
   // A spot with at least one good run keeps its medians; the runs that failed are listed beside them.
   const failed = results.filter(result => result.error).map(result => result.error)
@@ -275,8 +273,9 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
     await cdp.send('Performance.enable')
     await cdp.send('Emulation.setCPUThrottlingRate', {rate: profile.cpuRate})
 
-    await page.goto(`${baseUrl}/?${QUERY}`, {timeout: 120_000})
-    await page.waitForFunction(() => Boolean(window.viewer?.walk?.active), null, {timeout: 120_000})
+    await page.goto(`${baseUrl}/?${QUERY}`, {timeout: WAIT_TIMEOUT_MS})
+    await page.waitForFunction(() => Boolean(window.viewer?.walk?.active), null, {timeout: WAIT_TIMEOUT_MS})
+    if (RENDER_RANGE !== null) await page.evaluate(range => window.viewer.setRenderRange(range, false), RENDER_RANGE)
 
     // Teleport walker to the fixed spot and pin the camera each walk tick.
     await page.evaluate(
@@ -319,7 +318,7 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
         })
       },
       null,
-      {timeout: 120_000},
+      {timeout: WAIT_TIMEOUT_MS},
     )
 
     // Street traffic loads its road cell asynchronously; sampling before that measures an empty city.
@@ -426,7 +425,7 @@ async function measureSpot(browser, baseUrl, profileName, profile, spot, settleM
         motorsSum,
         pedestriansSum,
         trafficState: probe
-          ? {simTime: probe.simTime ?? null, loads: probe.loads?.length ?? 0, allMotors: probe.allMotors?.length ?? 0, parked: probe.parked ?? 0, queued: probe.queued ?? 0, redStops: probe.redStops ?? 0, signalDoubleStops: typeof probe.signalDoubleStops === 'function' ? probe.signalDoubleStops() : {}, staticOnly: Boolean(probe.staticOnly), signals: probe.signals ? signalSnapshot(probe.signals) : null}
+          ? {simTime: probe.simTime ?? null, loads: probe.loads?.length ?? 0, allMotors: probe.allMotors?.length ?? 0, parked: probe.parked ?? 0, queued: probe.queued ?? 0, redStops: probe.redStops ?? 0, staticOnly: Boolean(probe.staticOnly), signals: probe.signals ? signalSnapshot(probe.signals) : null}
           : null,
         hasMem,
         heapStartBytes,
@@ -534,7 +533,7 @@ function buildMarkdown(report, profileNames, spots, comparePath, oldReport) {
     `- Browser: \`${report.browser}\``,
     `- Renderer: \`${report.renderer}\``,
     `- Build: \`${buildText}\``,
-    `- Settle: \`${report.settleMs}ms\` | Sample: \`${report.sampleMs}ms\`${report.runs > 1 ? ` | Runs: \`${report.runs}\`（表内为各轮中位数）` : ''}${report.hot ? ' | 带剖析采样，FPS 偏低，不用于前后对比' : ''}`,
+    `- Settle: \`${report.settleMs}ms\` | Sample: \`${report.sampleMs}ms\`${report.renderRange !== null ? ` | Render range: \`${report.renderRange}\`` : ''}${report.runs > 1 ? ` | Runs: \`${report.runs}\`（表内为各轮中位数）` : ''}${report.hot ? ' | 带剖析采样，FPS 偏低，不用于前后对比' : ''}`,
     ...(report.worldOverlay ? [`- Road cells overlay: \`${report.worldOverlay}\``] : []),
     '',
   ]
@@ -687,6 +686,7 @@ try {
     worldOverlay: WORLD_OVERLAY,
     settleMs: SETTLE_MS,
     sampleMs: SAMPLE_MS,
+    renderRange: RENDER_RANGE,
     runs: RUNS,
     hot: HOT,
     profiles: {},

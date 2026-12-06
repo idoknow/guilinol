@@ -1,4 +1,14 @@
 import {SignalPlan, type SignalSpec, type SignalState} from '../signals.ts'
+export {trafficProgramFlag} from './flag.ts'
+
+export type SignalProgramSignal = SignalSpec & {
+  /** Topology output controller key. Missing values stay on the legacy SignalPlan path. */
+  intersection?: string | number
+  /** Carried for later movement mapping and time-of-day selection; ignored in一期. */
+  phaseId?: string | number
+  tod?: string | number
+  planVersion?: string | number
+}
 
 /** One fixed-time programme active from an absolute city-signal-clock time. */
 export type SignalProgramSegment = {
@@ -98,7 +108,20 @@ export class SignalProgram {
   }
 }
 
-/** Explicit opt-in for staged rollout. The flag is false unless ?trafficProgram=1 is present. */
-export function trafficProgramFlag(search = typeof location === 'undefined' ? '' : location.search): boolean {
-  return new URLSearchParams(search).get('trafficProgram') === '1'
+/** Convert topology-enriched legacy-compatible signal rows into controller programmes. */
+export function programFromSignals(signals: Iterable<SignalProgramSignal>): SignalProgram {
+  const groups = new Map<string, SignalProgramSignal[]>()
+  for (const signal of signals) {
+    if (signal.intersection === undefined || signal.intersection === null || signal.intersection === '') continue
+    const id = String(signal.intersection)
+    const group = groups.get(id) ?? []
+    group.push(signal)
+    groups.set(id, group)
+  }
+  return new SignalProgram([...groups].map(([controllerId, rows]) => ({
+    controllerId,
+    planVersion: rows.find(row => row.planVersion !== undefined)?.planVersion ?? 'signals-v1',
+    nodes: rows.map(row => row.node),
+    segments: [{segmentStart: 0, specs: rows}],
+  })))
 }

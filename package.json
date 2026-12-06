@@ -84,7 +84,7 @@
     "verify:npc-pose": "node scripts/verify-npc-scarecrow-sidewalk.mjs",
     "verify:traffic-heights": "uv run python pipeline/verify_traffic_heights.py",
     "verify:signals": "node --import tsx --test scripts/test-traffic-signals.mjs",
-    "probe:signal-double-stop": "node scripts/probe-signal-double-stop.mjs",
+    "probe:signal-double-stop": "node --import tsx scripts/probe-signal-double-stop.mjs",
     "verify:hot-paths": "node --import tsx --test scripts/test-hot-paths.mjs && node scripts/verify-overlay-guard.mjs",
     "verify:signal-heads": "node --import tsx --test scripts/test-signal-heads.mjs",
     "verify:signal-heads:city": "node scripts/verify-signal-heads.mjs",

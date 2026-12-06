@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：目标设备档位、帧时间分配、绘制量/内存/加载上限，以及主循环分系统计时
-> 代码入口：`web/src/main.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`
-> 最后核对：2026-12-05
+> 代码入口：`web/src/main.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`、`web/src/traffic/index.ts`、`web/src/traffic/sim.ts`、`scripts/perf-city.mjs`
+> 最后核对：2026-12-06
 
 每加一个玩法都在花同一份帧时间。本表规定三档目标设备上"谁能用多少"，回归时按系统对照就能说清是谁超了。所有数字都标了来源：
 
@@ -145,10 +145,6 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 - 精度：Safari 在非跨源隔离页面把 `performance.now()` 截到 1 ms，所以 iPhone 上单帧读数只有 0 或 1。窗口 p95 取约 300 帧，仍能看出量级，但毫秒以下的分配在 iOS 上读不出来。
 - 开销：每帧约 20 次 `performance.now()`，不得引入额外分配（用预分配的数组）。
 
-### 4.4 交通 tick 离线采样
-
-`npm run perf:city` 在 `?verify` 场景里复用 `traffic/index.ts` 已有的 `stepMs` 采样环形数组，输出 `trafficTick.p50`、`trafficTick.p95`、`trafficTick.p99`（单位 ms/次固定步交通模拟）。它表示一次 `sim.step()` 的耗时，不代表每个显示帧的交通总耗时；报告样本最多 256 次。feature flag 关闭时这是旧路径的基线。报告 JSON 和 Markdown 保存在 `captures/perf-city/`；执行机器、渲染器、构建版本和采样参数随报告记录。
-
 ### 4.2 遥测
 
 - 新事件 `kind=systems`，与 `window` 同一个 10 秒窗口各发一条，字段为 4.1 的十二个字段名，值为窗口内各系统每帧耗时的 p95（ms，保留 1 位小数）。外加通用的 `mode`、`grid`。
@@ -163,7 +159,20 @@ Chrome、12 个真实角色模型、4 个近景和 8 个远景、600 次 1/60 s 
 
 实现：`web/src/ui/system-panel.ts`，样式在 `web/src/ui/hud.css` 的 `.sys-times`；每帧平滑系数 0.1，每 250 ms 刷新一次数字，避免逐帧改 DOM。窗口 p95 由 `web/src/system-times.ts` 汇总，缓冲在创建时一次分配。
 
-### 4.4 验收（IDOK-928）
+### 4.4 交通 tick 离线采样
+
+`npm run perf:city` 在 `?verify` 场景里复用 `traffic/index.ts` 已有的 `stepMs` 采样环形数组，输出 `trafficTick.p50`、`trafficTick.p95`、`trafficTick.p99`（单位 ms/次固定步交通模拟）。它表示一次 `sim.step()` 的耗时，不代表每个显示帧的交通总耗时；报告样本最多 256 次。feature flag 关闭时这是旧路径的基线。报告 JSON 和 Markdown 保存在 `captures/perf-city/`；执行机器、渲染器、构建版本和采样参数随报告记录。
+
+sg 在 2026-12-06 用 desktop + SwiftShader 比较 main `009bbd98` 与 PR #937（flag 关），十字街和解放桥两个机位的数据如下：
+
+| 机位 | main P50 / P95 / P99 (ms) | PR P50 / P95 / P99 (ms) |
+| --- | --- | --- |
+| 十字街 | 13.5 / 59.6 / 110.4 | 10.5 / 31.6 / 54.9 |
+| 解放桥 | 17.7 / 45.4 / 80.0 | 14.8 / 49.6 / 55.8 |
+
+这是软件渲染参考值，不代表硬件 GPU；当时只有两个机位，SwiftShader 约 0.3–0.7 FPS，样本量小、噪声较大，不能据此判断微小性能变化。采样时 sg 临时把 render range 设为 1，并延长超时。脚本现支持以毫秒调节等待和单机位总超时，并可选设置 render range，例如 `PERF_SPOT_TIMEOUT=900000 PERF_WAIT_TIMEOUT=300000 PERF_RENDER_RANGE=1 npm run perf:city -- --profile desktop`；默认超时仍分别为 240 s 和 120 s，render range 默认不覆盖游戏设置。
+
+### 4.5 验收（IDOK-928）
 
 - 单测：`systems` 行的十二个字段能通过 `validate()`；未知字段、负数，以及在 `window` 行里混入这些字段时都会被拒收。
 - 浏览器：`?debug` 能看到面板；拦截 `/api/t` 后，各视口都能收到 `systems` 行，且它们不和其它事件同批。各系统之和与 `main` 相差 < 1%。
