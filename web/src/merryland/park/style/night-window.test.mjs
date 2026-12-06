@@ -156,7 +156,9 @@ test('双档窗玻璃同色且非灯笼 neon 顶点色入夜峰值 ≤ 1', () =>
 
 test('三角不增（口径同 stair-street.test 预算 + 路由 + 净空）', (t) => {
   // 修前实测基准：desktop total=2912 (solid=2092, neon=420, cloth×2=400)；mobile total=700 (solid=544, neon=92, cloth×2=64)
-  const caps = { desktop: 2912, mobile: 700 }
+  // darklift2：移动档 19 扇窗（底层 8 + 二层 9 + 街口 2）由整片 2△ 改十字窗格（窗套底板 2△ + 4 片玻璃 8△），每扇 +8△ → 852；
+  // 窗套进 europe 实体桶、玻璃进 neon 桶，都并进已有合批（0 DC），派单允许第 4 条增三角并写明增量。
+  const caps = { desktop: 2912, mobile: 852 }
   for (const tier of ['desktop', 'mobile']) {
     const { build, buckets } = makeFakeBuild(tier)
     buildStairStreet(build)
