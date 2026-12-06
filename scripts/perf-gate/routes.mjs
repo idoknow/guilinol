@@ -124,7 +124,9 @@ export async function settle({ground = false, spawn = false} = {}) {
     // 99→101），而 motorLanes.length 早在之前就不变了。
     // 这里同时盯住可见网格数，等它连续两次采样不变再开始测量，
     // 否则同一份代码会随机测出 A/B 两套结果，gate 变成假阳性。
-    const shape = visibleMeshes()
+    // page.evaluate 只序列化 settle 本身，外部函数在页面里不存在，计数必须写在这里。
+    let shape = 0
+    stream.scene.traverseVisible(object => { if (object.isMesh) shape++ })
     if (shape !== previousShape) sameShapeSince = now
     previousShape = shape
     if (ground && !trafficProbe?.loads?.length) idleSince = now
@@ -139,11 +141,4 @@ export async function settle({ground = false, spawn = false} = {}) {
     await new Promise(done => setTimeout(done, 200))
   }
   throw Error('Scene did not settle: ' + JSON.stringify(window.routeSnapshot()))
-}
-
-/** 可见网格数：能同时反映静态场景与异步落地的车辆模型。 */
-function visibleMeshes() {
-  let n = 0
-  window.viewer.stream.scene.traverseVisible(object => { if (object.isMesh) n++ })
-  return n
 }
