@@ -42,3 +42,14 @@ export function storefrontBand(street:number,wallHeight:number):StorefrontBand|n
   const height=line-street, shopTop=height>MAX_SHOP?street+TALL_SHOP:line
   return {street,shopTop,floorLine:line,fasciaBottom:shopTop-FASCIA_DROP}
 }
+
+/**
+ * Snap a city-upgrade wall edge's facade U span to integer half-bays (3.0m) or full bays (6.0m for
+ * wide curtain/balcony layers L04/L07) so windows and ground shop doors never get sliced at corners.
+ * Very short corner jogs (<1.8m) stay within [0..0.16] (solid masonry corner pier).
+ */
+export function edgeFacadeSpan(len:number,upper:number):number{
+  if(len<1.8)return Math.min(len,0.16)
+  const step=(upper===4||upper===7)?6.0:3.0
+  return Math.max(1,Math.round(len/step))*step
+}

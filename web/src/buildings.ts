@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type {Wall} from './wall-occlusion'
 import {buildingColor} from './look/buildings'
 import {getBuildingOverride, type BuildingOverride} from './city-upgrade/state'
-import {floorLine,levelFloor,NO_SHOP,storefrontBand} from './city-upgrade/storefront'
+import {floorLine,levelFloor,NO_SHOP,storefrontBand,edgeFacadeSpan} from './city-upgrade/storefront'
 import {legacyHiddenParts} from './legacy-hidden'
 
 type Pair=[number,number]
@@ -101,7 +101,8 @@ export function buildingGeometry(
     // Keep collision rings top & floor count synced when city-upgrade CMAB height override is active
     if(ov){ part[1]=Math.round(level*10); part[4]=floors }
     const hasShop=!!ov && ov.s>=0
-    const kind=ov ? (hasShop ? 32 + ov.u + ov.s*8 : 16 + ov.u) : origKind
+    const baseKind=ov ? (hasShop ? 32 + ov.u + ov.s*8 : 16 + ov.u) : origKind
+    const kind=ov ? (baseKind + ((seed & 3) << 6)) : baseKind
     const roofTint=ov ? (ov.r===1 ? 0x50575a : ov.r===2 ? 0x2f6c56 : ov.r===3 ? 0x747779 : 0x6f7274) : aviation ? 0xa4a8a5 : undefined
     const wallTint=ov ? ov.c : aviation ? 0xd6d9d5 : undefined
 
@@ -130,7 +131,7 @@ export function buildingGeometry(
 
     // A facade whose street is above or below the base: every bay gets its shopfront on the storey that meets
     // the street, and the packed quad keeps only the common storeys above them.
-    function slopingFront(at:number,[,...bays]:readonly number[],a:Pair,b:Pair,u:number,len:number,flipU:boolean){
+    function slopingFront(at:number,[,...bays]:readonly number[],a:Pair,b:Pair,uSpan:number,flipU:boolean){
       const h=ov!.h, storey=floorLine(2,h)-floorLine(1,h)
       const bands=bays.map(dm=>dm===NO_SHOP?null:storefrontBand(dm/10,h))
       const split=Math.min(h,Math.max(floorLine(1,h),...bands.map(band=>band?.floorLine??-Infinity))+storey)
@@ -150,8 +151,8 @@ export function buildingGeometry(
           if(y1-y0<.02)continue
           const start=xyz.length/3
           for(const [t,y,f] of [[t0,y0,f0],[t0,y1,f1],[t1,y1,f1],[t1,y0,f0]]){
-            const run=u+len*t
-            tag(xyz.length/3,0,f,flipU?-run:run,wallTint)
+            const run=flipU?uSpan*(1-t):uSpan*t
+            tag(xyz.length/3,0,f,run,wallTint)
             xyz.push(a[0]+(b[0]-a[0])*t,baseY+y,a[1]+(b[1]-a[1])*t);normal.push(normals[at]/127,0,normals[at+2]/127)
           }
           faces.push(start,start+1,start+2,start,start+2,start+3)
@@ -183,24 +184,27 @@ export function buildingGeometry(
         if(len>=3&&high-low>=2)occluders.push([x,z,ex,ez,low,high])
         // Viewer-right along outward normal N is Up x N = (nz, 0, -nx). Flip U when edge runs R->L so details read L->R!
         const flipU = ov !== undefined && ((ex - x) * normals[at + 2] - (ez - z) * normals[at]) < 0
+        const uSpan = ov !== undefined ? edgeFacadeSpan(len, ov.u) : len
         for(const end of [false,false,true,true]){
           const index=cursor++, height=xyz[3*index+1]-baseY
           // Ground floor shopfront occupies exact 3.8m -> vFloor [0..1]; upper storeys 3.1m each
           const fVal=hasShop ? (height<=3.8 ? height/3.8 : 1+(height-3.8)/3.1) : height/3.1
-          const uVal=end?u+len:u
-          tag(index,0,fVal,flipU?-uVal:uVal,wallTint)
+          const uVal=ov !== undefined ? (flipU ? (end ? 0 : uSpan) : (end ? uSpan : 0)) : (end ? u+len : u)
+          tag(index,0,fVal,uVal,wallTint)
           const k=end?(i+1)%loop.length:i
           const prev=loop[(k+loop.length-1)%loop.length], next=loop[(k+1)%loop.length], corner=loop[k]
           const cross=(corner[0]-prev[0])*(next[1]-corner[1])-(corner[1]-prev[1])*(next[0]-corner[0])
           occlusion[index]=(height<.1&&hangingY===undefined?.90:1)*(cross<0?.97:1)
         }
         const bays=hasShop && loop===loops[0] ? ov.g?.find(([edge])=>edge===i) : undefined
-        if(bays)slopingFront(at,bays,[x,z],[ex,ez],u,len,flipU)
+        if(bays)slopingFront(at,bays,[x,z],[ex,ez],uSpan,flipU)
         else if(hangingY!==undefined){
           const start=xyz.length/3
-          for(const [px,y,pz,run] of [[x,hangingY,z,u],[x,baseY,z,u],[ex,baseY,ez,u+len],[ex,hangingY,ez,u+len]]){
+          const u0 = ov !== undefined ? (flipU ? uSpan : 0) : u
+          const u1 = ov !== undefined ? (flipU ? 0 : uSpan) : u + len
+          for(const [px,y,pz,run] of [[x,hangingY,z,u0],[x,baseY,z,u0],[ex,baseY,ez,u1],[ex,hangingY,ez,u1]]){
             // Counted from 2 so that shop kinds keep upper-storey windows here.
-            tag(xyz.length/3,0,2+lowerFloors+(y-baseY)/STOREY,flipU?-run:run,wallTint)
+            tag(xyz.length/3,0,2+lowerFloors+(y-baseY)/STOREY,run,wallTint)
             xyz.push(px,y,pz);normal.push(normals[at]/127,0,normals[at+2]/127)
           }
           faces.push(start,start+1,start+2,start,start+2,start+3)
