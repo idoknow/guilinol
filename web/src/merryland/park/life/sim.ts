@@ -20,6 +20,8 @@ import type {
 import { QUEUE_ROUNDS } from '../core/types.ts'
 import type { XZ } from '../survey.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
+import { onStair } from '../relief.ts'
+import { STAIR_NPC_PACE } from './gait-rules.ts'
 import type { FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, loadWindow, windowStartAt, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage } from '../play/ride-flow.ts'
 import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
@@ -1495,11 +1497,16 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     return d?.riders?.has(i) ? d : undefined
   }
 
+  /** 台阶踏步上放慢（a.speed 不动：同伴招募 / 乘坐步速照抄它）。 */
+  function stairPace(x: number, z: number): number {
+    return onStair(x, z) ? STAIR_NPC_PACE : 1
+  }
+
   function stepOneAgent(i: number, agentDt: number, night: number): void {
     const a = agents[i]
     const act = a.activity
     if (act === 'walk' || act === 'leave') {
-      advanceAlongRoute(i, a.speed * agentDt, night)
+      advanceAlongRoute(i, a.speed * agentDt * stairPace(a.x, a.z), night)
       return
     }
     const fd = act === 'queue' || act === 'board' || act === 'ride' || act === 'exit' ? flowDestOf(i) : undefined
@@ -1516,7 +1523,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const prevDest = destIdxArr[i]
       startNextLeg(i, prevDest, night, true)
       if (remDt > 1e-4 && (a.activity === 'walk' || a.activity === 'leave')) {
-        advanceAlongRoute(i, a.speed * remDt, night)
+        advanceAlongRoute(i, a.speed * remDt * stairPace(a.x, a.z), night)
       }
     }
   }

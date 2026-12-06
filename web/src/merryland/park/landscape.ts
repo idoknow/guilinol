@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three'
 import { MLD_PARK, MLD_SHOTS_ALL, MLD_SHOTS_LANDS, MLD_SHOTS_LANDS_6B, MLD_SITES, type MldSite } from '../contract.ts'
-import { RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
+import { RELIEF_PARAPET_H, RELIEF_PARAPET_T, RELIEF_WALL_INNER, deckAt, insideObstacle, reliefWalls, zoneAt, type ReliefWall } from '../collision.ts'
 import { Bucket, Kit } from '../kit.ts'
 import { TREE_KINDS, seeded, tagMesh, type ParkBuild, type TreeKind, type TreeSpot } from './build.ts'
 import { P, PLAN } from './plan.ts'
@@ -451,8 +451,8 @@ function shoreWall(walls: Stream, p: TV, q: TV, wx: number, wz: number, up: RGB,
 
 // ── V2-E 台地压顶矮墙（挡土墙顶护栏） ─────────────────────────────────────
 
-const PARAPET_H = 0.62
-const PARAPET_T = 0.36
+const PARAPET_H = RELIEF_PARAPET_H
+const PARAPET_T = RELIEF_PARAPET_T
 /** 矮墙中线离台地边线：内侧面恰在碰撞盒内沿 RELIEF_WALL_INNER。 */
 const PARAPET_IN = RELIEF_WALL_INNER - PARAPET_T / 2
 

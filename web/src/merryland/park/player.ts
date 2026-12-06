@@ -7,14 +7,32 @@
  * 朝向约定同宿主：camera.rotation = (pitch, yaw, 0, 'YXZ')，yaw 朝 (−sin, −cos) 看；pose().yaw / pitch 是相机朝向。
  * 吊臂：注视点 = 脚底 + 1.45 m，沿视线反向外伸。跟拍时臂长由 park/cam-clear.ts 求：障碍占地（墙 / 柱 / 建筑 / 树干，
  * 细栏按矮栏）+ 体块三角（园区远圈总表 + 附近近圈簇网格：城门洞上方城墙、门楼、棚顶、挑檐等不进碰撞表的体块）
- * 挡住就沿臂往人收，平滑收放；合影 / 开场运镜沿用旧版占地收短。落点最后过 clampCamera 抬到地面 / 桥面与水面（WATER_Y + 0.3）以上 —— 相机不入墙、不入水。
+ * 挡住就沿臂往人收，地形（台边压顶矮墙、陡坎、台下仰看台上视线擦地）也收，平滑收放；合影 / 开场运镜沿用旧版占地收短。
+ * 落点最后过 clampCamera 抬到 cameraFloorAt（地面 / 桥面 / 矮墙顶 + 0.5，水面 + 0.3）以上 —— 相机不入墙、不入地、不入水。
+ * 脚底同帧跟台阶 / 坡道（不沉不浮），跑步上下台阶限速（life/gait-rules.ts）。
  */
 import * as THREE from 'three'
 import { MLD_OBSTACLES, MLD_PARK_Y, MLD_PLAYER, type MldObstacle } from '../contract.ts'
-import { floorAt, insideObstacle, isWater, nearestWalkable, resolveMove, type MldOneWay } from '../collision.ts'
+import { floorAt, insideObstacle, nearestWalkable, resolveMove, type MldOneWay } from '../collision.ts'
 import { Bucket, Kit, solidMaterial } from '../kit.ts'
 import { REFLECT_LAYER } from './build.ts'
-import { BoomSmoother, CAM_STEP, CamLead, FOOT_MIN_REACH, FootprintIndex, OVER_ROOF, TRI_CELL_M, TriGrid, TriSet, armMode, armReach, newArmHit, type ArmQuery } from './cam-clear.ts'
+import {
+  BoomSmoother,
+  CAM_GROUND_M,
+  CAM_STEP,
+  CamLead,
+  FOOT_MIN_REACH,
+  FootprintIndex,
+  OVER_ROOF,
+  TRI_CELL_M,
+  TriGrid,
+  TriSet,
+  armMode,
+  armReach,
+  newArmHit,
+  type ArmQuery,
+} from './cam-clear.ts'
+import { cameraFloorAt } from './cam-floor.ts'
 import type { MldTier } from './core/types.ts'
 import {
   GLOL_WARM_TIMEOUT_MS,
@@ -24,7 +42,8 @@ import {
   type GlolTrackFn,
 } from './life/glol-people.ts'
 import { PHOTO_BOOM, clampPhotoOrbit, type PhotoFrame, type PhotoOrbit } from './play/photo.ts'
-import { WATER_Y } from './terrain.ts'
+import { followFeet, playerMaxSpeed } from './life/gait-rules.ts'
+import { onStair } from './relief.ts'
 
 type Dir = 'f' | 'b' | 'l' | 'r'
 
@@ -68,8 +87,6 @@ const OCC_NEAR_CELL_M = 4
 const OCC_BUILD_MS = 0.6
 /** 分帧建网格每块三角数（块小，超预算不多）。 */
 const OCC_BUILD_CHUNK = 400
-/** 相机离地余量（米，离地面 / 桥面）。地形线 §7-4 的「≥ 地面 + 0.5」避台改这里与 clampCamera。 */
-const CAM_FLOOR_CLEAR = MLD_PLAYER.camRadius + 0.12
 
 /** 跟拍镜头避障统计（?verify 探针读：window.__mldCamClip()）。 */
 export interface CamClipStats {
@@ -93,6 +110,11 @@ export interface CamClipStats {
   readonly boom: number
   readonly by: number
   readonly tested: number
+  /** 相机离地形口径（地面 / 桥面 / 压顶矮墙顶 + 0.5，水面 + 0.3）的余量 + 0.5（米）：≥ 0.5 即达标（任何模式都读当前相机）。 */
+  readonly camAbove: number
+  /** 园区相机世界坐标、玩家脚底（x, 脚高, z）：走动采样看相机每帧位移 / 上下台阶脚高是否跳。 */
+  readonly cam: readonly [number, number, number]
+  readonly feet: readonly [number, number, number]
 }
 
 /** 镜头体块网格登记（远圈总表 / 近圈簇网格）。grid 只在玩家附近时建（分帧），走远 / 藏起 OCC_IDLE_S 后释放。 */
@@ -286,6 +308,8 @@ export class ParkPlayer {
   private vx = 0
   private vz = 0
   private feetY = MLD_PARK_Y
+  /** 上一帧脚下地面高（世界）：脚底同帧跟台阶 / 坡道用。 */
+  private groundY = MLD_PARK_Y
   private boom: number = MLD_PLAYER.follow
   private camDist: number = MLD_PLAYER.follow
   /** 固定机位：直到玩家动 / 转视角之前不做障碍收短（机位是实测选点，长吊臂会擦过沿途占地）。 */
@@ -375,6 +399,9 @@ export class ParkPlayer {
       boom: this.boom,
       by: this.armHit.by,
       tested: this.armHit.tested,
+      camAbove: this.camera.position.y - cameraFloorAt(this.camera.position.x, this.camera.position.z) + CAM_GROUND_M,
+      cam: [this.camera.position.x, this.camera.position.y, this.camera.position.z],
+      feet: [this.x, this.feetY, this.z],
     }
   }
 
@@ -438,6 +465,7 @@ export class ParkPlayer {
     this.shotLock = false
     this.boom = clamp(this.boom, MLD_PLAYER.followMin, MLD_PLAYER.followMax)
     this.feetY = MLD_PARK_Y + floorAt(p.x, p.z)
+    this.groundY = this.feetY
     this.camDist = this.boom
     this.glol?.snapIdle()
     this.apply(0)
@@ -663,7 +691,9 @@ export class ParkPlayer {
         if (it.t >= it.dur) this.intro = null
       }
     }
-    const max = this.running ? MLD_PLAYER.run : MLD_PLAYER.walk
+    const max = playerMaxSpeed(MLD_PLAYER.walk, MLD_PLAYER.run, this.running, this.running && onStair(this.x, this.z))
+    const x0 = this.x
+    const z0 = this.z
     const s = Math.sin(this.yaw)
     const c = Math.cos(this.yaw)
     // 相机系：forward = (−s, −c)，right = (c, −s)
@@ -720,10 +750,10 @@ export class ParkPlayer {
     }
     this.inputMag = steer
 
-    // 脚底：桥面 / 栈桥坡道平滑跟随，大落差（传送）直接落位。
+    // 脚底：台阶 / 坡道同帧跟上（不沉不浮），桥面边这类地面跳变平滑过去，大落差（传送）直接落位。
     const target = MLD_PARK_Y + floorAt(this.x, this.z)
-    if (Math.abs(target - this.feetY) > 2.5) this.feetY = target
-    else this.feetY += (target - this.feetY) * (1 - Math.exp(-14 * dt))
+    this.feetY = followFeet(this.feetY, target, this.groundY, Math.hypot(this.x - x0, this.z - z0), dt)
+    this.groundY = target
 
     // 步态：相位按走过的距离推进（约 1.45 m 一个复步），摆幅随速度。
     this.gait = (this.gait + dt * this.speed * (TAU / 1.45)) % TAU
@@ -868,14 +898,17 @@ export class ParkPlayer {
     this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0 })
   }
 
+  /** 地形口径的相机落点下限（世界高）：乘坐环绕镜头也按它抬。 */
+  cameraFloor(x: number, z: number): number {
+    return cameraFloorAt(x, z)
+  }
+
   /**
-   * 相机落点统一出口：现只做「不入地、不入水」抬高（地面 / 桥面 + CAM_FLOOR_CLEAR，水面 WATER_Y + 0.3），返回是否抬过。
-   * 地形线 §7 第 4 步的「镜头点 y ≥ 地面高 + 0.5」避台接这里：把 floor 换成地形口径、余量换成 0.5 即可，臂长 / 平滑不用动。
+   * 相机落点统一出口：抬到地形口径下限（cameraFloorAt：地面 / 桥面 / 压顶矮墙顶 + 0.5，水面 + 0.3）以上，返回是否抬过。
+   * 跟拍模式臂长已按同一口径收过（armReach → terrainReach），这里只兜底；固定机位 / 合影 / 开场运镜只走这里。
    */
   private clampCamera(p: THREE.Vector3): boolean {
-    const floor = MLD_PARK_Y + floorAt(p.x, p.z) + CAM_FLOOR_CLEAR
-    const water = isWater(p.x, p.z) ? MLD_PARK_Y + WATER_Y + 0.3 : -Infinity
-    const lifted = Math.max(floor, water)
+    const lifted = cameraFloorAt(p.x, p.z)
     if (p.y >= lifted) return false
     p.y = lifted
     return true
@@ -919,7 +952,7 @@ export class ParkPlayer {
       q.ax = this.lead.x
       q.ay = this.lead.y
       q.az = this.lead.z
-      const hit = armReach(q, this.foot, this.occ, this.armHit)
+      const hit = armReach(q, this.foot, this.occ, this.armHit, cameraFloorAt)
       this.camDist = this.smooth.step(hit.reach, hit.zones, hit.nz, dt, hit.by !== 0)
       const ms = performance.now() - t1
       const occMs = t1 - t0

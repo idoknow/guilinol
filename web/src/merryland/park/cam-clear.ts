@@ -13,6 +13,10 @@
  * 3. BoomSmoother：相机进了挡区当帧退到挡区近端（硬约束，不切进墙）；其余被挡时临界阻尼收臂（IN_S，起步零速，
  *    转镜头把柱 / 墙扫进臂中间也不一帧跳）；挡解除后先稳住 RELEASE_HOLD_S 再临界阻尼缓放；挡 / 不挡逐帧交替也不抖。
  *    另探一条「相机端 + 提前量」线（CamLead：横移速度 × LEAD_S）—— 转镜头扫进墙角 / 柱子之前就开始收。
+ * 4. 地形（terrainReach，V2-E §7-4 镜头避台）：相机中心落点下限 = CamFloor（地面 / 桥面 / 台边压顶矮墙顶 + CAM_GROUND_M，
+ *    水面 + 0.3；player.clampCamera 同一口径）。沿臂采样：落点被地形抬高的增量陡过 TERRAIN_LIFT_SLOPE（臂扫到压顶矮墙 /
+ *    桥面边 / 陡坎）或注视点到落点的视线擦地（低于地面 + SIGHT_M）就收在该处之前。匀坡 / 台阶 / 墙脚仰视贴地只抬不收。
+ *    不记挡区：抬高本身保证不入地，收放交给 BoomSmoother 平滑（不一帧跳）。
  */
 import { MLD_PLAYER, type MldObstacle } from '../contract.ts'
 
@@ -401,8 +405,8 @@ export interface ArmHit {
   readonly zones: Float64Array
   /** 有效挡区段数。 */
   nz: number
-  /** 0 不挡、1 平面占地、2 体块三角。 */
-  by: 0 | 1 | 2
+  /** 0 不挡、1 平面占地、2 体块三角、3 地形（台边矮墙 / 陡坎 / 视线擦地）。 */
+  by: 0 | 1 | 2 | 3
   /** 本次实测三角数。 */
   tested: number
 }
@@ -456,11 +460,11 @@ function exitAt(tris: TriCaster, ox: number, oy: number, oz: number, dx: number,
 }
 
 /** 镜头臂最多伸多长 + 挡区（纯函数：同输入同输出）。foot / tris 缺省 = 不查那一路。 */
-export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCaster | null, out: ArmHit = newArmHit()): ArmHit {
+export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCaster | null, out: ArmHit = newArmHit(), floor: CamFloor | null = null): ArmHit {
   const R = MLD_PLAYER.camRadius
   const boom = q.boom
   let reach = boom
-  let by: 0 | 1 | 2 = 0
+  let by: 0 | 1 | 2 | 3 = 0
   let tested = 0
   out.nz = 0
   if (foot) {
@@ -560,10 +564,175 @@ export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCast
       }
     }
   }
+  // 地形：臂中线 + 提前量线（提前量线换算回臂长）
+  if (floor) {
+    const t = terrainReach(q.lx, q.ly, q.lz, q.bx, q.by, q.bz, boom, floor, steepAt)
+    if (t < reach) {
+      reach = t
+      by = 3
+    }
+    // 陡坎（压顶矮墙 / 桥面边）挡区：相机过了坎前半个球半径就当帧退回 —— 快速倒退 / 快转时不让相机一帧被抬过矮墙
+    if (steepAt.d < Infinity) addZone(out, Math.max(MIN_REACH, steepAt.d - (0.5 * MLD_PLAYER.camRadius) / Math.max(0.3, Math.hypot(q.bx, q.bz))), Infinity)
+    if (Math.hypot(ax, ay, az) > LEAD_MIN_M) {
+      const ex = q.bx * boom + ax
+      const ey = q.by * boom + ay
+      const ez = q.bz * boom + az
+      const len = Math.hypot(ex, ey, ez)
+      if (len > 1e-6) {
+        const k = boom / len
+        const tl = terrainReach(q.lx, q.ly, q.lz, ex / len, ey / len, ez / len, len, floor) * k
+        if (tl < reach) {
+          reach = tl
+          by = 3
+        }
+      }
+    }
+  }
   out.reach = Math.min(boom, Math.max(MIN_REACH, reach))
   out.by = by
   out.tested = tested
   return out
+}
+
+// ── 地形 ────────────────────────────────────────────────────────────────
+
+/** 相机中心离地下限（米，地面 / 桥面 / 压顶矮墙顶；§7-4「镜头点 y ≥ 地面高 + 0.5」）。 */
+export const CAM_GROUND_M = 0.5
+/** 相机中心离水面下限（米，同旧版）。 */
+export const CAM_WATER_M = 0.3
+/** 沿臂每米「被地形抬高」的增量上限：匀坡 ≤ 0.85 + 仰视 0.48 都在内；压顶矮墙（0.62 落在一步 0.35 m 里）、桥面边、陡坎超过。 */
+export const TERRAIN_LIFT_SLOPE = 1.5
+/** 注视点 → 相机的视线离地面余量（米）。 */
+export const SIGHT_M = 0.1
+/** 地形收臂二分细化次数（CAM_STEP / 2^4 ≈ 2 cm）。 */
+const TERRAIN_REFINE = 4
+
+/** 地形口径的相机落点下限：(x, z) → 相机中心最低世界高（含 CAM_GROUND_M / CAM_WATER_M 余量）。 */
+export type CamFloor = (x: number, z: number) => number
+
+/**
+ * 地形允许的最远臂长：从 (ox, oy, oz) 沿单位方向 (dx, dy, dz) 外伸，相机落点 Y(d) = max(臂上高, floor)。
+ * 每 CAM_STEP 采样（探到 len + 半径），从近往远第一个不合格的采样处二分细化后截断：
+ * - 抬高增量 lift(d) − lift(上一合格点) > TERRAIN_LIFT_SLOPE × 间距 → 陡坎（压顶矮墙 / 桥面边 / 台壁）：收在坎前再留相机球半径；
+ * - 视线 (o → Y(d)) 低于更近采样处的地面 + SIGHT_M（凹形地面：台下仰看台上、矮墙挡在中间）→ 收在视线刚好擦过处。
+ * 匀坡 / 台阶（线性抬高、视线在坡面上方）、平地仰视贴地都不收。
+ * steep（可选）：陡坎处的臂长（未留半径；没有 = Infinity），armReach 拿它记挡区。
+ */
+export function terrainReach(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  len: number,
+  floor: CamFloor,
+  steep?: { d: number },
+): number {
+  if (steep) steep.d = Infinity
+  const hz = Math.max(0.3, Math.hypot(dx, dz))
+  const R = MLD_PLAYER.camRadius
+  let prevD = 0
+  let prevLift = Math.max(0, floor(ox, oz) - oy)
+  // 视线所需最小斜率：max_j (地面_j + SIGHT_M − oy) / d_j（地面_j = floor_j − CAM_GROUND_M）
+  let sig = -Infinity
+  const lift = (d: number, f: number) => Math.max(0, f - (oy + dy * d))
+  const ok = (d: number, f: number) => lift(d, f) - prevLift <= TERRAIN_LIFT_SLOPE * (d - prevD) + 1e-9 && (Math.max(f, oy + dy * d) - oy) / d >= sig - 1e-9
+  // 多探一个相机球半径（水平折算）：陡坎刚进臂尽头时就开始收，挡区前沿不会一出现就压到当前臂长前面（不一帧跳）
+  const scan = len + R / hz
+  for (let k = 1; ; k++) {
+    const d = Math.min(scan, k * CAM_STEP)
+    if (d <= prevD) return len
+    const f = floor(ox + dx * d, oz + dz * d)
+    if (!ok(d, f)) {
+      const isSteep = lift(d, f) - prevLift > TERRAIN_LIFT_SLOPE * (d - prevD)
+      let lo = prevD
+      let hi = d
+      for (let i = 0; i < TERRAIN_REFINE; i++) {
+        const m = (lo + hi) / 2
+        if (ok(m, floor(ox + dx * m, oz + dz * m))) lo = m
+        else hi = m
+      }
+      if (!isSteep) return Math.min(len, lo)
+      if (steep) steep.d = lo
+      return Math.min(len, Math.max(0, lo - R / hz))
+    }
+    const s = (f - CAM_GROUND_M + SIGHT_M - oy) / d
+    if (s > sig) sig = s
+    prevD = d
+    prevLift = lift(d, f)
+    if (d >= scan) return len
+  }
+}
+
+const steepAt = { d: Infinity }
+
+/** 压顶矮墙一段：台地边线 a → b，(nx, nz) 朝台外单位法向；ya / yb = 两端矮墙顶高（与 CamFloor 的地面同一口径，不含余量）。 */
+export interface ParapetSeg {
+  readonly a: readonly [number, number]
+  readonly b: readonly [number, number]
+  readonly nx: number
+  readonly nz: number
+  readonly ya: number
+  readonly yb: number
+}
+
+const PARAPET_CELL_M = 8
+
+/**
+ * 压顶矮墙顶高查询（相机落点口径，纯逻辑）：点落在「矮墙体（边线内 inLo…inHi）+ 外扩 pad」的条带里，返回该处矮墙顶高，否则 −Infinity。
+ * 矮墙体不进镜头三角（走驳岸网格），靠这里把相机落点抬过墙顶。
+ */
+export class ParapetIndex {
+  private readonly cells = new Map<number, number[]>()
+  private readonly segs: readonly ParapetSeg[]
+  private readonly inLo: number
+  private readonly inHi: number
+  private readonly pad: number
+  constructor(segs: readonly ParapetSeg[], inLo: number, inHi: number, pad: number) {
+    this.segs = segs
+    this.inLo = inLo
+    this.inHi = inHi
+    this.pad = pad
+    const reach = inHi + pad
+    segs.forEach((s, i) => {
+      const x0 = Math.min(s.a[0], s.b[0]) - reach
+      const x1 = Math.max(s.a[0], s.b[0]) + reach
+      const z0 = Math.min(s.a[1], s.b[1]) - reach
+      const z1 = Math.max(s.a[1], s.b[1]) + reach
+      for (let kx = Math.floor(x0 / PARAPET_CELL_M); kx <= Math.floor(x1 / PARAPET_CELL_M); kx++) {
+        for (let kz = Math.floor(z0 / PARAPET_CELL_M); kz <= Math.floor(z1 / PARAPET_CELL_M); kz++) {
+          const key = cellKey(kx, kz)
+          const list = this.cells.get(key)
+          if (list) list.push(i)
+          else this.cells.set(key, [i])
+        }
+      }
+    })
+  }
+
+  top(x: number, z: number): number {
+    const list = this.cells.get(cellKey(Math.floor(x / PARAPET_CELL_M), Math.floor(z / PARAPET_CELL_M)))
+    if (!list) return -Infinity
+    let best = -Infinity
+    for (const i of list) {
+      const s = this.segs[i]
+      const ux = s.b[0] - s.a[0]
+      const uz = s.b[1] - s.a[1]
+      const len = Math.hypot(ux, uz)
+      if (len < 1e-6) continue
+      const rx = x - s.a[0]
+      const rz = z - s.a[1]
+      const along = (rx * ux + rz * uz) / len
+      if (along < -this.pad || along > len + this.pad) continue
+      const depth = -(rx * s.nx + rz * s.nz)
+      if (depth < this.inLo - this.pad || depth > this.inHi + this.pad) continue
+      const t = Math.min(1, Math.max(0, along / len))
+      const y = s.ya + (s.yb - s.ya) * t
+      if (y > best) best = y
+    }
+    return best
+  }
 }
 
 /**
