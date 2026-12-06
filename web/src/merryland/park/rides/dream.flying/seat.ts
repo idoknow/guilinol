@@ -11,6 +11,8 @@
  */
 import * as THREE from 'three'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
+import flow from './flow.ts'
 
 /** 飞椅几何（rides.ts flyingTower 同名常量的镜像，改那边要同步这里）。 */
 export const FLY_N = 16
@@ -29,6 +31,20 @@ const WALK_MPS = 2.6
 const MIN_DUR_S = 0.9
 const MAX_DUR_S = 5
 const ARC_STEP = 0.2
+/**
+ * 离座环形走道半径：比上座走道 FLY_AISLE_R 往里收 0.3 m（底座鼓 4.2 + 半身 0.2 之外）——
+ * 出口闸南侧那段迷宫隔栏东端正压在 r 4.75 上，走 4.75 会擦过去。
+ */
+export const FLY_UNSEAT_R = 4.45
+/**
+ * 站台盒西沿往里 1.3 m（世界 x，flow.ts stationBox 无旋转）：座前点在这条线以西 = 落在上客道 / 上客闸栏（伸进台内到 x 110.67）/
+ * 出口栏一带，不绕座前、直接径向回离座走道。
+ */
+const WEST_IN_X = (flow.stationBox?.x ?? 116.5) - (flow.stationBox?.hw ?? 6.6) + 1.3
+/** 停在出口闸口的飞椅（眼位离出口通道起点 ≤ 这么远）：起身直接走进出口（再绕走道会贴着出口闸机箱走）。 */
+const NEAR_EXIT_M = 1.5
+/** 出口通道起点（世界 xz）：镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
+export const FLY_UNSEAT_EXIT: readonly [number, number] = [110.0104, -45.0569]
 
 export interface FlySeatRef {
   /** 飞椅下标 0..15（rides.ts swingM 的 i）。 */
@@ -64,7 +80,7 @@ const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
  */
 export function flyBoardLocal(lx: number, lz: number, front: readonly [number, number]): [number, number, number][] {
   const sy = FLY_DECK + STAND_EYE_M
-  const out: [number, number, number][] = [[lx, STAND_EYE_M, lz]]
+  const out: [number, number, number][] = [[lx, sy, lz]]
   const a0 = Math.atan2(lz, lx)
   const a1 = Math.atan2(front[1], front[0])
   const R = FLY_AISLE_R
@@ -89,6 +105,17 @@ interface Walk {
 }
 
 const smooth = (u: number) => u * u * (3 - 2 * u)
+
+interface FlyBound {
+  readonly P: THREE.Matrix4
+  readonly inv: THREE.Matrix4
+  readonly swing: SwingMatrix
+  readonly refs: ReadonlyMap<number, FlySeatRef>
+  readonly nearest: (t: number) => number
+  lastT: number
+}
+/** 最近一次片区登记（片区每档只登记一次）。 */
+let bound: FlyBound | null = null
 
 /**
  * 片区登记用。place = 塔 place 矩阵（p.k.m，塔局部 → 园区 root 局部）；swing = 挂点矩阵；load = 上座点世界 xz（null = 不走位，直接贴座）。
@@ -152,7 +179,10 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     return { path, cum, len, t0: t, dur, lastT: t }
   }
 
+  const state: FlyBound = { P, inv, swing, refs, nearest, lastT: NaN }
+  bound = state
   return (t, seat, fwd, ctx) => {
+    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
     // 新一趟（进 seating，或这个 slot 久未出现）重新就近分座
@@ -191,4 +221,65 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     else fwd.copy(liveF)
     return true
   }
+}
+
+/**
+ * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：停稳飞椅眼位 → 座前点 → 4.45 m 离座走道 → 短弧到出口方位 → 出口通道起点（台面上）。
+ * 未绑定或停稳时刻无效时返回 null，交框架按旧行为直线过渡。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function flyingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const { P, inv, swing, refs, nearest } = bound
+  const ref = refs.get(slot) ?? flySeatFor(nearest(tt), slot)
+  const sm = new THREE.Matrix4()
+  const tmp = new THREE.Matrix4()
+  swing(tt, ref.i, sm, tmp)
+  const s = flySeatLocal(ref)
+  const wm = sm.clone().premultiply(P)
+  const p0 = new THREE.Vector3(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(wm)
+  // 座前点：挂点局部 (±0.33, −CH, −0.8) → 塔局部（同 build()）
+  const front = new THREE.Vector3(ref.side * SEAT_X, -FLY_CH, -FRONT_M).applyMatrix4(sm)
+  const exitL = new THREE.Vector3(FLY_UNSEAT_EXIT[0], 0, FLY_UNSEAT_EXIT[1]).applyMatrix4(inv)
+
+  const out: UnseatPt[] = []
+  const v = new THREE.Vector3()
+  const push = (x: number, z: number, h: number) => {
+    const prev = out[out.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    out.push([x, z, Math.max(0, h)])
+  }
+  const pushLocal = (lx: number, lz: number, h: number) => {
+    v.set(lx, 0, lz).applyMatrix4(P)
+    push(v.x, v.z, h)
+  }
+
+  push(p0.x, p0.z, FLY_DECK)
+  if (Math.hypot(p0.x - FLY_UNSEAT_EXIT[0], p0.z - FLY_UNSEAT_EXIT[1]) <= NEAR_EXIT_M) {
+    push(FLY_UNSEAT_EXIT[0], FLY_UNSEAT_EXIT[1], FLY_DECK)
+    return out
+  }
+  // 座前点落在西沿带（停在西沿的飞椅悬在上客道 / 闸栏 / 出口栏上方）：不绕座前，直接径向回离座走道
+  v.set(front.x, 0, front.z).applyMatrix4(P)
+  let aF: number
+  if (v.x >= WEST_IN_X) {
+    pushLocal(front.x, front.z, FLY_DECK)
+    aF = Math.atan2(front.z, front.x)
+  } else {
+    const e = new THREE.Vector3(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(sm)
+    aF = Math.atan2(e.z, e.x)
+  }
+  const aE = Math.atan2(exitL.z, exitL.x)
+  const R = FLY_UNSEAT_R
+  pushLocal(Math.cos(aF) * R, Math.sin(aF) * R, FLY_DECK)
+  const da = wrapPi(aE - aF)
+  const n = Math.max(1, Math.ceil(Math.abs(da) / ARC_STEP))
+  for (let j = 1; j <= n; j++) {
+    const a = aF + (da * j) / n
+    pushLocal(Math.cos(a) * R, Math.sin(a) * R, FLY_DECK)
+  }
+  push(FLY_UNSEAT_EXIT[0], FLY_UNSEAT_EXIT[1], FLY_DECK)
+  return out
 }

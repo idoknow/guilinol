@@ -54,7 +54,7 @@
 3. `boardIn` 胶囊的圆头（STRIP_HALF 1.2）让右侧栏横过走道。
 4. H → E 走道在 (161.8–162, 76.7–77) 横穿出口通道栏；走道离园路沿只有 0.78–1.02 m。
 5. 迷宫连接道贴路沿经过出口台阶前，出口线与上客走道交叉。
-6. 下座（unseating）是座位 → exitPath[0] (164, 78.9) 直线插值，不读座位函数：离站台沿只高 ≈ 0.24 m 擦过。建议 `SeatCtx` 加 `'unseating'` 阶段或 cfg 加 `unseatPath`。
+6. ~~下座（unseating）是座位 → exitPath[0] (164, 78.9) 直线插值，不读座位函数：离站台沿只高 ≈ 0.24 m 擦过。建议 `SeatCtx` 加 `'unseating'` 阶段或 cfg 加 `unseatPath`。~~ V2 已做，见下。
 
 修法（三选一或组合）：
 
@@ -65,3 +65,11 @@
 回归：静态 extra 补过山车支柱圆。补丁草稿（未应用）：`/Users/pan-work/z-rubbish/mld-pacific-coaster/enc-patch/`。
 
 其他：可坐座位桌面 5 / 移动 4，同批超出人数会叠座（座表取模）；要满载得改 `coaster.ts` 假人摆位（片区本体）。
+
+## V2 上下客框架（12-06）
+
+| 项 | 文件 | 说明 |
+| --- | --- | --- |
+| 离座走线 | `seat.ts` `coasterUnseatPath` | 世界系：P0 停站座位眼位（`h = DECK_Y − groundHeight`，≥ 0）→ P1 `(sx, 86.9)` 跨回站台沿（甲板高）→ P2 `(sx, 84.9)` 站台横走线（甲板高）→ P3 `(164, 84.9)` 往东至出口台阶口（甲板高）→ P4 `(164, 83.95)` 台阶顶（甲板高）→ P5 `(164, 79.4)` 下台阶到地（`h = 0`）→ E0 `(164, 78.9)` 出口通道起点（`h = 0`） |
+| E0 常量与接线 | `seat.ts` / `index.ts` | `COASTER_UNSEAT_EXIT = flow.unload`（`[164, 78.9]`，镜像围合 `exitPath[0]`）；`index.ts` 挂 `flow: { ...flow, unseatPath: coasterUnseatPath }` |
+| 单测 | `unseat.test.mjs` | 工厂未调返回 `null`；桌面 8 节（16 座）与移动 5 节（10 座）停站 `t = 1` 全过 `checkUnseat`（站台外沿带、真障碍表、玩家与 NPC 同线）、P1–P4 在站台盒内、P4→P5 沿 `x = 164`、P5/E0 高度 0、确定性 |

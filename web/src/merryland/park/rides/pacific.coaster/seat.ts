@@ -11,6 +11,7 @@
 import * as THREE from 'three'
 import { COASTER_CYCLE, COASTER_DWELL } from '../../life/ride-phase.ts'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import { COASTER_STATION_Y } from '../../lands/pacific/coaster-course.ts'
 import flow from './flow.ts'
@@ -31,6 +32,12 @@ const DECK_WALK_Z = 84.9
 const DECK_EDGE_Z = 86.9
 /** 上客点（flow.load 缺省时 = 台阶脚前）。 */
 const LOAD: readonly [number, number] = flow.load ?? [155.4, 79.1]
+/** 出口台阶（lands/pacific/coaster.ts drawStation 出口口 x 163.1–164.9、宽 1.6，台阶顶 z 83.95、台阶脚 z 79.4）。 */
+const EXIT_STAIR_X = 164
+const EXIT_STAIR_TOP_Z = 83.95
+const EXIT_STAIR_FOOT_Z = 79.4
+/** 下客通道起点世界 xz：取 flow.unload（镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红）。 */
+export const COASTER_UNSEAT_EXIT: readonly [number, number] | null = flow.unload ?? null
 /** 走位限速与最短时长。 */
 const WALK_MPS = 2.4
 const MIN_DUR_S = 0.9
@@ -85,6 +92,16 @@ export function boardPath(seat: THREE.Vector3, rSeat: THREE.Vector3, outer: bool
 
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
+interface CoasterBound {
+  readonly pose: PoseFn
+  readonly list: readonly SeatRef[]
+  readonly eye: V3
+  lastT: number
+}
+
+/** 最近一次 coasterSeat 登记的实例（片区每档只登记一次）。 */
+let bound: CoasterBound | null = null
+
 /** 片区登记用：pose = 片区部件姿态（0 = 机车，1… = 客车），eye / look = 部件局部眼位与视线（外侧座，x 取绝对值按座翻号）。 */
 export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, look: V3): SeatFn {
   const list = seatList(cars)
@@ -132,7 +149,11 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     dur = Math.max(MIN_DUR_S, len / 4.5, Math.min(len / WALK_MPS, dwellLeft(t) - 0.5))
   }
 
+  const state: CoasterBound = { pose, list, eye: [eye[0], eye[1], eye[2]], lastT: NaN }
+  bound = state
+
   return (t, seat, fwd, ctx) => {
+    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const ref = seatFor(list, ctx?.slot ?? 0)
     at(ref, t, live, liveF)
@@ -170,4 +191,42 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     seat.y -= CAM_LIFT * smooth(w)
     return true
   }
+}
+
+const deckH = (x: number, z: number): number => Math.max(0, DECK_Y - groundHeight(x, z))
+
+/**
+ * V2 离座走线：停站座位 → 站台沿 → 站台横走线 → 出口台阶口 → 台阶顶 → 台阶脚 → 出口通道起点。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function coasterUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const e0 = COASTER_UNSEAT_EXIT
+  if (!e0) return null
+  const { pose, list, eye } = bound
+  const ref = seatFor(list, slot)
+  const m = new THREE.Matrix4()
+  pose(tt, 1 + ref.car, m)
+  const eyeW = new THREE.Vector3(ref.e * Math.abs(eye[0]), eye[1], eye[2]).applyMatrix4(m)
+  const sx = eyeW.x
+  const mid: readonly (readonly [number, number, number])[] = [
+    [eyeW.x, eyeW.z, deckH(eyeW.x, eyeW.z)],
+    [sx, DECK_EDGE_Z, deckH(sx, DECK_EDGE_Z)],
+    [sx, DECK_WALK_Z, deckH(sx, DECK_WALK_Z)],
+    [EXIT_STAIR_X, DECK_WALK_Z, deckH(EXIT_STAIR_X, DECK_WALK_Z)],
+    [EXIT_STAIR_X, EXIT_STAIR_TOP_Z, deckH(EXIT_STAIR_X, EXIT_STAIR_TOP_Z)],
+    [EXIT_STAIR_X, EXIT_STAIR_FOOT_Z, 0],
+  ]
+  const end: readonly [number, number, number] = [e0[0], e0[1], 0]
+  const out: (readonly [number, number, number])[] = []
+  for (const p of mid) {
+    const prev = out[out.length - 1]
+    if (!prev || Math.hypot(p[0] - prev[0], p[1] - prev[1]) >= 1e-3) out.push(p)
+  }
+  const prev = out[out.length - 1]
+  if (!prev || Math.hypot(end[0] - prev[0], end[1] - prev[1]) >= 1e-3) out.push(end)
+  else if (out.length > 1) out[out.length - 1] = end
+  return out
 }

@@ -13,7 +13,7 @@ import type { AttractionSpec, CrowdSim } from './core/types.ts'
 import type { BigRideId, RideLayer } from './life/rides.ts'
 import type { SeatFn } from './life/seats.ts'
 import type { RideFlowConfig } from './mods/host.ts'
-import { createRider, FLOW_BIG, FLOW_BLEND_MPS, projectOn, makeTrack, rideDuration, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
+import { createRider, FLOW_BIG, flowGeoExtra, projectOn, makeTrack, rideDuration, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from './play/ride-flow.ts'
 import { rideMoving } from './life/ride-phase.ts'
 import type { FlowPlayerMoving } from './life/sim.ts'
 import type { ParkPlayer } from './player.ts'
@@ -26,9 +26,6 @@ const NEAR_M = 3.5
 const STAND_EYE_M = 1.6
 /** 骨骼座位点到眼位。 */
 const BONE_EYE_M = 1.0
-/** 落座过渡时长上下限（同 play/ride-flow.ts BLEND_MIN_S / BLEND_MAX_S；单测钉住两边一致）。 */
-const SEAT_BLEND_MIN_S = 0.8
-const SEAT_BLEND_MAX_S = 5
 /** 摆动类：朝外看。 */
 const FACE_OUT = new Set<BigRideId>(['pirateShip', 'bungee', 'screamSwing'])
 
@@ -70,6 +67,12 @@ const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
 
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
+  // V2 上下客几何（下座走线 / 甲板高）：按项目配置登记，sim 的 NPC rider 经 withFlowGeo 读同一份
+  // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）
+  for (const p of list) {
+    if (p.cfg.unseatPath || p.cfg.loadY !== undefined) flowGeoExtra.set(p.spec.id, { unseatPath: p.cfg.unseatPath, loadY: p.cfg.loadY })
+    else flowGeoExtra.delete(p.spec.id)
+  }
   const tracks = new Map(list.map(p => [p.spec.id, makeTrack([...p.geo.queue].reverse())]))
   const cam: RideCamera = createRideCamera(o.camera, o.player)
   let cur: FlowProject | null = null
@@ -88,10 +91,10 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
   /** 上一步落座过渡已走完（seating 段位姿到座位），报给 sim。 */
   let settled = false
   /**
-   * 本次落座过渡时长：上座那一刻同 ride-flow blendTime（站位到座位直线距离 / FLOW_BLEND_MPS，夹在上下限里）。
+   * 本次落座过渡时长：上座那一刻取 rider.seatS（ride-flow 同一个 blendS，含 V2 甲板落座）。
    * 按时长判坐稳（不按位姿离座位多近：smoothstep 收尾很平，远座位高帧率下会提前几帧「到位」）。
    */
-  let seatS = SEAT_BLEND_MIN_S
+  let seatS = 0.8
 
   /** 座位：cfg.seat → 片区登记座位 → 大设施骨骼 → 解析圆环（转圈类兜底）。写 seatV（眼位）与 fwdV。 */
   function readSeat(p: FlowProject, ctx: SeatCtx): void {
@@ -114,7 +117,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     seatV.set(s.x + Math.cos(w) * R, groundHeight(s.x, s.z) + 2.3, s.z + Math.sin(w) * R)
   }
 
-  const env: RiderEnv & { moving: boolean | null } = {
+  const env: RiderEnv & { moving: boolean | null; now: number } = {
     seat(out: Pose, ctx: SeatCtx) {
       if (!cur) return false
       readSeat(cur, ctx)
@@ -126,6 +129,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     },
     moving: null,
     ground: (x, z) => floorAt(x, z) + STAND_EYE_M,
+    now: 0,
   }
 
   function findNear(): FlowProject | null {
@@ -159,22 +163,24 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     const slot = o.sim.joinQueue?.(p.spec.id)
     if (slot === undefined || slot < 0) return false
     cur = p
-    rider = createRider(p.geo, {
+    const r = createRider(withFlowGeo(p.geo, p.spec.id), {
       rideS: rideDuration(p.spec.cycleS),
-      onEvent: (ev, _st, pose) => {
+      onEvent: ev => {
         if (ev === 'seat') {
-          // 上座那一刻 seatV = 刚读的座位（env.seat），pose = 起点（ride-flow 同一对点算 blendS）
-          const d = Math.hypot(seatV.x - pose.x, seatV.y - pose.y, seatV.z - pose.z) / FLOW_BLEND_MPS
-          seatS = Math.min(SEAT_BLEND_MAX_S, Math.max(SEAT_BLEND_MIN_S, d))
+          seatS = r.seatS
           fresh = true
           o.player.concealed = true
-          cam.enter(p.cfg.camera ?? {})
+          const c = p.cfg.camera
+          // 环绕首选角：离座走线 / 台面段（standY 有限）= 人的走向（镜头吊在身后看他沿台沿走），其余 = 项目 orbitYaw（没配 = 无偏好，同改前）
+          const { orbitYaw: fn, ...rest } = c ?? {}
+          cam.enter({ ...rest, orbitYaw: () => (Number.isFinite(r.standY) ? r.pose.yaw : fn ? fn(r.slot, clock) : null) })
         } else if (ev === 'platform') {
           o.player.concealed = false
           cam.exit()
         }
       },
     })
+    rider = r
     const pose = { x: o.player.x, y: floorAt(o.player.x, o.player.z) + STAND_EYE_M, z: o.player.z, yaw: Math.atan2(-Math.sin(o.player.heading), -Math.cos(o.player.heading)) }
     rider.join(pose, slot)
     info = { ahead: slot, eta: 0 }
@@ -217,6 +223,7 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
       }
       const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
       env.moving = big ? rideMoving(big, clock) : (boardSim.flowPlayerMoving?.(cur.spec.id, rider, settled, clock) ?? null)
+      env.now = clock
       rider.step(dt, env)
       const st = rider.stage
       if (st === 'idle') {
@@ -239,7 +246,9 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
         if (st === 'unseating') fwdV.set(0, 0, 0)
         if (fwdV.lengthSq() < 1e-8) fwdV.subVectors(eyeV, prevSeat)
         prevSeat.copy(eyeV)
-        cam.frame(dt, eyeV, fwdV)
+        // 离座段：脚下台面 = 站姿眼位 − 站姿眼高（env.ground 已加 STAND_EYE_M），镜头不低于它 + 余量
+        const stand = rider.standY
+        cam.frame(dt, eyeV, fwdV, Number.isFinite(stand) ? stand - STAND_EYE_M : undefined)
       }
     },
     hud() {

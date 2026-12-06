@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
 
 /** 座架参数（rides.ts 同名常量的镜像）。 */
 export const HTL_DECK = 0.6
@@ -26,6 +27,12 @@ const MAX_DUR_S = 4.5
 /** 侧座外侧走道（离塔心）与前沿走道 z。 */
 const AISLE = 3.15
 const FRONT_Z = 3.05
+/** 左前出站台阶离座节点（塔局部 xz）：台内 → 台沿 → 两级台阶下。 */
+const STAIR_TOP: readonly [number, number] = [-3.2, 3.2]
+const STAIR_EDGE: readonly [number, number] = [-3.39, 3.39]
+const STAIR_FOOT: readonly [number, number] = [-3.85, 3.85]
+/** 出口通道起点（世界 xz）：镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
+export const HTL_UNSEAT_EXIT: readonly [number, number] = [214.4766, -24.4461]
 
 export interface HtlSeatRef {
   /** 0 = 前排（朝 +z），−1 = 左侧（朝 −x），1 = 右侧（朝 +x）。 */
@@ -46,7 +53,8 @@ export function htlSeatList(): HtlSeatRef[] {
 }
 
 /** slot 超出座数：取模复用（capacity 16 = 座数，正常不会发生）。 */
-export const htlSeatFor = (list: readonly HtlSeatRef[], slot: number): HtlSeatRef => list[((slot % list.length) + list.length) % list.length]
+/** 座位号先取整再回绕（整数座位号与原式逐位一致；非整数不再取到 undefined）。 */
+export const htlSeatFor = (list: readonly HtlSeatRef[], slot: number): HtlSeatRef => list[((Math.floor(slot) % list.length) + list.length) % list.length]
 
 /**
  * 座位眼位 + 视线（塔局部系，座架未升起时）。
@@ -63,7 +71,7 @@ export function htlSeatLocal(r: HtlSeatRef, desk = true): { eye: [number, number
 /** 上座走位折线（塔局部系，站姿眼位）：上座点 → 前沿 → （侧座）外侧走道 → 本座正前。 */
 export function htlBoardLocal(lx: number, lz: number, r: HtlSeatRef): [number, number, number][] {
   const sy = HTL_DECK + STAND_EYE_M
-  const out: [number, number, number][] = [[lx, STAND_EYE_M, lz]]
+  const out: [number, number, number][] = [[lx, sy, lz]]
   if (r.side === 0) {
     const x = HTL_XS[r.i]
     out.push([x, sy, FRONT_Z])
@@ -88,6 +96,16 @@ interface Walk {
 }
 
 const smooth = (u: number) => u * u * (3 - 2 * u)
+
+interface HtlBound {
+  readonly rest: THREE.Matrix4
+  readonly lift: (t: number, out: THREE.Matrix4) => void
+  readonly desk: boolean
+  readonly list: readonly HtlSeatRef[]
+  lastT: number
+}
+/** 最近一次片区登记（片区每档只登记一次）。 */
+let bound: HtlBound | null = null
 
 /**
  * 片区登记用。rest = 塔 place 矩阵（rideStatic 骨原点），lift = 座架升降 pose；load = 上座点世界 xz（null = 不走位，直接贴座）。
@@ -137,7 +155,10 @@ export function htlSeat(
     return { path, cum, len, t0: t, dur, lastT: t }
   }
 
+  const state: HtlBound = { rest: r0, lift, desk, list, lastT: NaN }
+  bound = state
   return (t, seat, fwd, ctx) => {
+    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
     const ref = htlSeatFor(list, slot)
@@ -169,4 +190,58 @@ export function htlSeat(
     else fwd.copy(liveF)
     return true
   }
+}
+
+/**
+ * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：停稳座位眼位 → 绕开 U 框角柱与右前栏 → 左前出站台阶下台 → 出口通道起点。
+ * 未绑定或停稳时刻无效时返回 null，交框架按旧行为直线过渡。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function htlUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  if (!bound) return null
+  const tt = t ?? bound.lastT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const { rest, lift, desk, list } = bound
+  const ref = htlSeatFor(list, slot)
+  const s = htlSeatLocal(ref, desk)
+  const m = new THREE.Matrix4()
+  lift(tt, m)
+  m.premultiply(rest)
+  const p0 = new THREE.Vector3(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(m)
+
+  const out: UnseatPt[] = []
+  const v = new THREE.Vector3()
+  const push = (x: number, z: number, h: number) => {
+    const prev = out[out.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    out.push([x, z, Math.max(0, h)])
+  }
+  const pushLocal = (lx: number, lz: number, h: number) => {
+    v.set(lx, 0, lz).applyMatrix4(rest)
+    push(v.x, v.z, h)
+  }
+
+  push(p0.x, p0.z, HTL_DECK)
+  if (ref.side === 0) {
+    const x = HTL_XS[ref.i]
+    pushLocal(x, SEAT_D + 0.45, HTL_DECK)
+    pushLocal(x, FRONT_Z, HTL_DECK)
+  } else if (ref.side < 0) {
+    const z = -ref.side * HTL_ZS[ref.i]
+    pushLocal(-(SEAT_D + 0.45), z, HTL_DECK)
+    pushLocal(-AISLE, z, HTL_DECK)
+    pushLocal(-AISLE, 2.6, HTL_DECK)
+  } else {
+    const z = -ref.side * HTL_ZS[ref.i]
+    pushLocal(SEAT_D + 0.45, z, HTL_DECK)
+    pushLocal(AISLE, z, HTL_DECK)
+    pushLocal(AISLE, 2.2, HTL_DECK)
+    // 绕开 U 框角柱，并离站台右前上客走道栏 ≥ 0.35 m
+    pushLocal(2.6, 2.85, HTL_DECK)
+  }
+  pushLocal(STAIR_TOP[0], STAIR_TOP[1], HTL_DECK)
+  pushLocal(STAIR_EDGE[0], STAIR_EDGE[1], HTL_DECK)
+  pushLocal(STAIR_FOOT[0], STAIR_FOOT[1], 0)
+  push(HTL_UNSEAT_EXIT[0], HTL_UNSEAT_EXIT[1], 0)
+  return out
 }

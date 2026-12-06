@@ -11,6 +11,7 @@
 import * as THREE from 'three'
 import { JOURNEY_CYCLE, journeyCart } from '../../life/ride-phase.ts'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 
@@ -32,9 +33,15 @@ const SETTLE_S = 0.6
 const EYE_M = 1.6
 /** 入口门（假立面右门，局部 x −1.0）门外 / 门内、走道 z（车道 z 2.4 与内壳 3.6 之间）。 */
 const DOOR_X = -1.0
+/** 出口门（假立面左门，镜像 lands/west/rides.ts 进 / 出两门 x）。 */
+const EXIT_DOOR_X = -8.2
 const DOOR_OUT_Z = 4.6
 const DOOR_IN_Z = 3.2
 const AISLE_Z = 3.22
+/** 车斗底高（米，离地；镜像 lands/west/rides.ts JOURNEY_TRACK_Y）。 */
+const CART_FLOOR_H = 0.3
+/** 镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
+export const JOURNEY_UNSEAT_EXIT: readonly [number, number] = [241.2034, -8.8316]
 const WALK_MPS = 2.4
 const MIN_DUR_S = 1.2
 const LOOK_M = 1.4
@@ -122,6 +129,8 @@ export interface JourneyTrain {
 }
 
 let bound: JourneyTrain | null = null
+/** 最近一次读座时钟（bindJourney 时重置为 NaN；片区每档只登记一次）。 */
+let seatT = Number.NaN
 /** 片区建造时绑定的编组（插件画拖车要用；没建梦幻旅程 = null）。 */
 export const journeyTrain = (): JourneyTrain | null => bound
 
@@ -209,6 +218,7 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
     if (stage === 'landed') path = null
     lastStage = stage
     lastT = t
+    if (bound === train) seatT = t
     seatAt(car, k, t, live, liveF)
     const tau = path ? (t - t0) / dur : 1
     if (!path || tau >= 1) {
@@ -231,7 +241,7 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
     return true
   }
 
-  bound = {
+  const train: JourneyTrain = {
     site: m,
     track,
     run,
@@ -239,5 +249,47 @@ export function bindJourney(site: THREE.Matrix4, pts: readonly V3[]): JourneyTra
     moving: t => leadS(run, t, L) !== PARK_S,
     seat,
   }
-  return bound
+  bound = train
+  seatT = Number.NaN
+  return train
+}
+
+/**
+ * 离座走线：停稳座位 → 跨出车斗到走道 → 沿走道至出口门内 → 出门 → 出口通道起点。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function journeyUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  const tr = bound
+  if (!tr) return null
+  const tt = t ?? seatT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const { car, k } = seatOf(slot)
+  const cm = new THREE.Matrix4()
+  tr.carLocal(car, tt, cm)
+  const e = CART_EYES[k]
+  const loc = new THREE.Vector3(e[0], e[1], e[2]).applyMatrix4(cm)
+  const lx = loc.x
+  const w = loc.clone().applyMatrix4(tr.site)
+  const pts: [number, number, number][] = []
+  const push = (x: number, z: number, h: number) => {
+    const hh = Math.max(0, h)
+    const prev = pts[pts.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    pts.push([x, z, hh])
+  }
+  const pushSite = (x: number, z: number, h: number) => {
+    w.set(x, 0, z).applyMatrix4(tr.site)
+    push(w.x, w.z, h)
+  }
+  push(w.x, w.z, CART_FLOOR_H)
+  pushSite(lx, AISLE_Z, 0)
+  pushSite(EXIT_DOOR_X, AISLE_Z, 0)
+  pushSite(EXIT_DOOR_X, DOOR_OUT_Z, 0)
+  const prev = pts[pts.length - 1]
+  if (prev && Math.hypot(JOURNEY_UNSEAT_EXIT[0] - prev[0], JOURNEY_UNSEAT_EXIT[1] - prev[1]) < 1e-3) {
+    prev[0] = JOURNEY_UNSEAT_EXIT[0]
+    prev[1] = JOURNEY_UNSEAT_EXIT[1]
+    prev[2] = 0
+  } else pts.push([JOURNEY_UNSEAT_EXIT[0], JOURNEY_UNSEAT_EXIT[1], 0])
+  return pts
 }

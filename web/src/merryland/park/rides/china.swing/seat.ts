@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three'
 import type { SeatCtx, SeatFn } from '../../life/seats.ts'
+import type { UnseatPt } from '../../play/ride-flow.ts'
 import { SWING_RIG } from '../../lands/china/spec.ts'
 import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame, type SwingLayout } from './kin.ts'
 
@@ -16,6 +17,8 @@ type XZ = readonly [number, number]
 
 /** 台面外环走道半径（外圈吊椅 5.6 m 外、台沿 7.9 m 内）。 */
 export const SWING_AISLE_R = 6.8
+/** 镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
+export const SWING_UNSEAT_EXIT: readonly [number, number] = [177.5135, 125.7441]
 const STAND_EYE_M = 1.6
 const FRONT_M = 0.75
 const WALK_MPS = 2.6
@@ -69,6 +72,18 @@ const smooth = (u: number) => u * u * (3 - 2 * u)
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** 方位角（局部 atan2(x, z)）+ 半径 → 局部点。 */
 const polar = (a: number, r: number, y: number) => new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r)
+
+interface SwingBound {
+  readonly origin: { readonly x: number; readonly y: number; readonly z: number }
+  readonly lay: SwingLayout
+  readonly pr: number
+  readonly plat: number
+  readonly loadL: XZ | null
+  readonly refs: Map<number, SwingSeatRef>
+  lastT: number
+}
+/** 片区每档只登记一次；多次调用以最后一次生效。 */
+let bound: SwingBound | null = null
 
 export function swingSeat(o: SwingSeatOpts): SeatFn {
   const { origin, lay } = o
@@ -152,8 +167,20 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
   }
   const toRoot = (v: THREE.Vector3) => v.set(v.x + origin.x, v.y + origin.y, v.z + origin.z)
 
+  const state: SwingBound = {
+    origin: { x: origin.x, y: origin.y, z: origin.z },
+    lay: { nOut: lay.nOut, nIn: lay.nIn },
+    pr: o.pr,
+    plat: o.plat,
+    loadL: loadL ? [loadL.x, loadL.z] : null,
+    refs,
+    lastT: Number.NaN,
+  }
+  bound = state
+
   return (t, seat, fwd, ctx) => {
     if (nChairs <= 0) return false
+    state.lastT = t
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
     // 新一趟（进 seating，或这个 slot 久未出现）重新就近分座
@@ -194,4 +221,78 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
     toRoot(seat)
     return true
   }
+}
+
+function nearestChair(
+  fr: ReturnType<typeof newSwingFrame>,
+  lay: SwingLayout,
+  loadL: XZ | null,
+  from: number,
+  to: number,
+  mat: THREE.Matrix4,
+): number {
+  if (!loadL) return from
+  let best = from
+  let bd = Infinity
+  for (let i = from; i < to; i++) {
+    chairMatrix(fr, i, lay, mat)
+    const d = Math.hypot(mat.elements[12] - loadL[0], mat.elements[14] - loadL[1])
+    if (d < bd) {
+      bd = d
+      best = i
+    }
+  }
+  return best
+}
+
+/**
+ * 离座走线：停稳座位 → 椅前 → 外环走道弧绕至出口方位 → 出口两级踏步 → 出口栅口。
+ * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
+ */
+export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] | null {
+  const b = bound
+  if (!b) return null
+  const tt = t ?? b.lastT
+  if (!Number.isFinite(slot) || !Number.isFinite(tt)) return null
+  const { origin, lay, pr } = b
+  const nChairs = lay.nOut + lay.nIn
+  if (nChairs <= 0) return null
+  const fr = swingFrame(tt, newSwingFrame())
+  const mat = new THREE.Matrix4()
+  const ref = b.refs.get(slot) ?? swingSeatFor(
+    lay,
+    nearestChair(fr, lay, b.loadL, 0, lay.nOut, mat),
+    nearestChair(fr, lay, b.loadL, lay.nOut, nChairs, mat),
+    slot,
+  )
+  chairMatrix(fr, ref.i, lay, mat)
+  const eye = new THREE.Vector3(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(mat)
+  const front = new THREE.Vector3(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(mat)
+  const hPlat = Math.max(0, b.plat)
+  const pts: [number, number, number][] = []
+  const push = (x: number, z: number, h: number) => {
+    const hh = Math.max(0, h)
+    const prev = pts[pts.length - 1]
+    if (prev && Math.hypot(x - prev[0], z - prev[1]) < 1e-3) return
+    pts.push([x, z, hh])
+  }
+  push(eye.x + origin.x, eye.z + origin.z, hPlat)
+  push(front.x + origin.x, front.z + origin.z, hPlat)
+  const aF = Math.atan2(front.x, front.z)
+  const aE = Math.atan2(SWING_UNSEAT_EXIT[0] - origin.x, SWING_UNSEAT_EXIT[1] - origin.z)
+  const da = wrapPi(aE - aF)
+  const n = Math.max(1, Math.ceil(Math.abs(da) / ARC_STEP))
+  for (let j = 0; j <= n; j++) {
+    const a = aF + (da * j) / n
+    push(Math.sin(a) * SWING_AISLE_R + origin.x, Math.cos(a) * SWING_AISLE_R + origin.z, hPlat)
+  }
+  push(Math.sin(aE) * (pr - 0.4) + origin.x, Math.cos(aE) * (pr - 0.4) + origin.z, hPlat)
+  push(Math.sin(aE) * (pr + 0.5) + origin.x, Math.cos(aE) * (pr + 0.5) + origin.z, 0)
+  const prev = pts[pts.length - 1]
+  if (prev && Math.hypot(SWING_UNSEAT_EXIT[0] - prev[0], SWING_UNSEAT_EXIT[1] - prev[1]) < 1e-3) {
+    prev[0] = SWING_UNSEAT_EXIT[0]
+    prev[1] = SWING_UNSEAT_EXIT[1]
+    prev[2] = 0
+  } else pts.push([SWING_UNSEAT_EXIT[0], SWING_UNSEAT_EXIT[1], 0])
+  return pts
 }

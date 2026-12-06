@@ -29,8 +29,25 @@ export interface RideFlowConfig {
   readonly exit?: XZ
   /** 座位（覆盖片区 registerSeat 登记的）；第 4 参 ctx 见 SeatFn。 */
   readonly seat?: SeatFn
-  /** 乘坐相机：mode 缺省 first（第一人称，鼠标 / 触屏自由看，R 回正，C 切 orbit）；eyeY 座位眼高补偿（米）；orbitM 环绕半径。 */
-  readonly camera?: { readonly mode?: 'first' | 'orbit'; readonly eyeY?: number; readonly orbitM?: number }
+  /**
+   * 离座走位（V2 上下客框架 12-06）：本 slot 从座位走到出口通道的折线（世界 xz，可带第 3 分量 = 离地脚高 m）。
+   * 离座先原地起身（≤ 0.6 s）再按步行速度沿折线走，末点自动接 exitPath[0]；null / 缺省 = 旧的直线缓到下客点。玩家与 NPC 同一条。
+   * t = 此刻乘坐时钟（停站时刻，同座位回调的 t），按它现算座位；缺省 = 项目自记的最近一次读座时刻。
+   */
+  readonly unseatPath?: (slot: number, t?: number) => readonly (XZ | readonly [number, number, number])[] | null
+  /** 站台台面高（米，离地）：上客闸尾段平滑上坡（≤ 1:3）、上座点站在台面、离座在台面起身再下坡。缺省 0 = 平地。 */
+  readonly loadY?: number
+  /**
+   * 乘坐相机：mode 缺省 first（第一人称，鼠标 / 触屏自由看，R 回正，C 切 orbit）；eyeY 座位眼高补偿（米）；orbitM 环绕半径；
+   * orbitYaw(slot, t) = 环绕首选吊臂角（rad，同 player.yaw：相机在座位眼位的 (sin yaw, cos yaw) 方向），切到环绕 / R 回正时落到它，
+   * 乘坐中被拖开后松手一会儿缓回（不锁死）；null = 座位后方。
+   */
+  readonly camera?: {
+    readonly mode?: 'first' | 'orbit'
+    readonly eyeY?: number
+    readonly orbitM?: number
+    readonly orbitYaw?: (slot: number, t: number) => number | null
+  }
 }
 
 /** 玩家此刻在哪个流程项目、哪一段（idle = 不在流程里）；slot = 本班次座位号。 */

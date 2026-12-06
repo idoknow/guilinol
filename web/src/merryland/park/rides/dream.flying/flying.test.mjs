@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import { flyingAngle, flyingLift, flyingTilt } from '../../life/ride-phase.ts'
-import { FLY_AISLE_R, FLY_CH, FLY_N, flySeatFor, flySeatLocal, flyingSeat } from './seat.ts'
+import { FLY_AISLE_R, FLY_CH, FLY_DECK, FLY_N, flySeatFor, flySeatLocal, flyingSeat } from './seat.ts'
 import flow from './flow.ts'
 
 // rides.ts flyingTower 的 swingM 镜像（HUB0 7.75、TRAV 60.25、PIV 5.9）
@@ -44,7 +44,7 @@ test('上座走位：从上座点站姿出发，绕环形走道走到座位，�
       assert.ok(fn(t, seat, fwd, { stage: 'seating', rideT: 0, slot }))
       if (first) {
         assert.ok(Math.hypot(seat.x - flow.load[0], seat.z - flow.load[1]) < 0.05, `slot ${slot} 起点不在上座点`)
-        assert.ok(Math.abs(seat.y - 1.6) < 0.05)
+        assert.ok(Math.abs(seat.y - (FLY_DECK + 1.6)) < 0.05)
         first = false
       } else maxStep = Math.max(maxStep, seat.distanceTo(prev))
       minR = Math.min(minR, Math.hypot(seat.x - TOWER[0], seat.z - TOWER[1]))

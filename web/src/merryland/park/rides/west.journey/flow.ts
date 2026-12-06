@@ -11,7 +11,7 @@ import type { RideFlowConfig } from '../../mods/host.ts'
 
 const flow: RideFlowConfig = {
   load: [239.61, -17.04],
-  camera: { mode: 'first', eyeY: 0, orbitM: 4 },
+  camera: { mode: 'first', eyeY: 0, orbitM: 3.2 },
 }
 
 export default flow

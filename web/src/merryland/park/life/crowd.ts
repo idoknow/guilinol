@@ -38,11 +38,13 @@ import { sceneLook, type SceneRider } from './seats.ts'
  * 免得转起来的大摆 / 海盗船上离得近的人降成中圈色块。满借：桌面 8 × 440 ≈ 3.5k △、移动 4 × 210 ≈ 0.8k △。
  * crew（V2 seatx）：玩家坐着时，同班同舱 / 近旁乘客最多几位先发近模（画舫一舱 7 位 + 邻舱近旁）；他们占的是行人的名额，
  * 近模总数不超过以前（≤ max(名额, crew) ≤ near），三角形 / DC 不加。
+ * seatR（V2 上下客收三角）：座上乘客（非 crew）画近模的半径，比行人 nearR 小 —— 远处车上的人身子大半被车 / 座舱挡住，
+ * 圈外降成中圈色块（≈ 32 △）；秋千 / 木马入流程后同屏多出的远处乘客（机位 9 桌面 +1.8k △）靠它收回。
  */
-export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number; crew: number }>> = {
-  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8, crew: 16 },
+export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; nearR: number; midR: number; blob: boolean; seatX: number; crew: number; seatR: number }>> = {
+  desktop: { near: 96, mid: 150, nearR: 60, midR: 190, blob: true, seatX: 8, crew: 16, seatR: 30 },
   // R1b-5b：移动档近圈 40 → 34（≈ −0.9k △；中圈色块便宜，保 80 撑「人多」）
-  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4, crew: 12 },
+  mobile: { near: 34, mid: 80, nearR: 42, midR: 130, blob: false, seatX: 4, crew: 12, seatR: 24 },
 }
 
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
@@ -480,6 +482,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let drawScaleWant = 1
   let peak = false
   let nearR2 = cfg.nearR * cfg.nearR
+  /** 座上乘客近模半径²（≤ 行人近圈，压力下随近圈一起收）。 */
+  let seatR2 = Math.min(nearR2, cfg.seatR * cfg.seatR)
   const applyScale = (k: number) => {
     capNear = peak ? Math.min(PEAK_NEAR, Math.round(cfg.near * k)) : Math.round(cfg.near * k)
     // 中圈色块 ≈ 32 △ / 人：压力下只收一点（满压 87.5%），近圈降级下来的人照样有位置，不凭空消失
@@ -489,8 +493,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     // 高模档同口径：峰值档整档关，压力下按比例收
     capHd = peak ? 0 : Math.round(glol.nearMax * k)
     // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
-    const r = cfg.nearR * (0.7 + 0.3 * k)
+    const f = 0.7 + 0.3 * k
+    const r = cfg.nearR * f
+    const sr = cfg.seatR * f
     nearR2 = r * r
+    seatR2 = Math.min(nearR2, sr * sr)
   }
   let glolActive = false
   const focus: [number, number] = [0, 0]
@@ -659,7 +666,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       const wx = x - view.x
       const wz = z - view.z
       const walk = seatCtx.pose === 'walk'
-      if ((crew || wx * wx + wz * wz <= nearR2) && seatNear(crew)) {
+      // 走位（进场 / 散场）按行人近圈：下车走到地面就是行人，同一半径免得在 seatR 外换模一跳
+      if ((crew || wx * wx + wz * wz <= (walk ? nearR2 : seatR2)) && seatNear(crew)) {
         gaitAmp[i] = walk ? 0.42 : 0
         if (walk) gaitPh[i] = (gaitPh[i] + (d * TAU * 1.6) / (1.35 * s)) % TAU
         writeNearInstance(i, look, x, y, z, seatYaw[i], 0, 0)
@@ -687,7 +695,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     if (!onCamera(seatEye.x, seatEye.y - (0.5 + BODY_Y) * s, seatEye.z, s)) return NaN
     const ex = seatEye.x - view.x
     const ez = seatEye.z - view.z
-    if ((crew || ex * ex + ez * ez <= nearR2) && seatNear(crew)) {
+    if ((crew || ex * ex + ez * ez <= seatR2) && seatNear(crew)) {
       nN++
       if (bakedOn) {
         let r = baked[tplOfLook[look]]

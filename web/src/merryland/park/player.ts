@@ -30,6 +30,7 @@ import {
   armMode,
   armReach,
   newArmHit,
+  type ArmHit,
   type ArmQuery,
 } from './cam-clear.ts'
 import { cameraFloorAt } from './cam-floor.ts'
@@ -976,6 +977,14 @@ export class ParkPlayer {
   /** 地形口径的相机落点下限（世界高）：乘坐环绕镜头也按它抬。 */
   cameraFloor(x: number, z: number): number {
     return cameraFloorAt(x, z)
+  }
+
+  /**
+   * 乘坐环绕镜头避壳（ride-camera）：同跟拍一套体块三角（站台棚 / 挑檐 / 立面 / 城门，近圈簇网格跟着 puppet 位置建），
+   * 不查平面占地（座位 / 起身点本就在项目占地里，一查就收成贴脸）；walk = 离座走线上（人是行人）再加地形口径收臂。
+   */
+  rideArm(q: ArmQuery, out: ArmHit, walk: boolean): ArmHit {
+    return armReach(q, null, this.occ, out, walk ? cameraFloorAt : null)
   }
 
   /**
