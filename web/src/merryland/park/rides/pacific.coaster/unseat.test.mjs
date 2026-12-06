@@ -130,13 +130,38 @@ test('unseatPath(slot, t)：按宿主时钟现算，不靠渲染侧陈旧读座'
   assert.deepEqual(coasterUnseatPath(slot, t0), ref)
 })
 
+function assertFiniteCoasterPath(path, label) {
+  assert.ok(Array.isArray(path) && path.length >= 2 && path.length <= 32, `${label} 折线点数异常: ${path?.length}`)
+  for (let i = 0; i < path.length; i++) {
+    const p = path[i]
+    assert.ok(Array.isArray(p) && p.length >= 2, `${label} 点 #${i} 格式异常`)
+    const h = p.length > 2 ? p[2] : 0
+    assert.ok(
+      Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(h) && h >= 0,
+      `${label} 点 #${i} 坐标或高度非法: ${String(p)}`,
+    )
+  }
+}
+
 function assertNullOrFiniteCoasterPath(path, label) {
   if (path === null) return
-  assert.ok(Array.isArray(path) && path.length >= 2 && path.length <= 32, `${label} 折线点数异常: ${path?.length}`)
-  for (const p of path) {
-    assert.ok(Array.isArray(p) && p.length >= 2, `${label} 点格式异常`)
-    const h = p.length > 2 ? p[2] : 0
-    assert.ok(Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(h) && h >= 0, `${label} 点坐标或高度非法: ${String(p)}`)
+  assertFiniteCoasterPath(path, label)
+}
+
+function assertPathClose(actual, expected, eps, label) {
+  assert.equal(actual.length, expected.length, `${label} 折线点数不一致: ${actual.length} !== ${expected.length}`)
+  for (let i = 0; i < expected.length; i++) {
+    const a = actual[i]
+    const e = expected[i]
+    const ah = a.length > 2 ? a[2] : 0
+    const eh = e.length > 2 ? e[2] : 0
+    const dx = Math.abs(a[0] - e[0])
+    const dz = Math.abs(a[1] - e[1])
+    const dh = Math.abs(ah - eh)
+    assert.ok(
+      dx <= eps && dz <= eps && dh <= eps,
+      `${label} 点 #${i} 偏差超限: Δ=(${dx}, ${dz}, ${dh}) > ${eps}`,
+    )
   }
 }
 
@@ -164,7 +189,7 @@ test('破浪过山车 unseatPath 退化时刻：非有限时刻返回 null，0 �
   }
 })
 
-test('破浪过山车 unseatPath 越界座位号：双档下负值、总座数、1e9 与小数均不抛错且返回 null 或有限折线', async () => {
+test('破浪过山车 unseatPath 越界座位号：双档下非有限返回 null，有限越界按取整取模回绕且与对应整数座逐点一致', async () => {
   const THREE = await import('three')
   const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
   const { coasterSeat, coasterUnseatPath } = await import('./seat.ts')
@@ -177,15 +202,23 @@ test('破浪过山车 unseatPath 越界座位号：双档下负值、总座数�
     const fwd = new THREE.Vector3()
     assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
 
+    for (const badSlot of [NaN, Infinity, -Infinity]) {
+      assert.equal(coasterUnseatPath(badSlot, tStop), null, `cars=${cars} slot=${badSlot} 应返回 null`)
+    }
+
     const total = cars * 2
     for (const slot of [-1, total, 1e9, 2.5]) {
       const path = coasterUnseatPath(slot, tStop)
-      assertNullOrFiniteCoasterPath(path, `cars=${cars} slot=${slot}`)
+      const wrapped = ((Math.floor(slot) % total) + total) % total
+      const expected = coasterUnseatPath(wrapped, tStop)
+      assertFiniteCoasterPath(path, `cars=${cars} slot=${slot}`)
+      assertFiniteCoasterPath(expected, `cars=${cars} wrapped=${wrapped}`)
+      assert.deepEqual(path, expected, `cars=${cars} slot=${slot} 应回绕到整数座 ${wrapped}`)
     }
   }
 })
 
-test('破浪过山车 unseatPath 多周期停稳：双档连续三个周期同相位全座结果确定、点数有界且末点落在出口', async () => {
+test('破浪过山车 unseatPath 多周期停稳：双档连续三周期同相位全座确定、跨周期逐点一致、全点有限且末点落在出口', async () => {
   const THREE = await import('three')
   const { COASTER_CYCLE } = await import('../../life/ride-phase.ts')
   const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
@@ -202,15 +235,16 @@ test('破浪过山车 unseatPath 多周期停稳：双档连续三个周期同�
     assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot: 0 }), true)
 
     const total = cars * 2
-    for (const t of times) {
+    const basePaths = new Array(total)
+    for (let k = 0; k < times.length; k++) {
+      const t = times[k]
       for (let slot = 0; slot < total; slot++) {
         const p1 = coasterUnseatPath(slot, t)
         const p2 = coasterUnseatPath(slot, t)
-        assert.ok(Array.isArray(p1) && p1.length >= 2 && p1.length <= 32, `cars=${cars} t=${t} slot=${slot} 折线点数异常`)
+        assertFiniteCoasterPath(p1, `cars=${cars} t=${t} slot=${slot}`)
         assert.deepEqual(p1, p2, `cars=${cars} t=${t} slot=${slot} 两次调用结果不一致`)
-        const first = p1[0]
-        const h0 = first.length > 2 ? first[2] : 0
-        assert.ok(Number.isFinite(first[0]) && Number.isFinite(first[1]) && Number.isFinite(h0) && h0 >= 0, `cars=${cars} t=${t} slot=${slot} 首点非有限`)
+        if (k === 0) basePaths[slot] = p1
+        else assertPathClose(p1, basePaths[slot], 1e-6, `cars=${cars} k=${k} t=${t} slot=${slot}`)
         if (COASTER_UNSEAT_EXIT) {
           const last = p1[p1.length - 1]
           assert.ok(Math.hypot(last[0] - COASTER_UNSEAT_EXIT[0], last[1] - COASTER_UNSEAT_EXIT[1]) <= 1e-3, `cars=${cars} t=${t} slot=${slot} 末点偏离出口`)

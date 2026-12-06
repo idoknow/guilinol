@@ -106,6 +106,21 @@ function assertBoundedPathOrNull(path, label) {
   }
 }
 
+function assertPathNear(actual, expected, eps, label) {
+  assert.ok(Array.isArray(actual) && Array.isArray(expected), `${label} 折线类型异常`)
+  assert.equal(actual.length, expected.length, `${label} 点数不一致: ${actual.length} vs ${expected.length}`)
+  for (let i = 0; i < expected.length; i++) {
+    const a = actual[i]
+    const b = expected[i]
+    const ha = a.length > 2 ? a[2] : 0
+    const hb = b.length > 2 ? b[2] : 0
+    assert.ok(
+      Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps && Math.abs(ha - hb) <= eps,
+      `${label} 点 ${i} 偏差超限: [${a[0]}, ${a[1]}, ${ha}] vs [${b[0]}, ${b[1]}, ${hb}]`,
+    )
+  }
+}
+
 test('退化时刻：非有限 t 返回 null，零与超大有限 t 有界快速返回', () => {
   const seat = new THREE.Vector3()
   const fwd = new THREE.Vector3()
@@ -124,31 +139,51 @@ test('退化时刻：非有限 t 返回 null，零与超大有限 t 有界快速
   }
 })
 
-test('越界与非整数座位号不抛异常且返回 null 或有限折线', () => {
+test('越界、非整数与非有限座位号：非有限返回 null，有限越界按 24 座取整回绕一致', () => {
   bindJourney(SITE, TRACK)
   const total = JOURNEY_CARS * CART_SEATS
+
+  for (const slot of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    assert.equal(journeyUnseatPath(slot, 1), null, `slot=${slot} 应返回 null`)
+  }
+
   for (const slot of [-1, total, 1e9, 2.5]) {
     const path = journeyUnseatPath(slot, 1)
+    assert.ok(path !== null, `slot=${slot} 不应返回 null`)
     assertBoundedPathOrNull(path, `slot=${slot}`)
+    const wrapped = ((Math.floor(slot) % total) + total) % total
+    const expected = journeyUnseatPath(wrapped, 1)
+    assert.ok(expected !== null, `wrapped=${wrapped} 不应返回 null`)
+    assertPathNear(path, expected, 1e-6, `slot=${slot} 与回绕座 ${wrapped}`)
   }
 })
 
-test('多周期同相位停稳时刻全座走线确定、有界且落至出口起点', () => {
-  bindJourney(SITE, TRACK)
+test('多周期同相位停稳时刻全座走线确定、跨周期一致、全点有限有界且落至出口起点', () => {
+  const tr = bindJourney(SITE, TRACK)
   const total = JOURNEY_CARS * CART_SEATS
   const tStop = 1
   const times = [tStop, tStop + JOURNEY_CYCLE.cycle, tStop + JOURNEY_CYCLE.cycle * 2]
+
+  // 说明：west.journey 按单趟发车表 run 运转（非宿主时钟周期自动循环），发车前（t <= start + dep）与
+  // 回站后（t >= start + end，end = RIDE_S - 1.2 = 38.8 < JOURNEY_CYCLE.cycle = 60）均停在 PARK_S；
+  // 先在 tStop + 20 触发一趟真实运转（确认期间确在移动而非静置常值），再比对跨 JOURNEY_CYCLE.cycle 回站停稳时刻与基准 tStop 逐点一致。
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  assert.equal(tr.seat(tStop + 20, seat, fwd, { stage: 'ride', rideT: 20, slot: 0 }), true)
+  assert.equal(tr.moving(tStop), false, '发车前基准时刻应停站')
+  assert.equal(tr.moving(tStop + 20), true, '发车后行程中应处于运转')
+
+  const basePaths = new Map()
   for (const t of times) {
+    assert.equal(tr.moving(t), false, `t=${t} 应处于停站状态`)
     for (let slot = 0; slot < total; slot++) {
       const p1 = journeyUnseatPath(slot, t)
       const p2 = journeyUnseatPath(slot, t)
-      assert.ok(Array.isArray(p1) && p1.length > 0 && p1.length <= 32, `t=${t} slot=${slot} 点数异常`)
+      assert.ok(p1 !== null, `t=${t} slot=${slot} 不应返回 null`)
+      assertBoundedPathOrNull(p1, `t=${t} slot=${slot}`)
       assert.deepEqual(p2, p1, `t=${t} slot=${slot} 两次结果不一致`)
-      const h0 = p1[0].length > 2 ? p1[0][2] : 0
-      assert.ok(
-        Number.isFinite(p1[0][0]) && Number.isFinite(p1[0][1]) && Number.isFinite(h0),
-        `t=${t} slot=${slot} 首点非有限`,
-      )
+      if (t === tStop) basePaths.set(slot, p1)
+      else assertPathNear(p1, basePaths.get(slot), 1e-6, `t=${t} slot=${slot} 与基准 t=${tStop}`)
       const last = p1[p1.length - 1]
       assert.ok(
         Math.hypot(last[0] - JOURNEY_UNSEAT_EXIT[0], last[1] - JOURNEY_UNSEAT_EXIT[1]) <= 1e-3,

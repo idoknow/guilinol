@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
+import { htlLift } from '../../life/ride-phase.ts'
 import { checkUnseat, samplePath } from '../../play/unseat-check.mjs'
 import flow from './flow.ts'
 import { HTL_DECK, HTL_UNSEAT_EXIT, htlSeat, htlUnseatPath } from './seat.ts'
@@ -12,6 +13,14 @@ const LIFT_STOP = (_t, m) => m.makeTranslation(0, 0, 0)
 const SLOTS = Array.from({ length: 16 }, (_, i) => i)
 const DECKS = [{ kind: 'circle', x: 208.3, z: -27.9, r: 4.8 }]
 const CROSS = [{ label: 'flow:west.htl', zone: { kind: 'circle', x: 213.5, z: -24.85, r: 1.1 } }]
+
+// 轰天雷真实升降周期为 30 s（life/ride-phase.ts 的 HTL_CYCLE 未导出，下文用 htlLift 周期断言锁住）
+const HTL_CYCLE_S = 30
+// 停稳段取周期尾 c = 25（HTL_END = 19.5，25..30 s 间 htlLift 恒为 0）
+const HTL_STOP_C = 25
+// LIFT_H 取正常数 40 只为让 t 真正进入 htlLift(t) 相位计算，而非用常值桩忽略 t
+const LIFT_H = 40
+const LIFT_REAL = (t, m) => m.makeTranslation(0, htlLift(t) * LIFT_H, 0)
 
 test('未绑定前返回 null，且 flow.loadY 与 HTL_DECK 互锁', () => {
   assert.equal(htlUnseatPath(0), null)
@@ -102,11 +111,24 @@ function assertFinitePathOrNull(p, label) {
   }
 }
 
-test('退化时刻：非有限时刻返回 null，0 与 1e9 有界返回且单次耗时 < 50 ms', () => {
+function assertPathsClose(a, b, tol, label) {
+  assert.ok(Array.isArray(a) && Array.isArray(b), `${label} 应为折线数组`)
+  assert.equal(a.length, b.length, `${label} 点数不同: ${a.length} !== ${b.length}`)
+  for (let i = 0; i < a.length; i++) {
+    const ha = a[i].length > 2 ? a[i][2] : 0
+    const hb = b[i].length > 2 ? b[i][2] : 0
+    assert.ok(
+      Math.abs(a[i][0] - b[i][0]) <= tol && Math.abs(a[i][1] - b[i][1]) <= tol && Math.abs(ha - hb) <= tol,
+      `${label} 点 ${i} 偏离超过 ${tol}`,
+    )
+  }
+}
+
+test('退化时刻：非有限时刻返回 null，0 与 1e9 走真时钟有界返回且单次耗时 < 50 ms', () => {
   const v = new THREE.Vector3()
   const f = new THREE.Vector3()
-  const fn = htlSeat(REST, LIFT_STOP, true, flow.load)
-  assert.ok(fn(0, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
+  const fn = htlSeat(REST, LIFT_REAL, true, flow.load)
+  assert.ok(fn(HTL_STOP_C, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
 
   for (const t of [NaN, Infinity, -Infinity]) {
     assert.equal(htlUnseatPath(0, t), null, `t=${t} 应返回 null`)
@@ -123,43 +145,59 @@ test('退化时刻：非有限时刻返回 null，0 与 1e9 有界返回且单�
   }
 })
 
-test('越界座位号：-1、总数、1e9、2.5 不抛异常且返回 null 或有限折线', () => {
+test('越界座位号：非有限返回 null，有限越界按取整回绕与对应整数座一致', () => {
   const v = new THREE.Vector3()
   const f = new THREE.Vector3()
-  const fn = htlSeat(REST, LIFT_STOP, true, flow.load)
-  assert.ok(fn(0, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
+  const fn = htlSeat(REST, LIFT_REAL, true, flow.load)
+  assert.ok(fn(HTL_STOP_C, v, f, { stage: 'landed', rideT: 9, slot: 0 }))
 
+  for (const slot of [NaN, Infinity, -Infinity]) {
+    assert.equal(htlUnseatPath(slot, HTL_STOP_C), null, `slot=${slot} 应返回 null`)
+  }
   for (const slot of [-1, SLOTS.length, 1e9, 2.5]) {
     let p
     assert.doesNotThrow(() => {
-      p = htlUnseatPath(slot, 0)
+      p = htlUnseatPath(slot, HTL_STOP_C)
     }, `slot=${slot} 不应抛异常`)
+    assert.ok(p !== null, `slot=${slot} 应返回有效折线`)
     assertFinitePathOrNull(p, `htl slot=${slot}`)
+    const norm = ((Math.floor(slot) % SLOTS.length) + SLOTS.length) % SLOTS.length
+    assert.deepEqual(p, htlUnseatPath(norm, HTL_STOP_C), `slot=${slot} 应与回绕座 ${norm} 逐点一致`)
   }
 })
 
-test('多个停稳时刻全座确定：基准及后续两周期同相位两次调用逐点一致且有界', () => {
+test('多个停稳时刻全座确定：真时钟 30 s 周期跨周期同相位一致、全点有限且有界', () => {
   const v = new THREE.Vector3()
   const f = new THREE.Vector3()
-  // 现有用例以 tStop = 0 与常值停稳矩阵 LIFT_STOP 建模（无显式周期常量），按固定周期步长取后续 2 个同相位停稳时刻
-  const HTL_PERIOD_S = 60
-  const stops = [0, HTL_PERIOD_S, HTL_PERIOD_S * 2]
+  // 锁住 ride-phase.ts 未导出的 HTL_CYCLE = 30（选用二进制精确时刻避免取模浮点舍入）
+  assert.equal(htlLift(2.75), 1, '悬停段 htlLift 应为 1')
+  assert.equal(htlLift(HTL_STOP_C), 0, '停稳段 htlLift 应为 0')
+  for (const c of [0.5, 1.5, 2.75, 4, 6, 16, HTL_STOP_C]) {
+    assert.equal(htlLift(c + HTL_CYCLE_S), htlLift(c), `c=${c} 处 htlLift 应以 30 s 为周期`)
+    assert.equal(htlLift(c + HTL_CYCLE_S * 2), htlLift(c), `c=${c} 处 htlLift 隔两周期应一致`)
+  }
+
+  const stops = [HTL_STOP_C, HTL_STOP_C + HTL_CYCLE_S, HTL_STOP_C + HTL_CYCLE_S * 2]
 
   for (const desk of [true, false]) {
-    for (const tStop of stops) {
-      const fn = htlSeat(REST, LIFT_STOP, desk, flow.load)
+    const baseBySlot = new Array(SLOTS.length)
+    for (let k = 0; k < stops.length; k++) {
+      const tStop = stops[k]
+      const fn = htlSeat(REST, LIFT_REAL, desk, flow.load)
       for (const slot of SLOTS) {
         assert.ok(fn(tStop, v, f, { stage: 'landed', rideT: 9, slot }))
         const p1 = htlUnseatPath(slot, tStop)
         const p2 = htlUnseatPath(slot, tStop)
-        assert.ok(Array.isArray(p1) && p1.length >= 1 && p1.length <= 32, `desk=${desk} t=${tStop} slot=${slot} 点数越界`)
+        assert.ok(p1 !== null, `desk=${desk} t=${tStop} slot=${slot} 不应为 null`)
+        assertFinitePathOrNull(p1, `desk=${desk} t=${tStop} slot=${slot}`)
         assert.deepEqual(p2, p1, `desk=${desk} t=${tStop} slot=${slot} 非确定`)
-        assert.ok(Number.isFinite(p1[0][0]) && Number.isFinite(p1[0][1]), `desk=${desk} t=${tStop} slot=${slot} 首点非有限`)
         const last = p1[p1.length - 1]
         assert.ok(
           Math.hypot(last[0] - HTL_UNSEAT_EXIT[0], last[1] - HTL_UNSEAT_EXIT[1]) <= 1e-3,
           `desk=${desk} t=${tStop} slot=${slot} 末点偏离 HTL_UNSEAT_EXIT`,
         )
+        if (k === 0) baseBySlot[slot] = p1
+        else assertPathsClose(p1, baseBySlot[slot], 1e-6, `desk=${desk} slot=${slot} 周期 +${k}`)
       }
     }
   }
