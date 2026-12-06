@@ -1692,11 +1692,14 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       throw error
     }
   }
+  // Timed camera moves from play modules (summit flight), run by the camera system below.
+  let cameraShot:{step:(dt:number)=>boolean;cancel?:()=>void}|undefined
   const host:Host={scene,camera,renderer,manifest,stream,peaks,clock,walker:()=>walker,walkTo,draw,refreshMode:showMode,
     captureView:async()=>(await import('./play/feedback-view')).capture(host),
     lastView:async()=>(await import('./play/feedback-view')).currentView(host,'saved'),
     setView:async(view)=>(await import('./play/feedback-view')).setView(host,view),
-    fly:takeFlight,get cinema(){return cinema},set cinema(on){cinema=on}}
+    fly:takeFlight,get cinema(){return cinema},set cinema(on){cinema=on},
+    cameraShot(step,cancel){const prev=cameraShot;cameraShot={step,cancel};prev?.cancel?.()}}
   cinemaHooks.set=on=>{cinema=on}
   cinemaHost={scene,camera,renderer,stream,clock,manifest,walker:()=>walker,
     ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
@@ -1856,6 +1859,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   let frameNow=0
   const gameLoop=createGameLoop({
+    // Keyboard, touch stick and vehicle pad, sampled once per frame before the player reads them.
+    input:{beginFrame(){safeWalkerTick(()=>walker!.frame.input())}},
     player:{
       beginFrame(dt,alpha,steps){stepMsBefore=readWorldStepMs();safeWalkerTick(()=>walker!.frame.begin(dt,alpha,steps,presentWalkerCamera))},
       fixedUpdate(){safeWalkerTick(()=>walker!.frame.control())},
@@ -1922,7 +1927,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       if(trafficFrame)trafficTick?.presentNpcs(dt)
       if(outdoorFrame)dutyOfficers.update(Math.min(.1,dt))
     }},
-    camera:{update(dt){if(cinemaRig)cinemaRig.frame(dt);else if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
+    camera:{update(dt){if(cinemaRig)cinemaRig.frame(dt);else if(cameraShot){const shot=cameraShot;if(!shot.step(dt)&&cameraShot===shot)cameraShot=undefined}else if(cameraSolve)cameraSolve();else if(outdoorFrame&&!switching&&!walker?.active){controls(dt);clampOpening()}}},
     stream:{update(){
       if(!frame||switching||!outdoorFrame)return
       const target=cinemaRig?.focus??heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
@@ -1960,8 +1965,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const systemFrame=createSystemFrame()
   const systemPanel=params.has('debug')&&!params.has('verify')?mountSystemPanel():undefined
-  let lastMainMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
-  Object.assign(window,{__glolPerf:{systems:()=>({render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
+  let lastMainMs=0,lastInputMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
+  Object.assign(window,{__glolPerf:{systems:()=>({input:lastInputMs,render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
 
   playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
   function animate(now:number){
@@ -2036,6 +2041,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       uploads=0
     }
     if(elapsed>0&&!document.hidden){
+      lastInputMs=gameLoop.systemMs('input')
       lastRenderMs=gameLoop.systemMs('render')
       lastTrafficMs=gameLoop.systemMs('traffic')
       lastNpcMs=outdoorFrame?gameLoop.systemMs('npc'):0
@@ -2047,8 +2053,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       lastUiMs=gameLoop.systemMs('ui')
       lastPlayerMs=Math.max(0,gameLoop.systemMs('player')+gameLoop.systemMs('physics')-walkerPhysicsMs)
       lastMainMs=performance.now()-start
-      // perf-budget §4: same order as systemFields; input is not registered yet and reports 0.
-      systemFrame[1]=lastPlayerMs;systemFrame[2]=lastPhysicsMs;systemFrame[3]=lastTrafficMs;systemFrame[4]=lastGameplayMs;systemFrame[5]=lastNpcMs
+      // perf-budget §4: same order as systemFields.
+      systemFrame[0]=lastInputMs;systemFrame[1]=lastPlayerMs;systemFrame[2]=lastPhysicsMs;systemFrame[3]=lastTrafficMs;systemFrame[4]=lastGameplayMs;systemFrame[5]=lastNpcMs
       systemFrame[6]=lastCameraMs;systemFrame[7]=lastStreamMs;systemFrame[8]=lastEnvMs;systemFrame[9]=lastRenderMs;systemFrame[10]=lastUiMs;systemFrame[11]=lastMainMs
       systemPanel?.(systemFrame)
     }

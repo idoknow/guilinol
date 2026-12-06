@@ -18,7 +18,7 @@
 | firstFrame / playable | 首帧提交、角色或相机可操作且附近目标瓦片均已加入场景的时间，距导航起点 ms |
 | resource | 分类 manifest、chunk、landmark、basis、other。count 为请求数、bytes 为传输字节总和、cache 为 transferSize 等于 0 的比例、p50/p95 为批内请求耗时 ms。能读到响应头时按 cfCache 单列 |
 | window | 10 秒窗口的 fps、frameP95（ms）、longFrames（大于 50 ms）、calls、triangles、geometries、textures、chunks、heap（字节） |
-| systems | 与 window 同一个 10 秒窗口：input、player、physics、traffic、gameplay、npc、camera、stream、env、render、ui、main 十二个系统各自每帧 CPU 耗时的 p95（ms，保留 1 位小数），定义见 `docs/perf-budget.md` §4。只统计可见、帧间隔大于零的正常帧；input 尚未注册，固定为 0。客户端单独成批上报，旧后端只拒收这一批 |
+| systems | 与 window 同一个 10 秒窗口：input、player、physics、traffic、gameplay、npc、camera、stream、env、render、ui、main 十二个系统各自每帧 CPU 耗时的 p95（ms，保留 1 位小数），定义见 `docs/perf-budget.md` §4。只统计可见、帧间隔大于零的正常帧；input 只在步行控制激活时采样，飞行、室内和载具接管时为 0。客户端单独成批上报，旧后端只拒收这一批 |
 | chunk / teleport / switch / mapOpen / api | 请求至瓦片加入场景、传送、切换模式、地图首次绘制、API 资源请求耗时 ms。api 标记 login、feedback 或 other |
 | error / contextLost | JS 错误或未处理的拒绝、WebGL context 丢失事件数 |
 | mode / grid | walk、drive、fly、map、menu；地图投影的 x、z 各除以 250 m 向下取整，拼为两个整数。chunk 使用瓦片位置 |

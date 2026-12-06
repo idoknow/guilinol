@@ -286,7 +286,7 @@ export function play(host:Host) {
       <h2>${spot.name}</h2><p class="card-sub">${spot.sub}</p><p class="card-intro">${spot.intro}</p>
       <p class="card-best"><span>最佳时段</span><b>${spot.best.label}</b><button data-act="hour">换到此时</button></p>
       <div class="card-actions"><button data-act="aim">取景</button>${getPlayMode()==='tour'&&spot.summit?'<button data-act="summit">登顶</button>':''}<button data-act="photo">拍照</button></div>`
-    card.hidden = false; requestAnimationFrame(()=>card.classList.add('show'))
+    card.hidden = false; void card.offsetWidth; card.classList.add('show')  // reflow so the transition starts from hidden
     registerPageUI(card)
     card.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeCard
     for(const b of Array.from(card.querySelectorAll<HTMLButtonElement>('[data-act]'))) b.onclick = ()=>act(spot,b.dataset.act!)
@@ -307,10 +307,11 @@ export function play(host:Host) {
     const camera = host.camera, from = camera.position.clone(), q0 = camera.quaternion.clone()
     const probe = camera.clone(); probe.position.copy(eye); probe.lookAt(target); const q1 = probe.quaternion.clone()
     host.cinema = true; const start = performance.now()
-    await new Promise<void>(resolve=>{const step = ()=>{if(getPlayMode()==='solo'){resolve();return}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
+    // Driven by the main loop's camera system, not a private rAF (docs/game-loop.md).
+    await new Promise<void>(resolve=>host.cameraShot(()=>{if(getPlayMode()==='solo'){resolve();return false}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
       camera.position.lerpVectors(from,eye,k); camera.position.y += Math.sin(Math.PI*k)*Math.min(160,from.distanceTo(eye)*.25)
       camera.quaternion.slerpQuaternions(q0,q1,k)
-      if(t<1) requestAnimationFrame(step); else resolve()}; step()})
+      if(t<1) return true; resolve(); return false},resolve))
     camera.rotation.setFromQuaternion(camera.quaternion,'YXZ'); host.cinema = false
   }
   async function climb(spot:Spot) {
@@ -345,7 +346,7 @@ export function play(host:Host) {
         <div><h3>${s.name}</h3><p>${s.sub}${badge}</p></div>${claimBtn}${commerce?'':`<button data-id="${s.id}">前往</button>`}</li>`
       }).join('')}</ol>
       <div class="book-docks" role="group" aria-label="水边开船直达" ${commerce?'hidden':''}><div>${waterDocks.map(d=>`<button data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div></div>`
-    sheet.hidden = false; requestAnimationFrame(()=>sheet.classList.add('show'))
+    sheet.hidden = false; void sheet.offsetWidth; sheet.classList.add('show')
     sheet.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeBook
     for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('[data-claim]'))) b.onclick = ()=>{
       const sp = spots.find(s=>s.id===b.dataset.claim)

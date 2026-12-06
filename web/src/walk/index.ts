@@ -4526,6 +4526,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       return {corner:(north-tile.z)/4*65+(west-tile.x)/4,water:data.water,bed:data.underlay,ground:index=>heights.getY(index)}
     },(...args:Parameters<typeof sim.coveredWater>)=>guarded('walk:coveredWater',()=>sim.coveredWater(...args),false)),
     frame:{
+      /** `input` system: sample held movement input once per frame, before `begin` (docs/game-loop.md). */
+      input:()=>active?input.sample():undefined,
       begin:(dt:number,alpha:number,steps:number,presentCamera?:CameraPass)=>sim.guardTrap('walk:tick',()=>physicsFrame.begin(tickWalk(dt,steps,alpha,presentCamera)),undefined),
       control:()=>sim.guardTrap('walk:tick',physicsFrame.control,undefined),
       physics:()=>sim.guardTrap('walk:tick',physicsFrame.physics,undefined),
