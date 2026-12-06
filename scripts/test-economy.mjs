@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFileSync, readdirSync} from 'node:fs'
 import {
-  ECONOMY_MAX_MONEY, ECONOMY_START_MONEY, GUEST_MERGE_CAP, SETTLE_BATCH_MAX,
-  guestMergeCredit, judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, shanghaiDay,
+  ECONOMY_MAX_MONEY, ECONOMY_START_MONEY, SETTLE_BATCH_MAX,
+  judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, shanghaiDay,
 } from '../lib/economy.ts'
 import {computeMissionPayout} from '../web/src/game/commerce.ts'
 
@@ -101,12 +101,13 @@ test('mission rewards need plausible timing and first clear only once', () => {
   assert.equal(judgeTx(repeat, {now: NOW, balance: 0, mission: m, lastAt: NOW - 600_000}).ok, true)
 })
 
-test('guest merge credits at most the cap, once', () => {
-  assert.equal(guestMergeCredit(ECONOMY_START_MONEY, false), 0)
-  assert.equal(guestMergeCredit(ECONOMY_START_MONEY + 300, false), 300)
-  assert.equal(guestMergeCredit(99_999_999, false), GUEST_MERGE_CAP)
-  assert.equal(guestMergeCredit(99_999_999, true), 0)
-  assert.equal(guestMergeCredit('9999', false), 0)
+test('no guest merge: local money never becomes server credit (IDOK-1117)', async () => {
+  const lib = await import('../lib/economy.ts')
+  assert.equal('guestMergeCredit' in lib, false)
+  assert.equal('GUEST_MERGE_CAP' in lib, false)
+  // 期初只看云存档；没有云存档的新账号一律起始资金，本地存档里的钱不参与
+  assert.equal(openingBalance(null), ECONOMY_START_MONEY)
+  assert.equal(openingBalance({'glol.avatar.v1': {}}), ECONOMY_START_MONEY)
 })
 
 test('opening balance clamps existing cloud saves', () => {

@@ -429,7 +429,7 @@ try {
     store.setQuotaFailCount(0)
   })
 
-  test('cloud/local save merge performs lossless set union + keeps higher vehicle upgrades + validates 64 KiB cap', () => {
+  test('cloud/local save merge unions progress but keeps money and items from the cloud (IDOK-1117) + validates 64 KiB cap', () => {
     const local = game.createDefaultSave(2000)
     local.money = 1200
     local.spotsFound = ['elephant', 'crossing']
@@ -471,11 +471,12 @@ try {
 
     const merged = game.mergeCloudAndLocalSave(local, cloud, 3000)
     assert.deepEqual(new Set(merged.spotsFound), new Set(['elephant', 'crossing', 'pagodas']))
-    assert(merged.wardrobe.ownedItemIds.includes('top_guilin_hoodie'))
+    // 没有游客账户：本地多出来的钱、衣服、车都不进账号，以云端（服务端钱包和购买流水）为准
+    assert(!merged.wardrobe.ownedItemIds.includes('top_guilin_hoodie'))
     assert(merged.wardrobe.ownedItemIds.includes('top_linen_shirt'))
-    assert.equal(Object.keys(merged.garage.vehicles).length, 1)
-    assert.equal(merged.garage.vehicles.v_local.upgrades.motorLevel, 1)
-    assert.equal(merged.money, 1380)
+    assert.deepEqual(Object.keys(merged.garage.vehicles), ['v_cloud'])
+    assert.equal(merged.money, 900)
+    assert.deepEqual(merged.economy.txHistoryRing.map(tx => tx.txId), cloud.economy.txHistoryRing.map(tx => tx.txId))
     assert.equal(game.validateCloudPayload(merged).ok, true)
   })
 

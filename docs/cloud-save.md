@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：本地存档 `glol.save.v1` 的 schema、版本迁移和异常处理，以及登录玩家与服务端 `player_saves` 的同步、冲突规则
 > 代码入口：`lib/save-schema.ts`、`web/src/game/save.ts`、`web/src/game/cloud-session.ts`、`lib/cloud-save.ts`、`scripts/test-save-schema.mjs`、`scripts/fixtures/saves/`、`scripts/verify-cloud-save.mjs`
-> 最后核对：2026-12-05
+> 最后核对：2026-12-06
 
 玩家进度（钱、拥有物、任务进度、各玩法块）存在浏览器 `localStorage['glol.save.v1']`；登录后同一份 JSON 同步到 `player_saves.payload_json`。本文写给要改存档字段、读存档或排查"存档丢了"的人。
 
@@ -86,9 +86,9 @@ v2 的顶层字段登记在 `SAVE_V2_FIELDS`（字段 → 加入时间与来源�
 
 ## 登录存档同步
 
-登录后，客户端将 `glol.save.v1` 同步到 `player_saves` 表。游客继续只写本地。每次登录先读取云端；游戏写档后合并发请求，恢复联网、窗口重新获得焦点以及前台每 30 秒也会检查。相同设备切换账号时缓存按用户 ID 隔离，以便保留尚未上传的改动。
+登录后，客户端将 `glol.save.v1` 同步到 `player_saves` 表。没有游客账户（必须登录才能玩）。每次登录先读取云端；游戏写档后合并发请求，恢复联网、窗口重新获得焦点以及前台每 30 秒也会检查。相同设备切换账号时缓存按用户 ID 隔离，以便保留尚未上传的改动。
 
-同一存档按客户端毫秒时间戳 `updatedAt` 整份取新，不把两份余额或奖励相加；平局取服务器已有的版本。**钱以服务端钱包为准**（IDOK-934）：同步前先把本地账本交给 `POST /api/economy/settle` 结算，服务端返回和保存的存档 `money` 一律是钱包余额，客户端提交的 `money` 不生效；游客余额登录时按规则折算。见 [服务端权威经济](economy.md)。`GET /api/me/save` 返回 `save`（可以是 `null`）和 `revision`。PUT 以 `If-Match: "<revision>"` 提交，版本冲突重新读取；两种请求都要求有效会话和匹配的 `X-Save-Owner`。限制 64 KiB；早于云端的写入不更新数据库。头像仍由 `/api/me/avatar` 管理，两条写入路径共用同一个版本号。
+同一存档按客户端毫秒时间戳 `updatedAt` 整份取新，不把两份余额或奖励相加；平局取服务器已有的版本。**钱以服务端钱包为准**（IDOK-934）：同步前先把本地账本交给 `POST /api/economy/settle` 结算，服务端返回和保存的存档 `money` 一律是钱包余额，客户端提交的 `money` 不生效；本地存档里的钱和物品不会折算入账（IDOK-1117 删除了游客合并）。见 [服务端权威经济](economy.md)。`GET /api/me/save` 返回 `save`（可以是 `null`）和 `revision`。PUT 以 `If-Match: "<revision>"` 提交，版本冲突重新读取；两种请求都要求有效会话和匹配的 `X-Save-Owner`。限制 64 KiB；早于云端的写入不更新数据库。头像仍由 `/api/me/avatar` 管理，两条写入路径共用同一个版本号。
 
 ## 验收
 

@@ -12,8 +12,6 @@
 
 export const ECONOMY_START_MONEY = 200
 export const ECONOMY_MAX_MONEY = 99_999_999
-/** 游客登录合并时，本地多出来的钱最多折算入账这么多（一次性，每个账号一次）。 */
-export const GUEST_MERGE_CAP = 2_000
 /** 一次 settle 最多提交几笔。 */
 export const SETTLE_BATCH_MAX = 32
 /** 交易时间允许比服务端时钟早多久（离线补交）、晚多久（时钟偏差）。 */
@@ -25,8 +23,11 @@ export const MAX_GROUND_SPEED_MPS = 45
 /** 客户端可提交的交易种类（与 web/src/game/save.ts `LedgerTxRecord.kind` 一致）。 */
 export const CLIENT_KINDS = ['purchase', 'reward', 'service', 'refund', 'fine'] as const
 export type ClientKind = (typeof CLIENT_KINDS)[number]
-/** 只有服务端会写的种类：期初余额、游客合并、管理员调整、冲正。 */
-export type ServerKind = 'opening' | 'guest_merge' | 'adjust' | 'reversal'
+/**
+ * 只有服务端会写的种类：期初余额、管理员调整、冲正。
+ * 历史流水里还有 `guest_merge`（IDOK-934 的游客合并，IDOK-1117 已删除，记录保留不回滚），新流水不再产生。
+ */
+export type ServerKind = 'opening' | 'adjust' | 'reversal'
 export type LedgerKind = ClientKind | ServerKind
 
 export interface SettleEvidence {
@@ -246,15 +247,6 @@ export function judgeTx(tx: SettleTx, ctx: JudgeContext): Judgement {
   if ((ctx.dayTotal ?? 0) + tx.delta > rule.maxPerDay) return {ok: false, code: 'OVER_DAY_CAP'}
   if (rule.minGapMs && ctx.lastAt != null && ctx.now - ctx.lastAt < rule.minGapMs) return {ok: false, code: 'TOO_SOON'}
   return {ok: true, delta: Math.min(tx.delta, room)}
-}
-
-/**
- * 游客登录合并：本地钱比起始资金多出来的部分折算入账，最多 `GUEST_MERGE_CAP`，每个账号一次。
- * 本地值无效或不多于起始资金时返回 0。
- */
-export function guestMergeCredit(localMoney: unknown, alreadyMerged: boolean): number {
-  if (alreadyMerged || !isInt(localMoney) || localMoney <= ECONOMY_START_MONEY) return 0
-  return Math.min(GUEST_MERGE_CAP, localMoney - ECONOMY_START_MONEY)
 }
 
 /** 期初余额：现有云存档的 `money` 截到合法范围；没有游戏存档的账号按起始资金。 */
