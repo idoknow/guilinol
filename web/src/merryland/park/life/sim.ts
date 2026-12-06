@@ -1958,7 +1958,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         }
       }
       if (ti < 0) break
-      const i = !teleport || moved < localNeed + follow.cutQueue ? nextDonor(fx, fz, queueDonorR2) : -1
+      // 平时先定视野外落点再取人（取到的人必须马上 relocate：shedFarTail 让出的人已不在队里）；没有落点就不取，走下面让路人改道
+      const sp = teleport ? -1 : nearestCand(nc, destStates[ti], ex, ez, facing)
+      const i = (teleport ? moved < localNeed + follow.cutQueue : sp >= 0) ? nextDonor(fx, fz, queueDonorR2) : -1
       if (i < 0) {
         // 瞬移时画面本来就是新的：把附近闲人直接排进队尾（附近人数不变，不新增人）；闲人已含路人，没有就停。平时让路人改道走过去
         if (teleport) {
@@ -1987,8 +1989,6 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         arriveSnap = false
         continue
       }
-      const sp = nearestCand(nc, destStates[ti], ex, ez, facing)
-      if (sp < 0) break
       relocate(i, sp)
       if (assignRouteToDest(i, ti, 'walk')) {
         markFill(i, ti)
@@ -2002,8 +2002,6 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     if (need <= 0 || nc === 0) return
     let miss = 0
     while (need > 0) {
-      const i = nextDonor(fx, fz, donorR2)
-      if (i < 0) return
       const pick = rng() * total
       let c = 0
       while (c < nc - 1 && followCum[c] < pick) c++
@@ -2019,6 +2017,8 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         if (!(total > 1e-9) || ++miss > nc) return
         continue
       }
+      const i = nextDonor(fx, fz, donorR2)
+      if (i < 0) return
       need--
       relocate(i, di)
       arriveSnap = true
@@ -2027,7 +2027,10 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
   }
 
-  /** 轮流挑下一个可挪的远处游客（离玩家超过 √minR2、不在排队 / 乘坐 / 上下车 / 离园）；扫一圈没有返回 -1。 */
+  /**
+   * 轮流挑下一个可挪的远处游客（离玩家超过 √minR2、不在排队 / 乘坐 / 上下车 / 离园）；
+   * 没有闲着的远处游客时让远处超设定点的队尾（shedFarTail），都没有返回 -1。
+   */
   function nextDonor(fx: number, fz: number, minR2: number): number {
     for (let scanned = 0; scanned < count; scanned++) {
       const i = followDonor
@@ -2037,6 +2040,37 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       const dx = a.x - fx
       const dz = a.z - fz
       if (dx * dx + dz * dz > minR2) return i
+    }
+    return shedFarTail(fx, fz, minR2)
+  }
+
+  /**
+   * 没有闲着的远处游客可挪时，从看不见的远处（队尾离玩家超 √minR2）排得超过设定点的队里，让队尾一人出来当补位：
+   * 玩家走过的旧机位，瞬移补进去的人只能靠放行慢慢消，全园能挪的人会被锁光，切到新机位就补不上（12-06 城堡切木马：木马 120 s 队位 28% → 12%）。
+   * 由远到近找；只动队尾（前面排的人队位不变），不动玩家、已放行的班、还没站进队的；让到设定点为止。没有返回 -1。调用方必须马上 relocate 这人。
+   */
+  function shedFarTail(fx: number, fz: number, minR2: number): number {
+    for (let k = queueOrder.length - 1; k >= 0; k--) {
+      const d = destStates[queueOrder[k]]
+      const q = d.queueIds
+      if (q.length === 0 || d.index === playerDest) continue
+      const j = q[q.length - 1]
+      if (j === PLAYER || batchOf[j] >= 0) continue
+      const a = agents[j]
+      if (a.activity !== 'queue') continue
+      const dx = a.x - fx
+      const dz = a.z - fz
+      if (dx * dx + dz * dz <= minR2) continue
+      queueBand(d.tier!, d.slots, curNight, bandBuf, scaleOf(d))
+      if (npcQueued(d) - 1 < setpoint(bandBuf)) continue
+      q.pop()
+      if (d.flow) {
+        d.riders!.delete(j)
+        reslot(d)
+      }
+      grpOf[j] = -1
+      batchOf[j] = -1
+      return j
     }
     return -1
   }

@@ -321,3 +321,84 @@ test('小项目夜里不掉出下沿', async () => {
   }
   assert.deepEqual(bad, [])
 })
+
+// 修前 = 2a72a940：q120 28.3%、qMean 15.3%、near60 74.2；cutQueue 未让人时：12.1%、4.6%、59.3。
+test('移动档梦幻城堡切旋转木马：旧机位的队不锁人，木马队位与身边人数不低于修前；远处让人看不见', async () => {
+  const { paths, dests } = await parkDests()
+  const bad = []
+  const carousel = dests.find(d => d.id === 'china.carousel')
+  if (!carousel) {
+    bad.push('china.carousel：未在 dests 中找到项目')
+    assert.deepEqual(bad, [])
+    return
+  }
+  const slots = slotsOf(carousel)
+  const CASTLE = [225, -40]
+  const CASTLE_LOOK = [229, -61.5]
+  const CAROUSEL = [169, 119]
+  const CAROUSEL_LOOK = [177.5, 112]
+  const gateF = dirOf(GATE, GATE_LOOK)
+  const castleF = dirOf(CASTLE, CASTLE_LOOK)
+  const carouselF = dirOf(CAROUSEL, CAROUSEL_LOOK)
+  const seeds = [11, 33, 55, 77, 99, 123]
+
+  const stepChecked = (sim, seed, dt, focus, facing, prevAct, prevX, prevZ) => {
+    const agents = sim.agents
+    for (let i = 0; i < agents.length; i++) {
+      prevAct[i] = agents[i].activity
+      prevX[i] = agents[i].x
+      prevZ[i] = agents[i].z
+    }
+    sim.step(dt, focus, 0, facing)
+    for (let i = 0; i < agents.length; i++) {
+      if (prevAct[i] !== 'queue') continue
+      const a = agents[i]
+      if (a.activity === 'ride' || a.activity === 'board') continue
+      const move = Math.hypot(a.x - prevX[i], a.z - prevZ[i])
+      if (move <= 50) continue
+      const distFocus = Math.hypot(prevX[i] - focus[0], prevZ[i] - focus[1])
+      if (!(distFocus > FAR_FLOOR_M.mobile)) {
+        bad.push(`种子 ${seed} 游客 ${i}：在 ${distFocus.toFixed(0)} m 处从队里瞬移 ${move.toFixed(0)} m（低模圈 ${FAR_FLOOR_M.mobile} m 内不许）`)
+      }
+    }
+  }
+
+  let q120Sum = 0
+  let qMeanSum = 0
+  let near60Sum = 0
+  for (const seed of seeds) {
+    const sim = createCrowdSim({ paths, destinations: dests, tier: 'mobile', spawn: [[MLD_PARK.arrival.x, MLD_PARK.arrival.z]], seed })
+    const nAgents = sim.agents.length
+    const prevAct = new Array(nAgents)
+    const prevX = new Float64Array(nAgents)
+    const prevZ = new Float64Array(nAgents)
+    for (let k = 0; k < 600; k++) sim.step(0.5, GATE, 0, gateF)
+    for (let k = 0; k < 600; k++) stepChecked(sim, seed, 0.1, CASTLE, castleF, prevAct, prevX, prevZ)
+    let seedQSum = 0
+    let seedQN = 0
+    for (let k = 1; k <= 1200; k++) {
+      stepChecked(sim, seed, 0.1, CAROUSEL, carouselF, prevAct, prevX, prevZ)
+      if (k === 600) {
+        let near = 0
+        for (const a of sim.agents) {
+          if ((a.x - CAROUSEL[0]) ** 2 + (a.z - CAROUSEL[1]) ** 2 <= 40 * 40) near++
+        }
+        near60Sum += near
+      }
+      if (k >= 300 && k % 10 === 0) {
+        seedQSum += sim.queueLength('china.carousel') / slots
+        seedQN++
+      }
+      if (k === 1200) q120Sum += sim.queueLength('china.carousel') / slots
+    }
+    qMeanSum += seedQSum / seedQN
+  }
+
+  const q120Mean = q120Sum / seeds.length
+  const qMean = qMeanSum / seeds.length
+  const near60Mean = near60Sum / seeds.length
+  if (!(q120Mean >= 0.2)) bad.push(`mobile 城堡切木马 120 s 队位均值：实测 ${(q120Mean * 100).toFixed(1)}%，目标 ≥ 20%（修前 28.3%）`)
+  if (!(qMean >= 0.1)) bad.push(`mobile 城堡切木马 30–120 s 队位均值：实测 ${(qMean * 100).toFixed(1)}%，目标 ≥ 10%（修前 15.3%）`)
+  if (!(near60Mean >= 60)) bad.push(`mobile 城堡切木马 60 s 玩家 40 m 内人数均值：实测 ${near60Mean.toFixed(1)} 人，目标 ≥ 60 人（修前 74.2）`)
+  assert.deepEqual(bad, [])
+})
