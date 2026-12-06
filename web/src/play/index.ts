@@ -142,11 +142,13 @@ export function play(host:Host) {
     }
     return bounty
   }
-  function arrive(m:typeof marks[number]) {
+  // IDOK-1132: 走进圆圈只静默盖印（首次给一句提示），不再自动弹景点卡片；只有从景册点「前往」到达时才展开卡片。
+  function arrive(m:typeof marks[number], open=true) {
     m.armed = false; const fresh = !stamps.has(m.spot.id)
     if(fresh){stamps.add(m.spot.id); save(); soloServices()?.commerce.recordSpotFound(m.spot.id); restamp(m.spot.id); refreshCount()}
-    awardSpot(m.spot)
-    showCard(m.spot,fresh)
+    const bounty = awardSpot(m.spot)
+    if(open) showCard(m.spot,fresh)
+    else if(fresh&&!(bounty?.ok&&bounty.credited>0)) window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`已盖印「${m.spot.name}」，可在景册查看`,ms:2400}}))
   }
 
   // Teleport to an arbitrary map point. Peaks, lakes and parks resolve to the nearest road vertex first,
@@ -546,7 +548,7 @@ export function play(host:Host) {
         ;(m.ring.material as THREE.MeshBasicMaterial).opacity = .35+.25*Math.sin(pulse*2.4)
         m.ring.position.y = .18
       }
-      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m)
+      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m,false)
       if(d>REARM) {m.armed = true; if(shown===m.spot&&walking) closeCard()}
     }
     if(summit&&host.camera.position.distanceTo(summit.eye)>220) leaveSummit()
