@@ -223,7 +223,8 @@ export function mountShow(ctx: ModCtx) {
       let bob = 0
       if (walking) {
         const sinP = Math.sin(show.d * 4.8)
-        swing = 0.45 * sinP
+        // 助手离前排镜头只有一两米：步幅比人群（0.42）收一些、起步缓入，免得裙摆袖口被腿臂扯出碎片。
+        swing += (0.3 * sinP - swing) * (1 - Math.exp(-dt * 12))
         bob = 0.025 * Math.abs(sinP)
       } else {
         swing *= Math.exp(-dt * 10)
