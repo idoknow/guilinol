@@ -253,7 +253,9 @@ export function createFishing(host:Host,verify:boolean){
     if(start!==null&&!cancel)cast(chargePower((performance.now()-start)/1000))}
   window.addEventListener('pointerdown',event=>{
     if(!active()||!drawer.hidden||event.button!==0)return
-    const el=event.target as HTMLElement
+    // Sentry GUILINOL-FRONTEND-D: 老壳浏览器/合成事件里 target 可能是 null，直接读 tagName 会抛错
+    const el=event.target as HTMLElement|null
+    if(!el)return
     if(el!==action&&!(el.tagName==='CANVAS'&&event.pointerType==='mouse'))return
     if(el!==action&&document.pointerLockElement!==el)return
     event.preventDefault();event.stopImmediatePropagation();if(el===action)safeSetPointerCapture(el,event.pointerId);press(String(event.pointerId))
