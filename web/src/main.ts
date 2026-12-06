@@ -1694,7 +1694,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   cinemaHooks.set=on=>{cinema=on}
   cinemaHost={scene,camera,renderer,stream,clock,manifest,walker:()=>walker,
     ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
-    traffic:()=>trafficTick?.stats(),
+    traffic:(sample?:number)=>trafficTick?.stats(sample),
     paused:()=>paused||glGuard.lost}
   // IDOK-105: declare before `animate` and `publishViewer` so `viewer.resume()` during shader warm-up never hits TDZ.
   const persistView = isDeepLink(openParams) ? null : (() => {

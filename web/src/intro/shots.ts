@@ -56,24 +56,24 @@ export function arrivalShots(rw: Runway): Shot[] {
       caption: {title: '欢迎来到桂林', sub: '漓江 · 喀斯特峰林'},
       camera: (t, ctx): CameraPose => {
         const k = ease(t)
-        return {pos: v(hillX + 260 - 60 * k, ctx.base + 330 - 40 * k, hillZ + 1500 - 420 * k), look: v(hillX - 40, ctx.base + 40, hillZ - 900 - 200 * k), fov: 50}
+        return {pos: v(hillX + 230 - 60 * k, ctx.base + 230 - 30 * k, hillZ + 1300 - 420 * k), look: v(hillX - 40, ctx.base + 30, hillZ - 700 - 200 * k), fov: 50}
       }},
     // 2 · 象鼻山 from the bank: the trunk dipping into the river.
     {id: 'elephant', seconds: 4.5, anchor: {x: hillX, z: hillZ}, hour: 18.2,
       caption: {title: '象鼻山', sub: '桂林城徽 · 水月洞'},
       camera: (t, ctx): CameraPose => {
         const k = ease(t)
-        return {pos: mix(v(elephant.x + 30, ctx.base + 5, elephant.z + 40), v(elephant.x - 5, ctx.base + 4, elephant.z + 10), k),
-          look: v(hillX, ctx.base + 22, hillZ), fov: 46}
+        // On the water between the bank and the hill, clear of the riverside trees.
+        const from = mix(v(hillX, 0, hillZ), v(elephant.x, 0, elephant.z), 0.94), to = mix(v(hillX, 0, hillZ), v(elephant.x, 0, elephant.z), 0.84)
+        return {pos: v(lerp(from.x, to.x, k), ctx.base + lerp(7, 5, k), lerp(from.z, to.z, k)), look: v(hillX, ctx.base + 20, hillZ), fov: 46}
       }},
-    // 3 · 十字街 at eye level: the evening crowd crossing, traffic, shop fronts lighting up.
-    {id: 'crossing', seconds: 5, anchor: {x: crossing.x, z: crossing.z}, npc: {x: crossing.x, z: crossing.z - 60}, people: true, hour: 18.6,
-      caption: {title: '十字街', sub: '中山中路 · 解放路'},
+    // 3 · 十字街 at eye level: looking east from the junction along the busy walkway, the evening crowd and traffic.
+    {id: 'crossing', seconds: 5, anchor: {x: crossing.x, z: crossing.z}, npc: {x: crossing.x + 60, z: crossing.z + 28}, people: true, hour: 18.6,
+      caption: {title: '十字街', sub: '桂林城中心 · 华灯初上'},
       camera: (t, ctx): CameraPose => {
-        const [ax, az] = crossing.at!
-        const dx = ax - crossing.x, dz = az - crossing.z, len = Math.hypot(dx, dz)
-        const k = ease(t) * 14
-        return {pos: v(crossing.x + 3.5 + dx / len * k, ctx.base + 1.6, crossing.z + dz / len * k), look: v(ax, ctx.base + 4, az), fov: 52}
+        const k = ease(t)
+        const x = crossing.x + 19 + 14 * k, z = crossing.z + 39 - 2 * k
+        return {pos: v(x, ctx.ground(x, z) + 1.65, z), look: v(crossing.x + 120, ctx.base + 3, crossing.z + 22), fov: 54}
       }},
     // 4 · the rice-noodle shop on 三多路: in through the door, the uncle at the stove.
     {id: 'mifen', seconds: 4, anchor: {x: mx, z: mz, ground: my}, npc: {x: tx, z: tz}, hour: 18.8,
@@ -96,11 +96,12 @@ export function arrivalShots(rw: Runway): Shot[] {
       setup: ctx => { ctx.jet.setLights(false) },
       camera: (t, ctx): CameraPose => {
         fly(ctx, -150 + 8 * t)
-        const k = ease(Math.min(1, Math.max(0, (t - 0.45) / 0.45)))
-        const eye = local(ctx, lerp(0.3, 0.15, k), lerp(4.78, 4.62, k), lerp(-0.85, -1.25, k))
-        const out = local(ctx, -60, -18, 14)
-        const face = ctx.player() ? local(ctx, -1.25, 4.3, -0.06) : local(ctx, -1.9, 4.72, -0.125)
-        return {pos: eye, look: mix(out, face, k), fov: 50}
+        // From the empty window seat one row ahead: out of its window at the karst, then back over the headrest to you.
+        const k = ease(Math.min(1, Math.max(0, (t - 0.42) / 0.45)))
+        const eye = local(ctx, lerp(-1.1, -1.02, k), lerp(4.74, 4.66, k), lerp(-1.1, -1.12, k))
+        const out = local(ctx, -60, -34, 4)
+        const face = ctx.player() ? local(ctx, -1.32, 4.36, -0.08) : local(ctx, -1.9, 4.72, -0.125)
+        return {pos: eye, look: mix(out, face, k), fov: lerp(56, 46, k)}
       }},
     // 7 · outside: chasing the airliner down the final approach, the runway lights ahead.
     {id: 'approach', seconds: 7, anchor: under(-32), hour: 18.05,
@@ -118,7 +119,7 @@ export function arrivalShots(rw: Runway): Shot[] {
         const state = fly(ctx, -4.6 + 7 * t)
         ctx.smoke(state)
         const target = local(ctx, 0, 3.2, -4)
-        return {pos: onRunway(TOUCHDOWN + 170, -38, 1.1), look: v(target.x, lerp(target.y, rw.elevation + 3, 0.35), target.z), fov: 40}
+        return {pos: onRunway(TOUCHDOWN + 95, -31, 1.1), look: v(target.x, lerp(target.y, rw.elevation + 3, 0.35), target.z), fov: 34}
       }},
     // 9 · tracking alongside the roll-out: reversers open, the airliner slows.
     {id: 'rollout', seconds: 6, anchor: under(9), hour: 18.4, cut: true,
@@ -129,18 +130,18 @@ export function arrivalShots(rw: Runway): Shot[] {
         return {pos, look: local(ctx, 0, 3, -2), fov: 38}
       }},
     // 10 · T2 from the arrivals kerb, pushing in on the doors.
-    {id: 'terminal', seconds: 5.5, anchor: {x: door.world.x + door.out.x * 30, z: door.world.z + door.out.z * 30, ground: door.groundY}, hour: 18.55,
+    {id: 'terminal', seconds: 5.5, anchor: {x: door.world.x + door.out.x * 30, z: door.world.z + door.out.z * 30, ground: door.groundY}, hour: [18.35, 18.5],
       caption: {title: '到达 · T2 航站楼', sub: '取行李，领取你的 Guilin Pass'},
       camera: (t): CameraPose => {
-        const k = ease(t), out = lerp(62, 24, k)
-        return {pos: v(door.world.x + door.out.x * out + door.out.z * 14 * (1 - k), door.groundY + lerp(10, 4, k), door.world.z + door.out.z * out - door.out.x * 14 * (1 - k)),
-          look: v(door.world.x - door.out.x * 6, door.groundY + lerp(11, 6, k), door.world.z - door.out.z * 6), fov: 50}
+        const k = ease(t), out = lerp(120, 58, k), side = lerp(40, 12, k)
+        return {pos: v(door.world.x + door.out.x * out + door.out.z * side, door.groundY + lerp(18, 7, k), door.world.z + door.out.z * out - door.out.x * side),
+          look: v(door.world.x - door.out.x * 12, door.groundY + lerp(14, 8, k), door.world.z - door.out.z * 12), fov: 52}
       }},
     // 11 · through the doors: the film hands over inside the arrivals hall.
-    {id: 'doors', seconds: 3.6, anchor: {x: door.world.x, z: door.world.z, ground: door.groundY}, hour: 18.6, cut: true,
+    {id: 'doors', seconds: 3.6, anchor: {x: door.world.x, z: door.world.z, ground: door.groundY}, hour: 18.55, cut: true,
       camera: (t): CameraPose => {
-        const out = lerp(14, 4, ease(t))
-        return {pos: v(door.world.x + door.out.x * out, door.groundY + 1.8, door.world.z + door.out.z * out), look: v(door.world.x, door.groundY + 2, door.world.z), fov: 50}
+        const out = lerp(26, 11, ease(t))
+        return {pos: v(door.world.x + door.out.x * out, door.groundY + 2.4, door.world.z + door.out.z * out), look: v(door.world.x, door.groundY + 3.2, door.world.z), fov: 56}
       }},
   ]
 }

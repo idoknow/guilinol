@@ -225,6 +225,8 @@ export function createCabin() {
   g.push(box(0.75, 0.42, 6, 1.0, 5.5, 0, '#f4f2ec'))
   for (const z of [-1.9, -0.95, 0, 0.95, 1.9]) {
     for (const x of [-1.35, -0.85, -0.35, 0.45, 0.95]) {
+      // The window seat one row ahead stays empty: the film's camera sits there.
+      if (z === -0.95 && x === -1.35) continue
       g.push(box(0.46, 0.14, 0.48, x, 3.45, z + 0.05, '#2c6f74'))
       g.push(box(0.46, 0.72, 0.12, x, 3.88, z + 0.32, '#2c6f74'))
       g.push(box(0.44, 0.18, 0.13, x, 4.3, z + 0.31, '#e9e4d8'))

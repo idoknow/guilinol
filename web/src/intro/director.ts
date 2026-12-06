@@ -27,7 +27,7 @@ export type DirectorHost = {
   walker(): Walker | undefined
   /** Inner tiles and collision landmarks around (x, z) are attached. */
   ready(x: number, z: number): boolean
-  traffic(): {cell: string; actors: number; people: number; ready: boolean} | undefined
+  traffic(sample?: number): {cell: string; actors: number; people: number; ready: boolean; walkers?: number[][]} | undefined
   paused(): boolean
 }
 
@@ -132,8 +132,8 @@ export async function createDirector(options: Options): Promise<Director> {
     if (disposed) return
     seated = seatCharacter(model.scene)
     seated.position.set(SEAT.x, SEAT.y, SEAT.z)
-    // Shoulders half-turned to the window, head the rest of the way.
-    seated.rotation.y = Math.PI - 0.6
+    // Facing the nose (the figure's front is local -z), shoulders a little toward the window, head the rest of the way.
+    seated.rotation.y = 0.45
     jet.root.add(seated)
   }).catch(error => console.warn('[intro] character', error))
 
@@ -375,7 +375,7 @@ export async function createDirector(options: Options): Promise<Director> {
     shot: () => ({id: shots[index]!.id, index, t, phase}),
     stats: () => ({
       shot: shots[index]!.id, index, t: +t.toFixed(3), phase, fade: +fade.toFixed(2), holds, holdSeconds: +holdSpent.toFixed(1),
-      ready: ready(shots[index]!), loaded: stream.loaded.size, pending: stream.pending.size, traffic: host.traffic(),
+      ready: ready(shots[index]!), loaded: stream.loaded.size, pending: stream.pending.size, traffic: host.traffic(40),
       calls: host.renderer.info.render.calls, triangles: host.renderer.info.render.triangles, hour: +clock.hour.toFixed(2),
       runway: {fitted: !!fitted, cx: +runway.cx.toFixed(1), cz: +runway.cz.toFixed(1), ux: +runway.ux.toFixed(4), uz: +runway.uz.toFixed(4), length: Math.round(runway.halfLength * 2)},
       camera: camera.position.toArray().map(v => +v.toFixed(1)),
