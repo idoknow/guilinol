@@ -159,6 +159,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       player.yaw = getPref() ?? baseYaw()
       player.pitch = ORBIT_PITCH
       resetOrbit()
+      // 回正 = 方位角当帧换向：吊臂按新方向当帧查壳落位（同 toggle），不从旧臂长穿壳慢收
+      snapBoom = true
     }
   }
 
@@ -214,6 +216,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       u = 0
       mode = mode === 'first' ? 'orbit' : 'first'
       if (mode === 'first') {
+        if (!Number.isFinite(player.yaw)) player.yaw = baseYaw()
         yaw0 = player.yaw
         pitch0 = 0
         player.pitch = 0
@@ -309,7 +312,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
           q.uz = cy * sp
           const hit = player.rideArm(q, armHit, walking)
           const lim = Math.min(want, hit.reach)
-          reach = snapBoom ? boom.snap(lim) : boom.step(lim, hit.zones, hit.nz, dt, hit.by !== 0 && hit.reach < want + 1e-4)
+          // dt = 0 帧（flow-session.update(0)）不推进平滑：BoomSmoother.step 遇 dt ≤ 0 会当帧 snap，收臂途中会一步到位
+          reach = snapBoom ? boom.snap(lim) : dt > 0 ? boom.step(lim, hit.zones, hit.nz, dt, hit.by !== 0 && hit.reach < want + 1e-4) : boom.value
           snapBoom = false
         }
         toP.set(ex + bx * reach, ey + by * reach, ez + bz * reach)

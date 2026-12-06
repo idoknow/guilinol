@@ -61,7 +61,7 @@ const KICK_FRAMES = 6
  * 跑一趟：ride 段切环绕（同验收脚本按 C；toggleAt = 'unseating' 则离座第一帧才切），离座全程逐帧记镜头与眼位。
  * yaw / pitch = 玩家此刻拖到的吊臂角（每帧写回，模拟一直按着拖）；yaw = null = 不拖，镜头自己吊到人身后。
  */
-function run({ yaw, pitch, toggleAt = 'ride' }) {
+function run({ yaw, pitch, toggleAt = 'ride', zeroDtEvery = 0, recenterAt = -1 }) {
   const grid = shell()
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 200)
   const player = {
@@ -97,6 +97,7 @@ function run({ yaw, pitch, toggleAt = 'ride' }) {
   const frames = []
   /** 落地停稳末段 + 离座全程的镜头位置（查瞬移）。 */
   const trail = []
+  let uf = 0
   for (let i = 0; i < 200 / DT; i++) {
     env.now += DT
     if (r.stage === 'queue' && r.gap < 1e-6) r.admit(0)
@@ -105,7 +106,8 @@ function run({ yaw, pitch, toggleAt = 'ride' }) {
     r.step(DT, env)
     const st = r.stage
     if (st === toggleAt && cam.mode === 'first') cam.toggle()
-    if (cam.mode === 'orbit' && yaw !== null) {
+    // 回正之后松手（不再按住拖）
+    if (cam.mode === 'orbit' && yaw !== null && !(recenterAt >= 0 && uf > recenterAt)) {
       player.yaw = yaw
       player.pitch = pitch
     }
@@ -122,13 +124,21 @@ function run({ yaw, pitch, toggleAt = 'ride' }) {
       if (fwd.lengthSq() < 1e-8) fwd.subVectors(eye, prev)
       prev.copy(eye)
       const stand = r.standY
-      cam.frame(DT, eye, fwd, Number.isFinite(stand) ? stand - STAND_EYE_M : undefined)
+      const feet = Number.isFinite(stand) ? stand - STAND_EYE_M : undefined
+      if (st === 'unseating') {
+        // 离座中途回正（R 键）：方位角当帧换向
+        if (uf === recenterAt) cam.recenter()
+        // 零步长帧（flow-session.update(0)）：同一眼位多调一次，不该推进吊臂
+        if (zeroDtEvery > 0 && uf % zeroDtEvery === 0) cam.frame(0, eye, fwd, feet)
+        uf++
+      }
+      cam.frame(DT, eye, fwd, feet)
       if (st === 'unseating') frames.push({ cam: camera.position.clone(), eye: new THREE.Vector3(p.x, p.y + Y, p.z) })
       if (st === 'landed' || st === 'unseating') trail.push(camera.position.clone())
     }
     if (st === 'idle') break
   }
-  return { frames, grid, trail: trail.slice(-frames.length - 30), kick: 30 }
+  return { frames, grid, trail: trail.slice(-frames.length - 30), kick: 30, turn: recenterAt >= 0 ? 30 + recenterAt : -1 }
 }
 
 /** 镜头 → 眼位线段第一次碰壳的位置（null = 不穿）。 */
@@ -147,11 +157,13 @@ const CASES = [
   { name: '拖成仰视（相机低于眼位）', yaw: Math.PI / 2, pitch: 0.3 },
   { name: '不拖：镜头自己吊到人身后', yaw: null, pitch: null },
   { name: '离座第一帧才切环绕（棚下落臂）', yaw: null, pitch: null, toggleAt: 'unseating' },
+  { name: '收臂途中夹零步长帧（update(0)）', yaw: null, pitch: null, zeroDtEvery: 7 },
+  { name: '拖到棚外后离座中途回正（R）', yaw: 0, pitch: -0.28, recenterAt: 20 },
 ]
 
 for (const c of CASES) {
   test(`离座全序列逐帧：镜头 ≥ 甲板台面 + ${CAM_GROUND_M} m、镜头到人不穿站台壳 —— ${c.name}`, () => {
-    const { frames, grid, trail, kick } = run(c)
+    const { frames, grid, trail, kick, turn } = run(c)
     assert.ok(frames.length > 60, `离座帧数 ${frames.length}`)
     const low = []
     const hit = []
@@ -167,6 +179,8 @@ for (const c of CASES) {
     // 切环绕那一帧之后才算（切镜头本身是 0.7 s 过渡，起点是第一视角）
     const jumps = []
     for (let i = 1; i < trail.length; i++) {
+      // 回正那一帧是玩家按键当帧换向（设计内），只查它前后
+      if (i === turn) continue
       const m = trail[i].distanceTo(trail[i - 1])
       const lim = i >= kick && i < kick + KICK_FRAMES ? KICK_JUMP_M : JUMP_M
       if (m > lim) jumps.push(`#${i} ${m.toFixed(2)} m > ${lim}`)
