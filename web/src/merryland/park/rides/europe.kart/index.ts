@@ -442,7 +442,7 @@ function mount(ctx: ModCtx): ModInstance {
         if (!view.go) goSeenT = -Infinity
         const me = pk >= 0 ? race.cars[pk] : null
         const posed = !!me && me.heat.player && stage === 'ride' && carPose(me, mePose)
-        board.update({ lit: view.lit, green: view.go && t - goSeenT < GREEN_S, lap: view.lap, laps: view.laps, rank: view.rank, charge: view.charge, drift: view.drift, flash: view.flash, boost: view.boost }, posed ? mePose : null, t, podCarProbe() ? null : board.view())
+        board.update({ lit: view.lit, green: view.go && t - goSeenT < GREEN_S, lap: view.lap, laps: view.laps, rank: view.rank, charge: view.charge, drift: view.drift, flash: view.flash, boost: view.boost }, posed ? mePose : null, t, posed && !podCarProbe() ? board.view() : null)
       }
       const px = ctx.player.x
       const pz = ctx.player.z

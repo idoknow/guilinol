@@ -51,8 +51,11 @@ export const POD_H = 0.03
  */
 export const POD_FWD = 0.93
 export const POD_DOWN = 0.275
-/** 相机离玩家车底盘点（车局部原点、地面 + 0.045 m）不到这么远 = 第一人称（眼位 ≈ 0.95 m 高；环绕机位 orbitM = 6 m）。 */
-export const POD_FP_M = 3
+/**
+ * 相机离玩家车底盘点（车局部原点、地面 + 0.045 m）不到这么远 = 第一人称（眼位 ≈ 0.95 m 高）。
+ * 环绕机位 orbitM = 6 m，但大角度仰视贴地抬高时水平距离只剩 6·cos(pitch)（pitch 1.2 ≈ 2.2 m），所以取 1.8 不取 3。
+ */
+export const POD_FP_M = 1.8
 /** 亮格两三角 6 个角相对中心的半宽 / 半高符号（quadAt 与 podViewQuad 共用，免得每帧分配）。 */
 const QUAD_L = [[-1, 1], [-1, -1], [1, 1], [-1, -1], [1, -1], [1, 1]] as const
 const _e = new THREE.Vector3()
