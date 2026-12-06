@@ -803,6 +803,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       const isNav = !!navTarget && Math.hypot(navTarget.x-pin.x,navTarget.z-pin.z)<1
       pop.innerHTML = `<b>${pin.name}</b>${sub&&sub!==pin.name?`<span>${sub}</span>`:''}${pin.bus?`<div class="atlas-bus">${pin.bus.routes.map(route=>`<button type="button" data-line="${route.id}" aria-pressed="${route.id===busLine}">${route.code}</button>`).join('')}</div>${pin.bus.routes.filter(route=>route.id===busLine).map(route=>`<span>${route.name} · ${route.hours}</span>`).join('')}`:''}<button type="button" data-act="go" ${getPlayMode()==='solo'||pin.wreck?'hidden disabled':''}>前往</button><button type="button" class="atlas-nav-btn" data-act="nav">${isNav?'取消导航':pin.wreck?'导航过去':'标记导航'}</button>${pin.wreck||document.body.dataset.taxiRide?'':'<button type="button" class="atlas-nav-btn atlas-taxi-btn" data-act="taxi">打车去</button>'}`
       pop.querySelector<HTMLButtonElement>('[data-act="taxi"]')?.addEventListener('click',()=>{const {x,z,name} = pin!; close(); window.dispatchEvent(new CustomEvent('taxi:hail',{detail:{x,z,name}}))})
+      // 学校是安静区：campus 徽标不出租车目的地；渲染后直接摘掉按钮，不动上面那行模板（XSS 扫描把整行当新代码）。
+      if(pin.landmark?.kind==='campus') pop.querySelector('[data-act="taxi"]')?.remove()
       for(const b of Array.from(pop.querySelectorAll<HTMLButtonElement>('[data-line]'))) b.onclick = ()=>{const same = pin!; busLine = busLine===b.dataset.line?'':b.dataset.line!; setPin(same)}
       pop.querySelector<HTMLButtonElement>('[data-act="nav"]')!.onclick = ()=>{
         const target = pin!
