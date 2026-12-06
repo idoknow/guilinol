@@ -21,6 +21,8 @@ export interface RideCameraOptions {
   readonly eyeY?: number
   /** 环绕半径（米，默认 6）。 */
   readonly orbitM?: number
+  /** 环绕首选吊臂角（rad，同 player.yaw；null = 无偏好 = 座位后方）。 */
+  readonly orbitYaw?: () => number | null
 }
 
 export interface RideCamera {
@@ -40,6 +42,18 @@ export interface RideCamera {
 
 const BLEND_S = 0.7
 const ORBIT_PITCH = -0.28
+/** 环绕首选方位：自由看容差（rad）、停手后缓回等待（s）、未拖缓跟 / 超限缓回速率（1/s）与收拢阈值（rad）。 */
+const ORBIT_FREE_RAD = 1.0
+const ORBIT_RETURN_IDLE_S = 1.2
+const ORBIT_FOLLOW_K = 3
+const ORBIT_RETURN_K = 2
+const ORBIT_DONE_RAD = 0.02
+
+function wrap(a: number): number {
+  let x = (a + Math.PI) % (2 * Math.PI)
+  if (x < 0) x += 2 * Math.PI
+  return x - Math.PI
+}
 /** 座位没给俯角时第一视角略下看（rad）。 */
 const FIRST_DIP = 0.08
 /** 第一视角水平视角下限（度）与竖直视角上限（度）。 */
@@ -62,6 +76,13 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
   let orbitM = 6
   let yaw0 = 0
   let pitch0 = 0
+  let pref: (() => number | null) | null = null
+  let touched = false
+  let returning = false
+  let idle = 0
+  let lastYaw = 0
+  let lastPitch = 0
+  let hasLast = false
   /** 过渡：起点机位 + 进度（≥ 1 = 不过渡）。 */
   let u = 1
   let outU = 1
@@ -79,6 +100,19 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
   const ease = (k: number) => k * k * (3 - 2 * k)
 
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
+  const getPref = (): number | null => {
+    const v = pref?.() ?? null
+    return v !== null && Number.isFinite(v) ? v : null
+  }
+
+  function resetOrbit(): void {
+    touched = false
+    returning = false
+    idle = 0
+    lastYaw = player.yaw
+    lastPitch = player.pitch
+    hasLast = true
+  }
 
   function snapshot(): void {
     fromP.copy(camera.position)
@@ -97,8 +131,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
       player.yaw = yaw0
       player.pitch = pitch0
     } else {
-      player.yaw = baseYaw()
+      player.yaw = getPref() ?? baseYaw()
       player.pitch = ORBIT_PITCH
+      resetOrbit()
     }
   }
 
@@ -113,9 +148,21 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
       mode = o.mode ?? 'first'
       eyeY = o.eyeY ?? 0
       orbitM = o.orbitM ?? 6
+      pref = o.orbitYaw ?? null
       yaw0 = player.yaw
       pitch0 = 0
-      player.pitch = mode === 'first' ? 0 : ORBIT_PITCH
+      if (mode === 'first') {
+        player.pitch = 0
+        touched = false
+        returning = false
+        idle = 0
+        hasLast = false
+      } else {
+        const p = getPref()
+        if (p !== null) player.yaw = p
+        player.pitch = ORBIT_PITCH
+        resetOrbit()
+      }
       active = true
       // 离座缓回途中又上座：沿用原 FOV，别把半途值当基准
       if (outU >= 1) fov0 = camera.fov
@@ -126,6 +173,11 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
     exit() {
       if (!active) return
       active = false
+      pref = null
+      touched = false
+      returning = false
+      idle = 0
+      hasLast = false
       snapshot()
       outU = 0
     },
@@ -139,8 +191,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
         pitch0 = 0
         player.pitch = 0
       } else {
-        player.yaw = baseYaw()
+        player.yaw = getPref() ?? baseYaw()
         player.pitch = ORBIT_PITCH
+        resetOrbit()
       }
     },
     recenter() {
@@ -159,6 +212,32 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: ParkPl
         euler.set(pitch, baseYaw() + (player.yaw - yaw0), 0)
         toP.set(ex, ey, ez)
       } else {
+        const p = getPref()
+        if (p !== null) {
+          if (hasLast && (Math.abs(wrap(player.yaw - lastYaw)) > 1e-5 || Math.abs(player.pitch - lastPitch) > 1e-5)) {
+            touched = true
+            returning = false
+            idle = 0
+          } else {
+            idle += dt
+          }
+          const delta = wrap(p - player.yaw)
+          if (!touched) {
+            player.yaw += delta * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
+          } else {
+            if (!returning && Math.abs(delta) > ORBIT_FREE_RAD && idle >= ORBIT_RETURN_IDLE_S - 1e-6) returning = true
+            if (returning) {
+              player.yaw += delta * (1 - Math.exp(-dt * ORBIT_RETURN_K))
+              if (Math.abs(wrap(p - player.yaw)) < ORBIT_DONE_RAD) {
+                touched = false
+                returning = false
+              }
+            }
+          }
+          lastYaw = player.yaw
+          lastPitch = player.pitch
+          hasLast = true
+        }
         const cp = Math.cos(player.pitch)
         toP.set(ex + Math.sin(player.yaw) * cp * orbitM, ey - Math.sin(player.pitch) * orbitM, ez + Math.cos(player.yaw) * cp * orbitM)
         euler.set(player.pitch, player.yaw, 0)

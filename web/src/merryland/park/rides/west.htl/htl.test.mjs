@@ -4,6 +4,7 @@ import test from 'node:test'
 import * as THREE from 'three'
 import { htlSeat, htlSeatFor, htlSeatList, htlSeatLocal } from './seat.ts'
 import flow from './flow.ts'
+import { htlOrbitYaw } from './cam.ts'
 
 test('座表：16 座 = capacity（V2-A 不摆假人），首座 = 前排左二，不重座', () => {
   const m = htlSeatList()
@@ -48,4 +49,20 @@ test('座位随座架升降：lift 抬多少眼位就抬多少；上座走位从
     prev.copy(a)
   }
   assert.ok(a.distanceTo(seat) < 1e-3)
+})
+
+test('htlOrbitYaw：16 座有限、确定，且相机在座位前半球（塔外）', () => {
+  const rest = new THREE.Matrix4().makeRotationY(1.8063).setPosition(208.3, 0, -27.9)
+  const list = htlSeatList()
+  const lookW = new THREE.Vector3()
+  for (let slot = 0; slot < 16; slot++) {
+    const yaw = htlOrbitYaw(slot, 0)
+    assert.ok(Number.isFinite(yaw), `slot ${slot} yaw=${yaw}`)
+    assert.equal(htlOrbitYaw(slot, 0), yaw)
+    assert.equal(htlOrbitYaw(slot, 12.3), yaw)
+    const { look } = htlSeatLocal(htlSeatFor(list, slot))
+    lookW.set(look[0], look[1], look[2]).transformDirection(rest)
+    const dot = Math.sin(yaw) * lookW.x + Math.cos(yaw) * lookW.z
+    assert.ok(dot > 0, `slot ${slot} dot=${dot}`)
+  }
 })

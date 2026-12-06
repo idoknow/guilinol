@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import { bindJourney, CART_GAP, JOURNEY_CARS, CART_SEATS, PARK_S, RIDE_S, seatOf } from './seat.ts'
+import { journeyOrbitYaw } from './cam.ts'
 // index.ts 依赖浏览器模块（kit.ts），馆内壳判定照抄 index.ts inHall
 const inHall = (x, z) => Math.abs(-(z + 15.6) + 0.3) < 12.3 && Math.abs(x - 234.6 + 1) < 4.6
 
@@ -26,6 +27,10 @@ test('24 座 = capacity，slot 依次分到 6 节 × 4 座', () => {
   }
   assert.equal(seen.size, 24)
   assert.deepEqual(seatOf(0), { car: 0, k: 0 })
+})
+
+test('journeyOrbitYaw：未 bindJourney 时返回 null', () => {
+  assert.equal(journeyOrbitYaw(0, 0), null)
 })
 
 test('停站：整列在 A 道（馆内），头车贴出口门；车距不相撞', () => {
@@ -72,5 +77,33 @@ test('上座走位连续 → 坐好才发车 → RIDE_S 内跑完一圈回站，
     assert.ok(!tr.moving(t0 + 0.8 + RIDE_S + 1), `slot ${slot}: train back by ride end`)
     // 60 Hz 每帧 ≤ 0.12 m（≈ 7 m/s）：无瞬移
     assert.ok(maxStep < 0.12, `slot ${slot}: max step ${maxStep.toFixed(3)}`)
+  }
+})
+
+test('journeyOrbitYaw：绑定后返回有限确定值，停站时与 PARK_S 车尾车道方向一致', () => {
+  const tr = bindJourney(SITE, TRACK)
+  const p0 = tr.track.at(PARK_S, new THREE.Vector3()).applyMatrix4(SITE)
+  const pb = tr.track.at(PARK_S - 3, new THREE.Vector3()).applyMatrix4(SITE)
+  const tx = pb.x - p0.x
+  const tz = pb.z - p0.z
+  const tl = Math.hypot(tx, tz)
+  for (const slot of [0, 23]) {
+    for (const t of [0, 5, 100]) {
+      const yaw = journeyOrbitYaw(slot, t)
+      assert.ok(typeof yaw === 'number' && Number.isFinite(yaw), `slot ${slot} t=${t} yaw=${yaw}`)
+      assert.equal(journeyOrbitYaw(slot, t), yaw)
+      const dot = (Math.sin(yaw) * tx + Math.cos(yaw) * tz) / tl
+      assert.ok(dot > 0.9, `slot ${slot} 停站应指向车尾 dot=${dot}`)
+    }
+  }
+  tr.run.start = 0
+  tr.run.dep = 0
+  tr.run.end = RIDE_S
+  for (const slot of [0, 23]) {
+    for (const t of [5, 15, 25, 35]) {
+      const yaw = journeyOrbitYaw(slot, t)
+      assert.ok(typeof yaw === 'number' && Number.isFinite(yaw), `run slot ${slot} t=${t} yaw=${yaw}`)
+      assert.equal(journeyOrbitYaw(slot, t), yaw)
+    }
   }
 })

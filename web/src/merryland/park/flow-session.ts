@@ -165,7 +165,12 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
           seatS = r.seatS
           fresh = true
           o.player.concealed = true
-          cam.enter(p.cfg.camera ?? {})
+          const c = p.cfg.camera
+          if (!c) cam.enter({})
+          else {
+            const { orbitYaw: fn, ...rest } = c
+            cam.enter(fn ? { ...rest, orbitYaw: () => fn(r.slot, clock) } : rest)
+          }
         } else if (ev === 'platform') {
           o.player.concealed = false
           cam.exit()

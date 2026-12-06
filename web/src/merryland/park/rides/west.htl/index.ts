@@ -19,6 +19,7 @@ import { lampKit, lightLamps } from '../../kits/night-lamp.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
+import { htlOrbitYaw } from './cam.ts'
 
 type XZ = readonly [number, number]
 
@@ -437,5 +438,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, camera: { ...flow.camera, orbitYaw: htlOrbitYaw } }, mount }
 export default mod
