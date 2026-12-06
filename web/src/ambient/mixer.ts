@@ -58,7 +58,7 @@ export function computeAltitudeAttenuation(altitudeAboveGround: number): number 
   return 1 - 0.92 * smooth
 }
 
-export function computeAmbientTargets(sample: AmbientSample): AmbientTargets {
+export function computeAmbientTargets(sample: AmbientSample, holdingFootContact = false): AmbientTargets {
   const alt = computeAltitudeAttenuation(sample.altitudeAboveGround)
   const night = clamp01(sample.nightFactor)
   const rain = clamp01(sample.rainIntensity)
@@ -97,7 +97,7 @@ export function computeAmbientTargets(sample: AmbientSample): AmbientTargets {
   const walkSpeed = Number.isFinite(sample.walkSpeed) ? Math.max(0, sample.walkSpeed) : 0
   const footsteps = sample.walkingOnFoot && walkSpeed > 0.25
     ? clamp01(0.45 + 0.55 * clamp01(walkSpeed / 4.8))
-    : 0
+    : holdingFootContact ? 0.45 : 0
 
   const acoustic = ENCLOSURE_ACOUSTICS[sample.enclosure] ?? ENCLOSURE_ACOUSTICS.outdoor
   const trafficCutoffHz = 290 + speedNorm * 310
