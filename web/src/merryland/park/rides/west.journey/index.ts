@@ -11,8 +11,11 @@
  * - V2 同车厢打卡（./stamp.ts 纯逻辑 + ./stamp-view.ts 场景件）：乘坐段沿途 5 盏马灯到点亮，窗内 F 打卡；
  *   同车厢 NPC 按命中率自动打；本车厢前沿小牌显示 4 座 × 5 站灯格 + 打卡数；到站一行 toast + 成就。
  *
- * 预算：一个静态 cutout 网格 + 一个拖车网格，二者互斥（进馆藏静态、出馆藏拖车）→ 任意时刻 1 DC（两档）；
- * 坐本项目时另加打卡网格 1 DC（desktop 292△ / mobile 220△），不坐不显示。
+ * - V2 暗乘五幕（./acts.ts 纯逻辑 + ./act-view.ts 叠加发光网格）：幕灯跟本机乘客那节车厢渐亮渐暗，没人坐整馆待机；
+ *   宝箱（箱体 + 铰在后沿的盖子）并在拖车网格末尾，本车厢接近时盖子 1 s 缓出掀开、箱里金光（幕灯网格通道 5）跟着亮，过后合上。
+ *
+ * 预算：一个静态 cutout 网格 + 一个拖车网格（含宝箱），二者互斥（进馆藏静态、出馆藏拖车）→ 任意时刻 1 DC（两档）；
+ * 进馆另加幕灯网格 1 DC（只在馆内显示）；坐本项目时另加打卡网格 1 DC（desktop 292△ / mobile 220△），不坐不显示。
  */
 import * as THREE from 'three'
 import type { MldObstacle } from '../../../contract.ts'
@@ -29,6 +32,8 @@ import { HALL, HIDE_M, inHall, MOD_LABEL, planJourney, PROP_R, rectAt, RIDE_ID, 
 import { CART_GAP, CART_SEATS, drawCart, JOURNEY_CARS, journeyTrain, leadS, PARK_S, seatOf, type JourneyTrain } from './seat.ts'
 import { arcOf, crossTau, StampRound, stampHud, STOPS, stampToast, type StampSeat } from './stamp.ts'
 import { createStampView, PAL } from './stamp-view.ts'
+import { ACTS, ActLights, actAt, actRanges, arcNear, CHEST, CHEST_BOX, ChestLid, LID_MAX, type ActRanges } from './acts.ts'
+import { createActView } from './act-view.ts'
 
 const verify = (() => {
   try {
@@ -47,6 +52,9 @@ const RED = 0xc83a2a
 const WATER = 0x5f9fc0
 const GOLD = 0xf0c030
 const TIN = 0x9a9890
+const CHEST_WOOD = 0x8a5228
+const CHEST_WOOD_L = 0xa86a36
+const BRASS = 0xd8a830
 
 // ── 绘制 ─────────────────────────────────────────────────────────────────────
 
@@ -132,6 +140,26 @@ function drawPhoto(k: Kit, x: number, y: number, z: number, ry: number, mobile: 
   if (!mobile) for (let i = 0; i < 4; i++) p.box([0xf4c9a0, 0x9cc7e0, 0xb8d89a, 0xf6e08a][i], 0.22, 0.26, 0.02, -0.42 + i * 0.28, 1.6, -0.57)
 }
 
+/** 宝箱箱体（箱局部：原点 = 箱底中心，箱口 +z）：木箱 + 箱里一层金 + 铜箍 / 锁扣。 */
+function drawChestBody(k: Kit, mobile: boolean): void {
+  const { w, h, d } = CHEST_BOX
+  k.block(CHEST_WOOD, w, h, d, 0, 0, 0)
+  k.box(GOLD, w - 0.1, 0.06, d - 0.1, 0, h, 0)
+  if (mobile) return
+  for (const x of [-0.3, 0.3]) k.box(BRASS, 0.07, h + 0.02, d + 0.02, x, h / 2, 0)
+  k.box(BRASS, 0.14, 0.16, 0.03, 0, h - 0.09, d / 2 + 0.01)
+}
+
+/** 宝箱盖（盖局部：原点 = 后沿铰轴，盖身往 +z 伸）：盖板 + 拱顶一级 + 铜箍 + 前沿搭扣。 */
+function drawChestLid(k: Kit, mobile: boolean): void {
+  const { w, d } = CHEST_BOX
+  k.box(CHEST_WOOD, w + 0.02, 0.16, d + 0.02, 0, 0.08, d / 2)
+  if (mobile) return
+  k.box(CHEST_WOOD_L, w + 0.02, 0.07, d - 0.15, 0, 0.19, d / 2)
+  for (const x of [-0.3, 0.3]) k.box(BRASS, 0.07, 0.24, d + 0.04, x, 0.11, d / 2)
+  k.box(BRASS, 0.12, 0.12, 0.03, 0, 0.02, d + 0.02)
+}
+
 function vcount(b: Bucket): number {
   let n = 0
   for (const p of b.parts) n += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count
@@ -212,6 +240,12 @@ function mount(ctx: ModCtx): ModInstance {
     drawCart(tk, mobile)
     perCar.push(vcount(tb) - v0)
   }
+  // 宝箱（V2）：箱体 + 盖子并在拖车网格末尾（同一 DC、同一套进馆显示）；箱体首帧定位一次，盖子按开合角重算
+  const chestA = vcount(tb)
+  drawChestBody(tk, mobile)
+  const lidA = vcount(tb)
+  drawChestLid(tk, mobile)
+  const lidB = vcount(tb)
   const tg = tb.build()
   const train = tg && !tg.index ? new THREE.Mesh(tg, ctx.toon.slot('cutout', tg)) : null
   const baseP = train ? ((train.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array).slice() : null
@@ -249,6 +283,46 @@ function mount(ctx: ModCtx): ModInstance {
     P.needsUpdate = true
     if (nAttr) nAttr.needsUpdate = true
   }
+  const chestM = new THREE.Matrix4()
+  const lidM = new THREE.Matrix4()
+  const hingeM = new THREE.Matrix4()
+  const rotM = new THREE.Matrix4()
+  let chestSite: THREE.Matrix4 | null = null
+  let lidDrawn = NaN
+  /** 宝箱：箱体随 site 定一次，盖子绕后沿铰轴（箱局部 x 轴）往后掀 angle 弧度。拖车每帧整条上传，这里只改顶点。 */
+  const writeChest = (site: THREE.Matrix4, angle: number) => {
+    if (!train || !baseP) return
+    const pa = (train.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array
+    const na = nAttr ? (nAttr.array as Float32Array) : null
+    const xf = (a: number, b: number, M: THREE.Matrix4) => {
+      nm.getNormalMatrix(M)
+      for (let o = a; o < b; o++) {
+        v.fromArray(baseP, o * 3).applyMatrix4(M).toArray(pa, o * 3)
+        if (na && baseN) v.fromArray(baseN, o * 3).applyMatrix3(nm).normalize().toArray(na, o * 3)
+      }
+    }
+    if (chestSite !== site) {
+      chestSite = site
+      chestM.makeRotationY(CHEST.ry).setPosition(CHEST.at[0], CHEST.at[1], CHEST.at[2]).premultiply(site)
+      xf(chestA, lidA, chestM)
+      lidDrawn = NaN
+    }
+    if (Math.abs(angle - lidDrawn) < 1e-4) return
+    lidDrawn = angle
+    hingeM.makeTranslation(0, CHEST_BOX.h, -CHEST_BOX.d / 2)
+    lidM.multiplyMatrices(chestM, hingeM).multiply(rotM.makeRotationX(-angle))
+    xf(lidA, lidB, lidM)
+  }
+
+  // ── V2 暗乘五幕：幕灯（叠加发光网格，进馆显示）+ 宝箱开合 ──
+  const av = createActView(mobile)
+  if (av.mesh) group.add(av.mesh)
+  const lights = new ActLights()
+  const lid = new ChestLid()
+  let ranges: ActRanges | null = null
+  let chestS = 0
+  let actRef: number | null = null
+  let spin = 0
 
   ctx.extra.push(...own)
   group.userData.exitHook = L.photo ? { x: L.photo.at[0], z: L.photo.at[1], yaw: L.photo.ry, kind: 'photo' } : null
@@ -388,9 +462,24 @@ function mount(ctx: ModCtx): ModInstance {
     }
   }
   group.userData.stampState = stampState
+  /** 幕灯 / 宝箱状态（验收 / Agent 探针用，只读）。 */
+  const actState = () => ({
+    act: actRef === null || !ranges ? -1 : actAt(actRef, ranges),
+    name: actRef === null || !ranges ? '待机' : ACTS[actAt(actRef, ranges)].name,
+    ref: actRef === null ? null : +actRef.toFixed(2),
+    levels: Array.from(lights.level, x => +x.toFixed(3)),
+    lid: +lid.p.toFixed(3),
+    angle: +lid.angle.toFixed(3),
+    visible: av.mesh?.visible ?? false,
+    budget: { dc: av.mesh ? 1 : 0, tri: av.tri, trailerTri: train ? Math.round((train.geometry.attributes.position as THREE.BufferAttribute).count / 3) : 0 },
+  })
+  group.userData.actState = actState
   if (verify) {
     ;(globalThis as Record<string, unknown>).__mldJourney = {
       stampState,
+      acts: actState,
+      /** 排队牌坊口（F 入队点）与迷宫框（世界坐标），无头脚本找入队点用。 */
+      geo: () => ({ arch: L.arch, maze: L.maze }),
       queue: () => rideQueue(RIDE_ID),
       batch: () => playerBatch(RIDE_ID),
       lastBatch: () => rideBatch(RIDE_ID),
@@ -430,11 +519,12 @@ function mount(ctx: ModCtx): ModInstance {
       } else toasts.push(pans > PAN_GOLD_AT ? '金块还在盘里——金矿在馆里头' : PAN_TOASTS[Math.min(pans - 1, PAN_TOASTS.length - 1)])
       return true
     },
-    step(_dt, t) {
+    step(dt, t) {
       const px = ctx.player.x
       const pz = ctx.player.z
-      // 进馆（上座 / 乘坐 / 落站）：显示拖车、藏排队陈设；馆外反之（任意时刻 1 DC）
-      const inside = inHall(px, pz, 0.3)
+      // 进馆（上座 / 乘坐 / 落站）：显示拖车、藏排队陈设；馆外反之（任意时刻 1 DC）。列车状态还没绑上时按馆外算（拖车 / 宝箱没变换过，不能露）
+      const tr = journeyTrain()
+      const inside = !!tr && inHall(px, pz, 0.3)
       if (train) {
         train.visible = inside
         if (inside) writeTrain(t)
@@ -443,7 +533,6 @@ function mount(ctx: ModCtx): ModInstance {
       // V2 打卡：本项目上座 / 乘坐 / 落站时显示（马灯 + 本车厢小牌），乘坐段开新一轮、离开乘坐段结算
       const now = myRide()
       const st: RideStage = now ? now.stage : 'idle'
-      const tr = journeyTrain()
       if (st === 'ride' && tr && (!round || runKey !== tr.run.start)) begin(tr, now!.slot)
       if (st !== 'ride' && stage === 'ride') finish()
       if (st === 'seating' && stage !== 'seating' && now) {
@@ -462,6 +551,30 @@ function mount(ctx: ModCtx): ModInstance {
         sv.place(tr.site, tr.carLocal(myCar, t, carM))
         paint()
       }
+      // V2 暗乘五幕：参考点 = 本机乘客那节车厢的弧长（上座 / 乘坐 / 落站），否则整馆待机；宝箱跟同一参考点开合
+      actRef = null
+      if (tr) {
+        if (!ranges) {
+          ranges = actRanges(tr.track.pts, tr.track.acc)
+          chestS = arcNear(tr.track.pts, tr.track.acc, CHEST.pass[0], CHEST.pass[1])
+        }
+        if (now && (st === 'seating' || st === 'ride' || st === 'landed')) actRef = leadS(tr.run, t, tr.track.length) - seatOf(now.slot).car * CART_GAP
+      }
+      const h = Math.min(0.25, Math.max(0, Number.isFinite(dt) ? dt : 0))
+      if (ranges) {
+        lights.step(h, actRef, ranges)
+        lid.step(h, actRef, chestS, ranges.L)
+      }
+      if (av.mesh) av.mesh.visible = inside && !!tr
+      if (inside && tr) {
+        writeChest(tr.site, lid.angle)
+        // 星河旋臂：待机慢转，星河幕亮起时转快一点（跟亮度连续变化，不跳）
+        spin = (spin + h * (0.08 + 0.3 * lights.level[2])) % (Math.PI * 2)
+        av.place(tr.site)
+        av.spin(spin)
+        av.setLevels(lights.level, lid.angle / LID_MAX)
+        av.flush()
+      }
       let d = Infinity
       for (const [x, z] of keys) d = Math.min(d, Math.hypot(px - x, pz - z))
       group.visible = d < hideM
@@ -476,10 +589,14 @@ function mount(ctx: ModCtx): ModInstance {
       lastResult = null
       stage = 'idle'
       if (sv.mesh) sv.mesh.visible = false
+      lid.p = 0
+      lights.reset()
+      actRef = null
     },
     dispose() {
       if (verify) delete (globalThis as Record<string, unknown>).__mldJourney
       sv.dispose()
+      av.dispose()
       for (let i = ctx.extra.length - 1; i >= 0; i--) if (ctx.extra[i].label === MOD_LABEL) ctx.extra.splice(i, 1)
       for (const m of meshes) m.geometry.dispose()
       group.clear()
