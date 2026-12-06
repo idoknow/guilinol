@@ -53,12 +53,15 @@ interface Wallet {
 
 const EMPTY: Wallet = { granted: 0, spent: 0, ach: [], absorbed: [] }
 
-const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null)
+const MAX = Number.MAX_SAFE_INTEGER
+/** 合法累计数：有限、非负、≤ MAX_SAFE_INTEGER（超了浮点失真，扣券会扣不动），向下取整；否则 null。 */
+const count = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX ? Math.floor(v) : null)
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 
 /**
  * 读钱包。新格式 { granted, spent, ach, absorbed }；旧格式 { tickets, ach } 无损迁移：tickets 当 granted、spent 0。
- * 坏数据兜底成 0：解析失败、负数、非数；新格式里 granted / spent 任一坏了两个一起归零（不知道花了多少，
+ * 带 granted 或 spent 任一键即按新格式读（旧格式从来没有 spent，不能让缺 granted 的新数据退回旧格式拿 tickets 当已发）。
+ * 坏数据兜底成 0：解析失败、负数、非数、超安全整数；新格式里 granted / spent 任一坏了两个一起归零（不知道花了多少，
  * 就不能只留 granted 让余额凭空变多；还开着的实例内存取大会补回来）。
  */
 const parse = (raw: string | null): Wallet => {
@@ -68,7 +71,7 @@ const parse = (raw: string | null): Wallet => {
     const o = v as Record<string, unknown>
     const ach = strings(o.ach)
     const absorbed = strings(o.absorbed)
-    if ('granted' in o) {
+    if ('granted' in o || 'spent' in o) {
       const granted = count(o.granted)
       const spent = count(o.spent)
       return granted === null || spent === null ? { ...EMPTY, ach, absorbed } : { granted, spent, ach, absorbed }
@@ -115,13 +118,35 @@ const writeDisk = (storage: LinkStorage | null, key: string, w: Wallet): boolean
   }
 }
 
+/** 旧分账本已花：没有该键或读抛错返回 null；有键按数字读，坏数据算 0。 */
+const readLegacy = (storage: LinkStorage | null, legacyKey: string): number | null => {
+  try {
+    const raw = storage ? storage.getItem(legacyKey) : null
+    return raw === null ? null : (count(Number(raw)) ?? 0)
+  } catch {
+    return null
+  }
+}
+
 /**
  * 本地钱包：storage 为 null 或读写抛错时只记内存（本实例内有效）。
  * 同一页里多个小游戏各建一个实例、共用同一个存储键（还可能有别的标签页），所以每次读写都先取存储里的最新值
  * 再与本实例内存合并（granted / spent 各自取大；成就取并集），不拿旧内存覆盖别人刚发的奖、刚扣的券。
+ * legacySpentKeys：本实例负责迁移的旧分账本已花键（只有抓娃娃传 `mld.claw.spent.v1`）。建实例时先 absorbLegacySpent
+ * 并进存储；写盘失败（配额满）时旧键还在、钱包里没标记，就只并进本实例内存（同样记标记），免得 V1 花掉的券在这里复活。
  */
-export function createLocalLink(storage: LinkStorage | null, key: string = MLD_TICKET_STORAGE_KEY): GlolPlayLink {
+export function createLocalLink(
+  storage: LinkStorage | null,
+  key: string = MLD_TICKET_STORAGE_KEY,
+  legacySpentKeys: readonly string[] = [],
+): GlolPlayLink {
+  for (const lk of legacySpentKeys) absorbLegacySpent(storage, lk, key)
   let mem: Wallet = readDisk(storage, key) ?? { ...EMPTY }
+  for (const lk of legacySpentKeys) {
+    if (mem.absorbed.includes(lk)) continue
+    const n = readLegacy(storage, lk)
+    if (n !== null) mem = { ...mem, spent: Math.min(MAX, mem.spent + n), absorbed: [...mem.absorbed, lk] }
+  }
   const sync = (): Wallet => {
     const disk = readDisk(storage, key)
     if (disk) mem = merge(mem, disk)
@@ -132,7 +157,7 @@ export function createLocalLink(storage: LinkStorage | null, key: string = MLD_T
   return {
     grantTickets(n) {
       const w = sync()
-      const k = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0
+      const k = Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), MAX - w.granted) : 0
       mem = { ...w, granted: w.granted + k }
       write()
       return net(mem)
@@ -161,17 +186,12 @@ export function createLocalLink(storage: LinkStorage | null, key: string = MLD_T
  * 本地专用迁移：把旧的本机分账本「已花」（如 V1 抓娃娃 `mld.claw.spent.v1`，存一个数字）并进共用钱包 spent。
  * 只并一次：钱包里记 absorbed 标记（取并集），并完删旧键；标记在就只删键不再并（旧版页签又写回来也不重复扣）。
  * 旧账本可能比已发还多（V1 余额是 max(0, 发 − 花)），照原数并入，余额照旧 max(0, granted − spent)，不凭空多出券。
- * 写钱包失败就不删旧键，下次加载再并。返回本次并入的张数。主站对接后没有这一步。
+ * 写钱包失败就不删旧键，下次加载再并（这期间由 createLocalLink 的 legacySpentKeys 只在内存里扣）。返回本次并入的张数。主站对接后没有这一步。
  */
 export function absorbLegacySpent(storage: LinkStorage | null, legacyKey: string, key: string = MLD_TICKET_STORAGE_KEY): number {
   if (!storage) return 0
-  let raw: string | null
-  try {
-    raw = storage.getItem(legacyKey)
-  } catch {
-    return 0
-  }
-  if (raw === null) return 0
+  const n = readLegacy(storage, legacyKey)
+  if (n === null) return 0
   const w = readDisk(storage, key)
   if (!w) return 0
   const drop = () => {
@@ -185,8 +205,7 @@ export function absorbLegacySpent(storage: LinkStorage | null, legacyKey: string
     drop()
     return 0
   }
-  const n = count(Number(raw)) ?? 0
-  if (!writeDisk(storage, key, { ...w, spent: w.spent + n, absorbed: [...w.absorbed, legacyKey] })) return 0
+  if (!writeDisk(storage, key, { ...w, spent: Math.min(MAX, w.spent + n), absorbed: [...w.absorbed, legacyKey] })) return 0
   drop()
   return n
 }

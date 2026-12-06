@@ -37,6 +37,7 @@ test('扣券：n ≤ 0、非整数、非数一律拒绝，什么都不改', () =
   assert.equal(link.balance(), 10)
   // 发券非数不再把余额变成 NaN
   assert.equal(link.grantTickets(NaN, 'x'), 10)
+  assert.equal(link.grantTickets(Infinity, 'x'), 10)
   assert.equal(link.grantTickets(-3, 'x'), 10)
   assert.equal(link.grantTickets(2.7, 'x'), 12)
 })
@@ -95,15 +96,19 @@ test('旧格式 { tickets, ach } 无损迁移：tickets 当 granted、spent 0；
     assert.equal(createLocalLink(st).balance(), 0, bad)
   }
   // 新格式里花了多少坏了：两个数一起归零，不留 granted 白给余额
-  for (const bad of [{ granted: 9, spent: -1 }, { granted: 9 }, { granted: 9, spent: 'x' }, { granted: null, spent: 0 }]) {
+  // 缺 granted 但带 spent 的新格式不能退回旧格式拿 tickets 当已发；超安全整数也算坏
+  const huge = 2 ** 54
+  for (const bad of [{ granted: 9, spent: -1 }, { granted: 9 }, { granted: 9, spent: 'x' }, { granted: null, spent: 0 }, { spent: -1, tickets: 9 }, { spent: 4, tickets: 9 }, { granted: huge + 4, spent: huge }, { granted: 1e20, spent: 0 }]) {
     st.setItem(KEY, JSON.stringify({ ...bad, ach: ['a'] }))
     const fresh = createLocalLink(st)
     assert.equal(fresh.balance(), 0, JSON.stringify(bad))
     assert.equal(fresh.achievement('a'), false, '成就照读')
   }
-  // 小数向下取整
-  st.setItem(KEY, JSON.stringify({ granted: 7.9, spent: 1.2, ach: [] }))
+  // 小数各自向下取整（7 − 1，不是 floor(7.2 − 1.9) = 5）
+  st.setItem(KEY, JSON.stringify({ granted: 7.2, spent: 1.9, ach: [] }))
   assert.equal(createLocalLink(st).balance(), 6)
+  st.setItem(KEY, JSON.stringify({ tickets: 2 ** 54 }))
+  assert.equal(createLocalLink(st).balance(), 0, '旧格式超安全整数也算坏')
 })
 
 test('存储读写抛错 / 没有存储：只记内存，扣券契约照旧', () => {
@@ -123,4 +128,14 @@ test('存储读写抛错 / 没有存储：只记内存，扣券契约照旧', ()
   assert.equal(link.spendTickets(3, 'claw'), 1)
   assert.equal(link.spendTickets(3, 'claw'), null)
   assert.equal(link.balance(), 1)
+})
+
+test('累计数封顶 MAX_SAFE_INTEGER：大额发券后扣券仍精确', () => {
+  const st = memStorage()
+  const link = createLocalLink(st)
+  assert.equal(link.grantTickets(1e20, 'x'), Number.MAX_SAFE_INTEGER)
+  assert.equal(link.grantTickets(5, 'x'), Number.MAX_SAFE_INTEGER, '到顶不再加')
+  assert.equal(link.spendTickets(2, 'claw'), Number.MAX_SAFE_INTEGER - 2)
+  assert.equal(link.spendTickets(2, 'claw'), Number.MAX_SAFE_INTEGER - 4)
+  assert.equal(createLocalLink(st).balance(), Number.MAX_SAFE_INTEGER - 4)
 })

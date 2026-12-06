@@ -12,7 +12,7 @@ import * as THREE from 'three'
 import type { ModCtx, ModHud, ModInstance, ParkMod } from '../../mods/host.ts'
 import type { ParkPlayer } from '../../player.ts'
 import { npcName } from '../../play/minigame.ts'
-import { absorbLegacySpent, createLocalLink } from '../../play/glol-link.ts'
+import { MLD_TICKET_STORAGE_KEY, createLocalLink } from '../../play/glol-link.ts'
 import { browserStampStorage } from '../../play/stamps.ts'
 import { createBorrower } from '../../play/games/borrow.ts'
 import { createGamePanel, type PanelRow } from '../../play/games/panel.ts'
@@ -106,10 +106,8 @@ function mount(ctx: ModCtx): ModInstance {
   const obstacles = [...view.obstacles]
   ctx.extra.push(...obstacles)
 
-  const store = browserStampStorage()
-  // V1 自建已花账并进共用钱包（只并一次）；之后扣券、读余额都走 link，全园同一个净余额。
-  absorbLegacySpent(store, CLAW_SPENT_KEY)
-  const link = createLocalLink(store)
+  // V1 自建已花账并进共用钱包（只并一次；存储写不进时只在本实例内存扣）；之后扣券、读余额都走 link，全园同一个净余额。
+  const link = createLocalLink(browserStampStorage(), MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY])
   const slot = createCoinSlot(link)
   const borrower = createBorrower(ctx.agents, ctx.paths)
   const panel = createGamePanel()
@@ -485,7 +483,8 @@ function mount(ctx: ModCtx): ModInstance {
       },
       /** 把共用钱包净余额调到 n（差额走 grantTickets / spendTickets，不直接写存储）：截余额足 / 不足。 */
       fund(n: number) {
-        const d = Math.floor(n) - link.balance()
+        const target = Number.isFinite(n) ? Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(n))) : link.balance()
+        const d = target - link.balance()
         if (d > 0) link.grantTickets(d, 'merryland:verify')
         else if (d < 0) link.spendTickets(-d, 'merryland:verify')
         return link.balance()

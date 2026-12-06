@@ -49,10 +49,11 @@
 - `play/glol-link.ts` 加 `spendTickets(n, reason): number | null`：余额够扣 n、返回扣后余额；不够或 n 不是正整数返回 null、什么都不改。主站对接时走服务端扣减，契约一致。
 - 钱包改存两个只增不减的累计数 `granted` / `spent`（余额 = max(0, granted − spent)），跨实例 / 页签合并各自取大，扣减不再被「奖券取大」吃掉。没用操作日志 / 每实例分账：每次进园都新建实例，会无限堆在 localStorage。单页 JS 单线程，读最新 → 改 → 写在一次同步调用里做完即原子；两页签同一瞬间并发写仍可能丢一笔（localStorage 无 CAS），主站服务端事务解决。
 - 存储键不换（仍 `mld.tickets.v1`）：`rides/pacific.surf/route.test.mjs`、`rides/pacific.laser/battle.test.mjs` 写死了这个键读 `ach`，属别人文件不能改。旧格式 `{ tickets, ach }` 读时 tickets 当 granted、spent 0；写盘额外带 `tickets` = 净余额镜像，只给部署窗口里没刷新的旧版页签读，新代码不读。
-- 坏数据：解析失败 / 负数 / 非数归 0；新格式 granted、spent 任一坏了两个一起归 0（不知道花了多少，就不能只留 granted 白给余额），还开着的实例内存取大会补回。`grantTickets(NaN)` 以前会把余额写成 NaN，顺手改成按 0 发。
+- 坏数据：解析失败 / 负数 / 非数 / 超 MAX_SAFE_INTEGER 归 0；带 granted 或 spent 任一键即按新格式读，两者任一坏了一起归 0（不知道花了多少，就不能只留 granted 或退回旧格式拿 tickets 白给余额），还开着的实例内存取大会补回。累计数封顶 MAX_SAFE_INTEGER（超了浮点失真，扣券扣不动）。`grantTickets(NaN)` 以前会把余额写成 NaN，顺手改成按 0 发。
 - 存储写失败（配额满）/ 没有存储：只记本实例内存，扣券契约照旧（不透支）；跨游戏不共享，与发券的既有行为一致。
-- 旧已花账迁移 `absorbLegacySpent(storage, 'mld.claw.spent.v1')`：抓娃娃挂载时调用，把旧数并进 `spent`、钱包里记 `absorbed` 标记、删旧键。标记在就只删键不再并（旧版页签又写回旧键也不重复扣）；写钱包失败不删旧键，下次再并。旧账可能比已发还多（V1 余额是 max(0, 发 − 花)），照原数并入，之后发券先还欠账，与 V1 抓娃娃看到的余额一致，不凭空多券。
+- 旧已花账迁移：抓娃娃用 `createLocalLink(storage, key, ['mld.claw.spent.v1'])` 建实例，内部先 `absorbLegacySpent` 把旧数并进 `spent`、钱包里记 `absorbed` 标记、删旧键。标记在就只删键不再并（旧版页签又写回旧键也不重复扣）；写钱包失败（配额满）不删旧键、下次再并，这期间抓娃娃实例只在内存里并旧账（同样记标记），V1 花掉的券不复活（Carbon 第 1 轮）。旧账可能比已发还多（V1 余额是 max(0, 发 − 花)），照原数并入，之后发券先还欠账，与 V1 抓娃娃看到的余额一致，不凭空多券。
 - 抓娃娃：删 `createWallet` / `KV` / `kvStore`，改 `createCoinSlot(link)`（只管每次入园首抓免费，付费走 `link.spendTickets(2)`），余额一律 `link.balance()`。别的游戏代码不改，`balance()` 读到的就是同一个净余额。
 - 迁移后行为变化：别的游戏（剧场、打靶……）显示的余额从「总发出」变成「净余额」（扣掉抓娃娃花的），这正是要统一的。
-- verify 探针加 `__mldClaw.fund(n)`：把净余额调到 n（差额走 grant / spend，不直接写存储），截余额足 / 不足用。
-- 单测：`play/glol-link.test.mjs`（扣券契约、跨实例交叉、并发扣到不足、旧格式迁移、坏数据、存储异常）；`claw.test.mjs` 旧「钱包不写共用钱包」用例按新语义改写（扣券进共用钱包就是本单目的），加旧已花账迁移 4 例。
+- verify 探针加 `__mldClaw.fund(n)`：把净余额调到 n（夹到 0..MAX_SAFE_INTEGER，非数不动；差额走 grant / spend，不直接写存储），截余额足 / 不足用。
+- 单测：`play/glol-link.test.mjs`（扣券契约、跨实例交叉、并发扣到不足、旧格式迁移、坏数据、存储异常）；`claw.test.mjs` 旧「钱包不写共用钱包」用例按新语义改写（扣券进共用钱包就是本单目的），加旧已花账迁移 4 例（含配额满只在内存扣）。
+- 实机（无头双档）：别的会话 / 截图页签共用 127.0.0.1:4250 同源 localStorage，取大合并把种进去的旧格式小钱包补回成已有大钱包，算是顺带验证了跨页签合并；旧键被重新写回后进园只删不再并，两档都核过。

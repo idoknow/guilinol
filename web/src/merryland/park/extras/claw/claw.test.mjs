@@ -310,12 +310,24 @@ test('旧已花账比已发还多（共用钱包坏过）：照原数并入，�
   assert.deepEqual(JSON.parse(st2.kv.get(MLD_TICKET_STORAGE_KEY)).absorbed, [CLAW_SPENT_KEY])
 })
 
-test('旧已花账迁移：写钱包失败不删旧键（下次再并），没有存储什么都不做', () => {
+test('旧已花账迁移：写钱包失败不删旧键（下次再并）且本实例内存照扣，没有存储什么都不做', () => {
   const st = kvStore()
+  st.setItem(MLD_TICKET_STORAGE_KEY, JSON.stringify({ tickets: 10 }))
   st.setItem(CLAW_SPENT_KEY, '4')
   const full = { getItem: k => st.getItem(k), setItem() { throw new Error('quota') }, removeItem: k => st.removeItem(k) }
   assert.equal(absorbLegacySpent(full, CLAW_SPENT_KEY), 0)
   assert.equal(st.kv.get(CLAW_SPENT_KEY), '4')
+  // 抓娃娃的实例：存储写不进时旧账只并进内存，V1 花掉的 4 张不复活
+  const claw = createLocalLink(full, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY])
+  assert.equal(claw.balance(), 6)
+  assert.equal(st.kv.get(CLAW_SPENT_KEY), '4', '写失败不删旧键')
+  assert.equal(createCoinSlot(claw).pay(), 'free')
+  assert.equal(claw.spendTickets(2, 'claw'), 4)
+  assert.equal(claw.balance(), 4, '后续读盘取大不把内存里并的旧账冲掉')
+  // 存储恢复：下次进园正常并一次、删键，余额按存储（这次进园在内存里扣的 2 张没写进去，与发券写失败的既有行为一致）
+  assert.equal(createLocalLink(st, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY]).balance(), 6)
+  assert.equal(st.kv.has(CLAW_SPENT_KEY), false)
+  assert.equal(createLocalLink(st, MLD_TICKET_STORAGE_KEY, [CLAW_SPENT_KEY]).balance(), 6, '只并一次')
   const broken = { getItem() { throw new Error('x') }, setItem() {}, removeItem() {} }
   assert.equal(absorbLegacySpent(broken, CLAW_SPENT_KEY), 0)
   assert.equal(absorbLegacySpent(null, CLAW_SPENT_KEY), 0)
