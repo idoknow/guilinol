@@ -106,7 +106,7 @@ class Tile:
             decks.append(np.asarray(sections[8][0], dtype=np.float64).reshape(-1, 9))
         self.decks = np.concatenate(decks) / 100
         self.ctrl = streets[5] if len(streets) > 5 and streets[5] else None
-        self.mask, self.keepout = self._street_mask(streets) if self.ctrl else (None, None)
+        self.mask, self.keepout, self.fixed = self._street_mask(streets) if self.ctrl else (None, None, None)
         # station roads (segment 14) with an explicit level: [ax, az, bx, bz, half width, level a, level b, ...]
         self.stations = np.asarray([seg[:7] for seg in (streets[14] if len(streets) > 14 and streets[14] else [])
                                     if len(seg) >= 7 and seg[5] is not None and seg[6] is not None], dtype=np.float64)
@@ -174,23 +174,27 @@ class Tile:
     @staticmethod
     def _street_mask(streets):
         """1 m rasters (rows = south): the walkable street paths the street worker draws at `baseLevel`, and the
-        keep-out where streets are drawn at another level (sunken sections),
-        whose ground is left as it is."""
+        keep-out where streets are drawn at another level (sunken sections), whose ground is left as it is, and the
+        pixels of every other drawn path (sunken sections, other kinds), where the ground may not rise at all."""
         image = Image.new('1', (SIZE, SIZE), 0)
         canvas = ImageDraw.Draw(image)
         keep = Image.new('1', (SIZE, SIZE), 0)
         keep_canvas = ImageDraw.Draw(keep)
+        other = Image.new('1', (SIZE, SIZE), 0)
+        other_canvas = ImageDraw.Draw(other)
         lower = streets[11] if len(streets) > 11 and streets[11] else None
         for section in PATH_SECTIONS:
             if section >= len(streets) or not streets[section]:
                 continue
             for number, path in enumerate(streets[section]):
-                if not path or path[0] not in WALK_KINDS:
+                if not path:
                     continue
-                if section == 0 and lower and number >= lower[0]:
+                if path[0] not in WALK_KINDS or (section == 0 and lower and number >= lower[0]):
                     rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
                     for ring in rings[:1]:
-                        keep_canvas.polygon(ring, fill=1, outline=1)
+                        other_canvas.polygon(ring, fill=1, outline=1)
+                        if path[0] in WALK_KINDS:
+                            keep_canvas.polygon(ring, fill=1, outline=1)
                     continue
                 rings = [[(x / 100, z / 100) for x, z in ring] for ring in path[1:] if len(ring) >= 3]
                 if not rings:
@@ -205,9 +209,10 @@ class Tile:
                     draw.polygon(hole, fill=0)
                 image.paste(1, mask=part)
         mask, keepout = np.asarray(image, dtype=bool), np.asarray(keep, dtype=bool)
+        fixed = np.asarray(other, dtype=bool) & ~mask
         if keepout.any():
             keepout = binary_dilation(keepout, iterations=KEEP_MARGIN)
-        return (mask if mask.any() else None), (keepout if keepout.any() else None)
+        return (mask if mask.any() else None), (keepout if keepout.any() else None), (fixed if fixed.any() else None)
 
 
 def lattice(tile):
@@ -345,7 +350,7 @@ class Grade:
             old = self.render(gidx, gw, ids, bary, self.g0)
             ctrl = eval_ctrl(tile.ctrl, px, pz)
             level, core = tile.street_level(px, pz)
-            street = np.where(core, level, ctrl)
+            street = np.where(core, level, np.minimum(level, ctrl))  # the station blend band is drawn at most at ctrl
             ceiling = np.maximum(street - self.p['clearance'], old)
             self.streets[tile] = (ids, bary, ceiling)
         return self.streets[tile]
@@ -503,7 +508,33 @@ class Grade:
             rows = np.repeat(np.arange(len(cols)), 6)
             matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(cols), len(used)))
             out.append((used, matrix, ceiling + 1e-6))
-        return out + self._deck_constraints()
+        return out + self._fixed_constraints(rising) + self._deck_constraints()
+
+    def _fixed_constraints(self, rising):
+        """Pixels of paths drawn at their own level (sunken sections, other kinds): the ground under them stays as it
+        was, also where a raised dry edge node or a neighbour's sample would lift it by interpolation."""
+        from scipy.sparse import csr_matrix
+        out = []
+        for tile in self.tiles.values():
+            if tile.fixed is None:
+                continue
+            gidx, gw = self.mesh(tile)
+            if not rising[gidx[gw > 0]].any():
+                continue
+            zs, xs = np.nonzero(tile.fixed)
+            ids, bary = triangles_at(tile.step, xs + 0.5, zs + 0.5)
+            cols = gidx[ids].reshape(len(ids), 6)
+            weights = (gw[ids] * bary[:, :, None] / 10).reshape(len(ids), 6)
+            keep = (rising[cols] & (weights > 0)).any(1)
+            if not keep.any():
+                continue
+            cols, weights = cols[keep], weights[keep]
+            ceiling = (self.g0.reshape(-1)[cols] * weights).sum(1)
+            used, local = np.unique(cols, return_inverse=True)
+            rows = np.repeat(np.arange(len(cols)), 6)
+            matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(cols), len(used)))
+            out.append((used, matrix, ceiling + 1e-6))
+        return out
 
     def settle(self):
         """Raise every sample toward its wanted level without lifting the ground above any street pixel's ceiling,
