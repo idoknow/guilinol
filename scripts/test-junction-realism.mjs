@@ -143,7 +143,9 @@ test('S1: 公交经路口组 1165065809 剔除内部信号且全周期零路口�
   const plan = new SignalPlan(cellMinus3_1.signals)
   assert.equal(DEFAULT_ALL_RED_SEC, 2, '多相位信号具备 2 秒全红清空时间')
 
-  for (let offsetSec = 0; offsetSec < 46; offsetSec += 3.8) {
+  // IDOK-1161: cycles are 60–120 s now; sample the whole cycle and allow one full red wait.
+  const cycle = plan.state(entrySig.node, 0)?.cycle ?? 46
+  for (let offsetSec = 0; offsetSec < cycle; offsetSec += cycle / 12) {
     const fleet = createRouteFleet(poly, 0).slice(0, 1)
     const bus = fleet[0]
     bus.atStopIndex = -1
@@ -156,7 +158,7 @@ test('S1: 公交经路口组 1165065809 剔除内部信号且全周期零路口�
     let simT = offsetSec
     let stoppedInBoxTicks = 0
     let cleared = false
-    for (let step = 0; step < 900; step++) {
+    for (let step = 0; step < (cycle + 45) / 0.05; step++) {
       simT += 0.05
       stepRouteFleet(fleet, 0.05, simT, {
         signalColor: (node, laneId) => plan.color(node, laneId, simT),

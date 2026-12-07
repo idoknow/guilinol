@@ -69,6 +69,8 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
+// Edge height (m) above the skirt foot (ground less 4 cm) below which a non-roadbed path gets no skirt.
+const SKIRT_MIN_DROP=.1
 export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches,repairAdded,repairFlush,repairSkip,bakedPits,mouthAdded,pinchAdded,,bakedUnderpass]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
@@ -374,6 +376,26 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         const low=first.clone(),next=second.clone();low.y=protectedDeck?first.y-.18:railGround(low.x,low.z)-.04;next.y=protectedDeck?second.y-.18:railGround(next.x,next.z)-.04
         triangle(first,second,next,3);triangle(first,next,low,3)
       }
+      }
+    }
+    // Lanes, cycle tracks and footways without a roadbed get a skirt down to the ground wherever their edge stands
+    // clear of it, so a small road over a dip reads as a slab on an embankment instead of a sheet floating in the air
+    // (IDOK-1170; the ground itself is graded up to the streets by the z-road-terrain-grade world fix).
+    if(!roadbed&&(kind===0||kind===5||kind===6))for(const loop of loops)for(let index=0;index<loop.length;index++){
+      const start=loop[index],end=loop[(index+1)%loop.length]
+      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256)))continue
+      const length=start.distanceTo(end)
+      if(!length)continue
+      const segments=2**Math.ceil(Math.log2(Math.max(1,length/4)))
+      for(let segment=0;segment<segments;segment++){
+        const first=vector(start.clone().lerp(end,segment/segments),height),second=vector(start.clone().lerp(end,(segment+1)/segments),height)
+        // reach the lower of the ground at the edge and 1 m to either side, so the skirt also meets ground that falls away
+        const ex=(second.x-first.x)/(length/segments),ez=(second.z-first.z)/(length/segments)
+        const foot=(x:number,z:number)=>Math.min(railGround(x,z),railGround(x-ez,z+ex),railGround(x+ez,z-ex))-.04
+        const lowA=foot(first.x,first.z),lowB=foot(second.x,second.z)
+        if(Math.max(first.y-lowA,second.y-lowB)<SKIRT_MIN_DROP)continue
+        const low=first.clone(),next=second.clone();low.y=Math.min(lowA,first.y);next.y=Math.min(lowB,second.y)
+        triangle(first,second,next,3);triangle(first,next,low,3)
       }
     }
     if(kind===1)for(const loop of loops)for(let i=0;i<loop.length;i++){

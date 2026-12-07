@@ -3,7 +3,12 @@
 // One pole per approach (see `signal-approach.ts`), all poles in one mesh and all lenses in another:
 // two draw calls for the whole city, no per-head objects, no lights. Lens colours come from
 // `citySignals` on the one `citySignalClock` and are rewritten only when a light changes.
+//
+// IDOK-1161: every head of the programme — round, left arrow, pedestrian — is listed by `list()` with
+// type, position, facing, colour and seconds left. Arrows and pedestrian lights are drawn as
+// placeholder blocks (one instanced mesh, third draw call) until their final look is designed.
 import * as THREE from 'three'
+import type {SignalStateFull} from '../../../lib/traffic-core/signals.mjs'
 import {mainDetail} from '../look/mirror-layer'
 import {SolidGrid, type Solid} from './contact'
 import {SIGNAL_LENS_HEX, citySignalClock, citySignals} from './signals'
@@ -83,7 +88,44 @@ function buildTemplates() {
   }
 }
 
-type Head = {approach: SignalApproach, placement: HeadPlacement, slot: number}
+type Head = {approach: SignalApproach, placement: HeadPlacement, slot: number, round: number, left: number}
+
+/** Head of a junction programme placed in town (data interface for gameplay, UI and the visual pass). */
+export type SignalHeadInfo = {
+  key: string
+  type: 'round' | 'left' | 'straight' | 'right' | 'ped'
+  node: number
+  group: number
+  /** Lens / block centre, world metres. */
+  x: number
+  y: number
+  z: number
+  /** Facing: rotation about Y that turns local +Z towards the people who read it. */
+  yaw: number
+  color: string
+  /** Seconds until `color` changes. */
+  remaining: number
+}
+
+type Placeholder = {key: string, type: 'left' | 'ped', node: number, group: number, index: number, x: number, y: number, z: number, yaw: number}
+
+const PLACEHOLDER_HEX: Record<string, number> = {
+  green: SIGNAL_LENS_HEX.green.lit, red: SIGNAL_LENS_HEX.red.lit, yellow: SIGNAL_LENS_HEX.yellow.lit, dark: 0x202326,
+}
+/** Flashing colours blink on world time, so every player sees the same blink. */
+const blink = (now: number) => now - Math.floor(now) < .5
+function lensOf(color: string | undefined, now: number): string {
+  switch (color) {
+    case 'green': return 'green'
+    case 'greenFlash': return blink(now) ? 'green' : 'dark'
+    case 'yellow': return 'yellow'
+    case 'yellowFlash': return blink(now) ? 'yellow' : 'dark'
+    case 'red': return 'red'
+    case 'redFlash': return blink(now) ? 'red' : 'dark'
+    default: return 'dark'
+  }
+}
+const PED_HEAD_Y = 2.4
 
 export type SignalHeadProbe = {
   total: number
@@ -97,6 +139,8 @@ export type SignalHeadProbe = {
   drawCalls: number
   /** `shown` is read back from the lens colour buffer; `truth` is the city signal source at this instant. */
   heads: {key: string, node: number, group: number, lane: number, x: number, y: number, z: number, yaw: number, arm: number, back: number, kerb: number, shown: string, truth: string | null}[]
+  /** Placeholder arrow and pedestrian heads drawn (IDOK-1161). */
+  placeholders: number
 }
 
 export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
@@ -108,7 +152,12 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   structure.name = 'signal poles'
   const lens = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({vertexColors: true}))
   lens.name = 'signal lenses'
-  group.add(structure, lens)
+  const blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(.32, .32, .12), new THREE.MeshBasicMaterial(), 1)
+  blocks.name = 'signal placeholders (arrows, pedestrian lights)'
+  blocks.count = 0
+  blocks.visible = false
+  blocks.frustumCulled = false
+  group.add(structure, lens, blocks)
   group.visible = false
   scene.add(group)
   mainDetail(group)
@@ -130,6 +179,87 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   let revision = 0
   /** The poles as obstacles for the player on foot and at the wheel. Street NPCs never leave their lanes and paths. */
   const poles = new SolidGrid()
+  let placeholders: Placeholder[] = []
+  let placeholderShown: string[] = []
+  const placedGroups = new Set<number>()
+  const frameStates = new Map<number, SignalStateFull | null>()
+  const statePool: SignalStateFull[] = []
+  let frameRevision = -1
+  const tint = new THREE.Color()
+  const matrix = new THREE.Matrix4()
+  const turn = new THREE.Quaternion()
+  const up = new THREE.Vector3(0, 1, 0)
+  const scale = new THREE.Vector3(1, 1, 1)
+  const at = new THREE.Vector3()
+
+  /** Full programme state of `node` this frame (computed once per node per frame). */
+  function stateAt(node: number): SignalStateFull | null {
+    if (frameRevision !== frameStamp) { frameRevision = frameStamp; frameStates.clear() }
+    const known = frameStates.get(node)
+    if (known !== undefined) return known
+    let out = statePool[frameStates.size]
+    if (!out) {
+      out = {heads: []} as unknown as SignalStateFull
+      statePool.push(out)
+    }
+    const state = citySignals.heads(node, citySignalClock.now, out)
+    frameStates.set(node, state)
+    return state
+  }
+  let frameStamp = 0
+
+  /** Index of the programme head serving these lanes (`round` = not the dedicated left lanes), or -1. */
+  function headIndex(approach: SignalApproach, type: 'round' | 'left') {
+    const heads = citySignals.spec(approach.node)?.heads ?? []
+    return heads.findIndex(head => head.type === type && head.lanes?.some(lane => approach.lanes.includes(lane)))
+  }
+
+  function placeBlocks() {
+    const next: Placeholder[] = []
+    for (const head of heads) {
+      if (head.left < 0) continue
+      const {placement} = head
+      // Beside the housing, towards the road: the left-turn arrow.
+      const localX = (placement.arm > 0 ? -placement.arm : 0) - .55
+      const localY = placement.arm > 0 ? ARM_HEAD_Y : POST_HEAD_Y
+      const cos = Math.cos(placement.yaw), sin = Math.sin(placement.yaw)
+      next.push({key: `${head.approach.key}:left`, type: 'left', node: head.approach.node, group: head.approach.group, index: head.left,
+        x: placement.x + localX * cos + .3 * sin, y: placement.y + localY, z: placement.z - localX * sin + .3 * cos, yaw: placement.yaw})
+    }
+    placedGroups.clear()
+    for (const head of heads) {
+      if (placedGroups.has(head.approach.group)) continue
+      placedGroups.add(head.approach.group)
+      const spec = citySignals.spec(head.approach.node)
+      if (!spec) continue
+      const ground = head.placement.y
+      for (const [index, programmeHead] of (spec.heads ?? []).entries()) {
+        if (programmeHead.type !== 'ped' || programmeHead.crosswalk === undefined) continue
+        const walk = spec.crosswalks?.[programmeHead.crosswalk]
+        if (!walk) continue
+        for (const [from, to, end] of [[walk.a, walk.b, 'a'], [walk.b, walk.a, 'b']] as const) {
+          // Standing at one end, facing the walker waiting at the other end.
+          next.push({key: `${head.approach.group}:ped${programmeHead.crosswalk}${end}`, type: 'ped', node: head.approach.node, group: head.approach.group, index,
+            x: from[0], y: ground + PED_HEAD_Y, z: from[1], yaw: Math.atan2(to[0] - from[0], to[1] - from[1]) + Math.PI})
+        }
+      }
+    }
+    placeholders = next
+    placeholderShown = next.map(() => '')
+    if (blocks.instanceMatrix.count < next.length) {
+      const capacity = Math.max(next.length, 16)
+      blocks.instanceMatrix = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 16), 16)
+      blocks.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3)
+    }
+    next.forEach((block, i) => {
+      turn.setFromAxisAngle(up, block.yaw)
+      matrix.compose(at.set(block.x, block.y, block.z), turn, scale)
+      blocks.setMatrixAt(i, matrix)
+    })
+    blocks.count = next.length
+    blocks.instanceMatrix.needsUpdate = true
+    blocks.visible = next.length > 0
+  }
 
   function allocate(capacity: number) {
     for (const [mesh, vertices, shaded] of [[structure, capacity * structureVertices, true], [lens, capacity * LENS_VERTICES, false]] as const) {
@@ -183,8 +313,9 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     write(structure, body, structureUsed, placement, true)
     structureUsed += body.count
     write(lens, withArm ? templates.armLens : templates.postLens, slot * LENS_VERTICES, placement, false)
-    heads.push({approach, placement, slot})
+    heads.push({approach, placement, slot, round: headIndex(approach, 'round'), left: headIndex(approach, 'left')})
     revision++
+    placeBlocks()
     poles.add({x: placement.x, y: placement.y, z: placement.z, yaw: placement.yaw, halfWidth: .11, halfLength: .11, height: withArm ? ARM_POLE_HEIGHT : POST_POLE_HEIGHT})
     structure.geometry.setDrawRange(0, structureUsed)
     lens.geometry.setDrawRange(0, heads.length * LENS_VERTICES)
@@ -213,8 +344,12 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
   }
 
   const stateOf = (head: Head) => {
-    const color = citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now)
-    return color ? LENS_ORDER.indexOf(color) : DARK
+    if (head.round < 0) {
+      const color = citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now)
+      return color ? LENS_ORDER.indexOf(color) : DARK
+    }
+    const lensName = lensOf(stateAt(head.approach.node)?.heads[head.round]?.color, citySignalClock.now)
+    return lensName === 'dark' ? DARK : LENS_ORDER.indexOf(lensName as (typeof LENS_ORDER)[number])
   }
 
   return {
@@ -223,6 +358,7 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     setApproaches(next: SignalApproach[]) {
       approaches = next
       allocate(next.length)
+      placeBlocks()
       pending = []
       for (const approach of next) {
         const known = resolved.get(approach.key)
@@ -260,10 +396,21 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
           break
         }
       }
+      frameStamp++
       for (let index = 0; index < heads.length; index++) {
         const state = stateOf(heads[index])
         if (state !== shown[index]) paint(heads[index], state)
       }
+      let recolored = false
+      for (let index = 0; index < placeholders.length; index++) {
+        const block = placeholders[index]
+        const lensName = lensOf(stateAt(block.node)?.heads[block.index]?.color, citySignalClock.now)
+        if (lensName === placeholderShown[index]) continue
+        placeholderShown[index] = lensName
+        blocks.setColorAt(index, tint.setHex(PLACEHOLDER_HEX[lensName]))
+        recolored = true
+      }
+      if (recolored && blocks.instanceColor) blocks.instanceColor.needsUpdate = true
       const visible = heads.length > 0
       if (group.visible !== visible) group.visible = visible
     },
@@ -275,6 +422,29 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
     placed(visit: (approach: SignalApproach, placement: HeadPlacement) => void) {
       for (const head of heads) visit(head.approach, head.placement)
     },
+    /**
+     * Every head standing in town — round heads on the poles, left arrows, pedestrian lights — with its
+     * type, lens position, facing, colour and seconds left (IDOK-1161 data interface). Allocates; not for every frame.
+     */
+    list(): SignalHeadInfo[] {
+      frameStamp++
+      const out: SignalHeadInfo[] = []
+      for (const head of heads) {
+        const {placement} = head
+        const localX = placement.arm > 0 ? -placement.arm : 0
+        const cos = Math.cos(placement.yaw), sin = Math.sin(placement.yaw)
+        const state = head.round >= 0 ? stateAt(head.approach.node)?.heads[head.round] : undefined
+        out.push({key: `${head.approach.key}:round`, type: 'round', node: head.approach.node, group: head.approach.group,
+          x: placement.x + localX * cos, y: placement.y + (placement.arm > 0 ? ARM_HEAD_Y : POST_HEAD_Y), z: placement.z - localX * sin, yaw: placement.yaw,
+          color: state?.color ?? citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now) ?? 'off', remaining: state?.remaining ?? 0})
+      }
+      for (const block of placeholders) {
+        const state = stateAt(block.node)?.heads[block.index]
+        out.push({key: block.key, type: block.type, node: block.node, group: block.group, x: block.x, y: block.y, z: block.z, yaw: block.yaw,
+          color: state?.color ?? 'off', remaining: state?.remaining ?? 0})
+      }
+      return out
+    },
     /** Goes up each time a pole is added or the poles are cleared; unchanged = `placed` would visit the same. */
     get revision() {
       return revision
@@ -284,12 +454,14 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
       if (group.visible) group.visible = false
     },
     probe(): SignalHeadProbe {
+      frameStamp++
       return {
         total: approaches.length, pending: pending.length,
         none: approaches.reduce((count, approach) => count + (resolved.get(approach.key) === 'none' ? 1 : 0), 0),
         unplaced: approaches.filter(approach => resolved.get(approach.key) === 'none' || !resolved.has(approach.key))
           .map(approach => ({key: approach.key, x: approach.endX, z: approach.endZ, state: resolved.has(approach.key) ? 'none' as const : 'pending' as const})),
         visible: group.visible, drawCalls: group.visible && group.parent === scene ? group.children.filter(child => child.visible).length : 0,
+        placeholders: placeholders.length,
         heads: heads.map(head => {
           // Which lens is bright in the buffer the GPU draws from — not the bookkeeping in `shown`.
           const array = lensColor!.array as Float32Array
@@ -300,7 +472,8 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
           return {
             key: head.approach.key, node: head.approach.node, group: head.approach.group, lane: head.approach.lane, ...head.placement,
             shown: bright.length === 1 ? bright[0] : bright.length ? bright.join('+') : 'dark',
-            truth: citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now),
+            // Round heads of a baked programme: the lens it should show now (flashing green blinks dark on world time).
+            truth: head.round >= 0 ? lensOf(stateAt(head.approach.node)?.heads[head.round]?.color, citySignalClock.now) : citySignals.color(head.approach.node, head.approach.lane, citySignalClock.now),
           }
         }),
       }

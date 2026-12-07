@@ -46,6 +46,7 @@ export const THRESHOLDS = {
   eHang: 0.3, // E: deck end above whatever is under it
   fStep: 2, // F: sample spacing
   fTol: Number(process.env.AUDIT_FTOL ?? 0.25), // F: support vs drawn surface
+  fHeadroom: Number(process.env.AUDIT_FHEADROOM ?? 1.7), // F: a layer with another drawn surface less than this above it is not standable (walk config height)
   aSeam: 0.05, // A: ground crack across a tile border
   aStreetSeam: 0.1, // A: street step across a tile border
 }
@@ -284,7 +285,7 @@ findings.sort(
 findings.forEach((f, i) => {
   f.id = `${f.cat}${String(i + 1).padStart(5, '0')}`
 })
-const excluded = {tunnel: 0, landmark: 0}
+const excluded = {tunnel: 0, landmark: 0, covered: 0}
 const errors = []
 for (const r of [...results.values()].sort((a, b) => a.file.localeCompare(b.file))) {
   if (r.error) errors.push(r.file)

@@ -5,7 +5,7 @@
  * 客户端画车时以这里为准（见 follow.ts），本机的路人车流只能让车稍微落后几米，不能把车卡住。
  */
 import {createBusFleet, decodeBus, type BusFleet, type BusFleetBus, type BusFleetContext, type DecodedBus} from '../../../lib/bus-fleet.mjs'
-import signalSpecs from '../../../lib/bus-signals.json' with {type: 'json'}
+import signalSpecs from '../../../lib/signal-plans.json' with {type: 'json'}
 import type {BakedBusDataset} from './types.ts'
 
 export interface AuthorityBus extends DecodedBus {
@@ -50,7 +50,12 @@ export function createBusAuthority(dataset: BakedBusDataset, epochSec: number): 
   const onFeed = (event: Event) => {
     const msg = (event as CustomEvent).detail as {k?: string; at?: number; b?: unknown[]; all?: number[]} | undefined
     if (!msg || typeof msg.at !== 'number') return
-    if (msg.k !== local.key) { mismatch = true; return }
+    if (msg.k !== local.key) {
+      // IDOK-1161: the key carries the signal programme version; a different one means rt runs other lights.
+      if (!mismatch) console.warn(`[bus] 服务端车队 ${msg.k} 与本机 ${local.key} 不一致（线路或信号方案版本不同），改用本机车队`)
+      mismatch = true
+      return
+    }
     mismatch = false
     const recv = performance.now()
     feedRecv = recv

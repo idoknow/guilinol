@@ -13,7 +13,9 @@ const R = (await import('@dimforge/rapier3d-compat')).default
 await R.init()
 const {setBakedFixes} = await import('../../web/src/baked-fixes.ts')
 const {streetGeometry} = await import('../../web/src/street-worker.ts')
-const {weldedSurface, filterBridgeOverRoad, roadSettings} = await import('../../web/src/walk/collider-geometry.ts')
+const {weldedSurface, filterBridgeOverRoad, roadSettings, streetFloorCells, walkGroundHeights} = await import(
+  '../../web/src/walk/collider-geometry.ts'
+)
 const {createSafeHeightfieldCollider, createSafeTrimeshCollider} = await import('../../web/src/walk/rapier-guard.ts')
 const {playerSupport} = await import('../../web/src/walk/support.ts')
 const channel = JSON.parse(
@@ -302,38 +304,35 @@ function pondTriangles(water, bed) {
   return out
 }
 
-/** physics.ts fineField(): the 64-cell walk height field of a loaded tile. */
-function fineField(g) {
-  const cells = 64,
-    heights = new Float32Array(65 * 65)
-  for (let col = 0; col <= 64; col++)
-    for (let row = 0; row <= 64; row++) {
-      const at = row * 65 + col,
-        stride = g.stride,
-        coarse = (row >> 1) * stride + (col >> 1),
-        pos = g.after
-      const visible =
-        stride === 65
-          ? pos[at]
+/** physics.ts fineField(): the 64-cell walk height field of a loaded tile (shared `walkGroundHeights`). */
+function fineField(g, streets, deck) {
+  const stride = g.stride,
+    pos = g.after,
+    cuts = g.railCutVertices
+  const visibleAt = (col, row) => {
+    const at = row * 65 + col,
+      coarse = (row >> 1) * stride + (col >> 1)
+    return stride === 65
+      ? pos[at]
+      : col % 2 && row % 2
+        ? (pos[coarse + 1] + pos[coarse + stride]) / 2
+        : (pos[coarse] + pos[coarse + (col % 2) + (row % 2) * stride]) / 2
+  }
+  const railCut = cuts.size
+    ? (col, row) => {
+        const coarse = (row >> 1) * stride + (col >> 1)
+        return stride === 65
+          ? cuts.has(row * 65 + col)
           : col % 2 && row % 2
-            ? (pos[coarse + 1] + pos[coarse + stride]) / 2
-            : (pos[coarse] + pos[coarse + (col % 2) + (row % 2) * stride]) / 2
-      let value
-      if (g.water[at] === DRY && g.railCutVertices.size) {
-        const cuts = g.railCutVertices
-        if (
-          stride === 65
-            ? cuts.has(at)
-            : col % 2 && row % 2
-              ? cuts.has(coarse + 1) || cuts.has(coarse + stride)
-              : cuts.has(coarse) || cuts.has(coarse + (col % 2) + (row % 2) * stride)
-        )
-          value = visible
+            ? cuts.has(coarse + 1) || cuts.has(coarse + stride)
+            : cuts.has(coarse) || cuts.has(coarse + (col % 2) + (row % 2) * stride)
       }
-      if (value === undefined) value = Math.max(visible, (g.water[at] === DRY ? g.terrain[at] : g.water[at]) / 10)
-      heights[col * 65 + row] = Number.isFinite(value) ? value : 0
-    }
-  return {cells, heights}
+    : null
+  const floor =
+    streets.road.length || streets.sidewalk.length || deck.length
+      ? streetFloorCells(streets.road, streets.sidewalk, deck)
+      : null
+  return {cells: 64, heights: walkGroundHeights(visibleAt, g.water, g.terrain, railCut, floor)}
 }
 
 // ---------------------------------------------------------------------------------------------- physics
@@ -345,7 +344,7 @@ function buildPhysics(g, streets, deck, thin) {
     water: g.water,
     terrain: g.terrain,
   }
-  const field = fineField(g)
+  const field = fineField(g, streets, deck)
   const hf = createSafeHeightfieldCollider(
     world,
     R,
@@ -691,7 +690,7 @@ export function analyzeTile(tile, buffer, ctx) {
       cause: 'street-worker-throws',
       error: streetFailure[0],
     })
-  const excluded = {tunnel: 0, landmark: 0}
+  const excluded = {tunnel: 0, landmark: 0, covered: 0}
   const near = (x, z, m) => x < m || z < m || x > 256 - m || z > 256 - m
   const attributeLift = (x, z, surfaceY, drop = 0) => {
     // a street several metres up with nothing under it is a grade-separated way drawn as a flat ribbon (no deck, piers)
@@ -1184,10 +1183,27 @@ export function analyzeTile(tile, buffer, ctx) {
               deckIdx.within(x + dx, z + dz, l.y - 0.08, l.y + 0.08),
           )
         const kept = layers.filter((l, i) => (i === 0 || layers[i - 1].y - l.y > 0.3) && interior(l))
-        for (const layer of kept) {
+        for (let li = 0; li < kept.length; li++) {
+          const layer = kept[li]
+          // a layer under another drawn surface 0.25 m to a player's height above it cannot be stood on and is not seen
+          // (IDOK-1169: buried duplicate decks 0.35–1 m under the road at 55_57/56_57)
+          if (layers.some(l => l.y - layer.y > 0.25 && l.y - layer.y < T.fHeadroom)) {
+            excluded.covered++
+            continue
+          }
           // what the walking capsule stands on: the first walkable collider below a point just above the drawn surface
           const w = phys.sim.surface(x, z, 'walk', layer.y + 0.35, 6)
           const wy = w ? w.y - layer.y : -Infinity
+          // the rendered ground drawn over this layer: the walker stands on what is seen (a render problem, B/C/E)
+          const buried = ground(x, z) - layer.y > T.fTol
+          // a collider above the layer where nothing is drawn at its height is a welded skirt (weldedSurface ramps a
+          // deck or road edge down to the terrain), lying over a lower approach or neighbouring surface
+          const skirt =
+            !!w &&
+            wy > T.fTol &&
+            w.kind !== 'ground' &&
+            !top.within(x, z, w.y - 0.1, w.y + 0.1) &&
+            !deckIdx.within(x, z, w.y - 0.1, w.y + 0.1)
           if (!w || Math.abs(wy) > T.fTol)
             fall.push({
               x,
@@ -1199,6 +1215,8 @@ export function analyzeTile(tile, buffer, ctx) {
               kind: layer.kind,
               support: w?.kind ?? 'none',
               probe: 'walk',
+              buried,
+              skirt,
               filtered: wy < 0 && !!droppedRoad.within(x, z, layer.y - 0.1, layer.y + 0.1),
             })
           else {
@@ -1298,19 +1316,25 @@ export function analyzeTile(tile, buffer, ctx) {
     const cause =
       w.support === 'none'
         ? 'collider-missing'
-        : w.filtered
-          ? 'filterBridgeOverRoad-drops-road-above-deck'
-          : w.apron
-            ? 'supportAt-takes-sidewalk-apron-under-road'
-            : w.src === 'deck' && w.support !== 'deck'
-              ? 'deck-collider-missed'
-              : w.support === 'ground'
-                ? w.dy < 0
-                  ? 'street-without-collider'
-                  : 'ground-heightfield-above-street'
-                : w.dy < 0
-                  ? `${w.support}-collider-below-drawn`
-                  : `${w.support}-collider-above-drawn`
+        : w.buried && w.support === 'ground' && w.dy > 0
+          ? w.src === 'deck'
+            ? 'deck-drawn-under-ground'
+            : 'street-drawn-under-ground'
+          : w.skirt
+            ? `${w.support}-skirt-above-drawn`
+            : w.filtered
+              ? 'filterBridgeOverRoad-drops-road-above-deck'
+              : w.apron
+                ? 'supportAt-takes-sidewalk-apron-under-road'
+                : w.src === 'deck' && w.support !== 'deck'
+                  ? 'deck-collider-missed'
+                  : w.support === 'ground'
+                    ? w.dy < 0
+                      ? 'street-without-collider'
+                      : 'ground-heightfield-above-street'
+                    : w.dy < 0
+                      ? `${w.support}-collider-below-drawn`
+                      : `${w.support}-collider-above-drawn`
     findings.push({
       cat: 'F',
       sub,

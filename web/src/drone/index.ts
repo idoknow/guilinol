@@ -13,12 +13,11 @@ import {stepAcro, ACRO_CENTER, type Acro} from './acro'
 import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
-import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
-import {campusReturn} from './campus-return'
+import {addWear, batteryOf, chargeFleet, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
+import {createWreckController} from './wreck'
 import {getState} from '../game/state'
 import {setAirFishPose} from '../game/air-fish'
 import {roster} from '../mp-roster'
-import {applyFine} from '../game/commerce'
 import {recordingProblem, startRecording, saveRecording, type Recording} from '../gear/video'
 
 // IDOK-215: 机库 → 放置 → 起飞 → 遥控画面。The dock entry opens the hangar; once a drone is out,
@@ -119,10 +118,10 @@ const CONSENT_MS = 18000
 /** 拒绝之后一分钟内不再弹同一个人的请求。 */
 const CONSENT_MUTE_MS = 60000
 /** IDOK-613: 维修一次 10 元，修好才允许充电。 */
-const REPAIR_FEE = 10
-
 export function droneMode(host:Host, deps:{
   groundAt:(x:number,z:number)=>number
+  /** IDOK-1090: 已加载分块原始地形高度（未加载返回 NaN，专用于水域回岸，不吃玩家高度兜底）。 */
+  loadedGroundAt?:(x:number,z:number)=>number
   name:()=>string
   spots?:()=>NavTarget[]
   /** IDOK-529: solid-world probe for 自动避障 and for spotting a crash into a building. */
@@ -131,8 +130,14 @@ export function droneMode(host:Host, deps:{
   raining?:()=>boolean
   /** IDOK-529: 水面高度（没有水就是 null），落水直接报废。 */
   waterY?:(x:number,z:number)=>number|null
+  /** IDOK-1090: 真实湿水格水位（覆盖近岸过渡格与桥下河床，同时排除高架桥面）。 */
+  wetWaterAt?:(x:number,z:number,refY?:number)=>number|null
+  /** IDOK-1090: 复用步行物理的可站立干地搜索（避开陡堤、空心壳体与封闭校园）。 */
+  findDryShore?:(x:number,z:number,exclude:(x:number,z:number)=>boolean)=>{x:number;y:number;z:number}|null
   /** IDOK-613: 机库里点损坏的卡片时，直接把步行导航设到残骸。 */
   navigateTo?:(x:number,z:number,name:string)=>void
+  /** IDOK-1090: 旧存档水中残骸迁回岸边后，同步更新当前指向该残骸的步行导航终点。 */
+  updateNavTarget?:(oldX:number,oldZ:number,newX:number,newZ:number,name:string)=>void
   /** 飞机水平位置是否落在钓区水面上空（空中垂钓判定，由 play 层用 fishing/zones 提供）。 */
   fishingAt?:(x:number,z:number)=>boolean
   /** 把真实地图底图画到导航盘画布上（play/map.ts 的 paint，mini 模式）；返回是否已就绪。 */
@@ -151,7 +156,6 @@ export function droneMode(host:Host, deps:{
   // IDOK-529: 避障开关、损坏/维修状态、返航路线、寻找损坏机的信标。
   let avoidance = true
   let obstacle = 0
-  let repairTimer = 0
   /** IDOK-530: 机内进水量（%）。下雨慢慢渗、贴水面猛灌，满了才算坏 —— 不是淋一下就报废。 */
   let moisture = 0
   /** 撞击连击冷却，避免同一堵墙每帧扣一次完整度。 */
@@ -165,9 +169,6 @@ export function droneMode(host:Host, deps:{
   /** 上一帧机身是否已经在实体里 —— 只有「刚撞上」才算事故（IDOK-529）。 */
   let wasBlocked = false
   let route:RouteView|null = null
-  let beacon:THREE.Group|null = null
-  let repairButton:HTMLButtonElement|null = null
-  let findHint = ''
   /** IDOK-613: 当前挂着的载荷（遥控画面里点「挂载」后才有）。 */
   let mounted:MountCandidate|null = null
   let loadMesh:THREE.Object3D|null = null
@@ -183,9 +184,6 @@ export function droneMode(host:Host, deps:{
   /** 上一帧的障碍距离，只在「从无到有」时提示一次，避免每帧 toast 刷屏。 */
   let lastObstacle = 0
   let obstacleToastAt = 0
-  /** 走近残骸时自动生成残骸模型 / 信标，避免只在地图上导航过来却没人可修。 */
-  let wreckScanAt = 0
-  let seekingId:DroneId|null = null
   let recording:{rec:Recording; started:number}|null = null
   let hint:HTMLElement|null = null
   const lens = {pos:new THREE.Vector3(),yaw:0,pitch:0}
@@ -336,9 +334,10 @@ export function droneMode(host:Host, deps:{
     const damage = damageOf(id)
     if (damage) {
       closeHangar()
-      seekWreck(id)
+      wrecksCtl.seekWreck(id)
+      const target = damageOf(id) ?? damage
       // IDOK-613: 「损坏的可以点击导航」—— 和地图上点残骸一样，直接把步行路线设过去。
-      deps.navigateTo?.(damage.x,damage.z,`${drone(id).short} 残骸`)
+      deps.navigateTo?.(target.x,target.z,`${drone(id).short} 残骸`)
       return
     }
     if (rcActive) exitRc()
@@ -410,26 +409,31 @@ export function droneMode(host:Host, deps:{
   }
   function hideHint() { if (hint) hint.hidden = true }
 
-  // --- 损坏 / 维修 / 寻找（IDOK-529）
-  // A crashed airframe stays in the world as a wreck: the hangar card turns into 「寻找无人机」,
-  // the pilot walks up to it, holds 维修 for 30 s and the fleet gets the aircraft back.
-  let wreck:{id:DroneId; pos:THREE.Vector3; mesh:DroneMesh; cause:DamageCause}|null = null
+  // --- 损坏 / 维修 / 寻找（IDOK-529 / IDOK-1090：残骸管理抽离至 wreck.ts）
+  const wrecksCtl = createWreckController({
+    host,
+    groundAt:deps.groundAt,
+    loadedGroundAt:deps.loadedGroundAt,
+    blockedAt:deps.blockedAt,
+    waterY:deps.waterY,
+    wetWaterAt:deps.wetWaterAt,
+    findDryShore:deps.findDryShore,
+    updateNavTarget:deps.updateNavTarget,
+    isRcActive:() => rcActive,
+    showHint,
+    hideHint,
+    renderHangar,
+    notifySlot,
+  })
 
   function crash(cause:DamageCause) {
     if (!flight || !mesh || !placed) return
     const id = placed
     const at = flight.pos.clone()
-    raiseDamage(id,cause,{x:at.x,y:at.y,z:at.z})
-    // IDOK-643: 成就 —— 炸机/潜水按原因记账（撞击按当前完整度折算损伤）。
-    window.dispatchEvent(new CustomEvent('glol:drone-crash',{detail:{cause,damage:cause === '落水' || cause === '淋雨' ? 100 : Math.max(0,100 - integrityOf(id))}}))
+    const home = {x:flight.home.x,z:flight.home.z}
     if (rcActive) exitRc()
-    // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
-    const back = campusReturn(at.x,at.z)
     const wreckMesh = mesh
-    wreckMesh.root.position.y = deps.groundAt(at.x,at.z) + drone(id).height * .32
-    wreckMesh.root.rotation.set(cause === '落水' ? 0 : .35,wreckMesh.root.rotation.y,1.15)
-    if (back) disposeDrone(wreckMesh)
-    else wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
+    wrecksCtl.recordCrash(id,at,home,wreckMesh,cause)
     mesh = null
     flight = null
     placed = null
@@ -438,188 +442,6 @@ export function droneMode(host:Host, deps:{
     hideHint()
     refreshDock()
     notifySlot()
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:back ? `${drone(id).short} 掉进${back.name}，已送到校外路边，在机库点它就能导航过去` : `${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
-  }
-
-  function seekWreck(id:DroneId, quiet = false) {
-    const damage = damageOf(id)
-    if (!damage) return
-    // IDOK-613: 两台都摔了也能一台一台找 —— 换目标时把上一台的残骸模型收走（损坏记录还在，
-    // 回头走近会重新生成），免得 `if (wreck) return` 把第二台永远挡在门外。
-    if (wreck && wreck.id !== id) {
-      if (repairTimer > 0) { repairTimer = 0; host.walker()?.hold?.(false, 'repair') }
-      disposeDrone(wreck.mesh)
-      wreck = null
-      hideBeacon()
-    }
-    if (!wreck || wreck.id !== id) {
-      // Reloaded session: rebuild the wreck where it fell so the pilot can still walk there.
-      if (seekingId !== id) {
-        seekingId = id
-        void buildDroneAsync(id).then(built => {
-          if (seekingId === id) seekingId = null
-          if (wreck) { disposeDrone(built); return }
-          host.scene.add(built.root)
-          built.root.position.set(damage.x,deps.groundAt(damage.x,damage.z) + drone(id).height * .32,damage.z)
-          built.root.rotation.set(.35,0,1.15)
-          wreck = {id,pos:built.root.position.clone(),mesh:built,cause:damage.cause}
-          showBeacon(wreck.pos)
-        }).catch(error => { if (seekingId === id) seekingId = null; console.warn('drone wreck rebuild',error) })
-      }
-    } else showBeacon(wreck.pos)
-    findHint = `${drone(id).short} 损坏在 ${spotText(damage.x,damage.z)}`
-    updateRepairButton()
-    if (!quiet) window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`跟着绿色光柱去修 ${drone(id).short}`,ms:3600}}))
-  }
-
-  function spotText(x:number,z:number) {
-    const walker = host.walker()
-    const from = walker?.active ? walker.position : host.camera.position
-    const dx = x - from.x
-    const dz = z - from.z
-    const dist = Math.hypot(dx,dz)
-    const bearing = (Math.atan2(dx,-dz) * 180 / Math.PI + 360) % 360
-    const names = ['北','东北','东','东南','南','西南','西','西北']
-    const dir = names[Math.round(bearing / 45) % 8]
-    return `${dist.toFixed(0)} m ${dir}`
-  }
-
-  function showBeacon(at:THREE.Vector3) {
-    hideBeacon()
-    const group = new THREE.Group()
-    group.name = 'drone-wreck-beacon'
-    const column = new THREE.Mesh(
-      new THREE.CylinderGeometry(.5,.9,26,12,1,true),
-      new THREE.MeshBasicMaterial({color:0x3ddc84,transparent:true,opacity:.22,depthWrite:false,side:THREE.DoubleSide}),
-    )
-    column.position.y = 13
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(1.4,2.2,24),
-      new THREE.MeshBasicMaterial({color:0x3ddc84,transparent:true,opacity:.75,depthWrite:false,side:THREE.DoubleSide}),
-    )
-    ring.rotation.x = -Math.PI / 2
-    ring.position.y = .12
-    ring.name = 'ring'
-    group.add(column,ring)
-    group.position.copy(at)
-    host.scene.add(group)
-    beacon = group
-  }
-  function hideBeacon() {
-    if (!beacon) return
-    host.scene.remove(beacon)
-    beacon.traverse(node => {
-      const mesh = node as THREE.Mesh
-      mesh.geometry?.dispose?.()
-      const material = mesh.material as THREE.Material | undefined
-      material?.dispose?.()
-    })
-    beacon = null
-  }
-
-  function updateRepairButton() {
-    if (!wreck) { repairButton?.remove(); repairButton = null; return }
-    const walker = host.walker()
-    const from = walker?.active ? walker.position : host.camera.position
-    // IDOK-613: 7 m 是四舍五入后的边界，站到 7.0 m 也该能修 —— 放到 8 m，别让人再挪半步。
-    const near = Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 8
-    // IDOK-530: 走开就立刻打断 —— 人跑了，手上那把螺丝刀也得停。
-    if (repairTimer > 0 && !near) {
-      repairTimer = 0
-      walker?.hold?.(false, 'repair')
-      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'离得太远，维修中断了',ms:3200}}))
-    }
-    if (!near && repairTimer <= 0) { repairButton?.remove(); repairButton = null; return }
-    if (!repairButton) {
-      repairButton = document.createElement('button')
-      repairButton.className = 'drone-repair'
-      repairButton.type = 'button'
-      repairButton.onclick = () => {
-        if (repairTimer > 0) {
-          repairTimer = 0
-          host.walker()?.hold?.(false, 'repair')
-          paintRepair()
-          return
-        }
-        // IDOK-613: 维修要 10 元，钱不够就别让人白蹲 30 秒。
-        if (getState().money < REPAIR_FEE) {
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`维修需要 ¥${REPAIR_FEE}，余额不足`,ms:3200}}))
-          return
-        }
-        repairTimer = 30
-        // 维修中不能走：按住 walker 的操控，进度条才站得住。
-        host.walker()?.hold?.(true, 'repair')
-        paintRepair()
-      }
-      document.body.append(repairButton)
-    }
-    paintRepair()
-  }
-
-  function paintRepair() {
-    if (!repairButton || !wreck) return
-    const running = repairTimer > 0
-    repairButton.classList.toggle('on',running)
-    const left = Math.max(0,repairTimer)
-    const pct = Math.min(100,Math.max(0,(30 - left) / 30 * 100))
-    repairButton.innerHTML = running
-      ? `<b>维修中 ${left.toFixed(1)}s</b><i><u style="width:${pct.toFixed(1)}%"></u></i><span>走开就会中断 · 再点暂停 · 完工扣 ¥${REPAIR_FEE}</span>`
-      : `<b>维修 ${wreck.cause}损坏的${drone(wreck.id).short} · ¥${REPAIR_FEE}</b><i><u style="width:0%"></u></i><span>站在机身旁边点这里，需要 30 秒 · 余额 ¥${getState().money}</span>`
-  }
-
-  function stepRepair(dt:number) {
-    if (beacon) {
-      const ring = beacon.getObjectByName('ring')
-      if (ring) ring.scale.setScalar(1 + Math.sin(performance.now() / 320) * .18)
-    }
-    if (!wreck) return
-    if (findHint) {
-      const damage = damageOf(wreck.id)
-      if (damage) {
-        showHint(`修复点 · ${spotText(damage.x,damage.z)}`)
-      }
-    }
-    updateRepairButton()
-    if (repairTimer <= 0) return
-    repairTimer -= dt
-    paintRepair()
-    if (repairTimer > 0) return
-    // 30 秒到：先松手、再扣维修费，然后让机身回仓。
-    repairTimer = 0
-    host.walker()?.hold?.(false, 'repair')
-    const id = wreck.id
-    const damage = damageOf(id)
-    if (damage) {
-      // 先确认余额还够，别让 applyFine 只扣到一半、机身却没修好。
-      if (getState().money < REPAIR_FEE) {
-        paintRepair()
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`维修需要 ¥${REPAIR_FEE}，余额不足，机身还没修好`,ms:4200}}))
-        return
-      }
-      window.dispatchEvent(new CustomEvent('glol:drone-repair',{detail:{id}}))
-      const fee = applyFine({
-        amount:REPAIR_FEE,
-        reason:`drone_repair:${id}`,
-        idempotencyKey:`drone-repair:${id}:${damage.since}`,
-      })
-      if (!fee.ok || (fee.code !== 'IDEMPOTENT_REPLAY' && fee.charged < REPAIR_FEE)) {
-        paintRepair()
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`维修需要 ¥${REPAIR_FEE}，余额不足，机身还没修好`,ms:4200}}))
-        return
-      }
-    }
-    disposeDrone(wreck.mesh)
-    wreck = null
-    seekingId = null
-    hideBeacon()
-    findHint = ''
-    hideHint()
-    repairButton?.remove()
-    repairButton = null
-    clearDamage(id,Math.max(35,batteryOf(id)))
-    renderHangar()
-    notifySlot()
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`${drone(id).short} 维修完成，机库可以重新取用`,ms:4200}}))
   }
 
   // --- Payload (FlyCart): a crate, a passenger in a harness, or a car on the sling.
@@ -1503,39 +1325,6 @@ export function droneMode(host:Host, deps:{
 
   // --- Frame
   let hangarPaintAt = 0
-  /** IDOK-618: 远处重建的残骸拿不到当地地面高度，走近、碰撞加载好之后再落到地上。 */
-  function settleWreck() {
-    if (!wreck || !host.walker()?.active) return
-    const y = deps.groundAt(wreck.pos.x,wreck.pos.z) + drone(wreck.id).height * .32
-    if (Math.abs(y - wreck.pos.y) < .3) return
-    wreck.pos.y = wreck.mesh.root.position.y = y
-    if (beacon) beacon.position.y = y
-  }
-
-  function autoSeekNearby() {
-    // 只在地面上找人：飞在天上时不为了 40 m 外的残骸去建模型。
-    if (rcActive) return
-    const now = performance.now()
-    if (now < wreckScanAt) return
-    wreckScanAt = now + 1500
-    const walker = host.walker()
-    const from = walker?.active ? walker.position : host.camera.position
-    // 已经有一台残骸就在附近，就别为了另一台反复换模型。
-    if (wreck && Math.hypot(wreck.pos.x - from.x,wreck.pos.z - from.z) < 48) {
-      settleWreck()
-      return
-    }
-    let best:DroneId|null = null
-    let bestDist = 48
-    for (const id of DRONE_IDS) {
-      if (wreck?.id === id) continue
-      const damage = damageOf(id)
-      if (!damage) continue
-      const distance = Math.hypot(damage.x - from.x,damage.z - from.z)
-      if (distance < bestDist) { bestDist = distance; best = id }
-    }
-    if (best) seekWreck(best,true)
-  }
 
   /**
    * IDOK-613: 分段推进，单段位移不超过 0.75 m。撞到实体时（避障开启）退回上一段的安全位置并清零速度；
@@ -1586,8 +1375,8 @@ export function droneMode(host:Host, deps:{
       hangarPaintAt = performance.now() + 500
       paintHangarLive()
     }
-    stepRepair(dt)
-    autoSeekNearby()
+    wrecksCtl.stepRepair(dt)
+    wrecksCtl.autoSeekNearby()
     if (!flight || !mesh) return
     const gnd = (x:number,z:number) => deps.groundAt(x,z)
     // IDOK-527: 自动飞在这一层接管摇杆；只要飞行员自己推了摇杆就立刻交还控制权。
@@ -1704,7 +1493,7 @@ export function droneMode(host:Host, deps:{
       const d = host.walker()?.active
         ? host.walker()!.position.distanceTo(flight.pos)
         : host.camera.position.distanceTo(flight.pos)
-      if (findHint) showHint(findHint)
+      if (wrecksCtl.findHint) showHint(wrecksCtl.findHint)
       else showHint(`${flight.spec.short} 就位 · ${flight.battery.toFixed(0)}% 电量 · 点物品栏的遥控器起飞${d > 60 ? '（离得有点远）' : ''}`)
       chaseView()
     }
@@ -1759,11 +1548,7 @@ export function droneMode(host:Host, deps:{
     mountEntry,
     position: () => flight ? {x:flight.pos.x,z:flight.pos.z} : null,
     flightPose: () => flight ? {x:flight.pos.x,y:flight.pos.y,z:flight.pos.z,active:flight.phase !== 'landed'} : null,
-    wrecks: () => DRONE_IDS.flatMap(id => {
-      const damage = damageOf(id)
-      if (!damage) return []
-      return [{id,label:`${drone(id).short} 残骸`,cause:damage.cause,x:damage.x,z:damage.z,since:damage.since}]
-    }),
+    wrecks: () => wrecksCtl.wrecks(),
     debugStart: async (id:DroneId) => { await place(id); if (flight) enterRc() },
     debugStep: (dt:number, repeats = 1) => {
       for (let i = 0; i < Math.max(1,repeats); i++) advance(dt)
@@ -1771,7 +1556,7 @@ export function droneMode(host:Host, deps:{
     },
     debugChase: view => { chase = view; chaseView() },
     // IDOK-529: 测试钩子 —— 清空仓库状态 / 让当前飞机摔下来 / 快进维修计时。
-    debugReset: () => { resetHealth(); renderHangar(); notifySlot(); refreshDock() },
+    debugReset: () => { resetHealth(); wrecksCtl.resetCache(); renderHangar(); notifySlot(); refreshDock() },
     debugBattery: (id:DroneId, percent:number) => { setBattery(id,percent,false); renderHangar(); return batteryOf(id) },
     debugFlow: (on:boolean) => { host.clock.flowing = on; return host.clock.flowing },
     debugMount: (kind:Exclude<LoadKind,'none'>) => {
@@ -1810,13 +1595,8 @@ export function droneMode(host:Host, deps:{
       if (on !== airFishOn) toggleAirFish()
       return airFishOn
     },
-    debugCrash: (cause:DamageCause = '撞击') => { crash(cause); return !!wreck },
-    debugRepair: (seconds:number) => {
-      if (!wreck) return null
-      repairTimer = Math.max(0,seconds)
-      paintRepair()
-      return repairTimer
-    },
+    debugCrash: (cause:DamageCause = '撞击') => { crash(cause); return !!wrecksCtl.active },
+    debugRepair: (seconds:number) => wrecksCtl.debugRepair(seconds),
     debugState: () => ({placed,rc:rcActive,load:mounted?.kind ?? 'none',attached:loadAttached,money:getState().money,mesh:mesh?.root.name ?? null,
       model:mesh ? {source:mesh.root.userData.source ?? 'procedural',props:mesh.props.map(node => node.name),gimbal:mesh.gimbal.name,lens:mesh.lens.name,gear:mesh.gear?.name ?? null,cargoBox:mesh.root.getObjectByName('cargo_box')?.visible ?? null} : null,
       mounts:mountables.map(item => ({id:item.id,kind:item.kind,label:item.label,weightG:item.weightG,player:!!item.playerId,self:!!item.self,distance:item.distance ?? null})),
@@ -1831,8 +1611,8 @@ export function droneMode(host:Host, deps:{
       nav: navSnapshot(),
       // IDOK-529: 避障、损坏/维修、仓库电量 —— 套件与截图脚本要能看到这些状态。
       avoid: {on:avoidance, obstacle},
-      wreck: wreck ? {id:wreck.id,cause:wreck.cause,x:wreck.pos.x,y:wreck.pos.y,z:wreck.pos.z,repair:Math.max(0,repairTimer)} : null,
-      repair: Math.max(0,repairTimer),
+      wreck: wrecksCtl.active ? {id:wrecksCtl.active.id,cause:wrecksCtl.active.cause,x:wrecksCtl.active.pos.x,y:wrecksCtl.active.pos.y,z:wrecksCtl.active.pos.z,repair:Math.max(0,wrecksCtl.repairTimer)} : null,
+      repair: Math.max(0,wrecksCtl.repairTimer),
       // IDOK-530: 机身完整度、进水量、四面障碍距离、云台目标角度、地图自选点。
       integrity: placed ? integrityOf(placed) : null,
       moisture,
