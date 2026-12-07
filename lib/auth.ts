@@ -112,8 +112,9 @@ export function newCode() {
 }
 export async function deliver(env:Env,email:string,purpose:string,code:string) {
   if (env.EMAIL_DEV_LOG==='1') { console.log(`DEV_EMAIL ${email} ${purpose} ${code}`); return }
-  const subject=purpose==='reset'?'重置密码':'验证邮箱'
-  await sendMail(env,email,subject,`${subject}的验证码：${code}，10 分钟内有效。如果不是本人操作，请忽略。`)
+  const action=purpose==='reset'?'重置密码':'验证邮箱'
+  // Code goes in the subject so users can read it from the inbox/notification without opening the mail (IDOK-1154).
+  await sendMail(env,email,`验证码 ${code}（${action}）`,`${action}的验证码：${code}，10 分钟内有效。如果不是本人操作，请忽略。`)
 }
 export async function sendMail(env:Env,email:string,subject:string,message:string){
   if(env.EMAIL_DEV_LOG==='1'){console.log(`DEV_NOTIFICATION ${subject}`);return}
