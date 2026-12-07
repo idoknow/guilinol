@@ -1,6 +1,7 @@
 import type * as THREE from 'three'
+import type {Stream} from '../stream'
 import type {createPhysics} from './physics'
-import type {ensureAvatarRig} from './avatar-rig'
+import type {ensureAvatarRig, FootProbe} from './avatar-rig'
 import type {createRiderPose} from './ride'
 import type {createLocomotionAnimator} from './locomotion-anim'
 import type {createTrafficMotionTracker, TrafficSlotSample} from './knockdown'
@@ -15,21 +16,35 @@ import type {FittingStageHandle} from './fitting-stage'
 import type {DrinksInteractCandidate} from '../drinks'
 import type {TrafficDutyController} from '../traffic-duty'
 import type {Avatar} from '../../../lib/avatar'
-import type {createDynamicEbike, StaticBikeVisualOptions} from './vehicle-model'
-import type {createCarGearbox, CarGearboxResult} from './car-gearbox'
-import type {createEbikeAudioEngine} from './ebike-audio'
 import type {
+  createDynamicEbike,
+  createDynamicBicycle,
+  createDynamicCar,
+  EbikeModPreset,
+  StaticBikeVisualOptions,
+} from './vehicle-model'
+import type {resolveKickstandStrict} from './kickstand'
+import type {createCarGearbox, CarGearboxPersisted, CarGearboxEvent, CarGearboxResult} from './car-gearbox'
+import type {
+  CarRollawaySession,
   DownedBikeEntry,
   CrashSession,
   StandUpSession,
   PickupSession,
   SavedStreetPose,
   ActiveShopCamera,
+  FloorGrid,
   CameraPass,
 } from './walker-types'
+import type {createEbikeFxController, EbikeTelemetrySnapshot} from './ebike-fx'
+import type {createEbikeAudioEngine} from './ebike-audio'
+import type {createCarAudioEngine} from './car-audio'
+import type {VehicleRideControlInput} from '../ui/vehicle-controls'
+import type {EbikeHeadlightMode} from './config'
 import type {TwoWheelOperationalState} from './ebike-state-coupling'
 import type R from '@dimforge/rapier3d-compat'
 import type {ShopOverlayHandle} from '../ui/shop-overlay'
+import type {createLampClusterMaterial} from './vehicle-lights'
 import type {emotePlayback} from '../emote/playback'
 import type {PoseInterpolator} from './pose-interp'
 import type {walkInput} from '../ui/walk'
@@ -40,6 +55,9 @@ import type * as smokingHooks from './smoking-hooks'
 import type * as appearance from './appearance'
 import type * as shopHooks from './shop-hooks'
 import type * as interaction from './interaction'
+import type * as downedBikesMod from './downed-bikes'
+import type * as rideRigs from './ride-rigs'
+import type * as landmarkFloor from './landmark-floor'
 
 /**
  * Live view of walk()'s closure state for the walker modules split out of walk/index.ts (IDOK-1128).
@@ -49,6 +67,7 @@ import type * as interaction from './interaction'
 export interface WalkCtx {
   readonly scene: THREE.Scene
   readonly camera: THREE.PerspectiveCamera
+  readonly stream: Stream
   readonly verify: boolean
   readonly sim: Awaited<ReturnType<typeof createPhysics>>
   readonly figure: THREE.Group<THREE.Object3DEventMap>
@@ -96,11 +115,31 @@ export interface WalkCtx {
   appliedMeshKey: string
   appearanceVersion: number
   readonly ebikeRig: ReturnType<typeof createDynamicEbike>
+  readonly bicycleRig: ReturnType<typeof createDynamicBicycle>
+  readonly carRig: ReturnType<typeof createDynamicCar>
   readonly stuntMode: boolean
+  readonly kickstandStrict: ReturnType<typeof resolveKickstandStrict>
   readonly carGearbox: ReturnType<typeof createCarGearbox>
+  readonly carPersistedGearbox: WeakMap<THREE.Object3D, CarGearboxPersisted>
+  carRollaway: CarRollawaySession | null
+  carEngageKick: number
+  carShake: number
+  carSpeedArm: number
+  bikeTipShake: number
+  readonly debugRidePresets: Set<EbikeModPreset>
+  readonly ebikeFx: ReturnType<typeof createEbikeFxController>
   readonly ebikeAudio: ReturnType<typeof createEbikeAudioEngine>
-  readonly mountedStaticBike: THREE.Object3D | null
+  readonly carAudio: ReturnType<typeof createCarAudioEngine>
+  readonly ZERO_RIDE_INPUT: VehicleRideControlInput
+  mountedStaticBike: THREE.Object3D | null
+  mountedStaticCar: THREE.Object3D | null
+  ebikeState: EbikeTelemetrySnapshot | null
   readonly downedBikes: Set<DownedBikeEntry>
+  prevAudioPark: boolean
+  prevAudioGear: number
+  prevAudioLight: EbikeHeadlightMode
+  prevAudioBlink: boolean
+  prevAudioHorn: boolean
   crashSession: CrashSession | null
   standUpSession: StandUpSession | null
   pickupSession: PickupSession | null
@@ -139,14 +178,57 @@ export interface WalkCtx {
   readonly buildInteractionContext: () => ReturnType<typeof interaction.buildInteractionContext>
   readonly locateParkedBike: () => ReturnType<typeof shopHooks.locateParkedBike>
   lastDamagedHintAt: number
-  readonly lastCarBraking: boolean
-  readonly removeDownedHazard: (rec: DownedBikeEntry) => void
+  prevTwoWheelSpeed: number
+  bicyclePedalPhase: number
+  bicycleFootWeight: number
+  prevCarSpeed: number
+  prevCarObstacle: string
+  lastCarBraking: boolean
+  readonly DAMAGED_BIKE_RECYCLE_DIST_M: number
+  readonly downedHazardGeo: ReturnType<typeof downedBikesMod.makeDownedHazardGeo>
+  readonly downedDamagedHazardGeo: ReturnType<typeof downedBikesMod.makeDownedDamagedHazardGeo>
+  readonly downedHazardCluster: ReturnType<typeof createLampClusterMaterial>
+  readonly attachDownedHazard: (
+    mesh: THREE.Mesh,
+    damaged?: boolean,
+  ) => ReturnType<typeof downedBikesMod.attachDownedHazard>
+  readonly removeDownedHazard: (rec: DownedBikeEntry) => ReturnType<typeof downedBikesMod.removeDownedHazard>
+  readonly recycleDownedDamagedEntry: (
+    rec: DownedBikeEntry,
+  ) => ReturnType<typeof downedBikesMod.recycleDownedDamagedEntry>
+  readonly syncCarDomDataset: () => ReturnType<typeof rideRigs.syncCarDomDataset>
+  readonly handleCarGearboxEvent: (
+    ev: CarGearboxEvent | 0 | undefined,
+  ) => ReturnType<typeof rideRigs.handleCarGearboxEvent>
   readonly handleCarGearboxResult: (res: CarGearboxResult) => CarGearboxResult
-  readonly releaseDynamicBike: () => void
-  readonly publishMountedEbike: () => void
+  readonly releaseDynamicCar: () => ReturnType<typeof rideRigs.releaseDynamicCar>
+  readonly releaseDynamicBike: () => ReturnType<typeof rideRigs.releaseDynamicBike>
+  readonly resetEbikeForMount: (
+    ride: NonNullable<WalkCtx['rides']>,
+    bike: NonNullable<NonNullable<WalkCtx['rides']>['bike']>,
+  ) => ReturnType<typeof rideRigs.resetEbikeForMount>
+  readonly publishMountedEbike: () => ReturnType<typeof rideRigs.publishMountedEbike>
   readonly fishing: ReturnType<typeof import('../fishing/session').createFishing> | undefined
+  readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean
   readonly soleOffset: number
+  readonly footTmp: THREE.Vector3
+  readonly lmFloorCache: WeakMap<THREE.Group, FloorGrid | Generator<void, FloorGrid>>
+  readonly FLOOR_SLICE_MS: number
+  floorSliceAt: number
+  readonly _va: THREE.Vector3
+  readonly _vb: THREE.Vector3
+  readonly _vc: THREE.Vector3
+  readonly _inst: THREE.Matrix4
+  readonly getLandmarkFloorGrid: (root: THREE.Group) => FloorGrid | undefined
+  readonly buildLandmarkFloorGrid: (root: THREE.Group) => Generator<void, FloorGrid>
+  readonly sampleFloorTris: (
+    tris: number[],
+    x: number,
+    z: number,
+    baseY: number,
+    best: number,
+  ) => ReturnType<typeof landmarkFloor.sampleFloorTris>
   readonly applyFootController: () => void
   readonly mixer: THREE.AnimationMixer
   yaw: number

@@ -100,7 +100,6 @@ import {
   setPrompt,
   updateTravel,
   type EquippedOutfit,
-  type PersistedEbikeVisual,
   type PersonalEbikeModelId,
 } from '../game/state'
 import {
@@ -119,13 +118,11 @@ import {
   type StaticBikeVisualOptions,
   type TwoWheelVisualRig,
 } from './vehicle-model'
-import {LIGHT_PALETTE, buildLampClusterGeometry, createLampClusterMaterial} from './vehicle-lights'
+import {createLampClusterMaterial} from './vehicle-lights'
 import {
   chooseTipSide,
   createTipOver,
   resolveKickstandStrict,
-  stepTipOver,
-  tipLift,
 } from './kickstand'
 import {
   createCarGearbox,
@@ -171,6 +168,9 @@ import * as smokingHooks from './smoking-hooks'
 import * as appearance from './appearance'
 import * as shopHooks from './shop-hooks'
 import * as interaction from './interaction'
+import * as downedBikesMod from './downed-bikes'
+import * as rideRigs from './ride-rigs'
+import * as landmarkFloor from './landmark-floor'
 import type {WalkCtx} from './walker-ctx'
 
 let rapierReady:Promise<void>|undefined
@@ -187,6 +187,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ctx:WalkCtx={
     get scene(){return scene},
     get camera(){return camera},
+    get stream(){return stream},
     get verify(){return verify},
     get sim(){return sim},
     get figure(){return figure},get avatarRig(){return avatarRig},get ridePose(){return ridePose},
@@ -227,11 +228,26 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get appliedMeshKey(){return appliedMeshKey},set appliedMeshKey(v){appliedMeshKey=v},
     get appearanceVersion(){return appearanceVersion},set appearanceVersion(v){appearanceVersion=v},
     get ebikeRig(){return ebikeRig},
+    get bicycleRig(){return bicycleRig},
+    get carRig(){return carRig},
     get stuntMode(){return stuntMode},
+    get kickstandStrict(){return kickstandStrict},
     get carGearbox(){return carGearbox},
+    get carPersistedGearbox(){return carPersistedGearbox},
+    get carRollaway(){return carRollaway},set carRollaway(v){carRollaway=v},
+    get carEngageKick(){return carEngageKick},set carEngageKick(v){carEngageKick=v},
+    get carShake(){return carShake},set carShake(v){carShake=v},get carSpeedArm(){return carSpeedArm},set carSpeedArm(v){carSpeedArm=v},
+    get bikeTipShake(){return bikeTipShake},set bikeTipShake(v){bikeTipShake=v},
+    get debugRidePresets(){return debugRidePresets},
+    get ebikeFx(){return ebikeFx},
     get ebikeAudio(){return ebikeAudio},
+    get carAudio(){return carAudio},
+    get ZERO_RIDE_INPUT(){return ZERO_RIDE_INPUT},
     get mountedStaticBike(){return mountedStaticBike},set mountedStaticBike(v){mountedStaticBike=v},
+    get mountedStaticCar(){return mountedStaticCar},set mountedStaticCar(v){mountedStaticCar=v},
+    get ebikeState(){return ebikeState},set ebikeState(v){ebikeState=v},
     get downedBikes(){return downedBikes},
+    get prevAudioPark(){return prevAudioPark},set prevAudioPark(v){prevAudioPark=v},get prevAudioGear(){return prevAudioGear},set prevAudioGear(v){prevAudioGear=v},get prevAudioLight(){return prevAudioLight},set prevAudioLight(v){prevAudioLight=v},get prevAudioBlink(){return prevAudioBlink},set prevAudioBlink(v){prevAudioBlink=v},get prevAudioHorn(){return prevAudioHorn},set prevAudioHorn(v){prevAudioHorn=v},
     get crashSession(){return crashSession},set crashSession(v){crashSession=v},
     get standUpSession(){return standUpSession},set standUpSession(v){standUpSession=v},
     get pickupSession(){return pickupSession},set pickupSession(v){pickupSession=v},
@@ -266,14 +282,34 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get buildInteractionContext(){return buildInteractionContext},
     get locateParkedBike(){return locateParkedBike},
     get lastDamagedHintAt(){return lastDamagedHintAt},set lastDamagedHintAt(v){lastDamagedHintAt=v},
-    get lastCarBraking(){return lastCarBraking},
+    get prevTwoWheelSpeed(){return prevTwoWheelSpeed},set prevTwoWheelSpeed(v){prevTwoWheelSpeed=v},
+    get bicyclePedalPhase(){return bicyclePedalPhase},set bicyclePedalPhase(v){bicyclePedalPhase=v},get bicycleFootWeight(){return bicycleFootWeight},set bicycleFootWeight(v){bicycleFootWeight=v},
+    get prevCarSpeed(){return prevCarSpeed},set prevCarSpeed(v){prevCarSpeed=v},get prevCarObstacle(){return prevCarObstacle},set prevCarObstacle(v){prevCarObstacle=v},get lastCarBraking(){return lastCarBraking},set lastCarBraking(v){lastCarBraking=v},
+    get DAMAGED_BIKE_RECYCLE_DIST_M(){return DAMAGED_BIKE_RECYCLE_DIST_M},
+    get downedHazardGeo(){return downedHazardGeo},
+    get downedDamagedHazardGeo(){return downedDamagedHazardGeo},
+    get downedHazardCluster(){return downedHazardCluster},
+    get attachDownedHazard(){return attachDownedHazard},
     get removeDownedHazard(){return removeDownedHazard},
+    get recycleDownedDamagedEntry(){return recycleDownedDamagedEntry},
+    get syncCarDomDataset(){return syncCarDomDataset},
+    get handleCarGearboxEvent(){return handleCarGearboxEvent},
     get handleCarGearboxResult(){return handleCarGearboxResult},
+    get releaseDynamicCar(){return releaseDynamicCar},
     get releaseDynamicBike(){return releaseDynamicBike},
+    get resetEbikeForMount(){return resetEbikeForMount},
     get publishMountedEbike(){return publishMountedEbike},
     get fishing(){return fishing},
+    get footMetrics(){return footMetrics},
     get firstPersonHidden(){return firstPersonHidden},set firstPersonHidden(v){firstPersonHidden=v},
-    get soleOffset(){return soleOffset},
+    get soleOffset(){return soleOffset},get footTmp(){return footTmp},
+    get lmFloorCache(){return lmFloorCache},
+    get FLOOR_SLICE_MS(){return FLOOR_SLICE_MS},
+    get floorSliceAt(){return floorSliceAt},set floorSliceAt(v){floorSliceAt=v},
+    get _va(){return _va},get _vb(){return _vb},get _vc(){return _vc},get _inst(){return _inst},
+    get getLandmarkFloorGrid(){return getLandmarkFloorGrid},
+    get buildLandmarkFloorGrid(){return buildLandmarkFloorGrid},
+    get sampleFloorTris(){return sampleFloorTris},
     get applyFootController(){return applyFootController},
     get mixer(){return mixer},
     get yaw(){return yaw},set yaw(v){yaw=v},get pitch(){return pitch},set pitch(v){pitch=v},get arm(){return arm},set arm(v){arm=v},get facing(){return facing},
@@ -564,233 +600,24 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let actionButtonEl:HTMLButtonElement|null=null
   const MAX_WORLD_DAMAGED_BIKES=3
   const DAMAGED_BIKE_RECYCLE_DIST_M=60
-  const downedHazardGeo=buildLampClusterGeometry([
-    ...([-1,1] as const).map(side=>({
-      channel:0 as const,
-      pos:[side*.17,.72,-.54] as const,
-      size:[.075,.05,.06] as const,
-      dir:[side*.35,.25,-.90] as const,
-      color:LIGHT_PALETTE.amberTurn,
-      offColor:0x4e3c1b,
-      haloSize:.46,
-    })),
-    ...([-1,1] as const).map(side=>({
-      channel:0 as const,
-      pos:[side*.17,.64,.52] as const,
-      size:[.075,.05,.06] as const,
-      dir:[side*.35,.25,.90] as const,
-      color:LIGHT_PALETTE.amberTurn,
-      offColor:0x4e3c1b,
-      haloSize:.48,
-    })),
-  ])
-  const downedDamagedHazardGeo=buildLampClusterGeometry([
-    ...([-1,1] as const).map(side=>({
-      channel:0 as const,
-      pos:[side*.17,.72,-.54] as const,
-      size:[.08,.055,.065] as const,
-      dir:[side*.35,.25,-.90] as const,
-      color:0xe64b32,
-      offColor:0x521d16,
-      haloSize:.52,
-    })),
-    ...([-1,1] as const).map(side=>({
-      channel:0 as const,
-      pos:[side*.17,.64,.52] as const,
-      size:[.08,.055,.065] as const,
-      dir:[side*.35,.25,.90] as const,
-      color:0xe64b32,
-      offColor:0x521d16,
-      haloSize:.54,
-    })),
-  ])
+  const downedHazardGeo=downedBikesMod.makeDownedHazardGeo(ctx)
+  const downedDamagedHazardGeo=downedBikesMod.makeDownedDamagedHazardGeo(ctx)
   const downedHazardCluster=createLampClusterMaterial()
   downedHazardCluster.setChannel(0,1.45)
-  function attachDownedHazard(mesh:THREE.Mesh,damaged=false){
-    const g=new THREE.Group()
-    g.name='downed-hazard-flashers'
-    const lamps=new THREE.Mesh(damaged?downedDamagedHazardGeo:downedHazardGeo,downedHazardCluster.materials)
-    lamps.renderOrder=3
-    g.add(lamps)
-    mesh.add(g)
-    return g
-  }
-  function removeDownedHazard(rec:DownedBikeEntry){
-    if(rec.hazardOverlay){rec.hazardOverlay.removeFromParent();rec.hazardOverlay=undefined}
-    if(rec.damagedSign){rec.damagedSign.removeFromParent();rec.damagedSign=undefined}
-  }
-  function recycleDownedDamagedEntry(rec:DownedBikeEntry){
-    removeDownedHazard(rec)
-    rides?.recycleDamagedBike(rec.mesh)
-    downedBikes.delete(rec)
-  }
-  function syncCarDomDataset(){
-    if(rides?.car&&carGearbox.strict){
-      document.body.dataset.carIgnition=carGearbox.ignitionState
-      document.body.dataset.carGear=carGearbox.selector
-    }else{
-      delete document.body.dataset.carIgnition
-      delete document.body.dataset.carGear
-    }
-  }
-  function handleCarGearboxEvent(ev:CarGearboxEvent|0|undefined){
-    if(!ev)return
-    if(ev.type==='crank_start'){
-      ebikeAudio.playCarCrank()
-      window.dispatchEvent(new CustomEvent('walk:car-ignition',{detail:{ignition:'cranking'}}))
-    }else if(ev.type==='engine_started'){
-      ebikeAudio.playCarEngineStart()
-      carRig.triggerImpact(.14)
-      carShake=Math.max(carShake,.18)
-      window.dispatchEvent(new CustomEvent('walk:car-ignition',{detail:{ignition:'on'}}))
-      if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'发动机已启动 · 按 E 挂 D 挡起步',ms:1800}}))
-    }else if(ev.type==='engine_stopped'){
-      ebikeAudio.playCarEngineStop()
-      window.dispatchEvent(new CustomEvent('walk:car-ignition',{detail:{ignition:'off'}}))
-      if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'发动机已熄火',ms:1500}}))
-    }else if(ev.type==='shifted'){
-      ebikeAudio.playCarShift(ev.to)
-      if(ev.engageKick!==0)carEngageKick=ev.engageKick
-      window.dispatchEvent(new CustomEvent('walk:car-gear',{detail:{from:ev.from,to:ev.to}}))
-      if(!verify||stuntMode){
-        const msg=ev.to==='P'?'已挂入 P 挡驻车':ev.to==='R'?'已挂入 R 挡倒车':ev.to==='N'?'已挂入 N 空挡':'已挂入 D 挡前进'
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:msg,ms:1400}}))
-      }
-    }else if(ev.type==='reject'){
-      window.dispatchEvent(new CustomEvent('walk:car-reject',{detail:{action:ev.action,reason:ev.reason,text:ev.text}}))
-      if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:ev.text,ms:2000}}))
-    }
-    syncCarDomDataset()
-  }
-  function handleCarGearboxResult(res:CarGearboxResult):CarGearboxResult{
-    handleCarGearboxEvent(res.event)
-    return res
-  }
-  function settleCarRollaway(emitPhase:'stop'|'epb'|'remount'='stop'){
-    if(!carRollaway)return
-    const sess=carRollaway
-    carRollaway=null
-    const reason=sess.sim.stopReason||(emitPhase==='epb'?'epb':'stopped')
-    if(emitPhase!=='remount'){
-      carPersistedGearbox.set(sess.mesh,{ignition:'off',selector:'P',hazard:false})
-      rides?.parkRolledCar(sess.mesh,sess.sim.x,sess.sim.y,sess.sim.z,sess.sim.heading,sess.sim.pitch)
-      if(!rides?.car)releaseDynamicCar()
-    }
-    window.dispatchEvent(new CustomEvent('walk:car-rollaway',{detail:{phase:emitPhase,distance:+sess.sim.distance.toFixed(3),reason}}))
-  }
-  function findDownedNear(x:number,z:number,radius=.95):DownedBikeEntry|null{
-    let best:DownedBikeEntry|null=null, bestD=radius
-    for(const rec of downedBikes){
-      if(rec.tip||rec.damaged)continue
-      const d=Math.hypot(rec.x-x,rec.z-z)
-      if(d<bestD){bestD=d;best=rec}
-    }
-    return best
-  }
-  function syncAllDownedPoses(dt=0,playerX?:number,playerZ?:number){
-    const flashOn=((performance.now()*.0018)%1)<.5
-    const cdt=Math.min(.12,Math.max(0,dt))
-    const pPos=sim.body.translation()
-    for(const rec of downedBikes){
-      if(rec.damaged&&playerX!==undefined&&playerZ!==undefined){
-        if(Math.hypot(rec.x-playerX,rec.z-playerZ)>DAMAGED_BIKE_RECYCLE_DIST_M){
-          recycleDownedDamagedEntry(rec)
-          continue
-        }
-      }
-      if(rec.tip&&cdt>0){
-        const stepRes=stepTipOver(rec.tip,cdt)
-        rec.roll=-rec.side*rec.tip.roll
-        rec.lift=tipLift(rec.tip.roll,rec.tip.hop)
-        if(stepRes&&typeof stepRes==='object'){
-          ebikeAudio.playTipOverImpact(stepRes.impact)
-          const dist=Math.hypot(rec.x-pPos.x,rec.z-pPos.z)
-          if(dist<6)bikeTipShake=Math.max(bikeTipShake,.12*stepRes.impact)
-          if(stepRes.bounce===1){
-            if(rec.kind==='bike'&&rec.battery>0&&!rec.hazardOverlay)rec.hazardOverlay=attachDownedHazard(rec.mesh)
-            window.dispatchEvent(new CustomEvent('walk:ebike-tipover',{detail:{phase:'impact',impact:stepRes.impact,bounce:stepRes.bounce,side:rec.side,wallLean:!!rec.wallLean}}))
-            if(!verify||kickstandStrict||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'电动车倒了 · 靠近按 F 扶起',ms:2400}}))
-          }
-        }
-        if(stepRes==='rest'||rec.tip.phase==='rest'){
-          rec.roll=-rec.side*rec.tip.restRoll
-          rec.lift=tipLift(rec.tip.restRoll,0)
-          rec.tip=undefined
-          rec.mesh.userData.tipping=false
-          window.dispatchEvent(new CustomEvent('walk:ebike-tipover',{detail:{phase:'rest',side:rec.side,wallLean:!!rec.wallLean}}))
-        }
-      }
-      if(rec.hazardOverlay)rec.hazardOverlay.visible=true
-      if(rec.damagedSign){
-        rec.damagedSign.visible=rec.mesh.visible
-        rec.damagedSign.position.set(rec.x,rec.y+1.1,rec.z)
-      }
-      if(pickupSession?.rec===rec)continue
-      rec.mesh.visible=true
-      rec.mesh.position.set(rec.x,rec.y+rec.lift,rec.z)
-      rec.mesh.rotation.set(0,rec.yaw,rec.roll,'YXZ')
-    }
-    downedHazardCluster.setChannel(0,flashOn?1.45:0)
-  }
-  function clearAllDowned(){
-    for(const rec of [...downedBikes]){
-      if(rec.damaged){
-        recycleDownedDamagedEntry(rec)
-        continue
-      }
-      removeDownedHazard(rec)
-      rec.mesh.userData.downed=false
-      rec.mesh.position.set(rec.x,rec.y,rec.z)
-      rec.mesh.rotation.set(0,rec.yaw,0,'YXZ')
-    }
-    downedBikes.clear()
-  }
-  function releaseDynamicCar(){
-    if(mountedStaticCar){mountedStaticCar.visible=true;mountedStaticCar=null}
-    carRig.root.visible=false
-    carRig.clearEffects()
-    carAudio.stop()
-    prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0
-  }
-  function releaseDynamicBike(){
-    if(mountedStaticBike){mountedStaticBike.visible=true;mountedStaticBike=null}
-    ebikeRig.root.visible=false
-    bicycleRig.root.visible=false
-    ebikeFx.reset()
-    ebikeAudio.stopContinuous()
-    ebikeState=null
-    prevTwoWheelSpeed=0
-    bicyclePedalPhase=0;bicycleFootWeight=1
-    prevAudioPark=false;prevAudioGear=2;prevAudioLight='off';prevAudioBlink=false;prevAudioHorn=false
-  }
-  function resetEbikeForMount(ride:NonNullable<typeof rides>,bike:NonNullable<NonNullable<typeof rides>['bike']>){
-    const vType:EbikeVehicleType=ride.vehicleType??(ride.isShared||bike.userData.shared?'shared':'normal')
-    const savedBat=(bike.userData.battery as number|undefined)??ride.ebikeBattery??100
-    const visualMods=bike.userData.visualMods as PersistedEbikeVisual|undefined
-    const isPersonalOrTest=ride.bikeOwnership==='personal'||ride.bikeOwnership==='test_ride'
-    const savedMod:EbikeModPreset=vType==='shared'?'stock':(visualMods?.preset??(bike.userData.modPreset as EbikeModPreset|undefined)??'stock')
-    ebikeFx.resetForMount(vType,savedBat)
-    ebikeFx.setModPreset(savedMod)
-    debugRidePresets.clear()
-    if(!isPersonalOrTest){
-      ride.setEbikeUpgrades(null)
-    }
-    return {vType,visualMods}
-  }
-  // IDOK-449: pressing F charges the unlock fee and takes the bike at once, but the mount itself runs in
-  // the next tick. When the browser holds frames back (a busy GPU delayed one by 16-25 s) the player had
-  // paid and still saw no ride. Publish the riding state and HUD in the same turn as the charge.
-  function publishMountedEbike(){
-    if(!rides||wasBike||wasCar)return
-    if(rides.bike&&rides.rideKind==='bike'){
-      resetEbikeForMount(rides,rides.bike)
-      ebikeState=ebikeFx.step(0,{speed:0,heading:rides.heading,lean:0,steerInput:0,braking:false,obstacle:'',allowAutoCrash:false},ZERO_RIDE_INPUT)
-      input.syncRideHud(ebikeState,'bike')
-    }else if(!rides.bike&&ebikeState&&!crashSession){
-      // Off again before any tick saw the ride, so the tick's own release never runs.
-      releaseDynamicBike();input.syncRideHud(null,null)
-    }
-  }
+  function attachDownedHazard(mesh:THREE.Mesh,damaged=false){return downedBikesMod.attachDownedHazard(ctx,mesh,damaged)}
+  function removeDownedHazard(rec:DownedBikeEntry){return downedBikesMod.removeDownedHazard(ctx,rec)}
+  function recycleDownedDamagedEntry(rec:DownedBikeEntry){return downedBikesMod.recycleDownedDamagedEntry(ctx,rec)}
+  function syncCarDomDataset(){return rideRigs.syncCarDomDataset(ctx)}
+  function handleCarGearboxEvent(ev:CarGearboxEvent|0|undefined){return rideRigs.handleCarGearboxEvent(ctx,ev)}
+  function handleCarGearboxResult(res:CarGearboxResult):CarGearboxResult{return rideRigs.handleCarGearboxResult(ctx,res)}
+  function settleCarRollaway(emitPhase:'stop'|'epb'|'remount'='stop'){return rideRigs.settleCarRollaway(ctx,emitPhase)}
+  function findDownedNear(x:number,z:number,radius=.95):DownedBikeEntry|null{return downedBikesMod.findDownedNear(ctx,x,z,radius)}
+  function syncAllDownedPoses(dt=0,playerX?:number,playerZ?:number){return downedBikesMod.syncAllDownedPoses(ctx,dt,playerX,playerZ)}
+  function clearAllDowned(){return downedBikesMod.clearAllDowned(ctx)}
+  function releaseDynamicCar(){return rideRigs.releaseDynamicCar(ctx)}
+  function releaseDynamicBike(){return rideRigs.releaseDynamicBike(ctx)}
+  function resetEbikeForMount(ride:NonNullable<typeof rides>,bike:NonNullable<NonNullable<typeof rides>['bike']>){return rideRigs.resetEbikeForMount(ctx,ride,bike)}
+  function publishMountedEbike(){return rideRigs.publishMountedEbike(ctx)}
   let fishing:ReturnType<typeof import('../fishing/session').createFishing>|undefined
   let fishingLoad:Promise<NonNullable<typeof fishing>>|undefined
   const loadFishing=()=>fishingLoad??=import('../fishing/session').then(module=>fishing=module.createFishing({
@@ -853,114 +680,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const FLOOR_SLICE_MS=4
   let floorSliceAt=-Infinity
   const _va=new THREE.Vector3(), _vb=new THREE.Vector3(), _vc=new THREE.Vector3(), _inst=new THREE.Matrix4()
-  function getLandmarkFloorGrid(root:THREE.Group):FloorGrid|undefined{
-    let entry=lmFloorCache.get(root)
-    if(entry&&'grid' in entry)return entry
-    const start=performance.now()
-    if(start-floorSliceAt<FLOOR_SLICE_MS*2)return
-    if(!entry){entry=buildLandmarkFloorGrid(root);lmFloorCache.set(root,entry)}
-    let step=entry.next()
-    while(!step.done&&performance.now()-start<FLOOR_SLICE_MS)step=entry.next()
-    floorSliceAt=performance.now()
-    if(!step.done)return
-    lmFloorCache.set(root,step.value)
-    return step.value
-  }
-  function* buildLandmarkFloorGrid(root:THREE.Group):Generator<void,FloorGrid>{
-      const grid=new Map<string,number[]>(), large:number[]=[]
-      root.updateMatrixWorld(true)
-      const target=root.getObjectByName('lod0')??root
-      const instance=new THREE.Matrix4()
-      const addMeshTris=function*(pos:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,idx:THREE.TypedArray|undefined,mat:THREE.Matrix4):Generator<void,void>{
-        const triCount=idx?idx.length/3:pos.count/3
-        for(let t=0;t<triCount;t++){
-          if((t&255)===255)yield
-          const i0=idx?idx[t*3]:t*3, i1=idx?idx[t*3+1]:t*3+1, i2=idx?idx[t*3+2]:t*3+2
-          _va.fromBufferAttribute(pos,i0).applyMatrix4(mat)
-          _vb.fromBufferAttribute(pos,i1).applyMatrix4(mat)
-          _vc.fromBufferAttribute(pos,i2).applyMatrix4(mat)
-          const e1x=_vb.x-_va.x, e1y=_vb.y-_va.y, e1z=_vb.z-_va.z
-          const e2x=_vc.x-_va.x, e2y=_vc.y-_va.y, e2z=_vc.z-_va.z
-          const nx=e1y*e2z-e1z*e2y, ny=e1z*e2x-e1x*e2z, nz=e1x*e2y-e1y*e2x
-          const len=Math.hypot(nx,ny,nz)
-          if(len<1e-6||Math.abs(ny)/len<.7)continue
-          const gx0=Math.floor(Math.min(_va.x,_vb.x,_vc.x)/4), gx1=Math.floor(Math.max(_va.x,_vb.x,_vc.x)/4)
-          const gz0=Math.floor(Math.min(_va.z,_vb.z,_vc.z)/4), gz1=Math.floor(Math.max(_va.z,_vb.z,_vc.z)/4)
-          if((gx1-gx0+1)*(gz1-gz0+1)>16){
-            large.push(_va.x,_va.y,_va.z,_vb.x,_vb.y,_vb.z,_vc.x,_vc.y,_vc.z)
-            continue
-          }
-          for(let gx=gx0;gx<=gx1;gx++)for(let gz=gz0;gz<=gz1;gz++){
-            const k=`${gx},${gz}`
-            let bucket=grid.get(k)
-            if(!bucket){bucket=[];grid.set(k,bucket)}
-            bucket.push(_va.x,_va.y,_va.z,_vb.x,_vb.y,_vb.z,_vc.x,_vc.y,_vc.z)
-          }
-        }
-      }
-      const meshes:THREE.Mesh[]=[]
-      target.traverse(node=>{
-        if(!(node instanceof THREE.Mesh))return
-        let p:THREE.Object3D|null=node
-        while(p&&p!==root){if(/^collision/i.test(p.name)||p.userData.skipCollision)return;p=p.parent}
-        if(/^collision/i.test(node.name)||node.userData.skipCollision)return
-        meshes.push(node)
-      })
-      for(const node of meshes){
-        const pos=node.geometry.getAttribute('position'); if(!pos)continue
-        const idx=(node.geometry.userData.fullIndex as THREE.TypedArray|undefined)??node.geometry.index?.array
-        if(node instanceof THREE.InstancedMesh){
-          for(let i=0;i<node.count;i++){node.getMatrixAt(i,_inst);instance.multiplyMatrices(node.matrixWorld,_inst);yield* addMeshTris(pos,idx,instance);yield}
-        }else yield* addMeshTris(pos,idx,node.matrixWorld)
-      }
-      return {grid,large}
-  }
-  function sampleFloorTris(tris:number[],x:number,z:number,baseY:number,best:number){
-    for(let i=0;i<tris.length;i+=9){
-      const ax=tris[i],ay=tris[i+1],az=tris[i+2],bx=tris[i+3],by=tris[i+4],bz=tris[i+5],cx2=tris[i+6],cy=tris[i+7],cz2=tris[i+8]
-      const det=(bx-ax)*(cz2-az)-(cx2-ax)*(bz-az)
-      if(Math.abs(det)<1e-6)continue
-      const w1=((x-ax)*(cz2-az)-(cx2-ax)*(z-az))/det, w2=((bx-ax)*(z-az)-(x-ax)*(bz-az))/det
-      if(w1<-1e-3||w2<-1e-3||w1+w2>1+1e-3)continue
-      const y=ay+w1*(by-ay)+w2*(cy-ay)
-      if(y>best&&y<=baseY+.15)best=y
-    }
-    return best
-  }
-  function visualFloorAt(x:number,z:number,baseY:number){
-    // Open-well treads are visual only; snapping onto each tread top bobs the figure and the first-person eye per riser.
-    if(openWellAt(x,z,baseY))return baseY
-    let best=baseY
-    const cellKey=`${Math.floor(x/4)},${Math.floor(z/4)}`
-    for(const [entry,root] of stream.landmarks){
-      if(!root.visible)continue
-      const [cx,,cz,r]=entry.sphere, a=entry.rotation*Math.PI/180
-      const ex=entry.position[0]+cx*Math.cos(a)+cz*Math.sin(a)
-      const ez=entry.position[2]-cx*Math.sin(a)+cz*Math.cos(a)
-      if(Math.hypot(ex-x,ez-z)>r+2)continue
-      const floor=getLandmarkFloorGrid(root)
-      if(!floor)continue
-      const {grid,large}=floor
-      const tris=grid.get(cellKey)
-      if(tris)best=sampleFloorTris(tris,x,z,baseY,best)
-      if(large.length)best=sampleFloorTris(large,x,z,baseY,best)
-    }
-    return best
-  }
-  function liveSoleLocalY(){
-    if(!footMetrics.footProbes.length)return -soleOffset
-    let minY=Infinity
-    for(const entry of footMetrics.footProbes){
-      for(const pt of entry.points){
-        footTmp.copy(pt)
-        let cur:THREE.Object3D|null=entry.joint
-        while(cur&&cur!==figure){cur.updateMatrix();footTmp.applyMatrix4(cur.matrix);cur=cur.parent}
-        const y=footTmp.y*figure.scale.y
-        if(y<minY)minY=y
-      }
-    }
-    return Number.isFinite(minY)?minY:-soleOffset
-  }
+  function getLandmarkFloorGrid(root:THREE.Group):FloorGrid|undefined{return landmarkFloor.getLandmarkFloorGrid(ctx,root)}
+  function buildLandmarkFloorGrid(root:THREE.Group):Generator<void,FloorGrid>{return landmarkFloor.buildLandmarkFloorGrid(ctx,root)}
+  function sampleFloorTris(tris:number[],x:number,z:number,baseY:number,best:number){return landmarkFloor.sampleFloorTris(ctx,tris,x,z,baseY,best)}
+  function visualFloorAt(x:number,z:number,baseY:number){return landmarkFloor.visualFloorAt(ctx,x,z,baseY)}
+  function liveSoleLocalY(){return landmarkFloor.liveSoleLocalY(ctx)}
   function applyFootController(){
     sim.controller.enableAutostep(cfg.step,cfg.stepWidth,false)
     sim.controller.setMaxSlopeClimbAngle(cfg.slope)
