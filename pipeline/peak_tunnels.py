@@ -201,9 +201,10 @@ def sections(way_id, way, surface, p, ground):
 
 
 def section(way_id, way, surface, p, s0, s1, mouths, index):
-    start, direction = way.frame(s0 + 1e-6)
-    start = start - direction*1e-6
+    # Direction of the OSM segment the section belongs to; the joint overlap extends that line past the bend.
     length = s1 - s0
+    middle, direction = way.frame((s0 + s1)/2)
+    start = middle - direction*length/2
     end = start + direction*length
     normal = np.array([-direction[1], direction[0]])
     hw = p['halfWidth']
