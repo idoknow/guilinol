@@ -94,6 +94,11 @@ function getOrbitYaw(slot, t, sp) {
 }
 
 test('环绕相机全程在柱圈内、离朱红柱 ≥ 1.5 m（改前出盘擦柱失败、改后两档通过）', () => {
+  // 未 mount 先读：惰性建桌面表（本文件第一次调用 cam，先于任何 setCarouselCamTier）
+  if (cam) {
+    const lazy = cam.carouselOrbitYaw(0, 10)
+    assert.ok(typeof lazy === 'number' && Number.isFinite(lazy), `惰性建表后 carouselOrbitYaw(0, 10) 应为有限数，实际=${String(lazy)}`)
+  }
   const { h } = getOrbitParams()
 
   for (const tier of TIERS) {
@@ -110,8 +115,10 @@ test('环绕相机全程在柱圈内、离朱红柱 ≥ 1.5 m（改前出盘擦�
       for (let step = 0; step < RIDE_SAMPLES.length; step++) {
         const { t, angle } = RIDE_SAMPLES[step]
         const A = angle + sp.a
-        const ex = riderR * Math.sin(A)
-        const ez = riderR * Math.cos(A)
+        // 眼位与座位回调同式：马上外移 0.15、沿前进方向后退 0.28
+        const back = sp.horse ? 0.28 : 0
+        const ex = riderR * Math.sin(A) - back * Math.cos(A)
+        const ez = riderR * Math.cos(A) + back * Math.sin(A)
         const p = getOrbitYaw(slot, t, sp)
         assert.ok(
           typeof p === 'number' && Number.isFinite(p),
@@ -165,11 +172,12 @@ test('相机不进镜柱芯、不撞金杆、不进别的骑手身体框（桌�
         const sp = spots[s % spots.length]
         const A = angle + sp.a
         const R = sp.r + (sp.horse ? 0.15 : 0)
+        const back = sp.horse ? 0.28 : 0
         riders[s] = {
           sp,
-          x: R * Math.sin(A),
+          x: R * Math.sin(A) - back * Math.cos(A),
           y: sp.horse ? HORSE_EYE_Y : STAND_EYE_Y,
-          z: R * Math.cos(A),
+          z: R * Math.cos(A) + back * Math.sin(A),
         }
       }
 
@@ -337,19 +345,23 @@ test('carouselOrbitYaw 确定性、零状态、边界输入与切档切换座表
     `切档后 slot=40 在 t=40 的取模结果应随座表长度(48 vs 40)改变，实际 desk=${deskSlot40} mobile=${mobileSlot40}`
   )
 
-  // 校验切档后确实严格吻合移动档座表几何公式
+  // 校验切档后确实严格吻合移动档座表几何公式（马位 slot 0 计眼位后退 0.28 m，站位 slot 18 无后退）
   const mobileSpots = carouselSeatSpots(cam.CAROUSEL_RINGS.mobile, false)
-  const sp18 = mobileSpots[18]
-  const s18 = cam.carouselSkew(sp18.r + (sp18.horse ? 0.15 : 0))
-  const a18 = carouselState(40).angle + sp18.a
-  const expectedMobile18 = Math.atan2(
-    -Math.sin(a18) * Math.cos(s18) + Math.cos(a18) * Math.sin(s18),
-    -Math.cos(a18) * Math.cos(s18) - Math.sin(a18) * Math.sin(s18)
-  )
-  assert.ok(
-    Math.abs(mobileYaws[18] - expectedMobile18) < 1e-12,
-    `移动档 slot=18 t=40 yaw 与移动座表推导不一致，实际=${mobileYaws[18]} 期望=${expectedMobile18}`
-  )
+  for (const k of [0, 18]) {
+    const sp = mobileSpots[k]
+    const r = sp.r + (sp.horse ? 0.15 : 0)
+    const back = sp.horse ? 0.28 : 0
+    const sk = cam.carouselSkew(Math.hypot(r, back))
+    const a = carouselState(40).angle + sp.a - Math.atan2(back, r)
+    const expected = Math.atan2(
+      -Math.sin(a) * Math.cos(sk) + Math.cos(a) * Math.sin(sk),
+      -Math.cos(a) * Math.cos(sk) - Math.sin(a) * Math.sin(sk)
+    )
+    assert.ok(
+      Math.abs(mobileYaws[k] - expected) < 1e-12,
+      `移动档 slot=${k}（${sp.horse ? '马位' : '站位'}）t=40 yaw 与移动座表推导不一致，实际=${mobileYaws[k]} 期望=${expected}`
+    )
+  }
 
   // 切回桌面档须严格复原
   cam.setCarouselCamTier(false)
