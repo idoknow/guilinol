@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
-import type {VehicleMatClass} from '../look/vehicle-material'
+import {VEHICLE_MAT as VM, type VehicleMatClass} from '../look/vehicle-material'
 
 // IDOK-1042 车辆几何小工具：所有零件统一成「非索引 + position/normal/color/aMat」四个属性，便于合并进一个
 // draw call。曲面零件保留原始光滑法线（或按折角焊接平滑），盒子类硬件保留硬边法线。
@@ -637,6 +637,225 @@ export function tintClass(g: T.BufferGeometry, hex: number, cls?: number) {
 
 export function triangles(g: T.BufferGeometry) {
   return g.index ? g.index.count / 3 : g.attributes.position.count / 3
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 轮毂库：六种轮毂按车型匹配（近景约 240–330 面，远景 22 面）。右侧车轮、轮心在原点、轮轴沿 X、外侧朝 +X。
+
+/** Six wheel designs: dense executive spokes, sporty twin five-spoke, EV aero blades, polished dish,
+ * chunky off-road six-spoke on a tall sidewall, commercial steel wheel. */
+export type WheelStyle = 'multi' | 'twin5' | 'aero' | 'dish' | 'offroad' | 'steel'
+
+export const WHEEL_TONES = {
+  tire: 0x1e1d1c,
+  barrel: 0x202326,
+  alloy: 0xd3d7dc,
+  machined: 0xe4e7ea,
+  gunmetal: 0x4a4f56,
+  graphite: 0x2c3036,
+  disc: 0xb6bbc0,
+  steel: 0x9aa1a8,
+  chrome: 0xdfe3e7,
+  caliperGrey: 0x5b6067,
+  caliperRed: 0xc42a22,
+} as const
+
+export interface WheelBuild {
+  far?: boolean
+  segs?: number
+  /** Brake caliper colour (omit for none). */
+  caliper?: number
+  /** Override of the face colour (aero cover / spokes). */
+  face?: number
+}
+
+/** Tyre cross-sections (r, x): rounded outer shoulder, simplified inner side that faces the arch liner. */
+function tyreProfile(style: WheelStyle, R: number, hw: number, rim: number): [number, number][] {
+  if (style === 'offroad')
+    return [
+      [R * 0.76, -hw],
+      [R, -hw * 0.55],
+      [R * 0.975, -hw * 0.05],
+      [R, hw * 0.4],
+      [R * 0.95, hw * 0.88],
+      [R * rim, hw],
+    ]
+  if (style === 'steel')
+    return [
+      [R * 0.8, -hw],
+      [R, -0.016],
+      [R * 0.968, 0],
+      [R, 0.016],
+      [R * 0.955, hw * 0.82],
+      [R * rim, hw],
+    ]
+  return [
+    [R * 0.8, -hw],
+    [R, -hw * 0.5],
+    [R, hw * 0.35],
+    [R * 0.955, hw * 0.82],
+    [R * rim, hw],
+  ]
+}
+
+/** One radial spoke: a slim box leaning outward from the hub toward the lip, rotated to angle `a` about X. */
+function spoke(k: PartKit, R: number, x: number, a: number, w: number, d: number, len: number, color: number) {
+  const g = new T.BoxGeometry(w, R * len, R * d)
+    .translate(0, R * (0.14 + len / 2), 0)
+    .rotateZ(-0.14)
+    .rotateX(a)
+  k.add(g, color, VM.METAL, x)
+}
+
+/** Disc face (CircleGeometry) turned to face +X, at x. */
+function faceX(k: PartKit, r: number, segs: number, x: number, color: number, cls: VehicleMatClass, y = 0, z = 0) {
+  k.add(new T.CircleGeometry(r, segs).rotateY(Math.PI / 2), color, cls, x, y, z)
+}
+
+/** Right-hand road wheel of a given style (axle along X, outer face +X, hub at the origin). */
+export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuild = {}): T.BufferGeometry {
+  const k = new PartKit(),
+    hw = W / 2,
+    W8 = WHEEL_TONES,
+    {METAL, TRIM, RUBBER} = VM
+  const rugged = style === 'offroad' || style === 'steel',
+    rim = rugged ? 0.64 : 0.72
+  const faceTone =
+    o.face ??
+    (style === 'steel'
+      ? W8.steel
+      : style === 'offroad'
+        ? W8.graphite
+        : style === 'aero'
+          ? W8.gunmetal
+          : style === 'dish'
+            ? W8.machined
+            : W8.alloy)
+  if (o.far) {
+    k.cyl(R, R, W, 8, 0, 0, 0, W8.tire, RUBBER, 'x', true)
+    faceX(k, R * rim * 0.92, 6, hw + 0.002, faceTone, METAL)
+    return k.merge()
+  }
+  // Chunky off-road tyres read round at 12 segments (their tall sidewall carries the silhouette).
+  const segs = o.segs ?? (style === 'offroad' ? 12 : rugged ? 14 : 16)
+  k.add(latheX(tyreProfile(style, R, hw, rim), segs, 50), W8.tire, RUBBER)
+  // Polished rim lip, then a deep dark barrel: spokes stand in front of it, so the face reads concave.
+  const lip = style === 'steel' ? W8.steel : style === 'offroad' ? W8.alloy : W8.chrome
+  k.add(
+    latheX(
+      [
+        [R * rim, hw],
+        [R * (rim - 0.06), hw + 0.003],
+      ],
+      segs,
+      60,
+    ),
+    lip,
+    METAL,
+  )
+  const inner = R * (rim - 0.07)
+  if (style !== 'aero' && style !== 'dish') faceX(k, inner, segs, hw - 0.075, W8.barrel, TRIM)
+  if (style === 'multi' || style === 'twin5') {
+    // Brake disc behind open spokes; dense 10-spoke executive face or 5 split pairs with a sport caliper.
+    faceX(k, R * 0.5, segs, hw - 0.05, W8.disc, METAL)
+    for (let i = 0; i < 10; i++) {
+      const a = style === 'multi' ? (i * Math.PI) / 5 : ((i >> 1) * Math.PI * 2) / 5 + (i & 1 ? 0.15 : -0.15)
+      spoke(k, R, hw - 0.04, a + 0.3, style === 'multi' ? 0.018 : 0.02, 0.07, rim - 0.17, faceTone)
+    }
+    k.cyl(R * 0.15, R * 0.17, 0.03, 6, hw - 0.013, 0, 0, W8.gunmetal, METAL, 'x', true)
+    faceX(k, R * 0.15, 6, hw + 0.002, W8.chrome, METAL)
+  } else if (style === 'aero') {
+    // Closed low-drag cover: a shallow concave disc with five swept blades and a flush centre cap.
+    k.add(
+      latheX(
+        [
+          [R * (rim - 0.05), hw - 0.004],
+          [R * 0.42, hw - 0.02],
+          [R * 0.16, hw - 0.012],
+        ],
+        segs,
+        40,
+      ),
+      faceTone,
+      METAL,
+    )
+    for (let i = 0; i < 5; i++) {
+      const g = new T.BoxGeometry(0.012, R * 0.42, R * 0.07)
+        .translate(0, R * 0.4, 0)
+        .rotateX(0.5)
+        .rotateZ(-0.12)
+      g.rotateX((i * Math.PI * 2) / 5)
+      k.add(g, W8.machined, METAL, hw - 0.012)
+    }
+    faceX(k, R * 0.16, 6, hw - 0.006, W8.graphite, TRIM)
+  } else if (style === 'dish') {
+    // Polished near-flat dish with six round vents and a flush cap: the bright closed "turbine plate" look.
+    k.add(
+      latheX(
+        [
+          [R * (rim - 0.05), hw - 0.006],
+          [R * 0.5, hw - 0.014],
+          [R * 0.18, hw - 0.005],
+        ],
+        segs,
+        40,
+      ),
+      faceTone,
+      METAL,
+    )
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + 0.2
+      faceX(k, R * 0.085, 8, hw - 0.006, W8.graphite, TRIM, Math.cos(a) * R * 0.4, Math.sin(a) * R * 0.4)
+    }
+    faceX(k, R * 0.17, 8, hw - 0.002, W8.chrome, METAL)
+  } else if (style === 'offroad') {
+    // Chunky six-spoke in dark graphite with machined faces, deep-dished toward a big hub with lug cap.
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3 + 0.25
+      spoke(k, R, hw - 0.045, a, 0.04, 0.17, rim - 0.2, faceTone)
+      const g = new T.PlaneGeometry(R * 0.08, R * (rim - 0.26))
+        .rotateY(Math.PI / 2)
+        .translate(0, R * (0.14 + (rim - 0.2) / 2), 0)
+        .rotateX(a)
+      k.add(g, W8.machined, METAL, hw - 0.018)
+    }
+    k.cyl(R * 0.2, R * 0.22, 0.05, 8, hw - 0.03, 0, 0, faceTone, METAL, 'x', true)
+    faceX(k, R * 0.2, 8, hw - 0.004, W8.alloy, METAL)
+  } else {
+    // Commercial steel wheel: dished disc with six vent holes on the cone, raised hub boss and cap.
+    k.add(
+      latheX(
+        [
+          [R * (rim - 0.01), hw - 0.004],
+          [R * 0.36, hw - 0.03],
+          [R * 0.2, hw - 0.022],
+        ],
+        segs,
+        40,
+      ),
+      faceTone,
+      METAL,
+    )
+    const slope = Math.atan2(0.026, R * 0.27),
+      xh = hw - 0.004 - 0.026 * (0.15 / 0.27) + 0.0015
+    for (let i = 0; i < 6; i++) {
+      const g = new T.CircleGeometry(R * 0.07, 6)
+        .rotateY(Math.PI / 2)
+        .rotateZ(-slope)
+        .translate(0, R * 0.47, 0)
+        .rotateX((i * Math.PI) / 3 + 0.3)
+      k.add(g, W8.barrel, TRIM, xh)
+    }
+    k.cyl(R * 0.2, R * 0.2, 0.03, 8, hw - 0.02, 0, 0, faceTone, METAL, 'x', true)
+    faceX(k, R * 0.2, 8, hw - 0.004, W8.chrome, METAL)
+  }
+  if (o.caliper !== undefined) wheelCaliper(k, R, hw, o.caliper)
+  return k.merge()
+}
+
+/** Brake caliper hugging the disc's rear-upper edge (right-hand wheel frame, hub at the origin). */
+export function wheelCaliper(k: PartKit, R: number, hw: number, color: number = WHEEL_TONES.caliperGrey) {
+  k.box(0.032, R * 0.15, R * 0.3, hw - 0.056, R * 0.38, R * 0.27, color, VM.METAL, 0.66)
 }
 
 /** Mirror a part across X while keeping its triangles front-facing. */

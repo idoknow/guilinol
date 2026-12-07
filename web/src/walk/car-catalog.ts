@@ -1,0 +1,363 @@
+import type {WheelStyle} from './vehicle-parts'
+
+// IDOK-1042 汽车目录：33 款原创车型（30 款民用 / 商用 + 3 款桂林官方车队）的元数据与每款专属 10 色加权
+// 调色板。车型名称全部是原创描述，不出现任何真实品牌、车系或车标文字。
+//
+// 调色板贴合中国真实街景「黑白灰银占大头」：
+// - 普通家用 / 商务 / SUV / MPV：前 7 色为冷暖白、深浅黑与银灰，合计 78 %；后 3 色是该车型的代表性实色。
+// - 个性小车与跑车：黑白灰银 6 色合计 62 %，后 4 色是马卡龙或竞速色。
+// - 货车、微卡、厢式车、中巴：白 / 银 / 灰合计 85 %，配少量货运蓝、砖红、工程黄。
+// - 官方涂装（出租车、警车）：`fixedLivery`，车流按白乘数渲染保留官方涂装；10 个条目是车况乘数
+//   （新车到微尘），只用于目录结构统一。
+// 白漆锁定在 #DCE2EA–#ECEAE4、黑漆锁定在 #181B1F–#262B31，不用纯白纯黑，避免死白和黑洞。
+// 取色只接受调用方传入的 0..1 值（模拟里用 simRandom 流），本文件不产生随机数。
+
+/** All 33 car kinds, grouped: sedans / coupes / hatches, micro EVs, SUVs, MPVs and vans, utility, official fleet. */
+export const CAR_KINDS = [
+  'sedan',
+  'sedan_exec',
+  'sedan_lux',
+  'sedan_sport',
+  'sedan_ev_fast',
+  'hatch_compact',
+  'wagon_gt',
+  'coupe_sports',
+  'retro_mini',
+  'micro_box',
+  'micro_round',
+  'micro_pod',
+  'suv',
+  'suv_flagship',
+  'suv_coupe',
+  'suv_offroad',
+  'suv_boxy_lite',
+  'suv_subcompact',
+  'suv_lux_full',
+  'suv_ev_tech',
+  'suv_classic',
+  'mpv',
+  'mpv_exec',
+  'mpv_family',
+  'van_cargo',
+  'pickup_crew',
+  'pickup_util',
+  'truck',
+  'truck_flatbed',
+  'minibus_tour',
+  'taxi_ev',
+  'taxi_ice',
+  'police',
+] as const
+export type CarKind = (typeof CAR_KINDS)[number]
+
+export type CarGroup = 'sedan' | 'micro' | 'suv' | 'mpv' | 'utility' | 'fleet'
+export type CarPlate = 'blue' | 'green' | 'yellow' | 'police'
+
+/** One paint choice: colour (linear multiplier of the white PAINT body), relative weight (%), Chinese name. */
+export interface CarPaintSwatch {
+  readonly hex: number
+  readonly weight: number
+  readonly name: string
+}
+
+export interface CarCatalogEntry {
+  readonly kind: CarKind
+  /** Original Chinese descriptor (no brand or model names). */
+  readonly label: string
+  readonly group: CarGroup
+  /** Overall length in metres before CAR_SCALE. */
+  readonly length: number
+  readonly wheel: WheelStyle
+  /** Brake caliper colour on static wheels. */
+  readonly caliper: number
+  readonly plate: CarPlate
+  /** Official livery baked into the model; traffic must render it with a white instance colour. */
+  readonly fixedLivery: boolean
+  /** Relative share of Guilin street traffic (weights, not normalised). */
+  readonly street: number
+  /** Exactly ten weighted paints, neutrals first. */
+  readonly paints: readonly CarPaintSwatch[]
+}
+
+const sw = (hex: number, weight: number, name: string): CarPaintSwatch => ({hex, weight, name})
+
+/** Shared neutrals: whites #DCE2EA–#ECEAE4, blacks #181B1F–#262B31, silvers and greys. */
+const N = {
+  pearl: [0xeceae4, '珍珠白'],
+  glacier: [0xe6e8ea, '冰川白'],
+  moon: [0xdce2ea, '冷月白'],
+  ivory: [0xe9e6de, '象牙白'],
+  frost: [0xe2e5e8, '霜白'],
+  obsidian: [0x181b1f, '曜石黑'],
+  night: [0x1f2328, '星夜黑'],
+  ink: [0x262b31, '墨玉黑'],
+  silver: [0xb8bdc3, '月光银'],
+  titanium: [0xa3a9b0, '钛银'],
+  space: [0x6e747b, '深空灰'],
+  cement: [0x9a9c98, '水泥灰'],
+  graphite: [0x5a6067, '石墨灰'],
+  mist: [0x8b9198, '雾灰'],
+} as const
+type NeutralKey = keyof typeof N
+type Accent = readonly [number, string]
+
+/** Neutrals then accents, each with its weight (%). */
+function mix(keys: readonly NeutralKey[], nw: readonly number[], accents: readonly Accent[], aw: readonly number[]) {
+  return [...keys.map((k, i) => sw(N[k][0], nw[i], N[k][1])), ...accents.map(([hex, name], i) => sw(hex, aw[i], name))]
+}
+
+/** Family / business / SUV / MPV: 7 neutrals (38 % white, 20 % black, 20 % silver-grey) + 3 accents (22 %). */
+function civil(
+  whites: readonly [NeutralKey, NeutralKey, NeutralKey],
+  blacks: readonly [NeutralKey, NeutralKey],
+  greys: readonly [NeutralKey, NeutralKey],
+  accents: readonly [Accent, Accent, Accent],
+): CarPaintSwatch[] {
+  return mix([...whites, ...blacks, ...greys], [16, 12, 10, 12, 8, 11, 9], accents, [10, 7, 5])
+}
+
+/** Executive / luxury: same 78 % neutral share, black leads the darks and the accents stay deep and quiet. */
+function stately(accents: readonly [Accent, Accent, Accent]): CarPaintSwatch[] {
+  const keys: NeutralKey[] = ['pearl', 'glacier', 'moon', 'obsidian', 'ink', 'silver', 'graphite']
+  return mix(keys, [14, 12, 8, 14, 8, 12, 10], accents, [9, 7, 6])
+}
+
+/** Character cars (micro EVs, retro hatch, sports coupe): 6 neutrals (62 %) + 4 macaron / racing colours (38 %). */
+function playful(accents: readonly [Accent, Accent, Accent, Accent]): CarPaintSwatch[] {
+  return mix(
+    ['pearl', 'ivory', 'obsidian', 'night', 'silver', 'space'],
+    [14, 10, 10, 7, 12, 9],
+    accents,
+    [12, 10, 9, 7],
+  )
+}
+
+/** Commercial (vans, trucks, minibus): white / silver / grey 85 % + 4 working colours (15 %). */
+function commercial(accents: readonly [Accent, Accent, Accent, Accent]): CarPaintSwatch[] {
+  return mix(['glacier', 'pearl', 'moon', 'silver', 'cement', 'mist'], [24, 16, 10, 14, 12, 9], accents, [6, 4, 3, 2])
+}
+
+/** Official liveries: ten fleet-condition multipliers on the baked colours (fresh off the line .. dusty). */
+function livery(): CarPaintSwatch[] {
+  const tones: readonly [number, string][] = [
+    [0xffffff, '标准涂装'],
+    [0xfcfcfb, '日常'],
+    [0xfafaf8, '轻尘'],
+    [0xf8f9fa, '雨后'],
+    [0xf6f6f3, '微尘'],
+    [0xf9f8f4, '暖阳'],
+    [0xf4f5f6, '阴天'],
+    [0xf7f6f2, '老车'],
+    [0xf3f3f0, '路尘'],
+    [0xfbfbfa, '新车'],
+  ]
+  return tones.map(([hex, name], i) => sw(hex, i === 0 ? 28 : 8, name))
+}
+
+// Accent colours (Chinese market favourites, all original names).
+const A = {
+  deepSea: [0x24436e, '深海蓝'],
+  jujube: [0x8e292b, '枣红'],
+  hazeTeal: [0x5e7f86, '雾霾青'],
+  navy: [0x1f3350, '藏青蓝'],
+  amberBrown: [0x5a4434, '琥珀棕'],
+  forest: [0x2f4a40, '墨绿'],
+  royal: [0x1e2b44, '曜石蓝'],
+  garnet: [0x6e1e26, '宝石红'],
+  emerald: [0x23443a, '祖母绿'],
+  bay: [0x3a7fb5, '海湾蓝'],
+  olive: [0x6e7a4e, '橄榄绿'],
+  lava: [0xd0632b, '熔岩橙'],
+  stellar: [0x2a4f86, '星际蓝'],
+  aurora: [0x4f7c6c, '极光绿'],
+  magma: [0xa7302c, '熔岩红'],
+  iceBlue: [0x8fb4c8, '冰川蓝'],
+  mint: [0x9fcbb5, '薄荷绿'],
+  coral: [0xe2a49a, '珊瑚粉'],
+  polar: [0x22344f, '极夜蓝'],
+  celadon: [0x58776e, '青瓷绿'],
+  sandGold: [0xa88f6a, '砂岩金'],
+  racingRed: [0xb8262a, '竞速红'],
+  racingYellow: [0xe0b23a, '竞速黄'],
+  racingGreen: [0x284a3c, '赛道墨绿'],
+  avocado: [0xa9b98a, '牛油果绿'],
+  cheese: [0xe8cf8a, '奶酪黄'],
+  berry: [0xe4b6be, '冰莓粉'],
+  britishGreen: [0x2e4a3a, '英伦绿'],
+  avocadoBright: [0xb5c98f, '嫩芽绿'],
+  lemon: [0xe9d77f, '柠檬黄'],
+  sakura: [0xedbfc4, '樱花粉'],
+  skyTeal: [0x9cc6dd, '天青蓝'],
+  milkTea: [0xd8c2a3, '奶茶色'],
+  mintRound: [0xa8d3c1, '青柠绿'],
+  peach: [0xe59c7c, '蜜桃橙'],
+  hazeBlue: [0x8fa9c4, '雾霾蓝'],
+  berryPod: [0xe9b8c4, '草莓粉'],
+  lime: [0xc6d88a, '青提绿'],
+  sky: [0x8ec3e6, '晴空蓝'],
+  butter: [0xf0dda0, '奶油黄'],
+  lavaRed: [0x8c2a2a, '熔岩红'],
+  sage: [0x5f6b57, '橄榄灰绿'],
+  galaxy: [0x2d3f5c, '银河蓝'],
+  jade: [0x2e5548, '翡翠绿'],
+  champagne: [0xb9a47e, '香槟金'],
+  coolBlue: [0x3a6fa3, '冷光蓝'],
+  clearTeal: [0x6f8f9a, '霁青'],
+  orangeSuv: [0xc2602f, '落日橙'],
+  army: [0x4e5a43, '军绿'],
+  desert: [0xb39a6b, '沙漠黄'],
+  moss: [0x6b6e4c, '苔藓绿'],
+  fogBlue: [0x6e8798, '雾蓝'],
+  tundra: [0x6a7a5c, '苔原绿'],
+  canyon: [0xb6743f, '峡谷橙'],
+  vivid: [0x3d75b0, '活力蓝'],
+  tangerine: [0xd8743a, '活力橙'],
+  seaMint: [0x8dbfa8, '海盐绿'],
+  deepForest: [0x26392f, '深林绿'],
+  burgundy: [0x5a1f27, '勃艮第红'],
+  midnight: [0x1c2a40, '午夜蓝'],
+  techBlue: [0x456e95, '星云蓝'],
+  spruce: [0x48675c, '云杉绿'],
+  stardust: [0xa89878, '星砂金'],
+  oceanDeep: [0x26405f, '深洋蓝'],
+  wine: [0x6b2228, '酒红'],
+  coffee: [0x5b4636, '咖啡棕'],
+  sapphire: [0x2d5590, '宝石蓝'],
+  chinaRed: [0xa3262a, '中国红'],
+  sandal: [0x4a3a30, '檀木棕'],
+  mocha: [0x6c5646, '摩卡棕'],
+  freightBlue: [0x2f5c94, '货运蓝'],
+  brick: [0x9a3b2e, '砖红'],
+  workYellow: [0xd7a833, '工程黄'],
+  workOrange: [0xd9772b, '工程橙'],
+  lijiang: [0x2e6f9e, '漓江蓝'],
+  hill: [0x3f7a5e, '青山绿'],
+  osmanthus: [0xd9b04a, '金桂黄'],
+  appleGreen: [0x5d9a4a, '苹果绿'],
+} as const satisfies Record<string, Accent>
+
+const W3 = ['pearl', 'glacier', 'moon'] as const,
+  W3b = ['glacier', 'pearl', 'frost'] as const,
+  W3c = ['pearl', 'ivory', 'glacier'] as const,
+  B2 = ['obsidian', 'night'] as const,
+  B2b = ['night', 'ink'] as const,
+  G2 = ['silver', 'space'] as const,
+  G2b = ['titanium', 'graphite'] as const,
+  G2c = ['silver', 'cement'] as const,
+  G2d = ['cement', 'space'] as const,
+  G2e = ['cement', 'graphite'] as const
+
+const RED = 0xc42a22
+
+/** [label, group, length (m), wheel, plate, street share, caliper colour (default grey)] */
+type Meta = readonly [string, CarGroup, number, WheelStyle, CarPlate, number, number?]
+
+const META: Record<CarKind, Meta> = {
+  sedan: ['国民紧凑三厢家轿', 'sedan', 4.46, 'twin5', 'blue', 14],
+  sedan_exec: ['中大型行政商务三厢', 'sedan', 4.95, 'multi', 'blue', 5],
+  sedan_lux: ['经典豪华三厢', 'sedan', 4.9, 'multi', 'blue', 3],
+  sedan_sport: ['宽体纯电运动轿跑', 'sedan', 4.98, 'twin5', 'green', 3, RED],
+  sedan_ev_fast: ['极简新能源溜背轿跑', 'sedan', 4.72, 'aero', 'green', 4],
+  hatch_compact: ['灵动城市两厢纯电', 'sedan', 4.12, 'aero', 'green', 5],
+  wagon_gt: ['猎装旅行轿跑', 'sedan', 4.95, 'twin5', 'green', 1.5, RED],
+  coupe_sports: ['经典双门低趴跑车', 'sedan', 4.52, 'twin5', 'blue', 0.6, RED],
+  retro_mini: ['经典复古圆灯两厢', 'micro', 3.88, 'dish', 'green', 1.5],
+  micro_box: ['方盒子微型纯电', 'micro', 2.94, 'dish', 'green', 6],
+  micro_round: ['圆润复古小型纯电', 'micro', 3.95, 'dish', 'green', 4],
+  micro_pod: ['极简双座科技微电', 'micro', 2.88, 'aero', 'green', 2],
+  suv: ['紧凑家用城市 SUV', 'suv', 4.5, 'twin5', 'green', 9],
+  suv_flagship: ['星环灯全尺寸奶爸 SUV', 'suv', 5.18, 'dish', 'green', 3],
+  suv_coupe: ['穹顶溜背轿跑 SUV', 'suv', 4.76, 'aero', 'green', 3],
+  suv_offroad: ['方盒子硬派越野', 'suv', 4.72, 'offroad', 'blue', 1.5],
+  suv_boxy_lite: ['轻越野都市方盒子', 'suv', 4.75, 'offroad', 'blue', 2],
+  suv_subcompact: ['小型都市跨界 SUV', 'suv', 4.32, 'twin5', 'green', 4],
+  suv_lux_full: ['全尺寸旗舰方正豪华 SUV', 'suv', 5.12, 'multi', 'blue', 1],
+  suv_ev_tech: ['新能源科技分体灯 SUV', 'suv', 4.85, 'aero', 'green', 2.5],
+  suv_classic: ['经典合资中级 SUV', 'suv', 4.82, 'multi', 'blue', 3],
+  mpv: ['广西国民家用微面', 'mpv', 4.3, 'steel', 'blue', 6],
+  mpv_exec: ['大嘴豪华商务 MPV', 'mpv', 5.22, 'multi', 'blue', 2.5],
+  mpv_family: ['流线大七座家用 MPV', 'mpv', 5.08, 'dish', 'blue', 2],
+  van_cargo: ['城市封闭厢式物流车', 'utility', 4.88, 'steel', 'blue', 3],
+  pickup_crew: ['双排硬派乘用皮卡', 'utility', 5.28, 'offroad', 'blue', 1.5],
+  pickup_util: ['市政工程工具皮卡', 'utility', 5.2, 'steel', 'blue', 0.8],
+  truck: ['城配厢式轻卡', 'utility', 5.25, 'steel', 'yellow', 2],
+  truck_flatbed: ['广西栏板微卡', 'utility', 4.6, 'steel', 'yellow', 2.5],
+  minibus_tour: ['桂林景区观光中巴', 'utility', 5.85, 'steel', 'yellow', 1],
+  taxi_ev: ['桂林新能源出租车', 'fleet', 4.46, 'aero', 'green', 6],
+  taxi_ice: ['桂林燃油出租车', 'fleet', 4.46, 'twin5', 'blue', 3],
+  police: ['桂林警车', 'fleet', 4.46, 'multi', 'police', 0.6],
+}
+
+const PAINTS: Record<CarKind, CarPaintSwatch[]> = {
+  sedan: civil(W3, B2, G2, [A.deepSea, A.jujube, A.hazeTeal]),
+  sedan_exec: stately([A.navy, A.amberBrown, A.forest]),
+  sedan_lux: stately([A.royal, A.garnet, A.emerald]),
+  sedan_sport: civil(W3b, B2, G2b, [A.bay, A.olive, A.lava]),
+  sedan_ev_fast: civil(W3b, B2, G2, [A.stellar, A.aurora, A.magma]),
+  hatch_compact: civil(W3c, B2b, G2c, [A.iceBlue, A.mint, A.coral]),
+  wagon_gt: civil(W3b, B2, G2b, [A.polar, A.celadon, A.sandGold]),
+  coupe_sports: playful([A.racingRed, A.bay, A.racingYellow, A.racingGreen]),
+  retro_mini: playful([A.avocado, A.cheese, A.berry, A.britishGreen]),
+  micro_box: playful([A.avocadoBright, A.lemon, A.sakura, A.skyTeal]),
+  micro_round: playful([A.milkTea, A.mintRound, A.peach, A.hazeBlue]),
+  micro_pod: playful([A.berryPod, A.lime, A.sky, A.butter]),
+  suv: civil(W3, B2, G2, [A.deepSea, A.lavaRed, A.sage]),
+  suv_flagship: stately([A.galaxy, A.jade, A.champagne]),
+  suv_coupe: civil(W3b, B2, G2b, [A.coolBlue, A.clearTeal, A.orangeSuv]),
+  suv_offroad: civil(W3c, B2b, G2d, [A.army, A.desert, A.moss]),
+  suv_boxy_lite: civil(W3c, B2, G2e, [A.fogBlue, A.tundra, A.canyon]),
+  suv_subcompact: civil(W3, B2b, G2c, [A.vivid, A.tangerine, A.seaMint]),
+  suv_lux_full: stately([A.deepForest, A.burgundy, A.midnight]),
+  suv_ev_tech: civil(W3b, B2, G2, [A.techBlue, A.spruce, A.stardust]),
+  suv_classic: civil(W3, B2, G2b, [A.oceanDeep, A.wine, A.coffee]),
+  mpv: civil(W3c, B2b, G2c, [A.sapphire, A.chinaRed, A.champagne]),
+  mpv_exec: stately([A.sandal, A.midnight, A.champagne]),
+  mpv_family: civil(W3, B2, G2, [A.iceBlue, A.mocha, A.celadon]),
+  van_cargo: commercial([A.freightBlue, A.brick, A.workYellow, A.fogBlue]),
+  pickup_crew: civil(W3c, B2b, G2d, [A.army, A.lava, A.deepSea]),
+  pickup_util: commercial([A.workYellow, A.workOrange, A.freightBlue, A.brick]),
+  truck: commercial([A.freightBlue, A.brick, A.workYellow, A.sapphire]),
+  truck_flatbed: commercial([A.freightBlue, A.brick, A.workYellow, A.appleGreen]),
+  minibus_tour: commercial([A.lijiang, A.hill, A.brick, A.osmanthus]),
+  taxi_ev: livery(),
+  taxi_ice: livery(),
+  police: livery(),
+}
+
+export const CAR_CATALOG: Readonly<Record<CarKind, CarCatalogEntry>> = Object.fromEntries(
+  CAR_KINDS.map(kind => {
+    const [label, group, length, wheel, plate, street, caliper = 0x5b6067] = META[kind]
+    const fixedLivery = group === 'fleet'
+    return [kind, {kind, label, group, length, wheel, caliper, plate, fixedLivery, street, paints: PAINTS[kind]}]
+  }),
+) as unknown as Record<CarKind, CarCatalogEntry>
+
+export const CAR_PALETTES: Readonly<Record<CarKind, readonly CarPaintSwatch[]>> = PAINTS
+
+/** Weighted pick from a list by a caller-supplied u in [0, 1). */
+function weighted<T>(items: readonly T[], weight: (t: T) => number, u: number): T {
+  let total = 0
+  for (const it of items) total += weight(it)
+  let x = Math.min(Math.max(u, 0), 0.999999) * total
+  for (const it of items) {
+    x -= weight(it)
+    if (x < 0) return it
+  }
+  return items[items.length - 1]
+}
+
+/** Paint for one car of `kind` from its 10-colour palette; `u` is a 0..1 draw from the caller's random stream. */
+export function pickCarPaint(kind: CarKind, u: number): CarPaintSwatch {
+  return weighted(CAR_PALETTES[kind], s => s.weight, u)
+}
+
+/** Instance colour for traffic: fixed liveries always render with the white multiplier. */
+export function carPaintHex(kind: CarKind, u: number): number {
+  return CAR_CATALOG[kind].fixedLivery ? 0xffffff : pickCarPaint(kind, u).hex
+}
+
+/** Street mix pick (weights from `street`); `only` restricts the candidates (e.g. civilian kinds). */
+export function pickCarKind(u: number, only?: (e: CarCatalogEntry) => boolean): CarKind {
+  const list = CAR_KINDS.map(k => CAR_CATALOG[k]).filter(e => !only || only(e))
+  return weighted(list, e => e.street, u).kind
+}
