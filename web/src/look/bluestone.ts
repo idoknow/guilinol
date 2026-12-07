@@ -1133,34 +1133,24 @@ if (uGroundUpgrade > 0.5) {
     if (zw.z > bestW) { bestW = zw.z; histStyle = 3.0; }
 
     // IDOK-1198: D3D11 (fxc) inlines every call of bsEvalPaving; seven call sites made this program take 8-9 s to compile
-    // on Windows. Same zones and blends as before, from at most two evaluations: a primary style and, between zones,
-    // a secondary one mixed in by t.
-    float bsStyleA = 5.0, bsHistA = 0.0, bsStyleB = 5.0, bsHistB = 0.0, bsT = 0.0, bsHistMix = 0.0;
-    bool bsBlend = false;
+    // on Windows, two still took 5-6 s. One evaluation now: inside a zone the zone's style, between zones the dominant
+    // one (the slab pattern changes at the midline, as real paving does), while the historic weight still blends.
+    float bsStyle = 5.0, bsHist = 0.0, bsHistMix = -1.0;
     if (histW > 0.96) {
-      bsStyleA = histStyle; bsHistA = 1.0;
+      bsStyle = histStyle; bsHist = 1.0;
     } else if (oldCityW > 0.96) {
-      bsStyleA = 6.0; bsHistA = 0.90;
+      bsStyle = 6.0; bsHist = 0.90;
     } else if (modW > 0.96) {
-      bsStyleA = 5.0; bsHistA = 0.0;
+      bsStyle = 5.0; bsHist = 0.0;
     } else if (histW >= modW) {
-      bsBlend = true; bsT = clamp(histW / max(histW + oldCityW, 0.001), 0.0, 1.0);
-      bsStyleA = 6.0; bsHistA = 0.90; bsStyleB = histStyle; bsHistB = 1.0; bsHistMix = mix(0.90, 1.0, bsT);
+      float t = clamp(histW / max(histW + oldCityW, 0.001), 0.0, 1.0);
+      bsStyle = t < 0.5 ? 6.0 : histStyle; bsHist = t < 0.5 ? 0.90 : 1.0; bsHistMix = mix(0.90, 1.0, t);
     } else {
-      bsBlend = true; bsT = clamp(oldCityW / max(oldCityW + modW, 0.001), 0.0, 1.0);
-      bsStyleA = 5.0; bsHistA = 0.0; bsStyleB = 6.0; bsHistB = 0.90; bsHistMix = 0.90 * bsT;
+      float t = clamp(oldCityW / max(oldCityW + modW, 0.001), 0.0, 1.0);
+      bsStyle = t < 0.5 ? 5.0 : 6.0; bsHist = t < 0.5 ? 0.0 : 0.90; bsHistMix = 0.90 * t;
     }
-    BsEval bsRes = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, bsStyleA, bsHistA, uRain, uPavingQuality, uTime);
-    if (bsBlend) {
-      BsEval bsB = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, bsStyleB, bsHistB, uRain, uPavingQuality, uTime);
-      bsRes.albedo = mix(bsRes.albedo, bsB.albedo, bsT);
-      bsRes.worldNormal = normalize(mix(bsRes.worldNormal, bsB.worldNormal, bsT));
-      bsRes.roughness = mix(bsRes.roughness, bsB.roughness, bsT);
-      bsRes.puddle = mix(bsRes.puddle, bsB.puddle, bsT);
-      bsRes.joint = mix(bsRes.joint, bsB.joint, bsT);
-      bsRes.wet = mix(bsRes.wet, bsB.wet, bsT);
-      bsRes.historic = bsHistMix;
-    }
+    BsEval bsRes = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, bsStyle, bsHist, uRain, uPavingQuality, uTime);
+    if (bsHistMix >= 0.0) bsRes.historic = bsHistMix;
 
     diffuseColor.rgb = bsRes.albedo;
     roughnessFactor = bsRes.roughness;

@@ -686,9 +686,9 @@ vec3 renderStarfield(vec3 dir, float towardMoon, float nightVis, float mwBoost, 
     float coreElev = (1.0 - smoothstep(0.06, 0.46, dir.y)) * smoothstep(0.02, 0.14, dir.y);
     if (uHasCloudVol > 0.5) {
       vec3 gPos = vec3(along * 0.52, across * 0.52, 0.35);
-      vec4 nA = texture(uCloudVol, gPos * 1.35);
-      vec4 nB = texture(uCloudVol, gPos * 3.15 + vec3(nA.a * 0.24, -nA.r * 0.20, 0.41));
-      vec4 nC = texture(uCloudVol, gPos * 6.80 - vec3(nB.g * 0.16, nA.b * 0.14, 0.72));
+      vec4 nA = textureLod(uCloudVol, gPos * 1.35, 0.0);
+      vec4 nB = textureLod(uCloudVol, gPos * 3.15 + vec3(nA.a * 0.24, -nA.r * 0.20, 0.41), 0.0);
+      vec4 nC = textureLod(uCloudVol, gPos * 6.80 - vec3(nB.g * 0.16, nA.b * 0.14, 0.72), 0.0);
       float riftWave = (nA.a - 0.5) * 0.14 + (nB.a - 0.5) * 0.05;
       float spineMask = exp(-pow((across + riftWave) / 0.052, 2.0));
       float darkRidges = 1.0 - abs(nB.a * 2.0 - 1.0);
@@ -746,12 +746,12 @@ float sampleCloud3D(vec2 p, float hFrac, float cov, float storm, float sunset, f
   vec2 stretch = mix(vec2(1.0, 1.0), vec2(1.22, 0.86), clamp(sunset * 0.45 + dawn * 1.0, 0.0, 1.0));
   vec2 wp = (p * stretch + dayOff) * mix(0.115, 0.095, storm) + vec2(seed * 0.37, seed * 0.19);
 
-  vec4 wTap = texture(uCloudVol, vec3(wp * 0.32, 0.19 + seed * 0.09));
-  vec4 wWarp = texture(uCloudVol, vec3(wp * 0.22 + vec2(0.31, 0.57), 0.67));
+  vec4 wTap = textureLod(uCloudVol, vec3(wp * 0.32, 0.19 + seed * 0.09), 0.0);
+  vec4 wWarp = textureLod(uCloudVol, vec3(wp * 0.22 + vec2(0.31, 0.57), 0.67), 0.0);
   float weather = mix(wTap.r * 0.62 + wWarp.a * 0.38, wTap.r * 0.55 + wTap.g * 0.45, storm);
 
   vec3 uvw = vec3(wp * 1.10 + (wWarp.rg - 0.5) * 0.20, hFrac * mix(0.68, 0.92, storm) + 0.08);
-  vec4 shape = texture(uCloudVol, uvw);
+  vec4 shape = textureLod(uCloudVol, uvw, 0.0);
 
   float topScale = clamp(0.46 + weather * 0.58 + storm * 0.18, 0.46, 1.0);
   float baseFlat = smoothstep(0.0, mix(0.11, 0.18, storm), hFrac);
@@ -766,7 +766,7 @@ float sampleCloud3D(vec2 p, float hFrac, float cov, float storm, float sunset, f
   if (d < 0.004) return 0.0;
 
   if (detail) {
-    vec4 eTap = texture(uCloudVol, vec3(wp * 2.65 + vec2(hFrac * 0.20, -hFrac * 0.15), hFrac * 1.45 + 0.37));
+    vec4 eTap = textureLod(uCloudVol, vec3(wp * 2.65 + vec2(hFrac * 0.20, -hFrac * 0.15), hFrac * 1.45 + 0.37), 0.0);
     float hiFreq = eTap.b * 0.64 + eTap.g * 0.36;
     float erodeMask = mix(0.30 + 0.70 * hFrac, 0.92 - 0.48 * hFrac, storm);
     float erodeAmt = mix(0.36, 0.46, storm) * erodeMask * (1.0 - d * 0.55);
@@ -885,7 +885,7 @@ void main(){
   vec2 stormDir = normalize(vec2(-0.78, 0.62));
   float stormBreakAz = pow(0.5 + 0.5 * dot(normalize(dir.xz + vec2(1e-4)), stormDir), 1.25);
   float breakNoise = uHasCloudVol > 0.5
-    ? (texture(uCloudVol, vec3(dir.xz * 0.65 + dayOff * 0.02, 0.25)).a - 0.5) * 0.048
+    ? (textureLod(uCloudVol, vec3(dir.xz * 0.65 + dayOff * 0.02, 0.25), 0.0).a - 0.5) * 0.048
     : (noise(dir.xz * 2.6 + dayOff * 0.08) - 0.5) * 0.048;
   float stormBreakBand = smoothstep(0.002, 0.025, up) * (1.0 - smoothstep(0.11 + breakNoise, 0.25 + breakNoise, up));
   vec3 silverBreak = mix(vec3(0.76, 0.88, 0.96), vec3(0.05, 0.08, 0.14), nightFull);
@@ -970,9 +970,9 @@ void main(){
       float dCir = shellDist(up, 8.5);
       vec2 pCir = (dir.xz * dCir + dayOff * 1.4) * 0.019 + windOff * 0.04;
       vec2 cShear = vec2(pCir.x * 1.72 + pCir.y * 0.34, pCir.y * 0.62 - pCir.x * 0.22);
-      vec2 cWarp = (texture(uCloudVol, vec3(cShear * 0.82, 0.44)).rg - 0.5) * 0.46;
-      float cFib1 = texture(uCloudVol, vec3(cShear * 1.45 + cWarp, 0.72)).a;
-      float cFib2 = texture(uCloudVol, vec3(cShear * 3.40 - cWarp * 1.2, 0.21)).b;
+      vec2 cWarp = (textureLod(uCloudVol, vec3(cShear * 0.82, 0.44), 0.0).rg - 0.5) * 0.46;
+      float cFib1 = textureLod(uCloudVol, vec3(cShear * 1.45 + cWarp, 0.72), 0.0).a;
+      float cFib2 = textureLod(uCloudVol, vec3(cShear * 3.40 - cWarp * 1.2, 0.21), 0.0).b;
       cirrusFieldAtRay = cFib1 * 0.65 + cFib2 * 0.35;
       float cMask = smoothstep(0.56 - cirrusAmt * 0.22, 0.82 - cirrusAmt * 0.08, cirrusFieldAtRay) * cirrusAmt * horFade * 0.64;
       if (cMask > 0.004) {
@@ -1016,8 +1016,10 @@ void main(){
       vec3 accumCol = vec3(0.0);
       float trans = 1.0;
 
-      for (int i = 0; i < 22; i++) {
-        if (i >= stepCount) break;
+      // IDOK-1198: a runtime trip count keeps fxc (ANGLE D3D11) from unrolling 22 steps x 4 sampleCloud3D calls, which
+      // took ~6 s to compile on Windows. uCloudVol has no mipmaps, so textureLod(.., 0.0) samples the same texels and
+      // needs no derivatives inside the loop.
+      for (int i = 0; i < stepCount; i++) {
         float fi = (float(i) + dither) / fSteps;
         float tRay = t0 + (t1 - t0) * fi;
         vec2 pRay = dir.xz * tRay + windOff;
@@ -1062,7 +1064,7 @@ void main(){
           vec3 rimBoost = mix(vec3(0.48, 0.52, 0.56), vec3(1.55, 0.78, 0.14), sunset) * (1.0 - nightFull * 0.95) * (1.0 - storm * 0.82);
           sampleCol += rimBoost * beer1 * (1.0 - d * 0.58) * clamp(silverRim - 0.36, 0.0, 1.75) * 0.58;
           if (lightning > 0.01) {
-            float boltCell = smoothstep(0.62, 0.90, texture(uCloudVol, vec3(pSample * 0.025 + vec2(0.31, 0.72), 0.5)).r);
+            float boltCell = smoothstep(0.62, 0.90, textureLod(uCloudVol, vec3(pSample * 0.025 + vec2(0.31, 0.72), 0.5), 0.0).r);
             sampleCol += vec3(0.55, 0.74, 1.05) * lightning * boltCell * (1.0 - fi * 0.55) * 1.25;
           }
 
@@ -1085,7 +1087,7 @@ void main(){
       if (mist > 0.04 && up < 0.15) {
         float mBand = smoothstep(0.003, 0.028, up) * (1.0 - smoothstep(0.062, 0.140, up));
         vec2 mCoord = dir.xz * 0.85 + vec2(uTime * 0.0018, -uTime * 0.0012) + dayOff * 0.03;
-        float mWave = texture(uCloudVol, vec3(mCoord, up * 5.2 + 0.15)).a;
+        float mWave = textureLod(uCloudVol, vec3(mCoord, up * 5.2 + 0.15), 0.0).a;
         float mRibbons = smoothstep(0.34, 0.74, mWave * 0.70 + 0.30 * sin(up * 68.0 + mWave * 4.2));
         vec3 mistCol = mix(vec3(0.68, 0.82, 0.84), vec3(0.96, 0.84, 0.68), pow(toward, 2.0) * dawn * 0.58);
         col = mix(col, mistCol, mBand * mRibbons * mist * 0.48 * (1.0 - nightFull * 0.7));
@@ -1097,8 +1099,8 @@ void main(){
         float lateral = dot(normalize(dir.xz + vec2(1e-4)), stormSide);
         float slantA = lateral * 1.85 - up * 0.72;
         float slantB = lateral * 4.10 - up * 1.60;
-        float sA = texture(uCloudVol, vec3(slantA + dayOff.x * 0.02, up * 0.35 - uTime * 0.010, 0.33)).a;
-        float sB = texture(uCloudVol, vec3(slantB - dayOff.y * 0.02, up * 0.65 - uTime * 0.016, 0.71)).a;
+        float sA = textureLod(uCloudVol, vec3(slantA + dayOff.x * 0.02, up * 0.35 - uTime * 0.010, 0.33), 0.0).a;
+        float sB = textureLod(uCloudVol, vec3(slantB - dayOff.y * 0.02, up * 0.65 - uTime * 0.016, 0.71), 0.0).a;
         float curtainField = smoothstep(0.34, 0.80, sA * 0.64 + sB * 0.36);
         float virgaMask = curtainField * vBand * storm * (0.35 + 0.65 * stormBreakAz) * smoothstep(0.05, 0.45, totalCloudTrans);
         vec3 virgaShade = mix(vec3(0.14, 0.22, 0.31), vec3(0.01, 0.015, 0.025), nightFull);
@@ -1117,8 +1119,8 @@ void main(){
         float azCone = pow(azForward, mix(5.0, 3.4, dawn)) * smoothstep(0.002, 0.032, up);
         if (azCone * belowSun > 0.012) {
           float beamCoord = azOffset * 2.6 + (uSun.y - up) * 1.65;
-          float b1 = texture(uCloudVol, vec3(beamCoord + dayOff.x * 0.03, 0.22, 0.54)).a;
-          float b2 = texture(uCloudVol, vec3(beamCoord * 2.4 - 0.17, 0.61, 0.28)).a;
+          float b1 = textureLod(uCloudVol, vec3(beamCoord + dayOff.x * 0.03, 0.22, 0.54), 0.0).a;
+          float b2 = textureLod(uCloudVol, vec3(beamCoord * 2.4 - 0.17, 0.61, 0.28), 0.0).a;
           float shaft = pow(smoothstep(0.38, 0.78, b1 * 0.62 + b2 * 0.38), 1.25);
           vec3 beamCol = mix(vec3(1.18, 0.88, 0.48), vec3(1.24, 0.60, 0.20), sunset);
           beamCol = mix(beamCol, uDayCloudLit.rgb * 0.92, uDayCloudLit.a * 0.40);
@@ -1165,7 +1167,7 @@ void main(){
 
     float mareTex = 0.94;
     if (uHasCloudVol > 0.5) {
-      vec4 mariaTap = texture(uCloudVol, vec3(mOff / mR * 0.36 + 0.5, 0.22));
+      vec4 mariaTap = textureLod(uCloudVol, vec3(mOff / mR * 0.36 + 0.5, 0.22), 0.0);
       mareTex = mix(0.84, 1.04, smoothstep(0.25, 0.78, mariaTap.a * 0.7 + mariaTap.r * 0.3));
     }
     float earthshine = 0.010 * nightFull * limbSoft;
@@ -1186,8 +1188,8 @@ void main(){
     float wispMix = 0.52;
     if (uHasCloudVol > 0.5) {
       vec2 swirlUv = mOff * 2.8 + vec2(uTime * 0.002, -uTime * 0.001) + dayOff * 0.03;
-      float wispA = texture(uCloudVol, vec3(swirlUv, 0.76)).a;
-      float wispB = texture(uCloudVol, vec3(swirlUv * 2.3 + vec2(0.41, 0.19), 0.28)).a;
+      float wispA = textureLod(uCloudVol, vec3(swirlUv, 0.76), 0.0).a;
+      float wispB = textureLod(uCloudVol, vec3(swirlUv * 2.3 + vec2(0.41, 0.19), 0.28), 0.0).a;
       cloudBreak = smoothstep(0.18, 0.84, cirrusFieldAtRay * 0.50 + wispA * 0.32 + wispB * 0.18);
       wispMix = wispA * 0.6 + wispB * 0.4;
     }
