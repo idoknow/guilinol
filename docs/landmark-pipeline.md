@@ -49,7 +49,7 @@ npm run test:fixes                                             # check + 格式�
 
 街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`、`lizeMedian`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
-线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补（包括无 `raw/` 依赖、直接读写分块内段 10 桥面与修补三角的 `qixing-bridge-landings`，执行前会校验分块路径不越出 `world` 目录）都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
+线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补（包括无 `raw/` 依赖、直接读写分块内段 10 桥面与修补三角的 `qixing-bridge-landings`，执行前会校验分块路径不越出 `world` 目录）都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。`block-lifts` 属锚点包，往它的 `places` 里再加地点不会被执行；新的抬地块单列一个数据文件（`step` 仍填 `block_lifts`，如 `block-lifts-central-square`，IDOK-1023）。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 
