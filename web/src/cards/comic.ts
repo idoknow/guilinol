@@ -80,7 +80,7 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
     el.className = kind === 'call' ? 'cd-call' : `cd-pow cd-pow-${kind}`
     const short = Math.min(w, h)
     const size = Math.round(Math.max(kind === 'slap' ? 64 : 104, Math.min(kind === 'win' ? 360 : 230, short * spec.size)))
-    const tilt = kind === 'call' ? 0 : (Math.random() * 2 - 1) * (kind === 'win' ? 4 : 10)
+    const tilt = kind === 'call' ? 0 : (Math.random() * 2 - 1) * (kind === 'win' ? 4 : 10) // rng:module
     el.style.cssText = `left:${x}px;top:${y}px;--s:${size}px;--tilt:${tilt.toFixed(1)}deg;--ms:${spec.ms}ms;--len:${[...text].length}`
     if (kind === 'call') el.textContent = text
     else {
@@ -111,7 +111,7 @@ export function createComic(opts: {canvas: HTMLCanvasElement; camera: THREE.Came
   function speedLines(x: number, y: number, power: number): void {
     const el = document.createElement('div')
     el.className = 'cd-speed'
-    el.style.cssText = `--x:${x}px;--y:${y}px;--rot:${Math.round(Math.random() * 360)}deg;--power:${power}`
+    el.style.cssText = `--x:${x}px;--y:${y}px;--rot:${Math.round(Math.random() * 360)}deg;--power:${power}` // rng:module
     born(el)
     layer.appendChild(el)
     later(820, () => el.remove())

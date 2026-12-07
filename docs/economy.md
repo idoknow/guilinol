@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
-> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`
+> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`
 > 最后核对：2026-12-06
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
@@ -19,7 +19,8 @@
 
 - **新玩法要发钱或扣钱**：仍调用钱包拥有者的命令（`web/src/game/commerce.ts` 的 `creditReward` / `applyFine` / `executePurchase`，或写入 `economy.txHistoryRing` 的同类函数），`refId` 用 `来源:引用`。发钱的来源要先登记到 `lib/economy.ts` 的 `REWARD_RULES` 或任务表，否则服务端拒绝入账（`UNKNOWN_SOURCE`），玩家下次同步时钱会消失。
 - **任务奖励**：`settleMissionReward` 传 `startedAt`，会登记开始/结束时间作为证据一起提交。
-- **查某个玩家的钱**：管理后台「用户与社区 → 金额流水」，输入 UID；或在用户详情点「金额流水 →」。可以冲正某一笔、加减余额（必须写原因，进流水和操作记录）。
+- **看全服经济**：管理后台「用户与社区 → 经济与流水」。顶部查玩家，下面是全服：此刻存量（流通总额、中位 / P90 / P99 余额、最富 1% 持有占比）、顶栏时间窗内的创造与销毁（镜像柱状图 + 净变化线）、钱从哪来 / 到哪去（按来源）、交易活跃度、实时流水（每 5 秒刷新，可筛创造 / 销毁 / 后台，可暂停）、余额分布、最富 10 人、被拒绝的提交。统计每 30 秒刷新；点任何玩家跳到他的流水。口径见下文「全服统计」。
+- **查某个玩家的钱**：管理后台「用户与社区 → 经济与流水」，输入 UID、账号 id 或完整昵称（不分大小写，重名时提示改用 UID）；或在用户详情点「金额流水 →」。可以冲正某一笔、加减余额（必须写原因，进流水和操作记录）。
 
 ## 数据流
 
@@ -85,13 +86,26 @@ sequenceDiagram
 |---|---|
 | `POST /api/economy/settle` | 请求体 `{txs: SettleTx[]}`，1–32 笔。返回 `{balance, results: [{key, status: 'ok' \| 'replay' \| 'rejected', delta, code?}]}`。`replay` 表示同一幂等键已处理过。格式错误整批 400 |
 | `GET /api/economy/wallet` | `{balance}` |
-| `GET /api/admin/economy/ledger?q=<uid 或账号 id>&before=<seq>` | 钱包、流水（新到旧，每页 200 笔）、最近 100 笔被拒绝的提交 |
+| `GET /api/admin/economy/ledger?q=<uid、账号 id 或完整昵称>&before=<seq>` | 钱包、流水（新到旧，每页 200 笔）、最近 100 笔被拒绝的提交；找不到 404，昵称重名 409（消息里列出 UID） |
+| `GET /api/admin/economy/overview?from=<ISO>&to=<ISO>&bucket=<300000\|3600000\|86400000>&tz=<分钟>` | 全服统计（只读）：`stock` 此刻存量、`top` 余额前 10、`distribution` 余额分档、`flow` 区间流动合计、`series` 按桶的创造 / 销毁 / 期初 / 笔数 / 人数（`tz` 为本地时区偏移，按天分桶对齐本地零点）、`sources` 按来源的创造与销毁、`rejects` 被拒按原因、`recentRejects` 全服最近 20 笔被拒；窗口最长 92 天，参数不对 400 |
+| `GET /api/admin/economy/feed?after=<seq>&limit=<n>` | 全服实时流水（不含期初），新到旧，最多 200 笔；`after` 传上次最大的 `seq` 只返回新的 |
 | `POST /api/admin/economy/reverse` | `{txId, note}`：反向记一笔（余额不够扣到 0），每笔只能冲正一次 |
 | `POST /api/admin/economy/adjust` | `{userId, delta, note}`：加减余额，`note` 必填 |
 
 玩家接口都要求登录会话、同源 `Origin`（POST）和匹配的 `X-Save-Owner`。后台接口要求管理员，写操作同时写 `admin_audit`。服务端没就绪（未跑 `040-economy.sql` 或镜像里没有任务表）时返回 503 `economy_disabled`，客户端照旧只同步存档，服务端每分钟重试启用。
 
 云存档 `GET/PUT /api/me/save`：有钱包时返回的 `save.money` 一律是钱包余额，PUT 里的 `money` 被替换成钱包余额再存。直升机票（`server/helicopter.mjs`）直接从钱包扣，幂等键 `heli:<票号>`。
+
+### 全服统计
+
+口径（`server/economy-stats.mjs`）：
+
+- **创造**：`delta > 0` 且不是期初（`kind='opening'`）的流水之和。后台调整、后台发放、冲正加回也算创造，另在 `adminCreated` 单列。
+- **销毁**：`delta < 0` 的流水绝对值之和（购买、服务、罚款、后台扣减、冲正扣回），后台部分在 `adminDestroyed` 单列。
+- **期初**：上线服务端钱包时按云存档导入的余额，单列 `opening`，不算创造。
+- **回收率** = 销毁 ÷ 创造；**净变化** = 创造 − 销毁。全服存量变化 = 创造 − 销毁 + 期初。
+- **来源**：`source`，为空的旧行（如直升机扣费）用 `ref_id` 冒号前的部分。
+- 时间：`server_at`，旧行为空时用 `created_at`（秒）× 1000。
 
 ### 表
 
@@ -144,4 +158,4 @@ npm run test:economy-server   # 真实 Postgres（docker）+ 真实 API 处理�
 npm run test:ebike-visual-ownership  # 电动车外观已拥有：重复购买不收费、旧档回填、G 键预设、服务端过滤，约 2 s
 ```
 
-通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；已删除的 `guest-merge` 接口返回 404，新账号伪造 500 万本地余额和没买过的衣服、车首次上传后余额仍是 200、只有一笔期初、物品被去掉；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；直升机票从钱包扣；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。
+通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；已删除的 `guest-merge` 接口返回 404，新账号伪造 500 万本地余额和没买过的衣服、车首次上传后余额仍是 200、只有一笔期初、物品被去掉；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；旧行（`server_at` 为空）不溢出，可按昵称查、重名给候选；全服统计的存量与钱包表一致、创造 − 销毁 + 期初 = 账本净额（合计与分桶都对得上）、来源拆分合计等于创造 / 销毁、按天分桶对齐本地零点，实时流水不含期初且 `after` 只返回新的；直升机票从钱包扣；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。

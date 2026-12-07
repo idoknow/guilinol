@@ -1,6 +1,7 @@
 import {airportArrival,arrivalFlowOn} from './intro/arrival'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
+import {createReplayHost} from './sim/replay-host'
 import {playModules} from './play-module'
 import {hideLegacyBuildings} from './legacy-hidden'
 import {existingCityAudio,prepareCityAudioDuringLoad,resumeCityAudio} from './city-audio'
@@ -88,6 +89,9 @@ import {AdaptiveDprController, initialAdaptiveDpr} from './lib/adaptive-dpr'
 import {renderRangeControl} from './ui/render-range'
 import type {FeedbackView} from '../../lib/feedback-contract'
 import {getPlayMode, onPlayMode, soloServices, trafficEnabled} from './game/play-mode'
+import './qixing/qixing.css'
+import {mountQixingPark} from './qixing'
+import {yawToTarget} from './qixing/sites'
 import {emit as emitGameEvent, getState} from './game/state'
 import {loadLocalSave} from './game/save'
 import * as achievements from './achievements'
@@ -1252,6 +1256,33 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     { eagerVerify: params.has('mifen') },
   )
+  const qixingPark = mountQixingPark({
+    getPlayerPos: () => (walker?.active ? (walker.footPosition ?? walker.position) : null),
+    isWalkingOnFoot: () => Boolean(walker?.active && walker.vehicle === 'foot' && !heli.active && !cityBus.active && !taxiRide.active && !carpool.active),
+    isUiBlocked: () => {
+      const ft = getActiveFineTerminalSession()
+      return paused || Boolean(tour?.map?.active) || isModalOrOverlayOpen() || document.body.dataset.photo === 'on' || Boolean(ft) || xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()
+    },
+    canRescue: () => Boolean(walker?.canRescue?.()),
+    faceWalker: (yaw, pitch = 0.1) => {
+      walker?.face(yaw, pitch)
+    },
+    recoverStamina: () => {
+      if (!walker?.active) return false
+      walker.stamina.recover()
+      return true
+    },
+    openPhoto: () => {
+      document.querySelector<HTMLButtonElement>('.dock-photo')?.click()
+    },
+    walkToSite: async site => {
+      const yaw = yawToTarget(site.x, site.z, site.lookAt[0], site.lookAt[2])
+      const ok = await walkTo(site.x, site.z, yaw, `qixing:${site.id}`, site.name)
+      if (ok) walker?.face(yaw, site.pitch)
+      return ok
+    },
+    showToast,
+  })
   if (shouldMountDrinksShop({ isDev: import.meta.env.DEV, search: location.search })) {
     const sampleDrinksGroundY = (x: number, z: number): number => stream.groundAt(x, z) ?? NaN
     const wangchengLandmark = manifest.landmarks?.find(l => l.id === 'wangcheng_mall')
@@ -1561,7 +1592,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   const tourProbe = {getState, missions: {start: () => ({ok:false, code:'SOLO_MODE_REQUIRED'})}}
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
-  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},get newcomer(){return newcomer},
+  const publishViewer=()=>Object.assign(window,{viewer:{camera,stream,manifest,stats,walkTo,staticAudit,get game(){return solo?.probe ?? tourProbe},get mifen(){return mifen.getProbe()},get qixing(){return qixingPark.getProbe()},get xxg(){return xxg.getProbe()},get szj(){return szj.getProbe()},get airportHall(){return aptHall},get newcomer(){return newcomer},
     cityUpgrade: {
       getStats: () => ({ ...getCityUpgradeStats(), mountedPropGroups: cityUpgradeProps.mountedCount() }),
       setEnabled: (on: boolean) => { if (setCityUpgradeEnabled(on)) applyCityUpgradeState() },
@@ -1669,6 +1700,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost||isRendererContextLost(renderer))return
     try{
       if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
+      if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
@@ -1913,6 +1945,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         tour?.tick(dt)
         solo?.step(stepDt)
         mifen.step(stepDt)
+        qixingPark.step(stepDt)
         drinks?.step(stepDt)
         trafficDuty?.step(stepDt)
       }
@@ -1953,7 +1986,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         tickFarProps(camera.position)
       },
     },
-    render:{update:draw},
+    render:{update(){replayHost.render(draw)}},
     ui:{update(dt){
       sum+=dt*1000;samples++
       if(sum>=400||frame===0){
@@ -1964,6 +1997,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }},
   })
   const systemFrame=createSystemFrame()
+  // IDOK-936: rolling input recording, and ?replay=<file> playback (docs/replay.md).
+  const replayHost=createReplayHost({params,canvas:renderer.domElement,camera,walker:()=>walker,walkTo:(x,z,yaw,reason)=>walkTo(x,z,yaw,reason),
+    sky:clock as {hour:number;weather:string},traffic:()=>trafficTick?.replay,trafficExpected:()=>trafficEnabled(getPlayMode(),trafficOverride),
+    innerReady:at=>stream.isInnerReady(at),settled:()=>!stream.pending.size&&!(stream.updateLandmarks?.pendingCount()??0),
+    streamKey:()=>`${[...stream.loaded.keys()].map(tile=>tile.file).sort().join(',')}|${[...stream.collisionLandmarks.keys()].map(entry=>entry.id).sort().join(',')}`,loop:gameLoop,build:()=>typeof __BUILD_SHA__==='string'?__BUILD_SHA__:'',
+    world:()=>(manifest as {source_world?:{tag?:string}}).source_world?.tag??''})
   const systemPanel=params.has('debug')&&!params.has('verify')?mountSystemPanel():undefined
   let lastMainMs=0,lastInputMs=0,lastRenderMs=0,lastPlayerMs=0,lastPhysicsMs=0,lastTrafficMs=0,lastNpcMs=0,lastCameraMs=0,lastStreamMs=0,lastEnvMs=0,lastGameplayMs=0,lastUiMs=0
   Object.assign(window,{__glolPerf:{systems:()=>({input:lastInputMs,render:lastRenderMs,player:lastPlayerMs,physics:lastPhysicsMs,traffic:lastTrafficMs,npc:lastNpcMs,camera:lastCameraMs,stream:lastStreamMs,env:lastEnvMs,gameplay:lastGameplayMs,ui:lastUiMs,main:lastMainMs})}})
@@ -1983,8 +2022,10 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       previous=0
       if(!resized){playModules.pausedFrame(now);if(awaitingRestoredFrame)draw();return}
     }
-    if(!previous)gameLoop.reset()
+    if(!previous&&!replayHost.replaying)gameLoop.reset()
     const elapsed = previous?now-previous:0;previous=now
+    const frameDt=replayHost.frame(elapsed)
+    if(frameDt===null){replayHost.render(draw);return}
     frameNow=now
     leaveIndoorIfMoved()
     const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
@@ -1992,7 +2033,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     trafficFrame=frame>0&&!switching&&!anyIndoor
     showTraffic=trafficFrame&&trafficEnabled(getPlayMode(),trafficOverride)
-    gameLoop.beginFrame(elapsed/1000)
+    gameLoop.beginFrame(frameDt)
     gameLoop.updateThrough('player')
     const walkerPhysicsMs=readWorldStepMs()-stepMsBefore
     if(frame===1) {

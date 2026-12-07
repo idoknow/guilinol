@@ -13,6 +13,7 @@
 import {worldTimeAt, type WorldWeather} from '../../lib/world-time'
 import {mpEnabled} from './ui/mp-pref'
 import {DEEP_LINK_KEYS} from './deeplink'
+import {pinnedWorldMs} from './sim/clock.ts'
 
 /** 两次自动校时的间隔。 */
 const REFRESH_MS = 5 * 60_000
@@ -99,7 +100,8 @@ export function onWorldClock(listener: (state: ClockState) => void) {
 }
 
 /** 当前服务端时刻（未校时就是本机时刻）。 */
-export const worldNow = () => serverNow()
+/** World clock (ms). A replay pins it to the recording and advances it with the simulation clock (docs/replay.md). */
+export const worldNow = () => pinnedWorldMs() ?? serverNow()
 export const clockSource = () => source
 export const worldSnapshot = () => worldTimeAt(serverNow())
 /** 连续失败的校时次数（0 = 最近一次成功）。 */

@@ -599,7 +599,7 @@ export interface TrafficDutyHost {
    * 缺省时仅在解放桥剧情执勤（剧情覆盖已在真实桥面车流落地）时自动开启；显式 `false` 强制关闭。
    */
   enforceFrontalIntercept?: boolean
-  /** 可选随机数生成器（默认 `Math.random`；单测可注入确定性序列）。 */
+  /** 可选随机数生成器（默认会话种子的 `missions` 流，见 docs/replay.md；单测可注入确定性序列）。 */
   random?: () => number
   violationWeights?: DutyViolationWeights
   twoWheelShare?: number

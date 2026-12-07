@@ -30,6 +30,7 @@ export type InteractionActionKind =
   | 'mount_vehicle'
   | 'damaged_vehicle'
   | 'board_boat'
+  | 'climb_shore'
 
 export interface VehicleCandidateSnapshot {
   kind: 'car' | 'bike' | 'bicycle'
@@ -92,6 +93,7 @@ export interface InteractionContext {
   nearVehicle: VehicleCandidateSnapshot | null
   nearDamagedVehicle?: VehicleCandidateSnapshot | null
   nearBoat: BoatCandidateSnapshot | null
+  nearSwimShore?: {label: string; distance: number} | null
 }
 
 export interface InteractionDecision {
@@ -145,6 +147,16 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       label,
       disabled: false,
       ...(softHint ? {softHint} : {}),
+    }
+  }
+
+  // Priority 2.5: Swimming near a climbable embankment / dock -> climb onto dry shore
+  if (ctx.nearSwimShore) {
+    return {
+      priority: 2,
+      action: 'climb_shore',
+      label: ctx.nearSwimShore.label,
+      disabled: false,
     }
   }
 
@@ -306,6 +318,7 @@ export interface InteractArbiterCallbacks {
   onTalkOfficer?: () => void
   onWhistleCite?: () => void
   onVehicleOrBoatInteract: () => void
+  onSwimClimbShore?: () => void
   onDamagedVehicleInteract?: () => void
   onSoftHint?: (text: string) => void
   onDecisionChange?: (decision: InteractionDecision) => void
@@ -398,6 +411,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
       callbacks.onWhistleCite?.()
       return decision
     }
+    if (decision.action === 'climb_shore') {
+      callbacks.onSwimClimbShore?.()
+      return decision
+    }
     if (decision.action === 'damaged_vehicle') {
       callbacks.onDamagedVehicleInteract?.()
       return decision
@@ -407,6 +424,7 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
     const dutyBlocksRescueKey = isDutyScopeActive() && (hits(event.code, 'dutyFlag') || hits(event.code, 'dutyWhistle') || event.code === 'KeyE')
     if (hits(event.code, 'rescue') && !dutyBlocksRescueKey && !event.repeat && !isGlobalHotkeyBlocked(event.target)) {
       let closerThan = Infinity

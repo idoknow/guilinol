@@ -12,7 +12,7 @@ type Point=[number,number,number]
 // The landing survey uses world coordinates. Adjacent chords share the
 // collision surface and one chord draws the replacement pavement.
 type CrossingFloor={ring:[number,number][],faces:Point[][],draw:boolean}
-export type Tunnel={continuousFloorContact?:boolean,crossingFloor?:CrossingFloor,plainConcrete?:boolean,crossfall?:number[],stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
+export type Tunnel={continuousFloorContact?:boolean,crossingFloor?:CrossingFloor,plainConcrete?:boolean,crossfall?:number[],stationBore?:number,part?:string,way:number,nodes?:[number,number],portals:[Point,Point],length:number,halfWidth:number,clearance:number,ceilingCap?:[number,number,number],approach:number,approachEnds?:[number,number],mouths?:[boolean,boolean],openEnds?:[number,number],nativePaving?:boolean,wallSide?:number,wallTop?:number[],openCut?:boolean,retainCutBanks?:boolean,footprint?:[number,number][][],joints?:({ring:[number,number][],wedges?:[number,number][][],faces?:Point[][],outerWallEdges?:[number,number][][],draw:boolean}|null)[],stations:[number,number][]}
 
 function frame(tunnel:Tunnel){
   const [start,end]=tunnel.portals, ux=(end[0]-start[0])/tunnel.length,uz=(end[2]-start[2])/tunnel.length
@@ -165,6 +165,26 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
     if((tunnel.approachEnds||tunnel.mouths)&&first+last<tunnel.length){
       // Carry the upper ground mesh over the entire headroom envelope. A
       // shallow DEM triangle across the entrance otherwise blocks the car.
+      // When parallel covered bores share a thin pier (<= 2.5 m gap), bridge the
+      // roof terrain lift across the pier so the deck overhead never drops into a trench.
+      let leftRoof=width, rightRoof=width
+      if(!tunnel.openCut){
+        const ux=(end[0]-start[0])/tunnel.length, uz=(end[2]-start[2])/tunnel.length
+        for(const other of tunnels){
+          if(other===tunnel || other.openCut)continue
+          const [oa,ob]=other.portals
+          const oux=(ob[0]-oa[0])/other.length, ouz=(ob[2]-oa[2])/other.length
+          if(Math.abs(ux*oux+uz*ouz)<.95)continue
+          const s0=axes.station(oa[0],oa[2]), s1=axes.station(ob[0],ob[2])
+          if(Math.max(s0,s1)<first || Math.min(s0,s1)>tunnel.length-last)continue
+          const lat=(axes.lateral(oa[0],oa[2])+axes.lateral(ob[0],ob[2]))/2
+          const gap=Math.abs(lat)-width-other.halfWidth
+          if(gap>0 && gap<=2.5){
+            if(lat>0)rightRoof=Math.max(rightRoof,width+gap/2+.15)
+            else leftRoof=Math.max(leftRoof,width+gap/2+.15)
+          }
+        }
+      }
       const roof=(p:Point)=>{
         const at=THREE.MathUtils.clamp(station(p),0,tunnel.length)
         let lo=0,hi=tunnel.stations.length-1
@@ -172,7 +192,8 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
         const [a,y]=tunnel.stations[lo],[b,h]=tunnel.stations[hi]
         return y+(h-y)*(at-a)/(b-a)+head+stationRoofDepth-.35
       }
-      addCut(footprint(first,tunnel.length-last),roof)
+      const roofFootprint:Plane[]=[p=>station(p)-first,p=>tunnel.length-last-station(p),p=>rightRoof+verge-side(p),p=>leftRoof+verge+side(p)]
+      addCut(roofFootprint,roof)
     }
     const quad=(points:Point[],part:keyof typeof parts, trimWall=true)=>{
       let floorParts=[points]
@@ -263,14 +284,22 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
         quad([a,b,[b[0],Math.max(b[1],groundY(b)),b[2]],[a[0],Math.max(a[1],groundY(a)),a[2]]],'portal',false)
       }
     }
+    const ceilingAt=(s:number,y:number)=>{
+      const base=y+head
+      if(!tunnel.ceilingCap)return base
+      const [from,to,cap]=tunnel.ceilingCap,taper=6
+      const dist=s<from?from-s:s>to?s-to:0
+      return dist>=taper?base:Math.min(base,cap+(base-cap)*(dist/taper))
+    }
     for(let i=1;i<tunnel.stations.length;i++){
       const [a,ay]=tunnel.stations[i-1],[b,by]=tunnel.stations[i]
       const open=(a+b)/2<first||(a+b)/2>tunnel.length-last
       const tiltA=width*(tunnel.crossfall?.[i-1]??0),tiltB=width*(tunnel.crossfall?.[i]??0)
       const al=local(a,-width,ay-tiltA),ar=local(a,width,ay+tiltA),bl=local(b,-width,by-tiltB),br=local(b,width,by+tiltB)
       quad([al,ar,br,bl],'floor')
-      const top=(p:Point):Point=>[p[0],open?Math.max(p[1],groundY(p)):p[1]+head,p[2]]
-      const leftA=top(al),leftB=top(bl),rightA=top(ar),rightB=top(br)
+      const ceilA=ceilingAt(a,ay),ceilB=ceilingAt(b,by)
+      const top=(p:Point,s:number):Point=>[p[0],open?Math.max(p[1],groundY(p)):ceilingAt(s,p[1]),p[2]]
+      const leftA=top(al,a),leftB=top(bl,b),rightA=top(ar,a),rightB=top(br,b)
       if(open && tunnel.wallTop && tunnel.wallSide){
         const side=tunnel.wallSide, ends=side>0?[rightA,rightB]:[leftA,leftB]
         ends[0][1]=Math.max(ends[0][1],tunnel.wallTop[i-1])
@@ -288,18 +317,18 @@ export function tunnelGeometry(tile:Tile,ground:THREE.PlaneGeometry,tunnels:Tunn
           // The shelf supports the surveyed curb and sidewalk. Place the
           // retaining face at the back of the sidewalk, against native ground.
           quad([local(a,sign*width,ay-.12),local(b,sign*width,by-.12),vb,va],'portal')
-          quad([va,vb,top(vb),top(va)],'portal')
+          quad([va,vb,top(vb,b),top(va,a)],'portal')
         }
       }else{
         quad([al,bl,leftB,leftA],open?'portal':'interior');quad([br,ar,rightA,rightB],open?'portal':'interior')
       }
-      if(!open)quad([top(al),top(bl),top(br),top(ar)],'ceiling')
+      if(!open)quad([leftA,leftB,rightB,rightA],'ceiling')
       if(!open&&!tunnel.plainConcrete){
         // 青绿 glazed-tile dado, warm lamp strips and a dashed centre line (IDOK-165 visual pass)
         const inset=width-.04
         quad([local(a,-inset,ay),local(b,-inset,by),local(b,-inset,by+1.3),local(a,-inset,ay+1.3)],'band')
         quad([local(b,inset,by),local(a,inset,ay),local(a,inset,ay+1.3),local(b,inset,by+1.3)],'band')
-        for(const d of [-inset+.02,inset-.02])quad([local(a,d,ay+head-.95),local(b,d,by+head-.95),local(b,d,by+head-.8),local(a,d,ay+head-.8)],'lamp')
+        for(const d of [-inset+.02,inset-.02])quad([local(a,d,ceilA-.95),local(b,d,ceilB-.95),local(b,d,ceilB-.8),local(a,d,ceilA-.8)],'lamp')
       }
       if(!tunnel.nativePaving && Math.floor(a/6)%2===0)quad([local(a,-.08,ay+.03),local(a,.08,ay+.03),local(b,.08,by+.03),local(b,-.08,by+.03)],'lane')
       for(const [s,y] of [[a,ay]])if(first>0&&Math.abs(s-first)<1e-6||last>0&&Math.abs(s-tunnel.length+last)<1e-6){

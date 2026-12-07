@@ -19,6 +19,7 @@ import {
 import type {ActiveTrafficViolation, TrafficViolation, TwoWheelActorLike, TwoWheelSubtype} from './models'
 import {resolveTwoWheelSpec} from './models'
 import type {Actor} from './sim.ts'
+import {simRandom} from '../sim/random.ts'
 
 /**
  * Near-camera articulated two-wheel rider pool (`web/src/traffic/rider-pool.ts`).
@@ -486,7 +487,7 @@ export function riderPool(
   scene: THREE.Scene,
   camera: THREE.Camera,
   groundAt?: (x: number, z: number, y: number, car: boolean) => number | undefined,
-  appearanceRandom = Math.random,
+  appearanceRandom = simRandom.stream('crowd:appearance'),
 ) {
   const mobile = touchUi()
   const LIMIT = mobile ? MOBILE_RIDER_LIMIT : DESKTOP_RIDER_LIMIT

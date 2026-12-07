@@ -26,6 +26,7 @@ export type RescueReply={
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
 import {myParking,receiveParking,setParkingUid} from './game/room-parking'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
+import {replayMode} from './sim/replay-guard'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
 
@@ -145,10 +146,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(!quiet)update('offline')
     if(disposed)return
     const backoff=fixed??Math.min(1000*2**Math.min(attempt++,5),16000)
-    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4)))
+    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4))) // rng:net
   }
   async function connect(quiet=false){
-    if(landingPaused||disposed)return
+    if(landingPaused||disposed||replayMode)return // IDOK-936: replays stay offline
     // 复用在用的连接：切偏好、重复触发、取票竞态都不能再建第二条（一条 tab 只许一条 socket）
     if(socket&&(socket.readyState===WebSocket.OPEN||socket.readyState===WebSocket.CONNECTING))return
     clearTimeout(timer)

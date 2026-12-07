@@ -86,8 +86,10 @@ import {RIDE_SOUND_EVENT} from './ride-sound-pref'
 import {seatPose} from '../carpool/seats'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
+import {createSwimSystem, type SwimSystemHandle} from '../swim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
 import {createInteractArbiter} from './interact-arbiter'
+import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
 import {getPlayMode, onPlayMode, soloServices} from '../game/play-mode'
 import {PERSONAL_EBIKE_MODELS, ownedEbikePresets} from '../game/catalog'
@@ -483,6 +485,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
   // threw `ReferenceError: Cannot access 'active' before initialization`.
   let active=false
+  let swim:SwimSystemHandle|null=null
+  let swimOverrideInput:{ascend?:boolean;dive?:boolean;sprint?:boolean}|null=null
+  let wasDeepSwim=false
+  const inDeepSwim=()=>Boolean(swim&&(swim.phase==='surface'||swim.phase==='diving'||swim.phase==='climbing'))
   knockdown.attachHud(document.body)
   window.addEventListener('walk:knockdown-mash',()=>{
     if(active&&knockdown.isDown)knockdown.recordRecoverMash()
@@ -505,7 +511,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled()){
     void fetch('/api/smoke').then(r=>r.json()).then(data=>{if(validRules(data))Object.assign(rules,data)}).catch(()=>{})
   }
-  function usable(){return active && !mpJoining() && !combat.f.down && !rides?.bike && !rides?.car && !rides?.boat && !isModalOrOverlayOpen() && !document.body.dataset.shopOpen && document.body.dataset.photo!=='on'}
+  function usable(){return active && !mpJoining() && !combat.f.down && !rides?.bike && !rides?.car && !rides?.boat && !inDeepSwim() && !isModalOrOverlayOpen() && !document.body.dataset.shopOpen && document.body.dataset.photo!=='on'}
   function cancelSmoke(){showSmokeDiscard(false);cigarette.stop();smokeHint.hidden=true;updateSmokePrompt('');smokeMeter?.hide()}
   function notifyDutyNoSmoking(){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:DUTY_NO_SMOKING_TOAST,ms:2200}}))}
   function cancelSmokeForDuty(notify:boolean,dt=0){
@@ -597,11 +603,13 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   let rides:Awaited<ReturnType<typeof vehicles>>|null=null,loading=false
   let trafficVolunteerActive=false
+  let fittingStage: FittingStageHandle | undefined
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
   function syncWalkOutfit(w=getGameState().wardrobe){
-    outfitController.applyEquipped(trafficVolunteerActive?TRAFFIC_VOLUNTEER_OUTFIT:w.equipped,{
-      ridingEbike:Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
+    const inFitting=Boolean(fittingStage?.isActive())
+    outfitController.applyEquipped(!inFitting&&trafficVolunteerActive?TRAFFIC_VOLUNTEER_OUTFIT:w.equipped,{
+      ridingEbike:!inFitting&&Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
       autoHelmetOnRide:w.autoHelmetOnRide,
     })
   }
@@ -636,7 +644,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     outfitController=styleCharacter(figure,avatarRig,a)
     appliedMeshKey=nextMeshKey
     syncWalkOutfit()
-    if(active&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
+    if(fittingStage?.isActive())fittingStage.refreshSubject(soleOffset)
+    if(active&&!fittingStage?.isActive()&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
   })
   {
     syncWalkOutfit()
@@ -906,9 +915,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
 
   function openSafeWardrobe(){
     if(!active||!shopOverlay)return false
-    if(rides?.car||crashSession||standUpSession||pickupSession||knockdown.isDown){
+    if(rides?.car||inDeepSwim()||crashSession||standUpSession||pickupSession||knockdown.isDown){
       if(!verify||stuntMode){
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'请先下车或站稳后再打开随身衣橱',ms:2200}}))
+        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'请先上岸、下车或站稳后再打开随身衣橱',ms:2200}}))
       }
       return false
     }
@@ -962,9 +971,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
 
   let shopOverlay: ShopOverlayHandle | undefined
+  function ensureFittingStage(){
+    return (fittingStage??=createFittingStage())
+  }
   function mountOverlay(mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay){
     return mountShopOverlay({
-    onBeforeOpen(shop,overlayMode){
+    onBeforeOpen(shop,overlayMode,stageEl){
       fishing?.suspend()
       input.clearTransientInput(true)
       held=true;external=null;rides?.stop();vx=vz=0
@@ -977,9 +989,29 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         fov:camera.fov,
       }
       smoking?.setFirstPerson(false)
-      if(!rides?.bike&&!rides?.boat&&!rides?.car&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&(overlayMode==='wardrobe'||shop?.kind==='clothing')){
+      const isOutfitFitting=overlayMode==='wardrobe'||shop?.kind==='clothing'
+      if(isOutfitFitting){
+        const curPos=sim.getCachedBodyPose()
+        swim?.present(0,curPos.x,curPos.z,facing,camera.position,false)
         emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.halt()
+        if(rides?.bike||rides?.boat)clearAvatarPose(figure)
         restoreFootLocomotion(avatar.clips.idle)
+        mixer.update(0)
+        outfitController.applyEquipped(getGameState().wardrobe.equipped,{
+          ridingEbike:false,
+          autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
+        })
+        shopCam=null
+        shopEbikeShowcaseRig.root.visible=false
+        ensureFittingStage().open(figure,{
+          soleOffset,
+          mode:overlayMode==='wardrobe'?'wardrobe':'shop',
+          initialTab:'presets',
+          stageEl,
+          onFacingChange(back){shopOverlay?.setFacingBack(back)},
+        })
+        document.body.dataset.shopFitting='1'
+        return
       }
       const isEbikeShowcase=shop?.kind==='ebike'||overlayMode==='garage'||overlayMode==='service'
       if(shop){
@@ -996,31 +1028,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           targetHeightOffset:shop.cameraRig.targetHeightOffset,
           fovDeg:shop.cameraRig.fovDeg,
         }
-        if(shop.kind==='clothing'){
-          shopEbikeShowcaseRig.root.visible=false
-          figure.position.set(sx,sy+soleOffset,sz)
-          figure.rotation.y=shop.cameraRig.stageYaw+avatar.yaw
-          figure.visible=true
-        }else if(isEbikeShowcase){
+        if(isEbikeShowcase){
           figure.visible=false
           shopEbikeShowcaseRig.root.visible=true
-        }
-        camera.fov=shopCam.fovDeg
-        camera.updateProjectionMatrix()
-        updateShopShowcaseCamera()
-      }else if(overlayMode==='wardrobe'){
-        shopEbikeShowcaseRig.root.visible=false
-        figure.visible=true
-        shopCam={
-          stagePos:figure.position.clone(),
-          subjectYaw:figure.rotation.y,
-          orbitYaw:figure.rotation.y+Math.PI+0.16,
-          orbitPitch:.12,
-          orbitRadius:2.55,
-          minRadius:1.75,
-          maxRadius:4.0,
-          targetHeightOffset:.96,
-          fovDeg:40,
         }
         camera.fov=shopCam.fovDeg
         camera.updateProjectionMatrix()
@@ -1054,24 +1064,39 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       shopEbikeShowcaseRig.applyMods(preview.visual,paintIdx)
       syncShopShowcaseBike()
     },
+    onStageTabChange(tab){
+      if(fittingStage?.isActive())fittingStage.setTab(tab)
+    },
+    onViewPreset(preset){
+      if(fittingStage?.isActive())fittingStage.turnTo(preset)
+    },
     onOrbitDrag(dx,dy){
+      if(fittingStage?.isActive()){
+        fittingStage.drag(dx,dy)
+        return
+      }
       if(!shopCam)return
       shopCam.orbitYaw-=dx*.008
       shopCam.orbitPitch=THREE.MathUtils.clamp(shopCam.orbitPitch+dy*.005,.04,.65)
       updateShopShowcaseCamera()
     },
     onOrbitZoom(delta){
+      if(fittingStage?.isActive()){
+        fittingStage.zoom(delta)
+        return
+      }
       if(!shopCam)return
       shopCam.orbitRadius=THREE.MathUtils.clamp(shopCam.orbitRadius+delta*.003,shopCam.minRadius,shopCam.maxRadius)
       updateShopShowcaseCamera()
     },
     onPreviewOutfit(equipped){
       outfitController.setPreview(equipped)
+      if(fittingStage?.isActive())fittingStage.pulseSwap()
     },
     onPreviewRollback(equipped){
       outfitController.clearPreview()
       outfitController.applyEquipped(equipped,{
-        ridingEbike:Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
+        ridingEbike:!fittingStage?.isActive()&&Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
         autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
       })
     },
@@ -1094,6 +1119,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     onAfterClose(_shopId,reason:ShopCloseReason){
       const restored=savedStreetPose
       savedStreetPose=null
+      const wasFitting=Boolean(fittingStage?.isActive())
+      if(wasFitting){
+        fittingStage?.close(scene)
+        delete document.body.dataset.shopFitting
+      }
       shopCam=null
       shopEbikeShowcaseRig.root.visible=false
       firstPersonHidden=false
@@ -1101,6 +1131,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(restored){
         camera.fov=restored.fov
         camera.updateProjectionMatrix()
+        if(wasFitting){
+          figure.position.copy(restored.figurePos)
+          figure.rotation.set(0,restored.figureYaw,0)
+        }
         if(reason!=='fly'&&reason!=='teleport'&&reason!=='testride'){
           yaw=restored.yaw;pitch=restored.pitch;arm=restored.arm
           figure.position.copy(restored.figurePos)
@@ -1109,6 +1143,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           camera.quaternion.copy(restored.camQuat)
           if(active)follow(0,true)
         }
+      }
+      if(wasFitting){
+        if(rides?.boat&&!rides?.freeBoat){
+          sit()
+        }else if(rides?.bike||rides?.freeBoat){
+          stopLocomotionActions()
+        }
+        syncWalkOutfit()
       }
       held=false
       input.clearTransientInput(true)
@@ -1127,6 +1169,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       window.addEventListener('game:open-wardrobe', openSafeWardrobe)
     } else {
       shopOverlay=undefined
+      if(fittingStage){
+        fittingStage.close(scene)
+        fittingStage.dispose()
+        fittingStage=undefined
+      }
+      delete document.body.dataset.shopFitting
       scene.remove(shopHintGroup, shopEbikeShowcaseRig.root)
       window.removeEventListener('game:open-garage', openGarage)
       window.removeEventListener('game:open-wardrobe', openSafeWardrobe)
@@ -1186,20 +1234,22 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const nearTicketHandover=dutyCand?.action==='handover_ticket'?{label:dutyCand.label,distance:dutyCand.distance,canDeliverNow:dutyCand.canDeliverNow}:null
     const nearDutyOfficer=dutyCand?.action==='talk_officer'?{label:dutyCand.label,distance:dutyCand.distance}:null
     const nearTrafficViolator=dutyCand?.action==='whistle_cite'?{label:dutyCand.label,violation:dutyCand.violation,fineYuan:dutyCand.fineYuan,action:dutyCand.action}:null
+    const deepSwim=inDeepSwim()
     return {
       active, soloEnabled, modalOrOverlayBlocked, crashed, standingUp, pickingUpKind,
       aboardKind:vSnap.aboardKind,
       tourDisembarkQueued:vSnap.tourDisembarkQueued,
       inQuietZone:!!quietZone,
-      nearDownedVehicle:vSnap.nearDownedVehicle,
-      nearShop,
-      nearServiceBay,
-      nearTicketHandover,
-      nearTrafficViolator,
-      nearDutyOfficer,
-      nearVehicle:vSnap.nearVehicle,
-      nearDamagedVehicle:vSnap.nearDamagedVehicle??null,
+      nearDownedVehicle:deepSwim?null:vSnap.nearDownedVehicle,
+      nearShop:deepSwim?null:nearShop,
+      nearServiceBay:deepSwim?null:nearServiceBay,
+      nearTicketHandover:deepSwim?null:nearTicketHandover,
+      nearTrafficViolator:deepSwim?null:nearTrafficViolator,
+      nearDutyOfficer:deepSwim?null:nearDutyOfficer,
+      nearVehicle:deepSwim?null:vSnap.nearVehicle,
+      nearDamagedVehicle:deepSwim?null:(vSnap.nearDamagedVehicle??null),
       nearBoat:vSnap.nearBoat,
+      nearSwimShore:!rides?.car&&!rides?.bike&&!rides?.boat?(swim?.getShorePrompt()??null):null,
     }
   }
 
@@ -1236,6 +1286,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       rides?.interact()
       publishMountedEbike()
     },
+    onSwimClimbShore(){
+      swim?.climbShore()
+    },
     onDamagedVehicleInteract(){
       const now=performance.now()
       if(now-lastDamagedHintAt<1800)return
@@ -1247,7 +1300,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     },
     onDecisionChange(decision){
       if(decision.label&&!decision.disabled){
-        const kind=decision.action==='open_shop'?'shop':decision.action==='open_service'?'service':decision.action==='dismount'?'dismount':decision.action==='pickup_downed'?'pickup':decision.action==='board_boat'?'boat':(decision.action==='handover_ticket'||decision.action==='whistle_cite'||decision.action==='talk_officer')?'hint':'vehicle'
+        const kind=decision.action==='open_shop'?'shop':decision.action==='open_service'?'service':decision.action==='dismount'?'dismount':decision.action==='pickup_downed'?'pickup':(decision.action==='board_boat'||decision.action==='climb_shore')?'boat':(decision.action==='handover_ticket'||decision.action==='whistle_cite'||decision.action==='talk_officer')?'hint':'vehicle'
         setPrompt({key:'F',text:decision.label,kind})
       }else{
         setPrompt(null)
@@ -1639,6 +1692,18 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   },verify)).catch(error=>{fishingLoad=undefined;throw error})
   // 钓鱼（IDOK-336）第二版（蓄力抛竿 / 咬钩 / 单键收放线）重新开放；?fishing=0 临时关闭。
   const fishingOn=verify||new URLSearchParams(location.search).get('fishing')!=='0'
+  // 游泳系统（IDOK-951）：默认开启，?swim=0 临时关闭。
+  const swimOn=new URLSearchParams(location.search).get('swim')!=='0'
+  swim=createSwimSystem({
+    scene,sim,stream,figure,traveller,rig:avatarRig,enabled:swimOn,
+    onToast:(text,ms)=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms:ms??2200}})),
+    onClearToast:(matchText)=>{
+      const el=document.querySelector<HTMLElement>('.toast')
+      if(el&&el.classList.contains('show')&&el.textContent===matchText){
+        el.classList.remove('show')
+      }
+    },
+  })
   // 钓点可发现（IDOK-336 线上反馈）：40 m 内就亮出鱼竿格；切竿不移动玩家。
   const FISH_NEAR=40
   const fishMarks=fishingOn?fishingMarks(scene):undefined
@@ -1783,7 +1848,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     sim.controller.setMinSlopeSlideAngle(cfg.slope)
   }
   const mixer=new THREE.AnimationMixer(figure),actions=new Map(model.animations.map(clip=>[clip.name,mixer.clipAction(clip)]))
-  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
+  let action:THREE.AnimationAction|undefined,activeClipName='idle',yaw=0,pitch=cfg.pitch,arm=cfg.far,swimArmCap=cfg.far,facing=0,bankLean=0,strideLean=0,prevSpeed=0
   function stopLocomotionActions(){
     for(const act of actions.values())act.stop()
     action=undefined
@@ -1812,7 +1877,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const emote=emotePlayback(figure,id=>net?.emote(id),mixer)
   const ticketHandover=createTicketHandover(figure)
   bindTicketHandover(ticketHandover)
-  const canEmote=()=>active&&!isPassengerRiding()&&!combat.f.down&&!combat.f.helping&&!rides?.bike&&!rides?.boat&&!rides?.car&&!cigarette.active&&!isFirstPerson()&&!isModalOrOverlayOpen()&&!knockdown.isDown
+  const canEmote=()=>active&&!isPassengerRiding()&&!combat.f.down&&!combat.f.helping&&!rides?.bike&&!rides?.boat&&!rides?.car&&!inDeepSwim()&&!cigarette.active&&!isFirstPerson()&&!isModalOrOverlayOpen()&&!knockdown.isDown
   const wheel=emoteWheel(canEmote,id=>emote.play(id),{active:()=>emote.holding,release:()=>emote.stop()})
   const saluteEnd=ceremonyButton('礼毕','G',()=>emote.stop())
   canvas.addEventListener('pointerdown',event=>{if(event.pointerType==='mouse'&&event.button===0&&!emote.holding)emote.stop()})
@@ -1866,7 +1931,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
   // IDOK-778: pushing for BANK_STUCK_SEC at the foot of a steep bank without getting anywhere.
   const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
-  const still={right:0,forward:0,run:false,crouch:false,jump:false}
+  const still={right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false}
   sim.onWorldLocked(()=>{
     vx=vz=velocity=0;resetWalkClock()
     external=null
@@ -2053,6 +2118,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const found=normal??(reason==='solo-safe'?(sim.findFlatGround(x,z)??sim.fixedSoloLanding()):null)
     if(verify)spawns.push({reason,from:[x,z],to:found?[found.x,found.z]:null,distance:found?Math.hypot(found.x-x,found.z-z):null,rule:found?.rule??'none'})
     if(!found)return false
+    swim?.reset();wasDeepSwim=false
     sim.body.setTranslation(found,true);sim.body.setNextKinematicTranslation(found);sim.safeStep('place');safe.set(found.x,found.y,found.z);resetMotion();return true}
   let destination:THREE.Vector3|null=null
   const bridge=manifest.landmarks?.find(entry=>entry.id==='jiefang_bridge'),bridgeEye=new THREE.Vector3()
@@ -2180,6 +2246,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const kind=rides.getInteractSnapshot?.().aboardKind
       return {act:'boat',detail:kind==='tour_boat'?'画舫游船':'自由划船'}
     }
+    if(inDeepSwim()){
+      return {act:'swim',detail:swim?.phase==='diving'?'水下潜泳':'水上游泳'}
+    }
     if(document.body.dataset.carpool)return {act:'car',detail:'搭车'}
     if(rides?.car)return {act:'car',detail:'开车兜风'}
     if(rides?.bike&&rides.rideKind==='bicycle')return {act:'bicycle',detail:'骑单车'}
@@ -2202,7 +2271,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     return {mode:'foot'}
   }
   const combat=combatController({canvas,figure,camera,rig:avatarRig,
-    allowed:()=>usable()&&grounded&&!held&&!mpJoining()&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!emote.id&&
+    allowed:()=>usable()&&grounded&&!held&&!mpJoining()&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!inDeepSwim()&&!emote.id&&
       !document.querySelector('.emote-overlay:not([hidden])')&&hotbarSlot()==='hand'&&!cigarette.active&&document.body.dataset.drone!=='rc',
     peers:()=>net?.list()??[],send:p=>net?.send(p),
     onDown(){fishing?.interruptCast();emote.stop();wheel.close();cancelSmoke();selectSlot('hand');window.dispatchEvent(new Event('combat:down'));jumpTimer=0;vx=vz=0;resetAirTracker()},
@@ -2298,9 +2367,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     {
         net=netModule.attachNet(scene,model.animations,()=>{
           const rc=document.body.dataset.drone==='rc',body=rc?sim.body.translation():null
-          const poseY=body?body.y-cfg.height/2:figure.position.y+combat.drop,craft=rides?.car??rides?.bike??rides?.boat
-          return {x:body?.x??figure.position.x,y:poseY,z:body?.z??figure.position.z,
-          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,bu:document.body.dataset.bus?document.body.dataset.busSeat:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:figure.rotation.y,v:rc?0:poseSpeed(),gr:Number(grounded),
+          const fittingPose=fittingStage?.isActive()?savedStreetPose:null
+          const poseX=fittingPose?fittingPose.figurePos.x:(body?.x??figure.position.x)
+          const poseY=fittingPose?fittingPose.figurePos.y+combat.drop:(body?body.y-cfg.height/2:figure.position.y+combat.drop)
+          const poseZ=fittingPose?fittingPose.figurePos.z:(body?.z??figure.position.z)
+          const poseYaw=fittingPose?fittingPose.figureYaw:figure.rotation.y
+          const craft=rides?.car??rides?.bike??rides?.boat
+          return {x:poseX,y:poseY,z:poseZ,
+          passenger:document.body.dataset.helicopter?true:undefined,bus:document.body.dataset.bus?(document.body.dataset.busRoute||'?'):undefined,bu:document.body.dataset.bus?document.body.dataset.busSeat:undefined,foot:!rides?.bike&&!rides?.car&&!rides?.boat&&(!isPassengerRiding()||!!document.body.dataset.taxiRide),yaw:poseYaw,v:rc||fittingPose?0:poseSpeed(),gr:Number(grounded),
           sc:cigarette.wire,sb:Math.round(cigarette.length*1800),sp:puffSeq,br:brandIndex(cigarette.brand),sd:dropSeq,ss:cigarette.strength,sr:cigarette.remaining,
           bike:rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):'',bx:craft?.position.x??0,bz:craft?.position.z??0,byaw:rides?.heading??0,
           ...vehiclePose(poseY),...(document.body.dataset.carpool?{rd:1}:{}),cr:Number(crouching),...(crashSession||knockdown.isDown?{kd:1}:{})}},()=>{const base=currentAvatar()??profile;return {...base,outfit:{...getGameState().wardrobe.equipped}}},camera,currentActivity,combat.receive,(rawX,rawY,rawZ,code)=>{
@@ -2424,7 +2498,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(trafficDutyRef?.getSnapshot().phase==='active')trafficDutyRef.abandonDuty()
     resetWalk()
   }
-  function resetWalk(keepTestRide=false){passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
+  function resetWalk(keepTestRide=false){swim?.reset();wasDeepSwim=false;swimOverrideInput=null;passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
   function canPlaceCrashOffset(x:number,z:number,refY:number,fromX?:number,fromZ?:number){
     if(!sim.withinBounds(x,z))return false
     if(sim.insideHouse(x,z,refY+.4))return false
@@ -2991,6 +3065,15 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           actionButtonEl.hidden=false
           actionButtonEl.textContent=pickupSession.rec.kind==='bicycle'?'正在扶起单车':'正在扶起电动车'
         }
+      }else if(swim?.applyPose(pos.x,pos.z,facing)){
+        poseLift=0
+      }else if(swim?.phase==='wading'){
+        const wadeBed=swim.getSnapshot().bedY
+        const liveMinY=liveSoleLocalY()
+        const animLift=Math.max(soleOffset,-liveMinY)
+        poseLift=animLift-soleOffset
+        figure.position.y=(Number.isFinite(wadeBed)?wadeBed:footY-cfg.skin)+soleOffset+poseLift
+        rides?.park(figure.position)
       }else{
         const liveMinY=liveSoleLocalY()
         const animLift=Math.max(soleOffset,-liveMinY)
@@ -3044,12 +3127,24 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     // IDOK-178: 第一人称只在落地步行时生效，骑车/开车/坐船一律回到第三人称，免得镜头钻进车壳。
     const onFoot=!rides?.bike&&!rides?.car&&!rides?.boat,blend=onFoot&&viewBlend!==null?viewBlend:0
     const firstPerson=(isFirstPerson()||blend>=1)&&onFoot
-    const camYaw=yaw+shakeYaw,camPitch=pitch+shakePitch+knockdown.cameraPitchBias,lowerFocus=combat.f.down ? .72 : 0
+    const swimSnapForCam=swim?.getSnapshot()
+    // `figure.position.y` sits at chest pivot (`H_PIVOT = 1.02`) during surface/diving swim,
+    // so lowerFocus brings camera focus cleanly onto the swimmer's head/shoulders instead of 1.4m overhead.
+    const swimLowerFocus=swimSnapForCam?.phase==='diving'
+      ? 1.32
+      : swimSnapForCam?.phase==='surface'
+        ? (swimSnapForCam.stroke==='tread'?.94:1.05)
+        : 0
+    const camYaw=yaw+shakeYaw,camPitch=pitch+shakePitch+knockdown.cameraPitchBias,lowerFocus=combat.f.down ? .72 : swimLowerFocus
     // Open-stairwell blend: pull the arm in with the blend so its collision ray never reaches the well lip or the slab over
     // the landing; a clamp kicking in or letting go mid-blend is a visible camera jump.
     // IDOK-696: on the figure itself the camera bobbed with every breath and the whole ground crawled on screen.
+    // Pull the swimming camera smoothly into close-medium range so surface stroke, breathing, wake, and underwater bubbles read clearly.
+    const desiredSwimCap=swimSnapForCam?.phase==='diving'?3.4:swimSnapForCam?.phase==='surface'?4.1:arm
+    swimArmCap=snap?desiredSwimCap:THREE.MathUtils.damp(swimArmCap,desiredSwimCap,6,Math.min(.1,Math.max(0,dt)))
+    const baseWalkArm=Math.min(arm,swimArmCap)
     camAnchor.copy(figure.position);camAnchor.y-=poseLift
-    rig.update(camera,camAnchor,camYaw,camPitch,(arm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null)
+    rig.update(camera,camAnchor,camYaw,camPitch,(baseWalkArm+ridePose.cameraArm(!!rides?.bike,dt,snap)+driverPose.cameraArm(!!rides?.car,dt,snap)+(rides?.car?carSpeedArm:0))*(1-blend)**2,dt,snap,!!rides?.car,firstPerson,lowerFocus,onFoot&&viewBlend===null,swim?.getUnderwaterCameraFloorY())
     if(sim.clampCamera(camAnchor,camera.position,firstPerson?.18:cfg.camRadius)&&!firstPerson){
       camera.lookAt(rig.focus)
     }
@@ -3060,7 +3155,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       camera.position.lerpVectors(blendFrom,camera.position,blend);camera.quaternion.copy(blendTurn).slerp(blendEye,blend)
     }
     // 只在切换的那一下动 figure.visible，不每帧覆盖拍照模式「隐藏人物」、商店展台等别处的设定。
-    const hideAvatar=(firstPerson||blend>.8)&&!cigarette.active
+    // 游泳贴岸时若防穿墙把镜头挤进 0.85m 内，自动隐去人物防止头肩穿模糊满屏幕。
+    const swimNearClip=inDeepSwim()&&!firstPerson&&camera.position.distanceTo(rig.focus)<.85
+    const hideAvatar=(firstPerson||blend>.8||swimNearClip)&&!cigarette.active
     if(hideAvatar!==firstPersonHidden){firstPersonHidden=hideAvatar;figure.visible=active&&!hideAvatar}
   }
   const terrainRay=new THREE.Raycaster(undefined,new THREE.Vector3(0,-1,0))
@@ -3142,6 +3239,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       downedBikes:Array.from(downedBikes).map(r=>({kind:r.kind,x:r.x,z:r.z,roll:r.roll,dist:Math.hypot(r.x-pos.x,r.z-pos.z)})),
       camDist:rig.distance,camClipped:rig.clipped,camBlocked:rig.blocked,camCeiling:rig.ceilingClearance,camInHouse:sim.insideHouse(camera.position.x,camera.position.z,camera.position.y),
       outfit:outfitController.getSnapshot(),
+      swim:swim?.getProbe()??null,
       boat:rides?.boatProbe()??null}}
   const tianyuanShop=namedChild(scene,TIANYUAN_VOLUME_ID)
   let lastTianyuanSyncKey=''
@@ -3191,10 +3289,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
     combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
-    if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down))ticketHandover.stop()
-    if(emote.id&&(rides?.boat||rides?.car||rides?.bike)){emote.stop();emote.tick(.24,false)}
+    const deepSwimHead=inDeepSwim()
+    if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down||deepSwimHead))ticketHandover.stop()
+    if(emote.id&&(rides?.boat||rides?.car||rides?.bike||deepSwimHead)){emote.stop();emote.tick(.24,false)}
+    if(deepSwimHead){
+      crouching=false
+      fishing?.interruptCast()
+      if(hotbarSlot()==='fishing')selectSlot('hand')
+    }
     const before=performance.now(),start=rides?.boat?.position??sim.body.translation();syncSceneObstacleVolumes();sim.sync(start.x,start.z,true);const footYNow=rides?.boat?start.y:start.y-cfg.height/2;rides?.nearby(start.x,start.z,footYNow);rides?.syncBoatLanterns(env.night,start.x,start.z);interactArbiter.sync(actionButton);syncGameTravelState();updateShopHintRings(start.x,start.z,footYNow)
-    showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
+    showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&!deepSwimHead&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
     fishMarks?.tick(start.x,start.z,dt,hotbarSlot()==='fishing',start.y)
     steles?.tick(start.x,start.z)
     spotSigns.tick(start.x,start.z)
@@ -3202,12 +3306,25 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(cigarette.active||hotbarSlot()==='smoke'){
         cancelSmokeForDuty(cigarette.active,dt)
       }
-    }else if(cigarette.active && (rides?.bike||rides?.boat||rides?.car)){
+    }else if((cigarette.active||hotbarSlot()==='smoke') && (rides?.bike||rides?.boat||rides?.car||deepSwimHead)){
       cancelSmoke()
       smoking?.tick(dt,cigarette.view(),false)
       selectSlot('hand')
     }
-    if(shopOverlay?.isOpen()){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide();if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera();return}
+    if(shopOverlay?.isOpen()){
+      const safeDt=Math.min(.12,Math.max(0,dt))
+      emitStamina(stamina.step(safeDt,{onFoot:false,wantsRun:false,moving:false,walking:false}))
+      combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide()
+      if(fittingStage?.isActive()){
+        mixer.update(safeDt)
+        avatarRig.syncPose()
+        fittingStage.update(safeDt)
+        return
+      }
+      swim?.present(0,start.x,start.z,facing,camera.position,false)
+      if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera()
+      return
+    }
     updateTrafficActorVelocities()
     // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
     const activeTr=getGameState().garage.activeTestRide
@@ -3244,6 +3361,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     if(rides?.freeBoat){
+      if(swim?.active){swim.reset();wasDeepSwim=false}
       releaseDynamicBike();input.syncRideHud(null,'boat')
       const read=stuck?still:input.read(dt), firstFrame=!wasBoat
       if(firstFrame){boatBoardFrom.copy(figure.position);boatBoardYaw=figure.rotation.y;boatBoardElapsed=0;boatLandElapsed=BOAT_LAND_DUR
@@ -3271,7 +3389,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}))
       wasBoat=true;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return
     }
-    if(rides?.boat){emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return}
+    if(rides?.boat){if(swim?.active){swim.reset();wasDeepSwim=false}emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return}
     if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
     if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
       rides.stop();vx=vz=0;resetWalkClock();bikeObstacle='streaming'
@@ -3298,7 +3416,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     const wantsRun=Boolean(external?external.run:keys.run)
     const combatStaggered=combat.f.phase(performance.now(),false)==='stagger'
     const footRunPlan=stamina.resolveRunSpeed(wantsRun)
-    crouching=!rides?.car&&!rides?.bike&&!rides?.boat&&!busyFootAnim&&grounded&&!!keys.crouch&&!footRunPlan.running
+    crouching=!rides?.car&&!rides?.bike&&!rides?.boat&&!inDeepSwim()&&!busyFootAnim&&grounded&&!!keys.crouch&&!footRunPlan.running
     const maxSpeed=combat.f.down?Math.min(combatConfig.crawlSpeed,cfg.walk*.30)
       :combatStaggered?cfg.walk*.55
       :crouching?cfg.crouch
@@ -3312,6 +3430,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(wasBike&&!rides?.bike){releaseDynamicBike();input.syncRideHud(null,rides?.car?'car':null)}
     }
     if(rides?.car&&!wasCar){
+      if(swim?.active){swim.reset();wasDeepSwim=false}
       const resumedFromRollaway=!!(carRollaway&&carRollaway.mesh===rides.car)
       if(carRollaway){
         settleCarRollaway(resumedFromRollaway?'remount':'stop')
@@ -3345,6 +3464,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       carHeadlight=env.night>=.45?'low':'off'
     }
     if(rides?.bike&&!wasBike){
+      if(swim?.active){swim.reset();wasDeepSwim=false}
       const bx=rides.bike.position.x,bz=rides.bike.position.z,cur=sim.body.translation()
       sim.sync(bx,bz,true)
       const sup=supportAt(bx,bz,rides.bike.position.y)
@@ -3461,7 +3581,12 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       }
     }
     const aboardGround=wasCar||wasBike
-    if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim)jumpTimer=cfg.jumpBuffer
+    if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim&&!inDeepSwim())jumpTimer=cfg.jumpBuffer
+    let stepJumpPulse=Boolean(keys.jump)
+    const swimWallFilter=(coll:import('@dimforge/rapier3d-compat').Collider)=>{
+      const k=sim.kinds.get(coll.handle)
+      return k!=='ground'&&k!=='overview'&&k!=='road'&&k!=='sidewalk'
+    }
     const preLoopBody=sim.body.translation()
     poseInterp.syncBeforeSubsteps(preLoopBody.x,preLoopBody.y,preLoopBody.z,aboardGround?rides?.heading:undefined)
     if(piloting){resetWalkClock();plannedSteps=0}
@@ -3568,6 +3693,125 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
 
       const pos=sim.body.translation()
       const preStepFootY=pos.y-cfg.height/2, wasGroundedStep=grounded
+      if(!aboardGround&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&!launch&&swim?.active){
+        const prevSwimSnap=swim.getSnapshot()
+        const prevSwimPhase=prevSwimSnap.phase
+        const prevWaterY=prevSwimSnap.waterY
+        const swimSprint=swimOverrideInput?.sprint!==undefined?swimOverrideInput.sprint:wantsRun
+        const swimAscend=swimOverrideInput?.ascend!==undefined?swimOverrideInput.ascend:Boolean(keys.ascend)
+        const swimDive=swimOverrideInput?.dive!==undefined?swimOverrideInput.dive:Boolean(keys.dive)
+        const sRes=swim.stepFixed(step,{x:pos.x,footY:preStepFootY,z:pos.z},{vx,vy:velocity,vz},{
+          wishX:wish.x,wishZ:wish.y,inputMag,
+          wantsSprint:swimSprint,
+          ascend:swimAscend,
+          jumpPulse:stepJumpPulse,
+          dive:swimDive,
+          cameraPitch:pitch,
+          facingYaw:facing,
+          canSprint:staminaUnlimited||stamina.getSnapshot().canRun,
+        })
+        stepJumpPulse=false
+        const enteredDeepNow=prevSwimPhase==='wading'&&(sRes.snapshot.phase==='surface'||sRes.snapshot.phase==='diving'||sRes.snapshot.phase==='climbing')
+        if(enteredDeepNow){
+          setSnap(false);crouching=false;jumpTimer=0
+          if(ticketHandover.active)ticketHandover.stop()
+          if(emote.id){emote.stop();emote.tick(.24,false)}
+          if(cigarette.active||hotbarSlot()==='smoke'){
+            cancelSmoke()
+            smoking?.tick(step,cigarette.view(),false)
+            selectSlot('hand')
+          }
+          fishing?.interruptCast()
+          if(hotbarSlot()==='fishing')selectSlot('hand')
+        }
+        let next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
+        if(sRes.justClimbedOut&&sRes.climbLandPos){
+          const land=sRes.climbLandPos
+          next={x:land.x,y:land.y+cfg.height/2+cfg.skin+.02,z:land.z}
+          facing=land.yaw+avatar.yaw
+          vx=vz=velocity=0;grounded=true;setSnap(true)
+          safe.set(next.x,next.y,next.z)
+          restoreFootLocomotion(avatar.clips.idle)
+        }else if(sRes.snapshot.phase==='climbing'){
+          next={x:pos.x+sRes.moveX,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+sRes.moveZ}
+          vx=vz=velocity=0;grounded=false;setSnap(false)
+        }else if(sRes.snapshot.phase==='dry'){
+          const drySup=sim.groundSurface(pos.x,pos.z,preStepFootY)??supportAt(pos.x,pos.z,preStepFootY)
+          const maxStepY=Number.isFinite(prevWaterY)?Math.max(preStepFootY,prevWaterY)+.55:preStepFootY+.65
+          const dryY=drySup&&drySup.y<=maxStepY?drySup.y:sRes.resolvedFootY
+          next={x:pos.x,y:dryY+cfg.height/2+cfg.skin+.01,z:pos.z}
+          vx=sRes.vx;vz=sRes.vz;velocity=0;grounded=true;setSnap(true)
+          applyFootController()
+          restoreFootLocomotion(avatar.clips.idle)
+        }else{
+          setSnap(false)
+          sim.controller.computeColliderMovement(sim.capsule,{x:sRes.moveX,y:0,z:sRes.moveZ},undefined,undefined,swimWallFilter)
+          const swMove=sim.controller.computedMovement()
+          const curPhase=sRes.snapshot.phase
+          const curWaterY=sRes.snapshot.waterY
+          const curBodyY=sRes.snapshot.bodyY
+          const candOk=(cx:number,cz:number,mdx:number,mdz:number)=>{
+            const cTile=sim.tileAt(cx,cz)
+            if(!sim.withinBounds(cx,cz)||(cTile&&!stream.loaded.has(cTile))||sim.insideHouse(cx,cz,sRes.resolvedFootY+cfg.height/2)){
+              return false
+            }
+            if(!swim.canMoveTo(curPhase,cx,cz,curWaterY,curBodyY,sRes.resolvedFootY))return false
+            const mLen=Math.hypot(mdx,mdz)
+            if(mLen>1e-4){
+              const probeX=cx+(mdx/mLen)*0.28
+              const probeZ=cz+(mdz/mLen)*0.28
+              if(!swim.canMoveTo(curPhase,probeX,probeZ,curWaterY,curBodyY,sRes.resolvedFootY))return false
+            }
+            return true
+          }
+          if(candOk(pos.x+swMove.x,pos.z+swMove.z,swMove.x,swMove.z)){
+            next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
+            vx=sRes.vx;vz=sRes.vz
+          }else{
+            // Steep embankment / underwater dry-shore barrier: slide smoothly along the unobstructed axis.
+            const tryX=Math.abs(swMove.x)>1e-5&&candOk(pos.x+swMove.x,pos.z,swMove.x,0)
+            const tryZ=Math.abs(swMove.z)>1e-5&&candOk(pos.x,pos.z+swMove.z,0,swMove.z)
+            if(tryX&&(!tryZ||Math.abs(swMove.x)>=Math.abs(swMove.z))){
+              next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
+              vx=sRes.vx;vz=0
+            }else if(tryZ){
+              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
+              vx=0;vz=sRes.vz
+            }else{
+              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
+              vx=0;vz=0
+            }
+          }
+          if(sRes.snapshot.phase==='wading'){
+            const nextSample=swim.sampleAt(next.x,next.z,sRes.resolvedFootY)
+            if(!nextSample.water.inWater||nextSample.onDryBridge){
+              const drySup=supportAt(next.x,next.z,sRes.resolvedFootY)
+              if(drySup&&drySup.y<=Math.max(curWaterY,sRes.resolvedFootY)+.55)next.y=drySup.y+cfg.height/2+cfg.skin+.01
+            }
+          }
+          velocity=sRes.vy
+          grounded=sRes.snapshot.phase==='wading'
+          if(sRes.snapshot.needsShoreRescue){
+            const shore=sim.findFlatGround(next.x,next.z)
+            if(shore&&place(shore.x,shore.z,'swim-rescue',true,shore)){
+              resets++;poseInterp.snap(shore.x,shore.y,shore.z)
+              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'换气受阻，已护送回岸边',ms:2400}}))
+              break
+            }
+            if(safe.lengthSq()>0&&place(safe.x,safe.z,'swim-rescue-safe',true)){
+              resets++;poseInterp.snap(safe.x,safe.y,safe.z)
+              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'换气受阻，已护送回岸边',ms:2400}}))
+              break
+            }
+          }
+        }
+        traveled+=Math.hypot(next.x-pos.x,next.z-pos.z)
+        sim.body.setNextKinematicTranslation(next)
+        if((yield 'walk:tick')===false)break
+        if(batchEpoch!==walkClockEpoch)break
+        poseInterp.endSubstep(next.x,next.y,next.z,undefined)
+        continue substeps
+      }
       const canTrackAir=!wasCar&&!rides?.boat&&!stuck&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!launch&&!crashSession&&!standUpSession&&!pickupSession
       velocity+=(velocity>0?cfg.gravity:cfg.fallGravity)*step
       const stepDx=(wasCar?vx:aboardGround?wish.x*bikeSpeed:vx)*step, stepDz=(wasCar?vz:aboardGround?wish.y*bikeSpeed:vz)*step
@@ -3744,7 +3988,40 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         if(place(safe.x,safe.z,'rescue'))resets++
         break
       }
-      if(sim.wet(next.x,next.z)){
+      if(!aboardGround&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&!launch&&swim?.enabled){
+        const foot=next.y-cfg.height/2
+        const sample=swim.sampleAt(next.x,next.z,foot)
+        if(sample.water.inWater&&!sample.onDryBridge&&foot<=sample.water.waterY+.14&&sample.water.depth>=0.22){
+          const enterRes=swim.stepFixed(step,{x:next.x,footY:foot,z:next.z},{vx,vy:velocity,vz},{
+            wishX:wish.x,wishZ:wish.y,inputMag,
+            wantsSprint:swimOverrideInput?.sprint!==undefined?swimOverrideInput.sprint:wantsRun,
+            ascend:swimOverrideInput?.ascend!==undefined?swimOverrideInput.ascend:Boolean(keys.ascend),
+            jumpPulse:false,
+            dive:swimOverrideInput?.dive!==undefined?swimOverrideInput.dive:Boolean(keys.dive),
+            cameraPitch:pitch,
+            facingYaw:facing,
+            canSprint:staminaUnlimited||stamina.getSnapshot().canRun,
+          })
+          if(enterRes.snapshot.inWater){
+            resetAirTracker(enterRes.resolvedFootY)
+            next.y=enterRes.resolvedFootY+cfg.height/2
+            vx=enterRes.vx;vz=enterRes.vz;velocity=enterRes.vy
+            grounded=enterRes.snapshot.phase==='wading'
+            if(enterRes.snapshot.phase==='surface'){
+              setSnap(false);crouching=false;jumpTimer=0
+              if(ticketHandover.active)ticketHandover.stop()
+              if(emote.id){emote.stop();emote.tick(.24,false)}
+              if(cigarette.active||hotbarSlot()==='smoke'){
+                cancelSmoke()
+                smoking?.tick(step,cigarette.view(),false)
+                selectSlot('hand')
+              }
+              fishing?.interruptCast()
+              if(hotbarSlot()==='fishing')selectSlot('hand')
+            }
+          }
+        }
+      }else if(sim.wet(next.x,next.z)){
         const foot=next.y-cfg.height/2,deck=sim.surface(next.x,next.z,'deck')
         if(!deck||foot<deck.y-.35){
           // A raised carriageway can cross a wet terrain cell without a
@@ -4333,7 +4610,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
     const actualSpeed=simSteps>0?traveled/(simSteps*step):Math.hypot(vx,vz)
     visualSpeed=(actualSpeed<.02&&inputMag<=1e-3)?0:THREE.MathUtils.damp(visualSpeed,actualSpeed,22,clampedFrameDt)
-    const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&document.body.dataset.photo!=='on'&&(!isModalOrOverlayOpen()||isOnlyMapOpen())
+    const swimmingNow=inDeepSwim()
+    const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&(!swimmingNow||swim?.phase==='surface')&&document.body.dataset.photo!=='on'&&(!isModalOrOverlayOpen()||isOnlyMapOpen())
     const footMovingStamina=inputMag>.06&&(traveled>1e-3||actualSpeed>.15)
     const staminaSnap=staminaUnlimited
       ?stamina.reset()
@@ -4369,6 +4647,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       const moving=visualSpeed>.14||inputMag>.06
       const sprinting=visualSpeed>7.2||(footRunPlan.running&&staminaSnap.tier===3&&inputMag>.7&&visualSpeed>6.5)
       const running=visualSpeed>2.35||(footRunPlan.running&&inputMag>.35&&visualSpeed>2.0)
+      if(swimmingNow){
+        if(!wasDeepSwim){stopLocomotionActions();locomotion.halt();bankLean=strideLean=0;wasDeepSwim=true}
+      }else{
+      if(wasDeepSwim){wasDeepSwim=false;swim?.clearPose();restoreFootLocomotion(avatar.clips.idle)}
       if(!wasGroundedFoot&&grounded){
         jumpStage=moving?'none':'land'
         jumpStageTimer=0
@@ -4412,14 +4694,16 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
           :clipKey==='run'?THREE.MathUtils.clamp(visualSpeed/5.5,.54,1.25)
           :clipKey==='sprint'?THREE.MathUtils.clamp(visualSpeed/cfg.run,.72,1.25):1
       }
+      }
     }
-    if(!standUpSession&&!pickupSession&&!kdSnap.isDown)mixer.update(clampedFrameDt)
+    if(!standUpSession&&!pickupSession&&!kdSnap.isDown&&!swimmingNow)mixer.update(clampedFrameDt)
     {const lf=locomotion.frame // IDOK-602: procedural run/jump over the clip pose; weight 0 off-foot / idle / crouch.
-      lf.enabled=!aboardGround&&!crashSession&&!standUpSession&&!pickupSession&&!kdSnap.isDown&&!combat.f.down
+      lf.enabled=!aboardGround&&!crashSession&&!standUpSession&&!pickupSession&&!kdSnap.isDown&&!combat.f.down&&!swimmingNow
       lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
       lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(clampedFrameDt)}
     applyCameraHold(dt)
     follow(dt,false,presentCamera)
+    swim?.present(clampedFrameDt,figure.position.x,figure.position.z,facing,camera.position,active&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen())
     fishing?.tick(dt)
     if(cigarette.active&&!smoking)smoking=smokeVisual(scene,figure,camera)
     if(smoking){
@@ -4533,23 +4817,37 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       physics:()=>sim.guardTrap('walk:tick',physicsFrame.physics,undefined),
       present:()=>sim.guardTrap('walk:tick',physicsFrame.present,undefined),
     },
-    get net(){return net},combat,photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get grounded(){return grounded},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
+    get net(){return net},combat,canRescue:()=>combat.hasRescueTarget(),photoSupport,enter,leave,tick,findUnstuck,get destination(){return destination},spawns,probe,boatClearance,parked(kind?:import('./ride').RideKind|'car'){return rides?.parked(kind)??[]},get freeMoorings(){return rides?.freeMoorings()??[]},get boatKind(){return rides?.freeKind??null},get obstacle(){return bikeObstacle},get vehicle(){return rides?.car?'car':rides?.bike?(rides.rideKind==='bicycle'?'bicycle':'bike'):rides?.boat?'boat':'foot'},get heading(){return rides?.heading??0},get speed(){return rides?.speed??0},get footSpeed(){return Math.hypot(vx,vz)},get grounded(){return grounded},get active(){return active},drive(x:number,z:number,run=true){external={x,z,run}},
     stamina:{
       get state(){return stamina.getSnapshot()},
       getSnapshot:()=>stamina.getSnapshot(),
+      recover:()=>withOwner('player',()=>{const snap=stamina.reset();emitStamina(snap,true);return snap}),
       ...(verify?{
         setValue:(sec:number,exhausted?:boolean)=>{const snap=stamina.setValue(sec,exhausted);emitStamina(snap,true);return snap},
         reset:()=>{const snap=stamina.reset();emitStamina(snap,true);return snap},
         setUnlimited:(on:boolean)=>{staminaUnlimited=Boolean(on);if(staminaUnlimited)emitStamina(stamina.reset(),true)},
       }:{}),
     },
-    heli:{figure,arms:passengerArms(figure),available:()=>active&&!isPassengerRiding()&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen()&&!cigarette.active&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!document.body.matches('[data-fishing=on],[data-drone=rc],[data-photo=on]'),
+    swim:{
+      get state(){return swim?.getSnapshot()??null},
+      getSnapshot:()=>swim?.getSnapshot()??null,
+      getProbe:()=>swim?.getProbe()??null,
+      climbShore:()=>swim?.climbShore()??false,
+      getFxCounts:()=>swim?.getFxCounts()??{rings:0,drops:0,bubbles:0,visible:false},
+      ...(verify?{
+        setOxygen:(sec:number,exhausted?:boolean)=>swim?.setOxygen(sec,exhausted)??null,
+        setControl:(ctrl:{ascend?:boolean;dive?:boolean;sprint?:boolean}|null)=>{swimOverrideInput=ctrl},
+        reset:()=>{swim?.reset();wasDeepSwim=false;swimOverrideInput=null},
+      }:{}),
+    },
+    heli:{figure,arms:passengerArms(figure),available:()=>active&&!isPassengerRiding()&&!rides?.car&&!rides?.bike&&!rides?.boat&&!inDeepSwim()&&!shopOverlay?.isOpen()&&!cigarette.active&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!document.body.matches('[data-fishing=on],[data-drone=rc],[data-photo=on]'),
       resetView(nextYaw=0,nextPitch=.34){yaw=nextYaw;pitch=nextPitch},
       view:()=>({yaw,pitch,arm})},
     // IDOK-929：乘客座位归角色。公交、出租、直升机、拼车先 board 占座，之后只有占座方能摆姿态和下车。
     passenger:{
       get holder(){return passengerHolder},
       board(source:PassengerSource){
+        swim?.reset();wasDeepSwim=false
         passengerHolder=source
         emote.stop();cancelSmoke();selectSlot('hand');actionButton.hidden=true;resetMotion();locomotion.halt();stopLocomotionActions();yaw=0;pitch=.38
       },
@@ -4714,7 +5012,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       })),
       ringsVisible:()=>shopHintGroup.visible&&shopRings.some(item=>item.ring.visible),
       showcaseVisible:()=>shopEbikeShowcaseRig.root.visible,
+      fittingStage:()=>fittingStage?.getProbe()??{active:false,mode:null,tab:'presets',subjectYaw:0,pitch:0,zoomScale:1,focusY:0.86,dist:4.2,cameraPos:[0,0,0],inFittingScene:false,peerCount:0},
     },
+    renderFittingStage:(targetRenderer:THREE.WebGLRenderer)=>Boolean(fittingStage?.render(targetRenderer)),
     outfit:{
       getSnapshot:()=>outfitController.getSnapshot(),
       setPreview:(equipped:EquippedOutfit|null)=>outfitController.setPreview(equipped),
@@ -4793,6 +5093,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(sim.locked)return
       sim.body.setTranslation(target,true);sim.body.setNextKinematicTranslation(target)
       if(!sim.safeStep('clampPosition')&&sim.locked)return
+      swim?.reset();wasDeepSwim=false
       safe.set(target.x,target.y,target.z);figure.position.set(target.x,footY,target.z)
       vx=vz=velocity=0;coyoteTimer=0;jumpTimer=0;jumpStage='none'
       if(rides?.car||rides?.bike){
@@ -4835,6 +5136,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       sim.controller.computeColliderMovement(sim.capsule,{x:0,y:-lift-.05,z:0});at.y+=sim.controller.computedMovement().y
       sim.body.setTranslation(at,true);sim.body.setNextKinematicTranslation(at)
       if(!sim.safeStep('settle:land')&&sim.locked)return false
+      swim?.reset();wasDeepSwim=false
       safe.set(at.x,at.y,at.z);resetMotion()
       held=false;external=null;yaw=heading;pitch=tilt;facing=yaw+avatar.yaw;figure.rotation.y=facing
       firstPersonHidden=false;figure.visible=true;restoreFootLocomotion(avatar.clips.idle);follow(0,true)
@@ -4885,7 +5187,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     lastEnterFailure(){return lastEnterFailureCause},
     isSafeToPersistSpot(opts?:{requireGrounded?:boolean}){
       return guarded('walk:persistSpot',()=>{
-      if(!active||sim.locked||held||rides?.boat||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
+      if(!active||sim.locked||held||rides?.boat||swim?.active||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
       const p=sim.getCachedBodyPose()
       const footY=p.y-cfg.height/2
       const terrain=sim.surface(p.x,p.z,'ground')

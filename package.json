@@ -7,11 +7,14 @@
   "scripts": {
     "check:layout": "sh scripts/check-layout.sh",
     "verify:fishing": "node --import tsx --test scripts/test-fishing-grades.mjs scripts/test-fishing-inventory.mjs scripts/test-fishing-shore.mjs && node scripts/verify-fishing.mjs",
+    "test:swim": "node --import tsx --test web/src/swim/swim.test.mjs",
+    "verify:swim": "node --import tsx --test web/src/swim/swim.test.mjs && node scripts/verify-swim.mjs",
     "world:dev": "node scripts/world-dev.mjs",
     "refpack": "uv run --locked python pipeline/fetch_city_ref.py",
     "verify:mp": "node scripts/verify-mp.mjs",
     "verify:indoor-touch": "node --import tsx --test web/src/lib/indoor-touch.test.mjs && node scripts/verify-indoor-touch.mjs",
     "test:watermark": "node --import tsx --test scripts/test-watermark.mjs",
+    "test:gpu-probe": "node --import tsx --test scripts/test-gpu-probe.mjs",
     "test:acro": "node --import tsx --test scripts/test-acro.mjs",
     "test:real-world": "node --import tsx --test scripts/test-real-world.mjs",
     "test:weather-zones": "node --experimental-strip-types --test scripts/test-weather-zones.mjs",
@@ -47,7 +50,7 @@
     "audit:grounding": "uv run --locked python pipeline/audit_grounding.py",
     "audit:seams": "uv run --locked python pipeline/audit_seams.py",
     "audit:storefronts": "node --import tsx scripts/city-upgrade/ground-storefronts.ts --check",
-    "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs",
+    "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs scripts/test-guilin-station-underpass.mjs",
     "test:world-edits": "node --import tsx --test scripts/test-world-edits.mjs",
     "test:fixes": "cd pipeline && uv run --locked python fixes.py check && uv run --locked python -m unittest test_fixes",
     "test:portal-streets": "node --import tsx --test scripts/test-portal-streets.mjs",
@@ -157,6 +160,9 @@
     "audit:station-road-grades": "tsx scripts/audit-station-road-grades.ts",
     "verify:fishing:suspend": "node scripts/verify-fishing-suspend.mjs",
     "check:raf": "node scripts/check-raf.mjs && node --test scripts/check-raf-test.mjs",
+    "check:random": "node scripts/check-random.mjs",
+    "verify:replay": "node scripts/verify-replay.mjs",
+    "test:replay": "node --import tsx --test web/src/sim/replay.test.mjs",
     "docs:check": "node scripts/docs-check.mjs"
   },
   "dependencies": {

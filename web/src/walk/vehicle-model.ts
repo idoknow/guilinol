@@ -1559,9 +1559,9 @@ export function createDynamicCar(paint = 0): CarVisualRig {
             state.pos.y + .14,
             state.pos.z + rz * (side * .78) - fz * 1.34,
           )
-          puff.vx = -fx * .4 + (Math.random() - .5) * .6
+          puff.vx = -fx * .4 + (Math.random() - .5) * .6 // rng:visual
           puff.vy = .55 + drift * .55
-          puff.vz = -fz * .4 + (Math.random() - .5) * .6
+          puff.vz = -fz * .4 + (Math.random() - .5) * .6 // rng:visual
           puff.mesh.scale.setScalar(.55 + drift * .35)
           puff.mesh.visible = true
           puff.mat.opacity = Math.min(.52, .22 + drift * .34)

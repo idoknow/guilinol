@@ -173,7 +173,7 @@ function noiseBuffer(ctx: AudioContext, seconds = 2): AudioBuffer {
   // Brown-ish noise: road roar is low and soft, not hiss.
   let last = 0
   for (let i = 0; i < len; i++) {
-    last = (last + 0.035 * (Math.random() * 2 - 1)) / 1.035
+    last = (last + 0.035 * (Math.random() * 2 - 1)) / 1.035 // rng:audio
     data[i] = clamp(last * 3.2, -1, 1)
   }
   return buf
@@ -266,7 +266,7 @@ export function createCarAudioEngine(deps: CarAudioDeps = {}): CarAudioEngine {
 
       const oscs = [saw.o, sawDetune.o, rumble.o, over.o]
       for (const o of oscs) o.start(t)
-      noise.start(t, Math.random())
+      noise.start(t, Math.random()) // rng:audio
       all.push(master, engineGain, engineFilter, noise, tyreFilter, tyreGain, windHp, windLp, windGain)
       counts.voiceBuilds++
       return {
@@ -313,7 +313,7 @@ export function createCarAudioEngine(deps: CarAudioDeps = {}): CarAudioEngine {
       src.connect(bp)
       bp.connect(g)
       g.connect(voices.master)
-      src.start(t, Math.random(), 0.8)
+      src.start(t, Math.random(), 0.8) // rng:audio
       src.onended = () => { try { src.disconnect(); bp.disconnect(); g.disconnect() } catch { /* already */ } }
       counts.brakeHiss++
     } catch { /* ignore */ }

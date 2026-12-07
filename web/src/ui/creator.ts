@@ -847,7 +847,7 @@ export async function createCharacter(
     if (busy) return
     equipStarter = true
     const id = ++roll,
-      r = (n: number) => Math.floor(Math.random() * n)
+      r = (n: number) => Math.floor(Math.random() * n) // rng:ui
     if (!reduced)
       el('[data-random] svg').animate([{rotate: '0deg'}, {rotate: '360deg'}], {
         duration: 420,
@@ -865,7 +865,7 @@ export async function createCharacter(
       hairColor: r(HAIR_COLOR_NAMES.length),
     }
     if (draft.sculpt) rememberFace()
-    target.sculpt = randomSculpt(Math.random)
+    target.sculpt = randomSculpt(Math.random) // rng:ui
     for (const key of ['body', 'skin', 'face', 'brows', 'eyes', 'sculpt', 'hair', 'hairColor'] as const) {
       if (id !== roll) return
       if (key === 'sculpt') setSculpt(target.sculpt)

@@ -203,7 +203,7 @@ export function createTaxiRide(options:TaxiOptions) {
     const foot = player.footPosition, hit = index.nearest(foot.x,foot.z,PICKUP_RANGE)
     if(!hit){set('idle'); toast('附近没有车能到的路'); return false}
     preset = to??options.newcomer?.preset(); ride++; honked = false
-    plate = `桂C·D${String(1000+Math.floor(Math.random()*9000))}`
+    plate = `桂C·D${String(1000+Math.floor(Math.random()*9000))}` // rng:visual
     summon(index.path(hit,foot.x,foot.z,APPROACH,70),APPROACH,foot.y,8)
     set('coming')
     onPath(path!,path!.stop,kerb,a)

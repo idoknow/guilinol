@@ -1,3 +1,4 @@
+import {simRandom} from '../sim/random.ts'
 /**
  * IDOK-649: a two-wheeler hit by the player's car is thrown, lies on the road for a moment, gets up and rides on.
  * No simulation step drives it meanwhile; `stepKnock` runs every frame so the flight is smooth.
@@ -23,7 +24,7 @@ export const DOWN_SECONDS=2.6,UP_SECONDS=1.1
 /** Closing speed (m/s) below which a touch only blocks the car, as before. */
 export const KNOCK_SPEED=3.2
 
-export function startKnock(at:Pose,hit:KnockHit,random:()=>number=Math.random):Knock{
+export function startKnock(at:Pose,hit:KnockHit,random:()=>number=simRandom.stream('crowd')):Knock{
   const speed=Math.hypot(hit.vx,hit.vz),power=Math.min(1,speed/14)
   const ux=speed?hit.vx/speed:0,uz=speed?hit.vz/speed:0
   // Bike and rider part ways a little: one to each side of the car's line.

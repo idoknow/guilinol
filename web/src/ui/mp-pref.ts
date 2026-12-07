@@ -12,11 +12,6 @@ export function mpEnabled() {
 /** 个人（单人）模式：玩法层是 solo 且没开联机。联机也跑在 solo 玩法层上，别只看 getPlayMode()。 */
 export function soloOffline() { return getPlayMode() === 'solo' && !mpEnabled() }
 
-export function mpExplicitlyDisabled() {
-  if (new URLSearchParams(location.search).get('mp') === '1') return false
-  try { return localStorage.getItem(KEY) === '0' } catch { return false }
-}
-
 export function setMpEnabled(on: boolean, rememberOff = false) {
   try {
     if (on) localStorage.setItem(KEY, '1')

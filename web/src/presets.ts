@@ -56,7 +56,7 @@ export function pickSpawn(store:Pick<Storage,'getItem'|'setItem'>=localStorage):
   let last:string|null = null
   try{ last = store.getItem(LAST_SLOT) }catch{ /* private mode: fall back to a plain draw */ }
   const pool = spawnPool.length > 1 ? spawnPool.filter(slot=>slot.id!==last) : spawnPool
-  const slot = pool[Math.floor(Math.random()*pool.length)]
+  const slot = pool[Math.floor(Math.random()*pool.length)] // rng:ui
   try{ store.setItem(LAST_SLOT,slot.id) }catch{ /* not persisted; still a valid frame */ }
   return slot
 }

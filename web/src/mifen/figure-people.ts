@@ -63,7 +63,7 @@ export function instantiateFigure(t: FigureTemplate): FigureInstance {
   const idleClip = clip(figureSpec.clips.idle)
   const walk = walkClip ? mixer.clipAction(walkClip).setLoop(THREE.LoopRepeat, Infinity) : undefined
   const idle = idleClip ? mixer.clipAction(idleClip).setLoop(THREE.LoopRepeat, Infinity) : undefined
-  if (idle) idle.time = Math.random() * idle.getClip().duration
+  if (idle) idle.time = Math.random() * idle.getClip().duration // rng:module
   syncPasserbyActions(walk, idle, 0)
   rig.clearPose()
   holder.updateMatrixWorld(true)
@@ -151,7 +151,7 @@ export function createFigurePool(perAge: number, seed: number) {
     take(age: Age): FigureTemplate | undefined {
       const own = ready.get(age)!
       const list = own.length ? own : ages.map(a => ready.get(a)!).find(l => l.length)
-      return list?.[Math.floor(Math.random() * list.length)]
+      return list?.[Math.floor(Math.random() * list.length)] // rng:module
     },
     dispose() {
       disposed = true
