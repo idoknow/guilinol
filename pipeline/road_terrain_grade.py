@@ -21,7 +21,7 @@ Rule (one rule for the whole city, frozen core included):
 - Only raise, only dry vertices, at most `maxLift` m: a street more than `elevated` m above all the ground within
   `gradeSearch` m is a flyover drawn without structure (`elevated-road-without-structure`), which gets piers and decks
   in IDOK-1171, not an embankment. Under a bridge deck the ground stays `deckClearance` m below the deck surface
-  (1 dm where the deck already rests on the ground, a landing).
+  (`landingClearance` where the deck already rests on the ground, a landing).
 - Streets keep their level: the drawn ground at every street pixel stays at or below `roadCtrl - clearance`, or, where the
   street already lies on the ground (baseLevel = ground), at most `follow` m above that ground. The samples rise
   together in rounds (each the same fraction of its remaining rise, the largest no street pixel refuses, then single
@@ -56,7 +56,7 @@ DRY = -32768
 WALK_KINDS = {0, 1, 4, 5, 6}
 PATH_SECTIONS = (0, 20, 21, 25, 26)
 KEEP_MARGIN = 2  # m around streets drawn at another level
-DEFAULTS = {'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'clearance': 0.01, 'follow': 0.1, 'treeBand': 1.0, 'iterations': 40}
+DEFAULTS = {'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'follow': 0.1, 'treeBand': 1.0, 'iterations': 40}
 
 
 def _bspline_weights(t):
@@ -133,8 +133,11 @@ class Tile:
             u = ((bz - cz) * (xx - cx) + (cx - bx) * (zz - cz)) / det
             v = ((cz - az) * (xx - cx) + (ax - cx) * (zz - cz)) / det
             w = 1 - u - v
-            pad = 0.75 / max(1.0, abs(det) ** 0.5)  # pixels the outline touches count too
-            inside = (u >= -pad) & (v >= -pad) & (w >= -pad)
+            # pixels within 0.75 m of the triangle count too (a barycentric weight times the height over the opposite
+            # edge is the distance from that edge), so long thin ramp strips are never missed
+            heights = [abs(det) / max(np.hypot(px - qx, pz - qz), 1e-9)
+                       for (px, pz), (qx, qz) in (((bx, bz), (cx, cz)), ((cx, cz), (ax, az)), ((ax, az), (bx, bz)))]
+            inside = (u * heights[0] >= -0.75) & (v * heights[1] >= -0.75) & (w * heights[2] >= -0.75)
             y = np.clip(u, 0, 1) * ay + np.clip(v, 0, 1) * by + np.clip(w, 0, 1) * cy
             y /= np.maximum(np.clip(u, 0, 1) + np.clip(v, 0, 1) + np.clip(w, 0, 1), 1e-9)
             window = floor[z0:z1, x0:x1]
@@ -423,15 +426,9 @@ class Grade:
             street = top[nearest[0][row, col], nearest[1][row, col]]
             old = (self.g0.reshape(-1)[gidx[vertices]] * gw[vertices]).sum(1) / 10
             target = np.floor(np.minimum(street, 1e4) * 10 + 1e-6).astype(np.int32)
-            reach = tile.step + 1  # the deck over any triangle at this vertex
-            decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=reach, fill=1e9)
-            if (decks < 1e8).any():  # stay under bridge decks, also a neighbour's (their ends are IDOK-1171's)
-                floor = minimum_filter(decks, size=2 * reach + 1)[reach:reach + SIZE + 1, reach:reach + SIZE + 1]
-                # a span keeps deckClearance under it; where the deck already sits on the old ground (a landing)
-                # the ground may come up to 1 dm under it
-                clear = np.where(floor[vz, vx] - old > self.p['deckClearance'] + 0.5, self.p['deckClearance'], 0.1)
-                under = floor[vz, vx] - clear
-                target = np.minimum(target, np.floor(np.minimum(under, 1e5) * 10).astype(np.int64)).astype(np.int32)
+            floor = self.deck_floor_at(tile)
+            if floor is not None:  # stay under bridge decks, also a neighbour's (their ends are IDOK-1171's)
+                target = np.minimum(target, np.floor(np.minimum(self.under_deck(floor[vz // tile.step, vx // tile.step], old), 1e5) * 10)).astype(np.int32)
             want = target > np.round(old * 10)
             for slot in (0, 1):
                 j, weight = gidx[vertices[want], slot], gw[vertices[want], slot]
@@ -439,6 +436,42 @@ class Grade:
                 np.maximum.at(flat_d, j[ok], np.minimum(target[want][ok], flat_0[j[ok]] + cap))
             lifted_vertices += int(want.sum())
         return lifted_vertices
+
+    def deck_floor_at(self, tile):
+        """Lowest bridge deck surface (m) over any ground triangle at each mesh vertex (stride x stride), or None."""
+        reach = tile.step + 4  # the deck over any triangle at this vertex, and its kerb
+        decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=reach, fill=1e9)
+        if not (decks < 1e8).any():
+            return None
+        return minimum_filter(decks, size=2 * reach + 1)[reach:reach + SIZE + 1:tile.step, reach:reach + SIZE + 1:tile.step]
+
+    def under_deck(self, floor, old):
+        """Highest ground under a deck: a span keeps deckClearance; where the deck already sits on the old ground (a
+        landing) the ground may come up to landingClearance under it."""
+        span = floor - old > self.p['deckClearance'] + 0.5
+        return floor - np.where(span, self.p['deckClearance'], self.p['landingClearance'])
+
+    def _deck_constraints(self):
+        """Every ground mesh vertex under or beside a deck stays under it (the vertex itself, not only its target:
+        a dry edge vertex also rises with the 32 m nodes it is interpolated from)."""
+        from scipy.sparse import csr_matrix
+        out = []
+        for tile in self.tiles.values():
+            floor = self.deck_floor_at(tile)
+            if floor is None:
+                continue
+            vertices = np.flatnonzero(floor.reshape(-1) < 1e8)
+            gidx, gw = self.mesh(tile)
+            cols, weights = gidx[vertices], gw[vertices] / 10
+            if not (self.desired.reshape(-1)[cols[weights > 0]] > self.g0.reshape(-1)[cols[weights > 0]]).any():
+                continue
+            old = (self.g0.reshape(-1)[cols] * weights).sum(1)
+            ceiling = np.maximum(self.under_deck(floor.reshape(-1)[vertices], old), old)
+            used, local = np.unique(cols, return_inverse=True)
+            rows = np.repeat(np.arange(len(vertices)), 2)
+            matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(vertices), len(used)))
+            out.append((used, matrix, ceiling + 1e-6))
+        return out
 
     def _constraints(self):
         """Per street tile: the grid samples its street pixels read, the sparse render matrix (pixels x those
@@ -459,7 +492,7 @@ class Grade:
             rows = np.repeat(np.arange(len(ids)), 6)
             matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(ids), len(used)))
             out.append((used, matrix, ceiling + 1e-6))
-        return out
+        return out + self._deck_constraints()
 
     def settle(self):
         """Raise every sample toward its wanted level without lifting the ground above any street pixel's ceiling,
