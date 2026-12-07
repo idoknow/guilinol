@@ -29,11 +29,11 @@ import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
-import {getActiveSaveSnapshot,openPack,takeFromPack} from '../game/save'
+import {getActiveSaveSnapshot} from '../game/save'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
 import {createSmokePrompt} from '../smoke/prompt'
-import {SmokeSession,brandIndex,DUTY_NO_SMOKING_TOAST} from '../smoke/session'
+import {SmokeSession,brandIndex} from '../smoke/session'
 import {smokeVisual} from '../smoke/visual'
 import {nearestPlayable} from '../../../lib/play-region'
 import {mpEnabled,mpJoining} from '../ui/mp-pref'
@@ -52,7 +52,7 @@ import type {Stream} from '../stream'
 import {walkInput} from '../ui/walk'
 import type {BoatHudState, VehicleRideControlInput} from '../ui/vehicle-controls'
 import {defaultAvatar, type Avatar} from '../../../lib/avatar'
-import {currentAvatar,characterModel,disposeCharacterParts,styleCharacter} from './character'
+import {currentAvatar,characterModel,styleCharacter} from './character'
 import {avatar} from '../look/avatar'
 import {bikeConfig, carConfig, EBIKE_SHARED_MAX_KMH, walkConfig as cfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal, type EbikeUpgradeMods} from './config'
 import {createStaminaController, type StaminaSnapshot} from './stamina'
@@ -72,7 +72,7 @@ import {visitBusSolids} from '../bus/collision'
 import {createCameraRig,placeFirstPersonCamera} from './camera'
 import {isFirstPerson} from './view-mode'
 import {createEbikeGripPose} from './ebike-grip'
-import {hits,bindingLabel,isDutyScopeActive} from '../input/keymap'
+import {bindingLabel,isDutyScopeActive} from '../input/keymap'
 import {touchUi} from '../ui/input-mode'
 import {look} from '../look/config'
 import {env} from '../look/time'
@@ -164,6 +164,11 @@ import {applyPickupBikeAnimation, applyStandUpAnimation, shortestAngle, solveBic
 import type {ActiveShopCamera, CameraPass, CarRollawaySession, CrashSession, DownedBikeEntry, FloorGrid, PassengerSource, PickupSession, SavedStreetPose, StandUpSession} from './walker-types'
 export type {PassengerSource} from './walker-types'
 
+import * as trafficMotion from './traffic-motion'
+import * as smokingHooks from './smoking-hooks'
+import * as appearance from './appearance'
+import type {WalkCtx} from './walker-ctx'
+
 let rapierReady:Promise<void>|undefined
 let avatarReady:Promise<GLTF>|undefined
 
@@ -174,6 +179,54 @@ export function preloadWalk() {
 }
 
 export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canvas:HTMLCanvasElement,manifest:Manifest,stream:Stream,peaks:PeaksGroup,verify:boolean){
+  // IDOK-1128: live getters/setters over this closure for the walker modules split out of this file (walk/walker-ctx.ts).
+  const ctx:WalkCtx={
+    get scene(){return scene},
+    get camera(){return camera},
+    get figure(){return figure},get avatarRig(){return avatarRig},
+    get locomotion(){return locomotion},
+    get trafficCountMesh(){return trafficCountMesh},set trafficCountMesh(v){trafficCountMesh=v},
+    get trafficVisualsMesh(){return trafficVisualsMesh},set trafficVisualsMesh(v){trafficVisualsMesh=v},
+    get trafficTracker(){return trafficTracker},
+    get trafficSamples(){return trafficSamples},
+    get trafficGeomCache(){return trafficGeomCache},
+    get trafficGeomBoxTmp(){return trafficGeomBoxTmp},
+    get trafficMatTmp(){return trafficMatTmp},
+    get readTrafficGeomBounds(){return readTrafficGeomBounds},
+    get active(){return active},
+    get inDeepSwim(){return inDeepSwim},
+    get cigarette(){return cigarette},
+    get updateSmokePrompt(){return updateSmokePrompt},
+    get smokeMeter(){return smokeMeter},
+    get smokeHint(){return smokeHint},
+    get usable(){return usable},
+    get cancelSmoke(){return cancelSmoke},
+    get notifyDutyNoSmoking(){return notifyDutyNoSmoking},
+    get cancelSmokeForDuty(){return cancelSmokeForDuty},
+    get openSmokeShop(){return openSmokeShop},
+    get isPassengerRiding(){return isPassengerRiding},
+    get smokeAction(){return smokeAction},
+    get smoking(){return smoking},set smoking(v){smoking=v},get puffSeq(){return puffSeq},set puffSeq(v){puffSeq=v},get dropSeq(){return dropSeq},set dropSeq(v){dropSeq=v},
+    get outfitController(){return outfitController},set outfitController(v){outfitController=v},
+    get TRAFFIC_VOLUNTEER_OUTFIT(){return TRAFFIC_VOLUNTEER_OUTFIT},
+    get rides(){return rides},
+    get trafficVolunteerActive(){return trafficVolunteerActive},
+    get fittingStage(){return fittingStage},
+    get syncWalkOutfit(){return syncWalkOutfit},
+    get avatarMeshKey(){return avatarMeshKey},
+    get appliedMeshKey(){return appliedMeshKey},set appliedMeshKey(v){appliedMeshKey=v},
+    get appearanceVersion(){return appearanceVersion},set appearanceVersion(v){appearanceVersion=v},
+    get crashSession(){return crashSession},
+    get standUpSession(){return standUpSession},
+    get pickupSession(){return pickupSession},
+    get shopOverlay(){return shopOverlay},set shopOverlay(v){shopOverlay=v},
+    get mountOverlay(){return mountOverlay},
+    get soleOffset(){return soleOffset},
+    get restoreFootLocomotion(){return restoreFootLocomotion},
+    get emote(){return emote},
+    get combat(){return combat},
+    get holdLayer(){return holdLayer},
+  }
   rapierReady ??= initRapierWithMemoryProbe(()=>R.init()).catch(error=>{rapierReady=undefined;throw error})
   avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
   const profile=currentAvatar()??defaultAvatar()
@@ -219,59 +272,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const trafficGeomCache=new Map<number,{hw:number;hl:number;h:number}>()
   const trafficGeomBoxTmp=new THREE.Box3()
   const trafficMatTmp=new THREE.Matrix4()
-  function readTrafficGeomBounds(visuals:THREE.BatchedMesh,slot:number){
-    const geomId=(visuals as unknown as {getGeometryIdAt?:(idx:number)=>number}).getGeometryIdAt?.(slot)
-    if(typeof geomId==='number'&&geomId>=0){
-      const cached=trafficGeomCache.get(geomId)
-      if(cached)return cached
-      const b=(visuals as unknown as {getBoundingBoxAt?:(id:number,target:THREE.Box3)=>THREE.Box3|null}).getBoundingBoxAt?.(geomId,trafficGeomBoxTmp)
-      if(b&&!b.isEmpty()){
-        const dim={
-          hw:Math.max(.28,Math.max(-b.min.x,b.max.x)),
-          hl:Math.max(.45,Math.max(-b.min.z,b.max.z)),
-          h:Math.max(.8,b.max.y),
-        }
-        trafficGeomCache.set(geomId,dim)
-        return dim
-      }
-    }
-    return null
-  }
-  function updateTrafficActorVelocities(){
-    trafficCountMesh ??= scene.getObjectByName('G2 traffic') as THREE.InstancedMesh|undefined
-    trafficVisualsMesh ??= scene.getObjectByName('G2 traffic visuals') as THREE.BatchedMesh|undefined
-    const visuals=trafficVisualsMesh
-    const count=Math.min(320,trafficCountMesh?.count??0)
-    const nowSec=performance.now()*.001
-    if(!visuals||count<=0){trafficTracker.step(trafficSamples,0,nowSec);return}
-    let outCount=0
-    const visibleFn:((idx:number)=>boolean)|undefined=(visuals as unknown as {getVisibleAt?:(idx:number)=>boolean}).getVisibleAt
-    for(let i=0;i<count;i++){
-      if(visibleFn&&!visibleFn.call(visuals,i))continue
-      visuals.getMatrixAt(i,trafficMatTmp)
-      const e=trafficMatTmp.elements
-      const sx=Math.hypot(e[0],e[1],e[2]),sz=Math.hypot(e[8],e[9],e[10])
-      if(sx<0.25||sz<0.25)continue
-      const rLen=Math.hypot(e[0],e[2]),aLen=Math.hypot(e[8],e[10])
-      if(rLen<0.25||aLen<0.25)continue
-      const dim=readTrafficGeomBounds(visuals,i)
-      const avgScale=(sx+sz)*.5
-      if(dim&&dim.hw*sx<.26&&dim.hl*sz<.4)continue
-      let dst=trafficSamples[outCount]
-      if(!dst){dst={x:0,y:0,z:0,rx:1,rz:0,ax:0,az:1,hw:.92,hl:2.1,h:1.6};trafficSamples.push(dst)}
-      dst.x=e[12];dst.y=e[13];dst.z=e[14]
-      dst.rx=e[0]/rLen;dst.rz=e[2]/rLen
-      dst.ax=e[8]/aLen;dst.az=e[10]/aLen
-      dst.hw=(dim?.hw??.92)*sx
-      dst.hl=(dim?.hl??2.1)*sz
-      dst.h=(dim?.h??1.6)*avgScale
-      outCount++
-    }
-    trafficTracker.step(trafficSamples,outCount,nowSec)
-  }
-  function findMovingTrafficHitAt(preX:number,preZ:number,nextX:number,footY:number,nextZ:number,pushX:number,pushZ:number){
-    return trafficTracker.findHit(preX,preZ,nextX,footY,nextZ,pushX,pushZ,cfg.radius,performance.now()*.001)
-  }
+  function readTrafficGeomBounds(visuals:THREE.BatchedMesh,slot:number){return trafficMotion.readTrafficGeomBounds(ctx,visuals,slot)}
+  function updateTrafficActorVelocities(){return trafficMotion.updateTrafficActorVelocities(ctx)}
+  function findMovingTrafficHitAt(preX:number,preZ:number,nextX:number,footY:number,nextZ:number,pushX:number,pushZ:number){return trafficMotion.findMovingTrafficHitAt(ctx,preX,preZ,nextX,footY,nextZ,pushX,pushZ)}
   // IDOK-831: the two listeners below read `active`, so it must be initialized before them.
   // It used to be declared with the animation state `let` group far below (~line 1768); a keypress
   // while the walk was still awaiting its assets then hit `!active` in the temporal dead zone and
@@ -303,84 +306,19 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   if(smokeEnabled()){
     void fetch('/api/smoke').then(r=>r.json()).then(data=>{if(validRules(data))Object.assign(rules,data)}).catch(()=>{})
   }
-  function usable(){return active && !mpJoining() && !combat.f.down && !rides?.bike && !rides?.car && !rides?.boat && !inDeepSwim() && !isModalOrOverlayOpen() && !document.body.dataset.shopOpen && document.body.dataset.photo!=='on'}
-  function cancelSmoke(){showSmokeDiscard(false);cigarette.stop();smokeHint.hidden=true;updateSmokePrompt('');smokeMeter?.hide()}
-  function notifyDutyNoSmoking(){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:DUTY_NO_SMOKING_TOAST,ms:2200}}))}
-  function cancelSmokeForDuty(notify:boolean,dt=0){
-    const wasActive=cigarette.active
-    const wasSmokeSlot=hotbarSlot()==='smoke'
-    if(wasActive){
-      cancelSmoke()
-      smoking?.tick(dt,cigarette.view(),false)
-    }
-    if(wasSmokeSlot)selectSlot('hand')
-    if(notify&&(wasActive||wasSmokeSlot))notifyDutyNoSmoking()
-  }
-  async function openSmokeShop(message?:string){
-    if(!usable()||!smokeEnabled())return
-    if(isDutyScopeActive()){
-      cancelSmokeForDuty(false)
-      notifyDutyNoSmoking()
-      return
-    }
-    if(!shopOverlay){
-      const {mountShopOverlay}=await import('../ui/shop-overlay')
-      if(!usable()||isDutyScopeActive())return
-      shopOverlay??=mountOverlay(mountShopOverlay)
-    }
-    smokeHint.hidden=true
-    updateSmokePrompt('')
-    smokeMeter?.hide()
-    shopOverlay.openSmoke(message)
-  }
+  function usable(){return smokingHooks.usable(ctx)}
+  function cancelSmoke(){return smokingHooks.cancelSmoke(ctx)}
+  function notifyDutyNoSmoking(){return smokingHooks.notifyDutyNoSmoking(ctx)}
+  function cancelSmokeForDuty(notify:boolean,dt=0){return smokingHooks.cancelSmokeForDuty(ctx,notify,dt)}
+  function openSmokeShop(message?:string){return smokingHooks.openSmokeShop(ctx,message)}
   const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool)
-  function chooseSmoke(){
-    if(isPassengerRiding())return
-    if(!usable()||!smokeEnabled())return
-    if(isDutyScopeActive()){
-      cancelSmokeForDuty(false)
-      notifyDutyNoSmoking()
-      return
-    }
-    selectSlot('smoke')
-    if(cigarette.inMouth){
-      smoking?.drop(cigarette.length)
-      dropSeq=(dropSeq+1)%1000
-      cancelSmoke()
-      return
-    }
-    if(cigarette.active)return
-    const pack=getActiveSaveSnapshot().packs[0]
-    if(!cigarette.start(pack?.brand,pack?.remaining,pack?.opened)){
-      void openSmokeShop('没有香烟了，去旁边的香烟铺买')
-      return
-    }
-    smoking??=smokeVisual(scene,figure,camera)
-    window.dispatchEvent(new CustomEvent('glol:smoke-lit',{detail:{brand:pack?.brand}}))
-  }
-  function smokeAction(){
-    if(isDutyScopeActive()){
-      cancelSmokeForDuty(false)
-      notifyDutyNoSmoking()
-      return
-    }
-    if(!usable()||!cigarette.prompt)return
-    const puffs=cigarette.puffs
-    cigarette.act(()=>takeFromPack(cigarette.brand),()=>openPack(cigarette.brand))
-    if(cigarette.puffs!==puffs)puffSeq=(puffSeq+1)%1000
-    smokeHint.hidden=true
-    updateSmokePrompt('')
-  }
+  function chooseSmoke(){return smokingHooks.chooseSmoke(ctx)}
+  function smokeAction(){return smokingHooks.smokeAction(ctx)}
   smokeHint.onclick=smokeAction
   window.addEventListener('smoke:slot',chooseSmoke)
   window.addEventListener('smoke:shop',()=>{void openSmokeShop()})
   window.addEventListener('smoke:cancel',cancelSmoke)
-  window.addEventListener('keydown',event=>{
-    if(smokeHint.hidden||!usable()||isGlobalHotkeyBlocked(event.target)||!hits(event.code,'interact'))return
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    if(!event.repeat)smokeAction()
-  },true)
+  smokingHooks.installSmokeInteractKey(ctx)
   let smoking:ReturnType<typeof smokeVisual>|undefined,puffSeq=0,dropSeq=0
   // Physics setup, styling and the rest of the walker are each long: one task apiece (IDOK-781).
   await nextTask()
@@ -398,47 +336,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let fittingStage: FittingStageHandle | undefined
   let drinksBridge:{getCandidate():DrinksInteractCandidate|null;interact():boolean}|null=null
   let trafficDutyRef:TrafficDutyController|null=null
-  function syncWalkOutfit(w=getGameState().wardrobe){
-    const inFitting=Boolean(fittingStage?.isActive())
-    outfitController.applyEquipped(!inFitting&&trafficVolunteerActive?TRAFFIC_VOLUNTEER_OUTFIT:w.equipped,{
-      ridingEbike:!inFitting&&Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
-      autoHelmetOnRide:w.autoHelmetOnRide,
-    })
-  }
+  function syncWalkOutfit(w=getGameState().wardrobe){return appearance.syncWalkOutfit(ctx,w)}
   const avatarMeshKey=(a:Avatar)=>`${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}|${a.sculpt??''}`
   let appliedMeshKey=avatarMeshKey(profile)
   let appearanceVersion=0
-  window.addEventListener('glol:avatar-change',async()=>{
-    const a=currentAvatar(),version=++appearanceVersion
-    if(!a||!avatarRig.skinnedMesh)return
-    const nextMeshKey=avatarMeshKey(a)
-    // Seamless zero-flicker hot swap when only clothing changed (e.g. wardrobe/shop equip or outfit-only creator edit).
-    if(nextMeshKey===appliedMeshKey){
-      syncWalkOutfit()
-      return
-    }
-    const fresh=await characterModel(a)
-    if(version!==appearanceVersion){disposeCharacterParts(fresh.scene);disposeCharacterParts(fresh.scene.userData.creatorHair);return}
-    const mesh=fresh.scene.getObjectByProperty('isSkinnedMesh',true) as THREE.SkinnedMesh
-    emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset()
-    outfitController.dispose()
-    for(const name of ['creator-body-outline','creator-face','creator-hair','creator-skirt']){
-      const part=figure.getObjectByName(name)
-      if(part){part.removeFromParent();disposeCharacterParts(part)}
-    }
-    avatarRig.skinnedMesh.geometry.dispose();avatarRig.skinnedMesh.geometry=mesh.geometry
-    const oldMaterial=avatarRig.skinnedMesh.material
-    for(const mat of Array.isArray(oldMaterial)?oldMaterial:[oldMaterial])mat.dispose()
-    avatarRig.skinnedMesh.material=mesh.material
-    figure.getObjectByName('CreatorProportions')!.scale.copy(fresh.scene.getObjectByName('CreatorProportions')!.scale)
-    locomotion.setBody(a.body)
-    figure.userData.creatorHair=fresh.scene.userData.creatorHair
-    outfitController=styleCharacter(figure,avatarRig,a)
-    appliedMeshKey=nextMeshKey
-    syncWalkOutfit()
-    if(fittingStage?.isActive())fittingStage.refreshSubject(soleOffset)
-    if(active&&!fittingStage?.isActive()&&!rides?.bike&&!rides?.car&&!rides?.boat&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown)restoreFootLocomotion()
-  })
+  appearance.installAvatarChange(ctx)
   {
     syncWalkOutfit()
   }
