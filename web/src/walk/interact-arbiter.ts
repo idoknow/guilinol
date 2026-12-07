@@ -55,6 +55,8 @@ export interface ShopCandidateSnapshot {
   brandName: string
   displayName: string
   distance: number
+  /** The door works outside the solo layer too (tour mode), like the Wangcheng drinks shop and the cigarette shop. */
+  anyMode?: boolean
 }
 
 export interface ServiceBayCandidateSnapshot {
@@ -137,7 +139,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
           : '下车'
     const softHint =
       (ctx.aboardKind === 'bike' || ctx.aboardKind === 'bicycle' || ctx.aboardKind === 'car') &&
-      (ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
+      (ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
       (ctx.nearShop || ctx.nearServiceBay)
         ? '先按 F 下车再进店'
         : undefined
@@ -224,7 +226,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
-  if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
+  if ((ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
     const dn = ctx.nearShop.displayName
     const label =
       dn.startsWith('取杯') ||
@@ -232,7 +234,8 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       dn.startsWith('应聘') ||
       dn.startsWith('休班') ||
       dn.startsWith('做茶') ||
-      dn.startsWith('继续做茶')
+      dn.startsWith('继续做茶') ||
+      dn.startsWith('买烟')
         ? dn
         : `进店 · ${ctx.nearShop.brandName}`
     return {

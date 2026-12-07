@@ -18,7 +18,7 @@ import type {WalkCtx} from './walker-ctx'
 export function makeShopRings(ctx: WalkCtx) {
   return listShops().map(shop => {
     const mat = new THREE.MeshBasicMaterial({
-      color: shop.kind === 'clothing' ? 0xffc53d : 0x20d6c1,
+      color: shop.kind === 'clothing' ? 0xffc53d : shop.kind === 'smoke' ? 0xe0614a : 0x20d6c1,
       transparent: true,
       opacity: 0.48,
       depthWrite: false,

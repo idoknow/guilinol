@@ -106,6 +106,7 @@ export function* tickWalk(
   ctx.fishMarks?.tick(start.x, start.z, dt, hotbarSlot() === 'fishing', start.y)
   ctx.steles?.tick(start.x, start.z)
   ctx.spotSigns.tick(start.x, start.z)
+  ctx.smokeStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
       ctx.cancelSmokeForDuty(ctx.cigarette.active, dt)
