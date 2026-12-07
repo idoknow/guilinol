@@ -75,7 +75,7 @@ export class CoreCars {
 
   /** Hands a freshly spawned (or inherited) street car to the core. False = keep the legacy driver. */
   adopt(actor: Actor): boolean {
-    if (actor.kind !== 'car' || actor.dutyState || this.bound.has(actor)) return false
+    if (actor.kind !== 'car' || actor.dutyState || actor.remote !== undefined || this.bound.has(actor)) return false
     const laneId = actor.track.sourceLaneId ?? actor.track.id
     const lane = this.sim.net.lanes.get(laneId) as CoreLane | undefined
     if (!lane?.link) return false
@@ -153,15 +153,15 @@ export class CoreCars {
     // Adopt street cars spawned (or inherited from the previous cell) since the last step.
     this.clock += dt
     for (const actor of actors) {
-      if (actor.kind !== 'car' || actor.leaving || this.bound.has(actor)) continue
+      if (actor.kind !== 'car' || actor.leaving || actor.remote !== undefined || this.bound.has(actor)) continue
       if ((this.retryAt.get(actor) ?? 0) > this.clock) continue
       if (!this.adopt(actor)) this.retryAt.set(actor, this.clock + 1)
     }
     const now = simNowMs()
     for (const [actor, core] of this.bound) {
-      if (!live.has(actor) || actor.leaving || actor.dutyState || core.removed) {
+      if (!live.has(actor) || actor.leaving || actor.dutyState || core.removed || actor.remote !== undefined) {
         this.release(actor)
-        if (core.removed && live.has(actor)) actor.leaving = true // deadlock level 3: only ever out of view
+        if (core.removed && live.has(actor) && actor.remote === undefined) actor.leaving = true // deadlock level 3: only ever out of view
         continue
       }
       this.sim.hold(core, Boolean(actor.holdUntil && actor.holdUntil > now))
