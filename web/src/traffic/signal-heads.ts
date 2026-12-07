@@ -135,6 +135,8 @@ const PED_HOUSING = {width: .4, height: .8, depth: .2}
 const PED_LENS = .32
 const PED_BACK = .9
 const PED_SIDE = 2.5
+/** Street surface kind of the carriageway (`world.ts` `buildSurfaceLookup`). */
+const SURFACE_ROAD = 0
 /** Arrow heads sit out along the arm (over the turning lanes), one housing width plus a gap apart. */
 const ARROW_STEP = .62
 const ARROW_LENS = .3
@@ -311,8 +313,16 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
           // people waiting at the other end.
           const dx = to[0] - from[0], dz = to[1] - from[1], length = Math.hypot(dx, dz) || 1
           const ux = dx / length, uz = dz / length
-          const x = from[0] - ux * PED_BACK - uz * PED_SIDE, z = from[1] - uz * PED_BACK + ux * PED_SIDE
-          const post = {x, y: groundNear(x, z, head.placement.y), z, yaw: Math.atan2(dx, dz)}
+          // Either side of the stripes; take the first that is not carriageway (unloaded street: the first).
+          let x = 0, z = 0
+          for (const side of [PED_SIDE, -PED_SIDE]) {
+            x = from[0] - ux * PED_BACK - uz * side
+            z = from[1] - uz * PED_BACK + ux * side
+            const kinds = surfaceAt(x, z)
+            if (!kinds || (kinds.length && !kinds.includes(SURFACE_ROAD))) break
+          }
+          // Pavement height: the junction's pole base (the street lookup gives kinds, not heights).
+          const post = {x, y: head.placement.y, z, yaw: Math.atan2(dx, dz)}
           box(post, 0, (PED_HEAD_Y + .4) / 2, 0, .1, PED_HEAD_Y + .4, .1, POLE_HEX)
           box(post, 0, PED_HEAD_Y, .05 + PED_HOUSING.depth / 2, PED_HOUSING.width, PED_HOUSING.height, PED_HOUSING.depth, HOUSING_HEX)
           pedPosts.add({x, y: post.y, z, yaw: post.yaw, halfWidth: .07, halfLength: .07, height: PED_HEAD_Y + .4})
@@ -377,14 +387,6 @@ export function signalHeads(scene: THREE.Scene, surfaceAt: SurfaceAt) {
       attribute.setUsage(THREE.DynamicDrawUsage)
       mesh.geometry.setAttribute('aCell', attribute)
     }
-  }
-
-  /** Pavement height at a pedestrian post: the surface there closest to the junction's pole base. */
-  function groundNear(x: number, z: number, near: number) {
-    const surfaces = surfaceAt(x, z)
-    let best = near, gap = 2.5
-    for (const y of surfaces ?? []) if (Math.abs(y - near) < gap) { gap = Math.abs(y - near); best = y }
-    return best
   }
 
   /** Writes cell and colour of one glyph quad if they changed. `color` 0–2 = lit red/yellow/green, 3–5 = off. */
