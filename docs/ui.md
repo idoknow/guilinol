@@ -214,7 +214,7 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 
 ## 五大固定 UI 分区与双端兼容规范（GTA V 风格）
 
-> 代码入口：`web/src/ui/hud-zones.css`、`web/src/ui/interaction-menu.ts`、`web/src/ui/pause-menu.ts`、`web/src/ui/hotbar.ts`、`web/src/walk/input-guard.ts`
+> 代码入口：`web/src/ui/hud-zones.css`、`web/src/ui/interaction-menu.ts`、`web/src/ui/pause-menu.ts`、`web/src/ui/hotbar.ts`、`web/src/walk/input-guard.ts`、`web/src/ui/money-hud.ts`
 
 为避免游戏内控件四处散落遮挡 3D 视野，所有常驻与临时 HUD 必须严格落入以下五个固定区域，**相同类型的组件只能放入对应区域**：
 
@@ -239,6 +239,16 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 3. **触屏人体工学布局**：手机端保持左下摇杆、右下拇指操作区、右上小地图的布局（避免拇指遮挡雷达），`[F]` 主交互按钮遵循 `primary-action-place.ts` 自动避让规则；所有触屏可点热区 ≥ `42px`（`--ui-hit`），互动菜单列表行高 ≥ `44px`。
 4. **键帽与提示按端显隐**：`html[data-input-mode="touch"]` 下自动隐藏 `<kbd>` 键盘键帽和键盘底栏提示；`html[data-input-mode="desktop"]` 下自动隐藏虚拟摇杆与触屏专属按钮。
 5. **防穿透与输入冲突守卫**：所有新增浮层/菜单/按钮必须在 `web/src/walk/input-guard.ts` 的 `TOUCH_UI_SELECTOR` 中登记，防止触屏点击穿透到 3D 视角旋转；模态暂停层必须在 `BASE_MODAL_OVERLAY_SELECTOR` 中登记，防止打开期间误触移动或世界热键。
+
+### 右上余额
+
+`web/src/ui/money-hud.ts`（`mountMoneyHud`，由 `web/src/game/solo-layer.ts` 挂载，游览模式没有）在区 2 常驻显示钱包余额：不垫底牌，一行 26px 粗体白字 `¥1,234` 直接压在画面上，`¥` 和数字同一个字体（`--ui-num`）、同一个颜色，1.5px 黑描边 + 软投影保证亮天空下可读。
+
+- 余额读 `getState().money`，每笔 `money:change` 用事件里的 `balance` 刷新。
+- 每笔增减在余额正下方右对齐飘一枚 `+¥n`（绿，`--ui-money-gain`）/ `−¥n`（红，`--ui-money-loss`）签，和余额同字体、同描边，20px，停留 3.2s 后淡出自毁（`DELTA_MS`，CSS 动画，不起帧循环）；最多同时 3 枚，新的在上。同一 `reason`、同方向、相隔 < 600ms 的连续记账合并成一枚签，钓鱼连拉、牌局结算不刷屏。
+- 整块 `pointer-events:none`，不进 `TOUCH_UI_SELECTOR`。触屏布局右上是小地图 dock（68–150px，键位编辑器可挪）：`ResizeObserver` 和 `data-input-mode` 变化时量一次 dock，与余额相叠就写 `--mh-right` 把余额挪到 dock 左侧 10px；桌面 dock 在左下，回到贴右 18px。
+- 和接活牌同一批场景收起（主界面、拍照、商店、街头皮肤、十字街 / 机场 / 米粉室内、奶茶、拼车乘客、公交），清单在 `money-hud.css` 末尾；新增全屏副玩法要藏它时把 body 标记加进去。
+- 验收：`?play=solo&verify` 进城后在控制台 `achievementsDebug.emit({type:'money:change',delta:-12,balance:138,reason:'x',txId:'t'})`（只发事件、不动钱包），右上出现 `−¥12` 并在约 3s 后消失。
 
 ### 大地图兴趣点
 
