@@ -162,7 +162,6 @@ body[data-thumb-hand=left] .walk-ui .btn-getup{right:auto;left:clamp(4px,calc(va
 .walk-ui .btn-getup .getup-ring{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);pointer-events:none;overflow:visible}
 .walk-ui .btn-getup .getup-track{fill:rgba(14,22,20,.88);stroke:rgba(244,239,226,.34);stroke-width:8}
 .walk-ui .btn-getup .getup-fill{fill:none;stroke:var(--ui-warn,#e2b878);stroke-width:8;stroke-linecap:round;transition:stroke-dashoffset .14s cubic-bezier(.2,.9,.3,1.2),stroke .18s}
-.walk-ui .btn-getup .getup-timer{fill:none;stroke:var(--ui-seal-light,#d0694c);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset .08s linear}
 .walk-ui .btn-getup .getup-core{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;
   width:72%;height:72%;border-radius:50%;background:var(--ui-seal,#a9503c);color:var(--ui-paper,#f4efe2);
   box-shadow:inset 0 0 0 1.5px rgba(244,239,226,.52),var(--ui-shadow-1);pointer-events:none;
@@ -173,9 +172,6 @@ body[data-thumb-hand=left] .walk-ui .btn-getup{right:auto;left:clamp(4px,calc(va
 .walk-ui .btn-getup.is-done .getup-core{background:var(--ui-jade-500,#4f7f7a);color:var(--ui-paper);box-shadow:inset 0 0 0 1.5px var(--ui-jade-300)}
 .walk-ui .btn-getup.is-done .getup-fill{stroke:var(--ui-jade-300,#8fc1b5)}
 .walk-ui .btn-getup.is-press .getup-core,.walk-ui .btn-getup:active .getup-core{background:var(--ui-seal-hi,#bd5e48);transform:scale(.90)}
-.walk-ui .btn-getup.is-burst::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2.5px solid var(--ui-paper,#f4efe2);pointer-events:none;animation:getup-burst .30s ease-out forwards}
-@keyframes getup-burst{from{opacity:.95;transform:scale(.92)}to{opacity:0;transform:scale(1.26)}}
-@media (prefers-reduced-motion:reduce){.walk-ui .btn-getup.is-burst::after{animation:none}}
 @media (pointer:coarse) and (not (any-pointer:fine)){
   body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]) .walk-ui :is(.btn-jump,.btn-crouch,.btn-view,.btn-fpv,.btn-hail,.btn-wheelie,.btn-gear-up,.btn-gear-down,.btn-tuck,.btn-smoke,.vc-thumb),
   body:is([data-kd-down="1"],[data-td-knockdown="1"]):not([data-layout-editor="1"]) .cb-controls,

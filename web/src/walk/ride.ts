@@ -652,10 +652,7 @@ export function createBikeControl() {
   }
 
   const knockdown: KnockdownController = createKnockdownState({
-    mashRequired: 5,
-    mashWindowSec: 2.4,
     fallDurationSec: twoWheelCrashFlowConfig.minSlideSec,
-    stunDurationSec: 0.65,
     riseDurationSec: twoWheelCrashFlowConfig.riderRiseSec,
   })
 

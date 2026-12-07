@@ -1803,7 +1803,7 @@ async function run() {
       addStep('N6', '解放桥人行道站立 60 秒正常车流通行零被撞', 'FAIL', err.message, shot60s)
     }
 
-    // S8 & N5: Knockdown >=5 variants, 4 stunned states, 3-stage climb-up (>2.4s revert) & bridge deck flush footY ±0.3m
+    // S8 & N5: Knockdown >=5 variants, one Space press plays the get-up animation & bridge deck flush footY ±0.3m
     try {
       const variantProbe = await page.evaluate(() => {
         const kd = window.viewer.walk.knockdown
@@ -1836,7 +1836,6 @@ async function run() {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
         window.__n5Stop?.()
         const samples = []
-        const breathStates = []
         let rafId = 0
         let running = true
         const rec = () => {
@@ -1845,9 +1844,6 @@ async function run() {
           const snap = window.viewer.walk.knockdown.getSnapshot()
           const [curLx] = window.__worldToJiefangLocal(p.x, p.z)
           const deckY = window.__jiefangDeckWorldYAtLocalX(curLx)
-          if (snap.breathState && breathStates[breathStates.length - 1] !== snap.breathState) {
-            breathStates.push(snap.breathState)
-          }
           samples.push({
             phase: snap.phase,
             foot: +p.foot.toFixed(3),
@@ -1859,7 +1855,6 @@ async function run() {
         }
         rafId = requestAnimationFrame(rec)
         window.__n5Samples = samples
-        window.__n5BreathStates = breathStates
         window.__n5Stop = () => {
           running = false
           cancelAnimationFrame(rafId)
@@ -1869,29 +1864,13 @@ async function run() {
       })
 
       await page.waitForFunction(
-        () => {
-          const p = window.viewer.walk.knockdown.getSnapshot().phase
-          return p === 'stunned' || p === 'mashing'
-        },
-        null,
-        {timeout: 45000, polling: 100},
-      )
-      const shot9a0 = await capture(page, '09a0-knockdown-stunned.png')
-      await page.waitForFunction(
         () => window.viewer.walk.knockdown.getSnapshot().phase === 'mashing',
         null,
         {timeout: 45000, polling: 100},
       )
-      // Stay in mashing slightly so we observe >=2 of the 4 stunned breath states before mashing
-      await page.waitForTimeout(1800)
-      const shot9a = await capture(page, '09a-knockdown-mashing.png')
-
-      // Stage 1: 1 Space press -> recoverySegment 1 (趴撑)
-      await page.keyboard.press('Space')
-      await page.waitForTimeout(180)
-      const stage1 = await page.evaluate(() => ({
+      await page.waitForTimeout(600)
+      const lying = await page.evaluate(() => ({
         snap: window.viewer.walk.knockdown.getSnapshot(),
-        hudSegOn: document.querySelectorAll('.knockdown-hud .kd-seg.kd-on').length,
         hudOverlap: window.__checkVisibleOverlap('.knockdown-hud', [
           '.hotbar',
           '.td-duty-keys-dock',
@@ -1899,50 +1878,14 @@ async function run() {
           '.hint',
         ]),
       }))
-      const shot9b1 = await capture(page, '09b1-knockdown-stage1.png')
+      const shot9a = await capture(page, '09a-knockdown-lying.png')
 
-      // Stage 2: 2 more Space presses (total 3) -> recoverySegment 2 (跪撑)
+      // One Space press -> rising (get-up animation)
       await page.keyboard.press('Space')
-      await page.waitForTimeout(120)
-      await page.keyboard.press('Space')
-      await page.waitForTimeout(180)
-      const stage2 = await page.evaluate(() => ({
-        snap: window.viewer.walk.knockdown.getSnapshot(),
-        hudSegOn: document.querySelectorAll('.knockdown-hud .kd-seg.kd-on').length,
-      }))
-      const shot9b2 = await capture(page, '09b2-knockdown-stage2.png')
-
-      // Wait >2.4s game-sim time without pressing Space -> fallbackCount >= 1 & reverts segment 2 -> 1
-      await page.waitForFunction(
-        () => (window.viewer.walk.knockdown.getSnapshot().fallbackCount ?? 0) >= 1,
-        null,
-        {timeout: 45000, polling: 100},
-      )
       await page.waitForTimeout(150)
-      const afterRevert = await page.evaluate(() => ({
-        snap: window.viewer.walk.knockdown.getSnapshot(),
-        hudSegOn: document.querySelectorAll('.knockdown-hud .kd-seg.kd-on').length,
-      }))
-      const shot9b3 = await capture(page, '09b3-knockdown-revert.png')
+      const rising = await page.evaluate(() => ({snap: window.viewer.walk.knockdown.getSnapshot()}))
+      const shot9b1 = await capture(page, '09b1-knockdown-rising.png')
 
-      // Recover back through stage 3 (单膝, mashCount 4)
-      for (let i = 0; i < 3; i++) {
-        await page.keyboard.press('Space')
-        await page.waitForTimeout(120)
-      }
-      const stage3 = await page.evaluate(() => ({
-        snap: window.viewer.walk.knockdown.getSnapshot(),
-        hudSegOn: document.querySelectorAll('.knockdown-hud .kd-seg.kd-on').length,
-      }))
-      const shot9b4 = await capture(page, '09b4-knockdown-stage3.png')
-
-      // Final mash(es) -> stand up cleanly even if screenshot IPC took >2.4s
-      for (let k = 0; k < 5; k++) {
-        const stillDown = await page.evaluate(() => window.viewer.walk.knockdown.isDown())
-        if (!stillDown) break
-        await page.keyboard.press('Space')
-        await page.waitForTimeout(220)
-      }
       await page.waitForFunction(
         () =>
           !window.viewer.walk.knockdown.isDown() &&
@@ -1963,7 +1906,6 @@ async function run() {
         return {
           isDown: window.viewer.walk.knockdown.isDown(),
           snap: window.viewer.walk.knockdown.getSnapshot(),
-          breathStates: window.__n5BreathStates ?? [],
           sampleCount: samples.length,
           minDelta: +minDelta.toFixed(3),
           maxDelta: +maxDelta.toFixed(3),
@@ -1976,34 +1918,19 @@ async function run() {
 
       const s8Ok =
         variantProbe.distinctCount >= 5 &&
-        after5.breathStates.length >= 2 &&
-        stage1.snap.recoverySegment === 1 &&
-        stage1.hudSegOn === 1 &&
-        stage1.hudOverlap?.hasOverlap === false &&
-        stage2.snap.recoverySegment === 2 &&
-        stage2.hudSegOn === 2 &&
-        (afterRevert.snap.fallbackCount ?? 0) >= 1 &&
-        afterRevert.snap.recoverySegment === 1 &&
-        stage3.snap.recoverySegment === 3 &&
-        stage3.hudSegOn === 3 &&
+        lying.snap.phase === 'mashing' &&
+        lying.hudOverlap?.hasOverlap === false &&
+        (rising.snap.phase === 'rising' || rising.snap.phase === 'idle') &&
         after5.isDown === false
       addStep(
         'S8',
-        '倒地>=5受击动作、地面喘气缓气、3段爬起(>2.4s超时回退)与5次空格起身',
+        '倒地>=5受击动作、按一次空格播爬起动画站起',
         s8Ok ? 'PASS' : 'FAIL',
         JSON.stringify({
           variantProbe,
-          breathStates: after5.breathStates,
-          stage1: {
-            seg: stage1.snap.recoverySegment,
-            hud: stage1.hudSegOn,
-            mash: stage1.snap.mashCount,
-            hudOverlap: stage1.hudOverlap,
-          },
-          stage2: {seg: stage2.snap.recoverySegment, hud: stage2.hudSegOn, mash: stage2.snap.mashCount},
-          afterRevert: {seg: afterRevert.snap.recoverySegment, fb: afterRevert.snap.fallbackCount, mash: afterRevert.snap.mashCount},
-          stage3: {seg: stage3.snap.recoverySegment, hud: stage3.hudSegOn, mash: stage3.snap.mashCount},
-          shots: {shot9a0, shot9a, shot9b1, shot9b2, shot9b3, shot9b4, shot9b},
+          lying: {phase: lying.snap.phase, hudOverlap: lying.hudOverlap},
+          rising: {phase: rising.snap.phase, riseProgress: rising.snap.riseProgress},
+          shots: {shot9a, shot9b1, shot9b},
         }),
         shot9b,
       )
@@ -2017,7 +1944,7 @@ async function run() {
         after5.resetsDelta === 0
       addStep(
         'N5',
-        '解放桥桥中被撞倒→喘气→3段爬起全程贴合桥面不掉桥底（footY 偏差在 ±0.3m 内）',
+        '解放桥桥中被撞倒→按空格爬起全程贴合桥面不掉桥底（footY 偏差在 ±0.3m 内）',
         n5Ok ? 'PASS' : 'FAIL',
         JSON.stringify({midSpot, ...after5}),
         shot9a,
@@ -2030,8 +1957,8 @@ async function run() {
         })
         .catch(() => {})
       const shot9b = await capture(page, '09b-knockdown-recovered.png')
-      addStep('S8', '倒地>=5受击动作、地面喘气缓气、3段爬起(>2.4s超时回退)与5次空格起身', 'FAIL', err.message, shot9b)
-      addStep('N5', '解放桥桥中被撞倒→喘气→3段爬起全程贴合桥面不掉桥底（footY 偏差在 ±0.3m 内）', 'FAIL', err.message, 'captures/duty-3-e2e/09a-knockdown-mashing.png')
+      addStep('S8', '倒地>=5受击动作、按一次空格播爬起动画站起', 'FAIL', err.message, shot9b)
+      addStep('N5', '解放桥桥中被撞倒→按空格爬起全程贴合桥面不掉桥底（footY 偏差在 ±0.3m 内）', 'FAIL', err.message, 'captures/duty-3-e2e/09a-knockdown-lying.png')
     }
 
     // N3: Walk is blocked by railing, then jump (Space) onto railing top and cross over on BOTH shore (-125) and river span (over Li River)

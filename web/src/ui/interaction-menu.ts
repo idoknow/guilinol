@@ -292,7 +292,7 @@ function ensureMounted() {
   root.setAttribute('aria-label', '快捷互动菜单')
   root.innerHTML = `<header class="im-head"><button type="button" class="im-back" hidden>← 返回</button><h2>快捷互动菜单</h2><button type="button" class="im-close" aria-label="关闭">×</button></header>
     <ul class="im-list" role="menu"></ul>
-    <footer class="im-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 确认</span><span><kbd>M</kbd> 关闭</span></footer>`
+    <footer class="im-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择 · <kbd>Enter</kbd> 确认</span><span><kbd>L</kbd> 关闭</span></footer>`
   titleEl = root.querySelector('h2')
   backBtn = root.querySelector<HTMLButtonElement>('.im-back')
   listEl = root.querySelector<HTMLUListElement>('.im-list')
@@ -320,7 +320,7 @@ export function bindInteractionMenu() {
       if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
       if (document.body.hasAttribute('data-home')) return
       if (isInteractionMenuOpen()) {
-        if (event.code === 'KeyM' || event.code === 'Escape') {
+        if (event.code === 'KeyL' || event.code === 'Escape') {
           event.preventDefault()
           event.stopImmediatePropagation()
           closeInteractionMenu()
@@ -363,7 +363,8 @@ export function bindInteractionMenu() {
         }
         return
       }
-      if (event.code === 'KeyM' && !isGlobalHotkeyBlocked(event.target)) {
+      // 骑车、开车、坐船时 L 仍归车灯/船灯，互动菜单只在步行时用 L 打开。
+      if (event.code === 'KeyL' && !document.body.hasAttribute('data-aboard') && !isGlobalHotkeyBlocked(event.target)) {
         event.preventDefault()
         openInteractionMenu()
       }

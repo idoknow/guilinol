@@ -64,12 +64,11 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     +'<button class="btn-gear-down" type="button" aria-label="降挡">-挡</button>'
     +'<button class="btn-tuck" type="button" aria-label="深压弯" aria-pressed="false">压弯</button>'
     +'<button class="btn-hail" type="button" aria-label="查看电动车位置和路线">寻车</button>'
-    +'<button class="btn-getup" type="button" aria-label="连点爬起来">'
+    +'<button class="btn-getup" type="button" aria-label="点一下爬起来">'
     +'<svg class="getup-ring" viewBox="0 0 120 120" aria-hidden="true">'
     +'<circle class="getup-track" cx="60" cy="60" r="50"/>'
     +'<circle class="getup-fill" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>'
-    +'<circle class="getup-timer" cx="60" cy="60" r="56" stroke-dasharray="351.86" stroke-dashoffset="351.86"/>'
-    +'</svg><span class="getup-core"><b class="getup-title">爬起来</b><small class="getup-sub">连点起身</small></span></button>'
+    +'</svg><span class="getup-core"><b class="getup-title">爬起来</b><small class="getup-sub">点一下</small></span></button>'
   document.body.append(panel);panel.hidden=true
   let shown=false
   addEventListener('glol:input-mode',()=>{panel.hidden=!shown||!touchUi()})
@@ -84,7 +83,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const btnFpvTag=btnFpv.querySelector<HTMLElement>('.fpv-tag')!
   const btnGetup=panel.querySelector<HTMLButtonElement>('.btn-getup')!
   const getupFill=btnGetup.querySelector<SVGCircleElement>('.getup-fill')!
-  const getupTimer=btnGetup.querySelector<SVGCircleElement>('.getup-timer')!
   const getupTitle=btnGetup.querySelector<HTMLElement>('.getup-title')!
   const getupSub=btnGetup.querySelector<HTMLElement>('.getup-sub')!
   const btnWheelie=panel.querySelector<HTMLButtonElement>('.btn-wheelie')!
@@ -240,16 +238,9 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     toggleViewMode()
     syncFpv()
   }
-  // IDOK-636：手游摔倒大拇指黄金位「爬起来」连按按钮，实时同步 knockdown 进度环与连击状态
-  const GETUP_C=2*Math.PI*50, GETUP_C2=2*Math.PI*56
-  let getupPressTimer=0, getupBurstTimer=0, getupLastMash=-1, getupLastPhase=''
-  const triggerGetupBurst=()=>{
-    btnGetup.classList.remove('is-burst')
-    void btnGetup.offsetWidth
-    btnGetup.classList.add('is-burst')
-    clearTimeout(getupBurstTimer)
-    getupBurstTimer=window.setTimeout(()=>btnGetup.classList.remove('is-burst'),320)
-  }
+  // IDOK-636：手游摔倒大拇指黄金位「爬起来」按钮，点一下就起身
+  const GETUP_C=2*Math.PI*50
+  let getupPressTimer=0
   btnGetup.onpointerdown=event=>{
     event.preventDefault();event.stopPropagation()
     btnGetup.classList.add('is-press')
@@ -258,34 +249,18 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
   }
   window.addEventListener('walk:knockdown-state',event=>{
-    const snap=(event as CustomEvent<{
-      isDown?:boolean;phase?:string;mashCount?:number;mashRequired?:number;
-      mashProgress?:number;mashWindowSec?:number;mashWindowRemainingSec?:number
-    }>).detail
-    if(!snap||!snap.isDown||snap.phase==='idle'){
-      getupLastMash=-1;getupLastPhase=''
-      return
-    }
+    const snap=(event as CustomEvent<{isDown?:boolean;phase?:string;riseProgress?:number}>).detail
+    if(!snap||!snap.isDown||snap.phase==='idle')return
     const phase=snap.phase??'mashing'
-    const mash=snap.mashCount??0
-    const req=Math.max(1,snap.mashRequired??5)
-    const frac=phase==='rising'?1:Math.max(0,Math.min(1,snap.mashProgress??mash/req))
-    getupFill.style.strokeDashoffset=(GETUP_C*(1-frac)).toFixed(2)
-    const winSec=Math.max(0.01,snap.mashWindowSec??2.4)
-    const timeFrac=phase==='mashing'&&mash>0?Math.max(0,Math.min(1,(snap.mashWindowRemainingSec??0)/winSec)):0
-    getupTimer.style.strokeDashoffset=(GETUP_C2*(1-timeFrac)).toFixed(2)
-    const wait=phase==='falling'||phase==='stunned'
     const done=phase==='rising'
-    btnGetup.classList.toggle('is-wait',wait)
+    getupFill.style.strokeDashoffset=(GETUP_C*(1-(done?Math.max(0,Math.min(1,snap.riseProgress??0)):0))).toFixed(2)
+    btnGetup.classList.toggle('is-wait',phase==='falling')
     btnGetup.classList.toggle('is-done',done)
-    btnGetup.disabled=phase==='falling'||done
+    btnGetup.disabled=phase!=='mashing'
     if(phase==='falling'){getupTitle.textContent='摔倒了';getupSub.textContent='稍候…'}
-    else if(phase==='stunned'){getupTitle.textContent='缓一缓';getupSub.textContent='准备起身'}
-    else if(done){getupTitle.textContent='起身中';getupSub.textContent='站稳了'}
-    else{getupTitle.textContent='爬起来';getupSub.textContent=`连点 ${mash}/${req}`}
-    btnGetup.setAttribute('aria-label',done?'正在起身':`连点爬起来 ${mash}/${req}`)
-    if((phase==='mashing'&&getupLastMash>=0&&mash>getupLastMash)||(getupLastPhase==='mashing'&&done))triggerGetupBurst()
-    getupLastMash=mash;getupLastPhase=phase
+    else if(done){getupTitle.textContent='起身中';getupSub.textContent=''}
+    else{getupTitle.textContent='爬起来';getupSub.textContent='点一下'}
+    btnGetup.setAttribute('aria-label',done?'正在起身':'点一下爬起来')
   })
   btnGearUp.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta+=1}
   btnGearDown.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta-=1}
