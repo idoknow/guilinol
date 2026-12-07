@@ -442,8 +442,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Outermost frame boundary guard: a WebGL context can drop mid-frame before the async
   // webglcontextlost event fires (especially WebKit shaderSource). Discard the frame and
   // reset the render target iff context is lost; otherwise rethrow untouched.
+  // IDOK-989: setPixelRatio resizes the canvas and clears its buffer. Applying it after this frame's draw
+  // presented a blank canvas (black flash), so the adaptive DPR change waits for the next draw instead.
+  let pendingDpr:number|null=null
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
+    if(pendingDpr!==null){const next=pendingDpr;pendingDpr=null;applyDpr(next)}
     try{
       if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
       if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
@@ -717,7 +721,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const frameMainMs=performance.now()-start
     if(adaptiveDprEnabled && frame>=45 && !switching){
       const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr:display.currentDpr,bounds:dprBounds()})
-      if(nextDpr!==null)applyDpr(nextDpr)
+      if(nextDpr!==null)pendingDpr=nextDpr
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:display.currentDpr})
