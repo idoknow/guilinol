@@ -714,6 +714,10 @@ def build(bbox, output, palette, workers=4):
     # IDOK-908: lane heights on each lane's own drawn street, after every step that moves the street.
     from lane_drawn_heights import bake as bake_lane_heights
     print('Lane heights on the drawn street:', bake_lane_heights(output))
+    # IDOK-1161: junctions, lane connectors, stop lines, crosswalks, speed limits and signal programmes
+    # (also world step 0003 for packs built from an older anchor).
+    from traffic_rules import apply as bake_traffic_rules
+    bake_traffic_rules(output)
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')
 
 
