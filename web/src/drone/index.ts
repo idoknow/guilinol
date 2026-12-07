@@ -13,8 +13,10 @@ import {stepAcro, ACRO_CENTER, type Acro} from './acro'
 import {createRc, type RcView} from './rc-ui'
 import {createNav, type NavMark, type NavTarget, type NavView} from './radar'
 import {createRoute, type RouteView} from './route'
-import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
+import {addWear, batteryOf, chargeFleet, clearDamage, damageOf, DAMAGE_INTEGRITY, healthSnapshot, integrityOf, raiseDamage, relocateDamage, resetHealth, setBattery, setCharging, stateOf, CHARGE_SECONDS, type DamageCause} from './health'
 import {campusReturn} from './campus-return'
+import {waterReturn} from './water-return'
+import {nearestFishingShore} from '../fishing/zones'
 import {getState} from '../game/state'
 import {setAirFishPose} from '../game/air-fish'
 import {roster} from '../mp-roster'
@@ -337,8 +339,9 @@ export function droneMode(host:Host, deps:{
     if (damage) {
       closeHangar()
       seekWreck(id)
+      const target = damageOf(id) ?? damage
       // IDOK-613: 「损坏的可以点击导航」—— 和地图上点残骸一样，直接把步行路线设过去。
-      deps.navigateTo?.(damage.x,damage.z,`${drone(id).short} 残骸`)
+      deps.navigateTo?.(target.x,target.z,`${drone(id).short} 残骸`)
       return
     }
     if (rcActive) exitRc()
@@ -415,18 +418,41 @@ export function droneMode(host:Host, deps:{
   // the pilot walks up to it, holds 维修 for 30 s and the fleet gets the aircraft back.
   let wreck:{id:DroneId; pos:THREE.Vector3; mesh:DroneMesh; cause:DamageCause}|null = null
 
+  function shoreProbes(x:number, z:number, extra?:{x:number;z:number}|null) {
+    const prefer:{x:number;z:number}[] = []
+    if (extra && Number.isFinite(extra.x) && Number.isFinite(extra.z)) prefer.push(extra)
+    const walker = host.walker()
+    if (walker?.active) prefer.push({x:walker.position.x,z:walker.position.z})
+    const fishing = nearestFishingShore(x,z)
+    if (fishing?.shore) prefer.push({x:fishing.shore.x,z:fishing.shore.z})
+    return {waterY:deps.waterY,groundAt:deps.groundAt,blockedAt:deps.blockedAt,prefer}
+  }
+
+  function rescueWaterWreck(id:DroneId, extra?:{x:number;z:number}|null) {
+    const damage = damageOf(id)
+    if (!damage) return null
+    const shore = waterReturn(damage.x,damage.z,shoreProbes(damage.x,damage.z,extra))
+    if (!shore) return null
+    relocateDamage(id,shore)
+    return shore
+  }
+
   function crash(cause:DamageCause) {
     if (!flight || !mesh || !placed) return
     const id = placed
     const at = flight.pos.clone()
-    raiseDamage(id,cause,{x:at.x,y:at.y,z:at.z})
+    // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
+    const back = campusReturn(at.x,at.z)
+    // IDOK-1090: 炸进水里走不过去，残骸改到附近可步行岸边，避免沉在水底捡不到。
+    const shore = back ? null : waterReturn(at.x,at.z,shoreProbes(at.x,at.z,flight.home))
+    const spot = shore ?? at
+    raiseDamage(id,cause,{x:spot.x,y:spot.y,z:spot.z})
     // IDOK-643: 成就 —— 炸机/潜水按原因记账（撞击按当前完整度折算损伤）。
     window.dispatchEvent(new CustomEvent('glol:drone-crash',{detail:{cause,damage:cause === '落水' || cause === '淋雨' ? 100 : Math.max(0,100 - integrityOf(id))}}))
     if (rcActive) exitRc()
-    // IDOK-618: 摔进关着门的校园里走不过去，残骸改到校外公共街道上，走近时再重建模型。
-    const back = campusReturn(at.x,at.z)
     const wreckMesh = mesh
-    wreckMesh.root.position.y = deps.groundAt(at.x,at.z) + drone(id).height * .32
+    const restY = (shore ? shore.y : deps.groundAt(spot.x,spot.z)) + drone(id).height * .32
+    wreckMesh.root.position.set(spot.x,restY,spot.z)
     wreckMesh.root.rotation.set(cause === '落水' ? 0 : .35,wreckMesh.root.rotation.y,1.15)
     if (back) disposeDrone(wreckMesh)
     else wreck = {id,pos:wreckMesh.root.position.clone(),mesh:wreckMesh,cause}
@@ -438,10 +464,16 @@ export function droneMode(host:Host, deps:{
     hideHint()
     refreshDock()
     notifySlot()
-    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:back ? `${drone(id).short} 掉进${back.name}，已送到校外路边，在机库点它就能导航过去` : `${drone(id).short} ${cause}损坏，走近它点击维修`,ms:5200}}))
+    const toast = back
+      ? `${drone(id).short} 掉进${back.name}，已送到校外路边，在机库点它就能导航过去`
+      : shore
+        ? `${drone(id).short} ${cause === '落水' ? '落水损坏' : `${cause}落入水中`}，已冲上附近岸边，走近或在机库点它就能导航去修`
+        : `${drone(id).short} ${cause}损坏，走近它点击维修`
+    window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:toast,ms:5200}}))
   }
 
   function seekWreck(id:DroneId, quiet = false) {
+    rescueWaterWreck(id)
     const damage = damageOf(id)
     if (!damage) return
     // IDOK-613: 两台都摔了也能一台一台找 —— 换目标时把上一台的残骸模型收走（损坏记录还在，
@@ -459,14 +491,22 @@ export function droneMode(host:Host, deps:{
         void buildDroneAsync(id).then(built => {
           if (seekingId === id) seekingId = null
           if (wreck) { disposeDrone(built); return }
+          const current = damageOf(id) ?? damage
           host.scene.add(built.root)
-          built.root.position.set(damage.x,deps.groundAt(damage.x,damage.z) + drone(id).height * .32,damage.z)
+          built.root.position.set(current.x,deps.groundAt(current.x,current.z) + drone(id).height * .32,current.z)
           built.root.rotation.set(.35,0,1.15)
-          wreck = {id,pos:built.root.position.clone(),mesh:built,cause:damage.cause}
+          wreck = {id,pos:built.root.position.clone(),mesh:built,cause:current.cause}
           showBeacon(wreck.pos)
         }).catch(error => { if (seekingId === id) seekingId = null; console.warn('drone wreck rebuild',error) })
       }
-    } else showBeacon(wreck.pos)
+    } else {
+      if (Math.hypot(wreck.pos.x - damage.x,wreck.pos.z - damage.z) > 1) {
+        const y = deps.groundAt(damage.x,damage.z) + drone(id).height * .32
+        wreck.pos.set(damage.x,y,damage.z)
+        wreck.mesh.root.position.copy(wreck.pos)
+      }
+      showBeacon(wreck.pos)
+    }
     findHint = `${drone(id).short} 损坏在 ${spotText(damage.x,damage.z)}`
     updateRepairButton()
     if (!quiet) window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`跟着绿色光柱去修 ${drone(id).short}`,ms:3600}}))
@@ -1503,9 +1543,19 @@ export function droneMode(host:Host, deps:{
 
   // --- Frame
   let hangarPaintAt = 0
-  /** IDOK-618: 远处重建的残骸拿不到当地地面高度，走近、碰撞加载好之后再落到地上。 */
+  /** IDOK-618 / IDOK-1090: 远处重建的残骸走近后落到地上；若旧存档残骸仍在水里，顺手冲上最近岸边。 */
   function settleWreck() {
     if (!wreck || !host.walker()?.active) return
+    const shore = rescueWaterWreck(wreck.id)
+    if (shore) {
+      const y = shore.y + drone(wreck.id).height * .32
+      wreck.pos.set(shore.x,y,shore.z)
+      wreck.mesh.root.position.copy(wreck.pos)
+      if (beacon) beacon.position.copy(wreck.pos)
+      if (findHint) findHint = `${drone(wreck.id).short} 损坏在 ${spotText(shore.x,shore.z)}`
+      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`${drone(wreck.id).short} 残骸已冲上附近岸边，走近即可维修`,ms:4200}}))
+      return
+    }
     const y = deps.groundAt(wreck.pos.x,wreck.pos.z) + drone(wreck.id).height * .32
     if (Math.abs(y - wreck.pos.y) < .3) return
     wreck.pos.y = wreck.mesh.root.position.y = y

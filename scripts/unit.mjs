@@ -25,6 +25,7 @@ export const UNIT_TESTS = [
   'scripts/test-telemetry-context-lost.mjs',
   'scripts/test-hold-locks.mjs',
   'scripts/test-overlay-guard.mjs',
+  'web/src/drone/water-return.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
