@@ -137,9 +137,11 @@ export function createBusAnnouncer(): BusAnnouncerController {
         activeAudio = null
         currentClip = null
       }
-      if (!disposed && queue.length > 0) {
+      if (disposed) return
+      // 复合项（`a+b`）的后续段必须无条件接上；队列为空时也不能丢（IDOK-1081：“下一站”后无站名）
+      if (rest.length) queue.unshift(rest.join('+'))
+      if (queue.length > 0) {
         clearGapTimer()
-        if (rest.length) queue.unshift(rest.join('+'))
         gapTimer = setTimeout(() => {
           gapTimer = null
           pumpQueue()
