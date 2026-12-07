@@ -27,6 +27,7 @@ import {ownershipCatalog,ownershipStore} from './ownership.mjs'
 import {loadEconomyCatalog} from './economy-catalog.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
+import {trafficAdmin} from './traffic-admin.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -160,7 +161,7 @@ function economyAdmin(store,stats){
     return json(result)
   }
 }
-const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,mpAdmin:mp.route, perfQuery:adminPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
+const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,trafficAdmin:trafficAdmin(),mpAdmin:mp.route, perfQuery:adminPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
 env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
 env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
 const cheatCaptures=createCheatCaptureService(pool,env,{bucket:env.FEEDBACK,resolvePlace:mp.resolvePlace})

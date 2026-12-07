@@ -13,6 +13,7 @@ import type {Blocker} from './overtake'
 import {interactions} from './interactions'
 import {trafficCadence,trafficStep} from './cadence'
 import {SIGNAL_DRIVER_RANK,citySignalClock,citySignalColor,citySignalState,citySignals} from './signals'
+import {worldNow} from '../global-time'
 import {signalApproaches} from './signal-approach'
 import {parkingBayLines} from './parking-bays'
 import {parkedGrounding,type ParkedCarItem} from './parked-grounding'
@@ -233,7 +234,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const cadence=trafficCadence()
   let stepped=0,npcLag:number|undefined
   const signalDriver=citySignalClock.driver(SIGNAL_DRIVER_RANK.street)
-  const signalProbe={clock:()=>citySignalClock.now,count:()=>citySignals.size,nodes:()=>[...citySignals.nodeIds()],state:(node:number)=>{const state=citySignalState(node,{phase:0,color:'green',remaining:0,cycle:0});return state&&{...state,lanes:citySignals.spec(node)!.phases.map(phase=>phase.lanes)}},color:(node:number,lane:number)=>citySignalColor(node,lane),sim:(node:number,lane:number)=>sim?.getSignalPhase(lane,node)??null,ped:(node:number,dx:number,dz:number)=>sim?.getPedestrianSignalPhase(node,dx,dz)??null}
+  // IDOK-1161: lights are a pure function of world time (server-synced, pinned during a replay) in every mode.
+  citySignalClock.source=()=>worldNow()/1000
+  const signalProbe={clock:()=>citySignalClock.now,count:()=>citySignals.size,nodes:()=>[...citySignals.nodeIds()],state:(node:number)=>{const state=citySignalState(node,{phase:0,color:'green',remaining:0,cycle:0});return state&&{...state,lanes:citySignals.spec(node)!.phases.map(phase=>phase.lanes)}},heads:(node:number,time=citySignalClock.now)=>citySignals.heads(node,time),version:(node:number)=>citySignals.spec(node)?.v??null,color:(node:number,lane:number)=>citySignalColor(node,lane),sim:(node:number,lane:number)=>sim?.getSignalPhase(lane,node)??null,ped:(node:number,dx:number,dz:number)=>sim?.getPedestrianSignalPhase(node,dx,dz)??null}
   if(verify)mesh.userData.signals=signalProbe
   // IDOK-399: a signal head for every approach of the loaded road cell. They read `citySignals`; they never drive the clock.
   const heads=surfaceAt&&signalHeads(scene,surfaceAt)

@@ -21,6 +21,7 @@ export interface Env {
   gfxAdmin?:(request:Request,user:string)=>Promise<Response>
   screenAdmin?:(request:Request,user:string)=>Promise<Response>
   npcAdmin?:(request:Request)=>Promise<Response>
+  trafficAdmin?:(request:Request)=>Promise<Response>
   RT_JOIN_SECRET?: string
   perfQuery?:(path:string,params:URLSearchParams,runner?:(path:string,params:URLSearchParams)=>Promise<Response>)=>Promise<Response>
   clientIp?: string

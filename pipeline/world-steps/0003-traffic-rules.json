@@ -1,0 +1,6 @@
+{
+  "issue": "IDOK-1161",
+  "note": "交规路网数据与信号方案：路口、车道连接、停止线、推断人行横道、限速、按规则表第 2 节生成的相位方案（左转箭头/绿闪/行人灯/绿波/夜间黄闪）。改 pipeline/traffic_rules.py 后重跑本步骤，再跑 node scripts/export-signal-plans.mjs <world> 更新 lib/signal-plans.json。",
+  "script": "pipeline/traffic_rules.py",
+  "args": ["{world}"]
+}

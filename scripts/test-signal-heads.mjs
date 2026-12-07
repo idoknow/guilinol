@@ -219,7 +219,8 @@ test('signal heads mesh: two draw calls, lenses follow the signal source, buffer
   const scene = new THREE.Scene()
   const heads = signalHeads(scene, crossroads)
   assert.equal(scene.children.length, 1)
-  assert.equal(heads.group.children.length, 2, 'poles + lenses: two draw calls for the whole town')
+  assert.equal(heads.group.children.length, 3, 'poles + lenses (+ IDOK-1161 placeholder blocks, hidden without arrows or pedestrian lights)')
+  assert.equal(heads.group.children[2].visible, false, 'no arrows or pedestrian lights here: still two draw calls')
   assert.ok(heads.group.children.every(mesh => mesh.layers.mask === 1 << 3), 'main-detail layer')
   const [poles, lenses] = heads.group.children
   heads.setApproaches(signalApproaches(graph))
@@ -316,8 +317,11 @@ test('world road network: every approach has one phase, keys are unique, landmar
   assert.ok(all.length > approaches.length && approaches.every(approach => !LANDMARK_SIGNAL_GROUPS.has(approach.group)))
   const specs = new Map(world.signals.map(signal => [signal.node, signal]))
   for (const approach of approaches) {
+    // IDOK-1161: the round head shows one phase; dedicated left lanes have their own arrow head and phase.
+    const spec = specs.get(approach.node)
+    const arrow = new Set((spec.heads ?? []).filter(head => head.type === 'left').flatMap(head => head.lanes))
     const phases = new Set()
-    for (const lane of approach.lanes) specs.get(approach.node).phases.forEach((phase, index) => { if (phase.lanes.includes(lane)) phases.add(index) })
+    for (const lane of approach.lanes) if (!arrow.has(lane)) spec.phases.forEach((phase, index) => { if (phase.lanes.includes(lane)) phases.add(index) })
     assert.equal(phases.size, 1, `approach ${approach.key} is served by phases ${[...phases]}: one head cannot show it`)
     assert.ok(approach.path.every(piece => Math.abs(Math.hypot(piece.headingX, piece.headingZ) - 1) < 1e-9))
     assert.ok(Math.abs(approach.reach - approach.path.reduce((sum, piece) => sum + piece.length, 0)) < 1e-9)

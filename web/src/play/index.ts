@@ -413,10 +413,32 @@ export function play(host:Host) {
     blockedAt:(x,y,z)=>host.walker()?.blockedAt?.(x,y,z) ?? false,
     // IDOK-529: 天空面板设的天气就是机上的天气。
     raining:()=>host.clock.weather === 'rain',
+    // IDOK-1090: 已加载分块原始地形高度（未加载返回 NaN，禁止吃玩家站立高度兜底）。
+    loadedGroundAt:(x,z)=>host.stream.groundAt(x,z) ?? NaN,
     // IDOK-529: 落到水面上也算落水（openWater 没有水时返回 null）。
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
+    // IDOK-1090: 真实湿水格高度（覆盖近岸过渡格与桥下河床，同时避免误判高架桥面）。
+    wetWaterAt:(x,z,refY)=>{
+      const walker = host.walker()
+      if(walker?.wetWaterAt) return walker.wetWaterAt(x,z,refY)
+      const tile = host.manifest.chunks.find(t=>x>=t.x&&x<t.x+256&&z>=t.z&&z<t.z+256)
+      const data = tile&&host.stream.loaded.get(tile)
+      if(!tile||!data) return null
+      const at = Math.round((z-tile.z)/4)*65+Math.round((x-tile.x)/4)
+      const rawWater = data.water[at]
+      if(rawWater===-32768||rawWater-data.terrain[at]<=5) return null
+      return rawWater/10
+    },
+    // IDOK-1090: 优先复用步行物理的可站立干地搜索（避开陡堤、空心壳体与封闭校园）。
+    findDryShore:(x,z,exclude)=>host.walker()?.findDryShore?.(x,z,exclude) ?? null,
     // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
     navigateTo:(x,z,name)=>nav.set({x,z,name}),
+    // IDOK-1090: 旧存档水中残骸迁回岸边后，同步刷新当前指向该残骸的步行导航终点。
+    updateNavTarget:(oldX,oldZ,newX,newZ,name)=>{
+      const cur = nav.target
+      if(!cur) return
+      if(Math.hypot(cur.x-oldX,cur.z-oldZ)<2||cur.name===name) nav.set({x:newX,z:newZ,name})
+    },
     // 空中垂钓：飞机水平位置落在钓区水面上空才亮「空中垂钓」。
     fishingAt:(x,z)=>nearestFishingShore(x,z).inZone,
     // 导航盘改成真实地图底图：直接复用小地图那套水系/路网/地标绘制。地图是懒加载的，

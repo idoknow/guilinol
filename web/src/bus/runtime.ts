@@ -18,7 +18,6 @@ import { avatar as avatarSpec } from '../look/avatar.ts'
 import { hits } from '../input/keymap.ts'
 import { isStrictMobileDevice } from '../render-config.ts'
 import { busStops } from '../traffic/bus-stops.ts'
-import { citySignalClock } from '../traffic/signals.ts'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard.ts'
 import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
@@ -710,13 +709,12 @@ export function createCityBusSystem(options: CityBusOptions) {
     lastFleetMs = realMs
     const nowMs = fleetNow()
     const online = authority.online
-    // 联机时红绿灯时钟对齐全服时间：服务端的车按这个钟停红灯，本机看到的灯也必须是同一个颜色
-    if (online && !verify && getPlayMode() !== 'tour') citySignalClock.now = epochSec
     _localPlayers.length = 0
     if (!online && phase === 'idle' && player?.active) _localPlayers.push({ x: player.position.x, z: player.position.z })
     const activeIndex = activeUnit ? activeUnit.index : -1
     authority.step(dt, epochSec, {
-      signalTime: citySignalClock.now,
+      // IDOK-1161：红绿灯时钟就是全服世界时间（所有模式），和服务端车队、街面车流、灯头同一个钟
+      signalTime: epochSec,
       players: _localPlayers,
       // 正在上下车 / 站在开着的前门旁：车多等一会儿（服务端同样按乘客位置包里的阶段等人）
       hold: bus => (bus.index === activeIndex && (phase === 'boarding' || phase === 'alighting')) || boardCandidate?.unit.index === bus.index,
