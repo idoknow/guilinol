@@ -7,6 +7,7 @@ import fixes
 from test_cuizhu_underpass import CuizhuUnderpassTest  # noqa: F401 (discovered by unittest)
 from test_peak_setbacks import PeakSetbacksTest  # noqa: F401 (discovered by unittest)
 from test_qixing_fixes import QixingBridgeLandingsTest  # noqa: F401 (discovered by unittest)
+from test_road_depressions import RoadDepressionsTest  # noqa: F401 (discovered by unittest)
 
 
 def place(**extra):
