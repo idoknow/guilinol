@@ -61,32 +61,32 @@ const UPLOAD_EVERY = .5
 /** Points read per stop: the pole, then the four shelter feet. */
 const POINTS = 5
 
-// Pixel-sampled real Guilin bus shelter & sign palette tuned for bright crisp outdoor brushed stainless
-const STAINLESS_HEX = 0xcad1d8
-const STAINLESS_DARK_HEX = 0x9fa8b1
-const STEEL_HEX = 0x48515a
-const ROOF_HEX = 0xd6dce2
-const SOFFIT_HEX = 0xc2c9d0
-const SKYLIGHT_HEX = 0xe2eaef
-const BLUE_HEX = 0x0a508b
-const PANEL_HEX = 0x222528
-const MULLION_HEX = 0xadb5bd
-const GLASS_HEX = 0x90a8b2
-const SEAT_HEX = 0xbec5cc
+// Realistic weathered Guilin outdoor transit palette (restrained saturation matching misty karst streetscape)
+const STAINLESS_HEX = 0xc2c7cc
+const STAINLESS_DARK_HEX = 0x9aa1a8
+const STEEL_HEX = 0x4c535a
+const ROOF_HEX = 0xcfd4d9
+const SOFFIT_HEX = 0xbcc2c8
+const SKYLIGHT_HEX = 0xd8dfe3
+const BLUE_HEX = 0x2e587a
+const PANEL_HEX = 0x26292c
+const MULLION_HEX = 0xa6adb3
+const GLASS_HEX = 0x8ea0a6
+const SEAT_HEX = 0xb6bcc2
 
-const C_FRIT = '#222528'
-const C_PAPER = '#dae0e6'
-const C_HDR_BG = '#d2dce4'
-const C_HDR_LN = '#4672a6'
-const C_BLUE = '#0a508b'
-const C_RED = '#b62a30'
-const C_RED_EN = '#8a2e34'
-const C_SENIOR = '#9e3036'
-const C_GOLD = '#f8e092'
-const C_GREEN = '#26844e'
-const C_INK = '#1a1e22'
-const C_MUTED = '#4f5861'
-const C_MAGENTA = '#b43856'
+const C_FRIT = '#26292c'
+const C_PAPER = '#d4d9dd'
+const C_HDR_BG = '#ced5da'
+const C_HDR_LN = '#5c7894'
+const C_BLUE = '#2a587e'
+const C_RED = '#9c3e42'
+const C_RED_EN = '#804448'
+const C_SENIOR = '#863e42'
+const C_GOLD = '#e0cc98'
+const C_GREEN = '#3e7656'
+const C_INK = '#22262a'
+const C_MUTED = '#576068'
+const C_MAGENTA = '#924c5e'
 const FONT = '"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif'
 
 // ——— Real Guilin route lookup index (built once at module load, zero per-frame allocation) ———
@@ -538,7 +538,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     shareAtmosphere(shader)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform float uNight;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pow(diffuseColor.rgb, vec3(1.22)) * vec3(0.88, 0.94, 1.0) * smoothstep(0.06, 0.72, uNight) * 0.34;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pow(diffuseColor.rgb, vec3(1.22)) * vec3(0.92, 0.95, 0.98) * smoothstep(0.06, 0.72, uNight) * 0.33;')
   }
   faceMaterial.customProgramCacheKey = () => 'guilinol-bus-stop-lightbox-night'
   const faces = new THREE.Mesh(faceGeometry, faceMaterial)
@@ -745,20 +745,20 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
   }
 
   function paintScenicLightbox(c: Ctx, r: Rect) {
-    const inner = drawFritBox(c, r, 7, '#dce2de')
+    const inner = drawFritBox(c, r, 7, '#d5dbd8')
     const {x, y, w, h} = inner
-    // Layered rice-paper sky & calm Li River bands (toned for crisp daytime print & zero night blow-out)
-    const skyBands = ['#dfe5e1', '#dae1e2', '#d3dde0', '#ccd8dc', '#c6d4d9']
+    // Layered rice-paper sky & calm Li River bands (low-saturation outdoor misty Guilin palette)
+    const skyBands = ['#d8dedb', '#d3dadb', '#cdd6d9', '#c7d2d5', '#c2ced2']
     const skyH = h * .69
     for (let i = 0; i < skyBands.length; i++) {
       c.fillStyle = skyBands[i]
       c.fillRect(x, y + skyH * i / skyBands.length, w, skyH / skyBands.length + 1)
     }
-    c.fillStyle = '#cadde0'; c.fillRect(x, y + skyH, w, h - skyH)
-    c.fillStyle = '#c0d6da'; c.fillRect(x, y + skyH + (h - skyH) * .45, w, (h - skyH) * .55)
+    c.fillStyle = '#c1cfd1'; c.fillRect(x, y + skyH, w, h - skyH)
+    c.fillStyle = '#b9c9cc'; c.fillRect(x, y + skyH + (h - skyH) * .45, w, (h - skyH) * .55)
 
     // Soft warm sun glow behind distant karst peaks
-    c.fillStyle = 'rgba(244, 224, 184, 0.35)'
+    c.fillStyle = 'rgba(228, 214, 188, 0.28)'
     c.beginPath(); c.arc(x + w * .72, y + h * .34, h * .14, 0, Math.PI * 2); c.fill()
 
     // 3 ink-wash Guilin karst ridge layers
@@ -771,19 +771,19 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       c.closePath()
       c.fill()
     }
-    drawKarst([[0, .58], [.10, .44], [.21, .52], [.34, .39], [.48, .53], [.61, .36], [.76, .46], [.89, .38], [1, .54]], '#a9bfc3')
-    drawKarst([[0, .64], [.14, .52], [.28, .61], [.44, .47], [.58, .58], [.73, .45], [.86, .56], [1, .49]], '#76989d')
+    drawKarst([[0, .58], [.10, .44], [.21, .52], [.34, .39], [.48, .53], [.61, .36], [.76, .46], [.89, .38], [1, .54]], '#a5b5b8')
+    drawKarst([[0, .64], [.14, .52], [.28, .61], [.44, .47], [.58, .58], [.73, .45], [.86, .56], [1, .49]], '#7b9296')
     // Foreground Elephant Trunk Hill silhouette on right
-    drawKarst([[.54, .69], [.63, .55], [.72, .48], [.80, .50], [.86, .60], [.93, .54], [1, .69]], '#45666b')
+    drawKarst([[.54, .69], [.63, .55], [.72, .48], [.80, .50], [.86, .60], [.93, .54], [1, .69]], '#4f686c')
     // Water-Moon Cave arch under Elephant Trunk Hill
-    c.fillStyle = '#dce8e7'
+    c.fillStyle = '#d1dbda'
     c.beginPath(); c.arc(x + w * .80, y + skyH, 13, Math.PI, 0); c.fill()
     // Subtle reflection in Li River
-    c.fillStyle = 'rgba(72, 106, 112, 0.25)'
+    c.fillStyle = 'rgba(78, 102, 106, 0.22)'
     c.fillRect(x + w * .58, y + skyH + 3, w * .34, 14)
     c.fillRect(x + w * .64, y + skyH + 20, w * .22, 8)
     // Sun & Moon Twin Pagodas slender silhouettes
-    for (const [pf, ph, pcol] of [[.50, 32, '#ba9752'], [.54, 25, '#8fa0aa']] as const) {
+    for (const [pf, ph, pcol] of [[.50, 32, '#a89264'], [.54, 25, '#8c99a0']] as const) {
       const px = x + w * pf, py = y + skyH
       c.fillStyle = pcol
       for (let t = 0; t < 4; t++) {
@@ -812,20 +812,20 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     c.fillStyle = '#3d434b'; c.fillRect(r.x, r.y, r.w, r.h)
     const inner = drawFritBox(c, {x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - 8}, 6, '#dbe2e8')
     const {x, y, w, h} = inner
-    // Top single-color red LED ticker bar
-    c.fillStyle = '#151a20'; c.fillRect(x, y, w, 34)
-    fitText(c, '欢迎乘坐桂林公交 · 扫码查本站实时到站', x + w / 2, y + 23, 14.5, w - 16, '#e53935')
-    // Cobalt blue citywide smart transit guide header (universal across all shelters, never conflicts with stop routes)
+    // Top single-color red LED ticker bar (muted outdoor LED contrast)
+    c.fillStyle = '#191e23'; c.fillRect(x, y, w, 34)
+    fitText(c, '欢迎乘坐桂林公交 · 扫码查本站实时到站', x + w / 2, y + 23, 14.5, w - 16, '#c44a46')
+    // Transit blue citywide smart transit guide header (universal across all shelters, never conflicts with stop routes)
     c.fillStyle = C_BLUE; c.fillRect(x, y + 38, w, 44)
     drawGuilinEmblem(c, x + 26, y + 60, 14)
-    fitText(c, '桂林城区骨干换乘与智慧出行指南', x + w * .55, y + 57, 16.5, w - 68, '#ffffff')
-    fitText(c, 'GUILIN CITYWIDE TRANSIT GUIDE & LIVE QR', x + w * .55, y + 74, 9.5, w - 68, '#c6e0f6')
+    fitText(c, '桂林城区骨干换乘与智慧出行指南', x + w * .55, y + 57, 16.5, w - 68, '#eaeef2')
+    fitText(c, 'GUILIN CITYWIDE TRANSIT GUIDE & LIVE QR', x + w * .55, y + 74, 9.5, w - 68, '#c2d4e4')
 
     // 4 citywide trunk corridor quick-reference cards (clearly labeled as citywide network, zero stop mismatch)
     const corridors: [string, boolean, string, string, string][] = [
       ['1·100路', false, '南北主轴 · 桂林北站—十字街—桂林站', '南北干线', C_BLUE],
       ['11路', true, '敬老爱老示范线 · 七星公园—万福广场', '双层观光', C_SENIOR],
-      ['2·16路', false, '两江四湖景区环线 · 叠彩山—象山公园', '景区专线', '#26844e'],
+      ['2·16路', false, '两江四湖景区环线 · 叠彩山—象山公园', '景区专线', C_GREEN],
       ['10·91路', false, '东西横轴 · 联达广场—解放桥—电子科大', '东西干线', C_BLUE],
     ]
     const listY = y + 90, rowH = 44, gap = 6
@@ -977,9 +977,9 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       if (routes.length) {
         const badges = routes.slice(0, 4).map(r => r.code.replace('路', '')).join('·') + '路'
         const hasSenior = routes.some(r => r.isSenior)
-        ctx.fillStyle = hasSenior ? C_SENIOR : '#1c6ab0'
+        ctx.fillStyle = hasSenior ? C_SENIOR : '#386992'
         roundRect(ctx, band.x + band.w - 116, band.y + 6, 108, band.h - 12, 4); ctx.fill()
-        fitText(ctx, badges, band.x + band.w - 62, band.y + band.h / 2 + 4.5, 12, 100, hasSenior ? C_GOLD : '#ffffff')
+        fitText(ctx, badges, band.x + band.w - 62, band.y + band.h / 2 + 4.5, 12, 100, hasSenior ? C_GOLD : '#eaeef2')
       }
       textureDirty = true
     }

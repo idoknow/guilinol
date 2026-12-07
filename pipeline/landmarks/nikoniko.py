@@ -26,7 +26,7 @@ import sys
 
 import mapbox_earcut
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont
 import trimesh
 
 
@@ -256,23 +256,23 @@ def build_signs_sheet():
     _draw_centered(draw, (x + 12, y + 54, w - 24, 22), 'GUILIN TRAFFIC POLICE', _font(15, bold=True, sans=True), (214, 228, 244))
 
     x, y, w, h = SIGN_RECTS['bus_shelter_hdr']
-    draw.rectangle((x, y, x + w - 1, y + h - 1), fill=(10, 80, 139))
-    draw.rectangle((x + 3, y + 3, x + w - 4, y + h - 4), outline=(188, 212, 234), width=2)
-    _draw_centered(draw, (x + 8, y + 10, w - 16, 44), '十字街(中心广场)', _font(26, bold=True, sans=True), (248, 250, 252))
-    _draw_centered(draw, (x + 8, y + 56, w - 16, 28), '2 · 10 · 11(敬老) · 91 · 100路', _font(15, bold=True, sans=True), (224, 188, 110))
+    draw.rectangle((x, y, x + w - 1, y + h - 1), fill=(42, 88, 126))
+    draw.rectangle((x + 3, y + 3, x + w - 4, y + h - 4), outline=(186, 202, 216), width=2)
+    _draw_centered(draw, (x + 8, y + 10, w - 16, 44), '十字街(中心广场)', _font(26, bold=True, sans=True), (234, 238, 242))
+    _draw_centered(draw, (x + 8, y + 56, w - 16, 28), '2 · 10 · 11(敬老) · 91 · 100路', _font(15, bold=True, sans=True), (222, 202, 150))
 
-    # 7. Bus stop totems ('十字街' & '阳桥') in modern Guilin red-title / cobalt-blue card style
+    # 7. Bus stop totems ('十字街' & '阳桥') in muted real-world Guilin red-title / transit-blue card style
     def paint_bus_totem(rect_key, station_zh, station_en, routes_a, routes_b):
         rx, ry, rw, rh = SIGN_RECTS[rect_key]
-        draw.rectangle((rx, ry, rx + rw - 1, ry + rh - 1), fill=(242, 244, 245))
-        draw.rectangle((rx + 3, ry + 3, rx + rw - 4, ry + rh - 4), outline=(34, 37, 40), width=4)
-        draw.rectangle((rx + 8, ry + 8, rx + rw - 9, ry + 74), fill=(236, 241, 243), outline=(77, 122, 174), width=2)
-        _draw_centered(draw, (rx + 12, ry + 12, rw - 24, 36), station_zh, _font(28, bold=True, sans=True), (184, 50, 56), stroke_w=1)
-        _draw_centered(draw, (rx + 12, ry + 48, rw - 24, 20), station_en, _font(12, bold=True, sans=True), (142, 52, 57))
-        draw.rectangle((rx + 8, ry + 80, rx + rw - 9, ry + 116), fill=(10, 80, 139))
-        _draw_centered(draw, (rx + 10, ry + 82, rw - 20, 32), routes_a, _font(19, bold=True, sans=True), (246, 248, 250))
-        draw.rectangle((rx + 8, ry + 122, rx + rw - 9, ry + 158), fill=(158, 54, 60))
-        _draw_centered(draw, (rx + 10, ry + 124, rw - 20, 32), routes_b, _font(19, bold=True, sans=True), (224, 188, 110))
+        draw.rectangle((rx, ry, rx + rw - 1, ry + rh - 1), fill=(214, 219, 223))
+        draw.rectangle((rx + 3, ry + 3, rx + rw - 4, ry + rh - 4), outline=(42, 46, 50), width=4)
+        draw.rectangle((rx + 8, ry + 8, rx + rw - 9, ry + 74), fill=(208, 215, 220), outline=(92, 120, 148), width=2)
+        _draw_centered(draw, (rx + 12, ry + 12, rw - 24, 36), station_zh, _font(28, bold=True, sans=True), (156, 62, 66), stroke_w=1)
+        _draw_centered(draw, (rx + 12, ry + 48, rw - 24, 20), station_en, _font(12, bold=True, sans=True), (128, 68, 72))
+        draw.rectangle((rx + 8, ry + 80, rx + rw - 9, ry + 116), fill=(42, 88, 126))
+        _draw_centered(draw, (rx + 10, ry + 82, rw - 20, 32), routes_a, _font(19, bold=True, sans=True), (234, 238, 242))
+        draw.rectangle((rx + 8, ry + 122, rx + rw - 9, ry + 158), fill=(134, 62, 66))
+        _draw_centered(draw, (rx + 10, ry + 124, rw - 20, 32), routes_b, _font(19, bold=True, sans=True), (224, 204, 152))
         _draw_centered(draw, (rx + 10, ry + 162, rw - 20, 22), '服务热线 3860887 · 票价2元', _font(13, bold=True, sans=True), (38, 42, 46))
 
     paint_bus_totem('bus_shizijie', '十字街(中心广场)', 'SHIZIJIE (CENTRAL SQUARE)', '2路  10路  91路  100路', '11路 (敬老爱老专线)')
@@ -378,23 +378,23 @@ def build_bus_signs_sheet():
     sheet = Image.new('RGB', (W, W), (34, 37, 40))
     draw = ImageDraw.Draw(sheet)
 
-    # Pixel-sampled real Guilin bus transit palette tuned for both crisp daytime print & zero-blowout night exposure (1.45x)
-    C_FRIT = (34, 37, 40)        # #222528 tempered-glass black silk-screen border
-    C_PAPER = (218, 224, 230)    # #DAE0E6 soft cool matte print paper (zero night over-exposure)
-    C_HDR_BG = (210, 220, 228)   # #D2DCE4 header pale cyan-white
-    C_HDR_LN = (70, 114, 166)    # #4672A6 thin header blue rule
-    C_BLUE = (10, 80, 139)       # #0A508B Guilin cobalt transit blue
-    C_BLUE_LT = (44, 114, 172)
-    C_RED = (182, 42, 48)        # #B62A30 Guilin vermilion station title & current-stop frame
-    C_RED_EN = (138, 46, 52)     # #8A2E34 muted red English subtitle
-    C_SENIOR = (158, 48, 54)     # #9E3036 Chinese deep red for Route 11 senior-friendly line
-    C_GOLD = (248, 224, 146)     # Bright crisp warm gold for high-contrast Route 11 legibility
-    C_GREEN = (38, 132, 78)      # #26844E Guilin Bus logo emerald ring
-    C_INK = (24, 28, 32)         # #181C20 deep crisp charcoal station text
-    C_MUTED = (78, 86, 94)
-    C_MAGENTA = (180, 56, 86)    # #B43856 transfer pill
-    C_RULE = (176, 184, 194)
-    C_WHITE = (238, 242, 246)
+    # Realistic weathered Guilin outdoor transit palette (restrained saturation matching misty karst streetscape)
+    C_FRIT = (38, 41, 44)        # #26292C tempered-glass ceramic frit border
+    C_PAPER = (212, 217, 221)    # #D4D9DD muted matte print paper under glass
+    C_HDR_BG = (206, 213, 218)   # #CED5DA muted pale cyan-grey header
+    C_HDR_LN = (92, 120, 148)    # #5C7894 restrained municipal blue rule
+    C_BLUE = (42, 88, 126)       # #2A587E realistic weathered Guilin transit blue
+    C_BLUE_LT = (66, 108, 142)
+    C_RED = (156, 62, 66)        # #9C3E42 realistic muted vermilion title & current-stop frame
+    C_RED_EN = (128, 68, 72)     # #804448 subdued red English subtitle
+    C_SENIOR = (134, 62, 66)     # #863E42 calm brick-crimson for Route 11 senior-friendly line
+    C_GOLD = (224, 204, 152)     # #E0CC98 soft matte warm gold Route 11 number
+    C_GREEN = (62, 118, 86)      # #3E7656 natural camphor-tinted transit green
+    C_INK = (32, 36, 40)         # #202428 deep charcoal station text
+    C_MUTED = (84, 92, 98)
+    C_MAGENTA = (146, 76, 94)    # #924C5E muted transfer pill
+    C_RULE = (176, 182, 188)
+    C_WHITE = (232, 235, 238)
 
     # Real Shizijie (Central Square) routes from web/src/bus/routes-data.json
     SZJ_ROUTES = [
@@ -540,8 +540,8 @@ def build_bus_signs_sheet():
         if rt['senior']:
             _draw_centered(draw, (x + 4, y + 1, code_w, hdr_h - 2), rt['code'], f_code, C_GOLD, stroke_w=1, stroke_fill=(96, 20, 24))
         else:
-            # Crisp thin white outline + bright crimson route number on cobalt header (never muddy)
-            _draw_centered(draw, (x + 4, y + 1, code_w, hdr_h - 2), rt['code'], f_code, (250, 74, 68), stroke_w=2, stroke_fill=C_WHITE)
+            # Crisp thin white outline + muted outdoor crimson route number on transit blue header
+            _draw_centered(draw, (x + 4, y + 1, code_w, hdr_h - 2), rt['code'], f_code, (206, 84, 80), stroke_w=2, stroke_fill=C_WHITE)
 
         # Center destination & next stop
         right_w = int(w * (0.31 if compact else 0.27))
@@ -624,7 +624,7 @@ def build_bus_signs_sheet():
     draw.rectangle((six, siy, six + siw - 1, siy + led_h), fill=(21, 26, 32))
     for ly in range(siy + 4, siy + led_h, 4):
         draw.line((six + 2, ly, six + siw - 3, ly), fill=(15, 19, 24), width=1)
-    _draw_centered(draw, (six + 10, siy + 14, siw - 20, 44), '欢迎乘坐桂林公交 · 请有序排队上车', _font(26, bold=True, sans=True), (229, 57, 53))
+    _draw_centered(draw, (six + 10, siy + 14, siw - 20, 44), '欢迎乘坐桂林公交 · 请有序排队上车', _font(26, bold=True, sans=True), (198, 76, 72))
 
     # Cobalt blue smart station header
     shdr_y = siy + led_h + 6
@@ -636,9 +636,9 @@ def build_bus_signs_sheet():
 
     # 5 crisp high-contrast live arrival cards (2/10/11/91/100路)
     live_info = [
-        ('2路', False, '往 琴潭中隐路口', '即将进站', '距本站 1 站 · 约1分钟', (34, 134, 78), 0.72),
+        ('2路', False, '往 琴潭中隐路口', '即将进站', '距本站 1 站 · 约1分钟', (58, 120, 84), 0.72),
         ('10路', False, '往 联达广场', '约 3 分钟', '距本站 2 站 · 解放桥', C_BLUE, 0.50),
-        ('11路', True, '敬老线 · 往十一中学', '约 2 分钟', '距本站 1 站 · 解放桥', (184, 50, 56), 0.68),
+        ('11路', True, '敬老线 · 往十一中学', '约 2 分钟', '距本站 1 站 · 解放桥', (156, 62, 66), 0.68),
         ('91路', False, '往 平桂西路北', '约 5 分钟', '距本站 3 站 · 七星公园', C_BLUE, 0.34),
         ('100路', False, '往 和平村', '约 4 分钟', '距本站 2 站 · 乐群路口', C_BLUE, 0.56),
     ]
@@ -995,7 +995,9 @@ def build_bus_signs_sheet():
     for idx, rt in enumerate(yq_routes):
         draw_route_card(yix, yiy + 120 + idx * 176, yiw, 168, rt, compact=True, current_stop='阳桥')
 
-    return sheet.resize((BUS_SIGN_ATLAS, BUS_SIGN_ATLAS), Image.Resampling.LANCZOS)
+    # Subtle global outdoor desaturation pass (0.86x) so scenic art, map, & signage blend naturally into Guilin daylight
+    out = sheet.resize((BUS_SIGN_ATLAS, BUS_SIGN_ATLAS), Image.Resampling.LANCZOS)
+    return ImageEnhance.Color(out).enhance(0.86)
 
 
 def build_shop_signs_sheet():
@@ -1785,14 +1787,14 @@ def export_landmark(name, build_fn, *, reuse_atlas=False):
         if builder.bus_lightbox_tris:
             mesh = pack_tris(builder.bus_lightbox_tris)
             uv = np.concatenate(builder.bus_lightbox_uv, axis=0).reshape(-1, 2)
-            # Restrained ~5900K cool-white internal backlight tuned for night exposure 1.45 (crisp text, zero blow-out)
+            # Restrained neutral-cool internal backlight tuned for night exposure 1.45 (natural outdoor realism)
             mat_bus_lightbox = trimesh.visual.material.PBRMaterial(
                 name='B_bus_lightbox_lit',
                 baseColorTexture=textures['bus_signs'],
                 emissiveTexture=textures['bus_signs'],
-                emissiveFactor=[0.28, 0.31, 0.34],
-                roughnessFactor=0.16,
-                metallicFactor=0.08,
+                emissiveFactor=[0.27, 0.29, 0.31],
+                roughnessFactor=0.18,
+                metallicFactor=0.06,
                 doubleSided=True,
             )
             mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=mat_bus_lightbox)

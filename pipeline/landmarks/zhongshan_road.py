@@ -190,18 +190,18 @@ def _bus_shelter(m: Builder, x, y0, z, yaw, station_key='bus_shizijie', *, grade
     civic_plaza(m, outline, refine_outer=True)
     paving = [triangle for batch, _ in m.tiled['pave'][paving_start:] for triangle in batch]
 
-    # Real Guilin transit PBR material palette tuned for bright crisp outdoor brushed-stainless read
-    ST_ARGS = ('bus_stainless', 'B_bus_stainless', [208, 214, 220, 255])
-    ST_PBR = dict(roughness=0.32, metallic=0.22)
-    FR_ARGS = ('bus_frame', 'B_bus_frame', [74, 83, 92, 255])
-    FR_PBR = dict(roughness=0.40, metallic=0.18)
-    BL_ARGS = ('bus_blue', 'B_bus_blue', [12, 82, 142, 255])
-    BL_PBR = dict(roughness=0.34, metallic=0.12, emissive=[0.04, 0.08, 0.14])
-    BL_LIT_ARGS = ('bus_blue_lit', 'B_bus_blue_lit', [12, 82, 142, 255])
-    LED_ARGS = ('bus_canopy_led_lit', 'B_bus_canopy_led_lit', [255, 236, 196, 255])
-    LED_PBR = dict(roughness=0.20, metallic=0.0, emissive=[1.0, 0.84, 0.54])
-    SOFFIT_ARGS = ('bus_soffit_lit', 'B_bus_soffit_lit', [216, 220, 224, 255])
-    SOFFIT_PBR = dict(roughness=0.48, metallic=0.10, emissive=[0.18, 0.14, 0.09])
+    # Real Guilin outdoor transit PBR material palette (natural lower-saturation street realism)
+    ST_ARGS = ('bus_stainless', 'B_bus_stainless', [196, 200, 204, 255])
+    ST_PBR = dict(roughness=0.34, metallic=0.22)
+    FR_ARGS = ('bus_frame', 'B_bus_frame', [76, 82, 88, 255])
+    FR_PBR = dict(roughness=0.42, metallic=0.18)
+    BL_ARGS = ('bus_blue', 'B_bus_blue', [46, 88, 122, 255])
+    BL_PBR = dict(roughness=0.38, metallic=0.10, emissive=[0.03, 0.06, 0.09])
+    BL_LIT_ARGS = ('bus_blue_lit', 'B_bus_blue_lit', [46, 88, 122, 255])
+    LED_ARGS = ('bus_canopy_led_lit', 'B_bus_canopy_led_lit', [242, 230, 206, 255])
+    LED_PBR = dict(roughness=0.22, metallic=0.0, emissive=[0.92, 0.80, 0.58])
+    SOFFIT_ARGS = ('bus_soffit_lit', 'B_bus_soffit_lit', [206, 210, 214, 255])
+    SOFFIT_PBR = dict(roughness=0.50, metallic=0.10, emissive=[0.16, 0.13, 0.09])
 
     def pavement(sx, sz):
         east, _, south = m._transform([[sx, 0, sz]])[0]
