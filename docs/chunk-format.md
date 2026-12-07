@@ -2,12 +2,14 @@
 
 > 状态：现行
 > 负责范围：世界发布包的二进制/JSON 格式：manifest、GL04 分块、树木、PK02 山体、开场包、区域地图与远景建筑。
-> 代码入口：`pipeline/world.py`、`pipeline/world_format.py`、`lib/world-format.json`、`web/src/world.ts`、`web/src/world-format.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
-> 最后核对：2026-12-06
+> 代码入口：`pipeline/world.py`、`pipeline/world_format.py`、`lib/world-format.json`、`web/src/world.ts`、`web/src/world-format.ts`、`web/src/peaks.ts`、`web/src/peak-bores.ts`、`web/src/forest.ts`
+> 最后核对：2026-12-07
 
 静态入口 `world/manifest.json`，version = 4，`formatVersion` 见下节。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
 
 可选 `bakedFixes` 为字符串数组，列出已烘焙进本包的世界数据修补名（`pipeline/fixes/<名字>.json`，见[地标和街道生成约定](landmark-pipeline.md)「世界数据修补」），由 `pipeline/fixes.py apply` 追加。客户端里正在退役的运行时补丁看到自己的名字就跳过。
+
+`tunnels` 里 `peakBore: true` 的条目是穿过 PK02 山体的道路隧道（`peak-tunnels` 修补，`pipeline/peak_tunnels.py`，IDOK-1143）：每条为一段直线洞身，`way` 为 OSM 路 id，`segment` 为该路按折点切开后的序号，`portals` 两端 `[x,底板 y,z]`（底板在两个洞口处的步行地形高度（GL04 段 1）之间直线变化；路网里被抬到山顶的中间节点同步降到这条线上），`halfWidth`、`clearance` 为洞身半宽和净高（米），`mouths` 标出哪一端是洞口（折点处相邻两段各伸 0.6 m 互相搭接），`peaks` 为洞身穿过的山体名。洞身总有顶，`approach` 为 0。山体下的“街道”是铺装地面，地形 DEM 在山里会升到 200 多米，所以客户端 `peakBoreGeometry` 自己铺沥青底板（路面碰撞）、砌衬砌和洞门（墙体碰撞），并把洞身投影范围内的地形三角形切掉（剩余部分作 fringe 并入地面碰撞）。客户端 `web/src/peak-bores.ts` 在加载山体时把这些名字的 lod0 三角形在洞身盒子（宽 2×`halfWidth`，底板下 2.5 m 到底板上 `clearance`＋0.45 m）里裁掉，渲染和碰撞都用裁后的结果：PK02 所有程序山体共用一套索引模板，包里没法给单座山开洞。
 
 块条目可选 `hiddenParts` 为升序整数数组：该块建筑段（段 1 的第 0 项）里不绘制、不建碰撞的部件序号，由 `legacy-hidden` 修补（`pipeline/legacy_hidden_parts.py`）写入，用于冻结旧城区块里落在晚建地标内的普通建筑。部件本身保留，序号不变（城建升级覆盖、`buildingColliderRings`、悬空基础都按序号对应）。清单含 `bakedFixes` 的 `legacy-hidden` 时客户端只读这个字段，否则仍用 `web/src/legacy-hidden.json`；旧客户端忽略该字段，结果相同。
 

@@ -608,8 +608,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const spacing=manifest.overview.step,stride=width/spacing+1,start=(tile.z-top)/spacing*stride+(tile.x-left)/spacing
       const colliders:R.Collider[]=[]
       let barrierColliders:R.Collider[]=[]
-      if(data && (data.gallery || data.tunnel || tile.platformAccess?.length)){
-        for(const [mesh,kind] of [[data.groundMesh,'ground'],[data.gallery,'rail'],[data.tunnel?.fringe,'ground'],[data.tunnel?.floor,'road'],[data.tunnel&&'ghost' in data.tunnel?data.tunnel.ghost:undefined,'road'],[data.tunnel?.portal,'rail'],[data.tunnel?.interior,'rail']] as const){
+      if(data && (data.gallery || data.tunnel || data.peakBore?.fringe || tile.platformAccess?.length)){
+        for(const [mesh,kind] of [[data.groundMesh,'ground'],[data.peakBore?.fringe,'ground'],[data.gallery,'rail'],[data.tunnel?.fringe,'ground'],[data.tunnel?.floor,'road'],[data.tunnel&&'ghost' in data.tunnel?data.tunnel.ghost:undefined,'road'],[data.tunnel?.portal,'rail'],[data.tunnel?.interior,'rail']] as const){
           if(!mesh)continue
           const geometry=mesh.geometry,positions=geometry.getAttribute('position');if(!positions.count)continue
           const indices=geometry.index?Array.from(geometry.index.array):Array.from({length:positions.count},(_,index)=>index)
@@ -624,6 +624,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }else{
         const ground=data?fineField(data):field(256/spacing,(col,row)=>overview[start+row*stride+col]/10)
         const coll=addHeightfield(ground,data?'ground':'overview',`ground:${tile.file}`,[tile.x+128,0,tile.z+128],tile)
+        if(coll)colliders.push(coll)
+      }
+      // Road bores through peaks (peak-bores.ts): their asphalt drives as road, lining and stone portal block.
+      if(data?.peakBore)for(const [mesh,kind] of [[data.peakBore.floor,'road'],[data.peakBore.walls,'rail'],[data.peakBore.stone,'rail']] as const){
+        const positions=mesh.geometry.getAttribute('position');if(!positions.count)continue
+        const coll=addTrimesh(weldedIndexed(Float32Array.from(positions.array),Array.from({length:positions.count},(_,index)=>index)),kind,`peakBore:${kind}:${tile.file}`,[tile.x,0,tile.z],tile)
         if(coll)colliders.push(coll)
       }
       const rings=data?.rings??[]

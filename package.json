@@ -56,6 +56,7 @@
     "test:world-edits": "node --import tsx --test scripts/test-world-edits.mjs",
     "test:fixes": "cd pipeline && uv run --locked python fixes.py check && uv run --locked python -m unittest test_fixes",
     "test:portal-streets": "node --import tsx --test scripts/test-portal-streets.mjs",
+    "test:peak-bores": "node --import tsx --test scripts/test-peak-bores.mjs",
     "test:marking-seams": "node --import tsx --test scripts/test-marking-seams.mjs",
     "test:merge-gap": "node --import tsx --test scripts/test-merge-gap.mjs",
     "test:tree-thinning": "node --import tsx --test scripts/test-tree-thinning.mjs",

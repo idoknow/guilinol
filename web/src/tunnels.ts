@@ -5,6 +5,7 @@ import {carve,clip,fan,type Plane,type Point} from './polygon-carve'
 export {carve,fan,type Plane,type Point}
 import * as station from './station-tunnels'
 import {registerPartTunnels} from './world-parts'
+import {isPeakBore} from './peak-bores'
 export type Tunnel=station.Tunnel
 export {floorLevel,nearbyTunnels} from './station-tunnels'
 export type GroundCutout={
@@ -333,7 +334,7 @@ export function treeBlocked(x:number,y:number,z:number){
 
 export function joinPortalRoads(tile:Tile,tunnels:Tunnel[],buffers:Float32Array[]){
   for(const tunnel of tunnels){
-    if(tunnel.nodes)continue
+    if(tunnel.nodes||isPeakBore(tunnel))continue
     const axes=frame(tunnel)
     for(const portal of tunnel.portals){
       if(portal[0]<tile.x-32||portal[0]>tile.x+288||portal[2]<tile.z-32||portal[2]>tile.z+288)continue
@@ -477,7 +478,8 @@ export function tunnelGeometry(
   panels:import('./railways').CrossingPanel[]=[],
   groundCutouts?:GroundCutout[],underpass?:ShizijieUnderpass,
 ){
-  const local=station.nearbyTunnels(tunnels,tile.x,tile.z)
+  // Peak bores draw their own shell (peak-bores.ts peakBoreGeometry): no terrain cut, the street is the floor.
+  const local=station.nearbyTunnels(tunnels,tile.x,tile.z).filter(t=>!isPeakBore(t))
   if(local.some(t=>t.nodes)){
     const mesh=station.tunnelGeometry(tile,ground,local,panels)
     if(mesh)return {...mesh,fringe:undefined}
