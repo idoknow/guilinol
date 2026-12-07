@@ -6,6 +6,12 @@ import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
 import {collisionProfile,readCollisionProfile,updateCollisionBudget} from '../web/src/walk/collision-memory.ts'
 
+// IDOK-1128: walk() 拆到 web/src/walk/ 下多个文件；拆出的代码经 `ctx.` 读写 walk() 的闭包，并按 Biome 格式化。
+// 结构断言读全部 walker 源码，比较前去掉空白、分号、`ctx.` 前缀和 `ctx: WalkCtx` 参数（squashWalk 同样作用于断言片段）。
+const WALK_SOURCES = ['appearance.ts', 'downed-bikes.ts', 'fishing-hooks.ts', 'follow.ts', 'interaction.ts', 'landmark-floor.ts', 'multiplayer.ts', 'ride-rigs.ts', 'rides-loader.ts', 'shop-hooks.ts', 'smoking-hooks.ts', 'spawn.ts', 'tick.ts', 'tick-foot.ts', 'tick-present.ts', 'tick-ride.ts', 'traffic-motion.ts', 'two-wheel-crash.ts', 'walker-api.ts', 'index.ts']
+const squashWalk = s => s.replace(/\b_?ctx: ?WalkCtx,? ?/g, '').replace(/\bctx\./g, '').replace(/[\s;]/g, '')
+const readWalkSources = () => squashWalk(WALK_SOURCES.map(f => readFileSync(new URL(`../web/src/walk/${f}`, import.meta.url), 'utf8')).join('\n'))
+
 test('face budget restores below 70%, and does not cap normal x64',()=>{
   const {faceBudget}=collisionProfile('WOW64')
   let tight=false
@@ -429,16 +435,16 @@ test('real Rapier 0.21 OOM in isolated process: filling linear memory triggers u
   assert.equal(physicsSrc.includes("record('rapierFallbackNoFix'"), false)
   assert.ok(physicsSrc.includes("captureSignal('rapier_fallback_no_fix'"))
   assert.ok(physicsSrc.includes('colliderKind'))
-  const walkIdxSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
-  assert.equal(walkIdxSrc.includes("record('rapierLockFallback'"), false)
-  assert.equal(walkIdxSrc.includes("record('rapierOomBurst'"), false)
-  assert.ok(walkIdxSrc.includes("captureSignal('rapier_lock_fallback'"))
-  assert.ok(walkIdxSrc.includes("captureSignal('rapier_oom_burst'"))
-  assert.ok(walkIdxSrc.includes('if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}'))
-  assert.ok(walkIdxSrc.includes('function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;'))
-  assert.ok(walkIdxSrc.includes('waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:'))
-  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)'))
-  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)'))
+  const walkIdxSrc = readWalkSources()
+  assert.equal(walkIdxSrc.includes(squashWalk("record('rapierLockFallback'")), false)
+  assert.equal(walkIdxSrc.includes(squashWalk("record('rapierOomBurst'")), false)
+  assert.ok(walkIdxSrc.includes(squashWalk("captureSignal('rapier_lock_fallback'")))
+  assert.ok(walkIdxSrc.includes(squashWalk("captureSignal('rapier_oom_burst'")))
+  assert.ok(walkIdxSrc.includes(squashWalk('if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}')))
+  assert.ok(walkIdxSrc.includes(squashWalk('function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;')))
+  assert.ok(walkIdxSrc.includes(squashWalk('waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:')))
+  assert.ok(walkIdxSrc.includes(squashWalk('sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)')))
+  assert.ok(walkIdxSrc.includes(squashWalk('sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)')))
 })
 
 test('locked createPhysics world makes zero WASM world/body calls across all hot-path read queries', () => {
@@ -682,20 +688,20 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
   assert.ok(out.includes('IDOK716_OK'), `unexpected subprocess output: ${out}`)
 
   // The walk tick and every per-frame query outside it go through the guard.
-  const walkSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
+  const walkSrc = readWalkSources()
   // #865 把 tick 改成「逐块产出 + 逐块 safeStep」，这条结构性断言没跟着改，main 上一直是红的；按当前形状重写，判据不变（tick 仍经 guardTrap 包住）。
-  assert.ok(walkSrc.includes("function tick(dt:number,steps?:number,alpha=0){sim.guardTrap('walk:tick',()=>{"))
-  assert.ok(walkSrc.includes("if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)"))
-  for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(`sim.guardTrap('${ctx}'`), ctx)
-  for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(`guarded('${ctx}'`), ctx)
-  for (const stop of ['      sim.sync(target.x,target.z)\n      // sync() may itself lock', '      sim.sync(x,z)\n      if(sim.locked)return false', "sim.sync(point.x,point.z);if(sim.locked)return;place(", "if(!sim.safeStep('settle:lift')&&sim.locked)return false", "if(!sim.safeStep('settle:land')&&sim.locked)return false", "if(!sim.safeStep('clampPosition')&&sim.locked)return", "if(!sim.safeStep('drone:carry')&&sim.locked)return"]) assert.ok(walkSrc.includes(stop), stop)
-  assert.ok(walkSrc.includes('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}'))
+  assert.ok(walkSrc.includes(squashWalk("function tick(dt:number,steps?:number,alpha=0){sim.guardTrap('walk:tick',()=>{")))
+  assert.ok(walkSrc.includes(squashWalk("if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)")))
+  for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(squashWalk(`sim.guardTrap('${ctx}'`), ctx))
+  for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(squashWalk(`guarded('${ctx}'`), ctx))
+  for (const stop of ['      sim.sync(target.x,target.z)\n      // sync() may itself lock', '      sim.sync(x,z)\n      if(sim.locked)return false', "sim.sync(point.x,point.z);if(sim.locked)return;place(", "if(!sim.safeStep('settle:lift')&&sim.locked)return false", "if(!sim.safeStep('settle:land')&&sim.locked)return false", "if(!sim.safeStep('clampPosition')&&sim.locked)return", "if(!sim.safeStep('drone:carry')&&sim.locked)return"]) assert.ok(walkSrc.includes(squashWalk(stop)), stop)
+  assert.ok(walkSrc.includes(squashWalk('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}')))
   // IDOK-848: 联机 setback 回调（帧循环之外的唯一刚体写入口）在锁死时必须整段早退，不能只挑几行加 if。
   // 回调是 walk() 里的内联闭包（关掉 50+ 个局部状态），node 侧没法直接调用，所以这里按结构断言：
   // 守卫必须在第一处刚体写入之前，且段内不能出现「逐行 if(!sim.locked)」这种只保护一半的写法。
   {
-    const from = walkSrc.indexOf('IDOK-848: 联机 setback 也可能在物理 World 锁死期间到达')
-    const to = walkSrc.indexOf('},captureContext', from)
+    const from = walkSrc.indexOf(squashWalk('IDOK-848: 联机 setback 也可能在物理 World 锁死期间到达'))
+    const to = walkSrc.indexOf(squashWalk('},captureContext'), from)
     assert.ok(from > 0 && to > from, 'IDOK-848 setback callback block not found')
     const setbackSrc = walkSrc.slice(from, to)
     const guardAt = setbackSrc.indexOf('if(sim.locked)return')
@@ -714,7 +720,7 @@ test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything
     }
     assert.equal(syncs, 3, 'setback callback keeps its three sim.sync() calls (boat / car-bike / foot)')
     // safeStep 当场锁死时不能继续写 safe。
-    const footAt = setbackSrc.indexOf('const footY=y-combat.drop')
+    const footAt = setbackSrc.indexOf(squashWalk('const footY=y-combat.drop'))
     const stepGuard = setbackSrc.indexOf("if(!sim.safeStep('mp:setback')&&sim.locked)return")
     assert.ok(footAt > 0 && stepGuard > footAt, 'foot branch must check the lock right after sim.safeStep(mp:setback)')
     assert.ok(setbackSrc.indexOf('safe.set(', stepGuard) > stepGuard, 'mp:setback lock check must precede the foot branch safe.set()')

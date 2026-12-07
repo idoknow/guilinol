@@ -1723,13 +1723,13 @@ test('d39 & d41 regressions: keyboard Q/E triggers 3D duty gestures & releaseVio
   setLeaderboardStorageForTest(store)
 
   // 1) d41: story.open() modifies camera.fov before next follow() frame; walk/index.ts must keep pre-story FOV and never overwrite restored 55 deg
-  const walkSrc = readFileSync('web/src/walk/index.ts', 'utf8')
+  const squashWalk = s => s.replace(/\b_?ctx: ?WalkCtx,? ?/g, '').replace(/\bctx\./g, '').replace(/[\s;]/g, ''), walkSrc = squashWalk(['appearance.ts', 'downed-bikes.ts', 'fishing-hooks.ts', 'follow.ts', 'interaction.ts', 'landmark-floor.ts', 'multiplayer.ts', 'ride-rigs.ts', 'rides-loader.ts', 'shop-hooks.ts', 'smoking-hooks.ts', 'spawn.ts', 'tick.ts', 'tick-foot.ts', 'tick-present.ts', 'tick-ride.ts', 'traffic-motion.ts', 'two-wheel-crash.ts', 'walker-api.ts', 'index.ts'].map(f => readFileSync(`web/src/walk/${f}`, 'utf8')).join('\n')) // IDOK-1128: walk() 拆到 web/src/walk/ 下多个文件（index.ts 放最后，先命中拆出的实现而不是转发函数）；拆出的代码经 `ctx.` 读写闭包并按 Biome 格式化，比较前去掉空白、分号和 `ctx.`。
   assert.equal(
     /if\(externalCam\)\{\s*if\(!wasCameraExternal\)savedExternalFov=camera\.fov/.test(walkSrc),
     false,
     'walk/index.ts must not sample already-narrowed story FOV inside if(externalCam)',
   )
-  assert.equal(walkSrc.includes('lastFollowFov=camera.fov'), true, 'walk/index.ts must track lastFollowFov during normal follow frames')
+  assert.equal(walkSrc.includes(squashWalk('lastFollowFov=camera.fov')), true, 'walk/index.ts must track lastFollowFov during normal follow frames')
   assert.equal(walkSrc.includes('dutyFlagHoldMode'), true, 'walk/index.ts must preserve active duty flagMode against syncFromEmoteId(0)')
 
   const cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.08, 2000)
