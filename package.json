@@ -101,6 +101,7 @@
     "sim:ped-world": "node scripts/sim-ped-world.mjs",
     "test:traffic-services": "node scripts/test-traffic-services.mjs",
     "sim:bus-fleet": "node scripts/sim-bus-fleet.mjs",
+    "build:bus-net": "node scripts/build-bus-network.mjs",
     "verify:core-cars": "tsx scripts/verify-core-cars.mjs",
     "verify:core-peds": "tsx scripts/verify-core-peds.mjs",
     "verify:rt-cars": "tsx scripts/verify-rt-cars.mjs",
