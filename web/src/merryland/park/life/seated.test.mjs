@@ -214,8 +214,8 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
 test('坐姿项目表：逐个核过的座位项目在表里；V2-RIDEPAX 步行游览进表；共用状态的项目不在表里', () => {
   // west.journey：V2-A 线起座位回调 NPC 分支只给活座位、不碰发车计时，进表
   for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl', 'west.journey']) assert.ok(SEATED_RIDES.has(id), id)
-  for (const id of ['dream.castle', 'dream.water', 'mantuoluo.yuelao']) assert.ok(SEATED_RIDES.has(id) && WALK_RIDES.has(id) && TOUR_RIDES.has(id), id)
-  const HIDDEN = ['west.castle', 'mantuoluo.fuman', 'pacific.bungee', 'europe.venice']
+  for (const id of ['dream.castle', 'dream.water', 'mantuoluo.yuelao', 'mantuoluo.fuman']) assert.ok(SEATED_RIDES.has(id) && WALK_RIDES.has(id) && TOUR_RIDES.has(id), id)
+  const HIDDEN = ['west.castle', 'pacific.bungee', 'europe.venice']
   for (const id of HIDDEN) assert.ok(!SEATED_RIDES.has(id), id)
   // 步行项目画走姿：熊猫登廊
   assert.ok(SEATED_RIDES.has('europe.panda') && WALK_RIDES.has('europe.panda'))

@@ -32,11 +32,14 @@ const water = await import('../rides/dream.water/seat.ts')
 const yuelao = await import('../rides/mantuoluo.yuelao/seat.ts')
 const { rideDuration } = await import('../play/ride-flow.ts')
 
+const fuman = await import('../rides/mantuoluo.fuman/seat.ts')
+
 // standY：NPC 站姿眼位不低于局部地面 + 1.6（水世界落水后镜头蹲在水里，人照站在池岸面），只比 x / z、y 只许抬高
 const RIDEPAX = [
   { id: 'dream.castle', make: () => castleSeat(new THREE.Matrix4()), capacity: CAPACITY, duration: DURATION, walk: true },
   { id: 'dream.water', make: () => water.waterSeat(new THREE.Matrix4(), false), capacity: water.WATER_CAPACITY, duration: water.RIDE_SECONDS, walk: true, standY: true },
   { id: 'mantuoluo.yuelao', make: () => yuelao.tourSeat, capacity: yuelao.CAPACITY, duration: rideDuration(45), walk: true },
+  { id: 'mantuoluo.fuman', make: () => fuman.tourSeat, capacity: fuman.CAPACITY, duration: rideDuration(60), walk: true },
 ]
 
 const near = (a, b, msg, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${msg}: ${a} ≠ ${b}`)
