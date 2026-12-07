@@ -1,5 +1,6 @@
 import {type Env,Problem,invalid,now,sessionAccount,sessionHash,unauthorized} from './auth'
 import {AVATAR_KEY,hydrateServerAvatar} from './avatar'
+import {openingBalance} from './economy'
 import {SAVE_MAX_BYTES,SAVE_SCHEMA_VERSION,checkSaveV2,isGameSave,migrateSave} from './save-schema'
 
 async function readSave(request:Request) {
@@ -42,7 +43,9 @@ export async function cloudSave(request:Request,env:Env) {
     if(save)return reply({save,revision:row!.revision})
     invalid()
   }
-  if(wallet)next.money=wallet.balance
+  // 经济服务没启用（库没迁移、启动初期）时也不收客户端报的余额：沿用库里存档的钱，没有存档按起始资金（IDOK-1147）。
+  // 这期间的收支留在客户端账本里，服务端启用后照常结算。
+  next.money=wallet?wallet.balance:openingBalance(current)
   // 新出现的服装、车辆、改装要有已入账的购买；原有的保留（IDOK-934，server/ownership.mjs）。
   if(wallet&&env.ownership)next=(await env.ownership(user.id,current,next)).save
   delete next[AVATAR_KEY]

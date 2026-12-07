@@ -1,6 +1,11 @@
+import {REWARD_RULES} from '../../../../lib/economy'
+
 export const STAFF_SHIFT_REF_ID = 'mixue_staff_shift'
 export const STAFF_MIN_CRAFT_SEC = 3.5
-export const STAFF_SHIFT_PAY_CAP_YUAN = 180
+/** 每班工钱封顶，与服务端 `REWARD_RULES['mission_errand:mixue_staff_shift'].maxPerTx` 一致。 */
+export const STAFF_SHIFT_PAY_CAP_YUAN = REWARD_RULES[`mission_errand:${STAFF_SHIFT_REF_ID}`].maxPerTx
+/** 两次结工钱至少隔多久，与服务端同一规则的 `minGapMs` 一致：结完一班先休班这么久才能再应聘（IDOK-1147）。 */
+export const STAFF_SETTLE_GAP_MS = REWARD_RULES[`mission_errand:${STAFF_SHIFT_REF_ID}`].minGapMs ?? 60_000
 export const STAFF_CAP_COOLDOWN_MS = 10 * 60 * 1000
 export const STAFF_IDLE_SETTLE_SEC = 60
 export const STAFF_PENDING_STORAGE_KEY = 'glol.drinksStaff.pendingShift.v1'
@@ -241,9 +246,9 @@ export function settleStaffShiftToWallet(
   })
   if (res.ok) {
     savePendingShiftToStorage(null, opts?.storage)
-    if (opts?.hitCap) {
-      writeCapCooldownUntilMs((opts.nowMs ?? Date.now()) + STAFF_CAP_COOLDOWN_MS, opts.storage)
-    }
+    const now = opts?.nowMs ?? Date.now()
+    const until = Math.max(readCapCooldownUntilMs(opts?.storage), now + (opts?.hitCap ? STAFF_CAP_COOLDOWN_MS : STAFF_SETTLE_GAP_MS))
+    writeCapCooldownUntilMs(until, opts?.storage)
   }
   return {
     ok: res.ok,

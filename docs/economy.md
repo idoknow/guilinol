@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
-> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`
-> 最后核对：2026-12-06
+> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`server/economy-catalog.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`、`scripts/test-economy-authority.mjs`
+> 最后核对：2026-12-07
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
 
@@ -52,14 +52,17 @@ sequenceDiagram
 | `delta` | 整数，元 | 正数入账、负数扣款，不能为 0 |
 | `refId` | string | `来源:引用`，如 `mission_delivery:noodle-01`、`fishing:sale`、`outfit_item:hat-01` |
 | `at` | 整数，毫秒 | 客户端记账时间，允许比服务端早 7 天、晚 5 分钟 |
-| `evidence` | `{startedAt, finishedAt}`，毫秒 | 任务奖励必填 |
+| `evidence` | `{startedAt, finishedAt}`，毫秒；`ids`：成就 id 列表 | 任务奖励必填；成就奖励带这一笔领的成就 id（1–200 个） |
 
 服务端专用种类：`opening`（期初余额）、`adjust`（管理员调整）、`reversal`（冲正）。历史流水里还有 `guest_merge`（游客合并，IDOK-1117 已删除，已有记录保留不回滚，后台照常显示），新流水不再产生。
 
 ### 裁定规则（`judgeTx`）
 
 - **扣款**（`purchase` / `service` / `fine`）：`delta` 必须为负。余额不够时，罚款扣到 0，购买和服务拒绝（`INSUFFICIENT_FUNDS`）。
-- **退款**（`refund`）：不能超过同一 `refId` 已扣、未退的金额（`NO_PURCHASE` / `OVER_TX_CAP`）。
+- **购买核价**：`outfit_item` / `outfit_preset` / `ebike_model` / `ebike_upgrade` / `ebike_visual` / `title` 按商品目录（`server/economy-catalog.mjs` 读 `web/src/game/catalog.ts`、`web/src/achievements/titles.ts`）查价：付得比目录价少拒绝（`PRICE_MISMATCH`），目录里没有的商品拒绝（`UNKNOWN_ITEM`），多付照实际扣。香烟、饮品、渔具、牌局、服务类不核价（价格在运行时决定或不产生物品），只核余额。
+- **退款**（`refund`）：客户端只能退饮品（`drink:`，`CLIENT_REFUND_SOURCES`），其它来源一律 `NO_PURCHASE`；金额不能超过同一 `refId` 已扣、未退的金额（`OVER_TX_CAP`）。服务端退款（直升机未登机）直接记账。
+- **调试造钱**：`cards:debug`、`achievement:verify_fund` 等（`isDebugRef`）线上一律拒收，只有本地验收服务端开 `GLOL_ECONOMY_DEBUG=1` 才放行。
+- **实际入账为 0**（罚款时余额已为 0、余额已到上限）也记一行流水，占住幂等键，重交按 `replay` 返回。
 - **任务奖励**（来源 `mission_delivery` / `mission_errand` / `mission_taxi` / `mission_race` / `mission_first_clear`，引用为 `web/src/missions/*.json` 的任务 id）：
   - 金额不超过 `missionPayoutCap`：首通或重复的基础赏金 + 满汤奖励；米粉含骑手补贴 ×1.3；出租加计价上限：与客户端每段计价的上限一致，里程按登记里程 × 1.3，时间按这段里程以 40 km/h 走完的秒数，再按 0.08 元/米 + 0.1 元/秒计。
   - 用时 `finishedAt - startedAt` 不少于 `missionMinDurationMs`：沿各步直线距离 ÷ 45 m/s（`TOO_FAST`）；同一任务两次入账间隔同样不少于此值（`TOO_SOON`）。
@@ -77,6 +80,11 @@ sequenceDiagram
 | `mission_errand:traffic_duty_jiefang` | 3000 | 15000 | 1 分钟 |
 
   "每天"按北京时间自然日（`shanghaiDay`）。不在表里的正数来源一律拒绝（`UNKNOWN_SOURCE`）。新玩法要发钱，先在这张表或任务表里登记。
+
+  - `cards` 是封顶规则（`clamp`）：超过单笔或当天剩余额度时按上限入账，不整笔拒收；客户端一局输赢也按 ±5000 封顶（`web/src/cards/save-block.ts` `capCardsDelta`），赢输对称。
+  - `achievement`：服务端有成就目录时，按 `evidence.ids`（或单领时 refId 里的 id）核对：id 必须在目录里且不重复（否则 `UNKNOWN_SOURCE`），金额不超过这些成就奖励之和（`OVER_TX_CAP`），任何一个已领过（单领 refId 或一键领取流水 `note` 里的 `ids:`）就拒绝（`ALREADY_CLAIMED`）。旧版一键领取（`achievement:batch:<n>` 不带 id）只按上表封顶。客户端一键领取按 20000 元一批分笔提交；服务端拒绝（除 `ALREADY_CLAIMED`）后客户端收到 `glol:economy-rejected` 事件，撤回这些成就的「已领取」，可以重领。
+  - `spot_bounty`：服务端有景点表（`web/src/play/spots.ts`）时，打卡点 id 不在表里拒绝（`UNKNOWN_SOURCE`）。
+  - 奶茶打工、交通执勤的客户端单笔封顶与上表一致，结一次后至少隔 1 分钟才能再上岗（奶茶「休班中」，执勤提示「刚交过差」），避免下一笔被 `TOO_SOON` 拒收。
 - 余额上限 99,999,999 元，入账超过时截断。
 - 更严格的检测规则不放公开仓库，服务端通过 `JudgeContext.rules` 覆盖上表或额外拦截。
 
@@ -94,7 +102,7 @@ sequenceDiagram
 
 玩家接口都要求登录会话、同源 `Origin`（POST）和匹配的 `X-Save-Owner`。后台接口要求管理员，写操作同时写 `admin_audit`。服务端没就绪（未跑 `040-economy.sql` 或镜像里没有任务表）时返回 503 `economy_disabled`，客户端照旧只同步存档，服务端每分钟重试启用。
 
-云存档 `GET/PUT /api/me/save`：有钱包时返回的 `save.money` 一律是钱包余额，PUT 里的 `money` 被替换成钱包余额再存。直升机票（`server/helicopter.mjs`）直接从钱包扣，幂等键 `heli:<票号>`。
+云存档 `GET/PUT /api/me/save`：有钱包时返回的 `save.money` 一律是钱包余额，PUT 里的 `money` 被替换成钱包余额再存。直升机票（`server/helicopter.mjs`）在分配座位时直接从钱包扣，幂等键 `heli:<票号>`；分配座位后没登机就离队或 60 秒超时，全额退回（`refund`，幂等键 `heli-refund:<票号>`），搭乘次数不回退。经济服务没启用（库没迁移、启动初期）时，PUT 里的 `money` 也不收：沿用库里存档的钱，没有存档按起始资金。
 
 ### 全服统计
 
@@ -131,7 +139,7 @@ sequenceDiagram
 | 车辆 `ownedVisualIds`（已拥有外观，IDOK-1115） | 该车原有的 + 出厂外观已含的 + 流水里 `ebike_visual:<id>`；库里该车还没有这个字段时，再承认它当时外观已完整包含的商品，并把服务端流水里只能装在这一辆车上的外观补登进去 |
 | `owned`、`garage.activeVehicleId` | 跟随保留下来的车辆 |
 
-被冲正的购买不再承认，但已经存进云存档的物品不追回。服装、车辆以外的物品（香烟包、称号、成就装饰）仍由客户端记录。服务端读不到商品目录 `web/src/game/catalog.ts` 时只核对钱、不核对物品。
+被冲正的购买、被同一 `refId` 退款抵掉的购买、实付低于目录价的购买不再承认，但已经存进云存档的物品不追回。服装、车辆以外的物品（香烟包、称号、成就装饰）仍由客户端记录。服务端读不到商品目录 `web/src/game/catalog.ts` 时只核对钱、不核对物品。
 
 ### 没有游客账户与期初余额
 
@@ -153,9 +161,9 @@ sequenceDiagram
 
 ```sh
 npm run test:economy          # 规则单测，约 1 s
-npm run test:unit             # 经济/任务/违章纯逻辑单测 + 覆盖率门槛，约 3 s，CI 每个 PR 跑（见 testing.md）
+npm run test:unit             # 经济/任务/违章纯逻辑单测 + 覆盖率门槛，约 7 s，CI 每个 PR 跑（见 testing.md）；含 test-economy-authority.mjs：每件目录商品用真实钱包买一次再过服务端核价，退款、成就分批、棋牌/打车/打工/执勤上限对齐
 npm run test:economy-server   # 真实 Postgres（docker）+ 真实 API 处理函数，约 15 s
 npm run test:ebike-visual-ownership  # 电动车外观已拥有：重复购买不收费、旧档回填、G 键预设、服务端过滤，约 2 s
 ```
 
-通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；已删除的 `guest-merge` 接口返回 404，新账号伪造 500 万本地余额和没买过的衣服、车首次上传后余额仍是 200、只有一笔期初、物品被去掉；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；旧行（`server_at` 为空）不溢出，可按昵称查、重名给候选；全服统计的存量与钱包表一致、创造 − 销毁 + 期初 = 账本净额（合计与分桶都对得上）、来源拆分合计等于创造 / 销毁、按天分桶对齐本地零点，实时流水不含期初且 `after` 只返回新的；直升机票从钱包扣；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。
+通过标准：两项全部通过。`test:economy-server` 覆盖：迁移导入期初余额且可重复执行；提交 99,999,999 元的存档、伪造 9 种结算请求（未登记来源、超上限、无扣款退款、正数购买、重复领观景点、瞬间完成任务、缺证据、不存在的任务），服务端余额只因合法的那一笔变化；米粉 ×2、出租、夜赛按客户端算法结算后，余额 = 流水求和，每笔 `balance_after` 链条一致；已删除的 `guest-merge` 接口返回 404，新账号伪造 500 万本地余额和没买过的衣服、车首次上传后余额仍是 200、只有一笔期初、物品被去掉；后台按 UID 查到全部流水和 8 笔被拒提交，冲正、重复冲正、调整余额；旧行（`server_at` 为空）不溢出，可按昵称查、重名给候选；全服统计的存量与钱包表一致、创造 − 销毁 + 期初 = 账本净额（合计与分桶都对得上）、来源拆分合计等于创造 / 销毁、按天分桶对齐本地零点，实时流水不含期初且 `after` 只返回新的；直升机票从钱包扣、未登机离队或超时全额退回；少付的目录商品和目录外商品被拒、客户端只能退饮品、0 元入账重交为 replay、成就按目录且同一成就只领一次（含一键领取）、编造的观景点被拒、经济服务未启用时云存档不收客户端余额；没买的服装、套装、电动车被去掉，改装等级被压回买过的等级，买过的保留。
