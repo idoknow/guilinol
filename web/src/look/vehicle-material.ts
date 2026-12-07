@@ -28,8 +28,8 @@ export type VehicleMatClass = (typeof VEHICLE_MAT)[keyof typeof VEHICLE_MAT]
 
 /** [roughness, metalness] per class, index = VEHICLE_MAT value. */
 export const VEHICLE_MAT_PBR: readonly (readonly [number, number])[] = [
-  [0.34, 0.26], // PAINT: metallic satin base coat; the gloss comes from the analytic clear coat on top
-  [0.04, 0], // GLASS
+  [0.28, 0.26], // PAINT: tighter metallic base coat (deep blacks, not grey rubber); gloss from the clear coat on top
+  [0.03, 0], // GLASS: mirror-sharp
   [0.16, 0.95], // METAL: alloy wheels, chrome, brake discs, silver skid plates
   [0.9, 0], // RUBBER: dusty warm carbon-black tyres, no coat
   [0.7, 0], // TRIM: semi-matte grained black plastic, arch liners, bed liners
@@ -113,6 +113,11 @@ vec3 vehGlassEnv(vec3 r) {
   float diag = r.y * .82 + r.x * .47 + r.z * .31;
   float streak = vehGauss(diag - .36, .06) * smoothstep(-.05, .3, r.y);
   col += mix(hor * 1.1, vec3(.05, .08, .15), night) * streak * .5;
+  // Crisp two-tone horizon band: warm toward the sun, cool away from it, with a dark ground edge right under it,
+  // so side glass reads as a mirror with a clean horizon line rather than black plastic.
+  float band = vehGauss(r.y - .015, .022);
+  col += hor * mix(vec3(.72, .86, 1.08), vec3(1.12, .96, .76), vehToSun(r)) * band * .55 * (1. - night * .7);
+  col *= 1. - vehGauss(r.y + .04, .03) * .35;
   col += vec3(.008, .018, .05) * smoothstep(0., .6, r.y) * night;
   col += vec3(1., .7, .32) * vehGauss(r.y - .1, .034) * (.3 + .7 * vehAz(r)) * night * .8;
   return col;
@@ -134,12 +139,12 @@ vec3 vehSoftKnee(vec3 c) {
   float mm = m < k ? m : k + (cap - k) * (1. - exp(-(m - k) / (cap - k)));
   return c * (mm / m);
 }
-// Paint highlight knee: compresses the brightest channel above ~0.8 toward 1.55, hue kept, so pearl white keeps
-// its panel gradation at noon and sun glints stay crisp without burning flat.
+// Paint highlight knee: compresses the brightest channel above ~0.72 toward 1.32, hue kept, so pearl white keeps
+// clear light / shade facets at noon (never flat plaster) and sun glints stay crisp without burning flat.
 vec3 vehPaintKnee(vec3 c) {
   float m = max(max(c.r, c.g), c.b);
-  if (m <= .8) return c;
-  float mm = .8 + .75 * (1. - exp(-(m - .8) / .75));
+  if (m <= .72) return c;
+  float mm = .72 + .6 * (1. - exp(-(m - .72) / .6));
   return c * (mm / m);
 }
 `
@@ -207,7 +212,9 @@ roughnessFactor = mix(roughnessFactor, roughnessFactor * .55, vehRain);`,
         '#include <metalnessmap_fragment>',
         `float metalnessFactor = ${pick(1)};
 // Glass: deep ink-teal tinted body (never milky grey); the look comes from the Fresnel mirror below.
-if (vehMat > .5 && vehMat < 1.5) diffuseColor.rgb = diffuseColor.rgb * .1 + vec3(.0008, .0022, .0042);`,
+if (vehMat > .5 && vehMat < 1.5) diffuseColor.rgb = diffuseColor.rgb * .1 + vec3(.0008, .0022, .0042);
+// Light paints: cap the base-coat albedo (~0.9× at pearl white) so whites keep their shading under the sun.
+if (vehMat < .5) diffuseColor.rgb *= 1. - .1 * smoothstep(.45, .85, vehLuma(diffuseColor.rgb));`,
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -258,11 +265,12 @@ if (vehMat < 5.5) {
     // Clear coat: a second near-mirror lobe (F0 0.045, roughness 0.025); rain makes it wetter. Light the coat
     // reflects never reaches the base coat.
     float fc = .045 + .955 * pow(vehGraze, 5.);
+    float dark = 1. - smoothstep(.04, .35, vehLum);
     reflectedLight.directDiffuse *= flopTint * (1. - fc * .6);
     reflectedLight.indirectDiffuse *= flopTint * (1. - fc * .6);
-    reflectedLight.indirectSpecular += vehEnv(vehR, .025) * fc * (1.05 + uRain * .5) * vehOcc;
+    // Sharper coat on dark paints: deep lacquer with a crisp skyline band, not grey rubber.
+    reflectedLight.indirectSpecular += vehEnv(vehR, mix(.022, .012, dark)) * fc * (1.05 + dark * .25 + uRain * .5) * vehOcc;
     // Dark paints keep a cool blue-grey contour on their shaded side instead of melting into a black hole.
-    float dark = 1. - smoothstep(.04, .35, vehLum);
     reflectedLight.indirectSpecular += vec3(.03, .045, .068) * pow(vehGraze, 2.5) * dark * vehOcc * (1. - vehNight * .5);
   } else if (vehMat > 2.5 && vehMat < 4.5) {
     // Rubber / trim: a faint ambient floor and grazing rim, so tyres and black plastic keep their silhouette
@@ -282,7 +290,7 @@ if (vehMat < 5.5) {
       )
   }
   material.customProgramCacheKey = () =>
-    `guilinol-vehicle-r4-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
+    `guilinol-vehicle-r5-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
   return material
 }
 

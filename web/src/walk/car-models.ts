@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {VEHICLE_MAT as M, type VehicleMatClass} from '../look/vehicle-material'
-import {CAR_CATALOG, type CarKind, type CarPlate} from './car-catalog'
+import {CAR_CATALOG, CAR_TONES as C, type CarKind, type CarPlate, PLATE_TEXT} from './car-catalog'
 import {
   CABOVER,
   type Shape,
@@ -8,18 +8,23 @@ import {
   archMoulding,
   at,
   isCabOver,
+  pillarTrim,
   ringSide,
+  roofSurfY,
   roofY,
   shapeOf,
   sideStrip,
   sideX,
+  sillY,
   stationAt,
   wheelLiner,
 } from './car-shapes'
 import {
+  Cap,
   PartKit,
   TriSoup,
   buildWheel,
+  chamferBox,
   fenderArc,
   frustumBox,
   latheX,
@@ -41,78 +46,18 @@ export {
   pickCarPaint,
 } from './car-catalog'
 
-// IDOK-1042 桂林街头汽车精模：33 款原创车型（轿车 / 轿跑 / 两厢 / 跑车、广西微型纯电、SUV 与硬派越野、
-// 微面与商务 MPV、厢式物流车、皮卡、平头轻卡与栏板微卡、景区中巴、出租车与警车）。车身是按站位（z 截面）
-// 放样的一整张光滑壳（站位见 car-shapes.ts），玻璃、窗框、立柱、悬浮黑顶 / 奶白撞色顶 / 全景玻璃顶都按
-// 四边形分类上色，不另叠玻璃片（零 z-fighting）；灯组、格栅、牌照、后视镜、门把手、轮眉、尾翼、备胎、
-// 货斗、行李架等小件用硬边零件或贴着车壳表面计算的贴片合并进同一个 draw call。
-// 灯组一律平贴在车头 / 车尾端面（z = 首尾站位）上，各层沿法线错开 ≥ 2 mm，不穿车壳、不浮空。
-// 每款车有专属前灯（8 种）、格栅（6 种）、尾灯（5 种）与轮毂（6 种，见 vehicle-parts.ts）签名。
-// 坐标：车头朝 −Z，轮胎最低点 y = 0，未乘 CAR_SCALE（与 createDynamicCar 的轮位同一坐标系）。
-// 顶点属性统一为 position / normal / color / aMat（见 web/src/look/vehicle-material.ts）；传入白色
-// paint 时所有可变色车身面（M.PAINT）为纯白，悬浮黑顶（M.TRIM）、奶白撞色顶（M.PLAIN）、镀铬与银护板
-// （M.METAL）是固定色，不受车流实例染色影响。
+// IDOK-1042 桂林街头汽车精模：33 款原创车型。车身是按站位（z 截面，见 car-shapes.ts）放样的一整张壳，
+// 法线只在同一材质类内按 22° 焊接（玻璃 10°），玻璃、窗框、立柱、撞色顶按四边形分类上色（零 z-fighting）；
+// 普通车身 A / C 柱为车漆色，窗间立柱是凸起的亮黑贴条。灯组、格栅、牌照、后视镜、轮眉、尾翼、备胎、货斗、
+// 行李架等小件用硬边零件或贴着车壳表面计算的贴片合并进同一个 draw call，各层沿法线错开 ≥ 2 mm、不穿壳。
+// 坐标：车头朝 −Z，轮胎最低点 y = 0，未乘 CAR_SCALE。传入白色 paint 时车漆面（M.PAINT）为纯白，黑顶 /
+// 奶白顶 / 镀铬 / 护板是固定色（固定色表见 car-catalog.ts 的 CAR_TONES），不受车流实例染色影响。
+const CRATES = [0xc8463a, 0x2f6fb0, 0x4c9a52, 0xe0b03a, 0xd8743a] as const
+/** Fruit heaps in the micro truck's top crates: apple, mandarin, pomelo, persimmon. */
+const FRUIT = [0xc0302a, 0xe8862a, 0x86b043, 0xd9652a] as const
 
 /** Player / parked walk sedan finishes: pearl white, deep-sea blue, metallic silver, jujube red. */
 export const WALK_SEDAN_PAINTS = [0xe8e9e6, 0x24436e, 0xbdc0c4, 0x8e292b] as const
-
-const C = {
-  tire: 0x1d1f22,
-  liner: 0x101113,
-  under: 0x16181b,
-  trim: 0x26292e,
-  gloss: 0x15181c,
-  chrome: 0xcdd2d8,
-  smoke: 0x1a1d21,
-  steel: 0x8e959c,
-  glassF: 0x1e2a32,
-  glassS: 0x12171d,
-  privacy: 0x0a0d11,
-  mirror: 0xa9bfcb,
-  led: 0xebf4ff,
-  halogen: 0xffe8ba,
-  tail: 0xc8161d,
-  brake: 0xe41f1a,
-  amber: 0xff8c1a,
-  reverse: 0xefeee8,
-  plateBlue: 0x1f4f9e,
-  plateGreenTop: 0xd0e0d4,
-  plateGreenMid: 0x8bc09a,
-  plateGreen: 0x2ba45b,
-  plateYellow: 0xd4a634,
-  plateWhite: 0xf3f3f0,
-  plateFrame: 0xe8eaec,
-  plateBlack: 0x15171a,
-  plateInk: 0xf4f6f8,
-  plateInkDark: 0x2a2e33,
-  plateRed: 0xc22a25,
-  taxiBlue: 0x1f5db8,
-  taxiSilver: 0xc2c7cc,
-  taxiYellow: 0xf2b632,
-  taxiRed: 0x842225,
-  cream: 0xe8e0cc,
-  roofCream: 0xebe5d5,
-  signShell: 0xf4f4f0,
-  signGreen: 0x16e266,
-  signRed: 0xf2321e,
-  policeWhite: 0xf2f2ee,
-  policeBlue: 0x1f4f9c,
-  policeRed: 0xe8342e,
-  policeLamp: 0x2f62e8,
-  cargo: 0xd9dcdc,
-  cargoRib: 0xb3b8bb,
-  jade: 0x2f7d6e,
-  stripeBlue: 0x2357a8,
-  bedLiner: 0x2b2e32,
-  guard: 0x1b1e22,
-  skid: 0xb8bdc2,
-  toolGrey: 0x4a4f55,
-  acWhite: 0xe7e9e8,
-  beacon: 0xffa21a,
-  tarp: 0x2f6a8a,
-  rope: 0xd8cfa8,
-}
-const CRATES = [0xc8463a, 0x2f6fb0, 0x4c9a52, 0xe0b03a, 0xd8743a] as const
 
 /** Lightbar lens colours: traffic maps these to the red / blue flash channels. */
 export const POLICE_LENS = {red: C.policeRed, blue: C.policeLamp} as const
@@ -147,8 +92,8 @@ type Tone = [number, Cls]
 function livery(kind: CarKind, paint: number, far: boolean): Paint {
   switch (kind) {
     case 'taxi_ev':
-      // 宝蓝车身 + 金属银灰下裙（分界沿 tag 2 腰下折线，车头车尾端面是两条平直斜线）；后门一块原创暖黄几何色块。
-      return (lo, _y, z) => (lo <= 1 ? C.taxiSilver : lo === 2 && z > 0.16 && z < 0.92 ? C.taxiYellow : C.taxiBlue)
+      // 宝蓝车身 + 金属银灰下裙（分界沿 tag 2 腰下折线，车头车尾端面是两条平直斜线）；暖黄斜切腰带拉花在 extras。
+      return lo => (lo <= 1 ? C.taxiSilver : C.taxiBlue)
     case 'taxi_ice':
       // 经典枣红金属漆通体；前门的蓝白小标识条是单独的贴面色带（extras）。
       return () => C.taxiRed
@@ -172,16 +117,21 @@ function quadClass(sh: Shape, lo: number, hi: number, zm: number, ym: number, pa
   const roof = zm > sh.ws[0] && zm < sh.ws[1] ? 'ws' : zm > sh.rg[0] && zm < sh.rg[1] ? 'rg' : undefined
   const style = sh.roof,
     top = zm > sh.roofZ[0] && zm < sh.roofZ[1]
-  // Contrast roofs float on black pillars over the whole cabin (windshield base to the bottom of the rear glass).
-  const dark = style !== 'body' && style !== 'float' && zm > sh.ws[0] && zm < sh.rg[1]
-  if (lo === 4 && hi === 5) return zone === 'glass' ? (sh.chrome ? [C.chrome, M.METAL] : gloss) : body()
+  // Painted-pillar bodies (body-colour and panoramic-glass roofs): A- and C/D-pillars and the roof header stay in
+  // body paint; only the posts between two panes are gloss black and the window top carries a slim frame line.
+  // Contrast roofs (black / cream) and floating roofs keep black pillars around the glass by design.
+  const painted = style === 'body' || style === 'glass'
+  const dark = !painted && style !== 'float' && zm > sh.ws[0] && zm < sh.rg[1]
+  const frame: Tone = sh.chrome ? [C.chrome, M.METAL] : gloss
+  if (lo === 4 && hi === 5) return zone === 'glass' ? frame : body()
   if (lo <= 6) {
     if (zone === 'glass') return [sh.x.privacy !== undefined && zm > sh.x.privacy ? C.privacy : C.glassS, M.GLASS]
-    // Pillars and the A-pillar wedge are gloss black, so the greenhouse reads as one continuous glass band.
-    if (zone === 'pillar' || roof === 'ws' || dark) return gloss
+    if (zone === 'pillar') return gloss
+    if (!painted && (roof === 'ws' || dark)) return gloss
     return body()
   }
   if (lo === 7 && hi === 8) {
+    if (painted) return zone ? frame : body()
     if (style === 'float') return zone || roof === 'ws' ? gloss : body()
     if (dark) return style === 'cream' && top ? cream : gloss
     return body()
@@ -190,12 +140,18 @@ function quadClass(sh: Shape, lo: number, hi: number, zm: number, ym: number, pa
   if (roof === 'rg') return [C.glassS, M.GLASS]
   if (top && style === 'black') return gloss
   if (top && style === 'cream') return cream
-  if (top && style === 'glass') return zm > sh.roofZ[0] + 0.1 && zm < sh.roofZ[1] - 0.08 ? [C.glassF, M.GLASS] : gloss
+  // Panoramic roof: glass only on the centre panel, framed by painted side rails, header and rear bow.
+  if (top && style === 'glass' && lo === 10 && zm > sh.roofZ[0] + 0.12 && zm < sh.roofZ[1] - 0.1)
+    return [C.glassF, M.GLASS]
   return body()
 }
 
 const NEAR_TAGS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
 const FAR_TAGS = [0, 1, 3, 4, 7, 9] as const
+/** Shell normal welding angle (degrees), see shell(). */
+const SHELL_CREASE = 22
+/** Dark gap between a pickup's cab back and its bed front wall. */
+const BED_GAP = 0.07
 
 function stationsOf(sh: Shape, far: boolean) {
   return far ? sh.far.map(i => sh.st[i]) : sh.st.slice()
@@ -264,8 +220,9 @@ function shell(sh: Shape, far: boolean, paint: Paint, zMax = Number.POSITIVE_INF
       else soup.tri(centre, b, a, color, M.PAINT)
     }
   }
-  // 34°: hood, fender and arch folds stay crisp instead of averaging into dark smudges.
-  return soup.build(34)
+  // 22° and per material class: shoulder, arch-lip and bumper folds stay crisp, a door never inherits the bend
+  // of an arch or the roof, and glass is welded only across near-flat joints (no wavy white bands).
+  return soup.build(SHELL_CREASE, true)
 }
 
 /**
@@ -274,8 +231,10 @@ function shell(sh: Shape, far: boolean, paint: Paint, zMax = Number.POSITIVE_INF
  * front and the tailgate (built in extras) behind.
  */
 function bedShell(sh: Shape, far: boolean, paint: Paint): T.BufferGeometry {
-  const bed = sh.bed as {z: number; floor: number}
-  const sts: Station[] = [stationAt(sh, bed.z), ...stationsOf(sh, far).filter(s => s[0] > bed.z + 1e-3)]
+  // Near models open a dark gap between cab and bed; the distance stand-in keeps one closed body.
+  const bed = sh.bed as {z: number; floor: number},
+    z0 = bed.z + (far ? 0 : BED_GAP)
+  const sts: Station[] = [stationAt(sh, z0), ...stationsOf(sh, far).filter(s => s[0] > z0 + 0.02)]
   const tags = far ? [0, 1, 3, 4] : [0, 1, 2, 3, 4],
     Tn = tags.length,
     m = 2 * Tn + 4
@@ -320,78 +279,40 @@ function bedShell(sh: Shape, far: boolean, paint: Paint): T.BufferGeometry {
       soup.quad(a, b, c, d, out, tone[0], tone[1])
     }
   }
-  return soup.build(34)
-}
-
-/** Flat parts on a cap plane: the nose (d = −1, facing −z) or the tail (d = +1). `o` lifts a layer off the cap. */
-class Cap {
-  constructor(
-    readonly k: PartKit,
-    readonly z0: number,
-    readonly d: -1 | 1,
-  ) {}
-  z(o: number) {
-    return this.z0 + this.d * o
-  }
-  private put(g: T.BufferGeometry, rot: number, color: number, cls: VehicleMatClass, x: number, y: number, o: number) {
-    if (rot) g.rotateZ(this.d < 0 ? -rot : rot)
-    if (this.d < 0) g.rotateY(Math.PI)
-    this.k.add(g, color, cls, x, y, this.z(o))
-  }
-  quad(w: number, h: number, x: number, y: number, o: number, color: number, cls: VehicleMatClass, rot = 0) {
-    this.put(new T.PlaneGeometry(w, h), rot, color, cls, x, y, o)
-  }
-  /** Ellipse (rx, ry); `start` turns the polygon before scaling (octagons with flat tops). */
-  disc(rx: number, ry: number, n: number, x: number, y: number, o: number, c: number, cls: Cls, start = 0) {
-    this.put(new T.CircleGeometry(1, n, start).scale(rx, ry, 1), 0, c, cls, x, y, o)
-  }
-  ring(r0: number, r1: number, sx: number, n: number, x: number, y: number, o: number, c: number, cls: Cls = M.LAMP) {
-    this.put(new T.RingGeometry(r0, r1, n).scale(sx, 1, 1), 0, c, cls, x, y, o)
-  }
-  /** Simple polygon given in world (x, y); mirrored for the nose so it reads the same from outside. */
-  poly(pts: readonly (readonly [number, number])[], o: number, color: number, cls: VehicleMatClass) {
-    const shape = new T.Shape(pts.map(([x, y]) => new T.Vector2(this.d < 0 ? -x : x, y)))
-    this.put(new T.ShapeGeometry(shape, 1), 0, color, cls, 0, 0, o)
-  }
-  box(w: number, h: number, depth: number, x: number, y: number, color: number, cls: VehicleMatClass) {
-    this.k.box(w, h, depth, x, y, this.z(depth / 2 - 0.004), color, cls)
-  }
+  return soup.build(SHELL_CREASE, true)
 }
 
 type PlateKind = CarPlate
 
-/** Plate text per kind (original stroke font, `PLATE_GLYPHS`): 桂C, separator dot, then the serial. */
-const PLATE_TEXT: Record<PlateKind, string> = {
-  blue: '桂C·D3851',
-  green: '桂C·D38561',
-  yellow: '桂C·T3681',
-  police: '桂C·1381警',
-}
+/** Half width of the nose (end 0) or tail (end 1) cap at height y (below the belt line). */
+const capX = (sh: Shape, end: 0 | 1, y: number) => sideX(sh, sh.st[end ? sh.st.length - 1 : 0][0], y)
 
 /** Guilin C plate standing proud of the cap: raised frame, background, segmented glyph blocks (no draw call). */
-function plate(cap: Cap, y: number, kind: PlateKind, far: boolean) {
+function plate(cap: Cap, y: number, kind: PlateKind, far: boolean, x = 0) {
   const bg =
     kind === 'green' ? C.plateGreen : kind === 'yellow' ? C.plateYellow : kind === 'police' ? C.plateWhite : C.plateBlue
   if (far) {
-    cap.quad(0.44, 0.13, 0, y, 0.006, bg, M.TRIM)
+    cap.quad(0.44, 0.13, x, y, 0.006, bg, M.TRIM)
     return
   }
-  cap.k.box(0.46, 0.15, 0.012, 0, y, cap.z(0.032), kind === 'blue' ? C.plateFrame : C.plateBlack, M.TRIM)
+  cap.k.box(0.46, 0.15, 0.012, x, y, cap.z(0.032), kind === 'blue' ? C.plateFrame : C.plateBlack, M.TRIM)
   if (kind === 'green') {
-    cap.quad(0.43, 0.034, 0, y + 0.0455, 0.0415, C.plateGreenTop, M.TRIM)
-    cap.quad(0.43, 0.034, 0, y + 0.0115, 0.0415, C.plateGreenMid, M.TRIM)
-    cap.quad(0.43, 0.057, 0, y - 0.034, 0.0415, C.plateGreen, M.TRIM)
-  } else cap.quad(0.43, 0.125, 0, y, 0.0415, bg, M.TRIM)
+    cap.quad(0.43, 0.034, x, y + 0.0455, 0.0415, C.plateGreenTop, M.TRIM)
+    cap.quad(0.43, 0.034, x, y + 0.0115, 0.0415, C.plateGreenMid, M.TRIM)
+    cap.quad(0.43, 0.057, x, y - 0.034, 0.0415, C.plateGreen, M.TRIM)
+  } else cap.quad(0.43, 0.125, x, y, 0.0415, bg, M.TRIM)
   const ink = kind === 'blue' ? C.plateInk : C.plateInkDark,
     text = PLATE_TEXT[kind]
   const n = [...text].filter(ch => ch !== '·').length,
     pitch = n === 8 ? 0.045 : 0.051
   for (const s of plateStrokes(text, pitch * 0.78, 0.078, pitch, 0.018))
-    cap.quad(s.w, s.h, s.x * cap.d, y + s.y, 0.0445, kind === 'police' && s.i === n - 1 ? C.plateRed : ink, M.TRIM)
+    cap.quad(s.w, s.h, x + s.x * cap.d, y + s.y, 0.0445, kind === 'police' && s.i === n - 1 ? C.plateRed : ink, M.TRIM)
+  // Stand-off bracket: the plate is carried by the bumper, never hovering in front of it.
+  cap.k.box(0.3, 0.05, 0.03, x, y, cap.z(0.012), C.gloss, M.TRIM)
 }
 
 /** Headlamp signature on the nose cap (8 lamp languages, each layer ≥ 2 mm off the one below). */
-function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
+function headLamps(cap: Cap, sh: Shape, lens: number) {
   const F = sh.feat,
     X = sh.x,
     {x, y, w, h} = F.head,
@@ -399,9 +320,19 @@ function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
   const s0 = sh.st[0],
     capTop = s0[2] - 0.02
   if (sh.head === 'starRing') {
-    // One unbroken LED star-ring across the nose over a smoked band, split vertical main lamps below.
-    cap.quad(2 * (x + w / 2) - 0.02, 0.05, 0, y + h * 0.35, 0.004, C.smoke, M.TRIM)
-    cap.quad(2 * (x + w / 2) - 0.06, 0.016, 0, y + h * 0.35, 0.007, C.led, M.LAMP)
+    // One unbroken LED star-ring in a smoked channel across the nose; both ends wrap round the corners.
+    const ry = y + h * 0.35,
+      half = Math.min(x + w / 2, capX(sh, 0, ry) - 0.012)
+    cap.box(2 * half, 0.05, 0.014, 0, ry, C.smoke, M.TRIM)
+    cap.quad(2 * half - 0.03, 0.016, 0, ry, 0.0115, C.led, M.LAMP)
+    // Wrap: cap edge → first station along the (piecewise-flat) corner, 4 mm proud of the paint.
+    const z0 = sh.st[0][0],
+      z1 = sh.st[1][0]
+    for (const s of [-1, 1] as const) {
+      const a: V3 = [s * (half - 0.012), ry, cap.z(0.009)],
+        b: V3 = [s * (sideX(sh, z0, ry) + 0.004), ry, z0 - 0.003]
+      k.path(0.008, [a, b, [s * (sideX(sh, z1, ry) + 0.004), ry, z1]], C.led, M.LAMP, 6)
+    }
   }
   if (sh.head === 'blade' && X.through) cap.quad(2 * x, 0.009, 0, y + h * 0.3, 0.006, C.led, M.LAMP)
   // Off-roader: one straight LED bar across the grille bars between the round lamps.
@@ -425,11 +356,16 @@ function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
         break
       }
       case 'starRing': {
+        // Upright split main lamps below the ring: smoked cavity with a chrome rim, two round projector lenses.
         const mx = s * (x + w * 0.22),
           my = y - h * 1.05
+        cap.box(w * 0.46, h * 1.42, 0.008, mx, my, C.chrome, M.METAL)
         cap.box(w * 0.42, h * 1.3, 0.012, mx, my, C.smoke, M.TRIM)
-        for (const dy of [0.3, -0.3]) cap.quad(w * 0.3, h * 0.36, mx, my + dy * h, 0.012, lens, M.LAMP)
-        cap.quad(0.012, h * 1.1, mx - s * w * 0.18, my, 0.012, C.led, M.LAMP)
+        for (const dy of [0.3, -0.3]) {
+          cap.disc(h * 0.24, h * 0.24, 10, mx + s * w * 0.03, my + dy * h, 0.0105, C.chrome, M.METAL)
+          cap.disc(h * 0.17, h * 0.17, 10, mx + s * w * 0.03, my + dy * h, 0.0125, lens, M.LAMP)
+        }
+        cap.quad(0.012, h * 1.1, mx - s * w * 0.16, my, 0.012, C.led, M.LAMP)
         break
       }
       case 'splitTech': {
@@ -449,26 +385,40 @@ function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
         const R = Math.max(0.045, Math.min(h * 0.95, (capTop - (F.grille.y + 0.02)) * 0.55)),
           sx = X.oval ? 1.32 : 1,
           ry = Math.min(y, capTop - R * 1.15)
-        cap.disc(R * 1.14 * sx, R * 1.14, 14, cx, ry, 0.004, C.chrome, M.METAL)
-        cap.disc(R * 0.98 * sx, R * 0.98, 14, cx, ry, 0.006, C.smoke, M.TRIM)
-        cap.ring(R * 0.6, R * 0.76, sx, 14, cx, ry, 0.008, C.led)
-        cap.disc(R * 0.4 * sx, R * 0.4, 10, cx, ry, 0.009, lens, M.LAMP)
+        // Thick chrome bezel tube standing 3 cm proud, a dark recessed bowl inside it, LED halo and lens.
+        const bezel = new T.CylinderGeometry(R * 1.14, R * 1.14, 0.032, 14, 1, true).rotateX(Math.PI / 2)
+        k.add(bezel.scale(sx, 1, 1), C.chrome, M.METAL, cx, ry, cap.z(0.012))
+        cap.ring(R * 0.98, R * 1.14, sx, 14, cx, ry, 0.028, C.chrome, M.METAL)
+        // Bowl wider than the bezel: an oblique look into the tube always lands on dark, never on paint.
+        cap.disc(R * 1.14 * sx + 0.012, R * 1.14 + 0.012, 14, cx, ry, 0.004, C.smoke, M.TRIM)
+        cap.ring(R * 0.56, R * 0.74, sx, 12, cx, ry, 0.007, C.led)
+        cap.disc(R * 0.38 * sx, R * 0.38, 10, cx, ry, 0.009, lens, M.LAMP)
         break
       }
       case 'waterdrop': {
-        // Teardrop lens: round outer bulb tapering inward and down toward the grille line.
-        const rr = h * 0.6,
-          ox = cx + s * w * 0.22,
-          aTip = Math.PI + 0.26
+        // Teardrop: round outer bulb, straight upper / lower edges tapering inward to a low tip. The whole smoked
+        // housing stands 9 mm proud of the nose (never half-buried); the two LED strips run parallel to the
+        // upper edge, fully inside the housing outline; chrome-ringed projector lens in the bulb.
+        const ox = cx + s * w * 0.22,
+          rx = w * 0.2,
+          ry = h * 0.65
         const pts: [number, number][] = []
-        for (let i = 0; i < 9; i++) {
-          const a = aTip + 0.6 + (i / 8) * (Math.PI * 2 - 1.2)
-          pts.push([ox + s * Math.cos(a) * rr * 1.15, y + Math.sin(a) * rr])
+        for (let i = 0; i <= 8; i++) {
+          const a = -Math.PI / 2 + (i / 8) * Math.PI
+          pts.push([ox + s * Math.cos(a) * rx, y + Math.sin(a) * ry])
         }
-        pts.push([cx - s * w * 0.55, y - h * 0.25])
-        cap.poly(pts, 0.004, C.smoke, M.TRIM)
-        cap.disc(rr * 0.5, rr * 0.5, 10, ox, y, 0.007, lens, M.LAMP)
-        cap.quad(w * 0.78, 0.011, cx - s * w * 0.1, y + rr * 0.72, 0.008, C.led, M.LAMP, -s * 0.12)
+        pts.push([cx - s * w * 0.5, y + h * 0.1], [cx - s * w * 0.6, y - h * 0.05], [cx - s * w * 0.45, y - h * 0.2])
+        cap.slab(pts, 0.009, C.smoke, M.TRIM)
+        cap.disc(ry * 0.62, ry * 0.62, 12, ox, y, 0.0105, C.chrome, M.METAL)
+        cap.disc(ry * 0.48, ry * 0.48, 12, ox, y, 0.012, lens, M.LAMP)
+        const ax = cx - s * w * 0.5,
+          ay = y + h * 0.1,
+          rot = s * Math.atan2(y + ry - ay, Math.abs(ox - ax)),
+          len = Math.hypot(ox - ax, y + ry - ay),
+          mx = (ax + ox) / 2,
+          my = (ay + y + ry) / 2
+        cap.quad(len * 0.82, 0.009, mx - s * len * 0.054, my - h * 0.2, 0.0115, C.led, M.LAMP, rot)
+        cap.quad(len * 0.62, 0.006, mx - s * len * 0.114, my - h * 0.36, 0.0115, C.led, M.LAMP, rot)
         break
       }
       case 'blade': {
@@ -476,6 +426,15 @@ function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
         cap.quad(w * 1.08, 0.011, cx, y + h * 0.3, 0.006, C.led, M.LAMP, s * 0.05)
         cap.quad(w * 0.46, h * 0.5, s * (x + w * 0.22), y - h * 0.3, 0.003, C.smoke, M.TRIM)
         cap.disc(h * 0.16, h * 0.16, 8, s * (x + w * 0.22), y - h * 0.3, 0.006, lens, M.LAMP)
+        const ex = s * (x + w * 0.5)
+        if (X.drl === 'seven') {
+          // 「7」: the blade turns down the outer edge of the lamp set as a sharp vertical LED leg.
+          cap.quad(0.034, h * 1.3, ex - s * 0.017, y - h * 0.3, 0.003, C.smoke, M.TRIM)
+          cap.quad(0.014, h * 1.22, ex - s * 0.017, y - h * 0.3, 0.006, C.led, M.LAMP)
+        } else if (X.drl === 'sickle') {
+          // Sickle: the blade tip hooks down and inward under the outer corner.
+          cap.quad(0.011, h * 0.9, ex - s * w * 0.06, y - h * 0.05, 0.006, C.led, M.LAMP, s * 0.55)
+        }
         break
       }
       case 'squareBox': {
@@ -492,33 +451,93 @@ function headLamps(cap: Cap, sh: Shape, lens: number, paint: Paint) {
         break
       }
       case 'frogEye': {
-        // Oval lamp pods bulging out of the raised front wings, glass faces 1 cm proud of the nose cap.
-        const st = sh.st[1],
-          px = s * (st[6] - 0.11),
-          py = st[2] - 0.035
-        const pod = new T.SphereGeometry(1, 10, 6).scale(0.11, 0.085, 0.13)
-        k.add(pod, paint(9, py, cap.z0), M.PAINT, px, py, cap.z0 + 0.12)
-        cap.disc(0.085, 0.066, 12, px, py, 0.012, C.smoke, M.TRIM)
-        cap.ring(0.048, 0.06, 1.25, 12, px, py, 0.014, C.led)
-        cap.disc(0.03, 0.03, 8, px, py, 0.015, lens, M.LAMP)
+        // Oval frog-eye lamps laid into the slope of the raised front wings: a chrome ring flush on the wing
+        // surface and a low glass dome tilted with it (facing forward-up), never a disc stood upright.
+        if (s < 0) frogEyes(k, sh, lens)
         break
       }
     }
   }
 }
 
+/** Frog-eye lamps on both raised front wings, tilted with the wing slope (sports coupe). */
+function frogEyes(k: PartKit, sh: Shape, lens: number) {
+  const z = sh.st[0][0] + 0.22,
+    yb = at(sh, z, 2),
+    slope = Math.atan2(at(sh, z + 0.08, 2) - at(sh, z - 0.08, 2), 0.16),
+    rx = 0.065,
+    rz = 0.1
+  for (const s of [-1, 1] as const) {
+    const px = s * (at(sh, z, 6) - 0.075)
+    const ring = new T.RingGeometry(0.82, 1, 16).rotateX(-Math.PI / 2).scale(rx + 0.012, 1, rz + 0.012)
+    k.add(ring.rotateX(-slope), C.chrome, M.METAL, px, yb + 0.003, z)
+    const dome = new T.SphereGeometry(1, 14, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(rx, 0.03, rz)
+    k.add(dome.rotateX(-slope), lens, M.LAMP, px, yb - 0.004, z)
+    // Chrome bulb shield at the dome's apex (the classic round-lamp centre).
+    const shield = new T.SphereGeometry(1, 10, 2, 0, Math.PI * 2, 0, Math.PI / 6).scale(rx, 0.0312, rz)
+    k.add(shield.rotateX(-slope), C.chrome, M.METAL, px, yb - 0.004, z)
+  }
+}
+
 /** Grille and lower intake on the nose cap (6 grille languages); emblem-free. */
 function grille(cap: Cap, sh: Shape, paint: Paint) {
   const F = sh.feat,
-    I = F.intake,
-    k = cap.k
+    I = F.intake
   let {y, h} = F.grille
   const {w, slats} = F.grille
-  if (sh.grille === 'waterfall' || sh.grille === 'hexMesh' || sh.grille === 'offroadBar') {
+  const big =
+    sh.grille === 'waterfall' ||
+    sh.grille === 'hexMesh' ||
+    sh.grille === 'offroadBar' ||
+    sh.grille === 'hexSlat' ||
+    sh.grille === 'trapMesh'
+  if (big) {
     // Big-mouth grilles reach up between the lamps to just under the hood edge.
     const top = sh.st[0][2] - 0.032,
       bot = y - h / 2
     if (top > y + h / 2) [y, h] = [(top + bot) / 2, top - bot]
+  }
+  if (sh.grille === 'hexSlat' || sh.grille === 'trapMesh') {
+    // Polygon mouths: chrome surround, gloss black field 2 mm in front of it, chrome bars / diamonds on top.
+    const hex = sh.grille === 'hexSlat',
+      t = 0.026,
+      top = y + h / 2,
+      bot = y - h / 2
+    const outline = (inset: number): [number, number][] =>
+      hex
+        ? [
+            [-w / 2 + inset, y],
+            [-w * 0.42 + inset, top - inset],
+            [w * 0.42 - inset, top - inset],
+            [w / 2 - inset, y],
+            [w * 0.4 - inset, bot + inset],
+            [-w * 0.4 + inset, bot + inset],
+          ]
+        : [
+            [-w * 0.4 + inset, top - inset],
+            [w * 0.4 - inset, top - inset],
+            [w / 2 - inset, bot + inset],
+            [-w / 2 + inset, bot + inset],
+          ]
+    cap.slab(outline(0), 0.01, C.chrome, M.METAL)
+    cap.poly(outline(t), 0.012, C.gloss, M.TRIM)
+    if (hex)
+      for (let i = 0; i < slats; i++) {
+        const u = (i + 0.5) / slats - 0.5,
+          sy = y + u * (h - 2 * t) * 0.92,
+          half = (w / 2 - t) * (1 - Math.abs(u) * 0.36) - 0.012
+        cap.quad(2 * half, 0.012, 0, sy, 0.014, C.chrome, M.METAL)
+      }
+    else
+      for (let r = 0; r < 3; r++)
+        for (let i = 0; i < 6; i++) {
+          const v = (r + 0.5) / 3 - 0.5,
+            half = (w / 2 - t) * (0.84 - v * 0.16) - 0.05,
+            bx = ((i + (r % 2) * 0.5) / 5.5 - 0.5) * 2 * half,
+            by = y + v * (h - 2 * t) * 0.8
+          if (Math.abs(bx) <= half) cap.quad(0.04, 0.04, bx, by, 0.014, C.chrome, M.METAL, Math.PI / 4)
+        }
+    return
   }
   const frame = (fw: number, fh: number, t: number) => {
     for (const s of [-1, 1]) {
@@ -569,23 +588,45 @@ function grille(cap: Cap, sh: Shape, paint: Paint) {
         }
       break
   }
-  if (sh.grille === 'closedEv') {
-    // Low sport intake (trapezoid, wider at the bottom) and two upright corner vents.
-    const iw = I.w * 0.62,
-      ih = I.h * 1.4
+}
+
+/**
+ * Lower bumper: one smoked intake slot (trapezoid, wider at the bottom) clamped 6 cm inside the cap outline, a
+ * thin lip bar across it, and slim LED fog strips lying flush at the corners beside it. Nothing crosses anything:
+ * no upright vents over the fog lamps, no bar poking out of the bumper corner.
+ */
+function lowerFascia(cap: Cap, sh: Shape, lens: number) {
+  const I = sh.feat.intake,
+    ev = sh.grille === 'closedEv',
+    ih = ev ? I.h * 1.4 : I.h,
+    y0 = I.y - ih / 2,
+    y1 = I.y + ih / 2,
+    want = I.w * (ev ? 0.31 : 0.4)
+  const hb = Math.min(want, capX(sh, 0, y0) - 0.06),
+    ht = Math.min(want * (ev ? 0.84 : 0.95), capX(sh, 0, y1) - 0.06)
+  if (hb > 0.1 && ht > 0.1) {
     cap.poly(
       [
-        [-iw / 2, I.y - ih / 2],
-        [iw / 2, I.y - ih / 2],
-        [iw * 0.42, I.y + ih / 2],
-        [-iw * 0.42, I.y + ih / 2],
+        [-hb, y0],
+        [hb, y0],
+        [ht, y1],
+        [-ht, y1],
       ],
-      0.004,
+      0.003,
       C.gloss,
       M.TRIM,
     )
-    for (const s of [-1, 1]) cap.quad(0.03, ih * 1.6, s * I.w * 0.44, I.y + ih * 0.3, 0.004, C.gloss, M.TRIM, s * 0.25)
-  } else k.box(I.w, I.h, 0.03, 0, I.y, cap.z0, C.trim, M.TRIM)
+    cap.quad(2 * Math.min(hb, ht) - 0.08, 0.008, 0, I.y, 0.0055, ev ? C.trim : C.chrome, ev ? M.TRIM : M.METAL)
+  }
+  const fy = sh.feat.fogY > 0 ? sh.feat.fogY : I.y,
+    edge = capX(sh, 0, fy) - 0.05,
+    len = Math.min(0.14, edge - Math.max(hb, ht, 0) - 0.04)
+  if (len > 0.05)
+    for (const s of [-1, 1]) {
+      const cx = s * (edge - len / 2)
+      cap.quad(len + 0.02, 0.03, cx, fy, 0.003, C.smoke, M.TRIM)
+      cap.quad(len, 0.011, cx, fy, 0.0055, lens, M.LAMP)
+    }
 }
 
 /** Tail lamps on the tail cap (5 lamp languages), plus reflectors. */
@@ -658,20 +699,35 @@ function details(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Pain
   }
   const lens = X.halogen ? C.halogen : C.led
   grille(nose, sh, paint)
-  headLamps(nose, sh, lens, paint)
-  if (F.fogY) for (const s of [-1, 1]) nose.quad(0.11, 0.035, s * (F.intake.w / 2 - 0.09), F.fogY, 0.006, lens, M.LAMP)
+  headLamps(nose, sh, lens)
+  lowerFascia(nose, sh, lens)
   plate(nose, F.plateF, plateKind, false)
   tailLamps(tail, sh)
-  tail.box(Math.min(1.28, sh.st[sh.st.length - 1][5] * 1.6), 0.12, 0.05, 0, F.bumperR, C.trim, M.TRIM)
-  if (sh.tail === 'vertical') tail.quad(0.5, 0.19, 0, F.plateR, 0.004, C.trim, M.TRIM)
+  // Rear bumper strip, clamped inside the tail cap so its corners never poke out of the bumper.
+  const bumperHalf = Math.min(0.64, sh.st[sh.st.length - 1][5] * 0.8, capX(sh, 1, F.bumperR - 0.03) - 0.02)
+  if (bumperHalf > 0.2) tail.box(2 * bumperHalf, 0.1, 0.05, 0, F.bumperR + 0.01, C.trim, M.TRIM)
+  const plateX = F.plateRX ?? 0
+  if (sh.tail === 'vertical') tail.quad(0.5, 0.19, plateX, F.plateR, 0.004, C.trim, M.TRIM)
   // Family van: high-mount brake lamp under the roof edge of the upright tailgate.
   if (kind === 'mpv') k.box(0.4, 0.03, 0.03, 0, roofY(sh, zr - 0.14) - 0.07, zr - 0.115, C.brake, M.LAMP)
-  plate(tail, F.plateR, plateKind, false)
+  plate(tail, F.plateR, plateKind, false, plateX)
+  // Raised gloss-black window posts between the panes (B / C pillars, bus window posts).
+  for (const [z0, z1, zone] of sh.zones)
+    if (zone === 'pillar') for (const s of [-1, 1] as const) k.push(pillarTrim(sh, s, z0 + 0.004, z1 - 0.004, C.gloss))
   // Sides: mirrors (black stalk, body-colour shell, mirror glass, LED repeater), door handles, wheel-arch liners.
-  const darkCaps = sh.roof === 'black' || sh.roof === 'glass'
+  const darkCaps = sh.roof === 'black'
   for (const s of [-1, 1] as const) {
     const {x, y, z} = F.mirror
-    if (!X.busMirror) {
+    if (X.dropMirror) {
+      // Streamlined teardrop sports mirror on a slim swept stalk.
+      const shellTone: Tone = darkCaps ? [C.gloss, M.TRIM] : [paint(9, y, z), M.PAINT]
+      k.tube(0.011, [s * (x - 0.01), y - 0.03, z + 0.03], [s * (x + 0.06), y, z + 0.01], C.gloss, M.TRIM, 5)
+      // Half-ellipsoid shell rounded toward the nose, open back closed by the mirror glass.
+      const cup = new T.SphereGeometry(1, 12, 6, Math.PI, Math.PI).scale(0.085, 0.042, 0.075)
+      k.add(cup, shellTone[0], shellTone[1], s * (x + 0.12), y, z + 0.04)
+      new Cap(k, z + 0.04, 1).disc(0.084, 0.041, 12, s * (x + 0.12), y, 0.001, C.mirror, M.GLASS)
+      k.box(0.07, 0.008, 0.012, s * (x + 0.13), y - 0.03, z - 0.012, C.amber, M.LAMP)
+    } else if (!X.busMirror) {
       k.box(0.1, 0.028, 0.05, s * (x + 0.03), y, z, C.gloss, M.TRIM)
       const shellTone: Tone = darkCaps ? [C.gloss, M.TRIM] : [paint(9, y, z), M.PAINT]
       k.add(frustumBox(0.15, 0.08, 0.13, 0.07, 0.09), shellTone[0], shellTone[1], s * (x + 0.11), y - 0.045, z + 0.01)
@@ -711,21 +767,20 @@ function roofSign(k: PartKit, sh: Shape, band: number, far: boolean) {
   }
 }
 
-/** Width-wise roof bar following the roof line between z0 and z1 at half-spacing x (rails / rack sides). */
+/** Roof rails at half-spacing x between z0 and z1: a tube riding 4 cm over the real roof surface on end feet. */
 function roofRail(k: PartKit, sh: Shape, x: number, z0: number, z1: number, color: number, cls: VehicleMatClass) {
-  const zm = (z0 + z1) / 2
-  for (const s of [-1, 1])
+  const zs = [0, 1 / 3, 2 / 3, 1].map(t => z0 + (z1 - z0) * t)
+  for (const s of [-1, 1]) {
     k.path(
       0.014,
-      [
-        [s * x, roofY(sh, z0) - 0.004, z0],
-        [s * x, roofY(sh, zm) + 0.002, zm],
-        [s * x, roofY(sh, z1) - 0.004, z1],
-      ],
+      zs.map((z): V3 => [s * x, roofSurfY(sh, z, x) + 0.04, z]),
       color,
       cls,
-      4,
+      5,
     )
+    for (const fz of [z0 + 0.04, z1 - 0.04])
+      k.box(0.032, 0.055, 0.1, s * x, roofSurfY(sh, fz, x) + 0.02, fz, C.gloss, M.TRIM)
+  }
 }
 
 function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint) {
@@ -739,6 +794,13 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
   const roofTone: Tone = sh.roof === 'body' || sh.roof === 'float' ? [body(1.5, 0), M.PAINT] : [C.gloss, M.TRIM]
   if (kind === 'taxi_ev' || kind === 'taxi_ice') {
     roofSign(k, sh, kind === 'taxi_ev' ? C.signGreen : C.signRed, far)
+    if (kind === 'taxi_ev' && !far)
+      for (const s of [-1, 1] as const) {
+        // Original livery: a warm-yellow sweep rising from the front door to the rear quarter with diagonal-cut
+        // ends, and a hairline companion stripe above it.
+        k.push(sideStrip(sh, s, -0.62, 1.02, 0.6, 0.655, C.taxiYellow, 0.006, M.PAINT, 0.07, 0.16))
+        k.push(sideStrip(sh, s, -0.42, 0.98, 0.672, 0.684, C.taxiYellow, 0.006, M.PAINT, 0.07, 0.12))
+      }
     if (kind === 'taxi_ice' && !far)
       for (const s of [-1, 1] as const) {
         // Original blue-and-white door mark on the front doors only.
@@ -752,14 +814,19 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
       k.box(0.46, 0.085, 0.22, -0.25, y + 0.06, z, C.policeRed, M.LAMP)
       k.box(0.46, 0.085, 0.22, 0.25, y + 0.06, z, C.policeLamp, M.LAMP)
     } else {
-      // Black low base, two rounded lenses; straight dark-blue belt stripe and a white shield patch on both sides.
-      k.box(1.06, 0.045, 0.24, 0, y + 0.012, z, C.gloss, M.TRIM)
-      k.rbox(0.47, 0.085, 0.21, 0.025, -0.25, y + 0.075, z, C.policeRed, M.LAMP)
-      k.rbox(0.47, 0.085, 0.21, 0.025, 0.25, y + 0.075, z, C.policeLamp, M.LAMP)
+      // Slim lightbar: black base on two feet, red / blue lenses with a clear centre module.
+      for (const fz of [-0.07, 0.07]) k.box(0.9, 0.03, 0.05, 0, y + 0.008, z + fz, C.gloss, M.TRIM)
+      k.rbox(1.08, 0.03, 0.25, 0.012, 0, y + 0.035, z, C.gloss, M.TRIM)
+      k.rbox(0.46, 0.07, 0.21, 0.022, -0.28, y + 0.083, z, C.policeRed, M.LAMP)
+      k.rbox(0.46, 0.07, 0.21, 0.022, 0.28, y + 0.083, z, C.policeLamp, M.LAMP)
+      k.rbox(0.09, 0.066, 0.2, 0.02, 0, y + 0.082, z, C.led, M.LAMP)
+      // Livery: a straight dark-blue belt band from nose to tail, a hairline above it, and three parallel
+      // diagonal-cut slashes on the rear door (no hollow badge frames).
       for (const s of [-1, 1] as const) {
         k.push(sideStrip(sh, s, -1.85, 2.1, 0.7, 0.77, C.policeBlue, 0.007))
-        k.push(sideStrip(sh, s, 0.22, 0.42, 0.56, 0.68, C.policeBlue, 0.008))
-        k.push(sideStrip(sh, s, 0.25, 0.39, 0.585, 0.66, C.policeWhite, 0.009))
+        k.push(sideStrip(sh, s, -1.6, 1.9, 0.785, 0.795, C.policeBlue, 0.007))
+        for (const z0 of [0.36, 0.52, 0.68])
+          k.push(sideStrip(sh, s, z0, z0 + 0.07, 0.5, 0.675, C.policeBlue, 0.008, M.PAINT, 0, 0.1))
       }
     }
   }
@@ -768,7 +835,8 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
     // chrome ring, on a short black bracket.
     const R = sh.r * 0.96,
       hw = sh.tw * 0.45,
-      ys = sN[1] + 0.62,
+      ys = sN[1] + 0.66,
+      xs = 0.1,
       zs = zr + hw + 0.05
     const tyre: [number, number][] = far
       ? [
@@ -782,12 +850,14 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
           [R * 0.94, hw * 0.9],
           [R * 0.74, hw],
         ]
-    k.add(latheX(tyre, far ? 8 : 12, 50).rotateY(-Math.PI / 2), C.tire, M.RUBBER, 0, ys, zs)
+    k.add(latheX(tyre, far ? 8 : 16, 50).rotateY(-Math.PI / 2), C.tire, M.RUBBER, xs, ys, zs)
     const back = new Cap(k, zs + hw, 1)
-    back.disc(R * 0.76, R * 0.76, far ? 6 : 12, 0, ys, 0.002, body(ys, zs), M.PAINT)
+    back.disc(R * 0.76, R * 0.76, far ? 6 : 16, xs, ys, 0.002, body(ys, zs), M.PAINT)
     if (!far) {
-      back.ring(R * 0.6, R * 0.66, 1, 12, 0, ys, 0.004, C.chrome, M.METAL)
-      tail.box(0.16, 0.16, 0.05, 0, ys, C.gloss, M.TRIM)
+      back.ring(R * 0.6, R * 0.66, 1, 16, xs, ys, 0.004, C.chrome, M.METAL)
+      // Tyre's tailgate side closed, and a stout bracket from the tailgate into the hub.
+      new Cap(k, zs - hw, -1).disc(R * 0.72, R * 0.72, 12, xs, ys, 0.001, C.tire, M.RUBBER)
+      tail.box(0.16, 0.16, zs - hw - zr + 0.01, xs, ys, C.gloss, M.TRIM)
     }
   }
   if (sh.x.ac) {
@@ -802,8 +872,32 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
   if (sh.bed) {
     // Tailgate closing the bed's open end: painted outer skin, liner face inside.
     k.box(2 * sN[5] - 0.01, sN[2] - sN[1] - 0.03, 0.05, 0, (sN[1] + sN[2] + 0.03) / 2, zr - 0.025, body(1, zr), M.PAINT)
-    const fl = sh.bed.floor
-    if (!far) k.box(2 * sN[6] - 0.16, sN[2] - fl - 0.04, 0.008, 0, (fl + sN[2]) / 2, zr - 0.054, C.bedLiner, M.TRIM)
+    const fl = sh.bed.floor,
+      zc = sh.bed.z,
+      zw = zc + BED_GAP
+    if (!far) {
+      k.box(2 * sN[6] - 0.16, sN[2] - fl - 0.04, 0.008, 0, (fl + sN[2]) / 2, zr - 0.054, C.bedLiner, M.TRIM)
+      // Bed front wall: painted bulkhead facing the cab across the gap, liner face toward the load floor.
+      const wall = ringSide(sh, stationAt(sh, zw)).slice(0, 5)
+      const outline: [number, number][] = [...wall, ...wall.map(([x, y]): [number, number] => [-x, y]).reverse()]
+      new Cap(k, zw, -1).poly(outline, 0, body(1, zw), M.PAINT)
+      new Cap(k, zw, 1).poly(outline, 0, C.bedLiner, M.TRIM)
+      // Deep shadow between cab and bed (chassis showing through), 4 cm inside the skins.
+      const gx = Math.min(at(sh, zc, 4), at(sh, zw, 4)) - 0.04,
+        gy0 = at(sh, zc, 1) + 0.06,
+        gy1 = at(sh, zw, 2) - 0.04
+      k.box(2 * gx, gy1 - gy0, BED_GAP + 0.01, 0, (gy0 + gy1) / 2, zc + BED_GAP / 2, C.under, M.TRIM)
+      // Cab back: recessed dark rear window in a gloss frame on the painted back wall.
+      const back = new Cap(k, zc, 1),
+        yb = at(sh, zc, 2),
+        gh = at(sh, zc, 3) - yb,
+        wy0 = yb + 0.1,
+        wy1 = yb + gh * 0.82,
+        wx = at(sh, zc, 7) - 0.1
+      back.quad(2 * wx + 0.05, wy1 - wy0 + 0.05, 0, (wy0 + wy1) / 2, 0.002, C.gloss, M.TRIM)
+      back.quad(2 * wx, wy1 - wy0, 0, (wy0 + wy1) / 2, 0.004, C.glassS, M.GLASS)
+      back.quad(0.03, wy1 - wy0, 0, (wy0 + wy1) / 2, 0.005, C.gloss, M.TRIM)
+    }
   }
   if (far) return
   if (kind === 'sedan') k.box(1.3, 0.022, 0.12, 0, at(sh, 2.08, 3) + 0.012, 2.08, body(1, 2.08), M.PAINT, -0.12)
@@ -814,17 +908,22 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
     roofRail(k, sh, x, z0, z1, X.rails === 'silver' ? C.skid : C.gloss, X.rails === 'silver' ? M.METAL : M.TRIM)
   }
   if (X.rack) {
-    const z0 = sh.roofZ[0] + 0.15,
-      z1 = sh.roofZ[1] - 0.1,
-      x = at(sh, 0.5, 7) * 0.92
-    // Expedition rack: two side rails on low feet and three cross bars.
+    // Expedition rack: two side rails held by four upright feet standing on the roof surface, three cross bars;
+    // rail ends stop 20 / 15 cm inside the roof panel.
+    const z0 = sh.roofZ[0] + 0.2,
+      z1 = sh.roofZ[1] - 0.15,
+      x = at(sh, 0.5, 7) * 0.88
+    const ry = Math.max(roofSurfY(sh, z0, x), roofSurfY(sh, z1, x), roofSurfY(sh, (z0 + z1) / 2, x)) + 0.1
     for (const s of [-1, 1]) {
-      k.box(0.04, 0.05, z1 - z0, s * x, roofY(sh, 0.5) + 0.07, (z0 + z1) / 2, C.gloss, M.TRIM)
-      k.box(0.03, 0.05, z1 - z0 - 0.3, s * x, roofY(sh, 0.5) + 0.025, (z0 + z1) / 2, C.trim, M.TRIM)
+      k.box(0.045, 0.045, z1 - z0, s * x, ry, (z0 + z1) / 2, C.gloss, M.TRIM)
+      for (const fz of [z0 + 0.06, z1 - 0.06]) {
+        const fy = roofSurfY(sh, fz, x) - 0.006
+        k.box(0.04, ry - fy, 0.06, s * x, (ry + fy) / 2, fz, C.trim, M.TRIM)
+      }
     }
     for (let i = 0; i < 3; i++) {
       const z = z0 + ((z1 - z0) * (i + 0.5)) / 3
-      k.box(2 * x, 0.025, 0.04, 0, roofY(sh, z) + 0.07, z, C.gloss, M.TRIM)
+      k.box(2 * x, 0.025, 0.04, 0, ry + 0.012, z, C.gloss, M.TRIM)
     }
   }
   if (X.lidar !== undefined) {
@@ -844,7 +943,12 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
   if (X.spoiler === 'wing') {
     const wy = at(sh, deckZ, 3) + 0.14
     k.rbox(deckW * 0.92, 0.03, 0.22, 0.012, 0, wy, deckZ, body(wy, deckZ), M.PAINT, -0.06)
-    for (const s of [-1, 1]) k.box(0.025, 0.13, 0.08, s * deckW * 0.3, wy - 0.07, deckZ + 0.02, C.gloss, M.TRIM)
+    // Two slim swept struts leaning back from the deck to the wing.
+    for (const s of [-1, 1]) {
+      const sx = s * deckW * 0.3,
+        sy = roofSurfY(sh, deckZ + 0.06, sx) - 0.01
+      k.tube(0.011, [sx, sy, deckZ + 0.06], [sx, wy - 0.012, deckZ - 0.03], C.gloss, M.TRIM, 6)
+    }
   }
   if (X.spoiler === 'roof' || X.spoiler === 'twin') {
     const z = sh.rg[0] + 0.03,
@@ -869,40 +973,54 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
   }
   if (X.steps)
     for (const s of [-1, 1]) {
-      const z0 = sh.wz[0] + sh.arch + 0.06,
-        z1 = sh.wz[1] - sh.arch - 0.06
-      k.box(0.13, 0.035, z1 - z0, s * (at(sh, 0, 5) + 0.035), sh.r * 0.85, (z0 + z1) / 2, C.skid, M.METAL)
-      k.box(0.05, 0.06, z1 - z0 - 0.3, s * (at(sh, 0, 5) - 0.02), sh.r * 0.85 + 0.04, (z0 + z1) / 2, C.gloss, M.TRIM)
+      // Side step tucked between the arches (ends 8 cm clear of each opening), on two under-body arms.
+      const z0 = sh.wz[0] + sh.arch + 0.08,
+        z1 = sh.wz[1] - sh.arch - 0.08,
+        zm = (z0 + z1) / 2,
+        sy = sh.r * 0.85,
+        sx = sideX(sh, zm, sy + 0.03)
+      k.box(0.11, 0.032, z1 - z0, s * (sx + 0.03), sy, zm, C.skid, M.METAL)
+      k.box(0.04, 0.05, z1 - z0 - 0.3, s * (sx - 0.005), sy + 0.035, zm, C.gloss, M.TRIM)
+      for (const t of [0.18, 0.82]) {
+        const az = z0 + (z1 - z0) * t
+        k.box(0.24, 0.035, 0.04, s * (sx - 0.1), sy - 0.005, az, C.gloss, M.TRIM)
+      }
     }
   if (sh.bed) {
-    const zb = sh.bed.z + 0.16,
+    // x: centre of the bed-rail cap (outer skin → liner wall 6.5 cm inboard), so bars stand on the rails.
+    const zb = sh.bed.z + BED_GAP + 0.1,
       yb = at(sh, zb, 2),
-      x = at(sh, zb, 6) - 0.1
+      x = at(sh, zb, 6) - 0.033
     if (X.rollbar) {
-      // Black sports bar behind the cab: hoop with a diagonal brace.
+      // Black sports bar behind the cab: a hoop, and on each side a brace running back (+z) from the hoop's top
+      // corner down to the same side's bed rail — inside the rails, never across the cab glass.
       const yt = yb + 0.42,
         zt = zb + 0.04
       k.path(
         0.03,
-        [
-          [-x, yb, zb],
-          [-x, yt, zt],
-          [x, yt, zt],
-          [x, yb, zb],
-        ],
+        [-x, -x, x, x].map((px, i): V3 => (i % 3 ? [px, yt, zt] : [px, yb, zb])),
         C.gloss,
         M.TRIM,
         6,
       )
-      k.tube(0.02, [-x, yb + 0.4, zb + 0.04], [x * 0.2, yb + 0.02, zb + 0.5], C.gloss, M.TRIM, 5, true)
+      for (const s of [-1, 1]) k.tube(0.02, [s * x, yt - 0.03, zt + 0.02], [s * x, yb, zt + 0.5], C.gloss, M.TRIM, 6)
     }
-    if (X.toolbox) k.rbox(2 * x, 0.36, 0.5, 0.03, 0, sh.bed.floor + 0.18, zb + 0.24, C.toolGrey, M.TRIM)
+    if (X.toolbox) {
+      // Deep-grey metal cross-bed tool chest behind the cab, with a ribbed lid and two latches.
+      const tz = zb + 0.22,
+        ty = sh.bed.floor + 0.4
+      k.rbox(2 * x + 0.06, 0.4, 0.5, 0.02, 0, ty - 0.2, tz, C.toolGrey, M.METAL)
+      for (const dz of [-0.12, 0, 0.12]) k.box(2 * x, 0.01, 0.025, 0, ty + 0.004, tz + dz, C.steel, M.METAL)
+      for (const s of [-1, 1]) k.box(0.08, 0.05, 0.02, s * x * 0.5, ty - 0.06, tz + 0.255, C.chrome, M.METAL)
+    }
   }
   if (X.beacon) {
-    const z = sh.roofZ[0] + 0.25,
-      y = roofY(sh, z)
+    // Roof warning bar on the cab's front roof: black base, amber lens with black segment bands.
+    const z = sh.roofZ[0] + 0.13,
+      y = roofSurfY(sh, z, 0.42)
     k.box(0.9, 0.04, 0.22, 0, y + 0.015, z, C.gloss, M.TRIM)
     k.rbox(0.84, 0.07, 0.18, 0.025, 0, y + 0.065, z, C.beacon, M.LAMP)
+    if (X.warnBar) for (const bx of [-0.3, -0.1, 0.1, 0.3]) k.box(0.06, 0.074, 0.186, bx, y + 0.065, z, C.gloss, M.TRIM)
   }
   if (X.exhaust)
     for (const s of [-1, 1]) {
@@ -917,11 +1035,14 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
     for (const s of [-1, 1]) tail.box(0.03, 0.12, 0.03, s * 0.07, sN[2] - 0.05, C.chrome, M.METAL)
   }
   if (X.busDoor) {
-    // Passenger door on the kerb side (+x): low stepped door glass under the belt, shut lines front and back.
-    const [d0, d1] = [-2.5, -1.75]
-    k.push(sideStrip(sh, 1, d0 + 0.06, d1 - 0.06, 0.62, at(sh, d1, 2) - 0.04, C.glassS, 0.004, M.GLASS))
-    for (const z of [d0, d1])
-      k.push(sideStrip(sh, 1, z - 0.008, z + 0.008, 0.4, at(sh, z, 2) + 1.1, C.gloss, 0.006, M.TRIM))
+    // Passenger door on the kerb side (+x) right behind the front wheel, between the two window posts that frame
+    // its glass: lower door glass under the belt and 2 mm shut lines, all laid on the shell below the belt.
+    const [d0, d1] = [-1.3, -0.6],
+      yLow = sillY(sh, d0) + 0.06
+    k.push(sideStrip(sh, 1, d0 + 0.05, d1 - 0.05, yLow + 0.2, at(sh, d1, 2) - 0.05, C.glassS, 0.004, M.GLASS))
+    for (const z of [d0, d1, (d0 + d1) / 2])
+      k.push(sideStrip(sh, 1, z - 0.006, z + 0.006, yLow, at(sh, z, 2) - 0.004, C.gloss, 0.005, M.TRIM))
+    k.push(sideStrip(sh, 1, d0, d1, yLow, yLow + 0.012, C.gloss, 0.005, M.TRIM))
   }
   if (X.busMirror)
     for (const s of [-1, 1] as const) {
@@ -1067,10 +1188,13 @@ function truckCab(k: PartKit, paint: number, plateKind: PlateKind) {
     k.box(0.03, 0.04, 0.12, s * 0.945, 1.28, -1.52, C.chrome, M.METAL)
     // Front arch flare over the steer wheel and a boarding step behind it.
     k.add(fenderArc(r + 0.07, 0.1, 0.04, 0.18, Math.PI - 0.18, 6), C.trim, M.TRIM, s * 0.9, r, wz0)
-    k.box(0.26, 0.035, 0.22, s * 0.85, 0.55, -1.24, C.trim, M.TRIM)
-    // Truck mirrors on thin arms and a slim upright rod: tall flat glass above a small convex one.
-    k.tube(0.009, [s * 0.93, 1.62, -2.36], [s * 1.12, 1.7, -2.345], C.gloss, M.TRIM, 4, true)
-    k.tube(0.009, [s * 0.93, 1.3, -2.36], [s * 1.12, 1.3, -2.345], C.gloss, M.TRIM, 4, true)
+    // Boarding step under the door, carried by a bracket from the under-cab block.
+    k.box(0.22, 0.035, 0.2, s * 0.82, 0.55, -1.22, C.trim, M.TRIM)
+    k.box(0.05, 0.05, 0.22, s * 0.6, 0.55, -1.3, C.under, M.TRIM)
+    k.box(0.26, 0.04, 0.04, s * 0.7, 0.55, -1.22, C.under, M.TRIM)
+    // Truck mirrors on thin arms (rooted inside the cab skin) and a slim upright rod.
+    k.tube(0.009, [s * 0.89, 1.62, -2.36], [s * 1.12, 1.7, -2.345], C.gloss, M.TRIM, 4, true)
+    k.tube(0.009, [s * 0.89, 1.3, -2.36], [s * 1.12, 1.3, -2.345], C.gloss, M.TRIM, 4, true)
     k.tube(0.008, [s * 1.12, 1.27, -2.345], [s * 1.12, 1.77, -2.345], C.gloss, M.TRIM, 4, true)
     k.box(0.09, 0.24, 0.03, s * 1.135, 1.6, -2.32, C.gloss, M.TRIM)
     new Cap(k, -2.3045, 1).quad(0.078, 0.22, s * 1.135, 1.6, 0, C.mirror, M.GLASS)
@@ -1114,13 +1238,15 @@ function truckBody(k: PartKit, far: boolean, paint: number) {
     for (const z of [-1.0, 0.7]) k.box(0.03, 0.24, 0.04, s * 0.96, 0.54, z, C.gloss, M.TRIM)
     k.box(0.32, 0.3, 0.012, s * (track - 0.13), 0.42, wz[1] + 0.45, C.trim, M.TRIM)
     k.box(0.4, 0.03, 0.5, s * (track - 0.13), 0.82, wz[1], C.trim, M.TRIM)
-    // Cargo box ribs and the jade stripe (original livery).
-    k.box(0.02, 0.32, 3.56, s * 1.006, 2.32, 0.8, C.jade, M.TRIM)
-    for (const z of [-0.7, 0.1, 0.9, 1.7]) k.box(0.03, 1.92, 0.05, s * 1.008, 1.98, z, C.cargoRib, M.TRIM)
-    // Rear-door lock bars and handles, tail lamps inset in the rear bar.
+    // Corrugated box sides: a pressed vertical rib every 0.3 m, the jade stripe (original livery) laid over them.
+    for (let i = 0; i < 12; i++) k.box(0.022, 1.9, 0.045, s * 1.006, 1.98, -0.85 + i * 0.3, C.cargoRib, M.TRIM)
+    k.box(0.02, 0.32, 3.56, s * 1.018, 2.32, 0.8, C.jade, M.TRIM)
+    // Rear doors: two lock bars per leaf with top / bottom keepers and a lever handle, tail lamps in the rear bar.
     for (const x of [0.22, 0.72]) {
-      k.tube(0.012, [s * x, 1.04, 2.615], [s * x, 2.92, 2.615], C.chrome, M.METAL, 4, true)
-      k.box(0.04, 0.12, 0.03, s * x, 1.6, 2.625, C.steel, M.METAL)
+      k.tube(0.013, [s * x, 1.04, 2.618], [s * x, 2.92, 2.618], C.chrome, M.METAL, 6, true)
+      for (const y of [1.06, 2.9]) k.box(0.05, 0.04, 0.03, s * x, y, 2.615, C.steel, M.METAL)
+      k.box(0.04, 0.12, 0.03, s * x, 1.6, 2.628, C.steel, M.METAL)
+      k.box(0.14, 0.022, 0.02, s * (x + 0.06), 1.62, 2.64, C.steel, M.METAL)
     }
     back.quad(0.2, 0.08, s * 0.7, 0.62, 0.072, C.tail, M.LAMP)
     back.quad(0.07, 0.08, s * 0.52, 0.62, 0.072, C.amber, M.LAMP)
@@ -1140,7 +1266,7 @@ function truckBody(k: PartKit, far: boolean, paint: number) {
  * tall mesh headboard) carrying stacked fruit crates and a roped tarp bundle — the Guilin market-street look.
  */
 function flatbedBody(k: PartKit, far: boolean, paint: number) {
-  const {track, wz} = CABOVER.truck_flatbed,
+  const {r, tw, track, wz} = CABOVER.truck_flatbed,
     sc = 0.86,
     zCab = -2.3 + 0.7 * sc
   const floor = 0.8,
@@ -1164,8 +1290,10 @@ function flatbedBody(k: PartKit, far: boolean, paint: number) {
   const g = cab.merge()
   g.translate(0, 0, 1.78).scale(sc, sc, sc).translate(0, 0, zCab)
   k.push(g)
-  // Chassis rails and the bed floor (steel cross members show under the boards).
-  for (const s of [-1, 1] as const) k.box(0.07, 0.14, 4.1, s * 0.36, 0.55, 0.1, C.under, M.TRIM)
+  // Chassis rails, solid rear axle tube with its differential, and the bed floor on steel cross members.
+  for (const s of [-1, 1] as const) k.box(0.07, 0.14, 4.1, s * 0.33, 0.55, 0.1, C.under, M.TRIM)
+  k.cyl(0.045, 0.045, 2 * track - 0.12, 10, 0, r, wz[1], C.under, M.TRIM, 'x')
+  k.rbox(0.24, 0.2, 0.22, 0.05, 0, r, wz[1], C.under, M.TRIM)
   k.box(2 * bw, 0.06, z1 - z0, 0, floor - 0.03, (z0 + z1) / 2, C.steel, M.METAL)
   for (const z of [-0.6, 0.4, 1.4]) k.box(1.5, 0.08, 0.06, 0, floor - 0.09, z, C.under, M.TRIM)
   // Drop-side boards with ribbed outer faces; tall headboard with a black mesh guard over the cab's back.
@@ -1177,24 +1305,44 @@ function flatbedBody(k: PartKit, far: boolean, paint: number) {
       k.box(0.01, 0.02, z1 - z0 - 0.04, s * (bw + 0.018), y, zm, C.cargoRib, M.METAL)
     for (const z of [z0 + 0.8, z0 + 1.65, z0 + 2.45])
       k.box(0.012, board, 0.03, s * (bw + 0.015), yb, z, C.gloss, M.TRIM)
-    k.box(0.36, 0.03, 0.46, s * (track - 0.08), 0.68, wz[1], C.trim, M.TRIM)
+    // Curved rear mudguard over the wide twin-tyre axle (inner tyre tucked behind the outer wheel).
+    k.add(fenderArc(r + 0.05, tw + 0.16, 0.02, 0.25, Math.PI - 0.25, 8), C.trim, M.TRIM, s * (track - 0.08), r, wz[1])
+    k.box(0.04, 0.12, 0.05, s * (track - 0.08), floor - 0.09, wz[1], C.under, M.TRIM)
+    k.cyl(r * 0.98, r * 0.98, tw * 0.9, 14, s * (track - tw - 0.01), r, wz[1], C.tire, M.RUBBER, 'x')
   }
   k.box(2 * bw, board, 0.03, 0, yb, z1 - 0.015, paint, M.PAINT)
   k.box(2 * bw, 0.72, 0.04, 0, floor + 0.36, z0, C.gloss, M.TRIM)
   for (let i = 0; i < 5; i++)
     k.box(0.02, 0.7, 0.02, ((i + 0.5) / 5 - 0.5) * 2 * bw, floor + 0.36, z0 + 0.03, C.steel, M.METAL)
-  // Cargo: two rows of stacked fruit crates (each with a darker slat band) and a roped blue tarp bundle.
+  // Cargo: two rows of stacked fruit crates — dark open-weave bands on the sides; the top crates have a thick
+  // 2.5 cm rim and a heap of red / orange / green fruit inside — and a soft roped blue tarp bundle.
   let n = 0
   for (const x of [-0.42, 0.42])
     for (const z of [-0.65, -0.15, 0.35])
-      for (let lvl = 0; lvl < (z < 0 ? 2 : 1); lvl++) {
+      for (let lvl = 0, top = z < 0 ? 1 : 0; lvl <= top; lvl++) {
         const y = floor + 0.14 + lvl * 0.27,
           col = CRATES[n++ % CRATES.length]
-        k.box(0.62, 0.26, 0.44, x, y, z, col, M.TRIM)
-        k.box(0.625, 0.05, 0.445, x, y + 0.04, z, C.under, M.TRIM)
+        k.box(0.62, lvl === top ? 0.2 : 0.26, 0.44, x, lvl === top ? y - 0.03 : y, z, col, M.TRIM)
+        k.box(0.626, 0.03, 0.446, x, y - 0.05, z, C.under, M.TRIM)
+        if (lvl !== top) continue
+        for (const s of [-1, 1]) {
+          k.box(0.62, 0.06, 0.025, x, y + 0.1, z + s * 0.2075, col, M.TRIM)
+          k.box(0.025, 0.06, 0.39, x + s * 0.2975, y + 0.1, z, col, M.TRIM)
+        }
+        for (let f = 0; f < 3; f++)
+          k.add(
+            new T.IcosahedronGeometry(0.085, 0).scale(1, 0.8, 1),
+            FRUIT[(n + f) % FRUIT.length],
+            M.PLAIN,
+            x + (f - 1) * 0.17,
+            y + 0.1,
+            z + (f === 1 ? 0.05 : -0.05),
+          )
       }
   k.rbox(1.38, 0.42, 1.2, 0.12, 0, floor + 0.22, 1.35, C.tarp, M.TRIM)
-  for (const z of [0.95, 1.75]) k.box(1.4, 0.43, 0.025, 0, floor + 0.22, z, C.rope, M.TRIM)
+  // Ropes: 3 cm slices of the tarp's own chamfered section, 3 mm proud — they hug the bundle's rounded corners.
+  for (const z of [0.95, 1.75])
+    k.add(chamferBox(1.386, 0.426, 1.2, 0.12).scale(1, 1, 0.025), C.rope, M.TRIM, 0, floor + 0.22, z)
   // Rear: bumper bar with inset lamps and the yellow plate under the tail board.
   k.box(1.5, 0.1, 0.1, 0, 0.6, z1 + 0.03, C.trim, M.TRIM)
   for (const s of [-1, 1]) {

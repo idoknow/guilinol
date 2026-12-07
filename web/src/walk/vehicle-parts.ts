@@ -52,14 +52,22 @@ export function asVehiclePart(raw: T.BufferGeometry, cls: VehicleMatClass, fallb
   return g
 }
 
+/** Glass faces never weld past this angle: side windows and screens stay flat mirrors, never wavy soap film. */
+export const GLASS_CREASE_DEG = 10
+
 /**
  * Crease-aware smooth normals for a non-indexed triangle soup: vertices sharing a position average the
  * area-weighted normals of faces within `creaseDeg` of their own face. Same triangle count, flowing highlights.
+ * `byClass`: faces of different material classes (`aMat`) never share a normal, and glass faces use
+ * GLASS_CREASE_DEG — a curved roof or a wheel-arch fold can no longer bend the light on a door or a window.
  */
-export function smoothNormals(g: T.BufferGeometry, creaseDeg = 40): T.BufferGeometry {
+export function smoothNormals(g: T.BufferGeometry, creaseDeg = 40, byClass = false): T.BufferGeometry {
   const pos = g.attributes.position,
     n = pos.count,
     faces = n / 3
+  const matAttr = byClass ? (g.attributes.aMat as T.BufferAttribute | undefined) : undefined
+  const cls = new Int8Array(faces)
+  if (matAttr) for (let f = 0; f < faces; f++) cls[f] = Math.round(matAttr.getX(f * 3))
   const fn = new Float32Array(faces * 3),
     unit = new Float32Array(faces * 3)
   const a = new T.Vector3(),
@@ -89,16 +97,20 @@ export function smoothNormals(g: T.BufferGeometry, creaseDeg = 40): T.BufferGeom
     if (list) list.push(i)
     else groups.set(k, [i])
   }
-  const cos = Math.cos((creaseDeg * Math.PI) / 180),
+  const cosBody = Math.cos((creaseDeg * Math.PI) / 180),
+    cosGlass = Math.cos((Math.min(creaseDeg, GLASS_CREASE_DEG) * Math.PI) / 180),
     out = new Float32Array(n * 3)
   for (const list of groups.values()) {
     for (const i of list) {
-      const fi = (i / 3) | 0
+      const fi = (i / 3) | 0,
+        ci = cls[fi],
+        cos = matAttr && ci === VM.GLASS ? cosGlass : cosBody
       let x = 0,
         y = 0,
         z = 0
       for (const j of list) {
         const fj = (j / 3) | 0
+        if (matAttr && cls[fj] !== ci) continue
         if (
           unit[fi * 3] * unit[fj * 3] + unit[fi * 3 + 1] * unit[fj * 3 + 1] + unit[fi * 3 + 2] * unit[fj * 3 + 2] <
           cos
@@ -150,13 +162,14 @@ export class TriSoup {
       this.tri(a, d, c, color, cls)
     }
   }
-  build(creaseDeg?: number): T.BufferGeometry {
+  /** `byClass`: weld normals only inside one material class (glass kept nearly flat), see smoothNormals. */
+  build(creaseDeg?: number, byClass = false): T.BufferGeometry {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(this.col, 3))
     g.setAttribute('aMat', new T.Float32BufferAttribute(this.mat, 1))
     if (creaseDeg === undefined) g.computeVertexNormals()
-    else smoothNormals(g, creaseDeg)
+    else smoothNormals(g, creaseDeg, byClass)
     return g
   }
 }
@@ -623,6 +636,51 @@ export class PartKit {
   }
 }
 
+type XY = readonly (readonly [number, number])[]
+type Cls = VehicleMatClass
+
+/** Flat parts on a cap plane: the nose (d = −1, facing −z) or the tail (d = +1). `o` lifts a layer off the cap. */
+export class Cap {
+  constructor(
+    readonly k: PartKit,
+    readonly z0: number,
+    readonly d: -1 | 1,
+  ) {}
+  z(o: number) {
+    return this.z0 + this.d * o
+  }
+  private put(g: T.BufferGeometry, rot: number, color: number, cls: VehicleMatClass, x: number, y: number, o: number) {
+    if (rot) g.rotateZ(this.d < 0 ? -rot : rot)
+    if (this.d < 0) g.rotateY(Math.PI)
+    this.k.add(g, color, cls, x, y, this.z(o))
+  }
+  private shape(pts: XY) {
+    return new T.Shape(pts.map(([x, y]) => new T.Vector2(this.d < 0 ? -x : x, y)))
+  }
+  quad(w: number, h: number, x: number, y: number, o: number, color: number, cls: VehicleMatClass, rot = 0) {
+    this.put(new T.PlaneGeometry(w, h), rot, color, cls, x, y, o)
+  }
+  /** Ellipse (rx, ry); `start` turns the polygon before scaling (octagons with flat tops). */
+  disc(rx: number, ry: number, n: number, x: number, y: number, o: number, c: number, cls: Cls, start = 0) {
+    this.put(new T.CircleGeometry(1, n, start).scale(rx, ry, 1), 0, c, cls, x, y, o)
+  }
+  ring(r0: number, r1: number, sx: number, n: number, x: number, y: number, o: number, c: number, cls: Cls = VM.LAMP) {
+    this.put(new T.RingGeometry(r0, r1, n).scale(sx, 1, 1), 0, c, cls, x, y, o)
+  }
+  /** Simple polygon given in world (x, y); mirrored for the nose so it reads the same from outside. */
+  poly(pts: XY, o: number, color: number, cls: VehicleMatClass) {
+    this.put(new T.ShapeGeometry(this.shape(pts), 1), 0, color, cls, 0, 0, o)
+  }
+  /** Polygon extruded `depth` out of the cap (a solid lamp housing standing proud, rooted 4 mm inside the cap). */
+  slab(pts: XY, depth: number, color: number, cls: VehicleMatClass) {
+    const g = new T.ExtrudeGeometry(this.shape(pts), {depth: depth + 0.004, bevelEnabled: false, curveSegments: 1})
+    this.put(g.translate(0, 0, -0.004), 0, color, cls, 0, 0, 0)
+  }
+  box(w: number, h: number, depth: number, x: number, y: number, color: number, cls: VehicleMatClass) {
+    this.k.box(w, h, depth, x, y, this.z(depth / 2 - 0.004), color, cls)
+  }
+}
+
 /** Multiply the colour of every vertex of class `cls` (or all when undefined) by `hex`. */
 export function tintClass(g: T.BufferGeometry, hex: number, cls?: number) {
   const c = g.attributes.color as T.BufferAttribute,
@@ -640,7 +698,8 @@ export function triangles(g: T.BufferGeometry) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// 轮毂库：六种轮毂按车型匹配（近景约 240–330 面，远景 22 面）。右侧车轮、轮心在原点、轮轴沿 X、外侧朝 +X。
+// 轮毂库：六种轮毂按车型匹配（近景约 380–430 面、20 段圆周，远景 22 面）。右侧车轮、轮心在原点、轮轴沿 X、
+// 外侧朝 +X。近景轮胎内侧壁用实心圆面封住，任何角度看远侧车轮都是完整实体；轮辐从内凹的轮心斜伸到轮辋口。
 
 /** Six wheel designs: dense executive spokes, sporty twin five-spoke, EV aero blades, polished dish,
  * chunky off-road six-spoke on a tall sidewall, commercial steel wheel. */
@@ -675,7 +734,6 @@ function tyreProfile(style: WheelStyle, R: number, hw: number, rim: number): [nu
     return [
       [R * 0.76, -hw],
       [R, -hw * 0.55],
-      [R * 0.975, -hw * 0.05],
       [R, hw * 0.4],
       [R * 0.95, hw * 0.88],
       [R * rim, hw],
@@ -699,10 +757,20 @@ function tyreProfile(style: WheelStyle, R: number, hw: number, rim: number): [nu
 }
 
 /** One radial spoke: a slim box leaning outward from the hub toward the lip, rotated to angle `a` about X. */
-function spoke(k: PartKit, R: number, x: number, a: number, w: number, d: number, len: number, color: number) {
+function spoke(
+  k: PartKit,
+  R: number,
+  x: number,
+  a: number,
+  w: number,
+  d: number,
+  len: number,
+  color: number,
+  lean = 0.14,
+) {
   const g = new T.BoxGeometry(w, R * len, R * d)
     .translate(0, R * (0.14 + len / 2), 0)
-    .rotateZ(-0.14)
+    .rotateZ(-lean)
     .rotateX(a)
   k.add(g, color, VM.METAL, x)
 }
@@ -710,6 +778,11 @@ function spoke(k: PartKit, R: number, x: number, a: number, w: number, d: number
 /** Disc face (CircleGeometry) turned to face +X, at x. */
 function faceX(k: PartKit, r: number, segs: number, x: number, color: number, cls: VehicleMatClass, y = 0, z = 0) {
   k.add(new T.CircleGeometry(r, segs).rotateY(Math.PI / 2), color, cls, x, y, z)
+}
+
+/** Disc facing −X (the closed inner side of a tyre), at x. */
+function backX(k: PartKit, r: number, segs: number, x: number) {
+  k.add(new T.CircleGeometry(r, segs).rotateY(-Math.PI / 2), WHEEL_TONES.tire, VM.RUBBER, x)
 }
 
 /** Right-hand road wheel of a given style (axle along X, outer face +X, hub at the origin). */
@@ -736,9 +809,12 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
     faceX(k, R * rim * 0.92, 6, hw + 0.002, faceTone, METAL)
     return k.merge()
   }
-  // Chunky off-road tyres read round at 12 segments (their tall sidewall carries the silhouette).
-  const segs = o.segs ?? (style === 'offroad' ? 12 : rugged ? 14 : 16)
+  // 20 segments keep every tyre round in close-ups (the tread carries the silhouette).
+  const segs = o.segs ?? 20
   k.add(latheX(tyreProfile(style, R, hw, rim), segs, 50), W8.tire, RUBBER)
+  // Closed inner sidewall + wheel-back plate: from below or through the far arch the tyre is a solid, never a
+  // back-face-culled sliver.
+  backX(k, R * 0.8 + 0.002, segs, -hw)
   // Polished rim lip, then a deep dark barrel: spokes stand in front of it, so the face reads concave.
   const lip = style === 'steel' ? W8.steel : style === 'offroad' ? W8.alloy : W8.chrome
   k.add(
@@ -754,24 +830,26 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
     METAL,
   )
   const inner = R * (rim - 0.07)
-  if (style !== 'aero' && style !== 'dish') faceX(k, inner, segs, hw - 0.075, W8.barrel, TRIM)
+  if (style !== 'aero' && style !== 'dish') faceX(k, inner, segs, hw - 0.085, W8.barrel, TRIM)
   if (style === 'multi' || style === 'twin5') {
-    // Brake disc behind open spokes; dense 10-spoke executive face or 5 split pairs with a sport caliper.
-    faceX(k, R * 0.5, segs, hw - 0.05, W8.disc, METAL)
+    // Brake disc deep behind open spokes; the spokes lean from a recessed hub out to the lip (3–4 cm of dish),
+    // thick enough to cast a readable edge: dense 10-spoke executive face or 5 split pairs with a sport caliper.
+    faceX(k, R * 0.5, segs, hw - 0.072, W8.disc, METAL)
     for (let i = 0; i < 10; i++) {
       const a = style === 'multi' ? (i * Math.PI) / 5 : ((i >> 1) * Math.PI * 2) / 5 + (i & 1 ? 0.15 : -0.15)
-      spoke(k, R, hw - 0.04, a + 0.3, style === 'multi' ? 0.018 : 0.02, 0.07, rim - 0.17, faceTone)
+      spoke(k, R, hw - 0.054, a + 0.3, style === 'multi' ? 0.024 : 0.026, 0.085, rim - 0.17, faceTone, 0.2)
     }
-    k.cyl(R * 0.15, R * 0.17, 0.03, 6, hw - 0.013, 0, 0, W8.gunmetal, METAL, 'x', true)
-    faceX(k, R * 0.15, 6, hw + 0.002, W8.chrome, METAL)
+    k.cyl(R * 0.15, R * 0.18, 0.034, 8, hw - 0.038, 0, 0, W8.gunmetal, METAL, 'x', true)
+    faceX(k, R * 0.15, 8, hw - 0.021, W8.chrome, METAL)
   } else if (style === 'aero') {
-    // Closed low-drag cover: a shallow concave disc with five swept blades and a flush centre cap.
+    // Closed low-drag cover dished 3 cm deep toward the hub, with five raised swept blades and a centre cap.
     k.add(
       latheX(
         [
           [R * (rim - 0.05), hw - 0.004],
-          [R * 0.42, hw - 0.02],
-          [R * 0.16, hw - 0.012],
+          [R * 0.55, hw - 0.022],
+          [R * 0.3, hw - 0.034],
+          [R * 0.16, hw - 0.026],
         ],
         segs,
         40,
@@ -780,22 +858,24 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
       METAL,
     )
     for (let i = 0; i < 5; i++) {
-      const g = new T.BoxGeometry(0.012, R * 0.42, R * 0.07)
-        .translate(0, R * 0.4, 0)
+      const g = new T.BoxGeometry(0.02, R * 0.44, R * 0.075)
+        .translate(0, R * 0.42, 0)
         .rotateX(0.5)
-        .rotateZ(-0.12)
+        .rotateZ(-0.08)
       g.rotateX((i * Math.PI * 2) / 5)
-      k.add(g, W8.machined, METAL, hw - 0.012)
+      k.add(g, W8.machined, METAL, hw - 0.027)
     }
-    faceX(k, R * 0.16, 6, hw - 0.006, W8.graphite, TRIM)
+    k.cyl(R * 0.16, R * 0.16, 0.02, 8, hw - 0.022, 0, 0, W8.graphite, TRIM, 'x', true)
+    faceX(k, R * 0.16, 8, hw - 0.012, W8.graphite, TRIM)
   } else if (style === 'dish') {
-    // Polished near-flat dish with six round vents and a flush cap: the bright closed "turbine plate" look.
+    // Retro polished dish: a real 3 cm concave cone, six vents set into the cone surface and a domed chrome cap.
     k.add(
       latheX(
         [
-          [R * (rim - 0.05), hw - 0.006],
-          [R * 0.5, hw - 0.014],
-          [R * 0.18, hw - 0.005],
+          [R * (rim - 0.05), hw - 0.004],
+          [R * 0.62, hw - 0.026],
+          [R * 0.3, hw - 0.036],
+          [R * 0.2, hw - 0.03],
         ],
         segs,
         40,
@@ -805,9 +885,21 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
     )
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3 + 0.2
-      faceX(k, R * 0.085, 8, hw - 0.006, W8.graphite, TRIM, Math.cos(a) * R * 0.4, Math.sin(a) * R * 0.4)
+      faceX(k, R * 0.075, 8, hw - 0.0305, W8.graphite, TRIM, Math.cos(a) * R * 0.45, Math.sin(a) * R * 0.45)
     }
-    faceX(k, R * 0.17, 8, hw - 0.002, W8.chrome, METAL)
+    k.add(
+      latheX(
+        [
+          [R * 0.2, hw - 0.031],
+          [R * 0.15, hw - 0.008],
+          [0.001, hw - 0.002],
+        ],
+        10,
+        50,
+      ),
+      W8.chrome,
+      METAL,
+    )
   } else if (style === 'offroad') {
     // Chunky six-spoke in dark graphite with machined faces, deep-dished toward a big hub with lug cap.
     for (let i = 0; i < 6; i++) {
@@ -855,7 +947,8 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
 
 /** Brake caliper hugging the disc's rear-upper edge (right-hand wheel frame, hub at the origin). */
 export function wheelCaliper(k: PartKit, R: number, hw: number, color: number = WHEEL_TONES.caliperGrey) {
-  k.box(0.032, R * 0.15, R * 0.3, hw - 0.056, R * 0.38, R * 0.27, color, VM.METAL, 0.66)
+  // Straddles the disc (hw − 0.072) and stays behind the dished spokes.
+  k.box(0.03, R * 0.15, R * 0.3, hw - 0.07, R * 0.38, R * 0.27, color, VM.METAL, 0.66)
 }
 
 /** Mirror a part across X while keeping its triangles front-facing. */

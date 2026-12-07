@@ -23,7 +23,9 @@ export type HeadStyle =
   | 'blade'
   | 'squareBox'
   | 'frogEye'
-export type GrilleStyle = 'closedEv' | 'slat' | 'waterfall' | 'hexMesh' | 'offroadBar' | 'retroOct'
+/** hexSlat: hexagonal chrome frame with horizontal bars; trapMesh: trapezoid chrome frame over a diamond mesh. */
+type PolyMouth = 'hexSlat' | 'trapMesh'
+export type GrilleStyle = 'closedEv' | 'slat' | 'waterfall' | 'hexMesh' | 'offroadBar' | 'retroOct' | PolyMouth
 export type TailStyle = 'bar' | 'twin' | 'vertical' | 'ring' | 'wing'
 /** body: painted roof; float: black pillars around glass; black: whole black roof + pillars; cream: warm white contrast
  * roof + black pillars; glass: panoramic glass roof + black pillars. */
@@ -37,6 +39,8 @@ export interface Feat {
   fogY: number
   plateF: number
   plateR: number
+  /** Rear plate x offset (off-roader: plate on the left, clear of the tailgate spare). */
+  plateRX?: number
   /** Tail lamp on the tail cap; `bar` is the height of the through-type light bar (0 = none). */
   tail: {x: number; y: number; w: number; h: number; bar: number; vertical?: boolean}
   bumperR: number
@@ -69,8 +73,13 @@ export interface Extras {
   privacy?: number
   /** Head lamp variants: through LED bar across the nose, double-L / claw / stepped matrix DRLs, oval lamps. */
   through?: boolean
-  drl?: 'L' | 'doubleL' | 'claw' | 'matrix'
+  /** seven: blade lamp with an outer drop (「7」字灯); sickle: blade lamp with a hooked outer tip. */
+  drl?: 'L' | 'doubleL' | 'claw' | 'matrix' | 'seven' | 'sickle'
   oval?: boolean
+  /** Streamlined teardrop door mirrors (sports cars) instead of the boxy family mirror. */
+  dropMirror?: boolean
+  /** Roof beacon with yellow / black warning segments (works pickup). */
+  warnBar?: boolean
   /** Front: gloss black closed mask between the lamps; smile lip under the bumper. */
   mask?: boolean
   smile?: boolean
@@ -152,6 +161,9 @@ export function ringSide(sh: Shape, s: Station): [number, number][] {
       fl = Math.max(fl, (sh.flare * h) / sh.arch)
     }
   }
+  // An arch may never reach the belt: otherwise the shoulder point climbs above the belt, the ring folds over
+  // itself and a black back-face triangle opens between the arch top and the A-pillar root (low sports cars).
+  ySill = Math.max(Math.min(yBot + 0.05, yBelt - 0.08), Math.min(ySill, yBelt - 0.05))
   const wMax = wMax0 + fl,
     gh = Math.max(0, yTop - yBelt),
     crown = crownOf(sh, yBelt, yTop)
@@ -203,6 +215,22 @@ export function sideX(sh: Shape, z: number, y: number): number {
     if (y <= b[1]) return a[0] + ((b[0] - a[0]) * (y - a[1])) / Math.max(1e-6, b[1] - a[1])
   }
   return p[4][0]
+}
+
+/**
+ * Height of the built roof surface at (z, |x|): flat centre panel inside the crown point, then the roof edge
+ * falling to the side-glass top (ring points 9 → 8 → 7). Roof racks, rails and beacons stand on this, not above.
+ */
+export function roofSurfY(sh: Shape, z: number, x: number): number {
+  const p = builtSide(sh, z),
+    ax = Math.abs(x)
+  if (ax <= p[9][0]) return p[9][1]
+  for (let i = 9; i > 6; i--) {
+    const a = p[i],
+      b = p[i - 1]
+    if (ax <= b[0]) return a[1] + ((b[1] - a[1]) * (ax - a[0])) / Math.max(1e-6, b[0] - a[0])
+  }
+  return p[6][1]
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -453,6 +481,8 @@ interface Plan {
   gw?: number
   slats?: number
   bed?: {z: number; floor: number}
+  /** Hand-placed feature overrides merged over the automatic layout (signature front ends). */
+  tune?: Partial<Feat>
 }
 
 /** Monotone cubic (Fritsch–Butland) through (xs, ys): smooth, no overshoot, passes every keyframe. */
@@ -602,29 +632,31 @@ function plan(p: Plan): Shape {
     x: p.x ?? {},
     bed: p.bed,
   }
-  sh.feat = autoFeat(sh, p.gw, p.slats)
+  sh.feat = {...autoFeat(sh, p.gw, p.slats), ...p.tune}
   return sh
 }
 
 // Flat side-elevation keyframes: [z, yBelt, yTop] triples, nose cap first.
+// Long, low and wide executive saloon (5.05 m): thick blind C-pillar, broad hexagonal chrome mouth.
 const EXEC = plan({
   prof: [
-    -2.475, 0.64, 0.69, -2.42, 0.7, 0.76, -2.2, 0.77, 0.815, -1.8, 0.82, 0.85, -1.2, 0.855, 0.885, -0.95, 0.87, 0.905,
-    -0.78, 0.88, 1.0, -0.6, 0.885, 1.2, -0.3, 0.9, 1.44, 0, 0.91, 1.48, 0.75, 0.935, 1.46, 1.1, 0.95, 1.25, 1.45, 0.96,
-    1.0, 1.6, 0.965, 0.99, 2.1, 0.965, 0.99, 2.36, 0.93, 0.95, 2.475, 0.82, 0.86,
+    -2.525, 0.63, 0.68, -2.47, 0.69, 0.75, -2.25, 0.76, 0.805, -1.85, 0.815, 0.845, -1.25, 0.85, 0.88, -1.0, 0.865, 0.9,
+    -0.83, 0.875, 0.99, -0.65, 0.88, 1.19, -0.35, 0.895, 1.42, -0.05, 0.905, 1.46, 0.72, 0.93, 1.44, 1.1, 0.945, 1.23,
+    1.48, 0.955, 0.995, 1.65, 0.96, 0.985, 2.15, 0.96, 0.985, 2.41, 0.925, 0.945, 2.525, 0.815, 0.855,
   ],
-  w: 0.935,
+  w: 0.95,
   r: 0.32,
-  wz: [-1.48, 1.47],
-  ws: [-0.95, -0.3],
-  rg: [0.75, 1.45],
-  win: [-0.62, 0.08, 0.18, 0.9, 0.98, 1.2],
+  wz: [-1.52, 1.5],
+  ws: [-1.0, -0.35],
+  rg: [0.72, 1.48],
+  win: [-0.67, 0.05, 0.15, 0.84],
   tumble: 0.24,
   chrome: true,
   head: 'projector',
-  grille: 'slat',
+  grille: 'hexSlat',
   tail: 'twin',
   x: {drl: 'L', exhaust: 'twin'},
+  gw: 0.95,
   slats: 5,
 })
 
@@ -648,28 +680,31 @@ const LUX = plan({
   x: {drl: 'doubleL', exhaust: 'quad'},
   gw: 0.62,
   slats: 9,
+  // Tall upright waterfall grille: from the hood edge down to a plate set low on the bumper.
+  tune: {plateF: 0.335, grille: {y: 0.46, w: 0.46, h: 0.08, slats: 11}},
 })
 
+// Low wide electric sports saloon: flat wide cabin (no bubble), one long even fastback line from roof to deck.
 const SPORT = plan({
   prof: [
     -2.49, 0.55, 0.58, -2.44, 0.6, 0.645, -2.25, 0.67, 0.71, -1.9, 0.73, 0.76, -1.3, 0.79, 0.815, -0.95, 0.81, 0.835,
-    -0.8, 0.82, 0.92, -0.6, 0.83, 1.12, -0.25, 0.845, 1.36, 0.1, 0.86, 1.43, 0.45, 0.87, 1.42, 0.85, 0.885, 1.3, 1.25,
-    0.9, 1.12, 1.6, 0.91, 0.99, 1.95, 0.915, 0.965, 2.25, 0.9, 0.94, 2.42, 0.86, 0.9, 2.49, 0.76, 0.8,
+    -0.8, 0.82, 0.915, -0.6, 0.83, 1.1, -0.25, 0.845, 1.33, 0.1, 0.86, 1.385, 0.45, 0.87, 1.37, 0.85, 0.885, 1.28, 1.25,
+    0.9, 1.13, 1.62, 0.91, 1.0, 1.95, 0.915, 0.965, 2.25, 0.9, 0.94, 2.42, 0.86, 0.9, 2.49, 0.76, 0.8,
   ],
-  w: 0.965,
+  w: 0.975,
   r: 0.335,
   wz: [-1.5, 1.5],
   ws: [-0.95, -0.25],
-  rg: [0.45, 1.6],
+  rg: [0.5, 1.62],
   win: [-0.65, 0.1, 0.2, 0.95],
-  tumble: 0.27,
+  tumble: 0.22,
   clear: 0.15,
   flare: 0.035,
   roof: 'glass',
   head: 'waterdrop',
   grille: 'closedEv',
   tail: 'bar',
-  x: {lidar: -0.3, spoiler: 'duck'},
+  x: {lidar: -0.17, spoiler: 'duck', dropMirror: true},
 })
 
 const EVFAST = plan({
@@ -691,7 +726,7 @@ const EVFAST = plan({
   head: 'blade',
   grille: 'closedEv',
   tail: 'bar',
-  x: {spoiler: 'lip'},
+  x: {spoiler: 'lip', drl: 'sickle', dropMirror: true},
 })
 
 const HATCH = plan({
@@ -737,68 +772,80 @@ const WAGON = plan({
   x: {drl: 'claw', spoiler: 'twin'},
 })
 
+// Rear-engined style coupe: low rounded nose falling away between raised front wings (no flat vertical wall),
+// fender tops kept above the arches so the wing flows into the A-pillar without a fold.
 const COUPE = plan({
   prof: [
-    -2.26, 0.58, 0.5, -2.2, 0.63, 0.55, -2.0, 0.68, 0.6, -1.6, 0.71, 0.64, -1.2, 0.72, 0.67, -0.9, 0.73, 0.7, -0.75,
-    0.74, 0.82, -0.55, 0.75, 1.02, -0.25, 0.76, 1.22, 0, 0.77, 1.29, 0.3, 0.785, 1.27, 0.75, 0.8, 1.15, 1.2, 0.82, 1.0,
-    1.65, 0.83, 0.9, 2.0, 0.83, 0.86, 2.2, 0.8, 0.83, 2.26, 0.72, 0.76,
+    -2.27, 0.47, 0.42, -2.22, 0.555, 0.5, -2.08, 0.63, 0.56, -1.85, 0.69, 0.61, -1.55, 0.735, 0.645, -1.2, 0.755, 0.675,
+    -0.9, 0.765, 0.705, -0.75, 0.77, 0.82, -0.55, 0.775, 1.02, -0.25, 0.78, 1.22, 0, 0.785, 1.285, 0.3, 0.795, 1.265,
+    0.75, 0.805, 1.15, 1.2, 0.82, 1.0, 1.65, 0.83, 0.9, 2.0, 0.83, 0.86, 2.2, 0.8, 0.83, 2.26, 0.72, 0.76,
   ],
   w: 0.925,
-  r: 0.33,
+  r: 0.32,
   wz: [-1.25, 1.2],
   ws: [-0.9, -0.25],
   rg: [0.3, 1.65],
   win: [-0.6, 0.35, 0.42, 0.75],
   tumble: 0.3,
   clear: 0.13,
-  noseY: 0.16,
+  noseY: 0.2,
   flare: 0.05,
   round: 0.55,
+  capW: 0.72,
   head: 'frogEye',
   grille: 'closedEv',
   tail: 'bar',
-  x: {spoiler: 'wing', doors: 1, exhaust: 'twin'},
+  x: {spoiler: 'wing', doors: 1, exhaust: 'twin', dropMirror: true},
 })
 
+// Classic retro two-door: wheels pushed to the corners (short front overhang), a full rounded bonnet, upright
+// tail, flat white roof floating on black pillars, big round chrome lamps either side of an octagon mouth.
 const MINI = plan({
   prof: [
-    -1.94, 0.66, 0.7, -1.89, 0.72, 0.76, -1.75, 0.78, 0.82, -1.5, 0.83, 0.87, -1.15, 0.86, 0.9, -0.95, 0.87, 0.92,
-    -0.85, 0.875, 1.04, -0.65, 0.88, 1.25, -0.45, 0.885, 1.39, -0.3, 0.89, 1.43, 1.35, 0.91, 1.43, 1.55, 0.915, 1.38,
-    1.78, 0.92, 1.15, 1.88, 0.9, 1.0, 1.94, 0.82, 0.9,
+    -1.88, 0.62, 0.66, -1.83, 0.69, 0.735, -1.7, 0.77, 0.815, -1.47, 0.83, 0.87, -1.18, 0.865, 0.9, -0.97, 0.875, 0.915,
+    -0.86, 0.88, 1.04, -0.66, 0.885, 1.25, -0.46, 0.89, 1.39, -0.3, 0.895, 1.43, 1.3, 0.91, 1.43, 1.5, 0.915, 1.4, 1.62,
+    0.915, 1.3, 1.72, 0.9, 1.05, 1.79, 0.82, 0.9,
   ],
   w: 0.87,
   r: 0.3,
-  wz: [-1.27, 1.22],
-  ws: [-0.95, -0.3],
-  rg: [1.45, 1.8],
-  win: [-0.62, 0.15, 0.25, 1.4],
+  wz: [-1.3, 1.2],
+  ws: [-0.97, -0.3],
+  rg: [1.5, 1.72],
+  win: [-0.64, 0.15, 0.25, 1.4],
   tumble: 0.14,
-  round: 0.45,
-  capW: 0.84,
+  round: 0.55,
+  capW: 0.8,
   roof: 'cream',
   head: 'roundRetro',
   grille: 'retroOct',
   tail: 'ring',
   x: {doors: 1},
+  tune: {
+    head: {x: 0.5, y: 0.5, w: 0.2, h: 0.1},
+    grille: {y: 0.42, w: 0.42, h: 0.13, slats: 2},
+    plateF: 0.31,
+  },
 })
 
+// Box micro EV: high belt and a ~43 % greenhouse (no phone-booth glass), upright full-height tail, body-colour roof.
 const MICRO_BOX = plan({
   prof: [
-    -1.47, 0.72, 0.76, -1.43, 0.78, 0.82, -1.32, 0.83, 0.87, -1.12, 0.86, 0.9, -0.98, 0.87, 0.92, -0.9, 0.875, 1.05,
-    -0.78, 0.88, 1.35, -0.66, 0.885, 1.58, -0.55, 0.89, 1.62, 1.28, 0.9, 1.62, 1.38, 0.9, 1.56, 1.44, 0.88, 1.2, 1.47,
-    0.8, 1.0,
+    -1.47, 0.74, 0.78, -1.43, 0.8, 0.84, -1.32, 0.86, 0.9, -1.12, 0.92, 0.95, -0.98, 0.94, 0.97, -0.9, 0.95, 1.08,
+    -0.78, 0.955, 1.32, -0.66, 0.96, 1.53, -0.55, 0.965, 1.57, 1.28, 0.98, 1.57, 1.38, 0.98, 1.54, 1.44, 0.97, 1.4,
+    1.47, 0.93, 1.2,
   ],
   w: 0.76,
   r: 0.27,
   tw: 0.17,
   wz: [-0.98, 0.98],
   ws: [-0.98, -0.55],
-  rg: [1.3, 1.44],
+  rg: [1.36, 1.46],
   win: [-0.8, -0.05, 0.05, 0.62, 0.7, 1.25],
   tumble: 0.08,
   round: 0.2,
   capW: 0.9,
-  roof: 'cream',
+  tailY: 0.22,
+  roof: 'body',
   head: 'squareBox',
   grille: 'closedEv',
   tail: 'vertical',
@@ -827,23 +874,24 @@ const MICRO_ROUND = plan({
   x: {oval: true, smile: true},
 })
 
+// Two-seat tech pod: high belt, lower roof, one long door glass and a clean quarter light (no folded seam).
 const MICRO_POD = plan({
   prof: [
-    -1.44, 0.7, 0.74, -1.4, 0.76, 0.8, -1.28, 0.81, 0.86, -1.1, 0.845, 0.9, -0.95, 0.86, 0.94, -0.85, 0.865, 1.1, -0.7,
-    0.87, 1.33, -0.5, 0.875, 1.54, -0.3, 0.88, 1.6, 0.85, 0.89, 1.59, 1.15, 0.895, 1.48, 1.35, 0.88, 1.22, 1.44, 0.8,
-    0.98,
+    -1.44, 0.72, 0.76, -1.4, 0.78, 0.82, -1.28, 0.84, 0.88, -1.1, 0.9, 0.94, -0.95, 0.925, 0.97, -0.85, 0.935, 1.12,
+    -0.7, 0.94, 1.33, -0.5, 0.945, 1.5, -0.3, 0.95, 1.55, 0.85, 0.96, 1.54, 1.15, 0.965, 1.44, 1.35, 0.95, 1.22, 1.44,
+    0.87, 1.0,
   ],
   w: 0.76,
   r: 0.27,
   tw: 0.17,
   wz: [-0.92, 0.95],
   ws: [-0.95, -0.3],
-  rg: [1.0, 1.35],
-  win: [-0.72, 0.62, 0.7, 0.95],
+  rg: [1.0, 1.36],
+  win: [-0.72, 0.5, 0.6, 0.92],
   tumble: 0.16,
   round: 0.38,
   capW: 0.86,
-  roof: 'black',
+  roof: 'float',
   head: 'squareBox',
   grille: 'closedEv',
   tail: 'bar',
@@ -869,7 +917,8 @@ const FLAGSHIP = plan({
   head: 'starRing',
   grille: 'closedEv',
   tail: 'bar',
-  x: {lidar: -0.6, rails: 'black'},
+  // Clean slick roof: no rails, only the pebble lidar hump at the windshield header.
+  x: {lidar: -0.47},
 })
 
 const SUV_COUPE = plan({
@@ -921,6 +970,8 @@ const OFFROAD = plan({
   grille: 'offroadBar',
   tail: 'vertical',
   x: {through: true, spare: 'wheel', guards: true, steps: true, rack: true},
+  // Blue plate low on the left of the tailgate, clear of the spare (offset right) and the tube bumper below.
+  tune: {plateR: 0.64, plateRX: -0.46},
 })
 
 const BOXY_LITE = plan({
@@ -1018,7 +1069,7 @@ const EV_TECH = plan({
   head: 'splitTech',
   grille: 'closedEv',
   tail: 'bar',
-  x: {lidar: -0.4},
+  x: {lidar: -0.27},
 })
 
 const CLASSIC = plan({
@@ -1038,9 +1089,10 @@ const CLASSIC = plan({
   clear: 0.21,
   chrome: true,
   head: 'projector',
-  grille: 'slat',
+  grille: 'trapMesh',
   tail: 'twin',
   x: {rails: 'silver', skid: true, drl: 'L'},
+  gw: 0.98,
   slats: 4,
 })
 
@@ -1064,9 +1116,13 @@ const MPV_EXEC = plan({
   head: 'blade',
   grille: 'waterfall',
   tail: 'wing',
-  x: {privacy: -0.42},
-  gw: 0.95,
-  slats: 13,
+  x: {privacy: -0.42, drl: 'seven'},
+  // Big upright chrome mouth over ~65 % of the nose and the full lower face, flanked by sharp 「7」 lamp sets.
+  tune: {
+    head: {x: 0.68, y: 0.7, w: 0.2, h: 0.1},
+    grille: {y: 0.52, w: 1.08, h: 0.26, slats: 17},
+    plateF: 0.37,
+  },
 })
 
 const MPV_FAMILY = plan({
@@ -1116,18 +1172,24 @@ const PICKUP_PROF = [
   1.18, 1.6, -0.75, 1.185, 1.8, -0.6, 1.19, 1.86, 0.8, 1.2, 1.86, 0.9, 1.2, 1.8, 0.95, 1.2, 1.7, 1.0, 1.2, 1.24, 2.6,
   1.2, 1.24, 2.64, 1.15, 1.2,
 ]
+// Single cab + long tool bed: the cab ends right behind the B-pillar, the bed runs ~2.75 m to the tail.
+const PICKUP_UTIL_PROF = [
+  -2.64, 0.98, 1.02, -2.6, 1.05, 1.09, -2.45, 1.11, 1.15, -2.0, 1.15, 1.18, -1.3, 1.17, 1.2, -1.15, 1.175, 1.35, -0.95,
+  1.18, 1.6, -0.75, 1.185, 1.8, -0.6, 1.19, 1.86, -0.32, 1.2, 1.86, -0.26, 1.2, 1.8, -0.21, 1.2, 1.7, -0.16, 1.2, 1.24,
+  2.6, 1.2, 1.24, 2.64, 1.15, 1.2,
+]
 const pickup = (util: boolean) =>
   plan({
-    prof: PICKUP_PROF,
+    prof: util ? PICKUP_UTIL_PROF : PICKUP_PROF,
     w: 0.98,
     r: 0.39,
     tw: 0.27,
     wz: [-1.7, 1.55],
     arch: 0.46,
     ws: [-1.3, -0.6],
-    rg: [0.82, 0.95],
-    roofZ: [-0.6, 0.82],
-    win: [-0.95, 0.05, 0.15, 0.82],
+    rg: util ? [-0.3, -0.21] : [0.84, 0.95],
+    roofZ: util ? [-0.6, -0.3] : [-0.6, 0.84],
+    win: util ? [-0.95, -0.36] : [-0.95, 0.05, 0.15, 0.8],
     tumble: 0.1,
     clear: 0.28,
     noseY: 0.38,
@@ -1139,8 +1201,11 @@ const pickup = (util: boolean) =>
     head: 'projector',
     grille: util ? 'slat' : 'hexMesh',
     tail: 'vertical',
-    bed: {z: 0.95, floor: 0.9},
-    x: util ? {guards: true, toolbox: true, beacon: true, halogen: true} : {steps: true, rollbar: true, drl: 'L'},
+    // Floor 0.8: a 40 cm deep bed under the 1.2 m rail.
+    bed: {z: util ? -0.21 : 0.95, floor: 0.8},
+    x: util
+      ? {guards: true, toolbox: true, beacon: true, warnBar: true, halogen: true, doors: 1}
+      : {steps: true, rollbar: true, drl: 'L'},
     slats: util ? 3 : 2,
   })
 
@@ -1150,13 +1215,15 @@ const MINIBUS = plan({
     1.19, 2.55, 2.6, 1.2, 2.55, 2.8, 1.2, 2.48, 2.9, 1.17, 2.3, 2.925, 1.1, 2.1,
   ],
   w: 1.0,
-  r: 0.36,
-  tw: 0.24,
+  // Real minibus wheels (Ø 0.86 m) under smooth arches.
+  r: 0.43,
+  tw: 0.26,
   wz: [-1.75, 1.6],
   ws: [-2.85, -2.2],
   rg: [2.6, 2.9],
   roofZ: [-2.2, 2.6],
-  win: [-2.15, -1.55, -1.45, -0.1, 0, 1.35, 1.45, 2.55],
+  // Driver window, kerb-side door glass behind the front wheel, then four passenger bays with clear pillars.
+  win: [-2.15, -1.4, -1.3, -0.6, -0.52, 0.24, 0.32, 1.1, 1.18, 1.96, 2.04, 2.55],
   tumble: 0.1,
   clear: 0.26,
   noseY: 0.32,
@@ -1282,8 +1349,10 @@ export function archMoulding(sh: Shape, s: -1 | 1, wz: number): T.BufferGeometry
       nz -= dy / l
       ny += dz / l
     }
-    const l = Math.hypot(nz, ny) || 1
-    return [z + (nz / l) * band, y + (ny / l) * band] as const
+    const l = Math.hypot(nz, ny) || 1,
+      oz = z + (nz / l) * band
+    // The flare never hangs below the rocker / underside line.
+    return [oz, Math.max(y + (ny / l) * band, at(sh, oz, 1) + 0.06)] as const
   })
   const pt = ([z, y]: readonly [number, number], off: number): V3 => [s * (sideX(sh, z, y) + off), y, z]
   const tr = (a: V3, b: V3, c: V3, d: V3, out: V3) => soup.quad(a, b, c, d, out, MOULDING, M.TRIM)
@@ -1306,7 +1375,10 @@ export function archMoulding(sh: Shape, s: -1 | 1, wz: number): T.BufferGeometry
   return soup.build(50)
 }
 
-/** Straight stripe laid on the body side at constant height (police belt, taxi door mark, bus door glass). */
+/**
+ * Stripe laid on the body side (police belt, taxi door mark, bus door glass). `rise` (m per m of z) slants the
+ * band; `cut` (m) shears both ends forward so a slanted band ends in clean diagonal cuts, not square blocks.
+ */
 export function sideStrip(
   sh: Shape,
   s: -1 | 1,
@@ -1317,11 +1389,53 @@ export function sideStrip(
   color: number,
   off = 0.005,
   cls: VehicleMatClass = M.PAINT,
+  rise = 0,
+  cut = 0,
 ): T.BufferGeometry {
   const soup = new TriSoup(),
-    zs = [z0, ...sh.st.map(t => t[0]).filter(z => z > z0 + 0.01 && z < z1 - 0.01), z1]
-  const p = (z: number, y: number): V3 => [s * (sideX(sh, z, y) + off), y, z]
-  for (let i = 0; i < zs.length - 1; i++)
-    soup.quad(p(zs[i], y0), p(zs[i], y1), p(zs[i + 1], y1), p(zs[i + 1], y0), [s, 0, 0], color, cls)
-  return soup.build(30)
+    L = z1 - z0,
+    ts = [0, ...sh.st.map(t => (t[0] - z0) / L).filter(t => t > 0.01 && t < 0.99), 1]
+  const p = (z: number, y: number): V3 => {
+    const yy = y + rise * (z - z0)
+    return [s * (sideX(sh, z, yy) + off), yy, z]
+  }
+  // The top edge runs `cut` behind the bottom edge over the whole length: parallelogram ends, never twisted.
+  for (let i = 0; i < ts.length - 1; i++) {
+    const a = z0 + ts[i] * L,
+      b = z0 + ts[i + 1] * L
+    soup.quad(p(a, y0), p(a + cut, y1), p(b + cut, y1), p(b, y0), [s, 0, 0], color, cls)
+  }
+  return soup.build(30, true)
+}
+
+/**
+ * Raised window-post appliqué on the greenhouse between z0 and z1 (B / C pillars, bus posts): follows the built
+ * ring from the belt (point 4) to the roof rail (point 8) 6 mm proud, with closed end walls — a solid strip
+ * between two panes, not a painted-on line.
+ */
+export function pillarTrim(sh: Shape, s: -1 | 1, z0: number, z1: number, color: number): T.BufferGeometry {
+  const soup = new TriSoup(),
+    J = [4, 6, 8] as const,
+    zs = [z0, ...sh.st.map(t => t[0]).filter(z => z > z0 + 0.005 && z < z1 - 0.005), z1]
+  const rows = zs.map(z => {
+    const p = builtSide(sh, z)
+    return J.map((j, k) => {
+      // Outward ring normal: the tangent runs up and inward, (dx, dy) → (dy, −dx).
+      const a = p[J[Math.max(0, k - 1)]],
+        b = p[J[Math.min(2, k + 1)]],
+        l = Math.hypot(b[1] - a[1], a[0] - b[0]) || 1
+      const nx = (b[1] - a[1]) / l,
+        ny = (a[0] - b[0]) / l
+      const base: V3 = [s * p[j][0], p[j][1] - (k === 0 ? 0.004 : 0), z]
+      return {base, top: [s * (p[j][0] + nx * 0.006), p[j][1] + ny * 0.006, z] as V3, n: [s * nx, ny, 0] as V3}
+    })
+  })
+  for (let i = 0; i < zs.length; i++)
+    for (let k = 0; k < 2; k++) {
+      const r = rows[i],
+        q = rows[i + 1]
+      if (q) soup.quad(r[k].top, r[k + 1].top, q[k + 1].top, q[k].top, r[k].n, color, M.TRIM)
+      if (i === 0 || !q) soup.quad(r[k].base, r[k].top, r[k + 1].top, r[k + 1].base, [0, 0, q ? -1 : 1], color, M.TRIM)
+    }
+  return soup.build(30, true)
 }
