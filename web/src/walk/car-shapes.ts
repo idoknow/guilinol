@@ -1409,11 +1409,20 @@ export function sideStrip(
     const yy = y + rise * (z - z0)
     return [s * (sideX(sh, z, yy) + off), yy, z]
   }
-  // The top edge runs `cut` behind the bottom edge over the whole length: parallelogram ends, never twisted.
+  // Subdivide vertically on tall bands (e.g. minibus door glass/seams) so quads follow the curved body side.
+  const rows = y1 - y0 > 0.14 ? 4 : 1
   for (let i = 0; i < ts.length - 1; i++) {
     const a = z0 + ts[i] * L,
       b = z0 + ts[i + 1] * L
-    soup.quad(p(a, y0), p(a + cut, y1), p(b + cut, y1), p(b, y0), [s, 0, 0], color, cls)
+    for (let r = 0; r < rows; r++) {
+      const f0 = r / rows,
+        f1 = (r + 1) / rows
+      const ya = y0 + (y1 - y0) * f0,
+        yb = y0 + (y1 - y0) * f1
+      const c0 = cut * f0,
+        c1 = cut * f1
+      soup.quad(p(a + c0, ya), p(a + c1, yb), p(b + c1, yb), p(b + c0, ya), [s, 0, 0], color, cls)
+    }
   }
   return soup.build(30, true)
 }
@@ -1425,7 +1434,7 @@ export function sideStrip(
  */
 export function pillarTrim(sh: Shape, s: -1 | 1, z0: number, z1: number, color: number): T.BufferGeometry {
   const soup = new TriSoup(),
-    J = [4, 6, 8] as const,
+    J = [4, 6, 7] as const,
     zs = [z0, ...sh.st.map(t => t[0]).filter(z => z > z0 + 0.005 && z < z1 - 0.005), z1]
   const rows = zs.map(z => {
     const p = builtSide(sh, z)

@@ -89,14 +89,14 @@ const sw = (hex: number, weight: number, name: string): CarPaintSwatch => ({hex,
  * mid cement grey and a deep warm grey (titanium-gold or mocha-gunmetal, one of the two per palette).
  */
 const N = {
-  pearl: [0xe3e7ee, '极地珍珠白'],
-  ivory: [0xebe2d2, '暖瓷象牙白'],
-  obsidian: [0x16191d, '曜石黑'],
-  charcoal: [0x2e3540, '午夜黛墨灰'],
-  silver: [0xc4cbd3, '液态金属银'],
-  cement: [0x848c94, '水泥中灰'],
-  titanium: [0x5b5854, '深钛金灰'],
-  mocha: [0x605750, '摩卡枪灰'],
+  pearl: [0xe6eaf0, '极地珍珠白'],
+  ivory: [0xe2d4bc, '暖瓷象牙白'],
+  obsidian: [0x111418, '曜石黑'],
+  charcoal: [0x262e3a, '午夜黛墨灰'],
+  silver: [0xabb4be, '液态金属银'],
+  cement: [0x5e6770, '水泥中灰'],
+  titanium: [0x4b4641, '深钛金灰'],
+  mocha: [0x544940, '摩卡枪灰'],
 } as const
 type NeutralKey = keyof typeof N
 /** Seventh neutral slot: deep warm titanium-gold or mocha gunmetal. */

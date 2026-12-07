@@ -136,8 +136,8 @@ function quadClass(sh: Shape, lo: number, hi: number, zm: number, ym: number, pa
     return body()
   }
   if (lo === 7 && hi === 8) {
-    // Painted upper window frame (roof rail colour) over the glass; chrome-line cars keep their bright top trim.
-    if (painted) return zone === 'pillar' ? gloss : zone && sh.chrome ? frame : body()
+    // Painted upper window frame (roof rail colour) runs continuously across pillars; chrome-line cars keep bright top trim.
+    if (painted) return zone && sh.chrome ? frame : body()
     if (style === 'float') return zone || roof === 'ws' ? gloss : body()
     if (dark) return style === 'cream' && top ? cream : gloss
     return body()
@@ -185,6 +185,7 @@ function shell(sh: Shape, far: boolean, paint: Paint, zMax = Number.POSITIVE_INF
     ]
   })
   const soup = new TriSoup(),
+    glass = new TriSoup(),
     flat = new TriSoup(),
     m = 2 * n
   const tagOf = (q: number): [number, number] => {
@@ -209,7 +210,7 @@ function shell(sh: Shape, far: boolean, paint: Paint, zMax = Number.POSITIVE_INF
         mz = (a[2] + c[2]) / 2
       const out: V3 = lo === 10 ? [0, 1, 0] : lo === -1 ? [0, -1, 0] : [mx, my - yc, 0]
       const [color, cls] = quadClass(sh, lo, hi, mz, my, paint)
-      ;(cls === M.GLASS ? flat : soup).quad(a, b, c, d, out, color, cls)
+      ;(cls === M.GLASS ? glass : soup).quad(a, b, c, d, out, color, cls)
     }
   }
   // Nose and tail caps: every fan triangle takes the body paint of its rim edge; two-tone liveries split along
@@ -231,9 +232,9 @@ function shell(sh: Shape, far: boolean, paint: Paint, zMax = Number.POSITIVE_INF
       else flat.tri(centre, b, a, color, M.PAINT)
     }
   }
-  // 18° and per material class: shoulder, arch-lip and bumper folds stay crisp and a door never inherits the
-  // bend of an arch or the roof. Glass and caps are flat (computeVertexNormals on an unindexed soup).
-  return [soup.build(SHELL_CREASE, true), flat.build()]
+  // 18° and per material class for painted panels; glass welds smoothly at 35° in its own soup (no triangular
+  // faceting on curved windshields, zero normal bleed from painted pillars); nose & tail caps stay flat (no X fold).
+  return [soup.build(SHELL_CREASE, true), glass.build(35), flat.build()]
 }
 
 /**
@@ -607,7 +608,7 @@ function grille(cap: Cap, sh: Shape, paint: Paint) {
       if (sh.x.smile)
         for (let i = 0; i < 4; i++) {
           const u = (i + 0.5) / 4 - 0.5
-          cap.quad(I.w * 0.17, 0.018, u * I.w * 0.66, I.y + 0.09 + u * u * 0.18, 0.005, C.chrome, M.METAL, u * 0.5)
+          cap.quad(I.w * 0.15, 0.016, u * I.w * 0.56, I.y + 0.205 + u * u * 0.14, 0.005, C.chrome, M.METAL, u * 0.45)
         }
       break
   }
@@ -943,11 +944,13 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
       zs = [z0, ...sh.st.map(t => t[0]).filter(z => z > z0 + 0.01 && z < z1 - 0.01), z1],
       soup = new TriSoup()
     const p = (x: number, z: number): V3 => [x, roofSurfY(sh, z, x) + 0.003, z]
+    const baseCol = new T.Color(paint(10, p(0, z0)[1], z0))
+    const lum = baseCol.r * 0.299 + baseCol.g * 0.587 + baseCol.b * 0.114
+    const stripeCol = lum < 0.38 ? C.roofCream : C.gloss
     for (const s of [-1, 1])
       for (let i = 0; i < zs.length - 1; i++) {
-        const [a, b] = [zs[i], zs[i + 1]],
-          tone = new T.Color(paint(10, p(0, a)[1], a)).multiplyScalar(0.55).getHex()
-        soup.quad(p(s * 0.07, a), p(s * 0.14, a), p(s * 0.14, b), p(s * 0.07, b), [0, 1, 0], tone, M.PAINT)
+        const [a, b] = [zs[i], zs[i + 1]]
+        soup.quad(p(s * 0.11, a), p(s * 0.2, a), p(s * 0.2, b), p(s * 0.11, b), [0, 1, 0], stripeCol, M.TRIM)
       }
     k.push(soup.build(30, true))
   }
@@ -1091,31 +1094,31 @@ function extras(k: PartKit, kind: CarKind, sh: Shape, far: boolean, paint: Paint
     const [d0, d1] = [sh.wz[0] + sh.arch + 0.09, -0.6],
       yLow = Math.max(sillY(sh, d0), sillY(sh, d1)) + 0.04,
       yTop = (z: number) => at(sh, z, 2) - 0.006
-    k.push(sideStrip(sh, 1, d0 + 0.05, d1 - 0.05, yLow + 0.26, yTop(d1) - 0.05, C.glassS, 0.004, M.GLASS))
+    k.push(sideStrip(sh, 1, d0 + 0.05, d1 - 0.05, yLow + 0.26, yTop(d1) - 0.05, C.glassS, 0.007, M.GLASS))
     for (const z of [d0, d1, (d0 + d1) / 2])
-      k.push(sideStrip(sh, 1, z - 0.003, z + 0.003, yLow, yTop(z), C.gloss, 0.004, M.TRIM))
-    k.push(sideStrip(sh, 1, d0, d1, yLow, yLow + 0.006, C.gloss, 0.004, M.TRIM))
+      k.push(sideStrip(sh, 1, z - 0.003, z + 0.003, yLow, yTop(z), C.gloss, 0.007, M.TRIM))
+    k.push(sideStrip(sh, 1, d0, d1, yLow, yLow + 0.006, C.gloss, 0.007, M.TRIM))
   }
   if (X.busMirror)
     for (const s of [-1, 1] as const) {
-      // Compact coach mirrors on short arms from the roof corners, hanging just in front of the screen.
-      const z0 = zf + 0.42,
-        x0 = at(sh, z0, 7) * 0.95,
+      // Compact coach mirrors on short arms from the roof corners, hanging neatly beside the screen.
+      const z0 = zf + 0.28,
+        x0 = at(sh, z0, 7) * 0.96,
         y0 = roofY(sh, z0) - 0.08
-      const xm = s * (x0 + 0.12)
+      const xm = s * (x0 + 0.085)
       k.path(
-        0.012,
+        0.01,
         [
           [s * x0, y0, z0],
-          [xm, y0 - 0.04, zf + 0.12],
-          [xm, y0 - 0.32, zf - 0.02],
+          [xm, y0 - 0.03, zf + 0.08],
+          [xm, y0 - 0.24, zf - 0.01],
         ],
         C.gloss,
         M.TRIM,
         4,
       )
-      k.box(0.1, 0.26, 0.04, xm, y0 - 0.46, zf - 0.02, C.gloss, M.TRIM)
-      new Cap(k, zf - 0.041, -1).quad(0.085, 0.23, xm, y0 - 0.46, 0.001, C.mirror, M.GLASS)
+      k.box(0.085, 0.21, 0.035, xm, y0 - 0.35, zf - 0.01, C.gloss, M.TRIM)
+      new Cap(k, zf - 0.0285, -1).quad(0.072, 0.185, xm, y0 - 0.35, 0.001, C.mirror, M.GLASS)
     }
 }
 

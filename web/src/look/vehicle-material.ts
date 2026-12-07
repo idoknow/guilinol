@@ -260,7 +260,7 @@ if (vehMat < 5.5) {
     vec3 vehF = material.specularColor * vehAB.x + material.specularF90 * vehAB.y;
     // Black / deep paints: the broad base-coat sky lobe is held back (the sharp clear coat below still draws the
     // skyline), so a black hood reads as deep piano lacquer instead of washing out grey-blue under the sky.
-    float vehWide = vehMat < .5 ? mix(.35, 1., smoothstep(.03, .25, vehLuma(diffuseColor.rgb))) : 1.;
+    float vehWide = vehMat < .5 ? mix(.16, 1., smoothstep(.03, .25, vehLuma(diffuseColor.rgb))) : 1.;
     reflectedLight.indirectSpecular += vehSky * vehF * vehOcc * vehWide;
   }
   if (vehMat < .5) {
@@ -275,8 +275,12 @@ if (vehMat < 5.5) {
     float dark = 1. - smoothstep(.04, .35, vehLum);
     reflectedLight.directDiffuse *= flopTint * (1. - fc * .6);
     reflectedLight.indirectDiffuse *= flopTint * (1. - fc * .6);
-    // Sharper coat on dark paints: deep lacquer with a crisp skyline band, not grey rubber.
-    reflectedLight.indirectSpecular += vehEnv(vehR, mix(.022, .012, dark)) * fc * (1.05 + dark * .25 + uRain * .5) * vehOcc;
+    // Upward panels (hood, roof) on dark paints hold back broad sky coat and oversized broad direct spec so
+    // overhead views stay deep piano lacquer instead of washing out silvery grey-white.
+    float vehUp = smoothstep(.52, .9, vehWN.y);
+    float vehCoatGain = mix(1.05 + dark * .15, mix(.24, .82, smoothstep(.03, .24, vehLum)), vehUp);
+    reflectedLight.directSpecular *= mix(1., mix(.42, .95, smoothstep(.03, .24, vehLum)), vehUp);
+    reflectedLight.indirectSpecular += vehEnv(vehR, mix(.022, .012, dark)) * fc * (vehCoatGain + uRain * .45) * vehOcc;
     // Dark paints keep a cool blue-grey contour on their shaded side instead of melting into a black hole.
     // Upward faces (hood, roof) skip it: they would turn blue-grey under the open sky.
     float vehSide = 1. - smoothstep(.45, .85, vehWN.y) * .8;
@@ -299,7 +303,7 @@ if (vehMat < 5.5) {
       )
   }
   material.customProgramCacheKey = () =>
-    `guilinol-vehicle-r5-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
+    `guilinol-vehicle-r6-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
   return material
 }
 
