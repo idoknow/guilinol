@@ -1,5 +1,5 @@
-import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,limit,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
-import {checkLoginIp,failedLoginIp} from '../../lib/auth'
+import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
+import {checkLoginIp,failedLoginIp,isUniqueViolation,limitTarget} from '../../lib/auth'
 
 import {AVATAR_KEY, hydrateServerAvatar, resolveServerAvatarWardrobe, sanitizeAvatar} from '../../lib/avatar'
 import {feedback} from '../../lib/feedback'
@@ -18,7 +18,8 @@ type User = SessionAccount & {salt:string;digest:string;locked_until:number}
 const profile=(user:SessionAccount)=>({id:user.id,uid:user.uid,email:user.email,nickname:user.nickname,verified:!!user.verified,role:user.role,notify_email:!!user.notify_email,email_placeholder:!!user.email_placeholder})
 const json=(data:unknown,status=200,session?:string)=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...(session?{'Set-Cookie':session}:{})}})
 function nickname(value:unknown) {
-  if(typeof value!=='string'||!value.trim()||value.trim().length>32) invalid()
+  // 新昵称不收尖括号和控制字符；已有昵称不改，渲染侧一律按纯文本显示兜底
+  if(typeof value!=='string'||!value.trim()||value.trim().length>32||/[<>]/.test(value)||[...value].some(ch=>ch.charCodeAt(0)<32||ch.charCodeAt(0)===127)) invalid()
   return value.trim()
 }
 function password(value:unknown) {
@@ -205,12 +206,12 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
     return json({ok:true})
   }
   const login=path==='auth/login', reset=path==='auth/reset'
-  const loginIp=login?ip:null
-  if(!login && ip) await limit(db,`code:${ip}`,60,900)
-  else if(loginIp) {
-    if(await env.loginEvent?.(loginIp,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-    await limit(db,`login:${loginIp}`,60,900)
-    await checkLoginIp(db,loginIp)
+  // 没有可信 IP 时不跳过限流，改按目标邮箱计数（lib/auth limitTarget）；按 IP 封禁（loginEvent）只对可信 IP 生效。
+  if(!login) await limitTarget(db,'code',ip,email,60,900)
+  else {
+    if(ip&&await env.loginEvent?.(ip,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+    await limitTarget(db,'login',ip,email,60,900)
+    await checkLoginIp(db,ip,email)
   }
   const user=await getUser(), token=random(32), sessionDigest=await hash(token)
   if(login) {
@@ -221,10 +222,8 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
     if(!valid||!user) {
       const result=user && await stmt(`UPDATE users SET failures=CASE WHEN failures>=7 THEN 0 ELSE failures+1 END,
         locked_until=CASE WHEN failures>=7 THEN ? ELSE 0 END WHERE id=? AND locked_until<=? AND digest=? RETURNING locked_until`,now()+1800,user.id,now(),user.digest).first<{locked_until:number}>()
-      if(loginIp) {
-        if(await env.loginEvent?.(loginIp,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-        try{await failedLoginIp(db,loginIp)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
-      }
+      if(ip&&await env.loginEvent?.(ip,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+      try{await failedLoginIp(db,ip,email)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
       if(result?.locked_until){await env.countProtection?.('account-lock');throw locked()}
       throw new Problem(401,'credentials','邮箱或密码不正确')
     }
@@ -261,8 +260,10 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
 }
 export const onRequest:PagesFunction<Env>=async ({request,env,waitUntil})=>{
   try { return await handle(request,env,{waitUntil}) } catch(error) {
-    if(!(error instanceof Problem)) console.error(error)
-    const problem=error instanceof Problem?error:new Problem(500,'internal','服务暂时不可用')
+    // 并发写撞唯一约束（SQLite UNIQUE / Postgres 23505）是可重试的冲突，不是 500
+    const conflict=!(error instanceof Problem)&&isUniqueViolation(error)
+    if(!(error instanceof Problem)&&!conflict) console.error(error)
+    const problem=error instanceof Problem?error:conflict?new Problem(409,'conflict','数据已被修改，请刷新后重试'):new Problem(500,'internal','服务暂时不可用')
     if(problem.code==='weak_password')await env.countProtection?.('weak')
     return json({error:{code:problem.code,message:problem.message}},problem.status)
   }

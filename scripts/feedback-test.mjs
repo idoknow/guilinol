@@ -57,6 +57,10 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
     `INSERT INTO feedback_photos(feedback_id,n,r2_key,bytes,mime) VALUES('${id}',1,'fb/interrupted.png',4096,'image/png')`,
   )
   for (const n of [1, 2, 3]) await photo(id, n, 200)
+  // IDOK-1146：声明类型与文件头不符、不支持的类型 → 415（超限 413 在 scripts/test-account-security.mjs 单测）
+  await photo(id, 5, 415, { 'Content-Type': 'image/png' })
+  await photo(id, 5, 415, { 'Content-Type': 'text/html' })
+  assert.equal((await api(path)).photos.some((item) => item.n === 5), false)
   await photo(id, 4, 200)
   await photo(id, 4, 404, second, 'DELETE')
   await photo(id, 4, 200, {}, 'DELETE')
