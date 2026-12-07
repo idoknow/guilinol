@@ -449,6 +449,35 @@ test('完整 7 层引擎：街道→江边→山脚→夜里→下雨→进室�
   assert.equal(pIndoor.lastStepSurface, 'stone')
 })
 
+test('原地跳落在首帧打开脚步层，保留尾音但不重复发声', async t => {
+  const env = installFakeBrowserEnv()
+  t.after(() => env.restore())
+  await prepareCityAudioDuringLoad()
+  const engine = createFullAmbientEngine({getMasterVolume: () => 1, isMuted: () => false,
+    isAmbientEnabled: () => true, getAmbientVolume: () => 1})
+  t.after(() => engine.dispose())
+  engine.unlock()
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const sample = {...EMPTY_AMBIENT_SAMPLE, walkingOnFoot: true, walkSpeed: 0, surface: 'bridge', footContact: null}
+  engine.tick(1 / 60, sample)
+  engine.tick(1 / 60, {...sample, footContact: 'land'})
+  for (let frame = 0; frame <= 12; frame++) {
+    if (frame) engine.tick(1 / 60, sample)
+    assert.ok(engine.getProbe().currentGains.footsteps >= 0.4)
+    assert.equal(engine.getProbe().stepCount, 1)
+  }
+  for (let frame = 0; frame < 12; frame++) engine.tick(1 / 60, sample)
+  assert.equal(engine.getProbe().currentGains.footsteps, 0)
+})
+
+test('跨水的人行道和地标桥为桥面；江边未架空的石板步道为石板', () => {
+  const overWater = {x: 0, z: 0, indoor: false, waterDistance: 0, heightAboveWater: 2}
+  assert.equal(detectFootstepSurface({...overWater, supportKind: 'sidewalk', surfaceKinds: [1]}), 'bridge')
+  assert.equal(detectFootstepSurface({...overWater, supportKind: 'landmark'}), 'bridge')
+  assert.equal(detectFootstepSurface({...overWater, supportKind: 'sidewalk', waterDistance: 4, heightAboveWater: 0}), 'stone')
+  assert.equal(detectFootstepSurface({...overWater, supportKind: 'landmark', heightAboveWater: 1.5}), 'stone')
+})
+
 test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽状态判定', () => {
   const traffic = sampleTrafficMetrics([
     {kind: 'person', x: 5, y: 150, z: 0, speed: 1.4},
@@ -467,9 +496,10 @@ test('空间采样工具：交通密度、山林绿地、地面材质与掩蔽�
 
   assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [], supportKind: 'ground'}), 'grass')
   assert.equal(detectFootstepSurface({x: -1100, z: 300, indoor: false, supportKind: 'deck'}), 'wood')
-  assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({x: -185, z: 35, indoor: false, supportKind: 'deck', waterDistance: 0}), 'bridge')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, supportKind: 'ground', waterDistance: 3}), 'shore')
   assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: false, surfaceKinds: [0], supportKind: 'road'}), 'asphalt')
-  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: true}), 'stone')
+  assert.equal(detectFootstepSurface({x: 0, z: 0, indoor: true}), 'indoor')
 
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: false, helicopterActive: true, busActive: false}), 'helicopter')
   assert.equal(detectEnclosure({x: 0, footY: 150, z: 0, vehicle: 'foot', indoor: true, helicopterActive: false, busActive: false}), 'indoor')
@@ -535,7 +565,7 @@ test('民族路下穿按高度判定；桥面优先于桥下草地；小预算�
   assert.equal(detectEnclosure({...base, footY: 160.3, vehicle: 'foot'}), 'outdoor')
   assert.equal(detectEnclosure({...base, footY: 154.2, vehicle: 'foot'}), 'underground')
   const at = {x: 900, z: 900, indoor: false}
-  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'stone')
+  assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'deck'}), 'bridge')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [6], supportKind: 'deck'}), 'wood')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [4], supportKind: 'ground'}), 'stone')
   assert.equal(detectFootstepSurface({...at, surfaceKinds: [], supportKind: 'ground', nature: .9}), 'grass')
