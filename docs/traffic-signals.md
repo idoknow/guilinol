@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：红绿灯相位与时钟唯一真源，以及车流、灯头、路面设施的验证命令
-> 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/sim.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/traffic/signals.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 最后核对：2026-12-07
 
 全城红绿灯只有一份相位算法和一只时钟，都在 `web/src/traffic/signals.ts`。车流、执勤区车流、灯头显示、玩法判定、验证探针都从这里读，任何模块不得再自己写周期取模或自己计时。
 
@@ -325,7 +325,22 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 
 # 车流仿真热点与秩序（IDOK-399 阶段 6）
 
-集中在 `web/src/traffic/sim.ts`、`web/src/traffic/narrow.ts` 与 `web/src/walk/physics.ts`，不改玩法数值与对外接口。
+集中在 `web/src/traffic/sim.ts`（及下表拆出的 `sim-*.ts`）、`web/src/traffic/narrow.ts` 与 `web/src/walk/physics.ts`，不改玩法数值与对外接口。
+
+`sim.ts` 仍是唯一入口（对外导出不变），`Traffic` 的状态字段、构造、`step()`、`advanceActors()` 留在这里；其余逻辑以 `function 名字(this:Traffic, …)` 放在同目录模块里，由同名的一行方法转调（IDOK-1128 拆分，纯搬移）：
+
+| 文件 | 内容 |
+|---|---|
+| `sim-types.ts` | 路网、车道、`Actor`、执勤配置与事件的类型，对外常量 |
+| `violations.ts` | 违章种类、掩码、`sampleNpcLaneCompliance`、`pickTwoWheelProfile` |
+| `sim-shared.ts` | 各模块共用的内部常量和小函数（转角参数、`trackHeight`、`ensureActorId`、`actorOwners`） |
+| `sim-walks.ts` | 机动车道网格、步行路面复核、步行网（`walks`）建轨与续接 |
+| `sim-junctions.ts` | 行人信号灯、安静区、路口编组、出口选路、路口排队与下游预看 |
+| `sim-lanes.ts` | 路边停车命中、圆角转弯、绕行、落位 `position()`、OBB 碰撞探测 |
+| `sim-spawn.ts` | 补车选点、隐藏刷消门控、生命周期事件、执勤区补车 |
+| `sim-duty.ts` | 违章车配额与冷却、靠边停车、开单、哨声/旗示拦停等执勤命令 |
+| `sim-advance-actor.ts` | 单个交通实体的每步推进 `advanceActor()` |
+| `sim-actor-duty.ts`、`sim-bus-yield.ts`、`sim-vehicle-move.ts` | `advanceActor()` 里按原位置调用的三组步骤：对辅警的反应与撞人、给公交让路、车辆落步复核与车道末端换轨 |
 
 ## 热点与分配清理
 - **每 tick 零冗余对象**：`latestTrafficRef` 仅在变更时重建 `WeakRef`；`lastCamera` / `prevOfficerPos` 原地覆写坐标（`inherit()` 同步 `hasLastCamera` 防重建图时误触发瞬移冷启动）；`this.actors` 两处裁剪改为双指针原地压缩；`spawnCounts`、`waitVisited`、`waitChain`、`exitChoices`、`exitStraight`、`defaultDutyZone` 及 `hiddenSpawn`/`dutyHidden` 方法全部复用。
@@ -342,7 +357,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 
 # 行人等红绿灯、斑马线过街与校园安静区限流（IDOK-399 阶段 7）
 
-集中在 `web/src/traffic/sim.ts`、`web/src/game/quiet-zones.ts` 与 `web/src/traffic/index.ts`，衔接 `IDOK-277`（`#492`）斑马线/窄廊让行与阶段 1 统一信号真源（`SignalPlan` / `citySignals`）。
+集中在 `web/src/traffic/sim.ts`、`sim-junctions.ts`（行人信号、安静区判定）、`sim-spawn.ts`（补车复核）、`web/src/game/quiet-zones.ts` 与 `web/src/traffic/index.ts`，衔接 `IDOK-277`（`#492`）斑马线/窄廊让行与阶段 1 统一信号真源（`SignalPlan` / `citySignals`）。
 
 ## 行人等灯与斑马线过街
 - **统一信号真源**：构造期按 `graph.signals` 为每个多相位信号节点索引各相位车道方向向量，为每条路口斑马线（`lane.pedCrossings` 生成的 `painted === true` 轨道，距信号节点 ≤ 32 m，或在 32–48 m 内且距冲突车道 ≤ 16 m）绑定 `pedSignal = { signalNode, conflictMask }`。单相位或全向冲突节点不绑定，避免永久红灯死等；非路口路段斑马线保持无灯通行。
