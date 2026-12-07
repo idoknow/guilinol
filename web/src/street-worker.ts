@@ -93,7 +93,8 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
   const remaining=stationCuts?stationPaving(stationCuts,stationLevel?.protectedAt):null
   const rawBaseLevel=(x:number,z:number)=>{const g=ground(x,z);const level=roadCtrl?Math.max(evalRoadCtrl(roadCtrl,x,z),g):g;return stationLevel?stationLevel.height(x,z,level):level}
   const baseLevel=(x:number,z:number)=>jiefangBridgeheadBaseLevel(x,z,rawBaseLevel,origin)
-  const railLevel=deckLine?dividerBaseLevel(deckLine,baseLevel):baseLevel
+  // An empty section 27 (padding) means no 丽泽桥 divider line: [] would make dividerBaseLevel throw and the tile never load.
+  const railLevel=deckLine?.length?dividerBaseLevel(deckLine,baseLevel):baseLevel
   const curbSegments=curbCuts.flatMap(line=>line.slice(1).map(([x,z],i)=>
     new THREE.Line3(new THREE.Vector3(line[i][0]/100,0,line[i][1]/100),new THREE.Vector3(x/100,0,z/100)))).filter(segment=>segment.distanceSq()>0)
   const testPoint=new THREE.Vector3(), closest=new THREE.Vector3()
