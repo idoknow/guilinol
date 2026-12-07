@@ -67,6 +67,10 @@ test('placeFromStep pulls the place name out of step text', () => {
   assert.equal(placeFromStep('送达 杉湖北路双塔观景口'), '杉湖北路双塔观景口')
   assert.equal(placeFromStep('稳稳送到 解放桥滨江码头'), '解放桥滨江码头')
   assert.equal(placeFromStep('途经 中心广场东侧路口'), '中心广场东侧路口')
+  assert.equal(placeFromStep('在正阳门外广场裁缝摊取走样衣袋'), '正阳门外广场裁缝摊')
+  assert.equal(placeFromStep('送达 漓尚服饰 · 微笑堂店（东北入口）'), '漓尚服饰 · 微笑堂店（东北入口）')
+  assert.equal(placeFromStep('在微笑堂东侧路边取上电摩配件盒'), '微笑堂东侧路边')
+  assert.equal(placeFromStep('送达 漓行电驴行 · 十字街总店'), '漓行电驴行 · 十字街总店')
   assert.equal(placeFromStep(''), '任务地点')
   assert.equal(placeFromStep('随便看看'), '任务地点')
 })
@@ -128,12 +132,27 @@ test('toggle: off ends mission nav and persists; on re-plans with the toast', ()
   setMissionNavEnabled(true)
 })
 
-test('only noodle/taxi in 联机模式 (solo) navigate', () => {
+test('errand delivery missions auto-navigate across pickup and deliver steps', () => {
+  store.clear()
+  const {nav, calls} = fakeNav()
+  const mn = createMissionNav(nav, {solo:()=>true})
+  mn.update({id:'errand-01', step:'在正阳门外广场裁缝摊取走样衣袋', target:[-578, -206], timer:120})
+  assert.deepEqual(calls.at(-1), {x:-578, z:-206, name:'正阳门外广场裁缝摊', source:'mission', quiet:true})
+  assert.equal(nav.meta, '')
+  mn.update({id:'errand-01', step:'送达 漓尚服饰 · 微笑堂店（东北入口）', target:[-912, -162], timer:150})
+  assert.deepEqual(calls.at(-1), {x:-912, z:-162, name:'漓尚服饰 · 微笑堂店（东北入口）', source:'mission', quiet:true})
+  mn.update(null)
+  assert.equal(calls.at(-1), null)
+  assert.equal(nav.target, null)
+})
+
+test('only errand/noodle/taxi in 联机模式 (solo) navigate', () => {
   store.clear()
   const {nav, calls} = fakeNav()
   let solo = false
   const mn = createMissionNav(nav, {solo:()=>solo})
   mn.update(taxi(0, [1, 1], '开车到十字街接客'))
+  mn.update({id:'errand-01', step:'在正阳门外广场裁缝摊取走样衣袋', target:[-578, -206]})
   assert.equal(calls.length, 0)
   solo = true
   mn.update({id:'race-01', step:'冲线', target:[3, 3]})
