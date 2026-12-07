@@ -236,7 +236,9 @@ export function walkGroundHeights(visibleAt:(col:number,row:number)=>number,wate
     if(dry&&railCut?.(col,row))value=visible
     else{
       let level=(dry?terrain[at]:water[at])/10
-      if(dry&&streetFloor&&level>visible){
+      // tile-edge vertices are shared with the neighbouring tile's height field, which may see no street: left as is so
+      // the two fields meet without a step
+      if(dry&&streetFloor&&level>visible&&col>0&&row>0&&col<64&&row<64){
         let cap=Infinity
         for(const [c,r] of [[col-1,row-1],[col,row-1],[col-1,row],[col,row]])
           if(c>=0&&r>=0&&c<64&&r<64&&streetFloor[r*64+c]<cap)cap=streetFloor[r*64+c]

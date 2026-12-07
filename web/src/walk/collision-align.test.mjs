@@ -88,3 +88,16 @@ test('placement on a kerbed pavement above the road still takes the pavement', (
 test('placement under an overpass with nothing else in the ray takes the terrain, not the overpass', () => {
   assert.equal(column({road: [162.2], ground: [159.5]}).supportAt(0, 0, 159.5).y, 159.5)
 })
+
+test('a shore step up to a road just above the ray is still taken (wading exit)', () => {
+  assert.equal(column({road: [10.4], ground: [10]}).supportAt(0, 0, 10).y, 10.4)
+})
+
+test('the terrain cap leaves tile-edge vertices alone so neighbouring fields meet', () => {
+  const dry = new Int16Array(65 * 65).fill(-32768)
+  const terrain = new Int16Array(65 * 65).fill(110)
+  const floor = streetFloorCells(new Float32Array(quad(0, 0, 8, 8, 10.045)))
+  const h = walkGroundHeights(() => 10, dry, terrain, null, floor)
+  assert.ok(Math.abs(h[0 * 65 + 1] - 11) < 1e-4)
+  assert.ok(Math.abs(h[1 * 65 + 1] - 10) < 1e-4)
+})

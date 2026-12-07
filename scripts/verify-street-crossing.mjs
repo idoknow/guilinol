@@ -5,7 +5,8 @@
 //
 // Needs a built ./dist (vite build) whose public/world holds the world pack to test (the official pack: the routes
 // below are outside the dev world). Prints one JSON line per route; exits 1 if any route sinks or floats more than
-// 0.25 m below/above the drawn street, or stops short of its last waypoint.
+// 0.25 m below/above the drawn street, is airborne or finds no drawn surface on more than 5% of its samples, or stops
+// short of its last waypoint.
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 
@@ -159,7 +160,7 @@ try {
                     v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det
                   if (u < 0 || v < 0 || u + v > 1) continue
                   const y = u * a[1] + v * b[1] + (1 - u - v) * c[1]
-                  if (y < foot + 1.5 && y > foot - 3 && (top === undefined || y > top)) top = y
+                  if (y < foot + 2.5 && y > foot - 3 && (top === undefined || y > top)) top = y
                 }
           return top
         }
@@ -168,6 +169,9 @@ try {
           worstAt = null,
           floatAt = null,
           samples = 0,
+          ticks = 0,
+          airborne = 0,
+          unmeasured = 0,
           stuck = 0,
           travelled = 0,
           resets = 0
@@ -180,6 +184,8 @@ try {
             if (Math.hypot(dx, dz) < 3) break
             walk.drive(dx, dz, true)
             walk.tick(1 / 60)
+            // let streaming install the tiles ahead (only the spawn's neighbourhood is loaded by walkTo)
+            if (frame % 60 === 59) await new Promise(r => setTimeout(r, 0))
             const p = walk.probe()
             resets = p.resets ?? resets
             if (frame % 6) continue
@@ -188,9 +194,16 @@ try {
             last = walk.position.clone()
             stuck = step < 0.05 ? stuck + 1 : 0
             if (stuck > 100) break
-            if (!p.grounded) continue
+            ticks++
+            if (!p.grounded) {
+              airborne++
+              continue
+            }
             const drawn = drawnAt(p.x, p.z, p.foot)
-            if (drawn === undefined) continue
+            if (drawn === undefined) {
+              unmeasured++
+              continue
+            }
             samples++
             const d = p.foot - drawn
             if (d < worstSink) {
@@ -210,8 +223,11 @@ try {
         return {
           samples,
           travelled: Math.round(travelled),
-          worstSink: +worstSink.toFixed(2),
-          worstFloat: +worstFloat.toFixed(2),
+          ticks,
+          airborne,
+          unmeasured,
+          worstSink,
+          worstFloat,
           worstAt,
           floatAt,
           end: [Math.round(end.x), Math.round(end.z), +walk.probe().foot.toFixed(2)],
@@ -224,7 +240,19 @@ try {
       },
       {points, TOL},
     )
-    const ok = !result.error && result.reached && -result.worstSink <= TOL && result.worstFloat <= TOL && !result.stuck
+    // every sample counts: airborne ticks (a fall) and ticks with no drawn surface found must stay rare
+    const covered = result.ticks > 0 && result.samples >= 0.95 * result.ticks
+    const ok =
+      !result.error &&
+      result.reached &&
+      covered &&
+      -result.worstSink <= TOL &&
+      result.worstFloat <= TOL &&
+      !result.stuck
+    if (!result.error) {
+      result.worstSink = +result.worstSink.toFixed(3)
+      result.worstFloat = +result.worstFloat.toFixed(3)
+    }
     if (!ok) failed = true
     console.log(JSON.stringify({route: name, ok, ...result}))
   }

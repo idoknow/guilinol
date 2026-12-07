@@ -4,6 +4,9 @@ import {walkConfig as cfg} from './config'
 /** IDOK-883: how far above or below a traffic lane's height a road is still taken before the ground under the lane (m). */
 export const TRAFFIC_ROAD_REACH=2.5
 
+/** IDOK-1169: a fallback surface this far above the placement height is an overpass, not a step up to it (m). */
+export const OVERPASS_ABOVE=1.2
+
 /** IDOK-984: how far above a bus's baked route height a bridge deck is still the surface it drives on (m). */
 export const BUS_DECK_REACH=2.6
 
@@ -28,9 +31,9 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     if(validRoad&&(!elevated||validRoad.y>elevated.y))elevated=validRoad
     if(elevated)return elevated
     const fallback=sim.surface(x,z,'sidewalk')??sim.surface(x,z,'road')??sim.surface(x,z,'ground')
-    if(!fallback||fallback.y<=refY+.35)return fallback
-    // the highest pavement or road anywhere is an overpass above the ray: stand on the terrain in the ray instead
-    // (IDOK-1169, 65_54: 2.7 m)
+    if(!fallback||fallback.y<=refY+OVERPASS_ABOVE)return fallback
+    // the highest pavement or road anywhere is an overpass well above the ray: stand on the terrain in the ray instead
+    // (IDOK-1169, 65_54: 2.7 m); a kerb or shore step up to OVERPASS_ABOVE (wading exits) still takes the fallback
     const ground=sim.surface(x,z,'ground',refY+.35,1.4)
     return ground&&ground.y<=refY+.35?ground:fallback
   }
