@@ -11,9 +11,25 @@
  */
 import type { RideFlowConfig } from '../../mods/host.ts'
 
+/**
+ * 侧走道镜头区（V2-CAMFIX 第二段 C，ride-camera zones）：两条侧走道（影院局部 x = ±7.9，世界 x 155.9 / 140.1，z 201.3–207.8）。
+ * 走道里座位视线顺着走道，座排端占右下约 40%（遗留 3）；区内第一视角转向银幕中心并上抬（aim = 银幕中心 (148, 213.74)、高 = 台基 2 + 3.9），
+ * 只改镜头、眼位不动（上次抬眼 0.45 m 手机镜头钻出厅外，已撤）。aimCone 1.4：散场背向银幕沿东走道出去时不回头；后横道横走时不偏。
+ * mods/host 的 camera 类型没有 zones：单独成对象再挂到 flow 上，flow-session 原样透传。
+ */
+const camera = {
+  mode: 'first',
+  eyeY: 0,
+  orbitM: 3.5,
+  zones: [
+    { box: [154.9, 200.8, 157.0, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true },
+    { box: [139.0, 200.8, 141.1, 208.3], aim: [148, 5.9, 213.74], aimK: 1, aimCone: 1.4, aimPitch: true },
+  ],
+} as const
+
 const flow: RideFlowConfig = {
   load: [149.73, 196.09],
-  camera: { mode: 'first', eyeY: 0, orbitM: 3.5 },
+  camera,
 }
 
 export default flow

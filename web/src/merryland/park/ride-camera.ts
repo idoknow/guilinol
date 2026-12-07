@@ -22,6 +22,9 @@
  *   水世界 / 月老阁 / 福满没逐项验过，不默认带上。
  * - 视线避墙（V2-CAMFIX 第二段 A，项目开关 viewClear 米）：第一视角 / 环绕首选方位在 VIEW_OFFS 几个偏航上轮测视线方向的空旷距离（每帧 1 个），
  *   取「空旷 − 转角代价」最高的偏航缓转过去：走到拐角正对整面墙时提前看向开阔处 / 同行游客。未配的项目不测、不转。
+ * - 镜头区（V2-CAMFIX 第二段 C，项目 flow.camera.zones）：眼位进某片圆 / 矩形区（出区多给 ZONE_HYST_M 回差）就套这片的规则——
+ *   first = 环绕在区内强制第一视角（臂伸不开的窄塔 / 窄厅，出区缓回环绕）；aim = 第一视角朝向向区内一点缓偏 aimK（偏差超 aimCone 渐退，离点 < AIM_NEAR1 渐退免绕轴甩头）；
+ *   aimPitch = 俯仰也对准那点；pitch = 第一视角额外俯仰；clear = 区内第一视角单开视线避墙（环绕不受影响）。缓动 ZONE_K，不配 zones 的项目零开销、行为不变。
  */
 import * as THREE from 'three'
 import { MLD_PARK_Y, MLD_PLAYER } from '../contract.ts'
@@ -63,6 +66,33 @@ export interface RideCameraOptions {
    * 写法同 viewClear（flow.camera 非字面量对象挂上，flow-session 原样透传）。
    */
   readonly orbitDive?: boolean
+  /**
+   * 镜头区（V2-CAMFIX 第二段 C）：眼位进了哪片水平区域就按那片的规则改镜头；写法同 viewClear（flow.camera 非字面量对象挂上）。
+   * 进区按区域本身判、出区多给 ZONE_HYST_M 回差（边界上不来回切）；多片重叠取先列的。
+   */
+  readonly zones?: readonly RideCamZone[]
+}
+
+/** 一片镜头区：圆（x, z, r）或轴对齐框 box [x0, z0, x1, z1]（世界系米，同座位眼位 x / z）。 */
+export interface RideCamZone {
+  readonly x?: number
+  readonly z?: number
+  readonly r?: number
+  readonly box?: readonly [number, number, number, number]
+  /** 区内环绕改第一视角（塔内 / 窄厅：臂任何方位都伸不出 1 m）；进出区都走 BLEND_S 过渡，拖拽照旧转视线，出区回到首选角；区内按 C 只记模式不过渡。 */
+  readonly first?: boolean
+  /** 区内第一视角视线偏向的点（x / z 世界系，y 同座位眼位 eye.y 口径；y 只在 aimPitch 时用）。 */
+  readonly aim?: readonly [number, number, number]
+  /** 偏向比例（0..1，默认 1）：1 = 正对 aim，0.5 = 座位视线与 aim 方向各半。 */
+  readonly aimK?: number
+  /** 座位视线与 aim 方向夹角 ≥ 它（rad）就不偏（边缘 AIM_EDGE 内淡出；缺省不限）：背向 aim 走（散场）时不回头。 */
+  readonly aimCone?: number
+  /** 俯仰也偏向 aim 点（默认只转偏航）。 */
+  readonly aimPitch?: boolean
+  /** 区内第一视角额外俯仰（rad，负 = 下看；默认 0）。 */
+  readonly pitch?: number
+  /** 区内第一视角视线避墙（米，同 viewClear 口径，只管第一视角；环绕仍按项目 viewClear）。 */
+  readonly clear?: number
 }
 
 export interface RideCamera {
@@ -113,6 +143,35 @@ const VIEW_OFFS = [0, -0.35, 0.35, -0.7, 0.7, -1.1, 1.1, -1.5, 1.5] as const
 const VIEW_TURN_COST_M = 1.2
 const VIEW_SWITCH_M = 0.3
 const VIEW_K = 1.5
+/**
+ * 镜头区：出区回差（米）、区内视线偏转缓动速率（1/s）；
+ * aim 点水平距离淡入（米：近于 AIM_NEAR0 不偏、远于 AIM_NEAR1 全偏 —— 眼位从 aim 点旁穿过（熊猫塔心横桥）时方位角急转，不跟着甩头）；aimCone 边缘淡出宽（rad）。
+ */
+const ZONE_HYST_M = 0.3
+const ZONE_K = 2
+const AIM_NEAR0 = 0.9
+const AIM_NEAR1 = 1.4
+const AIM_EDGE = 0.4
+
+function clamp01(v: number): number {
+  return !(v > 0) ? 0 : v > 1 ? 1 : v
+}
+
+/** 水平点 (x, z) 在不在区里（pad = 外扩米数，出区回差用）。 */
+function inZone(zn: RideCamZone, x: number, z: number, pad: number): boolean {
+  const b = zn.box
+  if (b) {
+    return (
+      x >= Math.min(b[0], b[2]) - pad && x <= Math.max(b[0], b[2]) + pad &&
+      z >= Math.min(b[1], b[3]) - pad && z <= Math.max(b[1], b[3]) + pad
+    )
+  }
+  if (zn.x === undefined || zn.z === undefined || !(zn.r! > 0)) return false
+  const dx = x - zn.x
+  const dz = z - zn.z
+  const r = zn.r! + pad
+  return dx * dx + dz * dz <= r * r
+}
 
 function wrap(a: number): number {
   let x = (a + Math.PI) % (2 * Math.PI)
@@ -198,6 +257,12 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   let viewI = 0
   let viewGoal = 0
   let viewOff = 0
+  /** 镜头区：项目配的区、当前所在区下标（−1 = 不在区里）、环绕被区改成第一视角、缓动后的区内偏航 / 俯仰偏转。 */
+  let zones: readonly RideCamZone[] = []
+  let zoneI = -1
+  let forced = false
+  let zYaw = 0
+  let zPitch = 0
   const ease = (k: number) => k * k * (3 - 2 * k)
 
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
@@ -242,13 +307,23 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
    * 视线避墙一帧：轮测一个候选偏航（视线方位 look = 首选视线 yaw 口径：视线方向 (−sin, −cos)），更新目标并缓动 viewOff。
    * 每帧固定测 1 个、下标循环推进；目标只在候选测齐后、且新候选多赢 VIEW_SWITCH_M 才换。
    */
-  function viewStep(dt: number, ex: number, ey: number, ez: number, look: number): number {
-    if (!(viewM > 0) || !player.rideArm) return 0
+  function viewStep(dt: number, ex: number, ey: number, ez: number, look: number, m: number): number {
+    if (!(m > 0) || !player.rideArm) {
+      // 关着（含出了带 clear 的镜头区）：已有偏转缓回 0、轮测缓存作废（下次开从头测），不当帧跳回
+      if (viewI !== 0 || viewGoal !== 0 || !Number.isNaN(viewR[0])) {
+        viewR.fill(Number.NaN)
+        viewI = 0
+        viewGoal = 0
+      }
+      if (dt > 0) viewOff -= viewOff * (1 - Math.exp(-dt * VIEW_K))
+      if (Math.abs(viewOff) < 1e-4) viewOff = 0
+      return viewOff
+    }
     // dt ≤ 0 帧（flow update(0)）不查壳、不推进轮测、不换目标
     if (!(dt > 0)) return viewOff
     const i = viewI
     const a = look + VIEW_OFFS[i]
-    viewR[i] = probeReach(ex, ey, ez, -Math.sin(a), 0, -Math.cos(a), viewM)
+    viewR[i] = probeReach(ex, ey, ez, -Math.sin(a), 0, -Math.cos(a), m)
     viewI = (i + 1) % VIEW_OFFS.length
     let best = -1
     let bestS = -Infinity
@@ -265,6 +340,13 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
     if (best >= 0 && bestS > cur + VIEW_SWITCH_M) viewGoal = best
     viewOff += (VIEW_OFFS[viewGoal] - viewOff) * (1 - Math.exp(-dt * VIEW_K))
     return viewOff
+  }
+
+  /** 眼位所在镜头区：还在上一片（含回差）就不换，否则按列出顺序取第一片；都不在 = −1。 */
+  function zoneAt(x: number, z: number): number {
+    if (zoneI >= 0 && zoneI < zones.length && inZone(zones[zoneI], x, z, ZONE_HYST_M)) return zoneI
+    for (let k = 0; k < zones.length; k++) if (inZone(zones[k], x, z, 0)) return k
+    return -1
   }
 
   function resetView(): void {
@@ -305,7 +387,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   }
 
   function recenter(): void {
-    if (mode === 'first') {
+    // 区内被改成第一视角的环绕：回正 = 第一视角回正（拖拽偏转清零），不把吊臂角当视线角跳过去
+    if (mode === 'first' || forced) {
       player.yaw = yaw0
       player.pitch = pitch0
     } else {
@@ -330,6 +413,11 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       orbitM = o.orbitM ?? 6
       viewM = o.viewClear ?? 0
       diveOn = o.orbitDive === true
+      zones = o.zones ?? []
+      zoneI = -1
+      forced = false
+      zYaw = 0
+      zPitch = 0
       resetView()
       snapBoom = true
       pref = o.orbitYaw ?? null
@@ -370,15 +458,26 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       hasLast = false
       anchorOk = false
       headOk = false
+      zones = []
+      zoneI = -1
+      forced = false
       setNear(near0)
       snapshot()
       outU = 0
     },
     toggle() {
       if (!active) return
+      // first 区内：切前切后都是第一视角，只记用户选的模式（出区按它回环绕 / 留第一视角），镜头不过渡、拖拽偏转不清
+      if (zoneI >= 0 && zones[zoneI].first === true) {
+        mode = mode === 'first' ? 'orbit' : 'first'
+        forced = mode === 'orbit'
+        return
+      }
       snapshot()
       u = 0
       resetView()
+      // 区内被改成第一视角时按 C = 用户明确切第一视角（还在区里再切回环绕，下一帧照区规则改回第一视角）
+      forced = false
       mode = mode === 'first' ? 'orbit' : 'first'
       if (mode === 'first') {
         if (!Number.isFinite(player.yaw)) player.yaw = baseYaw()
@@ -400,7 +499,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       if (!active || !(dt >= 0 && dt < Infinity)) return
       if (!(Number.isFinite(eye.x) && Number.isFinite(eye.y) && Number.isFinite(eye.z))) return
       if (!Number.isFinite(player.yaw)) player.yaw = yaw0
-      if (!Number.isFinite(player.pitch)) player.pitch = mode === 'first' ? 0 : ORBIT_PITCH
+      if (!Number.isFinite(player.pitch)) player.pitch = mode === 'first' || forced ? 0 : ORBIT_PITCH
       if (Number.isFinite(d.x) && Number.isFinite(d.y) && Number.isFinite(d.z) && d.lengthSq() > 1e-8) {
         dir.lerp(toP.copy(d).normalize(), 1 - Math.exp(-dt * 4)).normalize()
       }
@@ -424,20 +523,70 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
           anchorZ = ez - (hz * leash) / hd
         }
       }
-      setNear(mode === 'first' ? Math.max(near0, FIRST_NEAR_M) : near0)
-      if (mode === 'first') {
+      // 镜头区（第二段 C）：先判在哪片区；环绕进了 first 区就改第一视角（同 toggle 走 BLEND_S 过渡），出区回到首选角重新吊臂
+      zoneI = zones.length ? zoneAt(ex, ez) : -1
+      const zone = zoneI >= 0 ? zones[zoneI] : null
+      const wantForced = mode === 'orbit' && zone?.first === true
+      if (wantForced !== forced) {
+        forced = wantForced
+        snapshot()
+        u = 0
+        resetView()
+        if (forced) {
+          // 拖拽照旧：之后 player.yaw / pitch 相对切换时的值算第一视角偏转
+          yaw0 = player.yaw
+          // 同 toggle 切第一视角：俯仰归零当基准（环绕俯角 / 拖到限位的值不带进区，上下拖动两边余量对称）
+          pitch0 = 0
+          player.pitch = 0
+        } else {
+          player.yaw = getPref() ?? baseYaw()
+          player.pitch = ORBIT_PITCH
+          resetOrbit()
+          snapBoom = true
+        }
+      }
+      const eff: RideCamMode = forced ? 'first' : mode
+      setNear(eff === 'first' ? Math.max(near0, FIRST_NEAR_M) : near0)
+      // 区内第一视角偏转目标（不在区里 / 环绕 = 0）：缓动 ZONE_K，dt ≤ 0 帧不推进
+      let zyT = 0
+      let zpT = 0
+      if (eff === 'first') {
         const horiz = Math.hypot(dir.x, dir.z)
         const tilt = Math.atan2(dir.y, horiz)
         // 平视 / 上坡压 FIRST_DIP，下坡不再加压；两段之间 FIRST_DIP 宽的平台连续衔接（原 −0.02 处硬切，坡度缓变时单帧跳 FIRST_DIP）
         const dip = tilt >= FIRST_FLAT ? tilt - FIRST_DIP : Math.min(tilt, FIRST_FLAT - FIRST_DIP)
-        const pitch = Math.max(-1.2, Math.min(1.2, dip + (player.pitch - pitch0)))
-        const off = viewStep(dt, ex, ey, ez, baseYaw())
-        euler.set(pitch, baseYaw() + off + (player.yaw - yaw0), 0)
+        if (zone) {
+          zpT = zone.pitch ?? 0
+          const a = zone.aim
+          if (a) {
+            const ax = a[0] - ex
+            const az = a[2] - ez
+            const dh = Math.hypot(ax, az)
+            const dy = wrap(Math.atan2(-ax, -az) - baseYaw())
+            const cone = zone.aimCone ?? Infinity
+            const k = clamp01(zone.aimK ?? 1) * clamp01((cone - Math.abs(dy)) / AIM_EDGE) * clamp01((dh - AIM_NEAR0) / (AIM_NEAR1 - AIM_NEAR0))
+            zyT = dy * k
+            if (zone.aimPitch) zpT += (Math.atan2(a[1] - (eye.y + eyeY), dh) - dip) * k
+          }
+        }
+        if (dt > 0) {
+          const kz = 1 - Math.exp(-dt * ZONE_K)
+          zYaw += (zyT - zYaw) * kz
+          zPitch += (zpT - zPitch) * kz
+        }
+        const pitch = Math.max(-1.2, Math.min(1.2, dip + zPitch + (player.pitch - pitch0)))
+        const off = viewStep(dt, ex, ey, ez, baseYaw(), zone?.clear ?? viewM)
+        euler.set(pitch, baseYaw() + off + zYaw + (player.yaw - yaw0), 0)
         toP.set(ex, ey, ez)
       } else {
+        if (dt > 0) {
+          const kz = 1 - Math.exp(-dt * ZONE_K)
+          zYaw -= zYaw * kz
+          zPitch -= zPitch * kz
+        }
         let p = getPref()
         // 视线避墙：环绕视线方向 = 吊臂反向 = (−sin p, −cos p)，与 viewStep 的视线口径同一个角；偏航量同加到首选吊臂角上
-        if (p !== null) p += viewStep(dt, ex, ey, ez, p)
+        if (p !== null) p += viewStep(dt, ex, ey, ez, p, viewM)
         // 俯拍让位（只管 ORBIT_TRAIL）：轮测首选方位上常规俯角 / 让位俯角两档臂长，定目标俯角
         let divePitch = ORBIT_PITCH
         if (diveOn && p !== null && prefTrail && player.rideArm && !walking) {
@@ -523,12 +672,12 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         dbg[0] = ex
         dbg[1] = ey
         dbg[2] = ez
-        dbg[4] = mode === 'first' ? 0 : 1
+        dbg[4] = eff === 'first' ? 0 : 1
         dbg[5] = viewOff
       }
       // 下限只管环绕（第一视角 = 人眼，站着 / 坐着都高于台面）：地形口径；离座走线上再加脚下台面 + 余量（甲板高于地形时地形下限管不到）
       let floor = -Infinity
-      if (mode === 'orbit') {
+      if (eff === 'orbit') {
         floor = player.cameraFloor(toP.x, toP.z)
         if (walking) floor = Math.max(floor, (feet as number) + MLD_PARK_Y + CAM_GROUND_M)
       }
@@ -537,7 +686,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         toP.y = floor
         toQ.setFromRotationMatrix(look.lookAt(toP, target.set(ex, ey, ez), camera.up))
       } else toQ.setFromEuler(euler)
-      const toFov = mode === 'first' ? firstPersonFov(fov0, camera.aspect) : fov0
+      const toFov = eff === 'first' ? firstPersonFov(fov0, camera.aspect) : fov0
       if (u < 1) {
         u = Math.min(1, u + dt / BLEND_S)
         const k = ease(u)
