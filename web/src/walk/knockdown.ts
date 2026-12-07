@@ -1,9 +1,10 @@
 import * as T from 'three'
 import {guardOwned} from '../state-owner'
 import type {AvatarJointMap, AvatarJointName} from './avatar-rig'
+import {touchUi} from '../ui/input-mode'
 
 /**
- * 倒地 / 缓一缓 / 连按爬起 状态机 + 程序化姿态（辅警 3.0 · r5 大优化）。
+ * 倒地 → 按一下空格 → 爬起来 的状态机 + 程序化姿态。
  *
  * 坐标约定（已用 figure.glb 实测）：角色本地朝 -Z，右手 +X。
  * - figure rotX +：向后仰倒；rotX -：向前扑（-π/2 = 趴）。rotZ +：向左倒。
@@ -15,8 +16,14 @@ import type {AvatarJointMap, AvatarJointName} from './avatar-rig'
  * 用简化正向运动学求身体最低点贴地，保证全程身体不悬空不穿地。
  */
 
+/** 起身操作的说法，跟着当前输入方式走：电脑「按空格」，手机「点「起身」」（主按钮上的字）。 */
+export function getUpAction(): string {
+  return touchUi() ? '点「起身」' : '按空格'
+}
+
 export type KnockdownKind = 'vehicle_hit' | 'bike_crash' | 'high_fall' | 'ebike_slip' | 'obstacle_trip'
-export type KnockdownPhase = 'idle' | 'falling' | 'stunned' | 'mashing' | 'rising'
+/** falling 倒地中 → mashing 躺地等按空格 → rising 播一段爬起动画 → idle。 */
+export type KnockdownPhase = 'idle' | 'falling' | 'mashing' | 'rising'
 export type KnockdownVariant =
   | 'front_launch'
   | 'side_topple_l'
@@ -24,7 +31,6 @@ export type KnockdownVariant =
   | 'forward_sprawl'
   | 'stagger_kneel'
   | 'bike_slide'
-export type KnockdownBreathState = 'pant' | 'clutch_side' | 'look_around' | 'prop_up'
 
 export const KNOCKDOWN_VARIANTS: readonly KnockdownVariant[] = [
   'front_launch',
@@ -34,12 +40,8 @@ export const KNOCKDOWN_VARIANTS: readonly KnockdownVariant[] = [
   'stagger_kneel',
   'bike_slide',
 ]
-export const KNOCKDOWN_BREATH_STATES: readonly KnockdownBreathState[] = ['pant', 'clutch_side', 'look_around', 'prop_up']
-/** 爬起三段：1 趴撑 → 2 跪撑 → 3 单膝；按满后进入 rising（站起拍灰）。 */
 /** 倒地俯视补偿上限（弧度）。默认相机俯角 0.3，叠加后约 0.72（41°）。 */
 export const KNOCKDOWN_CAMERA_PITCH_BIAS = 0.42
-
-export const KNOCKDOWN_RECOVERY_SEGMENTS = ['趴撑', '跪撑', '单膝'] as const
 
 export type KnockdownDirInput =
   | {x: number; z: number}
@@ -49,15 +51,12 @@ export type KnockdownDirInput =
   | 'right'
 
 export interface KnockdownOptions {
-  mashRequired?: number
-  /** 两次按键之间允许的最长间隔；超时退回上一段。 */
-  mashWindowSec?: number
   /** 下落时长下限（ride.ts 传滑行时长）；实际取 max(下限, 倒法自带节奏)。 */
   fallDurationSec?: number
-  stunDurationSec?: number
+  /** 爬起动画时长。 */
   riseDurationSec?: number
   onRecover?: () => void
-  /** 随机种子（测试用，保证缓气状态切换可复现）。 */
+  /** 旧参数，已无随机内容，保留只为兼容调用方。 */
   seed?: number
 }
 
@@ -154,15 +153,7 @@ export interface KnockdownSnapshot {
   severity: number
   elapsedSec: number
   phaseElapsedSec: number
-  stunProgress: number
   riseProgress: number
-  breathPhase: number
-  propUpBlend: number
-  mashCount: number
-  mashRequired: number
-  mashProgress: number
-  /** 距离“退回上一段”还剩多少秒（未开始按为 0）。 */
-  mashWindowRemainingSec: number
   cameraShake: number
   cameraPitchBias?: number
   knockbackVel: {x: number; z: number}
@@ -175,25 +166,8 @@ export interface KnockdownSnapshot {
   side?: number
   /** 摔车侧滚圈数。 */
   rolls?: number
-  /** 缓气状态（随机切换）。 */
-  breathState?: KnockdownBreathState | null
-  prevBreathState?: KnockdownBreathState | null
-  breathBlend?: number
-  breathStateElapsedSec?: number
-  /** 当前爬起段：0 未起 / 1 趴撑 / 2 跪撑 / 3 单膝。 */
-  recoverySegment?: number
-  /** 平滑后的爬起进度（0..3）。 */
-  recoveryProgress?: number
-  /** rising 开始时的爬起进度，rising 段从这里接着走到站直。 */
-  riseFromProgress?: number
-  /** 晃动强度：没站起前按得越多越大。 */
-  wobble?: number
-  /** 超时退段次数。 */
-  fallbackCount?: number
   /** 是否已落地（落地帧额外一次镜头震动）。 */
   landed?: boolean
-  lastMashAgeSec?: number
-  mashWindowSec?: number
   fromRide?: boolean
   /** 被撞飞的翻滚进度 0..1（0 = 不翻滚）。 */
   tumble?: number
@@ -212,17 +186,10 @@ export interface KnockdownController {
   readonly variant: KnockdownVariant | null
   readonly kind: KnockdownKind | null
   readonly severity: number
-  readonly mashCount: number
-  readonly mashRequired: number
-  readonly mashProgress: number
   readonly cameraShake: number
   /** 倒地期间额外俯视角（弧度，平滑 0→KNOCKDOWN_CAMERA_PITCH_BIAS→0）：跟随相机加到 pitch 上，从栏杆上方俯看倒地的人。 */
   readonly cameraPitchBias: number
   readonly knockbackVel: {x: number; z: number}
-  readonly breathPhase: number
-  readonly propUpBlend: number
-  readonly breathState: KnockdownBreathState | null
-  readonly recoverySegment: number
   triggerKnockdown: (
     kind: KnockdownKind,
     dir: KnockdownDirInput,
@@ -230,6 +197,7 @@ export interface KnockdownController {
     opts?: KnockdownTriggerOptions,
   ) => KnockdownSnapshot
   step: (dt: number) => KnockdownSnapshot
+  /** 躺地时按一下空格 / 点「爬起来」：开始爬起，返回是否开始。 */
   recordRecoverMash: () => boolean
   handleKeyDown: (code: string, repeat?: boolean) => boolean
   forceRise: (instant?: boolean) => boolean
@@ -244,14 +212,8 @@ export interface KnockdownController {
   attachHud: (container?: HTMLElement | null) => KnockdownHudHandle
 }
 
-const DEFAULT_MASH_REQUIRED = 5
-const DEFAULT_MASH_WINDOW_SEC = 2.4
-// IDOK-849：起身太慢，缓气 1.7→0.9 秒、站起拍灰 1.35→0.95 秒。
-const DEFAULT_STUN_SEC = 0.9
-const DEFAULT_RISE_SEC = 0.95
-const BREATH_MIN_SEC = 0.95
-const BREATH_MAX_SEC = 1.75
-const BREATH_FADE_SEC = 0.38
+/** 按空格后从躺地到站直的整段爬起动画时长。 */
+const DEFAULT_RISE_SEC = 1.2
 /** 力度到这档的撞飞会在空中和落地时翻滚。 */
 const TUMBLE_SEVERITY = 0.5
 
@@ -292,24 +254,6 @@ function easeOutCubic(t: number): number {
   return 1 - (1 - x) ** 3
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-
-// ───────────────────────────── 方向 / 倒法选择 ─────────────────────────────
-
-/**
- * Resolves an arbitrary world-space impact vector or cardinal keyword into character-local
- * `{ forward, right }` push components and world push unit vector `{ wx, wz }`.
- * Player faces `-Z` at `yaw = 0` (`forward = (-sin(yaw), -cos(yaw))`, `right = (cos(yaw), -sin(yaw))`).
- */
 export function resolveKnockdownDirection(
   dir: KnockdownDirInput,
   yaw = 0,
@@ -530,36 +474,7 @@ const KNEEL_BRACE = pose([0, 0, 0], {
   ThighR: [-0.05, 0, 0.05], ShinR: [-1.5, 0, 0],
 })
 
-/** 缓气叠加（加在当前地面姿态上的关节增量），三类身体朝向分别给。 */
-type Family = 'prone' | 'side' | 'kneel'
-const BREATH_DELTA: Record<Family, Record<KnockdownBreathState, JointPose>> = {
-  prone: {
-    pant: {},
-    clutch_side: {ArmR: [0.3, 0, -0.12], ForearmR: [1.35, 0, 0], Torso: [-0.1, 0, -0.14], ThighR: [0.38, 0, 0], ShinR: [-0.45, 0, 0], Head: [-0.12, -0.4, 0]},
-    look_around: {Head: [0.42, -0.6, 0], Torso: [0.16, 0, 0]},
-    prop_up: {Torso: [0.34, 0, 0], Head: [0.22, -0.5, 0], ArmL: [-1.9, 0, 0.15], ForearmL: [1.2, 0, 0], ArmR: [-0.45, 0, 0.1], ForearmR: [1.5, 0, 0]},
-  },
-  side: {
-    pant: {},
-    clutch_side: {ArmR: [0.18, 0, -0.32], ForearmR: [1.0, 0, 0], Torso: [-0.18, 0, 0], ThighL: [0.35, 0, 0], ThighR: [0.4, 0, 0], ShinR: [-0.4, 0, 0], Head: [-0.15, 0, 0]},
-    look_around: {Head: [0.3, 0.4, 0.15], Torso: [0.05, 0, -0.05]},
-    prop_up: {Torso: [0, 0, -0.26], Head: [0, 0, -0.12], ArmL: [0, 0, -0.18], ForearmL: [-0.55, 0, 0]},
-  },
-  kneel: {
-    pant: {},
-    clutch_side: {ArmR: [-0.32, 0, -0.42], ForearmR: [1.45, 0, 0], Torso: [-0.12, 0, -0.18], Head: [-0.15, 0, 0]},
-    look_around: {Head: [0.7, 0.55, 0], Torso: [0.3, 0, 0]},
-    prop_up: {Torso: [0.4, 0, 0], Head: [0.45, 0, 0], ArmR: [-0.3, 0, 0], ForearmR: [0.5, 0, 0]},
-  },
-}
-
-function familyOf(variant: KnockdownVariant): Family {
-  if (variant === 'side_topple_l' || variant === 'side_topple_r') return 'side'
-  if (variant === 'stagger_kneel') return 'kneel'
-  return 'prone'
-}
-
-/** 爬起链：[倒地休息, 第1段, 第2段, 第3段, 半蹲, 站直]，下标即进度 v（0..5）。 */
+/** 爬起链：[倒地休息, 撑起, 跪撑, 单膝, 半蹲, 站直]，rising 时从头播到尾。 */
 function recoveryChain(variant: KnockdownVariant, side: number): KPose[] {
   const s = side >= 0 ? 1 : -1
   if (variant === 'stagger_kneel') {
@@ -743,18 +658,6 @@ function blendEval(a: EvalPose, b: EvalPose, t: number): EvalPose {
   return {q: a.q.clone().slerp(b.q, k), air: a.air + (b.air - a.air) * k, j}
 }
 
-function addJ(target: EvalPose, delta: JointPose, w: number): void {
-  if (w <= 0) return
-  for (const name of JOINTS) {
-    const d = delta[name]
-    if (!d) continue
-    const v = target.j[name]
-    v[0] += d[0] * w
-    v[1] += d[1] * w
-    v[2] += d[2] * w
-  }
-}
-
 function sampleKeys(keys: Key[], t: number): EvalPose {
   const u = clamp01(t)
   if (u <= keys[0].t) return toEval(keys[0].p)
@@ -858,17 +761,7 @@ export function knockdownFootprint(q: T.Quaternion, j: Record<AvatarJointName, T
 export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPose {
   const variant = snap.variant ?? 'front_launch'
   const side = snap.side ?? (variant === 'side_topple_r' ? -1 : 1)
-  const chain = recoveryChain(variant, side)
-  const fam = familyOf(variant)
-  const famDelta = (state: KnockdownBreathState | null | undefined): JointPose => {
-    if (!state) return {}
-    const d = BREATH_DELTA[fam][state]
-    return side >= 0 || fam !== 'side' ? d : mirror(pose([0, 0, 0], d)).j
-  }
-  const wobble = snap.wobble ?? 0
-  const t = snap.elapsedSec
   let out: EvalPose
-  let sway = 0
 
   if (snap.phase === 'falling') {
     const fromRide = snap.fromRide ?? (snap.kind === 'bike_crash' || snap.kind === 'ebike_slip')
@@ -877,59 +770,15 @@ export function evaluateKnockdownPose(snap: KnockdownSnapshot): KnockdownEvalPos
     if (snap.tumble && variant !== 'front_launch') {
       out.q.multiply(_qTumble.setFromAxisAngle(_axisY, -side * TAU * smoothstep(snap.tumble)))
     }
-  } else if (snap.phase === 'stunned' || snap.phase === 'mashing' || snap.phase === 'rising') {
-    const rising = snap.phase === 'rising'
-    const r = rising ? clamp01(snap.riseProgress) : 0
-    const from = Math.max(0, Math.min(3, snap.riseFromProgress ?? 3))
-    const v = rising ? from + (chain.length - 1 - from) * smoothstep(r / 0.6) : Math.max(0, snap.recoveryProgress ?? 0)
+  } else if (snap.phase === 'mashing' || snap.phase === 'rising') {
+    // 躺着不动；按空格后沿爬起链一口气播到站直。
+    const chain = recoveryChain(variant, side)
+    const v = snap.phase === 'rising' ? (chain.length - 1) * smoothstep(clamp01(snap.riseProgress)) : 0
     out = sampleChain(chain, v)
-    // 缓气：4 种动作随机切换（交叉淡入），开始爬起后逐渐退出
-    const restW = 1 - smoothstep(v / 0.9)
-    if (restW > 0) {
-      const blend = snap.breathBlend ?? 1
-      const weightOf = (state: KnockdownBreathState) =>
-        ((snap.breathState === state ? blend : 0) + (snap.prevBreathState === state ? 1 - blend : 0)) * restW
-      addJ(out, famDelta(snap.prevBreathState), restW * (1 - blend))
-      addJ(out, famDelta(snap.breathState), restW * blend)
-      const heave = Math.sin(snap.breathPhase)
-      const pantAmp = (0.05 + 0.05 * snap.severity) * (1 + weightOf('pant') * 1.2)
-      out.j.Torso[0] += heave * pantAmp * restW
-      out.j.Head[0] += Math.sin(snap.breathPhase + 0.6) * pantAmp * 0.6 * restW
-      out.air += (0.5 + 0.5 * heave) * 0.012 * restW
-      const look = weightOf('look_around')
-      if (look > 0) out.j.Head[1] += Math.sin((snap.breathStateElapsedSec ?? 0) * 2.1) * 0.65 * look
-      const clutch = weightOf('clutch_side')
-      if (clutch > 0) out.j.Torso[2] += Math.sin(t * 17) * 0.025 * clutch
-    }
-    // 爬起过程中也保留轻微喘息
-    out.j.Torso[0] += Math.sin(snap.breathPhase) * 0.03 * (1 - restW) * (rising ? 1 - r : 1)
-    // 每按一下：发力顶一下（60ms 冲上去，220ms 回落）
-    const age = snap.lastMashAgeSec ?? 9
-    const effort = age < 0.06 ? age / 0.06 : Math.max(0, 1 - (age - 0.06) / 0.22)
-    out.j.Torso[0] -= effort * 0.12
-    out.j.Head[0] += effort * 0.08
-    // 晃：没站起前按得越多晃得越厉害；站起过程中逐渐稳住
-    const wob = wobble * (rising ? 1 - r * 0.6 : 1)
-    sway = wob * Math.sin(t * 8.2) * 0.085
-    out.j.Torso[2] += wob * Math.sin(t * 7.0 + 1.1) * 0.11
-    out.j.Head[2] += wob * Math.sin(t * 6.1) * 0.07
-    if (rising) {
-      // 站起后拍灰：左右手交替拍大腿，低头看身上
-      const dustEnv = Math.sin(PI * clamp01((r - 0.56) / 0.44))
-      if (dustEnv > 0) {
-        const pa = Math.max(0, Math.sin(r * PI * 9))
-        const pb = Math.max(0, Math.sin(r * PI * 9 + PI))
-        addJ(out, {
-          Torso: [-0.24, 0, 0], Head: [-0.34, 0, 0],
-          ArmL: [0.22 + 0.22 * pa, 0, 0.28], ForearmL: [1.0 + 0.45 * pa, 0, 0],
-          ArmR: [0.2 + 0.22 * pb, 0, -0.32], ForearmR: [0.95 + 0.45 * pb, 0, 0],
-        }, dustEnv)
-      }
-    }
   } else {
     out = toEval(STAND)
   }
-  return {...out, sway}
+  return {...out, sway: 0}
 }
 
 const _qTumble = new T.Quaternion()
@@ -1062,34 +911,9 @@ export function applyKnockdownPose(
 
 let triggerCounter = 0
 
-/** 连按次数 → 爬起进度 v（0..3）。5 下：0,1,1.5,2,3（第 5 下进入 rising）。 */
-function progressForCount(count: number, required: number): number {
-  if (count <= 0) return 0
-  if (required === 5) return [0, 1, 1.5, 2, 3][Math.min(4, count)]
-  if (required <= 1) return 3
-  return Math.min(3, (3 * count) / (required - 1))
-}
-
-function segmentForProgress(v: number): number {
-  if (v <= 0) return 0
-  if (v < 2) return 1
-  if (v < 3) return 2
-  return 3
-}
-
 export function createKnockdownState(options?: KnockdownOptions): KnockdownController {
-  const mashRequired = Math.max(1, Math.round(options?.mashRequired ?? DEFAULT_MASH_REQUIRED))
-  const mashWindowSec = Math.max(0.4, options?.mashWindowSec ?? DEFAULT_MASH_WINDOW_SEC)
   const fixedFallSec = options?.fallDurationSec !== undefined ? Math.max(0.12, options.fallDurationSec) : null
-  const stunDurationSec = Math.max(0.15, options?.stunDurationSec ?? DEFAULT_STUN_SEC)
   const riseDurationSec = Math.max(0.15, options?.riseDurationSec ?? DEFAULT_RISE_SEC)
-  const rand = mulberry32(options?.seed ?? 0x9e3779b1)
-
-  // 每段的起始计数：退段时回到上一段起点
-  const segStartCount: number[] = [0, 0, 0, 0]
-  for (let c = mashRequired - 1; c >= 1; c--) {
-    segStartCount[segmentForProgress(progressForCount(c, mashRequired))] = c
-  }
 
   let phase: KnockdownPhase = 'idle'
   let kind: KnockdownKind | null = null
@@ -1103,40 +927,18 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   let phaseElapsedSec = 0
   let fallDurationSec = 1
   let launch: {flightSec: number; slideSec: number} | null = null
-  let breathPhase = 0
-  let propUpBlend = 0
   let riseProgress = 0
-  let riseFromProgress = 0
   let cameraShake = 0
   let camBias = 0
   let knockbackVel = {x: 0, z: 0}
   let directionLocal = {forward: 0, right: 0}
-  let mashCount = 0
-  let progress = 0
-  let progressVel = 0
-  let lastMashAt = -99
-  let wobble = 0
-  let fallbackCount = 0
   let landed = false
-  let breathState: KnockdownBreathState | null = null
-  let prevBreathState: KnockdownBreathState | null = null
-  let breathStateElapsed = 0
-  let breathStateDur = 1.2
   let hudHandle: KnockdownHudHandle | null = null
-
-  function pickBreathState(): void {
-    const pool = KNOCKDOWN_BREATH_STATES.filter((s) => s !== breathState)
-    prevBreathState = breathState
-    breathState = pool[Math.min(pool.length - 1, Math.floor(rand() * pool.length))]
-    breathStateElapsed = 0
-    breathStateDur = BREATH_MIN_SEC + rand() * (BREATH_MAX_SEC - BREATH_MIN_SEC)
-  }
 
   function enterRising(): void {
     phase = 'rising'
     phaseElapsedSec = 0
     riseProgress = 0
-    riseFromProgress = Math.max(0, Math.min(3, progress))
     hudHandle?.sync(getSnapshot())
   }
 
@@ -1150,33 +952,18 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     rolls = 1
     elapsedSec = 0
     phaseElapsedSec = 0
-    breathPhase = 0
-    propUpBlend = 0
     riseProgress = 0
-    riseFromProgress = 0
     cameraShake = 0
     camBias = 0
     knockbackVel = {x: 0, z: 0}
     launch = null
     directionLocal = {forward: 0, right: 0}
-    mashCount = 0
-    progress = 0
-    progressVel = 0
-    lastMashAt = -99
-    wobble = 0
-    fallbackCount = 0
     landed = false
-    breathState = null
-    prevBreathState = null
-    breathStateElapsed = 0
     hudHandle?.sync(getSnapshot())
   }
 
   function getSnapshot(): KnockdownSnapshot {
     const isDown = phase !== 'idle'
-    const stunProgress =
-      phase === 'falling' ? 0 : phase === 'stunned' ? clamp01(phaseElapsedSec / stunDurationSec) : isDown ? 1 : 0
-    const sinceMash = elapsedSec - lastMashAt
     return {
       isDown,
       isRecovering: phase === 'rising',
@@ -1186,14 +973,7 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       severity,
       elapsedSec,
       phaseElapsedSec,
-      stunProgress,
       riseProgress,
-      breathPhase,
-      propUpBlend,
-      mashCount,
-      mashRequired,
-      mashProgress: phase === 'rising' ? 1 : clamp01(mashCount / mashRequired),
-      mashWindowRemainingSec: phase === 'mashing' && mashCount > 0 ? Math.max(0, mashWindowSec - sinceMash) : 0,
       cameraShake,
       cameraPitchBias: camBias * KNOCKDOWN_CAMERA_PITCH_BIAS,
       knockbackVel: {x: knockbackVel.x, z: knockbackVel.z},
@@ -1202,19 +982,8 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       fallU: phase === 'falling' ? clamp01(phaseElapsedSec / fallDurationSec) : 1,
       side,
       rolls,
-      breathState: isDown ? breathState : null,
-      prevBreathState: isDown ? prevBreathState : null,
-      breathBlend: smoothstep(breathStateElapsed / BREATH_FADE_SEC),
-      breathStateElapsedSec: breathStateElapsed,
-      recoverySegment: phase === 'rising' ? 3 : segmentForProgress(progressForCount(mashCount, mashRequired)),
-      recoveryProgress: progress,
-      riseFromProgress,
-      wobble,
-      fallbackCount,
       landed,
-      lastMashAgeSec: Math.max(0, sinceMash),
       tumble: phase === 'falling' && launch && severity >= TUMBLE_SEVERITY ? clamp01((phaseElapsedSec - launch.flightSec * 0.35) / (launch.flightSec * 0.65 + launch.slideSec * 0.6)) : 0,
-      mashWindowSec,
       fromRide,
     }
   }
@@ -1255,24 +1024,12 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     launch = opts?.launch ?? null
     // 撞飞：落地那一帧对齐真实落地时刻（不足时放慢，过长时压缩）
     if (launch) fallDurationSec = Math.max(0.6, launch.flightSec / VARIANT_LAND_T[nextVariant])
-    breathPhase = 0
-    propUpBlend = 0
     riseProgress = 0
-    riseFromProgress = 0
     // 镜头震动随力度：轻擦 ≈0.3，正面撞飞 ≈1
     cameraShake = (nextVariant === 'stagger_kneel' ? 0.18 : 0.3) + sev * 0.7
     directionLocal = {forward: dirInfo.forward, right: dirInfo.right}
     knockbackVel = launch ? {x: 0, z: 0} : {x: dirInfo.wx * impulse, z: dirInfo.wz * impulse}
-    mashCount = 0
-    progress = 0
-    progressVel = 0
-    lastMashAt = -99
-    wobble = 0
-    fallbackCount = 0
     landed = false
-    breathState = null
-    prevBreathState = null
-    breathStateElapsed = 0
 
     const snap = getSnapshot()
     hudHandle?.sync(snap)
@@ -1310,46 +1067,14 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
       if (variant === 'bike_slide' && landed && u < 0.82) {
         cameraShake = Math.max(cameraShake, 0.06 + severity * 0.12)
       }
-      // 撞飞的人滑停之后才开始缓气
+      // 撞飞的人滑停之后才算躺下，可以按空格起身
       if (phaseElapsedSec >= Math.max(fallDurationSec, launch ? launch.flightSec + launch.slideSec : 0)) {
-        phase = 'stunned'
-        phaseElapsedSec = 0
-        landed = true
-        pickBreathState()
-        breathStateElapsed = BREATH_FADE_SEC
-      }
-    } else if (phase === 'stunned' || phase === 'mashing') {
-      breathPhase += cdt * (phase === 'stunned' ? 6.4 + severity * 2.6 : 5.2 + severity * 1.6)
-      breathStateElapsed += cdt
-      if (breathStateElapsed >= breathStateDur) pickBreathState()
-      propUpBlend += ((breathState === 'prop_up' ? 1 : 0) - propUpBlend) * (1 - Math.exp(-cdt * 6))
-      if (phase === 'stunned' && phaseElapsedSec >= stunDurationSec) {
         phase = 'mashing'
         phaseElapsedSec = 0
+        landed = true
       }
-      if (phase === 'mashing' && mashCount > 0 && elapsedSec - lastMashAt > mashWindowSec) {
-        // 超时没按：退回上一段
-        const seg = segmentForProgress(progressForCount(mashCount, mashRequired))
-        mashCount = seg <= 1 ? 0 : segStartCount[seg - 1]
-        fallbackCount += 1
-        lastMashAt = mashCount === 0 ? -99 : elapsedSec
-        wobble *= 0.5
-      }
-      // 进度弹簧（欠阻尼，轻微过冲 = 每按一下“推一把”）
-      const target = progressForCount(mashCount, mashRequired)
-      const k = 70
-      const c = 2 * 0.58 * Math.sqrt(k)
-      progressVel += ((target - progress) * k - progressVel * c) * cdt
-      progress += progressVel * cdt
-      if (progress < 0) {
-        progress = 0
-        progressVel = Math.max(0, progressVel)
-      }
-      wobble *= Math.exp(-cdt * 0.9)
     } else if (phase === 'rising') {
-      breathPhase += cdt * 4.2
       riseProgress = clamp01(phaseElapsedSec / riseDurationSec)
-      wobble *= Math.exp(-cdt * 1.6)
       if (riseProgress >= 1) {
         const cb = options?.onRecover
         reset()
@@ -1364,24 +1089,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   }
 
   function recordRecoverMash(): boolean {
-    if (phase === 'idle' || phase === 'rising' || phase === 'falling') return false
-    if (phase === 'stunned') {
-      // 还在缓气：不计数，只给一点挣扎反馈
-      wobble = Math.min(1.6, wobble + 0.08)
-      hudHandle?.sync(getSnapshot())
-      return false
-    }
-    mashCount = Math.min(mashRequired, mashCount + 1)
-    lastMashAt = elapsedSec
-    // 没站起前按得越多晃得越厉害
-    wobble = Math.min(1.6, wobble + 0.22 + 0.1 * mashCount)
-    progressVel += 2.2
-    if (mashCount >= mashRequired) {
-      enterRising()
-      return true
-    }
-    hudHandle?.sync(getSnapshot())
-    return false
+    if (phase !== 'mashing') return false
+    enterRising()
+    return true
   }
 
   function handleKeyDown(code: string, repeat = false): boolean {
@@ -1402,9 +1112,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     return true
   }
 
-  function attachHud(container?: HTMLElement | null): KnockdownHudHandle {
+  function attachHud(_container?: HTMLElement | null): KnockdownHudHandle {
     if (hudHandle) return hudHandle
-    const handle = createKnockdownHud(container, () => recordRecoverMash())
+    const handle = createKnockdownHud()
     hudHandle = {
       element: handle.element,
       sync: handle.sync,
@@ -1424,16 +1134,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     get variant() { return variant },
     get kind() { return kind },
     get severity() { return severity },
-    get mashCount() { return mashCount },
-    get mashRequired() { return mashRequired },
-    get mashProgress() { return phase === 'rising' ? 1 : clamp01(mashCount / mashRequired) },
     get cameraShake() { return cameraShake },
     get cameraPitchBias() { return phase === 'idle' ? 0 : camBias * KNOCKDOWN_CAMERA_PITCH_BIAS },
     get knockbackVel() { return {x: knockbackVel.x, z: knockbackVel.z} },
-    get breathPhase() { return breathPhase },
-    get propUpBlend() { return propUpBlend },
-    get breathState() { return phase === 'idle' ? null : breathState },
-    get recoverySegment() { return phase === 'rising' ? 3 : segmentForProgress(progressForCount(mashCount, mashRequired)) },
     triggerKnockdown,
     step,
     recordRecoverMash,
@@ -1448,296 +1151,30 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   }
 }
 
-// ───────────────────────────── HUD：环形进度 + 按键动效 + 手机按钮 ─────────────────────────────
+// ───────────────────────────── HUD ─────────────────────────────
+// 不再有专门的倒地提示框：「Space 起身」由通用主按钮（interact-arbiter 的 get_up）显示，手机点它也起身。
+// 这里只同步 body 上的倒地标记（执勤键、触屏按钮据此避让）并广播状态。
 
-const HUD_STYLE_ID = 'knockdown-hud-style'
-const HUD_CSS = `
-.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:var(--ui-surface-float,rgba(20,32,29,.90));border:1px solid var(--ui-line-strong,rgba(244,239,226,.3));box-shadow:0 6px 18px rgba(0,0,0,.28);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 var(--ui-serif,system-ui,-apple-system,"PingFang SC",sans-serif);color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
-.knockdown-hud[hidden]{display:none}
-body:not([data-hotbar=on]) .knockdown-hud{bottom:calc(28px + env(safe-area-inset-bottom))}
-body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{bottom:calc(184px + env(safe-area-inset-bottom))}
-@media (hover:hover) and (pointer:fine) and (min-width:1180px){body[data-kd-down][data-ride-crash="1"] .ride-hud{left:calc(50% + 56px)}}
-@media (hover:hover) and (pointer:fine) and (max-width:1179px){body[data-kd-down] .ride-hud .ride-state{display:none}}
-.knockdown-hud .kd-info{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
-body[data-kd-down] .td-duty-keys-dock,body[data-kd-down] .beta-note,body[data-kd-down] .hint{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s}
-.knockdown-hud .kd-title{font-size:15px;letter-spacing:.04em;white-space:nowrap}
-.knockdown-hud .kd-title.kd-alert{color:#ffd7a3}
-.knockdown-hud:has(.kd-title.kd-alert){border-color:rgba(255,140,90,.6)}
-.knockdown-hud .kd-ring{position:relative;flex:none;width:92px;height:92px;border:0;padding:0;margin:0;background:none;pointer-events:auto;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;border-radius:50%;outline:none;color:inherit}
-.knockdown-hud .kd-ring:focus-visible{box-shadow:0 0 0 3px rgba(255,220,140,.7)}
-.knockdown-hud .kd-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
-.knockdown-hud .kd-track{fill:rgba(14,20,24,.72);stroke:rgba(255,255,255,.14);stroke-width:9}
-.knockdown-hud .kd-fill{fill:none;stroke:url(#kd-grad);stroke-width:9;stroke-linecap:round;transition:stroke-dashoffset .16s cubic-bezier(.2,.9,.3,1.3)}
-.knockdown-hud .kd-timer{fill:none;stroke:rgba(255,120,90,.85);stroke-width:3;stroke-linecap:round}
-.knockdown-hud .kd-tick{stroke:rgba(14,20,24,.95);stroke-width:3}
-.knockdown-hud .kd-key{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);min-width:54px;padding:7px 8px 9px;border-radius:12px;background:linear-gradient(#fdf4dc,#e6d3a5);color:#3b2a10;font:800 15px/1 system-ui,-apple-system,"PingFang SC",sans-serif;text-shadow:none;box-shadow:0 5px 0 #a8885a,0 8px 14px rgba(0,0,0,.4);transition:transform .07s,box-shadow .07s}
-.knockdown-hud .kd-key small{display:block;margin-top:3px;font-size:10px;font-weight:700;opacity:.7}
-.knockdown-hud .kd-ring.kd-press .kd-key{transform:translate(-50%,calc(-50% + 4px)) scale(.94);box-shadow:0 1px 0 #a8885a,0 3px 8px rgba(0,0,0,.4)}
-.knockdown-hud .kd-ring.kd-wait .kd-key{filter:grayscale(.6) brightness(.85)}
-.knockdown-hud .kd-ring.kd-pulse{animation:kd-pulse 1s ease-in-out infinite}
-.knockdown-hud .kd-ring.kd-burst::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:3px solid rgba(255,220,140,.9);animation:kd-burst .32s ease-out forwards}
-.knockdown-hud .kd-ring.kd-done .kd-fill{stroke:#4ade80}
-.knockdown-hud .kd-segs{display:flex;gap:5px;flex-wrap:nowrap}
-.knockdown-hud .kd-seg{padding:2px 8px;border-radius:99px;font-size:12px;white-space:nowrap;flex:0 0 auto;background:rgba(14,20,24,.6);border:1px solid rgba(255,255,255,.14);opacity:.6;transition:all .15s}
-.knockdown-hud .kd-seg.kd-on{opacity:1;background:rgba(245,158,11,.35);border-color:rgba(255,212,120,.7)}
-.knockdown-hud .kd-sub{font-size:12px;opacity:.85;min-height:16px;white-space:nowrap}
-.knockdown-hud.kd-shake{animation:kd-shake .3s ease-out}
-@keyframes kd-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
-@keyframes kd-burst{from{opacity:1;transform:scale(.9)}to{opacity:0;transform:scale(1.25)}}
-@keyframes kd-shake{0%,100%{transform:translateX(-50%)}25%{transform:translateX(calc(-50% - 6px))}75%{transform:translateX(calc(-50% + 6px))}}
-@media (pointer:coarse){
-  .knockdown-hud .kd-ring{width:104px;height:104px}
-  .knockdown-hud .kd-key{min-width:62px;padding:10px 9px;font-size:16px}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)){
-  /* IDOK-636 手机端摔倒：操作主按钮已移至右手大拇指黄金 C 位 .btn-getup，顶部仅保留简洁状态条，绝不重复显示第二枚按钮 */
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    left:50%;top:calc(54px + env(safe-area-inset-top));bottom:auto;
-    padding:6px 14px;gap:8px;border-radius:var(--ui-plaque-r,4px);
-    background:var(--ui-plaque,rgba(20,32,29,.90));border-color:color-mix(in srgb,var(--ui-seal-light,#d0694c) 52%,var(--ui-line-strong,rgba(244,239,226,.3)));
-    pointer-events:none
-  }
-  .knockdown-hud .kd-ring{display:none!important}
-  .knockdown-hud .kd-info{align-items:center;gap:4px}
-  .knockdown-hud .kd-title{font-size:13px;line-height:1.15}
-  .knockdown-hud .kd-segs{gap:4px;justify-content:center}
-  .knockdown-hud .kd-seg{padding:1.5px 7px;font-size:10.5px;line-height:1.2}
-  .knockdown-hud .kd-sub{font-size:10.5px;line-height:1.15;min-height:0}
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(48px + env(safe-area-inset-top));padding:4px 12px
-  }
-  .knockdown-hud .kd-title{font-size:12px}
-  .knockdown-hud .kd-seg{padding:1px 6px;font-size:10px}
-  .knockdown-hud .kd-sub{font-size:9.5px}
-}
-@media (max-width:440px){.knockdown-hud{gap:8px;padding:6px 10px 6px 6px}.knockdown-hud .kd-seg{padding:2px 6px;font-size:11px;white-space:nowrap}.knockdown-hud .kd-title{font-size:13px}.knockdown-hud .kd-sub{font-size:11px}}
-@media (prefers-reduced-motion:reduce){.knockdown-hud .kd-ring.kd-pulse,.knockdown-hud.kd-shake{animation:none}}
-`
-
-const BREATH_CAPTION: Record<KnockdownBreathState, string> = {
-  pant: '大口喘气…',
-  clutch_side: '捂着腰缓一缓…',
-  look_around: '抬头看看四周…',
-  prop_up: '撑起上身…',
-}
-
-function isCoarsePointer(): boolean {
-  try {
-    if (typeof matchMedia === 'function') {
-      if (matchMedia('(pointer: coarse)').matches) return true
-      if (matchMedia('(any-pointer: coarse)').matches && typeof innerWidth === 'number' && innerWidth <= 900) return true
-    }
-    if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof innerWidth === 'number' && innerWidth <= 900) {
-      return true
-    }
-  } catch {
-    // ignore
-  }
-  return false
-}
-
-function createKnockdownHud(container: HTMLElement | null | undefined, onMash: () => void): KnockdownHudHandle {
+function createKnockdownHud(): KnockdownHudHandle {
   if (typeof document === 'undefined') return {element: null, sync() {}, dispose() {}}
-  const parent = container ?? document.body
-  if (!parent) return {element: null, sync() {}, dispose() {}}
-
-  if (!document.getElementById(HUD_STYLE_ID)) {
-    const style = document.createElement('style')
-    style.id = HUD_STYLE_ID
-    style.textContent = HUD_CSS
-    document.head?.appendChild(style)
-  }
-
-  const R = 46
-  const C = 2 * Math.PI * R
-  const R2 = 54
-  const C2 = 2 * Math.PI * R2
-  let lastCoarse = isCoarsePointer()
-
-  const wrap = document.createElement('div')
-  wrap.className = 'knockdown-hud'
-  wrap.hidden = true
-  wrap.setAttribute('role', 'status')
-  wrap.setAttribute('aria-live', 'polite')
-
-  const title = document.createElement('div')
-  title.className = 'kd-title'
-
-  const ring = document.createElement('button')
-  ring.type = 'button'
-  ring.className = 'kd-ring'
-  ring.setAttribute('aria-label', lastCoarse ? '连点起身' : '连按空格起身')
-  // 段落刻度：第 1/3/4 下分别进入 趴撑/跪撑/单膝
-  const ticks = [1, 3, 4].map((n) => {
-    const a = (n / 5) * Math.PI * 2
-    return `<line class="kd-tick" x1="${(60 + Math.cos(a) * (R - 6)).toFixed(1)}" y1="${(60 + Math.sin(a) * (R - 6)).toFixed(1)}" x2="${(60 + Math.cos(a) * (R + 6)).toFixed(1)}" y2="${(60 + Math.sin(a) * (R + 6)).toFixed(1)}"/>`
-  }).join('')
-  ring.innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="kd-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#facc15"/></linearGradient></defs><circle class="kd-track" cx="60" cy="60" r="${R}"/><circle class="kd-fill" cx="60" cy="60" r="${R}" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${C.toFixed(2)}"/><circle class="kd-timer" cx="60" cy="60" r="${R2}" stroke-dasharray="${C2.toFixed(2)}" stroke-dashoffset="${C2.toFixed(2)}"/>${ticks}</svg><span class="kd-key">${lastCoarse ? '起身' : '空格'}<small>${lastCoarse ? '连点' : 'SPACE'}</small></span>`
-  const keyEl = ring.querySelector<HTMLSpanElement>('.kd-key')
-  const fill = ring.querySelector<SVGCircleElement>('.kd-fill')
-  const timer = ring.querySelector<SVGCircleElement>('.kd-timer')
-
-  const segs = document.createElement('div')
-  segs.className = 'kd-segs'
-  const segEls = KNOCKDOWN_RECOVERY_SEGMENTS.map((label) => {
-    const el = document.createElement('span')
-    el.className = 'kd-seg'
-    el.textContent = label
-    segs.appendChild(el)
-    return el
-  })
-  const sub = document.createElement('div')
-  sub.className = 'kd-sub'
-
-  const info = document.createElement('div')
-  info.className = 'kd-info'
-  info.append(title, segs, sub)
-  wrap.append(ring, info)
-  parent.appendChild(wrap)
-
-  let lastCount = -1
-  let lastFallback = -1
-  let lastPhase = ''
-  let pressTimer: ReturnType<typeof setTimeout> | undefined
-  let burstTimer: ReturnType<typeof setTimeout> | undefined
-
-  const flashPress = () => {
-    ring.classList.add('kd-press')
-    clearTimeout(pressTimer)
-    pressTimer = setTimeout(() => ring.classList.remove('kd-press'), 90)
-  }
-  const burst = () => {
-    ring.classList.remove('kd-burst')
-    void ring.offsetWidth
-    ring.classList.add('kd-burst')
-    clearTimeout(burstTimer)
-    burstTimer = setTimeout(() => ring.classList.remove('kd-burst'), 340)
-  }
-
-  const onPointer = (e: PointerEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    flashPress()
-    onMash()
-  }
-  ring.addEventListener('pointerdown', onPointer)
-  // 键盘按空格时按键帽同步下压（不拦截事件，计数由 walk 的 keydown 负责）
-  const onKey = (e: KeyboardEvent) => {
-    if ((e.code === 'Space' || e.key === ' ') && !e.repeat && !wrap.hidden) flashPress()
-  }
-  window.addEventListener('keydown', onKey, true)
-
   const sync = (snap: KnockdownSnapshot) => {
-    const portraitRotateGateOpen =
-      typeof window !== 'undefined' &&
-      typeof matchMedia === 'function' &&
-      matchMedia('(orientation:portrait) and (pointer:coarse) and (not (any-pointer:fine)) and (max-width:600px)').matches &&
-      !document.body.hasAttribute('data-home') &&
-      document.body.dataset.drone !== 'rc' &&
-      document.getElementsByClassName('rotate-gate').length > 0
-    const uiBlocked =
-      portraitRotateGateOpen ||
-      document.body.hasAttribute('data-home') ||
-      document.body.dataset.shopOpen === '1'
-    const downActive = snap.isDown && snap.phase !== 'idle'
-    const visible = downActive && !uiBlocked
-    wrap.hidden = !visible
-    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；手机端右侧常规动作键立即隐藏，黄金位替换为大号「爬起来」按钮（IDOK-636）。
-    if (visible) {
+    if (snap.isDown && snap.phase !== 'idle') {
       document.body.dataset.kdDown = '1'
       document.body.dataset.kdPhase = snap.phase
-      document.body.dataset.kdMash = String(snap.mashCount)
-      document.body.dataset.kdReq = String(snap.mashRequired)
     } else {
       delete document.body.dataset.kdDown
       delete document.body.dataset.kdPhase
-      delete document.body.dataset.kdMash
-      delete document.body.dataset.kdReq
     }
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent('walk:knockdown-state', {detail: snap}))
     }
-    if (!downActive) {
-      lastCount = -1
-      lastFallback = -1
-      lastPhase = ''
-      return
-    }
-    if (!visible) return
-    const coarse = isCoarsePointer()
-    if (coarse !== lastCoarse) {
-      lastCoarse = coarse
-      ring.setAttribute('aria-label', coarse ? '连点起身' : '连按空格起身')
-      if (keyEl) keyEl.innerHTML = `${coarse ? '起身' : '空格'}<small>${coarse ? '连点' : 'SPACE'}</small>`
-    }
-    const seg = snap.recoverySegment ?? 0
-    const frac = snap.phase === 'rising' ? 1 : snap.mashProgress
-    if (fill) fill.style.strokeDashoffset = (C * (1 - frac)).toFixed(2)
-    const windowSec = Math.max(0.01, snap.mashWindowSec ?? DEFAULT_MASH_WINDOW_SEC)
-    const timeFrac = snap.phase === 'mashing' && snap.mashCount > 0 ? clamp01(snap.mashWindowRemainingSec / windowSec) : 0
-    if (timer) timer.style.strokeDashoffset = (C2 * (1 - timeFrac)).toFixed(2)
-    segEls.forEach((el, i) => el.classList.toggle('kd-on', seg > i || snap.phase === 'rising'))
-    ring.classList.toggle('kd-wait', snap.phase === 'falling' || snap.phase === 'stunned')
-    ring.classList.toggle('kd-pulse', snap.phase === 'mashing' && snap.mashCount === 0)
-    ring.classList.toggle('kd-done', snap.phase === 'rising')
-    ring.disabled = snap.phase === 'falling' || snap.phase === 'rising'
-    title.classList.toggle('kd-alert', snap.phase === 'falling')
-
-    if (snap.phase === 'falling') {
-      const fallTitle: Record<KnockdownKind, string> = {
-        bike_crash: '摔车了！',
-        ebike_slip: '打滑摔车！',
-        high_fall: '高处摔落！',
-        obstacle_trip: '绊倒了！',
-        vehicle_hit: '被撞倒了！',
-      }
-      title.textContent = (snap.kind && fallTitle[snap.kind]) || '被撞倒了！'
-      sub.textContent = ''
-    } else if (snap.phase === 'stunned') {
-      title.textContent = '先缓一缓…'
-      sub.textContent = snap.breathState ? BREATH_CAPTION[snap.breathState] : ''
-    } else if (snap.phase === 'mashing') {
-      title.textContent = `${coarse ? '连点「爬起来」' : '连按空格'}起身 ${snap.mashCount}/${snap.mashRequired}`
-      sub.textContent = snap.mashCount === 0
-        ? (snap.breathState ? BREATH_CAPTION[snap.breathState] : '')
-        : `停太久会退回上一段 ${snap.mashWindowRemainingSec.toFixed(1)}s`
-    } else if (snap.phase === 'rising') {
-      title.textContent = '站起来，拍拍灰'
-      sub.textContent = ''
-    }
-    if (snap.phase === 'mashing' && lastCount >= 0 && snap.mashCount > lastCount) burst()
-    if (lastPhase === 'mashing' && snap.phase === 'rising') burst()
-    const fb = snap.fallbackCount ?? 0
-    if (lastFallback >= 0 && fb > lastFallback) {
-      wrap.classList.remove('kd-shake')
-      void wrap.offsetWidth
-      wrap.classList.add('kd-shake')
-    }
-    lastFallback = fb
-    lastCount = snap.mashCount
-    lastPhase = snap.phase
   }
-
   return {
-    element: wrap,
+    element: null,
     sync,
     dispose() {
-      ring.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey, true)
-      clearTimeout(pressTimer)
-      clearTimeout(burstTimer)
       delete document.body.dataset.kdDown
       delete document.body.dataset.kdPhase
-      delete document.body.dataset.kdMash
-      delete document.body.dataset.kdReq
-      wrap.remove()
     },
   }
 }

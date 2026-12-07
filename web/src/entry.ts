@@ -214,7 +214,7 @@ function hud(main: typeof import('./main')) {
   menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
   menu.onclick = openPause
   const interactBtn = document.createElement('button'); interactBtn.type = 'button'; interactBtn.className = 'btn-interact-menu'
-  interactBtn.innerHTML = '<span>互动</span><kbd>M</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（M）'
+  interactBtn.innerHTML = '<span>互动</span><kbd>L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
   interactBtn.onclick = () => toggleInteractionMenu()
   box.append(menu, interactBtn); accountEntry(box); document.body.append(box)
   bindInteractionMenu()

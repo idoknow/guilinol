@@ -466,3 +466,35 @@ test('compensation ledger credits +¥200 persistently, enforces permanent bay cl
 
   off()
 })
+
+test('knocked down: the shared [F] prompt turns into "Space 起身" and outranks everything nearby', () => {
+  const ctx = {
+    soloEnabled: true,
+    active: true,
+    modalOrOverlayBlocked: false,
+    crashed: true,
+    canGetUp: true,
+    standingUp: false,
+    pickingUpKind: null,
+    aboardKind: null,
+    inQuietZone: false,
+    nearDownedVehicle: null,
+    nearShop: null,
+    nearServiceBay: null,
+    nearVehicle: {kind: 'bike', downed: false, distance: 1.2, ownership: 'shared', ebikeTier: 'shared'},
+    nearBoat: null,
+  }
+  const lying = resolveInteraction(ctx)
+  assert.equal(lying.action, 'get_up')
+  assert.equal(lying.label, '起身')
+  assert.equal(lying.key, 'Space')
+  assert.equal(lying.disabled, false)
+  // falling / rising: no prompt at all
+  const busy = resolveInteraction({...ctx, canGetUp: false})
+  assert.equal(busy.action, 'none')
+  assert.equal(busy.label, '')
+  // ordinary prompts keep the F key cap
+  const upright = resolveInteraction({...ctx, crashed: false, canGetUp: false})
+  assert.equal(upright.action, 'mount_vehicle')
+  assert.equal(upright.key, undefined)
+})

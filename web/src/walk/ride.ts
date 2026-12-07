@@ -8,6 +8,7 @@ import {headlightPolicyFor} from './vehicle-lights'
 import {
   applyKnockdownPose,
   createKnockdownState,
+  getUpAction,
   type KnockdownController,
   type KnockdownSnapshot,
 } from './knockdown'
@@ -652,10 +653,7 @@ export function createBikeControl() {
   }
 
   const knockdown: KnockdownController = createKnockdownState({
-    mashRequired: 5,
-    mashWindowSec: 2.4,
     fallDurationSec: twoWheelCrashFlowConfig.minSlideSec,
-    stunDurationSec: 0.65,
     riseDurationSec: twoWheelCrashFlowConfig.riderRiseSec,
   })
 
@@ -1126,12 +1124,12 @@ export function createBikeControl() {
 
     const vehicleName = kind === 'bicycle' ? '单车' : '电车'
     const msg = reason === 'lowside'
-      ? `压弯过低打滑摔车！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+      ? `压弯过低打滑摔车！${getUpAction()}站起来，再扶起${vehicleName}`
       : reason === 'slip'
-        ? `急刹侧滑摔车！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+        ? `急刹侧滑摔车！${getUpAction()}站起来，再扶起${vehicleName}`
         : reason === 'loopout'
-          ? `翘头过度后翻！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
-          : `撞击倒地！连按空格（或点击起身）5次站起，再扶起${vehicleName}`
+          ? `翘头过度后翻！${getUpAction()}站起来，再扶起${vehicleName}`
+          : `撞击倒地！${getUpAction()}站起来，再扶起${vehicleName}`
     if (!isVerifySilentMode() && !isSharedTurnSlip) emitToast(msg, 2800)
     return crashSnapshot()
   }
