@@ -193,6 +193,8 @@ export class Traffic {
     }
   }
   standing?:Blocker
+  /** IDOK-959: the player's vehicle once it has stood still, for buses to steer round or wait for. */
+  get standingVehicle(){return this.standing}
   standingSince=Infinity
   lastVehicle={x:NaN,z:NaN}
   private watchVehicle(vehicle:Blocker|undefined,dt:number){return watchVehicle.call(this,vehicle,dt)}
