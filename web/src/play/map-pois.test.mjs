@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {helipad} from '../helicopter/site.ts'
-import {collectMapPois, formatPoiDistance, MAP_VENUES} from './map-pois.ts'
+import {collectMapPois, formatPoiDistance, mapVenues} from './map-pois.ts'
 
-test('MAP_VENUES includes central square sightseeing helicopter at helipad coordinates', () => {
-  const heli = MAP_VENUES.find(v => v.id === 'helicopter')
+test('mapVenues includes central square sightseeing helicopter at helipad coordinates', () => {
+  const heli = mapVenues().find(v => v.id === 'helicopter')
   assert.ok(heli, 'helicopter venue should exist')
   assert.equal(heli.label, '观光直升机')
   assert.equal(heli.glyph, '机')

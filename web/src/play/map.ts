@@ -17,7 +17,7 @@ import {ll2xz} from '../../../lib/projection'
 import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
 import {listShops, type ShopTriggerDef} from '../game/shops'
-import {collectMapPois, formatPoiDistance, MAP_POI_GROUP_LABELS, MAP_VENUES, type MapPoiGroup, type MapPoiItem} from './map-pois'
+import {collectMapPois, formatPoiDistance, MAP_POI_GROUP_LABELS, mapVenues, type MapPoiGroup, type MapPoiItem} from './map-pois'
 import {GAMEPLAY_CATEGORY_BY_ID, GAMEPLAY_FAMILY_BY_ID, type GameplayCategoryId} from './gameplay-map-pins'
 import {drawBadge, renderIconSvg, gameplayBadgeStyle, landmarkBadgeStyle, ownedEbikeStyle, scenicBadgeStyle, type MapPaletteName} from './gameplay-map-icons'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
@@ -143,6 +143,8 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   navSource?:()=>'map'|'mission'
   /** IDOK-613: 损坏待修的无人机 —— 地图上画残骸标记，点开可以导航过去。 */
   droneWrecks?:()=>DroneWreck[]}) {
+  // IDOK-972：玩法商铺单点源 venue-pois，绘制/直达签/点选/搜索统一消费，随 ?drinksSite / ?drinks=0 联动。
+  const venues = mapVenues(location.search)
   // Index the footprints citywide; create canvas paths when they enter the map viewport.
   const polygon = (rings:number[][]):Item=>({rings,closed:true,box:bounds(rings)})
   const water = index(atlas.water.map(polygon)), green = index(atlas.green.map(polygon))
@@ -264,7 +266,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const shopPins = [
       ...listShops().map(shop=>({wx:shop.triggerPos[0],wz:shop.triggerPos[2],x:sx(shop.triggerPos[0]),y:sz(shop.triggerPos[2]),label:shop.mapMarker.label,
         icon:SHOP_ICON[shop.kind],text:shop.kind==='ebike'?'#20d6c1':shop.kind==='smoke'?'#e0614a':C.shopText})),
-      ...MAP_VENUES.map(v=>({wx:v.x,wz:v.z,x:sx(v.x),y:sz(v.z),label:v.label,icon:VENUE_ICON[v.id] ?? 'mifen',text:v.id==='helicopter'?C.busText:C.shopText})),
+      ...venues.map(v=>({wx:v.x,wz:v.z,x:sx(v.x),y:sz(v.z),label:v.label,icon:VENUE_ICON[v.id] ?? 'mifen',text:v.id==='helicopter'?C.busText:C.shopText})),
       ...waterDocks.map(d=>({wx:d.x,wz:d.z,x:sx(d.x),y:sz(d.z),label:d.name,icon:'boat_dock' as GameplayCategoryId,text:C.lmScenic})),
     ].filter(onScreen)
     const fishPins = fishShores.map(f=>({f,wx:f.spot.x,wz:f.spot.z,x:sx(f.spot.x),y:sz(f.spot.z)})).filter(onScreen)
@@ -650,7 +652,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   // --- Full map
   const shops = listShops()
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
-  sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${MAP_VENUES.map(v=>`<button type="button" class="atlas-shop-btn" data-venue="${v.id}">${v.label} · ${v.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
+  sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${venues.map(v=>`<button type="button" class="atlas-shop-btn" data-venue="${v.id}">${v.label} · ${v.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
     <i class="atlas-me" aria-hidden="true"></i>
     <h2 class="atlas-title" aria-hidden="true"><span>桂林</span><b>地图</b></h2>
     <i class="atlas-compass" aria-hidden="true"><svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="29"/><circle cx="32" cy="32" r="23.5" class="thin"/><path d="M32 7 37 32 32 29 27 32Z" class="n"/><path d="M32 57 37 32 32 35 27 32Z"/><path d="M7 32 32 27.5 29 32 32 36.5ZM57 32 32 27.5 35 32 32 36.5Z" class="ew"/></svg><b>北</b></i>
@@ -665,7 +667,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   const canvas = sheet.querySelector('canvas')!, input = sheet.querySelector('input')!, results = sheet.querySelector('ol')!, pop = sheet.querySelector<HTMLElement>('.atlas-pop')!
   const poiPanel = sheet.querySelector<HTMLElement>('.atlas-pois'), poiListEl = sheet.querySelector<HTMLElement>('.atlas-pois-list'), poiCountEl = sheet.querySelector<HTMLElement>('.atlas-pois-count')
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-shop]'))) b.onclick = ()=>{const sh = listShops().find(x=>x.shopId===b.dataset.shop); if(sh){close(); if(ui.goShop) ui.goShop(sh); else ui.goPoint(sh.triggerPos[0],sh.triggerPos[2],sh.displayName)}}
-  for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-venue]'))) b.onclick = ()=>{const v = MAP_VENUES.find(x=>x.id===b.dataset.venue); if(v){close(); ui.goPoint(v.x,v.z,v.label)}}
+  for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-venue]'))) b.onclick = ()=>{const v = venues.find(x=>x.id===b.dataset.venue); if(v){close(); ui.goPoint(v.x,v.z,v.label)}}
   for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('.atlas-docks button[data-dock]'))) b.onclick = ()=>{const d = waterDocks.find(x=>x.id===b.dataset.dock); if(d){close(); ui.goDock(d)}}
   const view = {x:0,z:0,scale:.5}
   const meRing = sheet.querySelector<HTMLElement>('.atlas-me')!, hereBtn = sheet.querySelector<HTMLButtonElement>('.atlas-here')!
@@ -701,7 +703,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   }
   function renderPoiList() {
     if(!poiListEl) return
-    poiItems = collectMapPois({contains:built.contains,unlocked,stamps:ui.stamps})
+    poiItems = collectMapPois({contains:built.contains,unlocked,stamps:ui.stamps,venues})
     if(poiCountEl) poiCountEl.textContent = `${poiItems.length}`
     poiListEl.innerHTML = ''
     poiButtons = new Map()
@@ -885,7 +887,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const hits:{name:string,sub:string,x:number,z:number,poiId?:string,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
       ...busRoutes.filter(b=>/^[a-z]?\d+路?$/i.test(q)&&(b.id===q||b.code===q)).map(b=>{const at = busMapStops.find(stop=>stop.id===b.stops[0].stopId)!; return {name:b.code,sub:`公交 · ${b.name}`,x:at.x,z:at.z,bus:at,line:b.id}}),
       ...listShops().filter(s=>s.displayName.includes(q)||s.brandName.includes(q)||s.mapMarker.label.includes(q)||s.mapMarker.badge.includes(q)||s.mapMarker.keywords.includes(q)).map(s=>({name:s.mapMarker.label,sub:`商铺 · ${s.displayName}`,x:s.triggerPos[0],z:s.triggerPos[2],poiId:`shop:${s.shopId}`,shop:s})),
-      ...MAP_VENUES.filter(v=>v.label.includes(q)||v.badge.includes(q)||v.sub.includes(q)||v.keywords.includes(q)).map(v=>({name:v.label,sub:v.sub,x:v.x,z:v.z,poiId:`venue:${v.id}`})),
+      ...venues.filter(v=>{const lq=q.toLowerCase();return [v.label,v.badge,v.sub,v.keywords].some(f=>f.toLowerCase().includes(lq))}).map(v=>({name:v.label,sub:v.sub,x:v.x,z:v.z,poiId:`venue:${v.id}`})),
       ...waterDocks.filter(d=>d.name.includes(q)||d.sub.includes(q)||d.keywords.includes(q)).map(d=>({name:d.name,sub:`水边开船 · ${d.badge}`,x:d.x,z:d.z,poiId:`dock:${d.id}`,dock:d})),
       ...spots.filter(s=>s.name.includes(q)||s.sub.includes(q)).map(s=>({name:s.name,sub:`观景点 · ${s.sub}`,x:s.x,z:s.z,poiId:`spot:${s.id}`,spot:s})),
       ...activeLandmarks.filter(m=>m.name.includes(q)||m.short?.includes(q)||m.sub.includes(q)||m.region.includes(q)||m.keywords?.includes(q)).map(m=>({name:m.name,sub:`${LANDMARK_KIND_LABEL[m.kind]} · ${m.region} · ${m.sub}`,x:m.x,z:m.z,landmark:m})),
@@ -927,7 +929,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
       if(ownedBike){setPin({x:ownedBike.x,z:ownedBike.z,name:'我的电动车'});return}
       const nearShop = built.contains(x,z)&&listShops().find(s=>built.contains(s.triggerPos[0],s.triggerPos[2])&&Math.hypot(s.triggerPos[0]-x,s.triggerPos[2]-z)*view.scale<18)
       const nearPoi = !nearShop&&built.contains(x,z)&&[
-        ...MAP_VENUES.map(v=>({x:v.x,z:v.z,name:v.label,sub:v.sub,poiId:`venue:${v.id}`})),
+        ...venues.map(v=>({x:v.x,z:v.z,name:v.label,sub:v.sub,poiId:`venue:${v.id}`})),
         ...waterDocks.map(d=>({x:d.x,z:d.z,name:d.name,sub:d.sub,poiId:`dock:${d.id}`,dock:d})),
         ...fishShores.map(f=>({x:f.spot.x,z:f.spot.z,name:`${f.name.replace('漓江·','')} 钓点`,sub:'钓鱼 · 走近按 4 切鱼竿',poiId:`fish:${f.id}`})),
       ].filter(o=>r2(o)<16).sort((a,b)=>r2(a)-r2(b))[0]

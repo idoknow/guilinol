@@ -31,6 +31,8 @@ export const UNIT_TESTS = [
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
   'web/src/play/gameplay-map-pins.test.mjs',
+  'web/src/play/map-pois.test.mjs',
+  'web/src/play/venue-pois.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
