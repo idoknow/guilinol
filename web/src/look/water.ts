@@ -541,6 +541,9 @@ export function resetWaterMirror() {
   waterMaterial.uniforms.uMirrorReady.value = 0
 }
 
+/** 反射精度（IDOK-1173）：1 = 均衡（半分辨率），1.5 = 精细。 */
+let mirrorScale=1
+export function setMirrorScale(value:number){mirrorScale=value}
 export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, camera:THREE.PerspectiveCamera, level:number, allowReuse:boolean, ground:boolean) {
   if(isRendererContextLost(renderer)){
     lastReflection=-Infinity
@@ -553,7 +556,7 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   if(!Number.isFinite(level)){lastReflection=-Infinity;return}
   waterMaterial.uniforms.uMirrorLevel.value = level
   renderer.getDrawingBufferSize(size)
-  const scale=ground ? .375 : .5
+  const scale=(ground ? .375 : .5)*mirrorScale
   const w = Math.max(1,Math.round(size.x*scale)), h = Math.max(1,Math.round(size.y*scale))
   camera.updateMatrixWorld()
   const resized=mirrorTarget.width!==w||mirrorTarget.height!==h

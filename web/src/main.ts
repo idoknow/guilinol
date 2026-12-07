@@ -1,6 +1,8 @@
 // IDOK-1128: first, so modules (and their CSS) evaluate in the same order as before the split; see the file.
 import './boot/import-order'
 import {tickFarProps} from './far-props'
+import {mountGfxBridge} from './boot/gfx-bridge'
+import {gfxPrefs,skipFrameForCap} from './look/gfx-prefs'
 import {createGameLoop} from './game-loop'
 import {createReplayHost} from './sim/replay-host'
 import {playModules} from './play-module'
@@ -414,6 +416,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   rangeStore.subscribe(nextCfg=>{renderUi.setConfig(nextCfg)})
   window.addEventListener('glol:open-render-range',()=>renderUi.open())
+  // IDOK-1173：设置页「画质」各项落到运行中的系统。
+  mountGfxBridge({gfx,clouds3d,stream,pinned:{tier:['low','mid','high'].includes(params.get('gfx')??''),radius:rangeStore.getConfig().source==='url'}})
   // IDOK-178：帧率/网速/在线人数读数与设置热键（都靠 localStorage 记住上次选择）。
   mountStats()
   mountHotkeys()
@@ -451,7 +455,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
       const ground=!!walker?.active && !cinema
-      const skipMirror=flags.noMirror||frame<2||isMobileLowNoMirror()
+      const skipMirror=flags.noMirror||frame<2||!gfxPrefs().reflections
       const mirror=prepareMirror(camera,skipMirror,ground?walker?.waterSightBlocked:undefined)
       landmarkBoot.cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
       peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
@@ -667,6 +671,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
 
   playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
   let frameErrorReported=false
+  const verifyRun=params.has('verify')
   function animate(now:number){
     try{
       animateFrame(now)
@@ -681,6 +686,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   function animateFrame(now:number){
     if(glGuard.lost)return
+    // IDOK-1173：帧率上限，跳过的帧什么都不做（下一帧的 dt 会把这段时间算进去）。
+    if(skipFrameForCap(now,verifyRun))return
     const start=performance.now()
     countStatsFrame()
     geoTick()
@@ -773,7 +780,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     // IDOK-495: the scene loop is live; #boot lifts after its first frame (bounded for a lost GL context).
     phaseProgress('playable',.8,1,'')
-    if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 点「视野」可调',4200)
+    if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 菜单 → 设置 → 画质可调',4200)
     await nextFrame()
     traceMark('arrival')
     await finishLoading()

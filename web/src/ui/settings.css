@@ -1,4 +1,4 @@
-/* 设置面板（IDOK-178；IDOK-637 重做）：游戏内外共用。墨青纸对话框里一叠「卡」：
+/* 设置面板（IDOK-178；IDOK-637 重做；IDOK-1173 挂进左侧菜单、改成深灰圆角 + 白色选中态）。下面是 IDOK-637 的原说明：墨青纸对话框里一叠「卡」：
    每组一张卡（--ui-fill 底、发丝框、6px 角），标题前一枚青色刻线小像；卡里一行一项、发丝线分隔。
    开关是方拨钮（墨槽 → 开时青底宣纸钮，另有 I / O 刻记，不只靠颜色）；滑条走过的一段青线；
    分段是墨槽里的宣纸签；键位是分组的软键帽。设置里没有主动作，所以只有「等按键」这一刻用朱砂。 */
@@ -53,18 +53,17 @@ div.set-row{cursor:default}
 /* —— 方拨钮 44×24 —— */
 .set-switch{position:relative;flex:none;display:block;width:44px;height:24px}
 .set-switch input{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;appearance:none;-webkit-appearance:none}
-.set-track{position:absolute;inset:0;box-sizing:border-box;background:var(--ui-ink-950);border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-ctl);
-  box-shadow:inset 0 0 0 2px var(--ui-ink-950),inset 0 0 0 3px var(--ui-line);transition:background var(--ui-fast),border-color var(--ui-fast),box-shadow var(--ui-fast)}
+.set-track{position:absolute;inset:0;box-sizing:border-box;background:rgba(255,255,255,.12);border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-pill);
+  transition:background var(--ui-fast),border-color var(--ui-fast)}
 /* 钮 */
-.set-track::before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;box-sizing:border-box;background:var(--ui-text-3);border-radius:var(--ui-r-xs);
+.set-track::before{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;box-sizing:border-box;background:var(--ui-text-2);border-radius:50%;
   transition:transform var(--ui-fast) var(--ui-ease),background var(--ui-fast)}
 /* 刻记：关 = 右侧一个小圈（O），开 = 左侧一道竖线（I） */
 .set-track::after{content:"";position:absolute;top:50%;right:8px;width:7px;height:7px;box-sizing:border-box;border:1.5px solid var(--ui-text-3);border-radius:var(--ui-r-pill);transform:translateY(-50%)}
 .set-row:hover .set-track{border-color:var(--ui-line-hover)}
-.set-switch input:checked+.set-track{background:var(--ui-jade-500);border-color:var(--ui-jade-500);
-  box-shadow:inset 0 0 0 2px var(--ui-jade-500),inset 0 0 0 3px color-mix(in srgb,var(--ui-ink-950) 28%,var(--ui-jade-500))}
-.set-switch input:checked+.set-track::before{transform:translateX(20px);background:var(--ui-paper);box-shadow:var(--ui-shadow-1)}
-.set-switch input:checked+.set-track::after{right:auto;left:11px;width:2px;height:10px;border:0;border-radius:1px;background:var(--ui-paper)}
+.set-switch input:checked+.set-track{background:#fff;border-color:#fff}
+.set-switch input:checked+.set-track::before{transform:translateX(20px);background:#111317;box-shadow:none}
+.set-switch input:checked+.set-track::after{right:auto;left:11px;width:2px;height:10px;border:0;border-radius:1px;background:#111317}
 .set-switch input:focus-visible+.set-track{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:2px}
 
 /* —— 滑条：6px 槽，走过的一段青线（--range-p 由 settings.ts 写），宣纸方块拇指带一道刻痕 —— */
@@ -74,12 +73,11 @@ div.set-row{cursor:default}
 .set-row--range .set-val{grid-area:val;min-width:3.2em;font:500 var(--ui-fs-xs)/1 var(--ui-num);font-variant-numeric:tabular-nums;text-align:right;color:var(--ui-text-2)}
 .set-range{display:block;width:100%;min-width:0;height:40px;margin:0;padding:0;background:transparent;appearance:none;-webkit-appearance:none;cursor:pointer}
 .set-range::-webkit-slider-runnable-track{height:6px;border-radius:var(--ui-r-xs);
-  background:linear-gradient(90deg,var(--ui-jade-300) var(--range-p,0%),var(--ui-line) var(--range-p,0%));box-shadow:inset 0 0 0 1px var(--ui-line)}
+  background:linear-gradient(90deg,#fff var(--range-p,0%),rgba(255,255,255,.16) var(--range-p,0%))}
 .set-range::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;box-sizing:border-box;width:18px;height:18px;margin-top:-6px;
-  background:var(--ui-paper) linear-gradient(var(--ui-ink-800),var(--ui-ink-800)) center/2px 8px no-repeat;border:1px solid var(--ui-ink-800);border-radius:var(--ui-r-xs);box-shadow:var(--ui-shadow-1)}
-.set-range::-moz-range-track{height:6px;border-radius:var(--ui-r-xs);background:linear-gradient(90deg,var(--ui-jade-300) var(--range-p,0%),var(--ui-line) var(--range-p,0%))}
-.set-range::-moz-range-thumb{box-sizing:border-box;width:18px;height:18px;
-  background:var(--ui-paper) linear-gradient(var(--ui-ink-800),var(--ui-ink-800)) center/2px 8px no-repeat;border:1px solid var(--ui-ink-800);border-radius:var(--ui-r-xs)}
+  background:#fff;border:0;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.set-range::-moz-range-track{height:6px;border-radius:var(--ui-r-pill);background:linear-gradient(90deg,#fff var(--range-p,0%),rgba(255,255,255,.16) var(--range-p,0%))}
+.set-range::-moz-range-thumb{box-sizing:border-box;width:18px;height:18px;background:#fff;border:0;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.45)}
 /* 手机 / 窄窗：名称与数值一行，滑条整宽在下，名称不再被挤成一字一行 */
 @media (max-width:560px),(pointer:coarse) and (not (any-pointer:fine)){
   .set-row--range{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"what val" "range range";row-gap:0}
@@ -87,16 +85,36 @@ div.set-row{cursor:default}
 
 /* —— 分段：墨槽里的宣纸签 —— */
 .set-seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding:3px;
-  background:var(--ui-ink-950);border:1px solid var(--ui-line);border-radius:var(--ui-r-ctl)}
+  background:rgba(0,0,0,.28);border:1px solid var(--ui-line);border-radius:calc(var(--ui-r-ctl) + 3px)}
 .set-seg button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;min-height:40px;padding:4px 8px;box-sizing:border-box;cursor:pointer;
-  font:500 var(--ui-fs-sm)/1.2 var(--ui-serif);letter-spacing:.06em;color:var(--ui-text-2);background:none;border:0;border-radius:var(--ui-r-xs);-webkit-tap-highlight-color:transparent;
+  font:500 var(--ui-fs-sm)/1.2 var(--ui-serif);letter-spacing:.06em;color:var(--ui-text-2);background:none;border:0;border-radius:var(--ui-r-ctl);-webkit-tap-highlight-color:transparent;
   transition:background var(--ui-fast),color var(--ui-fast),transform var(--ui-press-t) var(--ui-ease-press)}
 .set-seg button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .set-seg button:hover{color:var(--ui-text);background:var(--ui-fill)}
 .set-seg button:active{transform:scale(var(--ui-press))}
 .set-seg button:disabled{opacity:.45;cursor:default}
 .set-seg button:disabled:hover{color:var(--ui-text-2);background:none}
-.set-seg button.on{color:var(--ui-ink);background:var(--ui-paper);box-shadow:inset 0 -2px 0 var(--ui-paper-line)}
+.set-seg button.on{color:#111317;background:#fff;box-shadow:none}
+
+/* —— IDOK-1173 画质：预设四张卡 + 「自定义」（只表示状态，不能点）；分段按选项数自适应；选择行在窄面板里换成上下两行 —— */
+.set-presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:6px}
+.set-presets button{display:grid;gap:4px;align-content:center;min-height:58px;padding:8px 10px;box-sizing:border-box;cursor:pointer;text-align:left;
+  color:var(--ui-text);background:rgba(255,255,255,.05);border:1px solid var(--ui-line);border-radius:var(--ui-r-ctl);-webkit-tap-highlight-color:transparent;
+  transition:background var(--ui-fast),border-color var(--ui-fast),transform var(--ui-press-t) var(--ui-ease-press)}
+.set-presets button b{font:700 var(--ui-fs-sm)/1.2 var(--ui-serif)}
+.set-presets button small{font:400 var(--ui-fs-xs)/1.35 var(--ui-serif);color:var(--ui-text-3)}
+.set-presets button:hover{background:rgba(255,255,255,.1);border-color:var(--ui-line-hover)}
+.set-presets button:active{transform:scale(var(--ui-press))}
+.set-presets button.on{color:#111317;background:#fff;border-color:#fff}
+.set-presets button.on small{color:#4a505a}
+.set-presets [data-gfx-preset="custom"]{cursor:default;opacity:.55}
+.set-presets [data-gfx-preset="custom"].on{opacity:1}
+.set-presets [data-gfx-preset="custom"]:hover{background:rgba(255,255,255,.05);border-color:var(--ui-line)}
+.set-presets [data-gfx-preset="custom"]:active{transform:none}
+.set-seg--fit{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);min-width:min(100%,180px)}
+.set-row--pick{flex-wrap:wrap;row-gap:6px}
+.set-row--pick>.set-seg{flex:1 1 180px;max-width:280px}
+.set-root .set-row--pick>.set-seg{max-width:none}
 
 /* 手机按键（IDOK-256）：三格预设，每格一张横放手机的小像；选中签上线条变墨色。 */
 .set-seg--thumb{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -158,8 +176,8 @@ body:not([data-debug]) [data-dev-only]{display:none}
 .set-key:hover{background:var(--ui-fill-2);border-color:var(--ui-line-hover)}
 .set-key:active{transform:translateY(1px);box-shadow:inset 0 -1px 0 var(--ui-ink-950)}
 /* 自改过的键：青框青字 + 右上一粒青点（读屏见 aria-label「已改」） */
-.set-key.custom{color:var(--ui-jade-300);border-color:var(--ui-jade-500)}
-.set-key.custom::after{content:"";position:absolute;top:4px;right:4px;width:4px;height:4px;background:var(--ui-jade-300);border-radius:var(--ui-r-pill)}
+.set-key.custom{color:#fff;border-color:#fff}
+.set-key.custom::after{content:"";position:absolute;top:4px;right:4px;width:4px;height:4px;background:#fff;border-radius:var(--ui-r-pill)}
 /* 同场景撞键：赭黄虚框，温和提示，不拦人 */
 .set-key.clash{color:var(--ui-warn);border-color:var(--ui-warn);border-style:dashed}
 /* 正在等按键：这一刻唯一需要处理的东西，用朱砂 */

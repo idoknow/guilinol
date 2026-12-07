@@ -71,10 +71,10 @@ async function open(contextOptions, query) {
 async function frameCost() {
   const page = await open({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, deviceScaleFactor: 2}, '&gfx=low')
   await page.evaluate(() => document.querySelector('.dock-settings')?.click())
-  await page.locator('.about-panel.settings').waitFor({state: 'visible'})
+  await page.locator('.pm-page--settings .set-root').waitFor({state: 'visible'})
   const toggle = await page.locator('[data-ambient]').elementHandle()
-  await page.locator('.about-panel.settings .about-close').click()
-  await page.locator('.about-panel.settings').waitFor({state: 'hidden'})
+  await page.locator('.pm-close').click()
+  await page.locator('.pause-mask').waitFor({state: 'hidden'})
   await page.keyboard.down('KeyW') // footsteps are part of the cost
   const cdp = await page.context().newCDPSession(page)
   // Main-thread CPU time, not wall time: a shared host preempts the page for far longer than the effect measured here.
