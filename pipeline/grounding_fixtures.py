@@ -34,7 +34,7 @@ ENDS = {
 PIERS = {
     'lize_bridge': [('tower',x,z) for x in (-40,40) for z in (-8.25,8.25)],
     'huaqiao': [('river pier',x,0) for x in (-17.6,0,17.6)],
-    'jiefang_bridge': [('cutwater',x,z) for x in (-46,0,46) for z in (-21.15,21.15)]
+    'jiefang_bridge': [('cutwater',x,z) for x in (-36,36) for z in (-21.15,21.15)]
 }
 
 
