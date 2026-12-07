@@ -781,7 +781,10 @@ void main(){
   float up = clamp(dir.y, 0.0, 1.0);
   float toward = max(dot(dir, uSun), 0.0);
 
-  if (uSkyOverhaul < 0.5) {
+  // IDOK-1198: the fallback sky only exists in the program compiled with the overhaul off. Both paths in one program
+  // inlined the starfield twice, and fxc (ANGLE D3D11) took 4.4 s to compile it; one path takes ~2.4 s.
+  #ifndef SKY_OVERHAUL
+  {
     vec3 col = mix(horizon, zenith, 1.0 - pow(1.0 - up, 3.2));
     float lift = smoothstep(-0.01, 0.1, dir.y);
     col = mix(col, glow, pow(toward, 6.0) * 0.5 * (1.0 - up * 0.6) * lift);
@@ -800,6 +803,7 @@ void main(){
     #include <colorspace_fragment>
     return;
   }
+  #endif
 
   // ==================== AAA DYNAMIC GUILIN SKY ENGINE V7 ====================
   float twilight = uSkyMood.x;
