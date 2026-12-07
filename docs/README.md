@@ -52,6 +52,7 @@
 | [dam-shorelines.md](dam-shorelines.md) | 坝区水岸验收 | 记录 |
 | [railway-crossings.md](railway-crossings.md) | 可玩区路铁交点 | 现行 |
 | [traffic-signals.md](traffic-signals.md) | 红绿灯数据唯一真源 | 现行 |
+| [traffic-vehicles.md](traffic-vehicles.md) | 通用车辆核心（交规驾驶、IDM、换道、让行、死锁） | 现行 |
 | [bus-routes.md](bus-routes.md) | 公交线路 | 现行 |
 | [trees.md](trees.md) | 行道树与滨水树种调研及建模规范 | 现行 |
 | [schools.md](schools.md) | 学校地标 | 现行 |

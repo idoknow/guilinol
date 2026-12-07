@@ -1,5 +1,6 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {bakedStopLines} from './junction-data.ts'
+import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
 import type {CornerPose} from './corner-path.ts'
 import {type Solid,getActiveBusSolids} from './contact.ts'
 import type {Blocker,Frame,Span} from './overtake.ts'
@@ -60,6 +61,9 @@ export class Traffic {
   resolveWalkSurface(track:Track):boolean{return resolveWalkSurface.call(this,track)}
   *allTracks(){for(const list of this.exits.values())yield* list}
   actors:Actor[]=[]
+  /** IDOK-1162: street cars driven by lib/traffic-core (created on the first street step). */
+  coreCars?:CoreCars
+  private coreGraph?:Graph
   time=0
   crossed=0
   stopped=0
@@ -355,6 +359,7 @@ export class Traffic {
   actorLimit:number
   constructor(graph:Graph,random=simRandom.stream('traffic'),actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
     this.rules=rules
+    this.coreGraph=graph
     this.actorLimit=actorLimit
     this.random=random
     this.surfaceAt=surfaceAt
@@ -916,6 +921,10 @@ export class Traffic {
       }
     }
     const gridded=profile?performance.now():0
+    if(CORE_CARS_ENABLED&&!dutyOnly&&this.coreGraph){
+      this.coreCars??=new CoreCars(this.coreGraph,[...this.exits.values()].flat(),this.sampleGround)
+      this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible)
+    }
     this.advanceActors(dt,camera,visible)
     profile?.(spawned-start,gridded-spawned,performance.now()-gridded)
     }finally{
@@ -934,7 +943,7 @@ export class Traffic {
   private advanceActors(dt:number,camera:Position,visible?:(point:Position)=>boolean){
     const decay=Math.exp(-dt*1.2)
     const hl=this.dutyConfig.hiddenLifecycle
-    for(let i=0;i<this.actors.length;i++)this.advanceActor(this.actors[i],dt,decay,camera,visible)
+    for(let i=0;i<this.actors.length;i++)if(!this.coreCars?.drives(this.actors[i]))this.advanceActor(this.actors[i],dt,decay,camera,visible)
     if(this.time>=this.checkWaitsAt){
       this.checkWaitsAt=this.time+1
       const visited=this.waitVisited;visited.clear()
