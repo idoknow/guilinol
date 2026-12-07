@@ -4,7 +4,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {bakedFix} from './baked-fixes'
 import {bindStreetSurface} from './streets'
 import {carvePaving,fan,type Point} from './tunnels'
-import {gradedFaces,isYangqiaoTile,outsideOutline,vertex,yangqiaoDeckFaces,yangqiaoOutline} from './yangqiao-grade'
+import {gradedFaces,isYangqiaoTile,outsideOutline,vertex,yangqiaoDeckFaces,yangqiaoDeckLevel,yangqiaoOutline,yangqiaoPaintOutline} from './yangqiao-grade'
 export {approachDecor,openYangqiaoChannel} from './yangqiao-grade'
 
 const mix=(start:number,end:number,fraction:number)=>start+(end-start)*fraction
@@ -65,7 +65,9 @@ export function yangqiaoStreets(tile:{x:number,z:number},streets:StreetSoups,gro
   const inlay=tile.x===-1280?southInlay(tile,streets.road,ground):null
   streets.sidewalk=Float32Array.from(outsideOutline(streets.sidewalk,planes));streets.road=Float32Array.from(outsideOutline(streets.road,planes))
   gradedFaces(tile,(piece,_row,band)=>{if(band==='walk')fan(piece,walkPaving)})
-  if(streets.surface)streets.surface=carvePaving(streets.surface,[planes])
+  // Lane paint inside the outline was laid on the old deck: cut it with the rest and lay it again on the graded deck.
+  const paint={planes:yangqiaoPaintOutline(tile,inlay?1:0),height:yangqiaoDeckLevel(tile)}
+  if(streets.surface)streets.surface=carvePaving(streets.surface,[planes],[paint])
   if(walkPaving.length){
     const paving=new BufferGeometry()
     paving.setAttribute('position',new Float32BufferAttribute(walkPaving,3));bindStreetSurface(paving,'sidewalk')

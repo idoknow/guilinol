@@ -29,6 +29,30 @@ export function yangqiaoOutline(tile:TileOrigin):Plane[]{
   const ring=[vertex(tile,0,0),vertex(tile,0,lastCol),vertex(tile,lastRow,lastCol),vertex(tile,lastRow,0)]
   return ring.map((start,index)=>{const end=ring[(index+1)%4];return point=>(point[0]-start[0])*(end[2]-start[2])-(point[2]-start[2])*(end[0]-start[0])})
 }
+/** The outline from station row `first` on: lane paint is re-laid inside it (the south inlay owns row 0 on the western tile). */
+export function yangqiaoPaintOutline(tile:TileOrigin,first:number):Plane[]{
+  const lastCol=profile.lateral.length-1,lastRow=profile.stations.length-1
+  const ring=[vertex(tile,first,0),vertex(tile,first,lastCol),vertex(tile,lastRow,lastCol),vertex(tile,lastRow,0)]
+  return ring.map((start,index)=>{const end=ring[(index+1)%4];return point=>(point[0]-start[0])*(end[2]-start[2])-(point[2]-start[2])*(end[0]-start[0])})
+}
+/** Height of the graded deck under a tile-local point (the same triangles as gradedFaces). */
+export function yangqiaoDeckLevel(tile:TileOrigin):(point:Point)=>number{
+  const triangles:number[]=[]
+  gradedFaces(tile,piece=>fan(piece,triangles))
+  return ([x,y,z])=>{
+    let best=y,bestGap=Infinity
+    for(let at=0;at<triangles.length;at+=9){
+      const [ax,ay,az,bx,by,bz,cx,cy,cz]=triangles.slice(at,at+9)
+      const det=(bx-ax)*(cz-az)-(bz-az)*(cx-ax)
+      if(Math.abs(det)<1e-9)continue
+      const u=((x-ax)*(cz-az)-(z-az)*(cx-ax))/det,v=((bx-ax)*(z-az)-(bz-az)*(x-ax))/det
+      const gap=Math.max(0,-u,-v,u+v-1)
+      if(gap<bestGap){bestGap=gap;best=ay+u*(by-ay)+v*(cy-ay)}
+      if(gap===0)break
+    }
+    return best
+  }
+}
 /** Triangle soup outside the bridge outline (`out` gets the pieces); `each(source, first, end)` sees every source triangle's pieces. */
 export function outsideOutline(raw:Float32Array,planes:Plane[],each?:(source:number,first:number,end:number)=>void){
   const out:number[]=[]
