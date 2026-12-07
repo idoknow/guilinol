@@ -92,6 +92,6 @@ test('a bus passes the vehicle the player sits in, and the player is not pushed 
   const r=drive(straight(),50,[own],{surfaceAt:street(-8),speed:0})
   assert.ok(r.travelled>100&&r.worst<=.03,`moved ${r.travelled.toFixed(1)} m, overlap ${r.worst.toFixed(2)} m`)
   const point={x:own.x,y:0,z:own.z}
-  assert.equal(resolveContact(point,0,Math.PI/2,.86,2.12,(x,z,visit)=>visit(own)),false)
+  assert.equal(resolveContact(point,0,Math.PI/2,.86,2.12,(_x,_z,visit)=>visit(own)),false)
   assert.deepEqual([point.x,point.z],[own.x,own.z])
 })
