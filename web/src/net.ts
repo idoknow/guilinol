@@ -1,3 +1,4 @@
+import {createDutyConnection} from './traffic-duty/slot'
 import {config as combatConfig,type CombatPacket} from './combat/net'
 import type {AnimationClip,Scene,Camera} from 'three'
 import type {Avatar} from '../../lib/avatar'
@@ -130,6 +131,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   function update(next:State,count=0,halted=false){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online,joining:!!account&&arrival==='restore'&&!released,halted})}
   /** 发出去了返回 true；连接不在（静默续连中、刚断开）返回 false，调用方据此立即提示而不是空等。 */
   function send(packet:object){if(socket?.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify(packet));return true}
+  const dutySlot=createDutyConnection(send,()=>welcomed && socket?.readyState===WebSocket.OPEN)
   function replacePlayers(msg:{players:Parameters<typeof peers.add>[0][];online:number}){
     peers.clear();for(const player of msg.players)peers.add(player)
     attempt=0;update('online',msg.online)}
@@ -214,6 +216,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         badFrames=0
         const msg=parsed.msg as any
         switch(msg.t){
+          case 'duty_state':dutySlot.receive(msg);break
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
           // 捞人申请的结果：只认与在途请求序号匹配的应答，迟到的旧应答直接丢弃
           case 'rescue_ack':if(msg.seq===rescueReplySeq)rescueReply?.(msg as RescueReply);break
@@ -256,6 +259,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
               // 声明了 creator 落点（或声明还没来得及发出）：按服务端结果确认 / 回落
               if(claim||(arrival==='restore'&&pendingCreatorClaim()))settleCreatorClaim(accepted)
               welcomed=true;arrival='resume';setParkingUid(myUid);lastParkingPacket=undefined;nextParkingAt=0
+              send({t:'duty',op:'status'})
               // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
               if(!msg.me?.resumed)clearRide()
               // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
@@ -331,6 +335,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         }
       }
       ws.onclose=event=>{if(version!==generation)return;socket=undefined;rtTraffic.disconnect()
+        dutySlot.interrupted()
         // 续连快连路径：先别清场景。welcome 会整体替换 peers，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
         const quietClose=event.code===1006||event.code===1005||event.code===1011
@@ -348,7 +353,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         else retry()}
     }catch{if(version===generation)retry()}
   }
-  function stop(){closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
+  function stop(){dutySlot.disconnect();closeChannel();clearRide('left');generation++;clearTimeout(timer);travelReply?.({ok:false});socket?.close(1000,'stop');socket=undefined;peers.clear();update('offline')}
   function avatarChanged(){if(state==='online')send({t:'avatar',avatar:getAvatar()})}
   let welcomed=false
   function syncMobility(pose:Pose){
@@ -385,6 +390,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   // 切后台/关页面时干净收尾：手机浏览器经常直接冻结 WebSocket，主动关掉能立刻把服务端名额还回去，
   // 不用等心跳超时——这也是「同一账号第二次连不上」的常见来源。
   const pageHide=()=>{
+    dutySlot.disconnect()
     arrival='restore'
     bindChat()
     clearTimeout(timer);generation++
@@ -415,7 +421,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   })
   rescueRequester=requestRescue
   return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,requestRescue,
-    me:()=>({id:myId,uid:myUid,name:myName}),
+    dutySlot,me:()=>({id:myId,uid:myUid,name:myName}),
     dispose(){setParkingUid(0);disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
       bindRide();bindTravel();travelReply?.({ok:false});rescueReply?.({ok:false,error:'offline'})
       rescueRequester=null

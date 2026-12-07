@@ -17,6 +17,7 @@ import {
 import {createDutyTraffic} from '../traffic/duty-traffic'
 import {playerCommands} from '../walk/commands'
 import {isModalOrOverlayOpen} from '../walk/input-guard'
+import {mpEnabled} from '../ui/mp-pref'
 import {isDown as isKnockdownDown} from '../walk/knockdown'
 import type {BootLive, ShowToast, WalkTo} from './live'
 
@@ -65,6 +66,11 @@ export function mountDutyWiring(ctx: {
   const walkerFootPos = () => (live.walker?.active ? (live.walker.footPosition ?? live.walker.position) : null)
   const dutyEntryShortcut = shouldEnableDutyEntryShortcut({search: location.search})
   live.trafficDuty = createTrafficDuty({
+    // IDOK-949: 联机时辅警岗位由 RT 仲裁（同时只一人、账号冷却 30 分钟）；单机不占岗。
+    requestSlot: lost =>
+      mpEnabled() ? (live.walker?.net?.dutySlot.claim(lost) ?? Promise.resolve('联机尚未就绪')) : undefined,
+    releaseSlot: () => live.walker?.net?.dutySlot.leave(),
+    cooldownSec: () => live.walker?.net?.dutySlot.remaining() ?? 0,
     getPlayerPos: walkerFootPos,
     getPlayerYaw: () => live.walker?.yaw ?? 0,
     getPlayerObject: () => live.walker?.figure ?? null,
