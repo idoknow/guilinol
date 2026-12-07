@@ -1,5 +1,5 @@
 import {EBIKE_AXLES} from './two-wheel-ground'
-import {accessories,cowlLamp,steeringZ} from './ebike-mounts'
+import {accessories,cowlLamp,STOCK_SCREENS,steeringZ,stockWindscreen} from './ebike-mounts'
 import * as T from 'three'
 import {CAR_SCALE} from '../drive/scale'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
@@ -112,10 +112,11 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
       const color=isSharedBike?EBIKE_SHARED_COLOR:vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4]
       // A top box or tail wing replaces the scooter's U grab rail; shared bikes get their own identifiers.
       const grabRail=!vis||!((vis.topbox&&vis.topbox!=='none')||vis.tailWing)
-      parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId}))
+      parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId,stockScreen:false}))
       if(wantKickstand)parts.push(asVehiclePart(buildKickstandGeometry(true),VEHICLE_MAT.METAL,0x3a4046))
       // Windscreens (alpha < 1) go to a separate translucent child mesh; everything else merges into the body.
       if(vis)accessories(vis,color,(joint,geom,tint,alpha)=>(alpha<1?glass:parts).push(finishPart(geom,tint,accessoryClass(joint,tint,[vis.angelEyeColor??0x6ce8ff]))),bodyStyle,modelId)
+      else if(!options?.distant){const ws=stockWindscreen(modelId);if(ws)glass.push(finishPart(ws,0xd4eef8,VEHICLE_MAT.GLASS))}
     }else if(effectiveKind==='bicycle'){
       // Guilin muted city palette (sage, terracotta, linen ivory, karst slate) — no commercial bike-share brand colors or logos.
       const frameColor=[0x5b8a72,0xc96f53,0xd8cfc0,0x5c6e7e][paint%4]
@@ -207,7 +208,7 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
   const screen=glassCache.get(key)
   if(screen){
     // Translucent windscreen: +1 draw call only on bikes that carry one.
-    const glassMesh=new T.Mesh(screen,windscreenMaterial(vis?.windshield==='clear'))
+    const glassMesh=new T.Mesh(screen,windscreenMaterial(vis?.windshield!=='tinted'))
     glassMesh.name='bike-windscreen';glassMesh.renderOrder=2
     mesh.add(glassMesh)
   }
@@ -575,7 +576,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   const headCluster = createLampClusterMaterial()
   const tailCluster = createLampClusterMaterial()
   const chassisModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .5, metalness: .3}))
-  const frontModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .35, metalness: .25, forceSinglePass: true}))
+  const frontModMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: false, roughness: .12, metalness: .15, forceSinglePass: true}))
   const underglowModMat = trackM(new T.MeshBasicMaterial({vertexColors: true, transparent: true, depthWrite: false, side: T.FrontSide, forceSinglePass: true}))
   const sharedPartMat = trackM(new T.MeshStandardMaterial({vertexColors: true, flatShading: true, roughness: .65, metalness: .08}))
 
@@ -604,7 +605,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   let bakedShared = initialType === 'shared', bakedRail = true
   let styleGeoms: T.BufferGeometry[] = []
   function bakedGeom(joint: 0 | 1 | 2 | 3, y: number, z: number, painted?: boolean) {
-    const geometry = buildTwoWheelGeometry(currentStyle, {paint: 0xffffff, joint, painted, shared: bakedShared, grabRail: bakedRail, modelId: currentModelId}).translate(0, -y, -z)
+    const geometry = buildTwoWheelGeometry(currentStyle, {paint: 0xffffff, joint, painted, shared: bakedShared, grabRail: bakedRail, modelId: currentModelId, stockScreen: false}).translate(0, -y, -z)
     styleGeoms.push(geometry)
     return geometry
   }
@@ -736,7 +737,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       chassisModMesh.visible = false
     }
 
-    const hasWindshield=cfg.windshield==='clear'||cfg.windshield==='tinted'
+    const hasWindshield=cfg.windshield==='clear'||cfg.windshield==='tinted'||!!(currentModelId&&STOCK_SCREENS[currentModelId])
     frontModGeom?.dispose()
     if (frontParts.length > 0) {
       frontModGeom = mergeRgbaParts(frontParts)

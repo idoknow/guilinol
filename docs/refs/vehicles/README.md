@@ -1,61 +1,47 @@
-# 桂林街头三类核心道路载具实拍参考（IDOK-1042）
+# 桂林街头载具实拍参考与调研记录（IDOK-1042）
 
 > 状态：记录
-> 负责范围：桂林街头汽车（出租车 / 家用三厢轿车 / 紧凑 SUV / 五菱宏光系 MPV）、国标电动自行车、宽体踏板电摩的造型比例、材质层次与牌照灯光实拍调研
-> 代码入口：`web/src/look/vehicle-material.ts`、`web/src/walk/car-models.ts`、`web/src/walk/two-wheel-models.ts`、`web/src/walk/vehicle-model.ts`、`web/src/traffic/models.ts`
+> 负责范围：33 款中国/桂林街头常见汽车（轿车/轿跑/微电/SUV/硬派越野/MPV/皮卡/微卡/中巴/桂林官方车队）与 12 款广西本土电动车/电摩（国标小电驴、共享电车、平踏通勤、龟王、机甲、极简光环、鹅卵石、鹰嘴巡鹰、鬼火、拉货载重、外卖专车、长途巡航）的轮廓比例、色板与灯光材质调研
+> 代码入口：`web/src/look/vehicle-material.ts`、`web/src/walk/car-catalog.ts`、`web/src/walk/car-shapes.ts`、`web/src/walk/car-models.ts`、`web/src/walk/two-wheel-catalog.ts`、`web/src/walk/scooter-shield.ts`、`web/src/walk/two-wheel-models.ts`、`web/src/walk/vehicle-model.ts`、`web/src/traffic/models.ts`
 > 最后核对：2026-12-07
 
-以下公开 Wikimedia Commons 页面仅作为造型轮廓比例、材质层次与桂林本土涂装/牌照位的研究出处记录（各页摄影作者与 CC BY-SA / CC0 许可协议均详见对应 Wikimedia Commons 文件页）。为遵守公开仓第三方图片版权与隐私规范，**仓库不提交第三方实拍二进制原图，文中不保留完整真实车牌号**；游戏内建模严格遵守 `AGENTS.md` 内容规则，**去除所有真实品牌车标、商业广告与共享平台品牌色**。
+以下公开 Wikimedia Commons 页面仅作为车型轮廓比例、轮毂灯语、材质层次与桂林本土涂装/牌照位的研究出处记录（各页摄影作者与 CC BY-SA / CC0 许可协议均详见对应 Wikimedia Commons 文件页）。为遵守公开仓第三方图片版权与隐私规范，**仓库不提交第三方实拍二进制原图，文中不保留完整真实车牌号**；游戏内全部代码、车型 ID、色板与界面严格遵守 `AGENTS.md` 内容规则，**零真实品牌车标、零英文品牌拼写、零商业外卖标识与共享平台品牌色**。
 
-## 1. 实拍参考出处与造型要点
+## 1. 核心实拍参考出处（汽车 + 两轮电摩）
 
-| 编号 | 类别 | 视角与特征 | Wikimedia Commons 出处（作者与 CC 许可见文件页） |
+| 编号 | 类别 | 视角与特征要点 | Wikimedia Commons 出处 |
 |---|---|---|---|
-| 01 | 桂林新能源出租车 | 右前 45°，宝蓝上身 + 金属银灰下裙、白壳梯形顶灯（翠绿空车）、8 位新能源绿牌位 | https://commons.wikimedia.org/wiki/File:(CHN-Guangxi)_Anda_Taxi_Weltmeister_E5_%E6%A1%82CD39561_2024-11-27.jpg |
-| 02 | 桂林燃油出租车 | 右前 45°，通体枣红金属漆、白壳顶灯（朱红有客）、7 位深蓝牌位 | https://commons.wikimedia.org/wiki/File:(CHN-Guangxi)_Fenghua_Taxi_Changan-Suzuki_Alivio_%E6%A1%82CT2802_2024-11-25.jpg |
-| 03 | 家用三厢轿车（传统） | 左前 45°，珍珠白标准三厢比例、平直腰线、横向镀铬格栅、蓝牌位 | https://commons.wikimedia.org/wiki/File:2018_SAIC-Volkswagen_Lavida_(front).jpg |
-| 04 | 家用三厢轿车（现代） | 左前 45°，钛灰大嘴格栅、细长箭羽 LED 前灯、新能源绿牌位 | https://commons.wikimedia.org/wiki/File:BYD_Qin_Plus_006.jpg |
-| 05 | 家用三厢轿车（后视） | 左后 45°，溜背 C 柱、贯穿式深红尾灯带、后杠牌照凹槽 | https://commons.wikimedia.org/wiki/File:BYD_Qin_Plus_007.jpg |
-| 06 | 紧凑 SUV（燃油格栅） | 左前 45°，高厚车头、大嘴格栅、双色五辐大轮毂、黑塑料轮眉 | https://commons.wikimedia.org/wiki/File:BYD_Song_Plus_001.jpg |
-| 07 | 紧凑 SUV（后视） | 右后 45°，高离地姿态、全周哑光黑塑料护板、鲨鱼鳍、尾翼与贯穿尾灯 | https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_BYD_Song_Plus_%D0%BD%D0%B0_%D0%A8%D0%B5%D0%B2%D1%87%D0%B5%D0%BD%D0%BA%D0%BE.jpg |
-| 08 | 紧凑 SUV（新能源前脸） | 左前 45°，浅银金属漆、封闭低风阻前脸与黑色轮拱护板 | https://commons.wikimedia.org/wiki/File:%D0%91%D1%83%D1%85%D0%B0%D1%80%D0%B0,_BYD_Song_Plus_%D0%BD%D0%B0_%D0%A0%D1%83%D1%88%D0%BD%D0%BE%D0%B8-%D0%9D%D0%B0%D0%BC%D0%B0%D0%B7%D0%B3%D0%BE%D1%85%D0%B5.jpg |
-| 09 | 五菱宏光系微面 / MPV | 左前 45°，短陡前鼻、窄体高重心方正厢体、车顶双纵轨、大面积黑色雾灯框 | https://commons.wikimedia.org/wiki/File:2018_Wuling_Hongguang_S_(front).jpg |
-| 10 | 五菱宏光系 MPV（后视） | 左后 45°，近垂直方正尾门、标志性左右大号竖置红白尾灯、高位刹车灯 | https://commons.wikimedia.org/wiki/File:2018_Wuling_Hongguang_S_(rear).jpg |
-| 11 | 国标电动自行车 | 右前 45°，纤细外露管架、独立突出圆头灯、细前叉/细胎、裸管车把、短单人坐垫 | https://commons.wikimedia.org/wiki/File:Niu_UQi_Sport_Electric_Scooter.jpg |
-| 12 | 国标电动自行车（侧视） | 正侧偏右后，清晰脚踏曲柄与链条、前置黑网车筐、低跨窄平踏板、细轮圆挡泥板 | https://commons.wikimedia.org/wiki/File:20211229_Didi_shared_electric_bicycles_in_Sui_County.jpg |
-| 13 | 宽体踏板电摩（侧视） | 正侧，全包围宽厚壳体、宽大平踏板（无脚踏）、双人宽厚长坐垫、12 寸宽胖胎、合金后平叉 | https://commons.wikimedia.org/wiki/File:Yadea_G5_2023-09-24.jpg |
-| 14 | 宽体踏板电摩（前视） | 左前 30°，宽厚盾形前护板、内嵌扁宽犀利 LED 大灯与日行灯带、悬浮大矩形仪表、粗前叉 | https://commons.wikimedia.org/wiki/File:Yadea_G5_front_2023-09-24.jpg |
-| 15 | 宽体踏板电摩（后视） | 左后 45°，肥厚大座桶尾壳、宽铝合金 U 型后扶手、翼型 LED 尾灯、后挡泥板摩托车牌架 | https://commons.wikimedia.org/wiki/File:Yadea_G5_rear_2023-09-24.jpg |
+| 01 | 桂林新能源出租车 | 宝蓝上身 + 银灰下裙、白壳梯形顶灯（翠绿空车）、8 位新能源绿牌 | https://commons.wikimedia.org/wiki/File:(CHN-Guangxi)_Anda_Taxi_Weltmeister_E5_%E6%A1%82CD39561_2024-11-27.jpg |
+| 02 | 桂林燃油出租车 | 通体枣红金属漆、白壳顶灯（朱红有客）、7 位深蓝牌 | https://commons.wikimedia.org/wiki/File:(CHN-Guangxi)_Fenghua_Taxi_Changan-Suzuki_Alivio_%E6%A1%82CT2802_2024-11-25.jpg |
+| 03 | 标准家用三厢轿车 | 珍珠白标准三厢比例、平直腰线、横向镀铬格栅 | https://commons.wikimedia.org/wiki/File:2018_SAIC-Volkswagen_Lavida_(front).jpg |
+| 04 | 现代运动三厢轿车（前） | 钛灰低趴前脸、细长箭羽 LED 前灯、新能源绿牌位 | https://commons.wikimedia.org/wiki/File:BYD_Qin_Plus_006.jpg |
+| 05 | 现代运动三厢轿车（后） | 溜背 C 柱、贯穿式深红尾灯带、后杠牌照凹槽 | https://commons.wikimedia.org/wiki/File:BYD_Qin_Plus_007.jpg |
+| 06 | 紧凑 SUV（前） | 高厚车头、大嘴格栅、双色五辐轮毂、黑塑料轮眉 | https://commons.wikimedia.org/wiki/File:BYD_Song_Plus_001.jpg |
+| 07 | 紧凑 SUV（后） | 全周哑光黑护板、鲨鱼鳍、尾翼与贯穿尾灯 | https://commons.wikimedia.org/wiki/File:%D0%90%D0%BB%D0%BC%D0%B0%D1%82%D1%8B,_BYD_Song_Plus_%D0%BD%D0%B0_%D0%A8%D0%B5%D0%B2%D1%87%D0%B5%D0%BD%D0%BA%D0%BE.jpg |
+| 08 | 新能源低风阻 SUV | 浅银金属漆、封闭低风阻前脸与低风阻轮毂 | https://commons.wikimedia.org/wiki/File:%D0%91%D1%83%D1%85%D0%B0%D1%80%D0%B0,_BYD_Song_Plus_%D0%BD%D0%B0_%D0%A0%D1%83%D1%88%D0%BD%D0%BE%D0%B8-%D0%9D%D0%B0%D0%BC%D0%B0%D0%B7%D0%B3%D0%BE%D1%85%D0%B5.jpg |
+| 09 | 国民微面 / MPV（前） | 短陡前鼻、窄体方正厢体、车顶双纵轨 | https://commons.wikimedia.org/wiki/File:2018_Wuling_Hongguang_S_(front).jpg |
+| 10 | 国民微面 / MPV（后） | 近垂直方正尾门、大号竖置红白尾灯、高位刹车灯 | https://commons.wikimedia.org/wiki/File:2018_Wuling_Hongguang_S_(rear).jpg |
+| 11 | 广西城市方盒微电 | 短轴高顶双门方盒、大圆角灯槽与紧凑轮拱（2.9–3.0 m） | https://commons.wikimedia.org/wiki/File:Wuling_Hongguang_Mini_EV_001.jpg |
+| 12 | 商务旗舰 MPV | 大尺寸直瀑前格栅、平直悬浮顶与水平贯穿尾灯 | https://commons.wikimedia.org/wiki/File:Buick_GL8_Avenir_001.jpg |
+| 13 | 硬派越野 SUV | 方正机盖、外露前后管式护杠、圆灯横杠格栅、外挂全尺寸备胎与车顶框 | https://commons.wikimedia.org/wiki/File:Tank_300_002.jpg |
+| 14 | 大型双排皮卡 | 独立凹槽货斗、龙门架、侧踏板与高离地越野胎 | https://commons.wikimedia.org/wiki/File:Great_Wall_Pao_001.jpg |
+| 15 | 景区中巴客车 | 平头高顶大侧窗、右侧折叠乘客门、车顶白壳空调、双臂长后视镜 | https://commons.wikimedia.org/wiki/File:Toyota_Coaster_in_China.jpg |
+| 16 | 国标电动自行车 | 纤细低跨管架、独立复古圆灯、细胎、裸管车把、曲柄脚踏 | https://commons.wikimedia.org/wiki/File:Niu_UQi_Sport_Electric_Scooter.jpg |
+| 17 | 共享国标电动自行车 | 粗主梁内置电池、圆管防盗车筐、扫码盒与尾座锁（游戏内锁定石板青 `0x5e7680`） | https://commons.wikimedia.org/wiki/File:20211229_Didi_shared_electric_bicycles_in_Sui_County.jpg |
+| 18 | 广西宽体踏板电摩（侧） | 全包围宽厚壳体、低平踏板（无脚踏）、双人长坐垫、宽胖胎、铸铝平叉 | https://commons.wikimedia.org/wiki/File:Yadea_G5_2023-09-24.jpg |
+| 19 | 广西宽体踏板电摩（前） | 宽厚盾形前护板（12–16 cm 闭合颊壁）、内嵌扁宽 LED 大灯与日行灯带 | https://commons.wikimedia.org/wiki/File:Yadea_G5_front_2023-09-24.jpg |
+| 20 | 广西宽体踏板电摩（后） | 肥厚大座桶尾壳、U 型扶手、内嵌 LED 尾灯与 `桂C` 摩托车牌架 | https://commons.wikimedia.org/wiki/File:Yadea_G5_rear_2023-09-24.jpg |
 
-## 2. 汽车 4 车型比例与造型参数（实车单位 m；运行时统一乘 `CAR_SCALE = 0.85`）
+## 2. 广西街头两轮车（“电摩”）深度分类映射（12 款原创架构）
 
-| 参数 | 桂林出租车 | 家用三厢轿车 | 紧凑型 SUV | 五菱宏光系 MPV |
-|---|---|---|---|---|
-| 长 × 宽 × 高 | `4.65 × 1.80 × 1.50`（含顶灯 `1.66`） | `4.70 × 1.82 × 1.48` | `4.72 × 1.88 × 1.68` | `4.42 × 1.68 × 1.77` |
-| 轴距 | `2.70` | `2.72` | `2.76` | `2.72` |
-| 轮径 × 胎宽（轮毂径） | `0.64 × 0.21`（`0.42`） | `0.65 × 0.215`（`0.43`） | `0.72 × 0.235`（`0.48`） | `0.61 × 0.185`（`0.37`） |
-| 离地间隙 | `0.15` | `0.145` | `0.19` | `0.175` |
-| 车头/座舱/车尾占比 | `26% / 49% / 25%` | `28% / 48% / 24%` | `26% / 66% / 8%` | `18% / 78% / 4%` |
-| 特色识别件 | 蓝银双色或枣红金属漆、白壳梯形顶灯（绿空车/红有客） | 溜背 C 柱、横幅镀铬格栅、贯穿红尾灯 | 全周哑光黑轮眉与护板、行李架、鲨鱼鳍、大轮毂 | 短鼻高方盒、三排大窗、车顶双纵轨、左右竖置红白尾灯 |
-| 桂 C 牌照 | 新能源 8 位渐变绿牌（`0.48×0.14`）或 7 位蓝牌（`0.44×0.14`） | 蓝牌 / 绿牌混配 | 蓝牌 / 绿牌混配 | 以蓝牌为主 |
+广西（桂林/南宁/柳州）街头口语称“电动车”，主力实为宽体电摩与轻摩：
+1. **国标轻便系（2 款）**：`ebike_std`（经典低跨细管+脚踏曲柄+铁丝筐）、`ebike_shared`（石板青 `0x5e7680` 粗主梁+防盗筐+双扫码盒）。
+2. **复古圆润系（2 款）**：`emoto_guiwang`（大圆灯+全周镀铬防撞护杠+双人厚沙发坐垫的经典“龟王”）、`emoto_pebble`（宽圆角胶囊灯+暖奶油前饰框与流线色带+隐藏式尾把的都市萌系踏板）。
+3. **机甲/极简科技系（2 款）**：`emoto_mecha`（折面双层贴壳装甲+悬浮分段尾灯+切面方把壳）、`emoto_halo`（超大圆环光圈大灯+粗黑护杠+双 `[ ]` 尾灯）。
+4. **运动街车系（2 款）**：`emoto_xunying`（尖锐俯冲鹰嘴+羊角扶手+红簧气瓶减震的经典“巡鹰”）、`emoto_guihuo`（上翘尖鸭尾+阶梯坐垫+短尾牌架+红圈轮与金簧减震的经典“鬼火”）。
+5. **民生营运与长途系（4 款）**：`emoto_commuter`（平踏飞翼灯实用主力）、`emoto_cargo`（加长平踏载货板+前粗防撞杠+带侧翼重型钢网尾架的菜市/批发拉货王）、`emoto_delivery`（双斜撑方管托架+纯色无标保温箱+前挡手机架的外卖专车）、`emoto_cruiser`（宽体三连矩阵灯+实心中高风挡+带托架一体尾箱的长途巡航电摩）。
 
-## 3. 国标电动自行车 vs 宽体踏板电摩：7 项一眼可辨硬差异
+## 3. 33 款汽车 × 10 色黑白灰银主导策略
 
-| 维度 | 国标电动自行车（`ebike`） | 宽体踏板电摩（`emoto`） |
-|---|---|---|
-| 车身宽度 | 纤巧瘦长（车体宽 `~0.33 m`） | 宽厚饱满（车体宽 `~0.48–0.50 m`，宽 +50%） |
-| 轮胎与轮毂 | 细胎（胎宽 `~0.068 m`）+ 细轮圈细辐条 | 宽胖胎（胎宽 `~0.108–0.114 m`，宽 +60%）+ 粗黑多辐合金轮毂 + 碟刹盘 |
-| 前脸与车架 | 窄前围 + 外露轻管车架与细前叉 | 宽厚一体盾形前护板（宽 `0.46 m`）+ 哑光黑内盾护膝板 + 粗前叉防尘套 |
-| 前灯与仪表 | 独立突出圆润/复古前灯 + 裸管车把 + 小巧液晶仪表 | 前护板内嵌扁宽犀利双透镜 LED 大灯 + 日行灯带 + 包裹把壳与悬浮矩形大屏 |
-| 脚踏系统 | 窄平小踏板 + **清晰可见的曲柄脚踏与链条** | 宽大防滑踏板平台（无脚踏链条）+ 后座折叠金属脚蹬 |
-| 坐垫与尾部 | 短单人坐垫（`0.38 m`）+ 窄电池盒 + 前置黑网车筐（或迷你后箱） | 宽厚双人长坐垫（`0.68 m`）+ 肥厚大座桶宽尾壳 + 铝合金 U 型后扶手（或宽大尾箱） |
-| 尾灯与牌照 | 细小圆/条红尾灯 + 后挡泥板小绿/小蓝牌（`0.16×0.11`） | 贯穿/翼型 LED 尾灯 + 厚大挡泥板摩托车大蓝/黄牌（`0.22×0.14`） |
-
-## 4. 材质分层色板（无真实商业商标 / 共享车死守原创石板青 `0x5e7680`）
-
-- **车漆清漆**：珍珠白 `#E8E9E6`、金属银 `#BDC0C4`、钛灰 `#5C6065`、曜石黑 `#1D2024`、深海蓝 `#24436E`、枣红 `#8E292B`；桂林出租车新能源宝蓝 `#1F5DB8` + 银裙 `#C2C7CC`、燃油枣红 `#9B2C2E`。清漆层低粗糙度（`~0.24`）+ 解析天空/太阳 Fresnel 环境反射。
-- **国标车 / 共享车漆**：原创奶白 `#EAE6DC`、雾霾蓝 `#6E95B8`、橄榄绿 `#7E8F4E`、砖红 `#B83B3A`、石墨灰 `#383C40`；共享电车严守 `0x5e7680`（严禁商业薄荷绿）。
-- **宽体电摩漆**：液态银 `#BCC0C4`、枪灰 `#43484E`、瓷白 `#E4E6E8`、深曜黑 `#22252A`、藏青 `#263B59`（高金属感烤漆）。
-- **车窗玻璃**：前挡 `#1E2A32`、侧/后隐私窗 `#12171D`，极低粗糙度（`~0.06`）强天空倒影 + 斜向高光扫带。
-- **非漆面**：哑光黑塑料 `#26292E`（`r~0.76`）、皮质坐垫 `#222428`（`r~0.58`）、橡胶轮胎 `#1D1F22`（`r~0.90`）、轮拱深度内衬 `#141517`、亮银合金/镀铬 `#CDD2D8`（`m~0.88, r~0.20`）。
-- **昼夜灯光**：现代 LED 前灯 `5800K` `#EBF4FF`、卤素暖灯 `4000K` `#FFE8BA`、尾灯示宽宝石红 `#D91E24`、刹车灯芯 `#FF2A1F`、转向灯琥珀 `#FF8C1A`、出租车顶灯翠绿 `#1CE068` / 朱红 `#F03224`。
+- **色彩分布贴合真实中国/桂林街道**：普通民用与行政车型 7 个中性色（极地珍珠白、暖瓷象牙白、曜石黑、午夜黛墨灰、液态金属银、水泥中灰、深钛金灰/摩卡枪灰）权重合计 **74–76%**，个性微电/跑车 **72%**，商用/货车/中巴 **78%**，其余 3 槽为克制高级的车型专属金属/莫兰迪色。
+- **反撞色与分层材质**：7 个中性色拉足明度与冷暖阶梯，10 辆同款并排肉眼零撞色；深色漆面抑制俯视天光泛白保持钢琴烤漆感，竖直侧窗抑制水平乳白带保持通透暗墨绿蓝，白天未刹车尾灯克制暗红、夜间自然亮起并投射无光源地面光池。

@@ -46,6 +46,18 @@ export function screenPoint(s: Screen, x: number, v: number): V3 {
   return [x, s.yb + 0.35 * x * x + dy, s.zb + sag + dz]
 }
 
+/** Built-in windscreens for models that ship with one (rendered transparently in walk/ride, opaque fallback in traffic). */
+export const STOCK_SCREENS: Partial<Record<TwoWheelModelId, Screen>> = {
+  emoto_delivery: {w: 0.32, h: 0.2, yb: 1.168, zb: -0.505, lean: 0.32, radius: 0.5, curl: 0.2},
+  emoto_cruiser: {w: 0.42, h: 0.258, yb: 1.17, zb: -0.51, lean: 0.36, radius: 0.56, curl: 0.22},
+}
+
+/** Returns the curved solid windscreen mesh for a model that ships with one, or null. */
+export function stockWindscreen(modelId?: TwoWheelModelId): T.BufferGeometry | null {
+  const s = modelId ? STOCK_SCREENS[modelId] : undefined
+  return s ? screen(s) : null
+}
+
 /**
  * Solid curved windscreen 4 mm thick (the upper edge narrows into a visor): a 12 × 6 grid on the mid surface, the
  * front and back skins pushed ±2 mm along the local surface normal (never coplanar, no depth fighting) and all
@@ -198,6 +210,8 @@ export function accessories(
       emit('front', new T.TorusGeometry(0.071, 0.006, 6, 24).translate(0, cowlLamp.y, cowlLamp.z - 0.031), glow, 1)
     }
   }
+  const stockScr = emoto && fit.screen ? STOCK_SCREENS[entry.id] : undefined
+  if (stockScr) emit('front', screen(stockScr), 0xd4eef8, 0.34)
   if (cfg.windshield && cfg.windshield !== 'none' && !(emoto && fit.screen)) {
     const clear = cfg.windshield === 'clear'
     const h = clear ? 0.34 : 0.25

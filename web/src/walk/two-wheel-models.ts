@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT as M, type VehicleMatClass} from '../look/vehicle-material'
-import {belt, cowlLamp, type Screen, screen, screenPoint, springGeometry} from './ebike-mounts'
+import {belt, cowlLamp, STOCK_SCREENS, type Screen, screen, screenPoint, springGeometry} from './ebike-mounts'
 import {
   COWL_SECTIONS,
   type CowlKey,
@@ -117,6 +117,8 @@ export interface TwoWheelBuildOptions {
   grabRail?: boolean
   /** One of the twelve catalogue bodies; defaults follow `twoWheelModelFor(style, shared)`. */
   modelId?: TwoWheelModelId
+  /** Include opaque built-in windscreen pane (default true for single-pass traffic; false when walk renders translucent glass). */
+  stockScreen?: boolean
 }
 
 /** Collects parts per joint so the dynamic rig can take them apart again. */
@@ -696,12 +698,12 @@ function shocks(k: JointKit, coil?: readonly [number, number]) {
     // Lower U clevis on the swing arm (the upper eye sits inside the tail shell).
     k.box(0.032, 0.024, 0.026, ...a, C.alloyDark, M.METAL)
     if (!coil) continue
-    // Piggyback gas can: fat body, black alloy end caps, two clamp bands, bridge to the damper.
-    const o = (t: number): V3 => [mix(a, b, t)[0] + s * 0.046, mix(a, b, t)[1], mix(a, b, t)[2] + 0.032]
-    k.tube(0.023, o(0.5), o(0.9), coil[1], M.METAL, 10)
-    for (const t of [0.47, 0.89]) k.tube(0.025, o(t), o(t + 0.04), C.alloyDark, M.METAL, 10)
-    for (const t of [0.62, 0.78]) k.tube(0.0245, o(t), o(t + 0.012), C.black, M.TRIM, 10, true)
-    k.tube(0.006, mix(a, b, 0.86), o(0.86), C.alloyDark, M.METAL, 4, true)
+    // Piggyback gas can: placed beside the lower open coil so wide-skirt sport bodies (xunying, guihuo) show it clearly.
+    const o = (t: number): V3 => [mix(a, b, t)[0] + s * 0.052, mix(a, b, t)[1], mix(a, b, t)[2] + 0.048]
+    k.tube(0.023, o(0.22), o(0.66), coil[1], M.METAL, 10)
+    for (const t of [0.19, 0.65]) k.tube(0.025, o(t), o(t + 0.04), C.alloyDark, M.METAL, 10)
+    for (const t of [0.34, 0.52]) k.tube(0.0245, o(t), o(t + 0.012), C.black, M.TRIM, 10, true)
+    k.tube(0.006, mix(a, b, 0.6), o(0.6), C.alloyDark, M.METAL, 4, true)
   }
 }
 
@@ -954,7 +956,7 @@ interface ScooterSpec {
   readonly tidy?: boolean
   readonly head: (k: JointKit, p: ShieldProfile) => void
   readonly body?: (k: JointKit, p: ShieldProfile, s: ScooterSpec) => void
-  readonly steer?: (k: JointKit) => void
+  readonly steer?: (k: JointKit, stockScreen: boolean) => void
   /** Silhouette marker in the distance stand-in. */
   readonly far?: (k: JointKit) => void
 }
@@ -1235,10 +1237,9 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
       k.box(0.32, 0.024, 0.004, 0, 0.93, 1.051, C.reflect, M.METAL)
       for (const s of [-1, 1]) k.box(0.004, 0.024, 0.26, s * 0.221, 0.93, 0.86, C.reflect, M.METAL)
     },
-    steer: k => {
+    steer: (k, stockScreen) => {
       // Clear half-height wind deflector on two stays; phone cradle with a softly lit screen at the bar centre.
-      const s: Screen = {w: 0.32, h: 0.2, yb: 1.168, zb: -0.505, lean: 0.32, radius: 0.5, curl: 0.2}
-      k.add(screen(s), C.clear, M.GLASS)
+      if (stockScreen) k.add(screen(STOCK_SCREENS.emoto_delivery as Screen), 0xb0cad8, M.PLAIN)
       for (const x of [-1, 1]) k.tube(0.005, [x * 0.1, 1.16, -0.45], [x * 0.12, 1.205, -0.5], C.black, M.TRIM, 4, true)
       k.tube(0.007, [0, 1.17, -0.37], [0, 1.27, -0.37], C.black, M.TRIM, 5)
       k.box(0.092, 0.155, 0.014, 0, 1.33, -0.365, C.black, M.TRIM, -0.4)
@@ -1276,11 +1277,11 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
       k.box(0.3, 0.026, 0.006, 0, 0.84, 1.083, C.tail, M.LAMP)
       cushion(k, 0.26, 0.15, 0.06, [0, 0.9, 0.79], -0.15, C.leather)
     },
-    steer: k => {
+    steer: (k, stockScreen) => {
       // Mid touring screen (top y ≈ 1.40), black rubber edge, two double-L black clamps per side into the cowl.
-      const s: Screen = {w: 0.42, h: 0.258, yb: 1.17, zb: -0.51, lean: 0.36, radius: 0.56, curl: 0.22}
+      const s = STOCK_SCREENS.emoto_cruiser as Screen
       const P = (x: number, v: number) => screenPoint(s, x * (1 - (0.14 * v) / s.h), v)
-      k.add(screen(s), C.clear, M.GLASS)
+      if (stockScreen) k.add(screen(s), 0xb0cad8, M.PLAIN)
       const rim = [0, 1, 2, 3].map(i => P(-s.w / 2, (s.h * i) / 3))
       for (let i = 1; i < 8; i++) rim.push(P(-s.w / 2 + (s.w * i) / 8, s.h))
       k.path(0.0035, [...rim, ...[3, 2, 1, 0].map(i => P(s.w / 2, (s.h * i) / 3))], C.black, M.TRIM, 4)
@@ -1293,19 +1294,19 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     },
     far: k => {
       k.box(0.42, 0.24, 0.28, 0, 0.87, 0.94, 0xffffff, M.PAINT)
-      k.box(0.42, 0.26, 0.012, 0, 1.29, -0.46, C.clear, M.GLASS, 0.45)
+      k.box(0.42, 0.26, 0.012, 0, 1.29, -0.46, 0xb0cad8, M.PLAIN, 0.45)
     },
   },
 }
 
-function scooterSteering(k: JointKit, s: ScooterSpec) {
+function scooterSteering(k: JointKit, s: ScooterSpec, stockScreen: boolean) {
   scooterFork(k, s.fork, s.wheel.hw, s.caliper)
   handlebar(k, s.bar)
   mirrors(k, s.mirror)
   dash(k, s.dash, s.bar)
   grips(k, 0.018)
   k.add(fenderArc(0.255, s.fender[0], 0.018, s.fender[1], s.fender[2], 8), 0xffffff, M.PAINT, 0, AY, FZ)
-  s.steer?.(k)
+  s.steer?.(k, stockScreen)
 }
 
 function scooterBody(k: JointKit, s: ScooterSpec, e: TwoWheelCatalogEntry, grabRail: boolean) {
@@ -1408,7 +1409,7 @@ function farScooter(k: JointKit, s: ScooterSpec, e: TwoWheelCatalogEntry, grabRa
   s.far?.(k)
 }
 
-function buildModel(id: TwoWheelModelId, far: boolean, grabRail: boolean): JointKit {
+function buildModel(id: TwoWheelModelId, far: boolean, grabRail: boolean, stockScreen: boolean): JointKit {
   const k = new JointKit()
   const e = TWO_WHEEL_CATALOG[id]
   const shared = id === 'ebike_shared'
@@ -1424,7 +1425,7 @@ function buildModel(id: TwoWheelModelId, far: boolean, grabRail: boolean): Joint
     else ebikeWheel(k, rear, rear ? RZ : FZ)
     k.seal(rear ? 1 : 0)
   }
-  if (s) scooterSteering(k, s)
+  if (s) scooterSteering(k, s, stockScreen)
   else ebikeSteering(k, shared)
   k.seal(2)
   if (s) scooterBody(k, s, e, grabRail)
@@ -1448,7 +1449,7 @@ function emptyPart() {
  */
 export function buildTwoWheelGeometry(style: TwoWheelStyle, options: TwoWheelBuildOptions): T.BufferGeometry {
   const id = twoWheelModelFor(style, !!options.shared, options.modelId)
-  const k = buildModel(id, !!options.far, options.grabRail ?? true)
+  const k = buildModel(id, !!options.far, options.grabRail ?? true, options.stockScreen ?? true)
   const keep: T.BufferGeometry[] = []
   k.parts.forEach((g, i) => {
     const ok =
@@ -1485,7 +1486,7 @@ export function ebikeBodyStyleFor(paint: number, shared = false, modelId?: strin
 /** Material class helper for ebike-mounts accessories merged into static or traffic meshes. */
 export function accessoryClass(joint: 'front' | 'body' | 'glow', color: number, lampColors: readonly number[]) {
   if (joint === 'glow' || color === 0xfff3d4 || lampColors.includes(color)) return M.LAMP
-  if (color === 0xc2e0ec || color === 0x16202a) return M.GLASS
+  if (color === 0xc2e0ec || color === 0xd4eef8 || color === 0x16202a) return M.GLASS
   if (color === 0xb6bec4 || color === 0xe3b23c) return M.METAL
   return M.TRIM
 }
