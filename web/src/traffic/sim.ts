@@ -1,6 +1,7 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {bakedStopLines} from './junction-data.ts'
 import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
+import {CORE_PEDS_ENABLED,CorePeds} from './core-peds.ts'
 import {RtCars} from './rt-cars.ts'
 import {rtTraffic} from './rt-feed.ts'
 import type {CornerPose} from './corner-path.ts'
@@ -65,6 +66,7 @@ export class Traffic {
   actors:Actor[]=[]
   /** IDOK-1162: street cars driven by lib/traffic-core (created on the first street step). */
   coreCars?:CoreCars
+  corePeds?:CorePeds
   /** IDOK-1164: street cars from rt while online (rt-cars.ts). */
   rtCars?:RtCars
   private coreGraph?:Graph
@@ -933,7 +935,9 @@ export class Traffic {
       this.rtCars??=new RtCars([...this.exits.values()].flat(),this.sampleGround)
       const core=this.coreCars
       this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))
-      this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible)
+      // IDOK-1163: crossing walkers and riders first (they see the cars), then the cars (they see them).
+      if(CORE_PEDS_ENABLED){this.corePeds??=new CorePeds(core.sim.net,this.coreGraph,[...this.exits.values()].flat(),this.sampleGround);this.corePeds.step(dt,this.actors,camera,core.sim.vehicles,visible)}
+      this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible,this.corePeds)
     }
     this.advanceActors(dt,camera,visible)
     profile?.(spawned-start,gridded-spawned,performance.now()-gridded)
@@ -953,7 +957,7 @@ export class Traffic {
   private advanceActors(dt:number,camera:Position,visible?:(point:Position)=>boolean){
     const decay=Math.exp(-dt*1.2)
     const hl=this.dutyConfig.hiddenLifecycle
-    for(let i=0;i<this.actors.length;i++)if(!this.coreCars?.drives(this.actors[i])&&this.actors[i].remote===undefined)this.advanceActor(this.actors[i],dt,decay,camera,visible)
+    for(let i=0;i<this.actors.length;i++)if(!this.coreCars?.drives(this.actors[i])&&!this.corePeds?.drives(this.actors[i])&&this.actors[i].remote===undefined)this.advanceActor(this.actors[i],dt,decay,camera,visible)
     if(this.time>=this.checkWaitsAt){
       this.checkWaitsAt=this.time+1
       const visited=this.waitVisited;visited.clear()

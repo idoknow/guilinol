@@ -35,6 +35,8 @@ function setup(opts = {}) {
       peds.step(DT, {time, vehicles: cars.vehicles})
       const input = peds.vehicleInputs()
       cars.step(DT, {time, peds: input.peds, obstacles: input.obstacles})
+      // Like a host: arrived walkers and riders leave (they keep blocking until removed).
+      for (const a of [...peds.peds, ...peds.bikes]) if (a.done) peds.remove(a)
       const agents = [...peds.peds, ...peds.bikes].filter(a => !a.done)
       for (let i = 0; i < agents.length; i++)
         for (let j = i + 1; j < agents.length; j++) {
