@@ -20,6 +20,7 @@ export const UNIT_TESTS = [
   'web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs',
   'scripts/test-login-ip.mjs',
   'scripts/test-account-security.mjs',
+  'web/src/cards/room.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */

@@ -66,7 +66,10 @@ export function createCorrection(): Correction {
       const turning=turn>0.35
       // 正常推进时目标每帧只走一点点，这时不该重算残差，只让已有的残差衰减。
       // 只有目标「一步跳很远」或「一下转很多」才把它记成新的残差。
-      if((jumpLength>0.5&&jumpLength<=limit)||turning){
+      // 正常推进一帧本来就要走 v*dt：开车、低帧率时这一步会超过 0.5m，
+      // 不能把它当成跳变，否则画面会一直拖在目标后面。
+      const step=0.5+speed*dt*1.5
+      if((jumpLength>step&&jumpLength<=limit)||turning){
         // 在阈值内的跳变：把「渲染位置和目标新位置」的差记成残差
         self.x=render.x-target.x
         self.y=render.y-target.y
@@ -92,4 +95,34 @@ export function createCorrection(): Correction {
     clear(){self.x=self.y=self.z=self.yaw=0;primed=false},
   }
   return self
+}
+
+type Pose4 = {x:number;y:number;z:number;yaw:number}
+
+/**
+ * 每个远程角色一份残差校正 + 上一帧画出来的位姿。
+ *
+ * apply 的 render 参数必须是「当前正在画的位置」：残差 = render - target，
+ * 如果先把 render 覆盖成 target 再传进去，残差恒为 0，校正就成了空操作。
+ * 这里自己保存上一帧的输出作为 render，不读场景节点——座位、载具会在同一帧
+ * 里把节点挪到别处，那不是平滑层画的位置。
+ */
+export function createCorrectionSet() {
+  const items = new Map<string,{correction:Correction;render:Pose4}>()
+  return {
+    /** 算出这一帧该画的位置，写进 out。 */
+    apply(id:string,dt:number,target:Pose4&{v?:number},out:Pose4){
+      let item = items.get(id)
+      if(!item){
+        item={correction:createCorrection(),render:{x:target.x,y:target.y,z:target.z,yaw:target.yaw}}
+        items.set(id,item)
+      }
+      item.correction.apply(dt,target,item.render)
+      out.x=item.render.x;out.y=item.render.y;out.z=item.render.z;out.yaw=item.render.yaw
+    },
+    /** 传送、离开视野、离场：丢掉这个人的残差，下一帧从新位置起步。 */
+    delete(id:string){items.delete(id)},
+    clear(){items.clear()},
+    magnitude(id:string){return items.get(id)?.correction.magnitude() ?? 0},
+  }
 }

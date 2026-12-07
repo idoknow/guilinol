@@ -7,6 +7,8 @@ import type {CardGameId} from './save-block'
 import type {CardView, GameState} from './types'
 import {packState, unpackState} from './codec'
 import {parseCardsPacket, type CardsPacket, type CardsRoomSeat} from './net-types'
+import {doudizhuTitle} from './rules/doudizhu'
+import {zipaiTitle} from './rules/zipai'
 
 export interface RoomSeatView extends CardsRoomSeat {index: number; me: boolean}
 export interface RoomView {
@@ -53,7 +55,7 @@ let room: RoomView | null = null
 let localSeq = 0
 let lastStateAt = 0
 let joinedRoomId = ''
-const invites = new Map<string, {roomId: string; game: CardGameId; stake: number; at: number}>()
+const invites = new Map<string, {from: number; name: string; roomId: string; game: CardGameId; stake: number; at: number}>()
 let watchdog: number | null = null
 let watchdogAsked = false
 let aiClock = 0
@@ -74,6 +76,22 @@ function isHost(): boolean {
   return room.hostUid === hooks.self().uid
 }
 
+/** 房号里带着开房人的玩家号（roomIdFor）；解不出来返回 0。 */
+export function hostUidOf(roomId: string): number {
+  const m = /^cr-([0-9a-z]+)-/.exec(roomId)
+  const uid = m ? parseInt(m[1], 36) : 0
+  return Number.isSafeInteger(uid) && uid > 0 ? uid : 0
+}
+
+/** 只认房主发来的座位表：别的客人的入座请求 / 离席包不能改房主。 */
+function fromHost(p: CardsPacket): boolean {
+  if (!room) return false
+  const host = room.hostUid || hostUidOf(room.id)
+  if (host) return p.from === host
+  // 房号不是 roomIdFor 生成的：房主总坐 0 号位，座位表第一个就是发包人才算
+  return !!p.seats?.length && p.seats[0].uid === p.from
+}
+
 function emitRoom(): void { hooks?.onRoom(room ? {...room, seats: room.seats.map(s => ({...s}))} : null) }
 
 function send(p: Omit<CardsPacket, 't' | 'from' | 'name'>): void {
@@ -90,9 +108,25 @@ function hidden(count: number, prefix: string): CardView[] {
   return Array.from({length: count}, (_, i) => ({id: `${prefix}-${i}`, label: '', rank: 0, color: 'black'}))
 }
 
+/** 房主算出的结果是按 0 号位（房主自己）写的；换成 viewer 座位的标题、盈亏和输赢。 */
+export function viewerResult(full: GameState, viewer: number): GameState['result'] {
+  if (!full.result) return null
+  const result = {...full.result, ...(full.result.deltas ? {deltas: [...full.result.deltas]} : {})}
+  if (result.deltas) result.delta = result.deltas[viewer] ?? result.delta
+  const winner = full.game === 'doudizhu' ? full.turn : (full.data as {winner?: number}).winner ?? -1
+  if (winner >= 0 && full.seats[winner]) {
+    if (full.game === 'doudizhu') result.title = doudizhuTitle(full, winner, viewer)
+    else if (full.game === 'zipai') result.title = zipaiTitle(full, winner, viewer)
+    result.win = winner === viewer
+  }
+  return result
+}
+
 /** 只把发给 viewer 的手牌留真，其余真人座位换成等长牌背；斗地主底牌在定地主前也隐藏。 */
 function maskState(full: GameState, viewer: number): GameState {
   const copy = JSON.parse(JSON.stringify(full)) as GameState
+  // 结算文案和盈亏按收快照的人的座位写，不是房主的 0 号位。
+  if (copy.result) copy.result = viewerResult(full, viewer)
   // 牌墙谁都不发，不然客人能看到后面摸什么。
   copy.pool = []
   copy.seats.forEach((seat, i) => {
@@ -148,6 +182,7 @@ function broadcastRoom(): void {
 }
 
 function resetLocal(): void {
+  stopWatchdog()
   room = null
   localSeq = 0
   joinedRoomId = ''
@@ -159,6 +194,13 @@ function resetLocal(): void {
 
 function hostGone(): void {
   if (!room || isHost() || room.stage !== 'playing') return
+  hooks?.toast('房主已离线，本局解散')
+  resetLocal()
+}
+
+/** 房主主动离席：开局前后都解散，客人没法在没有房主的桌上继续。 */
+function hostLeft(): void {
+  if (!room || isHost()) return
   hooks?.toast('房主已离线，本局解散')
   resetLocal()
 }
@@ -180,7 +222,7 @@ function onPacket(raw: unknown): void {
   if (p.k === 'info') return
   if (p.k === 'invite') {
     if (p.to !== self.uid) return
-    invites.set(p.req ?? '', {roomId: p.roomId, game: p.game ?? 'zipai', stake: p.stake ?? 50, at: Date.now()})
+    invites.set(p.req ?? '', {from: p.from, name: p.name, roomId: p.roomId, game: p.game ?? 'zipai', stake: p.stake ?? 50, at: Date.now()})
     hooks.onInvite({req: p.req ?? '', from: p.from, name: p.name, roomId: p.roomId, game: p.game ?? 'zipai', stake: p.stake ?? 50})
     return
   }
@@ -196,7 +238,9 @@ function onPacket(raw: unknown): void {
     case 'join': {
       if (p.from === self.uid) return
       if (!isHost()) {
-        // 房主下发最新座位表；加入者在这里确认自己的座位与房主身份
+        // 房主下发最新座位表；加入者在这里确认自己的座位与房主身份。
+        // 其他客人的入座请求也是 join，不能拿来当座位表。
+        if (!p.seats || !fromHost(p)) return
         room.hostUid = p.from
         room.game = p.game ?? room.game
         room.stake = p.stake ?? room.stake
@@ -273,15 +317,27 @@ function onPacket(raw: unknown): void {
       break
     }
     case 'leave': {
+      // 座位表只由房主改：客人收到别人离席什么都不做，等房主广播新座位表。
+      if (!isHost()) {
+        if (p.from === room.hostUid && p.from !== self.uid) hostLeft()
+        return
+      }
       const idx = room.seats.findIndex(s => s.uid === p.from)
-      if (idx < 0) return
+      if (idx < 0 || p.from === self.uid) return
+      room.seats[idx] = {uid: 0, name: AI_NAMES[idx % AI_NAMES.length], human: false, ready: true, index: idx, me: false}
       if (room.stage === 'playing') {
-        room.seats[idx] = {uid: 0, name: AI_NAMES[idx % AI_NAMES.length], human: false, ready: true, index: idx, me: false}
-      } else {
-        room.seats[idx] = {uid: 0, name: AI_NAMES[idx % AI_NAMES.length], human: false, ready: true, index: idx, me: false}
+        // 中途离席：这个座位交给电脑接着打，否则轮到他时整桌卡住
+        const s = hooks.getState()
+        if (s?.seats[idx]) {
+          s.seats[idx].human = false
+          s.seats[idx].name = room.seats[idx].name
+          driveAI()
+          broadcastState()
+          hooks.settle()
+          hooks.render()
+        }
       }
       broadcastRoom()
-      if (p.from === room.hostUid && !isHost()) hostGone()
       break
     }
     case 'dismiss': {
@@ -337,6 +393,7 @@ export function joinRoom(roomId: string, game: CardGameId, stake: number): void 
   const id = roomId.trim().slice(0, 64)
   if (!id) { hooks.toast('请填写房间号'); return }
   joinedRoomId = id
+  startWatchdog()
   room = {id, game, stake, hostUid: 0, seats: viewSeats(Array.from({length: seatCount(game)}, (_, i) => ({
     uid: 0, name: AI_NAMES[i % AI_NAMES.length], human: false, ready: true,
   })), self.uid), mySeat: -1, seq: 0, stage: 'waiting'}
@@ -372,8 +429,8 @@ export function answerInvite(req: string, ok: boolean): void {
   const invite = invites.get(req)
   invites.delete(req)
   if (!invite) return
-  const self = hooks.self()
-  send({k: 'invite_res', roomId: invite.roomId, to: self.uid, req, ok})
+  // 回给发邀请的人，不是自己
+  send({k: 'invite_res', roomId: invite.roomId, to: invite.from, req, ok})
   if (ok) joinRoom(invite.roomId, invite.game, invite.stake)
 }
 
@@ -454,19 +511,21 @@ export function roomMySeat(): number { return room?.mySeat ?? 0 }
 export function roomInvites(): RoomInvite[] {
   const now = Date.now()
   for (const [key, value] of invites) if (now - value.at > 18000) invites.delete(key)
-  return [...invites.entries()].map(([req, value]) => ({req, from: 0, name: '', roomId: value.roomId, game: value.game, stake: value.stake}))
+  return [...invites.entries()].map(([req, value]) => ({req, from: value.from, name: value.name, roomId: value.roomId, game: value.game, stake: value.stake}))
 }
 
 /** 供双端回归：直接观察房间与快照序号。 */
 export function roomDebug() {
   return {room: currentRoom(), seq: localSeq, lastStateAt, joinedRoomId,
-    invites: [...invites.entries()].map(([req, value]) => ({req, roomId: value.roomId, game: value.game, stake: value.stake}))}
+    invites: [...invites.entries()].map(([req, value]) => ({req, from: value.from, roomId: value.roomId, game: value.game, stake: value.stake}))}
 }
 
+/** 只在以客人身份坐进别人的牌桌时运行；离桌（resetLocal）就停。 */
 export function startWatchdog(): void {
   if (watchdog !== null) return
   watchdog = window.setInterval(() => {
-    if (!room || room.stage !== 'playing' || isHost()) { watchdogAsked = false; return }
+    if (!room || isHost()) { stopWatchdog(); return }
+    if (room.stage !== 'playing') { watchdogAsked = false; return }
     const idle = Date.now() - lastStateAt
     // 真人思考时房主不会发牌：先礼貌要一次全量快照，长时间完全无响应才判定房主掉线。
     if (idle > HOST_TIMEOUT_MS && !watchdogAsked) {
@@ -475,4 +534,10 @@ export function startWatchdog(): void {
     }
     if (idle > HOST_GIVEUP_MS) { watchdogAsked = false; hostGone() }
   }, 2000)
+}
+
+export function stopWatchdog(): void {
+  if (watchdog !== null) window.clearInterval(watchdog)
+  watchdog = null
+  watchdogAsked = false
 }

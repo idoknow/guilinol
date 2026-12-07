@@ -19,7 +19,7 @@ import {zipai, zipaiAdvice, zipaiWaits} from './rules/zipai'
 import {
   answerInvite, configureRoom, createRoom, currentRoom, inviteUid, isRoomActive, isRoomHost,
   joinRoom, leaveRoom, resyncRoom, roomAction, roomDebug, roomMySeat, roomTick, startRoom,
-  startWatchdog, toggleReady, type RoomInvite, type RoomView,
+  toggleReady, type RoomInvite, type RoomView,
 } from './room'
 
 const GAMES: Record<CardGameId, CardGame> = {zipai, mahjong, doudizhu}
@@ -150,7 +150,6 @@ function ensureRoot(): void {
     const input = event.target
     if (event.key === 'Enter' && !event.isComposing && input instanceof HTMLInputElement && input.matches('.cd-room-input')) { event.preventDefault(); joinTyped() }
   })
-  startWatchdog()
   window.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return
     const open = !!root && !root.hidden
