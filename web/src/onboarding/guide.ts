@@ -254,8 +254,11 @@ async function presentCard():Promise<void> {
     const stow = ()=>{if(stowed) return; stowed = true; root.classList.add('stow'); setTimeout(()=>{root.remove(); resolve()},700)}
     root.addEventListener('pointerdown',e=>{e.stopPropagation(); if(root.classList.contains('stamped')) stow()},true)
     requestAnimationFrame(()=>root.classList.add('in'))
-    setTimeout(()=>root.classList.add('stamped'),900)
-    setTimeout(stow,3400)
+    // 盖印与收卡等卡面身份就绪：慢机器上头像先落卡再盖印，不会盖在灰底上（IDOK-1176 返修）
+    void buildIdentity().catch(()=>null).then(()=>{
+      setTimeout(()=>root.classList.add('stamped'),900)
+      setTimeout(stow,3400)
+    })
   })
 }
 
