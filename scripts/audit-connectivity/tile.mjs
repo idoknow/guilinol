@@ -1043,7 +1043,8 @@ export function analyzeTile(tile, buffer, ctx) {
         ang = 0.5 * Math.atan2(2 * (sxz / n - mx * mz), sxx / n - mx * mx - (szz / n - mz * mz))
       return [Math.cos(ang), Math.sin(ang)]
     }
-    const ends = []
+    const ends = [],
+      endSamples = []
     for (const e of edges.values()) {
       if (!e) continue
       const {a, b, c, t} = e
@@ -1096,6 +1097,30 @@ export function analyzeTile(tile, buffer, ctx) {
           for (const v of cand) if (best === null || Math.abs(v - y) < Math.abs(best - y)) best = v
           return best !== null && Math.abs(best - y) <= tol ? best : best
         }
+        if (ctx.endsOnly) {
+          // deck_end_refit: every walkable height beyond the end (the audit lands on the one nearest the deck)
+          const ox = x + nx * 0.3,
+            oz = z + nz * 0.3,
+            cm = v => Math.round(v * 100),
+            r3 = v => Math.round(v * 1000) / 1000
+          const lands = [
+            ...top
+              .at(ox, oz, [])
+              .filter(h => WALK_KINDS.has(h.tag))
+              .map(h => h.y),
+            ...deckIdx.at(ox, oz, []).map(h => h.y),
+            ground(ox, oz),
+          ]
+          endSamples.push([
+            ...[ax, ay, az, bx, by, bz].map(cm),
+            r3(f),
+            r3(nx),
+            r3(nz),
+            waterAt(ox, oz) === null ? null : r3(waterAt(ox, oz)),
+            lands.map(r3),
+          ])
+          continue
+        }
         const next = beyond(0.3, 9)
         const step = next - y
         let gap = 0
@@ -1124,6 +1149,7 @@ export function analyzeTile(tile, buffer, ctx) {
           ends.push({x, z, y, step, gap, hang, drop: Math.abs(step) + (Number.isFinite(gap) ? gap : 3), nx, nz})
       }
     }
+    if (ctx.endsOnly) return {deckEnds: endSamples}
     for (const run of cluster(ends, 1.2)) {
       const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
       if (run.length < 2) continue
@@ -1144,6 +1170,8 @@ export function analyzeTile(tile, buffer, ctx) {
       })
     }
   }
+
+  if (ctx.endsOnly) return {deckEnds: []}
 
   // ---- F: collision support vs drawn surface (2 m grid over every walkable layer) ------------------------------
   const phys = buildPhysics(g, streets, deck, thin)
