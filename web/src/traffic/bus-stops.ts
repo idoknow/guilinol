@@ -143,19 +143,28 @@ const ROUTE_INDEX = (() => {
           orderKey: route.id,
         }
         let idList = byStopId.get(st.stopId)
-        if (!idList) byStopId.set(st.stopId, idList = [])
+        if (!idList) {
+          idList = []
+          byStopId.set(st.stopId, idList)
+        }
         pushUnique(idList, info)
 
         const entry = {x: st.poleX, z: st.poleZ, info}
         allPts.push(entry)
         let exactList = byExact.get(st.name)
-        if (!exactList) byExact.set(st.name, exactList = [])
+        if (!exactList) {
+          exactList = []
+          byExact.set(st.name, exactList)
+        }
         exactList.push(entry)
 
         const norm = normalizeStopName(st.name)
         if (norm) {
           let normList = byNorm.get(norm)
-          if (!normList) byNorm.set(norm, normList = [])
+          if (!normList) {
+            normList = []
+            byNorm.set(norm, normList)
+          }
           normList.push(entry)
         }
       }
@@ -170,7 +179,7 @@ const ROUTE_INDEX = (() => {
 
 function routesForStop(stop: BusStop): StopRouteInfo[] {
   const direct = ROUTE_INDEX.byStopId.get(stop.id)
-  if (direct && direct.length) return direct
+  if (direct?.length) return direct
   const out: StopRouteInfo[] = []
   const addFrom = (entries: {x: number, z: number, info: StopRouteInfo}[] | undefined, maxDist: number) => {
     if (!entries) return
@@ -852,7 +861,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
 
   function paintGuilinSignCard(c: Ctx, r: Rect, stop: BusStop | null, routes: StopRouteInfo[]) {
     const inner = drawFritBox(c, r, 5, C_PAPER)
-    const {x, y, w, h} = inner
+    const {x, y, w} = inner
     // Top header band matches exact physical SIGN_HEADER (28% of full cell)
     const hdrH = r.h * SIGN_HEADER - 9
     c.fillStyle = C_HDR_BG; c.fillRect(x, y, w, hdrH)
@@ -861,7 +870,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     fitText(c, '桂林公交', x + 56, y + 19, 10.5, 48, C_BLUE)
     fitText(c, '热线 3860887', x + w - 38, y + 19, 9.5, 70, C_MUTED)
 
-    if (stop && stop.name) {
+    if (stop?.name) {
       const layout = layoutFlagName(stop.name, stop.en)
       const nameTop = y + 28
       if (layout.lines.length === 1) {
@@ -975,7 +984,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
         fitText(ctx, line.text, band.x + band.w * .50, band.y + band.h / 2 + px * .36, px, band.w * .52, '#ffffff')
       }
       if (routes.length) {
-        const badges = routes.slice(0, 4).map(r => r.code.replace('路', '')).join('·') + '路'
+        const badges = `${routes.slice(0, 4).map(r => r.code.replace('路', '')).join('·')}路`
         const hasSenior = routes.some(r => r.isSenior)
         ctx.fillStyle = hasSenior ? C_SENIOR : '#386992'
         roundRect(ctx, band.x + band.w - 116, band.y + 6, 108, band.h - 12, 4); ctx.fill()
