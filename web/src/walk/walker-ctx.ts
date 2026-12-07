@@ -9,6 +9,7 @@ import type {ensureAvatarRig, FootProbe} from './avatar-rig'
 import type {createRiderPose, TwoWheelCrashCause} from './ride'
 import type {createDriverPose} from './car'
 import type {createLocomotionAnimator} from './locomotion-anim'
+import type {createDutyProps} from '../gear/duty-props'
 import type {createTrafficMotionTracker, TrafficSlotSample, KnockdownKind} from './knockdown'
 import type {SwimSystemHandle} from '../swim'
 import type {SmokeSession} from '../smoke/session'
@@ -55,18 +56,25 @@ import type {
 } from './walker-types'
 import type {createEbikeAudioEngine} from './ebike-audio'
 import type {createCarAudioEngine} from './car-audio'
-import type {VehicleRideControlInput} from '../ui/vehicle-controls'
+import type {VehicleRideControlInput, BoatHudState} from '../ui/vehicle-controls'
 import type {EbikeHeadlightMode} from './config'
 import type {TwoWheelOperationalState, TwoWheelHeadlightMode} from './ebike-state-coupling'
 import type R from '@dimforge/rapier3d-compat'
 import type {ShopOverlayHandle} from '../ui/shop-overlay'
 import type {createLampClusterMaterial} from './vehicle-lights'
+import type {fishingMarks} from '../fishing/marks'
+import type {createSteles} from '../fishing/steles'
+import type {createSpotSigns} from '../play/spot-signs'
 import type {emotePlayback} from '../emote/playback'
+import type {createTicketHandover} from '../emote/ticket-handover'
 import type {emoteWheel} from '../emote/wheel'
+import type {ceremonyButton} from '../flag/dock'
+import type {createStepClock} from '../game-loop'
 import type {createStaminaController, StaminaSnapshot} from './stamina'
 import type {PoseInterpolator, InterpolatedPose} from './pose-interp'
 import type {walkInput} from '../ui/walk'
-import type {Launch} from './vehicle-launch'
+import type {Launch, VehicleLaunch} from './vehicle-launch'
+import type {Solid} from '../traffic/contact'
 import type {Landmark} from '../landmarks'
 import type {combatController} from '../combat/controller'
 import type {createTwoWheelGround} from './two-wheel-ground'
@@ -110,6 +118,10 @@ export interface WalkCtx {
   readonly ridePose: ReturnType<typeof createRiderPose>
   readonly driverPose: ReturnType<typeof createDriverPose>
   readonly locomotion: ReturnType<typeof createLocomotionAnimator>
+  readonly dutyProps: ReturnType<typeof createDutyProps>
+  readonly dutyGearState: {hasWhistle: boolean; hasFlag: boolean}
+  dutyFlagHoldMode: 'stop' | 'pass' | null
+  dutyFlagHoldTimer: number
   dutyKnockdownShakePhase: number
   readonly syncKnockdownDomState: (down: boolean) => void
   readonly sampleKnockdownY: (wx: number, wz: number, refY: number) => number | null
@@ -124,8 +136,19 @@ export interface WalkCtx {
     visuals: THREE.BatchedMesh,
     slot: number,
   ) => ReturnType<typeof trafficMotion.readTrafficGeomBounds>
+  readonly updateTrafficActorVelocities: () => ReturnType<typeof trafficMotion.updateTrafficActorVelocities>
+  readonly findMovingTrafficHitAt: (
+    preX: number,
+    preZ: number,
+    nextX: number,
+    footY: number,
+    nextZ: number,
+    pushX: number,
+    pushZ: number,
+  ) => ReturnType<typeof trafficMotion.findMovingTrafficHitAt>
   active: boolean
   readonly swim: SwimSystemHandle | null
+  readonly swimOverrideInput: {ascend?: boolean; dive?: boolean; sprint?: boolean} | null
   wasDeepSwim: boolean
   readonly inDeepSwim: () => boolean
   readonly cigarette: SmokeSession
@@ -161,6 +184,8 @@ export interface WalkCtx {
   readonly bicycleRig: ReturnType<typeof createDynamicBicycle>
   readonly carRig: ReturnType<typeof createDynamicCar>
   readonly stuntMode: boolean
+  readonly defaultCarGta: boolean
+  readonly carGtaOverride: boolean | undefined
   readonly kickstandStrict: ReturnType<typeof resolveKickstandStrict>
   readonly carGearbox: ReturnType<typeof createCarGearbox>
   readonly carPersistedGearbox: WeakMap<THREE.Object3D, CarGearboxPersisted>
@@ -172,17 +197,19 @@ export interface WalkCtx {
   bikeTipShake: number
   bikeTipShakePhase: number
   readonly debugRidePresets: Set<EbikeModPreset>
+  readonly ebikeCyclePresets: () => EbikeModPreset[]
   readonly ebikeFx: ReturnType<typeof createEbikeFxController>
   readonly ebikeAudio: ReturnType<typeof createEbikeAudioEngine>
   readonly carAudio: ReturnType<typeof createCarAudioEngine>
   readonly ZERO_RIDE_INPUT: VehicleRideControlInput
   readonly ebikeMountStartPos: THREE.Vector3
   readonly ebikeMountStartRot: Map<RiderJointName, [number, number, number]>
-  readonly ebikeMountStartYaw: number
+  ebikeMountStartYaw: number
   ebikeMountElapsed: number
   mountedStaticBike: THREE.Object3D | null
   mountedStaticCar: THREE.Object3D | null
   ebikeState: EbikeTelemetrySnapshot | null
+  readonly autoCrashOverride: boolean | undefined
   readonly downedBikes: Set<DownedBikeEntry>
   readonly _seatTmp: THREE.Vector3
   readonly _rigPosTmp: THREE.Vector3
@@ -195,7 +222,8 @@ export interface WalkCtx {
   standUpSession: StandUpSession | null
   pickupSession: PickupSession | null
   twoWheelOp: TwoWheelOperationalState
-  readonly carHeadlight: TwoWheelHeadlightMode
+  carHeadlight: TwoWheelHeadlightMode
+  carHeadlightManual: boolean
   readonly actionButton: HTMLButtonElement
   readonly shopHintGroup: THREE.Group<THREE.Object3DEventMap>
   readonly shopRingGeo: THREE.RingGeometry
@@ -231,7 +259,13 @@ export interface WalkCtx {
   readonly buildInteractionContext: () => ReturnType<typeof interaction.buildInteractionContext>
   readonly interactArbiter: ReturnType<typeof interaction.makeInteractArbiter>
   readonly syncGameTravelState: () => ReturnType<typeof interaction.syncGameTravelState>
+  readonly updateShopHintRings: (
+    x: number,
+    z: number,
+    footY: number,
+  ) => ReturnType<typeof shopHooks.updateShopHintRings>
   readonly locateParkedBike: () => ReturnType<typeof shopHooks.locateParkedBike>
+  sharedWheelieHintAt: number
   lastDamagedHintAt: number
   prevTwoWheelSpeed: number
   bicyclePedalPhase: number
@@ -258,6 +292,7 @@ export interface WalkCtx {
     ev: CarGearboxEvent | 0 | undefined,
   ) => ReturnType<typeof rideRigs.handleCarGearboxEvent>
   readonly handleCarGearboxResult: (res: CarGearboxResult) => CarGearboxResult
+  readonly settleCarRollaway: (emitPhase?: 'stop' | 'epb' | 'remount') => ReturnType<typeof rideRigs.settleCarRollaway>
   readonly findDownedNear: (x: number, z: number, radius?: number) => DownedBikeEntry | null
   readonly syncAllDownedPoses: (
     dt?: number,
@@ -272,6 +307,11 @@ export interface WalkCtx {
   ) => ReturnType<typeof rideRigs.resetEbikeForMount>
   readonly publishMountedEbike: () => ReturnType<typeof rideRigs.publishMountedEbike>
   readonly fishing: ReturnType<typeof import('../fishing/session').createFishing> | undefined
+  readonly fishingOn: boolean
+  readonly FISH_NEAR: number
+  readonly fishMarks: ReturnType<typeof fishingMarks> | undefined
+  readonly steles: ReturnType<typeof createSteles> | undefined
+  readonly spotSigns: ReturnType<typeof createSpotSigns>
   readonly footMetrics: {soleOffset: number; footProbes: FootProbe[]}
   firstPersonHidden: boolean
   readonly soleOffset: number
@@ -296,6 +336,9 @@ export interface WalkCtx {
   readonly liveSoleLocalY: () => ReturnType<typeof landmarkFloor.liveSoleLocalY>
   readonly applyFootController: () => void
   readonly mixer: THREE.AnimationMixer
+  readonly actions: Map<string, THREE.AnimationAction>
+  action: THREE.AnimationAction | undefined
+  activeClipName: string
   yaw: number
   pitch: number
   arm: number
@@ -303,39 +346,93 @@ export interface WalkCtx {
   facing: number
   bankLean: number
   strideLean: number
+  prevSpeed: number
   readonly stopLocomotionActions: () => void
+  readonly forceLocomotionClip: (target: THREE.AnimationAction, isOneShot?: boolean, preserveTime?: boolean) => void
   readonly restoreFootLocomotion: (clipName?: string) => void
   readonly emote: ReturnType<typeof emotePlayback>
+  readonly ticketHandover: ReturnType<typeof createTicketHandover>
+  readonly canEmote: () => boolean
   readonly wheel: ReturnType<typeof emoteWheel>
+  readonly saluteEnd: ReturnType<typeof ceremonyButton>
   vx: number
   vz: number
   velocity: number
   grounded: boolean
+  wasGroundedFoot: boolean
   crouching: boolean
   jumpStage: 'none' | 'start' | 'air' | 'land'
+  jumpStageTimer: number
   coyoteTimer: number
   jumpTimer: number
-  readonly poseAlpha: number
+  poseAlpha: number
+  readonly manualClock: ReturnType<typeof createStepClock>
+  readonly walkClockEpoch: number
   readonly resetWalkClock: () => void
   readonly stamina: ReturnType<typeof createStaminaController>
+  readonly staminaUnlimited: boolean
   readonly emitStamina: (snap: StaminaSnapshot, force?: boolean) => void
+  visualSpeed: number
   readonly poseInterp: PoseInterpolator
   readonly visPoseOut: InterpolatedPose
+  airTracked: boolean
+  airLaunchFootY: number
+  airPeakFootY: number
+  airMinVy: number
+  prevContactKnockdownAt: number
+  prevObstacleTripAt: number
   readonly resetAirTracker: (curFootY?: number) => void
+  resets: number
+  steps: number
+  physicsMs: number
+  elapsed: number
+  lastHits: string[]
   wasLandmarkHit: boolean
   wasCameraExternal: boolean
   lastFollowFov: number
   readonly isExternalCameraActive: () => boolean
   readonly input: ReturnType<typeof walkInput>
   readonly carHudBox: {strict: boolean; ignition: 'off' | 'cranking' | 'on'; selector: CarGearSelector}
+  readonly boatHudBox: BoatHudState
   boatLightCached: boolean
   boatLightDirty: boolean
   boatLightNightPrev: boolean
+  readonly readBoatLightLit: (force?: boolean) => boolean
   readonly safe: THREE.Vector3
+  readonly wish: THREE.Vector2
   readonly spawns: object[]
   external: {x: number; z: number; run: boolean} | null
+  blockedWater: boolean
   held: boolean
+  readonly BANK_STUCK_SEC: number
+  readonly bankAnchor: {x: number; z: number}
+  bankStuck: number
+  readonly still: {
+    right: number
+    forward: number
+    run: boolean
+    crouch: boolean
+    jump: boolean
+    ascend: boolean
+    dive: boolean
+  }
   readonly launch: Launch | null
+  readonly beginLaunch: (hit: VehicleLaunch, foot: number) => void
+  readonly endLaunch: () => void
+  readonly vehicleHitAt: (
+    x: number,
+    footY: number,
+    z: number,
+    playerVx: number,
+    playerVz: number,
+  ) => {hit: VehicleLaunch; solid?: Solid} | undefined
+  readonly launchWorld: {
+    groundAt: (x: number, z: number, y: number) => number | undefined
+    insideHouse: (x: number, z: number, y: number) => boolean
+    pathBlocked: (x0: number, z0: number, x1: number, z1: number, y: number) => boolean
+    withinBounds: (x: number, z: number) => boolean
+  }
+  readonly setSnap: (on: boolean) => void
   readonly resetMotion: () => void
   readonly supportAt: (x: number, z: number, refY: number) => {y: number; slope: number; thin: boolean} | null
   readonly carSupportAt: (x: number, z: number, refY: number) => {y: number; slope: number; thin: boolean} | null
@@ -346,12 +443,12 @@ export interface WalkCtx {
   readonly boatBoardFrom: THREE.Vector3
   readonly boatLandFrom: THREE.Vector3
   boatBoardElapsed: number
-  readonly boatBoardYaw: number
+  boatBoardYaw: number
   boatLandElapsed: number
   boatLandYaw: number
   wasBoat: boolean
   wasBike: boolean
-  readonly wasCar: boolean
+  wasCar: boolean
   bikeObstacle: string
   readonly place: (
     x: number,
@@ -362,7 +459,9 @@ export interface WalkCtx {
     reject?: Parameters<WalkCtx['sim']['findWalkableSpawn']>[5],
   ) => ReturnType<typeof spawn.place>
   destination: THREE.Vector3 | null
+  readonly bridge: Landmark | undefined
   readonly bridgeEye: THREE.Vector3
+  readonly bridgeDistance: (x: number, z: number) => number
   readonly collisionBounds: {entry: Landmark; x: number; z: number; r: number}[]
   readonly vehicleCollisionReady: (x: number, y: number, z: number) => ReturnType<typeof spawn.vehicleCollisionReady>
   lastEnterFailureCause: string | null
@@ -411,6 +510,7 @@ export interface WalkCtx {
     refY: number,
     yawTarget: number,
   ) => ReturnType<typeof twoWheelCrash.resolveSafeRiderSpot>
+  readonly beginStandUpFromCrash: (withStandUpAnim?: boolean) => ReturnType<typeof twoWheelCrash.beginStandUpFromCrash>
   readonly viewBlend: number | null
   readonly camAnchor: THREE.Vector3
   readonly blendFrom: THREE.Vector3
@@ -428,7 +528,9 @@ export interface WalkCtx {
   readonly followCamera: (dt: number, snap: boolean, poseLift: number) => ReturnType<typeof followMod.followCamera>
   readonly sit: () => ReturnType<typeof followMod.sit>
   readonly syncSceneObstacleVolumes: () => void
+  readonly applyPlayerCommands: () => void
   camHoldBlend: number
   readonly holdAim: {forward: number; up: number; side: number}
   readonly holdLayer: ReturnType<typeof cameraHoldLayer>
+  readonly applyCameraHold: (dt: number) => void
 }

@@ -1,4 +1,4 @@
-import {createStepClock,fixedStep} from '../game-loop'
+import {createStepClock} from '../game-loop'
 import {reportViolation,withOwner} from '../state-owner'
 import {clearPlayerCommands,drainPlayerCommands} from './commands'
 import {createPhysicsFrame, type WalkPhase} from './physics-frame'
@@ -9,35 +9,32 @@ import {saveMpSpot} from '../mp-spot'
 import {pushSpot,SOLO_SPOT_KEY} from '../spot-sync'
 import {safeStore} from '../lib/compat'
 import {initRapierWithMemoryProbe,tryRapierLockAutoReload} from './rapier-guard'
-import {config as combatConfig} from '../combat/net'
 import {cameraHoldLayer, DEFAULT_CAMERA_HOLD_AIM} from './camera-hold'
 import {PoseInterpolator, type InterpolatedPose} from './pose-interp'
 import {emoteWheel} from '../emote/wheel'
 import {emotePlayback} from '../emote/playback'
 import {ceremonyButton} from '../flag/dock'
 import {createTicketHandover, bindTicketHandover} from '../emote/ticket-handover'
-import {interrupted,emotesEnabled,dutyEmoteByKey} from '../emote/emotes'
+import {dutyEmoteByKey} from '../emote/emotes'
 import {createDutyProps} from '../gear/duty-props'
-import {HIGH_FALL_THRESHOLDS,createTrafficMotionTracker,evaluateHighFallImpact,evaluateObstacleTripImpact,knockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
+import {createTrafficMotionTracker,knockdown,triggerKnockdown,isDown as isKnockdownDown,type BikeSlipKnockdownOptions,type KnockdownKind,type TrafficSlotSample} from './knockdown'
 import {smokeEnabled} from '../citizen/use-item'
-import {selectSlot,hotbarSlot,showSmokeDiscard,showFishingSlot} from '../ui/hotbar'
-import {nearestFishingShore} from '../fishing/zones'
+import {selectSlot,hotbarSlot} from '../ui/hotbar'
 import {openWater,standsClear} from '../fishing/surface'
 import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
-import {getActiveSaveSnapshot} from '../game/save'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
 import {createSmokePrompt} from '../smoke/prompt'
 import {SmokeSession} from '../smoke/session'
-import {smokeVisual} from '../smoke/visual'
-import {mpEnabled,mpJoining} from '../ui/mp-pref'
+import type {smokeVisual} from '../smoke/visual'
+import {mpEnabled} from '../ui/mp-pref'
 import * as THREE from 'three'
 import {passengerArms} from '../helicopter/arms'
 import {openWellAt,tunnelFloor,underpassFloor} from '../tunnels'
-import {isUnsafeStairwellSpot,shouldPersistSpot} from '../safe-spot'
+import {shouldPersistSpot} from '../safe-spot'
 import {CAR_SCALE} from '../drive/scale'
 import R from '@dimforge/rapier3d-compat'
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js'
@@ -49,7 +46,7 @@ import type {BoatHudState, VehicleRideControlInput} from '../ui/vehicle-controls
 import {defaultAvatar, type Avatar} from '../../../lib/avatar'
 import {currentAvatar,characterModel,styleCharacter} from './character'
 import {avatar} from '../look/avatar'
-import {bikeConfig, carConfig, EBIKE_SHARED_MAX_KMH, walkConfig as cfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal, type EbikeUpgradeMods} from './config'
+import {bikeConfig, walkConfig as cfg, type CarDriveMode, type EbikeHeadlightMode, type EbikeTurnSignal, type EbikeUpgradeMods} from './config'
 import {createStaminaController, type StaminaSnapshot} from './stamina'
 import {createPhysics} from './physics'
 import {playerSupport} from './support'
@@ -61,18 +58,15 @@ import {
   type ObstacleBox,
   type ObstacleVolumeSpec,
 } from './obstacle-volumes'
-import {confineLaunch,evaluateVehicleContact,startLaunch,stepLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
-import {knockRiders,resolveContact,staticSolids,trafficCommands,visitTrafficSolids,type Solid} from '../traffic/contact'
-import {visitBusSolids} from '../bus/collision'
+import {evaluateVehicleContact,startLaunch,type Launch,type VehicleLaunch} from './vehicle-launch'
+import {staticSolids,visitTrafficSolids,type Solid} from '../traffic/contact'
 import {createCameraRig} from './camera'
 import {isFirstPerson} from './view-mode'
 import {createEbikeGripPose} from './ebike-grip'
-import {bindingLabel,isDutyScopeActive} from '../input/keymap'
 import {touchUi} from '../ui/input-mode'
 import {env} from '../look/time'
 import {createDriverPose} from './car'
-import {createRiderPose,notifyDismountBlocked,type TwoWheelCrashCause} from './ride'
-import {isSharedHeadlightSwitchLocked} from './shared-ebike-logic'
+import {createRiderPose,type TwoWheelCrashCause} from './ride'
 import {hideCompensationBanner} from '../ui/compensation-banner'
 import {createEbikeAudioEngine} from './ebike-audio'
 import {createCarAudioEngine} from './car-audio'
@@ -81,12 +75,11 @@ import {seatPose} from '../carpool/seats'
 import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from './avatar-rig'
 import {createLocomotionAnimator} from './locomotion-anim'
 import {createSwimSystem, type SwimSystemHandle} from '../swim'
-import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
+import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from './input-guard'
 import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
-import {getPlayMode, soloServices} from '../game/play-mode'
+import {getPlayMode} from '../game/play-mode'
 import {ownedEbikePresets} from '../game/catalog'
-import {getQuietZoneAt} from '../game/quiet-zones'
 import {namedChild} from '../scene-named'
 import {
   getState as getGameState,
@@ -97,7 +90,6 @@ import {
   type PersonalEbikeModelId,
 } from '../game/state'
 import {
-  computeParkedRoll,
   createInitialTwoWheelOpState,
   nextHeadlightMode,
   resolveTwoWheelTransition,
@@ -118,7 +110,6 @@ import {
 import {
   createCarGearbox,
   resolveCarStrict,
-  stepCarRollaway,
   type CarGearSelector,
   type CarGearboxAssist,
   type CarGearboxEvent,
@@ -127,13 +118,11 @@ import {
 } from './car-gearbox'
 import {
   createEbikeFxController,
-  RIDER_JOINT_NAMES,
   type EbikeCrashPhase,
   type EbikeCrashReason,
   type EbikeRideControlInput,
   type EbikeTelemetrySnapshot,
   type EbikeVehicleType,
-  type ExternalEbikeTelemetry,
   type RiderJointName,
   type RiderJoints,
 } from './ebike-fx'
@@ -144,7 +133,6 @@ import type {
 } from '../traffic-duty'
 
 import {mergeAvatar} from './avatar-merge'
-import {shortestAngle} from './rider-anim'
 import type {ActiveShopCamera, CameraPass, CarRollawaySession, CrashSession, DownedBikeEntry, FloorGrid, PassengerSource, PickupSession, SavedStreetPose, StandUpSession} from './walker-types'
 export type {PassengerSource} from './walker-types'
 
@@ -161,6 +149,7 @@ import * as spawn from './spawn'
 import * as multiplayer from './multiplayer'
 import * as twoWheelCrash from './two-wheel-crash'
 import * as followMod from './follow'
+import * as tickMod from './tick'
 import type {WalkCtx} from './walker-ctx'
 
 let rapierReady:Promise<void>|undefined
@@ -188,6 +177,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get rig(){return rig},
     get figure(){return figure},get avatarRig(){return avatarRig},get skinned(){return skinned},get traveller(){return traveller},get ridePose(){return ridePose},get driverPose(){return driverPose},
     get locomotion(){return locomotion},
+    get dutyProps(){return dutyProps},
+    get dutyGearState(){return dutyGearState},
+    get dutyFlagHoldMode(){return dutyFlagHoldMode},set dutyFlagHoldMode(v){dutyFlagHoldMode=v},get dutyFlagHoldTimer(){return dutyFlagHoldTimer},set dutyFlagHoldTimer(v){dutyFlagHoldTimer=v},
     get dutyKnockdownShakePhase(){return dutyKnockdownShakePhase},set dutyKnockdownShakePhase(v){dutyKnockdownShakePhase=v},
     get syncKnockdownDomState(){return syncKnockdownDomState},
     get sampleKnockdownY(){return sampleKnockdownY},
@@ -199,8 +191,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get trafficGeomBoxTmp(){return trafficGeomBoxTmp},
     get trafficMatTmp(){return trafficMatTmp},
     get readTrafficGeomBounds(){return readTrafficGeomBounds},
+    get updateTrafficActorVelocities(){return updateTrafficActorVelocities},
+    get findMovingTrafficHitAt(){return findMovingTrafficHitAt},
     get active(){return active},set active(v){active=v},
     get swim(){return swim},
+    get swimOverrideInput(){return swimOverrideInput},set swimOverrideInput(v){swimOverrideInput=v},
     get wasDeepSwim(){return wasDeepSwim},set wasDeepSwim(v){wasDeepSwim=v},
     get inDeepSwim(){return inDeepSwim},
     get cigarette(){return cigarette},
@@ -233,6 +228,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get bicycleRig(){return bicycleRig},
     get carRig(){return carRig},
     get stuntMode(){return stuntMode},
+    get defaultCarGta(){return defaultCarGta},
+    get carGtaOverride(){return carGtaOverride},
     get kickstandStrict(){return kickstandStrict},
     get carGearbox(){return carGearbox},
     get carPersistedGearbox(){return carPersistedGearbox},
@@ -241,15 +238,17 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get carShake(){return carShake},set carShake(v){carShake=v},get carShakePhase(){return carShakePhase},set carShakePhase(v){carShakePhase=v},get carSpeedArm(){return carSpeedArm},set carSpeedArm(v){carSpeedArm=v},
     get bikeTipShake(){return bikeTipShake},set bikeTipShake(v){bikeTipShake=v},get bikeTipShakePhase(){return bikeTipShakePhase},set bikeTipShakePhase(v){bikeTipShakePhase=v},
     get debugRidePresets(){return debugRidePresets},
+    get ebikeCyclePresets(){return ebikeCyclePresets},
     get ebikeFx(){return ebikeFx},
     get ebikeAudio(){return ebikeAudio},
     get carAudio(){return carAudio},
     get ZERO_RIDE_INPUT(){return ZERO_RIDE_INPUT},
     get ebikeMountStartPos(){return ebikeMountStartPos},get ebikeMountStartRot(){return ebikeMountStartRot},
-    get ebikeMountStartYaw(){return ebikeMountStartYaw},get ebikeMountElapsed(){return ebikeMountElapsed},set ebikeMountElapsed(v){ebikeMountElapsed=v},
+    get ebikeMountStartYaw(){return ebikeMountStartYaw},set ebikeMountStartYaw(v){ebikeMountStartYaw=v},get ebikeMountElapsed(){return ebikeMountElapsed},set ebikeMountElapsed(v){ebikeMountElapsed=v},
     get mountedStaticBike(){return mountedStaticBike},set mountedStaticBike(v){mountedStaticBike=v},
     get mountedStaticCar(){return mountedStaticCar},set mountedStaticCar(v){mountedStaticCar=v},
     get ebikeState(){return ebikeState},set ebikeState(v){ebikeState=v},
+    get autoCrashOverride(){return autoCrashOverride},
     get downedBikes(){return downedBikes},
     get _seatTmp(){return _seatTmp},get _rigPosTmp(){return _rigPosTmp},
     get prevAudioPark(){return prevAudioPark},set prevAudioPark(v){prevAudioPark=v},get prevAudioGear(){return prevAudioGear},set prevAudioGear(v){prevAudioGear=v},get prevAudioLight(){return prevAudioLight},set prevAudioLight(v){prevAudioLight=v},get prevAudioBlink(){return prevAudioBlink},set prevAudioBlink(v){prevAudioBlink=v},get prevAudioHorn(){return prevAudioHorn},set prevAudioHorn(v){prevAudioHorn=v},
@@ -258,6 +257,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get pickupSession(){return pickupSession},set pickupSession(v){pickupSession=v},
     get twoWheelOp(){return twoWheelOp},set twoWheelOp(v){twoWheelOp=v},
     get carHeadlight(){return carHeadlight},set carHeadlight(v){carHeadlight=v},
+    get carHeadlightManual(){return carHeadlightManual},set carHeadlightManual(v){carHeadlightManual=v},
     get actionButton(){return actionButton},
     get shopHintGroup(){return shopHintGroup},
     get shopRingGeo(){return shopRingGeo},
@@ -289,7 +289,9 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get buildInteractionContext(){return buildInteractionContext},
     get interactArbiter(){return interactArbiter},
     get syncGameTravelState(){return syncGameTravelState},
+    get updateShopHintRings(){return updateShopHintRings},
     get locateParkedBike(){return locateParkedBike},
+    get sharedWheelieHintAt(){return sharedWheelieHintAt},set sharedWheelieHintAt(v){sharedWheelieHintAt=v},
     get lastDamagedHintAt(){return lastDamagedHintAt},set lastDamagedHintAt(v){lastDamagedHintAt=v},
     get prevTwoWheelSpeed(){return prevTwoWheelSpeed},set prevTwoWheelSpeed(v){prevTwoWheelSpeed=v},
     get bicyclePedalPhase(){return bicyclePedalPhase},set bicyclePedalPhase(v){bicyclePedalPhase=v},get bicycleFootWeight(){return bicycleFootWeight},set bicycleFootWeight(v){bicycleFootWeight=v},
@@ -306,6 +308,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get syncCarDomDataset(){return syncCarDomDataset},
     get handleCarGearboxEvent(){return handleCarGearboxEvent},
     get handleCarGearboxResult(){return handleCarGearboxResult},
+    get settleCarRollaway(){return settleCarRollaway},
     get findDownedNear(){return findDownedNear},
     get syncAllDownedPoses(){return syncAllDownedPoses},
     get releaseDynamicCar(){return releaseDynamicCar},
@@ -313,6 +316,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get resetEbikeForMount(){return resetEbikeForMount},
     get publishMountedEbike(){return publishMountedEbike},
     get fishing(){return fishing},
+    get fishingOn(){return fishingOn},
+    get FISH_NEAR(){return FISH_NEAR},
+    get fishMarks(){return fishMarks},
+    get steles(){return steles},
+    get spotSigns(){return spotSigns},
     get footMetrics(){return footMetrics},
     get firstPersonHidden(){return firstPersonHidden},set firstPersonHidden(v){firstPersonHidden=v},
     get soleOffset(){return soleOffset},get footTmp(){return footTmp},
@@ -326,39 +334,59 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get visualFloorAt(){return visualFloorAt},
     get liveSoleLocalY(){return liveSoleLocalY},
     get applyFootController(){return applyFootController},
-    get mixer(){return mixer},
-    get yaw(){return yaw},set yaw(v){yaw=v},get pitch(){return pitch},set pitch(v){pitch=v},get arm(){return arm},set arm(v){arm=v},get swimArmCap(){return swimArmCap},set swimArmCap(v){swimArmCap=v},get facing(){return facing},set facing(v){facing=v},get bankLean(){return bankLean},set bankLean(v){bankLean=v},get strideLean(){return strideLean},set strideLean(v){strideLean=v},
+    get mixer(){return mixer},get actions(){return actions},
+    get action(){return action},set action(v){action=v},get activeClipName(){return activeClipName},set activeClipName(v){activeClipName=v},get yaw(){return yaw},set yaw(v){yaw=v},get pitch(){return pitch},set pitch(v){pitch=v},get arm(){return arm},set arm(v){arm=v},get swimArmCap(){return swimArmCap},set swimArmCap(v){swimArmCap=v},get facing(){return facing},set facing(v){facing=v},get bankLean(){return bankLean},set bankLean(v){bankLean=v},get strideLean(){return strideLean},set strideLean(v){strideLean=v},get prevSpeed(){return prevSpeed},set prevSpeed(v){prevSpeed=v},
     get stopLocomotionActions(){return stopLocomotionActions},
+    get forceLocomotionClip(){return forceLocomotionClip},
     get restoreFootLocomotion(){return restoreFootLocomotion},
     get emote(){return emote},
+    get ticketHandover(){return ticketHandover},
+    get canEmote(){return canEmote},
     get wheel(){return wheel},
-    get vx(){return vx},set vx(v){vx=v},get vz(){return vz},set vz(v){vz=v},get velocity(){return velocity},set velocity(v){velocity=v},get grounded(){return grounded},set grounded(v){grounded=v},get crouching(){return crouching},set crouching(v){crouching=v},get jumpStage(){return jumpStage},set jumpStage(v){jumpStage=v},get coyoteTimer(){return coyoteTimer},set coyoteTimer(v){coyoteTimer=v},get jumpTimer(){return jumpTimer},set jumpTimer(v){jumpTimer=v},get poseAlpha(){return poseAlpha},set poseAlpha(v){poseAlpha=v},
+    get saluteEnd(){return saluteEnd},
+    get vx(){return vx},set vx(v){vx=v},get vz(){return vz},set vz(v){vz=v},get velocity(){return velocity},set velocity(v){velocity=v},get grounded(){return grounded},set grounded(v){grounded=v},get wasGroundedFoot(){return wasGroundedFoot},set wasGroundedFoot(v){wasGroundedFoot=v},get crouching(){return crouching},set crouching(v){crouching=v},get jumpStage(){return jumpStage},set jumpStage(v){jumpStage=v},get jumpStageTimer(){return jumpStageTimer},set jumpStageTimer(v){jumpStageTimer=v},get coyoteTimer(){return coyoteTimer},set coyoteTimer(v){coyoteTimer=v},get jumpTimer(){return jumpTimer},set jumpTimer(v){jumpTimer=v},get poseAlpha(){return poseAlpha},set poseAlpha(v){poseAlpha=v},
+    get manualClock(){return manualClock},
+    get walkClockEpoch(){return walkClockEpoch},set walkClockEpoch(v){walkClockEpoch=v},
     get resetWalkClock(){return resetWalkClock},
     get stamina(){return stamina},
+    get staminaUnlimited(){return staminaUnlimited},
     get emitStamina(){return emitStamina},
+    get visualSpeed(){return visualSpeed},set visualSpeed(v){visualSpeed=v},
     get poseInterp(){return poseInterp},
     get visPoseOut(){return visPoseOut},
+    get airTracked(){return airTracked},set airTracked(v){airTracked=v},get airLaunchFootY(){return airLaunchFootY},set airLaunchFootY(v){airLaunchFootY=v},get airPeakFootY(){return airPeakFootY},set airPeakFootY(v){airPeakFootY=v},get airMinVy(){return airMinVy},set airMinVy(v){airMinVy=v},get prevContactKnockdownAt(){return prevContactKnockdownAt},set prevContactKnockdownAt(v){prevContactKnockdownAt=v},get prevObstacleTripAt(){return prevObstacleTripAt},set prevObstacleTripAt(v){prevObstacleTripAt=v},
     get resetAirTracker(){return resetAirTracker},
-    get wasLandmarkHit(){return wasLandmarkHit},set wasLandmarkHit(v){wasLandmarkHit=v},
+    get resets(){return resets},set resets(v){resets=v},get steps(){return steps},set steps(v){steps=v},get physicsMs(){return physicsMs},set physicsMs(v){physicsMs=v},get elapsed(){return elapsed},set elapsed(v){elapsed=v},get lastHits(){return lastHits},set lastHits(v){lastHits=v},get wasLandmarkHit(){return wasLandmarkHit},set wasLandmarkHit(v){wasLandmarkHit=v},
     get wasCameraExternal(){return wasCameraExternal},set wasCameraExternal(v){wasCameraExternal=v},get lastFollowFov(){return lastFollowFov},set lastFollowFov(v){lastFollowFov=v},
     get isExternalCameraActive(){return isExternalCameraActive},
     get input(){return input},
     get carHudBox(){return carHudBox},
+    get boatHudBox(){return boatHudBox},
     get boatLightCached(){return boatLightCached},set boatLightCached(v){boatLightCached=v},get boatLightDirty(){return boatLightDirty},set boatLightDirty(v){boatLightDirty=v},get boatLightNightPrev(){return boatLightNightPrev},set boatLightNightPrev(v){boatLightNightPrev=v},
-    get safe(){return safe},
+    get readBoatLightLit(){return readBoatLightLit},
+    get safe(){return safe},get wish(){return wish},
     get spawns(){return spawns},
-    get external(){return external},set external(v){external=v},get held(){return held},set held(v){held=v},
-    get launch(){return launch},
+    get external(){return external},set external(v){external=v},get blockedWater(){return blockedWater},set blockedWater(v){blockedWater=v},get held(){return held},set held(v){held=v},
+    get BANK_STUCK_SEC(){return BANK_STUCK_SEC},get bankAnchor(){return bankAnchor},
+    get bankStuck(){return bankStuck},set bankStuck(v){bankStuck=v},
+    get still(){return still},
+    get launch(){return launch},set launch(v){launch=v},
+    get beginLaunch(){return beginLaunch},
+    get endLaunch(){return endLaunch},
+    get vehicleHitAt(){return vehicleHitAt},
+    get launchWorld(){return launchWorld},
+    get setSnap(){return setSnap},
     get resetMotion(){return resetMotion},
     get supportAt(){return supportAt},get carSupportAt(){return carSupportAt},get carTreadAt(){return carTreadAt},
     get loadRides(){return loadRides},
     get BOAT_BOARD_DUR(){return BOAT_BOARD_DUR},get BOAT_LAND_DUR(){return BOAT_LAND_DUR},
     get boatBoardFrom(){return boatBoardFrom},get boatLandFrom(){return boatLandFrom},
-    get boatBoardElapsed(){return boatBoardElapsed},set boatBoardElapsed(v){boatBoardElapsed=v},get boatBoardYaw(){return boatBoardYaw},get boatLandElapsed(){return boatLandElapsed},set boatLandElapsed(v){boatLandElapsed=v},get boatLandYaw(){return boatLandYaw},set boatLandYaw(v){boatLandYaw=v},
+    get boatBoardElapsed(){return boatBoardElapsed},set boatBoardElapsed(v){boatBoardElapsed=v},get boatBoardYaw(){return boatBoardYaw},set boatBoardYaw(v){boatBoardYaw=v},get boatLandElapsed(){return boatLandElapsed},set boatLandElapsed(v){boatLandElapsed=v},get boatLandYaw(){return boatLandYaw},set boatLandYaw(v){boatLandYaw=v},
     get wasBoat(){return wasBoat},set wasBoat(v){wasBoat=v},get wasBike(){return wasBike},set wasBike(v){wasBike=v},get wasCar(){return wasCar},set wasCar(v){wasCar=v},get bikeObstacle(){return bikeObstacle},set bikeObstacle(v){bikeObstacle=v},
     get place(){return place},
     get destination(){return destination},set destination(v){destination=v},
-    get bridgeEye(){return bridgeEye},
+    get bridge(){return bridge},get bridgeEye(){return bridgeEye},
+    get bridgeDistance(){return bridgeDistance},
     get collisionBounds(){return collisionBounds},
     get vehicleCollisionReady(){return vehicleCollisionReady},
     get lastEnterFailureCause(){return lastEnterFailureCause},set lastEnterFailureCause(v){lastEnterFailureCause=v},
@@ -378,6 +406,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get canPlaceCrashOffset(){return canPlaceCrashOffset},
     get triggerTwoWheelCrash(){return triggerTwoWheelCrash},
     get resolveSafeRiderSpot(){return resolveSafeRiderSpot},
+    get beginStandUpFromCrash(){return beginStandUpFromCrash},
     get viewBlend(){return viewBlend},
     get camAnchor(){return camAnchor},get blendFrom(){return blendFrom},get blendTurn(){return blendTurn},get blendEye(){return blendEye},
     get bikeGround(){return bikeGround},get bikeHeightAt(){return bikeHeightAt},
@@ -387,9 +416,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get followCamera(){return followCamera},
     get sit(){return sit},
     get syncSceneObstacleVolumes(){return syncSceneObstacleVolumes},
+    get applyPlayerCommands(){return applyPlayerCommands},
     get camHoldBlend(){return camHoldBlend},set camHoldBlend(v){camHoldBlend=v},
     get holdAim(){return holdAim},
     get holdLayer(){return holdLayer},
+    get applyCameraHold(){return applyCameraHold},
   }
   rapierReady ??= initRapierWithMemoryProbe(()=>R.init()).catch(error=>{rapierReady=undefined;throw error})
   avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
@@ -1068,1469 +1099,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     syncKnockdownDomState(knockdown.isDown)
     return snap
   }
-  function* tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{wheel.sync();if(!active){clearPlayerCommands();return}
-    applyPlayerCommands()
-    if(document.body.dataset.carpool)return // 搭车中：人物和镜头由 carpool 接管
-    // IDOK-1076: the arrival film owns the camera; the player waits on the kerb, frozen, until it hands over.
-    if(document.body.dataset.intro){vx=vz=velocity=0;resetWalkClock();return}
-    if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
-    const stuck=held||mpJoining()
-    if(mpJoining()){external=null;jumpTimer=0}
-    const piloting=document.body.dataset.drone==='rc'
-    if(piloting)external=null
-    combat.resetPose();ticketHandover.reset();emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.reset();
-    const deepSwimHead=inDeepSwim()
-    if(ticketHandover.active&&(rides?.boat||rides?.car||rides?.bike||knockdown.isDown||combat.f.down||deepSwimHead))ticketHandover.stop()
-    if(emote.id&&(rides?.boat||rides?.car||rides?.bike||deepSwimHead)){emote.stop();emote.tick(.24,false)}
-    if(deepSwimHead){
-      crouching=false
-      fishing?.interruptCast()
-      if(hotbarSlot()==='fishing')selectSlot('hand')
-    }
-    const before=performance.now(),start=rides?.boat?.position??sim.body.translation();syncSceneObstacleVolumes();sim.sync(start.x,start.z,true);const footYNow=rides?.boat?start.y:start.y-cfg.height/2;rides?.nearby(start.x,start.z,footYNow);rides?.syncBoatLanterns(env.night,start.x,start.z);interactArbiter.sync(actionButton);syncGameTravelState();updateShopHintRings(start.x,start.z,footYNow)
-    showFishingSlot(fishingOn&&!rides?.bike&&!rides?.boat&&!rides?.car&&!deepSwimHead&&(hotbarSlot()==='fishing'||nearestFishingShore(start.x,start.z).distance<=FISH_NEAR))
-    fishMarks?.tick(start.x,start.z,dt,hotbarSlot()==='fishing',start.y)
-    steles?.tick(start.x,start.z)
-    spotSigns.tick(start.x,start.z)
-    if(isDutyScopeActive()){
-      if(cigarette.active||hotbarSlot()==='smoke'){
-        cancelSmokeForDuty(cigarette.active,dt)
-      }
-    }else if((cigarette.active||hotbarSlot()==='smoke') && (rides?.bike||rides?.boat||rides?.car||deepSwimHead)){
-      cancelSmoke()
-      smoking?.tick(dt,cigarette.view(),false)
-      selectSlot('hand')
-    }
-    if(shopOverlay?.isOpen()){
-      const safeDt=Math.min(.12,Math.max(0,dt))
-      emitStamina(stamina.step(safeDt,{onFoot:false,wantsRun:false,moving:false,walking:false}))
-      combat.hide();net?.tick(dt);smoking?.setFirstPerson(false);smokeMeter?.hide()
-      if(fittingStage?.isActive()){
-        mixer.update(safeDt)
-        avatarRig.syncPose()
-        fittingStage.update(safeDt)
-        return
-      }
-      swim?.present(0,start.x,start.z,facing,camera.position,false)
-      if(presentCamera)presentCamera(updateShopShowcaseCamera);else updateShopShowcaseCamera()
-      return
-    }
-    updateTrafficActorVelocities()
-    // Test-ride 90s timer & 350m / quiet-zone boundary watchdog (with 1.5s gentle decel when >15 km/h)
-    const activeTr=getGameState().garage.activeTestRide
-    if(activeTr){
-      const nowMs=Date.now()
-      const distFromOrigin=Math.hypot(start.x-activeTr.origin[0],start.z-activeTr.origin[1])
-      const inQuiet=Boolean(getQuietZoneAt(start.x,start.z))
-      const isRidingTr=rides?.bikeOwnership==='test_ride'
-      // Leaving is measured from the bike, not the shop: getting off (or 复位) down the road must not return it.
-      const trBike=rides?.testRidePosition
-      const distFromBike=trBike?Math.hypot(start.x-trBike.x,start.z-trBike.z):distFromOrigin
-      const oob=distFromOrigin>activeTr.maxRadiusM||inQuiet
-      if(oob){
-        if(!testRideOobSince){
-          testRideOobSince=nowMs
-          if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:inQuiet?'前方为校园安静区，5 秒后将自动结束试驾':'超出 350m 试驾范围，请 5 秒内折返',ms:2200}}))
-        }
-      }else{
-        testRideOobSince=0
-      }
-      const timedOut=nowMs>=activeTr.expiresAt
-      const oobExpired=testRideOobSince>0&&nowMs-testRideOobSince>=5000
-      if(!isRidingTr&&distFromBike>15&&rides?.bike===null){
-        finishActiveTestRide('dismount_far')
-      }else if(timedOut||oobExpired){
-        const endReason:'timeout'|'out_of_bounds'=timedOut?'timeout':'out_of_bounds'
-        if(isRidingTr&&Math.abs(rides?.speed??0)>15/3.6&&testRideBrakeTimer<1.5){
-          testRideBrakeTimer+=Math.min(.12,dt)
-          const limit=Math.max(0,(15/3.6)*(1-testRideBrakeTimer/1.5))
-          rides?.capSpeed(Math.min(.12,dt),limit)
-        }else{
-          finishActiveTestRide(endReason)
-        }
-      }
-    }
-    if(rides?.freeBoat){
-      if(swim?.active){swim.reset();wasDeepSwim=false}
-      releaseDynamicBike();input.syncRideHud(null,'boat')
-      const read=stuck?still:input.read(dt), firstFrame=!wasBoat
-      if(firstFrame){boatBoardFrom.copy(figure.position);boatBoardYaw=figure.rotation.y;boatBoardElapsed=0;boatLandElapsed=BOAT_LAND_DUR
-        stopLocomotionActions();bankLean=strideLean=0
-        if(wasCar||wasBike)applyFootController()
-        wasBike=wasCar=false;if(traveller)traveller.rotation.set(0,0,0);ridePose.reset();driverPose.reset(active);input.clearRun()}
-      const prevHeading=rides.heading
-      if(!stuck&&input.vehicleControls.consumePulses().boatLightToggle){
-        const lit=rides.toggleBoatLight(env.night)
-        boatLightCached=lit;boatLightDirty=false;boatLightNightPrev=env.night>.12
-        window.dispatchEvent(new CustomEvent('walk:boat-light',{detail:{lit,manual:true}}))
-        if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:lit?'船灯已点亮':'船灯已关闭',ms:1400}}))
-      }
-      if(!stuck)rides.steerBoat(read.forward,read.right,Math.min(.12,dt))
-      if(boatBoardElapsed<BOAT_BOARD_DUR)yaw+=shortestAngle(yaw,rides.heading)*(1-Math.exp(-12*Math.min(.12,Math.max(1/60,dt))))
-      else yaw+=rides.heading-prevHeading
-      rides.poseBoat(figure,read.forward,read.right,Math.min(.12,dt))
-      const bpos=rides.freeBoat.position, bp=rides.boatProbe(), wy=bp?bp.y:bpos.y
-      boatHudBox.probe=bp;boatHudBox.heading=rides.heading;boatHudBox.speed=bp?.speed??rides.speed;boatHudBox.freeKind=rides.freeKind;boatHudBox.isTourBoat=false;boatHudBox.lightOn=readBoatLightLit(firstFrame)
-      input.syncBoatHud(boatHudBox)
-      const boatBody={x:bpos.x,y:wy+cfg.height/2,z:bpos.z}
-      sim.body.setTranslation(boatBody,true)
-      sim.body.setNextKinematicTranslation(boatBody)
-      sim.syncCachedBodyPose(boatBody)
-      emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}))
-      wasBoat=true;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return
-    }
-    if(rides?.boat){if(swim?.active){swim.reset();wasDeepSwim=false}emitStamina(stamina.step(Math.min(.12,Math.max(0,dt)),{onFoot:false,wantsRun:false,moving:false,walking:false}));releaseDynamicBike();input.syncRideHud(null,'boat');input.vehicleControls.consumePulses();if(!stuck)rides.advance(Math.min(.25,dt));boatHudBox.probe=null;boatHudBox.heading=rides.heading;boatHudBox.speed=null;boatHudBox.freeKind=null;boatHudBox.isTourBoat=true;boatHudBox.lightOn=readBoatLightLit(!wasBoat);input.syncBoatHud(boatHudBox);if(!wasBoat){if(wasCar||wasBike){applyFootController();wasCar=wasBike=false;driverPose.reset(active)}yaw=rides.heading+.95;sit()}wasBoat=!!rides.boat;follow(dt,false,presentCamera);combat.hide();net?.tick(dt);return}
-    if(wasBoat){wasBoat=false;clearAvatarPose(figure);restoreFootLocomotion(avatar.clips.idle)}
-    if((rides?.car||rides?.bike)&&!vehicleCollisionReady(start.x,start.y,start.z)){
-      rides.stop();vx=vz=0;resetWalkClock();bikeObstacle='streaming'
-      net?.tick(dt);return // 等碰撞数据时也要继续联机：否则上车状态发不出去，旁人看到的是定住的人（IDOK-839）
-    }
-    // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
-    const fishingOnFoot=false
-    const read=input.read(dt),keys=stuck||piloting||fishingOnFoot?still:read
-    const rideCtrl=stuck||piloting?ZERO_RIDE_INPUT:input.readRideControls()
-    const kdSnap=knockdown.step(Math.min(.12,Math.max(0,dt)))
-    if(!kdSnap.isDown&&crashSession){
-      beginStandUpFromCrash(false)
-    }
-    if(!kdSnap.isDown)endLaunch()
-    syncKnockdownDomState(kdSnap.isDown)
-    if(rideCtrl.recover&&kdSnap.isDown)knockdown.recordRecoverMash()
-    if(kdSnap.isDown||wasCar||rides?.boat||stuck||piloting||combat.f.down)resetAirTracker()
-    const busyFootAnim=!!(standUpSession||pickupSession||kdSnap.isDown)
-    wish.set(keys.right*Math.cos(yaw)-keys.forward*Math.sin(yaw),-keys.forward*Math.cos(yaw)-keys.right*Math.sin(yaw))
-    if(external)wish.set(external.x,external.z)
-    if(busyFootAnim||fishingOnFoot)wish.set(0,0)
-    const rawLen=wish.length(), inputMag=busyFootAnim?0:Math.min(1,rawLen)
-    if(rawLen>1e-5)wish.divideScalar(rawLen);else wish.set(0,0)
-    const wantsRun=Boolean(external?external.run:keys.run)
-    const combatStaggered=combat.f.phase(performance.now(),false)==='stagger'
-    const footRunPlan=stamina.resolveRunSpeed(wantsRun)
-    crouching=!rides?.car&&!rides?.bike&&!rides?.boat&&!inDeepSwim()&&!busyFootAnim&&grounded&&!!keys.crouch&&!footRunPlan.running
-    const maxSpeed=combat.f.down?Math.min(combatConfig.crawlSpeed,cfg.walk*.30)
-      :combatStaggered?cfg.walk*.55
-      :crouching?cfg.crouch
-      :footRunPlan.running?footRunPlan.speedMs
-      :cfg.walk
-    const step=fixedStep;let traveled=0,simSteps=0;lastHits=[];blockedWater=false
-    let bikeSpeed=(rides?.car||rides?.bike)?rides.speed:0
-    if((wasCar&&!rides?.car)||(wasBike&&!rides?.bike)){
-      applyFootController()
-      if(wasCar&&!rides?.car){carAudio.stop();if(!carRollaway)releaseDynamicCar();syncCarDomDataset();figure.visible=active}
-      if(wasBike&&!rides?.bike){releaseDynamicBike();input.syncRideHud(null,rides?.car?'car':null)}
-    }
-    if(rides?.car&&!wasCar){
-      if(swim?.active){swim.reset();wasDeepSwim=false}
-      const resumedFromRollaway=!!(carRollaway&&carRollaway.mesh===rides.car)
-      if(carRollaway){
-        settleCarRollaway(resumedFromRollaway?'remount':'stop')
-      }
-      const cx=rides.car.position.x,cz=rides.car.position.z,cur=sim.body.translation()
-      sim.sync(cx,cz,true)
-      const sup=carTreadAt(cx,cz,rides.car.position.y)
-      const cy=sup?sup.y:rides.car.position.y
-      driverPose.startMount({x:cur.x,y:cur.y-cfg.height/2,z:cur.z},figure.rotation.y)
-      sim.controller.enableAutostep(carConfig.curbStep,.12,false)
-      sim.controller.setMaxSlopeClimbAngle(carConfig.maxSlope)
-      sim.controller.setMinSlopeSlideAngle(carConfig.maxSlope)
-      const dest={x:cx,y:cy+cfg.height/2+.055,z:cz}
-      sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('car:mount')
-      safe.set(dest.x,dest.y,dest.z);resetMotion();input.clearRun()
-      stopLocomotionActions();bikeObstacle='';bikeSpeed=0
-      mountedStaticCar=rides.car;mountedStaticCar.visible=false
-      carRig.setPaint((mountedStaticCar.userData.paint as number|undefined)??0)
-      carRig.root.visible=true;prevCarSpeed=0;prevCarObstacle='';lastCarBraking=false;carShake=0;carSpeedArm=0;carEngageKick=0
-      const useCarGta=carGtaOverride??defaultCarGta
-      rides.setCarGtaPhysics(useCarGta)
-      rides.setCarMode(useCarGta?'street':'cruise')
-      carGearbox.resetForMount(resumedFromRollaway?carPersistedGearbox.get(rides.car):undefined)
-      syncCarDomDataset()
-      if(carGearbox.strict&&carGearbox.ignitionState==='cranking'){
-        ebikeAudio.playCarCrank()
-      }else if(carGearbox.strict&&!resumedFromRollaway&&(!verify||stuntMode)){
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'已上车（P 挡熄火）· 按 K 点火，按 E 挂 D 挡',ms:2200}}))
-      }
-      carHeadlightManual=false
-      carHeadlight=env.night>=.45?'low':'off'
-    }
-    if(rides?.bike&&!wasBike){
-      if(swim?.active){swim.reset();wasDeepSwim=false}
-      const bx=rides.bike.position.x,bz=rides.bike.position.z,cur=sim.body.translation()
-      sim.sync(bx,bz,true)
-      const sup=supportAt(bx,bz,rides.bike.position.y)
-      const by=sup?sup.y:rides.bike.position.y
-      ridePose.startMount({x:cur.x,y:cur.y-cfg.height/2,z:cur.z},figure.rotation.y)
-      ebikeMountStartPos.set(cur.x,cur.y-cfg.height/2,cur.z)
-      ebikeMountStartYaw=figure.rotation.y
-      ebikeMountElapsed=0
-      for(const name of RIDER_JOINT_NAMES){
-        const r=riderJoints[name]?.rotation
-        ebikeMountStartRot.set(name,r?[r.x,r.y,r.z]:[0,0,0])
-      }
-      mountedStaticBike=rides.bike
-      mountedStaticBike.visible=false
-      const paint=(mountedStaticBike.userData.paint as number|undefined)??0
-      const rKind=rides.rideKind==='bicycle'?'bicycle':'bike'
-      rides.setEbikeEnvironmentHour(env.hour, env.night)
-      const initTel=rides.ebikeTelemetry
-      twoWheelOp=resolveTwoWheelTransition(twoWheelOp,{type:'mount',kind:rKind,verifyMode:verify,nightLevel:env.night,parkStart:initTel?.parkLocked}).state
-      if(initTel){
-        twoWheelOp={...twoWheelOp,parkLocked:initTel.parkLocked,kickstandDown:initTel.kickstandDown,headlight:initTel.headlight,hazard:initTel.hazard}
-        prevAudioPark=initTel.parkLocked
-        prevAudioGear=initTel.gear
-        prevAudioLight=initTel.headlight
-        prevAudioBlink=initTel.blinkOn
-        prevAudioHorn=initTel.hornActive
-      }
-      ebikeAudio.playPowerOn(rKind)
-      if(rides.rideKind==='bike'){
-        const {vType,visualMods}=resetEbikeForMount(rides,rides.bike)
-        bicycleRig.root.visible=false
-        ebikeRig.root.visible=true
-        ebikeRig.setVehicleType(vType,paint)
-        ebikeRig.applyMods(visualMods??ebikeFx.customMods??ebikeFx.modPreset,paint)
-      }else{
-        ebikeRig.root.visible=false
-        bicycleRig.root.visible=true
-        bicycleRig.setPaint(paint)
-      }
-      crashSession=null;prevTwoWheelSpeed=0
-      bicyclePedalPhase=0;bicycleFootWeight=1
-      rides.setAutoCrash(autoCrashOverride??(!verify||stuntMode))
-      sim.controller.enableAutostep(bikeConfig.step,cfg.stepWidth,false)
-      sim.controller.setMaxSlopeClimbAngle(bikeConfig.maxSlope)
-      sim.controller.setMinSlopeSlideAngle(bikeConfig.maxSlope)
-      const dest={x:bx,y:by+cfg.height/2+.055,z:bz}
-      sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.safeStep('bike:mount')
-      safe.set(dest.x,dest.y,dest.z);resetMotion();input.clearRun()
-      stopLocomotionActions();bikeObstacle='';bikeSpeed=0
-    }
-    wasCar=!!rides?.car
-    wasBike=!!rides?.bike
-    if(wasBike&&rides?.bike&&!crashSession){
-      rides.setEbikeEnvironmentHour(env.hour, env.night)
-      const isSharedBikeNow=rides.rideKind==='bike'&&rides.isShared
-      const spawnKeyNow=rides.bikeSpawnKey??''
-      const soloSvc=soloServices()
-      const slipAllowed=
-        isSharedBikeNow
-        &&getPlayMode()==='solo'
-        &&grounded
-        &&!getQuietZoneAt(start.x,start.z)
-        &&trafficDutyRef?.getSnapshot().phase!=='active'
-        &&document.body.dataset.photo!=='on'
-        &&document.body.dataset.drone!=='rc'
-        &&Boolean(spawnKeyNow&&soloSvc?.commerce.canCreditSharedEbikeCompensation(spawnKeyNow).allowed)
-      rides.setSharedSlipEnabled(slipAllowed)
-      // Consume one-shot pulse inputs ONCE per rendered frame (never inside multi-substep physics loop).
-      if(rideCtrl.parkToggle)rides.toggleEbikePark()
-      if(rideCtrl.kickstandToggle)rides.toggleEbikeKickstand()
-      if(rideCtrl.headlightCycle){
-        const beforeHl=rides.ebikeTelemetry?.headlight??'off'
-        const rKindNow=rides.rideKind==='bicycle'?'bicycle':'bike'
-        const vTypeNow=rides.vehicleType??'normal'
-        const nextHl=rides.cycleEbikeHeadlight()
-        if(nextHl!==beforeHl&&!isSharedHeadlightSwitchLocked(rKindNow,vTypeNow)&&(!verify||stuntMode)){
-          const hlText=nextHl==='high'?'远光灯已开启':nextHl==='low'?'近光灯已开启':'车灯已关闭'
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:hlText,ms:1600}}))
-        }
-      }
-      if(rideCtrl.turnLeftToggle)rides.toggleEbikeTurnSignal('left')
-      if(rideCtrl.turnRightToggle)rides.toggleEbikeTurnSignal('right')
-      if(rideCtrl.hazardToggle)rides.toggleEbikeHazard()
-      if(rideCtrl.hornPulse)rides.pulseEbikeHorn()
-      if(rideCtrl.cruiseToggle)rides.toggleEbikeCruise()
-      if(rideCtrl.gearSelect!==null)rides.setEbikeGear(rideCtrl.gearSelect)
-      else if(rideCtrl.gearDelta!==0)rides.shiftEbikeGear(rideCtrl.gearDelta)
-    }else if(wasCar&&rides?.car){
-      handleCarGearboxEvent(carGearbox.tick(Math.min(.12,Math.max(0,dt))))
-      if(!carHeadlightManual){
-        carHeadlight=env.night>=.45?'low':'off'
-      }
-      if(rideCtrl.headlightCycle){
-        carHeadlight=nextHeadlightMode(carHeadlight)
-        carHeadlightManual=true
-        if(!verify||stuntMode){
-          const hlText=carHeadlight==='high'?'轿车远光灯已开启':carHeadlight==='low'?'轿车近光灯已开启':'轿车大灯已关闭'
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:hlText,ms:1600}}))
-        }
-      }
-      if(carGearbox.strict&&rideCtrl.ignitionToggle){
-        handleCarGearboxResult(carGearbox.ignition(undefined,rides.speed))
-      }
-      if(carGearbox.strict&&rideCtrl.carGearSelect){
-        handleCarGearboxResult(carGearbox.shift(rideCtrl.carGearSelect,{speedMs:rides.speed,brake:lastCarBraking}))
-      }
-      if(rideCtrl.gearSelect!==null)rides.setCarModeByIndex(rideCtrl.gearSelect)
-      else if(rideCtrl.gearDelta!==0){
-        if(carGearbox.strict){
-          handleCarGearboxResult(carGearbox.lever(rideCtrl.gearDelta>0?'down':'up',{speedMs:rides.speed,brake:lastCarBraking}))
-        }else{
-          rides.shiftCarMode(rideCtrl.gearDelta)
-        }
-      }
-    }
-    const aboardGround=wasCar||wasBike
-    if(keys.jump&&!combat.f.down&&!combat.f.helping&&!aboardGround&&!busyFootAnim&&!inDeepSwim())jumpTimer=cfg.jumpBuffer
-    let stepJumpPulse=Boolean(keys.jump)
-    const swimWallFilter=(coll:import('@dimforge/rapier3d-compat').Collider)=>{
-      const k=sim.kinds.get(coll.handle)
-      return k!=='ground'&&k!=='overview'&&k!=='road'&&k!=='sidewalk'
-    }
-    const preLoopBody=sim.body.translation()
-    poseInterp.syncBeforeSubsteps(preLoopBody.x,preLoopBody.y,preLoopBody.z,aboardGround?rides?.heading:undefined)
-    if(piloting){resetWalkClock();plannedSteps=0}
-    else if(plannedSteps===undefined){manualClock.reset(poseAlpha);manualClock.advance(dt);plannedSteps=manualClock.steps;poseAlpha=manualClock.alpha}
-    else poseAlpha=alpha
-    const batchEpoch=walkClockEpoch
-    substeps: for(let substep=0;substep<plannedSteps&&batchEpoch===walkClockEpoch;substep++){
-      yield 'control'
-      if(batchEpoch!==walkClockEpoch)break
-      steps++;simSteps++;elapsed+=step
-      const stepBeginBody=sim.body.translation()
-      poseInterp.beginSubstep(stepBeginBody.x,stepBeginBody.y,stepBeginBody.z,aboardGround?rides?.heading:undefined)
-      if(grounded)coyoteTimer=cfg.coyote;else coyoteTimer=Math.max(0,coyoteTimer-step)
-      if(!aboardGround&&!busyFootAnim&&!launch&&jumpTimer>0&&coyoteTimer>0){
-        velocity=Math.sqrt(-2*cfg.gravity*cfg.jump)
-        grounded=false;coyoteTimer=0;jumpTimer=0;crouching=false;jumpStage='start';jumpStageTimer=0;setSnap(false)
-      }else jumpTimer=Math.max(0,jumpTimer-step)
-      if(velocity<=0&&!launch?.air)setSnap(true)
-
-      if(wasCar&&rides?.car){
-        const previous=rides.heading
-        driverPose.advanceMount(step)
-        const pedalRes=carGearbox.pedals(keys.forward,rides.speed,step)
-        if(pedalRes.hint)handleCarGearboxEvent(pedalRes.hint)
-        if(carGearbox.strict&&carGearbox.selector==='P'){
-          rides.stop()
-        }
-        bikeSpeed=rides.steerCar(pedalRes.forward,keys.right,step,driverPose.mounted,{handbrake:rideCtrl.wheelie||pedalRes.holdBrake})
-        wish.set(-Math.sin(rides.heading),-Math.cos(rides.heading))
-        vx=rides.carVelX;vz=rides.carVelZ
-        const carTel=rides.carTelemetry
-        if(driverPose.mounted){
-          if(carTel?.gtaPhysics){
-            const planar=Math.hypot(vx,vz)
-            const dHeading=shortestAngle(previous,rides.heading)
-            // GTA chase camera: trails drifting tail slightly, then smoothly swings back behind velocity vector.
-            yaw+=dHeading*(1-Math.min(.55,rides.carDrift*.68))
-            if(planar>3.5){
-              const travelHeading=Math.atan2(-vx,-vz)
-              const goalYaw=rides.speed>=0
-                ?rides.heading+shortestAngle(rides.heading,travelHeading)*(rides.carDrift>.12?.55:.20)
-                :rides.heading
-              yaw+=shortestAngle(yaw,goalYaw)*(1-Math.exp(-(rides.carDrift>.15?4.6:2.6)*step))
-            }
-          }else{
-            yaw+=rides.heading-previous
-          }
-        }else{
-          yaw+=shortestAngle(yaw,rides.heading)*(1-Math.exp(-10*step))
-        }
-      }else if(wasBike&&rides?.bike){
-        const previous=rides.heading
-        ridePose.advanceMount(step)
-        // Only lock steering input while actively crashed; ride.ts natively handles P-gear/kickstand interlock and brake-hold unlock!
-        const crashLocked=!!crashSession||knockdown.isDown||(rides.rideKind==='bike'&&ebikeFx.crashPhase!=='none')
-        if(crashLocked)rides.stop()
-        const stepCtrl=!crashLocked&&(rides.rideKind==='bike'||rides.rideKind==='bicycle')
-          ?{wheelie:rideCtrl.wheelie?1:0,tuck:rideCtrl.tuck,horn:rideCtrl.horn}
-          :undefined
-        bikeSpeed=rides.steer(crashLocked?0:keys.forward,crashLocked?0:keys.right,step,ridePose.mounted&&!crashLocked,stepCtrl)
-        wish.set(-Math.sin(rides.heading),-Math.cos(rides.heading))
-        if(ridePose.mounted&&!crashLocked)yaw+=rides.heading-previous
-        else if(!crashLocked)yaw+=shortestAngle(yaw,rides.heading)*(1-Math.exp(-10*step))
-        vx=wish.x*bikeSpeed;vz=wish.y*bikeSpeed
-      }else if(!aboardGround){
-        if(launch){
-          if(stepLaunch(launch,step,grounded)){
-            if(!sim.locked)applyFootController()
-            ebikeAudio.playCrashImpact(2+Math.hypot(launch.vx,launch.vz)*.4)
-          }
-          vx=launch.vx;vz=launch.vz
-        }
-        else if(kdSnap.isDown){vx=kdSnap.knockbackVel.x;vz=kdSnap.knockbackVel.z}
-        else if(busyFootAnim){vx=vz=0}
-        else{
-        const tgtSpd=maxSpeed*inputMag
-        if(!grounded){
-          const targetVx=wish.x*tgtSpd, targetVz=wish.y*tgtSpd
-          const dvx=targetVx-vx, dvz=targetVz-vz, diff=Math.hypot(dvx,dvz)
-          if(diff>1e-5){
-            const maxDelta=(inputMag>1e-3?cfg.airAccel:2.5)*step
-            if(diff<=maxDelta){vx=targetVx;vz=targetVz}else{vx+=dvx/diff*maxDelta;vz+=dvz/diff*maxDelta}
-          }
-        }else if(inputMag<=1e-3){
-          const curSpd=Math.hypot(vx,vz), drop=cfg.decel*step
-          if(curSpd<=drop||curSpd<.08){vx=vz=0}else{const scale=(curSpd-drop)/curSpd;vx*=scale;vz*=scale}
-        }else{
-          let along=vx*wish.x+vz*wish.y
-          let latX=vx-along*wish.x, latZ=vz-along*wish.y
-          const latLen=Math.hypot(latX,latZ), latDrop=cfg.grip*step
-          if(latLen<=latDrop){latX=latZ=0}else{const scale=(latLen-latDrop)/latLen;latX*=scale;latZ*=scale}
-          if(along<0){
-            along=Math.min(tgtSpd,along+cfg.decel*cfg.pivotBoost*step)
-          }else if(along<tgtSpd){
-            along=Math.min(tgtSpd,along+cfg.accel*step)
-          }else if(along>tgtSpd){
-            const dropRate=(!crouching&&!combat.f.down&&!combatStaggered&&along>cfg.walk*1.1)?14:cfg.decel
-            along=Math.max(tgtSpd,along-dropRate*step)
-          }
-          vx=wish.x*along+latX; vz=wish.y*along+latZ
-        }
-        }
-      }
-
-      const pos=sim.body.translation()
-      const preStepFootY=pos.y-cfg.height/2, wasGroundedStep=grounded
-      if(!aboardGround&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&!launch&&swim?.active){
-        const prevSwimSnap=swim.getSnapshot()
-        const prevSwimPhase=prevSwimSnap.phase
-        const prevWaterY=prevSwimSnap.waterY
-        const swimSprint=swimOverrideInput?.sprint!==undefined?swimOverrideInput.sprint:wantsRun
-        const swimAscend=swimOverrideInput?.ascend!==undefined?swimOverrideInput.ascend:Boolean(keys.ascend)
-        const swimDive=swimOverrideInput?.dive!==undefined?swimOverrideInput.dive:Boolean(keys.dive)
-        const sRes=swim.stepFixed(step,{x:pos.x,footY:preStepFootY,z:pos.z},{vx,vy:velocity,vz},{
-          wishX:wish.x,wishZ:wish.y,inputMag,
-          wantsSprint:swimSprint,
-          ascend:swimAscend,
-          jumpPulse:stepJumpPulse,
-          dive:swimDive,
-          cameraPitch:pitch,
-          facingYaw:facing,
-          canSprint:staminaUnlimited||stamina.getSnapshot().canRun,
-        })
-        stepJumpPulse=false
-        const enteredDeepNow=prevSwimPhase==='wading'&&(sRes.snapshot.phase==='surface'||sRes.snapshot.phase==='diving'||sRes.snapshot.phase==='climbing')
-        if(enteredDeepNow){
-          setSnap(false);crouching=false;jumpTimer=0
-          if(ticketHandover.active)ticketHandover.stop()
-          if(emote.id){emote.stop();emote.tick(.24,false)}
-          if(cigarette.active||hotbarSlot()==='smoke'){
-            cancelSmoke()
-            smoking?.tick(step,cigarette.view(),false)
-            selectSlot('hand')
-          }
-          fishing?.interruptCast()
-          if(hotbarSlot()==='fishing')selectSlot('hand')
-        }
-        let next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
-        if(sRes.justClimbedOut&&sRes.climbLandPos){
-          const land=sRes.climbLandPos
-          next={x:land.x,y:land.y+cfg.height/2+cfg.skin+.02,z:land.z}
-          facing=land.yaw+avatar.yaw
-          vx=vz=velocity=0;grounded=true;setSnap(true)
-          safe.set(next.x,next.y,next.z)
-          restoreFootLocomotion(avatar.clips.idle)
-        }else if(sRes.snapshot.phase==='climbing'){
-          next={x:pos.x+sRes.moveX,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+sRes.moveZ}
-          vx=vz=velocity=0;grounded=false;setSnap(false)
-        }else if(sRes.snapshot.phase==='dry'){
-          const drySup=sim.groundSurface(pos.x,pos.z,preStepFootY)??supportAt(pos.x,pos.z,preStepFootY)
-          const maxStepY=Number.isFinite(prevWaterY)?Math.max(preStepFootY,prevWaterY)+.55:preStepFootY+.65
-          const dryY=drySup&&drySup.y<=maxStepY?drySup.y:sRes.resolvedFootY
-          next={x:pos.x,y:dryY+cfg.height/2+cfg.skin+.01,z:pos.z}
-          vx=sRes.vx;vz=sRes.vz;velocity=0;grounded=true;setSnap(true)
-          applyFootController()
-          restoreFootLocomotion(avatar.clips.idle)
-        }else{
-          setSnap(false)
-          sim.controller.computeColliderMovement(sim.capsule,{x:sRes.moveX,y:0,z:sRes.moveZ},undefined,undefined,swimWallFilter)
-          const swMove=sim.controller.computedMovement()
-          const curPhase=sRes.snapshot.phase
-          const curWaterY=sRes.snapshot.waterY
-          const curBodyY=sRes.snapshot.bodyY
-          const candOk=(cx:number,cz:number,mdx:number,mdz:number)=>{
-            const cTile=sim.tileAt(cx,cz)
-            if(!sim.withinBounds(cx,cz)||(cTile&&!stream.loaded.has(cTile))||sim.insideHouse(cx,cz,sRes.resolvedFootY+cfg.height/2)){
-              return false
-            }
-            if(!swim.canMoveTo(curPhase,cx,cz,curWaterY,curBodyY,sRes.resolvedFootY))return false
-            const mLen=Math.hypot(mdx,mdz)
-            if(mLen>1e-4){
-              const probeX=cx+(mdx/mLen)*0.28
-              const probeZ=cz+(mdz/mLen)*0.28
-              if(!swim.canMoveTo(curPhase,probeX,probeZ,curWaterY,curBodyY,sRes.resolvedFootY))return false
-            }
-            return true
-          }
-          if(candOk(pos.x+swMove.x,pos.z+swMove.z,swMove.x,swMove.z)){
-            next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
-            vx=sRes.vx;vz=sRes.vz
-          }else{
-            // Steep embankment / underwater dry-shore barrier: slide smoothly along the unobstructed axis.
-            const tryX=Math.abs(swMove.x)>1e-5&&candOk(pos.x+swMove.x,pos.z,swMove.x,0)
-            const tryZ=Math.abs(swMove.z)>1e-5&&candOk(pos.x,pos.z+swMove.z,0,swMove.z)
-            if(tryX&&(!tryZ||Math.abs(swMove.x)>=Math.abs(swMove.z))){
-              next={x:pos.x+swMove.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
-              vx=sRes.vx;vz=0
-            }else if(tryZ){
-              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z+swMove.z}
-              vx=0;vz=sRes.vz
-            }else{
-              next={x:pos.x,y:sRes.resolvedFootY+cfg.height/2,z:pos.z}
-              vx=0;vz=0
-            }
-          }
-          if(sRes.snapshot.phase==='wading'){
-            const nextSample=swim.sampleAt(next.x,next.z,sRes.resolvedFootY)
-            if(!nextSample.water.inWater||nextSample.onDryBridge){
-              const drySup=supportAt(next.x,next.z,sRes.resolvedFootY)
-              if(drySup&&drySup.y<=Math.max(curWaterY,sRes.resolvedFootY)+.55)next.y=drySup.y+cfg.height/2+cfg.skin+.01
-            }
-          }
-          velocity=sRes.vy
-          grounded=sRes.snapshot.phase==='wading'
-          if(sRes.snapshot.needsShoreRescue){
-            const shore=sim.findFlatGround(next.x,next.z)
-            if(shore&&place(shore.x,shore.z,'swim-rescue',true,shore)){
-              resets++;poseInterp.snap(shore.x,shore.y,shore.z)
-              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'换气受阻，已护送回岸边',ms:2400}}))
-              break
-            }
-            if(safe.lengthSq()>0&&place(safe.x,safe.z,'swim-rescue-safe',true)){
-              resets++;poseInterp.snap(safe.x,safe.y,safe.z)
-              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'换气受阻，已护送回岸边',ms:2400}}))
-              break
-            }
-          }
-        }
-        traveled+=Math.hypot(next.x-pos.x,next.z-pos.z)
-        sim.body.setNextKinematicTranslation(next)
-        if((yield 'walk:tick')===false)break
-        if(batchEpoch!==walkClockEpoch)break
-        poseInterp.endSubstep(next.x,next.y,next.z,undefined)
-        continue substeps
-      }
-      const canTrackAir=!wasCar&&!rides?.boat&&!stuck&&!piloting&&!combat.f.down&&!kdSnap.isDown&&!launch&&!crashSession&&!standUpSession&&!pickupSession
-      velocity+=(velocity>0?cfg.gravity:cfg.fallGravity)*step
-      const stepDx=(wasCar?vx:aboardGround?wish.x*bikeSpeed:vx)*step, stepDz=(wasCar?vz:aboardGround?wish.y*bikeSpeed:vz)*step
-      const foot=pos.y-cfg.height/2
-      const inOpenWell=openWellAt(pos.x,pos.z,foot)
-      const surfLm=!wasCar&&!inOpenWell&&sim.surface(pos.x,pos.z,'landmark',foot+.25,.7)
-      const flushRoad=!wasCar&&!surfLm&&sim.surface(pos.x,pos.z,'road',foot+.25,.45)
-      const overheadRoad=!wasCar&&!surfLm&&!flushRoad&&sim.surface(pos.x,pos.z,'road',foot+2.2,1.4)
-      const onLandmark=!wasCar&&!inOpenWell&&(!!surfLm||(wasLandmarkHit&&(!flushRoad||Math.abs(flushRoad.y-foot)>.28))||(!!overheadRoad&&overheadRoad.y>foot+.8))
-      const filterRoad=onLandmark?(coll:import('@dimforge/rapier3d-compat').Collider)=>sim.kinds.get(coll.handle)!=='road':undefined
-      const horzDist=Math.hypot(stepDx,stepDz)
-      const spatialSubs=aboardGround&&horzDist>.14?Math.min(6,Math.ceil(horzDist/.14)):1
-      const inspectBikeCollisions=(dirX:number,dirZ:number,footY:number):{hit:''|'collision'|'building',minDot:number}=>{
-        let hit:''|'collision'|'building'='', minDot=1
-        for(let at=0;at<sim.controller.numComputedCollisions();at++){
-          const contact=sim.controller.computedCollision(at)
-          if(!contact||contact.normal1.y>=Math.cos(bikeConfig.maxSlope))continue
-          const dot=contact.normal1.x*dirX+contact.normal1.z*dirZ
-          if(dot>=-.2)continue
-          const kind=contact.collider?sim.kinds.get(contact.collider.handle):undefined
-          if(kind==='sidewalk'||kind==='road')continue
-          if((kind==='deck'||kind==='deckThin'||kind==='ground'||kind==='landmark')&&contact.witness1.y<=footY+bikeConfig.step+.05)continue
-          if(dot<minDot)minDot=dot
-          if(kind==='building')hit='building'
-          else if(!hit)hit='collision'
-        }
-        return {hit,minDot}
-      }
-      const classifyBikeCollision=(dirX:number,dirZ:number,footY:number):''|'collision'|'building'=>inspectBikeCollisions(dirX,dirZ,footY).hit
-      let move={x:0,y:0,z:0}
-      let next={x:pos.x,y:pos.y,z:pos.z}
-      let substepHit:''|'collision'|'building'=''
-      let substepBlocked=false
-      if(spatialSubs===1){
-        sim.controller.computeColliderMovement(sim.capsule,{x:stepDx,y:velocity*step,z:stepDz},undefined,undefined,filterRoad)
-        move=sim.controller.computedMovement()
-        next={x:pos.x+move.x,y:pos.y+move.y,z:pos.z+move.z}
-        if(rides?.bike&&Math.abs(bikeSpeed)>1e-4){
-          const bikeSign=bikeSpeed>=0?1:-1,dirX=wish.x*bikeSign,dirZ=wish.y*bikeSign
-          const subDist=Math.hypot(stepDx,stepDz),subFwd=move.x*dirX+move.z*dirZ
-          const col=inspectBikeCollisions(dirX,dirZ,next.y-cfg.height/2)
-          if(col.hit&&(col.minDot<=-.45||subFwd<subDist*.65)){substepHit=col.hit;substepBlocked=true}
-          const rayHit=sim.bikePathBlocked(pos.x,pos.z,next.x,next.z,Math.max(foot,next.y-cfg.height/2)+.45,bikeConfig.maxSlope)
-          if(rayHit){
-            if(rayHit==='building'||!substepHit)substepHit=rayHit
-            substepBlocked=true
-            next={x:pos.x,y:pos.y,z:pos.z};move={x:0,y:0,z:0}
-          }
-        }
-      }else{
-        const subDx=stepDx/spatialSubs, subDy=(velocity*step)/spatialSubs, subDz=stepDz/spatialSubs
-        const bikeSign=bikeSpeed>=0?1:-1
-        const dirX=wish.x*bikeSign,dirZ=wish.y*bikeSign
-        const subDist=Math.hypot(subDx,subDz)
-        for(let sub=0;sub<spatialSubs;sub++){
-          const cur=sim.body.translation()
-          sim.controller.computeColliderMovement(sim.capsule,{x:subDx,y:subDy,z:subDz},undefined,undefined,filterRoad)
-          const subMove=sim.controller.computedMovement()
-          const cand={x:cur.x+subMove.x,y:cur.y+subMove.y,z:cur.z+subMove.z}
-          const candFoot=cand.y-cfg.height/2
-          const subFwd=subMove.x*dirX+subMove.z*dirZ
-          if(rides?.bike&&sim.controller.numComputedCollisions()>0){
-            const col=inspectBikeCollisions(dirX,dirZ,candFoot)
-            if(col.hit==='building'||(!substepHit&&col.hit))substepHit=col.hit
-            if(col.hit&&(col.minDot<=-.45||subFwd<subDist*.65||Math.hypot(subMove.x,subMove.z)<subDist*.55)){
-              substepBlocked=true
-              next={x:cur.x,y:cur.y,z:cur.z}
-              move={x:next.x-pos.x,y:next.y-pos.y,z:next.z-pos.z}
-              break
-            }
-          }
-          const rayHit=rides?.bike
-            ?sim.bikePathBlocked(cur.x,cur.z,cand.x,cand.z,Math.max(cur.y-cfg.height/2,candFoot)+.45,bikeConfig.maxSlope)
-            :(sim.pathBlocked(cur.x,cur.z,cand.x,cand.z,Math.max(cur.y-cfg.height/2,candFoot)+.45)?'collision':'')
-          const houseBlocked=sim.insideHouse(cand.x,cand.z,cand.y)
-          if(rayHit||houseBlocked){
-            if(houseBlocked)substepHit='building'
-            else if(rayHit==='building'||!substepHit)substepHit=rayHit
-            substepBlocked=true
-            next={x:cur.x,y:cur.y,z:cur.z}
-            move={x:next.x-pos.x,y:next.y-pos.y,z:next.z-pos.z}
-            break
-          }
-          next=cand
-          move={x:next.x-pos.x,y:next.y-pos.y,z:next.z-pos.z}
-          if(sub<spatialSubs-1){
-            sim.body.setTranslation(next,true)
-            sim.body.setNextKinematicTranslation(next)
-            if((yield 'vehicle:tick')===false)break substeps
-          }
-          if(sim.controller.numComputedCollisions()>0&&Math.hypot(subMove.x,subMove.z)<subDist*.55){substepBlocked=true;break}
-        }
-      }
-      if(aboardGround&&sim.insideHouse(next.x,next.z,next.y)){
-        if(rides?.bike){
-          substepHit='building';substepBlocked=true
-          next={x:pos.x,y:pos.y,z:pos.z};move={x:0,y:0,z:0};vx=vz=0
-        }else{
-          next={x:pos.x,y:pos.y,z:pos.z};vx=vz=0;rides?.stop();bikeSpeed=0;bikeObstacle='building'
-        }
-      }
-      if(bridge&&!stream.landmarks.has(bridge)){
-        const distance=bridgeDistance(pos.x,pos.z)
-        if(distance<cfg.collisionRadius){
-          stream.updateLandmarks?.(bridgeEye.set(pos.x,pos.y,pos.z),bridge)
-          const ahead=bridgeDistance(next.x,next.z)
-          if(ahead<=0&&ahead<distance){next.x=pos.x;next.z=pos.z}
-        }
-      }
-      if(combat.f.down){
-        const floor=sim.groundSurface(next.x,next.z,pos.y-cfg.height/2)
-        if(!floor||floor.slope>cfg.slope||Math.abs(floor.y-(pos.y-cfg.height/2))>.16){
-          next.x=pos.x;next.z=pos.z;vx=vz=0
-        }
-      }
-      const preLandVy=velocity
-      const nowGrounded=sim.controller.computedGrounded()
-      if(velocity<=0){
-        if(nowGrounded){grounded=true;velocity=0}
-        else if(move.y>velocity*step*.25&&Math.abs(move.y)<.005){
-          const ledge=sim.groundSurface(next.x,next.z,next.y-cfg.height/2)
-          if(ledge&&(next.y-cfg.height/2)-ledge.y<=.14){grounded=true;velocity=0}
-          else{grounded=false;velocity=Math.max(velocity,-2)}
-        }else grounded=false
-      }else if(move.y<velocity*step*.25)velocity=0
-      let touchedLandmark=false
-      for(let at=0;at<sim.controller.numComputedCollisions();at++){const coll=sim.controller.computedCollision(at)?.collider;if(coll){const k=sim.kinds.get(coll.handle);if(k==='landmark')touchedLandmark=true;if(verify)lastHits.push(k==='deckThin'?'deck':k??'')}}
-      wasLandmarkHit=touchedLandmark
-      const nextTile=sim.tileAt(next.x,next.z)
-      if(nextTile&&!stream.loaded.has(nextTile)){next.x=pos.x;next.z=pos.z;vx=vz=0;rides?.stop();bikeSpeed=0}
-      const nextFoot=next.y-cfg.height/2
-      const boreFloor=tunnelFloor(manifest.tunnels,next.x,next.z,nextFoot)
-      const wellFloor=underpassFloor(manifest.groundCutouts,manifest.shizijieUnderpass,next.x,next.z,nextFoot)
-      const inBore=boreFloor!==undefined||wellFloor!==undefined
-      // The shared bridge landing clips its duplicate road collider. The
-      // deck under the player's feet also supports travel across this seam.
-      let ground=(inBore?sim.surface(next.x,next.z,'road',next.y+1,6.5):sim.surface(next.x,next.z,'ground'))
-        ?? sim.surface(next.x,next.z,'deck',nextFoot+.45,1.25)
-      // A vertical ray can miss both adjoining road triangles on their seam.
-      // Require real road support on opposite sides, at the baked bore elevation.
-      if(!ground&&boreFloor!==undefined&&Math.abs(nextFoot-boreFloor)<.18){
-        for(const [dx,dz] of [[.02,0],[0,.02]]){
-          const left=sim.surface(next.x-dx,next.z-dz,'road',next.y+1,5)
-          const right=sim.surface(next.x+dx,next.z+dz,'road',next.y+1,5)
-          if(left&&right&&Math.max(Math.abs(left.y-boreFloor),Math.abs(right.y-boreFloor))<=.05){
-            ground=left
-            break
-          }
-        }
-      }
-      if(!ground&&wellFloor!==undefined&&nextFoot>=wellFloor-.8&&nextFoot<=wellFloor+2.5){
-        for(const [dx,dz] of [[.06,0],[0,.06],[-.06,0],[0,-.06],[.16,0],[0,.16],[-.16,0],[0,-.16]]){
-          const hit=sim.surface(next.x+dx,next.z+dz,'road',next.y+1,6.5)
-          if(hit&&hit.y>=wellFloor-1.2&&hit.y<=wellFloor+1.2){ground=hit;break}
-        }
-        if(!ground){
-          const lm=sim.surface(next.x,next.z,'landmark',next.y+1,6.5)
-          if(lm&&lm.y>=wellFloor-1.2)ground=lm
-        }
-      }
-      if((!ground||nextFoot<ground.y-3)&&rides?.car){
-        const priorFloor=tunnelFloor(manifest.tunnels,pos.x,pos.z,pos.y-cfg.height/2)
-        const target=boreFloor??priorFloor
-        if(target!==undefined&&Math.abs(nextFoot-target)<.2){
-          for(const [east,south] of [[0,0],[.08,0],[0,.08],[.12,0],[0,.12]]){
-            const support=sim.surface(next.x+east,next.z+south,'road',nextFoot+.5,1)
-            const opposite=sim.surface(next.x-east,next.z-south,'road',nextFoot+.5,1)
-            if(support&&opposite&&Math.max(Math.abs(support.y-target),Math.abs(opposite.y-target))<.08){ground=support;break}
-          }
-        }
-      }
-      if(!ground||nextFoot<ground.y-3){
-        if(verify)console.warn('walk:unsupported',JSON.stringify({x:next.x,z:next.z,foot:nextFoot,boreFloor,ground:ground?.y,hits:lastHits}))
-        if(place(safe.x,safe.z,'rescue'))resets++
-        break
-      }
-      if(!aboardGround&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&!launch&&swim?.enabled){
-        const foot=next.y-cfg.height/2
-        const sample=swim.sampleAt(next.x,next.z,foot)
-        if(sample.water.inWater&&!sample.onDryBridge&&foot<=sample.water.waterY+.14&&sample.water.depth>=0.22){
-          const enterRes=swim.stepFixed(step,{x:next.x,footY:foot,z:next.z},{vx,vy:velocity,vz},{
-            wishX:wish.x,wishZ:wish.y,inputMag,
-            wantsSprint:swimOverrideInput?.sprint!==undefined?swimOverrideInput.sprint:wantsRun,
-            ascend:swimOverrideInput?.ascend!==undefined?swimOverrideInput.ascend:Boolean(keys.ascend),
-            jumpPulse:false,
-            dive:swimOverrideInput?.dive!==undefined?swimOverrideInput.dive:Boolean(keys.dive),
-            cameraPitch:pitch,
-            facingYaw:facing,
-            canSprint:staminaUnlimited||stamina.getSnapshot().canRun,
-          })
-          if(enterRes.snapshot.inWater){
-            resetAirTracker(enterRes.resolvedFootY)
-            next.y=enterRes.resolvedFootY+cfg.height/2
-            vx=enterRes.vx;vz=enterRes.vz;velocity=enterRes.vy
-            grounded=enterRes.snapshot.phase==='wading'
-            if(enterRes.snapshot.phase==='surface'){
-              setSnap(false);crouching=false;jumpTimer=0
-              if(ticketHandover.active)ticketHandover.stop()
-              if(emote.id){emote.stop();emote.tick(.24,false)}
-              if(cigarette.active||hotbarSlot()==='smoke'){
-                cancelSmoke()
-                smoking?.tick(step,cigarette.view(),false)
-                selectSlot('hand')
-              }
-              fishing?.interruptCast()
-              if(hotbarSlot()==='fishing')selectSlot('hand')
-            }
-          }
-        }
-      }else if(sim.wet(next.x,next.z)){
-        const foot=next.y-cfg.height/2,deck=sim.surface(next.x,next.z,'deck')
-        if(!deck||foot<deck.y-.35){
-          // A raised carriageway can cross a wet terrain cell without a
-          // separate bridge deck. Require solid support above the waterline.
-          // Reach 3.6 m down from foot+0.6 (to foot-3.0 m) so jumping (+1.2 m)
-          // and vaulting bridge railings (+1.08 m + jump) keep landmark bridge
-          // support while staying strictly below overhead spans from underneath.
-          const tread=sim.surface(next.x,next.z,'landmark',foot+.6,3.6)
-            ?? sim.groundSurface(next.x,next.z,foot)
-          const tile=sim.tileAt(next.x,next.z),water=tile&&stream.loaded.get(tile)?.water
-          const level=tile&&water?water[Math.round((next.z-tile.z)/4)*65+Math.round((next.x-tile.x)/4)]/10:Infinity
-          if(!tread||tread.y<level){next.x=pos.x;next.z=pos.z;vx=vz=0;blockedWater=true;if(!rides?.bike||!substepHit){rides?.stop();bikeSpeed=0}}
-        }
-      }
-      if(canTrackAir&&!blockedWater){
-        const curFootY=next.y-cfg.height/2
-        if(!grounded){
-          if(!airTracked){
-            airTracked=true
-            airLaunchFootY=preStepFootY
-            airPeakFootY=Math.max(preStepFootY,curFootY)
-            airMinVy=Math.min(0,preLandVy)
-          }else{
-            airPeakFootY=Math.max(airPeakFootY,curFootY)
-            airMinVy=Math.min(airMinVy,preLandVy)
-          }
-        }else if(airTracked||(!wasGroundedStep&&airMinVy<=-HIGH_FALL_THRESHOLDS.minLandingSpeedMs)){
-          const peak=airTracked?airPeakFootY:Math.max(preStepFootY,curFootY)
-          const launch=airTracked?airLaunchFootY:preStepFootY
-          const landSpd=Math.max(-preLandVy,-airMinVy)
-          const hf=evaluateHighFallImpact({
-            peakDropM:peak-curFootY,
-            netDropM:launch-curFootY,
-            landingSpeedMs:landSpd,
-            horizontalVx:vx,
-            horizontalVz:vz,
-            yaw:figure.rotation.y,
-          })
-          resetAirTracker(curFootY)
-          if(hf&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
-            if(wasBike&&rides?.bike&&!crashSession){
-              const side: -1|1=rides.lean>=0?1:-1
-              triggerTwoWheelCrash('impact',side,{kind:'high_fall',reason:'high_fall',severity:hf.severity,dir:hf.dir,speedMs:hf.impactSpeed+hf.verticalSpeed*.35})
-            }else if(!aboardGround&&!knockdown.isDown){
-              emote.stop();cancelSmoke();jumpTimer=0;crouching=false
-              knockdown.triggerKnockdown('high_fall',hf.dir,hf.severity,{
-                yaw:figure.rotation.y,
-                fallHeight:hf.fallHeight,
-                verticalSpeed:hf.verticalSpeed,
-                impactSpeed:hf.impactSpeed,
-                fromRide:false,
-              })
-              syncKnockdownDomState(true)
-            }
-          }
-        }else{
-          airLaunchFootY=curFootY;airPeakFootY=curFootY;airMinVy=0
-        }
-      }
-      if(rides?.car){
-        const res=rides.resolveCarMove({
-          pos,next,move,heading:rides.heading,speed:bikeSpeed,step,
-          insideHouse:sim.insideHouse,
-          carBlockedAt:(x,footY,z,hdg,sgn)=>sim.carOverlap(x,footY,z,hdg,sgn),
-          collisionKind:(dirX,dirZ)=>{
-            let hit:''|'collision'|'building'=''
-            const footY=next.y-cfg.height/2
-            for(let at=0;at<sim.controller.numComputedCollisions();at++){
-              const contact=sim.controller.computedCollision(at)
-              if(!contact||contact.normal1.y>=Math.cos(carConfig.maxSlope))continue
-              if(contact.normal1.x*dirX+contact.normal1.z*dirZ>=-.2)continue
-              const kind=contact.collider?sim.kinds.get(contact.collider.handle):undefined
-              if((kind==='deck'||kind==='deckThin'||kind==='ground'||kind==='sidewalk'||kind==='road')&&contact.witness1.y<=footY+carConfig.curbStep+.05)continue
-              if(kind==='building')return 'building'
-              hit='collision'
-            }
-            return hit
-          },
-          stopCar:()=>rides!.stop(),
-        })
-        bikeSpeed=res.speed
-        vx=rides.carVelX;vz=rides.carVelZ
-        const impactPulse=rides.consumeCarImpact()
-        if(impactPulse>0){
-          carRig.triggerImpact(impactPulse)
-          carShake=Math.max(carShake,Math.min(1.35,impactPulse*.85))
-        }
-        if(res.blocked){bikeObstacle=res.reason}
-        else if(Math.hypot(vx,vz)>.15){bikeObstacle=''}
-      }
-      else if(rides?.bike){
-        const res=rides.resolveMove({
-          pos,next,move,heading:rides.heading,speed:bikeSpeed,step,
-          pavement:rides.pavement,insideHouse:sim.insideHouse,
-          blockedAt:(x,y,z)=>sim.isBlockedAt(x,y,z),
-          wetSurface:sim.wet(next.x,next.z),
-          collisionBlocked:substepBlocked,
-          collisionKind:(dirX,dirZ)=>substepHit||classifyBikeCollision(dirX,dirZ,next.y-cfg.height/2),
-          stopBike:()=>rides!.stop(),
-          dampBike:s=>rides!.dampSpeed(s),
-          capOffRoad:(s,lim)=>rides!.capSpeed(s,lim),
-        })
-        bikeSpeed=res.speed
-        if(res.blocked){bikeObstacle=res.reason;vx=vz=0}
-        else{vx=wish.x*bikeSpeed;vz=wish.y*bikeSpeed;if(Math.abs(bikeSpeed)>.15)bikeObstacle=''}
-      }
-      else{
-        const preColVx=vx,preColVz=vz
-        let tripColNx=0,tripColNz=0,hasTripCollider=false,tripNonRail=false
-        for(let at=0;at<sim.controller.numComputedCollisions();at++){
-          const contact=sim.controller.computedCollision(at)
-          if(!contact||contact.normal1.y>=Math.cos(cfg.slope))continue
-          const nx=contact.normal1.x, nz=contact.normal1.z, len=Math.hypot(nx,nz)
-          if(len<1e-4)continue
-          const ux=nx/len, uz=nz/len, dot=vx*ux+vz*uz
-          const coll=contact.collider
-          const cKind=coll?sim.kinds.get(coll.handle):undefined
-          const isObstacleCollider=!!coll&&(cKind==='rail'||(cKind==='building'&&sim.sources.has(coll.handle)))
-          if(isObstacleCollider&&dot<0){tripColNx+=ux;tripColNz+=uz;hasTripCollider=true;if(cKind!=='rail')tripNonRail=true}
-          if(dot<0){
-            const stepInto=stepDx*ux+stepDz*uz, moveInto=move.x*ux+move.z*uz
-            if(moveInto>stepInto*.5){vx-=dot*ux;vz-=dot*uz}
-          }
-        }
-        const preContactX=next.x,preContactZ=next.z
-        const contactFootY=next.y-cfg.height/2
-        const hitBusFoot=resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,visitBusSolids,sim.canTrafficPush)
-        if(resolveContact(next,contactFootY,rides?.heading??0,cfg.radius,0,undefined,sim.canTrafficPush)||hitBusFoot){
-          const pushX=next.x-preContactX,pushZ=next.z-preContactZ
-          const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
-          vx=vz=0
-          // A vehicle waits for whoever lies in front of it; it does not push the body along.
-          if(knockdown.isDown&&!launch?.air){next.x=preContactX;next.z=preContactZ}
-          if(!aboardGround&&!knockdown.isDown&&!standUpSession&&!pickupSession&&!combat.f.down&&(!trafficDutyRef||trafficDutyRef.getSnapshot().phase!=='active')){
-            const nowMs=performance.now()
-            const struck=vehicleHitAt(preContactX,contactFootY,preContactZ,preColVx,preColVz)
-              ??(hitSlot?{hit:evaluateVehicleContact({kind:'car',x:hitSlot.x,z:hitSlot.z,fx:hitSlot.vx/(hitSlot.speed||1),fz:hitSlot.vz/(hitSlot.speed||1),halfWidth:hitSlot.hw,halfLength:hitSlot.hl,speed:hitSlot.speed},{x:preContactX,z:preContactZ,vx:preColVx,vz:preColVz,radius:cfg.radius}),solid:undefined}:undefined)
-            if(struck?.hit&&nowMs-prevContactKnockdownAt>=1500&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
-              const {hit,solid}=struck
-              emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
-              knockdown.triggerKnockdown('vehicle_hit',{x:hit.vx,z:hit.vz},hit.severity,{
-                yaw:figure.rotation.y,impactSpeed:hit.closing,fromRide:false,
-                launch:{flightSec:hit.flightSec,slideSec:hit.slideSec},
-              })
-              // The driver stops instead of rolling on over whoever lies in front.
-              if(solid)trafficCommands.hold(solid,nowMs+3500)
-              ebikeAudio.playCrashImpact(hit.closing)
-              beginLaunch(hit,contactFootY)
-              prevContactKnockdownAt=nowMs
-              syncKnockdownDomState(true)
-            }
-            // IDOK-620：人走/跑向车（静止或低速）只被挡住，不再判定绊倒。
-          }
-        }
-        if(!sim.withinBounds(next.x,next.z)){next.x=pos.x;next.z=pos.z;vx=vz=0}
-        const footObsActor={radius:Math.max(cfg.radius+cfg.skin,.315),height:cfg.height,halfWidth:0,halfLength:0,heading:0}
-        let obstacleHit=sim.resolveObstacleStep(pos,next,footObsActor)
-        if(!obstacleHit.blocked&&Math.hypot(preColVx,preColVz)>=5.2&&Math.hypot(move.x-stepDx,move.z-stepDz)>.012){
-          const probeNext={x:pos.x+stepDx,y:next.y,z:pos.z+stepDz}
-          const probeHit=sim.resolveObstacleStep(pos,probeNext,footObsActor)
-          if(probeHit.blocked)obstacleHit=probeHit
-        }
-        if(obstacleHit.blocked){
-          const dot=vx*obstacleHit.normalX+vz*obstacleHit.normalZ
-          if(dot<0){vx-=dot*obstacleHit.normalX;vz-=dot*obstacleHit.normalZ}
-        }
-        if(!aboardGround&&!knockdown.isDown&&!standUpSession&&!pickupSession&&!combat.f.down&&grounded&&!blockedWater&&(obstacleHit.blocked||hasTripCollider)){
-          const nowMs=performance.now()
-          if(nowMs-prevObstacleTripAt>=1500&&(!trafficDutyRef||trafficDutyRef.canStartKnockdown())){
-            const nx=obstacleHit.blocked?obstacleHit.normalX:tripColNx
-            const nz=obstacleHit.blocked?obstacleHit.normalZ:tripColNz
-            const trip=evaluateObstacleTripImpact({
-              vx:preColVx,
-              vz:preColVz,
-              normalX:nx,
-              normalZ:nz,
-              blocked:true,
-              // IDOK-849：护栏单独用更严的门槛，贴着护栏跑、斜着蹭上去都不摔。
-              railing:obstacleHit.blocked?/护栏|栏杆|rail/i.test(obstacleHit.label):!tripNonRail,
-              yaw:figure.rotation.y,
-            })
-            if(trip){
-              vx=vz=0
-              emote.stop();cancelSmoke();jumpTimer=0;crouching=false;resetAirTracker()
-              knockdown.triggerKnockdown('obstacle_trip',trip.dir,trip.severity,{
-                yaw:figure.rotation.y,
-                impactSpeed:trip.impactSpeed,
-                fromRide:false,
-              })
-              prevObstacleTripAt=nowMs
-              syncKnockdownDomState(true)
-            }
-          }
-        }
-      }
-      if(aboardGround){
-        const preContactX=next.x,preContactZ=next.z
-        const preContactSpeed=rides?.bike?Math.abs(bikeSpeed):0
-        const contactFootY=next.y-cfg.height/2
-        // IDOK-649: a moving car throws the two-wheelers it runs into and drives on, a little slower.
-        if(rides?.car&&(!trafficDutyRef||trafficDutyRef.getSnapshot().phase!=='active')){
-          const hard=knockRiders(next,contactFootY,rides.heading,.86*CAR_SCALE,2.12*CAR_SCALE,vx,vz,(x,z,ux,uz,y)=>{
-            for(let far=2;far<=14;far+=2)if(sim.pathBlocked(x,z,x+ux*far,z+uz*far,y+.6))return far-2
-            return 14
-          })
-          if(hard>0){
-            const share=Math.max(.62,.9-hard*.012)
-            rides.slowCar(share);bikeSpeed*=share;vx*=share;vz*=share
-            carRig.triggerImpact(Math.min(1.1,.3+hard*.05))
-            carShake=Math.max(carShake,Math.min(.9,.25+hard*.04))
-            ebikeAudio.playCrashImpact(hard)
-          }
-        }
-        const hitBusVeh=resolveContact(next,contactFootY,rides?.heading??0,rides?.car?.86*CAR_SCALE:rides?.bike?.32:cfg.radius,rides?.car?2.12*CAR_SCALE:rides?.bike?.85:0,visitBusSolids,sim.canTrafficPush)
-        if(resolveContact(next,contactFootY,rides?.heading??0,rides?.car?.86*CAR_SCALE:rides?.bike?.32:cfg.radius,rides?.car?2.12*CAR_SCALE:rides?.bike?.85:0,undefined,sim.canTrafficPush)||hitBusVeh){
-          const pushX=next.x-preContactX,pushZ=next.z-preContactZ
-          const hitSlot=findMovingTrafficHitAt(preContactX,preContactZ,next.x,contactFootY,next.z,pushX,pushZ)
-          vx=vz=bikeSpeed=0
-          if(rides?.bike){
-            rides.tryBikeImpactCrash(Math.max(preContactSpeed,hitSlot?.speed??0))
-            rides.stop()
-            bikeObstacle='collision'
-          }else if(rides?.car){
-            rides.stop()
-            bikeObstacle='collision'
-          }
-        }
-        if(!sim.withinBounds(next.x,next.z)){
-          next.x=pos.x;next.z=pos.z;vx=vz=bikeSpeed=0
-          rides?.stop()
-        }
-        const preObsBikeSpd=rides?.bike?Math.abs(bikeSpeed):0
-        const obstacleHit=sim.resolveObstacleStep(pos,next,{
-          radius:rides?.car?.86*CAR_SCALE:rides?.bike?.34:Math.max(cfg.radius+cfg.skin,.315),
-          height:cfg.height,
-          halfWidth:rides?.car?.86*CAR_SCALE:rides?.bike?.34:0,
-          halfLength:rides?.car?2.12*CAR_SCALE:rides?.bike?.82:0,
-          heading:rides?.heading??0,
-        })
-        if(obstacleHit.blocked){
-          if(rides?.bike&&!crashSession)rides.tryBikeImpactCrash(preObsBikeSpd)
-          rides?.stop();bikeSpeed=vx=vz=0;bikeObstacle='collision'
-        }
-      }
-      if(launch&&!aboardGround){
-        if(blockedWater)launch.vx=launch.vz=0
-        if(!confineLaunch(launch,pos,next,step,launchWorld))vx=vz=0
-      }
-      if(!aboardGround&&!launch&&knockdown.isDown&&knockdown.getSnapshot().landed&&(next.x!==pos.x||next.z!==pos.z)){
-        const curFoot=pos.y-cfg.height/2
-        const nextSurf=sim.sampleKnockdownGround(next.x,next.z,curFoot)
-        if(!nextSurf||nextSurf.y<curFoot-.7){
-          next.x=pos.x;next.z=pos.z;vx=vz=0
-        }
-      }
-      if(trafficDutyRef&&trafficDutyRef.getSnapshot().phase==='active'){
-        const dutyClamp=trafficDutyRef.clampPlayerPos({x:next.x,y:next.y-cfg.height/2,z:next.z},{emitHostClamp:false})
-        if(dutyClamp.clamped){
-          next.x=dutyClamp.pos.x
-          next.y=dutyClamp.pos.y+cfg.height/2
-          next.z=dutyClamp.pos.z
-          vx=vz=velocity=bikeSpeed=0
-          if(rides?.bike||rides?.car){
-            rides.stop()
-            figure.position.set(next.x,dutyClamp.pos.y,next.z)
-            rides.park(figure.position)
-          }
-        }
-      }
-      // At a surveyed portal the capsule can catch an internal triangle edge
-      // even when the support ray and the continuous finished floor agree.
-      // Carry grounded runners along that floor while preserving jumps and steps.
-      if(!aboardGround && !busyFootAnim && !combat.f.down && !launch && wasGroundedStep &&
-        velocity<=0 && boreFloor!==undefined && Math.abs(ground.y-boreFloor)<.035 &&
-        Math.abs(next.y-cfg.height/2-boreFloor)<.18){
-        const floor=tunnelFloor(manifest.tunnels,next.x,next.z,nextFoot,true)
-        const prior=floor===undefined?undefined:tunnelFloor(manifest.tunnels,pos.x,pos.z,preStepFootY,true)
-        if(floor!==undefined && prior!==undefined && nextFoot-floor>cfg.skin+.024 &&
-          Math.abs(preStepFootY-prior-cfg.skin)<.065 &&
-          Math.abs(floor-prior)<=.085*Math.hypot(next.x-pos.x,next.z-pos.z)+.002){
-          next.y=floor+cfg.height/2+cfg.skin+.005
-          grounded=true;velocity=0
-        }
-      }
-      const stepMoveDist=Math.hypot(next.x-pos.x,next.y-pos.y,next.z-pos.z)
-      traveled+=Math.hypot(next.x-pos.x,next.z-pos.z);sim.body.setNextKinematicTranslation(next)
-      if((yield 'walk:tick')===false)break
-      if(grounded&&!blockedWater&&!isUnsafeStairwellSpot(next.x,next.z,.25))safe.set(next.x,next.y,next.z)
-      if(aboardGround||launch||busyFootAnim||combat.f.down||knockdown.isDown||Math.hypot(next.x-bankAnchor.x,next.z-bankAnchor.z)>.8){
-        bankAnchor.x=next.x;bankAnchor.z=next.z;bankStuck=0
-      }else if(inputMag>.1&&(bankStuck+=step)>=BANK_STUCK_SEC){
-        bankStuck=0
-        // IDOK-836: a submerged step / rail / road under the feet makes onBankFoot false, yet every neighbouring cell is
-        // wet, so blockedWater cancels all movement. Pushing against the water with no way out is stuck too.
-        const wadeTrapped=blockedWater&&sim.wet(next.x,next.z)
-        const shore=wadeTrapped||sim.onBankFoot(next.x,next.z,next.y-cfg.height/2)?sim.findFlatGround(next.x,next.z):null
-        if(shore&&place(shore.x,shore.z,'shore-rescue',true,shore)){
-          resets++;poseInterp.snap(shore.x,shore.y,shore.z)
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'岸太陡爬不上去，已把你送回岸上',ms:2400}}))
-          break
-        }
-        if(wadeTrapped&&place(safe.x,safe.z,'shore-rescue-safe',true)){
-          resets++;poseInterp.snap(safe.x,safe.y,safe.z)
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'水里出不来，已把你送回上一个安全的位置',ms:2400}}))
-          break
-        }
-      }
-      if(batchEpoch!==walkClockEpoch)break
-      poseInterp.endSubstep(next.x,next.y,next.z,aboardGround?rides?.heading:undefined)
-      // IDOK-672: if substep 1 on foot ended completely motionless on ground with zero input/velocity, coalesce remaining idle substeps.
-      if(simSteps===1&&!aboardGround&&!rides?.boat&&grounded&&!busyFootAnim&&!kdSnap.isDown&&!combat.f.down&&inputMag<=1e-3&&jumpTimer<=0&&Math.abs(vx)<1e-4&&Math.abs(vz)<1e-4&&Math.abs(velocity)<=.1&&stepMoveDist<1e-5){
-        poseInterp.snap(next.x,next.y,next.z)
-        break
-      }
-    }
-    physicsMs+=performance.now()-before
-    yield 'present'
-    const clampedFrameDt=Math.min(.12,Math.max(0,dt))
-    if(standUpSession){
-      standUpSession.elapsed+=clampedFrameDt
-      if(standUpSession.elapsed>=standUpSession.duration){
-        facing=standUpSession.targetYaw
-        standUpSession=null
-        figure.rotation.x=figure.rotation.z=0
-        clearAvatarPose(figure)
-        restoreFootLocomotion(avatar.clips.idle)
-      }
-    }else if(pickupSession){
-      pickupSession.elapsed+=clampedFrameDt
-      const p=sim.body.translation()
-      const goalYaw=Math.atan2(p.x-pickupSession.rec.x,p.z-pickupSession.rec.z)+avatar.yaw
-      facing+=shortestAngle(facing,goalYaw)*Math.min(1,12*clampedFrameDt)
-      if(pickupSession.elapsed>=pickupSession.duration){
-        const rec=pickupSession.rec
-        const curFootY=p.y-cfg.height/2
-        let spot=sim.findLocalMount(p.x,curFootY,p.z,rec.x,rec.y,rec.z)
-        if(!spot.ok){
-          const pullCandidates:[number,number][]=[
-            [THREE.MathUtils.lerp(rec.x,p.x,.45),THREE.MathUtils.lerp(rec.z,p.z,.45)],
-            [THREE.MathUtils.lerp(rec.x,p.x,.90),THREE.MathUtils.lerp(rec.z,p.z,.90)],
-          ]
-          for(const rad of [.6,1.0,1.45]){
-            for(let a=0;a<8;a++){const ang=a*Math.PI/4;pullCandidates.push([rec.x+Math.cos(ang)*rad,rec.z+Math.sin(ang)*rad])}
-          }
-          for(const [cx,cz] of pullCandidates){
-            const rawCy=supportAt(cx,cz,curFootY)?.y??curFootY
-            const cy=Math.abs(rawCy-curFootY)<=1.2?rawCy:curFootY
-            if(sim.pathBlocked(rec.x,rec.z,cx,cz,cy+.5))continue
-            spot=sim.findLocalMount(p.x,curFootY,p.z,cx,cy,cz)
-            if(spot.ok)break
-          }
-        }
-        pickupSession=null
-        figure.rotation.x=figure.rotation.z=0
-        clearAvatarPose(figure)
-        restoreFootLocomotion(avatar.clips.idle)
-        if(!spot.ok){notifyDismountBlocked('这里太窄了，换个方向再扶车');return}
-        const {x:rx,bikeY:ry,z:rz}=spot
-        const completed=resolveTwoWheelTransition(twoWheelOp,{type:'pickup_complete',kind:rec.kind}).state
-        twoWheelOp=completed
-        removeDownedHazard(rec)
-        ebikeAudio.playPickupComplete()
-        if(!verify||kickstandStrict||stuntMode){
-          const upMsg=rec.kind==='bike'?'电动车已扶起，侧撑已放好':'单车已扶起'
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:upMsg,ms:1600}}))
-        }
-        const restRoll=computeParkedRoll(false,0,rec.kind==='bike'&&completed.kickstandDown)
-        if(rides){
-          rides.relocateParkedBike(rec.mesh,rx,ry,rz,rec.yaw,restRoll,{parkLocked:completed.parkLocked,kickstandDown:completed.kickstandDown})
-        }else{
-          rec.mesh.userData.downed=false
-          rec.mesh.position.set(rx,ry,rz)
-          rec.mesh.rotation.set(0,rec.yaw,restRoll,'YXZ')
-        }
-        downedBikes.delete(rec)
-        if(!verify||stuntMode){
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{
-            text:`${rec.kind==='bicycle'?'单车':'电动车'}已扶正立好边撑，按 F 上车`,
-            ms:2000,
-          }}))
-        }
-      }
-    }
-    if(carRollaway&&!rides?.car){
-      const rs=carRollaway.sim
-      const pCur=sim.body.translation()
-      const stopReason=stepCarRollaway(rs,clampedFrameDt,{
-        segmentBlocked:(x0,z0,x1,z1,y)=>sim.pathBlocked(x0,z0,x1,z1,y),
-        isWet:(x,z)=>sim.wet(x,z),
-        supportY:(x,z,refY)=>carTreadAt(x,z,refY)?.y??null,
-        playerPos:()=>({x:pCur.x,z:pCur.z}),
-      })
-      carRollaway.mesh.position.set(rs.x,rs.y,rs.z)
-      carRollaway.mesh.rotation.set(rs.pitch,rs.heading,0,'YXZ')
-      carRollaway.beepTimer+=clampedFrameDt
-      if(carRollaway.beepTimer>=0.34){
-        carRollaway.beepTimer=0
-        ebikeAudio.playCarRollawayBeep()
-      }
-      carRig.update({
-        pos:_rigPosTmp.set(rs.x,rs.y,rs.z),
-        heading:rs.heading,
-        groundPitch:rs.pitch,
-        speed:rs.speed,
-        steerInput:0,
-        braking:false,
-        reversing:rs.speed<-.05||rs.plan==='creep_rev',
-        handbrake:false,
-        headlight:env.night>=.45?'low':'off',
-        night:env.night,
-        engineRunning:rs.plan==='creep_fwd'||rs.plan==='creep_rev',
-        hazard:true,
-        dt:clampedFrameDt,
-      })
-      if(stopReason){
-        if(rs.impactTriggered)carRig.triggerImpact(.16)
-        const phase=stopReason==='epb'?'epb':'stop'
-        settleCarRollaway(phase)
-        if(!verify||stuntMode){
-          const msg=stopReason==='epb'?'电子驻车已自动介入并挂入 P 挡':'溜车已受阻停住，已自动挂入 P 挡'
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:msg,ms:2200}}))
-        }
-      }
-    }
-    if(wasCar&&rides?.car){
-      const curSpd=rides.speed
-      lastCarBraking=(keys.forward<-.05&&curSpd>.25)||(Math.abs(curSpd)<Math.abs(prevCarSpeed)-.04&&curSpd>.35)
-      if(bikeObstacle&&bikeObstacle!==prevCarObstacle&&Math.abs(prevCarSpeed)>2.0){
-        carRig.triggerImpact(Math.min(2.2,Math.abs(prevCarSpeed)*.18+.35))
-      }
-      prevCarSpeed=curSpd
-      prevCarObstacle=bikeObstacle
-      carAudio.update({
-        engineOn:carGearbox.engineRunning,
-        selector:carGearbox.strict?carGearbox.selector:(curSpd<-.05?'R':Math.abs(curSpd)<.2&&keys.forward<=.05?'N':'D'),
-        rpm:rides.carTelemetry?.rpm??800,
-        speedMs:curSpd,
-        throttle:keys.forward,
-        braking:lastCarBraking,
-        dt:clampedFrameDt,
-      })
-    }
-    if(wasBike&&rides?.bike){
-      const p=sim.body.translation()
-      const refY=p.y-cfg.height/2
-      const allowAutoCrash=autoCrashOverride??(!verify||stuntMode)
-      if(crashSession){
-        rides.stop()
-        crashSession.elapsed+=clampedFrameDt
-        if(crashSession.slideSpeed>.05&&clampedFrameDt>0){
-          const fwdX=-Math.sin(crashSession.heading), fwdZ=-Math.cos(crashSession.heading)
-          const sideX=Math.cos(crashSession.heading)*crashSession.side, sideZ=-Math.sin(crashSession.heading)*crashSession.side
-          const bStep=crashSession.slideSpeed*.34*clampedFrameDt
-          const rStep=crashSession.slideSpeed*.76*clampedFrameDt
-          const curBx=crashSession.bikeOriginX+crashSession.bikeSlideX, curBz=crashSession.bikeOriginZ+crashSession.bikeSlideZ
-          const nextBx=crashSession.bikeSlideX+fwdX*bStep+sideX*bStep*.42
-          const nextBz=crashSession.bikeSlideZ+fwdZ*bStep+sideZ*bStep*.42
-          let moved=false
-          if(canPlaceCrashOffset(crashSession.bikeOriginX+nextBx,crashSession.bikeOriginZ+nextBz,refY,curBx,curBz)){
-            crashSession.bikeSlideX=nextBx;crashSession.bikeSlideZ=nextBz;moved=true
-          }
-          const curRx=crashSession.bikeOriginX+crashSession.riderOffsetX, curRz=crashSession.bikeOriginZ+crashSession.riderOffsetZ
-          const nextRx=crashSession.riderOffsetX+fwdX*rStep-sideX*rStep*.62
-          const nextRz=crashSession.riderOffsetZ+fwdZ*rStep-sideZ*rStep*.62
-          if(canPlaceCrashOffset(crashSession.bikeOriginX+nextRx,crashSession.bikeOriginZ+nextRz,refY,curRx,curRz)){
-            crashSession.riderOffsetX=nextRx;crashSession.riderOffsetZ=nextRz;moved=true
-          }
-          crashSession.slideSpeed=moved?Math.max(0,crashSession.slideSpeed-8.5*clampedFrameDt):0
-          if(crashSession.slideSpeed<.15)crashSession.slideSpeed=0
-        }
-      }else if(rides.rideKind==='bike'){
-        if(rideCtrl.cycleMod){
-          if(ebikeFx.vehicleType==='shared'){
-            window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'共享电动车不支持改装，去十字街车行购置专属电摩吧',ms:2400}}))
-          }else{
-            const prevPreset=ebikeFx.modPreset
-            const nextPreset=ebikeFx.cycleModPreset(ebikeCyclePresets())
-            if(nextPreset===prevPreset){
-              window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:rides.bikeOwnership==='personal'?'这辆车还没有外观套装，去十字街车行购买后可按 G 切换':'只有自己的电摩能切换已购外观套装',ms:2400}}))
-            }else{
-              ebikeRig.applyMods(ebikeFx.customMods??nextPreset,(mountedStaticBike?.userData.paint as number|undefined)??0)
-              if(mountedStaticBike)mountedStaticBike.userData.modPreset=nextPreset
-            }
-          }
-        }
-        if(ebikeFx.vehicleType==='shared'&&rideCtrl.wheelie&&(rides.ebikeTelemetry?.speed??0)>=1.5&&performance.now()-sharedWheelieHintAt>3200){
-          sharedWheelieHintAt=performance.now()
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`共享电动车限速 ${EBIKE_SHARED_MAX_KMH} km/h 且禁止翘头，去十字街买个人电摩吧`,ms:2200}}))
-        }
-        const rawTel=rides.ebikeTelemetry
-        if(rawTel){
-          twoWheelOp={...twoWheelOp,parkLocked:rawTel.parkLocked,kickstandDown:rawTel.kickstandDown,headlight:rawTel.headlight,hazard:rawTel.hazard}
-          if(rawTel.parkLocked!==prevAudioPark){ebikeAudio.playParkToggle(rawTel.parkLocked);prevAudioPark=rawTel.parkLocked}
-          if(!rawTel.parkLocked&&rawTel.gear!==prevAudioGear){ebikeAudio.playGearShift(rawTel.gear,'bike');prevAudioGear=rawTel.gear}
-          if(rawTel.headlight!==prevAudioLight){ebikeAudio.playLightSwitch(rawTel.headlight);prevAudioLight=rawTel.headlight}
-          const blinkerActive=rawTel.hazard||rawTel.turnSignal!=='off'
-          if(blinkerActive&&rawTel.blinkOn!==prevAudioBlink)ebikeAudio.playTurnRelay(rawTel.blinkOn)
-          prevAudioBlink=blinkerActive?rawTel.blinkOn:false
-          if(rawTel.hornActive!==prevAudioHorn){ebikeAudio.setHorn(rawTel.hornActive,'bike');prevAudioHorn=rawTel.hornActive}
-          ebikeAudio.updateContinuous({
-            active:true,rideKind:'bike',speed:rawTel.speed,throttle:keys.forward,
-            braking:rawTel.braking,parked:rawTel.parkLocked||rawTel.kickstandDown,
-            leanRisk:rawTel.leanDangerRatio,dt:clampedFrameDt,
-          })
-        }
-        const extTel:ExternalEbikeTelemetry|undefined=rawTel?{
-          vehicleType:rawTel.vehicleType,
-          isShared:rawTel.isShared,
-          gear:rawTel.gear,
-          gearCount:rawTel.gearCount,
-          gearLabel:rawTel.gearLabel,
-          gearHint:rawTel.gearHint,
-          maxKmh:rawTel.maxKmh,
-          battery:rawTel.batteryPct,
-          lowBattery:rawTel.lowBattery,
-          criticalBattery:rawTel.criticalBattery,
-          batteryDepleted:rawTel.batteryDepleted,
-          wheelie:rawTel.wheelie,
-          longPitch:rawTel.longPitch,
-          lean:rawTel.lean,
-          leanLimit:rawTel.leanLimit,
-          leanRateDegPerSec:rawTel.leanRateDegPerSec,
-          mandatoryFallLeanRad:rawTel.mandatoryFallLeanRad,
-          effectiveFallLeanRad:rawTel.effectiveFallLeanRad,
-          leanDangerRatio:rawTel.leanDangerRatio,
-          crashRisk:rawTel.crashRisk,
-          wheelieTip:rawTel.wheelieTip,
-          tucking:rawTel.tucking,
-          braking:rawTel.braking,
-          parkLocked:rawTel.parkLocked,
-          kickstandDown:rawTel.kickstandDown,
-          throttleBlockedByPark:rawTel.throttleBlockedByPark,
-          parkWarnSeq:rawTel.parkWarnSeq,
-          headlight:rawTel.headlight,
-          taillight:rawTel.taillight,
-          brakeLight:rawTel.brakeLight,
-          turnSignal:rawTel.turnSignal,
-          leftSignalLit:rawTel.leftSignalLit,
-          rightSignalLit:rawTel.rightSignalLit,
-          hazard:rawTel.hazard,
-          blinkOn:rawTel.blinkOn,
-          hornActive:rawTel.hornActive,
-          hornSeq:rawTel.hornSeq,
-          cruiseControl:rawTel.cruiseControl,
-          cruiseTargetKmh:rawTel.cruiseTargetKmh,
-        }:undefined
-        ebikeState=ebikeFx.step(dt,{
-          speed:rides.speed,
-          heading:rides.heading,
-          lean:rides.lean,
-          steerInput:rides.steerInput,
-          braking:keys.forward<-.05&&rides.speed>.2,
-          obstacle:bikeObstacle,
-          allowAutoCrash:false,
-        },rideCtrl.cycleMod?{...rideCtrl,cycleMod:false}:rideCtrl,extTel,{
-          canPlace:(ox,oz)=>canPlaceCrashOffset(p.x+ox,p.z+oz,refY,p.x,p.z),
-          supportY:(ox,oz,ry)=>supportAt(p.x+ox,p.z+oz,ry)?.y??ry,
-        })
-        if(mountedStaticBike)mountedStaticBike.userData.battery=ebikeState.battery
-        if(rawTel&&rawTel.crashPhase!=='none'){
-          triggerTwoWheelCrash(rawTel.crashReason||'lowside',rawTel.crashSide??(rides.lean>=0?1:-1),{
-            suppressToast:true,
-            crashCause:rawTel.crashCause,
-            reason:rawTel.crashCause==='shared_turn_slip'?'shared_turn_slip':undefined,
-          })
-        }
-        prevTwoWheelSpeed=Math.abs(rides.speed)
-      }else{
-        const rawTel=rides.ebikeTelemetry
-        if(rawTel){
-          twoWheelOp={...twoWheelOp,parkLocked:false,kickstandDown:rawTel.kickstandDown,headlight:'off',hazard:false}
-          if(rawTel.gear!==prevAudioGear){ebikeAudio.playGearShift(rawTel.gear,'bicycle');prevAudioGear=rawTel.gear}
-          if(rawTel.hornActive!==prevAudioHorn){ebikeAudio.setHorn(rawTel.hornActive,'bicycle');prevAudioHorn=rawTel.hornActive}
-          ebikeAudio.updateContinuous({
-            active:true,rideKind:'bicycle',speed:rawTel.speed,throttle:keys.forward,
-            braking:rawTel.braking,parked:rawTel.kickstandDown,
-            leanRisk:rawTel.leanDangerRatio,dt:clampedFrameDt,
-          })
-          if(rawTel.crashPhase!=='none'){
-            triggerTwoWheelCrash(rawTel.crashReason||'lowside',rawTel.crashSide??(rides.lean>=0?1:-1),{suppressToast:true})
-          }
-        }
-        prevTwoWheelSpeed=Math.abs(rides.speed)
-      }
-      syncKnockdownDomState(knockdown.isDown)
-    }
-    const actualSpeed=simSteps>0?traveled/(simSteps*step):Math.hypot(vx,vz)
-    visualSpeed=(actualSpeed<.02&&inputMag<=1e-3)?0:THREE.MathUtils.damp(visualSpeed,actualSpeed,22,clampedFrameDt)
-    const swimmingNow=inDeepSwim()
-    const onFootStamina=!staminaUnlimited&&active&&!sim.locked&&!stuck&&!piloting&&!aboardGround&&!rides?.boat&&!isPassengerRiding()&&!busyFootAnim&&!crashSession&&!combat.f.down&&!combatStaggered&&!crouching&&(!swimmingNow||swim?.phase==='surface')&&document.body.dataset.photo!=='on'&&(!isModalOrOverlayOpen()||isOnlyMapOpen())
-    const footMovingStamina=inputMag>.06&&(traveled>1e-3||actualSpeed>.15)
-    const staminaSnap=staminaUnlimited
-      ?stamina.reset()
-      :stamina.step(clampedFrameDt,{
-        onFoot:onFootStamina,
-        wantsRun,
-        moving:footMovingStamina,
-        walking:onFootStamina&&footMovingStamina,
-      })
-    emitStamina(staminaSnap)
-    let turnDiff=0
-    if(!aboardGround&&!standUpSession&&!pickupSession&&!kdSnap.isDown){
-      const velLen=Math.hypot(vx,vz)
-      const dirX=velLen>.08?vx/velLen:inputMag>.05?wish.x:0, dirZ=velLen>.08?vz/velLen:inputMag>.05?wish.y:0
-      const alignToView=cigarette.active&&isFirstPerson()
-      if(dirX||dirZ||alignToView){
-        const goal=(alignToView?yaw:Math.atan2(-dirX,-dirZ))+avatar.yaw
-        turnDiff=shortestAngle(facing,goal)
-        facing+=turnDiff*(1-Math.exp(-24.33*clampedFrameDt))
-      }
-      figure.rotation.y=facing
-      if(traveller){
-        const clampedDt=Math.max(1e-4,clampedFrameDt)
-        const accelPulse=(visualSpeed-prevSpeed)/clampedDt
-        prevSpeed=visualSpeed
-        const goalBank=grounded?THREE.MathUtils.clamp(-turnDiff*(visualSpeed/cfg.run)*.22,-.14,.14):0
-        const goalStride=grounded?THREE.MathUtils.clamp(-accelPulse*.0018,-.06,.05):0
-        bankLean=THREE.MathUtils.damp(bankLean,goalBank,12,clampedDt)
-        strideLean=THREE.MathUtils.damp(strideLean,goalStride,14,clampedDt)
-        traveller.rotation.z=bankLean
-        traveller.rotation.x=strideLean
-      }
-      const moving=visualSpeed>.14||inputMag>.06
-      const sprinting=visualSpeed>7.2||(footRunPlan.running&&staminaSnap.tier===3&&inputMag>.7&&visualSpeed>6.5)
-      const running=visualSpeed>2.35||(footRunPlan.running&&inputMag>.35&&visualSpeed>2.0)
-      if(swimmingNow){
-        if(!wasDeepSwim){stopLocomotionActions();locomotion.halt();bankLean=strideLean=0;wasDeepSwim=true}
-      }else{
-      if(wasDeepSwim){wasDeepSwim=false;swim?.clearPose();restoreFootLocomotion(avatar.clips.idle)}
-      if(!wasGroundedFoot&&grounded){
-        jumpStage=moving?'none':'land'
-        jumpStageTimer=0
-      }
-      wasGroundedFoot=grounded
-
-      let clipKey:keyof typeof avatar.clips='idle'
-      if(!grounded){
-        jumpStageTimer+=clampedFrameDt
-        if(jumpStage==='start'&&jumpStageTimer<.16&&velocity>1.2)clipKey='jumpStart'
-        else{jumpStage='air';clipKey='jumpAir'}
-      }else if(jumpStage==='land'){
-        jumpStageTimer+=clampedFrameDt
-        if(!moving&&jumpStageTimer<.22)clipKey='jumpLand'
-        else{jumpStage='none'}
-      }
-      if(grounded&&jumpStage!=='land'){
-        clipKey=crouching?(!moving?'crouchIdle':'crouchWalk'):!moving?'idle':sprinting?'sprint':running?'run':'walk'
-      }
-      const resolvedName=(actions.has(avatar.clips[clipKey])?avatar.clips[clipKey]:undefined)
-        ??(!grounded?avatar.clips.jump:crouching?avatar.clips.walk:moving&&sprinting?avatar.clips.run:avatar.clips[clipKey])
-        ??avatar.clips.idle
-      activeClipName=resolvedName
-      const nextAction=actions.get(resolvedName)
-      if(nextAction){
-        const isOneShot=clipKey==='jumpStart'||clipKey==='jumpLand'
-        if(!action||!action.isRunning()){
-          forceLocomotionClip(nextAction,isOneShot,false)
-        }else if(action!==nextAction){
-          const fade=isOneShot?.06:.12
-          action.fadeOut(fade)
-          nextAction.reset()
-          nextAction.setLoop(isOneShot?THREE.LoopOnce:THREE.LoopRepeat,isOneShot?1:Infinity)
-          nextAction.clampWhenFinished=isOneShot
-          nextAction.setEffectiveWeight(1)
-          nextAction.fadeIn(fade).play()
-          action=nextAction
-        }
-        nextAction.timeScale=clipKey==='crouchWalk'?THREE.MathUtils.clamp(visualSpeed/cfg.crouch,.55,1.35)
-          :clipKey==='walk'?THREE.MathUtils.clamp(visualSpeed/cfg.walk,.55,1.35)
-          :clipKey==='run'?THREE.MathUtils.clamp(visualSpeed/5.5,.54,1.25)
-          :clipKey==='sprint'?THREE.MathUtils.clamp(visualSpeed/cfg.run,.72,1.25):1
-      }
-      }
-    }
-    if(!standUpSession&&!pickupSession&&!kdSnap.isDown&&!swimmingNow)mixer.update(clampedFrameDt)
-    {const lf=locomotion.frame // IDOK-602: procedural run/jump over the clip pose; weight 0 off-foot / idle / crouch.
-      lf.enabled=!aboardGround&&!crashSession&&!standUpSession&&!pickupSession&&!kdSnap.isDown&&!combat.f.down&&!swimmingNow
-      lf.speed=visualSpeed;lf.vy=velocity;lf.grounded=grounded;lf.moving=visualSpeed>.14||inputMag>.06
-      lf.crouching=crouching;lf.facing=facing;lf.jumped=jumpStage==='start';locomotion.update(clampedFrameDt)}
-    applyCameraHold(dt)
-    follow(dt,false,presentCamera)
-    swim?.present(clampedFrameDt,figure.position.x,figure.position.z,facing,camera.position,active&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen())
-    fishing?.tick(dt)
-    if(cigarette.active&&!smoking)smoking=smokeVisual(scene,figure,camera)
-    if(smoking){
-      showSmokeDiscard(cigarette.inMouth)
-      const label=cigarette.prompt
-      smokeHint.hidden=!label||!usable()
-      const hint=touchUi()?label:({'':'',撕开:'请按 F 键撕开封条',拿取:'请按 F 键拿取香烟',点燃:'请按 F 键点燃香烟',吸一口:'F 键吸一口'}[label]).replace('F',bindingLabel('interact'))
-      updateSmokePrompt(smokeHint.hidden||touchUi()?'':hint)
-      if(smokeHint.textContent!==hint)smokeHint.textContent=hint
-      if(cigarette.advance(dt))smoking.drop()
-      const smokeView=cigarette.view()
-      smoking.tick(dt,smokeView,isFirstPerson())
-      smokeMeter?.sync(smokeView,getActiveSaveSnapshot().packs.length,active&&!isModalOrOverlayOpen()&&document.body.dataset.photo!=='on'&&!document.body.dataset.shopOpen)
-    }
-    const emoteMoving=!!(keys.right||keys.forward||external?.x||external?.z)
-    if(emote.id&&interrupted(emote.id,emoteMoving,!emotesEnabled()||!canEmote()||keys.jump||!grounded))emote.stop()
-    emote.tick(dt,emoteMoving)
-    saluteEnd.show(emote.holding)
-    ticketHandover.tick(dt)
-    if(dutyGearState.hasWhistle||dutyGearState.hasFlag||dutyProps.getProbe().printerVisible||ticketHandover.active){
-      const cdt=Math.min(.12,Math.max(0,dt))
-      if(dutyFlagHoldTimer>0){
-        dutyFlagHoldTimer=Math.max(0,dutyFlagHoldTimer-cdt)
-        if(dutyFlagHoldTimer<=0)dutyFlagHoldMode=null
-      }
-      if(emote.id===4||emote.id===5||emote.id===6){
-        dutyProps.syncFromEmoteId(emote.id)
-      }else if(dutyFlagHoldMode&&!dutyProps.isFlagSuppressedByTicket()){
-        dutyProps.setFlagMode(dutyFlagHoldMode)
-      }else{
-        dutyProps.syncFromEmoteId(emote.id)
-      }
-      dutyProps.update(cdt)
-    }
-    combat.tick(actualSpeed>.12)
-    net?.tick(dt)
-  }
+  function tickWalk(dt:number,plannedSteps:number|undefined,alpha:number,presentCamera?:CameraPass):Generator<WalkPhase,void,boolean|undefined>{return tickMod.tickWalk(ctx,dt,plannedSteps,alpha,presentCamera)}
   let cameraHold=false,camHoldBlend=0
   let holdAim={...DEFAULT_CAMERA_HOLD_AIM}
   const holdLayer=cameraHoldLayer(figure),holdTarget=holdLayer.target,holdEffector=new THREE.Vector3()
