@@ -1,12 +1,18 @@
 name: Route performance
+# 每日一次，不再在每个 PR 上运行：每天北京时间 10:00 由维护方触发，
+# 比较 main 当前提交与 24 小时前（或指定的 base）的路线性能。
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 基线提交（留空 = 24 小时前 main 上的最后一个提交）
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: route-perf-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: route-perf-daily
+  cancel-in-progress: false
 jobs:
   measure:
     name: route-perf / measure
@@ -15,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -24,13 +29,17 @@ jobs:
           cache: npm
       - name: Pin the application inputs
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_INPUT: ${{ inputs.base }}
         run: |
-          git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/pull/$PR_NUMBER/head"
-          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
-          base=$(git merge-base HEAD "$HEAD_SHA")
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [[ -n "$BASE_INPUT" ]]; then
+            base=$(git rev-parse --verify "$BASE_INPUT^{commit}")
+          else
+            base=$(git rev-list -1 --first-parent --before='24 hours ago' HEAD)
+          fi
+          test -n "$base"
           echo "MEASURE_BASE=$base" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/candidate"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/app"
           git archive "$HEAD_SHA" web | tar -x -C "$RUNNER_TEMP/candidate"
@@ -51,8 +60,6 @@ jobs:
           npm run basis
           ./node_modules/.bin/playwright install --with-deps chromium
       - name: Build browser applications in isolated containers
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           for side in base head; do
             sha="$MEASURE_BASE"
