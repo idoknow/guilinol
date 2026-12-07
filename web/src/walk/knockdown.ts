@@ -1,6 +1,7 @@
 import * as T from 'three'
 import {guardOwned} from '../state-owner'
 import type {AvatarJointMap, AvatarJointName} from './avatar-rig'
+import {touchUi} from '../ui/input-mode'
 
 /**
  * 倒地 → 按一下空格 → 爬起来 的状态机 + 程序化姿态。
@@ -14,6 +15,11 @@ import type {AvatarJointMap, AvatarJointName} from './avatar-rig'
  * 姿态整体朝向用四元数插值（翻滚/侧滚超过 90° 也不会跳变），骨盆水平锚在 basePos，
  * 用简化正向运动学求身体最低点贴地，保证全程身体不悬空不穿地。
  */
+
+/** 起身操作的说法，跟着当前输入方式走：电脑「按空格」，手机「点「起身」」（主按钮上的字）。 */
+export function getUpAction(): string {
+  return touchUi() ? '点「起身」' : '按空格'
+}
 
 export type KnockdownKind = 'vehicle_hit' | 'bike_crash' | 'high_fall' | 'ebike_slip' | 'obstacle_trip'
 /** falling 倒地中 → mashing 躺地等按空格 → rising 播一段爬起动画 → idle。 */

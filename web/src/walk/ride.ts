@@ -8,6 +8,7 @@ import {headlightPolicyFor} from './vehicle-lights'
 import {
   applyKnockdownPose,
   createKnockdownState,
+  getUpAction,
   type KnockdownController,
   type KnockdownSnapshot,
 } from './knockdown'
@@ -1123,12 +1124,12 @@ export function createBikeControl() {
 
     const vehicleName = kind === 'bicycle' ? '单车' : '电车'
     const msg = reason === 'lowside'
-      ? `压弯过低打滑摔车！按空格（或点「起身」）站起来，再扶起${vehicleName}`
+      ? `压弯过低打滑摔车！${getUpAction()}站起来，再扶起${vehicleName}`
       : reason === 'slip'
-        ? `急刹侧滑摔车！按空格（或点「起身」）站起来，再扶起${vehicleName}`
+        ? `急刹侧滑摔车！${getUpAction()}站起来，再扶起${vehicleName}`
         : reason === 'loopout'
-          ? `翘头过度后翻！按空格（或点「起身」）站起来，再扶起${vehicleName}`
-          : `撞击倒地！按空格（或点「起身」）站起来，再扶起${vehicleName}`
+          ? `翘头过度后翻！${getUpAction()}站起来，再扶起${vehicleName}`
+          : `撞击倒地！${getUpAction()}站起来，再扶起${vehicleName}`
     if (!isVerifySilentMode() && !isSharedTurnSlip) emitToast(msg, 2800)
     return crashSnapshot()
   }

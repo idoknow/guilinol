@@ -1,7 +1,13 @@
 // Walker: two-wheeler crashes, standing up afterwards and the bike-slip knockdown (moved from walk/index.ts, IDOK-1128).
 import {walkConfig as cfg} from './config'
 import type {EbikeCrashReason, EbikeVehicleType} from './ebike-fx'
-import {type KnockdownKind, knockdown, type BikeSlipKnockdownOptions, triggerBikeSlipKnockdown} from './knockdown'
+import {
+  type KnockdownKind,
+  knockdown,
+  type BikeSlipKnockdownOptions,
+  getUpAction,
+  triggerBikeSlipKnockdown,
+} from './knockdown'
 import {type TwoWheelCrashCause, notifyDismountBlocked} from './ride'
 import * as THREE from 'three'
 import {soloServices} from '../game/play-mode'
@@ -192,12 +198,12 @@ export function triggerTwoWheelCrash(
         detail: {
           text:
             reason === 'lowside'
-              ? '压弯过低打滑摔车！按空格或点「起身」站起来，再去扶车'
+              ? `压弯过低打滑摔车！${getUpAction()}站起来，再去扶车`
               : reason === 'slip'
-                ? '急刹侧滑摔车！按空格或点「起身」站起来，再去扶车'
+                ? `急刹侧滑摔车！${getUpAction()}站起来，再去扶车`
                 : reason === 'loopout'
-                  ? '翘头过猛翻车！按空格或点「起身」站起来，再去扶车'
-                  : '撞击摔车倒地！按空格或点「起身」站起来，再去扶车',
+                  ? `翘头过猛翻车！${getUpAction()}站起来，再去扶车`
+                  : `撞击摔车倒地！${getUpAction()}站起来，再去扶车`,
           ms: 2600,
         },
       }),
