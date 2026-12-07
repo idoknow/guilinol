@@ -8,10 +8,15 @@ import {test} from 'node:test'
 import {BUS_FLEET, createBusFleet, decodeBus, encodeBus, fleetKey, loopSec} from '../lib/bus-fleet.mjs'
 
 const dataset = JSON.parse(readFileSync(new URL('../web/src/bus/routes-data.json', import.meta.url)))
-const signals = JSON.parse(readFileSync(new URL('../lib/bus-signals.json', import.meta.url)))
+const signals = JSON.parse(readFileSync(new URL('../lib/signal-plans.json', import.meta.url)))
 const HOURS = Number(process.env.BUS_FLEET_HOURS || 3)
 const DT = BUS_FLEET.tickSec
 const T0 = 1_764_800_000
+// A bus queued behind another one at a red light waits up to one red period (IDOK-1161: cycles 60–120 s).
+const LONGEST_RED = Math.max(...signals.plans.flatMap(plan => plan.phases.map(phase => plan.cycle - phase.green - phase.yellow)))
+const STILL_LIMIT = Math.max(60, LONGEST_RED + 15)
+// Lateness allowance grows by how much longer the longest red is than the old 46 s cycle's (timetables are retuned in IDOK-1165).
+const LATE_LIMIT = 420 + Math.max(0, LONGEST_RED - 25)
 
 /** 跑 seconds 秒，记录每辆车最长的「非红灯、非停站」静止时长、停过的站、晚点。 */
 function run(fleet, seconds, ctxAt = () => ({})) {
@@ -35,11 +40,12 @@ function run(fleet, seconds, ctxAt = () => ({})) {
 }
 
 test('every bus approach has a signal plan with a green phase for its lane', () => {
-  const plans = new Map(signals.map(spec => [spec.node, spec]))
+  const plans = new Map(signals.plans.flatMap(plan => plan.nodes.map(node => [node, plan])))
+  const served = (plan, lane) => plan?.free?.includes(lane) || plan?.phases.some(phase => phase.green > 0 && phase.lanes.includes(lane))
   const bad = dataset.routes.flatMap(route => route.signals
-    .filter(sig => !plans.get(sig.node)?.phases.some(phase => phase.green > 0 && phase.lanes.includes(sig.laneId)))
+    .filter(sig => !served(plans.get(sig.node), sig.laneId))
     .map(sig => `${route.id}: node ${sig.node} lane ${sig.laneId}`))
-  assert.deepEqual(bad, [], 'rerun scripts/export-bus-signals.mjs')
+  assert.deepEqual(bad, [], 'rerun scripts/export-signal-plans.mjs')
 })
 
 test('fleet sizes: every line runs 3× the old fleet, headway ≤ 7.5 min', () => {
@@ -47,7 +53,7 @@ test('fleet sizes: every line runs 3× the old fleet, headway ≤ 7.5 min', () =
     assert.ok(route.busCount >= 9, `${route.code} ${route.busCount} buses`)
     assert.ok(route.headwaySec <= 450, `${route.code} headway ${route.headwaySec}s`)
   }
-  assert.equal(signals.length > 80, true)
+  assert.equal(signals.plans.flatMap(plan => plan.nodes).length > 80, true)
 })
 
 test(`all lines, ${HOURS} h: no bus stalls, every stop served, timetable holds`, () => {
@@ -61,8 +67,8 @@ test(`all lines, ${HOURS} h: no bus stalls, every stop served, timetable holds`,
     if (served.size !== line.stops.length) problems.push(`${line.code}: served ${served.size}/${line.stops.length} stops`)
     for (const bus of buses) {
       const r = report.get(bus)
-      if (r.maxStill > 60) problems.push(`${bus.id}: stood still ${r.maxStill.toFixed(0)} s outside stops/lights`)
-      if (r.maxLate > 420 || r.minLate < -420) problems.push(`${bus.id}: lateness ${r.minLate.toFixed(0)}..${r.maxLate.toFixed(0)} s`)
+      if (r.maxStill > STILL_LIMIT) problems.push(`${bus.id}: stood still ${r.maxStill.toFixed(0)} s outside stops/lights`)
+      if (r.maxLate > LATE_LIMIT || r.minLate < -LATE_LIMIT) problems.push(`${bus.id}: lateness ${r.minLate.toFixed(0)}..${r.maxLate.toFixed(0)} s`)
       const expected = (line.total / loopSec(line)) * HOURS * 3600
       if (r.dist < expected * 0.85) problems.push(`${bus.id}: drove ${(r.dist / 1000).toFixed(1)} km, timetable ${(expected / 1000).toFixed(1)} km`)
     }

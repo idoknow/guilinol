@@ -9,7 +9,7 @@ import {createRouteFleet} from '../web/src/bus/schedule.ts'
 import {createFollowState, followAuthority, FOLLOW_MAX_BLOCK_SEC, FOLLOW_MAX_LAG_M} from '../web/src/bus/follow.ts'
 
 const dataset = JSON.parse(readFileSync(new URL('../web/src/bus/routes-data.json', import.meta.url)))
-const signals = JSON.parse(readFileSync(new URL('../lib/bus-signals.json', import.meta.url)))
+const signals = JSON.parse(readFileSync(new URL('../lib/signal-plans.json', import.meta.url)))
 const T0 = 1_764_800_000
 const DT = 1 / 30
 
