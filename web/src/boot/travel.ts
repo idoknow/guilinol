@@ -414,9 +414,5 @@ export function createTravel(ctx: {
       operation('switch', start)
     }
   }
-  window.addEventListener('keydown', event => {
-    if (isGlobalHotkeyBlocked(event.target)) return
-    if (event.code === 'KeyV' && !event.repeat) void toggle().then(ctx.showMode)
-  })
   return {loadWalker, walkTo, landSolo, takeFlight, toggle}
 }

@@ -427,11 +427,6 @@ export function mountGuide(opts: {autoTour: boolean}) {
   if (me) me.append(help); else document.body.append(help)
   registerPageUI(help,Boolean(me))
 
-  addEventListener('keydown', event => {
-    if (event.repeat || isGlobalHotkeyBlocked(event.target)) return
-    if (event.code === 'F1' || (event.code === 'Slash' && event.shiftKey)) { event.preventDefault(); openGuide(event.code === 'F1' ? 'play' : 'keys') }
-  })
-
   renderCard()
   new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role', 'data-swim']})
   onPrefs(renderCard)

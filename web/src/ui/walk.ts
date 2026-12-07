@@ -515,7 +515,8 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   canvas.addEventListener('pointerup',releaseCanvas)
   canvas.addEventListener('pointercancel',releaseCanvas)
   canvas.addEventListener('lostpointercapture',releaseCanvas)
-  canvas.addEventListener('wheel',event=>{if(active()){event.preventDefault();zoom(event.deltaY)}},{passive:false})
+  // 徒步时滚轮交由 hotbar 切换手持物品；骑行/开车或按住 Alt+滚轮时仍支持微调视距（平时也可用 C 键切视距）
+  canvas.addEventListener('wheel',event=>{if(active()&&(event.altKey||document.body.hasAttribute('data-aboard'))){event.preventDefault();zoom(event.deltaY)}},{passive:false})
 
   const AXES_ZERO={forward:0,right:0}
   const syncRideOpts={wheelieHeld:false}

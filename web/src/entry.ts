@@ -7,6 +7,8 @@ import {captureError} from './sentry'
 import {createExpectedAbort} from './lib/error-normalize'
 import './ui/theme.css'
 import './ui/hud.css'
+import './ui/hud-zones.css'
+import './ui/input-mode'
 registerPrecache()
 // 禁止右键菜单和长按菜单（输入框除外），避免手机长按按钮弹出复制/保存图片
 document.addEventListener('contextmenu',event=>{if(!(event.target as Element|null)?.closest?.('input,textarea,[contenteditable]:not([contenteditable=false])'))event.preventDefault()})
@@ -28,6 +30,8 @@ import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {landingFailureMessage} from './lib/entry-failure'
 import {registerPrecache} from './precache'
 import {maybeShowGpuGuide} from './ui/gpu-guide'
+import {bindInteractionMenu, toggleInteractionMenu} from './ui/interaction-menu'
+import {isPauseMenuOpen, openPauseMenu} from './ui/pause-menu'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
 // only boots on 开始游览. Deep links — shares, feedback views, test harnesses — skip the title screen and boot directly.
@@ -182,10 +186,19 @@ function hud(main: typeof import('./main')) {
   // Signing out mid-game goes back to the title screen; 继续游览 then asks for a login again.
   if (!harness) onUser(user => { if (!user && !title.shown) { main.setPaused(true); openTitle(true) } })
   const box = document.createElement('div'); box.className = 'hud-me'
+  const openPause = () => openPauseMenu({
+    onPause: () => main.setPaused(true),
+    onResume: () => main.setPaused(false),
+    onReturnTitle: () => { main.setPaused(true); openTitle(true) },
+  })
   const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'btn-menu'
-  menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '主菜单'); menu.title = '主菜单（Esc）'
-  menu.onclick = () => { main.setPaused(true); openTitle(true) }
-  box.append(menu); accountEntry(box); document.body.append(box)
+  menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '暂停菜单'); menu.title = '暂停菜单（Esc）'
+  menu.onclick = openPause
+  const interactBtn = document.createElement('button'); interactBtn.type = 'button'; interactBtn.className = 'btn-interact-menu'
+  interactBtn.innerHTML = '<span>互动</span><kbd>M</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（M）'
+  interactBtn.onclick = () => toggleInteractionMenu()
+  box.append(menu, interactBtn); accountEntry(box); document.body.append(box)
+  bindInteractionMenu()
   registerPageUI(box)
   // Phase 2 street HUD (IDOK-109 / IDOK-123): live game state by default, demoSource when ?hudDemo= is passed.
   const street = params.get('hud') === 'street'
@@ -207,6 +220,8 @@ function hud(main: typeof import('./main')) {
       event.code !== 'Escape' ||
       event.defaultPrevented ||
       title.shown ||
+      isPauseMenuOpen() ||
+      document.body.dataset.interactionMenu === '1' ||
       document.body.dataset.drinksUiOpen === '1' ||
       document.body.dataset.mifenCooking === '1' ||
       document.body.dataset.mifenDrawer === '1' ||
