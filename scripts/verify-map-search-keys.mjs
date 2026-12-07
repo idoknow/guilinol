@@ -6,14 +6,22 @@ import {mkdir} from 'node:fs/promises'
 import {preview} from 'vite'
 import {chromium} from 'playwright'
 import {browserOptions} from './qa-browser.mjs'
+import {telemetryPreview} from './telemetry-preview.mjs'
 
 const start = performance.now()
-const server = await preview({root: 'web', configFile: 'web/vite.config.ts', preview: {host: '127.0.0.1', port: 0}})
+const server = await preview({
+  plugins: [telemetryPreview],
+  root: 'web',
+  configFile: 'web/vite.config.ts',
+  preview: {host: '127.0.0.1', port: 0},
+})
 const base = `http://127.0.0.1:${server.httpServer.address().port}`
 let browser
 try {
   browser = await chromium.launch(browserOptions())
   const page = await browser.newPage({viewport: {width: 1280, height: 720}})
+  // swiftshader 只有 1–2 FPS，30 s 默认超时不够点一下搜索框（IDOK-1015 复审）。
+  page.setDefaultTimeout(120000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
@@ -28,6 +36,8 @@ try {
   await page.goto(`${base}/?verify&mode=walk&flow=0`, {waitUntil: 'domcontentloaded', timeout: 120000})
   // swiftshader 下首帧可能要几分钟，慢轮询 + 长超时。
   await page.waitForFunction(() => window.viewer?.walk?.active, null, {timeout: 300000, polling: 500})
+  // 软件渲染下背景 3D + 2D 地图重绘会饿死主线程：把渲染范围收到最小（同 verify-carpool / verify-taxi）。
+  await page.evaluate(() => window.viewer?.setRenderRange?.(1))
   // #boot 幕布 lifting 之后 HUD 才可点。
   await page.waitForFunction(
     () => {
@@ -37,11 +47,20 @@ try {
     null,
     {timeout: 300000, polling: 500},
   )
+  // veil 在 window capture 吞掉 click/keydown（loading.ts），必须等它彻底不可见再点。
+  await page.waitForFunction(
+    () =>
+      ![...document.querySelectorAll('.ld-veil')].some(
+        n => !n.hidden && getComputedStyle(n).display !== 'none' && getComputedStyle(n).visibility !== 'hidden',
+      ),
+    null,
+    {timeout: 300000, polling: 500},
+  )
 
   const capture = async name => {
     if (!process.env.MAP_SEARCH_CAPTURES) return
     await mkdir(process.env.MAP_SEARCH_CAPTURES, {recursive: true})
-    await page.screenshot({path: `${process.env.MAP_SEARCH_CAPTURES}/${name}.png`})
+    await page.screenshot({path: `${process.env.MAP_SEARCH_CAPTURES}/${name}.png`, timeout: 180000})
   }
   const atlasOpen = () =>
     page.evaluate(() => {
@@ -54,17 +73,34 @@ try {
       return !!menu && !menu.hidden
     })
   const searchValue = () => page.evaluate(() => document.querySelector('.atlas-search input')?.value ?? null)
+  const walkPosition = () =>
+    page.evaluate(() => {
+      const p = window.viewer.walk.position
+      return {x: p.x, y: p.y, z: p.z}
+    })
+  const openMap = async () => {
+    await page.click('.minimap')
+    await page.waitForFunction(
+      () => {
+        const sheet = document.querySelector('.atlas')
+        return !!sheet && !sheet.hidden && sheet.classList.contains('show')
+      },
+      null,
+      {timeout: 30000, polling: 100},
+    )
+  }
+  const waitMapClosed = () =>
+    page.waitForFunction(
+      () => {
+        const sheet = document.querySelector('.atlas')
+        return !sheet || sheet.hidden || !sheet.classList.contains('show')
+      },
+      null,
+      {timeout: 30000, polling: 100},
+    )
 
   // 打开大地图，点进搜索框打拼音「mam」（马/妈/码…的首字母都是 m）。
-  await page.click('.minimap')
-  await page.waitForFunction(
-    () => {
-      const sheet = document.querySelector('.atlas')
-      return !!sheet && !sheet.hidden && sheet.classList.contains('show')
-    },
-    null,
-    {timeout: 30000, polling: 100},
-  )
+  await openMap()
   await page.click('.atlas-search input')
   await page.keyboard.type('m', {delay: 60})
   assert.equal(await atlasOpen(), true, 'typing "m" in map search must not close the map')
@@ -75,7 +111,25 @@ try {
   assert.equal(await searchValue(), 'mam')
   await capture('search-typing')
 
+  // 搜索框里按住前进键 w：字母必须进搜索框，角色一步也不许走。
+  const before = await walkPosition()
+  await page.keyboard.down('w')
+  await page.waitForTimeout(600)
+  await page.keyboard.up('w')
+  const after = await walkPosition()
+  assert.ok(
+    Math.hypot(after.x - before.x, after.z - before.z) < 0.05,
+    'holding "w" in map search must not move the walker',
+  )
+  assert.equal(await searchValue(), 'mamw', 'the letter w must land in the search box')
+
+  // 焦点还在搜索框时 Esc 关图。
+  await page.keyboard.press('Escape')
+  await waitMapClosed()
+  assert.equal(await atlasOpen(), false, 'Escape with search focused must close the map')
+
   // 焦点离开搜索框后按 M：地图也不许被关掉（旧 bug 是不分焦点直接 close）。
+  await openMap()
   await page.evaluate(() => document.querySelector('.atlas-search input')?.blur())
   await page.keyboard.press('KeyM')
   assert.equal(await atlasOpen(), true, 'M with the map open must not close it, even without search focus')
@@ -83,14 +137,7 @@ try {
 
   // Esc 仍是关图的正路。
   await page.keyboard.press('Escape')
-  await page.waitForFunction(
-    () => {
-      const sheet = document.querySelector('.atlas')
-      return !sheet || sheet.hidden || !sheet.classList.contains('show')
-    },
-    null,
-    {timeout: 30000, polling: 100},
-  )
+  await waitMapClosed()
   assert.equal(await atlasOpen(), false)
 
   // 地图关着时 M 热键本身还活着：呼出/收起互动菜单。
