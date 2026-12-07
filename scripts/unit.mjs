@@ -24,6 +24,7 @@ export const UNIT_TESTS = [
   'web/src/cards/room.test.mjs',
   'scripts/test-telemetry-context-lost.mjs',
   'scripts/test-hold-locks.mjs',
+  'scripts/test-overlay-guard.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */

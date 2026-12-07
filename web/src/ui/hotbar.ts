@@ -1,4 +1,5 @@
 import {smokeEnabled} from '../citizen/use-item'
+import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getActiveSaveSnapshot} from '../game/save'
 import './hotbar.css'
 import {camera} from '../gear/cameras'
@@ -91,13 +92,12 @@ export function mountHotbar() {
   window.addEventListener('keydown', event => {
     if (!bar || bar.hidden || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return
     if (riding()) return // 骑行时 1–4 是档位
-    const target = event.target as HTMLElement | null
-    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return
-    if (document.body.dataset.shopOpen) return
+    // IDOK-1149：开着设置/地图/成就/牌桌等浮层时不在背后换手持物。
+    if (isGlobalHotkeyBlocked(event.target, {allowPhoto: true})) return
     if (event.code === 'Digit3' && smokeEnabled()) window.dispatchEvent(new Event('smoke:slot'))
     else if (event.code === 'Digit1') selectSlot('hand')
     else if (event.code === 'Digit2') selectSlot('camera')
-    else if (event.code === 'Digit4') window.dispatchEvent(new Event('fishing:slot'))
+    else if (event.code === 'Digit4' && fishingButton && !fishingButton.hidden) window.dispatchEvent(new Event('fishing:slot'))
     else if (event.code === 'Digit5' && droneButton && !droneButton.hidden) window.dispatchEvent(new Event('drone:rc'))
   })
   // 遥控器格子的显隐由无人机模式在放置 / 收回 / 进出遥控时广播。
