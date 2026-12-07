@@ -1,181 +1,222 @@
 import * as T from 'three'
+import {SHIELD_PROFILES, shieldPair, shieldPatch, shieldPlace, shieldPoint} from './scooter-shield'
+import {TWO_WHEEL_CATALOG, type TwoWheelModelId, type TwoWheelStyle} from './two-wheel-catalog'
 import type {StaticBikeVisualOptions} from './vehicle-model'
-import type {TwoWheelStyle} from './two-wheel-models'
-import {SHIELD_LAMP, shieldPair, shieldPatch, shieldPoint} from './scooter-shield'
 import {chamferBox, type V3} from './vehicle-parts'
 
-// IDOK-1042 两轮车改装件挂点（车身坐标，车头朝 −Z），按车型分流：
-// - 国标车 `ebike`：强光灯是复古圆灯两侧的小射灯，天使眼贴圆灯镀铬圈，风挡低装、紧贴圆灯前上方
-//   （避开灯圈、天使眼和射灯）；尾箱 / 外卖箱压在后货架上并后移，尾翼锚定在货架尾端。
-// - 宽体电摩 `emoto`：强光灯是前护板下部的一对射灯，天使眼是贴护板内嵌大灯外缘的发光灯框（车身关节，
-//   不随车把转），风挡下缘抬高前移、离开把头壳和悬浮仪表；尾箱 / 外卖箱抬到坐垫后端之上，带黑色金属托架；
-//   装了尾箱或尾翼时由调用方隐藏原厂 U 型扶手（buildTwoWheelGeometry 的 grabRail）。
-// - 金色避震下端落在平叉 / 后下叉上表面的固定座上；底盘灯条贴踏板外侧下沿，前后 45° 都看得见。
+// IDOK-1042 两轮车改装件挂点（车身坐标，车头朝 −Z），按车型分流，挂点数据来自 two-wheel-catalog.ts 的 fit：
+// - 国标车 `ebike`：强光灯是复古圆灯两侧的小射灯，天使眼贴圆灯镀铬圈，风挡低装、紧贴圆灯前上方；
+//   尾箱 / 外卖箱压在后货架上并后移，尾翼锚定在货架尾端。
+// - 踏板电摩 `emoto`（10 款）：强光灯是前护板下部的一对射灯（按车型护板轮廓取点）；天使眼在内嵌灯带车型上是
+//   贴灯腔外缘的发光灯框，在圆灯 / 椭圆灯 / 光环灯车型上是贴灯前沿的光圈（都在车身关节，不随车把转）；
+//   风挡下缘抬高前移、离开把头壳和仪表，自带风挡的车型（外卖、巡航）不再加装；尾箱按车型落在坐垫后端或货架上，
+//   自带外卖箱 / 一体尾箱的车型不再加装；装了尾箱或尾翼时由调用方隐藏原厂扶手（buildTwoWheelGeometry 的 grabRail）。
+// - 金色避震下端落在平叉 / 后下叉上表面的固定座上（所有电摩共用同一减震线）；底盘灯条贴踏板外侧下沿。
 // 风挡几何是 4 条横向弧带组成的双面复合曲面，发射时 alpha < 1，调用方按半透明玻璃单独渲染。
 
-export const cowlLamp = {y:1.106,z:-.448}
-export const steeringZ = -.43
+export const cowlLamp = {y: 1.106, z: -0.448}
+export const steeringZ = -0.43
 
-type Mount = 'front'|'body'|'glow'
-type Emit = (joint:Mount,geometry:T.BufferGeometry,color:number,alpha:number)=>void
+type Mount = 'front' | 'body' | 'glow'
+type Emit = (joint: Mount, geometry: T.BufferGeometry, color: number, alpha: number) => void
+/** Windscreen: bottom centre (yb, zb), lean from vertical, horizontal wrap radius, curl (rad) over the height. */
+type Screen = {w: number; h: number; yb: number; zb: number; lean: number; radius: number; curl: number}
 
-const yAxis = new T.Vector3(0,1,0), along = new T.Vector3(), turn = new T.Quaternion()
+const yAxis = new T.Vector3(0, 1, 0)
+const along = new T.Vector3()
+const turn = new T.Quaternion()
 
 /** Cylinder from a to b (radius r). */
-function rod(r:number,a:V3,b:V3,segs = 6,open = false) {
-  const dx = b[0]-a[0], dy = b[1]-a[1], dz = b[2]-a[2], len = Math.hypot(dx,dy,dz)
-  const g = new T.CylinderGeometry(r,r,len,segs,1,open)
-  turn.setFromUnitVectors(yAxis,along.set(dx/len,dy/len,dz/len)); g.applyQuaternion(turn)
-  return g.translate((a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2)
+function rod(r: number, a: V3, b: V3, segs = 6) {
+  const d = along.set(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+  const g = new T.CylinderGeometry(r, r, d.length(), segs, 1)
+  g.applyQuaternion(turn.setFromUnitVectors(yAxis, d.normalize()))
+  return g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
 }
 
-/** Windscreen shape: bottom centre (yb, zb), base lean from vertical, horizontal wrap radius, curl (rad) over the height. */
-interface Screen {w:number, h:number, yb:number, zb:number, lean:number, radius:number, curl:number}
-
-/**
- * Point on a compound-curved, back-leaning screen: x across, v up the glass. It wraps round the bars
- * horizontally (radius), bends further back toward the top (curl), and its lower edge lifts slightly at the
- * corners (a shallow smile) so it hugs the lamp below instead of reading as a flat sign board.
- */
-function screenPoint(s:Screen,x:number,v:number):V3 {
-  const sag = s.radius-Math.sqrt(s.radius*s.radius-x*x), lift = .35*x*x, k = s.curl/s.h, a = s.lean+k*v
-  const dy = k>1e-6 ? (Math.sin(a)-Math.sin(s.lean))/k : v*Math.cos(s.lean)
-  const dz = k>1e-6 ? (Math.cos(s.lean)-Math.cos(a))/k : v*Math.sin(s.lean)
-  return [x,s.yb+lift+dy,s.zb+sag+dz]
+/** Point on the compound-curved screen: wraps round the bars, bends back toward the top, lower edge smiles. */
+function screenPoint(s: Screen, x: number, v: number): V3 {
+  const sag = s.radius - Math.sqrt(s.radius * s.radius - x * x)
+  const k = s.curl / s.h
+  const a = s.lean + k * v
+  const dy = k > 1e-6 ? (Math.sin(a) - Math.sin(s.lean)) / k : v * Math.cos(s.lean)
+  const dz = k > 1e-6 ? (Math.cos(s.lean) - Math.cos(a)) / k : v * Math.sin(s.lean)
+  return [x, s.yb + 0.35 * x * x + dy, s.zb + sag + dz]
 }
 
-/** Double-sided curved windscreen (6 × 4 cells, both windings): four curved horizontal bands of glass. */
-function screen(s:Screen) {
-  const pos:number[] = [], cols = 6, rows = 4
-  for(let j=0;j<rows;j++) for(let i=0;i<cols;i++) {
-    const x0 = -s.w/2+s.w*i/cols, x1 = -s.w/2+s.w*(i+1)/cols, v0 = s.h*j/rows, v1 = s.h*(j+1)/rows
-    // Upper edge narrows so the screen reads as a shaped visor, not a slab.
-    const P = (x:number,v:number)=>screenPoint(s,x*(1-.14*v/s.h),v)
-    const a = P(x0,v0), b = P(x1,v0), c = P(x1,v1), d = P(x0,v1)
-    pos.push(...a,...c,...b, ...a,...d,...c, ...a,...b,...c, ...a,...c,...d)
-  }
+/** Double-sided curved windscreen (6 × 4 cells, both windings); the upper edge narrows into a visor. */
+function screen(s: Screen) {
+  const pos: number[] = []
+  const P = (x: number, v: number) => screenPoint(s, x * (1 - (0.14 * v) / s.h), v)
+  for (let j = 0; j < 4; j++)
+    for (let i = 0; i < 6; i++) {
+      const x0 = -s.w / 2 + (s.w * i) / 6
+      const x1 = x0 + s.w / 6
+      const v0 = (s.h * j) / 4
+      const v1 = v0 + s.h / 4
+      const [a, b, c, d] = [P(x0, v0), P(x1, v0), P(x1, v1), P(x0, v1)]
+      pos.push(...a, ...c, ...b, ...a, ...d, ...c, ...a, ...b, ...c, ...a, ...c, ...d)
+    }
   const g = new T.BufferGeometry()
-  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   g.computeVertexNormals()
   return g
 }
 
 /** Coil-over shock along a→b: gold body on the upper half, helical spring on the lower part, mounting eyes. */
-function coilShock(emit:Emit,a:V3,b:V3,body:number,spring:number,gold:number,dark:number) {
-  const d:V3 = [b[0]-a[0],b[1]-a[1],b[2]-a[2]], len = Math.hypot(d[0],d[1],d[2])
-  const at = (t:number):V3 => [a[0]+d[0]*t,a[1]+d[1]*t,a[2]+d[2]*t]
-  emit('body',rod(body,at(.46),at(.97),8),gold,1)
-  const pts:T.Vector3[] = [], turns = 6, n = turns*8
-  for(let i=0;i<=n;i++) {const t = i/n, ang = t*turns*Math.PI*2; pts.push(new T.Vector3(Math.cos(ang)*spring,(.08+.54*t)*len,Math.sin(ang)*spring))}
-  const coil = new T.TubeGeometry(new T.CatmullRomCurve3(pts),30,.0045,3,false)
-  turn.setFromUnitVectors(yAxis,along.set(d[0]/len,d[1]/len,d[2]/len)); coil.applyQuaternion(turn); coil.translate(a[0],a[1],a[2])
-  emit('body',coil,gold,1)
-  for(const t of [.02,.99]) {const p = at(t); emit('body',new T.CylinderGeometry(.014,.014,.032,6).rotateZ(Math.PI/2).translate(p[0],p[1],p[2]),dark,1)}
+function coilShock(emit: Emit, a: V3, b: V3, body: number, spring: number, gold: number, dark: number) {
+  const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const len = Math.hypot(d[0], d[1], d[2])
+  const at = (t: number): V3 => [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
+  emit('body', rod(body, at(0.46), at(0.97), 8), gold, 1)
+  const pts: T.Vector3[] = []
+  for (let i = 0; i <= 48; i++) {
+    const t = i / 48
+    const ang = t * 12 * Math.PI
+    pts.push(new T.Vector3(Math.cos(ang) * spring, (0.08 + 0.54 * t) * len, Math.sin(ang) * spring))
+  }
+  const coil = new T.TubeGeometry(new T.CatmullRomCurve3(pts), 30, 0.0045, 3, false)
+  coil.applyQuaternion(turn.setFromUnitVectors(yAxis, along.set(d[0] / len, d[1] / len, d[2] / len)))
+  emit('body', coil.translate(a[0], a[1], a[2]), gold, 1)
+  for (const t of [0.02, 0.99]) {
+    emit('body', new T.CylinderGeometry(0.014, 0.014, 0.032, 6).rotateZ(Math.PI / 2).translate(...at(t)), dark, 1)
+  }
 }
 
-export function accessories(cfg: StaticBikeVisualOptions, paint:number, emit:Emit, style:TwoWheelStyle = cfg.bodyStyle ?? 'ebike'){
-  const emoto = style==='emoto'
-  function box(joint:Mount,color:number,w:number,h:number,d:number,x:number,y:number,z:number,tilt=0,alpha=1){
-    emit(joint,new T.BoxGeometry(w,h,d).rotateX(tilt).translate(x,y,z),color,alpha)
-  }
-  const dark=0x2b2e32, metal=0xb6bec4, gold=0xe3b23c, lens=0xfff3d4, seam=0x15171a, reflector=0xc83a22
-  const hasTopbox = !!cfg.topbox && cfg.topbox!=='none'
+export function accessories(
+  cfg: StaticBikeVisualOptions,
+  paint: number,
+  emit: Emit,
+  style: TwoWheelStyle = cfg.bodyStyle ?? 'ebike',
+  modelId?: TwoWheelModelId,
+) {
+  const entry = TWO_WHEEL_CATALOG[modelId ?? (style === 'emoto' ? 'emoto_commuter' : 'ebike_std')]
+  const emoto = entry.base === 'emoto'
+  const fit = entry.fit
+  const p = SHIELD_PROFILES[entry.shield ?? 'wide']
+  const box = (joint: Mount, color: number, size: V3, at: V3, tilt = 0) =>
+    emit(joint, new T.BoxGeometry(...size).rotateX(tilt).translate(...at), color, 1)
+  const dark = 0x2b2e32
+  const metal = 0xb6bec4
+  const lens = 0xfff3d4
+  const hasTopbox = !!cfg.topbox && cfg.topbox !== 'none' && (!emoto || fit.box !== null)
 
-  if(cfg.headlightTier){
-    const big = cfg.headlightTier===2, w = big?.08:.065, h = big?.055:.045
-    for(const side of [-1,1]){
-      if(emoto){
-        // A pair of spot pods set into the lower shield, below the recessed headlamp (body-fixed).
-        const c = shieldPoint(.55,side*.45,.025)
-        box('body',dark,w,h,.04,c[0],c[1],c[2])
-        emit('body',new T.PlaneGeometry(w*.78,h*.7).rotateY(Math.PI).translate(c[0],c[1],c[2]-.0215),lens,1)
-      }else{
+  if (cfg.headlightTier) {
+    const big = cfg.headlightTier === 2
+    const w = big ? 0.08 : 0.065
+    const h = big ? 0.055 : 0.045
+    const glass = () => new T.PlaneGeometry(w * 0.78, h * 0.7).rotateY(Math.PI)
+    for (const side of [-1, 1]) {
+      if (emoto) {
+        // A pair of spot pods set into the lower shield, below the headlamp (body-fixed).
+        const c = shieldPoint(fit.spot[0], side * fit.spot[1], 0.025, p)
+        box('body', dark, [w, h, 0.04], c)
+        emit('body', glass().translate(c[0], c[1], c[2] - 0.0215), lens, 1)
+      } else {
         // Spot pods clamped to both sides of the round lamp bezel.
-        const x = side*(.09+w/2), y = cowlLamp.y+.024, z = cowlLamp.z-.005
-        box('front',dark,w,h,.05,x,y,z)
-        box('front',dark,.014,.02,.02,side*.088,y,z)
-        emit('front',new T.PlaneGeometry(w*.78,h*.7).rotateY(Math.PI).translate(x,y,z-.0265),lens,1)
+        const c: V3 = [side * (0.09 + w / 2), cowlLamp.y + 0.024, cowlLamp.z - 0.005]
+        box('front', dark, [w, h, 0.05], c)
+        box('front', dark, [0.014, 0.02, 0.02], [side * 0.088, c[1], c[2]])
+        emit('front', glass().translate(c[0], c[1], c[2] - 0.0265), lens, 1)
       }
     }
   }
-  if(cfg.angelEye){
-    const glow = cfg.angelEyeColor??0x6ce8ff
-    if(emoto){
+  if (cfg.angelEye) {
+    const glow = cfg.angelEyeColor ?? 0x6ce8ff
+    const halo = p.halo
+    if (emoto && halo) {
+      // Halo ring just in front of the round / oval / ring lamp, turned to the shield normal.
+      const ring = new T.TorusGeometry(halo.r + 0.016, 0.006, 6, 24).scale(halo.sx, 1, 1)
+      emit('body', shieldPlace(ring, halo.y, 0, halo.proud + 0.004, p), glow, 1)
+    } else if (emoto) {
       // Sport light frame hugging the recessed shield lamp: brow, underline and two short ends.
-      const H = SHIELD_LAMP.housing, u = H.u+.04
-      emit('body',shieldPatch(H.y1+.002,H.y1+.013,-u,u,.009),glow,1)
-      emit('body',shieldPatch(H.y0-.011,H.y0-.002,-u,u,.009),glow,1)
-      for(const g of shieldPair(H.y0-.011,H.y1+.013,H.u+.006,u,.009)) emit('body',g,glow,1)
-    }else{
+      const H = p.lamp.housing
+      const u = H.u + 0.04
+      emit('body', shieldPatch(H.y1 + 0.002, H.y1 + 0.013, -u, u, 0.009, p), glow, 1)
+      emit('body', shieldPatch(H.y0 - 0.011, H.y0 - 0.002, -u, u, 0.009, p), glow, 1)
+      for (const g of shieldPair(H.y0 - 0.011, H.y1 + 0.013, H.u + 0.006, u, 0.009, p)) emit('body', g, glow, 1)
+    } else {
       // Halo ring sitting on the round lamp's chrome bezel ring.
-      emit('front',new T.TorusGeometry(.071,.006,6,24).translate(0,cowlLamp.y,cowlLamp.z-.031),glow,1)
+      emit('front', new T.TorusGeometry(0.071, 0.006, 6, 24).translate(0, cowlLamp.y, cowlLamp.z - 0.031), glow, 1)
     }
   }
-  if(cfg.windshield && cfg.windshield!=='none'){
-    const clear = cfg.windshield==='clear', h = clear?.34:.25, alpha = clear?.36:.62, tint = clear?0xc2e0ec:0x16202a
+  if (cfg.windshield && cfg.windshield !== 'none' && !(emoto && fit.screen)) {
+    const clear = cfg.windshield === 'clear'
+    const h = clear ? 0.34 : 0.25
     // ebike: low, just in front of and above the round lamp (clear of its bezel, halo ring and spot pods);
     // emoto: lower edge lifted and moved forward off the cowl, well clear of the floating dash.
-    const s:Screen = emoto
-      ? {w:.38,h,yb:1.195,zb:-.49,lean:.27,radius:.58,curl:.35}
-      : {w:.32,h,yb:1.135,zb:-.505,lean:.30,radius:.58,curl:.35}
-    emit('front',screen(s),tint,alpha)
-    for(const side of [-1,1]){
-      const top = screenPoint(s,side*(s.w/2-.035)*(1-.14*.32),h*.32)
-      const foot:V3 = emoto?[side*.12,1.166,-.40]:[side*.11,1.104,-.385]
-      emit('front',rod(.006,foot,[top[0],top[1],top[2]+.008],5),dark,1)
+    const s: Screen = emoto
+      ? {w: 0.38, h, yb: 1.195, zb: -0.49, lean: 0.27, radius: 0.58, curl: 0.35}
+      : {w: 0.32, h, yb: 1.135, zb: -0.505, lean: 0.3, radius: 0.58, curl: 0.35}
+    emit('front', screen(s), clear ? 0xc2e0ec : 0x16202a, clear ? 0.36 : 0.62)
+    for (const side of [-1, 1]) {
+      const top = screenPoint(s, side * (s.w / 2 - 0.035) * (1 - 0.14 * 0.32), h * 0.32)
+      const foot: V3 = emoto ? [side * 0.12, 1.166, -0.4] : [side * 0.11, 1.104, -0.385]
+      emit('front', rod(0.006, foot, [top[0], top[1], top[2] + 0.008], 5), dark, 1)
     }
   }
-  if(hasTopbox){
-    const delivery = cfg.topbox==='delivery'
-    const w = delivery?.42:emoto?.36:.30, h = delivery?.39:emoto?.26:.23, d = delivery?.36:emoto?.32:.28
-    // ebike: on the rear rack, moved back clear of the seat and tail lamp; emoto: raised above the seat tail.
-    const yb = emoto?.83:.745, zc = emoto?.84:(delivery?.77:.76)
-    box('body',dark,w*.8,.014,d*.8,0,yb-.007,zc)
-    if(emoto) for(const side of [-1,1]) box('body',dark,.025,.11,.06,side*.10,yb-.065,zc+.02)
-    emit('body',chamferBox(w,h,d,.025).translate(0,yb+h/2,zc),delivery?0xd99b2a:dark,1)
-    box('body',seam,w+.004,.008,d+.004,0,yb+h*.72,zc)
-    box('body',delivery?dark:paint,w+.01,.018,d+.01,0,yb+h-.009,zc)
-    box('body',metal,.05,.03,.012,0,yb+h*.6,zc+d/2+.006)
-    box('body',reflector,w*.55,.022,.004,0,yb+h*.38,zc+d/2+.002)
+  if (hasTopbox) {
+    const delivery = cfg.topbox === 'delivery'
+    const w = delivery ? 0.42 : emoto ? 0.36 : 0.3
+    const h = delivery ? 0.39 : emoto ? 0.26 : 0.23
+    const d = delivery ? 0.36 : emoto ? 0.32 : 0.28
+    // ebike: on the rear rack, clear of the seat and tail lamp; emoto: per-body seat tail / rack position.
+    const [yb, zc] = emoto && fit.box ? fit.box : [0.745, delivery ? 0.77 : 0.76]
+    box('body', dark, [w * 0.8, 0.014, d * 0.8], [0, yb - 0.007, zc])
+    if (emoto) for (const side of [-1, 1]) box('body', dark, [0.025, 0.11, 0.06], [side * 0.1, yb - 0.065, zc + 0.02])
+    emit('body', chamferBox(w, h, d, 0.025).translate(0, yb + h / 2, zc), delivery ? 0xd99b2a : dark, 1)
+    box('body', 0x15171a, [w + 0.004, 0.008, d + 0.004], [0, yb + h * 0.72, zc])
+    box('body', delivery ? dark : paint, [w + 0.01, 0.018, d + 0.01], [0, yb + h - 0.009, zc])
+    box('body', metal, [0.05, 0.03, 0.012], [0, yb + h * 0.6, zc + d / 2 + 0.006])
+    box('body', 0xc83a22, [w * 0.55, 0.022, 0.004], [0, yb + h * 0.38, zc + d / 2 + 0.002])
   }
-  if(cfg.tailWing && !hasTopbox){
-    // Small wing on two struts with end plates, anchored on the rack end (ebike) or the tail bucket (emoto).
-    const y = emoto?.81:.815, z = emoto?.92:.87, span = emoto?.46:.40
-    emit('body',chamferBox(span,.022,.11,.008).rotateX(-.15).translate(0,y,z),paint,1)
-    for(const side of [-1,1]){
-      box('body',paint,.02,emoto?.10:.08,.035,side*(emoto?.08:.07),y-(emoto?.05:.042),z-.03,-.3)
-      box('body',dark,.008,.07,.12,side*span/2,y-.01,z)
+  if (cfg.tailWing && !hasTopbox) {
+    // Small wing on two struts with end plates, on the rack end (ebike) or the body's tail / box top (emoto).
+    const [y, z] = emoto ? fit.wing : [0.815, 0.87]
+    const span = emoto ? 0.46 : 0.4
+    emit('body', chamferBox(span, 0.022, 0.11, 0.008).rotateX(-0.15).translate(0, y, z), paint, 1)
+    for (const side of [-1, 1]) {
+      const strut: V3 = [side * (emoto ? 0.08 : 0.07), y - (emoto ? 0.05 : 0.042), z - 0.03]
+      box('body', paint, [0.02, emoto ? 0.1 : 0.08, 0.035], strut, -0.3)
+      box('body', dark, [0.008, 0.07, 0.12], [(side * span) / 2, y - 0.01, z])
     }
   }
-  if(cfg.goldShock){
-    // Coil-overs on the stock shock lines (they enclose the stock shocks, no coplanar faces). The lower eye
-    // sits on a small mounting seat on top of the swing arm (emoto) / chain stay (ebike), never through it.
-    for(const side of [-1,1]){
-      if(emoto){
-        box('body',dark,.036,.011,.05,side*.09,.2905,.58)
-        coilShock(emit,[side*.09,.303,.58],[side*.10,.56,.42],.024,.034,gold,dark)
-      }else{
-        box('body',dark,.028,.016,.04,side*.068,.254,.585)
-        coilShock(emit,[side*.07,.262,.585],[side*.085,.705,.45],.022,.03,gold,dark)
+  if (cfg.goldShock) {
+    // Coil-overs on the stock shock lines (they enclose the stock shocks, no coplanar faces). The lower eye sits
+    // on a small mounting seat on top of the swing arm (emoto) / chain stay (ebike), never through it.
+    for (const side of [-1, 1]) {
+      if (emoto) {
+        box('body', dark, [0.036, 0.011, 0.05], [side * 0.09, 0.2905, 0.58])
+        coilShock(emit, [side * 0.09, 0.303, 0.58], [side * 0.1, 0.56, 0.42], 0.024, 0.034, 0xe3b23c, dark)
+      } else {
+        box('body', dark, [0.028, 0.016, 0.04], [side * 0.068, 0.254, 0.585])
+        coilShock(emit, [side * 0.07, 0.262, 0.585], [side * 0.085, 0.705, 0.45], 0.022, 0.03, 0xe3b23c, dark)
       }
     }
   }
-  if(cfg.exhaust){
+  if (cfg.exhaust) {
     // Header bend from under the floor, black heat shield, hanger bracket to the swing arm / chain stay.
-    const x = emoto?.19:.175, y = emoto?.285:.30, z0 = emoto?.36:.34, len = .38
-    emit('body',rod(.016,[emoto?.10:.12,emoto?.20:.22,emoto?.12:.14],[x-.02,y-.065,z0-.10],6),metal,1)
-    emit('body',rod(.016,[x-.02,y-.065,z0-.10],[x,y-.01,z0+.01],6),metal,1)
-    emit('body',new T.CylinderGeometry(.042,.036,len,10).rotateX(Math.PI/2-.08).translate(x,y,z0+len/2),metal,1)
-    emit('body',new T.CylinderGeometry(.039,.042,.04,10).rotateX(Math.PI/2-.08).translate(x,y+.016,z0+len+.01),dark,1)
-    box('body',dark,.05,.012,.24,x+.012,y+.044,z0+len*.5,-.08)
-    emit('body',rod(.011,[emoto?.095:.075,emoto?.27:.24,z0+len*.45],[x-.014,y+.016,z0+len*.45],6),dark,1)
+    const x = emoto ? 0.19 : 0.175
+    const y = emoto ? 0.285 : 0.3
+    const z0 = emoto ? 0.36 : 0.34
+    const len = 0.38
+    const bend: V3 = [x - 0.02, y - 0.065, z0 - 0.1]
+    const hanger: V3 = [emoto ? 0.095 : 0.075, emoto ? 0.27 : 0.24, z0 + len * 0.45]
+    emit('body', rod(0.016, emoto ? [0.1, 0.2, 0.12] : [0.12, 0.22, 0.14], bend), metal, 1)
+    emit('body', rod(0.016, bend, [x, y - 0.01, z0 + 0.01]), metal, 1)
+    const can = (r0: number, r1: number, l: number) => new T.CylinderGeometry(r0, r1, l, 10).rotateX(Math.PI / 2 - 0.08)
+    emit('body', can(0.042, 0.036, len).translate(x, y, z0 + len / 2), metal, 1)
+    emit('body', can(0.039, 0.042, 0.04).translate(x, y + 0.016, z0 + len + 0.01), dark, 1)
+    box('body', dark, [0.05, 0.012, 0.24], [x + 0.012, y + 0.044, z0 + len * 0.5], -0.08)
+    emit('body', rod(0.011, hanger, [x - 0.014, y + 0.016, hanger[2]]), dark, 1)
   }
-  if(cfg.underglow){
-    // Light strips along the footboard's lower outer edge: inside the body's widest line, but peeking out
-    // past the board side by a few millimetres so the glow reads from front and rear 45° views.
-    for(const side of [-1,1]){
-      if(emoto) box('glow',cfg.underglowColor??0x20d6c1,.012,.014,.40,side*.199,.182,-.115)
-      else box('glow',cfg.underglowColor??0x20d6c1,.012,.012,.30,side*.14,.202,-.17)
+  if (cfg.underglow) {
+    // Light strips along the footboard's lower outer edge, peeking out a few millimetres past the board side so
+    // the glow reads from front and rear 45° views.
+    const color = cfg.underglowColor ?? 0x20d6c1
+    for (const side of [-1, 1]) {
+      if (emoto) box('glow', color, [0.012, 0.014, 0.4], [side * fit.boardHalf, 0.182, -0.115])
+      else box('glow', color, [0.012, 0.012, 0.3], [side * 0.14, 0.202, -0.17])
     }
   }
 }

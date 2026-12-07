@@ -1,39 +1,126 @@
 import * as T from 'three'
-import type {V3} from './vehicle-parts'
+import {VEHICLE_MAT as M} from '../look/vehicle-material'
+import {TriSoup, type V3} from './vehicle-parts'
 
-// IDOK-1042 宽体踏板电摩（emoto）前护板的外表面：车模放样、内嵌大灯 / 日行灯眉 / 转向灯贴片、
-// 改装天使眼灯框和动态灯组共用同一份截面数据，保证所有灯件都贴在护板曲面上（车身坐标，车头朝 −Z）。
+// IDOK-1042 踏板电摩前护板放样轮廓（车身坐标，车头朝 −Z）。车模放样、内嵌灯组 / 日行灯 / 转向灯贴片、
+// 改装天使眼灯框和动态灯组共用同一份截面数据，所以所有灯件都贴在护板曲面上。共八套轮廓：
+// - wide 宽盾大踏板（通勤 / 载货 / 外卖）、fairing 巡航大整流罩；
+// - turtle 圆润大弧面龟壳、pebble 鹅卵石圆润小盾（两者带居中圆灯 / 椭圆灯 halo）；
+// - mecha 多折面锐角机甲脸（低折角，切面分明）、slab 极简垂直平直前脸（居中光环灯 halo）；
+// - beak 前倾尖嘴俯冲前罩、dart 窄体低矮鸟嘴战斗前罩。
+// 所有轮廓的底排都沉进踏板（踏板面 y = 0.236），y = 0.4 一排不超过 z = −0.48（给前轮转向留空），
+// 顶排伸进车把头壳底面（头壳底 y = 1.065、宽 0.40 m、前缘 z = −0.48）充当颈部护罩，无缝无 V 口。
+
+/** One shield row: height y, front-centre z, half width, inner knee-pocket depth. */
+export type ShieldRow = readonly [number, number, number, number]
+type Pair = readonly [number, number]
+type Band = {readonly y0: number; readonly y1: number; readonly u0: number; readonly u1: number}
+
+/** Recessed lamp layout on a shield (|u| ranges are symmetric). */
+export interface ShieldLampSpec {
+  readonly housing: {readonly y0: number; readonly y1: number; readonly u: number}
+  readonly lens: Band
+  readonly brow: Band
+  readonly turn: Band
+}
+
+export interface ShieldProfile {
+  readonly rows: readonly ShieldRow[]
+  /** Lateral samples (u = −1 left edge … 1 right edge); the skin is planar between neighbouring samples. */
+  readonly us: readonly number[]
+  /** Corner set-back (m) at |u| = 1 and its exponent: 1 reads as a chiselled V, 2–3 as a round or flat face. */
+  readonly sweep: number
+  readonly exp: number
+  /** Normal smoothing crease (degrees): low keeps mecha facets crisp, high keeps a turtle shell soft. */
+  readonly crease: number
+  readonly lamp: ShieldLampSpec
+  /** Round / oval lamp centred on the shield: height, radius, x stretch, how far its face stands proud. */
+  readonly halo?: {readonly y: number; readonly r: number; readonly sx: number; readonly proud: number}
+}
+
+export type ShieldKey = 'wide' | 'fairing' | 'turtle' | 'pebble' | 'mecha' | 'slab' | 'beak' | 'dart'
 
 /**
- * Shield rows: y, front-centre z, half width, inner depth. The lowest row sinks into the low footboard
- * (top y = 0.236); the two lower rows keep a shallow inner knee pocket so the rider's shoes stay clear of it.
- * The top row rises into the handlebar cowl's underside (cowl base y = 1.065, 0.40 m wide, front z = −0.48),
- * so the shield itself is the neck cover: no separate shroud, no gap or V notch between shield and cowl.
+ * Flat profile data: sweep, exp, crease, uA, uB (lateral samples −1, −uA, −uB, 0, uB, uA, 1; uB = 0 drops the
+ * pair), halo y, r, sx, proud (y = 0: no halo), housing y0, y1, u, lens y0, y1, u0, u1, brow y0, y1, u0, u1,
+ * turn y0, y1, u0, u1, then the rows bottom to top (y, front-centre z, half width, pocket depth).
  */
-export const SHIELD_ROWS: readonly (readonly [number, number, number, number])[] = [
-  [0.215, -0.4, 0.13, 0.065],
-  [0.4, -0.47, 0.16, 0.085],
-  [0.6, -0.58, 0.215, 0.16],
-  [0.8, -0.585, 0.23, 0.16],
-  [0.98, -0.52, 0.2, 0.14],
-  [1.07, -0.472, 0.188, 0.09],
-]
-/** Lateral samples (u = −1 left edge … 1 right edge); the skin is planar between neighbouring samples. */
-export const SHIELD_US: readonly number[] = [-1, -0.5, 0, 0.5, 1]
+const RAW: Readonly<Record<ShieldKey, readonly number[]>> = {
+  wide: [
+    0.13, 1.6, 48, 0.5, 0, 0, 0, 0, 0, 0.655, 0.758, 0.64, 0.68, 0.724, 0.1, 0.5, 0.734, 0.746, 0.06, 0.6, 0.868, 0.892,
+    0.66, 0.94, 0.215, -0.4, 0.13, 0.065, 0.4, -0.47, 0.16, 0.085, 0.6, -0.58, 0.215, 0.16, 0.8, -0.585, 0.23, 0.16,
+    0.98, -0.52, 0.2, 0.14, 1.07, -0.472, 0.188, 0.09,
+  ],
+  fairing: [
+    0.16, 1.6, 46, 0.68, 0.34, 0, 0, 0, 0, 0.66, 0.763, 0.72, 0.685, 0.729, 0.1, 0.58, 0.739, 0.751, 0.06, 0.68, 0.9,
+    0.924, 0.66, 0.94, 0.215, -0.4, 0.14, 0.065, 0.4, -0.475, 0.18, 0.09, 0.6, -0.6, 0.24, 0.17, 0.8, -0.612, 0.258,
+    0.17, 0.98, -0.55, 0.232, 0.15, 1.07, -0.474, 0.2, 0.09,
+  ],
+  turtle: [
+    0.17, 2, 64, 0.68, 0.34, 0.85, 0.088, 1, 0.05, 0.62, 0.723, 0.6, 0.645, 0.689, 0.1, 0.46, 0.699, 0.711, 0.06, 0.56,
+    0.7, 0.724, 0.66, 0.94, 0.215, -0.405, 0.15, 0.07, 0.4, -0.478, 0.2, 0.1, 0.58, -0.6, 0.255, 0.17, 0.76, -0.622,
+    0.262, 0.18, 0.92, -0.572, 0.228, 0.15, 1.02, -0.51, 0.19, 0.1, 1.07, -0.474, 0.16, 0.07,
+  ],
+  pebble: [
+    0.15, 2.2, 64, 0.68, 0.34, 0.9, 0.064, 1.4, 0.045, 0.6, 0.703, 0.6, 0.625, 0.669, 0.1, 0.46, 0.679, 0.691, 0.06,
+    0.56, 0.74, 0.764, 0.66, 0.94, 0.215, -0.4, 0.13, 0.065, 0.4, -0.476, 0.17, 0.09, 0.6, -0.575, 0.215, 0.16, 0.8,
+    -0.585, 0.222, 0.16, 0.96, -0.532, 0.19, 0.13, 1.07, -0.474, 0.17, 0.08,
+  ],
+  mecha: [
+    0.2, 1, 18, 0.6, 0.25, 0, 0, 0, 0, 0.655, 0.75, 0.66, 0.676, 0.722, 0.12, 0.56, 0.79, 0.806, 0.02, 0.95, 0.9, 0.922,
+    0.62, 0.92, 0.215, -0.4, 0.13, 0.065, 0.4, -0.478, 0.17, 0.09, 0.62, -0.62, 0.23, 0.17, 0.78, -0.6, 0.235, 0.16,
+    0.96, -0.52, 0.2, 0.13, 1.07, -0.474, 0.18, 0.08,
+  ],
+  slab: [
+    0.06, 3, 30, 0.8, 0.4, 0.78, 0.118, 1, 0.024, 0.6, 0.703, 0.6, 0.625, 0.669, 0.1, 0.46, 0.679, 0.691, 0.06, 0.56,
+    0.94, 0.964, 0.66, 0.94, 0.215, -0.42, 0.13, 0.07, 0.42, -0.48, 0.17, 0.1, 0.6, -0.598, 0.2, 0.16, 0.8, -0.604,
+    0.205, 0.16, 0.96, -0.585, 0.198, 0.14, 1.07, -0.474, 0.175, 0.08,
+  ],
+  beak: [
+    0.22, 1.3, 34, 0.68, 0.34, 0, 0, 0, 0, 0.8, 0.915, 0.72, 0.83, 0.88, 0.16, 0.62, 0.62, 0.64, 0.04, 0.5, 0.7, 0.722,
+    0.7, 0.95, 0.215, -0.4, 0.13, 0.065, 0.4, -0.476, 0.165, 0.09, 0.6, -0.6, 0.215, 0.16, 0.82, -0.645, 0.222, 0.18,
+    0.97, -0.55, 0.19, 0.13, 1.07, -0.474, 0.17, 0.08,
+  ],
+  dart: [
+    0.2, 1.2, 30, 0.68, 0.34, 0, 0, 0, 0, 0.565, 0.665, 0.7, 0.59, 0.64, 0.14, 0.56, 0.672, 0.684, 0.1, 0.66, 0.86,
+    0.882, 0.62, 0.92, 0.215, -0.4, 0.115, 0.06, 0.4, -0.478, 0.145, 0.085, 0.6, -0.625, 0.18, 0.15, 0.8, -0.59, 0.19,
+    0.15, 0.96, -0.52, 0.17, 0.12, 1.07, -0.474, 0.16, 0.08,
+  ],
+}
 
-/**
- * Headlamp recessed in the lower-middle of the shield (|u| ranges are symmetric): smoked housing band,
- * twin flat LED lenses, DRL brow above them, amber turn lamps in the upper outer corners.
- */
-export const SHIELD_LAMP = {
-  housing: {y0: 0.655, y1: 0.758, u: 0.64},
-  lens: {y0: 0.68, y1: 0.724, u0: 0.1, u1: 0.5},
-  brow: {y0: 0.734, y1: 0.746, u0: 0.06, u1: 0.6},
-  turn: {y0: 0.868, y1: 0.892, u0: 0.66, u1: 0.94},
-} as const
+function decode(n: readonly number[]): ShieldProfile {
+  const band = (i: number): Band => ({y0: n[i], y1: n[i + 1], u0: n[i + 2], u1: n[i + 3]})
+  const rows: ShieldRow[] = []
+  for (let i = 24; i < n.length; i += 4) rows.push([n[i], n[i + 1], n[i + 2], n[i + 3]])
+  return {
+    rows,
+    us: n[4] ? [-1, -n[3], -n[4], 0, n[4], n[3], 1] : [-1, -n[3], 0, n[3], 1],
+    sweep: n[0],
+    exp: n[1],
+    crease: n[2],
+    lamp: {housing: {y0: n[9], y1: n[10], u: n[11]}, lens: band(12), brow: band(16), turn: band(20)},
+    halo: n[5] ? {y: n[5], r: n[6], sx: n[7], proud: n[8]} : undefined,
+  }
+}
 
-export function shieldOuter(row: readonly [number, number, number, number], u: number): V3 {
-  return [u * row[2], row[0], row[1] + 0.13 * Math.abs(u) ** 1.6]
+export const SHIELD_PROFILES = Object.fromEntries(Object.entries(RAW).map(([key, n]) => [key, decode(n)])) as Readonly<
+  Record<ShieldKey, ShieldProfile>
+>
+
+const WIDE = SHIELD_PROFILES.wide
+/** Default wide-shield data (kept for the dynamic rig's lamp clusters and older callers). */
+export const SHIELD_ROWS: readonly ShieldRow[] = WIDE.rows
+export const SHIELD_US: readonly number[] = WIDE.us
+export const SHIELD_LAMP = WIDE.lamp
+
+export function shieldOuter(row: ShieldRow, u: number, p = WIDE): V3 {
+  return [u * row[2], row[0], row[1] + p.sweep * Math.abs(u) ** p.exp]
+}
+
+/** Matte inner knee guard: slightly narrower, pushed back by the row's pocket depth (deepest in the middle). */
+export function shieldInner(row: ShieldRow, u: number, p = WIDE): V3 {
+  const o = shieldOuter(row, u, p)
+  return [o[0] * 0.96, o[1], o[2] + row[3] * (1 - u * u)]
 }
 
 const lerp = (p: V3, q: V3, k: number): V3 => [
@@ -43,35 +130,73 @@ const lerp = (p: V3, q: V3, k: number): V3 => [
 ]
 
 /** Point on the faceted outer skin at height y and lateral u, pushed `off` metres out along the facet normal. */
-export function shieldPoint(y: number, u: number, off = 0): V3 {
+export function shieldPoint(y: number, u: number, off = 0, p = WIDE): V3 {
+  const rows = p.rows
+  const us = p.us
   let r = 0
-  while (r < SHIELD_ROWS.length - 2 && y > SHIELD_ROWS[r + 1][0]) r++
+  while (r < rows.length - 2 && y > rows[r + 1][0]) r++
   let i = 0
-  while (i < SHIELD_US.length - 2 && u > SHIELD_US[i + 1]) i++
-  const A = SHIELD_ROWS[r],
-    B = SHIELD_ROWS[r + 1],
-    t = (y - A[0]) / (B[0] - A[0])
-  const u0 = SHIELD_US[i],
-    u1 = SHIELD_US[i + 1],
-    s = (u - u0) / (u1 - u0)
-  const a = lerp(shieldOuter(A, u0), shieldOuter(B, u0), t),
-    b = lerp(shieldOuter(A, u1), shieldOuter(B, u1), t)
-  const p = lerp(a, b, s)
-  if (!off) return p
-  const pA = lerp(shieldOuter(A, u0), shieldOuter(A, u1), s),
-    pB = lerp(shieldOuter(B, u0), shieldOuter(B, u1), s)
-  const ty: V3 = [pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]]
-  const tu: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-  let nx = tu[1] * ty[2] - tu[2] * ty[1],
-    ny = tu[2] * ty[0] - tu[0] * ty[2],
-    nz = tu[0] * ty[1] - tu[1] * ty[0]
-  if (nz > 0) {
-    nx = -nx
-    ny = -ny
-    nz = -nz
+  while (i < us.length - 2 && u > us[i + 1]) i++
+  const A = rows[r]
+  const B = rows[r + 1]
+  const t = (y - A[0]) / (B[0] - A[0])
+  const s = (u - us[i]) / (us[i + 1] - us[i])
+  const a = lerp(shieldOuter(A, us[i], p), shieldOuter(B, us[i], p), t)
+  const b = lerp(shieldOuter(A, us[i + 1], p), shieldOuter(B, us[i + 1], p), t)
+  const q = lerp(a, b, s)
+  if (!off) return q
+  const pA = lerp(shieldOuter(A, us[i], p), shieldOuter(A, us[i + 1], p), s)
+  const pB = lerp(shieldOuter(B, us[i], p), shieldOuter(B, us[i + 1], p), s)
+  const n = new T.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).cross(
+    new T.Vector3(pB[0] - pA[0], pB[1] - pA[1], pB[2] - pA[2]),
+  )
+  if (n.z > 0) n.negate()
+  n.normalize()
+  return [q[0] + n.x * off, q[1] + n.y * off, q[2] + n.z * off]
+}
+
+const zAxis = new T.Vector3(0, 0, 1)
+const turn = new T.Quaternion()
+
+/** Unit outward (forward) normal of the skin at (y, u); at u = 0 the two centre facets are averaged. */
+export function shieldNormal(y: number, u: number, p = WIDE): T.Vector3 {
+  const n = new T.Vector3()
+  for (const du of u === 0 ? [-1e-3, 1e-3] : [0]) {
+    const a = shieldPoint(y, u + du, 0, p)
+    const b = shieldPoint(y, u + du, 1, p)
+    n.add(new T.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]))
   }
-  const len = Math.hypot(nx, ny, nz) || 1
-  return [p[0] + (nx / len) * off, p[1] + (ny / len) * off, p[2] + (nz / len) * off]
+  return n.normalize()
+}
+
+/**
+ * Places a part modelled facing +Z (its outward side: lenses, bezels, rings) on the skin at (y, u), turned to
+ * the local normal and pushed `off` metres out. Mutates and returns `g`.
+ */
+export function shieldPlace(g: T.BufferGeometry, y: number, u: number, off: number, p = WIDE) {
+  const n = shieldNormal(y, u, p)
+  const c = shieldPoint(y, u, 0, p)
+  g.applyQuaternion(turn.setFromUnitVectors(zAxis, n))
+  return g.translate(c[0] + n.x * off, c[1] + n.y * off, c[2] + n.z * off)
+}
+
+/** Pushes quad a-b-c-d as two triangles wound so they face forward (−Z), the side the shield faces. */
+function frontQuad(pos: number[], a: V3, b: V3, c: V3, d: V3) {
+  for (const [p, q, r] of [
+    [a, b, c],
+    [a, c, d],
+  ]) {
+    const nz = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    if (nz <= 0) pos.push(...p, ...q, ...r)
+    else pos.push(...p, ...r, ...q)
+  }
+}
+
+function positions(pos: number[]): T.BufferGeometry {
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  return g
 }
 
 /**
@@ -79,42 +204,71 @@ export function shieldPoint(y: number, u: number, off = 0): V3 {
  * skin. Split at every shield row and lateral sample inside the range, so each quad lies on one facet.
  * Returns a non-indexed position + normal geometry facing forward (−Z side).
  */
-export function shieldPatch(y0: number, y1: number, u0: number, u1: number, off: number): T.BufferGeometry {
-  const ys = [y0, ...SHIELD_ROWS.map(r => r[0]).filter(y => y > y0 + 1e-4 && y < y1 - 1e-4), y1]
-  const us = [u0, ...SHIELD_US.filter(u => u > u0 + 1e-4 && u < u1 - 1e-4), u1]
+export function shieldPatch(y0: number, y1: number, u0: number, u1: number, off: number, p = WIDE) {
+  const ys = [y0, ...p.rows.map(r => r[0]).filter(y => y > y0 + 1e-4 && y < y1 - 1e-4), y1]
+  const us = [u0, ...p.us.filter(u => u > u0 + 1e-4 && u < u1 - 1e-4), u1]
   const pos: number[] = []
-  // Wind every triangle so its normal points forward (−Z), the side the shield faces.
-  const tri = (a: V3, b: V3, c: V3) => {
-    const nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-    if (nz <= 0) pos.push(...a, ...b, ...c)
-    else pos.push(...a, ...c, ...b)
-  }
   for (let j = 0; j < ys.length - 1; j++)
     for (let i = 0; i < us.length - 1; i++) {
-      const ym = (ys[j] + ys[j + 1]) / 2,
-        um = (us[i] + us[i + 1]) / 2
       // Offset along the facet normal at the cell centre (uniform per cell keeps it planar).
-      const c = shieldPoint(ym, um),
-        o = shieldPoint(ym, um, off),
-        d: V3 = [o[0] - c[0], o[1] - c[1], o[2] - c[2]]
+      const c = shieldPoint((ys[j] + ys[j + 1]) / 2, (us[i] + us[i + 1]) / 2, 0, p)
+      const o = shieldPoint((ys[j] + ys[j + 1]) / 2, (us[i] + us[i + 1]) / 2, off, p)
       const P = (y: number, u: number): V3 => {
-        const p = shieldPoint(y, u)
-        return [p[0] + d[0], p[1] + d[1], p[2] + d[2]]
+        const q = shieldPoint(y, u, 0, p)
+        return [q[0] + o[0] - c[0], q[1] + o[1] - c[1], q[2] + o[2] - c[2]]
       }
-      const a = P(ys[j], us[i]),
-        b = P(ys[j], us[i + 1]),
-        cc = P(ys[j + 1], us[i + 1]),
-        dd = P(ys[j + 1], us[i])
-      tri(a, b, cc)
-      tri(a, cc, dd)
+      frontQuad(pos, P(ys[j], us[i]), P(ys[j], us[i + 1]), P(ys[j + 1], us[i + 1]), P(ys[j + 1], us[i]))
     }
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  g.computeVertexNormals()
-  return g
+  return positions(pos)
 }
 
 /** Mirrored pair of patches at |u| in [u0, u1] (left and right). */
-export function shieldPair(y0: number, y1: number, u0: number, u1: number, off: number): T.BufferGeometry[] {
-  return [shieldPatch(y0, y1, -u1, -u0, off), shieldPatch(y0, y1, u0, u1, off)]
+export function shieldPair(y0: number, y1: number, u0: number, u1: number, off: number, p = WIDE) {
+  return [shieldPatch(y0, y1, -u1, -u0, off, p), shieldPatch(y0, y1, u0, u1, off, p)]
+}
+
+/**
+ * Slanted strip across lateral range u = [uA, uB]: its height range runs from `a` (at uA) to `b` (at uB). Every
+ * vertex sits `off` metres proud along its own facet normal (eagle-eye lamps, V grilles, bow-tie inlays, swept
+ * DRL wings). `steps` cells along the strip.
+ */
+export function shieldWedge(u: Pair, a: Pair, b: Pair, off: number, p = WIDE, steps = 4) {
+  const pos: number[] = []
+  const P = (s: number, t: number): V3 => {
+    const lo = a[0] + (b[0] - a[0]) * s
+    const hi = a[1] + (b[1] - a[1]) * s
+    return shieldPoint(lo + (hi - lo) * t, u[0] + (u[1] - u[0]) * s, off, p)
+  }
+  for (let i = 0; i < steps; i++) {
+    const s0 = i / steps
+    const s1 = (i + 1) / steps
+    frontQuad(pos, P(s0, 0), P(s1, 0), P(s1, 1), P(s0, 1))
+  }
+  return positions(pos)
+}
+
+/** Lofted outer skin (paint, top cap) and matte inner knee guard (bottom cap) as two finished parts. */
+export function shieldSkin(p: ShieldProfile, innerColor: number): T.BufferGeometry[] {
+  const rows = p.rows
+  const us = p.us
+  const paint = new TriSoup()
+  const inner = new TriSoup()
+  const o = (row: ShieldRow, u: number) => shieldOuter(row, u, p)
+  const n = (row: ShieldRow, u: number) => shieldInner(row, u, p)
+  for (let r = 0; r < rows.length - 1; r++)
+    for (let i = 0; i < us.length - 1; i++) {
+      const [A, B, a, b] = [rows[r], rows[r + 1], us[i], us[i + 1]] as const
+      const um = (a + b) / 2
+      paint.quad(o(A, a), o(A, b), o(B, b), o(B, a), [um * 0.6, 0.1, -1], 0xffffff, M.PAINT)
+      inner.quad(n(A, a), n(A, b), n(B, b), n(B, a), [um * 0.3, 0, 1], innerColor, M.TRIM)
+    }
+  const top = rows[rows.length - 1]
+  const bottom = rows[0]
+  for (let i = 0; i < us.length - 1; i++) {
+    const a = us[i]
+    const b = us[i + 1]
+    paint.quad(o(top, a), o(top, b), n(top, b), n(top, a), [0, 1, 0], 0xffffff, M.PAINT)
+    inner.quad(o(bottom, a), o(bottom, b), n(bottom, b), n(bottom, a), [0, -1, 0], innerColor, M.TRIM)
+  }
+  return [paint.build(p.crease), inner.build(p.crease)]
 }
