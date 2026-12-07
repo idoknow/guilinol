@@ -42,7 +42,7 @@ export interface Feat {
   /** Rear plate x offset (off-roader: plate on the left, clear of the tailgate spare). */
   plateRX?: number
   /** Tail lamp on the tail cap; `bar` is the height of the through-type light bar (0 = none). */
-  tail: {x: number; y: number; w: number; h: number; bar: number; vertical?: boolean}
+  tail: {x: number; y: number; w: number; h: number; bar: number; vertical?: boolean; frame?: boolean}
   bumperR: number
   mirror: {x: number; y: number; z: number}
   handles: {y: number; z: readonly number[]}
@@ -86,6 +86,8 @@ export interface Extras {
   halogen?: boolean
   /** Number of door handles per side (2-door cars: 1). */
   doors?: 1 | 2
+  /** Twin slim retro racing stripes on the bonnet, a shade darker than the body. */
+  stripes?: boolean
 }
 
 export interface Shape {
@@ -571,6 +573,9 @@ function plan(p: Plan): Shape {
     tailY = p.tailY ?? clear + 0.08
   const cand = [...kz, z0 + 0.05, z0 + 0.17, z0 + 0.36, z1 - 0.05, z1 - 0.17, z1 - 0.36]
   for (const wz of p.wz) for (const k of [-0.96, -0.55, 0, 0.55, 0.96]) cand.push(wz + k * arch)
+  // Flat sill stations just clear of each arch: without them the rocker is lofted straight from the arch lip
+  // (high) to the next body station (low) and the skirt slants up into the rear arch like a boat hull.
+  for (const wz of p.wz) cand.push(wz - arch * 1.15, wz + arch * 1.15)
   if (p.bed) cand.push(p.bed.z, p.bed.z + 0.04)
   const sorted = cand.filter(z => z >= z0 && z <= z1).sort((a, b) => a - b)
   // Keyframes (and the bed wall) win over helper samples; two keyframes may sit 2.5 cm apart; caps always stay.
@@ -818,12 +823,15 @@ const MINI = plan({
   roof: 'cream',
   head: 'roundRetro',
   grille: 'retroOct',
-  tail: 'ring',
-  x: {doors: 1},
+  // Classic upright rectangular tail lamps in dark frames and twin bonnet stripes: never mistaken for the round,
+  // one-colour micro_round with its smile lip and oval tail lamps.
+  tail: 'vertical',
+  x: {doors: 1, stripes: true},
   tune: {
     head: {x: 0.5, y: 0.5, w: 0.2, h: 0.1},
     grille: {y: 0.42, w: 0.42, h: 0.13, slats: 2},
     plateF: 0.31,
+    tail: {x: 0.56, y: 0.68, w: 0.1, h: 0.2, bar: 0, vertical: true, frame: true},
   },
 })
 
@@ -867,7 +875,8 @@ const MICRO_ROUND = plan({
   tumble: 0.25,
   round: 0.62,
   capW: 0.76,
-  roof: 'cream',
+  // One-colour teardrop roof (the contrast floating roof belongs to retro_mini).
+  roof: 'body',
   head: 'roundRetro',
   grille: 'closedEv',
   tail: 'ring',
@@ -970,8 +979,8 @@ const OFFROAD = plan({
   grille: 'offroadBar',
   tail: 'vertical',
   x: {through: true, spare: 'wheel', guards: true, steps: true, rack: true},
-  // Blue plate low on the left of the tailgate, clear of the spare (offset right) and the tube bumper below.
-  tune: {plateR: 0.64, plateRX: -0.46},
+  // Blue plate on the left of the tailgate, clear of the spare (offset right) and fully above the tube bumper.
+  tune: {plateR: 0.72, plateRX: -0.46},
 })
 
 const BOXY_LITE = plan({
@@ -1222,8 +1231,9 @@ const MINIBUS = plan({
   ws: [-2.85, -2.2],
   rg: [2.6, 2.9],
   roofZ: [-2.2, 2.6],
-  // Driver window, kerb-side door glass behind the front wheel, then four passenger bays with clear pillars.
-  win: [-2.15, -1.4, -1.3, -0.6, -0.52, 0.24, 0.32, 1.1, 1.18, 1.96, 2.04, 2.55],
+  // Driver window, kerb-side door glass fully behind the front arch (busDoor starts at wz + arch + 0.09), then
+  // four passenger bays with clear pillars.
+  win: [-2.15, -1.27, -1.17, -0.6, -0.52, 0.24, 0.32, 1.1, 1.18, 1.96, 2.04, 2.55],
   tumble: 0.1,
   clear: 0.26,
   noseY: 0.32,

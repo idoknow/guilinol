@@ -83,49 +83,51 @@ export interface CarCatalogEntry {
 
 const sw = (hex: number, weight: number, name: string): CarPaintSwatch => ({hex, weight, name})
 
-/** Neutral slots, each clearly apart in lightness or warmth: two whites, two darks, silver and three greys. */
+/**
+ * Seven neutral slots, every one clearly apart in lightness or warmth when ten cars stand in a row: a cold pearl
+ * and a warm ivory white, a pure obsidian black and a cool blue charcoal (never two blacks), a bright silver, a
+ * mid cement grey and a deep warm grey (titanium-gold or mocha-gunmetal, one of the two per palette).
+ */
 const N = {
-  pearl: [0xdfe4ec, '冷珍珠白'],
-  ivory: [0xece5d8, '暖象牙白'],
-  obsidian: [0x1a1d22, '曜石黑'],
-  charcoal: [0x2e3540, '深炭墨灰'],
-  silver: [0xc4cbd2, '液态银'],
-  cement: [0x889098, '水泥灰'],
-  titanium: [0x575b62, '深钛灰'],
-  mocha: [0x7a7267, '暖摩卡灰'],
+  pearl: [0xe3e7ee, '极地珍珠白'],
+  ivory: [0xebe2d2, '暖瓷象牙白'],
+  obsidian: [0x16191d, '曜石黑'],
+  charcoal: [0x2e3540, '午夜黛墨灰'],
+  silver: [0xc4cbd3, '液态金属银'],
+  cement: [0x848c94, '水泥中灰'],
+  titanium: [0x5b5854, '深钛金灰'],
+  mocha: [0x605750, '摩卡枪灰'],
 } as const
 type NeutralKey = keyof typeof N
-/** Third grey of a palette: cool deep titanium or warm mocha. */
+/** Seventh neutral slot: deep warm titanium-gold or mocha gunmetal. */
 type Tone3 = 'titanium' | 'mocha'
 type Accent = readonly [number, string]
+type Accents = readonly [Accent, Accent, Accent]
 
-/** Neutrals then accents, each with its weight (%). */
-function mix(keys: readonly NeutralKey[], nw: readonly number[], accents: readonly Accent[], aw: readonly number[]) {
+/** Seven neutrals in fixed slot order, then three accents, each with its weight (%). */
+function mix(grey: Tone3, nw: readonly number[], accents: Accents, aw: readonly number[]) {
+  const keys: NeutralKey[] = ['pearl', 'ivory', 'obsidian', 'charcoal', 'silver', 'cement', grey]
   return [...keys.map((k, i) => sw(N[k][0], nw[i], N[k][1])), ...accents.map(([hex, name], i) => sw(hex, aw[i], name))]
 }
 
-/** Family / business / SUV / MPV: 7 neutrals 77 % (white 36, dark 20, silver-grey 21) + 3 accents 23 %. */
-function civil(grey: Tone3, accents: readonly [Accent, Accent, Accent]): CarPaintSwatch[] {
-  const keys: NeutralKey[] = ['pearl', 'ivory', 'obsidian', 'charcoal', 'silver', 'cement', grey]
-  return mix(keys, [20, 16, 12, 8, 9, 7, 5], accents, [10, 8, 5])
+/** Family / business / SUV / MPV: neutrals 74 % (white 33, dark 22, silver-grey 19) + 3 accents 26 %. */
+function civil(grey: Tone3, accents: Accents): CarPaintSwatch[] {
+  return mix(grey, [22, 11, 16, 6, 8, 6, 5], accents, [11, 9, 6])
 }
 
-/** Executive / luxury: 76 % neutrals with black leading (white 34, dark 22, silver-grey 20), deep quiet accents. */
-function stately(grey: Tone3, accents: readonly [Accent, Accent, Accent]): CarPaintSwatch[] {
-  const keys: NeutralKey[] = ['pearl', 'ivory', 'obsidian', 'charcoal', 'silver', grey, 'cement']
-  return mix(keys, [19, 15, 14, 8, 9, 6, 5], accents, [10, 8, 6])
+/** Executive / luxury: neutrals 76 % with black up front (white 32, dark 25, silver-grey 19), deep quiet accents. */
+function stately(grey: Tone3, accents: Accents): CarPaintSwatch[] {
+  return mix(grey, [22, 10, 18, 7, 8, 6, 5], accents, [10, 8, 6])
 }
 
-/** Character cars (micro EVs, retro hatch, sports coupe): 6 neutrals 64 % + 4 signature colours 36 %. */
-function playful(grey: Tone3, accents: readonly [Accent, Accent, Accent, Accent]): CarPaintSwatch[] {
-  const keys: NeutralKey[] = ['pearl', 'ivory', 'obsidian', 'silver', 'cement', grey]
-  return mix(keys, [17, 14, 10, 10, 7, 6], accents, [12, 10, 8, 6])
+/** Character cars (micro EVs, retro hatch, sports coupe): neutrals 72 % + 3 signature colours 28 %. */
+function playful(grey: Tone3, accents: Accents): CarPaintSwatch[] {
+  return mix(grey, [22, 10, 16, 6, 8, 5, 5], accents, [12, 9, 7])
 }
 
-/** Commercial (vans, trucks, minibus): 6 neutrals 83 % (white-led) + 4 working colours 17 %. */
-function commercial(accents: readonly [Accent, Accent, Accent, Accent]): CarPaintSwatch[] {
-  const keys: NeutralKey[] = ['pearl', 'ivory', 'silver', 'cement', 'titanium', 'charcoal']
-  return mix(keys, [26, 18, 14, 11, 8, 6], accents, [7, 5, 3, 2])
+/** Commercial (vans, trucks, minibus): white-led neutrals 78 % (white 40) + 3 working colours 22 %. */
+function commercial(accents: Accents): CarPaintSwatch[] {
+  return mix('titanium', [26, 14, 8, 6, 10, 8, 6], accents, [10, 7, 5])
 }
 
 /** Official liveries: ten fleet-condition multipliers on the baked colours (fresh off the line .. dusty). */
@@ -228,7 +230,7 @@ const RED = 0xc42a22
 type Meta = readonly [string, CarGroup, number, WheelStyle, CarPlate, number, number?]
 
 const META: Record<CarKind, Meta> = {
-  sedan: ['国民紧凑三厢家轿', 'sedan', 4.46, 'twin5', 'blue', 14],
+  sedan: ['国民紧凑三厢家轿', 'sedan', 4.46, 'twin5', 'blue', 11],
   sedan_exec: ['中大型行政商务三厢', 'sedan', 5.05, 'multi', 'blue', 5],
   sedan_lux: ['经典豪华三厢', 'sedan', 4.9, 'multi', 'blue', 3],
   sedan_sport: ['宽体纯电运动轿跑', 'sedan', 4.98, 'twin5', 'green', 3, RED],
@@ -237,29 +239,29 @@ const META: Record<CarKind, Meta> = {
   wagon_gt: ['猎装旅行轿跑', 'sedan', 4.95, 'twin5', 'green', 1.5, RED],
   coupe_sports: ['经典双门低趴跑车', 'sedan', 4.52, 'twin5', 'blue', 0.6, RED],
   retro_mini: ['经典复古圆灯两厢', 'micro', 3.67, 'dish', 'green', 1.5],
-  micro_box: ['方盒子微型纯电', 'micro', 2.94, 'aero', 'green', 6],
+  micro_box: ['方盒子微型纯电', 'micro', 2.94, 'aero', 'green', 7],
   micro_round: ['圆润复古小型纯电', 'micro', 3.95, 'dish', 'green', 4],
   micro_pod: ['极简双座科技微电', 'micro', 2.88, 'aero', 'green', 2],
   suv: ['紧凑家用城市 SUV', 'suv', 4.5, 'twin5', 'green', 9],
   suv_flagship: ['星环灯全尺寸奶爸 SUV', 'suv', 5.18, 'multi', 'green', 3],
   suv_coupe: ['穹顶溜背轿跑 SUV', 'suv', 4.76, 'aero', 'green', 3],
-  suv_offroad: ['方盒子硬派越野', 'suv', 4.72, 'offroad', 'blue', 1.5],
+  suv_offroad: ['方盒子硬派越野', 'suv', 4.72, 'offroad', 'blue', 2.5],
   suv_boxy_lite: ['轻越野都市方盒子', 'suv', 4.75, 'offroad', 'blue', 2],
   suv_subcompact: ['小型都市跨界 SUV', 'suv', 4.32, 'twin5', 'green', 4],
   suv_lux_full: ['全尺寸旗舰方正豪华 SUV', 'suv', 5.12, 'multi', 'blue', 1],
   suv_ev_tech: ['新能源科技分体灯 SUV', 'suv', 4.85, 'aero', 'green', 2.5],
   suv_classic: ['经典合资中级 SUV', 'suv', 4.82, 'multi', 'blue', 3],
-  mpv: ['广西国民家用微面', 'mpv', 4.3, 'steel', 'blue', 6],
-  mpv_exec: ['大嘴豪华商务 MPV', 'mpv', 5.22, 'multi', 'blue', 2.5],
+  mpv: ['广西国民家用微面', 'mpv', 4.3, 'steel', 'blue', 7],
+  mpv_exec: ['大嘴豪华商务 MPV', 'mpv', 5.22, 'multi', 'blue', 3.5],
   mpv_family: ['流线大七座家用 MPV', 'mpv', 5.08, 'aero', 'blue', 2],
   van_cargo: ['城市封闭厢式物流车', 'utility', 4.88, 'steel', 'blue', 3],
-  pickup_crew: ['双排硬派乘用皮卡', 'utility', 5.28, 'offroad', 'blue', 1.5],
+  pickup_crew: ['双排硬派乘用皮卡', 'utility', 5.28, 'offroad', 'blue', 2.5],
   pickup_util: ['市政工程工具皮卡', 'utility', 5.2, 'steel', 'blue', 0.8],
-  truck: ['城配厢式轻卡', 'utility', 5.25, 'steel', 'yellow', 2],
-  truck_flatbed: ['广西栏板微卡', 'utility', 4.6, 'steel', 'yellow', 2.5],
-  minibus_tour: ['桂林景区观光中巴', 'utility', 5.85, 'steel', 'yellow', 1],
-  taxi_ev: ['桂林新能源出租车', 'fleet', 4.46, 'aero', 'green', 6],
-  taxi_ice: ['桂林燃油出租车', 'fleet', 4.46, 'twin5', 'blue', 3],
+  truck: ['城配厢式轻卡', 'utility', 5.25, 'steel', 'yellow', 3],
+  truck_flatbed: ['广西栏板微卡', 'utility', 4.6, 'steel', 'yellow', 3.5],
+  minibus_tour: ['桂林景区观光中巴', 'utility', 5.85, 'steel', 'yellow', 2],
+  taxi_ev: ['桂林新能源出租车', 'fleet', 4.46, 'aero', 'green', 8],
+  taxi_ice: ['桂林燃油出租车', 'fleet', 4.46, 'twin5', 'blue', 4],
   police: ['桂林警车', 'fleet', 4.46, 'multi', 'police', 0.6],
 }
 
@@ -271,11 +273,11 @@ const PAINTS: Record<CarKind, CarPaintSwatch[]> = {
   sedan_ev_fast: civil('titanium', [A.stellar, A.aurora, A.magma]),
   hatch_compact: civil('mocha', [A.iceBlue, A.avocado, A.sandGold]),
   wagon_gt: civil('titanium', [A.polar, A.celadon, A.champagne]),
-  coupe_sports: playful('titanium', [A.racingRed, A.bay, A.racingYellow, A.racingGreen]),
-  retro_mini: playful('mocha', [A.avocado, A.cheese, A.britishGreen, A.iceBlue]),
-  micro_box: playful('mocha', [A.avocadoBright, A.lemon, A.skyTeal, A.milkTea]),
-  micro_round: playful('mocha', [A.milkTea, A.mintRound, A.peach, A.hazeBlue]),
-  micro_pod: playful('titanium', [A.lime, A.sky, A.butter, A.tangerine]),
+  coupe_sports: playful('titanium', [A.racingRed, A.racingYellow, A.racingGreen]),
+  retro_mini: playful('mocha', [A.britishGreen, A.cheese, A.iceBlue]),
+  micro_box: playful('mocha', [A.avocadoBright, A.lemon, A.skyTeal]),
+  micro_round: playful('mocha', [A.milkTea, A.mintRound, A.peach]),
+  micro_pod: playful('titanium', [A.lime, A.sky, A.tangerine]),
   suv: civil('titanium', [A.deepSea, A.lavaRed, A.sage]),
   suv_flagship: stately('mocha', [A.galaxy, A.jade, A.champagne]),
   suv_coupe: civil('titanium', [A.coolBlue, A.clearTeal, A.orangeSuv]),
@@ -289,12 +291,12 @@ const PAINTS: Record<CarKind, CarPaintSwatch[]> = {
   mpv_exec: stately('mocha', [A.sandal, A.midnight, A.champagne]),
   // Bright, mild family tones (no dark brown on the big seven-seater).
   mpv_family: civil('mocha', [A.iceBlue, A.sandGold, A.celadon]),
-  van_cargo: commercial([A.freightBlue, A.brick, A.workYellow, A.fogBlue]),
+  van_cargo: commercial([A.freightBlue, A.brick, A.fogBlue]),
   pickup_crew: civil('titanium', [A.army, A.lava, A.deepSea]),
-  pickup_util: commercial([A.workYellow, A.workOrange, A.freightBlue, A.brick]),
-  truck: commercial([A.freightBlue, A.brick, A.workYellow, A.sapphire]),
-  truck_flatbed: commercial([A.freightBlue, A.brick, A.workYellow, A.appleGreen]),
-  minibus_tour: commercial([A.lijiang, A.hill, A.brick, A.osmanthus]),
+  pickup_util: commercial([A.workYellow, A.workOrange, A.freightBlue]),
+  truck: commercial([A.freightBlue, A.brick, A.workYellow]),
+  truck_flatbed: commercial([A.freightBlue, A.workYellow, A.appleGreen]),
+  minibus_tour: commercial([A.lijiang, A.hill, A.osmanthus]),
   taxi_ev: livery(),
   taxi_ice: livery(),
   police: livery(),

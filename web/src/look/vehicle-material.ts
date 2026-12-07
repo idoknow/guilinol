@@ -108,15 +108,19 @@ vec3 vehEnv(vec3 r, float rough) {
 vec3 vehGlassEnv(vec3 r) {
   float night = clamp(uNight, 0., 1.);
   vec3 hor = vehLin(uHorizon);
-  vec3 col = vehEnv(r, .02) * mix(.46, .6, night);
-  col += hor * vehGauss(r.y - .06, .028) * .8 * (1. - night * .6);
+  // Vertical side glass reflects r.y ≈ 0: the broad low sky is pulled down to a deep ink green-blue there, and the
+  // bright sky only takes over in r.y 0.18 .. 0.55 (a clean upper skyline glance, never a milky waist band).
+  float up = smoothstep(.18, .55, r.y);
+  vec3 deep = mix(vec3(.42, .55, .56), vec3(.8, .85, .9), night);
+  vec3 col = vehEnv(r, .02) * mix(.46, .6, night) * mix(deep, vec3(1.), up);
+  col += hor * vehGauss(r.y - .06, .028) * .8 * .48 * (1. - night * .6);
   float diag = r.y * .82 + r.x * .47 + r.z * .31;
-  float streak = vehGauss(diag - .36, .06) * smoothstep(-.05, .3, r.y);
+  float streak = vehGauss(diag - .36, .06) * up;
   col += mix(hor * 1.1, vec3(.05, .08, .15), night) * streak * .5;
-  // Crisp two-tone horizon band: warm toward the sun, cool away from it, with a dark ground edge right under it,
-  // so side glass reads as a mirror with a clean horizon line rather than black plastic.
-  float band = vehGauss(r.y - .015, .022);
-  col += hor * mix(vec3(.72, .86, 1.08), vec3(1.12, .96, .76), vehToSun(r)) * band * .55 * (1. - night * .7);
+  // Thin two-tone horizon line (warm toward the sun, cool away from it) with a dark ground edge right under it,
+  // so side glass still reads as a mirror rather than black plastic; half strength keeps it a line, not a band.
+  float band = vehGauss(r.y - .015, .018);
+  col += hor * mix(vec3(.72, .86, 1.08), vec3(1.12, .96, .76), vehToSun(r)) * band * .55 * .48 * (1. - night * .7);
   col *= 1. - vehGauss(r.y + .04, .03) * .35;
   col += vec3(.008, .018, .05) * smoothstep(0., .6, r.y) * night;
   col += vec3(1., .7, .32) * vehGauss(r.y - .1, .034) * (.3 + .7 * vehAz(r)) * night * .8;
@@ -221,7 +225,7 @@ if (vehMat < .5) diffuseColor.rgb *= 1. - .1 * smoothstep(.45, .85, vehLuma(diff
         `#include <emissivemap_fragment>
 float vehDusk = smoothstep(0., 1., clamp(uNight, 0., 1.));
 if (vehMat > 4.5 && vehMat < 5.5) {
-  ${batched ? 'float vehGlow = vVehMask.y * (.32 + vehDusk * 1.7);' : 'float vehGlow = .16 + vehDusk * uVehLampNight;'}
+  ${batched ? 'float vehGlow = vVehMask.y * (.12 + vehDusk * 1.73);' : 'float vehGlow = .16 + vehDusk * uVehLampNight;'}
   totalEmissiveRadiance += vehSoftKnee(diffuseColor.rgb * vehGlow);
 }
 ${
@@ -243,7 +247,7 @@ if (vehMat < 5.5) {
   float vehNight = clamp(uNight, 0., 1.);
   float vehGraze = 1. - vehNdV;
   // Faces pointing at the road see less sky: cheap occlusion keeps sills, rocker panels and wheel wells dark.
-  float vehOcc = .42 + .58 * clamp(vehWN.y * .5 + .6, 0., 1.);
+  float vehOcc = .32 + .68 * clamp(vehWN.y * .5 + .6, 0., 1.);
   vec3 vehSky = vehEnv(vehR, material.roughness);
   if (vehMat > .5 && vehMat < 1.5) {
     // Glass: dark face-on, mirror-bright at grazing angles (steep Fresnel), high-contrast skyline reflections.
@@ -254,7 +258,10 @@ if (vehMat < 5.5) {
   } else {
     vec2 vehAB = vehEnvBRDF(vehNdV, material.roughness);
     vec3 vehF = material.specularColor * vehAB.x + material.specularF90 * vehAB.y;
-    reflectedLight.indirectSpecular += vehSky * vehF * vehOcc;
+    // Black / deep paints: the broad base-coat sky lobe is held back (the sharp clear coat below still draws the
+    // skyline), so a black hood reads as deep piano lacquer instead of washing out grey-blue under the sky.
+    float vehWide = vehMat < .5 ? mix(.35, 1., smoothstep(.03, .25, vehLuma(diffuseColor.rgb))) : 1.;
+    reflectedLight.indirectSpecular += vehSky * vehF * vehOcc * vehWide;
   }
   if (vehMat < .5) {
     // Base coat flop: metallic flakes face the viewer head-on (full, slightly warm) and turn away at grazing
@@ -271,7 +278,9 @@ if (vehMat < 5.5) {
     // Sharper coat on dark paints: deep lacquer with a crisp skyline band, not grey rubber.
     reflectedLight.indirectSpecular += vehEnv(vehR, mix(.022, .012, dark)) * fc * (1.05 + dark * .25 + uRain * .5) * vehOcc;
     // Dark paints keep a cool blue-grey contour on their shaded side instead of melting into a black hole.
-    reflectedLight.indirectSpecular += vec3(.03, .045, .068) * pow(vehGraze, 2.5) * dark * vehOcc * (1. - vehNight * .5);
+    // Upward faces (hood, roof) skip it: they would turn blue-grey under the open sky.
+    float vehSide = 1. - smoothstep(.45, .85, vehWN.y) * .8;
+    reflectedLight.indirectSpecular += vec3(.03, .045, .068) * pow(vehGraze, 2.5) * dark * vehSide * vehOcc * (1. - vehNight * .5);
   } else if (vehMat > 2.5 && vehMat < 4.5) {
     // Rubber / trim: a faint ambient floor and grazing rim, so tyres and black plastic keep their silhouette
     // against a dark road at night (wheels never look like floating spokes). Tyres stay rougher and warmer.

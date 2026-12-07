@@ -756,7 +756,7 @@ function tyreProfile(style: WheelStyle, R: number, hw: number, rim: number): [nu
   ]
 }
 
-/** One radial spoke: a slim box leaning outward from the hub toward the lip, rotated to angle `a` about X. */
+/** One radial spoke: front + two tapered side walls (6 tris, omitting buried hub/lip ends and hidden back face). */
 function spoke(
   k: PartKit,
   R: number,
@@ -768,10 +768,74 @@ function spoke(
   color: number,
   lean = 0.14,
 ) {
-  const g = new T.BoxGeometry(w, R * len, R * d)
-    .translate(0, R * (0.14 + len / 2), 0)
-    .rotateZ(-lean)
-    .rotateX(a)
+  const hw = w / 2,
+    hd = (R * d) / 2,
+    y0 = R * 0.14,
+    y1 = y0 + R * len
+  // 3 visible quads (front +X face, +Z side, -Z side) -> 6 tris instead of 12
+  const pos = new Float32Array([
+    // +X front
+    hw,
+    y0,
+    -hd,
+    hw,
+    y1,
+    -hd,
+    hw,
+    y1,
+    hd,
+    hw,
+    y0,
+    -hd,
+    hw,
+    y1,
+    hd,
+    hw,
+    y0,
+    hd,
+    // +Z side
+    hw,
+    y0,
+    hd,
+    hw,
+    y1,
+    hd,
+    -hw,
+    y1,
+    hd,
+    hw,
+    y0,
+    hd,
+    -hw,
+    y1,
+    hd,
+    -hw,
+    y0,
+    hd,
+    // -Z side
+    -hw,
+    y0,
+    -hd,
+    -hw,
+    y1,
+    -hd,
+    hw,
+    y1,
+    -hd,
+    -hw,
+    y0,
+    -hd,
+    hw,
+    y1,
+    -hd,
+    hw,
+    y0,
+    -hd,
+  ])
+  const g = new T.BufferGeometry()
+  g.setAttribute('position', new T.BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  g.rotateZ(-lean).rotateX(a)
   k.add(g, color, VM.METAL, x)
 }
 
@@ -814,7 +878,7 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
   k.add(latheX(tyreProfile(style, R, hw, rim), segs, 50), W8.tire, RUBBER)
   // Closed inner sidewall + wheel-back plate: from below or through the far arch the tyre is a solid, never a
   // back-face-culled sliver.
-  backX(k, R * 0.8 + 0.002, segs, -hw)
+  backX(k, R * 0.8 + 0.002, 10, -hw)
   // Polished rim lip, then a deep dark barrel: spokes stand in front of it, so the face reads concave.
   const lip = style === 'steel' ? W8.steel : style === 'offroad' ? W8.alloy : W8.chrome
   k.add(
@@ -830,11 +894,11 @@ export function buildWheel(style: WheelStyle, R: number, W: number, o: WheelBuil
     METAL,
   )
   const inner = R * (rim - 0.07)
-  if (style !== 'aero' && style !== 'dish') faceX(k, inner, segs, hw - 0.085, W8.barrel, TRIM)
+  if (style !== 'aero' && style !== 'dish') faceX(k, inner, 10, hw - 0.085, W8.barrel, TRIM)
   if (style === 'multi' || style === 'twin5') {
     // Brake disc deep behind open spokes; the spokes lean from a recessed hub out to the lip (3–4 cm of dish),
     // thick enough to cast a readable edge: dense 10-spoke executive face or 5 split pairs with a sport caliper.
-    faceX(k, R * 0.5, segs, hw - 0.072, W8.disc, METAL)
+    faceX(k, R * 0.5, 12, hw - 0.072, W8.disc, METAL)
     for (let i = 0; i < 10; i++) {
       const a = style === 'multi' ? (i * Math.PI) / 5 : ((i >> 1) * Math.PI * 2) / 5 + (i & 1 ? 0.15 : -0.15)
       spoke(k, R, hw - 0.054, a + 0.3, style === 'multi' ? 0.024 : 0.026, 0.085, rim - 0.17, faceTone, 0.2)
