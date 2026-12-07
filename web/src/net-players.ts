@@ -303,7 +303,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     }
   }
   function remove(id:string){corrections.delete(id);tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
-  function clear(){for(const id of records.keys())remove(id)}
+  // 清空名册时时钟也要归零：实时服重启后 tick 从 0 重新数，旧的 latest 会把新包全当成乱序丢掉。
+  function clear(){for(const id of records.keys())remove(id);clock.reset()}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
     fighter.receive(p,performance.now());Object.assign(record,{hp:p.hp,dn:p.dn,helper:p.helper,progress:p.progress})

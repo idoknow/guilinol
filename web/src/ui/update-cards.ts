@@ -33,7 +33,8 @@ export async function startCards(verify:boolean){
       const recorded=new Set<string>();let index=0,lastBatch=cards.length
       async function mark(card:Card,action:'viewed'|'skipped'){
         if(recorded.has(card.id))return
-        if(!mock){const response=await fetch(`/api/updates/${card.id}/seen`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action}),keepalive:true});if(!response.ok)throw Error('保存失败，请重试')}
+        // 记已读失败不能把玩家锁在弹窗里：本次照常翻页/关闭，下次进游戏再弹这张。
+        if(!mock){const ok=await fetch(`/api/updates/${card.id}/seen`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action}),keepalive:true}).then(r=>r.ok,()=>false);if(!ok)return}
         recorded.add(card.id)
       }
       async function more(){
@@ -79,8 +80,8 @@ export async function startCards(verify:boolean){
       }
       function button(label:string,className:string,fn:()=>Promise<void>){const element=el('button',className,label);element.type='button';element.onclick=()=>void run(fn);return element}
       const goPrev=async()=>{if(!index)return;await mark(cards[index],'viewed');index--;await draw(-1)}
-      const goNext=async()=>{await mark(cards[index],'viewed');if(index+1===cards.length&&!await more())dialog.close();else{index++;await draw(1)}}
-      const skip=button('跳过全部','update-cards-skip',async()=>{await mark(cards[index],'viewed');let from=index+1;do{for(const card of cards.slice(from))await mark(card,'skipped');from=cards.length}while(await more());dialog.close()})
+      const goNext=async()=>{await mark(cards[index],'viewed');if(index+1===cards.length&&!await more().catch(()=>false))dialog.close();else{index++;await draw(1)}}
+      const skip=button('跳过全部','update-cards-skip',async()=>{await mark(cards[index],'viewed');let from=index+1;do{for(const card of cards.slice(from))await mark(card,'skipped');from=cards.length}while(await more().catch(()=>false));dialog.close()})
       const prev=button('上一张','update-cards-prev',goPrev)
       const next=button('下一张','update-cards-next',goNext)
       nav.append(skip,el('span','update-cards-gap'),prev,next)
