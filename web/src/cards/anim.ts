@@ -190,19 +190,19 @@ function confetti(host: HTMLElement, mine: boolean): void {
     if (mine && i % 4 === 0) bit.className = 'gold'
     rain.append(bit)
     // 炸开方向扇形铺开，再各自左右荡着落。
-    const angle = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.25
-    const kick = 90 + Math.random() * 170
+    const angle = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.25 // rng:module
+    const kick = 90 + Math.random() * 170 // rng:module
     const bx = Math.cos(angle) * kick * 1.6, by = Math.sin(angle) * kick * .7
-    const sway = (Math.random() < .5 ? -1 : 1) * (24 + Math.random() * 40)
-    const drop = fall * (.55 + Math.random() * .45)
-    const spin = (Math.random() < .5 ? -1 : 1) * (300 + Math.random() * 500)
-    bit.style.setProperty('--w', `${5 + Math.random() * 5}px`)
+    const sway = (Math.random() < .5 ? -1 : 1) * (24 + Math.random() * 40) // rng:module
+    const drop = fall * (.55 + Math.random() * .45) // rng:module
+    const spin = (Math.random() < .5 ? -1 : 1) * (300 + Math.random() * 500) // rng:module
+    bit.style.setProperty('--w', `${5 + Math.random() * 5}px`) // rng:module
     bit.animate([
       {transform: 'translate(0, 0) rotate(0deg) rotateX(0deg) scale(.3)', opacity: 0, easing: 'cubic-bezier(.1, .85, .3, 1)'},
       {transform: `translate(${bx}px, ${by}px) rotate(${spin * .2}deg) rotateX(180deg) scale(1)`, opacity: 1, offset: .14, easing: 'ease-in-out'},
       {transform: `translate(${bx + sway}px, ${by + drop * .45}px) rotate(${spin * .55}deg) rotateX(540deg) scale(1)`, offset: .5, easing: 'ease-in-out'},
       {transform: `translate(${bx - sway * .6}px, ${by + drop}px) rotate(${spin}deg) rotateX(900deg) scale(.9)`, opacity: 0},
-    ], {duration: 1900 + Math.random() * 1100, delay: Math.random() * 260, fill: 'backwards'})
+    ], {duration: 1900 + Math.random() * 1100, delay: Math.random() * 260, fill: 'backwards'}) // rng:module
   }
   panel.append(rain)
   setTimeout(() => rain.remove(), 3400)

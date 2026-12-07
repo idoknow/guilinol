@@ -1,0 +1,23 @@
+/* IDOK-962 硬件加速引导：标题页之前弹出的 .ui-panel 对话框（top layer，盖得住 #boot 载入页）。
+   印框、透明边框、背景全部来自 theme.css 的 .ui-panel；这里只排版。
+   页眉和按钮栏固定，正文 .gpu-guide-body 在印框内滚动（矮屏也不会把标题滚走、滚动条不压线）。
+   只在电脑上出现；标题页不是游戏画面，可以居中。 */
+dialog.gpu-guide{width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 24px);font:500 var(--ui-fs-sm)/var(--ui-lh) var(--ui-serif);letter-spacing:var(--ui-track-body)}
+dialog.gpu-guide[open]{display:flex;flex-direction:column;overflow:hidden}
+.gpu-guide>.gpu-guide-head{flex:none;justify-content:flex-start;gap:14px;padding:8px 8px 10px}
+.gpu-guide-seal{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:var(--ui-r-xs);background:var(--ui-seal);color:var(--ui-paper);
+  box-shadow:inset 0 0 0 3px var(--ui-seal),inset 0 0 0 4px var(--ui-paper-dim);font:700 var(--ui-fs-lg)/1 var(--ui-serif);transform:rotate(-4deg)}
+.gpu-guide h2{letter-spacing:var(--ui-track)}
+.gpu-guide-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px;scrollbar-width:thin;scrollbar-color:var(--ui-line-strong) transparent}
+.gpu-guide-why{margin:0 0 12px;color:var(--ui-text-2)}
+.gpu-guide ol{margin:0 0 12px;padding:12px 14px 12px 34px;border-radius:var(--ui-r-md);background:var(--ui-fill)}
+.gpu-guide li+li{margin-top:2px}
+.gpu-guide li::marker{color:var(--ui-jade-300);font-family:var(--ui-num)}
+.gpu-guide-url{display:flex;gap:8px;margin:0 0 6px}
+.gpu-guide-url input{flex:1;min-width:0;box-sizing:border-box;height:var(--ui-h);padding:0 10px;border:1px solid var(--ui-line-strong);border-radius:var(--ui-r-sm);
+  background:var(--ui-ink-950);color:var(--ui-text);font:500 var(--ui-fs-xs)/1 ui-monospace,Consolas,monospace;letter-spacing:0}
+.gpu-guide-url input:focus-visible{outline:var(--ui-focus-w) solid var(--ui-focus);outline-offset:1px}
+.gpu-guide-note{margin:0 0 4px;font-size:var(--ui-fs-xs);color:var(--ui-text-3)}
+.gpu-guide>.gpu-guide-actions{flex:none;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 8px 6px}
+.gpu-guide-actions .ui-btn{min-width:96px}
+@media (max-height:500px){.gpu-guide>.gpu-guide-head{padding:4px 8px 6px}.gpu-guide>.gpu-guide-actions{padding-top:8px}}

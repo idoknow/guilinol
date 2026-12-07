@@ -11,10 +11,22 @@ import {bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorC
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 import {poseChannel} from './pose-channel'
+/** 捞人申请的服务端应答（对应 rescue-service.mjs 的 requestRescue 返回）。 */
+export type RescueReply={
+  ok:boolean
+  error?:string
+  id?:string
+  minutes?:number
+  effectiveMinutes?:number
+  retryAfterMs?:number
+  min?:number
+  max?:number
+}
 
 import {bindRide,clearRide,isPassenger,receiveRide} from './carpool/state'
 import {myParking,receiveParking,setParkingUid} from './game/room-parking'
 import type {CaptureClientContext, CheatCapturePacket} from './cheat-capture'
+import {replayMode} from './sim/replay-guard'
 
 function publish(detail:MpStatus){window.dispatchEvent(new CustomEvent('glol:mp-status',{detail}))}
 
@@ -27,6 +39,13 @@ let subCount=0
 /** 地图 / 玩家列表调用：on=true 开始收远距离名册，false 停止。引用计数，两个面板同时开也安全。
  *  计数放在模块级：地图可能比 socket 先打开，联网后要补发订阅。 */
 export function requestRoster(on:boolean){subCount=Math.max(0,subCount+(on?1:-1));rosterRequester?.()}
+
+/** 捞人申请：模块级持有者，让 UI 不用拿到 attachNet 的返回值就能发起申请。
+ *  未联网时返回 offline，调用方据此回一句人话而不是空等。 */
+let rescueRequester:((minutes:number)=>Promise<RescueReply>)|null=null
+export function requestRescueNow(minutes:number):Promise<RescueReply>{
+  return rescueRequester?rescueRequester(minutes):Promise.resolve({ok:false,error:'offline'})
+}
 
 export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,getAvatar:()=>Avatar,camera:Camera,getActivity?:()=>ActivityReport,onCombat?:(p:CombatPacket,self:string)=>void,onSetback?:(x:number,y:number,z:number,code?:string)=>void,getCaptureContext?:()=>CaptureClientContext,getMobility?:()=>MobilityState,onMountRejected?:(reason:string)=>void,restoreHeight?:(x:number,y:number,z:number,valid:()=>boolean)=>Promise<number>) {
   const peers=players(scene,clips,camera)
@@ -51,6 +70,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     }catch{poseBinary=false;return undefined}
   }
   let travelReply:((reply:TravelReply)=>void)|undefined
+  /** 捞人申请的应答回调；同一时刻只允许一条在途申请。 */
+  let rescueReply:((reply:RescueReply)=>void)|undefined
+  /** 在途申请的序号：迟到的旧应答不能结掉新的请求。 */
+  let rescueReplySeq=0
+  let rescueSequence=0
   let arrival:'restore'|'travel'|'resume'='restore'
   let landingPaused=false,rejoinTimer=0
   let account:string|null|undefined
@@ -122,10 +146,10 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     if(!quiet)update('offline')
     if(disposed)return
     const backoff=fixed??Math.min(1000*2**Math.min(attempt++,5),16000)
-    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4)))
+    timer=window.setTimeout(()=>{void connect(quiet)},Math.round(backoff*(0.8+Math.random()*0.4))) // rng:net
   }
   async function connect(quiet=false){
-    if(landingPaused||disposed)return
+    if(landingPaused||disposed||replayMode)return // IDOK-936: replays stay offline
     // 复用在用的连接：切偏好、重复触发、取票竞态都不能再建第二条（一条 tab 只许一条 socket）
     if(socket&&(socket.readyState===WebSocket.OPEN||socket.readyState===WebSocket.CONNECTING))return
     clearTimeout(timer)
@@ -167,6 +191,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         const msg=parsed.msg as any
         switch(msg.t){
           case 'travel_result':if(msg.seq===travelSequence)travelReply?.(msg);break
+          // 捞人申请的结果：只认与在途请求序号匹配的应答，迟到的旧应答直接丢弃
+          case 'rescue_ack':if(msg.seq===rescueReplySeq)rescueReply?.(msg as RescueReply);break
           case 'cheat_capture':{
             const packet=msg as CheatCapturePacket
             if(typeof packet.id==='string'&&typeof packet.token==='string'){
@@ -347,10 +373,26 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   window.addEventListener('glol:mp-reconnect',manual)
   // 聊天里的牌局邀请卡片问人数用；只放行牌局包。
   window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
-  return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,
+  // 捞人申请：发到服务端，等 rescue_ack。离线或超时都返回可读的原因，
+  // 不要把一个永远不合上的 Promise 丢给弹窗。
+  const requestRescue=(minutes:number)=>new Promise<RescueReply>(resolve=>{
+    if(state!=='online'||!socket||socket.readyState!==WebSocket.OPEN)return resolve({ok:false,error:'offline'})
+    if(rescueReply)return resolve({ok:false,error:'busy'})
+    // 记下这次请求的序号：服务端的应答要能对上，否则一个迟到的旧应答
+    // 会把正在等待的新请求用旧结果结掉。
+    const seq=++rescueSequence
+    // 超时必须同时清掉 rescueReply，否则回调一直挂着，之后每次申请都返回 busy。
+    const timeout=setTimeout(()=>{if(rescueReplySeq!==seq)return;const reply=rescueReply;rescueReply=undefined;rescueReplySeq=0;reply?.({ok:false,error:'timeout'})},8000)
+    rescueReply=reply=>{clearTimeout(timeout);rescueReply=undefined;rescueReplySeq=0;resolve(reply)}
+    rescueReplySeq=seq
+    send({t:'rescue_req',seq,minutes})
+  })
+  rescueRequester=requestRescue
+  return {list:peers.list,vehicle:peers.vehicle,vehicles:peers.vehicles,occupied:peers.occupied,send,emote,status,tick,who:()=>send({t:'who'}),probe:peers.probe,reconnect:manual,requestRescue,
     me:()=>({id:myId,uid:myUid,name:myName}),
     dispose(){setParkingUid(0);disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
-      bindRide();bindTravel();travelReply?.({ok:false})
+      bindRide();bindTravel();travelReply?.({ok:false});rescueReply?.({ok:false,error:'offline'})
+      rescueRequester=null
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)
       window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);publish({state:'off',online:0})}}

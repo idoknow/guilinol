@@ -1,7 +1,7 @@
 import {AVATAR_KEY} from '../../../lib/avatar'
 import {ACHIEVEMENTS_KEY,mergeAchievements,readAchievements,readJournal,sameMilestones} from '../achievements/store'
 import {SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,flushThrottledSave,loadLocalSave,sanitizeSave} from './save'
-import {GUEST_MERGE_KEY,settleEconomy} from './economy-sync'
+import {LEGACY_GUEST_MERGE_KEY,settleEconomy} from './economy-sync'
 
 const ownerKey='glol.save.owner', keys=[SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,AVATAR_KEY,ACHIEVEMENTS_KEY]
 const STATS_SYNC_MS=300000
@@ -11,7 +11,7 @@ function swap(owner:string|null) {
   const previous=localStorage.getItem(ownerKey)
   if(previous===owner)return
   flushThrottledSave()
-  // Guest progress carries over into the account it signs in to; leaving an account never does.
+  // Leaving an account archives its progress; nothing carries over between accounts.
   if(previous)window.dispatchEvent(new Event('glol:save-owner-leave'))
   if(previous){
     const archive=keys.map(key=>localStorage.getItem(key))
@@ -19,10 +19,8 @@ function swap(owner:string|null) {
     keys.forEach(key=>localStorage.removeItem(key))
   }
   const stored=owner && localStorage.getItem(`${ownerKey}.${owner}`)
-  // IDOK-934：游客进度第一次并入这个账号时记下本地余额，由服务端按游客合并规则折算（不直接写进云端）。
-  if(owner&&!previous&&!stored){
-    try{const money=JSON.parse(localStorage.getItem(SAVE_STORAGE_KEY)??'null')?.money;if(typeof money==='number')localStorage.setItem(GUEST_MERGE_KEY,JSON.stringify({owner,money}))}catch{}
-  }
+  // IDOK-1117：没有游客账户，登录后钱和物品以服务端钱包、购买流水为准，本地存档不再折算入账。
+  localStorage.removeItem(LEGACY_GUEST_MERGE_KEY)
   if(stored){
     const values=JSON.parse(stored)
     keys.forEach((key,index)=>{if(values[index]!=null)localStorage.setItem(key,values[index]);else localStorage.removeItem(key)})

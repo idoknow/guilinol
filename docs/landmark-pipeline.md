@@ -2,18 +2,18 @@
 
 > 状态：现行
 > 负责范围：地标 GLB 生成、打包、配置字段、承重底面审计，以及世界数据修补（`pipeline/fixes/`）的格式与迁移规则
-> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
+> 代码入口：`pipeline/landmarks.json`、`pipeline/landmarks/`、`pipeline/pack_landmarks.py`、`pipeline/audit_grounding.py`、`pipeline/fixes.py`、`pipeline/fixes/`、`pipeline/verge_notches.py`、`pipeline/legacy_hidden_parts.py`、`pipeline/yueya_slope.py`、`pipeline/qixing_bridge_landings.py`、`pipeline/world-steps/0002-fixes.json`、`web/src/baked-fixes.ts`
 > 最后核对：2026-12-06
 
 `pipeline/landmarks.json` 管运行时资源，`pipeline/landmark-refs.json` 只管照片参考。`anchor` 使用 `[经度,纬度]` 或 `node/123`、`way/123`、`relation/123`；模型本地坐标 x 向东、y 向上、z 向南，单位米，原点落在地面。`rotation` 单位度，绕 y 轴。`replace` 接受 Overture UUID / OSM 要素键数组，或 `{"polygon":[[经度,纬度],…]}`。`replacePolygons` 是额外的经纬度环，用来清掉模型实际占住、但对应 OSM 面比模型大的房子。线状的桥写进 `replace` 后不再生成程序化桥面。`flatten` 为 `{"polygon":[…],"elevation":绝对高程米}`。
 
-每个生成脚本 `pipeline/landmarks/<id>.py` 接收一个临时输出目录，把未压缩 `<id>.glb`（内嵌图片）和源 PNG 写进去。安装**原生** meshoptimizer gltfpack v1.0（含 BasisU；不是 npm 的 wasm 版），放入 PATH 或设置 `GLTFPACK` 后运行 `npm run landmarks`。生成的 GLB 和同名 JSON 包围球/LOD 元数据一起提交。命名 `lod0` / `lod1` / `lod2` 的节点分别在近、中、远距离显示；没有相应层级时隐藏。`collision: mesh` 读取 `collision*` 子树，`box` 用世界包围盒，`none` 无碰撞。
+每个生成脚本 `pipeline/landmarks/<id>.py` 接收一个临时输出目录，把未压缩 `<id>.glb`（内嵌图片）和源 PNG 写进去。安装**原生** meshoptimizer gltfpack v1.0（含 BasisU；不是 npm 的 wasm 版），放入 PATH 或设置 `GLTFPACK` 后运行 `npm run landmarks`。生成的 GLB 和同名 JSON 包围球/LOD 元数据一起提交。命名 `lod0` / `lod1` / `lod2` 的节点分别在近、中、远距离显示；没有相应层级时隐藏。`collision: mesh` 读取 `collision*` 子树，`box` 用世界包围盒，`none` 无碰撞。非商街/办公类园林地标（如 `qixing_kit.py` 生成的七星公园三套地标）的基础材质应避开 `*_atlas`、`*_surfaces`、`*_pave` 后缀，以免夜间着色器 `landmarkNight` 将深青灰瓦顶误判为办公楼玻璃窗格；需要夜间发光的牌匾/灯笼另分 `*_lit` 批次并复用同一张 KTX2 图集。
 
-招牌文字会生成几何面。构建使用 Noto Sans CJK Bold 2.004；系统没有对应版本时会从字体项目下载到 `.world-cache/fonts/` 并核对 SHA-256。离线构建可预置同版本文件。
+招牌文字会生成几何面（园林木石匾额亦可在共享程序化图集中绘制，需保持槽位矩形严格互斥并具备 CJK 字库回退）。构建使用 Noto Sans CJK Bold 2.004；系统没有对应版本时会从字体项目下载到 `.world-cache/fonts/` 并核对 SHA-256。离线构建可预置同版本文件。
 
 `uv run python pipeline/refresh_osm.py` 从原始交接查询扩充街道节点，可传 `--endpoint`。仅在结果完整且为 2026-11 快照时替换 `raw/osm-2026-11.json`；没有新文件时可用交接底图构建。`npm run world` 写出逐路段 `street-report.json`，标明 `width`、`lanes`、`frontage` 和估算来源。GL04 街道段追加可选的第 4 项：信号灯杆位置，单位同灯位。
 
-`web/src/look/tiles.ts` 控制近景贴图开关、距离与各类平铺米数；白色 KTX2 为乘色占位。`npm run verify:walk` 默认快速版，固定步长运行真实角色控制器。长路线、逐帧检查和原有截图改用 `npm run verify:walk:full`。`CHROMIUM=/usr/bin/chromium node scripts/street-views.mjs` 重拍街景。
+`web/src/look/tiles.ts` 控制近景贴图开关、距离与各类平铺米数；白色 KTX2 为乘色占位。`npm run verify:walk` 默认快速版，固定步长运行真实角色控制器。长路线、逐帧检查和原有截图改用 `npm run verify:walk:full`。`npm run test:underpass` 校验民主路箱涵与桂林站上海路/翠竹路下穿路（含轨段切分、桥底嵌墙、零道砟侵入与净空元数据；其中无世界包用例亦随 `npm run test:unit` 在 CI 执行）。`CHROMIUM=/usr/bin/chromium node scripts/street-views.mjs` 重拍街景。
 
 ## 承重底面审计
 
@@ -49,7 +49,7 @@ npm run test:fixes                                             # check + 格式�
 
 街道 worker 里的补丁按 worker 的执行顺序迁，数据文件名用 `worker-<序号>-<名字>`，保证排在其他修补之后、彼此按序执行。这些修补共用处理步骤 `street_repair.py`：它调 Node（≥ 22.6）通过 `street_repair.mjs` 直接运行客户端原来的 TypeScript（如 `repairStreetPaths`、`findCornerPits`、`openSideRoadMouths`、`openVergePinches`、`isOuterOsmanthus`、`lizeMedian`；不需要 `node_modules`，JSON 和不带扩展名的导入由 `street_repair.mjs` 自己解析），不另写一份 Python，烘焙结果与 worker 原来算的逐字节相同。
 
-线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
+线上世界包由世界步骤 `pipeline/world-steps/0002-fixes.json` 自动执行 `fixes.py apply {world}`（构建方式见 IDOK-933 的世界包文档）。锚点包 `af68aa42c802` 已含 `block-lifts`、`bridge-landings`（`fixes.py` 的 `ANCHORED`）：不带 `--only` 时只记入 `bakedFixes`，不重跑；新加的修补（包括无 `raw/` 依赖、直接读写分块内段 10 桥面与修补三角的 `qixing-bridge-landings`，执行前会校验分块路径不越出 `world` 目录）都会真正执行。新增一类修补只需加数据文件和处理步骤，不用再登记世界步骤。
 
 客户端用 `web/src/baked-fixes.ts` 的 `bakedFix(名字)` 判断当前包是否已含某个修补（`world.ts` 读清单时调用 `setBakedFixes`）。街道几何 worker（`street-worker.ts`）有自己的一份模块状态：`street-loader.ts` 每次请求都带上 `baked`（`bakedFixList()`），worker 收到后调用 `setBakedFixes`，所以 worker 里的补丁同样用 `bakedFix(名字)` 判断。
 
@@ -123,6 +123,7 @@ npm run test:fixes                                             # check + 格式�
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 已删除客户端调用，烘焙于 `worker-4-verge-pinches`（段 26；绿篱、树池、行道树一起去掉，坡地树仍由客户端过滤）；切线坐标仍在 `VERGE_PINCHES` |
 | `nanzhou-bridge.ts` | 桥口的花池、树池、单车；桥上的树 | B | 已删除客户端调用，烘焙于 `street-clearance`、`tree-removals` |
 | `minzu-underpass.ts` | 民主路铁路箱涵：清掉桥下杂物；箱涵墙、顶、洞口；路堤端头 | B＋C | 已删除客户端调用：清理烘焙于 `street-clearance`；箱涵几何烘焙于 `worker-8-minzu-underpass`（管线用客户端原代码生成一次，写进街道段 28，worker 照着画）。`retainEmbankment` 为 C：它裁的是客户端运行时生成的铁路路堤三角形，管线里没有 |
+| `street-worker.ts`（`openRailBores` / `activeRails` / `slopeCut`） | 桂林站上海路/翠竹路下穿路（96_46）：高架 `RESERVED` 轨段按桥台边界切分为 `BRIDGE` 箱梁，并裁剪伸入涵洞的道砟边坡（IDOK-736） | C | 与 `minzu-underpass.ts` 的 `retainEmbankment` 同属 C 类：`ballastSide` 铁路路堤三角形由客户端 `railways.ts` 在运行时按地形动态生成，世界包里没有这些三角形；同时按单条未匹配 `shoulderPlanes` 的覆顶下穿孔洞将跨洞高架轨段切分升格为 `BRIDGE`，避免未重打世界包前南侧车道被道砟封死（后续世界包重焙可把 `96_46` 跨洞轨段的 `BRIDGE` 位写入分块，运行时路堤裁剪仍留 C 类）。验收：`npm run test:underpass` |
 | `shizijie-kerb.ts`、`.json`、`shizijie-zone.ts` | 十字街四角的非机动车道残段、多余的斑马线和信号灯 | B | 已删除客户端调用，四角铺装烘焙于 `shizijie-corners`（路沿护栏、核心范围仍由客户端读 JSON）；`shizijie-zone.ts` 的斑马线、信号灯、装饰抑制留在客户端（C 类，见下行） |
 | `legacy-hidden.ts`、`.json` | 冻结后新增地标里残留的普通建筑 | B | 烘焙于 `legacy-hidden`，客户端只读清单块条目的 `hiddenParts`（`legacy-hidden.ts` 里旧表分支未删：`legacy-hidden.json` 同时是 `pipeline/test_fixes.py` 的输入）：不删部件，在清单块条目写 `hiddenParts`（城建升级覆盖、`buildingColliderRings`、悬空基础、打包顶点区间都按部件序号对应，删掉会整体移位）；`pipeline/legacy_hidden.py` 同时生成客户端表和数据文件 |
 | `lize-median.ts` | 丽泽桥西桥头中央护栏断开 | B | 已删除客户端调用，烘焙于 `worker-6-lize-median`（护栏进装饰段 9，支撑线进段 27，worker 直接读） |

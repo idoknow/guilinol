@@ -1,4 +1,6 @@
 import {backgroundSlot} from '../after-entry'
+import {worldNow} from '../global-time'
+import {streetSeason,streetTemplateIndex,streetTemplateCount,streetWardrobe} from './street-wardrobe'
 import {touchUi} from '../ui/input-mode'
 import {mainDetail} from '../look/mirror-layer'
 import {clampOutsideShizijieNoPedZone} from '../shizijie-zone.ts'
@@ -14,7 +16,7 @@ export {blendPasserbyWeights, syncPasserbyActions}
 // and starter looks as players, and actually walk (walk clip, stride matched to their speed). Far
 // pedestrians stay in the traffic BatchedMesh as one-draw stand-ins.
 
-type Walker = {x:number,y:number,z:number,yaw:number,speed:number,scale:number,down:number,kind:string,leaving:boolean,squeeze?:number,laneCompliant?:boolean,encroachmentKind?:string}
+type Walker = {id?:string,x:number,y:number,z:number,yaw:number,speed:number,scale:number,down:number,kind:string,leaving:boolean,squeeze?:number,laneCompliant?:boolean,encroachmentKind?:string}
 export type PasserbyTemplate = {scene:THREE.Object3D,clips:THREE.AnimationClip[]}
 type Template = PasserbyTemplate
 /** One cloned passer-by and its walk/idle clips. */
@@ -28,6 +30,7 @@ import {
   setCrowdThinningZone,
   type CrowdThinningZone,
 } from './crowd-thinning.ts'
+import {simRandom} from '../sim/random.ts'
 export {
   CROWD_THINNING_KEY,
   getCrowdThinningZones,
@@ -155,7 +158,7 @@ function createRoundedBackpack(paletteIdx: number): THREE.Mesh {
 export async function buildPasserby(look:ReturnType<typeof randomPasserby>,random:()=>number,warm?:(root:THREE.Object3D)=>Promise<void>):Promise<PasserbyTemplate>{
   const mod=await import('../walk/character')
   await backgroundSlot()
-  const model=await mod.previewCharacter(look)
+  const model=await mod.previewCharacter(look,undefined,{longOfficeSleeves:look.outfit?.top==='top_starter_office'})
   const hairMesh=model.scene.userData.creatorHair as THREE.Object3D|undefined
   model.scene.userData={}
   // 老人白发 / 花白：发型网格的顶点色是相对底色的比例，换底色即可
@@ -171,7 +174,7 @@ export async function buildPasserby(look:ReturnType<typeof randomPasserby>,rando
 }
 
 /** Clones a passer-by with walk and idle clips at random phases, already posed (never the bind T-pose). */
-export function passerbyInstance(t:PasserbyTemplate,speed:number,phaseRandom=Math.random):PasserbyGait{
+export function passerbyInstance(t:PasserbyTemplate,speed:number,phaseRandom=simRandom.stream('crowd:appearance')):PasserbyGait{
   const instance=clone(t.scene)
   const mixer=new THREE.AnimationMixer(instance)
   const clip=(name:string)=>t.clips.find(item=>item.name===name)
@@ -204,27 +207,33 @@ export function passerbyGait(view:PasserbyGait,speed:number,dt:number){
   if(view.walk)view.walk.timeScale=THREE.MathUtils.clamp(speed/STRIDE,.45,1.25)
 }
 
-export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>,appearanceRandom=Math.random){
+export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,z:number,y:number,car:boolean)=>number|undefined,warm?:(root:THREE.Object3D)=>Promise<void>,appearanceRandom=simRandom.stream('crowd:appearance')){
   const mobile=touchUi()
   // IDOK-253 + IDOK-640 1-C: keep rigged cap fixed (28 desktop / 12 mobile) while prioritizing camera frustum
   // + 12 m omnidirectional ring, pooling released clones, and culling off-frustum SkinnedMesh roots.
-  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=mobile?10:20,PREWARM=mobile?6:10
+  const LIMIT=mobile?12:28,RANGE=mobile?80:140,VISIBLE_RANGE=mobile?52:76,NEAR_OMNI=12,HYSTERESIS=6,POOL=streetTemplateCount,PREWARM=mobile?0:10
   const MAX_CLONES_PER_SELECT=3,MAX_FREE_POOL=LIMIT+6
   const templates:(Promise<Template>|undefined)[]=new Array(POOL),ready:(Template|undefined)[]=new Array(POOL)
-  const assigned=new WeakMap<object,number>(),active=new Map<Walker,View>()
+  const active=new Map<Walker,View>()
   const freePool:View[][]=Array.from({length:POOL},()=>[])
-  let freeTotal=0,fallbackCursor=0
+  let freeTotal=0
   const frustum=new THREE.Frustum(),proj=new THREE.Matrix4(),bound=new THREE.Sphere()
-  let seed=0x2290
-  const random=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/2**32}
+  const season=streetSeason(worldNow())
+  let buildingMobileTemplate=false
   function template(index:number){
     if(!templates[index]){
-      templates[index]=buildPasserby(randomPasserby(random),random,warm).then(t=>(ready[index]=t))
+      if(mobile&&buildingMobileTemplate)return undefined
+      if(mobile)buildingMobileTemplate=true
+      let seed=Math.imul(index+1,2654435761)>>>0
+      const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/2**32}
+      const {style,outfit}=streetWardrobe(index,season)
+      const age=style==='student'?'student':weighted({young:4,middle:3,elder:2},random())
+      const look={...randomPasserby(random,age),outfit}
+      templates[index]=buildPasserby(look,random,warm).then(t=>(ready[index]=t)).finally(()=>{buildingMobileTemplate=false})
       templates[index]!.catch(error=>{templates[index]=undefined;console.warn('passer-by unavailable',error)})
     }
     return ready[index]
   }
-  // IDOK-283: 首屏前 6 个行人模板立即预热，减少冷启动闪现替身
   for(let i=0;i<Math.min(PREWARM,POOL);i++)void template(i)
   function disposeView(view:View){
     view.root.removeFromParent();view.mixer?.stopAllAction()
@@ -244,23 +253,9 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     disposeView(view)
   }
   function takePooled(preferredIndex:number,walker:Walker):View|undefined{
-    let bucket=freePool[preferredIndex]
-    let chosenIdx=preferredIndex
-    if(!bucket?.length){
-      // Only borrow another template from pool when preferred template is still loading or pool is saturated,
-      // and rotate across buckets so streets never fill with identical twin outfits.
-      if(ready[preferredIndex]&&freeTotal<LIMIT)return undefined
-      const start=(preferredIndex+fallbackCursor++)%POOL
-      chosenIdx=-1
-      for(let step=0;step<POOL;step++){
-        const idx=(start+step)%POOL
-        if(freePool[idx].length>0){chosenIdx=idx;bucket=freePool[idx];break}
-      }
-      if(chosenIdx<0)return undefined
-    }
-    const view=bucket.pop()!
+    const view=freePool[preferredIndex].pop()
+    if(!view)return undefined
     freeTotal--
-    assigned.set(walker,chosenIdx)
     const moving=walker.speed>.15
     view.moving=moving
     view.walkWeight=moving?1:0
@@ -284,20 +279,12 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
     return view
   }
   function build(walker:Walker,allowClone:boolean):{view?:View,cloned:boolean}{
-    let index=assigned.get(walker)
-    if(index===undefined){index=Math.floor(appearanceRandom()*POOL);assigned.set(walker,index)}
+    if(!walker.id)return {cloned:false}
+    const index=streetTemplateIndex(walker.id)
     const pooled=takePooled(index,walker)
     if(pooled)return {view:pooled,cloned:false}
     if(!allowClone)return {cloned:false}
-    let t=template(index)
-    if(!t){
-      const readyIndices:number[]=[]
-      for(let i=0;i<POOL;i++)if(ready[i])readyIndices.push(i)
-      if(readyIndices.length){
-        const pickIdx=readyIndices[(index+fallbackCursor++)%readyIndices.length]
-        index=pickIdx;assigned.set(walker,index);t=ready[pickIdx]
-      }
-    }
+    const t=template(index)
     if(!t)return {cloned:false}
     const root=new THREE.Group(),gait=passerbyInstance(t,walker.speed,appearanceRandom)
     root.name='G2 passer-by';root.add(gait.instance)
@@ -341,6 +328,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       let clonesThisStep=0
       for(const walker of near){
         if(active.has(walker)){hideFromBatch.add(walker);continue}
+        // 手机端：屏幕外的行人只能复用已建好的模板，不为它们新建模板（转身时 12 m 环内仍有真人模型）
+        if(mobile&&!isVisible?.(walker)&&!(walker.id&&ready[streetTemplateIndex(walker.id)]))continue
         const res=build(walker,clonesThisStep<MAX_CLONES_PER_SELECT)
         if(res.cloned)clonesThisStep++
         if(res.view)hideFromBatch.add(walker)
@@ -404,9 +393,8 @@ export function crowd(scene:THREE.Scene,camera:THREE.Camera,groundAt?:(x:number,
       }
     },
     async prepareTemplates(){
-      for(let i=0;i<POOL;i++) template(i)
+      if(!mobile)for(let i=0;i<POOL;i++) template(i)
       await Promise.all(templates)
-      fallbackCursor=0
     },
     clear(){
       for(const [walker,view] of active)release(walker,view,false)

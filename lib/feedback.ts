@@ -3,6 +3,7 @@ import { ll2xz } from './projection'
 import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
+import {notifyFeedback, type WaitUntilLike} from './feedback-webhook'
 
 const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
@@ -57,7 +58,13 @@ function autoApproveEmails(env: Env) {
     .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => entry && entry !== 'none')
 }
-export async function feedback(request: Request, env: Env, path: string) {
+export async function feedback(
+  request: Request,
+  env: Env,
+  path: string,
+  // Cloudflare 上由 onRequest 传进来，用来 waitUntil；Node 运行时不传，退回微任务。
+  ctx?: WaitUntilLike,
+) {
   const method = request.method,
     bridge = path.startsWith('bridge/'),
     auth = request.headers.get('Authorization')
@@ -252,7 +259,9 @@ export async function feedback(request: Request, env: Env, path: string) {
     row = await stmt(
       (admin || machine
         ? 'SELECT f.*,u.uid AS submitter_uid,u.email,u.nickname,u.role AS submitter_role FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.id=? AND (f.user_id=? OR ?=1)'
-        : 'SELECT * FROM feedback WHERE id=? AND (user_id=? OR ?=1)'),
+        // 普通提交也要带上提交者身份：出站 Webhook 要推送「谁提的」，
+        // 只 SELECT * 会拿到 null，群里看到的消息就没有提交人了。
+        : 'SELECT f.*,u.uid AS submitter_uid,u.nickname AS submitter_nickname FROM feedback f JOIN users u ON u.id=f.user_id WHERE f.id=? AND (f.user_id=? OR ?=1)'),
       id,
       user,
       Number(
@@ -580,6 +589,25 @@ export async function feedback(request: Request, env: Env, path: string) {
     ...(admin?[audit(env.DB,user,target==='approved'?'start_ai':'status','feedback',id,{from:row.status,to:target})]:[]),
     ...(action==='supplement'?[stmt("INSERT INTO feedback_messages(feedback_id,author_kind,author_name,body) SELECT ?,'user','提交人',? WHERE changes()=1",id,message)]:[]),
   ])
+  // 反馈状态变更后立刻推给 LangBot 插件（替代插件侧轮询）。
+  // 只在真的改成功时发；没配 LANGBOT_WEBHOOK_URL 时 notifyFeedback 内部直接返回，
+  // 行为与未接入前一致。故意不 await：推送慢或失败都不该拖住用户提交。
+  if (changed.meta.changes) {
+    notifyFeedback(
+      env as unknown as Record<string, unknown>,
+      {
+        id,
+        kind: row.kind,
+        title: row.title,
+        body: row.body,
+        status: target,
+        updated_at: Math.floor(Date.now() / 1000),
+        submitter_nickname: row.submitter_nickname,
+        submitter_uid: row.submitter_uid,
+      },
+      ctx,
+    )
+  }
   if (!changed.meta.changes) {
     if (action === 'submit' && !priorityAdmin) {
       const quota = await stmt(

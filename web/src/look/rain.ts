@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {atmo} from './time'
 import {WATER_LAYER} from './water'
+import {simRandom} from '../sim/random'
 
 // 小雨: light slanted streaks in a 70 m box that wraps around the camera. One draw call, GPU-animated.
 // Geometry is populated lazily on first rainy frame so clear-sky startup pays zero allocation cost.
@@ -11,9 +12,10 @@ export function rain() {
   function ensureBuilt() {
     if(built) return
     built = true
+    const random = simRandom.stream('weather')
     const base = new Float32Array(count*2*3), end = new Float32Array(count*2)
     for(let i=0;i<count;i++) {
-      const x = Math.random()*box, y = Math.random()*box, z = Math.random()*box
+      const x = random()*box, y = random()*box, z = random()*box
       base.set([x,y,z,x,y,z],i*6); end[i*2+1] = 1
     }
     geometry.setAttribute('position',new THREE.BufferAttribute(base,3))

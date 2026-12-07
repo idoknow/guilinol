@@ -1,0 +1,65 @@
+# 测试分层
+
+> 状态：现行
+> 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
+> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`
+> 最后核对：2026-12-06
+
+本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
+
+## 四层测试
+
+| 层 | 证明什么 | 命令 | 耗时 | 依赖 | CI |
+|---|---|---|---|---|---|
+| 单测（纯逻辑） | 经济、任务、违章判定等规则在边界上算得对，结果可复现 | `npm run test:unit` | 约 3 s | 只要 `npm ci` | 每个 PR，`unit / test` |
+| 其他 Node 测试 | 存档迁移、下穿路轨段切分与净空、服务端经济、接口 | `npm run test:save`、`npm run test:underpass`、`npm run test:economy-server`（要 docker）、`npm test` | 1–30 s | 视脚本而定 | `test:save` 与下穿路纯逻辑用例（经 `test:unit`）每个 PR |
+| 浏览器回归 | 真实页面里的操作链路：步行、骑车、开车、飞行、交通 | `npm run verify:walk`、`verify:ride`、`verify:drive`、`verify:traffic` 等，全套 `npm run qa` | 分钟级 | 开发世界包（`npm run world:dev`）、Playwright | 否，本地跑 |
+| 截图 | 画面、UI、地标外观 | `npm run qa` 产出 `captures/qa/`；各 `verify:*` 的截图 | 分钟级 | 同上 | 否，验收时看 |
+| 性能 | 绘制量、内存、帧时间是否超预算 | `npm run perf:route`，PR 自动跑 | 约 20 min | 开发世界包 | 每个 PR，`route-perf / measure`，见 [性能门禁](perf-gate.md) |
+
+浏览器默认用 SwiftShader，能证明画面和逻辑，不能证明真机性能。
+
+## 改什么跑什么
+
+| 改动 | 至少跑 |
+|---|---|
+| 钱包、商店价格、奖励、罚款（`lib/economy.ts`、`web/src/game/commerce.ts`、`catalog.ts`） | `npm run test:unit`；改结算规则再跑 `npm run test:economy-server` |
+| 任务（`web/src/game/missions.ts`、`web/src/missions/*.json`） | `npm run test:unit`、`npm run test:missions` |
+| 交通执勤、违章（`web/src/traffic-duty/`、`web/src/traffic/sim.ts` 的违章抽取） | `npm run test:unit`；改交通行为再跑 `npm run verify:traffic` |
+| 存档字段 | `npm run test:save` |
+| 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
+| 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
+| 新物体、特效、加载 | PR 的 `route-perf` 报告 |
+
+## 纯逻辑单测
+
+`npm run test:unit`（`scripts/unit.mjs`）用 `node --test` 加载下表文件，同时统计覆盖率：
+
+| 块 | 被测代码 | 单测 |
+|---|---|---|
+| 经济 | `lib/economy.ts`（服务端结算规则）、`web/src/game/commerce.ts`（钱包：收入、罚款、购买、升级、服务、余额上下限、幂等） | `scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-missions-economy.ts` |
+| 任务 | `web/src/game/missions.ts`（`MissionRunnerEngine`：接单、计时、洒汤、超时、完成、失败、放弃） | `scripts/test-mission-runner.mjs`、`scripts/test-missions-economy.ts` |
+| 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/sim.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
+| 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
+
+门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。
+
+写单测的约定：
+
+- 只放不需要浏览器、世界包、数据库和私有模块（见 `PRIVATE_MODULES.md`）的测试；公开仓库单独 clone 就要能跑。
+- 存档用内存 `localStorage`，每个用例前 `setSaveStorageForTest` + `resetSaveForTesting(余额)`。
+- 随机用带种子的函数（测试里用 mulberry32），断言具体值，不断言"大概"。
+- 不改规则和数值来迁就测试；测出规则本身的问题另开单。
+- 新单测文件加进 `scripts/unit.mjs` 的 `UNIT_TESTS`；新的纯逻辑模块要算进覆盖率就加进 `BLOCKS`。
+
+渲染和逻辑分开放：任务路标的画面在 `web/src/game/mission-beacon.ts`，状态机 `missions.ts` 不引用 three.js。
+
+当前没有玩家通缉等级玩法（`setWanted` 未被调用），所以没有"通缉升降、甩掉、被拦下"的单测；做这个玩法时，判定写成纯函数并加进违章判定块。
+
+## 验收
+
+```sh
+npm run test:unit
+```
+
+通过标准：退出码 0，三块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-06：经济 88 %、任务 98 %、违章判定 94 %，约 3 s）。

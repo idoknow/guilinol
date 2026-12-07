@@ -8,8 +8,7 @@ import {browserOptions} from './qa-browser.mjs'
 const ROOT = resolve(import.meta.dirname, '..')
 const CAPTURE_DIR = resolve(ROOT, 'captures/nikoniko-shop')
 
-// nikoniko bay 5+6 facade geometry (world space)
-const SHOP_WALL = {x: -926.1913, z: -105.4394, nx: 0.965353, nz: 0.260949}
+// nikoniko bay 5+6 trigger point (world space)
 const SHOP_TRIGGER = {x: -924.31, z: -104.93}
 
 async function waitForWalkReady(page) {
@@ -206,50 +205,66 @@ async function run() {
       {timeout: 15000},
     )
 
-    // Press F to enter boutique
+    // Press F to enter boutique (dedicated isolated per-player fitting room page)
+    const preOpenPos = await page.evaluate(() => ({...window.viewer.walk.position}))
     await page.keyboard.press('KeyF')
     await page.waitForFunction(
-      () => window.viewer.game.getState().activeShop?.shopId === 'shop_nikoniko_apparel',
+      () =>
+        window.viewer.game.getState().activeShop?.shopId === 'shop_nikoniko_apparel' &&
+        window.viewer.walk.shop.fittingStage().active === true,
       null,
       {timeout: 8000},
     )
     await page.waitForTimeout(350)
 
-    // Verify 360° orbit drag + zoom out NEVER clips camera behind storefront wall/glass (d >= 0.05 m)
+    // Verify isolated fitting room state: figure mounted in private fitting scene, 0 peers, player not teleported to a shared stacked coordinate
+    const fittingInit = await page.evaluate(() => ({
+      stage: window.viewer.walk.shop.fittingStage(),
+      pos: {...window.viewer.walk.position},
+      bodyFlag: document.body.dataset.shopFitting,
+      overlayFitting: document.querySelector('.shop-overlay')?.classList.contains('shop-overlay--fitting') ?? false,
+    }))
+    assert.equal(fittingInit.stage.active, true, 'clothing shop must open isolated fitting stage')
+    assert.equal(fittingInit.stage.inFittingScene, true, 'figure must be mounted in isolated fitting scene')
+    assert.equal(fittingInit.stage.peerCount, 0, 'isolated fitting room must contain zero multiplayer peers')
+    assert.equal(fittingInit.bodyFlag, '1', 'body[data-shop-fitting] must be set')
+    assert.equal(fittingInit.overlayFitting, true, '.shop-overlay--fitting class must be active')
+    assert.ok(
+      Math.hypot(fittingInit.pos.x - preOpenPos.x, fittingInit.pos.z - preOpenPos.z) < 0.05,
+      'opening clothing shop must not teleport player onto a shared stacked street coordinate',
+    )
+
+    // Verify 360° turntable drag + wheel zoom + back/reset view buttons work cleanly inside isolated fitting room
     const stageBox = await page.locator('.shop-stage').boundingBox()
     assert.ok(stageBox && stageBox.width > 400, 'shop-stage must be visible')
     const cx = stageBox.x + stageBox.width * 0.5
     const cy = stageBox.y + stageBox.height * 0.5
-    const minWallDistM = {min: Infinity}
-
-    for (let step = 0; step < 12; step++) {
+    let maxYawDelta = 0
+    for (let step = 0; step < 6; step++) {
       await page.mouse.move(cx, cy)
       await page.mouse.down()
-      await page.mouse.move(cx + 66, cy + (step % 2 === 0 ? 10 : -10), {steps: 5})
+      await page.mouse.move(cx + 80, cy + (step % 2 === 0 ? 12 : -12), {steps: 5})
       await page.mouse.up()
-      // Also zoom out slightly to stress wall raycast clamp
-      await page.mouse.wheel(0, 120)
-      await page.waitForTimeout(50)
-      const camCheck = await page.evaluate(wall => {
-        const p = window.viewer.camera.position
-        const d = (p.x - wall.x) * wall.nx + (p.z - wall.z) * wall.nz
-        const pos = window.viewer.walk.position
-        const target = {x: pos.x, y: pos.y + 1.05, z: pos.z}
-        const dx = target.x - p.x
-        const dy = target.y - p.y
-        const dz = target.z - p.z
-        const dist = Math.hypot(dx, dy, dz)
-        const dir = {x: dx / dist, y: dy / dist, z: dz / dist}
-        // Check loaded nikoniko meshes via stream.landmarks (imported THREE not needed: use vector dot/distance via simple check or Raycaster if needed)
-        return {x: p.x, y: p.y, z: p.z, d, dist, dir}
-      }, SHOP_WALL)
-      minWallDistM.min = Math.min(minWallDistM.min, camCheck.d)
-      // Recessed vestibule glass doors sit at d = -0.35 m, storefront windows at d = +0.12 m, stagePos at d = +2.15 m
-      assert.ok(
-        camCheck.d >= -0.25 && camCheck.dist >= 0.72,
-        `360 orbit camera clipped behind vestibule doors/wall at step ${step}: d=${camCheck.d.toFixed(3)}m dist=${camCheck.dist.toFixed(3)}m`,
-      )
+      await page.mouse.wheel(0, -80)
+      await page.waitForTimeout(60)
+      const cur = await page.evaluate(() => window.viewer.walk.shop.fittingStage())
+      maxYawDelta = Math.max(maxYawDelta, Math.abs(cur.subjectYaw - fittingInit.stage.subjectYaw))
     }
+    const afterDrag = await page.evaluate(() => window.viewer.walk.shop.fittingStage())
+    assert.ok(maxYawDelta > 1.2, `360 drag must rotate subject in fitting stage, maxDelta=${maxYawDelta.toFixed(3)}`)
+    assert.ok(afterDrag.zoomScale < 0.96, `wheel zoom-in must reduce zoomScale, got ${afterDrag.zoomScale}`)
+
+    await page.click('.shop-view-flip')
+    await page.waitForTimeout(280)
+    const afterFlip = await page.evaluate(() => ({
+      stage: window.viewer.walk.shop.fittingStage(),
+      pressed: document.querySelector('.shop-view-flip')?.getAttribute('aria-pressed'),
+    }))
+    assert.equal(afterFlip.pressed, 'true', '看背面 button must toggle aria-pressed=true')
+    await page.click('.shop-view-reset')
+    await page.waitForTimeout(280)
+    const afterReset = await page.evaluate(() => window.viewer.walk.shop.fittingStage())
+    assert.ok(Math.abs(afterReset.zoomScale - 1) < 0.12, `复位 must restore zoomScale near 1, got ${afterReset.zoomScale}`)
 
     // Switch preview across 2 outfits and purchase affordable item (hat_guilin_cap ¥80)
     await page.locator('.shop-card').nth(1).click()
@@ -287,9 +302,19 @@ async function run() {
 
     await page.screenshot({path: resolve(CAPTURE_DIR, 'shop-open-360.png')})
 
-    // Exit shop & verify street restoration
+    // Exit shop & verify street restoration and fitting room teardown
     await page.click('.shop-act-close')
-    await page.waitForFunction(() => window.viewer.game.getState().activeShop === null, null, {timeout: 5000})
+    await page.waitForFunction(
+      () => window.viewer.game.getState().activeShop === null && window.viewer.walk.shop.fittingStage().active === false,
+      null,
+      {timeout: 5000},
+    )
+    const afterCloseStage = await page.evaluate(() => ({
+      stage: window.viewer.walk.shop.fittingStage(),
+      bodyFlag: document.body.dataset.shopFitting ?? null,
+    }))
+    assert.equal(afterCloseStage.stage.inFittingScene, false, 'figure must return to world scene after exit')
+    assert.equal(afterCloseStage.bodyFlag, null, 'body[data-shop-fitting] must clear after exit')
 
     // Reload page & verify persistence across reload
     await page.reload({waitUntil: 'domcontentloaded'})
@@ -308,7 +333,8 @@ async function run() {
       JSON.stringify(
         {
           ok: true,
-          minCameraWallDistM: +minWallDistM.min.toFixed(3),
+          fittingRoomIsolated: true,
+          maxYawDeltaRad: +maxYawDelta.toFixed(3),
           balanceBefore: beforeBuy.money,
           balanceAfter: afterReload.money,
           shopBuyAudioCount: afterBuy.shopBuyCount,

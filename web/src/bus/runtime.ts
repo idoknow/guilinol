@@ -12,6 +12,7 @@
 
 import * as THREE from 'three'
 import { worldNow } from '../global-time.ts'
+import { onWorldClockPinned, pinnedWorldMs } from '../sim/clock.ts'
 import { getPlayMode } from '../game/play-mode.ts'
 import { avatar as avatarSpec } from '../look/avatar.ts'
 import { hits } from '../input/keymap.ts'
@@ -68,6 +69,9 @@ import {
   type BusVisualState,
 } from './types.ts'
 import { createBusUi } from './ui.ts'
+import {simRandom} from '../sim/random.ts'
+
+const seatRandom = simRandom.stream('missions')
 
 type Walker = Awaited<ReturnType<typeof import('../walk').walk>>
 
@@ -404,7 +408,7 @@ export function createCityBusSystem(options: CityBusOptions) {
     const mine = BUS_SEATS.findIndex(s => s.id === activeSeatId)
     const other = occupiedSeats(activeUnit.index).get(mine)
     if (other !== undefined && other <= seatSince) {
-      activeSeatId = BUS_SEATS[pickSeat(activeUnit.index, Math.random, mine)].id
+      activeSeatId = BUS_SEATS[pickSeat(activeUnit.index, seatRandom, mine)].id
       seatSince = performance.now()
       syncSeatTag()
     }
@@ -682,10 +686,24 @@ export function createCityBusSystem(options: CityBusOptions) {
   /** IDOK-853：推进权威车队（离线时本机跑；联机时只收服务端的），再让每辆画出来的车跟上去。 */
   const _localPlayers: { x: number; z: number }[] = []
   let lastFleetMs = seededRoute ? fleetNow() : performance.now()
+  // IDOK-936 replay start: put every bus back on its timetable pose for the pinned world time.
+  const offPinned = onWorldClockPinned(worldMs => {
+    const epochSec = worldMs / 1000
+    for (const bus of authority.local.buses) authority.local.resync(bus as never, epochSec)
+    for (const unit of units) {
+      Object.assign(unit.follow, createFollowState())
+      const s = authority.sAt(unit.index, worldMs)
+      coastTo(unit.agent, s, unit.agent.polyline.nextStopIndex(s, 0.5))
+      // Street traffic reads these solids in its next fixed step; the next bus update rebuilds them from the new poses.
+      dropBusSolid(unit.agent.id)
+    }
+    lastFleetMs = worldMs
+  })
   const _probeAhead = (agent: BusAgentState) => probeAheadTrafficDistance(agent.id, agent.pose, agent)
   function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
     // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
-    const realMs = seededRoute ? fleetNow() : performance.now()
+    // During a replay the world clock advances with the simulation clock, so the fleet steps by the same dt every run.
+    const realMs = seededRoute || pinnedWorldMs() !== undefined ? fleetNow() : performance.now()
     const dt = Math.min(2, Math.max(0, (realMs - lastFleetMs) / 1000))
     lastFleetMs = realMs
     const nowMs = fleetNow()
@@ -1154,6 +1172,7 @@ export function createCityBusSystem(options: CityBusOptions) {
   }
 
   function dispose() {
+    offPinned()
     window.removeEventListener('keydown', onKeyDown, true)
     authority.dispose()
     setSeatResolver(null)

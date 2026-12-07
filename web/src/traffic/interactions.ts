@@ -14,8 +14,8 @@ export function interactions(scene:Scene,camera:Camera,rules:typeof npcDefaults)
   const hotspot=new Vector3(),direction=new Vector3(),ray=new Raycaster()
   ray.camera=camera
   ray.layers.enable(MAIN_DETAIL_LAYER)
-  const interval=(walk:boolean)=>walk?15+Math.random()*30:10+Math.random()*20
-  const pick=(lines:string[])=>lines[Math.floor(Math.random()*lines.length)]
+  const interval=(walk:boolean)=>walk?15+Math.random()*30:10+Math.random()*20 // rng:audio
+  const pick=(lines:string[])=>lines[Math.floor(Math.random()*lines.length)] // rng:audio
   let output:GainNode|undefined,level=masterVolume(),muted=rideSoundMuted()
   function connect(context:AudioContext|null){if(!context||muted||level<=0)return;audio=context;if(!output){output=audio.createGain();output.gain.value=level;output.connect(audio.destination)}void resumeCityAudio(audio)}
   function unlock(){if(!muted&&level>0){const current=existingCityAudio();connect(current)}}
@@ -31,7 +31,7 @@ export function interactions(scene:Scene,camera:Camera,rules:typeof npcDefaults)
     hotspot.set(actor.x,actor.y+1,actor.z);camera.worldToLocal(hotspot);pan.positionX.value=hotspot.x;pan.positionY.value=hotspot.y;pan.positionZ.value=hotspot.z
     tone.type='lowpass';tone.frequency.value=scooter?3200:2200;tone.Q.value=.8
     const base=(scooter?820:380)*(1+((geometry*37)%9-4)*.025),peak=.16*rules.volume
-    const toots:[number,number][]=scooter?[[0,.11],[.17,.11]]:Math.random()<.35?[[0,.13],[.2,.42]]:[[0,.5]]
+    const toots:[number,number][]=scooter?[[0,.11],[.17,.11]]:Math.random()<.35?[[0,.13],[.2,.42]]:[[0,.5]] // rng:audio
     gain.gain.setValueAtTime(0,now)
     for(const [at,length] of toots){
       gain.gain.setValueAtTime(0,now+at);gain.gain.linearRampToValueAtTime(peak,now+at+.012)

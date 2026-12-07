@@ -47,7 +47,7 @@
   - 损坏 JSON 备份至 `localStorage['glol.save.v1.corrupt']` 并安全重置；
   - 所有数值消毒钳位，`activeTestRide` 永不落盘；
   - 交易立即同步落盘，电量/里程 `1500ms` 节流 + `pagehide`/`visibilitychange(hidden)` 冲刷，`QuotaExceededError` 裁剪流水至 16 条重试并支持回滚；
-  - 提供离线游客与登录云端无损合并函数 `mergeCloudAndLocalSave()` 与 64 KiB 校验。
+  - 提供本地与云端存档合并函数 `mergeCloudAndLocalSave()`（进度无损合并，钱和物品以云端为准，IDOK-1117）与 64 KiB 校验。
 - **`migrations/0006_player_saves.sql`**：ANSI SQL（`TEXT` / `INTEGER`），同时兼容 Cloudflare D1（SQLite）与 PostgreSQL（对应 `deploy/postgres/003-player-saves.sql`，依赖 `001-schema.sql`），不触碰 `0001_auth.sql` ~ `0005_feedback_chat.sql`。
 
 ---

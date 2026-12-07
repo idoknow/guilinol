@@ -267,6 +267,45 @@
       }
     },
     {
+      "id": "qixing-park",
+      "issue": "IDOK-398",
+      "note": "七星公园核心景区套装（花桥东口迎宾景石、华夏之光彩色花岗岩浮雕墙与拼花广场、谷地水塘双桥石栏与湖心揽胜亭、骆驼山观驼亭与临水石栏、全园导览牌与庭院灯）。",
+      "osm": "way/243874128",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          577.984,
+          405.033
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "qixing_park",
+          "name": "七星公园核心景区",
+          "file": "landmarks/qixing_park.glb",
+          "position": [
+            577.984,
+            155.2,
+            405.033
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1",
+            "lod2"
+          ],
+          "sphere": [
+            40.80888366699219,
+            1.826685905456543,
+            205.50161743164062,
+            358.1587917912585
+          ],
+          "bytes": 293592
+        }
+      }
+    },
+    {
       "id": "liangjiang-frontage",
       "issue": "IDOK-1122",
       "note": "两江机场 T2 出发高架的桥墩、盖梁和防撞护栏：地标模型晚于锚点世界包，清单里没有这一项。",

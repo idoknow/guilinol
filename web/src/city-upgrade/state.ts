@@ -59,6 +59,8 @@ export interface CityUpgradeShard {
 // 48 MB on the GPU, a large share of what iOS Safari grants a page (IDOK-481).
 const LAYER_SIZE = compactTextures ? 256 : 512
 const LAYER_COUNT = 12
+const MICRO_LAYER_SIZE = compactTextures ? 128 : 256
+const MICRO_LAYER_COUNT = 8
 const BASE_URL = './city-upgrade'
 
 function readUrlOverride(): boolean | null {
@@ -108,10 +110,13 @@ const dummyArrayTex = createDummyArrayTexture()
 export const cityUpgradeUniforms = {
   uCityUpgradeEnabled: { value: enabled ? 1.0 : 0.0 },
   uFacadeReady: { value: false },
+  uWallMicroReady: { value: false },
   uFacadeParallax: { value: 1.0 },
   uFacadeAlbedo: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeNormH: { value: dummyArrayTex as THREE.DataArrayTexture },
   uFacadeProps: { value: dummyArrayTex as THREE.DataArrayTexture },
+  uWallMicroAlb: { value: dummyArrayTex as THREE.DataArrayTexture },
+  uWallMicroNrm: { value: dummyArrayTex as THREE.DataArrayTexture },
 }
 
 export function isCityUpgradeEnabled(): boolean {
@@ -374,10 +379,11 @@ function drawLayers(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   bitmap: ImageBitmap,
   layerSize: number,
+  layerCount: number,
 ) {
-  const side = bitmap.height / LAYER_COUNT
+  const side = bitmap.height / layerCount
   ctx.imageSmoothingQuality = 'high'
-  for (let layer = 0; layer < LAYER_COUNT; layer++) {
+  for (let layer = 0; layer < layerCount; layer++) {
     ctx.drawImage(bitmap, 0, layer * side, bitmap.width, side, 0, layer * layerSize, layerSize, layerSize)
   }
 }
@@ -385,6 +391,8 @@ function drawLayers(
 async function loadStripAsArrayTexture(
   url: string,
   anisotropy: number,
+  layerCount = LAYER_COUNT,
+  maxLayerSize = LAYER_SIZE,
 ): Promise<THREE.DataArrayTexture | null> {
   const buffer = await fetchValidatedAsset(url, { retries: 2 })
   if (!enabled) return null
@@ -394,18 +402,18 @@ async function loadStripAsArrayTexture(
     if (!enabled) return null
     await new Promise<void>(resolve => setTimeout(resolve, 0))
     if (!enabled) return null
-    const levels = LAYER_SIZE > 256 ? [512, 256, 128] : [256, 128]
+    const levels = maxLayerSize > 256 ? [512, 256, 128] : maxLayerSize > 128 ? [256, 128] : [128, 64]
     const allocated = allocateWithDowngradeSync(
       levels,
       (layerSize) => {
         const w = layerSize
-        const h = layerSize * LAYER_COUNT
+        const h = layerSize * layerCount
         let rgba: Uint8Array<ArrayBuffer>
         if (typeof OffscreenCanvas !== 'undefined') {
           const canvas = new OffscreenCanvas(w, h)
           try {
             const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-            drawLayers(ctx, bitmap, layerSize)
+            drawLayers(ctx, bitmap, layerSize, layerCount)
             const img = ctx.getImageData(0, 0, w, h)
             // Reuse ImageData's backing buffer directly instead of allocating a second ArrayBuffer copy.
             rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
@@ -419,7 +427,7 @@ async function loadStripAsArrayTexture(
           canvas.height = h
           try {
             const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-            drawLayers(ctx, bitmap, layerSize)
+            drawLayers(ctx, bitmap, layerSize, layerCount)
             const img = ctx.getImageData(0, 0, w, h)
             rgba = new Uint8Array(img.data.buffer as ArrayBuffer, img.data.byteOffset, img.data.byteLength)
           } finally {
@@ -430,7 +438,7 @@ async function loadStripAsArrayTexture(
         return { rgba, layerSize }
       },
       {
-        estimateBytes: (layerSize) => layerSize * layerSize * LAYER_COUNT * 4,
+        estimateBytes: (layerSize) => layerSize * layerSize * layerCount * 4,
         onDowngrade({ failedLevel, nextLevel, diagnostics, error }) {
           console.warn('[city-upgrade] facade texture allocation failed, downgrading', {
             url,
@@ -457,7 +465,7 @@ async function loadStripAsArrayTexture(
       },
     )
     const { rgba, layerSize } = allocated.value
-    const tex = new THREE.DataArrayTexture(rgba, layerSize, layerSize, LAYER_COUNT)
+    const tex = new THREE.DataArrayTexture(rgba, layerSize, layerSize, layerCount)
     tex.format = THREE.RGBAFormat
     tex.type = THREE.UnsignedByteType
     tex.colorSpace = THREE.NoColorSpace
@@ -471,7 +479,7 @@ async function loadStripAsArrayTexture(
     return tex
   } catch (error) {
     if (isAllocationError(error)) {
-      const diagnostics = readMemoryDiagnostics(128 * 128 * LAYER_COUNT * 4)
+      const diagnostics = readMemoryDiagnostics(128 * 128 * layerCount * 4)
       console.warn('[city-upgrade] facade texture skipped after all memory downgrades failed', {
         url,
         ...diagnostics,
@@ -503,6 +511,23 @@ export function loadCityUpgradeTextures(renderer: THREE.WebGLRenderer): Promise<
     cityUpgradeUniforms.uFacadeNormH.value = normh
     cityUpgradeUniforms.uFacadeProps.value = props
     cityUpgradeUniforms.uFacadeReady.value = true
+    // Load high-density 8-layer architectural wall micro-PBR strips (0 ms main-thread synthesis stall!)
+    try {
+      const [mAlb, mNrm] = await Promise.all([
+        loadStripAsArrayTexture(`${BASE_URL}/wall-micro-alb.webp`, aniso, MICRO_LAYER_COUNT, MICRO_LAYER_SIZE),
+        loadStripAsArrayTexture(`${BASE_URL}/wall-micro-nrm.png`, aniso, MICRO_LAYER_COUNT, MICRO_LAYER_SIZE),
+      ])
+      if (mAlb && mNrm && enabled) {
+        cityUpgradeUniforms.uWallMicroAlb.value = mAlb
+        cityUpgradeUniforms.uWallMicroNrm.value = mNrm
+        cityUpgradeUniforms.uWallMicroReady.value = true
+      } else {
+        mAlb?.dispose()
+        mNrm?.dispose()
+      }
+    } catch (microErr) {
+      console.warn('Wall micro-PBR library unavailable', microErr)
+    }
     return true
   })().catch(err => {
     texPromise = null

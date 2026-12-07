@@ -15,6 +15,8 @@ import {
   stepSmoothedValue,
   type CityWeather,
 } from './city-flow-profile.ts'
+import {simRandom} from '../sim/random.ts'
+import {simNowMs} from '../sim/clock.ts'
 export type Node = {id:number,x:number,y:number,z:number}
 type Crossing={osm:[string,number],bars:number,points:[number,number][],width:number}
 export type Lane = {id:number,from:number,to:number,offset:number,width?:number,kind:'motor'|'bus'|'nonmotor',speedKmh:number,cls?:string,street?:string,npcWalks?:number[][],pedProfiles?:Profile[],pedCrossings?:Crossing[],heights?:number[],floor?:string,layerUnsure?:1,gradeSeparated?:string,oneway?:boolean}
@@ -467,7 +469,7 @@ export function stopActor(actor:Actor,durationSec=4,traffic?:Traffic):boolean{
   const owner=traffic??actorOwners.get(actor)
   if(owner)return owner.stopActor(actor,durationSec)
   if(!actor||!Number.isFinite(durationSec)||durationSec<0)return false
-  actor.holdUntil=Math.max(actor.holdUntil??0,performance.now()+durationSec*1000)
+  actor.holdUntil=Math.max(actor.holdUntil??0,simNowMs()+durationSec*1000)
   actor.speed=0
   return true
 }
@@ -2046,7 +2048,7 @@ export class Traffic {
   }
   private rules:{classes:string[],carMin:number,carMax:number,personMin:number,personMax:number}
   private actorLimit:number
-  constructor(graph:Graph,random=Math.random,actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
+  constructor(graph:Graph,random=simRandom.stream('traffic'),actorLimit=MAX_ACTORS,rules={classes:['trunk','primary','secondary'],carMin:1,carMax:2,personMin:3,personMax:6},surfaceAt?:SurfaceLookup,flowOptions?:CityFlowOptions){
     this.rules=rules
     this.actorLimit=actorLimit
     this.random=random
@@ -4046,7 +4048,7 @@ export class Traffic {
         }
         return
       }
-      if((actor.holdUntil&&actor.holdUntil>performance.now())||(actor.stoppedUntil!==undefined&&actor.stoppedUntil>this.time)){
+      if((actor.holdUntil&&actor.holdUntil>simNowMs())||(actor.stoppedUntil!==undefined&&actor.stoppedUntil>this.time)){
         actor.speed=0
         if(actor.dutyState==='pulled_over'||actor.dutyState==='halted')actor.lookAtOfficer=true
         return

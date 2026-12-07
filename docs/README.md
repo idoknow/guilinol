@@ -23,14 +23,17 @@
 | [chunk-format.md](chunk-format.md) | 世界分块二进制格式 | 现行 |
 | [game-loop.md](game-loop.md) | 固定步长调度器：注册、顺序、读写边界与计时 | 现行 |
 | [play-modules.md](play-modules.md) | 副玩法统一接口：进入、退出、每帧更新、释放资源与泄漏检查 | 现行 |
+| [replay.md](replay.md) | 带种子随机数、输入录制与 `?replay=` 确定性回放 | 现行 |
 | [entry.md](entry.md) | 进场加载阶段、失败文案分档与重试 | 现行 |
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
+| [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
 | [perf-budget.md](perf-budget.md) | 目标设备档位、帧预算表、分系统计时字段定义 | 现行 |
 | [perf-gate.md](perf-gate.md) | 基准路线、判定阈值与 PR 性能报告读法 | 现行 |
+| [testing.md](testing.md) | 测试分层：单测、浏览器回归、截图、性能，改什么跑什么 | 现行 |
 | [perf-audit.md](perf-audit.md) | 城区渲染体检 | 记录 |
 | [perf-g5.md](perf-g5.md) | G5 默认街头车流复测 | 记录 |
 
@@ -75,10 +78,12 @@
 | [character-creator.md](character-creator.md) | 角色创建（捏人） | 现行 |
 | [combat.md](combat.md) | 徒步拳击与救援 | 现行 |
 | [fishing.md](fishing.md) | 钓鱼 | 现行 |
+| [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |
+| [qixing-park.md](qixing-park.md) | 七星公园游览取景与休闲挂钩 | 现行 |
 | [update-cards.md](update-cards.md) | 玩家更新介绍卡 | 现行 |
 
 ## 账号与服务端接口

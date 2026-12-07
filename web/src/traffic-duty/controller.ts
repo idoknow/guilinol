@@ -88,6 +88,7 @@ import {
 } from './types.ts'
 import type {TrafficDutyUiHandle, TrafficDutyUiOptions} from './ui.ts'
 import {playBrakeScreechSound, playCarHornSound, playFlagWaveSound, playWhistleSound} from './whistle.ts'
+import {simRandom} from '../sim/random.ts'
 
 const BUBBLE_DURATION_SEC = 2.6
 const BOUNDS_TOAST_COOLDOWN_SEC = 2.5
@@ -240,7 +241,7 @@ export function createTrafficDutyController(
   const signalRangeM = Math.max(8.0, host.signalRangeM ?? DEFAULT_SIGNAL_RANGE_M)
   const stopDurationSec = Math.max(1.5, host.stopDurationSec ?? DEFAULT_STOP_DURATION_SEC)
   const fineTable: DutyFineTable = resolveDutyFineTable(host.fineTable)
-  const rng = host.random ?? Math.random
+  const rng = host.random ?? simRandom.stream('missions')
   const leaderboard = options?.leaderboard ?? createLocalLeaderboardProvider()
   let cachedLeaderboard = leaderboard.load()
 
@@ -252,7 +253,7 @@ export function createTrafficDutyController(
   let settledEarningsYuan = 0
   let stackedCitationCount = 0
   let stackedFineYuan = 0
-  const nextShiftNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const nextShiftNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` // rng:id
   let shiftUid = ++globalShiftUid
   let shiftNonce = nextShiftNonce()
   let shiftSettled = false

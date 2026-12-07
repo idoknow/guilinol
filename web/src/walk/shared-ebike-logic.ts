@@ -13,6 +13,9 @@
 
 import type {EbikeHeadlightMode} from './config'
 import {EBIKE_SHARED_MAX_KMH, type EbikeVehicleType} from './tuning'
+import {simRandom} from '../sim/random'
+
+const slipRandom = simRandom.stream('missions')
 
 export const SHARED_EBIKE_MAX_KMH = EBIKE_SHARED_MAX_KMH
 export const SHARED_EBIKE_SLIP_PROBABILITY = 0.01
@@ -324,7 +327,7 @@ export function createSharedTurnSlipDetector(options?: SharedTurnSlipDetectorOpt
       evaluated = true
       cooldownSec = cfg.cooldownSec
       rollCount++
-      const roll = (input.rng ?? customRng ?? Math.random)()
+      const roll = (input.rng ?? customRng ?? slipRandom)()
       lastRoll = roll
       const slipped = Number.isFinite(roll) && roll >= 0 && roll < cfg.slipProbability
       if (slipped) slipCount++

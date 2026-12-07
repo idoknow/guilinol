@@ -97,7 +97,7 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 1.2): AudioBuffer {
   // Slightly warm pink-ish noise instead of harsh digital white hiss
   let b0 = 0, b1 = 0, b2 = 0
   for (let i = 0; i < len; i++) {
-    const white = Math.random() * 2 - 1
+    const white = Math.random() * 2 - 1 // rng:audio
     b0 = 0.997 * b0 + white * 0.029
     b1 = 0.985 * b1 + white * 0.032
     b2 = 0.950 * b2 + white * 0.048
@@ -305,7 +305,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     src.connect(filter)
     filter.connect(gain)
     gain.connect(bus)
-    src.start(t0, Math.random() * 0.4, durationSec + 0.02)
+    src.start(t0, Math.random() * 0.4, durationSec + 0.02) // rng:audio
   }
 
   function strikeBicycleBell() {

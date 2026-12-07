@@ -66,6 +66,11 @@ def tunnel_sections(profiles):
     cuizhu = ((265411001, 815082649, 815082646), (815082648, 265411005, 815082645))
     opposite = {way_id: [profiles[other][1] for other in cuizhu[1-side] if other in profiles]
                 for side, carriageway in enumerate(cuizhu) for way_id in carriageway}
+    # IDOK-723: clamp Cuizhu underpass trunk bores (tunnel=yes has no pairedWidth and would fall back
+    # to trunk halfWidth=9 m inside 5.8-6.5 m spacings) and cap ceiling under Guilin Station bridge
+    # soffits; single source of truth in pipeline/fixes/cuizhu-underpass.json.
+    import cuizhu_underpass
+    cuizhu_caps, cuizhu_ceiling_caps = cuizhu_underpass.load_rules()
     for way, line, heights in profiles.values():
         covered = way['tags'].get('tunnel') == 'yes'
         if way['tags']['highway'] in ('footway','pedestrian'):
@@ -84,9 +89,16 @@ def tunnel_sections(profiles):
                 segment = LineString(coords[i:i+2])
                 if segment.distance(Point(-2395, 1935)) < 160:
                     width = min(width, min(segment.distance(other) for other in opposite[way['id']])/2)
+            if (way['id'], chord) in cuizhu_caps:
+                width = min(width, cuizhu_caps[way['id'], chord])
+            ceiling_cap = None
+            if covered and way['id'] in cuizhu_ceiling_caps:
+                x0, x1, cap_y = cuizhu_ceiling_caps[way['id']]
+                ceiling_cap = cuizhu_underpass.compute_ceiling_cap(portals, float(end - start), x0, x1, cap_y)
             bores.append(dict(way=way['id'], nodes=way['nodes'][i:i+2], portals=portals,
                               length=end-start, halfWidth=width, clearance=4.5,
                               approach=0, openCut=not covered, openEnds=[0,0] if covered else [end-start,0], mouths=mouths,
+                              **({'ceilingCap': ceiling_cap} if ceiling_cap is not None else {}),
                               **({'fittedCarriageway': True} if chord in way.get('pavedChords', ()) else {}),
                               pairedWidth=way.get('stationWidth'),
                               stations=np.column_stack((distances-start, levels)).tolist()))

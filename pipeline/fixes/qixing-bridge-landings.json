@@ -1,0 +1,79 @@
+{
+  "fix": "qixing-bridge-landings",
+  "class": "B",
+  "step": "qixing_bridge_landings",
+  "summary": "七星公园谷地水塘双小桥与花桥东步道桥精准落回两岸步行面，跨中保留平缓可通行微拱并清除过期高桥台碎片。",
+  "crs": "lonlat",
+  "params": {
+    "width": 3.0,
+    "archLift": 0.55,
+    "waterClear": 0.85
+  },
+  "places": [
+    {
+      "id": "qixing-pond-bridge-north",
+      "issue": "IDOK-398",
+      "note": "七星公园谷地水塘北侧步行桥（way/839252967）：原桥面悬空在 159.27 m，两端高出湖心岛与北岸步行面 3.4 m，落至两岸 155.86 m 并作微拱跨过 155.5 m 池面。",
+      "osm": "way/839252967",
+      "tiles": [
+        "107_41"
+      ],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [110.3064357, 25.2743408],
+          [110.3063858, 25.2743785]
+        ]
+      },
+      "params": {
+        "endHeights": [155.86, 155.86],
+        "archLift": 0.56,
+        "waterClear": 0.90
+      }
+    },
+    {
+      "id": "qixing-pond-bridge-south",
+      "issue": "IDOK-398",
+      "note": "七星公园谷地水塘南侧步行桥（way/839252969）：原桥面悬空在 158.83 m，两端高出两岸 3.1 m，落至两岸 155.74 / 155.85 m 并作微拱跨过 155.3 m 池面。",
+      "osm": "way/839252969",
+      "tiles": [
+        "107_41"
+      ],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [110.3065542, 25.2740642],
+          [110.306581, 25.2740948],
+          [110.3065706, 25.274106],
+          [110.3066058, 25.2741473]
+        ]
+      },
+      "params": {
+        "endHeights": [155.74, 155.85],
+        "archLift": 0.58,
+        "waterClear": 0.95
+      }
+    },
+    {
+      "id": "qixing-huaqiao-east-bridge",
+      "issue": "IDOK-398",
+      "note": "花桥东口通往华夏之光广场的步道桥（way/1492984031）：原桥面整体偏高 0.45 m 形成生硬台阶，两端平顺落接步道 155.50 / 155.42 m。",
+      "osm": "way/1492984031",
+      "tiles": [
+        "107_40"
+      ],
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [110.3051199, 25.2767026],
+          [110.3051423, 25.276624]
+        ]
+      },
+      "params": {
+        "endHeights": [155.50, 155.42],
+        "archLift": 0.16,
+        "waterClear": 0.0
+      }
+    }
+  ]
+}
