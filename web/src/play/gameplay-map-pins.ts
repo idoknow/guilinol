@@ -582,8 +582,8 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       name: '桂林市人民医院',
       shortName: '人民医院',
       sub: '门诊大厅 · 步入室内',
-      x: round(hospDoor.world.x),
-      z: round(hospDoor.world.z),
+      x: hospDoor.world.x,
+      z: hospDoor.world.z,
     }),
   )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
