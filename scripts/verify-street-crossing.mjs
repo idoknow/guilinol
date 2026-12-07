@@ -3,10 +3,10 @@
 //
 //   node scripts/verify-street-crossing.mjs [--route 56_57|t2|all]
 //
-// Needs a built ./dist (vite build) whose public/world holds the world pack to test (the official pack: the routes
-// below are outside the dev world). Prints one JSON line per route; exits 1 if any route sinks or floats more than
-// 0.25 m below/above the drawn street, is airborne or finds no drawn surface on more than 5% of its samples, or stops
-// short of its last waypoint.
+// Put the world pack to test in public/world first (the official pack: the routes below are outside the dev world),
+// then build ./dist (vite build copies public/world into it). Prints one JSON line per route; exits 1 if any route sinks or floats more than
+// 0.25 m below/above the drawn street, is airborne or finds no drawn surface on more than 5% of its samples, needs a
+// rescue reset, or misses any waypoint (3 m).
 import {chromium} from 'playwright'
 import {preview} from 'vite'
 
@@ -35,6 +35,10 @@ const arg = (name, fallback) => {
   return i < 0 ? fallback : process.argv[i + 1]
 }
 const pick = arg('--route', 'all')
+if (pick !== 'all' && !(pick in ROUTES)) {
+  console.error(`unknown --route ${pick}; use ${Object.keys(ROUTES).join(' | ')} | all`)
+  process.exit(2)
+}
 const TOL = 0.25
 
 const server = await preview({root: 'web', configFile: 'web/vite.config.ts', preview: {host: '127.0.0.1', port: 0}})
@@ -174,20 +178,27 @@ try {
           unmeasured = 0,
           stuck = 0,
           travelled = 0,
-          resets = 0
+          resets = 0,
+          missed = null
+        const resetsAtStart = walk.probe().resets ?? 0
+        const ARRIVE = 3
         let last = walk.position.clone()
         for (const [tx, tz] of points.slice(1)) {
+          let arrived = false
           for (let frame = 0; frame < 60 * 240; frame++) {
             const pos = walk.position
             const dx = tx - pos.x,
               dz = tz - pos.z
-            if (Math.hypot(dx, dz) < 3) break
+            if (Math.hypot(dx, dz) < ARRIVE) {
+              arrived = true
+              break
+            }
             walk.drive(dx, dz, true)
             walk.tick(1 / 60)
             // let streaming install the tiles ahead (only the spawn's neighbourhood is loaded by walkTo)
             if (frame % 60 === 59) await new Promise(r => setTimeout(r, 0))
             const p = walk.probe()
-            resets = p.resets ?? resets
+            resets = (p.resets ?? resetsAtStart) - resetsAtStart
             if (frame % 6) continue
             const step = walk.position.distanceTo(last)
             travelled += step
@@ -215,7 +226,10 @@ try {
               floatAt = [Math.round(p.x), Math.round(p.z), +p.foot.toFixed(2), +drawn.toFixed(2), p.surfaceKind]
             }
           }
-          if (stuck > 100) break
+          if (!arrived) {
+            missed = [tx, tz]
+            break
+          }
         }
         walk.drive(0, 0)
         const end = walk.position
@@ -234,7 +248,8 @@ try {
           hits: walk.probe().contactSources?.slice(0, 3),
           resets,
           stuck: stuck > 100,
-          reached: Math.hypot(end.x - lx, end.z - lz) < 6,
+          missed,
+          reached: !missed && Math.hypot(end.x - lx, end.z - lz) < ARRIVE + 0.5,
           TOL,
         }
       },
@@ -245,6 +260,7 @@ try {
     const ok =
       !result.error &&
       result.reached &&
+      !result.resets &&
       covered &&
       -result.worstSink <= TOL &&
       result.worstFloat <= TOL &&

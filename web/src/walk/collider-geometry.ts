@@ -204,15 +204,18 @@ export function* weldedSurface(raw:Float32Array, corners:number[]|null, data:Det
 }
 /**
  * Lowest drawn street face (m) over each 4 m cell of a tile's 64×64 walk height field (first 64×64 values), then for
- * each of the 65 vertices along the west, east, north and south edges the lowest street vertex lying on that edge within
- * 4 m (4×65 values); Infinity where none. From the street triangle soups (9 floats per face, tile-local); faces are
- * binned by their plan bounding box. Street geometry is clipped at tile borders, so the neighbouring tile finds the same
- * vertices on the shared edge and both height fields cap that edge alike.
+ * each of the 65 vertices along the west, east, north and south edges the lowest street face side lying on that edge
+ * within 4 m (4×65 values); Infinity where none. From the street triangle soups (9 floats per face, tile-local); faces
+ * are binned by their plan bounding box. Street geometry is clipped at tile borders, so the neighbouring tile finds the
+ * same face sides on the shared edge and both height fields cap that edge alike; a street ending short of the edge
+ * has none.
  */
 export function streetFloorCells(...soups:Float32Array[]){
-  const floor=new Float32Array(64*64+4*65).fill(Infinity),EDGE=64*64,ON=.05
-  const edgeAt=(side:number,along:number,y:number)=>{
-    for(let k=Math.max(0,Math.ceil(along/4-1));k<=Math.min(64,Math.floor(along/4+1));k++){
+  const floor=new Float32Array(64*64+4*65).fill(Infinity),EDGE=64*64,ON=.01
+  // a face side lying on a tile edge caps every edge vertex within 4 m of the segment (the height between two vertices
+  // follows the 4 m field, so a vertex 4 m off the segment still holds the field under it)
+  const edgeSpan=(side:number,from:number,to:number,y:number)=>{
+    for(let k=Math.max(0,Math.ceil(Math.min(from,to)/4-1));k<=Math.min(64,Math.floor(Math.max(from,to)/4+1));k++){
       const at=EDGE+side*65+k
       if(y<floor[at])floor[at]=y
     }
@@ -224,11 +227,11 @@ export function streetFloorCells(...soups:Float32Array[]){
     if(!Number.isFinite(y))continue
     for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){const at=z*64+x;if(y<floor[at])floor[at]=y}
     for(let k=0;k<9;k+=3){
-      const vx=tris[i+k],vy=tris[i+k+1],vz=tris[i+k+2]
-      if(vx<=ON)edgeAt(0,vz,vy)
-      else if(vx>=256-ON)edgeAt(1,vz,vy)
-      if(vz<=ON)edgeAt(2,vx,vy)
-      else if(vz>=256-ON)edgeAt(3,vx,vy)
+      const j=(k+3)%9,ax=tris[i+k],az=tris[i+k+2],bx=tris[i+j],bz=tris[i+j+2],sy=Math.min(tris[i+k+1],tris[i+j+1])
+      if(ax<=ON&&bx<=ON)edgeSpan(0,az,bz,sy)
+      else if(ax>=256-ON&&bx>=256-ON)edgeSpan(1,az,bz,sy)
+      if(az<=ON&&bz<=ON)edgeSpan(2,ax,bx,sy)
+      else if(az>=256-ON&&bz>=256-ON)edgeSpan(3,ax,bx,sy)
     }
   }
   return floor

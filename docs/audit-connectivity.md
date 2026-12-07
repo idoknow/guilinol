@@ -60,13 +60,13 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 F 类对应的客户端规则，改这几处时重跑 F 类（`--tiles` 抽块即可）：
 
 - `filterBridgeOverRoad`：只删**整个落在某块桥面三角形上方**（平面距离 ≤ 胶囊半径 + 0.06 m）、且比桥面高 0.08–0.2 m 的路面三角形（`BRIDGE_DUPLICATE_ROAD`），它们只是桥面上的一道小坎。以前按包围盒比较、删掉桥面上方 0.08–2.5 m 的路面，长三角形的包围盒碰到低处桥面就整片没了碰撞（55_57/56_57 约 1 km 掉 1.27 m）。画在桥面上方更高处的路面就是玩家看到的表面，保留碰撞。
-- `walkGroundHeights`（`physics.ts` `fineField` 调用）：高度场仍取 max(可见地面, terrain 或水位)，但旁边 4 个 4 m 格里有路面/人行道时，terrain 项不高于其中最低路面 − 0.05 m（`GROUND_UNDER_STREET`），也不低于可见地面；铁路切口和水位不变；块边缘顶点与相邻块共用，只按正好落在这条边上的路面顶点压低（路面在块边裁开，两块看到同一批顶点，两边高度场不会错开）。
+- `walkGroundHeights`（`physics.ts` `fineField` 调用）：高度场仍取 max(可见地面, terrain 或水位)，但旁边 4 个 4 m 格里有路面/人行道时，terrain 项不高于其中最低路面 − 0.05 m（`GROUND_UNDER_STREET`），也不低于可见地面；铁路切口和水位不变；块边缘顶点与相邻块共用，只按正好落在这条边上的路面三角形边压低（路面在块边裁开，两块看到同一批边，两边高度场不会错开；没伸到块边的路不压）。
 - `supportAt`：射线范围内的车行道也参加“取最高”比较，人行道焊接斜裙（路面下方 0.26–0.4 m）和埋在路面下方的桥面不再胜出；射线里什么都没有时，原来的兜底（全高度最高的人行道/路面/地面）比落点高出 1.2 m 以上（`OVERPASS_ABOVE`，头顶的立交）时改取射线里的地面，上岸台阶等较小的高差照旧。
 - 高度场的 terrain 项同样不高于旁边最低的桥面（低处旱地桥面）。
 
 审计里与此相关的归因：`deck-skirt-above-drawn` / `road-skirt-above-drawn` / `sidewalk-skirt-above-drawn`——行走射线打到的是焊接斜裙（`weldedSurface` 从桥面或路面边缘斜向地面的坡道，不画出来），盖在更低的引道或相邻桥面上，属于 E/B 类没贴合，桥头和路面贴合后消失；`deck-drawn-under-ground` / `street-drawn-under-ground`——画出来的地面比这一层还高（地面盖住桥面或穿出路面），碰撞随看得见的地面，属于渲染问题。上方 0.25 m 到一人高（1.7 m，`AUDIT_FHEADROOM`）之间还有别的画出来的路面/桥面的层不计入 F 类。
 
-真实客户端穿越：`node scripts/verify-street-crossing.mjs [--route 56_57|t2|all]`，要求 `dist/` 已构建、`public/world` 是正式包（这两段路不在开发世界里）。沿路线步行，每 0.1 s 比较脚底和下方画出来的最高水平面，下沉或悬空超过 0.25 m、腾空或找不到画出来的表面的采样超过 5%、卡住或没走到终点就退出码 1。
+真实客户端穿越：`node scripts/verify-street-crossing.mjs [--route 56_57|t2|all]`，先把正式包放进 `public/world`（这两段路不在开发世界里），再 `vite build`（构建时把 `public/world` 拷进 `dist/`，顺序反了测的是旧包）。沿路线步行，每 0.1 s 比较脚底和下方画出来的最高水平面，下沉或悬空超过 0.25 m、腾空或找不到画出来的表面的采样超过 5%、触发复位、卡住或任一路点没走到（3 m 内）就退出码 1。
 
 ## 约束
 

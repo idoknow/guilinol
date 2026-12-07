@@ -125,3 +125,25 @@ test('tile-edge vertices are capped only by street vertices on the shared edge, 
   assert.ok(Math.abs(c[64 * 65 + 26] - 11) < 1e-4)
   assert.ok(Math.abs(c[63 * 65 + 26] - 10) < 1e-4)
 })
+
+test('a road meeting the edge over 24 m caps every edge vertex along it, not only those by its corners', () => {
+  const dry = new Int16Array(65 * 65).fill(-32768)
+  const terrain = new Int16Array(65 * 65).fill(110)
+  const h = walkGroundHeights(
+    () => 10,
+    dry,
+    terrain,
+    null,
+    streetFloorCells(new Float32Array(quad(248, 96, 256, 120, 10.1))),
+  )
+  assert.ok(Math.abs(h[64 * 65 + 27] - 10.05) < 1e-4)
+  // a road ending 3 cm short of the edge leaves it alone
+  const c = walkGroundHeights(
+    () => 10,
+    dry,
+    terrain,
+    null,
+    streetFloorCells(new Float32Array(quad(248, 96, 255.97, 120, 10.1))),
+  )
+  assert.ok(Math.abs(c[64 * 65 + 27] - 11) < 1e-4)
+})
