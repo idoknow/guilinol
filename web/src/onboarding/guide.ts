@@ -1,6 +1,8 @@
 import './guide.css'
 import {hits} from '../input/keymap'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
+import {creatorStage} from '../ui/creator-stage'
+import {currentAvatar} from '../walk/character'
 import type {HallXZ} from '../airport-hall/frame'
 import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
@@ -219,22 +221,19 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
 
 /** 卡面动画：从柜台递出来、盖印、收进背包（右上角菜单）。点一下可以提前收起。 */
 async function presentCard():Promise<void> {
-  const who = await Promise.race([readMe(),new Promise<Me>(r=>setTimeout(()=>r({}),600))])
   const root = document.createElement('div'); root.className = 'gp-claim'; root.setAttribute('role','dialog'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
-  const uid = typeof who.uid==='number'?String(who.uid):''
   root.innerHTML = `<div class="gp-card" aria-hidden="true">
       <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
       <div class="gp-body"><div class="gp-photo"><span></span></div><dl><dt>昵称</dt><dd class="gp-name"></dd><dt>签发</dt><dd>两江国际机场</dd></dl></div>
       <div class="gp-foot"><span>卡号</span><b class="gp-uid"></b><i class="gp-seal">桂</i></div>
     </div>
     <p class="gp-line"><b>柜员</b><span>欢迎来到桂林！这是你的 ${PASS_NAME}，朋友扫码就能看到你。</span></p>`
-  root.querySelector('.gp-name')!.textContent = who.nickname||'新市民'
-  root.querySelector('.gp-uid')!.textContent = uid||'——'
-  if(uid) {
-    const img = new Image(); img.alt = ''; img.src = `/api/citizen/${uid}/photo`
-    img.onload = ()=>root.querySelector('.gp-photo')!.replaceChildren(img)
-  }
+  root.querySelector('.gp-name')!.textContent = '新市民'
+  root.querySelector('.gp-uid')!.textContent = '——'
   document.body.append(root)
+  // 卡面是弹窗：把鼠标还给玩家（IDOK-1176），收进背包后点画面即可恢复锁定。
+  document.exitPointerLock?.()
+  void fillIdentity(root)
   const bag = document.querySelector('.hud-me')?.getBoundingClientRect()
   const card = root.querySelector<HTMLElement>('.gp-card')!
   const r = card.getBoundingClientRect()
@@ -250,4 +249,42 @@ async function presentCard():Promise<void> {
     setTimeout(()=>root.classList.add('stamped'),900)
     setTimeout(stow,3400)
   })
+}
+
+/** 昵称与卡号：读到即补上（登录昵称，未登录用默认称呼），不因接口慢而留白（IDOK-1176）。 */
+async function fillIdentity(root:HTMLElement) {
+  const who = await readMe()
+  if(!root.isConnected) return
+  root.querySelector('.gp-name')!.textContent = who.nickname?.trim()||'新市民'
+  const uid = typeof who.uid==='number'?String(who.uid):''
+  root.querySelector('.gp-uid')!.textContent = uid||'——'
+  await fillPhoto(root,uid)
+}
+
+/** 卡面头像：按当前角色外观用截图舞台实时渲染（与背包装饰同一来源），失败回落已上传的卡面照片。 */
+async function fillPhoto(root:HTMLElement,uid:string) {
+  const slot = root.querySelector('.gp-photo')!
+  const avatar = currentAvatar()
+    ?? await fetch('/api/me/avatar',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{avatar?:unknown}>:null).then(j=>j?.avatar).catch(()=>null)
+  if(avatar&&root.isConnected) {
+    const host = document.createElement('div')
+    host.style.cssText='position:fixed;left:-500px;top:0;width:192px;height:192px;pointer-events:none'
+    document.body.append(host)
+    let stage:ReturnType<typeof creatorStage>|undefined
+    try {
+      stage = creatorStage(host,true,true)
+      await stage.apply(avatar as Parameters<typeof stage.apply>[0]); stage.frameHead(true,0.955); stage.angle(0.35)
+      await new Promise(resolve=>setTimeout(resolve,900))
+      if(!root.isConnected) return
+      const square = document.createElement('canvas'); square.width = square.height = 192
+      square.getContext('2d')!.drawImage(host.querySelector('canvas')!,0,0,192,192)
+      const img = new Image(); img.alt = ''; img.src = square.toDataURL('image/webp',0.88)
+      slot.replaceChildren(img)
+      return
+    } catch {/* 回落上传照片 */} finally { stage?.dispose(); host.remove() }
+  }
+  if(uid&&root.isConnected) {
+    const img = new Image(); img.alt = ''; img.src = `/api/citizen/${uid}/photo`
+    img.onload = ()=>{if(root.isConnected) slot.replaceChildren(img)}
+  }
 }

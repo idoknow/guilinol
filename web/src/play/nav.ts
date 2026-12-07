@@ -20,7 +20,9 @@ export type NavSource = 'map'|'mission'
 export interface NavSetOptions {mode?:RouteMode; source?:NavSource; quiet?:boolean}
 
 const JADE = '#20d6c1', LAYER = 2
-const ARRIVE = 10, RECALC_MS = 3000, STEP = 3
+// IDOK-1176: 1.5 m samples (was 3 m) so the band follows crests and dips instead of chord-cutting them; the lift
+// clears the road crown at intersections. Heights also sample the band's two edges, not just the centre line.
+const ARRIVE = 10, RECALC_MS = 3000, STEP = 1.5
 // IDOK-619: off-route threshold by way of travel (a car is past the turn long before it is 25 m off); near a
 // manoeuvre the band is tighter still, so a missed turn re-plans before the next block.
 const OFF_ROUTE:Record<string,number> = {foot:18,bicycle:22,bike:25,car:30}
@@ -28,7 +30,7 @@ const NEAR_TURN = 30, NEAR_TURN_K = .7
 /** no road network: try again after this long, or once the player has moved this far, whichever comes first */
 const STRAIGHT_RETRY_MS = 6000, STRAIGHT_RETRY_M = 30
 const WIDTH = [2.6,2.2,1.7,1.2]  // ribbon width (m) by atlas road class 0 arterial … 3 path
-const LIFT = .32
+const LIFT = .4
 
 function chevronTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 128
@@ -87,7 +89,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
   function scene() {
     if(objects) return objects
     const material = new THREE.MeshBasicMaterial({map:chevronTexture(),transparent:true,opacity:.85,depthWrite:false,fog:false,toneMapped:false,
-      side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4})
+      side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-8})
     const ribbon = new THREE.Mesh(new THREE.BufferGeometry(),material)
     ribbon.name = 'nav-route'; ribbon.layers.set(LAYER); ribbon.renderOrder = 8; ribbon.frustumCulled = false; ribbon.visible = false
     const arrow = new THREE.Sprite(new THREE.SpriteMaterial({map:arrowTexture(),sizeAttenuation:false,depthTest:false,fog:false,transparent:true,toneMapped:false}))
@@ -104,9 +106,9 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     objects = null; count = 0
   }
 
-  // samples along the route every ≤ STEP metres
+  // samples along the route every ≤ STEP metres; snx/snz hold each sample's miter edge offset for edge height sampling
   let sx = new Float32Array(0), sz = new Float32Array(0), sd = new Float32Array(0), sy = new Float32Array(0)
-  let sok = new Uint8Array(0), sdeck = new Uint8Array(0), shalf = new Float32Array(0), count = 0, resolvedTo = 0
+  let sok = new Uint8Array(0), sdeck = new Uint8Array(0), shalf = new Float32Array(0), snx = new Float32Array(0), snz = new Float32Array(0), count = 0, resolvedTo = 0
 
   // --- HUD card
   const card = document.createElement('div'); card.className = 'nav-card'; card.hidden = true; card.setAttribute('role','status')
@@ -203,6 +205,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     count = xs.length
     sx = Float32Array.from(xs); sz = Float32Array.from(zs); sd = Float32Array.from(ds); sdeck = Uint8Array.from(deck)
     sy = new Float32Array(count); sok = new Uint8Array(count); shalf = new Float32Array(count)
+    snx = new Float32Array(count); snz = new Float32Array(count)
     const scale = r.mode==='car'?1.35:1
     for(let i=0;i<count;i++) shalf[i] = WIDTH[Math.min(3,Math.max(0,cls[i]))]*scale/2
     const position = new Float32Array(count*6), uv = new Float32Array(count*4), index = new Uint32Array(Math.max(0,count-1)*6)
@@ -214,6 +217,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
       let miter = 1
       if(i>0&&i<count-1){const ix = sx[i]-sx[a], iz = sz[i]-sz[a], il = Math.hypot(ix,iz)||1; miter = Math.min(1.8,1/Math.max(.55,(ix*tx+iz*tz)/il))}
       const nx = -tz*shalf[i]*miter, nz = tx*shalf[i]*miter
+      snx[i] = nx; snz[i] = nz
       position[i*6] = sx[i]+nx; position[i*6+2] = sz[i]+nz; position[i*6+3] = sx[i]-nx; position[i*6+5] = sz[i]-nz
       uv[i*4] = 0; uv[i*4+1] = sd[i]/period; uv[i*4+2] = 1; uv[i*4+3] = sd[i]/period
       if(i<count-1){const o = i*6, v = i*2; index[o] = v; index[o+1] = v+1; index[o+2] = v+2; index[o+3] = v+1; index[o+4] = v+3; index[o+5] = v+2}
@@ -249,7 +253,11 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     let changed = false
     for(let i=0;i<count;i++){
       if(sok[i]||sdeck[i]) continue
-      const y = groundY(sx[i],sz[i]); if(Number.isFinite(y)){sy[i] = y; sok[i] = 1; changed = true}
+      const y = groundY(sx[i],sz[i]); if(!Number.isFinite(y)) continue
+      // IDOK-1176: take the highest of centre and both band edges, so a crowned or sloped road never pokes through
+      const yl = groundY(sx[i]+snx[i],sz[i]+snz[i]), yr = groundY(sx[i]-snx[i],sz[i]-snz[i])
+      sy[i] = Math.max(y,Number.isFinite(yl)?yl:y,Number.isFinite(yr)?yr:y)
+      sok[i] = 1; changed = true
     }
     // decks: linear between the last terrain sample before and the first after
     for(let i=0;i<count;i++){

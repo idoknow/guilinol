@@ -45,6 +45,16 @@ test('a fast step never tunnels through the partition or a carousel', () => {
   assert.ok(belt.z > -9.5, `carousel at ${belt.z}`)
 })
 
+test('queue rails are solid from the side, and the lane opens at the east end (IDOK-1176)', () => {
+  // Walking south into the north rail from outside the lane stops before it.
+  const intoRail = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, -13.3, -17.5, 0, 3)
+  assert.ok(intoRail.z < -15.9 - PLAYER.radius + .01 && intoRail.hit, `rail not solid: ${intoRail.z}`)
+  // The stand point sits inside the lane, reachable west through the opening.
+  const inLane = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, -11.6, -13.15, -2.5, 0)
+  assert.ok(Math.abs(inLane.x - SERVICE_COUNTER.stand.x) < .05 && Math.abs(inLane.z - SERVICE_COUNTER.stand.z) < .05,
+    `lane opening blocked: ${inLane.x},${inLane.z}`)
+})
+
 test('door trigger: walking into the glass enters, walking along the facade does not', () => {
   const d = HALL_DOORS[2]
   const at = { x: d.world.x + d.out.x * .9, z: d.world.z + d.out.z * .9 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createIndoorLook } from './indoor-touch.ts'
+import { isModalOrOverlayOpen } from '../walk/input-guard.ts'
 
 function ev(over) {
   const e = { button: 0, pointerId: 1, pointerType: 'touch', clientX: 0, clientY: 0, target: { tagName: 'CANVAS' }, stopped: false, ...over }
@@ -89,4 +90,10 @@ test('desktop: a click on the scene locks the cursor, and locked moves turn the 
   } finally {
     globalThis.document = prev
   }
+})
+
+test('IDOK-1176: the Guilin Pass card is a dialog, so ui/walk hands the cursor back while it is up', () => {
+  const fake = present => ({ body: { dataset: {}, hasAttribute: () => false }, querySelector: sel => (present && sel.includes('.gp-claim') ? {} : null) })
+  assert.equal(isModalOrOverlayOpen(fake(true)), true, 'open card releases the lock')
+  assert.equal(isModalOrOverlayOpen(fake(false)), false, 'no card, no block')
 })
