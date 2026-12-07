@@ -98,17 +98,17 @@ export function fullLoader(stages:Stage[]):FullLoader {
     netBox.innerHTML='<div><dt>网速</dt><dd class="ld-net-speed">0 B/s</dd></div><div><dt>已下 / 总计</dt><dd class="ld-net-size">0 B</dd></div><div><dt>已载入</dt><dd class="ld-net-count">0 项 · 0.0s</dd></div>'
     detail.after(netBox)
   }
-  const netSpeed=netBox.querySelector<HTMLElement>('.ld-net-speed')!
-  const netSize=netBox.querySelector<HTMLElement>('.ld-net-size')!
-  const netCount=netBox.querySelector<HTMLElement>('.ld-net-count')!
+  const netSpeed=netBox.querySelector<HTMLElement>('.ld-net-speed')
+  const netSize=netBox.querySelector<HTMLElement>('.ld-net-size')
+  const netCount=netBox.querySelector<HTMLElement>('.ld-net-count')
   const skip=new URLSearchParams(location.search).get('loading')==='skip'
   const totalWeight=stages.reduce((sum,item)=>sum+item.weight,0)
   let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, terminal=false, last=-1, maxFraction=0, lastId=stages[0]?.id??'' // rng:ui
   const stopNetTracker=startLoadingNetTracker(snap=>{
     if(closed)return
-    netSpeed.textContent=snap.allCached?'本地缓存':formatSpeed(snap.bytesPerSec)
-    netSize.textContent=formatProgressBytes(snap.totalBytes,snap.expectedBytes)
-    netCount.textContent=`${snap.resourceCount} 项 · ${(snap.elapsedMs/1000).toFixed(1)}s`
+    if(netSpeed)netSpeed.textContent=snap.allCached?'本地缓存':formatSpeed(snap.bytesPerSec)
+    if(netSize)netSize.textContent=formatProgressBytes(snap.totalBytes,snap.expectedBytes)
+    if(netCount)netCount.textContent=`${snap.resourceCount} 项 · ${(snap.elapsedMs/1000).toFixed(1)}s`
   })
   tip.textContent=loadingTips[index]
   // No blank frame before the card (IDOK-495). From the title screen the paper dissolves in over it; on a deep link

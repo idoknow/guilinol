@@ -216,7 +216,7 @@ function build(){
     <p class="acc-guest">还没有账号？ <button type="button" class="acc-join">注册一个</button>，一分钟就好</p>`
   const form=d.querySelector('form')!,fields=form.querySelector('.fields')!,nav=form.querySelector('nav')!,message=form.querySelector<HTMLElement>('.acc-msg')!,
     lead=form.querySelector('.acc-lead')!,quick=form.querySelector<HTMLElement>('.acc-quick')!,who=form.querySelector<HTMLElement>('.acc-who')!,submitButton=form.querySelector<HTMLButtonElement>('.acc-submit')!,
-    devLoginButton=form.querySelector<HTMLButtonElement>('.acc-dev-login')!,
+    devLoginButton=form.querySelector<HTMLButtonElement>('.acc-dev-login'),
     tabs=Array.from(d.querySelectorAll<HTMLButtonElement>('[role=tab]')),steps=Array.from(d.querySelectorAll('.acc-steps li'))
   let screen:Screen='login',email='',busy=false,verificationPassword='',cooldown=0,cooldownTimer=0
   const note=(text:string,kind:'info'|'ok'|'error'='info')=>{message.textContent=text;message.dataset.kind=kind}
@@ -370,7 +370,7 @@ function build(){
     if(next==='profile'&&user?.email_placeholder)link('绑定邮箱',()=>{bindPhase='send';render!('bindmail')})
     if(next==='login'||next==='register'||next==='profile')void socialButtons(next)
     if(next==='login'&&lastLogin()==='email')lastBadge(submitButton)
-    devLoginButton.hidden=!(next==='login'&&isDebugMode())
+    if(devLoginButton)devLoginButton.hidden=!(next==='login'&&isDebugMode())
     if(next==='social')link('取消',()=>{pendingSocial=null;render!(user?'profile':'login')})
     if(next==='login')link('忘记密码？',()=>render!('forgot'))
     else if(next==='profile')link('退出登录',()=>submit(async()=>{await api('auth/logout','POST');setUser(null);render!('login','已退出登录')}))
@@ -383,8 +383,8 @@ function build(){
       :quick.querySelector<HTMLButtonElement>('.acc-sso')?.focus({focusVisible:false} as FocusOptions))
   }
   for(const tab of tabs)tab.onclick=()=>{if(!busy&&tab.dataset.to!==screen)render!(tab.dataset.to as Screen)}
-  onDebugMode(enabled=>{devLoginButton.hidden=!(screen==='login'&&enabled)})
-  devLoginButton.onclick=()=>{
+  onDebugMode(enabled=>{if(devLoginButton)devLoginButton.hidden=!(screen==='login'&&enabled)})
+  if(devLoginButton)devLoginButton.onclick=()=>{
     if(busy||!isDebugMode())return
     const emailInput=form.elements.namedItem('email')
     if(!(emailInput instanceof HTMLInputElement))return
