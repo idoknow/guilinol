@@ -22,7 +22,7 @@ import {
   type RoofPaint,
 } from '../../kits/chinese.ts'
 import {
-  DARK, GOLD, MARBLE, VERMILION, WALL_ASHLAR, WARM, WHITE, crenelWall, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, signH, win, winRow,
+  DARK, GOLD, MARBLE, VERMILION, WALL_ASHLAR, WARM, WHITE, crenelWall, faceRoad, frontToRoad, glow, place, shade, sign, signBoard, signH, sinkUnder, win, winRow,
   type ParkBuild, type Place,
 } from '../../kits/legacy.ts'
 import { PROP_COLORS, flowerbed, kiosk, parasol, queueLanes } from '../../kits/props.ts'
@@ -90,25 +90,25 @@ function rigAt(b: ParkBuild, p: Place, name: string): THREE.Group {
 
 // ── 歡樂中國城三拱城门 ─────────────────────────────────────────────────────────────
 
-/** 三连券拱城门：外轮廓沿底边绕过 3 个拱洞（简单多边形，不用 holes）。 */
-function chinaGateGeo(): THREE.BufferGeometry {
+/** 三连券拱城门：外轮廓沿底边绕过 3 个拱洞（简单多边形，不用 holes）；baseY 向下延伸门墩防跨台地悬空，W 藏入敌台防共面闪烁。 */
+function chinaGateGeo(baseY = 0): THREE.BufferGeometry {
   const P = MLD_PARK
-  const W = P.chinaTowerHalf[1]
+  const W = P.chinaTowerHalf[0] + 0.15
   const [s0, s1] = P.chinaSideArch
   const sr = (s1 - s0) / 2
   const sc = (s0 + s1) / 2
   const sh = new THREE.Shape()
-  sh.moveTo(-W, 0)
+  sh.moveTo(-W, baseY)
   const arch = (cx: number, r: number, spring: number) => {
-    sh.lineTo(cx - r, 0)
+    sh.lineTo(cx - r, baseY)
     sh.lineTo(cx - r, spring)
     sh.absarc(cx, spring, r, Math.PI, 0, true)
-    sh.lineTo(cx + r, 0)
+    sh.lineTo(cx + r, baseY)
   }
   arch(-sc, sr, 2.4)
   arch(0, P.chinaArchHalf, 3.0)
   arch(sc, sr, 2.4)
-  sh.lineTo(W, 0)
+  sh.lineTo(W, baseY)
   sh.lineTo(W, 7)
   sh.lineTo(-W, 7)
   sh.closePath()
@@ -143,20 +143,24 @@ function chinaGate(b: ParkBuild): void {
   const p = tallPlace(p0)
   const H = GATE_H
   const k = p.k
-  k.geo(VERMILION, chinaGateGeo())
+  // 城门骑中国城城台西缘（西半边地面降 2 m）：门墩、拱圈立枋与两座敌台按最低地面实心下探，不封拱洞、不悬空
+  const gateSink = sinkUnder(p0, 11.2, 4.5, 0, 0) + 0.15
+  const baseY = -gateSink / H
+  k.geo(VERMILION, chinaGateGeo(baseY))
   const sr = (P.chinaSideArch[1] - P.chinaSideArch[0]) / 2
   const sc = (P.chinaSideArch[0] + P.chinaSideArch[1]) / 2
-  archRing(k, MARBLE, -sc, sr, 2.4, 4.03, 0.42)
-  archRing(k, MARBLE, 0, P.chinaArchHalf, 3.0, 4.03, 0.5)
-  archRing(k, MARBLE, sc, sr, 2.4, 4.03, 0.42)
+  // zFront = 4.05 使厚 0.06 的立枋背面落在 4.02，离开红墙正面 4.00 防共面闪烁
+  archRing(k, MARBLE, -sc, sr, 2.4, 4.05, 0.42, baseY)
+  archRing(k, MARBLE, 0, P.chinaArchHalf, 3.0, 4.05, 0.5, baseY)
+  archRing(k, MARBLE, sc, sr, 2.4, 4.05, 0.42, baseY)
 
-  // 两端米白条石敌台（外侧多出 0.2 m 防共面）+ 拱形小窗 + 压顶 + 垛口；中段前后汉白玉栏杆
+  // 两端米白条石敌台（内壁外退 0.08 m 离侧拱洞红壁 7.20 防 Z-fighting，底面下探至 baseY 防悬空）+ 拱形小窗 + 压顶 + 垛口
   const tw = P.chinaTowerHalf[1] - P.chinaTowerHalf[0]
   const ash = k.at()
   ash.pat = PATTERN_INDEX.ashlar
   for (const e of [-1, 1]) {
-    const cx = e * (P.chinaTowerHalf[0] + (tw + 0.2) / 2)
-    ash.block(ASHLAR, tw + 0.2, 7.4, 9.0, cx, 0, 0)
+    const cx = e * (P.chinaTowerHalf[0] + 0.08 + (tw + 0.12) / 2)
+    ash.block(ASHLAR, tw + 0.12, 7.4 - baseY, 9.0, cx, baseY, 0)
     k.box(0x3a3430, 0.7, 1.1, 0.06, cx, 4.4, 4.52)
     k.cyl(0x3a3430, 0.35, 0.35, 0.06, 10, cx, 4.95, 4.52, 0, PI / 2, 0)
   }
@@ -247,9 +251,11 @@ function chinaGate(b: ParkBuild): void {
 
 const STONE = 0xc9c1b0
 
-/** 蹲坐石狮（面朝局部 +z）：须弥座 + 后身 + 前腿 + 鬃毛头 + 绣球。 */
+/** 蹲坐石狮（面朝局部 +z）：须弥座（坡肩下探裙座防悬空）+ 后身 + 前腿 + 鬃毛头 + 绣球。 */
 function stoneLion(p: Place): void {
   const k = p.k
+  const s = sinkUnder(p, 0.85, 1.0, 0, 0, 0.4)
+  if (s > 0.02) k.block(0x8e8677, 1.38, s + 0.15, 1.78, 0, -(s + 0.15), 0)
   k.block(0xa8a090, 1.3, 0.22, 1.7, 0, 0, 0)
   k.block(0xd6cfbf, 1.1, 0.72, 1.5, 0, 0.22, 0)
   k.box(0xa8a090, 1.16, 0.08, 1.56, 0, 0.9, 0)
@@ -259,13 +265,15 @@ function stoneLion(p: Place): void {
   k.ball(STONE, 0.3, 0, 1.86, 0.36, 8, 6)
   for (const e of [-1, 1]) k.ball(0x2a2622, 0.05, e * 0.11, 1.92, 0.63, 6, 4)
   k.ball(0xb3aa98, 0.15, 0.32, 1.08, 0.5, 6, 4)
-  shade(p, 1.8, 2.1)
+  if (s <= 0.08) shade(p, 1.8, 2.1)
 }
 
-/** 城门前宫灯柱：朱红柱 + 横担双宫灯 + 正面蓝底竖幅（实拍 vr720_05 门前灯柱挂蓝幅）。 */
+/** 城门前宫灯柱：朱红柱 + 横担双宫灯 + 正面蓝底竖幅（实拍 vr720_05 门前灯柱挂蓝幅）；底座按坡下探防悬空。 */
 function gateLanternPost(p: Place): void {
   const k = p.k
-  k.block(0x6a5a4a, 0.55, 0.4, 0.55, 0, 0, 0)
+  const s = sinkUnder(p, 0.35, 0.35, 0, 0, 0.3)
+  const pad = s > 0.02 ? s + 0.15 : 0
+  k.block(0x6a5a4a, 0.55, 0.4 + pad, 0.55, 0, -pad, 0)
   k.block(POLE_RED, 0.24, 4.6, 0.24, 0, 0.4, 0)
   k.ball(GOLD, 0.16, 0, 5.12, 0, 8, 5)
   k.box(POLE_RED, 1.7, 0.09, 0.09, 0, 4.72, 0)
@@ -273,7 +281,7 @@ function gateLanternPost(p: Place): void {
   k.box(0x5a5e60, 0.7, 0.05, 0.05, 0, 3.45, 0.2)
   p.cloth.plane(0x2f6fc0, 0.6, 1.8, 0, 2.5, 0.22)
   p.cloth.plane(0xf2c94a, 0.6, 0.12, 0, 1.62, 0.225)
-  shade(p, 0.9, 0.9)
+  if (s <= 0.08) shade(p, 0.9, 0.9)
 }
 
 const KIOSK_TONES: readonly { body: number; roof: number; awning: readonly [number, number] }[] = [

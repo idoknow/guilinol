@@ -548,7 +548,7 @@ export function buildEnclosures(b: ParkBuild, enc: ReadonlyMap<string, Enclosure
   return { segs, runs }
 }
 
-/** 桌面一段：起点立柱 + 上横杆 + 下护板（36 △）；段尾不立柱（下一段起点立）。孤立段尾补一根。 */
+/** 桌面一段：起点立柱落真实地面 + 横杆/下护板沿斜坡倾角铺设（台阶/坡道不埋地不浮空）。 */
 function encSpan(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void {
   const dx = s.b[0] - s.a[0]
   const dz = s.b[1] - s.a[1]
@@ -556,13 +556,21 @@ function encSpan(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void 
   if (L < 0.05) return
   const mx = (s.a[0] + s.b[0]) / 2
   const mz = (s.a[1] + s.b[1]) / 2
-  const k = place(b, group, mx, mz, Math.atan2(dx, dz), mazeFloorY(mx, mz)).k
-  k.block(st.post, 0.1, ENC_TOP + 0.05, 0.1, 0, 0, -L / 2)
-  k.box(st.rail, 0.07, 0.07, L, 0, ENC_TOP, 0)
-  k.box(st.panel, 0.04, 0.3, L, 0, 0.3, 0)
+  const ya = mazeFloorY(s.a[0], s.a[1])
+  const yb = mazeFloorY(s.b[0], s.b[1])
+  const my = (ya + yb) / 2
+  const dy = yb - ya
+  const slopeL = Math.hypot(L, dy)
+  const rx = Math.abs(dy) > 0.01 ? -Math.atan2(dy, L) : 0
+  const postDip = Math.abs(dy) > 0.01 ? 0.15 : 0
+  const railL = Math.abs(dy) > 0.01 ? slopeL + 0.04 : slopeL
+  const k = place(b, group, mx, mz, Math.atan2(dx, dz), my).k
+  k.block(st.post, 0.1, ENC_TOP + 0.05 + postDip, 0.1, 0, ya - my - postDip, -L / 2)
+  k.box(st.rail, 0.07, 0.07, railL, 0, ENC_TOP, 0, 0, rx)
+  k.box(st.panel, 0.04, 0.3, railL, 0, 0.3, 0, 0, rx)
 }
 
-/** 移动一根：横杆 + 起点立柱（24 △）。 */
+/** 移动一根：沿斜坡横杆 + 落真实地面起点立柱（24 △）。 */
 function encRun(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void {
   const dx = s.b[0] - s.a[0]
   const dz = s.b[1] - s.a[1]
@@ -570,12 +578,20 @@ function encRun(b: ParkBuild, s: FenceSeg, st: Style, group: SolidGroup): void {
   if (L < 0.05) return
   const mx = (s.a[0] + s.b[0]) / 2
   const mz = (s.a[1] + s.b[1]) / 2
-  const k = place(b, group, mx, mz, Math.atan2(dx, dz), mazeFloorY(mx, mz)).k
-  k.block(st.post, 0.1, ENC_TOP + 0.05, 0.1, 0, 0, -L / 2)
-  k.box(st.rail, 0.07, 0.07, L, 0, ENC_TOP, 0)
+  const ya = mazeFloorY(s.a[0], s.a[1])
+  const yb = mazeFloorY(s.b[0], s.b[1])
+  const my = (ya + yb) / 2
+  const dy = yb - ya
+  const slopeL = Math.hypot(L, dy)
+  const rx = Math.abs(dy) > 0.01 ? -Math.atan2(dy, L) : 0
+  const postDip = Math.abs(dy) > 0.01 ? 0.15 : 0
+  const railL = Math.abs(dy) > 0.01 ? slopeL + 0.04 : slopeL
+  const k = place(b, group, mx, mz, Math.atan2(dx, dz), my).k
+  k.block(st.post, 0.1, ENC_TOP + 0.05 + postDip, 0.1, 0, ya - my - postDip, -L / 2)
+  k.box(st.rail, 0.07, 0.07, railL, 0, ENC_TOP, 0, 0, rx)
 }
 
-/** 同向首尾相接的段合并（移动档少画：一根横杆一条直线）。 */
+/** 同向且同坡首尾相接的段合并（移动档少画：一根横杆一条直线，斜坡与平台拐点不断错）。 */
 function mergeRuns(segs: readonly FenceSeg[]): FenceSeg[] {
   const out: { a: XZ; b: XZ }[] = []
   for (const s of segs) {
@@ -584,7 +600,9 @@ function mergeRuns(segs: readonly FenceSeg[]): FenceSeg[] {
       const l0 = Math.hypot(last.b[0] - last.a[0], last.b[1] - last.a[1])
       const l1 = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1])
       const dot = ((last.b[0] - last.a[0]) * (s.b[0] - s.a[0]) + (last.b[1] - last.a[1]) * (s.b[1] - s.a[1])) / (l0 * l1 || 1)
-      if (dot > 0.999) {
+      const s0 = (mazeFloorY(last.b[0], last.b[1]) - mazeFloorY(last.a[0], last.a[1])) / (l0 || 1)
+      const s1 = (mazeFloorY(s.b[0], s.b[1]) - mazeFloorY(s.a[0], s.a[1])) / (l1 || 1)
+      if (dot > 0.999 && Math.abs(s0 - s1) < 0.03) {
         last.b = s.b
         continue
       }
@@ -594,13 +612,18 @@ function mergeRuns(segs: readonly FenceSeg[]): FenceSeg[] {
   return out
 }
 
-/** 闸：队首闸 / 上客闸 = 两端柱 + 黄色实心横杆（闸关着，脚本放行时穿过）；出口闸 = 两端柱（桌面另有三辊闸机 drawExit）。 */
+/** 闸：队首闸 / 上客闸 = 两端柱（按各自真实地面下探防斜坡悬空）+ 黄色实心横杆；出口闸 = 两端柱。 */
 function encGate(b: ParkBuild, g: FlowGate, st: Style, group: SolidGroup, tier: MldTier): void {
   const dx = g.b[0] - g.a[0]
   const dz = g.b[1] - g.a[1]
   const L = Math.hypot(dx, dz)
-  const k = place(b, group, g.x, g.z, Math.atan2(dx, dz), mazeFloorY(g.x, g.z)).k
-  for (const e of [-1, 1]) k.block(st.post, 0.14, ENC_TOP + 0.15, 0.14, 0, 0, (e * L) / 2)
+  const yc = mazeFloorY(g.x, g.z)
+  const k = place(b, group, g.x, g.z, Math.atan2(dx, dz), yc).k
+  for (const e of [-1, 1]) {
+    const ye = e < 0 ? mazeFloorY(g.a[0], g.a[1]) : mazeFloorY(g.b[0], g.b[1])
+    const base = Math.min(0, ye - yc) - (Math.abs(ye - yc) > 0.01 ? 0.15 : 0)
+    k.block(st.post, 0.14, ENC_TOP + 0.15 - base, 0.14, 0, base, (e * L) / 2)
+  }
   if (g.kind === 'exit') return
   k.box(GATE_BAR, 0.08, 0.08, L - 0.14, 0, 0.95, 0)
   if (tier === 'desktop') k.box(DARK, 0.03, 0.36, L * 0.5, 0, 0.6, 0)

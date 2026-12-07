@@ -284,11 +284,13 @@ export function octPavilion(k: Kit, r: number, colH: number, column: number, pai
 
 // ── 城防构件 ────────────────────────────────────────────────────────────
 
-/** 白石券拱圈（半圆环，法线朝 ±z 两面）+ 两侧立枋。 */
-export function archRing(k: Kit, c: number, cx: number, r: number, spring: number, zFront: number, ring = 0.5): void {
+/** 白石券拱圈（半圆环，法线朝 ±z 两面）+ 两侧立枋；baseY 可向下延伸落地防斜坡悬空。 */
+export function archRing(k: Kit, c: number, cx: number, r: number, spring: number, zFront: number, ring = 0.5, baseY = 0): void {
+  const legH = spring - baseY
+  const legY = (spring + baseY) / 2
   for (const f of [-1, 1]) {
     k.geo(c, new THREE.RingGeometry(r, r + ring, 12, 1, 0, Math.PI), cx, spring, f * zFront, f > 0 ? 0 : Math.PI)
-    for (const e of [-1, 1]) k.box(c, ring, spring, 0.06, cx + e * (r + ring / 2), spring / 2, f * zFront)
+    for (const e of [-1, 1]) k.box(c, ring, legH, 0.06, cx + e * (r + ring / 2), legY, f * zFront)
     // 拱心石（金）
     k.box(0xd9a53f, 0.42, 0.55, 0.08, cx, spring + r + ring * 0.5, f * (zFront + 0.02))
   }

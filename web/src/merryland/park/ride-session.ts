@@ -74,6 +74,20 @@ export interface RideSessionOptions {
   readonly arches?: ReadonlyMap<string, readonly [number, number]>
   /** 公交接驳中：不接管。 */
   readonly blocked: () => boolean
+  /** 本地测试无等待模式：排队中按 F 直接进入游玩。 */
+  readonly fastFlow?: boolean
+}
+
+function defaultFastFlow(): boolean {
+  if (typeof location === 'undefined') return false
+  const host = location.hostname
+  if (host !== '127.0.0.1' && host !== 'localhost') return false
+  const qs = new URLSearchParams(location.search)
+  const off = (v: string | null) => v === '0' || v === 'false'
+  if (off(qs.get('fastFlow'))) return false
+  if (qs.has('fastFlow')) return true
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return false
+  return qs.has('verify') && !off(qs.get('verify'))
 }
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
@@ -350,7 +364,11 @@ export function createRideSession(o: RideSessionOptions): RideSession {
     },
     hud() {
       if (phase === 'ride' && cur) return `提前下来 · ${cur.name}`
-      if (phase === 'queue' && cur) return `离队 · 前面 ${queueInfo.ahead} 人，约 ${queueInfo.eta} 秒`
+      if (phase === 'queue' && cur) {
+        return (o.fastFlow ?? defaultFastFlow())
+          ? `下一流程 · 立即开始 · ${cur.name}`
+          : `离队 · 前面 ${queueInfo.ahead} 人，约 ${queueInfo.eta} 秒`
+      }
       if (!near) return null
       return near.queue.length >= 2 ? `排队${verb(near)} · ${near.name}` : `${verb(near)} · ${near.name}`
     },
@@ -361,6 +379,11 @@ export function createRideSession(o: RideSessionOptions): RideSession {
         return true
       }
       if (phase === 'queue') {
+        if (o.fastFlow ?? defaultFastFlow()) {
+          o.sim.leaveQueue?.()
+          startRide(cur!)
+          return true
+        }
         leaveQueue()
         return true
       }

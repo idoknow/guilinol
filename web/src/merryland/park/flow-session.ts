@@ -45,6 +45,8 @@ export interface FlowSessionOptions {
   /** 片区登记的真实座位（attractionId → SeatFn）；cfg.seat 优先。 */
   readonly seats?: ReadonlyMap<string, SeatFn>
   readonly blocked: () => boolean
+  /** 本地测试无等待模式：按 F 直接进入下一个流程；默认仅 localhost/127.0.0.1 + verify/fastFlow 开启，线上与单测恒 false。 */
+  readonly fastFlow?: boolean
 }
 
 export interface FlowSession {
@@ -81,7 +83,21 @@ export function inQueueArea(geo: RiderGeo, x: number, z: number): boolean {
   return false
 }
 
+/** 仅本地预览（127.0.0.1 / localhost）且非无头 webdriver 时按 ?fastFlow 或有效 ?verify 开启 F 无等待快进。 */
+function defaultFastFlow(): boolean {
+  if (typeof location === 'undefined') return false
+  const host = location.hostname
+  if (host !== '127.0.0.1' && host !== 'localhost') return false
+  const qs = new URLSearchParams(location.search)
+  const off = (v: string | null) => v === '0' || v === 'false'
+  if (off(qs.get('fastFlow'))) return false
+  if (qs.has('fastFlow')) return true
+  if (typeof navigator !== 'undefined' && navigator.webdriver) return false
+  return qs.has('verify') && !off(qs.get('verify'))
+}
+
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
+  const fastFlow = o.fastFlow ?? defaultFastFlow()
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
   // V2 上下客几何（下座走线 / 甲板高 / V2-A NPC 走线 npcWalk / NPC 真座位 npcSeat）：按项目配置登记，sim 的 NPC rider 与渲染端 seated.ts 读同一份
   // 未配的同 id 清掉（重建会话 / 测试复跑不读上次残留）；npcBoardEnd（NPC 坐好时刻）同理整表清，新会话时钟可能归零
@@ -181,6 +197,9 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
   }
 
   function release(): void {
+    if (cur && rider && !(cur.spec.site && FLOW_BIG[cur.spec.site])) {
+      boardSim.flowPlayerMoving?.(cur.spec.id, rider, false, clock)
+    }
     cam.exit()
     o.player.unpuppet()
     o.player.concealed = false
@@ -227,8 +246,29 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     return true
   }
 
-  // 乘坐中 C / R
+  function stepFastForward(): void {
+    if (!rider || !cur) return
+    if (rider.stage === 'queue') o.sim.leaveQueue?.()
+    const big = cur.spec.site ? FLOW_BIG[cur.spec.site] : undefined
+    env.now = clock
+    env.moving = big ? rideMoving(big, clock) : (boardSim.flowPlayerMoving?.(cur.spec.id, rider, settled, clock) ?? null)
+    if (rider.fastForward(env)) {
+      const p = rider.pose
+      if (rider.stage === 'idle') {
+        release()
+        o.player.place(p.x, p.z, p.yaw)
+      } else {
+        o.player.puppet(p.x, p.z, Math.atan2(-Math.sin(p.yaw), -Math.cos(p.yaw)))
+      }
+    }
+  }
+
+  // 乘坐中 C / R；本地 fastFlow 下 N 随时无等待切下一流程（含被项目内置 F 小游戏接管的 ride 段）
   o.player.rideKeys = (code, down) => {
+    if (fastFlow && rider && cur && code === 'KeyN') {
+      if (down) stepFastForward()
+      return true
+    }
     if (!cam.active) return false
     if (code === 'KeyC') {
       if (down) cam.toggle()
@@ -294,6 +334,28 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     },
     hud() {
       if (rider && cur) {
+        if (fastFlow) {
+          switch (rider.stage) {
+            case 'queue':
+              return `下一流程 · 直接上客（排第 ${info.ahead + 1} 位）`
+            case 'gate':
+              return `下一流程 · 直接上客 · ${name()}`
+            case 'load':
+              return `下一流程 · 立即上座 · ${name()}`
+            case 'seating':
+              return `下一流程 · 立即开玩 · ${name()}`
+            case 'ride':
+              return `C 换视角 · R 回正 · F 下车 · ${name()}`
+            case 'landed':
+              return `下一流程 · 立即离座 · ${name()}`
+            case 'unseating':
+            case 'exit':
+            case 'leaving':
+              return `下一流程 · 直接出站 · ${name()}`
+            default:
+              return null
+          }
+        }
         switch (rider.stage) {
           case 'queue':
             return `离队 · 前面 ${info.ahead} 人，约 ${info.eta} 秒`
@@ -313,6 +375,10 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     interact() {
       if (o.blocked()) return false
       if (rider && cur) {
+        if (fastFlow) {
+          stepFastForward()
+          return true
+        }
         switch (rider.stage) {
           case 'queue':
             o.sim.leaveQueue?.()
@@ -340,7 +406,19 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     },
     touch() {
       const st = rider?.stage ?? 'idle'
-      const act = st === 'queue' ? '离队' : st === 'load' ? '上座' : st === 'landed' ? '离座' : null
+      const act = fastFlow
+        ? st === 'idle'
+          ? null
+          : st === 'ride'
+            ? '下车'
+            : '下一步'
+        : st === 'queue'
+          ? '离队'
+          : st === 'load'
+            ? '上座'
+            : st === 'landed'
+              ? '离座'
+              : null
       return { act, cam: cam.active && (st === 'ride' || st === 'landed') ? cam.mode : null }
     },
   }

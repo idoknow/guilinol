@@ -604,6 +604,8 @@ export interface Rider {
   seat(env: RiderEnv): boolean
   canUnseat(env: RiderEnv): boolean
   unseat(env: RiderEnv): boolean
+  /** 本地测试无等待快进到下一流程（queue/gate→load→seating→ride→unseating→idle），全走正式事件钩子零泄漏。 */
+  fastForward(env: RiderEnv): boolean
   step(dt: number, env: RiderEnv): void
 }
 
@@ -851,6 +853,81 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     }
   }
 
+  function seatNow(env: RiderEnv): boolean {
+    if (!Number.isFinite(pose.yaw)) pose.yaw = 0
+    // V2-A NPC 真走上座：只对 auto 生效，来不及这一窗就留在 load 等下一窗
+    const nw = o.auto ? geo.npcWalk : undefined
+    if (nw && env.now !== undefined && Number.isFinite(env.now)) {
+      const now = env.now
+      const line = walkLine(nw.board(seatSlot, now))
+      if (line) {
+        const v = npcBoardMps(line.len, nw.left?.(now) ?? Infinity)
+        if (!Number.isFinite(v)) return false
+        walkL = line
+        walkV = v
+        unL = null
+        seatS = line.len / v + NPC_SIT_S
+        blendU = 0
+        deckSeat = false
+        const fid = geo.flowId
+        if (fid) npcBoardEnd.set(fid, Math.max(npcBoardEnd.get(fid) ?? -Infinity, now + seatS))
+        return emit('seat')
+      }
+    }
+    walkL = null
+    readSeat(env)
+    startBlend()
+    deckSeat = deck > 0
+    if (deckSeat) {
+      const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
+      faceYaw = dh > 0.25 ? yawOf(seatP.x - pose.x, seatP.z - pose.z) : pose.yaw
+      const turnS = dh > 0.25 ? Math.min(DECK_TURN_MAX_S, Math.abs(wrap(faceYaw - pose.yaw)) / YAW_RATE) : 0
+      const moveS = Math.max(Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, (1.5 * dh) / walk)
+      blendS = Math.max(DECK_SEAT_MIN_S, turnS + Math.min(BLEND_MAX_S, moveS))
+      turnF = turnS / blendS
+    } else blendS = blendTime(seatP)
+    seatS = blendS
+    return emit('seat')
+  }
+
+  function unseatNow(env: RiderEnv): boolean {
+    // V2-A NPC 真走离座：先停首点起身 NPC_STAND_S，再沿走线走到 exitPath[0]
+    const nw = walkL && o.auto ? geo.npcWalk : undefined
+    if (nw && env.now !== undefined && Number.isFinite(env.now)) {
+      const ul = walkLine(nw.unseat(seatSlot, env.now))
+      if (ul) {
+        unL = ul
+        upT = null
+        upH.length = 0
+        upWalk = false
+        const p0 = ul.pts[0]
+        pose.x = p0[0]
+        pose.z = p0[1]
+        pose.y = env.ground(p0[0], p0[1]) + ul.h[0]
+        exitH = ul.h[ul.h.length - 1]
+        return emit('unseat')
+      }
+    }
+    unL = null
+    walkL = null
+    startBlend()
+    const path = geo.unseatPath?.(seatSlot, env.now) ?? null
+    if (!(path && path.length && startUnseatPath(path, env))) {
+      upT = null
+      upH.length = 0
+      const [ux, uz] = geo.exitPath[0]
+      seatP.x = ux
+      seatP.z = uz
+      const g = env.ground(ux, uz)
+      exitH = deckOf(geo.loadY)
+      seatP.y = exitH > 0 ? g + exitH : g
+      const e1 = geo.exitPath[geo.exitPath.length - 1]
+      seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
+      blendS = blendTime(seatP)
+    }
+    return emit('unseat')
+  }
+
   const rider: Rider = {
     get stage() {
       return stage
@@ -953,81 +1030,89 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     },
     seat(env) {
       if (!rider.canSeat(env)) return false
-      if (!Number.isFinite(pose.yaw)) pose.yaw = 0
-      // V2-A NPC 真走上座：只对 auto 生效，来不及这一窗就留在 load 等下一窗
-      const nw = o.auto ? geo.npcWalk : undefined
-      if (nw && env.now !== undefined && Number.isFinite(env.now)) {
-        const now = env.now
-        const line = walkLine(nw.board(seatSlot, now))
-        if (line) {
-          const v = npcBoardMps(line.len, nw.left?.(now) ?? Infinity)
-          if (!Number.isFinite(v)) return false
-          walkL = line
-          walkV = v
-          unL = null
-          seatS = line.len / v + NPC_SIT_S
-          blendU = 0
-          deckSeat = false
-          const fid = geo.flowId
-          if (fid) npcBoardEnd.set(fid, Math.max(npcBoardEnd.get(fid) ?? -Infinity, now + seatS))
-          return emit('seat')
-        }
-      }
-      walkL = null
-      readSeat(env)
-      startBlend()
-      deckSeat = deck > 0
-      if (deckSeat) {
-        const dh = Math.hypot(seatP.x - pose.x, seatP.z - pose.z)
-        faceYaw = dh > 0.25 ? yawOf(seatP.x - pose.x, seatP.z - pose.z) : pose.yaw
-        const turnS = dh > 0.25 ? Math.min(DECK_TURN_MAX_S, Math.abs(wrap(faceYaw - pose.yaw)) / YAW_RATE) : 0
-        const moveS = Math.max(Math.hypot(dh, seatP.y - pose.y) / FLOW_BLEND_MPS, (1.5 * dh) / walk)
-        blendS = Math.max(DECK_SEAT_MIN_S, turnS + Math.min(BLEND_MAX_S, moveS))
-        turnF = turnS / blendS
-      } else blendS = blendTime(seatP)
-      seatS = blendS
-      return emit('seat')
+      return seatNow(env)
     },
     canUnseat(env) {
       return stage === 'landed' && env.moving !== true
     },
     unseat(env) {
       if (!rider.canUnseat(env)) return false
-      // V2-A NPC 真走离座：先停首点起身 NPC_STAND_S，再沿走线走到 exitPath[0]
-      const nw = walkL && o.auto ? geo.npcWalk : undefined
-      if (nw && env.now !== undefined && Number.isFinite(env.now)) {
-        const ul = walkLine(nw.unseat(seatSlot, env.now))
-        if (ul) {
-          unL = ul
+      return unseatNow(env)
+    },
+    fastForward(env) {
+      switch (stage) {
+        case 'queue':
+          if (!rider.admit(0)) return false
+        // fall through: 直接到上客点 load
+        case 'gate':
+          s = track.len
+          trackAt(track, s, tp)
+          pose.x = tp.x
+          pose.z = tp.z
+          pose.y = env.ground(tp.x, tp.z) + lift()
+          pose.yaw = yawOf(tp.dx, tp.dz)
+          return emit('reach-load')
+        case 'load':
+          return seatNow(env)
+        case 'seating':
+          walkL = null
+          readSeat(env)
+          pose.x = seatP.x
+          pose.y = seatP.y
+          pose.z = seatP.z
+          pose.yaw = seatP.yaw
+          blendU = 1
+          rideT = 0
+          moved = env.moving === true
+          return emit('ride-start')
+        case 'ride':
+          rideT = o.rideS
+          if (!emit('ride-end')) return false
+          return unseatNow(env)
+        case 'landed':
+          return unseatNow(env)
+        case 'unseating': {
+          unL = null
+          walkL = null
           upT = null
           upH.length = 0
           upWalk = false
-          const p0 = ul.pts[0]
-          pose.x = p0[0]
-          pose.z = p0[1]
-          pose.y = env.ground(p0[0], p0[1]) + ul.h[0]
-          exitH = ul.h[ul.h.length - 1]
-          return emit('unseat')
+          track = exitT
+          s = exitT.len
+          target = exitT.len
+          gatePassed = true
+          trackAt(exitT, exitT.len, tp)
+          pose.x = tp.x
+          pose.z = tp.z
+          pose.y = env.ground(tp.x, tp.z)
+          pose.yaw = yawOf(tp.dx, tp.dz)
+          emit('platform')
+          emit('exit-gate')
+          return emit('released')
         }
+        case 'exit':
+          s = exitT.len
+          trackAt(exitT, exitT.len, tp)
+          pose.x = tp.x
+          pose.z = tp.z
+          pose.y = env.ground(tp.x, tp.z)
+          pose.yaw = yawOf(tp.dx, tp.dz)
+          if (!gatePassed) {
+            gatePassed = true
+            emit('exit-gate')
+          }
+          return emit('released')
+        case 'leaving':
+          s = 0
+          trackAt(qOnly, 0, tp)
+          pose.x = tp.x
+          pose.z = tp.z
+          pose.y = env.ground(tp.x, tp.z)
+          pose.yaw = yawOf(tp.dx, tp.dz)
+          return emit('released')
+        default:
+          return false
       }
-      unL = null
-      walkL = null
-      startBlend()
-      const path = geo.unseatPath?.(seatSlot, env.now) ?? null
-      if (!(path && path.length && startUnseatPath(path, env))) {
-        upT = null
-        upH.length = 0
-        const [ux, uz] = geo.exitPath[0]
-        seatP.x = ux
-        seatP.z = uz
-        const g = env.ground(ux, uz)
-        exitH = deckOf(geo.loadY)
-        seatP.y = exitH > 0 ? g + exitH : g
-        const e1 = geo.exitPath[geo.exitPath.length - 1]
-        seatP.yaw = yawOf(e1[0] - ux, e1[1] - uz)
-        blendS = blendTime(seatP)
-      }
-      return emit('unseat')
     },
     step(dt, env) {
       if (!(dt > 0 && Number.isFinite(dt))) return
