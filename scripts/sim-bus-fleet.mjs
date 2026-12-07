@@ -22,7 +22,12 @@ const world =
   args.find((a, i) => !a.startsWith('--') && !/^\d/.test(a) && !args[i - 1]?.startsWith('--')) ?? 'public/world'
 const DT = 0.2
 
-const graph = JSON.parse(gunzipSync(fs.readFileSync(path.join(world, 'roads', 'graph.json.gz'))))
+// --bus-net：用 build-bus-network.mjs 抽出的小路网（浏览器离线用的那份）
+const graph = JSON.parse(
+  gunzipSync(
+    fs.readFileSync(path.join(world, 'roads', args.includes('--bus-net') ? 'bus-net.json.gz' : 'graph.json.gz')),
+  ),
+)
 const routes = JSON.parse(fs.readFileSync(new URL('../web/src/bus/routes-data.json', import.meta.url)))
 const signals = JSON.parse(fs.readFileSync(new URL('../lib/signal-plans.json', import.meta.url)))
 const epoch0 = Date.UTC(2026, 0, 1, 1, 0, 0) / 1000 // 北京时间 09:00
