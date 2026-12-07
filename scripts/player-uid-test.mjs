@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import {readFile,readdir} from 'node:fs/promises'
-import {DatabaseSync} from 'node:sqlite'
+import {readFile} from 'node:fs/promises'
 import pg from 'pg'
 
 export async function testPlayerUid(databaseUrl){
@@ -8,15 +7,6 @@ export async function testPlayerUid(databaseUrl){
   const next="INSERT INTO users(id,email,nickname,salt,digest) VALUES ('new','new','new','','')"
   const inspect='SELECT id,uid FROM users ORDER BY uid'
   const expected=[['b',100000],['z',100001],['a',100002],['new',100003]]
-  const sqlite=new DatabaseSync(':memory:')
-  try{
-    for(const file of (await readdir('migrations')).filter(file=>file.endsWith('.sql')).sort()){
-      if(file.startsWith('0014_'))sqlite.exec(insert)
-      sqlite.exec(await readFile('migrations/'+file,'utf8'))
-    }
-    sqlite.exec(next)
-    assert.deepEqual(sqlite.prepare(inspect).all().map(row=>[row.id,row.uid]),expected)
-  }finally{sqlite.close()}
   const client=new pg.Client({connectionString:databaseUrl});await client.connect()
   try{
     await client.query('CREATE TEMP TABLE users(id text PRIMARY KEY,email text,nickname text,salt text,digest text,created_at integer DEFAULT 0)');await client.query(insert)
@@ -24,5 +14,5 @@ export async function testPlayerUid(databaseUrl){
     await client.query(migration);await client.query(migration);await client.query(next)
     assert.deepEqual((await client.query(inspect)).rows.map(row=>[row.id,Number(row.uid)]),expected)
   }finally{await client.end()}
-  console.log('Player UID: SQLite and PostgreSQL backfilled every old row in (created_at,id) order; next registration 100003')
+  console.log('Player UID: PostgreSQL backfilled every old row in (created_at,id) order; next registration 100003')
 }

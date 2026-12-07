@@ -3,6 +3,7 @@ import {safeShowModal} from '../lib/dom-guards'
 import {socialIcon} from './social-icon'
 import './account.css'
 import {setIdentity} from '../lib/identity'
+import {isDebugMode, onDebugMode} from '../lib/debug-mode'
 
 // 账号：登录 / 注册（填写 → 邮箱验证 → 完成）/ 忘记密码 / 我的账号。
 // Playing requires an account (IDOK-99): the title screen asks for a login before the city boots, see requireUser().
@@ -211,10 +212,11 @@ function build(){
     <div class="acc-tabs" role="tablist" aria-label="登录或注册"><button type="button" role="tab" data-to="login">登录</button><button type="button" role="tab" data-to="register">注册</button></div>
     <ol class="acc-steps" aria-label="注册进度"><li>填写信息</li><li>验证邮箱</li><li>完成</li></ol>
     <form class="acc-body" novalidate><p class="acc-lead"></p><div class="acc-who"></div><div class="acc-quick" hidden></div><div class="fields"></div><p class="acc-msg" role="status"></p>
-      <button class="ui-btn ui-btn--seal ui-btn--block acc-submit" type="submit"></button><nav class="acc-links"></nav></form>
+      <button class="ui-btn ui-btn--seal ui-btn--block acc-submit" type="submit"></button><button class="ui-btn ui-btn--ghost ui-btn--block acc-dev-login" type="button" hidden>Dev 登录（仅输入邮箱）</button><nav class="acc-links"></nav></form>
     <p class="acc-guest">还没有账号？ <button type="button" class="acc-join">注册一个</button>，一分钟就好</p>`
   const form=d.querySelector('form')!,fields=form.querySelector('.fields')!,nav=form.querySelector('nav')!,message=form.querySelector<HTMLElement>('.acc-msg')!,
     lead=form.querySelector('.acc-lead')!,quick=form.querySelector<HTMLElement>('.acc-quick')!,who=form.querySelector<HTMLElement>('.acc-who')!,submitButton=form.querySelector<HTMLButtonElement>('.acc-submit')!,
+    devLoginButton=form.querySelector<HTMLButtonElement>('.acc-dev-login'),
     tabs=Array.from(d.querySelectorAll<HTMLButtonElement>('[role=tab]')),steps=Array.from(d.querySelectorAll('.acc-steps li'))
   let screen:Screen='login',email='',busy=false,verificationPassword='',cooldown=0,cooldownTimer=0
   const note=(text:string,kind:'info'|'ok'|'error'='info')=>{message.textContent=text;message.dataset.kind=kind}
@@ -368,6 +370,7 @@ function build(){
     if(next==='profile'&&user?.email_placeholder)link('绑定邮箱',()=>{bindPhase='send';render!('bindmail')})
     if(next==='login'||next==='register'||next==='profile')void socialButtons(next)
     if(next==='login'&&lastLogin()==='email')lastBadge(submitButton)
+    if(devLoginButton)devLoginButton.hidden=!(next==='login'&&isDebugMode())
     if(next==='social')link('取消',()=>{pendingSocial=null;render!(user?'profile':'login')})
     if(next==='login')link('忘记密码？',()=>render!('forgot'))
     else if(next==='profile')link('退出登录',()=>submit(async()=>{await api('auth/logout','POST');setUser(null);render!('login','已退出登录')}))
@@ -380,6 +383,28 @@ function build(){
       :quick.querySelector<HTMLButtonElement>('.acc-sso')?.focus({focusVisible:false} as FocusOptions))
   }
   for(const tab of tabs)tab.onclick=()=>{if(!busy&&tab.dataset.to!==screen)render!(tab.dataset.to as Screen)}
+  onDebugMode(enabled=>{if(devLoginButton)devLoginButton.hidden=!(screen==='login'&&enabled)})
+  if(devLoginButton)devLoginButton.onclick=()=>{
+    if(busy||!isDebugMode())return
+    const emailInput=form.elements.namedItem('email')
+    if(!(emailInput instanceof HTMLInputElement))return
+    const targetEmail=emailInput.value.trim()
+    if(!targetEmail||!emailInput.checkValidity()){
+      note(targetEmail?'邮箱格式不对，请检查一下':'请先填写邮箱','error')
+      emailInput.focus()
+      return
+    }
+    email=targetEmail
+    void submit(async()=>{
+      let result=await api('auth/dev-login','POST',{email:targetEmail})
+      rememberLogin('email')
+      record('funnel',{step:'loginSuccess'})
+      try{result=await api('me')}catch{}
+      setUser(result)
+      if(gate){const resolve=gate;gate=undefined;d.close();resolve(result);return}
+      render?.('profile','已通过 Dev Login 登录')
+    })
+  }
   form.onsubmit=event=>{event.preventDefault()
     const invalid=Array.from(form.querySelectorAll<HTMLInputElement>('input')).find(input=>!input.checkValidity())
     if(invalid){const label=invalid.closest('label')?.firstChild?.textContent??'';note(invalid.value?`${label}格式不对，请检查一下`:`请填写${label.replace(/（.*）/,'')}`,'error');invalid.focus();return}

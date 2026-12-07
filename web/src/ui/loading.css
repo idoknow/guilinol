@@ -49,6 +49,12 @@
 .ld-percent:not(:empty):after{content:'%';margin-left:1px;font-size:11px;color:var(--ui-ink-soft)}
 .ld-full .boot-card .ld-detail{margin:6px 0 0;min-height:1.4em;text-align:left;font-size:11px;letter-spacing:.04em;
   font-variant-numeric:tabular-nums;color:var(--ui-ink-3);opacity:1}
+.ld-full .boot-card .ld-net{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr);gap:6px;margin:10px 0 0;padding:8px 0;
+  border-top:1px solid var(--ui-paper-line);border-bottom:1px solid var(--ui-paper-line);text-align:left}
+.ld-full .boot-card .ld-net>div{min-width:0}
+.ld-full .boot-card .ld-net dt{margin:0;font:400 10px/1.3 var(--ui-serif);letter-spacing:.08em;color:var(--ui-ink-3)}
+.ld-full .boot-card .ld-net dd{margin:3px 0 0;font:600 11px/1.3 var(--ui-num);letter-spacing:0;font-variant-numeric:tabular-nums;
+  color:var(--ui-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* 慢网：一行温和的墨字，前缀一粒呼吸的墨点；不用朱砂——慢不是错 */
 .ld-full .boot-card .ld-slow{display:flex;align-items:center;gap:8px;margin:10px 0 0;font-size:var(--ui-fs-xs);line-height:1.5;letter-spacing:.08em;
   text-align:left;color:var(--ui-ink-soft);opacity:1;animation:ld-in .4s var(--ui-ease)}
@@ -64,6 +70,7 @@
 .ld-full.failed .boot-bar b{display:none}
 .ld-full.failed #boot-msg{color:var(--ui-seal)}
 .ld-full.failed .ld-percent{display:none}
+.ld-full.failed .ld-net{display:none}
 .ld-full.failed .ld-detail{color:var(--ui-ink-soft)}
 /* 失败停在哪一段，哪一方印转朱砂 */
 .ld-full.failed .ld-steps [aria-current=step]{color:var(--ui-seal)}
