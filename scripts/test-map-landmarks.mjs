@@ -4,12 +4,13 @@ import test from 'node:test'
 import {mapLandmarks, LANDMARK_KIND_LABEL} from '../web/src/play/map-landmarks.ts'
 import {spots} from '../web/src/play/spots.ts'
 import {inRegion} from '../lib/play-region.ts'
+import {playableBounds} from '../lib/projection.ts'
 
-const REQUIRED_REGIONS = ['临桂', '城西', '城北', '城南', '城东', '东拓']
+const REQUIRED_REGIONS = ['中区', '临桂', '城西', '城北', '城南', '城东', '东拓']
 const BLOCKED_BRANDS = ['万达', '万象城', '恒大', '海底捞', '星巴克', '肯德基', '麦当劳']
 
-test('mapLandmarks covers all six outer open regions with clean metadata', () => {
-  assert.ok(mapLandmarks.length >= 30, `expected >= 30 regional landmarks, got ${mapLandmarks.length}`)
+test('mapLandmarks covers all seven open regions with clean metadata', () => {
+  assert.ok(mapLandmarks.length >= 60, `expected >= 60 regional landmarks, got ${mapLandmarks.length}`)
   const ids = new Set()
   const spotIds = new Set(spots.map(s => s.id))
   const regionCounts = new Map()
@@ -38,20 +39,31 @@ test('mapLandmarks covers all six outer open regions with clean metadata', () =>
   }
 })
 
-test('mapLandmarks avoids crowding pairs (<250m) and stays inside full open region when manifest exists', () => {
+test('mapLandmarks keeps 160m clear of the seal stamps and 250m of each other', () => {
   for (let i = 0; i < mapLandmarks.length; i++) {
     for (let j = i + 1; j < mapLandmarks.length; j++) {
       const a = mapLandmarks[i], b = mapLandmarks[j]
       const dist = Math.hypot(a.x - b.x, a.z - b.z)
       assert.ok(dist >= 250, `landmarks too close (${dist.toFixed(0)}m): ${a.name} <-> ${b.name}`)
     }
+    const anchor = mapLandmarks[i]
+    for (const spot of spots) {
+      const dist = Math.hypot(anchor.x - spot.x, anchor.z - spot.z)
+      assert.ok(dist >= 160, `landmark overlaps seal stamp (${dist.toFixed(0)}m): ${anchor.name} <-> ${spot.name}`)
+    }
   }
 
+  // 本机自带的 public/world 是开发切片（只覆盖老城，manifest.region 只在这 325 块里有效），
+  // 拿它判「全域 72 个徽标是否越界」会把临桂、西站、机场、桂林塔全判红。
+  // 判据用 bbox 包含而不是面积阈值：切片只检查落在 bbox 内的徽标；换成全域 manifest 时 bbox 覆盖全部
+  // 徽标，检查范围自然变成全集。切片外的徽标由生产 manifest 复核，命令见 docs/map-landmarks.md。
   const manifestPath = 'public/world/manifest.json'
   if (existsSync(manifestPath)) {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const {min, max} = playableBounds(manifest.bbox)
     if (manifest.region) {
       for (const lm of mapLandmarks) {
+        if (lm.x < min.x || lm.x > max.x || lm.z < min.z || lm.z > max.z) continue
         assert.ok(inRegion(manifest, lm.x, lm.z), `landmark outside open region: ${lm.name} (${lm.x}, ${lm.z})`)
       }
     }
