@@ -11,6 +11,8 @@
 
 `tunnels` 里 `peakBore: true` 的条目是穿过 PK02 山体的道路隧道（`peak-tunnels` 修补，`pipeline/peak_tunnels.py`，IDOK-1143）：每条为一段直线洞身，`way` 为 OSM 路 id，`segment` 为该路按折点切开后的序号，`portals` 两端 `[x,底板 y,z]`（底板在两个洞口处的步行地形高度（GL04 段 1）之间直线变化；路网里被抬到山顶的中间节点同步降到这条线上），`halfWidth`、`clearance` 为洞身半宽和净高（米），`mouths` 标出哪一端是洞口（折点处相邻两段各伸 0.6 m 互相搭接），`peaks` 为洞身穿过的山体名。洞身总有顶，`approach` 为 0。山体下的“街道”是铺装地面，地形 DEM 在山里会升到 200 多米，所以客户端 `peakBoreGeometry` 自己铺沥青底板（路面碰撞）、砌衬砌和洞门（墙体碰撞），并把洞身投影范围内的地形三角形切掉（剩余部分作 fringe 并入地面碰撞）。客户端 `web/src/peak-bores.ts` 在加载山体时把这些名字的 lod0 三角形在洞身盒子（宽 2×`halfWidth`，底板下 2.5 m 到底板上 `clearance`＋0.45 m）里裁掉，渲染和碰撞都用裁后的结果：PK02 所有程序山体共用一套索引模板，包里没法给单座山开洞。
 
+块条目可选 `grade` 为同目录文件名 `<块>.grade`：`z-road-terrain-grade` 修补（`pipeline/road_terrain_grade.py`，IDOK-1170）把道路两侧地面抬到路面后写入，独立 gzip，解压后 65×65 uint8，按段 3 的网格顺序给出每个样点被抬高的分米数（0 = 未动），用来区分护坡面（外观另做）。段 3、段 11 本身已经是抬高后的地面，客户端不读该文件也画得对。
+
 块条目可选 `hiddenParts` 为升序整数数组：该块建筑段（段 1 的第 0 项）里不绘制、不建碰撞的部件序号，由 `legacy-hidden` 修补（`pipeline/legacy_hidden_parts.py`）写入，用于冻结旧城区块里落在晚建地标内的普通建筑。部件本身保留，序号不变（城建升级覆盖、`buildingColliderRings`、悬空基础都按序号对应）。清单含 `bakedFixes` 的 `legacy-hidden` 时客户端只读这个字段，否则仍用 `web/src/legacy-hidden.json`；旧客户端忽略该字段，结果相同。
 
 可选 `marks` 为数组，世界编辑器标注的地图点位（`pipeline/fixes/map-marks.json` 经 `map_marks.py` 写入，见[世界编辑器](world-editor.md)）。每项 `{id, kind, name, x, z, radius, yaw?, props?}`：`kind` 为 `mission` / `photo` / `parking` / `dock`，`x`、`z` 为世界米制，`radius` 米，`yaw` 度（0 = 北，顺时针）；地面高度由运行时取。`landmark-moves` 修补直接改 `landmarks[]` 的 `position` / `rotation`，不新增字段。
@@ -110,4 +112,6 @@
 | 5 | 2026-12-06 | 碰撞 JSON 新增可选第 8 项（桥面修补追加的三角形，`worker-7-bridge-decks`）；`ground-shoulders` 把人民路、王城路肩坡度直接写进段 3、段 11、道路控制面和 `.trees` 的 y（IDOK-1056） | 1..5（版本 4 及以下的客户端会拒绝新包、提示刷新：它们会把王城路肩再抬一次） |
 | 6 | 2026-12-06 | GL04 街道列表新增可选段 28（民主路铁路箱涵的几何，`worker-8-minzu-underpass`，IDOK-1054） | 1..6（旧客户端忽略段 28，自己照旧生成箱涵，画面相同；按规则 1 提示刷新） |
 | 7 | 2026-12-06 | 碰撞 JSON 新增可选第 9 项（阳桥整块桥面，`worker-9-yangqiao-deck`），100_40 段 9 已去掉桥头装饰（IDOK-1077） | 1..7（旧客户端忽略第 9 项，照旧现算阳桥桥面，段 9 再过滤一次结果不变；按规则 1 提示刷新） |
+| 8 | 2026-12-07 | 路网 `roads/*.json.gz` 新增 `junctions`、`signalVersion`、车道 `limit`；`signals` 换成按规则表生成的方案（左转箭头、绿闪、行人灯、绿波、夜间黄闪，字段见 [红绿灯](traffic-signals.md)），世界步骤 `0003-traffic-rules`（IDOK-1161） | 7..8（新客户端读旧包时没有 `junctions`，停止线照旧现算；旧客户端遇到新包提示刷新） |
 | 7 | 2026-12-06 | 格式不变，客户端删除运行时补丁的回退代码（IDOK-1111）：23 项修补只从包里读，不再在浏览器里现算 | 7..7（`clientMin` 提到 7：读到 6 及以下的包会提示「世界数据版本比游戏旧」，不会漏修） |
+| 8 | 2026-12-07 | 块条目新增可选 `grade`（`<块>.grade`，道路两侧地面抬高量，`z-road-terrain-grade`，IDOK-1170）；段 3、段 11 的地面、`.trees` 的 y、草的 y 和两张 128 m 总览网格随抬高改写 | 7..8（旧客户端忽略 `grade`，按规则 1 提示刷新） |

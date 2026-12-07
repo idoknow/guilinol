@@ -4,11 +4,13 @@ import type * as THREE from 'three'
 import {createCityBusSystem} from '../bus'
 import {createCarpool} from '../carpool'
 import {helicopter} from '../helicopter/runtime'
+import {airportArrival} from '../intro/arrival'
 import {env} from '../look/time'
 import {mountNewcomer} from '../onboarding/entry'
 import type {Host} from '../play/host'
 import type {Stream} from '../stream'
 import {createTaxiRide} from '../taxi-ride'
+import {mpEnabled} from '../ui/mp-pref'
 import type {AirportHall, BootLive, Szj, WalkTo, Xxg} from './live'
 
 export function createTransit(ctx: {
@@ -44,6 +46,12 @@ export function createTransit(ctx: {
     walkTo: (x, z, yaw, reason, name) => ctx.walkTo(x, z, yaw, reason, name),
     verify: params.has('verify'),
   })
+  // 联机落定：welcome 之后服务端已把人放回联机存位，状态才报 online 且不再 joining
+  let mpPlaced = false
+  addEventListener('glol:mp-status', event => {
+    const detail = (event as CustomEvent<{state?: string; joining?: boolean}>).detail
+    mpPlaced = detail?.state === 'online' && !detail.joining
+  })
   // IDOK-903 新手引导：柜台领 Guilin Pass → 门口 → 龟龟打车首单免费（逻辑在 onboarding/，这里只接线）
   const newcomer = mountNewcomer({
     get hall() {
@@ -58,6 +66,11 @@ export function createTransit(ctx: {
       !heli.active &&
       !cityBus.active &&
       !taxiRide.active,
+    settled: () => !mpEnabled() || mpPlaced,
+    atArrivals: () => {
+      const pos = live.walker?.position
+      return !!pos && Math.hypot(pos.x - airportArrival.x, pos.z - airportArrival.z) < 60
+    },
   })
   const taxiRide = createTaxiRide({
     scene,

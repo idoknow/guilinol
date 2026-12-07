@@ -61,3 +61,32 @@ test('mouse drags at 1:1, and nothing happens on the street', () => {
   assert.equal(down.stopped, false)
   assert.equal(turns.length, 1)
 })
+
+test('desktop: a click on the scene locks the cursor, and locked moves turn the view', () => {
+  const doc = { pointerLockElement: null, body: { dataset: {} } }
+  const prev = globalThis.document
+  globalThis.document = doc
+  try {
+    const { look, turns } = setup()
+    let asked = 0
+    const canvas = { tagName: 'CANVAS', requestPointerLock: () => { asked++; doc.pointerLockElement = canvas; return Promise.resolve() } }
+    look.down(ev({ pointerType: 'touch', target: canvas }))
+    look.up(ev({}))
+    look.down(ev({ pointerType: 'mouse', target: { tagName: 'BUTTON', requestPointerLock: canvas.requestPointerLock } }))
+    assert.equal(asked, 0, 'fingers and HUD presses never lock')
+    doc.body.dataset.photo = 'on'
+    look.down(ev({ pointerType: 'mouse', target: canvas }))
+    look.up(ev({}))
+    assert.equal(asked, 0, 'photo mode keeps a free cursor')
+    delete doc.body.dataset.photo
+    look.down(ev({ pointerType: 'mouse', target: canvas }))
+    look.up(ev({}))
+    assert.equal(asked, 1)
+    look.move(ev({ pointerType: 'mouse', pointerId: 9, movementX: 5, movementY: 2 }))
+    assert.deepEqual(turns, [[5, 2]], 'locked: no button held, movementX/Y')
+    look.down(ev({ pointerType: 'mouse', target: canvas }))
+    assert.equal(asked, 1, 'already locked')
+  } finally {
+    globalThis.document = prev
+  }
+})

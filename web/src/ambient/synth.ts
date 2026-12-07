@@ -356,9 +356,10 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
     return {voices: 1, durationSec: totalDur, stop}
   },
 
-  spawnFootstep(ctx, dest, noiseBuf, now, surface, running, leftFoot, rng, onEnded) {
+  spawnFootstep(ctx, dest, noiseBuf, now, surface, running, leftFoot, rng, onEnded, wetness = 0) {
     const sidePitch = (leftFoot ? 0.96 : 1.04) * (0.94 + rng() * 0.12)
     const energy = running ? 1.28 : 0.92
+    const wet = Math.max(0, Math.min(1, wetness))
     const stepGain = ctx.createGain()
     stepGain.gain.setValueAtTime(energy, now)
     stepGain.connect(dest)
@@ -377,24 +378,25 @@ export const ambientTransientSpawner: TransientVoiceSpawner = {
 
     let dur = 0.075
     if (surface === 'stone') {
-      // Crisp granite/flagstone heel tap
+      // Crisp granite/flagstone heel tap; when rainy, soften dry click into subtle damp bluestone slap
+      const damp = wet > 0.1 ? wet : 0
       bodyOsc.type = 'triangle'
-      bodyOsc.frequency.setValueAtTime(198 * sidePitch, now)
-      bodyOsc.frequency.exponentialRampToValueAtTime(92 * sidePitch, now + 0.036)
+      bodyOsc.frequency.setValueAtTime((198 - damp * 26) * sidePitch, now)
+      bodyOsc.frequency.exponentialRampToValueAtTime((92 - damp * 14) * sidePitch, now + 0.036 + damp * 0.008)
       bodyFilter.type = 'bandpass'
-      bodyFilter.frequency.setValueAtTime(420 * sidePitch, now)
-      bodyFilter.Q.setValueAtTime(1.6, now)
+      bodyFilter.frequency.setValueAtTime((420 - damp * 60) * sidePitch, now)
+      bodyFilter.Q.setValueAtTime(1.6 - damp * 0.35, now)
       bodyGain.gain.setValueAtTime(0.0001, now)
-      bodyGain.gain.linearRampToValueAtTime(0.11, now + 0.003)
-      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.042)
+      bodyGain.gain.linearRampToValueAtTime(0.11 * (1 - damp * 0.14), now + 0.003)
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.042 + damp * 0.01)
 
       scuffFilter.type = 'bandpass'
-      scuffFilter.frequency.setValueAtTime((running ? 2800 : 2450) * sidePitch, now)
-      scuffFilter.Q.setValueAtTime(2.0, now)
+      scuffFilter.frequency.setValueAtTime(((running ? 2800 : 2450) + damp * 950) * sidePitch, now)
+      scuffFilter.Q.setValueAtTime(2.0 - damp * 0.85, now)
       scuffGain.gain.setValueAtTime(0.0001, now)
-      scuffGain.gain.linearRampToValueAtTime(0.095, now + 0.003)
-      scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035)
-      dur = 0.06
+      scuffGain.gain.linearRampToValueAtTime(0.095 + damp * 0.032, now + 0.003 + damp * 0.004)
+      scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035 + damp * 0.028)
+      dur = 0.06 + damp * 0.022
     } else if (surface === 'grass') {
       // Soft muffled turf thump + gentle leafy rustle
       bodyOsc.type = 'sine'

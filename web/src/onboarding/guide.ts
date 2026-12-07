@@ -4,7 +4,7 @@ import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
 import type {HallXZ} from '../airport-hall/frame'
 import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
-import {claimPass,freeRideAvailable,hasPass,PASS_NAME} from './pass'
+import {claimPass,finishGuide,freeRideAvailable,hasPass,PASS_NAME} from './pass'
 import type {LazyAirportHall} from '../airport-hall/entry'
 
 /**
@@ -27,6 +27,10 @@ export interface NewcomerHost {
   hail():void
   /** 人在街面上步行，能叫车 */
   onFoot():boolean
+  /** 落点已定：个人模式即刻为真；联机要等服务端把人放回联机存位（welcome 之后） */
+  settled():boolean
+  /** 人在 T2 到达口门外（新角色落点）附近 */
+  atArrivals():boolean
 }
 
 
@@ -67,7 +71,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
   const what = card.querySelector<HTMLElement>('.nb-what')!, sub = card.querySelector<HTMLElement>('.nb-sub')!, num = card.querySelector<HTMLElement>('.nb-step')!
   const act = document.createElement('button'); act.type = 'button'; act.className = 'nb-act'; act.hidden = true
   document.body.append(card,act)
-  card.querySelector<HTMLButtonElement>('.nb-skip')!.onclick = ()=>{toast(welcome&&freeRideAvailable()?'已跳过新手引导 · 第一次打车仍然免费':'已跳过新手引导'); finish(false)}
+  card.querySelector<HTMLButtonElement>('.nb-skip')!.onclick = ()=>{finishGuide(); toast(welcome&&freeRideAvailable()?'已跳过新手引导 · 第一次打车仍然免费':'已跳过新手引导'); finish(false)}
   let cardKey = '', actKey = ''
   function show(n:string,title:string,note:string) {
     const key = n+title+note; if(key===cardKey) return
@@ -179,6 +183,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
   function arrived() {
     if(mode!=='guide'||disposed||step==='done') return
     step = 'done'; doneAt = clock
+    finishGuide()
   }
 
   function releaseMusic() {

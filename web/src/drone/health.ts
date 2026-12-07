@@ -147,6 +147,22 @@ export function raiseDamage(id:DroneId, cause:DamageCause, at:{x:number;y:number
   return state.damage
 }
 
+/** IDOK-1090: Move an existing wreck record to a reachable shore spot (persisted to localStorage). */
+export function relocateDamage(id:DroneId, at:{x:number;y:number;z:number}):DamageRecord|null {
+  const state = stateOf(id)
+  if (!state.damage) return null
+  const back = campusReturn(at.x,at.z)
+  const x = back?.x ?? at.x
+  const z = back?.z ?? at.z
+  if (Math.abs(state.damage.x - x) < 1e-3 && Math.abs(state.damage.y - at.y) < 1e-3 && Math.abs(state.damage.z - z) < 1e-3) {
+    return state.damage
+  }
+  state.damage = {...state.damage,x,y:at.y,z}
+  dirty = true
+  flush()
+  return state.damage
+}
+
 export function clearDamage(id:DroneId, battery?:number) {
   const state = stateOf(id)
   state.damage = null

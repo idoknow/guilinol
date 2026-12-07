@@ -13,7 +13,26 @@ export type HotbarSlot = 'hand' | 'camera' | 'smoke' | 'fishing'
 
 let slot: HotbarSlot = 'hand'
 let bar: HTMLElement | null = null
+let touchPill: HTMLButtonElement | null = null
 let fishingButton:HTMLButtonElement|null=null
+let peekTimer = 0
+let lastWheelAt = 0
+const SLOT_LABELS: Record<HotbarSlot, string> = {hand: '空手', camera: '相机', smoke: '香烟', fishing: '鱼竿'}
+
+function syncTouchPill() {
+  if (!touchPill) return
+  touchPill.textContent = `物品 · ${SLOT_LABELS[slot] ?? '空手'}`
+}
+
+/** 切物品时短时淡入物品栏，停止操作 2.5 秒后自动隐藏。 */
+export function peekHotbar(durationMs = 2500) {
+  if (!bar) return
+  bar.classList.add('hotbar--peek')
+  clearTimeout(peekTimer)
+  peekTimer = window.setTimeout(() => {
+    bar?.classList.remove('hotbar--peek')
+  }, durationMs)
+}
 export function showFishingSlot(near:boolean){if(fishingButton&&fishingButton.hidden===near)fishingButton.hidden=!near}
 
 /** street-hud 在徒步时写 data-ride=foot，骑车 / 开车 / 坐船时写交通工具种类。 */
@@ -30,6 +49,7 @@ export function selectSlot(next: HotbarSlot) {
   if (slot === 'fishing' && next !== slot) window.dispatchEvent(new Event('fishing:cancel'))
   if (slot === 'smoke' && next !== slot) window.dispatchEvent(new Event('smoke:cancel'))
   slot = next
+  syncTouchPill()
   if (!bar) return
   for (const button of Array.from(bar.querySelectorAll<HTMLButtonElement>('.hotbar-slot'))) {
     const on = button.dataset.slot === slot
@@ -42,8 +62,13 @@ export function selectSlot(next: HotbarSlot) {
 export function showHotbar(on: boolean) {
   if (!on && slot === 'fishing') selectSlot('hand')
   if (!bar) return
+  if (touchPill) touchPill.hidden = !on
   if (bar.hidden === !on) return
   bar.hidden = !on
+  if (!on) {
+    clearTimeout(peekTimer)
+    bar.classList.remove('hotbar--peek')
+  }
   if (on) document.body.dataset.hotbar = 'on'
   else delete document.body.dataset.hotbar
 }
@@ -54,7 +79,7 @@ export function showHotbar(on: boolean) {
 export function mountHotbar() {
   if (bar) return
   bar = document.createElement('nav')
-  bar.className = 'hotbar'
+  bar.className = 'hotbar hotbar--auto'
   bar.hidden = true
   bar.setAttribute('aria-label', '物品栏')
   bar.innerHTML = `
@@ -94,12 +119,49 @@ export function mountHotbar() {
     if (riding()) return // 骑行时 1–4 是档位
     // IDOK-1149：开着设置/地图/成就/牌桌等浮层时不在背后换手持物。
     if (isGlobalHotkeyBlocked(event.target, {allowPhoto: true})) return
-    if (event.code === 'Digit3' && smokeEnabled()) window.dispatchEvent(new Event('smoke:slot'))
-    else if (event.code === 'Digit1') selectSlot('hand')
-    else if (event.code === 'Digit2') selectSlot('camera')
-    else if (event.code === 'Digit4' && fishingButton && !fishingButton.hidden) window.dispatchEvent(new Event('fishing:slot'))
-    else if (event.code === 'Digit5' && droneButton && !droneButton.hidden) window.dispatchEvent(new Event('drone:rc'))
+    if (event.code === 'Digit3' && smokeEnabled()) { window.dispatchEvent(new Event('smoke:slot')); peekHotbar() }
+    else if (event.code === 'Digit1') { selectSlot('hand'); peekHotbar() }
+    else if (event.code === 'Digit2') { selectSlot('camera'); peekHotbar() }
+    else if (event.code === 'Digit4' && fishingButton && !fishingButton.hidden) { window.dispatchEvent(new Event('fishing:slot')); peekHotbar() }
+    else if (event.code === 'Digit5' && droneButton && !droneButton.hidden) { window.dispatchEvent(new Event('drone:rc')); peekHotbar() }
   })
+  // 滚轮切换物品（GTA V 风格：平时隐藏物品栏，滚轮切换时浮现 2.5s 后自动淡出；Alt+滚轮留给微调视距）
+  window.addEventListener('wheel', event => {
+    if (!bar || bar.hidden || riding() || event.altKey || event.ctrlKey || event.metaKey) return
+    if (Math.abs(event.deltaY) < 4) return
+    if (isGlobalHotkeyBlocked(event.target, {allowPhoto: true})) return
+    const target = event.target as Element | null
+    if (target?.closest('.im-menu,.pause-menu,.chat-panel,.mp-roster,.about-panel,dialog')) return
+    const now = performance.now()
+    if (now - lastWheelAt < 90) return
+    lastWheelAt = now
+    const available: HotbarSlot[] = ['hand', 'camera']
+    if (smokeEnabled() && getActiveSaveSnapshot().packs.length > 0) available.push('smoke')
+    if (fishingButton && !fishingButton.hidden) available.push('fishing')
+    const idx = available.indexOf(slot)
+    const dir = event.deltaY > 0 ? 1 : -1
+    const next = available[(idx + dir + available.length) % available.length]
+    if (next === 'smoke') window.dispatchEvent(new Event('smoke:slot'))
+    else if (next === 'fishing') window.dispatchEvent(new Event('fishing:slot'))
+    else selectSlot(next)
+    peekHotbar()
+  }, {passive: true})
+  // 触屏端提供轻触按钮展开/收起物品栏（≥42px 热区），无需滚轮也能单手切换
+  touchPill = document.createElement('button')
+  touchPill.type = 'button'
+  touchPill.className = 'hotbar-touch-pill'
+  touchPill.hidden = true
+  touchPill.setAttribute('aria-label', '切换手持物品')
+  touchPill.onclick = () => {
+    if (!bar) return
+    if (bar.classList.contains('hotbar--peek')) {
+      clearTimeout(peekTimer)
+      bar.classList.remove('hotbar--peek')
+    } else {
+      peekHotbar(4000)
+    }
+  }
+  document.body.append(touchPill)
   // 遥控器格子的显隐由无人机模式在放置 / 收回 / 进出遥控时广播。
   const syncDrone = (info?:{placed?:boolean; rc?:boolean}) => {
     if (!droneButton) return

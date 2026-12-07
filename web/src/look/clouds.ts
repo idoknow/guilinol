@@ -105,8 +105,10 @@ export function createClouds(seed = 20241201): CloudField {
     uCover: {value: 0},
     uLit: {value: env.cloudLit.clone()},
     uShade: {value: env.cloudShade.clone()},
-    uHorizon: {value: env.horizon.clone()},
-    uWind: {value: new THREE.Vector2(11, 4)},
+    // 不能和 atmo 同名：Material.prototype.onBeforeCompile 会把 atmo 合并进来，同名的会被换成共享对象，
+    // 这里再往里 copy 就写坏了全城共用的风向和天际线色（漂移量写进 Vector4 → NaN，云团塌成屏幕中央一个白圆）。
+    uCloudHorizon: {value: env.horizon.clone()},
+    uDrift: {value: new THREE.Vector2(11, 4)},
     uField: {value: FIELD},
   }
 
@@ -115,13 +117,13 @@ export function createClouds(seed = 20241201): CloudField {
     side: THREE.FrontSide, toneMapped: false, blending: THREE.NormalBlending, // billboard 永远朝相机，无需双面
     vertexShader: `
       attribute vec3 iOffset; attribute vec2 iScale; attribute float iShade; attribute float iPhase;
-      uniform float uTime, uField, uCover; uniform vec2 uWind; uniform vec3 uSun;
+      uniform float uTime, uField, uCover; uniform vec2 uDrift; uniform vec3 uSun;
       varying vec2 vUv; varying float vShade, vAlpha, vLit, vDepth;
       void main(){
         vUv = uv;
         // 风漂移 + 环形回场：puff 飞出半径后从对侧回来，云场永远包裹玩家。
         vec3 center = iOffset;
-        center.xz += uWind * uTime;
+        center.xz += uDrift * uTime;
         center.xz = mod(center.xz + uField * 0.5, uField) - uField * 0.5;
         center.y += sin(uTime * 0.05 + iPhase) * 12.0;
         // billboard：用相机右/上向量张成面向相机的四边形，体积感靠多层 puff 交叠而非单球法线。
@@ -138,7 +140,7 @@ export function createClouds(seed = 20241201): CloudField {
         vLit = 0.5 + 0.5 * dot(normalize(vec3(iOffset.x, 260.0, iOffset.z)), uSun);
       }`,
     fragmentShader: `
-      uniform vec3 uLit, uShade, uHorizon; uniform float uNight, uField;
+      uniform vec3 uLit, uShade, uCloudHorizon; uniform float uNight, uField;
       varying vec2 vUv; varying float vShade, vAlpha, vLit, vDepth;
       void main(){
         vec2 p = vUv * 2.0 - 1.0;
@@ -157,7 +159,7 @@ export function createClouds(seed = 20241201): CloudField {
         col = mix(col, col * vec3(0.42, 0.47, 0.62), uNight * 0.8);
         // 远处向地平线雾色衰减，避免 billboard 边缘穿帮。
         float haze = smoothstep(uField * 0.45, uField * 1.1, vDepth);
-        col = mix(col, uHorizon, haze * 0.85);
+        col = mix(col, uCloudHorizon, haze * 0.85);
         alpha *= 1.0 - haze * 0.6;
         gl_FragColor = vec4(col, alpha);
       }`,
@@ -179,9 +181,9 @@ export function createClouds(seed = 20241201): CloudField {
     // 颜色只在真的变了时才上传（时辰/天气静止时省三次分量写）。
     if (!sameColor(uniforms.uLit.value, env.cloudLit)) uniforms.uLit.value.copy(env.cloudLit)
     if (!sameColor(uniforms.uShade.value, env.cloudShade)) uniforms.uShade.value.copy(env.cloudShade)
-    if (!sameColor(uniforms.uHorizon.value, env.horizon)) uniforms.uHorizon.value.copy(env.horizon)
+    if (!sameColor(uniforms.uCloudHorizon.value, env.horizon)) uniforms.uCloudHorizon.value.copy(env.horizon)
     // 风向/风速来自共享 atmo.uWind（实时天气开启时由 sky.ts 写入）。
-    uniforms.uWind.value.copy(driftFromShared())
+    uniforms.uDrift.value.copy(driftFromShared())
     void dt // uTime 由 atmo.uTime 统一驱动，这里保留 dt 供将来独立推进。
   }
   group.setWind = (speed: number | null) => {

@@ -1,3 +1,4 @@
+import type {BakedJunction} from './junction-data.ts'
 import type {QuietZonePolygon} from '../game/quiet-zones.ts'
 import type {CityWeather} from './city-flow-profile.ts'
 import type {Solid} from './contact.ts'
@@ -42,6 +43,8 @@ export type Graph = {
   lanes: Lane[]
   walks: [number, number, number, number?, number[]?][]
   signals: Signal[]
+  /** IDOK-1161: junction records baked by pipeline/traffic_rules.py (stop lines, connectors). */
+  junctions?: BakedJunction[]
   quiet?: readonly QuietZonePolygon[]
 }
 export type SurfaceLookup = (x: number, z: number) => readonly number[] | undefined
