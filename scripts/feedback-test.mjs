@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { view, uploadShot } from './feedback-view-fixture.mjs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createHash, createHmac } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 
 const bridge = { Authorization: 'Bearer local-test' },
   draft = { view, kind: '其他', title: '象鼻山入口', body: '请核对入口的朝向', lat: 25.28, lon: 110.3 }
@@ -53,6 +54,24 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
   await photo(discard, 1, 200)
   for (const unused of [discard, extra])
     await api('feedback/' + unused, null, 200, null, { method: 'DELETE' })
+  // IDOK-1133: a game-bug report can carry a gzipped input recording; the owner (and admins) read it back as JSON.
+  {
+    const bug = (await api('feedback', { ...draft, kind: '游戏 bug' })).id,
+      recording = gzipSync(JSON.stringify({ format: 'glol.replay', version: 1, frames: [[16.67]] }))
+    const put = async (target, body, status, headers = {}) =>
+      assert.equal((await fetch(`${origin}/api/feedback/${target}/replay`, { method: 'PUT', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/gzip', ...headers }, body })).status, status)
+    await put(bug, Buffer.from('this is not a gzip stream'), 400)
+    await put(bug, recording, 404, second)
+    await put(id, recording, 409)
+    assert.equal((await api(`feedback/${bug}`)).has_replay, false)
+    await put(bug, recording, 200)
+    const back = await fetch(`${origin}/api/feedback/${bug}/replay`, { headers: { Cookie: cookie } })
+    assert.equal(back.status, 200)
+    assert.equal((await back.json()).format, 'glol.replay')
+    assert.equal((await api(`feedback/${bug}`)).has_replay, true)
+    assert.equal((await fetch(`${origin}/api/feedback/${bug}/replay`, { headers: second })).status, 404)
+    await api(`feedback/${bug}`, null, 200, null, { method: 'DELETE' })
+  }
   await sql(
     `INSERT INTO feedback_photos(feedback_id,n,r2_key,bytes,mime) VALUES('${id}',1,'fb/interrupted.png',4096,'image/png')`,
   )

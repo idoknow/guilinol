@@ -345,7 +345,8 @@ a.fb-photo{color:inherit}
 
 .fb-loc--off .fb-loc-tag::before{background:none;box-shadow:inset 0 0 0 1px var(--ui-text-3)}
 .fb-loc--off .fb-loc-name{color:var(--ui-text-2);font-weight:400}
-/* 「附带位置」开关：bug 类才出现 */
+/* 「附带位置」「附带录制」开关：bug 类才出现；两个开关放不下时换行 */
+.fb-loc:has(.fb-replay:not([hidden])){flex-wrap:wrap}
 .fb-place{
   flex:none;
   position:relative;

@@ -4358,8 +4358,8 @@ function feedbackDetail(id: string) {
               h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
               h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
       ]),
-      (item.view || item.has_view_shot) &&
-        card('游戏视角', [
+      (item.view || item.has_view_shot || item.has_replay) &&
+        card('游戏视角', [item.has_replay && h('p', { class: 'adm-replay' }, h('a', { class: 'ui-btn ui-btn--paper', href: `/?mode=walk&replay=${encodeURIComponent(`/api/feedback/${encodeURIComponent(id)}/replay`)}`, target: '_blank', rel: 'noopener' }, '回放最近 60 秒操作 ↗'), ' ', h('a', { href: `/api/feedback/${encodeURIComponent(id)}/replay`, download: `glol-replay-${id}.json` }, '下载录制')),
           item.has_view_shot && h('img', { class: 'adm-shot', alt: '提交人提交反馈时的游戏画面', src: `/api/feedback/${encodeURIComponent(id)}/view-shot`, loading: 'lazy' }),
           item.view && h('a', { class: 'ui-btn ui-btn--paper adm-open-view', href: '/?view=' + viewToken(item.view), target: '_blank', rel: 'noopener' }, '在游戏中打开此视角 ↗'),
         ]),

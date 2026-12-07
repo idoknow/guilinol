@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：邮箱账号、用户反馈（照片、视角、状态机、对话、邮件提醒）、反馈桥接口与出站推送
-> 代码入口：`lib/feedback.ts`、`lib/feedback-webhook.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`
-> 最后核对：2026-12-06
+> 代码入口：`lib/feedback.ts`、`lib/feedback-webhook.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`、`web/src/ui/feedback-replay.ts`
+> 最后核对：2026-12-07
 
 Rock 2026-11-19 需求：用户提交反馈（带位置、多视角照片），收到后由 AI 直接精细建模，用户能跟踪进度；顺带做账号体系，先只开放邮箱注册。
 
@@ -84,6 +84,7 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 | PUT | /api/feedback/:id/photos/:n | 上传或替换单张（流式写 R2，每次写独立对象），带 EXIF 元数据头 |
 | DELETE | /api/feedback/:id/photos/:n | 在 draft / need_info 时移除单张（含未完成的上传） |
 | DELETE | /api/feedback/:id | 删除本人的草稿及照片 |
+| PUT / GET | /api/feedback/:id/replay | 「游戏 bug」附带的最近 60 秒输入录制（gzip，≤1 MiB，玩家打开「附带录制」才上传；见 [录制与回放](replay.md)） |
 | POST | /api/feedback/:id/submit | 校验后 submitted |
 | GET | /api/feedback?mine=1 | 我的反馈列表 |
 | GET | /api/feedback/:id | 详情 + 时间线（仅本人或 bridge） |
