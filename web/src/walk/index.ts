@@ -153,286 +153,286 @@ export function preloadWalk() {
 
 export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canvas:HTMLCanvasElement,manifest:Manifest,stream:Stream,peaks:PeaksGroup,verify:boolean){
   // IDOK-1128: live getters/setters over this closure for the walker modules split out of this file (walk/walker-ctx.ts).
-  const ctx:WalkCtx={
-    get scene(){return scene},
-    get camera(){return camera},
-    get canvas(){return canvas},
-    get manifest(){return manifest},
-    get stream(){return stream},
-    get verify(){return verify},
-    get profile(){return profile},
-    get net(){return net},set net(v){net=v},
-    get sim(){return sim},get model(){return model},
-    get netModule(){return netModule},set netModule(v){netModule=v},
-    get rig(){return rig},
-    get figure(){return figure},get avatarRig(){return avatarRig},get skinned(){return skinned},get traveller(){return traveller},get ridePose(){return ridePose},get driverPose(){return driverPose},
-    get locomotion(){return locomotion},
-    get dutyProps(){return dutyProps},
-    get dutyGearState(){return dutyGearState},set dutyGearState(v){dutyGearState=v},
-    get dutyFlagHoldMode(){return dutyFlagHoldMode},set dutyFlagHoldMode(v){dutyFlagHoldMode=v},get dutyFlagHoldTimer(){return dutyFlagHoldTimer},set dutyFlagHoldTimer(v){dutyFlagHoldTimer=v},
-    get dutyKnockdownShakePhase(){return dutyKnockdownShakePhase},set dutyKnockdownShakePhase(v){dutyKnockdownShakePhase=v},
-    get syncKnockdownDomState(){return syncKnockdownDomState},
-    get sampleKnockdownY(){return sampleKnockdownY},
-    get trafficCountMesh(){return trafficCountMesh},set trafficCountMesh(v){trafficCountMesh=v},
-    get trafficVisualsMesh(){return trafficVisualsMesh},set trafficVisualsMesh(v){trafficVisualsMesh=v},
-    get trafficTracker(){return trafficTracker},
-    get blockerOut(){return blockerOut},
-    get trafficSamples(){return trafficSamples},
-    get trafficGeomCache(){return trafficGeomCache},
-    get trafficGeomBoxTmp(){return trafficGeomBoxTmp},
-    get trafficMatTmp(){return trafficMatTmp},
-    get readTrafficGeomBounds(){return readTrafficGeomBounds},
-    get updateTrafficActorVelocities(){return updateTrafficActorVelocities},
-    get findMovingTrafficHitAt(){return findMovingTrafficHitAt},
-    get active(){return active},set active(v){active=v},
-    get swim(){return swim},set swim(v){swim=v},
-    get swimOverrideInput(){return swimOverrideInput},set swimOverrideInput(v){swimOverrideInput=v},
-    get wasDeepSwim(){return wasDeepSwim},set wasDeepSwim(v){wasDeepSwim=v},
-    get inDeepSwim(){return inDeepSwim},
-    get cigarette(){return cigarette},
-    get updateSmokePrompt(){return updateSmokePrompt},
-    get smokeMeter(){return smokeMeter},
-    get smokeHint(){return smokeHint},
-    get usable(){return usable},
-    get cancelSmoke(){return cancelSmoke},
-    get notifyDutyNoSmoking(){return notifyDutyNoSmoking},
-    get cancelSmokeForDuty(){return cancelSmokeForDuty},
-    get openSmokeShop(){return openSmokeShop},
-    get isPassengerRiding(){return isPassengerRiding},
-    get chooseSmoke(){return chooseSmoke},
-    get smokeAction(){return smokeAction},
-    get smoking(){return smoking},set smoking(v){smoking=v},get puffSeq(){return puffSeq},set puffSeq(v){puffSeq=v},get dropSeq(){return dropSeq},set dropSeq(v){dropSeq=v},
-    get outfitController(){return outfitController},set outfitController(v){outfitController=v},
-    get TRAFFIC_VOLUNTEER_OUTFIT(){return TRAFFIC_VOLUNTEER_OUTFIT},
-    get rides(){return rides},set rides(v){rides=v},get loading(){return loading},set loading(v){loading=v},
-    get trafficVolunteerActive(){return trafficVolunteerActive},set trafficVolunteerActive(v){trafficVolunteerActive=v},
-    get fittingStage(){return fittingStage},set fittingStage(v){fittingStage=v},
-    get drinksBridge(){return drinksBridge},set drinksBridge(v){drinksBridge=v},
-    get trafficDutyRef(){return trafficDutyRef},set trafficDutyRef(v){trafficDutyRef=v},
-    get syncWalkOutfit(){return syncWalkOutfit},
-    get avatarMeshKey(){return avatarMeshKey},
-    get appliedMeshKey(){return appliedMeshKey},set appliedMeshKey(v){appliedMeshKey=v},
-    get appearanceVersion(){return appearanceVersion},set appearanceVersion(v){appearanceVersion=v},
-    get riderJoints(){return riderJoints},
-    get applyGripPose(){return applyGripPose},
-    get ebikeRig(){return ebikeRig},
-    get bicycleRig(){return bicycleRig},
-    get carRig(){return carRig},
-    get stuntMode(){return stuntMode},
-    get defaultCarGta(){return defaultCarGta},
-    get carGtaOverride(){return carGtaOverride},set carGtaOverride(v){carGtaOverride=v},
-    get kickstandStrict(){return kickstandStrict},set kickstandStrict(v){kickstandStrict=v},
-    get carGearbox(){return carGearbox},
-    get carPersistedGearbox(){return carPersistedGearbox},
-    get carRollaway(){return carRollaway},set carRollaway(v){carRollaway=v},
-    get carEngageKick(){return carEngageKick},set carEngageKick(v){carEngageKick=v},
-    get carShake(){return carShake},set carShake(v){carShake=v},get carShakePhase(){return carShakePhase},set carShakePhase(v){carShakePhase=v},get carSpeedArm(){return carSpeedArm},set carSpeedArm(v){carSpeedArm=v},
-    get bikeTipShake(){return bikeTipShake},set bikeTipShake(v){bikeTipShake=v},get bikeTipShakePhase(){return bikeTipShakePhase},set bikeTipShakePhase(v){bikeTipShakePhase=v},
-    get debugRidePresets(){return debugRidePresets},
-    get ebikeCyclePresets(){return ebikeCyclePresets},
-    get isPersonalRide(){return isPersonalRide},
-    get ebikeFx(){return ebikeFx},
-    get ebikeAudio(){return ebikeAudio},
-    get carAudio(){return carAudio},
-    get ZERO_RIDE_INPUT(){return ZERO_RIDE_INPUT},
-    get ebikeMountStartPos(){return ebikeMountStartPos},get ebikeMountStartRot(){return ebikeMountStartRot},
-    get ebikeMountStartYaw(){return ebikeMountStartYaw},set ebikeMountStartYaw(v){ebikeMountStartYaw=v},get ebikeMountElapsed(){return ebikeMountElapsed},set ebikeMountElapsed(v){ebikeMountElapsed=v},
-    get mountedStaticBike(){return mountedStaticBike},set mountedStaticBike(v){mountedStaticBike=v},
-    get mountedStaticCar(){return mountedStaticCar},set mountedStaticCar(v){mountedStaticCar=v},
-    get ebikeState(){return ebikeState},set ebikeState(v){ebikeState=v},
-    get autoCrashOverride(){return autoCrashOverride},set autoCrashOverride(v){autoCrashOverride=v},
-    get downedBikes(){return downedBikes},
-    get _seatTmp(){return _seatTmp},get _rigPosTmp(){return _rigPosTmp},
-    get prevAudioPark(){return prevAudioPark},set prevAudioPark(v){prevAudioPark=v},get prevAudioGear(){return prevAudioGear},set prevAudioGear(v){prevAudioGear=v},get prevAudioLight(){return prevAudioLight},set prevAudioLight(v){prevAudioLight=v},get prevAudioBlink(){return prevAudioBlink},set prevAudioBlink(v){prevAudioBlink=v},get prevAudioHorn(){return prevAudioHorn},set prevAudioHorn(v){prevAudioHorn=v},
-    get crashSession(){return crashSession},set crashSession(v){crashSession=v},
-    get standUpSession(){return standUpSession},set standUpSession(v){standUpSession=v},
-    get pickupSession(){return pickupSession},set pickupSession(v){pickupSession=v},
-    get twoWheelOp(){return twoWheelOp},set twoWheelOp(v){twoWheelOp=v},
-    get carHeadlight(){return carHeadlight},set carHeadlight(v){carHeadlight=v},
-    get carHeadlightManual(){return carHeadlightManual},set carHeadlightManual(v){carHeadlightManual=v},
-    get actionButton(){return actionButton},
-    get shopHintGroup(){return shopHintGroup},
-    get shopRingGeo(){return shopRingGeo},
-    get shopRings(){return shopRings},
-    get SHOWROOM_SIGNATURES(){return SHOWROOM_SIGNATURES},
-    get ebikeShowroomGroup(){return ebikeShowroomGroup},
-    get showroomBikes(){return showroomBikes},
-    get shopEbikeShowcaseRig(){return shopEbikeShowcaseRig},
-    get savedStreetPose(){return savedStreetPose},set savedStreetPose(v){savedStreetPose=v},
-    get shopCam(){return shopCam},set shopCam(v){shopCam=v},
-    get shopLookTarget(){return shopLookTarget},
-    get testRideBrakeTimer(){return testRideBrakeTimer},set testRideBrakeTimer(v){testRideBrakeTimer=v},
-    get testRideOobSince(){return testRideOobSince},set testRideOobSince(v){testRideOobSince=v},
-    get finishActiveTestRide(){return finishActiveTestRide},
-    get summonPersonalWithToast(){return summonPersonalWithToast},
-    get openSafeWardrobe(){return openSafeWardrobe},
-    get openGarage(){return openGarage},
-    get syncShopShowcaseBike(){return syncShopShowcaseBike},
-    get shopRay(){return shopRay},
-    get shopBall(){return shopBall},
-    get shopCamDir(){return shopCamDir},
-    get shopCamId(){return shopCamId},
-    get shopWallFilter(){return shopWallFilter},
-    get updateShopShowcaseCamera(){return updateShopShowcaseCamera},
-    get shopOverlay(){return shopOverlay},set shopOverlay(v){shopOverlay=v},
-    get ensureFittingStage(){return ensureFittingStage},
-    get mountOverlay(){return mountOverlay},
-    get syncShopOverlay(){return syncShopOverlay},
-    get buildInteractionContext(){return buildInteractionContext},
-    get interactArbiter(){return interactArbiter},
-    get syncGameTravelState(){return syncGameTravelState},
-    get updateShopHintRings(){return updateShopHintRings},
-    get locateParkedBike(){return locateParkedBike},
-    get sharedWheelieHintAt(){return sharedWheelieHintAt},set sharedWheelieHintAt(v){sharedWheelieHintAt=v},
-    get lastDamagedHintAt(){return lastDamagedHintAt},set lastDamagedHintAt(v){lastDamagedHintAt=v},
-    get prevTwoWheelSpeed(){return prevTwoWheelSpeed},set prevTwoWheelSpeed(v){prevTwoWheelSpeed=v},
-    get bicyclePedalPhase(){return bicyclePedalPhase},set bicyclePedalPhase(v){bicyclePedalPhase=v},get bicycleFootWeight(){return bicycleFootWeight},set bicycleFootWeight(v){bicycleFootWeight=v},
-    get prevCarSpeed(){return prevCarSpeed},set prevCarSpeed(v){prevCarSpeed=v},get prevCarObstacle(){return prevCarObstacle},set prevCarObstacle(v){prevCarObstacle=v},get lastCarBraking(){return lastCarBraking},set lastCarBraking(v){lastCarBraking=v},
-    get actionButtonEl(){return actionButtonEl},set actionButtonEl(v){actionButtonEl=v},
-    get MAX_WORLD_DAMAGED_BIKES(){return MAX_WORLD_DAMAGED_BIKES},
-    get DAMAGED_BIKE_RECYCLE_DIST_M(){return DAMAGED_BIKE_RECYCLE_DIST_M},
-    get downedHazardGeo(){return downedHazardGeo},
-    get downedDamagedHazardGeo(){return downedDamagedHazardGeo},
-    get downedHazardCluster(){return downedHazardCluster},
-    get attachDownedHazard(){return attachDownedHazard},
-    get removeDownedHazard(){return removeDownedHazard},
-    get recycleDownedDamagedEntry(){return recycleDownedDamagedEntry},
-    get syncCarDomDataset(){return syncCarDomDataset},
-    get handleCarGearboxEvent(){return handleCarGearboxEvent},
-    get handleCarGearboxResult(){return handleCarGearboxResult},
-    get settleCarRollaway(){return settleCarRollaway},
-    get findDownedNear(){return findDownedNear},
-    get syncAllDownedPoses(){return syncAllDownedPoses},
-    get releaseDynamicCar(){return releaseDynamicCar},
-    get releaseDynamicBike(){return releaseDynamicBike},
-    get resetEbikeForMount(){return resetEbikeForMount},
-    get publishMountedEbike(){return publishMountedEbike},
-    get fishing(){return fishing},set fishing(v){fishing=v},
-    get fishingLoad(){return fishingLoad},set fishingLoad(v){fishingLoad=v},
-    get loadFishing(){return loadFishing},
-    get fishingOn(){return fishingOn},
-    get swimOn(){return swimOn},
-    get FISH_NEAR(){return FISH_NEAR},
-    get fishMarks(){return fishMarks},
-    get steles(){return steles},
-    get spotSigns(){return spotSigns},
-    get footMetrics(){return footMetrics},
-    get firstPersonHidden(){return firstPersonHidden},set firstPersonHidden(v){firstPersonHidden=v},
-    get soleOffset(){return soleOffset},get footTmp(){return footTmp},
-    get lmFloorCache(){return lmFloorCache},
-    get FLOOR_SLICE_MS(){return FLOOR_SLICE_MS},
-    get floorSliceAt(){return floorSliceAt},set floorSliceAt(v){floorSliceAt=v},
-    get _va(){return _va},get _vb(){return _vb},get _vc(){return _vc},get _inst(){return _inst},
-    get getLandmarkFloorGrid(){return getLandmarkFloorGrid},
-    get buildLandmarkFloorGrid(){return buildLandmarkFloorGrid},
-    get sampleFloorTris(){return sampleFloorTris},
-    get visualFloorAt(){return visualFloorAt},
-    get liveSoleLocalY(){return liveSoleLocalY},
-    get applyFootController(){return applyFootController},
-    get mixer(){return mixer},get actions(){return actions},
-    get action(){return action},set action(v){action=v},get activeClipName(){return activeClipName},set activeClipName(v){activeClipName=v},get yaw(){return yaw},set yaw(v){yaw=v},get pitch(){return pitch},set pitch(v){pitch=v},get arm(){return arm},set arm(v){arm=v},get swimArmCap(){return swimArmCap},set swimArmCap(v){swimArmCap=v},get facing(){return facing},set facing(v){facing=v},get bankLean(){return bankLean},set bankLean(v){bankLean=v},get strideLean(){return strideLean},set strideLean(v){strideLean=v},get prevSpeed(){return prevSpeed},set prevSpeed(v){prevSpeed=v},
-    get stopLocomotionActions(){return stopLocomotionActions},
-    get forceLocomotionClip(){return forceLocomotionClip},
-    get restoreFootLocomotion(){return restoreFootLocomotion},
-    get emote(){return emote},
-    get ticketHandover(){return ticketHandover},
-    get canEmote(){return canEmote},
-    get wheel(){return wheel},
-    get saluteEnd(){return saluteEnd},
-    get vx(){return vx},set vx(v){vx=v},get vz(){return vz},set vz(v){vz=v},get velocity(){return velocity},set velocity(v){velocity=v},get grounded(){return grounded},set grounded(v){grounded=v},get wasGroundedFoot(){return wasGroundedFoot},set wasGroundedFoot(v){wasGroundedFoot=v},get crouching(){return crouching},set crouching(v){crouching=v},get jumpStage(){return jumpStage},set jumpStage(v){jumpStage=v},get jumpStageTimer(){return jumpStageTimer},set jumpStageTimer(v){jumpStageTimer=v},get coyoteTimer(){return coyoteTimer},set coyoteTimer(v){coyoteTimer=v},get jumpTimer(){return jumpTimer},set jumpTimer(v){jumpTimer=v},get poseAlpha(){return poseAlpha},set poseAlpha(v){poseAlpha=v},
-    get manualClock(){return manualClock},
-    get walkClockEpoch(){return walkClockEpoch},set walkClockEpoch(v){walkClockEpoch=v},
-    get resetWalkClock(){return resetWalkClock},
-    get stamina(){return stamina},
-    get staminaUnlimited(){return staminaUnlimited},set staminaUnlimited(v){staminaUnlimited=v},
-    get emitStamina(){return emitStamina},
-    get visualSpeed(){return visualSpeed},set visualSpeed(v){visualSpeed=v},
-    get poseInterp(){return poseInterp},
-    get visPoseOut(){return visPoseOut},
-    get airTracked(){return airTracked},set airTracked(v){airTracked=v},get airLaunchFootY(){return airLaunchFootY},set airLaunchFootY(v){airLaunchFootY=v},get airPeakFootY(){return airPeakFootY},set airPeakFootY(v){airPeakFootY=v},get airMinVy(){return airMinVy},set airMinVy(v){airMinVy=v},get prevContactKnockdownAt(){return prevContactKnockdownAt},set prevContactKnockdownAt(v){prevContactKnockdownAt=v},get prevObstacleTripAt(){return prevObstacleTripAt},set prevObstacleTripAt(v){prevObstacleTripAt=v},
-    get resetAirTracker(){return resetAirTracker},
-    get resets(){return resets},set resets(v){resets=v},get steps(){return steps},set steps(v){steps=v},get physicsMs(){return physicsMs},set physicsMs(v){physicsMs=v},get elapsed(){return elapsed},set elapsed(v){elapsed=v},get lastHits(){return lastHits},set lastHits(v){lastHits=v},get wasLandmarkHit(){return wasLandmarkHit},set wasLandmarkHit(v){wasLandmarkHit=v},
-    get wasCameraExternal(){return wasCameraExternal},set wasCameraExternal(v){wasCameraExternal=v},get lastFollowFov(){return lastFollowFov},set lastFollowFov(v){lastFollowFov=v},
-    get isExternalCameraActive(){return isExternalCameraActive},
-    get input(){return input},
-    get carHudBox(){return carHudBox},
-    get boatHudBox(){return boatHudBox},
-    get boatLightCached(){return boatLightCached},set boatLightCached(v){boatLightCached=v},get boatLightDirty(){return boatLightDirty},set boatLightDirty(v){boatLightDirty=v},get boatLightNightPrev(){return boatLightNightPrev},set boatLightNightPrev(v){boatLightNightPrev=v},
-    get readBoatLightLit(){return readBoatLightLit},
-    get safe(){return safe},get posOut(){return posOut},get footOut(){return footOut},get wish(){return wish},
-    get spawns(){return spawns},
-    get external(){return external},set external(v){external=v},get blockedWater(){return blockedWater},set blockedWater(v){blockedWater=v},get held(){return held},set held(v){held=v},
-    get BANK_STUCK_SEC(){return BANK_STUCK_SEC},get bankAnchor(){return bankAnchor},
-    get bankStuck(){return bankStuck},set bankStuck(v){bankStuck=v},
-    get still(){return still},
-    get launch(){return launch},set launch(v){launch=v},
-    get beginLaunch(){return beginLaunch},
-    get endLaunch(){return endLaunch},
-    get vehicleHitAt(){return vehicleHitAt},
-    get launchWorld(){return launchWorld},
-    get setSnap(){return setSnap},
-    get resetMotion(){return resetMotion},
-    get supportAt(){return supportAt},get carSupportAt(){return carSupportAt},get carTreadAt(){return carTreadAt},get trafficSupportAt(){return trafficSupportAt},get busSupportAt(){return busSupportAt},
-    get loadRides(){return loadRides},
-    get BOAT_BOARD_DUR(){return BOAT_BOARD_DUR},get BOAT_LAND_DUR(){return BOAT_LAND_DUR},
-    get boatBoardFrom(){return boatBoardFrom},get boatLandFrom(){return boatLandFrom},
-    get boatBoardElapsed(){return boatBoardElapsed},set boatBoardElapsed(v){boatBoardElapsed=v},get boatBoardYaw(){return boatBoardYaw},set boatBoardYaw(v){boatBoardYaw=v},get boatLandElapsed(){return boatLandElapsed},set boatLandElapsed(v){boatLandElapsed=v},get boatLandYaw(){return boatLandYaw},set boatLandYaw(v){boatLandYaw=v},
-    get wasBoat(){return wasBoat},set wasBoat(v){wasBoat=v},get wasBike(){return wasBike},set wasBike(v){wasBike=v},get wasCar(){return wasCar},set wasCar(v){wasCar=v},get bikeObstacle(){return bikeObstacle},set bikeObstacle(v){bikeObstacle=v},
-    get place(){return place},
-    get destination(){return destination},set destination(v){destination=v},
-    get bridge(){return bridge},get bridgeEye(){return bridgeEye},
-    get bridgeDistance(){return bridgeDistance},
-    get collisionBounds(){return collisionBounds},
-    get vehicleCollisionReady(){return vehicleCollisionReady},
-    get lastEnterFailureCause(){return lastEnterFailureCause},set lastEnterFailureCause(v){lastEnterFailureCause=v},
-    get enter(){return enter},
-    get lastMoveTs(){return lastMoveTs},set lastMoveTs(v){lastMoveTs=v},
-    get currentActivity(){return currentActivity},
-    get currentMobility(){return currentMobility},
-    get combat(){return combat},
-    get vehiclePose(){return vehiclePose},
-    get passengerHolder(){return passengerHolder},set passengerHolder(v){passengerHolder=v},
-    get checkSeat(){return checkSeat},
-    get passengerPose(){return passengerPose},
-    get captureContext(){return captureContext},
-    get poseSpeedAt(){return poseSpeedAt},set poseSpeedAt(v){poseSpeedAt=v},get poseSpeedX(){return poseSpeedX},set poseSpeedX(v){poseSpeedX=v},get poseSpeedZ(){return poseSpeedZ},set poseSpeedZ(v){poseSpeedZ=v},get poseSpeedValue(){return poseSpeedValue},set poseSpeedValue(v){poseSpeedValue=v},
-    get resetPoseSpeed(){return resetPoseSpeed},
-    get poseSpeed(){return poseSpeed},
-    get attachMp(){return attachMp},
-    get joinStatus(){return joinStatus},
-    get disconnect(){return disconnect},
-    get leave(){return leave},
-    get resetWalk(){return resetWalk},
-    get canPlaceCrashOffset(){return canPlaceCrashOffset},
-    get triggerTwoWheelCrash(){return triggerTwoWheelCrash},
-    get resolveSafeRiderSpot(){return resolveSafeRiderSpot},
-    get beginStandUpFromCrash(){return beginStandUpFromCrash},
-    get triggerBikeSlipKnockdownAction(){return triggerBikeSlipKnockdownAction},
-    get viewBlend(){return viewBlend},set viewBlend(v){viewBlend=v},
-    get camAnchor(){return camAnchor},get blendFrom(){return blendFrom},get blendTurn(){return blendTurn},get blendEye(){return blendEye},
-    get bikeGround(){return bikeGround},get bikeHeightAt(){return bikeHeightAt},
-    get bikeGroundMesh(){return bikeGroundMesh},set bikeGroundMesh(v){bikeGroundMesh=v},
-    get carStepMesh(){return carStepMesh},set carStepMesh(v){carStepMesh=v},get carStepX(){return carStepX},set carStepX(v){carStepX=v},get carStepBase(){return carStepBase},set carStepBase(v){carStepBase=v},get carStepZ(){return carStepZ},set carStepZ(v){carStepZ=v},get carStepLift(){return carStepLift},set carStepLift(v){carStepLift=v},
-    get follow(){return follow},
-    get followCamera(){return followCamera},
-    get terrainRay(){return terrainRay},
-    get boatClearance(){return boatClearance},
-    get sit(){return sit},
-    get probe(){return probe},
-    get syncSceneObstacleVolumes(){return syncSceneObstacleVolumes},
-    get physicsFrame(){return physicsFrame},
-    get tick(){return tick},
-    get applyPlayerCommands(){return applyPlayerCommands},
-    get triggerKnockdownCommand(){return triggerKnockdownCommand},
-    get tickWalk(){return tickWalk},
-    get cameraHold(){return cameraHold},set cameraHold(v){cameraHold=v},get camHoldBlend(){return camHoldBlend},set camHoldBlend(v){camHoldBlend=v},
-    get holdAim(){return holdAim},set holdAim(v){holdAim=v},
-    get holdLayer(){return holdLayer},get holdTarget(){return holdTarget},get holdEffector(){return holdEffector},
-    get applyCameraHold(){return applyCameraHold},
-    get photoSupport(){return photoSupport},
-    get findUnstuck(){return findUnstuck},
-    get guarded(){return guarded},
-  }
+  const ctx:WalkCtx=new (class WalkCtxLive{
+    get scene(){return scene};
+    get camera(){return camera};
+    get canvas(){return canvas};
+    get manifest(){return manifest};
+    get stream(){return stream};
+    get verify(){return verify};
+    get profile(){return profile};
+    get net(){return net};set net(v){net=v};
+    get sim(){return sim};get model(){return model};
+    get netModule(){return netModule};set netModule(v){netModule=v};
+    get rig(){return rig};
+    get figure(){return figure};get avatarRig(){return avatarRig};get skinned(){return skinned};get traveller(){return traveller};get ridePose(){return ridePose};get driverPose(){return driverPose};
+    get locomotion(){return locomotion};
+    get dutyProps(){return dutyProps};
+    get dutyGearState(){return dutyGearState};set dutyGearState(v){dutyGearState=v};
+    get dutyFlagHoldMode(){return dutyFlagHoldMode};set dutyFlagHoldMode(v){dutyFlagHoldMode=v};get dutyFlagHoldTimer(){return dutyFlagHoldTimer};set dutyFlagHoldTimer(v){dutyFlagHoldTimer=v};
+    get dutyKnockdownShakePhase(){return dutyKnockdownShakePhase};set dutyKnockdownShakePhase(v){dutyKnockdownShakePhase=v};
+    get syncKnockdownDomState(){return syncKnockdownDomState};
+    get sampleKnockdownY(){return sampleKnockdownY};
+    get trafficCountMesh(){return trafficCountMesh};set trafficCountMesh(v){trafficCountMesh=v};
+    get trafficVisualsMesh(){return trafficVisualsMesh};set trafficVisualsMesh(v){trafficVisualsMesh=v};
+    get trafficTracker(){return trafficTracker};
+    get blockerOut(){return blockerOut};
+    get trafficSamples(){return trafficSamples};
+    get trafficGeomCache(){return trafficGeomCache};
+    get trafficGeomBoxTmp(){return trafficGeomBoxTmp};
+    get trafficMatTmp(){return trafficMatTmp};
+    get readTrafficGeomBounds(){return readTrafficGeomBounds};
+    get updateTrafficActorVelocities(){return updateTrafficActorVelocities};
+    get findMovingTrafficHitAt(){return findMovingTrafficHitAt};
+    get active(){return active};set active(v){active=v};
+    get swim(){return swim};set swim(v){swim=v};
+    get swimOverrideInput(){return swimOverrideInput};set swimOverrideInput(v){swimOverrideInput=v};
+    get wasDeepSwim(){return wasDeepSwim};set wasDeepSwim(v){wasDeepSwim=v};
+    get inDeepSwim(){return inDeepSwim};
+    get cigarette(){return cigarette};
+    get updateSmokePrompt(){return updateSmokePrompt};
+    get smokeMeter(){return smokeMeter};
+    get smokeHint(){return smokeHint};
+    get usable(){return usable};
+    get cancelSmoke(){return cancelSmoke};
+    get notifyDutyNoSmoking(){return notifyDutyNoSmoking};
+    get cancelSmokeForDuty(){return cancelSmokeForDuty};
+    get openSmokeShop(){return openSmokeShop};
+    get isPassengerRiding(){return isPassengerRiding};
+    get chooseSmoke(){return chooseSmoke};
+    get smokeAction(){return smokeAction};
+    get smoking(){return smoking};set smoking(v){smoking=v};get puffSeq(){return puffSeq};set puffSeq(v){puffSeq=v};get dropSeq(){return dropSeq};set dropSeq(v){dropSeq=v};
+    get outfitController(){return outfitController};set outfitController(v){outfitController=v};
+    get TRAFFIC_VOLUNTEER_OUTFIT(){return TRAFFIC_VOLUNTEER_OUTFIT};
+    get rides(){return rides};set rides(v){rides=v};get loading(){return loading};set loading(v){loading=v};
+    get trafficVolunteerActive(){return trafficVolunteerActive};set trafficVolunteerActive(v){trafficVolunteerActive=v};
+    get fittingStage(){return fittingStage};set fittingStage(v){fittingStage=v};
+    get drinksBridge(){return drinksBridge};set drinksBridge(v){drinksBridge=v};
+    get trafficDutyRef(){return trafficDutyRef};set trafficDutyRef(v){trafficDutyRef=v};
+    get syncWalkOutfit(){return syncWalkOutfit};
+    get avatarMeshKey(){return avatarMeshKey};
+    get appliedMeshKey(){return appliedMeshKey};set appliedMeshKey(v){appliedMeshKey=v};
+    get appearanceVersion(){return appearanceVersion};set appearanceVersion(v){appearanceVersion=v};
+    get riderJoints(){return riderJoints};
+    get applyGripPose(){return applyGripPose};
+    get ebikeRig(){return ebikeRig};
+    get bicycleRig(){return bicycleRig};
+    get carRig(){return carRig};
+    get stuntMode(){return stuntMode};
+    get defaultCarGta(){return defaultCarGta};
+    get carGtaOverride(){return carGtaOverride};set carGtaOverride(v){carGtaOverride=v};
+    get kickstandStrict(){return kickstandStrict};set kickstandStrict(v){kickstandStrict=v};
+    get carGearbox(){return carGearbox};
+    get carPersistedGearbox(){return carPersistedGearbox};
+    get carRollaway(){return carRollaway};set carRollaway(v){carRollaway=v};
+    get carEngageKick(){return carEngageKick};set carEngageKick(v){carEngageKick=v};
+    get carShake(){return carShake};set carShake(v){carShake=v};get carShakePhase(){return carShakePhase};set carShakePhase(v){carShakePhase=v};get carSpeedArm(){return carSpeedArm};set carSpeedArm(v){carSpeedArm=v};
+    get bikeTipShake(){return bikeTipShake};set bikeTipShake(v){bikeTipShake=v};get bikeTipShakePhase(){return bikeTipShakePhase};set bikeTipShakePhase(v){bikeTipShakePhase=v};
+    get debugRidePresets(){return debugRidePresets};
+    get ebikeCyclePresets(){return ebikeCyclePresets};
+    get isPersonalRide(){return isPersonalRide};
+    get ebikeFx(){return ebikeFx};
+    get ebikeAudio(){return ebikeAudio};
+    get carAudio(){return carAudio};
+    get ZERO_RIDE_INPUT(){return ZERO_RIDE_INPUT};
+    get ebikeMountStartPos(){return ebikeMountStartPos};get ebikeMountStartRot(){return ebikeMountStartRot};
+    get ebikeMountStartYaw(){return ebikeMountStartYaw};set ebikeMountStartYaw(v){ebikeMountStartYaw=v};get ebikeMountElapsed(){return ebikeMountElapsed};set ebikeMountElapsed(v){ebikeMountElapsed=v};
+    get mountedStaticBike(){return mountedStaticBike};set mountedStaticBike(v){mountedStaticBike=v};
+    get mountedStaticCar(){return mountedStaticCar};set mountedStaticCar(v){mountedStaticCar=v};
+    get ebikeState(){return ebikeState};set ebikeState(v){ebikeState=v};
+    get autoCrashOverride(){return autoCrashOverride};set autoCrashOverride(v){autoCrashOverride=v};
+    get downedBikes(){return downedBikes};
+    get _seatTmp(){return _seatTmp};get _rigPosTmp(){return _rigPosTmp};
+    get prevAudioPark(){return prevAudioPark};set prevAudioPark(v){prevAudioPark=v};get prevAudioGear(){return prevAudioGear};set prevAudioGear(v){prevAudioGear=v};get prevAudioLight(){return prevAudioLight};set prevAudioLight(v){prevAudioLight=v};get prevAudioBlink(){return prevAudioBlink};set prevAudioBlink(v){prevAudioBlink=v};get prevAudioHorn(){return prevAudioHorn};set prevAudioHorn(v){prevAudioHorn=v};
+    get crashSession(){return crashSession};set crashSession(v){crashSession=v};
+    get standUpSession(){return standUpSession};set standUpSession(v){standUpSession=v};
+    get pickupSession(){return pickupSession};set pickupSession(v){pickupSession=v};
+    get twoWheelOp(){return twoWheelOp};set twoWheelOp(v){twoWheelOp=v};
+    get carHeadlight(){return carHeadlight};set carHeadlight(v){carHeadlight=v};
+    get carHeadlightManual(){return carHeadlightManual};set carHeadlightManual(v){carHeadlightManual=v};
+    get actionButton(){return actionButton};
+    get shopHintGroup(){return shopHintGroup};
+    get shopRingGeo(){return shopRingGeo};
+    get shopRings(){return shopRings};
+    get SHOWROOM_SIGNATURES(){return SHOWROOM_SIGNATURES};
+    get ebikeShowroomGroup(){return ebikeShowroomGroup};
+    get showroomBikes(){return showroomBikes};
+    get shopEbikeShowcaseRig(){return shopEbikeShowcaseRig};
+    get savedStreetPose(){return savedStreetPose};set savedStreetPose(v){savedStreetPose=v};
+    get shopCam(){return shopCam};set shopCam(v){shopCam=v};
+    get shopLookTarget(){return shopLookTarget};
+    get testRideBrakeTimer(){return testRideBrakeTimer};set testRideBrakeTimer(v){testRideBrakeTimer=v};
+    get testRideOobSince(){return testRideOobSince};set testRideOobSince(v){testRideOobSince=v};
+    get finishActiveTestRide(){return finishActiveTestRide};
+    get summonPersonalWithToast(){return summonPersonalWithToast};
+    get openSafeWardrobe(){return openSafeWardrobe};
+    get openGarage(){return openGarage};
+    get syncShopShowcaseBike(){return syncShopShowcaseBike};
+    get shopRay(){return shopRay};
+    get shopBall(){return shopBall};
+    get shopCamDir(){return shopCamDir};
+    get shopCamId(){return shopCamId};
+    get shopWallFilter(){return shopWallFilter};
+    get updateShopShowcaseCamera(){return updateShopShowcaseCamera};
+    get shopOverlay(){return shopOverlay};set shopOverlay(v){shopOverlay=v};
+    get ensureFittingStage(){return ensureFittingStage};
+    get mountOverlay(){return mountOverlay};
+    get syncShopOverlay(){return syncShopOverlay};
+    get buildInteractionContext(){return buildInteractionContext};
+    get interactArbiter(){return interactArbiter};
+    get syncGameTravelState(){return syncGameTravelState};
+    get updateShopHintRings(){return updateShopHintRings};
+    get locateParkedBike(){return locateParkedBike};
+    get sharedWheelieHintAt(){return sharedWheelieHintAt};set sharedWheelieHintAt(v){sharedWheelieHintAt=v};
+    get lastDamagedHintAt(){return lastDamagedHintAt};set lastDamagedHintAt(v){lastDamagedHintAt=v};
+    get prevTwoWheelSpeed(){return prevTwoWheelSpeed};set prevTwoWheelSpeed(v){prevTwoWheelSpeed=v};
+    get bicyclePedalPhase(){return bicyclePedalPhase};set bicyclePedalPhase(v){bicyclePedalPhase=v};get bicycleFootWeight(){return bicycleFootWeight};set bicycleFootWeight(v){bicycleFootWeight=v};
+    get prevCarSpeed(){return prevCarSpeed};set prevCarSpeed(v){prevCarSpeed=v};get prevCarObstacle(){return prevCarObstacle};set prevCarObstacle(v){prevCarObstacle=v};get lastCarBraking(){return lastCarBraking};set lastCarBraking(v){lastCarBraking=v};
+    get actionButtonEl(){return actionButtonEl};set actionButtonEl(v){actionButtonEl=v};
+    get MAX_WORLD_DAMAGED_BIKES(){return MAX_WORLD_DAMAGED_BIKES};
+    get DAMAGED_BIKE_RECYCLE_DIST_M(){return DAMAGED_BIKE_RECYCLE_DIST_M};
+    get downedHazardGeo(){return downedHazardGeo};
+    get downedDamagedHazardGeo(){return downedDamagedHazardGeo};
+    get downedHazardCluster(){return downedHazardCluster};
+    get attachDownedHazard(){return attachDownedHazard};
+    get removeDownedHazard(){return removeDownedHazard};
+    get recycleDownedDamagedEntry(){return recycleDownedDamagedEntry};
+    get syncCarDomDataset(){return syncCarDomDataset};
+    get handleCarGearboxEvent(){return handleCarGearboxEvent};
+    get handleCarGearboxResult(){return handleCarGearboxResult};
+    get settleCarRollaway(){return settleCarRollaway};
+    get findDownedNear(){return findDownedNear};
+    get syncAllDownedPoses(){return syncAllDownedPoses};
+    get releaseDynamicCar(){return releaseDynamicCar};
+    get releaseDynamicBike(){return releaseDynamicBike};
+    get resetEbikeForMount(){return resetEbikeForMount};
+    get publishMountedEbike(){return publishMountedEbike};
+    get fishing(){return fishing};set fishing(v){fishing=v};
+    get fishingLoad(){return fishingLoad};set fishingLoad(v){fishingLoad=v};
+    get loadFishing(){return loadFishing};
+    get fishingOn(){return fishingOn};
+    get swimOn(){return swimOn};
+    get FISH_NEAR(){return FISH_NEAR};
+    get fishMarks(){return fishMarks};
+    get steles(){return steles};
+    get spotSigns(){return spotSigns};
+    get footMetrics(){return footMetrics};
+    get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
+    get soleOffset(){return soleOffset};get footTmp(){return footTmp};
+    get lmFloorCache(){return lmFloorCache};
+    get FLOOR_SLICE_MS(){return FLOOR_SLICE_MS};
+    get floorSliceAt(){return floorSliceAt};set floorSliceAt(v){floorSliceAt=v};
+    get _va(){return _va};get _vb(){return _vb};get _vc(){return _vc};get _inst(){return _inst};
+    get getLandmarkFloorGrid(){return getLandmarkFloorGrid};
+    get buildLandmarkFloorGrid(){return buildLandmarkFloorGrid};
+    get sampleFloorTris(){return sampleFloorTris};
+    get visualFloorAt(){return visualFloorAt};
+    get liveSoleLocalY(){return liveSoleLocalY};
+    get applyFootController(){return applyFootController};
+    get mixer(){return mixer};get actions(){return actions};
+    get action(){return action};set action(v){action=v};get activeClipName(){return activeClipName};set activeClipName(v){activeClipName=v};get yaw(){return yaw};set yaw(v){yaw=v};get pitch(){return pitch};set pitch(v){pitch=v};get arm(){return arm};set arm(v){arm=v};get swimArmCap(){return swimArmCap};set swimArmCap(v){swimArmCap=v};get facing(){return facing};set facing(v){facing=v};get bankLean(){return bankLean};set bankLean(v){bankLean=v};get strideLean(){return strideLean};set strideLean(v){strideLean=v};get prevSpeed(){return prevSpeed};set prevSpeed(v){prevSpeed=v};
+    get stopLocomotionActions(){return stopLocomotionActions};
+    get forceLocomotionClip(){return forceLocomotionClip};
+    get restoreFootLocomotion(){return restoreFootLocomotion};
+    get emote(){return emote};
+    get ticketHandover(){return ticketHandover};
+    get canEmote(){return canEmote};
+    get wheel(){return wheel};
+    get saluteEnd(){return saluteEnd};
+    get vx(){return vx};set vx(v){vx=v};get vz(){return vz};set vz(v){vz=v};get velocity(){return velocity};set velocity(v){velocity=v};get grounded(){return grounded};set grounded(v){grounded=v};get wasGroundedFoot(){return wasGroundedFoot};set wasGroundedFoot(v){wasGroundedFoot=v};get crouching(){return crouching};set crouching(v){crouching=v};get jumpStage(){return jumpStage};set jumpStage(v){jumpStage=v};get jumpStageTimer(){return jumpStageTimer};set jumpStageTimer(v){jumpStageTimer=v};get coyoteTimer(){return coyoteTimer};set coyoteTimer(v){coyoteTimer=v};get jumpTimer(){return jumpTimer};set jumpTimer(v){jumpTimer=v};get poseAlpha(){return poseAlpha};set poseAlpha(v){poseAlpha=v};
+    get manualClock(){return manualClock};
+    get walkClockEpoch(){return walkClockEpoch};set walkClockEpoch(v){walkClockEpoch=v};
+    get resetWalkClock(){return resetWalkClock};
+    get stamina(){return stamina};
+    get staminaUnlimited(){return staminaUnlimited};set staminaUnlimited(v){staminaUnlimited=v};
+    get emitStamina(){return emitStamina};
+    get visualSpeed(){return visualSpeed};set visualSpeed(v){visualSpeed=v};
+    get poseInterp(){return poseInterp};
+    get visPoseOut(){return visPoseOut};
+    get airTracked(){return airTracked};set airTracked(v){airTracked=v};get airLaunchFootY(){return airLaunchFootY};set airLaunchFootY(v){airLaunchFootY=v};get airPeakFootY(){return airPeakFootY};set airPeakFootY(v){airPeakFootY=v};get airMinVy(){return airMinVy};set airMinVy(v){airMinVy=v};get prevContactKnockdownAt(){return prevContactKnockdownAt};set prevContactKnockdownAt(v){prevContactKnockdownAt=v};get prevObstacleTripAt(){return prevObstacleTripAt};set prevObstacleTripAt(v){prevObstacleTripAt=v};
+    get resetAirTracker(){return resetAirTracker};
+    get resets(){return resets};set resets(v){resets=v};get steps(){return steps};set steps(v){steps=v};get physicsMs(){return physicsMs};set physicsMs(v){physicsMs=v};get elapsed(){return elapsed};set elapsed(v){elapsed=v};get lastHits(){return lastHits};set lastHits(v){lastHits=v};get wasLandmarkHit(){return wasLandmarkHit};set wasLandmarkHit(v){wasLandmarkHit=v};
+    get wasCameraExternal(){return wasCameraExternal};set wasCameraExternal(v){wasCameraExternal=v};get lastFollowFov(){return lastFollowFov};set lastFollowFov(v){lastFollowFov=v};
+    get isExternalCameraActive(){return isExternalCameraActive};
+    get input(){return input};
+    get carHudBox(){return carHudBox};
+    get boatHudBox(){return boatHudBox};
+    get boatLightCached(){return boatLightCached};set boatLightCached(v){boatLightCached=v};get boatLightDirty(){return boatLightDirty};set boatLightDirty(v){boatLightDirty=v};get boatLightNightPrev(){return boatLightNightPrev};set boatLightNightPrev(v){boatLightNightPrev=v};
+    get readBoatLightLit(){return readBoatLightLit};
+    get safe(){return safe};get posOut(){return posOut};get footOut(){return footOut};get wish(){return wish};
+    get spawns(){return spawns};
+    get external(){return external};set external(v){external=v};get blockedWater(){return blockedWater};set blockedWater(v){blockedWater=v};get held(){return held};set held(v){held=v};
+    get BANK_STUCK_SEC(){return BANK_STUCK_SEC};get bankAnchor(){return bankAnchor};
+    get bankStuck(){return bankStuck};set bankStuck(v){bankStuck=v};
+    get still(){return still};
+    get launch(){return launch};set launch(v){launch=v};
+    get beginLaunch(){return beginLaunch};
+    get endLaunch(){return endLaunch};
+    get vehicleHitAt(){return vehicleHitAt};
+    get launchWorld(){return launchWorld};
+    get setSnap(){return setSnap};
+    get resetMotion(){return resetMotion};
+    get supportAt(){return supportAt};get carSupportAt(){return carSupportAt};get carTreadAt(){return carTreadAt};get trafficSupportAt(){return trafficSupportAt};get busSupportAt(){return busSupportAt};
+    get loadRides(){return loadRides};
+    get BOAT_BOARD_DUR(){return BOAT_BOARD_DUR};get BOAT_LAND_DUR(){return BOAT_LAND_DUR};
+    get boatBoardFrom(){return boatBoardFrom};get boatLandFrom(){return boatLandFrom};
+    get boatBoardElapsed(){return boatBoardElapsed};set boatBoardElapsed(v){boatBoardElapsed=v};get boatBoardYaw(){return boatBoardYaw};set boatBoardYaw(v){boatBoardYaw=v};get boatLandElapsed(){return boatLandElapsed};set boatLandElapsed(v){boatLandElapsed=v};get boatLandYaw(){return boatLandYaw};set boatLandYaw(v){boatLandYaw=v};
+    get wasBoat(){return wasBoat};set wasBoat(v){wasBoat=v};get wasBike(){return wasBike};set wasBike(v){wasBike=v};get wasCar(){return wasCar};set wasCar(v){wasCar=v};get bikeObstacle(){return bikeObstacle};set bikeObstacle(v){bikeObstacle=v};
+    get place(){return place};
+    get destination(){return destination};set destination(v){destination=v};
+    get bridge(){return bridge};get bridgeEye(){return bridgeEye};
+    get bridgeDistance(){return bridgeDistance};
+    get collisionBounds(){return collisionBounds};
+    get vehicleCollisionReady(){return vehicleCollisionReady};
+    get lastEnterFailureCause(){return lastEnterFailureCause};set lastEnterFailureCause(v){lastEnterFailureCause=v};
+    get enter(){return enter};
+    get lastMoveTs(){return lastMoveTs};set lastMoveTs(v){lastMoveTs=v};
+    get currentActivity(){return currentActivity};
+    get currentMobility(){return currentMobility};
+    get combat(){return combat};
+    get vehiclePose(){return vehiclePose};
+    get passengerHolder(){return passengerHolder};set passengerHolder(v){passengerHolder=v};
+    get checkSeat(){return checkSeat};
+    get passengerPose(){return passengerPose};
+    get captureContext(){return captureContext};
+    get poseSpeedAt(){return poseSpeedAt};set poseSpeedAt(v){poseSpeedAt=v};get poseSpeedX(){return poseSpeedX};set poseSpeedX(v){poseSpeedX=v};get poseSpeedZ(){return poseSpeedZ};set poseSpeedZ(v){poseSpeedZ=v};get poseSpeedValue(){return poseSpeedValue};set poseSpeedValue(v){poseSpeedValue=v};
+    get resetPoseSpeed(){return resetPoseSpeed};
+    get poseSpeed(){return poseSpeed};
+    get attachMp(){return attachMp};
+    get joinStatus(){return joinStatus};
+    get disconnect(){return disconnect};
+    get leave(){return leave};
+    get resetWalk(){return resetWalk};
+    get canPlaceCrashOffset(){return canPlaceCrashOffset};
+    get triggerTwoWheelCrash(){return triggerTwoWheelCrash};
+    get resolveSafeRiderSpot(){return resolveSafeRiderSpot};
+    get beginStandUpFromCrash(){return beginStandUpFromCrash};
+    get triggerBikeSlipKnockdownAction(){return triggerBikeSlipKnockdownAction};
+    get viewBlend(){return viewBlend};set viewBlend(v){viewBlend=v};
+    get camAnchor(){return camAnchor};get blendFrom(){return blendFrom};get blendTurn(){return blendTurn};get blendEye(){return blendEye};
+    get bikeGround(){return bikeGround};get bikeHeightAt(){return bikeHeightAt};
+    get bikeGroundMesh(){return bikeGroundMesh};set bikeGroundMesh(v){bikeGroundMesh=v};
+    get carStepMesh(){return carStepMesh};set carStepMesh(v){carStepMesh=v};get carStepX(){return carStepX};set carStepX(v){carStepX=v};get carStepBase(){return carStepBase};set carStepBase(v){carStepBase=v};get carStepZ(){return carStepZ};set carStepZ(v){carStepZ=v};get carStepLift(){return carStepLift};set carStepLift(v){carStepLift=v};
+    get follow(){return follow};
+    get followCamera(){return followCamera};
+    get terrainRay(){return terrainRay};
+    get boatClearance(){return boatClearance};
+    get sit(){return sit};
+    get probe(){return probe};
+    get syncSceneObstacleVolumes(){return syncSceneObstacleVolumes};
+    get physicsFrame(){return physicsFrame};
+    get tick(){return tick};
+    get applyPlayerCommands(){return applyPlayerCommands};
+    get triggerKnockdownCommand(){return triggerKnockdownCommand};
+    get tickWalk(){return tickWalk};
+    get cameraHold(){return cameraHold};set cameraHold(v){cameraHold=v};get camHoldBlend(){return camHoldBlend};set camHoldBlend(v){camHoldBlend=v};
+    get holdAim(){return holdAim};set holdAim(v){holdAim=v};
+    get holdLayer(){return holdLayer};get holdTarget(){return holdTarget};get holdEffector(){return holdEffector};
+    get applyCameraHold(){return applyCameraHold};
+    get photoSupport(){return photoSupport};
+    get findUnstuck(){return findUnstuck};
+    get guarded(){return guarded};
+  })()
   rapierReady ??= initRapierWithMemoryProbe(()=>R.init()).catch(error=>{rapierReady=undefined;throw error})
   avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
   const profile=currentAvatar()??defaultAvatar()
