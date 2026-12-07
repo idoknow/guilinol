@@ -8,11 +8,11 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {createDynamicCar} from '../walk/vehicle-model'
 import {WALK_SEDAN_PAINTS, carSideProfile} from '../walk/car-models'
-import {PartKit, TriSoup, smoothNormals, type V3} from '../walk/vehicle-parts'
-import {VEHICLE_MAT, vehicleMaterial} from '../look/vehicle-material'
+import {PartKit, TriSoup, type V3} from '../walk/vehicle-parts'
+import {VEHICLE_MAT} from '../look/vehicle-material'
 
 const JADE = 0x5f9c8a, JADE_DARK = 0x417163, CREAM = 0xf1ead8, SKIN = 0x9cc27a, INK = 0x1c2420
-const CABIN = 0x2e3236, SEAT = 0x35373b, GLASS = 0x1e2a32, CHROME = 0xcdd2d8, JAMB = 0x2a2d31
+const CABIN = 0x2e3236, SEAT = 0x35373b, GLASS = 0x20343f, JAMB = 0x2a2d31, HIGH_STOP = 0xd8342c
 /** 右后门在车身坐标里的范围（车头朝 −Z，未乘 CAR_SCALE）：门底 y0（贴门槛）、腰线 y1，B 柱 z0 到 C 柱 z1。 */
 const DOOR = {y0:.226,y1:.92,z0:.165,z1:.915}
 /** 车身上被收起的右后门区：B / C 柱站位（车身 z = 0.16 / 0.92）之间、门槛（y ≈ 0.22）到窗框上沿。 */
@@ -23,8 +23,8 @@ const HINGE_X = .9
 const DOOR_SKIN = .006, THICK = .035
 /** 门板放样的 z 截面：B 柱、车身站位 0.58、C 柱前。 */
 const DOOR_Z = [DOOR.z0,.58,DOOR.z1] as const
-/** 门把手位置（与 car-models SEDAN 的右后门把手同位）。 */
-const HANDLE = {y:.785,z:.55}
+/** 门把手统一位置（前后门严格同高 y = 0.82，位于「龟龟打车」大字上方留白区，原版米白长条）。 */
+const HANDLE = {y:.82,z:.55}
 
 function paint(raw:T.BufferGeometry,color:number) {
   const g = raw.index?raw.toNonIndexed():raw
@@ -38,28 +38,26 @@ function paint(raw:T.BufferGeometry,color:number) {
 function merged(parts:T.BufferGeometry[]) {
   const g = mergeGeometries(parts,false)
   for(const p of parts) p.dispose()
-  // Welded smooth normals: a rounded shell, head and limbs instead of faceted origami.
-  return smoothNormals(g,60)
+  g.computeVertexNormals()
+  return g
 }
 
 function turtle() {
-  // IcosahedronGeometry 本身就是非索引几何，不再 toNonIndexed()（会触发 three 的告警）。
-  const shell = new T.IcosahedronGeometry(1,2).scale(.36,.25,.44), pos = shell.attributes.position
+  // 保留原版龟龟打车标志性的低多边形龟甲小龟（一面一色、深浅相间、棱角分明、夜间自发光）。
+  const shell = new T.IcosahedronGeometry(1,1).scale(.36,.25,.44), pos = shell.attributes.position
   shell.deleteAttribute('uv')
-  // 一面一色，深浅相间，远看就是龟甲
   const colors = new Float32Array(pos.count*3), a = new T.Color(0x9a7440), b = new T.Color(0xd2aa5c)
   for(let f=0;f<pos.count;f+=3) {const c = (f/3)%4===3?b:a; for(let k=0;k<3;k++) colors.set([c.r,c.g,c.b],(f+k)*3)}
   for(let i=0;i<pos.count;i++) if(pos.getY(i)<0) pos.setY(i,pos.getY(i)*.2)
   shell.setAttribute('color',new T.BufferAttribute(colors,3))
   const parts = [shell,
-    // 贴合车顶弧面的米白底座：上窄下宽、边缘薄
-    paint(new T.CylinderGeometry(.385,.415,.04,20).scale(1,1,1.2).translate(0,-.012,0),CREAM),
-    paint(new T.IcosahedronGeometry(.13,2).translate(0,.1,-.56),SKIN),
-    paint(new T.CylinderGeometry(.07,.09,.2,10).rotateX(-1.2).translate(0,.04,-.46),SKIN),
-    paint(new T.ConeGeometry(.05,.16,8).rotateX(1.7).translate(0,0,.56),SKIN)]
+    paint(new T.CylinderGeometry(.375,.4,.05,12).scale(1,1,1.2),CREAM),
+    paint(new T.IcosahedronGeometry(.13,1).translate(0,.1,-.56),SKIN),
+    paint(new T.CylinderGeometry(.07,.09,.2,7).rotateX(-1.2).translate(0,.04,-.46),SKIN),
+    paint(new T.ConeGeometry(.05,.16,5).rotateX(1.7).translate(0,0,.56),SKIN)]
   for(const s of [-1,1]) {
-    parts.push(paint(new T.SphereGeometry(.024,8,6).translate(s*.075,.15,-.655),INK))
-    for(const z of [-.27,.27]) parts.push(paint(new T.SphereGeometry(.11,10,6).scale(1.25,.42,.8).rotateY(s*(z<0?.5:-.5)).translate(s*.4,0,z),SKIN))
+    parts.push(paint(new T.SphereGeometry(.024,6,5).translate(s*.075,.15,-.655),INK))
+    for(const z of [-.27,.27]) parts.push(paint(new T.SphereGeometry(.11,7,5).scale(1.25,.42,.8).rotateY(s*(z<0?.5:-.5)).translate(s*.4,0,z),SKIN))
   }
   return merged(parts)
 }
@@ -96,26 +94,25 @@ function doorGeometry() {
   for(let i=0;i<secs.length-1;i++) {
     for(let j=0;j<6;j++) {
       const glass = j>=3, out = DOOR_SKIN, inn = glass ? DOOR_SKIN-.012 : DOOR_SKIN-THICK
-      // The lowest band (door bottom → lower-door crease) matches the body's dark-jade sill band.
-      const outer = glass ? GLASS : j===0 ? JADE_DARK : JADE, cls = glass ? M.GLASS : M.PAINT
+      // 保留原版通体青玉门板，窗框四周保持深墨灰（避免开门时铰链/窗框出现斜白条）。
+      const outer = glass ? GLASS : JADE, cls = glass ? M.GLASS : M.PAINT
       soup.quad(P(i,j,out),P(i+1,j,out),P(i+1,j+1,out),P(i,j+1,out),[1,0,0],outer,cls)
       soup.quad(P(i,j,inn),P(i+1,j,inn),P(i+1,j+1,inn),P(i,j+1,inn),[-1,0,0],glass?GLASS:CABIN,glass?M.GLASS:M.TRIM)
     }
-    // Bottom edge of the door and the top edge of the window frame.
+    // Bottom edge of the door and dark upper window frame rail.
     soup.quad(P(i,0,DOOR_SKIN),P(i+1,0,DOOR_SKIN),P(i+1,0,DOOR_SKIN-THICK),P(i,0,DOOR_SKIN-THICK),[0,-1,0],CABIN,M.TRIM)
     soup.quad(P(i,6,DOOR_SKIN+.004),P(i+1,6,DOOR_SKIN+.004),P(i+1,6,DOOR_SKIN-.016),P(i,6,DOOR_SKIN-.016),[0,1,0],INK,M.TRIM)
   }
-  // Front and rear edges: painted shut faces on the lower door, black window frame above the belt.
+  // Front and rear edges: painted jade shut faces on the lower door, dark window frame above the belt.
   for(const [i,dir] of [[0,-1],[secs.length-1,1]] as const) for(let j=0;j<6;j++) {
     const glass = j>=3, inn = glass ? DOOR_SKIN-.016 : DOOR_SKIN-THICK, outO = glass ? DOOR_SKIN+.004 : DOOR_SKIN
-    soup.quad(P(i,j,outO),P(i,j+1,outO),P(i,j+1,inn),P(i,j,inn),[0,0,dir],glass?INK:j===0?JADE_DARK:JADE,glass?M.TRIM:M.PAINT)
+    soup.quad(P(i,j,outO),P(i,j+1,outO),P(i,j+1,inn),P(i,j,inn),[0,0,dir],glass?INK:JADE,glass?M.TRIM:M.PAINT)
   }
   const kit = new PartKit()
   kit.push(soup.build(40))
-  // Handle and its recess ride on the door skin, so they turn with it.
+  // 门把手与前门把手完全同高（HANDLE.y = 0.82）、同尺寸、同米白造型，无多余黑底框。
   const hx = sideX(HANDLE.z,HANDLE.y)+DOOR_SKIN-HINGE_X, hz = HANDLE.z-DOOR.z0
-  kit.box(.006,.04,.17,hx+.003,HANDLE.y,hz,0x24282c,M.TRIM)
-  kit.box(.022,.028,.15,hx+.012,HANDLE.y,hz,CHROME,M.METAL)
+  kit.box(.024,.032,.16,hx+.010,HANDLE.y,hz,CREAM,M.PAINT)
   return kit.merge()
 }
 
@@ -125,23 +122,31 @@ const windowTop = (z:number) => carSideProfile('sedan',z)[6]
 const roofEdge = (z:number) => carSideProfile('sedan',z)[7]
 
 /**
- * The cabin seen through the open rear door (always drawn, so the door's 5 mm shut lines show dark, not sky):
- * floor and sill, rear bench cushion / back / headrests, the far side's inner wall, the headliner with its
- * rail down to the window frame, and dark B / C pillar jambs that close the cut edges of the body shell.
+ * Enclosed dark cabin seen through the open rear door (floor, left inner wall, front-right inner wall,
+ * front dashboard/firewall, windshield ceiling backing, headliner, B/C jambs, rear bulkhead, grounded
+ * front & rear seats) + symmetric warm cream A/C pillar framing + unified cream door handles + black sills.
  */
 function cabinGeometry() {
-  const soup = new TriSoup(), M = VEHICLE_MAT, zs = [HOLE.z0+.003,.58,HOLE.z1-.003]
-  const zIn = zs[0], zOut = zs[2]
-  // Floor, far wall (x = −0.72) and headliner, sampled at the door stations so they follow the roof line.
-  soup.quad([-.72,.25,zIn],[.74,.25,zIn],[.74,.25,zOut],[-.72,.25,zOut],[0,1,0],CABIN,M.TRIM)
+  const soup = new TriSoup(), M = VEHICLE_MAT
+  const zFront = -.74, zMid = HOLE.z0+.003, zBack = HOLE.z1-.005
+  const zs = [zFront,-.24,zMid,.58,zBack]
+  const topY = (z:number)=>Math.min(windowTop(z)[1]-.04,1.36)
+  const roofY = (z:number)=>Math.min(roofEdge(z)[1]-.028,1.38)
+  // Full enclosed cabin floor (zFront..zBack) so no ground/sky leaks under the front seats.
+  soup.quad([-.76,.24,zFront],[.76,.24,zFront],[.76,.24,zBack],[-.76,.24,zBack],[0,1,0],CABIN,M.TRIM)
+  // Left full inner wall + continuous headliner from windshield top to C-pillar (seals backface-culled shell).
   for(let i=0;i<zs.length-1;i++) {
-    const a = zs[i], b = zs[i+1], top = (z:number)=>windowTop(z)[1]-.05, liner = (z:number)=>roofEdge(z)[1]-.035
-    soup.quad([-.72,.25,a],[-.72,top(a),a],[-.72,top(b),b],[-.72,.25,b],[1,0,0],CABIN,M.TRIM)
-    soup.quad([-.72,top(a),a],[.60,liner(a),a],[.60,liner(b),b],[-.72,top(b),b],[0,-1,0],CABIN,M.TRIM)
-    // Headliner rail from the liner edge down to the right window frame.
-    const w = (z:number):V3 => [windowTop(z)[0]-.012,windowTop(z)[1]-.004,z]
-    soup.quad([.60,liner(a),a],w(a),w(b),[.60,liner(b),b],[0,-1,0],INK,M.TRIM)
+    const a = zs[i], b = zs[i+1]
+    soup.quad([-.76,.24,a],[-.76,topY(a),a],[-.76,topY(b),b],[-.76,.24,b],[1,0,0],CABIN,M.TRIM)
+    soup.quad([-.76,topY(a),a],[.62,roofY(a),a],[.62,roofY(b),b],[-.76,topY(b),b],[0,-1,0],CABIN,M.TRIM)
+    const wa:V3 = [windowTop(a)[0]-.012,windowTop(a)[1]-.004,a]
+    const wb:V3 = [windowTop(b)[0]-.012,windowTop(b)[1]-.004,b]
+    soup.quad([.62,roofY(a),a],wa,wb,[.62,roofY(b),b],[0,-1,0],INK,M.TRIM)
   }
+  // Right-front door inner wall (zFront..B-pillar) so looking forward never sees through the right-front skin.
+  soup.quad([.76,.24,zFront],[.76,topY(zFront),zFront],[.76,topY(zMid),zMid],[.76,.24,zMid],[-1,0,0],CABIN,M.TRIM)
+  // Front firewall / dashboard bulkhead at zFront (closes forward end completely, zero floating left mirror).
+  soup.quad([-.76,.24,zFront],[.76,.24,zFront],[.76,topY(zFront),zFront],[-.76,topY(zFront),zFront],[0,0,1],CABIN,M.TRIM)
   // B / C pillar jambs: from the body side inward 7 cm, sill to window frame, facing into the opening.
   for(const [z,dir] of [[HOLE.z0+.001,1],[HOLE.z1-.001,-1]] as const) {
     const sec = [[sideX(z,DOOR.y0),DOOR.y0] as const,...carSideProfile('sedan',z).slice(1,7)]
@@ -150,18 +155,52 @@ function cabinGeometry() {
       soup.quad([x0,y0,z],[x1,y1,z],[x1-.07,y1,z],[x0-.07,y0,z],[0,0,dir],color,M.TRIM)
     }
   }
-  // Front seat backs (B side) and the parcel-shelf bulkhead (C side) close the cabin ends inboard of the jambs.
-  for(const [z,dir] of [[HOLE.z0+.01,1],[HOLE.z1-.01,-1]] as const) {
-    const sec = [[sideX(z,.25)-.07,.25] as const,...carSideProfile('sedan',z).slice(2,7).map(([x,y])=>[x-.07,y] as const)]
-    for(let j=0;j<sec.length-1;j++) soup.quad([-.72,sec[j][1],z],[sec[j][0],sec[j][1],z],[sec[j+1][0],sec[j+1][1],z],[-.72,sec[j+1][1],z],[0,0,dir],CABIN,M.TRIM)
+  // Rear parcel-shelf bulkhead closes the cabin behind the C-pillar.
+  {
+    const z = HOLE.z1-.01
+    const sec = [[sideX(z,.24)-.07,.24] as const,...carSideProfile('sedan',z).slice(2,7).map(([x,y])=>[x-.07,y] as const)]
+    for(let j=0;j<sec.length-1;j++) soup.quad([-.76,sec[j][1],z],[sec[j][0],sec[j][1],z],[sec[j+1][0],sec[j+1][1],z],[-.76,sec[j+1][1],z],[0,0,-1],CABIN,M.TRIM)
   }
+  // Symmetric solid warm CREAM A-pillars & C-pillars (both left & right sides, uniform width, raised +8 mm off glass).
+  const addPillarStrip = (zsP:readonly number[], inW:number, dirZ:number) => {
+    for(const s of [-1,1] as const) for(let i=0;i<zsP.length-1;i++) {
+      const z0 = zsP[i], z1 = zsP[i+1]
+      const p0 = carSideProfile('sedan',z0), p1 = carSideProfile('sedan',z1)
+      const [x0o,y0o] = p0[6], [x0r,y0r] = p0[7]
+      const [x1o,y1o] = p1[6], [x1r,y1r] = p1[7]
+      const aO:V3 = [s*(x0o+.008),y0o+.005,z0], aI:V3 = [s*(x0r-inW),y0r+.009,z0]
+      const bO:V3 = [s*(x1o+.008),y1o+.005,z1], bI:V3 = [s*(x1r-inW),y1r+.009,z1]
+      soup.quad(aO,bO,bI,aI,[s*.45,.7,dirZ*.55],CREAM,M.PAINT)
+      // Side edge of the pillar bar so it reads solid from 45° views too.
+      const aB:V3 = [s*(x0o-.015),y0o-.02,z0], bB:V3 = [s*(x1o-.015),y1o-.02,z1]
+      soup.quad(aB,bB,bO,aO,[s,0,0],CREAM,M.PAINT)
+    }
+  }
+  addPillarStrip([-.84,-.70,-.55,-.25],.095,-1)
+  addPillarStrip([.58,.92,1.14],.12,1)
+
   const kit = new PartKit()
-  kit.push(soup.build(40))
-  // Sill plate, rear bench (cushion, back leaning rearward, two headrests).
+  kit.push(soup.build(35))
+  // Sill plate, grounded rear bench (pedestal + cushion + backrest + headrests) & grounded front seats + dashboard.
   kit.box(.10,.03,HOLE.z1-HOLE.z0-.02,.79,.235,(HOLE.z0+HOLE.z1)/2,JAMB,M.METAL)
-  kit.box(1.30,.12,.46,0,.44,.63,SEAT,M.TRIM)
+  kit.box(1.30,.19,.44,0,.335,.63,CABIN,M.TRIM)
+  kit.box(1.30,.12,.46,0,.46,.63,SEAT,M.TRIM)
   kit.box(1.30,.50,.10,0,.74,.87,SEAT,M.TRIM,.18)
-  for(const x of [-.38,.38]) kit.box(.22,.13,.08,x,1.04,.92,SEAT,M.TRIM,.18)
+  kit.box(1.42,.26,.34,0,.76,-.60,CABIN,M.TRIM)
+  for(const x of [-.38,.38]) {
+    kit.box(.22,.13,.08,x,1.04,.92,SEAT,M.TRIM,.18)
+    kit.box(.46,.22,.46,x,.35,-.22,CABIN,M.TRIM)
+    kit.box(.46,.10,.46,x,.47,-.22,SEAT,M.TRIM)
+    kit.box(.46,.52,.10,x,.70,-.04,SEAT,M.TRIM,.16)
+    kit.box(.22,.13,.08,x,1.02,-.01,SEAT,M.TRIM,.16)
+  }
+  // 统一前后门米白把手（右前、左前、左后均与右后开门把手严格同高 y = 0.82、同尺寸）。
+  for(const [s,hz] of [[1,-.12],[-1,-.12],[-1,.55]] as const) {
+    kit.box(.024,.032,.16,s*(sideX(hz,HANDLE.y)+.012),HANDLE.y,hz,CREAM,M.PAINT)
+  }
+  // 补回原版前后轮之间的黑色侧裙护板 + 后挡顶缘高位刹车灯。
+  for(const s of [-1,1] as const) kit.box(.05,.075,1.82,s*.855,.215,-.02,INK,M.TRIM)
+  kit.box(.42,.032,.03,0,1.385,.63,HIGH_STOP,M.LAMP)
   return kit.merge()
 }
 
@@ -172,12 +211,17 @@ function cabinGeometry() {
  */
 function hideShellDoor(geometry:T.BufferGeometry) {
   const pos = geometry.attributes.position as T.BufferAttribute
+  const mats = geometry.attributes.aMat as T.BufferAttribute | undefined
   const inside = (i:number) => {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
     return x>.5 && z>=HOLE.z0-.005 && z<=HOLE.z1+.005 && y>=HOLE.ySill && y<=windowTop(z)[1]+1e-3
   }
   for(let f=0;f<pos.count;f+=3) {
-    if(!inside(f) || !inside(f+1) || !inside(f+2)) continue
+    const ax = Math.abs((pos.getX(f)+pos.getX(f+1)+pos.getX(f+2))/3)
+    const ay = (pos.getY(f)+pos.getY(f+1)+pos.getY(f+2))/3
+    const az = (pos.getZ(f)+pos.getZ(f+1)+pos.getZ(f+2))/3
+    const origHandle = mats && Math.round(mats.getX(f))===VEHICLE_MAT.METAL && ax>.85 && ay>.74 && ay<.82 && az>-.24 && az<.68
+    if(!origHandle && (!inside(f) || !inside(f+1) || !inside(f+2))) continue
     const x = pos.getX(f), y = pos.getY(f), z = pos.getZ(f)
     for(let i=f;i<f+3;i++) pos.setXYZ(i,x,y,z)
   }
@@ -191,15 +235,25 @@ export function createTaxiModel() {
   const body = rig.suspensionPivot.children[0] as T.Mesh
   const colors = body.geometry.attributes.color, at = body.geometry.attributes.position
   const mats = body.geometry.attributes.aMat as T.BufferAttribute | undefined
-  // 车漆面（aMat = PAINT）按高度分上下两色：车顶米白、车身青玉，门槛以下一圈深青玉；
-  // 没有 aMat 的旧几何按白漆颜色匹配兜底。
-  const base = new T.Color(WALK_SEDAN_PAINTS[0]), shade = base.clone().multiplyScalar(.88), jade = new T.Color(JADE), dark = new T.Color(JADE_DARK), cream = new T.Color(CREAM)
+  // 恢复原版龟龟打车双拼：从前挡根部到后挡根部的整条 A 柱、车顶与宽大 C 柱连续涂暖米白（B 柱与窗下饰条保持深色），
+  // 车身主体（引擎盖/车门/后备箱）为清亮青玉绿，仅最底门槛窄边深青玉。
+  const base = new T.Color(WALK_SEDAN_PAINTS[0]), shade = base.clone().multiplyScalar(.88), jade = new T.Color(JADE), dark = new T.Color(JADE_DARK), cream = new T.Color(CREAM), inkCol = new T.Color(INK)
   const same = (i:number,c:T.Color)=>Math.abs(colors.getX(i)-c.r)+Math.abs(colors.getY(i)-c.g)+Math.abs(colors.getZ(i)-c.b)<.03
   for(let f=0;f<at.count;f+=3) {
+    const x = (at.getX(f)+at.getX(f+1)+at.getX(f+2))/3
     const y = (at.getY(f)+at.getY(f+1)+at.getY(f+2))/3
+    const z = (at.getZ(f)+at.getZ(f+1)+at.getZ(f+2))/3
+    const aPillar = y>.87 && z>=-.86 && z<=-.24
+    const cPillar = y>.93 && z>=.58 && z<=1.16
+    const beltTrim = Math.abs(x)>.82 && y>.86 && y<.96 && z>-.58 && z<.95
     for(let i=f;i<f+3;i++) {
+      const m = mats ? Math.round(mats.getX(i)) : -1
       const next = mats
-        ? (Math.round(mats.getX(i))===VEHICLE_MAT.PAINT ? (y>1.02?cream:y<.42?dark:jade) : null)
+        ? (beltTrim && m===VEHICLE_MAT.METAL ? inkCol
+          : aPillar && (m===VEHICLE_MAT.TRIM || m===VEHICLE_MAT.PAINT) ? cream
+          : cPillar && m===VEHICLE_MAT.PAINT ? cream
+          : m===VEHICLE_MAT.PAINT ? (y>1.02?cream:y<.24?dark:jade)
+          : null)
         : same(i,base)?(y>1.02?cream:jade):same(i,shade)?dark:null
       if(next) colors.setXYZ(i,next.r,next.g,next.b)
     }
@@ -207,27 +261,35 @@ export function createTaxiModel() {
   colors.needsUpdate = true
   hideShellDoor(body.geometry)
 
-  const cabin = new T.Group(); cabin.position.copy(body.position); rig.suspensionPivot.add(cabin)
-  const lamp = keep(new T.MeshStandardMaterial({vertexColors:true,flatShading:false,emissive:0x2a3a22,emissiveIntensity:.5}))
-  const mascot = new T.Mesh(keep(turtle()),lamp); mascot.scale.setScalar(1.2); mascot.position.set(0,1.5,.16); cabin.add(mascot)
+  // 龟龟打车专用温润哑光低多边形车漆（保留原版干脆利落的低模切面与纯正青玉/暖米白本色），
+  // 同时把四轮刹车卡钳恢复为原版醒目红色。
+  const bodyMat = keep(new T.MeshStandardMaterial({vertexColors:true,flatShading:true,roughness:.78,metalness:.04}))
+  body.material = bodyMat
+  const redCaliper = keep(new T.MeshStandardMaterial({color:HIGH_STOP,flatShading:true,roughness:.45,metalness:.2}))
+  rig.root.traverse(o => {
+    if(o instanceof T.Mesh && o.geometry.attributes.position?.count===36 && o!==body) o.material = redCaliper
+  })
 
-  // Door and cabin share the layered vehicle material with the body (one program, not disposed here).
-  // The cabin is always drawn: it shows through the open door and keeps the closed door's shut lines dark.
-  const interior = new T.Mesh(keep(cabinGeometry()),vehicleMaterial())
+  const cabin = new T.Group(); cabin.position.copy(body.position); rig.suspensionPivot.add(cabin)
+  const lamp = keep(new T.MeshStandardMaterial({vertexColors:true,flatShading:true,roughness:.76,emissive:0x364426,emissiveIntensity:.48}))
+  // 车顶小龟微前移至 z = 0.08、y = 1.47，底座与后蹼完整稳坐于米白车顶之内、不后探悬空。
+  const mascot = new T.Mesh(keep(turtle()),lamp); mascot.scale.setScalar(1.2); mascot.position.set(0,1.47,.08); cabin.add(mascot)
+
+  const interior = new T.Mesh(keep(cabinGeometry()),bodyMat)
   const door = new T.Group(); door.position.set(HINGE_X,0,DOOR.z0)
-  door.add(new T.Mesh(keep(doorGeometry()),vehicleMaterial()))
+  door.add(new T.Mesh(keep(doorGeometry()),bodyMat))
   // 门把手位置：人拉门、关门时手伸到这里
   const grip = new T.Object3D()
   grip.position.set(sideX(HANDLE.z,HANDLE.y)+DOOR_SKIN+.02-HINGE_X,HANDLE.y,HANDLE.z-DOOR.z0)
   door.add(grip)
   cabin.add(interior,door)
 
-  // 前门字样：整块落在前门中下部（A 柱后、B 柱前、门把手下方），避开后门开门缝。
+  // 恢复原版前门大号「龟龟打车」宋体字样（0.96 × 0.24，位于前门中部 y = 0.67, z = -0.36，上方与门把手留白充裕）。
   const map = keep(lettering())
   const ink = keep(new T.MeshStandardMaterial({map,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.42,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}))
-  const plate = keep(new T.PlaneGeometry(.80,.20))
+  const plate = keep(new T.PlaneGeometry(.96,.24))
   for(const s of [-1,1]) {
-    const text = new T.Mesh(plate,ink); text.position.set(s*(sideX(-.42,.64)+.012),.64,-.42); text.rotation.y = s*Math.PI/2; cabin.add(text)
+    const text = new T.Mesh(plate,ink); text.position.set(s*(sideX(-.36,.67)+.012),.67,-.36); text.rotation.y = s*Math.PI/2; cabin.add(text)
   }
 
   let opened = 0
