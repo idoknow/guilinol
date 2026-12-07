@@ -3,17 +3,21 @@ import { look } from './config'
 import { tileMaterial } from './tiles'
 import { shareAtmosphere } from './atmosphere'
 import { cityUpgradeUniforms } from '../city-upgrade/state'
+import { materialOverhaulUniforms } from './material-overhaul'
 
 // M2.5 facades + Guilin City-Upgrade 12-Layer WebGL2 PBR Array (vKind >= 16)
 // + IDOK-1041 8-Layer High-Density World-Space Wall Micro-PBR (青砖/红砖/水刷石/条砖/马赛克/水泥抹灰/涂料/干挂石材),
 //   Non-Uniform Humid Guilin Weathering (墙脚水渍青苔/窗台雨痕/空调滴水锈痕/背阴霉斑),
 //   Per-Unit Window Individualization (铝/塑钢/木窗框、窗帘、百叶、纱窗、物理天空菲涅尔反射),
 //   & Per-Bay Ground Shopfront Variety (卷闸门/玻璃橱窗差异化).
+// + IDOK-1156 Module D: Analytical 3D Glass Interior Mapping + Energy-Conserving Schlick Fresnel IBL
+//   (interior*(1-F) + iblSpec*F, F0=0.04) + Hard-Edge Corner Micro-Bevel & Ground Contact AO (0 extra DC).
 
 const b = look.buildings
 export const windowLight = { value: 0 }
 export const buildingMaterial = new THREE.MeshStandardMaterial({
   vertexColors: true, roughness: look.roughness, metalness: look.metalness, side: THREE.DoubleSide,
+  envMapIntensity: 0.88,
 })
 const hex = (v: number) => new THREE.Color(v)
 
@@ -32,6 +36,8 @@ buildingMaterial.onBeforeCompile = shader => {
     uFacadeProps: cityUpgradeUniforms.uFacadeProps,
     uWallMicroAlb: cityUpgradeUniforms.uWallMicroAlb,
     uWallMicroNrm: cityUpgradeUniforms.uWallMicroNrm,
+    uMaterialOverhaul: materialOverhaulUniforms.uMaterialOverhaul,
+    uTwilight: materialOverhaulUniforms.uTwilight,
   })
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
@@ -58,6 +64,8 @@ uniform sampler2DArray uFacadeNormH;
 uniform sampler2DArray uFacadeProps;
 uniform sampler2DArray uWallMicroAlb;
 uniform sampler2DArray uWallMicroNrm;
+uniform float uMaterialOverhaul;
+uniform float uTwilight;
 varying float vKind; varying float vFloor; varying float vFacade; varying float vRoof;
 varying vec3 vWallWorldNormal; flat varying vec2 vCell;
 
@@ -171,6 +179,100 @@ float microLayerRoughness(float microLayer, float crevice) {
   return mix(0.86, 0.96, crevice);
 }
 
+// Analytical 3D box-ray Interior Mapping (0 extra textures, 0 extra DC).
+// Casts camera ray into a per-window 3D room [0,1]x[0,1]x[0,roomDepth] and shades bright recessed ceiling light panels,
+// back wall architecture/shelves/furniture silhouettes, shadowed side walls, and timber/tile floors with strong 3D parallax.
+void evalInteriorRoom(
+  vec2 winUv, vec3 rayW, vec3 wallN, vec3 wallT,
+  float h1, float h2, bool isShop, bool isModern, vec3 lampTint, float litAmt,
+  out vec3 roomDayCol, out vec3 roomEmitCol
+) {
+  // Compact architectural room aspect (0.50..0.82) ensures ceiling, floor & side walls stay clearly visible at 15-45 deg street angles!
+  float roomDepth = isShop ? (0.58 + 0.28 * h2) : (0.48 + 0.34 * h2);
+  float rx = dot(rayW, wallT);
+  float ry = rayW.y;
+  float rz = max(abs(dot(rayW, wallN)), 0.12);
+  vec2 p0 = clamp(winUv, vec2(0.01), vec2(0.99));
+  float tx = (rx >= 0.0 ? (1.0 - p0.x) : p0.x) / max(abs(rx), 1e-4);
+  float ty = (ry >= 0.0 ? (1.0 - p0.y) : p0.y) / max(abs(ry), 1e-4);
+  float tz = roomDepth / rz;
+  float tMin = min(tz, min(tx, ty));
+  vec3 hit = vec3(clamp(p0.x + rx * tMin, 0.0, 1.0), clamp(p0.y + ry * tMin, 0.0, 1.0), clamp(rz * tMin, 0.0, roomDepth));
+
+  float edgeX = min(hit.x, 1.0 - hit.x);
+  float edgeY = min(hit.y, 1.0 - hit.y);
+  float cornerAo = mix(0.42, 1.0, smoothstep(0.0, 0.16, edgeX) * smoothstep(0.0, 0.14, edgeY));
+  float depthAtten = exp(-hit.z * 0.72);
+  float revealAo = mix(0.55, 1.0, smoothstep(0.0, 0.14, hit.z));
+  // Subtle recessed window-frame perimeter shadow right behind the glass pane
+  float paneRim = mix(0.62, 1.0, smoothstep(0.0, 0.09, min(min(p0.x, 1.0 - p0.x), min(p0.y, 1.0 - p0.y))));
+
+  vec3 wallPal = isShop
+    ? mix(vec3(0.48, 0.40, 0.30), vec3(0.38, 0.42, 0.45), step(0.60, h1))
+    : (isModern
+      ? mix(vec3(0.36, 0.41, 0.46), vec3(0.46, 0.43, 0.37), h2)
+      : mix(vec3(0.46, 0.41, 0.34), vec3(0.34, 0.38, 0.35), h2));
+
+  vec3 surfCol = wallPal;
+  float fixtureGlow = 0.0;
+  float wallWash = 0.0;
+
+  if (tz <= tx && tz <= ty) {
+    // Back wall: crisp downward ceiling-light cone + unmistakable furniture / shelving / partition silhouettes
+    float vGrad = mix(0.36, 1.24, smoothstep(0.06, 0.94, hit.y));
+    float coneX = 1.0 - 0.35 * pow((hit.x - 0.5) * 2.0, 2.0);
+    float sil = 1.0;
+    if (isShop) {
+      float shelf = 1.0 - 0.48 * (1.0 - smoothstep(0.0, 0.055, abs(fract(hit.y * 3.5) - 0.5)));
+      float counter = mix(0.28, 1.0, smoothstep(0.28, 0.34, hit.y));
+      sil = shelf * counter;
+      wallWash = smoothstep(0.22, 0.96, hit.y) * coneX * 1.15;
+    } else if (isModern) {
+      float mullion = 1.0 - 0.34 * (1.0 - smoothstep(0.0, 0.05, abs(fract(hit.x * 2.0) - 0.5)));
+      float desk = mix(0.32, 1.0, smoothstep(0.24, 0.30, hit.y));
+      sil = mullion * desk;
+      wallWash = smoothstep(0.22, 0.96, hit.y) * coneX * 1.05;
+    } else {
+      float frame = step(0.28, hit.x) * step(hit.x, 0.72) * step(0.48, hit.y) * step(hit.y, 0.80) * step(0.35, h1);
+      float furn = mix(0.30, 1.0, smoothstep(0.22, 0.29, hit.y));
+      sil = furn * mix(1.0, 0.52, frame);
+      wallWash = smoothstep(0.24, 0.96, hit.y) * coneX * 0.95;
+    }
+    surfCol = wallPal * vGrad * coneX * sil;
+  } else if (ty <= tx) {
+    if (ry > 0.0) {
+      // Bright recessed ceiling + glowing LED office strip or warm pendant lamp
+      surfCol = vec3(0.62, 0.60, 0.56);
+      float cz = hit.z / max(roomDepth, 0.2);
+      if (isModern || isShop) {
+        float panel = (1.0 - smoothstep(0.20, 0.28, abs(hit.x - 0.5))) * (1.0 - smoothstep(0.16, 0.24, abs(cz - 0.45)));
+        fixtureGlow = panel * 2.15;
+      } else {
+        float r2 = length(vec2((hit.x - 0.5) * 1.15, cz - 0.46));
+        fixtureGlow = (1.0 - smoothstep(0.14, 0.28, r2)) * 1.85;
+      }
+      wallWash = 0.85;
+    } else {
+      // Darker hardwood floor / honed tile (clear contrast vs ceiling & backwall!)
+      float plank = 0.88 + 0.12 * sin(hit.z * 26.0 + h1 * 12.0);
+      surfCol = (isModern || isShop) ? vec3(0.24, 0.25, 0.26) : vec3(0.22, 0.16, 0.11) * plank;
+      wallWash = 0.34;
+    }
+  } else {
+    // Shaded side walls (accentuates 3D box recess depth unmistakably!)
+    surfCol = wallPal * 0.58 * revealAo;
+    wallWash = smoothstep(0.18, 0.94, hit.y) * 0.55;
+  }
+
+  float dayIndoor = isShop ? 0.62 : (isModern ? 0.44 : 0.34);
+  roomDayCol = surfCol * cornerAo * depthAtten * paneRim * dayIndoor;
+  if (fixtureGlow > 0.01 && (isShop || (isModern && h1 > 0.30))) {
+    roomDayCol += lampTint * fixtureGlow * 0.45;
+  }
+
+  roomEmitCol = lampTint * litAmt * paneRim * (fixtureGlow * 1.75 + surfCol * wallWash * cornerAo * depthAtten * 2.25);
+}
+
 float winMask; float winHash; vec3 neonGlow;
 bool spActive; float spRough; float spMetal; vec3 spTanNorm; vec2 spUvDeriv; float spGlass; vec3 spExtraEmissive;`)
 
@@ -178,10 +280,19 @@ bool spActive; float spRough; float spMetal; vec3 spTanNorm; vec2 spUvDeriv; flo
 winMask = 0.; winHash = 0.; neonGlow = vec3(0.);
 spActive = false; spRough = -1.; spMetal = 0.0; spTanNorm = vec3(0., 0., 1.); spUvDeriv = vec2(0.); spGlass = 0.; spExtraEmissive = vec3(0.);
 
-// Continuous world-wall metric UV derivatives computed in uniform control flow (zero seam spikes!)
+// Continuous world-wall metric UV & edge derivatives computed in uniform control flow (zero seam spikes!)
 vec2 wallMetricUv = vec2(vFacade, vFloor * 3.1);
 vec2 wallMetricDx = dFdx(wallMetricUv);
 vec2 wallMetricDy = dFdy(wallMetricUv);
+float wallBevelEdge = smoothstep(0.10, 0.38, length(fwidth(vWallWorldNormal)));
+vec3 wallNUnit = normalize(vec3(vWallWorldNormal.x, 0.0, vWallWorldNormal.z) + vec3(1e-5, 0.0, 0.0));
+vec3 wallTUnit = normalize(vec3(-wallNUnit.z, 0.0, wallNUnit.x));
+#ifdef USE_FOG
+{
+  float uSign = dot(dFdx(vFogWorld), wallTUnit) * wallMetricDx.x + dot(dFdy(vFogWorld), wallTUnit) * wallMetricDy.x;
+  if (uSign < 0.0) wallTUnit = -wallTUnit;
+}
+#endif
 
 if (vRoof < .5) {
   float bldgVar = floor(vKind / 64.0);
@@ -213,6 +324,7 @@ if (vRoof < .5) {
     #endif
     float nearFade = 1.0 - smoothstep(45.0, 115.0, camDist);
     float microFade = 1.0 - smoothstep(32.0, 92.0, camDist);
+    float roomFade = 1.0 - smoothstep(95.0, 185.0, camDist);
 
     // Near-field relief parallax with continuous UV derivatives
     vec2 sampleUv = baseUv;
@@ -407,84 +519,22 @@ if (vRoof < .5) {
       col = mix(col, mix(col * 0.38, vec3(0.085, 0.175, 0.065), footMoss * 0.72), footSplash * 0.72);
     }
 
-    float groundAo = mix(0.80, 1.0, smoothstep(0.0, 0.35, vFloor));
+    float groundAo = uMaterialOverhaul > 0.5
+      ? mix(0.60, 1.0, smoothstep(0.0, 0.28, vFloor)) * mix(0.88, 1.0, smoothstep(0.22, 0.50, vFloor))
+      : mix(0.80, 1.0, smoothstep(0.0, 0.35, vFloor));
     col *= groundAo;
     if (vFloor < 0.0) { col = diffuseColor.rgb * 0.62; spGlass = 0.0; spRough = 0.92; spMetal = 0.0; }
 
-    // === Per-Window Curtains / Blinds / Screens + Physical Sky Fresnel Reflection ===
-    float curtainTransmit = 1.0;
-    if (spGlass > 0.22) {
-      vec2 winUv = vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.28) / 0.56, 0.0, 1.0));
-      float ndv = 0.55;
-      #ifdef USE_FOG
-      vec3 Vw = normalize(cameraPosition - vFogWorld);
-      ndv = clamp(abs(dot(normalize(vWallWorldNormal), Vw)), 0.0, 1.0);
-      #endif
-      float fresnel = pow(1.0 - ndv, 3.2);
-
-      if (!isGroundShop) {
-        if (unitHash < 0.26) {
-          // Parted fabric curtains on left/right sides with soft vertical pleat folds
-          float openHalf = 0.16 + 0.22 * unitHash2;
-          float inCurtain = 1.0 - smoothstep(openHalf - 0.03, openHalf + 0.03, abs(winUv.x - 0.5));
-          float isFabric = 1.0 - inCurtain;
-          float pleat = 0.86 + 0.16 * sin(winUv.x * 46.0 + unitHash * 12.0);
-          vec3 curtCol = unitHash2 < 0.35 ? vec3(0.56, 0.52, 0.45)
-                       : (unitHash2 < 0.65 ? vec3(0.36, 0.44, 0.50)
-                       : (unitHash2 < 0.85 ? vec3(0.42, 0.47, 0.40) : vec3(0.48, 0.38, 0.32)));
-          col = mix(col, curtCol * pleat * (1.0 - uWindowLight * 0.45), isFabric * spGlass * 0.72);
-          curtainTransmit = mix(1.0, 0.48, isFabric);
-        } else if (unitHash < 0.46) {
-          // Horizontal Venetian blinds (crisp fine slats, partial or full drop)
-          float dropLine = 0.18 + 0.45 * unitHash2;
-          float inBlind = step(dropLine, winUv.y);
-          float slat = 0.62 + 0.38 * sin(winUv.y * 88.0);
-          vec3 blindCol = vec3(0.48, 0.49, 0.47) * slat;
-          col = mix(col, blindCol * (1.0 - uWindowLight * 0.5), inBlind * spGlass * 0.65);
-          curtainTransmit = mix(1.0, 0.38 + 0.24 * slat, inBlind);
-        } else if (unitHash < 0.62) {
-          // Half-open sliding window with dark fine mosquito mesh screen on one half
-          float screenSide = unitHash2 > 0.5 ? step(0.5, winUv.x) : step(winUv.x, 0.5);
-          col = mix(col, col * 0.42 + vec3(0.02, 0.025, 0.028), screenSide * spGlass * 0.75);
-          spRough = mix(spRough, 0.48, screenSide * 0.65);
-        } else if (unitHash < 0.74) {
-          // Full sheer white/ivory net curtain with gentle pleats
-          float pleat = 0.88 + 0.12 * sin(winUv.x * 58.0);
-          col = mix(col, vec3(0.54, 0.53, 0.50) * pleat * (1.0 - uWindowLight * 0.45), spGlass * 0.56);
-          curtainTransmit = 0.62;
-        }
-      }
-
-      // Realistic sky zenith + horizon cloud band + opposite-street bounce reflection (crisp even at frontal view!)
-      float reflY = clamp(winUv.y + (1.0 - ndv) * 0.18, 0.0, 1.0);
-      float cloudBand = 0.5 + 0.5 * sin(vFacade * 0.45 + reflY * 7.5);
-      vec3 streetSil = vec3(0.08, 0.11, 0.13);
-      vec3 horizonSky = mix(vec3(0.52, 0.68, 0.78), vec3(0.76, 0.84, 0.90), cloudBand * 0.45);
-      vec3 zenithSky = vec3(0.24, 0.46, 0.68);
-      vec3 skyReflDay = reflY < 0.34
-        ? mix(streetSil, horizonSky, smoothstep(0.12, 0.34, reflY))
-        : mix(horizonSky, zenithSky, smoothstep(0.34, 0.95, reflY));
-      vec3 skyReflNight = mix(vec3(0.05, 0.06, 0.08), vec3(0.02, 0.04, 0.07), reflY);
-      vec3 skyRefl = mix(skyReflDay, skyReflNight, uWindowLight);
-      float reflAmt = (0.28 + 0.58 * fresnel) * (1.0 - uWindowLight * 0.65);
-      // Darken raw interior cavity slightly so Fresnel glass reflection & curtains have genuine depth contrast
-      col *= mix(1.0, 0.62, spGlass * (1.0 - uWindowLight * 0.5));
-      col = mix(col, skyRefl, spGlass * reflAmt);
-      spRough = mix(spRough, 0.06, spGlass);
-      spMetal = max(spMetal, 0.24 * spGlass);
+    // Subtle sunlit micro-bevel catchlight along architectural wall corners & reveals (0 extra DC)
+    float wallSunPre = clamp(dot(normalize(vWallWorldNormal), normalize(uSun)), 0.0, 1.0);
+    if (uMaterialOverhaul > 0.5 && wallBevelEdge > 0.01 && spGlass < 0.5) {
+      float bv = wallBevelEdge * nearFade;
+      col *= 1.0 + bv * (0.04 + 0.06 * wallSunPre);
+      spRough = mix(spRough, max(0.34, spRough * 0.84), bv * 0.65);
     }
 
-    // Shade-aware day sky-bounce + night streetlamp bounce floor so shaded alley walls show brick/mosaic/curtains clearly
-    float wallSun = clamp(dot(normalize(vWallWorldNormal), normalize(uSun)), 0.0, 1.0);
-    vec3 dayBounceTint = mix(vec3(0.88, 0.94, 1.04), vec3(1.0, 0.98, 0.94), wallSun);
-    float dayBounce = mix(0.095, 0.038, smoothstep(0.05, 0.60, wallSun));
-    vec3 nightBounceTint = mix(vec3(1.08, 0.98, 0.88), vec3(0.88, 0.95, 1.08), smoothstep(0.4, 3.0, max(0.0, vFloor)));
-    float nightBounce = mix(0.072, 0.034, smoothstep(0.2, 2.8, max(0.0, vFloor)));
-    spExtraEmissive += col * ((dayBounce * dayBounceTint * (1.0 - uWindowLight)) + nightBounce * uWindowLight * nightBounceTint);
-
-    // Night per-window randomized warm amber / warm ivory / cool TV-office interior glow filtered through curtains/blinds
+    // Night per-window randomized warm amber / warm ivory / cool TV-office interior glow parameters
     float shopOpen = step(0.24, shopBayHash) * (1.0 - shutterCover);
-    // Traditional Guilin vernacular wooden windows (upperLayer == 5) maintain warm scattered lantern presence at night
     float litProb = isGroundShop ? 1.0 : ((upperLayer > 4.5 && upperLayer < 5.5) ? (0.48 + 0.22 * bldgHash) : (0.30 + 0.28 * bldgHash));
     float isLit = isGroundShop ? mix(0.03, 1.0, shopOpen) : step(1.0 - litProb, unitHash);
     float shopTone = fract(shopBayHash * 29.7 + bldgHash * 7.3);
@@ -496,7 +546,103 @@ if (vRoof < .5) {
     vec3 roomTint = isGroundShop
       ? shopTint
       : mix(vec3(1.0, 0.72, 0.34), vec3(0.64, 0.85, 1.0), step(coolCutoff, fract(unitHash * 17.3)));
-    // 1F glazed shops: ceiling downlight gradient + interior display counter silhouette + side frame depth (NO flat glowing slab!)
+    float duskRoomLit = max(uWindowLight, uTwilight * 0.75);
+
+    // === Per-Window 3D Interior Mapping + Curtains / Blinds / Screens + Physical Schlick Fresnel IBL ===
+    float curtainTransmit = 1.0;
+    float room3dUsed = 0.0;
+    if (spGlass > 0.22) {
+      vec2 winUv = isGroundShop
+        ? vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.05) / 0.72, 0.0, 1.0))
+        : vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.28) / 0.56, 0.0, 1.0));
+      float ndv = 0.55;
+      vec3 rayW = vec3(0.0, 0.0, -1.0);
+      #ifdef USE_FOG
+      vec3 Vw = normalize(cameraPosition - vFogWorld);
+      rayW = -Vw;
+      ndv = clamp(abs(dot(normalize(vWallWorldNormal), Vw)), 0.0, 1.0);
+      #endif
+      float schlickF = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+
+      vec3 room3dDay = col * 0.62;
+      vec3 room3dEmit = vec3(0.0);
+      if (uMaterialOverhaul > 0.5 && roomFade > 0.01) {
+        bool isModernRoom = (upperLayer > 3.5 && upperLayer < 4.5) || (upperLayer > 2.5 && upperLayer < 3.5);
+        evalInteriorRoom(
+          winUv, rayW, wallNUnit, wallTUnit,
+          unitHash, unitHash2, isGroundShop, isModernRoom, roomTint, isLit * duskRoomLit,
+          room3dDay, room3dEmit
+        );
+        room3dUsed = roomFade;
+        col = mix(col, room3dDay, spGlass * room3dUsed);
+      }
+
+      if (!isGroundShop) {
+        if (unitHash < 0.26) {
+          float openHalf = 0.16 + 0.22 * unitHash2;
+          float inCurtain = 1.0 - smoothstep(openHalf - 0.03, openHalf + 0.03, abs(winUv.x - 0.5));
+          float isFabric = 1.0 - inCurtain;
+          float pleat = 0.86 + 0.16 * sin(winUv.x * 46.0 + unitHash * 12.0);
+          vec3 curtCol = unitHash2 < 0.35 ? vec3(0.56, 0.52, 0.45)
+                       : (unitHash2 < 0.65 ? vec3(0.36, 0.44, 0.50)
+                       : (unitHash2 < 0.85 ? vec3(0.42, 0.47, 0.40) : vec3(0.48, 0.38, 0.32)));
+          col = mix(col, curtCol * pleat * (1.0 - uWindowLight * 0.45), isFabric * spGlass * 0.72);
+          curtainTransmit = mix(1.0, 0.48, isFabric);
+        } else if (unitHash < 0.46) {
+          float dropLine = 0.18 + 0.45 * unitHash2;
+          float inBlind = step(dropLine, winUv.y);
+          float slat = 0.62 + 0.38 * sin(winUv.y * 88.0);
+          vec3 blindCol = vec3(0.48, 0.49, 0.47) * slat;
+          col = mix(col, blindCol * (1.0 - uWindowLight * 0.5), inBlind * spGlass * 0.65);
+          curtainTransmit = mix(1.0, 0.38 + 0.24 * slat, inBlind);
+        } else if (unitHash < 0.62) {
+          float screenSide = unitHash2 > 0.5 ? step(0.5, winUv.x) : step(winUv.x, 0.5);
+          col = mix(col, col * 0.42 + vec3(0.02, 0.025, 0.028), screenSide * spGlass * 0.75);
+          spRough = mix(spRough, 0.48, screenSide * 0.65);
+        } else if (unitHash < 0.74) {
+          float pleat = 0.88 + 0.12 * sin(winUv.x * 58.0);
+          col = mix(col, vec3(0.54, 0.53, 0.50) * pleat * (1.0 - uWindowLight * 0.45), spGlass * 0.56);
+          curtainTransmit = 0.62;
+        }
+      }
+
+      if (uMaterialOverhaul > 0.5) {
+        // Energy-conserving Fresnel contract: interior * (1 - F) while live PMREM IBL supplies outer mirror reflection * F
+        col *= mix(1.0, (1.0 - schlickF), spGlass);
+        spRough = mix(spRough, 0.055, spGlass);
+        spMetal = mix(spMetal, 0.0, spGlass);
+        if (room3dUsed > 0.01) {
+          float seamM = isGroundShop ? smoothstep(0.015, 0.055, baseUv.y) * smoothstep(0.015, 0.055, 1.0 - baseUv.y) : 1.0;
+          spExtraEmissive += room3dEmit * curtainTransmit * (1.0 - schlickF) * seamM * (1.0 - shutterCover) * spGlass * room3dUsed * 0.92;
+        }
+      } else {
+        float fresnel = pow(1.0 - ndv, 3.2);
+        float reflY = clamp(winUv.y + (1.0 - ndv) * 0.18, 0.0, 1.0);
+        float cloudBand = 0.5 + 0.5 * sin(vFacade * 0.45 + reflY * 7.5);
+        vec3 streetSil = vec3(0.08, 0.11, 0.13);
+        vec3 horizonSky = mix(vec3(0.52, 0.68, 0.78), vec3(0.76, 0.84, 0.90), cloudBand * 0.45);
+        vec3 zenithSky = vec3(0.24, 0.46, 0.68);
+        vec3 skyReflDay = reflY < 0.34
+          ? mix(streetSil, horizonSky, smoothstep(0.12, 0.34, reflY))
+          : mix(horizonSky, zenithSky, smoothstep(0.34, 0.95, reflY));
+        vec3 skyReflNight = mix(vec3(0.05, 0.06, 0.08), vec3(0.02, 0.04, 0.07), reflY);
+        vec3 skyRefl = mix(skyReflDay, skyReflNight, uWindowLight);
+        float reflAmt = (0.28 + 0.58 * fresnel) * (1.0 - uWindowLight * 0.65);
+        col *= mix(1.0, 0.62, spGlass * (1.0 - uWindowLight * 0.5));
+        col = mix(col, skyRefl, spGlass * reflAmt);
+        spRough = mix(spRough, 0.06, spGlass);
+        spMetal = max(spMetal, 0.24 * spGlass);
+      }
+    }
+
+    // Shade-aware day sky-bounce + night streetlamp bounce floor so shaded alley walls show brick/mosaic/curtains clearly
+    float wallSun = wallSunPre;
+    vec3 dayBounceTint = mix(vec3(0.88, 0.94, 1.04), vec3(1.0, 0.98, 0.94), wallSun);
+    float dayBounce = mix(0.095, 0.038, smoothstep(0.05, 0.60, wallSun));
+    vec3 nightBounceTint = mix(vec3(1.08, 0.98, 0.88), vec3(0.88, 0.95, 1.08), smoothstep(0.4, 3.0, max(0.0, vFloor)));
+    float nightBounce = mix(0.072, 0.034, smoothstep(0.2, 2.8, max(0.0, vFloor)));
+    spExtraEmissive += col * ((dayBounce * dayBounceTint * (1.0 - uWindowLight)) + nightBounce * uWindowLight * nightBounceTint);
+
     float shopDepthMod = 1.0;
     if (isGroundShop) {
       vec2 sUv = vec2(fract(vFacade / (bayW * 0.5)), clamp((floorFrac - 0.05) / 0.70, 0.0, 1.0));
@@ -510,7 +656,8 @@ if (vRoof < .5) {
     float shopPower = mix(0.42, 0.84, fract(shopBayHash * 11.3 + bldgHash * 4.7)) * shopDepthMod;
     float roomPower = isGroundShop ? shopPower : (1.18 + 0.74 * fract(unitHash * 7.1));
     float seamMask = isGroundShop ? smoothstep(0.015, 0.055, baseUv.y) * smoothstep(0.015, 0.055, 1.0 - baseUv.y) : 1.0;
-    spExtraEmissive += roomTint * props.g * isLit * roomPower * curtainTransmit * seamMask * (1.0 - shutterCover) * uWindowLight;
+    float legacyGlowScale = mix(1.0, 0.06, room3dUsed);
+    spExtraEmissive += roomTint * props.g * isLit * roomPower * curtainTransmit * seamMask * (1.0 - shutterCover) * uWindowLight * legacyGlowScale;
 
     diffuseColor.rgb = col;
   } else {
@@ -610,14 +757,40 @@ if (vRoof < .5) {
     neonGlow *= 1. - .8 * smoothstep(.18, .45, fw);
     diffuseColor.rgb = mix(c, avg, smoothstep(.18, .45, fw));
     winMask = mix(win, cover, smoothstep(.18, .45, fw)); winHash = h;
-    // Enable normal/roughness upgrade for close legacy masonry & windows too
-    if (lNear > 0.02) {
+    // Enable normal/roughness + 3D Interior Mapping + Fresnel IBL upgrade for legacy masonry & glazed towers too
+    float lRoomFade = 1.0 - smoothstep(85.0, 175.0, lCamDist);
+    if (lNear > 0.02 || (uMaterialOverhaul > 0.5 && lRoomFade > 0.02 && winMask > 0.15)) {
       spActive = true;
       spUvDeriv = wallMetricUv;
       spTanNorm = normalize(vec3((lNrm.rg * 2.0 - 1.0) * (0.85 * lNear * (1.0 - winMask)), 0.72));
-      spRough = mix(microLayerRoughness(lMicro, lCrev), 0.14, winMask);
-      spMetal = mix(0.0, 0.18, winMask);
-      spExtraEmissive += uWarm * uWindowLight * step(.45, winHash) * winMask + neonGlow * uWindowLight;
+      if (uMaterialOverhaul > 0.5 && winMask > 0.15 && lRoomFade > 0.02) {
+        vec3 rayWL = vec3(0.0, 0.0, -1.0);
+        float ndvL = 0.55;
+        #ifdef USE_FOG
+        vec3 VwL = normalize(cameraPosition - vFogWorld);
+        rayWL = -VwL;
+        ndvL = clamp(abs(dot(normalize(vWallWorldNormal), VwL)), 0.0, 1.0);
+        #endif
+        float fL = 0.04 + 0.96 * pow(1.0 - ndvL, 5.0);
+        vec3 legDay = diffuseColor.rgb;
+        vec3 legEmit = vec3(0.0);
+        float legLit = step(0.42, winHash) * max(uWindowLight, uTwilight * 0.75);
+        vec3 legTint = mix(uWarm, vec3(0.66, 0.86, 1.0), step(0.68, fract(winHash * 13.7)));
+        evalInteriorRoom(
+          vec2(bx, clamp((fl - 0.28) / 0.54, 0.0, 1.0)),
+          rayWL, wallNUnit, wallTUnit,
+          winHash, fract(winHash * 7.31), fi < 0.5 && !glazed, glazed || rawKind > 3.5,
+          legTint, legLit, legDay, legEmit
+        );
+        diffuseColor.rgb = mix(diffuseColor.rgb, legDay * (1.0 - fL), winMask * lRoomFade);
+        spRough = mix(microLayerRoughness(lMicro, lCrev), 0.055, winMask);
+        spMetal = 0.0;
+        spExtraEmissive += legEmit * (1.0 - fL) * winMask * lRoomFade * 0.95 + neonGlow * uWindowLight;
+      } else {
+        spRough = mix(microLayerRoughness(lMicro, lCrev), 0.14, winMask);
+        spMetal = mix(0.0, 0.18, winMask);
+        spExtraEmissive += uWarm * uWindowLight * step(.45, winHash) * winMask + neonGlow * uWindowLight;
+      }
     }
   }
 } else if (mod(vKind, 64.0) >= 15.5) {
@@ -660,7 +833,7 @@ if (vRoof < .5) {
     // so glass stays truly glossy (0.08..0.15) and aluminum/stainless/shutters gleam realistically!
     .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
 if (spActive) {
-  if (spRough >= 0.0) roughnessFactor = clamp(spRough, 0.08, 0.96);
+  if (spRough >= 0.0) roughnessFactor = clamp(spRough, 0.05, 0.96);
   metalnessFactor = clamp(spMetal, 0.0, 0.85);
 }`)
 
@@ -690,7 +863,7 @@ if (spActive) {
   totalEmissiveRadiance += uWarm * uWindowLight * step(.45, winHash) * winMask + neonGlow * uWindowLight;
 }`)
 }
-buildingMaterial.customProgramCacheKey = () => 'guilinol-facade-city-upgrade-5'
+buildingMaterial.customProgramCacheKey = () => 'guilinol-facade-city-upgrade-6'
 tileMaterial(buildingMaterial, true)
 
 // Vertex colours for GL04 building meshes: roofs by kind, parapets and roof boxes keep the wall colour.

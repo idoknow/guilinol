@@ -1,6 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {browserGuide, detectBrowser, isMobileDevice, isSoftwareRenderer} from '../web/src/lib/gpu-probe.ts'
+import {
+  browserGuide,
+  detectBrowser,
+  isMobileDevice,
+  isSoftwareRenderer,
+  resetWebGL2Probe,
+  supportsWebGL2,
+} from '../web/src/lib/gpu-probe.ts'
 
 const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 test('software renderer strings from prod telemetry', () => {
@@ -31,4 +38,24 @@ test('phones are skipped', () => {
   assert.ok(!isMobileDevice(MAC, null, false, 0), 'a real Mac is a desktop')
   assert.ok(!isMobileDevice(WIN, null, true, 0), 'coarse-only without touch hardware stays desktop')
   assert.ok(isMobileDevice(WIN, null, true, 10), 'touch-only device with desktop UA is skipped')
+})
+test('supportsWebGL2 reflects the first probe and caches it (IDOK-1182)', () => {
+  const stub = result => {
+    globalThis.document = {createElement: () => ({getContext: () => result})}
+  }
+  // Chrome 100 / 老系统 WebView：拿不到 webgl2 上下文，进场必须被拦下。
+  resetWebGL2Probe()
+  stub(null)
+  assert.equal(supportsWebGL2(), false)
+  // 缓存：第二次探测不再建上下文（换成会返回上下文的桩也不影响本次页面会话的结论）。
+  stub({getExtension: () => ({loseContext: () => {}})})
+  assert.equal(supportsWebGL2(), false)
+  // 重置后按新桩重新判定，并释放那次用完就扔的上下文。
+  resetWebGL2Probe()
+  const released = []
+  stub({getExtension: () => ({loseContext: () => released.push('lost')})})
+  assert.equal(supportsWebGL2(), true)
+  assert.deepEqual(released, ['lost'])
+  resetWebGL2Probe()
+  delete globalThis.document
 })

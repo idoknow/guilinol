@@ -3,7 +3,7 @@ import {walkConfig as cfg} from './config'
 import {getQuietZoneAt} from '../game/quiet-zones'
 import {getPlayMode} from '../game/play-mode'
 import {isModalOrOverlayOpen, isGlobalHotkeyBlocked} from './input-guard'
-import {findNearbyShopTrigger, findNearbyServiceBay, getShop} from '../game/shops'
+import {findNearbyShopTrigger, findNearbyServiceBay, getShop, shopOpensInAnyMode} from '../game/shops'
 import {knockdown} from './knockdown'
 import {createInteractArbiter} from './interact-arbiter'
 import {
@@ -41,14 +41,22 @@ export function buildInteractionContext(ctx: WalkCtx) {
     !!ctx.shopOverlay?.isOpen() ||
     !!ctx.trafficDutyRef?.isStoryOpen() ||
     (!!ctx.trafficDutyRef?.isTerminalOpen() && !handoverReady)
-  const shopHit = soloEnabled && findNearbyShopTrigger(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
+  // The cigarette shop is the only place to buy cigarettes, so its door opens in every play mode (docs/smoking.md).
+  // With a cigarette out, [F] belongs to it (tear / take / light / puff, and the gaps between puffs): no shop door.
+  const shopHit = ctx.cigarette.active
+    ? null
+    : findNearbyShopTrigger(pos.x, pos.z, footY, {
+        playerInQuietZone: !!quietZone,
+        filter: shop => soloEnabled || shopOpensInAnyMode(shop),
+      })
   const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
         brandName: shopHit.shop.brandName,
-        displayName: shopHit.shop.displayName,
+        displayName: shopHit.shop.kind === 'smoke' ? `买烟 · ${shopHit.shop.brandName}` : shopHit.shop.displayName,
         distance: shopHit.distance,
+        anyMode: shopOpensInAnyMode(shopHit.shop),
       }
     : drinksCand
       ? {
@@ -130,6 +138,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       }
       const shop = getShop(shopId)
       if (!shop) return
+      if (shop.kind === 'smoke') {
+        void ctx.openSmokeShop()
+        return
+      }
       ctx.shopOverlay?.openShop(shop.shopId)
     },
     onOpenService(shopId) {

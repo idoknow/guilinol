@@ -25,6 +25,7 @@ import {freezeStatic} from './static-freeze'
 import {breadcrumb,captureError,captureSignal} from './sentry'
 import {setBatchErrorReporter} from './batch'
 import {phaseStep} from './loading-phase'
+import {gfxPrefs} from './look/gfx-prefs'
 
 import {TileGrid, streamBudget, frameSlots, tileEdgeDistance} from './tile-grid'
 export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
@@ -146,9 +147,17 @@ export class Stream {
     this.priorityUntil = 0
   }
 
+  /** 植被距离设置变了（IDOK-1173）：按当前视野重新下发一遍范围。 */
+  resyncMetrics(){
+    this.syncMetrics(this.rangeStore.getMetrics())
+  }
+
   private syncMetrics(metrics:RenderRangeMetrics){
-    this.forest.setRange(metrics)
-    setTreeFar(metrics.treeFar)
+    // IDOK-1173：植被渲染距离倍率只缩放树的加载/淡出半径，近处 LOD 不变。
+    const veg=gfxPrefs().vegetationDistance
+    const treeFar=Math.round(metrics.treeFar*veg)
+    this.forest.setRange({...metrics,treeFar,treeLoadRadius:Math.round(metrics.treeLoadRadius*veg),treeUnloadRadius:Math.round(metrics.treeUnloadRadius*veg)})
+    setTreeFar(treeFar)
     setFogMetrics(metrics)
     const nextFar = Math.max(metrics.fogHorizonTo+1200, 7500)
     if(Math.abs(this.camera.far-nextFar)>1){
@@ -258,7 +267,15 @@ export class Stream {
       record('chunk',{ms:mounted-start,grid:Math.floor(tile.x/250)+','+Math.floor(tile.z/250)})
       phaseStep('firstChunk',mounted)
     }).catch(error=>{
-      if(!controller.signal.aborted){record('failure',{category:'chunk'});fault('chunk','',0,error);console.error(tile.file,error);this.failures.set(tile,performance.now()+10000);this.failureCounts.set(tile,(this.failureCounts.get(tile)??0)+1)}
+      if(!controller.signal.aborted){
+        record('failure',{category:'chunk'})
+        fault('chunk','',0,error)
+        console.error(tile.file,error)
+        const count=(this.failureCounts.get(tile)??0)+1
+        this.failureCounts.set(tile,count)
+        const backoffMs=inner&&count<=1?3000:10000
+        this.failures.set(tile,performance.now()+backoffMs)
+      }
     }).finally(()=>{
       this.pending.delete(tile)
       this.innerPending.delete(tile)
@@ -267,9 +284,26 @@ export class Stream {
     })
   }
 
+  private evictFarthestOuter():boolean{
+    const m=this.rangeStore.getMetrics()
+    const focus=this.priorityTarget??this.lastPosition
+    let victim:Tile|undefined, victimDist=-1
+    for(const tile of this.loaded.keys()){
+      if(tileEdgeDistance(tile,focus.x,focus.z)<=m.spawnRingEdge||tileEdgeDistance(tile,this.lastPosition.x,this.lastPosition.z)<=m.spawnRingEdge)continue
+      const d=tileCenterDistance(tile,this.lastPosition)
+      if(d>victimDist){victimDist=d;victim=tile}
+    }
+    if(!victim)return false
+    const item=this.loaded.get(victim)!
+    this.batches.remove(victim);this.base.toggle(victim,true);this.scene.remove(item.group);item.dispose();this.loaded.delete(victim);this.revision++
+    return true
+  }
+
   private fillRequests(){
     while(this.queue.length && this.pending.size<streamBudget.detailRequests){
-      if(this.loaded.size+this.pending.size>=streamBudget.residentTiles)break
+      if(this.loaded.size+this.pending.size>=streamBudget.residentTiles){
+        if(!this.queueIsInner||!this.evictFarthestOuter())break
+      }
       if(this.queueIsInner && this.innerPending.size>=streamBudget.innerRequests)break
       this.enqueue(this.queue.pop()!,this.queueIsInner)
     }

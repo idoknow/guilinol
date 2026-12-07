@@ -31,7 +31,7 @@ export function gfxState(params:URLSearchParams){
       slow=ms>25?slow+ms:0
       if(slow<3000)return
       if(quality==='low'){direct=true;slow=0}else select(quality==='high'?'mid':'low')
-      if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 点「视野」可调`,ms:4200}}))}
+      if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 菜单 → 设置 → 画质可调`,ms:4200}}))}
     }}
 }
 export function sample(config:GfxConfig,hour:number):Options{

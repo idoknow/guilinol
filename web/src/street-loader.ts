@@ -16,10 +16,12 @@ let cellsPromise: Promise<Set<string> | null> | undefined
 let busStopsPromise: Promise<RoadMarkingBusStop[]> | undefined
 const cellCache = new Map<string, Promise<RawRoadCell | null>>()
 
-async function fetchJsonMaybeGzip<T>(url: string, load: (url: string) => Promise<Response> = fetch): Promise<T | null> {
+async function fetchJsonMaybeGzip<T>(url: string, load: (url: string, init?: RequestInit) => Promise<Response> = fetch): Promise<T | null> {
   if (typeof fetch !== 'function') return null
+  const controller = new AbortController()
+  const timer = typeof setTimeout === 'function' ? setTimeout(() => controller.abort(), 20000) : 0
   try {
-    const res = await load(url)
+    const res = await load(url, {signal: controller.signal})
     if (!res.ok) return null
     const buf = await res.arrayBuffer()
     const bytes = new Uint8Array(buf)
@@ -30,6 +32,8 @@ async function fetchJsonMaybeGzip<T>(url: string, load: (url: string) => Promise
     return JSON.parse(new TextDecoder().decode(bytes)) as T
   } catch {
     return null
+  } finally {
+    if (timer && typeof clearTimeout === 'function') clearTimeout(timer)
   }
 }
 
@@ -123,27 +127,40 @@ function streetWorker(){
     if('error' in data)job?.reject(new Error(data.error))
     else job?.resolve(data.data)
   }
-  worker.onerror=event=>{
-    for(const job of pending.values())job.reject(new Error(event.message))
+  const failWorker = (message: string) => {
+    for (const job of pending.values()) job.reject(new Error(message))
     pending.clear()
     worker?.terminate()
-    worker=undefined
+    worker = undefined
   }
+  worker.onerror = event => failWorker(event.message || 'street-worker error')
+  worker.onmessageerror = () => failWorker('street-worker messageerror')
   return worker
 }
 
-export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number],deckLine?:StreetRequest['deckLine'],deck?:Float32Array){
+export async function loadStreetGeometry(paths:Streets,step:number,heights:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,rails?:StreetRequest['rails'],signs?:StreetRequest['signs'],railCuts?:StreetRequest['railCuts'],paving?:StreetRequest['paving'],roadbeds?:number[],origin?:readonly [number,number],deckLine?:StreetRequest['deckLine'],deck?:Float32Array,signal?:AbortSignal){
+  signal?.throwIfAborted()
   const [elevations,roadGraph,part]=await Promise.all([
     Promise.resolve(Float32Array.from({length:heights.count},(_,i)=>heights.getY(i))),
     loadTileRoadGraph(origin),
     tilePart(paving),
   ])
+  signal?.throwIfAborted()
   if(part){paving=part.stationPaving;roadbeds=part.roadbeds}
   const deckXyz=deck?.length?deck:undefined
   const target=streetWorker(), id=nextId++
   const data=await new Promise<StreetData>((resolve,reject)=>{
+    const onAbort=()=>{
+      pending.delete(id)
+      reject(signal?.reason??new DOMException('Aborted','AbortError'))
+    }
+    const cleanup=()=>signal?.removeEventListener('abort',onAbort)
+    signal?.addEventListener('abort',onAbort,{once:true})
+    pending.set(id,{
+      resolve:value=>{cleanup();resolve(value)},
+      reject:error=>{cleanup();reject(error)},
+    })
     target.postMessage({id,paths,step,elevations,rails,signs,railCuts,paving,roadbeds,origin,roadGraph,deckLine,deckXyz,baked:bakedFixList()} satisfies StreetRequest,[elevations.buffer])
-    pending.set(id,{resolve,reject})
   })
   const {positions,normals,colors,kinds,along,fencePositions,fenceNormals,fenceColors,fenceAlong,...instances}=data
   let surface=positions.length?new THREE.BufferGeometry():null

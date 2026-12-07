@@ -31,6 +31,18 @@ try {
   const far = await page.evaluate(async()=>{const v = window.viewer, ok = await v.taxi.hail(), p = v.taxi.probe; const nav = v.tour.nav.target?.name; v.taxi.cancel(); return {ok,gap:Math.hypot(p.car.x-v.walk.position.x,p.car.z-v.walk.position.z),nav}})
   step('从步行区叫车 '+JSON.stringify(far)); assert.equal(far.ok,true); assert.equal(far.nav,'龟龟打车上车点')
   await run('idle',30); assert.equal(await page.evaluate(()=>window.viewer.tour.nav.target),null)
+  // IDOK-985/IDOK-1060: 店铺模块加载后旗标留在 '0'（直升机观光掠过米粉店就会触发），不能挡叫车；只有 '1' 才算忙。
+  const shopFlags = await page.evaluate(async()=>{
+    const set = document.body.dataset, saved = {mifenCooking:set.mifenCooking,drinksStaff:set.drinksStaff,drinksHold:set.drinksHold}
+    set.mifenCooking='0'; set.drinksStaff='0'; set.drinksHold='0'
+    const idle = await window.viewer.taxi.hail(); window.viewer.taxi.cancel()
+    set.mifenCooking='1'
+    const busy = await window.viewer.taxi.hail()
+    for(const [key,value] of Object.entries(saved)) {if(value===undefined) delete set[key]; else set[key]=value}
+    return {idle,busy}
+  })
+  step(`店铺旗标 ${JSON.stringify(shopFlags)}`); assert.equal(shopFlags.idle,true,'店铺旗标为 0 时叫不了车'); assert.equal(shopFlags.busy,false,'烹饪旗标为 1 时不该能叫车')
+  await run('idle',30)
   const money = await page.evaluate(()=>Object.values(localStorage).map(v=>Number(/"money":(\d+)/.exec(v)?.[1])).find(Number.isFinite)??200)
   if(touch) assert.equal(await page.evaluate(()=>window.viewer.taxi.hail()),true)
   else {await page.keyboard.press('KeyH'); await wait(()=>window.viewer.taxi.phase==='coming')}
@@ -49,6 +61,8 @@ try {
   assert.equal((await run('picking'))[0],'picking')
   await wait(()=>document.querySelector('.atlas.show[data-taxi]'))
   assert.ok(await page.locator('[data-taxi=go]').isDisabled())
+  // 软件渲染只有 1–2 FPS：等地图首帧落定再取坐标点击，否则点进空视图选不中路
+  await page.waitForTimeout(800)
   const box = await page.locator('.atlas canvas').boundingBox()
   await page.mouse.click(box.x+box.width*.68,box.y+box.height*.4)
   await wait(()=>!document.querySelector('[data-taxi=go]').disabled); await page.waitForTimeout(600); await shot('4-map')

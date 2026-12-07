@@ -51,6 +51,7 @@ export interface TileBatchInput {
   walls:THREE.BufferGeometry|null
   facadeDetails?:THREE.BufferGeometry|null
   pond:Float32Array|null
+  pondDepth?:Float32Array|null
   bridge:THREE.BufferGeometry|null
   galleryLining?:THREE.BufferGeometry
   tunnelLining?:THREE.BufferGeometry
@@ -395,7 +396,7 @@ const BUILDING_ATTRS:AttrDef[] = [
   {name:'aKind',size:1,ctor:'u8'},
   {name:'aRoof',size:1,ctor:'u8'},
 ]
-const WATER_ATTRS:AttrDef[] = [{name:'position',size:3,ctor:'f32'}]
+const WATER_ATTRS:AttrDef[] = [{name:'position',size:3,ctor:'f32'},{name:'aDepth',size:1,ctor:'f32'}]
 const BRIDGE_ATTRS:AttrDef[] = [
   {name:'position',size:3,ctor:'f32'},
   {name:'normal',size:3,ctor:'f32'},
@@ -469,6 +470,9 @@ class Bucket {
       if(item.pond?.length) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position',new THREE.BufferAttribute(item.pond,3))
+        const vCount = item.pond.length / 3
+        const depthArr = item.pondDepth && item.pondDepth.length === vCount ? item.pondDepth : new Float32Array(vCount).fill(4.5)
+        geometry.setAttribute('aDepth',new THREE.BufferAttribute(depthArr,1))
         waterList.push({tile, geom:geometry})
       }
       if(item.bridge) bridgeList.push({tile, geom:item.bridge})

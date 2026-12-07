@@ -59,7 +59,7 @@ class BridgeModel(Model):
             group.append((self.visible.pop(),self.uv.pop()))
 
 
-def generate_bridge(build):
+def generate_bridge(build, post_scene=None, post_export=None):
     image=atlas(COLORS,('tile','wood','red'))
     scene=trimesh.Scene()
     def finish(name,texture,ambient=.20,roughness=.78,**params):
@@ -109,4 +109,9 @@ def generate_bridge(build):
                 emit(triangles,uvs,name)
         if lod==0:
             emit(model.solid,None,'collision')
-    scene.export(Path(sys.argv[1])/'jiefang_bridge.glb')
+    if post_scene is not None:
+        scene=post_scene(scene)
+    out_path=Path(sys.argv[1])/'jiefang_bridge.glb'
+    scene.export(out_path)
+    if post_export is not None:
+        post_export(out_path)

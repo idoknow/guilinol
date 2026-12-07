@@ -106,6 +106,7 @@ export function* tickWalk(
   ctx.fishMarks?.tick(start.x, start.z, dt, hotbarSlot() === 'fishing', start.y)
   ctx.steles?.tick(start.x, start.z)
   ctx.spotSigns.tick(start.x, start.z)
+  ctx.smokeStorefront?.tick(start.x, start.z)
   if (isDutyScopeActive()) {
     if (ctx.cigarette.active || hotbarSlot() === 'smoke') {
       ctx.cancelSmokeForDuty(ctx.cigarette.active, dt)
@@ -190,8 +191,9 @@ export function* tickWalk(
     ctx.vx = ctx.vz = 0
     ctx.resetWalkClock()
     ctx.bikeObstacle = 'streaming'
+    ctx.follow(dt, false, presentCamera)
     ctx.net?.tick(dt)
-    return // 等碰撞数据时也要继续联机：否则上车状态发不出去，旁人看到的是定住的人（IDOK-839）
+    return // 等碰撞数据时也要继续联机与相机/HUD 刷新：否则车速表定格且视角卡死（IDOK-839 / IDOK-1178）
   }
   // 拿着鱼竿也能走动（需求方：不要把人固定在原地）；抛出去后走开会自动收线
   const fishingOnFoot = false

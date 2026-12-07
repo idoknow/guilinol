@@ -302,6 +302,16 @@ export type Actor = {
   hornCount?: number
   officerWarningSince?: number
   blinker?: BlinkerMode
+  /** IDOK-1162: turn indicator of core-driven cars (renderer placeholder; look = IDOK-1160). */
+  indicator?: 'none' | 'left' | 'right' | 'hazard'
+  /** IDOK-1162: brake light (core-driven cars; renderer placeholder). */
+  brake?: boolean
+  /** IDOK-1162: core intent (cruise/follow/signal/yield/laneChange/uturn/stop/crosswalk/turn). */
+  coreIntent?: string
+  /** IDOK-1164: id of the rt (server) vehicle this actor shows; unset = driven locally. */
+  remote?: number
+  /** IDOK-1164: fixed appearance draw for rt vehicles (same model and paint on every client). */
+  variantSeed?: readonly [number, number]
   lookAtOfficer?: boolean
   pullOverTargetDodge?: number
   pullOverTargetLocalZ?: number

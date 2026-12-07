@@ -1,5 +1,6 @@
 import './gl-lost.css'
 import {safeShowModal} from '../lib/dom-guards'
+import {OLD_BROWSER_MESSAGE} from '../lib/entry-failure'
 
 let card: HTMLDialogElement | undefined
 
@@ -22,6 +23,17 @@ function showRecoveryDialog(id: string, title: string, message: string, action: 
 
 export function showGraphicsLost(reload: () => void) {
   card ??= showRecoveryDialog('gl-lost', '画面中断了', '显卡没有恢复响应，重新载入后即可继续。反复出现时，请关掉其他占显卡的网页或程序。', '重新载入', reload)
+}
+
+let oldKernel: HTMLDialogElement | undefined
+
+/** 内核拿不到 WebGL 2，三维城市永远画不出第一帧（IDOK-1182）。文案与进场失败文案同源，玩家一眼知道要换浏览器。 */
+export function showBrowserTooOld() {
+  oldKernel ??= showRecoveryDialog('browser-old', '当前浏览器版本过低', OLD_BROWSER_MESSAGE, '知道了', () => {
+    oldKernel?.close()
+    oldKernel?.remove()
+    oldKernel = undefined
+  })
 }
 
 export function waitForAssetRetry(kind: 'physics' | 'texture'): Promise<void> {

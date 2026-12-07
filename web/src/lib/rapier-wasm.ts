@@ -105,6 +105,7 @@ export async function fetchValidatedAsset(
     fetchFn?: typeof fetch
     retries?: number
     retryDelayMs?: number
+    timeoutMs?: number
     signal?: AbortSignal
     progress?: (done: number, total: number) => void
     onResponse?: (response: Response) => void
@@ -117,6 +118,7 @@ export async function fetchValidatedAsset(
   const fetchFn = options.fetchFn ?? fetch
   const retries = options.retries ?? 2
   const retryDelayMs = options.retryDelayMs ?? 350
+  const timeoutMs = options.timeoutMs ?? 20000
   let lastError: unknown
   let lastInfo: AssetFetchFailure = { url, reason: 'unknown' }
 
@@ -125,8 +127,16 @@ export async function fetchValidatedAsset(
     let responseStatus: number | undefined
     let responseContentType: string | undefined
     let retryable = true
+    const attemptController = timeoutMs > 0 ? new AbortController() : null
+    const onCallerAbort = () => attemptController?.abort(options.signal?.reason)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    if (attemptController) {
+      if (options.signal?.aborted) attemptController.abort(options.signal.reason)
+      else options.signal?.addEventListener('abort', onCallerAbort, { once: true })
+      timer = setTimeout(() => attemptController.abort(new Error(`${url}: fetch timeout`)), timeoutMs)
+    }
     try {
-      const response = await fetchFn(url, { signal: options.signal })
+      const response = await fetchFn(url, { signal: attemptController ? attemptController.signal : options.signal })
       options.onResponse?.(response)
       responseStatus = response.status
       responseContentType = response.headers.get('content-type') ?? ''
@@ -234,6 +244,9 @@ export async function fetchValidatedAsset(
       if (options.signal?.aborted) throw error
       if (!retryable || attempt >= retries) break
       await wait(retryDelayMs * (attempt + 1), options.signal)
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (attemptController) options.signal?.removeEventListener('abort', onCallerAbort)
     }
   }
 
@@ -359,6 +372,7 @@ export async function verifyKtx2Transcoder(
     fetchFn?: typeof fetch
     retries?: number
     retryDelayMs?: number
+    timeoutMs?: number
     signal?: AbortSignal
     onFailure?: AssetFailureReporter
     round?: number

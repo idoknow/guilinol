@@ -1,18 +1,16 @@
 import './guide.css'
 import {hits} from '../input/keymap'
-import {isGlobalHotkeyBlocked} from '../walk/input-guard'
-import {creatorStage} from '../ui/creator-stage'
-import {currentAvatar} from '../walk/character'
-import {defaultAvatar,type Avatar} from '../../../lib/avatar'
+import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
 import type {HallXZ} from '../airport-hall/frame'
 import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
 import {claimPass,finishGuide,freeRideAvailable,hasPass,PASS_NAME} from './pass'
 import type {LazyAirportHall} from '../airport-hall/entry'
+import {presentPassCard} from './pass-card'
 
 /**
  * 新手引导（IDOK-903）。入场动画交还操作后：
- *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（卡面动画，放进背包）；
+ *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（左右滑动转卡看背面，点确认收进背包）；
  *   2. 地面导航线引到 3 号门，出门就是上客区；
  *   3. 叫龟龟打车，地图预选十字街，新手首单免费；到站引导结束。
  * 引导期间 BGM 小声循环，上车淡出。只在本机演出，联机同样适用。
@@ -59,6 +57,15 @@ let me:Promise<Me>|undefined
 const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'})
   .then(r=>{if(!r.ok) throw new Error(`me ${r.status}`); return r.json() as Promise<Me>})
   .catch(e=>{me = undefined; throw e})
+
+/** 进到达厅就预热身份读（IDOK-1176）：领卡开卡时昵称/卡号通常已就绪；瞬时失败不缓存整局。 */
+function prewarmPassCard(){void readMe().catch(()=>{})}
+
+/** 领卡卡片（IDOK-1121）：滑动转卡看背面，玩家点「确认」才收进背包，见 ./pass-card。 */
+function presentCard():Promise<void> {
+  // 身份异步传给卡片：读到即回填昵称/卡号，不用竞速留白卡住开卡（IDOK-1176）
+  return presentPassCard({who:readMe().catch(()=>({} as Me))})
+}
 
 export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
   /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
@@ -223,88 +230,4 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     dispose:()=>{successor?.dispose(); dispose()},
     abort:()=>{successor?.abort(); successor = undefined; if(!disposed) finish(false,false)},
   }
-}
-
-/** 卡面动画：从柜台递出来、盖印、收进背包（右上角菜单）。点一下可以提前收起。 */
-async function presentCard():Promise<void> {
-  const root = document.createElement('div'); root.className = 'gp-claim'; root.setAttribute('role','dialog'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
-  root.innerHTML = `<div class="gp-card" aria-hidden="true">
-      <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
-      <div class="gp-body"><div class="gp-photo"><span></span></div><dl><dt>昵称</dt><dd class="gp-name"></dd><dt>签发</dt><dd>两江国际机场</dd></dl></div>
-      <div class="gp-foot"><span>卡号</span><b class="gp-uid"></b><i class="gp-seal">桂</i></div>
-    </div>
-    <p class="gp-line"><b>柜员</b><span>欢迎来到桂林！这是你的 ${PASS_NAME}，朋友扫码就能看到你。</span></p>`
-  const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid')
-  if(nameEl) nameEl.textContent = '新市民'
-  if(uidEl) uidEl.textContent = '——'
-  document.body.append(root)
-  // 卡面是弹窗：把鼠标还给玩家（IDOK-1176），收进背包后点画面即可恢复锁定。
-  document.exitPointerLock?.()
-  prewarmPassCard()
-  fillCard(root)
-  const bag = document.querySelector('.hud-me')?.getBoundingClientRect()
-  const card = root.querySelector<HTMLElement>('.gp-card')!
-  const r = card.getBoundingClientRect()
-  if(bag&&bag.width) {
-    root.style.setProperty('--to-x',`${Math.round(bag.left+bag.width/2-(r.left+r.width/2))}px`)
-    root.style.setProperty('--to-y',`${Math.round(bag.top+bag.height/2-(r.top+r.height/2))}px`)
-  }
-  await new Promise<void>(resolve=>{
-    let stowed = false
-    const stow = ()=>{if(stowed) return; stowed = true; root.classList.add('stow'); setTimeout(()=>{root.remove(); resolve()},700)}
-    root.addEventListener('pointerdown',e=>{e.stopPropagation(); if(root.classList.contains('stamped')) stow()},true)
-    requestAnimationFrame(()=>root.classList.add('in'))
-    // 盖印与收卡等卡面身份就绪：慢机器上头像先落卡再盖印，不会盖在灰底上（IDOK-1176 返修）
-    void buildIdentity().catch(()=>null).then(()=>{
-      setTimeout(()=>root.classList.add('stamped'),900)
-      setTimeout(stow,3400)
-    })
-  })
-}
-
-/** 卡面身份（IDOK-1176 返修）：进到达厅就预热，昵称与头像并行就绪，领卡弹出即展示；游客也有默认外观的 3D 头像。 */
-interface CardIdentity {name:string;uid:string;img:string|null}
-let identity:Promise<CardIdentity>|undefined
-export function prewarmPassCard(){void buildIdentity()}
-function buildIdentity(){if(!identity) identity = makeIdentity(); return identity}
-async function makeIdentity():Promise<CardIdentity>{
-  const whoP = readMe().catch(()=>({} as Me))
-  const imgP = renderAvatar().catch(()=>null)
-  const who = await whoP
-  const uid = typeof who.uid==='number'?String(who.uid):''
-  const img = (await imgP)??(uid?`/api/citizen/${uid}/photo`:null)
-  return {name:who.nickname?.trim()||'新市民',uid,img}
-}
-
-/** 头像源：本机角色外观 → 已上传卡面 → 默认外观（与街面人物同一回落），截图舞台实时渲染。 */
-async function renderAvatar():Promise<string|null>{
-  const avatar = currentAvatar()
-    ?? await fetch('/api/me/avatar',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{avatar?:unknown}>:null).then(j=>j?.avatar).catch(()=>null)
-    ?? defaultAvatar()
-  const host = document.createElement('div')
-  host.style.cssText='position:fixed;left:-500px;top:0;width:192px;height:192px;pointer-events:none'
-  document.body.append(host)
-  let stage:ReturnType<typeof creatorStage>|undefined
-  try {
-    stage = creatorStage(host,true,true)
-    await stage.apply(avatar as Avatar); stage.frameHead(true,0.955); stage.angle(0.35)
-    // reduced+capture 下构图与姿态即刻生效：等舞台真画两帧就抓图，慢机器不再盲等
-    await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))
-    const shot = host.querySelector('canvas'), square = document.createElement('canvas')
-    square.width = square.height = 192
-    const ctx = square.getContext('2d')
-    if(!shot||!ctx) return null
-    ctx.drawImage(shot,0,0,192,192)
-    return square.toDataURL('image/webp',0.88)
-  } catch {return null} finally {stage?.dispose(); host.remove()}
-}
-
-function fillCard(root:HTMLElement) {
-  void buildIdentity().then(id=>{
-    if(!root.isConnected) return
-    const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid'), slot = root.querySelector('.gp-photo')
-    if(nameEl) nameEl.textContent = id.name
-    if(uidEl) uidEl.textContent = id.uid||'——'
-    if(slot&&id.img){const img = new Image(); img.alt=''; img.src = id.img; slot.replaceChildren(img)}
-  })
 }

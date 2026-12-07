@@ -20,8 +20,10 @@ import {countryside,setupCountryside,touchesCountryside} from './look/countrysid
 import {urbanGround} from './look/urban-ground'
 import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
+import {buildTileWaterfrontGroundcover} from './look/groundcover'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
+import {peakBoreGeometry} from './peak-bores'
 import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {freezeStatic} from './static-freeze'
 
@@ -511,7 +513,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck,signal)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
@@ -567,6 +569,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
     else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
+  const peakBore=tunnels?.length?peakBoreGeometry(tile,tunnels,geometry):null
+  if(peakBore)group.add(...peakBore.meshes)
+  if(peakBore?.fringe){peakBore.fringe.material=material;group.add(peakBore.fringe)}
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
     const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
@@ -595,7 +600,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
-    walls, facadeDetails, pond:pond?.positions ?? null, bridge,
+    walls, facadeDetails, pond:pond?.positions ?? null, pondDepth:pond?.depths ?? null, bridge,
     streetSurface:streets.surface,
     streetLining:northLining?.geometry,
     galleryLining,
@@ -609,10 +614,14 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     parked:streets.parked,
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
+  const groundcover = buildTileWaterfrontGroundcover(tile.x, tile.z, segments, step, water, underlay, terrainLevel, surfaceAt)
+  if (groundcover) group.add(groundcover.group)
   return {
-    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
+    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,peakBore,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
+      groundcover?.dispose()
       gallery?.geometry.dispose();galleryLining?.dispose()
+      peakBore?.dispose()
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()

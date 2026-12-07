@@ -41,6 +41,8 @@ export function mountDutyWiring(ctx: {
   let dutyKeepsOfficers = false
   const dutyOfficers = mountAllDutyOfficers(scene, dutyGroundAt, {keepIf: () => dutyKeepsOfficers})
   const jiefangRailings = createJiefangRailingsVisual()
+  // The upgraded jiefang_bridge.glb carries AaaHai's physical flower median (z=0) and planter hedges/guardrails (z=+-11.64).
+  jiefangRailings.group.visible = false
   scene.add(jiefangRailings.group)
   const dutyTraffic = createDutyTraffic({scene, camera, sampleGround: dutyGroundAt})
   const dutyTrafficBridge: DutyTrafficBridge = {

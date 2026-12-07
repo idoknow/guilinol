@@ -55,7 +55,7 @@ try {
 
   // ③ 设置面板：只关掉帧率，网速仍在。
   await page.evaluate(()=>document.querySelector('.dock-settings').click())
-  await page.waitForSelector('.about-panel.settings',{state:'visible',timeout:10000})
+  await page.waitForSelector('.pm-page--settings .set-root',{state:'visible',timeout:10000})
   await page.evaluate(()=>document.querySelector('[data-stat=fps]').click())
   await page.waitForFunction(()=>document.querySelector('.hud-stat--fps').hidden,null,{timeout:5000})
   const partial = await readStats()
@@ -69,7 +69,7 @@ try {
   const rebound = await page.evaluate(()=>document.querySelector('.set-key[data-action=forward]').textContent.trim())
   assert.equal(rebound,'I','the forward binding shows the new key')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(()=>document.querySelector('.about-mask').hidden,null,{timeout:5000})
+  await page.waitForFunction(()=>document.querySelector('.pause-mask').hidden,null,{timeout:5000})
 
   const pos = () => page.evaluate(()=>{
     const p = window.viewer.walk.position
@@ -93,7 +93,7 @@ try {
 
   // 恢复默认，后面的人按 W 还能走。
   await page.evaluate(()=>document.querySelector('.dock-settings').click())
-  await page.waitForSelector('.about-panel.settings',{state:'visible',timeout:10000})
+  await page.waitForSelector('.pm-page--settings .set-root',{state:'visible',timeout:10000})
   await page.evaluate(()=>document.querySelector('.set-reset').click())
   const restored = await page.evaluate(()=>document.querySelector('.set-key[data-action=forward]').textContent.trim())
   assert.match(restored,/W/,'resetting restores the W binding')

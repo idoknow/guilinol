@@ -8,6 +8,7 @@ import {breadcrumb, captureSignal, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
 import {createSystemWindow, type SystemFrame} from './system-times'
 import {replayMode} from './sim/replay-guard'
+import {supportsWebGL2} from './lib/gpu-probe'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
 installExpectedAbortGuard()
@@ -162,6 +163,11 @@ if (enabled) {
     cores:nav.hardwareConcurrency,memory:nav.deviceMemory,width:screen.width,height:screen.height,dpr:devicePixelRatio,
     effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default',
     ua:ua.slice(0,180)})
+  // IDOK-1182: 内核拿不到 WebGL 2 时根本进不了游戏，instrument() 也就永远不会跑；那时这条会话以前不带 webgl2。
+  // 探一次要建一个用完即弃的上下文（5～30 ms），放到首屏之后，别占标题页的关键路径；入口拦截和显卡引导共用这份缓存。
+  const probeWebgl2=()=>{context.webgl2=Number(supportsWebGL2())}
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(probeWebgl2,{timeout:1200})
+  else setTimeout(probeWebgl2,600)
   const compiledSha = typeof __BUILD_SHA__ === 'string' && __BUILD_SHA__ ? __BUILD_SHA__.slice(0, 64) : ''
   if (compiledSha) context.build = compiledSha
   else void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})

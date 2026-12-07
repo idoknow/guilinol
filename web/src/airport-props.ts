@@ -100,7 +100,25 @@ export async function mountAirport(scene:THREE.Scene,file:string,markingsFile?:s
     }
     const geometry=new THREE.BufferGeometry()
     geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
-    root.add(new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({name:'airport_paint',vertexColors:true,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})))
+    const paintMat=new THREE.MeshBasicMaterial({name:'airport_paint',vertexColors:true,side:THREE.DoubleSide,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4})
+    // Landside parking-bay lines (0.12 m wide, east of x=-25605) alias into white speckle beyond ~100 m;
+    // smoothly fade them out at long range while keeping runway & apron markings (west of x=-25605) full strength (IDOK-1177).
+    paintMat.onBeforeCompile=shader=>{
+      shader.vertexShader=shader.vertexShader
+        .replace('#include <common>','#include <common>\nvarying vec3 vAirportPaintW;')
+        .replace('#include <project_vertex>','#include <project_vertex>\nvAirportPaintW=(modelMatrix*vec4(transformed,1.)).xyz;')
+      shader.fragmentShader=shader.fragmentShader
+        .replace('#include <common>','#include <common>\nvarying vec3 vAirportPaintW;')
+        .replace('#include <dithering_fragment>',`#include <dithering_fragment>
+if(vAirportPaintW.x>-25605.){
+  float d=length(vAirportPaintW-cameraPosition);
+  float a=1.-smoothstep(85.,175.,d);
+  if(a<.02)discard;
+  gl_FragColor.a*=a;
+}`)
+    }
+    paintMat.customProgramCacheKey=()=>'guilinol-airport-paint-fade'
+    root.add(new THREE.Mesh(geometry,paintMat))
   }
   if(rows.mast)rows.mastLight=rows.mast
   const labels:THREE.BufferGeometry[]=[]

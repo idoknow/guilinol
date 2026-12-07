@@ -35,13 +35,15 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
   shadow.normalBias=.18;shadow.bias=-.00035
   const high={value:false},strength={value:0.5},patched=new WeakSet<THREE.Material>()
   let frames=Infinity,extent=0,casters=0,lastEpoch=shadowRestoreEpoch
-  return (tier:Tier,settings:Options['shadow'],focus:THREE.Vector3,cabin=false)=>{
-    const active=tier!=='low'&&settings.enabled&&env.sunDir.y>0&&env.night<.99
+  // fine（IDOK-1173 阴影精度·精细）= 高档的柔和阴影 + 每帧更新，可在中档单独打开。
+  return (tier:Tier,settings:Options['shadow'],focus:THREE.Vector3,cabin=false,fine=false)=>{
+    // IDOK-1173：是否画阴影由玩家设置（settings.enabled 已叠上 gfx-prefs.shadows）决定，不再死绑档位。
+    const active=settings.enabled&&env.sunDir.y>0&&env.night<.99
     light.castShadow=renderer.shadowMap.enabled=active
     if(!active){frames=Infinity;return 0}
-    high.value=tier==='high';strength.value=shadow.intensity=settings.strength;shadow.radius=settings.softness
+    high.value=tier==='high'||fine;strength.value=shadow.intensity=settings.strength;shadow.radius=settings.softness
     if(shadow.mapSize.x!==settings.mapSize){shadow.map?.dispose();shadow.map=null;shadow.mapSize.setScalar(settings.mapSize)}
-    const interval=cabin?Math.max(4,settings.updateEvery):tier==='high'?1:settings.updateEvery
+    const interval=cabin?Math.max(4,settings.updateEvery):tier==='high'||fine?1:settings.updateEvery
     const threshold=cabin?Math.max(settings.moveThreshold,settings.distance*.15):settings.moveThreshold
     const invalidated=lastEpoch!==shadowRestoreEpoch
     if(!invalidated&&++frames<interval&&anchor.position.distanceTo(focus)<threshold&&extent===settings.distance&&shadow.map)return casters

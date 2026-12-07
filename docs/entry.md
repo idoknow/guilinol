@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：从点「开始游览」或深链接进入，到玩家可操作之间的加载阶段、失败时的文案与重试入口
-> 代码入口：`web/src/entry.ts`、`web/src/entry-trace.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/lib/entry-failure.ts`、`web/src/shader-warmup.ts`
-> 最后核对：2026-12-06
+> 代码入口：`web/src/entry.ts`、`web/src/entry-trace.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/lib/entry-failure.ts`、`web/src/lib/gpu-probe.ts`、`web/src/ui/gl-lost.ts`、`web/src/shader-warmup.ts`
+> 最后核对：2026-12-07
 
 页面入口 `web/src/entry.ts` 把玩家送进世界：分阶段加载（清单 → 地标 → 首瓦片 → 可操作）、落地、着色器预热；失败时给一句话说明并允许重试。
 
@@ -11,7 +11,18 @@
 
 - 正常路径：`/` 标题页 →「开始游览」；深链接（分享、反馈视角、`?verify` 验收）直接进场。
 - 失败路径：加载遮罩上出现一句文案和一个「重试」按钮；重试会写 `glol.retryMode` 到 sessionStorage 后刷页。
+- 老内核（拿不到 WebGL 2）：`enter()` 在建加载遮罩之前就停住，弹出 `gl-lost` 同款卡片「当前浏览器版本过低 / 请更换浏览器后访问，推荐使用 Chrome / Edge / Firefox 浏览器访问」。`?verify` 验收页跳过这道拦截。
 - 调试：`?verify` 下看 `traceMark('land')` / `landWarm'` 的耗时。
+
+## 进场前的 WebGL 2 拦截（IDOK-1182）
+
+three ≥ r163 只用 WebGL 2 渲染，Chrome < 105 一类老内核和部分老系统 WebView 拿不到 WebGL 2 上下文，首页能开、点了开始却连第一帧都画不出，而且没有任何提示。
+
+- 判据：`web/src/lib/gpu-probe.ts` 的 `supportsWebGL2()`——建一次用完即弃的 canvas，`getContext('webgl2')` 是否为 null；结果缓存，同一页面只探一次，入口拦截、遥测和显卡引导共用同一份结论。
+- `web/src/entry.ts` 的 `enter()` 在 `requireUser()` / `title.launch()` / `fullLoader()` 之前判定，命中就收起 `#boot`、露出标题页并弹 `showBrowserTooOld()`，不进入加载流程，也不再走「重试」文案。
+- 卡片复用 `web/src/ui/gl-lost.ts` 的 `showRecoveryDialog`（`.gl-lost` 卡片），与「画面中断了」「物理引擎加载失败」同一套视觉；按钮「知道了」关闭后停在标题页。
+- 文案 `OLD_BROWSER_MESSAGE` 定义在 `web/src/lib/entry-failure.ts`，与进场失败文案同源。
+- 人工验收：临时把 `getContext('webgl2')` 打成返回 null（或按 `web/src/lib/gpu-probe.ts` 的单元测试桩改），确认弹窗出现、样式与 `gl-lost` 一致。
 
 ## 设计与接口
 
@@ -45,6 +56,7 @@
 ```sh
 node --import tsx --test --test-name-pattern='landingFailureMessage' scripts/test-runtime-guards.mjs
 node --import tsx --test scripts/test-entry-trace.mjs
+node --import tsx --test scripts/test-gpu-probe.mjs   # supportsWebGL2 的判据与缓存
 ```
 
 每档都有用例：传输层失败与 `HTTP 503` / `WASM returned HTML` / `truncated response` / `JsonError(504)` 等资源失败 → 网络文案；`Landing timed out` / `加载超时` → 超时文案（反例，确认不被网络档吃掉）；chunk 过期不被网络分支抢走；WebGL；街区原样；TDZ 与未知错误 → 通用文案。

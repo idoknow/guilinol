@@ -6,6 +6,7 @@ import {recoverFromChunkError} from '../ui/update-check'
 import {assertModuleExports, loadPageChunk} from '../lib/chunk-recovery'
 import {phaseProgress, phaseStep, stepReported} from '../loading-phase'
 import {startPeaks} from '../peaks'
+import {setPeakBores} from '../peak-bores'
 import type {Stream} from '../stream'
 import {walkConfig} from '../walk/config'
 import {startOverview, type Manifest} from '../world'
@@ -52,6 +53,7 @@ export function createLandmarkBoot({
     if (sceneryDone === 2 && nearNeed >= 0 && nearDone >= nearNeed) phaseStep('landmarkReady')
   }
   function loadScenery(world: Manifest) {
+    setPeakBores(world.tunnels)
     const overview = startOverview(world),
       mountains = startPeaks(world.peaks)
     const report = <T>(result: T) => {

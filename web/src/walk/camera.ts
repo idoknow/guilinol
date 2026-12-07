@@ -31,6 +31,10 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
   // Underwater diving (IDOK-951): Rapier's `'ground'` heightfield on water tiles sits at `waterY` (above the diver),
   // so underwater camera ray/shape casts exclude ground/road/sidewalk/overview and rely on `underwaterFloorY` (`bedY`) instead.
   const underwaterFilter = (coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'&&kind!=='ground'&&kind!=='overview'&&kind!=='road'&&kind!=='sidewalk'}
+  // Surface swimming: Rapier's `'ground'` heightfield sits at `waterY` on water tiles, so grazing it during forward
+  // strokes would snap `castShape` to 0.12 m (flickering 3rd-person <-> 1st-person <-> underwater). Exclude ground/overview
+  // while keeping buildings, bridges, piers, banks (road/sidewalk), and peaks, and floor-clamp above `surfaceWaterY`.
+  const surfaceSwimFilter = (coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'&&kind!=='ground'&&kind!=='overview'}
   let currentDist = cfg.far, lastClipped = false, lastBlocked = false, lastCeiling = Infinity, initialized = false
 
   function ceilingAt(x:number, z:number, footY:number) {
@@ -52,7 +56,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
 
   let priorFov:number|undefined
   let recoveryHold=0
-  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0,walking=true,underwaterFloorY?:number) {
+  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0,walking=true,underwaterFloorY?:number,surfaceWaterY?:number) {
     if(driving && priorFov===undefined){priorFov=camera.fov;camera.fov=driveCamera.fov;camera.updateProjectionMatrix()}
     else if(!driving && priorFov!==undefined){camera.fov=priorFov;priorFov=undefined;camera.updateProjectionMatrix()}
     // IDOK-178 第一人称：相机直接落在眼睛上，不做第三人称那一整套防穿透/天花板收束（那条路径会
@@ -63,7 +67,9 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       currentDist=0;lastClipped=false;lastBlocked=false;lastCeiling=Infinity;initialized=false
       return
     }
-    const activeFilter = underwaterFloorY !== undefined && Number.isFinite(underwaterFloorY) ? underwaterFilter : filter
+    const isUnderwater = underwaterFloorY !== undefined && Number.isFinite(underwaterFloorY)
+    const isSurfaceSwim = !isUnderwater && surfaceWaterY !== undefined && Number.isFinite(surfaceWaterY)
+    const activeFilter = isUnderwater ? underwaterFilter : isSurfaceSwim ? surfaceSwimFilter : filter
     const footY = figurePos.y
     let focusY = footY+(driving?driveCamera.height:1.4)-lowerFocus
     const hasStartDeck = sim.hasDeck(figurePos.x,figurePos.z)
@@ -129,8 +135,13 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       const roofCeil = anyRoof ? Math.min(baseCeil, ceilingAt(cx, cz, footY)) : Infinity
       const ceilCap = Math.min(roofCeil, ugCeilLimit)
       let floor: {y:number} | null = null
-      if (underwaterFloorY !== undefined && Number.isFinite(underwaterFloorY)) {
+      if (isUnderwater && underwaterFloorY !== undefined) {
         floor = {y: underwaterFloorY}
+      } else if (isSurfaceSwim && surfaceWaterY !== undefined) {
+        const dryFloor = !underDeck && camDeck
+          ? camDeck
+          : sim.surface(cx, cz, 'sidewalk') ?? sim.surface(cx, cz, 'road') ?? sim.surface(cx, cz, 'ground')
+        floor = {y: Math.max(surfaceWaterY + 0.08, dryFloor ? dryFloor.y : -Infinity)}
       } else if (!underDeck && camDeck) {
         floor = camDeck
       } else if (activeUg !== undefined) {

@@ -1,6 +1,8 @@
 // IDOK-1128: first, so modules (and their CSS) evaluate in the same order as before the split; see the file.
 import './boot/import-order'
 import {tickFarProps} from './far-props'
+import {mountGfxBridge} from './boot/gfx-bridge'
+import {gfxPrefs,skipFrameForCap} from './look/gfx-prefs'
 import {createGameLoop} from './game-loop'
 import {createReplayHost} from './sim/replay-host'
 import {playModules} from './play-module'
@@ -156,8 +158,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // 主画布丢上下文时主循环停摆；自带画布的副玩法（牌桌、鱼类检视）由这一帧兜底继续驱动，恢复后自动停（docs/play-modules.md）。
   let playLostFrame=0
   const keepPlayModulesAlive=(now:number)=>{playLostFrame=0;if(!glGuard.lost)return;playModules.pausedFrame(now);playLostFrame=requestAnimationFrame(keepPlayModulesAlive)}
+  let iblHandle: {reset(): void} | undefined
   const contextLoss=createContextLoss(renderer,params,{
-    programsLost:()=>{walkProgramsReady=false},
+    programsLost:()=>{walkProgramsReady=false;iblHandle?.reset()},
     lostFrames:()=>{if(!playLostFrame)playLostFrame=requestAnimationFrame(keepPlayModulesAlive)},
     restoreOpening:()=>openingStream?.batches.restore(),
     resetClock:()=>{previous=0},
@@ -167,7 +170,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost)return
     try{await warmShaders(renderer,root,camera,scene,budget)}catch(error){console.warn('Shader warmup unavailable',error)}
   }
-  const {camera,scene,dome,drops,clouds3d,light,gfx,drawMark,hemi}=createWorldScene(renderer,params,initialMetrics)
+  const {camera,scene,dome,drops,clouds3d,light,gfx,drawMark,hemi,ibl}=createWorldScene(renderer,params,initialMetrics)
+  iblHandle=ibl
   let post:ReturnType<typeof import('./look/post').mainPass>|undefined
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
@@ -296,7 +300,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const timer=window.setTimeout(resolve,timeout)
     frameWaiters.push(()=>{clearTimeout(timer);resolve()})
   })
-  const {advanceWeather,presentAtmosphere}=createAtmosphere({clock,light,hemi,renderer,clouds3d,camera,dome,drops})
+  const {advanceWeather,presentAtmosphere}=createAtmosphere({clock,light,hemi,renderer,clouds3d,camera,dome,drops,ibl})
 
   const presentOpening=createOpeningLoop({renderer,camera,live,contextLoss,viewport,controls,markFirstFrame,advanceWeather,presentAtmosphere,drawMain})
   if(terrain){scene.add(terrain.mesh);await presentOpening()}
@@ -414,6 +418,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   })
   rangeStore.subscribe(nextCfg=>{renderUi.setConfig(nextCfg)})
   window.addEventListener('glol:open-render-range',()=>renderUi.open())
+  // IDOK-1173：设置页「画质」各项落到运行中的系统。
+  mountGfxBridge({gfx,clouds3d,stream,pinned:{tier:['low','mid','high'].includes(params.get('gfx')??''),radius:rangeStore.getConfig().source==='url'}})
   // IDOK-178：帧率/网速/在线人数读数与设置热键（都靠 localStorage 记住上次选择）。
   mountStats()
   mountHotkeys()
@@ -442,8 +448,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // Outermost frame boundary guard: a WebGL context can drop mid-frame before the async
   // webglcontextlost event fires (especially WebKit shaderSource). Discard the frame and
   // reset the render target iff context is lost; otherwise rethrow untouched.
+  // IDOK-989: setPixelRatio resizes the canvas and clears its buffer. Applying it after this frame's draw
+  // presented a blank canvas (black flash), so the adaptive DPR change waits for the next draw instead.
+  let pendingDpr:number|null=null
   function draw(){
     if(glGuard.lost||isRendererContextLost(renderer))return
+    if(pendingDpr!==null){const next=pendingDpr;pendingDpr=null;applyDpr(next)}
     try{
       if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
       if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
@@ -451,7 +461,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       base.update(camera,heli.phase==='cruise')
       const metrics=stream.metrics
       const ground=!!walker?.active && !cinema
-      const skipMirror=flags.noMirror||frame<2||isMobileLowNoMirror()
+      const skipMirror=flags.noMirror||frame<2||!gfxPrefs().reflections
       const mirror=prepareMirror(camera,skipMirror,ground?walker?.waterSightBlocked:undefined)
       landmarkBoot.cullLandmarks?.update(stream.landmarks.values(),camera,mirror,metrics.cullHorizon)
       peaks.update(camera,mirror,metrics,!stream.isInnerBusy())
@@ -611,11 +621,24 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     stream:{update(){
       if(!frame||switching||!outdoorFrame)return
       const target=cinemaRig?.focus??heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
-      const ahead=cinemaRig?cinemaRig.ahead:target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      let ahead:THREE.Vector3|undefined
+      if(cinemaRig){
+        ahead=cinemaRig.ahead
+      }else if(target===camera.position){
+        ahead=flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead)
+      }else if(walker?.active&&walker.vehicle!=='foot'){
+        const vel=walker.velocityXZ
+        const speed=Math.hypot(vel.x,vel.z)
+        if(speed>4){
+          const lead=Math.min(160,speed*4.5)
+          flightAhead.set(target.x+(vel.x/speed)*lead,target.y,target.z+(vel.z/speed)*lead)
+          ahead=flightAhead
+        }
+      }
       const aerial=cinemaRig?cinemaRig.aerial:heli.phase==='cruise'
       stream.tick(target,aerial,ahead)
       if(frame>=2) syncCityUpgradeProps()
-      stream.updateLandmarks?.(target,undefined,aerial)
+      stream.updateLandmarks?.(target,undefined,aerial,ahead)
       if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
     }},
     env:{
@@ -653,8 +676,24 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const systemPerf=createSystemPerf({params,gameLoop,systemFrame})
 
   playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
+  let frameErrorReported=false
+  const verifyRun=params.has('verify')
   function animate(now:number){
+    try{
+      animateFrame(now)
+    }catch(error){
+      if(params.has('verify'))throw error
+      if(!frameErrorReported){
+        frameErrorReported=true
+        captureError(error,{subsystem:'main-loop',frame,dpr:devicePixelRatio})
+        console.error('[main] uncaught frame error; loop kept alive',error)
+      }
+    }
+  }
+  function animateFrame(now:number){
     if(glGuard.lost)return
+    // IDOK-1173：帧率上限，跳过的帧什么都不做（下一帧的 dt 会把这段时间算进去）。
+    if(skipFrameForCap(now,verifyRun))return
     const start=performance.now()
     countStatsFrame()
     geoTick()
@@ -717,7 +756,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const frameMainMs=performance.now()-start
     if(adaptiveDprEnabled && frame>=45 && !switching){
       const nextDpr=dprController.sample({elapsedMs:elapsed,mainMs:frameMainMs,nowMs:now,currentDpr:display.currentDpr,bounds:dprBounds()})
-      if(nextDpr!==null)applyDpr(nextDpr)
+      if(nextDpr!==null)pendingDpr=nextDpr
     }
     Object.assign(stats,{ms:elapsed,calls:renderer.info.render.calls,geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,frame,loaded:stream.loaded.size,pending:stream.pending.size,
       visited:stream.visited.size,failures:stream.failures.size,dpr:display.currentDpr})
@@ -747,7 +786,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
     // IDOK-495: the scene loop is live; #boot lifts after its first frame (bounded for a lost GL context).
     phaseProgress('playable',.8,1,'')
-    if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 点「视野」可调',4200)
+    if(weakRange)showToast('网络较慢，已先用「极速」视野加载 · 菜单 → 设置 → 画质可调',4200)
     await nextFrame()
     traceMark('arrival')
     await finishLoading()

@@ -4,6 +4,8 @@ import type * as THREE from 'three'
 import type {sky} from '../look/atmosphere'
 import {windowLight} from '../look/buildings'
 import type {CloudFieldWithFollow} from '../look/clouds'
+import type {GuilinIbl} from '../look/ibl'
+import {syncMaterialOverhaulEnv} from '../look/material-overhaul'
 import type {rain} from '../look/rain'
 import {atmo, env, evaluate} from '../look/time'
 import type {skyClock} from '../ui/sky'
@@ -17,6 +19,7 @@ export function createAtmosphere({
   camera,
   dome,
   drops,
+  ibl,
 }: {
   clock: ReturnType<typeof skyClock>
   light: THREE.DirectionalLight
@@ -26,6 +29,7 @@ export function createAtmosphere({
   camera: THREE.Camera
   dome: ReturnType<typeof sky>
   drops: ReturnType<typeof rain>
+  ibl?: GuilinIbl
 }) {
   function advanceWeather(elapsed: number) {
     clock.tick(elapsed / 1000)
@@ -41,6 +45,8 @@ export function createAtmosphere({
     hemi.intensity = env.hemiPower
     renderer.toneMappingExposure = env.exposure
     windowLight.value = env.night
+    syncMaterialOverhaulEnv()
+    ibl?.update(camera.position.y)
     if (clouds3d.visible) {
       clouds3d.update(elapsed / 1000)
       clouds3d.follow(camera)

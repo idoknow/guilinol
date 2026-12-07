@@ -23,6 +23,7 @@ import {fishingMarks} from '../fishing/marks'
 import '../fishing/report'
 import {createSteles} from '../fishing/steles'
 import {createSpotSigns} from '../play/spot-signs'
+import {createSmokeStorefront} from '../smoke/storefront'
 import {rules,validRules} from '../smoke/data'
 import {createSmokeMeter} from '../smoke/meter'
 import {createSmokePrompt} from '../smoke/prompt'
@@ -317,6 +318,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get fishMarks(){return fishMarks};
     get steles(){return steles};
     get spotSigns(){return spotSigns};
+    get smokeStorefront(){return smokeStorefront};
     get footMetrics(){return footMetrics};
     get firstPersonHidden(){return firstPersonHidden};set firstPersonHidden(v){firstPersonHidden=v};
     get soleOffset(){return soleOffset};get footTmp(){return footTmp};
@@ -523,7 +525,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function smokeAction(){return smokingHooks.smokeAction(ctx)}
   smokeHint.onclick=smokeAction
   window.addEventListener('smoke:slot',chooseSmoke)
-  window.addEventListener('smoke:shop',()=>{void openSmokeShop()})
   window.addEventListener('smoke:cancel',cancelSmoke)
   smokingHooks.installSmokeInteractKey(ctx)
   let smoking:ReturnType<typeof smokeVisual>|undefined,puffSeq=0,dropSeq=0
@@ -735,6 +736,8 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const fishMarks=fishingOn?fishingMarks(scene):undefined
   const steles=fishingOn?createSteles(scene,sim.syncObstacleVolume):undefined
   const spotSigns=createSpotSigns(scene,sim.syncObstacleVolume)
+  // 十字街「桂香烟酒」：香烟只在这里买（docs/smoking.md）。
+  const smokeStorefront=smokeEnabled()?createSmokeStorefront(scene,sim.syncObstacleVolume):undefined
   fishingHooks.installFishingSlot(ctx)
   fishingHooks.installAirFish(ctx)
   if(verify)Object.assign(window,{fishing:{teleportToSpot:async(id:string)=>(await loadFishing()).teleportToSpot(id)}})
