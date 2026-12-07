@@ -42,8 +42,8 @@ export const mapLandmarks: MapLandmark[] = [
     tier: 1,
     sub: 'T1/T2 航站楼 · 桂林航空门户',
     keywords: '桂林机场空港航站楼飞机临桂',
-    x: -25495,
-    z: 6806,
+    x: -25418,
+    z: 6803,
   },
   {
     id: 'lingui-expo',

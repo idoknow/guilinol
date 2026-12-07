@@ -120,7 +120,7 @@ try{
     const detail={group:{position:tile},water:new Int16Array(4225).fill(-32768),terrain:new Int16Array(4225).fill(groundY*10),railCutVertices:new Set(),
       groundMesh:{geometry:{parameters:{widthSegments:64},getAttribute:()=>({getY:()=>groundY})}},deck:[],rings:[],
       streets:{road:new Float32Array(0),sidewalk:new Float32Array(0),banks:[],railBarriers:[],roadBarriers:[]}}
-    const run=async({w,d,h,roof=false,inverted=false})=>{
+    const run=async({w,d,h,roof=false,inverted=false,sx=cx,sz=cz,paved=false})=>{
       const pos=[...new THREE.BoxGeometry(w,h,d).toNonIndexed().getAttribute('position').array],tri=[]
       for(let t=0;t<12;t++){
         const p=[0,1,2].map(i=>pos.slice(9*t+3*i,9*t+3*i+3))
@@ -133,20 +133,28 @@ try{
       const collision=new THREE.Group();collision.name='collision'
       const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial());mesh.position.set(0,h/2,0);collision.add(mesh)
       const root=new THREE.Group();root.position.set(cx,groundY,cz);root.add(collision);root.updateMatrixWorld(true)
-      const entry={id:'shell',file:'landmarks/shell.glb',position:[cx,groundY,cz],rotation:0,collision:'mesh',lods:['lod0'],sphere:[0,0,0,80],bytes:0}
+      const entry={id:'shell',file:'landmarks/shell.glb',position:[cx,groundY,cz],rotation:0,collision:'mesh',lods:['lod0'],sphere:[0,0,0,Math.hypot(w,d)/2],bytes:0}
       const marks=new Map([[entry,root]])
+      const sw=paved?new Float32Array([cx-w/2,groundY,cz-60,cx+w/2+40,groundY,cz-60,cx+w/2+40,groundY,cz+60,cx-w/2,groundY,cz-60,cx+w/2+40,groundY,cz+60,cx-w/2,groundY,cz+60]):new Float32Array(0)
+      const tileDetail=paved?{...detail,streets:{...detail.streets,sidewalk:sw}}:detail
       const sim=await createPhysics({bbox:[25.25,110.278,25.302,110.312],chunks:[tile],extent:[-512,0,256,256],overview:{step:16,heights:{file:'test-heights'}}},
-        {grid:{near:()=>[tile]},loaded:new Map([[tile,detail]]),forest:{loaded:new Map()},radius:384,landmarks:marks,collisionLandmarks:marks},{colliders:[],modelPeaks:[]})
+        {grid:{near:()=>[tile]},loaded:new Map([[tile,tileDetail]]),forest:{loaded:new Map()},radius:384,landmarks:marks,collisionLandmarks:marks},{colliders:[],modelPeaks:[]})
       try{
-        sim.sync(cx,cz,true)
+        sim.sync(sx,sz,true)
         const inside=s=>!!s&&Math.abs(s.x-cx)<w/2&&Math.abs(s.z-cz)<d/2
-        const flat=sim.findFlatGround(cx,cz),spawn=sim.findWalkableSpawn(cx,cz),forced=sim.findWalkableSpawn(cx,cz,true)
-        return {found:!!flat&&!!spawn,flat:inside(flat),spawn:inside(spawn),forced:inside(forced),step:flat&&Math.hypot(flat.x-cx,flat.z-cz)}
+        const flat=sim.findFlatGround(sx,sz),spawn=sim.findWalkableSpawn(sx,sz),forced=sim.findWalkableSpawn(sx,sz,true)
+        return {found:!!flat&&!!spawn,flat:inside(flat),spawn:inside(spawn),forced:inside(forced),step:flat&&Math.hypot(flat.x-sx,flat.z-sz)}
       }finally{sim.world.free()}
     }
-    return {open:await run({w:20,d:36,h:14}),inverted:await run({w:20,d:36,h:14,roof:true,inverted:true}),fence:await run({w:100,d:120,h:2.2})}
+    return {
+      open:await run({w:20,d:36,h:14}),
+      inverted:await run({w:20,d:36,h:14,roof:true,inverted:true}),
+      fence:await run({w:100,d:120,h:2.2}),
+      // IDOK-1044：超大空心地标（如两江机场 T1 144×466 m）+ 底下烘有铺装人行道，复位与传送都必须脱壳。
+      largePaved:await run({w:144,d:466,h:9,roof:true,sx:cx+60,sz:cz,paved:true}),
+    }
   })
-  for(const kind of ['open','inverted']){
+  for(const kind of ['open','inverted','largePaved']){
     assert.ok(shell[kind].found,`${kind} shell: a spot must be found: ${JSON.stringify(shell)}`)
     assert.equal(shell[kind].flat,false,`${kind} shell: reset must leave the building: ${JSON.stringify(shell)}`)
     assert.equal(shell[kind].spawn,false,`${kind} shell: teleport must leave the building: ${JSON.stringify(shell)}`)
