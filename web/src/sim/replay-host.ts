@@ -134,7 +134,7 @@ export function createReplayHost(deps: ReplayHostDeps) {
   function start(file: ReplayFile) {
     inputTape.load(file)
     simRandom.restore(file.start.rng)
-    result = undefined; phase = 'prep'
+    result = undefined; phase = 'prep'; waitSince = 0; waitWarned = false
     if (file.build && file.build !== deps.build()) console.warn(`[replay] recorded on build ${file.build.slice(0, 8)}, running ${deps.build().slice(0, 8) || 'dev'}`)
     if (file.world && file.world !== deps.world()) console.warn(`[replay] recorded on world ${file.world}, running ${deps.world()}`)
     panel ??= mountPanel()
@@ -221,6 +221,18 @@ export function createReplayHost(deps: ReplayHostDeps) {
     freeCam.pos.y += u * fast * dt
   }
 
+  let waitSince = 0, waitWarned = false
+  function waitForStreaming() {
+    const p = deps.walker()?.position
+    const busy = !!p && (physicsOrder.pending(p.x, p.z) || (deps.trafficExpected() && deps.traffic()?.loaded === false))
+    if (!busy) { waitSince = 0; return false }
+    const now = performance.now()
+    waitSince ||= now
+    if (now - waitSince < 30000) return true
+    if (!waitWarned) { waitWarned = true; console.warn('[replay] streaming near the player took over 30 s; continuing, replays may part') }
+    waitSince = 0
+    return false
+  }
   let lastWall = 0
   const host = {
     get replaying() { return phase !== 'record' },
@@ -236,6 +248,9 @@ export function createReplayHost(deps: ReplayHostDeps) {
       if (phase === 'loading' || phase === 'prep' || phase === 'error') { inputTape.hold(); return elapsedMs / 1000 }
       if (phase === 'done') return null
       if (phase === 'paused' && !stepOnce) { inputTape.hold(); return null }
+      // Colliders and the traffic cell must arrive on the same simulation frame every run: while a download near the
+      // player is in flight the simulation waits (drawing continues), up to 30 s per frame on very slow machines.
+      if (waitForStreaming()) { inputTape.hold(); return null }
       stepOnce = false
       traceFrame()
       const dt = inputTape.replayFrame()

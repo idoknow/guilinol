@@ -10,6 +10,8 @@ export interface PhysicsOrder {
   rebuild(east: number, south: number): boolean
   /** Colliders in Rapier's order (handle, kind, position), for the ?verify trace. */
   key(): string
+  /** A download that will add colliders near (east, south) is still in flight. */
+  pending(east: number, south: number): boolean
 }
 
 let current: PhysicsOrder | undefined
@@ -24,5 +26,8 @@ export const physicsOrder = {
   },
   key() {
     return current?.key() ?? ''
+  },
+  pending(east: number, south: number) {
+    return current?.pending(east, south) ?? false
   },
 }

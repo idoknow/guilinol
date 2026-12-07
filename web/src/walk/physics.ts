@@ -1326,7 +1326,17 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     world.colliders.forEach(coll=>{const t=coll.translation();parts.push(`${coll.handle}:${kinds.get(coll.handle)??'-'}:${Math.round(t.x*1000)},${Math.round(t.y*1000)},${Math.round(t.z*1000)}`)})
     return parts.join(';')
   }
-  registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey})
+  /** Replay: something that will add colliders near (east, south) is still downloading (tile in collision range, landmark). */
+  function collisionPending(east:number,south:number){
+    if((stream.updateLandmarks?.pendingCount()??0)>0)return true
+    const radius=Math.min(radiusLimit(),Math.max(256,stream.radius))
+    for(const tile of stream.grid.near(east,south,radius+128)){
+      if(Math.hypot(Math.max(0,Math.abs(east-tile.x-128)-128),Math.max(0,Math.abs(south-tile.z-128)-128))>radius)continue
+      if(stream.pending.has(tile))return true
+    }
+    return false
+  }
+  registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey,pending:collisionPending})
   return {
     get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
