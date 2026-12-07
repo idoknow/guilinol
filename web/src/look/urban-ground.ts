@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import {look} from './config'
+import {materialOverhaulUniforms} from './material-overhaul'
+import {hdMaterialSet} from './hd-materials'
 import palette from '../../../pipeline/palette.json'
 
 // IDOK-432: World-space urban ground, riverbank & slope PBR detail system.
@@ -176,12 +178,25 @@ function getUrbanGroundUniforms():Record<string,THREE.IUniform> {
 
 // Mount onto urban chunk terrain and overview terrain (call AFTER countryside(material) when present).
 export function urbanGround(material:THREE.Material):void {
+  if (material instanceof THREE.MeshStandardMaterial) {
+    // Keep diffuse IBL restrained on terrain so HemisphereLight isn't double-counted, while wet shorelines still gleam.
+    material.envMapIntensity = 0.28
+  }
   const previous = material.onBeforeCompile
   const cache = material.customProgramCacheKey()
-  material.customProgramCacheKey = ()=>cache + '-urban-ground-2'
+  material.customProgramCacheKey = ()=>cache + '-urban-ground-hd5'
   material.onBeforeCompile = function(shader:Shader, renderer) {
     previous.call(this, shader, renderer)
-    Object.assign(shader.uniforms, getUrbanGroundUniforms())
+    Object.assign(shader.uniforms, getUrbanGroundUniforms(), materialOverhaulUniforms)
+    // Stay <= 12/16 fragment texture units (leaves 3+ slots free for IDOK-1039 bluestone & shadow maps):
+    // roads are drawn above terrain by streetSurfaceMat (with full 1K asphalt PBR), so terrain only needs Pave + Lawn!
+    for (const [slot, kind] of [['Pave', 'granite'], ['Lawn', 'foliage']] as const) {
+      const set = hdMaterialSet(kind)
+      shader.uniforms[`uHd${slot}Color`] = set.color
+      shader.uniforms[`uHd${slot}Normal`] = set.normal
+      shader.uniforms[`uHd${slot}Arm`] = set.arm
+      shader.uniforms[`uHd${slot}Ready`] = set.ready
+    }
     const hasCountryside = Boolean(shader.uniforms.uRegion)
     const needRainDecl = !shader.fragmentShader.includes('uniform float uRain')
 
@@ -198,12 +213,43 @@ export function urbanGround(material:THREE.Material):void {
       .replace('#include <common>', `#include <common>
 uniform sampler2D uUgTex;
 uniform float uGroundUpgrade;
+uniform float uMaterialOverhaul;
+uniform float uWaterLevel;
 ${needRainDecl ? 'uniform float uRain;' : ''}
 uniform vec3 uUgGround, uUgGreen, uUgTrack, uUgCourt, uUgYard;
 uniform vec3 uUgBareA, uUgBareB, uUgGrassA, uUgGrassB, uUgSoil, uUgRockA, uUgRockB;
 varying vec3 vUgNormal;
+uniform sampler2D uHdPaveColor, uHdPaveNormal, uHdPaveArm;
+uniform sampler2D uHdLawnColor, uHdLawnNormal, uHdLawnArm;
+uniform bool uHdPaveReady, uHdLawnReady;
+vec2 ugHdSlope;
+float ugHdRough;
+float ugHdCoverage;
 float ugBumpH;
 float ugRoughShift;
+void ugHdLayer(
+  sampler2D colorMap, sampler2D normalMap, sampler2D armMap,
+  vec2 uv, vec2 dx, vec2 dy, float mask, vec3 tint, bool grass,
+  inout vec3 rgb, inout vec2 gradient, inout float rough, inout float sum
+) {
+  if (mask < 0.009) return;
+  vec3 albedo = textureGrad(colorMap, uv, dx, dy).rgb;
+  vec3 arm = textureGrad(armMap, uv, dx, dy).rgb;
+  float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  // Mean-centered linear micro-contrast: keeps 100% of V2's clean bright architectural palette
+  // without importing Poly Haven's dark linear average (granite ~0.16, forest_floor ~0.045).
+  float refLum = grass ? 0.045 : 0.16;
+  float rel = clamp((lum - refLum) / max(refLum, 0.02), -0.45, 0.45);
+  float height = 0.55 * arm.r + 0.45 * clamp(0.5 + rel, 0.0, 1.0);
+  float w = mask * mix(0.65, 1.32, height);
+  vec3 toned = grass
+    ? tint * clamp(0.98 + rel * 0.22, 0.86, 1.18)
+    : tint * clamp(1.03 + rel * 0.20, 0.88, 1.20);
+  rgb += toned * (0.90 + 0.10 * arm.r) * w;
+  gradient += (textureGrad(normalMap, uv, dx, dy).xy * 2.0 - 1.0) * w;
+  rough += clamp(arm.g, 0.56, 0.88) * w;
+  sum += w;
+}
 float ugHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float ugMacro(vec2 p){
   float a = sin(p.x * 0.73 + p.y * 0.51) * cos(p.y * 0.67 - p.x * 0.43);
@@ -213,11 +259,15 @@ float ugMacro(vec2 p){
       .replace('#include <color_fragment>', `#include <color_fragment>
 ugBumpH = 0.0;
 ugRoughShift = 0.0;
+ugHdSlope = vec2(0.0);
+ugHdRough = 0.86;
+ugHdCoverage = 0.0;
 #ifdef USE_FOG
 if (uGroundUpgrade > 0.5) {
   vec2 ugW = vFogWorld.xz;
   // Compute world-space pixel footprint once unconditionally to avoid quad derivative divergence.
   vec2 ugFw = max(fwidth(ugW), vec2(0.002));
+  vec2 ugDx = dFdx(ugW), ugDy = dFdy(ugW);
   ${insideExpr}
   if (ugInside > 0.001) {
     float ugDist = length(vFogWorld - cameraPosition);
@@ -327,6 +377,63 @@ if (uGroundUpgrade > 0.5) {
       targetCol *= mix(1.0, 0.72, uRain * wetMask);
     }
 
+    // IDOK-1156 + CC0 1K PBR Pool: height-weighted granite pave / foliage lawn detail (0 DC, 12/16 sampler cap)
+    if (uMaterialOverhaul > 0.5) {
+      float hdNear = (1.0 - smoothstep(105.0, 340.0, ugDist)) * (1.0 - slopeSteep) * ugInside;
+      if (hdNear > 0.001) {
+        vec2 hdUv = ugW + 0.23 * sin(ugW.yx * 0.115);
+        float hdLawn = wGreen;
+        float hdPave = wBare * (1.0 - wRoadNear) * (1.0 - slopeMid * 0.68);
+        vec3 hdRgb = vec3(0.0);
+        vec2 hdGrad = vec2(0.0);
+        float hdRough = 0.0;
+        float hdSum = 0.0;
+        if (uHdPaveReady) ugHdLayer(uHdPaveColor, uHdPaveNormal, uHdPaveArm, hdUv * 0.33, ugDx * 0.33, ugDy * 0.33, hdPave, urbanCol, false, hdRgb, hdGrad, hdRough, hdSum);
+        if (uHdLawnReady) ugHdLayer(uHdLawnColor, uHdLawnNormal, uHdLawnArm, hdUv * 0.48, ugDx * 0.48, ugDy * 0.48, hdLawn, grassCol, true, hdRgb, hdGrad, hdRough, hdSum);
+        if (hdSum > 0.001) {
+          ugHdCoverage = hdNear * clamp(hdPave + hdLawn, 0.0, 1.0) * (1.0 - wSpecial);
+          targetCol = mix(targetCol, (hdRgb / hdSum) * (1.0 - 0.18 * uRain), ugHdCoverage * 0.56);
+          ugHdSlope = (hdGrad / hdSum) * (0.28 * ugHdCoverage * ugBumpFade);
+          ugHdRough = clamp((hdRough / hdSum) * (1.0 - 0.28 * uRain), 0.42, 0.90);
+        }
+      }
+    }
+
+    // IDOK-1156 Module C: tide marks — 0..0.45 m air-exposed wet dark stone (x0.40, rough 0.14) layered over a
+    // 0.30..1.05 m damp moss/stain band (x0.68, rough 0.42). Submerged riverbed (hWater < -0.55 m) smoothly reverts
+    // to matte underwater stone with zero hard depth cutoff and zero specular noise when diving.
+    float shoreWetSplash = 0.0;
+    float shoreWetCap = 0.0;
+    float shoreMoss = 0.0;
+    float uwMatteFade = 1.0;
+    if (uMaterialOverhaul > 0.5) {
+      float hWater = vFogWorld.y - uWaterLevel;
+      uwMatteFade = smoothstep(-0.75, -0.05, hWater);
+      if (hWater < 1.35) {
+        // IDOK-1156 v3: Neutralize leftover bilinear cyan-teal baked-water fringe along shorelines & shallow bed
+        float cyanBias = clamp((min(baseRgb.g, baseRgb.b) - baseRgb.r) * 6.5, 0.0, 1.0);
+        float nearLine = 1.0 - smoothstep(-0.1, 0.95, hWater);
+        float fringeMask = clamp(cyanBias * nearLine * 1.6 + (1.0 - smoothstep(-0.15, 0.30, hWater)) * 0.72 * uwMatteFade, 0.0, 1.0);
+        targetCol = mix(targetCol, rockCol * 0.58, fringeMask * 0.88);
+        // Smooth matte silt darkening on deep submerged riverbed (no depth cliff!)
+        float subBed = 1.0 - uwMatteFade;
+        targetCol = mix(targetCol, rockCol * 0.55, subBed * 0.48);
+
+        float bankGate = clamp(wBank * 1.40 + slopeSteep * 0.90 + fringeMask * 1.20 + (1.0 - smoothstep(-0.2, 0.65, hWater)), 0.0, 1.0) * uwMatteFade;
+        if (bankGate > 0.04) {
+          float wJit = m1 * 0.13 + m2 * 0.07 + (gRock - 0.5) * 0.10;
+          float hw = hWater + wJit;
+          shoreWetSplash = (1.0 - smoothstep(0.30, 0.52, hw)) * bankGate;
+          shoreWetCap = (1.0 - smoothstep(0.75, 1.15, hw)) * bankGate;
+          float mossPatch = smoothstep(0.36, 0.72, gGrass * 0.55 + (0.5 + 0.5 * m2) * 0.45);
+          shoreMoss = smoothstep(0.18, 0.38, hw) * (1.0 - smoothstep(0.80, 1.15, hw)) * mossPatch * bankGate;
+          targetCol *= mix(1.0, 0.66, shoreWetCap);
+          targetCol *= mix(1.0, 0.38 / 0.66, shoreWetSplash);
+          targetCol = mix(targetCol, vec3(0.072, 0.108, 0.045), shoreMoss * 0.56);
+        }
+      }
+    }
+
     diffuseColor.rgb = mix(baseRgb, targetCol, ugInside);
 
     // Per-material roughness variation
@@ -336,9 +443,18 @@ if (uGroundUpgrade > 0.5) {
     roughTarget = mix(roughTarget, 0.95 + (0.5 - gGrass) * 0.07, wGreen);
     roughTarget = mix(roughTarget, 0.88 + (0.5 - gRock) * 0.16, max(wBank, slopeSteep * (wBare + wGreen)));
     roughTarget = mix(roughTarget, 0.82 + (0.5 - gStone) * 0.10, wSpecial);
-    if (uRain > 0.01) {
-      roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0));
+    if (ugHdCoverage > 0.001) {
+      roughTarget = mix(roughTarget, ugHdRough, ugHdCoverage * 0.36);
     }
+    if (uRain > 0.01) {
+      roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0) * uwMatteFade);
+    }
+    if (shoreWetCap > 0.01) {
+      roughTarget = mix(roughTarget, 0.42, shoreWetCap * 0.85);
+      roughTarget = mix(roughTarget, 0.14, shoreWetSplash * 0.92);
+    }
+    roughTarget = mix(0.95, roughTarget, uwMatteFade);
+    ugHdSlope *= uwMatteFade;
     ugRoughShift = (roughTarget - 1.0) * ugInside;
 
     if (ugBumpFade > 0.001) {
@@ -348,13 +464,13 @@ if (uGroundUpgrade > 0.5) {
       float slopeWeight = max(wBank, slopeSteep * (wBare + wGreen));
       float grassWeight = clamp(wGreen * (1.0 - slopeSteep) + wBare * slopeMid * (1.0 - slopeSteep), 0.0, 1.0);
       float h = hUrban * flatBare + hGrass * grassWeight + hRock * slopeWeight;
-      ugBumpH = h * 0.23 * ugBumpFade * ugInside;
+      ugBumpH = h * 0.23 * ugBumpFade * ugInside * mix(0.18, 1.0, uwMatteFade);
     }
   }
 }
 #endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = clamp(roughnessFactor + ugRoughShift, 0.25, 1.0);`)
+roughnessFactor = clamp(roughnessFactor + ugRoughShift, 0.13, 1.0);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 if (uGroundUpgrade > 0.5) {
   vec3 ugDpx = dFdx(-vViewPosition), ugDpy = dFdy(-vViewPosition);
@@ -367,6 +483,10 @@ if (uGroundUpgrade > 0.5) {
       float boundedScale = max(abs(ugDet), length(gradient) * 4.);
       normal = normalize(normal - sign(ugDet) * gradient / mix(abs(ugDet), boundedScale, uNight));
     }
+  }
+  if (dot(ugHdSlope, ugHdSlope) > 1e-6) {
+    vec3 hdSlopeV = mat3(viewMatrix) * vec3(ugHdSlope.x, 0.0, ugHdSlope.y);
+    normal = normalize(normal + hdSlopeV - normal * dot(normal, hdSlopeV));
   }
 }`)
   }

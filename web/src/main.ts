@@ -158,8 +158,9 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // 主画布丢上下文时主循环停摆；自带画布的副玩法（牌桌、鱼类检视）由这一帧兜底继续驱动，恢复后自动停（docs/play-modules.md）。
   let playLostFrame=0
   const keepPlayModulesAlive=(now:number)=>{playLostFrame=0;if(!glGuard.lost)return;playModules.pausedFrame(now);playLostFrame=requestAnimationFrame(keepPlayModulesAlive)}
+  let iblHandle: {reset(): void} | undefined
   const contextLoss=createContextLoss(renderer,params,{
-    programsLost:()=>{walkProgramsReady=false},
+    programsLost:()=>{walkProgramsReady=false;iblHandle?.reset()},
     lostFrames:()=>{if(!playLostFrame)playLostFrame=requestAnimationFrame(keepPlayModulesAlive)},
     restoreOpening:()=>openingStream?.batches.restore(),
     resetClock:()=>{previous=0},
@@ -169,7 +170,8 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost)return
     try{await warmShaders(renderer,root,camera,scene,budget)}catch(error){console.warn('Shader warmup unavailable',error)}
   }
-  const {camera,scene,dome,drops,clouds3d,light,gfx,drawMark,hemi}=createWorldScene(renderer,params,initialMetrics)
+  const {camera,scene,dome,drops,clouds3d,light,gfx,drawMark,hemi,ibl}=createWorldScene(renderer,params,initialMetrics)
+  iblHandle=ibl
   let post:ReturnType<typeof import('./look/post').mainPass>|undefined
   // tapFrame：录像在这里、present 之前拷帧（IDOK-383，主画布没开 preserveDrawingBuffer）。
   let cabinCruise=false
@@ -298,7 +300,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     const timer=window.setTimeout(resolve,timeout)
     frameWaiters.push(()=>{clearTimeout(timer);resolve()})
   })
-  const {advanceWeather,presentAtmosphere}=createAtmosphere({clock,light,hemi,renderer,clouds3d,camera,dome,drops})
+  const {advanceWeather,presentAtmosphere}=createAtmosphere({clock,light,hemi,renderer,clouds3d,camera,dome,drops,ibl})
 
   const presentOpening=createOpeningLoop({renderer,camera,live,contextLoss,viewport,controls,markFirstFrame,advanceWeather,presentAtmosphere,drawMain})
   if(terrain){scene.add(terrain.mesh);await presentOpening()}

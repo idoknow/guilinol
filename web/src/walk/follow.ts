@@ -15,6 +15,8 @@ import {passengerTop} from './passenger-height'
 import {look} from '../look/config'
 import type {WalkCtx} from './walker-ctx'
 
+const swimNearClipByCtx = new WeakMap<WalkCtx, boolean>()
+
 export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: CameraPass) {
   if (ctx.sim.locked) return
   const rawPos = ctx.sim.body.translation(),
@@ -575,15 +577,16 @@ export function followCamera(ctx: WalkCtx, dt: number, snap: boolean, poseLift: 
     blend = onFoot && ctx.viewBlend !== null ? ctx.viewBlend : 0
   const firstPerson = (isFirstPerson() || blend >= 1) && onFoot
   const swimSnapForCam = ctx.swim?.getSnapshot()
-  // `figure.position.y` sits at chest pivot (`H_PIVOT = 1.02`) during surface/diving swim,
-  // so lowerFocus brings camera focus cleanly onto the swimmer's head/shoulders instead of 1.4m overhead.
+  // `figure.position.y` sits at chest pivot (`H_PIVOT = 1.02`) during surface/diving swim.
+  // Keep surface focus above `waterY + camRadius` (~waterY + 0.48 m) across tread & strokes and strip wave bob
+  // so forward swimming never grazes Rapier's water-surface collider or flickers 3rd <-> 1st <-> underwater.
   const swimLowerFocus =
     swimSnapForCam?.phase === 'diving'
       ? 1.32
       : swimSnapForCam?.phase === 'surface'
         ? swimSnapForCam.stroke === 'tread'
-          ? 0.94
-          : 1.05
+          ? 0.6
+          : 0.8
         : 0
   const camYaw = ctx.yaw + shakeYaw,
     camPitch = ctx.pitch + shakePitch + knockdown.cameraPitchBias,
@@ -599,6 +602,7 @@ export function followCamera(ctx: WalkCtx, dt: number, snap: boolean, poseLift: 
   const baseWalkArm = Math.min(ctx.arm, ctx.swimArmCap)
   ctx.camAnchor.copy(ctx.figure.position)
   ctx.camAnchor.y -= poseLift
+  if (swimSnapForCam?.phase === 'surface') ctx.camAnchor.y -= swimSnapForCam.bobOffset
   ctx.rig.update(
     ctx.camera,
     ctx.camAnchor,
@@ -616,6 +620,7 @@ export function followCamera(ctx: WalkCtx, dt: number, snap: boolean, poseLift: 
     lowerFocus,
     onFoot && ctx.viewBlend === null,
     ctx.swim?.getUnderwaterCameraFloorY(),
+    ctx.swim?.getSurfaceCameraWaterY(),
   )
   if (ctx.sim.clampCamera(ctx.camAnchor, ctx.camera.position, firstPerson ? 0.18 : cfg.camRadius) && !firstPerson) {
     ctx.camera.lookAt(ctx.rig.focus)
@@ -630,8 +635,14 @@ export function followCamera(ctx: WalkCtx, dt: number, snap: boolean, poseLift: 
     ctx.camera.quaternion.copy(ctx.blendTurn).slerp(ctx.blendEye, blend)
   }
   // 只在切换的那一下动 figure.visible，不每帧覆盖拍照模式「隐藏人物」、商店展台等别处的设定。
-  // 游泳贴岸时若防穿墙把镜头挤进 0.85m 内，自动隐去人物防止头肩穿模糊满屏幕。
-  const swimNearClip = ctx.inDeepSwim() && !firstPerson && ctx.camera.position.distanceTo(ctx.rig.focus) < 0.85
+  // 游泳贴岸时若防穿墙把镜头挤进 0.62m 内才隐去人物，退回 >0.96m 后恢复（滞回防闪烁）。
+  let swimNearClip = false
+  if (ctx.inDeepSwim() && !firstPerson && !snap) {
+    const camDist = ctx.camera.position.distanceTo(ctx.rig.focus)
+    const prevClip = swimNearClipByCtx.get(ctx) ?? false
+    swimNearClip = prevClip ? camDist < 0.96 : camDist < 0.62
+  }
+  swimNearClipByCtx.set(ctx, swimNearClip)
   const hideAvatar = (firstPerson || blend > 0.8 || swimNearClip) && !ctx.cigarette.active
   if (hideAvatar !== ctx.firstPersonHidden) {
     ctx.firstPersonHidden = hideAvatar

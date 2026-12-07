@@ -78,6 +78,8 @@ export interface SwimSystemHandle {
   getShorePrompt(): {label: string; distance: number} | null
   /** Returns effective floor Y for underwater camera clamping (NaN when not diving/submerged). */
   getUnderwaterCameraFloorY(): number
+  /** Returns active surface water Y for surface-swim camera clamping (NaN when not on surface). */
+  getSurfaceCameraWaterY(): number
   /** Resets swimming state & clears FX/HUD (teleport, respawn, vehicle mount, mode exit). */
   reset(): void
   /** Debug/test helper to override oxygen value. */
@@ -103,6 +105,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
   let lastDomPhase: SwimPhase = 'dry'
   let lastPoseOwned = false
   let charLightMode: 'none' | 'surface' | 'underwater' = 'none'
+  let camUnderwaterActive = false
   let lastEmergencyToastAt = -Infinity
   let emergencyToastActive = false
   let lastOxygenEmitKey = ''
@@ -404,6 +407,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
   ): void {
     const snap = controller.getSnapshot()
     if (!enabled || !isWalkActive) {
+      camUnderwaterActive = false
       syncDomPhase('dry')
       syncSwimCharacterLight('none')
       hud.hide()
@@ -416,13 +420,20 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     hud.updateOxygen(snap.oxygen)
     emitOxygenEvent(snap)
 
-    const cameraSubDepth =
+    const rawSubDepth =
       snap.inWater && Number.isFinite(snap.waterY) && cameraPos.y < snap.waterY
         ? snap.waterY - cameraPos.y
         : 0
-    hud.updateUnderwater(cameraSubDepth, snap.oxygen.tone)
+    if (!snap.inWater || !Number.isFinite(snap.waterY)) {
+      camUnderwaterActive = false
+    } else {
+      const enterThr = snap.phase === 'diving' ? 0.05 : 0.14
+      const exitThr = snap.phase === 'diving' ? 0.01 : 0.04
+      camUnderwaterActive = camUnderwaterActive ? rawSubDepth > exitThr : rawSubDepth > enterThr
+    }
+    hud.updateUnderwater(camUnderwaterActive ? rawSubDepth : 0, snap.oxygen.tone)
     syncSwimCharacterLight(
-      cameraSubDepth > 0.02
+      camUnderwaterActive
         ? 'underwater'
         : snap.phase === 'surface' || snap.phase === 'diving'
           ? 'surface'
@@ -472,8 +483,16 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     return NaN
   }
 
+  function getSurfaceCameraWaterY(): number {
+    const snap = controller.getSnapshot()
+    if (!enabled || !snap.inWater || !Number.isFinite(snap.waterY)) return NaN
+    if (snap.phase === 'surface') return snap.waterY
+    return NaN
+  }
+
   function reset(): void {
     controller.reset()
+    camUnderwaterActive = false
     cachedClimbCandidate = null
     climbProbeThrottle = 0
     if (emergencyToastActive) {
@@ -512,6 +531,7 @@ export function createSwimSystem(deps: SwimSystemDeps): SwimSystemHandle {
     climbShore,
     getShorePrompt,
     getUnderwaterCameraFloorY,
+    getSurfaceCameraWaterY,
     reset,
     setOxygen: (sec, exhausted) => {
       const ox = controller.setOxygen(sec, exhausted)
