@@ -171,7 +171,7 @@ class Banks(Grade):
         return raised
 
     def _deck_clamp(self):
-        """Keep deckClearance under bridge decks for every sample this step raised."""
+        """Undo this step's lift within deckReach of any bridge deck (own or a neighbour's)."""
         dreach = self.p['deckReach']
         for tile in self.tiles.values():
             if tile.deck_floor is None:
@@ -182,8 +182,9 @@ class Banks(Grade):
                 continue
             decks, _ = self.neighbourhood_mask(tile, 'deck_floor', pad=dreach, fill=1e9)
             floor = minimum_filter(decks, size=2 * dreach + 1)[dreach:dreach + SIZE + 1:GRID, dreach:dreach + SIZE + 1:GRID]
-            limit = np.floor((floor - self.p['deckClearance']) * 10)
-            self.g[window] = np.where(new > old, np.maximum(old, np.minimum(new, limit)), new).astype(self.g.dtype)
+            # bridge landings stay as they are (their refit is IDOK-1171): no bank lift within deckReach of a deck
+            near_deck = floor < 1e8
+            self.g[window] = np.where((new > old) & near_deck, old, new).astype(self.g.dtype)
 
     def _write_grade(self, tile, lift):
         """Accumulate on top of an earlier step's lift (z-road-terrain-grade)."""
