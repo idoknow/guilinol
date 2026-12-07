@@ -1,4 +1,3 @@
-import type {createPhysics} from './physics'
 import {walkConfig as cfg} from './config'
 
 /** IDOK-883: how far above or below a traffic lane's height a road is still taken before the ground under the lane (m). */
@@ -10,7 +9,11 @@ export const OVERPASS_ABOVE=1.2
 /** IDOK-984: how far above a bus's baked route height a bridge deck is still the surface it drives on (m). */
 export const BUS_DECK_REACH=2.6
 
-export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
+/** The one cast every support sampler needs; ride.ts shares it so a bike is placed where the player stands. */
+export type SupportKind='ground'|'overview'|'road'|'deck'|'deckThin'|'building'|'peak'|'tree'|'rail'|'sidewalk'|'landmark'|'bridgeSurface'
+export type SupportSurface=(x:number,z:number,kind:SupportKind,origin?:number,reach?:number)=>{y:number;slope:number;thin:boolean}|null
+
+export function playerSupport(sim:{surface:SupportSurface}){
   function supportAt(x:number,z:number,refY:number){
     const deck=sim.surface(x,z,'deck',refY+.35,1.4)
     const validDeck=deck&&deck.y<=refY+.35?deck:null
@@ -96,4 +99,24 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     return walk&&walk.slope<=cfg.slope&&(!base||walk.y>base.y)?walk:base
   }
   return {supportAt,carSupportAt,carTreadAt,trafficSupportAt,busSupportAt}
+}
+
+/**
+ * IDOK-1110: where a two-wheeler's rider stands to mount, step out or right the bike. It is the player's own
+ * surface: a deck or landmark tread only wins when it is the highest one. 解放桥头 puts the bridge model's
+ * riverside tread 0.55 m under the carriageway the bike parks on; taking that tread sank every candidate
+ * capsule into the road, so all 17 spots were refused and the bike could not be mounted or picked up.
+ */
+export function rideSupport(ctx:{surface:SupportSurface;wet:(x:number,z:number)=>boolean},x:number,z:number,refY:number){
+  const deck=ctx.surface(x,z,'deck',refY+.35,1.4)
+  const validDeck=deck&&deck.y<=refY+.35?deck:null
+  const lm=ctx.surface(x,z,'landmark',refY+.35,1.4)
+  const validLm=lm&&lm.slope<=cfg.slope&&lm.y<=refY+.35?lm:null
+  const bridgeDeck=validDeck&&validLm?(validLm.y>validDeck.y?validLm:validDeck):(validDeck??validLm)
+  const standing=playerSupport({surface:ctx.surface}).supportAt(x,z,refY)
+  const support=bridgeDeck&&(!standing||bridgeDeck.y>=standing.y)?bridgeDeck:standing
+  if(!support||support.slope>cfg.slope||(!bridgeDeck&&ctx.wet(x,z)))return null
+  const peak=ctx.surface(x,z,'peak')
+  if(peak&&peak.y>support.y+.05)return null
+  return support
 }
