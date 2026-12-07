@@ -29,6 +29,7 @@ import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
 import {shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
+import {isNight as isOfficerNight} from './achievements/catalog'
 import {prepareMirror, renderMirror} from './look/water'
 import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
 import {skyClock} from './ui/sky'
@@ -426,6 +427,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {mifen,qixingPark}=mountVenues({scene,camera,clock,params,manifest,stream,live,transit,walkTo,showToast,sampleMissionGroundY,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall})
   const duty=mountDutyWiring({scene,camera,renderer,live,sampleMissionGroundY,view:display,walkTo,showToast})
   const {dutyOfficers,dutyTraffic,shizijieSignals,walkerFootPos}=duty
+  let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})
   const {xxg,szj,aptHall,leaveIndoorIfMoved}=indoor
   exitIndoorForSurface=indoor.exitIndoorForSurface
@@ -585,6 +587,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       playModules.system.update!(dt,alpha,steps)
       const stepDt=Math.min(.1,dt)
       newcomer.tick(dt)
+      // IDOK-949: 天黑交警下班，本次会话不再出现；在岗的按交差规则自动结算一次。
+      // 组的显隐归 far-props 按距离管，所以只藏警员本身（officerRoot）。
+      if(!officersOffDuty&&isOfficerNight(clock.hour)){
+        officersOffDuty=true
+        for(const officer of Object.values(dutyOfficers.officers))officer.officerRoot.visible=false
+        trafficDuty?.sunset()
+      }
       // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
       const achWalker=walker,achPos=achWalker?.active?achWalker.position:camera.position
       achievements.tick({
