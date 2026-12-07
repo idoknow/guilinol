@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：从点「开始游览」或深链接进入，到玩家可操作之间的加载阶段、失败时的文案与重试入口
-> 代码入口：`web/src/entry.ts`、`web/src/entry-trace.ts`、`web/src/main.ts`、`web/src/lib/entry-failure.ts`、`web/src/shader-warmup.ts`
+> 代码入口：`web/src/entry.ts`、`web/src/entry-trace.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/lib/entry-failure.ts`、`web/src/shader-warmup.ts`
 > 最后核对：2026-12-06
 
 页面入口 `web/src/entry.ts` 把玩家送进世界：分阶段加载（清单 → 地标 → 首瓦片 → 可操作）、落地、着色器预热；失败时给一句话说明并允许重试。

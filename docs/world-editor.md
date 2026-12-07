@@ -47,7 +47,7 @@
 
 ### 草稿与预览
 
-`web/src/world-draft.ts` 定义草稿（世界米制坐标）和 `applyWorldDraft(manifest)`；游戏 `main.ts` 只在 URL 带 `worldDraft` 时调用它和 `showDraftMarks(scene, marks)`（`web/src/world-draft-marks.ts`，一组静态半透明圆柱，不随帧更新）。仓库文件已经烘进当前包（`bakedFixes` 含 `landmark-moves`）时，预览扣掉已烘焙的 `dy`，不重复抬高。
+`web/src/world-draft.ts` 定义草稿（世界米制坐标）和 `applyWorldDraft(manifest)`；游戏只在 URL 带 `worldDraft` 时调用它（读清单时，`web/src/boot/manifest.ts`）和 `showDraftMarks(scene, marks)`（`main.ts`）（`web/src/world-draft-marks.ts`，一组静态半透明圆柱，不随帧更新）。仓库文件已经烘进当前包（`bakedFixes` 含 `landmark-moves`）时，预览扣掉已烘焙的 `dy`，不重复抬高。
 
 `web/src/admin/world-edits.ts` 是纯逻辑：草稿 ⇄ 文件、分块编号（按清单里任一分块的文件名推偏移，每块 256 m）、导出前检查、预览链接。
 

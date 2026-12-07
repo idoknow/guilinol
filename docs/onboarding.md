@@ -34,7 +34,7 @@
   - **没有这个字段 = 老玩家**：Guilin Pass 视为已持有，没有免费单。只有新角色出生时 `beginNewcomer()` 写入（存档已有账目、景点或任务记录的不写）。
   - 合并（`mergeCloudAndLocalSave`）只往前走：任一端 `held` 就是 `held`，任一端 `used` 就是 `used`。坏字段按已完成处理。
 - `web/src/onboarding/pass.ts`：`hasPass()`、`claimPass()`、`freeRideAvailable()`、`spendFreeRide()`，都通过 `persistSaveSync` 写盘，云档照常同步。
-- `web/src/onboarding/entry.ts` 的 `mountNewcomer(host)` 是 main.ts 唯一的接入点：`start()`（新角色出生后调用）、`tick(dt)`（主循环每帧）、`taxi`（传给 `createTaxiRide` 的 `newcomer` 选项）。界面在 `./guide` 懒加载。
+- `web/src/onboarding/entry.ts` 的 `mountNewcomer(host)` 是主程序唯一的接入点（在 `web/src/boot/transit.ts` 创建，`tick` 由 `main.ts` 的 `gameplay` 系统调用）：`start()`（新角色出生后调用）、`tick(dt)`（主循环每帧）、`taxi`（传给 `createTaxiRide` 的 `newcomer` 选项）。界面在 `./guide` 懒加载。
 - 龟龟打车 `TaxiOptions.newcomer`：`freeRide()` 为真时，个人模式下这一单不收费、不检查余额（游览模式本来就免费，免费单留着）；`preset()` 在引导第 3 步返回十字街；到站回调 `arrived(waived)`，`waived` 为真才记为用掉。
 - 到达厅 `LazyAirportHall.setGuide(points|null)`：地面导航线（`guide-path.ts`，样式同街面导航，2 个 draw call），线路在 `web/src/onboarding/routes.ts`。
 - 背包页：新角色领卡前 Guilin Pass 一行显示「未激活 · 到两江机场到达厅「旅客服务」柜台领取」。
