@@ -405,7 +405,7 @@ function globalEconomy(d: EconomyPageDeps, pick: (id: string) => void) {
           h('span', null, h('i', {style: 'background:var(--ui-seal)'}), `销毁 ${signed(-p.destroyed)}`),
           h('span', null, h('i', {style: 'background:var(--ui-ink)'}), `净 ${signed(p.created - p.destroyed)}`),
           h('span', null, `${int(p.n)} 笔 · ${int(p.users)} 人`),
-          p.opening ? h('span', null, `期初导入 ${money(p.opening)}`) : null)
+          ...(p.opening ? [h('span', null, `期初导入 ${money(p.opening)}`)] : []))
         const left = ((x(i) + band / 2) / width) * box.width
         tip.style.left = `${Math.min(Math.max(left, 80), box.width - 80)}px`
       }
