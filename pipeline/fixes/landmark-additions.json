@@ -342,6 +342,43 @@
           "bytes": 2668780
         }
       }
+    },
+    {
+      "id": "liangjiang-frontage",
+      "issue": "IDOK-1122",
+      "note": "两江机场 T2 出发高架的桥墩、盖梁和防撞护栏：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          110.0471663,
+          25.2139809
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "liangjiang_frontage",
+          "name": "两江机场 T2 楼前高架",
+          "file": "landmarks/liangjiang_frontage.glb",
+          "position": [
+            -25450.0,
+            160.0,
+            7300.0
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1"
+          ],
+          "sphere": [
+            23.89694595336914,
+            2.424781560897827,
+            -54.93122863769531,
+            549.4153429111748
+          ],
+          "bytes": 112856
+        }
+      }
     }
   ]
 }
