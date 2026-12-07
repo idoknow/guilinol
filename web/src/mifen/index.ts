@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import './mifen-ui.css'
 import rawRecipes from './recipes.json'
 import type { MifenRecipesData, ShopLevel, StationKey, TianyuanShopBuildResult } from './types'
-import { buildTianyuanShopMesh, TIANYUAN_SITE } from './shop-mesh'
+import { buildTianyuanShopMesh } from './shop-mesh'; import { TIANYUAN_SITE } from './site'
 import {mainDetail} from '../look/mirror-layer'
 import { computeShopBonuses, createMifenStore, formatMoney, formatRecipeTitle, type MifenSaveState } from './state'
 import {

@@ -16,6 +16,7 @@ import {ll2xz} from '../../../lib/projection'
 import {parkingOf} from '../game/bike-location'
 import {getState} from '../game/state'
 import {listShops, type ShopTriggerDef} from '../game/shops'
+import {venuePois} from './venue-pois'
 import {roster, bearing, type RosterPlayer} from '../mp-roster'
 /** 玩家昵称等外部字符串写进 innerHTML 前必须转义。 */
 const esc = (v: unknown): string => String(v ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch] ?? ch))
@@ -658,6 +659,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
 
   // --- Full map
   const shops = listShops()
+  const venues = venuePois(location.search)
   const sheet = document.createElement('section'); sheet.className = 'atlas'; sheet.hidden = true
   sheet.innerHTML = `<canvas></canvas><div class="atlas-search"><input type="search" placeholder="搜地名" aria-label="搜索地点" enterkeyhint="search"><div class="atlas-docks">${shops.map(sh=>`<button type="button" class="atlas-shop-btn" data-shop="${sh.shopId}">${sh.mapMarker.label} · ${sh.mapMarker.badge}</button>`).join('')}${waterDocks.map(d=>`<button type="button" data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div><ol></ol></div>
     <i class="atlas-me" aria-hidden="true"></i>
@@ -823,6 +825,7 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
     const hits:{name:string,sub:string,x:number,z:number,spot?:Spot,landmark?:MapLandmark,dock?:WaterDock,shop?:ShopTriggerDef,bus?:BusMapStop,line?:string}[] = q?[
       ...busRoutes.filter(b=>/^[a-z]?\d+路?$/i.test(q)&&(b.id===q||b.code===q)).map(b=>{const at = busMapStops.find(stop=>stop.id===b.stops[0].stopId)!; return {name:b.code,sub:`公交 · ${b.name}`,x:at.x,z:at.z,bus:at,line:b.id}}),
       ...listShops().filter(s=>s.displayName.includes(q)||s.brandName.includes(q)||s.mapMarker.label.includes(q)||s.mapMarker.badge.includes(q)||s.mapMarker.keywords.includes(q)).map(s=>({name:s.mapMarker.label,sub:'商铺 · '+s.displayName,x:s.triggerPos[0],z:s.triggerPos[2],shop:s})),
+      ...venues.filter(v=>v.name.includes(q)||v.sub.includes(q)||v.keywords.includes(q)).map(v=>({name:v.name,sub:`商铺 · ${v.sub}`,x:v.x,z:v.z})),
       ...waterDocks.filter(d=>d.name.includes(q)||d.sub.includes(q)||d.keywords.includes(q)).map(d=>({name:d.name,sub:'水边开船 · '+d.badge,x:d.x,z:d.z,dock:d})),
       ...spots.filter(s=>s.name.includes(q)||s.sub.includes(q)).map(s=>({name:s.name,sub:'观景点 · '+s.sub,x:s.x,z:s.z,spot:s})),
       ...activeLandmarks.filter(m=>m.name.includes(q)||m.short?.includes(q)||m.sub.includes(q)||m.region.includes(q)||m.keywords?.includes(q)).map(m=>({name:m.name,sub:`${LANDMARK_KIND_LABEL[m.kind]} · ${m.region} · ${m.sub}`,x:m.x,z:m.z,landmark:m})),

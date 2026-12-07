@@ -25,9 +25,9 @@ import type {
   StationKey,
   TianyuanShopBuildResult,
   TianyuanShopVisualsCtx,
-  TianyuanSiteConfig,
   ToppingKey,
 } from './types'
+import {TIANYUAN_SITE} from './site'
 
 /**
  * 田源米粉三多路店 · 整店实景模型。
@@ -40,30 +40,6 @@ import type {
  * 外形对照实拍：西北角弧形转角玻璃门面、杉木竖条弧形门楣 + 黄色立体字、灰筒瓦披檐、
  * 楼上弧形铁花阳台与第二道瓦檐、奶白老居民楼。扩店只加座位和设备，不改外轮廓。
  */
-
-const SITE_CENTER: [number, number, number] = [-1139.2, 156.1, -55.5]
-const SITE_FACING_YAW_NEG_Z = 2.83616
-const SITE_ROTATION_Y = SITE_FACING_YAW_NEG_Z - Math.PI
-const SIN_R = Math.sin(SITE_ROTATION_Y)
-const COS_R = Math.cos(SITE_ROTATION_Y)
-
-function siteLocalToWorld(x: number, y: number, z: number): [number, number, number] {
-  const r = (v: number) => Math.round(v * 1000) / 1000
-  return [r(SITE_CENTER[0] + x * COS_R + z * SIN_R), r(SITE_CENTER[1] + y), r(SITE_CENTER[2] - x * SIN_R + z * COS_R)]
-}
-
-export const TIANYUAN_SITE: TianyuanSiteConfig = {
-  shopId: 'shop_sanduo_tianyuan_mifen',
-  displayName: '田源米粉（三多路店）',
-  realAddress: '广西壮族自治区桂林市秀峰区三多路28号',
-  position: SITE_CENTER,
-  triggerPos: siteLocalToWorld(1.1, 0, 8.4),
-  rotationY: SITE_ROTATION_Y,
-  facingYawNegZ: SITE_FACING_YAW_NEG_Z,
-  forwardWorld: [SIN_R, 0, COS_R],
-  teleportPos: siteLocalToWorld(1.1, 0, 8.9),
-  teleportLookAt: siteLocalToWorld(1.1, 1.6, 5.5),
-}
 
 // ───────────────────────────── 尺寸（米，局部坐标） ─────────────────────────────
 
@@ -2241,7 +2217,7 @@ export function buildTianyuanShopMesh(level: ShopLevel = 1): TianyuanShopBuildRe
   group.userData = {
     kind: 'tianyuan-mifen-shop',
     level: lv,
-    footprint: {width: HX * 2, depth: HZ * 2, center: SITE_CENTER},
+    footprint: {width: HX * 2, depth: HZ * 2, center: TIANYUAN_SITE.position},
     zones,
     stations,
     seatCount: seats.length,
