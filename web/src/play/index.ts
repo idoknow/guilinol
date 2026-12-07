@@ -253,13 +253,14 @@ export function play(host:Host) {
     })
   }
   buttons.append(aboutEntry)
-  bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
+  // 放开锁不看 active：面板可能在步行模式外关闭（IDOK-1149）。
+  bindRackGuard(on=>{const walker = host.walker(); if(on && !walker?.active) return; walker?.hold(on,'rack')})
   // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
   const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
   const loadCards = (then: (module: typeof import('../cards')) => void) => void import('../cards').then(module => {
     const net = host.walker()?.net
     module.configureCards({
-      hold: on => { const walker = host.walker(); if (walker?.active) walker.hold(on) },
+      hold: on => { const walker = host.walker(); if (!on || walker?.active) walker?.hold(on, 'cards') },
       toast: text => window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}})),
       net: net ? {
         send: packet => net.send(packet),

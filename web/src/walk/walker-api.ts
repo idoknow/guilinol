@@ -26,6 +26,7 @@ import {dutyEmoteByKey} from '../emote/emotes'
 import {shouldPersistSpot} from '../safe-spot'
 import {CAR_SCALE} from '../drive/scale'
 import type {WalkCtx} from './walker-ctx'
+import type {HoldSource} from './hold-locks'
 
 export function probe(ctx: WalkCtx) {
   const pos = ctx.sim.body.translation(),
@@ -811,7 +812,7 @@ export function createWalkerApi(ctx: WalkCtx) {
       },
     },
     get geoHeld() {
-      return ctx.held
+      return ctx.holds.on
     },
     releaseDrive() {
       ctx.external = null
@@ -1024,7 +1025,7 @@ export function createWalkerApi(ctx: WalkCtx) {
           ctx.wasDeepSwim = false
           ctx.safe.set(at.x, at.y, at.z)
           ctx.resetMotion()
-          ctx.held = false
+          ctx.holds.set('indoor', false)
           ctx.external = null
           ctx.yaw = heading
           ctx.pitch = tilt
@@ -1043,8 +1044,8 @@ export function createWalkerApi(ctx: WalkCtx) {
     setViewBlend(value: number | null) {
       ctx.viewBlend = value === null ? null : THREE.MathUtils.clamp(value, 0, 1)
     },
-    hold(on: boolean) {
-      ctx.held = on
+    hold(on: boolean, source: HoldSource) {
+      ctx.holds.set(source, on)
       ctx.external = null
       if (on) {
         ctx.rides?.stop()
@@ -1132,7 +1133,7 @@ export function createWalkerApi(ctx: WalkCtx) {
           if (
             !ctx.active ||
             ctx.sim.locked ||
-            ctx.held ||
+            ctx.holds.on ||
             ctx.rides?.boat ||
             ctx.swim?.active ||
             ctx.crashSession ||

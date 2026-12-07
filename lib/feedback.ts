@@ -1,4 +1,5 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
+import { readCapped, sniffImage } from './upload'
 import { ll2xz } from './projection'
 import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
@@ -7,6 +8,9 @@ import {notifyFeedback, type WaitUntilLike} from './feedback-webhook'
 
 const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
+// shot_state=2 = 截图正在上传。进程在上传途中退出会把草稿永远卡在 2（不能重传、不能删）。
+// 上传者（或提交人）5 分钟内没有任何上传记录，就当这把锁已失效，允许重传或删除。第一个 ? 绑定当前请求的用户。
+const SHOT_IDLE = `(shot_state!=2 OR NOT EXISTS(SELECT 1 FROM feedback_upload_usage WHERE user_id IN (feedback.user_id,?) AND uploaded_at>unixepoch()-300))`
 // 普通账号 24 小时内最多提交 5 条反馈（草稿不算）；已有反馈上线的账号放宽到 20 条。
 // 超额时告诉用户额度和恢复时间，不要只说“请求过于频繁”（IDOK-830）
 const SUBMIT_DAILY_LIMIT = 5
@@ -51,10 +55,11 @@ async function fields(request: Request): Promise<Record<string, unknown>> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
   return value as Record<string, unknown>
 }
-const DEFAULT_AUTO_APPROVE_EMAILS = ['xiepy244@gmail.com']
+const PHOTO_MAX_BYTES = 12 * 1024 * 1024
+const photoTooLarge = () => new Problem(413, 'too_large', '单张图片不能超过 12 MB')
+/** 免审邮箱只由环境变量 FEEDBACK_AUTO_APPROVE_EMAILS（逗号分隔）配置，默认没有。 */
 function autoApproveEmails(env: Env) {
-  if (env.FEEDBACK_AUTO_APPROVE_EMAILS === undefined) return DEFAULT_AUTO_APPROVE_EMAILS
-  return env.FEEDBACK_AUTO_APPROVE_EMAILS.split(',')
+  return (env.FEEDBACK_AUTO_APPROVE_EMAILS ?? '').split(',')
     .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => entry && entry !== 'none')
 }
@@ -310,7 +315,7 @@ export async function feedback(
       size > 2097152
     )
       invalid()
-    const bytes = new Uint8Array(await request.arrayBuffer())
+    const bytes = await readCapped(request, 2097152)
     if (bytes.length !== size || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) invalid()
     const header = request.headers.get('X-Feedback-View')
     if (header !== null) {
@@ -323,9 +328,10 @@ export async function feedback(
     const [, lock, usage] = await env.DB.batch([
       stmt('DELETE FROM feedback_upload_usage WHERE uploaded_at<=unixepoch()-86400'),
       stmt(
-        'UPDATE feedback SET shot_state=2 WHERE id=? AND status=? AND shot_state!=2 AND (SELECT coalesce(sum(bytes),0) FROM feedback_upload_usage WHERE user_id=?)+?<=314572800',
+        `UPDATE feedback SET shot_state=2 WHERE id=? AND status=? AND ${SHOT_IDLE} AND (SELECT coalesce(sum(bytes),0) FROM feedback_upload_usage WHERE user_id=?)+?<=314572800`,
         id,
         row.status,
+        user,
         user,
         size,
       ),
@@ -348,7 +354,8 @@ export async function feedback(
     try {
       await env.FEEDBACK.put(shotKey, bytes)
     } catch (error) {
-      await stmt('UPDATE feedback SET shot_state=? WHERE id=?', row.shot_state, id).run()
+      // 接管的是失效的上传锁时退回 0（没有截图），别又写回 2 把草稿卡住
+      await stmt('UPDATE feedback SET shot_state=? WHERE id=?', row.shot_state === 2 ? 0 : row.shot_state, id).run()
       throw error
     }
     await stmt(
@@ -359,14 +366,15 @@ export async function feedback(
     return json({ ok: true })
   }
   if (!action && method === 'DELETE') {
-    if (row.status !== 'draft' || row.shot_state === 2) conflict()
+    if (row.status !== 'draft') conflict()
     const [photos, removed] = await env.DB.batch<{ r2_key: string }>([
       stmt(
-        `DELETE FROM feedback_photos WHERE feedback_id=? AND EXISTS(SELECT 1 FROM feedback WHERE id=? AND status='draft' AND shot_state!=2) RETURNING r2_key`,
+        `DELETE FROM feedback_photos WHERE feedback_id=? AND EXISTS(SELECT 1 FROM feedback WHERE id=? AND status='draft' AND ${SHOT_IDLE}) RETURNING r2_key`,
         id,
         id,
+        user,
       ),
-      stmt(`DELETE FROM feedback WHERE id=? AND status='draft' AND shot_state!=2`, id),
+      stmt(`DELETE FROM feedback WHERE id=? AND status='draft' AND ${SHOT_IDLE}`, id, user),
     ])
     if (!removed.meta.changes) conflict()
     await env.FEEDBACK.delete(shotKey)
@@ -452,14 +460,13 @@ export async function feedback(
         'image/webp': 'webp',
         'image/heic': 'heic',
       }
-    if (
-      !Number.isInteger(size) ||
-      size <= 0 ||
-      size > 12 * 1024 * 1024 ||
-      !Object.hasOwn(extensions, mime) ||
-      !request.body
-    )
-      invalid()
+    if (!Object.hasOwn(extensions, mime)) throw new Problem(415, 'media_type', '只支持 JPEG、PNG、WebP、HEIC 图片')
+    if (Number.isInteger(size) && size > PHOTO_MAX_BYTES) throw photoTooLarge()
+    if (!Number.isInteger(size) || size <= 0 || !request.body) invalid()
+    // 按实际读到的字节计上限并校验文件头：声明的类型/长度都不算数
+    const bytes = await readCapped(request, PHOTO_MAX_BYTES, photoTooLarge)
+    if (bytes.length !== size) invalid()
+    if (sniffImage(bytes) !== mime) throw new Problem(415, 'media_type', '文件内容不是所声明的图片格式')
     let meta
     try {
       meta = JSON.parse(decodeURIComponent(request.headers.get('X-Photo-Meta') ?? '{}'))
@@ -503,7 +510,7 @@ export async function feedback(
     }
     try {
       if (prior.results.length) await env.FEEDBACK.delete(String(prior.results[0].r2_key))
-      await env.FEEDBACK.put(key, request.body)
+      await env.FEEDBACK.put(key, bytes)
       const completed = await stmt(
         'UPDATE feedback_photos SET ready=1 WHERE feedback_id=? AND n=? AND r2_key=?',
         id,

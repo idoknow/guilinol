@@ -54,7 +54,7 @@ export function mountIndoor({
       },
       suspendWorld: () => {
         indoorPose = live.walker ? {x: live.walker.position.x, z: live.walker.position.z} : null
-        live.walker?.hold(true)
+        live.walker?.hold(true, 'indoor')
         live.walker?.showFigure(false)
       },
       resumeWorldAt: async (pt: {x: number; z: number; yaw: number; footY?: number; pitch?: number}) => {
@@ -63,7 +63,7 @@ export function mountIndoor({
         if (pt.footY !== undefined && live.walker.resumeAt(pt.x, pt.footY, pt.z, pt.yaw, pt.pitch)) return true
         // Locked World: the lock handler already saved the spot and reloads or shows the pill; a fresh landing would touch Rapier again.
         if (live.walker.physicsLocked) return false
-        live.walker.hold(false)
+        live.walker.hold(false, 'indoor')
         live.walker.showFigure(true)
         return live.walker.enter(pt.x, pt.z, pt.yaw, `${tag}-exit`, false)
       },
@@ -99,21 +99,21 @@ export function mountIndoor({
   const exitIndoorForSurface = () => {
     if (xxg.isIndoor()) {
       const pt = xxg.abortToSurface()
-      live.walker?.hold(false)
+      live.walker?.hold(false, 'indoor')
       live.walker?.showFigure(true)
       live.walker?.setViewBlend(null)
       return pt
     }
     if (szj.isIndoor()) {
       const pt = szj.abortToSurface()
-      live.walker?.hold(false)
+      live.walker?.hold(false, 'indoor')
       live.walker?.showFigure(true)
       live.walker?.setViewBlend(null)
       return pt
     }
     if (aptHall.isIndoor()) {
       const pt = aptHall.abortToSurface()
-      live.walker?.hold(false)
+      live.walker?.hold(false, 'indoor')
       live.walker?.showFigure(true)
       return pt
     }
@@ -134,7 +134,7 @@ export function mountIndoor({
     szj.abandon()
     aptHall.abandon()
     if (xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()) return
-    live.walker?.hold(false)
+    live.walker?.hold(false, 'indoor')
     live.walker?.showFigure(true)
   }
   return {xxg, szj, aptHall, exitIndoorForSurface, leaveIndoorIfMoved}

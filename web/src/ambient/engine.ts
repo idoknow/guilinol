@@ -155,9 +155,9 @@ function buildDefaultGraph(ctx: BaseAudioContext, masterInput: GainNode): Contin
   }
 
   const trafficBandFilter = ctx.createBiquadFilter()
-  trafficBandFilter.type = 'bandpass'
-  trafficBandFilter.frequency.value = 380
-  trafficBandFilter.Q.value = 0.85
+  trafficBandFilter.type = 'lowpass'
+  trafficBandFilter.frequency.value = 300
+  trafficBandFilter.Q.value = 0.6
 
   const sources: AudioScheduledSourceNode[] = []
   const startNoise = (filter: BiquadFilterNode, dest: AudioNode, offset: number) => {
@@ -172,7 +172,7 @@ function buildDefaultGraph(ctx: BaseAudioContext, masterInput: GainNode): Contin
 
   const streetLp = ctx.createBiquadFilter()
   streetLp.type = 'lowpass'
-  streetLp.frequency.value = 420
+  streetLp.frequency.value = 190
   startNoise(streetLp, layerGains.street, 0.1)
 
   startNoise(trafficBandFilter, layerGains.traffic, 0.7)

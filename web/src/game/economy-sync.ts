@@ -51,6 +51,29 @@ function toSettle(tx: RingTx, evidence: Record<string, SettleEvidence>): SettleT
 
 export type SettleOutcome = 'disabled' | 'baseline' | 'settled' | 'idle' | 'failed'
 
+/** 服务端拒绝的一笔（`glol:economy-rejected` 事件的 `detail.rejected`）。 */
+export interface RejectedTx {
+  key: string
+  refId: string
+  code: string
+  evidence?: SettleEvidence
+}
+/** 服务端裁定后被拒绝的交易事件：成就引擎据此撤回「已领取」标记，让玩家可以重领（IDOK-1147）。 */
+export const ECONOMY_REJECTED_EVENT = 'glol:economy-rejected'
+
+function reportRejected(batch: SettleTx[], body: unknown): void {
+  const results = (body as {results?: unknown} | null)?.results
+  if (!Array.isArray(results) || typeof window === 'undefined') return
+  const byKey = new Map(batch.map(tx => [tx.key, tx]))
+  const rejected: RejectedTx[] = []
+  for (const r of results as {key?: unknown; status?: unknown; code?: unknown}[]) {
+    const tx = typeof r?.key === 'string' ? byKey.get(r.key) : undefined
+    if (!tx || r.status !== 'rejected') continue
+    rejected.push({key: tx.key, refId: tx.refId, code: String(r.code ?? ''), ...(tx.evidence ? {evidence: tx.evidence} : {})})
+  }
+  if (rejected.length) window.dispatchEvent(new CustomEvent(ECONOMY_REJECTED_EVENT, {detail: {rejected}}))
+}
+
 /**
  * 提交未结算的交易。第一次在这台设备上为某账号运行时，只把现有账本记为基线：
  * 这些交易要么已体现在云存档余额里，要么是登录前的本地记录，都不再提交。
@@ -80,6 +103,7 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
     if (res.status === 503) { outcome = 'disabled'; break }
     if (!res.ok) { outcome = 'failed'; break }
     for (const tx of batch) acked.add(tx.key)
+    reportRejected(batch, await res.json().catch(() => null))
   }
   localStorage.setItem(ackKey, JSON.stringify([...acked].slice(-ACK_LIMIT)))
   return outcome

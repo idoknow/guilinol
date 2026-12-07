@@ -126,7 +126,11 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   function emote(id:number){if(id===desired&&id)sent=-1;desired=id;flushEmote()}
   function status(){return {state,online}}
   function update(next:State,count=0,halted=false){state=next;online=count;bindChat(next==='online'?send:undefined);if(next!=='online'){far.clear();clearRoster();onCombat?.({id:myId,hp:combatConfig.hpMax,dn:0,remaining:0,progress:0,helper:''},myId)}if(badge)badge.textContent=`${state} · ${online}`;publish({state,online,joining:!!account&&arrival==='restore'&&!released,halted})}
-  function send(packet:object){if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify(packet))}
+  /** 发出去了返回 true；连接不在（静默续连中、刚断开）返回 false，调用方据此立即提示而不是空等。 */
+  function send(packet:object){if(socket?.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify(packet));return true}
+  function replacePlayers(msg:{players:Parameters<typeof peers.add>[0][];online:number}){
+    peers.clear();for(const player of msg.players)peers.add(player)
+    attempt=0;update('online',msg.online)}
   // 远距离名册订阅：只在打开大地图/玩家列表时开，关闭即退订；45s 续订防止被服务端按超时清理
   function applySub(){
     if(subCount>0){
@@ -176,7 +180,22 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         // IDOK-1075：新角色落在机场时，join 声明 creator 落点，服务端核对后放行或放回原处
         const joinArrival=joinClaim?'creator':arrival
         send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
-      ws.onmessage=async event=>{
+      // 消息必须按到达顺序处理：welcome 可能要等落点高度（restoreHeight），
+      // 这期间到的 join/leave/pos 先排队，等 welcome 处理完再依次处理，
+      // 否则它们会先于 welcome 生效，随后又被 welcome 的整表替换清掉。
+      let backlog:MessageEvent[]|undefined
+      const pump=(event:MessageEvent)=>{
+        if(backlog){backlog.push(event);return}
+        const pending=handle(event)
+        if(!pending)return
+        backlog=[]
+        void pending.catch(()=>{}).then(()=>{
+          const queued=backlog??[];backlog=undefined
+          for(let next=queued.shift();next;next=queued.shift()){pump(next);const again=backlog as MessageEvent[]|undefined;if(again){again.push(...queued);break}}
+        })
+      }
+      ws.onmessage=pump
+      const handle=(event:MessageEvent):Promise<void>|void=>{
         if(version!==generation)return
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
         // 解码放在 Worker 里，主线程只收解析好的结构。
@@ -225,31 +244,32 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
             if(msg.id===myId&&msg.by)peers.reveal(msg.by)
             peers.combat(msg);onCombat?.(msg,myId);break
           }
-          case 'welcome': sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
+          case 'welcome':{sent=0;sentTimes=[];myId=String(msg.me?.id??'');myUid=Number(msg.me?.uid)||0;myName=String(msg.me?.name??'');setChatSelf(myUid);onCombat?.(msg.me,myId);if(subCount>0)send({t:'roster_sub',since:lastRosterV})
             const claim=joinClaim,accepted=!!claim&&!!msg.relocated&&Math.hypot(msg.relocated.x-claim.x,msg.relocated.z-claim.z)<=5
             joinClaim=undefined
-            if(msg.relocated&&!accepted){const {x,y,z,code}=msg.relocated
-              let floor=y
-              if(restoreHeight&&arrival==='restore'){
-                const valid=()=>version===generation&&ws===socket&&ws.readyState===WebSocket.OPEN
-                try{floor=await restoreHeight(x,y,z,valid)}catch{floor=y}
-                if(!valid())return
-              }
-              onSetback?.(x,floor,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
-            // 声明了 creator 落点（或声明还没来得及发出）：按服务端结果确认 / 回落
-            if(claim||(arrival==='restore'&&pendingCreatorClaim()))settleCreatorClaim(accepted)
-            welcomed=true;arrival='resume';setParkingUid(myUid);lastParkingPacket=undefined;nextParkingAt=0
-            // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
-            if(!msg.me?.resumed)clearRide()
-            // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
-            if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))
-              for(const p of peers.list())if(!keep.has(p.id))peers.remove(p.id)
-              const have=new Set(peers.list().map(p=>p.id))
-              for(const player of msg.players)if(have.has(player.id)){peers.move(player.id,player);peers.reconcile(player)}else peers.add(player)
-              attempt=0;update('online',msg.online);break}
-          case 'players':
-            peers.clear();for(const player of msg.players)peers.add(player)
-            attempt=0;update('online',msg.online);break
+            const finish=(floor?:number)=>{
+              if(msg.relocated&&!accepted){const {x,y,z,code}=msg.relocated
+                onSetback?.(x,floor??y,z,code);if(code&&code!=='resume_position')rejectTravel(code)}
+              // 声明了 creator 落点（或声明还没来得及发出）：按服务端结果确认 / 回落
+              if(claim||(arrival==='restore'&&pendingCreatorClaim()))settleCreatorClaim(accepted)
+              welcomed=true;arrival='resume';setParkingUid(myUid);lastParkingPacket=undefined;nextParkingAt=0
+              // 服务端没续上原来的会话：座位也没了（续上时服务端会补发 ride）
+              if(!msg.me?.resumed)clearRide()
+              // 续连（CDN 掐断后原地接管）：对账而不是清空重建，否则每 44 秒所有人的模型都会销毁再克隆一遍
+              if(msg.me?.resumed){const keep=new Set((msg.players as {id:string}[]).map(p=>p.id))
+                for(const p of peers.list())if(!keep.has(p.id))peers.remove(p.id)
+                const have=new Set(peers.list().map(p=>p.id))
+                for(const player of msg.players)if(have.has(player.id)){peers.move(player.id,player);peers.reconcile(player)}else peers.add(player)
+                attempt=0;update('online',msg.online)}
+              else replacePlayers(msg)
+            }
+            if(msg.relocated&&!accepted&&restoreHeight&&arrival==='restore'){const {x,y,z}=msg.relocated
+              const valid=()=>version===generation&&ws===socket&&ws.readyState===WebSocket.OPEN
+              return new Promise<number>(resolve=>resolve(restoreHeight(x,y,z,valid))).catch(()=>y).then(floor=>{if(valid())finish(floor)})
+            }
+            finish();break
+          }
+          case 'players':replacePlayers(msg);break
           case 'parking':receiveParking(msg.nearby);break
           case 'online':if(welcomed)update('online',msg.online);break
           case 'roster':far=new Map();for(const [id,name,x,z,joinedAt] of msg.players as [string,string,number,number,number][])if(id!==myId)far.set(id,{id,name,x,z,yaw:0,v:0,bike:false,joinedAt,far:true});lastRoster=-Infinity;break
@@ -374,7 +394,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   const manual=()=>{if(!disposed){stop();attempt=0;void connect()}}
   window.addEventListener('glol:mp-reconnect',manual)
   // 聊天里的牌局邀请卡片问人数用；只放行牌局包。
-  window.addEventListener('glol:cards-send',event=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)})
+  const cardsSend=(event:Event)=>{const p=(event as CustomEvent<{t?:string}>).detail;if(p?.t==='cards')send(p)}
+  window.addEventListener('glol:cards-send',cardsSend)
   // 捞人申请：发到服务端，等 rescue_ack。离线或超时都返回可读的原因，
   // 不要把一个永远不合上的 Promise 丢给弹窗。
   const requestRescue=(minutes:number)=>new Promise<RescueReply>(resolve=>{
@@ -395,6 +416,9 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
     dispose(){setParkingUid(0);disposed=true;unsubscribe();stop();clearTimeout(timer);clearTimeout(rejoinTimer)
       bindRide();bindTravel();travelReply?.({ok:false});rescueReply?.({ok:false,error:'offline'})
       rescueRequester=null
+      if(rosterRequester===applySub)rosterRequester=null
+      if(subTimer){clearInterval(subTimer);subTimer=0}
+      window.removeEventListener('glol:cards-send',cardsSend)
       if(socket){const ws=socket;socket=undefined;ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;try{ws.close(1000,'dispose')}catch{}}
       badge?.remove();window.removeEventListener('glol:avatar-change',avatarChanged);window.removeEventListener('glol:mp-reconnect',manual)
       window.removeEventListener('pagehide',pageHide);window.removeEventListener('pageshow',pageShow);publish({state:'off',online:0})}}

@@ -24,6 +24,7 @@ import {helicopterStore} from './helicopter.mjs'
 import {createEconomy} from './economy.mjs'
 import {economyStats} from './economy-stats.mjs'
 import {ownershipCatalog,ownershipStore} from './ownership.mjs'
+import {loadEconomyCatalog} from './economy-catalog.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
 
@@ -42,10 +43,15 @@ const metrics=monitor(pool,{onHourlyReady:()=>warmAdminCache()})
 const connections=measuredConnections(pool,metrics)
 const runPerfQuery = (path, params) => (path.startsWith('admin/perf') ? queryPerf : analytics)(connections, path, params)
 const cachedPerfQuery = createPerfCache({ runPerfQuery })
+// lib/feedback.ts 只在管理员鉴权通过后才调 env.perfQuery；经这里时记下“最近有管理员在看”，预热据此决定跑不跑。
+let adminSeenAt=0
+const adminPerfQuery = (path, params, runner) => { adminSeenAt = Date.now(); return cachedPerfQuery(path, params, runner) }
 const mp=multiplayer(pool,process.env,{cache:cachedPerfQuery})
 let warming=false
+// 只在近 15 分钟有管理员看过后台时预热：没人看就别每两分钟跑一组 24h 聚合，占着玩家要用的连接池。
+const ADMIN_WARM_WINDOW=15*60000
 warmAdminCache=()=>{
-  if(warming||process.env.ADMIN_WARMUP==='0')return
+  if(warming||process.env.ADMIN_WARMUP==='0'||Date.now()-adminSeenAt>ADMIN_WARM_WINDOW)return
   warming=true
   const snap=300000
   const toMs=Math.ceil(Date.now()/snap)*snap
@@ -61,6 +67,10 @@ warmAdminCache=()=>{
 }
 const warmTimer=setInterval(()=>warmAdminCache(),120000)
 warmTimer.unref()
+// 过期会话每小时分批清一次（索引见 deploy/postgres/041-sessions-expiry.sql），一批最多 5000 行，不长时间占锁。
+const sessionSweep=setInterval(()=>void pool.query('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires<=unixepoch() LIMIT 5000)')
+  .catch(error=>console.error('session sweep failed',error.code??error.message)),3600000)
+sessionSweep.unref()
 const readNpc=async()=> (await pool.query('select settings from npc_settings where singleton')).rows[0]?.settings??npcDefaults
 async function npcAdmin(request){
   if(request.method==='GET')return json(await readNpc())
@@ -150,7 +160,7 @@ function economyAdmin(store,stats){
     return json(result)
   }
 }
-const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
+const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,mpAdmin:mp.route, perfQuery:adminPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
 env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
 env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
 const cheatCaptures=createCheatCaptureService(pool,env,{bucket:env.FEEDBACK,resolvePlace:mp.resolvePlace})
@@ -158,6 +168,7 @@ mp.setCheatCaptures(cheatCaptures)
 env.cheatCaptureUpload=cheatCaptures.upload
 const appealMod=await import('./appeal-triage.mjs').catch(()=>null)
 if(appealMod?.createAppealTriage)env.appealTriage=appealMod.createAppealTriage(pool)
+if(!process.env.PUBLIC_ORIGIN)throw new Error('PUBLIC_ORIGIN 未设置：需要站点公开地址（例如 https://glol.rcpd.cc），用于校验请求来源')
 const origin = new URL(process.env.PUBLIC_ORIGIN).origin
 Object.assign(env,traceRoutes(pool,env))
 env.updateCards=cardRoutes(pool,env)
@@ -167,13 +178,14 @@ env.helicopter=helicopterStore(connections)
 // 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
 const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
 async function enableEconomy(){
-  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1'})
+  // IDOK-1147：商品目录价、成就奖励、观景点表，结算和物品所有权都按它核对；读不到的目录只关掉对应核对。
+  const {game,catalog:economyChecks}=await loadEconomyCatalog()
+  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1',catalog:economyChecks})
   if(!store)return false
   env.economy=store
   env.economyAdmin=economyAdmin(store,economyStats(connections))
   // 物品所有权要用商品目录；镜像里没有目录时只核对钱，不核对物品。
-  const catalog=await import('../web/src/game/catalog.ts').catch(error=>{console.error('ownership check disabled: catalog not found',error.code??error.message);return null})
-  if(catalog)env.ownership=ownershipStore(connections,ownershipCatalog(catalog))
+  if(game)env.ownership=ownershipStore(connections,ownershipCatalog(game),economyChecks.priceOf)
   return true
 }
 if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}

@@ -21,6 +21,7 @@ export function fishingStore(pool){
   }
   async function boards(zone){
     if(!waters.some(entry=>entry.id===zone))return null
+    // 封禁的账号不上榜；名次在过滤之后再排，不留空位。
     const hit=cache.get(zone);if(hit?.expires>Date.now())return hit.result
     const {rows}=await pool.query(`WITH totals AS (
       SELECT grouping(zone_id) AS global,user_id,count(*) AS total,count(*) FILTER(WHERE grade='legendary') AS legendary,zone_id
@@ -29,7 +30,7 @@ export function fishingStore(pool){
     ), ranked AS (SELECT global,nickname,total,legendary,
       row_number() OVER(PARTITION BY global ORDER BY total DESC,user_id COLLATE "C") AS pos,
       row_number() OVER(PARTITION BY global ORDER BY legendary DESC,user_id COLLATE "C") AS legend_pos
-      FROM totals JOIN users ON users.id=user_id) SELECT * FROM ranked WHERE pos<=10 OR (legendary>0 AND legend_pos<=3)`,[zone])
+      FROM totals JOIN users ON users.id=user_id AND users.banned_at=0) SELECT * FROM ranked WHERE pos<=10 OR (legendary>0 AND legend_pos<=3)`,[zone])
     const section=global=>{const subset=rows.filter(row=>row.global===global)
       const list=(pos,key,limit)=>subset.filter(row=>row[pos]<=limit&&row[key]>0).sort((left,right)=>left[pos]-right[pos]).map(row=>({nickname:row.nickname,count:Number(row[key])}))
       return {topCount:list('pos','total',10),topLegendary:list('legend_pos','legendary',3)}}

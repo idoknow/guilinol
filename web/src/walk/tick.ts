@@ -57,7 +57,7 @@ export function* tickWalk(
     ctx.resetWalkClock()
     return
   }
-  const stuck = ctx.held || mpJoining()
+  const stuck = ctx.holds.on || mpJoining()
   if (mpJoining()) {
     ctx.external = null
     ctx.jumpTimer = 0

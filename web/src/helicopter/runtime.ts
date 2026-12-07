@@ -99,6 +99,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   },true)
   const padDoor=new THREE.Vector3(helipad.x+1.19,helipad.y+.56,helipad.z-.4)
   alert.onclick=()=>{if(queue?.mine&&!panel.open)show()}
+  function abortRide(player:NonNullable<ReturnType<typeof walker>>){if(savedNear!==undefined){camera.near=savedNear;savedNear=undefined;camera.updateProjectionMatrix()}player.passenger.release('helicopter');first=false;sessionFlight=null;hint.hidden=true;setPhase('idle')}
   function tick(dt:number){const player=walker();if(soloServices()&&performance.now()-lastPoll>2500&&!busy){lastPoll=performance.now();void command('ping')}
     const flight=sessionFlight??(soloServices()?queue?.flight:null),pose=verify&&verificationClock!==undefined&&flight?aircraftPose(verificationClock,flight.t0,flight.mode):replica.pose(Date.now(),flight)
     remoteFlying=!!flight||!!pose
@@ -124,6 +125,8 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
       return
     }
     if(!player||!route)return
+    // IDOK-1149：飞行中玩家离开步行（切游览、回菜单）：停止接管镜头，复位 near 和机舱标记，只清占座不动角色。
+    if(!player.active||!soloServices()){abortRide(player);return}
     if(!notice.hidden)notice.hidden=true
     const nextFlightHintHidden=!stopped()
     if(hint.hidden!==nextFlightHintHidden)hint.hidden=nextFlightHintHidden

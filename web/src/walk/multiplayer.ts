@@ -90,7 +90,7 @@ export function makeCombat(ctx: WalkCtx) {
     allowed: () =>
       ctx.usable() &&
       ctx.grounded &&
-      !ctx.held &&
+      !ctx.holds.on &&
       !mpJoining() &&
       !ctx.crashSession &&
       !ctx.standUpSession &&

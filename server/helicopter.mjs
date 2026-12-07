@@ -1,4 +1,4 @@
-import {walletCharge} from './economy.mjs'
+import {walletCharge,walletRefund} from './economy.mjs'
 import {cruiseSeconds,fareForTour,flightClock,routeVersion,queueETA,services} from '../lib/helicopter-clock.ts'
 
 function phaseOf(row,now){
@@ -20,8 +20,13 @@ export function helicopterStore(pool,clock=Date.now){
       let wallets
       const hasWallets=async()=>wallets??=!!(await one("SELECT to_regclass('player_wallets') IS NOT NULL AS ok")).ok
       const remove=ticket=>client.query('DELETE FROM helicopter_queue WHERE ticket=$1',[ticket])
+      // 已分配座位（已扣票）但没登机就离队或超时：全额退票（IDOK-1147）。搭乘次数不回退，存档里的次数只增不减。
+      async function refundUnboarded(rows){
+        if(!await hasWallets())return
+        for(const row of rows)if(row.offered_at!=null)await walletRefund(client,row.passenger,{key:`heli-refund:${row.ticket}`,chargeKey:`heli:${row.ticket}`,now,note:'未登机退票'})
+      }
       async function advance(){
-        await client.query('DELETE FROM helicopter_queue WHERE t0 IS NULL AND (last_seen < $1 OR offered_at <= $2)',[now-30000,now-60000])
+        await refundUnboarded((await client.query('DELETE FROM helicopter_queue WHERE t0 IS NULL AND (last_seen < $1 OR offered_at <= $2) RETURNING ticket,passenger,offered_at',[now-30000,now-60000])).rows)
         let active=await one('SELECT * FROM helicopter_queue WHERE offered_at IS NOT NULL')
         if(active&&phaseOf(active,now)==='idle'){await remove(active.ticket);active=null}
         while(!active){
@@ -37,7 +42,7 @@ export function helicopterStore(pool,clock=Date.now){
         if(!Object.hasOwn(cruiseSeconds,body?.mode))code='INVALID_MODE'
         else if(!await one('INSERT INTO helicopter_queue(passenger,mode,last_seen,route_version) VALUES ($1,$2,$3,$4) ON CONFLICT(passenger) DO NOTHING RETURNING ticket',[user,body.mode,now,routeVersion]))code='ALREADY_QUEUED'
       }else if(action==='ping')await client.query('UPDATE helicopter_queue SET last_seen=$2 WHERE passenger=$1 AND t0 IS NULL',[user,now])
-      else if(action==='leave')await client.query('DELETE FROM helicopter_queue WHERE passenger=$1 AND ticket=$2 AND t0 IS NULL',[user,body.ticket])
+      else if(action==='leave')await refundUnboarded((await client.query('DELETE FROM helicopter_queue WHERE passenger=$1 AND ticket=$2 AND t0 IS NULL RETURNING ticket,passenger,offered_at',[user,body.ticket])).rows)
       else if(action==='confirm'||action==='unload'){
         if(!active||active.passenger!==user||String(active.ticket)!==String(body?.ticket))code='NOT_YOUR_TURN'
         else if(action==='unload'){

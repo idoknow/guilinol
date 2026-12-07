@@ -136,6 +136,11 @@ function canWin(hand: CardView[], melds: MeldView[], extra?: CardView): number {
 
 const meldName = (g: CardView[], kind: string) => `${g.map(c => c.label).join(' ')}（${kind}）`
 
+/** 胡牌标题；viewer 是看这张结果的座位（单机是 0，联机按真实座次）。 */
+export function zipaiTitle(state: GameState, winner: number, viewer = 0): string {
+  return winner === viewer ? '胡牌！' : `${state.seats[winner].name}胡牌`
+}
+
 function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: number): void {
   const d = data(state)
   const stake = d.stake
@@ -150,7 +155,7 @@ function applyWin(state: GameState, seatIdx: number, selfDraw: boolean, oil: num
   d.winner = seatIdx
   d.selfDraw = selfDraw
   state.result = {
-    title: seatIdx === 0 ? '胡牌！' : `${state.seats[seatIdx].name}胡牌`,
+    title: zipaiTitle(state, seatIdx),
     detail: `${oil} 油（${d.target} 油起胡） · ${selfDraw ? '自摸' : '胡别人打的牌'}`,
     delta: deltas[0],
     win: seatIdx === 0,

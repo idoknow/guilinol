@@ -238,7 +238,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
     onBeforeOpen(shop, overlayMode, stageEl) {
       ctx.fishing?.suspend()
       ctx.input.clearTransientInput(true)
-      ctx.held = true
+      ctx.holds.set('shop', true)
       ctx.external = null
       ctx.rides?.stop()
       ctx.vx = ctx.vz = 0
@@ -435,7 +435,7 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
         }
         ctx.syncWalkOutfit()
       }
-      ctx.held = false
+      ctx.holds.set('shop', false)
       ctx.input.clearTransientInput(true)
       ctx.fishing?.resume()
     },

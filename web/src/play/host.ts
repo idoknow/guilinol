@@ -2,11 +2,12 @@ import type * as THREE from 'three'
 import type {Manifest} from '../world'
 import type {Stream} from '../stream'
 import type {Weather} from '../look/time'
+import type {HoldSource} from '../walk/hold-locks'
 
 // What the sightseeing layer (M4) needs from the viewer. main.ts builds it; play/* never reaches into main.
 export interface Walker {
   active:boolean; yaw:number; position:THREE.Vector3
-  hold(on:boolean):void; face(yaw:number,pitch?:number):void; showFigure(on:boolean):void
+  hold(on:boolean,source:HoldSource):void; face(yaw:number,pitch?:number):void; showFigure(on:boolean):void
   /** Right-hand attachment point for hand-held gear (IDOK-182). */
   handAnchor?():THREE.Object3D
   /** Ground/height probe under the player (IDOK-215 无人机 placement). */

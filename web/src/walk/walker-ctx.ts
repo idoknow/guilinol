@@ -421,7 +421,7 @@ export interface WalkCtx {
   readonly spawns: object[]
   external: {x: number; z: number; run: boolean} | null
   blockedWater: boolean
-  held: boolean
+  readonly holds: ReturnType<typeof import('./hold-locks').createHoldLocks>
   readonly BANK_STUCK_SEC: number
   readonly bankAnchor: {x: number; z: number}
   bankStuck: number

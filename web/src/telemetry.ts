@@ -226,10 +226,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   }
   renderer.domElement.addEventListener('webglcontextlost', onContextLost)
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
-  if (!enabled) return () => {
-    renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
-    renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
-  }
+  // 未采样的会话：返回的是每帧采样回调，必须是空操作，上面的上下文丢失监听要一直留着（IDOK-1149）。
+  if (!enabled) return (_elapsed: number, _systems?: SystemFrame) => {}
   currentState=state
   context.webgl2=Number(renderer.capabilities.isWebGL2)
   if (!isRendererContextLost(renderer)) {

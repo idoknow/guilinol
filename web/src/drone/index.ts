@@ -447,7 +447,7 @@ export function droneMode(host:Host, deps:{
     // IDOK-613: 两台都摔了也能一台一台找 —— 换目标时把上一台的残骸模型收走（损坏记录还在，
     // 回头走近会重新生成），免得 `if (wreck) return` 把第二台永远挡在门外。
     if (wreck && wreck.id !== id) {
-      if (repairTimer > 0) { repairTimer = 0; host.walker()?.hold?.(false) }
+      if (repairTimer > 0) { repairTimer = 0; host.walker()?.hold?.(false, 'repair') }
       disposeDrone(wreck.mesh)
       wreck = null
       hideBeacon()
@@ -526,7 +526,7 @@ export function droneMode(host:Host, deps:{
     // IDOK-530: 走开就立刻打断 —— 人跑了，手上那把螺丝刀也得停。
     if (repairTimer > 0 && !near) {
       repairTimer = 0
-      walker?.hold?.(false)
+      walker?.hold?.(false, 'repair')
       window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'离得太远，维修中断了',ms:3200}}))
     }
     if (!near && repairTimer <= 0) { repairButton?.remove(); repairButton = null; return }
@@ -537,7 +537,7 @@ export function droneMode(host:Host, deps:{
       repairButton.onclick = () => {
         if (repairTimer > 0) {
           repairTimer = 0
-          host.walker()?.hold?.(false)
+          host.walker()?.hold?.(false, 'repair')
           paintRepair()
           return
         }
@@ -548,7 +548,7 @@ export function droneMode(host:Host, deps:{
         }
         repairTimer = 30
         // 维修中不能走：按住 walker 的操控，进度条才站得住。
-        host.walker()?.hold?.(true)
+        host.walker()?.hold?.(true, 'repair')
         paintRepair()
       }
       document.body.append(repairButton)
@@ -586,7 +586,7 @@ export function droneMode(host:Host, deps:{
     if (repairTimer > 0) return
     // 30 秒到：先松手、再扣维修费，然后让机身回仓。
     repairTimer = 0
-    host.walker()?.hold?.(false)
+    host.walker()?.hold?.(false, 'repair')
     const id = wreck.id
     const damage = damageOf(id)
     if (damage) {
@@ -809,7 +809,7 @@ export function droneMode(host:Host, deps:{
     lookPitch = 0
     if (mounted) attachLoad()
     savedCamera = {pos:host.camera.position.clone(),quat:host.camera.quaternion.clone(),fov:host.camera.fov}
-    host.walker()?.hold(true)
+    host.walker()?.hold(true, 'drone')
     host.cinema = true
     document.body.dataset.drone = 'rc'
     // Reuse the photo-mode contract: every HUD piece (keys card, hotbar, chat, mission pills…) already
@@ -914,7 +914,7 @@ export function droneMode(host:Host, deps:{
     if (ownsPhotoFlag) delete document.body.dataset.photo
     ownsPhotoFlag = false
     host.cinema = false
-    host.walker()?.hold(false)
+    host.walker()?.hold(false, 'drone')
     if (savedCamera) {
       // Leave the pilot where they stood: the walk rig reclaims the camera next frame, but the fov
       // and orientation are restored first so a solo (no walker) session still looks sane.
