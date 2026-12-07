@@ -1,3 +1,4 @@
+import type {ObjectBucket,SqlDatabase} from './db-types'
 export interface Env {
   cheatCaptureUpload?:(request:Request,account:SessionAccount)=>Promise<Response>
   traceTile?:(uid:number)=>Promise<Response>
@@ -26,7 +27,7 @@ export interface Env {
   acceptsVerifiedIp?: boolean
   loginEvent?:(ip:string,kind:'login-attempt'|'login-failed',subject:string|null)=>Promise<boolean>
   countProtection?:(category:string)=>Promise<unknown>
-  DB: D1Database; FEEDBACK:R2Bucket; BRIDGE_TOKEN?:string; EMAIL_DEV_LOG?: string; RESEND_API_KEY?: string; FEEDBACK_AUTO_APPROVE_EMAILS?: string
+  DB: SqlDatabase; FEEDBACK:ObjectBucket; BRIDGE_TOKEN?:string; EMAIL_DEV_LOG?: string; GLOL_DEBUG?: string; RESEND_API_KEY?: string; FEEDBACK_AUTO_APPROVE_EMAILS?: string
   /** 聚合登录：全部来自 Pages 环境变量/secret，不进 D1、后台不暴露 */
   SOCIAL_APPID?: string
   SOCIAL_APPKEY?: string
@@ -63,11 +64,11 @@ const LOGIN_FAILED_MAX=5
 /** 按目标计数时比账号锁（8 次）宽一档，让账号锁先生效、文案不变。 */
 const LOGIN_FAILED_TARGET_MAX=10
 const loginFailedMax=(ip:string|null)=>ip?LOGIN_FAILED_MAX:LOGIN_FAILED_TARGET_MAX
-export async function checkLoginIp(db:D1Database,ip:string|null,target:string) {
+export async function checkLoginIp(db:SqlDatabase,ip:string|null,target:string) {
   const row=await db.prepare('SELECT hits,until FROM rate_limits WHERE key=?').bind(`login-failed:${await targetBucket(ip,target)}`).first<{hits:number;until:number}>()
   if(row && row.hits>=loginFailedMax(ip) && row.until>now()) limited()
 }
-export async function failedLoginIp(db:D1Database,ip:string|null,target:string) {
+export async function failedLoginIp(db:SqlDatabase,ip:string|null,target:string) {
   const time=now(), max=loginFailedMax(ip)
   const row=await db.prepare(`INSERT INTO rate_limits(key,until,hits) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET
     hits=CASE WHEN rate_limits.until<=? THEN 1 ELSE rate_limits.hits+1 END,
@@ -91,7 +92,7 @@ export function checkBan(user: BanState | null) {
   if (user?.banned_at) throw new Problem(403,'banned','账号已被封禁：'+user.ban_reason)
 }
 export type SessionAccount = BanState & {id:string;uid:number;email:string;nickname:string;verified:number;role:string;notify_email:number;email_placeholder:number}
-export async function sessionAccount(db:D1Database, digest:string) {
+export async function sessionAccount(db:SqlDatabase, digest:string) {
   if (!digest) return null
   const join = ' FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.digest=? AND expires>?'
   const account = await db.prepare('SELECT users.id,users.uid,email,nickname,verified,role,notify_email,email_placeholder,banned_at,ban_reason'+join+' AND banned_at=0')
@@ -117,7 +118,7 @@ export async function sessionHash(request:Request) {
   const token = request.headers.get('Cookie')?.match(/(?:^|;\s*)glol_session=([a-f0-9]{64})(?:;|$)/)?.[1]
   return token ? hash(token) : ''
 }
-export async function limit(db:D1Database,key:string,max:number,seconds:number) {
+export async function limit(db:SqlDatabase,key:string,max:number,seconds:number) {
   const time=now()
   const result=await db.prepare(`INSERT INTO rate_limits VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET
     hits=CASE WHEN rate_limits.until<=? THEN 1 ELSE rate_limits.hits+1 END, until=CASE WHEN rate_limits.until<=? THEN excluded.until ELSE rate_limits.until END
@@ -125,13 +126,13 @@ export async function limit(db:D1Database,key:string,max:number,seconds:number) 
   if (!result.meta.changes) limited()
 }
 /** 发码/发起类动作按客户端 IP 限流；没有可信 IP 时进全局共享桶（阈值放大），不跳过。 */
-export const limitIp=(db:D1Database,scope:string,ip:string|null,max:number,seconds:number)=>
+export const limitIp=(db:SqlDatabase,scope:string,ip:string|null,max:number,seconds:number)=>
   limit(db,`${scope}:${ipBucket(ip)}`,ipMax(ip,max),seconds)
 /** 尝试类动作（登录、填验证码）按 IP 限流；没有可信 IP 时按目标邮箱/账号计数，阈值不变。 */
-export const limitTarget=async(db:D1Database,scope:string,ip:string|null,target:string,max:number,seconds:number)=>
+export const limitTarget=async(db:SqlDatabase,scope:string,ip:string|null,target:string,max:number,seconds:number)=>
   limit(db,`${scope}:${await targetBucket(ip,target)}`,max,seconds)
 const MAIL_PER_IP_HOUR=10
-export async function reserveMail(db:D1Database,email:string,ip:string|null) {
+export async function reserveMail(db:SqlDatabase,email:string,ip:string|null) {
   // 第三方专用账号的占位邮箱（*@social.invalid）收不到信：找回密码/重发验证码一律拒绝，不去打 Resend
   if(/@social\.invalid$/i.test(email)) throw new Problem(400,'no_email','该账号还没有绑定邮箱，请用第三方登录后在「我的账号」里绑定')
   const time=now()
