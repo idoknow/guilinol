@@ -19,7 +19,7 @@ const ADDED:Landmark[]=[
   {id:'guilin_seventeen',name:'桂林市第十七中学',file:'landmarks/guilin_seventeen.glb',position:[-2653.776,150.726,1412.351],rotation:0,
     collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[-5.138,8.346,-1.181,133.614],bytes:1141364},
   {id:'guilin_eighteen',name:'桂林市第十八中学',file:'landmarks/guilin_eighteen.glb',position:[5348.729,152.129,5018.12],rotation:0,
-    collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[13.583,9.713,-58.224,308.941],bytes:2637672},
+    collision:'mesh',lods:['lod0','lod1','lod2'],sphere:[13.583,9.713,-58.224,308.941],bytes:2668780},
 ]
 
 export function addLandmarks(manifest:{landmarks?:Landmark[]}){
