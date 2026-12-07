@@ -19,6 +19,7 @@ import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profil
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile} from './ground-repair'
 import {fitCollectorFoot} from './collector-foot'
+import {computeTactileAcrossU} from './tactile-uv'
 import * as THREE from 'three'
 import {look} from './look/config'
 import {setBakedFixes} from './baked-fixes'
@@ -317,19 +318,20 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     }
     const height=[.045,.195,.072,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
     const maxEdgeSq=kind===2?4:16
-    function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2){
+    const acrossU=kind===6?computeTactileAcrossU(loops):null
+    function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2,ua=0,ub=0,uc=0){
       const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a)
       if(Math.max(ab,bc,ca)<=maxEdgeSq){
         const first=vector(a,height),second=vector(c,height),third=vector(b,height)
-        triangle(first,second,third,kind)
+        triangle(first,second,third,kind,ua,uc,ub)
         if(roadbed&&!clippedBed&&(protectedDeck||[first,second,third].some(point=>point.y-railGround(point.x,point.z)>.15))){
           for(const point of [first,second,third])point.y-=protectedDeck?.18:ROAD_LIFT
           triangle(first,third,second,3)
         }
         return
       }
-      if(bc>ab&&bc>=ca){tessellate(b,c,a);return}if(ca>ab){tessellate(c,a,b);return}
-      const mid=a.clone().lerp(b,.5);tessellate(a,mid,c);tessellate(mid,b,c)
+      if(bc>ab&&bc>=ca){tessellate(b,c,a,ub,uc,ua);return}if(ca>ab){tessellate(c,a,b,uc,ua,ub);return}
+      const mid=a.clone().lerp(b,.5),umid=(ua+ub)*.5;tessellate(a,mid,c,ua,umid,uc);tessellate(mid,b,c,umid,ub,uc)
     }
     for(const [a,b,c] of tris){
       if(clippedBed){
@@ -339,7 +341,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
           if(boundary.has(edgeKey(start,end)))boundaryEdges.push(new THREE.Line3(new THREE.Vector3(points[start].x,0,points[start].y),new THREE.Vector3(points[end].x,0,points[end].y)))
         }
       }
-      tessellate(points[a],points[b],points[c])
+      tessellate(points[a],points[b],points[c],acrossU?acrossU[a]:0,acrossU?acrossU[b]:0,acrossU?acrossU[c]:0)
     }
     bedDepth=0
     if(roadbed)for(const loop of loops)for(let index=0;index<loop.length;index++){

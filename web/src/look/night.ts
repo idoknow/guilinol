@@ -56,30 +56,42 @@ export function nightStreets(surface:THREE.Material, furniture:THREE.Material) {
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
     shader.uniforms.uNeon = {value:look.buildings.neon.map(c)}; Object.assign(shader.uniforms,lampUniforms)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6];`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6];
+float glolPavingWetOverride; vec4 glolLampTexel; vec2 glolLampVec; float glolLampPool; float glolLampDetail;`).replace('#include <color_fragment>',`#include <color_fragment>
+glolPavingWetOverride = 0.; glolLampTexel = vec4(.5, .5, 0., 0.); glolLampVec = vec2(0.); glolLampPool = .184; glolLampDetail = 0.;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
 { vec2 bridgeDelta=vFogWorld.xz-vec2(-1598.667,-184.880);
   float station=dot(bridgeDelta,vec2(.96815,.25038));
   if(vSurface<.5 && station>65. && station<71. && abs(dot(bridgeDelta,vec2(-.25038,.96815)))<7.4)
     diffuseColor.rgb=vec3(.37,.095,.075);
   ${LAMP_FIELD}
+  glolLampTexel = lampTexel; glolLampVec = f; glolLampPool = pool; glolLampDetail = lampDetail;
   // Only the walking surfaces catch full lamp light; embankment faces stay dark, while vertical
   // sidewalk/landmark kerbs (vSurface == 1) catch subdued grazing lamp spill instead of reading black.
-  vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
+  vec3 gnRaw = cross(dFdx(vFogWorld), dFdy(vFogWorld));
+  vec3 gn = dot(gnRaw, gnRaw) > 1e-10 ? normalize(gnRaw) : vec3(0., 1., 0.);
   float flatG = smoothstep(.75, .95, abs(gn.y));
   float lampCatch = (vSurface >= .5 && vSurface < 1.5) ? mix(.30, 1., flatG) : flatG;
-  // IDOK-779: a flat warm emissive hid the asphalt grain and read as brown mud at night. Carriageway lamp light
-  // now follows the albedo (grain, patches) and is pulled part-way to neutral: still sodium-warm beside the pavement, but asphalt.
+  // IDOK-779 + IDOK-1039: modulate both asphalt and bluestone/sidewalk/old-city tactile lamp light by real
+  // albedo so night grooves and dark bluestone tactile strips stay crisp instead of glowing yellow mud.
   vec3 lampTint = uLamp;
+  bool isOldCityTactile = (vSurface >= 5.5 && vSurface < 6.5 && glolPavingWetOverride > .05);
   if (vSurface < .5) {
     lampTint = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .68) * clamp(diffuseColor.rgb / .1, .35, 1.15);
+  } else if (vSurface < 1.5 || isOldCityTactile) {
+    float paveLum = clamp(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)) / .22, .06, 1.10);
+    // Dry night keeps gentle warm sodium wash; rainy night keeps crisp dark-charcoal readability + warm divider stone
+    vec3 dryLamp = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .52);
+    vec3 wetLamp = vec3(.62, .60, .58);
+    float rainOverride = uRain * glolPavingWetOverride;
+    lampTint = mix(dryLamp, wetLamp, rainOverride * .55) * paveLum * mix(1., .42, rainOverride);
   }
-  totalEmissiveRadiance += lampTint * uNight * (.055 + .42 * pool) * lampCatch * (1. - .35 * uRain * step(vSurface, 1.5));
-  if (vSurface < 1.5) { ${WET_GLSL} }
+  totalEmissiveRadiance += lampTint * uNight * (.048 + .36 * pool) * lampCatch * (1. - .35 * uRain * (vSurface < 1.5 || isOldCityTactile ? 1. : 0.));
+  if (vSurface < 1.5 && glolPavingWetOverride < .5) { ${WET_GLSL} }
   }
 #endif`)
   }
-  surface.customProgramCacheKey = ()=>'guilinol-street-night-7'
+  surface.customProgramCacheKey = ()=>'guilinol-street-night-9'
   furniture.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
     shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
@@ -195,13 +207,24 @@ function landmarkNight(material:THREE.Material) {
     shareAtmosphere(shader)
     Object.assign(shader.uniforms,lampUniforms,{uLamp:{value:c(look.roadLight)},uNeon:{value:look.buildings.neon.map(c)},uWarm:{value:c(look.buildings.windowWarm)}})
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6]; uniform vec3 uWarm;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; uniform vec3 uNeon[6]; uniform vec3 uWarm;
+float glolPavingWetOverride; vec4 glolLampTexel; vec2 glolLampVec; float glolLampPool; float glolLampDetail;`).replace('#include <color_fragment>',`#include <color_fragment>
+glolPavingWetOverride = 0.; glolLampTexel = vec4(.5, .5, 0., 0.); glolLampVec = vec2(0.); glolLampPool = .184; glolLampDetail = 0.;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
-{ vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
+{ vec3 gnRaw = cross(dFdx(vFogWorld), dFdy(vFogWorld));
+  vec3 gn = dot(gnRaw, gnRaw) > 1e-10 ? normalize(gnRaw) : vec3(0., 1., 0.);
   float flatG = smoothstep(.75, .95, abs(gn.y));
   ${LAMP_FIELD}
-  totalEmissiveRadiance += uLamp * uNight * (.045 + .36 * pool) * flatG * (1. - .35 * uRain);
-  if (flatG > .5) { ${WET_GLSL} }
+  glolLampTexel = lampTexel; glolLampVec = f; glolLampPool = pool; glolLampDetail = lampDetail;
+  float lmLum = clamp(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)) / .22, .06, 1.10);
+  float lmRainOv = uRain * glolPavingWetOverride;
+  vec3 lmDryLamp = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .54);
+  vec3 lmWetLamp = vec3(.54, .62, .76);
+  vec3 lmLampTint = mix(lmDryLamp, lmWetLamp, lmRainOv * .70) * lmLum * mix(1., .26, lmRainOv);
+  totalEmissiveRadiance += lmLampTint * uNight * (.042 + .32 * pool) * flatG * (1. - .35 * uRain);
+  if (flatG > .5) {
+    if (glolPavingWetOverride < .5) { ${WET_GLSL} }
+  }
   else {
     float lum = dot(diffuseColor.rgb, vec3(.299, .587, .114));
     float glazing = (1. - smoothstep(.1, .17, lum)) * step(diffuseColor.r + .03, diffuseColor.b);
@@ -211,5 +234,5 @@ ${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; unif
   } }
 #endif`)
   }
-  material.customProgramCacheKey = ()=>'guilinol-landmark-night-4'
+  material.customProgramCacheKey = ()=>'guilinol-landmark-night-5'
 }
