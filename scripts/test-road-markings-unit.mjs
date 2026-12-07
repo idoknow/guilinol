@@ -572,3 +572,26 @@ test('close parallel one-way decks keep their lanes and share a yellow divide', 
   assert.ok(yellow.every(t => Math.abs(t.cx - 102.5) < 0.5), 'yellow stays at the divide')
   for (const near of [96.5, 93.5, 108.5, 111.5]) assert.ok(white.some(t => Math.abs(t.cx - near) < 1.8), `white paint near ${near}`)
 })
+
+test('a hairline slit beside the kerb does not bend the edge line (IDOK-957)', () => {
+  const xyz = [], rgb = [], surfaceKinds = [], alongVals = [], roadTriOffsets = []
+  // 13 m one-way carriageway; for 12 m the surface is split 0.12 m inside one kerb, then carries on past the slit
+  pushQuadTris(xyz, roadTriOffsets, 93.5, 20, 106.5, 100)
+  pushQuadTris(xyz, roadTriOffsets, 93.5, 100, 105.97, 112)
+  pushQuadTris(xyz, roadTriOffsets, 106.09, 100, 106.5, 112)
+  pushQuadTris(xyz, roadTriOffsets, 93.5, 112, 106.5, 220)
+  for (let i = 0; i < xyz.length / 3; i++) { rgb.push(0.3, 0.3, 0.3); surfaceKinds.push(0); alongVals.push(0) }
+  const start = xyz.length
+  buildRoadMarkings({
+    origin: [0, 0], xyz, rgb, surfaceKinds, alongVals, roadTriOffsets, cycleTriOffsets: [], legacyKind2: [], decor: [],
+    roadGraph: {
+      nodes: [{id: 1, x: 100, z: 20}, {id: 2, x: 100, z: 220}],
+      lanes: [{from: 1, to: 2, kind: 'motor', cls: 'primary', offset: 0, oneway: true}], signals: [],
+    },
+  })
+  const edge = emittedTriangles(xyz, rgb, surfaceKinds, start)
+    .filter(t => t.isWhite && t.cx > 104.5 && t.cz > 40 && t.cz < 200 && Math.abs(t.cz - 120) > 6) // skip the mid-block arrows
+  assert.ok(edge.length > 10, 'outer edge line painted')
+  const xs = edge.map(t => t.cx)
+  assert.ok(Math.max(...xs) - Math.min(...xs) < 0.2, `edge line stays straight (x ${Math.min(...xs).toFixed(2)}..${Math.max(...xs).toFixed(2)})`)
+})
