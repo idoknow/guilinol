@@ -82,6 +82,17 @@ export function shipSeatLocal(ref: ShipSeatRef, keel: number): { eye: [number, n
   }
 }
 
+/** 两端观景排镜头回看船心时的视线俯仰（同座位视线 −0.04）。 */
+const END_CAM_LOOK_Y = -0.04
+/**
+ * 玩家第一视角视线（船身局部，V2-CAMFIX 第二段 B，只给镜头；NPC 读座 ctx.npc 照旧用 shipSeatLocal.look 定朝向）：
+ * 两端观景排（j = 3）面朝船外，船尾甲板 / 两舷在眼前上翘高过眼睛（眼位 4.12、6 m 外船尾尖 8.4），移动档第一视角船舷 + 甲板占大半屏；
+ * 改为回看船心（同中间 6 排，越过前排头顶看对面几排与起落天际线）。身后本排靠背离眼 0.15–0.29 m，落在第一视角近裁面 0.3 m 内，不入画。
+ */
+export function shipCamLook(ref: ShipSeatRef): [number, number, number] {
+  return ref.j === 3 ? [-ref.sx, END_CAM_LOOK_Y, 0] : shipSeatLocal(ref, 0).look
+}
+
 /** 停稳剩余秒（摆动中 = 0）：pirateEnv 在 c < 2 与 c ≥ 39 为 0。 */
 export function shipStopLeft(t: number): number {
   const C = PIRATE_CYCLE.cycle
@@ -151,11 +162,15 @@ export function shipSeat(
   const walks = new Map<number, Walk>()
   const lastStage = new Map<number, SeatCtx['stage']>()
 
-  const at = (ref: ShipSeatRef, t: number, out: THREE.Vector3, f?: THREE.Vector3) => {
+  const at = (ref: ShipSeatRef, t: number, out: THREE.Vector3, f?: THREE.Vector3, cam = false) => {
     const s = shipSeatLocal(ref, keel)
     pose(t, m)
     out.set(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(m)
-    if (f) f.set(s.look[0], s.look[1], s.look[2]).transformDirection(m)
+    if (!f) return
+    // 镜头口径 = shipCamLook（热路径不建数组）
+    if (cam && ref.j === 3) f.set(-ref.sx, END_CAM_LOOK_Y, 0)
+    else f.set(s.look[0], s.look[1], s.look[2])
+    f.transformDirection(m)
   }
   const pointAt = (w: Walk, s: number, out: THREE.Vector3) => {
     const p = w.path
@@ -188,7 +203,8 @@ export function shipSeat(
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
     const ref = shipSeatFor(list, slot)
-    at(ref, t, live, liveF)
+    // 玩家（非 NPC 读座）视线走镜头口径 shipCamLook；眼位不变
+    at(ref, t, live, liveF, !ctx?.npc)
     let w = walks.get(slot) ?? null
     if (stage === 'seating' && (lastStage.get(slot) !== 'seating' || !w || t - w.lastT > 1.5)) {
       w = build(t, ref)
