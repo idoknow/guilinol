@@ -28,6 +28,7 @@ function build(): HTMLElement {
     if (event.target === root) closeRack()
   })
   root.querySelector<HTMLButtonElement>('.gear-close')!.onclick = () => closeRack()
+  addEventListener('keydown', event => { if (event.code === 'Escape' && isRackOpen()) { event.preventDefault(); closeRack() } })
   return root
 }
 

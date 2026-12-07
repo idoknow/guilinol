@@ -153,7 +153,7 @@ import {
   type RiderJoints,
 } from './ebike-fx'
 import type {vehicles} from './vehicles'
-import type {DrinksInteractCandidate} from '../drinks'
+import type {DrinksInteractCandidate} from '../drinks';import {createHoldLocks,type HoldSource} from './hold-locks'
 import {
   clampToBridgeDutyBounds,
   isInBridgeDutyBounds,
@@ -979,7 +979,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     onBeforeOpen(shop,overlayMode,stageEl){
       fishing?.suspend()
       input.clearTransientInput(true)
-      held=true;external=null;rides?.stop();vx=vz=0
+      holds.set('shop',true);external=null;rides?.stop();vx=vz=0
       savedStreetPose={
         yaw,pitch,arm,
         figurePos:figure.position.clone(),
@@ -1152,7 +1152,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         }
         syncWalkOutfit()
       }
-      held=false
+      holds.set('shop',false)
       input.clearTransientInput(true)
       fishing?.resume()
     },
@@ -1928,7 +1928,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   if(smokeEnabled())document.querySelector('.walk-ui')!.append(smokeHint)
   const safe=new THREE.Vector3(),posOut=new THREE.Vector3(),footOut=new THREE.Vector3(),wish=new THREE.Vector2();const spawns:object[]=[]
-  let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false,held=false
+  let external:{x:number,z:number,run:boolean}|null=null,blockedWater=false;const holds=createHoldLocks()
   // IDOK-778: pushing for BANK_STUCK_SEC at the foot of a steep bank without getting anywhere.
   const BANK_STUCK_SEC=1.5, bankAnchor={x:0,z:0};let bankStuck=0
   const still={right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false}
@@ -2271,7 +2271,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     return {mode:'foot'}
   }
   const combat=combatController({canvas,figure,camera,rig:avatarRig,
-    allowed:()=>usable()&&grounded&&!held&&!mpJoining()&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!inDeepSwim()&&!emote.id&&
+    allowed:()=>usable()&&grounded&&!holds.on&&!mpJoining()&&!crashSession&&!standUpSession&&!pickupSession&&!knockdown.isDown&&!inDeepSwim()&&!emote.id&&
       !document.querySelector('.emote-overlay:not([hidden])')&&hotbarSlot()==='hand'&&!cigarette.active&&document.body.dataset.drone!=='rc',
     peers:()=>net?.list()??[],send:p=>net?.send(p),
     onDown(){fishing?.interruptCast();emote.stop();wheel.close();cancelSmoke();selectSlot('hand');window.dispatchEvent(new Event('combat:down'));jumpTimer=0;vx=vz=0;resetAirTracker()},
@@ -2498,7 +2498,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     if(trafficDutyRef?.getSnapshot().phase==='active')trafficDutyRef.abandonDuty()
     resetWalk()
   }
-  function resetWalk(keepTestRide=false){swim?.reset();wasDeepSwim=false;swimOverrideInput=null;passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
+  function resetWalk(keepTestRide=false){holds.clearTransient();swim?.reset();wasDeepSwim=false;swimOverrideInput=null;passengerHolder=null;clearPlayerCommands();settleCarRollaway('stop');hideCompensationBanner();combat.hide();cancelSmoke();knockdown.reset();syncKnockdownDomState(false);resetAirTracker();trafficTracker.reset();prevContactKnockdownAt=-9999;prevObstacleTripAt=-9999;dutyFlagHoldMode=null;dutyFlagHoldTimer=0;if(hotbarSlot()==='smoke')selectSlot('hand');ticketHandover.stop();ticketHandover.reset();emote.stop();emote.reset();smoking?.dispose();smoking=undefined;holdLayer.reset();camHoldBlend=0;wheel.close();cigarette.stop();if(shopOverlay?.isOpen())shopOverlay?.close('fly');outfitController.setRidingEbike(false);if(!keepTestRide)finishActiveTestRide('mode_switch');shopHintGroup.visible=false;ebikeShowroomGroup.visible=false;shopEbikeShowcaseRig.root.visible=false;for(const item of showroomBikes)item.snapped=false;destination=null;active=false;crashSession=null;standUpSession=null;pickupSession=null;twoWheelOp=createInitialTwoWheelOpState();carHeadlight='off';carHeadlightManual=false;delete document.body.dataset.carIgnition;delete document.body.dataset.carGear;clearAllDowned();releaseDynamicCar();releaseDynamicBike();input.syncRideHud(null,null);rides?.clearBoatPose(figure);rides?.show(false,keepTestRide);actionButton.hidden=true;setPrompt(null);updateTravel('fly',null);if(wasCar||wasBike)applyFootController();wasBoat=wasBike=wasCar=false;bikeObstacle='';boatBoardElapsed=BOAT_BOARD_DUR;boatLandElapsed=BOAT_LAND_DUR;ridePose.reset();driverPose.reset(false);locomotion.halt();clearAvatarPose(figure);stopLocomotionActions();mixer.stopAllAction();resetMotion();emitStamina(stamina.reset(),true);figure.visible=false;input.show(false);external=null;lastTianyuanSyncKey='';sim.clear();camera.near=1;camera.updateProjectionMatrix()}
   function canPlaceCrashOffset(x:number,z:number,refY:number,fromX?:number,fromZ?:number){
     if(!sim.withinBounds(x,z))return false
     if(sim.insideHouse(x,z,refY+.4))return false
@@ -3284,7 +3284,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     // IDOK-1076: the arrival film owns the camera; the player waits on the kerb, frozen, until it hands over.
     if(document.body.dataset.intro){vx=vz=velocity=0;resetWalkClock();return}
     if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}
-    const stuck=held||mpJoining()
+    const stuck=holds.on||mpJoining()
     if(mpJoining()){external=null;jumpTimer=0}
     const piloting=document.body.dataset.drone==='rc'
     if(piloting)external=null
@@ -4991,7 +4991,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       setLight(on:boolean|null){const res=rides?.setBoatLight(on)??null;boatLightDirty=true;return res},
       probe(){return rides?.boatLightProbe()??null},
     },
-    get geoHeld(){return held},releaseDrive(){external=null},
+    get geoHeld(){return holds.on},releaseDrive(){external=null},
     shop:{
       open:(shopId:string,tab?:string)=>shopOverlay?.openShop(shopId,tab),
       openService:(shopId:string)=>shopOverlay?.openServiceBay(shopId),
@@ -5138,14 +5138,14 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       if(!sim.safeStep('settle:land')&&sim.locked)return false
       swim?.reset();wasDeepSwim=false
       safe.set(at.x,at.y,at.z);resetMotion()
-      held=false;external=null;yaw=heading;pitch=tilt;facing=yaw+avatar.yaw;figure.rotation.y=facing
+      holds.set('indoor',false);external=null;yaw=heading;pitch=tilt;facing=yaw+avatar.yaw;figure.rotation.y=facing
       firstPersonHidden=false;figure.visible=true;restoreFootLocomotion(avatar.clips.idle);follow(0,true)
       return true
       },false)
     },
     /** 0 = normal camera, 1 = first person; null hands the camera back to the view-mode setting. */
     setViewBlend(value:number|null){viewBlend=value===null?null:THREE.MathUtils.clamp(value,0,1)},
-    hold(on:boolean){held=on;external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)guarded('walk:face',()=>follow(0,true),undefined)},showFigure(on:boolean){figure.visible=on&&active},
+    hold(on:boolean,source:HoldSource){holds.set(source,on);external=null;if(on){rides?.stop();vx=vz=0}},face(heading:number,tilt=cfg.pitch){yaw=heading;pitch=tilt;if(active)guarded('walk:face',()=>follow(0,true),undefined)},showFigure(on:boolean){figure.visible=on&&active},
     // 运载无人机挂上「我自己」：把步行角色直接吊到机腹下。RC 期间物理累加器被冻结（piloting），
     // 所以每帧 setTranslation 不会被重力拉回；follow() 会照常把 figure 同步到这个位置。
     carry(at:{x:number;y:number;z:number}|null){
@@ -5187,7 +5187,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     lastEnterFailure(){return lastEnterFailureCause},
     isSafeToPersistSpot(opts?:{requireGrounded?:boolean}){
       return guarded('walk:persistSpot',()=>{
-      if(!active||sim.locked||held||rides?.boat||swim?.active||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
+      if(!active||sim.locked||holds.on||rides?.boat||swim?.active||crashSession||standUpSession||pickupSession||knockdown.isDown||combat.f.down)return false
       const p=sim.getCachedBodyPose()
       const footY=p.y-cfg.height/2
       const terrain=sim.surface(p.x,p.z,'ground')

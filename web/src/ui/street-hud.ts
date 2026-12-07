@@ -58,7 +58,7 @@ export function mountStreetHud(source:HudSource, opts:{phone?:boolean; onApp?:(i
   for(const btn of Array.from(root.querySelectorAll<HTMLButtonElement>('.st-apps button[data-app]'))) {
     btn.onclick = ()=>{togglePhone(false); opts.onApp?.(btn.dataset.app!)}
   }
-  const onKeyDown = (e:KeyboardEvent)=>{if(e.code==='Tab'&&!isGlobalHotkeyBlocked(e.target)){e.preventDefault(); togglePhone()}}
+  const onKeyDown = (e:KeyboardEvent)=>{if(e.code==='Tab'&&(!phone.hidden||!isGlobalHotkeyBlocked(e.target))){e.preventDefault(); togglePhone()}else if(e.code==='Escape'&&!phone.hidden){e.preventDefault(); togglePhone(false)}}
   const onGameEvent = (e:Event)=>{const detail=(e as CustomEvent<{type?:string}>).detail; if(detail?.type==='shop:open'&&!phone.hidden) togglePhone(false)}
   addEventListener('keydown', onKeyDown)
   addEventListener('game:event', onGameEvent)
