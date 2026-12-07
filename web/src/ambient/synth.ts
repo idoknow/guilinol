@@ -7,10 +7,9 @@ import {AMBIENT_LAYER_IDS, type AmbientLayerId, type FootstepSurface} from './ty
  * Levels are checked by scripts/ambient-mix.mjs (busy street about -36 dBFS RMS).
  */
 const BED_LEVELS = {
-  streetHum: 0.0177,
-  streetMurmur: 0.0152,
-  trafficWhoosh: 0.0233,
-  trafficRumble: 0.0144,
+  streetHum: 0.0128,
+  trafficWhoosh: 0.0150,
+  trafficRumble: 0.0094,
   waterBody: 0.0320,
   waterRipple: 0.0128,
   rainSheet: 0.0498,
@@ -19,7 +18,7 @@ const BED_LEVELS = {
 
 /**
  * Build the persistent 7-layer ambient WebAudio graph on the shared AudioContext.
- * Total persistent source count = 12 (leaves 12 slots inside the 24-voice cap for transient birds/crickets/footsteps).
+ * Total persistent source count = 13 (leaves 11 slots inside the 24-voice cap for transient birds/crickets/footsteps).
  * Per-frame updates only touch AudioParam values — zero AudioNode allocations in steady state.
  */
 export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNode, maxVoices = Infinity): ContinuousLayerGraph {
@@ -100,64 +99,63 @@ export function buildFullAmbientGraph(ctx: BaseAudioContext, masterInput: GainNo
     return osc
   }
 
-  // 1) Street ambience: warm urban air hum + gently breathing distant crowd murmur (3 voices)
-  if (fits(3)) {
-    const humSrc = startNoiseLoop(0.15)
-    const humHp = trackNode(ctx.createBiquadFilter())
-    humHp.type = 'highpass'
-    humHp.frequency.value = 55
-    const humLp = trackNode(ctx.createBiquadFilter())
-    humLp.type = 'lowpass'
-    humLp.frequency.value = 215
-    humLp.Q.value = 0.72
-    const humGain = trackNode(ctx.createGain())
-    humGain.gain.value = BED_LEVELS.streetHum
-    humSrc.connect(humHp)
-    humHp.connect(humLp)
-    humLp.connect(humGain)
-    humGain.connect(layerGains.street)
-
-    const murmurSrc = startNoiseLoop(1.45)
-    const murmurBp = trackNode(ctx.createBiquadFilter())
-    murmurBp.type = 'bandpass'
-    murmurBp.frequency.value = 670
-    murmurBp.Q.value = 1.15
-    const murmurGain = trackNode(ctx.createGain())
-    murmurGain.gain.value = BED_LEVELS.streetMurmur
-    murmurSrc.connect(murmurBp)
-    murmurBp.connect(murmurGain)
-    murmurGain.connect(layerGains.street)
-    startLfo(0.17, 'sine', 125, murmurBp.frequency)
+  // Real city air is a deep, uneven rumble with no steady hiss in the 0.5–4 kHz band: a stationary band of
+  // mid-range noise reads as an untuned radio (IDOK-1158). Street + traffic beds therefore stay below ~400 Hz
+  // (two cascaded low-passes) and breathe with slow, incommensurate swells so the level is never flat.
+  const deepLowpass = (src: AudioNode, cutoffHz: number): BiquadFilterNode => {
+    const hp = trackNode(ctx.createBiquadFilter())
+    hp.type = 'highpass'
+    hp.frequency.value = 45
+    const lpA = trackNode(ctx.createBiquadFilter())
+    lpA.type = 'lowpass'
+    lpA.frequency.value = cutoffHz
+    lpA.Q.value = 0.6
+    const lpB = trackNode(ctx.createBiquadFilter())
+    lpB.type = 'lowpass'
+    lpB.frequency.value = cutoffHz
+    lpB.Q.value = 0.6
+    src.connect(hp)
+    hp.connect(lpA)
+    lpA.connect(lpB)
+    return lpB
   }
 
-  // 2) Traffic bed: dynamic tire/air flow whoosh + subtle low engine warmth (3 voices)
-  const trafficBandFilter = trackNode(ctx.createBiquadFilter())
-  trafficBandFilter.type = 'bandpass'
-  trafficBandFilter.frequency.value = 360
-  trafficBandFilter.Q.value = 0.85
+  // 1) Street ambience: distant city rumble that slowly swells and settles (3 voices)
   if (fits(3)) {
+    const humSrc = startNoiseLoop(0.15)
+    const humGain = trackNode(ctx.createGain())
+    humGain.gain.value = BED_LEVELS.streetHum
+    deepLowpass(humSrc, 190).connect(humGain)
+    humGain.connect(layerGains.street)
+    startLfo(0.061, 'sine', BED_LEVELS.streetHum * 0.42, humGain.gain)
+    startLfo(0.157, 'sine', BED_LEVELS.streetHum * 0.26, humGain.gain)
+  }
+
+  // 2) Traffic bed: low road roar whose cutoff follows nearby traffic speed, swelling like cars passing (4 voices)
+  const trafficBandFilter = trackNode(ctx.createBiquadFilter())
+  trafficBandFilter.type = 'lowpass'
+  trafficBandFilter.frequency.value = 300
+  trafficBandFilter.Q.value = 0.6
+  if (fits(4)) {
     const whooshSrc = startNoiseLoop(2.35)
     const whooshGain = trackNode(ctx.createGain())
     whooshGain.gain.value = BED_LEVELS.trafficWhoosh
-    whooshSrc.connect(trafficBandFilter)
+    deepLowpass(whooshSrc, 420).connect(trafficBandFilter)
     trafficBandFilter.connect(whooshGain)
     whooshGain.connect(layerGains.traffic)
-    startLfo(0.24, 'sine', BED_LEVELS.trafficWhoosh * 0.24, whooshGain.gain)
+    const swell = startLfo(0.083, 'sine', BED_LEVELS.trafficWhoosh * 0.5, whooshGain.gain)
+    startLfo(0.211, 'sine', BED_LEVELS.trafficWhoosh * 0.3, whooshGain.gain)
 
     const rumbleSrc = startNoiseLoop(0.6)
-    const rumbleHp = trackNode(ctx.createBiquadFilter())
-    rumbleHp.type = 'highpass'
-    rumbleHp.frequency.value = 52
-    const rumbleLp = trackNode(ctx.createBiquadFilter())
-    rumbleLp.type = 'lowpass'
-    rumbleLp.frequency.value = 148
-    rumbleLp.Q.value = 0.9
     const rumbleGain = trackNode(ctx.createGain())
     rumbleGain.gain.value = BED_LEVELS.trafficRumble
-    rumbleSrc.connect(rumbleHp)
-    rumbleHp.connect(rumbleLp)
-    rumbleLp.connect(rumbleGain)
+    deepLowpass(rumbleSrc, 140).connect(rumbleGain)
     rumbleGain.connect(layerGains.traffic)
+    // The engine roar rises with the same passing swell as the tyre noise.
+    const rumbleSwell = trackNode(ctx.createGain())
+    rumbleSwell.gain.value = BED_LEVELS.trafficRumble * 0.55
+    swell.connect(rumbleSwell)
+    rumbleSwell.connect(rumbleGain.gain)
   }
 
   // 3) Water bed: calm Lijiang/lake flow body + silky wind-ripple shimmer (4 voices)
