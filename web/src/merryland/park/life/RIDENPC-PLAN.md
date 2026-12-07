@@ -48,3 +48,48 @@
   - 相邻真问题：玩家回站坐着不下车时会被 NPC 期次开走，已修，补 npc-run 6)。
   - 不成立：npcSeat 二次插值跳座、sim unseating 读活座位。sim 的 unseating 不读座，补 ridenpc (f) 实测连续。
 - R2（a0786ce4，`review-carbon-R2.txt`）可合入，8 项全过。
+
+# 第二段：秋千 china.swing（6 打滑 / 7 椅数 / 10 闸杆穿身）
+
+## 6 远座小跑打滑（764f8ab7，部分修）
+- 根因：旧分座按「离上客点最近的空椅」取座，没算真实走线（上客点 → 闸外 → 栅栏缺口 → 平台 → 椅前）。远座要 2.7–2.8 m/s 才能在 12 s 停稳窗里走到，而人群步频固定按 1.6 m/s 画，所以脚底打滑。
+- 改法：每个停稳窗 n 按该窗停稳姿态 `swingFrame(n·C + SWING_NPC_REST_S)` 算每把椅子的真实上座走线长度，外圈 / 内圈各自从短到长排，slot k 取排第 k 的椅子。`boardPathLen` 和 `buildBoardPath` 逐点同构，零分配；两槽缓存，每窗只排一次；玩家与 NPC 用同一张表，不撞座。
+- 效果（真实几何，`npc-rank.test.mjs` 诊断行）：外圈前 30% 座 ≤ 1.81 m/s，内圈前 30% 座 ≤ 1.94 m/s，接近 1.6 m/s 的画面步频。小批（玩家不在场时 sim 批量小）基本不再打滑。
+- 遗留：满批 48 人时，最远几座仍要 2.7–2.8 m/s。每窗有 9–10 座在 12 s 窗里怎么排都走不到；ride-flow 已让这些 NPC 留在上客点等下一窗，不瞬移。根治必须改禁区文件，三选一或叠加：
+  - (a) `life/crowd.ts`：步频按实际走速缩放（`life/seated.ts` ctx 把 v 传进去），去掉小跑打滑。
+  - (b) `life/sim.ts`：秋千每窗批量上限取「本窗可达座数」（NpcWalk 加可选字段），不派走不到的人。
+  - (c) `lands/china/rides.ts` swing()：闸口方位改到上客点 / 站台方位，见第 10 条建议 diff。最长走线从 35.9 m 降到 29.5 m，48 座一窗全部走得到（最高 2.69 m/s，`npc-walk.test.mjs` 现用的就是这套简化几何）。
+
+## 7 移动档 16 椅 < capacity 48（98110939）
+- 根因：`swingLayout(false)` 只给 8 + 8 = 16 椅，spec capacity 48。sim 满批 48 人只能坐 16 椅，其余回绕叠座。
+- 改法：双档同 24 + 24 = 48，与 `CHINA_SPEC` 秋千 capacity 对齐；加实座 = capacity 互锁单测。
+- 影响面：
+  - 移动椅子仍是同一个 InstancedMesh `mld-china-swing-chairs`，+0 DC。实例从 16 增到 48，多 32 份 chairGeo 三角（移动档不画椅背装饰板），实测见下。
+  - 每帧多写 32 个椅子矩阵。
+  - 移动档秋千最多 48 名 NPC 同时落座，会挤占 life 的近模人群预算（平时 34 / 峰值 16 + 借），归 life 单评估。
+  - 移动档也继承第 6 条遗留：每窗 9–10 个远座走不到。
+
+## 10 闸杆穿身（砍，需禁区文件）
+- 根因：秋千所有上座走线（玩家和 NPC）都要穿两次围栏：上客点 → 闸外，再从闸外 → 闸内。`lands/china/rides.ts` 把秋千围栏缺口放在支路方位（`spurBearing`，aGate = −2.747 / aIn = −3.071），不在站台围合的站区里。站区在围合栅栏和秋千圈之间收窄到约 0.17 m，所以只改 `china.swing/*` 找不到不穿栏的路。另外排队等候点离上客闸杆只有 0.61 m。
+- 试过只挪 `flow.ts` 的 load：候选点要么让 `dress/enclosure-walk.test.mjs` 判穿栏失败，要么离栏 0.12 m 贴身，全部回退。
+- 建议 diff（禁区，需改 `lands/china/rides.ts` 后再跑 dress 围合测试复核）：
+  ```ts
+  -  const aGate = spurBearing(p, 'swing', FR) ?? Math.atan2(ix, iz)
+  -  const aIn = spurBearing(p, 'swing', PR) ?? aGate
+  +  const [lx, lz] = toLocal(p, swingFlow.load[0], swingFlow.load[1])
+  +  const aGate = Math.atan2(lx, lz)
+  +  const aIn = aGate
+  ```
+  备选：在 `dress/queue-dress.ts` encGate 加闸杆开合动画，人走到前 0.8 s 抬杆。二选一，归 lands / dress 单。
+
+## Carbon 快审（第二段）
+- P2R1（98110939，`/Users/pan-work/z-rubbish/mld-v2-ridenpc/p2/review-carbon-P2R1.txt`）判 5 条。
+  - 采纳 1：玩家分支 NaN / ±Infinity 时刻不拦截，有限性校验提到分支前。
+  - 采纳 2：玩家 seating 0.8 s 就切 ride，窗内卡顿 > 1.5 s 重分座按 ride 回溯到上一窗，换椅 1.10 m 并可能撞 NPC。改为重分座非 landed 取当前窗，时钟回拨也算新一趟（2b51d577，npc-rank 测 3 先挂后过）。
+  - 驳回 3：unseat 窗号是第一段已审逻辑，sim 只在落站时调一次，落站区间内 landed 回溯 = 上座窗、seating = 当前停角，两者都对。
+  - 驳回 4：swingUnseatPath 只给玩家用，玩家每趟进 seating 必重写 refs。
+  - 部分采纳 5：补测 3 覆盖 seating → ride 与窗内卡顿。
+- P2R2（2b51d577，`/Users/pan-work/z-rubbish/mld-v2-ridenpc/p2/review-carbon-P2R2.txt`）可合入：两处修复正确，驳回 3 / 4 成立。
+
+## 预算与观感（第二段）
+- 待扫描回填。
