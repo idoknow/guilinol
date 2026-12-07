@@ -332,7 +332,7 @@ const views: View[] = [
   { key: 'users', label: '用户与权限', icon: '☺', domain: 'biz', group: '用户与社区' },
   { key: 'security', label: '安全中心', icon: '⊘', domain: 'biz', group: '用户与社区' },
   { key: 'audit', label: '操作记录', icon: '☰', domain: 'biz', group: '用户与社区' },
-  { key: 'economy', label: '金额流水', icon: '¥', domain: 'biz', group: '用户与社区' },
+  { key: 'economy', label: '经济与流水', icon: '¥', domain: 'biz', group: '用户与社区', ranged: true },
   { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' },
   { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
@@ -774,7 +774,7 @@ const snapshot = (data: unknown) => {
   try {
     return JSON.stringify(data) ?? ''
   } catch {
-    return String(Math.random())
+    return String(Math.random()) // rng:id
   }
 }
 /** Fills `slot` with the result of `load`: cached content first (then a quiet refresh), else skeleton → content / error+retry. Ignores stale renders. */
@@ -1360,9 +1360,11 @@ function render(opts: { scroll?: number; keepScroll?: boolean } = {}) {
 
 /* ───────────── pages ───────────── */
 const pages: Record<string, (view: View) => void> = {
-  // IDOK-934 金额流水：实现在 admin-economy.ts，这里只注入后台工具函数。
+  // IDOK-934 / IDOK-1130 经济与流水：实现在 admin-economy.ts，这里只注入后台工具函数。默认看近 24 小时。
   economy() {
-    economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, query: params.get('q'),
+    economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, segmented, lineChart, bars, query: params.get('q'),
+      range: () => rangeWindow(),
+      every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) },
       setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
       userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
   },

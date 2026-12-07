@@ -42,6 +42,7 @@ import {
 } from './jiefang-escape.ts'
 import {playBrakeScreechSound, playFlagWaveSound, playWhistleSound} from './whistle.ts'
 import {resolveActorViolations} from './types.ts'
+import {simRandom} from '../sim/random.ts'
 
 /** Q 吹哨半径：12m 内违规车减速、逃逸车有概率停下，正常车不受影响。 */
 export const DUTY_WHISTLE_RADIUS_M = 12
@@ -192,7 +193,7 @@ export function shouldSuppressRideGearKey(code: string, dutyActive: boolean): bo
  */
 export function createDutyKeysController(host: DutyKeysHost): DutyKeysController {
   const ledger = host.ledger ?? sharedCitationLedger
-  const rng = host.random ?? Math.random
+  const rng = host.random ?? simRandom.stream('missions')
   const fleeProb = Math.max(0, Math.min(1, host.fleeHaltProbability ?? DEFAULT_FLEE_HALT_PROB))
   const soundOn = host.sound === true
 

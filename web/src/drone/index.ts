@@ -685,7 +685,7 @@ export function droneMode(host:Host, deps:{
       payload.below = 1.95
       // 挂的是玩家自己时不再造一个随机路人：真正被吊在绳上的是 walk 里的玩家本体。
       if (!mounted?.self) void Promise.all([import('../traffic/crowd'),import('../walk/character'),import('../walk/avatar-rig')]).then(async ([crowd,character,avatarRig]) => {
-        const model = await character.previewCharacter(crowd.randomPasserby(Math.random))
+        const model = await character.previewCharacter(crowd.randomPasserby(Math.random)) // rng:visual
         if (!payload || payload.token !== token) { character.disposeCharacterParts(model.scene); return }
         const figure = model.scene
         figure.position.y = -1.95
@@ -725,7 +725,7 @@ export function droneMode(host:Host, deps:{
       payload.maxDrop = 2.2
       void import('../walk/vehicle-model').then(({vehicleModel}) => {
         if (!payload || payload.token !== token) return
-        const car = vehicleModel('car',mounted?.paint ?? Math.floor(Math.random() * 4)) as THREE.Mesh
+        const car = vehicleModel('car',mounted?.paint ?? Math.floor(Math.random() * 4)) as THREE.Mesh // rng:visual
         car.userData.sharedGeometry = true
         const geometry = car.geometry
         if (!geometry.boundingBox) geometry.computeBoundingBox()
@@ -1445,7 +1445,7 @@ export function droneMode(host:Host, deps:{
       // 联机挂真人：先发请求，等对方点「同意」再挂。
       const net = host.walker()?.net
       if (!net || !mpOnline()) { rc?.toast('联机未连接，暂时不能挂载玩家'); return }
-      const req = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}`
+      const req = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,7)}` // rng:id
       pendingMount = {playerId:item.playerId,req,at:performance.now()}
       net.send({t:'drone_mount_req',to:item.playerId,req})
       refreshMountUI()

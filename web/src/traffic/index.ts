@@ -25,6 +25,8 @@ import {streetSurfaceMat} from '../streets'
 import {LANDMARK_SIGNAL_GROUPS,signalHeads} from './signal-heads'
 import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
+import {simRandom} from '../sim/random'
+import {hashNumbers} from '../sim/replay'
 
 /** IDOK-653: 无人机挂载扫描用的实体快照。车/电动车/行人都在 BatchedMesh 里按 instance 渲染，
  * 场景中没有逐车 Object3D，所以由 traffic 直接把 sim 的世界坐标暴露给遥控画面。 */
@@ -37,11 +39,13 @@ export interface MountActorSnapshot {
   scale:number
 }
 
-// A fresh stream per road cell keeps QA traffic generation independent of asset load order.
+// A fresh stream per road cell keeps traffic generation independent of asset load order. The perf gate keeps its
+// own LCG under ?verify&perfSeed so route-perf numbers stay comparable with main; everything else draws from the
+// session seed (sim/random.ts, docs/replay.md).
 function trafficRandom(key:string) {
   const params = new URLSearchParams(location.search)
   const seed = params.get('perfSeed')
-  if (!params.has('verify') || !seed || !/^\d+$/.test(seed)) return Math.random
+  if (!params.has('verify') || !seed || !/^\d+$/.test(seed)) return simRandom.stream(`traffic:${key}`)
   let state = Number(seed) >>> 0
   for (const char of key) state = Math.imul(state ^ char.charCodeAt(0), 16777619) >>> 0
   return () => {
@@ -88,8 +92,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),point=new THREE.Vector3()
   const visible=(actor:{x:number,y:number,z:number})=>frustum.containsPoint(point.set(actor.x,actor.y+.7,actor.z))
-  let variantRandom = Math.random
-  let appearanceRandom = Math.random
+  let variantRandom = trafficRandom('vehicle-appearance')
+  let appearanceRandom = simRandom.stream('crowd:appearance')
   let warming = false
   let awaitingRoute = verify && new URLSearchParams(location.search).has('perfSeed')
   const warmCenter = new THREE.Vector3()
@@ -324,8 +328,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     if(verify)mesh.userData.stepMs[sampleIndex++%256]=performance.now()-start
     stepped++
   }
+  // IDOK-936 replay: hold the sim still while a replay restores its start state and reloads the cell.
+  let replayHeld=false,loadGeneration=0,templatesReady=true
   function fixedUpdate(vehicle?:Blocker,player?:THREE.Vector3){
-    if(!sim||warming||awaitingRoute||(verify&&mesh.userData.staticOnly))return
+    if(!sim||replayHeld||warming||awaitingRoute||(verify&&mesh.userData.staticOnly))return
     const center=player??camera.position
     if(key!==`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`)return
     if(cadence.advance())advance(center,vehicle)
@@ -358,8 +364,9 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     const target=`${Math.floor(center.x/512)}_${Math.floor(center.z/512)}`
     if(target!==key){
       key=target
+      const generation=loadGeneration
       if(cells.has(key))void loadGraph(key,rules,surfaceAt,actorCap,cityFlowEnabled?{...flowOptions,initialHour:env.hour,initialWeather:env.weather}:flowOptions).then(({sim:next,approaches,graph,sample})=>{
-        if(key!==target)return
+        if(key!==target||generation!==loadGeneration)return
         if(verify){mesh.userData.loads.push(sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
         next.sampleGround=vehicleGround
         next.surfaceAt=surfaceAt
@@ -370,6 +377,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
+    // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
+    if(replayHeld)return
     // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
     if (awaitingRoute) return
     if (warming && sim.time >= 3) { mesh.userData.routeReady = true; return }
@@ -500,5 +509,29 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   /** IDOK-1076: what the arrival film needs to know before it cuts to a street (sim cell, actors, warmed). */
   const stats=(sample=0)=>({cell:key,actors:sim?.actors.length??0,people:people.count,ready:!!sim&&!awaitingRoute&&!warming,
     walkers:sample&&sim?sim.actors.filter(actor=>actor.kind==='person').slice(0,sample).map(actor=>[Math.round(actor.x),Math.round(actor.z)]):undefined})
-  return {fixedUpdate,update,presentNpcs,stats}
+  /** IDOK-936 (docs/replay.md): reset traffic to a replay anchor and report a hash of the simulation for end-state checks. */
+  const replay={
+    /** Signal-clock time to store in a replay anchor. */
+    signalNow:()=>citySignalClock.now,
+    /** Drop the current cell and hold the sim; the next `update` reloads it from the (restored) seeded streams. */
+    reset(){
+      // Pedestrian and rider templates load asynchronously and their presentation writes back into actors, so load
+      // them before release (the perf route does the same in prepareRoute).
+      templatesReady=false
+      void Promise.all([people.prepareTemplates(),riders.prepareTemplates()]).then(()=>{templatesReady=true},()=>{templatesReady=true})
+      replayHeld=true;loadGeneration++;sim=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear()
+      mesh.count=0;hide(0,STATIC);cadence.reset();stepped=0;npcLag=undefined
+    },
+    /** True once the cell graph has loaded after `reset`. */
+    get loaded(){return !!sim&&templatesReady},
+    /** Start stepping again from the anchor's signal time; the caller restores the seeded streams right after. */
+    release(signalNow:number){citySignalClock.reset(signalNow);cadence.reset();stepped=0;replayHeld=false},
+    hash(){
+      if(!sim)return 'none'
+      const values:number[]=[sim.actors.length,sim.time]
+      for(const actor of sim.actors)values.push(actor.kind.length,actor.x,actor.y,actor.z)
+      return hashNumbers(values)
+    },
+  }
+  return {fixedUpdate,update,presentNpcs,stats,replay}
 }

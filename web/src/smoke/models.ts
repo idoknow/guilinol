@@ -652,17 +652,17 @@ export function createSmokePlume(scene: THREE.Scene, warm: number): SmokePlume {
       for (let n = 0; n < count; n++) {
         const i = cursor
         cursor = (cursor + 1) % SMOKE_MAX
-        px[i] = position.x + (Math.random() - 0.5) * 0.004
-        py[i] = position.y + (Math.random() - 0.5) * 0.004
-        pz[i] = position.z + (Math.random() - 0.5) * 0.004
+        px[i] = position.x + (Math.random() - 0.5) * 0.004 // rng:module
+        py[i] = position.y + (Math.random() - 0.5) * 0.004 // rng:module
+        pz[i] = position.z + (Math.random() - 0.5) * 0.004 // rng:module
         // 烟头附近热气流往上走，被吸的时候更冲
-        vy[i] = 0.055 + Math.random() * 0.05 + strength * 0.09
-        vx[i] = (Math.random() - 0.5) * 0.05 + strength * 0.04
-        vz[i] = (Math.random() - 0.5) * 0.05
+        vy[i] = 0.055 + Math.random() * 0.05 + strength * 0.09 // rng:module
+        vx[i] = (Math.random() - 0.5) * 0.05 + strength * 0.04 // rng:module
+        vz[i] = (Math.random() - 0.5) * 0.05 // rng:module
         age[i] = 0
-        life[i] = 1.5 + Math.random() * 1.5 + strength * 0.7
-        baseSize[i] = 0.009 + Math.random() * 0.007 + strength * 0.012
-        growth[i] = 0.035 + Math.random() * 0.03 + strength * 0.05
+        life[i] = 1.5 + Math.random() * 1.5 + strength * 0.7 // rng:module
+        baseSize[i] = 0.009 + Math.random() * 0.007 + strength * 0.012 // rng:module
+        growth[i] = 0.035 + Math.random() * 0.03 + strength * 0.05 // rng:module
         warmth[i] = Math.max(0, 1 - n / Math.max(1, count))
       }
     },

@@ -159,7 +159,7 @@ export function recordLocalLeaderboardEntry(
   const entry = sanitizeEntry(
     {
       ...input,
-      id: `td_${input.achievedAt}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `td_${input.achievedAt}_${Math.random().toString(36).slice(2, 7)}`, // rng:id
     },
     current.entries.length,
   )!

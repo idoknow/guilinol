@@ -36,7 +36,7 @@ export class SmokeSession {
   private elapsed=0
   private puffTime=0
   private readonly random:()=>number
-  constructor(random:()=>number=Math.random){this.random=random}
+  constructor(random:()=>number=Math.random){this.random=random} // rng:module
   get active(){return this.phase!=='idle'}
   get lit(){return this.phase==='smoking'}
   get wire(){return phases.indexOf(this.phase)}

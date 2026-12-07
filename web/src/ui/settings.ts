@@ -9,6 +9,7 @@ import {effectiveViewMode, isFirstPerson, onViewMode, setViewMode, viewModeLabel
 import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND_EVENT,VOLUME_EVENT} from '../walk/ride-sound-pref'
 import {AMBIENT_PREF_EVENT,ambientEnabled,ambientVolume,setAmbientEnabled,setAmbientVolume} from '../ambient/pref'
 import {touchUi} from './input-mode'
+import {supportsAutoFullscreenOnEntry} from './orientation'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
   ['fps', '帧率', 'FPS'],
@@ -95,8 +96,8 @@ function build() {
         <label class="set-row">${what('表情动作', '', ' data-emote-hint')}${toggle('data-emotes')}</label>
       </section>
       <section class="set-block">${head('screen', '画面')}
-        <label class="set-row">${what('进入时自动全屏', '手机、平板进城时切横屏')}${toggle('data-fullscreen')}</label>
         <div class="set-row">${what('视野与画质', '卡顿或发烫时调低')}<button type="button" class="set-open" data-render-range>${ico('vista')}<span>调整</span></button></div>
+        <label class="set-row" data-auto-fullscreen-row>${what('进入时自动全屏', '仅手机、平板进城时切横屏')}${toggle('data-fullscreen')}</label>
       </section>
       <section class="set-block">${head('view', '视角')}
         <div class="set-seg" role="group" aria-label="视角">
@@ -312,6 +313,8 @@ function paint() {
   if (!mask) return
   const current = prefs()
   const touch = touchUi()
+  const fsRow = mask.querySelector<HTMLElement>('[data-auto-fullscreen-row]')
+  if (fsRow) fsRow.hidden = !supportsAutoFullscreenOnEntry()
   mask.querySelector<HTMLInputElement>('[data-fullscreen]')!.checked = current.autoFullscreen
   for (const input of Array.from(mask.querySelectorAll<HTMLInputElement>('[data-stat]'))) {
     input.checked = current.stats[input.dataset.stat as keyof StatsPrefs]

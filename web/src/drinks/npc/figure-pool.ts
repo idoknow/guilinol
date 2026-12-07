@@ -500,8 +500,8 @@ export class NpcFigure {
       const idleClip = clip(figureSpec.clips.idle)
       this.walk = walkClip ? mixer.clipAction(walkClip).setLoop(THREE.LoopRepeat, Infinity) : undefined
       this.idle = idleClip ? mixer.clipAction(idleClip).setLoop(THREE.LoopRepeat, Infinity) : undefined
-      if (this.walk) this.walk.time = Math.random() * this.walk.getClip().duration
-      if (this.idle) this.idle.time = Math.random() * this.idle.getClip().duration
+      if (this.walk) this.walk.time = Math.random() * this.walk.getClip().duration // rng:module
+      if (this.idle) this.idle.time = Math.random() * this.idle.getClip().duration // rng:module
       syncPasserbyActions(this.walk, this.idle, 0)
       this.mixer = mixer
       this.holder.updateMatrixWorld(true)

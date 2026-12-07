@@ -374,7 +374,7 @@ export function executePurchase(req: PurchaseRequest): PurchaseResult {
       }
       const model = PERSONAL_EBIKE_MODELS[req.itemId]
       realPrice = model.price
-      const vehicleId = `ebike_${nowMs}_${Math.random().toString(36).slice(2, 6)}`
+      const vehicleId = `ebike_${nowMs}_${Math.random().toString(36).slice(2, 6)}` // rng:id
       const ownedBike: OwnedPersonalEbike = {
         id: vehicleId,
         modelId: model.modelId,

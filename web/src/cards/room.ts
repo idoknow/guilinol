@@ -62,7 +62,7 @@ let claimClock = 0
 /** 房号：玩家号转 36 进制 + 随机串，不能有 5 位以上连续数字（聊天会当成 QQ 号拦下）。 */
 export function roomIdFor(uid: number): string {
   for (;;) {
-    const id = `cr-${uid.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    const id = `cr-${uid.toString(36)}-${Math.random().toString(36).slice(2, 8)}` // rng:module
     if (!/\d{5}/.test(id)) return id
   }
 }
@@ -362,7 +362,7 @@ export function inviteUid(uid: number, name: string): void {
   if (!hooks || !room) return
   const self = hooks.self()
   if (!uid || uid === self.uid) return
-  const req = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const req = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}` // rng:module
   send({k: 'invite', roomId: room.id, to: uid, req, game: room.game, stake: room.stake})
   hooks.toast(`已邀请 ${name}`)
 }
@@ -380,8 +380,8 @@ export function answerInvite(req: string, ok: boolean): void {
 export function startRoom(): void {
   if (!hooks || !room || !isHost()) return
   if (room.seats.some(s => s.human && !s.ready)) { hooks.toast('还有玩家没准备好'); return }
-  const seed = Math.floor(Math.random() * 0x7fffffff) || 1
-  const roundId = `cards-net-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  const seed = Math.floor(Math.random() * 0x7fffffff) || 1 // rng:module
+  const roundId = `cards-net-${Date.now()}-${Math.random().toString(36).slice(2, 7)}` // rng:module
   const state = hooks.newGame({
     seed, roundId, stake: room.stake,
     seatNames: room.seats.map(s => s.name),

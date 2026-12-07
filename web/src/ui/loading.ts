@@ -91,7 +91,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
   const nodes=mountSteps(root,stages)
   const skip=new URLSearchParams(location.search).get('loading')==='skip'
   const totalWeight=stages.reduce((sum,item)=>sum+item.weight,0)
-  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, terminal=false, last=-1, maxFraction=0, lastId=stages[0]?.id??''
+  let index=Math.floor(Math.random()*loadingTips.length), idle=0, fade=0, closed=false, terminal=false, last=-1, maxFraction=0, lastId=stages[0]?.id??'' // rng:ui
   tip.textContent=loadingTips[index]
   // No blank frame before the card (IDOK-495). From the title screen the paper dissolves in over it; on a deep link
   // (nothing on screen yet) it is shown in this very task.

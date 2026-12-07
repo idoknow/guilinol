@@ -142,12 +142,19 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
   /** 后台：按账号 id 或 uid 查钱包、流水（新到旧，`before` 传上一页最后一笔的 seq）和被拒绝的提交。 */
   async function ledger(query, {limit = 200, before = null} = {}) {
     const q = String(query ?? '').trim()
-    const target = (await pool.query(/^\d{1,12}$/.test(q) ? 'SELECT id, uid, nickname FROM users WHERE uid=$1' : 'SELECT id, uid, nickname FROM users WHERE id=$1', [q])).rows[0]
+    if (!q) return null
+    // 纯数字按 UID，其次按账号 id，最后按昵称（不分大小写，完全相同）；同名多个时返回候选让管理员按 UID 选（IDOK-1130）
+    let target = (await pool.query(/^\d{1,12}$/.test(q) ? 'SELECT id, uid, nickname FROM users WHERE uid=$1' : 'SELECT id, uid, nickname FROM users WHERE id=$1', [q])).rows[0]
+    if (!target) {
+      const named = (await pool.query('SELECT id, uid, nickname FROM users WHERE lower(nickname)=lower($1) ORDER BY uid LIMIT 11', [q])).rows
+      if (named.length > 1) return {ambiguous: named.map(r => ({id: r.id, uid: Number(r.uid), nickname: r.nickname}))}
+      target = named[0]
+    }
     if (!target) return null
     const n = Math.max(1, Math.min(500, Number(limit) || 200))
     const [w, rows, rejects] = await Promise.all([
       pool.query('SELECT balance, updated_at FROM player_wallets WHERE user_id=$1', [target.id]),
-      pool.query(`SELECT seq, tx_id, idempotency_key, kind, source, delta, balance_after, ref_id, client_at, coalesce(server_at, created_at*1000) AS server_at, actor_id, reversal_of, note,
+      pool.query(`SELECT seq, tx_id, idempotency_key, kind, source, delta, balance_after, ref_id, client_at, coalesce(server_at, created_at::bigint*1000) AS server_at, actor_id, reversal_of, note,
         EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id) AS reversed
         FROM player_ledger_txns t WHERE user_id=$1 AND ($2::bigint IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3`, [target.id, before, n]),
       pool.query('SELECT idempotency_key, kind, delta, ref_id, code, client_at, server_at FROM player_ledger_rejects WHERE user_id=$1 ORDER BY server_at DESC LIMIT 100', [target.id]),

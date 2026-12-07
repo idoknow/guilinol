@@ -79,7 +79,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 ## 约束
 
 - **白名单**：副玩法不登记在 `scripts/check-raf.mjs`（`npm run check:raf`）里。其余仍直接调用 `requestAnimationFrame` / `setAnimationLoop` 的文件按[主循环 · 动画循环白名单](game-loop.md#动画循环白名单)登记次数和理由，新增调用会失败。
-- 仍在白名单里的有时长短循环：`ui/compensation-banner.ts` 金额滚动、`play/index.ts` 的 `flyCamera` 镜头补间（待迁入 `camera`）。
+- 仍在白名单里的有时长短循环：`ui/compensation-banner.ts` 金额滚动。景点登顶的镜头补间已改为 `host.cameraShot`，由主循环的 `camera` 系统推进。
 - 有自建渲染器的模块，`dispose` 必须 `renderer.dispose()` 再 `renderer.forceContextLoss()`，否则 iOS 上下文数很快到顶。
 - 资源差值只对用主画布的模块有意义；自建渲染器的模块看 WebGL 上下文数和 JS 堆（见验收）。主画布的几何体数会随分块加载变化，单次差值要在静止场景里看。
 

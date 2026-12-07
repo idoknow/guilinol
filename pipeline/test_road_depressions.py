@@ -5,6 +5,7 @@ import json
 import struct
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -29,9 +30,12 @@ def _synthetic_world(with_underlay=True, with_wet=False):
         bowl = np.clip((36.0 - dist) / 16.0, 0.0, 1.0)
         terrain -= np.rint(bowl * 10.0).astype('<i2')
         underlay = terrain.copy()
-        # Add a synthetic peak cell outside the bowl on terrain only (to prove underlay/terrain separation).
+        # Add a synthetic peak cell outside the bowl on terrain only (to prove underlay/terrain separation),
+        # AND a recessed dry cell where terrain < underlay outside the bowl (must NOT be overwritten).
         if ox == 0:
             terrain[4, 4] = 1800
+            terrain[10, 10] = 1520
+            underlay[10, 10] = 1550
         water = np.full((65, 65), -32768, dtype='<i2')
         if with_wet and ox == 0:
             # Mark one cell inside the bowl as wet (must NEVER be lifted).
@@ -163,6 +167,9 @@ class RoadDepressionsTest(unittest.TestCase):
         self.assertEqual(int(u0[32, 60]), 1520)
         # Peak cell outside bowl stays untouched at 1800
         self.assertEqual(int(t0[4, 4]), 1800)
+        # Exterior dry cell with terrain < underlay must stay untouched at 1520 (no out-of-polygon terrain bleed)
+        self.assertEqual(int(t0[10, 10]), 1520)
+        self.assertEqual(int(u0[10, 10]), 1550)
         # Building interior cell (236, 120 -> col 59, row 30) starts at 1540 and is capped at building base 1543
         self.assertEqual(int(u0[30, 59]), 1543)
 
@@ -208,6 +215,127 @@ class RoadDepressionsTest(unittest.TestCase):
         self.assertEqual(second, '0 tiles, 0 cells raised, 0 trees, 0 grass')
         for name, before_bytes in snap.items():
             self.assertEqual((world / name).read_bytes(), before_bytes, f'{name} drifted on second apply')
+
+    def test_polygon_edge_on_tile_border_stays_seamless(self):
+        """A polygon ending exactly on x=256 must load tile 1_0 so shared border cells stay bit-identical."""
+        for feather in (0.0, 8.0):
+            with self.subTest(feather=feather):
+                world = _synthetic_world(with_underlay=True, with_wet=False)
+                fix = {
+                    'fix': 'road-depressions',
+                    'class': 'B',
+                    'step': 'road_depressions',
+                    'summary': '块边接缝测试',
+                    'crs': 'world',
+                    'params': {'clearance': 0.06, 'feather': feather, 'buildingPad': 1.5, 'buildingSlope': 0.075},
+                    'places': [{
+                        'id': 'border-touch',
+                        'issue': 'IDOK-671',
+                        'note': '右边界恰好落在 x=256 块边',
+                        'geometry': {'type': 'Polygon', 'coordinates': [[[220, 100], [256, 100], [256, 156], [220, 156], [220, 100]]]},
+                    }],
+                }
+                road_depressions.apply(world, fix)
+                raw0 = gzip.decompress((world / '0_0.glc').read_bytes())
+                raw1 = gzip.decompress((world / '1_0.glc').read_bytes())
+                t0 = np.frombuffer(raw0, '<i2', 4225, 24).reshape(65, 65)
+                t1 = np.frombuffer(raw1, '<i2', 4225, 24).reshape(65, 65)
+                u0 = np.frombuffer(raw0, '<i2', 4225, len(raw0) - 8450).reshape(65, 65)
+                u1 = np.frombuffer(raw1, '<i2', 4225, len(raw1) - 8450).reshape(65, 65)
+                np.testing.assert_array_equal(t0[:, 64], t1[:, 0])
+                np.testing.assert_array_equal(u0[:, 64], u1[:, 0])
+                # Confirm the shared border at (256, 128) actually lifted when feather == 0
+                if feather == 0.0:
+                    self.assertEqual(int(u0[32, 64]), 1549)
+                    self.assertEqual(int(u1[32, 0]), 1549)
+
+    def test_multi_place_overview_packed_underlay_bytes_stay_in_sync(self):
+        """Two places updating overview knots in one apply() must keep manifest packedUnderlay.bytes exact."""
+        world = _synthetic_world(with_underlay=True, with_wet=False)
+        # Carve a second bowl in tile 0 around overview knot (64, 128) -> col 16, row 32 (overview [4, 2]).
+        raw0 = bytearray(gzip.decompress((world / '0_0.glc').read_bytes()))
+        t0 = np.frombuffer(raw0, '<i2', 4225, 24).reshape(65, 65).copy()
+        u0 = np.frombuffer(raw0, '<i2', 4225, len(raw0) - 8450).reshape(65, 65).copy()
+        t0[28:37, 12:21] = 1538
+        u0[28:37, 12:21] = 1538
+        raw0[24:24 + 8450] = t0.tobytes()
+        raw0[len(raw0) - 8450:] = u0.tobytes()
+        gz0 = gzip.compress(bytes(raw0), compresslevel=5, mtime=0)
+        (world / '0_0.glc').write_bytes(gz0)
+
+        ov = np.fromfile(world / 'overview.i16', '<i2').reshape(9, 17)
+        ov[4, 2] = 1538
+        ov.tofile(world / 'overview.i16')
+        ov.tofile(world / 'underlay.i16')
+        packed = gzip.compress(ov.tobytes(), mtime=0)
+        (world / 'underlay-packed.bin').write_bytes(packed)
+        manifest = json.loads((world / 'manifest.json').read_text())
+        manifest['chunks'][0]['bytes'] = len(gz0)
+        manifest['overview']['packedUnderlay']['bytes'] = len(packed)
+        (world / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')) + '\n')
+
+        fix = {
+            'fix': 'road-depressions',
+            'class': 'B',
+            'step': 'road_depressions',
+            'summary': '多地点总览同步测试',
+            'crs': 'world',
+            'params': {'clearance': 0.06, 'feather': 4.0, 'buildingPad': 1.5, 'buildingSlope': 0.075},
+            'places': [
+                {
+                    'id': 'bowl-west',
+                    'issue': 'IDOK-671',
+                    'note': '西侧总览格点 (64, 128)',
+                    'geometry': {'type': 'Polygon', 'coordinates': [[[44, 108], [84, 108], [84, 148], [44, 148], [44, 108]]]},
+                },
+                {
+                    'id': 'bowl-east',
+                    'issue': 'IDOK-671',
+                    'note': '东侧总览格点 (256, 128)',
+                    'geometry': {'type': 'Polygon', 'coordinates': [[[228, 100], [284, 100], [284, 156], [228, 156], [228, 100]]]},
+                },
+            ],
+        }
+        road_depressions.apply(world, fix)
+        updated = json.loads((world / 'manifest.json').read_text())
+        actual_bytes = (world / 'underlay-packed.bin').stat().st_size
+        self.assertEqual(updated['overview']['packedUnderlay']['bytes'], actual_bytes)
+        ov_after = np.fromfile(world / 'overview.i16', '<i2').reshape(9, 17)
+        self.assertEqual(int(ov_after[4, 2]), 1549)
+        self.assertEqual(int(ov_after[4, 8]), 1549)
+
+    def test_missing_ctrl_emits_no_nan_cast_warning(self):
+        """A neighbour tile without roadCtrl (leaving NaN in rc_grid) must cast cleanly with zero RuntimeWarning."""
+        world = _synthetic_world(with_underlay=True, with_wet=False)
+        # Strip streets[5] (roadCtrl) from tile 1_0.glc.
+        raw1 = gzip.decompress((world / '1_0.glc').read_bytes())
+        v1, i1, c1, p1, b1 = struct.unpack_from('<5I', raw1, 4)
+        j_at = 24 + 2 * 8450 + 9 * v1 + 4 * i1
+        col1 = json.loads(raw1[j_at:j_at + c1])
+        col1[1][5] = None
+        packed_col = json.dumps(col1, separators=(',', ':')).encode()
+        new_raw1 = raw1[:12] + struct.pack('<I', len(packed_col)) + raw1[16:j_at] + packed_col + raw1[j_at + c1:]
+        (world / '1_0.glc').write_bytes(gzip.compress(new_raw1, compresslevel=5, mtime=0))
+
+        fix = {
+            'fix': 'road-depressions',
+            'class': 'B',
+            'step': 'road_depressions',
+            'summary': '缺失控制面无告警测试',
+            'crs': 'world',
+            'params': {'clearance': 0.06, 'feather': 8.0, 'buildingPad': 1.5, 'buildingSlope': 0.075},
+            'places': [{
+                'id': 'partial-ctrl',
+                'issue': 'IDOK-671',
+                'note': '跨至无控制面邻块',
+                'geometry': {'type': 'Polygon', 'coordinates': [[[220, 100], [280, 100], [280, 156], [220, 156], [220, 100]]]},
+            }],
+        }
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            road_depressions.apply(world, fix)
+        runtime_warns = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        self.assertEqual(runtime_warns, [], f'Unexpected RuntimeWarnings: {runtime_warns}')
 
 
 if __name__ == '__main__':

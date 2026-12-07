@@ -11,7 +11,7 @@ export class FishingEngine {
   stage:Stage='idle'; direction=0; distance=0; reel=false; tension=0; stamina=1; force=0
   private slack=0; private surge=0; private nibbles=0; private count=0; private jerks=0; private clock=0; private red=0; private turn=0; private fish?:Species; private setup?:Setup
   private random:()=>number; private signal:Signal; private accept:(item:Catch)=>boolean|'BAG_FULL'
-  constructor(signal:Signal,accept:(item:Catch)=>boolean|'BAG_FULL',random=Math.random){this.signal=signal;this.accept=accept;this.random=random}
+  constructor(signal:Signal,accept:(item:Catch)=>boolean|'BAG_FULL',random=Math.random){this.signal=signal;this.accept=accept;this.random=random} // rng:module
   setSeed(seed:number){this.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/2**32)}
   private go(stage:Stage,seconds=0){this.stage=stage;this.clock=seconds;this.signal('state',stage)}
   equip(){this.go('equip')}

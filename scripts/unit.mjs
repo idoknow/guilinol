@@ -15,6 +15,8 @@ export const UNIT_TESTS = [
   'scripts/test-missions-economy.ts',
   'scripts/test-mission-runner.mjs',
   'scripts/test-duty-violations.mjs',
+  'scripts/test-guilin-station-underpass.mjs',
+  'scripts/test-roadbed-clearance.mjs',
   'web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs',
 ]
 

@@ -275,7 +275,7 @@ export function lookFromPresetId(presetId: string, fallback: Avatar['look'] = 'b
 export function pickRandomCreatorOutfit(
   catalog: CreatorOutfitCatalog,
   current: Readonly<EquippedOutfit>,
-  rng: () => number = Math.random,
+  rng: () => number = Math.random, // rng:ui
 ): EquippedOutfit {
   const tops = catalog.slots.top.filter((i) => !i.id.endsWith('_none'))
   const bottoms = catalog.slots.bottom.filter((i) => !i.id.endsWith('_none'))

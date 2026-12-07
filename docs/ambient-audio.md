@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：程序合成的城市环境声（七个声层）、混音/掩蔽规则、偏好设置与响度验收。
-> 代码入口：`web/src/ambient/`、`web/src/city-audio.ts`、`web/src/mifen/audio/synth.ts`、`scripts/ambient-mix.mjs`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/ambient/`、`web/src/qixing/sites.ts`、`web/src/city-audio.ts`、`web/src/mifen/audio/synth.ts`、`scripts/ambient-mix.mjs`
+> 最后核对：2026-12-06
 
 ## 架构与复用约束
 - **唯一共享 AudioContext**：全部环境声节点挂载在 `web/src/city-audio.ts` 管理的共享 `AudioContext`（`existingCityAudio()` / `resumeCityAudio()`），绝不新建 `new AudioContext()`。
@@ -20,8 +20,10 @@
 | 水声 `water` | `web/src/look/water.ts` 新增零分配 `distanceToWater(x, z)`（直读已加载块水格探针与远景水体） | 漓江水体流动带通（490 Hz + LFO）+ 细波涟漪带通（2150 Hz + LFO） | 4（常驻） |
 | 雨声 `rain` | 直读 `web/src/look/time.ts` 的 `env.rain` | 雨幕带通（1750 Hz）+ 细雨高通（3800–8400 Hz）；下雨压低鸟鸣 88% | 2（常驻） |
 | 夜间虫鸣 `crickets` | 直读 `web/src/look/time.ts` 的 `env.night`，近公园/水边略加强 | 无持续底音；每隔 5–14 秒随机短鸣 2–3 声。远鸣更轻（580–760 Hz），偶有较近的回应（850–1100 Hz） | 0（常驻）+ ≤1 瞬态 |
-| 山林鸟鸣 `birds` | `manifest.peaks.entries` 峰林距离 + `stream.forest.loaded` 树冠密度 + `surfaceAt` 草地 | 4 种随机间隔短鸣（上升双音/滑音哨声/林间三连音/远鸣），绝不循环整段；入夜与雨天压低 | 0（常驻）+ ≤2 瞬态 |
+| 山林鸟鸣 `birds` | `manifest.peaks.entries` 峰林距离 + `stream.forest.loaded` 树冠密度 + `surfaceAt` 草地 + `inSevenStarPark` 公园多边形保底 | 4 种随机间隔短鸣（上升双音/滑音哨声/林间三连音/远鸣），绝不循环整段；入夜与雨天压低 | 0（常驻）+ ≤2 瞬态 |
 | 脚步声 `footsteps` | `walker.grounded` / `walker.footSpeed` 按步幅距离触发；`stream.surfaceAt` + `supportAt` 判 4 类地面 | `asphalt`（路面）/ `stone`（石板）/ `grass`（草地）/ `wood`（木桥）四套音色，左右脚微偏音高 | 0（常驻）+ ≤2 瞬态 |
+
+- **七星公园自然声景区**：`world-sampler.ts` 经 `inSevenStarPark(x, z)` 复用 `web/src/qixing/sites.ts` 的 OSM `way/243874128` 多边形（排除园外城市干道及龙隐小学静默区），园内开阔广场/步道的自然度保底 `>= 0.58`，且附近车流较弱（`trafficIntensity < 0.25`）时城噪上限压至 `<= 0.35`，避免将公园石板步道误判为繁忙马路。
 
 - **掩蔽与低通**：室内（小香港/十字街地下商业/米粉店/冷饮店/室内第一人称）、地下通道/隧道（`tunnels.ts` / `minzu-underpass.ts`）、汽车/公交车内、直升机舱内及骑行时，外景声层统一经由共享低通滤波器与压低增益平滑过渡（≥ 1.5 s），保证现有电单车、直升机、喇叭音效不被盖住；室内脚步声绕过外景低通，保持自然清晰。
 - **性能与生命周期**：常驻 12 个 voice，峰值硬上限 `24`；空间采样按 10 Hz 节流，每帧仅更新 `AudioParam`，零节点新建；监听 `visibilitychange` 切后台挂起、回前台恢复。

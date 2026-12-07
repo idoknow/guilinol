@@ -9,11 +9,11 @@ import numpy as np
 from shapely import from_wkb
 from PIL import Image, ImageDraw
 from shapely import constrained_delaunay_triangles, get_parts, union_all
-from shapely.geometry import LineString
-from shapely.affinity import translate
+from shapely.geometry import LineString, Point, Polygon
+from shapely.affinity import affine_transform, translate
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import load_osm
+from common import ll2xz, load_osm
 from features import area, points
 from seam_streets import Streets
 from m26_16_kit import export_landmark_glb, get_font
@@ -103,15 +103,40 @@ def facade(b, polygon, height, curtain=False):
     return top
 
 
-def plinth(b, x, z, width, top):
+def plinth(b, x, z, width, top, floor=None):
     half = width / 2
     ring = [(x - half, z - half), (x + half, z - half),
             (x + half, z + half), (x - half, z + half)]
-    low = min(b.grade(*p) for p in ring) - 0.05
-    b.prism(ring, low, max(0.05, top - low), "frame", footing=True)
+    if floor is None:
+        low = min(b.grade(*p) for p in ring) - 0.05
+        b.prism(ring, low, max(0.05, top - low), "frame", footing=True)
+    else:
+        b.prism(ring, floor, max(0.05, top - floor), "frame", footing=False)
 
 
-def platform(b, poly):
+def _iter_lines(geom):
+    if geom is None or geom.is_empty:
+        return
+    if geom.geom_type in ("LineString", "LinearRing"):
+        if len(geom.coords) >= 2:
+            yield geom
+    elif hasattr(geom, "geoms"):
+        for part in geom.geoms:
+            yield from _iter_lines(part)
+
+
+def _frame_underpass(underpass, mid, front):
+    if underpass is None or underpass.is_empty:
+        return None
+    ln = math.hypot(front[0], front[1])
+    nx, nz = (front[0] / ln, front[1] / ln) if ln > 1e-9 else (0.0, 1.0)
+    return affine_transform(
+        underpass,
+        [nz, -nx, nx, nz, -(mid[0] * nz - mid[1] * nx), -(mid[0] * nx + mid[1] * nz)],
+    )
+
+
+def platform(b, poly, underpass=None):
     ring = ccw(poly.exterior.coords)
     _, a, end, length, u, normal = max(edges(ring), key=lambda edge: edge[3])
     width = poly.area / length
@@ -121,38 +146,211 @@ def platform(b, poly):
     old = b.set_frame((mid[0], 0, mid[1]), front)
     # The corridor produces a level 1.25 m platform above the station railhead.
     platform_y = LEVELS["hallFloor"] + LEVELS["platformRise"] - b.surface.y
-    along = np.linspace(-length / 2 + 0.45, length / 2 - 0.45,
-                        math.ceil(length / (12 if b.detail else 36)) + 1)
+    girder_y = platform_y - LEVELS["platformHeight"]
+    x_min, x_max = -length / 2 + 0.45, length / 2 - 0.45
+    along = list(
+        np.linspace(x_min, x_max, math.ceil(length / (12 if b.detail else 36)) + 1)
+    )
     half = width / 2 - 0.35
-    across = [-half, half]
+    # In tile 96_46 (z >= 1792), the baked tile renders the un-inset ±width/2 platform curbs ~3 m below
+    # platform_y; extending the south-tile vertical wall slightly outside ±width/2 encloses those sunken
+    # curbs completely so no mid-air dark band or bottom Z-fighting pokes through Platform 0's east face.
+    south_half = width / 2 + 0.08
+    clear_underpass = (
+        underpass.buffer(-0.30, join_style="mitre")
+        if underpass is not None and not underpass.is_empty
+        else None
+    )
+    local_underpass = _frame_underpass(underpass, mid, front)
+    local_clear = _frame_underpass(clear_underpass, mid, front)
+    tile_seam = _frame_underpass(
+        LineString([(-500.0, 1792.0 - CENTER[1]), (500.0, 1792.0 - CENTER[1])]),
+        mid,
+        front,
+    )
+    cuts = []
+    if local_clear is not None and not local_clear.is_empty:
+        boundary = local_clear.boundary
+        for z_line in (-south_half, -half, 0.0, half, south_half):
+            hits = LineString([(x_min, z_line), (x_max, z_line)]).intersection(boundary)
+            for part in get_parts(hits):
+                if part.geom_type == "Point":
+                    cuts.append(part.x)
+                elif part.geom_type == "LineString":
+                    cuts.extend(c[0] for c in part.coords)
+    if tile_seam is not None and not tile_seam.is_empty:
+        for z_line in (-half, 0.0, half):
+            hits = LineString([(x_min, z_line), (x_max, z_line)]).intersection(tile_seam)
+            for part in get_parts(hits):
+                if part.geom_type == "Point":
+                    cuts.append(part.x)
+    if cuts:
+        merged = sorted(along + [cx for cx in cuts if x_min < cx < x_max])
+        along = [merged[0]]
+        for cx in merged[1:]:
+            if cx - along[-1] > 0.05:
+                along.append(cx)
+            elif any(abs(cx - cut) < 1e-6 for cut in cuts):
+                along[-1] = cx
 
-    def row_at(x):
-        return [(x, platform_y + 0.025, z) for z in across]
+    def in_clear(x_val, z_val):
+        return (
+            local_clear is not None
+            and not local_clear.is_empty
+            and local_clear.covers(Point(x_val, z_val))
+        )
 
-    previous = row_at(along[0])
+    def emit_abutment(x_cut, normal_x, cur_half):
+        y_top = platform_y + 0.025
+        y_bot = girder_y - 0.30
+        b.face(
+            [
+                (x_cut, y_top, -cur_half),
+                (x_cut, y_top, cur_half),
+                (x_cut, y_bot, cur_half),
+                (x_cut, y_bot, -cur_half),
+            ],
+            (normal_x, 0, 0),
+            "soffit",
+        )
+
+    def emit_side_return(x_cut, normal_x, side, cur_half):
+        # 0.35 m vertical pilaster return closing the portal corner squarely onto the recessed concrete abutment.
+        z_out = side * cur_half
+        z_in = side * (cur_half - 0.35)
+        y_top = platform_y + 0.025
+        y_sh = y_top - 0.22
+        y_bot = min(b.grade(x_cut, z_out), b.grade(x_cut, z_in)) - 0.08
+        b.face(
+            [(x_cut, y_top, z_out), (x_cut, y_top, z_in), (x_cut, y_sh, z_in), (x_cut, y_sh, z_out)],
+            (normal_x, 0, 0),
+            "frame",
+        )
+        b.face(
+            [(x_cut, y_sh, z_out), (x_cut, y_sh, z_in), (x_cut, y_bot, z_in), (x_cut, y_bot, z_out)],
+            (normal_x, 0, 0),
+            "soffit",
+        )
+
+    prev_x = along[0]
+    prev_bridged = None
+    prev_south_tile = None
+    prev_side_bridged = [None, None]
     for x in along[1:]:
-        row = row_at(x)
-        # Masonry fascia and a sloped toe stay within the mapped platform edge.
-        for index, side in ((0, -1), (-1, 1)):
+        xm = (prev_x + x) / 2
+        in_south_tile = all(
+            CENTER[1] + b.xf((xm, 0, z_val))[2] >= 1792.0 for z_val in (-half, half)
+        )
+        cur_half = south_half if in_south_tile else half
+        previous = [(prev_x, platform_y + 0.025, -cur_half), (prev_x, platform_y + 0.025, cur_half)]
+        row = [(x, platform_y + 0.025, -cur_half), (x, platform_y + 0.025, cur_half)]
+        bridged = any(in_clear(xm, z_val) for z_val in (-cur_half, 0.0, cur_half))
+        if prev_south_tile is not None and in_south_tile != prev_south_tile:
+            # Close the small width step right at the 96_45 / 96_46 tile border (z = 1792 m).
+            step_nx = -1 if in_south_tile else 1
+            y_top = platform_y + 0.025
+            y_sh = y_top - 0.22
+            for side in (-1, 1):
+                z0, z1 = side * half, side * south_half
+                yb = min(b.grade(prev_x, z0), b.grade(prev_x, z1)) - 0.08
+                b.face([(prev_x, y_top, z0), (prev_x, y_top, z1), (prev_x, y_sh, z1), (prev_x, y_sh, z0)], (step_nx, 0, 0), "frame")
+                b.face([(prev_x, y_sh, z0), (prev_x, y_sh, z1), (prev_x, yb, z1), (prev_x, yb, z0)], (step_nx, 0, 0), "soffit")
+        prev_south_tile = in_south_tile
+        if prev_bridged is not None and bridged != prev_bridged:
+            # Close the embankment underside where the platform enters/exits the underpass span.
+            emit_abutment(prev_x, 1 if bridged else -1, cur_half)
+        prev_bridged = bridged
+
+        # Evaluate each side wall independently against the abutment-inset corridor so skewed portal
+        # corners (especially NE & SE on Platform 0) stay solid down to ground right up to the abutment face.
+        for slot, (index, side) in enumerate(((0, -1), (1, 1))):
             p, q = previous[index], row[index]
-            toe_z = p[2] + side * 0.25
+            side_bridged = in_clear(xm, p[2])
+            if prev_side_bridged[slot] is not None and side_bridged != prev_side_bridged[slot]:
+                emit_side_return(prev_x, 1 if side_bridged else -1, side, cur_half)
+            prev_side_bridged[slot] = side_bridged
+            if side_bridged:
+                girder_top = platform_y + 0.025 - 0.22
+                b.face(
+                    [p, q, (q[0], girder_top, q[2]), (p[0], girder_top, p[2])],
+                    (0, 0, side),
+                    "frame",
+                )
+                b.face(
+                    [
+                        (p[0], girder_top, p[2]),
+                        (q[0], girder_top, q[2]),
+                        (q[0], girder_y, q[2]),
+                        (p[0], girder_y, p[2]),
+                    ],
+                    (0, 0, side),
+                    "soffit",
+                )
+            elif in_south_tile:
+                y_sh_p, y_sh_q = p[1] - 0.22, q[1] - 0.22
+                y_bp, y_bq = b.grade(p[0], p[2]) - 0.08, b.grade(q[0], q[2]) - 0.08
+                b.face([p, q, (q[0], y_sh_q, q[2]), (p[0], y_sh_p, p[2])], (0, 0, side), "frame")
+                b.face(
+                    [(p[0], y_sh_p, p[2]), (q[0], y_sh_q, q[2]), (q[0], y_bq, q[2]), (p[0], y_bp, p[2])],
+                    (0, 0, side),
+                    "soffit",
+                )
+            else:
+                toe_z = p[2] + side * 0.25
 
-            def base(vertex):
-                return (vertex[0], b.grade(vertex[0], toe_z) - 0.04, toe_z)
+                def base(vertex):
+                    return (vertex[0], b.grade(vertex[0], toe_z) - 0.04, toe_z)
 
-            def shoulder(vertex):
-                return (vertex[0], max(base(vertex)[1], vertex[1] - 0.22), vertex[2])
+                def shoulder(vertex):
+                    return (vertex[0], max(base(vertex)[1], vertex[1] - 0.22), vertex[2])
 
-            b.face([p, q, shoulder(q), shoulder(p)], (0, 0, side), "frame")
+                b.face([p, q, shoulder(q), shoulder(p)], (0, 0, side), "frame")
+                b.face(
+                    [shoulder(p), shoulder(q), base(q), base(p)], (0, 0.4, side), "soffit"
+                )
+        if bridged or in_south_tile:
+            # In tile 96_46 (z >= 1792) and across the underpass span, cap the platform flush at
+            # platform_y (155.05 m) so the bridged span joins seamlessly with the adjacent platform
+            # without a step or gap while leaving 96_45's baked platform surface untouched.
+            deck_top = [
+                (pt[0], platform_y, pt[2])
+                for pt in (previous[0], row[0], row[1], previous[1])
+            ]
+            b.face(deck_top, (0, 1, 0), "frame", street_role="sidewalk")
+            b.hit_quad(deck_top, (0, 1, 0))
+        if bridged:
             b.face(
-                [shoulder(p), shoulder(q), base(q), base(p)], (0, 0.4, side), "soffit"
+                [(pt[0], girder_y, pt[2]) for pt in (previous[0], previous[1], row[1], row[0])],
+                (0, -1, 0),
+                "soffit",
             )
-        previous = row
+        prev_x = x
+    for x_end, end_nx in ((along[0], -1), (along[-1], 1)):
+        if all(CENTER[1] + b.xf((x_end, 0, z_val))[2] >= 1792.0 for z_val in (-half, half)):
+            y_top = platform_y + 0.025
+            y_sh = y_top - 0.22
+            y_b0 = b.grade(x_end, -south_half) - 0.08
+            y_b1 = b.grade(x_end, south_half) - 0.08
+            b.face(
+                [(x_end, y_top, -south_half), (x_end, y_top, south_half), (x_end, y_sh, south_half), (x_end, y_sh, -south_half)],
+                (end_nx, 0, 0),
+                "frame",
+            )
+            b.face(
+                [(x_end, y_sh, -south_half), (x_end, y_sh, south_half), (x_end, y_b1, south_half), (x_end, y_b0, -south_half)],
+                (end_nx, 0, 0),
+                "soffit",
+            )
     positions = canopy_stations(length, STYLE["columnSpacing"])
     levels = [platform_y + STYLE["canopyHeight"]] * len(positions)
     for i, (x, y) in enumerate(zip(positions, levels)):
         base = platform_y + 0.11
-        plinth(b, x, 0, STYLE["columnPlinth"], base)
+        on_bridge = (
+            local_underpass is not None
+            and not local_underpass.is_empty
+            and Point(x, 0.0).buffer(STYLE["columnPlinth"]).intersects(local_underpass)
+        )
+        plinth(b, x, 0, STYLE["columnPlinth"], base, floor=platform_y - 0.25 if on_bridge else None)
         b.cylinder_y(x, base, y - base, 0, 0.30, "wall", sections=8, collide=True)
         if i:
             prev, py = positions[i - 1], levels[i - 1]
@@ -232,40 +430,207 @@ def track_limits(ways, platforms):
     return union_all(beds)
 
 
-def block_tracks(b, envelope):
+def underpass_corridor(ways, yard):
+    """Clearance corridor for underpasses crossing below the station rail yard."""
+    from railways import road_radius
+
+    crossings = json.loads((ROOT / "docs/railway-crossings.json").read_text())
+    search_zone = yard.buffer(30)
+    expected_ids = set()
+    for row in crossings:
+        if row.get("type") != "rail_over" or row.get("status") == "construction_unverified":
+            continue
+        lat, lon = row.get("lat"), row.get("lon")
+        if lat is None or lon is None:
+            continue
+        wx, wz = ll2xz(lat, lon)
+        if search_zone.covers(Point(wx - CENTER[0], wz - CENTER[1])):
+            expected_ids.add(row["road"])
+    if not expected_ids:
+        raise RuntimeError(
+            "guilin_station: no active rail_over crossings found near station yard in docs/railway-crossings.json"
+        )
+    missing = sorted(rid for rid in expected_ids if rid not in ways)
+    if missing:
+        raise RuntimeError(
+            f"guilin_station: underpass road way(s) missing from OSM snapshot: {missing}"
+        )
+    roads = []
+    for rid in sorted(expected_ids):
+        way = ways[rid]
+        zone = local(LineString(points(way))).buffer(
+            max(4.5, road_radius(way["tags"]) + 1.5), cap_style="flat"
+        )
+        if yard.intersects(zone):
+            roads.append(zone)
+    if not roads:
+        raise RuntimeError(
+            f"guilin_station: none of expected underpass road way(s) {sorted(expected_ids)} intersect station yard"
+        )
+    return union_all(roads)
+
+
+def underpass_abutments(b, underpass, platforms, track_envelope):
+    """Concrete retaining abutment walls sealing the rail/platform embankments along both sides of the underpass."""
+    if underpass is None or underpass.is_empty:
+        return
+    rail_y = (
+        LEVELS["hallFloor"]
+        + LEVELS["platformRise"]
+        - LEVELS["platformHeight"]
+        - b.surface.y
+    )
+    # Tuck the concrete abutments 0.05 m inside the OSM platform edge (which sits 0.13 m inside
+    # Platform 0's south-tile east wall at `width/2 + 0.08`, overlapped 0.22 m by its 0.35 m corner
+    # return pilaster) so zero white concrete face protrudes outside Platform 0's east wall.
+    inset_platforms = [p.buffer(-0.05) for p in platforms]
+    inset_platforms = [p for p in inset_platforms if not p.is_empty]
+    yard = union_all([*inset_platforms, track_envelope.buffer(6.5)])
+    # Between Platforms 0 & 3 (including Track 1), raise the thin front coping flush with the
+    # platform girder underside (rail_y - 0.01) so low underpass views cannot peek through to
+    # ballast/sleepers; across the open western tracks, keep it below the -0.22 m ballast top.
+    platform_zone = union_all([platforms[0], platforms[3]]).buffer(4.5)
+    for poly in get_parts(underpass):
+        if poly.geom_type != "Polygon" or poly.is_empty:
+            continue
+        center = poly.centroid
+        coords = list(poly.exterior.coords)
+        for (x0, z0), (x1, z1) in zip(coords, coords[1:]):
+            seg = LineString([(x0, z0), (x1, z1)])
+            if seg.length < 40:
+                continue
+            ux, uz = (x1 - x0) / seg.length, (z1 - z0) / seg.length
+            # Normal pointing INTO the underpass corridor (toward this polygon's centroid).
+            nx, nz = -uz, ux
+            mid_x, mid_z = (x0 + x1) / 2, (z0 + z1) / 2
+            if (center.x - mid_x) * nx + (center.y - mid_z) * nz < 0:
+                nx, nz = -nx, -nz
+            # Place front concrete face 0.30 m inside corridor (clear of sidewalks, covering platform curbs
+            # and clipped embankment ends) with 0.90 m solid bridge seat tucked beneath the -0.48 m ballast shoulder.
+            inward = 0.30
+            depth = 0.90
+            front_line = LineString([
+                (x0 + nx * inward, z0 + nz * inward),
+                (x1 + nx * inward, z1 + nz * inward),
+            ])
+            back_line = LineString([
+                (x0 + nx * (inward - depth), z0 + nz * (inward - depth)),
+                (x1 + nx * (inward - depth), z1 + nz * (inward - depth)),
+            ])
+            back_span = back_line.intersection(yard)
+            back_endpoints = [
+                pt for part in _iter_lines(back_span) for pt in (part.coords[0], part.coords[-1])
+            ]
+            for part in _iter_lines(front_line.intersection(yard)):
+                f_pts = list(part.segmentize(6).coords)
+                b_pts = [(x - nx * depth, z - nz * depth) for x, z in f_pts]
+                # Snap the back-edge end vertices onto the inset yard boundary so skewed platform corners
+                # never protrude past Platform 0's east wall along the back of the abutment.
+                if back_endpoints:
+                    for idx in (0, -1):
+                        bx0, bz0 = b_pts[idx]
+                        nearest = min(
+                            back_endpoints,
+                            key=lambda p: (p[0] - bx0) ** 2 + (p[1] - bz0) ** 2,
+                        )
+                        if math.hypot(nearest[0] - bx0, nearest[1] - bz0) < 2.0:
+                            b_pts[idx] = nearest
+                for i in range(len(f_pts) - 1):
+                    (ax, az), (bx, bz) = f_pts[i], f_pts[i + 1]
+                    (bax, baz), (bbx, bbz) = b_pts[i], b_pts[i + 1]
+                    ya = b.grade(ax, az) - 0.25
+                    yb = b.grade(bx, bz) - 0.25
+                    in_plat = platform_zone.intersects(LineString([(ax, az), (bx, bz)]))
+                    front_top = rail_y - (0.01 if in_plat else 0.23)
+                    # Horizontal bridge seat sits at rail_y - 0.52 (below -0.48 m ballast shoulders) so it never peeks through.
+                    seat_top = rail_y - 0.52
+                    cope = seat_top - 0.24
+                    # Main concrete abutment wall + upper coping band facing the underpass
+                    b.face([(ax, ya, az), (bx, yb, bz), (bx, cope, bz), (ax, cope, az)], (nx, 0, nz), "roof")
+                    b.face([(ax, cope, az), (bx, cope, bz), (bx, front_top, bz), (ax, front_top, az)], (nx, 0, nz), "frame")
+                    b.hit_quad([(ax, ya, az), (bx, yb, bz), (bx, front_top, bz), (ax, front_top, az)], (nx, 0, nz))
+                    # Solid bridge-seat top cap tucked below the ballast shoulders behind the front coping
+                    b.face([(ax, seat_top, az), (bx, seat_top, bz), (bbx, seat_top, bbz), (bax, seat_top, baz)], (0, 1, 0), "frame")
+                # Close the east/west wing ends of the abutment wall
+                for idx, end_dir in ((0, -1.0), (-1, 1.0)):
+                    ex, ez = f_pts[idx]
+                    bex, bez = b_pts[idx]
+                    ye = min(b.grade(ex, ez), b.grade(bex, bez)) - 0.25
+                    # Under Platform 0, bring the recessed wing face flush up to the platform girder underside
+                    # (rail_y - 0.01) so there is no half-height notch at seat_top; at the open west end stay at seat_top.
+                    wing_top = (
+                        rail_y - 0.01
+                        if platform_zone.intersects(Point(ex, ez))
+                        else rail_y - 0.52
+                    )
+                    b.face(
+                        [(ex, ye, ez), (bex, ye, bez), (bex, wing_top, bez), (ex, wing_top, ez)],
+                        (end_dir * ux, 0, end_dir * uz),
+                        "roof",
+                    )
+
+
+def block_tracks(b, envelope, underpass=None):
+    fence_top = LEVELS["hallFloor"] + LEVELS["platformRise"] + 2.2 - b.surface.y
+    rail_base = (
+        LEVELS["hallFloor"]
+        + LEVELS["platformRise"]
+        - LEVELS["platformHeight"]
+        - b.surface.y
+    )
+
+    def emit_line(line, lift_to_rail):
+        coordinates = list(line.segmentize(8).coords)
+        for (x, z), (xx, zz) in zip(coordinates, coordinates[1:]):
+            low, far = b.grade(x, z) - 0.08, b.grade(xx, zz) - 0.08
+            if lift_to_rail:
+                low, far = max(low, rail_base), max(far, rail_base)
+            b.hit_quad(
+                [
+                    (x, low, z),
+                    (xx, far, zz),
+                    (xx, max(far + 2.2, fence_top), zz),
+                    (x, max(low + 2.2, fence_top), z),
+                ],
+                (zz - z, 0, x - xx),
+            )
+
+    has_underpass = underpass is not None and not underpass.is_empty
     for polygon in get_parts(envelope):
         for ring in [polygon.exterior, *polygon.interiors]:
-            coordinates = list(ring.segmentize(8).coords)
-            for (x, z), (xx, zz) in zip(coordinates, coordinates[1:]):
-                low, far = b.grade(x, z) - 0.08, b.grade(xx, zz) - 0.08
-                fence_top = LEVELS["hallFloor"] + LEVELS["platformRise"] + 2.2 - b.surface.y
-                b.hit_quad(
-                    [
-                        (x, low, z),
-                        (xx, far, zz),
-                        (xx, max(far + 2.2, fence_top), zz),
-                        (x, max(low + 2.2, fence_top), z),
-                    ],
-                    (zz - z, 0, x - xx),
-                )
+            line = LineString(ring.coords)
+            if not has_underpass or not line.intersects(underpass):
+                emit_line(line, False)
+                continue
+            for part in _iter_lines(line.difference(underpass)):
+                emit_line(part, False)
+            for part in _iter_lines(line.intersection(underpass)):
+                emit_line(part, True)
 
 
 def station_geometry():
     if not (ROOT/'raw').exists():
         document=json.loads((ROOT/'pipeline/data/landmarks/guilin_station.json').read_bytes())
+        underpass = (
+            from_wkb(bytes.fromhex(document["underpass_clearance"]))
+            if "underpass_clearance" in document
+            else Polygon()
+        )
         return ([from_wkb(bytes.fromhex(value)) for value in document['platforms']],
-                *(from_wkb(bytes.fromhex(document[key])) for key in ('track_envelope','annex','bus_shelter')))
+                *(from_wkb(bytes.fromhex(document[key])) for key in ('track_envelope','annex','bus_shelter')),
+                underpass)
     ways = {e["id"]: e for e in load_osm() if e["type"] == "way"}
     platforms = [local(area(ways[i])) for i in range(376029417, 376029421)]
     track_envelope = track_limits(ways, platforms)
     annex = local(area(ways[1017598908]))
     bus_shelter = local(area(ways[1017598916]))
-    return platforms, track_envelope, annex, bus_shelter
+    underpass = underpass_corridor(ways, union_all([*platforms, track_envelope]))
+    return platforms, track_envelope, annex, bus_shelter, underpass
 
 
 def main(out):
     site = {k: local(v) for k, v in footprints().items()}
-    platforms, track_envelope, annex, bus_shelter = station_geometry()
+    platforms, track_envelope, annex, bus_shelter, underpass = station_geometry()
     image = Image.new("RGBA", (512, 512), "#ffffff")
     draw = ImageDraw.Draw(image)
     rects = {}
@@ -340,9 +705,10 @@ def main(out):
                     g = b.grade(x, z) - 0.035
                     b.cylinder_y(x, g, canopy - g, z, 0.14, "frame", sections=6)
         if b.collide:
-            block_tracks(b, track_envelope)
+            block_tracks(b, track_envelope, underpass)
         for poly in platforms:
-            platform(b, poly)
+            platform(b, poly, underpass)
+        underpass_abutments(b, underpass, platforms, track_envelope)
         platform_access(b, streets)
         crossing = site["crossing"]
         platform_y = LEVELS["hallFloor"] + LEVELS["platformRise"] - surface.y

@@ -1,5 +1,6 @@
 import {env} from '../look/time.ts'
 import {distanceToWater} from '../look/water.ts'
+import {isInsideQixingPark} from '../qixing/sites.ts'
 import {insideMinzuUnderpass, MINZU_SOFFIT_Y, isMinzuUnderpassTile} from '../minzu-underpass.ts'
 import {getLatestTraffic} from '../traffic/sim.ts'
 import {tunnelFloor, underpassFloor, type GroundCutout, type ShizijieUnderpass, type Tunnel} from '../tunnels.ts'
@@ -156,6 +157,11 @@ export function sampleTrafficMetrics(
   }
 }
 
+/** Public Seven Star Park grounds matching OSM `way/243874128` (excluding campus quiet zones & surrounding arterials). */
+export function inSevenStarPark(x: number, z: number): boolean {
+  return isInsideQixingPark(x, z)
+}
+
 export function sampleNatureProximity(opts: {
   x: number
   z: number
@@ -205,7 +211,8 @@ export function sampleNatureProximity(opts: {
     }
   }
   const treeScore = clamp01((treeCount - 2) / 14)
-  return clamp01(Math.max(peakScore, treeScore * 0.92) + Math.min(peakScore, treeScore) * 0.2)
+  const base = clamp01(Math.max(peakScore, treeScore * 0.92) + Math.min(peakScore, treeScore) * 0.2)
+  return inSevenStarPark(opts.x, opts.z) ? Math.max(base, 0.58) : base
 }
 
 /**
@@ -285,9 +292,14 @@ export function createWorldAmbientSampler(sources: AmbientWorldSources) {
         surfaceKinds: cachedSurfaceKinds,
       })
 
-      // Built street polygons or active nearby traffic/pedestrians indicate urban area.
+      // Built street polygons or active nearby traffic/pedestrians indicate urban area,
+      // except inside tranquil park promenades (e.g. Seven Star Park) with low road traffic.
       const onBuiltStreet = Boolean(cachedSurfaceKinds?.some(k => k === 0 || k === 1 || k === 5))
-      cachedUrban = onBuiltStreet || cachedPed > 0.08 || cachedTraffic > 0.08 ? 1 : Math.max(0.2, 1 - cachedNature * 0.8)
+      if (inSevenStarPark(pos.x, pos.z) && cachedTraffic < 0.25) {
+        cachedUrban = Math.min(0.35, Math.max(0.14, 0.22 + cachedTraffic * 0.6 + cachedPed * 0.15))
+      } else {
+        cachedUrban = onBuiltStreet || cachedPed > 0.08 || cachedTraffic > 0.08 ? 1 : Math.max(0.2, 1 - cachedNature * 0.8)
+      }
 
       cachedEnclosure = detectEnclosure({
         x: pos.x,

@@ -85,6 +85,7 @@ import {
   type ViolatorPulledOverEvent,
   type WhistleFlagHaltResult,
 } from './sim'
+import {simRandom} from '../sim/random'
 
 /**
  * Independent Jiefang Bridge duty traffic manager (`web/src/traffic/duty-traffic.ts`).
@@ -1263,7 +1264,7 @@ export function createDutyTraffic(opts: DutyTrafficOptions = {}): DutyTrafficHan
   const maxViolatorRatio = opts.maxViolatorRatio ?? JIEFANG_MAX_VIOLATOR_RATIO
   const maxConcurrentViolators = opts.maxConcurrentViolators ?? JIEFANG_MAX_CONCURRENT_VIOLATORS
   const violatorCooldownSec = opts.violatorCooldownSec ?? JIEFANG_VIOLATOR_RESPAWN_COOLDOWN_S
-  const random = opts.random ?? Math.random
+  const random = opts.random ?? simRandom.stream('missions')
   const hitListeners = new Set<PlayerHitCallback>()
   const hornListeners = new Set<PlayerHornCallback>()
   const pulledOverListeners = new Set<ViolatorPulledOverCallback>()

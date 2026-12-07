@@ -224,8 +224,10 @@ def _update_overview(world, manifest, terrain_updates, underlay_updates):
                         text = mpath.read_text()
                         old = f'"file":"{packed_meta["file"]}","bytes":{old_bytes}'
                         new = f'"file":"{packed_meta["file"]}","bytes":{new_bytes}'
-                        if text.count(old) == 1:
-                            mpath.write_text(text.replace(old, new))
+                        if text.count(old) != 1:
+                            raise ValueError(f'Cannot locate {packed_meta["file"]} in manifest.json')
+                        mpath.write_text(text.replace(old, new))
+                        packed_meta['bytes'] = new_bytes
     return heights_changed or underlay_changed
 
 
@@ -248,11 +250,11 @@ def grade_place(world, manifest, place, crs, base_params):
         cx, cz = chunk['x'], chunk['z']
         if not (world / chunk['file']).exists():
             continue
-        if cx < rx1 and cx + CHUNK > rx0 and cz < rz1 and cz + CHUNK > rz0:
+        if cx <= rx1 + GRID and cx + CHUNK >= rx0 - GRID and cz <= rz1 + GRID and cz + CHUNK >= rz0 - GRID:
             tile = _Tile(world, chunk)
             tiles[(cx, cz)] = tile
             building_tiles[(cx, cz)] = tile
-        elif cx < sx1 and cx + CHUNK > sx0 and cz < sz1 and cz + CHUNK > sz0:
+        elif cx <= sx1 and cx + CHUNK >= sx0 and cz <= sz1 and cz + CHUNK >= sz0:
             building_tiles[(cx, cz)] = _Tile(world, chunk)
 
     if not tiles:
@@ -294,7 +296,6 @@ def grade_place(world, manifest, place, crs, base_params):
     else:
         w = np.where(inside, 1.0, 0.0)
 
-    orig_m = base_dm.astype(np.float64) / 10.0
     goal_m = rc_grid - clearance
     floor_m = _fixed_rim_floor(base_dm, inside, dry)
     desired = np.minimum(goal_m, floor_m + w * np.maximum(0.0, goal_m - floor_m))
@@ -320,7 +321,9 @@ def grade_place(world, manifest, place, crs, base_params):
     # Quantize identically to road_grading.py: floor(target * 10 + 0.5 * (1 - w)).
     # Because `target_m` depends only on fixed exterior cells, `rc_grid`, `w`, and building bases,
     # `cand_dm` is invariant and `max(base_dm, cand_dm)` is strictly idempotent even in the feather band.
-    cand_dm = np.floor(target_m * 10.0 + 0.5 * (1.0 - w)).astype('<i2')
+    # Guard ~inside / NaN cells before casting to int16 to avoid invalid-cast RuntimeWarnings.
+    safe_target = np.where(inside, target_m, 0.0)
+    cand_dm = np.floor(safe_target * 10.0 + 0.5 * (1.0 - w)).astype('<i2')
     new_dm = np.where(inside, np.maximum(base_dm, cand_dm), base_dm)
     rise_dm = new_dm - base_dm
 
@@ -341,11 +344,11 @@ def grade_place(world, manifest, place, crs, base_params):
 
         before_base = tile.base_ground.copy()
         if tile.underlay is not None:
-            tile.underlay = np.maximum(tile.underlay, local_new)
+            tile.underlay = np.where(local_rise > 0, np.maximum(tile.underlay, local_new), tile.underlay)
             tile.raw[tile.underlay_at:tile.underlay_at + FIELD] = tile.underlay.tobytes()
-            tile.terrain = np.maximum(tile.terrain, tile.underlay)
+            tile.terrain = np.where(local_rise > 0, np.maximum(tile.terrain, tile.underlay), tile.terrain)
         else:
-            tile.terrain = np.maximum(tile.terrain, local_new)
+            tile.terrain = np.where(local_rise > 0, np.maximum(tile.terrain, local_new), tile.terrain)
         tile.raw[24:24 + FIELD] = tile.terrain.tobytes()
         after_base = tile.base_ground
 

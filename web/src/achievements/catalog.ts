@@ -253,10 +253,20 @@ export const EXPLORE_REGIONS: ExploreRegion[] = [
 ]
 
 // ── 地标（7 个在城内；阳朔/遇龙河/龙脊/猫儿山/灵渠待开放） ──
-export interface ExploreLandmark {id: string; name: string; x: number; z: number; r: number; night?: boolean; pending?: boolean}
+export interface ExploreLandmark {
+  id: string
+  name: string
+  x: number
+  z: number
+  r: number
+  /** Optional secondary trigger circles (e.g., separate park gate across a wide scenic complex). */
+  extraZones?: readonly {x: number; z: number; r: number}[]
+  night?: boolean
+  pending?: boolean
+}
 export const EXPLORE_LANDMARKS: ExploreLandmark[] = [
   {id: 'elephant', name: '象鼻山', x: -685, z: 1182, r: 90},
-  {id: 'qixing', name: '七星岩·花桥', x: 849, z: 608, r: 160},
+  {id: 'qixing', name: '七星公园·花桥', x: 635, z: 595, r: 365, extraZones: [{x: 155, z: 690, r: 105}]},
   {id: 'ludi', name: '芦笛岩', x: -3316, z: -3523, r: 160},
   {id: 'liangjiang', name: '两江四湖', x: -905, z: 520, r: 120, night: true},
   {id: 'jingwang', name: '靖江王府', x: -525, z: -595, r: 120},

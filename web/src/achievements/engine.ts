@@ -300,7 +300,9 @@ export function tick(info: TickInfo) {
     for (const lm of EXPLORE_LANDMARKS) {
       if (lm.pending || s.landmarks.includes(lm.id)) continue
       if (lm.night && !night) continue
-      if (Math.hypot(spot.x - lm.x, spot.z - lm.z) <= lm.r) s.landmarks.push(lm.id)
+      const inMain = Math.hypot(spot.x - lm.x, spot.z - lm.z) <= lm.r
+      const inExtra = lm.extraZones?.some(z => Math.hypot(spot.x - z.x, spot.z - z.z) <= z.r) ?? false
+      if (inMain || inExtra) s.landmarks.push(lm.id)
     }
   }
 
@@ -547,7 +549,7 @@ export function claimableCount(): number {
 /** verify-only：给测试造一笔真实余额（走 commerce，保证 money:change / 累计收入口径一致）。 */
 export function debugFund(amount: number) {
   return creditReward({source: 'achievement', refId: 'verify_fund', amount,
-    idempotencyKey: `verify_fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`})
+    idempotencyKey: `verify_fund:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`}) // rng:id
 }
 
 // ── 事件钩子（main.ts 启动时挂一次） ──
