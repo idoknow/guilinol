@@ -29,7 +29,6 @@ import {veil, type Veil} from '../ui/loading'
 import {mpEnabled} from '../ui/mp-pref'
 import {recoverFromChunkError} from '../ui/update-check'
 import {walkConfig} from '../walk/config'
-import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {vehicleModel} from '../walk/vehicle-model'
 import type {Manifest} from '../world'
 import type {BootLive, ShowToast, TitleTransition, Walker} from './live'
@@ -414,9 +413,5 @@ export function createTravel(ctx: {
       operation('switch', start)
     }
   }
-  window.addEventListener('keydown', event => {
-    if (isGlobalHotkeyBlocked(event.target)) return
-    if (event.code === 'KeyV' && !event.repeat) void toggle().then(ctx.showMode)
-  })
   return {loadWalker, walkTo, landSolo, takeFlight, toggle}
 }

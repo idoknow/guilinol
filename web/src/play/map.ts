@@ -10,7 +10,6 @@ import type {Atlas, Place} from '../map/atlas'
 import {spots, waterDocks, type Spot, type WaterDock} from './spots'
 import {mapLandmarks, LANDMARK_KIND_LABEL, type LandmarkKind, type MapLandmark} from './map-landmarks'
 import fishShores from '../fishing/shores.json'
-import {isGlobalHotkeyBlocked,isTextInputTarget} from '../walk/input-guard'
 import {builtBoundary,loadRegional,northwest as regionNW,southeast as regionSE} from '../map/regional'
 import {loadBuildingMarks,type BuildingMarks} from '../map/building-marks'
 import {ll2xz} from '../../../lib/projection'
@@ -886,12 +885,6 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   addEventListener('keydown',e=>{
     if(e.code==='Escape'&&!sheet.hidden){close();return}
     if(e.key==='/'&&!sheet.hidden&&document.activeElement!==input){e.preventDefault(); input.focus(); return}
-    if(e.code==='KeyM'&&!e.repeat){
-      // 在搜索框里打字（米粉、庙…）或输入法组字时，m 是字母不是快捷键。
-      if(!sheet.hidden){if(!e.isComposing&&!isTextInputTarget(e.target)) close();return}
-      // 不拦默认行为的话，打开后搜索框拿到焦点，这一下的「m」会打进去
-      if(!isGlobalHotkeyBlocked(e.target)){e.preventDefault(); open()}
-    }
   })
 
   addEventListener('glol:mp-locate',event=>{
