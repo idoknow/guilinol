@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import test from 'node:test'
 import {
   SEATED_RIDES, SEAT_BUTT_M, SEAT_EYE_M, SEAT_HIP_Y, SEAT_LOOK_DEAD, SEAT_MID_KY, SEAT_SAME_M,
-  SEAT_FLOOR_M, SEAT_STAND_EYE_M, WALK_RIDES, nearAny, readRiderSeat, riderSeats, seatWalkU, seatedMatrix, seatedMidMatrix, seatedStage,
+  SEAT_FLOOR_M, SEAT_STAND_EYE_M, TOUR_RIDES, WALK_RIDES, nearAny, readRiderSeat, riderSeats, seatWalkU, seatedMatrix, seatedMidMatrix, seatedStage,
   CREW_M, CREW_ON_M, nearAdmit, pickCrew,
 } from './seated.ts'
 import { registerSceneRiders, sceneLook, takeSceneRiders } from './seats.ts'
@@ -211,18 +211,24 @@ test('全园不再画积木乘客：lands / kits / rides 源码里没有 rider()
   assert.ok(sig && !/rider|head/.test(sig[1]), 'harnessSeat 不再带乘客参数')
 })
 
-test('坐姿项目表：逐个核过的座位项目在表里；共用走位状态 / 整趟步行的项目不在表里（照 V1 隐去）', () => {
+test('坐姿项目表：逐个核过的座位项目在表里；V2-RIDEPAX 步行游览进表；共用状态的项目不在表里', () => {
   // west.journey：V2-A 线起座位回调 NPC 分支只给活座位、不碰发车计时，进表
   for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl', 'west.journey']) assert.ok(SEATED_RIDES.has(id), id)
-  for (const id of ['dream.castle', 'west.castle', 'mantuoluo.fuman', 'mantuoluo.yuelao', 'dream.water', 'pacific.bungee', 'europe.venice']) assert.ok(!SEATED_RIDES.has(id), id)
+  for (const id of ['dream.castle', 'dream.water', 'mantuoluo.fuman']) assert.ok(SEATED_RIDES.has(id) && WALK_RIDES.has(id) && TOUR_RIDES.has(id), id)
+  assert.ok(SEATED_RIDES.has('west.castle') && TOUR_RIDES.has('west.castle') && !WALK_RIDES.has('west.castle'))
+  // 月老阁：补画后验收帧无同行入镜，统筹拍板先不放出
+  const HIDDEN = ['pacific.bungee', 'europe.venice', 'mantuoluo.yuelao']
+  for (const id of HIDDEN) assert.ok(!SEATED_RIDES.has(id) && !WALK_RIDES.has(id) && !TOUR_RIDES.has(id), id)
   // 步行项目画走姿：熊猫登廊
   assert.ok(SEATED_RIDES.has('europe.panda') && WALK_RIDES.has('europe.panda'))
   for (const id of WALK_RIDES) assert.ok(SEATED_RIDES.has(id), id)
+  for (const id of TOUR_RIDES) assert.ok(SEATED_RIDES.has(id), id)
+  assert.ok(!TOUR_RIDES.has('europe.panda'))
   // 默认表：没给 allow 时走 SEATED_RIDES
   const fn = (t, eye) => (eye.set(1, 2, 3), true)
-  const r = riderSeats(new Map(), new Map([['dream.castle', fn], ['pirate.ship', fn]]))
+  const r = riderSeats(new Map(), new Map([['europe.venice', fn], ['pirate.ship', fn]]))
   const ctx = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'sit' }
-  assert.equal(r('dream.castle', 0, v3(), v3(), ctx), false)
+  assert.equal(r('europe.venice', 0, v3(), v3(), ctx), false)
   assert.equal(r('pirate.ship', 0, v3(), v3(), ctx), true)
 })
 

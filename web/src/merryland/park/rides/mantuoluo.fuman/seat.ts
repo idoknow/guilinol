@@ -49,31 +49,38 @@ for (let i = 1; i < path.length; i++) {
   ends.push(ends[i - 1] + Math.hypot(b[0] - a[0], (b[1] - a[1]) * height, b[2] - a[2]))
 }
 const length = ends[ends.length - 1]
-function sample(distance: number) {
+const hallC = Math.cos(HALL_YAW), hallS = Math.sin(HALL_YAW)
+/** 走线取点写进 out（同 localToWorld 公式；V2-RIDEPAX：NPC 每帧多读几次，零分配）。 */
+function sample(distance: number, out: { x: number; y: number; z: number }) {
   let i = 1
   while (i < ends.length - 1 && ends[i] < distance) i++
   const a = path[i - 1], b = path[i]
   const u = Math.max(0, Math.min(1, (distance - ends[i - 1]) / (ends[i] - ends[i - 1])))
-  const localZ = a[2] + (b[2] - a[2]) * u
-  const p = localToWorld(site.x, site.z, HALL_YAW, a[0] + (b[0] - a[0]) * u, localZ)
-  return { ...p, y: floor + (a[1] + (b[1] - a[1]) * u) * height + 1.6 }
+  const lx = a[0] + (b[0] - a[0]) * u
+  const lz = a[2] + (b[2] - a[2]) * u
+  out.x = site.x + lx * hallC + lz * hallS
+  out.z = site.z - lx * hallS + lz * hallC
+  out.y = floor + (a[1] + (b[1] - a[1]) * u) * height + 1.6
+  return out
 }
+const at = { x: 0, y: 0, z: 0 }
+const aheadAt = { x: 0, y: 0, z: 0 }
 
 export const tourSeat: SeatFn = (_t, out, fwd, ctx) => {
   const slot = Math.max(0, Math.min(CAPACITY - 1, ctx?.slot ?? 0))
   const u = ctx?.stage === 'landed' ? 1 : Math.min(1, (ctx?.rideT ?? 0) / duration)
   const train = (CAPACITY - 1) * spacing
   const distance = train - slot * spacing + u * (length - train)
-  const p = sample(distance)
+  const p = sample(distance, at)
   // 视线看前方 LOOK_AHEAD 处的走线点（V2-CAMFIX）：折返排到头前就转向下一排 / 梯口，不再贴着端墙 0.6 m 看满屏墙。
-  const ahead = sample(distance + LOOK_AHEAD)
+  const ahead = sample(distance + LOOK_AHEAD, aheadAt)
   out.set(p.x, p.y, p.z)
   // 平座横行的一段转头朝湖，其余按前视点方向平滑。
   const view = Math.max(0, Math.min(1, (distance - ends[viewStart]) / 0.9, (ends[viewStart + 1] - distance) / 0.9))
   // 走线末端前视点收拢到脚下：退回身后半步的弦方向
   let ax = ahead.x - p.x, az = ahead.z - p.z
   if (Math.hypot(ax, az) < 0.3) {
-    const behind = sample(distance - 0.65)
+    const behind = sample(distance - 0.65, aheadAt)
     ax = p.x - behind.x
     az = p.z - behind.z
   }

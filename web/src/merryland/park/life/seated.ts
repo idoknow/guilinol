@@ -51,9 +51,11 @@ export const SEAT_STAND_EYE_M = 1.6
 
 /**
  * 画真人乘客的项目（逐个核过座位回调）。west.journey 起（V2-A 线）座位回调 NPC 分支只给活座位、不碰共用走位 / 发车计时，进表；上下座走位由 npcWalk 画。
- * 不在表里的照 V1 隐去：dream.castle / west.castle / mantuoluo.fuman / mantuoluo.yuelao / dream.water（整趟步行）、
- * pacific.bungee（倒挂跳客另由场景乘客画，NPC 再画会叠人）、europe.venice（座位按调用间断判开始、全模块共用一份时钟，只能给玩家用）。
+ * 不在表里的照 V1 隐去：pacific.bungee（倒挂跳客另由场景乘客画，NPC 再画会叠人）、
+ * europe.venice（座位按调用间断判开始、全模块共用一份时钟，只能给玩家用；商店不走排队流程、没有同班 NPC）。
+ * mantuoluo.yuelao：V2-RIDEPAX 补画后验收帧里没有同行入镜，统筹拍板先不放出，留在表外。
  * europe.panda 登廊是步行：按 ctx.rideT / slot 各走各的，进 WALK_RIDES 画走姿。
+ * V2-RIDEPAX 起整趟步行的游览项目进表（见 TOUR_RIDES）：座位回调是 (rideT, slot) 的纯函数，NPC 读座不碰任何共用状态。
  */
 export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'pirate.ship', 'pirate.storm',
@@ -64,10 +66,26 @@ export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'europe.kart',
   'mantuoluo.cruise',
   'europe.panda',
+  // V2-RIDEPAX（按优先级逐项进表）
+  'dream.castle', 'dream.water', 'mantuoluo.fuman', 'west.castle',
 ])
 
 /** 乘坐全程是步行的项目：座位回调给站姿眼位（脚底 + SEAT_STAND_EYE_M），默认画走姿带步态。 */
-export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda'])
+export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.castle', 'dream.water', 'mantuoluo.fuman'])
+
+/**
+ * V2-RIDEPAX 步行游览项目：座位回调是 (rideT, slot) 的纯函数（多读几次不改任何状态），NPC 读座后按 tourFacing 改朝向 / 身姿：
+ * 座位回调的 fwd 是第一视角视线（看殿内金身 / 回望庭院 / 看台上），身体不能跟着它横着走；走位时朝前进方向画走姿，原地候走画站姿不踏步。
+ * 熊猫不进表：它的回调按 slot 记放行相位（admissions），多读一次 rideT + Δ 会重置。
+ * 梦幻水世界滑槽里坐着滑（回调对 NPC 写 'sit'），坐姿段不改朝向。
+ * 西部魔术城堡坐在椅子上看演出（回调写 pose：走进 / 走出 'walk'、入座 'sit'），坐姿段不改朝向。
+ */
+export const TOUR_RIDES: ReadonlySet<string> = new Set(['dream.castle', 'dream.water', 'mantuoluo.fuman', 'west.castle'])
+
+/** tourFacing：前进方向采样步长（秒）/ 低于这个速度算原地站（m/s）/ 原地站时朝多久后的去向（秒）。 */
+export const TOUR_FACE_DT = 0.25
+export const TOUR_MOVE_MPS = 0.25
+export const TOUR_AHEAD_S = 3
 
 /** 画在座位上的乘坐阶段：V2-A 起上下座过渡也画（seating 走进座位、ride / landed 坐着、unseating 走回站台），不再隐去。 */
 export const seatedStage = (stage: string | null | undefined): boolean => stage === 'seating' || stage === 'ride' || stage === 'landed' || stage === 'unseating'
@@ -113,8 +131,55 @@ export function riderSeats(cfgSeats: ReadonlyMap<string, SeatFn | undefined>, se
     const fn = cfgSeats.get(id) ?? seats?.get(id)
     if (!fn) return false
     fwd.set(0, 0, 0)
-    return fn(t, eye, fwd, ctx)
+    return TOUR_RIDES.has(id) ? tourFacing(fn, t, eye, fwd, ctx) : fn(t, eye, fwd, ctx)
   }
+}
+
+/** tourFacing 暂存（首次调用按 eye / fwd 克隆，之后每帧零分配）。 */
+let tourA: THREE.Vector3 | null = null
+let tourF: THREE.Vector3 | null = null
+const tourCtx: { stage: SeatCtx['stage']; rideT: number; slot: number; npc: boolean; pose: NonNullable<SeatPose['pose']> } = { stage: 'ride', rideT: 0, slot: 0, npc: true, pose: 'walk' }
+
+/**
+ * V2-RIDEPAX 步行游览 NPC 读座（TOUR_RIDES）：先照常读座位；NPC 且非坐姿时再读 rideT + TOUR_FACE_DT 的位置定前进方向——
+ * 走得动（≥ TOUR_MOVE_MPS）身体朝前进方向、画走姿；原地（候走 / 走到头 / 停稳）画站姿，朝 TOUR_AHEAD_S 后的去向（没有去向就取视线的水平分量）。
+ * 只改 fwd 与 ctx.pose，不改眼位；回调是纯函数，多读两次不改任何状态。
+ */
+export function tourFacing(fn: SeatFn, t: number, eye: THREE.Vector3, fwd: THREE.Vector3, ctx: SeatCtx & SeatPose): boolean {
+  if (!fn(t, eye, fwd, ctx)) return false
+  if (!ctx.npc || (ctx.pose ?? 'sit') === 'sit') return true
+  tourA ??= eye.clone()
+  tourF ??= fwd.clone()
+  tourCtx.stage = ctx.stage
+  tourCtx.slot = ctx.slot
+  tourCtx.npc = true
+  tourCtx.pose = ctx.pose ?? 'walk'
+  tourCtx.rideT = ctx.rideT + TOUR_FACE_DT
+  let dx = 0
+  let dz = 0
+  if (ctx.stage === 'ride' && fn(t + TOUR_FACE_DT, tourA, tourF, tourCtx)) {
+    dx = tourA.x - eye.x
+    dz = tourA.z - eye.z
+  }
+  const step = TOUR_MOVE_MPS * TOUR_FACE_DT
+  if (dx * dx + dz * dz > step * step) {
+    fwd.set(dx, 0, dz)
+    ctx.pose = 'walk'
+    return true
+  }
+  ctx.pose = 'stand'
+  dx = 0
+  dz = 0
+  tourCtx.stage = 'ride'
+  tourCtx.pose = 'walk'
+  tourCtx.rideT = ctx.rideT + TOUR_AHEAD_S
+  if (ctx.stage !== 'landed' && fn(t + TOUR_AHEAD_S, tourA, tourF, tourCtx)) {
+    dx = tourA.x - eye.x
+    dz = tourA.z - eye.z
+  }
+  if (dx * dx + dz * dz > 0.01) fwd.set(dx, 0, dz)
+  else fwd.set(fwd.x, 0, fwd.z)
+  return true
 }
 
 /** 渲染端复用的读座 ctx（npc 恒 true；pose 由座位回调回写）。 */
@@ -153,7 +218,7 @@ export function npcSeatOf(
   npcCtx.npc = true
   npcCtx.pose = WALK_RIDES.has(id) ? 'walk' : 'sit'
   fwd.set(0, 0, 0)
-  if (!fn(t, eye, fwd, npcCtx)) return false
+  if (!(TOUR_RIDES.has(id) ? tourFacing(fn, t, eye, fwd, npcCtx) : fn(t, eye, fwd, npcCtx))) return false
   if (!(Number.isFinite(eye.x) && Number.isFinite(eye.y) && Number.isFinite(eye.z))) return false
   const standing = npcCtx.pose !== 'sit'
   const h = eye.y - (standing ? SEAT_STAND_EYE_M : SEAT_FLOOR_M) - ground(eye.x, eye.z)
@@ -253,7 +318,24 @@ export function readRiderSeat(info: FlowSeatInfo | null, resolve: RiderSeatFn | 
       }
     }
   }
-  if (ctx.pose !== 'sit' || !ground || info.x === undefined || info.z === undefined) return true
+  if (!ground || info.x === undefined || info.z === undefined) return true
+  if (ctx.pose !== 'sit') {
+    // V2-RIDEPAX 步行游览：上下座过渡画在 sim 流程位置（sim 的 NPC 从上客点直线走到座位起点 / 从终点走向出口，与玩家过渡同一条直线），
+    // 不直接画在座位上（座位起点离上客点几米到十几米，会一帧跳过去）；熊猫上下座点 = 闸口，画法不变
+    if (!TOUR_RIDES.has(info.id) || (info.stage !== 'seating' && info.stage !== 'unseating')) return true
+    const px = info.x
+    const pz = info.z
+    const dx = eye.x - px
+    const dz = eye.z - pz
+    const away = dx * dx + dz * dz > 1e-4
+    eye.set(px, ground(px, pz) + (info.h ?? 0) + SEAT_STAND_EYE_M, pz)
+    if (away) {
+      const s = info.stage === 'seating' ? 1 : -1
+      fwd.set(dx * s, 0, dz * s)
+    }
+    ctx.pose = away ? 'walk' : 'stand'
+    return true
+  }
   const px = info.x
   const pz = info.z
   const dx = eye.x - px
