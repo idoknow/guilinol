@@ -19,7 +19,7 @@ npm run audit:connectivity -- <world 目录> --box -25564,6710,-25244,7800
 npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --out audit-new
 ```
 
-其他参数：`--jobs N`（默认 CPU 数 − 2，最多 8）、`--build <40 位 SHA>`（视角链接里的 build，默认当前 HEAD）、`--landmarks <目录>`。正式包用 `gh release download world-<sha12> -R idoknow/guilinol-ops -p world.tar.gz` 下载后解开。
+其他参数：`--jobs N`（默认 CPU 数 − 2，最多 8）、`--build <40 位 SHA>`（视角链接里的 build，要填线上版本 `https://glol.rcpd.cc/version.json` 的 `sha` 链接才生效；不填用当前 HEAD，所以比较两次结果时要传同一个值）、`--landmarks <目录>`、`--probe x,z`（打印该点所有画出来的表面、四种碰撞体、`supportAt` 结果和 worker 路面数组覆盖，人工核对单条用，配合 `--tiles` 只跑所在块）。正式包用 `gh release download world-<sha12> -R idoknow/guilinol-ops -p world.tar.gz` 下载后解开。
 
 输出：
 
@@ -49,11 +49,11 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 | C 小路悬空 | 非 roadbed 的车行道/非机动车道/步行道边缘下方空隙（无 skirt）；1 m 网格上地形高出路面 | 0.15 m；地形穿出 0.1 m |
 | D 水岸 | 岸线向陆 12 m 内最近路面比水面高；向陆 8 m 内可见表面 0.5 m 内突升（竖墙），已登记堤岸（街道 section 2）除外 | 3 m；竖墙 1 m |
 | E 桥头 | 桥面连通块按主轴找两端，端头外 0.3 m 的路面/桥面/地面与桥面高差、到下一处同高表面的平面缝、端头下方悬空；水上的端头不算 | 0.1 m / 0.2 m / 0.3 m |
-| F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）调用 `supportAt(x, z, 路面高)`，比较返回高度 | ±0.25 m |
+| F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）：先看行走胶囊站的面——从路面上方 0.35 m 往下第一个可走碰撞体（`walk-sinks` / `walk-floats` / `walk-no-collider`）；对得上再看落点探针 `supportAt(x, z, 路面高)`（`support-below/above`，只影响起身、对齐、撞后偏移、商店站位这类落点） | ±0.25 m |
 
 不计入的区域：隧道口（portal 两侧引道和 6 m 洞内，`tunnels.ts` 会替换这里的地面和路面）、地标覆盖处（地标有自己的 `audit:landmarks`）。报告头部写了两者跳过的采样点数。
 
-归因（`cause`）：`roadctrl-over-terrain`（路面样条高于地形，street-worker `baseLevel = max(roadCtrl, ground)`）、`terrain-step`、`tile-seam*`、`street-below-terrain`、`water-level-vs-street`、`registered-embankment`、`street-edge-wall-at-water`、`deck-vs-approach-grading`、`deck-not-refit-frozen`、`<碰撞种类>-collider-below/above-drawn`、`street-without-collider`、`street-worker-throws`、`tile-not-in-pack`。`frozen` 按 `pipeline/legacy_core.py`（块中心在 EXTENT 内 ≥ 1.5 块）判定：冻结块只能用 `pipeline/fixes/` 修。
+归因（`cause`）：`elevated-road-without-structure`（B/C 落差 ≥ 3 m：立交/高架道路画成悬空的平路面，没有桥面和桥墩）、`roadctrl-over-terrain`（路面样条高于地形，street-worker `baseLevel = max(roadCtrl, ground)`）、`terrain-step`、`tile-seam*`、`street-below-terrain`、`water-level-vs-street`、`registered-embankment`、`street-edge-wall-at-water`、`deck-vs-approach-grading`、`deck-not-refit-frozen`、`<碰撞种类>-collider-below/above-drawn`、`street-without-collider`、`filterBridgeOverRoad-drops-road-above-deck`（桥面在路面下方 2.5 m 内时 `walk/collider-geometry.ts` 把路面碰撞删掉）、`supportAt-takes-sidewalk-apron-under-road`（落点探针取到路面下方人行道碰撞的斜裙）、`ground-heightfield-above-street`（`fineField` 取 max(可见地面, terrain) 后高出路面）、`street-worker-throws`、`tile-not-in-pack`。`frozen` 按 `pipeline/legacy_core.py`（块中心在 EXTENT 内 ≥ 1.5 块）判定：冻结块只能用 `pipeline/fixes/` 修。
 
 ## 约束
 

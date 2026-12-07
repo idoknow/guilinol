@@ -13,6 +13,10 @@ const ROUTE = {
     'pipeline：地形贴到 roadCtrl（路肩/护坡），小路加 skirt',
     'fixes：block-lifts 式抬地面 / 加护坡',
   ],
+  'elevated-road-without-structure': [
+    'pipeline：桥/高架道路改出桥面（deck）+ 桥墩，或按 OSM layer/bridge 降到地面',
+    'fixes：同左（冻结区逐条）',
+  ],
   'terrain-step': ['pipeline：路面外侧地形平滑过渡（护坡）', 'fixes：ground-shoulders 式路肩'],
   'tile-seam': ['pipeline：边界两侧同一套高程', 'fixes：边界拼缝步骤'],
   'tile-seam-wet-edge-no-lerp': ['客户端/管线：湿边也做边界插值或两侧同步', '同左（与冻结无关，属运行时网格）'],

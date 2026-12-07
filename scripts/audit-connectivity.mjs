@@ -33,6 +33,7 @@ if (!build)
 export const THRESHOLDS = {
   edgeStep: 0.5, // m between edge samples (B, C)
   edgeCover: 0.45, // a street surface this far below the edge still counts as the continuation
+  elevated: 3, // B/C: a drop this tall is an elevated way drawn as a street ribbon
   bDrop: 0.4, // B: street top above the terrain 0.5–1 m outside
   cGap: 0.15, // C: open gap under an unskirted minor path edge
   reverse: 0.1, // C: terrain above the drawn street

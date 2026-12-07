@@ -693,7 +693,9 @@ export function analyzeTile(tile, buffer, ctx) {
     })
   const excluded = {tunnel: 0, landmark: 0}
   const near = (x, z, m) => x < m || z < m || x > 256 - m || z > 256 - m
-  const attributeLift = (x, z, surfaceY) => {
+  const attributeLift = (x, z, surfaceY, drop = 0) => {
+    // a street several metres up with nothing under it is a grade-separated way drawn as a flat ribbon (no deck, piers)
+    if (drop >= T.elevated) return 'elevated-road-without-structure'
     const rc = evalRoadCtrl(ctrl, x, z),
       gr = ground(x, z)
     if (rc !== null && rc > gr + 0.1 && surfaceY > gr + 0.1) return 'roadctrl-over-terrain'
@@ -836,9 +838,13 @@ export function analyzeTile(tile, buffer, ctx) {
     sub: w.skirt ? 'cliff-skirt' : 'cliff-open',
     kind: w.kind,
     roadbed: w.roadbed,
-    cause: attributeLift(w.x, w.z, w.y),
+    cause: attributeLift(w.x, w.z, w.y, w.drop),
   }))
-  pushRuns('C', edgeSamples.C, 1.6, 'drop', w => ({sub: 'edge-gap', kind: w.kind, cause: attributeLift(w.x, w.z, w.y)}))
+  pushRuns('C', edgeSamples.C, 1.6, 'drop', w => ({
+    sub: 'edge-gap',
+    kind: w.kind,
+    cause: attributeLift(w.x, w.z, w.y, w.drop),
+  }))
   for (const run of cluster(reverse, 1.5)) {
     const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
     if (run.length < T.reverseMinCells) continue
