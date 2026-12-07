@@ -33,7 +33,8 @@ const screenMaterials:Partial<Record<'clear'|'tinted',T.MeshStandardMaterial>>={
 /** Shared translucent windscreen material for parked bikes (clear 0.36 / tinted 0.62 opacity, both faces modelled). */
 function windscreenMaterial(clear:boolean){
   const kind=clear?'clear':'tinted'
-  return screenMaterials[kind]??=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:clear?.36:.62,depthWrite:false,roughness:.06,metalness:.15})
+  if(!screenMaterials[kind])screenMaterials[kind]=new T.MeshStandardMaterial({vertexColors:true,transparent:true,opacity:clear?.36:.62,depthWrite:false,roughness:.06,metalness:.15})
+  return screenMaterials[kind]
 }
 const upAxis=new T.Vector3(0,1,0),dirVec=new T.Vector3(),qTmp=new T.Quaternion()
 let crankGeom:T.BufferGeometry|null=null

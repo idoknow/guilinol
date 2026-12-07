@@ -22,24 +22,25 @@ export const VEHICLE_MAT = {
   /** Non-vehicle stand-ins sharing the traffic batch (riders, pedestrians): plain matte, no coat. */
   PLAIN: 6,
 } as const
-export type VehicleMatClass = typeof VEHICLE_MAT[keyof typeof VEHICLE_MAT]
+export type VehicleMatClass = (typeof VEHICLE_MAT)[keyof typeof VEHICLE_MAT]
 
 /** [roughness, metalness] per class, index = VEHICLE_MAT value. */
 export const VEHICLE_MAT_PBR: readonly (readonly [number, number])[] = [
-  [.3, .1], // PAINT: base coat; the gloss comes from the analytic clear coat lobe on top
-  [.04, 0], // GLASS
-  [.18, .92], // METAL: alloy wheels, chrome, brake discs, silver fork
-  [.88, 0], // RUBBER: carbon-black tyres, no coat
-  [.72, 0], // TRIM: matte black plastic, seat leather, arch liners
-  [.12, 0], // LAMP
-  [.66, .04], // PLAIN
+  [0.3, 0.1], // PAINT: base coat; the gloss comes from the analytic clear coat lobe on top
+  [0.04, 0], // GLASS
+  [0.18, 0.92], // METAL: alloy wheels, chrome, brake discs, silver fork
+  [0.88, 0], // RUBBER: carbon-black tyres, no coat
+  [0.72, 0], // TRIM: matte black plastic, seat leather, arch liners
+  [0.12, 0], // LAMP
+  [0.66, 0.04], // PLAIN
 ]
 
 const f = (v: number) => v.toFixed(3)
-const pick = (index: 0 | 1) => VEHICLE_MAT_PBR.map((pbr, cls) => `vehMat < ${cls}.5 ? ${f(pbr[index])} :`).join(' ') + ' 0.6'
+const pick = (index: 0 | 1) =>
+  `${VEHICLE_MAT_PBR.map((pbr, cls) => `vehMat < ${cls}.5 ? ${f(pbr[index])} :`).join(' ')} 0.6`
 
 /** GLSL shared by every vehicle material: analytic sky / ground / sun environment in linear space. */
-export const VEHICLE_ENV_GLSL = /* glsl */`
+export const VEHICLE_ENV_GLSL = /* glsl */ `
 #ifndef USE_FOG
 uniform vec3 uHorizon;
 #endif
@@ -108,7 +109,7 @@ vec3 vehGlassEnv(vec3 r) {
  * (ruby tails, amber, taxi-sign green / red) are capped near 1, so the tone mapper's highlight desaturation
  * never pushes a red tail lamp into fluorescent orange-pink.
  */
-export const VEHICLE_LAMP_GLSL = /* glsl */`
+export const VEHICLE_LAMP_GLSL = /* glsl */ `
 vec3 vehSoftKnee(vec3 c) {
   float m = max(max(c.r, c.g), c.b);
   if (m <= 1e-4) return c;
@@ -132,21 +133,24 @@ export interface VehicleMaterialOptions {
 /** Shared material for all vehicle meshes. Smooth shading; hard edges come from per-part normals. */
 export function createVehicleMaterial(options: VehicleMaterialOptions = {}): T.MeshStandardMaterial {
   const batched = !!options.batched
-  const material = new T.MeshStandardMaterial({vertexColors: true, flatShading: false, roughness: .6, metalness: 0})
+  const material = new T.MeshStandardMaterial({vertexColors: true, flatShading: false, roughness: 0.6, metalness: 0})
   const lampNight = {value: options.lampNight ?? 0}
   material.userData.lampNight = lampNight
   material.onBeforeCompile = shader => {
     shareAtmosphere(shader)
     shader.uniforms.uVehLampNight = lampNight
-    const attr = batched
-      ? 'attribute vec4 aMask; varying vec3 vVehMask;'
-      : 'attribute float aMat;'
+    const attr = batched ? 'attribute vec4 aMask; varying vec3 vVehMask;' : 'attribute float aMat;'
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>
+      .replace(
+        '#include <common>',
+        `#include <common>
 ${attr}
-varying float vVehMat;`)
-      .replace('#include <color_vertex>', batched
-        ? `vColor = vec3(1.0);
+varying float vVehMat;`,
+      )
+      .replace(
+        '#include <color_vertex>',
+        batched
+          ? `vColor = vec3(1.0);
 #ifdef USE_COLOR
 vColor *= color;
 #endif
@@ -155,33 +159,50 @@ vColor = mix(vColor, vColor * getBatchingColor( getIndirectIndex( gl_DrawID ) ).
 #endif
 vVehMask = aMask.xyz;
 vVehMat = aMask.w;`
-        : `#include <color_vertex>
-vVehMat = aMat;`)
+          : `#include <color_vertex>
+vVehMat = aMat;`,
+      )
     // After fog_pars_fragment (see header): with fog on, uHorizon is already declared there.
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>
+      .replace(
+        '#include <fog_pars_fragment>',
+        `#include <fog_pars_fragment>
 uniform float uNight; uniform float uTime; uniform float uVehLampNight;
 varying float vVehMat;
 ${batched ? 'varying vec3 vVehMask;' : ''}
 ${VEHICLE_ENV_GLSL}
-${VEHICLE_LAMP_GLSL}`)
-      .replace('#include <roughnessmap_fragment>', `float vehMat = floor(vVehMat + .5);
+${VEHICLE_LAMP_GLSL}`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float vehMat = floor(vVehMat + .5);
 float roughnessFactor = ${pick(0)};
 float vehRain = uRain * (vehMat < 2.5 ? 1. : .55);
-roughnessFactor = mix(roughnessFactor, roughnessFactor * .55, vehRain);`)
-      .replace('#include <metalnessmap_fragment>', `float metalnessFactor = ${pick(1)};
+roughnessFactor = mix(roughnessFactor, roughnessFactor * .55, vehRain);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = ${pick(1)};
 // Glass: deep charcoal ink-blue body (no milky haze); the look comes from the Fresnel mirror below.
-if (vehMat > .5 && vehMat < 1.5) diffuseColor.rgb = diffuseColor.rgb * .14 + vec3(.001, .002, .005);`)
-      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+if (vehMat > .5 && vehMat < 1.5) diffuseColor.rgb = diffuseColor.rgb * .14 + vec3(.001, .002, .005);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
 if (vehMat > 4.5 && vehMat < 5.5) {
-  ${batched
-    ? 'float vehGlow = vVehMask.y * (.32 + uNight * 1.7);'
-    : 'float vehGlow = .16 + uNight * uVehLampNight;'}
+  ${batched ? 'float vehGlow = vVehMask.y * (.32 + uNight * 1.7);' : 'float vehGlow = .16 + uNight * uVehLampNight;'}
   totalEmissiveRadiance += vehSoftKnee(diffuseColor.rgb * vehGlow);
 }
-${batched ? `{ float beat = sin(uTime * 13.);
-  totalEmissiveRadiance += vehSoftKnee(vColor * max(0., vVehMask.z * beat) * 2.4) * 1.3; }` : ''}`)
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+${
+  batched
+    ? `{ float beat = sin(uTime * 13.);
+  totalEmissiveRadiance += vehSoftKnee(vColor * max(0., vVehMask.z * beat) * 2.4) * 1.3; }`
+    : ''
+}`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
 if (vehMat < 5.5) {
   vec3 vehN = normalize(normal);
   vec3 vehV = normalize(vViewPosition);
@@ -216,14 +237,17 @@ if (vehMat < 5.5) {
     reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(.1, .12, .15) * (.35 + vehNight * (.65 + tyre * .45));
     reflectedLight.indirectSpecular += vehEnv(vehR, .6) * rim * vehOcc;
   }
-}`)
+}`,
+      )
   }
-  material.customProgramCacheKey = () => `guilinol-vehicle-r3-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
+  material.customProgramCacheKey = () =>
+    `guilinol-vehicle-r3-${batched ? 'batched' : options.instanced ? 'instanced' : 'mesh'}`
   return material
 }
 
 let sharedWalkMaterial: T.MeshStandardMaterial | undefined
 /** One shared walk-world vehicle material (static cars, parked bikes, rider rigs' unpainted parts). */
 export function vehicleMaterial(): T.MeshStandardMaterial {
-  return sharedWalkMaterial ??= createVehicleMaterial()
+  if (!sharedWalkMaterial) sharedWalkMaterial = createVehicleMaterial()
+  return sharedWalkMaterial
 }

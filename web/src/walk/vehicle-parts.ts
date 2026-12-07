@@ -6,7 +6,10 @@ import type {VehicleMatClass} from '../look/vehicle-material'
 // draw call。曲面零件保留原始光滑法线（或按折角焊接平滑），盒子类硬件保留硬边法线。
 
 export type V3 = readonly [number, number, number]
-const tint = new T.Color(), up = new T.Vector3(0, 1, 0), dir = new T.Vector3(), quat = new T.Quaternion()
+const tint = new T.Color(),
+  up = new T.Vector3(0, 1, 0),
+  dir = new T.Vector3(),
+  quat = new T.Quaternion()
 
 /** Normalise any primitive into a mergeable vehicle part (non-indexed, no uv, colour + material class). */
 export function finishPart(raw: T.BufferGeometry, color: number, cls: VehicleMatClass): T.BufferGeometry {
@@ -14,9 +17,15 @@ export function finishPart(raw: T.BufferGeometry, color: number, cls: VehicleMat
   if (g !== raw) raw.dispose()
   for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name)
   if (!g.attributes.normal) g.computeVertexNormals()
-  const n = g.attributes.position.count, colors = new Float32Array(n * 3), mats = new Float32Array(n)
+  const n = g.attributes.position.count,
+    colors = new Float32Array(n * 3),
+    mats = new Float32Array(n)
   tint.set(color)
-  for (let i = 0; i < n; i++) { colors[i * 3] = tint.r; colors[i * 3 + 1] = tint.g; colors[i * 3 + 2] = tint.b }
+  for (let i = 0; i < n; i++) {
+    colors[i * 3] = tint.r
+    colors[i * 3 + 1] = tint.g
+    colors[i * 3 + 2] = tint.b
+  }
   mats.fill(cls)
   g.setAttribute('color', new T.BufferAttribute(colors, 3))
   g.setAttribute('aMat', new T.BufferAttribute(mats, 1))
@@ -48,35 +57,61 @@ export function asVehiclePart(raw: T.BufferGeometry, cls: VehicleMatClass, fallb
  * area-weighted normals of faces within `creaseDeg` of their own face. Same triangle count, flowing highlights.
  */
 export function smoothNormals(g: T.BufferGeometry, creaseDeg = 40): T.BufferGeometry {
-  const pos = g.attributes.position, n = pos.count, faces = n / 3
-  const fn = new Float32Array(faces * 3), unit = new Float32Array(faces * 3)
-  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+  const pos = g.attributes.position,
+    n = pos.count,
+    faces = n / 3
+  const fn = new Float32Array(faces * 3),
+    unit = new Float32Array(faces * 3)
+  const a = new T.Vector3(),
+    b = new T.Vector3(),
+    c = new T.Vector3()
   for (let f = 0; f < faces; f++) {
-    a.fromBufferAttribute(pos, f * 3); b.fromBufferAttribute(pos, f * 3 + 1); c.fromBufferAttribute(pos, f * 3 + 2)
-    c.sub(b); b.sub(a); b.cross(c)
-    fn[f * 3] = b.x; fn[f * 3 + 1] = b.y; fn[f * 3 + 2] = b.z
+    a.fromBufferAttribute(pos, f * 3)
+    b.fromBufferAttribute(pos, f * 3 + 1)
+    c.fromBufferAttribute(pos, f * 3 + 2)
+    c.sub(b)
+    b.sub(a)
+    b.cross(c)
+    fn[f * 3] = b.x
+    fn[f * 3 + 1] = b.y
+    fn[f * 3 + 2] = b.z
     const len = b.length() || 1
-    unit[f * 3] = b.x / len; unit[f * 3 + 1] = b.y / len; unit[f * 3 + 2] = b.z / len
+    unit[f * 3] = b.x / len
+    unit[f * 3 + 1] = b.y / len
+    unit[f * 3 + 2] = b.z / len
   }
   const groups = new Map<string, number[]>()
-  const key = (i: number) => `${Math.round(pos.getX(i) * 2e3)},${Math.round(pos.getY(i) * 2e3)},${Math.round(pos.getZ(i) * 2e3)}`
+  const key = (i: number) =>
+    `${Math.round(pos.getX(i) * 2e3)},${Math.round(pos.getY(i) * 2e3)},${Math.round(pos.getZ(i) * 2e3)}`
   for (let i = 0; i < n; i++) {
     const k = key(i)
     const list = groups.get(k)
-    if (list) list.push(i); else groups.set(k, [i])
+    if (list) list.push(i)
+    else groups.set(k, [i])
   }
-  const cos = Math.cos(creaseDeg * Math.PI / 180), out = new Float32Array(n * 3)
+  const cos = Math.cos((creaseDeg * Math.PI) / 180),
+    out = new Float32Array(n * 3)
   for (const list of groups.values()) {
     for (const i of list) {
       const fi = (i / 3) | 0
-      let x = 0, y = 0, z = 0
+      let x = 0,
+        y = 0,
+        z = 0
       for (const j of list) {
         const fj = (j / 3) | 0
-        if (unit[fi * 3] * unit[fj * 3] + unit[fi * 3 + 1] * unit[fj * 3 + 1] + unit[fi * 3 + 2] * unit[fj * 3 + 2] < cos) continue
-        x += fn[fj * 3]; y += fn[fj * 3 + 1]; z += fn[fj * 3 + 2]
+        if (
+          unit[fi * 3] * unit[fj * 3] + unit[fi * 3 + 1] * unit[fj * 3 + 1] + unit[fi * 3 + 2] * unit[fj * 3 + 2] <
+          cos
+        )
+          continue
+        x += fn[fj * 3]
+        y += fn[fj * 3 + 1]
+        z += fn[fj * 3 + 2]
       }
       const len = Math.hypot(x, y, z) || 1
-      out[i * 3] = x / len; out[i * 3 + 1] = y / len; out[i * 3 + 2] = z / len
+      out[i * 3] = x / len
+      out[i * 3 + 1] = y / len
+      out[i * 3 + 2] = z / len
     }
   }
   g.setAttribute('normal', new T.BufferAttribute(out, 3))
@@ -91,14 +126,29 @@ export class TriSoup {
   tri(a: V3, b: V3, c: V3, color: number, cls: VehicleMatClass) {
     tint.set(color)
     this.pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-    for (let i = 0; i < 3; i++) { this.col.push(tint.r, tint.g, tint.b); this.mat.push(cls) }
+    for (let i = 0; i < 3; i++) {
+      this.col.push(tint.r, tint.g, tint.b)
+      this.mat.push(cls)
+    }
   }
   /** Quad a-b-c-d wound so its face normal points along `out`. */
   quad(a: V3, b: V3, c: V3, d: V3, out: V3, color: number, cls: VehicleMatClass) {
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    if (nx * out[0] + ny * out[1] + nz * out[2] >= 0) { this.tri(a, b, c, color, cls); this.tri(a, c, d, color, cls) }
-    else { this.tri(a, c, b, color, cls); this.tri(a, d, c, color, cls) }
+    const ux = b[0] - a[0],
+      uy = b[1] - a[1],
+      uz = b[2] - a[2],
+      vx = c[0] - a[0],
+      vy = c[1] - a[1],
+      vz = c[2] - a[2]
+    const nx = uy * vz - uz * vy,
+      ny = uz * vx - ux * vz,
+      nz = ux * vy - uy * vx
+    if (nx * out[0] + ny * out[1] + nz * out[2] >= 0) {
+      this.tri(a, b, c, color, cls)
+      this.tri(a, c, d, color, cls)
+    } else {
+      this.tri(a, c, b, color, cls)
+      this.tri(a, d, c, color, cls)
+    }
   }
   build(creaseDeg?: number): T.BufferGeometry {
     const g = new T.BufferGeometry()
@@ -113,46 +163,114 @@ export class TriSoup {
 
 /** Box with 45° chamfered edges; normals welded across chamfers so it reads as a softly rounded block. 44 tris. */
 export function chamferBox(w: number, h: number, d: number, c: number, crease = 50): T.BufferGeometry {
-  const x = w / 2, y = h / 2, z = d / 2
-  c = Math.min(c, x * .45, y * .45, z * .45)
+  const x = w / 2,
+    y = h / 2,
+    z = d / 2
+  c = Math.min(c, x * 0.45, y * 0.45, z * 0.45)
   const soup = new TriSoup()
-  const P = (sx: number, sy: number, sz: number, ix: number, iy: number, iz: number): V3 =>
-    [sx * (x - ix * c), sy * (y - iy * c), sz * (z - iz * c)]
+  const P = (sx: number, sy: number, sz: number, ix: number, iy: number, iz: number): V3 => [
+    sx * (x - ix * c),
+    sy * (y - iy * c),
+    sz * (z - iz * c),
+  ]
   for (const s of [-1, 1]) {
     // main faces
-    soup.quad(P(s, -1, -1, 0, 1, 1), P(s, 1, -1, 0, 1, 1), P(s, 1, 1, 0, 1, 1), P(s, -1, 1, 0, 1, 1), [s, 0, 0], 0xffffff, 0)
-    soup.quad(P(-1, s, -1, 1, 0, 1), P(1, s, -1, 1, 0, 1), P(1, s, 1, 1, 0, 1), P(-1, s, 1, 1, 0, 1), [0, s, 0], 0xffffff, 0)
-    soup.quad(P(-1, -1, s, 1, 1, 0), P(1, -1, s, 1, 1, 0), P(1, 1, s, 1, 1, 0), P(-1, 1, s, 1, 1, 0), [0, 0, s], 0xffffff, 0)
+    soup.quad(
+      P(s, -1, -1, 0, 1, 1),
+      P(s, 1, -1, 0, 1, 1),
+      P(s, 1, 1, 0, 1, 1),
+      P(s, -1, 1, 0, 1, 1),
+      [s, 0, 0],
+      0xffffff,
+      0,
+    )
+    soup.quad(
+      P(-1, s, -1, 1, 0, 1),
+      P(1, s, -1, 1, 0, 1),
+      P(1, s, 1, 1, 0, 1),
+      P(-1, s, 1, 1, 0, 1),
+      [0, s, 0],
+      0xffffff,
+      0,
+    )
+    soup.quad(
+      P(-1, -1, s, 1, 1, 0),
+      P(1, -1, s, 1, 1, 0),
+      P(1, 1, s, 1, 1, 0),
+      P(-1, 1, s, 1, 1, 0),
+      [0, 0, s],
+      0xffffff,
+      0,
+    )
   }
-  for (const sa of [-1, 1]) for (const sb of [-1, 1]) {
-    // edge chamfers parallel to z, y, x
-    soup.quad(P(sa, sb, -1, 0, 1, 1), P(sa, sb, -1, 1, 0, 1), P(sa, sb, 1, 1, 0, 1), P(sa, sb, 1, 0, 1, 1), [sa, sb, 0], 0xffffff, 0)
-    soup.quad(P(sa, -1, sb, 0, 1, 1), P(sa, -1, sb, 1, 1, 0), P(sa, 1, sb, 1, 1, 0), P(sa, 1, sb, 0, 1, 1), [sa, 0, sb], 0xffffff, 0)
-    soup.quad(P(-1, sa, sb, 1, 0, 1), P(-1, sa, sb, 1, 1, 0), P(1, sa, sb, 1, 1, 0), P(1, sa, sb, 1, 0, 1), [0, sa, sb], 0xffffff, 0)
-  }
-  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
-    const a = P(sx, sy, sz, 0, 1, 1), b = P(sx, sy, sz, 1, 0, 1), cc = P(sx, sy, sz, 1, 1, 0)
-    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = cc[0] - a[0], vy = cc[1] - a[1], vz = cc[2] - a[2]
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    if (nx * sx + ny * sy + nz * sz >= 0) soup.tri(a, b, cc, 0xffffff, 0); else soup.tri(a, cc, b, 0xffffff, 0)
-  }
+  for (const sa of [-1, 1])
+    for (const sb of [-1, 1]) {
+      // edge chamfers parallel to z, y, x
+      soup.quad(
+        P(sa, sb, -1, 0, 1, 1),
+        P(sa, sb, -1, 1, 0, 1),
+        P(sa, sb, 1, 1, 0, 1),
+        P(sa, sb, 1, 0, 1, 1),
+        [sa, sb, 0],
+        0xffffff,
+        0,
+      )
+      soup.quad(
+        P(sa, -1, sb, 0, 1, 1),
+        P(sa, -1, sb, 1, 1, 0),
+        P(sa, 1, sb, 1, 1, 0),
+        P(sa, 1, sb, 0, 1, 1),
+        [sa, 0, sb],
+        0xffffff,
+        0,
+      )
+      soup.quad(
+        P(-1, sa, sb, 1, 0, 1),
+        P(-1, sa, sb, 1, 1, 0),
+        P(1, sa, sb, 1, 1, 0),
+        P(1, sa, sb, 1, 0, 1),
+        [0, sa, sb],
+        0xffffff,
+        0,
+      )
+    }
+  for (const sx of [-1, 1])
+    for (const sy of [-1, 1])
+      for (const sz of [-1, 1]) {
+        const a = P(sx, sy, sz, 0, 1, 1),
+          b = P(sx, sy, sz, 1, 0, 1),
+          cc = P(sx, sy, sz, 1, 1, 0)
+        const ux = b[0] - a[0],
+          uy = b[1] - a[1],
+          uz = b[2] - a[2],
+          vx = cc[0] - a[0],
+          vy = cc[1] - a[1],
+          vz = cc[2] - a[2]
+        const nx = uy * vz - uz * vy,
+          ny = uz * vx - ux * vz,
+          nz = ux * vy - uy * vx
+        if (nx * sx + ny * sy + nz * sz >= 0) soup.tri(a, b, cc, 0xffffff, 0)
+        else soup.tri(a, cc, b, 0xffffff, 0)
+      }
   const g = soup.build(crease)
-  g.deleteAttribute('color'); g.deleteAttribute('aMat')
+  g.deleteAttribute('color')
+  g.deleteAttribute('aMat')
   return g
 }
 
 /** Hexahedron with an independent top rectangle (tapered roof signs, mirror pods). Hard edges. */
 export function frustumBox(wb: number, db: number, wt: number, dt: number, h: number, topZ = 0): T.BufferGeometry {
   const soup = new TriSoup()
-  const b = (sx: number, sz: number): V3 => [sx * wb / 2, 0, sz * db / 2]
-  const t = (sx: number, sz: number): V3 => [sx * wt / 2, h, sz * dt / 2 + topZ]
+  const b = (sx: number, sz: number): V3 => [(sx * wb) / 2, 0, (sz * db) / 2]
+  const t = (sx: number, sz: number): V3 => [(sx * wt) / 2, h, (sz * dt) / 2 + topZ]
   soup.quad(t(-1, -1), t(1, -1), t(1, 1), t(-1, 1), [0, 1, 0], 0xffffff, 0)
   soup.quad(b(-1, -1), b(1, -1), b(1, 1), b(-1, 1), [0, -1, 0], 0xffffff, 0)
-  soup.quad(b(-1, -1), b(1, -1), t(1, -1), t(-1, -1), [0, .3, -1], 0xffffff, 0)
-  soup.quad(b(-1, 1), b(1, 1), t(1, 1), t(-1, 1), [0, .3, 1], 0xffffff, 0)
-  for (const s of [-1, 1]) soup.quad(b(s, -1), b(s, 1), t(s, 1), t(s, -1), [s, .3, 0], 0xffffff, 0)
+  soup.quad(b(-1, -1), b(1, -1), t(1, -1), t(-1, -1), [0, 0.3, -1], 0xffffff, 0)
+  soup.quad(b(-1, 1), b(1, 1), t(1, 1), t(-1, 1), [0, 0.3, 1], 0xffffff, 0)
+  for (const s of [-1, 1]) soup.quad(b(s, -1), b(s, 1), t(s, 1), t(s, -1), [s, 0.3, 0], 0xffffff, 0)
   const g = soup.build()
-  g.deleteAttribute('color'); g.deleteAttribute('aMat')
+  g.deleteAttribute('color')
+  g.deleteAttribute('aMat')
   return g
 }
 
@@ -163,7 +281,9 @@ type Profile = readonly (readonly [number, number])[]
  * segment normal (dx, −dr) always points out of the solid: a closed lathe never shows a back face from outside.
  */
 function orientProfile(profile: Profile): Profile {
-  const n = profile.length, a = profile[0], b = profile[n - 1]
+  const n = profile.length,
+    a = profile[0],
+    b = profile[n - 1]
   if (n < 4 || Math.hypot(a[0] - b[0], a[1] - b[1]) > 1e-9) return profile
   let area = 0
   for (let i = 0; i < n - 1; i++) area += profile[i][0] * profile[i + 1][1] - profile[i + 1][0] * profile[i][1]
@@ -171,7 +291,14 @@ function orientProfile(profile: Profile): Profile {
 }
 
 /** Lathe core: every profile segment p gets colour / class from `paint(p)` (profile already oriented). */
-function latheInto(soup: TriSoup, profile: Profile, segs: number, arc: number, start: number, paint: (p: number) => readonly [number, VehicleMatClass]) {
+function latheInto(
+  soup: TriSoup,
+  profile: Profile,
+  segs: number,
+  arc: number,
+  start: number,
+  paint: (p: number) => readonly [number, VehicleMatClass],
+) {
   const full = arc >= Math.PI * 2 - 1e-6
   const ring = (k: number) => {
     const a = start + arc * (k / segs)
@@ -180,12 +307,18 @@ function latheInto(soup: TriSoup, profile: Profile, segs: number, arc: number, s
   let prev = ring(0)
   for (let k = 1; k <= segs; k++) {
     const next = full && k === segs ? ring(0) : ring(k)
-    const am = start + arc * ((k - .5) / segs), cy = Math.cos(am), cz = Math.sin(am)
+    const am = start + arc * ((k - 0.5) / segs),
+      cy = Math.cos(am),
+      cz = Math.sin(am)
     for (let p = 0; p < profile.length - 1; p++) {
-      const a = prev[p], b = prev[p + 1], c = next[p + 1], d = next[p]
+      const a = prev[p],
+        b = prev[p + 1],
+        c = next[p + 1],
+        d = next[p]
       // Profile normal (dx, −dr) in (r, x) space, rotated to the world by the cell's mid angle (exact even for
       // segments that cross or touch the axis, where the cell centroid gives no radial direction).
-      const dr = profile[p + 1][0] - profile[p][0], dx = profile[p + 1][1] - profile[p][1]
+      const dr = profile[p + 1][0] - profile[p][0],
+        dx = profile[p + 1][1] - profile[p][1]
       const [color, cls] = paint(p)
       soup.quad(a, b, c, d, [-dr, dx * cy, dx * cz], color, cls)
     }
@@ -202,7 +335,8 @@ export function latheX(profile: Profile, segs: number, crease = 55, arc = Math.P
   const soup = new TriSoup()
   latheInto(soup, orientProfile(profile), segs, arc, start, () => [0xffffff, 0])
   const g = soup.build(crease)
-  g.deleteAttribute('color'); g.deleteAttribute('aMat')
+  g.deleteAttribute('color')
+  g.deleteAttribute('aMat')
   return g
 }
 
@@ -211,9 +345,16 @@ export function latheX(profile: Profile, segs: number, crease = 55, arc = Math.P
  * vehicle part. The loop is closed automatically and oriented outward, so the solid has no open edge and no
  * missing back half when seen through spokes.
  */
-export function latheSolid(loop: Profile, paints: readonly (readonly [number, VehicleMatClass])[], segs: number, crease = 55): T.BufferGeometry {
-  const closed: Profile = [...loop, loop[0]], oriented = orientProfile(closed)
-  const flipped = oriented !== closed, n = loop.length
+export function latheSolid(
+  loop: Profile,
+  paints: readonly (readonly [number, VehicleMatClass])[],
+  segs: number,
+  crease = 55,
+): T.BufferGeometry {
+  const closed: Profile = [...loop, loop[0]],
+    oriented = orientProfile(closed)
+  const flipped = oriented !== closed,
+    n = loop.length
   const soup = new TriSoup()
   latheInto(soup, oriented, segs, Math.PI * 2, 0, p => paints[flipped ? n - 1 - p : p])
   return soup.build(crease)
@@ -227,40 +368,106 @@ export type GlyphRect = readonly [number, number, number, number]
  * prefix 「桂」 as a left-right block character, an open-ring C, and a few distinct digits / letters.
  */
 export const PLATE_GLYPHS: Readonly<Record<string, readonly GlyphRect[]>> = {
-  '桂': [[.14, 0, .30, 1], [0, .62, .46, .73], [.69, 0, .82, 1], [.54, .86, .97, .95], [.50, .56, 1, .65], [.54, .31, .97, .40], [.48, 0, 1, .09]],
-  'C': [[0, 0, .24, 1], [.24, .82, 1, 1], [.24, 0, 1, .18]],
-  'D': [[0, 0, .24, 1], [.24, .82, .76, 1], [.24, 0, .76, .18], [.76, .12, 1, .88]],
-  'T': [[0, .82, 1, 1], [.38, 0, .62, .82]],
-  '1': [[.38, 0, .62, 1]],
-  '3': [[0, .82, .76, 1], [.2, .41, .76, .59], [0, 0, .76, .18], [.76, 0, 1, 1]],
-  '5': [[0, .82, 1, 1], [0, .59, .24, .82], [0, .41, 1, .59], [.76, .18, 1, .41], [0, 0, 1, .18]],
-  '6': [[0, .82, 1, 1], [0, .18, .24, .82], [.24, .41, 1, .59], [.76, .18, 1, .41], [0, 0, 1, .18]],
-  '7': [[0, .82, 1, 1], [.76, 0, 1, .82]],
-  '8': [[0, 0, .24, 1], [.76, 0, 1, 1], [.24, .82, .76, 1], [.24, .41, .76, .59], [.24, 0, .76, .18]],
-  '警': [[0, .8, 1, .92], [.08, .48, .44, .7], [.56, .48, .92, .7], [.1, 0, .9, .38]],
+  桂: [
+    [0.14, 0, 0.3, 1],
+    [0, 0.62, 0.46, 0.73],
+    [0.69, 0, 0.82, 1],
+    [0.54, 0.86, 0.97, 0.95],
+    [0.5, 0.56, 1, 0.65],
+    [0.54, 0.31, 0.97, 0.4],
+    [0.48, 0, 1, 0.09],
+  ],
+  C: [
+    [0, 0, 0.24, 1],
+    [0.24, 0.82, 1, 1],
+    [0.24, 0, 1, 0.18],
+  ],
+  D: [
+    [0, 0, 0.24, 1],
+    [0.24, 0.82, 0.76, 1],
+    [0.24, 0, 0.76, 0.18],
+    [0.76, 0.12, 1, 0.88],
+  ],
+  T: [
+    [0, 0.82, 1, 1],
+    [0.38, 0, 0.62, 0.82],
+  ],
+  '1': [[0.38, 0, 0.62, 1]],
+  '3': [
+    [0, 0.82, 0.76, 1],
+    [0.2, 0.41, 0.76, 0.59],
+    [0, 0, 0.76, 0.18],
+    [0.76, 0, 1, 1],
+  ],
+  '5': [
+    [0, 0.82, 1, 1],
+    [0, 0.59, 0.24, 0.82],
+    [0, 0.41, 1, 0.59],
+    [0.76, 0.18, 1, 0.41],
+    [0, 0, 1, 0.18],
+  ],
+  '6': [
+    [0, 0.82, 1, 1],
+    [0, 0.18, 0.24, 0.82],
+    [0.24, 0.41, 1, 0.59],
+    [0.76, 0.18, 1, 0.41],
+    [0, 0, 1, 0.18],
+  ],
+  '7': [
+    [0, 0.82, 1, 1],
+    [0.76, 0, 1, 0.82],
+  ],
+  '8': [
+    [0, 0, 0.24, 1],
+    [0.76, 0, 1, 1],
+    [0.24, 0.82, 0.76, 1],
+    [0.24, 0.41, 0.76, 0.59],
+    [0.24, 0, 0.76, 0.18],
+  ],
+  警: [
+    [0, 0.8, 1, 0.92],
+    [0.08, 0.48, 0.44, 0.7],
+    [0.56, 0.48, 0.92, 0.7],
+    [0.1, 0, 0.9, 0.38],
+  ],
 }
 
 /** One laid-out stroke: centre (x, y), size (w, h) in metres, index of the character it belongs to. */
-export interface PlateStroke {x: number, y: number, w: number, h: number, i: number}
+export interface PlateStroke {
+  x: number
+  y: number
+  w: number
+  h: number
+  i: number
+}
 
 /**
  * Lays `text` out left to right, centred on x = 0, y = 0: `cell` × `height` glyph boxes on a `pitch` grid;
  * '·' is a small separator dot taking `gap` metres. Unknown characters fall back to a plain block.
  */
 export function plateStrokes(text: string, cell: number, height: number, pitch: number, gap = 0): PlateStroke[] {
-  const chars = [...text], glyphs = chars.filter(ch => ch !== '·').length, dots = chars.length - glyphs
+  const chars = [...text],
+    glyphs = chars.filter(ch => ch !== '·').length,
+    dots = chars.length - glyphs
   const out: PlateStroke[] = []
-  let x = -(glyphs * pitch + dots * gap) / 2, i = 0
+  let x = -(glyphs * pitch + dots * gap) / 2,
+    i = 0
   for (const ch of chars) {
     if (ch === '·') {
-      const d = Math.min(gap * .5, height * .14)
+      const d = Math.min(gap * 0.5, height * 0.14)
       out.push({x: x + gap / 2, y: 0, w: d, h: d, i: -1})
       x += gap
       continue
     }
     const cx = x + pitch / 2
     for (const [x0, y0, x1, y1] of PLATE_GLYPHS[ch] ?? [[0, 0, 1, 1]]) {
-      out.push({x: cx + ((x0 + x1) / 2 - .5) * cell, y: ((y0 + y1) / 2 - .5) * height, w: (x1 - x0) * cell, h: (y1 - y0) * height, i})
+      out.push({
+        x: cx + ((x0 + x1) / 2 - 0.5) * cell,
+        y: ((y0 + y1) / 2 - 0.5) * height,
+        w: (x1 - x0) * cell,
+        h: (y1 - y0) * height,
+        i,
+      })
     }
     x += pitch
     i++
@@ -269,26 +476,64 @@ export function plateStrokes(text: string, cell: number, height: number, pitch: 
 }
 
 /** Thin curved strip over a wheel (fender / mudguard): outer + inner skin, axis along X. */
-export function fenderArc(r: number, width: number, thick: number, a0: number, a1: number, segs: number): T.BufferGeometry {
+export function fenderArc(
+  r: number,
+  width: number,
+  thick: number,
+  a0: number,
+  a1: number,
+  segs: number,
+): T.BufferGeometry {
   const soup = new TriSoup()
   const pt = (rr: number, a: number, x: number): V3 => [x, Math.sin(a) * rr, -Math.cos(a) * rr]
   const hw = width / 2
   for (let k = 0; k < segs; k++) {
-    const t0 = a0 + (a1 - a0) * k / segs, t1 = a0 + (a1 - a0) * (k + 1) / segs, tm = (t0 + t1) / 2
-    const out: V3 = [0, Math.sin(tm), -Math.cos(tm)], inn: V3 = [0, -Math.sin(tm), Math.cos(tm)]
+    const t0 = a0 + ((a1 - a0) * k) / segs,
+      t1 = a0 + ((a1 - a0) * (k + 1)) / segs,
+      tm = (t0 + t1) / 2
+    const out: V3 = [0, Math.sin(tm), -Math.cos(tm)],
+      inn: V3 = [0, -Math.sin(tm), Math.cos(tm)]
     soup.quad(pt(r, t0, -hw), pt(r, t0, hw), pt(r, t1, hw), pt(r, t1, -hw), out, 0xffffff, 0)
-    soup.quad(pt(r - thick, t0, -hw), pt(r - thick, t0, hw), pt(r - thick, t1, hw), pt(r - thick, t1, -hw), inn, 0xffffff, 0)
-    for (const s of [-1, 1]) soup.quad(pt(r, t0, s * hw), pt(r - thick, t0, s * hw), pt(r - thick, t1, s * hw), pt(r, t1, s * hw), [s, 0, 0], 0xffffff, 0)
+    soup.quad(
+      pt(r - thick, t0, -hw),
+      pt(r - thick, t0, hw),
+      pt(r - thick, t1, hw),
+      pt(r - thick, t1, -hw),
+      inn,
+      0xffffff,
+      0,
+    )
+    for (const s of [-1, 1])
+      soup.quad(
+        pt(r, t0, s * hw),
+        pt(r - thick, t0, s * hw),
+        pt(r - thick, t1, s * hw),
+        pt(r, t1, s * hw),
+        [s, 0, 0],
+        0xffffff,
+        0,
+      )
   }
   const g = soup.build(35)
-  g.deleteAttribute('color'); g.deleteAttribute('aMat')
+  g.deleteAttribute('color')
+  g.deleteAttribute('aMat')
   return g
 }
 
 /** Collects finished parts and merges them into one geometry. */
 export class PartKit {
   parts: T.BufferGeometry[] = []
-  add(raw: T.BufferGeometry, color: number, cls: VehicleMatClass, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): T.BufferGeometry {
+  add(
+    raw: T.BufferGeometry,
+    color: number,
+    cls: VehicleMatClass,
+    x = 0,
+    y = 0,
+    z = 0,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ): T.BufferGeometry {
     if (rx) raw.rotateX(rx)
     if (ry) raw.rotateY(ry)
     if (rz) raw.rotateZ(rz)
@@ -297,44 +542,91 @@ export class PartKit {
     this.parts.push(g)
     return g
   }
-  push(g: T.BufferGeometry) { this.parts.push(g); return g }
-  box(w: number, h: number, d: number, x: number, y: number, z: number, color: number, cls: VehicleMatClass, rx = 0, ry = 0, rz = 0) {
+  push(g: T.BufferGeometry) {
+    this.parts.push(g)
+    return g
+  }
+  box(
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    cls: VehicleMatClass,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
     return this.add(new T.BoxGeometry(w, h, d), color, cls, x, y, z, rx, ry, rz)
   }
-  rbox(w: number, h: number, d: number, c: number, x: number, y: number, z: number, color: number, cls: VehicleMatClass, rx = 0, ry = 0, rz = 0) {
+  rbox(
+    w: number,
+    h: number,
+    d: number,
+    c: number,
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    cls: VehicleMatClass,
+    rx = 0,
+    ry = 0,
+    rz = 0,
+  ) {
     return this.add(chamferBox(w, h, d, c), color, cls, x, y, z, rx, ry, rz)
   }
   /** Cylinder along X (axis 'x'), Y or Z. */
-  cyl(rTop: number, rBot: number, len: number, segs: number, x: number, y: number, z: number, color: number, cls: VehicleMatClass, axis: 'x' | 'y' | 'z' = 'y', open = false) {
+  cyl(
+    rTop: number,
+    rBot: number,
+    len: number,
+    segs: number,
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    cls: VehicleMatClass,
+    axis: 'x' | 'y' | 'z' = 'y',
+    open = false,
+  ) {
     const g = new T.CylinderGeometry(rTop, rBot, len, segs, 1, open)
     if (axis === 'x') g.rotateZ(-Math.PI / 2)
     else if (axis === 'z') g.rotateX(Math.PI / 2)
     return this.add(g, color, cls, x, y, z)
   }
   tube(r: number, a: V3, b: V3, color: number, cls: VehicleMatClass, segs = 6, open = false) {
-    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], len = Math.hypot(dx, dy, dz)
+    const dx = b[0] - a[0],
+      dy = b[1] - a[1],
+      dz = b[2] - a[2],
+      len = Math.hypot(dx, dy, dz)
     if (len < 1e-4) return
     const g = new T.CylinderGeometry(r, r, len, segs, 1, open)
-    quat.setFromUnitVectors(up, dir.set(dx / len, dy / len, dz / len)); g.applyQuaternion(quat)
+    quat.setFromUnitVectors(up, dir.set(dx / len, dy / len, dz / len))
+    g.applyQuaternion(quat)
     return this.add(g, color, cls, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2)
   }
   /** Polyline of tubes with ball joints hidden by overlap. */
   path(r: number, pts: V3[], color: number, cls: VehicleMatClass, segs = 6) {
-    for (let i = 0; i < pts.length - 1; i++) this.tube(r, pts[i], pts[i + 1], color, cls, segs, i > 0 && i < pts.length - 2)
+    for (let i = 0; i < pts.length - 1; i++)
+      this.tube(r, pts[i], pts[i + 1], color, cls, segs, i > 0 && i < pts.length - 2)
   }
   merge(): T.BufferGeometry {
     const merged = mergeGeometries(this.parts, false)
     for (const p of this.parts) p.dispose()
     this.parts = []
     if (!merged) throw new Error('vehicle parts merge failed')
-    merged.computeBoundingBox(); merged.computeBoundingSphere()
+    merged.computeBoundingBox()
+    merged.computeBoundingSphere()
     return merged
   }
 }
 
 /** Multiply the colour of every vertex of class `cls` (or all when undefined) by `hex`. */
 export function tintClass(g: T.BufferGeometry, hex: number, cls?: number) {
-  const c = g.attributes.color as T.BufferAttribute, m = g.attributes.aMat as T.BufferAttribute
+  const c = g.attributes.color as T.BufferAttribute,
+    m = g.attributes.aMat as T.BufferAttribute
   tint.set(hex)
   for (let i = 0; i < c.count; i++) {
     if (cls !== undefined && Math.round(m.getX(i)) !== cls) continue
@@ -354,11 +646,12 @@ export function mirrorX(g: T.BufferGeometry): T.BufferGeometry {
   for (const name of Object.keys(g.attributes)) {
     const attr = g.attributes[name] as T.BufferAttribute
     const size = attr.itemSize
-    for (let f = 0; f < pos.count; f += 3) for (let k = 0; k < size; k++) {
-      const t = attr.array[(f + 1) * size + k]
-      ;(attr.array as Float32Array)[(f + 1) * size + k] = attr.array[(f + 2) * size + k]
-      ;(attr.array as Float32Array)[(f + 2) * size + k] = t
-    }
+    for (let f = 0; f < pos.count; f += 3)
+      for (let k = 0; k < size; k++) {
+        const t = attr.array[(f + 1) * size + k]
+        ;(attr.array as Float32Array)[(f + 1) * size + k] = attr.array[(f + 2) * size + k]
+        ;(attr.array as Float32Array)[(f + 2) * size + k] = t
+      }
     attr.needsUpdate = true
   }
   return g

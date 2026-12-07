@@ -256,7 +256,7 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
           ? 'ebike'
           : ctx.rides.bikeModelId
             ? ebikeBodyStyleFor(paint, false, ctx.rides.bikeModelId)
-            : parkedStyle ?? ebikeBodyStyleFor(paint),
+            : (parkedStyle ?? ebikeBodyStyleFor(paint)),
       )
     } else {
       ctx.ebikeRig.root.visible = false
