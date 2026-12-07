@@ -1,7 +1,8 @@
 // IDOK-1165：服务车辆（公交、出租车）在车辆核心上的场景测试（规则表第 5 节）。纯 node，构造小路网。
 //   node scripts/test-traffic-services.mjs
 import assert from 'node:assert/strict'
-import {createVehicleSim, VEHICLE_RULES} from '../lib/traffic-core/vehicles.mjs'
+import {createTaxiLayer} from '../lib/traffic-core/taxi.mjs'
+import {createVehicleSim, rng, VEHICLE_RULES} from '../lib/traffic-core/vehicles.mjs'
 import {crossroads} from './traffic-fixtures.mjs'
 
 const DT = 0.05
@@ -178,6 +179,31 @@ scenario('出租车接客不在路口和人行横道 30 m 内停靠', () => {
     if (spot && taxi.edge.id === spot.lane && taxi.v < 0.1) assert.ok(Math.abs(taxi.s - spot.s) < 1, '停在选定的位置')
     sim.remove(taxi)
   }
+})
+
+scenario('NPC 出租车：空车巡游 → 路边合法处停车接客 → 载客 → 停车下客 → 空车', () => {
+  const {world, sim, run} = setup()
+  const layer = createTaxiLayer(sim, rng(9), {
+    share: 1,
+    cruiseSec: [0, 0],
+    fareSec: [12, 12],
+    boardSec: [5, 5],
+    retrySec: 2,
+  })
+  const taxi = sim.spawn({lane: world.in('W'), s: 10, v: 8, style: 1})
+  layer.make(taxi, 'empty')
+  const seen = []
+  const stops = []
+  run(120, () => {
+    layer.step()
+    if (seen[seen.length - 1] !== taxi.taxi.state) seen.push(taxi.taxi.state)
+    if (taxi.pullOver?.stage === 'stopped' && stops[stops.length - 1]?.edge !== taxi.edge)
+      stops.push({edge: taxi.edge, s: taxi.s})
+  })
+  assert.equal(taxi.kind, 'taxi')
+  assert.deepEqual(seen.slice(0, 4), ['pickup', 'occupied', 'dropoff', 'empty'], seen.join(' → '))
+  assert.ok(layer.counts.fares >= 1, 'picked a fare up')
+  for (const stop of stops) assert.ok(sim.stopAllowed(stop.edge, stop.s), '停靠点符合第 63 条')
 })
 
 for (const [mark, name] of results) console.log(`  ${mark} ${name}`)

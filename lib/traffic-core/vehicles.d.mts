@@ -170,6 +170,16 @@ export interface Vehicle {
   readonly waitKind: WaitKind
   readonly stoppedFor: number
   removed?: 'deadlock'
+  /** Pull-over / service stop in progress (docs/traffic-services.md). */
+  pullOver?: {
+    stage: 'approach' | 'stopped' | 'depart'
+    lane: CoreLane
+    s: number
+    service?: boolean
+    curb?: number
+  } | null
+  /** Fixed line (bus): the links of one lap. */
+  loop?: CoreLink[] | null
   /** Host data (actor link etc.). */
   [key: string]: unknown
 }
@@ -221,6 +231,8 @@ export interface VehicleSim {
     width?: number
     kind?: string
     style?: number | null
+    /** Fixed line: one lap of links (each succeeds the previous, last → first). */
+    loop?: CoreLink[] | null
   }): Vehicle | null
   remove(vehicle: Vehicle): void
   hold(vehicle: Vehicle, on?: boolean): void
@@ -236,6 +248,10 @@ export interface VehicleSim {
   plan(vehicle: Vehicle, goal?: CoreLink | null): boolean
   stopAllowed(lane: number | CoreLane, s: number): boolean
   pullOver(vehicle: Vehicle, duration?: number, minAhead?: number): {lane: number; s: number} | null
+  /** Service stop at `s` on `lane` (right indicator, `curb` m kerb offset), held until `depart`. */
+  dock(vehicle: Vehicle, stop: {lane: number | CoreLane; s: number; curb?: number}): boolean
+  /** Ends a stop: service stops signal left ≥ 1.5 s and pull out yielding to traffic behind. */
+  depart(vehicle: Vehicle): void
   drainEvents(): VehicleEvent[]
   snapshot(): {
     id: number

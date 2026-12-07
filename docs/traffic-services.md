@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：公交、出租车、执勤车流在通用车辆核心上的扩展：固定线路、站点停靠与出站、公交专用道、线路匹配
-> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`、`scripts/traffic-fixtures.mjs`
+> 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`、`scripts/traffic-fixtures.mjs`
 > 最后核对：2026-12-07
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 5 节为准（IDOK-1159 / IDOK-1165）。服务车辆不再各写一套行驶逻辑：跟车、信号、让行、换道都用[通用车辆核心](traffic-vehicles.md)，这里只记录服务车辆在核心上加的部分。
@@ -54,6 +54,15 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 4. 核心状态 → 广播字段：`s`、`v`、运行状态（等灯 / 跟车让行 / 玩家挡路 / 进站）、转向灯、刹车灯。
 
 旧车队的「被挡太久就穿过去」（ghost）和 90 s 看门狗在核心模式下不存在：卡住由核心的死锁处理负责（视野内不穿模、不淡出）。
+
+### 出租车
+
+- **叫来的车**（`web/src/taxi-ride/core-drive.ts`）：街面车辆核心的「客车」（`CoreCars.addGuest`，没有街面 actor 拥有它）。上车点附近找核心车道，把停靠点沿最右车道挪到最近的合法处（第 63 条：距路口、人行横道、公交站 ≥ 30 m，向前优先，最多挪 80 m），在约 95 m 上游放车、规划到停靠路段、`dock` 停靠（靠边 0.8 m、右灯）；上车后 `depart`（左灯 ≥ 1.5 s、让后车）开走，开出 80 m 算走完。到站后在下车点 `dock` 停好，下客后同样 `depart`。跟车、等灯、让行都由核心负责，街面车把它当普通车。没有街面核心（`?vehicles=legacy`、分块没载入、找不到合法停靠点）时退回原来沿地图路径的驾驶。
+- **NPC 出租车**（`lib/traffic-core/taxi.mjs`）：街面核心接管的车里 12% 是出租车（`simRandom.stream('traffic:taxi')`，可复现），状态 `empty`（空车巡游 40–120 s）→ `pickup`（`pullOver` 合法处停 6–14 s 接客）→ `occupied`（载客 60–200 s）→ `dropoff`（停车下客）→ `empty`。找不到合法停靠点就 8 s 后再找。状态写到 actor 的 `taxi` 字段；顶灯（空车 / 载客）外观归 IDOK-1160。
+
+### 执勤车流
+
+违章车都是电动车（`pullOverViolator`、`commandHalt` 只认 `kind === 'scooter'`），归非机动车核心（IDOK-1163 `lib/traffic-core/pedestrians.mjs`）。非机动车核心接入浏览器之后，再把拦停、靠边、驶离改成发给它的命令；在那之前执勤车流仍走旧驱动，车辆核心不接管有 `dutyState` 的车。
 
 ## 约束
 
