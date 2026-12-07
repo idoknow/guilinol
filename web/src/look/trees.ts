@@ -5,6 +5,7 @@ import {getTreeAtlas} from './tree-atlas'
 import treeSpecs from '../../../pipeline/tree-specs.json'
 import {look} from './config'
 import {RENDER_RADIUS_DEFAULT, deriveRangeMetrics} from '../render-range'
+import {materialOverhaulUniforms} from './material-overhaul'
 
 type Vec2 = [number, number]
 type Vec3 = [number, number, number]
@@ -846,19 +847,22 @@ function patchTreeBaseShader(shader: THREE.WebGLProgramParametersWithUniforms) {
 
 const cardBaseMaterial = new THREE.MeshStandardMaterial({
   vertexColors: false, flatShading: false, roughness: 0.92, metalness: 0, side: THREE.DoubleSide,
+  envMapIntensity: 0.18,
 })
 
 // Single shared botanical atlas + normal-mapped + alpha-cutout material for ALL 12 species (0 extra draw calls!)
 const material = new THREE.MeshStandardMaterial({
   vertexColors: true, flatShading: false, roughness: 0.84, metalness: 0, side: THREE.DoubleSide,
+  envMapIntensity: 0.18,
 })
-material.customProgramCacheKey = () => 'glol-tree-atlas-v2'
+material.customProgramCacheKey = () => 'glol-tree-atlas-v3'
 
 material.onBeforeCompile = shader => {
   patchTreeBaseShader(shader)
   const atlas = getTreeAtlas()
   shader.uniforms.uTreeAtlas = {value: atlas?.map ?? null}
   shader.uniforms.uTreeNormal = {value: atlas?.normalMap ?? null}
+  shader.uniforms.uMaterialOverhaul = materialOverhaulUniforms.uMaterialOverhaul
 
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
@@ -936,6 +940,7 @@ vTreeDist = -mvPosition.z;`)
     .replace('#include <common>', `#include <common>
 uniform sampler2D uTreeAtlas;
 uniform sampler2D uTreeNormal;
+uniform float uMaterialOverhaul;
 varying vec2 vTreeUv;
 varying vec2 vTreeTile;
 varying vec3 vTreeLocal;
@@ -1036,6 +1041,14 @@ if (isAtlasCell) {
   }
   tRough = (tMat < 0.5) ? 0.90 : 0.82;
   tSSS = (tMat >= 0.5) ? 0.16 : 0.0;
+}
+// IDOK-1156 Module E: 3D Crown Core Deep AO & sunlit outer leaf tips (preserves 100% of IDOK-1038 species hues)
+if (uMaterialOverhaul > 0.5 && tMat >= 0.5) {
+  float crownR = length(vTreeLocal.xz);
+  float outerFactor = clamp(smoothstep(0.45, 2.85, crownR) * 0.64 + smoothstep(0.14, 0.88, tH) * 0.36, 0.0, 1.0);
+  float coreAo = mix(0.54, 1.08, outerFactor);
+  diffuseColor.rgb *= mix(vec3(0.88, 0.96, 0.94), vec3(1.04, 1.02, 0.95), outerFactor) * coreAo;
+  tSSS *= mix(0.55, 1.45, outerFactor);
 }`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = tRough;`)

@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {atmo, env} from './time'
 import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
+import {materialOverhaulUniforms, setOverhaulWaterLevel} from './material-overhaul'
 import {isRendererContextLost} from '../shader-warmup'
 import {isStrictMobileDevice} from '../render-config'
 import {stepSwimFlowPhase, type SwimFlowPhaseState} from '../swim/water-query'
@@ -53,6 +54,7 @@ export function setSwimWaterRipple(
   flowZ = 0,
   velX = 0,
   velZ = 0,
+  strokePhase = 0,
 ) {
   const s = Math.max(0, Math.min(1, Number.isFinite(strength) ? strength : 0))
   const nowMs = typeof performance !== 'undefined' ? performance.now() : 0
@@ -88,7 +90,8 @@ export function setSwimWaterRipple(
     swimSpeedNorm += (0 - swimSpeedNorm) * (1 - Math.exp(-5 * dt))
     if (swimSpeedNorm < 0.005) swimSpeedNorm = 0
   }
-  swimDirUniform.value.set(swimDirX, swimDirZ, swimSpeedNorm, 0)
+  const phaseVal = Number.isFinite(strokePhase) ? strokePhase : 0
+  swimDirUniform.value.set(swimDirX, swimDirZ, swimSpeedNorm, phaseVal)
 
   if (s > 0.05) {
     const movedSq = (x - swimWakeLastX) ** 2 + (z - swimWakeLastZ) ** 2
@@ -110,13 +113,14 @@ export const waterMaterial = new THREE.ShaderMaterial({
   uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{
     tMirror:{value:null},textureMatrix:{value:null},uMirrorLevel:{value:148},uMirrorReady:{value:0},
   }]),
-  vertexShader:`uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch;
+  vertexShader:`attribute float aDepth; uniform mat4 textureMatrix; uniform float uMirrorLevel; varying vec4 vProj; varying float vMismatch; varying float vDepth;
     #include <fog_pars_vertex>
     void main(){
       vec3 transformed = position;
       vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
       vec4 world = modelMatrix * vec4(transformed, 1.0);
       vProj = textureMatrix * world;
+      vDepth = aDepth;
       // Ponds sit 2–9 m above the 148 m 漓江 mirror plane; their own banks block that mirror, so they
       // fall back to a soft sky reflection instead of a wrong image.
       vMismatch = smoothstep(.4, 1.5, abs(world.y - uMirrorLevel));
@@ -125,8 +129,9 @@ export const waterMaterial = new THREE.ShaderMaterial({
     }`,
   fragmentShader:`uniform sampler2D tMirror; uniform vec3 uBody; uniform vec3 uSunLight; uniform vec3 uSun;
     uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady;
+    uniform float uMaterialOverhaul; uniform float uTwilight;
     uniform vec4 uSwimPos; uniform vec4 uSwimFlowPhase; uniform vec4 uSwimDir; uniform vec4 uSwimWake[4];
-    varying vec4 vProj; varying float vMismatch;
+    varying vec4 vProj; varying float vMismatch; varying float vDepth;
     #include <fog_pars_fragment>
     float rh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 15731.743); }
     float wn(vec2 p){
@@ -140,6 +145,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
     void main(){
       vec2 p = vFogWorld.xz;
       float dist = length(vFogWorld - cameraPosition);
+      float fp = fwidth(p.x) + fwidth(p.y);
       // Calm 漓江: long slow swells plus fine wind ripples; local swimmer-channel flow uses bounded periodic phase.
       vec2 d3 = normalize(vec2(.7, -.8)), d4 = normalize(vec2(-.9, -.2));
       vec2 g = wave(p, normalize(vec2(1.0, .3)), .21, .06, .55) + wave(p, normalize(vec2(-.45, 1.0)), .37, .035, .8);
@@ -153,7 +159,24 @@ export const waterMaterial = new THREE.ShaderMaterial({
         }
       }
       g += gFine;
-      float fine = 1.0 - smoothstep(.15, .9, fwidth(p.x) + fwidth(p.y));
+      float fine = 1.0 - smoothstep(.15, .9, fp);
+      if (uMaterialOverhaul > .5) {
+        // IDOK-1156 v3: Nyquist-guarded domain-warped capillary wind ripples (ZERO periodic diamond moire!)
+        float capMid = 1.0 - smoothstep(.04, .18, fp);
+        float capHi  = 1.0 - smoothstep(.015, .085, fp);
+        if (capMid > .005) {
+          float w1 = wn(p * .28 + vec2(uTime * .06, -uTime * .05));
+          float w2 = wn(p * .61 + vec2(-uTime * .04, uTime * .07) + 4.3);
+          vec2 pw = p + vec2(w1 - .5, w2 - .5) * 1.15;
+          float windMod = .55 + .55 * wn(p * .042 + vec2(uTime * .03, uTime * .02));
+          vec2 gCap = (wave(pw, normalize(vec2(.89, .45)), 3.1, .0036, 1.8)
+            + wave(pw, normalize(vec2(-.41, .91)), 4.7, .0022, 2.4)) * capMid;
+          if (capHi > .005) {
+            gCap += wave(pw + vec2(w2 * .6, -w1 * .6), normalize(vec2(.61, -.79)), 7.6, .0010, 3.1) * capHi;
+          }
+          g += gCap * windMod;
+        }
+      }
       g *= mix(.35, 1.0, fine);
       // Rain: expanding rings in a jittered 1.6 m grid.
       if (uRain > .01) {
@@ -166,40 +189,77 @@ export const waterMaterial = new THREE.ShaderMaterial({
           g += (dv / max(d, 1e-3)) * ring * .22 * uRain * fine;
         }
       }
-      // IDOK-951: organic noise-modulated swimmer ripples & clear Kelvin V-wake + slipstream froth (zero target bullseyes).
+      // Separate calm ambient surface slope gAmb from swimmer-driven ripples gSwim so untouched water ahead stays
+      // glass-calm while the swimmer's bow wave, shoulder collar, stroke rings, and Kelvin V-wake physically bend reflections.
+      // Every spatial envelope is smoothly windowed to 0.0 strictly inside its bounding guard (zero straight cutoff seams).
+      vec2 gAmb = g;
+      vec2 gSwim = vec2(0.0);
       float swimFoam = 0.0;
       if (uSwimPos.w > .01) {
         vec2 sd = p - uSwimPos.xz;
         float sr = length(sd);
-        if (sr < 3.4) {
+        float moveAmt = uSwimDir.z;
+        float strokePulse = mix(.68, 1.0, .5 + .5 * sin(uSwimDir.w * 2.0));
+        if (sr < 4.5) {
+          float collarWin = 1.0 - smoothstep(2.4, 4.3, sr);
           float ang = atan(sd.y, sd.x);
           float n1 = wn(p * 2.0 + vec2(uTime * .45, -uTime * .38));
           float n2 = wn(p * 4.4 - vec2(uTime * .62, uTime * .51));
-          float srWarp = sr + (n1 - .5) * .42 + sin(ang * 3.0 + uTime * 1.6) * .10;
-          float envR = exp(-sr * 1.28) * uSwimPos.w * (.50 + .50 * n2);
-          float sw = sin(srWarp * 7.0 - uTime * 5.6);
-          g += (sd / max(sr, .08)) * sw * .19 * envR * fine;
-          // Soft organic waterline collar & treading shimmer around shoulders/hands.
-          float collar = exp(-sr * 2.15) * smoothstep(.28, .84, n2 * .64 + (.5 + .5 * sw) * .36);
-          swimFoam += collar * uSwimPos.w * .44;
+          float srWarp = sr + (n1 - .5) * .42 + sin(ang * 3.0 + uSwimDir.w) * .10;
+          float envR = exp(-sr * 1.25) * collarWin * uSwimPos.w * (.50 + .50 * n2);
+          float sw = sin(srWarp * 7.2 - uSwimDir.w * 2.2 - uTime * 2.4);
+          float collarAmp = mix(.065, .20 * strokePulse, moveAmt);
+          gSwim += (sd / max(sr, .12)) * sw * collarAmp * envR * fine;
+          // Delicate organic waterline collar shimmer around shoulders/hands (no foggy blob).
+          float collar = exp(-sr * 2.45) * collarWin * smoothstep(.42, .88, n2 * .64 + (.5 + .5 * sw) * .36);
+          swimFoam += collar * uSwimPos.w * mix(.22, .38, moveAmt);
         }
-        if (uSwimDir.z > .08 && sr < 7.2) {
+        if (moveAmt > .04 && sr < 9.5) {
+          float wakeOuterWin = 1.0 - smoothstep(6.8, 9.2, sr);
           vec2 fwd = uSwimDir.xy;
           vec2 right = vec2(-fwd.y, fwd.x);
           float along = dot(-sd, fwd);
-          if (along > -.25 && along < 6.4) {
-            float across = abs(dot(sd, right));
-            float wakeW = .26 + max(along, 0.0) * .36;
+          float signedAcross = dot(sd, right);
+          float across = abs(signedAcross);
+          // Smooth centerline sign avoids any hard discontinuity right down across == 0.
+          float sideSign = smoothstep(-.24, .24, signedAcross) * 2.0 - 1.0;
+          vec2 outDir = right * sideSign;
+          float nW = wn(p * 3.0 - fwd * (uTime * 1.9));
+          float nW2 = wn(p * 6.2 + right * (uTime * .7));
+
+          // 1) Forward curved bow wave pushed ahead of chest & shoulders (smoothly windowed, zero hard chop).
+          float bowWin = smoothstep(-1.35, -.75, along) * (1.0 - smoothstep(.35, 1.25, along))
+            * (1.0 - smoothstep(1.15, 2.15, across)) * wakeOuterWin;
+          if (bowWin > .001) {
+            float bowCenter = -.32 + across * across * .26;
+            float bowEnv = exp(-pow((along - bowCenter) * 2.6, 2.0)) * exp(-across * across * .85) * bowWin * moveAmt;
+            float bowWave = sin((along - bowCenter) * 12.5 - uTime * 3.8 + nW * 1.5);
+            vec2 bowSlopeDir = normalize(fwd * .62 + outDir * (.78 * smoothstep(.05, .45, across)));
+            gSwim += bowSlopeDir * bowWave * .26 * bowEnv * strokePulse * fine;
+            swimFoam += bowEnv * smoothstep(.44, .86, nW) * .28;
+          }
+
+          // 2) Crisp twin Kelvin V-wake arms + subtle centerline kick turbulence trailing behind swimmer.
+          float trailWin = smoothstep(-.45, .28, along) * (1.0 - smoothstep(5.2, 8.2, along)) * wakeOuterWin;
+          if (trailWin > .001) {
+            float alongPos = max(along, 0.0);
+            float wakeW = .30 + alongPos * .37;
             float armDist = abs(across - wakeW);
-            float armFade = smoothstep(-.12, .32, along) * exp(-max(along, 0.0) * .44);
-            float nW = wn(p * 3.0 - fwd * (uTime * 1.9));
-            float nW2 = wn(p * 6.2 + right * (uTime * .7));
-            float vArm = exp(-armDist * armDist * 10.5) * armFade * uSwimDir.z;
-            float vWave = sin(armDist * 10.0 - uTime * 4.8 + nW * 2.4);
-            vec2 outDir = right * sign(dot(sd, right) + 1e-4);
-            g += outDir * vWave * .18 * vArm * (.55 + .45 * nW) * fine;
-            float slip = exp(-(across * across) / (.12 + max(along, 0.0) * .10)) * armFade * smoothstep(.26, .80, nW * .65 + nW2 * .35) * uSwimDir.z;
-            swimFoam += vArm * smoothstep(.32, .84, nW) * .48 + slip * .46;
+            float armFade = trailWin * exp(-alongPos * .32);
+            // Multi-crest Kelvin wave train along each V-arm for crisp undulating reflection ripples
+            float vArm = exp(-armDist * armDist * 7.5) * armFade * moveAmt;
+            float vWave = sin(armDist * 13.5 - uTime * 5.2 + nW * 1.5);
+            gSwim += outDir * vWave * .30 * vArm * (.60 + .40 * nW) * fine;
+
+            // Narrow centerline kick trail behind feet
+            float kickEnv = exp(-(across * across) / (.11 + alongPos * .09)) * smoothstep(.22, .72, along) * exp(-alongPos * .44) * trailWin * moveAmt;
+            float kickWave = sin(along * 9.0 - uTime * 7.0 + nW2 * 2.4);
+            gSwim += (outDir * kickWave + fwd * cos(along * 6.8 - uTime * 5.8)) * .15 * kickEnv * fine;
+
+            // Crisp lacy V-crest & narrow slipstream foam (never a muddy solid patch)
+            float vCrestFoam = exp(-armDist * armDist * 16.0) * armFade * moveAmt * smoothstep(.42, .86, nW) * .42;
+            float slipFoam = exp(-(across * across) / (.08 + alongPos * .06)) * armFade * moveAmt * smoothstep(.46, .88, nW * .60 + nW2 * .40) * .30;
+            swimFoam += vCrestFoam + slipFoam;
           }
         }
         for (int i = 0; i < 4; i++) {
@@ -208,22 +268,26 @@ export const waterMaterial = new THREE.ShaderMaterial({
             vec2 wd = p - wk.xy;
             float wr = length(wd);
             float rad = .24 + wk.z * 1.35;
-            if (wr < rad + .9) {
+            if (wr < rad + 1.25) {
+              float ringWin = 1.0 - smoothstep(rad + .65, rad + 1.20, wr);
               float nK = wn(p * 3.1 + float(i) * 1.7);
-              float band = exp(-pow(wr - rad, 2.0) * 6.5) * wk.w * (.42 + .58 * nK);
-              if (band > .01) {
-                g += (wd / max(wr, .08)) * sin((wr - rad) * 9.5 + nK * 2.2) * .11 * band * fine;
-                swimFoam += band * smoothstep(.40, .86, nK) * .20;
+              float band = exp(-pow(wr - rad, 2.0) * 6.5) * ringWin * wk.w * (.42 + .58 * nK);
+              if (band > .005) {
+                gSwim += (wd / max(wr, .10)) * sin((wr - rad) * 10.0 + nK * 2.0) * .17 * band * fine;
+                swimFoam += band * smoothstep(.48, .88, nK) * .18;
               }
             }
           }
         }
+        g += gSwim;
       }
       vec3 v = normalize(cameraPosition - vFogWorld);
       if (!gl_FrontFacing) {
         vec3 nUp = normalize(vec3(g.x * 2.1, -1.0, g.y * 2.1));
         float upDot = clamp(dot(nUp, v), 0.0, 1.0);
-        float windowMask = smoothstep(.22, .68, upDot);
+        // Smoothly fade Snell's window near shallow shoreline edges so the water-mesh boundary never shows a hard cut underwater.
+        float shoreUwFade = smoothstep(.08, .65, max(vDepth, 0.0));
+        float windowMask = smoothstep(.22, .68, upDot) * shoreUwFade;
         // Non-orthogonal domain-warped organic caustics (no sin*cos checkerboard grid) with crisp liquid filigree.
         vec2 cp = p * .62 + g * 2.4;
         float nWarp = wn(cp * 1.35 + vec2(uTime * .24, -uTime * .19));
@@ -236,7 +300,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
         vec3 deepWater = mix(vec3(.07, .28, .29), vec3(.02, .08, .10), uNight);
         vec3 skyThrough = mix(vec3(.48, .84, .82), uHorizon * .92 + vec3(.18, .34, .32), .40) * (1.0 - uNight * .72);
         vec3 underCol = mix(deepWater, skyThrough, windowMask * .90);
-        underCol += vec3(.36, .76, .70) * caustic * (.26 + .74 * windowMask) * (1.0 - uNight * .75);
+        underCol += vec3(.36, .76, .70) * caustic * (.26 + .74 * windowMask) * shoreUwFade * (1.0 - uNight * .75);
         underCol += uSunLight * pow(max(dot(reflect(-v, nUp), -uSun), 0.0), 32.0) * .82 * windowMask;
         float uwFog = 1.0 - exp(-dist * .11);
         float horizonBlend = 1.0 - smoothstep(0.0, .18, upDot);
@@ -245,17 +309,122 @@ export const waterMaterial = new THREE.ShaderMaterial({
         return;
       }
       vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
+      vec2 nAmbXZ = normalize(vec3(-gAmb.x, 1.0, -gAmb.y)).xz;
       float cosT = clamp(dot(n, v), 0.0, 1.0);
-      float fresnel = mix(.3, 1.0, pow(1.0 - cosT, 3.0)) * (1.0 - .25 * uRain);
-      float reflDistort = .044 + .05 * uRain + uSwimPos.w * .014 * (1.0 - smoothstep(4.0, 22.0, dist));
-      vec2 uv = vProj.xy / vProj.w + n.xz * reflDistort * mix(1.0, .35, smoothstep(60.0, 900.0, dist));
-      vec3 refl = texture2D(tMirror, clamp(uv, .001, .999)).rgb;
-      refl = mix(refl, mix(uHorizon, uBody, .35), max(vMismatch, 1.0 - uMirrorReady));
-      vec3 col = mix(uBody, refl, fresnel * .94);
-      col = mix(col, mix(vec3(.92, .98, .96), uBody, .20 + uNight * .55), clamp(swimFoam, 0.0, .48));
-      // Sun / moon glitter on the ripples.
-      float spec = pow(max(dot(reflect(-v, n), uSun), 0.0), 220.0);
-      col += uSunLight * spec * 1.4;
+      // Calm ambient grazing sway near the swimmer so undisturbed water ahead stays quiet while wake bends reflections.
+      float calmSwim = 1.0 - uSwimPos.w * .58 * (1.0 - smoothstep(6.0, 34.0, dist));
+      float distFade = mix(1.0, .32, smoothstep(55.0, 820.0, dist));
+      vec2 swimReflN = vec2(-gSwim.x, -gSwim.y) * (.17 * distFade);
+      if (uMaterialOverhaul < .5) {
+        float fresnel = mix(.3, 1.0, pow(1.0 - cosT, 3.0)) * (1.0 - .25 * uRain);
+        float reflDistort = (.044 + .05 * uRain) * calmSwim;
+        vec2 uv = vProj.xy / vProj.w + nAmbXZ * reflDistort * mix(1.0, .35, smoothstep(60.0, 900.0, dist)) + swimReflN;
+        vec3 refl = texture2D(tMirror, clamp(uv, .001, .999)).rgb;
+        refl = mix(refl, mix(uHorizon, uBody, .35), max(vMismatch, 1.0 - uMirrorReady));
+        vec3 col = mix(uBody, refl, fresnel * .94);
+        col = mix(col, mix(vec3(.92, .98, .96), uBody, .20 + uNight * .55), clamp(swimFoam, 0.0, .48));
+        // Sun / moon glitter on the ripples.
+        float spec = pow(max(dot(reflect(-v, n), uSun), 0.0), 220.0);
+        col += uSunLight * spec * 1.4;
+        gl_FragColor = vec4(col, 1.0);
+        #include <fog_fragment>
+        return;
+      }
+
+      // IDOK-1156 Module C: Physical Guilin Optical Water (calibrated to real Li River & Shanhu refs)
+      float depth = max(vDepth, 0.0);
+      float shoreNoise = wn(p * .55 + vec2(uTime * .08, -uTime * .06));
+      float effDepth = max(depth + (shoreNoise - .5) * .22, 0.0);
+
+      // True Schlick Fresnel (F0 = 0.025) so grazing angles mirror sharply (70-92%) while steeper angles reveal depth
+      float schlick = .025 + .975 * pow(1.0 - cosT, 4.4);
+      // Slight gentle boost at mid angles so Guilin's iconic "水是镜子" silhouette reflections remain clear
+      float fresnel = clamp(mix(schlick, .22 + .78 * pow(1.0 - cosT, 3.2), .36), .04, .96) * (1.0 - .26 * uRain);
+      // Suppress grazing reflection right at the 0..0.18m shoreline wet edge so shallow rocks/meniscus read cleanly
+      float shoreReflAtten = smoothstep(.02, .30, effDepth);
+      fresnel *= mix(.35, 1.0, shoreReflAtten);
+
+      // Anisotropic reflection distortion: calm undisturbed water ahead, strong wake-coupled refraction along swimmer path
+      float duskNight = max(uNight, uTwilight * .85);
+      float reflDistort = (.036 + .048 * uRain) * calmSwim * distFade;
+      vec2 anisoN = vec2(nAmbXZ.x * mix(1.0, .72, duskNight), nAmbXZ.y * mix(1.0, 1.38, duskNight));
+      vec2 uv = vProj.xy / vProj.w + anisoN * reflDistort + swimReflN;
+      vec3 refl = texture2D(tMirror, clamp(uv, .002, .998)).rgb;
+      // Dusk/night 碎金碎银: 4-tap vertical ripple-refraction drag strictly on true light sources (>0.76 dusk / >0.56 night),
+      // broken into organic rotated-noise horizontal liquid shards (ZERO Cartesian grid artifacts).
+      if (duskNight > .05 && uMirrorReady > .5 && vMismatch < .5) {
+        float sFade = mix(1.0, .38, smoothstep(40.0, 340.0, dist)) * (1.0 - smoothstep(.10, .42, fp));
+        float sv = (.0042 + abs(n.z) * .016) * duskNight * sFade;
+        float jx = (wn(p * 1.4 + vec2(uTime * .6, 0.0)) - .5) * .0038 * sFade;
+        vec3 t1 = texture2D(tMirror, clamp(uv + vec2( jx, sv), .002, .998)).rgb;
+        vec3 t2 = texture2D(tMirror, clamp(uv + vec2(-jx, -sv), .002, .998)).rgb;
+        vec3 t3 = texture2D(tMirror, clamp(uv + vec2(-jx * 1.5, sv * 2.1), .002, .998)).rgb;
+        vec3 t4 = texture2D(tMirror, clamp(uv + vec2( jx * 1.5, -sv * 2.1), .002, .998)).rgb;
+        float hotThr = mix(.76, .56, uNight);
+        vec3 hot = (max(t1 - hotThr, 0.0) + max(t2 - hotThr, 0.0)) * .72 + (max(t3 - hotThr, 0.0) + max(t4 - hotThr, 0.0)) * .44;
+        vec2 vdir = normalize(p - cameraPosition.xz + 1e-4);
+        vec2 vacross = vec2(-vdir.y, vdir.x);
+        float aCoord = dot(p, vacross), dCoord = dot(p, vdir);
+        float warpS = wn(p * .27 + vec2(uTime * .08, -uTime * .07));
+        float sh1 = wn(vec2(aCoord * .42 + warpS * 1.8, dCoord * 2.1 + uTime * .75));
+        float sh2 = wn(vec2(aCoord * .78 - warpS * 1.4, dCoord * 3.8 - uTime * .55) + 7.3);
+        float shardMask = mix(.38, 1.55, smoothstep(.34, .76, sh1 * .58 + sh2 * .42));
+        vec3 selfHot = max(refl - hotThr, 0.0);
+        refl += (hot * shardMask * .92 + selfHot * (shardMask - 1.0) * .45) * duskNight * sFade;
+      }
+      refl = mix(refl, mix(uHorizon * .88, uBody * .85, .38), max(vMismatch, 1.0 - uMirrorReady));
+
+      // Dusk/night physical darkening of the water body toward deep ink-jade #0D1816 (display space)
+      float darkK = mix(1.0, .42, uTwilight * (1.0 - uNight)) * mix(1.0, .22, uNight);
+      vec3 inkJade = vec3(.051, .094, .086) * mix(1.0, .62, uNight);
+
+      // Beer-Lambert optical water volume: damp dark cobble shelf -> mid Guilin jade-olive -> deep ink-jade
+      float dayLit = (1.0 - uNight * .82) * (1.0 - .32 * uRain);
+      // Sober wet grey-brown river cobbles (darkened right at edge so shoreline merges seamlessly with damp rock)
+      vec3 shallowBedCol = mix(vec3(.14, .16, .12), vec3(.24, .23, .17), wn(p * 1.45) * .65 + wn(p * 4.8) * .35);
+      float pebble = wn(p * 6.8 + n.xz * .6) * .55 + wn(p * 15.5 + n.xz * .8) * .45;
+      shallowBedCol *= (.78 + .36 * pebble) * darkK * (1.0 - .22 * uRain);
+      // Animated shallow-water sunlight caustics peak in 0.25..0.95m water (fade to 0 at shoreline edge!)
+      float shallowMask = smoothstep(.08, .32, effDepth) * exp(-effDepth * 1.95) * (1.0 - smoothstep(28.0, 120.0, dist));
+      if (shallowMask > .01 && dayLit > .15) {
+        vec2 cp = p * .92 + g * 3.1;
+        float nw = wn(cp * 1.4 + vec2(uTime * .28, -uTime * .22));
+        float c1 = sin(dot(cp, vec2(2.3, .85)) + uTime * 1.85 + nw * 3.2);
+        float c2 = sin(dot(cp, vec2(-1.4, 2.2)) - uTime * 1.55 + c1 * .75);
+        float caustic = pow(clamp(1.0 - abs(c1 * .52 + c2 * .48), 0.0, 1.0), 3.4);
+        shallowBedCol += uSunLight * caustic * .20 * shallowMask * dayLit * (1.0 - .75 * uRain);
+      }
+
+      // Mid & deep Guilin water body calibrated to real refs (#08/#01: desaturated subtropical olive-jade, not neon teal)
+      vec3 midJade = mix(vec3(.25, .39, .34), uBody * .84, .48) * darkK;
+      vec3 deepJade = mix(vec3(.11, .21, .19), uBody * .44, .42) * darkK;
+      midJade = mix(midJade, inkJade * 1.35, duskNight * .45);
+      deepJade = mix(deepJade, inkJade, duskNight * .70);
+      vec3 waterVol = mix(midJade, deepJade, 1.0 - exp(-effDepth * .68));
+      // Soft Beer-Lambert wavelength transmittance (red absorbs first) dissolving the cobble shelf into jade
+      vec3 trans = exp(-effDepth * vec3(1.25, .75, .90));
+      vec3 refracted = mix(waterVol, shallowBedCol, clamp(trans, vec3(0.0), vec3(1.0)));
+
+      // Subtle forward backlit jade subsurface scatter when looking toward low sun across gentle ripples
+      float backScatter = pow(max(dot(v, -uSun), 0.0), 4.0) * (1.0 - cosT) * smoothstep(.2, 1.4, effDepth);
+      refracted += vec3(.08, .22, .16) * backScatter * dayLit * .55;
+
+      vec3 col = mix(refracted, refl, fresnel);
+
+      // No shoreline foam outline (it traced the 4 m grid). Instead: natural wet-dark contact falloff over
+      // effDepth < 0.35 m so the bank nestles into damp stone and the low-poly edge disappears.
+      float shoreContact = 1.0 - smoothstep(.0, .35, effDepth);
+      col *= 1.0 - .30 * shoreContact * shoreContact;
+      vec3 foamTint = mix(vec3(.88, .92, .89), uBody * .9 + vec3(.14), .24 + uNight * .55);
+      col = mix(col, foamTint, clamp(swimFoam, 0.0, .52));
+
+      // Crisp dual-lobe sun/moon glitter (pinpoint diamond sparkle + soft directional water sheen)
+      vec3 rDir = reflect(-v, n);
+      float rSun = max(dot(rDir, uSun), 0.0);
+      float specSharp = pow(rSun, 420.0) * 1.85 * (1.0 - .75 * uRain);
+      float specBroad = pow(rSun, 44.0) * .18 * (1.0 - .55 * uRain);
+      col += uSunLight * (specSharp + specBroad) * mix(.35, 1.0, shoreReflAtten);
+
       gl_FragColor = vec4(col, 1.0);
       #include <fog_fragment>
     }`,
@@ -263,6 +432,8 @@ export const waterMaterial = new THREE.ShaderMaterial({
 Object.assign(waterMaterial.uniforms,atmo,{
   uBody:body,
   uSunLight:sunLight,
+  uMaterialOverhaul:materialOverhaulUniforms.uMaterialOverhaul,
+  uTwilight:materialOverhaulUniforms.uTwilight,
   uSwimPos:swimPosUniform,
   uSwimFlowPhase:swimFlowPhaseUniform,
   uSwimDir:swimDirUniform,
@@ -276,10 +447,13 @@ type FarWaterPatch = {box:THREE.Box3; hidden:boolean}
 const live = new Set<WaterPatch>()
 let farPatches:FarWaterPatch[] = []
 
-function finish(positions:Float32Array, level:number, x:number, z:number) {
+function finish(positions:Float32Array, level:number, x:number, z:number, depths?:Float32Array) {
   if(!positions.length) return null
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position',new THREE.BufferAttribute(positions,3))
+  const vCount = positions.length / 3
+  const dAttr = depths && depths.length === vCount ? depths : new Float32Array(vCount).fill(4.5)
+  geometry.setAttribute('aDepth',new THREE.BufferAttribute(dAttr,1))
   geometry.computeBoundingSphere()
   const mesh = new THREE.Mesh(geometry,waterMaterial)
   mesh.layers.set(WATER_LAYER); mesh.userData.level = level; mesh.position.set(x,0,z)
@@ -287,7 +461,7 @@ function finish(positions:Float32Array, level:number, x:number, z:number) {
 }
 
 export function chunkWater(water:Int16Array, bed:Int16Array, x:number, z:number) {
-  const positions:number[] = [], counts = new Map<number,number>()
+  const positions:number[] = [], depths:number[] = [], counts = new Map<number,number>()
   let minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity, minZ=Infinity, maxZ=-Infinity
   for(let row=0;row<64;row++) for(let col=0;col<64;col++) {
     let level = -Infinity, wet = 0
@@ -300,7 +474,12 @@ export function chunkWater(water:Int16Array, bed:Int16Array, x:number, z:number)
     if(level<minY) minY=level; if(level>maxY) maxY=level
     if(z0<minZ) minZ=z0; if(z1>maxZ) maxZ=z1
     if(wet===4&&corners.every(at=>water[at]===water[corner]&&water[at]>bed[at])){
+      const d00=Math.max(0,(water[corner]-bed[corner])/10)
+      const d01=Math.max(0,(water[corner+65]-bed[corner+65])/10)
+      const d10=Math.max(0,(water[corner+1]-bed[corner+1])/10)
+      const d11=Math.max(0,(water[corner+66]-bed[corner+66])/10)
       positions.push(x0,level,z0, x0,level,z1, x1,level,z0, x1,level,z0, x0,level,z1, x1,level,z1)
+      depths.push(d00, d01, d10, d10, d01, d11)
       continue
     }
     for(const triangle of [[corner,corner+65,corner+1],[corner+1,corner+65,corner+66]]){
@@ -311,17 +490,17 @@ export function chunkWater(water:Int16Array, bed:Int16Array, x:number, z:number)
         const height=water[at]===-32768?shoreLevel:water[at]
         return {x:x+4*(at%65),z:z+4*Math.floor(at/65),y:height/10,depth:height-bed[at]}
       })
-      const clipped=[]
+      const clipped:{x:number;y:number;z:number;depthM:number}[]=[]
       for(let index=0;index<3;index++){
         const start=vertices[index],end=vertices[(index+1)%3]
-        if(start.depth>0)clipped.push(start)
+        if(start.depth>0)clipped.push({x:start.x,y:start.y,z:start.z,depthM:start.depth/10})
         if((start.depth>0)!==(end.depth>0)){
           const t=start.depth/(start.depth-end.depth)
-          clipped.push({x:start.x+t*(end.x-start.x),y:start.y+t*(end.y-start.y),z:start.z+t*(end.z-start.z)})
+          clipped.push({x:start.x+t*(end.x-start.x),y:start.y+t*(end.y-start.y),z:start.z+t*(end.z-start.z),depthM:0})
         }
       }
       for(let index=2;index<clipped.length;index++)for(const vertex of [clipped[0],clipped[index-1],clipped[index]]){
-        positions.push(vertex.x,vertex.y,vertex.z);minY=Math.min(minY,vertex.y)
+        positions.push(vertex.x,vertex.y,vertex.z);depths.push(vertex.depthM);minY=Math.min(minY,vertex.y)
       }
     }
   }
@@ -337,7 +516,7 @@ export function chunkWater(water:Int16Array, bed:Int16Array, x:number, z:number)
   }
   const patch:WaterPatch = {x, z, level:dominant, box,probes:[...probes.values()]}
   live.add(patch)
-  return {positions:Float32Array.from(positions), level:dominant, dispose(){live.delete(patch)}}
+  return {positions:Float32Array.from(positions), depths:Float32Array.from(depths), level:dominant, dispose(){live.delete(patch)}}
 }
 
 const srgbLut = Float32Array.from({length:256},(_,i)=>{
@@ -552,6 +731,7 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   if(env.night>.5) sunLight.value.setRGB(.5,.55,.65).multiplyScalar(env.night*.6)
   if(!Number.isFinite(level)){lastReflection=-Infinity;return}
   waterMaterial.uniforms.uMirrorLevel.value = level
+  setOverhaulWaterLevel(level)
   renderer.getDrawingBufferSize(size)
   const scale=ground ? .375 : .5
   const w = Math.max(1,Math.round(size.x*scale)), h = Math.max(1,Math.round(size.y*scale))
@@ -559,15 +739,20 @@ export function renderMirror(renderer:THREE.WebGLRenderer, scene:THREE.Scene, ca
   const resized=mirrorTarget.width!==w||mirrorTarget.height!==h
   const now=performance.now()
   // Keep the clear-sky reflection for roughly two frames at low FPS.
-  // Camera, lighting or water-level changes refresh immediately; waves
-  // continue to sample the reflection with live distortion on every frame.
-  const reuseMs=ground?(isStrictMobileDevice()?120:55):Math.min(2500,Math.max(60,2*(now-lastWaterFrame)))
+  // While actively swimming right above the water on desktop, refresh every frame with tight tolerances
+  // so reflections track the swimmer smoothly instead of jumping every 55 ms / 0.75 m.
+  const swimmingActive = swimPosUniform.value.w > .01
+  const reuseMs = ground
+    ? (isStrictMobileDevice() ? 120 : (swimmingActive ? 0 : 55))
+    : Math.min(2500, Math.max(60, 2 * (now - lastWaterFrame)))
+  const posTolSq = ground ? (swimmingActive ? .015 ** 2 : .75 ** 2) : .04
+  const rotTol = ground ? (swimmingActive ? .0015 : Math.PI / 60) : .0015
   lastWaterFrame=now
   if(allowReuse && !resized && now-lastReflection<reuseMs && level===lastLevel &&
      lastSun.distanceToSquared(env.sunDir)<.00001 &&
-     camera.projectionMatrix.equals(lastProjection) && (ground
-       ? lastPosition.distanceToSquared(camera.position)<.75**2 && lastRotation.angleTo(camera.quaternion)<Math.PI/60
-       : lastPosition.distanceToSquared(camera.position)<.04 && lastRotation.angleTo(camera.quaternion)<.0015))return
+     camera.projectionMatrix.equals(lastProjection) &&
+     lastPosition.distanceToSquared(camera.position)<posTolSq &&
+     lastRotation.angleTo(camera.quaternion)<rotTol)return
   if(resized)mirrorTarget.setSize(w,h)
   lastSun.copy(env.sunDir)
   lastReflection=now;lastLevel=level

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {look} from './config'
+import {materialOverhaulUniforms} from './material-overhaul'
 import palette from '../../../pipeline/palette.json'
 
 // IDOK-432: World-space urban ground, riverbank & slope PBR detail system.
@@ -176,12 +177,16 @@ function getUrbanGroundUniforms():Record<string,THREE.IUniform> {
 
 // Mount onto urban chunk terrain and overview terrain (call AFTER countryside(material) when present).
 export function urbanGround(material:THREE.Material):void {
+  if (material instanceof THREE.MeshStandardMaterial) {
+    // Keep diffuse IBL restrained on terrain so HemisphereLight isn't double-counted, while wet shorelines still gleam.
+    material.envMapIntensity = 0.28
+  }
   const previous = material.onBeforeCompile
   const cache = material.customProgramCacheKey()
-  material.customProgramCacheKey = ()=>cache + '-urban-ground-2'
+  material.customProgramCacheKey = ()=>cache + '-urban-ground-3'
   material.onBeforeCompile = function(shader:Shader, renderer) {
     previous.call(this, shader, renderer)
-    Object.assign(shader.uniforms, getUrbanGroundUniforms())
+    Object.assign(shader.uniforms, getUrbanGroundUniforms(), materialOverhaulUniforms)
     const hasCountryside = Boolean(shader.uniforms.uRegion)
     const needRainDecl = !shader.fragmentShader.includes('uniform float uRain')
 
@@ -198,6 +203,8 @@ export function urbanGround(material:THREE.Material):void {
       .replace('#include <common>', `#include <common>
 uniform sampler2D uUgTex;
 uniform float uGroundUpgrade;
+uniform float uMaterialOverhaul;
+uniform float uWaterLevel;
 ${needRainDecl ? 'uniform float uRain;' : ''}
 uniform vec3 uUgGround, uUgGreen, uUgTrack, uUgCourt, uUgYard;
 uniform vec3 uUgBareA, uUgBareB, uUgGrassA, uUgGrassB, uUgSoil, uUgRockA, uUgRockB;
@@ -327,6 +334,41 @@ if (uGroundUpgrade > 0.5) {
       targetCol *= mix(1.0, 0.72, uRain * wetMask);
     }
 
+    // IDOK-1156 Module C: tide marks — 0..0.45 m air-exposed wet dark stone (x0.40, rough 0.14) layered over a
+    // 0.30..1.05 m damp moss/stain band (x0.68, rough 0.42). Submerged riverbed (hWater < -0.55 m) smoothly reverts
+    // to matte underwater stone with zero hard depth cutoff and zero specular noise when diving.
+    float shoreWetSplash = 0.0;
+    float shoreWetCap = 0.0;
+    float shoreMoss = 0.0;
+    float uwMatteFade = 1.0;
+    if (uMaterialOverhaul > 0.5) {
+      float hWater = vFogWorld.y - uWaterLevel;
+      uwMatteFade = smoothstep(-0.75, -0.05, hWater);
+      if (hWater < 1.35) {
+        // IDOK-1156 v3: Neutralize leftover bilinear cyan-teal baked-water fringe along shorelines & shallow bed
+        float cyanBias = clamp((min(baseRgb.g, baseRgb.b) - baseRgb.r) * 6.5, 0.0, 1.0);
+        float nearLine = 1.0 - smoothstep(-0.1, 0.95, hWater);
+        float fringeMask = clamp(cyanBias * nearLine * 1.6 + (1.0 - smoothstep(-0.15, 0.30, hWater)) * 0.72 * uwMatteFade, 0.0, 1.0);
+        targetCol = mix(targetCol, rockCol * 0.58, fringeMask * 0.88);
+        // Smooth matte silt darkening on deep submerged riverbed (no depth cliff!)
+        float subBed = 1.0 - uwMatteFade;
+        targetCol = mix(targetCol, rockCol * 0.55, subBed * 0.48);
+
+        float bankGate = clamp(wBank * 1.40 + slopeSteep * 0.90 + fringeMask * 1.20 + (1.0 - smoothstep(-0.2, 0.65, hWater)), 0.0, 1.0) * uwMatteFade;
+        if (bankGate > 0.04) {
+          float wJit = m1 * 0.13 + m2 * 0.07 + (gRock - 0.5) * 0.10;
+          float hw = hWater + wJit;
+          shoreWetSplash = (1.0 - smoothstep(0.30, 0.52, hw)) * bankGate;
+          shoreWetCap = (1.0 - smoothstep(0.75, 1.15, hw)) * bankGate;
+          float mossPatch = smoothstep(0.36, 0.72, gGrass * 0.55 + (0.5 + 0.5 * m2) * 0.45);
+          shoreMoss = smoothstep(0.18, 0.38, hw) * (1.0 - smoothstep(0.80, 1.15, hw)) * mossPatch * bankGate;
+          targetCol *= mix(1.0, 0.66, shoreWetCap);
+          targetCol *= mix(1.0, 0.38 / 0.66, shoreWetSplash);
+          targetCol = mix(targetCol, vec3(0.072, 0.108, 0.045), shoreMoss * 0.56);
+        }
+      }
+    }
+
     diffuseColor.rgb = mix(baseRgb, targetCol, ugInside);
 
     // Per-material roughness variation
@@ -337,8 +379,13 @@ if (uGroundUpgrade > 0.5) {
     roughTarget = mix(roughTarget, 0.88 + (0.5 - gRock) * 0.16, max(wBank, slopeSteep * (wBare + wGreen)));
     roughTarget = mix(roughTarget, 0.82 + (0.5 - gStone) * 0.10, wSpecial);
     if (uRain > 0.01) {
-      roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0));
+      roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0) * uwMatteFade);
     }
+    if (shoreWetCap > 0.01) {
+      roughTarget = mix(roughTarget, 0.42, shoreWetCap * 0.85);
+      roughTarget = mix(roughTarget, 0.14, shoreWetSplash * 0.92);
+    }
+    roughTarget = mix(0.95, roughTarget, uwMatteFade);
     ugRoughShift = (roughTarget - 1.0) * ugInside;
 
     if (ugBumpFade > 0.001) {
@@ -348,13 +395,13 @@ if (uGroundUpgrade > 0.5) {
       float slopeWeight = max(wBank, slopeSteep * (wBare + wGreen));
       float grassWeight = clamp(wGreen * (1.0 - slopeSteep) + wBare * slopeMid * (1.0 - slopeSteep), 0.0, 1.0);
       float h = hUrban * flatBare + hGrass * grassWeight + hRock * slopeWeight;
-      ugBumpH = h * 0.23 * ugBumpFade * ugInside;
+      ugBumpH = h * 0.23 * ugBumpFade * ugInside * mix(0.18, 1.0, uwMatteFade);
     }
   }
 }
 #endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-roughnessFactor = clamp(roughnessFactor + ugRoughShift, 0.25, 1.0);`)
+roughnessFactor = clamp(roughnessFactor + ugRoughShift, 0.13, 1.0);`)
       .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 if (uGroundUpgrade > 0.5) {
   vec3 ugDpx = dFdx(-vViewPosition), ugDpy = dFdy(-vViewPosition);

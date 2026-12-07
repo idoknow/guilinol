@@ -20,6 +20,7 @@ import {countryside,setupCountryside,touchesCountryside} from './look/countrysid
 import {urbanGround} from './look/urban-ground'
 import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
+import {buildTileWaterfrontGroundcover} from './look/groundcover'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
 import {peakBoreGeometry} from './peak-bores'
@@ -599,7 +600,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
-    walls, facadeDetails, pond:pond?.positions ?? null, bridge,
+    walls, facadeDetails, pond:pond?.positions ?? null, pondDepth:pond?.depths ?? null, bridge,
     streetSurface:streets.surface,
     streetLining:northLining?.geometry,
     galleryLining,
@@ -613,9 +614,12 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     parked:streets.parked,
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
+  const groundcover = buildTileWaterfrontGroundcover(tile.x, tile.z, segments, step, water, underlay, terrainLevel, surfaceAt)
+  if (groundcover) group.add(groundcover.group)
   return {
     group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,peakBore,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
+      groundcover?.dispose()
       gallery?.geometry.dispose();galleryLining?.dispose()
       peakBore?.dispose()
       if(tunnel){

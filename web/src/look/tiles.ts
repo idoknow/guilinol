@@ -3,6 +3,7 @@ import railwayStyle from '../../../pipeline/railway-style.json'
 import {shareAtmosphere} from './atmosphere'
 import {cityUpgradeUniforms} from '../city-upgrade/state'
 import {groundUpgradeUniforms,sharedGroundDetailTexture} from './urban-ground'
+import {materialOverhaulUniforms} from './material-overhaul'
 import {verifyKtx2Transcoder, type TranscoderAssets} from '../lib/rapier-wasm'
 import {waitForAssetRetry} from '../ui/gl-lost'
 
@@ -93,7 +94,8 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       if (stDist > 60.) discard;
     } else`
   const channels:Channel[]=building?['wall','roof']:['road','sidewalk','bank']
-  material.customProgramCacheKey=()=>cache+(building?'-tiles':'-tiles-3')
+  material.customProgramCacheKey=()=>cache+(building?'-tiles':'-tiles-4')
+  if(!building && material instanceof THREE.MeshStandardMaterial) material.envMapIntensity = 0.36
   const legacyRoadColor = new THREE.Color(0x4a4d50)
   const legacySidewalkColor = new THREE.Color(0x8e8d89)
   const legacyMarkingColor = new THREE.Color(0xf1eee4)
@@ -107,6 +109,9 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       shader.uniforms.uLegacySidewalk={value:legacySidewalkColor}
       shader.uniforms.uLegacyMarking={value:legacyMarkingColor}
       shader.uniforms.uRailBed={value:railBedTexture()}
+      shader.uniforms.uMaterialOverhaul=materialOverhaulUniforms.uMaterialOverhaul
+      shader.uniforms.uWaterLevel=materialOverhaulUniforms.uWaterLevel
+      shareAtmosphere(shader)
     }
     for(const key of channels)shader.uniforms['tile_'+key]=textures[key]
     if(!building)shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float aSurface; attribute float aAlong; varying float vSurface; varying float vAlong;').replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=aSurface; vAlong=aAlong;')
@@ -147,8 +152,9 @@ if (uGroundUpgrade < 0.5) {
   }
 }
 #endif`
-    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nuniform bool tilesReady;${building?'':'uniform float uCityUpgradeEnabled; uniform float uGroundUpgrade; uniform sampler2D uStreetMicroTex; uniform vec3 uLegacyRoad, uLegacySidewalk, uLegacyMarking; uniform sampler2D uRailBed; varying float vSurface; varying float vAlong;'}${channels.map(key=>`uniform sampler2D tile_${key};`).join('')}`)
-      .replace('#include <roughnessmap_fragment>',`float gDetail=1.;\n${roadMacro}\n#ifdef USE_FOG\n${building?'':`${railFar}${stationFinish}else if(vSurface>7.5){float k=abs(fract(vAlong/.6)-.5);diffuseColor.rgb*=mix(.74,1.,smoothstep(.15,.23,k));}`}if(tilesReady && ${building?'distance(vFogWorld,cameraPosition)':'stDist'}<${tileConfig.radius.toFixed(1)}){${building?
+    const uRainDecl = !building && !shader.fragmentShader.includes('uniform float uRain') ? ' uniform float uRain;' : ''
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nuniform bool tilesReady;${building?'':`uniform float uCityUpgradeEnabled; uniform float uGroundUpgrade; uniform float uMaterialOverhaul; uniform float uWaterLevel;${uRainDecl} uniform sampler2D uStreetMicroTex; uniform vec3 uLegacyRoad, uLegacySidewalk, uLegacyMarking; uniform sampler2D uRailBed; varying float vSurface; varying float vAlong;`}${channels.map(key=>`uniform sampler2D tile_${key};`).join('')}`)
+      .replace('#include <roughnessmap_fragment>',`float gDetail=1.;\nfloat stShoreRough=-1.;\nfloat stShoreW=0.;\nfloat stPuddle=0.;\n${roadMacro}\n#ifdef USE_FOG\n${building?'':`${railFar}${stationFinish}else if(vSurface>7.5){float k=abs(fract(vAlong/.6)-.5);diffuseColor.rgb*=mix(.74,1.,smoothstep(.15,.23,k));}`}if(tilesReady && ${building?'distance(vFogWorld,cameraPosition)':'stDist'}<${tileConfig.radius.toFixed(1)}){${building?
         `if(vRoof>=.5){diffuseColor.rgb*=${sample('roof','vFogWorld.xz')};}else if(vKind<15.5){diffuseColor.rgb*=${sample('wall','vec2(vFacade,vFloor*3.1)')};}`:
         `float stNearFade = 1.0 - smoothstep(140.0, ${tileConfig.radius.toFixed(1)}, stDist);
         if(vSurface<.5){
@@ -195,8 +201,52 @@ if (uGroundUpgrade < 0.5) {
             gDetail = mix(1.0, 0.90 + mk * 0.10, stNearFade);
             diffuseColor.rgb *= gDetail;
           }
-        }else if(vSurface>10.5){}else if(vSurface>9.5)diffuseColor.rgb*=mix(vec3(1.),${sample('sidewalk','vFogWorld.xz')},.3);else if(vSurface>6.5){}else if(vSurface>5.5){float dots=length(fract(vFogWorld.xz*12.)-.5);float detail=1.-smoothstep(.02,.08,fwidth(vFogWorld.x)+fwidth(vFogWorld.z));diffuseColor.rgb*=mix(.92,1.12,(1.-smoothstep(.14,.32,dots))*detail);}else if(vSurface>2.5)diffuseColor.rgb*=${sample('bank','vec2(vAlong,vFogWorld.y)')};`}}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);`)
-      .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>\n${building?'':`{vec3 stDpx=dFdx(-vViewPosition),stDpy=dFdy(-vViewPosition);float stH=gDetail*${tileConfig.bump.toFixed(3)},stHx=dFdx(stH),stHy=dFdy(stH);if(gDetail<.999&&(abs(stHx)+abs(stHy)>1e-5)){vec3 stR1=cross(stDpy,normal),stR2=cross(normal,stDpx);float stDet=dot(stDpx,stR1);if(abs(stDet)>1e-7){vec3 stGrad=stHx*stR1+stHy*stR2;float stScale=max(abs(stDet),length(stGrad)*4.);normal=normalize(normal-sign(stDet)*stGrad/stScale);}}}`}`)
+        }else if(vSurface>10.5){}else if(vSurface>9.5)diffuseColor.rgb*=mix(vec3(1.),${sample('sidewalk','vFogWorld.xz')},.3);else if(vSurface>6.5){}else if(vSurface>5.5){float dots=length(fract(vFogWorld.xz*12.)-.5);float detail=1.-smoothstep(.02,.08,fwidth(vFogWorld.x)+fwidth(vFogWorld.z));diffuseColor.rgb*=mix(.92,1.12,(1.-smoothstep(.14,.32,dots))*detail);}else if(vSurface>2.5){diffuseColor.rgb*=${sample('bank','vec2(vAlong,vFogWorld.y)')};}`}}
+${building?'':`if(uMaterialOverhaul > 0.5 && vSurface < 0.5 && !stIsVertical && stDist < 180.0){
+  // IDOK-1156 Module D: World-Space Horizontal Asphalt Puddle Mask (0 DC; leaves vSurface≈1 bluestone 100% to IDOK-1039)
+  float pdFade = 1.0 - smoothstep(75.0, 175.0, stDist);
+  vec2 pdP = vFogWorld.xz;
+  float pd1 = texture2D(uStreetMicroTex, pdP / 22.0).r;
+  float pd2 = texture2D(uStreetMicroTex, (mat2(0.8,-0.6,0.6,0.8) * pdP) / 8.5).b;
+  float pdField = pd1 * 0.62 + pd2 * 0.38 + spRoadMacro * 0.16;
+  // Subtle damp pockets in humid Guilin clear weather; crisp mirror puddles in rain (roughness 0.035, flat normal)
+  float dampClear = smoothstep(0.68, 0.80, pdField) * 0.22;
+  float rainPool = smoothstep(0.44 - uRain * 0.14, 0.60 - uRain * 0.12, pdField) * uRain;
+  stPuddle = clamp(max(dampClear, rainPool), 0.0, 1.0) * pdFade;
+  // Overall rain-wet asphalt darkening + deeper mirror pools with Fresnel sky bounce
+  if(uRain > 0.02){
+    diffuseColor.rgb *= mix(1.0, 0.66, uRain * pdFade);
+  }
+  if(stPuddle > 0.01){
+    float darkMul = mix(0.76, 0.46, smoothstep(0.05, 0.55, uRain));
+    diffuseColor.rgb *= mix(1.0, darkMul, stPuddle);
+    if(uRain > 0.05){
+      vec3 pdV = normalize(cameraPosition - vFogWorld);
+      float pdF = 0.06 + 0.88 * pow(1.0 - clamp(pdV.y, 0.0, 1.0), 4.0);
+      vec3 pdSky = mix(vec3(0.24, 0.29, 0.34), vec3(0.42, 0.47, 0.52), clamp(pdV.y * 2.0, 0.0, 1.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, pdSky, stPuddle * pdF * uRain * 0.72);
+    }
+    gDetail = mix(gDetail, 1.0, stPuddle * mix(0.45, 0.98, uRain));
+  }
+}
+if(uMaterialOverhaul > 0.5 && vSurface >= 2.5 && vSurface < 3.5){
+  float bkH = vFogWorld.y - uWaterLevel;
+  float bkAir = smoothstep(-0.55, -0.04, bkH);
+  if(bkAir > 0.01 && bkH < 1.35){
+    vec2 bkP = vFogWorld.xz;
+    float bkN = sin(bkP.x * 0.31 + bkP.y * 0.17) * cos(bkP.y * 0.23 - bkP.x * 0.13) * 0.6 + sin(bkP.x * 0.83 - bkP.y * 0.61 + 1.7) * cos(bkP.x * 0.47 + bkP.y * 0.71) * 0.4;
+    float bkHw = bkH + bkN * 0.14 + spRoadMacro * 0.08;
+    float bkWet = (1.0 - smoothstep(0.30, 0.50, bkHw)) * bkAir;
+    float bkDamp = (1.0 - smoothstep(0.72, 1.10, bkHw)) * bkAir;
+    float bkMoss = smoothstep(0.22, 0.40, bkHw) * (1.0 - smoothstep(0.78, 1.10, bkHw)) * smoothstep(-0.10, 0.50, bkN * 0.6 + spRoadMacro * 0.4) * bkAir;
+    diffuseColor.rgb *= mix(1.0, 0.68, bkDamp);
+    diffuseColor.rgb *= mix(1.0, 0.40 / 0.68, bkWet);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.075, 0.110, 0.050), bkMoss * 0.46);
+    stShoreRough = mix(0.42, 0.14, bkWet);
+    stShoreW = clamp(bkDamp * 0.88 + bkWet * 0.12, 0.0, 1.0);
+  }
+}`}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);\nif(stShoreRough >= 0.0) roughnessFactor = mix(roughnessFactor, stShoreRough, stShoreW);\n${building?'':'if(stPuddle > 0.01) roughnessFactor = mix(roughnessFactor, mix(0.20, 0.035, uRain), stPuddle);'}`)
+      .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>\n${building?'':`{vec3 stDpx=dFdx(-vViewPosition),stDpy=dFdy(-vViewPosition);float stBumpFade=(1.-smoothstep(10.,36.,stDist))*(1.-stPuddle*.98)*mix(1.,.24,uRain);float stH=gDetail*${tileConfig.bump.toFixed(3)}*stBumpFade,stHx=dFdx(stH),stHy=dFdy(stH);if(gDetail<.999&&(abs(stHx)+abs(stHy)>1e-5)){vec3 stR1=cross(stDpy,normal),stR2=cross(normal,stDpx);float stDet=dot(stDpx,stR1);if(abs(stDet)>1e-7){vec3 stGrad=stHx*stR1+stHy*stR2;float stScale=max(abs(stDet),length(stGrad)*4.);normal=normalize(normal-sign(stDet)*stGrad/stScale);}}}`}`)
       .replace('#include <opaque_fragment>',`${building?'':`#ifdef USE_FOG\n#if NUM_HEMI_LIGHTS > 0\nif(stIsVertical&&vSurface>=.5&&vSurface<1.5){outgoingLight=max(outgoingLight,diffuseColor.rgb*(hemisphereLights[0].skyColor*.45+hemisphereLights[0].groundColor*.35)*.72);}\n#endif\n#endif\n`}#include <opaque_fragment>`)
   }
 }

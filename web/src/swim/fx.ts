@@ -512,6 +512,7 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
   let activeRings = 0
   let activeDrops = 0
   let activeBubbles = 0
+  let uwDomeActive = false
 
   function update(rawDt: number, snap: SwimSnapshot, x: number, z: number, cameraPos?: THREE.Vector3): void {
     const dt = Math.min(0.1, Math.max(0, rawDt))
@@ -524,7 +525,7 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
           : snap.phase === 'wading'
             ? Math.min(0.75, 0.22 + snap.swimSpeed * 0.25)
             : Math.min(1.0, 0.45 + snap.swimSpeed * 0.22)
-      setSwimWaterRipple(x, snap.waterY, z, rippleStrength, snap.flowX, snap.flowZ, snap.vx, snap.vz)
+      setSwimWaterRipple(x, snap.waterY, z, rippleStrength, snap.flowX, snap.flowZ, snap.vx, snap.vz, snap.strokePhase)
 
       // Ambient continuous surface wake wisp centered around torso (subtle & compact).
       if (snap.phase === 'surface' || (snap.phase === 'wading' && snap.swimSpeed > 0.25)) {
@@ -536,7 +537,7 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
         }
       }
     } else {
-      setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0)
+      setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0, 0)
       wakeRingTimer = 0
     }
 
@@ -547,8 +548,16 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     dropColorUniform.value.copy(_tmpColor)
     bubbleColorUniform.value.copy(_tmpColor)
 
-    // Toggle underwater horizon dome + distance-fog shells only when camera is actually submerged.
-    if (snap.inWater && Number.isFinite(snap.waterY) && cameraPos && cameraPos.y < snap.waterY - 0.02) {
+    // Toggle underwater horizon dome + distance-fog shells with Schmitt hysteresis so surface strokes never flicker.
+    if (snap.inWater && Number.isFinite(snap.waterY) && cameraPos) {
+      const sub = snap.waterY - cameraPos.y
+      const enterThr = snap.phase === 'diving' ? 0.05 : 0.14
+      const exitThr = snap.phase === 'diving' ? 0.01 : 0.04
+      uwDomeActive = uwDomeActive ? sub > exitThr : sub > enterThr
+    } else {
+      uwDomeActive = false
+    }
+    if (uwDomeActive && cameraPos) {
       uwDomeMesh.visible = true
       uwDomeMesh.position.copy(cameraPos)
       uwFogMesh.visible = true
@@ -709,9 +718,10 @@ export function createSwimFx(scene: THREE.Scene): SwimFxHandle {
     bubbleAlphaAttr.needsUpdate = true
     activeRings = activeDrops = activeBubbles = 0
     group.visible = false
+    uwDomeActive = false
     uwDomeMesh.visible = false
     uwFogMesh.visible = false
-    setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0)
+    setSwimWaterRipple(0, 0, 0, 0, 0, 0, 0, 0, 0)
   }
 
   function dispose(): void {
