@@ -27,15 +27,18 @@ export const SHIZIJIE_ORIGIN = Object.freeze({
 })
 
 export const SHIZIJIE_SIGNAL_NODE_ID = 626322720
-export const SHIZIJIE_SIGNAL_OFFSET_SEC = 22
-export const SHIZIJIE_SIGNAL_GREEN_SEC = 18
+// Fallback mirrors the IDOK-1161 programme (pipeline/traffic_rules.py): two 40 s through phases, 3 s yellow, 2 s all red.
+export const SHIZIJIE_SIGNAL_OFFSET_SEC = 0
+export const SHIZIJIE_SIGNAL_GREEN_SEC = 40
 export const SHIZIJIE_SIGNAL_YELLOW_SEC = 3
-export const SHIZIJIE_SIGNAL_CYCLE_SEC = (SHIZIJIE_SIGNAL_GREEN_SEC + SHIZIJIE_SIGNAL_YELLOW_SEC) * 2
+export const SHIZIJIE_SIGNAL_ALL_RED_SEC = 2
+export const SHIZIJIE_SIGNAL_CYCLE_SEC = (SHIZIJIE_SIGNAL_GREEN_SEC + SHIZIJIE_SIGNAL_YELLOW_SEC + SHIZIJIE_SIGNAL_ALL_RED_SEC) * 2
 /**
- * Phase order of the Shizijie programme in the world data: 解放路 (east–west) first, 中山路 (north–south) second.
+ * Phase order of the Shizijie programme in the world data (IDOK-1161 planner: higher-ranked axis first, then by heading):
+ * 中山路 (north–south) first, 解放路 (east–west) second. World packs before formatVersion 8 had the opposite order.
  * Lights are resolved by phase, never by lane id — lane ids are renumbered whenever the road network is rebuilt.
  */
-export const SHIZIJIE_AXIS_PHASE = Object.freeze({ew: 0, ns: 1} as const)
+export const SHIZIJIE_AXIS_PHASE = Object.freeze({ns: 0, ew: 1} as const)
 
 export interface ShizijieGantrySpec {
   readonly id: string
@@ -96,8 +99,8 @@ const SHIZIJIE_FALLBACK_PLAN = new SignalPlan([{
   group: SHIZIJIE_SIGNAL_NODE_ID,
   offset: SHIZIJIE_SIGNAL_OFFSET_SEC,
   phases: [
-    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC},
-    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC},
+    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC, allRed: SHIZIJIE_SIGNAL_ALL_RED_SEC},
+    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC, allRed: SHIZIJIE_SIGNAL_ALL_RED_SEC},
   ],
 }])
 

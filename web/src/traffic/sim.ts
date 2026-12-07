@@ -1,4 +1,5 @@
 import {SignalPlan,type SignalState} from './signals.ts'
+import {bakedStopLines} from './junction-data.ts'
 import type {CornerPose} from './corner-path.ts'
 import {type Solid,getActiveBusSolids} from './contact.ts'
 import type {Blocker,Frame,Span} from './overtake.ts'
@@ -77,6 +78,8 @@ export class Traffic {
   deferredDespawnCount=0
   signal=new Map<number,Signal>()
   signalPlan=new SignalPlan()
+  /** IDOK-1161: lane id → baked stop line (metres from the lane start), from `graph.junctions`. */
+  bakedStops=new Map<number,number>()
   signalPhaseDirs=new Map<number,[number,number][][]>()
   pedSigScratch:SignalState={phase:0,color:'green',remaining:0,cycle:0}
   quietZones:readonly QuietZonePolygon[]=QUIET_ZONES
@@ -519,7 +522,7 @@ export class Traffic {
     }
     for(const [node,neighbors] of arms)if(neighbors.size>=3)this.junctions.add(node)
     for(const signal of graph.signals){this.signal.set(signal.node,signal);this.junctions.delete(signal.node)}
-    this.signalPlan.add(graph.signals)
+    this.signalPlan.add(graph.signals);bakedStopLines(graph.junctions,this.bakedStops)
     this.compileJunctionRealism()
     this.buildPedestrianSignalIndex(graph,nodes)
     this.linkCorridors()
