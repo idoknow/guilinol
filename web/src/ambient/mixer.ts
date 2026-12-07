@@ -100,7 +100,8 @@ export function computeAmbientTargets(sample: AmbientSample): AmbientTargets {
     : 0
 
   const acoustic = ENCLOSURE_ACOUSTICS[sample.enclosure] ?? ENCLOSURE_ACOUSTICS.outdoor
-  const trafficCutoffHz = 290 + speedNorm * 310
+  // Low-pass cutoff of the road roar: faster nearby traffic opens it a little, never into the hiss band.
+  const trafficCutoffHz = 200 + speedNorm * 220
 
   return {
     layers: {
