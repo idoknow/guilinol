@@ -1470,6 +1470,21 @@ function hasRaisedObstacleBetween(
   return false
 }
 
+/**
+ * Join road surface intervals split by a hairline slit (<= 0.25 m, e.g. a gap left beside a kerbside planter bed). Without
+ * this, stations that cross a slit took its inner side as the kerb and the edge line zig-zagged by 0.5 m (IDOK-957).
+ * Raised beds and islands are still found by the obstacle scan below. Expects intervals sorted by start.
+ */
+export function bridgeSlits(ints: readonly (readonly [number, number])[], maxGap = 0.25): [number, number][] {
+  const out: [number, number][] = []
+  for (const [a, b] of ints) {
+    const last = out[out.length - 1]
+    if (last && a - last[1] <= maxGap) last[1] = Math.max(last[1], b)
+    else out.push([a, b])
+  }
+  return out
+}
+
 function sampleEdgeProfile(
   e: GraphEdge,
   allEdges: readonly GraphEdge[],
@@ -1512,7 +1527,7 @@ function sampleEdgeProfile(
   for (let i = 0; i <= nSteps; i++) {
     const s = sMin + ((sMax - sMin) * i) / nSteps
     const px = e.ax + e.ux * s, pz = e.az + e.uz * s
-    const roadInts = roadGrid.scanLineIntervals(px, pz, e.rx, e.rz, -26, 26, candBuf)
+    const roadInts = bridgeSlits(roadGrid.scanLineIntervals(px, pz, e.rx, e.rz, -26, 26, candBuf))
     const win = tileWindow(px, pz, e.rx, e.rz)
     if (!win) continue
     let chosen: [number, number] | null = null
