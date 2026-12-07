@@ -204,3 +204,69 @@ test('reverse, downhill slopes, mode downshift, and strict gearbox creep cannot 
     assert.ok(planarSpeed(creep) <= 1e-4, `strict D creep moved under handbrake: ${planarSpeed(creep)}`)
   }
 })
+
+// IDOK-1195: normal non-handbrake cornering must preserve agility and clear 3-mode speed separation.
+test('non-handbrake 90-degree turns and sustained 4s turns keep crisp agility and mode speed gradient', () => {
+  const specs = [
+    {mode: /** @type {const} */ ('cruise'), min90Kmh: 35, max90Sec: 2.65},
+    {mode: /** @type {const} */ ('street'), min90Kmh: 56, max90Sec: 1.65},
+    {mode: /** @type {const} */ ('sport'), min90Kmh: 76, max90Sec: 1.3},
+  ]
+  /** @type {Record<string, number>} */
+  const sustainedKmh = {}
+  for (const {mode, min90Kmh, max90Sec} of specs) {
+    const turn90 = createCarControl()
+    turn90.mount(0, 0, {mode, gtaPhysics: true})
+    for (let i = 0; i < 600; i++) turn90.steer(1, 0, DT, true, {handbrake: false})
+    let frames = 0
+    while (Math.abs(turn90.heading) < Math.PI / 2 && frames < 600) {
+      turn90.steer(1, 1, DT, true, {handbrake: false})
+      frames++
+    }
+    const sec = frames * DT
+    const exitKmh = planarSpeed(turn90) * 3.6
+    assert.ok(sec <= max90Sec, `${mode} 90deg turn too slow: ${sec.toFixed(2)}s > ${max90Sec}s`)
+    assert.ok(exitKmh >= min90Kmh, `${mode} 90deg exit too slow: ${exitKmh.toFixed(1)} < ${min90Kmh} km/h`)
+
+    const hold = createCarControl()
+    hold.mount(0, 0, {mode, gtaPhysics: true})
+    for (let i = 0; i < 600; i++) hold.steer(1, 0, DT, true, {handbrake: false})
+    for (let i = 0; i < 240; i++) hold.steer(1, 1, DT, true, {handbrake: false})
+    sustainedKmh[mode] = planarSpeed(hold) * 3.6
+  }
+  assert.ok(
+    sustainedKmh.cruise >= 35 &&
+      sustainedKmh.street >= sustainedKmh.cruise + 15 &&
+      sustainedKmh.sport >= sustainedKmh.street + 8,
+    `sustained 4s turn speed gradient collapsed: ${JSON.stringify(sustainedKmh)}`,
+  )
+})
+
+// IDOK-1195: releasing handbrake onto straight full throttle must exit smoothly without a multi-G wall-hit drop.
+test('handbrake release onto full straight throttle exits smoothly without abrupt speed drop', () => {
+  for (const mode of /** @type {const} */ (['street', 'sport'])) {
+    const car = createCarControl()
+    car.mount(0, 0, {mode, gtaPhysics: true})
+    for (let i = 0; i < 600; i++) car.steer(1, 0, DT, true, {handbrake: false})
+    for (let i = 0; i < 24; i++) car.steer(1, 1, DT, true, {handbrake: true})
+
+    let prevKmh = planarSpeed(car) * 3.6
+    let maxFrameDropKmh = 0
+    let minKmh = prevKmh
+    for (let i = 0; i < 60; i++) {
+      car.steer(1, 0, DT, true, {handbrake: false})
+      const curKmh = planarSpeed(car) * 3.6
+      maxFrameDropKmh = Math.max(maxFrameDropKmh, prevKmh - curKmh)
+      minKmh = Math.min(minKmh, curKmh)
+      prevKmh = curKmh
+    }
+    assert.ok(
+      maxFrameDropKmh <= 1.5,
+      `${mode} handbrake exit single-frame drop too harsh: ${maxFrameDropKmh.toFixed(2)} km/h > 1.5 km/h`,
+    )
+    assert.ok(
+      prevKmh > minKmh + 5,
+      `${mode} handbrake exit failed to recover acceleration smoothly: min=${minKmh.toFixed(1)}, 1s=${prevKmh.toFixed(1)}`,
+    )
+  }
+})

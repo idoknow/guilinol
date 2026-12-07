@@ -156,6 +156,7 @@ export function createCarControl() {
   let mode: CarDriveMode = 'street', gtaPhysics = true
   let gear = 1, rpm = 900, shiftTimer = 0
   let handbrake = false, braking = false, slipAngle = 0, driftIntensity = 0
+  let rearGripState = ccfg.rearGrip * 1.88
   let impactStrength = 0, damage = 0, reboundTimer = 0, lastImpactPulse = 0
 
   function modeSpec() {
@@ -215,6 +216,7 @@ export function createCarControl() {
     vx = vz = vLong = vLat = yawRate = 0
     roll = pitch = dynPitch = steerInput = revHold = 0
     handbrake = braking = false
+    rearGripState = ccfg.rearGrip * 1.88
     gear = 1; rpm = 900; shiftTimer = 0
     slipAngle = driftIntensity = impactStrength = reboundTimer = lastImpactPulse = 0
   }
@@ -387,12 +389,13 @@ export function createCarControl() {
           const effSpd = Math.max(Math.max(0, vLong), entryPlanarSpd)
           const ratio = T.MathUtils.clamp(effSpd / capMs, 0, 1.15)
           const gearMul = gtaPhysics ? (ccfg.gearTorque[Math.max(0, Math.min(4, gear - 1))] ?? 1) : 1
-          const shiftDip = gtaPhysics && shiftTimer > 0 ? .45 : 1
+          const shiftDip = gtaPhysics && shiftTimer > 0 ? .85 : 1
           const modeAccel = gtaPhysics ? ccfg.accel * spec.accelScale : 5.2
           const slipRatio = entryPlanarSpd > .5 ? Math.min(1, Math.abs(vLat) / entryPlanarSpd) : 0
-          const steerScrub = gtaPhysics ? Math.abs(steerInput) * Math.min(1, entryPlanarSpd / Math.max(8, capMs)) : 0
-          const tractionMul = Math.max(.25, 1 - slipRatio * .95)
-          const cornerDrag = Math.abs(vLat) * 1.15 + steerScrub * (1.25 + .04 * entryPlanarSpd)
+          const slipExcess = Math.max(0, slipRatio - .12)
+          const tractionMul = Math.max(.65, 1 - slipExcess * .65)
+          const steerScrub = gtaPhysics ? Math.max(Math.abs(steerInput), Math.abs(uTurn) * .45) * Math.min(1, entryPlanarSpd / 6.0) * .72 : 0
+          const cornerDrag = steerScrub + Math.max(0, Math.abs(vLat) - 1.5) * .12
           const drive = modeAccel * gearMul * shiftDip * tractionMul * (1 - ccfg.torqueDecay * Math.pow(Math.min(1, ratio), ccfg.torquePow)) * uFwd
           const gravLoss = uphillSin > 0 ? Math.min(drive * .45, 5.5 * uphillSin) : -Math.min(2.2, 4.0 * downhillSin)
           const netAccel = drive - gravLoss - cornerDrag
@@ -401,7 +404,7 @@ export function createCarControl() {
             vLong = T.MathUtils.damp(vLong, Math.min(capMs, vLong), 3.5, cdt)
           } else {
             const maxLongForCap = Math.sqrt(Math.max(0, capMs * capMs - vLat * vLat))
-            vLong = nextSpd <= maxLongForCap ? Math.max(0, nextSpd) : T.MathUtils.damp(vLong, maxLongForCap, 3.5, cdt)
+            vLong = vLong <= maxLongForCap ? Math.min(maxLongForCap, Math.max(0, nextSpd)) : T.MathUtils.damp(vLong, maxLongForCap, 3.5, cdt)
           }
         }
       } else if (uFwd < -.05) {
@@ -426,7 +429,7 @@ export function createCarControl() {
         }
       } else {
         revHold = 0
-        const drag = ccfg.rollDrag + ccfg.aeroDrag * entryPlanarSpd * entryPlanarSpd + Math.abs(vLat) * .85
+        const drag = ccfg.rollDrag + ccfg.aeroDrag * entryPlanarSpd * entryPlanarSpd + Math.max(0, Math.abs(vLat) - 1.2) * .25
         if (vLong > 0) vLong = Math.max(0, vLong - (drag + (uphillSin > 0 ? 4.5 * uphillSin : 0)) * cdt)
         else if (vLong < 0) vLong = Math.min(0, vLong + (drag * 1.6) * cdt)
       }
@@ -435,7 +438,7 @@ export function createCarControl() {
       if (postLongSpd <= .015) {
         vLong = 0; vLat = 0; yawRate = 0; slipAngle = 0; driftIntensity = 0
       } else {
-        const spdRatio = Math.min(1, Math.abs(vLong) / Math.max(11.11, capMs))
+        const spdRatio = Math.min(1, Math.abs(vLong) / Math.max(13.0, capMs))
         const steerScale = gtaPhysics ? ccfg.speedSteer : 2.2
         const effSteer = ccfg.maxSteerAngle / (1 + steerScale * spdRatio * spdRatio)
         const steerMag = Math.abs(steerInput)
@@ -444,6 +447,7 @@ export function createCarControl() {
 
         if (!gtaPhysics || (Math.abs(vLong) < 4.5 && !handbrake && Math.abs(vLat) <= .35)) {
           // Crisp low-speed Ackermann steering: exact turning radius [4.6, 6.2]m & reverse sign.
+          rearGripState = T.MathUtils.damp(rearGripState, ccfg.rearGrip * 1.88, 5.0, cdt)
           yawRate = ackermannOmega
           heading -= yawRate * cdt
           vLat = T.MathUtils.damp(vLat, 0, 14, cdt)
@@ -457,9 +461,15 @@ export function createCarControl() {
             ? shapedSteer * ccfg.driftYawBoost * spec.driftSlipGain * Math.min(1, vLong / 10.5) * yawSat
             : 0
           // Outward slip on a right turn produces vLat < 0; aligning the nose toward velocity yaws left (yawRate < 0).
-          const counterRestore = !handbrake && Math.abs(vLat) > .45
-            ? T.MathUtils.clamp((vLat / Math.max(4, Math.abs(vLong))) * ccfg.driftCounterAssist, -1.2, 1.2)
-            : 0
+          // Engage only past genuine drift slip (> 0.16 rad) and yield when actively steering into the turn so normal
+          // 40/75/108 km/h cornering keeps full Ackermann agility.
+          let counterRestore = 0
+          if (!handbrake && curSlip > .16 && Math.abs(vLat) > .45) {
+            const slipWeight = T.MathUtils.clamp((curSlip - .16) / .20, 0, 1)
+            const steeringIntoTurn = steerInput * vLat < -.05
+            const steerYield = steeringIntoTurn ? Math.max(.2, 1 - Math.abs(steerInput) * .8) : 1
+            counterRestore = T.MathUtils.clamp((vLat / Math.max(4, Math.abs(vLong))) * (ccfg.driftCounterAssist * 1.45) * slipWeight * steerYield, -2.1, 2.1)
+          }
           const targetYaw = (ackermannOmega * (handbrake ? 1.26 : 1.0) * yawSat) + hbOversteer + counterRestore
           yawRate = T.MathUtils.damp(yawRate, targetYaw, handbrake ? 7.2 : ccfg.yawDamp, cdt)
           heading -= yawRate * cdt
@@ -472,16 +482,21 @@ export function createCarControl() {
           const projLong = carryX * nfx + carryZ * nfz
           const projLat = carryX * nrx + carryZ * nrz
 
-          const baseGrip = handbrake
-            ? ccfg.handbrakeRearGrip
-            : Math.max(5.0, ccfg.rearGrip - speedGate * 3.2 * (Math.abs(steerInput) > .65 ? 1.15 : .6))
+          // Slip-dependent kinetic-to-static tire grip recovery: keeps post-handbrake exit smooth (no multi-G wall-hit)
+          // while full static street grip keeps normal non-handbrake cornering crisp without collapsing speed.
           const projSlip = Math.abs(Math.atan2(projLat, Math.max(1.5, Math.abs(projLong))))
-          const grip = baseGrip + Math.max(0, projSlip - .52) * 4.5
+          if (handbrake) {
+            rearGripState = ccfg.handbrakeRearGrip
+          } else {
+            const normalGrip = ccfg.rearGrip * 1.88 - speedGate * 2.2 * (Math.abs(steerInput) > .65 ? 1.0 : .45)
+            const slidingFrac = T.MathUtils.clamp((projSlip - .12) / .28, 0, 1)
+            const targetGrip = T.MathUtils.lerp(normalGrip, ccfg.handbrakeRearGrip * 1.35, slidingFrac)
+            rearGripState = T.MathUtils.damp(rearGripState, targetGrip, 4.5, cdt)
+          }
+          const grip = rearGripState + (handbrake ? Math.max(0, projSlip - .52) * 4.0 : 0)
           const latDamp = Math.exp(-grip * cdt)
-          const latLoss = Math.abs(projLat) * (1 - latDamp)
-          const scrubFactor = postLongSpd > .5 ? Math.max(.88, 1 - (latLoss / postLongSpd) * .28) : 1
           vLat = projLat * latDamp
-          vLong = T.MathUtils.clamp(projLong * scrubFactor, revCap, capMs)
+          vLong = T.MathUtils.clamp(projLong, revCap, capMs)
         }
 
         // Universal kinetic-energy & speed-cap guard across all modes, slopes, directions, and physics toggles:
