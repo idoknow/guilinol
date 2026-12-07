@@ -481,3 +481,42 @@ test('bus announcer queues welcome + Guilin PSA sequentially, deduplicates, and 
   }
 })
 
+
+test('bus announcer plays every segment of a composite clip even when the queue is otherwise empty (IDOK-1081)', async () => {
+  const created = []
+  const prevAudio = globalThis.Audio
+  class MockAudio {
+    constructor(src) { this.src = src; this.volume = 1; this.currentTime = 0; this.onended = null; this.onerror = null; created.push(this) }
+    play() { return Promise.resolve() }
+    pause() {}
+  }
+  globalThis.Audio = MockAudio
+  try {
+    const announcer = createBusAnnouncer()
+    const stop = stopClipId('象山公园')
+    assert.equal(announcer.announceNextStop('象山公园'), true)
+    assert.equal(announcer.getSnapshot().currentClip, 'say-next')
+    const played = []
+    for (let i = 0; i < 4 && announcer.getSnapshot().currentClip; i++) {
+      played.push(announcer.getSnapshot().currentClip)
+      const el = created.find((a) => a.src.endsWith(`/${announcer.getSnapshot().currentClip}.mp3`))
+      el.onended()
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    assert.deepEqual(played, ['say-next', stop])
+
+    announcer.announceArrival('象山公园')
+    const arrival = []
+    for (let i = 0; i < 5 && announcer.getSnapshot().currentClip; i++) {
+      const id = announcer.getSnapshot().currentClip
+      arrival.push(id)
+      created.filter((a) => a.src.endsWith(`/${id}.mp3`)).at(-1).onended()
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    assert.deepEqual(arrival, ['say-chime', stop, 'say-arrived'])
+    announcer.dispose()
+  } finally {
+    if (prevAudio === undefined) delete globalThis.Audio
+    else globalThis.Audio = prevAudio
+  }
+})
