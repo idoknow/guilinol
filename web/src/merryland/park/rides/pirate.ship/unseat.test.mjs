@@ -303,7 +303,6 @@ test('海盗船下船脚踩实物：40 座离座走线每 0.1 m 采样，离地�
   }
   const plat = rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
   const inv = plat.clone().invert()
-  const fn = shipSeat(shipPose, plat, KEEL, true, flow.load ?? null)
   const tStop = PIRATE_CYCLE.cycle * 3 + 40
 
   const list = shipSeatList()
@@ -316,96 +315,100 @@ test('海盗船下船脚踩实物：40 座离座走线每 0.1 m 采样，离地�
   }
   const tread = lx => (2.9 * (Math.max(0, Math.min(15, Math.floor((lx + 9.0) / 0.3))) + 1)) / 16
 
-  for (let slot = 0; slot < list.length; slot++) {
-    assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
-    const p = shipUnseatPath(slot)
-    assert.ok(Array.isArray(p) && p.length >= 2, `slot ${slot} 未返回折线`)
+  for (const desk of [true, false]) {
+    const fn = shipSeat(shipPose, plat, KEEL, desk, flow.load ?? null)
 
-    let gapRun = 0
-    let prevInGap = false
-    let prevX = 0
-    let prevZ = 0
-    let sampleIdx = 0
+    for (let slot = 0; slot < list.length; slot++) {
+      assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot }), true, `desk=${desk} slot ${slot} 读座失败`)
+      const p = shipUnseatPath(slot)
+      assert.ok(Array.isArray(p) && p.length >= 2, `desk=${desk} slot ${slot} 未返回折线`)
 
-    for (let s = 0; s < p.length - 1; s++) {
-      const a = p[s]
-      const b = p[s + 1]
-      const ax = a[0]
-      const az = a[1]
-      const ah = a.length > 2 ? a[2] : 0
-      const bx = b[0]
-      const bz = b[1]
-      const bh = b.length > 2 ? b[2] : 0
-      const len = Math.hypot(bx - ax, bz - az)
-      const n = Math.max(1, Math.ceil(len / 0.1))
-      const k0 = s === 0 ? 0 : 1
+      let gapRun = 0
+      let prevInGap = false
+      let prevX = 0
+      let prevZ = 0
+      let sampleIdx = 0
 
-      for (let k = k0; k <= n; k++) {
-        const f = k / n
-        const x = k === n ? bx : ax + (bx - ax) * f
-        const z = k === n ? bz : az + (bz - az) * f
-        const h = k === n ? bh : ah + (bh - ah) * f
-        pt.set(x, 0, z).applyMatrix4(inv)
-        const lx = pt.x
-        const lz = pt.z
-        const al = Math.abs(lz)
-        const nlz = -lz
+      for (let s = 0; s < p.length - 1; s++) {
+        const a = p[s]
+        const b = p[s + 1]
+        const ax = a[0]
+        const az = a[1]
+        const ah = a.length > 2 ? a[2] : 0
+        const bx = b[0]
+        const bz = b[1]
+        const bh = b.length > 2 ? b[2] : 0
+        const len = Math.hypot(bx - ax, bz - az)
+        const n = Math.max(1, Math.ceil(len / 0.1))
+        const k0 = s === 0 ? 0 : 1
 
-        if (h > 0.05) {
-          if (al <= 2.45) {
-            prevInGap = false
-            if (h > 4.2) pushFail(`slot ${slot} 船舱高超限 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
-          } else if (al < 3.35) {
-            if (prevInGap) gapRun += Math.hypot(x - prevX, z - prevZ)
-            prevInGap = true
-            prevX = x
-            prevZ = z
-          } else if (nlz >= 3.35 && nlz <= 5.4 && Math.abs(lx) <= 7.2) {
-            prevInGap = false
-            if (Math.abs(h - 2.9) > 0.05) {
-              pushFail(`slot ${slot} 北台高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
-            }
-          } else if (lx >= -4.2 && lx <= -2.5 && nlz >= 5.395 && nlz <= 6.745) {
-            prevInGap = false
-            if (Math.abs(h - 2.9) > 0.05) {
-              pushFail(`slot ${slot} 平台口高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
-            }
-          } else if (lx >= -9.0 && lx <= -4.2 && nlz >= 5.45 && nlz <= 6.65) {
-            prevInGap = false
-            const th = tread(lx)
-            if (Math.abs(h - th) > 0.2) {
-              pushFail(`slot ${slot} 台阶高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)} tread=${th.toFixed(3)}`)
-            }
-          } else if (lx >= -9.15 && lx < -9.0 && nlz >= 5.45 && nlz <= 6.65) {
-            // P6→P7 沿踏面中线外延至 STAIR_BASE_X=-9.15，末步前 1 个采样在半级落脚带（lx≈-9.051, h≈0.059）
-            prevInGap = false
-            const th = tread(lx)
-            if (h > 0.1 || Math.abs(h - th) > 0.2) {
-              pushFail(`slot ${slot} 台阶底过渡高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+        for (let k = k0; k <= n; k++) {
+          const f = k / n
+          const x = k === n ? bx : ax + (bx - ax) * f
+          const z = k === n ? bz : az + (bz - az) * f
+          const h = k === n ? bh : ah + (bh - ah) * f
+          pt.set(x, 0, z).applyMatrix4(inv)
+          const lx = pt.x
+          const lz = pt.z
+          const al = Math.abs(lz)
+          const nlz = -lz
+
+          if (h > 0.05) {
+            if (al <= 2.45) {
+              prevInGap = false
+              if (h > 4.2) pushFail(`desk=${desk} slot ${slot} 船舱高超限 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+            } else if (al < 3.35) {
+              if (prevInGap) gapRun += Math.hypot(x - prevX, z - prevZ)
+              prevInGap = true
+              prevX = x
+              prevZ = z
+            } else if (nlz >= 3.35 && nlz <= 5.4 && Math.abs(lx) <= 7.2) {
+              prevInGap = false
+              if (Math.abs(h - 2.9) > 0.05) {
+                pushFail(`desk=${desk} slot ${slot} 北台高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+              }
+            } else if (lx >= -4.2 && lx <= -2.5 && nlz >= 5.395 && nlz <= 6.745) {
+              prevInGap = false
+              if (Math.abs(h - 2.9) > 0.05) {
+                pushFail(`desk=${desk} slot ${slot} 平台口高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+              }
+            } else if (lx >= -9.0 && lx <= -4.2 && nlz >= 5.45 && nlz <= 6.65) {
+              prevInGap = false
+              const th = tread(lx)
+              if (Math.abs(h - th) > 0.2) {
+                pushFail(`desk=${desk} slot ${slot} 台阶高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)} tread=${th.toFixed(3)}`)
+              }
+            } else if (lx >= -9.15 && lx < -9.0 && nlz >= 5.45 && nlz <= 6.65) {
+              // P6→P7 沿踏面中线外延至 STAIR_BASE_X=-9.15，末步前 1 个采样在半级落脚带（lx≈-9.051, h≈0.059）
+              prevInGap = false
+              const th = tread(lx)
+              if (h > 0.1 || Math.abs(h - th) > 0.2) {
+                pushFail(`desk=${desk} slot ${slot} 台阶底过渡高偏离 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+              }
+            } else {
+              prevInGap = false
+              pushFail(`desk=${desk} slot ${slot} 悬空 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
             }
           } else {
             prevInGap = false
-            pushFail(`slot ${slot} 悬空 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+            if (sampleIdx > 0 && lx > -9.0) {
+              pushFail(`desk=${desk} slot ${slot} 非台阶脚西侧落地 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
+            }
           }
-        } else {
-          prevInGap = false
-          if (sampleIdx > 0 && lx > -9.0) {
-            pushFail(`slot ${slot} 非台阶脚西侧落地 lx=${lx.toFixed(3)} lz=${lz.toFixed(3)} h=${h.toFixed(3)}`)
-          }
+          sampleIdx++
         }
-        sampleIdx++
       }
-    }
 
-    if (gapRun > 1.2) {
-      pushFail(`slot ${slot} 空隙里走了 ${gapRun.toFixed(3)} m = 隐形坡`)
-    }
+      if (gapRun > 1.2) {
+        pushFail(`desk=${desk} slot ${slot} 空隙里走了 ${gapRun.toFixed(3)} m = 隐形坡`)
+      }
 
-    const p7 = p[p.length - 2]
-    const p7h = p7.length > 2 ? p7[2] : 0
-    pt.set(p7[0], 0, p7[1]).applyMatrix4(inv)
-    if (Math.hypot(pt.x - -9.15, pt.z - -5.95) > 0.05 || Math.abs(p7h) > 0.05) {
-      pushFail(`slot ${slot} P7 偏离台阶底 lx=${pt.x.toFixed(3)} lz=${pt.z.toFixed(3)} h=${p7h.toFixed(3)}`)
+      const p7 = p[p.length - 2]
+      const p7h = p7.length > 2 ? p7[2] : 0
+      pt.set(p7[0], 0, p7[1]).applyMatrix4(inv)
+      if (Math.hypot(pt.x - -9.15, pt.z - -5.95) > 0.05 || Math.abs(p7h) > 0.05) {
+        pushFail(`desk=${desk} slot ${slot} P7 偏离台阶底 lx=${pt.x.toFixed(3)} lz=${pt.z.toFixed(3)} h=${p7h.toFixed(3)}`)
+      }
     }
   }
 
@@ -436,7 +439,6 @@ test('海盗船下船零交叉：离座走线 + 出口通道 与 上客线 / 南
   }
   const plat = rest.clone().multiply(new THREE.Matrix4().makeTranslation(0, -17 * K, 0))
   const inv = plat.clone().invert()
-  const fn = shipSeat(shipPose, plat, KEEL, true, flow.load ?? null)
   const tStop = PIRATE_CYCLE.cycle * 3 + 40
 
   const lp = new THREE.Vector3(flow.load[0], 0, flow.load[1]).applyMatrix4(inv)
@@ -451,65 +453,74 @@ test('海盗船下船零交叉：离座走线 + 出口通道 与 上客线 / 南
   }
   const fmtPt = p => `(${p[0].toFixed(3)},${p[1].toFixed(3)})`
 
-  for (let slot = 0; slot < list.length; slot++) {
-    assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot }), true)
-    const p = shipUnseatPath(slot)
-    assert.ok(Array.isArray(p) && p.length >= 2, `slot ${slot} 未返回折线`)
+  for (const desk of [true, false]) {
+    const fn = shipSeat(shipPose, plat, KEEL, desk, flow.load ?? null)
 
-    const exitLine = p.slice(1).map(pt => [pt[0], pt[1]])
-    for (let j = 0; j < e.exitPath.length; j++) {
-      const ep = e.exitPath[j]
-      const prev = exitLine[exitLine.length - 1]
-      if (!prev || Math.hypot(ep[0] - prev[0], ep[1] - prev[1]) >= 1e-6) {
-        exitLine.push([ep[0], ep[1]])
-      }
-    }
+    for (let slot = 0; slot < list.length; slot++) {
+      assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot }), true, `desk=${desk} slot ${slot} 读座失败`)
+      const p = shipUnseatPath(slot)
+      assert.ok(Array.isArray(p) && p.length >= 2, `desk=${desk} slot ${slot} 未返回折线`)
 
-    se.copy(seat).applyMatrix4(inv)
-    const boardWalk = shipBoardLocal(lp.x, lp.z, se.x).map(([lx, h, lz]) => {
-      tmp.set(lx, h, lz).applyMatrix4(plat)
-      return [tmp.x, tmp.z]
-    })
-
-    for (let i = 0; i < exitLine.length - 1; i++) {
-      const a = exitLine[i]
-      const b = exitLine[i + 1]
-
-      for (let j = 0; j < e.board.length - 1; j++) {
-        if (segX(a, b, e.board[j], e.board[j + 1])) {
-          pushFail(`slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 board 段#${j} ${fmtPt(e.board[j])}→${fmtPt(e.board[j + 1])} 相交`)
-        }
-      }
-      for (let j = 0; j < e.queue.length - 1; j++) {
-        if (segX(a, b, e.queue[j], e.queue[j + 1])) {
-          pushFail(`slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 queue 段#${j} ${fmtPt(e.queue[j])}→${fmtPt(e.queue[j + 1])} 相交`)
-        }
-      }
-      for (let j = 0; j < e.corridor.length; j++) {
-        const seg = e.corridor[j]
-        if (segX(a, b, seg.a, seg.b)) {
-          pushFail(`slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 corridor 段#${j} ${fmtPt(seg.a)}→${fmtPt(seg.b)} 相交`)
-        }
-      }
-      for (let j = 0; j < boardWalk.length - 1; j++) {
-        if (segX(a, b, boardWalk[j], boardWalk[j + 1])) {
-          pushFail(`slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 boardWalk 段#${j} ${fmtPt(boardWalk[j])}→${fmtPt(boardWalk[j + 1])} 相交`)
+      const exitLine = p.map(pt => [pt[0], pt[1]])
+      for (let j = 0; j < e.exitPath.length; j++) {
+        const ep = e.exitPath[j]
+        const prev = exitLine[exitLine.length - 1]
+        if (!prev || Math.hypot(ep[0] - prev[0], ep[1] - prev[1]) >= 1e-6) {
+          exitLine.push([ep[0], ep[1]])
         }
       }
 
-      const len = Math.hypot(b[0] - a[0], b[1] - a[1])
-      const n = Math.max(1, Math.ceil(len / 0.1))
-      for (let k = 0; k <= n; k++) {
-        const f = k / n
-        const px = k === n ? b[0] : a[0] + (b[0] - a[0]) * f
-        const pz = k === n ? b[1] : a[1] + (b[1] - a[1]) * f
-        const dBoard = pointPolyDist(px, pz, e.board)
-        if (dBoard < 0.9) {
-          pushFail(`slot ${slot} exitLine 段#${i} (${px.toFixed(3)},${pz.toFixed(3)}) 距 board ${dBoard.toFixed(3)} m < 0.9`)
+      se.copy(seat).applyMatrix4(inv)
+      const boardWalk = shipBoardLocal(lp.x, lp.z, se.x).map(([lx, h, lz]) => {
+        tmp.set(lx, h, lz).applyMatrix4(plat)
+        return [tmp.x, tmp.z]
+      })
+
+      for (let i = 0; i < exitLine.length - 1; i++) {
+        const a = exitLine[i]
+        const b = exitLine[i + 1]
+
+        for (let j = 0; j < e.board.length - 1; j++) {
+          if (segX(a, b, e.board[j], e.board[j + 1])) {
+            pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 board 段#${j} ${fmtPt(e.board[j])}→${fmtPt(e.board[j + 1])} 相交`)
+          }
         }
-        const dWalk = pointPolyDist(px, pz, boardWalk)
-        if (dWalk < 0.9) {
-          pushFail(`slot ${slot} exitLine 段#${i} (${px.toFixed(3)},${pz.toFixed(3)}) 距 boardWalk ${dWalk.toFixed(3)} m < 0.9`)
+        for (let j = 0; j < e.queue.length - 1; j++) {
+          if (segX(a, b, e.queue[j], e.queue[j + 1])) {
+            pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 queue 段#${j} ${fmtPt(e.queue[j])}→${fmtPt(e.queue[j + 1])} 相交`)
+          }
+        }
+        for (let j = 0; j < e.corridor.length; j++) {
+          const seg = e.corridor[j]
+          if (segX(a, b, seg.a, seg.b)) {
+            pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 corridor 段#${j} ${fmtPt(seg.a)}→${fmtPt(seg.b)} 相交`)
+          }
+        }
+        // 只对 boardWalk 用 p.slice(1)（跳过首段 i === 0），避开同排座位与 boardWalk 终点共点
+        if (i > 0) {
+          for (let j = 0; j < boardWalk.length - 1; j++) {
+            if (segX(a, b, boardWalk[j], boardWalk[j + 1])) {
+              pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} ${fmtPt(a)}→${fmtPt(b)} 与 boardWalk 段#${j} ${fmtPt(boardWalk[j])}→${fmtPt(boardWalk[j + 1])} 相交`)
+            }
+          }
+        }
+
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+        const n = Math.max(1, Math.ceil(len / 0.1))
+        for (let k = 0; k <= n; k++) {
+          const f = k / n
+          const px = k === n ? b[0] : a[0] + (b[0] - a[0]) * f
+          const pz = k === n ? b[1] : a[1] + (b[1] - a[1]) * f
+          const dBoard = pointPolyDist(px, pz, e.board)
+          if (dBoard < 0.9) {
+            pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} (${px.toFixed(3)},${pz.toFixed(3)}) 距 board ${dBoard.toFixed(3)} m < 0.9`)
+          }
+          if (i > 0) {
+            const dWalk = pointPolyDist(px, pz, boardWalk)
+            if (dWalk < 0.9) {
+              pushFail(`desk=${desk} slot ${slot} exitLine 段#${i} (${px.toFixed(3)},${pz.toFixed(3)}) 距 boardWalk ${dWalk.toFixed(3)} m < 0.9`)
+            }
+          }
         }
       }
     }

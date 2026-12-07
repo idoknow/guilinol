@@ -184,7 +184,7 @@ test('NPC 乘坐全程不换椅且不污染玩家状态', () => {
   assert.ok(unseatA)
 
   assert.equal(fn(tP + 3, seat, fwd, { stage: 'seating', rideT: 3, slot: 0, npc: true }), true)
-  assert.equal(fn(tP + 40, seat, fwd, { stage: 'ride', rideT: 40, slot: 0, npc: true }), true)
+  assert.equal(fn(tP + 28, seat, fwd, { stage: 'ride', rideT: 28, slot: 0, npc: true }), true)
   assert.equal(fn(tP + SWING_CYCLE_S, seat, fwd, { stage: 'landed', rideT: SWING_CYCLE_S - 2, slot: 0, npc: true }), true)
   assert.ok(swingNpcWalk.board(0, tP + 2))
   assert.ok(swingNpcWalk.unseat(0, tP + SWING_CYCLE_S))
