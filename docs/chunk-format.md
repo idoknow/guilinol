@@ -3,11 +3,13 @@
 > 状态：现行
 > 负责范围：世界发布包的二进制/JSON 格式：manifest、GL04 分块、树木、PK02 山体、开场包、区域地图与远景建筑。
 > 代码入口：`pipeline/world.py`、`pipeline/world_format.py`、`lib/world-format.json`、`web/src/world.ts`、`web/src/world-format.ts`、`web/src/peaks.ts`、`web/src/forest.ts`
-> 最后核对：2026-12-06
+> 最后核对：2026-12-07
 
 静态入口 `world/manifest.json`，version = 4，`formatVersion` 见下节。`bbox` 为请求的南、西、北、东 WGS84 度数；`origin` 为纬经度。沿用 `pipeline/common.py`：原点 (25.280, 110.300)，x 东、z 南，y 为绝对高程，米。`extent` 是向外对齐到 256 m 的 `[minX,minZ,width,depth]`；块列表按 z、x 递增，条目含左上角世界坐标 `x,z`、相对 manifest 的 `file`、落盘 `bytes`。
 
 可选 `bakedFixes` 为字符串数组，列出已烘焙进本包的世界数据修补名（`pipeline/fixes/<名字>.json`，见[地标和街道生成约定](landmark-pipeline.md)「世界数据修补」），由 `pipeline/fixes.py apply` 追加。客户端里正在退役的运行时补丁看到自己的名字就跳过。
+
+块条目可选 `grade` 为同目录文件名 `<块>.grade`：`z-road-terrain-grade` 修补（`pipeline/road_terrain_grade.py`，IDOK-1170）把道路两侧地面抬到路面后写入，独立 gzip，解压后 65×65 uint8，按段 3 的网格顺序给出每个样点被抬高的分米数（0 = 未动），用来区分护坡面（外观另做）。段 3、段 11 本身已经是抬高后的地面，客户端不读该文件也画得对。
 
 块条目可选 `hiddenParts` 为升序整数数组：该块建筑段（段 1 的第 0 项）里不绘制、不建碰撞的部件序号，由 `legacy-hidden` 修补（`pipeline/legacy_hidden_parts.py`）写入，用于冻结旧城区块里落在晚建地标内的普通建筑。部件本身保留，序号不变（城建升级覆盖、`buildingColliderRings`、悬空基础都按序号对应）。清单含 `bakedFixes` 的 `legacy-hidden` 时客户端只读这个字段，否则仍用 `web/src/legacy-hidden.json`；旧客户端忽略该字段，结果相同。
 
@@ -109,3 +111,4 @@
 | 6 | 2026-12-06 | GL04 街道列表新增可选段 28（民主路铁路箱涵的几何，`worker-8-minzu-underpass`，IDOK-1054） | 1..6（旧客户端忽略段 28，自己照旧生成箱涵，画面相同；按规则 1 提示刷新） |
 | 7 | 2026-12-06 | 碰撞 JSON 新增可选第 9 项（阳桥整块桥面，`worker-9-yangqiao-deck`），100_40 段 9 已去掉桥头装饰（IDOK-1077） | 1..7（旧客户端忽略第 9 项，照旧现算阳桥桥面，段 9 再过滤一次结果不变；按规则 1 提示刷新） |
 | 7 | 2026-12-06 | 格式不变，客户端删除运行时补丁的回退代码（IDOK-1111）：23 项修补只从包里读，不再在浏览器里现算 | 7..7（`clientMin` 提到 7：读到 6 及以下的包会提示「世界数据版本比游戏旧」，不会漏修） |
+| 8 | 2026-12-07 | 块条目新增可选 `grade`（`<块>.grade`，道路两侧地面抬高量，`z-road-terrain-grade`，IDOK-1170）；段 3、段 11 的地面、`.trees` 的 y、草的 y 和两张 128 m 总览网格随抬高改写 | 7..8（旧客户端忽略 `grade`，按规则 1 提示刷新） |
