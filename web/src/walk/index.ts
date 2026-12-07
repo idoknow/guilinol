@@ -102,7 +102,6 @@ import {emit as emitGameEvent, getState as getGameState, onEvent as onGameEvent,
 import {
   KICKSTAND_REST_ROLL_RAD,
   computeParkedRoll,
-  computePickupRoll,
   createInitialTwoWheelOpState,
   nextHeadlightMode,
   resolveTwoWheelTransition,
@@ -125,7 +124,6 @@ import {
   resolveKickstandStrict,
   stepTipOver,
   tipLift,
-  type TipOverSim,
 } from './kickstand'
 import {
   createCarGearbox,
@@ -137,7 +135,6 @@ import {
   type CarGearboxEvent,
   type CarGearboxPersisted,
   type CarGearboxResult,
-  type CarRollawaySim,
 } from './car-gearbox'
 import {
   applyEbikeVisualAndRider,
@@ -162,6 +159,11 @@ import {
   type TrafficDutyController,
 } from '../traffic-duty'
 
+import {mergeAvatar} from './avatar-merge'
+import {applyPickupBikeAnimation, applyStandUpAnimation, shortestAngle, solveBicyclePedalIK} from './rider-anim'
+import type {ActiveShopCamera, CameraPass, CarRollawaySession, CrashSession, DownedBikeEntry, FloorGrid, PassengerSource, PickupSession, SavedStreetPose, StandUpSession} from './walker-types'
+export type {PassengerSource} from './walker-types'
+
 let rapierReady:Promise<void>|undefined
 let avatarReady:Promise<GLTF>|undefined
 
@@ -169,216 +171,6 @@ export function preloadWalk() {
   rapierReady ??= initRapierWithMemoryProbe(()=>R.init()).catch(error=>{rapierReady=undefined;throw error})
   avatarReady ??= new GLTFLoader().loadAsync(avatar.path).catch(error=>{avatarReady=undefined;throw error})
   return Promise.all([rapierReady,avatarReady])
-}
-
-function mergeAvatar(root:THREE.Group, tintHex:string|null) {
-  if(root.userData.merged) return root.userData.skinned as THREE.SkinnedMesh|undefined
-  root.userData.merged = true
-  root.position.set(0,0,0); root.rotation.set(0,0,0); root.scale.setScalar(1)
-
-  // Single-primitive glTF joint nodes (ThighL/R, ArmL/R) load as Mesh rather than Group; wrap them so joints stay live.
-  const jointMeshes:THREE.Mesh[] = []
-  root.traverse(n=>{
-    if(n instanceof THREE.Mesh && !(n instanceof THREE.SkinnedMesh) && n.name && !n.name.startsWith('mesh_')) jointMeshes.push(n)
-  })
-  for(const m of jointMeshes) {
-    const grp = new THREE.Group()
-    grp.name = m.name
-    grp.position.copy(m.position); grp.quaternion.copy(m.quaternion); grp.scale.copy(m.scale)
-    const prim = new THREE.Mesh(m.geometry, m.material)
-    prim.name = 'mesh_' + m.name
-    grp.add(prim)
-    for(const c of [...m.children]) grp.add(c)
-    m.parent?.add(grp); m.parent?.remove(m)
-  }
-  root.updateMatrixWorld(true)
-
-  const bones:THREE.Bone[] = []
-  const boneInverses:THREE.Matrix4[] = []
-  const boneIndex = new Map<THREE.Object3D,number>()
-  const posList:number[] = [], normList:number[] = [], colList:number[] = []
-  const skinIdx:number[] = [], skinWgt:number[] = []
-  const oldMeshes:THREE.Mesh[] = []
-  const v = new THREE.Vector3(), n = new THREE.Vector3(), col = new THREE.Color()
-  const override = tintHex ? new THREE.Color(tintHex) : null
-  let bindMinY = Infinity
-  const shinVerts = new Map<THREE.Object3D, THREE.Vector3[]>()
-
-  root.traverse(node=>{
-    if(!(node instanceof THREE.Mesh) || (node instanceof THREE.SkinnedMesh)) return
-    oldMeshes.push(node)
-    const joint = node.parent ?? root
-    let bIdx = boneIndex.get(joint)
-    if(bIdx===undefined) {
-      bIdx = bones.length
-      boneIndex.set(joint,bIdx)
-      bones.push(joint as unknown as THREE.Bone)
-      boneInverses.push(joint.matrixWorld.clone().invert())
-    }
-    const g = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry
-    const pos = g.getAttribute('position'), norm = g.getAttribute('normal')
-    const mat = node.material as THREE.MeshStandardMaterial
-    col.copy(override ?? mat.color)
-    const isShin = joint.name === 'ShinL' || joint.name === 'ShinR'
-    const invJoint = isShin ? joint.matrixWorld.clone().invert() : null
-    const localPts = isShin ? (shinVerts.get(joint) ?? []) : null
-    if(isShin && localPts && !shinVerts.has(joint)) shinVerts.set(joint, localPts)
-    for(let i=0;i<pos.count;i++) {
-      v.fromBufferAttribute(pos,i).applyMatrix4(node.matrixWorld)
-      if(v.y < bindMinY) bindMinY = v.y
-      if(localPts && invJoint) localPts.push(v.clone().applyMatrix4(invJoint))
-      posList.push(v.x,v.y,v.z)
-      if(norm) n.fromBufferAttribute(norm,i).transformDirection(node.matrixWorld)
-      else n.set(0,1,0)
-      normList.push(n.x,n.y,n.z)
-      colList.push(col.r,col.g,col.b)
-      skinIdx.push(bIdx,0,0,0)
-      skinWgt.push(1,0,0,0)
-    }
-    if(g!==node.geometry) g.dispose()
-  })
-  const footProbes: {joint:THREE.Object3D; points:THREE.Vector3[]}[] = []
-  for(const [joint, pts] of shinVerts) {
-    let minY = Infinity
-    for(const p of pts) if(p.y < minY) minY = p.y
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-    for(const p of pts) if(p.y <= minY + .02) {
-      if(p.x < minX) minX = p.x; if(p.x > maxX) maxX = p.x
-      if(p.z < minZ) minZ = p.z; if(p.z > maxZ) maxZ = p.z
-    }
-    if(Number.isFinite(minX)) {
-      footProbes.push({joint, points:[
-        new THREE.Vector3(minX, minY, minZ), new THREE.Vector3(maxX, minY, minZ),
-        new THREE.Vector3(minX, minY, maxZ), new THREE.Vector3(maxX, minY, maxZ),
-      ]})
-    }
-  }
-  if(!oldMeshes.length) {
-    const box = new THREE.Box3().setFromObject(root, true)
-    root.userData.footMetrics = {soleOffset: Number.isFinite(box.min.y) ? Math.max(0, -box.min.y) : 0, footProbes}
-    return undefined
-  }
-  root.userData.footMetrics = {soleOffset: Number.isFinite(bindMinY) ? Math.max(0, -bindMinY) : 0, footProbes}
-  for(const m of oldMeshes) { m.parent?.remove(m); m.geometry.dispose() }
-
-  const geom = new THREE.BufferGeometry()
-  geom.setAttribute('position',new THREE.Float32BufferAttribute(posList,3))
-  geom.setAttribute('normal',new THREE.Float32BufferAttribute(normList,3))
-  geom.setAttribute('color',new THREE.Float32BufferAttribute(colList,3))
-  geom.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(skinIdx,4))
-  geom.setAttribute('skinWeight',new THREE.Float32BufferAttribute(skinWgt,4))
-  const mat = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,metalness:0})
-  const skinned = new THREE.SkinnedMesh(geom,mat)
-  skinned.frustumCulled = false
-  root.add(skinned)
-  skinned.bind(new THREE.Skeleton(bones,boneInverses),new THREE.Matrix4())
-  root.userData.skinned = skinned
-  return skinned
-}
-
-function shortestAngle(from:number, to:number) {
-  return Math.atan2(Math.sin(to-from),Math.cos(to-from))
-}
-
-function solveBicyclePedalIK(phase:number):[number,number]{
-  const dy=(.33+.15*Math.cos(phase))-.88
-  const dz=(.05-.15*Math.sin(phase))-.23
-  const d=THREE.MathUtils.clamp(Math.hypot(dy,dz),.24,.88)
-  const alpha=Math.atan2(-dz,-dy)
-  const L1=.45, L2=.45
-  const cosKnee=THREE.MathUtils.clamp((L1*L1+L2*L2-d*d)/(2*L1*L2),-1,1)
-  const beta=Math.acos(THREE.MathUtils.clamp((L1*L1+d*d-L2*L2)/(2*L1*d),-1,1))
-  return [alpha+beta,-(Math.PI-Math.acos(cosKnee))]
-}
-
-/** 占用乘客座位的玩法。 */
-export type PassengerSource='bus'|'taxi'|'helicopter'|'carpool'
-type DownedBikeEntry={
-  mesh:THREE.Mesh
-  kind:'bike'|'bicycle'
-  x:number
-  y:number
-  z:number
-  yaw:number
-  side:-1|1
-  roll:number
-  lift:number
-  vehicleType:EbikeVehicleType
-  battery:number
-  modPreset:EbikeModPreset
-  paint:number
-  hazardOverlay?:THREE.Group
-  tip?:TipOverSim
-  wallLean?:boolean
-  damaged?:boolean
-  damagedSign?:THREE.Sprite
-  spawnKey?:string
-}
-
-function setRiderJoints(joints:RiderJoints,targets:Partial<Record<RiderJointName,[number,number,number]>>,blend=1){
-  for(const name of RIDER_JOINT_NAMES){
-    const j=joints[name], tgt=targets[name]
-    if(!j||!tgt)continue
-    if(blend>=1)j.rotation.set(tgt[0],tgt[1],tgt[2])
-    else j.rotation.set(tgt[0]*blend,tgt[1]*blend,tgt[2]*blend)
-  }
-}
-
-function applyStandUpAnimation(
-  figure:THREE.Group,joints:RiderJoints,progress:number,side:-1|1,
-  x:number,groundY:number,z:number,startYaw:number,targetYaw:number,
-){
-  const u=THREE.MathUtils.clamp(progress,0,1)
-  const pushT=THREE.MathUtils.smoothstep(u,0,.38)
-  const riseT=THREE.MathUtils.smoothstep(u,.32,.78)
-  const settleT=THREE.MathUtils.smoothstep(u,.74,1)
-  const bodyPitch=THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.36,.52,pushT),0,riseT)
-  const bodyRoll=THREE.MathUtils.lerp(side*.28,0,riseT)+Math.sin(riseT*Math.PI)*(-side*.09)
-  const crouchDrop=Math.sin(riseT*Math.PI)*.10
-  figure.position.set(x,groundY+THREE.MathUtils.lerp(.24,0,riseT)-crouchDrop,z)
-  figure.rotation.set(bodyPitch,startYaw+shortestAngle(startYaw,targetYaw)*riseT,bodyRoll,'YXZ')
-  const dustSweep=Math.sin(settleT*Math.PI)
-  const kneelBlend=(1-settleT)*Math.sin(THREE.MathUtils.clamp((u-.12)/.66,0,1)*Math.PI)
-  setRiderJoints(joints,{
-    Hips:[0,0,0],
-    Torso:[THREE.MathUtils.lerp(.18,-.34,pushT)*(1-riseT)-.10*kneelBlend,dustSweep*.10,0],
-    Head:[THREE.MathUtils.lerp(-.44,.16,pushT)*(1-settleT),0,0],
-    ArmL:[THREE.MathUtils.lerp(1.38,.78,pushT)*(1-riseT)+dustSweep*.45,0,-.12*(1-riseT)],
-    ArmR:[THREE.MathUtils.lerp(1.38,.78,pushT)*(1-riseT)+dustSweep*.45,0,.12*(1-riseT)],
-    ForearmL:[THREE.MathUtils.lerp(1.12,.52,pushT)*(1-riseT)+dustSweep*.40,0,0],
-    ForearmR:[THREE.MathUtils.lerp(1.12,.52,pushT)*(1-riseT)+dustSweep*.40,0,0],
-    ThighL:[THREE.MathUtils.lerp(.68,.95,pushT)*(1-riseT)+.42*kneelBlend,0,-.10*(1-riseT)],
-    ThighR:[THREE.MathUtils.lerp(.90,.55,pushT)*(1-riseT)+.22*kneelBlend,0,.10*(1-riseT)],
-    ShinL:[THREE.MathUtils.lerp(-.98,-1.35,pushT)*(1-riseT)-.55*kneelBlend,0,0],
-    ShinR:[THREE.MathUtils.lerp(-1.20,-.65,pushT)*(1-riseT)-.30*kneelBlend,0,0],
-  })
-}
-
-function applyPickupBikeAnimation(
-  figure:THREE.Group,joints:RiderJoints,progress:number,
-  pos:{x:number;y:number;z:number},yaw:number,rec:DownedBikeEntry,
-){
-  const u=THREE.MathUtils.clamp(progress,0,1)
-  const crouch=THREE.MathUtils.smoothstep(u,0,.38)*(1-THREE.MathUtils.smoothstep(u,.48,1))
-  const liftT=THREE.MathUtils.smoothstep(u,.30,.92)
-  rec.mesh.position.set(rec.x,rec.y+rec.lift*(1-liftT),rec.z)
-  rec.mesh.rotation.set(0,rec.yaw,computePickupRoll(rec.roll,u,rec.kind==='bike'),'YXZ')
-  figure.position.set(pos.x,pos.y-crouch*.08,pos.z)
-  figure.rotation.set(crouch*.18,yaw,0,'YXZ')
-  const pull=Math.sin(THREE.MathUtils.clamp((u-.22)/.72,0,1)*Math.PI)
-  setRiderJoints(joints,{
-    Hips:[0,0,0],
-    Torso:[-.46*crouch-.16*pull,0,0],
-    Head:[.18*crouch,0,0],
-    ArmL:[1.12*crouch+.62*pull,0,-.12*crouch],
-    ArmR:[1.12*crouch+.62*pull,0,.12*crouch],
-    ForearmL:[.34*crouch+.48*pull,0,0],
-    ForearmR:[.34*crouch+.48*pull,0,0],
-    ThighL:[.58*crouch+.18*pull,0,-.06*crouch],
-    ThighR:[.58*crouch+.18*pull,0,.06*crouch],
-    ShinL:[-.88*crouch-.26*pull,0,0],
-    ShinR:[-.88*crouch-.26*pull,0,0],
-  })
 }
 
 export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canvas:HTMLCanvasElement,manifest:Manifest,stream:Stream,peaks:PeaksGroup,verify:boolean){
@@ -673,7 +465,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     assist:{autoIgnite:touchUi(),autoDrive:touchUi()},
   })
   const carPersistedGearbox=new WeakMap<THREE.Object3D,CarGearboxPersisted>()
-  type CarRollawaySession={mesh:THREE.Mesh;sim:CarRollawaySim;beepTimer:number}
   let carRollaway:CarRollawaySession|null=null
   let carEngageKick=0
   let carShake=0, carShakePhase=0, carSpeedArm=0
@@ -703,29 +494,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const downedBikes=new Set<DownedBikeEntry>()
   const _seatTmp=new THREE.Vector3(), _rigPosTmp=new THREE.Vector3()
   let prevAudioPark=false, prevAudioGear=2, prevAudioLight:EbikeHeadlightMode='off', prevAudioBlink=false, prevAudioHorn=false
-  type CrashSession={
-    mesh:THREE.Mesh
-    kind:'bike'|'bicycle'
-    vehicleType:EbikeVehicleType
-    paint:number
-    modPreset:EbikeModPreset
-    battery:number
-    side:-1|1
-    heading:number
-    bikeOriginX:number
-    bikeOriginZ:number
-    bikeSlideX:number
-    bikeSlideZ:number
-    riderOffsetX:number
-    riderOffsetZ:number
-    slideSpeed:number
-    elapsed:number
-    reason:Exclude<EbikeCrashReason,''>
-    damaged?:boolean
-    spawnKey?:string
-  }
-  type StandUpSession={elapsed:number;duration:number;side:-1|1;x:number;y:number;z:number;startYaw:number;targetYaw:number}
-  type PickupSession={rec:DownedBikeEntry;elapsed:number;duration:number;startYaw:number}
   let crashSession:CrashSession|null=null
   let standUpSession:StandUpSession|null=null
   let pickupSession:PickupSession|null=null
@@ -793,27 +561,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   shopEbikeShowcaseRig.root.visible=false
 
 
-  interface SavedStreetPose {
-    yaw:number
-    pitch:number
-    arm:number
-    figurePos:THREE.Vector3
-    figureYaw:number
-    camPos:THREE.Vector3
-    camQuat:THREE.Quaternion
-    fov:number
-  }
-  interface ActiveShopCamera {
-    stagePos:THREE.Vector3
-    subjectYaw:number
-    orbitYaw:number
-    orbitPitch:number
-    orbitRadius:number
-    minRadius:number
-    maxRadius:number
-    targetHeightOffset:number
-    fovDeg:number
-  }
   let savedStreetPose:SavedStreetPose|null=null
   let shopCam:ActiveShopCamera|null=null
   const shopLookTarget=new THREE.Vector3()
@@ -1727,7 +1474,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let firstPersonHidden=false
   scene.add(figure);figure.visible=false;figure.scale.setScalar(1)
   const soleOffset=footMetrics.soleOffset, footTmp=new THREE.Vector3()
-  type FloorGrid={grid:Map<string,number[]>;large:number[]}
   const lmFloorCache=new WeakMap<THREE.Group,FloorGrid|Generator<void,FloorGrid>>()
   // IDOK-781: a big landmark takes hundreds of ms to index, so the index grows in 4 ms slices, at most one per 8 ms.
   // Until it is done the figure stands on the collision floor instead of the visual one.
@@ -2768,7 +2514,6 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const bikeGround=createTwoWheelGround(),bikeHeightAt=(x:number,z:number,refY:number)=>supportAt(x,z,refY)?.y
   let bikeGroundMesh:THREE.Object3D|null=null
   let carStepMesh:THREE.Object3D|null=null,carStepX=0,carStepBase=0,carStepZ=0,carStepLift=0
-  type CameraPass=(solve:()=>void)=>void
   function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;const rawPos=sim.body.translation(),rawHeading=(rides?.car||rides?.bike)?rides.heading:undefined
     const alpha=(snap||document.body.dataset.drone==='rc')?1:poseAlpha
     const pos=poseInterp.sample(alpha,rawPos.x,rawPos.y,rawPos.z,rawHeading,snap,visPoseOut),footY=pos.y-cfg.height/2
