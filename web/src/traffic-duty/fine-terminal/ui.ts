@@ -392,6 +392,7 @@ export function mountFineTerminalOverlay(
       pLbl.textContent = '车辆识别代号（模拟编号）'
       plateInput = doc.createElement('input')
       plateInput.className = 'td-ft-input'
+      plateInput.placeholder = '输入车牌号（如 桂C·88210）'
       plateInput.value = snap.typing.completed ? snap.plateNo : snap.typing.typedPlateNo
       plateInput.addEventListener('focus', () => {
         session.completeTyping()
@@ -413,6 +414,7 @@ export function mountFineTerminalOverlay(
         const btn = doc.createElement('button')
         btn.type = 'button'
         btn.className = selected ? 'td-ft-chip is-selected' : 'td-ft-chip'
+        btn.dataset.violation = v
         btn.dataset.violationChip = v
         btn.setAttribute('aria-pressed', String(selected))
         const nameSpan = doc.createElement('span')

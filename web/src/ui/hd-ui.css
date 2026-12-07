@@ -1,0 +1,1105 @@
+/* IDOK-1107：同伴 HD UI 排版设计体系 + 全站「中文图标 → 个性化 SVG 图像」升级
+ *
+ * 1. 整体布局、色彩令牌、字体比例、间距圆角与弹窗骨架，全面采纳同伴 HD 排版设计：
+ *    冷青岩板 #15242a / rgba(15,23,28,0.86) + 分组深青 #21343c + 宣白卡 #f7f9f8
+ *    + 漓江青主交互 #2fa69a + 暖金金额 #e5b34b + 1px 冰青线 rgba(216,236,235,0.22)。
+ *    （严格零 backdrop-filter，守住 IDOK-297 活画布帧率红线。）
+ * 2. 全站所有原以汉字单字方块或纯中文充当图标的位置，统一升级为精致个性化 SVG 图像：
+ *    · 顶栏 HUD & 工具菜单（菜单/账号头像/任务钱币/工具/全屏/指南/景册/拍照/视角/设置/相机/成就/牌局/关于/反馈）
+ *    · 底部快捷栏（纯图像主视觉 + 角落键帽 1–5）
+ *    · 成就面板 14 大分类 + 顶栏勋章 + 已达成桂花勾印（彻底替换“勋/衔/全/初/行/飞/渔/富/览/影/友/务/装/市/牌/秘/印/？”单字）
+ *    · 棋牌室大印（替换“牌”字方块）+ 排行/底注/席位图标
+ *    · 交警执勤栏 & 罚单终端 7 大违法项个性化交通图标
+ *    · 米粉店 / 饮品店 / 钓鱼 / 任务大厅 / 公交出租拼车 个性化小图标
+ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   第一部分：同伴 HD UI 令牌与核心排版设计（零 backdrop-filter）
+   ═══════════════════════════════════════════════════════════════════════════ */
+body[data-edition=hd] {
+  --hd-text: #f3f7f6;
+  --hd-muted: #9fb0b8;
+  --hd-accent: #2fa69a;
+  --hd-danger: #d45446;
+  --hd-cash: #e5b34b;
+  --hd-ink: #101b20;
+  --hd-panel: #15242a;
+  --hd-paper: #f7f9f8;
+  --hd-line: rgba(216, 236, 235, .22);
+  --hd-glass: rgba(15, 23, 28, .86);
+  --hd-serif: "STSong", "Songti SC", "Noto Serif CJK SC", "SimSun", serif;
+  --hd-sans: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  --hd-gutter: clamp(10px, 1.25vw, 24px);
+
+  --ui-serif: var(--hd-sans);
+  --ui-sans: var(--hd-sans);
+  --ui-num: var(--hd-sans);
+  --ui-text: var(--hd-text);
+  --ui-text-2: var(--hd-muted);
+  --ui-text-3: var(--hd-muted);
+  --ui-surface: var(--hd-panel);
+  --ui-surface-2: #21343c;
+  --ui-surface-float: var(--hd-glass);
+  --ui-ink-950: #0e181c;
+  --ui-ink-900: var(--hd-ink);
+  --ui-ink-800: #1d3039;
+  --ui-line: rgba(216, 236, 235, .14);
+  --ui-line-strong: var(--hd-line);
+  --ui-line-hover: rgba(216, 236, 235, .48);
+  --ui-frame-line: #405259;
+  --ui-glass: var(--hd-glass);
+  --ui-glass-strong: #15242af5;
+  --ui-glass-solid: var(--hd-panel);
+  --ui-plaque: var(--hd-glass);
+  --ui-plaque-r: 8px;
+  --ui-plaque-frame: transparent;
+  --ui-fill: rgba(220, 245, 241, .065);
+  --ui-fill-2: rgba(220, 245, 241, .13);
+  --ui-paper: var(--hd-paper);
+  --ui-paper-2: #e5edeb;
+  --ui-paper-3: #ecf1ef;
+  --ui-paper-hi: #fff;
+  --ui-paper-dim: var(--hd-muted);
+  --ui-ink: #14262b;
+  --ui-ink-soft: #3f555c;
+  --ui-ink-3: #50666c;
+  --ui-jade-300: #89d5ca;
+  --ui-jade-500: var(--hd-accent);
+  --ui-jade-700: #286e69;
+  --ui-seal: #17675f;
+  --ui-seal-hi: #1c756d;
+  --ui-seal-light: #83d3c8;
+  --ui-seal-wash: #2fa69a24;
+  --ui-focus: #88ded0;
+  --ui-ok: #91d4ca;
+  --ui-error: #ffaaa0;
+  --ui-warn: var(--ui-jade-300);
+  --ui-ochre: var(--ui-jade-300);
+  --ui-scrim: rgba(10, 18, 23, .58);
+  --ui-ochre-wash: var(--ui-seal-wash);
+  --ui-disabled: rgba(216, 236, 235, .38);
+  --ui-paper-line: rgba(20, 38, 43, .16);
+  --ui-paper-line-strong: rgba(20, 38, 43, .3);
+  --ui-paper-fill: rgba(20, 38, 43, .06);
+  --ui-track: .035em;
+  --ui-track-body: .015em;
+  --ui-track-title: .08em;
+  --ui-r-xs: 4px;
+  --ui-r-sm: 6px;
+  --ui-r-md: 8px;
+  --ui-r-lg: 12px;
+  --ui-r-ctl: 6px;
+  --ui-mask-seal: none;
+  --ui-mask-bar: none;
+  --ui-mask-round: none;
+
+  /* 各子系统共享冷青墨令牌 */
+  --glass: var(--hd-glass);
+  --glass-strong: var(--hd-panel);
+  --paper: var(--hd-paper);
+  --paper-deep: var(--ui-paper-2);
+  --ink: var(--ui-ink);
+  --ink-soft: var(--ui-ink-soft);
+  --seal: var(--ui-seal);
+  --seal-light: var(--ui-seal-light);
+  --line: var(--hd-line);
+  --serif: var(--hd-serif);
+  --ui-glass-line: var(--hd-line);
+  --ui-glass-line-soft: var(--ui-line);
+  --ui-wash-hover: var(--ui-fill-2);
+  --ui-wash-press: #235753;
+
+  --shop-sans: var(--hd-sans);
+  --shop-font: var(--hd-sans);
+  --shop-num: var(--hd-sans);
+  --shop-bg: var(--hd-panel);
+  --shop-bg-card: var(--ui-fill);
+  --shop-bg-card-active: var(--hd-paper);
+  --shop-border: var(--hd-line);
+  --shop-white: var(--hd-text);
+  --shop-dim: var(--hd-muted);
+  --shop-gold: var(--hd-cash);
+  --shop-jade: var(--ui-jade-300);
+  --shop-red: var(--ui-error);
+  --shop-ink: var(--hd-ink);
+  --shop-float: var(--hd-glass);
+  --shop-meter: var(--hd-accent);
+  --shop-card-on-line: var(--hd-accent);
+  --shop-card-line: var(--ui-line);
+  --shop-card-hover: var(--ui-line-hover);
+  --shop-swatch-line: var(--ui-line-hover);
+  --shop-track: var(--ui-line);
+  --shop-on-bg: var(--hd-accent);
+  --shop-on-line: var(--hd-accent);
+  --shop-on-fg: var(--hd-ink);
+  --shop-badge-fg: var(--hd-muted);
+  --shop-badge-line: var(--hd-line);
+  --shop-banner-bg: var(--hd-paper);
+  --shop-banner-line: var(--hd-line);
+  --shop-banner-fg: var(--hd-ink);
+  --shop-toggle-line: var(--hd-line);
+  --shop-toggle-on-bg: var(--hd-accent);
+  --shop-toggle-on-line: var(--hd-accent);
+  --shop-toggle-on-fg: var(--hd-ink);
+  --shop-msg-bg: var(--ui-surface-2);
+  --shop-msg-line: var(--hd-line);
+  --shop-msg-fg: var(--ui-ok);
+  --shop-msg-warn-bg: var(--ui-fill);
+  --shop-msg-warn-line: var(--hd-danger);
+  --shop-msg-warn-fg: var(--ui-error);
+  --shop-btn-line: var(--hd-line);
+  --shop-cta-bg: var(--ui-seal);
+  --shop-cta-line: var(--ui-seal);
+  --shop-cta-fg: var(--hd-text);
+  --shop-equip-bg: var(--ui-seal);
+  --shop-equip-line: var(--ui-seal);
+  --shop-equip-fg: var(--hd-text);
+  --shop-warn-bg: var(--ui-fill);
+  --shop-warn-line: var(--hd-danger);
+  --shop-warn-fg: var(--ui-error);
+  --shop-sec-line: var(--hd-line);
+  --shop-sec-fg: var(--hd-text);
+
+  --mf-font: var(--hd-sans);
+  --mf-surface: var(--hd-panel);
+  --mf-line: var(--hd-line);
+  --mf-fill: var(--ui-fill);
+  --mf-fill-2: var(--ui-fill-2);
+  --mf-text: var(--hd-text);
+  --mf-text-2: var(--hd-muted);
+  --mf-text-3: var(--hd-muted);
+  --mf-ink: var(--hd-ink);
+  --mf-accent: var(--ui-seal);
+  --mf-accent-hi: var(--ui-seal-hi);
+  --mf-accent-text: var(--ui-seal-light);
+  --mf-plaque: var(--hd-glass);
+  --mf-paper: var(--hd-paper);
+  --mf-paper-ink: var(--hd-ink);
+  --mf-plaque-frame: transparent;
+
+  --dr-font: var(--hd-sans);
+  --dr-surface: var(--hd-panel);
+  --dr-line: var(--hd-line);
+  --dr-fill: var(--ui-fill);
+  --dr-fill-2: var(--ui-fill-2);
+  --dr-text: var(--hd-text);
+  --dr-text-2: var(--hd-muted);
+  --dr-text-3: var(--hd-muted);
+  --dr-accent: var(--ui-seal);
+  --dr-accent-hi: var(--ui-seal-hi);
+  --dr-accent-text: var(--ui-seal-light);
+
+  --td-font: var(--hd-sans);
+  --td-surface: var(--hd-glass);
+  --td-surface-hover: var(--hd-panel);
+  --td-line: var(--hd-line);
+  --td-fill: var(--ui-fill);
+  --td-fill-2: var(--ui-fill-2);
+  --td-text: var(--hd-text);
+  --td-text-2: var(--hd-muted);
+  --td-text-3: var(--hd-muted);
+  --td-accent: var(--ui-seal);
+  --td-accent-hi: var(--ui-seal-hi);
+  --td-accent-text: var(--ui-seal-light);
+  --td-paper: var(--hd-paper);
+  --td-ink: var(--hd-ink);
+  --td-beacon: var(--ui-jade-300);
+
+  font-variant-numeric: tabular-nums;
+}
+
+body[data-edition=hd] :is(button, input, select, kbd, output, time, dd, .ui-num) {
+  font-variant-numeric: tabular-nums;
+}
+body[data-edition=hd] :is(button, summary, a, input, select):focus-visible {
+  outline: 2px solid #9ae3d7;
+  outline-offset: 2px;
+}
+
+/* ── 首页（同伴 59% 切割冷青墨排版） ── */
+body[data-edition=hd] .home { --home-cut: 59%; background: var(--hd-ink); }
+body[data-edition=hd] .home-bg { right: calc(100% - var(--home-cut)); }
+body[data-edition=hd] .home-bg img { object-position: 50% 55%; filter: saturate(.87); }
+body[data-edition=hd] .home-bg canvas { width: 100%!important; height: 100%!important; object-fit: cover; }
+body[data-edition=hd] .home-shade {
+  background: linear-gradient(0deg, #101b20bf, transparent 50%), linear-gradient(90deg, transparent calc(var(--home-cut) - 3%), #102026 var(--home-cut));
+}
+body[data-edition=hd] .home-main {
+  box-sizing: border-box; width: 100%; min-height: 100dvh; margin: 0;
+  padding: 80px clamp(24px, 4vw, 68px) 85px;
+  display: grid; grid-template-columns: minmax(0, 1.48fr) minmax(265px, 1fr);
+  grid-template-areas: "title modes" "title links";
+  grid-template-rows: 1fr auto; align-content: center; align-items: end;
+  column-gap: clamp(44px, 8vw, 136px); row-gap: 24px; pointer-events: none;
+}
+body[data-edition=hd] .home-main > * { pointer-events: auto; }
+body[data-edition=hd] .home-title { grid-area: title; display: block; align-self: end; justify-self: start; margin: 0; padding: 0; color: var(--hd-text); text-shadow: 0 2px 14px #101b20; }
+body[data-edition=hd] .home-title h1 { display: flex; flex-direction: column; gap: 16px; filter: none; font: 500 clamp(56px, 6.6vw, 112px)/1.18 var(--hd-serif); letter-spacing: .08em; }
+body[data-edition=hd] .home-title .home-h1-net { padding: 0; border: 0; writing-mode: horizontal-tb; font: 600 15px/1.4 var(--hd-sans); letter-spacing: .3em; }
+body[data-edition=hd] .home-h1-city,
+body[data-edition=hd] .home-h1-text { position: static; display: block; height: auto; width: auto; clip-path: none; aspect-ratio: auto; overflow: visible; white-space: nowrap; }
+body[data-edition=hd] :is(.home-seal, .home-wordmark) { display: none; }
+.hd-home-en { display: block; margin-top: 14px; font: 500 12px/1.3 Georgia, serif; letter-spacing: .32em; color: var(--ui-paper); }
+body[data-edition=hd] .home-modes { grid-area: modes; align-self: end; margin: 0; }
+body[data-edition=hd] .home-modes::before { height: 30px; background: #79b6ac; }
+body[data-edition=hd] .home-mode { padding: clamp(12px, 2.4vh, 22px) 4px; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; }
+body[data-edition=hd] .home-mode-seal { width: 32px; height: 32px; transform: none; -webkit-mask: none; mask: none; background: none; color: #8bd0c4; }
+body[data-edition=hd] .home-mode-text b { font-family: var(--hd-serif); font-size: clamp(18px, 1.5vw, 24px); letter-spacing: .08em; }
+body[data-edition=hd] .home-mode-text > span { color: var(--hd-muted); font-size: 12px; }
+body[data-edition=hd] .home-go { min-height: 34px; padding: 0 10px; border-radius: 5px; -webkit-mask: none; mask: none; letter-spacing: .035em; font: 600 12px/1 var(--hd-sans); }
+body[data-edition=hd] .home:not(.resume) .home-mode--solo .home-go,
+body[data-edition=hd] .home .home-mode.is-current .home-go { background: var(--hd-accent); color: var(--hd-ink); border-color: transparent; }
+body[data-edition=hd] .home:not(.resume) .home-mode--mp .home-go { background: transparent; color: var(--hd-text); border: 1px solid var(--hd-line); }
+body[data-edition=hd] .home-links { grid-area: links; justify-content: flex-start; gap: 6px 12px; margin: 0; align-self: start; flex-wrap: wrap; }
+body[data-edition=hd] .home-links .ui-btn { height: auto; min-height: 32px; padding: 0 3px; color: var(--hd-muted); font: 500 12px var(--hd-sans); }
+body[data-edition=hd] .home-top { padding: calc(20px + env(safe-area-inset-top)) clamp(16px, 4vw, 68px) 0; gap: 8px; }
+body[data-edition=hd] .home-foot { position: absolute; left: 0; bottom: 0; right: 0; align-items: center; padding: 12px clamp(24px, 4vw, 68px); color: var(--hd-muted); font: 11px/1.5 var(--hd-sans); }
+body[data-edition=hd] .home-douyin { top: calc(18px + env(safe-area-inset-top)); left: clamp(16px, 4vw, 68px); right: auto; bottom: auto; }
+body[data-edition=hd] .home-douyin-code { display: none; }
+body[data-edition=hd] .home-douyin:focus-visible .home-douyin-code,
+body[data-edition=hd] .home-douyin:hover .home-douyin-code { display: block; width: 72px; height: 72px; }
+
+/* ── 左上 .hd-north-west / 底部 .edition-bottom / 右上 .dock 排版容器 ── */
+.hd-north-west {
+  position: fixed;
+  left: calc(var(--hd-gutter) + env(safe-area-inset-left));
+  top: calc(var(--hd-gutter) + env(safe-area-inset-top));
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.hd-north-west:has(.gm-panel:not([hidden])) { z-index: 81; }
+.hd-north-west .hud-me,
+.hd-left-actions > * { pointer-events: auto; }
+.hd-left-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+.edition-bottom {
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.edition-bottom > .vehicle-action { order: 1; pointer-events: auto; }
+.edition-bottom > .cb-ui { order: 2; }
+.edition-bottom > .hotbar { order: 3; pointer-events: auto; }
+
+body[data-edition=hd] .edition-bottom :is(.cb-vitals, .hotbar, .vehicle-action) {
+  position: static!important;
+  inset: auto!important;
+  transform: none!important;
+  translate: none!important;
+  margin: 0!important;
+}
+body[data-edition=hd] .edition-bottom .cb-vitals { flex-direction: row; align-items: center; justify-content: center; gap: 5px; }
+
+body[data-edition=hd]:is([data-home], [data-photo=on], [data-shop-open], [data-bus], [data-cards-open]) :is(.gm-root, .gm-map, .gm-spectator-bar, .edition-bottom, .hd-north-west) {
+  display: none!important;
+}
+body[data-edition=hd]:has(dialog.creator[open], .atlas.show, .book.show) :is(.gm-root, .gm-map, .hd-north-west, .edition-bottom) {
+  visibility: hidden;
+}
+body[data-edition=hd]:has(.about-mask:not([hidden]), dialog[open]:not(.gm-ban-dialog), .book.show, .ach-root.open) :is(.hud-me, .hd-north-west, .dock, .gm-root, .gm-map, .sky-ui, .keys-card, .edition-bottom, .walk-ui, .emote-toggle, .gl-mission-entry, .nav-card, .summit-pill, .chat-bubble, .hud-stats, body > footer) {
+  visibility: hidden;
+}
+body[data-edition=hd]:has(.atlas.show) :is(.dock, .hud-me, .gl-mission-entry, .sky-ui, .keys-card, .nav-card, .summit-pill, .emote-toggle) {
+  visibility: hidden;
+}
+
+/* 顶栏 / 任务胶囊 / 快捷栏 / 键位卡 / 右上按钮：同伴冷青深底 */
+body[data-edition=hd] .hd-north-west .hud-me {
+  position: relative;
+  inset: auto;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  flex-wrap: nowrap;
+  max-width: calc(100vw - 185px);
+  box-sizing: border-box;
+}
+body[data-edition=hd] :is(.hd-north-west .hud-me, .hd-left-actions > .gl-mission-entry, .edition-bottom > .hotbar, .keys-card, .dock .dock-bar > button) {
+  background: var(--hd-glass);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 8px;
+  box-shadow: 0 2px 8px #10181c2b;
+}
+body[data-edition=hd] :is(.hud-me, .hotbar, .keys-card, .gl-mission-entry, .dock .dock-bar > button)::after {
+  content: none;
+}
+body[data-edition=hd] .hd-north-west .hud-me > button {
+  position: relative;
+  min-height: 34px;
+  height: 34px;
+  min-width: 34px;
+  max-width: none;
+  box-sizing: border-box;
+  background: transparent;
+  -webkit-mask: none;
+  mask: none;
+  color: var(--hd-text);
+  border: 0;
+  border-radius: 4px;
+  font: 600 12px/1 var(--hd-sans);
+  letter-spacing: .02em;
+  padding: 0 8px;
+  gap: 6px;
+}
+body[data-edition=hd] .hd-north-west .hud-me > button:hover { background: var(--ui-surface-2); }
+body[data-edition=hd] .hud-me > .gm-root { order: 1; position: static; z-index: auto; }
+body[data-edition=hd] .hud-me .gm-toggle { padding: 0 7px; height: 34px; box-sizing: border-box; white-space: nowrap; border: 0; border-radius: 4px; background: transparent; color: var(--hd-text); font: 600 12px var(--hd-sans); }
+body[data-edition=hd] .hud-me .gm-toggle:hover { background: var(--ui-surface-2); }
+body[data-edition=hd]:has(.gm-panel:not([hidden])) .hd-left-actions { visibility: hidden; }
+body[data-edition=hd] .gm-toggle::before {
+  content: "F8"; display: grid; place-items: center; width: 22px; height: 18px;
+  border: 1px solid var(--hd-line); border-radius: 3px; background: transparent;
+  color: var(--hd-text); font: 600 10px/1 var(--hd-sans);
+}
+
+/* 左上任务钱包胶囊 */
+body[data-edition=hd] .hd-left-actions > .gl-mission-entry {
+  order: 2;
+  position: static;
+  inset: auto;
+  transform: none;
+  height: 34px;
+  gap: 7px;
+  padding: 0 10px;
+  font: 600 12px var(--hd-sans);
+}
+body[data-edition=hd] .hd-left-actions > .gl-mission-entry b {
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: var(--hd-panel);
+  color: var(--hd-cash);
+  font-family: var(--hd-sans);
+}
+body[data-edition=hd] .hd-left-actions > .gl-mission-entry i {
+  position: static;
+  inset: auto;
+  display: block;
+  writing-mode: horizontal-tb;
+  transform: none;
+  width: auto;
+  height: auto;
+  -webkit-mask: none;
+  mask: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--hd-text);
+  font: 500 12px var(--hd-sans);
+}
+body[data-edition=hd] .hd-left-actions > .gl-mission-entry::before { background: var(--hd-cash); }
+
+/* 右上角小地图 + 工具栏 */
+body[data-edition=hd] .dock {
+  right: calc(var(--hd-gutter) + env(safe-area-inset-right));
+  top: calc(var(--hd-gutter) + env(safe-area-inset-top));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+body[data-edition=hd] .dock-mini {
+  --hd-mini-size: clamp(100px, 9.7vw, 160px);
+  position: relative;
+  order: 0;
+  gap: 0;
+  min-block-size: var(--hd-mini-size);
+}
+body[data-edition=hd] .dock-mini .minimap {
+  width: var(--hd-mini-size);
+  height: var(--hd-mini-size);
+  border-radius: 9px;
+  border: 2px solid #22383e;
+  background: var(--hd-panel);
+  box-shadow: 0 1px 10px #0d202852;
+}
+body[data-edition=hd] .dock-mini .minimap i {
+  background: var(--hd-panel);
+  color: var(--ui-jade-300);
+  border-radius: 3px;
+  padding: 1px 4px;
+  transform: translateX(-50%);
+}
+body[data-edition=hd] .dock-mini .road-name:not(:empty) {
+  position: absolute;
+  inset: auto 6px 5px;
+  transform: none;
+  max-width: calc(100% - 12px);
+  text-align: center;
+  color: var(--hd-text);
+  border: 0;
+  border-radius: 4px;
+  background: #102026dd;
+  letter-spacing: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  box-shadow: none;
+}
+body[data-edition=hd] .dock-mini .road-name::after { content: none; }
+body[data-edition=hd] .dock .dock-bar { order: 2; gap: 4px; }
+body[data-edition=hd] .dock .dock-bar > button { height: 32px; min-height: 32px; padding: 0 9px; font: 500 12px var(--hd-sans); color: var(--hd-text); }
+body[data-edition=hd] .dock .dock-bar > .dock-fs { width: 32px; padding: 0; justify-content: center; }
+body[data-edition=hd] .dock-buttons {
+  max-height: min(60dvh, 390px);
+  overflow: auto;
+  border: 1px solid var(--hd-line);
+  border-radius: 8px;
+  outline: none;
+  background: var(--hd-panel);
+}
+body[data-edition=hd] .dock-buttons > :is(.btn-guide, .btn-unstuck, .btn-feedback) {
+  position: relative;
+  inset: auto;
+  width: auto;
+  display: inline-flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hd-text);
+  font: 500 13px var(--hd-sans);
+}
+body[data-edition=hd] .dock-buttons > :is(.btn-guide, .btn-unstuck, .btn-feedback):hover { background: var(--ui-fill-2); }
+body[data-edition=hd] .dock-buttons > .btn-unstuck svg { display: none; }
+body[data-edition=hd] .dock-buttons > .render-entry { position: relative!important; inset: auto!important; max-width: 100%; transform: none; box-shadow: none; }
+
+/* 左下键位卡 */
+body[data-edition=hd] .keys-card {
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  left: calc(var(--hd-gutter) + env(safe-area-inset-left));
+}
+body[data-edition=hd] .keys-card.folded .keys-title::before {
+  content: "F1";
+  display: inline-block;
+  margin-right: 7px;
+  padding: 2px 4px;
+  border: 1px solid var(--hd-line);
+  border-radius: 3px;
+  color: var(--hd-text);
+  font: 600 10px var(--hd-sans);
+}
+body[data-edition=hd] .keys-card .keys-more,
+body[data-edition=hd] .keys-card .keys-ctx,
+body[data-edition=hd] .keys-card .keys-title { color: var(--hd-text); }
+
+/* 底部居中快捷栏 + 血条 + 载具操作 */
+body[data-edition=hd] .edition-bottom > .hotbar { padding: 4px; gap: 3px; }
+body[data-edition=hd] .edition-bottom .hotbar-slot { width: 44px; height: 40px; color: var(--hd-text); border-radius: 5px; }
+body[data-edition=hd] .edition-bottom .hotbar-slot.on { background: var(--hd-accent); color: var(--hd-ink); }
+body[data-edition=hd] .edition-bottom .hotbar-slot.on kbd { color: var(--hd-ink); }
+body[data-edition=hd] .edition-bottom .hotbar-slot kbd { color: var(--hd-text); }
+body[data-edition=hd] .edition-bottom .cb-hp,
+body[data-edition=hd] .edition-bottom .cb-st { background: var(--hd-glass); border: 1px solid var(--hd-line); border-radius: 5px; }
+body[data-edition=hd] .edition-bottom :is(.cb-hp, .cb-st)::after { content: none; }
+body[data-edition=hd] .edition-bottom .vehicle-action {
+  min-height: 35px; max-width: 320px; color: var(--hd-text);
+  background: var(--hd-panel); border: 1px solid var(--hd-accent);
+  border-radius: 6px; padding: 5px 13px; font-family: var(--hd-sans);
+}
+
+/* ── 系统面板 & 各玩法面板统一同伴冷青墨 / 宣白纸排版 ── */
+body[data-edition=hd] :is(.book, .spot-card, .cards-panel, .atlas) {
+  background-color: var(--hd-paper);
+  color: var(--hd-ink);
+  border: 1px solid var(--ui-paper-line-strong);
+  border-radius: 10px;
+  box-shadow: var(--ui-shadow-2);
+}
+body[data-edition=hd] :is(.book, .spot-card, .cards-panel, .atlas)::after,
+body[data-edition=hd] .cards-panel::before { content: none; }
+body[data-edition=hd] .cards-panel { background: var(--hd-paper); }
+body[data-edition=hd] .cards-panel:focus { outline: none; }
+body[data-edition=hd] .cd-tab { background: transparent; border-color: var(--ui-paper-line-strong); color: var(--hd-ink); }
+body[data-edition=hd] :is(.cd-tab.on, .cd-act.primary) { background: var(--ui-seal); border-color: transparent; color: var(--hd-text); box-shadow: none; }
+body[data-edition=hd] :is(.cd-head, .cd-invite-card, .cd-rules, .cd-slot-pop) { background: var(--hd-paper); color: var(--hd-ink); border-color: var(--ui-paper-line-strong); }
+body[data-edition=hd] :is(.cd-record, .cd-brand p, .cd-intro-kicker) { color: var(--ui-ink-soft); }
+body[data-edition=hd] :is(.cd-close, .cd-learn, .cd-rules-btn, .cd-slot-invite, .cd-net-btn.cd-ghost) { background: var(--ui-paper-2); color: var(--hd-ink); border-color: var(--ui-paper-line-strong); box-shadow: none; }
+body[data-edition=hd] :is(.cd-seal, .cd-net-btn, .cd-net-btn.cd-primary, .cd-learn.fresh, .cd-rules-btn[aria-expanded=true], .cd-slot-invite[aria-expanded=true]) { background: var(--ui-seal); color: var(--hd-text); border-color: transparent; box-shadow: none; }
+body[data-edition=hd] .cd-result { background: var(--hd-glass); }
+body[data-edition=hd] .cd-result :is(h3, p) { color: var(--hd-text); }
+body[data-edition=hd] .cd-result strong { background: var(--hd-panel); padding-inline: .25em; border-radius: var(--ui-r-xs); }
+body[data-edition=hd] .cd-result :is(.win, .lose) { color: var(--hd-cash); }
+
+body[data-edition=hd] :is(.mifen-panel, .drinks-panel, .fx-drawer, .fishing-inspect, .drone-panel, .heli-panel, .ach-panel, .screen-panel, .td-panel, .mission-board, .chat-panel, .mp-roster, .creator, .about-panel, .shop-drawer) {
+  background-color: var(--hd-panel);
+  color: var(--hd-text);
+  border-radius: 10px;
+  border-color: var(--hd-line);
+  font-family: var(--hd-sans);
+  font-variant-numeric: tabular-nums;
+}
+body[data-edition=hd] .ach-panel { background: var(--hd-paper); color: var(--hd-ink); border-color: transparent; }
+body[data-edition=hd] :is(.about-panel, .mission-board, .shop-drawer, .chat-panel, .mp-roster) { outline: none; }
+body[data-edition=hd] :is(.spot-card, .book, .mifen-panel, .drinks-panel, .fx-drawer, .heli-panel, .cards-panel, .mission-board, .creator, .about-panel) :is(h2, h3) {
+  font-family: var(--hd-serif);
+  letter-spacing: .055em;
+}
+body[data-edition=hd] :is(.fd-wallet, .mb-wallet, .mb-reward, .shop-wallet, .mifen-ticket-price, .td-stat--earnings, .dsb-money, .dsc-pay, .gl-wallet-delta) {
+  color: var(--hd-cash);
+  font-variant-numeric: tabular-nums;
+}
+body[data-edition=hd] :is(.dsb-money, .td-stat--earnings) { background-color: var(--hd-panel); border-radius: var(--ui-r-xs); }
+body[data-edition=hd] :is(.mifen-hud-bar, .drinks-staff-bar, .bus-dock, .bus-platform__board, .tx-tag, .tx-board, .td-bar, .fx-bar, .heli-prompt, .ceremony-dock, .rc-topbar, .chat-bubble, .summit-pill, .smoke-hint, .ride-hud) {
+  background-color: var(--hd-glass);
+  border: 1px solid var(--hd-line);
+  border-radius: 7px;
+  color: var(--hd-text);
+}
+body[data-edition=hd] :is(.chat-bubble, .summit-pill)::after { content: none; }
+body[data-edition=hd] :is(.chat-send, .mission-nav-btn, .mifen-btn, .td-btn, .shop-btn, .drinks-btn, .heli-btn, .fd-acts button) {
+  font-family: var(--hd-sans);
+  border-radius: 5px;
+}
+body[data-edition=hd] :is(.photo-bar, .photo-exit, .dock-buttons, .render-pop, .nav-card, .tx-transit, .drone-card) {
+  font-family: var(--hd-sans);
+  border-radius: 8px;
+  border-color: var(--hd-line);
+}
+
+/* 钓鱼 / 罚单终端 / 表情轮盘 / 导航卡 / 街头皮肤 */
+body[data-edition=hd] :is(.fishing-ui, .fx-drawer, .fishing-inspect) { --fx-c: var(--hd-text); --fx-r: var(--ui-jade-300); --fx-l: var(--hd-text); --fx-j: var(--hd-muted); }
+body[data-edition=hd] .fishing-ui .fx-method { background: var(--ui-surface-2)!important; }
+body[data-edition=hd] :is(.fishing-ui[data-way=路亚] .fx-method [data-m=路亚], .fishing-ui[data-way=台钓] .fx-method [data-m=台钓]) { background: var(--ui-seal); color: var(--hd-text); }
+body[data-edition=hd] :is(.fd-row > button, .fd-acts button, .fd-foot button, .fd-count button) { background: var(--hd-accent); color: var(--hd-ink); }
+body[data-edition=hd] :is(.fx-drawer button.ghost, .fd-row > button:disabled) { background: var(--ui-fill); color: var(--hd-muted); border-color: var(--hd-line); }
+
+body[data-edition=hd] :is(.td-fine-terminal, .creator-panel, .fx-drawer) { background: var(--hd-panel); color: var(--hd-text); border-color: var(--hd-line); }
+body[data-edition=hd] .td-fine-terminal { font-family: var(--hd-sans); }
+body[data-edition=hd] :is(.td-ft-hero, .fd-tabs, .fx-drawer header) { border-color: var(--hd-line); }
+body[data-edition=hd] :is(.td-ft-title, .td-story-text) { color: var(--hd-text); }
+body[data-edition=hd] :is(.td-ft-label, .td-ft-meta, .td-story-progress, .fd-tabs button, .fd-empty, .fd-main span, .fd-row.locked .fd-main b) { color: var(--hd-muted); }
+body[data-edition=hd] :is(.td-ft-badge, .td-ft-step, .td-ft-input, .td-ft-select, .td-ft-chip, .td-ft-progress-track, .td-ft-btn, .td-story-util-btn, .creator nav, .fd-filters select) {
+  background: var(--ui-surface-2); color: var(--hd-text); border-color: var(--hd-line);
+}
+body[data-edition=hd] :is(.td-ft-step.is-active, .td-ft-chip.is-selected, .td-ft-stack-banner, .td-ft-btn-primary, .td-story-next, .ceremony-action, .fd-tabs button.on) {
+  background: var(--ui-seal); color: var(--hd-text); border-color: var(--ui-seal-light);
+}
+body[data-edition=hd] :is(.td-ft-step.is-done, .td-ft-btn-deliver) { background: var(--ui-seal-wash); color: var(--ui-ok); border-color: var(--ui-jade-700); }
+body[data-edition=hd] .td-ft-ticket { background: var(--hd-paper); color: var(--hd-ink); border-color: var(--ui-ink-soft); }
+body[data-edition=hd] .td-ft-line-total { color: var(--ui-seal); }
+body[data-edition=hd] .td-ft-progress-fill { background: var(--hd-accent); }
+body[data-edition=hd] .td-ft-warn { color: var(--ui-error); }
+body[data-edition=hd] .mission-nav-btn[aria-pressed=true] { color: var(--ui-jade-300); }
+
+body[data-edition=hd][data-hud=street] {
+  --st-sans: var(--hd-sans); --st-num: var(--hd-sans); --st-asphalt: var(--hd-glass);
+  --st-asphalt-solid: var(--hd-panel); --st-line: var(--hd-line); --st-white: var(--hd-text);
+  --st-dim: var(--hd-muted); --st-gold: var(--hd-cash); --st-jade: var(--hd-accent); --st-red: var(--hd-danger);
+}
+body[data-edition=hd] .nav-card {
+  --nav-jade: var(--hd-accent); --nav-ink: var(--hd-ink); --nav-panel: var(--hd-glass);
+  --nav-white: var(--hd-text); --nav-dim: var(--hd-muted); --nav-sans: var(--hd-sans); --nav-num: var(--hd-sans);
+}
+body[data-edition=hd] .nav-card :is(.nav-meta, .nav-stop) { color: var(--hd-text); }
+body[data-edition=hd] .emote-overlay { background: var(--ui-scrim); }
+body[data-edition=hd] :is(.emote-disc, .emote-toggle) { background-color: var(--hd-panel); color: var(--hd-text); border-color: var(--hd-line); }
+body[data-edition=hd] .emote-slot { color: var(--hd-text); }
+body[data-edition=hd] .emote-slot.selected { background: var(--ui-seal); color: var(--hd-text); }
+body[data-edition=hd] .emote-label { background: var(--ui-surface-2); border-color: var(--hd-line); }
+
+/* 移动端竖/横屏适配（承接同伴响应式） */
+@media (max-width: 650px) and (orientation: portrait) {
+  .hd-north-west { max-width: calc(100vw - 123px); }
+  body[data-edition=hd] .hd-north-west .hud-me { max-width: 100%; }
+  body[data-edition=hd] .hd-north-west .hud-me > button,
+  body[data-edition=hd] .hud-me .gm-toggle { padding: 0 5px; min-width: 40px; height: 40px; min-height: 40px; }
+  body[data-edition=hd] .hd-north-west .hud-me > .btn-menu > span { display: none; }
+  body[data-edition=hd] .dock-mini { --hd-mini-size: 90px; }
+  body[data-edition=hd] .edition-bottom { --hd-thumb-room: 80px; bottom: calc(var(--stick-top, 132px) + 8px + env(safe-area-inset-bottom)); padding-inline: 0 var(--hd-thumb-room); }
+  body[data-edition=hd][data-thumb-hand=left] .edition-bottom { padding-inline: var(--hd-thumb-room) 0; }
+  body[data-edition=hd] .edition-bottom .hotbar { box-sizing: border-box; max-width: 100%; flex-wrap: wrap; justify-content: center; gap: 3px; }
+  body[data-edition=hd] .edition-bottom .hotbar-slot { width: 38px; height: 38px; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body[data-edition=hd] .dock { gap: 3px; }
+  body[data-edition=hd] .dock-mini { --hd-mini-size: 76px; }
+  body[data-edition=hd] .edition-bottom { bottom: calc(4px + env(safe-area-inset-bottom)); gap: 3px; }
+  body[data-edition=hd] .edition-bottom .hotbar-slot { height: 32px; width: 36px; }
+  body[data-edition=hd] .edition-bottom .vehicle-action { min-height: 28px; padding: 2px 10px; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   第二部分：全站「中文图标 → 个性化 SVG 图像」统一升级层
+   保留全部 aria-label / DOM 文本，将单字汉字印章与纯字入口全面图形化
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+body[data-edition=hd] {
+  /* HUD / 工具栏 统一 1.75px 精致个性图标 */
+  --ico-hd-menu: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 17l5-8 4 6 3-4 6 7M3 21c3-2 5 1 9-1s6-1 9-1'/%3E%3Ccircle cx='17.5' cy='6' r='2'/%3E%3C/svg%3E");
+  --ico-hd-avatar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8.2' r='3.6'/%3E%3Cpath d='M5 19.6c.8-3.6 3.5-5.6 7-5.6s6.2 2 7 5.6'/%3E%3C/svg%3E");
+  --ico-hd-guide: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1zM12 6v14'/%3E%3C/svg%3E");
+  --ico-hd-unstuck: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10a8 8 0 1 1 1 7M3 5v6h6'/%3E%3C/svg%3E");
+  --ico-hd-feedback: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 4h-8v16h14v-8M12 15l-4 1 1-4 9-9 3 3z'/%3E%3C/svg%3E");
+  --ico-hd-tools: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h16v13H4zM8 7V4h8v3M4 12h16M10 12v2h4v-2'/%3E%3C/svg%3E");
+  --ico-hd-coin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.75'/%3E%3Cpath d='M9 9h6v6H9z'/%3E%3C/svg%3E");
+  --ico-hd-hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 12V7a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 4-2.5 6.5-6 6.5-3 0-5-1.5-7-4l-3-4a1.7 1.7 0 0 1 2.5-2.2L9 14'/%3E%3C/svg%3E");
+  --ico-hd-camera: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7.5h4l1.5-2.8h7L17 7.5h4v12H3z'/%3E%3Ccircle cx='12' cy='13' r='3.5'/%3E%3C/svg%3E");
+  --ico-hd-shop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 11v9h16v-9M3 9l2-5h14l2 5v2c-1.2 2-3 2-4.5 0-1.5 2-3 2-4.5 0-1.5 2-3 2-4.5 0-1.5 2-3.3 2-4.5 0zM9 20v-6h5v6'/%3E%3C/svg%3E");
+  --ico-hd-smoke: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 13h16v4H3zM14 13v4M18 10c2-2-2-2 0-5M21 11c3-3-2-4 0-7'/%3E%3C/svg%3E");
+
+  /* 成就 14 类 + 勋章/绶带/达成/棋牌大印/饮品冰糖 个性化 SVG 图标 */
+  --ico-ach-medal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='10' r='5.5'/%3E%3Cpath d='M12 7.2l.8 1.7 1.9.3-1.4 1.3.3 1.9-1.6-.9-1.6.9.3-1.9-1.4-1.3 1.9-.3zM8.8 14.8L7.2 21l4.8-2.2L16.8 21l-1.6-6.2'/%3E%3C/svg%3E");
+  --ico-ach-ribbon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16l-2.5 5L20 16H4l2.5-5z'/%3E%3Cpath d='M9 11h6'/%3E%3C/svg%3E");
+  --ico-ach-all: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z'/%3E%3C/svg%3E");
+  --ico-ach-start: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 18h18M5 18l4.5-6.5L13 15l2.5-3.5L19 18M12 4v3M7 6.5l1.5 1.5M17 6.5L15.5 8'/%3E%3C/svg%3E");
+  --ico-ach-travel: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s6-5.2 6-10.5a6 6 0 1 0-12 0C6 15.8 12 21 12 21z'/%3E%3Ccircle cx='12' cy='10.5' r='2.2'/%3E%3C/svg%3E");
+  --ico-ach-flight: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 3L10 14M21 3l-6.5 18-3.8-7.7L3 9.5z'/%3E%3C/svg%3E");
+  --ico-ach-life: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12c3-4 8-5 12-2 1.8 1.3 2.8 2 4 2-1.2 0-2.2.7-4 2-4 3-9 2-12-2zM4 12l-2-3M4 12l-2 3'/%3E%3Ccircle cx='15' cy='11.5' r='.8' fill='black'/%3E%3C/svg%3E");
+  --ico-ach-wealth: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Crect x='9.2' y='9.2' width='5.6' height='5.6' rx='.6'/%3E%3C/svg%3E");
+  --ico-ach-explore: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M15.8 8.2l-2.3 5.3-5.3 2.3 2.3-5.3z'/%3E%3C/svg%3E");
+  --ico-ach-photo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8V5h3M17 5h3v3M20 16v3h-3M7 19H4v-3'/%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E");
+  --ico-ach-social: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='9' cy='8.5' r='3'/%3E%3Cpath d='M3.5 18.5c.6-2.8 2.8-4.5 5.5-4.5s4.9 1.7 5.5 4.5'/%3E%3Ccircle cx='16.5' cy='9.5' r='2.3'/%3E%3Cpath d='M16.5 14c2 0 3.6 1.2 4 3.5'/%3E%3C/svg%3E");
+  --ico-ach-quest: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 4h12v16H6zM9 9h6M9 13h6M9 17h3'/%3E%3C/svg%3E");
+  --ico-ach-style: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8.5 4L3 7.5l2.2 4.3L7.5 10.6V20h9v-9.4l2.3 1.2L21 7.5 15.5 4c-.8 1.5-2 2.2-3.5 2.2S9.3 5.5 8.5 4z'/%3E%3C/svg%3E");
+  --ico-ach-city: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 20h18M6 20V9l3-3 3 3v11M13 20v-8l2.5-2.5L18 12v8M9 12h0M9 15h0M15.5 15h0'/%3E%3C/svg%3E");
+  --ico-ach-cards: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4.5' y='4' width='10.5' height='15' rx='2'/%3E%3Cpath d='M15 7.5h2.5a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H10'/%3E%3Ccircle cx='9.75' cy='9' r='1.1' fill='black'/%3E%3Ccircle cx='9.75' cy='14' r='1.1' fill='black'/%3E%3C/svg%3E");
+  --ico-ach-hidden: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.85' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='9.5' rx='2'/%3E%3Cpath d='M8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 15v2'/%3E%3C/svg%3E");
+  --ico-ach-done: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.8 4.8L19 7.5'/%3E%3C/svg%3E");
+  --ico-drk-ice: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.8L12 7l2.5-2.2M9.5 19.2L12 17l2.5 2.2'/%3E%3C/svg%3E");
+  --ico-drk-sugar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7zM12 12v8.5M12 12l7.5-4.3M12 12L4.5 7.7'/%3E%3C/svg%3E");
+  --ico-drk-lemon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 3.5v17M3.5 12h17M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
+  --ico-drk-fruit: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 9.5h11l-1.4 10.5H7.9zM5 9.5h14M13.5 9.5c.4-2.8 2.4-4.8 4.8-4.8-.2 2.4-2 4.3-4.8 4.8z'/%3E%3C/svg%3E");
+  --ico-drk-coffee: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 11.5h2a2.5 2.5 0 0 1 0 5h-2M8 6.5c0-1 .8-1.5.8-2.5M12 6.5c0-1 .8-1.5.8-2.5'/%3E%3C/svg%3E");
+  --ico-drk-cream: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8.2 12.5h7.6L12 21.2zM7.5 12.5a4.5 4.5 0 0 1 2.2-3.9 3.6 3.6 0 0 1 5.6 0 4.5 4.5 0 0 1 1.2 3.9'/%3E%3C/svg%3E");
+  --ico-slot-hat: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 15.5a7 7 0 0 1 14 0zM2.5 15.5h19M12 6.5v2'/%3E%3C/svg%3E");
+  --ico-slot-bag: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='8.5' width='13' height='11.5' rx='2.5'/%3E%3Cpath d='M9 8.5V6.5a3 3 0 0 1 6 0v2M9 13.5h6'/%3E%3C/svg%3E");
+  --ico-slot-pants: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 4.5h11l1 15h-4.5l-2-8.5-2 8.5H5.5z'/%3E%3C/svg%3E");
+  --ico-slot-shoes: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 15.5V9.5l4.2 1.8 2.8-2.3 3.5 3.6c1.5.7 5.5 1.2 5.5 3.2v1.7H4z'/%3E%3C/svg%3E");
+  --ico-dock-settings: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h6m5 0h5M4 17h3m5 0h8'/%3E%3Ccircle cx='12.5' cy='7' r='2.5'/%3E%3Ccircle cx='9.5' cy='17' r='2.5'/%3E%3C/svg%3E");
+  --ico-dock-about: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 11v5M12 8h.01'/%3E%3C/svg%3E");
+  --ico-mf-bowl: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h16a8 8 0 0 1-16 0zM8 19.5h8M9 8.5c0-1.5 1.2-2.2 1.2-3.7M14 8.5c0-1.5 1.2-2.2 1.2-3.7'/%3E%3C/svg%3E");
+}
+
+/* ── 1. HUD 顶栏 & 工具菜单 & 底部快捷栏：精致个性化图像 ── */
+body[data-edition=hd] .hud-me .btn-menu::before {
+  -webkit-mask: var(--ico-hd-menu) center/contain no-repeat;
+  mask: var(--ico-hd-menu) center/contain no-repeat;
+}
+body[data-edition=hd] .hd-north-west .account-entry::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: var(--hd-accent);
+  transform: none;
+  border-radius: 0;
+  font-size: 0;
+  -webkit-mask: var(--ico-hd-avatar) center/contain no-repeat;
+  mask: var(--ico-hd-avatar) center/contain no-repeat;
+}
+body[data-edition=hd] .hd-left-actions .gl-mission-entry::before {
+  -webkit-mask: var(--ico-hd-coin) center/contain no-repeat;
+  mask: var(--ico-hd-coin) center/contain no-repeat;
+}
+body[data-edition=hd] .dock .dock-more::before {
+  -webkit-mask: var(--ico-hd-tools) center/contain no-repeat;
+  mask: var(--ico-hd-tools) center/contain no-repeat;
+}
+body[data-edition=hd] .dock-buttons > .btn-guide::before,
+body[data-edition=hd] .dock-buttons > .btn-unstuck::before,
+body[data-edition=hd] .dock-buttons > .btn-feedback::before,
+body[data-edition=hd] .dock-buttons > .dock-ach::before,
+body[data-edition=hd] .dock-buttons > .dock-cards::before,
+body[data-edition=hd] .dock-buttons > .dock-settings::before,
+body[data-edition=hd] .dock-buttons > .dock-about::before {
+  content: "";
+  display: block;
+  position: static;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  -webkit-mask: var(--ico) center/contain no-repeat;
+  mask: var(--ico) center/contain no-repeat;
+}
+body[data-edition=hd] .dock-buttons > .btn-guide { --ico: var(--ico-hd-guide); }
+body[data-edition=hd] .dock-buttons > .btn-unstuck { --ico: var(--ico-hd-unstuck); }
+body[data-edition=hd] .dock-buttons > .btn-feedback { --ico: var(--ico-hd-feedback); }
+body[data-edition=hd] .dock-buttons > .dock-ach { --ico: var(--ico-ach-medal); }
+body[data-edition=hd] .dock-buttons > .dock-cards { --ico: var(--ico-ach-cards); }
+body[data-edition=hd] .dock-buttons > .dock-settings { --ico: var(--ico-dock-settings); }
+body[data-edition=hd] .dock-buttons > .dock-about { --ico: var(--ico-dock-about); }
+
+/* 底部快捷栏：纯个性化图标 + 角落小键位（隐藏冗余底字，保持无障碍读屏） */
+body[data-edition=hd] .edition-bottom .hotbar-slot[data-slot=hand] { --ico: var(--ico-hd-hand); }
+body[data-edition=hd] .edition-bottom .hotbar-slot[data-slot=camera] { --ico: var(--ico-hd-camera); }
+body[data-edition=hd] .edition-bottom .hotbar-slot[data-slot=smoke] { --ico: var(--ico-hd-smoke); }
+body[data-edition=hd] .edition-bottom .hotbar-slot[data-shop] { --ico: var(--ico-hd-shop); }
+body[data-edition=hd] .edition-bottom .hotbar-slot[data-slot=fishing] { --ico: url("./ico-fx-pole.svg"); }
+body[data-edition=hd] .edition-bottom .hotbar-slot > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+body[data-edition=hd] .edition-bottom .hotbar-slot .pack-count {
+  top: auto;
+  bottom: 2px;
+  right: 2px;
+  font-size: 9px;
+  line-height: 11px;
+  min-width: 11px;
+  height: 11px;
+}
+
+/* 衣橱空槽位单字方块「衣/裤/鞋/帽/包」→ 5 枚专属衣橱 SVG 图像 */
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph]::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  opacity: .72;
+  -webkit-mask: var(--slot-ico, var(--ico-ach-style)) center/contain no-repeat;
+  mask: var(--slot-ico, var(--ico-ach-style)) center/contain no-repeat;
+}
+body[data-edition=hd] .shop-craft--mini[data-fabric="none"][data-glyph]::before {
+  width: 12px;
+  height: 12px;
+}
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph="衣"] { --slot-ico: var(--ico-ach-style); }
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph="裤"] { --slot-ico: var(--ico-slot-pants); }
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph="鞋"] { --slot-ico: var(--ico-slot-shoes); }
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph="帽"] { --slot-ico: var(--ico-slot-hat); }
+body[data-edition=hd] .shop-craft[data-fabric="none"][data-glyph="包"] { --slot-ico: var(--ico-slot-bag); }
+
+/* ── 2. 成就面板：全 14 类 + 顶栏勋章 + 卡片印章（汉字单字 → 个性化 SVG 图像） ── */
+body[data-edition=hd] .ach-head-seal {
+  font-size: 0;
+  color: var(--hd-text);
+  background: var(--ui-seal);
+  border-radius: 7px;
+  transform: none;
+  box-shadow: none;
+}
+body[data-edition=hd] .ach-head-seal::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-medal) center/contain no-repeat;
+  mask: var(--ico-ach-medal) center/contain no-repeat;
+}
+
+/* 一级 Tab（成就 / 称号衣橱）配图像图标 */
+body[data-edition=hd] .ach-view-tab::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-medal) center/contain no-repeat;
+  mask: var(--ico-ach-medal) center/contain no-repeat;
+}
+body[data-edition=hd] .ach-view-tab[data-view="titles"]::before {
+  -webkit-mask: var(--ico-ach-ribbon) center/contain no-repeat;
+  mask: var(--ico-ach-ribbon) center/contain no-repeat;
+}
+
+/* 14 个成就分类页签：把 data-ico 汉字方块替换为 14 枚个性图标 */
+body[data-edition=hd] .ach-tab::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 0;
+  background: currentColor;
+  -webkit-mask: var(--ach-ico, var(--ico-ach-all)) center/contain no-repeat;
+  mask: var(--ach-ico, var(--ico-ach-all)) center/contain no-repeat;
+}
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="all"] { --ach-ico: var(--ico-ach-all); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="start"] { --ach-ico: var(--ico-ach-start); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="travel"] { --ach-ico: var(--ico-ach-travel); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="flight"] { --ach-ico: var(--ico-ach-flight); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="life"] { --ach-ico: var(--ico-ach-life); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="wealth"] { --ach-ico: var(--ico-ach-wealth); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="explore"] { --ach-ico: var(--ico-ach-explore); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="photo"] { --ach-ico: var(--ico-ach-photo); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="social"] { --ach-ico: var(--ico-ach-social); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="quest"] { --ach-ico: var(--ico-ach-quest); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="style"] { --ach-ico: var(--ico-ach-style); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="city"] { --ach-ico: var(--ico-ach-city); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="cards"] { --ach-ico: var(--ico-ach-cards); }
+body[data-edition=hd] :is(.ach-tab, .ach-item)[data-cat="hidden"] { --ach-ico: var(--ico-ach-hidden); }
+
+/* 成就卡片左侧大印章：把汉字单字“初/行/印/？”替换成对应类别精致图像 */
+body[data-edition=hd] .ach-item .ach-seal {
+  font-size: 0;
+  letter-spacing: 0;
+  border-radius: 7px;
+  transform: none;
+}
+body[data-edition=hd] .ach-item .ach-seal::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  -webkit-mask: var(--ach-ico, var(--ico-ach-medal)) center/contain no-repeat;
+  mask: var(--ach-ico, var(--ico-ach-medal)) center/contain no-repeat;
+}
+body[data-edition=hd] .ach-item.hidden-ach .ach-seal::before {
+  -webkit-mask: var(--ico-ach-hidden) center/contain no-repeat;
+  mask: var(--ico-ach-hidden) center/contain no-repeat;
+}
+body[data-edition=hd] .ach-item.done .ach-seal {
+  background: var(--ui-seal);
+  color: var(--hd-text);
+  border-color: transparent;
+}
+body[data-edition=hd] .ach-item.done .ach-seal::before {
+  -webkit-mask: var(--ico-ach-done) center/contain no-repeat;
+  mask: var(--ico-ach-done) center/contain no-repeat;
+}
+
+/* ── 3. 棋牌室：把红方块大汉字“牌”替换成定制骨牌图像 + 按钮图标化 ── */
+body[data-edition=hd] .cd-seal {
+  font-size: 0;
+  border-radius: 7px;
+}
+body[data-edition=hd] .cd-seal::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-cards) center/contain no-repeat;
+  mask: var(--ico-ach-cards) center/contain no-repeat;
+}
+body[data-edition=hd] .cd-rank,
+body[data-edition=hd] .cd-learn,
+body[data-edition=hd] .cd-rules-btn,
+body[data-edition=hd] .cd-stake {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+body[data-edition=hd] .cd-rank::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-td-rank.svg") center/contain no-repeat;
+  mask: url("./ico-td-rank.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .cd-rules-btn::before,
+body[data-edition=hd] .cd-learn::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-cd-help.svg") center/contain no-repeat;
+  mask: url("./ico-cd-help.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .cd-stake::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-cd-chip.svg") center/contain no-repeat;
+  mask: url("./ico-cd-chip.svg") center/contain no-repeat;
+}
+
+/* ── 4. 交警执勤 & 罚单终端：7 大违法项 + 执勤按钮个性化交通图标 ── */
+body[data-edition=hd] .td-ft-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+}
+body[data-edition=hd] .td-ft-chip::before {
+  content: "";
+  flex: none;
+  width: 17px;
+  height: 17px;
+  background: currentColor;
+  -webkit-mask: var(--td-v-ico, url("./ico-td-ticket.svg")) center/contain no-repeat;
+  mask: var(--td-v-ico, url("./ico-td-ticket.svg")) center/contain no-repeat;
+}
+body[data-edition=hd] .td-ft-chip[data-violation="no_helmet"] { --td-v-ico: url("./ico-td-helmet.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="bike_double"] { --td-v-ico: url("./ico-td-double.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="ebike_overload"] { --td-v-ico: url("./ico-td-overload.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="illegal_mod"] { --td-v-ico: url("./ico-td-mod.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="wrong_way"] { --td-v-ico: url("./ico-td-wrongway.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="red_light_run"] { --td-v-ico: url("./ico-td-redlight.svg"); }
+body[data-edition=hd] .td-ft-chip[data-violation="sidewalk_riding"] { --td-v-ico: url("./ico-td-sidewalk.svg"); }
+
+body[data-edition=hd] .td-whistle-btn::before {
+  content: ""; width: 16px; height: 16px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-td-whistle.svg") center/contain no-repeat;
+  mask: url("./ico-td-whistle.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .td-whistle-btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ── 5. 饮品店：饮品分类 / 冰度 / 甜度 个性化图像图标 ── */
+body[data-edition=hd] .drinks-chip[data-drinks-ice],
+body[data-edition=hd] .drinks-chip[data-drinks-sugar],
+body[data-edition=hd] .drinks-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+body[data-edition=hd] .drinks-chip[data-drinks-ice]::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-drk-ice) center/contain no-repeat;
+  mask: var(--ico-drk-ice) center/contain no-repeat;
+}
+body[data-edition=hd] .drinks-chip[data-drinks-sugar]::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: var(--ico-drk-sugar) center/contain no-repeat;
+  mask: var(--ico-drk-sugar) center/contain no-repeat;
+}
+body[data-edition=hd] .drinks-tabs {
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body[data-edition=hd] .drinks-tab {
+  flex: none;
+  padding: 5px 8px;
+  gap: 4px;
+  white-space: nowrap;
+}
+body[data-edition=hd] .drinks-tab::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: var(--drk-ico, url("./ico-drk-cup-m.svg")) center/contain no-repeat;
+  mask: var(--drk-ico, url("./ico-drk-cup-m.svg")) center/contain no-repeat;
+}
+body[data-edition=hd] .drinks-tab[data-drinks-cat="all"] { --drk-ico: var(--ico-ach-all); }
+body[data-edition=hd] .drinks-tab[data-drinks-cat="lemonade"] { --drk-ico: var(--ico-drk-lemon); }
+body[data-edition=hd] .drinks-tab[data-drinks-cat="fruit_tea"] { --drk-ico: var(--ico-drk-fruit); }
+body[data-edition=hd] .drinks-tab[data-drinks-cat="milk_tea"] { --drk-ico: url("./ico-drk-cup-m.svg"); }
+body[data-edition=hd] .drinks-tab[data-drinks-cat="coffee"] { --drk-ico: var(--ico-drk-coffee); }
+body[data-edition=hd] .drinks-tab[data-drinks-cat="ice_cream"] { --drk-ico: var(--ico-drk-cream); }
+
+/* ── 6. 米粉店：配料与卤水辣椒油 个性化食料图像 ── */
+body[data-edition=hd] .mifen-topping-btn::before,
+body[data-edition=hd] .mifen-condiment-chip[data-action="toggle-chili"]::before,
+body[data-edition=hd] .mifen-btn[data-action="pour-brine"]::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: var(--mf-ico, url("./ico-mf-crispy.svg")) center/contain no-repeat;
+  mask: var(--mf-ico, url("./ico-mf-crispy.svg")) center/contain no-repeat;
+}
+body[data-edition=hd] .mifen-topping-btn[data-meat="guoshao"] { --mf-ico: url("./ico-mf-crispy.svg"); }
+body[data-edition=hd] .mifen-topping-btn[data-meat="beef"] { --mf-ico: url("./ico-mf-brine.svg"); }
+body[data-edition=hd] .mifen-topping-btn[data-meat="charsiu"] { --mf-ico: url("./ico-mf-bamboo.svg"); }
+body[data-edition=hd] .mifen-topping-btn[data-meat="egg"] { --mf-ico: url("./ico-mf-peanut.svg"); }
+body[data-edition=hd] .mifen-topping-btn[data-meat="youtiao"] { --mf-ico: url("./ico-mf-scallion.svg"); }
+body[data-edition=hd] .mifen-condiment-chip[data-action="toggle-chili"] {
+  display: inline-flex; align-items: center; gap: 5px;
+  --mf-ico: url("./ico-mf-chili.svg");
+}
+body[data-edition=hd] .mifen-btn[data-action="pour-brine"] {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  --mf-ico: url("./ico-mf-brine.svg");
+}
+
+/* ── 7. 钓鱼：台钓 / 路亚 与 钓具抽屉 Tab 个性化图像 ── */
+body[data-edition=hd] .fishing-ui .fx-method span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+body[data-edition=hd] .fishing-ui .fx-method [data-m="路亚"]::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-fx-lure.svg") center/contain no-repeat;
+  mask: url("./ico-fx-lure.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .fishing-ui .fx-method [data-m="台钓"]::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-fx-pole.svg") center/contain no-repeat;
+  mask: url("./ico-fx-pole.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .fd-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+body[data-edition=hd] .fd-tabs button[data-tab="背包"]::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-fx-creel.svg") center/contain no-repeat;
+  mask: url("./ico-fx-creel.svg") center/contain no-repeat;
+}
+body[data-edition=hd] .fd-tabs button[data-tab="图鉴"]::before {
+  content: ""; width: 13px; height: 13px; flex: none; background: currentColor;
+  -webkit-mask: url("./ico-fx-lens.svg") center/contain no-repeat;
+  mask: url("./ico-fx-lens.svg") center/contain no-repeat;
+}
+
+/* ── 8. 任务大厅 & 公交 / 出租：类型标签与入口个性化图标 ── */
+body[data-edition=hd] .mb-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+body[data-edition=hd] .mb-tag::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-quest) center/contain no-repeat;
+  mask: var(--ico-ach-quest) center/contain no-repeat;
+}
+body[data-edition=hd] .mb-tag.noodle::before {
+  -webkit-mask: var(--ico-mf-bowl) center/contain no-repeat;
+  mask: var(--ico-mf-bowl) center/contain no-repeat;
+}
+body[data-edition=hd] .mb-wardrobe-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+body[data-edition=hd] .mb-wardrobe-btn::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-style) center/contain no-repeat;
+  mask: var(--ico-ach-style) center/contain no-repeat;
+}
+
+/* 赔偿回执左印「赔」：汉字方块 → 铜钱盾印图像 */
+body[data-edition=hd] .comp-seal {
+  font-size: 0;
+  border-radius: 7px;
+  transform: none;
+}
+body[data-edition=hd] .comp-seal::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  -webkit-mask: var(--ico-ach-wealth) center/contain no-repeat;
+  mask: var(--ico-ach-wealth) center/contain no-repeat;
+}
+
+/* 公交下车铃按钮图标 */
+body[data-edition=hd] .bus-bell::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: url("./ico-tr-bell.svg") center/contain no-repeat;
+  mask: url("./ico-tr-bell.svg") center/contain no-repeat;
+}

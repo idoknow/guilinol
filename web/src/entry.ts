@@ -9,6 +9,9 @@ import './ui/theme.css'
 import './ui/hud.css'
 import './ui/hud-zones.css'
 import './ui/input-mode'
+import './ui/hd-ui.css'
+import {mountHdLayout} from './ui/hd-layout'
+mountHdLayout()
 registerPrecache()
 // 禁止右键菜单和长按菜单（输入框除外），避免手机长按按钮弹出复制/保存图片
 document.addEventListener('contextmenu',event=>{if(!(event.target as Element|null)?.closest?.('input,textarea,[contenteditable]:not([contenteditable=false])'))event.preventDefault()})

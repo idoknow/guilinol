@@ -111,7 +111,7 @@ function ensureRoot(): void {
   root.hidden = true
   root.innerHTML = `
     <div class="cards-scrim" data-act="close"></div>
-    <section class="cards-panel" role="dialog" aria-modal="true" aria-label="桂林牌局">
+    <section class="cards-panel" role="dialog" aria-modal="true" aria-label="桂林牌局" tabindex="-1">
       <header class="cd-head">
         <button class="cd-backward" data-act="back" aria-label="返回" hidden>‹</button>
         <div class="cd-brand"><span class="cd-seal">牌</span><div><h2></h2><p></p></div></div>
@@ -952,7 +952,7 @@ export function openCards(next?: CardGameId): void {
   requestAnimationFrame(() => root?.classList.add('show'))
   if (timer === null) timer = window.setInterval(() => tick(0.12), 120)
   render()
-  root.querySelector<HTMLElement>('.cd-close')?.focus({preventScroll: true})
+  root.querySelector<HTMLElement>('.cards-panel')?.focus({preventScroll: true})
   void fontsReady().then(changed => { if (changed) { table3d?.redrawFaces(); render() } })
 }
 

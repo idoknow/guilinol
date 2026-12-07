@@ -194,3 +194,8 @@ S1（2026-11）重做了「游戏外」界面（主界面、账号、加载、�
 - Logo 是成员设计的像素画，原图 `docs/brand/logo-source.jpg`。`python3 scripts/brand-logo.py` 生成全部派生图：`public/brand/logo.webp`（关于页、进城加载卡）、`emblem.webp`（关于页 Logo 设计者卡）、`emblem-clear.webp`（外圈白底抠成透明，主界面书名落款）、`favicon-32.png` / `brand/favicon-64.png`、`apple-touch-icon.png`、`brand/icon-*.png`（manifest）。
 - `logo.webp` / `emblem.webp` 底是白的：放在浅色/宣纸底上时给 `<img>` 加 `mix-blend-mode:multiply`，白底就透出底色；深色面上用 `emblem-clear.webp`，不要贴白底卡片。
 - 「关于」页的贡献者名单在 `web/src/ui/contributors.ts`，按人列，每项贡献只写几个字（写代码 / 设计 / 实拍 / 反馈），不贴仓库 contributors。头像是该账号在游戏里的角色外形（`avatar` 字段，取自线上存档 `glol.avatar.v1`；没建角色的用默认外形），改完跑 `CHROMIUM=/usr/bin/chromium node scripts/contributor-portraits.mjs` 重新渲染 `public/contributors/*.webp`。玩家反馈处理完后，把反馈者的游戏昵称和反馈内容加进去（页面上写了「被采纳的反馈会署上你的昵称」）。只写昵称与公开主页。
+
+## HD 排版装配与个性化 SVG 图标（IDOK-1107）
+
+- `web/src/ui/hd-layout.ts` 与 `web/src/ui/hd-ui.css` 在 `entry.ts` 入口挂载 `body[data-edition=hd]`，采用冷青墨（`#15242a` / `rgba(15,23,28,.86)`）+ 宣白阅读卡（`#f7f9f8`）+ 漓江青（`#2fa69a`）+ 暖金金额（`#e5b34b`）统一排版：左上 `.hd-north-west` 收拢顶栏与任务入口、右上 `.dock` 呈圆角深青小地图与工具收纳、底部 `.edition-bottom` 居中堆叠载具/状态/快捷栏、左下 `.keys-card` 首次默认折叠，全程零 `backdrop-filter`（守住 IDOK-297）。
+- 全站原以中文单字方块或纯字充当图标的部位（账号头像、底栏 1–5 槽、工具菜单、成就顶栏勋章/14 分类/卡片印章、衣橱 5 空槽位、棋牌大印及排行/底注/规则、交警罚单 7 类违法、饮品 6 分类与冰/糖、米粉配料、钓鱼钓法/抽屉、任务标签、公交下车铃、赔偿印）统一通过 CSS `mask` + `web/src/ui/ico-*.svg` 替换为个性化 SVG 图像，保留原 DOM 文本与 `aria-label`。
