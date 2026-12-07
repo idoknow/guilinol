@@ -7,24 +7,29 @@
 // - one merged `Mesh` with a fixed vertex range per drawn stop (pole + flag sign, and the shelter
 //   where there is one), vertex colours, the same Lambert material as the kerb bollards. A merged mesh
 //   rather than instances so every shelter column can reach down to its own ground;
-// - one merged `Mesh` of textured faces (both faces of each flag sign, the shelter's fascia band)
-//   reading a 1024 × 1024 canvas atlas of station names, painted one name a frame.
+// - one merged `Mesh` of textured faces (both faces of each flag sign, the shelter's fascia band
+//   and 3-bay back lightboxes) reading a 2048 × 2048 canvas atlas, painted one stop a frame.
 //
 // Heights: like `bollards.ts`, the pole and each of the four shelter feet are read from the collider,
 // then from the ground as drawn (`drawn-ground.ts`) where that is within 0.6 m of it, two stops a frame.
 // A shelter stands at its highest foot; each column reaches 0.3 m under its own ground. Feet more than
 // 0.45 m apart in height get no shelter, only the sign.
 import * as THREE from 'three'
+import routesJson from '../bus/routes-data.json'
+import type {BakedBusDataset} from '../bus/types'
+import {shareAtmosphere} from '../look/atmosphere'
 import {mainDetail} from '../look/mirror-layer'
 import {
   ATLAS_SIZE, BACK_COLUMN, BACK_COLUMN_Z, BENCH_BACK, BENCH_DEPTH, BENCH_LENGTH, BENCH_SEAT, BURIED, BUS_STOPS_URL,
-  COLUMN_HALF_SPAN, DRAWN_PER_FRAME, END_PANEL_DEPTH, FACE_LIFT, FASCIA_HEIGHT, FASCIA_TEXT_HEIGHT, FASCIA_TEXT_WIDTH, FLAG_UNITS,
-  FRONT_COLUMN, FRONT_COLUMN_Z, HEADER_RECT, ICON_RECT, LANDS_PER_FRAME, LOAD_ATTEMPTS, LOAD_RETRY, MAX_SHOWN, NAMES_PER_FRAME,
+  COLUMN_HALF_SPAN, DRAWN_PER_FRAME, END_PANEL_DEPTH, FACE_LIFT, FASCIA_HEIGHT, FASCIA_TEXT_HEIGHT, FASCIA_TEXT_WIDTH,
+  FRONT_COLUMN, FRONT_COLUMN_Z, ICON_RECT, LANDS_PER_FRAME, LOAD_ATTEMPTS, LOAD_RETRY, MAX_SHOWN, NAMES_PER_FRAME,
   NameAtlas, PANEL_BOTTOM, PANEL_THICK, PANEL_TOP, POLE_HEIGHT, POLE_RADIUS, ROOF_OVERHANG, ROOF_PITCH, ROOF_THICK,
-  SHELTER_EAVE, SHELTER_FRONT, SHELTER_LENGTH, SHELTER_OFFSET, SIGN_BOTTOM, SIGN_FACE_HEIGHT, SIGN_FACE_WIDTH, SIGN_FOOT,
-  SIGN_FRAME, SIGN_HEADER, SIGN_HEIGHT, SIGN_INNER, SIGN_THICK, SIGN_WIDTH, SWATCH_BLUE, SWATCH_ORANGE, StopIndex,
-  fasciaCellRect, flagCellRect, layoutFasciaName, layoutFlagName, parseBusStops, selectStops, shelterBase, shelterFeet,
-  shelterOutline, stopSolids, toWorld, uvOf, type BusStop, type LocalSolid, type Rect,
+  SHELTER_EAVE, SHELTER_FRONT, SHELTER_LENGTH, SHELTER_LIGHTBOX_H, SHELTER_LIGHTBOX_Y0, SHELTER_MID_LB_W, SHELTER_OFFSET,
+  SHELTER_SCENIC_RECT, SHELTER_SIDE_LB_OFF, SHELTER_SIDE_LB_W, SHELTER_SMART_RECT, SIGN_BOTTOM, SIGN_FACE_HEIGHT,
+  SIGN_FOOT, SIGN_FRAME, SIGN_HEADER, SIGN_HEIGHT, SIGN_INNER, SIGN_THICK, SIGN_WIDTH, SWATCH_BLUE,
+  StopIndex, fasciaCellRect, flagBandRect, flagCellRect, layoutFasciaName, layoutFlagName, parseBusStops, selectStops,
+  shelterBase, shelterFeet, shelterOutline, splitName, stopSolids, toWorld, uvOf, uvOfEdges, type BusStop, type LocalSolid,
+  type Rect,
 } from './bus-stop-layout'
 import {SolidGrid, type Solid} from './contact'
 import type {DrawnGroundAt} from './drawn-ground'
@@ -51,22 +56,156 @@ const DRAWN_WAIT = 5
 /** The set of stops is worked out again this often (s), or when the focus moved this far (m). */
 const SELECT_EVERY = .5
 const SELECT_MOVE = 8
-/** Painted names are sent to the GPU at most this often (s): a 1024² upload is not free on a phone. */
+/** Painted names are sent to the GPU at most this often (s): a 2048² upload is not free on a phone. */
 const UPLOAD_EVERY = .5
 /** Points read per stop: the pole, then the four shelter feet. */
 const POINTS = 5
 
-const POLE_HEX = 0x474d54
-const FRAME_HEX = 0x3a3f45
-const STEEL_HEX = 0x3c4248
-const ROOF_HEX = 0xd9dde0
-const SOFFIT_HEX = 0xc9ced2
-const BLUE_HEX = 0x1f5aa6
-const PANEL_HEX = 0xe9edf0
-const MULLION_HEX = 0xcdd3d8
-const WOOD_HEX = 0xa9794a
-const BLUE = '#1f5aa6', ORANGE = '#e7a12e', INK = '#2b3036', SUB_INK = '#4a5057', EN_INK = '#7d848c'
+// Realistic weathered Guilin outdoor transit palette (restrained saturation matching misty karst streetscape)
+const STAINLESS_HEX = 0xc2c7cc
+const STAINLESS_DARK_HEX = 0x9aa1a8
+const STEEL_HEX = 0x4c535a
+const ROOF_HEX = 0xcfd4d9
+const SOFFIT_HEX = 0xbcc2c8
+const SKYLIGHT_HEX = 0xd8dfe3
+const BLUE_HEX = 0x2e587a
+const PANEL_HEX = 0x26292c
+const MULLION_HEX = 0xa6adb3
+const GLASS_HEX = 0x8ea0a6
+const SEAT_HEX = 0xb6bcc2
+
+const C_FRIT = '#26292c'
+const C_PAPER = '#d4d9dd'
+const C_HDR_BG = '#ced5da'
+const C_HDR_LN = '#5c7894'
+const C_BLUE = '#2a587e'
+const C_RED = '#9c3e42'
+const C_RED_EN = '#804448'
+const C_SENIOR = '#863e42'
+const C_GOLD = '#e0cc98'
+const C_GREEN = '#3e7656'
+const C_INK = '#22262a'
+const C_MUTED = '#576068'
+const C_MAGENTA = '#924c5e'
 const FONT = '"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif'
+
+// ——— Real Guilin route lookup index (built once at module load, zero per-frame allocation) ———
+
+type StopRouteInfo = {
+  code: string
+  hours: string
+  end: string
+  next: string
+  stops: string[]
+  curIdx: number
+  isSenior: boolean
+  orderKey: string
+}
+
+const normalizeStopName = (name: string) => splitName(name).main.replace(/\s+/g, '')
+
+const ROUTE_INDEX = (() => {
+  const dataset = routesJson as unknown as BakedBusDataset
+  const byStopId = new Map<number, StopRouteInfo[]>()
+  const byExact = new Map<string, {x: number, z: number, info: StopRouteInfo}[]>()
+  const byNorm = new Map<string, {x: number, z: number, info: StopRouteInfo}[]>()
+  const allPts: {x: number, z: number, info: StopRouteInfo}[] = []
+
+  const pushUnique = (list: StopRouteInfo[], item: StopRouteInfo) => {
+    if (!list.some(existing => existing.code === item.code)) list.push(item)
+  }
+
+  for (const route of dataset.routes) {
+    const isSenior = route.code === '11路' || route.code === '21路'
+    // Split bidirectional loop stops into directional segments by `landmark` ("开往 XXX")
+    let segStart = 0
+    while (segStart < route.stops.length) {
+      const lm = route.stops[segStart].landmark
+      let segEnd = segStart + 1
+      while (segEnd < route.stops.length && route.stops[segEnd].landmark === lm) segEnd++
+      const seg = route.stops.slice(segStart, segEnd)
+      const dest = lm.replace(/^开往\s*/, '').trim() || seg[seg.length - 1]?.name || ''
+      const names = seg.map(s => s.name)
+      for (let i = 0; i < seg.length; i++) {
+        const st = seg[i]
+        const next = seg[i + 1]?.name ?? '终点站'
+        // Keep 4 stations centered around current stop so 4-6 char Guilin names display intact with zero truncation
+        const winStart = Math.max(0, Math.min(i - 1, Math.max(0, names.length - 4)))
+        const winStops = names.slice(winStart, Math.min(names.length, winStart + 4))
+        const info: StopRouteInfo = {
+          code: route.code,
+          hours: route.hours || '6:00-22:00',
+          end: dest,
+          next,
+          stops: winStops,
+          curIdx: i - winStart,
+          isSenior,
+          orderKey: route.id,
+        }
+        let idList = byStopId.get(st.stopId)
+        if (!idList) {
+          idList = []
+          byStopId.set(st.stopId, idList)
+        }
+        pushUnique(idList, info)
+
+        const entry = {x: st.poleX, z: st.poleZ, info}
+        allPts.push(entry)
+        let exactList = byExact.get(st.name)
+        if (!exactList) {
+          exactList = []
+          byExact.set(st.name, exactList)
+        }
+        exactList.push(entry)
+
+        const norm = normalizeStopName(st.name)
+        if (norm) {
+          let normList = byNorm.get(norm)
+          if (!normList) {
+            normList = []
+            byNorm.set(norm, normList)
+          }
+          normList.push(entry)
+        }
+      }
+      segStart = segEnd
+    }
+  }
+  const sortRoutes = (list: StopRouteInfo[]) =>
+    list.sort((a, b) => (a.isSenior === b.isSenior ? a.orderKey.localeCompare(b.orderKey, 'en', {numeric: true}) : a.isSenior ? -1 : 1))
+  for (const list of byStopId.values()) sortRoutes(list)
+  return {byStopId, byExact, byNorm, allPts, sortRoutes}
+})()
+
+function routesForStop(stop: BusStop): StopRouteInfo[] {
+  const direct = ROUTE_INDEX.byStopId.get(stop.id)
+  if (direct?.length) return direct
+  const out: StopRouteInfo[] = []
+  const addFrom = (entries: {x: number, z: number, info: StopRouteInfo}[] | undefined, maxDist: number) => {
+    if (!entries) return
+    const max2 = maxDist * maxDist
+    for (const e of entries) {
+      const d2 = (e.x - stop.x) ** 2 + (e.z - stop.z) ** 2
+      if (d2 <= max2 && !out.some(r => r.code === e.info.code)) out.push(e.info)
+    }
+  }
+  if (stop.name) {
+    addFrom(ROUTE_INDEX.byExact.get(stop.name), 160)
+    if (!out.length) addFrom(ROUTE_INDEX.byNorm.get(normalizeStopName(stop.name)), 160)
+  }
+  if (!out.length) {
+    for (const e of ROUTE_INDEX.allPts) {
+      const d2 = (e.x - stop.x) ** 2 + (e.z - stop.z) ** 2
+      if (d2 <= 50 * 50 && !out.some(r => r.code === e.info.code)) out.push(e.info)
+    }
+  }
+  if (!out.length && stop.name) {
+    // Fallback to exact/normalized name match anywhere on line if stop row shifted >160m
+    addFrom(ROUTE_INDEX.byExact.get(stop.name), Infinity)
+    if (!out.length) addFrom(ROUTE_INDEX.byNorm.get(normalizeStopName(stop.name)), Infinity)
+  }
+  return ROUTE_INDEX.sortRoutes(out)
+}
 
 /** Vertex tags of the shelter template: a column foot reaching down to its own ground, or a bench leg to the lowest. */
 const TAG_NONE = -1, TAG_LOW = 4
@@ -138,14 +277,28 @@ const FASCIA_OUT = ROOF_FRONT + .03, FASCIA_IN = ROOF_FRONT - .01
 const FASCIA_BOTTOM = SHELTER_EAVE - .08, FASCIA_TOP = FASCIA_BOTTOM + FASCIA_HEIGHT
 const SIGN_OUT0 = -SIGN_INNER, SIGN_OUT1 = -SIGN_INNER - SIGN_WIDTH
 
-/** Pole and flag sign, base at the origin; the pole carries on `BURIED` under it. */
+/** Pole and flag sign, base at the origin; the pole carries on `BURIED` under it; top cap stays at 2.78 m. */
 function poleTemplate() {
   const b = new Builder()
-  b.octagon(POLE_RADIUS, -BURIED, POLE_HEIGHT, POLE_HEX, false)
-  b.octagon(POLE_RADIUS + .006, POLE_HEIGHT, POLE_HEIGHT + .03, FRAME_HEX)
-  b.octagon(POLE_RADIUS + .02, -BURIED, .04, FRAME_HEX)
-  b.box(-SIGN_THICK / 2, SIGN_THICK / 2, SIGN_BOTTOM, SIGN_BOTTOM + SIGN_HEIGHT, SIGN_OUT1, SIGN_OUT0, FRAME_HEX)
-  for (const y of [SIGN_BOTTOM + .08, SIGN_BOTTOM + SIGN_HEIGHT - .1]) b.box(-.012, .012, y, y + .04, SIGN_OUT0 - .008, -POLE_RADIUS + .01, FRAME_HEX)
+  // Brushed-stainless tubular mast + stepped architectural base plinth + decorative mid-shaft rings + top cap (max y = 2.78 m)
+  b.octagon(POLE_RADIUS, -BURIED, POLE_HEIGHT, STAINLESS_HEX, false)
+  b.octagon(POLE_RADIUS + .007, POLE_HEIGHT, POLE_HEIGHT + .03, STEEL_HEX)
+  b.octagon(POLE_RADIUS + .006, SIGN_BOTTOM + SIGN_HEIGHT + .01, SIGN_BOTTOM + SIGN_HEIGHT + .036, STAINLESS_DARK_HEX)
+  b.octagon(POLE_RADIUS + .030, -BURIED, .06, STEEL_HEX)
+  b.octagon(POLE_RADIUS + .018, .06, .14, STAINLESS_DARK_HEX)
+  // Mid-shaft Guilin transit sleeve collars (adds visual weight below flag sign without altering clearance/solids)
+  b.octagon(POLE_RADIUS + .009, 1.38, 1.44, BLUE_HEX, false)
+  b.octagon(POLE_RADIUS + .007, 1.44, 1.66, STAINLESS_DARK_HEX, false)
+  b.octagon(POLE_RADIUS + .009, 1.66, 1.70, BLUE_HEX, false)
+  // Flag lightbox casing: charcoal perimeter + brushed-stainless side bevels + twin cantilever brackets
+  b.box(-SIGN_THICK / 2, SIGN_THICK / 2, SIGN_BOTTOM, SIGN_BOTTOM + SIGN_HEIGHT, SIGN_OUT1, SIGN_OUT0, STEEL_HEX)
+  b.box(-SIGN_THICK / 2 - .004, SIGN_THICK / 2 + .004, SIGN_BOTTOM - .006, SIGN_BOTTOM + .018, SIGN_OUT1 - .006, SIGN_OUT0 + .006, STAINLESS_HEX)
+  b.box(-SIGN_THICK / 2 - .004, SIGN_THICK / 2 + .004, SIGN_BOTTOM + SIGN_HEIGHT - .018, SIGN_BOTTOM + SIGN_HEIGHT + .006, SIGN_OUT1 - .006, SIGN_OUT0 + .006, STAINLESS_HEX)
+  b.box(-SIGN_THICK / 2 - .004, SIGN_THICK / 2 + .004, SIGN_BOTTOM, SIGN_BOTTOM + SIGN_HEIGHT, SIGN_OUT1 - .008, SIGN_OUT1 + .012, STAINLESS_HEX)
+  for (const y of [SIGN_BOTTOM + .08, SIGN_BOTTOM + SIGN_HEIGHT - .12]) {
+    b.box(-.015, .015, y, y + .036, SIGN_OUT0 - .006, -POLE_RADIUS + .012, STAINLESS_DARK_HEX)
+    b.octagon(POLE_RADIUS + .006, y - .006, y + .042, STEEL_HEX, false)
+  }
   return b.done()
 }
 
@@ -156,48 +309,73 @@ function shelterTemplate() {
   // The roof overhangs the back of the shelter (back columns sit 0.07 m inside it) by 0.25 m.
   const roofBack = BACK_COLUMN_Z - .07 - ROOF_OVERHANG
   const near = centre - COLUMN_HALF_SPAN, far = centre + COLUMN_HALF_SPAN
-  // Columns: back-near (foot 0), back-far (1), front-far (2), front-near (3); each foot reaches its own ground.
-  const column = (x: number, z: number, size: number, foot: number) =>
-    b.box(x - size / 2, x + size / 2, -BURIED, roofUnderside(z) + .01, z - size / 2, z + size / 2, STEEL_HEX, {bottomTag: foot})
+  // Brushed-stainless columns with charcoal base flanges; each foot reaches its own ground (`foot 0..3`).
+  const column = (x: number, z: number, size: number, foot: number) => {
+    const h = size / 2
+    b.box(x - h, x + h, -BURIED, roofUnderside(z) + .01, z - h, z + h, STAINLESS_HEX, {bottomTag: foot})
+    // Charcoal flange collar near base (follows same foot tag at bottom)
+    b.box(x - h - .018, x + h + .018, -BURIED, .06, z - h - .018, z + h + .018, STEEL_HEX, {bottomTag: foot})
+    // Slim top capital bracket into roof beam
+    b.box(x - h - .01, x + h + .01, roofUnderside(z) - .07, roofUnderside(z) + .01, z - h - .01, z + h + .01, STEEL_HEX)
+  }
   column(near, BACK_COLUMN_Z, BACK_COLUMN, 0)
   column(far, BACK_COLUMN_Z, BACK_COLUMN, 1)
   column(far, FRONT_COLUMN_Z, FRONT_COLUMN, 2)
   column(near, FRONT_COLUMN_Z, FRONT_COLUMN, 3)
-  // Roof: pale top, a shade darker underneath, dark trims at the back and the ends, the blue fascia at the front.
+
+  // Slim pitched brushed-silver roof + charcoal perimeter trim + narrow skylight top strip (max y < 2.71 m < 2.75 m)
   b.slab(x0, x1, roofBack, ROOF_FRONT, roofUnderside, ROOF_THICK, ROOF_HEX, SOFFIT_HEX)
-  b.slab(x0, x1, roofBack - .03, roofBack + .01, z => roofUnderside(z) - .03, ROOF_THICK + .05, STEEL_HEX)
-  for (const x of [x0 - .015, x1 - .015]) b.slab(x, x + .03, roofBack, ROOF_FRONT, z => roofUnderside(z) - .03, ROOF_THICK + .05, STEEL_HEX)
-  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM + .025, FASCIA_TOP - .025, FASCIA_IN, FASCIA_OUT, BLUE_HEX)
-  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM, FASCIA_BOTTOM + .025, FASCIA_IN, FASCIA_OUT + .004, STEEL_HEX)
-  b.box(x0 - .015, x1 + .015, FASCIA_TOP - .025, FASCIA_TOP, FASCIA_IN, FASCIA_OUT + .004, STEEL_HEX)
-  // Lightbox back panel between the back columns: dark rails, pale face, two faint joints (three panes).
-  const px0 = near + BACK_COLUMN / 2, px1 = far - BACK_COLUMN / 2, pz0 = BACK_COLUMN_Z - PANEL_THICK / 2, pz1 = BACK_COLUMN_Z + PANEL_THICK / 2
-  b.box(px0, px1, PANEL_BOTTOM, PANEL_BOTTOM + .06, pz0, pz1, STEEL_HEX)
-  b.box(px0, px1, PANEL_TOP - .06, PANEL_TOP, pz0, pz1, STEEL_HEX)
-  b.box(px0, px1, PANEL_BOTTOM + .06, PANEL_TOP - .06, pz0 + .01, pz1 - .01, PANEL_HEX)
-  for (const share of [1 / 3, 2 / 3]) {
-    const x = px0 + (px1 - px0) * share
-    b.box(x - .006, x + .006, PANEL_BOTTOM + .06, PANEL_TOP - .06, pz0 + .009, pz1 - .009, MULLION_HEX)
+  b.slab(x0 + .28, x1 - .28, BACK_COLUMN_Z + .12, FRONT_COLUMN_Z - .10, z => roofUnderside(z) + ROOF_THICK, .022, SKYLIGHT_HEX, SOFFIT_HEX)
+  b.slab(x0, x1, roofBack - .03, roofBack + .01, z => roofUnderside(z) - .025, ROOF_THICK + .045, STEEL_HEX)
+  for (const x of [x0 - .015, x1 - .015]) b.slab(x, x + .03, roofBack, ROOF_FRONT, z => roofUnderside(z) - .025, ROOF_THICK + .045, STEEL_HEX)
+  // Front Guilin cobalt-blue station name fascia with brushed silver top/bottom bead trims
+  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM + .022, FASCIA_TOP - .022, FASCIA_IN, FASCIA_OUT, BLUE_HEX)
+  b.box(x0 - .015, x1 + .015, FASCIA_BOTTOM, FASCIA_BOTTOM + .022, FASCIA_IN, FASCIA_OUT + .005, STEEL_HEX)
+  b.box(x0 - .015, x1 + .015, FASCIA_TOP - .022, FASCIA_TOP, FASCIA_IN, FASCIA_OUT + .005, STAINLESS_HEX)
+
+  // Three-bay brushed-stainless & dark tempered-glass back lightbox housing (left 1.42m, center 0.82m, right 1.42m)
+  const px0 = near + BACK_COLUMN / 2, px1 = far - BACK_COLUMN / 2
+  const pz0 = BACK_COLUMN_Z - PANEL_THICK / 2, pz1 = BACK_COLUMN_Z + PANEL_THICK / 2
+  b.box(px0, px1, PANEL_BOTTOM, PANEL_BOTTOM + .065, pz0 - .004, pz1 + .004, STAINLESS_HEX)
+  b.box(px0, px1, PANEL_TOP - .065, PANEL_TOP, pz0 - .004, pz1 + .004, STAINLESS_HEX)
+  b.box(px0, px1, PANEL_BOTTOM + .065, PANEL_TOP - .065, pz0, pz1, PANEL_HEX)
+  // Framing mullions separating the 3 lightbox windows (around center ±0.43 m)
+  for (const mx of [centre - SHELTER_MID_LB_W / 2 - .022, centre + SHELTER_MID_LB_W / 2 + .022]) {
+    b.box(mx - .014, mx + .014, PANEL_BOTTOM + .065, PANEL_TOP - .065, pz0 - .002, pz1 + .003, MULLION_HEX)
   }
-  // End panel at the far end, same make, from the back column forward.
+  // Clean brushed stainless horizontal glazing beads above & below the 1.16 m window
+  b.box(px0, px1, PANEL_BOTTOM + .065, SHELTER_LIGHTBOX_Y0 - .005, pz0, pz1 + .002, STEEL_HEX)
+  b.box(px0, px1, SHELTER_LIGHTBOX_Y0 + SHELTER_LIGHTBOX_H + .005, PANEL_TOP - .065, pz0, pz1 + .002, STEEL_HEX)
+
+  // End windbreak panel at far end: charcoal + brushed-stainless frame with tinted tempered glass feel
   const ez0 = BACK_COLUMN_Z + BACK_COLUMN / 2, ez1 = BACK_COLUMN_Z + END_PANEL_DEPTH
-  b.box(far - .02, far + .02, PANEL_BOTTOM, PANEL_BOTTOM + .06, ez0, ez1, STEEL_HEX)
-  b.box(far - .02, far + .02, PANEL_TOP - .06, PANEL_TOP, ez0, ez1, STEEL_HEX)
-  b.box(far - .02, far + .02, PANEL_BOTTOM, PANEL_TOP, ez1 - .04, ez1, STEEL_HEX)
-  b.box(far - .015, far + .015, PANEL_BOTTOM + .06, PANEL_TOP - .06, ez0, ez1 - .04, PANEL_HEX)
-  // Bench: three wooden slats on three steel frames; the legs reach the lowest foot's ground.
+  b.box(far - .022, far + .022, PANEL_BOTTOM, PANEL_BOTTOM + .06, ez0, ez1, STEEL_HEX)
+  b.box(far - .022, far + .022, PANEL_TOP - .06, PANEL_TOP, ez0, ez1, STEEL_HEX)
+  b.box(far - .022, far + .022, PANEL_BOTTOM, PANEL_TOP, ez1 - .04, ez1, STAINLESS_HEX)
+  b.box(far - .012, far + .012, PANEL_BOTTOM + .06, PANEL_TOP - .06, ez0, ez1 - .04, GLASS_HEX)
+
+  // Modern Guilin brushed-stainless weatherproof slat bench on curved-feel tubular frames (`TAG_LOW`)
   const bx0 = centre - BENCH_LENGTH / 2, bx1 = centre + BENCH_LENGTH / 2, front = BENCH_BACK + BENCH_DEPTH
-  const slat = (BENCH_DEPTH - .04) / 3
-  for (let i = 0; i < 3; i++) b.box(bx0, bx1, BENCH_SEAT - .035, BENCH_SEAT, BENCH_BACK + i * (slat + .02), BENCH_BACK + i * (slat + .02) + slat, WOOD_HEX)
-  for (const x of [bx0 + .12, centre, bx1 - .12]) {
-    for (const z of [BENCH_BACK + .02, front - .06]) b.box(x - .02, x + .02, -BURIED, BENCH_SEAT - .035, z, z + .04, STEEL_HEX, {bottomTag: TAG_LOW})
-    b.box(x - .02, x + .02, BENCH_SEAT - .07, BENCH_SEAT - .035, BENCH_BACK + .02, front - .02, STEEL_HEX)
+  const slat = (BENCH_DEPTH - .045) / 4
+  for (let i = 0; i < 4; i++) {
+    const sz0 = BENCH_BACK + i * (slat + .015)
+    b.box(bx0, bx1, BENCH_SEAT - .032, BENCH_SEAT, sz0, sz0 + slat, SEAT_HEX)
+  }
+  // Charcoal end caps on the bench slats
+  b.box(bx0 - .018, bx0, BENCH_SEAT - .038, BENCH_SEAT + .004, BENCH_BACK - .004, front + .004, STEEL_HEX)
+  b.box(bx1, bx1 + .018, BENCH_SEAT - .038, BENCH_SEAT + .004, BENCH_BACK - .004, front + .004, STEEL_HEX)
+  for (const x of [bx0 + .16, centre, bx1 - .16]) {
+    for (const z of [BENCH_BACK + .025, front - .06]) {
+      b.box(x - .018, x + .018, -BURIED, BENCH_SEAT - .032, z, z + .036, STAINLESS_DARK_HEX, {bottomTag: TAG_LOW})
+    }
+    b.box(x - .018, x + .018, BENCH_SEAT - .068, BENCH_SEAT - .032, BENCH_BACK + .02, front - .02, STEEL_HEX)
+    b.box(x - .014, x + .014, .16, .185, BENCH_BACK + .04, front - .04, STEEL_HEX)
   }
   return b.done()
 }
 
-/** Textured faces per stop: flag face +t (header, name, band), flag face −t (same), fascia. */
-const QUADS = 7
+/** Textured faces per stop: flag +t (0..2), flag −t (3..5), fascia (6), back lightboxes left/mid/right (7..9). */
+const QUADS = 10
 const QUAD_VERTS = 4
 
 /** One buffer that is sent whole the first time and in pieces after (as `manhole-covers.ts`). */
@@ -270,7 +448,7 @@ export type BusStopProbe = {
   atlas: {capacity: number, used: number, pinned: number, painted: number, texture: boolean}
   focus: {x: number, z: number} | null
   stops: {
-    /** `slot`: which vertex range of the two meshes the stop is written to (`STRIDE` / 7 quads per slot). */
+    /** `slot`: which vertex range of the two meshes the stop is written to (`STRIDE` / 10 quads per slot). */
     key: string, slot: number, x: number, z: number, yaw: number, side: 1 | -1, shelter: boolean, shelterState: ShelterState, name: string,
     state: Slot['state'], y: number | null, support: number | null, settled: boolean, spread: number | null, cell: number, named: boolean,
     /** Shelter column feet (world): ground the foot stands on (`y`), the collider there, and the bottom of the column. */
@@ -303,22 +481,6 @@ function roundRect(ctx: Ctx, x: number, y: number, w: number, h: number, r: numb
   ctx.arcTo(x, y + h, x, y, r)
   ctx.arcTo(x, y, x + w, y, r)
   ctx.closePath()
-}
-
-/** A bus seen from the front, `h` tall, centred at `(cx, cy)`. */
-function drawBus(ctx: Ctx, cx: number, cy: number, h: number, ink: string, paper: string) {
-  const w = h * .8, x = cx - w / 2, y = cy - h / 2
-  ctx.fillStyle = ink
-  roundRect(ctx, x, y, w, h * .86, w * .16); ctx.fill()
-  ctx.fillRect(x - w * .09, y + h * .14, w * .06, h * .16)
-  ctx.fillRect(x + w * 1.03, y + h * .14, w * .06, h * .16)
-  roundRect(ctx, x + w * .1, y + h * .8, w * .2, h * .2, w * .05); ctx.fill()
-  roundRect(ctx, x + w * .7, y + h * .8, w * .2, h * .2, w * .05); ctx.fill()
-  ctx.fillStyle = paper
-  roundRect(ctx, x + w * .22, y + h * .05, w * .56, h * .07, h * .02); ctx.fill()
-  roundRect(ctx, x + w * .09, y + h * .17, w * .82, h * .36, w * .06); ctx.fill()
-  for (const lx of [.2, .8]) { ctx.beginPath(); ctx.arc(x + w * lx, y + h * .68, w * .075, 0, Math.PI * 2); ctx.fill() }
-  ctx.fillRect(x + w * .36, y + h * .655, w * .28, h * .05)
 }
 
 /** `text` centred at `(cx, baseline)`, squeezed sideways if it would be wider than `max`. */
@@ -354,7 +516,7 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
   geometry.setAttribute('position', positions.attribute)
   geometry.setAttribute('normal', normals.attribute)
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
-  const mesh = new THREE.Mesh(geometry, new THREE.MeshLambertMaterial({vertexColors: true}))
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({vertexColors: true, roughness: .36, metalness: .20}))
   mesh.name = 'G2 bus stops'
 
   const faceCount = MAX_SHOWN * QUADS * QUAD_VERTS
@@ -380,6 +542,14 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     texture.magFilter = THREE.LinearFilter
   }
   const faceMaterial = new THREE.MeshLambertMaterial({map: texture ?? null, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2})
+  // Zero daytime glow; early dusk fade-in + restrained ~5900K cool-white backlit lightbox at night (zero blow-out under 1.45x exposure).
+  faceMaterial.onBeforeCompile = shader => {
+    shareAtmosphere(shader)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uNight;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += pow(diffuseColor.rgb, vec3(1.22)) * vec3(0.92, 0.95, 0.98) * smoothstep(0.06, 0.72, uNight) * 0.33;')
+  }
+  faceMaterial.customProgramCacheKey = () => 'guilinol-bus-stop-lightbox-night'
   const faces = new THREE.Mesh(faceGeometry, faceMaterial)
   faces.name = 'G2 bus stop names'
   for (const item of [mesh, faces]) {
@@ -492,79 +662,334 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
       up4[0] = up4[1] = y0; up4[2] = up4[3] = y0 + FASCIA_TEXT_HEIGHT
       out4.fill(FASCIA_OUT + FACE_LIFT)
       writeQuad(slot, 6, along4, up4, out4, 0, 1)
+
+      // 3-bay back lightboxes facing carriageway (+n), 2 mm proud of the back panel housing (zero allocation)
+      const lbOut = BACK_COLUMN_Z + PANEL_THICK / 2 + FACE_LIFT
+      const lbY0 = slot.shelterY + SHELTER_LIGHTBOX_Y0, lbY1 = lbY0 + SHELTER_LIGHTBOX_H
+      up4[0] = up4[1] = lbY0; up4[2] = up4[3] = lbY1
+      out4.fill(lbOut)
+      const sideHw = SHELTER_SIDE_LB_W / 2, midHw = SHELTER_MID_LB_W / 2
+      along4[0] = along4[3] = centre - SHELTER_SIDE_LB_OFF - sideHw; along4[1] = along4[2] = centre - SHELTER_SIDE_LB_OFF + sideHw
+      writeQuad(slot, 7, along4, up4, out4, 0, 1)
+      along4[0] = along4[3] = centre - midHw; along4[1] = along4[2] = centre + midHw
+      writeQuad(slot, 8, along4, up4, out4, 0, 1)
+      along4[0] = along4[3] = centre + SHELTER_SIDE_LB_OFF - sideHw; along4[1] = along4[2] = centre + SHELTER_SIDE_LB_OFF + sideHw
+      writeQuad(slot, 9, along4, up4, out4, 0, 1)
     } else (facePositions.attribute.array as Float32Array).fill(0, (start + 6 * QUAD_VERTS) * 3, (start + QUADS * QUAD_VERTS) * 3)
     facePositions.range(start * 3, QUADS * QUAD_VERTS * 3)
     faceNormals.range(start * 3, QUADS * QUAD_VERTS * 3)
   }
 
-  function setUv(slot: Slot, quad: number, rect: Rect, inset: number) {
-    const [u0, v0, u1, v1] = uvOf(rect, inset), uv = faceUvs.attribute.array as Float32Array
+  function setUvCoords(slot: Slot, quad: number, u0: number, v0: number, u1: number, v1: number) {
+    const uv = faceUvs.attribute.array as Float32Array
     const o = (slot.index * QUADS * QUAD_VERTS + quad * QUAD_VERTS) * 2
     uv[o] = u0; uv[o + 1] = v0; uv[o + 2] = u1; uv[o + 3] = v0; uv[o + 4] = u1; uv[o + 5] = v1; uv[o + 6] = u0; uv[o + 7] = v1
   }
 
-  /** Points the slot's faces at its painted name, or at the pictogram panel and a plain blue band until then. */
+  function setUv(slot: Slot, quad: number, rect: Rect, inset: number) {
+    const [u0, v0, u1, v1] = uvOf(rect, inset)
+    setUvCoords(slot, quad, u0, v0, u1, v1)
+  }
+
+  /** Points the slot's faces at its painted Guilin bus sign, fascia, and 3-bay shelter lightboxes. */
   function writeUvs(slot: Slot) {
     const named = slot.cell >= 0 && slot.showsName
+    const cardRect = named ? flagCellRect(slot.cell) : ICON_RECT
+    // Seamless 3-band slices of the single 240×340 full Guilin sign cell (0 px inset on internal seams)
+    const r0 = flagBandRect(cardRect, 0), r1 = flagBandRect(cardRect, 1), r2 = flagBandRect(cardRect, 2)
+    const uv0 = uvOfEdges(r0, .5, .5, .5, 0)
+    const uv1 = uvOfEdges(r1, .5, 0, .5, 0)
+    const uv2 = uvOfEdges(r2, .5, 0, .5, .5)
     for (let face = 0; face < 2; face++) {
-      setUv(slot, face * 3, HEADER_RECT, .5)
-      setUv(slot, face * 3 + 1, named ? flagCellRect(slot.cell) : ICON_RECT, .5)
-      setUv(slot, face * 3 + 2, SWATCH_ORANGE, 16)
+      setUvCoords(slot, face * 3, uv0[0], uv0[1], uv0[2], uv0[3])
+      setUvCoords(slot, face * 3 + 1, uv1[0], uv1[1], uv1[2], uv1[3])
+      setUvCoords(slot, face * 3 + 2, uv2[0], uv2[1], uv2[2], uv2[3])
     }
     setUv(slot, 6, named ? fasciaCellRect(slot.cell) : SWATCH_BLUE, named ? .5 : 16)
+    setUv(slot, 7, SHELTER_SCENIC_RECT, 1)
+    setUv(slot, 8, cardRect, 1)
+    setUv(slot, 9, SHELTER_SMART_RECT, 1)
     faceUvs.range(slot.index * QUADS * QUAD_VERTS * 2, QUADS * QUAD_VERTS * 2)
   }
 
-  // ——— the name atlas ———
+  // ——— the 2048×2048 Guilin bus-sign & shelter lightbox atlas ———
 
-  const GLYPH = flagCellRect(0).w * .86 / FLAG_UNITS
+  function drawGuilinEmblem(c: Ctx, cx: number, cy: number, r: number) {
+    c.fillStyle = C_GREEN
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill()
+    c.fillStyle = '#ffffff'
+    c.beginPath(); c.arc(cx, cy, r * .76, 0, Math.PI * 2); c.fill()
+    c.fillStyle = C_RED
+    roundRect(c, cx - r * .72, cy - r * .44, r * 1.44, r * .88, r * .42); c.fill()
+    fitText(c, 'BUS', cx, cy + r * .24, r * .58, r * 1.26, '#ffffff')
+  }
+
+  function drawMiniQr(c: Ctx, x: number, y: number, sz: number) {
+    c.fillStyle = '#ffffff'; c.fillRect(x, y, sz, sz)
+    c.strokeStyle = '#9aa3ac'; c.lineWidth = 1; c.strokeRect(x + .5, y + .5, sz - 1, sz - 1)
+    const u = Math.max(2, Math.floor(sz / 7))
+    c.fillStyle = C_INK
+    for (const [fx, fy] of [[0, 0], [4, 0], [0, 4]]) {
+      c.fillRect(x + 2 + fx * u, y + 2 + fy * u, u * 2.2, u * 2.2)
+      c.fillStyle = '#ffffff'; c.fillRect(x + 2 + (fx + .45) * u, y + 2 + (fy + .45) * u, u * 1.2, u * 1.2)
+      c.fillStyle = C_INK
+    }
+    for (const [gx, gy] of [[3, 1], [3, 3], [4, 3], [5, 4], [3, 5], [5, 5], [4, 6]]) {
+      c.fillRect(x + 2 + gx * u, y + 2 + gy * u, u - .5, u - .5)
+    }
+  }
+
+  function drawFritBox(c: Ctx, r: Rect, bw: number, bg: string) {
+    c.fillStyle = C_FRIT; c.fillRect(r.x, r.y, r.w, r.h)
+    const ix = r.x + bw, iy = r.y + bw, iw = r.w - bw * 2, ih = r.h - bw * 2
+    c.fillStyle = bg; c.fillRect(ix, iy, iw, ih)
+    c.fillStyle = '#484f57'
+    for (let dx = ix + 2; dx < ix + iw - 2; dx += 6) {
+      c.fillRect(dx, iy, 2, 2); c.fillRect(dx, iy + ih - 2, 2, 2)
+    }
+    for (let dy = iy + 2; dy < iy + ih - 2; dy += 6) {
+      c.fillRect(ix, dy, 2, 2); c.fillRect(ix + iw - 2, dy, 2, 2)
+    }
+    return {x: ix + 4, y: iy + 4, w: iw - 8, h: ih - 8}
+  }
+
+  function paintScenicLightbox(c: Ctx, r: Rect) {
+    const inner = drawFritBox(c, r, 7, '#d5dbd8')
+    const {x, y, w, h} = inner
+    // Layered rice-paper sky & calm Li River bands (low-saturation outdoor misty Guilin palette)
+    const skyBands = ['#d8dedb', '#d3dadb', '#cdd6d9', '#c7d2d5', '#c2ced2']
+    const skyH = h * .69
+    for (let i = 0; i < skyBands.length; i++) {
+      c.fillStyle = skyBands[i]
+      c.fillRect(x, y + skyH * i / skyBands.length, w, skyH / skyBands.length + 1)
+    }
+    c.fillStyle = '#c1cfd1'; c.fillRect(x, y + skyH, w, h - skyH)
+    c.fillStyle = '#b9c9cc'; c.fillRect(x, y + skyH + (h - skyH) * .45, w, (h - skyH) * .55)
+
+    // Soft warm sun glow behind distant karst peaks
+    c.fillStyle = 'rgba(228, 214, 188, 0.28)'
+    c.beginPath(); c.arc(x + w * .72, y + h * .34, h * .14, 0, Math.PI * 2); c.fill()
+
+    // 3 ink-wash Guilin karst ridge layers
+    const drawKarst = (pts: [number, number][], fill: string) => {
+      c.fillStyle = fill
+      c.beginPath()
+      c.moveTo(x, y + skyH)
+      for (const [px, py] of pts) c.lineTo(x + w * px, y + h * py)
+      c.lineTo(x + w, y + skyH)
+      c.closePath()
+      c.fill()
+    }
+    drawKarst([[0, .58], [.10, .44], [.21, .52], [.34, .39], [.48, .53], [.61, .36], [.76, .46], [.89, .38], [1, .54]], '#a5b5b8')
+    drawKarst([[0, .64], [.14, .52], [.28, .61], [.44, .47], [.58, .58], [.73, .45], [.86, .56], [1, .49]], '#7b9296')
+    // Foreground Elephant Trunk Hill silhouette on right
+    drawKarst([[.54, .69], [.63, .55], [.72, .48], [.80, .50], [.86, .60], [.93, .54], [1, .69]], '#4f686c')
+    // Water-Moon Cave arch under Elephant Trunk Hill
+    c.fillStyle = '#d1dbda'
+    c.beginPath(); c.arc(x + w * .80, y + skyH, 13, Math.PI, 0); c.fill()
+    // Subtle reflection in Li River
+    c.fillStyle = 'rgba(78, 102, 106, 0.22)'
+    c.fillRect(x + w * .58, y + skyH + 3, w * .34, 14)
+    c.fillRect(x + w * .64, y + skyH + 20, w * .22, 8)
+    // Sun & Moon Twin Pagodas slender silhouettes
+    for (const [pf, ph, pcol] of [[.50, 32, '#a89264'], [.54, 25, '#8c99a0']] as const) {
+      const px = x + w * pf, py = y + skyH
+      c.fillStyle = pcol
+      for (let t = 0; t < 4; t++) {
+        const tw = 9 - t * 1.6, ty = py - ph * (t + 1) / 4
+        c.fillRect(px - tw / 2, ty, tw, ph / 4)
+        c.fillRect(px - tw * .8, ty + 1, tw * 1.6, 1.5)
+      }
+    }
+    // Single bamboo raft on calm river
+    c.fillStyle = '#384c4f'
+    c.fillRect(x + w * .34, y + h * .79, 34, 2.5)
+    c.fillRect(x + w * .40, y + h * .79 - 11, 2, 11)
+
+    // Editorial Guilin title + vermilion seal
+    fitText(c, '桂林山水甲天下', x + w * .33, y + 54, 30, w * .60, '#243538')
+    roundRect(c, x + w * .65, y + 29, 26, 26, 3); c.fillStyle = C_RED; c.fill()
+    fitText(c, '桂林', x + w * .65 + 13, y + 46, 11, 22, '#ffffff')
+    c.fillStyle = '#678488'; c.fillRect(x + 22, y + 66, 180, 1.5)
+    fitText(c, '绿色公交 · 文明出行', x + w * .28, y + 90, 16, w * .52, '#3b565c')
+    fitText(c, 'GUILIN PUBLIC TRANSIT', x + w * .28, y + 110, 10.5, w * .52, '#62797e')
+    drawGuilinEmblem(c, x + 36, y + h - 28, 14)
+    fitText(c, '桂林公交集团 · 公益宣传', x + 132, y + h - 23, 12, 168, '#32484d')
+  }
+
+  function paintSmartLightbox(c: Ctx, r: Rect) {
+    c.fillStyle = '#3d434b'; c.fillRect(r.x, r.y, r.w, r.h)
+    const inner = drawFritBox(c, {x: r.x + 4, y: r.y + 4, w: r.w - 8, h: r.h - 8}, 6, '#dbe2e8')
+    const {x, y, w, h} = inner
+    // Top single-color red LED ticker bar (muted outdoor LED contrast)
+    c.fillStyle = '#191e23'; c.fillRect(x, y, w, 34)
+    fitText(c, '欢迎乘坐桂林公交 · 扫码查本站实时到站', x + w / 2, y + 23, 14.5, w - 16, '#c44a46')
+    // Transit blue citywide smart transit guide header (universal across all shelters, never conflicts with stop routes)
+    c.fillStyle = C_BLUE; c.fillRect(x, y + 38, w, 44)
+    drawGuilinEmblem(c, x + 26, y + 60, 14)
+    fitText(c, '桂林城区骨干换乘与智慧出行指南', x + w * .55, y + 57, 16.5, w - 68, '#eaeef2')
+    fitText(c, 'GUILIN CITYWIDE TRANSIT GUIDE & LIVE QR', x + w * .55, y + 74, 9.5, w - 68, '#c2d4e4')
+
+    // 4 citywide trunk corridor quick-reference cards (clearly labeled as citywide network, zero stop mismatch)
+    const corridors: [string, boolean, string, string, string][] = [
+      ['1·100路', false, '南北主轴 · 桂林北站—十字街—桂林站', '南北干线', C_BLUE],
+      ['11路', true, '敬老爱老示范线 · 七星公园—万福广场', '双层观光', C_SENIOR],
+      ['2·16路', false, '两江四湖景区环线 · 叠彩山—象山公园', '景区专线', C_GREEN],
+      ['10·91路', false, '东西横轴 · 联达广场—解放桥—电子科大', '东西干线', C_BLUE],
+    ]
+    const listY = y + 90, rowH = 44, gap = 6
+    for (let i = 0; i < corridors.length; i++) {
+      const [code, senior, info, tag, tagCol] = corridors[i]
+      const ry = listY + i * (rowH + gap)
+      c.fillStyle = '#e8edf2'; roundRect(c, x + 4, ry, w - 8, rowH, 5); c.fill()
+      c.strokeStyle = '#cbd5df'; c.lineWidth = 1; c.stroke()
+      c.fillStyle = senior ? C_SENIOR : C_BLUE
+      roundRect(c, x + 10, ry + 6, 72, rowH - 12, 4); c.fill()
+      fitText(c, code, x + 46, ry + 28, 15.5, 64, senior ? C_GOLD : '#ffffff')
+      fitText(c, info, x + 216, ry + 27, 12.5, 240, C_INK)
+      c.fillStyle = tagCol; roundRect(c, x + w - 86, ry + 10, 74, rowH - 20, 4); c.fill()
+      fitText(c, tag, x + w - 49, ry + 26.5, 11.5, 68, senior ? C_GOLD : '#ffffff')
+    }
+    // Bottom QR & service strip
+    const fy = y + h - 60
+    c.fillStyle = '#d4dde6'; c.fillRect(x, fy, w, 60)
+    drawMiniQr(c, x + 12, fy + 8, 44)
+    drawMiniQr(c, x + 64, fy + 8, 44)
+    fitText(c, '微信扫码 · 查本站实时到站 / 乘车码', x + 265, fy + 26, 14.5, 290, C_BLUE)
+    fitText(c, '统一票价2元/人次 · 服务热线 3860887 / 3860897', x + 265, fy + 48, 11.5, 290, C_INK)
+  }
+
+  function paintGuilinSignCard(c: Ctx, r: Rect, stop: BusStop | null, routes: StopRouteInfo[]) {
+    const inner = drawFritBox(c, r, 5, C_PAPER)
+    const {x, y, w} = inner
+    // Top header band matches exact physical SIGN_HEADER (28% of full cell)
+    const hdrH = r.h * SIGN_HEADER - 9
+    c.fillStyle = C_HDR_BG; c.fillRect(x, y, w, hdrH)
+    c.strokeStyle = C_HDR_LN; c.lineWidth = 1.5; c.strokeRect(x + .5, y + .5, w - 1, hdrH - 1)
+    drawGuilinEmblem(c, x + 20, y + 20, 12)
+    fitText(c, '桂林公交', x + 56, y + 19, 10.5, 48, C_BLUE)
+    fitText(c, '热线 3860887', x + w - 38, y + 19, 9.5, 70, C_MUTED)
+
+    if (stop?.name) {
+      const layout = layoutFlagName(stop.name, stop.en)
+      const nameTop = y + 28
+      if (layout.lines.length === 1) {
+        const px = Math.min(25, 25 * layout.lines[0].size)
+        fitText(c, layout.lines[0].text, x + w / 2, nameTop + 26, px, w - 12, C_RED)
+        if (layout.sub) fitText(c, layout.sub.text, x + w / 2, nameTop + 42, 11.5, w - 14, C_RED_EN)
+        else if (layout.en) fitText(c, layout.en.text, x + w / 2, nameTop + 42, 10, w - 14, C_RED_EN)
+      } else {
+        const px = Math.min(17.5, 19.5 * layout.lines[0].size)
+        fitText(c, layout.lines[0].text, x + w / 2, nameTop + 17, px, w - 12, C_RED)
+        fitText(c, layout.lines[1].text, x + w / 2, nameTop + 35, px, w - 12, C_RED)
+        if (layout.sub) fitText(c, layout.sub.text, x + w / 2, nameTop + 49, 9.5, w - 14, C_RED_EN)
+        else if (layout.en) fitText(c, layout.en.text, x + w / 2, nameTop + 49, 9, w - 14, C_RED_EN)
+      }
+      fitText(c, '公交优先 · 绿色出行 · 文明乘车', x + w / 2, y + hdrH - 5, 9, w - 12, C_INK)
+    } else {
+      fitText(c, '桂林公交站', x + w / 2, y + 54, 22, w - 16, C_RED)
+      fitText(c, 'GUILIN BUS STOP', x + w / 2, y + 73, 10, w - 16, C_RED_EN)
+    }
+
+    // Middle route section (62% of full cell)
+    const midY = r.y + r.h * SIGN_HEADER + 3
+    const footY = r.y + r.h * (1 - SIGN_FOOT)
+    const midH = footY - midY - 4
+    if (routes.length > 0) {
+      const shown = routes.slice(0, 4)
+      const gap = 4
+      const cardH = Math.min(54, Math.floor((midH - gap * (shown.length - 1)) / shown.length))
+      const startY = midY + Math.max(0, Math.floor((midH - (cardH * shown.length + gap * (shown.length - 1))) / 2))
+      for (let i = 0; i < shown.length; i++) {
+        const rt = shown[i], cy = startY + i * (cardH + gap)
+        c.fillStyle = '#e4e9ee'; c.fillRect(x, cy, w, cardH)
+        c.strokeStyle = '#c8d0d8'; c.lineWidth = 1; c.strokeRect(x + .5, cy + .5, w - 1, cardH - 1)
+        const stripH = Math.max(16, Math.round(cardH * .40))
+        c.fillStyle = rt.isSenior ? C_SENIOR : C_BLUE
+        c.fillRect(x, cy, w, stripH)
+        // Route number + destination + hours
+        fitText(c, rt.code, x + 28, cy + stripH * .76, Math.min(14.5, stripH * .72), 50, rt.isSenior ? C_GOLD : '#ffffff')
+        fitText(c, `往${rt.end}`, x + 114, cy + stripH * .72, 10, 104, '#ffffff')
+        fitText(c, rt.hours, x + w - 28, cy + stripH * .72, 8, 52, rt.isSenior ? C_GOLD : '#d2e4f4')
+        // Mini Guilin stop sequence bar with white-fill thin-red-frame current-stop highlight
+        const n = Math.max(1, rt.stops.length)
+        const colW = (w - 8) / n
+        const barY = cy + stripH + 2, barH = cardH - stripH - 4
+        c.fillStyle = '#d8dfe6'; c.fillRect(x + 8, barY + barH * .25, w - 16, 1.5)
+        for (let k = 0; k < n; k++) {
+          const sx = x + 4 + (k + .5) * colW
+          const isCur = k === rt.curIdx
+          if (isCur) {
+            c.fillStyle = '#ffffff'; c.fillRect(sx - colW * .44, barY + 1, colW * .88, barH - 2)
+            c.strokeStyle = C_RED; c.lineWidth = 1.4; c.strokeRect(sx - colW * .44, barY + 1, colW * .88, barH - 2)
+          }
+          c.fillStyle = isCur ? C_RED : C_BLUE
+          c.beginPath(); c.arc(sx, barY + barH * .25, isCur ? 2.8 : 2, 0, Math.PI * 2); c.fill()
+          // Display full Guilin station name (no arbitrary 3-char truncation); strip only parenthetical suffix if very long
+          const rawLbl = rt.stops[k]
+          const lbl = rawLbl.length > 6 ? splitName(rawLbl).main : rawLbl
+          fitText(c, lbl, sx, barY + barH - 3, isCur ? 9.5 : 8.5, colW - 3, isCur ? C_RED : C_INK)
+        }
+      }
+    } else {
+      // Clean Guilin transit emblem card when no baked trunk route stops at this OSM row
+      drawGuilinEmblem(c, x + w / 2, midY + midH * .34, 28)
+      fitText(c, stop?.name || '桂林公交', x + w / 2, midY + midH * .64, 18, w - 18, C_BLUE)
+      fitText(c, '请有序排队 · 文明乘车', x + w / 2, midY + midH * .78, 11.5, w - 18, C_MUTED)
+      fitText(c, '服务热线：3860887 / 3860897', x + w / 2, midY + midH * .90, 10, w - 18, C_INK)
+    }
+
+    // Bottom Guilin crimson direction arrow + 2-yuan fare strip (exact SIGN_FOOT = 10%, replaces old plain orange band)
+    const fh = r.y + r.h - footY - 6
+    c.fillStyle = '#e2e7ec'; c.fillRect(x, footY, w, fh)
+    c.fillStyle = '#d4dce2'; c.fillRect(x, footY, w, 1)
+    fitText(c, '开往方向', x + 28, footY + fh * .45, 9.5, 48, C_RED)
+    // Solid crimson right-pointing transit arrow
+    const ay = footY + fh * .36
+    c.fillStyle = C_RED
+    c.fillRect(x + 54, ay - 1.5, w - 66, 3)
+    c.beginPath(); c.moveTo(x + w - 6, ay); c.lineTo(x + w - 18, ay - 4.5); c.lineTo(x + w - 15, ay); c.lineTo(x + w - 18, ay + 4.5); c.closePath(); c.fill()
+    const extra = routes.length > 4 ? `等${routes.length}条线 · ` : ''
+    fitText(c, `${extra}票价2元 · 刷卡/扫码乘车`, x + w / 2, footY + fh - 3, 9, w - 10, C_MAGENTA)
+  }
 
   function paintBase() {
     atlasReady = true
     if (!ctx) return
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, ATLAS_SIZE, fasciaCellRect(0).y)
-    ctx.fillStyle = BLUE; ctx.fillRect(0, fasciaCellRect(0).y, ATLAS_SIZE, ATLAS_SIZE - fasciaCellRect(0).y)
-    ctx.fillStyle = ORANGE; ctx.fillRect(SWATCH_ORANGE.x, SWATCH_ORANGE.y, SWATCH_ORANGE.w, SWATCH_ORANGE.h)
-    ctx.fillStyle = BLUE; ctx.fillRect(SWATCH_BLUE.x, SWATCH_BLUE.y, SWATCH_BLUE.w, SWATCH_BLUE.h)
-    // Header: drawn in its physical proportions (0.58 × 0.23 m), squeezed into the 320 × 140 cell.
-    const h = HEADER_RECT.h, wide = h * SIGN_FACE_WIDTH / (SIGN_FACE_HEIGHT * SIGN_HEADER)
-    ctx.fillStyle = BLUE; ctx.fillRect(HEADER_RECT.x, HEADER_RECT.y, HEADER_RECT.w, HEADER_RECT.h)
-    ctx.setTransform(HEADER_RECT.w / wide, 0, 0, 1, HEADER_RECT.x, HEADER_RECT.y)
-    const px = h * .44
-    ctx.font = `600 ${px}px ${FONT}`
-    const label = '公交站', width = Math.min(ctx.measureText(label).width, wide * .55), icon = h * .58, gap = h * .14
-    const left = (wide - (icon * .8 + gap + width)) / 2
-    drawBus(ctx, left + icon * .4, h / 2, icon, '#ffffff', BLUE)
-    ctx.setTransform(HEADER_RECT.w / wide, 0, 0, 1, HEADER_RECT.x, HEADER_RECT.y)
-    fitText(ctx, label, left + icon * .8 + gap + width / 2, h / 2 + px * .36, px, width, '#ffffff')
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.fillStyle = '#ffffff'; ctx.fillRect(ICON_RECT.x, ICON_RECT.y, ICON_RECT.w, ICON_RECT.h)
-    drawBus(ctx, ICON_RECT.x + ICON_RECT.w / 2, ICON_RECT.y + ICON_RECT.h / 2, ICON_RECT.h * .5, BLUE, '#ffffff')
+    ctx.fillStyle = C_FRIT; ctx.fillRect(0, 0, ATLAS_SIZE, ATLAS_SIZE)
+    ctx.fillStyle = C_BLUE; ctx.fillRect(0, fasciaCellRect(0).y, ATLAS_SIZE, 1656 - fasciaCellRect(0).y)
+    ctx.fillStyle = C_BLUE; ctx.fillRect(SWATCH_BLUE.x, SWATCH_BLUE.y, SWATCH_BLUE.w, SWATCH_BLUE.h)
+    paintGuilinSignCard(ctx, ICON_RECT, null, [])
+    paintScenicLightbox(ctx, SHELTER_SCENIC_RECT)
+    paintSmartLightbox(ctx, SHELTER_SMART_RECT)
     textureDirty = true
   }
 
   function paintName(slot: Slot) {
     const stop = slot.stop!, cell = slot.cell
     if (ctx) {
-      const flag = flagCellRect(cell), layout = layoutFlagName(stop.name, stop.en)
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.fillStyle = '#ffffff'; ctx.fillRect(flag.x, flag.y, flag.w, flag.h)
-      const rows: {text: string, px: number, ink: string}[] = []
-      for (const line of layout.lines) rows.push({text: line.text, px: GLYPH * line.size, ink: INK})
-      if (layout.sub) rows.push({text: layout.sub.text, px: GLYPH * layout.sub.size, ink: SUB_INK})
-      if (layout.en) rows.push({text: layout.en.text, px: GLYPH * layout.en.size, ink: EN_INK})
-      const iconH = layout.icon ? flag.h * .42 : 0
-      const total = rows.reduce((sum, row) => sum + row.px * 1.22, 0) + iconH
-      let y = flag.y + (flag.h - total) / 2
-      if (layout.icon) { drawBus(ctx, flag.x + flag.w / 2, y + iconH / 2, iconH * .92, BLUE, '#ffffff'); y += iconH }
-      for (const row of rows) {
-        fitText(ctx, row.text, flag.x + flag.w / 2, y + row.px * 1.03, row.px, flag.w * .9, row.ink)
-        y += row.px * 1.22
-      }
+      const routes = routesForStop(stop)
+      paintGuilinSignCard(ctx, flagCellRect(cell), stop, routes)
+
+      // Shelter front eave Guilin cobalt-blue station fascia (512 × 36)
       const band = fasciaCellRect(cell), line = layoutFasciaName(stop.name)
-      ctx.fillStyle = BLUE; ctx.fillRect(band.x, band.y, band.w, band.h)
-      if (line) { const px = band.h * .76 * line.size; fitText(ctx, line.text, band.x + band.w / 2, band.y + band.h / 2 + px * .37, px, band.w * .94, '#ffffff') }
+      ctx.fillStyle = C_BLUE; ctx.fillRect(band.x, band.y, band.w, band.h)
+      ctx.fillStyle = '#b4cde6'; ctx.fillRect(band.x, band.y + 1, band.w, 1.5); ctx.fillRect(band.x, band.y + band.h - 2.5, band.w, 1.5)
+      drawGuilinEmblem(ctx, band.x + 22, band.y + band.h / 2, 11)
+      fitText(ctx, '桂林公交', band.x + 58, band.y + band.h / 2 + 4.5, 12, 52, '#d2e6fa')
+      if (line) {
+        const px = band.h * .68 * line.size
+        fitText(ctx, line.text, band.x + band.w * .50, band.y + band.h / 2 + px * .36, px, band.w * .52, '#ffffff')
+      }
+      if (routes.length) {
+        const badges = `${routes.slice(0, 4).map(r => r.code.replace('路', '')).join('·')}路`
+        const hasSenior = routes.some(r => r.isSenior)
+        ctx.fillStyle = hasSenior ? C_SENIOR : '#386992'
+        roundRect(ctx, band.x + band.w - 116, band.y + 6, 108, band.h - 12, 4); ctx.fill()
+        fitText(ctx, badges, band.x + band.w - 62, band.y + band.h / 2 + 4.5, 12, 100, hasSenior ? C_GOLD : '#eaeef2')
+      }
       textureDirty = true
     }
     atlas.markPainted(cell, stop.key)
@@ -788,8 +1213,8 @@ export function busStops(scene: THREE.Scene, groundAt: GroundAt, drawnAt?: Drawn
     mesh,
     faces,
     texture,
-    /** Vertices per slot in `mesh` (pole and sign first, then the shelter); `faces` has 7 quads per slot. */
-    vertices: {stride: STRIDE, pole: pole.count, shelter: shelter.count},
+    /** Vertices per slot in `mesh` (pole and sign first, then the shelter); `faces` has `quads` quads per slot. */
+    vertices: {stride: STRIDE, pole: pole.count, shelter: shelter.count, quads: QUADS},
     /** Loads the stops the first time; then keeps the nearest 24 around `focus` stood on the ground. */
     update(dt: number, focus: {x: number, z: number}) {
       elapsed += dt
