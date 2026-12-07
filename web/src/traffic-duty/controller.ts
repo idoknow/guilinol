@@ -43,7 +43,7 @@ import {
 } from './story/index.ts'
 import {
   clampToBridgeDutyBounds,
-  computeCommissionYuan,
+  computeCommissionYuan, dutyPayoutYuan, dutySettleTooSoon, noteDutySettled,
   computeFineYuanStack,
   DEFAULT_OFFICER_TALK_RANGE_M,
   DEFAULT_SIGNAL_RANGE_M,
@@ -1039,7 +1039,7 @@ export function createTrafficDutyController(
   }
 
   function startOfficerBriefing(beatId?: DutyStoryBeatId): boolean {
-    if (phase === 'active' || !canOpenStory()) return false
+    if (phase === 'active' || !canOpenStory() || dutySettleTooSoon(host.onToast)) return false
     const opened = story.open(beatId)
     if (opened) {
       syncCameraLock()
@@ -1057,7 +1057,7 @@ export function createTrafficDutyController(
         settlement: getShiftSettlement(),
       }
     }
-    const payout = Math.max(0, Math.round(pendingEarningsYuan))
+    const payout = dutyPayoutYuan(pendingEarningsYuan)
     const preSettlement = getShiftSettlement()
     let credited = 0
     let balanceAfter: number | undefined
@@ -1096,7 +1096,7 @@ export function createTrafficDutyController(
         balanceAfter = res.balanceAfter
       }
     }
-    settledEarningsYuan = credited
+    settledEarningsYuan = noteDutySettled(credited)
     pendingEarningsYuan = 0
     shiftSettled = true
     return {

@@ -128,12 +128,39 @@ export function enforceOwnership(prev, next, purchases, catalog) {
   return {save: out, removed}
 }
 
-/** 服务端：读该账号已入账、未冲正的购买 refId。 */
-export function ownershipStore(pool, catalog) {
+/**
+ * 承认哪些购买：按 refId 分组，先用同一 refId 的退款抵掉最近的购买，剩下的每笔实付不少于目录价才算买到
+ * （`priceOf` 返回目录价，`undefined`/`null` 表示不核价）。返回承认的 refId 列表（同一商品买几次就出现几次）。
+ * `rows`：`{ref_id, kind: 'purchase' | 'refund', delta}`，已排除被冲正的，按入账顺序。
+ */
+export function paidPurchases(rows, priceOf = () => undefined) {
+  const byRef = new Map()
+  for (const r of rows) {
+    const g = byRef.get(r.ref_id) ?? {paid: [], refunded: 0}
+    if (r.kind === 'purchase' && Number(r.delta) < 0) g.paid.push(-Number(r.delta))
+    else if (r.kind === 'refund' && Number(r.delta) > 0) g.refunded += Number(r.delta)
+    byRef.set(r.ref_id, g)
+  }
+  const out = []
+  for (const [refId, {paid, refunded}] of byRef) {
+    const price = priceOf(refId)
+    let left = refunded
+    for (let i = paid.length - 1; i >= 0; i--) {
+      const take = Math.min(left, paid[i])
+      paid[i] -= take
+      left -= take
+    }
+    for (const amount of paid) if (amount > 0 && (typeof price !== 'number' || amount >= price)) out.push(refId)
+  }
+  return out
+}
+
+/** 服务端：读该账号已入账、未冲正的购买和退款，按 `paidPurchases` 算出承认的购买。 */
+export function ownershipStore(pool, catalog, priceOf) {
   return async function enforce(user, prev, next) {
-    const {rows} = await pool.query(`SELECT ref_id FROM player_ledger_txns t WHERE user_id=$1 AND kind='purchase'
+    const {rows} = await pool.query(`SELECT ref_id, kind, delta FROM player_ledger_txns t WHERE user_id=$1 AND kind IN ('purchase','refund')
       AND source IN ('outfit_item','outfit_preset','ebike_model','ebike_upgrade','ebike_visual')
-      AND NOT EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id)`, [user])
-    return enforceOwnership(prev, next, rows.map(r => r.ref_id), catalog)
+      AND NOT EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id) ORDER BY seq`, [user])
+    return enforceOwnership(prev, next, paidPurchases(rows, priceOf), catalog)
   }
 }

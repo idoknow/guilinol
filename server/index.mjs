@@ -24,6 +24,7 @@ import {helicopterStore} from './helicopter.mjs'
 import {createEconomy} from './economy.mjs'
 import {economyStats} from './economy-stats.mjs'
 import {ownershipCatalog,ownershipStore} from './ownership.mjs'
+import {loadEconomyCatalog} from './economy-catalog.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
 
@@ -167,13 +168,14 @@ env.helicopter=helicopterStore(connections)
 // 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
 const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
 async function enableEconomy(){
-  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1'})
+  // IDOK-1147：商品目录价、成就奖励、观景点表，结算和物品所有权都按它核对；读不到的目录只关掉对应核对。
+  const {game,catalog:economyChecks}=await loadEconomyCatalog()
+  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1',catalog:economyChecks})
   if(!store)return false
   env.economy=store
   env.economyAdmin=economyAdmin(store,economyStats(connections))
   // 物品所有权要用商品目录；镜像里没有目录时只核对钱，不核对物品。
-  const catalog=await import('../web/src/game/catalog.ts').catch(error=>{console.error('ownership check disabled: catalog not found',error.code??error.message);return null})
-  if(catalog)env.ownership=ownershipStore(connections,ownershipCatalog(catalog))
+  if(game)env.ownership=ownershipStore(connections,ownershipCatalog(game),economyChecks.priceOf)
   return true
 }
 if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}

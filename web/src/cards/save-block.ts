@@ -1,4 +1,12 @@
 /** 牌局存档块：只存战绩与幂等键，金币仍走主存档的 money + economy.txHistoryRing。 */
+import {REWARD_RULES} from '../../../lib/economy'
+
+/**
+ * 一局最多赢或输多少（元）：与服务端 `REWARD_RULES.cards.maxPerTx` 一致，赢输对称（IDOK-1147）。
+ * 高底注的大牌按这个封顶，客户端显示的入账和服务端裁定一致，不会出现赢了被整笔拒收、输了全额扣。
+ */
+export const CARDS_ROUND_CAP = REWARD_RULES.cards.maxPerTx
+export const capCardsDelta = (delta: number): number => Math.max(-CARDS_ROUND_CAP, Math.min(CARDS_ROUND_CAP, Math.trunc(delta)))
 export const CARD_GAME_IDS = ['zipai', 'mahjong', 'doudizhu'] as const
 export type CardGameId = (typeof CARD_GAME_IDS)[number]
 
@@ -34,7 +42,7 @@ export function recordRound(block: CardsSave, game: CardGameId, delta: number, w
   // 日期只往后走：把系统时间往回调领不到第二次。
   const bonus = win && day > block.bonusDay ? DAILY_WIN_BONUS : 0
   if (bonus) block.bonusDay = day
-  return {delta: delta + bonus, bonus}
+  return {delta: capCardsDelta(delta + bonus), bonus}
 }
 
 function record(): CardGameRecord {

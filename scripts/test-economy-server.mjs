@@ -257,3 +257,96 @@ test('server-authoritative economy', async () => withDatabase(async pool => {
   const heliRow = (await pool.query("SELECT delta, source FROM player_ledger_txns WHERE user_id='B' AND idempotency_key LIKE 'heli:%'")).rows
   assert.deepEqual(heliRow, [{delta: -fare, source: 'helicopter_tour'}])
 }))
+
+// IDOK-1147：目录核价、只允许饮品退款、0 元入账占住幂等键、成就按目录和 id 只领一次、观景点 id 校验、
+// 直升机未登机退票、经济服务未启用时云存档不收客户端余额。
+test('server-authoritative economy: catalog checks, zero-delta idempotency, heli refund, fallback save money', async () => withDatabase(async pool => {
+  const {loadEconomyCatalog} = await import('../server/economy-catalog.mjs')
+  const {catalog} = await loadEconomyCatalog()
+  const {ACHIEVEMENTS} = await import('../web/src/achievements/catalog.ts')
+  const {achievementRewardYuan} = await import('../web/src/achievements/titles.ts')
+  const {spots} = await import('../web/src/play/spots.ts')
+  for (const [id, uid] of [['D', 100011], ['E', 100012], ['F', 100013]]) await pool.query('INSERT INTO users(id,uid,nickname) VALUES($1,$2,$1)', [id, uid])
+  await pool.query(await readFile('deploy/postgres/040-economy.sql', 'utf8'))
+  await pool.query('INSERT INTO player_saves(user_id,payload_json,client_updated_at,updated_at) VALUES($1,$2,0,0)', ['F', JSON.stringify(save(500, {economy: {helicopterTours: 1}}))])
+  let now = Date.now() - 60_000
+  const store = economyStore(pool, {clock: () => now, catalog})
+  for (const user of ['D', 'E', 'F']) await store.wallet(user) // 期初在测试交易之前
+  now = Date.now()
+  const at = () => now - 1000
+  const settle = async (user, txs) => (await store.settle(user, txs.map(t => ({at: at(), ...t})))).results.map(r => r.status === 'rejected' ? r.code : `${r.status}:${r.delta}`)
+
+  // 购买核价：少付拒绝，按目录价通过；目录外商品拒绝；不核价的饮品照常
+  const item = Object.values(catalogModule.OUTFIT_ITEMS_BY_ID).find(i => i.price > 0 && i.price <= 150)
+  assert.deepEqual(await settle('D', [
+    {key: 'p1', kind: 'purchase', delta: -1, refId: `outfit_item:${item.id}`},
+    {key: 'p2', kind: 'purchase', delta: -item.price, refId: `outfit_item:${item.id}`},
+    {key: 'p3', kind: 'purchase', delta: -1, refId: 'outfit_item:not_in_catalog'},
+    {key: 'p4', kind: 'purchase', delta: -10, refId: 'drink:milk_teax1'},
+  ]), ['PRICE_MISMATCH', `ok:${-item.price}`, 'UNKNOWN_ITEM', 'ok:-10'])
+  // 退款：衣服不能退，饮品能退
+  assert.deepEqual(await settle('D', [
+    {key: 'r1', kind: 'refund', delta: item.price, refId: `outfit_item:${item.id}`},
+    {key: 'r2', kind: 'refund', delta: 10, refId: 'drink:milk_teax1'},
+  ]), ['NO_PURCHASE', 'ok:10'])
+
+  // 0 元入账（余额为 0 时的罚款）也占住幂等键：同一笔再交只会 replay
+  const all = await store.wallet('D')
+  assert.deepEqual(await settle('D', [{key: 'f1', kind: 'fine', delta: -all.balance, refId: 'drone_repair:x'}]), [`ok:${-all.balance}`])
+  assert.deepEqual(await settle('D', [{key: 'f2', kind: 'fine', delta: -50, refId: 'drone_repair:x'}]), ['ok:0'])
+  assert.deepEqual(await settle('D', [{key: 'f2', kind: 'fine', delta: -50, refId: 'drone_repair:x'}]), ['replay:0'])
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM player_ledger_txns WHERE user_id='D' AND idempotency_key='f2'")).rows[0].n, 1)
+
+  // 成就：按目录金额、只领一次；一键领取带 id，领过的不能再单领；不在目录里的拒绝
+  const [a1, a2, a3] = ACHIEVEMENTS
+  const yuan = a => achievementRewardYuan(a.points)
+  assert.deepEqual(await settle('E', [
+    {key: 'a1', kind: 'reward', delta: yuan(a1), refId: `achievement:${a1.id}`, evidence: {ids: [a1.id]}},
+    {key: 'a1b', kind: 'reward', delta: yuan(a1), refId: `achievement:${a1.id}`, evidence: {ids: [a1.id]}},
+    {key: 'a2', kind: 'reward', delta: yuan(a2) + yuan(a3) + 1, refId: 'achievement:batch:2', evidence: {ids: [a2.id, a3.id]}},
+    {key: 'a3', kind: 'reward', delta: yuan(a2) + yuan(a3), refId: 'achievement:batch:2', evidence: {ids: [a2.id, a3.id]}},
+    {key: 'a4', kind: 'reward', delta: yuan(a3), refId: `achievement:${a3.id}`},
+    {key: 'a5', kind: 'reward', delta: 100, refId: 'achievement:not_an_achievement'},
+    {key: 'a6', kind: 'reward', delta: 100, refId: 'achievement:verify_fund'},
+  ]), [`ok:${yuan(a1)}`, 'ALREADY_CLAIMED', 'OVER_TX_CAP', `ok:${yuan(a2) + yuan(a3)}`, 'ALREADY_CLAIMED', 'UNKNOWN_SOURCE', 'UNKNOWN_SOURCE'])
+  // 观景点：编造的 id 拒绝，真实的照发
+  assert.deepEqual(await settle('E', [
+    {key: 's1', kind: 'reward', delta: 100, refId: 'spot_bounty:made_up'},
+    {key: 's2', kind: 'reward', delta: 100, refId: `spot_bounty:${spots[0].id}`},
+  ]), ['UNKNOWN_SOURCE', 'ok:100'])
+
+  // 直升机：分配座位就扣票，没登机就离队全额退回
+  const heli = helicopterStore(pool, () => now)
+  const joined = await heli('F', 'join', {mode: 'low'})
+  assert.equal(joined.mine.offered, true)
+  const fare = fareForTour(1)
+  const before = (await store.wallet('F')).balance
+  assert.equal(before, 500 - fare)
+  await heli('F', 'leave', {ticket: joined.mine.ticket})
+  assert.equal((await store.wallet('F')).balance, 500)
+  const rows = (await pool.query("SELECT kind, delta FROM player_ledger_txns WHERE user_id='F' AND ref_id='helicopter_tour:ticket' ORDER BY seq")).rows
+  assert.deepEqual(rows, [{kind: 'purchase', delta: -fare}, {kind: 'refund', delta: fare}])
+  // 超时也退：再排一次，60 秒不确认
+  const again = await heli('F', 'join', {mode: 'low'})
+  assert.equal(again.mine.offered, true)
+  now += 61_000
+  await heli('F', 'ping')
+  assert.equal((await store.wallet('F')).balance, 500)
+  // 客户端不能自己退直升机票
+  assert.deepEqual(await settle('F', [{key: 'hr', kind: 'refund', delta: fare, refId: 'helicopter_tour:ticket'}]), ['NO_PURCHASE'])
+
+  // 经济服务未启用时：云存档不收客户端上传的余额
+  const token = randomBytes(32).toString('hex')
+  await pool.query('INSERT INTO sessions VALUES($1,$2,$3)', [await hash(token), 'F', 4_000_000_000])
+  const noEconomy = {DB: database(pool)}
+  const call = async (method, body, headers = {}) => {
+    const res = await onRequest({env: noEconomy, request: new Request(`${ORIGIN}/api/me/save`, {method, headers: {Origin: ORIGIN, Cookie: `glol_session=${token}`, 'X-Save-Owner': 'F', 'Content-Type': 'application/json', ...headers}, body: body === undefined ? undefined : JSON.stringify(body)})})
+    return {status: res.status, body: await res.json()}
+  }
+  const cur = await call('GET')
+  const stored = cur.body.save.money
+  const tours = cur.body.save.economy.helicopterTours
+  const up = await call('PUT', save(99_999_999, {updatedAt: Date.now() + 5000, economy: {helicopterTours: tours}}), {'If-Match': `"${cur.body.revision}"`})
+  assert.equal(up.status, 200)
+  assert.equal(up.body.save.money, stored)
+}))

@@ -3,7 +3,7 @@ import './cards.css'
 import {cardsTransaction} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
-import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
+import {beijingDay, capCardsDelta, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
 import {boardGame, renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, readView, type Table3D, type ViewMode} from './table3d'
 import {faceHtml, fontsReady} from './faces'
@@ -904,6 +904,7 @@ function settleWith(delta: number, win: boolean, roundId: string, game: CardGame
   if (settled.has(roundId)) return
   settled.add(roundId)
   const balance = getActiveSaveSnapshot().money
+  delta = capCardsDelta(delta)
   if (delta < 0 && balance + delta < 0) delta = -balance
   let bonus = 0
   const outcome = cardsTransaction(`cards:${roundId}`, game, block => {

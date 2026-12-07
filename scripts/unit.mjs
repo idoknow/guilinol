@@ -11,6 +11,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 /** 单测文件。新增纯逻辑单测加在这里；需要世界包/浏览器/私有模块的不要加。 */
 export const UNIT_TESTS = [
   'scripts/test-economy.mjs',
+  'scripts/test-economy-authority.mjs',
   'scripts/test-wallet.mjs',
   'scripts/test-missions-economy.ts',
   'scripts/test-mission-runner.mjs',
