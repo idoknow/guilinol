@@ -111,6 +111,14 @@ export const REWARD_RULES: Readonly<Record<string, RewardRule>> = {
   'mission_errand:traffic_duty_jiefang': {maxPerTx: 3_000, maxPerDay: 15_000, minGapMs: 60_000},
 }
 
+/**
+ * 调试 / 验收脚本造钱用的引用（`cards:debug`、`achievement:verify_fund` 等）。
+ * 线上一律拒收；只有本地验收服务端显式开 `allowDebug`（GLOL_ECONOMY_DEBUG=1）才放行。
+ */
+export function isDebugRef(refId: string): boolean {
+  return /(^|:)(debug|verify_fund)(:|$)/.test(refId)
+}
+
 export function rewardRuleFor(refId: string, rules: Readonly<Record<string, RewardRule>> = REWARD_RULES): RewardRule | null {
   const {source, rest} = splitRef(refId)
   return rules[`${source}:${rest}`] ?? rules[source] ?? null
@@ -198,6 +206,8 @@ export interface JudgeContext {
   lastAt?: number | null
   /** 同一 refId 是否已有入账（`once` 规则）。 */
   claimedBefore?: boolean
+  /** 本地验收专用：接受 `isDebugRef` 引用。线上不传。 */
+  allowDebug?: boolean
   /** 退款：同一 refId 已扣款总额减去已退款总额。 */
   refundable?: number
   /** 覆盖默认规则表（私有仓库可以收紧）。 */
@@ -222,6 +232,7 @@ export function judgeTx(tx: SettleTx, ctx: JudgeContext): Judgement {
     return {ok: false, code: 'INSUFFICIENT_FUNDS'}
   }
   if (tx.delta <= 0) return {ok: false, code: 'KIND_MISMATCH'}
+  if (isDebugRef(tx.refId) && !ctx.allowDebug) return {ok: false, code: 'UNKNOWN_SOURCE'}
   const room = ECONOMY_MAX_MONEY - ctx.balance
   if (tx.kind === 'refund') {
     const refundable = ctx.refundable ?? 0

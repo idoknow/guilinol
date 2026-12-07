@@ -57,14 +57,16 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   function closeChannel(){channel?.close();channel=undefined}
   function ensureChannel(ws:WebSocket){
     if(!poseBinary)return undefined
+    // 每条新连接都要设：channel 跨重连复用，只在首次创建时设会让重连后的二进制帧变成 Blob。
+    ws.binaryType='arraybuffer'
     if(channel)return channel
     try{
-      ws.binaryType='arraybuffer'
       const worker=new Worker(new URL('./pose.worker.ts',import.meta.url),{type:'module'})
-      channel=poseChannel(worker,(id,pose)=>{if(socket===ws)peers.move(id,pose)},()=>{
+      // 回调看当前连接而不是首条连接；换连接时 invalidate 丢掉旧连接还没解完的帧。
+      channel=poseChannel(worker,(id,pose)=>{if(socket)peers.move(id,pose)},()=>{
         // Worker 挂了：永久降级，重连时不再声明 pose1
         poseBinary=false;closeChannel()
-        try{ws.close(4002,'pose worker unavailable')}catch{}
+        try{socket?.close(4002,'pose worker unavailable')}catch{}
       })
       return channel
     }catch{poseBinary=false;return undefined}
@@ -163,7 +165,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       const endpoint=localStorage.getItem('guiling.ws')||`${location.protocol==='https:'?'wss':'ws'}://${location.host}/ws`
       const previous=socket
       if(previous){previous.onopen=previous.onmessage=previous.onclose=previous.onerror=null;try{previous.close(1000,'replace')}catch{}}
-      const ws=new WebSocket(endpoint);socket=ws;welcomed=false
+      const ws=new WebSocket(endpoint);socket=ws;welcomed=false;channel?.invalidate()
       // 必须在 onmessage 之前就把 binaryType 设成 arraybuffer，否则收到的
       // 二进制帧会是 Blob，永远进不了 ArrayBuffer 分支——而 channel 又只在
       // 那个分支里才会被创建，形成死锁：不设类型收不到 ArrayBuffer，

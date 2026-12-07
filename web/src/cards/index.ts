@@ -1041,7 +1041,8 @@ declare global {
   interface Window {cardsDebug?: CardsDebug}
 }
 
-window.cardsDebug = {
+// 调试钩子只在开发和 ?verify 验收时挂；服务端另外拒收 debug 入账（lib/economy.ts isDebugRef）。
+if (import.meta.env.DEV || new URLSearchParams(location.search).has('verify')) window.cardsDebug = {
   open: openCards,
   close: closeCards,
   start: newRound,

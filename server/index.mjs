@@ -167,7 +167,7 @@ env.helicopter=helicopterStore(connections)
 // 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
 const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
 async function enableEconomy(){
-  const store=await createEconomy(connections,{rules:economyRules})
+  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1'})
   if(!store)return false
   env.economy=store
   env.economyAdmin=economyAdmin(store,economyStats(connections))

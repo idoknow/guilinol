@@ -61,7 +61,7 @@ export async function walletCharge(client, user, cost, {key, kind = 'purchase', 
   return (await post(client, user, {key, kind, delta: -cost, refId}, wallet.balance, now)).balance
 }
 
-export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now} = {}) {
+export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now, allowDebug = false} = {}) {
   async function inTx(user, run) {
     const client = await pool.connect()
     try {
@@ -76,7 +76,7 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
 
   async function context(client, user, tx, now, balance) {
     const {source, rest} = splitRef(tx.refId)
-    const ctx = {now, balance, rules}
+    const ctx = {now, balance, rules, allowDebug}
     if (tx.kind === 'refund') {
       const r = await one(client, `SELECT coalesce(sum(-delta) FILTER (WHERE kind IN ('purchase','service')),0) AS paid,
         coalesce(sum(delta) FILTER (WHERE kind='refund'),0) AS refunded FROM player_ledger_txns WHERE user_id=$1 AND ref_id=$2`, [user, tx.refId])

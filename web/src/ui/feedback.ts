@@ -153,7 +153,7 @@ function eventNode(event: StatusEvent) {
   const line = el('li', '', `fb-status--${event.status}`)
   line.append(el('b', labels[event.status] ?? event.status), el('time', when(event.created_at)))
   if (event.message && event.message !== labels[event.status]) line.append(el('p', event.message))
-  if (event.screenshot_url) {
+  if (event.screenshot_url && /^https:\/\//i.test(event.screenshot_url)) {
     const link = el('a', '查看建模截图')
     link.href = event.screenshot_url
     link.rel = 'noreferrer'
