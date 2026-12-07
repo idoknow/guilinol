@@ -11,6 +11,7 @@ import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
+import {hydrateTileGeometry} from './world-parts'
 import {bridgeGeometry} from './look/bridge'
 import {setBakedFixes} from './baked-fixes'
 import {openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
@@ -482,7 +483,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
-  const buffer=await readDetailBuffer(tile,signal)
+  const [buffer]=await Promise.all([readDetailBuffer(tile,signal),hydrateTileGeometry(tile)])
   if(parseSlot) await parseSlot()
   signal.throwIfAborted()
   let parsed:ReturnType<typeof unpackDetail>
