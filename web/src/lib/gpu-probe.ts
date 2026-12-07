@@ -25,10 +25,32 @@ const context = (canvas: HTMLCanvasElement, caveat: boolean): GL | null => {
 }
 const release = (gl: GL | null) => { try { gl?.getExtension('WEBGL_lose_context')?.loseContext() } catch { /* ignore */ } }
 
+/**
+ * IDOK-1182: can this browser make a WebGL 2 context at all? three ≥ r163 renders with WebGL 2 only, so a kernel
+ * without it never draws a frame. Probed once and cached: the entry gate, the telemetry context and the GPU guide all
+ * read the same answer, and only one throw-away context is ever created (~5–30 ms).
+ */
+let webgl2Once: boolean | undefined
+export function supportsWebGL2(): boolean {
+  if (webgl2Once !== undefined) return webgl2Once
+  if (typeof document === 'undefined') return false
+  const gl = context(document.createElement('canvas'), false)
+  release(gl)
+  webgl2Once = gl !== null
+  return webgl2Once
+}
+
+/** 测试用：换掉 canvas 桩之后重新探测（线上不需要重置）。 */
+export function resetWebGL2Probe() {
+  webgl2Once = undefined
+}
+
 export interface GpuProbe { verdict: GpuVerdict; renderer: string }
 
 export function probeGpu(): GpuProbe {
   if (typeof document === 'undefined') return {verdict: 'hardware', renderer: ''}
+  // 连 WebGL 2 都拿不到就没有「软件渲染」这回事：省掉下面两次上下文创建，也和进场拦截、遥测用同一份结论。
+  if (!supportsWebGL2()) return {verdict: 'none', renderer: ''}
   const fast = context(document.createElement('canvas'), true)
   if (fast) {
     let renderer = ''
