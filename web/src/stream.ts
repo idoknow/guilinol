@@ -258,7 +258,15 @@ export class Stream {
       record('chunk',{ms:mounted-start,grid:Math.floor(tile.x/250)+','+Math.floor(tile.z/250)})
       phaseStep('firstChunk',mounted)
     }).catch(error=>{
-      if(!controller.signal.aborted){record('failure',{category:'chunk'});fault('chunk','',0,error);console.error(tile.file,error);this.failures.set(tile,performance.now()+10000);this.failureCounts.set(tile,(this.failureCounts.get(tile)??0)+1)}
+      if(!controller.signal.aborted){
+        record('failure',{category:'chunk'})
+        fault('chunk','',0,error)
+        console.error(tile.file,error)
+        const count=(this.failureCounts.get(tile)??0)+1
+        this.failureCounts.set(tile,count)
+        const backoffMs=inner&&count<=1?3000:10000
+        this.failures.set(tile,performance.now()+backoffMs)
+      }
     }).finally(()=>{
       this.pending.delete(tile)
       this.innerPending.delete(tile)
@@ -267,9 +275,26 @@ export class Stream {
     })
   }
 
+  private evictFarthestOuter():boolean{
+    const m=this.rangeStore.getMetrics()
+    const focus=this.priorityTarget??this.lastPosition
+    let victim:Tile|undefined, victimDist=-1
+    for(const tile of this.loaded.keys()){
+      if(tileEdgeDistance(tile,focus.x,focus.z)<=m.spawnRingEdge||tileEdgeDistance(tile,this.lastPosition.x,this.lastPosition.z)<=m.spawnRingEdge)continue
+      const d=tileCenterDistance(tile,this.lastPosition)
+      if(d>victimDist){victimDist=d;victim=tile}
+    }
+    if(!victim)return false
+    const item=this.loaded.get(victim)!
+    this.batches.remove(victim);this.base.toggle(victim,true);this.scene.remove(item.group);item.dispose();this.loaded.delete(victim);this.revision++
+    return true
+  }
+
   private fillRequests(){
     while(this.queue.length && this.pending.size<streamBudget.detailRequests){
-      if(this.loaded.size+this.pending.size>=streamBudget.residentTiles)break
+      if(this.loaded.size+this.pending.size>=streamBudget.residentTiles){
+        if(!this.queueIsInner||!this.evictFarthestOuter())break
+      }
       if(this.queueIsInner && this.innerPending.size>=streamBudget.innerRequests)break
       this.enqueue(this.queue.pop()!,this.queueIsInner)
     }

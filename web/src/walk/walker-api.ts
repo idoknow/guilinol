@@ -1223,5 +1223,10 @@ export function createWalkerApi(ctx: WalkCtx) {
       const pos = ctx.rides?.boat?.position ?? ctx.sim.getCachedBodyPose()
       return ctx.footOut.set(pos.x, ctx.rides?.boat ? pos.y : pos.y - cfg.height / 2, pos.z)
     },
+    /** Current horizontal velocity (m/s) for look-ahead streaming while driving/riding. */
+    get velocityXZ() {
+      if (ctx.rides?.car) return {x: ctx.rides.carVelX, z: ctx.rides.carVelZ}
+      return {x: ctx.vx, z: ctx.vz}
+    },
   }
 }

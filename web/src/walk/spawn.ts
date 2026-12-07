@@ -9,6 +9,7 @@ import {resolveDutyTeleportDeckY} from '../traffic-duty'
 import {avatar} from '../look/avatar'
 import {takeCigaretteIntent, smokeEnabled} from '../citizen/use-item'
 import type {WalkCtx} from './walker-ctx'
+import {checkVehicleCollisionReady} from './collision-ready'
 
 export function place(
   ctx: WalkCtx,
@@ -49,21 +50,7 @@ export function place(
 }
 
 export function vehicleCollisionReady(ctx: WalkCtx, x: number, y: number, z: number) {
-  let ready = true
-  for (const dx of [-16, 16])
-    for (const dz of [-16, 16]) {
-      const tile = ctx.sim.tileAt(x + dx, z + dz)
-      if (tile && !ctx.stream.loaded.has(tile)) {
-        ctx.stream.prioritize(x, z)
-        ready = false
-      }
-    }
-  for (const bound of ctx.collisionBounds) {
-    if (Math.hypot(x - bound.x, z - bound.z) > bound.r + 16 || ctx.stream.landmarks.has(bound.entry)) continue
-    ctx.stream.updateLandmarks?.(ctx.bridgeEye.set(x, y, z), bound.entry)
-    ready = false
-  }
-  return ready
+  return checkVehicleCollisionReady(ctx, x, y, z)
 }
 
 export async function enter(

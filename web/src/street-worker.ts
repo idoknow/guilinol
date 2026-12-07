@@ -408,9 +408,12 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
             const topP=chordTop0.clone().lerp(chordTop1,u0),topQ=chordTop0.clone().lerp(chordTop1,u1)
             const botP=vector(p,.045),botQ=vector(q,.045)
             if(!platformPath&&!lowerPath){
-              const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
-              botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.06))
-              botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.06))
+              const baseDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
+              const gp=ground(p.x,p.y)-.06,gq=ground(q.x,q.y)-.06
+              const dropP=botP.y-gp<=2.2?2.2:baseDrop
+              const dropQ=botQ.y-gq<=2.2?2.2:baseDrop
+              botP.y=Math.max(botP.y-dropP,Math.min(botP.y,gp))
+              botQ.y=Math.max(botQ.y-dropQ,Math.min(botQ.y,gq))
             }
             triangle(botP,topP,topQ,1,0,0,0,true)
             triangle(botP,topQ,botQ,1,0,0,0,true)
