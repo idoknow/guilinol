@@ -1,8 +1,8 @@
 """Clip overhanging native footway slivers and grade the B-spline around Jiefang Bridge (IDOK-666).
 
-Fix step for pipeline/fixes/jiefang-footways.json:
+Fix step for pipeline/fixes/z-jiefang-footways.json:
 
-    uv run --locked python pipeline/fixes.py apply WORLD_DIR --only jiefang-footways
+    uv run --locked python pipeline/fixes.py apply WORLD_DIR --only z-jiefang-footways
 
 On frozen tiles 104_38 and 103_39, native OSM riverside footways (3.0 m wide, kind 1)
 were only clipped by Jiefang Bridge's 2.7 m bank_paving footprint, leaving 15 cm side
@@ -235,20 +235,20 @@ def check(fix):
         pid = place['id']
         geom = place.get('geometry')
         if not geom or geom.get('type') != 'Polygon':
-            raise FixError(f'jiefang-footways {pid}: requires a Polygon geometry')
+            raise FixError(f'z-jiefang-footways {pid}: requires a Polygon geometry')
         params = place.get('params', {})
         ring = params.get('bspline')
         if (not isinstance(ring, list) or len(ring) < 4
                 or not all(isinstance(pt, list) and len(pt) == 2 and all(_is_number(v) for v in pt) for pt in ring)):
-            raise FixError(f'jiefang-footways {pid}: params.bspline must be a ring of >=4 finite [x, z] pairs')
+            raise FixError(f'z-jiefang-footways {pid}: params.bspline must be a ring of >=4 finite [x, z] pairs')
         if make_valid(Polygon(ring)).area <= 0:
-            raise FixError(f'jiefang-footways {pid}: params.bspline must form a non-empty polygon')
+            raise FixError(f'z-jiefang-footways {pid}: params.bspline must form a non-empty polygon')
         if not _is_number(params.get('floor')):
-            raise FixError(f'jiefang-footways {pid}: params.floor must be a finite number')
+            raise FixError(f'z-jiefang-footways {pid}: params.floor must be a finite number')
 
 
 def apply(world, fix):
-    """Fix step for fixes/jiefang-footways.json (see pipeline/fixes.py)."""
+    """Fix step for fixes/z-jiefang-footways.json (see pipeline/fixes.py)."""
     world = Path(world)
     manifest = json.loads((world / 'manifest.json').read_text())
     origins = {c['file']: (c['x'], c['z']) for c in manifest['chunks']}
@@ -262,7 +262,7 @@ def apply(world, fix):
         clip_files = {f'{name}.glc' for name in place.get('tiles', [])}
         for fname in sorted(clip_files):
             if fname not in origins:
-                raise ValueError(f'jiefang-footways {place["id"]}: target tile {fname} missing from manifest.json')
+                raise ValueError(f'z-jiefang-footways {place["id"]}: target tile {fname} missing from manifest.json')
             if not (world / fname).exists():
                 raise FileNotFoundError(world / fname)
         # Sync B-spline nodes across both target tiles and any neighbouring tile whose

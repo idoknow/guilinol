@@ -213,7 +213,7 @@ class JiefangFootwaysTest(unittest.TestCase):
         ]}
         (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
         fix_data = {
-            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
             'summary': 'test', 'crs': 'world',
             'places': [{
                 'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
@@ -221,7 +221,7 @@ class JiefangFootwaysTest(unittest.TestCase):
                 'params': {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': 145.6},
             }],
         }
-        fixes.validate(fix_data, 'jiefang-footways')
+        fixes.validate(fix_data, 'z-jiefang-footways')
         jiefang_footways.check(fix_data)
         summary = jiefang_footways.apply(folder, fix_data)
         self.assertIn('3 footway paths clipped', summary)
@@ -250,12 +250,71 @@ class JiefangFootwaysTest(unittest.TestCase):
         self.assertEqual(jiefang_footways.apply(folder, fix_data),
                          '0 footway paths clipped, 0 B-spline nodes lowered across 0 tiles')
 
+    def test_anchor_replay_order_after_worker_repairs(self):
+        import gzip
+        import struct
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import jiefang_footways
+        import street_repair
+        import tile_json
+
+        # Must sort after worker-9-yangqiao-deck so writing streets[23] never trips worker-1's len<=21 guard.
+        names = fixes.names()
+        self.assertIn('z-jiefang-footways', names)
+        self.assertIn('worker-9-yangqiao-deck', names)
+        self.assertGreater(names.index('z-jiefang-footways'), names.index('worker-9-yangqiao-deck'))
+        self.assertGreater(names.index('z-jiefang-footways'), names.index('worker-1-ground-repair'))
+
+        # Replay worker-1-ground-repair then z-jiefang-footways in fixes.names() order on an unbaked 12-section tile.
+        folder = Path(tempfile.mkdtemp())
+        footway = [1, [[100, 0], [400, 0], [400, 2000], [100, 2000]]]
+        ctrl = [145000, [3000] * (35 * 35)]
+        collision = [[], [[footway], [], [], [], [], ctrl, [], [], [], [], [], None]]
+        self.assertEqual(len(collision[1]), 12)
+        payload = json.dumps(collision, separators=(',', ':')).encode()
+        head = b'GL04' + struct.pack('<3I', 0, 0, len(payload)) + bytes(8 + 16900)
+        (folder / '0_0.glc').write_bytes(gzip.compress(head + payload))
+        (folder / 'manifest.json').write_text(json.dumps({
+            'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}],
+        }, separators=(',', ':')))
+
+        fix_data = {
+            'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'summary': 'test', 'crs': 'world',
+            'places': [{
+                'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
+                'geometry': {'type': 'Polygon', 'coordinates': [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+                'params': {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': 145.6},
+            }],
+        }
+        worker1_skip = [10, 20, 30, 40]
+        ordered = [n for n in names if n in ('worker-1-ground-repair', 'z-jiefang-footways')]
+        self.assertEqual(ordered, ['worker-1-ground-repair', 'z-jiefang-footways'])
+
+        # 1) Real worker-1-ground-repair run succeeds on 12-section tile without crashing;
+        #    also verify preserving a worker-1 streets[23] skip edge when z-jiefang-footways runs afterwards.
+        street_repair.apply(folder, fixes.load('worker-1-ground-repair'))
+        with mock.patch.object(
+            street_repair, 'run',
+            return_value={'0_0': {'tile': '0_0', 'paths': [footway], 'added': [], 'flush': [], 'skip': [worker1_skip]}},
+        ):
+            street_repair.apply(folder, fixes.load('worker-1-ground-repair'))
+        jiefang_footways.apply(folder, fix_data)
+
+        _, _, _, after = tile_json.read(folder / '0_0.glc')
+        self.assertEqual(len(after[1]), 24)
+        edge_sets = [{tuple(e[:2]), tuple(e[2:])} for e in after[1][23]]
+        self.assertIn({(10, 20), (30, 40)}, edge_sets)      # worker-1 repairSkip preserved
+        self.assertIn({(100, 1000), (400, 1000)}, edge_sets)  # z-jiefang-footways cut edge appended
+
     def test_missing_target_tile_raises(self):
         import tempfile
         from pathlib import Path
         import jiefang_footways
         fix_data = {
-            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
             'summary': 'test', 'crs': 'world',
             'places': [{
                 'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
@@ -278,7 +337,7 @@ class JiefangFootwaysTest(unittest.TestCase):
     def test_check_rejects_bad_params(self):
         import jiefang_footways
         base = {
-            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'fix': 'z-jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
             'summary': 'test', 'crs': 'world',
             'places': [{
                 'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],

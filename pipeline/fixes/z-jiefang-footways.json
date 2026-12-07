@@ -1,5 +1,5 @@
 {
-  "fix": "jiefang-footways",
+  "fix": "z-jiefang-footways",
   "class": "B",
   "step": "jiefang_footways",
   "summary": "解放桥西岸南北江边步道（104_38、103_39）分层修补：裁掉伸入解放桥步道范围内的 15 cm 原生步道残边，并将被立交 B-spline 控制面架空 0.5–2.3 m 的江岸步道控制点压回地形，消除 2 m 黑墙断崖与重叠加槽。",
