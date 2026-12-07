@@ -485,6 +485,14 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
       if(touches.size===2)pinchDist=touchDistance()
     }
   })
+  // IDOK-1134: right after a menu / Esc exits the lock, the browser can refuse the pointerdown request
+  // (activation / cooldown check) and the rejection is swallowed. Retry on the same gesture's click so the
+  // player re-enters mouse-look with one click instead of staying stuck until a later click.
+  canvas.addEventListener('click',event=>{
+    if(!active()||event.button!==0)return
+    if(document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen(document,{ignoreIndoor:true})&&document.pointerLockElement!==canvas)
+      (canvas.requestPointerLock() as unknown as Promise<void>|undefined)?.catch?.(()=>{})
+  })
   canvas.addEventListener('pointermove',event=>{
     if(!active())return
     if(document.pointerLockElement===canvas){rotate(event.movementX,event.movementY);return}
