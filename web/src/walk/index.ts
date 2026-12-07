@@ -42,7 +42,6 @@ import {passengerTop} from './passenger-height'
 import {passengerArms} from '../helicopter/arms'
 import {openWellAt,tunnelFloor,underpassFloor} from '../tunnels'
 import {findStairwellHazard,isUnsafeStairwellSpot,shouldPersistSpot} from '../safe-spot'
-import {getCarFreeAt} from '../game/car-free'
 import {CAR_SCALE} from '../drive/scale'
 import R from '@dimforge/rapier3d-compat'
 import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js'
@@ -88,19 +87,23 @@ import {clearAvatarPose, ensureAvatarRig, getAvatarJoint, getAvatarJoints} from 
 import {createLocomotionAnimator} from './locomotion-anim'
 import {createSwimSystem, type SwimSystemHandle} from '../swim'
 import {isGlobalHotkeyBlocked, isModalOrOverlayOpen, isOnlyMapOpen} from './input-guard'
-import {createInteractArbiter} from './interact-arbiter'
 import {createFittingStage, type FittingStageHandle} from './fitting-stage'
 import type {ShopCloseReason, ShopOverlayHandle} from '../ui/shop-overlay'
-import {getPlayMode, onPlayMode, soloServices} from '../game/play-mode'
-import {PERSONAL_EBIKE_MODELS, ownedEbikePresets} from '../game/catalog'
-import {findNearbyServiceBay, findNearbyShopTrigger, getShop, listShops} from '../game/shops'
+import {getPlayMode, soloServices} from '../game/play-mode'
+import {ownedEbikePresets} from '../game/catalog'
 import {getQuietZoneAt} from '../game/quiet-zones'
 import {namedChild} from '../scene-named'
-import {emit as emitGameEvent, getState as getGameState, onEvent as onGameEvent, onState,
-  setPrompt, updateTravel, type ActiveVehicleState, type EquippedOutfit, type PersistedEbikeVisual,
-  type PersonalEbikeModelId, type PlayerMode} from '../game/state'
 import {
-  KICKSTAND_REST_ROLL_RAD,
+  emit as emitGameEvent,
+  getState as getGameState,
+  onState,
+  setPrompt,
+  updateTravel,
+  type EquippedOutfit,
+  type PersistedEbikeVisual,
+  type PersonalEbikeModelId,
+} from '../game/state'
+import {
   computeParkedRoll,
   createInitialTwoWheelOpState,
   nextHeadlightMode,
@@ -112,7 +115,6 @@ import {
   createDynamicBicycle,
   createDynamicCar,
   createDynamicEbike,
-  vehicleModel,
   type EbikeModPreset,
   type StaticBikeVisualOptions,
   type TwoWheelVisualRig,
@@ -167,6 +169,8 @@ export type {PassengerSource} from './walker-types'
 import * as trafficMotion from './traffic-motion'
 import * as smokingHooks from './smoking-hooks'
 import * as appearance from './appearance'
+import * as shopHooks from './shop-hooks'
+import * as interaction from './interaction'
 import type {WalkCtx} from './walker-ctx'
 
 let rapierReady:Promise<void>|undefined
@@ -183,8 +187,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   const ctx:WalkCtx={
     get scene(){return scene},
     get camera(){return camera},
-    get figure(){return figure},get avatarRig(){return avatarRig},
+    get verify(){return verify},
+    get sim(){return sim},
+    get figure(){return figure},get avatarRig(){return avatarRig},get ridePose(){return ridePose},
     get locomotion(){return locomotion},
+    get syncKnockdownDomState(){return syncKnockdownDomState},
     get trafficCountMesh(){return trafficCountMesh},set trafficCountMesh(v){trafficCountMesh=v},
     get trafficVisualsMesh(){return trafficVisualsMesh},set trafficVisualsMesh(v){trafficVisualsMesh=v},
     get trafficTracker(){return trafficTracker},
@@ -194,6 +201,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get trafficMatTmp(){return trafficMatTmp},
     get readTrafficGeomBounds(){return readTrafficGeomBounds},
     get active(){return active},
+    get swim(){return swim},
     get inDeepSwim(){return inDeepSwim},
     get cigarette(){return cigarette},
     get updateSmokePrompt(){return updateSmokePrompt},
@@ -211,20 +219,79 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     get TRAFFIC_VOLUNTEER_OUTFIT(){return TRAFFIC_VOLUNTEER_OUTFIT},
     get rides(){return rides},
     get trafficVolunteerActive(){return trafficVolunteerActive},
-    get fittingStage(){return fittingStage},
+    get fittingStage(){return fittingStage},set fittingStage(v){fittingStage=v},
+    get drinksBridge(){return drinksBridge},
+    get trafficDutyRef(){return trafficDutyRef},
     get syncWalkOutfit(){return syncWalkOutfit},
     get avatarMeshKey(){return avatarMeshKey},
     get appliedMeshKey(){return appliedMeshKey},set appliedMeshKey(v){appliedMeshKey=v},
     get appearanceVersion(){return appearanceVersion},set appearanceVersion(v){appearanceVersion=v},
-    get crashSession(){return crashSession},
-    get standUpSession(){return standUpSession},
-    get pickupSession(){return pickupSession},
+    get ebikeRig(){return ebikeRig},
+    get stuntMode(){return stuntMode},
+    get carGearbox(){return carGearbox},
+    get ebikeAudio(){return ebikeAudio},
+    get mountedStaticBike(){return mountedStaticBike},set mountedStaticBike(v){mountedStaticBike=v},
+    get downedBikes(){return downedBikes},
+    get crashSession(){return crashSession},set crashSession(v){crashSession=v},
+    get standUpSession(){return standUpSession},set standUpSession(v){standUpSession=v},
+    get pickupSession(){return pickupSession},set pickupSession(v){pickupSession=v},
+    get twoWheelOp(){return twoWheelOp},set twoWheelOp(v){twoWheelOp=v},
+    get shopHintGroup(){return shopHintGroup},
+    get shopRingGeo(){return shopRingGeo},
+    get shopRings(){return shopRings},
+    get SHOWROOM_SIGNATURES(){return SHOWROOM_SIGNATURES},
+    get ebikeShowroomGroup(){return ebikeShowroomGroup},
+    get showroomBikes(){return showroomBikes},
+    get shopEbikeShowcaseRig(){return shopEbikeShowcaseRig},
+    get savedStreetPose(){return savedStreetPose},set savedStreetPose(v){savedStreetPose=v},
+    get shopCam(){return shopCam},set shopCam(v){shopCam=v},
+    get shopLookTarget(){return shopLookTarget},
+    get testRideBrakeTimer(){return testRideBrakeTimer},set testRideBrakeTimer(v){testRideBrakeTimer=v},
+    get testRideOobSince(){return testRideOobSince},set testRideOobSince(v){testRideOobSince=v},
+    get finishActiveTestRide(){return finishActiveTestRide},
+    get summonPersonalWithToast(){return summonPersonalWithToast},
+    get openSafeWardrobe(){return openSafeWardrobe},
+    get openGarage(){return openGarage},
+    get syncShopShowcaseBike(){return syncShopShowcaseBike},
+    get shopRay(){return shopRay},
+    get shopBall(){return shopBall},
+    get shopCamDir(){return shopCamDir},
+    get shopCamId(){return shopCamId},
+    get shopWallFilter(){return shopWallFilter},
+    get updateShopShowcaseCamera(){return updateShopShowcaseCamera},
     get shopOverlay(){return shopOverlay},set shopOverlay(v){shopOverlay=v},
+    get ensureFittingStage(){return ensureFittingStage},
     get mountOverlay(){return mountOverlay},
+    get syncShopOverlay(){return syncShopOverlay},
+    get buildInteractionContext(){return buildInteractionContext},
+    get locateParkedBike(){return locateParkedBike},
+    get lastDamagedHintAt(){return lastDamagedHintAt},set lastDamagedHintAt(v){lastDamagedHintAt=v},
+    get lastCarBraking(){return lastCarBraking},
+    get removeDownedHazard(){return removeDownedHazard},
+    get handleCarGearboxResult(){return handleCarGearboxResult},
+    get releaseDynamicBike(){return releaseDynamicBike},
+    get publishMountedEbike(){return publishMountedEbike},
+    get fishing(){return fishing},
+    get firstPersonHidden(){return firstPersonHidden},set firstPersonHidden(v){firstPersonHidden=v},
     get soleOffset(){return soleOffset},
+    get applyFootController(){return applyFootController},
+    get mixer(){return mixer},
+    get yaw(){return yaw},set yaw(v){yaw=v},get pitch(){return pitch},set pitch(v){pitch=v},get arm(){return arm},set arm(v){arm=v},get facing(){return facing},
+    get stopLocomotionActions(){return stopLocomotionActions},
     get restoreFootLocomotion(){return restoreFootLocomotion},
     get emote(){return emote},
+    get vx(){return vx},set vx(v){vx=v},get vz(){return vz},set vz(v){vz=v},
+    get poseInterp(){return poseInterp},
+    get resetAirTracker(){return resetAirTracker},
+    get input(){return input},
+    get boatLightCached(){return boatLightCached},set boatLightCached(v){boatLightCached=v},get boatLightDirty(){return boatLightDirty},set boatLightDirty(v){boatLightDirty=v},get boatLightNightPrev(){return boatLightNightPrev},set boatLightNightPrev(v){boatLightNightPrev=v},
+    get external(){return external},set external(v){external=v},get held(){return held},set held(v){held=v},
+    get resetMotion(){return resetMotion},
+    get supportAt(){return supportAt},
+    get wasBike(){return wasBike},set wasBike(v){wasBike=v},get wasCar(){return wasCar},
     get combat(){return combat},
+    get follow(){return follow},
+    get sit(){return sit},
     get holdLayer(){return holdLayer},
   }
   rapierReady ??= initRapierWithMemoryProbe(()=>R.init()).catch(error=>{rapierReady=undefined;throw error})
@@ -416,21 +483,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   // Subtle zero-light ground hint rings for registered commercial venues (docs/commerce-shops-spec.md §2.1).
   const shopHintGroup=new THREE.Group()
   const shopRingGeo=new THREE.RingGeometry(1.15,1.45,32).rotateX(-Math.PI/2)
-  const shopRings=listShops().map(shop=>{
-    const mat=new THREE.MeshBasicMaterial({
-      color:shop.kind==='clothing'?0xffc53d:0x20d6c1,
-      transparent:true,
-      opacity:.48,
-      depthWrite:false,
-      side:THREE.DoubleSide,
-      fog:false,
-    })
-    const ring=new THREE.Mesh(shopRingGeo,mat)
-    ring.renderOrder=4
-    ring.visible=false
-    shopHintGroup.add(ring)
-    return {shop,ring,mat}
-  })
+  const shopRings=shopHooks.makeShopRings(ctx)
   shopHintGroup.visible=false
 
 
@@ -442,18 +495,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   }
   const ebikeShowroomGroup=new THREE.Group()
   ebikeShowroomGroup.name='shizijie-ebike-showroom'
-  const showroomBikes=listShops().flatMap(shop=>(shop.displayStands??[]).map((stand,idx)=>{
-    const visual=SHOWROOM_SIGNATURES[stand.modelId]
-    const mesh=vehicleModel('bike',idx,{visual})
-    mesh.name=`showroom-${stand.modelId}`
-    mesh.position.set(stand.pos[0],stand.pos[1]+stand.plinthHeight,stand.pos[2])
-    mesh.rotation.set(0,stand.yaw,KICKSTAND_REST_ROLL_RAD,'YXZ')
-    mesh.userData.showroomStand=stand.id
-    mesh.userData.modelId=stand.modelId
-    mesh.userData.paintColor=visual.paintColor
-    ebikeShowroomGroup.add(mesh)
-    return {shop,stand,mesh,snapped:false}
-  }))
+  const showroomBikes=shopHooks.makeShowroomBikes(ctx)
   ebikeShowroomGroup.visible=false
   scene.add(ebikeShowroomGroup)
 
@@ -469,92 +511,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   let testRideBrakeTimer=0
   let testRideOobSince=0
 
-  function finishActiveTestRide(reason:'timeout'|'out_of_bounds'|'user'|'dismount_far'|'mode_switch'|'purchase'){
-    const trial=getGameState().garage.activeTestRide
-    if(!trial||!rides)return
-    testRideBrakeTimer=0
-    testRideOobSince=0
-    const restoreFoot=rides.bikeOwnership==='test_ride'||(!rides.bike&&!rides.car&&!rides.boat)
-    if(restoreFoot){
-      crashSession=null
-      standUpSession=null;pickupSession=null
-      knockdown.reset();syncKnockdownDomState(false);resetAirTracker()
-    }
-    for(const rec of downedBikes){
-      if(rec.mesh.userData.instanceId!==trial.instanceId)continue
-      removeDownedHazard(rec)
-      downedBikes.delete(rec)
-    }
-    const ended=rides.endTestRide(reason)
-    if(ended){
-      if(restoreFoot){
-        releaseDynamicBike()
-        ridePose.reset()
-        resetMotion()
-        clearAvatarPose(figure)
-        stopLocomotionActions()
-        if(active)restoreFootLocomotion(avatar.clips.idle)
-        twoWheelOp=createInitialTwoWheelOpState()
-        input.clearRun();input.syncRideHud(null,null)
-        applyFootController()
-        wasBike=false
-      }
-      if((!verify||stuntMode)&&reason!=='mode_switch'&&reason!=='purchase'){
-        const label=reason==='timeout'?'试驾时间已到，车辆已安全归还车行'
-          :reason==='out_of_bounds'?'超出试驾范围，车辆已安全归还车行'
-            :reason==='dismount_far'?'已离开试驾车，试驾自动结束'
-              :'已结束免费试驾，欢迎回「漓行电驴行」选购'
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:label,ms:2800}}))
-      }
-    }
-  }
+  function finishActiveTestRide(reason:'timeout'|'out_of_bounds'|'user'|'dismount_far'|'mode_switch'|'purchase'){return shopHooks.finishActiveTestRide(ctx,reason)}
 
-  function summonPersonalWithToast(vehicleId?:string){
-    if(!soloServices()||!rides)return {ok:false as const,code:'NOT_ON_FOOT' as const}
-    const p=sim.body.translation()
-    const res=rides.summonPersonalBike({x:p.x,y:p.y-cfg.height/2,z:p.z},yaw,vehicleId)
-    if(!verify||stuntMode){
-      const msg=res.ok
-        ?'个人电摩已送达路边（已挂 P 档并支好边撑），按 F 上车'
-        :res.code==='QUIET_ZONE_BLOCKED'
-          ?'校园安静区内禁止召唤个人电摩，请走到校外路边'
-          :res.code==='COOLDOWN'
-            ?`召唤冷却中（剩余 ${Math.ceil((res.cooldownRemainingMs??0)/1000)} 秒）`
-            :res.code==='NO_OWNED_VEHICLE'
-              ?'车库暂空，前往十字街「漓行电驴行」选购个人电摩'
-              :res.code==='NOT_ON_FOOT'
-                ?'请先下车到路边步行状态再召唤个人电摩'
-                :res.code==='IN_TEST_RIDE'
-                  ?'试驾进行中无法召唤个人电摩'
-                  :'当前周围空间不足，挪到开阔路边再试'
-      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:msg,ms:2500}}))
-    }
-    return res
-  }
+  function summonPersonalWithToast(vehicleId?:string){return shopHooks.summonPersonalWithToast(ctx,vehicleId)}
 
-  onGameEvent(ev=>{
-    if(!soloServices())return
-    if(ev.type==='shop:buy'){
-      ebikeAudio.unlock()
-      ebikeAudio.playShopBuySuccess()
-      if(!verify||stuntMode){
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`成交通知：已购入，当前余额 ¥${getGameState().money}`,ms:2600}}))
-      }
-      if(ev.itemType==='ebike_model'){
-        if(getGameState().garage.activeTestRide)finishActiveTestRide('purchase')
-        const activeId=getGameState().garage.activeVehicleId
-        if(activeId)rides?.spawnPersonalBikeAtBay(ev.shopId,activeId)
-      }
-    }else if(ev.type==='garage:mod'||ev.type==='garage:service'){
-      rides?.refreshPersonalBikeVisual(ev.vehicleId)
-      const owned=getGameState().garage.vehicles[ev.vehicleId]
-      if(owned&&mountedStaticBike&&mountedStaticBike.userData.instanceId===ev.vehicleId){
-        ebikeRig.applyMods(owned.visual,(mountedStaticBike.userData.paint as number|undefined)??0)
-      }
-    }else if(ev.type==='outfit:equip'||ev.type==='save:loaded'){
-      syncWalkOutfit(getGameState().wardrobe)
-    }
-  })
+  shopHooks.installShopEvents(ctx)
 
   onState((s,changed)=>{
     if(changed.has('wardrobe')){
@@ -562,531 +523,41 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
     }
   })
 
-  function openSafeWardrobe(){
-    if(!active||!shopOverlay)return false
-    if(rides?.car||inDeepSwim()||crashSession||standUpSession||pickupSession||knockdown.isDown){
-      if(!verify||stuntMode){
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'请先上岸、下车或站稳后再打开随身衣橱',ms:2200}}))
-      }
-      return false
-    }
-    return shopOverlay?.openWardrobe()
-  }
+  function openSafeWardrobe(){return shopHooks.openSafeWardrobe(ctx)}
 
   const openGarage = ()=>{ if(active)shopOverlay?.openGarage() }
 
-  function syncShopShowcaseBike(){
-    if(!shopCam||!shopEbikeShowcaseRig.root.visible)return
-    shopEbikeShowcaseRig.update({
-      pos:shopCam.stagePos,
-      heading:shopCam.subjectYaw,
-      groundPitch:0,
-      lean:0,
-      wheelie:0,
-      steerInput:0,
-      speed:0,
-      kickstandDown:true,
-      headlight:env.night>.35?'low':'off',
-      night:env.night,
-      dt:0,
-    })
-  }
+  function syncShopShowcaseBike(){return shopHooks.syncShopShowcaseBike(ctx)}
 
   const shopRay=new R.Ray({x:0,y:0,z:0},{x:0,y:1,z:0})
   const shopBall=new R.Ball(.22)
   const shopCamDir=new THREE.Vector3()
   const shopCamId={x:0,y:0,z:0,w:1}
   const shopWallFilter=(coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'}
-  function updateShopShowcaseCamera(){
-    if(!shopCam)return
-    syncShopShowcaseBike()
-    const focusY=shopCam.stagePos.y+shopCam.targetHeightOffset
-    shopLookTarget.set(shopCam.stagePos.x,focusY,shopCam.stagePos.z)
-    const cosP=Math.cos(shopCam.orbitPitch)
-    shopCamDir.set(
-      Math.sin(shopCam.orbitYaw)*cosP,
-      Math.sin(shopCam.orbitPitch),
-      Math.cos(shopCam.orbitYaw)*cosP,
-    ).normalize()
-    let dist=shopCam.orbitRadius
-    shopRay.origin={x:shopLookTarget.x,y:shopLookTarget.y,z:shopLookTarget.z}
-    shopRay.dir={x:shopCamDir.x,y:shopCamDir.y,z:shopCamDir.z}
-    const rayHit=sim.world.castRay(shopRay,dist,true,undefined,undefined,sim.capsule,undefined,shopWallFilter)
-    if(rayHit)dist=Math.min(dist,Math.max(.75,rayHit.timeOfImpact-.22))
-    const shapeHit=sim.world.castShape(shopLookTarget,shopCamId,shopCamDir,shopBall,.02,dist,false,undefined,undefined,sim.capsule,undefined,shopWallFilter)
-    if(shapeHit)dist=Math.min(dist,Math.max(.75,shapeHit.time_of_impact-.05))
-    camera.position.copy(shopLookTarget).addScaledVector(shopCamDir,dist)
-    camera.lookAt(shopLookTarget)
-  }
+  function updateShopShowcaseCamera(){return shopHooks.updateShopShowcaseCamera(ctx)}
 
   let shopOverlay: ShopOverlayHandle | undefined
   function ensureFittingStage(){
     return (fittingStage??=createFittingStage())
   }
-  function mountOverlay(mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay){
-    return mountShopOverlay({
-    onBeforeOpen(shop,overlayMode,stageEl){
-      fishing?.suspend()
-      input.clearTransientInput(true)
-      held=true;external=null;rides?.stop();vx=vz=0
-      savedStreetPose={
-        yaw,pitch,arm,
-        figurePos:figure.position.clone(),
-        figureYaw:figure.rotation.y,
-        camPos:camera.position.clone(),
-        camQuat:camera.quaternion.clone(),
-        fov:camera.fov,
-      }
-      smoking?.setFirstPerson(false)
-      const isOutfitFitting=overlayMode==='wardrobe'||shop?.kind==='clothing'
-      if(isOutfitFitting){
-        const curPos=sim.getCachedBodyPose()
-        swim?.present(0,curPos.x,curPos.z,facing,camera.position,false)
-        emote.reset();smoking?.resetPose();holdLayer.reset();locomotion.halt()
-        if(rides?.bike||rides?.boat)clearAvatarPose(figure)
-        restoreFootLocomotion(avatar.clips.idle)
-        mixer.update(0)
-        outfitController.applyEquipped(getGameState().wardrobe.equipped,{
-          ridingEbike:false,
-          autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
-        })
-        shopCam=null
-        shopEbikeShowcaseRig.root.visible=false
-        ensureFittingStage().open(figure,{
-          soleOffset,
-          mode:overlayMode==='wardrobe'?'wardrobe':'shop',
-          initialTab:'presets',
-          stageEl,
-          onFacingChange(back){shopOverlay?.setFacingBack(back)},
-        })
-        document.body.dataset.shopFitting='1'
-        return
-      }
-      const isEbikeShowcase=shop?.kind==='ebike'||overlayMode==='garage'||overlayMode==='service'
-      if(shop){
-        const sx=shop.cameraRig.stagePos[0], sz=shop.cameraRig.stagePos[2]
-        const sy=supportAt(sx,sz,shop.cameraRig.stagePos[1])?.y??figure.position.y
-        shopCam={
-          stagePos:new THREE.Vector3(sx,sy,sz),
-          subjectYaw:shop.facingYaw,
-          orbitYaw:shop.cameraRig.stageYaw,
-          orbitPitch:shop.cameraRig.pitchRad,
-          orbitRadius:shop.cameraRig.orbitRadius,
-          minRadius:shop.cameraRig.minRadius,
-          maxRadius:shop.cameraRig.maxRadius,
-          targetHeightOffset:shop.cameraRig.targetHeightOffset,
-          fovDeg:shop.cameraRig.fovDeg,
-        }
-        if(isEbikeShowcase){
-          figure.visible=false
-          shopEbikeShowcaseRig.root.visible=true
-        }
-        camera.fov=shopCam.fovDeg
-        camera.updateProjectionMatrix()
-        updateShopShowcaseCamera()
-      }else{
-        shopCam={
-          stagePos:figure.position.clone(),
-          subjectYaw:yaw+Math.PI*.75,
-          orbitYaw:yaw+Math.PI,
-          orbitPitch:.18,
-          orbitRadius:isEbikeShowcase?2.9:3.1,
-          minRadius:2.0,
-          maxRadius:4.6,
-          targetHeightOffset:isEbikeShowcase?.72:1.05,
-          fovDeg:44,
-        }
-        if(isEbikeShowcase){
-          figure.visible=false
-          shopEbikeShowcaseRig.root.visible=true
-        }else{
-          shopEbikeShowcaseRig.root.visible=false
-        }
-        camera.fov=shopCam.fovDeg
-        camera.updateProjectionMatrix()
-        updateShopShowcaseCamera()
-      }
-    },
-    onPreviewEbike(preview){
-      const paintIdx=preview.modelId==='lijiang_light'?0:preview.modelId==='city_range'?2:3
-      shopEbikeShowcaseRig.setVehicleType('normal',paintIdx)
-      shopEbikeShowcaseRig.applyMods(preview.visual,paintIdx)
-      syncShopShowcaseBike()
-    },
-    onStageTabChange(tab){
-      if(fittingStage?.isActive())fittingStage.setTab(tab)
-    },
-    onViewPreset(preset){
-      if(fittingStage?.isActive())fittingStage.turnTo(preset)
-    },
-    onOrbitDrag(dx,dy){
-      if(fittingStage?.isActive()){
-        fittingStage.drag(dx,dy)
-        return
-      }
-      if(!shopCam)return
-      shopCam.orbitYaw-=dx*.008
-      shopCam.orbitPitch=THREE.MathUtils.clamp(shopCam.orbitPitch+dy*.005,.04,.65)
-      updateShopShowcaseCamera()
-    },
-    onOrbitZoom(delta){
-      if(fittingStage?.isActive()){
-        fittingStage.zoom(delta)
-        return
-      }
-      if(!shopCam)return
-      shopCam.orbitRadius=THREE.MathUtils.clamp(shopCam.orbitRadius+delta*.003,shopCam.minRadius,shopCam.maxRadius)
-      updateShopShowcaseCamera()
-    },
-    onPreviewOutfit(equipped){
-      outfitController.setPreview(equipped)
-      if(fittingStage?.isActive())fittingStage.pulseSwap()
-    },
-    onPreviewRollback(equipped){
-      outfitController.clearPreview()
-      outfitController.applyEquipped(equipped,{
-        ridingEbike:!fittingStage?.isActive()&&Boolean(rides?.bike&&rides.rideKind!=='bicycle'),
-        autoHelmetOnRide:getGameState().wardrobe.autoHelmetOnRide,
-      })
-    },
-    onStartTestRide(shopId,modelId){
-      if(!rides)return
-      const res=rides.startTestRide(shopId,modelId)
-      if(res.ok){
-        testRideBrakeTimer=0
-        testRideOobSince=0
-        if(!verify||stuntMode){
-          window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`免费试驾「${PERSONAL_EBIKE_MODELS[modelId].name}」已发车（限时 90 秒 / 350 米范围）`,ms:2800}}))
-        }
-      }else if(!verify||stuntMode){
-        window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'当前无法开启试驾，请稍后重试',ms:2200}}))
-      }
-    },
-    onSummonVehicle(vehicleId){
-      summonPersonalWithToast(vehicleId)
-    },
-    onAfterClose(_shopId,reason:ShopCloseReason){
-      const restored=savedStreetPose
-      savedStreetPose=null
-      const wasFitting=Boolean(fittingStage?.isActive())
-      if(wasFitting){
-        fittingStage?.close(scene)
-        delete document.body.dataset.shopFitting
-      }
-      shopCam=null
-      shopEbikeShowcaseRig.root.visible=false
-      firstPersonHidden=false
-      figure.visible=active
-      if(restored){
-        camera.fov=restored.fov
-        camera.updateProjectionMatrix()
-        if(wasFitting){
-          figure.position.copy(restored.figurePos)
-          figure.rotation.set(0,restored.figureYaw,0)
-        }
-        if(reason!=='fly'&&reason!=='teleport'&&reason!=='testride'){
-          yaw=restored.yaw;pitch=restored.pitch;arm=restored.arm
-          figure.position.copy(restored.figurePos)
-          figure.rotation.y=restored.figureYaw
-          camera.position.copy(restored.camPos)
-          camera.quaternion.copy(restored.camQuat)
-          if(active)follow(0,true)
-        }
-      }
-      if(wasFitting){
-        if(rides?.boat&&!rides?.freeBoat){
-          sit()
-        }else if(rides?.bike||rides?.freeBoat){
-          stopLocomotionActions()
-        }
-        syncWalkOutfit()
-      }
-      held=false
-      input.clearTransientInput(true)
-      fishing?.resume()
-    },
-  })
-
-  }
-  function syncShopOverlay(){
-    shopOverlay?.dispose()
-    const services=soloServices()
-    if (services) {
-      shopOverlay=mountOverlay(services.mountShopOverlay)
-      scene.add(shopHintGroup, shopEbikeShowcaseRig.root)
-      window.addEventListener('game:open-garage', openGarage)
-      window.addEventListener('game:open-wardrobe', openSafeWardrobe)
-    } else {
-      shopOverlay=undefined
-      if(fittingStage){
-        fittingStage.close(scene)
-        fittingStage.dispose()
-        fittingStage=undefined
-      }
-      delete document.body.dataset.shopFitting
-      scene.remove(shopHintGroup, shopEbikeShowcaseRig.root)
-      window.removeEventListener('game:open-garage', openGarage)
-      window.removeEventListener('game:open-wardrobe', openSafeWardrobe)
-    }
-  }
+  function mountOverlay(mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay){return shopHooks.mountOverlay(ctx,mountShopOverlay)}
+  function syncShopOverlay(){return shopHooks.syncShopOverlay(ctx)}
   syncShopOverlay()
-  onPlayMode(mode=>{
-    if(mode==='tour'){
-      shopHintGroup.visible=false
-      if(getGameState().garage.activeTestRide) finishActiveTestRide('mode_switch')
-    }else if(mode==='solo'&&rides?.bike&&rides.rideKind==='bike'&&rides.bikeOwnership==='shared'){
-      // Dismount any unpaid tour-mode roadside e-bike so switching Tour -> Solo cannot bypass ¥2 unlock & 18 km/h cap.
-      const pNow=sim.body.translation();poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading);follow(0,true)
-      rides.interact()
-      if(rides.bike)rides.dismount()
-    }
-    syncShopOverlay()
-  })
+  shopHooks.installPlayModeSwitch(ctx)
 
-  function buildInteractionContext(){
-    const pos=rides?.boat?.position??sim.body.translation()
-    const footY=rides?.boat?pos.y:pos.y-cfg.height/2
-    const quietZone=getQuietZoneAt(pos.x,pos.z)
-    const vSnap=rides?.getInteractSnapshot()??{
-      aboardKind:null,tourDisembarkQueued:false,nearDownedVehicle:null,nearVehicle:null,nearDamagedVehicle:null,nearBoat:null,
-    }
-    const soloEnabled=getPlayMode()==='solo'
-    const handoverReady=Boolean(trafficDutyRef?.isHandoverReady?.())
-    const modalOrOverlayBlocked=combat.f.down||!!combat.f.helping||isModalOrOverlayOpen()||document.body.dataset.photo==='on'||!!shopOverlay?.isOpen()||!!trafficDutyRef?.isStoryOpen()||(!!trafficDutyRef?.isTerminalOpen()&&!handoverReady)
-    const shopHit=soloEnabled && findNearbyShopTrigger(pos.x,pos.z,footY,{playerInQuietZone:!!quietZone})
-    const drinksCand=!shopHit?drinksBridge?.getCandidate()??null:null
-    const nearShop=shopHit
-      ? {shopId:shopHit.shop.shopId,brandName:shopHit.shop.brandName,displayName:shopHit.shop.displayName,distance:shopHit.distance}
-      : drinksCand
-        ? {
-            shopId: drinksCand.shopId,
-            brandName: drinksCand.brandName,
-            displayName: drinksCand.actionLabel
-              ? drinksCand.actionLabel
-              : drinksCand.hasReadyOrder
-                ? `取杯 · ${drinksCand.brandName}`
-                : drinksCand.insideShop
-                  ? `点单 · ${drinksCand.brandName}`
-                  : drinksCand.brandName,
-            distance: drinksCand.distanceM,
-          }
-        : null
-    const serviceHit=soloEnabled && findNearbyServiceBay(pos.x,pos.z,footY,{playerInQuietZone:!!quietZone})
-    const nearServiceBay=serviceHit?{shopId:serviceHit.shop.shopId,displayName:serviceHit.shop.displayName,distance:serviceHit.distance}:null
-    const crashed=!!crashSession||document.body.dataset.rideCrash==='1'||knockdown.isDown
-    const standingUp=!!standUpSession
-    const pickingUpKind=pickupSession?pickupSession.rec.kind:null
-    const dutyCand=trafficDutyRef?.getInteractCandidate({
-      active,modalOrOverlayBlocked,crashed,standingUp,pickingUpKind,
-      aboardKind:vSnap.aboardKind,nearDownedVehicle:vSnap.nearDownedVehicle,nearShop,nearServiceBay,
-    })??null
-    const nearTicketHandover=dutyCand?.action==='handover_ticket'?{label:dutyCand.label,distance:dutyCand.distance,canDeliverNow:dutyCand.canDeliverNow}:null
-    const nearDutyOfficer=dutyCand?.action==='talk_officer'?{label:dutyCand.label,distance:dutyCand.distance}:null
-    const nearTrafficViolator=dutyCand?.action==='whistle_cite'?{label:dutyCand.label,violation:dutyCand.violation,fineYuan:dutyCand.fineYuan,action:dutyCand.action}:null
-    const deepSwim=inDeepSwim()
-    return {
-      active, soloEnabled, modalOrOverlayBlocked, crashed, standingUp, pickingUpKind,
-      aboardKind:vSnap.aboardKind,
-      tourDisembarkQueued:vSnap.tourDisembarkQueued,
-      inQuietZone:!!quietZone,
-      nearDownedVehicle:deepSwim?null:vSnap.nearDownedVehicle,
-      nearShop:deepSwim?null:nearShop,
-      nearServiceBay:deepSwim?null:nearServiceBay,
-      nearTicketHandover:deepSwim?null:nearTicketHandover,
-      nearTrafficViolator:deepSwim?null:nearTrafficViolator,
-      nearDutyOfficer:deepSwim?null:nearDutyOfficer,
-      nearVehicle:deepSwim?null:vSnap.nearVehicle,
-      nearDamagedVehicle:deepSwim?null:(vSnap.nearDamagedVehicle??null),
-      nearBoat:vSnap.nearBoat,
-      nearSwimShore:!rides?.car&&!rides?.bike&&!rides?.boat?(swim?.getShorePrompt()??null):null,
-    }
-  }
+  function buildInteractionContext(){return interaction.buildInteractionContext(ctx)}
 
-  const interactArbiter=createInteractArbiter({
-    getContext:buildInteractionContext,
-    startRescue:limit=>combat.start(limit),
-    stopRescue:()=>combat.stop(),
-    onOpenShop(shopId){
-      if(shopId==='wangcheng_drinks_shop'){drinksBridge?.interact();return}
-      const shop=getShop(shopId)
-      if(!shop)return
-      shopOverlay?.openShop(shop.shopId)
-    },
-    onOpenService(shopId){
-      shopOverlay?.openServiceBay(shopId)
-    },
-    onHandoverTicket(){
-      void trafficDutyRef?.interact()
-    },
-    onTalkOfficer(){
-      void trafficDutyRef?.interact()
-    },
-    onWhistleCite(){
-      void trafficDutyRef?.interact()
-    },
-    onVehicleOrBoatInteract(){
-      // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
-      if((wasBike&&!rides?.bike)||(wasCar&&!rides?.car))return
-      if(rides?.car||rides?.bike){
-        const pNow=sim.body.translation()
-        poseInterp.snap(pNow.x,pNow.y,pNow.z,rides.heading)
-        follow(0,true)
-      }
-      rides?.interact()
-      publishMountedEbike()
-    },
-    onSwimClimbShore(){
-      swim?.climbShore()
-    },
-    onDamagedVehicleInteract(){
-      const now=performance.now()
-      if(now-lastDamagedHintAt<1800)return
-      lastDamagedHintAt=now
-      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'该共享电动车已摔坏报废，无法再次解锁或骑行',ms:2200}}))
-    },
-    onSoftHint(text){
-      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms:2200}}))
-    },
-    onDecisionChange(decision){
-      if(decision.label&&!decision.disabled){
-        const kind=decision.action==='open_shop'?'shop':decision.action==='open_service'?'service':decision.action==='dismount'?'dismount':decision.action==='pickup_downed'?'pickup':(decision.action==='board_boat'||decision.action==='climb_shore')?'boat':(decision.action==='handover_ticket'||decision.action==='whistle_cite'||decision.action==='talk_officer')?'hint':'vehicle'
-        setPrompt({key:'F',text:decision.label,kind})
-      }else{
-        setPrompt(null)
-      }
-    },
-  })
+  const interactArbiter=interaction.makeInteractArbiter(ctx)
   actionButton.onclick=()=>interactArbiter.trigger()
 
-  function syncGameTravelState(){
-    const pos=rides?.boat?.position??sim.body.translation()
-    const quietZone=getQuietZoneAt(pos.x,pos.z)
-    let mode:PlayerMode='foot'
-    let vehicleState:ActiveVehicleState|null=null
-    if(rides?.car){
-      mode='car'
-      const tel=rides.carTelemetry
-      vehicleState={
-        kind:'car',
-        id:`car_world:${rides.car.uuid}`,
-        speedKmh:tel?.kmh??Math.round(Math.abs(rides.speed)*3.6),
-        gear:tel?.gearLabel==='R'?'R':tel?.gearLabel==='N'?'N':'D',
-        damage:0,
-      }
-    }else if(rides?.bike){
-      const isBicycle=rides.rideKind==='bicycle'
-      mode=isBicycle?'bike':'ebike'
-      const tel=rides.ebikeTelemetry
-      const ownership=(rides.bike.userData.ownership as ActiveVehicleState['ownership']|undefined)??(rides.isShared?'shared':'personal')
-      const gearLabel=(tel?.parkLocked?'P':tel?.gearLabel) as ActiveVehicleState['gearLabel']|undefined
-      const instanceId=rides.bikeInstanceId
-      const ownedDur=instanceId?getGameState().garage.vehicles[instanceId]?.durabilityPct:undefined
-      const durabilityPct=ownedDur??rides.bikeDurabilityPct
-      vehicleState={
-        kind:isBicycle?'bike':'ebike',
-        id:instanceId??`${rides.isShared?'shared_ebike':'world_ebike'}:${rides.bike.uuid}`,
-        speedKmh:tel?.kmh??Math.round(Math.abs(rides.speed)*3.6),
-        gear:tel?.parkLocked?'N':'D',
-        damage:THREE.MathUtils.clamp(1-durabilityPct/100,0,1),
-        ownership,
-        modelId:rides.bikeModelId??undefined,
-        gearLabel,
-        batteryPct:tel?.batteryPct??rides.ebikeBattery,
-        durabilityPct,
-        parkLocked:tel?.parkLocked??false,
-      }
-    }else if(rides?.boat){
-      mode='boat'
-      vehicleState={kind:'boat',id:rides.freeKind??'tour_boat',speedKmh:Math.round(Math.abs(rides.speed)*3.6),damage:0}
-    }
-    outfitController.setRidingEbike(Boolean(rides?.bike&&rides.rideKind!=='bicycle'))
-    updateTravel(mode,vehicleState,{quiet:!!quietZone,name:quietZone?.name,carFree:!!getCarFreeAt(pos.x,pos.z)})
-  }
+  function syncGameTravelState(){return interaction.syncGameTravelState(ctx)}
 
-  function updateShopHintRings(x:number,z:number,footY:number){
-    let anyShowroomVisible=false
-    for(const item of showroomBikes){
-      const d=Math.hypot(item.stand.pos[0]-x,item.stand.pos[2]-z)
-      const show=active&&d<115
-      item.mesh.visible=show
-      if(show){
-        anyShowroomVisible=true
-        if(!item.snapped){
-          const lmHit=sim.surface(item.stand.pos[0],item.stand.pos[2],'landmark',item.stand.pos[1]+1.2,2.4)
-          if(lmHit){
-            item.mesh.position.y=lmHit.y
-            item.snapped=true
-          }else{
-            const baseY=supportAt(item.stand.pos[0],item.stand.pos[2],footY)?.y??item.stand.pos[1]
-            item.mesh.position.y=baseY+item.stand.plinthHeight
-          }
-        }
-      }
-    }
-    ebikeShowroomGroup.visible=anyShowroomVisible
-    const onFoot=getPlayMode()==='solo'&&active&&!rides?.car&&!rides?.bike&&!rides?.boat&&!shopOverlay?.isOpen()
-    shopHintGroup.visible=onFoot
-    if(!onFoot)return
-    const wave=.5+.5*Math.sin(performance.now()*.0045)
-    for(const item of shopRings){
-      const dist=Math.hypot(item.shop.triggerPos[0]-x,item.shop.triggerPos[2]-z)
-      if(dist>item.shop.hintRadius){item.ring.visible=false;continue}
-      const gy=supportAt(item.shop.triggerPos[0],item.shop.triggerPos[2],footY)?.y??item.shop.triggerPos[1]
-      const inReach=dist<=item.shop.triggerRadius
-      item.ring.visible=true
-      item.ring.position.set(item.shop.triggerPos[0],gy+.08,item.shop.triggerPos[2])
-      item.ring.scale.setScalar(inReach?1+.06*wave:1.05+.08*wave)
-      item.mat.opacity=inReach?.72+.18*wave:.28+.15*wave
-    }
-  }
-  function locateParkedBike(){
-    if(!active||isModalOrOverlayOpen()||shopOverlay?.isOpen()||!rides||rides.bike||rides.car||rides.boat)return false
-    const {x,z}=sim.body.translation()
-    const target=rides.locateBike(x,z)
-    if(target)window.dispatchEvent(new CustomEvent('walk:locate-bike',{detail:target}))
-    else window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'没有可定位的电动车',ms:2400}}))
-    return true
-  }
+  function updateShopHintRings(x:number,z:number,footY:number){return shopHooks.updateShopHintRings(ctx,x,z,footY)}
+  function locateParkedBike(){return shopHooks.locateParkedBike(ctx)}
   let sharedWheelieHintAt=0
   let lastDamagedHintAt=0
   window.addEventListener('walk:hail',()=>{if(!knockdown.isDown)locateParkedBike()})
-  window.addEventListener('keydown',event=>{
-    if(active&&cigarette.active&&!event.repeat&&!isGlobalHotkeyBlocked(event.target)&&!isModalOrOverlayOpen()){
-      if(event.code==='Escape'){selectSlot('hand')}
-    }
-    if(active)ebikeAudio.unlock()
-    if(active&&rides?.car&&!event.repeat&&!isGlobalHotkeyBlocked(event.target)){
-      if(event.code==='KeyK'){
-        event.preventDefault()
-        handleCarGearboxResult(carGearbox.ignition(undefined,rides.speed))
-        return
-      }
-      if(event.code==='Digit0'){
-        event.preventDefault()
-        handleCarGearboxResult(carGearbox.shift('P',{speedMs:rides.speed,brake:lastCarBraking}))
-        return
-      }
-      if(event.code==='KeyB'){
-        event.preventDefault()
-        const on=carGearbox.toggleHazard()
-        if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:on?'轿车双闪已开启':'轿车双闪已关闭',ms:1400}}))
-        return
-      }
-    }
-    if(active&&rides?.boat&&!event.repeat&&!isGlobalHotkeyBlocked(event.target)&&event.code==='KeyL'){
-      event.preventDefault()
-      const lit=rides.toggleBoatLight(env.night)
-      boatLightCached=lit;boatLightDirty=false;boatLightNightPrev=env.night>.12
-      window.dispatchEvent(new CustomEvent('walk:boat-light',{detail:{lit,manual:true}}))
-      if(!verify||stuntMode)window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:lit?'船灯已点亮':'船灯已关闭',ms:1400}}))
-      return
-    }
-    if(active && !knockdown.isDown && event.code==='KeyL' && !event.repeat && !isGlobalHotkeyBlocked(event.target) && locateParkedBike())return
-    if(active&&!event.repeat&&event.code==='KeyO'&&!isGlobalHotkeyBlocked(event.target)&&!isModalOrOverlayOpen()&&!shopOverlay?.isOpen()){
-      openSafeWardrobe()
-      return
-    }
-  })
+  interaction.installWalkKeys(ctx)
   let prevTwoWheelSpeed=0
   let bicyclePedalPhase=0, bicycleFootWeight=1
   let prevCarSpeed=0, prevCarObstacle='', lastCarBraking=false
