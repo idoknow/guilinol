@@ -1,4 +1,4 @@
-import { type Env, type BanState, checkBan, sessionAccount, Problem, cookie, deliver, equal, hash, invalid, isUniqueViolation, lifetime, limitIp, newCode, now, passwordHash, random, requestIp, reserveMail, sessionHash } from './auth'
+import { type Env, type BanState, checkBan, sessionAccount, Problem, cookie, deliver, equal, hash, invalid, isUniqueViolation, lifetime, limitIp, limitTarget, newCode, now, passwordHash, random, requestIp, reserveMail, sessionHash } from './auth'
 
 /**
  * 聚合登录（https://login.mapay.cn/doc.php）接入层。
@@ -766,7 +766,8 @@ export async function bindEmail(
   const account = await sessionAccount(db,digest)
   if (!account) throw new Problem(401, 'unauthorized', '请先登录')
   const ip = requestIp(request, env)
-  await limitIp(db, 'code', ip, 60, 900)
+  // 校验密码/验证码属于尝试类：没有可信 IP 时按账号计数
+  await limitTarget(db, 'code', ip, `account:${account.id}`, 60, 900)
 
   if (account.email_placeholder !== 1) {
     const current = typeof body.current_password === 'string' ? body.current_password : ''

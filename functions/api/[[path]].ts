@@ -1,5 +1,5 @@
 import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
-import {checkLoginIp,failedLoginIp,isUniqueViolation,limitIp} from '../../lib/auth'
+import {checkLoginIp,failedLoginIp,isUniqueViolation,limitTarget} from '../../lib/auth'
 
 import {AVATAR_KEY, hydrateServerAvatar, resolveServerAvatarWardrobe, sanitizeAvatar} from '../../lib/avatar'
 import {feedback} from '../../lib/feedback'
@@ -206,12 +206,12 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
     return json({ok:true})
   }
   const login=path==='auth/login', reset=path==='auth/reset'
-  // 没有可信 IP 时不跳过限流，而是进共享桶（lib/auth limitIp）；按 IP 封禁（loginEvent）只对可信 IP 生效。
-  if(!login) await limitIp(db,'code',ip,60,900)
+  // 没有可信 IP 时不跳过限流，改按目标邮箱计数（lib/auth limitTarget）；按 IP 封禁（loginEvent）只对可信 IP 生效。
+  if(!login) await limitTarget(db,'code',ip,email,60,900)
   else {
     if(ip&&await env.loginEvent?.(ip,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-    await limitIp(db,'login',ip,60,900)
-    await checkLoginIp(db,ip)
+    await limitTarget(db,'login',ip,email,60,900)
+    await checkLoginIp(db,ip,email)
   }
   const user=await getUser(), token=random(32), sessionDigest=await hash(token)
   if(login) {
@@ -223,7 +223,7 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
       const result=user && await stmt(`UPDATE users SET failures=CASE WHEN failures>=7 THEN 0 ELSE failures+1 END,
         locked_until=CASE WHEN failures>=7 THEN ? ELSE 0 END WHERE id=? AND locked_until<=? AND digest=? RETURNING locked_until`,now()+1800,user.id,now(),user.digest).first<{locked_until:number}>()
       if(ip&&await env.loginEvent?.(ip,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-      try{await failedLoginIp(db,ip)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
+      try{await failedLoginIp(db,ip,email)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
       if(result?.locked_until){await env.countProtection?.('account-lock');throw locked()}
       throw new Problem(401,'credentials','邮箱或密码不正确')
     }

@@ -9,6 +9,7 @@ import {
   failedLoginIp,
   isUniqueViolation,
   limitIp,
+  limitTarget,
   passwordHash,
   requestIp,
   reserveMail,
@@ -116,16 +117,27 @@ test('missing IP is rate limited through one shared bucket instead of being exem
   await limitIp(db, 'code', '192.0.2.2', 3, 900)
 })
 
-test('failed logins without an IP lock the shared bucket at the scaled threshold', async () => {
+test('failed logins without an IP lock only the targeted account, never everyone', async () => {
   const db = d1()
-  const max = 5 * SHARED_IP_FACTOR
-  for (let failure = 1; failure < max; failure++) await failedLoginIp(db, null)
-  await checkLoginIp(db, null)
-  await assert.rejects(failedLoginIp(db, null), {status: 429})
-  await assert.rejects(checkLoginIp(db, null), {status: 429})
+  for (let failure = 1; failure < 10; failure++) await failedLoginIp(db, null, 'Victim@x.test')
+  await checkLoginIp(db, null, 'victim@x.test')
+  await assert.rejects(failedLoginIp(db, null, ' victim@X.test '), {status: 429})
+  await assert.rejects(checkLoginIp(db, null, 'victim@x.test'), {status: 429})
+  // 其他账号不受影响：攻击者刷失败锁不住全服
+  await checkLoginIp(db, null, 'someone-else@x.test')
+  await failedLoginIp(db, null, 'someone-else@x.test')
+  assert.equal(db.all("SELECT key FROM rate_limits WHERE key LIKE 'login-failed:shared%'").length, 0)
   // 单 IP 仍是 5 次
-  for (let failure = 1; failure < 5; failure++) await failedLoginIp(db, '192.0.2.9')
-  await assert.rejects(failedLoginIp(db, '192.0.2.9'), {status: 429})
+  for (let failure = 1; failure < 5; failure++) await failedLoginIp(db, '192.0.2.9', 'a@x.test')
+  await assert.rejects(failedLoginIp(db, '192.0.2.9', 'b@x.test'), {status: 429})
+})
+
+test('code attempts without an IP are counted per target email', async () => {
+  const db = d1()
+  for (let hit = 0; hit < 3; hit++) await limitTarget(db, 'code', null, 'one@x.test', 3, 900)
+  await assert.rejects(limitTarget(db, 'code', null, 'ONE@x.test', 3, 900), {status: 429})
+  await limitTarget(db, 'code', null, 'two@x.test', 3, 900)
+  await limitTarget(db, 'code', '192.0.2.3', 'one@x.test', 3, 900)
 })
 
 test('mail quota applies to requests without an IP', async () => {

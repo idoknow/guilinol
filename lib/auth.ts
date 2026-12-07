@@ -37,7 +37,9 @@ export interface Env {
 /**
  * 经源站代理核验过的客户端 IP；拿不到时返回 null。
  * 只认 acceptsVerifiedIp（入口确认请求来自本机代理）+ 代理写入的核验头，客户端自带的转发头一律不采信。
- * 返回 null 时**不豁免限流**：调用方用 ipBucket()/ipMax() 把这类请求归进同一个共享桶。
+ * 返回 null 时**不豁免限流**：发码/发起类动作进一个宽松的全局共享桶（limitIp），
+ * 失败登录和验证码尝试改按目标账号/邮箱计数（limitTarget、checkLoginIp/failedLoginIp），
+ * 这样没有可信 IP 时，一个人刷失败也只会锁住他尝试的那个账号，而不是全服。
  */
 export function requestIp(request:Request, env:Pick<Env,'acceptsVerifiedIp'>):string|null {
   return env.acceptsVerifiedIp===true ? trustedLoginIp(request) : null
@@ -47,23 +49,30 @@ export function trustedLoginIp(request:Request):string|null {
   const ip=request.headers.get('CF-Connecting-IP')?.trim()
   return ip && /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? ip : null
 }
-/** 没有可信 IP 的请求共用的限流桶键（合法 IP 不会等于它）。 */
+/** 没有可信 IP 时发码/发起类动作共用的限流桶键（合法 IP 不会等于它）。 */
 export const SHARED_IP='shared'
-/** 共享桶的阈值是单 IP 阈值的倍数：所有无可信 IP 的玩家挤在一个桶里，不能按单人阈值锁死全服。 */
-export const SHARED_IP_FACTOR=20
+/** 共享桶阈值是单 IP 阈值的倍数：全站无可信 IP 的玩家挤在一个桶里，必须足够宽松。 */
+export const SHARED_IP_FACTOR=100
 export const ipBucket=(ip:string|null)=>ip??SHARED_IP
 export const ipMax=(ip:string|null,max:number)=>ip?max:max*SHARED_IP_FACTOR
-const LOGIN_FAILED_MAX=5
-export async function checkLoginIp(db:D1Database,ip:string|null) {
-  const row=await db.prepare('SELECT hits,until FROM rate_limits WHERE key=?').bind(`login-failed:${ipBucket(ip)}`).first<{hits:number;until:number}>()
-  if(row && row.hits>=ipMax(ip,LOGIN_FAILED_MAX) && row.until>now()) limited()
+/** 按目标计数的键：有可信 IP 用 IP，否则用规范化后的邮箱/账号的哈希。 */
+async function targetBucket(ip:string|null,target:string){
+  return ip??`t:${await hash(target.trim().toLowerCase())}`
 }
-export async function failedLoginIp(db:D1Database,ip:string|null) {
-  const time=now(), max=ipMax(ip,LOGIN_FAILED_MAX)
+const LOGIN_FAILED_MAX=5
+/** 按目标计数时比账号锁（8 次）宽一档，让账号锁先生效、文案不变。 */
+const LOGIN_FAILED_TARGET_MAX=10
+const loginFailedMax=(ip:string|null)=>ip?LOGIN_FAILED_MAX:LOGIN_FAILED_TARGET_MAX
+export async function checkLoginIp(db:D1Database,ip:string|null,target:string) {
+  const row=await db.prepare('SELECT hits,until FROM rate_limits WHERE key=?').bind(`login-failed:${await targetBucket(ip,target)}`).first<{hits:number;until:number}>()
+  if(row && row.hits>=loginFailedMax(ip) && row.until>now()) limited()
+}
+export async function failedLoginIp(db:D1Database,ip:string|null,target:string) {
+  const time=now(), max=loginFailedMax(ip)
   const row=await db.prepare(`INSERT INTO rate_limits(key,until,hits) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET
     hits=CASE WHEN rate_limits.until<=? THEN 1 ELSE rate_limits.hits+1 END,
     until=CASE WHEN rate_limits.until<=? OR rate_limits.hits=? THEN excluded.until ELSE rate_limits.until END
-    WHERE rate_limits.until<=? OR rate_limits.hits<? RETURNING hits`).bind(`login-failed:${ipBucket(ip)}`,time+900,time,time,max-1,time,max).first<{hits:number}>()
+    WHERE rate_limits.until<=? OR rate_limits.hits<? RETURNING hits`).bind(`login-failed:${await targetBucket(ip,target)}`,time+900,time,time,max-1,time,max).first<{hits:number}>()
   if(!row || row.hits>=max) limited()
 }
 export const lifetime = 30 * 86400
@@ -115,9 +124,12 @@ export async function limit(db:D1Database,key:string,max:number,seconds:number) 
     WHERE rate_limits.until<=? OR rate_limits.hits<?`).bind(key,time+seconds,time,time,time,max).run()
   if (!result.meta.changes) limited()
 }
-/** 按客户端 IP 限流；没有可信 IP 时进共享桶（阈值放大），不跳过。 */
+/** 发码/发起类动作按客户端 IP 限流；没有可信 IP 时进全局共享桶（阈值放大），不跳过。 */
 export const limitIp=(db:D1Database,scope:string,ip:string|null,max:number,seconds:number)=>
   limit(db,`${scope}:${ipBucket(ip)}`,ipMax(ip,max),seconds)
+/** 尝试类动作（登录、填验证码）按 IP 限流；没有可信 IP 时按目标邮箱/账号计数，阈值不变。 */
+export const limitTarget=async(db:D1Database,scope:string,ip:string|null,target:string,max:number,seconds:number)=>
+  limit(db,`${scope}:${await targetBucket(ip,target)}`,max,seconds)
 const MAIL_PER_IP_HOUR=10
 export async function reserveMail(db:D1Database,email:string,ip:string|null) {
   // 第三方专用账号的占位邮箱（*@social.invalid）收不到信：找回密码/重发验证码一律拒绝，不去打 Resend
