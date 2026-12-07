@@ -3,7 +3,7 @@
 // 每个场景独立建一个十字路口（四条 200 m 进口道），驱动 lib/traffic-core/vehicles.mjs 并断言行为。
 import assert from 'node:assert/strict'
 import {buildNetwork, createVehicleSim, VEHICLE_RULES} from '../lib/traffic-core/vehicles.mjs'
-import {ARMS, crossroads} from './lib/crossroads-fixture.mjs'
+import {crossroads} from './lib/crossroads-fixture.mjs'
 
 const DT = 0.05
 function scenario(name, opts, fn) {
