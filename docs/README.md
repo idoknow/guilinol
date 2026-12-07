@@ -83,6 +83,7 @@
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |
+| [qixing-park.md](qixing-park.md) | 七星公园游览取景与休闲挂钩 | 现行 |
 | [update-cards.md](update-cards.md) | 玩家更新介绍卡 | 现行 |
 
 ## 账号与服务端接口

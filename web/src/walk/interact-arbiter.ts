@@ -424,6 +424,7 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
     const dutyBlocksRescueKey = isDutyScopeActive() && (hits(event.code, 'dutyFlag') || hits(event.code, 'dutyWhistle') || event.code === 'KeyE')
     if (hits(event.code, 'rescue') && !dutyBlocksRescueKey && !event.repeat && !isGlobalHotkeyBlocked(event.target)) {
       let closerThan = Infinity

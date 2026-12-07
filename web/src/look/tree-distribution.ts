@@ -39,9 +39,10 @@ export function inWaterfrontBanyanZone(x: number, z: number): boolean {
   return Math.abs(x - riverCenterX) <= 135 && z >= -1800 && z <= 1850
 }
 
-/** Seven Star Park (七星公园) & primary osmanthus parklands east of Li River. */
+/** Seven Star Park (七星公园, including Guihai Beilin west valley) & primary osmanthus parklands east of Li River. */
 export function inOsmanthusParkZone(x: number, z: number): boolean {
-  return (x >= 260 && x <= 1280 && z >= 140 && z <= 1020)
+  return (x >= 100 && x <= 1280 && z >= 220 && z <= 975)
+    || (x >= 260 && x <= 1280 && z >= 140 && z <= 1020)
     || (x >= -760 && x <= -420 && z >= -520 && z <= -180) // Wangcheng / historic osmanthus core
 }
 

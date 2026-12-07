@@ -183,12 +183,6 @@ def measurements(model, surface, sample_region=None, wall_corners=None):
             height = local[0, 1] - ((pts[:, ::2] - local[0, ::2]) @ normal[::2]) / normal[1]
             valid = inside & (height <= pts[:, 1] + SINK)
             support[valid] = np.maximum(support[valid], height[valid])
-    if surface.name == 'guilin_station':
-        from landmarks.guilin_station import underpass_roof
-        for i, (x, _, z) in enumerate(pts):
-            roof = underpass_roof(surface.x + x, surface.z + z, pad=0.2)
-            if roof is not None:
-                support[i] = max(support[i], roof - surface.y)
     if surface.name == 'wangcheng_teaching':
         for i, (x, y, z) in enumerate(pts):
             roof = surface.roof(x, z)
