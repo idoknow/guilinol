@@ -91,5 +91,8 @@
   - 部分采纳 5：补测 3 覆盖 seating → ride 与窗内卡顿。
 - P2R2（2b51d577，`/Users/pan-work/z-rubbish/mld-v2-ridenpc/p2/review-carbon-P2R2.txt`）可合入：两处修复正确，驳回 3 / 4 成立。
 
-## 预算与观感（第二段）
-- 待扫描回填。
+## 预算与观感（第二段，2b51d577 构建，29 机位双档）
+- 桌面：三角峰值 s9 275,218（基线 feat cf1ef989 275,335，−117）；DC 峰值 s2 88（基线 87，桌面秋千本来就是 48 座，差 1 属阴影 / 人群抖动）。
+- 移动：三角峰值 s14 143,805（基线 142,104，+1,701，≤ 160k）；DC 峰值 s15 52（基线 51，≤ 60）。秋千同机位实测 +1,343△、+0 DC，与 32 椅 × 42△ 吻合。
+- console 0 错，无 hook-missing；perf-plan 统筹代跑。
+- 观感自判（`/Users/pan-work/z-rubbish/mld-v2-ridenpc/p2/shots/ba-swing-{mobile,desktop}.jpg`，停稳窗同机位）：移动改前座圈稀疏、缺口大；改后 48 椅满圈，与桌面一致，没有叠座。桌面改前改后一致。打滑属动态问题，截图看不出，以 npc-rank 诊断步速为准。
