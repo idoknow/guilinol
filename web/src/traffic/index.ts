@@ -2,6 +2,7 @@ import {fetchWorld} from '../world-url'
 import * as THREE from 'three'
 import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,type Actor,type CityFlowOptions,type Graph} from './sim'
 import {env} from '../look/time'
+import {carLights} from './car-lights'
 import {curbside,staticSolids,useTrafficPedestrians,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
 import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
 import {crowd,getCrowdThinningZones} from './crowd'
@@ -89,6 +90,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
   const effects=interactions(scene,camera,rules)
+  const lights=carLights(scene,camera)
   let sim:Traffic|undefined,key='',laneHeights:LaneHeightIndex|undefined
   const STATIC=cityFlowEnabled?FLOW_DESKTOP_ACTORS:MAX_ACTORS
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
@@ -380,7 +382,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       }).catch(error=>console.warn('Traffic cell unavailable',error))
       else {sim=undefined;laneHeights=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
-    if(!sim){effects.clear();heads?.update(dt,center);return}
+    if(!sim){effects.clear();lights.begin(0);lights.end();heads?.update(dt,center);return}
     // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
     if(replayHeld)return
     // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
@@ -419,6 +421,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     ridden=riders.select(sim.actors)
     riddenSlots.clear();thrown.clear()
     wheelBudget.triangles=BUCKET_PER_CALL;wheelBudget.writes=BUCKET_WRITES_PER_CALL;stagger.next(elapsed-accumulator)
+    lights.begin(elapsed)
     if(verify){
       const slot=alignIndex++%256
       ;(mesh.userData.alignMs??=[])[slot]=alignSpent;(mesh.userData.drawnReads??=[])[slot]=drawnCalls;(mesh.userData.reusedFixes??=[])[slot]=reused
@@ -487,8 +490,10 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       const stepLag=(actor.kind!=='person'&&!isRidden&&actor.speed>.05)?Math.min(.05,Math.max(0,accumulator)):0
       const sx=stepLag?actor.x+Math.sin(actor.yaw)*actor.speed*stepLag:actor.x
       const sz=stepLag?actor.z+Math.cos(actor.yaw)*actor.speed*stepLag:actor.z
+      if(actor.kind==='car')lights.add(actor,sx,actor.y,sz)
       show(index,activeVariant,sx,actor.y,sz,actor.yaw,actor.scale,actor.kind==='person'&&actor.down>0,actor.pitch,actor.roll,actor.kind==='person'?undefined:actor.kind,false,actor.lean??0,!!(actor.track?.floor||actor.track?.layerUnsure),actor,actor.track)
     })
+    lights.end()
     effects.tick(sim.actors,sim.time,elapsed,player,!!vehicle,actor=>variants.get(actor)?.full.geometry??0)
     hide(sim.actors.length,STATIC)
     if(verify){

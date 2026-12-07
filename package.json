@@ -92,6 +92,7 @@
     "test:signal-plans": "node --import tsx scripts/test-signal-plans.mjs",
     "test:traffic-rules": "node scripts/test-traffic-rules.mjs",
     "sim:traffic-world": "node scripts/sim-traffic-world.mjs",
+    "verify:core-cars": "tsx scripts/verify-core-cars.mjs",
     "verify:hot-paths": "node --import tsx --test scripts/test-hot-paths.mjs && node scripts/verify-overlay-guard.mjs",
     "verify:signal-heads": "node --import tsx --test scripts/test-signal-heads.mjs",
     "verify:signal-heads:city": "node scripts/verify-signal-heads.mjs",

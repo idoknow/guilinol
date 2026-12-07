@@ -302,6 +302,12 @@ export type Actor = {
   hornCount?: number
   officerWarningSince?: number
   blinker?: BlinkerMode
+  /** IDOK-1162: turn indicator of core-driven cars (renderer placeholder; look = IDOK-1160). */
+  indicator?: 'none' | 'left' | 'right' | 'hazard'
+  /** IDOK-1162: brake light (core-driven cars; renderer placeholder). */
+  brake?: boolean
+  /** IDOK-1162: core intent (cruise/follow/signal/yield/laneChange/uturn/stop/crosswalk/turn). */
+  coreIntent?: string
   lookAtOfficer?: boolean
   pullOverTargetDodge?: number
   pullOverTargetLocalZ?: number
