@@ -117,7 +117,7 @@ npm run test:fixes                                             # check + 格式�
 | `ground-repair.ts` 的 `repairBridgeDeck` | 桥面缝和悬空桥台（规则，每个带桥面的块都跑） | A | 已删除客户端调用，烘焙于 `worker-7-bridge-decks`（碰撞 JSON 第 8 项，厘米，最多差 5 mm）。runner 按 `world.ts` 复现地面网格和 `terrainLevel`（边缘插值、阳桥河道切口、铁路切口）；名字排在街道 worker 和 `ground-shoulders` 之后，因为它读修好的街道段 0、道路控制面和修坡后的地面。`worker-9-yangqiao-deck` 读段 10 加第 8 项 |
 | `tree-thinning.ts`、`tree-keep.json` | 按树冠间距疏伐行道树，保留 460 棵 OSM 实测树 | A | 已删除客户端调用，烘焙于 `tree-thinning`（`tree-keep.json` 仍是名单的唯一来源） |
 | `outer-osmanthus.ts` | 解放东路、中山中路人行道外沿多出的一排桂花 | B | 已删除客户端调用，烘焙于 `worker-5-outer-osmanthus`（树和树池；坡地树仍由客户端过滤） |
-| `zhongshan-north.ts`、`guilin-seventeen.ts`（树的部分） | 两所学校校园里的普通行道树 | B | 已删除客户端调用，烘焙于 `tree-removals`；校园范围仍供无人机返航等使用 |
+| `zhongshan-north.ts`、`guilin-seventeen.ts`、`guilin-eighteen.ts`（树的部分） | 三所学校校园里的普通行道树与坡地树 | B＋C | 普通树已删除客户端调用并烘焙于 `tree-removals`；校园范围保留于客户端（C 类），供 `forest.ts` 过滤未烘焙的坡地树及 `campus-return.ts` 无人机校内返航使用 |
 | `side-road-mouths.ts`、`.json` | OSM 支路差几米没接上主路，路沿和绿篱把路口堵死（29 处） | A | 已删除客户端调用，烘焙于 `worker-3-side-road-mouths`（段 25；路口的绿篱、树池、路灯、行道树一起去掉，坡地树仍由客户端过滤）；地点表仍是 `side-road-mouths.json` |
 | `corner-pits.ts` | 路口 `clear` 圆咬掉人行道转角 | A | 已删除客户端调用，烘焙于 `worker-2-corner-pits`（段 24） |
 | `verge-pinches.ts` | 翠竹路建筑把非机动车道挤到 0.36 m（93_45） | B | 已删除客户端调用，烘焙于 `worker-4-verge-pinches`（段 26；绿篱、树池、行道树一起去掉，坡地树仍由客户端过滤）；切线坐标仍在 `VERGE_PINCHES` |
