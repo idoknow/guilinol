@@ -461,7 +461,7 @@ export function createWalkerApi(ctx: WalkCtx) {
         orientation?: THREE.Quaternion,
       ) {
         ctx.checkSeat(source, 'pose')
-        ctx.passengerPose(point, angle, clip, dt, hidden, orientation)
+        ctx.passengerPose(point, angle, clip, dt, hidden, orientation, source !== 'helicopter')
       },
       alight(source: PassengerSource, point: THREE.Vector3) {
         ctx.checkSeat(source, 'alight')
@@ -511,7 +511,7 @@ export function createWalkerApi(ctx: WalkCtx) {
       ) {
         ctx.checkSeat('carpool', 'pose')
         clearAvatarPose(ctx.figure)
-        ctx.passengerPose(point, angle, avatar.clips.idle, dt, kind === 'car', turn)
+        ctx.passengerPose(point, angle, avatar.clips.idle, dt, kind === 'car', turn, true)
         if (kind !== 'car') {
           seatPose({joints: ctx.avatarRig.joints}, kind, seat, speed, 0)
           ctx.avatarRig.syncPose()

@@ -60,3 +60,14 @@ test('a lane baked under its own road (road above the ray, within reach) takes t
   const s = column({road: [151.2], ground: [149]})
   assert.equal(s.trafficSupportAt(0, 0, 149).y, 151.2)
 })
+
+test('busSupportAt takes a bridge deck within BUS_DECK_REACH and keeps surface roads over a tunnel out of the tunnel floor', () => {
+  const bridge = column({deck: [158.0], road: [153.5], ground: [153.5]})
+  assert.equal(bridge.busSupportAt(0, 0, 155.7).y, 158.0)
+
+  const overTunnel = column({road: [148.05], ground: [153.5]})
+  assert.equal(overTunnel.busSupportAt(0, 0, 153.5).y, 153.5)
+
+  const inUnderpass = column({deck: [161.15], road: [148.05], ground: [153.5]})
+  assert.equal(inUnderpass.busSupportAt(0, 0, 148.05).y, 148.05)
+})

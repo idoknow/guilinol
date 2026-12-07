@@ -509,6 +509,7 @@ export interface WalkCtx {
     dt: number,
     hidden: boolean,
     orientation?: THREE.Quaternion,
+    syncGround?: boolean,
   ) => void
   readonly captureContext: () => ReturnType<typeof multiplayer.captureContext>
   poseSpeedAt: number

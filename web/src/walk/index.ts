@@ -930,11 +930,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function checkSeat(source:PassengerSource,action:string){
     if(passengerHolder!==source)reportViolation(`player.passenger.${action}`,'player',`${source} (seat: ${passengerHolder??'empty'})`)
   }
-  function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
+  function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion,syncGround=false){
         steles?.aerialView(point)
         figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
         if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
-        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
+        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{if(syncGround)sim.sync(point.x,point.z,true);sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
         sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
   }
   function captureContext(){return multiplayer.captureContext(ctx)}
