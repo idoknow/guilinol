@@ -1,0 +1,139 @@
+/* M 键快捷互动菜单（GTA V Interaction Menu，归属区 1 · 左上角）。
+ * 不暂停 3D 画面、不锁移动；支持键盘（↑↓/Enter/Backspace/M）、鼠标与手机触屏（≥44px 列表行）。 */
+.im-menu {
+  position: fixed;
+  left: calc(12px + env(safe-area-inset-left));
+  top: calc(60px + env(safe-area-inset-top));
+  z-index: 55;
+  width: min(296px, calc(100vw - 24px));
+  max-height: calc(100dvh - 130px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-float);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-line-strong);
+  box-shadow: var(--ui-shadow-2);
+  font-family: var(--ui-serif);
+  overflow: hidden;
+  animation: ui-rise var(--ui-slow) var(--ui-ease);
+}
+.im-menu[hidden] {
+  display: none;
+}
+
+.im-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--ui-surface-2);
+  border-bottom: 1px solid var(--ui-line);
+}
+.im-head h2 {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font: 600 var(--ui-fs-md)/1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.im-back,
+.im-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--ui-text-2);
+  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
+  cursor: pointer;
+}
+.im-back:hover,
+.im-close:hover {
+  color: var(--ui-text);
+  background: var(--ui-fill);
+}
+.im-back[hidden] {
+  display: none;
+}
+
+.im-list {
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+.im-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: var(--ui-h);
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--ui-text);
+  font: 500 var(--ui-fs-sm)/1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ui-fast), color var(--ui-fast);
+}
+.im-item:hover,
+.im-item[data-active="1"] {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+}
+.im-item small {
+  font: 500 var(--ui-fs-xs)/1 var(--ui-num);
+  color: var(--ui-text-3);
+  letter-spacing: 0.04em;
+}
+.im-item:hover small,
+.im-item[data-active="1"] small {
+  color: var(--ui-ink-soft);
+}
+
+.im-foot {
+  padding: 8px 12px;
+  border-top: 1px solid var(--ui-line);
+  font: 400 11px/1.4 var(--ui-serif);
+  letter-spacing: 0.04em;
+  color: var(--ui-text-3);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.im-foot kbd {
+  padding: 1px 4px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-fill);
+  color: var(--ui-text-2);
+  font: 600 10px/1 var(--ui-num);
+}
+
+/* 触屏模式：增大可点高度至 ≥44px，隐藏键盘提示底栏 */
+html[data-input-mode="touch"] .im-item {
+  min-height: 44px;
+  font-size: var(--ui-fs-md);
+}
+html[data-input-mode="touch"] .im-back,
+html[data-input-mode="touch"] .im-close {
+  min-height: var(--ui-hit);
+  min-width: var(--ui-hit);
+}
+html[data-input-mode="touch"] .im-foot {
+  display: none;
+}

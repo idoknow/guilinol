@@ -905,26 +905,36 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 站在露天（校园、围合院子）看到的是墙的正面、头顶无顶；射线取 2.8 m 高，越过只有单面的围墙和栏杆，
   // 否则整个校园都会被围墙背面判成室内。
   const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
-  function insideLandmarkShell(x:number,floor:number,z:number){
-    if(worldLocked)return false
-    let near=false
-    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){near=true;break}
-    if(!near)return false
-    const y=floor+2.8
+  function probeLandmarkShellAt(x:number,y:number,z:number,reach:number,room:number){
     segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z;segmentRay.dir.y=0
     let back=0,walls=0,left=SHELL_DIRS.length
     for(const dir of SHELL_DIRS){
       segmentRay.dir.x=dir.x;segmentRay.dir.z=dir.z;left--
-      const hit=world.castRayAndGetNormal(segmentRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+      const hit=world.castRayAndGetNormal(segmentRay,reach,false,undefined,undefined,capsule,undefined,landmarkFilter)
       // Rapier 的三角网射线：featureId 0 = 命中正面，1 = 命中背面。
       if(hit&&hit.featureType===R.FeatureType.Face&&hit.featureId===1&&hit.collider.shapeType()===R.ShapeType.TriMesh)back++
-      if(hit&&hit.timeOfImpact<=SHELL_ROOM)walls++
+      if(hit&&hit.timeOfImpact<=room)walls++
       if(back>=SHELL_BACKS)return true
       if(back+left<SHELL_BACKS&&walls+left<SHELL_DIRS.length)return false
     }
     if(walls<SHELL_DIRS.length)return false
     upRay.origin.x=x;upRay.origin.y=y;upRay.origin.z=z
     return !!world.castRay(upRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+  }
+  function insideLandmarkShell(x:number,floor:number,z:number){
+    if(worldLocked)return false
+    let maxReach=0
+    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
+      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
+      if(diag>maxReach)maxReach=diag
+    }
+    if(!maxReach)return false
+    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
+    if(probeLandmarkShellAt(x,floor+2.8,z,reach,room))return true
+    // 低矮一层空心壳/夹层（顶板低于 floor+2.8m）：先确认头顶有近距地标顶板，再在胸口高度判定，避免误伤露天围墙。
+    upRay.origin.x=x;upRay.origin.y=floor+1.2;upRay.origin.z=z
+    const lowCeil=world.castRay(upRay,2.0,false,undefined,undefined,capsule,undefined,landmarkFilter)
+    return !!lowCeil&&probeLandmarkShellAt(x,floor+1.2,z,reach,room)
   }
   function withinBounds(x:number,z:number){
     return inRegion(manifest,x,z)
@@ -971,8 +981,9 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule)){reject?.('capsule-blocked',x,z,floor);continue}
       const found={x,y,z,rule:(dx||dz?'search-':'')+(deck?'bridge':'land')}
-      // 只拦落在裸地形上的空心楼（真正能进的室内有自己的楼面）；周围都没有露天落点时仍用它，不让传送失败。
-      if(!override&&!paved&&!(tread&&tread.y>=support.y)&&insideLandmarkShell(x,floor,z)){enclosed??=found;reject?.('inside-landmark',x,z,floor);continue}
+      // 拦落在空心楼里的点（哪怕底图把路/人行道或地标底板烘在了地标壳里，如两江机场 T1）；
+      // 周围都没有露天落点时仍用它，不让传送失败。
+      if(!override&&insideLandmarkShell(x,floor,z)){enclosed??=found;reject?.('inside-landmark',x,z,floor);continue}
       return found
     }return enclosed
   }
@@ -1258,7 +1269,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},

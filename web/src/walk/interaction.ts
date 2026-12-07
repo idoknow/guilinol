@@ -310,16 +310,5 @@ export function installWalkKeys(ctx: WalkCtx) {
       ctx.locateParkedBike()
     )
       return
-    if (
-      ctx.active &&
-      !event.repeat &&
-      event.code === 'KeyO' &&
-      !isGlobalHotkeyBlocked(event.target) &&
-      !isModalOrOverlayOpen() &&
-      !ctx.shopOverlay?.isOpen()
-    ) {
-      ctx.openSafeWardrobe()
-      return
-    }
   })
 }

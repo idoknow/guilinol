@@ -13,6 +13,7 @@ import {findStairwellHazard} from '../safe-spot'
 import {openWellAt, underpassFloor} from '../tunnels'
 import {resolveDutyZone, isInBridgeDutyBounds, clampToBridgeDutyBounds} from '../traffic-duty'
 import * as THREE from 'three'
+import {resolveRestoreFloorY} from './resume-height'
 import type {WalkCtx} from './walker-ctx'
 
 export function currentActivity(ctx: WalkCtx) {
@@ -312,14 +313,17 @@ export function attachMp(ctx: WalkCtx) {
               openWellAt(x, z, curFoot) ||
               underpassFloor(ctx.manifest.groundCutouts, ctx.manifest.shizijieUnderpass, x, z, curFoot) !== undefined ||
               ctx.sim.insideHouse(x, z, curFoot + 0.4) ||
+              ctx.sim.insideLandmarkShell(x, curFoot, z) ||
               ctx.sim.isBlockedAt(x, curFoot + cfg.height / 2 + 0.08, z) ||
               (terrain && curFoot < terrain.y - 1.6),
           )
           if (dirty) {
             const target = hazard?.safeLanding
-            // IDOK-634: 联机重连救援严格约束在 14.5m 内（低于服务端 15m resyncAllowed 容差），避免跨区触发 setback。
+            // IDOK-634 / IDOK-1101: 联机重连救援严格约束在 14.5m 内（低于服务端 15m resyncAllowed 容差），避免跨区触发 setback；
+            // 优先 findWalkableSpawn 以就近脱出宽地标台板上的空心壳，再退回 findFlatGround。
             const candidates = [
               target && ctx.sim.findWalkableSpawn(target.x, target.z, false),
+              ctx.sim.findWalkableSpawn(x, z, false),
               ctx.sim.findFlatGround(x, z),
             ]
             const rescued = candidates.find(c => c && Math.hypot(c.x - x, c.z - z) <= 14.5)
@@ -488,9 +492,12 @@ export function attachMp(ctx: WalkCtx) {
             const terrain = ctx.sim.surface(sx, sz, 'ground'),
               support = ctx.sim.groundSurface(sx, sz, savedY)
             if (terrain) {
-              if (support && (support.kind !== 'landmark' || isInBridgeDutyBounds({x: sx, y: support.y, z: sz})))
-                return support.y + 0.055
-              return terrain.y + 0.055
+              return resolveRestoreFloorY({
+                terrainY: terrain.y,
+                support,
+                inBridgeDutyBounds: !!support && isInBridgeDutyBounds({x: sx, y: support.y, z: sz}),
+                inLandmarkShell: !!support && ctx.sim.insideLandmarkShell(sx, support.y, sz),
+              })
             }
           }
           await new Promise(resolve => setTimeout(resolve, 16))

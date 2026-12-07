@@ -54,8 +54,10 @@ input.acc-code{font:600 24px/1 var(--ui-num)!important;letter-spacing:.6em;text-
 .acc-msg{margin:0;min-height:1.4em;font-size:var(--ui-fs-sm);line-height:1.5;color:var(--ui-text-2)}.acc-msg:empty{min-height:0;margin:-7px 0}
 .acc-msg[data-kind=error]{color:var(--ui-error)}.acc-msg[data-kind=ok]{color:var(--ui-ok)}
 .acc-msg a{text-decoration:underline;text-underline-offset:3px;margin-left:4px;color:inherit}
-.account[data-busy] .acc-submit{opacity:.7;pointer-events:none}
+.account[data-busy] .acc-submit,.account[data-busy] .acc-dev-login{opacity:.7;pointer-events:none}
 .acc-submit{min-height:var(--ui-h-lg);font-size:var(--ui-fs-md);letter-spacing:var(--ui-track-title)}
+.acc-dev-login{min-height:var(--ui-h);font-size:var(--ui-fs-sm);border-style:dashed;border-color:#d9822b;color:#f5c27a}
+.acc-dev-login[hidden]{display:none}
 .acc-links{display:flex;justify-content:center;flex-wrap:wrap;gap:4px;margin-top:-4px}.acc-links:empty{display:none}
 .acc-links .ui-btn{min-height:34px;font-size:13px;padding:0 12px}
 .acc-guest{margin:8px 8px 0;padding:12px 0 6px;border-top:1px solid var(--ui-line);text-align:center;font-size:var(--ui-fs-xs);letter-spacing:.06em;color:var(--ui-text-3)}

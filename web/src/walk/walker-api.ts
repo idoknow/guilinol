@@ -1183,7 +1183,7 @@ export function createWalkerApi(ctx: WalkCtx) {
             ctx.sim.wet(p.x, p.z) &&
             !ctx.sim.surface(p.x, p.z, 'deck', footY + 0.6, 1.6) &&
             !ctx.sim.surface(p.x, p.z, 'landmark', footY + 0.6, 1.6)
-          const insideHouse = ctx.sim.insideHouse(p.x, p.z, footY + 0.4)
+          const insideHouse = ctx.sim.insideHouse(p.x, p.z, footY + 0.4) || ctx.sim.insideLandmarkShell(p.x, footY, p.z)
           const blocked = ctx.sim.overlaps('building') || ctx.sim.overlaps('peak')
           return shouldPersistSpot({
             x: p.x,

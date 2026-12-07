@@ -1,0 +1,181 @@
+/* Esc 暂停菜单页（GTA V Pause Menu 风格，遵循「山水印」体系，兼容桌面键鼠与手机触屏）。 */
+.pause-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  background: var(--ui-scrim);
+  -webkit-backdrop-filter: var(--ui-blur-mask);
+  backdrop-filter: var(--ui-blur-mask);
+  font-family: var(--ui-serif);
+}
+.pause-mask[hidden] {
+  display: none;
+}
+
+.pause-panel {
+  width: min(760px, 100%);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: var(--ui-r-lg);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: var(--ui-frame-pad) solid transparent;
+  outline: 1px solid var(--ui-frame-line);
+  outline-offset: calc(-1px - var(--ui-frame));
+  overflow: hidden;
+  animation: ui-rise var(--ui-slow) var(--ui-ease);
+}
+
+.pause-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 12px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.pause-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.pause-brand h2 {
+  margin: 0;
+  font: 600 var(--ui-fs-lg)/1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track-title);
+}
+.pause-brand small {
+  font: 400 var(--ui-fs-xs)/1 var(--ui-num);
+  color: var(--ui-text-3);
+}
+
+.pause-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--ui-line);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.pause-tab {
+  flex: none;
+  min-height: var(--ui-h);
+  padding: 0 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--ui-text-2);
+  font: 500 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--ui-fast), color var(--ui-fast), border-color var(--ui-fast);
+}
+.pause-tab:hover {
+  background: var(--ui-fill);
+  color: var(--ui-text);
+}
+.pause-tab[aria-selected="true"] {
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  border-color: var(--ui-paper);
+}
+
+.pause-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 6px;
+  display: grid;
+  gap: 14px;
+}
+
+.pause-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+.pause-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 76px;
+  padding: 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-2);
+  color: var(--ui-text);
+  font-family: var(--ui-serif);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--ui-fast), border-color var(--ui-fast), transform var(--ui-press-t) var(--ui-ease-press);
+}
+.pause-card:hover {
+  background: var(--ui-fill-2);
+  border-color: var(--ui-line-strong);
+}
+.pause-card:active {
+  transform: scale(var(--ui-press));
+}
+.pause-card b {
+  font: 600 var(--ui-fs-md)/1.2 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+}
+.pause-card span {
+  font: 400 var(--ui-fs-xs)/1.5 var(--ui-serif);
+  color: var(--ui-text-2);
+}
+
+.pause-keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  border-radius: var(--ui-r-md);
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-line);
+}
+.pause-keys li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-2);
+}
+.pause-keys kbd {
+  padding: 2px 6px;
+  border-radius: var(--ui-r-xs);
+  background: var(--ui-paper);
+  color: var(--ui-ink);
+  font: 600 11px/1.2 var(--ui-num);
+}
+
+.pause-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 6px 2px;
+  border-top: 1px solid var(--ui-line);
+}
+.pause-foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* 触屏模式保证按钮与标签页热区 ≥42px */
+html[data-input-mode="touch"] .pause-tab,
+html[data-input-mode="touch"] .pause-foot .ui-btn {
+  min-height: var(--ui-hit);
+}

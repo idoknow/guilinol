@@ -16,7 +16,7 @@ import {
 } from '../input/keymap'
 import {onPrefs} from './prefs'
 import {getPlayMode} from '../game/play-mode'
-import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
+import {isAdminUserFromDom} from '../walk/input-guard'
 import {getKeyPHotkeyHint} from './hotkeys'
 import {touchUi} from './input-mode'
 
@@ -426,11 +426,6 @@ export function mountGuide(opts: {autoTour: boolean}) {
   const me = document.querySelector('.hud-me')
   if (me) me.append(help); else document.body.append(help)
   registerPageUI(help,Boolean(me))
-
-  addEventListener('keydown', event => {
-    if (event.repeat || isGlobalHotkeyBlocked(event.target)) return
-    if (event.code === 'F1' || (event.code === 'Slash' && event.shiftKey)) { event.preventDefault(); openGuide(event.code === 'F1' ? 'play' : 'keys') }
-  })
 
   renderCard()
   new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role', 'data-swim']})

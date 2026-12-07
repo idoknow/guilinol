@@ -3,7 +3,7 @@
 import {registerPageUI} from '../capture-page'
 import {getPlayMode} from '../game/play-mode'
 import {plazaSpawn} from '../helicopter/site'
-import {bindingLabel, hits} from '../input/keymap'
+import {bindingLabel} from '../input/keymap'
 import {safeStore} from '../lib/compat'
 import {saveMpSpot} from '../mp-spot'
 import {requestRescueNow} from '../net'
@@ -13,7 +13,6 @@ import {mpEnabled} from '../ui/mp-pref'
 import {onPrefs} from '../ui/prefs'
 import {hideRescueAsk, showRescueAsk} from '../ui/rescue-ask'
 import {createRescueTrigger} from '../ui/rescue-trigger'
-import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import type {AirportHall, BootLive, ShowToast, Szj, WalkTo, Xxg} from './live'
 
 export function mountUnstuck(ctx: {
@@ -138,11 +137,4 @@ export function mountUnstuck(ctx: {
   onPrefs(unstuckTitle)
   ;(document.querySelector('.hud-me') ?? document.body).append(unstuckButton)
   registerPageUI(unstuckButton, true)
-  window.addEventListener('keydown', event => {
-    if (event.repeat || isGlobalHotkeyBlocked(event.target, {ignoreIndoor: true}) || !hits(event.code, 'unstuck'))
-      return
-    if (!live.walker?.active || document.body.hasAttribute('data-home') || document.body.dataset.photo === 'on') return
-    event.preventDefault()
-    void unstuck().then(() => rescueTrigger.onPress())
-  })
 }

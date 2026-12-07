@@ -39,7 +39,7 @@ const CENTRAL: CheckpointDef[] = [
 
 const REGIONAL: CheckpointDef[] = [
   // ── 临桂 ──
-  {id: 'liangjiang-airport', name: '两江国际机场', glyph: '航', region: '临桂', x: -25495, z: 6803},
+  {id: 'liangjiang-airport', name: '两江国际机场', glyph: '航', region: '临桂', x: -25418, z: 6803},
   {id: 'lingui-expo', name: '桂林国际会展中心（临桂）', glyph: '展', region: '临桂', x: -15220, z: 3423},
   {id: 'yiyuan-liangguan', name: '一院两馆·桂林博物馆', glyph: '馆', region: '临桂', x: -14011, z: 3648},
   {id: 'shanshui-park', name: '桂林山水公园', glyph: '园', region: '临桂', x: -13352, z: 4431},

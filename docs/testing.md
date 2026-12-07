@@ -25,7 +25,7 @@
 |---|---|
 | 钱包、商店价格、奖励、罚款（`lib/economy.ts`、`web/src/game/commerce.ts`、`catalog.ts`） | `npm run test:unit`；改结算规则再跑 `npm run test:economy-server` |
 | 任务（`web/src/game/missions.ts`、`web/src/missions/*.json`） | `npm run test:unit`、`npm run test:missions` |
-| 交通执勤、违章（`web/src/traffic-duty/`、`web/src/traffic/sim.ts` 的违章抽取） | `npm run test:unit`；改交通行为再跑 `npm run verify:traffic` |
+| 交通执勤、违章（`web/src/traffic-duty/`、`web/src/traffic/violations.ts` 的违章抽取） | `npm run test:unit`；改交通行为再跑 `npm run verify:traffic` |
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
@@ -39,7 +39,7 @@
 |---|---|---|
 | 经济 | `lib/economy.ts`（服务端结算规则）、`web/src/game/commerce.ts`（钱包：收入、罚款、购买、升级、服务、余额上下限、幂等） | `scripts/test-economy.mjs`、`scripts/test-economy-authority.mjs`（目录核价、退款、成就分批、上限对齐）、`scripts/test-wallet.mjs`、`scripts/test-missions-economy.ts` |
 | 任务 | `web/src/game/missions.ts`（`MissionRunnerEngine`：接单、计时、洒汤、超时、完成、失败、放弃） | `scripts/test-mission-runner.mjs`、`scripts/test-missions-economy.ts` |
-| 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/sim.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
+| 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
 
 门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。

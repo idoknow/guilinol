@@ -20,9 +20,9 @@ npm run preview
 
 打开终端显示的本地地址。`public/world/` 是可重建产物；静态站点为 `dist/`（含 world），不提交原始数据或构建产物。开发模式用 `npm run dev`。
 
-测试邮箱账号时，准备好 world 和 Chromium 后运行 `npm run dev:full`。该命令构建主站、迁移本地 D1，并仅在本地 Wrangler 日志显示验证码。`npm run test:api` 使用一次性本地数据库；`npm run verify:auth` 测试已构建的 `dist/` 并在 `captures/auth/` 保存三张截图。
+测试邮箱账号时，准备好 world 和本地 PostgreSQL 后运行 `npm run dev:full`（`DATABASE_URL` 默认连接 `postgres://glol:glol@127.0.0.1:5432/glol`）。该命令构建主站，并启动 `server/index.mjs`（PostgreSQL）与 Vite 预览服务，仅在本地日志显示验证码；设置 `GLOL_DEBUG=1` 可开启 DEBUG 环境横幅与登录页 Dev Login 邮箱直登。`npm run test:api` 使用一次性本地 PostgreSQL；`npm run verify:auth` 测试已构建的 `dist/` 并在 `captures/auth/` 保存三张截图。
 
-部署前须将 `wrangler.toml` 的占位 D1 ID 替换为 `glol` 实际 ID，应用 `migrations/0001_auth.sql`，绑定私有桶 `glol-feedback`，设置 Pages secret `RESEND_API_KEY`。生产不要设置 `EMAIL_DEV_LOG=1`。阶段 1 不使用桶、也不接受反馈上传。
+生产环境通过 `deploy/postgres/` 迁移 PostgreSQL、配置对象存储与 `RESEND_API_KEY`，不要设置 `EMAIL_DEV_LOG=1` 或 `GLOL_DEBUG=1`。
 
 `npm run world` 同时生成 `manifest.atlas` 指向的 gzip JSON 地图数据。按需调用 `loadAtlas(manifest)` 后可使用 `roadAt(x,z,max=18)` 查询路名、`search(query,limit?)` 搜索地标；坐标为场景 x/z 米。`npm run verify:atlas` 在 Node 中验证生成物与查询结果，无需浏览器。
 
@@ -63,13 +63,13 @@ PHOTO_MATCH_TIMEOUT_MS=300000 npm run photo-match -- IMG_1313
 `npm run qa` 依次重建世界、地标与生产包，跑飞行、完整步行、骑行、导览、严格体检及全量照片。当前分支尚无 `audit` 时会在报告中标为跳过。各阶段耗时、浏览器首帧、draw calls 和错误摘要见 `captures/qa/report.md`，同目录保留逐项日志。飞行、步行、骑行和导览断言统一使用 SwiftShader。Mac 的同机位截图使用 Metal。浏览器基线取连续 12 帧，照片步骤按全部机位平均。任一步骤失败或 Mac 上累计超过 40 分钟会返回非零。地标和分享图构建会写入 `public/`，建议在专用工作树运行。
 ### 管理后台 `/admin/`
 
-在已应用 `0003_admin.sql` 的环境中，运维核对已验证邮箱后，用 Wrangler 在 D1 授权。以下为示例，请将示例邮箱换为目标账号：
+在已应用 `deploy/postgres/003-admin.sql` 的环境中，运维核对已验证邮箱后，在 PostgreSQL 中授权。以下为示例，请将示例邮箱换为目标账号：
 
 ```sh
-npx wrangler d1 execute glol --remote --command "UPDATE users SET role='admin' WHERE email='admin@example.com' AND verified=1"
+psql "$DATABASE_URL" -c "UPDATE users SET role='admin' WHERE email='admin@example.com' AND verified=1"
 ```
 
-撤权时把 `role='admin'` 改为 `role='user'`。角色变更在下次请求生效，不提供网页授权入口。迁移前的历史用户没有注册时间，统计按迁移时间计入；因此迁移后首日的 24 小时新增数包含这些账号。本地验收先构建再运行 `npm run verify:admin`；该命令只操作临时本地 D1/R2。
+撤权时把 `role='admin'` 改为 `role='user'`。角色变更在下次请求生效，不提供网页授权入口。迁移前的历史用户没有注册时间，统计按迁移时间计入；因此迁移后首日的 24 小时新增数包含这些账号。本地验收先构建再运行 `npm run verify:admin`；该命令只操作临时本地 PostgreSQL。
 
 ## 许可证
 
