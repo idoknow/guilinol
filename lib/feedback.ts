@@ -1,4 +1,5 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
+import { readCapped, sniffImage } from './upload'
 import { ll2xz } from './projection'
 import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
@@ -51,10 +52,11 @@ async function fields(request: Request): Promise<Record<string, unknown>> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
   return value as Record<string, unknown>
 }
-const DEFAULT_AUTO_APPROVE_EMAILS = ['xiepy244@gmail.com']
+const PHOTO_MAX_BYTES = 12 * 1024 * 1024
+const photoTooLarge = () => new Problem(413, 'too_large', '单张图片不能超过 12 MB')
+/** 免审邮箱只由环境变量 FEEDBACK_AUTO_APPROVE_EMAILS（逗号分隔）配置，默认没有。 */
 function autoApproveEmails(env: Env) {
-  if (env.FEEDBACK_AUTO_APPROVE_EMAILS === undefined) return DEFAULT_AUTO_APPROVE_EMAILS
-  return env.FEEDBACK_AUTO_APPROVE_EMAILS.split(',')
+  return (env.FEEDBACK_AUTO_APPROVE_EMAILS ?? '').split(',')
     .map((entry) => entry.trim().toLowerCase())
     .filter((entry) => entry && entry !== 'none')
 }
@@ -310,7 +312,7 @@ export async function feedback(
       size > 2097152
     )
       invalid()
-    const bytes = new Uint8Array(await request.arrayBuffer())
+    const bytes = await readCapped(request, 2097152)
     if (bytes.length !== size || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255) invalid()
     const header = request.headers.get('X-Feedback-View')
     if (header !== null) {
@@ -452,14 +454,13 @@ export async function feedback(
         'image/webp': 'webp',
         'image/heic': 'heic',
       }
-    if (
-      !Number.isInteger(size) ||
-      size <= 0 ||
-      size > 12 * 1024 * 1024 ||
-      !Object.hasOwn(extensions, mime) ||
-      !request.body
-    )
-      invalid()
+    if (!Object.hasOwn(extensions, mime)) throw new Problem(415, 'media_type', '只支持 JPEG、PNG、WebP、HEIC 图片')
+    if (Number.isInteger(size) && size > PHOTO_MAX_BYTES) throw photoTooLarge()
+    if (!Number.isInteger(size) || size <= 0 || !request.body) invalid()
+    // 按实际读到的字节计上限并校验文件头：声明的类型/长度都不算数
+    const bytes = await readCapped(request, PHOTO_MAX_BYTES, photoTooLarge)
+    if (bytes.length !== size) invalid()
+    if (sniffImage(bytes) !== mime) throw new Problem(415, 'media_type', '文件内容不是所声明的图片格式')
     let meta
     try {
       meta = JSON.parse(decodeURIComponent(request.headers.get('X-Photo-Meta') ?? '{}'))
@@ -503,7 +504,7 @@ export async function feedback(
     }
     try {
       if (prior.results.length) await env.FEEDBACK.delete(String(prior.results[0].r2_key))
-      await env.FEEDBACK.put(key, request.body)
+      await env.FEEDBACK.put(key, bytes)
       const completed = await stmt(
         'UPDATE feedback_photos SET ready=1 WHERE feedback_id=? AND n=? AND r2_key=?',
         id,

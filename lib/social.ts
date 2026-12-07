@@ -1,4 +1,4 @@
-import { type Env, type BanState, checkBan, sessionAccount, Problem, cookie, deliver, equal, hash, invalid, lifetime, limit, newCode, now, passwordHash, random, requestIp, reserveMail, sessionHash } from './auth'
+import { type Env, type BanState, checkBan, sessionAccount, Problem, cookie, deliver, equal, hash, invalid, isUniqueViolation, lifetime, limitIp, newCode, now, passwordHash, random, requestIp, reserveMail, sessionHash } from './auth'
 
 /**
  * 聚合登录（https://login.mapay.cn/doc.php）接入层。
@@ -110,12 +110,6 @@ async function requireSession(db:D1Database, result:D1Result, userId:string) {
   if (result.meta.changes) return
   checkBan(await db.prepare('SELECT banned_at,ban_reason FROM users WHERE id=?').bind(userId).first<BanState>())
   throw new Problem(401,'unauthorized','请重新登录')
-}
-/** 唯一约束冲突：SQLite 给消息，PostgreSQL 给 code=23505（消息里是 duplicate key）。 */
-const isUniqueViolation = (error: unknown) => {
-  const code = (error as { code?: string } | null)?.code
-  const message = error instanceof Error ? error.message : ''
-  return code === '23505' || /UNIQUE|PRIMARY KEY|duplicate key/i.test(message)
 }
 /**
  * 直接给第三方账号建号（不要求邮箱/密码）：占位邮箱 + 不可用密码 + verified=1。
@@ -250,7 +244,7 @@ export async function startSocial(
     if (bound) throw new Problem(409, 'already_bound', '这个平台已经绑定过账号了')
   }
   if (intent === 'register' && userId) throw new Problem(400, 'invalid_input', '注册流程不需要登录')
-  if(ip) await limit(db, `social:start:${ip}`, 60, 60)
+  await limitIp(db, 'social:start', ip, 60, 60)
 
   const state = random(32)
   await db.batch([
@@ -312,7 +306,7 @@ export async function socialCallback(env: Env, db: D1Database, request: Request)
 
   try {
     const ip=requestIp(request,env)
-    if(ip) await limit(db, `social:callback:${ip}`, 20, 60)
+    await limitIp(db, 'social:callback', ip, 20, 60)
   } catch {
     return back('busy')
   }
@@ -320,7 +314,8 @@ export async function socialCallback(env: Env, db: D1Database, request: Request)
   const states = socialStates(request)
   if (!states.length) return back('expired')
   let matched: StateRow | null = null
-  for (const state of states) {
+  // 从新到旧匹配：cookie 末尾是最近一次发起的流程，旧的残留 state 不能抢先命中
+  for (const state of [...states].reverse()) {
     const row = await db
       .prepare('SELECT state,intent,user_id FROM social_states WHERE state=? AND type=? AND used=0 AND expires>?')
       .bind(state, type, now())
@@ -377,7 +372,14 @@ export async function socialCallback(env: Env, db: D1Database, request: Request)
     avatar = safeAvatar(profile.faceimg)
 
   const digest = await sessionHash(request)
-  const current = await sessionAccount(db,digest)
+  let current: Awaited<ReturnType<typeof sessionAccount>>
+  try {
+    current = await sessionAccount(db,digest)
+  } catch (error) {
+    // 回调是浏览器整页跳转：封禁等业务错误要回首页提示，不能吐裸 JSON
+    if (error instanceof Problem && error.code === 'banned') return back('banned')
+    throw error
+  }
   const identity = await db
     .prepare('SELECT user_id,nickname,faceimg FROM social_identities WHERE type=? AND social_uid=?')
     .bind(type, socialUid)
@@ -401,7 +403,7 @@ export async function socialCallback(env: Env, db: D1Database, request: Request)
       target = ''
     } else {
       const owner = await db.prepare('SELECT verified,banned_at,ban_reason FROM users WHERE id=?').bind(identity.user_id).first<BanState & { verified: number }>()
-      checkBan(owner)
+      if (owner?.banned_at) return back('banned')
       if (!owner) return back('failed')
       if (!owner.verified) return back('unverified')
       target = identity.user_id
@@ -496,9 +498,8 @@ export async function socialConfirm(env: Env, db: D1Database, request: Request):
         .bind(type, row.social_uid!, row.user_id, nickname, faceimg, now(), now(), sessionDigest, row.user_id, now())
         .run()
     } catch (error) {
-      const message = error instanceof Error ? error.message : ''
       // 只有唯一约束才算「已绑定」，别的数据库错误照常抛出记录
-      if (/UNIQUE|PRIMARY KEY/i.test(message)) throw new Problem(409, 'conflict', '该平台账号已经绑定过了')
+      if (isUniqueViolation(error)) throw new Problem(409, 'conflict', '该平台账号已经绑定过了')
       throw error
     }
     if (!inserted.meta.changes) throw new Problem(409, 'expired', '会话已失效，请重新登录后再绑定')
@@ -688,26 +689,39 @@ export async function socialRegister(env: Env, db: D1Database, request: Request,
     throw new Problem(400, 'password_mismatch', '两次填写的密码不一致，请重新填写')
 
   checkBan(user)
-  const verified = await db.prepare('UPDATE users SET verified=1, failures=0, locked_until=0 WHERE id=? AND verified=0 AND banned_at=0').bind(user.id).run()
-  if (!verified.meta.changes) throw new Problem(409, 'email_taken', '该邮箱已被激活，请直接登录')
-
+  // 消费 pending、激活账号、写绑定、建会话、删验证码放进同一个批次（D1 / Postgres 都是一个事务）：
+  // 任何一步不成立后面都不写；绑定撞唯一约束时整批回滚，不会留下已激活却没绑定的半成品。
+  const sessionToken = random(32)
+  let results: D1Result[]
   try {
-    await db
-      .prepare('INSERT INTO social_identities(type,social_uid,user_id,nickname,faceimg,created_at,last_login_at) VALUES(?,?,?,?,?,?,?)')
-      .bind(type, row.social_uid, user.id, (row.nickname ?? '').slice(0, 32), safeAvatar(row.faceimg), now(), now())
-      .run()
+    results = await db.batch([
+      db
+        .prepare(
+          `UPDATE social_pending SET used=1 WHERE token=? AND used=0 AND intent='register' AND expires>?
+           AND EXISTS(SELECT 1 FROM users WHERE id=? AND verified=0 AND banned_at=0)`,
+        )
+        .bind(digest, now(), user.id),
+      db.prepare('UPDATE users SET verified=1, failures=0, locked_until=0 WHERE id=? AND verified=0 AND banned_at=0 AND changes()=1').bind(user.id),
+      db
+        .prepare('INSERT INTO social_identities(type,social_uid,user_id,nickname,faceimg,created_at,last_login_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1')
+        .bind(type, row.social_uid, user.id, (row.nickname ?? '').slice(0, 32), safeAvatar(row.faceimg), now(), now()),
+      db
+        .prepare('INSERT INTO sessions(digest,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND banned_at=0 AND changes()=1')
+        .bind(await hash(sessionToken), now() + lifetime, user.id),
+      db.prepare('DELETE FROM email_codes WHERE email=? AND purpose=? AND changes()=1').bind(email, 'verify'),
+    ])
   } catch (error) {
-    const message = error instanceof Error ? error.message : ''
-    if (/UNIQUE|PRIMARY KEY/i.test(message)) throw new Problem(409, 'conflict', '该平台账号已经绑定过其它用户')
+    if (isUniqueViolation(error)) throw new Problem(409, 'conflict', '该平台账号已经绑定过其它用户')
     throw error
   }
-
-  const sessionToken = random(32)
-  const [,,issued] = await db.batch([
-    db.prepare('UPDATE social_pending SET used=1 WHERE token=?').bind(digest),
-    db.prepare('DELETE FROM email_codes WHERE email=? AND purpose=?').bind(email, 'verify'),
-    socialSession(db,await hash(sessionToken),user.id),
-  ])
+  const [consumed, verified, , issued] = results
+  if (!consumed.meta.changes) {
+    const latest = await db.prepare('SELECT verified,banned_at,ban_reason FROM users WHERE id=?').bind(user.id).first<BanState & { verified: number }>()
+    checkBan(latest)
+    if (latest?.verified) throw new Problem(409, 'email_taken', '该邮箱已被激活，请直接登录')
+    throw new Problem(404, 'no_pending', '授权已过期，请重新发起')
+  }
+  if (!verified.meta.changes) throw new Problem(409, 'email_taken', '该邮箱已被激活，请直接登录')
   await requireSession(db,issued,user.id)
   return Response.json(
     { ok: true, redirect: '/?social=registered', email, nickname },
@@ -736,6 +750,10 @@ export async function userSocialIdentities(db: D1Database, userId: string) {
 /**
  * 给已有账号补绑邮箱（第三方专用账号后续想加邮箱走这里）。
  * 两阶段：无 code → 发验证码；带 code → 校验并写入（可选同时设密码）。
+ *
+ * - 只有占位邮箱（第三方专用）账号可以直接绑；已有真实邮箱的账号要换邮箱/密码必须带 current_password。
+ * - 「邮箱已被占用」只在验证码通过之后才报，不能用来探测别人的邮箱是否注册过。
+ * - 设了新密码就吊销这个账号的其它会话。
  */
 export async function bindEmail(
   env: Env,
@@ -747,15 +765,24 @@ export async function bindEmail(
   const digest = await sessionHash(request)
   const account = await sessionAccount(db,digest)
   if (!account) throw new Problem(401, 'unauthorized', '请先登录')
+  const ip = requestIp(request, env)
+  await limitIp(db, 'code', ip, 60, 900)
+
+  if (account.email_placeholder !== 1) {
+    const current = typeof body.current_password === 'string' ? body.current_password : ''
+    const row = current && current.length <= 256
+      ? await db.prepare('SELECT salt,digest FROM users WHERE id=?').bind(account.id).first<{ salt: string; digest: string }>()
+      : null
+    if (!row || !equal(row.digest, await passwordHash(current, row.salt)))
+      throw new Problem(403, 'password_required', '请输入当前密码')
+  }
 
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''
   if (email.length > 254 || email.split('@').length !== 2 || !/^\S+@[^\s@]+\.[^\s@]+$/.test(email)) invalid()
   if (isPlaceholderEmail(email)) throw new Problem(400, 'invalid_email', '请填写真实邮箱')
-  const owner = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).first<{ id: string }>()
-  if (owner && owner.id !== account.id) throw new Problem(409, 'email_taken', '该邮箱已被其他账号使用')
 
   if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) {
-    await reserveMail(db, email, requestIp(request, env))
+    await reserveMail(db, email, ip)
     const code = newCode()
     await db
       .prepare(
@@ -775,6 +802,9 @@ export async function bindEmail(
   if (!equal(record.digest, await hash(`${email}:verify:${body.code}`)))
     throw new Problem(400, 'invalid_code', '验证码无效或已过期')
 
+  const owner = await db.prepare('SELECT id FROM users WHERE email=?').bind(email).first<{ id: string }>()
+  if (owner && owner.id !== account.id) throw new Problem(409, 'email_taken', '该邮箱已被其他账号使用')
+
   const password = typeof body.password === 'string' ? body.password : ''
   if (password && (password.length < 8 || password.length > 256)) invalid()
   if(password&&weakPassword(password))throw new Problem(400,'weak_password','密码容易猜测，请换一个更长的独特密码')
@@ -785,9 +815,18 @@ export async function bindEmail(
   ]
   if (password) {
     const salt = random(16)
-    writes.push(db.prepare('UPDATE users SET salt=?,digest=? WHERE id=?').bind(salt, await passwordHash(password, salt), account.id))
+    writes.push(
+      db.prepare('UPDATE users SET salt=?,digest=?,failures=0,locked_until=0 WHERE id=?').bind(salt, await passwordHash(password, salt), account.id),
+      // 改了密码：其它设备上的旧会话一律作废，只留当前这一个
+      db.prepare('DELETE FROM sessions WHERE user_id=? AND digest<>?').bind(account.id, digest),
+    )
   }
-  await db.batch(writes)
+  try {
+    await db.batch(writes)
+  } catch (error) {
+    if (isUniqueViolation(error)) throw new Problem(409, 'email_taken', '该邮箱已被其他账号使用')
+    throw error
+  }
   logSocial({ action: 'bind_email', password: !!password })
   return Response.json({ ok: true, email, password_set: !!password }, { headers })
 }

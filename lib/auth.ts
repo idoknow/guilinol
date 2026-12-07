@@ -34,28 +34,48 @@ export interface Env {
   SOCIAL_HOST?: string
   SOCIAL_REDIRECT?: string
 }
+/**
+ * 经源站代理核验过的客户端 IP；拿不到时返回 null。
+ * 只认 acceptsVerifiedIp（入口确认请求来自本机代理）+ 代理写入的核验头，客户端自带的转发头一律不采信。
+ * 返回 null 时**不豁免限流**：调用方用 ipBucket()/ipMax() 把这类请求归进同一个共享桶。
+ */
 export function requestIp(request:Request, env:Pick<Env,'acceptsVerifiedIp'>):string|null {
   return env.acceptsVerifiedIp===true ? trustedLoginIp(request) : null
 }
 export function trustedLoginIp(request:Request):string|null {
-  return request.headers.get('X-Glol-Ip-Trusted')==='1' ? request.headers.get('CF-Connecting-IP') : null
+  if(request.headers.get('X-Glol-Ip-Trusted')!=='1')return null
+  const ip=request.headers.get('CF-Connecting-IP')?.trim()
+  return ip && /^[0-9a-fA-F:.]{2,45}$/.test(ip) ? ip : null
 }
-export async function checkLoginIp(db:D1Database,ip:string) {
-  const row=await db.prepare('SELECT hits,until FROM rate_limits WHERE key=?').bind(`login-failed:${ip}`).first<{hits:number;until:number}>()
-  if(row && row.hits>=5 && row.until>now()) limited()
+/** 没有可信 IP 的请求共用的限流桶键（合法 IP 不会等于它）。 */
+export const SHARED_IP='shared'
+/** 共享桶的阈值是单 IP 阈值的倍数：所有无可信 IP 的玩家挤在一个桶里，不能按单人阈值锁死全服。 */
+export const SHARED_IP_FACTOR=20
+export const ipBucket=(ip:string|null)=>ip??SHARED_IP
+export const ipMax=(ip:string|null,max:number)=>ip?max:max*SHARED_IP_FACTOR
+const LOGIN_FAILED_MAX=5
+export async function checkLoginIp(db:D1Database,ip:string|null) {
+  const row=await db.prepare('SELECT hits,until FROM rate_limits WHERE key=?').bind(`login-failed:${ipBucket(ip)}`).first<{hits:number;until:number}>()
+  if(row && row.hits>=ipMax(ip,LOGIN_FAILED_MAX) && row.until>now()) limited()
 }
-export async function failedLoginIp(db:D1Database,ip:string) {
-  const time=now()
+export async function failedLoginIp(db:D1Database,ip:string|null) {
+  const time=now(), max=ipMax(ip,LOGIN_FAILED_MAX)
   const row=await db.prepare(`INSERT INTO rate_limits(key,until,hits) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET
     hits=CASE WHEN rate_limits.until<=? THEN 1 ELSE rate_limits.hits+1 END,
-    until=CASE WHEN rate_limits.until<=? OR rate_limits.hits=4 THEN excluded.until ELSE rate_limits.until END
-    WHERE rate_limits.until<=? OR rate_limits.hits<5 RETURNING hits`).bind(`login-failed:${ip}`,time+900,time,time,time).first<{hits:number}>()
-  if(!row || row.hits>=5) limited()
+    until=CASE WHEN rate_limits.until<=? OR rate_limits.hits=? THEN excluded.until ELSE rate_limits.until END
+    WHERE rate_limits.until<=? OR rate_limits.hits<? RETURNING hits`).bind(`login-failed:${ipBucket(ip)}`,time+900,time,time,max-1,time,max).first<{hits:number}>()
+  if(!row || row.hits>=max) limited()
 }
 export const lifetime = 30 * 86400
 export const now = () => Math.floor(Date.now()/1000)
 export class Problem extends Error {
   constructor(readonly status:number, readonly code:string, message:string) { super(message) }
+}
+/** 唯一约束冲突：SQLite 给消息，PostgreSQL 给 code=23505（消息里是 duplicate key）。 */
+export function isUniqueViolation(error: unknown) {
+  const code = (error as { code?: string } | null)?.code
+  const message = error instanceof Error ? error.message : ''
+  return code === '23505' || /UNIQUE constraint|PRIMARY KEY|duplicate key/i.test(message)
 }
 export type BanState = { banned_at: number; ban_reason: string }
 export function checkBan(user: BanState | null) {
@@ -95,6 +115,10 @@ export async function limit(db:D1Database,key:string,max:number,seconds:number) 
     WHERE rate_limits.until<=? OR rate_limits.hits<?`).bind(key,time+seconds,time,time,time,max).run()
   if (!result.meta.changes) limited()
 }
+/** 按客户端 IP 限流；没有可信 IP 时进共享桶（阈值放大），不跳过。 */
+export const limitIp=(db:D1Database,scope:string,ip:string|null,max:number,seconds:number)=>
+  limit(db,`${scope}:${ipBucket(ip)}`,ipMax(ip,max),seconds)
+const MAIL_PER_IP_HOUR=10
 export async function reserveMail(db:D1Database,email:string,ip:string|null) {
   // 第三方专用账号的占位邮箱（*@social.invalid）收不到信：找回密码/重发验证码一律拒绝，不去打 Resend
   if(/@social\.invalid$/i.test(email)) throw new Problem(400,'no_email','该账号还没有绑定邮箱，请用第三方登录后在「我的账号」里绑定')
@@ -102,7 +126,7 @@ export async function reserveMail(db:D1Database,email:string,ip:string|null) {
   const [,result]=await db.batch([db.prepare('DELETE FROM mail_events WHERE sent<=?').bind(time-3600),
     db.prepare(`INSERT INTO mail_events SELECT ?,?,? WHERE NOT EXISTS
       (SELECT 1 FROM mail_events WHERE email=? AND sent>?) AND
-      (?='' OR (SELECT COUNT(*) FROM mail_events WHERE ip=?)<10)`).bind(ip??'',email,time,email,time-60,ip??'',ip??'')])
+      (SELECT COUNT(*) FROM mail_events WHERE ip=?)<?`).bind(ipBucket(ip),email,time,email,time-60,ipBucket(ip),ipMax(ip,MAIL_PER_IP_HOUR))])
   if (!result.meta.changes) limited()
 }
 export function newCode() {

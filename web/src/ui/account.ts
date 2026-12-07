@@ -35,27 +35,10 @@ async function loadSocialOptions(){
   socialOptions=[...socialOptions].sort((a,b)=>socialRank(a.type)-socialRank(b.type))
   return socialOptions
 }
-type SocialTicket={url:string;at:number}
-const tickets=new Map<string,SocialTicket>()
-const TICKET_TTL=90_000
-const ticketKey=(type:string,intent:SocialIntentForUi)=>`${intent}:${type}`
-/** 面板一渲染就先把授权地址取回来，用户点按钮时可以直接跳，不必再等上游 1–3 秒。 */
-async function prefetchSocial(type:string,intent:SocialIntentForUi){
-  const existing=tickets.get(ticketKey(type,intent))
-  if(existing&&Date.now()-existing.at<TICKET_TTL)return
-  try{
-    const result=await api('auth/social/start','POST',{type,intent}) as {url?:string}
-    if(result?.url)tickets.set(ticketKey(type,intent),{url:result.url,at:Date.now()})
-  }catch{/* 预取失败就算了，点按钮时再走一次 */}
-}
-async function startSocial(type:string,intent:'login'|'bind'|'register'){
+/** 授权 state 只在用户点按钮时创建（不预取）：每次发起都会往 state cookie 追加一条，
+ *  打开面板就并发预取会让 cookie 里堆满别的流程的 state，回调时串到错误的登录/注册/绑定。 */
+async function startSocial(type:string,intent:SocialIntentForUi){
   if(intent!=='bind')store(PENDING_LOGIN_KEY,JSON.stringify({type,at:Date.now()}))
-  const key=ticketKey(type,intent),cached=tickets.get(key)
-  if(cached&&Date.now()-cached.at<TICKET_TTL){
-    tickets.delete(key)
-    location.assign(cached.url)
-    return
-  }
   const result=await api('auth/social/start','POST',{type,intent}) as {url?:string}
   const target=result?.url
   if(!target)throw new Error('没有拿到第三方跳转地址，请稍后再试')
@@ -106,6 +89,7 @@ const socialNotes:Record<string,{screen:Screen;text:string;ok?:boolean}>={
   expired:{screen:'login',text:'授权已过期，请重新发起'},
   invalid:{screen:'login',text:'授权参数不合法，请重新发起'},
   failed:{screen:'login',text:'第三方授权失败，请重新发起'},
+  banned:{screen:'login',text:'该账号已被封禁'},
   disabled:{screen:'login',text:'第三方登录暂未开放'},
 }
 
@@ -274,9 +258,6 @@ function build(){
     button.append(label)
     if(quickStyle)button.setAttribute('aria-label',`用${option.label}${intent==='register'?'注册':'登录'}`)
     button.onclick=()=>{if(!busy)void submit(async()=>{await startSocial(option.type,intent)})}
-    button.onpointerenter=()=>void prefetchSocial(option.type,intent)
-    button.onfocus=()=>void prefetchSocial(option.type,intent)
-    void prefetchSocial(option.type,intent)
     return button
   }
   /** 登录 / 注册：QQ、微信放在最上面，大按钮并排；下面才是邮箱表单。 */

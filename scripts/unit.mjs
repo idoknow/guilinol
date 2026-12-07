@@ -18,6 +18,8 @@ export const UNIT_TESTS = [
   'scripts/test-guilin-station-underpass.mjs',
   'scripts/test-roadbed-clearance.mjs',
   'web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs',
+  'scripts/test-login-ip.mjs',
+  'scripts/test-account-security.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
