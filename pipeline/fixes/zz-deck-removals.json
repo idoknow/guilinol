@@ -1,0 +1,20 @@
+{
+  "fix": "zz-deck-removals",
+  "class": "B",
+  "step": "deck_removals",
+  "crs": "world",
+  "summary": "删除不该有的程序桥面（IDOK-1201）：沿登记的线、半宽 halfWidth 内三个角都落在范围里的桥面三角形（段 10 和碰撞第 8 项）删掉，第 2、3、8 项里按序号存的薄桥面、沥青面跟着重排。bridges.py 全量构建时同样跳过 highway=proposed。",
+  "places": [
+    {
+      "id": "qunli-bridge-proposed",
+      "issue": "IDOK-1201",
+      "osm": "way/1551012743",
+      "note": "群力大桥在 OSM 里是 highway=proposed（规划中，way 1551012743/1551012744），没有道路接上，却生成了一座悬在江上的桥面。",
+      "geometry": {
+        "type": "MultiLineString",
+        "coordinates": [[[2133, -5340], [2671, -5116]], [[2674, -5128], [2131, -5354]]]
+      },
+      "params": {"halfWidth": 14}
+    }
+  ]
+}

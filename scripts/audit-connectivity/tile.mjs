@@ -7,6 +7,7 @@
 // web/src/walk/support.ts. Three small pieces of world.ts that are not exported are repeated here and marked as such:
 // the ground grid (`detail`), the pond triangles (`chunkWater`) and the physics height field (`fineField`).
 import {readFileSync} from 'node:fs'
+import {TriIndex} from './tri-index.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -50,6 +51,7 @@ export function decodeTile(buffer) {
     walkFloors = [],
     deckRepair,
     yangqiaoBake,
+    structures = null,
   ] = sections
   const end = offset + imageBytes,
     tail = end + triangles * 18
@@ -70,143 +72,7 @@ export function decodeTile(buffer) {
     deck,
     deckRepair,
     yangqiaoBake,
-  }
-}
-
-// ---------------------------------------------------------------------------------------------- triangle index
-class TriIndex {
-  constructor(cell = 4) {
-    this.cell = cell
-    this.dim = Math.ceil(256 / cell) + 2
-    this.buckets = new Map()
-    this.tris = []
-    this.tags = []
-  }
-  add(ax, ay, az, bx, by, bz, cx, cy, cz, tag) {
-    const id = this.tags.length
-    this.tris.push(ax, ay, az, bx, by, bz, cx, cy, cz)
-    this.tags.push(tag)
-    const c = this.cell,
-      d = this.dim
-    const x0 = Math.max(-1, Math.floor(Math.min(ax, bx, cx) / c)),
-      x1 = Math.min(d - 2, Math.floor(Math.max(ax, bx, cx) / c))
-    const z0 = Math.max(-1, Math.floor(Math.min(az, bz, cz) / c)),
-      z1 = Math.min(d - 2, Math.floor(Math.max(az, bz, cz) / c))
-    for (let z = z0; z <= z1; z++)
-      for (let x = x0; x <= x1; x++) {
-        const k = (z + 1) * d + x + 1
-        let list = this.buckets.get(k)
-        if (!list) {
-          list = []
-          this.buckets.set(k, list)
-        }
-        list.push(id)
-      }
-  }
-  /** Every triangle covering (x, z): [{y, tag, id}], highest first. */
-  at(x, z, out = []) {
-    out.length = 0
-    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
-    if (!list) return out
-    const t = this.tris
-    for (const id of list) {
-      const o = id * 9
-      const ax = t[o],
-        az = t[o + 2],
-        bx = t[o + 3],
-        bz = t[o + 5],
-        cx = t[o + 6],
-        cz = t[o + 8]
-      const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
-      if (Math.abs(det) < 1e-9) continue
-      const l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / det,
-        l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / det,
-        l3 = 1 - l1 - l2
-      if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) continue
-      out.push({y: l1 * t[o + 1] + l2 * t[o + 4] + l3 * t[o + 7], tag: this.tags[id], id})
-    }
-    return out.sort((a, b) => b.y - a.y)
-  }
-  /** Whether a triangle (with `tag`) passes within r of (x, z) in plan and spans heights lo..hi (a vertical face). */
-  nearEdge(x, z, r, lo, hi, tag) {
-    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
-    if (!list) return false
-    const t = this.tris
-    for (const id of list) {
-      const o = id * 9
-      // the face must reach from the surface (≥ hi) down to the ground (≤ lo)
-      if (
-        (tag !== undefined && this.tags[id] !== tag) ||
-        Math.max(t[o + 1], t[o + 4], t[o + 7]) < hi ||
-        Math.min(t[o + 1], t[o + 4], t[o + 7]) > lo
-      )
-        continue
-      for (let k = 0; k < 3; k++) {
-        const ax = t[o + k * 3],
-          az = t[o + k * 3 + 2],
-          bx = t[o + ((k + 1) % 3) * 3],
-          bz = t[o + ((k + 1) % 3) * 3 + 2]
-        const dx = bx - ax,
-          dz = bz - az,
-          l2 = dx * dx + dz * dz
-        const u = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0
-        if ((x - ax - u * dx) ** 2 + (z - az - u * dz) ** 2 <= r * r) return true
-      }
-    }
-    return false
-  }
-  /**
-   * Whether the vertical faces passing within r of (x, z) in plan together cover heights lo..hi with no gap over `gap`
-   * (a kerb face above a skirt counts). Each face contributes the heights of its edges at their closest plan point.
-   */
-  covers(x, z, r, lo, hi, gap = 0.06) {
-    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
-    if (!list) return false
-    const t = this.tris,
-      spans = []
-    for (const id of list) {
-      const o = id * 9
-      if (Math.max(t[o + 1], t[o + 4], t[o + 7]) < lo || Math.min(t[o + 1], t[o + 4], t[o + 7]) > hi) continue
-      let a = Infinity,
-        b = -Infinity
-      for (let k = 0; k < 3; k++) {
-        const p = o + k * 3,
-          q = o + ((k + 1) % 3) * 3
-        const ax = t[p],
-          az = t[p + 2],
-          dx = t[q] - ax,
-          dz = t[q + 2] - az,
-          l2 = dx * dx + dz * dz
-        if (l2 < 1e-6) {
-          // a vertical edge: its whole height stands at one plan point
-          if ((x - ax) ** 2 + (z - az) ** 2 <= r * r) {
-            a = Math.min(a, t[p + 1], t[q + 1])
-            b = Math.max(b, t[p + 1], t[q + 1])
-          }
-          continue
-        }
-        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2))
-        if ((x - ax - u * dx) ** 2 + (z - az - u * dz) ** 2 > r * r) continue
-        const y = t[p + 1] + (t[q + 1] - t[p + 1]) * u
-        a = Math.min(a, y)
-        b = Math.max(b, y)
-      }
-      if (b > a) spans.push([a, b])
-    }
-    spans.sort((m, n) => m[0] - n[0])
-    let reach = lo
-    for (const [a, b] of spans) {
-      if (a > reach + gap) break
-      reach = Math.max(reach, b)
-      if (reach >= hi) return true
-    }
-    return reach >= hi
-  }
-  /** Highest surface within [lo, hi] at (x, z), or null. */
-  within(x, z, lo, hi) {
-    if (!this.scratch) this.scratch = []
-    for (const hit of this.at(x, z, this.scratch)) if (hit.y <= hi && hit.y >= lo) return hit
-    return null
+    structures,
   }
 }
 
@@ -634,7 +500,23 @@ export function analyzeTile(tile, buffer, ctx) {
     walls = new TriIndex(4),
     deckIdx = new TriIndex(4),
     lm = new TriIndex(4),
-    pond = new TriIndex(4)
+    pond = new TriIndex(4),
+    structIdx = new TriIndex(4)
+  // zz-edge-structures (collision element 10): retaining walls, viaduct edge beams and piers, cm
+  const S = data.structures ?? []
+  for (let i = 0; i + 8 < S.length; i += 9)
+    structIdx.add(
+      S[i] / 100,
+      S[i + 1] / 100,
+      S[i + 2] / 100,
+      S[i + 3] / 100,
+      S[i + 4] / 100,
+      S[i + 5] / 100,
+      S[i + 6] / 100,
+      S[i + 7] / 100,
+      S[i + 8] / 100,
+      0,
+    )
   const P = streets.positions,
     K = streets.kinds
   for (let i = 0; i < P.length; i += 9) {
@@ -770,6 +652,7 @@ export function analyzeTile(tile, buffer, ctx) {
     if (inBuilding(x, z)) return 'building'
     return null
   }
+  let ringId = 0
   for (const {
     p: [kind, ...rings],
     i,
@@ -778,6 +661,8 @@ export function analyzeTile(tile, buffer, ctx) {
     for (const ring of rings) {
       const pts = ring.map(([x, z]) => [x / 100, z / 100])
       if (pts.length < 3) continue
+      ringId++
+      let along = 0
       let area = 0
       for (let k = 0; k < pts.length; k++) {
         const [ax, az] = pts[k],
@@ -792,6 +677,8 @@ export function analyzeTile(tile, buffer, ctx) {
         if ((ax === bx && (ax === 0 || ax === 256)) || (az === bz && (az === 0 || az === 256))) continue
         const len = Math.hypot(bx - ax, bz - az)
         if (len < 0.2) continue
+        const start = along
+        along += len
         let nx = ((bz - az) / len) * sign,
           nz = (-(bx - ax) / len) * sign
         // a hole ring keeps the shell orientation in the pack; probe both sides and use the one that is not this path
@@ -842,16 +729,45 @@ export function analyzeTile(tile, buffer, ctx) {
           if (wOut !== null && wOut > gOut) continue // over water: D handles banks
           const drop = sy - gOut
           const skirt = walls.nearEdge(x, z, 0.12, gOut + 0.15, sy - 0.1, SKIRT)
-          const sample = {x, z, y: sy, drop, kind, roadbed, skirt, nx, nz}
+          const sample = {x, z, y: sy, drop, kind, roadbed, skirt, nx, nz, gOut}
+          if (ctx.edgesOnly) {
+            const t0 = s / n,
+              t1 = (s + 1) / n
+            sample.seg = [ax + (bx - ax) * t0, az + (bz - az) * t0, ax + (bx - ax) * t1, az + (bz - az) * t1]
+            sample.ring = ringId
+            sample.along = start + len * t
+          }
           // closed: lit vertical street faces (skirt, kerb face, rail-cut side) stand from the ground to the edge, so
           // the drop reads as a retaining face, not a hole. Elevated ways stay defects (they need a deck and piers).
           const cat = !roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt ? 'C' : 'B'
           if (drop <= (cat === 'C' ? T.cGap : T.bDrop)) continue
-          sample.closed = drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          // a structure (retaining wall or viaduct edge beam, zz-edge-structures) closes any drop: its face covers the
+          // edge from the ground, or from at least a metre below the street when it is a viaduct's beam
+          sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
+          sample.closed = (drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
           edgeSamples[cat].push(sample)
         }
       }
     }
+  }
+  if (ctx.edgesOnly) {
+    // zz-edge-structures: the high edges (drop ≥ T.elevated) of this tile, tile-local metres
+    const r3 = v => Math.round(v * 1000) / 1000
+    const edges = [...edgeSamples.B, ...edgeSamples.C]
+      .filter(s => s.drop >= (ctx.edgesMin ?? T.elevated))
+      .map(s => [
+        s.ring,
+        r3(s.along),
+        r3(s.x),
+        r3(s.z),
+        r3(s.nx),
+        r3(s.nz),
+        r3(s.y),
+        r3(s.gOut),
+        s.kind,
+        ...s.seg.map(r3),
+      ])
+    return {highEdges: edges}
   }
   // C (centre) and reverse: terrain under / through the street on a 1 m grid
   for (let z = 0.5; z < 256; z += 1)
@@ -885,7 +801,11 @@ export function analyzeTile(tile, buffer, ctx) {
         sub: !open.length ? 'cliff-closed' : cat === 'C' ? 'edge-gap' : w.skirt ? 'cliff-skirt' : 'cliff-open',
         kind: w.kind,
         ...(cat === 'B' ? {roadbed: w.roadbed} : {}),
-        cause: open.length ? attributeLift(w.x, w.z, w.y, w.drop) : 'closed-by-face',
+        cause: open.length
+          ? attributeLift(w.x, w.z, w.y, w.drop)
+          : run.some(s => s.structure)
+            ? 'closed-by-structure'
+            : 'closed-by-face',
         ...(open.length ? {} : {closed: true}),
       })
     }
