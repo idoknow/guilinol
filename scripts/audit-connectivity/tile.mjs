@@ -972,7 +972,14 @@ export function analyzeTile(tile, buffer, ctx) {
 
   // ---- E: bridge deck ends -----------------------------------------------------------------------------------
   if (deck.length) {
-    const tris = deck.length / 9,
+    // this tile's deck first, then the neighbours' (ctx.neighbourDecks): components and axes are the whole bridge's,
+    // ends are only looked for on this tile's triangles
+    const own = deck.length / 9,
+      others = ctx.neighbourDecks?.() ?? new Float32Array(0),
+      all = new Float32Array(deck.length + others.length)
+    all.set(deck)
+    all.set(others, deck.length)
+    const tris = all.length / 9,
       parent = Int32Array.from({length: tris}, (_, i) => i)
     const find = a => {
       while (parent[a] !== a) {
@@ -987,7 +994,7 @@ export function analyzeTile(tile, buffer, ctx) {
     for (let t = 0; t < tris; t++)
       for (let k = 0; k < 3; k++) {
         const o = t * 9 + k * 3,
-          key = vkey(deck[o], deck[o + 1], deck[o + 2])
+          key = vkey(all[o], all[o + 1], all[o + 2])
         const prev = vmap.get(key)
         if (prev !== undefined) {
           const a = find(t),
@@ -1000,8 +1007,8 @@ export function analyzeTile(tile, buffer, ctx) {
         const o = t * 9,
           a = o + k * 3,
           b = o + ((k + 1) % 3) * 3
-        const ka = vkey(deck[a], deck[a + 1], deck[a + 2]),
-          kb = vkey(deck[b], deck[b + 1], deck[b + 2]),
+        const ka = vkey(all[a], all[a + 1], all[a + 2]),
+          kb = vkey(all[b], all[b + 1], all[b + 2]),
           key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
         const c = o + ((k + 2) % 3) * 3
         edges.set(key, edges.has(key) ? null : {a, b, c, t})
@@ -1013,8 +1020,8 @@ export function analyzeTile(tile, buffer, ctx) {
         o = t * 9
       if (!comps.has(r)) comps.set(r, {n: 0, sx: 0, sz: 0, sxx: 0, szz: 0, sxz: 0})
       const c = comps.get(r),
-        cx = (deck[o] + deck[o + 3] + deck[o + 6]) / 3,
-        cz = (deck[o + 2] + deck[o + 5] + deck[o + 8]) / 3
+        cx = (all[o] + all[o + 3] + all[o + 6]) / 3,
+        cz = (all[o + 2] + all[o + 5] + all[o + 8]) / 3
       c.n++
       c.sx += cx
       c.sz += cz
@@ -1034,10 +1041,47 @@ export function analyzeTile(tile, buffer, ctx) {
       c.mx = mx
       c.mz = mz
     }
+    // the bridge's direction near an edge: principal axis of its deck within AXIS_REACH m (a curved viaduct turns)
+    const AXIS_REACH = 25,
+      members = new Map()
+    for (let t = 0; t < tris; t++) {
+      const r = find(t)
+      if (!members.has(r)) members.set(r, [])
+      members.get(r).push(t)
+    }
+    const localAxis = (root, x, z) => {
+      let n = 0,
+        sx = 0,
+        sz = 0,
+        sxx = 0,
+        szz = 0,
+        sxz = 0
+      for (const t of members.get(root)) {
+        const o = t * 9,
+          cx = (all[o] + all[o + 3] + all[o + 6]) / 3,
+          cz = (all[o + 2] + all[o + 5] + all[o + 8]) / 3
+        if ((cx - x) ** 2 + (cz - z) ** 2 > AXIS_REACH * AXIS_REACH) continue
+        n++
+        sx += cx
+        sz += cz
+        sxx += cx * cx
+        szz += cz * cz
+        sxz += cx * cz
+      }
+      if (n < 2) {
+        const c = comps.get(root)
+        return [c.ax, c.az]
+      }
+      const mx = sx / n,
+        mz = sz / n,
+        ang = 0.5 * Math.atan2(2 * (sxz / n - mx * mz), sxx / n - mx * mx - (szz / n - mz * mz))
+      return [Math.cos(ang), Math.sin(ang)]
+    }
     const ends = []
     for (const e of edges.values()) {
       if (!e) continue
       const {a, b, c, t} = e
+      if (t >= own) continue // a neighbour's edge: that tile reports it
       const ax = deck[a],
         ay = deck[a + 1],
         az = deck[a + 2],
@@ -1056,8 +1100,8 @@ export function analyzeTile(tile, buffer, ctx) {
         nx = -nx
         nz = -nz
       }
-      const comp = comps.get(find(t))
-      if (Math.abs(nx * comp.ax + nz * comp.az) < 0.7) continue // a side edge, not an end
+      const axis = localAxis(find(t), mx, mz)
+      if (Math.abs(nx * axis[0] + nz * axis[1]) < 0.7) continue // a side edge, not an end
       const n = Math.max(1, Math.round(len / 0.5))
       for (let s = 0; s < n; s++) {
         const f = (s + 0.5) / n,
