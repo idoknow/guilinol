@@ -359,12 +359,35 @@ if (uGroundUpgrade > 0.5) {
     vec3 bareResolved = mix(urbanCol, mix(grassCol, rockCol, 0.45), slopeMid * 0.90);
     bareResolved = mix(bareResolved, rockCol, slopeSteep * 0.92);
     vec3 greenResolved = mix(grassCol, rockCol, slopeSteep * 0.82);
-    vec3 bankResolved = mix(rockCol, mix(grassCol, rockCol, 0.56), (1.0 - slopeSteep) * 0.35);
+    // IDOK-1172: gentle banks read as grass (缓坡草岸), steep ones as stone (石砌护岸, below)
+    vec3 bankResolved = mix(rockCol, mix(grassCol, rockCol, 0.22), (1.0 - slopeSteep) * 0.78);
 
     vec3 targetCol = baseRgb;
     targetCol = mix(targetCol, bareResolved, wBare);
     targetCol = mix(targetCol, greenResolved, wGreen);
     targetCol = mix(targetCol, bankResolved, wBank);
+
+    // IDOK-1172 Guilin river revetment: steep ground within ~8 m above the water is drawn as coursed grey limestone
+    // (0.42 m courses, staggered 0.9 m blocks, per-block tone) instead of bare earth. Courses follow world height and
+    // the slope's horizontal tangent, so they stay level along the bank and never stretch.
+    float revetNear = 1.0 - smoothstep(60.0, 180.0, ugDist);
+    float revet = slopeSteep * clamp(wBank + (1.0 - smoothstep(4.0, 9.0, vFogWorld.y - uWaterLevel)) * (wBare + wGreen), 0.0, 1.0)
+      * (1.0 - wSpecial) * revetNear;
+    if (revet > 0.001) {
+      vec3 wn = normalize(vUgNormal);
+      vec2 tan2 = normalize(vec2(-wn.z, wn.x) + vec2(1e-4, 0.0));
+      float course = vFogWorld.y / 0.42;
+      float along = dot(ugW, tan2) / 0.9 + 0.5 * mod(floor(course), 2.0);
+      vec2 cell = vec2(along, course);
+      vec2 edge = min(fract(cell), 1.0 - fract(cell));
+      vec2 fw = max(fwidth(cell), vec2(1e-4));
+      vec2 line = 1.0 - smoothstep(fw * 0.6, fw * 0.6 + vec2(0.045, 0.06), edge);
+      float joint = max(line.x, line.y);
+      float tone = ugHash(floor(cell)) - 0.5;
+      vec3 stone = mix(vec3(0.43, 0.425, 0.39), vec3(0.36, 0.37, 0.35), 0.5 + 0.5 * m1) * (1.0 + tone * 0.16 + (gRock - 0.5) * 0.18);
+      stone *= 1.0 - joint * 0.42;
+      targetCol = mix(targetCol, stone, revet * 0.9);
+    }
 
     // Preserve school tracks & sports courts while adding crisp fine texture
     if (wSpecial > 0.01) {
