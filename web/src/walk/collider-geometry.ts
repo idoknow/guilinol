@@ -203,17 +203,33 @@ export function* weldedSurface(raw:Float32Array, corners:number[]|null, data:Det
   return idxList.length?{vertices:Float32Array.from(verts),indices:Uint32Array.from(idxList),flags:R.TriMeshFlags.FIX_INTERNAL_EDGES}:null
 }
 /**
- * Lowest drawn street face (m) over each 4 m cell of a tile's 64×64 walk height field, Infinity where none, from the
- * street triangle soups (9 floats per face, tile-local). Faces are binned by their plan bounding box.
+ * Lowest drawn street face (m) over each 4 m cell of a tile's 64×64 walk height field (first 64×64 values), then for
+ * each of the 65 vertices along the west, east, north and south edges the lowest street vertex lying on that edge within
+ * 4 m (4×65 values); Infinity where none. From the street triangle soups (9 floats per face, tile-local); faces are
+ * binned by their plan bounding box. Street geometry is clipped at tile borders, so the neighbouring tile finds the same
+ * vertices on the shared edge and both height fields cap that edge alike.
  */
 export function streetFloorCells(...soups:Float32Array[]){
-  const floor=new Float32Array(64*64).fill(Infinity)
+  const floor=new Float32Array(64*64+4*65).fill(Infinity),EDGE=64*64,ON=.05
+  const edgeAt=(side:number,along:number,y:number)=>{
+    for(let k=Math.max(0,Math.ceil(along/4-1));k<=Math.min(64,Math.floor(along/4+1));k++){
+      const at=EDGE+side*65+k
+      if(y<floor[at])floor[at]=y
+    }
+  }
   for(const tris of soups)for(let i=0;i+8<tris.length;i+=9){
     const x0=Math.max(0,Math.floor(Math.min(tris[i],tris[i+3],tris[i+6])/4)),x1=Math.min(63,Math.floor(Math.max(tris[i],tris[i+3],tris[i+6])/4))
     const z0=Math.max(0,Math.floor(Math.min(tris[i+2],tris[i+5],tris[i+8])/4)),z1=Math.min(63,Math.floor(Math.max(tris[i+2],tris[i+5],tris[i+8])/4))
     const y=Math.min(tris[i+1],tris[i+4],tris[i+7])
     if(!Number.isFinite(y))continue
     for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){const at=z*64+x;if(y<floor[at])floor[at]=y}
+    for(let k=0;k<9;k+=3){
+      const vx=tris[i+k],vy=tris[i+k+1],vz=tris[i+k+2]
+      if(vx<=ON)edgeAt(0,vz,vy)
+      else if(vx>=256-ON)edgeAt(1,vz,vy)
+      if(vz<=ON)edgeAt(2,vx,vy)
+      else if(vz>=256-ON)edgeAt(3,vx,vy)
+    }
   }
   return floor
 }
@@ -236,12 +252,19 @@ export function walkGroundHeights(visibleAt:(col:number,row:number)=>number,wate
     if(dry&&railCut?.(col,row))value=visible
     else{
       let level=(dry?terrain[at]:water[at])/10
-      // tile-edge vertices are shared with the neighbouring tile's height field, which may see no street: left as is so
-      // the two fields meet without a step
-      if(dry&&streetFloor&&level>visible&&col>0&&row>0&&col<64&&row<64){
+      if(dry&&streetFloor&&level>visible){
         let cap=Infinity
-        for(const [c,r] of [[col-1,row-1],[col,row-1],[col-1,row],[col,row]])
-          if(c>=0&&r>=0&&c<64&&r<64&&streetFloor[r*64+c]<cap)cap=streetFloor[r*64+c]
+        if(col>0&&row>0&&col<64&&row<64){
+          for(const [c,r] of [[col-1,row-1],[col,row-1],[col-1,row],[col,row]])if(streetFloor[r*64+c]<cap)cap=streetFloor[r*64+c]
+        }else{
+          // a tile-edge vertex is shared with the neighbouring tile's height field: capped only by street vertices on
+          // the edge itself, which both tiles see, so the two fields meet without a step
+          const E=64*64
+          if(col===0)cap=Math.min(cap,streetFloor[E+row])
+          if(col===64)cap=Math.min(cap,streetFloor[E+65+row])
+          if(row===0)cap=Math.min(cap,streetFloor[E+130+col])
+          if(row===64)cap=Math.min(cap,streetFloor[E+195+col])
+        }
         if(cap-GROUND_UNDER_STREET<level)level=Math.max(visible,cap-GROUND_UNDER_STREET)
       }
       value=Math.max(visible,level)

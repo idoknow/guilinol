@@ -93,11 +93,35 @@ test('a shore step up to a road just above the ray is still taken (wading exit)'
   assert.equal(column({road: [10.4], ground: [10]}).supportAt(0, 0, 10).y, 10.4)
 })
 
-test('the terrain cap leaves tile-edge vertices alone so neighbouring fields meet', () => {
+test('tile-edge vertices are capped only by street vertices on the shared edge, alike on both tiles', () => {
   const dry = new Int16Array(65 * 65).fill(-32768)
   const terrain = new Int16Array(65 * 65).fill(110)
-  const floor = streetFloorCells(new Float32Array(quad(0, 0, 8, 8, 10.045)))
-  const h = walkGroundHeights(() => 10, dry, terrain, null, floor)
-  assert.ok(Math.abs(h[0 * 65 + 1] - 11) < 1e-4)
-  assert.ok(Math.abs(h[1 * 65 + 1] - 10) < 1e-4)
+  // a road crossing the border: tile A has it up to its east edge, tile B from its west edge
+  const a = walkGroundHeights(
+    () => 10,
+    dry,
+    terrain,
+    null,
+    streetFloorCells(new Float32Array(quad(248, 100, 256, 112, 10.045))),
+  )
+  const b = walkGroundHeights(
+    () => 10,
+    dry,
+    terrain,
+    null,
+    streetFloorCells(new Float32Array(quad(0, 100, 8, 112, 10.045))),
+  )
+  // vertex row 26 (z 104) on the shared edge: east column 64 of A, west column 0 of B
+  assert.ok(Math.abs(a[64 * 65 + 26] - 10) < 1e-4)
+  assert.ok(Math.abs(b[0 * 65 + 26] - 10) < 1e-4)
+  // a road ending 4 m short of the edge leaves the edge vertex (which the neighbour cannot see) at the terrain level
+  const c = walkGroundHeights(
+    () => 10,
+    dry,
+    terrain,
+    null,
+    streetFloorCells(new Float32Array(quad(244, 100, 252, 112, 10.045))),
+  )
+  assert.ok(Math.abs(c[64 * 65 + 26] - 11) < 1e-4)
+  assert.ok(Math.abs(c[63 * 65 + 26] - 10) < 1e-4)
 })
