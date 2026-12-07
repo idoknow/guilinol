@@ -116,12 +116,20 @@ uniform float uNight; uniform vec3 uRoad; uniform vec3 uLamp; uniform vec3 uBake
 export function nightBridge(material:THREE.Material) {
   material.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.bridgeLamp)}
+    Object.assign(shader.uniforms,lampUniforms,{uRoadLamp:{value:c(look.roadLight)}})
     shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
 attribute float aEdge; varying float vEdge;`).replace('#include <begin_vertex>',`#include <begin_vertex>
 vEdge = aEdge;`)
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform float uNight; uniform vec3 uLamp; varying float vEdge;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform vec3 uRoadLamp; varying float vEdge;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
+// IDOK-958: asphalt decks are carriageway, so they catch the same lamp pools and wash as the street they join;
+// without this a deck went near black at night between two lit approaches.
+if (vEdge < -.5) {
+  ${LAMP_FIELD}
+  vec3 lampTint = mix(vec3(dot(uRoadLamp, vec3(.333))), uRoadLamp, .68) * clamp(diffuseColor.rgb / .1, .35, 1.15);
+  totalEmissiveRadiance += lampTint * uNight * (.055 + .42 * pool);
+}
 { float along = fract((vFogWorld.x + vFogWorld.z) / 4.);
   vec2 lizeDelta = vFogWorld.xz - vec2(-1598.667, -184.880);
   vec2 lizeAxis = vec2(.96815, .25038);
@@ -146,7 +154,7 @@ uniform float uNight; uniform vec3 uLamp; varying float vEdge;`).replace('#inclu
   totalEmissiveRadiance += uLamp * uNight * (lamp * 3. + max(vEdge,0.) * max(vEdge,0.) * .3); }
 #endif`)
   }
-  material.customProgramCacheKey = ()=>'guilinol-bridge-night'
+  material.customProgramCacheKey = ()=>'guilinol-bridge-night-2'
 }
 // Landmark materials named `*_lit` carry an emissive factor. Day stays unlit; night multiplies it by uNight.
 export function nightLit(material:THREE.Material) {
