@@ -453,6 +453,10 @@ export function createCarControl() {
           const latDamp = Math.exp(-grip * cdt)
           vLat = T.MathUtils.clamp(projLat * latDamp, -Math.max(4.5, Math.abs(vLong) * .68), Math.max(4.5, Math.abs(vLong) * .68))
           vLong = T.MathUtils.clamp(projLong, revCap, capMs)
+          // IDOK-1089: slip injection and the lateral clamp must never add energy; a handbrake turn may
+          // redistribute speed between long/lat but not exceed the speed it entered with (nor the mode cap).
+          const outSpd = Math.hypot(vLong, vLat), maxOut = Math.min(planarSpd, Math.max(capMs, 0))
+          if (outSpd > maxOut && outSpd > 1e-6) { const k = maxOut / outSpd; vLong *= k; vLat *= k }
         }
         slipAngle = Math.atan2(vLat, Math.max(1.5, Math.abs(vLong)))
         const rawDrift = gtaPhysics
