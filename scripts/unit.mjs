@@ -30,6 +30,7 @@ export const UNIT_TESTS = [
   'web/src/walk/resume-height.test.mjs',
   'web/src/drone/water-return.test.mjs',
   'web/src/look/tree-near-slots.test.mjs',
+  'web/src/play/gameplay-map-pins.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
@@ -42,6 +43,7 @@ export const BLOCKS = {
     'web/src/traffic-duty/fine-terminal/engine.ts',
     'web/src/traffic-duty/handover/ledger.ts',
   ],
+  '地图玩法': ['web/src/play/gameplay-map-pins.ts'],
 }
 const MIN_LINES = 80
 const MAX_SECONDS = 30

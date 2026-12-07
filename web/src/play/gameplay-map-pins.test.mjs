@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict'
+import {existsSync, readdirSync, readFileSync} from 'node:fs'
+import {join, resolve} from 'node:path'
+import test from 'node:test'
+import {
+  GAMEPLAY_ANYWHERE_ENTRIES,
+  GAMEPLAY_CATEGORIES,
+  GAMEPLAY_CATEGORY_BY_ID,
+  GAMEPLAY_FAMILIES,
+  GAMEPLAY_FAMILY_BY_ID,
+  GAMEPLAY_FIXED_PINS,
+  GAMEPLAY_PIN_BY_ID,
+  REGISTERED_GAMEPLAY_MODULES,
+  buildGameplayFixedPins,
+  clusterGameplayPins,
+  formatDistance,
+  searchAnywhere,
+  searchGameplay,
+  separateCoincidentPins,
+} from './gameplay-map-pins.ts'
+import {
+  GAMEPLAY_ICONS,
+  GAMEPLAY_ICON_IDS,
+  MINI_SCALE,
+  TIER_SIZE,
+  gameplayBadgeStyle,
+  landmarkBadgeStyle,
+  ownedEbikeStyle,
+  renderIconSvg,
+  scenicBadgeStyle,
+  spriteScale,
+} from './gameplay-map-icons/index.ts'
+import {inRegion} from '../../../lib/play-region.ts'
+
+const ROOT = resolve(import.meta.dirname, '../../..')
+
+/**
+ * 非独立玩法入口的底层设施 / 引擎 / UI 目录白名单。
+ * 以后在 `web/src/` 下新增任何可体验玩法目录时，不要把它塞进白名单，
+ * 而必须在 `web/src/play/gameplay-map-pins.ts` 和 `web/src/play/gameplay-map-icons/index.ts`
+ * 登记专属定制矢量图标与体验点位。
+ */
+const NON_GAMEPLAY_INFRA_DIRS = new Set([
+  'achievements',
+  'admin',
+  'ambient',
+  'boot',
+  'carpool',
+  'citizen',
+  'city-upgrade',
+  'combat',
+  'drive',
+  'emote',
+  'game',
+  'gear',
+  'input',
+  'intro',
+  'lib',
+  'locomotion',
+  'look',
+  'map',
+  'onboarding',
+  'play',
+  'sim',
+  'smoke',
+  'traffic',
+  'ui',
+  'walk',
+])
+
+const BLOCKED_BRANDS = ['万达', '万象城', '恒大', '海底捞', '星巴克', '肯德基', '麦当劳', '蜜雪冰城']
+const EMOJI_RE = /\p{Extended_Pictographic}/u
+const CJK_RE = /[\u3400-\u9fff]/
+
+test('全仓玩法模块均已在 gameplay-map-pins.ts 登记且源码路径真实存在', () => {
+  assert.ok(GAMEPLAY_FAMILIES.length === 5, `预期 5 个矿物色家族，实际 ${GAMEPLAY_FAMILIES.length}`)
+  assert.ok(GAMEPLAY_CATEGORIES.length >= 24, `预期至少 24 类玩法，实际 ${GAMEPLAY_CATEGORIES.length}`)
+
+  const registeredDirs = new Set()
+  for (const mod of REGISTERED_GAMEPLAY_MODULES) {
+    const abs = join(ROOT, mod.path)
+    assert.ok(existsSync(abs), `登记的玩法模块路径不存在：${mod.path}`)
+    assert.ok(mod.categories.length >= 1, `模块 ${mod.path} 至少关联 1 个玩法类别`)
+    const parts = mod.path.split('/')
+    if (parts[0] === 'web' && parts[1] === 'src' && parts[2]) registeredDirs.add(parts[2])
+  }
+
+  // 自动扫 web/src/* 目录：新增任何未登记的新玩法目录直接拦截！
+  const srcDirs = readdirSync(join(ROOT, 'web/src'), {withFileTypes: true})
+    .filter(d => d.isDirectory())
+    .map(d => d.name)
+  for (const dir of srcDirs) {
+    if (NON_GAMEPLAY_INFRA_DIRS.has(dir)) continue
+    assert.ok(
+      registeredDirs.has(dir),
+      `发现未登记到 gameplay-map-pins.ts 的玩法目录 web/src/${dir}！请为该玩法补充定制 SVG 图标与点位登记（见 docs/gameplay-map-pins.md）。`,
+    )
+  }
+})
+
+test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图形图标（禁 Emoji / 禁汉字 / 禁复用）', () => {
+  const usedIcons = new Set()
+  for (const cat of GAMEPLAY_CATEGORIES) {
+    assert.ok(cat.family in GAMEPLAY_FAMILY_BY_ID, `未知家族：${cat.family}`)
+    assert.ok(cat.iconId in GAMEPLAY_ICONS, `玩法 ${cat.id} 缺少对应矢量图标 ${cat.iconId}`)
+    assert.ok(!usedIcons.has(cat.iconId), `不同玩法类别禁止复用同一图标 ID：${cat.iconId}（冲突：${cat.id}）`)
+    usedIcons.add(cat.iconId)
+  }
+
+  assert.equal(
+    GAMEPLAY_ICON_IDS.length,
+    30,
+    `预期 30 枚矢量图标（25 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+  )
+
+  for (const iconId of GAMEPLAY_ICON_IDS) {
+    const def = GAMEPLAY_ICONS[iconId]
+    assert.equal(def.viewBox, '0 0 24 24', `图标 ${iconId} 必须使用 24×24 网格`)
+    assert.ok(def.shapes.length >= 1, `图标 ${iconId} 不能为空`)
+    for (const s of def.shapes) {
+      if (s.t === 'path') assert.ok(s.d.trim().length >= 4, `图标 ${iconId} 存在空 path`)
+      if (s.t === 'circle')
+        assert.ok(Number.isFinite(s.cx) && Number.isFinite(s.cy) && s.r > 0, `图标 ${iconId} circle 非法`)
+      if (s.t === 'rect') assert.ok(s.w > 0 && s.h > 0, `图标 ${iconId} rect 非法`)
+      if (s.t === 'polygon') assert.ok(s.points.trim().split(/[\s,]+/).length >= 6, `图标 ${iconId} polygon 顶点不足`)
+    }
+
+    const plainSvg = renderIconSvg(iconId, {size: 24})
+    assert.ok(plainSvg.startsWith('<svg') && plainSvg.endsWith('</svg>'), `图标 ${iconId} SVG 输出格式异常`)
+    assert.ok(!/<text\b/i.test(plainSvg), `图标 ${iconId} 严禁使用 <text> 汉字/字母冒充图形`)
+    assert.ok(!EMOJI_RE.test(plainSvg), `图标 ${iconId} 严禁使用 Emoji`)
+    assert.ok(!CJK_RE.test(plainSvg), `图标 ${iconId} SVG 内严禁出现汉字`)
+    assert.ok(!plainSvg.includes('--'), `图标 ${iconId} SVG 内严禁出现 "--"（会破坏 CSS mask）`)
+  }
+
+  // 同时验证带三明治底托（ink / street × tier1/2/3 / scenic done&undone / owned / landmark）渲染干净无违规
+  for (const palette of ['ink', 'street']) {
+    for (const fam of GAMEPLAY_FAMILIES) {
+      for (const tier of [1, 2, 3]) {
+        const svg = renderIconSvg(fam.iconId, {
+          size: TIER_SIZE[tier],
+          badge: gameplayBadgeStyle(fam.palette[palette], tier, palette),
+        })
+        assert.ok(svg.includes('<svg') && !/<text\b/i.test(svg) && !svg.includes('--'))
+      }
+    }
+    for (const done of [false, true]) {
+      const svg = renderIconSvg('scenic_photo', {size: 23, badge: scenicBadgeStyle(done, palette)})
+      assert.ok(svg.includes('<svg') && !/<text\b/i.test(svg))
+    }
+    assert.ok(renderIconSvg('owned_ebike', {size: 22, badge: ownedEbikeStyle(palette)}).includes('<svg'))
+    assert.ok(
+      renderIconSvg('lm_scenic', {size: 16, badge: landmarkBadgeStyle('#2f5d4b', '#f4efe2', 1)}).includes('<svg'),
+    )
+  }
+  assert.equal(MINI_SCALE > 0 && MINI_SCALE < 1, true)
+  assert.equal(spriteScale(1), 2)
+  assert.equal(spriteScale(2.5), 3)
+})
+
+test('每个固定玩法类别至少有 1 个有效点位、随地玩法完整、无非法坐标与重复冲突', () => {
+  const fixedCategories = GAMEPLAY_CATEGORIES.filter(c => c.placement === 'fixed')
+  const anywhereCategories = GAMEPLAY_CATEGORIES.filter(c => c.placement === 'anywhere')
+  const countsByCat = new Map()
+  const ids = new Set()
+
+  assert.equal(GAMEPLAY_FIXED_PINS.length, buildGameplayFixedPins().length)
+  assert.equal(GAMEPLAY_PIN_BY_ID.size, GAMEPLAY_FIXED_PINS.length)
+
+  for (const p of GAMEPLAY_FIXED_PINS) {
+    assert.ok(p.id && !ids.has(p.id), `重复或空点位 ID：${p.id}`)
+    ids.add(p.id)
+    assert.ok(p.category in GAMEPLAY_CATEGORY_BY_ID, `未知玩法类别：${p.category}`)
+    assert.equal(p.family, GAMEPLAY_CATEGORY_BY_ID[p.category].family, `点位 ${p.id} 家族不匹配`)
+    assert.equal(p.iconId, GAMEPLAY_CATEGORY_BY_ID[p.category].iconId, `点位 ${p.id} 图标 ID 不匹配`)
+    assert.ok(Number.isFinite(p.x) && Number.isFinite(p.z), `点位 ${p.id} 坐标含 NaN/Infinity`)
+    assert.ok(Math.abs(p.x) <= 40000 && Math.abs(p.z) <= 40000, `点位 ${p.id} 坐标超出桂林世界范围：(${p.x}, ${p.z})`)
+    assert.ok(
+      p.name.length >= 2 && p.shortName.length >= 2 && p.shortName.length <= 6,
+      `点位 ${p.id} 名称/短名异常：${p.name}/${p.shortName}`,
+    )
+    assert.ok(!EMOJI_RE.test(p.name) && !EMOJI_RE.test(p.sub), `点位 ${p.id} 禁止出现 Emoji`)
+    for (const brand of BLOCKED_BRANDS) {
+      assert.ok(!p.name.includes(brand) && !p.sub.includes(brand), `点位 ${p.id} 含禁用真实商标 "${brand}"`)
+    }
+    countsByCat.set(p.category, (countsByCat.get(p.category) ?? 0) + 1)
+  }
+
+  for (const c of fixedCategories) {
+    assert.ok((countsByCat.get(c.id) ?? 0) >= 1, `固定玩法类别 ${c.id} 未登记任何地图点位`)
+  }
+  assert.equal(GAMEPLAY_ANYWHERE_ENTRIES.length, anywhereCategories.length, '随地玩法入口数量必须与类别定义一致')
+  for (const c of anywhereCategories) {
+    assert.ok(
+      GAMEPLAY_ANYWHERE_ENTRIES.some(e => e.category === c.id),
+      `随地玩法 ${c.id} 缺少地图入口`,
+    )
+  }
+
+  // 同类别点位之间禁止出现 < 2m 的意外重复（跨类别共享真实路口如十字街由 separateCoincidentPins 在屏幕空间拆开）
+  const corePins = GAMEPLAY_FIXED_PINS.filter(p => p.category !== 'bus_stop')
+  for (let i = 0; i < corePins.length; i++) {
+    for (let j = i + 1; j < corePins.length; j++) {
+      const a = corePins[i],
+        b = corePins[j]
+      if (a.category !== b.category) continue
+      const dist = Math.hypot(a.x - b.x, a.z - b.z)
+      assert.ok(dist >= 2, `同类别点位重合冲突（${dist.toFixed(2)}m）：${a.id} (${a.name}) <-> ${b.id} (${b.name})`)
+    }
+  }
+
+  const manifestPath = join(ROOT, 'public/world/manifest.json')
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    if (manifest.region) {
+      for (const p of corePins) {
+        if (p.category === 'airport_hall' && !inRegion(manifest, p.x, p.z)) continue // 小开发包不含临桂机场属预期
+        assert.ok(inRegion(manifest, p.x, p.z), `核心玩法点位落在开放区外：${p.id} (${p.x}, ${p.z})`)
+      }
+    }
+  }
+})
+
+test('Three.js 耦合源文件的同步坐标零漂移（米粉店 / 交通劝导站 / 10 处水岸码头）', () => {
+  // 1) 米粉店坐标与 web/src/mifen/entry.ts 严格一致
+  const mifenSrc = readFileSync(join(ROOT, 'web/src/mifen/entry.ts'), 'utf8')
+  const mx = Number(mifenSrc.match(/SHOP_CENTER_X\s*=\s*(-?[\d.]+)/)?.[1])
+  const mz = Number(mifenSrc.match(/SHOP_CENTER_Z\s*=\s*(-?[\d.]+)/)?.[1])
+  const mifenPin = GAMEPLAY_PIN_BY_ID.get('mifen')
+  assert.ok(mifenPin && Math.hypot(mifenPin.x - mx, mifenPin.z - mz) < 0.01, `米粉店坐标与 mifen/entry.ts 漂移`)
+
+  // 2) 解放桥劝导站与 web/src/traffic-duty/npc-officer.ts 严格一致
+  const officerSrc = readFileSync(join(ROOT, 'web/src/traffic-duty/npc-officer.ts'), 'utf8')
+  const spotBlock = officerSrc.match(/JIEFANG_OFFICER_SPOT\s*=\s*\{([\s\S]*?)\}/)?.[1] ?? ''
+  const ox = Number(spotBlock.match(/x:\s*(-?[\d.]+)/)?.[1])
+  const oz = Number(spotBlock.match(/z:\s*(-?[\d.]+)/)?.[1])
+  const dutyPin = GAMEPLAY_PIN_BY_ID.get('traffic_duty')
+  assert.ok(dutyPin && Math.hypot(dutyPin.x - ox, dutyPin.z - oz) < 0.01, `交通劝导站坐标与 npc-officer.ts 漂移`)
+
+  // 3) 10 处水岸码头与 web/src/walk/boat.ts PRIOR_MOORINGS 全部同步
+  const boatSrc = readFileSync(join(ROOT, 'web/src/walk/boat.ts'), 'utf8')
+  const moorBlock = boatSrc.match(/PRIOR_MOORINGS[\s\S]*?=\s*\{([\s\S]*?)\n\}/)?.[1] ?? ''
+  const moorCoords = [...moorBlock.matchAll(/bank:\s*\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]/g)].map(m => [
+    Number(m[1]),
+    Number(m[2]),
+  ])
+  const boatPins = GAMEPLAY_FIXED_PINS.filter(p => p.category === 'boat_dock')
+  assert.equal(moorCoords.length, 10, `预期 walk/boat.ts 有 10 处码头，实际 ${moorCoords.length}`)
+  assert.equal(boatPins.length, 10, `预期地图登记 10 处划船码头，实际 ${boatPins.length}`)
+  for (const [bx, bz] of moorCoords) {
+    assert.ok(
+      boatPins.some(p => Math.hypot(p.x - bx, p.z - bz) < 0.01),
+      `缺少或漂移的码头坐标：(${bx}, ${bz})`,
+    )
+  }
+})
+
+test('屏幕空间聚合、距离格式化与搜索逻辑确定且无副作用', () => {
+  assert.deepEqual(clusterGameplayPins([], {radiusPx: 28}), [])
+  const sample = [
+    {pin: {id: 'a', tier: 1, family: 'food_work'}, x: 100, y: 100, worldX: 0, worldZ: 0},
+    {pin: {id: 'b', tier: 2, family: 'food_work'}, x: 112, y: 106, worldX: 10, worldZ: 5},
+    {pin: {id: 'c', tier: 2, family: 'city_life'}, x: 115, y: 108, worldX: 12, worldZ: 6},
+    {pin: {id: 'd', tier: 2, family: 'city_life'}, x: 300, y: 300, worldX: 200, worldZ: 200},
+  ]
+
+  // 混合聚合：a/b/c 合成 1 枚 count=3 聚合章，d 单独保留；输入打乱后结果完全一致
+  const mixed = clusterGameplayPins(sample, {radiusPx: 30})
+  const reversed = clusterGameplayPins([...sample].reverse(), {radiusPx: 30})
+  assert.deepEqual(mixed, reversed)
+  assert.equal(mixed.length, 2)
+  assert.equal(mixed[0].kind, 'cluster')
+  assert.equal(mixed[0].count, 3)
+  assert.equal(mixed[0].primary.id, 'a')
+  assert.equal(mixed[1].kind, 'pin')
+  assert.equal(mixed[1].pin.id, 'd')
+
+  // 同家族 + Tier 1 独立：a 单独，b/c 不同家族不合并
+  const mid = clusterGameplayPins(sample, {radiusPx: 30, sameFamily: true, standaloneTier: 1})
+  assert.equal(mid.filter(i => i.kind === 'pin').length, 4)
+
+  // 家族过滤
+  const onlyFood = clusterGameplayPins(sample, {radiusPx: 30, family: 'food_work'})
+  assert.equal(onlyFood.length, 1)
+  assert.equal(onlyFood[0].kind, 'cluster')
+  assert.equal(onlyFood[0].count, 2)
+
+  // 同点屏幕空间拆开（例如十字街景册 + 外卖起点共享 [-881,-165]）
+  const fanned = separateCoincidentPins([
+    {pin: {id: 'spot-crossing', tier: 2, family: 'scenic_water'}, x: 400, y: 300, worldX: -881, worldZ: -165},
+    {pin: {id: 'mission-noodle-03', tier: 2, family: 'duty_mission'}, x: 400, y: 300, worldX: -881, worldZ: -165},
+  ])
+  assert.equal(fanned.length, 2)
+  assert.ok(Math.hypot(fanned[0].x - fanned[1].x, fanned[0].y - fanned[1].y) >= 32)
+  assert.equal(fanned[0].worldX, -881)
+  assert.equal(fanned[1].worldX, -881)
+
+  // 多点挤一团：多轮求解后两两中心 ≥ 32px，世界坐标不动，输入顺序不影响结果
+  const crowd = Array.from({length: 9}, (_, i) => ({
+    pin: {id: `p${i}`, tier: 1 + (i % 3), family: 'city_life'},
+    x: 200 + (i % 3) * 8,
+    y: 200 + Math.floor(i / 3) * 8,
+    worldX: i,
+    worldZ: -i,
+  }))
+  const solved = separateCoincidentPins(crowd, 32)
+  assert.deepEqual(solved, separateCoincidentPins([...crowd].reverse(), 32))
+  for (let i = 0; i < solved.length; i++) {
+    assert.equal(solved[i].worldZ, -solved[i].worldX)
+    for (let j = i + 1; j < solved.length; j++) {
+      assert.ok(
+        Math.hypot(solved[i].x - solved[j].x, solved[i].y - solved[j].y) >= 32,
+        `${solved[i].pin.id}/${solved[j].pin.id} 未拉开到 32px`,
+      )
+    }
+  }
+
+  // 距离格式化与搜索
+  assert.equal(formatDistance(4), '1m')
+  assert.equal(formatDistance(324), '320m')
+  assert.equal(formatDistance(1460), '1.5km')
+  assert.equal(formatDistance(15200), '15km')
+  assert.deepEqual(searchGameplay(''), [])
+  assert.ok(searchGameplay('米粉').some(p => p.id === 'mifen'))
+  assert.ok(searchGameplay('劝导').some(p => p.id === 'traffic_duty'))
+  assert.ok(searchGameplay('游泳').some(p => p.id === 'swim-xiangbi'))
+  assert.ok(searchGameplay('骆驼').some(p => p.category === 'qixing_park'))
+  assert.deepEqual(searchAnywhere(''), [])
+  assert.ok(searchAnywhere('麻将').some(e => e.id === 'cards'))
+  assert.ok(searchAnywhere('无人机').some(e => e.id === 'drone'))
+  assert.ok(searchAnywhere('打车').some(e => e.id === 'taxi_ride'))
+})
