@@ -13,6 +13,7 @@ import {chamferBox, type V3} from './vehicle-parts'
 //   自带外卖箱 / 一体尾箱的车型不再加装；装了尾箱或尾翼时由调用方隐藏原厂扶手（buildTwoWheelGeometry 的 grabRail）。
 // - 金色避震下端落在平叉 / 后下叉上表面的固定座上（所有电摩共用同一减震线）；底盘灯条贴踏板外侧下沿。
 // 风挡几何是 4 条横向弧带组成的双面复合曲面，发射时 alpha < 1，调用方按半透明玻璃单独渲染。
+// 螺旋弹簧（springGeometry）、贴倒角的八边形箱腰带（belt）和风挡曲面（screen）也供 two-wheel-models.ts 车身复用。
 
 export const cowlLamp = {y: 1.106, z: -0.448}
 export const steeringZ = -0.43
@@ -20,7 +21,7 @@ export const steeringZ = -0.43
 type Mount = 'front' | 'body' | 'glow'
 type Emit = (joint: Mount, geometry: T.BufferGeometry, color: number, alpha: number) => void
 /** Windscreen: bottom centre (yb, zb), lean from vertical, horizontal wrap radius, curl (rad) over the height. */
-type Screen = {w: number; h: number; yb: number; zb: number; lean: number; radius: number; curl: number}
+export type Screen = {w: number; h: number; yb: number; zb: number; lean: number; radius: number; curl: number}
 
 const yAxis = new T.Vector3(0, 1, 0)
 const along = new T.Vector3()
@@ -45,7 +46,7 @@ function screenPoint(s: Screen, x: number, v: number): V3 {
 }
 
 /** Double-sided curved windscreen (6 × 4 cells, both windings); the upper edge narrows into a visor. */
-function screen(s: Screen) {
+export function screen(s: Screen) {
   const pos: number[] = []
   const P = (x: number, v: number) => screenPoint(s, x * (1 - (0.14 * v) / s.h), v)
   for (let j = 0; j < 4; j++)
@@ -63,21 +64,45 @@ function screen(s: Screen) {
   return g
 }
 
+/**
+ * Helical coil spring round the a→b axis between fractions t0..t1: `turns` full turns of radius r, wire radius
+ * `w`, `per` straight runs per turn (reads as a real coil from every side at a fraction of a torus stack).
+ */
+export function springGeometry(a: V3, b: V3, t0: number, t1: number, r: number, w: number, turns: number, per = 6) {
+  const d = new T.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+  const len = d.length()
+  const pts: T.Vector3[] = []
+  for (let i = 0; i <= turns * 12; i++) {
+    const t = i / (turns * 12)
+    const ang = t * turns * 2 * Math.PI
+    pts.push(new T.Vector3(Math.cos(ang) * r, (t0 + (t1 - t0) * t) * len, Math.sin(ang) * r))
+  }
+  const coil = new T.TubeGeometry(new T.CatmullRomCurve3(pts), Math.round(turns * per), w, 3, false)
+  coil.applyQuaternion(turn.setFromUnitVectors(yAxis, d.normalize()))
+  return coil.translate(a[0], a[1], a[2])
+}
+
+/**
+ * Octagonal belt hugging a chamferBox(w, ·, d, c) round its sides, `e` metres proud: lid seams and trim bands
+ * follow the box's chamfered vertical corners instead of poking out past them as square strips.
+ */
+export function belt(w: number, d: number, c: number, h: number, e = 0.003) {
+  const x = w / 2 + e
+  const z = d / 2 + e
+  const k = c - 0.4 * e
+  const ring = [x, k - z, x, z - k, x - k, z, k - x, z, -x, z - k, -x, k - z, k - x, -z, x - k, -z]
+  const pts: T.Vector2[] = []
+  for (let i = 0; i < ring.length; i += 2) pts.push(new T.Vector2(ring[i], ring[i + 1]))
+  const g = new T.ExtrudeGeometry(new T.Shape(pts), {depth: h, bevelEnabled: false})
+  return g.rotateX(Math.PI / 2).translate(0, h / 2, 0)
+}
+
 /** Coil-over shock along a→b: gold body on the upper half, helical spring on the lower part, mounting eyes. */
 function coilShock(emit: Emit, a: V3, b: V3, body: number, spring: number, gold: number, dark: number) {
   const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-  const len = Math.hypot(d[0], d[1], d[2])
   const at = (t: number): V3 => [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
   emit('body', rod(body, at(0.46), at(0.97), 8), gold, 1)
-  const pts: T.Vector3[] = []
-  for (let i = 0; i <= 48; i++) {
-    const t = i / 48
-    const ang = t * 12 * Math.PI
-    pts.push(new T.Vector3(Math.cos(ang) * spring, (0.08 + 0.54 * t) * len, Math.sin(ang) * spring))
-  }
-  const coil = new T.TubeGeometry(new T.CatmullRomCurve3(pts), 30, 0.0045, 3, false)
-  coil.applyQuaternion(turn.setFromUnitVectors(yAxis, along.set(d[0] / len, d[1] / len, d[2] / len)))
-  emit('body', coil.translate(a[0], a[1], a[2]), gold, 1)
+  emit('body', springGeometry(a, b, 0.08, 0.62, spring, 0.0045, 6), gold, 1)
   for (const t of [0.02, 0.99]) {
     emit('body', new T.CylinderGeometry(0.014, 0.014, 0.032, 6).rotateZ(Math.PI / 2).translate(...at(t)), dark, 1)
   }
@@ -165,8 +190,9 @@ export function accessories(
     box('body', dark, [w * 0.8, 0.014, d * 0.8], [0, yb - 0.007, zc])
     if (emoto) for (const side of [-1, 1]) box('body', dark, [0.025, 0.11, 0.06], [side * 0.1, yb - 0.065, zc + 0.02])
     emit('body', chamferBox(w, h, d, 0.025).translate(0, yb + h / 2, zc), delivery ? 0xd99b2a : dark, 1)
-    box('body', 0x15171a, [w + 0.004, 0.008, d + 0.004], [0, yb + h * 0.72, zc])
-    box('body', delivery ? dark : paint, [w + 0.01, 0.018, d + 0.01], [0, yb + h - 0.009, zc])
+    // Lid seam and lid band follow the chamfered corners (never square strips poking out past them).
+    emit('body', belt(w, d, 0.025, 0.008).translate(0, yb + h * 0.72, zc), 0x15171a, 1)
+    emit('body', belt(w, d, 0.025, 0.016, 0.004).translate(0, yb + h - 0.036, zc), delivery ? dark : paint, 1)
     box('body', metal, [0.05, 0.03, 0.012], [0, yb + h * 0.6, zc + d / 2 + 0.006])
     box('body', 0xc83a22, [w * 0.55, 0.022, 0.004], [0, yb + h * 0.38, zc + d / 2 + 0.002])
   }

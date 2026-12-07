@@ -68,59 +68,62 @@ export interface TwoWheelCatalogEntry {
 
 type Swatch = readonly [number, string]
 
-/** Street neutrals: whites, blacks, cement grey, space grey, liquid silver. */
+/**
+ * Seven street neutrals, each one clearly apart from the others (one cool white, one warm white, one true black,
+ * one blue-black, one silver, two greys of different depth): no slot repeats another's look.
+ */
 const N = {
-  pearl: [0xeceae4, '珍珠白'],
-  cream: [0xe9e2d2, '暖奶白'],
-  matte: [0x1c1e21, '哑光曜石黑'],
-  gloss: [0x15171a, '亮黑'],
-  cement: [0x8f9396, '纳多水泥灰'],
-  space: [0x5d6268, '太空灰'],
-  silver: [0xb9bec4, '液态金属银'],
+  pearl: [0xeef0f2, '冷珍珠白'],
+  porcelain: [0xe6d8bf, '暖瓷白'],
+  obsidian: [0x141518, '曜石黑'],
+  inkBlack: [0x1b2536, '深炭墨蓝黑'],
+  silver: [0xc3c8cd, '液态银'],
+  cement: [0x8c9093, '纳多水泥灰'],
+  titanium: [0x4d5157, '深钛灰'],
 } as const satisfies Record<string, Swatch>
 
 /** Retro accents (oat milk tea, avocado, glacier mist blue, sakura pink). */
 const RETRO = {
-  oat: [0xcdb79a, '燕麦奶茶米'],
-  avocado: [0x9cae6b, '牛油果绿'],
-  mist: [0x9fb8c8, '冰川雾蓝'],
-  sakura: [0xe6b9bf, '樱花粉'],
+  oat: [0xc8ad86, '燕麦奶茶'],
+  avocado: [0x93a85e, '牛油果绿'],
+  mist: [0x8fb1c9, '冰川雾蓝'],
+  sakura: [0xe3a9b3, '樱花粉'],
 } as const satisfies Record<string, Swatch>
 
 /** Tech / sport accents (dark mecha green, flame red, electric orange, deep sea blue). */
 const SPORT = {
-  mecha: [0x2f4a3c, '机甲暗夜绿'],
-  flame: [0xb8262b, '烈焰红'],
-  volt: [0xe0662a, '电光橙'],
-  deep: [0x1f3d66, '深海蓝'],
+  mecha: [0x2f5a42, '机甲暗夜绿'],
+  flame: [0xbf2228, '烈焰红'],
+  volt: [0xe8681f, '电光橙'],
+  deep: [0x23559a, '深海蓝'],
 } as const satisfies Record<string, Swatch>
 
-/** Utility accents (ink navy, brick red, army green). */
+/** Utility accents (brick red, army green, Li River teal). */
 const UTIL = {
-  ink: [0x23324a, '深墨蓝'],
-  brick: [0x8e3b2e, '砖红'],
-  army: [0x56603f, '军绿'],
+  brick: [0x9a3a2a, '砖红'],
+  army: [0x5b673f, '军绿'],
+  teal: [0x2c7c78, '漓江青'],
 } as const satisfies Record<string, Swatch>
 
 const sw = ([hex, name]: Swatch, weight: number): TwoWheelPaintSwatch => ({hex, weight, name})
 
-/** Retro bodies: six neutrals (66 %) + four retro accents (34 %), accents in the given order. */
-function retro(accents: readonly Swatch[]): TwoWheelPaintSwatch[] {
-  const keys = [N.pearl, N.cream, N.matte, N.gloss, N.cement, N.silver]
-  return [...keys.map((k, i) => sw(k, [15, 13, 11, 9, 9, 9][i])), ...accents.map((a, i) => sw(a, [10, 9, 8, 7][i]))]
+/** Neutral weights by slot (71 %) and accent weights (29 %): ten distinct slots, neutrals 65–78 % of the street. */
+const NEUTRAL_W = [14, 11, 11, 9, 9, 9, 8]
+const ACCENT_W = [11, 10, 8]
+
+function palette(order: readonly (keyof typeof N)[], accents: readonly Swatch[]): TwoWheelPaintSwatch[] {
+  return [...order.map((k, i) => sw(N[k], NEUTRAL_W[i])), ...accents.map((a, i) => sw(a, ACCENT_W[i]))]
 }
 
-/** Tech / sport bodies: six neutrals led by black (66 %) + four sport accents (34 %). */
-function sport(accents: readonly Swatch[]): TwoWheelPaintSwatch[] {
-  const keys = [N.matte, N.pearl, N.gloss, N.cement, N.space, N.silver]
-  return [...keys.map((k, i) => sw(k, [14, 13, 10, 10, 9, 10][i])), ...accents.map((a, i) => sw(a, [10, 9, 8, 7][i]))]
-}
-
-/** Workhorse bodies: seven neutrals (79 %) + three deep utility accents (21 %). */
-function utility(accents: readonly Swatch[]): TwoWheelPaintSwatch[] {
-  const keys = [N.pearl, N.matte, N.silver, N.cream, N.gloss, N.cement, N.space]
-  return [...keys.map((k, i) => sw(k, [16, 14, 10, 10, 10, 10, 9][i])), ...accents.map((a, i) => sw(a, [9, 7, 5][i]))]
-}
+/** Retro bodies: whites first. */
+const retro = (accents: readonly Swatch[]) =>
+  palette(['pearl', 'porcelain', 'obsidian', 'silver', 'cement', 'inkBlack', 'titanium'], accents)
+/** Tech / sport bodies: black first. */
+const sport = (accents: readonly Swatch[]) =>
+  palette(['obsidian', 'pearl', 'titanium', 'cement', 'inkBlack', 'silver', 'porcelain'], accents)
+/** Workhorse bodies: white and black first, then the greys. */
+const utility = (accents: readonly Swatch[]) =>
+  palette(['pearl', 'obsidian', 'silver', 'titanium', 'cement', 'inkBlack', 'porcelain'], accents)
 
 const SHARED_COLOR = 0x5e7680
 
@@ -148,18 +151,18 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     base: 'ebike',
     label: '新国标轻便电动自行车',
     plate: 'green',
-    plateNo: '3171',
+    plateNo: '317158',
     shield: null,
     width: 0.33,
     street: 22,
-    paints: retro([RETRO.mist, RETRO.avocado, RETRO.oat, RETRO.sakura]),
+    paints: retro([RETRO.mist, RETRO.avocado, RETRO.sakura]),
     fit: BIKE_FIT,
   },
   ebike_shared: {
     base: 'ebike',
     label: '共享电单车',
     plate: 'green',
-    plateNo: '6815',
+    plateNo: '681573',
     shield: null,
     width: 0.33,
     street: 8,
@@ -176,7 +179,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'wide',
     width: 0.49,
     street: 18,
-    paints: utility([UTIL.ink, UTIL.brick, UTIL.army]),
+    paints: utility([UTIL.teal, UTIL.brick, UTIL.army]),
     fit: FIT,
   },
   emoto_guiwang: {
@@ -187,7 +190,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'turtle',
     width: 0.6,
     street: 9,
-    paints: retro([RETRO.oat, RETRO.avocado, RETRO.mist, RETRO.sakura]),
+    paints: retro([RETRO.oat, RETRO.avocado, RETRO.mist]),
     fit: {...FIT, boardHalf: 0.219, box: [0.84, 0.86], wing: [0.82, 0.93]},
   },
   emoto_mecha: {
@@ -198,7 +201,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'mecha',
     width: 0.47,
     street: 6,
-    paints: sport([SPORT.mecha, SPORT.volt, SPORT.deep, SPORT.flame]),
+    paints: sport([SPORT.mecha, SPORT.volt, SPORT.deep]),
     fit: {...FIT, wing: [0.86, 0.9]},
   },
   emoto_halo: {
@@ -209,7 +212,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'slab',
     width: 0.5,
     street: 5,
-    paints: sport([SPORT.deep, SPORT.mecha, SPORT.flame, SPORT.volt]),
+    paints: sport([SPORT.deep, SPORT.flame, SPORT.volt]),
     fit: FIT,
   },
   emoto_pebble: {
@@ -220,7 +223,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'pebble',
     width: 0.46,
     street: 7,
-    paints: retro([RETRO.sakura, RETRO.oat, RETRO.mist, RETRO.avocado]),
+    paints: retro([RETRO.sakura, RETRO.oat, RETRO.mist]),
     fit: {...FIT, boardHalf: 0.189},
   },
   emoto_xunying: {
@@ -231,7 +234,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'beak',
     width: 0.5,
     street: 4,
-    paints: sport([SPORT.flame, SPORT.deep, SPORT.volt, SPORT.mecha]),
+    paints: sport([SPORT.flame, SPORT.deep, SPORT.mecha]),
     fit: {...FIT, box: [0.86, 0.86], wing: [0.87, 0.95]},
   },
   emoto_guihuo: {
@@ -242,7 +245,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'dart',
     width: 0.41,
     street: 3,
-    paints: sport([SPORT.flame, SPORT.volt, SPORT.mecha, SPORT.deep]),
+    paints: sport([SPORT.flame, SPORT.volt, SPORT.mecha]),
     fit: {...FIT, boardHalf: 0.169, spot: [0.49, 0.5], box: [0.9, 0.8], wing: [0.92, 0.86]},
   },
   emoto_cargo: {
@@ -253,8 +256,8 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'wide',
     width: 0.52,
     street: 8,
-    paints: utility([UTIL.army, UTIL.ink, UTIL.brick]),
-    fit: {...FIT, boardHalf: 0.229, box: [0.79, 0.8], wing: [0.86, 0.96]},
+    paints: utility([UTIL.army, UTIL.teal, UTIL.brick]),
+    fit: {...FIT, boardHalf: 0.229, box: [0.816, 0.8], wing: [0.89, 0.96]},
   },
   emoto_delivery: {
     base: 'emoto',
@@ -264,7 +267,7 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     shield: 'wide',
     width: 0.49,
     street: 7,
-    paints: utility([UTIL.ink, UTIL.army, UTIL.brick]),
+    paints: utility([UTIL.teal, UTIL.army, UTIL.brick]),
     fit: {...FIT, box: null, wing: [1.22, 0.86], screen: true},
   },
   emoto_cruiser: {
@@ -273,9 +276,9 @@ const ENTRIES: Readonly<Record<TwoWheelModelId, Entry>> = {
     plate: 'yellow',
     plateNo: '16D37',
     shield: 'fairing',
-    width: 0.54,
+    width: 0.56,
     street: 3,
-    paints: utility([UTIL.ink, UTIL.brick, UTIL.army]),
+    paints: utility([UTIL.brick, UTIL.teal, UTIL.army]),
     fit: {...FIT, boardHalf: 0.209, box: null, wing: [1.03, 0.88], screen: true},
   },
 }
