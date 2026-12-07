@@ -1,0 +1,8 @@
+{
+  "fix": "z-water-banks",
+  "class": "A",
+  "step": "water_banks",
+  "summary": "临水道路的岸坡（IDOK-1172，IDOK-1153 修复④）：z-road-terrain-grade 只抬干地，路和水之间的湿格点仍是河床高度，路沿成了临水竖墙。本步骤从每条贴地路面向水面拉一条岸坡剖面：路边 1.5 m 内与路面齐平，往外每米降 0.5 m，最远 6 m；水边 2 格内的格点（含湿格点）只抬不压，抬出水面的湿格点变成岸，水面在岸脚截断。剩下的陡段由地面着色器画成石砌护岸（坡度 >40° 全石），缓坡是草岸。路面、碰撞不动（沿用 settle 天花板）；桥面下留 0.8 m。排在 z-road-terrain-grade 之后。",
+  "params": {"reach": 1.5, "slope": 0.5, "bankReach": 6.0, "shoreBand": 2, "maxLift": 8.0, "deckClearance": 0.8, "deckReach": 8, "maxSlope": 1.5, "rings": 2, "keepWet": 12},
+  "places": []
+}
