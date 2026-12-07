@@ -29,7 +29,6 @@ const {
 const { castleSeat, CAPACITY, DURATION } = await import('../rides/dream.castle/seat.ts')
 const water = await import('../rides/dream.water/seat.ts')
 
-const yuelao = await import('../rides/mantuoluo.yuelao/seat.ts')
 const { rideDuration } = await import('../play/ride-flow.ts')
 
 const fuman = await import('../rides/mantuoluo.fuman/seat.ts')
@@ -40,7 +39,6 @@ const wcastle = await import('../rides/west.castle/seat.ts')
 const RIDEPAX = [
   { id: 'dream.castle', make: () => castleSeat(new THREE.Matrix4()), capacity: CAPACITY, duration: DURATION, walk: true },
   { id: 'dream.water', make: () => water.waterSeat(new THREE.Matrix4(), false), capacity: water.WATER_CAPACITY, duration: water.RIDE_SECONDS, walk: true, standY: true },
-  { id: 'mantuoluo.yuelao', make: () => yuelao.tourSeat, capacity: yuelao.CAPACITY, duration: rideDuration(45), walk: true },
   { id: 'mantuoluo.fuman', make: () => fuman.tourSeat, capacity: fuman.CAPACITY, duration: rideDuration(60), walk: true },
   { id: 'west.castle', make: () => wcastle.castleSeat, capacity: wcastle.rows * wcastle.columns, duration: 40, walk: false },
 ]

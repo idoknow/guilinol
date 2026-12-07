@@ -53,6 +53,7 @@ export const SEAT_STAND_EYE_M = 1.6
  * 画真人乘客的项目（逐个核过座位回调）。west.journey 起（V2-A 线）座位回调 NPC 分支只给活座位、不碰共用走位 / 发车计时，进表；上下座走位由 npcWalk 画。
  * 不在表里的照 V1 隐去：pacific.bungee（倒挂跳客另由场景乘客画，NPC 再画会叠人）、
  * europe.venice（座位按调用间断判开始、全模块共用一份时钟，只能给玩家用；商店不走排队流程、没有同班 NPC）。
+ * mantuoluo.yuelao：V2-RIDEPAX 补画后验收帧里没有同行入镜，统筹拍板先不放出，留在表外。
  * europe.panda 登廊是步行：按 ctx.rideT / slot 各走各的，进 WALK_RIDES 画走姿。
  * V2-RIDEPAX 起整趟步行的游览项目进表（见 TOUR_RIDES）：座位回调是 (rideT, slot) 的纯函数，NPC 读座不碰任何共用状态。
  */
@@ -66,11 +67,11 @@ export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'mantuoluo.cruise',
   'europe.panda',
   // V2-RIDEPAX（按优先级逐项进表）
-  'dream.castle', 'dream.water', 'mantuoluo.yuelao', 'mantuoluo.fuman', 'west.castle',
+  'dream.castle', 'dream.water', 'mantuoluo.fuman', 'west.castle',
 ])
 
 /** 乘坐全程是步行的项目：座位回调给站姿眼位（脚底 + SEAT_STAND_EYE_M），默认画走姿带步态。 */
-export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.castle', 'dream.water', 'mantuoluo.yuelao', 'mantuoluo.fuman'])
+export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.castle', 'dream.water', 'mantuoluo.fuman'])
 
 /**
  * V2-RIDEPAX 步行游览项目：座位回调是 (rideT, slot) 的纯函数（多读几次不改任何状态），NPC 读座后按 tourFacing 改朝向 / 身姿：
@@ -79,7 +80,7 @@ export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.c
  * 梦幻水世界滑槽里坐着滑（回调对 NPC 写 'sit'），坐姿段不改朝向。
  * 西部魔术城堡坐在椅子上看演出（回调写 pose：走进 / 走出 'walk'、入座 'sit'），坐姿段不改朝向。
  */
-export const TOUR_RIDES: ReadonlySet<string> = new Set(['dream.castle', 'dream.water', 'mantuoluo.yuelao', 'mantuoluo.fuman', 'west.castle'])
+export const TOUR_RIDES: ReadonlySet<string> = new Set(['dream.castle', 'dream.water', 'mantuoluo.fuman', 'west.castle'])
 
 /** tourFacing：前进方向采样步长（秒）/ 低于这个速度算原地站（m/s）/ 原地站时朝多久后的去向（秒）。 */
 export const TOUR_FACE_DT = 0.25
