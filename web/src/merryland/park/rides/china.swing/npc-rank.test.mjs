@@ -176,3 +176,71 @@ test('同窗 seating 时玩家 slot 0 与 NPC slot 1..nChairs-1 眼位不撞椅'
     }
   }
 })
+
+test('玩家落座后切 ride、窗内卡顿 > 1.5 s 重读座不换椅、不撞 NPC；t 非有限返回 false', () => {
+  assert.ok(aGate !== null && Number.isFinite(aGate))
+  assert.ok(aIn !== null && Number.isFinite(aIn))
+
+  const eyeSettled = new THREE.Vector3()
+  const eyeHitch = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const nSeat = new THREE.Vector3()
+  const nFwd = new THREE.Vector3()
+
+  for (const [tier, desktop] of TIERS) {
+    const lay = swingLayout(desktop)
+    const nChairs = lay.nOut + lay.nIn
+    const opts = { origin: ORIGIN, lay, load: flow.load, aGate, aIn, fr: FR, pr: PR, plat: 0.6 }
+
+    for (const w of WINDOWS) {
+      const tOpen = w * SWING_CYCLE_S + SWING_LOAD_OPEN + 0.01
+      const tCheck = tOpen + 9
+
+      // 对照组：落座后切 ride，每步 ≤ 1 s 步进至 tOpen + 9（> MAX_DUR_S = 7 s，仍在 12 s 窗内），不触发 fresh
+      const seatFn = swingSeat(opts)
+      for (const dt of [0, 0.5]) {
+        assert.equal(seatFn(tOpen + dt, eyeSettled, fwd, { stage: 'seating', slot: 0 }), true)
+      }
+      for (const dt of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+        assert.equal(seatFn(tOpen + dt, eyeSettled, fwd, { stage: 'ride', slot: 0 }), true)
+      }
+
+      // 卡顿组：同参数独立实例，+3 → +5.5 卡顿 2.5 s 触发 fresh，之后 ≤ 1 s 步进至 tOpen + 9
+      const seatFn2 = swingSeat(opts)
+      for (const dt of [0, 0.5]) {
+        assert.equal(seatFn2(tOpen + dt, eyeHitch, fwd, { stage: 'seating', slot: 0 }), true)
+      }
+      for (const dt of [1, 2, 3, 5.5, 6.5, 7.5, 8.5, 9]) {
+        assert.equal(seatFn2(tOpen + dt, eyeHitch, fwd, { stage: 'ride', slot: 0 }), true)
+      }
+
+      const drift = eyeHitch.distanceTo(eyeSettled)
+      assert.ok(
+        drift < 1e-6,
+        `${tier} 窗 ${w} 窗内卡顿 > 1.5 s 重读座不应换椅，眼位偏差 ${drift.toFixed(4)} m`,
+      )
+
+      for (let slot = 1; slot < nChairs; slot++) {
+        assert.equal(seatFn2(tCheck, nSeat, nFwd, { stage: 'seating', slot, npc: true }), true)
+        const d = eyeHitch.distanceTo(nSeat)
+        assert.ok(d > 0.3, `${tier} 窗 ${w} 卡顿后玩家 slot 0 与 NPC slot ${slot} 撞椅 (${d.toFixed(3)} m)`)
+      }
+
+      assert.equal(
+        seatFn2(Number.NaN, nSeat, nFwd, { stage: 'ride', slot: 0 }),
+        false,
+        `${tier} 窗 ${w} t=NaN 应返回 false`,
+      )
+      assert.equal(
+        seatFn2(Infinity, nSeat, nFwd, { stage: 'ride', slot: 0 }),
+        false,
+        `${tier} 窗 ${w} t=Infinity 应返回 false`,
+      )
+      assert.equal(
+        seatFn2(-Infinity, nSeat, nFwd, { stage: 'ride', slot: 0 }),
+        false,
+        `${tier} 窗 ${w} t=-Infinity 应返回 false`,
+      )
+    }
+  }
+})

@@ -254,8 +254,8 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
     if (nChairs <= 0) return false
     const stage = ctx?.stage ?? 'ride'
     const slot = ctx?.slot ?? 0
+    if (!Number.isFinite(t) || !Number.isFinite(slot)) return false
     if (ctx?.npc) {
-      if (!Number.isFinite(t) || !Number.isFinite(slot)) return false
       const npcStage = stage === 'landed' ? 'landed' : stage === 'seating' ? 'seating' : 'ride'
       const i = npcChair(slot, t, npcStage)
       if (!Number.isFinite(i)) return false
@@ -265,11 +265,13 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
       return true
     }
     state.lastT = t
-    // 新一趟（进 seating，或这个 slot 久未出现）按本窗座表重新分座，与 NPC 同一套映射防撞椅
-    const fresh = (stage === 'seating' && lastStage.get(slot) !== 'seating') || t - (lastT.get(slot) ?? -Infinity) > 1.5
+    // 新一趟（进 seating，或这个 slot 久未出现 / 时钟回拨）按本窗座表重新分座，与 NPC 同一套映射防撞椅
+    const dt = t - (lastT.get(slot) ?? -Infinity)
+    const fresh = (stage === 'seating' && lastStage.get(slot) !== 'seating') || dt > 1.5 || dt < 0
     let ref = refs.get(slot)
     if (!ref || fresh) {
-      const i = npcChair(slot, t, stage === 'seating' ? 'seating' : stage === 'landed' ? 'landed' : 'ride')
+      // 玩家 seating 0.8 s 就切 ride，秋千还停在窗内：重分座一律取当前窗（运转期两种取法同窗），只有 landed 回溯上座那一窗
+      const i = npcChair(slot, t, stage === 'landed' ? 'landed' : 'seating')
       if (!Number.isFinite(i)) return false
       ref = { i }
       refs.set(slot, ref)
