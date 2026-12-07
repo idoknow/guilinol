@@ -682,6 +682,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           if(coll)colliders.push(coll)
         }
       }
+      // zz-edge-structures (IDOK-1201): retaining walls, viaduct edge beams and piers stop walkers and cars like walls
+      if(data?.structures.length){
+        const coll=addTrimesh(weldedIndexed(data.structures,Array.from({length:data.structures.length/3},(_,i)=>i)),'building',`structures:${tile.file}`,[tile.x,0,tile.z],tile)
+        if(coll)colliders.push(coll)
+      }
       const pending=data?surfaces(tile,data,colliders):undefined
       if(urgent&&pending)while(!pending.next().done){}
       regions.set(tile,{colliders,barrierColliders,rings,data,surfaces:urgent?undefined:pending});changed=true

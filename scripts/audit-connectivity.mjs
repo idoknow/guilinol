@@ -3,9 +3,13 @@
 //
 //   npm run audit:connectivity -- <world dir> [--out dir] [--baseline report.json] [--tiles 105_27,101_42]
 //                                 [--box x0,z0,x1,z1] [--jobs N] [--build <40-hex sha>] [--landmarks public/landmarks]
+//                                 [--edges file.json [--edges-min 2.5]]
 //
 // Writes <out>/report.json (every finding, deterministic: same pack → same bytes) and <out>/report.md.
 // With --baseline it exits 1 when any category or cause has more findings than the baseline report.
+// With --edges it only writes the street edge samples that drop at least --edges-min m (default the `elevated`
+// threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1] (tile-local
+// metres, the sample's slice of its polygon edge last). pipeline/edge_structures.py builds structures on them.
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
@@ -22,6 +26,8 @@ const worldDir = (positional[0] ?? 'public/world').replace(/\/$/, '')
 const outDir = opt('--out', 'audit-connectivity')
 const jobs = Number(opt('--jobs', Math.max(1, Math.min(8, availableParallelism() - 2))))
 const landmarkDir = opt('--landmarks', 'public/landmarks')
+const edgesFile = opt('--edges'),
+  edgesMin = opt('--edges-min') === undefined ? undefined : Number(opt('--edges-min'))
 let build = opt('--build')
 if (!build)
   try {
@@ -125,7 +131,14 @@ await new Promise((resolve, reject) => {
   }
   for (let i = 0; i < Math.min(jobs, chunks.length); i++) {
     const w = new Worker(new URL('./audit-connectivity/worker.mjs', import.meta.url), {
-      workerData: {worldDir, bakedFixes: manifest.bakedFixes ?? [], thresholds: THRESHOLDS, probe: probeAt},
+      workerData: {
+        worldDir,
+        bakedFixes: manifest.bakedFixes ?? [],
+        thresholds: THRESHOLDS,
+        probe: probeAt,
+        edgesOnly: !!edgesFile,
+        edgesMin,
+      },
       resourceLimits: {maxOldGenerationSizeMb: 640},
     })
     workers.push(w)
@@ -149,6 +162,18 @@ await new Promise((resolve, reject) => {
   if (!chunks.length) resolve(0)
 })
 
+if (edgesFile) {
+  const out = {}
+  let failed = 0
+  for (const c of chunks) {
+    const r = results.get(c.file)
+    if (r?.error) failed++
+    if (r?.highEdges?.length) out[c.file.replace('.glc', '')] = r.highEdges
+  }
+  writeFileSync(edgesFile, JSON.stringify(out))
+  console.error(`[audit] high edges of ${Object.keys(out).length} tiles → ${edgesFile}, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
 for (const r of results.values()) if (r.probe) console.log(JSON.stringify(r.probe))
 // ---- A: tile seams and missing tiles (needs neighbours)
 const findings = []
