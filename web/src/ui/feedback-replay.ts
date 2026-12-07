@@ -5,11 +5,13 @@
  *   when the player turned the「附带录制」switch on; the choice is remembered on this device. Typed text is never in the
  *   recording, other players are not in it. Upload failures never block the report.
  */
-import {BUG, REPLAY_MAX_BYTES, type FeedbackView} from '../../../lib/feedback-contract'
+import {BUG, type FeedbackView} from '../../../lib/feedback-contract'
 import {exportRecentRecording} from '../sim/replay-host'
 import {jsonError} from '../lib/json'
 
 const PREF = 'glol.feedback.replay'
+/** Same as REPLAY_MAX_BYTES in lib/feedback-contract.ts (the server's limit); kept local so this file builds against an older lib. */
+const REPLAY_MAX_BYTES = 1048576
 
 /** 「附带录制」switch, styled like「附带位置」; shown only for game-bug reports. */
 export function replaySwitch() {
