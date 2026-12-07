@@ -266,7 +266,7 @@ test('走到新区域：队伍边走边补（人从视野外的路上走进去�
   }
 })
 
-test('小车项目队长过 rounds 批：玩家入队插在第 rounds 批末尾（不拆组），前面至多 rounds × capacity 人，之后只减不增、轮得到', async () => {
+test('小车项目队长过 rounds 批：玩家入队不插队排在队尾，前面人数只减不增、最终轮到上车', async () => {
   const park = await parkDests()
   const kart = park.dests.find(d => d.id === 'europe.kart')
   const lim = kart.rounds * kart.capacity
@@ -278,7 +278,7 @@ test('小车项目队长过 rounds 批：玩家入队插在第 rounds 批末尾�
   const before = sim.queueLength('europe.kart')
   assert.ok(before > lim, `卡丁车队只有 ${before} 人，没长过 ${lim}`)
   const ahead = sim.joinQueue('europe.kart')
-  assert.ok(ahead >= 0 && ahead <= lim, `玩家前面 ${ahead} 人 > ${lim}`)
+  assert.equal(ahead, before, `玩家没排在队尾（插队了）：前面 ${ahead} ≠ ${before}`)
   assert.equal(sim.queueLength('europe.kart'), before, 'NPC 人数变了')
   let last = ahead
   let boarded = null

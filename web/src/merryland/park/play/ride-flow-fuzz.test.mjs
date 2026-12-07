@@ -480,6 +480,90 @@ test('退化输入有界返回：非正或非有限步长、负数与非有限�
   }
 })
 
+test('setCap 退化输入：NaN / 非正 / -Infinity 视为无上限逐帧一致，+Infinity 停在队尾位姿有限，随机 cap 扰动全流程有界', () => {
+  const env = {
+    moving: null,
+    ground,
+    seat(out, ctx) {
+      Object.assign(out, seatOf(ctx.slot))
+      return true
+    },
+  }
+  const startPose = { x: 0.4, y: ground(0.4, 12), z: 12, yaw: 0.3 }
+
+  // NaN / ≤0 / -Infinity → 无上限：与从未 setCap 的基准逐帧位姿、gap 逐位一致
+  for (const cap of [Number.NaN, 0, -5, Number.NEGATIVE_INFINITY]) {
+    const base = createRider(BASE, { rideS: 4, auto: true })
+    const r = createRider(BASE, { rideS: 4, auto: true })
+    base.join(startPose, 3)
+    r.join(startPose, 3)
+    r.setCap(cap)
+    for (let i = 0; i < 240; i++) {
+      base.step(DT, env)
+      r.step(DT, env)
+      assert.equal(r.gap, base.gap, `setCap(${cap}) 帧 ${i} gap 应与无上限一致`)
+      assert.equal(r.pose.x, base.pose.x, `setCap(${cap}) 帧 ${i} x 应与无上限一致`)
+      assert.equal(r.pose.z, base.pose.z, `setCap(${cap}) 帧 ${i} z 应与无上限一致`)
+      assert.equal(r.pose.yaw, base.pose.yaw, `setCap(${cap}) 帧 ${i} yaw 应与无上限一致`)
+    }
+  }
+
+  // idle 阶段 setCap 不抛错，join 后 cap 复位为无上限
+  const rIdle = createRider(BASE, { rideS: 4, auto: true })
+  rIdle.setCap(5)
+  assert.equal(rIdle.qArc, Number.POSITIVE_INFINITY)
+  rIdle.join(startPose, 0)
+  const rPlain = createRider(BASE, { rideS: 4, auto: true })
+  rPlain.join(startPose, 0)
+  for (let i = 0; i < 120; i++) {
+    rIdle.step(DT, env)
+    rPlain.step(DT, env)
+    assert.equal(rIdle.gap, rPlain.gap, `join 应复位 cap（帧 ${i}）`)
+  }
+
+  // +Infinity → 目标压到 s=0（队尾外侧），走不到队头但位姿全有限、不卡阶段
+  const rInf = createRider(BASE, { rideS: 4, auto: true })
+  rInf.join(startPose, 0)
+  rInf.setCap(Number.POSITIVE_INFINITY)
+  for (let i = 0; i < 1200; i++) {
+    rInf.step(DT, env)
+    assertFinitePose(rInf.pose, `setCap(+Infinity) 帧 ${i}`)
+    assert.equal(rInf.stage, 'queue')
+    assert.ok(Number.isFinite(rInf.qArc) && rInf.qArc >= 0, `qArc 应有限非负（帧 ${i}）`)
+  }
+  assert.ok(rInf.left > 0.5, 'setCap(+Infinity) 不应走到队头')
+  assert.equal(rInf.gap, 0, 'setCap(+Infinity) 停在队尾外侧时 gap 应为 0（不原地踏步）')
+
+  // 随机 cap 扰动（含全部退化值）：位姿恒有限、阶段单调，解除上限后全流程收敛 idle
+  const rng = makeRng(20260644)
+  const evs = []
+  const r = createRider(BASE, { rideS: 4, auto: true, onEvent: ev => evs.push(ev) })
+  r.join(startPose, 2)
+  const BAD_CAPS = [Number.NaN, 0, -3, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY]
+  let admitted = false
+  let prevOrder = STAGE_ORDER[r.stage]
+  for (let i = 0; i < MAX_FRAMES && r.stage !== 'idle'; i++) {
+    if (i < 600 && rng.next() < 0.3) {
+      r.setCap(rng.bool() ? BAD_CAPS[rng.int(BAD_CAPS.length)] : rng.range(0.5, 30))
+    } else if (i === 600) {
+      r.setCap(Number.NEGATIVE_INFINITY)
+    }
+    if (!admitted && r.stage === 'queue' && r.gap < 1e-6) {
+      assert.equal(r.admit(1), true)
+      admitted = true
+    }
+    r.step(DT, env)
+    const curOrder = STAGE_ORDER[r.stage]
+    assert.ok(curOrder !== undefined && curOrder >= prevOrder, `cap 扰动帧 ${i} 阶段回退`)
+    prevOrder = curOrder
+    assertFinitePose(r.pose, `cap 扰动帧 ${i} (${r.stage})`)
+    if (r.stage === 'queue') assert.ok(Number.isFinite(r.qArc) && r.qArc >= 0)
+    else assert.equal(r.qArc, Number.POSITIVE_INFINITY)
+  }
+  assert.equal(r.stage, 'idle', 'cap 扰动后全流程应收敛 idle')
+  assert.equal(evs.join(','), EVS)
+})
+
 test('退化走线：unseatPath 含 NaN / ±Infinity（x、z、h）时退回直线，与 null 逐帧一致且有界发 platform 并进 exit', () => {
   const baseNull = recordRun({ ...BASE, unseatPath: () => null })
   assert.equal(baseNull.evs, EVS)

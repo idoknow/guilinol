@@ -15,7 +15,7 @@ import type { RiderGeo } from '../play/ride-flow.ts'
 import type { XZ } from '../survey.ts'
 import { reliefHeight, reliefMark } from '../relief.ts'
 import { firstAtEdge, planExitPath, platformRoute } from './exit-path.ts'
-import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_LEVEL_TOL_M, MAZE_PITCH_M, inSite, inZone, mazeObstacles, segDist, type MazePlan, type MazePose, type MazeZone } from './queue-maze.ts'
+import { ARCH_CLEAR_M, ARCH_PILLAR_M, MAZE_LEVEL_TOL_M, MAZE_PITCH_M, MAZE_TURN_M, inSite, inZone, mazeObstacles, segDist, type MazePlan, type MazePose, type MazeZone } from './queue-maze.ts'
 
 /** 引道半宽 = 半条队道。 */
 export const LANE_HALF_M = MAZE_PITCH_M / 2
@@ -1017,7 +1017,43 @@ export function riderGeoOf(e: Enclosure, maze: MazePlan): RiderGeo {
     const lack = RELEASE_PAST_GATE_M - ((end[0] - g.x) * nx + (end[1] - g.z) * nz)
     if (lack > 0.01) exitPath = [...exitPath, [end[0] + nx * lack, end[1] + nz * lack]]
   }
-  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath, exitGate: g ? [g.x, g.z] : end }
+  // ③ 排队区盒 = 实际启用道 + 截断活门走廊 + 进口窄道/牌坊净空 + 围合后队首闸内引道（不含未启用空道、过路 board 段与出口区）
+  const P = MAZE_PITCH_M
+  const f = maze.frame
+  const yaw = Math.atan2(f.u[0], f.u[1])
+  const W = (u: number, v: number): XZ => [f.o[0] + f.u[0] * u + f.v[0] * v, f.o[1] + f.u[1] * u + f.v[1] * v]
+  const box = (u0: number, u1: number, v0: number, v1: number) => {
+    const c = W((u0 + u1) / 2, (v0 + v1) / 2)
+    return { x: c[0], z: c[1], yaw, hw: Math.abs(v1 - v0) / 2, hd: Math.abs(u1 - u0) / 2 }
+  }
+  const queueZones = [box(-0.05, f.depth, 0, maze.activeLanes * P)]
+  if (maze.activeLanes < maze.lanes) {
+    const ue0 = maze.lanes % 2 ? f.depth - MAZE_TURN_M : 0
+    queueZones.push(box(ue0, ue0 + MAZE_TURN_M, maze.activeLanes * P, maze.lanes * P))
+  }
+  const zChute = maze.zones[1]
+  if (zChute) queueZones.push({ x: zChute.x, z: zChute.z, yaw: zChute.rot, hw: zChute.hw + 0.05, hd: zChute.hd + 0.05 })
+  const fx = Math.sin(maze.arch.yaw)
+  const fz = Math.cos(maze.arch.yaw)
+  queueZones.push({ x: maze.arch.x + fx * 0.05, z: maze.arch.z + fz * 0.05, yaw: maze.arch.yaw, hw: ARCH_CLEAR_M / 2 - 0.15, hd: 0.25 })
+  const H0 = W(0, P / 2)
+  const hi = e.queue.findIndex(p => Math.hypot(p[0] - H0[0], p[1] - H0[1]) < 0.05)
+  let s = 0
+  for (let i = 1; i <= hi; i++) {
+    const p0 = e.queue[i - 1]
+    const p1 = e.queue[i]
+    const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+    const t0 = Math.max(s, 0.55) - s
+    s += L
+    if (L - t0 < 0.05) continue
+    const dx = (p1[0] - p0[0]) / L
+    const dz = (p1[1] - p0[1]) / L
+    const a0 = t0 > 0 ? t0 : -0.15
+    const a1 = L + 0.15
+    const tm = (a0 + a1) / 2
+    queueZones.push({ x: p0[0] + dx * tm, z: p0[1] + dz * tm, yaw: Math.atan2(dx, dz), hw: 0.45, hd: (a1 - a0) / 2 })
+  }
+  return { queue: e.queue, arch: maze.arch, board: e.board, exitPath, exitGate: g ? [g.x, g.z] : end, queueZones }
 }
 
 /** 把迷宫队列换成围合后的排队折线（队首 = 闸）。 */

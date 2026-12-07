@@ -486,6 +486,8 @@ export interface RiderGeo {
    * 没给 unseatPath 时离座站回甲板高、出口通道开头同坡走下来。缺省 = 站台与地面齐平（旧行为）。
    */
   readonly loadY?: number
+  /** ③ 排队区旋转矩形盒（迷宫盒 / 进口窄道 / 牌坊盒 / 引道带；yaw = 盒朝向）：区内任意位置按 F 就地入队。 */
+  readonly queueZones?: readonly { readonly x: number; readonly z: number; readonly yaw: number; readonly hw: number; readonly hd: number }[]
 }
 
 /** 项目登记的 V2 几何扩展（attraction id → RideFlowConfig 同名字段）；flow-session 建会话时按配置登记，玩家与 NPC 读同一份。 */
@@ -512,6 +514,7 @@ export function withFlowGeo(geo: RiderGeo, id: string): RiderGeo {
       board: geo.board,
       exitPath: geo.exitPath,
       exitGate: geo.exitGate,
+      queueZones: geo.queueZones,
       get unseatPath() {
         return geo.unseatPath ?? flowGeoExtra.get(id)?.unseatPath
       },
@@ -577,8 +580,12 @@ export interface Rider {
   readonly gap: number
   /** 排队中离队首还有多少米（放行只放走得到的人）；不在排队 = 0。 */
   readonly left: number
-  /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位。 */
-  join(from: Readonly<Pose>, slot: number): boolean
+  /** ② 排队中离队首的剩余弧长（同 left 口径）；不在排队 = Infinity（物理排序用）。 */
+  readonly qArc: number
+  /** ② queue 段离队首的最小剩余弧长下限（前人身后不穿模）；NaN / ≤ 0 视为无限制，+Infinity = 停在轨道起点。 */
+  setCap(capLeft: number): void
+  /** 入队：from = 当前位姿（牌坊外或已在迷宫里），slot = 队位；inQueueArea = true 时强制就地上轨（不连回牌坊），横偏平滑归中。 */
+  join(from: Readonly<Pose>, slot: number, inQueueArea?: boolean): boolean
   /** 队位变了（前面有人上车 / 离队）。 */
   setSlot(slot: number): void
   leave(): boolean
@@ -622,6 +629,11 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
   let target = 0
   /** 队列轨道上牌坊外起点的弧长偏移（[from, archOut, …] 时 = |from − archOut|）。 */
   let qOff = 0
+  /** ② queue 段剩余弧长下限（-Infinity = 无限制；只在 queue 段生效）。 */
+  let capLeft = -Infinity
+  /** ③ 就地入队时的初始横偏（车道边缘 / 拐角），每帧按走速收拢到 0。 */
+  let joinOffX = 0
+  let joinOffZ = 0
   let blendS = 1
   let blendU = 0
   let seatS = BLEND_MIN_S
@@ -655,6 +667,9 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     if (stage === 'idle') {
       walkL = null
       unL = null
+      capLeft = -Infinity
+      joinOffX = 0
+      joinOffZ = 0
     }
     o.onEvent?.(ev, stage, pose, FLOW_ANIM[ev])
     return true
@@ -676,17 +691,32 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
     return 0
   }
 
-  /** 沿当前轨道走向 target（限速），朝向跟走向。 */
+  /** 沿当前轨道走向 target（限速），朝向跟走向；queue 段受 capLeft 封顶，微退让位小碎步且保持前向朝向。 */
   function walkStep(dt: number, env: RiderEnv): void {
     const s0 = s
-    s = stepToward(s, target, walk, dt)
+    let eff = target
+    let v = walk
+    if (stage === 'queue' && capLeft !== -Infinity) {
+      eff = Math.min(target, Math.max(0, track.len - capLeft))
+      if (eff < s) v = walk * 0.6
+    }
+    s = stepToward(s, eff, v, dt)
     trackAt(track, s, tp)
     pose.x = tp.x
     pose.z = tp.z
     const g = env.ground(tp.x, tp.z)
     const h = lift()
     pose.y = h > 0 ? g + h : g
-    const dir = Math.sign(s - s0) || (stage === 'queue' ? 1 : 0)
+    if (joinOffX !== 0 || joinOffZ !== 0) {
+      pose.x += joinOffX
+      pose.z += joinOffZ
+      const m = Math.hypot(joinOffX, joinOffZ)
+      const k = Math.max(0, m - walk * dt) / m
+      joinOffX *= k
+      joinOffZ *= k
+    }
+    // queue 段后退（让位）不倒走：朝向保持沿轨道前向
+    const dir = stage === 'queue' && s < s0 ? 1 : Math.sign(s - s0) || (stage === 'queue' ? 1 : 0)
     if (dir) turnTo(yawOf(tp.dx * dir, tp.dz * dir), dt)
   }
 
@@ -846,25 +876,43 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       return upT && upWalk ? pose.y : seatP.y
     },
     get gap() {
-      return stage === 'queue' || stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
+      if (stage === 'queue') {
+        const eff = capLeft !== -Infinity ? Math.min(target, Math.max(0, track.len - capLeft)) : target
+        return Math.abs(eff - s) + Math.hypot(joinOffX, joinOffZ)
+      }
+      return stage === 'gate' || stage === 'leaving' || stage === 'exit' ? Math.abs(target - s) : 0
     },
     get left() {
       return stage === 'queue' ? Math.max(0, track.len - s) : 0
     },
-    join(p, slot) {
+    get qArc() {
+      return stage === 'queue' ? Math.max(0, track.len - s) : Infinity
+    },
+    setCap(cap) {
+      capLeft = Number.isNaN(cap) || cap <= 0 ? -Infinity : cap
+    },
+    join(p, slot, inQueueArea) {
       if (stage !== 'idle') return false
       walkL = null
       unL = null
+      capLeft = -Infinity
+      joinOffX = 0
+      joinOffZ = 0
       pose.x = p.x
       pose.y = p.y
       pose.z = p.z
       pose.yaw = p.yaw
       const inside = projectOn(qOnly, p.x, p.z)
-      if (inside.d < 0.9 && inside.s > ARCH_OUT_M * 0.5) {
-        // 已在迷宫里：就地上轨
+      if (inQueueArea ?? (inside.d < 0.9 && inside.s > ARCH_OUT_M * 0.5)) {
+        // 已在迷宫里 / 排队区内按 F：就地上轨，绝不连回牌坊（显式传 false 时严禁隔栏上轨）
         track = qOnly
         qOff = 0
         s = inside.s
+        if (inQueueArea === true && Number.isFinite(inside.d) && inside.d > 0.05) {
+          trackAt(qOnly, inside.s, tp)
+          joinOffX = p.x - tp.x
+          joinOffZ = p.z - tp.z
+        }
       } else {
         track = makeTrack([[p.x, p.z], ...qOnly.pts])
         qOff = Math.hypot(p.x - archOut[0], p.z - archOut[1])
@@ -885,9 +933,16 @@ export function createRider(geo: RiderGeo, o: RiderOptions): Rider {
       if (stage !== 'queue') return false
       walkL = null
       unL = null
+      capLeft = -Infinity
       seatSlot = Number.isFinite(slot) ? Math.max(0, Math.floor(slot)) : 0
       deck = deckOf(geo.loadY)
-      const rest = trackTail(track, s)
+      const tail = trackTail(track, s)
+      const rest =
+        joinOffX !== 0 || joinOffZ !== 0
+          ? ([[pose.x, pose.z], ...(tail.length > 1 ? tail.slice(1) : tail)] as XZ[])
+          : tail
+      joinOffX = 0
+      joinOffZ = 0
       track = makeTrack([...rest, ...geo.board.slice(1)])
       s = 0
       target = track.len

@@ -387,7 +387,8 @@ test('卡丁车玩家（挂钩子）：玩家与 NPC 同帧问同一座位只问
       const bad = []
       let settled = false
       let joined = false
-      for (let k = 0; k < 400 / DT; k++) {
+      // ② 去插队后玩家排队尾（迷宫满队 ~63 人），按 6 人 / 40 s 放行要 ~520 s 才轮到、再跑完一趟，窗口放宽到 760 s
+      for (let k = 0; k < 760 / DT; k++) {
         t += DT
         const rider = pr.rider
         if (!joined && t >= 60) {
@@ -398,12 +399,14 @@ test('卡丁车玩家（挂钩子）：玩家与 NPC 同帧问同一座位只问
         }
         if (joined && P.idleF < 0) {
           if (rider.stage === 'queue') {
-            const q = sim.playerQueue()
+            const q = sim.playerQueue(rider.qArc)
             if (q && q.id === a.id && q.boarded) {
               rider.admit(q.seat ?? 0)
               P.admitF = k
-            } else if (q && q.id === a.id) rider.setSlot(q.ahead)
-            else assert.fail('玩家被挤出队')
+            } else if (q && q.id === a.id) {
+              rider.setSlot(q.ahead)
+              rider.setCap(q.capLeft ?? -Infinity)
+            } else assert.fail('玩家被挤出队')
           }
           const before = rider.stage
           if (mode === 'eager' && rider.stage === 'load') rider.seat(pr.env)
@@ -588,14 +591,16 @@ function cruiseRun(sim, geo, seconds, player, dtAt) {
     const rider = pr?.rider
     if (rider && k >= frozenUntil) {
       if (rider.stage === 'queue') {
-        const q = sim.playerQueue()
+        const q = sim.playerQueue(rider.qArc)
         if (q && q.id === player.id && q.boarded) {
           rider.admit(q.seat ?? 0)
           P.admitF = k
           if (player.mode === 'stall') frozenUntil = k + Math.round(50 / DT)
           if (player.mode === 'slow') frozenUntil = k + Math.round(15 / DT)
-        } else if (q && q.id === player.id) rider.setSlot(q.ahead)
-        else assert.fail('玩家被挤出队')
+        } else if (q && q.id === player.id) {
+          rider.setSlot(q.ahead)
+          rider.setCap(q.capLeft ?? -Infinity)
+        } else assert.fail('玩家被挤出队')
       }
       if (k >= frozenUntil) {
         if (player.mode === 'eager' && rider.stage === 'load') rider.seat(pr.env)

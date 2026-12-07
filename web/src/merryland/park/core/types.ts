@@ -648,12 +648,12 @@ export interface CrowdSim {
   /** facing = 相机水平朝向（单位向量）；给了才启用「人群跟随」（远处看不见的游客挪到玩家附近、视野外）。 */
   step(dt: number, focus: XZ, night: number, facing?: XZ): void
   queueLength(attractionId: string): number
-  /** 玩家排队（F 互动）：进该项目队尾，返回前面人数；非排队项目返回 -1。已在别的队先离队。 */
-  joinQueue?(attractionId: string): number
+  /** 玩家排队（F 互动）：不传 playerLeft = 进该项目队尾；传有限 playerLeft ≥ 0（离队首剩余弧长）= 按物理位置就地插入。返回前面人数；非排队项目返回 -1。已在别的队先离队。 */
+  joinQueue?(attractionId: string, playerLeft?: number): number
   /** 玩家离队（不在队无事）。 */
   leaveQueue?(): void
-  /** 玩家排队状态：不在队且没轮到 = null；boarded = 本轮放行轮到玩家（读一次即清）。 */
-  playerQueue?(): PlayerQueueState | null
+  /** 玩家排队状态：不在队且没轮到 = null；boarded = 本轮放行轮到玩家（读一次即清）。传 playerLeft 同步玩家物理剩余弧长。 */
+  playerQueue?(playerLeft?: number): PlayerQueueState | null
   /** V1 乘坐流程项目里的游客阶段（不在流程里 = null）。 */
   flowStage?(i: number): RideStage | null
   /** 流程游客此刻在走（排队前移 / 过闸 / 出口通道）。 */
@@ -673,6 +673,8 @@ export interface PlayerQueueState {
   readonly yaw: number
   /** 放行时本批座位号（boarded 时有）。 */
   readonly seat?: number
+  /** ② 玩家 queue 段离队首的最小剩余弧长下限（前人身后不穿模；无限制时缺省）。 */
+  readonly capLeft?: number
 }
 
 /** 人群渲染 + 模拟（L2）。 */
