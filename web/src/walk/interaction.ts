@@ -318,14 +318,6 @@ export function installWalkKeys(ctx: WalkCtx) {
         )
       return
     }
-    if (
-      ctx.active &&
-      !knockdown.isDown &&
-      event.code === 'KeyL' &&
-      !event.repeat &&
-      !isGlobalHotkeyBlocked(event.target) &&
-      ctx.locateParkedBike()
-    )
-      return
+    // 步行时 L 归快捷互动菜单（ui/interaction-menu.ts），寻车在菜单里
   })
 }
