@@ -14,11 +14,12 @@ This step works on the published pack only, so it needs no raw OSM and reaches t
 
 1. Every deck triangle of every tile (GL04 section 10 plus the collision element 8 repair triangles) is
    welded on exact centimetre positions, across tile borders, into connected decks.
-2. A deck's open edges that face along its principal axis are its ends (the audit's rule). Ends over water,
-   ends another deck continues and ends on a tile border are left alone.
-3. Beyond each end sample the walking surface: a drawn road (+3.5 cm) or sidewalk (+18.5 cm) over
-   max(road control, drawn ground) when one covers the point (at a kerb the one nearer the deck), otherwise the
-   drawn ground on the client's mesh.
+2. The ends and their landings come from the audit itself (`scripts/audit-connectivity.mjs --ends`, IDOK-1202):
+   every open deck edge that faces along the bridge's local axis, sampled every 0.5 m, with every walkable height
+   (drawn road, sidewalk, platform, another deck, ground) 0.3 m beyond. Estimating those heights in Python missed
+   station and platform levels by metres and found different ends than the audit (whole-bridge axis), so 114 ends
+   of 0.3–2.5 m were never landed.
+3. A sample lands on the walkable height nearest the deck; ends over water are left alone.
 4. The end-edge vertices get the least-squares shift that makes the end edges meet the sampled landings; the
    shift fades linearly to zero inward over a ramp of at least `minRamp` m and at most `maxSlope` grade and is
    interpolated across the deck's width. Three passes re-measure, so ramps of neighbouring ends settle. The
@@ -37,19 +38,15 @@ from pathlib import Path
 import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
-from shapely import STRtree, intersects_xy
-from shapely.geometry import Polygon
 
 import tile_json
+from deck_stairs import DEFAULTS as STAIRS
 from block_lifts import CELLS, CHUNK, DRY, GRID, patch_bytes
-from road_grading import eval_bspline_grid
 from road_terrain_grade import lattice, triangles_at
 
 FIELD = CELLS*CELLS*2
 REPAIR = 8         # collision element with [added triangles (cm), thin]
 YANGQIAO = 9       # tiles whose deck the client replaces with element 9 (landmark-graded)
-LIFT = {0: 0.035, 1: 0.185}   # drawn road / sidewalk top above the street level
-ADDITIONS = (0, 20, 21, 25, 26)   # street lists that draw road / sidewalk polygons
 DEFAULTS = {
     'endsAbove': 0.02,   # m above the walking surface at a landing
     'minStep': 0.08,     # m; smaller steps are left alone (audit threshold 0.1)
@@ -57,7 +54,10 @@ DEFAULTS = {
     'maxSlope': 0.08,    # ramp grade the correction may introduce
     'minRamp': 4.0,      # m
     'waterClear': 2.0,   # m above water a lowered deck keeps
-    'beyond': 0.3,       # m outside the end where the landing is sampled (the audit's distance)
+    'bankClear': 0.3,    # m above water within `bankReach` a lowered deck keeps
+    'bankReach': 8.0,    # m
+    'splitEvery': 1.0,   # m; end edges get vertices this often so an end can follow its landing
+    **STAIRS,
     'passes': 3,         # re-measure and refit; skewed ends and shared ramps converge in two or three
 }
 
@@ -68,7 +68,7 @@ def _origin(name):
 
 
 class Tile:
-    """Deck, repair triangles, ground and street outlines of one tile."""
+    """Deck, repair triangles and ground of one tile."""
 
     def __init__(self, path, entry):
         self.path, self.entry, self.name = path, entry, path.stem
@@ -81,6 +81,10 @@ class Tile:
         self.deck = np.frombuffer(data, '<i2', decks*9, self.deck_at).reshape(-1, 3, 3).astype(np.int64)
         repair = collision[REPAIR] if len(collision) > REPAIR and collision[REPAIR] else [[], []]
         self.repair = np.asarray(repair[0], dtype=np.int64).reshape(-1, 3, 3)
+        self.published = len(self.deck), len(self.repair)
+        # thin / asphalt section-10 faces (collision 2, 3) and thin repair faces, kept in step when triangles are added
+        self.members = {0: [set(collision[s]) if len(collision) > s and collision[s] else set() for s in (2, 3)],
+                        1: [set(repair[1])]}
         self.water = np.frombuffer(data, '<i2', CELLS*CELLS, 24 + FIELD).reshape(CELLS, CELLS)
         tail = self.deck_at + 18*decks
         # drawn ground: the underlay when the tile carries one, else section 3, on world.ts detail()'s mesh
@@ -91,28 +95,6 @@ class Tile:
                                (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))
         idx, w = lattice(self)
         self.mesh_y = (self.drawn.astype(np.float64)[idx]*w).sum(1)/10
-        streets = collision[1]
-        self.ctrl = (np.asarray(streets[5][1], dtype=np.float64).reshape(35, 35) + streets[5][0])/1000 \
-            if len(streets) > 5 and streets[5] else None
-        self._paths = None
-
-    def paths(self):
-        """(lift, polygons STRtree) of drawn road and sidewalk outlines in world metres."""
-        if self._paths is None:
-            shapes, lifts = [], []
-            streets = self.collision[1]
-            for slot in ADDITIONS:
-                for item in (streets[slot] if len(streets) > slot and streets[slot] else []):
-                    if not item or item[0] not in LIFT or len(item) < 2 or len(item[1]) < 6:
-                        continue
-                    rings = [np.array(r, dtype=np.float64).reshape(-1, 2)/100 + [self.x, self.z]
-                             for r in item[1:] if len(r) >= 6]
-                    poly = Polygon(rings[0], rings[1:]).buffer(0)
-                    if not poly.is_empty:
-                        shapes.append(poly)
-                        lifts.append(LIFT[item[0]])
-            self._paths = (np.array(lifts), STRtree(shapes) if shapes else None, shapes)
-        return self._paths
 
     def ground(self, x, z):
         """Drawn ground (m) on the client's mesh and the water surface of the nearest cell (None when dry)."""
@@ -122,28 +104,14 @@ class Tile:
         near = self.water[int(round(lz/GRID)), int(round(lx/GRID))]
         return g, None if near == DRY else near/10
 
-    def surface(self, x, z, near):
-        """Walking surface at a point closest to height `near`: a drawn road or sidewalk top where one covers the
-        point (a kerb offers both), otherwise the ground; None over water."""
-        g, water = self.ground(x, z)
-        lifts, tree, shapes = self.paths()
-        found = set()
-        if tree is not None:
-            for k in tree.query(_pt(x, z)):
-                if intersects_xy(shapes[k], x, z):
-                    found.add(float(lifts[k]))
-        if found and self.ctrl is not None:
-            street = max(float(eval_bspline_grid(self.ctrl, 0, 0, np.array([x - self.x]),
-                                                 np.array([z - self.z]))[0]), g)
-            return min((street + lift for lift in found), key=lambda top: abs(top - near))
-        if water is not None and water > g - 0.05:
-            return None
-        return g
-
-
-def _pt(x, z):
-    from shapely import points
-    return points(x, z)
+    def water_near(self, x, z, reach=8.0):
+        """Highest water surface (m) of the cells within `reach` m, None when all are dry."""
+        lx, lz = x - self.x, z - self.z
+        i0, i1 = max(int(np.floor((lz - reach)/GRID)), 0), min(int(np.ceil((lz + reach)/GRID)), CELLS - 1)
+        j0, j1 = max(int(np.floor((lx - reach)/GRID)), 0), min(int(np.ceil((lx + reach)/GRID)), CELLS - 1)
+        cells = self.water[i0:i1 + 1, j0:j1 + 1]
+        wet = cells[cells != DRY]
+        return float(wet.max())/10 if len(wet) else None
 
 
 class Decks:
@@ -165,6 +133,7 @@ class Decks:
         self.owner = np.concatenate(owner)               # tile index, 0 deck / 1 repair, row
         keys, inverse = np.unique(self.tri.reshape(-1, 3), axis=0, return_inverse=True)
         self.vert = keys.astype(np.float64)/100          # world m
+        self.index = {tuple(k): i for i, k in enumerate(keys.tolist())}   # packed cm position -> vertex
         self.vid = inverse.reshape(-1, 3)
         n = len(self.vert)
         a = np.concatenate([self.vid[:, 0], self.vid[:, 1]])
@@ -201,54 +170,45 @@ def _tile_of(tiles_at, x, z):
     return tiles_at.get((int(np.floor(x/CHUNK))*CHUNK, int(np.floor(z/CHUNK))*CHUNK))
 
 
-def find_ends(decks, tiles_at, p):
-    """Deck ends with their sampled steps: list of dict(comp, centre, normal, along, us, steps)."""
+def end_samples(world, tiles, p):
+    """Every deck end sample category E of the connectivity audit measures, from the audit itself (client street
+    geometry, so station and platform levels are the drawn ones): {tile name: rows}, see scripts/audit-connectivity.mjs
+    `--ends`."""
+    from edge_structures import run_audit
+    return run_audit(world, '--ends', {'jobs': p.get('jobs'), 'tiles': sorted(t.name for t in tiles)})
+
+
+def find_ends(decks, rows, p):
+    """Deck ends with their steps: list of dict(comp, centre, normal, along, us, steps, edges, y, span).
+
+    `rows` are the audit's end samples; the landing of a sample is the walkable height beyond it nearest the deck
+    (the audit's rule), re-chosen each pass as the deck moves."""
     vid, vert = decks.vid, decks.vert
-    edges = np.concatenate([vid[:, [0, 1]], vid[:, [1, 2]], vid[:, [2, 0]]])
-    third = np.concatenate([vid[:, 2], vid[:, 0], vid[:, 1]])
-    key = np.sort(edges, axis=1)
-    _, first, count = np.unique(key, axis=0, return_index=True, return_counts=True)
-    open_edges = first[count == 1]
-    # principal axis per component
-    axis = {}
+    index = decks.index
+    span = {}
     for c in np.unique(decks.comp):
         pts = vert[decks.comp == c][:, [0, 2]]
         if len(pts) < 3:
             continue
-        cov = np.cov((pts - pts.mean(axis=0)).T)
-        w, v = np.linalg.eigh(cov)
-        span = np.ptp(pts @ v[:, 1])
-        axis[c] = (v[:, 1], span)
-    samples = defaultdict(list)   # comp -> [(x, z, y, nx, nz, step or None)]
-    for e in open_edges:
-        a, b = edges[e]
-        c = decks.comp[a]
-        if c not in axis:
-            continue
-        (ax_, ay, az), (bx, by, bz) = vert[a], vert[b]
-        if (ax_ % CHUNK == 0 and bx % CHUNK == 0 and ax_ == bx) or (az % CHUNK == 0 and bz % CHUNK == 0 and az == bz):
-            continue   # tile border: the next tile's deck carries on
-        length = np.hypot(bx - ax_, bz - az)
-        if length < 0.3:
-            continue
-        nx, nz = (bz - az)/length, -(bx - ax_)/length
-        cx_, _, cz_ = vert[third[e]]
-        if (cx_ - (ax_ + bx)/2)*nx + (cz_ - (az + bz)/2)*nz > 0:
-            nx, nz = -nx, -nz
-        if abs(nx*axis[c][0][0] + nz*axis[c][0][1]) < 0.7:
-            continue   # a side, not an end
-        n = max(1, int(round(length/0.5)))
-        for s in range(n):
-            f = (s + 0.5)/n
-            x, z, y = ax_ + (bx - ax_)*f, az + (bz - az)*f, ay + (by - ay)*f
-            ox, oz = x + nx*p['beyond'], z + nz*p['beyond']
-            tile = _tile_of(tiles_at, ox, oz)
+        _, v = np.linalg.eigh(np.cov((pts - pts.mean(axis=0)).T))
+        span[c] = np.ptp(pts @ v[:, 1])
+    samples = defaultdict(list)   # comp -> [(x, z, y, nx, nz, step or None, a, b, f, row key)]
+    for name, tile_rows in rows.items():
+        ox, oz = (v*100 for v in _origin(name))
+        for ax_, ay, az, bx, by, bz, f, nx, nz, water, lands in tile_rows:
+            a, b = index.get((ax_ + ox, ay, az + oz)), index.get((bx + ox, by, bz + oz))
+            key = (name, (ax_, ay, az), (bx, by, bz))
+            if a is None or b is None or decks.comp[a] not in span:
+                continue
+            c = decks.comp[a]
+            x, z = (vert[a, [0, 2]]*(1 - f) + vert[b, [0, 2]]*f)
+            y = vert[a, 1]*(1 - f) + vert[b, 1]*f
             step = None
-            if tile is not None and not any(abs(h - y) <= 0.35 for h, _ in decks.heights_at(ox, oz)):
-                land = tile.surface(ox, oz, y - p['endsAbove'])
-                if land is not None:
+            if lands:
+                land = min(lands, key=lambda h: abs(h - y))
+                if water is None or water <= land - 0.05:
                     step = land + p['endsAbove'] - y
-            samples[c].append((x, z, y, nx, nz, step, a, b, f))
+            samples[c].append((x, z, y, nx, nz, step, a, b, f, key))
     ends = []
     for c, pts in samples.items():
         arr = np.array([q[:5] for q in pts])
@@ -277,21 +237,117 @@ def find_ends(decks, tiles_at, p):
                              us=us[order], steps=np.array([pts[i][5] for i in valid])[order],
                              at=arr[valid][order][:, [0, 1]], normals=arr[valid][order][:, 3:5],
                              edges=[pts[i][6:9] for i in np.asarray(valid)[order]],
-                             y=float(arr[idx, 2].mean()), span=axis[c][1]))
+                             keys={pts[i][9] for i in idx},
+                             y=float(arr[idx, 2].mean()), span=span[c]))
     return ends
 
 
-def refit(world, p):
-    world = Path(world)
+def split_ends(tiles, rows, ends, p):
+    """Give long end edges vertices every `splitEvery` m, so an end can follow a landing that is not straight (a
+    kerb, a cambered road beside its sidewalks, a bank sloping into a pond).
+
+    An end edge is open, so only its own triangle is cut: the triangle becomes a fan over the new vertices, the
+    first piece keeps its slot and the others are appended to the same list (section 10 or element 8), copying its
+    thin / asphalt membership (collision elements 2 and 3 for section 10, element 8's thin list for repairs). The
+    new vertices lie on the old edge, so nothing moves until the refit. The audit rows are rewritten onto the
+    pieces. Returns the number of edges split."""
+    want = set()
+    for end in ends:
+        keep = np.abs(end['steps']) <= p['maxStep']
+        if keep.sum() >= max(2, (len(keep) + 1)//2) and np.max(np.abs(end['steps'][keep])) >= p['minStep']:
+            want.update(end['keys'])
+    by_name = {t.name: t for t in tiles}
+    split = 0
+    for name, tile_rows in rows.items():
+        tile = by_name.get(name)
+        if tile is None or (len(tile.collision) > YANGQIAO and tile.collision[YANGQIAO]):
+            continue
+        cuts = {}
+        for r in tile_rows:
+            a, b = tuple(r[0:3]), tuple(r[3:6])
+            if (name, a, b) in want and (a, b) not in cuts:
+                n = int(np.ceil(np.hypot(b[0] - a[0], b[2] - a[2])/100/p['splitEvery']))
+                if n >= 2:
+                    cuts[(a, b)] = n
+        if not cuts:
+            continue
+        lists = {0: list(tile.deck), 1: list(tile.repair)}
+        members = tile.members
+        directed = {}
+        for kind, tri in lists.items():
+            for i, t in enumerate(tri):
+                for j in range(3):
+                    directed[(tuple(t[j]), tuple(t[(j + 1) % 3]))] = (kind, i, j)
+        pieces = {}
+        for (a, b), n in cuts.items():
+            hit = directed.get((a, b))
+            if hit is None:
+                continue
+            kind, i, j = hit
+            t = lists[kind][i]
+            c = t[(j + 2) % 3]
+            pa, pb = np.array(a, np.float64), np.array(b, np.float64)
+            pts = [tuple(int(v) for v in np.round(pa + (pb - pa)*k/n)) for k in range(n + 1)]
+            pts[0], pts[-1] = a, b
+            out = []
+            for k in range(n):
+                fan = np.array([pts[k], pts[k + 1], c], dtype=np.int64)
+                if k == 0:
+                    lists[kind][i] = fan
+                    out.append((kind, i))
+                else:
+                    lists[kind].append(fan)
+                    for m in members[kind]:
+                        if i in m:
+                            m.add(len(lists[kind]) - 1)
+                    out.append((kind, len(lists[kind]) - 1))
+            pieces[(a, b)] = pts
+            split += 1
+        tile.deck = np.array(lists[0], dtype=np.int64).reshape(-1, 3, 3)
+        tile.repair = np.array(lists[1], dtype=np.int64).reshape(-1, 3, 3)
+        new_rows = []
+        for r in tile_rows:
+            pts = pieces.get((tuple(r[0:3]), tuple(r[3:6])))
+            if pts is None:
+                new_rows.append(r)
+                continue
+            n = len(pts) - 1
+            k = min(int(r[6]*n), n - 1)
+            new_rows.append([*pts[k], *pts[k + 1], r[6]*n - k, *r[7:]])
+        rows[name] = new_rows
+    return split
+
+
+def write_tile(tile, deck, repair):
+    """Write a tile's section 10 and element 8 (cm), with the thin / asphalt lists when triangles were added."""
+    if deck.min() < -32768 or deck.max() > 32767:
+        raise SystemExit(f'{tile.name}: deck outside the int16 cm range')
+    collision = list(tile.collision)
+    if (len(deck), len(repair)) != tile.published:
+        while len(collision) < 4:
+            collision.append([])
+        for slot, member in zip((2, 3), tile.members[0]):
+            if collision[slot] or member:
+                collision[slot] = sorted(member)
+    if len(repair):
+        thin = sorted(tile.members[1][0]) if len(repair) != tile.published[1] else collision[REPAIR][1]
+        collision[REPAIR] = [repair.reshape(-1).tolist(), thin]
+    at, count = tile.deck_at, tile.published[0]
+    data = bytes(tile.data)
+    head = data[:20] + struct.pack('<I', len(deck)) + data[24:at]
+    tile_json.write(tile.path, head + deck.astype('<i2').tobytes() + data[at + count*18:], tile.start, tile.size,
+                    collision)
+    tile.entry['bytes'] = tile.path.stat().st_size
+
+
+def load_tiles(world):
+    """(deck tiles, lookup of every tile by origin that loads the others lazily)."""
     manifest = json.loads((world/'manifest.json').read_text())
     tiles = []
     for entry in manifest['chunks']:
-        path = world/entry['file']
-        tile = Tile(path, entry)
+        tile = Tile(world/entry['file'], entry)
         if len(tile.deck) or len(tile.repair):
             tiles.append(tile)
-    # ground/street lookups for landings need every tile, not just deck tiles
-    tiles_at = {(t.x, t.z): t for t in tiles}
     lazy = {(e['x'], e['z']): e for e in manifest['chunks']}
 
     class Lookup(dict):
@@ -299,37 +355,78 @@ def refit(world, p):
             if key not in self and key in lazy:
                 self[key] = Tile(world/lazy[key]['file'], lazy[key])
             return dict.get(self, key, default)
-    tiles_at = Lookup(tiles_at)
+    return tiles, Lookup({(t.x, t.z): t for t in tiles})
+
+
+def build_stairs(world, p):
+    """Stairs at the footbridge ends that stand metres above their landing (pipeline/deck_stairs.py)."""
+    from deck_stairs import add_stairs
+    tiles, tiles_at = load_tiles(world)
     decks = Decks(tiles)
+    built, report, left = add_stairs(tiles, decks, find_ends(decks, end_samples(world, tiles, p), p), tiles_at, p,
+                                     _tile_of)
+    print('stairs not built:', json.dumps(left))
+    for tile in tiles:
+        if tile.name not in built:
+            continue
+        tris = np.concatenate(built[tile.name])
+        local = np.round((tris - [tile.x, 0, tile.z])*100).astype(np.int64)
+        first = len(tile.deck)
+        tile.members[0][0].update(range(first, first + len(local)))
+        write_tile(tile, np.concatenate([tile.deck, local]), tile.repair)
+    return report
+
+
+def refit(world, p):
+    world = Path(world)
+    stairs = build_stairs(world, p) if p['stairs'] else []
+    # ground lookups for landings and water need every tile, not just deck tiles
+    tiles, tiles_at = load_tiles(world)
+    decks = Decks(tiles)
+    rows = end_samples(world, tiles, p)
+    report = dict(passes=[], large=[], skipped=0, stairs=stairs)
+    report['split'] = split_ends(tiles, rows, find_ends(decks, rows, p), p)
+    if report['split']:
+        decks = Decks(tiles)
     skip = {decks.comp[v] for t, tile in enumerate(tiles)
             if len(tile.collision) > YANGQIAO and tile.collision[YANGQIAO]
             for v in decks.vid[decks.owner[:, 0] == t].ravel()}
     original = decks.vert[:, 1].copy()
-    report = dict(passes=[], large=[], skipped=0)
     for k in range(p['passes']):
-        ends = find_ends(decks, tiles_at, p)
+        ends = find_ends(decks, rows, p)
         delta = np.zeros(len(decks.vert))
         fixed, small, large = 0, 0, []
+        # end-edge vertices take only their own end's fitted shift (an end turning a corner into the next end of the
+        # same deck would otherwise move it with its ramp, and the two would swap errors pass after pass)
+        on_end = np.zeros(len(decks.vert), bool)
+        for end in ends:
+            on_end[[v for a, b, _ in end['edges'] for v in (a, b)]] = True
+        pinned, pins = np.zeros(len(decks.vert)), np.zeros(len(decks.vert))
         for end in ends:
             if end['comp'] in skip:
                 continue
-            worst = float(np.max(np.abs(end['steps'])))
-            if worst < p['minStep']:
-                small += 1
-                continue
-            if worst > p['maxStep']:
+            # samples that would climb more than maxStep land on another level (a road under the corner of a
+            # flyover end): the end follows its other samples; mostly such samples make it a grade separation
+            keep = np.abs(end['steps']) <= p['maxStep']
+            if keep.sum() < max(2, (len(keep) + 1)//2):
                 large.append(dict(x=round(float(end['centre'][0]), 1), z=round(float(end['centre'][1]), 1),
                                   y=round(end['y'], 2), step=round(float(np.median(end['steps'])), 2)))
                 continue
+            steps = end['steps'][keep]
+            edges = [e for e, k_ in zip(end['edges'], keep) if k_]
+            worst = float(np.max(np.abs(steps)))
+            if worst < p['minStep']:
+                small += 1
+                continue
             ramp = min(max(worst/p['maxSlope'], p['minRamp']), max(end['span']*0.45, 1.0))
             # least squares: the end-edge vertices move so the edges between them meet the sampled landings
-            ids = sorted({v for a, b, _ in end['edges'] for v in (a, b)})
+            ids = sorted({v for a, b, _ in edges for v in (a, b)})
             col = {v: n for n, v in enumerate(ids)}
-            A = np.zeros((len(end['edges']), len(ids)))
-            for r, (a, b, f) in enumerate(end['edges']):
+            A = np.zeros((len(edges), len(ids)))
+            for r, (a, b, f) in enumerate(edges):
                 A[r, col[a]] += 1 - f
                 A[r, col[b]] += f
-            shift = np.linalg.lstsq(A, end['steps'], rcond=None)[0]
+            shift = np.linalg.lstsq(A, steps, rcond=None)[0]
             members = np.nonzero(decks.comp == end['comp'])[0]
             xz = decks.vert[members][:, [0, 2]]
             anchors = decks.vert[ids][:, [0, 2]]
@@ -342,31 +439,38 @@ def refit(world, p):
             inward = -((xz - anchors[near]) @ end['normal'])
             half = max(abs(lat_a.min()), abs(lat_a.max())) + 1.0
             w = np.clip(1 - np.maximum(inward, 0)/ramp, 0, 1)*(inward > -0.6)*(np.abs(lat) <= half)
-            w[np.isin(members, ids)] = 1.0
             amount = np.interp(lat, lat_a[order], shift[order])
-            amount[np.isin(members, ids)] = shift[[col[v] for v in members[np.isin(members, ids)]]]
-            delta[members] += w*amount
+            free = ~on_end[members]
+            delta[members[free]] += (w*amount)[free]
+            np.add.at(pinned, ids, shift)
+            np.add.at(pins, ids, 1)
             fixed += 1
         report['passes'].append(dict(ends=len(ends), fixed=fixed, small=small, large=len(large)))
         if len(report['passes']) == 1:
             report['large'] = large
         if not fixed:
             break
+        delta[pins > 0] = pinned[pins > 0]/pins[pins > 0]
         decks.vert[:, 1] += delta
     delta = decks.vert[:, 1] - original
     decks.vert[:, 1] = original
-    # water clearance for lowered vertices
+    # lowered vertices keep clear of water and ground
     new = decks.vert[:, 1] + delta
     for i in np.nonzero(delta < 0)[0]:
         x, _, z = decks.vert[i]
         tile = _tile_of(tiles_at, x, z)
         if tile is None:
             continue
-        _, water = tile.ground(x, z)
-        if water is not None:
+        ground, water = tile.ground(x, z)
+        if water is not None and water > ground + 0.05:   # over open water, not on a bank beside it
             new[i] = max(new[i], min(decks.vert[i, 1], water + p['waterClear']))
+        if not on_end[i]:   # a ramp crossing a hump stays on the ground (the end itself meets its landing)
+            new[i] = max(new[i], min(decks.vert[i, 1], ground + p['endsAbove']))
+        near = tile.water_near(x, z, p['bankReach'])
+        if near is not None:   # on a bank: the deck beside the water stays above it
+            new[i] = max(new[i], min(decks.vert[i, 1], near + p['bankClear']))
     moved = np.nonzero(np.abs(np.round(new*100) - np.round(decks.vert[:, 1]*100)) >= 1)[0]
-    if not len(moved):
+    if not len(moved) and not report['split']:
         return report, []
     ycm = np.round(new*100).astype(np.int64)
     changed = set()
@@ -382,17 +486,10 @@ def refit(world, p):
         deck[idx[dk], :, 1] = new_y[dk]
         repair = tile.repair.copy()
         repair[idx[rp], :, 1] = new_y[rp]
-        if np.array_equal(deck, tile.deck) and np.array_equal(repair, tile.repair):
+        if np.array_equal(deck, tile.deck) and np.array_equal(repair, tile.repair) and \
+                (len(deck), len(repair)) == tile.published:
             continue
-        if deck.min() < -32768 or deck.max() > 32767:
-            raise SystemExit(f'{tile.name}: deck outside the int16 cm range')
-        tile.data[tile.deck_at:tile.deck_at + deck.size*2] = deck.astype('<i2').tobytes()
-        collision = tile.collision
-        if len(repair):
-            collision = list(collision)
-            collision[REPAIR] = [repair.reshape(-1).tolist(), collision[REPAIR][1]]
-        tile_json.write(tile.path, bytes(tile.data), tile.start, tile.size, collision)
-        tile.entry['bytes'] = tile.path.stat().st_size
+        write_tile(tile, deck, repair)
         changed.add(tile.name)
     report['vertices'] = int(len(moved))
     return report, sorted(changed)
@@ -406,17 +503,17 @@ def apply(world, fix):
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
     report, changed = refit(world, p)
     after = json.loads((world/'manifest.json').read_text())
-    sizes = {name + '.glc': (world/(name + '.glc')).stat().st_size for name in changed}
-    for chunk in after['chunks']:
-        if chunk['file'] in sizes:
-            chunk['bytes'] = sizes[chunk['file']]
+    for chunk in after['chunks']:   # the stairs change tiles the refit may not touch again
+        chunk['bytes'] = (world/chunk['file']).stat().st_size
     patch_bytes(world, after, before)
-    print(json.dumps({k: v for k, v in report.items() if k != 'large'}))
+    print(json.dumps({k: v for k, v in report.items() if k not in ('large', 'stairs')}))
+    for item in report['stairs']:
+        print('  stairs:', item)
     for item in report['large'][:40]:
         print('  left (grade separation):', item)
     first = report['passes'][0]
-    return (f'{first["fixed"]} of {first["ends"]} deck ends refitted in {len(changed)} tiles, '
-            f'{len(report["large"])} steps over {p["maxStep"]} m left')
+    return (f'{len(report["stairs"])} flights of stairs; {first["fixed"]} of {first["ends"]} deck ends refitted in '
+            f'{len(changed)} tiles, {len(report["large"])} steps over {p["maxStep"]} m left')
 
 
 def main():

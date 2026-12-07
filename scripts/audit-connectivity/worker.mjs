@@ -14,7 +14,7 @@ register(
 }`)}`,
 )
 const {analyzeTile, decodeTile} = await import('./tile.mjs')
-const {worldDir, bakedFixes, thresholds, probe, edgesOnly, edgesMin} = workerData
+const {worldDir, bakedFixes, thresholds, probe, edgesOnly, edgesMin, endsOnly} = workerData
 
 // Deck triangles of the 8 neighbouring tiles in this tile's local metres (packed + repair), so a deck cut by tile
 // borders is judged as the whole bridge (its axis, its ends) and not as each tile's fragment.
@@ -62,6 +62,7 @@ parentPort.on('message', ({tile, landmarkTris, tunnels, frozen}) => {
       probe,
       edgesOnly,
       edgesMin,
+      endsOnly,
       neighbourDecks: () => neighbourDecks(tile),
     })
     parentPort.postMessage({file: tile.file, ...result})

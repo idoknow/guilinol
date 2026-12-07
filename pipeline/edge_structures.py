@@ -103,22 +103,27 @@ def runs(s, p):
     return {k: v[keep] for k, v in s.items()}
 
 
-def high_edges(world, p):
-    """Run the audit's edge sampler (client street geometry) over the pack: {tile: rows}."""
+def run_audit(world, mode, p):
+    """Run scripts/audit-connectivity.mjs in a sampling mode (`--edges` or `--ends`) over the pack: {tile: rows}."""
     root = Path(__file__).resolve().parent.parent
     if not (root/'node_modules'/'three').exists():
         subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=root, check=True,
                        stdout=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp)/'edges.json'
-        cmd = ['node', str(root/'scripts'/'audit-connectivity.mjs'), str(Path(world).resolve()), '--edges', str(out),
-               '--edges-min', str(p['extend']), '--landmarks', str(root/'public'/'landmarks')]
+        out = Path(tmp)/'samples.json'
+        cmd = ['node', str(root/'scripts'/'audit-connectivity.mjs'), str(Path(world).resolve()), mode, str(out),
+               *p.get('args', []), '--landmarks', str(root/'public'/'landmarks')]
         if p.get('jobs'):
             cmd += ['--jobs', str(p['jobs'])]
         if p.get('tiles'):
             cmd += ['--tiles', ','.join(p['tiles'])]
         subprocess.run(cmd, cwd=root, check=True)
         return json.loads(out.read_text())
+
+
+def high_edges(world, p):
+    """Run the audit's edge sampler (client street geometry) over the pack: {tile: rows}."""
+    return run_audit(world, '--edges', {**p, 'args': ['--edges-min', str(p['extend'])]})
 
 
 def _quad(out, a, b, c, d):

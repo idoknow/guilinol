@@ -55,6 +55,8 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 
 `--edges <文件> [--edges-min 0.4]` 只跑 B/C 路缘采样，把落差 ≥ edges-min 的采样点按块写成 JSON（`[环号, 沿环距离, x, z, nx, nz, 路面高, 外侧地面高, 种类, x0, z0, x1, z1]`，块局部米，最后四个是该点负责的那段路缘），不出报告；`pipeline/edge_structures.py` 用它生成路边结构。
 
+`--ends <文件>` 只跑 E 类桥端采样，把每个桥端采样点按块写成 JSON（`[ax, ay, az, bx, by, bz, f, nx, nz, 水面, 落点高程列表]`：所在开口边的两端点，块局部厘米；采样点在边上的比例；向外法向；端头外 0.3 m 的水面高或 null；同一点所有可走表面——路面、人行道、站台、别的桥面、地面——的高程，米），不出报告；`pipeline/deck_end_refit.py` 用它给桥端找落点（IDOK-1202）。
+
 `--baseline` 除了逐类，也逐归因比较（基线里带 `closed` 的不算），任何归因上升都退出 1，并打印收口数前后对比。比较不同版本的修复时，基线包要用同一份审计代码重跑。
 
 不计入的区域：隧道口（portal 两侧引道和 6 m 洞内，`tunnels.ts` 会替换这里的地面和路面）、地标覆盖处（地标有自己的 `audit:landmarks`）。报告头部写了两者跳过的采样点数。
