@@ -4,6 +4,7 @@
  * Declarative registry for Guilin commercial venues (IDOK-121 / IDOK-122 / IDOK-126 / IDOK-127):
  *  - `shop_nikoniko_apparel`: 漓尚服饰 · 微笑堂店 (Weixiaotang Plaza east/NE apron, clear of canopies & camphor trees)
  *  - `shop_shizijie_ebike`: 漓行电驴行 · 十字街总店 (Shizijie NE_ANNEX Jiefang East apron, clear of camphor trees at (88,6.5)/(108,11.2))
+ *  - `shop_shizijie_smoke`: 桂香烟酒 · 十字街店 (Nanfang Mansion Zhongshan Rd bay 0 at the NW corner, the only place to buy cigarettes; docs/smoking.md)
  *
  * Enforces `quietCheck: true` on both registration and runtime proximity queries.
  * Stage 2B/2C can fine-tune coordinates via `updateShopTrigger()` without touching interaction or transaction logic.
@@ -11,7 +12,7 @@
 
 import {isPointInQuietZone} from './quiet-zones'
 
-export type ShopKind = 'clothing' | 'ebike'
+export type ShopKind = 'clothing' | 'ebike' | 'smoke'
 
 export interface ShopCameraRig {
   /** Showcase center point (world meters). */
@@ -55,6 +56,12 @@ export interface ShopTriggerDef {
   deliveryBay?: {x: number; y: number; z: number; yaw: number}
   testRideSpawn?: {x: number; y: number; z: number; yaw: number}
   serviceBay?: {x: number; y: number; z: number; radius: number}
+  /**
+   * Runtime storefront dressing (smoke shop only): the bay's facade frame at the landmark base height (origin on the bay
+   * centre line, z = 0 on the pipeline strip pose line) and the Three.js `rotation.y` that turns storefront-local +Z out
+   * of the wall (+X runs along the facade).
+   */
+  frontage?: {x: number; y: number; z: number; yaw: number}
   quietCheck: true
   mapMarker: {
     label: string
@@ -154,6 +161,40 @@ const DEFAULT_SHOPS: readonly ShopTriggerDef[] = [
       keywords: '十字街电动车行漓行电驴行买车试驾改装充电维修',
     },
   },
+  {
+    shopId: 'shop_shizijie_smoke',
+    kind: 'smoke',
+    displayName: '桂香烟酒 · 十字街店',
+    brandName: '桂香烟酒',
+    landmarkId: 'shizijie',
+    // shizijie anchor (-879.750, 151.5, -169.626) + Nanfang Mansion's Zhongshan Rd strip (-11.67,-51.43)->(1.66,-98.94),
+    // 8 bays of 6.168 m (pipeline/landmarks/shizijie.py `_commercial_strip`, seed 3): bay 0 is the one next to the NW
+    // corner, 54 m from the crossing centre. Its generic 「济康本草堂」 sign is covered by the runtime storefront
+    // (web/src/smoke/storefront.ts). Outward normal n = (+0.9627, +0.2701) toward Zhongshan Middle Rd; triggerPos sits at
+    // d = +2.1 m on the apron, ~124 m from 漓尚服饰 and ~125 m from 漓行电驴行. The shared e-bikes parked in front of bay 1
+    // and the streetlamp between bays 1/2 stay > 5 m off the trigger.
+    triggerPos: [-888.26, 151.75, -223.37],
+    triggerRadius: 2.2,
+    hintRadius: 18,
+    facingYaw: -1.8443,
+    cameraRig: {
+      stagePos: [-888.26, 151.75, -223.37],
+      stageYaw: 1.2973,
+      orbitRadius: 2.4,
+      minRadius: 1.8,
+      maxRadius: 3.6,
+      pitchRad: 0.14,
+      targetHeightOffset: 1.05,
+      fovDeg: 44,
+    },
+    frontage: {x: -890.279, y: 151.5, z: -223.939, yaw: 1.2973},
+    quietCheck: true,
+    mapMarker: {
+      label: '桂香烟酒',
+      badge: '香烟',
+      keywords: '香烟铺烟铺买烟烟酒店桂香烟酒十字街南方大厦中山中路',
+    },
+  },
 ]
 
 const registry = new Map<string, ShopTriggerDef>()
@@ -187,6 +228,7 @@ export function registerShop(def: ShopTriggerDef): ShopTriggerDef {
     ...(def.deliveryBay ? {deliveryBay: {...def.deliveryBay}} : {}),
     ...(def.testRideSpawn ? {testRideSpawn: {...def.testRideSpawn}} : {}),
     ...(def.serviceBay ? {serviceBay: {...def.serviceBay}} : {}),
+    ...(def.frontage ? {frontage: {...def.frontage}} : {}),
     mapMarker: {...def.mapMarker},
   }
   registry.set(def.shopId, frozen)
@@ -201,6 +243,14 @@ export function getShop(shopId: string): ShopTriggerDef | undefined {
 
 export function listShops(): readonly ShopTriggerDef[] {
   return [...registry.values()]
+}
+
+/** The one cigarette shop (香烟只在这里买，docs/smoking.md). */
+export const SMOKE_SHOP_ID = 'shop_shizijie_smoke'
+
+/** Shops whose door works in every play mode (tour included), not only on the solo / multiplayer layer. */
+export function shopOpensInAnyMode(shop: Pick<ShopTriggerDef, 'kind'>): boolean {
+  return shop.kind === 'smoke'
 }
 
 /** Allows Stage 2B/2C landmarks to update exact coordinates without changing core registry keys. */
@@ -230,11 +280,12 @@ export function findNearbyShopTrigger(
   x: number,
   z: number,
   footY?: number,
-  opts?: {includeHintOnly?: boolean; playerInQuietZone?: boolean},
+  opts?: {includeHintOnly?: boolean; playerInQuietZone?: boolean; filter?: (shop: ShopTriggerDef) => boolean},
 ): NearbyShopHit | null {
   if (opts?.playerInQuietZone || isPointInQuietZone(x, z)) return null
   let best: NearbyShopHit | null = null
   for (const shop of registry.values()) {
+    if (opts?.filter && !opts.filter(shop)) continue
     const dx = shop.triggerPos[0] - x
     const dz = shop.triggerPos[2] - z
     const dist = Math.hypot(dx, dz)
