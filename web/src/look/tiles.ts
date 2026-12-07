@@ -196,7 +196,13 @@ if (uGroundUpgrade < 0.5) {
             diffuseColor.rgb *= gDetail;
           }
         }else if(vSurface>10.5){}else if(vSurface>9.5)diffuseColor.rgb*=mix(vec3(1.),${sample('sidewalk','vFogWorld.xz')},.3);else if(vSurface>6.5){}else if(vSurface>5.5){float dots=length(fract(vFogWorld.xz*12.)-.5);float detail=1.-smoothstep(.02,.08,fwidth(vFogWorld.x)+fwidth(vFogWorld.z));diffuseColor.rgb*=mix(.92,1.12,(1.-smoothstep(.14,.32,dots))*detail);}else if(vSurface>2.5)diffuseColor.rgb*=${sample('bank','vec2(vAlong,vFogWorld.y)')};`}}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);`)
-      .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>\n${building?'':`if(gDetail<.999){vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float h=gDetail*${tileConfig.bump.toFixed(3)},hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);float det=dot(dpx,r1);if(abs(det)>1e-7)normal=normalize(abs(det)*normal-sign(det)*(hx*r1+hy*r2));}`}`)
+      // IDOK-1175: vertical street faces (skirts and roadbed sides, surfaces[3]; kerb and footway side faces, surfaces[1])
+      // are lit like a 60 degree batter facing the viewer, not like a wall in its own shade, so the strip under a raised
+      // path never reads as a black band.
+      .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>\n${building?'':`if(gDetail<.999){vec3 dpx=dFdx(-vViewPosition),dpy=dFdy(-vViewPosition);float h=gDetail*${tileConfig.bump.toFixed(3)},hx=dFdx(h),hy=dFdy(h);vec3 r1=cross(dpy,normal),r2=cross(normal,dpx);float det=dot(dpx,r1);if(abs(det)>1e-7)normal=normalize(abs(det)*normal-sign(det)*(hx*r1+hy*r2));}
+#ifdef USE_FOG
+if(((vSurface>2.5&&vSurface<3.5)||(vSurface>.5&&vSurface<1.5))&&stIsVertical){vec3 stUp=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);normal=normalize(normal*.5+stUp*.87);}
+#endif`}`)
   }
 }
 
