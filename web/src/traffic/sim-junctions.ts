@@ -34,6 +34,9 @@ export function getPedestrianSignalPhase(
   dz: number,
   time = this.time + this.signalShift,
 ): 'green' | 'red' | 'yellow' | null {
+  // IDOK-1161: baked programmes carry their own crosswalks and pedestrian phases (red flash → 'yellow').
+  const baked = this.signalPlan.pedestrian(signalNode, dx, dz, time)
+  if (baked) return baked === 'flash' ? 'yellow' : baked
   const conflictMask = this.computePedConflictMask(signalNode, dx, dz)
   if (conflictMask === null) return null
   const state = this.signalPlan.state(signalNode, time, this.pedSigScratch)
@@ -48,6 +51,8 @@ export function pedestrianPhase(
 ): 'green' | 'red' | 'yellow' | null {
   const ctrl = track.pedSignal
   if (!ctrl) return null
+  const baked = this.signalPlan.pedestrian(ctrl.signalNode, track.dx, track.dz, time)
+  if (baked) return baked === 'flash' ? 'yellow' : baked
   const state = this.signalPlan.state(ctrl.signalNode, time, this.pedSigScratch)
   if (!state) return null
   return (ctrl.conflictMask & (1 << state.phase)) !== 0 ? 'red' : state.color
@@ -153,11 +158,13 @@ export function compileJunctionRealism(this: Traffic) {
         crossHalfW = Math.min(8.0, crossHalfW)
         const desiredSetback = Math.min(10.0, crossHalfW + 3.0)
         const setback = Math.min(desiredSetback, Math.max(1.2, track.length - 3.3))
-        track.stopLineDist = Math.max(0, track.length - setback)
+        const baked = track.virtual ? undefined : this.bakedStops.get(track.id)
+        track.stopLineDist = baked !== undefined ? Math.min(track.length, baked) : Math.max(0, track.length - setback)
       } else if (this.junctions.has(track.to)) {
         track.signalControlled = false
         const setback = Math.min(4.8, Math.max(1.5, track.length - 3.2))
-        track.stopLineDist = Math.max(0, track.length - setback)
+        const baked = track.virtual ? undefined : this.bakedStops.get(track.id)
+        track.stopLineDist = baked !== undefined ? Math.min(track.length, baked) : Math.max(0, track.length - setback)
       } else {
         track.signalControlled = false
         track.stopLineDist = track.length
