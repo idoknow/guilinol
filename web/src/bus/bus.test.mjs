@@ -14,7 +14,9 @@ import {
 } from './schedule.ts'
 import { chargeBusFareWithWallet } from './payment.ts'
 import { createBusGroundPose, updateBusGrounding } from './grounding.ts'
+import { createLaneHeightIndex } from './lane-height.ts'
 import { createBusAnnouncer, stopClipId } from './announcer.ts'
+import { sampleEdgeHeight } from '../../../scripts/lib/bus-graph.mjs'
 import { BUS_FARE_YUAN, BUS_HALF_LENGTH_M } from './types.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -519,4 +521,84 @@ test('bus announcer plays every segment of a composite clip even when the queue 
     if (prevAudio === undefined) delete globalThis.Audio
     else globalThis.Audio = prevAudio
   }
+})
+
+function packFloorKnots(knots) {
+  const bytes = []
+  const writeVar = v => {
+    let n = v >>> 0
+    while (n >= 128) {
+      bytes.push(128 | (n & 127))
+      n >>>= 7
+    }
+    bytes.push(n)
+  }
+  let prevS = 0
+  let prevY = 0
+  for (const [station, yCm] of knots) {
+    const dy = yCm - prevY
+    writeVar(station - prevS)
+    writeVar((dy << 1) ^ (dy >> 31))
+    bytes.push(0)
+    prevS = station
+    prevY = yCm
+  }
+  return Buffer.from(bytes).toString('base64')
+}
+
+test('lane height index & bus-graph baker honor surveyed floor overpasses/underpasses and separate crossings (IDOK-1105)', () => {
+  // Northbound overpass (156m -> 161.1m) crossing perpendicular eastbound underpass (148.5m) at (0, 0),
+  // plus an unprofiled tunnel lane that must fall back to baked route height.
+  const overpassFloor = packFloorKnots([[0, 15600], [50, 16110], [100, 15650]])
+  const underpassFloor = packFloorKnots([[0, 14950], [50, 14850], [100, 14950]])
+  const graph = {
+    nodes: [
+      { id: 1, x: 0, y: 153.5, z: 50 },
+      { id: 2, x: 0, y: 153.8, z: -50 },
+      { id: 3, x: -50, y: 154.0, z: 0 },
+      { id: 4, x: 50, y: 154.0, z: 0 },
+      { id: 5, x: 200, y: 185.0, z: 0 },
+      { id: 6, x: 200, y: 185.0, z: -100 },
+    ],
+    lanes: [
+      { from: 1, to: 2, offset: 0, kind: 'motor', floor: overpassFloor, heights: [0, 153.5, 1, 153.8] },
+      { from: 3, to: 4, offset: 0, kind: 'motor', floor: underpassFloor },
+      { from: 5, to: 6, offset: 0, kind: 'motor' },
+    ],
+  }
+  const index = createLaneHeightIndex(graph)
+  const nbOverpass = index.sample(0.4, 0, 0, -1, 153.5)
+  assert.ok(nbOverpass !== undefined && Math.abs(nbOverpass - 161.1) < 0.08, `northbound overpass expected ~161.1m, got ${nbOverpass}`)
+  const ebUnderpass = index.sample(0, 0.3, 1, 0, 154.0)
+  assert.ok(ebUnderpass !== undefined && Math.abs(ebUnderpass - 148.5) < 0.08, `eastbound underpass expected ~148.5m, got ${ebUnderpass}`)
+  assert.equal(index.sample(200, -50, 0, -1, 158.0), undefined, 'unprofiled tunnel lane must return undefined')
+
+  // Offline baker helper prioritizes `floor` over stale `heights` and raw node Y
+  const edge = { len: 100, length: 100, ay: 153.5, by: 153.8, heights: [0, 153.5, 1, 153.8], floor: overpassFloor }
+  const midY = sampleEdgeHeight(edge, 0.5)
+  assert.ok(Math.abs(midY - 161.1) < 0.08, `sampleEdgeHeight floor mid expected ~161.1m, got ${midY}`)
+})
+
+test('Shanghai Road overpass & Guilin Station approach routes ride the elevated deck, not ground level (IDOK-1105)', () => {
+  for (const id of ['3', '11']) {
+    const route = dataset.routes.find(r => r.id === id)
+    assert.ok(route, `missing route ${id}`)
+    const pts = route.points
+    let crestMax = -Infinity
+    let northEndMax = -Infinity
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i], y = pts[i + 1], z = pts[i + 2]
+      if (x >= -2085 && x <= -2055 && z >= 1910 && z <= 1955) crestMax = Math.max(crestMax, y)
+      if (x >= -2085 && x <= -2065 && z >= 1805 && z <= 1825) northEndMax = Math.max(northEndMax, y)
+    }
+    assert.ok(crestMax >= 161.0, `route ${id} overpass crest baked Y ${crestMax}m < 161.0m`)
+    assert.ok(northEndMax >= 156.2, `route ${id} north ramp end baked Y ${northEndMax}m < 156.2m`)
+  }
+  const r2 = dataset.routes.find(r => r.id === '2')
+  let underpassMin = Infinity
+  for (let i = 0; i < r2.points.length; i += 3) {
+    const x = r2.points[i], y = r2.points[i + 1], z = r2.points[i + 2]
+    if (x >= -2110 && x <= -2035 && z >= 1928 && z <= 1935) underpassMin = Math.min(underpassMin, y)
+  }
+  assert.ok(underpassMin <= 149.0, `route 2 Cuizhu underpass baked Y ${underpassMin}m > 149.0m`)
 })

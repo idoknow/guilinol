@@ -76,6 +76,7 @@ function repairBridgeDips(pts) {
       }
       const span = distB + distF
       if (span <= 1) continue
+      if (pts[i].hasFloor) continue
       const interpY = pts[back].y + ((pts[fwd].y - pts[back].y) * distB) / span
       if (interpY - pts[i].y > 1.8) {
         nextY[i] = interpY
@@ -85,9 +86,13 @@ function repairBridgeDips(pts) {
     for (let i = 0; i < n; i++) pts[i].y = nextY[i]
   }
 
-  // Gentle cyclic smoothing on elevation only (zero XZ shift, preserves exact lane centreline).
+  // Gentle cyclic smoothing on elevation only (zero XZ shift, preserves exact lane centreline and surveyed floor profiles).
   const smoothed = new Float64Array(n)
   for (let i = 0; i < n; i++) {
+    if (pts[i].hasFloor) {
+      smoothed[i] = pts[i].y
+      continue
+    }
     const a = pts[(i - 1 + n) % n].y
     const b = pts[i].y
     const c = pts[(i + 1) % n].y
@@ -146,8 +151,8 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
       }
     }
 
-    // Subdivide long edges every ~14m so elevation & lane curvature stay crisp.
-    const steps = Math.max(1, Math.ceil(e.len / 14))
+    // Subdivide long edges every ~8m on surveyed floor profiles (bridges/underpasses) or ~14m otherwise.
+    const steps = Math.max(1, Math.ceil(e.len / (e.floor ? 8 : 14)))
     let localS = 0
     for (let k = 0; k < steps; k++) {
       const t = k / steps
@@ -161,7 +166,7 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
         accumS += segD
         localS += segD
       }
-      rawPts.push({ x, y, z, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.heights) })
+      rawPts.push({ x, y, z, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.floor || e.heights), hasFloor: Boolean(e.floor) })
     }
 
     // Advance by final sub-segment to edge end (bx, bz) so next edgeStartS aligns accurately.
@@ -170,7 +175,7 @@ function bakeRoute(spec, stops, extraKeys, graph, search, tunnels) {
     if (tailD >= 0.3) {
       accumS += tailD
       localS += tailD
-      rawPts.push({ x: e.bx, y: sampleEdgeHeight(e, 1), z: e.bz, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.heights) })
+      rawPts.push({ x: e.bx, y: sampleEdgeHeight(e, 1), z: e.bz, s: accumS, speedKmh: e.speedKmh, graded: Boolean(e.floor || e.heights), hasFloor: Boolean(e.floor) })
     }
     edgeLenArr[i] = Math.max(0.1, accumS - edgeStartS[i])
 

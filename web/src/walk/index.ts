@@ -2305,11 +2305,11 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function checkSeat(source:PassengerSource,action:string){
     if(passengerHolder!==source)reportViolation(`player.passenger.${action}`,'player',`${source} (seat: ${passengerHolder??'empty'})`)
   }
-  function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
+  function passengerPose(point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion,syncGround=false){
         steles?.aerialView(point)
         figure.position.copy(point);if(orientation)figure.quaternion.copy(orientation);else figure.rotation.set(0,angle,0);figure.visible=!hidden;const next=actions.get(clip)
         if(next&&action!==next)forceLocomotionClip(next);mixer.update(dt);avatarRig.syncPose()
-        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
+        const body={x:point.x,y:point.y+cfg.height/2,z:point.z};guarded('heli:pose',()=>{if(syncGround)sim.sync(point.x,point.z,true);sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)},undefined)
         sim.guardTrap('heli:net',()=>{net?.tick(dt)},undefined)
   }
   function captureContext(){
@@ -4852,7 +4852,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
         emote.stop();cancelSmoke();selectSlot('hand');actionButton.hidden=true;resetMotion();locomotion.halt();stopLocomotionActions();yaw=0;pitch=.38
       },
       pose(source:PassengerSource,point:THREE.Vector3,angle:number,clip:string,dt:number,hidden:boolean,orientation?:THREE.Quaternion){
-        checkSeat(source,'pose');passengerPose(point,angle,clip,dt,hidden,orientation)
+        checkSeat(source,'pose');passengerPose(point,angle,clip,dt,hidden,orientation,source!=='helicopter')
       },
       alight(source:PassengerSource,point:THREE.Vector3){
         checkSeat(source,'alight');passengerHolder=null
@@ -4868,7 +4868,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
       sit(point:THREE.Vector3,angle:number,turn:THREE.Quaternion,kind:string,seat:number,speed:number,dt:number){
         checkSeat('carpool','pose')
         clearAvatarPose(figure)
-        passengerPose(point,angle,avatar.clips.idle,dt,kind==='car',turn)
+        passengerPose(point,angle,avatar.clips.idle,dt,kind==='car',turn,true)
         if(kind!=='car'){seatPose({joints:avatarRig.joints},kind,seat,speed,0);avatarRig.syncPose()}
       },
       /** 下车：先找车旁空位，找不到就站在车的位置上。 */
