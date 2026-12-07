@@ -2,6 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { axleHeight } from '../../web/src/traffic/lane-surface.ts'
 
 export const STOPS_PATH = 'public/street-furniture/bus-stops.json'
 
@@ -62,10 +63,12 @@ export function buildRightmostMotorGraph(g, inside = () => true) {
         from: l.from,
         to: l.to,
         len,
+        length: len,
         off,
         width: l.width || 3,
         cls: l.cls || 'tertiary',
         speedKmh: l.speedKmh || 40,
+        floor: typeof l.floor === 'string' && l.floor.length > 0 ? l.floor : null,
         heights: Array.isArray(l.heights) && l.heights.length >= 4 ? l.heights : null,
         ax: a.x - uz * off,
         az: a.z + ux * off,
@@ -157,15 +160,17 @@ export function nearestRightLane(stop, rightEdge) {
 }
 
 export function sampleEdgeHeight(edge, t) {
-  if (!edge.heights) return edge.ay + (edge.by - edge.ay) * t
+  const clamped = Math.max(0, Math.min(1, t))
+  if (edge.floor) return axleHeight(edge, clamped * edge.len)
+  if (!edge.heights) return edge.ay + (edge.by - edge.ay) * clamped
   const h = edge.heights
   for (let i = 0; i + 3 < h.length; i += 2) {
     const t0 = h[i]
     const y0 = h[i + 1]
     const t1 = h[i + 2]
     const y1 = h[i + 3]
-    if (t <= t1 || i + 4 >= h.length) {
-      const u = t1 > t0 ? Math.max(0, Math.min(1, (t - t0) / (t1 - t0))) : 0
+    if (clamped <= t1 || i + 4 >= h.length) {
+      const u = t1 > t0 ? Math.max(0, Math.min(1, (clamped - t0) / (t1 - t0))) : 0
       return y0 + (y1 - y0) * u
     }
   }

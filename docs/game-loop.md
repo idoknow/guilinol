@@ -56,18 +56,20 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 
 ## 状态所有权
 
-每块核心状态只有一个拥有者，每帧会被多个系统读到的状态都登记在下表，新增跨系统状态时补一行。拥有者在自己的步骤里写；其他系统只读，或者调用拥有者的命令。命令有两种：
+每块核心状态只有一个拥有者，每帧会被多个系统读到的状态都登记在下表，新增跨系统状态时补一行。
+
+角色（`player`）的状态仍是 `walk()` 闭包里的变量，声明集中在 `web/src/walk/index.ts`；按系统拆出的模块（控制步、展示、上下车、摔车、商店、联机等，见各文件头注释）通过 `web/src/walk/walker-ctx.ts` 的 `WalkCtx` 读写它们。`WalkCtx` 是 `walk()` 开头建的 getter/setter 视图，读写直接落到闭包变量上，不存副本；拆出的模块同属 `player`，不是新的拥有者。拥有者在自己的步骤里写；其他系统只读，或者调用拥有者的命令。命令有两种：
 
 - **排队命令**：调用方只排一条请求，拥有者在自己的下一次更新开头统一处理。处理晚于调用，最多晚一帧（≤ 1/60 s）。别的系统要在模拟中途改状态时用这种。
 - **同步命令**：拥有者导出的函数，内部以拥有者身份立即写。用于一次性操作（上车、结算、传送）和验收脚本。
 
 | 状态 | 拥有者（代码） | 谁读、怎么读 | 其他系统怎么改 |
 |---|---|---|---|
-| 角色位置、速度、朝向、角色体（Rapier） | `player`（`web/src/walk/index.ts`） | `walker.position`、`footPosition`、`yaw`、`vehicle` 只读 | 同步：`walkTo` / `walker.enter`、`clampPosition`、`resumeAt`、`face`、`hold`、`carry`；乘车时只能走下方的乘客座位接口 |
+| 角色位置、速度、朝向、角色体（Rapier） | `player`（状态声明在 `web/src/walk/index.ts` 的 `walk()`；控制步 `walk/tick.ts`、`tick-ride.ts`、`tick-foot.ts`，展示 `tick-present.ts`、`follow.ts`，对外接口 `walker-api.ts`） | `walker.position`、`footPosition`、`yaw`、`vehicle` 只读 | 同步：`walkTo` / `walker.enter`、`clampPosition`、`resumeAt`、`face`、`hold`、`carry`；乘车时只能走下方的乘客座位接口 |
 | 摔倒状态（`knockdown` 单例） | `player`（`walk/knockdown.ts`，由 walker 推进） | `isDown()`、`walker.knockdown.getSnapshot()` | 排队：`playerCommands.knockdown(source, kind, dir, severity, opts)`（`walk/commands.ts`）；同步：`walker.knockdown.trigger(...)` 仅限验收和调试 |
 | 乘客座位（谁在带着角色坐车；直升机、公交、出租、拼车各自的阶段由各模块 `tick` 拥有） | `player`（`walker.passenger`） | `walker.passenger.holder` | 同步：`board(source)` 占座 → `pose(source, …)` 每帧摆姿态 → `alight(source, point)` 下车；中止时 `release(source)`。`source` 取 `bus` / `taxi` / `helicopter` / `carpool`。拼车的 `walker.carpool.sit/exit/adopt` 同样按 `carpool` 占座检查 |
 | 当前载具（自己驾驶的车、电动车、船） | `player`（`walk/ride.ts`、`walk/vehicles.ts`） | `walker.vehicle`、游戏状态 `mode` / `vehicle` | 同步：`walker.shop.triggerInteract()`（上下车键）、拼车 `walker.carpool.adopt` |
-| 交通实体（街道车辆、骑手、公交碰撞体的 `holdUntil`、`knock`） | `traffic`（`web/src/traffic/sim.ts`、`traffic/index.ts`，命令在 `traffic/contact.ts`） | blocker、`useTrafficSolids`、`visitTrafficSolids`、`resolveContact` 的碰撞结果 | 排队：`trafficCommands.hold(solid, untilMs)`、`trafficCommands.knock(solid, impulse)`，`traffic` 槽每个固定步开头 `applyTrafficCommands()`。`traffic` 自己调用时立即写 |
+| 交通实体（街道车辆、骑手、公交碰撞体的 `holdUntil`、`knock`） | `traffic`（状态字段在 `web/src/traffic/sim.ts` 的 `Traffic`，逻辑拆在同目录 `sim-*.ts`；`traffic/index.ts`，命令在 `traffic/contact.ts`） | blocker、`useTrafficSolids`、`visitTrafficSolids`、`resolveContact` 的碰撞结果 | 排队：`trafficCommands.hold(solid, untilMs)`、`trafficCommands.knock(solid, impulse)`，`traffic` 槽每个固定步开头 `applyTrafficCommands()`。`traffic` 自己调用时立即写 |
 | 执勤拦停（`haltedByDuty`） | 执勤玩法（`traffic-duty/`、`traffic/duty-traffic.ts`） | 交通模拟只读 | 迁移中：执勤直接写交通实体字段，暂未改为命令 |
 | 钱、交易流水、衣柜、车库、已找到的景点 | `wallet`（`web/src/game/commerce.ts`、`game/save.ts`） | `getState()`、`onState()`、事件 `money:change` | 同步：`creditReward`、`settleMissionReward`、`executePurchase`、`chargeFine`、`fishingTransaction`、`cardsTransaction`；自带扣费流程的模块（公交、奶茶、出租）写盘后调 `commitWalletBalance(money)`，换装同步调 `commitWardrobeSlice`。本地余额只是预记账，权威余额在服务端钱包，登录后由 `cloud-session` 经 `economy-sync` 结算（[服务端权威经济](economy.md)） |
 | 任务进度（当前任务、步骤、计时） | `missions`（`web/src/game/missions.ts`） | `getState().mission`、`game.missions.status()` | 同步：`game.missions.start/abandon`；完成时任务模块调钱包的 `settleMissionReward` 发赏金，自己不改余额 |

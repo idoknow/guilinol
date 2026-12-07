@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：七星公园片区的观景点对焦/打卡、亭椅小憩恢复体力、休闲轻玩法预留挂钩，以及公园边界判定与探针接口
-> 代码入口：`web/src/qixing/`、`web/src/main.ts`、`web/src/boot/venues.ts`、`web/src/walk/index.ts`、`web/src/ambient/world-sampler.ts`、`pipeline/landmarks/qixing_kit.py`、`pipeline/landmarks/qixing_park.py`
-> 最后核对：2026-12-06
+> 代码入口：`web/src/qixing/`、`web/src/main.ts`、`web/src/boot/venues.ts`、`web/src/walk/walker-api.ts`、`web/src/ambient/world-sampler.ts`、`pipeline/landmarks/qixing_kit.py`、`pipeline/landmarks/qixing_park.py`
+> 最后核对：2026-12-07
 
 七星公园公共步行区内的轻量观景与小憩模块：零首帧 DOM、零私有 `requestAnimationFrame`（挂入主循环 `gameplay` 阶段，园外经 AABB O(1) 早退），UI 采用全站「山水印」墨牌规范并避让桌面/手机快捷栏与气血条。
 
@@ -29,7 +29,7 @@
   - 键名：`localStorage['glol.qixing.visits']`（已访观景点 `id` JSON 数组；不改 `glol.save.v1` schema）。写入前读取最新持久化集合取并集，防止多标签页覆盖丢失进度。
 - **与其他系统的关系**：
   - **按键仲裁**：`KeyE` 仅在徒步、园内、非 UI 遮挡、非交警执勤（`!isDutyScopeActive()`）且 `canRescue()` 为 `false` 时响应，触发时执行 `preventDefault()` + `stopImmediatePropagation()` 防止与 `web/src/walk/interact-arbiter.ts` 救援逻辑双触。
-  - **状态所有权**：`walker.stamina.recover()` 在 `web/src/walk/index.ts` 内部使用 `withOwner('player', ...)` 包装后重置体力并派发 `walk:stamina`，符合 [主循环](game-loop.md) 状态归属规范。
+  - **状态所有权**：`walker.stamina.recover()` 在 `web/src/walk/walker-api.ts` 内部使用 `withOwner('player', ...)` 包装后重置体力并派发 `walk:stamina`，符合 [主循环](game-loop.md) 状态归属规范。
 
 ## 约束
 

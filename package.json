@@ -37,7 +37,7 @@
     "test:world-format": "node --import tsx --test scripts/test-world-format.mjs",
     "check:world-format": "node scripts/check-world-format.mjs",
     "test:smoke": "node --import tsx --test scripts/smoke-test.mjs",
-    "dev:full": "npm run build && wrangler d1 migrations apply glol --local && wrangler pages dev dist --binding EMAIL_DEV_LOG=1",
+    "dev:full": "npm run build && node scripts/local-preview.mjs",
     "test:api": "node --test scripts/test-projection.mjs && node --import tsx --test scripts/test-feedback-optional-shot.mjs && node scripts/auth-test.mjs",
     "verify:feedback": "node scripts/auth-test.mjs --feedback-ui",
     "verify:entry-session": "node scripts/verify-entry-session.mjs",
@@ -50,6 +50,7 @@
     "world": "uv run --locked python pipeline/world.py",
     "audit:grounding": "uv run --locked python pipeline/audit_grounding.py",
     "audit:seams": "uv run --locked python pipeline/audit_seams.py",
+    "audit:connectivity": "node scripts/audit-connectivity.mjs",
     "audit:storefronts": "node --import tsx scripts/city-upgrade/ground-storefronts.ts --check",
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs scripts/test-guilin-station-underpass.mjs",
     "test:world-edits": "node --import tsx --test scripts/test-world-edits.mjs",
@@ -189,12 +190,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
-    "@cloudflare/workers-types": "5.20261119.1",
     "@sentry/vite-plugin": "^11.20.0",
     "@types/three": "0.180.0",
     "playwright": "^1.56.1",
     "typescript": "~5.9.3",
-    "vite": "^7.2.0",
-    "wrangler": "4.114.0"
+    "vite": "^7.2.0"
   }
 }

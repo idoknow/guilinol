@@ -229,5 +229,6 @@ export default defineConfig(({command}) => ({
     __BUILD_TIME__: JSON.stringify(builtAt.toISOString()),
     // IDOK-204: the page compares this with /version.json to notice it is running a build that has since been replaced.
     __BUILD_SHA__: JSON.stringify((()=>{try{return buildSha()}catch{return ''}})()),
+    __GLOL_DEBUG__: JSON.stringify(env.GLOL_DEBUG==='1'||env.GLOL_DEBUG==='true'||env.VITE_GLOL_DEBUG==='1'||env.VITE_GLOL_DEBUG==='true'),
   },
 }))

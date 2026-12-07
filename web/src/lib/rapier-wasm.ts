@@ -2,6 +2,8 @@
 // Prevents Rapier WASM ArrayBufferView errors (Safari/WebView), CDN truncation aborts,
 // and Three.js KTX2Loader concatenating SPA HTML fallback into its Blob Worker.
 
+import {reportDownloadChunk, reportExpectedBytes} from './download-stats'
+
 export interface AssetFetchFailure {
   url: string
   status?: number
@@ -141,6 +143,7 @@ export async function fetchValidatedAsset(
       }
       let data: ArrayBuffer
       const total = Number(response.headers.get('content-length'))
+      if (total > 0) reportExpectedBytes(url, total)
       if (options.progress && total > 0 && response.body) {
         const reader = response.body.getReader()
         const parts: Uint8Array<ArrayBuffer>[] = []
@@ -150,6 +153,7 @@ export async function fetchValidatedAsset(
           if (part.done) break
           parts.push(part.value as Uint8Array<ArrayBuffer>)
           done += part.value.length
+          reportDownloadChunk(url, part.value.length)
           options.progress(done, Math.max(done, total))
         }
         data = await new Blob(parts).arrayBuffer()

@@ -41,7 +41,7 @@ export const allowed = {
   'ui/mp-gate.ts': {max: 1, kind: 'once', why: '加 class'},
   'ui/mp-roster-panel.ts': {max: 1, kind: 'once', why: '加 class'},
   'ui/update-check.ts': {max: 1, kind: 'once', why: '加 class'},
-  'walk/index.ts': {max: 2, kind: 'once', why: '双帧后加载载具'},
+  'walk/spawn.ts': {max: 2, kind: 'once', why: '双帧后加载载具（walker.enter，IDOK-1128 从 walk/index.ts 拆出）'},
 }
 
 const pattern = /\b(?:requestAnimationFrame|setAnimationLoop)\s*\(/g
