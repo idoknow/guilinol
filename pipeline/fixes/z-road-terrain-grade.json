@@ -2,7 +2,7 @@
   "fix": "z-road-terrain-grade",
   "class": "A",
   "step": "road_terrain_grade",
-  "summary": "全城道路两侧地形贴到路面（IDOK-1170，IDOK-1153 修复②）：凡是碰到步行/车行路面 1.5 m 以内的地面三角形，顶点抬到道路控制面（取整到分米、只抬不压、最多 3 m，更高的是没有桥墩的高架，留给 IDOK-1171）；抬完逐点检查路面下的地面不超过原 baseLevel，所以路面、路沿、碰撞和路边道具都不动。相邻块共用边取较高值（块缝）。树和草跟着地面走，每块抬高量写进 <块>.grade 供护坡外观使用。冻结核心区一起处理。名字以 z- 开头，排在所有街道 worker 修补之后。",
-  "params": {"reach": 1.5, "maxLift": 6.0, "elevated": 3.0, "gradeSearch": 4, "deckClearance": 0.8, "clearance": 0.01, "treeBand": 1.0, "iterations": 40},
+  "summary": "全城道路两侧地形贴到路面（IDOK-1170/IDOK-1175，IDOK-1153 修复②）：凡是碰到步行/车行路面 1.5 m 以内的地面三角形，顶点抬到最近路面像素的实际路面高度（取整到分米、只抬不压、最多 9 m；路面比 4 m 内所有地面高出 3 m 以上的是没有桥墩的高架，留给 IDOK-1171；桥面下留 0.8 m，桥面落地端留 1 dm）。各顶点按同一比例分轮上抬，路面像素下的地面不超过道路控制面，原本就贴地的路面最多随地面抬 0.1 m，所以路沿、碰撞和路边道具基本不动。相邻块共用边取较高值（块缝）。树和草跟着地面走，每块抬高量写进 <块>.grade 供护坡外观使用。冻结核心区一起处理。名字以 z- 开头，排在所有街道 worker 修补之后。",
+  "params": {"reach": 1.5, "maxLift": 9.0, "elevated": 3.0, "gradeSearch": 4, "deckClearance": 0.8, "clearance": 0.01, "follow": 0.1, "treeBand": 1.0, "iterations": 40},
   "places": []
 }
