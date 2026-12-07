@@ -18,7 +18,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 
 - 传 `{sim}`：公交加入宿主的核心模拟（rt 城市车流、浏览器街面车流），和社会车辆互相可见。宿主负责 `sim.step`。
 - 传 `{network}`：车队自己建一个核心模拟，只有公交（玩家通过 `ctx.players` 作为障碍物）。
-- 浏览器离线：`web/src/bus/authority.ts` 先用折线车队，第一次需要本机车队时懒加载 `roads/bus-net.json.gz`（`npm run build:bus-net -- <世界目录>` 生成：线路路段 + 线路外 3 跳以内还能接着走的路段，去掉行人数据，约 0.44 MB；全城 `graph.json.gz` 约 5 MB），成功后换成核心车队（从折线车队当前状态接着跑）。焦点 200 m 内的街面车作为 `ctx.obstacles` 交给公交核心，街面核心也把公交当障碍物，两边互相停让。文件不存在就一直用折线车队。
+- 浏览器离线：`web/src/bus/authority.ts` 先用折线车队，第一次需要本机车队时懒加载 `roads/bus-net.json.gz`（世界步骤 `pipeline/world-steps/0004-bus-network.json` → `pipeline/bus_network.py` → `scripts/build-bus-network.mjs` 生成，本地 `npm run build:bus-net -- <世界目录>`：线路路段 + 线路外 3 跳以内还能接着走的路段，去掉行人数据，约 0.44 MB；全城 `graph.json.gz` 约 5 MB），成功后换成核心车队（从折线车队当前状态接着跑）。焦点 200 m 内的街面车作为 `ctx.obstacles` 交给公交核心，街面核心也把公交当障碍物，两边互相停让。文件不存在就一直用折线车队。
 - 客户端画车（`web/src/bus/follow.ts`）只插值权威状态，转向灯、刹车灯来自核心（`agent.turnSignal` / `agent.brakeLight`）；不再有「被本机车流挡住就落后、挡太久就穿过去」的兜底。
 - 核心车队看门狗：前面没有路（小路网的断头、数据缺口）停了 45 s 以上、车上没人、附近没人看着时回到时刻表位置（`stats.watchdog`）。
 - 都不传：旧的折线车队（只看时刻表、信号、前方公交、玩家）。只为 rt 还没加载路网时保留，rt 接入核心后删除（IDOK-1164 / IDOK-1165）。

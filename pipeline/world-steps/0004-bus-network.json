@@ -1,0 +1,6 @@
+{
+  "issue": "IDOK-1165",
+  "note": "公交车队小路网 roads/bus-net.json.gz：线路匹配到的路段 + 线路外 3 跳以内还能接着走的路段，浏览器离线跑核心车队时懒加载（scripts/build-bus-network.mjs）。改线路数据或 lib/traffic-core/transit.mjs 后重跑。",
+  "script": "pipeline/bus_network.py",
+  "args": ["{world}"]
+}
