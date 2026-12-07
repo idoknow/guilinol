@@ -9,7 +9,7 @@ import type {Avatar} from '../../../lib/avatar'
  *
  * Everyone follows a scripted loop from layout.ts (walk a leg, hold a pose at the stop). The rigged street figure is
  * dressed in NPC-only uniforms (catalog `top_npc_*`) and gets small extras (coat skirt, cap, mask, IV pole,
- * wheelchair). Deterministic: the clock starts from each person's `phase`, no Math.random().
+ * wheelchair). Deterministic: the clock starts from each person's `phase`, no unseeded randomness.
  */
 export interface HospitalPeople {
   readonly group: THREE.Group
