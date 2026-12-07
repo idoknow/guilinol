@@ -109,8 +109,8 @@ test('每个玩法类别都拥有独立且合法的 24×24 定制矢量 SVG 图�
 
   assert.equal(
     GAMEPLAY_ICON_IDS.length,
-    30,
-    `预期 30 枚矢量图标（25 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
+    31,
+    `预期 31 枚矢量图标（26 玩法 + 1 电驴 + 4 地标微徽），实际 ${GAMEPLAY_ICON_IDS.length}`,
   )
 
   for (const iconId of GAMEPLAY_ICON_IDS) {

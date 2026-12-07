@@ -10,6 +10,7 @@ import {POLE} from '../flag/layout'
 import {SCREEN} from '../square-screen/layout'
 import {helipad} from '../helicopter/site'
 import {HALL_DOORS} from '../airport-hall/frame'
+import {HOSP_DOORS} from '../hospital/frame'
 import {MISSIONS, type MissionLine} from '../missions'
 import fishShores from '../fishing/shores.json'
 import {spots, waterDocks} from './spots'
@@ -24,6 +25,7 @@ export type GameplayCategoryId =
   | 'ebike_shop'
   | 'clothing_shop'
   | 'smoke_shop'
+  | 'hospital'
   | 'shizijie_b1'
   | 'xiaoxianggang'
   | 'flag_raise'
@@ -45,7 +47,7 @@ export type GameplayCategoryId =
   | 'mission_race'
   | 'mission_taxi'
 
-/** 25 类玩法 + 个人电驴 + 4 枚区域地标几何微徽 = 30 枚图标。 */
+/** 26 类玩法 + 个人电驴 + 4 枚区域地标几何微徽 = 31 枚图标。 */
 export type GameplayIconId = GameplayCategoryId | 'owned_ebike' | 'lm_hub' | 'lm_scenic' | 'lm_civic' | 'lm_campus'
 
 export type GameplayTier = 1 | 2 | 3
@@ -63,7 +65,7 @@ export interface GameplayFamily {
   palette: {ink: FamilyColors; street: FamilyColors}
 }
 
-// 色值对齐 research/design-tokens.json。两套底图都用暖白剪影 #fbf8f0：
+// 两套底图都用暖白剪影 #fbf8f0：
 // 宣纸底图琥珀 3.7:1、其余 ≥ 5:1；街头底图换深饱和矿物色，剪影对底托全部 ≥ 4.5:1，外圈由浅奶油护盾 + 深炭锁边托住。
 export const GAMEPLAY_FAMILIES: readonly GameplayFamily[] = [
   {
@@ -192,6 +194,18 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     modulePath: 'web/src/game/shops.ts',
     actionHint: '买烟',
     keywords: '香烟 烟酒 买烟 烟铺 桂香 十字街',
+  }),
+  cat({
+    id: 'hospital',
+    family: 'city_life',
+    iconId: 'hospital',
+    label: '桂林市人民医院',
+    shortLabel: '医院',
+    tier: 1,
+    placement: 'fixed',
+    modulePath: 'web/src/hospital',
+    actionHint: '步入就医',
+    keywords: '医院 人民医院 门诊 急诊 120 急救 看病 文明路',
   }),
   cat({
     id: 'shizijie_b1',
@@ -561,6 +575,17 @@ export function buildGameplayFixedPins(): GameplayPin[] {
       }),
     )
   }
+  const hospDoor = HOSP_DOORS[0]
+  out.push(
+    pin('hospital', {
+      id: 'hospital',
+      name: '桂林市人民医院',
+      shortName: '人民医院',
+      sub: '门诊大厅 · 步入室内',
+      x: round(hospDoor.world.x),
+      z: round(hospDoor.world.z),
+    }),
+  )
   const ne = SZJ_WELLS.find(w => w.id === 'ne') ?? SZJ_WELLS[1]
   out.push(
     pin('shizijie_b1', {
@@ -748,7 +773,7 @@ export const GAMEPLAY_ANYWHERE_ENTRIES: readonly GameplayAnywhereEntry[] = (
   }
 })
 
-/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，25 类一个不漏）。 */
+/** 已接入地图的玩法模块（守卫单测拿它对照全仓玩法目录，26 类一个不漏）。 */
 export const REGISTERED_GAMEPLAY_MODULES: readonly {path: string; categories: readonly GameplayCategoryId[]}[] =
   (() => {
     const byPath = new Map<string, GameplayCategoryId[]>()
