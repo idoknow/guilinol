@@ -22,8 +22,8 @@ Rule (one rule for the whole city, frozen core included):
   `gradeSearch` m is a flyover drawn without structure (`elevated-road-without-structure`), which gets piers and decks
   in IDOK-1171, not an embankment. Under a bridge deck the ground stays `deckClearance` m below the deck surface
   (`landingClearance` where the deck already rests on the ground, a landing).
-- Streets keep their level: the drawn ground at every street pixel stays at or below `roadCtrl - clearance`, or, where the
-  street already lies on the ground (baseLevel = ground), at most `follow` m above that ground. The samples rise
+- Streets never move: the drawn ground at every street pixel stays at or below `max(roadCtrl - clearance, old ground)`,
+  so `baseLevel` and every street, kerb, collider and prop placed on it are unchanged. The samples rise
   together in rounds (each the same fraction of its remaining rise, the largest no street pixel refuses, then single
   decimetres), so one sample's overshoot never holds its neighbours down.
 - Shared tile edges: where two tiles disagree on a dry edge sample (one has a separate drawn grid, the other not, or
@@ -35,9 +35,11 @@ Data for the embankment look (designed separately): each graded tile gets `<tile
 the lift of each grid sample in decimetres (0 = untouched), listed as `grade` in the manifest chunk entry.
 Old clients ignore both.
 """
+import collections
 import gzip
 import json
 import math
+import re
 import struct
 from pathlib import Path
 
@@ -56,7 +58,7 @@ DRY = -32768
 WALK_KINDS = {0, 1, 4, 5, 6}
 PATH_SECTIONS = (0, 20, 21, 25, 26)
 KEEP_MARGIN = 2  # m around streets drawn at another level
-DEFAULTS = {'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'follow': 0.1, 'treeBand': 1.0, 'iterations': 40}
+DEFAULTS = {'reach': 1.5, 'maxLift': 9.0, 'elevated': 3.0, 'gradeSearch': 4, 'deckClearance': 0.8, 'landingClearance': 0.4, 'clearance': 0.01, 'treeBand': 1.0, 'iterations': 40}
 
 
 def _bspline_weights(t):
@@ -142,7 +144,7 @@ class Tile:
             y /= np.maximum(np.clip(u, 0, 1) + np.clip(v, 0, 1) + np.clip(w, 0, 1), 1e-9)
             window = floor[z0:z1, x0:x1]
             floor[z0:z1, x0:x1] = np.where(inside, np.minimum(window, y), window)
-        return floor
+        return floor.astype(np.float32)
 
     def street_level(self, px, pz):
         """Street level the worker builds at points (ctrl, or the station road level, station-road-surface.ts) and
@@ -344,8 +346,7 @@ class Grade:
             ctrl = eval_ctrl(tile.ctrl, px, pz)
             level, core = tile.street_level(px, pz)
             street = np.where(core, level, ctrl)
-            # where the street already lies on the ground (baseLevel = ground) it may rise by `follow` with it
-            ceiling = np.where(old > street - self.p['clearance'], old + self.p['follow'], street - self.p['clearance'])
+            ceiling = np.maximum(street - self.p['clearance'], old)
             self.streets[tile] = (ids, bary, ceiling)
         return self.streets[tile]
 
@@ -380,7 +381,7 @@ class Grade:
             # the street surface as drawn (baseLevel = max(level, ground)) on the plateau, +inf elsewhere
             top = np.full((SIZE, SIZE), 1e9)
             top[zs, xs] = np.maximum(level, drawn[zs, xs])
-            tile.top = np.where(plateau, top, 1e9) if tile.plateau is not None else None
+            tile.top = np.where(plateau, top, 1e9).astype(np.float32) if tile.plateau is not None else None
 
     def near(self, tile, field):
         big, pad = self.neighbourhood_mask(tile, field)
@@ -455,6 +456,7 @@ class Grade:
         """Every ground mesh vertex under or beside a deck stays under it (the vertex itself, not only its target:
         a dry edge vertex also rises with the 32 m nodes it is interpolated from)."""
         from scipy.sparse import csr_matrix
+        rising = self.desired.reshape(-1) > self.g0.reshape(-1)
         out = []
         for tile in self.tiles.values():
             floor = self.deck_floor_at(tile)
@@ -463,8 +465,10 @@ class Grade:
             vertices = np.flatnonzero(floor.reshape(-1) < 1e8)
             gidx, gw = self.mesh(tile)
             cols, weights = gidx[vertices], gw[vertices] / 10
-            if not (self.desired.reshape(-1)[cols[weights > 0]] > self.g0.reshape(-1)[cols[weights > 0]]).any():
+            keep = (rising[cols] & (weights > 0)).any(1)
+            if not keep.any():
                 continue
+            vertices, cols, weights = vertices[keep], cols[keep], weights[keep]
             old = (self.g0.reshape(-1)[cols] * weights).sum(1)
             ceiling = np.maximum(self.under_deck(floor.reshape(-1)[vertices], old), old)
             used, local = np.unique(cols, return_inverse=True)
@@ -477,20 +481,27 @@ class Grade:
         """Per street tile: the grid samples its street pixels read, the sparse render matrix (pixels x those
         samples, metres per decimetre) and each pixel's ceiling."""
         from scipy.sparse import csr_matrix
+        rising = self.desired.reshape(-1) > self.g0.reshape(-1)
         out = []
         for tile in self.tiles.values():
             if tile.mask is None:
                 continue
             gidx, gw = self.mesh(tile)
+            if not rising[gidx[gw > 0]].any():
+                continue
             ids, bary, ceiling = self.street_pixels(tile)
+            self.streets.pop(tile, None)
             cols = gidx[ids]  # (pixels, 3, 2)
             weights = gw[ids] * bary[:, :, None] / 10
             cols, weights = cols.reshape(len(ids), 6), weights.reshape(len(ids), 6)
-            used, local = np.unique(cols, return_inverse=True)
-            if not (self.desired.reshape(-1)[used] > self.g0.reshape(-1)[used]).any():
+            # only the pixels over a sample that may rise can be broken
+            keep = (rising[cols] & (weights > 0)).any(1)
+            if not keep.any():
                 continue
-            rows = np.repeat(np.arange(len(ids)), 6)
-            matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(ids), len(used)))
+            cols, weights, ceiling = cols[keep], weights[keep], ceiling[keep]
+            used, local = np.unique(cols, return_inverse=True)
+            rows = np.repeat(np.arange(len(cols)), 6)
+            matrix = csr_matrix((weights.reshape(-1), (rows, local.reshape(-1))), shape=(len(cols), len(used)))
             out.append((used, matrix, ceiling + 1e-6))
         return out + self._deck_constraints()
 
@@ -652,16 +663,25 @@ class Grade:
 
     def _patch_manifest(self, before, graded):
         text = (self.world / 'manifest.json').read_text()
-        for chunk in self.manifest['chunks']:
-            file = chunk['file']
-            old = f'"file":"{file}","bytes":{before[file]}'
-            if text.count(old) != 1:
-                raise ValueError(f'cannot locate {file} in the manifest')
-            new = f'"file":"{file}","bytes":{chunk["bytes"]}'
+        chunks = {chunk['file']: chunk for chunk in self.manifest['chunks']}
+        seen = collections.Counter()
+
+        def patch(match):
+            file, size = match.group(1), int(match.group(2))
+            chunk = chunks.get(file)
+            if chunk is None or size != before[file]:
+                return match.group(0)
+            seen[file] += 1
+            out = f'"file":"{file}","bytes":{chunk["bytes"]}'
             if file in graded:
-                name, size = graded[file]
-                new += f',"grade":"{name}"'
-            text = text.replace(old, new)
+                out += f',"grade":"{graded[file][0]}"'
+            return out
+
+        # one pass over the text (a replace per chunk is quadratic in the manifest size)
+        text = re.sub(r'"file":"([^"]+)","bytes":(\d+)', patch, text)
+        missing = [file for file in chunks if seen[file] != 1]
+        if missing:
+            raise ValueError(f'cannot locate {missing[0]} in the manifest')
         overview = self.manifest['overview']
         for key in ('heights', 'underlay', 'packedUnderlay'):
             asset = overview.get(key)
