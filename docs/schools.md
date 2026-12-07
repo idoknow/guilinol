@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：学校地标（校园底图、校名牌、校门与校舍模型）的资料来源、建模口径与安全边界
 > 代码入口：`pipeline/landmarks/school_kit.py`、`pipeline/schools-g2.json`、`pipeline/landmark-refs.json`、`pipeline/check_g4_frontages.py`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-06
 
 ## IDOK-45 当前模型
 
@@ -409,3 +409,9 @@ IDOK-683 复核：360 地图把桂林市少年宫标在信义路南巷与信义�
 以上为最终压缩 GLB 的索引数 / 3 与 primitive 数。实拍只看不入库；游戏侧截图可用 `CHROMIUM=/usr/bin/chromium node scripts/g4-frontages.mjs` 重拍。
 
 **程序楼回归**：在未加街侧资产的基线执行 `uv run python pipeline/check_g4_frontages.py --record raw/g4-before.json`，在相同原始数据和依赖下加资产后执行 `uv run python pipeline/check_g4_frontages.py --compare raw/g4-before.json`。它对实际生成的轮廓（校园及邻街 20 m 内，与世界范围相交的部分）计数并计算与遍历顺序无关的几何摘要；不输出逐栋坐标。
+
+## 桂林市第十八中学（高中部）
+
+IDOK-709（2026-12-06）按 OSM `way/691001675`（七星区横塘路 17 号）与 Wikimedia Commons CC0 实拍（神樂坂秀吉，2019，登记于 `pipeline/landmark-refs.json`）及 Esri z19 影像建模。全部 21 栋 OSM 建筑严格沿原始轮廓切地建模，主校门常闭、不建门卫室/闸机/监控/侧后门与室内，不标楼栋用途；无人机校内坠毁送回主校门外横塘路人行道。逐项来源、两级平整球场台地、未名池闭岸驳岸与世界包烘焙修复见 [桂林市第十八中学布局说明](layout/guilin-eighteen.md)。
+
+地标包：`guilin_eighteen.glb`（单贴图 KTX2，1 可见绘制批次）。

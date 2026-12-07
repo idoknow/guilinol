@@ -306,6 +306,44 @@
       }
     },
     {
+      "id": "guilin-eighteen",
+      "issue": "IDOK-709",
+      "note": "桂林市第十八中学（高中部，横塘路17号）：地标模型晚于锚点世界包，清单里没有这一项。",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          5348.729,
+          5018.12
+        ]
+      },
+      "params": {
+        "entry": {
+          "id": "guilin_eighteen",
+          "name": "桂林市第十八中学",
+          "file": "landmarks/guilin_eighteen.glb",
+          "position": [
+            5348.729,
+            152.129,
+            5018.12
+          ],
+          "rotation": 0,
+          "collision": "mesh",
+          "lods": [
+            "lod0",
+            "lod1",
+            "lod2"
+          ],
+          "sphere": [
+            13.583,
+            9.713,
+            -58.224,
+            308.941
+          ],
+          "bytes": 2668780
+        }
+      }
+    },
+    {
       "id": "liangjiang-frontage",
       "issue": "IDOK-1122",
       "note": "两江机场 T2 出发高架的桥墩、盖梁和防撞护栏：地标模型晚于锚点世界包，清单里没有这一项。",
