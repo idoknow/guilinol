@@ -9,9 +9,18 @@ export const TRANSIENT_HOLDS: readonly HoldSource[] = ['shop', 'rack', 'cards', 
 export function createHoldLocks() {
   const sources = new Set<HoldSource>()
   return {
-    get on() { return sources.size > 0 },
-    set(source: HoldSource, on: boolean) { if (on) sources.add(source); else sources.delete(source) },
-    has(source: HoldSource) { return sources.has(source) },
-    clearTransient() { for (const source of TRANSIENT_HOLDS) sources.delete(source) },
+    get on() {
+      return sources.size > 0
+    },
+    set(source: HoldSource, on: boolean) {
+      if (on) sources.add(source)
+      else sources.delete(source)
+    },
+    has(source: HoldSource) {
+      return sources.has(source)
+    },
+    clearTransient() {
+      for (const source of TRANSIENT_HOLDS) sources.delete(source)
+    },
   }
 }

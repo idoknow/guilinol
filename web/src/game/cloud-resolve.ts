@@ -7,7 +7,7 @@
  * - 新设备上没玩过的默认存档（时间戳再新）永远不覆盖云端；它的新手块也不会把老玩家变回新人。
  */
 import {DEFAULT_START_MONEY} from './catalog'
-import {createDefaultSave,mergeCloudAndLocalSave,sanitizeSave,type LocalSaveV1} from './save'
+import {createDefaultSave, mergeCloudAndLocalSave, sanitizeSave, type LocalSaveV1} from './save'
 
 const DEFAULT = sanitizeSave(createDefaultSave(1), 1).save
 const json = (value: unknown) => JSON.stringify(value ?? null)
@@ -34,7 +34,8 @@ export function hasProgress(raw: LocalSaveV1): boolean {
 
 /** 只看进度并集相关的字段，用来判断合并后要不要回写云端。 */
 export function progressKey(raw: LocalSaveV1): string {
-  const save = sanitizeSave(raw, 1).save, e = save.economy
+  const save = sanitizeSave(raw, 1).save,
+    e = save.economy
   return json([
     sorted(save.spotsFound),
     sorted(save.missionsDone),
@@ -58,18 +59,24 @@ export interface CloudResolution {
   itemsFrom: 'local' | 'remote'
 }
 
-export function resolveCloudSave(local: LocalSaveV1 | null, remote: LocalSaveV1 | null, nowMs = Date.now()): CloudResolution | null {
+export function resolveCloudSave(
+  local: LocalSaveV1 | null,
+  remote: LocalSaveV1 | null,
+  nowMs = Date.now(),
+): CloudResolution | null {
   if (!local && !remote) return null
   if (!remote) return {save: sanitizeSave(local, nowMs).save, upload: true, itemsFrom: 'local'}
   const cloud = sanitizeSave(remote, nowMs).save
   if (!local) return {save: cloud, upload: false, itemsFrom: 'remote'}
   const mine = sanitizeSave(local, nowMs).save
-  const localPlayed = hasProgress(mine), remotePlayed = hasProgress(cloud)
+  const localPlayed = hasProgress(mine),
+    remotePlayed = hasProgress(cloud)
   // 没玩过的本地档带着新设备写下的新手块：云端是老玩家（没有新手块）时不能带过去。
   if (!localPlayed && remotePlayed && !cloud.onboarding) delete mine.onboarding
   const itemsFrom = localPlayed && (!remotePlayed || mine.updatedAt > cloud.updatedAt) ? 'local' : 'remote'
   // mergeCloudAndLocalSave 的第二个参数是钱和物品的来源，其余进度两边并集。
-  const merged = itemsFrom === 'local' ? mergeCloudAndLocalSave(cloud, mine, nowMs) : mergeCloudAndLocalSave(mine, cloud, nowMs)
+  const merged =
+    itemsFrom === 'local' ? mergeCloudAndLocalSave(cloud, mine, nowMs) : mergeCloudAndLocalSave(mine, cloud, nowMs)
   const upload = itemsFrom === 'local' || progressKey(merged) !== progressKey(cloud)
   if (!upload) return {save: cloud, upload, itemsFrom}
   merged.updatedAt = Math.max(mine.updatedAt, cloud.updatedAt + 1)

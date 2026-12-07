@@ -17,7 +17,8 @@ const played = (at, patch = {}) => {
 
 test('a fresh default save has no progress; a played one does', () => {
   assert.equal(hasProgress(createDefaultSave(Date.now())), false)
-  const onboarded = createDefaultSave(5); onboarded.onboarding = newcomerBlock(5)
+  const onboarded = createDefaultSave(5)
+  onboarded.onboarding = newcomerBlock(5)
   assert.equal(hasProgress(onboarded), false, 'a newcomer block alone is not progress')
   assert.equal(hasProgress(played(1)), true)
 })
@@ -73,8 +74,10 @@ test('unplayed cloud save loses to real local progress even if newer', () => {
 })
 
 test('newcomer tutorial progress on an unplayed save still merges forward', () => {
-  const cloud = createDefaultSave(1_000); cloud.onboarding = newcomerBlock(1_000)
-  const local = createDefaultSave(2_000); local.onboarding = {...newcomerBlock(1_000), pass: 'held'}
+  const cloud = createDefaultSave(1_000)
+  cloud.onboarding = newcomerBlock(1_000)
+  const local = createDefaultSave(2_000)
+  local.onboarding = {...newcomerBlock(1_000), pass: 'held'}
   const out = resolveCloudSave(local, cloud, 3_000)
   assert.equal(out.save.onboarding.pass, 'held')
   assert.equal(out.upload, true)
