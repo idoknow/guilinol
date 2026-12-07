@@ -2,10 +2,10 @@
 
 > 状态：现行
 > 负责范围：固定步长调度器的接口、执行顺序、系统读写边界和状态所有权
-> 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`、`web/src/state-owner.ts`、`web/src/walk/commands.ts`、`web/src/traffic/contact.ts`
+> 代码入口：`web/src/game-loop.ts`、`web/src/main.ts`、`web/src/boot/`、`web/src/state-owner.ts`、`web/src/walk/commands.ts`、`web/src/traffic/contact.ts`
 > 最后核对：2026-12-07
 
-`createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色与载具，主循环读出本帧物理耗时，再处理首帧和第二帧的一次性加载、按需请求交通模块，然后 `updateThrough('ui')` 依次执行其余全部系统并提交画面。`animate()` 里不再有逐帧推进的玩法或展示调用；剩下的只是帧胶水：定位权限轮询 `geoTick`（要在暂停早退前运行）、早退判断、视口同步、离开室内检测 `leaveIndoorIfMoved`（决定本帧是否室内，必须先于派发）、首帧加载、帧等待者、采样与遥测、自适应分辨率。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
+`createGameLoop` 不请求浏览器帧。正常帧由 `main.ts` 调用 `beginFrame(elapsedSeconds)` 分配固定步数；`updateThrough('player')` 先执行角色与载具，主循环读出本帧物理耗时，再处理首帧和第二帧的一次性加载、按需请求交通模块，然后 `updateThrough('ui')` 依次执行其余全部系统并提交画面。`animate()` 里不再有逐帧推进的玩法或展示调用；剩下的只是帧胶水：定位权限轮询 `geoTick`（要在暂停早退前运行）、早退判断、视口同步、离开室内检测 `leaveIndoorIfMoved`（`boot/indoor.ts`，决定本帧是否室内，必须先于派发）、首帧加载、帧等待者、采样与遥测、自适应分辨率。分段派发不会重复执行系统；帧等待者在提交后唤醒。开场、恢复补画及手动重绘不是模拟帧。
 
 `input.beginFrame` 每帧采样一次输入：步行控制激活时调用 `walker.frame.input()`，即 `walkInput.sample()`（`web/src/ui/walk.ts`），合并键盘、触摸摇杆和载具按钮的方向、奔跑、下蹲，返回 `InputSample`（`{right, forward, run, crouch, blocked}`，`blocked` 表示弹窗或摔倒吞掉了输入）。角色随后的 `input.read()` 取这份样本并消费一次性的跳跃；手动 `walk.tick` 等没有样本时现场采样。喇叭、挡位、灯光等一次性载具指令仍由角色在控制步经 `readRideControls()` 消费。输入录制（IDOK-936，[录制与回放](replay.md)）挂在 `read()` 与 `readRideControls()` 的返回值上，回放时以录制值替换；主循环每帧经 `replayHost.frame(elapsed)` 取帧时间（录制时量化到 0.01 ms，回放时取录制值），回放暂停时跳过整帧只重画。`gameLoop.reset(alpha)` 可恢复录制时的固定步余量，`gameLoop.alpha` 读当前余量。`player.beginFrame(dt, alpha, steps)` 随后每帧准备一次角色控制。每个 1/60 秒子步先由 `player.fixedUpdate` 写运动目标，再由 `physics.fixedUpdate` 执行 Rapier 步进。车辆空间细分时须先提交中间姿态，再继续碰撞查询；本步完成才轮到交通系统。`player.update` 只在整批结束后展示一次，包括零步帧。静止子步可合并。单帧最多追赶 0.1 秒。手动 `walk.tick(dt)` 使用独立的同规格时钟并同步执行相同的步进请求；出生、上下车等一次性位置同步仍立即生效。
 
@@ -23,7 +23,7 @@
 
 ## 怎么用
 
-由主循环在初始化时把系统按名称传入，只注册需要的入口。不要在子系统里另建循环。下面的示例演示如何用已有的两个相邻位置快照更新模型：
+由主循环在初始化时把系统按名称传入，只注册需要的入口。不要在子系统里另建循环。`main.ts` 只保留启动顺序（`start()`）、帧胶水 `animate()` 和 `createGameLoop` 的注册；各子系统的创建与接线在 `web/src/boot/`（渲染器与上下文丢失、视口与 DPR、地标与落地、载人交通、室内、执勤、店铺、氛围、`window.viewer` 等），按原顺序在 `start()` 里调用。下面的示例演示如何用已有的两个相邻位置快照更新模型：
 
 ```ts
 const loop = createGameLoop({
@@ -74,13 +74,14 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 | 联机身份与他人状态 | `net`（`web/src/net.ts`） | `walker.net.me()`、`list()`、`vehicles()` | 通过 `net.send` 发消息，由服务器广播回来 |
 | Rapier 世界与固定步快照 | `physics`（walker 的物理阶段） | 物理快照只读 | 不直接调 `world.step()`；需要额外步进时走 walker 的步进请求 |
 | 信号灯时钟 | `traffic`（`citySignalClock`） | 交通、公交、执勤只读 | 执勤交通经 `dutyTraffic.step` 的参数影响 |
-| 人群、骑手、执勤警员展示 | `npc` | 展示只读 | 警员状态由执勤任务回调 `setJiefangState` 设置 |
+| 人群、骑手、执勤警员展示 | `npc` | 展示只读 | 警员状态由执勤任务回调 `setJiefangState` 设置（接线在 `boot/duty-wiring.ts`） |
 | 商店、通缉、试驾、交互提示 | `gameplay`（`game/state.ts`） | `getState()`、`onState()` | `setActiveShop`、`setWanted`、`setActiveTestRide`、`setPrompt` 等 setter，再由 `onState` 广播 |
 | 成就进度 | `gameplay`（`achievements.tick`） | 成就面板只读 | 只喂每帧观测值，结算走服务端 |
 | 展示相机 | `camera`；拼车、直升机、无人机、执勤剧情可在本帧覆盖；入场影片的 `CinemaRig`（`main.setCinemaRig`）设置后由 `camera` 槽调用它摆相机 | 分块、渲染只读 | 镜头锁和接管经各玩法自身入口；不要在 `camera` 之外另建跟随 |
 | 分块加载队列、渲染距离 | `stream` | 只读 | `stream.setRenderRange`；传送和开场就绪检查直接驱动加载 |
 | 城市时钟、天气、画质档位 | `env`（`clock`、`gfx`） | 只读 | 调试面板改画质走 `gfx` 的设置入口 |
 | 调试状态行、FPS 角标 | `ui` 与帧胶水 | 只读其他系统的指标 | — |
+| 启动期共享状态（当前角色引用、切换中、室内过渡计数、帧时间戳等） | `main.ts` 的 `start()` | `boot/*` 模块经 `BootLive`（`boot/live.ts`）的访问器读取当前值 | 落地流程（`boot/travel.ts`）写角色引用、切换中、着色器预热标记；复位和落地增减室内过渡计数；其他模块只读 |
 
 ### 越权报警
 
@@ -104,7 +105,7 @@ Walker 落点或控制权重置时，会丢弃本帧未执行的子步，同时�
 - `main`：`shader-warmup.ts` 的 `glGuard` 持有主循环的 `setAnimationLoop`；`main.ts` 在主画布丢上下文、主循环停摆时起一条兜底帧，只调用 `playModules.pausedFrame`，恢复即停。
 - `screen`：封面、开场影片、捏人台。它们用独立画布或渲染器，在进城前或主循环不画城市时运行，关闭即停。牌桌、看鱼弹窗、罚单终端、摇杯节拍圈、牌局数字滚动已改为副玩法模块，由主循环经 `playModules` 给帧，不再登记（[副玩法模块](play-modules.md)）。
 - `bounded`：有时长或队列上限的短循环，例如金额滚动、地标解码队列、分块时间切片。
-- `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘。
+- `once`：只等一两帧，用于加 class、聚焦、量布局或合并重绘；`boot/viewer.ts` 的 `viewer.freeze()`（`?verify`）等一帧后停主循环。
 
 FPS 角标不再自开循环：主循环每次回调先调用 `countStatsFrame()`（暂停帧也计数），再进入早退判断。
 

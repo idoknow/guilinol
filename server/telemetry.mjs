@@ -53,14 +53,24 @@ export function validate({sid,context,rows}) {
         && Number.isInteger(row.status) && (row.status===0 || row.status>=100 && row.status<600)
     })
 }
-const salt=randomBytes(32), limits=new Map()
-let expires=0
-function allow(ip) {
-  if(Date.now()>expires){limits.clear();expires=Date.now()+60000}
-  const key=createHmac('sha256',salt).update(ip).digest('hex'), n=limits.get(key)??0
-  if(n>=90||(!n&&limits.size>=8192))return false
-  limits.set(key,n+1);return true
+/**
+ * 每个 IP 每分钟最多 max 次。表满时淘汰最久没出现的 IP（Map 按插入顺序，命中时挪到末尾），
+ * 而不是把之后所有新 IP 都 429 —— 换着 IP 刷最多让被挤掉的 IP 重新计数，不会让正常玩家被拒。
+ */
+export function createRateLimiter({max=90,slots=8192,windowMs=60000,clock=Date.now}={}) {
+  const salt=randomBytes(32), limits=new Map()
+  let expires=0
+  return function allow(ip) {
+    const now=clock()
+    if(now>expires){limits.clear();expires=now+windowMs}
+    const key=createHmac('sha256',salt).update(ip).digest('hex'), n=limits.get(key)??0
+    if(n>=max)return false
+    limits.delete(key)
+    if(limits.size>=slots)limits.delete(limits.keys().next().value)
+    limits.set(key,n+1);return true
+  }
 }
+const allow=createRateLimiter()
 const legacyPools=new WeakMap()
 async function insertEvents(pool,params){
   const legacySql=`WITH location AS (

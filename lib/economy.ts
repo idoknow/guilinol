@@ -34,7 +34,13 @@ export interface SettleEvidence {
   /** 任务开始、结束的客户端时间（毫秒）。任务奖励必填。 */
   startedAt?: number
   finishedAt?: number
+  /** 成就奖励：这一笔领取的成就 id（单领一个、一键领取一批），服务端按成就目录核对金额和是否领过。 */
+  ids?: string[]
 }
+
+/** 一笔成就奖励最多带多少个成就 id。 */
+export const EVIDENCE_IDS_MAX = 200
+const ID_RE = /^[\w.:-]{1,80}$/
 
 export interface SettleTx {
   /** 幂等键，同一账号内唯一（存档里的 idempotencyKey）。 */
@@ -72,9 +78,10 @@ export function parseSettleBatch(body: unknown): {ok: true; txs: SettleTx[]} | {
     let ev: SettleEvidence | undefined
     if (evidence !== undefined) {
       if (!isObj(evidence)) return {ok: false, reason: 'evidence'}
-      const {startedAt, finishedAt} = evidence
+      const {startedAt, finishedAt, ids} = evidence
       if ((startedAt !== undefined && !isInt(startedAt)) || (finishedAt !== undefined && !isInt(finishedAt))) return {ok: false, reason: 'evidence'}
-      ev = {startedAt: startedAt as number | undefined, finishedAt: finishedAt as number | undefined}
+      if (ids !== undefined && (!Array.isArray(ids) || ids.length === 0 || ids.length > EVIDENCE_IDS_MAX || !ids.every(id => typeof id === 'string' && ID_RE.test(id)))) return {ok: false, reason: 'evidence'}
+      ev = {startedAt: startedAt as number | undefined, finishedAt: finishedAt as number | undefined, ...(ids ? {ids: [...ids] as string[]} : {})}
     }
     seen.add(key)
     txs.push({key, kind: kind as ClientKind, delta, refId, at, ...(ev ? {evidence: ev} : {})})
@@ -95,6 +102,8 @@ export interface RewardRule {
   minGapMs?: number
   /** 同一 refId 一个账号只能入账一次（观景点赏金）。 */
   once?: true
+  /** 超过单笔或当天剩余额度时按上限入账而不是整笔拒绝（棋牌：一局赢多少由牌局决定，封顶后照发）。 */
+  clamp?: true
 }
 
 /**
@@ -105,11 +114,28 @@ export const REWARD_RULES: Readonly<Record<string, RewardRule>> = {
   spot_bounty: {maxPerTx: 120, maxPerDay: 120 * 60, once: true},
   achievement: {maxPerTx: 20_000, maxPerDay: 50_000},
   fishing: {maxPerTx: 3_000, maxPerDay: 20_000},
-  cards: {maxPerTx: 5_000, maxPerDay: 30_000},
+  cards: {maxPerTx: 5_000, maxPerDay: 30_000, clamp: true},
   shared_ebike_compensation: {maxPerTx: 200, maxPerDay: 1_000, minGapMs: 10 * 60_000},
   'mission_errand:mixue_staff_shift': {maxPerTx: 180, maxPerDay: 180 * 30, minGapMs: 60_000},
   'mission_errand:traffic_duty_jiefang': {maxPerTx: 3_000, maxPerDay: 15_000, minGapMs: 60_000},
 }
+
+/**
+ * 调试 / 验收脚本造钱用的引用（`cards:debug`、`achievement:verify_fund` 等）。
+ * 线上一律拒收；只有本地验收服务端显式开 `allowDebug`（GLOL_ECONOMY_DEBUG=1）才放行。
+ */
+export function isDebugRef(refId: string): boolean {
+  return /(^|:)(debug|verify_fund)(:|$)/.test(refId)
+}
+
+/**
+ * 客户端能发起退款的来源。目前只有饮品（做坏了退钱，web/src/drinks/hold/payment-core.ts）；
+ * 服装、车辆、称号、直升机票、牌局输掉的钱等都不能由客户端退款，服务端退款（如直升机未登机）直接记账。
+ */
+export const CLIENT_REFUND_SOURCES: readonly string[] = ['drink']
+
+/** 带目录价、服务端核价的购买来源（`来源:商品 id`）。其余购买（香烟、饮品、渔具、牌局）只核对余额。 */
+export const PRICED_PURCHASE_SOURCES = ['outfit_item', 'outfit_preset', 'ebike_model', 'ebike_upgrade', 'ebike_visual', 'title'] as const
 
 export function rewardRuleFor(refId: string, rules: Readonly<Record<string, RewardRule>> = REWARD_RULES): RewardRule | null {
   const {source, rest} = splitRef(refId)
@@ -182,6 +208,8 @@ export type JudgeCode =
   | 'BAD_TIME'
   | 'NO_PURCHASE'
   | 'INSUFFICIENT_FUNDS'
+  | 'PRICE_MISMATCH'
+  | 'UNKNOWN_ITEM'
 
 /** 服务端裁定一笔交易时需要的上下文，由服务端从数据库读出后传入。 */
 export interface JudgeContext {
@@ -198,8 +226,22 @@ export interface JudgeContext {
   lastAt?: number | null
   /** 同一 refId 是否已有入账（`once` 规则）。 */
   claimedBefore?: boolean
+  /** 本地验收专用：接受 `isDebugRef` 引用。线上不传。 */
+  allowDebug?: boolean
   /** 退款：同一 refId 已扣款总额减去已退款总额。 */
   refundable?: number
+  /**
+   * 购买：商品目录价。不传表示这类商品不核价；`null` 表示目录里没有这个商品。
+   * 付得比目录价少的拒绝（`PRICE_MISMATCH`），多付的照实际扣。
+   */
+  listPrice?: number | null
+  /**
+   * 成就奖励：按成就目录算出的这一笔最多能领多少（`null` 表示有不存在或重复的成就 id），
+   * 以及其中是否有已经领过的。不传表示服务端没有成就目录或客户端没带 id，只按 `REWARD_RULES.achievement` 封顶。
+   */
+  achievement?: {reward: number | null; claimed: boolean}
+  /** 观景点赏金：打卡点 id 是否在景点表里。不传表示服务端没有景点表。 */
+  spotKnown?: boolean
   /** 覆盖默认规则表（私有仓库可以收紧）。 */
   rules?: Readonly<Record<string, RewardRule>>
 }
@@ -217,13 +259,19 @@ export function judgeTx(tx: SettleTx, ctx: JudgeContext): Judgement {
   if (tx.kind === 'purchase' || tx.kind === 'service' || tx.kind === 'fine') {
     if (tx.delta >= 0) return {ok: false, code: 'KIND_MISMATCH'}
     const cost = -tx.delta
+    if (tx.kind === 'purchase' && ctx.listPrice !== undefined) {
+      if (ctx.listPrice === null) return {ok: false, code: 'UNKNOWN_ITEM'}
+      if (cost < ctx.listPrice) return {ok: false, code: 'PRICE_MISMATCH'}
+    }
     if (cost <= ctx.balance) return {ok: true, delta: -cost}
     if (tx.kind === 'fine') return {ok: true, delta: -ctx.balance}
     return {ok: false, code: 'INSUFFICIENT_FUNDS'}
   }
   if (tx.delta <= 0) return {ok: false, code: 'KIND_MISMATCH'}
+  if (isDebugRef(tx.refId) && !ctx.allowDebug) return {ok: false, code: 'UNKNOWN_SOURCE'}
   const room = ECONOMY_MAX_MONEY - ctx.balance
   if (tx.kind === 'refund') {
+    if (!CLIENT_REFUND_SOURCES.includes(splitRef(tx.refId).source)) return {ok: false, code: 'NO_PURCHASE'}
     const refundable = ctx.refundable ?? 0
     if (refundable <= 0) return {ok: false, code: 'NO_PURCHASE'}
     if (tx.delta > refundable) return {ok: false, code: 'OVER_TX_CAP'}
@@ -242,10 +290,21 @@ export function judgeTx(tx: SettleTx, ctx: JudgeContext): Judgement {
   }
   const rule = rewardRuleFor(tx.refId, ctx.rules)
   if (!rule) return {ok: false, code: 'UNKNOWN_SOURCE'}
+  if (source === 'spot_bounty' && ctx.spotKnown === false) return {ok: false, code: 'UNKNOWN_SOURCE'}
+  if (source === 'achievement' && ctx.achievement) {
+    if (ctx.achievement.reward === null) return {ok: false, code: 'UNKNOWN_SOURCE'}
+    if (ctx.achievement.claimed) return {ok: false, code: 'ALREADY_CLAIMED'}
+    if (tx.delta > ctx.achievement.reward) return {ok: false, code: 'OVER_TX_CAP'}
+  }
   if (rule.once && ctx.claimedBefore) return {ok: false, code: 'ALREADY_CLAIMED'}
-  if (tx.delta > rule.maxPerTx) return {ok: false, code: 'OVER_TX_CAP'}
-  if ((ctx.dayTotal ?? 0) + tx.delta > rule.maxPerDay) return {ok: false, code: 'OVER_DAY_CAP'}
   if (rule.minGapMs && ctx.lastAt != null && ctx.now - ctx.lastAt < rule.minGapMs) return {ok: false, code: 'TOO_SOON'}
+  const dayRoom = rule.maxPerDay - (ctx.dayTotal ?? 0)
+  if (rule.clamp) {
+    if (dayRoom <= 0) return {ok: false, code: 'OVER_DAY_CAP'}
+    return {ok: true, delta: Math.min(tx.delta, rule.maxPerTx, dayRoom, room)}
+  }
+  if (tx.delta > rule.maxPerTx) return {ok: false, code: 'OVER_TX_CAP'}
+  if (tx.delta > dayRoom) return {ok: false, code: 'OVER_DAY_CAP'}
   return {ok: true, delta: Math.min(tx.delta, room)}
 }
 

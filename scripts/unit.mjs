@@ -11,6 +11,7 @@ const ROOT = resolve(import.meta.dirname, '..')
 /** 单测文件。新增纯逻辑单测加在这里；需要世界包/浏览器/私有模块的不要加。 */
 export const UNIT_TESTS = [
   'scripts/test-economy.mjs',
+  'scripts/test-economy-authority.mjs',
   'scripts/test-wallet.mjs',
   'scripts/test-missions-economy.ts',
   'scripts/test-mission-runner.mjs',
@@ -18,6 +19,12 @@ export const UNIT_TESTS = [
   'scripts/test-guilin-station-underpass.mjs',
   'scripts/test-roadbed-clearance.mjs',
   'web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs',
+  'scripts/test-login-ip.mjs',
+  'scripts/test-account-security.mjs',
+  'web/src/cards/room.test.mjs',
+  'scripts/test-telemetry-context-lost.mjs',
+  'scripts/test-hold-locks.mjs',
+  'scripts/test-overlay-guard.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */

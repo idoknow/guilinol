@@ -213,7 +213,9 @@ def bake_terrain(world, manifest, slope):
         if len(data) - 4*GRID*GRID < 0:
             raise ValueError(name)
         underlay = array.array('h', data[-2*GRID*GRID:])
-        floor = min(underlay) - 10
+        # -32768 marks cells with no underlay; including it overflows int16 (IDOK-1141).
+        solid = [v for v in underlay if v != -32768]
+        floor = max(-32767, (min(solid) if solid else min(terrain)) - 10)
         before = terrain.tobytes()
         for row in range(GRID):
             for col in range(GRID):

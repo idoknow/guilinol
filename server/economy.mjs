@@ -2,7 +2,7 @@
 import {randomUUID} from 'node:crypto'
 import {readdirSync, readFileSync} from 'node:fs'
 import {
-  ECONOMY_MAX_MONEY, MISSION_SOURCES, REWARD_RULES, judgeTx, openingBalance, rewardRuleFor, shanghaiDay, splitRef,
+  ECONOMY_MAX_MONEY, MISSION_SOURCES, REWARD_RULES, isDebugRef, judgeTx, openingBalance, rewardRuleFor, shanghaiDay, splitRef,
 } from '../lib/economy.ts'
 
 /** 任务表：读 web/src/missions/*.json（镜像里要带上这个目录）。读不到返回空表。 */
@@ -61,7 +61,33 @@ export async function walletCharge(client, user, cost, {key, kind = 'purchase', 
   return (await post(client, user, {key, kind, delta: -cost, refId}, wallet.balance, now)).balance
 }
 
-export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now} = {}) {
+/** 成就奖励这一笔领的是哪些成就：客户端带的 `evidence.ids`，或单领时 refId 里的 id；旧版一键领取（`batch:<n>` 不带 id）返回 null。 */
+function achievementIds(tx) {
+  const {rest} = splitRef(tx.refId)
+  const ids = tx.evidence?.ids
+  if (rest.startsWith('batch:')) return ids ?? null
+  if (ids && (ids.length !== 1 || ids[0] !== rest)) return []
+  return [rest]
+}
+
+/**
+ * 在调用方的事务里退还一笔服务端扣费（直升机票分配了座位但没登机等），按原扣费金额全额退回，记 `refund`。
+ * `chargeKey` 是原扣费的幂等键，`key` 是退款的幂等键；原扣费不存在、金额为 0 或已经退过返回 null。
+ */
+export async function walletRefund(client, user, {key, chargeKey, now = Date.now(), note = ''}) {
+  await lockUser(client, user)
+  const charge = (await client.query('SELECT delta, ref_id FROM player_ledger_txns WHERE user_id=$1 AND idempotency_key=$2', [user, chargeKey])).rows[0]
+  if (!charge || Number(charge.delta) >= 0) return null
+  if ((await client.query('SELECT 1 FROM player_ledger_txns WHERE user_id=$1 AND idempotency_key=$2', [user, key])).rowCount) return null
+  const wallet = await ensureWallet(client, user, now)
+  const amount = Math.min(-Number(charge.delta), ECONOMY_MAX_MONEY - wallet.balance)
+  return (await post(client, user, {key, kind: 'refund', delta: amount, refId: charge.ref_id, note}, wallet.balance, now)).balance
+}
+
+/**
+ * `catalog`（server/economy-catalog.mjs `economyCatalog`）：商品目录价、成就奖励、观景点表，缺省时不做这些核对。
+ */
+export function economyStore(pool, {missions = loadMissions(), rules, clock = Date.now, allowDebug = false, catalog = null} = {}) {
   async function inTx(user, run) {
     const client = await pool.connect()
     try {
@@ -76,14 +102,40 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
 
   async function context(client, user, tx, now, balance) {
     const {source, rest} = splitRef(tx.refId)
-    const ctx = {now, balance, rules}
+    const ctx = {now, balance, rules, allowDebug}
     if (tx.kind === 'refund') {
       const r = await one(client, `SELECT coalesce(sum(-delta) FILTER (WHERE kind IN ('purchase','service')),0) AS paid,
         coalesce(sum(delta) FILTER (WHERE kind='refund'),0) AS refunded FROM player_ledger_txns WHERE user_id=$1 AND ref_id=$2`, [user, tx.refId])
       ctx.refundable = Number(r.paid) - Number(r.refunded)
       return ctx
     }
+    if (tx.kind === 'purchase' && catalog) {
+      const price = catalog.priceOf(tx.refId)
+      if (price !== undefined) ctx.listPrice = price
+    }
     if (tx.kind !== 'reward') return ctx
+    if (source === 'spot_bounty' && catalog) {
+      const known = catalog.spotKnown(rest)
+      if (known !== undefined) ctx.spotKnown = known
+    }
+    // 本地验收服务端（allowDebug）放行的造钱引用不按成就目录核对。
+    if (source === 'achievement' && catalog?.hasAchievements && !(allowDebug && isDebugRef(tx.refId))) {
+      const ids = achievementIds(tx)
+      if (ids) {
+        const rewards = ids.map(id => catalog.achievementReward(id))
+        const valid = ids.length > 0 && new Set(ids).size === ids.length && rewards.every(r => Number.isSafeInteger(r))
+        // 已领过的：单领的 refId 是 achievement:<id>，一键领取的 id 记在这笔流水的 note 里（ids:a,b,c）。被冲正的不算。
+        const {rows} = await client.query(`SELECT ref_id, note FROM player_ledger_txns t WHERE user_id=$1 AND kind='reward' AND source='achievement'
+          AND NOT EXISTS (SELECT 1 FROM player_ledger_txns r WHERE r.reversal_of=t.tx_id)`, [user])
+        const claimed = new Set()
+        for (const row of rows) {
+          const one = splitRef(row.ref_id).rest
+          if (!one.startsWith('batch:')) claimed.add(one)
+          if (row.note?.startsWith('ids:')) for (const id of row.note.slice(4).split(',')) claimed.add(id)
+        }
+        ctx.achievement = {reward: valid ? rewards.reduce((a, b) => a + b, 0) : null, claimed: ids.some(id => claimed.has(id))}
+      }
+    }
     if (MISSION_SOURCES.includes(source) && missions.has(rest)) {
       ctx.mission = missions.get(rest)
       ctx.firstClearClaimed = !!(await one(client, `SELECT 1 FROM player_ledger_txns WHERE user_id=$1 AND ref_id=$2 AND reversal_of IS NULL
@@ -127,8 +179,9 @@ export function economyStore(pool, {missions = loadMissions(), rules, clock = Da
           results.push({key: tx.key, status: 'rejected', code: verdict.code, delta: 0})
           continue
         }
-        if (verdict.delta === 0) { results.push({key: tx.key, status: 'ok', delta: 0}); continue }
-        balance = (await post(client, user, {key: tx.key, kind: tx.kind, delta: verdict.delta, refId: tx.refId, clientAt: tx.at}, balance, now)).balance
+        // 实际入账为 0（罚款时余额已为 0、余额已到上限）也记一行，占住幂等键，同一笔不能再被裁定一次。
+        const ids = tx.kind === 'reward' && splitRef(tx.refId).source === 'achievement' ? tx.evidence?.ids : null
+        balance = (await post(client, user, {key: tx.key, kind: tx.kind, delta: verdict.delta, refId: tx.refId, clientAt: tx.at, note: ids ? `ids:${ids.join(',')}` : ''}, balance, now)).balance
         results.push({key: tx.key, status: 'ok', delta: verdict.delta})
       }
       return {balance, results}

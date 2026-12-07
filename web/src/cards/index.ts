@@ -3,7 +3,7 @@ import './cards.css'
 import {cardsTransaction} from '../game/commerce'
 import {getActiveSaveSnapshot} from '../game/save'
 import {makeRng} from './deck'
-import {beijingDay, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
+import {beijingDay, capCardsDelta, CARD_GAME_IDS, DAILY_WIN_BONUS, recordRound, type CardGameId} from './save-block'
 import {boardGame, renderBoard, resetBoard, setBoard} from './board'
 import {createTable3D, readView, type Table3D, type ViewMode} from './table3d'
 import {faceHtml, fontsReady} from './faces'
@@ -19,7 +19,7 @@ import {zipai, zipaiAdvice, zipaiWaits} from './rules/zipai'
 import {
   answerInvite, configureRoom, createRoom, currentRoom, inviteUid, isRoomActive, isRoomHost,
   joinRoom, leaveRoom, resyncRoom, roomAction, roomDebug, roomMySeat, roomTick, startRoom,
-  startWatchdog, toggleReady, type RoomInvite, type RoomView,
+  toggleReady, type RoomInvite, type RoomView,
 } from './room'
 
 const GAMES: Record<CardGameId, CardGame> = {zipai, mahjong, doudizhu}
@@ -150,7 +150,6 @@ function ensureRoot(): void {
     const input = event.target
     if (event.key === 'Enter' && !event.isComposing && input instanceof HTMLInputElement && input.matches('.cd-room-input')) { event.preventDefault(); joinTyped() }
   })
-  startWatchdog()
   window.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return
     const open = !!root && !root.hidden
@@ -904,6 +903,7 @@ function settleWith(delta: number, win: boolean, roundId: string, game: CardGame
   if (settled.has(roundId)) return
   settled.add(roundId)
   const balance = getActiveSaveSnapshot().money
+  delta = capCardsDelta(delta)
   if (delta < 0 && balance + delta < 0) delta = -balance
   let bonus = 0
   const outcome = cardsTransaction(`cards:${roundId}`, game, block => {
@@ -1041,7 +1041,8 @@ declare global {
   interface Window {cardsDebug?: CardsDebug}
 }
 
-window.cardsDebug = {
+// 调试钩子只在开发和 ?verify 验收时挂；服务端另外拒收 debug 入账（lib/economy.ts isDebugRef）。
+if (import.meta.env.DEV || new URLSearchParams(location.search).has('verify')) window.cardsDebug = {
   open: openCards,
   close: closeCards,
   start: newRound,

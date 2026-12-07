@@ -1,6 +1,7 @@
 import {AVATAR_KEY} from '../../../lib/avatar'
 import {ACHIEVEMENTS_KEY,mergeAchievements,readAchievements,readJournal,sameMilestones} from '../achievements/store'
 import {SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,flushThrottledSave,loadLocalSave,sanitizeSave} from './save'
+import {resolveCloudSave} from './cloud-resolve'
 import {LEGACY_GUEST_MERGE_KEY,settleEconomy} from './economy-sync'
 
 const ownerKey='glol.save.owner', keys=[SAVE_STORAGE_KEY,LEGACY_STAMPS_KEY,AVATAR_KEY,ACHIEVEMENTS_KEY]
@@ -57,8 +58,9 @@ export function setCloudAccount(owner:string|null) {
       flushThrottledSave()
       const original=localStorage.getItem(SAVE_STORAGE_KEY)
       const local=original?JSON.parse(original):!remote.save&&document.body.dataset.mode==='walk'?loadLocalSave(undefined,Date.now(),false).save:null
-      const wins=local && (!remote.save || local.updatedAt>remote.save.updatedAt)
-      const base=wins?sanitizeSave(local).save:remote.save&&sanitizeSave(remote.save).save
+      // IDOK-1149：进度两边并集；新设备上没玩过的默认档再新也不覆盖云端（cloud-resolve.ts）。
+      const resolved=resolveCloudSave(local,remote.save)
+      const wins=!!resolved?.upload, base=resolved?.save
       const before=base&&readAchievements(remote.save?.achievements)
       // Achievements merge on their own: the winning save keeps its money, garage and time.
       const merged=base&&mergeAchievements(mergeAchievements(readJournal(localStorage),readAchievements(local?.achievements)),before!)

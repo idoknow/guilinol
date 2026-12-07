@@ -1,6 +1,6 @@
 import {createTrack,seatPoint,seatPose,type VehiclePose} from './carpool/seats'
 import {ride} from './carpool/state'
-import {createCorrection} from './net-correction'
+import {createCorrectionSet} from './net-correction'
 import {createSyncClock,createPoseBuffer,TICK_MS} from './net-smooth'
 import {remoteSeat} from './helicopter/remote-seat'
 import {forgetRemoteRider,noteRemoteRider,resolveSeat} from './bus/seats'
@@ -78,10 +78,10 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   // 100ms——这正是「不同步」的根因，不是延迟问题。
   const clock=createSyncClock()
   const buffers=new Map<string,ReturnType<typeof createPoseBuffer>>()
-  // 每个角色的残差校正量：插值结果与实际渲染位置之差的衰减余量。
-  const corrections=new Map<string,ReturnType<typeof createCorrection>>()
+  // 每个角色的残差校正量：插值结果与实际渲染位置之差的衰减余量（连同上一帧画的位姿）。
+  const corrections=createCorrectionSet()
   const smoothPoint={x:0,y:0,z:0,yaw:0,v:0,bx:0,bz:0,byaw:0,vo:0,riding:false}
-  // 残差校正的输出缓冲：apply 会写它，再拷到 pos，避免直接把 pos 传进去被内部读改写。
+  // 残差校正的输出缓冲：apply 按上一帧画的位姿算残差后写它，再拷到 pos。
   const out={x:0,y:0,z:0,yaw:0}
   function poseBuffer(id:string){
     let buffer=buffers.get(id)
@@ -126,6 +126,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
   let nextSort=0
   function hide(id:string) {
     const view=visible.get(id); if(!view)return
+    corrections.delete(id)
     view.over?.remove();view.kit?.dispose();visible.delete(id); view.root.removeFromParent(); view.bike.removeFromParent()
     removeNameplate(view.name);view.name.material.map?.dispose(); view.name.material.dispose(); view.mixer?.stopAllAction()
     view.root.traverse(node=>{if(node instanceof THREE.SkinnedMesh)node.skeleton.dispose()})
@@ -189,10 +190,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       if(sampled){
         // 残差校正：断流恢复、传送这类情况插值结果会和画面当前位置差一截，
         // 直接钉过去就是跳。apply 内部判断这是抖动还是传送，再把结果写回。
-        let correction=corrections.get(id)
-        if(!correction)corrections.set(id,correction=createCorrection())
-        out.x=sampled.x;out.y=sampled.y;out.z=sampled.z;out.yaw=sampled.yaw
-        correction.apply(dt,sampled,out)
+        corrections.apply(id,dt,sampled,out)
         pos.set(out.x,out.y,out.z)
         view.root.rotation.y=out.yaw
       }else{
@@ -303,7 +301,8 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
     }
   }
   function remove(id:string){corrections.delete(id);tracks.delete(id);poses.delete(id);buffers.delete(id);hide(id);fighters.delete(id);records.delete(id);forgetRemoteRider(id);nextSort=0}
-  function clear(){for(const id of records.keys())remove(id)}
+  // 清空名册时时钟也要归零：实时服重启后 tick 从 0 重新数，旧的 latest 会把新包全当成乱序丢掉。
+  function clear(){for(const id of records.keys())remove(id);clock.reset()}
   function combat(p:CombatPacket){const fighter=fighters.get(p.id),record=records.get(p.id)
     if(!fighter||!record)return
     fighter.receive(p,performance.now());Object.assign(record,{hp:p.hp,dn:p.dn,helper:p.helper,progress:p.progress})
@@ -326,7 +325,7 @@ export function players(scene:THREE.Scene,clips:THREE.AnimationClip[],camera:THR
       // 超过 25m 视为不连续：清掉这条缓冲，让新包成为起点。
       if(Math.hypot(pose.x-player.x,pose.z-player.z)>25){
         visible.get(id)?.root.position.set(pose.x,pose.y,pose.z)
-        buffers.get(id)?.clear();poses.delete(id)
+        buffers.get(id)?.clear();poses.delete(id);tracks.delete(id);corrections.delete(id)
       }
       // 带 tick 的包进共享时间轴（远端移动的主路径）
       if(typeof pose.k==='number'){

@@ -194,6 +194,11 @@ function strength(hand: CardView[]): number {
   return s
 }
 
+/** 结算标题；viewer 是看这张结果的座位（单机是 0，联机按真实座次）。 */
+export function doudizhuTitle(state: GameState, winner: number, viewer = 0): string {
+  return winner === viewer ? '你先出完了！' : `${state.seats[winner].name}先出完`
+}
+
 function settle(state: GameState, winner: number): void {
   const d = data(state)
   const mult = Math.min(8, 2 ** d.bombs)
@@ -207,7 +212,7 @@ function settle(state: GameState, winner: number): void {
   state.actions = []
   state.selection = []
   state.result = {
-    title: winner === 0 ? '你先出完了！' : `${state.seats[winner].name}先出完`,
+    title: doudizhuTitle(state, winner),
     detail: `${state.seats[d.landlord].name}是地主 · ${landlordWin ? '地主胜' : '农民胜'} · ${mult} 倍`,
     delta: deltas[0],
     win: winner === 0,

@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：目标设备档位、帧时间分配、绘制量/内存/加载上限，以及主循环分系统计时
-> 代码入口：`web/src/main.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`
+> 代码入口：`web/src/main.ts`、`web/src/boot/system-perf.ts`、`web/src/boot/display.ts`、`web/src/telemetry.ts`、`server/telemetry.mjs`
 > 最后核对：2026-12-05
 
 每加一个玩法都在花同一份帧时间。本表规定三档目标设备上"谁能用多少"，回归时按系统对照就能说清是谁超了。所有数字都标了来源：
@@ -22,7 +22,7 @@
 | **B iPhone** | 402×874@3（iPhone 16 Pro 尺寸）最多，其次 393×852@3、430×932@3 | 402×874 × 3 | 1.25（触屏），自适应下限 0.75 | 60 fps，掉帧时不低于 30 |
 | **C 中端桌面（集显）** | Intel Iris Xe、AMD Radeon(TM) Graphics 集显 | 常见 DPR 1.25 / 1.5 / 2 | 1.5，自适应下限 0.75 | 60 fps |
 
-DPR 上限见 `web/src/main.ts` 的 `dprBounds()`。档位 A 的上限为 1.1，所以它的实际渲染像素约为 450×1000，并非 DPR 3 时的 1200×2700。独显桌面（RTX 4060/5060 笔记本等）不单列档位，满足 C 档预算即可，它的现状数据在第 2 节作对照。
+DPR 上限见 `web/src/boot/display.ts` 的 `dprBounds()`。档位 A 的上限为 1.1，所以它的实际渲染像素约为 450×1000，并非 DPR 3 时的 1200×2700。独显桌面（RTX 4060/5060 笔记本等）不单列档位，满足 C 档预算即可，它的现状数据在第 2 节作对照。
 
 近 7 天会话数：A 663、B 793、C 615；中高端安卓 968、独显桌面 710，另有 227 个桌面会话拿不到 GPU 名。
 

@@ -3,7 +3,9 @@
  * 引擎不碰 three 场景：位置/车辆/飞行由 main.ts 每帧通过 tick() 喂进来。
  * 增量：称号衣橱（成就/条件/购买三类）、佩戴、成就奖励领取，交易统一走 commerce。
  */
-import {getActiveSaveSnapshot, stageAchievements} from '../game/save'
+import {cloneSave, getActiveSaveSnapshot, persistSaveSync, stageAchievements} from '../game/save'
+import {ECONOMY_REJECTED_EVENT, noteSettleEvidence, type RejectedTx} from '../game/economy-sync'
+import {chunkAchievementClaims} from './claim-batches'
 import {creditReward, executePurchase} from '../game/commerce'
 import {mpOnline} from '../ui/mp-pref'
 import {getState, onEvent} from '../game/state'
@@ -485,6 +487,16 @@ function ensureRewardGrants(def: AchievementDef) {
   syncLegacyTitle()
 }
 
+/**
+ * 发一笔成就现金：带上成就 id 作为结算证据，服务端按成就目录核对金额、是否领过（IDOK-1147）。
+ * 幂等键带上这次领取的时间：服务端拒绝后撤回「已领取」，重领要用新键。
+ */
+function creditAchievementCash(ids: readonly string[], refId: string, amount: number, keyBase: string, at: number) {
+  const idempotencyKey = `${keyBase}:${at}`
+  noteSettleEvidence(idempotencyKey, {ids: [...ids]})
+  return creditReward({source: 'achievement', refId, amount, idempotencyKey})
+}
+
 export function claimAchievementReward(id: string): ClaimResult {
   const def = byId.get(id)
   const balance = getState().money
@@ -492,13 +504,11 @@ export function claimAchievementReward(id: string): ClaimResult {
   if (!def || !save.unlocked[id]) return fail('LOCKED')
   if (save.claimed[id]) return fail('ALREADY_CLAIMED')
   const amount = achievementRewardYuan(def.points)
-  // 先在内存存档上打好已领标记，发钱时同一次写盘带走；失败再撤回。
-  save.claimed[id] = Date.now()
+  // 先在内存存档上打好已领标记，发钱时同一次写盘带走；失败再撤回。服务端拒绝时由 ECONOMY_REJECTED_EVENT 撤回。
+  const at = Date.now()
+  save.claimed[id] = at
   stageAchievements(clone(save))
-  const res = creditReward({
-    source: 'achievement', refId: id, amount,
-    idempotencyKey: `achievement_reward:${id}:${save.unlocked[id]}`,
-  })
+  const res = creditAchievementCash([id], id, amount, `achievement_reward:${id}:${save.unlocked[id]}`, at)
   if (!res.ok) { delete save.claimed[id]; stageAchievements(clone(save)); return fail(res.code) }
   ensureRewardGrants(def)
   notify()
@@ -509,37 +519,66 @@ export function claimAchievementReward(id: string): ClaimResult {
   return {ok: true, code: res.code, id, credited: res.credited, balanceAfter: res.balanceAfter}
 }
 
-/** 一键领取：一笔交易发放全部待领现金，再逐条打上已领标记。 */
+/**
+ * 一键领取：按服务端单笔上限分批发放全部待领现金，每批一笔交易，带上这批的成就 id。
+ * 某一批本地记账失败就停下，这批和后面的保持未领；服务端拒绝的批次稍后撤回已领标记，可以重领。
+ */
 export function claimAllAchievementRewards(): ClaimResult {
-  const ids = Object.keys(save.unlocked).filter(id => byId.has(id) && !save.claimed[id])
+  const ids = Object.keys(save.unlocked).filter(id => byId.has(id) && !save.claimed[id]).sort()
   const balance = getState().money
   if (!ids.length) return {ok: true, code: 'EMPTY', id: 'all', credited: 0, balanceAfter: balance, count: 0}
-  const amount = ids.reduce((sum, id) => sum + achievementRewardYuan(byId.get(id)!.points), 0)
-  const sorted = [...ids].sort()
+  const chunks = chunkAchievementClaims(ids.map(id => ({id, yuan: achievementRewardYuan(byId.get(id)!.points)})))
   let hash = 0
-  for (const ch of sorted.join('|')) hash = (hash * 31 + ch.charCodeAt(0)) | 0
+  for (const ch of ids.join('|')) hash = (hash * 31 + ch.charCodeAt(0)) | 0
   const at = Date.now()
-  for (const id of ids) save.claimed[id] = at
-  stageAchievements(clone(save))
-  const res = creditReward({
-    source: 'achievement', refId: `batch:${ids.length}`, amount,
-    idempotencyKey: `achievement_reward:batch:${hash}:${ids.length}`,
-  })
-  if (!res.ok) {
-    for (const id of ids) delete save.claimed[id]
+  let credited = 0, count = 0, balanceAfter = balance, code = 'OK'
+  for (const [i, chunk] of chunks.entries()) {
+    const chunkIds = chunk.map(c => c.id)
+    for (const id of chunkIds) save.claimed[id] = at
     stageAchievements(clone(save))
-    return {ok: false, code: res.code, id: 'all', credited: 0, balanceAfter: balance, count: 0}
+    const amount = chunk.reduce((sum, c) => sum + c.yuan, 0)
+    const res = creditAchievementCash(chunkIds, `batch:${chunkIds.length}`, amount, `achievement_reward:batch:${hash}:${ids.length}:${i}`, at)
+    if (!res.ok) {
+      for (const id of chunkIds) delete save.claimed[id]
+      stageAchievements(clone(save))
+      code = res.code
+      break
+    }
+    credited += res.credited
+    balanceAfter = res.balanceAfter
+    count += chunkIds.length
+    for (const id of chunkIds) {
+      const def = byId.get(id)
+      if (def) ensureRewardGrants(def)
+    }
   }
-  for (const id of ids) {
-    const def = byId.get(id)
-    if (def) ensureRewardGrants(def)
-  }
+  if (!count) return {ok: false, code, id: 'all', credited: 0, balanceAfter: balance, count: 0}
   notify()
   persist(true)
   if (isIframe) window.dispatchEvent(new CustomEvent('glol:achievement-reward', {
-    detail: {id: 'all', name: '一键领取', credited: res.credited, title: null, decor: null, count: ids.length},
+    detail: {id: 'all', name: '一键领取', credited, title: null, decor: null, count},
   }))
-  return {ok: true, code: res.code, id: 'all', credited: res.credited, balanceAfter: res.balanceAfter, count: ids.length}
+  return {ok: true, code: 'OK', id: 'all', credited, balanceAfter, count}
+}
+
+/**
+ * 服务端拒绝了成就奖励（超上限、不认识的成就等）：撤回这些成就的「已领取」，玩家可以重领。
+ * 服务端说已经领过（ALREADY_CLAIMED）的保持已领。成就日志和主存档都要改，否则下次合并又把标记并回来。
+ */
+export function revokeRejectedClaims(rejected: readonly RejectedTx[]): string[] {
+  const revoked: string[] = []
+  for (const r of rejected) {
+    if (!r.refId.startsWith('achievement:') || r.code === 'ALREADY_CLAIMED') continue
+    for (const id of r.evidence?.ids ?? []) if (save.claimed[id]) { delete save.claimed[id]; revoked.push(id) }
+  }
+  if (!revoked.length || localStorage.getItem(OWNER_KEY) !== owner) return revoked
+  const text = JSON.stringify(save)
+  try { localStorage.setItem(ACHIEVEMENTS_KEY, text); written = text } catch {}
+  const main = cloneSave(getActiveSaveSnapshot())
+  main.achievements = clone(save)
+  persistSaveSync(main)
+  notify()
+  return revoked
 }
 
 export function claimableCount(): number {
@@ -560,6 +599,9 @@ function boot() {
   const s = save.stats
   s.logins += 1
   syncCardStats()
+  window.addEventListener(ECONOMY_REJECTED_EVENT, event => {
+    revokeRejectedClaims((event as CustomEvent<{rejected?: RejectedTx[]}>).detail?.rejected ?? [])
+  })
 
   // 主存档事件总线：读档合并 + 钱 + 任务/罚单/撞车/商店/装扮/车库/试驾。
   // 一个监听器按 type 分派，新增玩法只加 case，不用再挂一个 onEvent。

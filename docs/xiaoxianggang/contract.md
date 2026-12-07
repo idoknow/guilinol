@@ -128,7 +128,7 @@ runtime 必须通过 `getMetrics()` 返回 `XxgIndoorMetrics`，上报 `drawCall
 | `streetRunSpeed` | 9（与街上跑步同速，换场不减速） |
 | `fovDeg` | 70 |
 
-### `XxgHostContext`（整合步在 `main.ts` 里实现，以 SHARE+ 提交）
+### `XxgHostContext`（整合步在 `web/src/boot/indoor.ts` 里实现，以 SHARE+ 提交）
 
 - `renderer`、`worldCamera`：宿主现有对象。
 - `getWalker()`：步行时返回玩家位置、水平速度和视角 yaw/pitch；骑车、开车、飞行时返回 `null`，不触发入口。

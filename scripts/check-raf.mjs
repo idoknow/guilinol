@@ -9,7 +9,8 @@ import {fileURLToPath} from 'node:url'
 /** kind：main 主循环本身；screen 独立画布、主循环暂停或不渲染城市时运行；bounded 有时长或队列上限的短循环；once 只等一两帧（加 class、聚焦、量布局、合并重绘）。 */
 export const allowed = {
   'shader-warmup.ts': {max: 5, kind: 'main', why: 'glGuard 持有主循环 setAnimationLoop；另有着色器按 8 ms 切片编译，队列空即停'},
-  'main.ts': {max: 3, kind: 'main', why: '?verify 的 freeze() 等一帧后停主循环；主画布丢上下文时驱动 playModules 的兜底帧（自带画布的副玩法不能跟着停）'},
+  'main.ts': {max: 2, kind: 'main', why: '主画布丢上下文时驱动 playModules 的兜底帧（自带画布的副玩法不能跟着停）'},
+  'boot/viewer.ts': {max: 1, kind: 'once', why: '?verify 的 viewer.freeze() 等一帧后停主循环（IDOK-1128 从 main.ts 拆出）'},
   'ui/cover/index.ts': {max: 2, kind: 'screen', why: '封面独立画布，进城前运行，隐藏页面时停'},
   'intro/index.ts': {max: 1, kind: 'screen', why: '入场影片外壳加 class 触发淡入；影片本身由主循环的 camera 系统驱动（IDOK-1076）'},
   'ui/creator-stage.ts': {max: 8, kind: 'screen', why: '捏人台独立画布，关闭即停；另有 220 ms 颜色过渡'},

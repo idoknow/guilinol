@@ -112,3 +112,52 @@ test('角度跳变也平滑，不瞬间翻转', () => {
   assert.ok(Math.abs(render.yaw) < turn * 0.95, '角度不该第一帧就转完')
   assert.ok(Math.abs(render.yaw) > 0, '角度应该在动')
 })
+
+// IDOK-1148 #9：net-players 以前先把 out 覆盖成插值结果再交给 apply，残差恒为 0。
+// createCorrectionSet 自己记住上一帧画的位姿，调用方传什么 out 都不影响结果。
+test('按角色的校正集：跳变后残差非零并逐帧收敛（out 先填目标也一样）', () => {
+  const set = mod.createCorrectionSet()
+  const out = {x: 0, y: 0, z: 0, yaw: 0}
+  for (let i = 0; i < 10; i++) {
+    Object.assign(out, {x: 0, y: 0, z: 0, yaw: 0})
+    set.apply('a', FRAME, {x: 0, y: 0, z: 0, yaw: 0, v: 0}, out)
+  }
+  // 旧写法：调用前把 out 设成目标
+  Object.assign(out, {x: 2, y: 0, z: 0, yaw: 0})
+  set.apply('a', FRAME, {x: 2, y: 0, z: 0, yaw: 0, v: 0}, out)
+  assert.ok(set.magnitude('a') > 0.5, `跳 2m 后应有残差：${set.magnitude('a').toFixed(3)}`)
+  assert.ok(out.x < 1.8 && out.x > 0.02, `第一帧不该直接到位：${out.x.toFixed(3)}`)
+  let prev = out.x
+  for (let i = 0; i < 60; i++) {
+    Object.assign(out, {x: 2, y: 0, z: 0, yaw: 0})
+    set.apply('a', FRAME, {x: 2, y: 0, z: 0, yaw: 0, v: 0}, out)
+    assert.ok(out.x >= prev - 1e-9, '应单调追上目标')
+    prev = out.x
+  }
+  assert.ok(Math.abs(out.x - 2) < 0.05, `1 秒后基本到位：${out.x.toFixed(3)}`)
+})
+
+test('按角色的校正集：各人独立，delete 后从新位置起步', () => {
+  const set = mod.createCorrectionSet()
+  const out = {x: 0, y: 0, z: 0, yaw: 0}
+  set.apply('a', FRAME, {x: 0, y: 0, z: 0, yaw: 0, v: 0}, out)
+  set.apply('b', FRAME, {x: 10, y: 0, z: 0, yaw: 0, v: 0}, out)
+  set.apply('a', FRAME, {x: 2, y: 0, z: 0, yaw: 0, v: 0}, out)
+  assert.ok(set.magnitude('a') > 0.5)
+  assert.equal(set.magnitude('b'), 0)
+  set.delete('a')
+  set.apply('a', FRAME, {x: 40, y: 0, z: 0, yaw: 0, v: 0}, out)
+  assert.equal(out.x, 40, 'delete 后第一帧直接对齐，不从旧位置滑过来')
+  assert.equal(set.magnitude('a'), 0)
+})
+
+test('开车或低帧率时每帧正常位移不被当成跳变（不拖在目标后面）', () => {
+  for (const [fps, speed] of [[60, 33], [20, 12], [30, 20]]) {
+    const set = mod.createCorrectionSet()
+    const out = {x: 0, y: 0, z: 0, yaw: 0}
+    const dt = 1 / fps
+    let x = 0
+    for (let i = 0; i < fps * 2; i++) { x += speed * dt; set.apply('car', dt, {x, y: 0, z: 0, yaw: 0, v: speed}, out) }
+    assert.ok(Math.abs(out.x - x) < 0.05, `${fps}fps ${speed}m/s 渲染落后 ${(x - out.x).toFixed(2)}m`)
+  }
+})

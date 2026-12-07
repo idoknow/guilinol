@@ -5,7 +5,7 @@
 > 代码入口：`web/src/telemetry.ts`、`web/src/session-metrics.ts`、`web/src/play-funnel.ts`、`server/telemetry.mjs`、`server/admin-analytics.mjs`、`web/src/admin-funnel.ts`、`web/src/mission-telemetry.ts`、`server/admin-loop.mjs`、`web/src/admin-loop.ts`
 > 最后核对：2026-12-06
 
-浏览器向同源的 `POST /api/t` 发送 JSON。默认全量采样，构建时通过 `VITE_TELEMETRY_SAMPLE_RATE` 设为 0–1。会话标识是每次打开页面生成的 UUID。每 30 秒发送一次，切到后台或离开页面时补发。单批 UTF-8 正文上限 3900 B，服务端流式拒绝超过 4096 B 的请求。每个来源 IP 每分钟最多 90 批。成功返回 204，格式错误返回 400，跨域返回 403，超限返回 413 或 429。
+浏览器向同源的 `POST /api/t` 发送 JSON。默认全量采样，构建时通过 `VITE_TELEMETRY_SAMPLE_RATE` 设为 0–1。会话标识是每次打开页面生成的 UUID。每 30 秒发送一次，切到后台或离开页面时补发。单批 UTF-8 正文上限 3900 B，服务端流式拒绝超过 4096 B 的请求。每个来源 IP 每分钟最多 90 批；内存限流表最多 8192 个 IP，满了淘汰最久没出现的 IP，不会让新 IP 一律 429（`createRateLimiter`，`npm run test:backend-consistency`）。成功返回 204，格式错误返回 400，跨域返回 403，超限返回 413 或 429。
 
 | 字段 | 含义和单位 |
 | --- | --- |

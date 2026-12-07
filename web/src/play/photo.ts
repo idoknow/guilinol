@@ -448,7 +448,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     // IDOK-502: 拍照是本地预览——时辰可以在这一台设备上随便拨，关掉相机就交回全服时间。
     host.clock.flowing = false
     host.clock.world = false
-    host.walker()?.hold(true)
+    host.walker()?.hold(true, 'photo')
     setCameraShown(false, host.walker())
     host.walker()?.emotes?.close()
     poseKey = ''
@@ -476,7 +476,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
     // must come back to the 全服 clock; offline players get their previous state back unchanged.
     host.clock.world = host.clock.linked ? true : saved.world
     if (host.clock.linked) host.clock.flowing = true
-    host.walker()?.hold(false)
+    host.walker()?.hold(false, 'photo')
     host.walker()?.showFigure(true)
     host.camera.fov = saved.fov
     host.camera.updateProjectionMatrix()

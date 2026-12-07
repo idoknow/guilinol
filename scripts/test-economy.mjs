@@ -44,6 +44,13 @@ test('unknown reward sources cannot mint money', () => {
     assert.deepEqual(judgeTx(tx({refId}), {now: NOW, balance: 0}), {ok: false, code: 'UNKNOWN_SOURCE'})
 })
 
+test('debug / verify funding refs are rejected unless the server opts in', () => {
+  for (const refId of ['cards:debug', 'achievement:verify_fund', 'fishing:debug:x'])
+    assert.deepEqual(judgeTx(tx({refId, delta: 100}), {now: NOW, balance: 0}), {ok: false, code: 'UNKNOWN_SOURCE'})
+  assert.equal(judgeTx(tx({refId: 'cards:debug', delta: 100}), {now: NOW, balance: 0, allowDebug: true}).ok, true)
+  assert.equal(judgeTx(tx({refId: 'cards:doudizhu', delta: 100}), {now: NOW, balance: 0}).ok, true)
+})
+
 test('generic reward rules: per-tx cap, daily cap, gap, once', () => {
   assert.equal(judgeTx(tx({delta: 3_001}), {now: NOW, balance: 0}).code, 'OVER_TX_CAP')
   assert.equal(judgeTx(tx({delta: 3_000}), {now: NOW, balance: 0, dayTotal: 18_000}).code, 'OVER_DAY_CAP')

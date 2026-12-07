@@ -3,6 +3,7 @@ import * as T from 'three'
 import type {Stream} from '../stream'
 import type {Tile} from '../world'
 import {clearAvatarPose, getAvatarJoints} from './avatar-rig'
+import {parkHint} from './park-hint'
 import {headlightPolicyFor} from './vehicle-lights'
 import {
   applyKnockdownPose,
@@ -1648,12 +1649,7 @@ export function createBikeControl() {
           if (tryingThrottle && !prevThrottlePressed) {
             if (parkActive) parkWarnSeq++
             if (!isVerifySilentMode()) {
-              emitToast(
-                parkActive
-                  ? 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
-                  : '边撑已放下 · 按 K 或轻捏刹车(S) 收起边撑',
-                2200,
-              )
+              emitToast(parkHint(parkActive), 2200)
             }
           }
           prevThrottlePressed = tryingThrottle
