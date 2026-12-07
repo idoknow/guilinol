@@ -120,7 +120,7 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 1. 下载文件，`simRandom.restore(start.rng)`。
 2. 等角色就绪，`walkTo` 到起点；设时刻与天气；等起点周围分块和碰撞就绪。
 3. 等交通模块载入，再次 restore 随机流，交通系统 `replay.reset()`：丢掉当前格（作废还在下载的旧格）并暂停，从恢复后的流重新加载交通格；暂停期间新格既不步进也不做展示（展示会回写 actor）。加载完后再 `walkTo` 一次，等分块和地标全部下载完。
-4. 按固定顺序重建物理世界（见下节），恢复相机朝向，钉住世界时钟（公交按时刻表重置），`replay.release(signals)` 重置红绿灯时钟，第三次 restore 随机流，`gameLoop.reset(alpha)`，开始逐帧喂入。准备阶段角色收到的输入恒为零。
+4. 按固定顺序重建物理世界（见下节），在新世界上同步把角色重新放到起点（`walker.resumeAt`：从录制的起点高度把胶囊落到地面，清掉准备阶段按墙钟时间残留的速度、落地和贴地状态），恢复相机朝向，钉住世界时钟（公交按时刻表重置），`replay.release(signals)` 重置红绿灯时钟，第三次 restore 随机流，`gameLoop.reset(alpha)`，开始逐帧喂入。准备阶段角色收到的输入恒为零。
 5. `?verify` 下每帧记一行 trace（随机流抽取次数、交通哈希、相机位置），`__glolReplay.trace` 可读；`verify:replay` 用它报告两次回放第一次分开的帧。
 
 ### 物理世界按固定顺序重建（`web/src/sim/physics-order.ts`）

@@ -330,8 +330,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(coll)kinds.set(coll.handle,kind)
     return coll
   }
+  let worldSteps=0,stepLog:string[]=[]
   function safeStep(context='step'){
     if(worldLocked)return false
+    worldSteps++;if(ordered&&stepLog.length<400)stepLog.push(context)
     return safeWorldStep(world,body,lastValidBodyPose,context,(ctx,error)=>{
       if(isRapierWorldLockedError(error)){
         markWorldLocked(ctx,error)
@@ -1316,6 +1318,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     capsule=world.createCollider(new R.ColliderDesc(shape),body)
     canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
     try{old.world.removeCharacterController(old.controller);old.world.free()}catch(error){console.warn('[physics] free old world failed',error)}
+    worldSteps=0;stepLog=[]
     sync(east,south)
     safeStep('rebuild')
     return true
@@ -1324,7 +1327,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   function orderKey(){
     const parts:string[]=[]
     world.colliders.forEach(coll=>{const t=coll.translation();parts.push(`${coll.handle}:${kinds.get(coll.handle)??'-'}:${Math.round(t.x*1000)},${Math.round(t.y*1000)},${Math.round(t.z*1000)}`)})
-    return parts.join(';')
+    return `${worldSteps}:${stepLog.join(',')}#${parts.join(';')}`
   }
   /** Replay: something that will add colliders near (east, south) is still downloading (tile in collision range, landmark). */
   function collisionPending(east:number,south:number){

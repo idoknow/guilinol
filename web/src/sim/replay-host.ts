@@ -14,12 +14,15 @@ import {isTextInputTarget} from '../walk/input-guard'
 import {worldNow} from '../global-time'
 import {pinWorldClock} from './clock'
 import {physicsOrder} from './physics-order'
+import {walkConfig} from '../walk/config'
 
 interface WalkerLike {
   active: boolean
   position: THREE.Vector3
   vehicle: string
   heli: {resetView(yaw?: number, pitch?: number): void; view(): {yaw: number; pitch: number}}
+  /** Continue walking from an exact pose: settles the capsule onto the ground, resets motion and the view. */
+  resumeAt?(x: number, footY: number, z: number, heading: number, tilt?: number): boolean
 }
 interface TrafficReplay {signalNow(): number; reset(): void; readonly loaded: boolean; release(signalNow: number): void; hash(): string}
 
@@ -165,6 +168,9 @@ export function createReplayHost(deps: ReplayHostDeps) {
     if (token !== prepToken) return
     // Rapier only repeats bit for bit when colliders were added in the same order; streaming adds them in network order.
     if (!physicsOrder.rebuild(s.x, s.z)) console.warn('[replay] physics world could not be rebuilt in a fixed order; replays may part')
+    // The prep frames ran on wall-clock time, so the character may still be settling (velocity, landing, snap state).
+    // Put it down again on the rebuilt world, synchronously, so every run starts from the same pose and a still body.
+    if (!deps.walker()?.resumeAt?.(s.x, s.y - walkConfig.height / 2, s.z, s.yaw, s.pitch)) console.warn('[replay] could not put the character back at the start')
     deps.walker()?.heli.resetView(s.yaw, s.pitch)
     // Buses follow the world clock: pin it to the recording and put the fleet back on its timetable.
     if (Number.isFinite(s.worldMs)) pinWorldClock(s.worldMs)
