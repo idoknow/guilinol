@@ -24,7 +24,7 @@ import { onStair } from '../relief.ts'
 import { STAIR_NPC_PACE } from './gait-rules.ts'
 import type { FlowSeatBuf, FlowSeatInfo } from './seated.ts'
 import { bigAdmitDue, createRider, FLOW_WALK_MPS, flowGeoExtra, loadWindow, rideMovingHook, windowStartAt, withFlowGeo, type Pose, type Rider, type RiderEnv, type RiderGeo, type RideStage, type SeatCtx } from '../play/ride-flow.ts'
-import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry } from './ride-groups.ts'
+import { planBoarding, PLAYER_GROUP, publishBatch, publishQueue, queueSlots, RECRUIT_M, rideParty, rollGroupSize, seatLayout, type BatchSeat, type QueueEntry, type SeatLayout } from './ride-groups.ts'
 import { budgetShare, demandGain, demandTierOf, ENROUTE_NEAR_M, ENROUTE_WEIGHT, FAR_FLOOR_M, farFloor, fillNeed, localScale, npcBatch, QUEUE_BUDGET, queueBand, reach, setpoint, type DemandTier, type QueueBand } from './demand.ts'
 
 export const CROWD_TIER: Readonly<Record<MldTier, CrowdTierConfig>> = {
@@ -114,6 +114,112 @@ const FOLLOW_TELEPORT_IN_VIEW_W = 4
 /** 目的地方向与相机朝向夹角余弦上限：> 72° 才算视野外（横向半视场 ≤ 50°，留 20° 余量）。 */
 const FOLLOW_OFF_VIEW_COS = 0.3
 const FOLLOW_OFF_VIEW_ANG = Math.acos(FOLLOW_OFF_VIEW_COS)
+/** 补人出生点离估计相机至少这么远（米）：方向又在视锥外 → 两档都看不见凭空出现。 */
+export const SPAWN_MIN_CAM_M = 15
+/** 上座点错开权重每秒变化量：1 s 渐入渐出（load → seating 不跳；0.1 s 一步最多挪 0.085 m）。 */
+const STACK_FADE_PER_S = 1
+const STACK_COL = [0, 0.6, -0.6] as const
+
+/** 出生点 (sx,sz) 对相机 (ex,ez) / 朝向 facing 看不见：离相机 ≥ SPAWN_MIN_CAM_M，且方向余弦 ≤ FOLLOW_OFF_VIEW_COS（两档视野都在此锥内）。 */
+export function spawnHidden(sx: number, sz: number, ex: number, ez: number, facing: readonly [number, number]): boolean {
+  const vx = sx - ex
+  const vz = sz - ez
+  const vl = Math.hypot(vx, vz)
+  if (!(vl >= SPAWN_MIN_CAM_M)) return false
+  return (vx * facing[0] + vz * facing[1]) / vl <= FOLLOW_OFF_VIEW_COS
+}
+
+/**
+ * 玩家那班坐不满时把连号座位均匀撒开（隔座分），环绕帧里不留整片空座。seats[k] = 第 k 个 pick 的座号（原地改）；group[k] = 组 id（-1 单人）。
+ * 多节（car < capacity）：用到的节按节号升序第 u 名（共 U 节）→ 新节 floor(u × nCars / U)，节内位置不变（同组不跨节）。
+ * 单节：同组相邻的 pick 合成一个单元，C − T 个空座平均插进单元之间：第 u 单元新起座 = cum + floor(u × (C − T) / 单元数)，单元内相对偏移不变（大组后面不多空）。
+ * 前提不满足（坐满、越界、重号、单节单元座号不连续）→ 不改，返回 false。
+ */
+export function spreadSeats(seats: number[][], group: readonly number[], layout: SeatLayout): boolean {
+  const C = layout.capacity
+  let T = 0
+  const seen = new Set<number>()
+  for (const ss of seats) {
+    for (const v of ss) {
+      if (!Number.isInteger(v) || v < 0 || v >= C || seen.has(v)) return false
+      seen.add(v)
+      T++
+    }
+  }
+  if (T === 0 || T >= C) return false
+  const car = Math.max(1, Math.floor(layout.car))
+  if (car < C) {
+    const nCars = Math.floor(C / car)
+    // 同组（含玩家与远端同伴）必须在同一节，否则按节撒会拆组 → 不改
+    for (let k = 0; k < seats.length; k++) {
+      const ss = seats[k]
+      if (ss.length === 0) continue
+      const c0 = Math.floor(ss[0] / car)
+      for (const v of ss) if (Math.floor(v / car) !== c0) return false
+      for (let m = k + 1; m < seats.length; m++) {
+        if (group[m] !== -1 && group[m] === group[k] && seats[m].length > 0 && Math.floor(seats[m][0] / car) !== c0) return false
+      }
+    }
+    const used = [...new Set([...seen].map(v => Math.floor(v / car)))].sort((x, y) => x - y)
+    const U = used.length
+    if (U >= nCars || used[U - 1] >= nCars) return false
+    for (const ss of seats) {
+      for (let j = 0; j < ss.length; j++) {
+        const u = used.indexOf(Math.floor(ss[j] / car))
+        ss[j] = Math.floor((u * nCars) / U) * car + (ss[j] % car)
+      }
+    }
+    return true
+  }
+  // 单节：切单元（同组相邻 pick 合一），每单元座号须从最小号起连续
+  const starts: number[] = []
+  const ends: number[] = []
+  const unitGroups = new Set<number>()
+  for (let k = 0; k < seats.length; k++) {
+    if (seats[k].length === 0) continue
+    const g = group[k]
+    if (starts.length > 0 && g !== -1 && g === group[ends[ends.length - 1]]) ends[ends.length - 1] = k
+    else {
+      // 同组号隔开出现（不相邻）→ 撒开会拆组，不改
+      if (g !== -1) {
+        if (unitGroups.has(g)) return false
+        unitGroups.add(g)
+      }
+      starts.push(k)
+      ends.push(k)
+    }
+  }
+  const mins: number[] = []
+  for (let u = 0; u < starts.length; u++) {
+    let lo = Infinity
+    let n = 0
+    for (let k = starts[u]; k <= ends[u]; k++) for (const v of seats[k]) { lo = Math.min(lo, v); n++ }
+    for (let k = starts[u]; k <= ends[u]; k++) for (const v of seats[k]) if (v - lo >= n) return false
+    mins.push(lo)
+  }
+  let cum = 0
+  const nU = starts.length
+  for (let u = 0; u < nU; u++) {
+    const shift = cum + Math.floor((u * (C - T)) / nU) - mins[u]
+    for (let k = starts[u]; k <= ends[u]; k++) {
+      const ss = seats[k]
+      for (let j = 0; j < ss.length; j++) ss[j] += shift
+      cum += ss.length
+    }
+  }
+  return true
+}
+
+/** 第 slot 座在上座点的错开量（米）：k = slot % 6，横 [0, 0.6, -0.6][k % 3]，向后 k < 3 ? 0 : 0.6；yaw = 0 朝 -Z，右 = (cos y, -sin y)，后 = (sin y, cos y)。 */
+export function stackOffset(slot: number, yaw: number, out: { x: number; z: number }): void {
+  const k = Number.isFinite(slot) && slot > 0 ? Math.floor(slot) % 6 : 0
+  const col = STACK_COL[k % 3]
+  const row = k < 3 ? 0 : 0.6
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  out.x = col * c + row * s
+  out.z = -col * s + row * c
+}
 /** 从远处挪来补队、落地就往队里走的人：落点离视野边至少这么远（路宽偏移 ≤ 1.4 m + 第一步），落地走一步不跨进画面。 */
 const FOLLOW_WALK_IN_M = 2
 const FOLLOW_TELEPORT_M = 40
@@ -1099,7 +1205,14 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   function queueDeficit(d: DestState, night: number): number {
     if (!d.tier) return 0
     queueBand(d.tier, d.slots, night, bandBuf, scaleOf(d))
-    return fillNeed(npcQueued(d) + nearEnroute[d.index], bandBuf)
+    return Math.max(fillNeed(npcQueued(d) + nearEnroute[d.index], bandBuf), playerSeatGap(d))
+  }
+  /** 玩家排着这条流程项目队：按本班空座补（容量 − 玩家 − 远端同伴 − 已排 − 近处在途），不超队位上限；否则 0。 */
+  function playerSeatGap(d: DestState): number {
+    if (playerDest !== d.index || !d.flow) return 0
+    const queued = npcQueued(d)
+    const gap = d.capacity - 1 - rideParty().length - queued - nearEnroute[d.index]
+    return Math.max(0, Math.min(gap, d.slots - queued))
   }
   /** 本班最多放几个 NPC（demand.npcBatch）；玩家在这条队里 → 满座放行（玩家只等 0–rounds 轮）。 */
   let curNight = 0
@@ -1124,6 +1237,9 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
   const grpOf = new Int32Array(count).fill(-1)
   /** 游客所在班号（全园唯一；-1 = 不在哪班）与放行时刻（同班一起开最多等 HOLD_MAX_S）。 */
   const batchOf = new Int32Array(count).fill(-1)
+  /** 上座点错开权重（0..1，flowStep 渐变）与复用的偏移缓冲。 */
+  const stackW = new Float32Array(count)
+  const stackTmp = { x: 0, z: 0 }
   const admitAt = new Float64Array(count)
   let serialN = 0
   /**
@@ -1253,6 +1369,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     }
     r.join(from, slot)
     d.riders!.set(i, r)
+    stackW[i] = 0
     a.x = r.pose.x
     a.z = r.pose.z
     a.yaw = r.pose.yaw
@@ -1301,13 +1418,21 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
       }
     }
     const seats: BatchSeat[] = []
+    // 玩家那班坐不满：座号均匀撒开（只在放行瞬间分配；NPC 自己的班不动）
+    let ss: number[][] | null = null
+    if (plan.picks.some(p => p.id === PLAYER)) {
+      ss = plan.picks.map(p => p.seats.slice())
+      spreadSeats(ss, plan.picks.map(p => (p.id === PLAYER ? PLAYER_GROUP : grpOf[p.id])), layout)
+    }
     // 本班放出了人（NPC 或玩家）才开新班号；上一班还在上客的人留在 batch 里照等自己那班（不被新班顶掉）
     let serial = -1
-    for (const p of plan.picks) {
+    for (let pk = 0; pk < plan.picks.length; pk++) {
+      const p = plan.picks[pk]
+      const pSeats = ss ? ss[pk] : p.seats
       const aid = p.id
       if (aid === PLAYER) {
         playerBoarded = d.spec.id
-        playerSeat = p.seats[0]
+        playerSeat = pSeats[0]
         playerDest = -1
         if (serial < 0) {
           serial = ++serialN
@@ -1317,12 +1442,12 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         pSerial = serial
         pAdmitAt = simTime
         pPhase = 0
-        seats.push({ seat: p.seats[0], kind: 'player', id: PLAYER, group: PLAYER_GROUP })
-        for (let k = 1; k < p.seats.length; k++) seats.push({ seat: p.seats[k], kind: 'remote', id: k - 1, group: PLAYER_GROUP })
+        seats.push({ seat: pSeats[0], kind: 'player', id: PLAYER, group: PLAYER_GROUP })
+        for (let k = 1; k < pSeats.length; k++) seats.push({ seat: pSeats[k], kind: 'remote', id: k - 1, group: PLAYER_GROUP })
         continue
       }
       const r = d.riders!.get(aid)
-      if (r?.admit(p.seats[0])) {
+      if (r?.admit(pSeats[0])) {
         agents[aid].activity = 'board'
         if (serial < 0) {
           serial = ++serialN
@@ -1332,7 +1457,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
         admitAt[aid] = simTime
         d.batch.push(aid)
       }
-      seats.push({ seat: p.seats[0], kind: 'npc', id: aid, group: grpOf[aid] })
+      seats.push({ seat: pSeats[0], kind: 'npc', id: aid, group: grpOf[aid] })
       if (grpOf[aid] >= 0) {
         if (boardedGroups.size > 4096) boardedGroups.clear()
         boardedGroups.add(grpOf[aid])
@@ -1356,10 +1481,24 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     // 离座走线按此刻乘坐时钟现算座位（不靠渲染侧读座，项目不在画面里也对）
     ;(env as { now?: number }).now = rideClock()
     r.step(dt, env)
+    // 上座点同点叠人：load 段按座号错开 0.6 m，权重 0.5 s 渐入渐出（进 seating 不跳）
+    let w = stackW[i]
+    w += clamp((r.stage === 'load' ? 1 : 0) - w, -STACK_FADE_PER_S * dt, STACK_FADE_PER_S * dt)
+    stackW[i] = w
     a.x = r.pose.x
     a.z = r.pose.z
+    if (w > 0) {
+      // 方向取上客道末段（每个项目固定）：走线拐弯 / 进 seating 转身时偏移不跟着转，不会一帧横跳
+      const b = d.flow!.geo.board
+      const e = b[b.length - 1]
+      const q = b[b.length - 2] ?? e
+      stackOffset(r.slot, Math.atan2(-(e[0] - q[0]), -(e[1] - q[1])), stackTmp)
+      a.x += w * stackTmp.x
+      a.z += w * stackTmp.z
+    }
     a.yaw = r.pose.yaw
     if (r.stage === 'idle') {
+      stackW[i] = 0
       d.riders!.delete(i)
       grpOf[i] = -1
       batchOf[i] = -1
@@ -2225,7 +2364,7 @@ export function createCrowdSim(opts: CrowdSimOptions): CrowdSim & {
     let bestD = Infinity
     for (let m = 0; m < nc; m++) {
       const sp = destStates[followCand[m]]
-      if (sp.index === t.index || offViewM(sp, ex, ez, facing) < FOLLOW_WALK_IN_M) continue
+      if (sp.index === t.index || offViewM(sp, ex, ez, facing) < FOLLOW_WALK_IN_M || !spawnHidden(sp.roadX, sp.roadZ, ex, ez, facing)) continue
       const sd = (sp.roadX - t.roadX) ** 2 + (sp.roadZ - t.roadZ) ** 2
       if (sd < bestD) {
         bestD = sd
