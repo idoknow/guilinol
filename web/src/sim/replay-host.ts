@@ -157,9 +157,10 @@ export function createReplayHost(deps: ReplayHostDeps) {
     deps.traffic()?.reset()
     while (deps.trafficExpected() && !deps.traffic()?.loaded && performance.now() < deadline) { await nextFrame(); if (token !== prepToken) return }
     if (!await deps.walkTo(s.x, s.z, 0, 'replay')) { fail(Error('无法走到录制起点')); return }
-    const settleBy = performance.now() + 90000
+    // Traffic reads ground from every loaded tile, so the whole stream must have settled, not only the start area.
+    const settleBy = performance.now() + 300000
     while (!deps.settled() && performance.now() < settleBy) { await nextFrame(); if (token !== prepToken) return }
-    if (!deps.settled()) console.warn('[replay] streaming did not settle within 90 s; traffic may differ between runs')
+    if (!deps.settled()) console.warn('[replay] streaming did not settle within 300 s; traffic may differ between runs')
     for (let i = 0; i < 3; i++) await nextFrame()
     if (token !== prepToken) return
     // Rapier only repeats bit for bit when colliders were added in the same order; streaming adds them in network order.
@@ -224,7 +225,7 @@ export function createReplayHost(deps: ReplayHostDeps) {
   let waitSince = 0, waitWarned = false
   function waitForStreaming() {
     const p = deps.walker()?.position
-    const busy = !!p && (physicsOrder.pending(p.x, p.z) || (deps.trafficExpected() && deps.traffic()?.loaded === false))
+    const busy = !!p && (!deps.settled() || physicsOrder.pending(p.x, p.z) || (deps.trafficExpected() && deps.traffic()?.loaded === false))
     if (!busy) { waitSince = 0; return false }
     const now = performance.now()
     waitSince ||= now
