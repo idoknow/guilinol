@@ -251,13 +251,14 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       ctx.ebikeRig.applyMods(visualMods ?? ctx.ebikeFx.customMods ?? ctx.ebikeFx.modPreset, paint)
       // IDOK-1042: ridden body matches the parked one (shared → national-standard e-bike, personal → by model, street → by paint).
       const parkedStyle = ctx.mountedStaticBike?.userData.bodyStyle as TwoWheelStyle | undefined
-      ctx.ebikeRig.setBodyStyle(
+      const riddenStyle =
         vType === 'shared'
           ? 'ebike'
           : ctx.rides.bikeModelId
             ? ebikeBodyStyleFor(paint, false, ctx.rides.bikeModelId)
-            : (parkedStyle ?? ebikeBodyStyleFor(paint)),
-      )
+            : (parkedStyle ?? ebikeBodyStyleFor(paint))
+      const personalModel = ctx.rides.bikeModelId ? ctx.SHOWROOM_SIGNATURES[ctx.rides.bikeModelId]?.modelId : undefined
+      ctx.ebikeRig.setBodyStyle(riddenStyle, vType === 'shared' ? undefined : personalModel)
     } else {
       ctx.ebikeRig.root.visible = false
       ctx.bicycleRig.root.visible = true

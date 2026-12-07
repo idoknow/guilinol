@@ -5,8 +5,8 @@ import {CAR_SCALE} from '../drive/scale'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT,createVehicleMaterial,vehicleMaterial} from '../look/vehicle-material'
 import {asVehiclePart,finishPart,mirrorX} from './vehicle-parts'
-import {WALK_SEDAN_PAINTS,buildCarGeometry,buildCarWheel,carCaliper,carLayout} from './car-models'
-import {accessoryClass,buildTwoWheelGeometry,ebikeBodyStyleFor,type TwoWheelStyle} from './two-wheel-models'
+import {WALK_SEDAN_PAINTS,buildCarGeometry,buildCarWheel,carCaliper,carLayout,type CarKind} from './car-models'
+import {accessoryClass,buildTwoWheelGeometry,ebikeBodyStyleFor,twoWheelBaseStyle,type TwoWheelStyle,type TwoWheelModelId} from './two-wheel-models'
 import {SHIELD_LAMP,shieldPoint} from './scooter-shield'
 import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
 import {
@@ -72,25 +72,28 @@ export interface StaticBikeVisualOptions {
   headlightTier?: 0 | 1 | 2
   /** National-standard e-bike or wide scooter body; default follows the paint slot (shared bikes: always 'ebike'). */
   bodyStyle?: TwoWheelStyle
+  /** One of the twelve catalogue bodies; shared bikes are always locked to 'ebike_shared'. */
+  modelId?: TwoWheelModelId
 }
 
 export type {TwoWheelStyle}
 export {ebikeBodyStyleFor}
 
-export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;distant?:boolean;kickstand?:boolean;visual?:StaticBikeVisualOptions}){
+export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;distant?:boolean;kickstand?:boolean;visual?:StaticBikeVisualOptions;carKind?:CarKind}){
   const isSharedBike=kind==='shared_bike'||(kind==='bike'&&!!options?.shared)
   const effectiveKind=isSharedBike?'shared_bike':kind
   const vis=effectiveKind==='bike'?options?.visual:undefined
+  const modelId:TwoWheelModelId|undefined=effectiveKind==='bike'||isSharedBike?(isSharedBike?'ebike_shared':vis?.modelId):undefined
   const visKey=vis
     ? `:${vis.paintColor??''}:${vis.windshield??'none'}:${vis.topbox??'none'}:${vis.goldShock?1:0}:${vis.tailWing?1:0}:${vis.exhaust?1:0}:${vis.angelEye?(vis.angelEyeColor??1):0}:${vis.underglow?(vis.underglowColor??1):0}:${vis.headlightTier??0}`
     : ''
   const wantKickstand=(effectiveKind==='bike'||isSharedBike)&&!options?.distant&&(options?.kickstand??true)
   const ksKey=(effectiveKind==='bike'||isSharedBike)&&!options?.distant?(wantKickstand?':ks1':':ks0'):''
   const bodyStyle:TwoWheelStyle|undefined=effectiveKind==='bike'||isSharedBike?(isSharedBike?'ebike':vis?.bodyStyle??ebikeBodyStyleFor(paint)):undefined
-  const key=effectiveKind+paint+visKey+ksKey+(bodyStyle?`:${bodyStyle}`:'')+(options?.distant?':far':'')
+  const key=effectiveKind+paint+visKey+ksKey+(bodyStyle?`:${bodyStyle}`:'')+(modelId?`:${modelId}`:'')+(options?.carKind?`:${options.carKind}`:'')+(options?.distant?':far':'')
   if(effectiveKind==='car'){
     if(!cache.has(key)){
-      const g=buildCarGeometry('sedan',{paint:WALK_SEDAN_PAINTS[((paint%4)+4)%4]})
+      const g=buildCarGeometry(options?.carKind??'sedan',{paint:WALK_SEDAN_PAINTS[((paint%4)+4)%4]})
       g.scale(CAR_SCALE,CAR_SCALE,CAR_SCALE);g.computeBoundingSphere();g.computeBoundingBox();cache.set(key,g)
     }
     const mesh=new T.Mesh(cache.get(key),material);mesh.name=kind;mesh.userData.paint=paint;return mesh
@@ -109,10 +112,10 @@ export function vehicleModel(kind:string,paint=0,options?:{shared?:boolean;dista
       const color=isSharedBike?EBIKE_SHARED_COLOR:vis?.paintColor??EBIKE_STOCK_PAINTS[((paint%4)+4)%4]
       // A top box or tail wing replaces the scooter's U grab rail; shared bikes get their own identifiers.
       const grabRail=!vis||!((vis.topbox&&vis.topbox!=='none')||vis.tailWing)
-      parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail}))
+      parts.push(buildTwoWheelGeometry(bodyStyle??'ebike',{paint:color,far:options?.distant,shared:isSharedBike,grabRail,modelId}))
       if(wantKickstand)parts.push(asVehiclePart(buildKickstandGeometry(true),VEHICLE_MAT.METAL,0x3a4046))
       // Windscreens (alpha < 1) go to a separate translucent child mesh; everything else merges into the body.
-      if(vis)accessories(vis,color,(joint,geom,tint,alpha)=>(alpha<1?glass:parts).push(finishPart(geom,tint,accessoryClass(joint,tint,[vis.angelEyeColor??0x6ce8ff]))),bodyStyle)
+      if(vis)accessories(vis,color,(joint,geom,tint,alpha)=>(alpha<1?glass:parts).push(finishPart(geom,tint,accessoryClass(joint,tint,[vis.angelEyeColor??0x6ce8ff]))),bodyStyle,modelId)
     }else if(effectiveKind==='bicycle'){
       // Guilin muted city palette (sage, terracotta, linen ivory, karst slate) — no commercial bike-share brand colors or logos.
       const frameColor=[0x5b8a72,0xc96f53,0xd8cfc0,0x5c6e7e][paint%4]
@@ -351,7 +354,7 @@ export interface EbikeVisualRig extends TwoWheelVisualRig {
   setVehicleType: (type: EbikeVehicleKind, basePaint?: number) => void
   applyMods: (next: EbikeModPreset | Partial<EbikeModConfig>, basePaint?: number) => void
   /** Rebuilds the six body meshes and lamp clusters for the national-standard e-bike or the wide scooter. */
-  setBodyStyle: (style: TwoWheelStyle) => void
+  setBodyStyle: (style: TwoWheelStyle, modelId?: TwoWheelModelId) => void
 }
 
 export interface BicycleVisualRig extends TwoWheelVisualRig {
@@ -596,11 +599,12 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
   // Unpainted parts share the walk vehicle material (never disposed here); body geometry follows the style.
   const bakedMat = vehicleMaterial()
   let currentStyle: TwoWheelStyle = initialType === 'shared' ? 'ebike' : initialStyle
+  let currentModelId: TwoWheelModelId | undefined
   // Baked body variants: shared-bike identifiers, and the scooter grab rail (hidden under a top box / tail wing).
   let bakedShared = initialType === 'shared', bakedRail = true
   let styleGeoms: T.BufferGeometry[] = []
   function bakedGeom(joint: 0 | 1 | 2 | 3, y: number, z: number, painted?: boolean) {
-    const geometry = buildTwoWheelGeometry(currentStyle, {paint: 0xffffff, joint, painted, shared: bakedShared, grabRail: bakedRail}).translate(0, -y, -z)
+    const geometry = buildTwoWheelGeometry(currentStyle, {paint: 0xffffff, joint, painted, shared: bakedShared, grabRail: bakedRail, modelId: currentModelId}).translate(0, -y, -z)
     styleGeoms.push(geometry)
     return geometry
   }
@@ -721,7 +725,7 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
       const origin=joint==='front'?steeringZ:joint==='body'?REAR_Z:0
       const target=joint==='front'?frontParts:joint==='body'?chassisParts:glowParts
       target.push(coloredRgbaPart(geometry,color,alpha,0,0,-origin))
-    },currentStyle)
+    },currentStyle,currentModelId)
     chassisModGeom?.dispose()
     if (chassisParts.length > 0) {
       chassisModGeom = mergeRgbaParts(chassisParts)
@@ -806,10 +810,13 @@ export function createDynamicEbike(paint = 0, initialMods?: Partial<EbikeModConf
     applyMods(lastMods, basePaint)
   }
 
-  function setBodyStyle(style: TwoWheelStyle) {
+  function setBodyStyle(style: TwoWheelStyle, modelId?: TwoWheelModelId) {
     const next: TwoWheelStyle = currentType === 'shared' ? 'ebike' : style
-    if (next === currentStyle) return
+    // An explicit id wins; without one, keep the recorded model only while its base style still matches.
+    const nextModel = currentType === 'shared' ? undefined : (modelId ?? (currentModelId && twoWheelBaseStyle(currentModelId) === next ? currentModelId : undefined))
+    if (next === currentStyle && nextModel === currentModelId) return
     currentStyle = next
+    currentModelId = nextModel
     rebuildBaked()
     // Re-fit accessories (windshield, angel eye, topbox, shock, exhaust) to the new body shell.
     if (!inApplyMods) rebuildModMeshes(currentType === 'shared', lastResolvedCfg, lastResolvedColor)

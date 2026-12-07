@@ -3,8 +3,8 @@ import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT,createVehicleMaterial} from '../look/vehicle-material'
 import {CAR_SCALE} from '../drive/scale'
-import {POLICE_LENS,buildCarGeometry,type CarKind} from '../walk/car-models'
-import {accessoryClass,buildTwoWheelGeometry,type TwoWheelStyle} from '../walk/two-wheel-models'
+import {POLICE_LENS,buildCarGeometry,CAR_KINDS,CAR_CATALOG,pickCarPaint,type CarKind} from '../walk/car-models'
+import {accessoryClass,buildTwoWheelGeometry,TWO_WHEEL_MODELS,TWO_WHEEL_CATALOG,pickTwoWheelPaint,pickTwoWheelModel,twoWheelBaseStyle,type TwoWheelStyle,type TwoWheelModelId} from '../walk/two-wheel-models'
 import {accessories} from '../walk/ebike-mounts'
 import {vehicleModel} from '../walk/vehicle-model'
 import {
@@ -23,8 +23,8 @@ import {
 // `aMask` = (paint, lamp, flash, material class). Lamps glow a little by day and properly at night (uNight);
 // flash = +1 red / -1 blue police lightbar, alternating on uTime. The class (VEHICLE_MAT) drives the layered
 // vehicle material: clear-coat paint, sky-reflecting glass, alloy, rubber, trim; riders / pedestrians are PLAIN.
-// Cars come from walk/car-models (Guilin taxis, sedan, SUV, MPV, police, light truck); two-wheelers from
-// walk/two-wheel-models: national-standard e-bikes (~45 %) and wide scooters (~55 %) mixed.
+// Cars come from walk/car-models (all 33 Guilin street kinds, per-kind 10-colour palettes); two-wheelers from
+// walk/two-wheel-models: all 11 street bodies (~75 % e-motos + ~25 % national-standard e-bike) mixed by street weight.
 
 export type {ActiveTrafficViolation, TrafficViolation}
 export type TwoWheelSubtype = 'ebike' | 'bicycle'
@@ -199,9 +199,9 @@ function carModel(kind:CarKind,far=false){
 }
 
 // IDOK-283 / IDOK-1042 两轮车精模（walk/two-wheel-models：国标电动自行车 / 宽体踏板电摩）+ 圆润低面人形骑手替身
-function appendEbikeMesh(k:Kit,far:boolean,deliveryBox?:number,style:TwoWheelStyle='ebike',grabRail=deliveryBox===undefined){
+function appendEbikeMesh(k:Kit,far:boolean,deliveryBox?:number,style:TwoWheelStyle='ebike',modelId?:TwoWheelModelId,grabRail=deliveryBox===undefined){
   // A takeaway box (or an illegal tail wing) replaces the scooter's U grab rail.
-  const src=buildTwoWheelGeometry(style,{paint:0xffffff,far,grabRail})
+  const src=buildTwoWheelGeometry(style,{paint:0xffffff,far,grabRail,modelId})
   k.addVehicle(src)
   src.dispose()
   // Wheel contact patches for alignWheels() slope matching on ramps/bridges
@@ -222,7 +222,7 @@ function appendEbikeMesh(k:Kit,far:boolean,deliveryBox?:number,style:TwoWheelSty
 
 // 辅警 2.0 非法改装车模：复用 walk/ebike-mounts.ts 的改装件（加装强光灯/天使眼/大尾翼/金色气瓶避震/改装排气/底盘灯）
 function appendIllegalModEbikeMesh(k:Kit,far:boolean,style:TwoWheelStyle='ebike'){
-  appendEbikeMesh(k,far,undefined,style,false)
+  appendEbikeMesh(k,far,undefined,style,undefined,false)
   const modCfg=far
     ?{headlightTier:2 as const,angelEye:true,angelEyeColor:0x38d9ff,tailWing:true,underglow:true,underglowColor:0xff2ec4}
     :{headlightTier:2 as const,angelEye:true,angelEyeColor:0x38d9ff,tailWing:true,goldShock:true,exhaust:true,underglow:true,underglowColor:0xff2ec4}
@@ -365,7 +365,7 @@ function addRoundedStandinRider(k:Kit,o:StandinRiderOpts,far=false){
 type ScooterStandinOpts={
   subtype:TwoWheelSubtype,violation:TrafficViolation,jacket:number,pants:number,
   helmet?:number,hairStyle?:'short'|'pony'|'long',box?:number,far?:boolean,
-  overload?:boolean,illegalMod?:boolean,bikeDouble?:boolean,noHelmet?:boolean,style?:TwoWheelStyle,
+  overload?:boolean,illegalMod?:boolean,bikeDouble?:boolean,noHelmet?:boolean,style?:TwoWheelStyle,modelId?:TwoWheelModelId,
 }
 function scooter(opts:ScooterStandinOpts){
   const k=new Kit(),far=!!opts.far
@@ -389,7 +389,7 @@ function scooter(opts:ScooterStandinOpts){
   if(isIllegalMod){
     appendIllegalModEbikeMesh(k,far,opts.style)
   }else{
-    appendEbikeMesh(k,far,isOverload?undefined:opts.box,opts.style)
+    appendEbikeMesh(k,far,isOverload?undefined:opts.box,opts.style,opts.modelId)
   }
   if(isOverload){
     addRoundedStandinRider(k,{x:0,y:.27,z:.19,scale:.66,jacket:0xe9c46a,pants:0x2d3340,pose:'child_front'},far)
@@ -406,11 +406,11 @@ function scooter(opts:ScooterStandinOpts){
   return geom
 }
 
-function twoWheelBare(subtype:TwoWheelSubtype,far:boolean,box?:number,rearRack=false,illegalMod=false,style:TwoWheelStyle='ebike'){
+function twoWheelBare(subtype:TwoWheelSubtype,far:boolean,box?:number,rearRack=false,illegalMod=false,style:TwoWheelStyle='ebike',modelId?:TwoWheelModelId){
   const k=new Kit()
   if(subtype==='bicycle')appendBicycleMesh(k,far,rearRack)
   else if(illegalMod)appendIllegalModEbikeMesh(k,far,style)
-  else appendEbikeMesh(k,far,box,style)
+  else appendEbikeMesh(k,far,box,style,modelId)
   return k.build()
 }
 
@@ -476,16 +476,12 @@ export type TwoWheelVariantPair = {full:Variant,bare:Variant}
 type Pool = {ids:number[],weights:number[],paints:{hex:number,w:number}[]}
 const pick=<V extends {w:number}>(list:V[],u:number)=>{let total=0;for(const v of list)total+=v.w;u*=total;for(const v of list){if((u-=v.w)<0)return v}return list[list.length-1]}
 
-// Guilin street fleet (docs/refs/vehicles): pearl white, obsidian, metallic silver, titanium grey, deep-sea blue,
-// jujube red, plus a few champagne / green / pale-blue finishes.
-const carPaints=[[0xe8e9e6,30],[0x1d2024,14],[0xbdc0c4,14],[0x5c6065,11],[0x24436e,7],[0x8e292b,5],[0xc9b99a,5],[0x4d6b5a,3],[0xa9c7d4,3],[0xe7dcc2,3],[0x3d4b8a,3]].map(([hex,w])=>({hex,w}))
 // Same muted present-day palette as the starter looks (lib/avatar.ts lookPalette tops).
 const shirtPaints=[0xe9e7e1,0xeeeae0,0x728795,0xa5bfce,0xacb8a7,0x9b9d99,0x3f5a4c,0x6f8fae,0x9a3f35,0xd8cab0,0x28344a,0x2b2f36].map(hex=>({hex,w:1}))
-// National-standard e-bikes: cream, haze blue, olive, brick, graphite, slate; wide scooters: liquid silver,
-// gunmetal, porcelain, deep black, navy.
+// Overloaded family rides stay on the national-standard e-bike palette; every other street ride takes its
+// own model's 10-colour palette from walk/car-catalog / walk/two-wheel-catalog (IDOK-1042).
 const ebikePaints=[[0xeae6dc,26],[0x6e95b8,18],[0x7e8f4e,12],[0xb83b3a,12],[0x383c40,18],[0x5e7680,14]].map(([hex,w])=>({hex,w}))
-const emotoPaints=[[0xbcc0c4,26],[0x43484e,22],[0xe4e6e8,20],[0x22252a,18],[0x263b59,14]].map(([hex,w])=>({hex,w}))
-/** ~55 % of ordinary e-bike riders get the wide scooter; deterministic in the actor's (u, v). */
+/** ~55 % of illegal-mod / no-helmet stand-ins get the wide scooter body; deterministic in the actor's (u, v). */
 const wideScooter=(u:number,v:number)=>{const h=u*7.31+v*3.17;return h-Math.floor(h)<.55}
 const bicyclePaints=[0x5b8a72,0xc96f53,0xd8cfc0,0x5c6e7e].map(hex=>({hex,w:1}))
 
@@ -520,27 +516,20 @@ function* buildTrafficModels(cars:CarMesh[]){
   // 近处精模（~2600 面），远处（>75 m）换 < 360 面替身；far[geometry] = 替身 id
   const far:Record<number,number>={}
   const carPair=(kind:CarKind)=>{const near=small(carModel(kind));far[near]=small(carModel(kind,true));return near}
-  yield
-  const sedan=carPair('sedan')
-  yield
-  const suv=carPair('suv')
-  yield
-  const mpv=carPair('mpv')
-  yield
-  const taxiEv=carPair('taxi_ev')                // 桂林新能源出租车：宝蓝 + 银灰裙 + 绿空车顶灯 + 绿牌
-  yield
-  const taxiIce=carPair('taxi_ice')              // 桂林燃油出租车：枣红 + 米白门条 + 红顶灯 + 蓝牌
-  yield
-  const patrol=carPair('police')
-  yield
-  const lorry=carPair('truck')
-  const plainCars=new Set([taxiEv,taxiIce,patrol])
+  // IDOK-1042 全 33 款桂林街车：每款 1 份近景 + 1 份远景 LOD，每 2 款让出主线程（trafficModelsSliced 每帧 < 8 ms）
+  const carIds={} as Record<CarKind,number>
+  const geomToCarKind=new Map<number,CarKind>()
+  for(let i=0;i<CAR_KINDS.length;i++){
+    const kind=CAR_KINDS[i],id=carPair(kind)
+    carIds[kind]=id;geomToCarKind.set(id,kind)
+    if(i%2===1)yield
+  }
+  const patrol=carIds.police
+  const plainCars=new Set(CAR_KINDS.filter(k=>CAR_CATALOG[k].fixedLivery).map(k=>carIds[k]))
 
   // E-bike & shared bicycle bare meshes (for near rigged rider-pool) + stand-in rider meshes + >75 m LODs
   yield
   const ebikeBare=add(twoWheelBare('ebike',false)),ebikeFarBare=add(twoWheelBare('ebike',true))
-  yield
-  const ebikeDeliveryBare=add(twoWheelBare('ebike',false,0x29343b)),ebikeDeliveryFarBare=add(twoWheelBare('ebike',true,0x29343b))
   yield
   const ebikeModBare=add(twoWheelBare('ebike',false,undefined,false,true)),ebikeModFarBare=add(twoWheelBare('ebike',true,undefined,false,true))
   yield
@@ -548,12 +537,6 @@ function* buildTrafficModels(cars:CarMesh[]){
   yield
   const bicycleDoubleBare=add(twoWheelBare('bicycle',false,undefined,true)),bicycleDoubleFarBare=add(twoWheelBare('bicycle',true,undefined,true))
 
-  yield
-  const ebikeHelmA=add(scooter({subtype:'ebike',violation:'none',jacket:0x465460,pants:0x2d3340,helmet:0xf0f0ea,noHelmet:false}))
-  yield
-  const ebikeHelmB=add(scooter({subtype:'ebike',violation:'none',jacket:0x3f5a4c,pants:0x2b2f36,helmet:0xd8423a,hairStyle:'pony',noHelmet:false}))
-  yield
-  const ebikeHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false}))
   yield
   const ebikeNoHelmA=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x728795,pants:0x2a2c30,hairStyle:'short',noHelmet:true}))
   yield
@@ -572,10 +555,6 @@ function* buildTrafficModels(cars:CarMesh[]){
   const ebikeModOverloadNoHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,overload:true,noHelmet:true}))
 
   yield
-  const ebikeFarHelm=add(scooter({subtype:'ebike',violation:'none',jacket:0x465460,pants:0x2d3340,helmet:0xf0f0ea,noHelmet:false,far:true}))
-  yield
-  const ebikeFarHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false,far:true}))
-  yield
   const ebikeFarNoHelm=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x728795,pants:0x2a2c30,hairStyle:'short',noHelmet:true,far:true}))
   yield
   const ebikeFarOverload=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x5b6c7a,pants:0x2d3340,hairStyle:'short',overload:true,noHelmet:true,far:true}))
@@ -590,17 +569,11 @@ function* buildTrafficModels(cars:CarMesh[]){
   yield
   const ebikeModFarOverloadNoHelm=add(scooter({subtype:'ebike',violation:'ebike_overload',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,overload:true,noHelmet:true,far:true}))
 
-  // IDOK-1042 宽体踏板电摩：素车 / 外卖宽箱 / 非法改装，戴盔 / 不戴盔，近景 + 远景
+  // IDOK-1042 宽体踏板电摩违章变体：素车 / 非法改装，戴盔 / 不戴盔，近景 + 远景
   yield
   const emotoBare=add(twoWheelBare('ebike',false,undefined,false,false,'emoto')),emotoFarBare=add(twoWheelBare('ebike',true,undefined,false,false,'emoto'))
   yield
-  const emotoDeliveryBare=add(twoWheelBare('ebike',false,0x29343b,false,false,'emoto')),emotoDeliveryFarBare=add(twoWheelBare('ebike',true,0x29343b,false,false,'emoto'))
-  yield
   const emotoModBare=add(twoWheelBare('ebike',false,undefined,false,true,'emoto')),emotoModFarBare=add(twoWheelBare('ebike',true,undefined,false,true,'emoto'))
-  yield
-  const emotoHelm=add(scooter({subtype:'ebike',violation:'none',jacket:0x3f5a4c,pants:0x2b2f36,helmet:0xd8423a,hairStyle:'pony',noHelmet:false,style:'emoto'}))
-  yield
-  const emotoHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false,style:'emoto'}))
   yield
   const emotoNoHelm=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x9a3f35,pants:0x28344a,hairStyle:'long',noHelmet:true,style:'emoto'}))
   yield
@@ -608,15 +581,35 @@ function* buildTrafficModels(cars:CarMesh[]){
   yield
   const emotoModNoHelm=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,noHelmet:true,style:'emoto'}))
   yield
-  const emotoFarHelm=add(scooter({subtype:'ebike',violation:'none',jacket:0x3f5a4c,pants:0x2b2f36,helmet:0xd8423a,hairStyle:'pony',noHelmet:false,far:true,style:'emoto'}))
-  yield
-  const emotoFarHelmBox=add(scooter({subtype:'ebike',violation:'none',jacket:0xd98a2b,pants:0x252a30,helmet:0xe6b235,box:0x29343b,noHelmet:false,far:true,style:'emoto'}))
-  yield
   const emotoFarNoHelm=add(scooter({subtype:'ebike',violation:'no_helmet',jacket:0x9a3f35,pants:0x28344a,hairStyle:'long',noHelmet:true,far:true,style:'emoto'}))
   yield
   const emotoModFarFull=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,helmet:0x222831,illegalMod:true,noHelmet:false,far:true,style:'emoto'}))
   yield
   const emotoModFarNoHelm=add(scooter({subtype:'ebike',violation:'illegal_mod',jacket:0x202733,pants:0x1b1e24,hairStyle:'short',illegalMod:true,noHelmet:true,far:true,style:'emoto'}))
+
+  // IDOK-1042 全 11 款街面广西两轮车（除共享车）：每款素车 + 常规戴盔替身，近景 + 远景；
+  // 夹克 / 头盔 / 发型按车型轮换，外卖款 emoto_delivery 自带外卖箱不再重复加 box。
+  const STREET_TW=TWO_WHEEL_MODELS.filter(m=>m!=='ebike_shared')
+  const twBare={} as Record<TwoWheelModelId,number>,twHelm={} as Record<TwoWheelModelId,number>
+  const geomToTwModel=new Map<number,TwoWheelModelId>()
+  const twLooks=[
+    {jacket:0x465460,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short'},
+    {jacket:0x3f5a4c,pants:0x2b2f36,helmet:0xd8423a,hairStyle:'pony'},
+    {jacket:0x728795,pants:0x2a2c30,helmet:0x2b2f36,hairStyle:'short'},
+    {jacket:0x9a3f35,pants:0x28344a,helmet:0xe6b235,hairStyle:'long'},
+    {jacket:0x6f8fae,pants:0x2d3340,helmet:0x4b7496,hairStyle:'pony'},
+    {jacket:0x8a8f98,pants:0x252a30,helmet:0xe9e7e1,hairStyle:'short'},
+  ] as const
+  for(let i=0;i<STREET_TW.length;i++){
+    const m=STREET_TW[i],style=twoWheelBaseStyle(m),look=twLooks[i%twLooks.length]
+    const bare=add(twoWheelBare('ebike',false,undefined,false,false,style,m))
+    twBare[m]=bare;far[bare]=add(twoWheelBare('ebike',true,undefined,false,false,style,m))
+    yield
+    const helm=add(scooter({subtype:'ebike',violation:'none',...look,noHelmet:false,style,modelId:m}))
+    twHelm[m]=helm;geomToTwModel.set(helm,m)
+    far[helm]=add(scooter({subtype:'ebike',violation:'none',...look,noHelmet:false,style,modelId:m,far:true}))
+    yield
+  }
 
   yield
   const bikeSoloHelmA=add(scooter({subtype:'bicycle',violation:'none',jacket:0xe9e7e1,pants:0x2d3340,helmet:0xf0f0ea,hairStyle:'short',noHelmet:false}))
@@ -641,8 +634,7 @@ function* buildTrafficModels(cars:CarMesh[]){
   const bikeFarDoubleNoHelm=add(scooter({subtype:'bicycle',violation:'bike_double',jacket:0xa5bfce,pants:0x2d3340,hairStyle:'short',bikeDouble:true,noHelmet:true,far:true}))
 
   Object.assign(far,{
-    [ebikeBare]:ebikeFarBare,[ebikeDeliveryBare]:ebikeDeliveryFarBare,[ebikeModBare]:ebikeModFarBare,[bicycleBare]:bicycleFarBare,[bicycleDoubleBare]:bicycleDoubleFarBare,
-    [ebikeHelmA]:ebikeFarHelm,[ebikeHelmB]:ebikeFarHelm,[ebikeHelmBox]:ebikeFarHelmBox,
+    [ebikeBare]:ebikeFarBare,[ebikeModBare]:ebikeModFarBare,[bicycleBare]:bicycleFarBare,[bicycleDoubleBare]:bicycleDoubleFarBare,
     [ebikeNoHelmA]:ebikeFarNoHelm,[ebikeNoHelmB]:ebikeFarNoHelm,
     [ebikeOverload]:ebikeFarOverload,[ebikeOverloadHelm]:ebikeFarOverloadHelm,
     [ebikeModFull]:ebikeModFarFull,[ebikeModNoHelm]:ebikeModFarNoHelm,
@@ -650,13 +642,12 @@ function* buildTrafficModels(cars:CarMesh[]){
     [bikeSoloHelmA]:bikeFarSoloHelm,[bikeSoloHelmB]:bikeFarSoloHelm,
     [bikeSoloNoHelmA]:bikeFarSoloNoHelm,[bikeSoloNoHelmB]:bikeFarSoloNoHelm,
     [bikeDoubleHelm]:bikeFarDoubleHelm,[bikeDoubleNoHelm]:bikeFarDoubleNoHelm,
-    [emotoBare]:emotoFarBare,[emotoDeliveryBare]:emotoDeliveryFarBare,[emotoModBare]:emotoModFarBare,
-    [emotoHelm]:emotoFarHelm,[emotoHelmBox]:emotoFarHelmBox,[emotoNoHelm]:emotoFarNoHelm,
+    [emotoBare]:emotoFarBare,[emotoModBare]:emotoModFarBare,
+    [emotoNoHelm]:emotoFarNoHelm,
     [emotoModFull]:emotoModFarFull,[emotoModNoHelm]:emotoModFarNoHelm,
   })
 
   const grey=0xb8b5ae,white=0xdcd9d2
-  const scooters=[ebikeHelmA,ebikeHelmB,ebikeHelmBox,emotoHelm,emotoHelmBox]
   const people=[
     add(person(0x22262e,'short')),                                          // 青年男
     add(person(0x6b5a48,'long',{bag:'shoulder'})),                          // 青年女
@@ -668,17 +659,24 @@ function* buildTrafficModels(cars:CarMesh[]){
     add(person(0x5a5650,'short',{height:.95,stoop:.12,hairColor:white})),   // 老年男
     add(person(0x3d3a44,'bun',{height:.93,stoop:.1,hairColor:grey,bag:'tote'})), // 老年女
   ]
+  // IDOK-1042 街面权重全部取目录 street：车-flow 全 32 款非警车，路边停放排除警车 / 轻卡 / 栏板微卡 / 观光中巴 / 工程皮卡
+  const streetKinds=CAR_KINDS.filter(k=>k!=='police')
+  const parkedKinds=streetKinds.filter(k=>k!=='truck'&&k!=='truck_flatbed'&&k!=='minibus_tour'&&k!=='pickup_util')
   const pools:Record<'car'|'scooter'|'person'|'parked',Pool>={
-    parked:{ids:[sedan,suv,mpv,taxiEv,taxiIce],weights:[40,28,16,10,6],paints:carPaints},
-    car:{ids:[sedan,suv,mpv,lorry,taxiEv,taxiIce],weights:[30,22,13,5,14,8],paints:carPaints},
-    scooter:{ids:scooters,weights:[2,1,1,3,2],paints:ebikePaints},
+    parked:{ids:parkedKinds.map(k=>carIds[k]),weights:parkedKinds.map(k=>CAR_CATALOG[k].street),paints:[]},
+    car:{ids:streetKinds.map(k=>carIds[k]),weights:streetKinds.map(k=>CAR_CATALOG[k].street),paints:[]},
+    scooter:{ids:STREET_TW.map(m=>twHelm[m]),weights:STREET_TW.map(m=>TWO_WHEEL_CATALOG[m].street),paints:[]},
     person:{ids:people,weights:[4,3,2,2,2,3,3,2,2],paints:shirtPaints},
   }
-  const plain=new T.Color(1,1,1),emotoIds=new Set([emotoHelm,emotoHelmBox])
+  const plain=new T.Color(1,1,1)
   const variant=(kind:keyof typeof pools,u:number,v:number):Variant=>{
     const pool=pools[kind],geometry=pick(pool.ids.map((id,i)=>({id,w:pool.weights[i]})),u).id
-    const paints=emotoIds.has(geometry)?emotoPaints:pool.paints
-    return {geometry,paint:plainCars.has(geometry)?plain:new T.Color(pick(paints,v).hex)}
+    if(kind==='car'||kind==='parked'){
+      const carKind=geomToCarKind.get(geometry)??'sedan'
+      return {geometry,paint:plainCars.has(geometry)?plain:new T.Color(pickCarPaint(carKind,v).hex)}
+    }
+    if(kind==='scooter')return {geometry,paint:new T.Color(pickTwoWheelPaint(geomToTwModel.get(geometry)??'ebike_std',v).hex)}
+    return {geometry,paint:new T.Color(pick(pool.paints,v).hex)}
   }
   const modPaints=[0x1f2530,0x209c8e,0x9b2a26,0x28344a].map(hex=>({hex,w:1}))
   const twoWheelVariant=(
@@ -711,17 +709,20 @@ function* buildTrafficModels(cars:CarMesh[]){
         :(resolvedNoHelmet?ebikeModNoHelm:ebikeModFull)
       return {full:{geometry:fullGeom,paint},bare:{geometry:ebikeModBare,paint}}
     }
-    const paint=new T.Color(pick(wide?emotoPaints:ebikePaints,v).hex)
     if(isOverload){
+      const paint=new T.Color(pick(ebikePaints,v).hex)
       return {full:{geometry:resolvedNoHelmet?ebikeOverload:ebikeOverloadHelm,paint},bare:{geometry:ebikeBare,paint}}
     }
-    const hasBox=u>.7&&violation==='none'&&(!violations||violations.length===0)
-    if(wide){
-      if(resolvedNoHelmet)return {full:{geometry:emotoNoHelm,paint},bare:{geometry:emotoBare,paint}}
-      return {full:{geometry:hasBox?emotoHelmBox:emotoHelm,paint},bare:{geometry:hasBox?emotoDeliveryBare:emotoBare,paint}}
+    // IDOK-1042 街面自然混流：确定性散列选车型（~75 % 各类电摩 + ~25 % 新国标电自），每款专属 10 色取色；
+    // 违规无头盔常规车保留原变体几何，也按同样比例从车型 10 色取色。
+    const h=(u*13.37+v*5.71)%1
+    const modelId=pickTwoWheelModel(h)
+    const paint=new T.Color(pickTwoWheelPaint(modelId,v).hex)
+    if(resolvedNoHelmet){
+      if(wide)return {full:{geometry:emotoNoHelm,paint},bare:{geometry:emotoBare,paint}}
+      return {full:{geometry:u<.5?ebikeNoHelmA:ebikeNoHelmB,paint},bare:{geometry:ebikeBare,paint}}
     }
-    if(resolvedNoHelmet)return {full:{geometry:u<.5?ebikeNoHelmA:ebikeNoHelmB,paint},bare:{geometry:ebikeBare,paint}}
-    return {full:{geometry:hasBox?ebikeHelmBox:(u<.35?ebikeHelmA:ebikeHelmB),paint},bare:{geometry:hasBox?ebikeDeliveryBare:ebikeBare,paint}}
+    return {full:{geometry:twHelm[modelId],paint},bare:{geometry:twBare[modelId],paint}}
   }
   return {geometries,variant,twoWheelVariant,police:patrol,far}
 }
