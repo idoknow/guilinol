@@ -64,11 +64,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     +'<button class="btn-gear-down" type="button" aria-label="降挡">-挡</button>'
     +'<button class="btn-tuck" type="button" aria-label="深压弯" aria-pressed="false">压弯</button>'
     +'<button class="btn-hail" type="button" aria-label="查看电动车位置和路线">寻车</button>'
-    +'<button class="btn-getup" type="button" aria-label="点一下爬起来">'
-    +'<svg class="getup-ring" viewBox="0 0 120 120" aria-hidden="true">'
-    +'<circle class="getup-track" cx="60" cy="60" r="50"/>'
-    +'<circle class="getup-fill" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>'
-    +'</svg><span class="getup-core"><b class="getup-title">爬起来</b><small class="getup-sub">点一下</small></span></button>'
   document.body.append(panel);panel.hidden=true
   let shown=false
   addEventListener('glol:input-mode',()=>{panel.hidden=!shown||!touchUi()})
@@ -81,10 +76,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const btnCrouch=panel.querySelector<HTMLButtonElement>('.btn-crouch')!, btnJump=panel.querySelector<HTMLButtonElement>('.btn-jump')!, btnView=panel.querySelector<HTMLButtonElement>('.btn-view')!
   const btnFpv=panel.querySelector<HTMLButtonElement>('.btn-fpv')!
   const btnFpvTag=btnFpv.querySelector<HTMLElement>('.fpv-tag')!
-  const btnGetup=panel.querySelector<HTMLButtonElement>('.btn-getup')!
-  const getupFill=btnGetup.querySelector<SVGCircleElement>('.getup-fill')!
-  const getupTitle=btnGetup.querySelector<HTMLElement>('.getup-title')!
-  const getupSub=btnGetup.querySelector<HTMLElement>('.getup-sub')!
   const btnWheelie=panel.querySelector<HTMLButtonElement>('.btn-wheelie')!
   const btnGearUp=panel.querySelector<HTMLButtonElement>('.btn-gear-up')!
   const btnGearDown=panel.querySelector<HTMLButtonElement>('.btn-gear-down')!
@@ -238,30 +229,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     toggleViewMode()
     syncFpv()
   }
-  // IDOK-636：手游摔倒大拇指黄金位「爬起来」按钮，点一下就起身
-  const GETUP_C=2*Math.PI*50
-  let getupPressTimer=0
-  btnGetup.onpointerdown=event=>{
-    event.preventDefault();event.stopPropagation()
-    btnGetup.classList.add('is-press')
-    clearTimeout(getupPressTimer)
-    getupPressTimer=window.setTimeout(()=>btnGetup.classList.remove('is-press'),95)
-    window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
-  }
-  window.addEventListener('walk:knockdown-state',event=>{
-    const snap=(event as CustomEvent<{isDown?:boolean;phase?:string;riseProgress?:number}>).detail
-    if(!snap||!snap.isDown||snap.phase==='idle')return
-    const phase=snap.phase??'mashing'
-    const done=phase==='rising'
-    getupFill.style.strokeDashoffset=(GETUP_C*(1-(done?Math.max(0,Math.min(1,snap.riseProgress??0)):0))).toFixed(2)
-    btnGetup.classList.toggle('is-wait',phase==='falling')
-    btnGetup.classList.toggle('is-done',done)
-    btnGetup.disabled=phase!=='mashing'
-    if(phase==='falling'){getupTitle.textContent='摔倒了';getupSub.textContent='稍候…'}
-    else if(done){getupTitle.textContent='起身中';getupSub.textContent=''}
-    else{getupTitle.textContent='爬起来';getupSub.textContent='点一下'}
-    btnGetup.setAttribute('aria-label',done?'正在起身':'点一下爬起来')
-  })
   btnGearUp.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta+=1}
   btnGearDown.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta-=1}
   btnWheelie.onpointerdown=event=>{

@@ -1869,15 +1869,13 @@ async function run() {
         {timeout: 45000, polling: 100},
       )
       await page.waitForTimeout(600)
-      const lying = await page.evaluate(() => ({
-        snap: window.viewer.walk.knockdown.getSnapshot(),
-        hudOverlap: window.__checkVisibleOverlap('.knockdown-hud', [
-          '.hotbar',
-          '.td-duty-keys-dock',
-          '.beta-note',
-          '.hint',
-        ]),
-      }))
+      const lying = await page.evaluate(() => {
+        const btn = document.querySelector('.vehicle-action')
+        return {
+          snap: window.viewer.walk.knockdown.getSnapshot(),
+          prompt: {hidden: !btn || btn.hidden, key: btn?.getAttribute('aria-keyshortcuts'), text: btn?.textContent},
+        }
+      })
       const shot9a = await capture(page, '09a-knockdown-lying.png')
 
       // One Space press -> rising (get-up animation)
@@ -1919,7 +1917,9 @@ async function run() {
       const s8Ok =
         variantProbe.distinctCount >= 5 &&
         lying.snap.phase === 'mashing' &&
-        lying.hudOverlap?.hasOverlap === false &&
+        !lying.prompt.hidden &&
+        lying.prompt.key === 'Space' &&
+        lying.prompt.text === '起身' &&
         (rising.snap.phase === 'rising' || rising.snap.phase === 'idle') &&
         after5.isDown === false
       addStep(
@@ -1928,7 +1928,7 @@ async function run() {
         s8Ok ? 'PASS' : 'FAIL',
         JSON.stringify({
           variantProbe,
-          lying: {phase: lying.snap.phase, hudOverlap: lying.hudOverlap},
+          lying: {phase: lying.snap.phase, prompt: lying.prompt},
           rising: {phase: rising.snap.phase, riseProgress: rising.snap.riseProgress},
           shots: {shot9a, shot9b1, shot9b},
         }),

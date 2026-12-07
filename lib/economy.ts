@@ -61,6 +61,14 @@ const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSaf
 const KEY_RE = /^[\w.:\-]{1,160}$/
 const REF_RE = /^[\w.:\-]{1,120}$/
 
+/**
+ * 把本地账本里的流水号 / refId 换成 settle 接受的字符（字母数字下划线和 `.:-`），其余字符换成 `_`。
+ * 本地记账的 key 可能带坐标（如共享车位 `1234,-567`），原样提交会整笔被判格式错误。结果是确定的，服务端幂等不受影响。
+ */
+export function settleSafeId(id: string, max: number): string {
+  return id.replace(/[^\w.:-]/g, '_').slice(0, max)
+}
+
 /** 解析 settle 请求体。返回交易列表，或第一处错误的原因。 */
 export function parseSettleBatch(body: unknown): {ok: true; txs: SettleTx[]} | {ok: false; reason: string} {
   if (!isObj(body) || !Array.isArray(body.txs)) return {ok: false, reason: 'not_batch'}

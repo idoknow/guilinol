@@ -1106,9 +1106,9 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
     return true
   }
 
-  function attachHud(container?: HTMLElement | null): KnockdownHudHandle {
+  function attachHud(_container?: HTMLElement | null): KnockdownHudHandle {
     if (hudHandle) return hudHandle
-    const handle = createKnockdownHud(container, () => recordRecoverMash())
+    const handle = createKnockdownHud()
     hudHandle = {
       element: handle.element,
       sync: handle.sync,
@@ -1145,161 +1145,14 @@ export function createKnockdownState(options?: KnockdownOptions): KnockdownContr
   }
 }
 
-// ───────────────────────────── HUD：空格键帽 + 手机按钮 ─────────────────────────────
+// ───────────────────────────── HUD ─────────────────────────────
+// 不再有专门的倒地提示框：「Space 起身」由通用主按钮（interact-arbiter 的 get_up）显示，手机点它也起身。
+// 这里只同步 body 上的倒地标记（执勤键、触屏按钮据此避让）并广播状态。
 
-const HUD_STYLE_ID = 'knockdown-hud-style'
-const HUD_CSS = `
-.knockdown-hud{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:25;display:flex;flex-direction:row;align-items:center;gap:12px;padding:6px 16px 6px 6px;border-radius:999px;background:var(--ui-surface-float,rgba(20,32,29,.90));border:1px solid var(--ui-line-strong,rgba(244,239,226,.3));box-shadow:0 6px 18px rgba(0,0,0,.28);max-width:calc(100vw - 24px);box-sizing:border-box;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 14px/1.35 var(--ui-serif,system-ui,-apple-system,"PingFang SC",sans-serif);color:#f6f1e4;text-shadow:0 1px 3px rgba(0,0,0,.55)}
-.knockdown-hud[hidden]{display:none}
-body:not([data-hotbar=on]) .knockdown-hud{bottom:calc(28px + env(safe-area-inset-bottom))}
-body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{bottom:calc(184px + env(safe-area-inset-bottom))}
-@media (hover:hover) and (pointer:fine) and (min-width:1180px){body[data-kd-down][data-ride-crash="1"] .ride-hud{left:calc(50% + 56px)}}
-@media (hover:hover) and (pointer:fine) and (max-width:1179px){body[data-kd-down] .ride-hud .ride-state{display:none}}
-.knockdown-hud .kd-info{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
-body[data-kd-down] .td-duty-keys-dock,body[data-kd-down] .beta-note,body[data-kd-down] .hint{opacity:0;visibility:hidden;pointer-events:none;transition:opacity .18s}
-.knockdown-hud .kd-title{font-size:15px;letter-spacing:.04em;white-space:nowrap}
-.knockdown-hud .kd-title.kd-alert{color:#ffd7a3}
-.knockdown-hud:has(.kd-title.kd-alert){border-color:rgba(255,140,90,.6)}
-.knockdown-hud .kd-ring{position:relative;flex:none;width:92px;height:92px;border:0;padding:0;margin:0;background:none;pointer-events:auto;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;border-radius:50%;outline:none;color:inherit}
-.knockdown-hud .kd-ring:focus-visible{box-shadow:0 0 0 3px rgba(255,220,140,.7)}
-.knockdown-hud .kd-ring svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
-.knockdown-hud .kd-track{fill:rgba(14,20,24,.72);stroke:rgba(255,255,255,.14);stroke-width:9}
-.knockdown-hud .kd-fill{fill:none;stroke:url(#kd-grad);stroke-width:9;stroke-linecap:round;transition:stroke-dashoffset .16s cubic-bezier(.2,.9,.3,1.3)}
-.knockdown-hud .kd-key{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);min-width:54px;padding:7px 8px 9px;border-radius:12px;background:linear-gradient(#fdf4dc,#e6d3a5);color:#3b2a10;font:800 15px/1 system-ui,-apple-system,"PingFang SC",sans-serif;text-shadow:none;box-shadow:0 5px 0 #a8885a,0 8px 14px rgba(0,0,0,.4);transition:transform .07s,box-shadow .07s}
-.knockdown-hud .kd-key small{display:block;margin-top:3px;font-size:10px;font-weight:700;opacity:.7}
-.knockdown-hud .kd-ring.kd-press .kd-key{transform:translate(-50%,calc(-50% + 4px)) scale(.94);box-shadow:0 1px 0 #a8885a,0 3px 8px rgba(0,0,0,.4)}
-.knockdown-hud .kd-ring.kd-wait .kd-key{filter:grayscale(.6) brightness(.85)}
-.knockdown-hud .kd-ring.kd-pulse{animation:kd-pulse 1s ease-in-out infinite}
-.knockdown-hud .kd-ring.kd-done .kd-fill{stroke:#4ade80}
-.knockdown-hud .kd-sub{font-size:12px;opacity:.85;min-height:16px;white-space:nowrap}
-@keyframes kd-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.06)}}
-@media (pointer:coarse){
-  .knockdown-hud .kd-ring{width:104px;height:104px}
-  .knockdown-hud .kd-key{min-width:62px;padding:10px 9px;font-size:16px}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)){
-  /* IDOK-636 手机端摔倒：操作主按钮已移至右手大拇指黄金 C 位 .btn-getup，顶部仅保留简洁状态条，绝不重复显示第二枚按钮 */
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    left:50%;top:calc(54px + env(safe-area-inset-top));bottom:auto;
-    padding:6px 14px;gap:8px;border-radius:var(--ui-plaque-r,4px);
-    background:var(--ui-plaque,rgba(20,32,29,.90));border-color:color-mix(in srgb,var(--ui-seal-light,#d0694c) 52%,var(--ui-line-strong,rgba(244,239,226,.3)));
-    pointer-events:none
-  }
-  .knockdown-hud .kd-ring{display:none!important}
-  .knockdown-hud .kd-info{align-items:center;gap:4px}
-  .knockdown-hud .kd-title{font-size:13px;line-height:1.15}
-  .knockdown-hud .kd-sub{font-size:10.5px;line-height:1.15;min-height:0}
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .ride-hud{display:none!important}
-}
-@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
-  .knockdown-hud,
-  body:not([data-hotbar=on]) .knockdown-hud,
-  body[data-kd-down]:is([data-aboard],[data-ride-crash="1"]) .knockdown-hud{
-    top:calc(48px + env(safe-area-inset-top));padding:4px 12px
-  }
-  .knockdown-hud .kd-title{font-size:12px}
-  .knockdown-hud .kd-sub{font-size:9.5px}
-}
-@media (max-width:440px){.knockdown-hud{gap:8px;padding:6px 10px 6px 6px}.knockdown-hud .kd-title{font-size:13px}.knockdown-hud .kd-sub{font-size:11px}}
-@media (prefers-reduced-motion:reduce){.knockdown-hud .kd-ring.kd-pulse{animation:none}}
-`
-
-function isCoarsePointer(): boolean {
-  try {
-    if (typeof matchMedia === 'function') {
-      if (matchMedia('(pointer: coarse)').matches) return true
-      if (matchMedia('(any-pointer: coarse)').matches && typeof innerWidth === 'number' && innerWidth <= 900) return true
-    }
-    if (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof innerWidth === 'number' && innerWidth <= 900) {
-      return true
-    }
-  } catch {
-    // ignore
-  }
-  return false
-}
-
-function createKnockdownHud(container: HTMLElement | null | undefined, onMash: () => void): KnockdownHudHandle {
+function createKnockdownHud(): KnockdownHudHandle {
   if (typeof document === 'undefined') return {element: null, sync() {}, dispose() {}}
-  const parent = container ?? document.body
-  if (!parent) return {element: null, sync() {}, dispose() {}}
-
-  if (!document.getElementById(HUD_STYLE_ID)) {
-    const style = document.createElement('style')
-    style.id = HUD_STYLE_ID
-    style.textContent = HUD_CSS
-    document.head?.appendChild(style)
-  }
-
-  const R = 46
-  const C = 2 * Math.PI * R
-  let lastCoarse = isCoarsePointer()
-
-  const wrap = document.createElement('div')
-  wrap.className = 'knockdown-hud'
-  wrap.hidden = true
-  wrap.setAttribute('role', 'status')
-  wrap.setAttribute('aria-live', 'polite')
-
-  const title = document.createElement('div')
-  title.className = 'kd-title'
-
-  const ring = document.createElement('button')
-  ring.type = 'button'
-  ring.className = 'kd-ring'
-  ring.setAttribute('aria-label', lastCoarse ? '点一下爬起来' : '按空格爬起来')
-  ring.innerHTML = `<svg viewBox="0 0 120 120" aria-hidden="true"><defs><linearGradient id="kd-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f59e0b"/><stop offset="1" stop-color="#facc15"/></linearGradient></defs><circle class="kd-track" cx="60" cy="60" r="${R}"/><circle class="kd-fill" cx="60" cy="60" r="${R}" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${C.toFixed(2)}"/></svg><span class="kd-key">${lastCoarse ? '起身' : '空格'}<small>${lastCoarse ? '点一下' : 'SPACE'}</small></span>`
-  const keyEl = ring.querySelector<HTMLSpanElement>('.kd-key')
-  const fill = ring.querySelector<SVGCircleElement>('.kd-fill')
-
-  const sub = document.createElement('div')
-  sub.className = 'kd-sub'
-
-  const info = document.createElement('div')
-  info.className = 'kd-info'
-  info.append(title, sub)
-  wrap.append(ring, info)
-  parent.appendChild(wrap)
-
-  let pressTimer: ReturnType<typeof setTimeout> | undefined
-
-  const flashPress = () => {
-    ring.classList.add('kd-press')
-    clearTimeout(pressTimer)
-    pressTimer = setTimeout(() => ring.classList.remove('kd-press'), 90)
-  }
-  const onPointer = (e: PointerEvent) => {
-    e.preventDefault()
-    e.stopPropagation()
-    flashPress()
-    onMash()
-  }
-  ring.addEventListener('pointerdown', onPointer)
-  // 键盘按空格时按键帽同步下压（不拦截事件，起身由 walk 的 keydown 负责）
-  const onKey = (e: KeyboardEvent) => {
-    if ((e.code === 'Space' || e.key === ' ') && !e.repeat && !wrap.hidden) flashPress()
-  }
-  window.addEventListener('keydown', onKey, true)
-
   const sync = (snap: KnockdownSnapshot) => {
-    const portraitRotateGateOpen =
-      typeof window !== 'undefined' &&
-      typeof matchMedia === 'function' &&
-      matchMedia('(orientation:portrait) and (pointer:coarse) and (not (any-pointer:fine)) and (max-width:600px)').matches &&
-      !document.body.hasAttribute('data-home') &&
-      document.body.dataset.drone !== 'rc' &&
-      document.getElementsByClassName('rotate-gate').length > 0
-    const uiBlocked =
-      portraitRotateGateOpen ||
-      document.body.hasAttribute('data-home') ||
-      document.body.dataset.shopOpen === '1'
-    const downActive = snap.isDown && snap.phase !== 'idle'
-    const visible = downActive && !uiBlocked
-    wrap.hidden = !visible
-    // 倒地期间执勤三键（Q/E/F）本就互斥禁用；手机端右侧常规动作键立即隐藏，黄金位替换为大号「爬起来」按钮（IDOK-636）。
-    if (visible) {
+    if (snap.isDown && snap.phase !== 'idle') {
       document.body.dataset.kdDown = '1'
       document.body.dataset.kdPhase = snap.phase
     } else {
@@ -1309,50 +1162,13 @@ function createKnockdownHud(container: HTMLElement | null | undefined, onMash: (
     if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
       window.dispatchEvent(new CustomEvent('walk:knockdown-state', {detail: snap}))
     }
-    if (!downActive) return
-    if (!visible) return
-    const coarse = isCoarsePointer()
-    if (coarse !== lastCoarse) {
-      lastCoarse = coarse
-      ring.setAttribute('aria-label', coarse ? '点一下爬起来' : '按空格爬起来')
-      if (keyEl) keyEl.innerHTML = `${coarse ? '起身' : '空格'}<small>${coarse ? '点一下' : 'SPACE'}</small>`
-    }
-    if (fill) fill.style.strokeDashoffset = (C * (1 - (snap.phase === 'rising' ? snap.riseProgress : 0))).toFixed(2)
-    ring.classList.toggle('kd-wait', snap.phase === 'falling')
-    ring.classList.toggle('kd-pulse', snap.phase === 'mashing')
-    ring.classList.toggle('kd-done', snap.phase === 'rising')
-    ring.disabled = snap.phase !== 'mashing'
-    title.classList.toggle('kd-alert', snap.phase === 'falling')
-
-    if (snap.phase === 'falling') {
-      const fallTitle: Record<KnockdownKind, string> = {
-        bike_crash: '摔车了！',
-        ebike_slip: '打滑摔车！',
-        high_fall: '高处摔落！',
-        obstacle_trip: '绊倒了！',
-        vehicle_hit: '被撞倒了！',
-      }
-      title.textContent = (snap.kind && fallTitle[snap.kind]) || '被撞倒了！'
-      sub.textContent = ''
-    } else if (snap.phase === 'mashing') {
-      title.textContent = coarse ? '点「爬起来」起身' : '按空格起身'
-      sub.textContent = ''
-    } else if (snap.phase === 'rising') {
-      title.textContent = '爬起来了'
-      sub.textContent = ''
-    }
   }
-
   return {
-    element: wrap,
+    element: null,
     sync,
     dispose() {
-      ring.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey, true)
-      clearTimeout(pressTimer)
       delete document.body.dataset.kdDown
       delete document.body.dataset.kdPhase
-      wrap.remove()
     },
   }
 }

@@ -107,6 +107,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
     soloEnabled,
     modalOrOverlayBlocked,
     crashed,
+    canGetUp: knockdown.phase === 'mashing',
     standingUp,
     pickingUpKind,
     aboardKind: vSnap.aboardKind,
@@ -181,6 +182,9 @@ export function makeInteractArbiter(ctx: WalkCtx) {
     onSoftHint(text) {
       window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2200}}))
     },
+    onGetUp() {
+      window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
+    },
     onDecisionChange(decision) {
       if (decision.label && !decision.disabled) {
         const kind =
@@ -194,12 +198,13 @@ export function makeInteractArbiter(ctx: WalkCtx) {
                   ? 'pickup'
                   : decision.action === 'board_boat' || decision.action === 'climb_shore'
                     ? 'boat'
-                    : decision.action === 'handover_ticket' ||
+                    : decision.action === 'get_up' ||
+                        decision.action === 'handover_ticket' ||
                         decision.action === 'whistle_cite' ||
                         decision.action === 'talk_officer'
                       ? 'hint'
                       : 'vehicle'
-        setPrompt({key: 'F', text: decision.label, kind})
+        setPrompt({key: decision.key ?? 'F', text: decision.label, kind})
       } else {
         setPrompt(null)
       }

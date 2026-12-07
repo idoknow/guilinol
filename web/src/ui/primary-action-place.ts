@@ -114,7 +114,7 @@ export function placePrimaryAction(input: PlacePrimaryActionInput): {dx: number;
 /** 主按钮需要让开的 HUD（手机）。容器类（.walk-ui、.dock 整列）不算，只算按键和读数本身。 */
 export const PRIMARY_ACTION_OBSTACLES = [
   '.walk-ui .joystick', '.walk-ui .btn-jump', '.walk-ui .btn-crouch', '.walk-ui .btn-view', '.walk-ui .btn-fpv', '.walk-ui .btn-hail',
-  '.walk-ui .btn-wheelie', '.walk-ui .btn-gear-up', '.walk-ui .btn-gear-down', '.walk-ui .btn-tuck', '.walk-ui .vc-thumb', '.walk-ui .btn-getup',
+  '.walk-ui .btn-wheelie', '.walk-ui .btn-gear-up', '.walk-ui .btn-gear-down', '.walk-ui .btn-tuck', '.walk-ui .vc-thumb',
   '.cb-controls .cb-btn-punch', '.cb-controls .cb-btn-revive', '.emote-toggle', '.hotbar', '.minimap', '.road-name', '.dock-buttons>*',
   '.sky-ui', '.hud-me', '.hud-stats', '.render-entry', '.cb-vitals', '.ride-hud', '.drinks-hold-hud',
 ].join(',')
