@@ -20,6 +20,10 @@ export interface Walker {
   blockedAt?(x:number,y:number,z:number):boolean
   /** Water surface height at x/z, or null on dry land (IDOK-529). */
   waterAt?(x:number,z:number):number|null
+  /** Real wet-cell water elevation (covers nearshore/under-bridge water, excludes dry bridge decks; IDOK-1090). */
+  wetWaterAt?(x:number,z:number,refY?:number):number|null
+  /** Walk-physics flat dry shore search for water-wreck rescue (IDOK-1090). */
+  findDryShore?(x:number,z:number,exclude?:(x:number,z:number)=>boolean):{x:number;y:number;z:number}|null
   /** 联机客户端（IDOK-613：无人机挂真人要先征得对方同意）。 */
   net?:{send:(packet:object)=>void;status:()=>{state:string};me?:()=>{id:string;uid:number;name:string};list?:()=>{uid?:number;name:string}[]}
   /** 运载无人机把「我自己」吊在机腹下：每帧把步行角色搬到指定脚底坐标；null = 结束运载。 */
