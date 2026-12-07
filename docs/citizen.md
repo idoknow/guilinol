@@ -9,4 +9,5 @@
 - `POST /api/citizen/photo` 需要同源、有效登录会话，直接发送原始 `image/webp`（静态角色图，最多 65,536 字节），不带目标账号参数。返回 `{photoUrl}`。每账号每分钟最多 6 次，第 7 次返回 429。
 - `GET /api/citizen/:uid/photo` 返回 WebP 本体；应使用卡片返回的 `photoUrl` 而不是自行拼接对象存储地址。
 - `/backpack.html` 是独立背包页（`web/src/citizen/backpack.ts`）；`web/src/citizen/items.ts` 提供物品列表和 Guilin Pass 查看链接；新角色领卡前背包里显示「未激活」，领卡流程见 [onboarding.md](onboarding.md)。`/id.html?uid=100000` 是公开扫码页，二维码只编码同源的绝对查看 URL。两个页面都不依赖世界加载。
+- 卡面头像由 `web/src/citizen/portrait.ts` 生成：`renderPortrait(avatar)` 用捏人舞台拍 192×192 WebP 半身像，`uploadPortrait(blob)` 调上面的上传接口。背包「更新卡面头像」和柜台领卡（没有卡面照片时，见 [onboarding.md](onboarding.md)）都用它。
 - 发布 API **前**先应用 D1 `migrations/0015_citizen_photo.sql` 或自托管 PG `deploy/postgres/012-citizen-photo.sql`；沿用已有对象存储绑定，头像对象使用独立的 `citizen/` 前缀。无需补传已有用户头像。
