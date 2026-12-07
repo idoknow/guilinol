@@ -295,7 +295,6 @@ export function startOverview(manifest:Manifest) {
     const material = bitmapMaterial(flipped)
     countryside(material)
     urbanGround(material)
-    bluestoneUrbanGround(material)
     const size=manifest.chunkSize, side=size/step, stride=cols+1
     const terrain=new THREE.BufferGeometry()
     const positions=new Float32Array(samples.length*3), normals=new Float32Array(samples.length*3)

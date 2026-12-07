@@ -106,7 +106,7 @@ test('resolveLandmarkBluestoneStyle whitelists historic paving and protects ruin
   assert.equal(resolveLandmarkBluestoneStyle('shizijie', 'B_plaza_pave'), null)
 })
 
-test('classifyBluestoneZone separates scenic quarters, old-city sidewalks, and outer modern granite', () => {
+test('classifyBluestoneZone separates scenic quarters and applies municipal bluestone sidewalks city-wide', () => {
   const dongxi = classifyBluestoneZone(-584, -142)
   assert.ok(dongxi.mainStreet > 0.9, `dongxi mainStreet=${dongxi.mainStreet}`)
   assert.ok(dongxi.oldCitySidewalk < 0.05, `dongxi should stay scenic, got oldCity=${dongxi.oldCitySidewalk}`)
@@ -126,7 +126,7 @@ test('classifyBluestoneZone separates scenic quarters, old-city sidewalks, and o
   const binjiang = classifyBluestoneZone(-268, -140)
   assert.ok(binjiang.riverside > 0.9, `binjiang riverside=${binjiang.riverside}`)
 
-  // Guilin old-city municipal sidewalks (Shizijie, Zhongshan, Jiefang West, Taiping, Lequn, Yiwu, Wenming)
+  // City-wide Guilin municipal bluestone sidewalks (core old city + Qixing/East, West, South outer districts)
   for (const [name, x, z] of [
     ['shizijie', -880, -162],
     ['zhongshan_mid', -900, 180],
@@ -135,20 +135,13 @@ test('classifyBluestoneZone separates scenic quarters, old-city sidewalks, and o
     ['lequn', -1150, -450],
     ['yiwu', -1060, -240],
     ['wenming', -760, 320],
-  ]) {
-    const w = classifyBluestoneZone(x, z)
-    assert.ok(w.oldCitySidewalk > 0.9, `${name} should be old-city bluestone, got ${w.oldCitySidewalk}`)
-    assert.ok(w.historic < 0.05, `${name} should not be scenic historic, got ${w.historic}`)
-  }
-
-  // Outer modern suburbs stay clean modern granite
-  for (const [name, x, z] of [
-    ['east_modern', 900, 0],
+    ['east_qixing', 900, 0],
     ['west_outer', -2200, 0],
     ['south_outer', -900, 1700],
   ]) {
     const w = classifyBluestoneZone(x, z)
-    assert.ok(w.oldCitySidewalk < 0.05 && w.historic < 0.05, `${name} should stay modern granite`)
+    assert.ok(w.oldCitySidewalk > 0.9, `${name} should be city-wide bluestone sidewalk, got ${w.oldCitySidewalk}`)
+    assert.ok(w.historic < 0.05, `${name} should not be scenic historic, got ${w.historic}`)
   }
 })
 

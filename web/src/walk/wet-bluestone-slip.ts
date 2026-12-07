@@ -1,8 +1,8 @@
 import {classifyBluestoneZone} from '../look/bluestone'
 
-// Subtle wet-bluestone slip inertia for Guilin rainy sidewalks & historic flagstones.
-// 100% no-op in dry weather (rain <= 0.1), on asphalt/grass/modern granite, or when airborne/in vehicles.
-// Old-city 20-year polished municipal bluestone & stone blind paths slip more noticeably than chiseled scenic stone,
+// Subtle wet-bluestone slip inertia for Guilin rainy sidewalks & historic flagstones city-wide.
+// 100% no-op in dry weather (rain <= 0.1), on asphalt/grass/non-scenic landmarks, or when airborne/in vehicles.
+// Municipal 20-year polished bluestone sidewalks & stone blind paths slip more noticeably than chiseled scenic stone,
 // while staying strictly bounded so stopping and cornering always remain responsive and safe.
 
 export interface WetBluestoneGripInput {

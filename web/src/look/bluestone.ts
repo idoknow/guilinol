@@ -229,9 +229,8 @@ export function classifyBluestoneZone(x: number, z: number): BluestoneZoneWeight
   const mainStreet = mainStreetRaw * (1 - narrowAlley * 0.92) * (1 - courtyard * 0.85)
   const historic = Math.min(1, Math.max(mainStreet, narrowAlley, courtyard, riverside))
 
-  // 5. Guilin old-city municipal sidewalks (Taiping/Lequn/Jiefang/Yiwu/Xinyi/Zhongshan/Shizijie/Wenming/Minzhu/Chuanshan)
-  const oldCityRaw = softBox(x, z, -1820, 480, -1520, 1320, 24)
-  const oldCitySidewalk = oldCityRaw * (1 - historic)
+  // 5. City-wide Guilin municipal bluestone sidewalks (everywhere outside the 7 scenic historic quarters)
+  const oldCitySidewalk = 1 - historic
   return {mainStreet, narrowAlley, courtyard, riverside, historic, oldCitySidewalk}
 }
 
@@ -312,7 +311,7 @@ vec4 bsZoneWeights(vec2 wp) {
 }
 
 float bsOldCityEnvelope(vec2 wp) {
-  return bsSoftBox(wp, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
+  return wp.x * 0.0 + 1.0;
 }
 
 float bsOldCityWeight(vec2 wp, float scenicHist) {
@@ -872,7 +871,8 @@ vec3 bsAnalyticReflection(
       float facetGlint = 0.58 + 0.58 * smoothstep(-0.025, 0.025, dot(worldN.xz, vd));
       float nightSkyF = 0.07 + 0.93 * pow(1.0 - NoV, 2.3);
       vec3 ambientCityBounce = vec3(0.088, 0.092, 0.097) * facetGlint * nightSkyF * (0.55 + 0.45 * filmGloss);
-      float histGain = historic * mix(0.68, 1.48, max(puddle, filmGloss * 0.42)) * (0.44 + 0.56 * pow(1.0 - NoV, 1.4)) * nearFade;
+      float litUrbanMask = mix(smoothstep(0.01, 0.14, lampTexel.b), 1.0, smoothstep(0.92, 0.98, historic));
+      float histGain = historic * mix(0.68, 1.48, max(puddle, filmGloss * 0.42)) * (0.44 + 0.56 * pow(1.0 - NoV, 1.4)) * nearFade * litUrbanMask;
       historicStreaks = historicStreaks * histGain + ambientCityBounce * historic * nearFade;
     }
 
@@ -1389,16 +1389,15 @@ if (uGroundUpgrade > 0.5) {
     float isGreen = smoothstep(0.03, 0.11, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
     bsUgBareMask = (1.0 - smoothstep(0.14, 0.28, sat)) * (1.0 - isGreen) * smoothstep(0.06, 0.14, maxC) * bsUgFlat;
 
-    // Softly harmonize setback paving across Guilin old city so shopfront aprons never clash dry or wet with bluestone sidewalks
-    float oldCitySetback = bsUgSoftBox(vFogWorld.xz, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
+    // Softly harmonize bare stone setbacks city-wide so shopfront aprons never clash dry or wet with bluestone sidewalks
     float histSetback = max(
       bsUgSoftBox(vFogWorld.xz, vec2(-735.0, -740.0), vec2(-345.0, 240.0), 18.0),
       bsUgSoftBox(vFogWorld.xz, vec2(-1600.0, 45.0), vec2(-1180.0, 250.0), 18.0)
     );
-    if (oldCitySetback > 0.01 && bsUgBareMask > 0.01) {
+    if (bsUgBareMask > 0.01) {
       float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
       vec3 neutralStone = vec3(lum * 0.96, lum * 0.97, lum * 0.96);
-      diffuseColor.rgb = mix(diffuseColor.rgb, neutralStone, max(histSetback * 0.80, oldCitySetback * 0.55) * bsUgBareMask);
+      diffuseColor.rgb = mix(diffuseColor.rgb, neutralStone, max(histSetback * 0.80, 0.55) * bsUgBareMask);
     }
 
     // Crisp 0.8m & 3.2m paving tile joints on wet aprons (keeps shopfront tiles razor-sharp at night without flat mud fill!)
@@ -1417,10 +1416,10 @@ if (uGroundUpgrade > 0.5) {
       float ugBasin = ugB1 * 0.58 + ugB2 * 0.42;
       bsUgPuddle = smoothstep(0.48, 0.75, ugBasin) * smoothstep(0.15, 0.68, uRain) * bsUgBareMask;
       // Darken wet stone setbacks coherently to deep charcoal stone (preserves crisp tile joints day & night!)
-      float ugWetDarken = mix(1.0, mix(0.76, 0.52, oldCitySetback), uRain * bsUgBareMask);
+      float ugWetDarken = mix(1.0, 0.52, uRain * bsUgBareMask);
       diffuseColor.rgb *= ugWetDarken * mix(1.0, 0.80, bsUgPuddle) * (1.0 - bsUgJoint * 0.48);
       // Keep minimum roughness >= 0.16 and flatten ugBumpH under rain film/puddles -> ZERO blue-white GGX moonlight fireflies!
-      roughnessFactor = mix(roughnessFactor, mix(mix(0.32, 0.24, oldCitySetback), 0.16, bsUgPuddle), uRain * bsUgBareMask * 0.85);
+      roughnessFactor = mix(roughnessFactor, mix(0.24, 0.16, bsUgPuddle), uRain * bsUgBareMask * 0.85);
       roughnessFactor = mix(roughnessFactor, 0.68, bsUgJoint * (1.0 - bsUgPuddle * 0.6));
       ${dampenUgBump}
     }
@@ -1441,7 +1440,6 @@ if (uGroundUpgrade > 0.5 && uRain > 0.01 && bsUgBareMask > 0.02) {
   // Neutral overcast silver-slate by day, dark charcoal wet stone with crisp organic puddle contrast & storefront reflections at night
   float ugHorL = dot(ugHor, vec3(0.2126, 0.7152, 0.0722));
   vec3 ugDaySky = mix(mix(ugHor, vec3(ugHorL), 0.52) * 0.85, vec3(0.14, 0.15, 0.16), 0.35);
-  float ugOldCity = bsUgSoftBox(vFogWorld.xz, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
   float ugNear = 1.0 - smoothstep(45.0, 160.0, length(vFogWorld.xz - cameraPosition.xz));
   float ugJointBreak = 1.0 - bsUgJoint * (1.0 - bsUgPuddle * 0.55) * 0.88;
   vec3 ugNightSky = vec3(0.048, 0.049, 0.052);
@@ -1453,9 +1451,10 @@ if (uGroundUpgrade > 0.5 && uRain > 0.01 && bsUgBareMask > 0.02) {
   #endif
   float ugGain = mix(mix(0.32, 0.88, bsUgPuddle), mix(0.45, 1.35, bsUgPuddle), uNight) * uRain * bsUgBareMask * ugIblScale * ugJointBreak;
   reflectedLight.indirectSpecular += ugSky * ugF * ugGain;
-  // Pure specular wet lamp & 4.0m storefront window reflections on old-city shopfront aprons (zero flat mud-brown, zero fireflies!)
-  if (uNight > 0.02 && ugOldCity > 0.02 && ugNear > 0.01) {
+  // Pure specular wet lamp & 4.0m storefront window reflections on lit urban shopfront aprons (zero flat mud-brown, zero fireflies!)
+  if (uNight > 0.02 && ugNear > 0.01) {
     vec4 ugLamp = texture2D(uLampMap, (vFogWorld.xz - uLampRect.xy) * uLampRect.z);
+    float ugLitStreet = smoothstep(0.01, 0.12, ugLamp.b);
     vec2 ugLVec = (ugLamp.rg * 255.0 - 128.0) / 127.0 * 0.5;
     vec2 ugDelta = vFogWorld.xz - cameraPosition.xz;
     vec2 ugVd = dot(ugDelta, ugDelta) > 1e-8 ? normalize(ugDelta) : vec2(0.0, 1.0);
@@ -1467,27 +1466,29 @@ if (uGroundUpgrade > 0.5 && uRain > 0.01 && bsUgBareMask > 0.02) {
       * smoothstep(0.02, 0.25, ugLamp.b);
     vec2 ugCell = floor(vFogWorld.xz / 4.0);
     vec3 ugShopRef = vec3(0.0);
-    for (int ox = -1; ox <= 1; ox++) {
-      for (int oz = -1; oz <= 1; oz++) {
-        vec2 cid = ugCell + vec2(float(ox), float(oz));
-        float h1 = fract(sin(dot(cid, vec2(127.1, 311.7))) * 43758.5453);
-        if (h1 > 0.34) {
-          float h2 = fract(sin(dot(cid, vec2(269.5, 183.3))) * 43758.5453);
-          vec2 lp = (cid + vec2(0.2 + 0.6 * h1, 0.2 + 0.6 * h2)) * 4.0;
-          vec2 toL = lp - vFogWorld.xz;
-          float la = dot(toL, ugVd);
-          float lc = dot(toL, ugRight);
-          float w = mix(0.42, 0.20, bsUgPuddle);
-          float sh = smoothstep(0.45, 2.0, la) * exp(-max(la - 1.1, 0.0) * 0.20) * exp(-(lc * lc) / (w * w));
-          vec3 col = h2 > 0.56 ? vec3(0.52, 0.56, 0.62) : vec3(0.78, 0.50, 0.22);
-          ugShopRef += col * sh;
+    if (ugLitStreet > 0.01) {
+      for (int ox = -1; ox <= 1; ox++) {
+        for (int oz = -1; oz <= 1; oz++) {
+          vec2 cid = ugCell + vec2(float(ox), float(oz));
+          float h1 = fract(sin(dot(cid, vec2(127.1, 311.7))) * 43758.5453);
+          if (h1 > 0.34) {
+            float h2 = fract(sin(dot(cid, vec2(269.5, 183.3))) * 43758.5453);
+            vec2 lp = (cid + vec2(0.2 + 0.6 * h1, 0.2 + 0.6 * h2)) * 4.0;
+            vec2 toL = lp - vFogWorld.xz;
+            float la = dot(toL, ugVd);
+            float lc = dot(toL, ugRight);
+            float w = mix(0.42, 0.20, bsUgPuddle);
+            float sh = smoothstep(0.45, 2.0, la) * exp(-max(la - 1.1, 0.0) * 0.20) * exp(-(lc * lc) / (w * w));
+            vec3 col = h2 > 0.56 ? vec3(0.52, 0.56, 0.62) : vec3(0.78, 0.50, 0.22);
+            ugShopRef += col * sh;
+          }
         }
       }
     }
     float ugSpecF = 0.09 + 0.91 * pow(1.0 - ugNoV, 2.2);
     vec3 ugLampSpec = vec3(0.85, 0.58, 0.26) * ugStreak * mix(0.45, 1.25, bsUgPuddle);
-    vec3 ugPuddleSheen = (vec3(0.068, 0.065, 0.062) * (0.45 + 0.55 * ugLamp.b) + ugShopRef * 0.65) * ugSpecF * mix(0.38, 1.25, bsUgPuddle);
-    vec3 ugTotalSpec = (ugLampSpec + ugPuddleSheen) * ugJointBreak * ugOldCity * bsUgBareMask * uNight * uRain * ugNear;
+    vec3 ugPuddleSheen = (vec3(0.068, 0.065, 0.062) * (0.45 + 0.55 * ugLamp.b) + ugShopRef * 0.65 * ugLitStreet) * ugSpecF * mix(0.38, 1.25, bsUgPuddle);
+    vec3 ugTotalSpec = (ugLampSpec + ugPuddleSheen) * ugJointBreak * bsUgBareMask * uNight * uRain * ugNear;
     reflectedLight.indirectSpecular += ugTotalSpec / (vec3(1.0) + ugTotalSpec * 0.75);
   }
 }

@@ -26,7 +26,7 @@ function simulateBrakeDistance(initialSpeed, gripFn) {
   return {dist, steps, finalSpeed: Math.hypot(vx, vz)}
 }
 
-test('computeWetBluestoneGrip is strictly a no-op in dry weather, non-bluestone, or outer modern districts', () => {
+test('computeWetBluestoneGrip is strictly a no-op in dry weather or non-bluestone surfaces, and active city-wide on rainy sidewalks', () => {
   // Clear / tiny drizzle on Taiping Rd sidewalk
   assert.deepEqual(
     computeWetBluestoneGrip({rain: 0, x: -1240, z: -60, surfaceKind: 'sidewalk', speed: 6}),
@@ -45,11 +45,13 @@ test('computeWetBluestoneGrip is strictly a no-op in dry weather, non-bluestone,
     computeWetBluestoneGrip({rain: 1, x: -1240, z: -60, surfaceKind: 'ground', speed: 6}),
     DRY_BLUESTONE_GRIP,
   )
-  // Rain on outer modern granite sidewalk
-  assert.deepEqual(
-    computeWetBluestoneGrip({rain: 1, x: 900, z: 0, surfaceKind: 'sidewalk', speed: 6}),
-    DRY_BLUESTONE_GRIP,
+  // Rain on outer-district city-wide bluestone sidewalk (Qixing / East) slips identically; road stays dry-grip
+  const outerWet = computeWetBluestoneGrip({rain: 1, x: 900, z: 0, surfaceKind: 'sidewalk', speed: 6})
+  assert.ok(
+    outerWet.slipAmount > 0.9,
+    `outer sidewalk should get city-wide wet bluestone slip, got ${outerWet.slipAmount}`,
   )
+  assert.deepEqual(computeWetBluestoneGrip({rain: 1, x: 900, z: 0, surfaceKind: 'road', speed: 6}), DRY_BLUESTONE_GRIP)
   // Non-finite inputs must safely return DRY_BLUESTONE_GRIP (never pollute physics with NaN)
   assert.deepEqual(
     computeWetBluestoneGrip({rain: Number.NaN, x: -1240, z: -60, surfaceKind: 'sidewalk', speed: 6}),
@@ -59,7 +61,7 @@ test('computeWetBluestoneGrip is strictly a no-op in dry weather, non-bluestone,
     computeWetBluestoneGrip({rain: 1, x: Number.NaN, z: -60, surfaceKind: 'sidewalk', speed: 6}),
     DRY_BLUESTONE_GRIP,
   )
-  // Rain on non-bluestone landmark inside Shizijie (must not slip on mall/bridge steps)
+  // Rain on non-bluestone landmark outside scenic quarters (must not slip on mall/bridge steps)
   assert.deepEqual(
     computeWetBluestoneGrip({rain: 1, x: -880, z: -162, surfaceKind: 'landmark', speed: 6}),
     DRY_BLUESTONE_GRIP,
