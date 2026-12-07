@@ -69,6 +69,24 @@ export function flySeatLocal(r: FlySeatRef): { eye: [number, number, number]; lo
   return { eye: [r.side * SEAT_X, -FLY_CH + EYE_DY, EYE_DZ], look: [LOOK[0], LOOK[1], LOOK[2]] }
 }
 
+/**
+ * 玩家第一视角视线外偏（rad，V2-CAMFIX 第二段 B，只给镜头；NPC 读座 ctx.npc 照旧正前方）：外侧座视线从前进方向向径向外转 FLY_CAM_OUT。
+ * 前一只飞椅在弦上、比切线偏向塔心半个间隔（11.25°），正前看时它的红靠背占第一视角约 1/3；外转 0.6 rad 后它落到左缘外，
+ * 画面是园景与外摆天际线。内侧座不转（外转会看进同椅外侧邻座）。
+ */
+export const FLY_CAM_OUT = 0.6
+const CAM_LOOK: readonly [number, number, number] = [Math.sin(FLY_CAM_OUT), LOOK[1], -Math.cos(FLY_CAM_OUT)]
+/**
+ * 环绕首选吊臂方位（V2-CAMFIX 第二段 B）：座位前方向径向外转 FLY_ORBIT_OUT（挂点局部），镜头在飞椅前外侧看人脸、背后是塔，
+ * 不再吊在座后被本椅红靠背挡（原无首选角 = 世界系定向，转盘一转吊臂就转到座后 / 前后椅之间）。
+ */
+export const FLY_ORBIT_OUT = 1.0
+
+/** 镜头视线（挂点局部）：外侧座外偏 FLY_CAM_OUT，内侧座同座位视线。 */
+export function flyCamLook(r: FlySeatRef): readonly [number, number, number] {
+  return r.side > 0 ? CAM_LOOK : LOOK
+}
+
 /** 挂点矩阵（塔局部系）：rides.ts 的 swingM(t, i, out, tmp)。 */
 export type SwingMatrix = (t: number, i: number, out: THREE.Matrix4, tmp: THREE.Matrix4) => void
 
@@ -150,12 +168,13 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
     }
     return best
   }
-  const at = (r: FlySeatRef, t: number, out: THREE.Vector3, f: THREE.Vector3) => {
+  const at = (r: FlySeatRef, t: number, out: THREE.Vector3, f: THREE.Vector3, cam = false) => {
     const s = flySeatLocal(r)
     swing(t, r.i, m, tmp)
     m.premultiply(P)
     out.set(s.eye[0], s.eye[1], s.eye[2]).applyMatrix4(m)
-    f.set(s.look[0], s.look[1], s.look[2]).transformDirection(m)
+    const l = cam ? flyCamLook(r) : s.look
+    f.set(l[0], l[1], l[2]).transformDirection(m)
   }
   const pointAt = (w: Walk, s: number, out: THREE.Vector3) => {
     const p = w.path
@@ -193,7 +212,8 @@ export function flyingSeat(place: THREE.Matrix4, swing: SwingMatrix, load: reado
       refs.set(slot, ref)
     }
     lastT.set(slot, t)
-    at(ref, t, live, liveF)
+    // 玩家（非 NPC 读座）视线走镜头口径 flyCamLook；眼位不变
+    at(ref, t, live, liveF, !ctx?.npc)
     let w = walks.get(slot) ?? null
     if (stage === 'seating' && (fresh || !w)) {
       w = build(t, ref)
@@ -282,4 +302,26 @@ export function flyingUnseatPath(slot: number, t?: number): readonly UnseatPt[] 
   }
   push(FLY_UNSEAT_EXIT[0], FLY_UNSEAT_EXIT[1], FLY_DECK)
   return out
+}
+
+const oM = new THREE.Matrix4()
+const oTmp = new THREE.Matrix4()
+const oD = new THREE.Vector3()
+const ORBIT_SIN = Math.sin(FLY_ORBIT_OUT)
+const ORBIT_COS = Math.cos(FLY_ORBIT_OUT)
+
+/**
+ * 环绕首选吊臂角（世界系 yaw，同 player.yaw：相机在眼位 (sin, ·, cos) 方向）：玩家座（refs 里 slot 的座）的前外侧 FLY_ORBIT_OUT。
+ * 时刻取渲染侧最近一次读座 lastT（座位矩阵与镜头同帧）；未登记 / 该 slot 没读过座 / 时刻无效 → null（无首选角，同改前）。零分配。
+ */
+export function flyOrbitYaw(slot: number, _t = 0): number | null {
+  const st = bound
+  if (!st || !Number.isFinite(st.lastT)) return null
+  const r = st.refs.get(slot)
+  if (!r) return null
+  st.swing(st.lastT, r.i, oM, oTmp)
+  oM.premultiply(st.P)
+  oD.set(ORBIT_SIN, 0, -ORBIT_COS).transformDirection(oM)
+  const h = Math.hypot(oD.x, oD.z)
+  return h > 1e-6 ? Math.atan2(oD.x, oD.z) : null
 }

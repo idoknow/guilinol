@@ -20,6 +20,7 @@ import { CHINA_SPEC } from '../../lands/china/spec.ts'
 import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
+import { CAROUSEL_ORBIT_M, carouselOrbitYaw, setCarouselCamTier } from './cam.ts'
 import { MOD_LABEL, drawHedge, drawLampPost, drawPergola, drawPhotoKiosk } from './dress.ts'
 import {
   RIDE_ID, deriveArch, deriveFlowGates, deriveMaze, faceTo, flowFenceDist, hedgeArcs, mazeAt, orientArch, pickLampPosts, pickMusicBox, pickPhotoKiosk,
@@ -71,6 +72,7 @@ export function planCarousel(extra: readonly MldObstacle[], edgeDist: LayoutCtx[
 
 function mount(ctx: ModCtx): ModInstance {
   const mobile = ctx.tier === 'mobile'
+  setCarouselCamTier(mobile)
   const edgeDist = pathEdgeDist(ctx.paths ?? getPathQuery())
   const L = planCarousel(ctx.extra, edgeDist)
   const own: MldObstacle[] = []
@@ -226,5 +228,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const carouselMod: ParkMod = { id: RIDE_ID, flow, mount }
+const carouselMod: ParkMod = { id: RIDE_ID, flow: { ...flow, camera: { ...flow.camera, orbitM: CAROUSEL_ORBIT_M, orbitYaw: carouselOrbitYaw } }, mount }
 export default carouselMod

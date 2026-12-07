@@ -53,6 +53,11 @@ const MIN_DUR_S = 0.9
 const LOOK_M = 1.6
 /** 乘坐相机抬高量：走位时扣掉，相机仍在站立眼高。 */
 const CAM_LIFT = flow.camera?.eyeY ?? 0
+/**
+ * 上座走位视线俯角（rad，V2-CAMFIX 第二段 B）：原式台阶上视线随坡上抬（最多 +0.145），镜头正对站台顶棚檐横板（上缘挡约 1/5）、
+ * 站台上平视略俯 0.08 时左上是顶棚下的站牌背面（约 1/4）。改为只许俯、不许仰（坡度只取下坡分量），再统一俯 WALK_DIP。
+ */
+export const COASTER_WALK_DIP = 0.2
 
 export interface SeatRef {
   /** 客车序号（0 = 紧跟机车那节）。 */
@@ -191,11 +196,11 @@ export function coasterSeat(pose: PoseFn, cars: number, desk: boolean, eye: V3, 
     pointAt(s, seat)
     // 终点跟着活座位（停站时车不动，差值≈0；发车后追上）
     seat.addScaledVector(b.subVectors(live, end0), u)
-    // 视线：前瞻 LOOK_M 的走向（水平为主、台阶上略抬），末段过渡到座位视线
+    // 视线：前瞻 LOOK_M 的走向（水平为主、上台阶不抬头、统一略俯 COASTER_WALK_DIP），末段过渡到座位视线
     pointAt(Math.min(len, s + LOOK_M), a)
     a.sub(pointAt(s, b))
     const h = Math.hypot(a.x, a.z)
-    const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5 - 0.08, a.z / h) : b.copy(liveF)
+    const dir = h > 1e-4 ? b.set(a.x / h, Math.min(0, THREE.MathUtils.clamp(a.y / h, -0.3, 0.45) * 0.5) - COASTER_WALK_DIP, a.z / h) : b.copy(liveF)
     const w = THREE.MathUtils.clamp((len - s) / LOOK_M, 0, 1)
     fwd.copy(liveF).normalize().multiplyScalar(1 - w).addScaledVector(dir, w)
     // 坐下前相机不抬：扣掉 eyeY，末段跨进座位时渐进加回（角色此时已隐藏，只影响相机）
