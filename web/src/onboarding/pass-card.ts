@@ -7,16 +7,34 @@ import {PASS_NAME} from './pass'
  * 正面只有头像、昵称、注册日期、卡号。头像：已有云端卡面照片就用它；没有（新号）就用当前角色现拍一张半身像，登录了顺手上传成卡面照片，
  * 扫码页和背包里看到的是同一张。只用 CSS 过渡，不自开动画循环；头像拍完舞台和它的 WebGL 上下文立即释放。
  */
-export interface PassCardInfo {uid?:number;nickname?:string}
+export interface PassCardInfo {
+  uid?: number
+  nickname?: string
+}
 
-const esc = (s:string)=>s.replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`)
-const ymd = (ms:number)=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).replace(/\//g,'.')
+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+const ymd = (ms: number) =>
+  new Date(ms)
+    .toLocaleDateString('zh-CN', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'})
+    .replace(/\//g, '.')
+
+function need<T extends Element>(root: ParentNode, selector: string): T {
+  const el = root.querySelector<T>(selector)
+  if (!el) throw Error(`pass card: missing ${selector}`)
+  return el
+}
 
 /** 公开卡片信息（`GET /api/citizen/:uid`）：注册时间和已有卡面照片。读不到返回 null。 */
-interface Citizen {registeredAt?:number;photoUrl?:string|null}
-const readCitizen = (uid:string)=>uid
-  ?fetch(`/api/citizen/${uid}`,{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Citizen>:null).catch(()=>null)
-  :Promise.resolve(null)
+interface Citizen {
+  registeredAt?: number
+  photoUrl?: string | null
+}
+const readCitizen = (uid: string) =>
+  uid
+    ? fetch(`/api/citizen/${uid}`, {cache: 'no-store'})
+        .then(r => (r.ok ? (r.json() as Promise<Citizen>) : null))
+        .catch(() => null)
+    : Promise.resolve(null)
 
 /** 背面：两层圆顶喀斯特峰丛 + 漓江一弯 + 一轮日，纯 SVG */
 const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -30,31 +48,34 @@ const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio=
 </svg>`
 
 /** 头像：云端已有卡面照片 → 用它；否则现拍。返回可直接放进 <img> 的地址，失败返回 null（保留剪影占位）。 */
-async function portraitUrl(uid:string, citizen:Promise<Citizen|null>):Promise<string|null> {
+async function portraitUrl(uid: string, citizen: Promise<Citizen | null>): Promise<string | null> {
   const existing = (await citizen)?.photoUrl
-  if(existing) return existing
+  if (existing) return existing
   const avatar = currentAvatar()
-  if(!avatar) return null
+  if (!avatar) return null
   try {
-    const {renderPortrait,uploadPortrait} = await import('../citizen/portrait')
+    const {renderPortrait, uploadPortrait} = await import('../citizen/portrait')
     const photo = await renderPortrait(avatar)
-    if(uid) void uploadPortrait(photo).catch(error=>console.warn('Guilin Pass photo upload failed',error))
+    if (uid) void uploadPortrait(photo).catch(error => console.warn('Guilin Pass photo upload failed', error))
     return URL.createObjectURL(photo)
-  } catch(error) {
-    console.warn('Guilin Pass portrait failed',error)
+  } catch (error) {
+    console.warn('Guilin Pass portrait failed', error)
     return null
   }
 }
 
-export function presentPassCard(info:PassCardInfo):Promise<void> {
-  const uid = typeof info.uid==='number'?String(info.uid):''
-  const root = document.createElement('div'); root.className = 'gp-claim'
-  root.setAttribute('role','dialog'); root.setAttribute('aria-modal','true'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
+export function presentPassCard(info: PassCardInfo): Promise<void> {
+  const uid = typeof info.uid === 'number' ? String(info.uid) : ''
+  const root = document.createElement('div')
+  root.className = 'gp-claim'
+  root.setAttribute('role', 'dialog')
+  root.setAttribute('aria-modal', 'true')
+  root.setAttribute('aria-label', `领取 ${PASS_NAME}`)
   root.innerHTML = `<div class="gp-hand"><div class="gp-turn">
       <div class="gp-face gp-front">
         <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
         <div class="gp-body"><div class="gp-photo"><span></span></div>
-          <div class="gp-who"><b>${esc(info.nickname||'新市民')}</b><span class="gp-since">注册 <em class="ui-num">${ymd(Date.now())}</em></span><span class="gp-no">${uid||'——'}</span></div>
+          <div class="gp-who"><b>${esc(info.nickname || '新市民')}</b><span class="gp-since">注册 <em class="ui-num">${ymd(Date.now())}</em></span><span class="gp-no">${uid || '——'}</span></div>
           <i class="gp-seal">桂</i></div>
       </div>
       <div class="gp-face gp-back">${BACK_ART}<div class="gp-mark"><img src="./brand/emblem.webp" alt="" width="371" height="144"><span>GUILIN PASS</span></div></div>
@@ -62,84 +83,130 @@ export function presentPassCard(info:PassCardInfo):Promise<void> {
     <p class="gp-hint">左右滑动翻面</p>
     <button type="button" class="gp-ok">确认</button>`
   document.body.append(root)
-  try {document.exitPointerLock?.()} catch {/* not locked */}
+  try {
+    document.exitPointerLock?.()
+  } catch {
+    /* not locked */
+  }
 
   // 头像：拍好后带一次闪光换上
-  const photoBox = root.querySelector<HTMLElement>('.gp-photo')!
+  const photoBox = need<HTMLElement>(root, '.gp-photo')
   photoBox.classList.add('gp-shooting')
   let objectUrl = ''
   // 注册时间：先按今天占位（新号就是今天），读到账号的注册时间再换上
   const citizen = readCitizen(uid)
-  void citizen.then(c=>{if(typeof c?.registeredAt==='number') root.querySelector('.gp-since em')!.textContent = ymd(c.registeredAt*1000)})
-  void portraitUrl(uid,citizen).then(url=>{
+  void citizen.then(c => {
+    if (typeof c?.registeredAt === 'number')
+      need<HTMLElement>(root, '.gp-since em').textContent = ymd(c.registeredAt * 1000)
+  })
+  void portraitUrl(uid, citizen).then(url => {
     photoBox.classList.remove('gp-shooting')
-    if(!url||!root.isConnected) {if(url?.startsWith('blob:')) URL.revokeObjectURL(url); return}
-    if(url.startsWith('blob:')) objectUrl = url
-    const img = new Image(); img.alt = '角色头像'; img.src = url
-    img.onload = ()=>{photoBox.replaceChildren(img); photoBox.classList.add('gp-shot')}
+    if (!url || !root.isConnected) {
+      if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+      return
+    }
+    if (url.startsWith('blob:')) objectUrl = url
+    const img = new Image()
+    img.alt = '角色头像'
+    img.src = url
+    img.onload = () => {
+      photoBox.replaceChildren(img)
+      photoBox.classList.add('gp-shot')
+    }
   })
 
   // --- 翻面：手指 / 鼠标横向拖动时卡跟着转，松手吸到最近的一面；←/→ 和点一下也能翻 ---------------------
-  const hand = root.querySelector<HTMLElement>('.gp-hand')!, turn = root.querySelector<HTMLElement>('.gp-turn')!
-  let angle = 0, dragging = false, startX = 0, startAngle = 0, moved = 0
-  const set = (deg:number, snap:boolean)=>{
-    angle = deg; turn.classList.toggle('free',!snap); turn.style.transform = `rotateY(${deg}deg)`
-    root.dataset.face = ((Math.round(deg/180)%2)+2)%2===0?'front':'back'
+  const hand = need<HTMLElement>(root, '.gp-hand'),
+    turn = need<HTMLElement>(root, '.gp-turn')
+  let angle = 0,
+    dragging = false,
+    startX = 0,
+    startAngle = 0,
+    moved = 0
+  const set = (deg: number, snap: boolean) => {
+    angle = deg
+    turn.classList.toggle('free', !snap)
+    turn.style.transform = `rotateY(${deg}deg)`
+    root.dataset.face = ((Math.round(deg / 180) % 2) + 2) % 2 === 0 ? 'front' : 'back'
   }
-  const flip = (dir:number)=>set(Math.round(angle/180)*180+dir*180,true)
-  hand.addEventListener('pointerdown',e=>{
-    if(e.button!==0) return
-    dragging = true; moved = 0; startX = e.clientX; startAngle = angle
+  const flip = (dir: number) => set(Math.round(angle / 180) * 180 + dir * 180, true)
+  hand.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return
+    dragging = true
+    moved = 0
+    startX = e.clientX
+    startAngle = angle
     hand.setPointerCapture(e.pointerId)
   })
-  hand.addEventListener('pointermove',e=>{
-    if(!dragging) return
-    moved = e.clientX-startX
-    set(startAngle+moved/hand.offsetWidth*200,false)
+  hand.addEventListener('pointermove', e => {
+    if (!dragging) return
+    moved = e.clientX - startX
+    set(startAngle + (moved / hand.offsetWidth) * 200, false)
   })
-  const release = ()=>{
-    if(!dragging) return
+  const release = () => {
+    if (!dragging) return
     dragging = false
-    if(Math.abs(moved)<6) return flip(1) // 点一下也翻
-    const base = Math.round(startAngle/180)*180, d = angle-base
-    set(Math.abs(d)>40?base+Math.sign(d)*180:base,true)
+    if (Math.abs(moved) < 6) return flip(1) // 点一下也翻
+    const base = Math.round(startAngle / 180) * 180,
+      d = angle - base
+    set(Math.abs(d) > 40 ? base + Math.sign(d) * 180 : base, true)
   }
-  hand.addEventListener('pointerup',release); hand.addEventListener('pointercancel',release)
-  set(0,true)
+  hand.addEventListener('pointerup', release)
+  hand.addEventListener('pointercancel', release)
+  set(0, true)
 
   // 游戏世界收不到弹窗里的指针
-  for(const type of ['pointerdown','pointermove','pointerup','wheel','touchstart','touchmove'] as const)
-    root.addEventListener(type,e=>e.stopPropagation(),{passive:true})
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'touchstart', 'touchmove'] as const)
+    root.addEventListener(type, e => e.stopPropagation(), {passive: true})
 
-  return new Promise<void>(resolve=>{
+  return new Promise<void>(resolve => {
     const opened = performance.now()
     let stowed = false
-    const ok = root.querySelector<HTMLButtonElement>('.gp-ok')!
+    const ok = need<HTMLButtonElement>(root, '.gp-ok')
     function stow() {
-      if(stowed) return
+      if (stowed) return
       stowed = true
-      removeEventListener('keydown',onKey,true)
-      set(Math.round(angle/360)*360,true) // 转回正面再飞向背包
-      const bag = document.querySelector('.hud-me')?.getBoundingClientRect(), r = hand.getBoundingClientRect()
-      if(bag&&bag.width) {
-        root.style.setProperty('--to-x',`${Math.round(bag.left+bag.width/2-(r.left+r.width/2))}px`)
-        root.style.setProperty('--to-y',`${Math.round(bag.top+bag.height/2-(r.top+r.height/2))}px`)
+      removeEventListener('keydown', onKey, true)
+      set(Math.round(angle / 360) * 360, true) // 转回正面再飞向背包
+      const bag = document.querySelector('.hud-me')?.getBoundingClientRect(),
+        r = hand.getBoundingClientRect()
+      if (bag?.width) {
+        root.style.setProperty('--to-x', `${Math.round(bag.left + bag.width / 2 - (r.left + r.width / 2))}px`)
+        root.style.setProperty('--to-y', `${Math.round(bag.top + bag.height / 2 - (r.top + r.height / 2))}px`)
       }
       root.classList.add('stow')
-      setTimeout(()=>{root.remove(); if(objectUrl) URL.revokeObjectURL(objectUrl); resolve()},750)
+      setTimeout(() => {
+        root.remove()
+        if (objectUrl) URL.revokeObjectURL(objectUrl)
+        resolve()
+      }, 750)
     }
-    ok.onclick = e=>{e.stopPropagation(); stow()}
-    function onKey(e:KeyboardEvent) {
+    ok.onclick = e => {
+      e.stopPropagation()
+      stow()
+    }
+    function onKey(e: KeyboardEvent) {
       // 弹窗开着时吃掉所有按键（不让人物走动）；只认翻面和确认
       e.stopImmediatePropagation()
-      if(e.key==='ArrowLeft'||e.code==='KeyA'){e.preventDefault(); flip(-1)}
-      else if(e.key==='ArrowRight'||e.code==='KeyD'){e.preventDefault(); flip(1)}
-      else if((e.key==='Enter'||e.key===' ')&&!e.repeat&&performance.now()-opened>600){e.preventDefault(); stow()}
-      else if(e.key!=='Tab') e.preventDefault()
+      if (e.key === 'ArrowLeft' || e.code === 'KeyA') {
+        e.preventDefault()
+        flip(-1)
+      } else if (e.key === 'ArrowRight' || e.code === 'KeyD') {
+        e.preventDefault()
+        flip(1)
+      } else if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && performance.now() - opened > 600) {
+        e.preventDefault()
+        stow()
+      } else if (e.key !== 'Tab') e.preventDefault()
     }
-    addEventListener('keydown',onKey,true)
+    addEventListener('keydown', onKey, true)
     void root.offsetWidth
     root.classList.add('in')
-    setTimeout(()=>{if(!stowed){root.classList.add('stamped'); ok.focus({preventScroll:true})}},900)
+    setTimeout(() => {
+      if (!stowed) {
+        root.classList.add('stamped')
+        ok.focus({preventScroll: true})
+      }
+    }, 900)
   })
 }
