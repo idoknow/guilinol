@@ -1,7 +1,7 @@
 """West-bank carriageways and pedestrian surfaces built from the OSM survey."""
 import numpy as np
 from shapely.geometry import LineString, Point
-from jiefang_layout import BANK_LIMIT, OSM, RAMPS, UPPER_ROADS, LOWER_ROADS, SIDE_ROAD, FOOTWAYS, WEST_STAIRS, EAST_STAIRS, STAIR_FOOT_TRIM, LOWER, UPPER, section, widths, libin_levels, lane_dividers, deck_level
+from jiefang_layout import BANK_LIMIT, NATIVE_APPROACH, OSM, RAMPS, UPPER_ROADS, LOWER_ROADS, SIDE_ROAD, FOOTWAYS, WEST_STAIRS, EAST_STAIRS, STAIR_FOOT_TRIM, LOWER, UPPER, section, widths, libin_levels, lane_dividers, deck_level
 
 
 def vertex(p,h):
@@ -20,9 +20,8 @@ def street(model,way):
         points=xy+n*np.broadcast_to(offset,len(xy))[:,None]
         levels=libin_levels(points) if way in SIDE_ROAD else y
         return np.array([vertex(p,h) for p,h in zip(points,levels+up)])
-    if way in FOOTWAYS+SIDE_ROAD:
-        raise_by=.12 if way in FOOTWAYS else 0
-        surface(model,edge(l,raise_by),edge(r,raise_by),'pave' if way in FOOTWAYS else 'road')
+    if way in SIDE_ROAD:
+        surface(model,edge(l,0),edge(r,0),'road')
         return
     # Extend the upper sidewalk across the bridge expansion joint.
     if way in UPPER_ROADS:
@@ -252,7 +251,128 @@ def east_stairs(model,way,frame):
             model.beam(place(p,base),place(p,height),.55,'stone',10,True)
 
 
-def interchange(model):
-    for way in RAMPS+UPPER_ROADS+LOWER_ROADS+SIDE_ROAD+FOOTWAYS:street(model,way)
+def footway_neighbors(way):
+    """Flush sidewalks and peer footways that share LOWER + 0.12 with `way`."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    shapes=[]
+    for peer in LOWER_ROADS:
+        xy,n,_,_=section(peer)
+        _,r,w=widths(peer)
+        inner=xy+n*np.broadcast_to(r,len(xy))[:,None]
+        outer=xy+n*np.broadcast_to(r+w,len(xy))[:,None]
+        shapes.append(Polygon(np.vstack([inner,outer[::-1]])).buffer(0))
+    for peer in FOOTWAYS:
+        if peer==way:continue
+        xy,n,_,_=section(peer)
+        l,r,_=widths(peer)
+        shapes.append(Polygon(np.vstack([xy+n*l,(xy+n*r)[::-1]])).buffer(.02))
+    return unary_union(shapes)
+
+
+NATIVE_SIDEWALK_OFFSET=.195
+NATIVE_FOOTWAY_HALF=1.50
+NATIVE_JOIN_LENGTH=1.40
+NATIVE_TUCK_INSET=.05
+
+
+def footway(model,way,frame):
+    """West-bank footway with shared sidewalk paving, shared kerb walls, and bank aprons (IDOK-666).
+
+    All walkable top surfaces use `'pave'` (bound to shared GL04 `sidewalk` in seam-surfaces.json)
+    and vertical side/end kerb faces use `'curb_granite'` (`lod0_curb_face`, bound to shared GL04
+    `curb` and paired by audit_seams.py). Kerb risers split at terrain `g` (visible `g..top` plus
+    buried `g-0.25..g` footing) so CurbFaces.pairs matches outside ground while staying grounded.
+    Ends at +/-NATIVE_APPROACH flare from 2.7 m to the native 3.0 m riverside footway width over
+    NATIVE_JOIN_LENGTH (1.40 m) to meet the clipped native footway edge flush in X/Y/Z, then stop
+    vertical side walls and tuck a laterally inset 0.35 m apron 4 cm beneath the native slab.
+    """
+    xy,_,_,y=section(way)
+    xy=np.asarray(LineString(xy).segmentize(2).coords)
+    top=float(y[0])+.12
+    l,r,_=widths(way)
+    offsets=(l,0.,r)
+    delta=np.diff(xy,axis=0)
+    tangents=delta/np.linalg.norm(delta,axis=1)[:,None]
+    normals=tangents[:,::-1]*[-1,1]
+    mid=normals[:-1]+normals[1:]
+    mid/=np.sum(mid*normals[:-1],axis=1)[:,None]
+    edges=np.vstack([normals[0],mid,normals[-1]])
+    track_xy=[xy+edges*o for o in offsets]
+    track_h=[np.full(len(xy),top) for _ in offsets]
+    tucked=np.zeros(len(xy),dtype=bool)
+    for end,neighbor in ((0,1),(-1,-2)):
+        p=xy[end]
+        if abs(abs(p[1])-NATIVE_APPROACH)>.01:continue
+        direction=p-xy[neighbor];direction/=np.linalg.norm(direction)
+        normal=np.array([-direction[1],direction[0]])
+        lz=NATIVE_JOIN_LENGTH
+        stations=(.35,.70,1.05,lz,lz+.35)
+        flare_max=max(0.,NATIVE_FOOTWAY_HALF-abs(r))
+        def width_at(s):
+            u=min(1.,s/lz)
+            fl=flare_max*u
+            inset=NATIVE_TUCK_INSET if s>lz+1e-6 else 0.
+            return (l-fl+inset,0.,r+fl-inset)
+        offs_end=width_at(lz)
+        target_h=[frame.ground(float(p[0]+direction[0]*lz+normal[0]*o),float(p[1]+direction[1]*lz+normal[1]*o))+NATIVE_SIDEWALK_OFFSET for o in offs_end]
+        tuck_flags=np.array([s>lz+1e-6 for s in stations],dtype=bool)
+        for k in range(len(offsets)):
+            pts,hs=[],[]
+            for s in stations:
+                u=min(1.,s/lz)
+                o=width_at(s)[k]
+                q=p+direction*s+normal*o
+                g=frame.ground(float(q[0]),float(q[1]))
+                if s<=lz+1e-6:
+                    h=top+(target_h[k]-top)*u
+                    if u<1.-1e-6:h=max(h,g+.01*(1.-u))
+                else:
+                    h=g+NATIVE_SIDEWALK_OFFSET-.04
+                pts.append(q);hs.append(h)
+            pts=np.asarray(pts);hs=np.asarray(hs)
+            if end==0:
+                track_xy[k]=np.vstack([pts[::-1],track_xy[k]])
+                track_h[k]=np.concatenate([hs[::-1],track_h[k]])
+            else:
+                track_xy[k]=np.vstack([track_xy[k],pts])
+                track_h[k]=np.concatenate([track_h[k],hs])
+        tucked=np.concatenate([tuck_flags[::-1],tucked]) if end==0 else np.concatenate([tucked,tuck_flags])
+    tracks=[np.array([vertex(p,h) for p,h in zip(pxy,ph)]) for pxy,ph in zip(track_xy,track_h)]
+    neighbors=footway_neighbors(way)
+    for k in range(len(offsets)-1):
+        surface(model,tracks[k],tracks[k+1],'pave')
+    for idx,flip in ((0,True),(-1,False)):
+        sxy,sh,stop=track_xy[idx],track_h[idx],tracks[idx]
+        g=np.array([frame.ground(float(p[0]),float(p[1])) for p in sxy])
+        gm=np.minimum(sh,g)
+        bh=gm-.25
+        smid=np.array([vertex(p,h) for p,h in zip(sxy,gm)])
+        sbot=np.array([vertex(p,h) for p,h in zip(sxy,bh)])
+        for i in range(len(sxy)-1):
+            if tucked[i] or tucked[i+1]:continue
+            if max(sh[i]-g[i],sh[i+1]-g[i+1])<=.005:continue
+            if neighbors.contains(Point((sxy[i]+sxy[i+1])/2)):continue
+            for lo,hi in ((smid,stop),(sbot,smid)):
+                a,b=(lo[i:i+2],hi[i:i+2]) if flip else (hi[i:i+2],lo[i:i+2])
+                surface(model,a,b,'curb_granite',False)
+    for end,rev in ((0,False),(-1,True)):
+        if tucked[end]:continue
+        if neighbors.contains(Point(track_xy[1][end])):continue
+        gs=[frame.ground(float(track_xy[k][end][0]),float(track_xy[k][end][1])) for k in range(len(offsets))]
+        if max(track_h[k][end]-gs[k] for k in range(len(offsets)))<=.005:continue
+        mids=[vertex(track_xy[k][end],min(track_h[k][end],gs[k])) for k in range(len(offsets))]
+        bots=[vertex(track_xy[k][end],min(track_h[k][end],gs[k])-.25) for k in range(len(offsets))]
+        for k in range(len(offsets)-1):
+            for hi_row,lo_row in ((tracks,mids),(mids,bots)):
+                lt,rt=hi_row[k][end] if hi_row is tracks else hi_row[k],hi_row[k+1][end] if hi_row is tracks else hi_row[k+1]
+                lb,rb=lo_row[k],lo_row[k+1]
+                pts=[rt,rb,lb,lt] if rev else [lt,lb,rb,rt]
+                model.mesh(pts,[[0,1,2],[0,2,3]],'curb_granite',False)
+
+
+def interchange(model,frame):
+    for way in RAMPS+UPPER_ROADS+LOWER_ROADS+SIDE_ROAD:street(model,way)
+    for way in FOOTWAYS:footway(model,way,frame)
     for pair in (RAMPS[:2],RAMPS[2:]):gore(model,pair)
     for way in WEST_STAIRS:stairs(model,way)

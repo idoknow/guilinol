@@ -374,32 +374,44 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
       }
     }
     if(kind===1)for(const loop of loops)for(let i=0;i<loop.length;i++){
-      const a=loop[i],b=loop[(i+1)%loop.length],steps=Math.ceil(a.distanceTo(b)/4)
+      const a=loop[i],b=loop[(i+1)%loop.length],len=a.distanceTo(b)
       if((a.x===b.x&&(a.x===0||a.x===256))||(a.y===b.y&&(a.y===0||a.y===256)))continue
       if(skipCurbEdges.size&&skipCurbEdges.has(curbEdgeKeyCm(a.x*100,a.y*100,b.x*100,b.y*100)))continue
+      const steps=2**Math.ceil(Math.log2(Math.max(1,len/4)))
       for(let j=0;j<steps;j++){
-        const p=a.clone().lerp(b,j/steps),q=a.clone().lerp(b,(j+1)/steps)
-        const grade=passengerGrades.find(row=>inRing(p.x,p.y,row.ring)&&inRing(q.x,q.y,row.ring)&&inRing((p.x+q.x)/2,(p.y+q.y)/2,row.ring))
+        const c0=a.clone().lerp(b,j/steps),c1=a.clone().lerp(b,(j+1)/steps)
+        const grade=passengerGrades.find(row=>inRing(c0.x,c0.y,row.ring)&&inRing(c1.x,c1.y,row.ring)&&inRing((c0.x+c1.x)/2,(c0.y+c1.y)/2,row.ring))
         if(grade){
           const top=(v:THREE.Vector2)=>new THREE.Vector3(v.x,platformShift([grade],v.x,v.y,0),v.y)
-          const upper=top(p),end=top(q)
+          const upper=top(c0),end=top(c1)
           // Bound the entire face by the lowest terrain corner on both the 4 m and 8 m grids.
           let foot=Math.min(upper.y,end.y)-.15
-          for(let x=Math.floor(Math.min(p.x,q.x)/8)*8;x<=Math.ceil(Math.max(p.x,q.x)/8)*8;x+=4)
-            for(let z=Math.floor(Math.min(p.y,q.y)/8)*8;z<=Math.ceil(Math.max(p.y,q.y)/8)*8;z+=4)
+          for(let x=Math.floor(Math.min(c0.x,c1.x)/8)*8;x<=Math.ceil(Math.max(c0.x,c1.x)/8)*8;x+=4)
+            for(let z=Math.floor(Math.min(c0.y,c1.y)/8)*8;z<=Math.ceil(Math.max(c0.y,c1.y)/8)*8;z+=4)
               foot=Math.min(foot,railGround(x,z)-.04)
-          const low=new THREE.Vector3(p.x,foot,p.y),next=new THREE.Vector3(q.x,foot,q.y)
+          const low=new THREE.Vector3(c0.x,foot,c0.y),next=new THREE.Vector3(c1.x,foot,c1.y)
           emit(low,upper,end,1,0,0,0,true)
           emit(low,end,next,1,0,0,0,true)
         }else{
-          const topP=vector(p,height),topQ=vector(q,height),botP=vector(p,.045),botQ=vector(q,.045)
-          if(!platformPath&&!lowerPath){
-            const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
-            botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.02))
-            botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.02))
+          // Match tessellate()'s binary edge chords on the kerb top while sampling ground every <=1 m
+          // along sloped/curved chords so neither a top seam nor a bottom terrain gap can open.
+          const chordTop0=vector(c0,height),chordTop1=vector(c1,height)
+          const cLen=c0.distanceTo(c1)
+          const g0=ground(c0.x,c0.y),g1=ground(c1.x,c1.y),gm=ground((c0.x+c1.x)/2,(c0.y+c1.y)/2)
+          const sub=cLen>1.2&&(Math.abs(g0-g1)>.12||Math.abs(gm-(g0+g1)/2)>.04)?Math.ceil(cLen):1
+          for(let s=0;s<sub;s++){
+            const u0=s/sub,u1=(s+1)/sub
+            const p=c0.clone().lerp(c1,u0),q=c0.clone().lerp(c1,u1)
+            const topP=chordTop0.clone().lerp(chordTop1,u0),topQ=chordTop0.clone().lerp(chordTop1,u1)
+            const botP=vector(p,.045),botQ=vector(q,.045)
+            if(!platformPath&&!lowerPath){
+              const maxDrop=origin&&isWangchengTerrainTile(origin[0],origin[1])?.85:.6
+              botP.y=Math.max(botP.y-maxDrop,Math.min(botP.y,ground(p.x,p.y)-.06))
+              botQ.y=Math.max(botQ.y-maxDrop,Math.min(botQ.y,ground(q.x,q.y)-.06))
+            }
+            triangle(botP,topP,topQ,1,0,0,0,true)
+            triangle(botP,topQ,botQ,1,0,0,0,true)
           }
-          triangle(botP,topP,topQ,1,0,0,0,true)
-          triangle(botP,topQ,botQ,1,0,0,0,true)
         }
       }
     }
