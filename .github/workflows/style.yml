@@ -1,0 +1,29 @@
+name: Style
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions:
+  contents: read
+concurrency:
+  group: style-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    name: style / changed-files
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      # 只检查本 PR 改动的文件：格式不倒退、lint 问题不增加、超过 1500 行的文件不变长。
+      - run: node scripts/check-style.mjs --base origin/${{ github.base_ref }}
+        env:
+          ALLOW_LARGE_FILE: ${{ contains(github.event.pull_request.labels.*.name, 'large-file-ok') && '1' || '0' }}
