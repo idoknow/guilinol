@@ -195,9 +195,10 @@ class JiefangFootwaysTest(unittest.TestCase):
         road = [0, [[0, 0], [500, 0], [500, 1000], [0, 1000]]]
         footway = [1, [[100, 0], [400, 0], [400, 2000], [100, 2000]]]
         sliver = [1, [[100, 100], [120, 100], [120, 500], [100, 500]]]
+        tactile_stub = [6, [[130, 100], [160, 100], [160, 500], [130, 500]]]
         lower_road = [0, [[100, 100], [400, 100], [400, 500], [100, 500]]]
         ctrl = [145000, [3000] * (35 * 35)]
-        collision = [[], [[road, footway, sliver, lower_road], [], [], [], [], ctrl, [], [], [], [], [], [3]]]
+        collision = [[], [[road, footway, sliver, tactile_stub, lower_road], [], [], [], [], ctrl, [], [], [], [], [], [4]]]
         payload = json.dumps(collision, separators=(',', ':')).encode()
         head = b'GL04' + struct.pack('<3I', 0, 0, len(payload)) + bytes(8 + 16900)
         (folder / '0_0.glc').write_bytes(gzip.compress(head + payload))
@@ -207,7 +208,7 @@ class JiefangFootwaysTest(unittest.TestCase):
         nb_head = b'GL04' + struct.pack('<3I', 0, 0, len(nb_pay)) + bytes(8 + 16900)
         (folder / '-1_0.glc').write_bytes(gzip.compress(nb_head + nb_pay))
         manifest = {'version': 7, 'chunks': [
-            {'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9, 'roadbeds': [0, -4]},
+            {'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9, 'roadbeds': [0, -5]},
             {'x': -256, 'z': 0, 'file': '-1_0.glc', 'bytes': 9},
         ]}
         (folder / 'manifest.json').write_text(json.dumps(manifest, separators=(',', ':')))
@@ -223,24 +224,56 @@ class JiefangFootwaysTest(unittest.TestCase):
         fixes.validate(fix_data, 'jiefang-footways')
         jiefang_footways.check(fix_data)
         summary = jiefang_footways.apply(folder, fix_data)
-        self.assertIn('2 footway paths clipped', summary)
+        self.assertIn('3 footway paths clipped', summary)
         self.assertIn('across 2 tiles', summary)
         _, _, _, after = tile_json.read(folder / '0_0.glc')
-        self.assertEqual(len(after[1][0]), 3)           # road kept, footway trimmed, sliver dropped, lower_road kept
+        self.assertEqual(len(after[1][0]), 3)           # road kept, footway trimmed, sliver+tactile dropped, lower_road kept
         self.assertEqual(after[1][0][0], road)          # kind-0 road untouched
         trimmed = after[1][0][1]
         self.assertEqual(trimmed[0], 1)
+        self.assertEqual(len(trimmed[1]), 4)            # clean unjittered rectangle (no 1 cm ear-clipping slivers)
         self.assertEqual((min(p[0] for p in trimmed[1]), max(p[0] for p in trimmed[1])), (100, 400))
         self.assertEqual((min(p[1] for p in trimmed[1]), max(p[1] for p in trimmed[1])), (1000, 2000))
-        self.assertEqual(after[1][11][0], 2)            # lower[0] shifted down by 1
+        skip_edges = after[1][23]
+        self.assertEqual(len(skip_edges), 1)            # transverse cut edge suppressed in repairSkip
+        self.assertEqual(
+            {tuple(skip_edges[0][:2]), tuple(skip_edges[0][2:])},
+            {(100, 1000), (400, 1000)},
+        )
+        self.assertEqual(after[1][11][0], 2)            # lower[0] shifted down by 2
         updated = json.loads((folder / 'manifest.json').read_text())
-        self.assertEqual(updated['chunks'][0]['roadbeds'], [0, -3])  # protected index 3 remapped to 2 (-3)
+        self.assertEqual(updated['chunks'][0]['roadbeds'], [0, -3])  # protected index 4 remapped to 2 (-3)
         self.assertEqual(after[1][5][1][1 * 35 + 1], 600)   # (0, 0) inside bspline clamped to 145.6 m
         self.assertEqual(after[1][5][1][4 * 35 + 4], 3000)  # (24, 24) outside bspline untouched
         _, _, _, nb_after = tile_json.read(folder / '-1_0.glc')
         self.assertEqual(nb_after[1][5][1][1 * 35 + 33], 600)  # shared halo node (0, 0) synced on neighbour tile
         self.assertEqual(jiefang_footways.apply(folder, fix_data),
                          '0 footway paths clipped, 0 B-spline nodes lowered across 0 tiles')
+
+    def test_missing_target_tile_raises(self):
+        import tempfile
+        from pathlib import Path
+        import jiefang_footways
+        fix_data = {
+            'fix': 'jiefang-footways', 'class': 'B', 'step': 'jiefang_footways',
+            'summary': 'test', 'crs': 'world',
+            'places': [{
+                'id': 'demo', 'issue': 'IDOK-666', 'note': 'test', 'osm': 'way/1', 'tiles': ['0_0'],
+                'geometry': {'type': 'Polygon', 'coordinates': [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]]},
+                'params': {'bspline': [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]], 'floor': 145.6},
+            }],
+        }
+        # Target tile listed in manifest.json but missing .glc on disk
+        folder = Path(tempfile.mkdtemp())
+        (folder / 'manifest.json').write_text(json.dumps({
+            'version': 7, 'chunks': [{'x': 0, 'z': 0, 'file': '0_0.glc', 'bytes': 9}],
+        }))
+        with self.assertRaises(FileNotFoundError):
+            jiefang_footways.apply(folder, fix_data)
+        # Target tile missing from manifest.json entirely
+        (folder / 'manifest.json').write_text(json.dumps({'version': 7, 'chunks': []}))
+        with self.assertRaises(ValueError):
+            jiefang_footways.apply(folder, fix_data)
 
     def test_check_rejects_bad_params(self):
         import jiefang_footways

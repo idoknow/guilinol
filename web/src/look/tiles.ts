@@ -91,7 +91,7 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       if (stDist > 60.) discard;
     } else`
   const channels:Channel[]=building?['wall','roof']:['road','sidewalk','bank']
-  material.customProgramCacheKey=()=>cache+(building?'-tiles':'-tiles-2')
+  material.customProgramCacheKey=()=>cache+(building?'-tiles':'-tiles-3')
   const legacyRoadColor = new THREE.Color(0x4a4d50)
   const legacySidewalkColor = new THREE.Color(0x8e8d89)
   const legacyMarkingColor = new THREE.Color(0xf1eee4)
@@ -114,9 +114,13 @@ export function tileMaterial(material:THREE.Material,building:boolean){
 float spRoadMacro = 0.0;
 float stDist = 9999.0;
 bool stIsMedianGrass = false;
+bool stIsVertical = false;
+vec3 stGeoC = vec3(0.0, 1.0, 0.0);
 #ifdef USE_FOG
 stDist = distance(vFogWorld, cameraPosition);
 stIsMedianGrass = vSurface >= 0.5 && vSurface < 1.5 && (diffuseColor.g > diffuseColor.b * 1.14);
+stGeoC = cross(dFdx(vFogWorld), dFdy(vFogWorld));
+{ float stGeoLen = length(stGeoC); stIsVertical = stGeoLen > 1e-10 && abs(stGeoC.y) < 0.75 * stGeoLen; }
 if (uGroundUpgrade < 0.5) {
   if (vSurface < 0.5) diffuseColor.rgb = uLegacyRoad;
   else if (vSurface < 1.5 && !stIsMedianGrass) diffuseColor.rgb = uLegacySidewalk;
@@ -165,6 +169,12 @@ if (uGroundUpgrade < 0.5) {
             float grassMix = tg * 0.68 + tg2 * 0.32;
             gDetail = mix(1.0, 0.86 + grassMix * 0.24, stNearFade);
             diffuseColor.rgb *= gDetail;
+          }else if(stIsVertical){
+            // Vertical sidewalk/landmark kerb risers: sample stone micro-grain in wall space
+            // instead of stretching horizontal tile_sidewalk pavers into vertical dark stripes.
+            vec2 stCurbUv = abs(stGeoC.x) > abs(stGeoC.z) ? vFogWorld.zy : vFogWorld.xy;
+            float cm = texture2D(uStreetMicroTex, stCurbUv / 3.2).r;
+            diffuseColor.rgb *= mix(1.0, 0.86 + cm * 0.16, stNearFade);
           }else{
             float sw = texture2D(tile_sidewalk, vFogWorld.xz/${tileConfig.metres.sidewalk.toFixed(2)}).r;
             if(uGroundUpgrade > 0.5){

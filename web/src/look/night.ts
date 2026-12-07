@@ -63,21 +63,23 @@ ${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; unif
   if(vSurface<.5 && station>65. && station<71. && abs(dot(bridgeDelta,vec2(-.25038,.96815)))<7.4)
     diffuseColor.rgb=vec3(.37,.095,.075);
   ${LAMP_FIELD}
-  // Only the walking surfaces catch lamp light; embankment faces stay dark.
+  // Only the walking surfaces catch full lamp light; embankment faces stay dark, while vertical
+  // sidewalk/landmark kerbs (vSurface == 1) catch subdued grazing lamp spill instead of reading black.
   vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
   float flatG = smoothstep(.75, .95, abs(gn.y));
+  float lampCatch = (vSurface >= .5 && vSurface < 1.5) ? mix(.30, 1., flatG) : flatG;
   // IDOK-779: a flat warm emissive hid the asphalt grain and read as brown mud at night. Carriageway lamp light
   // now follows the albedo (grain, patches) and is pulled part-way to neutral: still sodium-warm beside the pavement, but asphalt.
   vec3 lampTint = uLamp;
   if (vSurface < .5) {
     lampTint = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .68) * clamp(diffuseColor.rgb / .1, .35, 1.15);
   }
-  totalEmissiveRadiance += lampTint * uNight * (.055 + .42 * pool) * flatG * (1. - .35 * uRain * step(vSurface, 1.5));
+  totalEmissiveRadiance += lampTint * uNight * (.055 + .42 * pool) * lampCatch * (1. - .35 * uRain * step(vSurface, 1.5));
   if (vSurface < 1.5) { ${WET_GLSL} }
   }
 #endif`)
   }
-  surface.customProgramCacheKey = ()=>'guilinol-street-night-6'
+  surface.customProgramCacheKey = ()=>'guilinol-street-night-7'
   furniture.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
     shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
