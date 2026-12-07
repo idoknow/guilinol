@@ -19,7 +19,7 @@ import type { ModCtx, ModInstance, ParkMod } from '../../mods/host.ts'
 import { groundHeight } from '../../terrain.ts'
 import flow from './flow.ts'
 import { balloonCycle, balloonPose, flyC, flyCycle, MOD_LABEL, planFlying, rectAt, RIDE_ID, TOP_C0, TOP_C1, TOWER_C, towerDist, type XZ } from './layout.ts'
-import { flyingUnseatPath } from './seat.ts'
+import { flyingUnseatPath, flyOrbitYaw } from './seat.ts'
 
 const HIDE_M = { desktop: 70, mobile: 40 } as const
 
@@ -269,5 +269,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: flyingUnseatPath }, mount }
+const mod: ParkMod = { id: RIDE_ID, flow: { ...flow, unseatPath: flyingUnseatPath, camera: { ...flow.camera, orbitYaw: flyOrbitYaw } }, mount }
 export default mod
