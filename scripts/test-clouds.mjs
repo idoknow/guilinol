@@ -26,3 +26,26 @@ test('升限高于云层顶部：可手动飞上去俯瞰云海', () => {
   assert.ok(MAX_AGL >= 1000, `升限 ${MAX_AGL} 太低，到不了云层`)
   assert.ok(MAX_AGL <= 1500, `升限 ${MAX_AGL} 过高，超出铭牌 6000 m 的合理子集`)
 })
+
+test('云材质的 uniform 不和 atmo 撞名：编译时并入 atmo 后，update 不会写坏共享风向和天际线色', async () => {
+  const {createClouds} = await import('../web/src/look/clouds.ts')
+  const {shareAtmosphere} = await import('../web/src/look/atmosphere.ts')
+  const {atmo, setWind} = await import('../web/src/look/time.ts')
+  setWind(18, 90)
+  atmo.uHorizon.value.setRGB(0.5, 0.4, 0.3)
+  const wind = atmo.uWind.value.toArray(),
+    horizon = atmo.uHorizon.value.toArray()
+  const clouds = createClouds()
+  const material = clouds.children[0].material
+  // 与 installAtmosphere 装在 Material.prototype 上的 onBeforeCompile 相同：shader.uniforms 就是材质自己的 uniforms
+  shareAtmosphere({uniforms: material.uniforms})
+  for (let i = 0; i < 5; i++) clouds.update(1 / 60)
+  assert.deepEqual(atmo.uWind.value.toArray(), wind, '共享风向保持原值，没有被云的漂移量覆盖')
+  assert.deepEqual(atmo.uHorizon.value.toArray(), horizon, '共享天际线色保持原值')
+  assert.ok(material.uniforms.uDrift.value.toArray().every(Number.isFinite), '云漂移量是有限数')
+  const shared = new Set(['uTime', 'uSun', 'uNight'])
+  for (const key of Object.keys(atmo)) {
+    if (shared.has(key) || !(key in material.uniforms)) continue
+    assert.equal(material.uniforms[key], atmo[key], `${key} 只能是并入的共享对象，云自己不能定义同名 uniform`)
+  }
+})
