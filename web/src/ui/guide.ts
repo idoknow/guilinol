@@ -16,7 +16,7 @@ import {
 } from '../input/keymap'
 import {onPrefs} from './prefs'
 import {getPlayMode} from '../game/play-mode'
-import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
+import {isAdminUserFromDom} from '../walk/input-guard'
 import {getKeyPHotkeyHint} from './hotkeys'
 import {touchUi} from './input-mode'
 
