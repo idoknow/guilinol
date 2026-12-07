@@ -131,6 +131,7 @@ npm run test:fixes                                             # check + 格式�
 | `yueya-slope.ts` | 月牙山下龙隐路路肩和树 | B | 已删除客户端调用，烘焙于 `yueya-slope`：改 `peaks.bin`、`peaks-far.bin`、所在扇区包里月牙山的顶点和法线，坡上树的 `.trees`（越过块边的移到邻块），以及步行读取的干地 `terrain` 网格 |
 | `seam-crossings.ts` | 分块边界上的斑马线被切成两半 | C | 斑马线由 `road-markings.ts` 在每块里各自聚类、画线，跨块要靠这张整城表补齐中心和条数。改到包里也只是把表搬进分块，`joinSeamCrossings` 照样在客户端跑；真正的修法是在管线里跨块聚类斑马线，需要把整套斑马线生成（约 3000 行）搬进管线，不值得单独做 |
 | `rail-bike-clearance.ts` | 铁路限界里的共享单车 | C | `railway_parking.py` 已在管线里记下每个车位碰到的铁轨高度；剔除要比较的是单车实际落脚的路面高度（街道 worker 的 `baseLevel`，含 `ground-repair` 等运行时改动），管线里没有。`ground-repair` 烘焙、路面高度进包之后可改为在 `railway_parking.py` 直接过滤 |
+| `peak-bores.ts` | 蜈蚣山、犁头山隧道：路面钻进山体，人车在洞口被山挡住（IDOK-1143） | B＋C | 洞身烘焙于 `peak-tunnels`（清单 `tunnels` 的 `peakBore` 条目，隧道里被抬到山顶的路网节点降回洞底）。C 类保留山体开洞：PK02 所有程序山体共用一套索引模板，包里没法给单座山删三角形；客户端按洞身盒子在加载时裁 lod0 三角形和碰撞（只处理条目 `peaks` 里列出的山） |
 | `landmark-additions.ts` | 世界包打包后才建模的地标 | B | 已删除客户端调用，烘焙于 `landmark-additions`（写进清单）；`ADDED` 表留作 `pipeline/legacy_hidden.py` 的输入 |
 | `shizijie-zone.ts`（街道 worker 里的抑制） | 十字街范围内不画旧斑马线、信号灯和部分装饰 | C | 十字街范围是运行时的区域定义（交通、人群、新手引导、护栏都在用）；斑马线抑制要作用于客户端按路网画的斑马线，装饰在画斑马线之后才判断（`buildRoadMarkings` 要读完整的装饰表），烘焙会改变斑马线的输入。斑马线烘焙后再改 |
 | `crossing-openings.ts` | 斑马线穿过的中央隔离带开口 | C | 开口位置取自 `road-markings.ts` 在运行时画出的斑马线（含 `aligned-crossings` 的 `median` 表和 `seam-crossings`），管线里没有；斑马线生成搬进管线后改为 A |

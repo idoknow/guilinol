@@ -114,7 +114,7 @@ export interface GarageState {
 
 export interface ActiveShopState {
   shopId: string
-  kind: 'clothing' | 'ebike'
+  kind: 'clothing' | 'ebike' | 'smoke'
   openedAt: number
 }
 
@@ -154,7 +154,7 @@ export type GameEvent =
   | {type: 'crash'; severity: number; vehicleId?: string}
   // ---- Stage 1 incremental events ----
   | {type: 'money:change'; delta: number; balance: number; reason: string; txId: string}
-  | {type: 'shop:open'; shopId: string; kind: 'clothing' | 'ebike'}
+  | {type: 'shop:open'; shopId: string; kind: 'clothing' | 'ebike' | 'smoke'}
   | {type: 'shop:close'; shopId: string; reason: 'user' | 'esc' | 'fly' | 'teleport' | 'testride'}
   | {type: 'shop:preview'; shopId: string; itemType: 'outfit' | 'outfit_preset' | 'ebike' | 'ebike_mod'; itemId: string}
   | {type: 'shop:buy'; shopId: string; itemType: string; itemId: string; price: number; txId: string}

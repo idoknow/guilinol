@@ -30,6 +30,9 @@ import trimesh
 from c_kit import landmark_surface
 from nikoniko import Builder, _draw_centered, _font
 from shizijie_layout import KIOSK_CENTER, islands, street_masks
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trees import emit_landmark_tree  # noqa: E402
 from plaza_seam import civic_plaza
 from shapely import get_parts
 from shapely.affinity import scale
@@ -1016,45 +1019,37 @@ def _guardrail_polyline(m: ShizijieBuilder, pts, safe_zone=None, **kwargs):
 
 
 def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False):
-    """Camphor street tree inside a grounded granite tree pit + dark iron grate (branch clearance >= 2.65m)."""
+    """Camphor street tree inside a grounded granite tree pit + dark iron grate.
+
+    The tree itself is the shared multi-LOD camphor from `pipeline/trees.py` (`emit_landmark_tree`), the same model the
+    runtime forest draws, so 十字街 no longer shows icosphere "blob" crowns next to detailed street trees. `height` /
+    `spread` only pick the size: `scale` follows the old crown width, `y_scale` stays >= 1 so the first branch is at
+    >= 2.6 m (walkers pass under it, IDOK-227).
+    """
     m.pose = (x, 0.0, z, 0.0)
     m.box(0.0, -0.06, 0.0, 1.46, 0.20, 1.46, 'granite_curb', collide=True)
     m.box(0.0, 0.08, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
-    trunk_h = max(2.95, height * 0.38)
-    canopy_core_h = trunk_h + height * 0.28
+    scale = min(1.05, max(0.72, spread / 4.3))
+    y_scale = max(1.0, height / 10.6)
     if whitewash:
-        m.cylinder_y(0.0, -0.02, 1.18, 0.0, 0.23, 'bark_lime', sections=8 if m.detail else 5, collide=True)
-        m.cylinder_y(0.0, 1.12, canopy_core_h - 1.12, 0.0, 0.19, 'bark_camphor', sections=8 if m.detail else 5)
-    else:
-        m.cylinder_y(0.0, -0.02, canopy_core_h + 0.04, 0.0, 0.21, 'bark_camphor', sections=8 if m.detail else 5, collide=True)
-
-    lobes = [(0.0, trunk_h + height * 0.25, 0.0, spread * 0.54, height * 0.27, 'foliage_dark')]
-    if m.detail:
-        for i in range(5):
-            ang = i * (math.pi * 0.4) + 0.35 + (x * 0.07)
-            lobes.append((
-                math.cos(ang) * spread * 0.24,
-                trunk_h + height * (0.21 + 0.05 * (i % 2)),
-                math.sin(ang) * spread * 0.24,
-                spread * 0.37,
-                height * 0.21,
-                'foliage_mid' if i % 2 == 0 else 'foliage_dark',
-            ))
-    ico_hi = trimesh.creation.icosphere(subdivisions=3 if m.detail else 1)
-    ico_lo = trimesh.creation.icosphere(subdivisions=2 if m.detail else 1)
-    for li, (bx, by, bz, br, bh, mat) in enumerate(lobes):
-        ico = ico_hi if li == 0 else ico_lo
-        v = ico.vertices.copy()
-        if m.detail:
-            seed = x * 0.13 + z * 0.17 + li * 1.9
-            noise = 1.0 + 0.055 * np.sin(v[:, 0] * 2.4 + v[:, 2] * 2.1 + seed) + 0.035 * np.cos(v[:, 1] * 2.8 - v[:, 0] * 1.9)
-            v *= noise[:, None]
-        v[:, 1] = np.maximum(v[:, 1], -0.92)
-        v[:, 0] = v[:, 0] * br + bx
-        v[:, 1] = v[:, 1] * bh + by
-        v[:, 2] = v[:, 2] * br + bz
-        m.foliage_mesh(v, ico.faces, mat, smooth_center=(bx, by - bh * 0.12, bz))
+        # Lime-washed trunk foot (white band to 1.15 m) hugging the camphor trunk (r = 0.37 m x scale at the base)
+        m.cylinder_y(0.0, -0.02, 1.17, 0.0, 0.37 * scale + 0.035, 'bark_lime', sections=8 if m.detail else 5)
     m.pose = (0.0, 0.0, 0.0, 0.0)
+    seed = int(abs(x * 7.3 + z * 3.1))
+    emit_landmark_tree(
+        m,
+        'camphor',
+        x,
+        0.0,
+        z,
+        scale=scale,
+        y_scale=y_scale,
+        yaw=(seed % 17) * 0.37,
+        variant_idx=seed % 3,
+        wood_mat='bark_camphor',
+        leaf_mat='foliage_dark',
+        collide_trunk=True,
+    )
 
 
 def _shrub_mound(m: ShizijieBuilder, x: float, y_base: float, z: float, rx: float, ry: float, rz: float, mat: str):

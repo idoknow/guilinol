@@ -11,7 +11,8 @@ import './nav.css'
 // 性能约束（issue 第 7 条）：
 //  - 寻路（图构建 + A*）在 route-worker 里，只在设定目的地、偏离重算（≥3 s 一次）、换乘交通方式时各跑一次；
 //  - 路线几何只在拿到新路线时重建；之后每秒一次的“补高度”只改已存在顶点的 y（远处 chunk 加载后才知道地面高），
-//    高度来自 chunk 地面网格的规则网格插值，不做 raycast；
+//    远端高度来自 chunk 地面网格的规则网格插值；玩家物理环内每个采样点再一次性升级为真实路表/桥面（support 查询，
+//    1 Hz 增量、每点只查一次），不做每帧 raycast；
 //  - 每帧只做窗口内的投影求进度、箭头定位，全部复用预分配对象。
 
 export interface NavTarget {x:number; z:number; name:string}
@@ -20,7 +21,9 @@ export type NavSource = 'map'|'mission'
 export interface NavSetOptions {mode?:RouteMode; source?:NavSource; quiet?:boolean}
 
 const JADE = '#20d6c1', LAYER = 2
-const ARRIVE = 10, RECALC_MS = 3000, STEP = 3
+// IDOK-1176: 1.5 m samples (was 3 m) so the band follows crests and dips instead of chord-cutting them; the lift
+// clears the road crown at intersections. Heights also sample the band's two edges, not just the centre line.
+const ARRIVE = 10, RECALC_MS = 3000, STEP = 1.5
 // IDOK-619: off-route threshold by way of travel (a car is past the turn long before it is 25 m off); near a
 // manoeuvre the band is tighter still, so a missed turn re-plans before the next block.
 const OFF_ROUTE:Record<string,number> = {foot:18,bicycle:22,bike:25,car:30}
@@ -28,7 +31,10 @@ const NEAR_TURN = 30, NEAR_TURN_K = .7
 /** no road network: try again after this long, or once the player has moved this far, whichever comes first */
 const STRAIGHT_RETRY_MS = 6000, STRAIGHT_RETRY_M = 30
 const WIDTH = [2.6,2.2,1.7,1.2]  // ribbon width (m) by atlas road class 0 arterial … 3 path
-const LIFT = .32
+const LIFT = .4
+// IDOK-1176 返修：terrain alone misses the baked road crown / bridge deck (street-worker lifts them), so inside the
+// physics ring each sample is upgraded once to the real walking/driving surface (sok 2); beyond it stays coarse (1).
+const PHYS_R = 96, REF_HI = 1.6, PRECISE_BELOW = .6, PRECISE_ABOVE = 2.5
 
 function chevronTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 128
@@ -87,7 +93,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
   function scene() {
     if(objects) return objects
     const material = new THREE.MeshBasicMaterial({map:chevronTexture(),transparent:true,opacity:.85,depthWrite:false,fog:false,toneMapped:false,
-      side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-4})
+      side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-8})
     const ribbon = new THREE.Mesh(new THREE.BufferGeometry(),material)
     ribbon.name = 'nav-route'; ribbon.layers.set(LAYER); ribbon.renderOrder = 8; ribbon.frustumCulled = false; ribbon.visible = false
     const arrow = new THREE.Sprite(new THREE.SpriteMaterial({map:arrowTexture(),sizeAttenuation:false,depthTest:false,fog:false,transparent:true,toneMapped:false}))
@@ -104,9 +110,9 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     objects = null; count = 0
   }
 
-  // samples along the route every ≤ STEP metres
+  // samples along the route every ≤ STEP metres; snx/snz hold each sample's miter edge offset for edge height sampling
   let sx = new Float32Array(0), sz = new Float32Array(0), sd = new Float32Array(0), sy = new Float32Array(0)
-  let sok = new Uint8Array(0), sdeck = new Uint8Array(0), shalf = new Float32Array(0), count = 0, resolvedTo = 0
+  let sok = new Uint8Array(0), sdeck = new Uint8Array(0), shalf = new Float32Array(0), snx = new Float32Array(0), snz = new Float32Array(0), count = 0, resolvedTo = 0
 
   // --- HUD card
   const card = document.createElement('div'); card.className = 'nav-card'; card.hidden = true; card.setAttribute('role','status')
@@ -203,6 +209,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     count = xs.length
     sx = Float32Array.from(xs); sz = Float32Array.from(zs); sd = Float32Array.from(ds); sdeck = Uint8Array.from(deck)
     sy = new Float32Array(count); sok = new Uint8Array(count); shalf = new Float32Array(count)
+    snx = new Float32Array(count); snz = new Float32Array(count)
     const scale = r.mode==='car'?1.35:1
     for(let i=0;i<count;i++) shalf[i] = WIDTH[Math.min(3,Math.max(0,cls[i]))]*scale/2
     const position = new Float32Array(count*6), uv = new Float32Array(count*4), index = new Uint32Array(Math.max(0,count-1)*6)
@@ -214,6 +221,7 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
       let miter = 1
       if(i>0&&i<count-1){const ix = sx[i]-sx[a], iz = sz[i]-sz[a], il = Math.hypot(ix,iz)||1; miter = Math.min(1.8,1/Math.max(.55,(ix*tx+iz*tz)/il))}
       const nx = -tz*shalf[i]*miter, nz = tx*shalf[i]*miter
+      snx[i] = nx; snz[i] = nz
       position[i*6] = sx[i]+nx; position[i*6+2] = sz[i]+nz; position[i*6+3] = sx[i]-nx; position[i*6+5] = sz[i]-nz
       uv[i*4] = 0; uv[i*4+1] = sd[i]/period; uv[i*4+2] = 1; uv[i*4+3] = sd[i]/period
       if(i<count-1){const o = i*6, v = i*2; index[o] = v; index[o+1] = v+1; index[o+2] = v+2; index[o+3] = v+1; index[o+4] = v+3; index[o+5] = v+2}
@@ -249,16 +257,48 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
     let changed = false
     for(let i=0;i<count;i++){
       if(sok[i]||sdeck[i]) continue
-      const y = groundY(sx[i],sz[i]); if(Number.isFinite(y)){sy[i] = y; sok[i] = 1; changed = true}
+      const y = groundY(sx[i],sz[i]); if(!Number.isFinite(y)) continue
+      // IDOK-1176: take the highest of centre and both band edges, so a crowned or sloped road never pokes through
+      const yl = groundY(sx[i]+snx[i],sz[i]+snz[i]), yr = groundY(sx[i]-snx[i],sz[i]-snz[i])
+      sy[i] = Math.max(y,Number.isFinite(yl)?yl:y,Number.isFinite(yr)?yr:y)
+      sok[i] = 1; changed = true
     }
-    // decks: linear between the last terrain sample before and the first after
+    // decks: linear between the last terrain sample before and the first after; re-interpolate a coarse run once its
+    // ends were upgraded, so the bridge approach does not keep a stale chord
     for(let i=0;i<count;i++){
-      if(!sdeck[i]||sok[i]) continue
+      if(!sdeck[i]) continue
       let j = i; while(j<count&&sdeck[j]) j++
       const a = i-1, b = j<count?j:-1
-      if(a>=0&&b>=0&&sok[a]&&sok[b]) for(let k=i;k<j;k++){sy[k] = sy[a]+(sy[b]-sy[a])*(sd[k]-sd[a])/((sd[b]-sd[a])||1); sok[k] = 1; changed = true}
-      else if(a>=0&&b<0&&sok[a]) for(let k=i;k<j;k++){sy[k] = sy[a]; sok[k] = 1; changed = true}
+      if(a>=0&&sok[a]&&(b<0||sok[b])) {
+        for(let k=i;k<j;k++){
+          const v = b>=0?sy[a]+(sy[b]-sy[a])*(sd[k]-sd[a])/((sd[b]-sd[a])||1):sy[a]
+          if(!sok[k]){sy[k] = v; sok[k] = 1; changed = true}
+          else if(sok[k]===1&&Math.abs(sy[k]-v)>1e-3){sy[k] = v; changed = true}
+        }
+      }
       i = j
+    }
+    // precise pass: inside the physics ring the baked road / deck is the truth, not the terrain under it. Two reference
+    // heights (coarse and coarse+REF_HI) because a bridgehead road can sit >1 m above the terrain chord; results far
+    // below/above the coarse estimate are a missing collider or an overpass, not this road, and are discarded.
+    const w = host.walker() as (ReturnType<Host['walker']>&{supportAt?(x:number,z:number,refY:number):{y:number}|null})|undefined
+    const sup = w?.active?w.supportAt:undefined
+    if(sup){
+      const p = here()
+      for(let i=0;i<count;i++){
+        if(sok[i]!==1) continue
+        const dx = sx[i]-p.x, dz = sz[i]-p.z
+        if(dx*dx+dz*dz>PHYS_R*PHYS_R) continue
+        const base = sy[i]
+        let best = -Infinity
+        for(const [ox,oz] of [[0,0],[snx[i],snz[i]],[-snx[i],-snz[i]]]){
+          for(const ref of [base,base+REF_HI]){
+            const s = sup(sx[i]+ox,sz[i]+oz,ref)
+            if(s&&Number.isFinite(s.y)&&s.y>=base-PRECISE_BELOW&&s.y<=base+PRECISE_ABOVE) best = Math.max(best,s.y)
+          }
+        }
+        if(best>-Infinity){sy[i] = best; sok[i] = 2; changed = true}
+      }
     }
     if(!changed&&!all) return
     const position = objects?.ribbon.geometry.getAttribute('position') as THREE.BufferAttribute|undefined

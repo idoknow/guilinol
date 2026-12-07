@@ -1,12 +1,18 @@
 name: Route performance
+# 每日一次，不再在每个 PR 上运行：每天北京时间 10:00 由维护方触发，
+# 比较 main 当前提交与 24 小时前（或指定的 base）的路线性能。
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 基线提交（留空 = 24 小时前 main 上的最后一个提交）
+        required: false
+        default: ''
 permissions:
   contents: read
 concurrency:
-  group: route-perf-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: route-perf-daily
+  cancel-in-progress: false
 jobs:
   measure:
     name: route-perf / measure
@@ -15,7 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -24,16 +29,21 @@ jobs:
           cache: npm
       - name: Pin the application inputs
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_INPUT: ${{ inputs.base }}
         run: |
-          git fetch --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "refs/pull/$PR_NUMBER/head"
-          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
-          base=$(git merge-base HEAD "$HEAD_SHA")
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [[ -n "$BASE_INPUT" ]]; then
+            base=$(git rev-parse --verify "$BASE_INPUT^{commit}")
+          else
+            base=$(git rev-list -1 --first-parent --before='24 hours ago' HEAD)
+          fi
+          test -n "$base"
           echo "MEASURE_BASE=$base" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/candidate"
-          git archive "$base" | tar -x -C "$RUNNER_TEMP/app"
-          git archive "$HEAD_SHA" web | tar -x -C "$RUNNER_TEMP/candidate"
+          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
+          # 两侧都是 main 上的提交：各自用完整源码树构建（web/ 依赖的 lib/ 可能在这 24 小时里新增）
+          mkdir -p "$RUNNER_TEMP/base-src" "$RUNNER_TEMP/head-src"
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/base-src"
+          git archive "$HEAD_SHA" | tar -x -C "$RUNNER_TEMP/head-src"
       - uses: actions/cache@v4
         id: world
         with:
@@ -51,21 +61,17 @@ jobs:
           npm run basis
           ./node_modules/.bin/playwright install --with-deps chromium
       - name: Build browser applications in isolated containers
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           for side in base head; do
             sha="$MEASURE_BASE"
-            web="$RUNNER_TEMP/app/web"
-            if [[ "$side" == head ]]; then
-              sha="$HEAD_SHA"
-              web="$RUNNER_TEMP/candidate/web"
-            fi
+            [[ "$side" == head ]] && sha="$HEAD_SHA"
+            src="$RUNNER_TEMP/$side-src"
+            web="$src/web"
             dist="$RUNNER_TEMP/$side-dist"
             mkdir -p "$dist"
             docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
               --user "$(id -u):$(id -g)" --workdir /tmp \
-              -v "$RUNNER_TEMP/app:/base:ro" -v "$web:/browser:ro" \
+              -v "$src:/base:ro" -v "$web:/browser:ro" \
               -v "$GITHUB_WORKSPACE/node_modules:/deps:ro" -v "$GITHUB_WORKSPACE/scripts/perf-gate/qa-stubs:/stubs:ro" \
               -v "$GITHUB_WORKSPACE/public/world:/world:ro" -v "$GITHUB_WORKSPACE/public/basis:/basis:ro" \
               -v "$dist:/out" node:22-bookworm \

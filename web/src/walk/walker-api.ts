@@ -261,6 +261,7 @@ export function createWalkerApi(ctx: WalkCtx) {
     busSupportAt: (x: number, z: number, refY: number) =>
       ctx.sim.guardTrap('walk:busSupportAt', () => ctx.busSupportAt(x, z, refY), null),
     // Ambient footsteps read the ground kind under the walker.
+    takeFootContact: () => ctx.locomotion.takeFootContact(),
     supportKindAt: (x: number, z: number, refY: number) =>
       ctx.guarded('walk:supportKindAt', () => ctx.sim.groundSurface(x, z, refY)?.kind, undefined),
     emote: ctx.emote,
@@ -1222,6 +1223,11 @@ export function createWalkerApi(ctx: WalkCtx) {
     get footPosition() {
       const pos = ctx.rides?.boat?.position ?? ctx.sim.getCachedBodyPose()
       return ctx.footOut.set(pos.x, ctx.rides?.boat ? pos.y : pos.y - cfg.height / 2, pos.z)
+    },
+    /** Current horizontal velocity (m/s) for look-ahead streaming while driving/riding. */
+    get velocityXZ() {
+      if (ctx.rides?.car) return {x: ctx.rides.carVelX, z: ctx.rides.carVelZ}
+      return {x: ctx.vx, z: ctx.vz}
     },
   }
 }

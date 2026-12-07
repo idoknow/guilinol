@@ -47,6 +47,12 @@ export const SERVICE_COUNTER = {
   standYaw: Math.PI / 2,
 } as const
 
+/** Queue stanchion rails in front of the desk (IDOK-1176): two thin rails, the lane opens at the east end. */
+export const SERVICE_RAILS: readonly Rect[] = [
+  rect('counter-rail-n', -14.62, -12.36, SERVICE_COUNTER.desk.minZ - .44, SERVICE_COUNTER.desk.minZ - .36),
+  rect('counter-rail-s', -14.62, -12.36, SERVICE_COUNTER.desk.maxZ + .36, SERVICE_COUNTER.desk.maxZ + .44),
+]
+
 export const SEAT_BLOCKS: readonly Rect[] = [
   rect('seats-1', -10.4, -8.6, -42, -31),
   rect('seats-2', -10.4, -8.6, -23, -13),
@@ -79,6 +85,7 @@ export const OBSTACLES: readonly Rect[] = [
   ...SHOPS.map(s => s.rect),
   SERVICE_COUNTER.desk,
   SERVICE_COUNTER.back,
+  ...SERVICE_RAILS,
   ...SEAT_BLOCKS,
   ...CAROUSEL_ZS.map((z, i) => rect(`carousel-${i + 1}`, CAROUSEL.minX, CAROUSEL.maxX, z - CAROUSEL.half, z + CAROUSEL.half)),
   ...COLUMNS.map((c, i) => rect(`column-${i}`, c.x - COLUMN_HALF, c.x + COLUMN_HALF, c.z - COLUMN_HALF, c.z + COLUMN_HALF)),

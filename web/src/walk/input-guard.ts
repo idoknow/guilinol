@@ -14,9 +14,9 @@
  */
 
 const TEXT_INPUT_SELECTOR = 'input,textarea,select,[contenteditable]'
-const BASE_MODAL_OVERLAY_SELECTOR = 'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-panel:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden])'
+const BASE_MODAL_OVERLAY_SELECTOR = 'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-panel:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.gp-claim'
 const MODAL_OVERLAY_SELECTOR = `${BASE_MODAL_OVERLAY_SELECTOR},.td-fine-terminal:not([hidden])`
-const TOUCH_UI_SELECTOR = '.im-menu,.pause-mask,.hotbar-touch-pill,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.knockdown-hud,.ml-editor,.cards-panel,.ach-root,.nb-card'
+const TOUCH_UI_SELECTOR = '.im-menu,.pause-mask,.hotbar-touch-pill,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim,.atlas-pois'
 
 export function isShopOverlayOpen(doc: Document = document): boolean {
   return doc.body.dataset.shopOpen === '1' || !!doc.querySelector('.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show')
@@ -31,7 +31,7 @@ export function isStoryDialogueOpen(doc: Document = document): boolean {
 }
 
 export function isKnockdownActive(doc: Document = document): boolean {
-  return doc.body.dataset.tdKnockdown === '1' || !!doc.querySelector('.knockdown-hud:not([hidden])')
+  return doc.body.dataset.tdKnockdown === '1' || doc.body.dataset.kdDown === '1'
 }
 
 export function isFineTerminalDelivering(doc: Document = document): boolean {
@@ -44,11 +44,11 @@ export function isTextInputTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * 小香港 / 十字街 indoor scenes: the walker is held, but they are not menus. Movement keys and pointer lock carry
- * across the stairwell swap so the street walk resumes mid-stride on the way out.
+ * 小香港 / 十字街 / 机场到达厅 indoor scenes: the walker is held, but they are not menus. Movement keys and pointer lock
+ * carry across the stairwell swap so the street walk resumes mid-stride on the way out.
  */
 export function isIndoorSceneActive(doc: Document = document): boolean {
-  return doc.body.dataset.xxgActive === '1' || doc.body.dataset.szjActive === '1'
+  return doc.body.dataset.xxgActive === '1' || doc.body.dataset.szjActive === '1' || doc.body.dataset.aptActive === '1'
 }
 
 function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean; ignoreFineTerminal?: boolean}): boolean {

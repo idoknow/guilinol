@@ -10,7 +10,8 @@
 // 判定是按已加载 chunk 的路面逐点做的，寻路时远处 chunk 多半没加载，所以这里按 OSM 道路等级过滤：
 // 步行街（正阳步行街等）在 OSM 里就是 pedestrian = class 3，和 car.ts 禁行的范围一致。
 
-export interface RouteRoad {n:string; c:number; w:number; b?:1; tunnel?:boolean; p:number[]}
+/** `o:1` = one-way along the stored point order (IDOK-828); only cars obey it. */
+export interface RouteRoad {n:string; c:number; w:number; b?:1; tunnel?:boolean; o?:1; p:number[]}
 export type RouteMode = 'walk'|'car'
 
 const SNAP = 3, CELL = 48
@@ -21,8 +22,12 @@ export interface RouteGraph {
   xz:Float64Array
   /** CSR adjacency: edges of node i are first[i]..first[i+1] */
   first:Int32Array; to:Int32Array; len:Float32Array; road:Int32Array
+  /** per adjacency entry: 1 = this direction runs against a one-way street (cars may not take it) */
+  against:Uint8Array
   /** edges (undirected, one entry per pair) for snapping a point onto the network */
   edgeA:Int32Array; edgeB:Int32Array; edgeRoad:Int32Array
+  /** per edge: 1 = one-way A → B (cars only) */
+  edgeOw:Uint8Array
   grid:Map<number,number[]>; left:number; top:number
   /** per mode: connected-component id of every node + the id of the largest one (lazy) */
   comps:Partial<Record<RouteMode,{id:Int32Array,main:number}>>
@@ -35,9 +40,9 @@ export function buildRouteGraph(roads:RouteRoad[]):RouteGraph {
   const ids = new Map<number,number>(), xs:number[] = []
   const node = (x:number,z:number)=>{const k = (x+200000)*400000+(z+200000); let i = ids.get(k)
     if(i===undefined){i = xs.length/2; ids.set(k,i); xs.push(x,z)} return i}
-  const segA:number[] = [], segB:number[] = [], segRoad:number[] = []
+  const segA:number[] = [], segB:number[] = [], segRoad:number[] = [], segOw:number[] = []
   roads.forEach((r,ri)=>{for(let i=0;i+3<r.p.length;i+=2){const a = node(r.p[i],r.p[i+1]), b = node(r.p[i+2],r.p[i+3])
-    if(a!==b){segA.push(a); segB.push(b); segRoad.push(ri)}}})
+    if(a!==b){segA.push(a); segB.push(b); segRoad.push(ri); segOw.push(r.o?1:0)}}})
   let left = Infinity, top = Infinity
   for(let i=0;i<xs.length;i+=2){left = Math.min(left,xs[i]); top = Math.min(top,xs[i+1])}
   left -= CELL; top -= CELL
@@ -75,8 +80,8 @@ export function buildRouteGraph(roads:RouteRoad[]):RouteGraph {
       if(d<best){best = d; bestS = s; bestT = t}
     }
     if(bestS<0) continue
-    if(bestT<=1e-6) {segA.push(n); segB.push(segA[bestS]); segRoad.push(segRoad[bestS])}
-    else if(bestT>=1-1e-6) {segA.push(n); segB.push(segB[bestS]); segRoad.push(segRoad[bestS])}
+    if(bestT<=1e-6) {segA.push(n); segB.push(segA[bestS]); segRoad.push(segRoad[bestS]); segOw.push(0)}
+    else if(bestT>=1-1e-6) {segA.push(n); segB.push(segB[bestS]); segRoad.push(segRoad[bestS]); segOw.push(0)}
     else addSplit(bestS,bestT,n)
   }
   // --- 3. same-grade crossings that lost their shared vertex in simplification: tested in every cell both
@@ -101,30 +106,31 @@ export function buildRouteGraph(roads:RouteRoad[]):RouteGraph {
     }
   }
   // --- 4. chain split segments into edges
-  const ea:number[] = [], eb:number[] = [], er:number[] = []
+  const ea:number[] = [], eb:number[] = [], er:number[] = [], eo:number[] = []
   for(let s=0;s<segA.length;s++){
     const l = splits.get(s)
-    if(!l){ea.push(segA[s]); eb.push(segB[s]); er.push(segRoad[s]); continue}
+    if(!l){ea.push(segA[s]); eb.push(segB[s]); er.push(segRoad[s]); eo.push(segOw[s]); continue}
     const order:number[] = []; for(let i=0;i<l.length;i+=2) order.push(i)
     order.sort((p,q)=>l[p]-l[q])
     let prev = segA[s]
-    for(const i of order){const n = l[i+1]; if(n!==prev){ea.push(prev); eb.push(n); er.push(segRoad[s]); prev = n}}
-    if(prev!==segB[s]){ea.push(prev); eb.push(segB[s]); er.push(segRoad[s])}
+    for(const i of order){const n = l[i+1]; if(n!==prev){ea.push(prev); eb.push(n); er.push(segRoad[s]); eo.push(segOw[s]); prev = n}}
+    if(prev!==segB[s]){ea.push(prev); eb.push(segB[s]); er.push(segRoad[s]); eo.push(segOw[s])}
   }
   const nodes = xs.length/2, xz = Float64Array.from(xs)
   const first = new Int32Array(nodes+1)
   for(let e=0;e<ea.length;e++){first[ea[e]+1]++; first[eb[e]+1]++}
   for(let i=0;i<nodes;i++) first[i+1] += first[i]
-  const fill = first.slice(0,nodes), to = new Int32Array(ea.length*2), len = new Float32Array(ea.length*2), road = new Int32Array(ea.length*2)
+  const fill = first.slice(0,nodes), to = new Int32Array(ea.length*2), len = new Float32Array(ea.length*2), road = new Int32Array(ea.length*2), against = new Uint8Array(ea.length*2)
   const grid = new Map<number,number[]>()
   for(let e=0;e<ea.length;e++){
     const a = ea[e], b = eb[e], ax = xz[a*2], az = xz[a*2+1], bx = xz[b*2], bz = xz[b*2+1], l = Math.hypot(bx-ax,bz-az)
     to[fill[a]] = b; len[fill[a]] = l; road[fill[a]++] = er[e]
+    against[fill[b]] = eo[e]
     to[fill[b]] = a; len[fill[b]] = l; road[fill[b]++] = er[e]
     for(let gz=cz(Math.min(az,bz));gz<=cz(Math.max(az,bz));gz++) for(let gx=cx(Math.min(ax,bx));gx<=cx(Math.max(ax,bx));gx++){
       const k = cellKey(gx,gz); const list = grid.get(k); if(list) list.push(e); else grid.set(k,[e])}
   }
-  return {roads,xz,first,to,len,road,edgeA:Int32Array.from(ea),edgeB:Int32Array.from(eb),edgeRoad:Int32Array.from(er),grid,left,top,comps:{}}
+  return {roads,xz,first,to,len,road,against,edgeA:Int32Array.from(ea),edgeB:Int32Array.from(eb),edgeRoad:Int32Array.from(er),edgeOw:Uint8Array.from(eo),grid,left,top,comps:{}}
 }
 
 const allowed = (g:RouteGraph,ri:number,mode:RouteMode)=>mode!=='car'||g.roads[ri].c<=2
@@ -213,26 +219,30 @@ class Heap {
 export function findRoute(g:RouteGraph,fx:number,fz:number,tx:number,tz:number,mode:RouteMode,opts:{maxSnap?:number}={}):Route|null {
   const from = snapToGraph(g,fx,fz,mode,opts.maxSnap??160), dest = snapToGraph(g,tx,tz,mode,opts.maxSnap??320)
   if(!from||!dest) return null
-  const xz = g.xz, nodes = xz.length/2
+  const xz = g.xz, nodes = xz.length/2, car = mode==='car'
+  // A one-way edge runs edgeA → edgeB: leaving the start snap towards A, or arriving at the target from B, is against it.
+  const ow = (e:number)=>car&&!!g.edgeOw[e]
   const fa = g.edgeA[from.edge], fb = g.edgeB[from.edge], ta = g.edgeA[dest.edge], tb = g.edgeB[dest.edge]
   const eLen = (e:number)=>Math.hypot(xz[g.edgeB[e]*2]-xz[g.edgeA[e]*2],xz[g.edgeB[e]*2+1]-xz[g.edgeA[e]*2+1])
   const fl = eLen(from.edge), tl = eLen(dest.edge)
   // Same edge: walk straight along it.
-  if(from.edge===dest.edge) return assemble(g,mode,[from.x,from.z,dest.x,dest.z],[g.edgeRoad[from.edge]],from.dist,dest.dist,0)
+  if(from.edge===dest.edge&&(!ow(from.edge)||dest.t>=from.t)) return assemble(g,mode,[from.x,from.z,dest.x,dest.z],[g.edgeRoad[from.edge]],from.dist,dest.dist,0)
   const cost = new Float64Array(nodes).fill(Infinity), prev = new Int32Array(nodes).fill(-1), via = new Int32Array(nodes).fill(-1)
   const done = new Uint8Array(nodes)
   const h = (n:number)=>Math.hypot(xz[n*2]-dest.x,xz[n*2+1]-dest.z)
   const heap = new Heap()
   const seed = (n:number,c:number)=>{if(c<cost[n]){cost[n] = c; prev[n] = -2; via[n] = g.edgeRoad[from.edge]; heap.push(c+h(n),n)}}
-  seed(fa,from.t*fl); seed(fb,(1-from.t)*fl)
-  const goal = new Map<number,number>([[ta,dest.t*tl],[tb,(1-dest.t)*tl]])
+  if(!ow(from.edge)) seed(fa,from.t*fl)
+  seed(fb,(1-from.t)*fl)
+  const goal = new Map<number,number>(); if(!ow(dest.edge)) goal.set(tb,(1-dest.t)*tl)
+  goal.set(ta,dest.t*tl)
   let best = Infinity, bestEnd = -1, expanded = 0
   while(heap.size){
     const n = heap.pop(); if(done[n]) continue; done[n] = 1; expanded++
     if(cost[n]+h(n)>=best) break
     const tail = goal.get(n); if(tail!==undefined&&cost[n]+tail<best){best = cost[n]+tail; bestEnd = n}
     for(let i=g.first[n];i<g.first[n+1];i++){
-      if(!allowed(g,g.road[i],mode)) continue
+      if(!allowed(g,g.road[i],mode)||(car&&g.against[i])) continue
       const m = g.to[i], c = cost[n]+g.len[i]
       if(c<cost[m]){cost[m] = c; prev[m] = n; via[m] = g.road[i]; heap.push(c+h(m),m)}
     }

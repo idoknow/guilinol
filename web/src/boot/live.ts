@@ -10,6 +10,7 @@ export type SoloLayer = Awaited<ReturnType<typeof import('../game/solo-layer').m
 export type DrinksShop = Awaited<ReturnType<typeof import('../drinks').mountDrinksShop>>
 export type TrafficTick = Awaited<ReturnType<typeof import('../traffic').traffic>>
 export type AirportHall = ReturnType<typeof import('../airport-hall/entry').mountLazyAirportHall>
+export type Hospital = ReturnType<typeof import('../hospital/entry').mountLazyHospital>
 export type Xxg = ReturnType<typeof import('../xiaoxianggang/entry').mountLazyXiaoxianggang>
 export type Szj = ReturnType<typeof import('../shizijie/entry').mountLazyShizijie>
 export type ShowToast = (text: string, ms?: number) => void

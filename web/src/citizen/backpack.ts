@@ -52,9 +52,9 @@ async function openBag(){
         const empty=packs.length===0
         row.classList.toggle('cz-item--empty',empty)
         if(empty){
-          note.textContent='已抽完 · 点击前往香烟铺购买'
-          use.textContent='去香烟铺'
-          use.setAttribute('aria-label','香烟已抽完，前往香烟铺购买')
+          note.textContent='已抽完 · 到十字街南方大厦楼下的「桂香烟酒」买'
+          use.textContent='去买烟'
+          use.setAttribute('aria-label','香烟已抽完，回游戏去十字街的烟铺购买')
         }else{
           note.textContent=`${formatSmokeCount(packs[0].remaining,packs.length,'backpack')} · 按 3 或物品栏第 3 格拿出`
           use.textContent='香烟'

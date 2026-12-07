@@ -1,7 +1,7 @@
 import { type Env, Problem, equal, hash, invalid, limited, now, sessionAccount, sessionHash, unauthorized } from './auth'
 import { readCapped, sniffImage } from './upload'
 import { ll2xz } from './projection'
-import { APPEAL, BUG, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
+import { APPEAL, BUG, REPLAY_MAX_BYTES, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, TERMINAL_STATUSES, appealEdges, edges, extractBanRecordId, hasPlace, kinds, labels, photosOptional, stripAppealTemplate, validAppealUid, views, validView } from './feedback-contract'
 import { adminList, adminMergeUsers, adminSetEmail, adminSetPassword, adminUserDetail, audit, setBan, setRole } from './admin'
 import {flushMail} from './feedback-mail'
 import {notifyFeedback, type WaitUntilLike} from './feedback-webhook'
@@ -11,6 +11,12 @@ const TERMINAL = new Set<string>(TERMINAL_STATUSES)
 // shot_state=2 = 截图正在上传。进程在上传途中退出会把草稿永远卡在 2（不能重传、不能删）。
 // 上传者（或提交人）5 分钟内没有任何上传记录，就当这把锁已失效，允许重传或删除。第一个 ? 绑定当前请求的用户。
 const SHOT_IDLE = `(shot_state!=2 OR NOT EXISTS(SELECT 1 FROM feedback_upload_usage WHERE user_id IN (feedback.user_id,?) AND uploaded_at>unixepoch()-300))`
+const hasObject = async (env: Env, key: string) => {
+  const object = await env.FEEDBACK.get(key)
+  if (!object) return false
+  await object.body?.cancel().catch(() => {})
+  return true
+}
 // 普通账号 24 小时内最多提交 5 条反馈（草稿不算）；已有反馈上线的账号放宽到 20 条。
 // 超额时告诉用户额度和恢复时间，不要只说“请求过于频繁”（IDOK-830）
 const SUBMIT_DAILY_LIMIT = 5
@@ -128,7 +134,7 @@ export async function feedback(
     if(admin&&path==='admin/square-screen'&&env.screenAdmin)return env.screenAdmin(request,user)
     if(admin&&path==='admin/npc'&&env.npcAdmin)return env.npcAdmin(request)
     if(admin&&path==='admin/traffic/signals'&&env.trafficAdmin)return env.trafficAdmin(request)
-    if(admin && /^admin\/(?:mp|chat|bans|ban|ban-record|unban|unban-window|appeal-resolve|user-search|security-search|bus)(?:\/|$)/.test(path) && env.mpAdmin) return env.mpAdmin(path,request,user)
+    if(admin && /^admin\/(?:mp|chat|bans|ban|ban-record|unban|unban-window|appeal-resolve|user-search|security-search|bus|traffic\/live)(?:\/|$)/.test(path) && env.mpAdmin) return env.mpAdmin(path,request,user)
     if (banTarget && method==='POST') {
       const ban=banTarget[2]==='ban'
       return setBan(env.DB,user,banTarget[1]!,ban,ban?(await fields(request)).reason:null)
@@ -257,7 +263,7 @@ export async function feedback(
     return json({ id, ...(banRecordId ? { ban_record_id: banRecordId } : {}) })
   }
   const match =
-    /^(bridge\/|admin\/)?feedback\/([\w-]+)(?:\/(submit|supplement|status|messages|relayed|bind|view-shot|photos\/(?:[1-9]|1\d|20)))?$/.exec(
+    /^(bridge\/|admin\/)?feedback\/([\w-]+)(?:\/(submit|supplement|status|messages|relayed|bind|view-shot|replay|photos\/(?:[1-9]|1\d|20)))?$/.exec(
       path,
     )
   if (!match || (bridge&&!['status','messages','relayed','bind'].includes(match[3])) || (!bridge&&!admin&&['status','relayed','bind'].includes(match[3]))) missing()
@@ -273,7 +279,7 @@ export async function feedback(
       Number(
         machine ||
           admin ||
-          (isAdmin && method === 'GET' && (action === 'view-shot' || action?.startsWith('photos/'))) ||
+          (isAdmin && method === 'GET' && (action === 'view-shot' || action === 'replay' || action?.startsWith('photos/'))) ||
           false,
       ),
     ).first<{ kind: string; status: string; body?: string; ban_record_id?: string | null; appeal_triage?: unknown; multica_issue: string | null; view_json: string | null; shot_state: number; lat: number; lon: number }>()
@@ -292,7 +298,29 @@ export async function feedback(
     const [result]=await env.DB.batch([stmt(`INSERT INTO feedback_messages(feedback_id,author_kind,author_name,body,source,relayed_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM feedback WHERE id=? AND status NOT IN ('draft','live','resolved','rejected','duplicate','unbanned','upheld')) AND (?='agent' OR (SELECT count(*) FROM feedback_messages WHERE feedback_id=? AND author_kind!='agent' AND created_at>unixepoch()-3600)<20) ON CONFLICT(feedback_id,source) DO NOTHING`,id,kind,bridge?'协调人':admin?'管理员':'提交人',body,source,bridge?now():null,id,kind,id),...(admin?[audit(env.DB,user,'reply','feedback',id,{})]:[])])
     if(!result.meta.changes&&!bridge)limited();return json({ok:true})
   }
-  const shotKey = `fb/${id}/view.jpg`
+  const shotKey = `fb/${id}/view.jpg`, replayKey = `fb/${id}/replay.json.gz`
+  // Input recording of the last ~60 s (IDOK-1133, docs/replay.md): gzip JSON, only with the player's consent (client
+  // switch). GET serves it as JSON so `?replay=/api/feedback/<id>/replay` opens it directly for the owner and admins.
+  if (action === 'replay') {
+    if (method === 'GET') {
+      const object = await env.FEEDBACK.get(replayKey)
+      if (!object) missing()
+      return new Response(object.body, {headers: {'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Disposition': `inline; filename="glol-replay-${id}.json"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'}})
+    }
+    if (method !== 'PUT') missing()
+    if (row.kind !== BUG || !['draft', 'need_info'].includes(row.status)) conflict()
+    const size = Number(request.headers.get('content-length'))
+    if (request.headers.get('content-type') !== 'application/gzip' || !Number.isInteger(size) || size < 18 || size > REPLAY_MAX_BYTES) invalid()
+    const bytes = new Uint8Array(await request.arrayBuffer())
+    if (bytes.length !== size || bytes[0] !== 0x1f || bytes[1] !== 0x8b) invalid()
+    const [, usage] = await env.DB.batch([
+      stmt('DELETE FROM feedback_upload_usage WHERE uploaded_at<=unixepoch()-86400'),
+      stmt('INSERT INTO feedback_upload_usage SELECT ?,unixepoch(),? WHERE (SELECT coalesce(sum(bytes),0) FROM feedback_upload_usage WHERE user_id=?)+?<=314572800', user, size, user, size),
+    ])
+    if (!usage.meta.changes) throw new Problem(429, 'upload_limit', '24 小时上传额度已用完')
+    await env.FEEDBACK.put(replayKey, bytes)
+    return json({ ok: true })
+  }
   if (action === 'view-shot') {
     if (method === 'GET') {
       if (row.shot_state !== 1) missing()
@@ -378,7 +406,7 @@ export async function feedback(
       stmt(`DELETE FROM feedback WHERE id=? AND status='draft' AND ${SHOT_IDLE}`, id, user),
     ])
     if (!removed.meta.changes) conflict()
-    await env.FEEDBACK.delete(shotKey)
+    await env.FEEDBACK.delete([shotKey, replayKey])
     if (photos.results.length) await env.FEEDBACK.delete(photos.results.map((photo) => String(photo.r2_key)))
     return json({ ok: true })
   }
@@ -407,6 +435,7 @@ export async function feedback(
       // 没附位置的反馈存的是投影原点：给 bridge 的证据里写 null，免得被当成真实位置（IDOK-663）
       ...(machine && !hasPlace({ lat: row.lat, lon: row.lon, view: row.view_json }) ? { lat: null, lon: null } : {}),
       has_view_shot: row.shot_state === 1,
+      has_replay: row.kind === BUG ? await hasObject(env, replayKey) : false,
       ...(admin
         ? {
             allowed_transitions: transitions(row.status, false, row.kind),

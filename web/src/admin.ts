@@ -6,7 +6,7 @@ import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
 import {economyPage} from './admin-economy'
 import {funnelPage} from './admin-funnel'
-import {loopPage} from './admin-loop';import {trafficPage} from './admin-traffic'
+import {loopPage} from './admin-loop';import {trafficPage} from './admin-traffic';import {trafficFlowPage} from './admin-traffic-flow'
 
 /* ───────────── DOM helpers ───────────── */
 type Child = Node | string | number | null | undefined | false | Child[]
@@ -333,7 +333,7 @@ const views: View[] = [
   { key: 'security', label: '安全中心', icon: '⊘', domain: 'biz', group: '用户与社区' },
   { key: 'audit', label: '操作记录', icon: '☰', domain: 'biz', group: '用户与社区' },
   { key: 'economy', label: '经济与流水', icon: '¥', domain: 'biz', group: '用户与社区', ranged: true },
-  { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' }, { key: 'traffic', label: '交通 · 信号', icon: '⊕', domain: 'biz', group: '内容与玩法' },
+  { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' }, { key: 'traffic', label: '交通 · 信号', icon: '⊕', domain: 'biz', group: '内容与玩法' }, { key: 'trafficFlow', label: '交通 · 车流', icon: '⇉', domain: 'biz', group: '内容与玩法' },
   { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
   { key: 'gfx', label: '光影', icon: '☀', domain: 'biz', group: '内容与玩法' },
@@ -1374,7 +1374,7 @@ const pages: Record<string, (view: View) => void> = {
     funnelPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
       param: (name) => params.get(name), go: (next) => go(next, true), rangeLabel: rangeWindow().label})
   },
-  traffic() { trafficPage({main, h, card, api, emptyState, errorState, skeleton, every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) }}) }, // IDOK-1161 交通 › 信号；下面 IDOK-938 玩法循环（admin-loop.ts），默认近 7 天
+  traffic() { trafficPage({main, h, card, api, emptyState, errorState, skeleton, every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) }}) }, trafficFlow() { trafficFlowPage({main, h, card, api, emptyState, errorState, skeleton, every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) }}) }, // IDOK-1164 交通 › 车流 // IDOK-1161 交通 › 信号；下面 IDOK-938 玩法循环（admin-loop.ts），默认近 7 天
   loop() {
     if (!params.get('range')) return go({ range: '7d' }, true, true)
     loopPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
@@ -4358,8 +4358,8 @@ function feedbackDetail(id: string) {
               h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
               h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
       ]),
-      (item.view || item.has_view_shot) &&
-        card('游戏视角', [
+      (item.view || item.has_view_shot || item.has_replay) &&
+        card('游戏视角', [item.has_replay && h('p', { class: 'adm-replay' }, h('a', { class: 'ui-btn ui-btn--paper', href: `/?mode=walk&replay=${encodeURIComponent(`/api/feedback/${encodeURIComponent(id)}/replay`)}`, target: '_blank', rel: 'noopener' }, '回放最近 60 秒操作 ↗'), ' ', h('a', { href: `/api/feedback/${encodeURIComponent(id)}/replay`, download: `glol-replay-${id}.json` }, '下载录制')),
           item.has_view_shot && h('img', { class: 'adm-shot', alt: '提交人提交反馈时的游戏画面', src: `/api/feedback/${encodeURIComponent(id)}/view-shot`, loading: 'lazy' }),
           item.view && h('a', { class: 'ui-btn ui-btn--paper adm-open-view', href: '/?view=' + viewToken(item.view), target: '_blank', rel: 'noopener' }, '在游戏中打开此视角 ↗'),
         ]),

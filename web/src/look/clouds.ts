@@ -8,6 +8,7 @@
 //   main.ts 开启本模块时会同步调低圆顶的 2D fbm 假云，二者叠加不会糊成一片。
 
 import * as THREE from 'three'
+import {skyOverhaulUniforms} from './sky-overhaul'
 import {atmo, env, setWind as setSharedWind} from './time'
 
 // 复用同一个向量，避免每帧 new 造成 GC 抖动。
@@ -110,6 +111,7 @@ export function createClouds(seed = 20241201): CloudField {
     uCloudHorizon: {value: env.horizon.clone()},
     uDrift: {value: new THREE.Vector2(11, 4)},
     uField: {value: FIELD},
+    uSkyOverhaul: skyOverhaulUniforms.uSkyOverhaul,
   }
 
   const material = new THREE.ShaderMaterial({
@@ -117,7 +119,7 @@ export function createClouds(seed = 20241201): CloudField {
     side: THREE.FrontSide, toneMapped: false, blending: THREE.NormalBlending, // billboard 永远朝相机，无需双面
     vertexShader: `
       attribute vec3 iOffset; attribute vec2 iScale; attribute float iShade; attribute float iPhase;
-      uniform float uTime, uField, uCover; uniform vec2 uDrift; uniform vec3 uSun;
+      uniform float uTime, uField, uCover, uSkyOverhaul; uniform vec2 uDrift; uniform vec3 uSun;
       varying vec2 vUv; varying float vShade, vAlpha, vLit, vDepth;
       void main(){
         vUv = uv;
@@ -134,8 +136,10 @@ export function createClouds(seed = 20241201): CloudField {
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
         float cover = uCover;
-        // cover 越大，越多边缘 puff 显现；同时整体密度提高。
-        vAlpha = smoothstep(iShade - 0.18, iShade + 0.12, cover) * (0.55 + cover * 0.85);
+        // When AAA volumetric sky dome is active, yield the sky at street altitude (<420m) so 3D raymarched clouds shine cleanly,
+        // and fade 3D fly-through sea-of-clouds back in smoothly when flying drones up near cloud altitude (420..680m).
+        float droneSea = mix(1.0, smoothstep(420.0, 680.0, cameraPosition.y), step(0.5, uSkyOverhaul));
+        vAlpha = smoothstep(iShade - 0.18, iShade + 0.12, cover) * (0.55 + cover * 0.85) * droneSea;
         vShade = iShade;
         vLit = 0.5 + 0.5 * dot(normalize(vec3(iOffset.x, 260.0, iOffset.z)), uSun);
       }`,

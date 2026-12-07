@@ -25,9 +25,13 @@ export const UNIT_TESTS = [
   'scripts/test-telemetry-context-lost.mjs',
   'scripts/test-hold-locks.mjs',
   'scripts/test-overlay-guard.mjs',
+  'web/src/walk/car-handbrake.test.mjs',
   'web/src/walk/collision-align.test.mjs',
   'web/src/walk/resume-height.test.mjs',
   'web/src/drone/water-return.test.mjs',
+  'web/src/look/tree-near-slots.test.mjs',
+  'web/src/play/gameplay-map-pins.test.mjs',
+  'web/src/play/map-pois.test.mjs',
   'web/src/play/venue-pois.test.mjs',
 ]
 
@@ -41,6 +45,7 @@ export const BLOCKS = {
     'web/src/traffic-duty/fine-terminal/engine.ts',
     'web/src/traffic-duty/handover/ledger.ts',
   ],
+  '地图玩法': ['web/src/play/gameplay-map-pins.ts'],
 }
 const MIN_LINES = 80
 const MAX_SECONDS = 30

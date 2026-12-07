@@ -5,7 +5,7 @@
  *
  * 只在登录后由 cloud-session 调用。没有游客账户，本地存档里的钱和物品不会入账（IDOK-1117 删除了游客合并）。
  */
-import {SETTLE_BATCH_MAX, parseSettleBatch, type SettleEvidence, type SettleTx} from '../../../lib/economy'
+import {SETTLE_BATCH_MAX, parseSettleBatch, settleSafeId, type SettleEvidence, type SettleTx} from '../../../lib/economy'
 import {SAVE_STORAGE_KEY} from './save'
 
 const ACK_PREFIX = 'glol.economy.acked.'
@@ -42,10 +42,17 @@ function ringOf(): RingTx[] {
   return Array.isArray(ring) ? ring : []
 }
 
-/** 单笔能否被服务端解析（格式不对的整批会被拒，所以本地先筛掉并直接标记为已处理）。 */
+/**
+ * 单笔能否被服务端解析（格式不对的整批会被拒，所以本地先筛掉并直接标记为已处理）。
+ * key / refId 先换成 settle 接受的字符：共享车扣款的 key 带车位坐标里的逗号，以前会被整笔丢掉、余额随后被服务端钱包盖回去。
+ */
 function toSettle(tx: RingTx, evidence: Record<string, SettleEvidence>): SettleTx | null {
-  const candidate = {key: tx.idempotencyKey, kind: tx.kind, delta: tx.delta, refId: tx.refId, at: tx.at, ...(evidence[tx.idempotencyKey] ? {evidence: evidence[tx.idempotencyKey]} : {})}
+  const ev = evidence[tx.idempotencyKey]
+  const key = typeof tx.idempotencyKey === 'string' ? settleSafeId(tx.idempotencyKey, 160) : tx.idempotencyKey
+  const refId = typeof tx.refId === 'string' ? settleSafeId(tx.refId, 120) : tx.refId
+  const candidate = {key, kind: tx.kind, delta: tx.delta, refId, at: tx.at, ...(ev ? {evidence: ev} : {})}
   const parsed = parseSettleBatch({txs: [candidate]})
+  if (!parsed.ok) console.warn('[economy] 本地交易格式不对，不提交', tx.idempotencyKey, parsed.reason)
   return parsed.ok ? parsed.txs[0] : null
 }
 
@@ -90,11 +97,15 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
   const acked = new Set(stored)
   const evidence = readJson<Record<string, SettleEvidence>>(EVIDENCE_KEY, {})
   const pending: SettleTx[] = []
+  // 提交用的 key 可能被 settleSafeId 改过；已处理标记仍记本地账本里的原 key
+  const ringKeyOf = new Map<string, string>()
   for (const tx of [...ring].sort((a, b) => a.at - b.at)) {
     if (acked.has(tx.idempotencyKey)) continue
     const settle = toSettle(tx, evidence)
-    if (settle) pending.push(settle)
-    else acked.add(tx.idempotencyKey)
+    if (settle && !ringKeyOf.has(settle.key)) {
+      pending.push(settle)
+      ringKeyOf.set(settle.key, tx.idempotencyKey)
+    } else acked.add(tx.idempotencyKey)
   }
   let outcome: SettleOutcome = pending.length ? 'settled' : 'idle'
   for (let i = 0; i < pending.length; i += SETTLE_BATCH_MAX) {
@@ -102,7 +113,7 @@ export async function settleEconomy(owner: string, headers: Record<string, strin
     const res = await post('/api/economy/settle', {txs: batch})
     if (res.status === 503) { outcome = 'disabled'; break }
     if (!res.ok) { outcome = 'failed'; break }
-    for (const tx of batch) acked.add(tx.key)
+    for (const tx of batch) acked.add(ringKeyOf.get(tx.key) ?? tx.key)
     reportRejected(batch, await res.json().catch(() => null))
   }
   localStorage.setItem(ackKey, JSON.stringify([...acked].slice(-ACK_LIMIT)))

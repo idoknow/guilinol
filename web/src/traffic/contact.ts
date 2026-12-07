@@ -9,6 +9,8 @@ export type Solid={
   /** IDOK-900: on a bus, it is crawling by itself (not held by a light or a vehicle ahead), so it may be passed. */
   crawling?:boolean,busId?:string,
   kind?:string,waitingForSignal?:boolean,onCrosswalk?:boolean,
+  /** IDOK-959: the vehicle the player sits in, shown to buses as a standing vehicle; the player's own contact test ignores it. */
+  self?:boolean,
   /** IDOK-753: on a bus, the path its front will sweep next ([x0,z0,x1,z1,…]); set while it asks a vehicle to yield. */
   path?:Float64Array,
   /** IDOK-753: on a bus, where its body will stand over the next few metres ([x,z,yaw,…]), for vehicles beside a bend. */
@@ -141,7 +143,7 @@ export function resolveContact(point:Point,footY:number,yaw:number,width:number,
   const start=sampling?performance.now():0
   let hit=false
   source?.(point.x,point.z,solid=>{
-    if(solid.knock)return
+    if(solid.knock||solid.self)return
     if(footY>=solid.y+solid.height||footY+1.5<=solid.y)return
     const dx=point.x-solid.x,dz=point.z-solid.z
     const reach=width+length+solid.halfWidth+solid.halfLength

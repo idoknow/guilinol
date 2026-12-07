@@ -640,7 +640,14 @@ export function advanceActor(
             if (lateral > 1 || Math.abs(alignment) < 0.8 || ahead > 4 || ahead < -4) continue
             // IDOK-807: two walkers meeting head-on in a pinch (no room to dodge) used to throttle each other to ~0 forever
             // (gap*.45 per step) while a queue piled up behind. After a short stall they walk through each other.
-            if (alignment < 0 && actor.ghostPassUntil !== undefined && this.time < actor.ghostPassUntil) continue
+            // Ghosting (also set by the duty deadlock chain) only ever where no player looks (IDOK-1163).
+            if (
+              alignment < 0 &&
+              actor.ghostPassUntil !== undefined &&
+              this.time < actor.ghostPassUntil &&
+              !this.isProtectedInView(actor, camera, visible)
+            )
+              continue
             if (alignment < 0) {
               if (ahead > -1) keepRight = true
             } else {
@@ -653,8 +660,17 @@ export function advanceActor(
               (lateral < 0.48 || (alignment > 0 && narrow?.singleFile)) &&
               !(squeeze && alignment < 0 && lateral >= 0.45)
             ) {
-              if (alignment < 0 && actor.waitingSince !== undefined && this.time - actor.waitingSince >= 1.5)
-                actor.ghostPassUntil = this.time + 2.5
+              if (alignment < 0 && actor.waitingSince !== undefined && this.time - actor.waitingSince >= 1.5) {
+                // IDOK-1163: never through each other in view; there the later walker turns back instead.
+                if (!this.isProtectedInView(actor, camera, visible)) actor.ghostPassUntil = this.time + 2.5
+                else if ((actor.id ?? '') > (other.id ?? '') && track.pairTrack && this.usable(track.pairTrack)) {
+                  actor.dist = Math.max(0, track.pairTrack.length - actor.dist)
+                  actor.track = track = track.pairTrack
+                  actor.dodge = -actor.dodge
+                  actor.waitingSince = undefined
+                  break nearby
+                }
+              }
               const gap = Math.max(0, ahead - 0.52)
               advance = Math.min(advance, alignment < 0 ? gap * 0.45 : gap)
             }

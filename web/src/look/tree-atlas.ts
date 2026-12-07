@@ -58,10 +58,20 @@ function drawLeafBlade(
   ctx.rotate(ang)
   ctx.beginPath()
   ctx.moveTo(0, 0)
-  ctx.quadraticCurveTo(len * 0.45, -wid, len, 0)
-  ctx.quadraticCurveTo(len * 0.45, wid, 0, 0)
+  // Asymmetric botanical contour with natural waist & pointed tip (replaces generic oval almond)
+  ctx.bezierCurveTo(len * 0.24, -wid * 0.92, len * 0.66, -wid * 1.04, len, 0)
+  ctx.bezierCurveTo(len * 0.66, wid * 0.96, len * 0.24, wid * 0.88, 0, 0)
   ctx.closePath()
-  ctx.fillStyle = fill
+  // Base-to-tip botanical shading gradient for layered micro-depth inside each sprig
+  if (len >= 12) {
+    const grad = ctx.createLinearGradient(0, -wid * 0.4, len, wid * 0.4)
+    grad.addColorStop(0, edge ?? fill)
+    grad.addColorStop(0.55, fill)
+    grad.addColorStop(1, fill)
+    ctx.fillStyle = grad
+  } else {
+    ctx.fillStyle = fill
+  }
   ctx.fill()
   if (edge) {
     ctx.strokeStyle = edge
@@ -70,10 +80,19 @@ function drawLeafBlade(
   }
   if (midrib) {
     ctx.beginPath()
-    ctx.moveTo(len * 0.08, 0)
-    ctx.lineTo(len * 0.86, 0)
+    ctx.moveTo(len * 0.06, 0)
+    ctx.lineTo(len * 0.88, 0)
+    // Fine pinnate lateral leaf veins on broadleaf blades
+    if (len >= 16 && wid >= 5.5) {
+      for (const f of [0.28, 0.50, 0.70]) {
+        const vx = len * f
+        const vw = wid * (0.62 - Math.abs(f - 0.48) * 0.7)
+        ctx.moveTo(vx, 0); ctx.lineTo(vx + len * 0.14, -vw)
+        ctx.moveTo(vx, 0); ctx.lineTo(vx + len * 0.14, vw)
+      }
+    }
     ctx.strokeStyle = midrib
-    ctx.lineWidth = 0.75
+    ctx.lineWidth = 0.70
     ctx.stroke()
   }
   ctx.restore()
@@ -227,30 +246,33 @@ function paintBanyanCluster(
     colCtx.stroke()
   }
 
-  // Dense rounded subtropical Banyan glossy leaf cluster (warmer/desaturated -8%, full rounded silhouette!)
-  const count = generic ? 102 : 148
+  // Two-pass botanical depth layering: deep shaded inner core leaves first, sunlit glossy outer sprigs on top
+  const count = generic ? 116 : 164
   for (let i = 0; i < count; i++) {
-    const rFrac = Math.pow(rng(), 0.62)
-    const rad = rFrac * 92
+    const innerLayer = i < count * 0.36
+    const rFrac = innerLayer ? Math.pow(rng(), 0.95) * 0.72 : Math.pow(rng(), 0.58)
+    const rad = rFrac * 94
     const theta = rng() * Math.PI * 2
     const lx = cx0 + Math.cos(theta) * rad
     const ly = cy0 + Math.sin(theta) * rad * 0.96
     const ang = theta + (rng() - 0.5) * 1.25
-    const len = (generic ? 24 : 22) + rng() * 13
-    const wid = len * (0.40 + rng() * 0.11)
-    const lit = Math.min(1, 0.16 + rFrac * 0.56 + rng() * 0.28)
-    // Photoreal Guilin Banyan jade-olive palette (slightly warmer/desaturated to match daylight atmosphere!)
-    const rr = 38 + lit * 56
-    const gg = 66 + lit * 62
-    const bb = 30 + lit * 30
+    const len = (generic ? 23 : 21) + rng() * 14
+    const wid = len * (0.39 + rng() * 0.12)
+    const lit = innerLayer
+      ? Math.min(0.45, 0.08 + rFrac * 0.24 + rng() * 0.14)
+      : Math.min(1, 0.24 + rFrac * 0.52 + rng() * 0.26)
+    // Photoreal Guilin Banyan jade-olive palette (deep shadowed emerald interior -> sunlit olive-jade outer leaves)
+    const rr = 34 + lit * 60
+    const gg = 60 + lit * 66
+    const bb = 28 + lit * 30
     drawLeafBlade(
       colCtx, lx, ly, ang, len, wid,
       rgbStr(rr, gg, bb),
-      rgbStr(rr * 0.74, gg * 0.78, bb * 0.74),
-      lit > 0.52 ? rgbStr(rr + 20, gg + 22, bb + 12, 0.42) : undefined,
+      rgbStr(rr * 0.70, gg * 0.75, bb * 0.72),
+      lit > 0.44 ? rgbStr(rr + 24, gg + 26, bb + 14, 0.46) : undefined,
     )
-    const hv = 82 + lit * 155
-    drawLeafBlade(hgtCtx, lx, ly, ang, len, wid, rgbStr(hv, hv, hv), rgbStr(hv * 0.65, hv * 0.65, hv * 0.65))
+    const hv = (innerLayer ? 54 : 96) + lit * 145
+    drawLeafBlade(hgtCtx, lx, ly, ang, len, wid, rgbStr(hv, hv, hv), rgbStr(hv * 0.62, hv * 0.62, hv * 0.62))
   }
   colCtx.restore(); hgtCtx.restore()
 }
@@ -373,7 +395,7 @@ function paintOsmanthusCluster(
   }
   // Plump rounded core infill leaves (no hollow gaps when coreScale = 0!)
   for (let i = 0; i < 64; i++) {
-    const a = rng() * Math.PI * 2, rad = Math.pow(rng(), 0.58) * 82
+    const a = rng() * Math.PI * 2, rad = (rng() ** 0.58) * 82
     const lx = cx0 + Math.cos(a) * rad, ly = cy0 + Math.sin(a) * rad
     const len = 20 + rng() * 10, wid = len * 0.40
     const lit = 0.20 + rng() * 0.62

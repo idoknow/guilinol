@@ -3,6 +3,7 @@ import type {EbikeModConfig, EbikeModPreset, EbikeVehicleKind, EbikeVisualRig} f
 import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
 import type {EbikeTurnSignal} from './config'
 import {EBIKE_SHARED_MAX_KMH} from './tuning'
+import {getUpAction} from './knockdown'
 
 export type EbikeCrashPhase = 'none' | 'crashed' | 'recovering'
 export type EbikeCrashReason = '' | 'impact' | 'lowside' | 'loopout' | 'slip'
@@ -302,12 +303,12 @@ export function createEbikeFxController() {
       window.dispatchEvent(new CustomEvent('walk:toast', {
         detail: {
           text: reason === 'lowside'
-            ? '压弯过低打滑摔车！连按空格或点击起身 5 次先站起，再去扶车'
+            ? `压弯过低打滑摔车！${getUpAction()}站起来，再去扶车`
             : reason === 'slip'
-              ? '急刹侧滑摔车！连按空格或点击起身 5 次先站起，再去扶车'
+              ? `急刹侧滑摔车！${getUpAction()}站起来，再去扶车`
               : reason === 'loopout'
-                ? '翘头翻车！连按空格或点击起身 5 次先站起，再去扶车'
-                : '猛烈撞击倒车！连按空格或点击起身 5 次先站起，再去扶车',
+                ? `翘头翻车！${getUpAction()}站起来，再去扶车`
+                : `猛烈撞击倒车！${getUpAction()}站起来，再去扶车`,
           ms: 2600,
         },
       }))

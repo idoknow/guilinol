@@ -5,6 +5,8 @@ import {getTreeAtlas} from './tree-atlas'
 import treeSpecs from '../../../pipeline/tree-specs.json'
 import {look} from './config'
 import {RENDER_RADIUS_DEFAULT, deriveRangeMetrics} from '../render-range'
+import {materialOverhaulUniforms} from './material-overhaul'
+import {hdMaterialSet} from './hd-materials'
 
 type Vec2 = [number, number]
 type Vec3 = [number, number, number]
@@ -846,19 +848,31 @@ function patchTreeBaseShader(shader: THREE.WebGLProgramParametersWithUniforms) {
 
 const cardBaseMaterial = new THREE.MeshStandardMaterial({
   vertexColors: false, flatShading: false, roughness: 0.92, metalness: 0, side: THREE.DoubleSide,
+  envMapIntensity: 0.18,
 })
 
 // Single shared botanical atlas + normal-mapped + alpha-cutout material for ALL 12 species (0 extra draw calls!)
 const material = new THREE.MeshStandardMaterial({
   vertexColors: true, flatShading: false, roughness: 0.84, metalness: 0, side: THREE.DoubleSide,
+  envMapIntensity: 0.18,
 })
-material.customProgramCacheKey = () => 'glol-tree-atlas-v2'
+material.customProgramCacheKey = () => 'glol-tree-atlas-v4'
 
 material.onBeforeCompile = shader => {
   patchTreeBaseShader(shader)
   const atlas = getTreeAtlas()
+  const hdBark = hdMaterialSet('bark')
+  const hdLeaf = hdMaterialSet('foliage')
   shader.uniforms.uTreeAtlas = {value: atlas?.map ?? null}
   shader.uniforms.uTreeNormal = {value: atlas?.normalMap ?? null}
+  shader.uniforms.uMaterialOverhaul = materialOverhaulUniforms.uMaterialOverhaul
+  shader.uniforms.uHdBarkColor = hdBark.color
+  shader.uniforms.uHdBarkNormal = hdBark.normal
+  shader.uniforms.uHdBarkArm = hdBark.arm
+  shader.uniforms.uHdBarkReady = hdBark.ready
+  shader.uniforms.uHdLeafColor = hdLeaf.color
+  shader.uniforms.uHdLeafNormal = hdLeaf.normal
+  shader.uniforms.uHdLeafReady = hdLeaf.ready
 
   shader.vertexShader = shader.vertexShader
     .replace('#include <common>', `#include <common>
@@ -936,6 +950,11 @@ vTreeDist = -mvPosition.z;`)
     .replace('#include <common>', `#include <common>
 uniform sampler2D uTreeAtlas;
 uniform sampler2D uTreeNormal;
+uniform sampler2D uHdBarkColor, uHdBarkNormal, uHdBarkArm;
+uniform bool uHdBarkReady;
+uniform sampler2D uHdLeafColor, uHdLeafNormal;
+uniform bool uHdLeafReady;
+uniform float uMaterialOverhaul;
 varying vec2 vTreeUv;
 varying vec2 vTreeTile;
 varying vec3 vTreeLocal;
@@ -968,6 +987,8 @@ vec2 atlasUv = vec2(0.875, 0.125);
 // Continuous derivatives computed before any branch/fract() + capped to prevent mipmap bleed across atlas tiles!
 vec2 dUdx = clamp(dFdx(vTreeUv) * 0.25, vec2(-0.065), vec2(0.065));
 vec2 dUdy = clamp(dFdy(vTreeUv) * 0.25, vec2(-0.065), vec2(0.065));
+vec2 barkUvHd = vTreeUv * vec2(1.0, 0.55);
+vec2 dBarkDx = dFdx(barkUvHd), dBarkDy = dFdy(barkUvHd);
 float tRough = 0.86;
 float tSSS = 0.0;
 
@@ -1036,6 +1057,26 @@ if (isAtlasCell) {
   }
   tRough = (tMat < 0.5) ? 0.90 : 0.82;
   tSSS = (tMat >= 0.5) ? 0.16 : 0.0;
+}
+// IDOK-1156 Module E: 1K Poly Haven photographic bark PBR on trunks/limbs (mean-centered so clean pale-grey Guilin bark stays crisp!)
+if (uMaterialOverhaul > 0.5 && tMat < 0.5 && uHdBarkReady && tDetail > 0.02) {
+  vec3 bCol = textureGrad(uHdBarkColor, barkUvHd, dBarkDx, dBarkDy).rgb;
+  vec3 bArm = textureGrad(uHdBarkArm, barkUvHd, dBarkDx, dBarkDy).rgb;
+  float bLum = dot(bCol, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb *= mix(1.0, clamp(0.99 + (bLum - 0.055) * 3.2, 0.80, 1.24), 0.38 * tDetail) * mix(1.0, bArm.r, 0.16 * tDetail);
+  tRough = mix(tRough, clamp(bArm.g, 0.72, 0.94), 0.55 * tDetail);
+} else if (uMaterialOverhaul > 0.5 && !isAtlasCell && tMat >= 0.5 && uHdLeafReady && tDetail > 0.02) {
+  vec2 midLeafUv = vec2(vTreeLocal.x * 0.72 + vTreeLocal.z * 0.68, vTreeLocal.y) * 2.1;
+  float lf = dot(texture2D(uHdLeafColor, midLeafUv).rgb, vec3(0.22, 0.61, 0.17));
+  diffuseColor.rgb *= mix(1.0, clamp(1.00 + (lf - 0.045) * 2.6, 0.86, 1.18), 0.32 * tDetail);
+}
+// IDOK-1156 Module E: 3D Crown Core Deep AO & sunlit outer leaf tips (preserves 100% of IDOK-1038 species hues)
+if (uMaterialOverhaul > 0.5 && tMat >= 0.5) {
+  float crownR = length(vTreeLocal.xz);
+  float outerFactor = clamp(smoothstep(0.45, 2.85, crownR) * 0.64 + smoothstep(0.14, 0.88, tH) * 0.36, 0.0, 1.0);
+  float coreAo = mix(0.54, 1.08, outerFactor);
+  diffuseColor.rgb *= mix(vec3(0.88, 0.96, 0.94), vec3(1.04, 1.02, 0.95), outerFactor) * coreAo;
+  tSSS *= mix(0.55, 1.45, outerFactor);
 }`)
     .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 roughnessFactor = tRough;`)
@@ -1052,7 +1093,11 @@ vec2 st0 = dFdx(vTreeUv);
 vec2 st1 = dFdy(vTreeUv);
 if (isAtlasCell && tDetail > 0.02) {
   vec3 mapN = textureGrad(uTreeNormal, atlasUv, dUdx, dUdy).xyz * 2.0 - 1.0;
-  float nScale = (tMat < 0.5 ? 0.85 : 0.38) * tDetail;
+  if (uMaterialOverhaul > 0.5 && tMat < 0.5 && uHdBarkReady) {
+    vec3 hdBarkN = textureGrad(uHdBarkNormal, barkUvHd, dBarkDx, dBarkDy).xyz * 2.0 - 1.0;
+    mapN = normalize(mix(mapN, hdBarkN, 0.72));
+  }
+  float nScale = (tMat < 0.5 ? 0.92 : 0.38) * tDetail;
   mapN.xy *= nScale;
   float det = st0.x * st1.y - st1.x * st0.y;
   if (abs(det) > 1e-6) {

@@ -74,7 +74,8 @@ export function showHotbar(on: boolean) {
 }
 
 // IDOK-542: every slot's picture is a 刻线小像 drawn in CSS (hotbar.css .hotbar-slot::before, ico-*.svg masks picked by
-// data-slot / data-shop / data-act): 空手 ico-hand、相机 ico-camera、香烟 ico-smoke、香烟铺 ico-shop、鱼竿 ico-rod、遥控器 ico-remote.
+// data-slot / data-act): 空手 ico-hand、相机 ico-camera、香烟 ico-smoke、鱼竿 ico-rod、遥控器 ico-remote.
+// 香烟不在物品栏买：只在十字街南方大厦楼下的烟铺（game/shops.ts shop_shizijie_smoke）走进去买，见 docs/smoking.md。
 // No inline SVG here; the <span> name stays for the selected slot and for 「丢弃」.
 export function mountHotbar() {
   if (bar) return
@@ -90,7 +91,7 @@ export function mountHotbar() {
       <kbd>2</kbd><span>相机</span>
     </button>`
   if (smokeEnabled()) {
-    bar.insertAdjacentHTML('beforeend', `<button type="button" class="hotbar-slot" data-slot="smoke" title="香烟（3）" aria-label="香烟（3）"><kbd>3</kbd><b class="pack-count"></b><span>香烟</span></button><button type="button" class="hotbar-slot hotbar-shop" data-shop="smoke" title="香烟铺" aria-label="香烟铺"><span>香烟铺</span></button>`)
+    bar.insertAdjacentHTML('beforeend', `<button type="button" class="hotbar-slot" data-slot="smoke" title="香烟（3）" aria-label="香烟（3）"><kbd>3</kbd><b class="pack-count"></b><span>香烟</span></button>`)
     const count = bar.querySelector('.pack-count')!
     const refresh = () => {
       const n = getActiveSaveSnapshot().packs.length
@@ -99,7 +100,6 @@ export function mountHotbar() {
     }
     refresh()
     window.addEventListener('glol:save-written',refresh)
-    bar.querySelector('[data-shop]')!.addEventListener('click',()=>window.dispatchEvent(new Event('smoke:shop')))
   }
   bar.insertAdjacentHTML('beforeend',`<button hidden type="button" class="hotbar-slot hotbar-rod" data-slot="fishing" title="鱼竿（4）" aria-label="鱼竿（4）"><kbd>4</kbd><span>鱼竿</span></button>`)
   // IDOK-526: 无人机遥控器 —— 只有场上停着一台无人机时才出现，点它直接进遥控画面。

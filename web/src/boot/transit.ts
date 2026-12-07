@@ -11,7 +11,7 @@ import type {Host} from '../play/host'
 import type {Stream} from '../stream'
 import {createTaxiRide} from '../taxi-ride'
 import {mpEnabled} from '../ui/mp-pref'
-import type {AirportHall, BootLive, Szj, WalkTo, Xxg} from './live'
+import type {AirportHall, Hospital, BootLive, Szj, WalkTo, Xxg} from './live'
 
 export function createTransit(ctx: {
   scene: THREE.Scene
@@ -24,6 +24,7 @@ export function createTransit(ctx: {
   xxg: () => Xxg
   szj: () => Szj
   aptHall: () => AirportHall
+  hospital: () => Hospital
 }) {
   const {scene, camera, params, stream, live} = ctx
   const heli = helicopter(scene, camera, () => live.walker, params.has('verify'))
@@ -83,6 +84,8 @@ export function createTransit(ctx: {
       live.walker?.supportAt(x, z, hintY)?.y ??
       stream.groundAt(x, z) ??
       hintY,
+    terrain: (x, z) => stream.groundAt(x, z),
+    stand: (x, z, hintY) => live.walker?.supportAt(x, z, hintY)?.y ?? stream.groundAt(x, z) ?? hintY,
     surfaceAt: (x, z) => stream.surfaceAt(x, z),
     travel: (x, z, yaw, name, cover) => ctx.walkTo(x, z, yaw, 'taxi', name, undefined, undefined, cover),
     blocked: () =>
@@ -93,7 +96,8 @@ export function createTransit(ctx: {
       cityBus.active ||
       ctx.xxg().isIndoor() ||
       ctx.szj().isIndoor() ||
-      ctx.aptHall().isIndoor(),
+      ctx.aptHall().isIndoor() ||
+      ctx.hospital().isIndoor(),
     night: () => env.night,
   })
   return {heli, carpool, cityBus, newcomer, taxiRide}

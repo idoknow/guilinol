@@ -68,13 +68,13 @@ try {
   assert.ok(trail.cells > grown.cells, `walking further opens more of the map, got ${JSON.stringify(trail)}`)
   console.log('trail', JSON.stringify(trail))
 
-  // 全屏地图：图例要有「已探明 N km²/公顷」，画面上要同时存在雾与已探明的街道。
+  // 全屏地图：画面上要同时存在雾与已探明的街道，且已探明面积 > 0。
   // 走 window.mapFog.open()：加载遮罩在流式加载期间有 document 级捕获监听，合成点击到不了小地图。
   await page.evaluate(async () => { await window.mapFog.open() })
   await page.waitForFunction(() => !document.querySelector('.atlas')?.hidden, null, {timeout: 60000, polling: 250})
-  await page.waitForFunction(() => (document.querySelector('.atlas-fog')?.textContent ?? '').includes('已探明'), null, {timeout: 30000, polling: 250})
-  const legend = await page.evaluate(() => document.querySelector('.atlas-fog')?.textContent ?? '')
-  assert.match(legend, /已探明 \d+(\.\d+)? (km²|公顷)/, `legend should report the explored area, got ${legend}`)
+  const exploredArea = await page.evaluate(() => window.mapFog.area())
+  assert.ok(exploredArea > 0, `explored area should be positive, got ${exploredArea}`)
+  assert.equal(await page.evaluate(() => document.querySelector('.atlas-legend')), null, 'bottom atlas legend should be removed')
   await page.waitForTimeout(2200)   // 地图每 0.2 s 重画一次，等一帧画完
   const pixels = await page.evaluate(() => {
     const canvas = document.querySelector('.atlas canvas')

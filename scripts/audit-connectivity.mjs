@@ -3,9 +3,13 @@
 //
 //   npm run audit:connectivity -- <world dir> [--out dir] [--baseline report.json] [--tiles 105_27,101_42]
 //                                 [--box x0,z0,x1,z1] [--jobs N] [--build <40-hex sha>] [--landmarks public/landmarks]
+//                                 [--edges file.json [--edges-min 2.5]]
 //
 // Writes <out>/report.json (every finding, deterministic: same pack → same bytes) and <out>/report.md.
-// With --baseline it exits 1 when any category has more findings than the baseline report.
+// With --baseline it exits 1 when any category or cause has more findings than the baseline report.
+// With --edges it only writes the street edge samples that drop at least --edges-min m (default the `elevated`
+// threshold) to the ground, per tile: [ring, along, x, z, nx, nz, top, ground, kind, x0, z0, x1, z1] (tile-local
+// metres, the sample's slice of its polygon edge last). pipeline/edge_structures.py builds structures on them.
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
@@ -22,6 +26,8 @@ const worldDir = (positional[0] ?? 'public/world').replace(/\/$/, '')
 const outDir = opt('--out', 'audit-connectivity')
 const jobs = Number(opt('--jobs', Math.max(1, Math.min(8, availableParallelism() - 2))))
 const landmarkDir = opt('--landmarks', 'public/landmarks')
+const edgesFile = opt('--edges'),
+  edgesMin = opt('--edges-min') === undefined ? undefined : Number(opt('--edges-min'))
 let build = opt('--build')
 if (!build)
   try {
@@ -125,7 +131,14 @@ await new Promise((resolve, reject) => {
   }
   for (let i = 0; i < Math.min(jobs, chunks.length); i++) {
     const w = new Worker(new URL('./audit-connectivity/worker.mjs', import.meta.url), {
-      workerData: {worldDir, bakedFixes: manifest.bakedFixes ?? [], thresholds: THRESHOLDS, probe: probeAt},
+      workerData: {
+        worldDir,
+        bakedFixes: manifest.bakedFixes ?? [],
+        thresholds: THRESHOLDS,
+        probe: probeAt,
+        edgesOnly: !!edgesFile,
+        edgesMin,
+      },
       resourceLimits: {maxOldGenerationSizeMb: 640},
     })
     workers.push(w)
@@ -149,6 +162,18 @@ await new Promise((resolve, reject) => {
   if (!chunks.length) resolve(0)
 })
 
+if (edgesFile) {
+  const out = {}
+  let failed = 0
+  for (const c of chunks) {
+    const r = results.get(c.file)
+    if (r?.error) failed++
+    if (r?.highEdges?.length) out[c.file.replace('.glc', '')] = r.highEdges
+  }
+  writeFileSync(edgesFile, JSON.stringify(out))
+  console.error(`[audit] high edges of ${Object.keys(out).length} tiles → ${edgesFile}, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
 for (const r of results.values()) if (r.probe) console.log(JSON.stringify(r.probe))
 // ---- A: tile seams and missing tiles (needs neighbours)
 const findings = []
@@ -278,6 +303,13 @@ for (const f of findings) {
   f.view = viewLink(f)
 }
 const CATS = ['A', 'B', 'C', 'D', 'E', 'F']
+// closed edges (a lit vertical face stands from the ground to the street edge) are listed apart and not counted
+const closed = []
+for (let i = findings.length - 1; i >= 0; i--) if (findings[i].closed) closed.push(...findings.splice(i, 1))
+closed.sort((a, b) => b.severity - a.severity || a.tile.localeCompare(b.tile) || a.x - b.x || a.z - b.z)
+closed.forEach((f, i) => {
+  f.id = `K${String(i + 1).padStart(5, '0')}`
+})
 findings.sort(
   (a, b) =>
     a.cat.localeCompare(b.cat) || b.severity - a.severity || a.tile.localeCompare(b.tile) || a.x - b.x || a.z - b.z,
@@ -299,9 +331,11 @@ const report = {
   landmarks: landmarks.length,
   thresholds: THRESHOLDS,
   counts,
+  closedCount: closed.length,
   excluded,
   errors,
   findings,
+  closed,
 }
 mkdirSync(outDir, {recursive: true})
 writeFileSync(`${outDir}/report.json`, `${JSON.stringify(report, null, 1)}\n`)
@@ -318,5 +352,16 @@ if (baselinePath) {
   for (const c of CATS)
     console.error(`[baseline] ${c}: ${base[c] ?? 0} → ${counts[c]}${worse.includes(c) ? '  ✗ more than baseline' : ''}`)
   if (worse.length) exit = 1
+  // per cause as well: a fix that moves findings between causes must not grow any of them
+  const byCause = list => list.reduce((m, f) => ((m[f.cause] = (m[f.cause] ?? 0) + 1), m), {})
+  const baseFindings = JSON.parse(readFileSync(baselinePath, 'utf8')).findings ?? []
+  const was = byCause(baseFindings.filter(f => !f.closed)),
+    now = byCause(findings)
+  for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort())
+    if ((now[k] ?? 0) > (was[k] ?? 0)) {
+      console.error(`[baseline] cause ${k}: ${was[k] ?? 0} → ${now[k]}  ✗ more than baseline`)
+      exit = 1
+    }
+  console.error(`[baseline] closed: ${baseFindings.filter(f => f.closed).length} → ${closed.length}`)
 }
 process.exit(exit)

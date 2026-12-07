@@ -1,7 +1,7 @@
 /* IDOK-545 共享电车「理赔回执」：转弯摔车后商家赔偿到账（compensation-banner.ts 驱动 data-comp-state / is-*）。
    山水印体系：不透明墨青纸 + 发丝外描边 + 5px 内衬印框；左朱砂白文印「赔」，中原文 + 钱包余额，右金色到账大字。
    不开 backdrop-filter（IDOK-297 活画布红线）；pointer-events:none，不拦点击、不挡触摸起身。
-   层级 28：盖在 .knockdown-hud(25) 之上、.toast(30) 之下。
+   层级 28：在 .toast(30) 之下。
    位置：桌面落在钱包牌（.gl-mission-entry 底边 ~46px）之下；手机竖屏避开顶部菜单 / 钱包牌，离底部倒地条还有大段余量；
    手机横屏收成紧凑一行（≤64px），不碰底部倒地条。 */
 .comp-banner{

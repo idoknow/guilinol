@@ -1,4 +1,4 @@
-/* 物品栏（IDOK-238 → IDOK-542）：底部居中一排格子。每格一枚刻线小像（ico-*.svg 遮罩 + currentColor，按 data-slot / data-shop / data-act 选），
+/* 物品栏（IDOK-238 → IDOK-542）：底部居中一排格子。每格一枚刻线小像（ico-*.svg 遮罩 + currentColor，按 data-slot / data-act 选），
    hotbar.ts 不再内联 SVG。默认 HUD 下整条是一块墨青匾（内衬印框，同 .hud-me / 时辰栏）：未选中格只露小像，
    选中格（手上拿着的东西）翻成宣纸签、小像下写名字——这是「手上拿着什么」的唯一提示；香烟格进「丢弃」态时照常露字。
    街头皮肤 body[data-hud=street] 不套匾，保持玻璃格 + 朱线选中。只换材质：条和格的盒子尺寸、定位都不动。 */
@@ -13,7 +13,7 @@
 .hotbar-slot::before{content:"";flex:none;width:var(--ui-ico-lg);height:var(--ui-ico-lg);background:currentColor;pointer-events:none;
   -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
 .hotbar-slot[data-slot=hand]{--ico:url("./ico-hand.svg")}.hotbar-slot[data-slot=camera]{--ico:url("./ico-camera.svg")}
-.hotbar-slot[data-slot=smoke]{--ico:url("./ico-smoke.svg")}.hotbar-slot[data-shop]{--ico:url("./ico-shop.svg")}
+.hotbar-slot[data-slot=smoke]{--ico:url("./ico-smoke.svg")}
 .hotbar-slot[data-slot=fishing]{--ico:url("./ico-rod.svg")}.hotbar-slot[data-act=drone]{--ico:url("./ico-remote.svg")}
 .hotbar-slot kbd{all:unset;position:absolute;left:5px;top:4px;font:600 9px/1 var(--ui-num);color:rgba(244,239,226,.45)}
 .hotbar-slot:hover{background:rgba(244,239,226,.12);color:var(--ui-paper)}
@@ -47,8 +47,6 @@ body[data-hotbar=on] .hint{bottom:calc(76px + env(safe-area-inset-bottom))}
   body:not([data-hud=street]) .hotbar-slot{color:color-mix(in srgb,var(--ui-paper) 84%,transparent)}
   .hotbar-slot::before{width:17px;height:17px}
   body:not([data-hud=street]) .hotbar-slot:is(.on,[data-discard=true])::before{width:15px;height:15px}
-  .hotbar-shop{margin-left:4px;width:42px}
-  .hotbar-shop::after{left:-4px;top:8px;bottom:8px}
   .pack-count{right:2px;top:2px;min-width:12px;height:12px;font-size:8.5px;line-height:12px}
 }
 @media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:500px){
@@ -58,17 +56,12 @@ body[data-hotbar=on] .hint{bottom:calc(76px + env(safe-area-inset-bottom))}
   .hotbar-slot{width:38px;height:34px;padding:2px 0;gap:1px;font-size:9.5px;letter-spacing:.03em}
   .hotbar-slot::before{width:16px;height:16px}
   body:not([data-hud=street]) .hotbar-slot:is(.on,[data-discard=true])::before{width:14px;height:14px}
-  .hotbar-shop{margin-left:4px;width:40px}
 }
-/* 香烟格角标：持有包数，一枚宣纸小签（--ui-num 等宽数字，IDOK-542）；0 包时退成空心线框，提示该去香烟铺了 */
+/* 香烟格角标：持有包数，一枚宣纸小签（--ui-num 等宽数字，IDOK-542）；0 包时退成空心线框，提示该去中山中路的烟铺买了 */
 .pack-count{position:absolute;right:4px;top:4px;min-width:13px;height:13px;padding:0 3px;box-sizing:border-box;border-radius:var(--ui-r-xs);
   background:var(--ui-paper);color:var(--ui-ink);font:600 9px/13px var(--ui-num);font-variant-numeric:tabular-nums;text-align:center;letter-spacing:0;box-shadow:0 0 0 1px var(--ui-ink-900)}
 .pack-count.empty{background:transparent;color:var(--ui-text-2);box-shadow:inset 0 0 0 1px var(--ui-line-hover)}
 body:not([data-hud=street]) .hotbar-slot.on .pack-count.empty{color:var(--ui-ink-3);box-shadow:inset 0 0 0 1px var(--ui-paper-line-strong)}
-/* 香烟铺入口：淡竖线与手持格区隔，铺面小像用柔和纸色微染青玉，不跳脱 */
-.hotbar-shop{margin-left:7px;width:56px}
-.hotbar-shop::after{content:"";position:absolute;left:-7px;top:11px;bottom:11px;width:1px;background:var(--ui-line);pointer-events:none}
-.hotbar-shop::before{background:color-mix(in srgb,var(--ui-paper) 72%,var(--ui-jade-300))}
 .pack-stage{position:absolute;inset:0;display:grid;place-items:center;perspective:600px;pointer-events:none}
 .pack-stage[hidden]{display:none}
 .pack-preview{position:relative;width:96px;height:150px;transform-style:preserve-3d}

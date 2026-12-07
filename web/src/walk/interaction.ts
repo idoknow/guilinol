@@ -3,7 +3,7 @@ import {walkConfig as cfg} from './config'
 import {getQuietZoneAt} from '../game/quiet-zones'
 import {getPlayMode} from '../game/play-mode'
 import {isModalOrOverlayOpen, isGlobalHotkeyBlocked} from './input-guard'
-import {findNearbyShopTrigger, findNearbyServiceBay, getShop} from '../game/shops'
+import {findNearbyShopTrigger, findNearbyServiceBay, getShop, shopOpensInAnyMode} from '../game/shops'
 import {knockdown} from './knockdown'
 import {createInteractArbiter} from './interact-arbiter'
 import {
@@ -41,14 +41,22 @@ export function buildInteractionContext(ctx: WalkCtx) {
     !!ctx.shopOverlay?.isOpen() ||
     !!ctx.trafficDutyRef?.isStoryOpen() ||
     (!!ctx.trafficDutyRef?.isTerminalOpen() && !handoverReady)
-  const shopHit = soloEnabled && findNearbyShopTrigger(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
+  // The cigarette shop is the only place to buy cigarettes, so its door opens in every play mode (docs/smoking.md).
+  // With a cigarette out, [F] belongs to it (tear / take / light / puff, and the gaps between puffs): no shop door.
+  const shopHit = ctx.cigarette.active
+    ? null
+    : findNearbyShopTrigger(pos.x, pos.z, footY, {
+        playerInQuietZone: !!quietZone,
+        filter: shop => soloEnabled || shopOpensInAnyMode(shop),
+      })
   const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
   const nearShop = shopHit
     ? {
         shopId: shopHit.shop.shopId,
         brandName: shopHit.shop.brandName,
-        displayName: shopHit.shop.displayName,
+        displayName: shopHit.shop.kind === 'smoke' ? `买烟 · ${shopHit.shop.brandName}` : shopHit.shop.displayName,
         distance: shopHit.distance,
+        anyMode: shopOpensInAnyMode(shopHit.shop),
       }
     : drinksCand
       ? {
@@ -99,6 +107,7 @@ export function buildInteractionContext(ctx: WalkCtx) {
     soloEnabled,
     modalOrOverlayBlocked,
     crashed,
+    canGetUp: knockdown.phase === 'mashing',
     standingUp,
     pickingUpKind,
     aboardKind: vSnap.aboardKind,
@@ -130,6 +139,10 @@ export function makeInteractArbiter(ctx: WalkCtx) {
       }
       const shop = getShop(shopId)
       if (!shop) return
+      if (shop.kind === 'smoke') {
+        void ctx.openSmokeShop()
+        return
+      }
       ctx.shopOverlay?.openShop(shop.shopId)
     },
     onOpenService(shopId) {
@@ -169,6 +182,9 @@ export function makeInteractArbiter(ctx: WalkCtx) {
     onSoftHint(text) {
       window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2200}}))
     },
+    onGetUp() {
+      window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
+    },
     onDecisionChange(decision) {
       if (decision.label && !decision.disabled) {
         const kind =
@@ -182,12 +198,13 @@ export function makeInteractArbiter(ctx: WalkCtx) {
                   ? 'pickup'
                   : decision.action === 'board_boat' || decision.action === 'climb_shore'
                     ? 'boat'
-                    : decision.action === 'handover_ticket' ||
+                    : decision.action === 'get_up' ||
+                        decision.action === 'handover_ticket' ||
                         decision.action === 'whistle_cite' ||
                         decision.action === 'talk_officer'
                       ? 'hint'
                       : 'vehicle'
-        setPrompt({key: 'F', text: decision.label, kind})
+        setPrompt({key: decision.key ?? 'F', text: decision.label, kind})
       } else {
         setPrompt(null)
       }
@@ -301,14 +318,6 @@ export function installWalkKeys(ctx: WalkCtx) {
         )
       return
     }
-    if (
-      ctx.active &&
-      !knockdown.isDown &&
-      event.code === 'KeyL' &&
-      !event.repeat &&
-      !isGlobalHotkeyBlocked(event.target) &&
-      ctx.locateParkedBike()
-    )
-      return
+    // 步行时 L 归快捷互动菜单（ui/interaction-menu.ts），寻车在菜单里
   })
 }

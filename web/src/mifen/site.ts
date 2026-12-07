@@ -1,9 +1,11 @@
-// 田源米粉三多路店的世界落位（从 shop-mesh.ts 拆出，供地图搜索等轻量模块引用，不拖 three.js）。
-// 落位取 docs/tianyuan-mifen-site.json 的 spaciousFootprint：中心 [-1139.2, 156.1, -55.5]，7.0m × 14.5m，
-// facingYaw 2.83616（-Z 前向约定）。局部坐标正门朝 +Z（三多路人行道）。
 import type {TianyuanSiteConfig} from './types'
 
-const SITE_CENTER: [number, number, number] = [-1139.2, 156.1, -55.5]
+/**
+ * 田源米粉三多路店的世界落位（docs/tianyuan-mifen-site.json 的 spaciousFootprint）：中心、朝向、门前触发点。
+ * 从 shop-mesh.ts 拆出，地图标注等轻量模块只取坐标，不必带上整店模型。
+ */
+
+export const SITE_CENTER: [number, number, number] = [-1139.2, 156.1, -55.5]
 const SITE_FACING_YAW_NEG_Z = 2.83616
 const SITE_ROTATION_Y = SITE_FACING_YAW_NEG_Z - Math.PI
 const SIN_R = Math.sin(SITE_ROTATION_Y)

@@ -51,7 +51,7 @@
 
 ## 会话、可靠性与漏斗
 
-匿名浏览器上下文增加随机 UUID `vid`、首次访问 UTC 日期 `firstDay`、本次打开是否复用已存访客 ID 的 `returnVisit`（0/1）、主语言 `language`、来源类别 `referrer`（direct/search/social/internal/other）、`maxTextureSize` 和 0/1 的 `webgl2`。访客 ID 存在 localStorage 中，清除存储后生成新 ID。拒绝存储时仍采集会话。服务端按接收时间分桶。
+匿名浏览器上下文增加随机 UUID `vid`、首次访问 UTC 日期 `firstDay`、本次打开是否复用已存访客 ID 的 `returnVisit`（0/1）、主语言 `language`、来源类别 `referrer`（direct/search/social/internal/other）、`maxTextureSize` 和 0/1 的 `webgl2`。`webgl2` 在页面打开时就由 `web/src/lib/gpu-probe.ts` 的 `supportsWebGL2()` 探一次（结果缓存），因此拿不到 WebGL 2、根本进不了游戏的会话也带这个字段，可直接 `select count(*) from perf_event where (context->>'webgl2')='0'` 分组。访客 ID 存在 localStorage 中，清除存储后生成新 ID。拒绝存储时仍采集会话。服务端按接收时间分桶。
 
 | rows[].kind | 字段及口径 |
 | --- | --- |

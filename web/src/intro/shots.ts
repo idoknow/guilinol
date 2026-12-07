@@ -1,5 +1,5 @@
 import {HALL_DOORS} from '../airport-hall/frame'
-import {TIANYUAN_SITE} from '../mifen/site'
+import {TIANYUAN_SITE} from '../mifen/shop-mesh'
 import {SITE as DRINKS_SITE, shopLocalToWorld} from '../drinks/site'
 import {spots} from '../play/spots'
 import * as T from 'three'

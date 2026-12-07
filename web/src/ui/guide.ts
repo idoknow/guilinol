@@ -37,7 +37,7 @@ function rows(ctx: Ctx): Row[] {
       {keys: move(), label: '走路'}, {keys: [k('run')], label: '跑'},
       {keys: [k('jump')], label: '跳'}, {keys: [k('crouch')], label: '蹲'},
       {keys: [k('interact')], label: '上车 / 交互'}, {keys: [k('emote')], label: '表情（长按）', id: 'emote'},
-      {keys: ['L'], label: '查看电动车位置', solo: true}, {keys: ['O'], label: '随身衣橱', solo: true},
+      {keys: ['L'], label: '互动菜单（寻车等）'}, {keys: ['O'], label: '随身衣橱', solo: true},
       {keys: [k('view')], label: '第一 / 第三人称'}, {keys: ['V'], label: '起飞', free: true},
       {keys: ['1', '2'], label: '空手 / 相机'}, {keys: ['M'], label: '地图'},
       ...(isAdminUserFromDom()
@@ -207,8 +207,8 @@ const FEATURES = (): Feature[] => [
     phone: '左上时辰条切晨午昏夜、晴雾雨。'},
   dutyFeature(),
   {seal: '设', title: '设置与改键',
-    pc: `按 <kbd>${k('settings')}</kbd> 改键、开关表情；电脑卡了到「视野与画质」调低。`,
-    phone: '「设置」里开关表情；手机发烫到「视野与画质」调低。'},
+    pc: '按 <kbd>Esc</kbd> 打开菜单 → 设置：改键、开关表情；电脑卡了在「画质」里选「流畅」或「极速」。',
+    phone: '点左上「菜单」→ 设置：开关表情；手机发烫在「画质」里选「流畅」或「极速」。'},
 ]
 
 // 指南里的步行组去掉和「界面」组重复的地图 / 拍照，补上视距、物品、复位
@@ -244,7 +244,7 @@ const TOUCH_ROWS: {ico: string; what: string; how: string}[] = [
   {ico: 'emote', what: '表情', how: '打开动作盘'},
   {ico: 'map', what: '右上小地图', how: '点开大地图，搜地名、传送'},
   {ico: 'tools', what: '右上一排', how: '起飞、景册、拍照、相机、设置'},
-  {ico: 'vista', what: '设置 → 视野与画质', how: '画面远近与流畅度'},
+  {ico: 'vista', what: '菜单 → 设置 → 画质', how: '画质预设、渲染比例与远近'},
 ]
 
 let sheet: HTMLDivElement | undefined

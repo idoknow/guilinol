@@ -27,7 +27,7 @@ import type {
   TianyuanShopVisualsCtx,
   ToppingKey,
 } from './types'
-import {TIANYUAN_SITE} from './site'
+import {SITE_CENTER} from './site'
 
 /**
  * 田源米粉三多路店 · 整店实景模型。
@@ -40,6 +40,9 @@ import {TIANYUAN_SITE} from './site'
  * 外形对照实拍：西北角弧形转角玻璃门面、杉木竖条弧形门楣 + 黄色立体字、灰筒瓦披檐、
  * 楼上弧形铁花阳台与第二道瓦檐、奶白老居民楼。扩店只加座位和设备，不改外轮廓。
  */
+
+// 世界落位（中心、朝向、门前触发点）在 ./site.ts：地图等轻量模块只取坐标，不必带上整店模型。
+export {TIANYUAN_SITE} from './site'
 
 // ───────────────────────────── 尺寸（米，局部坐标） ─────────────────────────────
 
@@ -2217,7 +2220,7 @@ export function buildTianyuanShopMesh(level: ShopLevel = 1): TianyuanShopBuildRe
   group.userData = {
     kind: 'tianyuan-mifen-shop',
     level: lv,
-    footprint: {width: HX * 2, depth: HZ * 2, center: TIANYUAN_SITE.position},
+    footprint: {width: HX * 2, depth: HZ * 2, center: SITE_CENTER},
     zones,
     stations,
     seatCount: seats.length,

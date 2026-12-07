@@ -14,17 +14,11 @@ import json
 from pathlib import Path
 
 
-def apply(world, fix):
-    """Fix step for fixes/landmark-additions.json (see pipeline/fixes.py)."""
-    path = Path(world)/'manifest.json'
-    text = path.read_text()
-    listed = {entry['id'] for entry in json.loads(text).get('landmarks', [])}
-    new = [p['params']['entry'] for p in fix['places'] if p['params']['entry']['id'] not in listed]
-    if not new:
-        return '0 landmarks added'
-    key = '"landmarks":['
+def append_to_list(text, name, items):
+    """`text` (a compact manifest) with the encoded `items` appended to its top-level list `name`."""
+    key = f'"{name}":['
     if text.count(key) != 1:
-        raise ValueError('Cannot locate the landmarks list in the manifest')
+        raise ValueError(f'Cannot locate the {name} list in the manifest')
     start = text.index(key) + len(key)
     depth, at = 1, start
     while depth:
@@ -39,7 +33,17 @@ def apply(world, fix):
             depth -= 1
         at += 1
     end = at - 1
-    items = ','.join(json.dumps(e, ensure_ascii=False, separators=(',', ':')) for e in new)
     sep = '' if end == start else ','
-    path.write_text(text[:end] + sep + items + text[end:])
+    return text[:end] + sep + ','.join(items) + text[end:]
+
+
+def apply(world, fix):
+    """Fix step for fixes/landmark-additions.json (see pipeline/fixes.py)."""
+    path = Path(world)/'manifest.json'
+    text = path.read_text()
+    listed = {entry['id'] for entry in json.loads(text).get('landmarks', [])}
+    new = [p['params']['entry'] for p in fix['places'] if p['params']['entry']['id'] not in listed]
+    if not new:
+        return '0 landmarks added'
+    path.write_text(append_to_list(text, 'landmarks', [json.dumps(e, ensure_ascii=False, separators=(',', ':')) for e in new]))
     return f'{len(new)} landmarks added'

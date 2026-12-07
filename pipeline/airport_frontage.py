@@ -41,6 +41,7 @@ from pathlib import Path
 import numpy as np
 from shapely import intersects_xy
 from shapely.geometry import LineString, Point, Polygon, shape
+from shapely.ops import unary_union
 
 from block_lifts import CELLS, CHUNK, DRY, GRID, Tile, bilinear, patch_bytes
 from bridge_landings import deck_triangles
@@ -208,7 +209,7 @@ def level_forecourt(world, tiles, court, report):
             tile.terrain = new.astype('<i2')
             tile.raw[24:24 + 2*CELLS*CELLS] = tile.terrain.tobytes()
             if tile.underlay is not None:
-                tile.underlay = (tile.underlay.astype(np.int32) + delta).astype('<i2')
+                tile.underlay = np.where(dry & (w > 0), tile.terrain, tile.underlay).astype('<i2')
                 tile.raw[tile.underlay_at:tile.underlay_at + 2*CELLS*CELLS] = tile.underlay.tobytes()
             tile.dirty = True
             deltas[(x, z)] = delta
@@ -219,12 +220,12 @@ def level_forecourt(world, tiles, court, report):
             n = tile.ctrl.shape[0]
             ce, cs = np.meshgrid((np.arange(n) - 1)*SPLINE, (np.arange(n) - 1)*SPLINE)
             wc = court.weight(x + ce, z + cs)
-            lowered = np.minimum(tile.ctrl, tile.ctrl*(1 - wc) + court.target(z + cs)*wc)
-            moved = int((lowered < tile.ctrl - 1e-3).sum())
+            blended = tile.ctrl*(1 - wc) + court.target(z + cs)*wc
+            moved = int((np.abs(blended - tile.ctrl) > 1e-3).sum())
             if moved:
                 streets = tile.collision[1]
                 base = streets[5][0]
-                streets[5][1] = [int(v) for v in np.rint(lowered*1000 - base).astype(np.int64).ravel()]
+                streets[5][1] = [int(v) for v in np.rint(blended*1000 - base).astype(np.int64).ravel()]
                 tile.ctrl = (np.asarray(streets[5][1], dtype=np.float64).reshape(n, n) + base)/1000
                 write_json(tile)
                 tile.dirty = True
@@ -252,6 +253,112 @@ def level_forecourt(world, tiles, court, report):
                     grass[:, 2] += move
                     grass_path.write_bytes(gzip.compress(grass.tobytes(), compresslevel=5, mtime=0))
                     report['grass'] += int((move != 0).sum())
+
+
+def _patch_manifest_asset(world, prop, filename, old_bytes, new_bytes):
+    if old_bytes == new_bytes:
+        return
+    manifest_path = world/'manifest.json'
+    text = manifest_path.read_text()
+    key = f'"{prop}":{{"file":"{filename}","bytes":{old_bytes}}}'
+    if text.count(key) != 1:
+        raise ValueError(f'Cannot locate {prop} in the manifest')
+    manifest_path.write_text(text.replace(key, f'"{prop}":{{"file":"{filename}","bytes":{new_bytes}}}'))
+
+
+def clear_viaduct_trees(tiles, decks, report):
+    """Remove trees whose trunks or crowns sit under or clip the departure viaduct decks (IDOK-1177)."""
+    zone = unary_union([d.line.buffer(d.half + 10.5) for d in decks])
+    removed = 0
+    for (x, z), tile in sorted(tiles.items()):
+        trees_path = tile.path.with_suffix('.trees')
+        if not trees_path.exists():
+            continue
+        trees = np.frombuffer(gzip.decompress(trees_path.read_bytes()), '<u2').reshape(-1, 6)
+        if not len(trees):
+            continue
+        keep = ~intersects_xy(zone, x + trees[:, 0]/100.0, z + trees[:, 1]/100.0)
+        dropped = int((~keep).sum())
+        if dropped:
+            trees_path.write_bytes(gzip.compress(trees[keep].tobytes(), mtime=0))
+            removed += dropped
+    report['viaductTreesRemoved'] = removed
+
+
+def _ground_at(tiles, x, z):
+    tile = tiles.get((int(np.floor(x/CHUNK))*CHUNK, int(np.floor(z/CHUNK))*CHUNK))
+    if tile is None:
+        return None
+    grid = tile.underlay if tile.underlay is not None else tile.terrain
+    return drawn_ground(tile, x - tile.x, z - tile.z, grid)
+
+
+def reground_markings(world, tiles, court, report):
+    """Re-drape baked airport pavement/parking markings inside the leveled forecourt to the new ground (IDOK-1177)."""
+    path = world/'airport-markings.json'
+    if not path.exists():
+        return
+    old_bytes = path.stat().st_size
+    data = json.loads(path.read_text())
+    moved = 0
+    for coords in data.values():
+        if not coords:
+            continue
+        pts = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
+        w = court.weight(pts[:, 0], pts[:, 2])
+        indices = np.flatnonzero(w > 0)
+        if not len(indices):
+            continue
+        changed = False
+        for i in indices:
+            px, pz = float(pts[i, 0]), float(pts[i, 2])
+            g = _ground_at(tiles, px, pz)
+            if g is None:
+                continue
+            lift = 0.045 if px > -25605.0 else 0.025
+            ny = round(g + lift, 3)
+            if abs(ny - pts[i, 1]) > 1e-4:
+                coords[i*3 + 1] = ny
+                moved += 1
+                changed = True
+        if not changed:
+            continue
+    if not moved:
+        return
+    path.write_text(json.dumps(data, separators=(',', ':')))
+    _patch_manifest_asset(world, 'airportMarkings', path.name, old_bytes, path.stat().st_size)
+    report['markings'] = moved
+
+
+def reground_props(world, tiles, court, report):
+    """Re-drape landside airport props (fences) inside the leveled forecourt to the new ground (IDOK-1177)."""
+    path = world/'airport-props.json'
+    if not path.exists():
+        return
+    old_bytes = path.stat().st_size
+    data = json.loads(path.read_text())
+    moved = 0
+    for row in data.get('fence', []):
+        x, y, z, yaw = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+        if not court.weight(x, z).any():
+            continue
+        span = float(row[6])
+        dx, dz = 0.5*span*np.sin(yaw), 0.5*span*np.cos(yaw)
+        g0 = _ground_at(tiles, x - dx, z - dz)
+        g1 = _ground_at(tiles, x + dx, z + dz)
+        if g0 is None or g1 is None:
+            continue
+        mid = round((g0 + g1)/2, 4)
+        rise = round(g1 - g0, 4)
+        if abs(mid - y) > 1e-3 or abs(rise - float(row[7])) > 1e-3:
+            row[1] = mid
+            row[7] = rise
+            moved += 1
+    if not moved:
+        return
+    path.write_text(json.dumps(data, separators=(',', ':')))
+    _patch_manifest_asset(world, 'airportProps', path.name, old_bytes, path.stat().st_size)
+    report['props'] = moved
 
 
 def move_buildings(tiles, deltas, report):
@@ -459,8 +566,71 @@ def write_lanes(world, changes):
     return written
 
 
+def _drape_final(world, fix):
+    """Post-grading drape step (fixes/zz-airport-drape.json): re-drape landside airport markings and airport
+    fences onto the final post-z-road-terrain-grade terrain surface (IDOK-1177)."""
+    from landmarks.world_surface import Surface
+    world = Path(world)
+    params = fix.get('params', {})
+    min_x = float(params.get('landsideMinX', -25605.0))
+    min_z = float(params.get('landsideMinZ', 6600.0))
+    max_z = float(params.get('landsideMaxZ', 8000.0))
+    lift = float(params.get('markingLift', 0.045))
+    surface = Surface(world)
+    report = dict(markings=0, fences=0)
+
+    # 1. Re-drape landside white parking markings to final terrain surface.
+    mpath = world/'airport-markings.json'
+    if mpath.exists():
+        old_bytes = mpath.stat().st_size
+        data = json.loads(mpath.read_text())
+        coords = data.get('marking_white')
+        if coords:
+            pts = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
+            mask = (pts[:, 0] > min_x) & (pts[:, 2] >= min_z) & (pts[:, 2] <= max_z)
+            for i in np.flatnonzero(mask):
+                g = surface.sample(float(pts[i, 0]), float(pts[i, 2]), include_peaks=False)[0]
+                if not np.isfinite(g):
+                    continue
+                ny = round(float(g) + lift, 3)
+                if abs(ny - pts[i, 1]) > 1e-4:
+                    coords[i*3 + 1] = ny
+                    report['markings'] += 1
+        if report['markings']:
+            mpath.write_text(json.dumps(data, separators=(',', ':')))
+            _patch_manifest_asset(world, 'airportMarkings', mpath.name, old_bytes, mpath.stat().st_size)
+
+    # 2. Re-drape airport perimeter fences whose end heights diverged after terrain grading.
+    ppath = world/'airport-props.json'
+    if ppath.exists():
+        old_bytes = ppath.stat().st_size
+        data = json.loads(ppath.read_text())
+        for row in data.get('fence', []):
+            x, y, z, yaw = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            span = float(row[6])
+            dx, dz = 0.5*span*np.sin(yaw), 0.5*span*np.cos(yaw)
+            g0 = surface.sample(x - dx, z - dz, include_peaks=False)[0]
+            g1 = surface.sample(x + dx, z + dz, include_peaks=False)[0]
+            if not (np.isfinite(g0) and np.isfinite(g1)):
+                continue
+            mid = round(float(g0 + g1)/2, 4)
+            rise = round(float(g1 - g0), 4)
+            if abs(mid - y) > 1e-3 or abs(rise - float(row[7])) > 1e-3:
+                row[1] = mid
+                row[7] = rise
+                report['fences'] += 1
+        if report['fences']:
+            ppath.write_text(json.dumps(data, separators=(',', ':')))
+            _patch_manifest_asset(world, 'airportProps', ppath.name, old_bytes, ppath.stat().st_size)
+
+    print('zz-airport-drape', json.dumps(report))
+    return f"{report['markings']} markings, {report['fences']} fences draped"
+
+
 def apply(world, fix):
-    """Fix step for fixes/airport-frontage.json (see pipeline/fixes.py)."""
+    """Fix step for fixes/airport-frontage.json and fixes/zz-airport-drape.json (see pipeline/fixes.py)."""
+    if fix.get('fix') == 'zz-airport-drape':
+        return _drape_final(world, fix)
     world = Path(world)
     manifest = json.loads((world/'manifest.json').read_text())
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
@@ -474,9 +644,10 @@ def apply(world, fix):
     for tile in tiles.values():
         tile.dirty = False
     report = dict(deckVertices=0, kerbArea=0.0, groundCells=0, groundRange=[0.0, 0.0], splinePoints=0, buildings=0, parkedCars=0, vehicles=0,
-                  trees=0, grass=0)
+                  trees=0, viaductTreesRemoved=0, grass=0, markings=0, props=0)
     raise_decks(tiles, decks, report)
     level_forecourt(world, tiles, court, report)
+    clear_viaduct_trees(tiles, decks, report)
     for place in fix['places']:
         if place['params']['role'] == 'kerb':
             add_kerb(tiles, shape(place['geometry']), report)
@@ -486,6 +657,8 @@ def apply(world, fix):
             tile.entry['bytes'] = tile.path.stat().st_size
     patch_bytes(world, manifest, before)
     move_vehicles(world, tiles, report.pop('before'), court, report)
+    reground_markings(world, tiles, court, report)
+    reground_props(world, tiles, court, report)
     changes, counts = bake_lanes(world, tiles, decks, court)
     report['lanes'] = counts
     report['laneFiles'] = write_lanes(world, changes)

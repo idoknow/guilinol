@@ -11,6 +11,10 @@ import {sessionMarkPass, type SessionMarkPass} from '../session-mark-pass'
 
 const STAGE_PASS_OPTIONS = {fast: 22, slow: 25} as const
 
+/** 帧步长：rAF 时间戳可能早于建台时刻（同帧此前的 WebGL/世界块耗时），负值必须钳 0，
+ * 否则 entrance/spin 被减到 1 以下，抓图拍成后脑勺 + 镜头拉远（IDOK-1176 三审）。 */
+export const stageStep = (rawMs: number) => Math.max(0, Math.min(0.08, rawMs / 1000))
+
 export type CreatorShot = 'body' | 'face' | 'hair' | 'outfit' | 'confirm'
 type Model = Awaited<ReturnType<typeof previewCharacter>>
 interface Rig {
@@ -155,8 +159,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     disposeCharacterParts(model.scene)
     appliedBaseKey = ''
   }
-  const baseKeyOf = (a: Avatar) =>
-    `${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  const baseKeyOf = (a: Avatar) => `${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
   const faceKeyOf = (a: Avatar) => baseKeyOf(a) + '|' + (a.sculpt ?? '')
   const isOutfitChange = (change: string) =>
     ['look', 'outfit', 'top', 'bottom', 'shoes', 'hat', 'bag', 'preset'].includes(change)
@@ -238,7 +241,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     appliedSculpt = a.sculpt
     scene.add(next.scene)
     mixer = new T.AnimationMixer(next.scene)
-    mixer.clipAction(next.animations.find((c) => c.name === 'idle')!).play()
+    mixer.clipAction(next.animations.find(c => c.name === 'idle')!).play()
     mixer.update(0)
     next.scene.updateMatrixWorld(true)
     const size = measure(next)
@@ -266,7 +269,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   const debugPerf = !capture && typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
   const gpuTimer = debugPerf ? new GpuTimer(renderer.getContext() as WebGL2RenderingContext) : null
   if (gpuTimer) {
-    ;(window as Window & {__creatorStagePerf?: {gpuMs: () => number; gpuOk: boolean; frameMs: () => number}}).__creatorStagePerf = {
+    ;(
+      window as Window & {__creatorStagePerf?: {gpuMs: () => number; gpuOk: boolean; frameMs: () => number}}
+    ).__creatorStagePerf = {
       gpuMs: () => gpuTimer.last,
       gpuOk: gpuTimer.ok,
       frameMs: () => lastFrameMs,
@@ -284,7 +289,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
         throw Error(disposed ? '舞台已关闭' : 'WebGL context lost')
       }
       const mx = new T.AnimationMixer(m.scene)
-      mx.clipAction(m.animations.find((c) => c.name === 'idle')!).play()
+      mx.clipAction(m.animations.find(c => c.name === 'idle')!).play()
       mx.update(0.6)
       m.scene.rotation.y = 0.4
       m.scene.updateMatrixWorld(true)
@@ -331,7 +336,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       const out = document.createElement('canvas')
       out.width = Math.round(tw * pr)
       out.height = Math.round(th * pr)
-      out.getContext('2d')!.drawImage(canvas, 0, canvas.height - out.height, out.width, out.height, 0, 0, out.width, out.height)
+      out
+        .getContext('2d')!
+        .drawImage(canvas, 0, canvas.height - out.height, out.width, out.height, 0, 0, out.width, out.height)
       dataUrl = out.toDataURL('image/webp', 0.9)
     } catch (err) {
       renderError = err
@@ -423,7 +430,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     frame = requestAnimationFrame(draw)
     const rawMs = now - last
     lastFrameMs = rawMs
-    const dt = Math.min(0.08, rawMs / 1000)
+    const dt = stageStep(rawMs)
     last = now
     clock += dt
     entrance = Math.min(1, entrance + dt / (capture ? 0.6 : 1.3))
@@ -532,7 +539,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   if (!capture) {
     cursor()
-    canvas.addEventListener('pointerdown', (e) => {
+    canvas.addEventListener('pointerdown', e => {
       pointers.set(e.pointerId, {x: e.clientX, y: e.clientY})
       safeSetPointerCapture(canvas, e.pointerId)
       wake()
@@ -547,7 +554,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       }
       cursor()
     })
-    canvas.addEventListener('pointermove', (e) => {
+    canvas.addEventListener('pointermove', e => {
       const p = pointers.get(e.pointerId)
       if (!p) {
         if (e.pointerType === 'mouse') env?.hover(overCharacter(e.clientX, e.clientY))
@@ -577,7 +584,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     }
     canvas.addEventListener('pointerup', lift)
     canvas.addEventListener('pointercancel', lift)
-    canvas.addEventListener('pointerleave', (e) => {
+    canvas.addEventListener('pointerleave', e => {
       if (e.pointerType === 'mouse' && !pointers.size) env?.hover(false)
     })
     canvas.addEventListener('dblclick', () => {
@@ -587,7 +594,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     })
     canvas.addEventListener(
       'wheel',
-      (e) => {
+      e => {
         e.preventDefault()
         wake()
         dollyTarget = clamp(dollyTarget + e.deltaY * 0.0009, -0.3, 0.35)
@@ -647,16 +654,16 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     },
     async finish() {
       if (!reduced && model && mixer) {
-        const wave = model.animations.find((c) => c.name === 'wave')!,
-          idleClip = model.animations.find((c) => c.name === 'idle')!
-        const tracked = new Set(wave.tracks.map((t) => t.name))
+        const wave = model.animations.find(c => c.name === 'wave')!,
+          idleClip = model.animations.find(c => c.name === 'idle')!
+        const tracked = new Set(wave.tracks.map(t => t.name))
         mixer.stopAllAction()
         mixer
           .clipAction(
             new T.AnimationClip(
               'wave-stance',
               idleClip.duration,
-              idleClip.tracks.filter((t) => !tracked.has(t.name)),
+              idleClip.tracks.filter(t => !tracked.has(t.name)),
             ),
           )
           .play()
@@ -665,7 +672,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
         waveAction.play()
         mixer.update(0)
         env?.pulse()
-        await new Promise((r) => setTimeout(r, 1200))
+        await new Promise(r => setTimeout(r, 1200))
       }
       finishing = true
     },

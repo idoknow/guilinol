@@ -46,7 +46,7 @@ import {
   setAutoHelmetOnRide,
   type CatalogItemType,
 } from '../game/commerce'
-import {getShop, type ShopTriggerDef} from '../game/shops'
+import {getShop, SMOKE_SHOP_ID, type ShopTriggerDef} from '../game/shops'
 import {emit, getState, onState, setActiveShop, type GameState} from '../game/state'
 
 export type ShopOverlayMode = 'smoke' | 'shop' | 'service' | 'wardrobe' | 'garage'
@@ -977,7 +977,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
         : mode === 'garage'
           ? '个人电动车库'
           : currentShop?.displayName ?? '桂林商圈'
-    if (mode === 'smoke') {badgeEl.textContent = '桂林商圈'; titleEl.textContent = '香烟铺'}
+    if (mode === 'smoke') {badgeEl.textContent = '十字街 · 南方大厦'; titleEl.textContent = getShop(SMOKE_SHOP_ID)?.brandName ?? '香烟铺'}
     walletValEl.textContent = fmtMoney(s.money)
 
     const tabs = tabsForMode()
