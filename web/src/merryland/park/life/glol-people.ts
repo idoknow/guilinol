@@ -35,10 +35,12 @@ export interface GlolPeopleBudget {
   readonly templates: number
   /** 烘焙实例游客的目标三角数。 */
   readonly bakeTris: number
-  /** 近景高模档：离相机 nearDist 米内、没拿到真身的最近 nearMax 人改画这一档（0 = 不烘）。让位第 4 级关。 */
+  /** 近景高模档：身体中段离相机 nearDist 米内、在画面里、没拿到真身的最近 nearMax 人改画这一档（0 = 不烘）。让位第 4 级关（nearPeak 除外）。 */
   readonly nearTris: number
   readonly nearMax: number
   readonly nearDist: number
+  /** 高模档在让位第 4 级 / 压力档下仍保满额（只用于贴镜头的小半径档：人少、每人都在画面大半）。 */
+  readonly nearPeak: boolean
   /** 带骨骼 NPC 离相机最远显示距离（米）。 */
   readonly maxCamDist: number
   /** 离相机超过该距离（米）时隔帧更新骨骼动画。 */
@@ -59,6 +61,7 @@ export const GLOL_PEOPLE_BUDGET: Readonly<Record<MldTier, GlolPeopleBudget>> = {
     nearTris: 1100,
     nearMax: 8,
     nearDist: 14,
+    nearPeak: false,
     maxCamDist: 14,
     halfRateDist: 9,
   },
@@ -70,10 +73,12 @@ export const GLOL_PEOPLE_BUDGET: Readonly<Record<MldTier, GlolPeopleBudget>> = {
     // 主角真身已占约 1.3 万 △；近圈 34 人 × 210 △ ≈ 7.1k，保住 160k 红线。
     // QEM 出数贴满目标（聚类常欠几个 △），210 抵回换算法多出的量，四肢保留率同 220。
     bakeTris: 210,
-    // 移动档余量约 1k △，不开近景高模档。
-    nearTris: 0,
-    nearMax: 0,
-    nearDist: 0,
+    // V2-BLOCKFIX R3：210 △ 贴镜头头部尖刺、身体碎面。身体中段离镜头 3 m 内、在画面里的最近 8 人改画 1100 △（与桌面高模同档），
+    // 最坏 +8 × 890 ≈ 7.1k △；每个用到的模板 +1 DC（≤ 4，只在贴镜头有人的帧）。
+    nearTris: 1100,
+    nearMax: 8,
+    nearDist: 3,
+    nearPeak: true,
     maxCamDist: 0,
     halfRateDist: 0,
   },
@@ -418,6 +423,8 @@ export interface GlolCrowdPool {
   /** 近景高模档：名额与离相机距离（米）；0 = 不开。 */
   readonly nearMax: number
   readonly nearDist: number
+  /** 让位第 4 级 / 压力档下高模档保底名额（0 = 峰值档整档关）。 */
+  readonly nearPeak: number
   /** 烘焙好的实例游客模板（未就绪 / 失败时为空，人群退回方块游客）。 */
   readonly baked: readonly GlolBakedTemplate[]
   start(onTrack?: GlolTrackFn): void
@@ -578,6 +585,7 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
     maxCamDist: budget.maxCamDist,
     nearMax: budget.nearTris > 0 ? budget.nearMax : 0,
     nearDist: budget.nearDist,
+    nearPeak: budget.nearTris > 0 && budget.nearPeak ? budget.nearMax : 0,
     baked,
     start(onTrack) {
       if (disposed || loading || budget.templates <= 0 || !isBrowserRuntime() || bakeOffForVerify()) return
