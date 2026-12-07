@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：七星公园片区的观景点对焦/打卡、亭椅小憩恢复体力、休闲轻玩法预留挂钩，以及公园边界判定与探针接口
-> 代码入口：`web/src/qixing/`、`web/src/main.ts`、`web/src/walk/index.ts`、`web/src/ambient/world-sampler.ts`、`pipeline/landmarks/qixing_kit.py`、`pipeline/landmarks/qixing_park.py`
+> 代码入口：`web/src/qixing/`、`web/src/main.ts`、`web/src/boot/venues.ts`、`web/src/walk/index.ts`、`web/src/ambient/world-sampler.ts`、`pipeline/landmarks/qixing_kit.py`、`pipeline/landmarks/qixing_park.py`
 > 最后核对：2026-12-06
 
 七星公园公共步行区内的轻量观景与小憩模块：零首帧 DOM、零私有 `requestAnimationFrame`（挂入主循环 `gameplay` 阶段，园外经 AABB O(1) 早退），UI 采用全站「山水印」墨牌规范并避让桌面/手机快捷栏与气血条。

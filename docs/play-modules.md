@@ -62,7 +62,7 @@ playModules.exit(module)               // 关闭时；会依次调用 exit() 和
 
 - 城市正常推进：`main.ts` 主循环的 `gameplay` 系统先调用 `playModules.system`（排在 `traffic` 之后、`npc` 之前），每个固定步调 `fixedUpdate`，每帧调一次 `update`，再推进成就、米粉店、奶茶店等旧玩法。
 - 城市暂停（`paused`、`data-cards-open`、单人模式角色未落地）：`animate` 早退前调用 `playModules.pausedFrame(now)`。
-- 主画布 WebGL 上下文丢失：主循环停摆，`main.ts` 在 `onLost` 里起一条兜底帧只调 `pausedFrame`，`glGuard.lost` 变回 false 后自动停。牌桌、鱼类检视有自己的画布，不能跟着主画布一起停。
+- 主画布 WebGL 上下文丢失：主循环停摆，`main.ts` 在 `onLost`（`boot/webgl-context.ts` 回调它）里起一条兜底帧只调 `pausedFrame`，`glGuard.lost` 变回 false 后自动停。牌桌、鱼类检视有自己的画布，不能跟着主画布一起停。
 
 ### 已接入的模块
 

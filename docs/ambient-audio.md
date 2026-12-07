@@ -9,7 +9,7 @@
 - **唯一共享 AudioContext**：全部环境声节点挂载在 `web/src/city-audio.ts` 管理的共享 `AudioContext`（`existingCityAudio()` / `resumeCityAudio()`），绝不新建 `new AudioContext()`。
 - **主音量与静音联动**：监听 `web/src/walk/ride-sound-pref.ts` 的 `glol:master-volume` 和 `glol:ride-sound`，以及 `web/src/ui/prefs.ts`（`glol.prefs.ambient`）的开关与独立音量。主静音、总音量为 0、环境声关闭或环境音量为 0 时，总线及全部声层输出归 0。
 - **复用现有合成链路**：复用 `web/src/mifen/audio/synth.ts` 的 `createPinkNoiseBuffer` 与 `createSafeMasterChain`（28 Hz 高通去直流 → 动态压缩 → `tanh` 软限幅），保证多声层叠加不爆音。
-- **首屏零新增字节**：100% 程序合成（无任何外部录音素材文件下载），且 `web/src/main.ts` 仅在首次用户交互（`pointerdown` / `keydown` / `touchstart`）后动态 `import('./ambient')` 懒加载引擎，首次交互前不加载、不解锁、不发声。
+- **首屏零新增字节**：100% 程序合成（无任何外部录音素材文件下载），且 `web/src/boot/ambience.ts` 仅在首次用户交互（`pointerdown` / `keydown` / `touchstart`）后动态 `import('./ambient')` 懒加载引擎，首次交互前不加载、不解锁、不发声。
 
 ## 七层环境声与数据来源
 
