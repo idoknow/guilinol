@@ -705,3 +705,12 @@ body[data-nav-card] .gl-mission-hud {
     top: calc(46px + env(safe-area-inset-top));
   }
 }
+
+/* IDOK-1140 矮横屏（浏览器栏占掉高度，如 894x322）：任务条在 126px 起，换行后两行高约 85px，会压住 188px 起的「下车」键。
+   压成单行：隐藏线路签，步骤文字单行省略，条高 ≈ 38px，底边 < 170px，不再盖到「下车」。 */
+@media (pointer:coarse) and (not (any-pointer:fine)) and (max-height:360px){
+  .gl-mission-hud .st-mission header{flex-wrap:nowrap}
+  .gl-mission-hud .st-line{display:none}
+  .gl-mission-hud .st-step{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .gl-mission-hud :is(.st-timer,.mission-nav-btn,.gl-mission-abandon){flex:none;white-space:nowrap}
+}
