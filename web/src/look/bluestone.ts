@@ -23,6 +23,7 @@ export const BLUESTONE_STYLE = {
   COURTYARD: 3,
   EDGESTONE: 4,
   MODERN: 5,
+  OLD_CITY_SIDEWALK: 6,
 } as const
 
 export type BluestoneStyle = (typeof BLUESTONE_STYLE)[keyof typeof BLUESTONE_STYLE]
@@ -203,9 +204,10 @@ export interface BluestoneZoneWeights {
   courtyard: number
   riverside: number
   historic: number
+  oldCitySidewalk: number
 }
 
-// World-space paving zone weights matching GLSL `bsZoneWeights(vec2 wp)`.
+// World-space paving zone weights matching GLSL `bsZoneWeights(vec2 wp)` & `bsOldCityWeight`.
 export function classifyBluestoneZone(x: number, z: number): BluestoneZoneWeights {
   // 1. Dongxixiang + Zhengyang Pedestrian Street + Wangcheng Market/Mall historic main-street corridor
   const zhengyangCore = softBox(x, z, -695, -510, -205, 220, 12)
@@ -226,7 +228,11 @@ export function classifyBluestoneZone(x: number, z: number): BluestoneZoneWeight
 
   const mainStreet = mainStreetRaw * (1 - narrowAlley * 0.92) * (1 - courtyard * 0.85)
   const historic = Math.min(1, Math.max(mainStreet, narrowAlley, courtyard, riverside))
-  return {mainStreet, narrowAlley, courtyard, riverside, historic}
+
+  // 5. Guilin old-city municipal sidewalks (Taiping/Lequn/Jiefang/Yiwu/Xinyi/Zhongshan/Shizijie/Wenming/Minzhu/Chuanshan)
+  const oldCityRaw = softBox(x, z, -1820, 480, -1520, 1320, 24)
+  const oldCitySidewalk = oldCityRaw * (1 - historic)
+  return {mainStreet, narrowAlley, courtyard, riverside, historic, oldCitySidewalk}
 }
 
 // Explicit landmark material whitelist for bluestone paving (never touches ruinGlass, walls, signs, or shanhu_pagodas).
@@ -305,6 +311,14 @@ vec4 bsZoneWeights(vec2 wp) {
   return vec4(mainS, alley, court, river);
 }
 
+float bsOldCityEnvelope(vec2 wp) {
+  return bsSoftBox(wp, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
+}
+
+float bsOldCityWeight(vec2 wp, float scenicHist) {
+  return bsOldCityEnvelope(wp) * (1.0 - scenicHist);
+}
+
 struct BsEval {
   vec3 albedo;
   vec3 worldNormal;
@@ -316,7 +330,7 @@ struct BsEval {
 };
 
 // Style parameters packed cleanly per paving archetype:
-//   0 MAIN_STREET, 1 NARROW_ALLEY, 2 RIVERSIDE, 3 COURTYARD, 4 EDGESTONE, 5 MODERN
+//   0 MAIN_STREET, 1 NARROW_ALLEY, 2 RIVERSIDE, 3 COURTYARD, 4 EDGESTONE, 5 MODERN, 6 OLD_CITY_SIDEWALK
 BsEval bsEvalPaving(
   vec2 wp,
   vec2 wpFw,
@@ -420,8 +434,8 @@ BsEval bsEvalPaving(
     colWarm = vec3(0.282, 0.278, 0.266);
     colDark = vec3(0.200, 0.204, 0.204);
     colLight = vec3(0.306, 0.308, 0.304);
-  } else if (styleF >= 4.5) {
-    // 5: MODERN (Shizijie / urban granite sidewalks — clean anti-tiled light-neutral granite)
+  } else if (styleF >= 4.5 && styleF < 5.5) {
+    // 5: MODERN (outer-city granite sidewalks — clean anti-tiled light-neutral granite)
     rowW = 0.56;
     colL = 0.84;
     halfJoint = 0.0038;
@@ -437,7 +451,26 @@ BsEval bsEvalPaving(
     colWarm = vec3(0.298, 0.294, 0.284);
     colDark = vec3(0.222, 0.226, 0.228);
     colLight = vec3(0.326, 0.328, 0.326);
+  } else if (styleF >= 5.5) {
+    // 6: OLD_CITY_SIDEWALK (Guilin municipal 20-year foot-worn Devonian limestone — Taiping/Lequn/Zhongshan/Jiefang)
+    rowW = 0.44;
+    colL = 0.80;
+    halfJoint = 0.0050;
+    bevelW = 0.012;
+    tiltAmp = 0.014;
+    warpAmp = 0.0012;
+    mossAmt = 0.02;
+    patinaStrength = 0.84;
+    baseDryRough = 0.56;
+    edgeDryRough = 0.82;
+    blockVarAmp = 0.08;
+    // Calm weathered matte Guilin limestone in dry day (matches ref #08; plunges dramatically in rain!)
+    colBase = vec3(0.244, 0.248, 0.248);
+    colWarm = vec3(0.262, 0.258, 0.250);
+    colDark = vec3(0.204, 0.208, 0.210);
+    colLight = vec3(0.284, 0.288, 0.287);
   }
+  bool isOldCity = styleF >= 5.5;
 
   // Multi-scale golden-angle rotated sampling of shared 512x512 bluestone texture (zero tiling at 25m+)
   const mat2 rot37 = mat2(0.7986, -0.6018, 0.6018, 0.7986);
@@ -463,7 +496,11 @@ BsEval bsEvalPaving(
       fineChisel2 = fineSample.r;
     }
   }
-  float microGrain = mix(0.5, fineSample.r * 0.66 + fineChisel2 * 0.34, nearFade);
+  float microGrain = mix(
+    0.5,
+    isOldCity ? (fineSample.r * 0.44 + fineChisel2 * 0.56) : (fineSample.r * 0.66 + fineChisel2 * 0.34),
+    nearFade
+  );
   float veinAndPit = mix(0.5, fineSample.g, microFade);
 
   // Subtle organic hand-dressed coordinate warp (prevents ruler-straight joints in ancient alleys)
@@ -479,14 +516,16 @@ BsEval bsEvalPaving(
   float rowFrac = fract(rowCoord);
   float rowRandA = bsHash1(rowId * 1.37 + 19.1);
   float rowRandB = bsHash1(rowId * 2.13 + 7.3);
-  float rowLenScale = mix(0.84, 1.22, rowRandB);
-  float rowShift = rowRandA * 0.72 + 0.31 * mod(rowId, 3.0);
+  float rowLenScale = isOldCity ? mix(0.95, 1.05, rowRandB) : mix(0.84, 1.22, rowRandB);
+  float rowShift = isOldCity ? (rowRandA - 0.5) * 0.14 : (rowRandA * 0.72 + 0.31 * mod(rowId, 3.0));
 
   float pairLen = colL * 2.0 * rowLenScale;
   float pairCoord = p.x / pairLen + rowShift;
   float pairId = floor(pairCoord);
   float pairFrac = fract(pairCoord);
-  float split = mix(0.37, 0.63, bsHash21(vec2(pairId, rowId) + 11.7));
+  float split = isOldCity
+    ? mix(0.46, 0.54, bsHash21(vec2(pairId, rowId) + 11.7))
+    : mix(0.37, 0.63, bsHash21(vec2(pairId, rowId) + 11.7));
 
   float subId = pairFrac < split ? 0.0 : 1.0;
   float colId = pairId * 2.0 + subId;
@@ -529,20 +568,29 @@ BsEval bsEvalPaving(
   // Clear contrast between smooth foot-worn slab center and dusty bush-hammered perimeter
   float minEdgeDist = min(distX, distY);
   float centerWear = smoothstep(0.028, 0.145, minEdgeDist);
-  float edgeWearAO = mix(0.88, 1.04, centerWear);
+  float edgeWearAO = mix(isOldCity ? 0.93 : 0.88, isOldCity ? 1.02 : 1.04, centerWear);
   float bevelLipHighlight = smoothstep(halfJoint, halfJoint + bevelW * 0.45, minEdgeDist)
     * (1.0 - smoothstep(halfJoint + bevelW * 0.45, halfJoint + bevelW * 1.35, minEdgeDist))
     * (1.0 - rain * 0.60) * microFade;
 
-  // Limestone calcite hairline veins + calm chisel grain (smoother in worn center, crisper near edges)
-  float veinRaw = smoothstep(0.60, 0.86, veinAndPit) * smoothstep(0.30, 0.78, slabH2.y);
+  // Limestone calcite hairline veins + calm chisel grain (crisp diagonal Devonian calcite veins on old-city slabs; no circular artifacts!)
+  float veinRaw = smoothstep(isOldCity ? 0.58 : 0.60, isOldCity ? 0.84 : 0.86, veinAndPit)
+    * smoothstep(isOldCity ? 0.22 : 0.30, 0.78, slabH2.y);
+  if (isOldCity && microFade > 0.01) {
+    float diagCoord = dot(wp, vec2(0.76, 0.65)) * 1.9 + (macroA - 0.5) * 1.8 + (slabH1.x - 0.5) * 0.9;
+    float diagLine = 1.0 - smoothstep(0.008, 0.032, abs(fract(diagCoord) - 0.5));
+    float diagMask = smoothstep(0.42, 0.76, fineChisel2) * smoothstep(0.24, 0.78, slabH1.y);
+    veinRaw = max(veinRaw, diagLine * diagMask * 0.95);
+  }
   float pitRaw = smoothstep(0.36, 0.12, veinAndPit);
-  float grainContrast = mix(0.22, 0.12, centerWear * patinaStrength);
-  slabCol *= blockVal * edgeWearAO * (1.0 + (microGrain - 0.5) * grainContrast - pitRaw * 0.15 + bevelLipHighlight * 0.08);
-  slabCol = mix(slabCol, colLight * 1.14, veinRaw * 0.30 * microFade);
+  float grainContrast = isOldCity
+    ? mix(0.09, 0.04, centerWear * patinaStrength)
+    : mix(0.22, 0.12, centerWear * patinaStrength);
+  slabCol *= blockVal * edgeWearAO * (1.0 + (microGrain - 0.5) * grainContrast - pitRaw * (isOldCity ? 0.03 : 0.15) + bevelLipHighlight * 0.08);
+  slabCol = mix(slabCol, isOldCity ? vec3(0.50, 0.52, 0.53) : colLight * 1.14, veinRaw * (isOldCity ? 0.38 : 0.30) * microFade);
 
-  // Large-scale non-repeating weathering blotches (breaks up any pattern from 25m aerial view)
-  slabCol *= 1.0 + (macroField - 0.5) * 0.16;
+  // Large-scale non-repeating weathering blotches (very calm on old-city matte slabs -> zero sponge-noise!)
+  slabCol *= 1.0 + (macroField - 0.5) * (isOldCity ? 0.05 : 0.16);
 
   // Joint recessed mortar groove: crisp dark warm-grey mortar (stays legible in bright sun, never pure black)
   vec3 jointDark = vec3(0.056, 0.054, 0.051);
@@ -584,13 +632,14 @@ BsEval bsEvalPaving(
     float hC = fineSample.r;
     float hX = texture2D(uBluestoneTex, (wp + vec2(eps, 0.0)) / 1.35).r;
     float hZ = texture2D(uBluestoneTex, (wp + vec2(0.0, eps)) / 1.35).r;
-    float microGain = mix(0.46, 0.14, centerWear * patinaStrength) * microFade;
+    // Flat foot-worn old-city sawn slabs stay planar in direct sun (prevents sponge-cloud specular blotches!)
+    float microGain = mix(isOldCity ? 0.16 : 0.46, isOldCity ? 0.05 : 0.14, centerWear * patinaStrength) * microFade;
     microSlope = vec2(hX - hC, hZ - hC) * microGain * 6.0;
     if (pavingQuality >= 0.5) {
       float eps2 = 0.065;
       float cX = texture2D(uBluestoneTex, (wpRot1 + vec2(eps2, 0.0)) / 3.45).r;
       float cZ = texture2D(uBluestoneTex, (wpRot1 + vec2(0.0, eps2)) / 3.45).r;
-      microSlope += vec2(cX - fineChisel2, cZ - fineChisel2) * 2.2 * microFade;
+      microSlope += vec2(cX - fineChisel2, cZ - fineChisel2) * (isOldCity ? 0.35 : 2.2) * microFade;
     }
   }
 
@@ -606,28 +655,42 @@ BsEval bsEvalPaving(
 
   if (rain > 0.01 && flatG > 0.01) {
     float slabSettle = 1.0 - slabH1.x;
-    float basinH = macroA * 0.46 + basinFine * 0.36 + (macroB - 0.5) * 0.18 + slabSettle * 0.14 + joint * 0.08;
+    // Match Dongxixiang's proven organic puddle field (no +0.12 chalky bloat!), using subtle 0.03 slab settling on old-city
+    // so wet sheen flows continuously across joints without checkerboard jumps or milky fog patches under trees!
+    float basinH = macroA * 0.46 + basinFine * 0.36 + (macroB - 0.5) * 0.18
+      + slabSettle * (isOldCity ? 0.03 : 0.14)
+      + joint * 0.06;
     wet = clamp(rain * mix(0.76, 1.0, smoothstep(0.20, 0.56, basinH)), 0.0, 1.0) * flatG;
-    // Softly feathered organic puddle mask (eliminates hard white-snow / blue-ice cutouts!)
+    // Softly feathered organic puddle mask identical to Dongxixiang benchmark (zero hard snow/chalky blotches!)
     float puddleRaw = smoothstep(0.44, 0.72, basinH + (rain - 0.55) * 0.08);
     puddle = puddleRaw * smoothstep(0.12, 0.65, rain) * flatG;
 
-    // Porous karst limestone absorbs rainwater and darkens ~54% to rich wet charcoal-slate
-    float wetDarken = mix(1.0, 0.44, wet);
-    float puddleDarken = mix(1.0, 0.78, puddle);
-    albedo = dryAlbedo * wetDarken * puddleDarken;
+    // Porous karst limestone absorbs rainwater: scenic darkens ~56%, 20-year polished old-city bluestone drops ~72% to deep ink-charcoal (#20242A)
+    float wetDarken = mix(1.0, isOldCity ? 0.28 : 0.44, wet);
+    float puddleDarken = mix(1.0, isOldCity ? 0.80 : 0.78, puddle);
+    vec3 wetBaseAlbedo = isOldCity ? mix(dryAlbedo, mix(colBase * 0.94, jointCol, joint * 0.94), wet * 0.62) : dryAlbedo;
+    albedo = wetBaseAlbedo * wetDarken * puddleDarken;
     float wetLum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
     albedo = mix(albedo, vec3(wetLum * 0.96, wetLum * 0.99, wetLum * 1.02), wet * 0.22);
+    if (isOldCity) {
+      albedo = mix(albedo, vec3(0.17, 0.19, 0.21), veinRaw * 0.24 * wet * microFade * (1.0 - joint));
+    }
 
-    // Cohesive wet roughness progression: wet stone 0.24..0.34 -> shallow puddle 0.035..0.065
-    float wetStoneRough = mix(0.34, 0.23, centerWear * 0.55 + wet * 0.45) + (0.5 - microGrain) * 0.03;
-    wetStoneRough = mix(wetStoneRough, 0.58, joint * (1.0 - puddle * 0.85));
-    rough = mix(dryRough, clamp(wetStoneRough, 0.21, 0.64), wet);
-    rough = mix(rough, 0.035 + (1.0 - puddle) * 0.030, puddle);
+    // Cohesive wet roughness: scenic chiseled stone 0.23..0.34; old-city 20-year polished stone forms a
+    // glossy continuous wet patina (0.11..0.155 -> pure steep Schlick Fresnel sky mirror, zero milky fog!).
+    float slabRoughJitter = (slabH1.x - 0.5) * 0.010 + (slabH2.y - 0.5) * 0.006;
+    float wetStoneRough = isOldCity
+      ? mix(0.155, 0.112, centerWear * 0.40 + wet * 0.60) + slabRoughJitter + (0.5 - microGrain) * 0.008
+      : mix(0.34, 0.23, centerWear * 0.55 + wet * 0.45) + (0.5 - microGrain) * 0.03;
+    wetStoneRough = mix(wetStoneRough, isOldCity ? 0.50 : 0.58, joint * (1.0 - puddle * 0.78));
+    rough = mix(dryRough, clamp(wetStoneRough, isOldCity ? 0.095 : 0.21, 0.64), wet);
+    rough = mix(rough, (isOldCity ? 0.032 : 0.035) + (1.0 - puddle) * 0.025, puddle);
 
-    // Nearly silence high-frequency chisel noise under water film (zero close-up white dots!)
-    vec2 wetSlope = slabTilt * 0.96 + bevelSlope * 0.46 + microSlope * mix(1.0, 0.08, wet);
-    vec2 finalSlope = mix(wetSlope, vec2(0.0), smoothstep(0.18, 0.80, puddle));
+    // Keep slab tilt & bevel gentle enough to avoid pillow edges in day while giving rich dancing reflection facets at night
+    vec2 wetSlope = slabTilt * (isOldCity ? 0.95 : 0.96)
+      + bevelSlope * (isOldCity ? 0.30 : 0.46)
+      + microSlope * mix(1.0, isOldCity ? 0.04 : 0.08, wet);
+    vec2 finalSlope = mix(wetSlope, vec2(0.0), smoothstep(0.20, 0.78, puddle));
 
     // Subtle raindrop micro-ripples inside puddles (mid/high quality, < 18m only)
     if (pavingQuality >= 0.5 && puddle > 0.35 && dist < 18.0) {
@@ -697,12 +760,12 @@ vec3 bsAnalyticReflection(
   float F = F0 + (max(gloss * gloss, F0) - F0) * pow(1.0 - NoV, 5.0);
 
   // Overcast calm silver-grey sky by rainy day (never blown-out white snow!);
-  // Deep ink-charcoal night sky (#0e131a -> linear ~0.012..0.024, low saturation) so puddles never glow blue!
+  // Desaturated dark charcoal-slate night sky (B/R <= 1.25 -> zero glowing blue ice sheets at night!)
   vec3 skyRef = mix(horLin * 0.92, mix(farLin, horLin * 0.98, 0.45), pow(up, 0.65));
   float skyRefL = dot(skyRef, vec3(0.2126, 0.7152, 0.0722));
-  vec3 rainyDaySky = mix(skyRef, vec3(skyRefL) * vec3(0.97, 0.99, 1.03), 0.48) * 0.84;
-  vec3 nightHorCalm = mix(vec3(dot(horLin, vec3(0.2126, 0.7152, 0.0722))), horLin, 0.35);
-  vec3 rainyNightSky = mix(nightHorCalm * 0.38, vec3(0.018, 0.025, 0.038), 0.72);
+  vec3 rainyDaySky = mix(skyRef, vec3(skyRefL) * vec3(0.97, 0.99, 1.02), 0.52) * 0.88;
+  vec3 nightHorCalm = mix(vec3(dot(horLin, vec3(0.2126, 0.7152, 0.0722))), horLin, 0.18);
+  vec3 rainyNightSky = mix(nightHorCalm * 0.34, vec3(0.018, 0.020, 0.023), 0.78);
   vec3 envSky = mix(rainyDaySky, rainyNightSky, night);
 
   // Architectural canyon/eave occlusion bands along reflection ray so puddles mirror street sky corridors
@@ -717,88 +780,105 @@ vec3 bsAnalyticReflection(
     float skyIblScale = 1.0;
   #endif
 
-  // Smooth continuous wet-film -> puddle sky reflection (no stark white/blue patch cutouts!)
-  float drySheen = (1.0 - rain) * historic * 0.12 * smoothstep(0.55, 0.08, NoV);
-  float grazingLift = 0.28 + 0.72 * pow(1.0 - NoV, 1.8);
-  float wetSkyDay = wet * mix(0.38, 0.94, puddle) * grazingLift;
-  float wetSkyNight = wet * mix(0.35, 0.82, puddle) * grazingLift;
+  // Pure physical Schlick Fresnel sky dome (aligned cleanly with Dongxixiang 9.5/10 benchmark -> ZERO milky fog blotches!).
+  // Glossy old-city continuous wet patina (rough 0.11..0.15) naturally elevates grazing Fresnel F into a sleek dark mirror!
+  float filmGloss = smoothstep(0.22, 0.10, rough) * wet;
+  float drySheen = (1.0 - rain) * historic * 0.10 * smoothstep(0.55, 0.08, NoV);
+  float grazingLift = 0.24 + 0.76 * pow(1.0 - NoV, 2.2);
+  float wetSkyDay = wet * mix(0.38, 1.08, max(puddle, filmGloss * 0.55)) * grazingLift;
+  float wetSkyNight = wet * mix(0.34, 0.86, max(puddle, filmGloss * 0.35)) * grazingLift;
   float wetSkyGain = mix(wetSkyDay, wetSkyNight, night);
-  float jointBreak = 1.0 - joint * (1.0 - puddle * 0.82) * 0.90;
+  float jointBreak = 1.0 - joint * (1.0 - puddle * 0.68) * 0.94;
   vec3 spec = envSky * F * (drySheen + wetSkyGain) * skyIblScale * jointBreak;
-
-  // Crisp solar / lunar grazing sparkle on wet stone & puddles
-  if (wet > 0.02) {
-    vec3 H = normalize(normalize(sunDir) + V);
-    float NoH = max(dot(worldN, H), 0.0);
-    float expPow = mix(28.0, 320.0, gloss * gloss);
-    float normEnergy = mix(0.04, 0.32, gloss * gloss);
-    spec += sunColorLin * pow(NoH, expPow) * normEnergy * F * wet * jointBreak * (1.0 - 0.65 * rain);
+  if (rain > 0.1 && night < 0.55 && filmGloss > 0.12 && historic > 0.25) {
+    // Subtle rainy-day overcast shopfront sign reflection glaze along Guilin commercial sidewalks
+    float signWave = sin(worldPos.x * 0.18 + worldPos.z * 0.14) * cos(worldPos.z * 0.11 - worldPos.x * 0.09);
+    vec3 shopGlaze = mix(vec3(0.68, 0.24, 0.16), vec3(0.74, 0.50, 0.20), smoothstep(-0.3, 0.5, signWave));
+    float dayShopMask = (1.0 - smoothstep(0.25, 0.55, night)) * smoothstep(0.12, 0.62, signWave + 0.4);
+    spec += shopGlaze * F * filmGloss * historic * dayShopMask * pow(1.0 - NoV, 2.4) * 0.24 * skyIblScale * jointBreak;
   }
 
-  // Rainy night: razor-elongated 2500K warm lantern/shopfront vertical streaks colliding with 7000K cool-blue wet stone!
-  if (rain > 0.01 && night > 0.01) {
-    vec2 viewXZ = normalize(worldPos.xz - cameraPosition.xz + vec2(1e-4, 0.0));
-    // Per-slab world normal tilts shatter the reflection streak into dancing fish-scale specular glints
-    float tiltPerturb = mix(0.68, 0.06, puddle);
-    vec2 vd = normalize(viewXZ + worldN.xz * tiltPerturb);
-    float distXZ = length(worldPos.xz - cameraPosition.xz);
-    float nearFade = 1.0 - smoothstep(55.0, 220.0, distXZ);
+  // Crisp solar / lunar grazing sparkle on damp stone (fades cleanly to zero in overcast heavy rain -> no isolated white sun dot!)
+  if (wet > 0.02) {
+    vec3 halfRaw = normalize(sunDir) + V;
+    vec3 H = dot(halfRaw, halfRaw) > 1e-6 ? normalize(halfRaw) : worldN;
+    float NoH = max(dot(worldN, H), 0.0);
+    float expPow = mix(28.0, 260.0, gloss * gloss);
+    float normEnergy = mix(0.04, 0.28, gloss * gloss);
+    float sunVis = 1.0 - smoothstep(0.15, 0.72, rain);
+    spec += sunColorLin * pow(NoH, expPow) * normEnergy * F * wet * jointBreak * sunVis;
+  }
 
-    // 1) Real streetlamp reflections from uLampMap (tight longitudinal shafts, never wide yellow blobs)
+  // Rainy night: razor-elongated warm lantern/shopfront + cool-white signage vertical shafts colliding with wet dark stone!
+  if (rain > 0.01 && night > 0.01) {
+    vec2 viewDelta = worldPos.xz - cameraPosition.xz;
+    vec2 viewXZ = dot(viewDelta, viewDelta) > 1e-8 ? normalize(viewDelta) : vec2(0.0, 1.0);
+    // Per-slab world normal tilts shatter the reflection streak into dancing fish-scale specular glints
+    float tiltPerturb = mix(0.72, 0.08, puddle);
+    vec2 vdRaw = viewXZ + worldN.xz * tiltPerturb;
+    vec2 vd = dot(vdRaw, vdRaw) > 1e-8 ? normalize(vdRaw) : viewXZ;
+    float distXZ = length(viewDelta);
+    float nearFade = 1.0 - smoothstep(55.0, 220.0, distXZ);
+    // Softly attenuate raw streetlamp foot ovals < 2.8m from camera (prevents clipped orange ovals in close-up bottom corners!)
+    float lampFootGuard = smoothstep(1.2, 3.4, distXZ);
+
+    // 1) Real streetlamp reflections from uLampMap (tight longitudinal shafts, soft-capped so close-ups never clip into orange blobs)
     float along = dot(lampVec, vd);
     float across = dot(lampVec, vec2(-vd.y, vd.x));
-    float widthSq = mix(0.0022, 0.00055, puddle);
+    float widthSq = mix(0.0016, 0.00048, puddle);
     float streakCore = exp(-(across * across) / widthSq)
-      * smoothstep(-0.56, -0.08, along)
-      * (1.0 - smoothstep(0.00, 0.08, along))
-      * smoothstep(0.02, 0.25, lampTexel.b);
+      * smoothstep(-0.54, -0.10, along)
+      * (1.0 - smoothstep(-0.02, 0.06, along))
+      * smoothstep(0.04, 0.28, lampTexel.b)
+      * lampFootGuard;
 
-    vec3 lanternRedAmber = vec3(1.18, 0.38, 0.08);   // ~2400K Guilin old-street red-amber lantern
-    vec3 shopGold = vec3(1.08, 0.62, 0.24);          // ~3000K warm timber shopfront light
-    vec3 streetStreakCol = mix(lampCol, mix(shopGold, lanternRedAmber, smoothstep(0.30, 0.76, lampTexel.a)), historic * 0.78);
-    float streetGain = mix(1.05, 2.85, puddle) * (0.45 + 0.55 * pow(1.0 - NoV, 1.5));
+    vec3 lanternRedAmber = vec3(1.08, 0.44, 0.14);   // ~2400K Guilin old-street red-amber lantern
+    vec3 shopGold = vec3(1.04, 0.68, 0.30);          // ~3000K warm timber shopfront light
+    vec3 streetStreakCol = mix(lampCol, mix(shopGold, lanternRedAmber, smoothstep(0.35, 0.80, lampTexel.a)), historic * 0.68);
+    float streetGain = mix(0.85, 1.95, puddle) * (0.42 + 0.58 * pow(1.0 - NoV, 1.5));
 
-    // 2) Historic street eave lanterns & shopfront virtual reflections (fills Dongxixiang / Zhengyang / Jiangnan Alley
-    //    where roadside lamp posts do not exist, matching ref #10 sharp red-amber broken vertical reflection shafts!)
+    // 2) Historic street eave lanterns & old-city 3.8m shopfront-bay virtual reflections:
+    //    3.8m bay spacing matches real Guilin narrow storefronts so even 3.5m wide sidewalks (Zhongshan/Shizijie/Jiefang)
+    //    always catch rich, slender, broken warm-gold + cool-white vertical storefront shafts across foreground & midground!
     vec3 historicStreaks = vec3(0.0);
     if (historic > 0.05 && nearFade > 0.01) {
-      float cellSize = 7.4;
+      float cellSize = 3.9;
       vec2 baseCell = floor(worldPos.xz / cellSize);
       vec2 rightXZ = vec2(-vd.y, vd.x);
-      float lanWidth = mix(0.44, 0.19, puddle);
+      float lanWidth = mix(0.36, 0.16, puddle);
       for (int ox = -1; ox <= 1; ox++) {
         for (int oz = -1; oz <= 1; oz++) {
           vec2 cId = baseCell + vec2(float(ox), float(oz));
           vec2 jitter = bsHash22(cId * 1.91 + 13.7);
           float presence = bsHash21(cId * 2.37 + 5.1);
-          // Sparse organic rhythm of hanging lanterns & illuminated shop bays (~58% cells active)
-          if (presence > 0.42) {
-            vec2 lightPos = (cId + 0.18 + 0.64 * jitter) * cellSize;
+          if (presence > 0.36) {
+            vec2 lightPos = (cId + 0.20 + 0.60 * jitter) * cellSize;
             vec2 toLight = lightPos - worldPos.xz;
-            // Longitudinal shaft stretching toward camera from each light source
             float lAlong = dot(toLight, vd);
             float lAcross = dot(toLight, rightXZ);
-            // Only reflect lights positioned ahead of the pixel along view ray (0.5m..14m ahead)
-            float shaftLong = smoothstep(0.35, 2.2, lAlong) * exp(-max(lAlong - 1.2, 0.0) * 0.22);
-            float shaftCross = exp(-(lAcross * lAcross) / (lanWidth * lanWidth * (0.8 + 0.08 * max(lAlong, 0.0))));
+            float shaftLong = smoothstep(0.55, 2.2, lAlong) * exp(-max(lAlong - 1.3, 0.0) * 0.18);
+            float shaftCross = exp(-(lAcross * lAcross) / (lanWidth * lanWidth * (0.76 + 0.06 * max(lAlong, 0.0))));
             float shaft = shaftLong * shaftCross;
             if (shaft > 0.005) {
-              vec3 lanCol = mix(shopGold, lanternRedAmber, smoothstep(0.35, 0.72, jitter.x));
-              // Slight cool-white signage accent on ~15% bays for Guilin commercial vibrancy
-              if (jitter.y > 0.86) lanCol = vec3(0.72, 0.88, 1.15);
+              vec3 lanCol = mix(shopGold, lanternRedAmber, smoothstep(0.42, 0.80, jitter.x));
+              // Balanced cool-white commercial storefront signage accent on ~44% bays (warm+cool night balance!)
+              if (jitter.y > 0.56) lanCol = vec3(0.76, 0.84, 0.94);
               historicStreaks += lanCol * shaft;
             }
           }
         }
       }
-      float histGain = historic * mix(0.64, 1.55, puddle) * (0.40 + 0.60 * pow(1.0 - NoV, 1.5)) * nearFade;
-      historicStreaks *= histGain;
+      // Subtle cool-silver wet sky/city reflection across every slab facet (B/R = 1.10 -> crisp dark wet charcoal + cool sky sheen!)
+      float facetGlint = 0.58 + 0.58 * smoothstep(-0.025, 0.025, dot(worldN.xz, vd));
+      float nightSkyF = 0.07 + 0.93 * pow(1.0 - NoV, 2.3);
+      vec3 ambientCityBounce = vec3(0.088, 0.092, 0.097) * facetGlint * nightSkyF * (0.55 + 0.45 * filmGloss);
+      float histGain = historic * mix(0.68, 1.48, max(puddle, filmGloss * 0.42)) * (0.44 + 0.56 * pow(1.0 - NoV, 1.4)) * nearFade;
+      historicStreaks = historicStreaks * histGain + ambientCityBounce * historic * nearFade;
     }
 
-    spec += rain * night * jointBreak * (
-      streetStreakCol * streakCore * streetGain * nearFade * lampDetail
-      + historicStreaks
-    );
+    vec3 rawNightSpec = streetStreakCol * streakCore * streetGain * nearFade * lampDetail + historicStreaks;
+    // Soft highlight knee prevents close-up lamp/shopfront overlaps from clipping into harsh orange pancakes
+    spec += rain * night * jointBreak * (rawNightSpec / (vec3(1.0) + rawNightSpec * 0.45));
   }
 
   return spec * flatG;
@@ -977,7 +1057,7 @@ export function bluestoneStreetSurface(material: THREE.Material): void {
 
   const previous = material.onBeforeCompile
   const prevKey = material.customProgramCacheKey()
-  material.customProgramCacheKey = () => `${prevKey}-bluestone-street-v1`
+  material.customProgramCacheKey = () => `${prevKey}-bluestone-street-v2`
 
   material.onBeforeCompile = function (shader: Shader, renderer) {
     previous.call(this, shader, renderer)
@@ -988,6 +1068,8 @@ export function bluestoneStreetSurface(material: THREE.Material): void {
       uPavingQuality: pavingQualityUniform,
     })
 
+    const has1156Overhaul = shader.fragmentShader.includes('uMaterialOverhaul')
+    const asphaltOverhaulGuard = has1156Overhaul ? 'uMaterialOverhaul < 0.5 && ' : ''
     const extraUniforms =
       ensureUniformDecl(shader.fragmentShader, 'uBluestoneTex', 'sampler2D') +
       ensureUniformDecl(shader.fragmentShader, 'uGroundUpgrade', 'float') +
@@ -1008,6 +1090,7 @@ float bsJoint;
 float bsWet;
 float bsFlatG;
 float bsHistoric;
+vec3 bsTacNightLift;
 vec3 bsWorldN;
 ${BLUESTONE_COMMON_GLSL}`,
       )
@@ -1021,10 +1104,18 @@ bsJoint = 0.0;
 bsWet = 0.0;
 bsFlatG = 0.0;
 bsHistoric = 0.0;
+bsTacNightLift = vec3(0.0);
 bsWorldN = vec3(0.0, 1.0, 0.0);
 #ifdef USE_FOG
+// Compute screen-space derivatives unconditionally in uniform control flow (GLSL ES 3.00 / ANGLE / Metal safe -> zero quad spikes on thin subdivided tactile triangles!)
+vec2 bsDxW = dFdx(vFogWorld.xz);
+vec2 bsDyW = dFdy(vFogWorld.xz);
+vec2 bsFw = max(abs(bsDxW) + abs(bsDyW), vec2(0.0005));
+float bsDuX = dFdx(vAlong);
+float bsDuY = dFdy(vAlong);
+float bsFwU = max(abs(bsDuX) + abs(bsDuY), 0.002);
+float bsFwXZSum = max(bsFw.x + bsFw.y, 0.001);
 if (uGroundUpgrade > 0.5) {
-  vec2 bsFw = max(fwidth(vFogWorld.xz), vec2(0.0005));
   float bsGeoLen = length(stGeoC);
   float bsAbsNy = bsGeoLen > 1e-10 ? abs(stGeoC.y) / bsGeoLen : 1.0;
   bsFlatG = smoothstep(0.78, 0.94, bsAbsNy);
@@ -1032,7 +1123,9 @@ if (uGroundUpgrade > 0.5) {
   if (vSurface >= 0.5 && vSurface < 1.5 && !stIsMedianGrass && !stIsVertical) {
     vec4 zw = bsZoneWeights(vFogWorld.xz);
     float histW = clamp(max(max(zw.x, zw.y), max(zw.z, zw.w)), 0.0, 1.0);
-    // Select dominant historic archetype cleanly (blends smoothly into modern granite at boundaries)
+    float oldCityW = bsOldCityWeight(vFogWorld.xz, histW);
+    float modW = max(0.0, 1.0 - histW - oldCityW);
+    // Select dominant scenic historic archetype cleanly (Dongxixiang/Zhengyang/Jiangnan/Jingjiang/Ronghu/Binjiang)
     float histStyle = 0.0;
     float bestW = zw.x;
     if (zw.y > bestW) { bestW = zw.y; histStyle = 1.0; }
@@ -1042,18 +1135,32 @@ if (uGroundUpgrade > 0.5) {
     BsEval bsRes;
     if (histW > 0.96) {
       bsRes = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, histStyle, 1.0, uRain, uPavingQuality, uTime);
-    } else if (histW < 0.04) {
+    } else if (oldCityW > 0.96) {
+      bsRes = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, 6.0, 0.90, uRain, uPavingQuality, uTime);
+    } else if (modW > 0.96) {
       bsRes = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, 5.0, 0.0, uRain, uPavingQuality, uTime);
-    } else {
+    } else if (histW >= modW) {
+      float t = clamp(histW / max(histW + oldCityW, 0.001), 0.0, 1.0);
+      BsEval bOld = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, 6.0, 0.90, uRain, uPavingQuality, uTime);
       BsEval bHist = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, histStyle, 1.0, uRain, uPavingQuality, uTime);
+      bsRes.albedo = mix(bOld.albedo, bHist.albedo, t);
+      bsRes.worldNormal = normalize(mix(bOld.worldNormal, bHist.worldNormal, t));
+      bsRes.roughness = mix(bOld.roughness, bHist.roughness, t);
+      bsRes.puddle = mix(bOld.puddle, bHist.puddle, t);
+      bsRes.joint = mix(bOld.joint, bHist.joint, t);
+      bsRes.wet = mix(bOld.wet, bHist.wet, t);
+      bsRes.historic = mix(0.90, 1.0, t);
+    } else {
+      float t = clamp(oldCityW / max(oldCityW + modW, 0.001), 0.0, 1.0);
       BsEval bMod = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, 5.0, 0.0, uRain, uPavingQuality, uTime);
-      bsRes.albedo = mix(bMod.albedo, bHist.albedo, histW);
-      bsRes.worldNormal = normalize(mix(bMod.worldNormal, bHist.worldNormal, histW));
-      bsRes.roughness = mix(bMod.roughness, bHist.roughness, histW);
-      bsRes.puddle = mix(bMod.puddle, bHist.puddle, histW);
-      bsRes.joint = mix(bMod.joint, bHist.joint, histW);
-      bsRes.wet = mix(bMod.wet, bHist.wet, histW);
-      bsRes.historic = histW;
+      BsEval bOld = bsEvalPaving(vFogWorld.xz, bsFw, stDist, bsFlatG, 6.0, 0.90, uRain, uPavingQuality, uTime);
+      bsRes.albedo = mix(bMod.albedo, bOld.albedo, t);
+      bsRes.worldNormal = normalize(mix(bMod.worldNormal, bOld.worldNormal, t));
+      bsRes.roughness = mix(bMod.roughness, bOld.roughness, t);
+      bsRes.puddle = mix(bMod.puddle, bOld.puddle, t);
+      bsRes.joint = mix(bMod.joint, bOld.joint, t);
+      bsRes.wet = mix(bMod.wet, bOld.wet, t);
+      bsRes.historic = 0.90 * t;
     }
 
     diffuseColor.rgb = bsRes.albedo;
@@ -1069,7 +1176,118 @@ if (uGroundUpgrade > 0.5) {
     bsNormalWeight = bsFlatG;
     bsActive = 1.0;
     glolPavingWetOverride = 1.0;
-  } else if (vSurface < 0.5 && uRain > 0.01 && bsFlatG > 0.1) {
+  } else if (vSurface >= 5.5 && vSurface < 6.5 && !stIsVertical && bsFlatG > 0.1) {
+    float oldCityWT = bsOldCityEnvelope(vFogWorld.xz);
+    if (oldCityWT > 0.04) {
+      // Guilin signature old-city blind path: 10cm pale-yellow narrow stone divider + same-material dark bluestone 5-rib tactile strip
+      float nearT = 1.0 - smoothstep(85.0, 220.0, stDist);
+      float tGrain = mix(0.5, texture2D(uBluestoneTex, vFogWorld.xz / 1.35).r, nearT);
+      float tBasin = texture2D(uBluestoneTex, vFogWorld.xz / 11.3).b * 0.62
+        + texture2D(uBluestoneTex, (mat2(0.8, -0.6, 0.6, 0.8) * vFogWorld.xz) / 4.1).b * 0.38;
+
+      float detW = bsDxW.x * bsDyW.y - bsDxW.y * bsDyW.x;
+      vec2 gradU = abs(detW) > 1e-10
+        ? vec2(bsDuX * bsDyW.y - bsDuY * bsDxW.y, bsDxW.x * bsDuY - bsDyW.x * bsDuX) / detW
+        : vec2(0.0);
+      float gradLen = length(gradU);
+      bool hasStrip = (vAlong >= -0.05 && vAlong <= 1.05 && gradLen > 0.35 && gradLen < 20.0);
+
+      vec3 tacCol;
+      float tacDryRough;
+      float tacWetRough;
+      float tacJoint = 0.0;
+      vec2 tacSlope = vec2(0.0);
+
+      if (hasStrip) {
+        vec2 acrossDir = gradU / gradLen;
+        vec2 alongDir = vec2(-acrossDir.y, acrossDir.x);
+        float alongM = dot(vFogWorld.xz, alongDir);
+        // Derive along-strip & cross-rib footprints analytically from hoisted uniform derivatives (zero corner quad spikes!)
+        float fwU = bsFwU;
+        float fwAlong = max(abs(dot(bsDxW, alongDir)) + abs(dot(bsDyW, alongDir)), 0.002);
+
+        // Pale-yellow narrow divider band (vAlong < 0.26) paired with 5-rib dark bluestone strip (vAlong >= 0.26)
+        float divEdge = smoothstep(0.26 - fwU, 0.26 + fwU, vAlong);
+        float divSeam = (1.0 - smoothstep(0.012, 0.012 + fwU * 1.4, abs(vAlong - 0.26))) * clamp(0.02 / max(0.02, fwU), 0.0, 1.0);
+        float outerSeam = (1.0 - smoothstep(0.015, 0.015 + fwU * 1.4, min(vAlong, 1.0 - vAlong))) * clamp(0.02 / max(0.02, fwU), 0.0, 1.0);
+
+        float divCutDist = min(fract(alongM / 0.64), 1.0 - fract(alongM / 0.64)) * 0.64;
+        float divCrossJ = (1.0 - smoothstep(0.003, 0.003 + fwAlong * 1.2, divCutDist)) * clamp(0.005 / max(0.005, fwAlong), 0.0, 1.0);
+        float divTileH = bsHash1(floor(alongM / 0.64) * 3.17 + 7.3);
+        vec3 divDry = vec3(0.495, 0.448, 0.328) * (0.95 + divTileH * 0.08 + (tGrain - 0.5) * 0.05);
+        vec3 divWet = vec3(0.385, 0.330, 0.225) * (0.96 + divTileH * 0.06 + (tGrain - 0.5) * 0.015);
+        vec3 divCol = mix(divDry, divWet, uRain * bsFlatG);
+
+        float tacU = clamp((vAlong - 0.26) / 0.74, 0.0, 1.0);
+        float ribCoord = tacU * 5.0;
+        float ribF = fract(ribCoord);
+        float fwRib = max(fwU * (5.0 / 0.74), 0.025);
+        float ribAA = clamp(0.34 / max(0.34, fwRib), 0.0, 1.0);
+        // Clean 5-rib flat-topped carved bluestone ridges (uniform-flow AA -> all 5 ribs stay razor-sharp & cleanly separated!)
+        float rise = smoothstep(0.18 - fwRib * 0.5, 0.30 + fwRib * 0.5, ribF);
+        float fall = 1.0 - smoothstep(0.70 - fwRib * 0.5, 0.82 + fwRib * 0.5, ribF);
+        float ribCrown = mix(0.50, rise * fall, ribAA);
+        float riseSlope = smoothstep(0.14, 0.24, ribF) * (1.0 - smoothstep(0.26, 0.36, ribF));
+        float fallSlope = smoothstep(0.64, 0.74, ribF) * (1.0 - smoothstep(0.76, 0.86, ribF));
+        float ribSlopeMag = (riseSlope - fallSlope) * 0.42 * ribAA * (1.0 - smoothstep(14.0, 42.0, stDist));
+
+        float tacCutDist = min(fract(alongM / 0.38), 1.0 - fract(alongM / 0.38)) * 0.38;
+        float tacCrossJ = (1.0 - smoothstep(0.003, 0.003 + fwAlong * 1.2, tacCutDist)) * clamp(0.005 / max(0.005, fwAlong), 0.0, 1.0);
+        float tacTileH = bsHash1(floor(alongM / 0.38) * 5.71 + 19.3);
+
+        // Deep wet ink-charcoal carved bluestone ribs: crisp separation between all 5 gleaming crowns & dark wet grooves day & night!
+        vec3 stoneDry = vec3(0.165, 0.170, 0.174) * (0.95 + tacTileH * 0.07 + (tGrain - 0.5) * 0.04) * mix(0.60, 1.15, ribCrown);
+        vec3 stoneWet = vec3(0.038, 0.041, 0.045) * (0.96 + tacTileH * 0.06 + (tGrain - 0.5) * 0.015) * mix(0.24, 1.38, ribCrown);
+        // Subtle crisp wet sky rim across all 5 flat crowns (readable even in deep tree/building shade in rain_day!)
+        stoneWet += vec3(0.032, 0.034, 0.037) * ribCrown * ribAA * uRain * bsFlatG;
+        vec3 ribCol = mix(stoneDry, stoneWet, uRain * bsFlatG);
+
+        tacCol = mix(divCol, ribCol, divEdge);
+        tacJoint = max(max(divSeam, outerSeam), mix(divCrossJ, tacCrossJ, divEdge));
+        // Dark carved grooves stay un-flooded (0.92 break -> all 5 ribs stay crisply separated even inside puddles & bright streetlamps!)
+        float ribTroughBreak = (1.0 - ribCrown) * divEdge * ribAA * 0.92;
+        vec3 seamCol = mix(vec3(0.044, 0.042, 0.040), vec3(0.010, 0.011, 0.013), uRain * bsFlatG);
+        tacCol = mix(tacCol, seamCol, tacJoint * 0.94);
+
+        tacDryRough = mix(0.62, mix(0.72, 0.46, ribCrown), divEdge);
+        tacWetRough = mix(0.145, mix(0.36, 0.078, ribCrown), divEdge);
+        tacWetRough = mix(tacWetRough, 0.52, tacJoint);
+        tacJoint = max(tacJoint, ribTroughBreak);
+        tacSlope = acrossDir * ribSlopeMag * divEdge * mix(1.0, 0.55, uRain * bsFlatG);
+        // Clean night readability: 5 distinct gleaming rib crowns + warm pale-yellow divider stone (zero merging into 3 bands!)
+        vec3 divNightGlow = vec3(0.056, 0.046, 0.028) * (1.0 - divEdge) * (1.0 - tacJoint);
+        vec3 ribNightGlint = vec3(0.072, 0.076, 0.082) * ribCrown * ribAA * divEdge * (1.0 - tacCrossJ);
+        bsTacNightLift = (divNightGlow + ribNightGlint) * uNight * uRain * bsFlatG * oldCityWT * (1.0 - smoothstep(18.0, 52.0, stDist));
+      } else {
+        float dots = length(fract(vFogWorld.xz * 12.0) - 0.5);
+        float dotAA = 1.0 - smoothstep(0.02, 0.08, bsFwXZSum);
+        float dome = (1.0 - smoothstep(0.16, 0.30, dots)) * dotAA;
+        vec3 dDry = vec3(0.132, 0.138, 0.142) * (0.92 + (tGrain - 0.5) * 0.12) * mix(0.84, 1.14, dome);
+        vec3 dWet = vec3(0.032, 0.036, 0.042) * (0.92 + (tGrain - 0.5) * 0.06) * mix(0.76, 1.18, dome);
+        tacCol = mix(dDry, dWet, uRain * bsFlatG);
+        tacDryRough = mix(0.58, 0.34, dome);
+        tacWetRough = mix(0.14, 0.052, dome);
+      }
+
+      float tWet = uRain * bsFlatG;
+      // Raised carved stone ribs stand above thin surface puddles (cap bsPuddle at 0.12 so grooves NEVER flood/merge ribs #4+#5!)
+      float tPuddle = smoothstep(0.46, 0.74, tBasin + (uRain - 0.55) * 0.08) * smoothstep(0.14, 0.65, uRain) * bsFlatG * 0.12;
+      float tacRough = mix(tacDryRough, mix(tacWetRough, 0.048, tPuddle), tWet);
+
+      diffuseColor.rgb = mix(diffuseColor.rgb, tacCol, oldCityWT);
+      roughnessFactor = mix(roughnessFactor, tacRough, oldCityWT);
+      metalnessFactor = mix(metalnessFactor, 0.0, oldCityWT);
+      gDetail = mix(gDetail, 1.0, oldCityWT);
+      bsWorldN = normalize(vec3(-tacSlope.x, 1.0, -tacSlope.y));
+      bsPuddle = tPuddle * oldCityWT;
+      bsJoint = tacJoint * oldCityWT;
+      bsWet = tWet * oldCityWT;
+      bsHistoric = 0.65 * oldCityWT;
+      bsNormalWeight = bsFlatG * oldCityWT;
+      bsActive = 1.0;
+      glolPavingWetOverride = max(glolPavingWetOverride, oldCityWT);
+    }
+  } else if (${asphaltOverhaulGuard}vSurface < 0.5 && uRain > 0.01 && bsFlatG > 0.1) {
     // Harmonize wet carriageway asphalt next to bluestone sidewalks (subtle tyre-track puddles + sky Fresnel)
     float rBasin = texture2D(uBluestoneTex, vFogWorld.xz / 12.7).b * 0.58
       + texture2D(uBluestoneTex, (mat2(0.8, -0.6, 0.6, 0.8) * vFogWorld.xz) / 4.9).b * 0.42;
@@ -1100,7 +1318,7 @@ if (bsActive > 0.5 && bsFlatG > 0.02) {
     vFogWorld, bsWorldN, roughnessFactor, bsPuddle, bsJoint, bsWet, bsHistoric, bsFlatG,
     uRain, uNight, uHorizon, uHazeFar, uSun, uSunColor,
     glolLampTexel, glolLampVec, glolLampPool, glolLampDetail, uLamp
-  );
+  ) + bsTacNightLift;
 }
 #endif`,
       )
@@ -1122,16 +1340,20 @@ export function bluestoneUrbanGround(material: THREE.Material): void {
   material.onBeforeCompile = function (shader: Shader, renderer) {
     previous.call(this, shader, renderer)
     shareAtmosphere(shader)
-    Object.assign(shader.uniforms, {
+    Object.assign(shader.uniforms, lampUniforms, {
       uBluestoneTex: {value: sharedBluestoneTexture()},
       uGroundUpgrade: groundUpgradeUniforms.uGroundUpgrade,
     })
 
+    const hasUrbanBump = shader.fragmentShader.includes('ugBumpH')
+    const dampenUgBump = hasUrbanBump ? 'ugBumpH *= mix(1.0, mix(0.28, 0.04, bsUgPuddle), uRain * bsUgBareMask);' : ''
     const extraUniforms =
       ensureUniformDecl(shader.fragmentShader, 'uBluestoneTex', 'sampler2D') +
       ensureUniformDecl(shader.fragmentShader, 'uGroundUpgrade', 'float') +
       ensureUniformDecl(shader.fragmentShader, 'uRain', 'float') +
-      ensureUniformDecl(shader.fragmentShader, 'uNight', 'float')
+      ensureUniformDecl(shader.fragmentShader, 'uNight', 'float') +
+      ensureUniformDecl(shader.fragmentShader, 'uLampMap', 'sampler2D') +
+      ensureUniformDecl(shader.fragmentShader, 'uLampRect', 'vec3')
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -1141,6 +1363,7 @@ ${extraUniforms}
 float bsUgPuddle;
 float bsUgFlat;
 float bsUgBareMask;
+float bsUgJoint;
 float bsUgSoftBox(vec2 p, vec2 bMin, vec2 bMax, float f) {
   vec2 s = smoothstep(bMin - f, bMin + f, p) * (1.0 - smoothstep(bMax - f, bMax + f, p));
   return s.x * s.y;
@@ -1152,7 +1375,9 @@ float bsUgSoftBox(vec2 p, vec2 bMin, vec2 bMax, float f) {
 bsUgPuddle = 0.0;
 bsUgFlat = 0.0;
 bsUgBareMask = 0.0;
+bsUgJoint = 0.0;
 #ifdef USE_FOG
+vec2 bsUgFw = max(fwidth(vFogWorld.xz), vec2(0.002));
 if (uGroundUpgrade > 0.5) {
   float bsNy = clamp(abs(normalize(vUgNormal).y), 0.0, 1.0);
   bsUgFlat = smoothstep(0.92, 0.985, bsNy);
@@ -1164,25 +1389,40 @@ if (uGroundUpgrade > 0.5) {
     float isGreen = smoothstep(0.03, 0.11, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
     bsUgBareMask = (1.0 - smoothstep(0.14, 0.28, sat)) * (1.0 - isGreen) * smoothstep(0.06, 0.14, maxC) * bsUgFlat;
 
-    // Softly harmonize setback paving around Zhengyang / Dongxixiang / Jingjiang so 25m aerial views have no hard color seams
+    // Softly harmonize setback paving across Guilin old city so shopfront aprons never clash dry or wet with bluestone sidewalks
+    float oldCitySetback = bsUgSoftBox(vFogWorld.xz, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
     float histSetback = max(
       bsUgSoftBox(vFogWorld.xz, vec2(-735.0, -740.0), vec2(-345.0, 240.0), 18.0),
       bsUgSoftBox(vFogWorld.xz, vec2(-1600.0, 45.0), vec2(-1180.0, 250.0), 18.0)
     );
-    if (histSetback > 0.01 && bsUgBareMask > 0.01) {
+    if (oldCitySetback > 0.01 && bsUgBareMask > 0.01) {
       float lum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
       vec3 neutralStone = vec3(lum * 0.96, lum * 0.97, lum * 0.96);
-      diffuseColor.rgb = mix(diffuseColor.rgb, neutralStone, histSetback * bsUgBareMask * 0.80);
+      diffuseColor.rgb = mix(diffuseColor.rgb, neutralStone, max(histSetback * 0.80, oldCitySetback * 0.55) * bsUgBareMask);
     }
 
-    // Organic rain puddles on flat urban setbacks (replaces flat uniform rain dimming)
+    // Crisp 0.8m & 3.2m paving tile joints on wet aprons (keeps shopfront tiles razor-sharp at night without flat mud fill!)
+    float ugDist = length(vFogWorld - cameraPosition);
+    float ugJFade = 1.0 - smoothstep(16.0, 56.0, ugDist);
     if (uRain > 0.01 && bsUgBareMask > 0.01) {
+      if (ugJFade > 0.01) {
+        vec2 jCell = vFogWorld.xz / 0.8;
+        vec2 jEdge = min(fract(jCell), 1.0 - fract(jCell));
+        vec2 jFw = bsUgFw / 0.8;
+        vec2 jLine = 1.0 - smoothstep(vec2(0.014), vec2(0.014) + jFw * 1.4, jEdge);
+        bsUgJoint = max(jLine.x, jLine.y) * ugJFade;
+      }
       float ugB1 = texture2D(uBluestoneTex, vFogWorld.xz / 13.1).b;
       float ugB2 = texture2D(uBluestoneTex, (mat2(0.8, -0.6, 0.6, 0.8) * vFogWorld.xz) / 4.7).b;
       float ugBasin = ugB1 * 0.58 + ugB2 * 0.42;
-      bsUgPuddle = smoothstep(0.58, 0.74, ugBasin) * smoothstep(0.15, 0.68, uRain) * bsUgBareMask;
-      diffuseColor.rgb *= mix(1.0, 0.78, bsUgPuddle);
-      roughnessFactor = mix(roughnessFactor, mix(0.26, 0.06, bsUgPuddle), uRain * bsUgBareMask * 0.75);
+      bsUgPuddle = smoothstep(0.48, 0.75, ugBasin) * smoothstep(0.15, 0.68, uRain) * bsUgBareMask;
+      // Darken wet stone setbacks coherently to deep charcoal stone (preserves crisp tile joints day & night!)
+      float ugWetDarken = mix(1.0, mix(0.76, 0.52, oldCitySetback), uRain * bsUgBareMask);
+      diffuseColor.rgb *= ugWetDarken * mix(1.0, 0.80, bsUgPuddle) * (1.0 - bsUgJoint * 0.48);
+      // Keep minimum roughness >= 0.16 and flatten ugBumpH under rain film/puddles -> ZERO blue-white GGX moonlight fireflies!
+      roughnessFactor = mix(roughnessFactor, mix(mix(0.32, 0.24, oldCitySetback), 0.16, bsUgPuddle), uRain * bsUgBareMask * 0.85);
+      roughnessFactor = mix(roughnessFactor, 0.68, bsUgJoint * (1.0 - bsUgPuddle * 0.6));
+      ${dampenUgBump}
     }
   }
 }
@@ -1196,17 +1436,60 @@ if (uGroundUpgrade > 0.5 && uRain > 0.01 && bsUgBareMask > 0.02) {
   vec3 ugV = normalize(cameraPosition - vFogWorld);
   float ugNoV = clamp(ugV.y, 0.005, 1.0);
   float ugGloss = clamp(1.0 - roughnessFactor, 0.0, 1.0);
-  float ugF = 0.024 + (max(ugGloss * ugGloss, 0.024) - 0.024) * pow(1.0 - ugNoV, 5.0);
+  float ugF = 0.028 + (max(ugGloss * ugGloss, 0.028) - 0.028) * pow(1.0 - ugNoV, 3.6);
   vec3 ugHor = pow(max(uHorizon, vec3(0.0)), vec3(2.2));
-  vec3 ugNightSky = vec3(0.045, 0.075, 0.13);
-  vec3 ugSky = mix(ugHor * vec3(0.95, 0.99, 1.05), ugNightSky, uNight);
+  // Neutral overcast silver-slate by day, dark charcoal wet stone with crisp organic puddle contrast & storefront reflections at night
+  float ugHorL = dot(ugHor, vec3(0.2126, 0.7152, 0.0722));
+  vec3 ugDaySky = mix(mix(ugHor, vec3(ugHorL), 0.52) * 0.85, vec3(0.14, 0.15, 0.16), 0.35);
+  float ugOldCity = bsUgSoftBox(vFogWorld.xz, vec2(-1820.0, -1520.0), vec2(480.0, 1320.0), 24.0);
+  float ugNear = 1.0 - smoothstep(45.0, 160.0, length(vFogWorld.xz - cameraPosition.xz));
+  float ugJointBreak = 1.0 - bsUgJoint * (1.0 - bsUgPuddle * 0.55) * 0.88;
+  vec3 ugNightSky = vec3(0.048, 0.049, 0.052);
+  vec3 ugSky = mix(ugDaySky, ugNightSky, uNight);
   #ifdef USE_ENVMAP
     float ugIblScale = 0.35;
   #else
     float ugIblScale = 1.0;
   #endif
-  float ugGain = mix(0.32, 0.92, bsUgPuddle) * uRain * bsUgBareMask * ugIblScale;
+  float ugGain = mix(mix(0.32, 0.88, bsUgPuddle), mix(0.45, 1.35, bsUgPuddle), uNight) * uRain * bsUgBareMask * ugIblScale * ugJointBreak;
   reflectedLight.indirectSpecular += ugSky * ugF * ugGain;
+  // Pure specular wet lamp & 4.0m storefront window reflections on old-city shopfront aprons (zero flat mud-brown, zero fireflies!)
+  if (uNight > 0.02 && ugOldCity > 0.02 && ugNear > 0.01) {
+    vec4 ugLamp = texture2D(uLampMap, (vFogWorld.xz - uLampRect.xy) * uLampRect.z);
+    vec2 ugLVec = (ugLamp.rg * 255.0 - 128.0) / 127.0 * 0.5;
+    vec2 ugDelta = vFogWorld.xz - cameraPosition.xz;
+    vec2 ugVd = dot(ugDelta, ugDelta) > 1e-8 ? normalize(ugDelta) : vec2(0.0, 1.0);
+    vec2 ugRight = vec2(-ugVd.y, ugVd.x);
+    float ugAlong = dot(ugLVec, ugVd);
+    float ugAcross = dot(ugLVec, ugRight);
+    float ugStreak = exp(-(ugAcross * ugAcross) / mix(0.0020, 0.0006, bsUgPuddle))
+      * smoothstep(-0.54, -0.08, ugAlong) * (1.0 - smoothstep(0.0, 0.08, ugAlong))
+      * smoothstep(0.02, 0.25, ugLamp.b);
+    vec2 ugCell = floor(vFogWorld.xz / 4.0);
+    vec3 ugShopRef = vec3(0.0);
+    for (int ox = -1; ox <= 1; ox++) {
+      for (int oz = -1; oz <= 1; oz++) {
+        vec2 cid = ugCell + vec2(float(ox), float(oz));
+        float h1 = fract(sin(dot(cid, vec2(127.1, 311.7))) * 43758.5453);
+        if (h1 > 0.34) {
+          float h2 = fract(sin(dot(cid, vec2(269.5, 183.3))) * 43758.5453);
+          vec2 lp = (cid + vec2(0.2 + 0.6 * h1, 0.2 + 0.6 * h2)) * 4.0;
+          vec2 toL = lp - vFogWorld.xz;
+          float la = dot(toL, ugVd);
+          float lc = dot(toL, ugRight);
+          float w = mix(0.42, 0.20, bsUgPuddle);
+          float sh = smoothstep(0.45, 2.0, la) * exp(-max(la - 1.1, 0.0) * 0.20) * exp(-(lc * lc) / (w * w));
+          vec3 col = h2 > 0.56 ? vec3(0.52, 0.56, 0.62) : vec3(0.78, 0.50, 0.22);
+          ugShopRef += col * sh;
+        }
+      }
+    }
+    float ugSpecF = 0.09 + 0.91 * pow(1.0 - ugNoV, 2.2);
+    vec3 ugLampSpec = vec3(0.85, 0.58, 0.26) * ugStreak * mix(0.45, 1.25, bsUgPuddle);
+    vec3 ugPuddleSheen = (vec3(0.068, 0.065, 0.062) * (0.45 + 0.55 * ugLamp.b) + ugShopRef * 0.65) * ugSpecF * mix(0.38, 1.25, bsUgPuddle);
+    vec3 ugTotalSpec = (ugLampSpec + ugPuddleSheen) * ugJointBreak * ugOldCity * bsUgBareMask * uNight * uRain * ugNear;
+    reflectedLight.indirectSpecular += ugTotalSpec / (vec3(1.0) + ugTotalSpec * 0.75);
+  }
 }
 #endif`,
       )

@@ -68,29 +68,30 @@ glolPavingWetOverride = 0.; glolLampTexel = vec4(.5, .5, 0., 0.); glolLampVec = 
   glolLampTexel = lampTexel; glolLampVec = f; glolLampPool = pool; glolLampDetail = lampDetail;
   // Only the walking surfaces catch full lamp light; embankment faces stay dark, while vertical
   // sidewalk/landmark kerbs (vSurface == 1) catch subdued grazing lamp spill instead of reading black.
-  vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
+  vec3 gnRaw = cross(dFdx(vFogWorld), dFdy(vFogWorld));
+  vec3 gn = dot(gnRaw, gnRaw) > 1e-10 ? normalize(gnRaw) : vec3(0., 1., 0.);
   float flatG = smoothstep(.75, .95, abs(gn.y));
   float lampCatch = (vSurface >= .5 && vSurface < 1.5) ? mix(.30, 1., flatG) : flatG;
-  // IDOK-779 + IDOK-1039: modulate both asphalt and bluestone/sidewalk lamp light by real albedo so
-  // night grooves stay crisp instead of washing flat into glowing yellow mud.
+  // IDOK-779 + IDOK-1039: modulate both asphalt and bluestone/sidewalk/old-city tactile lamp light by real
+  // albedo so night grooves and dark bluestone tactile strips stay crisp instead of glowing yellow mud.
   vec3 lampTint = uLamp;
+  bool isOldCityTactile = (vSurface >= 5.5 && vSurface < 6.5 && glolPavingWetOverride > .05);
   if (vSurface < .5) {
     lampTint = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .68) * clamp(diffuseColor.rgb / .1, .35, 1.15);
-  } else if (vSurface < 1.5) {
+  } else if (vSurface < 1.5 || isOldCityTactile) {
     float paveLum = clamp(dot(diffuseColor.rgb, vec3(.2126, .7152, .0722)) / .22, .06, 1.10);
-    // Dry night keeps gentle warm sodium wash; rainy night pulls diffuse wash deep & cool-neutral so
-    // sharp specular lantern streaks + 7000K sky puddles own the scene (zero glowing yellow mud!).
+    // Dry night keeps gentle warm sodium wash; rainy night keeps crisp dark-charcoal readability + warm divider stone
     vec3 dryLamp = mix(vec3(dot(uLamp, vec3(.333))), uLamp, .52);
-    vec3 wetLamp = vec3(.52, .60, .74);
+    vec3 wetLamp = vec3(.62, .60, .58);
     float rainOverride = uRain * glolPavingWetOverride;
-    lampTint = mix(dryLamp, wetLamp, rainOverride * .72) * paveLum * mix(1., .24, rainOverride);
+    lampTint = mix(dryLamp, wetLamp, rainOverride * .55) * paveLum * mix(1., .42, rainOverride);
   }
-  totalEmissiveRadiance += lampTint * uNight * (.048 + .36 * pool) * lampCatch * (1. - .35 * uRain * step(vSurface, 1.5));
+  totalEmissiveRadiance += lampTint * uNight * (.048 + .36 * pool) * lampCatch * (1. - .35 * uRain * (vSurface < 1.5 || isOldCityTactile ? 1. : 0.));
   if (vSurface < 1.5 && glolPavingWetOverride < .5) { ${WET_GLSL} }
   }
 #endif`)
   }
-  surface.customProgramCacheKey = ()=>'guilinol-street-night-8'
+  surface.customProgramCacheKey = ()=>'guilinol-street-night-9'
   furniture.onBeforeCompile = (shader:Shader)=>{
     shareAtmosphere(shader); shader.uniforms.uLamp = {value:c(look.roadLight)}
     shader.vertexShader = shader.vertexShader.replace('#include <common>',`#include <common>
@@ -210,7 +211,8 @@ ${LAMP_PARS} uniform float uNight; uniform vec3 uLamp; uniform float uRain; unif
 float glolPavingWetOverride; vec4 glolLampTexel; vec2 glolLampVec; float glolLampPool; float glolLampDetail;`).replace('#include <color_fragment>',`#include <color_fragment>
 glolPavingWetOverride = 0.; glolLampTexel = vec4(.5, .5, 0., 0.); glolLampVec = vec2(0.); glolLampPool = .184; glolLampDetail = 0.;`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 #ifdef USE_FOG
-{ vec3 gn = normalize(cross(dFdx(vFogWorld), dFdy(vFogWorld)));
+{ vec3 gnRaw = cross(dFdx(vFogWorld), dFdy(vFogWorld));
+  vec3 gn = dot(gnRaw, gnRaw) > 1e-10 ? normalize(gnRaw) : vec3(0., 1., 0.);
   float flatG = smoothstep(.75, .95, abs(gn.y));
   ${LAMP_FIELD}
   glolLampTexel = lampTexel; glolLampVec = f; glolLampPool = pool; glolLampDetail = lampDetail;

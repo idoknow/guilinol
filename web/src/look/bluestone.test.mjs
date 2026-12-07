@@ -97,6 +97,7 @@ test('resolveLandmarkBluestoneStyle whitelists historic paving and protects ruin
   assert.equal(resolveLandmarkBluestoneStyle('diecai', 'pave'), BLUESTONE_STYLE.RIVERSIDE)
   assert.equal(resolveLandmarkBluestoneStyle('wangcheng_mall', 'wangcheng_pave'), BLUESTONE_STYLE.MAIN_STREET)
 
+  assert.equal(BLUESTONE_STYLE.OLD_CITY_SIDEWALK, 6)
   // Protected / unrelated materials must return null
   assert.equal(resolveLandmarkBluestoneStyle('wangcheng_market', 'ruinGlass'), null)
   assert.equal(resolveLandmarkBluestoneStyle('wangcheng_market', 'A_surfaces'), null)
@@ -105,9 +106,10 @@ test('resolveLandmarkBluestoneStyle whitelists historic paving and protects ruin
   assert.equal(resolveLandmarkBluestoneStyle('shizijie', 'B_plaza_pave'), null)
 })
 
-test('classifyBluestoneZone assigns Guilin historic quarters cleanly and keeps Shizijie modern', () => {
+test('classifyBluestoneZone separates scenic quarters, old-city sidewalks, and outer modern granite', () => {
   const dongxi = classifyBluestoneZone(-584, -142)
   assert.ok(dongxi.mainStreet > 0.9, `dongxi mainStreet=${dongxi.mainStreet}`)
+  assert.ok(dongxi.oldCitySidewalk < 0.05, `dongxi should stay scenic, got oldCity=${dongxi.oldCitySidewalk}`)
 
   const zhengyang = classifyBluestoneZone(-612, -80)
   assert.ok(zhengyang.mainStreet > 0.9, `zhengyang mainStreet=${zhengyang.mainStreet}`)
@@ -124,8 +126,30 @@ test('classifyBluestoneZone assigns Guilin historic quarters cleanly and keeps S
   const binjiang = classifyBluestoneZone(-268, -140)
   assert.ok(binjiang.riverside > 0.9, `binjiang riverside=${binjiang.riverside}`)
 
-  const shizijie = classifyBluestoneZone(-880, -162)
-  assert.ok(shizijie.historic < 0.05, `shizijie should stay modern granite, got historic=${shizijie.historic}`)
+  // Guilin old-city municipal sidewalks (Shizijie, Zhongshan, Jiefang West, Taiping, Lequn, Yiwu, Wenming)
+  for (const [name, x, z] of [
+    ['shizijie', -880, -162],
+    ['zhongshan_mid', -900, 180],
+    ['jiefang_west', -1120, -170],
+    ['taiping', -1240, -60],
+    ['lequn', -1150, -450],
+    ['yiwu', -1060, -240],
+    ['wenming', -760, 320],
+  ]) {
+    const w = classifyBluestoneZone(x, z)
+    assert.ok(w.oldCitySidewalk > 0.9, `${name} should be old-city bluestone, got ${w.oldCitySidewalk}`)
+    assert.ok(w.historic < 0.05, `${name} should not be scenic historic, got ${w.historic}`)
+  }
+
+  // Outer modern suburbs stay clean modern granite
+  for (const [name, x, z] of [
+    ['east_modern', 900, 0],
+    ['west_outer', -2200, 0],
+    ['south_outer', -900, 1700],
+  ]) {
+    const w = classifyBluestoneZone(x, z)
+    assert.ok(w.oldCitySidewalk < 0.05 && w.historic < 0.05, `${name} should stay modern granite`)
+  }
 })
 
 test('shader chains compose cleanly without duplicate uniforms and stay IDOK-1156 IBL compatible', () => {
@@ -138,7 +162,7 @@ test('shader chains compose cleanly without duplicate uniforms and stay IDOK-115
     prevTile.call(this, shader, renderer)
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
-      '#include <common>\nuniform float uGroundUpgrade; varying float vSurface;',
+      '#include <common>\nuniform float uGroundUpgrade; varying float vSurface; varying float vAlong;',
     )
   }
   bluestoneStreetSurface(streetMat)
@@ -146,8 +170,11 @@ test('shader chains compose cleanly without duplicate uniforms and stay IDOK-115
 
   const streetShader = makeStandardShaderStub()
   streetMat.onBeforeCompile(streetShader, null)
-  assert.match(streetMat.customProgramCacheKey(), /-bluestone-street-v1$/)
+  assert.match(streetMat.customProgramCacheKey(), /-bluestone-street-v2$/)
   assert.match(streetShader.fragmentShader, /glolPavingWetOverride = 1\.0;/)
+  assert.match(streetShader.fragmentShader, /bsOldCityEnvelope\(/)
+  assert.match(streetShader.fragmentShader, /vSurface >= 5\.5 && vSurface < 6\.5/)
+  assert.match(streetShader.fragmentShader, /isOldCityTactile/)
   assert.match(streetShader.fragmentShader, /#ifdef USE_ENVMAP/)
   assert.match(streetShader.fragmentShader, /bsAnalyticReflection\(/)
   assert.equal((streetShader.fragmentShader.match(/uniform float uRain;/g) ?? []).length, 1)

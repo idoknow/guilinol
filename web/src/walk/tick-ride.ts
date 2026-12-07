@@ -2,8 +2,9 @@
 // biome-ignore-all lint/style/noNonNullAssertion: moved verbatim from walk/index.ts (IDOK-1128)
 // Walker control step, vehicle parts: test-ride watchdog, free boat, mounting and driving the car and e-bike, ride contacts (moved from walk/index.ts tickWalk, IDOK-1128).
 import {getQuietZoneAt} from '../game/quiet-zones'
-import {env} from '../look/time'
+import {atmo, env} from '../look/time'
 import {shortestAngle} from './rider-anim'
+import {computeWetBluestoneGrip, stepGroundedFootVelocity} from './wet-bluestone-slip'
 import {walkConfig as cfg, carConfig, bikeConfig} from './config'
 import {RIDER_JOINT_NAMES} from './ebike-fx'
 import {resolveTwoWheelTransition, nextHeadlightMode} from './ebike-state-coupling'
@@ -455,40 +456,33 @@ export function controlCar(
             ctx.vz += (dvz / diff) * maxDelta
           }
         }
-      } else if (inputMag <= 1e-3) {
-        const curSpd = Math.hypot(ctx.vx, ctx.vz),
-          drop = cfg.decel * step
-        if (curSpd <= drop || curSpd < 0.08) {
-          ctx.vx = ctx.vz = 0
-        } else {
-          const scale = (curSpd - drop) / curSpd
-          ctx.vx *= scale
-          ctx.vz *= scale
-        }
       } else {
-        let along = ctx.vx * ctx.wish.x + ctx.vz * ctx.wish.y
-        let latX = ctx.vx - along * ctx.wish.x,
-          latZ = ctx.vz - along * ctx.wish.y
-        const latLen = Math.hypot(latX, latZ),
-          latDrop = cfg.grip * step
-        if (latLen <= latDrop) {
-          latX = latZ = 0
-        } else {
-          const scale = (latLen - latDrop) / latLen
-          latX *= scale
-          latZ *= scale
+        const wetRain = atmo.uRain.value
+        let wetGrip: ReturnType<typeof computeWetBluestoneGrip> | undefined
+        if (wetRain > 0.1) {
+          const body = ctx.sim.body.translation()
+          wetGrip = computeWetBluestoneGrip({
+            rain: wetRain,
+            x: body.x,
+            z: body.z,
+            speed: Math.hypot(ctx.vx, ctx.vz),
+            surfaceKind: ctx.sim.groundSurface(body.x, body.z, body.y - cfg.height / 2)?.kind,
+          })
         }
-        if (along < 0) {
-          along = Math.min(tgtSpd, along + cfg.decel * cfg.pivotBoost * step)
-        } else if (along < tgtSpd) {
-          along = Math.min(tgtSpd, along + cfg.accel * step)
-        } else if (along > tgtSpd) {
-          const dropRate =
-            !ctx.crouching && !ctx.combat.f.down && !combatStaggered && along > cfg.walk * 1.1 ? 14 : cfg.decel
-          along = Math.max(tgtSpd, along - dropRate * step)
-        }
-        ctx.vx = ctx.wish.x * along + latX
-        ctx.vz = ctx.wish.y * along + latZ
+        const nextVel = stepGroundedFootVelocity(
+          ctx.vx,
+          ctx.vz,
+          ctx.wish.x,
+          ctx.wish.y,
+          inputMag,
+          tgtSpd,
+          step,
+          cfg,
+          !ctx.crouching && !ctx.combat.f.down && !combatStaggered,
+          wetGrip,
+        )
+        ctx.vx = nextVel.vx
+        ctx.vz = nextVel.vz
       }
     }
   }
