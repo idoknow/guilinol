@@ -162,6 +162,15 @@ export const NPC_ONLY_OUTFIT_IDS = [
   'top_cover_dusk',
   'bottom_cover_dusk',
   'shoes_cover_dusk',
+  'top_npc_doctor_coat',
+  'top_npc_scrubs_teal',
+  'bottom_npc_scrubs_teal',
+  'top_npc_scrubs_pink',
+  'bottom_npc_scrubs_white',
+  'top_npc_patient_gown',
+  'bottom_npc_patient_gown',
+  'top_npc_paramedic',
+  'bottom_npc_paramedic',
 ] as const
 
 const NPC_ONLY_OUTFIT_ID_SET = new Set<string>(NPC_ONLY_OUTFIT_IDS)
