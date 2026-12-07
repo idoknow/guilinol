@@ -162,10 +162,62 @@ def deck_cover(tiles):
     return STRtree(shapes), shapes
 
 
+def simplify_3d(line, deck, xy_tol=.05, y_tol=.02, max_seg=12.0):
+    """Simplify a 3D polyline preserving both horizontal and vertical deck curve accuracy, then cap segment length."""
+    line = np.asarray(line, dtype=np.float64)
+    n = len(line)
+    if n < 2:
+        return line[:, ::2], line[:, 1]
+    keep = {0, n - 1}
+    stack = [(0, n - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        p0, p1 = line[i], line[j]
+        seg_xz = p1[::2] - p0[::2]
+        seg_len2 = float(seg_xz[0]**2 + seg_xz[1]**2)
+        mid = line[i + 1:j]
+        if seg_len2 < 1e-9:
+            t = np.zeros(len(mid))
+        else:
+            t = np.clip(((mid[:, 0] - p0[0])*seg_xz[0] + (mid[:, 2] - p0[1])*seg_xz[1])/seg_len2, 0.0, 1.0)
+        proj_x = p0[0] + t*seg_xz[0]
+        proj_z = p0[2] + t*seg_xz[1]
+        proj_y = p0[1] + t*(p1[1] - p0[1])
+        xy_err = np.hypot(mid[:, 0] - proj_x, mid[:, 2] - proj_z)
+        y_err = np.abs(mid[:, 1] - proj_y)
+        score = np.maximum(xy_err/xy_tol, y_err/y_tol)
+        k = int(np.argmax(score))
+        if score[k] > 1.0:
+            idx = i + 1 + k
+            keep.add(idx)
+            stack.append((i, idx))
+            stack.append((idx, j))
+    kept = line[sorted(keep)]
+    # Subdivide any segment longer than max_seg so vertical curves and ground sampling stay tight.
+    out_xz = [kept[0, ::2]]
+    out_y = [float(kept[0, 1])]
+    for k in range(len(kept) - 1):
+        a, c = kept[k], kept[k + 1]
+        dist = float(np.hypot(c[0] - a[0], c[2] - a[2]))
+        steps = max(1, int(np.ceil(dist/max_seg)))
+        for s_idx in range(1, steps + 1):
+            frac = s_idx/steps
+            px = a[0] + (c[0] - a[0])*frac
+            pz = a[2] + (c[2] - a[2])*frac
+            if s_idx == steps:
+                py = float(c[1])
+            else:
+                py = float(deck.height(deck.line.project(Point(px, pz))))
+            out_xz.append(np.array([px, pz]))
+            out_y.append(py)
+    return np.asarray(out_xz, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
+
+
 def parapets(b, decks, tiles):
     """A 1.1 m continuous wall along every open side of the packed decks; none across any deck end/merge, and
     none where another deck carries on beyond the edge (overlapping decks at a branch)."""
-    from shapely.geometry import LineString as Line
     tree, shapes = deck_cover(tiles)
     deck_ends = [Point(*end) for d in decks for end in (d.line.coords[0], d.line.coords[-1])]
 
@@ -176,10 +228,7 @@ def parapets(b, decks, tiles):
     for deck, line, _ in chains(deck_edges(tiles, decks)):
         if len(line) < 2:
             continue
-        flat = Line(line[:, ::2]).simplify(.05)
-        pts = np.array(flat.coords)
-        # Heights at the kept points, from the nearest original vertex.
-        ys = np.array([line[np.argmin(np.hypot(line[:, 0] - x, line[:, 2] - z)), 1] for x, z in pts])
+        pts, ys = simplify_3d(line, deck)
         # First filter out invalid/branch/end segments into contiguous kept runs so curved parapets mitre seamlessly.
         runs = []
         current = []

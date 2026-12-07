@@ -137,14 +137,14 @@ brSkyFill = 0.0;
       // Top coping reveal band near vEdge ~ 0.84 + subtle damp darkening toward bottom (vEdge -> 0)
       float copingReveal = (1.0 - smoothstep(0.018, 0.048, abs(vEdge - 0.84))) * bJointFade;
       float copingLight = smoothstep(0.84, 0.98, vEdge) * 0.07;
-      float dampBottom = mix(0.84, 1.0, smoothstep(0.0, 0.55, vEdge));
-      float runnel = (gRock - 0.5) * 0.30 + (gStone - 0.5) * 0.14;
-      col *= (1.0 + copingLight + runnel + bMacro * 0.04 - formSeam * 0.20 - copingReveal * 0.18) * dampBottom;
+      float dampBottom = mix(0.90, 1.0, smoothstep(0.0, 0.55, vEdge));
+      float runnel = (gRock - 0.5) * 0.12 + (gStone - 0.5) * 0.08;
+      col *= (1.0 + copingLight + runnel + bMacro * 0.03 - formSeam * 0.12 - copingReveal * 0.10) * dampBottom;
       diffuseColor.rgb = col;
-      brRoughTarget = clamp(0.88 + (0.5 - gRock) * 0.14 + formSeam * 0.08, 0.60, 0.98);
-      brBumpH = ((gRock - 0.5) * 0.72 - formSeam * 0.75 - copingReveal * 0.65) * 0.22 * bBumpFade;
-      // Subtle daytime sky-bounce indirect lift so shaded vertical concrete girders never crush to pure black
-      brSkyFill = 0.032;
+      brRoughTarget = clamp(0.88 + (0.5 - gRock) * 0.10 + formSeam * 0.06, 0.65, 0.98);
+      brBumpH = ((gRock - 0.5) * 0.35 - formSeam * 0.45 - copingReveal * 0.35) * 0.12 * bBumpFade;
+      // Daytime sky-bounce lift so shaded girder fascias under viaducts harmonize with the concrete soffit (IDOK-1177)
+      brSkyFill = 0.16;
     }
   }
 }

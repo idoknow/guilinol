@@ -268,7 +268,7 @@ def _patch_manifest_asset(world, prop, filename, old_bytes, new_bytes):
 
 def clear_viaduct_trees(tiles, decks, report):
     """Remove trees whose trunks or crowns sit under or clip the departure viaduct decks (IDOK-1177)."""
-    zone = unary_union([d.line.buffer(d.half + 8.5) for d in decks])
+    zone = unary_union([d.line.buffer(d.half + 10.5) for d in decks])
     removed = 0
     for (x, z), tile in sorted(tiles.items()):
         trees_path = tile.path.with_suffix('.trees')
@@ -566,8 +566,71 @@ def write_lanes(world, changes):
     return written
 
 
+def _drape_final(world, fix):
+    """Post-grading drape step (fixes/zz-airport-drape.json): re-drape landside airport markings and airport
+    fences onto the final post-z-road-terrain-grade terrain surface (IDOK-1177)."""
+    from landmarks.world_surface import Surface
+    world = Path(world)
+    params = fix.get('params', {})
+    min_x = float(params.get('landsideMinX', -25605.0))
+    min_z = float(params.get('landsideMinZ', 6600.0))
+    max_z = float(params.get('landsideMaxZ', 8000.0))
+    lift = float(params.get('markingLift', 0.045))
+    surface = Surface(world)
+    report = dict(markings=0, fences=0)
+
+    # 1. Re-drape landside white parking markings to final terrain surface.
+    mpath = world/'airport-markings.json'
+    if mpath.exists():
+        old_bytes = mpath.stat().st_size
+        data = json.loads(mpath.read_text())
+        coords = data.get('marking_white')
+        if coords:
+            pts = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
+            mask = (pts[:, 0] > min_x) & (pts[:, 2] >= min_z) & (pts[:, 2] <= max_z)
+            for i in np.flatnonzero(mask):
+                g = surface.sample(float(pts[i, 0]), float(pts[i, 2]), include_peaks=False)[0]
+                if not np.isfinite(g):
+                    continue
+                ny = round(float(g) + lift, 3)
+                if abs(ny - pts[i, 1]) > 1e-4:
+                    coords[i*3 + 1] = ny
+                    report['markings'] += 1
+        if report['markings']:
+            mpath.write_text(json.dumps(data, separators=(',', ':')))
+            _patch_manifest_asset(world, 'airportMarkings', mpath.name, old_bytes, mpath.stat().st_size)
+
+    # 2. Re-drape airport perimeter fences whose end heights diverged after terrain grading.
+    ppath = world/'airport-props.json'
+    if ppath.exists():
+        old_bytes = ppath.stat().st_size
+        data = json.loads(ppath.read_text())
+        for row in data.get('fence', []):
+            x, y, z, yaw = float(row[0]), float(row[1]), float(row[2]), float(row[3])
+            span = float(row[6])
+            dx, dz = 0.5*span*np.sin(yaw), 0.5*span*np.cos(yaw)
+            g0 = surface.sample(x - dx, z - dz, include_peaks=False)[0]
+            g1 = surface.sample(x + dx, z + dz, include_peaks=False)[0]
+            if not (np.isfinite(g0) and np.isfinite(g1)):
+                continue
+            mid = round(float(g0 + g1)/2, 4)
+            rise = round(float(g1 - g0), 4)
+            if abs(mid - y) > 1e-3 or abs(rise - float(row[7])) > 1e-3:
+                row[1] = mid
+                row[7] = rise
+                report['fences'] += 1
+        if report['fences']:
+            ppath.write_text(json.dumps(data, separators=(',', ':')))
+            _patch_manifest_asset(world, 'airportProps', ppath.name, old_bytes, ppath.stat().st_size)
+
+    print('zz-airport-drape', json.dumps(report))
+    return f"{report['markings']} markings, {report['fences']} fences draped"
+
+
 def apply(world, fix):
-    """Fix step for fixes/airport-frontage.json (see pipeline/fixes.py)."""
+    """Fix step for fixes/airport-frontage.json and fixes/zz-airport-drape.json (see pipeline/fixes.py)."""
+    if fix.get('fix') == 'zz-airport-drape':
+        return _drape_final(world, fix)
     world = Path(world)
     manifest = json.loads((world/'manifest.json').read_text())
     before = {chunk['file']: chunk['bytes'] for chunk in manifest['chunks']}
