@@ -109,7 +109,7 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 
 - 只读 `signals.mjs` 求值的灯色，不自己计时。
 - 随机数来自 `rng(seed)`（mulberry32），同样的种子和输入得到同样的结果。
-- 不依赖浏览器 API；rt 里直接 import 本文件（服务端城市车流：`lib/traffic-core/city.mjs`，压测 `npm run bench:city-traffic`）。
+- 不依赖浏览器 API；rt 里直接 import 本文件（服务端城市车流见 [服务端城市车流](traffic-rt.md)）。
 - `obstacles` 超过 8 个时，每辆车只看 70 m 内的障碍（rt 会传入全城的玩家）。
 - 细节层次（只给 rt 用）：宿主可以给车设 `lodSkip`（本步不推进）和 `lodScale`（步长倍数），让没人看得见的车降频推进。
 

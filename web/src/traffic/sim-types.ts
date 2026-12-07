@@ -308,6 +308,10 @@ export type Actor = {
   brake?: boolean
   /** IDOK-1162: core intent (cruise/follow/signal/yield/laneChange/uturn/stop/crosswalk/turn). */
   coreIntent?: string
+  /** IDOK-1164: id of the rt (server) vehicle this actor shows; unset = driven locally. */
+  remote?: number
+  /** IDOK-1164: fixed appearance draw for rt vehicles (same model and paint on every client). */
+  variantSeed?: readonly [number, number]
   lookAtOfficer?: boolean
   pullOverTargetDodge?: number
   pullOverTargetLocalZ?: number

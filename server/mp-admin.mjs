@@ -358,6 +358,16 @@ export function multiplayer(pool,env,{cache}={}){
         return json(await response.json().catch(()=>({error:'rt'})),response.status)
       }catch{return json({error:'联机服务不可用'},503)}
     }
+    // IDOK-1164：城市车流（rt worker 运算）运行数据；?id= 查单车状态机
+    if(path==='admin/traffic/live'&&request.method==='GET'){
+      if(!env.RT_ADMIN_TOKEN)return json({error:'disabled'},503)
+      const id=Number(params.get('id'))
+      try{
+        const response=await fetch(`${base}/admin/traffic${Number.isInteger(id)&&id>0?`?id=${id}`:''}`,{headers:{'X-Admin-Token':env.RT_ADMIN_TOKEN},signal:AbortSignal.timeout(3500),redirect:'error'})
+        if(response.status===404)return json({error:'联机服务还没有服务端车流（等待发版）'},503)
+        return json(await response.json().catch(()=>({error:'rt'})),response.status)
+      }catch{return json({error:'联机服务不可用'},503)}
+    }
     if(path==='admin/mp'&&request.method==='GET'){
       let snapshot
       try{snapshot=await state()}catch{return down()}

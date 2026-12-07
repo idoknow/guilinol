@@ -461,7 +461,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       let entry=variants.get(actor)
       const spec=actor.kind==='scooter'?resolveTwoWheelSpec(actor):undefined
       if(!entry||(spec&&(entry.subtype!==spec.subtype||entry.violation!==spec.violation||entry.violationMask!==spec.violationMask||entry.noHelmet!==spec.noHelmet))){
-        const u=entry?.u??variantRandom(),v=entry?.v??variantRandom()
+        // IDOK-1164: rt cars carry a fixed draw so every client paints the same car the same way.
+        const u=entry?.u??actor.variantSeed?.[0]??variantRandom(),v=entry?.v??actor.variantSeed?.[1]??variantRandom()
         if(spec){
           const pair=models.twoWheelVariant(spec.subtype,spec.violation,u,v,spec.noHelmet,spec.violations)
           entry={full:pair.full,bare:pair.bare,subtype:spec.subtype,violation:spec.violation,violationMask:spec.violationMask,noHelmet:spec.noHelmet,u,v}
