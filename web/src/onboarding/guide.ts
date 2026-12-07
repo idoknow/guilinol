@@ -228,8 +228,9 @@ async function presentCard():Promise<void> {
       <div class="gp-foot"><span>卡号</span><b class="gp-uid"></b><i class="gp-seal">桂</i></div>
     </div>
     <p class="gp-line"><b>柜员</b><span>欢迎来到桂林！这是你的 ${PASS_NAME}，朋友扫码就能看到你。</span></p>`
-  root.querySelector('.gp-name')!.textContent = '新市民'
-  root.querySelector('.gp-uid')!.textContent = '——'
+  const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid')
+  if(nameEl) nameEl.textContent = '新市民'
+  if(uidEl) uidEl.textContent = '——'
   document.body.append(root)
   // 卡面是弹窗：把鼠标还给玩家（IDOK-1176），收进背包后点画面即可恢复锁定。
   document.exitPointerLock?.()
@@ -255,15 +256,17 @@ async function presentCard():Promise<void> {
 async function fillIdentity(root:HTMLElement) {
   const who = await readMe()
   if(!root.isConnected) return
-  root.querySelector('.gp-name')!.textContent = who.nickname?.trim()||'新市民'
+  const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid')
+  if(nameEl) nameEl.textContent = who.nickname?.trim()||'新市民'
   const uid = typeof who.uid==='number'?String(who.uid):''
-  root.querySelector('.gp-uid')!.textContent = uid||'——'
+  if(uidEl) uidEl.textContent = uid||'——'
   await fillPhoto(root,uid)
 }
 
 /** 卡面头像：按当前角色外观用截图舞台实时渲染（与背包装饰同一来源），失败回落已上传的卡面照片。 */
 async function fillPhoto(root:HTMLElement,uid:string) {
-  const slot = root.querySelector('.gp-photo')!
+  const slot = root.querySelector('.gp-photo')
+  if(!slot) return
   const avatar = currentAvatar()
     ?? await fetch('/api/me/avatar',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{avatar?:unknown}>:null).then(j=>j?.avatar).catch(()=>null)
   if(avatar&&root.isConnected) {
@@ -275,9 +278,11 @@ async function fillPhoto(root:HTMLElement,uid:string) {
       stage = creatorStage(host,true,true)
       await stage.apply(avatar as Parameters<typeof stage.apply>[0]); stage.frameHead(true,0.955); stage.angle(0.35)
       await new Promise(resolve=>setTimeout(resolve,900))
-      if(!root.isConnected) return
-      const square = document.createElement('canvas'); square.width = square.height = 192
-      square.getContext('2d')!.drawImage(host.querySelector('canvas')!,0,0,192,192)
+      const shot = host.querySelector('canvas'), square = document.createElement('canvas')
+      square.width = square.height = 192
+      const ctx = square.getContext('2d')
+      if(!root.isConnected||!shot||!ctx) return
+      ctx.drawImage(shot,0,0,192,192)
       const img = new Image(); img.alt = ''; img.src = square.toDataURL('image/webp',0.88)
       slot.replaceChildren(img)
       return
