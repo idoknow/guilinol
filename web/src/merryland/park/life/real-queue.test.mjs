@@ -733,3 +733,48 @@ test('② 反证：满队溢出时牌坊外入队首帧调用 playerQueue(qArc) 
   const lastArc = Math.max(...queueMembers(sim, 'west.journey', maxArc + 5).map(m => m.arc))
   assert.ok((q0.capLeft ?? 0) >= lastArc + 0.79, `首帧 capLeft=${q0.capLeft} 应立即重算并 ≥ lastArc(${lastArc.toFixed(2)}) + 0.80`)
 })
+
+test('本地测试 F 无需等待：fastForward 逐步推进 queue→load→seating→ride→unseating→idle 全走正式事件零泄漏', async () => {
+  const { geo, rideS } = await ride('europe.kart')
+  const events = []
+  const end = geo.board[geo.board.length - 1]
+  const env = {
+    moving: true, // 故意给 moving=true 验证 fastForward 无视停稳等待
+    ground: () => 1.6,
+    seat(o) {
+      o.x = end[0]
+      o.y = 2.0
+      o.z = end[1]
+      o.yaw = 0.5
+      return true
+    },
+  }
+  const rider = createRider(geo, { rideS, onEvent: ev => events.push(ev) })
+  assert.equal(rider.join({ x: geo.arch.x, y: 1.6, z: geo.arch.z, yaw: 0 }, 12), true)
+  assert.equal(rider.stage, 'queue')
+
+  // 1. queue -> load
+  assert.equal(rider.fastForward(env), true)
+  assert.equal(rider.stage, 'load')
+  assert.ok(Math.hypot(rider.pose.x - end[0], rider.pose.z - end[1]) < 0.05, 'queue 快进应直接落到上客点')
+
+  // 2. load -> seating（无视 moving=true）
+  assert.equal(rider.fastForward(env), true)
+  assert.equal(rider.stage, 'seating')
+
+  // 3. seating -> ride
+  assert.equal(rider.fastForward(env), true)
+  assert.equal(rider.stage, 'ride')
+
+  // 4. ride -> unseating（无视 rideS 与 moving=true）
+  assert.equal(rider.fastForward(env), true)
+  assert.equal(rider.stage, 'unseating')
+
+  // 5. unseating -> idle（发 platform 恢复显隐并落出口闸外）
+  assert.equal(rider.fastForward(env), true)
+  assert.equal(rider.stage, 'idle')
+  const exitEnd = geo.exitPath[geo.exitPath.length - 1]
+  assert.ok(Math.hypot(rider.pose.x - exitEnd[0], rider.pose.z - exitEnd[1]) < 0.05, '出站快进应落出口闸外终点')
+  assert.deepEqual(events, ['enter-queue', 'gate-open', 'reach-load', 'seat', 'ride-start', 'ride-end', 'unseat', 'platform', 'exit-gate', 'released'])
+  assert.equal(rider.fastForward(env), false, 'idle 再次 fastForward 应返回 false')
+})

@@ -524,6 +524,34 @@ export function planEnclosure(a: AttractionSpec, maze: MazePlan, ctx: EnclosureC
     const lFirst = Math.hypot(L[0][0] - c0[0], L[0][1] - c0[1]) < Math.hypot(L[0][0] - c1[0], L[0][1] - c1[1])
     L[0] = lFirst ? c0 : c1
     R[0] = lFirst ? c1 : c0
+    // 引道栏杆外扩 ±0.66 m 若擦进实心墙（如中国城南敌台壁）：按 0.2 m 采样线段判交，仅擦墙折点朝中心线内收出墙外 9 cm（覆盖立柱半宽 5 cm）
+    const hitWall = (x: number, z: number) => {
+      const o = insideObstacle(x, z, 0.09, ctx.extra)
+      return o !== null && o !== ownObs
+    }
+    const segClear = (p0: XZ, p1: XZ) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) / 0.2))
+      for (let k = 0; k <= n; k++) {
+        if (hitWall(p0[0] + ((p1[0] - p0[0]) * k) / n, p0[1] + ((p1[1] - p0[1]) * k) / n)) return false
+      }
+      return true
+    }
+    const pullClear = (side: XZ[]) => {
+      for (let i = 1; i < side.length - 1; i++) {
+        if (segClear(side[i - 1], side[i]) && segClear(side[i], side[i + 1])) continue
+        const p = side[i]
+        const c = corrLine[i]
+        for (let u = 0.06; u <= 0.5; u += 0.04) {
+          const q: XZ = [p[0] + (c[0] - p[0]) * u, p[1] + (c[1] - p[1]) * u]
+          if (segClear(side[i - 1], q) && segClear(q, side[i + 1])) {
+            side[i] = q
+            break
+          }
+        }
+      }
+    }
+    pullClear(L)
+    pullClear(R)
     splitSegs(L, corridor)
     splitSegs(R, corridor)
   }

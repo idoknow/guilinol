@@ -176,16 +176,29 @@ export function createModHost(ctx: ModCtx, mods: readonly ParkMod[] = collectMod
     }
   }
   const owner = () => live.find(x => x.m.busy?.())
+  const isFast = () => {
+    if (typeof location === 'undefined') return false
+    const h = location.hostname
+    if (h !== '127.0.0.1' && h !== 'localhost') return false
+    const qs = new URLSearchParams(location.search)
+    const off = (v: string | null) => v === '0' || v === 'false'
+    if (off(qs.get('fastFlow'))) return false
+    if (qs.has('fastFlow')) return true
+    if (typeof navigator !== 'undefined' && navigator.webdriver) return false
+    return qs.has('verify') && !off(qs.get('verify'))
+  }
+  const withSkip = (h: ModHud | null): ModHud | null =>
+    h && isFast() && ctx.ride?.().stage === 'ride' && !h.prompt.includes('跳过') ? { ...h, prompt: `${h.prompt} · N 跳过下车` } : h
   return {
     group,
     ids: live.map(x => x.id),
     get busy() { return !!owner() },
     hud() {
       const o = owner()
-      if (o) return o.m.hud?.() ?? null
+      if (o) return withSkip(o.m.hud?.() ?? null)
       for (const x of live) {
         const h = x.m.hud?.()
-        if (h) return h
+        if (h) return withSkip(h)
       }
       return null
     },
