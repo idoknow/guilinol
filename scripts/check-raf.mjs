@@ -25,7 +25,7 @@ export const allowed = {
   'drinks/npc/preview.ts': {max: 1, kind: 'once', why: '等一帧'},
   'drone/index.ts': {max: 1, kind: 'once', why: '显示遮罩'},
   'mifen/upgrade.ts': {max: 1, kind: 'once', why: '加 class'},
-  'onboarding/guide.ts': {max: 1, kind: 'once', why: '加 class'},
+  'onboarding/guide.ts': {max: 3, kind: 'once', why: '加 class、卡面头像等舞台双帧后抓图'},
   'play/map.ts': {max: 2, kind: 'once', why: '布局后重画、定位'},
   'traffic-duty/story/portraits.ts': {max: 1, kind: 'once', why: '让出一帧'},
   'ui/about.ts': {max: 1, kind: 'once', why: '量布局后滚动'},

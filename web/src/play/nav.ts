@@ -11,7 +11,8 @@ import './nav.css'
 // 性能约束（issue 第 7 条）：
 //  - 寻路（图构建 + A*）在 route-worker 里，只在设定目的地、偏离重算（≥3 s 一次）、换乘交通方式时各跑一次；
 //  - 路线几何只在拿到新路线时重建；之后每秒一次的“补高度”只改已存在顶点的 y（远处 chunk 加载后才知道地面高），
-//    高度来自 chunk 地面网格的规则网格插值，不做 raycast；
+//    远端高度来自 chunk 地面网格的规则网格插值；玩家物理环内每个采样点再一次性升级为真实路表/桥面（support 查询，
+//    1 Hz 增量、每点只查一次），不做每帧 raycast；
 //  - 每帧只做窗口内的投影求进度、箭头定位，全部复用预分配对象。
 
 export interface NavTarget {x:number; z:number; name:string}
@@ -31,6 +32,9 @@ const NEAR_TURN = 30, NEAR_TURN_K = .7
 const STRAIGHT_RETRY_MS = 6000, STRAIGHT_RETRY_M = 30
 const WIDTH = [2.6,2.2,1.7,1.2]  // ribbon width (m) by atlas road class 0 arterial … 3 path
 const LIFT = .4
+// IDOK-1176 返修：terrain alone misses the baked road crown / bridge deck (street-worker lifts them), so inside the
+// physics ring each sample is upgraded once to the real walking/driving surface (sok 2); beyond it stays coarse (1).
+const PHYS_R = 96, REF_HI = 1.6, PRECISE_BELOW = .6, PRECISE_ABOVE = 2.5
 
 function chevronTexture() {
   const c = document.createElement('canvas'); c.width = 64; c.height = 128
@@ -259,14 +263,42 @@ export function navigation(host:Host, opts:{visible():boolean; onEnd(source:NavS
       sy[i] = Math.max(y,Number.isFinite(yl)?yl:y,Number.isFinite(yr)?yr:y)
       sok[i] = 1; changed = true
     }
-    // decks: linear between the last terrain sample before and the first after
+    // decks: linear between the last terrain sample before and the first after; re-interpolate a coarse run once its
+    // ends were upgraded, so the bridge approach does not keep a stale chord
     for(let i=0;i<count;i++){
-      if(!sdeck[i]||sok[i]) continue
+      if(!sdeck[i]) continue
       let j = i; while(j<count&&sdeck[j]) j++
       const a = i-1, b = j<count?j:-1
-      if(a>=0&&b>=0&&sok[a]&&sok[b]) for(let k=i;k<j;k++){sy[k] = sy[a]+(sy[b]-sy[a])*(sd[k]-sd[a])/((sd[b]-sd[a])||1); sok[k] = 1; changed = true}
-      else if(a>=0&&b<0&&sok[a]) for(let k=i;k<j;k++){sy[k] = sy[a]; sok[k] = 1; changed = true}
+      if(a>=0&&sok[a]&&(b<0||sok[b])) {
+        for(let k=i;k<j;k++){
+          const v = b>=0?sy[a]+(sy[b]-sy[a])*(sd[k]-sd[a])/((sd[b]-sd[a])||1):sy[a]
+          if(!sok[k]){sy[k] = v; sok[k] = 1; changed = true}
+          else if(sok[k]===1&&Math.abs(sy[k]-v)>1e-3){sy[k] = v; changed = true}
+        }
+      }
       i = j
+    }
+    // precise pass: inside the physics ring the baked road / deck is the truth, not the terrain under it. Two reference
+    // heights (coarse and coarse+REF_HI) because a bridgehead road can sit >1 m above the terrain chord; results far
+    // below/above the coarse estimate are a missing collider or an overpass, not this road, and are discarded.
+    const w = host.walker() as (ReturnType<Host['walker']>&{supportAt?(x:number,z:number,refY:number):{y:number}|null})|undefined
+    const sup = w?.active?w.supportAt:undefined
+    if(sup){
+      const p = here()
+      for(let i=0;i<count;i++){
+        if(sok[i]!==1) continue
+        const dx = sx[i]-p.x, dz = sz[i]-p.z
+        if(dx*dx+dz*dz>PHYS_R*PHYS_R) continue
+        const base = sy[i]
+        let best = -Infinity
+        for(const [ox,oz] of [[0,0],[snx[i],snz[i]],[-snx[i],-snz[i]]]){
+          for(const ref of [base,base+REF_HI]){
+            const s = sup(sx[i]+ox,sz[i]+oz,ref)
+            if(s&&Number.isFinite(s.y)&&s.y>=base-PRECISE_BELOW&&s.y<=base+PRECISE_ABOVE) best = Math.max(best,s.y)
+          }
+        }
+        if(best>-Infinity){sy[i] = best; sok[i] = 2; changed = true}
+      }
     }
     if(!changed&&!all) return
     const position = objects?.ribbon.geometry.getAttribute('position') as THREE.BufferAttribute|undefined

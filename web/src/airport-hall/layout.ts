@@ -49,8 +49,8 @@ export const SERVICE_COUNTER = {
 
 /** Queue stanchion rails in front of the desk (IDOK-1176): two thin rails, the lane opens at the east end. */
 export const SERVICE_RAILS: readonly Rect[] = [
-  rect('counter-rail-n', -14.24, -12.36, SERVICE_COUNTER.desk.minZ - .44, SERVICE_COUNTER.desk.minZ - .36),
-  rect('counter-rail-s', -14.24, -12.36, SERVICE_COUNTER.desk.maxZ + .36, SERVICE_COUNTER.desk.maxZ + .44),
+  rect('counter-rail-n', -14.62, -12.36, SERVICE_COUNTER.desk.minZ - .44, SERVICE_COUNTER.desk.minZ - .36),
+  rect('counter-rail-s', -14.62, -12.36, SERVICE_COUNTER.desk.maxZ + .36, SERVICE_COUNTER.desk.maxZ + .44),
 ]
 
 export const SEAT_BLOCKS: readonly Rect[] = [

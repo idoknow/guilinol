@@ -44,11 +44,11 @@ export function isTextInputTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * 小香港 / 十字街 indoor scenes: the walker is held, but they are not menus. Movement keys and pointer lock carry
- * across the stairwell swap so the street walk resumes mid-stride on the way out.
+ * 小香港 / 十字街 / 机场到达厅 indoor scenes: the walker is held, but they are not menus. Movement keys and pointer lock
+ * carry across the stairwell swap so the street walk resumes mid-stride on the way out.
  */
 export function isIndoorSceneActive(doc: Document = document): boolean {
-  return doc.body.dataset.xxgActive === '1' || doc.body.dataset.szjActive === '1'
+  return doc.body.dataset.xxgActive === '1' || doc.body.dataset.szjActive === '1' || doc.body.dataset.aptActive === '1'
 }
 
 function hasBodyModalFlag(doc: Document, options?: {ignoreIndoor?: boolean; ignoreFineTerminal?: boolean}): boolean {

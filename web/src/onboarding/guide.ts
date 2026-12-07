@@ -3,6 +3,7 @@ import {hits} from '../input/keymap'
 import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
 import {creatorStage} from '../ui/creator-stage'
 import {currentAvatar} from '../walk/character'
+import {defaultAvatar,type Avatar} from '../../../lib/avatar'
 import type {HallXZ} from '../airport-hall/frame'
 import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
@@ -54,7 +55,10 @@ const toast = (text:string,ms = 2800)=>window.dispatchEvent(new CustomEvent('wal
 
 interface Me {uid?:number;nickname?:string}
 let me:Promise<Me>|undefined
-const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Me>:({} as Me)).catch(()=>({} as Me))
+// 瞬时失败（401、断网）不缓存整局：下次读重试
+const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'})
+  .then(r=>{if(!r.ok) throw new Error(`me ${r.status}`); return r.json() as Promise<Me>})
+  .catch(e=>{me = undefined; throw e})
 
 export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
   /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
@@ -62,7 +66,7 @@ export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typ
 
 export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):NewcomerGuide {
   let step:GuideStep = hasPass()?'door':'pass'
-  let disposed = false, claiming = false, lastTaxi = 'idle', doneAt = 0, clock = 0
+  let disposed = false, claiming = false, lastTaxi = 'idle', doneAt = 0, clock = 0, warmed = false
   let shownGuide:readonly HallXZ[]|null|undefined
   const welcome = freeRideAvailable()
 
@@ -140,6 +144,7 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
       if(fading&&music.volume<.01){music.pause(); if(step==='done'||!card.isConnected) releaseMusic()}
     }
     const indoor = host.hall.isIndoor(), phase = host.taxiPhase()
+    if(!warmed&&indoor){warmed = true; prewarmPassCard()}
     if(mode==='counter') {
       if(hasPass()){dispose(); return}
       if(!claiming) action(`领取 ${PASS_NAME}`,'F',nearCounter()?claim:null)
@@ -234,7 +239,8 @@ async function presentCard():Promise<void> {
   document.body.append(root)
   // 卡面是弹窗：把鼠标还给玩家（IDOK-1176），收进背包后点画面即可恢复锁定。
   document.exitPointerLock?.()
-  void fillIdentity(root)
+  prewarmPassCard()
+  fillCard(root)
   const bag = document.querySelector('.hud-me')?.getBoundingClientRect()
   const card = root.querySelector<HTMLElement>('.gp-card')!
   const r = card.getBoundingClientRect()
@@ -252,44 +258,49 @@ async function presentCard():Promise<void> {
   })
 }
 
-/** 昵称与卡号：读到即补上（登录昵称，未登录用默认称呼），不因接口慢而留白（IDOK-1176）。 */
-async function fillIdentity(root:HTMLElement) {
-  const who = await readMe()
-  if(!root.isConnected) return
-  const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid')
-  if(nameEl) nameEl.textContent = who.nickname?.trim()||'新市民'
+/** 卡面身份（IDOK-1176 返修）：进到达厅就预热，昵称与头像并行就绪，领卡弹出即展示；游客也有默认外观的 3D 头像。 */
+interface CardIdentity {name:string;uid:string;img:string|null}
+let identity:Promise<CardIdentity>|undefined
+export function prewarmPassCard(){void buildIdentity()}
+function buildIdentity(){return identity ??= makeIdentity()}
+async function makeIdentity():Promise<CardIdentity>{
+  const whoP = readMe().catch(()=>({} as Me))
+  const imgP = renderAvatar().catch(()=>null)
+  const who = await whoP
   const uid = typeof who.uid==='number'?String(who.uid):''
-  if(uidEl) uidEl.textContent = uid||'——'
-  await fillPhoto(root,uid)
+  const img = (await imgP)??(uid?`/api/citizen/${uid}/photo`:null)
+  return {name:who.nickname?.trim()||'新市民',uid,img}
 }
 
-/** 卡面头像：按当前角色外观用截图舞台实时渲染（与背包装饰同一来源），失败回落已上传的卡面照片。 */
-async function fillPhoto(root:HTMLElement,uid:string) {
-  const slot = root.querySelector('.gp-photo')
-  if(!slot) return
+/** 头像源：本机角色外观 → 已上传卡面 → 默认外观（与街面人物同一回落），截图舞台实时渲染。 */
+async function renderAvatar():Promise<string|null>{
   const avatar = currentAvatar()
     ?? await fetch('/api/me/avatar',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<{avatar?:unknown}>:null).then(j=>j?.avatar).catch(()=>null)
-  if(avatar&&root.isConnected) {
-    const host = document.createElement('div')
-    host.style.cssText='position:fixed;left:-500px;top:0;width:192px;height:192px;pointer-events:none'
-    document.body.append(host)
-    let stage:ReturnType<typeof creatorStage>|undefined
-    try {
-      stage = creatorStage(host,true,true)
-      await stage.apply(avatar as Parameters<typeof stage.apply>[0]); stage.frameHead(true,0.955); stage.angle(0.35)
-      await new Promise(resolve=>setTimeout(resolve,900))
-      const shot = host.querySelector('canvas'), square = document.createElement('canvas')
-      square.width = square.height = 192
-      const ctx = square.getContext('2d')
-      if(!root.isConnected||!shot||!ctx) return
-      ctx.drawImage(shot,0,0,192,192)
-      const img = new Image(); img.alt = ''; img.src = square.toDataURL('image/webp',0.88)
-      slot.replaceChildren(img)
-      return
-    } catch {/* 回落上传照片 */} finally { stage?.dispose(); host.remove() }
-  }
-  if(uid&&root.isConnected) {
-    const img = new Image(); img.alt = ''; img.src = `/api/citizen/${uid}/photo`
-    img.onload = ()=>{if(root.isConnected) slot.replaceChildren(img)}
-  }
+    ?? defaultAvatar()
+  const host = document.createElement('div')
+  host.style.cssText='position:fixed;left:-500px;top:0;width:192px;height:192px;pointer-events:none'
+  document.body.append(host)
+  let stage:ReturnType<typeof creatorStage>|undefined
+  try {
+    stage = creatorStage(host,true,true)
+    await stage.apply(avatar as Avatar); stage.frameHead(true,0.955); stage.angle(0.35)
+    // reduced+capture 下构图与姿态即刻生效：等舞台真画两帧就抓图，慢机器不再盲等
+    await new Promise<void>(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))
+    const shot = host.querySelector('canvas'), square = document.createElement('canvas')
+    square.width = square.height = 192
+    const ctx = square.getContext('2d')
+    if(!shot||!ctx) return null
+    ctx.drawImage(shot,0,0,192,192)
+    return square.toDataURL('image/webp',0.88)
+  } catch {return null} finally {stage?.dispose(); host.remove()}
+}
+
+function fillCard(root:HTMLElement) {
+  void buildIdentity().then(id=>{
+    if(!root.isConnected) return
+    const nameEl = root.querySelector('.gp-name'), uidEl = root.querySelector('.gp-uid'), slot = root.querySelector('.gp-photo')
+    if(nameEl) nameEl.textContent = id.name
+    if(uidEl) uidEl.textContent = id.uid||'——'
+    if(slot&&id.img){const img = new Image(); img.alt=''; img.src = id.img; slot.replaceChildren(img)}
+  })
 }

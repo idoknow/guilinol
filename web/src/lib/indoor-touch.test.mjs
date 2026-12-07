@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createIndoorLook } from './indoor-touch.ts'
-import { isModalOrOverlayOpen } from '../walk/input-guard.ts'
+import { isModalOrOverlayOpen, isIndoorSceneActive } from '../walk/input-guard.ts'
 
 function ev(over) {
   const e = { button: 0, pointerId: 1, pointerType: 'touch', clientX: 0, clientY: 0, target: { tagName: 'CANVAS' }, stopped: false, ...over }
@@ -64,7 +64,7 @@ test('mouse drags at 1:1, and nothing happens on the street', () => {
 })
 
 test('desktop: a click on the scene locks the cursor, and locked moves turn the view', () => {
-  const doc = { pointerLockElement: null, body: { dataset: {} } }
+  const doc = { pointerLockElement: null, querySelector: () => null, body: { dataset: {}, hasAttribute: () => false } }
   const prev = globalThis.document
   globalThis.document = doc
   try {
@@ -96,4 +96,29 @@ test('IDOK-1176: the Guilin Pass card is a dialog, so ui/walk hands the cursor b
   const fake = present => ({ body: { dataset: {}, hasAttribute: () => false }, querySelector: sel => (present && sel.includes('.gp-claim') ? {} : null) })
   assert.equal(isModalOrOverlayOpen(fake(true)), true, 'open card releases the lock')
   assert.equal(isModalOrOverlayOpen(fake(false)), false, 'no card, no block')
+})
+
+test('IDOK-1176 rework: an open map or pass card blocks the indoor click-to-lock', () => {
+  for (const sel of ['.atlas.show', '.gp-claim', '.pause-mask:not([hidden])']) {
+    const doc = { pointerLockElement: null, querySelector: s => (s.includes(sel) ? {} : null), body: { dataset: {}, hasAttribute: () => false } }
+    const prev = globalThis.document
+    globalThis.document = doc
+    try {
+      const { look } = setup()
+      let asked = 0
+      const canvas = { tagName: 'CANVAS', requestPointerLock: () => { asked++; return Promise.resolve() } }
+      look.down(ev({ pointerType: 'mouse', target: canvas }))
+      look.up(ev({}))
+      assert.equal(asked, 0, sel)
+    } finally {
+      globalThis.document = prev
+    }
+  }
+})
+
+test('IDOK-1176 rework: the airport hall counts as an indoor scene for the street guards', () => {
+  const doc = dataset => ({ body: { dataset } })
+  assert.equal(isIndoorSceneActive(doc({ aptActive: '1' })), true)
+  assert.equal(isIndoorSceneActive(doc({ xxgActive: '1' })), true)
+  assert.equal(isIndoorSceneActive(doc({})), false)
 })

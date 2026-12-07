@@ -55,6 +55,18 @@ test('queue rails are solid from the side, and the lane opens at the east end (I
     `lane opening blocked: ${inLane.x},${inLane.z}`)
 })
 
+test('the desk-to-rail west gap is too narrow to side-squeeze (IDOK-1176 rework)', () => {
+  // Inside the lane, walking west stops at the desk face…
+  const west = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, -14.0, -13.15, -2, 0)
+  assert.ok(west.hit && west.x > -14.75, `lane west end open: ${west.x}`)
+  // …and rounding the rail west end from there is impossible: desk + rail leave < one player diameter.
+  const around = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, west.x, west.z, -1, -2)
+  assert.ok(around.hit && around.z > -15.6 && around.x > -14.75, `side-squeeze west: ${around.x},${around.z}`)
+  // From the hall floor north of the lane, the old squeeze x now stops at desk/rail instead of slipping in.
+  const north = moveInHall(WALKABLE, OBSTACLES, PLAYER.radius, -14.81, -17.5, 0, 4)
+  assert.ok(north.hit && north.z < -15.7, `north squeeze open: ${north.z}`)
+})
+
 test('door trigger: walking into the glass enters, walking along the facade does not', () => {
   const d = HALL_DOORS[2]
   const at = { x: d.world.x + d.out.x * .9, z: d.world.z + d.out.z * .9 }
