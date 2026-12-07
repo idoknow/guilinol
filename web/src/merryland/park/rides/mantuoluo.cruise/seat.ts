@@ -3,7 +3,7 @@ import { MLD_CRUISE_BOAT as berth, MLD_CRUISE_DECK_Y } from '../../../contract.t
 import { WATER_Y } from '../../terrain.ts'
 import type { SeatFn } from '../../life/seats.ts'
 import flow from './flow.ts'
-import { seatXZ } from './crew.ts'
+import { seatLookYaw, seatXZ } from './crew.ts'
 
 // 泊位切线上的两条直航段，由半径 26 m 的南、北回转弧连接。船体无侧倾。
 const dock = new Vector3(berth.x, WATER_Y, berth.z)
@@ -96,7 +96,9 @@ export function cruiseSession() {
       }
       const rt = Math.min(40, Math.max(0, t - start))
       boatMatrix(rt, pose)
-      fwd.set(0, 0, 1).transformDirection(pose)
+      // 靠窗座视线往船内偏（crew.seatLookYaw，V2-CAMFIX 第二段 A）：船头口径 +z 绕 y 转 lookYaw
+      const look = seatLookYaw(ctx?.slot ?? 0)
+      fwd.set(Math.sin(look), 0, Math.cos(look)).transformDirection(pose)
       seatLocal(ctx?.slot ?? 0, end)
       if (!ctx) out.copy(end).applyMatrix4(pose)
       else if (ctx.stage === 'landed') out.copy(unload)

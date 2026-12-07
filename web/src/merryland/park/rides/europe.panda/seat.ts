@@ -12,6 +12,8 @@ export const RADIUS = 1.64
 const CENTER_Z = -0.12
 const RISE = 3.05
 const EYE = 1.6
+/** 闸口候放行微俯（fwd.y，约 7°；V2-CAMFIX 第二段 A）。 */
+const GATE_DIP = 0.12
 
 // 双螺旋围绕水晶球，共用这条折线绘制坡面、取脚点。两层净高约 2 m。
 export function rampPoint(side: number, i: number, radius = RADIUS): Vector3 {
@@ -101,9 +103,9 @@ export function pandaSeat(frame: Frame): SeatFn {
     sample(d + 0.85, end, ahead)
     sample(d - 0.85, end, behind)
     fwd.subVectors(ahead, behind).normalize()
-    // 门前略仰看钟楼（V2-CAMFIX：0.55 → 0.2，闸口候放行时仰 29° 会把螺旋坡底压满上半屏）；进门后视线沿弯道，环绕 / 自由看交给通用相机。
-    // 上坡视线放平（坡度抬头会把上一层坡底压进上半屏），下坡照旧随坡低头
-    fwd.y = 0.2 * Math.max(0, 1 - (d + enter.length) / 2) + Math.min(0, fwd.y) * 0.4
+    // 门前不再仰看钟楼，改微俯（V2-CAMFIX：0.55 → 0.2 → 第二段 A −GATE_DIP；闸口候放行时平视仍把螺旋坡底扶手压进上沿约 1/3，微俯让塔内地面 / 坡脚占主体）；
+    // 进门 2 m 内渐回平视，之后视线沿弯道，环绕 / 自由看交给通用相机。上坡视线放平（坡度抬头会把上一层坡底压进上半屏），下坡照旧随坡低头
+    fwd.y = -GATE_DIP * Math.max(0, 1 - (d + enter.length) / 2) + Math.min(0, fwd.y) * 0.4
     eye.y += EYE
     // 横桥正中向魔镜偏转，保持向前分量；桥的两端自然回到行进方向。
     const fromCenter = Math.hypot(eye.x - frame.x, eye.z - frame.z)

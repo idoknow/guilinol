@@ -29,9 +29,13 @@ import {
   TriSet,
   armMode,
   armReach,
+  armSwingQuery,
+  armSwingRelease,
+  armSwingStep,
   crowdBoom,
   crowdPitchCap,
   newArmHit,
+  newArmSwing,
   rigOccParts,
   type ArmHit,
   type ArmQuery,
@@ -374,6 +378,14 @@ export class ParkPlayer {
   private camDist: number = MLD_PLAYER.follow
   /** V2-CAMFIX 排队 / 上下客俯角封顶（缓动值；不在流程里 = PITCH_MAX = 不封顶）。只改镜头用的俯角，不改 this.pitch（离队后回到玩家自己的角度）。 */
   private crowdCap = PITCH_MAX
+  /** V2-CAMFIX 第二段 A 上客让位转臂（cam-clear.ts armSwingStep）：乘坐流程接管未上座、臂被体块挡短时自动转到空处。 */
+  private readonly swingSt = newArmSwing()
+  private readonly swingQ: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
+  private readonly swingHit = newArmHit()
+  private swingPitch = 0
+  /** 候选偏航臂长（构造时建一次，零分配）：同本帧主臂注视点 / 臂长 / 俯角，查体块三角 + 地形。 */
+  private readonly swingProbe = (yaw: number): number =>
+    armReach(armSwingQuery(this.arm, yaw, this.swingPitch, this.swingQ), null, this.occ, this.swingHit, cameraFloorAt).reach
   /** 固定机位：直到玩家动 / 转视角之前不做障碍收短（机位是实测选点，长吊臂会擦过沿途占地）。 */
   private shotLock = false
   /** 开场镜头（R1b-5）：下车后先望天际线再缓转到正门；任何走动 / 转视角 / 推拉 / 传送即跳过。 */
@@ -811,6 +823,8 @@ export class ParkPlayer {
     if (dx || dy) this.skipIntro()
     this.yaw = (this.yaw - dx * r) % TAU
     this.pitch = clamp(this.pitch - dy * r, MLD_PLAYER.pitchMin, PITCH_MAX)
+    // 玩家自己转视角：让位转臂立刻交还
+    if (dx || dy) armSwingRelease(this.swingSt)
     if (this.photo) {
       const w = this.photoWant
       w.yaw = this.yaw
@@ -1296,6 +1310,8 @@ export class ParkPlayer {
       // 占地口径第一步就把臂收到 FOOT_MIN_REACH 0.45 m（镜头贴脸、钻进同点候客的人堆）；体块三角照查
       const hit = armReach(q, this.puppetTo !== null ? null : this.foot, this.occ, this.armHit, cameraFloorAt)
       this.camDist = this.smooth.step(hit.reach, hit.zones, hit.nz, dt, hit.by !== 0)
+      this.swingPitch = pitch
+      this.yaw = armSwingStep(this.swingSt, this.yaw, hit.reach, dt, this.puppetTo !== null && !this.concealed, this.swingProbe)
       const ms = performance.now() - t1
       const occMs = t1 - t0
       const c = this.clip

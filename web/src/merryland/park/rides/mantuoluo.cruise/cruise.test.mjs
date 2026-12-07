@@ -6,6 +6,7 @@ import { deckAt, floorAt } from '../../../collision.ts'
 import { signedLand } from '../../terrain.ts'
 import { rideDuration } from '../../play/ride-flow.ts'
 import { boatMatrix, cruiseSession, seatLocal } from './seat.ts'
+import { seatLookYaw } from './crew.ts'
 import flow from './flow.ts'
 
 test('24 个独立座位同船，按舱排坐，重复采样船位一致', () => {
@@ -17,7 +18,8 @@ test('24 个独立座位同船，按舱排坐，重复采样船位一致', () =>
     run.seat(1020, p, f, { stage: 'ride', rideT: slot === 0 ? 20 : 19.8, slot })
     const matrix = boatMatrix(run.elapsed(1020), new Matrix4())
     assert.ok(p.distanceTo(seatLocal(slot, new Vector3()).applyMatrix4(matrix)) < 0.001)
-    assert.ok(f.distanceTo(new Vector3(0, 0, 1).transformDirection(matrix)) < 0.001)
+    const look = seatLookYaw(slot)
+    assert.ok(f.distanceTo(new Vector3(Math.sin(look), 0, Math.cos(look)).transformDirection(matrix)) < 0.001)
     seats.add(p.toArray().join(','))
   }
   assert.equal(seats.size, 24)
