@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：公交线路数据来源、生成脚本、车队模拟与客户端运行
 > 代码入口：`pipeline/bus-routes/source.json`、`scripts/bake-bus-routes.mjs`、`lib/bus-fleet.mjs`、`web/src/bus/`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-06
 
 游戏里的公交按桂林现实线路跑：线路号、站序、起终点用真实数据，只保留开放区域内的部分。
 
@@ -46,6 +46,7 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 
 - 世界重烘焙后先跑 `pipeline/bus_stops.py`，再从头跑一遍；`bus-stops.json` 前 `osmRows` 行是 OSM 站牌，后面是补立的。
 - 选站牌时只考虑行车方向右侧；不走没有开挖的隧道，住宅区小路和原地掉头有很高的代价。脚本会列出绕路和掉头的路段。
+- 烘焙高程优先采样车道 `floor` 纵断面（高架桥、引道、下穿地道实测标高）并每 8 m 细分，避免被 `repairBridgeDips` 抹平；客户端在物理贴地前还会用已加载路网分块的实测车道高程（`web/src/bus/lane-height.ts`）刷新采样基准，并在乘客乘车时持续同步附近物理碰撞体（`sim.sync`），防止跨分块进入高架桥或引道时因桥面碰撞体未挂装而穿模（IDOK-1105）。
 - 加线：在 `source.json` 加一项（站序、`code`、`name`、`hours`、`accent`），缺位置的站补 `anchors`。
 
 ## 运行

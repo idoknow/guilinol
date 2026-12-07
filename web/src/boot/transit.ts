@@ -38,6 +38,8 @@ export function createTransit(ctx: {
       live.walker?.carSupportAt(x, z, hintY)?.y ??
       live.walker?.supportAt(x, z, hintY)?.y ??
       stream.groundAt(x, z),
+    // IDOK-1105: query the loaded road cell's surveyed lane profile (`floor`/`heights`) as the grounding elevation hint.
+    sampleLaneHeight: (x, z, ux, uz, fallbackY) => live.trafficTick?.laneHeightAt(x, z, ux, uz, fallbackY),
     surfaceAt: (x, z) => stream.surfaceAt(x, z),
     walkTo: (x, z, yaw, reason, name) => ctx.walkTo(x, z, yaw, reason, name),
     verify: params.has('verify'),
