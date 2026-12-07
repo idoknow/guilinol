@@ -8,7 +8,8 @@ import {pathToFileURL} from 'node:url'
 import {gzipSync} from 'node:zlib'
 
 export const tunnelFields=['stations','joints','footprint','wallTop','crossingFloor']
-const tileFields=['stationPaving','roadbeds']
+// IDOK-1198: railGallery/platformAccess are a few tiles of raw geometry (~250 KB) that only detail() reads.
+export const tileFields=['stationPaving','roadbeds','railGallery','platformAccess']
 
 /** Same reach as nearbyTunnels() in station-tunnels.ts, so a hydrated tile can answer every query inside it. */
 export function tunnelTiles({portals:[a,b],halfWidth}){
