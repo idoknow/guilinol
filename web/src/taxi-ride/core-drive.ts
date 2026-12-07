@@ -72,7 +72,10 @@ function upstream(lane: CoreLane, s: number, back: number): {lane: CoreLane; s: 
   return {lane: cur, s: Math.max(6, Math.min(cur.len, at))}
 }
 
-function make(core: CoreCarsLike, vehicle: Vehicle, kerb: CoreLane, at: number): CoreTaxi {
+function make(firstCore: CoreCarsLike, firstVehicle: Vehicle, firstKerb: CoreLane, at: number): CoreTaxi {
+  let core = firstCore,
+    vehicle = firstVehicle,
+    kerb = firstKerb
   const owner = streetCore() === core
   // Car centre when parked (`at` is the front bumper), eased `CURB_M` to the right.
   const mid = at - vehicle.length / 2
@@ -83,8 +86,38 @@ function make(core: CoreCarsLike, vehicle: Vehicle, kerb: CoreLane, at: number):
   let departX = 0,
     departZ = 0,
     departed = false
+  /** The street traffic moved to another cell: carry the taxi over to that cell's core at its current pose. */
+  function migrate(): boolean {
+    const next = streetCore()
+    if (!next || next === core || vehicle.removed) return false
+    const hit = nearestLane(next.sim.net as never, vehicle.x, vehicle.z, vehicle.hx, vehicle.hz, 6)
+    const target = next.sim.net.lanes.get(kerb.id)
+    if (!hit?.lane.link || !target?.link) return false
+    const parked = (vehicle.pullOver as {stage?: string} | null | undefined)?.stage === 'stopped'
+    const moved = next.addGuest({
+      lane: hit.lane.id,
+      s: Math.min(hit.lane.len, hit.s + vehicle.length / 2),
+      v: parked ? 0 : vehicle.v,
+      kind: 'taxi',
+      length: vehicle.length,
+      width: vehicle.width,
+    })
+    if (!moved) return false
+    core.removeGuest(vehicle)
+    core = next
+    vehicle = moved
+    kerb = target
+    if (departed) next.sim.plan(moved)
+    else {
+      next.sim.plan(moved, kerb.link)
+      next.sim.dock(moved, {lane: kerb, s: at, curb: CURB_M})
+    }
+    return true
+  }
   return {
-    vehicle,
+    get vehicle() {
+      return vehicle
+    },
     stop,
     parked: () => (vehicle.pullOver as {stage?: string} | null | undefined)?.stage === 'stopped',
     depart() {
@@ -96,7 +129,7 @@ function make(core: CoreCarsLike, vehicle: Vehicle, kerb: CoreLane, at: number):
       core.sim.plan(vehicle) // a fresh trip from here (cruising off)
     },
     away: () => (departed ? Math.hypot(vehicle.x - departX, vehicle.z - departZ) : 0),
-    alive: () => !vehicle.removed && (owner ? streetCore() === core : true),
+    alive: () => !vehicle.removed && (!owner || streetCore() === core || migrate()),
     release: () => core.removeGuest(vehicle),
   }
 }

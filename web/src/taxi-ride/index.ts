@@ -157,7 +157,11 @@ export function createTaxiRide(options:TaxiOptions) {
   }
   /** 开向 `end`（到那里正好停住）；返回是否到了 */
   function drive(dt:number,end:number,top:number,stop = true) {
-    if(core&&!core.alive()) dropCore()
+    if(core&&!core.alive()) {
+      // 核心放手了（换分块 / 被核心移除）：从车现在的位置接着沿路径开，不跳回路径起点
+      coreMiss = core.vehicle.removed?'removed':'cell'
+      dropCore(); s = nearestOnPath(pos.x,pos.z)
+    }
     if(core) return coreDrive(dt,stop)
     // 叫车时停车点那一块路面可能还没载入；快靠边时按实际路沿再量一次
     if(measure&&(phase==='coming'||phase==='arriving')&&path!.stop-s<24){kerb = measure(); measure = undefined}
@@ -186,6 +190,12 @@ export function createTaxiRide(options:TaxiOptions) {
     speed = v.v
     draw(dt,v.brake)
     return stop?taxi.parked():taxi.away()>80
+  }
+  /** 路径上离 (x, z) 最近的位置（m）。 */
+  function nearestOnPath(x:number,z:number) {
+    let best = s, bestD = Infinity
+    for(let at = 0; at<=path!.length; at += 1) {onPath(path!,at,lane,a); const d = Math.hypot(a.x-x,a.z-z); if(d<bestD){bestD = d; best = at}}
+    return best
   }
   /** 停车点：路边不压人行道、不挤路边停着的车 */
   function layOut(next:RoadPath) {
