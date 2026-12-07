@@ -1,12 +1,14 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {VEHICLE_MAT as M, type VehicleMatClass} from '../look/vehicle-material'
-import {belt, cowlLamp, type Screen, screen, springGeometry} from './ebike-mounts'
+import {belt, cowlLamp, type Screen, screen, screenPoint, springGeometry} from './ebike-mounts'
 import {
   COWL_SECTIONS,
   type CowlKey,
   SHIELD_PROFILES,
   type ShieldProfile,
+  shieldCapsule,
+  shieldInnerZ,
   shieldPair,
   shieldPatch,
   shieldPlace,
@@ -16,6 +18,7 @@ import {
 } from './scooter-shield'
 import {
   TWO_WHEEL_CATALOG,
+  TWO_WHEEL_PLATE_LOOK as PLATE,
   type TwoWheelCatalogEntry,
   type TwoWheelModelId,
   type TwoWheelPlate,
@@ -39,7 +42,7 @@ export {
 // IDOK-1042 广西街头 12 款两轮车精模（车头朝 −Z，轮胎最低点 y = 0），目录与调色板见 two-wheel-catalog.ts：
 // - 国标车 ebike_std：U 型低跨钢管车架、粗口沿车筐（实心底托 + 撑杆）、大链轮 + 曲柄 + 脚踏 + 椭圆链罩、6 位小绿牌；
 //   共享车 ebike_shared（车身色锁定）：内置电池粗主梁、防盗圆管车筐、把心扫码中控盒、圆润厚鞍座、车尾头盔锁盒。
-// - 十款踏板电摩共用骨架：有体积的放样前护板（包颊侧墙，见 scooter-shield.ts）、开口储物格、前叉只在喷漆叉罩以下
+// - 十款踏板电摩共用骨架：有体积的放样前护板（包颊侧墙，见 scooter-shield.ts）、开口储物格、前叉只在黑色下联板以下
 //   外露（波纹防尘套）、24 段轮胎、实体打孔碟盘 + 跨骑卡钳、螺旋弹簧后减震、流线龙头罩 + 嵌入式仪表、弯弧刹把、
 //   立体边框车牌、反光碗底尾灯；每款再叠加一眼可辨的专属件（见 head* 灯组与 SPECS）。
 // 关节：0 前轮、1 后轮、2 转向总成（绕 z = steeringZ 竖轴转）、3 车身。轮半径、轴距、把手抓握点
@@ -97,13 +100,6 @@ const C = {
   sharedSign: 0xe2e4e1,
   sharedLock: 0x3a3f44,
   sharedLight: 0xdfe6e8,
-}
-
-/** Plate background, ink, width, height. Matte TRIM a notch darker than car plates: no night "sticker glow". */
-const PLATE: Readonly<Record<TwoWheelPlate, readonly [number, number, number, number]>> = {
-  green: [0x28995a, 0xd9dcdf, 0.15, 0.1],
-  blue: [0x1b468c, 0xd9dcdf, 0.2, 0.13],
-  yellow: [0xc99a1e, 0x1f2226, 0.22, 0.14],
 }
 
 export interface TwoWheelBuildOptions {
@@ -242,11 +238,7 @@ function ebikeWheel(k: JointKit, rear: boolean, z: number) {
 
 /** Wire basket: thick rim, solid floor tray, stays to the fork ends; shared: heavy anti-theft tubes, notice plate. */
 function basket(k: JointKit, shared: boolean) {
-  const x0 = 0.152
-  const zf = -0.785
-  const zb = -0.535
-  const yb = 0.785
-  const yt = 1.0
+  const [x0, zf, zb, yb, yt] = [0.152, -0.785, -0.535, 0.785, 1.0]
   const ym = (yb + yt) / 2
   const rim = (a: V3, b: V3) => k.tube(shared ? 0.012 : 0.009, a, b, C.wire, M.TRIM, 6, true)
   const bar = (a: V3, b: V3) => k.tube(shared ? 0.008 : 0.0045, a, b, C.wire, M.TRIM, shared ? 5 : 3, true)
@@ -297,7 +289,10 @@ function ebikeSteering(k: JointKit, shared: boolean) {
     k.cyl(0.04, 0.04, 0.012, 12, s * 0.228, 1.32, -0.37, C.wire, M.TRIM, 'z', true)
     k.add(new T.CircleGeometry(0.04, 12).rotateY(Math.PI), C.wire, M.TRIM, s * 0.228, 1.32, -0.376)
     k.add(new T.CircleGeometry(0.036, 12), C.mirror, M.GLASS, s * 0.228, 1.32, -0.3635)
-    k.box(0.04, 0.03, 0.02, s * 0.16, 1.06, -0.47, C.amber, M.LAMP)
+    // Turn signal on a 6 mm black stalk out of the lamp bracket: small black shell, amber lens facing forward.
+    k.tube(0.003, [s * 0.045, 1.055, -0.45], [s * 0.112, 1.06, -0.453], C.black, M.TRIM, 4)
+    k.box(0.036, 0.028, 0.022, s * 0.125, 1.06, -0.455, C.black, M.TRIM)
+    k.box(0.03, 0.022, 0.008, s * 0.125, 1.06, -0.466, C.amber, M.LAMP)
   }
   grips(k, 0.017)
   // Retro round headlamp: chrome bucket open at the front (ring + glass close it), warm-white glass, bright core.
@@ -353,9 +348,9 @@ function ebikeBody(k: JointKit, shared: boolean, no: string) {
     k.tube(0.019, [s * 0.08, 0.46, 0.523], [s * 0.085, 0.705, 0.45], C.black, M.TRIM, 6, true)
     k.box(0.04, 0.03, 0.02, s * 0.09, 0.67, 0.82, C.amber, M.LAMP)
   }
-  // Low flat footboard (rubber-mat top at y = 0.236 matching rider shoe soles, clearance 0.20 m >= 0.15 m).
-  k.box(0.29, 0.034, 0.34, 0, 0.218, -0.17, 0xffffff, M.PAINT)
-  k.add(new T.PlaneGeometry(0.27, 0.3).rotateX(-Math.PI / 2), C.trim, M.TRIM, 0, 0.236, -0.17)
+  // Low flat footboard (mat top y = 0.236 = shoe soles), ending at z = −0.09 so the left crank and pedal clear it.
+  k.box(0.26, 0.034, 0.26, 0, 0.218, -0.22, 0xffffff, M.PAINT)
+  k.add(new T.PlaneGeometry(0.24, 0.23).rotateX(-Math.PI / 2), C.trim, M.TRIM, 0, 0.236, -0.22)
   // Saddle: slim single seat, or the shared bike's thick rounded one-piece seat.
   if (shared) k.add(chamferBox(0.26, 0.1, 0.36, 0.04), C.leather, M.TRIM, 0, TWO_WHEEL_SEAT_TOP - 0.05, 0.24)
   else k.add(chamferBox(0.24, 0.075, 0.38, 0.025), C.leather, M.TRIM, 0, TWO_WHEEL_SEAT_TOP - 0.0375, 0.24)
@@ -368,7 +363,7 @@ function ebikeBody(k: JointKit, shared: boolean, no: string) {
   k.box(0.03, 0.1, 0.02, 0, 0.6, 0.815, C.black, M.TRIM)
   bikePlate(k, 'green', no, 0.55, 0.829, -0.2)
   // Spindle, alloy chainring (spider, chain band), oval chain case over its rear half, chunky cranks, pedals.
-  k.cyl(0.016, 0.016, 0.25, 8, 0, 0.27, 0.08, C.hub, M.METAL, 'x', true)
+  k.cyl(0.016, 0.016, 0.27, 8, 0, 0.27, 0.08, C.hub, M.METAL, 'x', true)
   k.push(ring(0.05, 0.082, 0.006, [C.alloy, M.METAL]).translate(0.085, 0.27, 0.08))
   k.add(new T.TorusGeometry(0.084, 0.0045, 3, 20).rotateY(Math.PI / 2), C.black, M.TRIM, 0.085, 0.27, 0.08)
   for (let i = 0; i < 5; i++) {
@@ -377,10 +372,10 @@ function ebikeBody(k: JointKit, shared: boolean, no: string) {
   }
   const chainCase = new T.CylinderGeometry(0.05, 0.056, 0.4, 10).rotateX(Math.PI / 2).rotateX(0.07)
   k.add(chainCase.scale(0.3, 1, 1), 0xffffff, M.PAINT, 0.1, 0.262, 0.33)
-  k.box(0.018, 0.03, 0.17, 0.124, 0.305, 0.14, C.alloyDark, M.METAL, -0.528)
-  k.box(0.018, 0.03, 0.17, -0.1, 0.235, 0.02, C.alloyDark, M.METAL, -0.528)
-  k.box(0.1, 0.026, 0.065, 0.18, 0.345, 0.205, C.black, M.RUBBER)
-  k.box(0.1, 0.026, 0.065, -0.155, 0.195, -0.045, C.black, M.RUBBER)
+  k.box(0.018, 0.03, 0.17, 0.128, 0.305, 0.14, C.alloyDark, M.METAL, -0.528)
+  k.box(0.018, 0.03, 0.17, -0.118, 0.235, 0.02, C.alloyDark, M.METAL, -0.528)
+  k.box(0.1, 0.026, 0.065, 0.186, 0.345, 0.205, C.black, M.RUBBER)
+  k.box(0.1, 0.026, 0.065, -0.178, 0.195, -0.045, C.black, M.RUBBER)
   if (shared) {
     // Helmet box with the smart lock on the rack: rounded graphite shell, light strip and key slot facing back.
     k.add(chamferBox(0.24, 0.16, 0.22, 0.035), C.sharedLock, M.TRIM, 0, 0.815, 0.7)
@@ -462,8 +457,9 @@ type Rail = 'u' | 'back' | 'horn' | 'none'
 type TailLamp = 'flush' | 'round' | 'c' | 'split' | 'float' | 'tip'
 
 /**
- * Fork shown only below y = 0.47: sliders, four-ring rubber gaiters, then a painted fork cover over the fender;
- * no tube reaches the shield, lamps or grille. Caliper straddles the disc's outer edge behind the axle.
+ * Fork shown only below y = 0.5: sliders, rubber gaiters, then a slim matte-black lower clamp tilted square to the
+ * rake, just behind the fender crown and 1.4 cm over the tyre; no tube reaches the shield, lamps or grille.
+ * Caliper straddles the disc's outer edge behind the axle.
  */
 function scooterFork(k: JointKit, kind: Fork, hw: number, caliper: number) {
   const r = kind === 'heavy' ? 0.035 : 0.03
@@ -477,7 +473,7 @@ function scooterFork(k: JointKit, kind: Fork, hw: number, caliper: number) {
       k.tube(r + (i % 2 ? 0.002 : 0.006), leg(s, y), leg(s, y + 0.035), C.black, M.RUBBER, 6, true)
     }
   }
-  k.add(chamferBox(2 * (x + r) + 0.014, 0.1, 0.11, 0.028), 0xffffff, M.PAINT, 0, 0.512, FZ + 0.035)
+  k.add(chamferBox(2 * (x + r) + 0.016, 0.028, 2 * r + 0.018, 0.008), C.black, M.TRIM, ...leg(0, 0.482), 0.264)
   const a = -0.35
   const cy = AY + 0.112 * Math.sin(a)
   const cz = FZ + 0.112 * Math.cos(a)
@@ -531,17 +527,6 @@ function dash(k: JointKit, kind: Dash, bar: Bar) {
   at(new T.PlaneGeometry(w - 0.02, h - 0.016), 0.0075, C.glass, M.GLASS)
   at(new T.PlaneGeometry(w * 0.34, h * 0.36).translate(0, -h * 0.06, 0), 0.0085, C.lcd, M.LAMP)
   at(new T.PlaneGeometry(w - 0.06, 0.007).translate(0, h * 0.28, 0), 0.0085, C.led, M.LAMP)
-}
-
-/** z of the inner knee guard at height y (centre line). */
-function innerZ(p: ShieldProfile, y: number) {
-  const rows = p.rows
-  let r = 0
-  while (r < rows.length - 2 && y > rows[r + 1][0]) r++
-  const a = rows[r]
-  const b = rows[r + 1]
-  const t = (y - a[0]) / (b[0] - a[0])
-  return a[1] + a[3] + (b[1] + b[3] - a[1] - a[3]) * t
 }
 
 /** Closed loft along z: sides in `paint`, black underside, optional two-tone lower panels, one part per finish. */
@@ -620,24 +605,49 @@ function sideX(list: readonly Sec[], side: Side, z: number, y: number) {
   return ps[ps.length - 1][0]
 }
 
-/** Armour plate on both tail sides: convex (z, y) outline, face `off` proud of the skin, walls `thick` deep. */
+/**
+ * Armour plate on both tail sides over a convex (z, y) outline, face `off` proud of the skin, walls `thick` deep.
+ * The face is a grid laid on the curved skin (a column every ≤ 7 cm and at every tail section, four rows), so no
+ * chord cuts back into the bulging shell.
+ */
 function sidePlate(k: JointKit, s: ScooterSpec, outline: readonly number[], off: number, thick: number, f: Finish) {
   const zy = pairs(outline)
-  const zc = zy.reduce((a, q) => a + q[0], 0) / zy.length
-  const yc = zy.reduce((a, q) => a + q[1], 0) / zy.length
+  const [z0, z1] = [Math.min(...zy.map(q => q[0])) + 0.002, Math.max(...zy.map(q => q[0])) - 0.002]
+  const n = Math.ceil((z1 - z0) / 0.07)
+  const zs = [...Array.from({length: n + 1}, (_, i) => z0 + ((z1 - z0) * i) / n), ...s.tail.map(q => q[0])]
+    .filter(z => z >= z0 && z <= z1)
+    .sort((a, b) => a - b)
+    .filter((z, i, l) => !i || z - l[i - 1] > 0.01)
+  // Lowest / highest crossing of the outline's edges at z, split into four rows on the skin.
+  const grid = zs.map(z => {
+    const ys = zy.flatMap((p, i) => {
+      const q = zy[(i + 1) % zy.length]
+      const t = (z - p[0]) / (q[0] - p[0])
+      return t >= 0 && t <= 1 ? [p[1] + (q[1] - p[1]) * t] : []
+    })
+    const [lo, hi] = [Math.min(...ys), Math.max(...ys)]
+    return [0, 1, 2, 3, 4].map(r => {
+      const y = lo + ((hi - lo) * r) / 4
+      return [z, y, sideX(s.tail, s.side, z, y)]
+    })
+  })
+  const last = grid.length - 1
   for (const side of [-1, 1]) {
     const soup = new TriSoup()
-    const at = (q: readonly [number, number], o: number): V3 => [side * (sideX(s.tail, s.side, ...q) + o), q[1], q[0]]
-    for (let i = 1; i < zy.length - 1; i++) {
-      const [a, b, c] = [at(zy[0], off), at(zy[i], off), at(zy[i + 1], off)]
-      const nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1])
-      if (nx * side >= 0) soup.tri(a, b, c, f[0], f[1])
-      else soup.tri(a, c, b, f[0], f[1])
+    const at = (q: readonly number[], o: number): V3 => [side * (q[2] + o), q[1], q[0]]
+    const wall = (p: number[], q: number[], out: V3) =>
+      soup.quad(at(p, off), at(q, off), at(q, off - thick), at(p, off - thick), out, ...f)
+    for (let c = 0; c < last; c++) {
+      const [A, B] = [grid[c], grid[c + 1]]
+      for (let r = 0; r < 4; r++) {
+        soup.quad(at(A[r], off), at(B[r], off), at(B[r + 1], off), at(A[r + 1], off), [side, 0, 0], ...f)
+      }
+      wall(A[0], B[0], [0, A[0][0] - B[0][0], B[0][1] - A[0][1]])
+      wall(A[4], B[4], [0, B[4][0] - A[4][0], A[4][1] - B[4][1]])
     }
-    for (let i = 0; i < zy.length; i++) {
-      const [p, q] = [zy[i], zy[(i + 1) % zy.length]]
-      const out: V3 = [0, (p[1] + q[1]) / 2 - yc, (p[0] + q[0]) / 2 - zc]
-      soup.quad(at(p, off), at(q, off), at(q, off - thick), at(p, off - thick), out, f[0], f[1])
+    for (let r = 0; r < 4; r++) {
+      wall(grid[0][r], grid[0][r + 1], [0, 0, -1])
+      wall(grid[last][r], grid[last][r + 1], [0, 0, 1])
     }
     k.push(soup.build(20))
   }
@@ -686,18 +696,24 @@ function shocks(k: JointKit, coil?: readonly [number, number]) {
     // Lower U clevis on the swing arm (the upper eye sits inside the tail shell).
     k.box(0.032, 0.024, 0.026, ...a, C.alloyDark, M.METAL)
     if (!coil) continue
-    const o = (p: V3): V3 => [p[0] + s * 0.034, p[1], p[2] + 0.028]
-    k.tube(0.016, o(mix(a, b, 0.5)), o(mix(a, b, 0.9)), coil[1], M.METAL, 8)
-    k.tube(0.006, mix(a, b, 0.86), o(mix(a, b, 0.86)), C.alloyDark, M.METAL, 4, true)
+    // Piggyback gas can: fat body, black alloy end caps, two clamp bands, bridge to the damper.
+    const o = (t: number): V3 => [mix(a, b, t)[0] + s * 0.046, mix(a, b, t)[1], mix(a, b, t)[2] + 0.032]
+    k.tube(0.023, o(0.5), o(0.9), coil[1], M.METAL, 10)
+    for (const t of [0.47, 0.89]) k.tube(0.025, o(t), o(t + 0.04), C.alloyDark, M.METAL, 10)
+    for (const t of [0.62, 0.78]) k.tube(0.0245, o(t), o(t + 0.012), C.black, M.TRIM, 10, true)
+    k.tube(0.006, mix(a, b, 0.86), o(0.86), C.alloyDark, M.METAL, 4, true)
   }
 }
 
 /** Swing arm: tapered alloy motor arm on the left; slim black arm on the right, or a second cast arm. */
 function swingArm(k: JointKit, cast: boolean) {
   const w = cast ? 0.058 : 0.048
-  k.add(frustumBox(w, 0.48, w - 0.012, 0.4, 0.07, 0.02), C.alloy, M.METAL, -0.09, 0.215, 0.38)
-  if (cast) k.add(frustumBox(w, 0.48, w - 0.012, 0.4, 0.07, 0.02), C.alloy, M.METAL, 0.09, 0.215, 0.38)
-  else k.box(0.026, 0.056, 0.48, 0.09, 0.257, 0.38, C.black, M.TRIM)
+  for (const x of cast ? [-0.09, 0.09] : [-0.09]) {
+    k.add(frustumBox(w, 0.48, w - 0.012, 0.4, 0.07, 0.02), C.alloy, M.METAL, x, 0.215, 0.38)
+    // Round cast boss over the rear axle: the arm ends in a rounded eye, not a square block.
+    k.cyl(0.044, 0.044, w + 0.004, 16, x, AY, RZ, C.alloy, M.METAL, 'x')
+  }
+  if (!cast) k.box(0.026, 0.056, 0.48, 0.09, 0.257, 0.38, C.black, M.TRIM)
 }
 
 /** Tail lamps on the tail's end cap: each in a dark reflector bowl, its light bar 1.5 mm proud of the bowl. */
@@ -782,12 +798,12 @@ function lampBand(k: JointKit, p: ShieldProfile) {
   for (const g of shieldPair(L.y0, L.y1, L.u0, L.u1, 0.009, p, 0.005)) k.add(g, C.led, M.LAMP)
 }
 
-/** Wide shield: twin flat LED lenses in a smoked band, flying-wing DRLs sweeping up and out. */
+/** Wide shield: twin flat LED lenses in a smoked band, flying-wing DRLs sweeping up, ending inside the face crease. */
 function headWing(k: JointKit, p: ShieldProfile) {
   lampBand(k, p)
   const b = p.lamp.brow
   for (const s of [-1, 1]) {
-    const wing = shieldWedge([s * 0.06, s * 0.9], [b.y0, b.y1], [b.y0 + 0.034, b.y1 + 0.05], 0.008, p, 5, 0.004)
+    const wing = shieldWedge([s * 0.06, s * 0.68], [b.y0, b.y1], [b.y0 + 0.034, b.y1 + 0.05], 0.0055, p, 7, 0.004)
     k.add(wing, C.led, M.LAMP)
   }
 }
@@ -845,13 +861,19 @@ function headRetro(k: JointKit, p: ShieldProfile) {
   onHalo(k, p, new T.CircleGeometry(r * 0.3, 12), d - 0.015, C.led, M.LAMP)
 }
 
-/** Pebble face: embedded oval lamp over a large soft cream bow-tie inlay with a chrome knot. */
+/** Pebble face: wide rounded capsule lamp in a warm cream bezel pod (LED bar inside), soft cream bow-tie below. */
 function headPebble(k: JointKit, p: ShieldProfile) {
-  headRetro(k, p)
-  for (const s of [-1, 1]) {
-    k.add(shieldWedge([s * 0.05, s * 0.52], [0.738, 0.778], [0.69, 0.83], 0.006, p, 4, 0.004), C.cream, M.TRIM)
+  const {y, r, sx: s, proud: d} = p.halo ?? {y: 0.86, r: 0.065, sx: 1.55, proud: 0.03}
+  const pod = (e: number, z0: number, z1: number, f: Finish) =>
+    k.add(shieldCapsule(r * s + e, r * 0.85 + e, z0, z1, y, p), ...f)
+  pod(0.02, -0.05, d, [C.cream, M.TRIM])
+  pod(0.007, d - 0.004, d + 0.002, [C.smoke, M.METAL])
+  pod(0, d - 0.002, d + 0.005, [C.head, M.LAMP])
+  pod(-0.032, d + 0.005, d + 0.0065, [C.led, M.LAMP])
+  for (const u of [-0.52, 0.52]) {
+    k.add(shieldWedge([u * 0.1, u], [0.725, 0.765], [0.68, 0.79], 0.006, p, 4, 0.004), C.cream, M.TRIM)
   }
-  k.add(shieldPatch(0.732, 0.784, -0.065, 0.065, 0.009, p, 0.004), C.chrome, M.METAL)
+  k.add(shieldPatch(0.72, 0.77, -0.065, 0.065, 0.009, p, 0.004), C.cream, M.TRIM)
 }
 
 /** Minimal box face: an oversized smooth glowing ring (angel eye) in a dark bowl round a rounded main lens. */
@@ -880,18 +902,19 @@ function headEagle(k: JointKit, p: ShieldProfile) {
   }
 }
 
-/** Low bird beak: slashed smoked eye housings, chrome-ringed projector lenses, sharp rising DRL brows. */
+/** Low bird beak: slashed smoked eye housings, small projector lenses set into them, sharp rising DRL brows. */
 function headBeak(k: JointKit, p: ShieldProfile) {
   const L = p.lamp
   const y = (L.lens.y0 + L.lens.y1) / 2
   const b = L.brow
   for (const s of [-1, 1]) {
-    const eye = shieldWedge([s * 0.12, s * 0.62], [y - 0.03, y + 0.02], [y - 0.006, y + 0.05], 0.005, p, 4, 0.006)
+    const eye = shieldWedge([s * 0.12, s * 0.54], [y - 0.03, y + 0.02], [y - 0.006, y + 0.05], 0.005, p, 4, 0.006)
     k.add(eye, C.smoke, M.TRIM)
-    const lens = new T.CylinderGeometry(0.03, 0.03, 0.022, 16, 1, true).rotateX(Math.PI / 2)
-    k.add(shieldPlace(lens, y + 0.008, s * 0.34, 0.012, p), C.chrome, M.METAL)
-    k.add(shieldPlace(new T.CircleGeometry(0.026, 16), y + 0.008, s * 0.34, 0.019, p), C.led, M.LAMP)
-    const brow = shieldWedge([s * 0.1, s * 0.66], [b.y0, b.y1], [b.y0 + 0.034, b.y1 + 0.044], 0.009, p, 4, 0.004)
+    // Lens ring sunk into the eye (−1…11 mm off the skin), well inside the narrow dart face from every side.
+    const lens = new T.CylinderGeometry(0.02, 0.02, 0.012, 16, 1, true).rotateX(Math.PI / 2)
+    k.add(shieldPlace(lens, y + 0.008, s * 0.24, 0.005, p), C.chrome, M.METAL)
+    k.add(shieldPlace(new T.CircleGeometry(0.017, 16), y + 0.008, s * 0.24, 0.0085, p), C.led, M.LAMP)
+    const brow = shieldWedge([s * 0.1, s * 0.56], [b.y0, b.y1], [b.y0 + 0.034, b.y1 + 0.044], 0.009, p, 4, 0.004)
     k.add(brow, C.led, M.LAMP)
   }
 }
@@ -1003,14 +1026,16 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     head: headRetro,
     body: (k, p, s) => {
       // Fat full chrome crash cage: front corner bars round the shield, footboard outer rails and rear hip hoops
-      // wrapping the fat tail sides (they sink into the shell ahead of the end cap: the plate stays clear).
+      // anchored deep in the fat tail sides through black round mounts (the plate stays clear).
       legGuard(k, p, 0.24, 0.016, C.chrome, M.METAL)
+      const mount = sideX(s.tail, s.side, 0.4, 0.445) + 0.003
       for (const side of [-1, 1]) {
         const rail = pts([0.215, 0.205, -0.33, 0.245, 0.222, -0.29, 0.245, 0.222, 0.09, 0.215, 0.205, 0.13])
         k.path(0.014, sx(side, rail), C.chrome, M.METAL, 5)
         const hip = (z: number, y: number, o = 0.04): V3 => [side * (secW(s.tail, z) + o), y, z]
-        const hoop: V3[] = [hip(0.3, 0.42, -0.03), hip(0.5, 0.47), hip(0.74, 0.54), [side * 0.11, 0.6, 0.93]]
+        const hoop: V3[] = [hip(0.3, 0.42, -0.06), hip(0.5, 0.47), hip(0.74, 0.54), [side * 0.11, 0.6, 0.93]]
         k.path(0.016, hoop, C.chrome, M.METAL, 6)
+        k.cyl(0.028, 0.028, 0.012, 14, side * mount, 0.445, 0.4, C.black, M.TRIM, 'x')
       }
     },
     far: k => {
@@ -1037,8 +1062,8 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     body: (k, _p, s) => {
       // Twin-layer armour: sharp matte-black under-plate, sharp painted plate on top (follows the paint).
       const under = [0.02, 0.38, 0.5, 0.5, 0.86, 0.6, 0.84, 0.66, 0.42, 0.6, 0.06, 0.5]
-      sidePlate(k, s, under, 0.004, 0.006, [C.black, M.TRIM])
-      sidePlate(k, s, [0.1, 0.44, 0.52, 0.55, 0.8, 0.63, 0.46, 0.6, 0.12, 0.52], 0.012, 0.008, [0xffffff, M.PAINT])
+      sidePlate(k, s, under, 0.009, 0.01, [C.black, M.TRIM])
+      sidePlate(k, s, [0.1, 0.44, 0.52, 0.55, 0.8, 0.63, 0.46, 0.6, 0.12, 0.52], 0.017, 0.008, [0xffffff, M.PAINT])
       // Short kicked-up tail fin on two black stubs.
       k.add(chamferBox(0.26, 0.022, 0.13, 0.008), 0xffffff, M.PAINT, 0, 0.805, 0.93, -0.22)
       for (const side of [-1, 1]) k.box(0.014, 0.05, 0.05, side * 0.07, 0.78, 0.9, C.black, M.TRIM)
@@ -1073,22 +1098,27 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     mirror: 'round',
     dash: 'round',
     board: [0.38, 0.42, -0.1, 3],
+    // Soft, low and plump: rounded fat rear end, no chrome rail (body-colour grab lips instead), cream side bands.
     tail: secs([
       -0.06, 0.23, 0.57, 0.165, 0.06, 0.228, 0.64, 0.195, 0.24, 0.28, 0.69, 0.22, 0.46, 0.4, 0.705, 0.23, 0.64, 0.47,
-      0.705, 0.215, 0.8, 0.51, 0.69, 0.18, 0.9, 0.54, 0.665, 0.125,
+      0.705, 0.22, 0.8, 0.505, 0.69, 0.195, 0.9, 0.535, 0.665, 0.145,
     ]),
     side: ROUND,
     crease: 60,
     seatColor: C.caramel,
     seatTone: C.chocolate,
+    rail: 'none',
     tailLamp: 'round',
     plateAt: [0.45, 0.845, 0.25],
     head: headPebble,
     body: (k, _p, s) => {
-      // Contrast stitching along both upper seat edges.
+      sidePlate(k, s, [0.02, 0.5, 0.84, 0.585, 0.84, 0.607, 0.04, 0.522], 0.005, 0.004, [C.cream, M.TRIM])
       for (const side of [-1, 1]) {
+        // Contrast stitching along both upper seat edges; short soft grab lip half sunk into each tail flank.
         const seam = s.seat.slice(1, 5).map(q => [side * (q[3] * 0.87 + 0.003), q[2] - 0.02, q[0]] as V3)
         k.path(0.0035, seam, C.stitch, M.TRIM, 3)
+        const lip = (z: number, o: number): V3 => [side * (sideX(s.tail, s.side, z, 0.655) + o), 0.655, z]
+        k.path(0.017, [lip(0.5, -0.012), lip(0.6, 0.012), lip(0.74, 0.012), lip(0.84, -0.012)], 0xffffff, M.PAINT, 8)
       }
     },
   },
@@ -1112,8 +1142,8 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     body: (k, _p, s) => {
       // Diving twin-layer side fairings: black blade swooping down to the front, painted blade over it.
       const blade = [0, 0.34, 0.62, 0.52, 0.92, 0.62, 0.9, 0.66, 0.5, 0.6, 0.04, 0.45]
-      sidePlate(k, s, blade, 0.004, 0.006, [C.black, M.TRIM])
-      sidePlate(k, s, [0.08, 0.47, 0.7, 0.6, 0.94, 0.7, 0.62, 0.7, 0.14, 0.56], 0.012, 0.008, [0xffffff, M.PAINT])
+      sidePlate(k, s, blade, 0.009, 0.01, [C.black, M.TRIM])
+      sidePlate(k, s, [0.08, 0.47, 0.7, 0.6, 0.94, 0.7, 0.62, 0.7, 0.14, 0.56], 0.017, 0.008, [0xffffff, M.PAINT])
     },
   },
   emoto_guihuo: {
@@ -1232,23 +1262,38 @@ const SPECS: Readonly<Record<ScooterId, ScooterSpec>> = {
     body: k => {
       // Forward cruise footrests leaning on the lower knee guard.
       for (const x of [-1, 1]) k.add(chamferBox(0.1, 0.022, 0.15, 0.006), C.trim, M.TRIM, x * 0.1, 0.275, -0.25, 0.6)
-      // Flowing colour-matched one-piece trunk with an LED strip and a full rounded padded backrest.
-      const trunk = [0.8, 0.78, 0.96, 0.16, 0.86, 0.75, 1.0, 0.215, 1.0, 0.75, 0.99, 0.212, 1.08, 0.77, 0.94, 0.16]
+      // Matte-black alloy carrier: flat tray (top y = 0.748) braced by four thick stays into the shock top mounts
+      // and the tail subframe, plus a rear cross tube under the tray lip.
+      k.add(chamferBox(0.34, 0.014, 0.32, 0.005), C.black, M.TRIM, 0, 0.741, 0.88)
+      for (const s of [-1, 1]) {
+        k.tube(0.013, [s * 0.15, 0.736, 0.75], [s * 0.1, 0.56, 0.42], C.black, M.TRIM, 6, true)
+        k.tube(0.013, [s * 0.15, 0.736, 1.02], [s * 0.12, 0.62, 0.9], C.black, M.TRIM, 6, true)
+      }
+      k.tube(0.011, [-0.15, 0.733, 1.025], [0.15, 0.733, 1.025], C.black, M.TRIM, 6, true)
+      // Flowing colour-matched one-piece trunk seated on the tray, LED strip and a full rounded padded backrest.
+      const trunk = [0.8, 0.765, 0.96, 0.16, 0.86, 0.748, 1.0, 0.215, 1.0, 0.748, 0.99, 0.212, 1.08, 0.77, 0.94, 0.16]
       loft(k, secs(trunk), ROUND, [0xffffff, M.PAINT], 60)
       k.box(0.3, 0.026, 0.006, 0, 0.84, 1.083, C.tail, M.LAMP)
       cushion(k, 0.26, 0.15, 0.06, [0, 0.9, 0.79], -0.15, C.leather)
     },
     steer: k => {
-      // Tall wide curved touring screen (clear blue-grey glass) on four stays.
-      const s: Screen = {w: 0.54, h: 0.44, yb: 1.19, zb: -0.53, lean: 0.4, radius: 0.62, curl: 0.3}
+      // Mid touring screen (top y ≈ 1.40), black rubber edge, two double-L black clamps per side into the cowl.
+      const s: Screen = {w: 0.42, h: 0.258, yb: 1.17, zb: -0.51, lean: 0.36, radius: 0.56, curl: 0.22}
+      const P = (x: number, v: number) => screenPoint(s, x * (1 - (0.14 * v) / s.h), v)
       k.add(screen(s), C.clear, M.GLASS)
-      for (const x of [-0.17, -0.07, 0.07, 0.17]) {
-        k.tube(0.006, [x, 1.17, -0.46], [x * 1.1, 1.22, -0.515], C.black, M.TRIM, 4)
+      const rim = [0, 1, 2, 3].map(i => P(-s.w / 2, (s.h * i) / 3))
+      for (let i = 1; i < 8; i++) rim.push(P(-s.w / 2 + (s.w * i) / 8, s.h))
+      k.path(0.0035, [...rim, ...[3, 2, 1, 0].map(i => P(s.w / 2, (s.h * i) / 3))], C.black, M.TRIM, 4)
+      const back = (p: V3, d: number): V3 => [p[0], p[1] - 0.352 * d, p[2] + 0.936 * d]
+      for (const x of [-0.16, -0.1, 0.1, 0.16]) {
+        const q = P(x, 0.035)
+        k.path(0.0045, [[x * 0.97, 1.15, -0.44], back(P(x, 0), 0.008), back(P(x, 0.06), 0.008)], C.black, M.METAL, 4)
+        k.cyl(0.009, 0.009, 0.01, 8, q[0], q[1], q[2] - 0.004, C.black, M.METAL, 'z')
       }
     },
     far: k => {
       k.box(0.42, 0.24, 0.28, 0, 0.87, 0.94, 0xffffff, M.PAINT)
-      k.box(0.52, 0.4, 0.02, 0, 1.38, -0.47, C.clear, M.GLASS, -0.42)
+      k.box(0.42, 0.26, 0.012, 0, 1.29, -0.46, C.clear, M.GLASS, 0.45)
     },
   },
 }
@@ -1271,8 +1316,8 @@ function scooterBody(k: JointKit, s: ScooterSpec, e: TwoWheelCatalogEntry, grabR
   // Turn signals: solid amber blocks 6 mm proud with 4 mm walls (no coplanar shimmer on the paint).
   for (const g of shieldPair(T0.y0, T0.y1, T0.u0, T0.u1, 0.006, p, 0.004)) k.add(g, C.amber, M.LAMP)
   // Open storage bin on the knee guard (dark cavity, lip walls, open top) and a sturdy hook on a base plate.
-  const zp = innerZ(p, 0.66)
-  const zh = innerZ(p, 0.92)
+  const zp = shieldInnerZ(p, 0.66)
+  const zh = shieldInnerZ(p, 0.92)
   k.box(0.2, 0.012, 0.07, 0, 0.6, zp + 0.035, C.trim, M.TRIM)
   k.box(0.2, 0.11, 0.01, 0, 0.65, zp + 0.068, C.trim, M.TRIM)
   for (const side of [-1, 1]) k.box(0.01, 0.11, 0.07, side * 0.095, 0.65, zp + 0.035, C.trim, M.TRIM)
@@ -1313,7 +1358,7 @@ function farEbike(k: JointKit, shared: boolean) {
   k.box(0.56, 0.025, 0.025, 0, 1.128, -0.27, C.black, M.TRIM)
   k.tube(shared ? 0.046 : 0.026, [0, 0.8, -0.5], [0, 0.3, -0.08], 0xffffff, M.PAINT, 4, true)
   k.tube(0.022, [0, 0.29, 0.08], [0, 0.7, 0.36], 0xffffff, M.PAINT, 4, true)
-  k.box(0.29, 0.04, 0.34, 0, 0.335, -0.17, 0xffffff, M.PAINT)
+  k.box(0.26, 0.04, 0.26, 0, 0.335, -0.22, 0xffffff, M.PAINT)
   k.box(0.15, 0.3, 0.2, 0, 0.5, 0.22, 0xffffff, M.PAINT)
   k.box(0.24, 0.075, 0.38, 0, TWO_WHEEL_SEAT_TOP - 0.0375, 0.24, C.leather, M.TRIM)
   if (shared) k.box(0.24, 0.16, 0.22, 0, 0.815, 0.7, C.sharedLock, M.TRIM)
@@ -1337,7 +1382,7 @@ function farScooter(k: JointKit, s: ScooterSpec, e: TwoWheelCatalogEntry, grabRa
   farTyre(k, 2 * s.wheel.hw)
   // Fork legs stop in the painted fork cover (never up through the shield).
   for (const side of [-1, 1]) k.tube(0.03, [side * 0.1, AY, FZ], [side * 0.1, 0.47, -0.595], C.black, M.METAL, 4, true)
-  k.box(0.27, 0.1, 0.11, 0, 0.512, FZ + 0.035, 0xffffff, M.PAINT)
+  k.box(0.27, 0.028, 0.08, 0, 0.482, -0.59, C.black, M.TRIM)
   k.box(0.56, 0.025, 0.025, 0, 1.128, -0.27, C.black, M.TRIM)
   k.add(frustumBox(2 * p.rows[1][2], 0.14, 2 * hwMax, 0.14, 0.74, -0.06), 0xffffff, M.PAINT, 0, 0.3, -0.53)
   k.box(s.board[0], 0.05, s.board[1], 0, 0.211, s.board[2], 0xffffff, M.PAINT)
@@ -1374,12 +1419,11 @@ function buildModel(id: TwoWheelModelId, far: boolean, grabRail: boolean): Joint
     k.seal(3)
     return k
   }
-  if (s) scooterWheel(k, false, FZ, s.wheel)
-  else ebikeWheel(k, false, FZ)
-  k.seal(0)
-  if (s) scooterWheel(k, true, RZ, s.wheel)
-  else ebikeWheel(k, true, RZ)
-  k.seal(1)
+  for (const rear of [false, true]) {
+    if (s) scooterWheel(k, rear, rear ? RZ : FZ, s.wheel)
+    else ebikeWheel(k, rear, rear ? RZ : FZ)
+    k.seal(rear ? 1 : 0)
+  }
   if (s) scooterSteering(k, s)
   else ebikeSteering(k, shared)
   k.seal(2)
@@ -1439,11 +1483,7 @@ export function ebikeBodyStyleFor(paint: number, shared = false, modelId?: strin
 }
 
 /** Material class helper for ebike-mounts accessories merged into static or traffic meshes. */
-export function accessoryClass(
-  joint: 'front' | 'body' | 'glow',
-  color: number,
-  lampColors: readonly number[],
-): VehicleMatClass {
+export function accessoryClass(joint: 'front' | 'body' | 'glow', color: number, lampColors: readonly number[]) {
   if (joint === 'glow' || color === 0xfff3d4 || lampColors.includes(color)) return M.LAMP
   if (color === 0xc2e0ec || color === 0x16202a) return M.GLASS
   if (color === 0xb6bec4 || color === 0xe3b23c) return M.METAL

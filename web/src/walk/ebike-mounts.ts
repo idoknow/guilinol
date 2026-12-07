@@ -12,7 +12,8 @@ import {chamferBox, type V3} from './vehicle-parts'
 //   风挡下缘抬高前移、离开把头壳和仪表，自带风挡的车型（外卖、巡航）不再加装；尾箱按车型落在坐垫后端或货架上，
 //   自带外卖箱 / 一体尾箱的车型不再加装；装了尾箱或尾翼时由调用方隐藏原厂扶手（buildTwoWheelGeometry 的 grabRail）。
 // - 金色避震下端落在平叉 / 后下叉上表面的固定座上（所有电摩共用同一减震线）；底盘灯条贴踏板外侧下沿。
-// 风挡几何是 4 条横向弧带组成的双面复合曲面，发射时 alpha < 1，调用方按半透明玻璃单独渲染。
+// 风挡几何是 12 × 6 网格的复合曲面实体：前后两层沿局部法线各外推 2 mm（总厚 4 mm）、四边封口、法线平滑，
+// 不会出现零厚度双面的深度闪烁；发射时 alpha < 1，调用方按半透明玻璃单独渲染。
 // 螺旋弹簧（springGeometry）、贴倒角的八边形箱腰带（belt）和风挡曲面（screen）也供 two-wheel-models.ts 车身复用。
 
 export const cowlLamp = {y: 1.106, z: -0.448}
@@ -36,7 +37,7 @@ function rod(r: number, a: V3, b: V3, segs = 6) {
 }
 
 /** Point on the compound-curved screen: wraps round the bars, bends back toward the top, lower edge smiles. */
-function screenPoint(s: Screen, x: number, v: number): V3 {
+export function screenPoint(s: Screen, x: number, v: number): V3 {
   const sag = s.radius - Math.sqrt(s.radius * s.radius - x * x)
   const k = s.curl / s.h
   const a = s.lean + k * v
@@ -45,23 +46,55 @@ function screenPoint(s: Screen, x: number, v: number): V3 {
   return [x, s.yb + 0.35 * x * x + dy, s.zb + sag + dz]
 }
 
-/** Double-sided curved windscreen (6 × 4 cells, both windings); the upper edge narrows into a visor. */
+/**
+ * Solid curved windscreen 4 mm thick (the upper edge narrows into a visor): a 12 × 6 grid on the mid surface, the
+ * front and back skins pushed ±2 mm along the local surface normal (never coplanar, no depth fighting) and all
+ * four rims closed. Each skin shares its grid nodes, so its normals are smooth; the rims are flat strips.
+ */
 export function screen(s: Screen) {
+  const [NX, NY, half] = [12, 6, 0.002]
+  const P = (x: number, v: number) => new T.Vector3(...screenPoint(s, x * (1 - (0.14 * v) / s.h), v))
   const pos: number[] = []
-  const P = (x: number, v: number) => screenPoint(s, x * (1 - (0.14 * v) / s.h), v)
-  for (let j = 0; j < 4; j++)
-    for (let i = 0; i < 6; i++) {
-      const x0 = -s.w / 2 + (s.w * i) / 6
-      const x1 = x0 + s.w / 6
-      const v0 = (s.h * j) / 4
-      const v1 = v0 + s.h / 4
-      const [a, b, c, d] = [P(x0, v0), P(x1, v0), P(x1, v1), P(x0, v1)]
-      pos.push(...a, ...c, ...b, ...a, ...d, ...c, ...a, ...b, ...c, ...a, ...c, ...d)
+  const idx: number[] = []
+  const skin: [T.Vector3, T.Vector3][] = []
+  for (let j = 0; j <= NY; j++)
+    for (let i = 0; i <= NX; i++) {
+      const [x, v, e] = [-s.w / 2 + (s.w * i) / NX, (s.h * j) / NY, 1e-4]
+      const tx = P(x + e, v).sub(P(x - e, v))
+      const n = P(x, v + e)
+        .sub(P(x, v - e))
+        .cross(tx)
+        .normalize()
+      const p = P(x, v)
+      skin.push([p.clone().addScaledVector(n, half), p.addScaledVector(n, -half)])
     }
+  for (const side of [0, 1]) for (const q of skin) pos.push(...q[side].toArray())
+  const at = (i: number, j: number) => j * (NX + 1) + i
+  const back = skin.length
+  for (let j = 0; j < NY; j++)
+    for (let i = 0; i < NX; i++) {
+      const [a, b, c, d] = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]
+      idx.push(a, c, b, a, d, c, back + a, back + b, back + c, back + a, back + c, back + d)
+    }
+  // Rims: walk the outline counter-clockwise (bottom, right, top, left); every strip faces outward.
+  const loop: number[] = []
+  for (let i = 0; i < NX; i++) loop.push(at(i, 0))
+  for (let j = 0; j < NY; j++) loop.push(at(NX, j))
+  for (let i = NX; i > 0; i--) loop.push(at(i, NY))
+  for (let j = NY; j > 0; j--) loop.push(at(0, j))
+  loop.forEach((p, k) => {
+    const q = loop[(k + 1) % loop.length]
+    const o = pos.length / 3
+    pos.push(...skin[p][0].toArray(), ...skin[q][0].toArray(), ...skin[q][1].toArray(), ...skin[p][1].toArray())
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3)
+  })
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  g.setIndex(idx)
   g.computeVertexNormals()
-  return g
+  const flat = g.toNonIndexed()
+  g.dispose()
+  return flat
 }
 
 /**
@@ -242,7 +275,7 @@ export function accessories(
     const color = cfg.underglowColor ?? 0x20d6c1
     for (const side of [-1, 1]) {
       if (emoto) box('glow', color, [0.012, 0.014, 0.4], [side * fit.boardHalf, 0.182, -0.115])
-      else box('glow', color, [0.012, 0.012, 0.3], [side * 0.14, 0.202, -0.17])
+      else box('glow', color, [0.012, 0.012, 0.24], [side * 0.135, 0.202, -0.22])
     }
   }
 }

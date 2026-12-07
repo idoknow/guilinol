@@ -5,7 +5,7 @@ import {TriSoup, type V3} from './vehicle-parts'
 // IDOK-1042 踏板电摩前护板放样轮廓（车身坐标，车头朝 −Z）。车模放样、内嵌灯组 / 日行灯 / 转向灯贴片、
 // 改装天使眼灯框和动态灯组共用同一份截面数据，所以所有灯件都贴在护板曲面上。共八套轮廓：
 // - wide 宽盾大踏板（通勤 / 载货 / 外卖）、fairing 加宽巡航大整流罩；
-// - turtle 圆润大弧面龟壳、pebble 鹅卵石圆润小盾（两者带居中圆灯 / 椭圆灯 halo）；
+// - turtle 圆润大弧面龟壳（居中大圆灯 halo）、pebble 鹅卵石圆润小盾（居中宽圆角胶囊灯，halo 的 sx 给出宽高比）；
 // - mecha 多折面锐角机甲脸（低折角，切面分明）、slab 极简垂直平直前脸（居中光环灯 halo）；
 // - beak 前伸尖锐鹰嘴俯冲前罩、dart 窄体低矮鸟嘴战斗前罩。
 // 所有轮廓的底排都沉进踏板（踏板面 y = 0.236），y = 0.4 一排不超过 z = −0.48（给前轮转向留空），
@@ -67,7 +67,7 @@ const RAW: Readonly<Record<ShieldKey, readonly number[]>> = {
     0.262, 0.18, 0.92, -0.572, 0.228, 0.15, 1.02, -0.51, 0.19, 0.1, 1.07, -0.474, 0.16, 0.07,
   ],
   pebble: [
-    0.15, 2.2, 64, 0.68, 0.34, 0.86, 0.066, 1.35, 0.03, 0.6, 0.703, 0.6, 0.625, 0.669, 0.1, 0.46, 0.679, 0.691, 0.06,
+    0.15, 2.2, 64, 0.68, 0.34, 0.86, 0.065, 1.55, 0.03, 0.6, 0.703, 0.6, 0.625, 0.669, 0.1, 0.46, 0.679, 0.691, 0.06,
     0.56, 0.74, 0.764, 0.66, 0.94, 0.215, -0.4, 0.13, 0.065, 0.4, -0.476, 0.17, 0.09, 0.6, -0.575, 0.21, 0.16, 0.8,
     -0.585, 0.218, 0.16, 0.96, -0.532, 0.19, 0.13, 1.07, -0.474, 0.17, 0.08,
   ],
@@ -176,6 +176,14 @@ export function shieldInner(row: ShieldRow, u: number, p = WIDE): V3 {
   return [o[0] * 0.95, o[1], o[2] + row[3] * (1 - u * u) + cheekAt(row[0], p) * u ** 4]
 }
 
+/** z of the inner knee guard at height y on the centre line (front-centre z plus pocket depth). */
+export function shieldInnerZ(p: ShieldProfile, y: number) {
+  let r = 0
+  while (r < p.rows.length - 2 && y > p.rows[r + 1][0]) r++
+  const [a, b] = [p.rows[r], p.rows[r + 1]]
+  return a[1] + a[3] + ((b[1] + b[3] - a[1] - a[3]) * (y - a[0])) / (b[0] - a[0])
+}
+
 const lerp = (p: V3, q: V3, k: number): V3 => [
   p[0] + (q[0] - p[0]) * k,
   p[1] + (q[1] - p[1]) * k,
@@ -231,6 +239,21 @@ export function shieldPlace(g: T.BufferGeometry, y: number, u: number, off: numb
   const c = shieldPoint(y, u, 0, p)
   g.applyQuaternion(turn.setFromUnitVectors(zAxis, n))
   return g.translate(c[0] + n.x * off, c[1] + n.y * off, c[2] + n.z * off)
+}
+
+/**
+ * Solid rounded-capsule pod (half width w, half height h, corner radius 0.8 h) centred on the skin at height y,
+ * spanning z0..z1 metres off the skin along its normal (pebble lamp bezel, bowl, lens and LED bar).
+ */
+export function shieldCapsule(w: number, h: number, z0: number, z1: number, y: number, p = WIDE) {
+  const c = Math.min(h * 0.8, w)
+  const s = new T.Shape()
+  for (let a = 0; a < 4; a++) {
+    const [x, yy] = [a % 3 ? c - w : w - c, a < 2 ? h - c : c - h]
+    s.absarc(x, yy, c, (a * Math.PI) / 2, ((a + 1) * Math.PI) / 2, false)
+  }
+  const g = new T.ExtrudeGeometry(s, {depth: z1 - z0, bevelEnabled: false, curveSegments: 4})
+  return shieldPlace(g.translate(0, 0, z0), y, 0, 0, p)
 }
 
 const outAt = (y: number, u: number, p: ShieldProfile) => shieldNormal(y, u, p).toArray() as V3

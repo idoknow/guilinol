@@ -8,6 +8,13 @@ import type {ShieldKey} from './scooter-shield'
 export type TwoWheelStyle = 'ebike' | 'emoto'
 export type TwoWheelPlate = 'green' | 'blue' | 'yellow'
 
+/** Plate background, ink, width, height. Matte TRIM a notch darker than car plates: no night "sticker glow". */
+export const TWO_WHEEL_PLATE_LOOK: Readonly<Record<TwoWheelPlate, readonly [number, number, number, number]>> = {
+  green: [0x28995a, 0xd9dcdf, 0.15, 0.1],
+  blue: [0x1b468c, 0xd9dcdf, 0.2, 0.13],
+  yellow: [0xc99a1e, 0x1f2226, 0.22, 0.14],
+}
+
 export const TWO_WHEEL_MODELS = [
   'ebike_std',
   'ebike_shared',
@@ -69,12 +76,13 @@ export interface TwoWheelCatalogEntry {
 type Swatch = readonly [number, string]
 
 /**
- * Seven street neutrals, each one clearly apart from the others (one cool white, one warm white, one true black,
- * one blue-black, one silver, two greys of different depth): no slot repeats another's look.
+ * Seven street neutrals, each one clearly apart from the others (one cool white, one warm champagne beige-grey a
+ * full step darker than it, one true black, one blue-black, one silver, two greys of different depth): no two
+ * light slots read as the same white.
  */
 const N = {
   pearl: [0xeef0f2, '冷珍珠白'],
-  porcelain: [0xe6d8bf, '暖瓷白'],
+  porcelain: [0xd8ccb6, '暖香槟米灰'],
   obsidian: [0x141518, '曜石黑'],
   inkBlack: [0x1b2536, '深炭墨蓝黑'],
   silver: [0xc3c8cd, '液态银'],
@@ -137,7 +145,7 @@ const FIT: TwoWheelMountFit = {
 }
 /** National-standard e-bike: rack-mounted box and wing, lamp-side spot pods (fields used by the e-bike branch). */
 const BIKE_FIT: TwoWheelMountFit = {
-  boardHalf: 0.14,
+  boardHalf: 0.13,
   spot: [0, 0],
   box: [0.745, 0.76],
   wing: [0.815, 0.87],
