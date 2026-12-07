@@ -907,18 +907,22 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
   function insideLandmarkShell(x:number,floor:number,z:number){
     if(worldLocked)return false
-    let near=false
-    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){near=true;break}
-    if(!near)return false
+    let maxReach=0
+    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
+      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
+      if(diag>maxReach)maxReach=diag
+    }
+    if(!maxReach)return false
+    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
     const y=floor+2.8
     segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z;segmentRay.dir.y=0
     let back=0,walls=0,left=SHELL_DIRS.length
     for(const dir of SHELL_DIRS){
       segmentRay.dir.x=dir.x;segmentRay.dir.z=dir.z;left--
-      const hit=world.castRayAndGetNormal(segmentRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+      const hit=world.castRayAndGetNormal(segmentRay,reach,false,undefined,undefined,capsule,undefined,landmarkFilter)
       // Rapier 的三角网射线：featureId 0 = 命中正面，1 = 命中背面。
       if(hit&&hit.featureType===R.FeatureType.Face&&hit.featureId===1&&hit.collider.shapeType()===R.ShapeType.TriMesh)back++
-      if(hit&&hit.timeOfImpact<=SHELL_ROOM)walls++
+      if(hit&&hit.timeOfImpact<=room)walls++
       if(back>=SHELL_BACKS)return true
       if(back+left<SHELL_BACKS&&walls+left<SHELL_DIRS.length)return false
     }
@@ -971,8 +975,9 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule)){reject?.('capsule-blocked',x,z,floor);continue}
       const found={x,y,z,rule:(dx||dz?'search-':'')+(deck?'bridge':'land')}
-      // 只拦落在裸地形上的空心楼（真正能进的室内有自己的楼面）；周围都没有露天落点时仍用它，不让传送失败。
-      if(!override&&!paved&&!(tread&&tread.y>=support.y)&&insideLandmarkShell(x,floor,z)){enclosed??=found;reject?.('inside-landmark',x,z,floor);continue}
+      // 拦落在空心楼里的点（哪怕底图把路/人行道或地标底板烘在了地标壳里，如两江机场 T1）；
+      // 周围都没有露天落点时仍用它，不让传送失败。
+      if(!override&&insideLandmarkShell(x,floor,z)){enclosed??=found;reject?.('inside-landmark',x,z,floor);continue}
       return found
     }return enclosed
   }
