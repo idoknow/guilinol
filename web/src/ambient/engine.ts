@@ -70,6 +70,7 @@ export interface TransientVoiceSpawner {
     leftFoot: boolean,
     rng: () => number,
     onEnded: () => void,
+    wetness?: number,
   ) => SpawnedVoice
 }
 
@@ -735,6 +736,7 @@ export function createAmbientEngine(
               left,
               rng,
               release,
+              sample.rainIntensity,
             ),
           )
           if (ok) {

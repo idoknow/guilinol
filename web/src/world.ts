@@ -18,6 +18,7 @@ import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
 import {urbanGround} from './look/urban-ground'
+import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
@@ -294,6 +295,7 @@ export function startOverview(manifest:Manifest) {
     const material = bitmapMaterial(flipped)
     countryside(material)
     urbanGround(material)
+    bluestoneUrbanGround(material)
     const size=manifest.chunkSize, side=size/step, stride=cols+1
     const terrain=new THREE.BufferGeometry()
     const positions=new Float32Array(samples.length*3), normals=new Float32Array(samples.length*3)
@@ -519,6 +521,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   const material = await surfaceMaterial(buffer.slice(offset,end))
   if(touchesCountryside(tile.x,tile.z))countryside(material)
   urbanGround(material)
+  bluestoneUrbanGround(material)
   if(parseSlot)await parseSlot()
   const group = new THREE.Group()
   group.position.set(tile.x,0,tile.z)

@@ -10,6 +10,7 @@ import {airportLook} from './look/airport'
 import {sharedKtx2Loader} from './look/tiles'
 import {bindStreetSurface,streetSurfaceMat} from './streets'
 import seamConfig from '../../pipeline/seam-surfaces.json'
+import {upgradeBluestoneLandmark} from './look/bluestone'
 import {atlasTriangles} from '../../lib/atlas-ground.mjs'
 import {deriveRangeMetrics, RENDER_RADIUS_DEFAULT, type RenderRangeMetrics} from './render-range'
 import {getLodNodes, landmarkCulling} from './landmark-culling'
@@ -536,6 +537,7 @@ export function landmarkStream(
       }
     })
     if(entry.id==='jingpingshan_bridge'||entry.id==='longmen_bridge'||entry.id==='lijiang_bridge')batchRiverBridgePaving(group,retired)
+    upgradeBluestoneLandmark(entry.id,group)
     // Release replaced paving/sidewalk textures & materials immediately instead of holding them until unload.
     const live=new Set<THREE.BufferGeometry|THREE.Material|THREE.Texture>()
     group.traverse(node=>{
