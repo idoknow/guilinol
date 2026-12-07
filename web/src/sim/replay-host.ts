@@ -13,6 +13,7 @@ import {hashNumbers, inputTape, type ReplayEnd, type ReplayFile, type ReplayStar
 import {isTextInputTarget} from '../walk/input-guard'
 import {worldNow} from '../global-time'
 import {pinWorldClock} from './clock'
+import {physicsOrder} from './physics-order'
 
 interface WalkerLike {
   active: boolean
@@ -44,6 +45,10 @@ export interface ReplayHostDeps {
 
 type Phase = 'record' | 'loading' | 'prep' | 'playing' | 'paused' | 'done' | 'error'
 
+let recentRecording: (() => ReplayFile | undefined) | undefined
+/** The last ~60 s of this session's input (for a feedback report), or undefined while replaying / before the first anchor. */
+export function exportRecentRecording() { return recentRecording?.() }
+
 export function createReplayHost(deps: ReplayHostDeps) {
   const {params, camera} = deps
   const source = params.get('replay')
@@ -60,7 +65,8 @@ export function createReplayHost(deps: ReplayHostDeps) {
   let frameInBatch = 0, batch = 1
   // ?verify: per-frame trace (sim draws, traffic hash, camera) to find where two replays part (scripts/verify-replay.mjs).
   const trace: unknown[][] | undefined = params.has('verify') ? [] : undefined
-  const traceFrame = () => trace?.push([inputTape.frame, inputTape.frame < 2 ? hashNumbers([...(deps.streamKey?.() ?? '')].map(c => c.charCodeAt(0))) + ':' + (deps.streamKey?.().length ?? 0) : '', JSON.stringify(simRandom.draws()), deps.traffic()?.hash() ?? '',
+  const keyHash = (key: string) => `${hashNumbers([...key].map(c => c.charCodeAt(0)))}:${key.length}`
+  const traceFrame = () => trace?.push([inputTape.frame, inputTape.frame < 2 ? `${keyHash(deps.streamKey?.() ?? '')}|${keyHash(physicsOrder.key())}` : '', JSON.stringify(simRandom.draws()), deps.traffic()?.hash() ?? '',
     +camera.position.x.toFixed(3), +camera.position.y.toFixed(3), +camera.position.z.toFixed(3), +camera.rotation.y.toFixed(4)])
 
   inputTape.configure(() => {
@@ -156,6 +162,8 @@ export function createReplayHost(deps: ReplayHostDeps) {
     if (!deps.settled()) console.warn('[replay] streaming did not settle within 90 s; traffic may differ between runs')
     for (let i = 0; i < 3; i++) await nextFrame()
     if (token !== prepToken) return
+    // Rapier only repeats bit for bit when colliders were added in the same order; streaming adds them in network order.
+    if (!physicsOrder.rebuild(s.x, s.z)) console.warn('[replay] physics world could not be rebuilt in a fixed order; replays may part')
     deps.walker()?.heli.resetView(s.yaw, s.pitch)
     // Buses follow the world clock: pin it to the recording and put the fleet back on its timetable.
     if (Number.isFinite(s.worldMs)) pinWorldClock(s.worldMs)
@@ -267,6 +275,7 @@ export function createReplayHost(deps: ReplayHostDeps) {
     return file.frames.length
   }
 
+  recentRecording = () => phase === 'record' ? exportFile() : undefined
   Object.assign(window, {__glolReplay: {
     get phase() { return phase }, get error() { return error }, get result() { return result },
     get trace() { return trace }, get divergence() { return inputTape.divergence }, get frame() { return inputTape.frame }, get length() { return inputTape.length },

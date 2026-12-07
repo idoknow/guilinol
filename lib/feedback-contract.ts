@@ -7,6 +7,8 @@ export const kinds = ['缺失建筑', '位置或朝向不对', '外观不像', '
 export const photosOptional = (kind?: string | null) => kind === BUG || kind === APPEAL
 /** 位置由提交人决定是否附带的类型（IDOK-663）：实景类必须带位置，申诉从不带，bug 可关。 */
 export const placeOptional = (kind?: string | null) => kind === BUG
+/** Gzipped input recording attached to a game-bug report (docs/replay.md); ~60 s of walking is about 20 KiB. */
+export const REPLAY_MAX_BYTES = 1048576
 /** lat/lon 列不可空：没附位置的反馈存原点（ll2xz 的投影中心）。 */
 export const hasPlace = (item: { lat: number; lon: number; view?: unknown }) => {
   if (item.view) return true

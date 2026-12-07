@@ -17,6 +17,7 @@ import {probeLocalDismount, probeLocalMount} from './ride'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
 import {fault} from '../telemetry'
+import {registerPhysicsOrder} from '../sim/physics-order'
 import {breadcrumb,captureError,captureSignal} from '../sentry'
 import {
   createOomBurstTracker,
@@ -122,12 +123,16 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const [,buffer,profile]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file),readCollisionProfile(globalThis.navigator)])
   const sessionStartedAt=performance.now()
   const overview=new Int16Array(buffer), [left,top,width]=manifest.extent
-  const world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
+  let world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
   controller.setMaxSlopeClimbAngle(cfg.slope);controller.setMinSlopeSlideAngle(cfg.slope)
   controller.enableAutostep(cfg.step,cfg.stepWidth,false);controller.enableSnapToGround(cfg.snap)
   const shape=new R.Capsule(cfg.height/2-cfg.radius,cfg.radius)
-  const body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0,-500,0))
-  const capsule=world.createCollider(new R.ColliderDesc(shape),body)
+  let body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0,-500,0))
+  let capsule=world.createCollider(new R.ColliderDesc(shape),body)
+  // Replay (IDOK-1133): colliders are added in a fixed order and every surface is built at once, so the Rapier world
+  // (handles, BVH) is the same on every run. Off in normal play.
+  let ordered=false
+  const byId=<T,>(list:Iterable<T>,key:(item:T)=>string)=>[...list].sort((a,b)=>{const ka=key(a),kb=key(b);return ka<kb?-1:ka>kb?1:0})
   const regions=new Map<Tile,Region>(), mountains=new Map<PeakColliderData,R.Collider>(), failedPeaks=new Set<PeakColliderData>(), modelMountains=new Map<THREE.Object3D,R.Collider[]>(), kinds=new Map<number,Kind>()
   const colliderTris=new Map<number,number>()
   let totalTriangles=0
@@ -501,12 +506,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     let changed=false
     let landmarksChanged=false
     const dirtyLandmarkBoxes:{minX:number,maxX:number,minZ:number,maxZ:number}[]=[]
-    for(const [id,spec] of obstacleVolumeSpecs){
+    for(const [id,spec] of ordered?byId(obstacleVolumeSpecs,([id])=>id):obstacleVolumeSpecs){
       if(!obstacleColliders.has(id)){materializeObstacleVolume(spec);changed=true}
     }
     const collisionRadius=Math.min(radiusLimit(),Math.max(256,stream.radius))
     const nearLandmarks=new Set<THREE.Group>()
-    for(const [entry,root] of stream.collisionLandmarks){
+    for(const [entry,root] of ordered?byId(stream.collisionLandmarks,([entry])=>entry.id):stream.collisionLandmarks){
       const [scx,,scz,sr]=entry.sphere
       const sa=THREE.MathUtils.degToRad(entry.rotation)
       const lex=entry.position[0]+scx*Math.cos(sa)+scz*Math.sin(sa)
@@ -597,7 +602,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true
     }
     for(const tile of stream.grid.near(east,south,collisionRadius+128)){
-      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=range<=(frame?12:cfg.search)
+      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=ordered||range<=(frame?12:cfg.search)
       let data=stream.loaded.get(tile)
       const region=regions.get(tile)
       if(rescanTrees){
@@ -690,7 +695,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     for(const [peak,collider] of mountains)if(!peaks.colliders.includes(peak)){remove(collider);mountains.delete(peak);changed=true}
     for(const peak of failedPeaks)if(!peaks.colliders.includes(peak))failedPeaks.delete(peak)
-    for(const peak of peaks.colliders){
+    for(const peak of ordered?byId(peaks.colliders,peak=>peak.center.join()):peaks.colliders){
       const near=Math.hypot(east-peak.center[0],south-peak.center[2])<=cfg.peakRadius
       const peakLabel=`peak:${Math.round(peak.center[0])},${Math.round(peak.center[2])}`
       if(!near){
@@ -705,7 +710,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         else failedPeaks.add(peak)
       }
     }
-    for(const model of peaks.modelPeaks){
+    for(const model of ordered?byId(peaks.modelPeaks,model=>`${model.name}@${model.position.toArray().join()}`):peaks.modelPeaks){
       const near=Math.hypot(east-model.position.x,south-model.position.z)<=cfg.peakRadius
       if(!near){
         clearScopedFailures(model)
@@ -754,7 +759,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const carWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='building'||k==='rail'||k==='peak'||k==='tree'}
   const bikeWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
   const bikeRayWallFilter=(coll:R.Collider)=>{if(bridgeSurfaces.has(coll.handle))return false;const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
-  const canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+  let canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
   const canTrafficPush:typeof canTrafficPushRaw=(...args)=>worldLocked?false:canTrafficPushRaw(...args)
   const landmarkFilter=(coll:R.Collider)=>kinds.get(coll.handle)==='landmark'
   const bridgeSurfaceFilter=(coll:R.Collider)=>bridgeSurfaces.has(coll.handle)
@@ -1285,8 +1290,45 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
+  /**
+   * Replay (IDOK-1133, docs/replay.md): throw the Rapier world away and rebuild the colliders around (east, south) in a
+   * fixed order. Rapier is only bit-for-bit deterministic for the same build order; streaming adds colliders in network
+   * order, and removals leave handle holes, so two replays of one recording could part by millimetres in the first
+   * frames. From here on sync() keeps the fixed order (sorted landmarks/peaks/volumes, every surface built at once).
+   */
+  function rebuildOrdered(east:number,south:number){
+    if(worldLocked)return false
+    ordered=true
+    const pose=body.translation(),old={world,controller}
+    const autostep=controller.autostepEnabled()?[controller.autostepMaxHeight()??cfg.step,controller.autostepMinWidth()??cfg.stepWidth,controller.autostepIncludesDynamicBodies()??false] as const:undefined
+    const snap=controller.snapToGroundEnabled()?controller.snapToGroundDistance()??cfg.snap:undefined
+    const climb=controller.maxSlopeClimbAngle(),slide=controller.minSlopeSlideAngle(),offset=controller.offset()
+    const slideOn=controller.slideEnabled(),nudge=controller.normalNudgeFactor(),up=controller.up()
+    kinds.clear();sources.clear();thinDecks.clear();bridgeSurfaces.clear();colliderTris.clear();totalTriangles=0;tightBudget=false
+    failedLabels.clear();scopedFailedLabels.clear();failedPeaks.clear()
+    regions.clear();mountains.clear();modelMountains.clear();trunks.clear();landmarks.clear();landmarkBounds.clear();obstacleColliders.clear()
+    lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false
+    world=new R.World({x:0,y:cfg.gravity,z:0});controller=world.createCharacterController(offset)
+    controller.setUp(up);controller.setMaxSlopeClimbAngle(climb);controller.setMinSlopeSlideAngle(slide);controller.setSlideEnabled(slideOn);controller.setNormalNudgeFactor(nudge)
+    if(autostep)controller.enableAutostep(...autostep);else controller.disableAutostep()
+    if(snap!==undefined)controller.enableSnapToGround(snap);else controller.disableSnapToGround()
+    body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(pose.x,pose.y,pose.z))
+    capsule=world.createCollider(new R.ColliderDesc(shape),body)
+    canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+    try{old.world.removeCharacterController(old.controller);old.world.free()}catch(error){console.warn('[physics] free old world failed',error)}
+    sync(east,south)
+    safeStep('rebuild')
+    return true
+  }
+  /** Colliders in Rapier's own order (handle, kind, position to 1 mm): the ?verify replay trace compares it between runs. */
+  function orderKey(){
+    const parts:string[]=[]
+    world.colliders.forEach(coll=>{const t=coll.translation();parts.push(`${coll.handle}:${kinds.get(coll.handle)??'-'}:${Math.round(t.x*1000)},${Math.round(t.y*1000)},${Math.round(t.z*1000)}`)})
+    return parts.join(';')
+  }
+  registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey})
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},
