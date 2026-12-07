@@ -287,6 +287,35 @@ export function createWalkerApi(ctx: WalkCtx) {
         (...args: Parameters<WalkCtx['sim']['coveredWater']>) =>
           ctx.guarded('walk:coveredWater', () => ctx.sim.coveredWater(...args), false),
       ),
+    // IDOK-1090: Real wet-cell check aligned with physics.wet (covers nearshore transition cells and
+    // under-bridge riverbeds while excluding dry bridge decks/landmarks above water).
+    wetWaterAt: (x: number, z: number, refY?: number) =>
+      ctx.guarded(
+        'walk:wetWaterAt',
+        () => {
+          const tile = ctx.sim.tileAt(x, z),
+            data = tile && ctx.stream.loaded.get(tile)
+          if (!tile || !data) return null
+          const at = Math.round((z - tile.z) / 4) * 65 + Math.round((x - tile.x) / 4)
+          const rawWater = data.water[at]
+          if (rawWater === -32768 || rawWater - data.terrain[at] <= 5) return null
+          const waterY = rawWater / 10
+          if (refY !== undefined && Number.isFinite(refY) && !ctx.sim.isWetSurfaceAt(x, z, refY)) return null
+          return waterY
+        },
+        null,
+      ),
+    // IDOK-1090: Reuse walk-physics flat dry ground search (loaded tiles, non-wet, gentle slope,
+    // 5 m shore margin, excludes houses/hollow landmark shells and caller-provided exclusion zones).
+    findDryShore: (x: number, z: number, exclude?: (x: number, z: number) => boolean) =>
+      ctx.sim.guardTrap(
+        'walk:findDryShore',
+        () => {
+          const spot = ctx.sim.findFlatGround(x, z, {exclude, allowEnclosed: false})
+          return spot ? {x: spot.x, y: spot.floor, z: spot.z} : null
+        },
+        null,
+      ),
     frame: {
       /** `input` system: sample held movement input once per frame, before `begin` (docs/game-loop.md). */
       input: () => (ctx.active ? ctx.input.sample() : undefined),

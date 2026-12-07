@@ -995,14 +995,15 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const ground=surface(x,z,'ground')
     return !!ground&&Math.abs(ground.y-footY)<1.2&&(wet(x,z)||ground.slope>Math.PI/4)
   }
-  function findFlatGround(east:number,south:number){
+  function findFlatGround(east:number,south:number,opts?:{exclude?:(x:number,z:number)=>boolean,allowEnclosed?:boolean}){
     if(worldLocked)return null
-    type Spot={x:number,y:number,z:number,rule:string,score:number}
+    type Spot={x:number,y:number,floor:number,z:number,rule:string,score:number}
     let best:Spot|null=null,steep:Spot|null=null,enclosed:Spot|null=null
+    const allowEnclosed=opts?.allowEnclosed!==false
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||opts?.exclude?.(x,z)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
       const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
@@ -1010,13 +1011,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
-      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
+      const spot={x,y,floor,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
       // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
       if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
       if(!best||spot.score<best.score)best=spot
     }
-    return best??steep??enclosed
+    return best??steep??(allowEnclosed?enclosed:null)
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   let gateFooting:R.Collider|null=null
