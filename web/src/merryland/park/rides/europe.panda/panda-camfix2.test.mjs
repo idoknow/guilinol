@@ -68,3 +68,57 @@ test('V2-CAMFIX 2A 熊猫城堡相机配置：第一视角、ORBIT_TRAIL，不�
   assert.notEqual(flow.camera?.orbitDive, true, 'flow.camera.orbitDive 不应开启')
   assert.ok(Number.isNaN(flow.camera?.orbitYaw?.()), 'flow.camera.orbitYaw() 应返回 NaN（ORBIT_TRAIL）')
 })
+
+// 钉死园区时钟相位：T0 = 1000 + φ（同 z-rubbish a2/phase.mjs 口径），slot 3；闸口相位 φ = 1.5（3 / 6.6 s 仍在闸口），坡上相位 φ = 10.5（6.6 s 已上螺旋坡）。
+// 期望眼位 = d735f985（第一段合入版）同相位 headless 输出；第二段 A 只改闸口视线俯仰，眼位轨迹不许变。
+const PINNED = [
+  { phase: 1.5, eyes: [[3.0, [17.75, 1.6, -60.25]], [6.6, [17.75, 1.6, -60.25]], [13.1, [17.445, 5.556, -62.412]]] },
+  { phase: 10.5, eyes: [[3.0, [17.941, 2.913, -65.473]], [6.6, [17.782, 6.5, -64.02]], [13.1, [18.309, 2.689, -65.218]]] },
+]
+
+test('V2-CAMFIX 2A 熊猫眼位轨迹（相位钉死，slot 3）与 d735f985 一致：闸口相位 / 坡上相位', () => {
+  for (const { phase, eyes } of PINNED) {
+    const seat = pandaSeat(frame)
+    const eye = new THREE.Vector3()
+    const fwd = new THREE.Vector3()
+    for (const [rideT, want] of eyes) {
+      seat(1000 + phase + rideT, eye, fwd, { stage: 'ride', rideT, slot: 3 })
+      const d = Math.hypot(eye.x - want[0], eye.y - want[1], eye.z - want[2])
+      assert.ok(d < 2e-3, `φ=${phase} rideT=${rideT} 眼位 [${eye.toArray().map(v => v.toFixed(3))}] 偏离 d735f985 [${want}] ${d.toFixed(4)} m`)
+    }
+  }
+})
+
+test('V2-CAMFIX 2A 熊猫环绕臂不比第一段短：同相位开阔壳下臂长 = orbitM 2、俯角 = ORBIT_PITCH（不俯冲）', async () => {
+  const { default: flow } = await import('./flow.ts')
+  const { createRideCamera } = await import('../../ride-camera.ts')
+  const { MLD_PARK_Y } = await import('../../../contract.ts')
+  const DT = 1 / 60
+  // 第一段 d735f985 熊猫 orbitM = 2：字面量锁死，flow.ts 改小臂长这里直接挂
+  assert.equal(flow.camera?.orbitM, 2, `flow.camera.orbitM 应为第一段的 2，实际 ${String(flow.camera?.orbitM)}`)
+  for (const { phase } of PINNED) {
+    const seat = pandaSeat(frame)
+    const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 400)
+    const player = { yaw: 0, pitch: 0, cameraFloor: () => -Infinity, rideArm: (q, out) => { out.reach = q.boom; return out } }
+    const cam = createRideCamera(camera, player)
+    cam.enter({ ...flow.camera })
+    const eye = new THREE.Vector3()
+    const fwd = new THREE.Vector3()
+    const look = new THREE.Vector3()
+    let toggled = false
+    for (let i = 0; i <= Math.round(13.1 / DT); i++) {
+      const rideT = i * DT
+      seat(1000 + phase + rideT, eye, fwd, { stage: 'ride', rideT, slot: 3 })
+      cam.frame(DT, eye, fwd)
+      if (!toggled && rideT >= 3.05) {
+        cam.toggle()
+        toggled = true
+      }
+      if (rideT < 6.6) continue
+      const arm = Math.hypot(camera.position.x - eye.x, camera.position.y - (eye.y + MLD_PARK_Y), camera.position.z - eye.z)
+      assert.ok(Math.abs(arm - 2) < 0.02, `φ=${phase} rideT=${rideT.toFixed(2)} 环绕臂 ${arm.toFixed(3)} m ≠ 第一段 2 m`)
+      look.set(0, 0, -1).applyQuaternion(camera.quaternion)
+      assert.ok(Math.abs(Math.asin(look.y) - -0.28) < 0.005, `φ=${phase} rideT=${rideT.toFixed(2)} 环绕俯角 ${Math.asin(look.y).toFixed(3)} rad ≠ ORBIT_PITCH −0.28`)
+    }
+  }
+})
