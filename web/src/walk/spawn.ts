@@ -174,6 +174,7 @@ export async function enter(
   }
   // IDOK-593: 复位只是把人挪到平地，试驾车和其他载具一样留在原地，不能当成切换模式收走。
   const keepTestRide = reason === 'unstuck'
+  const wasActive = ctx.active
   if (ctx.active) ctx.resetWalk(keepTestRide)
   ctx.syncSceneObstacleVolumes()
   const rejected: Record<string, {count: number; x: number; z: number; hitY: number | null; slope?: number}> = {}
@@ -184,6 +185,24 @@ export async function enter(
       sample.count++
     })
   ) {
+    // IDOK-1119: 复位落点没找到时，resetWalk 已经把步行态和方向键收掉；原地恢复，别让人僵在原处。
+    if (wasActive) {
+      ctx.active = true
+      ctx.rides?.show(true)
+      ctx.figure.visible = true
+      ctx.firstPersonHidden = false
+      ctx.input.show(true)
+      ctx.resetWalkClock()
+      ctx.rig.reset(ctx.arm)
+      ctx.restoreFootLocomotion(avatar.clips.idle)
+      ctx.emitStamina(ctx.stamina.reset(), true)
+      ctx.syncGameTravelState()
+      ctx.camera.near = 0.08
+      ctx.camera.updateProjectionMatrix()
+      ctx.follow(0, true)
+      ctx.resetPoseSpeed()
+      return fail('no-walkable-support', {rejected, restored: true})
+    }
     if (keepTestRide) ctx.finishActiveTestRide('mode_switch')
     ctx.disconnect()
     window.dispatchEvent(new CustomEvent('walk:spawn-failed', {detail: {x, z, reason: 'no-walkable-support'}}))
