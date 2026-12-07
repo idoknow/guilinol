@@ -2,6 +2,8 @@ import { invalid, passwordHash, Problem, random } from './auth'
 import {weakPassword} from './weak-password'
 import { labels } from './feedback-contract'
 import { isSocialType, userSocialIdentities } from './social'
+import { ECONOMY_MAX_MONEY, openingBalance } from './economy'
+import { FOG_MAX_CELLS, FOG_VERSION, fogValidKey } from './fog'
 
 export function audit(db: D1Database, actor: string, action: string, type: string, id: string, detail: object) {
   return db.prepare('INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) SELECT ?,?,?,?,? WHERE changes()=1')
@@ -250,7 +252,10 @@ type MergeUserRow = {
  * - 第三方绑定：target 没有的平台搬过去；两边都有的平台保留 target 的（列进 conflicts）
  * - 邮箱：target 是占位邮箱而 from 有真实邮箱时，把邮箱/密码/验证状态继承过来
  * - 存档：target 没有存档才接管 from 的；流水/反馈一律搬过去
+ * - 钱包：from 的余额加到 target（封顶 99,999,999），记一笔 adjust 流水；地图迷雾取并集；
+ *   上次位置按较新的留；钓鱼记录、更新卡片已读、被拒流水搬过去（这些表有 ON DELETE CASCADE，不搬就随 from 一起删了）
  * - from 的会话、待确认授权直接清掉，最后删掉 from 这行（连带清掉冲突的绑定）
+ * 以上全部在同一个批次（PostgreSQL 上是一个事务）里完成，任何一步失败整体回滚。
  */
 export async function adminMergeUsers(db: D1Database, actor: string, targetId: string, body: Record<string, unknown>) {
   const json = (value: unknown, status = 200) =>
@@ -322,6 +327,79 @@ export async function adminMergeUsers(db: D1Database, actor: string, targetId: s
     statements.push(db.prepare("UPDATE users SET role='admin' WHERE id=?").bind(targetId))
   }
 
+  // 钱包（IDOK-934，只有 PostgreSQL 有这张表）：读不到表就跳过，D1 上照旧。
+  const has = (table: string) => db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).first().then(() => true, () => false)
+  const walletOf = async (id: string) =>
+    (await db.prepare('SELECT balance FROM player_wallets WHERE user_id=?').bind(id).first<{ balance: number }>())?.balance ?? null
+  const wallets = (await has('player_wallets')) ? { source: await walletOf(fromId), target: await walletOf(targetId) } : null
+  const stamp = Date.now(), seconds = Math.floor(stamp / 1000)
+  if (wallets) {
+    // 和 server/economy.mjs 用同一把按用户的锁，合并期间这两个人的结算/扣费都要排队。
+    for (const id of [targetId, fromId]) statements.push(db.prepare('SELECT pg_advisory_xact_lock(934, hashtext(?))').bind(id))
+  }
+  if (wallets) {
+    // 下面每条都以“from 在批次执行时有钱包”为条件，读完余额到批次执行之间钱包有变化也不会算错。
+    // target 还没有钱包：按它自己的云存档懒建时会拿到的期初余额补一行（没有存档就是 0，不重复发起始资金）。
+    if (wallets.target === null) {
+      const save = await db.prepare('SELECT payload_json FROM player_saves WHERE user_id=?').bind(targetId).first<{ payload_json: string }>()
+      let payload: unknown = null
+      try { payload = save ? JSON.parse(save.payload_json) : null } catch { payload = null }
+      const opening = save ? openingBalance(payload) : 0
+      statements.push(
+        db.prepare('INSERT INTO player_wallets(user_id,balance,updated_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM player_wallets WHERE user_id=?) ON CONFLICT(user_id) DO NOTHING')
+          .bind(targetId, opening, seconds, fromId),
+        db.prepare(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source,server_at,note)
+          SELECT ?,?,'opening','opening',?,?,?,?,'opening',?,? WHERE changes()=1 ON CONFLICT DO NOTHING`)
+          .bind('opening:' + targetId, targetId, opening, opening, save ? 'opening:cloud_save' : 'opening:merge', seconds, stamp, save ? '由云存档余额导入（合并账号时）' : '合并账号时建立'),
+      )
+    }
+    // 先按合并前的两个余额记流水，再改余额；最后删掉 from 的钱包，避免被重复计入。
+    statements.push(
+      db.prepare(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source,server_at,actor_id,note)
+        SELECT ?,?,?,'adjust',LEAST(s.balance,?-t.balance),LEAST(?,t.balance+s.balance),'adjust:merge',?,'adjust',?,?,?
+        FROM player_wallets s JOIN player_wallets t ON t.user_id=? WHERE s.user_id=? AND s.balance>0 ON CONFLICT DO NOTHING`)
+        .bind('merge:' + fromId, targetId, 'merge:' + fromId, ECONOMY_MAX_MONEY, ECONOMY_MAX_MONEY, seconds, stamp, actor, `合并账号 ${fromId} 的余额`, targetId, fromId),
+      db.prepare(`UPDATE player_wallets SET balance=LEAST(?,balance+(SELECT s.balance FROM player_wallets s WHERE s.user_id=?)),updated_at=?
+        WHERE user_id=? AND EXISTS(SELECT 1 FROM player_wallets s WHERE s.user_id=?)`)
+        .bind(ECONOMY_MAX_MONEY, fromId, seconds, targetId, fromId),
+      db.prepare('DELETE FROM player_wallets WHERE user_id=?').bind(fromId),
+      db.prepare('UPDATE player_ledger_rejects SET user_id=? WHERE user_id=?').bind(targetId, fromId),
+    )
+  }
+
+  // 地图迷雾：同一口径的格子取并集写到 target，from 的行删掉。
+  const fogOf = (id: string) => db.prepare('SELECT * FROM walk_fog WHERE user_id=?').bind(id).first<{ cells?: string; version?: number }>().catch(() => null)
+  const [sourceFog, targetFog] = await Promise.all([fogOf(fromId), fogOf(targetId)])
+  const fogCells = (row: { cells?: string; version?: number } | null) =>
+    row?.version === FOG_VERSION && row.cells ? row.cells.split(',').map(Number).filter(fogValidKey) : []
+  const sourceCells = fogCells(sourceFog)
+  if (sourceFog) {
+    if (sourceCells.length) {
+      const union = [...new Set([...fogCells(targetFog), ...sourceCells])].sort((a, b) => a - b).slice(0, FOG_MAX_CELLS)
+      statements.push(db.prepare(`INSERT INTO walk_fog(user_id,cells,count,updated_at,version) VALUES(?,?,?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET cells=excluded.cells,count=excluded.count,updated_at=excluded.updated_at,version=excluded.version`)
+        .bind(targetId, union.join(','), union.length, seconds, FOG_VERSION))
+    }
+    statements.push(db.prepare('DELETE FROM walk_fog WHERE user_id=?').bind(fromId))
+  }
+  // 上次位置：每个模式留较新的一条。
+  statements.push(
+    db.prepare('DELETE FROM walk_spot WHERE user_id=? AND EXISTS(SELECT 1 FROM walk_spot s WHERE s.user_id=? AND s.mode=walk_spot.mode AND s.saved_at>walk_spot.saved_at)').bind(targetId, fromId),
+    db.prepare('DELETE FROM walk_spot WHERE user_id=? AND EXISTS(SELECT 1 FROM walk_spot t WHERE t.user_id=? AND t.mode=walk_spot.mode)').bind(fromId, targetId),
+    db.prepare('UPDATE walk_spot SET user_id=? WHERE user_id=?').bind(targetId, fromId),
+  )
+  // 钓鱼记录、更新卡片已读（PostgreSQL 才有）：主键/唯一键冲突的行留 target 的，其余搬过去。
+  if (await has('fishing_catches'))
+    statements.push(
+      db.prepare('DELETE FROM fishing_catches WHERE user_id=? AND client_catch_id IN (SELECT client_catch_id FROM fishing_catches WHERE user_id=?)').bind(fromId, targetId),
+      db.prepare('UPDATE fishing_catches SET user_id=? WHERE user_id=?').bind(targetId, fromId),
+    )
+  if (await has('update_card_views'))
+    statements.push(
+      db.prepare('DELETE FROM update_card_views WHERE user_id=? AND card_id IN (SELECT card_id FROM update_card_views WHERE user_id=?)').bind(fromId, targetId),
+      db.prepare('UPDATE update_card_views SET user_id=? WHERE user_id=?').bind(targetId, fromId),
+    )
+
   statements.push(
     // 幂等键 (user_id,idempotency_key) 是唯一索引：先给与目标冲突的行换一个必定不重复的键，
     // 再整批搬过去，否则跳过冲突行会把这些行留在源账号上，随后 source 被删 → 流水凭空消失。
@@ -349,7 +427,8 @@ export async function adminMergeUsers(db: D1Database, actor: string, targetId: s
         .bind(source.email, source.salt, source.digest, source.verified, targetId),
     )
   // 存档计数进审计：目标侧已有存档、来源存档被丢弃时，事后能查到丢了几个
-  const detail = {from:fromId,from_email:source.email,adopted_email:adoptedEmail,moved:movable,conflicts,took_saves:tookSaves,source_saves:sourceSaves?.n ?? 0,target_saves:targetSaves?.n ?? 0}
+  const detail = {from:fromId,from_email:source.email,adopted_email:adoptedEmail,moved:movable,conflicts,took_saves:tookSaves,source_saves:sourceSaves?.n ?? 0,target_saves:targetSaves?.n ?? 0,
+    source_balance:wallets?.source ?? null,target_balance:wallets?.target ?? null,fog_cells:sourceCells.length}
   // Read the resulting ban state in the same batch as the merge.
   for (const banned of [false,true]) {
     statements.push(db.prepare(`INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail)

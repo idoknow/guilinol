@@ -7,6 +7,9 @@ import {notifyFeedback, type WaitUntilLike} from './feedback-webhook'
 
 const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
 const TERMINAL = new Set<string>(TERMINAL_STATUSES)
+// shot_state=2 = 截图正在上传。进程在上传途中退出会把草稿永远卡在 2（不能重传、不能删）。
+// 上传者（或提交人）5 分钟内没有任何上传记录，就当这把锁已失效，允许重传或删除。第一个 ? 绑定当前请求的用户。
+const SHOT_IDLE = `(shot_state!=2 OR NOT EXISTS(SELECT 1 FROM feedback_upload_usage WHERE user_id IN (feedback.user_id,?) AND uploaded_at>unixepoch()-300))`
 // 普通账号 24 小时内最多提交 5 条反馈（草稿不算）；已有反馈上线的账号放宽到 20 条。
 // 超额时告诉用户额度和恢复时间，不要只说“请求过于频繁”（IDOK-830）
 const SUBMIT_DAILY_LIMIT = 5
@@ -323,9 +326,10 @@ export async function feedback(
     const [, lock, usage] = await env.DB.batch([
       stmt('DELETE FROM feedback_upload_usage WHERE uploaded_at<=unixepoch()-86400'),
       stmt(
-        'UPDATE feedback SET shot_state=2 WHERE id=? AND status=? AND shot_state!=2 AND (SELECT coalesce(sum(bytes),0) FROM feedback_upload_usage WHERE user_id=?)+?<=314572800',
+        `UPDATE feedback SET shot_state=2 WHERE id=? AND status=? AND ${SHOT_IDLE} AND (SELECT coalesce(sum(bytes),0) FROM feedback_upload_usage WHERE user_id=?)+?<=314572800`,
         id,
         row.status,
+        user,
         user,
         size,
       ),
@@ -348,7 +352,8 @@ export async function feedback(
     try {
       await env.FEEDBACK.put(shotKey, bytes)
     } catch (error) {
-      await stmt('UPDATE feedback SET shot_state=? WHERE id=?', row.shot_state, id).run()
+      // 接管的是失效的上传锁时退回 0（没有截图），别又写回 2 把草稿卡住
+      await stmt('UPDATE feedback SET shot_state=? WHERE id=?', row.shot_state === 2 ? 0 : row.shot_state, id).run()
       throw error
     }
     await stmt(
@@ -359,14 +364,15 @@ export async function feedback(
     return json({ ok: true })
   }
   if (!action && method === 'DELETE') {
-    if (row.status !== 'draft' || row.shot_state === 2) conflict()
+    if (row.status !== 'draft') conflict()
     const [photos, removed] = await env.DB.batch<{ r2_key: string }>([
       stmt(
-        `DELETE FROM feedback_photos WHERE feedback_id=? AND EXISTS(SELECT 1 FROM feedback WHERE id=? AND status='draft' AND shot_state!=2) RETURNING r2_key`,
+        `DELETE FROM feedback_photos WHERE feedback_id=? AND EXISTS(SELECT 1 FROM feedback WHERE id=? AND status='draft' AND ${SHOT_IDLE}) RETURNING r2_key`,
         id,
         id,
+        user,
       ),
-      stmt(`DELETE FROM feedback WHERE id=? AND status='draft' AND shot_state!=2`, id),
+      stmt(`DELETE FROM feedback WHERE id=? AND status='draft' AND ${SHOT_IDLE}`, id, user),
     ])
     if (!removed.meta.changes) conflict()
     await env.FEEDBACK.delete(shotKey)

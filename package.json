@@ -29,6 +29,7 @@
     "test:unit": "node scripts/unit.mjs",
     "test:economy": "node --import tsx --test scripts/test-economy.mjs",
     "test:economy-server": "node --import tsx --test scripts/test-economy-server.mjs",
+    "test:backend-consistency": "node --import tsx --test scripts/test-backend-consistency.mjs",
     "test:checkpoints": "node --import tsx --test scripts/test-checkpoints.mjs",
     "verify:loading": "node scripts/verify-loading.mjs",
     "verify:admin": "node scripts/auth-test.mjs --admin-ui",
