@@ -262,7 +262,7 @@ async function presentCard():Promise<void> {
 interface CardIdentity {name:string;uid:string;img:string|null}
 let identity:Promise<CardIdentity>|undefined
 export function prewarmPassCard(){void buildIdentity()}
-function buildIdentity(){return identity ??= makeIdentity()}
+function buildIdentity(){if(!identity) identity = makeIdentity(); return identity}
 async function makeIdentity():Promise<CardIdentity>{
   const whoP = readMe().catch(()=>({} as Me))
   const imgP = renderAvatar().catch(()=>null)
