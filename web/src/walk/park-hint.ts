@@ -1,12 +1,14 @@
 import {touchUi} from '../ui/input-mode'
 
-/** IDOK-943: P 档 / 边撑锁车时的提示。触屏玩家没有 S/P/K 键，提示要指到屏幕上的刹车键和 P 键。 */
+/** IDOK-943: P 档 / 边撑锁车时的提示。手机上电动车没有刹车键（踏板只在桌面显示），刹车 = 摇杆往回拉；P / 边撑键在仪表匾上。 */
 export function parkHint(parkActive: boolean): string {
   const touch = typeof matchMedia === 'function' && touchUi()
   if (parkActive) {
     return touch
-      ? 'P 档保护中，车不会走 · 按住「刹车」片刻或点「P」键解锁，再推摇杆/踩油门'
+      ? 'P 档锁车中 · 摇杆先往回拉一下（刹车）或点仪表上的「P」解锁，再往前推'
       : 'P 档防误拧保护中 · 轻捏刹车(S) / 按 P / 按 1-4 解锁出发'
   }
-  return touch ? '边撑已放下，车不会走 · 按住「刹车」片刻或点边撑键收起' : '边撑已放下 · 按 K 或轻捏刹车(S) 收起边撑'
+  return touch
+    ? '边撑已放下 · 摇杆先往回拉一下（刹车）或点仪表上的「边撑」收起'
+    : '边撑已放下 · 按 K 或轻捏刹车(S) 收起边撑'
 }
