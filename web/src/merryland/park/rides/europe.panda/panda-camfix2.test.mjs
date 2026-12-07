@@ -89,36 +89,78 @@ test('V2-CAMFIX 2A 熊猫眼位轨迹（相位钉死，slot 3）与 d735f985 一
   }
 })
 
-test('V2-CAMFIX 2A 熊猫环绕臂不比第一段短：同相位开阔壳下臂长 = orbitM 2、俯角 = ORBIT_PITCH（不俯冲）', async () => {
+test('V2-CAMFIX 2C 熊猫环绕：塔外臂 = orbitM 2 / 俯角 −0.28；塔内（离轴 < 2.0 m）改第一视角', async () => {
   const { default: flow } = await import('./flow.ts')
   const { createRideCamera } = await import('../../ride-camera.ts')
   const { MLD_PARK_Y } = await import('../../../contract.ts')
   const DT = 1 / 60
+  const AX = 17.2
+  const AZ = -64.02
+  const R_IN = 2.0
+  const R_OUT = 2.3
   // 第一段 d735f985 熊猫 orbitM = 2：字面量锁死，flow.ts 改小臂长这里直接挂
   assert.equal(flow.camera?.orbitM, 2, `flow.camera.orbitM 应为第一段的 2，实际 ${String(flow.camera?.orbitM)}`)
   for (const { phase } of PINNED) {
     const seat = pandaSeat(frame)
     const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.1, 400)
-    const player = { yaw: 0, pitch: 0, cameraFloor: () => -Infinity, rideArm: (q, out) => { out.reach = q.boom; return out } }
+    const player = {
+      yaw: 0,
+      pitch: 0,
+      cameraFloor: () => -Infinity,
+      rideArm: (q, out) => {
+        out.reach = q.boom
+        out.zones = []
+        out.nz = 0
+        out.by = 0
+        return out
+      },
+    }
     const cam = createRideCamera(camera, player)
     cam.enter({ ...flow.camera })
     const eye = new THREE.Vector3()
     const fwd = new THREE.Vector3()
     const look = new THREE.Vector3()
     let toggled = false
+    let inZone = false
+    let lastSwitchT = -Infinity
+    let gateOutFrames = 0
+    let inZoneFrames = 0
     for (let i = 0; i <= Math.round(13.1 / DT); i++) {
       const rideT = i * DT
       seat(1000 + phase + rideT, eye, fwd, { stage: 'ride', rideT, slot: 3 })
+      const dx = eye.x - AX
+      const dz = eye.z - AZ
+      const r2 = dx * dx + dz * dz
+      const r = Math.hypot(dx, dz)
+      // 同 ride-camera inZone 回差口径：进区 r <= 2.0，出区 r > 2.3（ZONE_HYST_M 0.3），不跳过 2.0–2.3 m 回差带帧
+      const nextInZone = inZone ? r2 <= R_OUT * R_OUT : r2 <= R_IN * R_IN
+      if (nextInZone !== inZone) {
+        inZone = nextInZone
+        lastSwitchT = rideT
+      }
       cam.frame(DT, eye, fwd)
       if (!toggled && rideT >= 3.05) {
         cam.toggle()
         toggled = true
+        lastSwitchT = rideT
+        continue
       }
-      if (rideT < 6.6) continue
+      if (!toggled || rideT - lastSwitchT < 0.8) continue
       const arm = Math.hypot(camera.position.x - eye.x, camera.position.y - (eye.y + MLD_PARK_Y), camera.position.z - eye.z)
-      assert.ok(Math.abs(arm - 2) < 0.02, `φ=${phase} rideT=${rideT.toFixed(2)} 环绕臂 ${arm.toFixed(3)} m ≠ 第一段 2 m`)
-      look.set(0, 0, -1).applyQuaternion(camera.quaternion)
-      assert.ok(Math.abs(Math.asin(look.y) - -0.28) < 0.005, `φ=${phase} rideT=${rideT.toFixed(2)} 环绕俯角 ${Math.asin(look.y).toFixed(3)} rad ≠ ORBIT_PITCH −0.28`)
+      if (!inZone) {
+        assert.ok(Math.abs(arm - 2) < 0.02, `φ=${phase} rideT=${rideT.toFixed(2)}（r=${r.toFixed(2)} m，inZone=false）区外环绕臂 ${arm.toFixed(3)} m ≠ 第一段 2 m`)
+        look.set(0, 0, -1).applyQuaternion(camera.quaternion)
+        const pitch = Math.asin(Math.max(-1, Math.min(1, look.y)))
+        assert.ok(Math.abs(pitch - -0.28) < 0.005, `φ=${phase} rideT=${rideT.toFixed(2)}（r=${r.toFixed(2)} m，inZone=false）区外环绕俯角 ${pitch.toFixed(3)} rad ≠ ORBIT_PITCH −0.28`)
+        if (phase === 1.5 && rideT >= 6.6 && rideT <= 8.0) gateOutFrames++
+      } else {
+        assert.ok(arm < 1e-3, `φ=${phase} rideT=${rideT.toFixed(2)}（r=${r.toFixed(2)} m，inZone=true）塔内改第一视角相机偏离眼位 ${arm.toFixed(4)} m ≥ 1e-3`)
+        inZoneFrames++
+      }
     }
+    if (phase === 1.5) {
+      assert.ok(gateOutFrames >= 1, `φ=1.5 在 rideT ∈ [6.6, 8.0] 满足区外环绕断言的帧数不足：${gateOutFrames} < 1`)
+    }
+    assert.ok(inZoneFrames >= 1, `φ=${phase} 满足塔内第一视角断言的帧数不足：${inZoneFrames} < 1`)
   }
 })
