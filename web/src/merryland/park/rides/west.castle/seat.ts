@@ -59,7 +59,8 @@ export function tripPose(slot: number, d: number, look: number, back: boolean, e
 
 export const castleSeat: SeatFn = (_t, eye, forward, ctx) => {
   const slot = (ctx?.slot ?? 0) % routes.length
-  if (ctx?.stage === 'ride' && volunteer.slot === slot && volunteer.d > 0) {
+  // 请上台只接管玩家（插件写的是玩家座号）；NPC 读座不进这支
+  if (ctx?.stage === 'ride' && !ctx.npc && volunteer.slot === slot && volunteer.d > 0) {
     tripPose(slot, volunteer.d, volunteer.look, volunteer.back, eye, forward)
     return true
   }
@@ -67,6 +68,11 @@ export const castleSeat: SeatFn = (_t, eye, forward, ctx) => {
   const t = ctx?.rideT ?? walkSeconds
   const u = ctx && ctx.stage !== 'ride' ? 0 : Math.max(0, Math.min(1, t / walkSeconds, (showSeconds - t) / walkSeconds))
   let distance = route.total * u
+  if (ctx?.npc) {
+    // V2-RIDEPAX NPC：洞口 → 侧走道 → 本排前沿站着走（站姿眼位）；最后一段是背对椅背倒退落座，整段画坐姿、面朝舞台
+    const sitAt = route.total - route.lengths[route.lengths.length - 1]
+    ctx.pose = distance >= sitAt ? 'sit' : 'walk'
+  }
   for (let i = 0; i < route.lengths.length; i++) {
     const length = route.lengths[i]
     if (distance <= length || i === route.lengths.length - 1) {

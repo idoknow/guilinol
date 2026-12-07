@@ -215,7 +215,8 @@ test('坐姿项目表：逐个核过的座位项目在表里；V2-RIDEPAX 步行
   // west.journey：V2-A 线起座位回调 NPC 分支只给活座位、不碰发车计时，进表
   for (const id of ['pirate.ship', 'pacific.coaster', 'pacific.laser', 'china.spin', 'china.shenma', 'dream.scream', 'west.htl', 'west.journey']) assert.ok(SEATED_RIDES.has(id), id)
   for (const id of ['dream.castle', 'dream.water', 'mantuoluo.yuelao', 'mantuoluo.fuman']) assert.ok(SEATED_RIDES.has(id) && WALK_RIDES.has(id) && TOUR_RIDES.has(id), id)
-  const HIDDEN = ['west.castle', 'pacific.bungee', 'europe.venice']
+  assert.ok(SEATED_RIDES.has('west.castle') && TOUR_RIDES.has('west.castle') && !WALK_RIDES.has('west.castle'))
+  const HIDDEN = ['pacific.bungee', 'europe.venice']
   for (const id of HIDDEN) assert.ok(!SEATED_RIDES.has(id), id)
   // 步行项目画走姿：熊猫登廊
   assert.ok(SEATED_RIDES.has('europe.panda') && WALK_RIDES.has('europe.panda'))
