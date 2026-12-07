@@ -364,7 +364,7 @@ test('V2-CAMFIX 2A ride-camera 环绕俯拍让位仅对 ORBIT_TRAIL 受挡生效
   {
     const { player, cam, eye, dir } = mkRig()
     player.rideArm = blockedArm
-    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL })
+    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL, orbitDive: true })
     for (let i = 0; i < 300; i++) {
       eye.z -= 0.02
       cam.frame(DT, eye, dir)
@@ -376,7 +376,7 @@ test('V2-CAMFIX 2A ride-camera 环绕俯拍让位仅对 ORBIT_TRAIL 受挡生效
   {
     const { player, cam, eye, dir } = mkRig()
     player.rideArm = clearArm
-    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL })
+    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL, orbitDive: true })
     for (let i = 0; i < 300; i++) {
       eye.z -= 0.02
       cam.frame(DT, eye, dir)
@@ -391,7 +391,7 @@ test('V2-CAMFIX 2A ride-camera 环绕俯拍让位仅对 ORBIT_TRAIL 受挡生效
   {
     const { player, cam, eye, dir } = mkRig()
     player.rideArm = blockedArm
-    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => 1.0 })
+    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => 1.0, orbitDive: true })
     for (let i = 0; i < 300; i++) {
       eye.z -= 0.02
       cam.frame(DT, eye, dir)
@@ -400,6 +400,25 @@ test('V2-CAMFIX 2A ride-camera 环绕俯拍让位仅对 ORBIT_TRAIL 受挡生效
       Math.abs(player.pitch - -0.28) < 0.03,
       `非 ORBIT_TRAIL 固定首选角不应触发俯拍让位，实际 player.pitch=${player.pitch.toFixed(4)}`,
     )
+  }
+
+  // d. ORBIT_TRAIL + 受挡，项目没开 orbitDive（缺省）或显式关 → 俯角不动、不额外查壳（只剩主吊臂 1 次 / 帧），同第二段 A 之前
+  for (const cfg of [{}, { orbitDive: false }]) {
+    const { player, cam, eye, dir } = mkRig()
+    let calls = 0
+    player.rideArm = (q, out, walk) => {
+      calls++
+      return blockedArm(q, out, walk)
+    }
+    cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL, ...cfg })
+    const pitch0 = player.pitch
+    for (let i = 0; i < 300; i++) {
+      eye.z -= 0.02
+      cam.frame(DT, eye, dir)
+    }
+    const tag = JSON.stringify(cfg)
+    assert.equal(player.pitch, pitch0, `${tag} 时俯角应保持进座值 ${pitch0}，实际 ${player.pitch}`)
+    assert.ok(calls <= 300, `${tag} 时每帧只应查主吊臂 1 次，300 帧实际 ${calls} 次`)
   }
 })
 
@@ -433,7 +452,7 @@ test('V2-CAMFIX 2A ride-camera dt=0 帧：viewClear 与俯拍让位不额外查�
   const firstOn = zeroCalls({ mode: 'first', eyeY: 0, viewClear: 6 }, wallArm)
   const firstOff = zeroCalls({ mode: 'first', eyeY: 0 }, wallArm)
   assert.equal(firstOn, firstOff, `第一视角 viewClear 在 dt=0 帧不应额外查壳：开 ${firstOn} 次，关 ${firstOff} 次`)
-  const trail = zeroCalls({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL, viewClear: 6 }, blockedArm)
+  const trail = zeroCalls({ mode: 'orbit', orbitM: 2, orbitYaw: () => ORBIT_TRAIL, viewClear: 6, orbitDive: true }, blockedArm)
   const fixed = zeroCalls({ mode: 'orbit', orbitM: 2, orbitYaw: () => 1.0 }, blockedArm)
   assert.equal(trail, fixed, `环绕 ORBIT_TRAIL + viewClear 在 dt=0 帧不应额外查壳：开 ${trail} 次，基线 ${fixed} 次`)
 })

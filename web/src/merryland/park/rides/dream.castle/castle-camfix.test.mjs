@@ -23,9 +23,10 @@ const { default: flow } = await import('./flow.ts')
 const { castleSeat, tourDistance, CAPACITY } = await import('./seat.ts')
 const { Matrix4, Vector3 } = await import('three')
 
-test('V2-CAMFIX 2A 梦幻城堡相机配置：开启 6m viewClear、第一视角及 ORBIT_TRAIL', () => {
+test('V2-CAMFIX 2A 梦幻城堡相机配置：开启 6m viewClear、环绕俯拍让位、第一视角及 ORBIT_TRAIL', () => {
   assert.ok(flow.camera, `flow.camera 不应为空，实际为 ${String(flow.camera)}`)
   assert.equal(flow.camera.viewClear, 6, `flow.camera.viewClear 应为 6，实际为 ${String(flow.camera.viewClear)}`)
+  assert.equal(flow.camera.orbitDive, true, `flow.camera.orbitDive 应为 true，实际为 ${String(flow.camera.orbitDive)}`)
   assert.equal(flow.camera.mode, 'first', `flow.camera.mode 应为 'first'，实际为 ${String(flow.camera.mode)}`)
   assert.equal(typeof flow.camera.orbitYaw, 'function', `flow.camera.orbitYaw 应为函数，实际为 ${typeof flow.camera.orbitYaw}`)
   const yaw = flow.camera.orbitYaw()

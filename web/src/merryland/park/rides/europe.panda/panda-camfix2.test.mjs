@@ -61,9 +61,10 @@ test('V2-CAMFIX 2A 熊猫城堡闸口候放行及前 1/3 段取消仰看钟楼�
   assert.ok(worst <= 0.02, `前 1/3 段（含闸口候放行）最大仰角超限：${worst.toFixed(4)} rad > 0.02（${worstInfo}）`)
 })
 
-test('V2-CAMFIX 2A 熊猫城堡相机配置：第一视角、ORBIT_TRAIL、viewClear 5 m', async () => {
+test('V2-CAMFIX 2A 熊猫城堡相机配置：第一视角、ORBIT_TRAIL，不开 viewClear / orbitDive（统筹验收退回，同第一段）', async () => {
   const { default: flow } = await import('./flow.ts')
   assert.equal(flow.camera?.mode, 'first', `flow.camera.mode 应为 'first'，实际 ${String(flow.camera?.mode)}`)
-  assert.equal(flow.camera?.viewClear, 5, `flow.camera.viewClear 应为 5，实际 ${String(flow.camera?.viewClear)}`)
+  assert.equal(flow.camera?.viewClear, undefined, `flow.camera.viewClear 应不配，实际 ${String(flow.camera?.viewClear)}`)
+  assert.notEqual(flow.camera?.orbitDive, true, 'flow.camera.orbitDive 不应开启')
   assert.ok(Number.isNaN(flow.camera?.orbitYaw?.()), 'flow.camera.orbitYaw() 应返回 NaN（ORBIT_TRAIL）')
 })

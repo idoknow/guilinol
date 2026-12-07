@@ -18,6 +18,8 @@
  * - 环绕俯拍让位（V2-CAMFIX 第二段 A，只管 ORBIT_TRAIL）：首选方位上臂被挡到 < DIVE_BLOCK_K × orbitM、而俯角压到 DIVE_PITCH 时臂整段通畅
  *   且相机点外还有 DIVE_HEAD_M 净空（螺旋坡下一层坡底 / 廊顶就在头上时不俯冲，免得相机贴着上层扶手），
  *   未拖动时俯角缓压到 DIVE_PITCH（塔内横桥 / 廊内从头顶往下拍，不平视对面墙）；两档臂长每帧轮测一档（1 次额外查壳），不随当前俯角自激振荡。
+ *   项目开关 orbitDive（显式开，缺省关 = 不测不压，俯角同第二段 A 之前）：只梦幻城堡开；熊猫城堡开过被退回（螺旋塔内手机环绕吊到塔壁 / 贴脸人群），
+ *   水世界 / 月老阁 / 福满没逐项验过，不默认带上。
  * - 视线避墙（V2-CAMFIX 第二段 A，项目开关 viewClear 米）：第一视角 / 环绕首选方位在 VIEW_OFFS 几个偏航上轮测视线方向的空旷距离（每帧 1 个），
  *   取「空旷 − 转角代价」最高的偏航缓转过去：走到拐角正对整面墙时提前看向开阔处 / 同行游客。未配的项目不测、不转。
  */
@@ -56,6 +58,11 @@ export interface RideCameraOptions {
    * 项目 flow.camera 里写（mods/host 的 camera 类型未声明它：flow-session 原样透传 ...rest，项目用非字面量对象挂上）。
    */
   readonly viewClear?: number
+  /**
+   * 环绕俯拍让位（V2-CAMFIX 第二段 A，只对 ORBIT_TRAIL 起作用）：true = 开；缺省 / false = 关（不测两档臂长、不动俯角，同第二段 A 之前）。
+   * 写法同 viewClear（flow.camera 非字面量对象挂上，flow-session 原样透传）。
+   */
+  readonly orbitDive?: boolean
 }
 
 export interface RideCamera {
@@ -183,6 +190,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   let diveBase = Number.NaN
   let diveLow = Number.NaN
   let diveTurn = 0
+  /** 俯拍让位项目开关（enter 写）。 */
+  let diveOn = false
   /** 视线避墙：开关距离、各候选空旷距离（NaN = 还没测）、下一个测谁、当前目标下标、缓动后的偏航。 */
   let viewM = 0
   const viewR = new Float64Array(VIEW_OFFS.length).fill(Number.NaN)
@@ -320,6 +329,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       eyeY = o.eyeY ?? 0
       orbitM = o.orbitM ?? 6
       viewM = o.viewClear ?? 0
+      diveOn = o.orbitDive === true
       resetView()
       snapBoom = true
       pref = o.orbitYaw ?? null
@@ -430,7 +440,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         if (p !== null) p += viewStep(dt, ex, ey, ez, p)
         // 俯拍让位（只管 ORBIT_TRAIL）：轮测首选方位上常规俯角 / 让位俯角两档臂长，定目标俯角
         let divePitch = ORBIT_PITCH
-        if (p !== null && prefTrail && player.rideArm && !walking) {
+        if (diveOn && p !== null && prefTrail && player.rideArm && !walking) {
           // dt ≤ 0 帧只读已测缓存，不查壳、不翻轮次
           if (dt > 0) {
             if (diveTurn === 0) diveBase = boomReach(ex, ey, ez, p, ORBIT_PITCH, orbitM)
@@ -450,7 +460,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
           const delta = wrap(p - player.yaw)
           if (!touched) {
             player.yaw += delta * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
-            if (prefTrail && !walking) player.pitch += (divePitch - player.pitch) * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
+            if (diveOn && prefTrail && !walking) player.pitch += (divePitch - player.pitch) * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
           } else {
             if (!returning && Math.abs(delta) > ORBIT_FREE_RAD && idle >= ORBIT_RETURN_IDLE_S - 1e-6) returning = true
             if (returning) {
