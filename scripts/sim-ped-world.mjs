@@ -121,7 +121,8 @@ const insideVehicle = (v, x, z, pad) => {
   const rx = x - v.x,
     rz = z - v.z
   return (
-    Math.abs(rx * v.hx + rz * v.hz) < v.length / 2 - 0.2 + pad && Math.abs(-rx * v.hz + rz * v.hx) < v.width / 2 - 0.1 + pad
+    Math.abs(rx * v.hx + rz * v.hz) < v.length / 2 - 0.2 + pad &&
+    Math.abs(-rx * v.hz + rz * v.hx) < v.width / 2 - 0.1 + pad
   )
 }
 const steps = Math.round((MINUTES * 60) / DT)
@@ -149,10 +150,21 @@ for (let i = 0; i < steps; i++) {
         JSON.stringify({
           x: e.x.toFixed(1),
           z: e.z.toFixed(1),
-          car: v && {edge: v.edge.type === 'lane' ? v.edge.id : v.edge.move, s: v.s.toFixed(1), intent: v.intent, v: v.v.toFixed(1), a: v.a.toFixed(1)},
+          car: v && {
+            edge: v.edge.type === 'lane' ? v.edge.id : v.edge.move,
+            s: v.s.toFixed(1),
+            intent: v.intent,
+            v: v.v.toFixed(1),
+            a: v.a.toFixed(1),
+          },
           d: p && Math.hypot(p.x - e.x, p.z - e.z).toFixed(2),
           pv: p && [p.vx.toFixed(2), p.vz.toFixed(2), p.lat.toFixed(2)],
-          ped: p && {seg: p.seg, state: p.state, s: p.s.toFixed(1), kinds: p.path.map(g => `${g.kind}:${g.len.toFixed(1)}`).join(' ')},
+          ped: p && {
+            seg: p.seg,
+            state: p.state,
+            s: p.s.toFixed(1),
+            kinds: p.path.map(g => `${g.kind}:${g.len.toFixed(1)}`).join(' '),
+          },
         }),
       )
     }
@@ -184,10 +196,22 @@ for (let i = 0; i < steps; i++) {
             const kind = a.kind === o.kind ? (a.kind === 'ped' ? 'pedPed' : 'bikeBike') : 'pedBike'
             counts[kind]++
             if (process.env.DEBUG_OVERLAP)
-              console.error('overlap', kind, a.id, a.state, a.edge?.type ?? a.path?.[a.seg]?.kind, o.id, o.state, o.edge?.type ?? o.path?.[o.seg]?.kind)
+              console.error(
+                'overlap',
+                kind,
+                a.id,
+                a.state,
+                a.edge?.type ?? a.path?.[a.seg]?.kind,
+                o.id,
+                o.state,
+                o.edge?.type ?? o.path?.[o.seg]?.kind,
+              )
           }
       let cell = grid.get(key)
-      if (!cell) grid.set(key, (cell = []))
+      if (!cell) {
+        cell = []
+        grid.set(key, cell)
+      }
       cell.push(a)
     }
     for (const v of cars.vehicles) {
@@ -229,7 +253,7 @@ for (let i = 0; i < steps; i++) {
             v.edge.type === 'conn' ? v.edge.move : 'lane',
             v.v.toFixed(1),
             JSON.stringify({
-              aEdge: a.kind === 'bike' ? a.edge.id ?? `${a.edge.from?.id}>${a.edge.to?.id}` : null,
+              aEdge: a.kind === 'bike' ? (a.edge.id ?? `${a.edge.from?.id}>${a.edge.to?.id}`) : null,
               aLat: a.lat?.toFixed(2),
               aH: [a.hx.toFixed(2), a.hz.toFixed(2)],
               vEdge: v.edge.type === 'lane' ? v.edge.id : `${v.edge.from.id}>${v.edge.to.id}`,
@@ -255,16 +279,33 @@ if (process.env.DEBUG_STUCK) {
       p.stuck.toFixed(0),
       `${g.kind} seg ${p.seg}/${p.path.length} s=${p.s.toFixed(1)}/${g.len.toFixed(1)} lat=${p.lat.toFixed(2)} w=${g.width}`,
       'nb',
-      nb.map(o => `${o.kind}${o.id}:${o.state}:${Math.hypot(o.x - p.x, o.z - p.z).toFixed(2)}:${(o.hx * p.hx + o.hz * p.hz).toFixed(1)}`).join(' '),
+      nb
+        .map(
+          o =>
+            `${o.kind}${o.id}:${o.state}:${Math.hypot(o.x - p.x, o.z - p.z).toFixed(2)}:${(o.hx * p.hx + o.hz * p.hz).toFixed(1)}`,
+        )
+        .join(' '),
       'by',
-      p.blockedBy && `${p.blockedBy.kind ?? 'car'}${p.blockedBy.id}:${p.blockedBy.state ?? p.blockedBy.intent}:${Math.hypot(p.blockedBy.x - p.x, p.blockedBy.z - p.z).toFixed(2)} ahead=${((p.blockedBy.x - p.x) * p.hx + (p.blockedBy.z - p.z) * p.hz).toFixed(2)} v=${p.v.toFixed(2)}`,
+      p.blockedBy &&
+        `${p.blockedBy.kind ?? 'car'}${p.blockedBy.id}:${p.blockedBy.state ?? p.blockedBy.intent}:${Math.hypot(p.blockedBy.x - p.x, p.blockedBy.z - p.z).toFixed(2)} ahead=${((p.blockedBy.x - p.x) * p.hx + (p.blockedBy.z - p.z) * p.hz).toFixed(2)} v=${p.v.toFixed(2)}`,
       'cars',
       cv.map(v => `${v.id}:${v.intent}:${Math.hypot(v.x - p.x, v.z - p.z).toFixed(1)}`).join(' '),
     )
   }
   const zh = cars.vehicles.filter(v => !v.hx && !v.hz).slice(0, 5)
   for (const v of zh)
-    console.error('zeroHeading', v.id, v.edge.type, v.edge.type === 'lane' ? v.edge.id : v.edge.move, 'len', v.edge.len.toFixed(2), 's', v.s.toFixed(2), v.intent, v.v.toFixed(1))
+    console.error(
+      'zeroHeading',
+      v.id,
+      v.edge.type,
+      v.edge.type === 'lane' ? v.edge.id : v.edge.move,
+      'len',
+      v.edge.len.toFixed(2),
+      's',
+      v.s.toFixed(2),
+      v.intent,
+      v.v.toFixed(1),
+    )
 }
 const pct = (list, q) => {
   const sorted = [...list].sort((a, b) => a - b)
@@ -294,7 +335,12 @@ const result = {
     contraflow: peds.stats.contraflow,
   },
   vehicles: {redRun: cars.stats.redRun, stopLine: cars.stats.stopLine, crosswalk: cars.stats.crosswalk},
-  inView: {overlaps: counts, withVehicle: vehicleDetail, zeroHeadingVehicles: zeroHeading.size, dataLaneOverlaps: [...dataPairs]},
+  inView: {
+    overlaps: counts,
+    withVehicle: vehicleDetail,
+    zeroHeadingVehicles: zeroHeading.size,
+    dataLaneOverlaps: [...dataPairs],
+  },
   tickMs: {
     pedMean: mean(pedMs),
     pedP95: pct(pedMs, 0.95),

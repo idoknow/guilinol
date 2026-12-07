@@ -46,7 +46,8 @@ function setup(opts = {}) {
         for (const v of cars.vehicles) {
           const rx = a.x - v.x,
             rz = a.z - v.z
-          if (Math.abs(rx * v.hx + rz * v.hz) < v.length / 2 && Math.abs(-rx * v.hz + rz * v.hx) < v.width / 2) carHits++
+          if (Math.abs(rx * v.hx + rz * v.hz) < v.length / 2 && Math.abs(-rx * v.hz + rz * v.hx) < v.width / 2)
+            carHits++
         }
       each?.(time)
     }

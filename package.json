@@ -93,6 +93,8 @@
     "test:signal-plans": "node --import tsx scripts/test-signal-plans.mjs",
     "test:traffic-rules": "node scripts/test-traffic-rules.mjs",
     "sim:traffic-world": "node scripts/sim-traffic-world.mjs",
+    "test:ped-rules": "node scripts/test-ped-rules.mjs",
+    "sim:ped-world": "node scripts/sim-ped-world.mjs",
     "verify:core-cars": "tsx scripts/verify-core-cars.mjs",
     "verify:rt-cars": "tsx scripts/verify-rt-cars.mjs",
     "bench:city-traffic": "node --max-semi-space-size=32 scripts/bench-city-traffic.mjs",
