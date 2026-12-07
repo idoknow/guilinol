@@ -56,7 +56,7 @@ function ensureUniformDecl(src: string, name: string, type: string): string {
 function patchShanhuSurfaces(mat: THREE.MeshStandardMaterial): void {
   if (mat.userData.__idok1156Patched) return
   mat.userData.__idok1156Patched = true
-  mat.envMapIntensity = 0.92
+  mat.envMapIntensity = 1.22
 
   const previous = mat.onBeforeCompile
   const prevKey = mat.customProgramCacheKey()
@@ -139,15 +139,15 @@ if (uMaterialOverhaul > 0.5) {
     bool isGoldTrim = cellId > 2.5;
     float brushed = hmNoise2(vec2((wp.x + wp.z) * 3.8, wp.y * 1.4));
     float patina = hmFbm3(wp * 0.45);
-    vec3 bronzeBase = isGoldTrim ? vec3(0.92, 0.58, 0.16) : vec3(0.62, 0.36, 0.12);
-    vec3 bronzeLit = isGoldTrim ? vec3(1.00, 0.70, 0.22) : vec3(0.82, 0.50, 0.17);
-    vec3 copperCol = mix(bronzeBase, bronzeLit, clamp(0.30 + 0.50 * patina + (brushed - 0.5) * 0.26, 0.0, 1.0));
-    float texLum = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) / 0.28, 0.86, 1.10);
+    vec3 bronzeBase = isGoldTrim ? vec3(0.88, 0.63, 0.22) : vec3(0.62, 0.41, 0.16);
+    vec3 bronzeLit = isGoldTrim ? vec3(0.99, 0.77, 0.32) : vec3(0.82, 0.56, 0.23);
+    vec3 copperCol = mix(bronzeBase, bronzeLit, clamp(0.32 + 0.50 * patina + (brushed - 0.5) * 0.26, 0.0, 1.0));
+    float texLum = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) / 0.28, 0.88, 1.12);
     diffuseColor.rgb = copperCol * texLum * mix(1.0, tierCrease, 0.75);
-    shMetal = isGoldTrim ? mix(0.66, 0.56, roofUp) : 0.62;
+    shMetal = isGoldTrim ? mix(0.74, 0.62, roofUp) : 0.66;
     shRough = isGoldTrim
-      ? clamp(mix(0.30, 0.42, roofUp) + (0.5 - brushed) * 0.05 + (1.0 - patina) * 0.05, 0.28, 0.46)
-      : clamp(mix(0.36, 0.44, roofUp) + (0.5 - brushed) * 0.07 + (1.0 - patina) * 0.08, 0.34, 0.50);
+      ? clamp(mix(0.28, 0.38, roofUp) + (0.5 - brushed) * 0.05 + (1.0 - patina) * 0.05, 0.26, 0.42)
+      : clamp(mix(0.34, 0.42, roofUp) + (0.5 - brushed) * 0.07 + (1.0 - patina) * 0.08, 0.32, 0.48);
     float rib = sin((wp.x - wp.z) * 18.0) * upFace + sin((wp.x + wp.z) * 14.0) * (1.0 - upFace) * 0.5;
     shBumpH = (rib * 0.38 + (brushed - 0.5) * 0.55) * 0.14 * nearFade;
 
@@ -161,7 +161,7 @@ if (uMaterialOverhaul > 0.5) {
     float brickV = fract(wp.y * 4.5);
     float mortar = 1.0 - smoothstep(0.02, 0.08, min(min(brickU, 1.0 - brickU), min(brickV, 1.0 - brickV)));
     float glazeVar = hmNoise3(wp * 0.65);
-    vec3 glazeCol = mix(vec3(0.62, 0.68, 0.73), vec3(0.78, 0.82, 0.85), glazeVar);
+    vec3 glazeCol = mix(vec3(0.68, 0.74, 0.79), vec3(0.84, 0.88, 0.91), glazeVar);
     diffuseColor.rgb = glazeCol * (1.0 - mortar * 0.12 * nearFade) * tierCrease;
     shMetal = 0.06;
     shRough = clamp(0.22 + mortar * 0.45 + (0.5 - glazeVar) * 0.10, 0.18, 0.65);
@@ -389,7 +389,7 @@ if (uMaterialOverhaul > 0.5) {
     vec3 wAlb = texture2D(uHdWoodColor, wUv).rgb;
     vec3 wArm = texture2D(uHdWoodArm, wUv).rgb;
     float wLum = dot(wAlb, vec3(0.2126, 0.7152, 0.0722));
-    diffuseColor.rgb *= mix(1.0, clamp(0.76 + wLum * 0.85, 0.72, 1.32), 0.36 * nearFade) * mix(1.0, wArm.r, 0.30 * nearFade);
+    diffuseColor.rgb *= mix(1.0, clamp(0.99 + (wLum - 0.09) * 2.2, 0.84, 1.18), 0.36 * nearFade) * mix(1.0, wArm.r, 0.14 * nearFade);
     hrRough = mix(hrRough, clamp(wArm.g * 0.62, 0.22, 0.56), 0.45 * nearFade);
   }
   hrBumpH = (woodGrain - 0.5) * 0.14 * nearFade;

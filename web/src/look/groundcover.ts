@@ -194,7 +194,7 @@ if (uHdLimeReady && vStoneDist < 72.0) {
   vec3 lAlb = texture2D(uHdLimeColor, stUv).rgb;
   vec3 lArm = texture2D(uHdLimeArm, stUv).rgb;
   float lLum = dot(lAlb, vec3(0.2126, 0.7152, 0.0722));
-  diffuseColor.rgb *= clamp(0.70 + lAlb * 0.75 + lLum * 0.70, 0.65, 1.45) * mix(1.0, lArm.r, 0.42);
+  diffuseColor.rgb *= clamp(1.04 + (lLum - 0.14) * 1.6, 0.84, 1.24) * mix(1.0, lArm.r, 0.16);
   stHdRough = clamp(lArm.g * 0.68, 0.28, 0.66);
 }`,
       )

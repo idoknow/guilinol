@@ -133,7 +133,17 @@ export function tileMaterial(material:THREE.Material,building:boolean){
       hdNormal = texture2D(hd_${kind}_normal, hdUv).xyz * 2.0 - 1.0;
       hdArm = texture2D(hd_${kind}_arm, hdUv).rgb;
       float hdLum = dot(hdAlb, vec3(0.2126, 0.7152, 0.0722));
-      diffuseColor.rgb *= mix(vec3(1.0), ${kind === 'asphalt' ? 'clamp(0.54 + hdAlb * 0.66 + hdLum * 0.68, 0.56, 1.24)' : 'clamp(0.67 + hdAlb * 0.90 + hdLum * 1.20, 0.65, 1.58)'}, hdWeight);
+      // Mean-centered linear micro-contrast: extracts crisp 1K grit/grain while keeping V2's clean airy brightness
+      vec3 hdGain = ${
+        kind === 'asphalt'
+          ? 'vec3(clamp(0.98 + (hdLum - 0.055) * 3.0, 0.84, 1.18))'
+          : kind === 'granite'
+            ? 'vec3(clamp(1.04 + (hdLum - 0.16) * 1.35, 0.88, 1.22))'
+            : kind === 'plaster'
+              ? 'mix(vec3(1.0), vec3(clamp(1.03 + (hdLum - 0.28) * 0.72, 0.90, 1.16)), 0.65)'
+              : 'vec3(clamp(1.01 + (hdLum - 0.14) * 1.4, 0.85, 1.20))'
+      };
+      diffuseColor.rgb *= mix(vec3(1.0), hdGain, hdWeight);
       hdCoverage = hdWeight;
     }`).join(' else ')
     if(!building){
@@ -271,7 +281,7 @@ ${hdMode ? `{
     ${hdBranch}
   }
   if (hdCoverage > 0.001) {
-    diffuseColor.rgb *= mix(1.0, hdArm.r, hdCoverage * 0.36);
+    diffuseColor.rgb *= mix(1.0, hdArm.r, hdCoverage * 0.14);
   }
 }` : ''}
 ${building?'':`if(uMaterialOverhaul > 0.5 && vSurface < 0.5 && !stIsVertical && stDist < 180.0){
@@ -285,18 +295,18 @@ ${building?'':`if(uMaterialOverhaul > 0.5 && vSurface < 0.5 && !stIsVertical && 
   float dampClear = smoothstep(0.68, 0.80, pdField) * 0.22;
   float rainPool = smoothstep(0.52 - uRain * 0.08, 0.68 - uRain * 0.08, pdField) * uRain;
   stPuddle = clamp(max(dampClear, rainPool), 0.0, 1.0) * pdFade;
-  // Overall rain-wet asphalt darkening + deeper mirror pools with Fresnel sky bounce
+  // Overall rain-wet asphalt darkening + deeper mirror pools with crisp cool-silver Fresnel sky bounce
   if(uRain > 0.02){
-    diffuseColor.rgb *= mix(1.0, 0.66, uRain * pdFade);
+    diffuseColor.rgb *= mix(1.0, 0.74, uRain * pdFade);
   }
   if(stPuddle > 0.01){
-    float darkMul = mix(0.76, 0.46, smoothstep(0.05, 0.55, uRain));
+    float darkMul = mix(0.80, 0.52, smoothstep(0.05, 0.55, uRain));
     diffuseColor.rgb *= mix(1.0, darkMul, stPuddle);
     if(uRain > 0.05){
       vec3 pdV = normalize(cameraPosition - vFogWorld);
       float pdF = 0.06 + 0.88 * pow(1.0 - clamp(pdV.y, 0.0, 1.0), 4.0);
-      vec3 pdSky = mix(vec3(0.24, 0.29, 0.34), vec3(0.42, 0.47, 0.52), clamp(pdV.y * 2.0, 0.0, 1.0));
-      diffuseColor.rgb = mix(diffuseColor.rgb, pdSky, stPuddle * pdF * uRain * 0.72);
+      vec3 pdSky = mix(vec3(0.30, 0.36, 0.43), vec3(0.48, 0.55, 0.62), clamp(pdV.y * 2.0, 0.0, 1.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, pdSky, stPuddle * pdF * uRain * 0.74);
     }
     gDetail = mix(gDetail, 1.0, stPuddle * mix(0.45, 0.98, uRain));
   }
@@ -317,14 +327,14 @@ if(uMaterialOverhaul > 0.5 && vSurface >= 2.5 && vSurface < 3.5){
     stShoreRough = mix(0.42, 0.14, bkWet);
     stShoreW = clamp(bkDamp * 0.88 + bkWet * 0.12, 0.0, 1.0);
   }
-}`}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);\nif(hdCoverage > 0.001) roughnessFactor = mix(roughnessFactor, clamp(hdArm.g, 0.30, 0.98), hdCoverage * 0.72);\nif(stShoreRough >= 0.0) roughnessFactor = mix(roughnessFactor, stShoreRough, stShoreW);\n${building?'':'if(stPuddle > 0.01) roughnessFactor = mix(roughnessFactor, mix(0.20, 0.035, uRain), stPuddle);'}`)
-      .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>\nif(hdCoverage > 0.001) metalnessFactor = mix(metalnessFactor, hdArm.b, hdCoverage * 0.60);`)
+}`}\n#endif\n#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+(1.-gDetail)*${building?'(vKind<15.5?1.2:0.0)':'2.1'}${building?'':'-spRoadMacro*0.14-(uGroundUpgrade>0.5&&vSurface<.5?0.10:0.0)'},0.32,1.);\nif(hdCoverage > 0.001) roughnessFactor = mix(roughnessFactor, clamp(hdArm.g * 0.84, 0.34, 0.86), hdCoverage * 0.38);\nif(stShoreRough >= 0.0) roughnessFactor = mix(roughnessFactor, stShoreRough, stShoreW);\n${building?'':'if(stPuddle > 0.01) roughnessFactor = mix(roughnessFactor, mix(0.20, 0.035, uRain), stPuddle);'}`)
+      .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>\nif(hdCoverage > 0.001) metalnessFactor = mix(metalnessFactor, hdArm.b, hdCoverage * 0.18);`)
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 {
   vec2 hdDu = dFdx(hdUv), hdDv = dFdy(hdUv);
   vec3 hdDp = dFdx(-vViewPosition), hdDq = dFdy(-vViewPosition);
   float hdDet = hdDu.x * hdDv.y - hdDv.x * hdDu.y;
-  float hdNormScale = hdCoverage * ${building ? '(1.0 - smoothstep(25.0, 120.0, distance(vFogWorld, cameraPosition))) * 0.42' : '(1.0 - smoothstep(14.0, 52.0, stDist)) * (1.0 - stPuddle * 0.99) * mix(1.0, 0.36, uRain) * 0.44'};
+  float hdNormScale = hdCoverage * ${building ? '(1.0 - smoothstep(25.0, 120.0, distance(vFogWorld, cameraPosition))) * 0.40' : '(1.0 - smoothstep(14.0, 52.0, stDist)) * (1.0 - smoothstep(0.05, 0.55, stPuddle)) * mix(1.0, 0.22, uRain) * 0.42'};
   if (hdNormScale > 0.005 && abs(hdDet) > 1e-8) {
     vec3 hdT = normalize((hdDp * hdDv.y - hdDq * hdDu.y) / hdDet);
     vec3 hdB = normalize((hdDq * hdDu.x - hdDp * hdDv.x) / hdDet);

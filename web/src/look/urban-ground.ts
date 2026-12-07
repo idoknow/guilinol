@@ -236,12 +236,18 @@ void ugHdLayer(
   vec3 albedo = textureGrad(colorMap, uv, dx, dy).rgb;
   vec3 arm = textureGrad(armMap, uv, dx, dy).rgb;
   float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
-  float height = 0.65 * arm.r + 0.35 * clamp(lum * 2.0, 0.0, 1.0);
-  float w = mask * mix(0.60, 1.36, height);
-  vec3 toned = grass ? tint * clamp(0.62 + 2.7 * lum, 0.60, 1.55) : mix(tint, albedo, 0.62);
-  rgb += toned * (0.79 + 0.21 * arm.r) * w;
+  // Mean-centered linear micro-contrast: keeps 100% of V2's clean bright architectural palette
+  // without importing Poly Haven's dark linear average (granite ~0.16, forest_floor ~0.045).
+  float refLum = grass ? 0.045 : 0.16;
+  float rel = clamp((lum - refLum) / max(refLum, 0.02), -0.45, 0.45);
+  float height = 0.55 * arm.r + 0.45 * clamp(0.5 + rel, 0.0, 1.0);
+  float w = mask * mix(0.65, 1.32, height);
+  vec3 toned = grass
+    ? tint * clamp(0.98 + rel * 0.22, 0.86, 1.18)
+    : tint * clamp(1.03 + rel * 0.20, 0.88, 1.20);
+  rgb += toned * (0.90 + 0.10 * arm.r) * w;
   gradient += (textureGrad(normalMap, uv, dx, dy).xy * 2.0 - 1.0) * w;
-  rough += arm.g * w;
+  rough += clamp(arm.g, 0.56, 0.88) * w;
   sum += w;
 }
 float ugHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -386,9 +392,9 @@ if (uGroundUpgrade > 0.5) {
         if (uHdLawnReady) ugHdLayer(uHdLawnColor, uHdLawnNormal, uHdLawnArm, hdUv * 0.48, ugDx * 0.48, ugDy * 0.48, hdLawn, grassCol, true, hdRgb, hdGrad, hdRough, hdSum);
         if (hdSum > 0.001) {
           ugHdCoverage = hdNear * clamp(hdPave + hdLawn, 0.0, 1.0) * (1.0 - wSpecial);
-          targetCol = mix(targetCol, (hdRgb / hdSum) * (1.0 - 0.24 * uRain), ugHdCoverage * 0.62);
+          targetCol = mix(targetCol, (hdRgb / hdSum) * (1.0 - 0.18 * uRain), ugHdCoverage * 0.56);
           ugHdSlope = (hdGrad / hdSum) * (0.28 * ugHdCoverage * ugBumpFade);
-          ugHdRough = clamp((hdRough / hdSum) * (1.0 - 0.30 * uRain), 0.36, 0.98);
+          ugHdRough = clamp((hdRough / hdSum) * (1.0 - 0.28 * uRain), 0.42, 0.90);
         }
       }
     }
@@ -438,7 +444,7 @@ if (uGroundUpgrade > 0.5) {
     roughTarget = mix(roughTarget, 0.88 + (0.5 - gRock) * 0.16, max(wBank, slopeSteep * (wBare + wGreen)));
     roughTarget = mix(roughTarget, 0.82 + (0.5 - gStone) * 0.10, wSpecial);
     if (ugHdCoverage > 0.001) {
-      roughTarget = mix(roughTarget, ugHdRough, ugHdCoverage * 0.68);
+      roughTarget = mix(roughTarget, ugHdRough, ugHdCoverage * 0.36);
     }
     if (uRain > 0.01) {
       roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0) * uwMatteFade);

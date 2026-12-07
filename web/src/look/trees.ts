@@ -1058,17 +1058,17 @@ if (isAtlasCell) {
   tRough = (tMat < 0.5) ? 0.90 : 0.82;
   tSSS = (tMat >= 0.5) ? 0.16 : 0.0;
 }
-// IDOK-1156 Module E: 1K Poly Haven photographic bark PBR on trunks/limbs (preserves 100% of IDOK-1038 foliage cards!)
+// IDOK-1156 Module E: 1K Poly Haven photographic bark PBR on trunks/limbs (mean-centered so clean pale-grey Guilin bark stays crisp!)
 if (uMaterialOverhaul > 0.5 && tMat < 0.5 && uHdBarkReady && tDetail > 0.02) {
   vec3 bCol = textureGrad(uHdBarkColor, barkUvHd, dBarkDx, dBarkDy).rgb;
   vec3 bArm = textureGrad(uHdBarkArm, barkUvHd, dBarkDx, dBarkDy).rgb;
   float bLum = dot(bCol, vec3(0.2126, 0.7152, 0.0722));
-  diffuseColor.rgb *= mix(1.0, clamp(0.70 + bLum * 0.90, 0.62, 1.38), 0.48 * tDetail) * mix(1.0, bArm.r, 0.44 * tDetail);
-  tRough = mix(tRough, clamp(bArm.g, 0.74, 0.98), 0.72 * tDetail);
+  diffuseColor.rgb *= mix(1.0, clamp(0.99 + (bLum - 0.055) * 3.2, 0.80, 1.24), 0.38 * tDetail) * mix(1.0, bArm.r, 0.16 * tDetail);
+  tRough = mix(tRough, clamp(bArm.g, 0.72, 0.94), 0.55 * tDetail);
 } else if (uMaterialOverhaul > 0.5 && !isAtlasCell && tMat >= 0.5 && uHdLeafReady && tDetail > 0.02) {
   vec2 midLeafUv = vec2(vTreeLocal.x * 0.72 + vTreeLocal.z * 0.68, vTreeLocal.y) * 2.1;
   float lf = dot(texture2D(uHdLeafColor, midLeafUv).rgb, vec3(0.22, 0.61, 0.17));
-  diffuseColor.rgb *= mix(1.0, clamp(0.72 + lf * 1.45, 0.72, 1.28), 0.38 * tDetail);
+  diffuseColor.rgb *= mix(1.0, clamp(1.00 + (lf - 0.045) * 2.6, 0.86, 1.18), 0.32 * tDetail);
 }
 // IDOK-1156 Module E: 3D Crown Core Deep AO & sunlit outer leaf tips (preserves 100% of IDOK-1038 species hues)
 if (uMaterialOverhaul > 0.5 && tMat >= 0.5) {
