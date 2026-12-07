@@ -1,6 +1,8 @@
 import {SignalPlan,type SignalState} from './signals.ts'
 import {bakedStopLines} from './junction-data.ts'
 import {CORE_CARS_ENABLED,CoreCars} from './core-cars.ts'
+import {RtCars} from './rt-cars.ts'
+import {rtTraffic} from './rt-feed.ts'
 import type {CornerPose} from './corner-path.ts'
 import {type Solid,getActiveBusSolids} from './contact.ts'
 import type {Blocker,Frame,Span} from './overtake.ts'
@@ -63,6 +65,8 @@ export class Traffic {
   actors:Actor[]=[]
   /** IDOK-1162: street cars driven by lib/traffic-core (created on the first street step). */
   coreCars?:CoreCars
+  /** IDOK-1164: street cars from rt while online (rt-cars.ts). */
+  rtCars?:RtCars
   private coreGraph?:Graph
   time=0
   crossed=0
@@ -189,6 +193,8 @@ export class Traffic {
     }
   }
   standing?:Blocker
+  /** IDOK-959: the player's vehicle once it has stood still, for buses to steer round or wait for. */
+  get standingVehicle(){return this.standing}
   standingSince=Infinity
   lastVehicle={x:NaN,z:NaN}
   private watchVehicle(vehicle:Blocker|undefined,dt:number){return watchVehicle.call(this,vehicle,dt)}
@@ -833,7 +839,8 @@ export class Traffic {
                 pref.attempt=attempt
                 const scooter=scooterCount<Math.round((1+motorCount)*scooterShare)
                 if(!scooter){
-                  if(this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
+                  // IDOK-1164: online, street cars come from rt (rt-cars.ts); scooters and people stay local.
+                  if(!rtTraffic.active&&this.trySpawnFromPool(motorPool,'car',camera,hiddenSpawn,undefined,false,undefined,false,visible,pref)){count++;budget--;motorCount++}
                   continue
                 }
                 if(sharedRealNmPool===undefined&&this.nearbyRealNonmotor.length){
@@ -923,6 +930,9 @@ export class Traffic {
     const gridded=profile?performance.now():0
     if(CORE_CARS_ENABLED&&!dutyOnly&&this.coreGraph){
       this.coreCars??=new CoreCars(this.coreGraph,[...this.exits.values()].flat(),this.sampleGround)
+      this.rtCars??=new RtCars([...this.exits.values()].flat(),this.sampleGround)
+      const core=this.coreCars
+      this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))
       this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible)
     }
     this.advanceActors(dt,camera,visible)
@@ -943,7 +953,7 @@ export class Traffic {
   private advanceActors(dt:number,camera:Position,visible?:(point:Position)=>boolean){
     const decay=Math.exp(-dt*1.2)
     const hl=this.dutyConfig.hiddenLifecycle
-    for(let i=0;i<this.actors.length;i++)if(!this.coreCars?.drives(this.actors[i]))this.advanceActor(this.actors[i],dt,decay,camera,visible)
+    for(let i=0;i<this.actors.length;i++)if(!this.coreCars?.drives(this.actors[i])&&this.actors[i].remote===undefined)this.advanceActor(this.actors[i],dt,decay,camera,visible)
     if(this.time>=this.checkWaitsAt){
       this.checkWaitsAt=this.time+1
       const visited=this.waitVisited;visited.clear()

@@ -6,10 +6,11 @@ import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
 import {claimPass,finishGuide,freeRideAvailable,hasPass,PASS_NAME} from './pass'
 import type {LazyAirportHall} from '../airport-hall/entry'
+import {presentPassCard} from './pass-card'
 
 /**
  * 新手引导（IDOK-903）。入场动画交还操作后：
- *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（卡面动画，放进背包）；
+ *   1. 到达厅「旅客服务」柜台按 F 领取 Guilin Pass（左右滑动转卡看背面，点确认收进背包）；
  *   2. 地面导航线引到 3 号门，出门就是上客区；
  *   3. 叫龟龟打车，地图预选十字街，新手首单免费；到站引导结束。
  * 引导期间 BGM 小声循环，上车淡出。只在本机演出，联机同样适用。
@@ -53,6 +54,12 @@ const toast = (text:string,ms = 2800)=>window.dispatchEvent(new CustomEvent('wal
 interface Me {uid?:number;nickname?:string}
 let me:Promise<Me>|undefined
 const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'}).then(r=>r.ok?r.json() as Promise<Me>:({} as Me)).catch(()=>({} as Me))
+
+/** 领卡卡片（IDOK-1121）：滑动转卡看背面，玩家点「确认」才收进背包，见 ./pass-card。 */
+async function presentCard():Promise<void> {
+  const who = await Promise.race([readMe(),new Promise<Me>(r=>setTimeout(()=>r({}),600))])
+  await presentPassCard({uid:who.uid,nickname:who.nickname})
+}
 
 export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
   /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
@@ -215,39 +222,4 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     dispose:()=>{successor?.dispose(); dispose()},
     abort:()=>{successor?.abort(); successor = undefined; if(!disposed) finish(false,false)},
   }
-}
-
-/** 卡面动画：从柜台递出来、盖印、收进背包（右上角菜单）。点一下可以提前收起。 */
-async function presentCard():Promise<void> {
-  const who = await Promise.race([readMe(),new Promise<Me>(r=>setTimeout(()=>r({}),600))])
-  const root = document.createElement('div'); root.className = 'gp-claim'; root.setAttribute('role','dialog'); root.setAttribute('aria-label',`领取 ${PASS_NAME}`)
-  const uid = typeof who.uid==='number'?String(who.uid):''
-  root.innerHTML = `<div class="gp-card" aria-hidden="true">
-      <div class="gp-band"><img src="./brand/emblem.webp" alt="" width="371" height="144"><div><b>${PASS_NAME}</b><small>网上桂林 · GUILIN ONLINE</small></div></div>
-      <div class="gp-body"><div class="gp-photo"><span></span></div><dl><dt>昵称</dt><dd class="gp-name"></dd><dt>签发</dt><dd>两江国际机场</dd></dl></div>
-      <div class="gp-foot"><span>卡号</span><b class="gp-uid"></b><i class="gp-seal">桂</i></div>
-    </div>
-    <p class="gp-line"><b>柜员</b><span>欢迎来到桂林！这是你的 ${PASS_NAME}，朋友扫码就能看到你。</span></p>`
-  root.querySelector('.gp-name')!.textContent = who.nickname||'新市民'
-  root.querySelector('.gp-uid')!.textContent = uid||'——'
-  if(uid) {
-    const img = new Image(); img.alt = ''; img.src = `/api/citizen/${uid}/photo`
-    img.onload = ()=>root.querySelector('.gp-photo')!.replaceChildren(img)
-  }
-  document.body.append(root)
-  const bag = document.querySelector('.hud-me')?.getBoundingClientRect()
-  const card = root.querySelector<HTMLElement>('.gp-card')!
-  const r = card.getBoundingClientRect()
-  if(bag&&bag.width) {
-    root.style.setProperty('--to-x',`${Math.round(bag.left+bag.width/2-(r.left+r.width/2))}px`)
-    root.style.setProperty('--to-y',`${Math.round(bag.top+bag.height/2-(r.top+r.height/2))}px`)
-  }
-  await new Promise<void>(resolve=>{
-    let stowed = false
-    const stow = ()=>{if(stowed) return; stowed = true; root.classList.add('stow'); setTimeout(()=>{root.remove(); resolve()},700)}
-    root.addEventListener('pointerdown',e=>{e.stopPropagation(); if(root.classList.contains('stamped')) stow()},true)
-    requestAnimationFrame(()=>root.classList.add('in'))
-    setTimeout(()=>root.classList.add('stamped'),900)
-    setTimeout(stow,3400)
-  })
 }

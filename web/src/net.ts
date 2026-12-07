@@ -11,6 +11,7 @@ import {bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorC
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 import {poseChannel} from './pose-channel'
+import {rtTraffic} from './traffic/rt-feed'
 /** 捞人申请的服务端应答（对应 rescue-service.mjs 的 requestRescue 返回）。 */
 export type RescueReply={
   ok:boolean
@@ -180,7 +181,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
       ws.onopen=()=>{badFrames=0;if(version===generation){const initial=getActivity?.();lastActKey=initial?`${initial.act}|${initial.detail??''}`:'';const mob=getMobility?.();lastMobKey=mob?`${mob.mode}|${mob.id??''}`:'';joinClaim=arrival==='restore'?pendingCreatorClaim():undefined;if(joinClaim)joinClaim.sent=true
         // IDOK-1075：新角色落在机场时，join 声明 creator 落点，服务端核对后放行或放回原处
         const joinArrival=joinClaim?'creator':arrival
-        send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':'')],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
+        send({t:'join',ticket,fp:fingerprint(),dev:deviceSummary(),avatar:getAvatar(),caps:['roster3','vstate1',...(poseBinary?'pose1':''),...(rtTraffic.capability?[rtTraffic.capability]:[])],...(initial?{act:initial.act,actDetail:initial.detail}:{}),...(mob?{vmode:mob.mode,...(mob.id?{vid:mob.id}:{})}:{}),arrival:joinArrival,...(joinArrival==='restore'?{}:getPose())})}}
       // 消息必须按到达顺序处理：welcome 可能要等落点高度（restoreHeight），
       // 这期间到的 join/leave/pos 先排队，等 welcome 处理完再依次处理，
       // 否则它们会先于 welcome 生效，随后又被 welcome 的整表替换清掉。
@@ -200,7 +201,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
         if(version!==generation)return
         // 二进制位置快照：首字节 0x51 是魔数，和 JSON 的 '{'(0x7B) 不撞。
         // 解码放在 Worker 里，主线程只收解析好的结构。
-        if(event.data instanceof ArrayBuffer){(channel??ensureChannel(ws))?.push(event.data);return}
+        // IDOK-1164：0x54 开头的是服务端车流帧（rt-feed.ts），其余二进制仍是位置快照
+        if(event.data instanceof ArrayBuffer){if(rtTraffic.accepts(event.data)){rtTraffic.receive(event.data);return}(channel??ensureChannel(ws))?.push(event.data);return}
         const parsed=parseWsFrame(event.data)
         if(!parsed.ok){
           badFrames++
@@ -328,7 +330,7 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
           case 'avatar':peers.avatar(msg.id,msg.avatar);break
         }
       }
-      ws.onclose=event=>{if(version!==generation)return;socket=undefined
+      ws.onclose=event=>{if(version!==generation)return;socket=undefined;rtTraffic.disconnect()
         // 续连快连路径：先别清场景。welcome 会整体替换 peers，
         // 清了反而会让所有模型空一帧、每 44 秒闪一次。
         const quietClose=event.code===1006||event.code===1005||event.code===1011

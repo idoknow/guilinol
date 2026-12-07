@@ -5,6 +5,7 @@ import {sky} from '../look/atmosphere'
 import {createClouds, type CloudFieldWithFollow} from '../look/clouds'
 import {look} from '../look/config'
 import {gfxState} from '../look/gfx-state'
+import {createGuilinIbl} from '../look/ibl'
 import {MAIN_DETAIL_LAYER} from '../look/mirror-layer'
 import {rain} from '../look/rain'
 import {WATER_LAYER} from '../look/water'
@@ -47,5 +48,6 @@ export function createWorldScene(
   renderer.info.autoReset = false
   const hemi = new THREE.HemisphereLight(look.hemiSky, look.hemiGround, look.hemiPower)
   scene.add(hemi)
-  return {camera, scene, dome, drops, clouds3d, light, gfx, drawMark, hemi}
+  const ibl = createGuilinIbl(renderer, scene)
+  return {camera, scene, dome, drops, clouds3d, light, gfx, drawMark, hemi, ibl}
 }

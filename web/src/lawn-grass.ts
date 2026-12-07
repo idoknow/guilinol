@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import {fetchAsset, type Tile} from './world'
 import {look} from './look/config'
 import {shareAtmosphere} from './look/atmosphere'
+import {isMaterialOverhaulEnabled} from './look/material-overhaul'
 
 // One baked record covers a 2 m cell. Interior records draw a whole clump; records beside paving, water or a
 // building draw only their own tuft, so nothing spreads over an edge the bake has already cleared.
@@ -29,6 +30,7 @@ function index(data:Int32Array):Records{
 
 export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
   const cells=new Map(tiles.filter(tile=>tile.grass).map(tile=>[`${tile.x},${tile.z}`,tile]))
+  const extraGrassUrls=new Map<Tile,string>()
   const buffers=new Map<Tile,Records>(),pending=new Map<Tile,AbortController>()
   const near=new THREE.Vector2(), mobile=matchMedia('(pointer:coarse)').matches
   const geometry=new THREE.InstancedBufferGeometry()
@@ -73,6 +75,22 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
   // The wells load in their own chunk (as for trees); until it arrives, keep tufts as before and redraw when it does.
   let blocked:((x:number,z:number)=>boolean)|undefined
   void import('./ground-stairwells').then(wells=>{blocked=wells.blocksTree;dirty=true}).catch(()=>{})
+  if (isMaterialOverhaulEnabled()) {
+    void fetch('./hd/grass/index.json')
+      .then(async res => {
+        if (!res.ok) return
+        const idx = (await res.json()) as Record<string, [number, number, string, number]>
+        for (const tile of tiles) {
+          const entry = idx[tile.file]
+          if (!tile.grass && entry && entry[0] === tile.x && entry[1] === tile.z) {
+            extraGrassUrls.set(tile, `./hd/grass/${entry[2]}`)
+            cells.set(`${tile.x},${tile.z}`, tile)
+          }
+        }
+        dirty = true
+      })
+      .catch(() => {})
+  }
   return (position:THREE.Vector3,seconds:number,enabled:boolean)=>{
     mesh.visible=enabled && geometry.instanceCount>0
     if(!enabled)return
@@ -88,7 +106,11 @@ export function lawnGrass(scene:THREE.Scene,tiles:Tile[]){
         if(!records){
           if(!pending.has(tile)){
             const controller=new AbortController();pending.set(tile,controller)
-            void fetchAsset(tile.grass!,controller.signal).then(data=>new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).then(data=>{
+            const extraUrl=extraGrassUrls.get(tile)
+            const loadRaw=extraUrl
+              ? fetch(extraUrl,{signal:controller.signal}).then(res=>{if(!res.ok)throw new Error(String(res.status));return res.arrayBuffer()})
+              : fetchAsset(tile.grass!,controller.signal)
+            void loadRaw.then(data=>new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()).then(data=>{
               if(!controller.signal.aborted){buffers.set(tile,index(new Int32Array(data)));dirty=true}
             }).catch(()=>{}).finally(()=>{if(pending.get(tile)===controller)pending.delete(tile)})
           }

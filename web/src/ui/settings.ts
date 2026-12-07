@@ -1,5 +1,6 @@
-// 设置面板（IDOK-178；IDOK-637 重做）：位置、声音、读数、动作、画面、视角、手机按键、键位。
-// 用现成的 .about-mask 弹层语言，好处是输入守卫会自动把移动/骑行热键挡住。
+// 设置面板（IDOK-178；IDOK-637 重做；IDOK-1173 分类并入左侧菜单）。
+// 八个大类：画质、光影、显示、特效、声音、操作、拍照、世界；画质类四项由 gfx-settings.ts 负责。
+// 不再自带遮罩：mountSettings() 把整块挂进左侧菜单（pause-menu.ts）的「设置」页，openSettings() 经事件让菜单打开到这里。
 // 每组是一张卡（刻线小像 + 标题），开关是 44×24 的方拨钮，滑条走过的一段用青线填上（--range-p），
 // 分段是墨槽里的宣纸签；键位是分组的软键帽，自改青框、等按键朱砂、同场景撞键赭黄提示。
 import './settings.css'
@@ -10,6 +11,7 @@ import {masterVolume,setMasterVolume,rideSoundMuted,setRideSoundMuted,RIDE_SOUND
 import {AMBIENT_PREF_EVENT,ambientEnabled,ambientVolume,setAmbientEnabled,setAmbientVolume} from '../ambient/pref'
 import {touchUi} from './input-mode'
 import {supportsAutoFullscreenOnEntry} from './orientation'
+import {bindGfx, gfxPane, paintGfx} from './gfx-settings'
 
 const STAT_ROWS: [keyof StatsPrefs, string, string][] = [
   ['fps', '帧率', 'FPS'],
@@ -34,6 +36,12 @@ const KEY_SETS: [string, string, Action[]][] = [
 ]
 
 let mask: HTMLDivElement | undefined
+export type SettingsCategory = 'quality' | 'light' | 'display' | 'post' | 'sound' | 'control' | 'photo' | 'world'
+const CATEGORIES: [SettingsCategory, string][] = [
+  ['quality', '画质'], ['light', '光影'], ['display', '显示'], ['post', '特效'],
+  ['sound', '声音'], ['control', '操作'], ['photo', '拍照'], ['world', '世界'],
+]
+let category: SettingsCategory = 'quality'
 let capturing: Action | undefined
 
 const ico = (name: string) => `<i class="ui-ico set-ico" data-ico="${name}" aria-hidden="true"></i>`
@@ -73,32 +81,17 @@ function fill(input: HTMLInputElement) {
 
 function build() {
   mask = document.createElement('div')
-  mask.className = 'about-mask'
-  mask.hidden = true
-  mask.innerHTML = `<div class="about-panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" tabindex="-1">
-    <header><h2 id="settings-title">设置</h2><button type="button" class="about-close" aria-label="关闭">关闭</button></header>
-    <div class="set-body"><div class="set-cols">
-      <section class="set-block">${head('geo', '我的位置')}
-        <div class="set-seg"><button type="button" data-geo-once>${ico('here')}<span>定位到我</span></button><button type="button" data-geo-follow aria-pressed="false">${ico('follow')}<span data-geo-follow-label>跟随定位</span></button></div>
-        <p class="set-note" role="status" data-geo-status></p>
-        <p class="set-note">仅个人 / 预览可用，联机时自动关闭；开启后先传送到当前位置，再随你移动。经纬度只在本机用。</p>
-      </section>
-      <section class="set-block">${head('sound', '声音')}
-        <label class="set-row set-row--range">${what('总音量', '骑车、鸣笛与环境声')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
-        <label class="set-row">${what('静音', '关掉全部游戏音效')}${toggle('data-mute')}</label>
-        <label class="set-row">${what('环境声', '街道、江水、山鸟、雨声与脚步')}${toggle('data-ambient')}</label>
-        <label class="set-row set-row--range" data-ambient-vol-row>${what('环境音量', '随总音量与静音联动')}<span class="set-val" data-ambient-volume-out></span><input class="set-range" data-ambient-volume type="range" min="0" max="1" step="0.01"></label>
-      </section>
-      <section class="set-block" data-dev-only>${head('gauge', '读数显示')}
-        ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">${what(label, hint)}${toggle(`data-stat="${id}"`)}</label>`).join('')}
-      </section>
-      <section class="set-block">${head('emote', '动作')}
-        <label class="set-row">${what('表情动作', '', ' data-emote-hint')}${toggle('data-emotes')}</label>
-      </section>
-      <section class="set-block">${head('screen', '画面')}
-        <div class="set-row">${what('视野与画质', '卡顿或发烫时调低')}<button type="button" class="set-open" data-render-range>${ico('vista')}<span>调整</span></button></div>
-        <label class="set-row" data-auto-fullscreen-row>${what('进入时自动全屏', '仅手机、平板进城时切横屏')}${toggle('data-fullscreen')}</label>
-      </section>
+  mask.className = 'settings set-root'
+  mask.innerHTML = `<nav class="set-cats" role="tablist" aria-label="设置分类">${CATEGORIES.map(([id, label]) => `<button type="button" role="tab" class="set-cat" data-cat="${id}" aria-selected="false">${label}</button>`).join('')}</nav>
+    <div class="set-body">
+      <div class="set-pane" data-pane="quality" hidden>
+${gfxPane('quality')}
+      </div>
+      <div class="set-pane" data-pane="light" hidden>
+${gfxPane('light')}
+      </div>
+      <div class="set-pane" data-pane="display" hidden>
+${gfxPane('display')}
       <section class="set-block">${head('view', '视角')}
         <div class="set-seg" role="group" aria-label="视角">
           <button type="button" data-view="third">${ico('third')}<span>第三人称</span></button>
@@ -106,6 +99,41 @@ function build() {
         </div>
         <p class="set-note">只在步行时生效</p>
       </section>
+      <section class="set-block">${head('screen', '进城')}
+        <label class="set-row" data-auto-fullscreen-row>${what('进入时自动全屏', '仅手机、平板进城时切横屏')}${toggle('data-fullscreen')}</label>
+      </section>
+      <section class="set-block" data-dev-only>${head('gauge', '读数显示')}
+        ${STAT_ROWS.map(([id, label, hint]) => `<label class="set-row">${what(label, hint)}${toggle(`data-stat="${id}"`)}</label>`).join('')}
+      </section>
+      </div>
+      <div class="set-pane" data-pane="post" hidden>
+${gfxPane('post')}
+      </div>
+      <div class="set-pane" data-pane="sound" hidden>
+      <section class="set-block">${head('sound', '声音')}
+        <label class="set-row set-row--range">${what('总音量', '骑车、鸣笛与环境声')}<span class="set-val" data-volume-out></span><input class="set-range" data-volume type="range" min="0" max="1" step="0.01"></label>
+        <label class="set-row">${what('静音', '关掉全部游戏音效')}${toggle('data-mute')}</label>
+        <label class="set-row">${what('环境声', '街道、江水、山鸟、雨声与脚步')}${toggle('data-ambient')}</label>
+        <label class="set-row set-row--range" data-ambient-vol-row>${what('环境音量', '随总音量与静音联动')}<span class="set-val" data-ambient-volume-out></span><input class="set-range" data-ambient-volume type="range" min="0" max="1" step="0.01"></label>
+      </section>
+      </div>
+      <div class="set-pane" data-pane="control" hidden>
+      <section class="set-block">${head('emote', '动作')}
+        <label class="set-row">${what('表情动作', '', ' data-emote-hint')}${toggle('data-emotes')}</label>
+      </section>
+      <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
+        <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
+        <label class="set-row set-row--range">${what('按钮大小', '窄屏自动收小')}<output class="set-val" data-thumb-scale-out></output><input class="set-range" type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"></label>
+        <label class="set-row">${what('左手模式', '摇杆换到右手边')}${toggle('data-thumb-mirror')}</label>
+      </section>
+      <section class="set-block set-block--keys">${head('keys', '键位', `<button type="button" class="set-reset set-redo">${ico('reset')}<span>恢复默认</span></button>`)}
+        <div class="set-keys">${keyRows()}</div>
+        <p class="set-warn" role="alert" hidden></p>
+        <p class="set-clash" role="status" hidden></p>
+        <p class="set-note">点键帽再按新键，Esc 取消 · 青框为已改</p>
+      </section>
+      </div>
+      <div class="set-pane" data-pane="photo" hidden>
       <section class="set-block set-block--watermark">${head('seal', '拍照水印', `<button type="button" class="set-redo" data-watermark-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <label class="set-row">${what('给照片加水印', '按下快门时写入成片')}${toggle('data-watermark-on')}</label>
         <div class="set-row"><span class="set-what"><b>样式</b><small>底图横条 / 直接叠加在照片上</small></span>
@@ -128,25 +156,20 @@ function build() {
           </div></div>
         <label class="set-row">${what('显示 logo 与项目名', '关掉则只留底图/信息')}${toggle('data-wm-brand')}</label>
       </section>
+      </div>
+      <div class="set-pane" data-pane="world" hidden>
       <section class="set-block set-block--real">${head('vista', '真实世界', `<button type="button" class="set-redo" data-real-reset>${ico('reset')}<span>恢复默认</span></button>`)}
         <label class="set-row">${what('桂林真实时间', '时辰跟随桂林当前钟点')}${toggle('data-real-time')}</label>
         <label class="set-row">${what('实时天气', '晴/雾/雨跟随中国气象局实况')}${toggle('data-real-weather')}</label>
-        <label class="set-row">${what('3D 立体云', '体积感云团替代平面假云')}${toggle('data-real-clouds')}</label>
         <p class="set-note">仅在个人预览生效，联机时自动交回全服统一时间。天气数据由服务端聚合小米天气与中国气象局</p>
       </section>
-      <section class="set-block set-block--thumb">${head('pad', '手机按键', `<span class="set-tag" data-touch-tag hidden>仅触屏</span><button type="button" class="set-redo" data-thumb-reset>${ico('reset')}<span>恢复默认</span></button>`)}
-        <div class="set-seg set-seg--thumb" role="group" aria-label="按键布局">${THUMB_PRESETS.map(([id, label, dots]) => `<button type="button" data-thumb="${id}">${thumbSvg(dots)}<span>${label}</span></button>`).join('')}</div>
-        <label class="set-row set-row--range">${what('按钮大小', '窄屏自动收小')}<output class="set-val" data-thumb-scale-out></output><input class="set-range" type="range" data-thumb-scale min="${THUMB_SCALE_MIN}" max="${THUMB_SCALE_MAX}" step="0.05"></label>
-        <label class="set-row">${what('左手模式', '摇杆换到右手边')}${toggle('data-thumb-mirror')}</label>
+      <section class="set-block">${head('geo', '我的位置')}
+        <div class="set-seg"><button type="button" data-geo-once>${ico('here')}<span>定位到我</span></button><button type="button" data-geo-follow aria-pressed="false">${ico('follow')}<span data-geo-follow-label>跟随定位</span></button></div>
+        <p class="set-note" role="status" data-geo-status></p>
+        <p class="set-note">仅个人 / 预览可用，联机时自动关闭；开启后先传送到当前位置，再随你移动。经纬度只在本机用。</p>
       </section>
-      <section class="set-block set-block--keys">${head('keys', '键位', `<button type="button" class="set-reset set-redo">${ico('reset')}<span>恢复默认</span></button>`)}
-        <div class="set-keys">${keyRows()}</div>
-        <p class="set-warn" role="alert" hidden></p>
-        <p class="set-clash" role="status" hidden></p>
-        <p class="set-note">点键帽再按新键，Esc 取消 · 青框为已改</p>
-      </section>
-    </div></div>
-  </div>`
+      </div>
+    </div>`
   const fullscreen = mask.querySelector<HTMLInputElement>('[data-fullscreen]')!
   const once=mask.querySelector<HTMLButtonElement>('[data-geo-once]')!, follow=mask.querySelector<HTMLButtonElement>('[data-geo-follow]')!
   const followLabel=follow.querySelector<HTMLElement>('[data-geo-follow-label]')!
@@ -191,22 +214,10 @@ function build() {
   onPrefs(paintSound)
   emotes.checked=localStorage.getItem('glol.emotes')!=='0'
   emotes.onchange=()=>localStorage.setItem('glol.emotes',emotes.checked?'1':'0')
-  const close = () => {
-    capturing = undefined
-    mask!.hidden = true
+  for (const tab of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-cat]'))) {
+    tab.addEventListener('click', () => showCategory(tab.dataset.cat as SettingsCategory))
   }
-  mask.querySelector('.about-close')!.addEventListener('click', close)
-  mask.addEventListener('click', event => {
-    if (event.target === mask) close()
-  })
-  window.addEventListener('keydown', event => {
-    if (event.code === 'Escape' && !mask!.hidden) close()
-  })
-  // 视野与画质面板（render-range.ts）不再常驻 HUD（IDOK-468），从这里打开：先收起设置，免得面板压在遮罩下面。
-  mask.querySelector<HTMLButtonElement>('[data-render-range]')!.addEventListener('click', () => {
-    close()
-    window.dispatchEvent(new Event('glol:open-render-range'))
-  })
+  bindGfx(mask)
   for (const input of Array.from(mask.querySelectorAll<HTMLInputElement>('[data-stat]'))) {
     input.addEventListener('change', () => {
       const id = input.dataset.stat as keyof StatsPrefs
@@ -258,8 +269,8 @@ function build() {
     setPrefs(value => ({...value, realWorld: {...value.realWorld, ...patch}}))
   mask.querySelector<HTMLInputElement>('[data-real-time]')!.addEventListener('change', event => setReal({realTime: (event.target as HTMLInputElement).checked}))
   mask.querySelector<HTMLInputElement>('[data-real-weather]')!.addEventListener('change', event => setReal({realWeather: (event.target as HTMLInputElement).checked}))
-  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.addEventListener('change', event => setReal({clouds3d: (event.target as HTMLInputElement).checked}))
-  mask.querySelector('[data-real-reset]')!.addEventListener('click', () => setReal({...DEFAULT_PREFS.realWorld}))
+  // 立体云归「光影 · 体积云质量」管，这里的恢复默认只管时间和天气。
+  mask.querySelector('[data-real-reset]')!.addEventListener('click', () => setReal({realTime: DEFAULT_PREFS.realWorld.realTime, realWeather: DEFAULT_PREFS.realWorld.realWeather}))
   onPrefs(() => paintReal())
 
   onPrefs(() => paintThumb())
@@ -305,7 +316,7 @@ function build() {
     },
     {capture: true},
   )
-  document.body.append(mask)
+  showCategory(category)
   paint()
 }
 
@@ -334,6 +345,7 @@ function paint() {
   paintWatermark()
   paintReal()
   paintKeys()
+  paintGfx(mask)
   const ambToggle = mask.querySelector<HTMLInputElement>('[data-ambient]')
   const ambVol = mask.querySelector<HTMLInputElement>('[data-ambient-volume]')
   const ambVolOut = mask.querySelector<HTMLElement>('[data-ambient-volume-out]')
@@ -353,7 +365,6 @@ function paintReal() {
   const rw = prefs().realWorld
   mask.querySelector<HTMLInputElement>('[data-real-time]')!.checked = rw.realTime
   mask.querySelector<HTMLInputElement>('[data-real-weather]')!.checked = rw.realWeather
-  mask.querySelector<HTMLInputElement>('[data-real-clouds]')!.checked = rw.clouds3d
 }
 
 function paintWatermark() {
@@ -434,18 +445,43 @@ function paintKeys() {
   clashNote.hidden = !clashLines.length
 }
 
-export function openSettings() {
+function showCategory(next: SettingsCategory) {
+  category = next
+  if (!mask) return
+  capturing = undefined
+  for (const tab of Array.from(mask.querySelectorAll<HTMLButtonElement>('[data-cat]'))) {
+    const on = tab.dataset.cat === next
+    tab.classList.toggle('on', on)
+    tab.setAttribute('aria-selected', String(on))
+  }
+  for (const pane of Array.from(mask.querySelectorAll<HTMLElement>('[data-pane]'))) pane.hidden = pane.dataset.pane !== next
+  mask.querySelector<HTMLElement>('.set-body')?.scrollTo?.({top: 0})
+  paintKeys()
+}
+
+/** 把设置整块挂进容器（左侧菜单的「设置」页），并切到指定大类。 */
+export function mountSettings(container: HTMLElement, open?: SettingsCategory) {
   if (!mask) build()
+  if (mask!.parentElement !== container) container.append(mask!)
+  if (open) showCategory(open)
   paint()
-  mask!.hidden = false
-  // 焦点落在面板本身（不点亮 × 的焦点环）；Tab 从面板里第一个控件开始
-  const panel = mask!.querySelector<HTMLElement>('.about-panel')!
-  panel.tabIndex = -1
-  panel.focus({preventScroll: true})
+}
+
+/** 从别处（拍照条「水印设置」等）打开设置：交给左侧菜单打开到对应大类。 */
+export function openSettings(open?: SettingsCategory) {
+  window.dispatchEvent(new CustomEvent('glol:open-settings', {detail: open}))
 }
 
 export function closeSettings() {
-  if (mask) mask.hidden = true
+  if (capturing) {
+    capturing = undefined
+    paintKeys()
+  }
+}
+
+/** 正在等玩家按新键：菜单的 Esc 关闭要让给抓键的「取消」。 */
+export function isCapturingKey() {
+  return Boolean(capturing)
 }
 
 function button(text: string, label: string, className: string) {

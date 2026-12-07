@@ -436,7 +436,7 @@ export function photoMode(host: Host, place: () => string, onCapture?: () => voi
   exit.onclick = close
   bar.querySelector<HTMLButtonElement>('.photo-shutter')!.onclick = () => void capture()
   bar.querySelector<HTMLButtonElement>('.photo-rec')!.onclick = () => void toggleRecording()
-  bar.querySelector<HTMLButtonElement>('.photo-wm-set')!.onclick = () => openSettings()
+  bar.querySelector<HTMLButtonElement>('.photo-wm-set')!.onclick = () => openSettings('photo')
   // 设置面板改了水印偏好后，同步拍照条上的水印键状态。
   const unsubscribeWm = onPrefs(() => chips('mark', () => prefs().watermark.enabled))
 

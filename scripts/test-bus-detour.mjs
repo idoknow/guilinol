@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {SolidGrid,clearRegisteredBusSolids,useTrafficSolids} from '../web/src/traffic/contact.ts'
+import {SolidGrid,clearRegisteredBusSolids,resolveContact,useTrafficSolids} from '../web/src/traffic/contact.ts'
 import {BusRoutePolyline} from '../web/src/bus/polyline.ts'
 import {busObbDepth,clearBusSolids,probeAheadTrafficDistance,syncBusSolid} from '../web/src/bus/collision.ts'
 import {BUS_REVERSE_MAX_M,createRouteFleet,stepRouteFleet} from '../web/src/bus/schedule.ts'
@@ -84,4 +84,14 @@ test('the reported spot on route 2 at Jiefang Bridge and other places along both
   // A car slanted across the apex of a tight junction bend can leave no path for a 10.5 m body; those stay a wait.
   assert.ok(failed.length<=Math.ceil(total*.03),failed.join('; '))
   assert.ok(!failed.some(line=>/^2@(3480|3510|3600):/.test(line)),failed.join('; '))
+})
+
+// IDOK-959: the vehicle the player sits in is shown to buses as a standing vehicle; the player must not collide with it.
+test('a bus passes the vehicle the player sits in, and the player is not pushed by its own solid',()=>{
+  const own={...car(50+5.25+14+2.12,0,Math.PI/2),speed:0,self:true}
+  const r=drive(straight(),50,[own],{surfaceAt:street(-8),speed:0})
+  assert.ok(r.travelled>100&&r.worst<=.03,`moved ${r.travelled.toFixed(1)} m, overlap ${r.worst.toFixed(2)} m`)
+  const point={x:own.x,y:0,z:own.z}
+  assert.equal(resolveContact(point,0,Math.PI/2,.86,2.12,(_x,_z,visit)=>visit(own)),false)
+  assert.deepEqual([point.x,point.z],[own.x,own.z])
 })

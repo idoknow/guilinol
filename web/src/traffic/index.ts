@@ -294,7 +294,16 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       })
     }
   }
-  const near=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearSolids(x,z,visit);getActiveDutyTraffic()?.nearSolids(x,z,visit);staticSolids(x,z,visit);heads?.near(x,z,visit);posts?.near(x,z,visit);stops?.near(x,z,visit)}
+  // IDOK-959: buses only see `near`; the vehicle the player sits in is no street actor, so they drove into it and shoved it along.
+  const playerSolid:Solid={x:0,y:0,z:0,yaw:0,halfWidth:.8,halfLength:1.8,height:1.5,speed:0,self:true}
+  const nearPlayerVehicle=(x:number,z:number,visit:(solid:Solid)=>void)=>{
+    const car=sim?.standingVehicle
+    if(!car||Math.abs(car.x-x)>=14||Math.abs(car.z-z)>=14)return
+    playerSolid.x=car.x;playerSolid.y=car.y;playerSolid.z=car.z;playerSolid.yaw=car.yaw??0
+    playerSolid.halfWidth=car.halfWidth??.8;playerSolid.halfLength=car.halfLength??1.8
+    visit(playerSolid)
+  }
+  const near=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearSolids(x,z,visit);nearPlayerVehicle(x,z,visit);getActiveDutyTraffic()?.nearSolids(x,z,visit);staticSolids(x,z,visit);heads?.near(x,z,visit);posts?.near(x,z,visit);stops?.near(x,z,visit)}
   const nearPeds=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearPedestrians(x,z,visit);getActiveDutyTraffic()?.nearPedestrians?.(x,z,visit)}
   const nearKnockable=(x:number,z:number,visit:(solid:Solid)=>void)=>{sim?.nearSolids(x,z,visit)}
   const probeIds=new WeakMap<object,number>();let nextProbeId=0
@@ -461,7 +470,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       let entry=variants.get(actor)
       const spec=actor.kind==='scooter'?resolveTwoWheelSpec(actor):undefined
       if(!entry||(spec&&(entry.subtype!==spec.subtype||entry.violation!==spec.violation||entry.violationMask!==spec.violationMask||entry.noHelmet!==spec.noHelmet))){
-        const u=entry?.u??variantRandom(),v=entry?.v??variantRandom()
+        // IDOK-1164: rt cars carry a fixed draw so every client paints the same car the same way.
+        const u=entry?.u??actor.variantSeed?.[0]??variantRandom(),v=entry?.v??actor.variantSeed?.[1]??variantRandom()
         if(spec){
           const pair=models.twoWheelVariant(spec.subtype,spec.violation,u,v,spec.noHelmet,spec.violations)
           entry={full:pair.full,bare:pair.bare,subtype:spec.subtype,violation:spec.violation,violationMask:spec.violationMask,noHelmet:spec.noHelmet,u,v}

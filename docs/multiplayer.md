@@ -41,6 +41,10 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 - 服务端实现在私有部署仓库（`/admin/rescue/*`），本仓库只含客户端与协议。
 - 验收：`node --import tsx --test web/src/ui/rescue-trigger.test.mjs`（触发器 8 项：窗口滑动、长按、冷却、dispose 后不再触发）。
 
+## 城市车流（IDOK-1164）
+
+街面小汽车由 rt 统一运算：客户端在 `join` 的 `caps` 里带 `traffic1`，rt 每 100 ms 推一帧首字节 `0x54` 的二进制车流（与 `0x51` 位置快照共用二进制通道）。协议、托管范围、离线回退和运营面板见 [服务端城市车流](traffic-rt.md)。
+
 ## 视野裁剪（AOI）
 
 作者：HelloFHZ（fhzit）
