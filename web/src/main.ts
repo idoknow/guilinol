@@ -1,3 +1,5 @@
+// IDOK-1128: first, so modules (and their CSS) evaluate in the same order as before the split; see the file.
+import './boot/import-order'
 import {tickFarProps} from './far-props'
 import {createGameLoop} from './game-loop'
 import {createReplayHost} from './sim/replay-host'
