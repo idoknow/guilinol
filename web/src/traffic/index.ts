@@ -27,6 +27,7 @@ import {touchUi} from '../ui/input-mode'
 import {npcDefaults,validNpc} from '../../../lib/npc'
 import {simRandom} from '../sim/random'
 import {hashNumbers} from '../sim/replay'
+import {createLaneHeightIndex,type LaneHeightIndex} from '../bus/lane-height'
 
 /** IDOK-653: 无人机挂载扫描用的实体快照。车/电动车/行人都在 BatchedMesh 里按 instance 渲染，
  * 场景中没有逐车 Object3D，所以由 traffic 直接把 sim 的世界坐标暴露给遥控画面。 */
@@ -87,7 +88,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
   const effects=interactions(scene,camera,rules)
-  let sim:Traffic|undefined,key=''
+  let sim:Traffic|undefined,key='',laneHeights:LaneHeightIndex|undefined
   const STATIC=cityFlowEnabled?FLOW_DESKTOP_ACTORS:MAX_ACTORS
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshLambertMaterial({color:0x999999}),STATIC)
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),point=new THREE.Vector3()
@@ -370,11 +371,11 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
         if(verify){mesh.userData.loads.push(sample);if(mesh.userData.loads.length>64)mesh.userData.loads.shift()}
         next.sampleGround=vehicleGround
         next.surfaceAt=surfaceAt
-        if(sim)next.inherit(sim);sim=next;heads?.setApproaches(approaches)
+        if(sim)next.inherit(sim);sim=next;laneHeights=createLaneHeightIndex(graph);heads?.setApproaches(approaches)
         // A failure here must not take the street traffic with it.
         try{covers?.setGraph(target,graph)}catch(error){console.warn('Manhole covers unavailable',error)}
       }).catch(error=>console.warn('Traffic cell unavailable',error))
-      else {sim=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
+      else {sim=undefined;laneHeights=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
     if(!sim){effects.clear();heads?.update(dt,center);return}
     // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
@@ -519,7 +520,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       // them before release (the perf route does the same in prepareRoute).
       templatesReady=false
       void Promise.all([people.prepareTemplates(),riders.prepareTemplates()]).then(()=>{templatesReady=true},()=>{templatesReady=true})
-      replayHeld=true;loadGeneration++;sim=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear()
+      replayHeld=true;loadGeneration++;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear()
       mesh.count=0;hide(0,STATIC);cadence.reset();stepped=0;npcLag=undefined
     },
     /** True once the cell graph has loaded after `reset`. */
@@ -533,5 +534,6 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       return hashNumbers(values)
     },
   }
-  return {fixedUpdate,update,presentNpcs,stats,replay}
+  const laneHeightAt=(x:number,z:number,ux:number,uz:number,fallbackY?:number)=>laneHeights?.sample(x,z,ux,uz,fallbackY)
+  return {fixedUpdate,update,presentNpcs,stats,replay,laneHeightAt}
 }

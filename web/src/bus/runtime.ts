@@ -82,6 +82,8 @@ export interface CityBusOptions {
   sampleGround?: BusGroundSampler
   /** Wheel support for the baked-route chassis (IDOK-984): tolerates a lane baked below the deck it drives on. */
   sampleWheelGround?: BusGroundSampler
+  /** Surveyed lane height from the loaded road cell (`floor`/`heights`, IDOK-1105) for overpass/underpass hintY. */
+  sampleLaneHeight?: (x: number, z: number, ux: number, uz: number, fallbackY: number) => number | undefined
   surfaceAt?: BusScheduleEnv['surfaceAt']
   walkTo?: (
     x: number,
@@ -138,7 +140,7 @@ function seatById(id: BusSeatId): BusSeatSpec {
 }
 
 export function createCityBusSystem(options: CityBusOptions) {
-  const { scene, camera, walker, sampleGround, walkTo, verify = false } = options
+  const { scene, camera, walker, sampleGround, sampleLaneHeight, walkTo, verify = false } = options
   const sampleWheelGround = options.sampleWheelGround ?? sampleGround
   const busGroup = new THREE.Group()
   busGroup.name = 'guilin-city-buses'
@@ -767,13 +769,14 @@ export function createCityBusSystem(options: CityBusOptions) {
         releaseModel(u)
       }
 
-      // Grounding: full 4-wheel sampler for near/active buses, baked fallback afar
+      // Grounding: full 4-wheel sampler for near/active buses, live lane-profile hint over baked fallback afar
       const near = isActive || distSq <= LOD1_DIST_SQ
+      const hintY = sampleLaneHeight?.(agent.pose.x, agent.pose.z, agent.pose.ux, agent.pose.uz, agent.pose.y) ?? agent.pose.y
       updateBusGrounding(
         agent.pose.x,
         agent.pose.z,
         agent.pose.yaw,
-        agent.pose.y,
+        hintY,
         dt,
         near,
         near ? sampleWheelGround : undefined,
