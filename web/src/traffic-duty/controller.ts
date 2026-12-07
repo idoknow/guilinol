@@ -1,6 +1,7 @@
 import {creditReward} from '../game/commerce.ts'
 import type {DutyPropsHandle} from '../gear/duty-props.ts'
 import {getLatestTraffic, stopActor as stopTrafficActor, type Actor, type Position, type Traffic, type TrafficViolation} from '../traffic/sim.ts'
+import {isModalOrOverlayOpen} from '../walk/input-guard.ts'
 import {isCitableViolator, resolveTrafficDutyCandidate, type WalkLockState} from './arbiter.ts'
 import {
   bindDutyKeyboard,
@@ -42,7 +43,7 @@ import {
 } from './story/index.ts'
 import {
   clampToBridgeDutyBounds,
-  computeCommissionYuan,
+  computeCommissionYuan, dutyPayoutYuan, dutySettleTooSoon, noteDutySettled,
   computeFineYuanStack,
   DEFAULT_OFFICER_TALK_RANGE_M,
   DEFAULT_SIGNAL_RANGE_M,
@@ -87,6 +88,7 @@ import {
 } from './types.ts'
 import type {TrafficDutyUiHandle, TrafficDutyUiOptions} from './ui.ts'
 import {playBrakeScreechSound, playCarHornSound, playFlagWaveSound, playWhistleSound} from './whistle.ts'
+import {simRandom} from '../sim/random.ts'
 
 const BUBBLE_DURATION_SEC = 2.6
 const BOUNDS_TOAST_COOLDOWN_SEC = 2.5
@@ -239,7 +241,7 @@ export function createTrafficDutyController(
   const signalRangeM = Math.max(8.0, host.signalRangeM ?? DEFAULT_SIGNAL_RANGE_M)
   const stopDurationSec = Math.max(1.5, host.stopDurationSec ?? DEFAULT_STOP_DURATION_SEC)
   const fineTable: DutyFineTable = resolveDutyFineTable(host.fineTable)
-  const rng = host.random ?? Math.random
+  const rng = host.random ?? simRandom.stream('missions')
   const leaderboard = options?.leaderboard ?? createLocalLeaderboardProvider()
   let cachedLeaderboard = leaderboard.load()
 
@@ -251,7 +253,7 @@ export function createTrafficDutyController(
   let settledEarningsYuan = 0
   let stackedCitationCount = 0
   let stackedFineYuan = 0
-  const nextShiftNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const nextShiftNonce = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` // rng:id
   let shiftUid = ++globalShiftUid
   let shiftNonce = nextShiftNonce()
   let shiftSettled = false
@@ -285,6 +287,8 @@ export function createTrafficDutyController(
   let unsubscribeHorn: (() => void) | null = null
   let dutyKeyboardHandle: BoundDutyKeyboardHandle | null = null
   let disposed = false
+  let officerGone = false
+  let claiming = false
 
   const shouldMountDom =
     options?.mountDom === true || (options?.mountDom !== false && typeof document !== 'undefined')
@@ -479,7 +483,7 @@ export function createTrafficDutyController(
   }
 
   function canOpenStory(): boolean {
-    return !isKnockdownActive() && !isTerminalFlowActive() && !isStoryOrOffDutyActive()
+    return !officerGone && !claiming && !isKnockdownActive() && !isTerminalFlowActive() && !isStoryOrOffDutyActive()
   }
 
   function canOpenFineTerminal(): boolean {
@@ -677,7 +681,7 @@ export function createTrafficDutyController(
       if (payload.accepted) {
         briefingAuthorized = true
         setGear(payload.gear)
-        enterActiveDutyFromBriefing()
+        startDuty()
       } else {
         host.onOfficerStateChange?.('available')
         host.onToast?.('随时回到解放桥交警身旁即可领取任务上岗', 2200)
@@ -794,21 +798,21 @@ export function createTrafficDutyController(
   })
 
   if (shouldMountDom && host.enableDutyKeys !== false && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    dutyKeyboardHandle = bindDutyKeyboard(
-      window,
-      dutyKeys,
-      () =>
-        phase === 'active' &&
-        host.isWalking() &&
-        !isKnockdownActive() &&
-        !isStoryOrOffDutyActive() &&
-        !host.isUiBlocked?.() &&
-        !isEditableFocused() &&
-        typeof document !== 'undefined' &&
-        !document.body.hasAttribute('data-home') &&
-        document.body.dataset.photo !== 'on' &&
-        document.body.dataset.shopOpen !== '1',
-    )
+    const onFootOnDuty = () =>
+      phase === 'active' &&
+      host.isWalking() &&
+      !isKnockdownActive() &&
+      !isStoryOrOffDutyActive() &&
+      !isEditableFocused() &&
+      typeof document !== 'undefined' &&
+      !document.body.hasAttribute('data-home') &&
+      document.body.dataset.photo !== 'on' &&
+      document.body.dataset.shopOpen !== '1'
+    dutyKeyboardHandle = bindDutyKeyboard(window, dutyKeys, () => onFootOnDuty() && !host.isUiBlocked?.(), {
+      isWhistleActive: () =>
+        onFootOnDuty() && isTerminalFlowActive() && !isModalOrOverlayOpen(document, {ignoreFineTerminal: true}),
+      onTicketKey: () => void interact(),
+    })
   }
 
   function isActorAlreadyCited(actor: Actor): boolean {
@@ -834,7 +838,7 @@ export function createTrafficDutyController(
   }
 
   function getInteractCandidate(walkLocks?: WalkLockState): TrafficDutyInteractCandidate | null {
-    if (!host.isWalking() || isStoryOrOffDutyActive() || isKnockdownActive()) return null
+    if (officerGone || claiming || !host.isWalking() || isStoryOrOffDutyActive() || isKnockdownActive()) return null
     const pos = host.getPlayerPos()
 
     // Priority 1: Ready-to-deliver fine slip (`<= 1.5m` handover) overrides fine-ticket opening & officer dialogue
@@ -923,9 +927,13 @@ export function createTrafficDutyController(
     const termOpenNow = isTerminalFlowActive()
     const kdNow = isKnockdownActive()
     const storyOpenNow = isStoryOrOffDutyActive()
+    const officerDistanceM = officerGone ? null : distanceToJiefangOfficer(pos, op)
+    const needOfficerScreen = !storyOpenNow && !kdNow && officerDistanceM !== null && officerDistanceM <= 180
     return {
       phase,
       durationSec,
+      officerGone,
+      cooldownSec: host.cooldownSec?.() ?? 0,
       remainingSec,
       elapsedSec,
       totalFineYuan,
@@ -954,8 +962,8 @@ export function createTrafficDutyController(
       knockdownActive: kdNow,
       hasPendingCitation: Boolean(phase === 'active' && resolveActivePendingViolator(pos)),
       gear: {...gear},
-      officerDistanceM: distanceToJiefangOfficer(pos, op),
-      officerScreen: !storyOpenNow && !kdNow ? buildOfficerScreenMarker() : null,
+      officerDistanceM,
+      officerScreen: needOfficerScreen ? buildOfficerScreenMarker() : null,
       outOfBoundsWarning,
       reportTitle,
       lastRecordRank,
@@ -1026,16 +1034,30 @@ export function createTrafficDutyController(
    * Once a briefing has been authorized for the current shift (via story completion), this starts duty cleanly.
    */
   function startDuty(): TrafficDutySnapshot {
+    if (officerGone || claiming || phase === 'active') return getSnapshot()
     if (!briefingAuthorized) {
       host.onToast?.('请先到解放桥桥头与交警对话，领取哨子和指挥旗后再上岗', 2600)
       syncUi()
       return getSnapshot()
     }
-    return enterActiveDutyFromBriefing()
+    const request = host.requestSlot?.(() => abandonDuty())
+    if (!request) return enterActiveDutyFromBriefing()
+    claiming = true
+    void request.then(reason => {
+      claiming = false
+      if (disposed || officerGone || !briefingAuthorized) { host.releaseSlot?.(); return }
+      if (!reason) { enterActiveDutyFromBriefing(); return }
+      briefingAuthorized = false
+      setGear({hasWhistle:false, hasFlag:false})
+      host.onOfficerStateChange?.('available')
+      host.onToast?.(reason, 2600)
+      syncUi()
+    })
+    return getSnapshot()
   }
 
   function startOfficerBriefing(beatId?: DutyStoryBeatId): boolean {
-    if (phase === 'active' || !canOpenStory()) return false
+    if (phase === 'active' || !canOpenStory() || dutySettleTooSoon(host.onToast)) return false
     const opened = story.open(beatId)
     if (opened) {
       syncCameraLock()
@@ -1053,7 +1075,7 @@ export function createTrafficDutyController(
         settlement: getShiftSettlement(),
       }
     }
-    const payout = Math.max(0, Math.round(pendingEarningsYuan))
+    const payout = dutyPayoutYuan(pendingEarningsYuan)
     const preSettlement = getShiftSettlement()
     let credited = 0
     let balanceAfter: number | undefined
@@ -1092,7 +1114,7 @@ export function createTrafficDutyController(
         balanceAfter = res.balanceAfter
       }
     }
-    settledEarningsYuan = credited
+    settledEarningsYuan = noteDutySettled(credited)
     pendingEarningsYuan = 0
     shiftSettled = true
     return {
@@ -1171,6 +1193,7 @@ export function createTrafficDutyController(
   }
 
   function recordAndSummarize(completed: boolean): TrafficDutySnapshot {
+    host.releaseSlot?.()
     phase = 'summary'
     briefingAuthorized = false
     offDutyStoryActive = false
@@ -1225,6 +1248,7 @@ export function createTrafficDutyController(
   }
 
   function resetToIdle(): TrafficDutySnapshot {
+    host.releaseSlot?.()
     phase = 'idle'
     briefingAuthorized = false
     offDutyStoryActive = false
@@ -1596,7 +1620,16 @@ export function createTrafficDutyController(
         host.onToast?.('请先为已拦停的违规车开完罚单，再拦下一辆', 2200)
         return {ok: false, reason: 'pending_citation', actor: activePending}
       }
-      return diagnoseNoViolator(pos)
+      const miss = diagnoseNoViolator(pos)
+      host.onToast?.(
+        miss.reason === 'already_cited'
+          ? DUPLICATE_CITATION_MESSAGE
+          : miss.reason === 'out_of_range'
+            ? '违规车离得太远，走近些再拦截开单'
+            : '附近没有违规车，等违规车靠近再拦截开单',
+        2200,
+      )
+      return miss
     }
 
     const opener = resolveTerminalOpener()
@@ -1934,6 +1967,17 @@ export function createTrafficDutyController(
 
   return {
     startDuty,
+    sunset() {
+      if (officerGone) return
+      officerGone = true
+      story.cancel()
+      if (phase === 'active') {
+        const settled = completeOffDutySettlement()
+        host.onToast?.(settled.ok ? `交警下班，已自动结算 ¥${settled.creditedYuan}` : '交警下班，自动结算失败', 3200)
+      } else if (claiming) host.releaseSlot?.()
+      setGear({hasWhistle:false, hasFlag:false})
+      syncUi()
+    },
     abandonDuty,
     finishDuty,
     resetToIdle,
@@ -2007,6 +2051,7 @@ export function createTrafficDutyController(
     isPanelOpen: () => Boolean(ui?.isPanelOpen()),
     dispose() {
       disposed = true
+      host.releaseSlot?.()
       dutyKeyboardHandle?.dispose()
       dutyKeyboardHandle = null
       dutyKeys.getActiveWorkflow()?.cancel()

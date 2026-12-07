@@ -29,6 +29,7 @@ ALIASES = {'象鼻山': ['象山', '水月洞'], '日塔': ['日月双塔'], '�
            '桂林市辰山小学': ['辰山小学'],
            '漓江小学': ['桂林市漓江小学', '七星区漓江小学', '桂林市七星区漓江小学'],
            '龙隐小学': ['桂林市龙隐小学', '七星区龙隐小学'],
+           '桂林市第十八中学': ['桂林十八中', '十八中', '桂林地区高中'],
            '桂林剧院': ['漓江歌剧院', '桂林大剧院'],
            '桂林图书市场': ['滨江文化市场', '图书市场']}
 
@@ -110,6 +111,14 @@ def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexe
                 road = dict(n=name, c=CLASSES[highway], w=width if math.isfinite(width) and width > 0 else default, p=path)
                 if tags.get('bridge','no') != 'no': road['b'] = 1
                 if tags.get('tunnel') == 'yes': road['tunnel'] = True
+                # IDOK-828: one-way streets. `o:1` = traffic runs along the stored point order; oneway=-1 ways are
+                # stored reversed so the flag stays a single bit. Car navigation must not route against it.
+                oneway = tags.get('oneway')
+                if oneway in ('-1', 'reverse'):
+                    road['p'] = [v for pair in reversed(list(zip(path[0::2], path[1::2]))) for v in pair]
+                    road['o'] = 1
+                elif oneway in ('yes', '1', 'true') or tags.get('junction') in ('roundabout', 'circular'):
+                    road['o'] = 1
                 roads.append(road)
                 if name and highway in ('residential','living_street','tertiary','secondary','pedestrian','primary','trunk','unclassified') and tags.get('access') not in ('private','no'):
                     public_streets.append((name,highway,line))
@@ -153,6 +162,7 @@ def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexe
     place('桂林市辰山小学', 'school', Point(1110, -2413))
     place('漓江小学', 'school', Point(1111, 102))
     place('龙隐小学', 'school', Point(835, 1106))
+    place('桂林市第十八中学', 'school', Point(5310, 5190))
     place('桂林剧院', 'scenic', Point(-294, 80))
     place('桂林图书市场', 'scenic', Point(-403, 91))
 

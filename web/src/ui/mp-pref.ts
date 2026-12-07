@@ -12,11 +12,6 @@ export function mpEnabled() {
 /** 个人（单人）模式：玩法层是 solo 且没开联机。联机也跑在 solo 玩法层上，别只看 getPlayMode()。 */
 export function soloOffline() { return getPlayMode() === 'solo' && !mpEnabled() }
 
-export function mpExplicitlyDisabled() {
-  if (new URLSearchParams(location.search).get('mp') === '1') return false
-  try { return localStorage.getItem(KEY) === '0' } catch { return false }
-}
-
 export function setMpEnabled(on: boolean, rememberOff = false) {
   try {
     if (on) localStorage.setItem(KEY, '1')
@@ -30,10 +25,14 @@ export function setMpEnabled(on: boolean, rememberOff = false) {
 }
 
 export type MpState = 'off' | 'connecting' | 'online' | 'offline' | 'replaced'
-export interface MpStatus {state: MpState; online: number}
+/** joining：还没落到上次退出的位置（IDOK-652），此时不许操作；halted：不会再自动重连，要玩家自己点。 */
+export interface MpStatus {state: MpState; online: number; joining?: boolean; halted?: boolean}
 
-let state:MpState='off'
-window.addEventListener('glol:mp-status',event=>{state=(event as CustomEvent<MpStatus>).detail.state})
+let state:MpState='off',joining=false
+window.addEventListener('glol:mp-status',event=>{const s=(event as CustomEvent<MpStatus>).detail;state=s.state;joining=!!s.joining})
+/** 联机刚进来、服务端还没把人放回上次的位置：移动和操作都先停住。 */
+export const mpJoining=()=>joining
+export const mpOnline=()=>state==='online'
 export function waitForOnline(signal:AbortSignal){
   if(state==='online')return Promise.resolve()
   return new Promise<void>((resolve,reject)=>{

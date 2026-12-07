@@ -390,18 +390,20 @@ test('k33 执勤时禁用香烟：SmokeSession 禁点禁吸 + walk/index.ts 切�
   assert.equal(bundleMod.DUTY_NO_SMOKING_TOAST, '执勤中禁止吸烟')
 
   // 4) 核验 walk/index.ts 接入：chooseSmoke / openSmokeShop / smokeAction / setTrafficVolunteerMode / tick
-  const walkSrc = await readFile('web/src/walk/index.ts', 'utf8')
-  const chooseIdx = walkSrc.indexOf('function chooseSmoke()')
+  // IDOK-1128: walk() 拆到 web/src/walk/ 下多个文件（index.ts 放最后，先命中拆出的实现而不是转发函数）；拆出的代码经 `ctx.` 读写闭包并按 Biome 格式化，比较前去掉空白、分号和 `ctx.`。
+  const squashWalk = s => s.replace(/\b_?ctx: ?WalkCtx,? ?/g, '').replace(/\bctx\./g, '').replace(/[\s;]/g, '')
+  const walkSrc = squashWalk((await Promise.all(['appearance.ts', 'downed-bikes.ts', 'fishing-hooks.ts', 'follow.ts', 'interaction.ts', 'landmark-floor.ts', 'multiplayer.ts', 'ride-rigs.ts', 'rides-loader.ts', 'shop-hooks.ts', 'smoking-hooks.ts', 'spawn.ts', 'tick.ts', 'tick-foot.ts', 'tick-present.ts', 'tick-ride.ts', 'traffic-motion.ts', 'two-wheel-crash.ts', 'walker-api.ts', 'index.ts'].map(f => readFile(`web/src/walk/${f}`, 'utf8')))).join('\n'))
+  const chooseIdx = walkSrc.indexOf(squashWalk('function chooseSmoke()'))
   const chooseBody = walkSrc.slice(chooseIdx, chooseIdx + 420)
   const guardPos = chooseBody.indexOf('isDutyScopeActive()')
   const selectSmokePos = chooseBody.indexOf("selectSlot('smoke')")
   assert(guardPos > 0 && selectSmokePos > 0 && guardPos < selectSmokePos, "chooseSmoke 必须在 selectSlot('smoke') 之前拦截执勤态")
   assert(chooseBody.includes('notifyDutyNoSmoking()'), 'chooseSmoke 执勤拦截应弹出「执勤中禁止吸烟」提示')
 
-  const volIdx = walkSrc.indexOf('setTrafficVolunteerMode(on:boolean)')
+  const volIdx = walkSrc.indexOf(squashWalk('setTrafficVolunteerMode(on:boolean)'))
   const volBody = walkSrc.slice(volIdx, volIdx + 360)
   assert(/if\s*\(on\)\s*\{[^}]*cancelSmokeForDuty\(true\)/.test(volBody), 'setTrafficVolunteerMode(true) 进入执勤瞬间必须自动收烟并切回空手')
 
-  const tickSmokeIdx = walkSrc.indexOf("if(isDutyScopeActive()){\n      if(cigarette.active||hotbarSlot()==='smoke')")
+  const tickSmokeIdx = walkSrc.indexOf(squashWalk("if(isDutyScopeActive()){\n      if(cigarette.active||hotbarSlot()==='smoke')"))
   assert(tickSmokeIdx > 0, 'tick() 兜底执勤态自动收烟并退出 smoke 槽位')
 })

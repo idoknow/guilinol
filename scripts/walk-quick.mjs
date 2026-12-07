@@ -38,6 +38,7 @@ try {
   page.on('console',message=>{if(message.type()==='error')errors.push(message.location().url+': '+message.text())})
   await page.goto(walkUrl,{waitUntil:'domcontentloaded',timeout:120000})
   await page.waitForFunction(()=>window.viewer?.walk?.active && ![1,2].includes(window.__loading?.level),null,{timeout:90000})
+  console.log('Walk startup (ms)',await page.evaluate(()=>({firstFrame:window.viewer.stats.firstMs,walkReady:performance.now()})))
 
   async function fixture(origin,direction,seconds,target){
     progress(target)
@@ -96,13 +97,16 @@ try {
   const grounding=await page.evaluate(async()=>{
     const {walk}=window.viewer
     // 1) Default spawn on Jingjiang stone plaza slab (+0.17m above terrain) through full idle breathing cycle.
+    const {camera}=window.viewer, camMin=camera.position.clone().setScalar(Infinity), camMax=camMin.clone().negate()
     let idleMaxSink=-Infinity, idleMinSink=Infinity, spawnSurfaceY=0, spawnSoleY=0
     for(let i=0;i<180;i++){
       walk.tick(1/60)
       const p=walk.probe()
       if(i===10){spawnSurfaceY=p.surfaceY??0;spawnSoleY=p.soleY??0}
       if(p.grounded){idleMaxSink=Math.max(idleMaxSink,p.footSink);idleMinSink=Math.min(idleMinSink,p.footSink)}
+      if(i>=60){camMin.min(camera.position);camMax.max(camera.position)}
     }
+    const idleCamDrift=camMax.distanceTo(camMin)
     // 2) Walk directly onto Jingjiang stone plaza from outside (-588, -193 -> north) without jumping.
     walk.leave()
     if(!await walk.enter(-588,-193,0,'slab-step'))throw Error('Spawn failed: slab-step')
@@ -150,7 +154,7 @@ try {
     walk.drive(0,0,false)
     const diagEnd=walk.probe()
     return {
-      spawnSurfaceY,spawnSoleY,idleMaxSink,idleMinSink,
+      spawnSurfaceY,spawnSoleY,idleMaxSink,idleMinSink,idleCamDrift,
       slabDist:slabStart.z-slabEnd.z,slabClimb:slabEnd.soleY-slabStart.soleY,slabMaxSink,slabGroundedFrames,slabEndSurface:slabEnd.surfaceY,
       curbStartKind:curbStart.surfaceKind,curbStartY:curbStart.surfaceY,curbEndKind:curbEnd.surfaceKind,curbEndY:curbEnd.surfaceY,
       curbDist:curbEnd.x-curbStart.x,curbHitSidewalk,curbMaxSink,curbMaxY,
@@ -158,6 +162,7 @@ try {
     }
   })
   assert(grounding.spawnSurfaceY>157.82&&grounding.idleMaxSink<=.015&&grounding.idleMinSink>=-.05,`idle/plaza grounding bad: ${JSON.stringify(grounding)}`)
+  assert(grounding.idleCamDrift<.0005,`IDOK-696 camera moves with the idle clip: ${grounding.idleCamDrift} m`)
   assert(grounding.slabDist>6&&grounding.slabEndSurface>157.75&&grounding.slabMaxSink<=.02&&grounding.slabGroundedFrames>100,`plaza slab step-up bad: ${JSON.stringify(grounding)}`)
   assert(grounding.curbDist>3&&grounding.curbHitSidewalk&&grounding.curbMaxSink<=.02&&grounding.curbMaxY>(grounding.curbStartY??0)+.08,`curb step-up bad: ${JSON.stringify(grounding)}`)
   assert(grounding.diagDist>6&&grounding.diagHitSidewalk&&grounding.diagAirborne<=4&&grounding.diagMaxSink<=.02,`diagonal curb step-up bad: ${JSON.stringify(grounding)}`)
@@ -403,7 +408,7 @@ try {
   await mobile.evaluate(async()=>{for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)})
 
   const hud=await mobile.evaluate(()=>{
-    const selectors=['.walk-ui .joystick','.walk-ui .btn-hail','.walk-ui .btn-crouch','.walk-ui .btn-jump','.walk-ui .btn-view','.hotbar','.dock .minimap','.dock-buttons','.sky-ui','output','.hud-me']
+    const selectors=['.walk-ui .joystick','.walk-ui .btn-hail','.walk-ui .btn-crouch','.walk-ui .btn-jump','.walk-ui .btn-view','.hotbar','.dock .minimap','.dock-more','.sky-ui','output','.hud-me']
     const expected=document.createElement('span').style
     const boxes=selectors.map(sel=>{
       const el=document.querySelector(sel)
@@ -439,10 +444,11 @@ try {
     const more=document.querySelector('.dock-more'), menu=document.querySelector('.dock-buttons'), wasHidden=menu.hidden
     if(wasHidden)more.click()
     const st=getComputedStyle(btn), r=btn.getBoundingClientRect(), host=menu.getBoundingClientRect()
+    const visible=wasHidden && more.getAttribute('aria-expanded')==='true' && st.display!=='none' && r.width>0 && !btn.hidden
     if(wasHidden)more.click()
-    return {missing:false,visible:st.display!=='none'&&!btn.hidden,text:btn.textContent.trim(),label:btn.getAttribute('aria-label'),
+    return {missing:false,visible,text:btn.textContent.trim(),label:btn.getAttribute('aria-label'),
       inside:r.left>=-.5&&r.top>=-.5&&r.right<=390.5&&r.bottom<=844.5,
-      aligned:Math.abs(host.right-r.right)<=1.5&&r.height>=30,
+      aligned:r.left>=host.left&&r.right<=host.right&&r.top>=host.top&&r.bottom<=host.bottom&&r.height>=30,
       gate:(()=>{const gate=document.querySelector('.rotate-gate');return gate?getComputedStyle(gate).display:'absent'})()}
   })
   assert(!rotateEntry.missing&&rotateEntry.visible&&rotateEntry.text==='横屏'&&rotateEntry.label==='横屏游玩'&&rotateEntry.inside&&rotateEntry.aligned,
@@ -521,7 +527,7 @@ try {
     const v=document.querySelector('.walk-ui .btn-view').getBoundingClientRect()
     return {stick:!!document.querySelector('.look-stick'),corner:drag(w-corner[0],h-corner[1],20),blocked:drag(v.left+v.width/2,v.top-blocked,21)}
   },{w,h,corner,blocked})
-  const lookTest=await cornerDrag(mobile,390,844,[60,70],8)
+  const lookTest=await cornerDrag(mobile,390,844,[12,12],8)
   assert(!lookTest.stick&&lookTest.corner.onCanvas&&lookTest.corner.turn>.2&&lookTest.blocked.onCanvas&&lookTest.blocked.turn===0,`lookTest: ${JSON.stringify(lookTest)}`)
 
   // Also verify 390x844 coexistence when standing next to a parked e-bike AND next to a boat dock (.vehicle-action visible).
@@ -590,7 +596,7 @@ try {
   assert(land.sticks===1&&!land.overlaps.length&&!land.outOfBounds.length,`landscape HUD: ${JSON.stringify(land)}`)
   assert.equal(land.rotate,'none','landscape should not offer the rotate entry')
   await mobile.screenshot({path:`${outDir}/mobile-844x390.png`,timeout:90000})
-  const landLook=await cornerDrag(mobile,844,390,[55,55],8)
+  const landLook=await cornerDrag(mobile,844,390,[130,110],8)
   assert(!landLook.stick&&landLook.corner.onCanvas&&landLook.corner.turn>.2&&landLook.blocked.onCanvas&&landLook.blocked.turn===0,`landscape look: ${JSON.stringify(landLook)}`)
   // IDOK-158 landscape phone: the sky panel folds down to the clock, stays hittable, remembers the
   // choice, and the fold control looks like a control (chip background + drawn chevron).
@@ -608,7 +614,7 @@ try {
   // IDOK-468: the panel starts folded down to the clock; only an explicit 展开 is remembered.
   const skyStart=await skyFold()
   assert.equal(skyStart.folded,true,'sky panel starts folded')
-  assert.equal(skyStart.groups,'none,none','folded panel hides both groups')
+  assert.equal(skyStart.groups,'none,none,none','folded panel hides all three groups')
   assert.equal(skyStart.expanded,'false')
   assert.equal(skyStart.hittable,true,'fold button must be hittable in landscape')
   assert.notEqual(skyStart.chip,'rgba(0, 0, 0, 0)','fold control needs a visible chip, or it reads as decoration')
@@ -623,7 +629,7 @@ try {
   await skyTap()
   const skyOpen=await skyFold()
   assert.equal(skyOpen.folded,false,'tap unfolds the sky panel')
-  assert.equal(skyOpen.groups,'flex,flex')
+  assert.equal(skyOpen.groups,'flex,flex,flex')
   assert.equal(skyOpen.expanded,'true')
   assert(skyStart.width<skyOpen.width*0.6,`folded sky panel must be compact: ${skyStart.width} vs ${skyOpen.width}`)
   assert(skyStart.right<=skyOpen.right,'folded panel must not reach further right than the open one')
@@ -656,10 +662,12 @@ try {
     await mobile.setViewportSize({width:w,height:h})
     await mobile.evaluate(async()=>{for(let i=0;i<4;i++)await new Promise(requestAnimationFrame)})
     // One evaluate per size: getBoundingClientRect forces style + layout, so combos need no frame waits.
-    const results=await mobile.evaluate(({THUMB_SEL})=>{
+    // IDOK-981: the [F] prompt re-places itself from a MutationObserver on <body>; one microtask lets it run.
+    const results=await mobile.evaluate(async({THUMB_SEL})=>{
       const out=[], b=document.body
       for(const layout of ['arc','column','corner'])for(const scale of [.8,1,1.15])for(const mirror of [false,true]){
         b.dataset.thumbLayout=layout;if(mirror)b.dataset.thumbHand='left';else delete b.dataset.thumbHand;b.style.setProperty('--thumb-scale',String(scale))
+        await Promise.resolve()
         const boxes=[]
         for(const sel of THUMB_SEL)for(const el of document.querySelectorAll(sel)){
           const st=getComputedStyle(el);if(st.display==='none'||st.visibility==='hidden'||el.closest('[hidden]'))continue

@@ -28,6 +28,13 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
   const ball = new R.Ball(cfg.camRadius), ray = new R.Ray({x:0,y:0,z:0},{x:0,y:1,z:0})
   const focus = new THREE.Vector3(), dir = new THREE.Vector3(), goal = new THREE.Vector3(), check = new THREE.Vector3()
   const filter = (coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'}
+  // Underwater diving (IDOK-951): Rapier's `'ground'` heightfield on water tiles sits at `waterY` (above the diver),
+  // so underwater camera ray/shape casts exclude ground/road/sidewalk/overview and rely on `underwaterFloorY` (`bedY`) instead.
+  const underwaterFilter = (coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'&&kind!=='ground'&&kind!=='overview'&&kind!=='road'&&kind!=='sidewalk'}
+  // Surface swimming: Rapier's `'ground'` heightfield sits at `waterY` on water tiles, so grazing it during forward
+  // strokes would snap `castShape` to 0.12 m (flickering 3rd-person <-> 1st-person <-> underwater). Exclude ground/overview
+  // while keeping buildings, bridges, piers, banks (road/sidewalk), and peaks, and floor-clamp above `surfaceWaterY`.
+  const surfaceSwimFilter = (coll:R.Collider)=>{const kind=sim.kinds.get(coll.handle);return kind!==undefined&&kind!=='tree'&&kind!=='ground'&&kind!=='overview'}
   let currentDist = cfg.far, lastClipped = false, lastBlocked = false, lastCeiling = Infinity, initialized = false
 
   function ceilingAt(x:number, z:number, footY:number) {
@@ -36,20 +43,20 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     return Math.min(underside,tunnelCeiling(roofs,x,z,footY))-cfg.camRadius
   }
 
-  function castClear(direction:THREE.Vector3, maxDist:number) {
+  function castClear(direction:THREE.Vector3, maxDist:number, activeFilter = filter) {
     let safe = maxDist
     ray.origin.x = focus.x; ray.origin.y = focus.y; ray.origin.z = focus.z
     ray.dir.x = direction.x; ray.dir.y = direction.y; ray.dir.z = direction.z
-    const rayHit = sim.world.castRay(ray,maxDist,true,undefined,undefined,sim.capsule,undefined,filter)
+    const rayHit = sim.world.castRay(ray,maxDist,true,undefined,undefined,sim.capsule,undefined,activeFilter)
     if(rayHit) safe = Math.min(safe,Math.max(.12,rayHit.timeOfImpact-cfg.camRadius-.03))
-    const shapeHit = sim.world.castShape(focus,identity,direction,ball,.02,maxDist,false,undefined,undefined,sim.capsule,undefined,filter)
+    const shapeHit = sim.world.castShape(focus,identity,direction,ball,.02,maxDist,false,undefined,undefined,sim.capsule,undefined,activeFilter)
     if(shapeHit) safe = Math.min(safe,Math.max(.12,shapeHit.time_of_impact-.02))
     return safe
   }
 
   let priorFov:number|undefined
   let recoveryHold=0
-  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0,walking=true) {
+  function update(camera:THREE.PerspectiveCamera, figurePos:THREE.Vector3, yaw:number, pitch:number, desiredDist:number, dt:number, snap=false,driving=false,first=false,lowerFocus=0,walking=true,underwaterFloorY?:number,surfaceWaterY?:number) {
     if(driving && priorFov===undefined){priorFov=camera.fov;camera.fov=driveCamera.fov;camera.updateProjectionMatrix()}
     else if(!driving && priorFov!==undefined){camera.fov=priorFov;priorFov=undefined;camera.updateProjectionMatrix()}
     // IDOK-178 第一人称：相机直接落在眼睛上，不做第三人称那一整套防穿透/天花板收束（那条路径会
@@ -60,6 +67,9 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       currentDist=0;lastClipped=false;lastBlocked=false;lastCeiling=Infinity;initialized=false
       return
     }
+    const isUnderwater = underwaterFloorY !== undefined && Number.isFinite(underwaterFloorY)
+    const isSurfaceSwim = !isUnderwater && surfaceWaterY !== undefined && Number.isFinite(surfaceWaterY)
+    const activeFilter = isUnderwater ? underwaterFilter : isSurfaceSwim ? surfaceSwimFilter : filter
     const footY = figurePos.y
     let focusY = footY+(driving?driveCamera.height:1.4)-lowerFocus
     const hasStartDeck = sim.hasDeck(figurePos.x,figurePos.z)
@@ -67,7 +77,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
     if(Number.isFinite(headCeil)) focusY = Math.max(footY+.85,Math.min(focusY,headCeil-.04))
     ray.origin.x = figurePos.x; ray.origin.y = footY+.55; ray.origin.z = figurePos.z
     ray.dir.x = 0; ray.dir.y = 1; ray.dir.z = 0
-    const overhead = sim.world.castRay(ray,document.body.hasAttribute('data-aboard')?1.15:.95,false,undefined,undefined,sim.capsule,undefined,filter)
+    const overhead = sim.world.castRay(ray,document.body.hasAttribute('data-aboard')?1.15:.95,false,undefined,undefined,sim.capsule,undefined,activeFilter)
     if(overhead) focusY = Math.max(footY+.85,Math.min(focusY,footY+.55+overhead.timeOfImpact-cfg.camRadius))
 
     focus.set(figurePos.x,focusY,figurePos.z)
@@ -95,7 +105,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       ducked = true
     }
 
-    const safeDist = castClear(dir,targetDist)
+    const safeDist = castClear(dir,targetDist,activeFilter)
 
     lastClipped = ducked || safeDist<desiredDist-.05
     const elapsed=THREE.MathUtils.clamp(dt,0,.1)
@@ -125,7 +135,14 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       const roofCeil = anyRoof ? Math.min(baseCeil, ceilingAt(cx, cz, footY)) : Infinity
       const ceilCap = Math.min(roofCeil, ugCeilLimit)
       let floor: {y:number} | null = null
-      if (!underDeck && camDeck) {
+      if (isUnderwater && underwaterFloorY !== undefined) {
+        floor = {y: underwaterFloorY}
+      } else if (isSurfaceSwim && surfaceWaterY !== undefined) {
+        const dryFloor = !underDeck && camDeck
+          ? camDeck
+          : sim.surface(cx, cz, 'sidewalk') ?? sim.surface(cx, cz, 'road') ?? sim.surface(cx, cz, 'ground')
+        floor = {y: Math.max(surfaceWaterY + 0.08, dryFloor ? dryFloor.y : -Infinity)}
+      } else if (!underDeck && camDeck) {
         floor = camDeck
       } else if (activeUg !== undefined) {
         floor = sim.surface(cx, cz, 'road', footY + 1.8, 8)
@@ -152,7 +169,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       const len = check.length()
       if(len>1e-3) {
         check.divideScalar(len)
-        const rechecked = castClear(check,len)
+        const rechecked = castClear(check,len,activeFilter)
         if(rechecked<len) {
           camera.position.copy(focus).addScaledVector(check,rechecked)
           const reBounds = resolveCamBounds(camera.position.x, camera.position.z, activeCeil)
@@ -173,7 +190,7 @@ export function createCameraRig(sim:Physics, tunnels:Tunnel[] = []) {
       check.divideScalar(losLen)
       ray.origin.x = focus.x+check.x*.04; ray.origin.y = focus.y+check.y*.04; ray.origin.z = focus.z+check.z*.04
       ray.dir.x = check.x; ray.dir.y = check.y; ray.dir.z = check.z
-      lastBlocked = !!sim.world.castRay(ray,losLen-.08,false,undefined,undefined,sim.capsule,undefined,filter)
+      lastBlocked = !!sim.world.castRay(ray,losLen-.08,false,undefined,undefined,sim.capsule,undefined,activeFilter)
     } else lastBlocked = false
 
     camera.lookAt(focus)

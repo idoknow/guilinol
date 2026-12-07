@@ -442,6 +442,8 @@ export function mountTianyuanMifen(ctx: MifenMountContext): MifenController {
       return { hour: ctx.clock.hour, reputation: s.reputation, shopLevel: s.shopLevel, streak: s.streak, inventory: s.inventory }
     },
     onComplete(result) {
+      // IDOK-643: 卖出一碗记一碗。
+      window.dispatchEvent(new CustomEvent('glol:noodle-eaten'))
       if (economyHud.isDeliveryTicket(result.ticketId)) {
         economyHud.settleDelivery(result.ticketId, result.stars)
       } else {
@@ -465,6 +467,7 @@ export function mountTianyuanMifen(ctx: MifenMountContext): MifenController {
       updatePromptUi()
     },
     onStationAdvance({ completedStation, nextStation }) {
+      window.dispatchEvent(new CustomEvent('glol:mifen-station'))
       if (nextStation) {
         notify(`${COOKING_STATION_LABELS[completedStation]}完成`, `前往${COOKING_STATION_LABELS[nextStation]}`)
       }

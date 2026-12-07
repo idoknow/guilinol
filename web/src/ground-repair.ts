@@ -5,6 +5,8 @@
 //    and extends hanging/unlanded bridge abutments onto dry bank / connecting road surfaces.
 // Outputs feed directly into both visual geometry and Rapier3D physics colliders.
 
+import {fillMergeGaps} from './merge-gaps.ts'
+
 type Pair = [number, number]
 type StreetPath = [number, ...Pair[][]]
 type RoadCtrl = [number, number[]]
@@ -30,7 +32,7 @@ export interface BridgeRepairResult {
 export type KeepoutZone = readonly [number, number, number]
 
 // Landmark bridges that supply their own custom GLB geometry over procedural collision strips.
-const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao'])
+const LANDMARK_BRIDGE_IDS = new Set(['jiefang_bridge', 'guanyi_bridge', 'lize_bridge', 'huaqiao', 'xinyi_bridge'])
 let bridgeKeepouts: KeepoutZone[] = []
 
 export function setBridgeRepairKeepouts(
@@ -581,6 +583,12 @@ export function repairStreetPaths(
       }
     }
   }
+
+  // IDOK-729: bridge kerbs, lanes and sidewalks across baked junction discs where a carriageway merely merges.
+  const merged = fillMergeGaps(outPaths, origin, curbEdgeKeyCm)
+  outPaths.splice(0, outPaths.length, ...merged.paths)
+  addedPaths.push(...merged.added)
+  for (const key of merged.skipCurbEdges) skipCurbEdges.add(key)
 
   return {
     paths: addedPaths.length ? [...outPaths, ...addedPaths] : outPaths,

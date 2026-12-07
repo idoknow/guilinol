@@ -1,8 +1,8 @@
-// IDOK-619: fogNear (route fog clipping) + mission navigation target switching.
+// IDOK-652: lit area around the walked trail; IDOK-619: mission navigation target switching.
 // node --import tsx --test scripts/test-mission-nav.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {fogCell, fogCellCenter, fogNear, fogReveal, FOG_CELL} from '../lib/fog.ts'
+import {addLit, litCenter, fogCell, fogCellCenter, fogReveal, fogValidKey, FOG_LIT, FOG_OUTER_BASE, litCell} from '../lib/fog.ts'
 
 const store = new Map()
 globalThis.localStorage = {getItem:k=>store.has(k)?store.get(k):null, setItem:(k,v)=>store.set(k,String(v)), removeItem:k=>store.delete(k)}
@@ -10,33 +10,54 @@ globalThis.window = new EventTarget()
 globalThis.CustomEvent ??= class extends Event {constructor(t,o){super(t); this.detail = o?.detail}}
 const {createMissionNav, placeFromStep, missionNavEnabled, setMissionNavEnabled} = await import('../web/src/play/mission-nav.ts')
 
-test('fogNear: own cell lit', () => {
-  const cells = new Set([fogCell(100, 100)])
-  const c = fogCellCenter(fogCell(100, 100))
-  assert.equal(fogNear(c.x, c.z, cells, 0), true)
-  assert.equal(fogNear(c.x + FOG_CELL, c.z, cells, 0), false)
+test('lit area: a walked spot lights about FOG_LIT metres around it, and no more', () => {
+  const lit = new Set(), c = fogCellCenter(fogCell(100, 100))
+  addLit(c.x, c.z, lit)
+  for (let a = 0; a < 12; a++) {
+    const at = r => lit.has(litCell(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r))
+    assert.equal(at(FOG_LIT - 20), true); assert.equal(at(FOG_LIT + 20), false)
+  }
+  assert.equal(litCell(1e6, 1e6), -1)
+  assert.equal(lit.has(-1), false)
 })
 
-test('fogNear: lit area grows by pad metres, measured to the cell edge', () => {
-  const key = fogCell(4, 4), c = fogCellCenter(key), cells = new Set([key])
-  const edge = c.x + FOG_CELL / 2
-  assert.equal(fogNear(edge + 9.9, c.z, cells), true)
-  assert.equal(fogNear(edge + 10, c.z, cells), true) // exactly pad away, search bound on a cell border
-  assert.equal(fogNear(c.x, c.z + FOG_CELL / 2 + 10, cells), true)
-  assert.equal(fogNear(edge + 10.1, c.z, cells), false)
-  // diagonal: distance to the cell corner, not to the centre
-  assert.equal(fogNear(edge + 7, c.z + FOG_CELL / 2 + 7, cells), true)
-  assert.equal(fogNear(edge + 7.2, c.z + FOG_CELL / 2 + 7.2, cells), false)
-  assert.equal(fogNear(edge + 15, c.z, cells, 20), true)
+test('lit area: the bin centre is inside its own bin, whichever cell came first', () => {
+  for (const [x, z] of [[20, 20], [4, 4], [-4000.5, 812]]) {
+    const c = litCenter(litCell(x, z))
+    assert.equal(litCell(c.x, c.z), litCell(x, z)); assert.ok(Math.hypot(c.x - x, c.z - z) < 17)
+  }
 })
 
-test('fogNear: a walked spot (reveal 10 m) is visible ~20 m out, not 40 m', () => {
+test('fog grid: the airport outside the 48 km grid is recorded and lit (IDOK-907)', () => {
+  const ax = -25620, az = 7080, key = fogCell(ax, az)
+  assert.ok(key >= FOG_OUTER_BASE && fogValidKey(key), `airport key ${key}`)
+  const c = fogCellCenter(key); assert.ok(Math.hypot(c.x - ax, c.z - az) < 6)
+  assert.equal(fogCell(c.x, c.z), key)
+  const cells = new Set(); assert.ok(fogReveal(ax, az, cells) > 0)
+  for (const k of cells) assert.ok(fogValidKey(k))
+  const lit = new Set(); addLit(c.x, c.z, lit); assert.ok(lit.has(litCell(ax, az)))
+  assert.ok(key < 2 ** 31)
+})
+
+test('fog grid: old keys inside the 48 km grid keep their numbers; outer keys are unique', () => {
+  assert.equal(fogCell(-24000, -24000), 0)
+  assert.equal(fogCell(23999, 23999), 6000 * 6000 - 1)
+  assert.equal(fogCell(100, 100), 3012 * 6000 + 3012)
+  // a cell straddling the old edge: both sides valid, neighbours, never the same number
+  const a = fogCell(-23996, 0), b = fogCell(-24004, 0)
+  assert.ok(a < FOG_OUTER_BASE && b >= FOG_OUTER_BASE && fogValidKey(a) && fogValidKey(b))
+  // an outer-ring number that points inside the old grid would double-count that ground
+  assert.equal(fogValidKey(FOG_OUTER_BASE + 6000 * 12000 + 6000), false)
+  assert.equal(fogValidKey(FOG_OUTER_BASE + 12000 * 12000), false)
+  assert.equal(fogCell(-48001, 0), -1)
+  // revealing across the old edge lights both sides
+  const cells = new Set(); fogReveal(-24000, 0, cells)
+  assert.ok([...cells].some(k => k < FOG_OUTER_BASE) && [...cells].some(k => k >= FOG_OUTER_BASE))
+})
+
+test('lit area: the walked trail that is stored stays thin', () => {
   const cells = new Set(); fogReveal(0, 0, cells)
-  assert.equal(fogNear(0, 0, cells), true)
-  assert.equal(fogNear(17, 0, cells), true)
-  assert.equal(fogNear(40, 0, cells), false)
-  assert.equal(fogNear(0, 0, new Set()), false)
-  assert.equal(fogNear(1e6, 1e6, cells), false) // outside the world grid
+  assert.ok(cells.size < 10, `${cells.size} cells`)
 })
 
 test('placeFromStep pulls the place name out of step text', () => {
@@ -46,6 +67,10 @@ test('placeFromStep pulls the place name out of step text', () => {
   assert.equal(placeFromStep('送达 杉湖北路双塔观景口'), '杉湖北路双塔观景口')
   assert.equal(placeFromStep('稳稳送到 解放桥滨江码头'), '解放桥滨江码头')
   assert.equal(placeFromStep('途经 中心广场东侧路口'), '中心广场东侧路口')
+  assert.equal(placeFromStep('在正阳门外广场裁缝摊取走样衣袋'), '正阳门外广场裁缝摊')
+  assert.equal(placeFromStep('送达 漓尚服饰 · 微笑堂店（东北入口）'), '漓尚服饰 · 微笑堂店（东北入口）')
+  assert.equal(placeFromStep('在微笑堂东侧路边取上电摩配件盒'), '微笑堂东侧路边')
+  assert.equal(placeFromStep('送达 漓行电驴行 · 十字街总店'), '漓行电驴行 · 十字街总店')
   assert.equal(placeFromStep(''), '任务地点')
   assert.equal(placeFromStep('随便看看'), '任务地点')
 })
@@ -107,12 +132,27 @@ test('toggle: off ends mission nav and persists; on re-plans with the toast', ()
   setMissionNavEnabled(true)
 })
 
-test('only noodle/taxi in 联机模式 (solo) navigate', () => {
+test('errand delivery missions auto-navigate across pickup and deliver steps', () => {
+  store.clear()
+  const {nav, calls} = fakeNav()
+  const mn = createMissionNav(nav, {solo:()=>true})
+  mn.update({id:'errand-01', step:'在正阳门外广场裁缝摊取走样衣袋', target:[-578, -206], timer:120})
+  assert.deepEqual(calls.at(-1), {x:-578, z:-206, name:'正阳门外广场裁缝摊', source:'mission', quiet:true})
+  assert.equal(nav.meta, '')
+  mn.update({id:'errand-01', step:'送达 漓尚服饰 · 微笑堂店（东北入口）', target:[-912, -162], timer:150})
+  assert.deepEqual(calls.at(-1), {x:-912, z:-162, name:'漓尚服饰 · 微笑堂店（东北入口）', source:'mission', quiet:true})
+  mn.update(null)
+  assert.equal(calls.at(-1), null)
+  assert.equal(nav.target, null)
+})
+
+test('only errand/noodle/taxi in 联机模式 (solo) navigate', () => {
   store.clear()
   const {nav, calls} = fakeNav()
   let solo = false
   const mn = createMissionNav(nav, {solo:()=>solo})
   mn.update(taxi(0, [1, 1], '开车到十字街接客'))
+  mn.update({id:'errand-01', step:'在正阳门外广场裁缝摊取走样衣袋', target:[-578, -206]})
   assert.equal(calls.length, 0)
   solo = true
   mn.update({id:'race-01', step:'冲线', target:[3, 3]})

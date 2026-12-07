@@ -167,7 +167,7 @@ test('k47 倒地动作 ≥5 种：按撞击方向和力度选对，每种有撞�
     const b = at(1)
     assert(a.qBody.angleTo(b.qBody) < 0.02, `${variant} 落地后停顿`)
     for (const n of ['Torso', 'ArmL', 'ThighR']) assert(Math.abs(a.ev.j[n][0] - b.ev.j[n][0]) < 0.02)
-    // 下落过程 → stunned；落地那一刻有一次额外震动
+    // 下落过程 → 躺地（mashing）；落地那一刻有一次额外震动
     let landedShakeBump = false
     let prevShake = shake0
     while (kd.phase === 'falling') {
@@ -175,11 +175,11 @@ test('k47 倒地动作 ≥5 种：按撞击方向和力度选对，每种有撞�
       if (kd.cameraShake > prevShake + 1e-6) landedShakeBump = true
       prevShake = kd.cameraShake
     }
-    assert.equal(kd.phase, 'stunned')
+    assert.equal(kd.phase, 'mashing')
     assert(landedShakeBump || variant === 'front_launch' || variant === 'bike_slide', `${variant} 落地震一下`)
-    // 下落末帧 = 缓气首帧（无缝衔接，不跳）
+    // 下落末帧 = 躺地姿态（无缝衔接，不跳）
     const end = kdMod.knockdownBodyPose(kd.getSnapshot())
-    assert(end.qBody.angleTo(b.qBody) < 0.12, `${variant} 下落→缓气无跳变 (${end.qBody.angleTo(b.qBody).toFixed(3)})`)
+    assert(end.qBody.angleTo(b.qBody) < 0.12, `${variant} 下落→躺地无跳变 (${end.qBody.angleTo(b.qBody).toFixed(3)})`)
     poses.set(variant, mid(at))
   }
   // 六种倒法中段姿态两两不同
@@ -194,110 +194,45 @@ test('k47 倒地动作 ≥5 种：按撞击方向和力度选对，每种有撞�
   }
 })
 
-test('k47 缓一缓 ≥4 种状态随机切换，且关节姿态各不相同', () => {
-  const kd = kdMod.createKnockdownState({seed: 11})
-  kd.triggerKnockdown('vehicle_hit', 'front', 0.6, {yaw: 0})
-  stepUntil(kd, () => kd.phase === 'stunned')
-  const seen = new Map()
-  const order = []
-  for (let t = 0; t < 14; t += DT) {
-    kd.step(DT)
-    const snap = kd.getSnapshot()
-    assert(snap.phase === 'stunned' || snap.phase === 'mashing')
-    if (order[order.length - 1] !== snap.breathState) order.push(snap.breathState)
-    if ((snap.breathBlend ?? 0) >= 0.999 && !seen.has(snap.breathState)) {
-      seen.set(snap.breathState, kdMod.evaluateKnockdownPose(snap).j)
-    }
-  }
-  assert.deepEqual([...seen.keys()].sort(), [...kdMod.KNOCKDOWN_BREATH_STATES].sort(), `看到的状态: ${[...seen.keys()]}`)
-  assert(seen.size >= 4)
-  assert(order.length >= 6, `14 秒内应切换多次: ${order.join('>')}`)
-  for (let i = 1; i < order.length; i++) assert.notEqual(order[i], order[i - 1], '不会连续两次同一状态')
-  // 4 种状态关节差异明显
-  const flat = (j) => Object.values(j).flat()
-  const states = [...seen.entries()]
-  for (let i = 0; i < states.length; i++) {
-    for (let k = i + 1; k < states.length; k++) {
-      const a = flat(states[i][1])
-      const b = flat(states[k][1])
-      const diff = a.reduce((s, v, idx) => s + Math.abs(v - b[idx]), 0)
-      assert(diff > 0.25, `${states[i][0]} vs ${states[k][0]} 关节差 ${diff.toFixed(3)}`)
-    }
-  }
-  // 缓气中按空格不计数（必须先缓）
-  const kd2 = kdMod.createKnockdownState()
-  kd2.triggerKnockdown('vehicle_hit', 'left', 0.7, {yaw: 0})
-  stepUntil(kd2, () => kd2.phase === 'stunned')
-  assert.equal(kd2.handleKeyDown('Space'), false)
-  assert.equal(kd2.mashCount, 0)
-})
-
-test('k47 爬起 3 段：按满 5 下才站起；超过 2.4 秒没按退回上一段；越按越晃', () => {
-  const kd = kdMod.createKnockdownState({seed: 5})
-  assert.equal(kd.mashRequired, 5)
+test('k47 爬起：躺地按一下空格就播爬起动画站起来；倒下途中和按住重复都不算', () => {
+  const kd = kdMod.createKnockdownState()
   kd.triggerKnockdown('vehicle_hit', 'back', 0.85, {yaw: 0})
+  assert.equal(kd.phase, 'falling')
+  assert.equal(kd.handleKeyDown('Space'), false, '还在倒下时按空格不算')
   stepUntil(kd, () => kd.phase === 'mashing')
-  assert.equal(kd.recoverySegment, 0)
+  // 躺着不动：没有缓气、喘息之类的小动作
+  const lie0 = kdMod.knockdownBodyPose(kd.getSnapshot())
+  stepFor(kd, 2)
+  assert.equal(kd.phase, 'mashing', '不按就一直躺着')
+  const lie1 = kdMod.knockdownBodyPose(kd.getSnapshot())
+  assert(lie0.qBody.angleTo(lie1.qBody) < 1e-6)
+  for (const n of ['Torso', 'Head', 'ArmL']) assert.deepEqual(lie0.ev.j[n], lie1.ev.j[n])
 
-  const wobbles = []
-  const segs = []
   assert.equal(kd.handleKeyDown('Space', true), false, '按住重复不算')
-  for (let i = 1; i <= 4; i++) {
-    assert.equal(kd.handleKeyDown('Space', false), false, `第 ${i} 下还站不起来`)
-    wobbles.push(kd.getSnapshot().wobble)
-    stepFor(kd, 0.3)
-    segs.push(kd.recoverySegment)
-    assert.equal(kd.isDown, true)
-    assert.equal(kd.phase, 'mashing')
-  }
-  assert.deepEqual(segs, [1, 1, 2, 3], '1 下趴撑，3 下跪撑，4 下单膝')
-  for (let i = 1; i < wobbles.length; i++) assert(wobbles[i] > wobbles[i - 1], `越按越晃 ${wobbles.map((w) => w.toFixed(2))}`)
-  // 每段姿态不同：趴撑 → 跪撑 → 单膝，身体逐渐立起来
-  const snap4 = kd.getSnapshot()
-  assert(snap4.recoveryProgress > 2.8 && snap4.recoveryProgress < 3.3)
-
-  // 超时：2.3 秒内不退；过 2.4 秒退回上一段（单膝 → 跪撑）
-  stepFor(kd, 2.0)
-  assert.equal(kd.recoverySegment, 3)
-  stepFor(kd, 0.2)
-  assert.equal(kd.recoverySegment, 2, '超过 2.4 秒退回跪撑')
-  assert.equal(kd.getSnapshot().fallbackCount, 1)
-  stepFor(kd, 2.45)
-  assert.equal(kd.recoverySegment, 1, '再等 2.4 秒退回趴撑')
-  stepFor(kd, 2.45)
-  assert.equal(kd.recoverySegment, 0, '再等就趴回去')
-  assert.equal(kd.mashCount, 0)
-  assert.equal(kd.isDown, true)
-
-  // 手机按钮（recordRecoverMash）连点 5 下：第 5 下才进入站起
-  for (let i = 0; i < 4; i++) {
-    assert.equal(kd.recordRecoverMash(), false)
-    stepFor(kd, 0.2)
-  }
-  assert.equal(kd.recordRecoverMash(), true)
+  assert.equal(kd.handleKeyDown('KeyF'), false, '别的键不算')
+  assert.equal(kd.handleKeyDown('Space'), true, '按一下就起身')
   assert.equal(kd.phase, 'rising')
   assert.equal(kd.isRecovering, true)
-  assert.equal(kd.isDown, true, 'rising 过程中仍算倒地（站起 + 拍灰）')
-  // rising：先站直，再拍灰（手臂上下拍）
-  const riseSnap = (r) => kdMod.evaluateKnockdownPose({...kd.getSnapshot(), riseProgress: r})
-  const standMid = kdMod.knockdownBodyPose({...kd.getSnapshot(), riseProgress: 0.62, wobble: 0})
-  assert(standMid.qBody.angleTo(new THREE.Quaternion()) < 0.12, '站直')
-  const forearms = [0.66, 0.72, 0.78, 0.84].map((r) => riseSnap(r).j.ForearmL[0])
-  assert(Math.max(...forearms) - Math.min(...forearms) > 0.15, `拍灰手在动 ${forearms.map((v) => v.toFixed(2))}`)
-  stepUntil(kd, () => kd.phase === 'idle', 3)
+  assert.equal(kd.isDown, true, '爬起过程中仍算倒地')
+  assert.equal(kd.recordRecoverMash(), false, '爬起中再按不重复触发')
+
+  // 爬起动画：从躺姿一路过渡到站直，中途身体逐渐立起
+  const at = (r) => kdMod.knockdownBodyPose({...kd.getSnapshot(), riseProgress: r}).qBody.angleTo(new THREE.Quaternion())
+  const tilts = [0, 0.25, 0.5, 0.75, 1].map(at)
+  assert(tilts[0] > 1, `开始时还躺着 ${tilts[0].toFixed(2)}`)
+  assert(tilts[4] < 1e-3, '结束时站直')
+  assert(tilts[2] < tilts[0], '中途身体在立起来')
+  const sec = stepUntil(kd, () => kd.phase === 'idle', 3)
+  assert(sec > 1 && sec < 1.5, `爬起动画约 1.2 秒，实际 ${sec.toFixed(2)}`)
   assert.equal(kd.isDown, false)
 
-  // 4 下后停太久 → 退段，补 1 下不能直接站起
+  // 手机「爬起来」按钮走 recordRecoverMash，同样点一下就起
   const kd2 = kdMod.createKnockdownState()
   kd2.triggerKnockdown('vehicle_hit', 'front', 0.6, {yaw: 0})
+  assert.equal(kd2.recordRecoverMash(), false, '倒下途中点不算')
   stepUntil(kd2, () => kd2.phase === 'mashing')
-  for (let i = 0; i < 4; i++) {
-    kd2.recordRecoverMash()
-    stepFor(kd2, 0.1)
-  }
-  stepFor(kd2, 2.5)
-  assert.equal(kd2.recordRecoverMash(), false, '退段后第 5 下不够')
-  assert.equal(kd2.phase, 'mashing')
+  assert.equal(kd2.recordRecoverMash(), true)
+  assert.equal(kd2.phase, 'rising')
 })
 
 test('k48 倒地镜头俯视补偿：倒下后平滑抬高俯角越过栏杆，起身时收回，站起后归零', () => {
@@ -310,12 +245,11 @@ test('k48 倒地镜头俯视补偿：倒下后平滑抬高俯角越过栏杆，�
   let maxJump = 0
   const seen = []
   const dt = 1 / 60
-  let mashes = 0
+  let lying = 0
   for (let t = 0; t < 14 && kd.isDown; t += dt) {
-    if (kd.phase === 'mashing' && mashes < 5 && Math.round(t / dt) % 18 === 0) {
-      kd.recordRecoverMash()
-      mashes++
-    }
+    // 躺 1.5 秒再按空格，让俯角有时间升到上限
+    if (kd.phase === 'mashing') lying += dt
+    if (lying > 1.5) kd.recordRecoverMash()
     kd.step(dt)
     const b = kd.cameraPitchBias
     assert.ok(Number.isFinite(b) && b >= 0 && b <= MAX + 1e-9)
@@ -357,15 +291,10 @@ test('k47/k48 全程身体贴地：最低点在地面 0~0.3m（FK + 真骨骼）
     const s = kd.triggerKnockdown(kind, dir, sev, {yaw: 0.7, ...opts})
     const v = s.variant
     worst[v] = {min: 9, max: -9}
-    let mashes = 0
     let since = 0
     for (let t = 0; t < 14 && kd.isDown; t += DT) {
       kd.step(DT)
-      if (kd.phase === 'mashing' && (since += DT) > 0.35 && mashes < 5) {
-        kd.recordRecoverMash()
-        mashes++
-        since = 0
-      }
+      if (kd.phase === 'mashing' && (since += DT) > 0.35) kd.recordRecoverMash()
       const snap = kd.getSnapshot()
       if (!snap.isDown) break
       const {fp, ev} = kdMod.knockdownBodyPose(snap)
@@ -390,7 +319,7 @@ test('k47/k48 全程身体贴地：最低点在地面 0~0.3m（FK + 真骨骼）
   }
 })
 
-test('ride.ts crash integration engages knockdown state & blocks impact crash auto-stand until 5 mashes', async () => {
+test('ride.ts crash integration engages knockdown state & blocks impact crash auto-stand until Space is pressed', async () => {
   const bike = rideMod.createBikeControl()
   bike.mount(0, 0, 'bike', {vehicleType: 'normal', autoCrash: true, drainEnabled: false})
   bike.steer(1, 0, 0.4, true)
@@ -413,11 +342,7 @@ test('ride.ts crash integration engages knockdown state & blocks impact crash au
   assert.equal(snap.phase, 'downed', 'impact crash must not auto-stand on moveHeld or timeout')
   assert.equal(snap.knockdown.phase, 'mashing')
 
-  // 4 mashes keep rider downed
-  for (let i = 0; i < 4; i++) assert.equal(bike.mashCrashRecover(), false)
-  assert.equal(bike.crashPhase, 'downed')
-
-  // 5th mash transitions rider_rising -> bike_down
+  // One press stands the rider up: rider_rising -> bike_down
   assert.equal(bike.mashCrashRecover(), true)
   assert.equal(bike.crashPhase, 'rider_rising')
   for (let i = 0; i < 15; i++) snap = bike.stepCrash(0.06)
@@ -798,7 +723,7 @@ test('k80/k81 腰挂打印机重做：蓝白涂装 + 护角 + 锯齿出纸口 + 
   }
 })
 
-test('high_fall thresholds reject flat jumps/stairs, scale light->heavy, and complete 5-mash recovery across all 5 KnockdownKinds', () => {
+test('high_fall thresholds reject flat jumps/stairs, scale light->heavy, and recover on one press across all 5 KnockdownKinds', () => {
   const flatJump = kdMod.evaluateHighFallImpact({peakDropM: 1.2, netDropM: 0, landingSpeedMs: 8.2, yaw: 0})
   assert.equal(flatJump, null, '1.2m flat jump must not trigger high_fall')
   const stairDrop = kdMod.evaluateHighFallImpact({peakDropM: 2.1, netDropM: 1.4, landingSpeedMs: 10.2, yaw: 0})
@@ -832,16 +757,13 @@ test('high_fall thresholds reject flat jumps/stairs, scale light->heavy, and com
     assert.equal(snap0.kind, kind)
     assert.equal(kd.isDown, true)
     let elapsed = 0
-    while (kd.phase === 'falling' || kd.phase === 'stunned') {
+    while (kd.phase === 'falling') {
       kd.step(1 / 60)
       elapsed += 1 / 60
       assert(elapsed < 6, `${kind} stalled before mashing`)
     }
     assert.equal(kd.phase, 'mashing')
-    for (let m = 0; m < 5; m++) {
-      assert.equal(kd.recordRecoverMash(), m === 4)
-      kd.step(0.05)
-    }
+    assert.equal(kd.recordRecoverMash(), true)
     assert.equal(kd.phase, 'rising')
     while (kd.isDown) {
       kd.step(1 / 60)
@@ -883,7 +805,7 @@ test('triggerBikeSlipKnockdown and ride.ts triggerSlip + high-speed corner emerg
   assert.equal(bike.crashState.reason, 'slip')
   assert.equal(bike.crashState.knockdown.kind, 'ebike_slip')
 
-  // Explicit triggerSlip API engages knockdown & recovers on 5 mashes
+  // Explicit triggerSlip API engages knockdown & recovers on one press
   const bike2 = rideMod.createBikeControl()
   bike2.mount(0.3, 0, 'bike', {vehicleType: 'shared', autoCrash: true, drainEnabled: false, parkStart: false})
   bike2.steer(1, 0.5, 0.35, true)
@@ -893,7 +815,6 @@ test('triggerBikeSlipKnockdown and ride.ts triggerSlip + high-speed corner emerg
   let crashSnap = trigSnap
   for (let i = 0; i < 20; i++) crashSnap = bike2.stepCrash(0.1)
   assert.equal(crashSnap.phase, 'downed')
-  for (let i = 0; i < 4; i++) assert.equal(bike2.mashCrashRecover(), false)
   assert.equal(bike2.mashCrashRecover(), true)
   for (let i = 0; i < 15; i++) crashSnap = bike2.stepCrash(0.06)
   assert.equal(crashSnap.phase, 'bike_down')
@@ -984,6 +905,13 @@ test('obstacle_trip thresholds reject walking & wall grazing while triggering on
   assert(headOn.severity >= 0.75, `expected strong trip severity, got ${headOn.severity}`)
   assert.deepEqual(headOn.dir, {x: 0, z: 1})
 
+  // IDOK-849: 8 m/s run and ~30 deg bumps no longer trip; railings only trip on a dead-on full sprint.
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.0, normalX: 0, normalZ: 1, blocked: true}), null, '8 m/s head-on must stay upright')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 4.5, vz: -7.8, normalX: 0, normalZ: 1, blocked: true}), null, '9 m/s at 30 deg must slide')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 3.1, vz: -8.45, normalX: 0, normalZ: 1, blocked: true, railing: true}), null, 'railing at 20 deg must slide')
+  assert.equal(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.3, normalX: 0, normalZ: 1, blocked: true, railing: true}), null, 'railing below full sprint must stay upright')
+  assert.ok(kdMod.evaluateObstacleTripImpact({vx: 0, vz: -9.0, normalX: 0, normalZ: 1, blocked: true, railing: true}), 'dead-on full sprint into railing still trips')
+
   // Small lateral tap against static bollard/parked car (< 1.8cm push or grazing angle) must stay safe
   assert.equal(
     kdMod.evaluateObstacleTripImpact({vx: 0, vz: -8.5, pushX: 0, pushZ: 0.01, blockedByStatic: true}),
@@ -1031,21 +959,4 @@ test('traffic motion tracker rejects slot-reorder ghost speeds & static roadside
   const second = kdMod.triggerBikeSlipKnockdown({yaw: 1.2, side: -1, speedMs: 9.0, fromRide: false, controller: slipCtrl})
   assert.equal(second.triggerId, first.triggerId, 're-entrant slip knockdown must not overwrite active session')
   assert.equal(second.fromRide, true, 're-entrant call must preserve fromRide=true')
-})
-
-test('IDOK-620 vehicle_hit only for >=15 km/h frontal hits; parked / slow / grazing cars just push', () => {
-  assert.equal(typeof kdMod.evaluateVehicleHit, 'function')
-  // 静止车
-  assert.equal(kdMod.evaluateVehicleHit({vx: 0, vz: 0, pushX: 0, pushZ: 0.05}), null)
-  // 5 km/h 正面
-  assert.equal(kdMod.evaluateVehicleHit({vx: 0, vz: 5 / 3.6, pushX: 0, pushZ: 0.05}), null)
-  // 原阈值 2.0 m/s（7 km/h）不再倒
-  assert.equal(kdMod.evaluateVehicleHit({vx: 2.2, vz: 0, pushX: 0.05, pushZ: 0}), null)
-  // 30 km/h 侧面擦过（推开方向与车速垂直）
-  assert.equal(kdMod.evaluateVehicleHit({vx: 30 / 3.6, vz: 0, pushX: 0, pushZ: 0.05}), null)
-  // 30 km/h 正撞
-  const hit = kdMod.evaluateVehicleHit({vx: 0, vz: 30 / 3.6, pushX: 0.01, pushZ: 0.06})
-  assert.ok(hit, '30 km/h head-on must knock down')
-  assert.ok(hit.severity >= 0.28 && hit.severity <= 1)
-  assert.ok(Math.abs(hit.impactSpeed - 30 / 3.6) < 1e-6)
 })

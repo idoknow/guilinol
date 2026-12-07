@@ -4,7 +4,7 @@ import './vehicle-controls.css'
 import {walkConfig as cfg} from '../walk/config'
 import type {CarDynamicTelemetry} from '../walk/car'
 import type {EbikeTelemetrySnapshot} from '../walk/ebike-fx'
-import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isOnlyMapOpen, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
 import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
@@ -12,6 +12,7 @@ import {isFirstPerson, onViewMode, toggleViewMode} from '../walk/view-mode'
 import {STICK_RUN_MAG, thumbStick} from '../lib/indoor-touch'
 import {touchUi} from './input-mode'
 import {mountThumbLayout} from './thumb-layout'
+import {inputTape} from '../sim/replay'
 import {createVehicleControls, type BoatHudState, type CarGearboxHudSync, type VehicleRideControlInput} from './vehicle-controls'
 
 export interface WalkGearKeyContext {
@@ -42,7 +43,12 @@ function safeCapture(el:Element, pointerId:number) {
   try { el.setPointerCapture(pointerId) } catch {}
 }
 
+/** One frame of held movement input; `blocked` = a modal or knockdown swallows it. */
+export interface InputSample {right:number;forward:number;run:boolean;crouch:boolean;ascend:boolean;dive:boolean;blocked:boolean}
+
 export function walkInput(canvas:HTMLCanvasElement,active:()=>boolean,rotate:(dx:number,dy:number)=>void,zoom:(delta:number)=>void,view:()=>void,zoomLevel:()=>number=()=>.5){
+  // IDOK-936: camera input goes through the replay tape (recorded live, fed back from the file during ?replay).
+  inputTape.bindCamera({rotate,zoom,view});rotate=inputTape.rotate(rotate);zoom=inputTape.zoom(zoom);view=inputTape.view(view)
   const keys=new Set<string>(), stick=thumbStick, panel=document.createElement('div')
 // 键位可改：keys 里存物理 code，判定时问 keymap 这个 code 现在是不是在做该动作。
 const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,action))on=true});return on}
@@ -57,13 +63,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     +'<button class="btn-gear-up" type="button" aria-label="升挡">+挡</button>'
     +'<button class="btn-gear-down" type="button" aria-label="降挡">-挡</button>'
     +'<button class="btn-tuck" type="button" aria-label="深压弯" aria-pressed="false">压弯</button>'
-    +'<button class="btn-hail" type="button" aria-label="叫一辆附近的共享电车">叫车</button>'
-    +'<button class="btn-getup" type="button" aria-label="连点爬起来">'
-    +'<svg class="getup-ring" viewBox="0 0 120 120" aria-hidden="true">'
-    +'<circle class="getup-track" cx="60" cy="60" r="50"/>'
-    +'<circle class="getup-fill" cx="60" cy="60" r="50" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>'
-    +'<circle class="getup-timer" cx="60" cy="60" r="56" stroke-dasharray="351.86" stroke-dashoffset="351.86"/>'
-    +'</svg><span class="getup-core"><b class="getup-title">爬起来</b><small class="getup-sub">连点起身</small></span></button>'
+    +'<button class="btn-hail" type="button" aria-label="查看电动车位置和路线">寻车</button>'
   document.body.append(panel);panel.hidden=true
   let shown=false
   addEventListener('glol:input-mode',()=>{panel.hidden=!shown||!touchUi()})
@@ -76,11 +76,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const btnCrouch=panel.querySelector<HTMLButtonElement>('.btn-crouch')!, btnJump=panel.querySelector<HTMLButtonElement>('.btn-jump')!, btnView=panel.querySelector<HTMLButtonElement>('.btn-view')!
   const btnFpv=panel.querySelector<HTMLButtonElement>('.btn-fpv')!
   const btnFpvTag=btnFpv.querySelector<HTMLElement>('.fpv-tag')!
-  const btnGetup=panel.querySelector<HTMLButtonElement>('.btn-getup')!
-  const getupFill=btnGetup.querySelector<SVGCircleElement>('.getup-fill')!
-  const getupTimer=btnGetup.querySelector<SVGCircleElement>('.getup-timer')!
-  const getupTitle=btnGetup.querySelector<HTMLElement>('.getup-title')!
-  const getupSub=btnGetup.querySelector<HTMLElement>('.getup-sub')!
   const btnWheelie=panel.querySelector<HTMLButtonElement>('.btn-wheelie')!
   const btnGearUp=panel.querySelector<HTMLButtonElement>('.btn-gear-up')!
   const btnGearDown=panel.querySelector<HTMLButtonElement>('.btn-gear-down')!
@@ -94,7 +89,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   const syncSoundBtn=()=>{const on=!rideSoundMuted();soundBtn.setAttribute('aria-pressed',String(on));soundBtn.title=on?'骑行音效：开（点击静音）':'骑行音效：关（点击打开）'}
   syncSoundBtn()
 
-  let jump=false, crouch=false, stickPointer=-1
+  let jump=false, jumpTouch=false, jumpPointer=-1, crouch=false, stickPointer=-1
   function syncCrouch(){
     btnCrouch.classList.toggle('on',crouch)
     btnCrouch.setAttribute('aria-pressed',String(crouch))
@@ -120,7 +115,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   }
   function clearTransientInput(clearKeys=true,preserveRecover=false){
     if(clearKeys)keys.clear()
-    jump=false;crouch=false;syncCrouch();endView()
+    jump=false;jumpTouch=false;jumpPointer=-1;crouch=false;syncCrouch();endView()
     resetRideTouchControls(preserveRecover)
     touches.clear();mouseDown=false;pinchDist=0
     resetStick()
@@ -132,9 +127,18 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     if(running&&crouch){crouch=false;syncCrouch()}
     joystick.classList.toggle('running',running&&stick.mag>.1&&!document.body.hasAttribute('data-aboard'))
   }
-  function resetStick(){stick.x=stick.y=stick.mag=0;stickPointer=-1;knob.style.transform='';syncRun()}
+  let stickRect: {left: number; top: number; half: number} | null = null
+  window.addEventListener('resize', () => { stickRect = null })
+  function cacheStickRect() {
+    const r = joystick.getBoundingClientRect()
+    stickRect = r.width > 0 ? {left: r.left, top: r.top, half: Math.max(1, r.width / 2)} : null
+    return stickRect
+  }
+  function resetStick(){stick.x=stick.y=stick.mag=0;stickPointer=-1;stickRect=null;knob.style.transform='';syncRun()}
   function drag(event:PointerEvent){
-    const rect=joystick.getBoundingClientRect(), half=Math.max(1,rect.width/2)
+    const rect=stickRect??cacheStickRect()
+    if(!rect)return
+    const half=rect.half
     const rx=(event.clientX-rect.left-half)/half, ry=(event.clientY-rect.top-half)/half
     const raw=Math.hypot(rx,ry), clamped=Math.min(1,raw), dead=.1
     const eff=clamped<=dead?0:(clamped-dead)/(1-dead)
@@ -144,8 +148,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     knob.style.transform=`translate(${(rx*travel*half*.54).toFixed(1)}px,${(ry*travel*half*.54).toFixed(1)}px)`
     syncRun()
   }
-  joystick.onpointerdown=event=>{event.preventDefault();event.stopPropagation();stickPointer=event.pointerId;safeCapture(joystick,event.pointerId);drag(event)}
-  joystick.onpointermove=event=>{if(event.pointerId===stickPointer)drag(event)}
+  joystick.onpointerdown=event=>{event.preventDefault();event.stopPropagation();stickPointer=event.pointerId;safeCapture(joystick,event.pointerId);cacheStickRect();drag(event)}
   const endStick=(event:PointerEvent)=>{if(event.pointerId===stickPointer)resetStick()}
   joystick.onpointerup=endStick
   joystick.onpointercancel=endStick
@@ -164,8 +167,17 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     if(event.pointerId===hornPointer){hornTouch=false;hornPointer=-1;hornBtn.classList.remove('on');if(document.body.dataset.ride==='car'&&!keys.has('KeyH'))vc.noteCarHorn(false,'click')}
   })
 
-  btnJump.onpointerdown=event=>{event.preventDefault();event.stopPropagation();crouch=false;syncCrouch();jump=true}
+  btnJump.onpointerdown=event=>{event.preventDefault();event.stopPropagation();jumpPointer=event.pointerId;safeCapture(btnJump,event.pointerId);jumpTouch=true;crouch=false;syncCrouch();jump=true}
+  const endJump=(event:PointerEvent)=>{if(event.pointerId===jumpPointer){jumpTouch=false;jumpPointer=-1}}
+  btnJump.onpointerup=endJump;btnJump.onpointercancel=endJump;btnJump.onlostpointercapture=endJump
   btnCrouch.onpointerdown=event=>{event.preventDefault();event.stopPropagation();crouch=!crouch;syncCrouch()}
+  window.addEventListener('walk:swim',(event:Event)=>{
+    const phase=(event as CustomEvent<{phase?:string}>).detail?.phase
+    const inSwim=phase==='surface'||phase==='diving'
+    btnJump.setAttribute('aria-label',inSwim?'上浮或上岸':'跳')
+    btnCrouch.setAttribute('aria-label',inSwim?'下潜':'蹲伏')
+    if(!inSwim&&crouch&&(phase==='dry'||phase==='climbing')){crouch=false;syncCrouch()}
+  })
   // 远近（IDOK-256）：按住后上下拖动连续变焦（上近下远），轻点（<8px 且 <220ms）仍在近/远两档间切换。
   // 按下时在按钮上方展开一条竖向滑轨，刻度跟着实际视距走；松手后 0.6 s 收起。
   const viewDot=btnView.querySelector<HTMLElement>('.view-rail s')!
@@ -217,53 +229,6 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     toggleViewMode()
     syncFpv()
   }
-  // IDOK-636：手游摔倒大拇指黄金位「爬起来」连按按钮，实时同步 knockdown 进度环与连击状态
-  const GETUP_C=2*Math.PI*50, GETUP_C2=2*Math.PI*56
-  let getupPressTimer=0, getupBurstTimer=0, getupLastMash=-1, getupLastPhase=''
-  const triggerGetupBurst=()=>{
-    btnGetup.classList.remove('is-burst')
-    void btnGetup.offsetWidth
-    btnGetup.classList.add('is-burst')
-    clearTimeout(getupBurstTimer)
-    getupBurstTimer=window.setTimeout(()=>btnGetup.classList.remove('is-burst'),320)
-  }
-  btnGetup.onpointerdown=event=>{
-    event.preventDefault();event.stopPropagation()
-    btnGetup.classList.add('is-press')
-    clearTimeout(getupPressTimer)
-    getupPressTimer=window.setTimeout(()=>btnGetup.classList.remove('is-press'),95)
-    window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
-  }
-  window.addEventListener('walk:knockdown-state',event=>{
-    const snap=(event as CustomEvent<{
-      isDown?:boolean;phase?:string;mashCount?:number;mashRequired?:number;
-      mashProgress?:number;mashWindowSec?:number;mashWindowRemainingSec?:number
-    }>).detail
-    if(!snap||!snap.isDown||snap.phase==='idle'){
-      getupLastMash=-1;getupLastPhase=''
-      return
-    }
-    const phase=snap.phase??'mashing'
-    const mash=snap.mashCount??0
-    const req=Math.max(1,snap.mashRequired??5)
-    const frac=phase==='rising'?1:Math.max(0,Math.min(1,snap.mashProgress??mash/req))
-    getupFill.style.strokeDashoffset=(GETUP_C*(1-frac)).toFixed(2)
-    const winSec=Math.max(0.01,snap.mashWindowSec??2.4)
-    const timeFrac=phase==='mashing'&&mash>0?Math.max(0,Math.min(1,(snap.mashWindowRemainingSec??0)/winSec)):0
-    getupTimer.style.strokeDashoffset=(GETUP_C2*(1-timeFrac)).toFixed(2)
-    const wait=phase==='falling'||phase==='stunned'
-    const done=phase==='rising'
-    btnGetup.classList.toggle('is-wait',wait)
-    btnGetup.classList.toggle('is-done',done)
-    btnGetup.disabled=phase==='falling'||done
-    if(phase==='falling'){getupTitle.textContent='摔倒了';getupSub.textContent='稍候…'}
-    else if(phase==='stunned'){getupTitle.textContent='缓一缓';getupSub.textContent='准备起身'}
-    else if(done){getupTitle.textContent='起身中';getupSub.textContent='站稳了'}
-    else{getupTitle.textContent='爬起来';getupSub.textContent=`连点 ${mash}/${req}`}
-    btnGetup.setAttribute('aria-label',done?'正在起身':`连点爬起来 ${mash}/${req}`)
-    if((phase==='mashing'&&getupLastMash>=0&&mash>getupLastMash)||(getupLastPhase==='mashing'&&done))triggerGetupBurst()
-    getupLastMash=mash;getupLastPhase=phase
-  })
   btnGearUp.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta+=1}
   btnGearDown.onpointerdown=event=>{event.preventDefault();event.stopPropagation();gearDelta-=1}
   btnWheelie.onpointerdown=event=>{
@@ -344,10 +309,14 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     return isIndoorSceneActive()&&!isTextInputTarget(event.target)&&document.body.dataset.photo!=='on'
       &&!isModalOrOverlayOpen(document,{ignoreIndoor:true})&&MOVE_ACTIONS.some(a=>hits(event.code,a))
   }
+  /** IDOK-852：地图浮层开着时，移动键（不在搜索框里打字时）照常走路，地图上实时看到自己在动。 */
+  function movesUnderMap(event:KeyboardEvent){
+    return !isTextInputTarget(event.target)&&document.body.dataset.photo!=='on'&&MOVE_ACTIONS.some(a=>hits(event.code,a))&&isOnlyMapOpen()
+  }
   window.addEventListener('keydown',event=>{
     if(!active())return
     if(isGlobalHotkeyBlocked(event.target)){
-      if(carriesIntoStreet(event))keys.add(event.code)
+      if(carriesIntoStreet(event)||movesUnderMap(event))keys.add(event.code)
       return
     }
     keys.add(event.code)
@@ -488,11 +457,36 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   canvas.addEventListener('pointerup',releaseCanvas)
   canvas.addEventListener('pointercancel',releaseCanvas)
   canvas.addEventListener('lostpointercapture',releaseCanvas)
-  canvas.addEventListener('wheel',event=>{if(active()){event.preventDefault();zoom(event.deltaY)}},{passive:false})
+  // 徒步时滚轮交由 hotbar 切换手持物品；骑行/开车或按住 Alt+滚轮时仍支持微调视距（平时也可用 C 键切视距）
+  canvas.addEventListener('wheel',event=>{if(active()&&(event.altKey||document.body.hasAttribute('data-aboard'))){event.preventDefault();zoom(event.deltaY)}},{passive:false})
 
   const AXES_ZERO={forward:0,right:0}
   const syncRideOpts={wheelieHeld:false}
   const syncCarOpts:{hornHeld:boolean;carGearbox?:CarGearboxHudSync|null}={hornHeld:false,carGearbox:null}
+
+  /** Held movement state for this frame. Side effects (modal clears, crouch release, pad gating) match the old read(). */
+  function sampleAxes():InputSample{
+    if((isModalOrOverlayOpen()&&!isOnlyMapOpen())||document.body.dataset.tdKnockdown==='1'){
+      const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
+      if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
+      return {right:0,forward:0,run:false,crouch:false,ascend:false,dive:false,blocked:true}
+    }
+    const aboard=document.body.hasAttribute('data-aboard')
+    if(aboard&&crouch){crouch=false;syncCrouch()}
+    const vcAxes=aboard?vc.axes():AXES_ZERO
+    const kbFwd=held('forward'), kbBack=held('back'), kbLeft=held('left'), kbRight=held('right')
+    const right=Math.max(-1,Math.min(1,+kbRight-+kbLeft+stick.x+vcAxes.right))
+    const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
+    const forward=aboard?vc.gateForward(rawForward):rawForward
+    if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
+    const run=held('run')||stick.mag>STICK_RUN_MAG
+    const swimming=document.body.dataset.swim==='surface'||document.body.dataset.swim==='diving'
+    if(run&&crouch&&!swimming){crouch=false;syncCrouch()}
+    const ascend=held('jump')||jumpTouch
+    const dive=held('crouch')||keys.has('ControlLeft')||keys.has('ControlRight')||(swimming&&crouch)
+    return {right,forward,run,crouch,ascend,dive,blocked:false}
+  }
+  let frameSample:InputSample|null=null
 
   return {
     show(on:boolean){
@@ -504,29 +498,27 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     clearRun(){
       syncRun()
     },
-    /** Movement intent for this frame. */
-    read(dt?:number){
-      if(isModalOrOverlayOpen()||document.body.dataset.tdKnockdown==='1'){
-        const preserve=document.body.dataset.tdKnockdown==='1'||document.body.dataset.rideCrash==='1'
-        if(keys.size||jump||crouch||stick.mag>0)clearTransientInput(true,preserve)
-        return {right:0,forward:0,run:false,crouch:false,jump:false}
-      }
-      const aboard=document.body.hasAttribute('data-aboard')
-      if(aboard&&crouch){crouch=false;syncCrouch()}
-      const vcAxes=aboard?vc.axes():AXES_ZERO
-      const kbFwd=held('forward'), kbBack=held('back'), kbLeft=held('left'), kbRight=held('right')
-      const right=Math.max(-1,Math.min(1,+kbRight-+kbLeft+stick.x+vcAxes.right))
-      const rawForward=Math.max(-1,Math.min(1,+kbFwd-+kbBack-stick.y+vcAxes.forward))
-      const forward=aboard?vc.gateForward(rawForward):rawForward
-      if(aboard)vc.reflectKeys(kbFwd,kbBack,kbLeft,kbRight)
-      const run=held('run')||stick.mag>STICK_RUN_MAG
-      if(run&&crouch){crouch=false;syncCrouch()}
-      const jumped=jump;jump=false
-      return {right,forward,run,crouch,jump:jumped}
+    /**
+     * Input system (docs/game-loop.md): sample keyboard, touch stick and vehicle pad once per frame, before `player`.
+     * The next `read()` returns this sample; without one (manual walk.tick, verify scripts) `read()` samples live.
+     */
+    sample():Readonly<InputSample>{
+      frameSample=sampleAxes()
+      return frameSample
     },
-    readRideControls():VehicleRideControlInput{
+    /** Movement intent for this frame; consumes the pending jump. */
+    read(dt?:number){
+      const axes=frameSample??sampleAxes();frameSample=null
+      if(axes.blocked)return inputTape.move({right:0,forward:0,run:false,crouch:false,jump:false,ascend:false,dive:false})
+      const jumped=jump;jump=false
+      return inputTape.move({right:axes.right,forward:axes.forward,run:axes.run,crouch:axes.crouch,jump:jumped,ascend:axes.ascend,dive:axes.dive})
+    },
+    /** Vehicle controls for this frame (horn, gears, toggles); recorded / replayed by the input tape. */
+    readRideControls():VehicleRideControlInput{return inputTape.ride(this.readRideControlsLive())},
+    readRideControlsLive():VehicleRideControlInput{
       if(isModalOrOverlayOpen()){
-        if(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null)clearTransientInput(true)
+        // 只开着地图：方向键留着继续开（read() 会读）；喇叭、换挡这些一次性操作本来就进不来，这里照样返回空。
+        if(!isOnlyMapOpen()&&(keys.size||wheelieTouch||tuckTouch||hornTouch||gearDelta||gearSelect!==null))clearTransientInput(true)
         vc.consumePulses()
         return {
           gearDelta:0,gearSelect:null,wheelie:false,tuck:false,recover:false,cycleMod:false,

@@ -7,7 +7,7 @@ import math
 import numpy as np
 import trimesh
 from jiefang_materials import generate_bridge
-from jiefang_layout import EAST_STAIRS, LOWER, deck_level, section, LOWER_ROADS, promenade_offset
+from jiefang_layout import DECK_CUT_STATIONS, EAST_STAIRS, LOWER, deck_level, section, LOWER_ROADS, promenade_offset
 from jiefang_roads import interchange, surface, vertex, stair_section, east_stairs
 
 
@@ -188,7 +188,7 @@ def west_bank(model):
         for rim in (left,right,[left[0],right[0]],[left[-1],right[-1]]):
             rim=np.asarray(rim)
             surface(model,rim,rim-[0,height+.14,0],'stone')
-        surface(model,edge(-.17,.13+height),edge(.17,.13+height),'yellow',False)
+        surface(model,edge(-.17,.142+height),edge(.17,.142+height),'yellow',False)
 
     for side,tone in ((-1,'violet'),(1,'jade')):
         # Station increases northwards. Each landing serves three portals,
@@ -246,94 +246,43 @@ def west_bank(model):
     model.pose=(0,0,0,0)
 
 
+# Visible part of the east landing, local metres along the axis (IDOK-969).
+EAST_APRON=150.5
+
+
 def bridge(model):
     from c_kit import landmark_surface
-    from jiefang_layout import deck_level
-    surface = landmark_surface('jiefang_bridge')
+    frame = landmark_surface('jiefang_bridge')
     from jiefang_east import portal_furniture
-    portal_furniture(model,surface)
-    length=281; width=43
-    # The west portal has a curved soffit and a thinner slab above the crown.
-    for left,right,depth in ((-140.5,-136,1.22),(-136,-103,.36),(-103,140.5,1.22)):
-        model.box((left+right)/2,-depth,0,right-left,depth,width,'stone',True)
-    model.box(0,-.03,0,length,.08,32.2,'road')
-    def deck_line(z):
-        # Paint is a surface, following the curved deck without box walls or
-        # long triangles crossing every grading station in the bridge export.
-        for a,b in zip(deck_stations,deck_stations[1:]):
-            model.mesh([(a,.085,z-.09),(a,.085,z+.09),(b,.085,z+.09),(b,.085,z-.09)],
-                       [[0,1,2],[0,2,3]],'paint_white')
-    deck_stations=np.r_[-length/2,np.arange(16,134,4),134.6286,length/2]
-    for side in (-1,1):
-        walk_inner = 16.175
-        walk_outer = width/2
-        model.box(0,0,side*(walk_inner+walk_outer)/2,length,.18,walk_outer-walk_inner,'pave',True)
-        model.box(0,.05,side*16.16,length,.15,.3,'curb_granite',True)
-        deck_line(side*12)
-        deck_line(side*.18)
-        model.box(0,.182,side*16.93,length,.018,.46,'tactile_granite')
-        if model.detail:
-            for offset in (-.13,0,.13):
-                model.box(0,.20,side*16.93+offset,length,.014,.036,'tactile_white')
-            for lane in (3.7,7.4):
-                deck_line(side*lane)
-        for east in np.arange(-126,127,21 if model.detail else 42):
-            lamp_post(model,east,side)
-    springings=(-92,-46,0,46,92,140.5)
-    for pier in springings[:-1]:
-        # The two rib feet bear on short cutwaters. Open water between them
-        # stays visible through the arch from the oblique bank stations.
-        for side in (-1,1):
-            z=side*(width/2-.35)
-            bed, water = surface.sample(pier,z)
-            base = bed-deck_level(pier)-.12
-            if base < -5.63:
-                model.beam([pier,base,z],[pier,-5.63,z],1.84,'stone',10)
-            model.box(pier,-5.69,z,3.65,.5,3.2,'granite')
-
-    for side in (-1,1):
-        model.box(0,-.28,side*21.4,length,.12,.15,'lamp')
-        for east in np.linspace(-136,136,35 if model.detail else 13):
-            model.box(east,1.26,side*21.1,.55,.24,.39,'lamp')
-    for start,end in zip(springings,springings[1:-1]):
-        river_ribs(model,start,end,width)
-    for start in np.arange(140.5,155.5,1.):
+    portal_furniture(model, frame)
+    for start in np.arange(140.5, 155.5, 1.):
         def landing(along):
-            distance=along-140.5
-            roll=min(distance,15-distance,2.)
-            drop=(distance-1 if distance>=2 else distance**2/4) if distance<=13 else 13-roll**2/4
-            return .046-.05*drop
-        for left,right,offset in ((-21.5,-16.2,.14),(-16.2,16.2,0),(16.2,21.5,.14)):
-            corners=[(along,landing(along)+offset,side) for along,side in ((start,left),(start,right),(start+1,right),(start+1,left))]
-            model.solid.append(np.asarray(corners)[[[0,1,2],[0,2,3]]])
-    for pier in springings[1:-1]:
-        for side in (-1,1):
-            z=side*21.28
-            xs=np.linspace(-10,10,14 if model.detail else 6)
-            for a,b in zip(xs,xs[1:]):
-                face=[(pier+x,-1.63-1.65*(x/10)**2+h,z) for x,h in ((a,0),(b,0),(b,.28),(a,.28))]
-                model.mesh(face,[[0,1,2],[0,2,3]],'white')
-    model.box(-138,-5.35,0,3.4,4.13,width-1,'stone',True)
-    stone_balustrade(model,-140.5,-100)
+            distance = along - 140.5
+            roll = min(distance, 15 - distance, 2.)
+            drop = (distance - 1 if distance >= 2 else distance**2 / 4) if distance <= 13 else 13 - roll**2 / 4
+            return .046 - .05 * drop
+        for left, right, offset in ((-21.5, -16.2, .14), (-16.2, 16.2, 0), (16.2, 21.5, .14)):
+            corners = [(along, landing(along) + offset, side) for along, side in ((start, left), (start, right), (start + 1, right), (start + 1, left))]
+            model.solid.append(np.asarray(corners)[[[0, 1, 2], [0, 2, 3]]])
+            if start < EAST_APRON:
+                # The bank's 4 m terrain grid meets the skewed deck end in a sawtooth,
+                # leaving holes down to the road below (IDOK-969). Show the landing
+                # until it sinks under the drawn street.
+                model.mesh(corners, [[0, 1, 2], [0, 2, 3]], 'pave' if offset else 'road')
+        if start < EAST_APRON:
+            a, b = landing(start), landing(start + 1)
+            for side in (-1, 1):
+                # Kerb riser between carriageway and walk, and the deck fascia outside.
+                model.mesh([(start, a, side * 16.2), (start + 1, b, side * 16.2), (start + 1, b + .14, side * 16.2), (start, a + .14, side * 16.2)],
+                           [[0, 1, 2], [0, 2, 3]], 'curb_granite')
+                model.mesh([(start, a + .14, side * 21.5), (start + 1, b + .14, side * 21.5), (start + 1, b - 1.22, side * 21.5), (start, a - 1.22, side * 21.5)],
+                           [[0, 1, 2], [0, 2, 3]], 'stone')
     for way in EAST_STAIRS:
-        # Leave a gate in the parapet at the head of each east bank stair.
-        x,z=stair_section(way)[0][0]
-        for start,end in ((-96,x-1.65),(x+1.65,140.5)):
-            stone_balustrade(model,start,end,(int(np.sign(z)),))
-        east_stairs(model,way,surface)
-    # Shallow barrel vault over Binjiang Road; road and walk pass below its crown.
-    for xa,xb in zip(np.linspace(-136,-103,19)[:-1],np.linspace(-136,-103,19)[1:]):
-        def soffit(x):
-            u=(x+119.5)/16.5
-            return -.47-1.55*u*u-.85*u**4
-        face=[(x,soffit(x),z) for x,z in ((xa,-21.45),(xb,-21.45),(xb,21.45),(xa,21.45))]
-        model.mesh(face,[[0,1,2],[0,2,3]],'concrete',True)
-        for side in (-1,1):
-            z=side*21.45
-            model.mesh([(xa,soffit(xa),z),(xb,soffit(xb),z),(xb,-.36,z),(xa,-.36,z)],[[0,1,2],[0,2,3]],'white')
+        east_stairs(model, way, frame)
     west_bank(model)
-    interchange(model)
+    interchange(model, frame)
 
 
 if __name__=='__main__':
-    generate_bridge(bridge)
+    from jiefang_community import merge_into_scene, patch_glb_emissive
+    generate_bridge(bridge, post_scene=merge_into_scene, post_export=patch_glb_emissive)

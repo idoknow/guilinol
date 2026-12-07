@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {atmo} from './time'
 import {WATER_LAYER} from './water'
+import {simRandom} from '../sim/random'
 
 // 小雨: light slanted streaks in a 70 m box that wraps around the camera. One draw call, GPU-animated.
 // Geometry is populated lazily on first rainy frame so clear-sky startup pays zero allocation cost.
@@ -11,9 +12,10 @@ export function rain() {
   function ensureBuilt() {
     if(built) return
     built = true
+    const random = simRandom.stream('weather')
     const base = new Float32Array(count*2*3), end = new Float32Array(count*2)
     for(let i=0;i<count;i++) {
-      const x = Math.random()*box, y = Math.random()*box, z = Math.random()*box
+      const x = random()*box, y = random()*box, z = random()*box
       base.set([x,y,z,x,y,z],i*6); end[i*2+1] = 1
     }
     geometry.setAttribute('position',new THREE.BufferAttribute(base,3))
@@ -21,10 +23,13 @@ export function rain() {
   }
   const material = new THREE.ShaderMaterial({
     transparent:true, depthWrite:false, fog:false,
-    uniforms:{uTime:atmo.uTime,uRain:atmo.uRain,uBox:{value:box},uColor:{value:new THREE.Color(0xdfe7ea)}},
-    vertexShader:`uniform float uTime; uniform float uBox; attribute float aEnd; varying float vFade; varying float vEnd;
+    uniforms:{uTime:atmo.uTime,uRain:atmo.uRain,uBox:{value:box},uColor:{value:new THREE.Color(0xdfe7ea)},uWind:atmo.uWind},
+    vertexShader:`uniform float uTime; uniform float uBox; uniform vec4 uWind; attribute float aEnd; varying float vFade; varying float vEnd;
       void main(){
-        vec3 wind = vec3(-1.6, -9.0, 1.1);
+        // 雨丝倾斜方向跟随实时风（uWind.xy = 吹去方向水平分量，w = 风速 km/h）。
+        // 无实时天气时 atmo.uWind 保持默认 (1,0,0,11)，观感与原来的固定风一致。
+        float slant = clamp(uWind.w / 11.0, .3, 2.4);
+        vec3 wind = vec3(uWind.x * 1.6 * slant, -9.0, uWind.z * 1.6 * slant);
         vec3 p = mod(position + wind * uTime - cameraPosition, uBox) + cameraPosition - uBox * .5;
         p -= wind * .055 * aEnd;
         vec4 mv = viewMatrix * vec4(p, 1.0);

@@ -1,5 +1,6 @@
 import {smokeDefaults,validRules} from '../lib/smoke.ts'
 import {gfxDefaults,validGfx} from '../lib/gfx.ts'
+import {normalizeScreen,validScreenUpdate} from '../lib/square-screen.ts'
 import {serve} from '@hono/node-server'
 import {timingSafeEqual} from 'node:crypto'
 import pg from 'pg'
@@ -20,7 +21,13 @@ import {resolveClientIp} from './client-ip.mjs'
 import {createPerfCache} from './perf-cache.mjs'
 import {fishingStore} from './fishing.mjs'
 import {helicopterStore} from './helicopter.mjs'
+import {createEconomy} from './economy.mjs'
+import {economyStats} from './economy-stats.mjs'
+import {ownershipCatalog,ownershipStore} from './ownership.mjs'
+import {loadEconomyCatalog} from './economy-catalog.mjs'
 import {traceRoutes} from './trace-routes.mjs'
+import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
+import {trafficAdmin} from './traffic-admin.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -37,10 +44,15 @@ const metrics=monitor(pool,{onHourlyReady:()=>warmAdminCache()})
 const connections=measuredConnections(pool,metrics)
 const runPerfQuery = (path, params) => (path.startsWith('admin/perf') ? queryPerf : analytics)(connections, path, params)
 const cachedPerfQuery = createPerfCache({ runPerfQuery })
+// lib/feedback.ts 只在管理员鉴权通过后才调 env.perfQuery；经这里时记下“最近有管理员在看”，预热据此决定跑不跑。
+let adminSeenAt=0
+const adminPerfQuery = (path, params, runner) => { adminSeenAt = Date.now(); return cachedPerfQuery(path, params, runner) }
 const mp=multiplayer(pool,process.env,{cache:cachedPerfQuery})
 let warming=false
+// 只在近 15 分钟有管理员看过后台时预热：没人看就别每两分钟跑一组 24h 聚合，占着玩家要用的连接池。
+const ADMIN_WARM_WINDOW=15*60000
 warmAdminCache=()=>{
-  if(warming||process.env.ADMIN_WARMUP==='0')return
+  if(warming||process.env.ADMIN_WARMUP==='0'||Date.now()-adminSeenAt>ADMIN_WARM_WINDOW)return
   warming=true
   const snap=300000
   const toMs=Math.ceil(Date.now()/snap)*snap
@@ -56,6 +68,10 @@ warmAdminCache=()=>{
 }
 const warmTimer=setInterval(()=>warmAdminCache(),120000)
 warmTimer.unref()
+// 过期会话每小时分批清一次（索引见 deploy/postgres/041-sessions-expiry.sql），一批最多 5000 行，不长时间占锁。
+const sessionSweep=setInterval(()=>void pool.query('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires<=unixepoch() LIMIT 5000)')
+  .catch(error=>console.error('session sweep failed',error.code??error.message)),3600000)
+sessionSweep.unref()
 const readNpc=async()=> (await pool.query('select settings from npc_settings where singleton')).rows[0]?.settings??npcDefaults
 async function npcAdmin(request){
   if(request.method==='GET')return json(await readNpc())
@@ -93,7 +109,59 @@ async function gfxAdmin(request,user){
   await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,'gfx.settings','gfx','settings',$2)",[user,config])
   return json({ok:true})
 }
-const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,mpAdmin:mp.route, perfQuery:cachedPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
+// IDOK-835 中心广场大屏：片源和开关机。玩家靠近广场时每 30 秒读一次，这里缓存 5 秒，不让一群人打满数据库。
+let screenCache={at:0,value:null}
+async function readScreen(){
+  if(screenCache.value&&Date.now()-screenCache.at<5000)return screenCache.value
+  const {rows}=await pool.query("SELECT detail,created_at FROM admin_audit WHERE target_type='square-screen' AND target_id='settings' AND action='screen.settings' ORDER BY id DESC LIMIT 1")
+  const value=normalizeScreen(rows[0]?{...rows[0].detail,updatedAt:Number(rows[0].created_at)*1000}:null)
+  screenCache={at:Date.now(),value}
+  return value
+}
+async function screenAdmin(request,user){
+  if(request.method==='GET')return json(await readScreen())
+  if(request.method!=='PUT')return json({error:'method'},405)
+  const update=await request.json().catch(()=>null)
+  if(!validScreenUpdate(update))return json({error:'invalid screen settings'},400)
+  await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,'screen.settings','square-screen','settings',$2)",[user,update])
+  screenCache={at:0,value:null}
+  return json(await readScreen())
+}
+// 后台：按玩家查金额流水、冲正、调整（IDOK-934）。
+function economyAdmin(store,stats){
+  return async (path,request,actor)=>{
+    const url=new URL(request.url)
+    // IDOK-1130 全服统计与实时流水（只读）
+    if(path==='admin/economy/overview'&&request.method==='GET'){
+      const from=Date.parse(url.searchParams.get('from')??''),to=Date.parse(url.searchParams.get('to')??'')
+      const bucket=Number(url.searchParams.get('bucket')),tz=Number(url.searchParams.get('tz')??0)
+      if(!Number.isFinite(from)||!Number.isFinite(to)||to<=from||to-from>92*86400e3||![300e3,3600e3,86400e3].includes(bucket)||!Number.isInteger(tz)||Math.abs(tz)>840)
+        return json({error:{code:'invalid',message:'时间范围不对'}},400)
+      return json(await stats.overview({from,to,bucket,tz}))
+    }
+    if(path==='admin/economy/feed'&&request.method==='GET'){
+      const after=url.searchParams.get('after')
+      return json(await stats.feed({after:/^\d{1,15}$/.test(after??'')?Number(after):null,limit:url.searchParams.get('limit')}))
+    }
+    if(path==='admin/economy/ledger'&&request.method==='GET'){
+      const before=url.searchParams.get('before')
+      const result=await store.ledger(url.searchParams.get('q'),{limit:url.searchParams.get('limit'),before:/^\d{1,15}$/.test(before??'')?Number(before):null})
+      if(result?.ambiguous)return json({error:{code:'ambiguous',message:`有 ${result.ambiguous.length>10?'10 个以上':result.ambiguous.length+' 个'}玩家叫这个昵称，请改用 UID：${result.ambiguous.slice(0,10).map(u=>u.uid).join('、')}`}},409)
+      return result?json(result):json({error:{code:'not_found',message:'找不到这个玩家（可输入 UID、账号 id 或完整昵称）'}},404)
+    }
+    if(request.method!=='POST')return json({error:{code:'method',message:'不支持的请求方式'}},405)
+    const body=await request.json().catch(()=>null)
+    if(!body||typeof body!=='object')return json({error:{code:'invalid',message:'请求格式不对'}},400)
+    let result
+    if(path==='admin/economy/reverse'&&typeof body.txId==='string')result=await store.reverse(actor,body.txId,body.note)
+    else if(path==='admin/economy/adjust'&&typeof body.userId==='string')result=await store.adjust(actor,body.userId,body.delta,body.note)
+    else return json({error:{code:'not_found',message:'接口不存在'}},404)
+    if(result.code!=='OK')return json({error:{code:result.code,message:result.code}},result.code==='NOT_FOUND'?404:400)
+    await pool.query("INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) VALUES($1,$2,'ledger',$3,$4)",[actor,path==='admin/economy/reverse'?'economy.reverse':'economy.adjust',result.txId,body])
+    return json(result)
+  }
+}
+const env = {...process.env, gfxAdmin,smokeAdmin,npcAdmin,screenAdmin,trafficAdmin:trafficAdmin(),mpAdmin:mp.route, perfQuery:adminPerfQuery, DB:database(connections), FEEDBACK:bucket(process.env.S3_ENDPOINT)}
 env.loginEvent=async(ip,kind,subject)=>(await pool.query('select web_guard_event($1,$2,$3) banned',[ip,kind,subject])).rows[0].banned
 env.countProtection=category=>pool.query('select web_guard_hit($1)',[category])
 const cheatCaptures=createCheatCaptureService(pool,env,{bucket:env.FEEDBACK,resolvePlace:mp.resolvePlace})
@@ -101,21 +169,43 @@ mp.setCheatCaptures(cheatCaptures)
 env.cheatCaptureUpload=cheatCaptures.upload
 const appealMod=await import('./appeal-triage.mjs').catch(()=>null)
 if(appealMod?.createAppealTriage)env.appealTriage=appealMod.createAppealTriage(pool)
+if(!process.env.PUBLIC_ORIGIN)throw new Error('PUBLIC_ORIGIN 未设置：需要站点公开地址（例如 https://glol.rcpd.cc），用于校验请求来源')
 const origin = new URL(process.env.PUBLIC_ORIGIN).origin
 Object.assign(env,traceRoutes(pool,env))
 env.updateCards=cardRoutes(pool,env)
 env.fishing=fishingStore(connections)
 env.helicopter=helicopterStore(connections)
+// IDOK-934 服务端权威经济：表和任务表就绪才启用；没就绪每分钟重试，期间按旧逻辑运行。
+// 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
+const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
+async function enableEconomy(){
+  // IDOK-1147：商品目录价、成就奖励、观景点表，结算和物品所有权都按它核对；读不到的目录只关掉对应核对。
+  const {game,catalog:economyChecks}=await loadEconomyCatalog()
+  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1',catalog:economyChecks})
+  if(!store)return false
+  env.economy=store
+  env.economyAdmin=economyAdmin(store,economyStats(connections))
+  // 物品所有权要用商品目录；镜像里没有目录时只核对钱，不核对物品。
+  if(game)env.ownership=ownershipStore(connections,ownershipCatalog(game),economyChecks.priceOf)
+  return true
+}
+if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}
 const online = presence(pool)
 const mpOnline = mpPresence()
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
+const weatherService=createWeatherService()
+const zoneService=createZoneService()
 
 const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
+  if(url.pathname==='/api/square-screen')return request.method==='GET'?json(await readScreen()):json({error:'method'},405)
   if(url.pathname==='/api/gfx')return request.method==='GET'?json(await readGfx()):json({error:'method'},405)
+  if(url.pathname==='/api/weather')return request.method==='GET'?json(await weatherService.get()):json({error:'method'},405)
+  // 区县聚合（IDOK-850）：17 个区县一次给全，前端按玩家坐标选最近的一个。
+  if(url.pathname==='/api/weather/zones')return request.method==='GET'?json(await zonesPayload(zoneService)):json({error:'method'},405)
   if(url.pathname==='/api/npc'){
     if(request.method!=='GET')return json({error:'method'},405)
     const body=JSON.stringify(await readNpc()),etag='"'+Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(body))).toString('hex')+'"'

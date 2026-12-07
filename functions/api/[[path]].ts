@@ -1,7 +1,8 @@
-import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,limit,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
-import {checkLoginIp,failedLoginIp} from '../../lib/auth'
+import type {ApiHandler} from '../../lib/db-types'
+import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
+import {checkLoginIp,failedLoginIp,isUniqueViolation,limitTarget} from '../../lib/auth'
 
-import {AVATAR_KEY, looks, sanitizeAvatar, starterOutfit} from '../../lib/avatar'
+import {AVATAR_KEY, hydrateServerAvatar, resolveServerAvatarWardrobe, sanitizeAvatar} from '../../lib/avatar'
 import {feedback} from '../../lib/feedback'
 import {citizen} from '../../lib/citizen'
 import {feedbackContributors} from '../../lib/contributors'
@@ -9,13 +10,17 @@ import {bindEmail,isSocialType,socialCallback,socialConfig,socialConfirm,socialP
 import {unsubscribe} from '../../lib/feedback-mail'
 import {cloudSave} from '../../lib/cloud-save'
 import {walkFog} from '../../lib/walk-fog'
+import {createWeatherService} from '../../server/weather.mjs'
+import {cardsBoard} from '../../lib/cards-board'
 import {walkSpot} from '../../lib/walk-spot'
 import {weakPassword} from '../../lib/weak-password'
+import {parseSettleBatch} from '../../lib/economy'
 type User = SessionAccount & {salt:string;digest:string;locked_until:number}
 const profile=(user:SessionAccount)=>({id:user.id,uid:user.uid,email:user.email,nickname:user.nickname,verified:!!user.verified,role:user.role,notify_email:!!user.notify_email,email_placeholder:!!user.email_placeholder})
 const json=(data:unknown,status=200,session?:string)=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...(session?{'Set-Cookie':session}:{})}})
 function nickname(value:unknown) {
-  if(typeof value!=='string'||!value.trim()||value.trim().length>32) invalid()
+  // 新昵称不收尖括号和控制字符；已有昵称不改，渲染侧一律按纯文本显示兜底
+  if(typeof value!=='string'||!value.trim()||value.trim().length>32||/[<>]/.test(value)||[...value].some(ch=>ch.charCodeAt(0)<32||ch.charCodeAt(0)===127)) invalid()
   return value.trim()
 }
 function password(value:unknown) {
@@ -27,9 +32,12 @@ function newPassword(value:unknown) {
   if(weakPassword(pass)) throw new Problem(400,'weak_password','密码过于常见或容易猜测，请换一个更长的独特密码')
   return pass
 }
-const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
+const isDebugMode=(env:Pick<Env,'GLOL_DEBUG'>)=>env.GLOL_DEBUG==='1'||env.GLOL_DEBUG==='true'
+const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],weather:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','dev-login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
+/** 天气服务实例：CF Pages 兜底路由与 Node 服务共用 server/weather.mjs（含小米备用源）。 */
+const weatherService=createWeatherService()
 
-async function handle(request:Request,env:Env) {
+async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>):void}) {
   const url=new URL(request.url), path=url.pathname.slice(5), method=request.method, db=env.DB
   const stmt=(sql:string,...args:(string|number)[])=>db.prepare(sql).bind(...args)
   if(method==='GET'&&path==='unsubscribe')return unsubscribe(env,url)
@@ -41,15 +49,34 @@ async function handle(request:Request,env:Env) {
     const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
     return env.cheatCaptureUpload(request,account)
   }
+  if(path==='trace/status' && env.traceStatus){
+    if(method!=='GET')throw new Problem(405,'method','需要 GET')
+    return env.traceStatus()
+  }
   if(path==='trace/tile' && env.traceTile){
     if(method!=='GET')throw new Problem(405,'method','需要 GET')
     const account=await sessionAccount(db,await sessionHash(request));if(!account?.verified)unauthorized()
     return env.traceTile(Number(account.uid))
   }
   if(env.updateCards && /^(?:admin\/)?updates(?:\/|$)/.test(path)) return env.updateCards(request,path)
-  if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path)
+  if(/^(feedback|bridge|admin)(\/|$)/.test(path)) return feedback(request,env,path,ctx)
   if(path==='me/save')return cloudSave(request,env)
+  // IDOK-934：客户端只报告交易，服务端裁定入账，返回权威余额。见 docs/economy.md。
+  if(path==='economy/settle'||path==='economy/wallet'){
+    const want=path==='economy/wallet'?'GET':'POST'
+    if(method!==want)throw new Problem(405,'method','需要 '+want)
+    if(method!=='GET'&&request.headers.get('Origin')!==url.origin)throw new Problem(403,'origin','请求来源不符')
+    const account=await sessionAccount(db,await sessionHash(request));if(!account)unauthorized()
+    if(request.headers.get('X-Save-Owner')!==account.id)throw new Problem(409,'account_changed','登录账号已变更')
+    if(!env.economy)throw new Problem(503,'economy_disabled','结算服务暂不可用')
+    if(path==='economy/wallet')return json(await env.economy.wallet(account.id))
+    const body=await request.json().catch(()=>null) as Record<string,unknown>|null
+    const batch=parseSettleBatch(body)
+    if(!batch.ok)throw new Problem(400,'invalid_settle',batch.reason)
+    return json(await env.economy.settle(account.id,batch.txs))
+  }
   if(path==='walk/fog')return walkFog(request,env)
+  if(path==='cards/boards')return cardsBoard(request,env)
   if(path==='walk/spot')return walkSpot(request,env)
   if(path==='helicopter'&&env.helicopter){
     if(method!=='POST')throw new Problem(405,'method','需要 POST')
@@ -76,7 +103,9 @@ async function handle(request:Request,env:Env) {
   if(!methods[path].includes(method)) throw new Problem(405,'method','不支持的请求方式')
   // IDOK-502: `now` is the全服 clock authority. Clients calibrate against it (RTT/2 compensated) so
   // every player sees the same hour and weather; it is public and read-only, like `ok`.
-  if(path==='health')return json({ok:true,now:Date.now()})
+  if(path==='health')return json(isDebugMode(env)?{ok:true,now:Date.now(),debug:true}:{ok:true,now:Date.now()})
+  // IDOK-851: CF Pages 兜底也要给 /api/weather，否则这里 404、浏览器拿不到服务端的小米备用源。
+  if(path==='weather')return json(await weatherService.get())
   if(method!=='GET'&&request.headers.get('Origin')!==url.origin) throw new Problem(403,'origin','请求来源不符')
   let body:Record<string,unknown>={}
   if(method!=='GET'&&path!=='auth/logout'&&path!=='rt/ticket') {
@@ -126,26 +155,21 @@ async function handle(request:Request,env:Env) {
       const row=await stmt('SELECT payload_json,revision FROM player_saves WHERE user_id=?',user.id)
         .first<{payload_json:string;revision:number}>()
       const payload=row ? JSON.parse(row.payload_json) : {}
-      if(method==='GET') return json({avatar:sanitizeAvatar(payload[AVATAR_KEY]) ?? null})
-      const avatar=sanitizeAvatar(body.avatar)
-      if(!avatar) invalid()
+      if(method==='GET') return json({avatar:hydrateServerAvatar(payload)})
+      const parsedAvatar=sanitizeAvatar(body.avatar)
+      if(!parsedAvatar) invalid()
       const timestamp=now()
-      if(body.equipStarter===true || sanitizeAvatar(payload[AVATAR_KEY])?.look!==avatar.look) {
-        const wardrobe=payload.wardrobe??{}
-        const items=looks.flatMap(look=>Object.values(starterOutfit(look)))
-        payload.wardrobe={...wardrobe,equipped:starterOutfit(avatar.look),
-          ownedItemIds:[...new Set([...(wardrobe.ownedItemIds??[]),...items])],
-          ownedPresetIds:[...new Set([...(wardrobe.ownedPresetIds??[]),...looks.map(l=>l==='basic'?'outfit_default':'starter_'+l)])]}
-      }
+      const resolved=resolveServerAvatarWardrobe(payload,parsedAvatar,body.equipped,body.equipStarter)
+      payload.wardrobe=resolved.wardrobe
       payload.schemaVersion=2
       payload.updatedAt=Date.now()
-      payload[AVATAR_KEY]=avatar
+      payload[AVATAR_KEY]=resolved.avatar
       const saved=await stmt(`INSERT INTO player_saves(user_id,schema_version,revision,payload_json,client_updated_at,updated_at)
         VALUES(?,2,1,?,?,?) ON CONFLICT(user_id) DO UPDATE SET payload_json=excluded.payload_json,
         revision=player_saves.revision+1,client_updated_at=excluded.client_updated_at,updated_at=excluded.updated_at
         WHERE player_saves.revision=?`,user.id,JSON.stringify(payload),timestamp,timestamp,row?.revision ?? 0).run()
       if(!saved.meta.changes) throw new Problem(409,'conflict','存档已更新，请重试')
-      return json({avatar})
+      return json({avatar:resolved.avatar})
     }
     const writes=[stmt('UPDATE sessions SET expires=? WHERE digest=? AND expires>?',now()+lifetime,digest,now())]
     if(method==='PATCH') {
@@ -162,6 +186,25 @@ async function handle(request:Request,env:Env) {
   if(email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)||email.split('@').length!==2) invalid()
   const ip=requestIp(request,env)
   const getUser=()=>stmt('SELECT * FROM users WHERE email=?',email).first<User>()
+  if(path==='auth/dev-login') {
+    if(!isDebugMode(env)) throw new Problem(404,'not_found','接口不存在')
+    let account=await getUser()
+    if(!account) {
+      const fallbackName=email.split('@')[0].replace(/[<>]/g,'').trim().slice(0,32)||'测试玩家'
+      const salt=random(16)
+      await stmt(`INSERT INTO users(id,email,nickname,salt,digest,verified) VALUES(?,?,?,?,?,1) ON CONFLICT(email) DO UPDATE SET verified=1`,
+        crypto.randomUUID(),email,fallbackName,salt,await passwordHash(random(16),salt)).run()
+      account=await getUser()
+    } else if(!account.verified) {
+      await stmt('UPDATE users SET verified=1 WHERE id=?',account.id).run()
+      account={...account,verified:1}
+    }
+    if(!account) throw new Problem(500,'internal','无法创建调试账号')
+    checkBan(account)
+    const token=random(32), sessionDigest=await hash(token)
+    await stmt('INSERT INTO sessions(digest,user_id,expires) VALUES(?,?,?)',sessionDigest,account.id,now()+lifetime).run()
+    return json(profile(account),200,cookie(token))
+  }
   if(path==='auth/register'||path==='auth/resend') {
     const register=path==='auth/register', purpose=register?'verify':body.purpose
     // 占位域名 @social.invalid 是系统给无邮箱账号用的：不能被拿来注册；
@@ -184,12 +227,12 @@ async function handle(request:Request,env:Env) {
     return json({ok:true})
   }
   const login=path==='auth/login', reset=path==='auth/reset'
-  const loginIp=login?ip:null
-  if(!login && ip) await limit(db,`code:${ip}`,60,900)
-  else if(loginIp) {
-    if(await env.loginEvent?.(loginIp,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-    await limit(db,`login:${loginIp}`,60,900)
-    await checkLoginIp(db,loginIp)
+  // 没有可信 IP 时不跳过限流，改按目标邮箱计数（lib/auth limitTarget）；按 IP 封禁（loginEvent）只对可信 IP 生效。
+  if(!login) await limitTarget(db,'code',ip,email,60,900)
+  else {
+    if(ip&&await env.loginEvent?.(ip,'login-attempt',await hash(email))) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+    await limitTarget(db,'login',ip,email,60,900)
+    await checkLoginIp(db,ip,email)
   }
   const user=await getUser(), token=random(32), sessionDigest=await hash(token)
   if(login) {
@@ -200,10 +243,8 @@ async function handle(request:Request,env:Env) {
     if(!valid||!user) {
       const result=user && await stmt(`UPDATE users SET failures=CASE WHEN failures>=7 THEN 0 ELSE failures+1 END,
         locked_until=CASE WHEN failures>=7 THEN ? ELSE 0 END WHERE id=? AND locked_until<=? AND digest=? RETURNING locked_until`,now()+1800,user.id,now(),user.digest).first<{locked_until:number}>()
-      if(loginIp) {
-        if(await env.loginEvent?.(loginIp,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
-        try{await failedLoginIp(db,loginIp)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
-      }
+      if(ip&&await env.loginEvent?.(ip,'login-failed',null)) throw new Problem(429,'rate_limited','请求过于频繁，请稍后再试')
+      try{await failedLoginIp(db,ip,email)}catch(error){if(error instanceof Problem)await env.countProtection?.('login-ip-lock');throw error}
       if(result?.locked_until){await env.countProtection?.('account-lock');throw locked()}
       throw new Problem(401,'credentials','邮箱或密码不正确')
     }
@@ -238,10 +279,12 @@ async function handle(request:Request,env:Env) {
   if(!used.meta.changes) throw bad()
   return reset?json({ok:true}):json(profile({...user,verified:1}),200,cookie(token))
 }
-export const onRequest:PagesFunction<Env>=async ({request,env})=>{
-  try { return await handle(request,env) } catch(error) {
-    if(!(error instanceof Problem)) console.error(error)
-    const problem=error instanceof Problem?error:new Problem(500,'internal','服务暂时不可用')
+export const onRequest:ApiHandler<Env>=async ({request,env,waitUntil})=>{
+  try { return await handle(request,env,waitUntil?{waitUntil}:undefined) } catch(error) {
+    // 并发写撞唯一约束（SQLite UNIQUE / Postgres 23505）是可重试的冲突，不是 500
+    const conflict=!(error instanceof Problem)&&isUniqueViolation(error)
+    if(!(error instanceof Problem)&&!conflict) console.error(error)
+    const problem=error instanceof Problem?error:conflict?new Problem(409,'conflict','数据已被修改，请刷新后重试'):new Problem(500,'internal','服务暂时不可用')
     if(problem.code==='weak_password')await env.countProtection?.('weak')
     return json({error:{code:problem.code,message:problem.message}},problem.status)
   }

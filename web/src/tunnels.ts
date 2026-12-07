@@ -1,8 +1,11 @@
 import * as THREE from 'three'
 import type {Tile} from './world'
 
-export type Point=[number,number,number]
+import {carve,clip,fan,type Plane,type Point} from './polygon-carve'
+export {carve,fan,type Plane,type Point}
 import * as station from './station-tunnels'
+import {registerPartTunnels} from './world-parts'
+import {isPeakBore} from './peak-bores'
 export type Tunnel=station.Tunnel
 export {floorLevel,nearbyTunnels} from './station-tunnels'
 export type GroundCutout={
@@ -55,9 +58,10 @@ function frame(tunnel:Tunnel){
     lateral:(x:number,z:number)=>-(x-start[0])*uz+(z-start[2])*ux,
     point:(at:number,offset:number,y:number):Point=>[start[0]+at*ux-offset*uz,y,start[2]+at*uz+offset*ux]}
 }
-export function tunnelFloor(tunnels:Tunnel[]|undefined,x:number,z:number,foot:number){
+export function tunnelFloor(tunnels:Tunnel[]|undefined,x:number,z:number,foot:number,continuousContactOnly=false){
   const local=station.nearbyTunnels(tunnels,x,z)
   for(const tunnel of local){
+    if(continuousContactOnly&&!tunnel.continuousFloorContact)continue
     if(tunnel.nodes){
       const floor=station.floorLevel(tunnel,x,z)
       if(floor!==undefined&&foot>=floor-.75&&foot<floor+tunnel.clearance-.25)return floor
@@ -302,6 +306,7 @@ export function loadShizijieUnderground(url='/landmarks/shizijie.json'):Promise<
 }
 export function registerTunnels(list:Tunnel[]|undefined,cutouts?:GroundCutout[],underpass?:ShizijieUnderpass){
   registered=list??[]
+  registerPartTunnels(registered)
   if(cutouts!==undefined)registeredCutouts=cutouts
   if(underpass!==undefined)registeredUnderpass=underpass
   if(typeof window!=='undefined'&&typeof fetch==='function'&&/^https?:/.test(window.location?.protocol??'')){
@@ -312,7 +317,7 @@ export function treeBlocked(x:number,y:number,z:number){
   for(const tunnel of station.nearbyTunnels(registered,x,z)){
     const axes=frame(tunnel),at=axes.station(x,z),side=Math.abs(axes.lateral(x,z))
     if(at< -6||at>tunnel.length+6||side>tunnel.halfWidth+3)continue
-    const open=at<tunnel.approach+2||at>tunnel.length-tunnel.approach-2
+    const open=tunnel.openCut||at<tunnel.approach+2||at>tunnel.length-tunnel.approach-2
     const index=Math.max(0,tunnel.stations.findIndex(([s])=>s>=at)),floor=tunnel.stations[Math.min(index,tunnel.stations.length-1)][1]
     if(open||y<floor+tunnel.clearance+.6)return true
   }
@@ -327,10 +332,9 @@ export function treeBlocked(x:number,y:number,z:number){
   return wells?.blocksTree(x,z)??false
 }
 
-export type Plane=(point:Point)=>number
 export function joinPortalRoads(tile:Tile,tunnels:Tunnel[],buffers:Float32Array[]){
   for(const tunnel of tunnels){
-    if(tunnel.nodes)continue
+    if(tunnel.nodes||isPeakBore(tunnel))continue
     const axes=frame(tunnel)
     for(const portal of tunnel.portals){
       if(portal[0]<tile.x-32||portal[0]>tile.x+288||portal[2]<tile.z-32||portal[2]>tile.z+288)continue
@@ -347,35 +351,37 @@ export function joinPortalRoads(tile:Tile,tunnels:Tunnel[],buffers:Float32Array[
     }
   }
 }
-/** Pieces of a polygon left outside every convex cut (planes >= 0 inside), or null when no cut touches it. */
-export function carve(poly:Point[],cuts:Plane[][]){
-  let pieces=[poly],changed=false
-  for(const planes of cuts){
-    const remaining:Point[][]=[]
-    for(const piece of pieces){
-      if(planes.some(plane=>piece.every(p=>plane(p)<=0))){remaining.push(piece);continue}
-      let inside=piece
-      for(const plane of planes){const outside=clip(inside,p=>-plane(p));if(outside.length>=3)remaining.push(outside);inside=clip(inside,plane)}
-      changed=true
+/** Trim the surface street where it runs on past a Wuling portal. The terrain is open there and the street would
+ * otherwise climb the old hillside as a shelf across the lane, up to 1.2 m over the tunnel floor (IDOK-855). */
+export function cutPortalStreets(tile:Tile,tunnels:Tunnel[],streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
+  const cuts:Plane[][]=[]
+  for(const tunnel of tunnels){
+    if(tunnel.way!==237985762)continue
+    const axes=frame(tunnel),width=tunnel.halfWidth+12
+    for(const [index,[x,,z]] of tunnel.portals.entries()){
+      if(x<tile.x-48||x>tile.x+304||z<tile.z-48||z>tile.z+304)continue
+      const inward=(p:Point)=>{const s=axes.station(p[0]+tile.x,p[2]+tile.z);return index?tunnel.length-s:s}
+      const side=(p:Point)=>axes.lateral(p[0]+tile.x,p[2]+tile.z)
+      cuts.push([inward,p=>tunnel.approach-inward(p),p=>width-side(p),p=>width+side(p)])
     }
-    pieces=remaining
   }
-  return changed?pieces:null
+  if(!cuts.length)return
+  const trim=(source:Float32Array)=>{
+    const out:number[]=[]
+    for(let at=0;at<source.length;at+=9){
+      const triangle=[0,3,6].map(k=>Array.from(source.subarray(at+k,at+k+3)) as Point)
+      for(const piece of carve(triangle,cuts)??[triangle])fan(piece,out)
+    }
+    return Float32Array.from(out)
+  }
+  streets.road=trim(streets.road)
+  streets.sidewalk=trim(streets.sidewalk)
+  if(streets.surface)streets.surface=carvePaving(streets.surface,cuts)
 }
 /** Open the street surface and walk soups over landmark stairwells (ground-stairwells.ts). */
 export function cutStairwellStreets(tile:Tile,streets:{road:Float32Array,sidewalk:Float32Array,surface:THREE.BufferGeometry|null}){
   wells?.cutStreets(tile,streets)
 }
-function clip(poly:Point[],plane:Plane){
-  const result:Point[]=[]
-  for(let index=0;index<poly.length;index++){
-    const a=poly[index],b=poly[(index+1)%poly.length],da=plane(a),db=plane(b)
-    if(da>=0)result.push(a)
-    if((da<0)!==(db<0))result.push(a.map((value,k)=>value+(b[k]-value)*da/(da-db)) as Point)
-  }
-  return result
-}
-export function fan(poly:Point[],out:number[]){for(let at=2;at<poly.length;at++)out.push(...poly[0],...poly[at-1],...poly[at])}
 
 export function carvePaving(surface:THREE.BufferGeometry,cuts:Plane[][],paint?:{planes:Plane[],height:(point:Point)=>number}[]){
   const flat=surface.index?surface.toNonIndexed():surface
@@ -472,7 +478,8 @@ export function tunnelGeometry(
   panels:import('./railways').CrossingPanel[]=[],
   groundCutouts?:GroundCutout[],underpass?:ShizijieUnderpass,
 ){
-  const local=station.nearbyTunnels(tunnels,tile.x,tile.z)
+  // Peak bores draw their own shell (peak-bores.ts peakBoreGeometry): no terrain cut, the street is the floor.
+  const local=station.nearbyTunnels(tunnels,tile.x,tile.z).filter(t=>!isPeakBore(t))
   if(local.some(t=>t.nodes)){
     const mesh=station.tunnelGeometry(tile,ground,local,panels)
     if(mesh)return {...mesh,fringe:undefined}
@@ -498,20 +505,34 @@ export function tunnelGeometry(
   }
   const quad=(points:Point[],part:keyof typeof parts)=>fan(limits.reduce((poly,plane)=>clip(poly,plane),points),parts[part])
 
+  let northSquare=false
   for(const tunnel of tunnels){
     const [start,end]=tunnel.portals,pad=tunnel.halfWidth+1
     if(Math.max(start[0],end[0])+pad<tile.x||Math.min(start[0],end[0])-pad>tile.x+256||Math.max(start[2],end[2])+pad<tile.z||Math.min(start[2],end[2])-pad>tile.z+256)continue
+    const northBore=tunnel.stationBore||tunnel.way===1013517918||tunnel.way===1013517919
+    northSquare ||= Boolean(northBore)
     const axes=frame(tunnel),width=tunnel.halfWidth,head=tunnel.clearance
     function local(s:number,d:number,y:number){const p=axes.point(s,d,y);p[0]-=tile.x;p[2]-=tile.z;return p}
     const station=(p:Point)=>axes.station(p[0]+tile.x,p[2]+tile.z),side=(p:Point)=>axes.lateral(p[0]+tile.x,p[2]+tile.z)
-    for(const [from,to] of [[0,tunnel.approach],[tunnel.length-tunnel.approach,tunnel.length]])cuts.push([p=>station(p)-from,p=>to-station(p),p=>width-side(p),p=>width+side(p)])
+    const openings=tunnel.openCut?[[0,tunnel.length]]:[[0,tunnel.approach],[tunnel.length-tunnel.approach,tunnel.length]]
+    for(const [from,to] of openings)if(to>from)cuts.push([p=>station(p)-from,p=>to-station(p),p=>width-side(p),p=>width+side(p)])
     for(let i=1;i<tunnel.stations.length;i++){
       const [a,ay]=tunnel.stations[i-1],[b,by]=tunnel.stations[i]
-      const open=(a+b)/2<tunnel.approach||(a+b)/2>tunnel.length-tunnel.approach
+      const open=tunnel.openCut||(a+b)/2<tunnel.approach||(a+b)/2>tunnel.length-tunnel.approach
       const al=local(a,-width,ay),ar=local(a,width,ay),bl=local(b,-width,by),br=local(b,width,by)
       quad([al,ar,br,bl],'floor')
       const top=(p:Point):Point=>[p[0],open?Math.max(p[1],groundY(p)):p[1]+head,p[2]]
       quad([al,bl,top(bl),top(al)],open?'portal':'interior');quad([br,ar,top(ar),top(br)],open?'portal':'interior')
+      if(open&&northBore){
+        for(const side of [-1,1]){
+          const lips=[a,b].map(s=>local(s,side*width,0)).map(p=>[p[0],groundY(p),p[2]] as Point)
+          const outside=[a,b].map((s,i)=>local(s,side*(width+.22),lips[i][1]))
+          const raise=(p:Point):Point=>[p[0],p[1]+.85,p[2]]
+          quad([lips[0],lips[1],raise(lips[1]),raise(lips[0])],'portal')
+          quad([outside[1],outside[0],raise(outside[0]),raise(outside[1])],'portal')
+          quad([raise(lips[0]),raise(lips[1]),raise(outside[1]),raise(outside[0])],'portal')
+        }
+      }
       if(!open)quad([top(al),top(bl),top(br),top(ar)],'ceiling')
       if(!open){
         // 青绿 glazed-tile dado, warm lamp strips and a dashed centre line (IDOK-165 visual pass)
@@ -521,7 +542,7 @@ export function tunnelGeometry(
         for(const d of [-inset+.02,inset-.02])quad([local(a,d,ay+head-.95),local(b,d,by+head-.95),local(b,d,by+head-.8),local(a,d,ay+head-.8)],'lamp')
       }
       if(Math.floor(a/6)%2===0)quad([local(a,-.08,ay+.03),local(a,.08,ay+.03),local(b,.08,by+.03),local(b,-.08,by+.03)],'lane')
-      for(const [s,y] of [[a,ay]])if(Math.abs(s-tunnel.approach)<1e-6||Math.abs(s-tunnel.length+tunnel.approach)<1e-6){
+      for(const [s,y] of (i===tunnel.stations.length-1?[[a,ay],[b,by]]:[[a,ay]]))if(!tunnel.openCut&&(Math.abs(s-tunnel.approach)<1e-6||Math.abs(s-tunnel.length+tunnel.approach)<1e-6)){
         const l=local(s,-width,y+head),r=local(s,width,y+head)
         quad([l,r,[r[0],Math.max(r[1]+.16,groundY(r)),r[2]],[l[0],Math.max(l[1]+.16,groundY(l)),l[2]]],'portal')
       }
@@ -761,6 +782,32 @@ export function tunnelGeometry(
     const item=new THREE.Mesh(geometry,looks[kind]);item.name=`tunnel_${kind}`;item.userData.kind=kind;return item
   }
   const fringe=mesh(vertices,'terrain');fringe.geometry.setAttribute('uv',new THREE.Float32BufferAttribute(vertices.flatMap((v,i)=>i%3===0?[v/256,1-vertices[i+2]/256]:[]),2))
+  if(northSquare){
+    const fringeStart=pos.count
+    for(const attribute of ['position','normal','uv']){
+      const original=ground.getAttribute(attribute),extra=fringe.geometry.getAttribute(attribute)
+      const joined=new Float32Array(original.array.length+extra.array.length)
+      joined.set(original.array);joined.set(extra.array,original.array.length)
+      ground.setAttribute(attribute,new THREE.BufferAttribute(joined,original.itemSize))
+    }
+    for(let vertex=0;vertex<vertices.length/3;vertex++)keep.push(fringeStart+vertex)
+    ground.setIndex(keep);ground.computeBoundingSphere()
+    fringe.geometry.dispose();fringe.material.dispose()
+    const positions:number[]=[],colors:number[]=[]
+    for(const [kind,values] of Object.entries(parts)){
+      if(kind==='ghost')continue
+      const material=looks[kind==='floor'?'road':kind] as THREE.MeshStandardMaterial
+      for(let offset=0;offset<values.length;offset+=3){
+        positions.push(values[offset],values[offset+1],values[offset+2]);colors.push(material.color.r,material.color.g,material.color.b)
+      }
+    }
+    const band=mesh(positions,'band');band.geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+    const material=band.material as THREE.MeshStandardMaterial;material.color.set(0xffffff);material.vertexColors=true
+    band.name='north_station_tunnel_batch'
+    const hidden=(values:number[],kind:string)=>{const item=mesh(values,kind);item.visible=false;return item}
+    return {fringe:undefined,band,floor:hidden(parts.floor,'road'),interior:hidden(parts.interior,'interior'),portal:hidden(parts.portal,'portal'),
+      ceiling:hidden([],'ceiling'),lamp:hidden([],'lamp'),lane:hidden([],'lane'),ghost:undefined}
+  }
   const lampMesh=mesh(parts.lamp,'lamp')
   if(shopPos.length&&ug){
     const shopGeo=new THREE.BufferGeometry()

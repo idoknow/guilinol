@@ -1,27 +1,66 @@
 import {TileGrid, streamBudget, tileEdgeDistance} from './tile-grid'
 import {createExpectedAbort} from './lib/error-normalize'
 import * as THREE from 'three'
-import {applyTreeVariant, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset} from './look/trees'
+import {applyTreeVariant, disposeForkedGeometry, forkInstancedGeometry, packTreeVariantAttr, setTreeFar, sharedProxyAssets, TREE_SPECIES_COUNT, treeFar, treeNearAsset, treeVariantCount} from './look/trees'
+import {resolveEcologicalKind, resolveTreeVariantIndex} from './look/tree-distribution'
 import {look} from './look/config'
-import {fetchAsset,treeGroundGrade,type Tile} from './world'
+import {fetchAsset,type Tile} from './world'
 import {groundStairwellsReady,treeBlocked} from './tunnels'
+import {tilePart} from './world-parts'
+import {onXimenBridge} from './ximen-bridge'
 import {isOuterOsmanthus} from './outer-osmanthus'
-import {onOldSouthSlope,slopeStart,slopeRatio,yueyaShoulderHeight} from './yueya-slope'
+import {onXinyiBridge} from './xinyi-bridge'
+import {onNanzhouBridge} from './nanzhou-bridge'
+import {inZhongshanNorth} from './zhongshan-north'
+import {inGuilinSeventeen} from './guilin-seventeen'
+import {inGuilinEighteen} from './guilin-eighteen'
+import {inSideRoadMouth} from './side-road-mouths'
+import {inVergePinch} from './verge-pinches'
+import {bakedFix} from './baked-fixes'
 import {freezeStatic} from './static-freeze'
+import {isStrictMobileDevice} from './render-config'
+import {nearWeight, pickNearSpecies} from './look/tree-near-slots'
 import treeSpecs from '../../pipeline/tree-specs.json'
 
 const crowns=treeSpecs.species.map(spec=>{
   let bottom=Infinity,top=-Infinity,radius=0
-  for(const part of spec.near){
-    if(part.op==='blob' && 'p' in part && part.p && Array.isArray(part.r)){
+  for(const part of spec.near as Record<string, any>[]){
+    if(part.op==='blob' && Array.isArray(part.p) && Array.isArray(part.r)){
       bottom=Math.min(bottom,part.p[1]-part.r[1]);top=Math.max(top,part.p[1]+part.r[1])
       radius=Math.max(radius,Math.hypot(part.p[0],part.p[2])+Math.max(part.r[0],part.r[2]))
-    }else if(part.op==='whorl' && 'y' in part && typeof part.r==='number'){
-      bottom=Math.min(bottom,part.y!-part.thick!*.28)
-      top=Math.max(top,part.y!+Math.max(part.thick!*.52,part.lift!,part.thick!*.42+part.lift!*.35));radius=Math.max(radius,part.r*1.06)
-    }else if(part.op==='fronds' && 'length' in part && part.length!==undefined){
-      bottom=Math.min(bottom,part.origin[1]-part.droop!);top=Math.max(top,part.origin[1]+part.rise!)
-      radius=Math.max(radius,Math.hypot(part.origin[0],part.origin[2])+part.length!)
+    }else if(part.op==='whorl' && typeof part.y==='number' && typeof part.r==='number'){
+      bottom=Math.min(bottom,part.y-part.thick*.28)
+      top=Math.max(top,part.y+Math.max(part.thick*.52,part.lift,part.thick*.42+part.lift*.35));radius=Math.max(radius,part.r*1.06)
+    }else if(part.op==='fronds' && part.rise!==undefined && part.length!==undefined){
+      bottom=Math.min(bottom,part.origin[1]-part.droop);top=Math.max(top,part.origin[1]+part.rise)
+      radius=Math.max(radius,Math.hypot(part.origin[0],part.origin[2])+part.length)
+    }else if(part.op==='spray' && Array.isArray(part.origin) && typeof part.length==='number'){
+      const o=part.origin as number[], d=part.dir as number[], L=part.length as number, dr=part.droop as number, ar=part.arch as number
+      bottom=Math.min(bottom,o[1]-dr);top=Math.max(top,o[1]+Math.max(0,d[1]*L)+ar)
+      radius=Math.max(radius,Math.hypot(o[0],o[2])+L)
+    }else if(part.op==='canopy' && Array.isArray(part.lobes)){
+      const pad=(part.cardSize ?? 2)*0.55
+      for(const [px,py,pz,rx,ry,rz] of part.lobes as number[][]){
+        bottom=Math.min(bottom,py-ry-pad);top=Math.max(top,py+ry+pad)
+        radius=Math.max(radius,Math.hypot(px,pz)+Math.max(rx,rz)+pad)
+      }
+    }else if(part.op==='firtiers' && Array.isArray(part.tiers)){
+      const topY=(part.topY as number|undefined) ?? 15
+      top=Math.max(top,topY)
+      for(const [y,r,,droop,bw] of part.tiers as number[][]){
+        bottom=Math.min(bottom,y-droop-bw*0.4)
+        radius=Math.max(radius,r*1.06)
+      }
+    }else if(part.op==='panicles' && Array.isArray(part.pts)){
+      for(const [x,y,z,sz] of part.pts as number[][]){
+        bottom=Math.min(bottom,y-sz*0.15);top=Math.max(top,y+sz*1.2)
+        radius=Math.max(radius,Math.hypot(x,z)+sz*0.6)
+      }
+    }else if(part.op==='blossom' && Array.isArray(part.pts)){
+      for(const pt of part.pts as number[][]){
+        bottom=Math.min(bottom,pt[1]-pt[3]);top=Math.max(top,pt[1]+pt[3]*1.7)
+        radius=Math.max(radius,Math.hypot(pt[0],pt[2])+pt[3])
+      }
     }
   }
   return {bottom,top,radius}
@@ -58,44 +97,47 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
   const data=new DataView(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
   if(data.byteLength%12)throw Error('Invalid vegetation payload')
   await groundStairwellsReady
-  const grade=await treeGroundGrade(tile,signal)
+  // treeBlocked() needs the bores' full grade lines.
+  if(tile.stationPaving?.tunnels)await tilePart(tile.stationPaving)
+  // guilin-trees-v2 (IDOK-1038) is not baked into every pack yet; resolveEcologicalKind covers older packs.
+  const treesV2Baked=bakedFix('guilin-trees-v2')
   const trees:Tree[]=[],up=new THREE.Vector3(0,1,0),nVec=new THREE.Vector3()
-  // Two matrices and two RGB triples per tree, packed directly at GPU
+  // Two matrices, two RGB triples, and one vec4 variant attribute per tree (42 floats), packed directly at GPU
   // precision. Physics keeps lightweight tree identities for trunk colliders.
-  const instances=new Float32Array(data.byteLength/12*38)
+  const instances=new Float32Array(data.byteLength/12*42)
   const matrix=new THREE.Matrix4(),midMatrix=new THREE.Matrix4()
   const tint=new THREE.Color(),proxyTint=new THREE.Color()
   let minY=Infinity, maxY=-Infinity
   for(let i=0;i<data.byteLength;i+=12){
     const x=tile.x+data.getUint16(i,true)/100
-    let y=data.getInt16(i+4,true)/10
-    let z=tile.z+data.getUint16(i+2,true)/100
-    if(grade)y=grade.rootHeight(x-tile.x,z-tile.z,y)
+    const y=data.getInt16(i+4,true)/10
+    const z=tile.z+data.getUint16(i+2,true)/100
     const slopeTree=data.getInt8(i+10)||data.getInt8(i+11)
-    if(slopeTree)y=yueyaShoulderHeight(x,y,z)
-    if(slopeTree&&onOldSouthSlope(x,z)){
-      const start=slopeStart(x),distance=z-start
-      z=start+distance*slopeRatio(distance)
-    }
     if(treeBlocked(x,y,z))continue
-    if(isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7)))continue
+    // tree-removals, worker-3/4/5 are baked into .trees (pipeline/fixes/); slope trees are not, so the
+    // place filters still run on them (C class, docs/landmark-pipeline.md).
+    if(slopeTree&&(onXinyiBridge(x,z)||onXimenBridge(x,z)||onNanzhouBridge(x,z)||inZhongshanNorth(x,z)||inGuilinSeventeen(x,z)||inGuilinEighteen(x,z)
+      ||inSideRoadMouth(x,z,.8)||inVergePinch([tile.x,tile.z],x-tile.x,z-tile.z)||isOuterOsmanthus(x,z,data.getUint8(i+6),data.getUint8(i+7))))continue
     // Clear Sanduo Rd Tianyuan Mifen storefront, Lv3 expansion lot, and front viewing corridor
-    if(x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
+    if(slopeTree&&x>=-1154&&x<=-1135&&z>=-65&&z<=-36)continue
     // Clear Wangcheng Mall Mixue-Lincheng drinks storefront & patio apron (wangcheng_drinks_shop)
-    if(x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
+    if(slopeTree&&x>=-603&&x<=-587&&z>=-81&&z<=-64.4)continue
     if(y<minY)minY=y
     if(y>maxY)maxY=y
-    const rawKind=data.getUint8(i+6),kind=rawKind<TREE_SPECIES_COUNT?rawKind:0
+    const rawKind=data.getUint8(i+6)
     const scale=data.getUint8(i+7)/100,yaw=data.getUint8(i+8)*Math.PI/128,seed=data.getUint8(i+9)
+    const kind=treesV2Baked?(rawKind<TREE_SPECIES_COUNT?rawKind:0):resolveEcologicalKind(x,y,z,rawKind,scale,seed,slopeTree,TREE_SPECIES_COUNT)
     const nx=data.getInt8(i+10)/127,nz=data.getInt8(i+11)/127
     lean.setFromUnitVectors(up,nVec.set(nx,Math.sqrt(Math.max(0,1-nx*nx-nz*nz)),nz).normalize())
     // Trees grow towards the sky: keep at most look.treeLean of the slope normal.
     const angle=2*Math.acos(Math.min(1,Math.abs(lean.w)))
     slopeQ.identity().slerp(lean,angle>look.treeLean?look.treeLean/angle:1)
-    const proxyGroup=applyTreeVariant(kind,seed,scale,yaw,slopeQ,x,y,z,matrix,midMatrix,tint,proxyTint)
-    const offset=i/12*38
+    const variantIdx=resolveTreeVariantIndex(kind,seed,x,z,slopeTree,treeVariantCount(kind))
+    const proxyGroup=applyTreeVariant(kind,seed,scale,yaw,slopeQ,x,y,z,matrix,midMatrix,tint,proxyTint,variantIdx)
+    const offset=i/12*42
     matrix.toArray(instances,offset);midMatrix.toArray(instances,offset+16)
     tint.toArray(instances,offset+32);proxyTint.toArray(instances,offset+35)
+    packTreeVariantAttr(kind,seed,instances,offset+38,variantIdx)
     trees.push({x,y,z,kind,scale,seed,instances,offset,proxyGroup})
   }
   if(trees.length){
@@ -111,20 +153,22 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
 //   TREE_SPECIES_COUNT + 4..7   : LOD2 far  (4 organic low-poly 3D silhouette archetypes, lodMid <= d < 1500)
 // Max active batches <= 4 + 4 + 4 = 12 (<= baseline 12).
 const TOTAL_SLOTS=TREE_SPECIES_COUNT+8
-const MAX_NEAR_BATCHES=4
-// Keep the approved street view's species priority even though the detailed
-// mesh now stops sooner. Otherwise a rare foreground tree can lose its slot.
-const SPECIES_PRIORITY_RADIUS=140
+const MAX_NEAR_BATCHES=isStrictMobileDevice()?3:4
+// Near slots go to the species that are biggest on screen (sum of scale²/d² over
+// near trees, see look/tree-near-slots.ts), so a rare tree right in front of the
+// camera keeps its detailed mesh instead of losing it to a common species further away.
 
 export class Forest{
   loaded=new Map<Tile,Tree[]>()
   pending=new Map<Tile,AbortController>()
   private retry=new Map<Tile,number>()
-  private assets:{geometry:THREE.BufferGeometry;material:THREE.Material}[]|null=null
+  private assets:({geometry:THREE.BufferGeometry;material:THREE.Material}|undefined)[]=Array.from({length:TOTAL_SLOTS},()=>undefined)
+  private sharedLoaded=false
   private batches:(THREE.InstancedMesh|undefined)[]=Array.from({length:TOTAL_SLOTS},()=>undefined)
   private groups:Tree[][]=Array.from({length:TOTAL_SLOTS},()=>[])
-  private speciesFrequency=new Uint32Array(TREE_SPECIES_COUNT)
-  private nearOrder:number[]=Array.from({length:TREE_SPECIES_COUNT},(_,i)=>i)
+  private speciesWeight=new Float64Array(TREE_SPECIES_COUNT)
+  private nearHeld:boolean[]=Array.from({length:TREE_SPECIES_COUNT},()=>false)
+  private nearOrder:number[]=[]
   private dirty=true
   private nearbyCrowns=new Map<Tree,boolean>()
   private anchor=new THREE.Vector3(Infinity,0,0)
@@ -206,7 +250,7 @@ export class Forest{
     const [p0,p1,p2,p3,p4,p5]=this.frustum.planes
     const groups=this.groups
     for(let i=0;i<TOTAL_SLOTS;i++)groups[i].length=0
-    this.speciesFrequency.fill(0)
+    this.speciesWeight.fill(0)
     const lodScale=nearBase/defaultRange.treeNearLod
     const nearSq=(look.trees.lodNear*lodScale)**2, midSq=(look.trees.lodMid*lodScale)**2
     const pt=this.point
@@ -233,34 +277,46 @@ export class Forest{
         }
         pt.set(tree.x,tree.y+4,tree.z)
         if(p0.distanceToPoint(pt)<=-40||p1.distanceToPoint(pt)<=-40||p2.distanceToPoint(pt)<=-40||p3.distanceToPoint(pt)<=-40||p4.distanceToPoint(pt)<=-40||p5.distanceToPoint(pt)<=-40)continue
-        if(d < SPECIES_PRIORITY_RADIUS**2) this.speciesFrequency[tree.kind]++
+        if(d<nearSq)this.speciesWeight[tree.kind]+=nearWeight(tree.scale,d)
         const slot=d<nearSq?tree.kind:d<midSq?TREE_SPECIES_COUNT+tree.proxyGroup:TREE_SPECIES_COUNT+4+tree.proxyGroup
         groups[slot].push(tree)
       }
     }
-    this.nearOrder.sort((a,b)=>this.speciesFrequency[b]-this.speciesFrequency[a])
-    let activeNear=0
-    for(const k of this.nearOrder){
+    const held=pickNearSpecies(this.speciesWeight,this.nearHeld,MAX_NEAR_BATCHES,this.nearOrder)
+    for(let k=0;k<TREE_SPECIES_COUNT;k++){
       const overflow=groups[k]
-      if(!overflow.length || ++activeNear<=MAX_NEAR_BATCHES)continue
+      if(!overflow.length || held[k])continue
       for(let j=0;j<overflow.length;j++)groups[TREE_SPECIES_COUNT+overflow[j].proxyGroup].push(overflow[j])
       overflow.length=0
-    }
-    if(!this.assets){
-      const shared=sharedProxyAssets()
-      this.assets=[
-        ...Array.from({length:TREE_SPECIES_COUNT},(_,kind)=>treeNearAsset(kind)),
-        ...shared.mid.map(geometry=>({geometry,material:shared.material})),
-        ...shared.far,
-      ]
     }
     for(let i=0;i<TOTAL_SLOTS;i++){
       const group=groups[i];let mesh=this.batches[i]
       if(group.length&&(!mesh||mesh.instanceMatrix.count<group.length)){
-        if(mesh){this.scene.remove(mesh);mesh.dispose()}
+        if(mesh){
+          this.scene.remove(mesh)
+          if(i<TREE_SPECIES_COUNT+4)disposeForkedGeometry(mesh.geometry)
+          mesh.dispose()
+        }
         const cap=Math.max(16,2**Math.ceil(Math.log2(group.length)))
-        const {geometry,material}=this.assets[i]
-        mesh=new THREE.InstancedMesh(geometry,material,cap)
+        let asset=this.assets[i]
+        if(!asset){
+          if(i<TREE_SPECIES_COUNT){
+            asset=this.assets[i]=treeNearAsset(i)
+          }else{
+            if(!this.sharedLoaded){
+              this.sharedLoaded=true
+              const shared=sharedProxyAssets()
+              for(let k=0;k<4;k++){
+                this.assets[TREE_SPECIES_COUNT+k]={geometry:shared.mid[k],material:shared.material}
+                this.assets[TREE_SPECIES_COUNT+4+k]=shared.far[k]
+              }
+            }
+            asset=this.assets[i]!
+          }
+        }
+        const {geometry,material}=asset
+        const batchGeo=i<TREE_SPECIES_COUNT+4?forkInstancedGeometry(geometry,cap):geometry
+        mesh=new THREE.InstancedMesh(batchGeo,material,cap)
         mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cap*3),3)
         mesh.raycast=()=>{}
         this.scene.add(mesh);this.batches[i]=freezeStatic(mesh);mesh.frustumCulled=false
@@ -269,15 +325,19 @@ export class Forest{
         mesh.count=group.length;mesh.visible=!!group.length
         if(group.length){
           const mArr=mesh.instanceMatrix.array as Float32Array,cArr=mesh.instanceColor!.array as Float32Array
+          const vAttr=i<TREE_SPECIES_COUNT+4?(mesh.geometry.getAttribute('aTreeVar') as THREE.InstancedBufferAttribute|undefined):undefined
+          const vArr=vAttr?.array as Float32Array|undefined
           const near=i<TREE_SPECIES_COUNT
           for(let j=0;j<group.length;j++){
             const tree=group[j]
-            const mat=tree.offset+(near?0:16), color=tree.offset+(near?32:35)
+            const mat=tree.offset+(near?0:16), color=tree.offset+(near?32:35), vOff=tree.offset+38
             for(let k=0;k<16;k++)mArr[j*16+k]=tree.instances[mat+k]
             for(let k=0;k<3;k++)cArr[j*3+k]=tree.instances[color+k]
+            if(vArr){for(let k=0;k<4;k++)vArr[j*4+k]=tree.instances[vOff+k]}
           }
           mesh.instanceMatrix.clearUpdateRanges();mesh.instanceMatrix.addUpdateRange(0,group.length*16);mesh.instanceMatrix.needsUpdate=true
           mesh.instanceColor!.clearUpdateRanges();mesh.instanceColor!.addUpdateRange(0,group.length*3);mesh.instanceColor!.needsUpdate=true
+          if(vAttr){vAttr.clearUpdateRanges();vAttr.addUpdateRange(0,group.length*4);vAttr.needsUpdate=true}
         }
       }
     }

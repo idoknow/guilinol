@@ -1,10 +1,12 @@
 // 网上桂林 · 管理后台。单页：?view= 路由，所有数据来自 /api/admin/*（见 docs/telemetry.md）。
-import { APPEAL, TERMINAL_STATUSES, labels, viewToken } from '../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, hasPlace, labels, viewToken } from '../../lib/feedback-contract'
 import './ui/theme.css'
 import './admin.css'
-import {markSession,markSurface} from './session-mark'
 import {safeShowModal} from './lib/dom-guards'
 import {socialIcon} from './ui/social-icon'
+import {economyPage} from './admin-economy'
+import {funnelPage} from './admin-funnel'
+import {loopPage} from './admin-loop';import {trafficPage} from './admin-traffic';import {trafficFlowPage} from './admin-traffic-flow'
 
 /* ───────────── DOM helpers ───────────── */
 type Child = Node | string | number | null | undefined | false | Child[]
@@ -294,6 +296,9 @@ const dimValue: Record<string, Record<string, string>> = {
 const label = (dim: string, value: unknown) =>
   value == null || value === '' || value === 'unknown' ? '未知' : dimValue[dim]?.[String(value)] ?? String(value)
 const funnelText: Record<string, string> = {
+  manifestReady: '读取世界清单',
+  landmarkReady: '载入周边地标',
+  firstChunk: '首个街区上屏',
   playable: '进入可操作',
   loginOpen: '打开登录',
   loginSuccess: '登录成功',
@@ -320,14 +325,19 @@ const views: View[] = [
   { key: 'overview', label: '运营总览', icon: '◎', domain: 'biz', group: '概览与联机', ranged: true },
   { key: 'mp', label: '联机运营', icon: '⇋', domain: 'biz', group: '概览与联机' },
   { key: 'trends', label: '数据趋势', icon: '〰', domain: 'biz', group: '概览与联机', ranged: true },
+  { key: 'newbie', label: '新手漏斗', icon: '⏬', domain: 'biz', group: '概览与联机', ranged: true },
+  { key: 'loop', label: '玩法循环', icon: '↻', domain: 'biz', group: '概览与联机', ranged: true },
   { key: 'feedback', label: '反馈处理', icon: '✉', domain: 'biz', group: '用户与社区' },
   { key: 'chat', label: '聊天管理', icon: '❝', domain: 'biz', group: '用户与社区' },
   { key: 'users', label: '用户与权限', icon: '☺', domain: 'biz', group: '用户与社区' },
   { key: 'security', label: '安全中心', icon: '⊘', domain: 'biz', group: '用户与社区' },
   { key: 'audit', label: '操作记录', icon: '☰', domain: 'biz', group: '用户与社区' },
-  { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' },
+  { key: 'economy', label: '经济与流水', icon: '¥', domain: 'biz', group: '用户与社区', ranged: true },
+  { key: 'npc', label: '路人与车流', icon: '⇄', domain: 'biz', group: '内容与玩法' }, { key: 'traffic', label: '交通 · 信号', icon: '⊕', domain: 'biz', group: '内容与玩法' }, { key: 'trafficFlow', label: '交通 · 车流', icon: '⇉', domain: 'biz', group: '内容与玩法' },
+  { key: 'bus', label: '公交运营', icon: '⊟', domain: 'biz', group: '内容与玩法' },
   { key: 'smoke', label: '香烟', icon: '▥', domain: 'biz', group: '内容与玩法' },
   { key: 'gfx', label: '光影', icon: '☀', domain: 'biz', group: '内容与玩法' },
+  { key: 'world', label: '世界编辑', icon: '⌖', domain: 'biz', group: '内容与玩法' },
   // 运维侧：基础设施、联机引擎、网络探针、性能分布与故障排查
   { key: 'live', label: '实时监控', icon: '●', domain: 'ops', group: '服务监控' },
   { key: 'server', label: 'API 服务端', icon: '▣', domain: 'ops', group: '服务监控', ranged: true },
@@ -420,6 +430,94 @@ function card(title: Child, body: Child | Child[], opts: { actions?: Child | Chi
 /* 每个数据块按「页面地址 + 第几块」缓存上次结果：切换页面、筛选、返回时先立刻画出上次的内容，
    再在后台刷新，数据没变就不重画——不再每次都闪一遍骨架屏。写操作后 staleAll() 让所有块下次重新取。 */
 const slotCache = new Map<string, { at: number; data: unknown; json: string }>()
+
+/* ───────────── 公交实时运营（IDOK-853：车队在联机服务端运算） ───────────── */
+const BUS_STATE: Record<string, { text: string; tone: string }> = {
+  cruising: { text: '行驶', tone: 'run' },
+  approaching: { text: '进站', tone: 'run' },
+  dwelling: { text: '停站', tone: 'stop' },
+  signal_wait: { text: '等灯', tone: 'light' },
+  traffic_wait: { text: '跟车', tone: 'queue' },
+  player_wait: { text: '让人', tone: 'hold' },
+}
+function busLate(sec: number) {
+  const a = Math.abs(sec)
+  if (a < 60) return { text: '准点', tone: 'ok' }
+  const m = Math.round(a / 60)
+  return sec > 0 ? { text: `晚 ${m} 分`, tone: a > 300 ? 'bad' : 'warn' } : { text: `早 ${m} 分`, tone: a > 300 ? 'bad' : 'warn' }
+}
+function paintBusOps(state: any, open: Set<string>) {
+  const lines: any[] = state?.lines ?? []
+  const buses = lines.flatMap((line) => line.buses)
+  const count = (pred: (bus: any) => boolean) => buses.filter(pred).length
+  const onTime = buses.length ? Math.round((count((bus) => Math.abs(bus.lateSec) <= 120) / buses.length) * 100) : 0
+  const riders = buses.reduce((n, bus) => n + (bus.riders ?? 0), 0)
+  const stats = state?.stats ?? {}
+  const tile = (label: string, value: Child, hint?: string, tone = '') =>
+    h('div', { class: `adm-bus-tile ${tone}` }, h('span', { class: 'adm-bus-tile-label' }, label), h('b', null, value), hint && h('small', null, hint))
+  const summary = h('div', { class: 'adm-bus-tiles' },
+    tile('运营车辆', String(buses.length), `${lines.length} 条线路`),
+    tile('行驶中', String(count((bus) => bus.motion === 'cruising' || bus.motion === 'approaching'))),
+    tile('停站上下客', String(count((bus) => bus.motion === 'dwelling'))),
+    tile('等红灯', String(count((bus) => bus.motion === 'signal_wait'))),
+    tile('跟车 / 让人', String(count((bus) => bus.motion === 'traffic_wait' || bus.motion === 'player_wait'))),
+    tile('车上乘客', String(riders), `在线 ${state?.players ?? 0} 人`),
+    tile('准点率', `${onTime}%`, '误差 ≤2 分钟', onTime >= 90 ? 'is-good' : onTime >= 70 ? 'is-warn' : 'is-bad'),
+    tile('强制放行', String((stats.ghosts ?? 0) + (stats.watchdog ?? 0)), `复位 ${stats.resyncs ?? 0} · 推进 ${state?.timing?.tickMs ?? '-'} ms`, (stats.watchdog ?? 0) > 0 ? 'is-warn' : ''))
+
+  const legend = h('div', { class: 'adm-bus-legend', 'aria-hidden': 'true' },
+    ...['run', 'stop', 'light', 'queue', 'hold'].map((tone) =>
+      h('span', null, h('i', { class: `adm-bus-dot adm-bus-dot--${tone}` }), Object.values(BUS_STATE).find((x) => x.tone === tone)!.text)),
+    h('span', null, h('i', { class: 'adm-bus-dot adm-bus-dot--run has-riders' }), '有乘客'))
+
+  const cards = lines.map((line) => {
+    const total = Math.max(1, line.lengthM)
+    const slow = line.buses.filter((bus: any) => bus.waitSec > 45 || Math.abs(bus.lateSec) > 300).length
+    const strip = h('div', { class: 'adm-bus-strip', role: 'img', 'aria-label': `${line.code} 车辆分布` },
+      h('div', { class: 'adm-bus-rail' }),
+      ...line.stops.map((stop: any) => h('i', { class: 'adm-bus-stop', style: `left:${(stop.s / total) * 100}%`, title: stop.name })),
+      ...line.buses.map((bus: any) => {
+        const st = BUS_STATE[bus.motion] ?? BUS_STATE.cruising
+        const where = bus.stop ? `停靠 ${bus.stop}` : `开往 ${bus.next}`
+        return h('span', {
+          class: `adm-bus-dot adm-bus-dot--${st.tone}${bus.riders ? ' has-riders' : ''}`,
+          style: `left:${(bus.s / total) * 100}%`,
+          title: `${line.code} ${bus.slot + 1} 号车 · ${st.text} · ${where} · ${Math.round(bus.v * 3.6)} km/h · ${busLate(bus.lateSec).text}${bus.riders ? ` · 乘客 ${bus.riders}` : ''}`,
+        })
+      }))
+    const first = line.stops[0]?.name ?? '', mid = line.stops[Math.floor(line.stops.length / 2)]?.name ?? ''
+    const table = h('table', { class: 'adm-table adm-bus-table' },
+      h('thead', null, h('tr', null, h('th', null, '车'), h('th', null, '状态'), h('th', null, '位置'), h('th', { class: 'num' }, '车速'), h('th', null, '准点'), h('th', { class: 'num' }, '乘客'))),
+      h('tbody', null, ...line.buses.map((bus: any) => {
+        const st = BUS_STATE[bus.motion] ?? BUS_STATE.cruising
+        const late = busLate(bus.lateSec)
+        return h('tr', null,
+          h('td', null, `${bus.slot + 1} 号`),
+          h('td', null, h('span', { class: `adm-bus-pill adm-bus-pill--${st.tone}` }, st.text), bus.waitSec > 45 ? h('small', { class: 'adm-bus-stuck' }, ` 原地 ${bus.waitSec} s`) : null),
+          h('td', null, bus.stop ? `停靠 ${bus.stop}` : `开往 ${bus.next}`),
+          h('td', { class: 'num' }, `${Math.round(bus.v * 3.6)} km/h`),
+          h('td', null, h('span', { class: `adm-bus-late adm-bus-late--${late.tone}` }, late.text)),
+          h('td', { class: 'num' }, bus.passengers?.length ? bus.passengers.map((p: any) => p.name).join('、') : bus.riders ? String(bus.riders) : '—'))
+      })))
+    const details = h('details', { class: 'adm-bus-more' }, h('summary', null, `车辆明细（${line.buses.length}）`), table) as HTMLDetailsElement
+    details.open = open.has(line.id)
+    details.addEventListener('toggle', () => { if (details.open) open.add(line.id); else open.delete(line.id) })
+    return h('section', { class: `adm-card adm-bus-line adm-bus-line--${line.accent === 'ochre' ? 'ochre' : 'jade'}` },
+      h('header', { class: 'adm-bus-head' },
+        h('span', { class: 'adm-bus-code' }, line.code.replace(/路$/, ''), h('small', null, '路')),
+        h('div', { class: 'adm-bus-name' }, h('b', null, line.name), h('span', { class: 'adm-sub' }, `${line.busCount} 辆 · 约 ${Math.round(line.headwaySec / 60)} 分钟一班 · 全程 ${(line.lengthM / 1000).toFixed(1)} km · ${line.stops.length} 站`)),
+        slow ? h('span', { class: 'adm-bus-flag' }, `${slow} 辆异常`) : null),
+      strip,
+      h('div', { class: 'adm-bus-ends', 'aria-hidden': 'true' }, h('span', null, first), h('span', null, mid), h('span', null, first)),
+      details)
+  })
+  return h('div', { class: 'adm-stack' },
+    summary,
+    legend,
+    h('div', { class: 'adm-bus-grid' }, ...cards),
+    h('p', { class: 'adm-sub adm-bus-note' },
+      '车队由联机服务端统一运算：时刻表、站点停靠、红绿灯与前方同向公交；玩家挡在车头时最多停 6 秒，上下车与车门口有人时多停最多 15 秒。「强制放行」= 被挡超过上限后直接开走的次数。'))
+}
 
 /* ───────────── 封禁总账（记录号）：申诉详情与安全中心共用 ───────────── */
 type BanRecord = {
@@ -676,7 +774,7 @@ const snapshot = (data: unknown) => {
   try {
     return JSON.stringify(data) ?? ''
   } catch {
-    return String(Math.random())
+    return String(Math.random()) // rng:id
   }
 }
 /** Fills `slot` with the result of `load`: cached content first (then a quiet refresh), else skeleton → content / error+retry. Ignores stale renders. */
@@ -1262,6 +1360,32 @@ function render(opts: { scroll?: number; keepScroll?: boolean } = {}) {
 
 /* ───────────── pages ───────────── */
 const pages: Record<string, (view: View) => void> = {
+  // IDOK-934 / IDOK-1130 经济与流水：实现在 admin-economy.ts，这里只注入后台工具函数。默认看近 24 小时。
+  economy() {
+    economyPage({main, h, card, api, toast, emptyState, errorState, skeleton, segmented, lineChart, bars, query: params.get('q'),
+      range: () => rangeWindow(),
+      every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) },
+      setQuery: (q) => { const href = hrefFor({q}, true); history.replaceState(history.state, '', href); params = new URLSearchParams(href) },
+      userLink: (id, text) => navLink(text, {view: 'users', id}, {class: 'adm-link'})})
+  },
+  // IDOK-939 新手漏斗：实现在 admin-funnel.ts，这里只注入后台工具函数。默认看近 7 天。
+  newbie() {
+    if (!params.get('range')) return go({ range: '7d' }, true, true)
+    funnelPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
+      param: (name) => params.get(name), go: (next) => go(next, true), rangeLabel: rangeWindow().label})
+  },
+  traffic() { trafficPage({main, h, card, api, emptyState, errorState, skeleton, every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) }}) }, trafficFlow() { trafficFlowPage({main, h, card, api, emptyState, errorState, skeleton, every: (run, ms) => { clearInterval(refreshTimer); refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && run(), ms) }}) }, // IDOK-1164 交通 › 车流 // IDOK-1161 交通 › 信号；下面 IDOK-938 玩法循环（admin-loop.ts），默认近 7 天
+  loop() {
+    if (!params.get('range')) return go({ range: '7d' }, true, true)
+    loopPage({main, h, card, api, async, segmented, emptyState, skeleton, label, rangeQuery,
+      param: (name) => params.get(name), go: (next) => go(next, true), rangeLabel: rangeWindow().label})
+  },
+  world() {
+    // IDOK-932：地图编辑器单独成模块（docs/world-editor.md），本文件只挂入口。
+    const slot = h('div')
+    main.append(slot)
+    import('./admin/world-editor').then((mod) => mod.mountWorldEditor(slot, { toast }))
+  },
   overview() {
     const r = rangeWindow()
     const q = rangeQuery()
@@ -1278,7 +1402,7 @@ const pages: Record<string, (view: View) => void> = {
       h('div', { class: 'adm-cols' },
         card('访客与会话', trendSlot, { sub: `按${r.bucket === '1d' ? '天' : r.bucket === '5m' ? ' 5 分钟' : '小时'}统计`, className: 'adm-span-2',
           actions: navLink('查看更多趋势 →', { view: 'trends' }, { class: 'adm-link' }) }),
-        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占进入可操作的比例' })))
+        card('转化漏斗', funnelSlot, { sub: '按会话去重，百分比为占首步（读取世界清单）的比例' })))
     async(liveSlot, () => api('admin/live'), (live: any) => {
       const online = num(live.online) ?? 0
       const modes = list<any>(live.modes).map((m) => ({ label: label('mode', m.mode), value: num(m.n) ?? 0 })).sort((a, b) => b.value - a.value)
@@ -1330,15 +1454,21 @@ const pages: Record<string, (view: View) => void> = {
     }, skeleton(5))
     async(funnelSlot, () => api<{ step: string; sessions: unknown }[]>('admin/funnel?' + q), (rows) => {
       const items = list(rows)
-      const first = num(items[0]?.sessions) || 0
-      if (!first) return emptyState('还没有会话数据')
+      const head = num(items[0]?.sessions) ?? 0
+      const peak = Math.max(0, ...items.map((r) => num(r.sessions) ?? 0))
+      // 首步是 manifestReady；旧版数据缺失首步时分母退到最高步，混合发布期若后续步骤高于首步则条宽按峰值防溢出、比例如实展示不截断。
+      const fallbackToPeak = head <= 0
+      const base = fallbackToPeak ? peak : head
+      const barBase = Math.max(head, peak)
+      if (!barBase) return emptyState('还没有会话数据')
+      const pctTitle = fallbackToPeak ? '首步暂无样本，按最高步会话数折算' : '占首步会话的比例'
       return h('ol', { class: 'adm-funnel' },
         items.map((row, i) => {
           const n = num(row.sessions) ?? 0
           return h('li', null,
-            h('div', { class: 'adm-funnel-bar', style: `width:${Math.max(3, (n / first) * 100).toFixed(1)}%` }),
+            h('div', { class: 'adm-funnel-bar', style: `width:${Math.min(100, n > 0 ? Math.max(3, (n / barBase) * 100) : 0).toFixed(1)}%` }),
             h('span', { class: 'adm-funnel-label' }, funnelText[row.step] ?? row.step),
-            h('span', { class: 'adm-funnel-num' }, fmt.int(n), i ? h('small', { title: '占进入可操作会话的比例' }, ` ${fmt.pct(n / first)}`) : null))
+            h('span', { class: 'adm-funnel-num' }, fmt.int(n), (fallbackToPeak || i > 0) ? h('small', { title: pctTitle }, ` ${fmt.pct(n / base)}`) : null))
         }))
     }, skeleton(5))
   },
@@ -1856,6 +1986,32 @@ const pages: Record<string, (view: View) => void> = {
       }
       slot.replaceChildren(form)
     }).catch(error=>slot.replaceChildren(errorState(error,()=>render())))
+  },
+  bus() {
+    const stamp = h('span', { class: 'adm-sub adm-live-stamp' })
+    paintTop(views.find((v) => v.key === 'bus')!, [h('span', { class: 'adm-live-dot', 'aria-hidden': 'true' }), stamp])
+    const slot = h('div', { class: 'adm-stack' }, skeleton(6))
+    main.append(slot)
+    const mine = generation
+    const open = new Set<string>()
+    let last = ''
+    const load = (first: boolean) =>
+      api<any>('admin/bus').then((state) => {
+        if (mine !== generation) return
+        stamp.textContent = `每 3 秒自动刷新 · ${when(new Date())}`
+        const json = JSON.stringify(state)
+        if (json === last) return
+        last = json
+        slot.replaceChildren(paintBusOps(state, open))
+        labelTables(slot)
+      }).catch((error) => {
+        if (mine !== generation) return
+        if (error instanceof ApiError && [401, 403].includes(error.status)) return denied(error.status)
+        if (first) slot.replaceChildren(errorState(error, () => load(true)))
+        else stamp.textContent = `自动刷新失败：${error.message}`
+      })
+    load(true)
+    refreshTimer = window.setInterval(() => document.visibilityState === 'visible' && load(false), 3000)
   },
   npc() {
     paintTop(views.find(view=>view.key==='npc')!)
@@ -2559,7 +2715,7 @@ const pages: Record<string, (view: View) => void> = {
     })
     main.append(h('div', { class: 'adm-stack' }, searchCard, h('div', { class: 'adm-sec' },
       h('div', { class: 'adm-sec-col' }, reviewWrap, banCard),
-      h('div', { class: 'adm-sec-col' }, screenshotTrace(loadBans), captureWrap, guardCard))))
+      h('div', { class: 'adm-sec-col' }, watermarkSwitchCard(), screenshotTrace(loadBans), captureWrap, guardCard))))
     void loadBans()
     void loadCaptures()
     void loadGuard()
@@ -2919,6 +3075,7 @@ const pages: Record<string, (view: View) => void> = {
       'mp.cheat_capture.delete':'删除取证截图',
       role: '调整身份', status: '变更状态', start_ai: '发起 AI 制作', reply: '回复提交人',
       ban: '封禁账号', unban: '解除封禁', merge_users: '合并账号', reset_password: '重置密码', change_email: '修改邮箱', 'mp.kick': '踢出联机','mp.ban':'联机封禁','mp.unban':'联机解封','mp.dismiss':'复核不处罚',
+      'trace.settings': '暗水印开关',
       'chat.mute': '聊天禁言', 'chat.unmute': '解除禁言', 'chat.delete': '删除消息', 'chat.approve': '放行消息', 'chat.block': '拦截消息', 'chat.notice': '发布公告', 'chat.settings': '修改聊天规则', 'chat.words': '编辑敏感词', 'chat.words/delete': '删除敏感词', 'chat.lexicon_policy': '词库升级',
     }
     const body = h('tbody'),
@@ -2947,6 +3104,7 @@ const pages: Record<string, (view: View) => void> = {
         : item.action === 'reset_password' ? (detail.generated ? '生成了新密码' : '设置了新密码')
         : item.action === 'chat.mute' ? `${detail.until === -1 ? '永久' : detail.until ? `至 ${when(new Date(Number(detail.until)))}` : ''} · ${detail.source === 'auto' ? '自动' : ''}${detail.reason || ''}`
         : item.action === 'chat.words' ? `「${detail.word?.word ?? ''}」→ ${chatAction[detail.word?.action] ?? ''}${detail.word?.enabled === false ? '（停用）' : ''}`
+        : item.action === 'trace.settings' ? `${detail.enabled ? '开启暗水印' : '关闭暗水印'}`
         : item.action.startsWith('mp.') ? [detail.reason,detail.recordId,detail.reviewId].filter(Boolean).join(' · ')
         : item.action.startsWith('chat.') ? detail.reason || ''
         : ''
@@ -2955,6 +3113,7 @@ const pages: Record<string, (view: View) => void> = {
         : item.target_type === 'user' ? who(item.target_id, { nickname: item.target_nickname, email: item.target_email, placeholder: item.target_placeholder }, true)
         : item.mp_account_id ? navLink(`${item.mp_nickname || '未设置昵称'} · UID ${item.target_id}`,{view:'users',id:item.mp_account_id},{class:'adm-link'})
         : item.target_type === 'chat' ? h('code', null, ['chat.mute', 'chat.unmute'].includes(item.action) ? `UID ${item.target_id}` : `#${item.target_id}`)
+        : item.target_type === 'trace' ? '全站暗水印'
         : h('code', null, String(item.target_id ?? dash))
       return h('tr', null,
         h('td', { class: 'adm-audit-time' }, when(unix(item.created_at), true)),
@@ -3972,7 +4131,8 @@ function banPanel(user: any, onchange: () => void) {
 function userDetail(id: string) {
   const slot = h('div')
   main.append(
-    h('div', { class: 'adm-toolbar' }, navLink('← 返回用户列表', { view: 'users', id: null }, { class: 'adm-btn adm-btn--ghost' })),
+    h('div', { class: 'adm-toolbar' }, navLink('← 返回用户列表', { view: 'users', id: null }, { class: 'adm-btn adm-btn--ghost' }),
+      navLink('金额流水 →', { view: 'economy', id: null, q: id }, { class: 'adm-btn adm-btn--ghost' })),
     card(null, slot))
   async(slot, () => api<{ user: any; social: SocialIdentity[] }>(`admin/users/${encodeURIComponent(id)}`), (data) => {
     const user = data.user,
@@ -4185,15 +4345,21 @@ function feedbackDetail(id: string) {
         // 申诉只留记录编号；档位、状态与证据都在右栏证据卡里，安全中心入口也在那张卡头
         isAppeal
           ? h('dl', { class: 'adm-facts' },
-              h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash))
+              h('dt', null, '记录编号'), h('dd', null, recordId ? h('code', { 'data-appeal-record': recordId }, recordId) : dash),
+              h('dt', null, '申诉账号'), h('dd', { class: 'adm-appeal-account', 'data-appeal-uid': item.appeal_uid ? String(item.appeal_uid) : '' },
+                item.appeal_uid
+                  ? [h('b', null, `UID ${item.appeal_uid}`), item.appeal_nickname ? h('small', null, ` ${item.appeal_nickname}`) : null]
+                  : h('span', null, '未附带（旧工单）')),
+              h('dt', null, '提交账号'), h('dd', null,
+                item.submitter_uid ? `UID ${item.submitter_uid}${item.nickname ? ' · ' + item.nickname : ''}` : (item.nickname ?? dash)))
           : h('dl', { class: 'adm-facts' },
               h('dt', null, '类型'), h('dd', null, item.kind ?? dash),
-              h('dt', null, '位置'), h('dd', null, `${item.lon}, ${item.lat}`),
+              h('dt', null, '位置'), h('dd', null, hasPlace(item) ? `${item.lon}, ${item.lat}` : '未附带'),
               h('dt', null, '朝向'), h('dd', null, item.heading ?? dash),
               h('dt', null, '地标'), h('dd', null, item.landmark_id ?? dash)),
       ]),
-      (item.view || item.has_view_shot) &&
-        card('游戏视角', [
+      (item.view || item.has_view_shot || item.has_replay) &&
+        card('游戏视角', [item.has_replay && h('p', { class: 'adm-replay' }, h('a', { class: 'ui-btn ui-btn--paper', href: `/?mode=walk&replay=${encodeURIComponent(`/api/feedback/${encodeURIComponent(id)}/replay`)}`, target: '_blank', rel: 'noopener' }, '回放最近 60 秒操作 ↗'), ' ', h('a', { href: `/api/feedback/${encodeURIComponent(id)}/replay`, download: `glol-replay-${id}.json` }, '下载录制')),
           item.has_view_shot && h('img', { class: 'adm-shot', alt: '提交人提交反馈时的游戏画面', src: `/api/feedback/${encodeURIComponent(id)}/view-shot`, loading: 'lazy' }),
           item.view && h('a', { class: 'ui-btn ui-btn--paper adm-open-view', href: '/?view=' + viewToken(item.view), target: '_blank', rel: 'noopener' }, '在游戏中打开此视角 ↗'),
         ]),
@@ -4263,7 +4429,7 @@ function feedbackDetail(id: string) {
               : '制作流程进行中，状态会由制作方自动推进。'),
       ]),
       card('信息', h('dl', { class: 'adm-facts adm-facts--stack' },
-        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), h('small', null, item.email)),
+        h('dt', null, '提交人'), h('dd', null, h('span', { class: 'adm-who' }, h('b', null, item.nickname), item.submitter_uid ? h('small', null, ` UID ${item.submitter_uid}`) : null, h('small', null, item.email)),
           item.user_id && navLink('TA 的全部反馈', { view: 'feedback', status: '', user: item.user_id }, { class: 'adm-link' })),
         h('dt', null, '提交时间'), h('dd', null, when(unix(item.submitted_at), true)),
         h('dt', null, '最近更新'), h('dd', null, `${when(unix(item.updated_at), true)}（${ago(unix(item.updated_at))}）`),
@@ -4304,7 +4470,7 @@ async function boot() {
     return denied(error instanceof ApiError && error.status === 403 ? 403 : 401)
   }
   if (me.role !== 'admin') return denied(403)
-  markSurface(document.body); markSession(me.uid)
+  // 管理后台不挂载会话标记（历史后台截图仍可解码，后台操作由审计日志记录）。
   // Legacy links: ?view=perf / ?view=timeseries etc.
   const legacy: Record<string, string> = { bans:'security', perf: 'breakdown', timeseries: 'trends', funnel: 'overview' }
   if (legacy[params.get('view') ?? '']) go({ view: legacy[params.get('view')!] }, false, true)
@@ -4316,15 +4482,115 @@ boot()
 /* ───────────── 截图溯源：上传带来源标记的截图 → 找到截图账号 → 处置 ───────────── */
 const traceErrors: Record<string, string> = {
   too_large: '截图超过 12 MiB', expected_png_or_jpeg: '只支持 PNG 或 JPEG', invalid_image: '图片无法解码',
+  image_too_small: '图片尺寸过小（至少需要 200×150 像素），请重截完整画面后重试',
+  decoder_timeout: '识别超时，请裁小截图区域或换较低分辨率重试',
+  decoder_crashed: '解码线程异常中断，请换一张截图重试；若持续失败请查看服务端日志',
+  busy: '当前已有截图正在识别中，请稍候几秒后重试',
+  job_not_found: '识别任务已过期或服务已重启，请重新上传截图',
   decode_unavailable: '识别服务暂不可用，请稍后再试', disabled: '截图溯源未开启',
   invalid_action: '参数不完整', not_found: '账号不存在', protected_account: '不能处置管理员或你自己',
   account_ban_requires_permanent_duration: '账户封禁只支持永久', mp_ban_failed: '联机封禁失败',
 }
+const traceErrorMessage = (code: unknown, fallback: string) =>
+  typeof code === 'string' && Object.hasOwn(traceErrors, code) ? traceErrors[code]! : fallback
 async function traceFetch(path: string, init: RequestInit) {
   const response = await fetch(`/api/${path}`, init)
-  const data = await response.json().catch(() => ({}))
+  const parsed = await response.json().catch(() => null)
   if (response.status === 401) { denied(401); throw new Error('登录已过期') }
+  const data = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, any> : null
   return { response, data }
+}
+function watermarkSwitchCard() {
+  const toggle = h('input', { type: 'checkbox', role: 'switch', disabled: true, 'aria-label': '暗水印总开关' }) as HTMLInputElement
+  const state = h('span', { class: 'adm-guard-meta' }, '读取中…')
+  const meta = h('p', { class: 'adm-sub' }, '正在获取服务端暗水印状态，未读取到前默认按关闭处理')
+  const retry = h('button', { type: 'button', class: 'adm-btn adm-btn--sm adm-btn--ghost', hidden: true }, '重试') as HTMLButtonElement
+  const switchRow = h('label', { class: 'adm-npc-switch' },
+    h('span', { class: 'adm-npc-switch-text' },
+      h('b', null, '全站暗水印'),
+      h('span', null, '关闭后新截图不再带溯源水印，已截的图仍可核对')),
+    toggle,
+    h('i', { 'aria-hidden': 'true' }))
+  let current = false
+  let busy = false
+
+  const paintState = (data: { enabled?: unknown; configured?: unknown; updatedAt?: unknown; updatedBy?: unknown; updatedByNickname?: unknown } | null, errorMessage = '') => {
+    if (errorMessage || typeof data?.enabled !== 'boolean') {
+      // 前端读不到开关状态时按「关」处理，避免误开启
+      current = false
+      toggle.checked = false
+      toggle.disabled = true
+      state.textContent = '状态未知 · 按关闭处理'
+      meta.textContent = errorMessage || '未获取到开关状态，当前按关闭处理'
+      retry.hidden = false
+      return
+    }
+    retry.hidden = true
+    current = data.enabled
+    toggle.checked = current
+    toggle.disabled = busy
+    state.textContent = current ? (data.configured === false ? '已开启（未配密钥）' : '已开启') : '已关闭'
+    const who = typeof data.updatedByNickname === 'string' && data.updatedByNickname
+      ? data.updatedByNickname
+      : typeof data.updatedBy === 'string' && data.updatedBy
+        ? data.updatedBy
+        : ''
+    const at = Number(data.updatedAt) > 0 ? when(unix(Number(data.updatedAt)), true) : ''
+    const auditText = who || at ? `最近变更：${[who, at].filter(Boolean).join(' · ')}` : '尚未变更（默认开启）'
+    meta.textContent = data.configured === false
+      ? `服务端未配置 TRACE_SECRET，当前无法下发水印 · ${auditText}`
+      : auditText
+  }
+
+  const load = async () => {
+    retry.disabled = true
+    try {
+      const { response, data } = await traceFetch('admin/trace/settings', { method: 'GET', cache: 'no-store' })
+      if (!response.ok || typeof data?.enabled !== 'boolean') {
+        paintState(null, `读取失败（${response.status}），当前按关闭处理`)
+        return
+      }
+      paintState(data)
+    } catch {
+      paintState(null, '无法读取开关状态，当前按关闭处理')
+    } finally {
+      retry.disabled = false
+    }
+  }
+
+  retry.onclick = () => void load()
+  toggle.addEventListener('change', () => {
+    if (busy) { toggle.checked = current; return }
+    const next = toggle.checked
+    busy = true
+    toggle.disabled = true
+    void (async () => {
+      try {
+        const { response, data } = await traceFetch('admin/trace/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: next }),
+        })
+        if (!response.ok || data?.ok !== true || typeof data?.enabled !== 'boolean') {
+          throw new Error(traceErrors[data?.error] ?? `保存失败（${response.status}）`)
+        }
+        paintState(data)
+        toast(data.enabled ? '暗水印已开启' : '暗水印已关闭，已截的图仍可核对')
+      } catch (error) {
+        toggle.checked = current
+        toast(error instanceof Error ? error.message : '切换失败', 'error')
+      } finally {
+        busy = false
+        toggle.disabled = false
+      }
+    })()
+  })
+
+  void load()
+  return card('暗水印', [switchRow, meta], {
+    actions: h('div', { class: 'adm-cap-tools' }, state, retry, navLink('操作记录', { view: 'audit', target_type: 'trace' }, { class: 'adm-link' })),
+    className: 'adm-sec-watermark',
+  })
 }
 function screenshotTrace(refresh: () => Promise<void>) {
   const maxBytes = 12 * 1024 * 1024, idleTitle = '拖入、粘贴或点击选择截图'
@@ -4369,7 +4635,7 @@ function screenshotTrace(refresh: () => Promise<void>) {
     upload.disabled = true
     void (async () => {
       const kind = await sniffImage(image)
-      if (picked !== image || seq !== traceSeq) return
+      if (picked !== image || seq !== traceSeq || !form.isConnected) return
       const problem = !kind ? '只支持 PNG 或 JPEG（请传原图，不要改扩展名）' : image.size > maxBytes ? '截图超过 12 MiB' : ''
       upload.disabled = !!problem
       if (problem) result.replaceChildren(note('换一张截图', problem, true))
@@ -4389,14 +4655,35 @@ function screenshotTrace(refresh: () => Promise<void>) {
     if (!picked || upload.disabled) return
     const seq = ++traceSeq, image = picked
     upload.disabled = true; upload.classList.add('is-busy')
-    result.replaceChildren(h('p', { class: 'adm-sub' }, '识别中…'))
+    const statusLine = h('p', { class: 'adm-sub' }, '识别中…')
+    result.replaceChildren(statusLine)
     try {
-      const { response, data } = await traceFetch('admin/trace', { method: 'POST', body: image })
-      if (seq !== traceSeq) return
-      if (!response.ok) throw new Error(traceErrors[data.error] ?? `识别失败（${response.status}）`)
-      result.replaceChildren(data.ok ? traceHit(data, refresh) : note('没有识别到来源', '只有登录状态下的画面带来源标记；过度裁切或压缩也会读不出。'))
+      let { response, data } = await traceFetch('admin/trace?async=1', { method: 'POST', body: image })
+      if (seq !== traceSeq || !form.isConnected) return
+      const startedAt = Date.now()
+      const maxPollMs = 60_000
+      while (response.status === 202) {
+        if (data?.status !== 'decoding' || typeof data?.jobId !== 'string' || !data.jobId.trim()) {
+          throw new Error(traceErrors.decode_unavailable)
+        }
+        const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+        statusLine.textContent = `解码中…（已耗时 ${elapsedSec} 秒，无水印截图完整扫描约需 20 秒）`
+        if (Date.now() - startedAt > maxPollMs) throw new Error(traceErrors.decoder_timeout)
+        await new Promise((resolve) => window.setTimeout(resolve, 1200))
+        if (seq !== traceSeq || !form.isConnected) return
+        ;({ response, data } = await traceFetch(`admin/trace?job=${encodeURIComponent(data.jobId)}`, { method: 'GET', cache: 'no-store' }))
+        if (seq !== traceSeq || !form.isConnected) return
+      }
+      if (!response.ok) throw new Error(traceErrorMessage(data?.error, `识别失败（${response.status}）`))
+      if (data?.ok === true && Number.isFinite(data?.uid)) {
+        result.replaceChildren(traceHit(data, refresh))
+      } else if (data?.ok === false && data?.confidence === 'none') {
+        result.replaceChildren(note('未检出有效水印', '该截图可能来自创建角色页等未启用溯源的界面，或处于未登录状态、被过度裁切压缩。'))
+      } else {
+        throw new Error(traceErrorMessage(data?.error, traceErrors.decode_unavailable))
+      }
     } catch (error) {
-      if (seq !== traceSeq) return
+      if (seq !== traceSeq || !form.isConnected) return
       result.replaceChildren(note('识别失败', error instanceof Error ? error.message : String(error), true))
     } finally {
       if (seq === traceSeq) { upload.disabled = !picked; upload.classList.remove('is-busy') }
@@ -4434,7 +4721,7 @@ function traceHit(data: any, refresh: () => Promise<void>) {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ uid: data.uid, scope, minutes: Number(minutes.value), reason: text }),
         })
-        if (!response.ok || !state.ok) throw new Error(state.accountApplied ? '账户已封禁，但联机封禁失败' : traceErrors[state.error] ?? `操作失败（${response.status}）`)
+        if (!response.ok || !state?.ok) throw new Error(state?.accountApplied ? '账户已封禁，但联机封禁失败' : traceErrorMessage(state?.error, `操作失败（${response.status}）`))
         finished = true
         notice.textContent = `已执行「${label}」`
         toast(`UID ${data.uid} 已${label}`)

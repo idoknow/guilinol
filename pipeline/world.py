@@ -1,5 +1,6 @@
 from airport import airfield, clear_pavement_trees, level_pavement
 from play_region import PlayRegion, preserve_rack_types, restore_protected_tiles
+from world_format import CURRENT as WORLD_FORMAT
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import argparse
@@ -208,7 +209,8 @@ def build(bbox, output, palette, workers=4):
         return terrain[row, col] / 10, surface[row, col]
 
     pavement, airport_buildings = airfield() if play_region else (None, [])
-    from airport import toll_canopies
+    from airport import toll_canopies, treeless_airside
+    treeless = unary_union([pavement, treeless_airside()]) if pavement is not None else None
     canopies = toll_canopies(bounds) if play_region else []
     airport_buildings.extend(canopies)
     raw_foots = raw_overture_footprints(bounds)
@@ -329,6 +331,13 @@ def build(bbox, output, palette, workers=4):
         grade_terminal_lanes(terrain,original,left,top,GRID)
     from station_site import grade_station
     grade_station(terrain, original, surface, left, top, carriageway_mask, sidewalk_mask, road_ctrl)
+    from dudu_grade import grade as grade_dudu
+    grade_dudu(terrain, original, surface, left, top)
+    west_station_level = None
+    if any(entry['id']=='guilin_west_station' and bounds.covers(Point(east,south))
+           for east,south,entry in layout.entries) and raster_bounds.covers(box(-3840,-8704,-3584,-8192)):
+        from west_station_grade import grade as grade_west_station
+        west_station_level = grade_west_station(terrain, original, wet, left, top, GRID, road_ctrl)
     ground_mesh_at = build_ground_mesh_lookup(original, surface, left, top, width, depth)
     if play_region:
         from road_tunnels import corridor_underpasses
@@ -353,7 +362,12 @@ def build(bbox, output, palette, workers=4):
 
     peak_centers = {p['name']: p['center'] for p in peaks['entries']}
     peak_lm_names = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
+    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     def lm_elevation(x, z, entry):
+        if entry['id']=='guilin_west_station' and west_station_level is not None:
+            return round(ground_mesh_at(x,z),2)
+        if entry['id'] == 'shoufo_pagoda':
+            return round(peak_surface.height(x, z, ground_mesh_at(x, z)), 2)
         if entry['id']=='fubo' and '伏波山' in peak_centers:
             return peak_centers['伏波山'][1]
         if entry['id'] in peak_lm_names and peak_lm_names[entry['id']] in peak_centers:
@@ -389,7 +403,6 @@ def build(bbox, output, palette, workers=4):
     if downtown:
         downtown.landmarks(landmarks)
     structural_entries = [entry for entry in landmarks if entry['id'] in (*peak_lm_names, 'guilin_theater')]
-    peak_surface = PeakSurface(output, peaks, left, top, CHUNK)
     @lru_cache(maxsize=262144)
     def structural_ground(east,south):
         return peak_surface.height(east,south,ground_mesh_at(east,south))
@@ -543,8 +556,8 @@ def build(bbox, output, palette, workers=4):
                     geometry.extend([[], [], [], floors])
                 collision = json.dumps(geometry, separators=(',', ':')).encode()
                 tbuf = trees[origin]
-                if tbuf and pavement is not None and pavement.intersects(tile):
-                    tbuf = clear_pavement_trees(tbuf,origin,pavement)
+                if tbuf and treeless is not None and treeless.intersects(tile):
+                    tbuf = clear_pavement_trees(tbuf,origin,treeless)
                 if tbuf and fubo is not None and tile.intersects(fubo.park):
                     tbuf = fubo.walkway_trees(tbuf,origin)
                 if tbuf:
@@ -601,7 +614,7 @@ def build(bbox, output, palette, workers=4):
     if play_region:
         preserve_rack_types(vehicles)
     write_vehicles(output,vehicles,triangles)
-    manifest = dict(version=4,bbox=bbox,origin=[LAT0,LON0],extent=extent,chunkSize=CHUNK,peaks=peaks,atlas=asset('atlas.bin'),
+    manifest = dict(version=4,formatVersion=WORLD_FORMAT,bbox=bbox,origin=[LAT0,LON0],extent=extent,chunkSize=CHUNK,peaks=peaks,atlas=asset('atlas.bin'),
                     vehicles=asset('vehicles.bin'),grid=GRID,overview=dict(step=step, heights=asset('overview.i16'),underlay=asset('underlay.i16'),texture=asset('overview.png'),waterMask=water_bits),chunks=chunks)
     # Hash the full-resolution GL04 fields in wire order, independent of gzip,
     # texture encoders, or whether a chunk elides its redundant underlay.
@@ -627,17 +640,26 @@ def build(bbox, output, palette, workers=4):
     bake_service_streets(output, manifest, palette)
     if play_region:
         from road_tunnels import clear_approach_paving
+        from north_station_paving import bake as bake_north_square
+        bake_north_square(output, manifest, palette)
         clear_approach_paving(output, chunks, underpasses)
         clear_carriageway_trees(output,chunks)
         restore_protected_tiles(output,chunks,landmarks)
         from yulong_passage import open_passage
         open_passage(output, chunks)
-        from peak_sites import trim as trim_peaks
+        from peak_sites import set_back_peaks, trim as trim_peaks
         trim_peaks(output, manifest)
+        set_back_peaks(output, manifest)
         from railway_platforms import bake as bake_platforms
         bake_platforms(output, manifest, play_region.geometry)
     from service_streets import bake_walks
     bake_walks(output, manifest, palette, [layout.exclude, *layout.school_grounds, *layers['water']])
+    if west_station_level is not None:
+        from west_station_grade import pave as pave_west_station
+        pave_west_station(output, manifest, palette)
+    if any(entry['id'] == 'lingui_civic' for entry in landmarks):
+        from lingui_civic_paving import bake_plaza
+        bake_plaza(output, manifest, palette, strict=False)
     write_city_lods(output, manifest)
     from traffic import bake as bake_traffic
     bake_traffic(output, manifest, roads)
@@ -650,6 +672,8 @@ def build(bbox, output, palette, workers=4):
         report = bake_railways(output,manifest)
         from station_roads import bake as bake_station_roads
         bridge_traffic = bake_station_roads(output,manifest,{road.way:road.width for road in roads if road.source=='paired'})
+        from railway_parking import filter_world as clear_railway_parking
+        print('Parking removed from the railway clearance:', clear_railway_parking(output,manifest))
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
         from check_dingjiang_rail_clearance import checked_road_pairs
         verified = checked_road_pairs(output)
@@ -663,6 +687,8 @@ def build(bbox, output, palette, workers=4):
         grade_traffic(output, manifest, bridge_traffic)
     (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
     if play_region:
+        from guihai_vertical import bake as bake_guihai_vertical
+        bake_guihai_vertical(output, manifest)
         from rail_earthworks import bake as bake_rail_earthworks
         bake_rail_earthworks(output, manifest)
         (output/'manifest.json').write_text(json.dumps(manifest,separators=(',',':'))+'\n')
@@ -677,6 +703,21 @@ def build(bbox, output, palette, workers=4):
         final_manifest = json.loads((output/'manifest.json').read_bytes())
         grade_traffic(output, final_manifest, [], ferry_contacts=True)
         fit_shore_banks(output)
+    subprocess.run(['node','--import','tsx','scripts/bake-collector-rails.mjs',output.resolve()],check=True,cwd=Path(__file__).resolve().parents[1])
+    from idok279_patch import patch as patch_streetscape
+    patch_streetscape(output, output.parent / (output.name + '-checks'))
+    if play_region:
+        from guilinnan_road import bake as bake_guilinnan_road
+        finished = json.loads((output/'manifest.json').read_bytes())
+        bake_guilinnan_road(output, finished)
+        (output/'manifest.json').write_text(json.dumps(finished, separators=(',', ':'))+'\n')
+    # IDOK-908: lane heights on each lane's own drawn street, after every step that moves the street.
+    from lane_drawn_heights import bake as bake_lane_heights
+    print('Lane heights on the drawn street:', bake_lane_heights(output))
+    # IDOK-1161: junctions, lane connectors, stop lines, crosswalks, speed limits and signal programmes
+    # (also world step 0003 for packs built from an older anchor).
+    from traffic_rules import apply as bake_traffic_rules
+    bake_traffic_rules(output)
     print(f'{len(chunks)} chunks, {len(footprints)} footprints, {sum(c["bytes"] for c in chunks):,} chunk bytes')
 
 

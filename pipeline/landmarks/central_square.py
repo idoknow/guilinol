@@ -28,11 +28,12 @@ import json
 import math
 from pathlib import Path
 import numpy as np
+import shapely
 import trimesh
 
 from c_kit import landmark_surface
 from nikoniko import Builder, export_landmark
-from plaza_seam import civic_plaza
+from plaza_seam import civic_plaza, polygons
 
 
 GYM_675177179 = [
@@ -45,6 +46,16 @@ GYM_675177179 = [
 
 NE_HALL = json.loads(Path(__file__).with_name('central_square_ne_hall.json').read_text())
 NE_HALL_1493030771 = NE_HALL['footprint']
+
+# West lawns traced from OSM landuse=grass, landmark-local (x, z).
+LAWN_679990101 = [
+    (-108.13, -58.57), (-97.59, -90.56), (-37.69, -69.30), (-48.93, -37.12),
+    (-62.68, -42.00), (-54.36, -64.23), (-86.20, -75.69), (-93.81, -53.63),
+]
+LAWN_1009773239 = [
+    (-127.37, -4.85), (-113.38, -0.03), (-119.96, 18.74), (-90.01, 29.95),
+    (-83.73, 11.20), (-68.71, 16.00), (-77.74, 43.12), (-136.15, 20.20),
+]
 
 SE_ANNEX_675106655 = [
     (90.51, 102.12), (125.32, 127.11), (111.90, 168.48), (51.20, 140.05), (64.88, 100.76),
@@ -71,7 +82,7 @@ def _glass_pyramid(m: Builder, cx, cz, yaw, base_w=7.6, h=4.6):
     for i in range(4):
         c0 = corners[i]
         c1 = corners[(i + 1) % 4]
-        m.mesh([c0, c1, apex], [[0, 1, 2]], 'glass')
+        m.mesh([c0, c1, apex], [[0, 1, 2]], 'glass', collide=True)
         if m.detail:
             m.beam(c0, apex, 0.055, 'alum', sections=4)
             for frac in (0.35, 0.68):
@@ -208,6 +219,31 @@ def _underground_portal(m: Builder, cx, cz, yaw):
     m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
+def _water_column(m: Builder, x, y0, z, h, r_base, r_top):
+    """Tapering translucent jet: wide at the nozzle, thinner at the crest."""
+    segs = 5 if m.detail else 3
+    for k in range(segs):
+        t0, t1 = k / segs, (k + 1) / segs
+        ra = r_base + (r_top - r_base) * t0
+        rb = r_base + (r_top - r_base) * t1
+        m.beam([x, y0 + h * t0, z], [x, y0 + h * t1, z], (ra + rb) / 2, 'water_jet', sections=7 if m.detail else 4)
+
+
+def _water_arc(m: Builder, x, y0, z, yaw, peak, reach):
+    """Parabolic water stream that leaves the nozzle slanting outward and lands back in the basin."""
+    n = 8
+    dx, dz = math.cos(yaw), math.sin(yaw)
+    pts = []
+    for k in range(n + 1):
+        t = k / n
+        out = reach * t
+        up = peak * 4.0 * t * (1.0 - t)
+        pts.append([x + dx * out, y0 + up, z + dz * out])
+    for k in range(n):
+        r = 0.045 + 0.03 * (1.0 - abs(2.0 * (k + 0.5) / n - 1.0))
+        m.beam(pts[k], pts[k + 1], r, 'water_jet', sections=5)
+
+
 def _lattice_floodlight_mast(m: Builder, cx, cz):
     """18 m white steel lattice plaza floodlight tower."""
     m.box(cx, 0.0, cz, 1.6, 0.75, 1.6, 'beige', collide=True)
@@ -270,6 +306,41 @@ def _fire_station(m: Builder, cx, cz, yaw):
     m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
+def _west_lawns(block, wells):
+    """OSM lawns clipped to the block and kept clear of the open stairwells."""
+    keep = block.buffer(-2.1).difference(shapely.union_all(wells).buffer(1.6))
+    return [shapely.Polygon(ring).intersection(keep) for ring in (LAWN_679990101, LAWN_1009773239)]
+
+
+def _lawn(m: Builder, lawn, level):
+    """Granite kerb flush with its turf, both following the deck in 4 m cells."""
+    turf = lawn.buffer(-0.22, join_style='mitre')
+    edge = lawn.boundary.buffer(1e-4)
+
+    def drape(region, mat):
+        west, north, east, south = region.bounds
+        # World-aligned cells split on the terrain diagonal, as in civic_plaza.
+        for col in range(math.floor((west + m.surface.x) / 4), math.ceil((east + m.surface.x) / 4)):
+            for row in range(math.floor((north + m.surface.z) / 4), math.ceil((south + m.surface.z) / 4)):
+                x, z = col * 4 - m.surface.x, row * 4 - m.surface.z
+                for half in ([(x, z), (x + 4, z), (x, z + 4)], [(x + 4, z), (x + 4, z + 4), (x, z + 4)]):
+                    for part in polygons(region.intersection(shapely.Polygon(half))):
+                        for tri in shapely.constrained_delaunay_triangles(part).geoms:
+                            xz = list(shapely.orient_polygons(tri, exterior_cw=True).exterior.coords)[:3]
+                            m.mesh([(px, level(px, pz) + 0.14, pz) for px, pz in xz], [[0, 1, 2]], mat, collide=True)
+                        outline = list(shapely.orient_polygons(part, exterior_cw=False).exterior.coords)
+                        for a, b in zip(outline, outline[1:]):
+                            if not edge.covers(shapely.LineString([a, b])):
+                                continue
+                            # The deck rises to meet the sidewalk; the kerb foot still reaches the terrain below it.
+                            foot = [(px, m.surface.ground(px, pz) - 0.04, pz) for px, pz in (a, b)]
+                            head = [(px, level(px, pz) + 0.14, pz) for px, pz in (b, a)]
+                            m.mesh([*foot, *head], [[0, 2, 1], [0, 3, 2]], 'beige', collide=True)
+
+    drape(turf, 'hedge')
+    drape(lawn.difference(turf), 'beige')
+
+
 def build_central_square(m: Builder):
     m.surface = landmark_surface('central_square')
     # ------------------------------------------------------------------
@@ -287,7 +358,18 @@ def build_central_square(m: Builder):
     mask = polygon(next(entry['flatten']['polygon'] for entry in catalog if entry['id']=='central_square'))
     frontage = mask.difference(mask.buffer(-4))
     portals = _xxg_portals()
-    civic_plaza(m, plaza_ring, frontage, holes=[_portal_hole_ring(*p) for p in portals] if m.detail else None)
+    # Pave the block up to the gymnasium: the axial rectangle alone leaves bare terrain wedges inside the street frontage.
+    block = shapely.affinity.translate(mask, -m.surface.x, -m.surface.z)
+    west = shapely.Polygon([_ax_pt(a, c) for a, c in ((-150, -90), (92, -90), (92, 90), (-150, 90))])
+    paved = shapely.Polygon(plaza_ring).union(block.intersection(west))
+    wells = [shapely.Polygon(_portal_hole_ring(*p)) for p in portals]
+    lawns = _west_lawns(block, wells)
+    # The deck stops just inside each lawn kerb, so the two surfaces never overlap.
+    holes = [*(lawn.buffer(-0.25) for lawn in lawns), *(wells if m.detail else [])]
+    zhongshan_side = shapely.Polygon([_ax_pt(a, c) for a, c in ((-150, -70), (-100, -70), (-100, 75), (-150, 75))])
+    level = civic_plaza(m, paved, frontage, holes=holes, match_terrain=True, close_gaps=zhongshan_side)
+    for lawn in lawns:
+        _lawn(m, lawn, level)
 
     # ------------------------------------------------------------------
     # 2. Circular Musical Fountain Assembly Plaza (center at along=+22, across=0)
@@ -295,17 +377,23 @@ def build_central_square(m: Builder):
     fcx, fcz = _ax_pt(22.0, 0.0)
     m.cylinder_y(fcx, 0.06, 0.04, fcz, 39.5, 'beige', sections=32 if m.detail else 14)
     m.cylinder_y(fcx, 0.10, 0.03, fcz, 35.5, 'pave', sections=32 if m.detail else 14)
+    # Dry-deck nozzle field + shallow basin: the water is translucent liquid (arched
+    # streams, a rising centre column, spray mist), never a solid pillar.
     m.cylinder_y(fcx, 0.13, 0.08, fcz, 12.5, 'dark', sections=24 if m.detail else 10)
-    m.cylinder_y(fcx, 0.21, 0.06, fcz, 9.2, 'glass', sections=20 if m.detail else 10)
-    m.cylinder_y(fcx, 0.25, 3.8, fcz, 0.09, 'white_lit', sections=8 if m.detail else 5)
+    m.cylinder_y(fcx, 0.21, 0.04, fcz, 9.2, 'water', sections=20 if m.detail else 10)
+    _water_column(m, fcx, 0.25, fcz, 4.6, 0.24, 0.11)
     if m.detail:
         for ring_r, jet_h, count in ((3.6, 2.3, 8), (7.4, 1.35, 14)):
             for i in range(count):
                 ang = i * (2 * math.pi / count)
                 jx = fcx + math.cos(ang) * ring_r
                 jz = fcz + math.sin(ang) * ring_r
-                m.cylinder_y(jx, 0.24, jet_h, jz, 0.055, 'white_lit', sections=6)
                 m.cylinder_y(jx, 0.21, 0.08, jz, 0.22, 'bronze', sections=6)
+                _water_arc(m, jx, 0.29, jz, ang, jet_h, 0.9 + jet_h * 0.55)
+    else:
+        for i in range(6):
+            ang = i * math.pi / 3.0
+            _water_arc(m, fcx + math.cos(ang) * 5.0, 0.29, fcz + math.sin(ang) * 5.0, ang, 1.8, 1.6)
 
     for side in (-1, 1):
         crescent = []
@@ -365,6 +453,8 @@ def build_central_square(m: Builder):
             for row in (-46.0, -60.0, -74.0):
                 # col 26 (not 24) keeps the row -74 planters clear of the open W1/W2 stairwells.
                 for col in (26.0, 36.0):
+                    if side < 0 and row < -50.0:
+                        continue  # OSM lawn way/679990101 covers these beds.
                     bx, bz = _ax_pt(row, side * col)
                     m.pose = (bx, 0.06, bz, AXIS_YAW)
                     m.box(0, 0.0, 0, 6.6, 0.38, 6.6, 'beige', collide=True)

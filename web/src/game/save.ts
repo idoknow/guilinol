@@ -7,11 +7,13 @@ import {readPacks, type Pack} from '../smoke/data'
  *  - Non-destructive migration of legacy `localStorage['glol.stamps']` (never deletes old key; dual-writes on spot unlock;
  *    never silently injects cash for legacy stamps — rewards are gated once per spot via `economy.claimedSpotBounties`).
  *  - Corrupt JSON backup to `localStorage['glol.save.v1.corrupt']` + safe default reset + toast notification.
+ *  - Schema versions and the v1->v2 migration chain live in `lib/save-schema.ts` (shared with the server); a save
+ *    from a newer client is read best-effort and its raw text backed up to `glol.save.v1.newer` (docs/cloud-save.md).
  *  - Strict field sanitization & clamping (money, battery/durability, model upgrade caps <= 70 km/h, valid equipped fallback;
  *    `activeTestRide` is NEVER serialized).
  *  - Immediate sync persist for transactions; 1500ms throttled persist + pagehide/visibilitychange flush for telemetry;
  *    QuotaExceededError trims `txHistoryRing` to 16 and retries once before propagating failure for rollback.
- *  - Deterministic offline-guest <-> cloud save merger (`mergeCloudAndLocalSave`) + 64 KiB payload guard.
+ *  - Deterministic local <-> cloud save merger (`mergeCloudAndLocalSave`; money and items stay cloud-authoritative) + 64 KiB payload guard.
  */
 
 import {AVATAR_KEY, sanitizeAvatar, type Avatar} from '../../../lib/avatar'
@@ -23,25 +25,37 @@ import {
   MAX_SAFE_MONEY,
   OUTFIT_ITEMS_BY_ID,
   OUTFIT_PRESETS_BY_ID,
+  attributeVisualPurchases,
   clampPersonalUpgrades,
   createDefaultVisualForModel,
+  defaultOwnedVisualIds,
+  expandOwnedVisualIds,
   isPersonalEbikeModelId,
+  legacyOwnedVisualIds,
+  sanitizeOwnedVisualIds,
   type EquippedOutfit,
   type OutfitSlot,
   type PersonalEbikeModelId,
   type PersistedEbikeVisual,
 } from './catalog'
 import {
-  _commitPersistedSlice,
+  _commitPersistedSlice as commitSliceRaw,
   emit,
   type OwnedPersonalEbike,
   type WardrobeState,
 } from './state'
+import {withOwner} from '../state-owner'
+import {SAVE_SCHEMA_VERSION as SCHEMA_VERSION, migrateSave} from '../../../lib/save-schema'
+
+// IDOK-929：钱包、衣柜、车库等存档状态归 wallet（commerce.ts + save.ts）；别的模块调本文件导出的命令。
+const _commitPersistedSlice = (patch: Parameters<typeof commitSliceRaw>[0]) => withOwner('wallet', () => commitSliceRaw(patch))
 
 export const SAVE_STORAGE_KEY = 'glol.save.v1'
 export const SAVE_CORRUPT_BACKUP_KEY = 'glol.save.v1.corrupt'
 export const LEGACY_STAMPS_KEY = 'glol.stamps'
-export const SAVE_SCHEMA_VERSION = 2
+export const SAVE_SCHEMA_VERSION = SCHEMA_VERSION
+/** 比本客户端更新的存档在第一次覆盖前备份到这里（例如旧标签页读到新版本写的档）。 */
+export const SAVE_NEWER_BACKUP_KEY = 'glol.save.v1.newer'
 export const TX_HISTORY_RING_LIMIT = 64
 export const TX_HISTORY_QUOTA_FALLBACK_LIMIT = 16
 export const TELEMETRY_SAVE_THROTTLE_MS = 1500
@@ -99,10 +113,29 @@ export interface SaveMetaBlock {
 }
 
 import {emptyFishing, readFishing, type FishingSave} from '../fishing/save-block'
+import {emptyAchievements, mergeAchievements, readAchievements, type AchievementSave} from '../achievements/store'
+import {emptyCards, mergeCards, readCards, type CardsSave} from '../cards/save-block'
+import {mergeOnboarding, readOnboarding, type OnboardingSave} from '../onboarding/save-block'
+import {
+  emptyCheckpoints,
+  mergeCheckpoints,
+  sanitizeCheckpoints,
+  type CheckpointRecord,
+  type CheckpointsSaveBlock,
+} from './checkpoints-state'
+import { replayMode } from '../sim/replay-guard.ts'
+
+export type {CheckpointRecord, CheckpointsSaveBlock} from './checkpoints-state'
+export {emptyCheckpoints, sanitizeCheckpoints, mergeCheckpoints} from './checkpoints-state'
 
 export interface LocalSaveV1 {
   fishing: FishingSave
+  cards: CardsSave
+  /** 新手引导（IDOK-903）：只有新角色才有；没有 = 老玩家，Guilin Pass 默认已持有。 */
+  onboarding?: OnboardingSave
   [AVATAR_KEY]?: Avatar
+  /** 成就：成就点 / 解锁 / 统计 / 称号与装饰（IDOK-643）。 */
+  achievements: AchievementSave
   schemaVersion: 2
   money: number
   owned: string[]
@@ -117,6 +150,8 @@ export interface LocalSaveV1 {
   }
   economy: SaveEconomyBlock
   saveMeta: SaveMetaBlock
+  /** IDOK-501 存档点：记录过的点 + 活跃点 + 删除墓碑（随 schemaVersion 2 走云存档）。 */
+  checkpoints: CheckpointsSaveBlock
 }
 
 export interface StorageLike {
@@ -226,16 +261,24 @@ function sanitizePersonalVehicle(idKey: string, raw: unknown, nowMs: number): Ow
     typeof raw.purchasedAt === 'number' && Number.isFinite(raw.purchasedAt) && raw.purchasedAt > 0
       ? Math.trunc(raw.purchasedAt)
       : nowMs
+  const visual = sanitizeVisual(modelId, raw.visual)
   return {
     id,
     modelId,
     ...(typeof raw.nickname === 'string' && raw.nickname.trim() ? {nickname: raw.nickname.trim().slice(0, 24)} : {}),
     purchasedAt,
+    ...(isPlainObject(raw.parking) && [raw.parking.x,raw.parking.y,raw.parking.z,raw.parking.yaw].every(Number.isFinite)
+      ? {parking:{x:Number(raw.parking.x),y:Number(raw.parking.y),z:Number(raw.parking.z),yaw:Number(raw.parking.yaw)}} : {}),
+    ...(typeof raw.lastRiddenAt==='number' && Number.isFinite(raw.lastRiddenAt) ? {lastRiddenAt: raw.lastRiddenAt} : {}),
     batteryPct: clampPct(raw.batteryPct, 100),
     durabilityPct: clampPct(raw.durabilityPct, 100),
     odometerKm: clampNonNegativeFloat(raw.odometerKm, 0),
     upgrades: clampPersonalUpgrades(modelId, isPlainObject(raw.upgrades) ? raw.upgrades : undefined),
-    visual: sanitizeVisual(modelId, raw.visual),
+    visual,
+    // IDOK-1115：旧档没有该字段，按当前外观回填（流水回填在 normalizeSave 里补）。
+    ownedVisualIds: Array.isArray(raw.ownedVisualIds)
+      ? expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...sanitizeOwnedVisualIds(modelId, raw.ownedVisualIds)])
+      : expandOwnedVisualIds(modelId, [...defaultOwnedVisualIds(modelId), ...legacyOwnedVisualIds(modelId, visual)]),
   }
 }
 
@@ -280,6 +323,30 @@ function sanitizeWardrobe(raw: unknown): WardrobeState {
   }
 }
 
+/**
+ * IDOK-1115 旧档流水回填：本地流水环里该账号买过（未退款）的 `ebike_visual:<id>`，
+ * 车库里只有一辆车能装时补登到那辆车（只补没有 ownedVisualIds 字段的旧车辆）。
+ */
+function backfillVisualsFromRing(
+  vehicles: Record<string, OwnedPersonalEbike>,
+  legacy: ReadonlySet<string>,
+  ring: readonly LedgerTxRecord[],
+): void {
+  const net = new Map<string, number>()
+  for (const tx of ring) {
+    if (!tx.refId.startsWith('ebike_visual:')) continue
+    const id = tx.refId.slice('ebike_visual:'.length)
+    if (tx.kind === 'purchase' && tx.delta < 0) net.set(id, (net.get(id) ?? 0) + 1)
+    else if (tx.kind === 'refund') net.set(id, (net.get(id) ?? 0) - 1)
+  }
+  const bought = [...net].filter(([, n]) => n > 0).map(([id]) => id)
+  for (const [vehicleId, ids] of Object.entries(attributeVisualPurchases(vehicles, bought))) {
+    const v = vehicles[vehicleId]
+    if (!v || !legacy.has(vehicleId)) continue
+    v.ownedVisualIds = expandOwnedVisualIds(v.modelId, [...v.ownedVisualIds, ...ids])
+  }
+}
+
 function sanitizeTxRing(raw: unknown, limit = TX_HISTORY_RING_LIMIT): LedgerTxRecord[] {
   if (!Array.isArray(raw)) return []
   const out: LedgerTxRecord[] = []
@@ -310,6 +377,8 @@ function sanitizeTxRing(raw: unknown, limit = TX_HISTORY_RING_LIMIT): LedgerTxRe
 export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
   return {
     fishing: emptyFishing(),
+    achievements: emptyAchievements(),
+    cards: emptyCards(),
     schemaVersion: SAVE_SCHEMA_VERSION,
     packs: [],
     money: DEFAULT_START_MONEY,
@@ -332,6 +401,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
       missionHistory: {},
       txHistoryRing: [],
     },
+    checkpoints: emptyCheckpoints(),
     saveMeta: {
       cloudRevision: 0,
       lastSyncedAt: null,
@@ -343,7 +413,7 @@ export function createDefaultSave(nowMs = Date.now()): LocalSaveV1 {
 export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
   const vehicles: Record<string, OwnedPersonalEbike> = {}
   for (const [id, v] of Object.entries(save.garage.vehicles)) {
-    vehicles[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}
+    vehicles[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}, ownedVisualIds: [...v.ownedVisualIds]}
   }
   const missionHistory: Record<string, MissionHistoryEntry> = {}
   for (const [id, h] of Object.entries(save.economy.missionHistory)) {
@@ -352,6 +422,9 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
   return {
     schemaVersion: SAVE_SCHEMA_VERSION,
     fishing: structuredClone(save.fishing ?? emptyFishing()),
+    achievements: structuredClone(save.achievements ?? emptyAchievements()),
+    cards: readCards(save.cards),
+    ...(save.onboarding ? {onboarding: {...save.onboarding}} : {}),
     [AVATAR_KEY]: sanitizeAvatar(save[AVATAR_KEY]),
     packs: readPacks(save.packs),
     money: save.money,
@@ -383,6 +456,11 @@ export function cloneSave(save: LocalSaveV1): LocalSaveV1 {
       missionHistory,
       txHistoryRing: save.economy.txHistoryRing.map(tx => ({...tx})),
     },
+    checkpoints: {
+      records: save.checkpoints.records.map(r => ({...r})),
+      activeId: save.checkpoints.activeId,
+      removed: {...save.checkpoints.removed},
+    },
     saveMeta: {...save.saveMeta},
   }
 }
@@ -400,11 +478,14 @@ export function mirrorOwnedModels(vehicles: Record<string, OwnedPersonalEbike>, 
 /**
  * Sanitizes and upgrades an arbitrary parsed object (v1 or v2) into a guaranteed-valid `LocalSaveV1` (schemaVersion: 2).
  */
-export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSaveV1; migratedFrom?: string} {
-  if (!isPlainObject(raw)) return {save: createDefaultSave(nowMs)}
+export function sanitizeSave(input: unknown, nowMs = Date.now()): {save: LocalSaveV1; migratedFrom?: string; newer?: true} {
+  if (!isPlainObject(input)) return {save: createDefaultSave(nowMs)}
 
-  const rawSchema = raw.schemaVersion
-  const migratedFrom = rawSchema === undefined || rawSchema === 1 ? 'v1' : undefined
+  // 结构迁移走 lib/save-schema.ts 的版本链；更新版本的存档尽力按当前结构读取，并告知调用方别直接覆盖。
+  const migrated = migrateSave(input)
+  const raw: Record<string, unknown> = migrated.ok ? migrated.save : input
+  const migratedFrom = migrated.ok && migrated.from < SAVE_SCHEMA_VERSION ? `v${migrated.from}` : undefined
+  const newer = !migrated.ok && migrated.reason === 'newer_version'
   const money = clampMoney(raw.money, DEFAULT_START_MONEY)
   const updatedAt =
     typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
@@ -416,11 +497,15 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
   const wardrobe = sanitizeWardrobe(raw.wardrobe)
 
   const vehicles: Record<string, OwnedPersonalEbike> = {}
+  const legacyVisualVehicles = new Set<string>()
   const rawGarage = isPlainObject(raw.garage) ? raw.garage : null
   if (rawGarage && isPlainObject(rawGarage.vehicles)) {
     for (const [key, entry] of Object.entries(rawGarage.vehicles)) {
       const cleaned = sanitizePersonalVehicle(key, entry, updatedAt)
-      if (cleaned) vehicles[cleaned.id] = cleaned
+      if (cleaned) {
+        vehicles[cleaned.id] = cleaned
+        if (!isPlainObject(entry) || !Array.isArray(entry.ownedVisualIds)) legacyVisualVehicles.add(cleaned.id)
+      }
     }
   }
 
@@ -439,7 +524,9 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
         odometerKm: 0,
         upgrades: clampPersonalUpgrades(kind, null),
         visual: createDefaultVisualForModel(kind),
+        ownedVisualIds: defaultOwnedVisualIds(kind),
       }
+      legacyVisualVehicles.add(id)
       presentModels.add(kind)
     }
   }
@@ -509,6 +596,9 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     if (!missionHistory[mid]) missionHistory[mid] = {count, lastAt: updatedAt}
   }
 
+  const txHistoryRing = sanitizeTxRing(rawEco?.txHistoryRing)
+  if (legacyVisualVehicles.size) backfillVisualsFromRing(vehicles, legacyVisualVehicles, txHistoryRing)
+
   const rawMeta = isPlainObject(raw.saveMeta) ? raw.saveMeta : null
   const cloudRevision =
     rawMeta && typeof rawMeta.cloudRevision === 'number' && Number.isFinite(rawMeta.cloudRevision) && rawMeta.cloudRevision >= 0
@@ -522,6 +612,9 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
 
   const save: LocalSaveV1 = {
     fishing: readFishing(raw.fishing),
+    achievements: readAchievements(raw.achievements),
+    cards: readCards(raw.cards),
+    ...(readOnboarding(raw.onboarding) ? {onboarding: readOnboarding(raw.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     money,
     owned: mirrorOwnedModels(vehicles, rawOwned),
@@ -531,7 +624,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     [AVATAR_KEY]: sanitizeAvatar(raw[AVATAR_KEY]),
     packs: readPacks(raw.packs),
     wardrobe,
-    garage: {activeVehicleId, vehicles},
+    garage: {activeVehicleId, vehicles: Object.fromEntries(Object.entries(vehicles).map(([id, v]) => [id, {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}]))},
     economy: {
       helicopterTours: typeof rawEco?.helicopterTours === 'number' && Number.isSafeInteger(rawEco.helicopterTours) ? Math.max(0, rawEco.helicopterTours) : 0,
       claimedSpotBounties,
@@ -540,8 +633,9 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
       sharedEbikeCompState,
       completedMissionCounts,
       missionHistory,
-      txHistoryRing: sanitizeTxRing(rawEco?.txHistoryRing),
+      txHistoryRing,
     },
+    checkpoints: sanitizeCheckpoints(raw.checkpoints),
     saveMeta: {
       cloudRevision,
       lastSyncedAt,
@@ -549,7 +643,7 @@ export function sanitizeSave(raw: unknown, nowMs = Date.now()): {save: LocalSave
     },
   }
 
-  return {save, ...(migratedFrom ? {migratedFrom} : {})}
+  return {save, ...(migratedFrom ? {migratedFrom} : {}), ...(newer ? {newer: true as const} : {})}
 }
 
 function readLegacyStamps(storage: StorageLike | null): string[] {
@@ -597,6 +691,13 @@ export function getActiveSaveSnapshot(): Readonly<LocalSaveV1> {
   return activeSave
 }
 
+/**
+ * 把成就块挂到内存存档上：不写盘、不动 updatedAt。下一次真正的存档写入会顺带带走它。
+ */
+export function stageAchievements(block: AchievementSave): void {
+  activeSave = {...activeSave, achievements: structuredClone(block)}
+}
+
 export function setSaveStorageForTest(storage: StorageLike | null): void {
   activeStorage = storage
   if (throttleTimer !== null) {
@@ -618,7 +719,9 @@ export function persistSaveSync(candidate: LocalSaveV1, storageOverride?: Storag
   const storage = resolveStorage(storageOverride)
   const toWrite = cloneSave(candidate)
   toWrite.owned = mirrorOwnedModels(toWrite.garage.vehicles, toWrite.owned)
-  if (!storage) {
+  // IDOK-936: a ?replay page keeps the save in memory only, so the player's real save (and the cloud copy synced
+  // from it) never picks up the replayed session (docs/replay.md).
+  if (!storage || (replayMode && !storageOverride)) {
     activeSave = toWrite
     return true
   }
@@ -714,7 +817,16 @@ export function loadLocalSave(storageOverride?: StorageLike | null, nowMs = Date
     } catch {
       parseOk = false
     }
-    if (!parseOk) {
+    let upgraded: ReturnType<typeof sanitizeSave> | null = null
+    if (parseOk) {
+      // 清洗代码遇到意料之外的结构也不能白屏：按损坏处理。
+      try {
+        upgraded = sanitizeSave(parsed, nowMs)
+      } catch {
+        upgraded = null
+      }
+    }
+    if (!upgraded) {
       try {
         if (persist) storage?.setItem(SAVE_CORRUPT_BACKUP_KEY, rawText)
         corruptBackedUp = true
@@ -723,7 +835,11 @@ export function loadLocalSave(storageOverride?: StorageLike | null, nowMs = Date
       source = 'default'
       dispatchSaveToast('检测到本地存档损坏，已为您重置安全档案')
     } else {
-      const upgraded = sanitizeSave(parsed, nowMs)
+      if (upgraded.newer && persist) {
+        try {
+          storage?.setItem(SAVE_NEWER_BACKUP_KEY, rawText)
+        } catch {}
+      }
       save = upgraded.save
       migratedFrom = upgraded.migratedFrom
       source = 'local'
@@ -811,7 +927,10 @@ export function validateCloudPayload(payload: unknown): {ok: true; save: LocalSa
 }
 
 /**
- * Deterministic lossless merge for offline guest <-> signed-in cloud saves (docs/commerce-shops-spec.md §1.3).
+ * Deterministic merge of a local save into the signed-in cloud save.
+ * Progress (spots, missions, achievements, checkpoints, onboarding) is merged losslessly. Money and owned items
+ * (wardrobe, vehicles, cigarette packs, sellable fishing catches, the money ledger ring) always come from the cloud side: there are no guest
+ * accounts, the server wallet and purchase ledger are authoritative, and local data never turns into credit (IDOK-1117).
  */
 export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSaveV1, nowMs = Date.now()): LocalSaveV1 {
   const local = sanitizeSave(localRaw, nowMs).save
@@ -819,8 +938,6 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
 
   const spotsFound = uniqueStrings([...cloud.spotsFound, ...local.spotsFound])
   const missionsDone = uniqueStrings([...cloud.missionsDone, ...local.missionsDone])
-  const ownedItemIds = uniqueStrings([...cloud.wardrobe.ownedItemIds, ...local.wardrobe.ownedItemIds])
-  const ownedPresetIds = uniqueStrings([...cloud.wardrobe.ownedPresetIds, ...local.wardrobe.ownedPresetIds])
   const claimedSpotBounties = uniqueStrings([...cloud.economy.claimedSpotBounties, ...local.economy.claimedSpotBounties])
   const claimedMissionFirstClear = uniqueStrings([...cloud.economy.claimedMissionFirstClear, ...local.economy.claimedMissionFirstClear])
   const claimedSharedEbikeComp = uniqueStrings([...cloud.economy.claimedSharedEbikeComp, ...local.economy.claimedSharedEbikeComp]).slice(-512)
@@ -856,64 +973,35 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
     completedMissionCounts[id] = Math.max(completedMissionCounts[id] ?? 0, missionHistory[id].count)
   }
 
-  // Merge personal vehicles by modelId/id: retain all distinct models; for same model keep higher upgrades / odometer.
-  const byModel = new Map<PersonalEbikeModelId, OwnedPersonalEbike>()
-  const scoreVehicle = (v: OwnedPersonalEbike) =>
-    (v.upgrades.motorLevel + v.upgrades.controllerLevel + v.upgrades.batteryLevel) * 1_000_000 +
-    Math.round(v.odometerKm * 100)
-  for (const v of [...Object.values(cloud.garage.vehicles), ...Object.values(local.garage.vehicles)]) {
-    const existing = byModel.get(v.modelId)
-    if (!existing || scoreVehicle(v) > scoreVehicle(existing)) {
-      byModel.set(v.modelId, {...v, upgrades: {...v.upgrades}, visual: {...v.visual}})
-    }
-  }
-  const vehicles: Record<string, OwnedPersonalEbike> = {}
-  for (const v of byModel.values()) vehicles[v.id] = v
-
   const newer = local.updatedAt >= cloud.updatedAt ? local : cloud
   const older = newer === local ? cloud : local
+  const vehicles = cloud.garage.vehicles
   const activeVehicleId =
     (newer.garage.activeVehicleId && vehicles[newer.garage.activeVehicleId] ? newer.garage.activeVehicleId : null) ??
-    (older.garage.activeVehicleId && vehicles[older.garage.activeVehicleId] ? older.garage.activeVehicleId : null) ??
+    (cloud.garage.activeVehicleId && vehicles[cloud.garage.activeVehicleId] ? cloud.garage.activeVehicleId : null) ??
     Object.keys(vehicles)[0] ??
     null
 
-  // Merge tx rings deduplicated by idempotencyKey and sorted chronologically.
-  const txMap = new Map<string, LedgerTxRecord>()
-  for (const tx of [...cloud.economy.txHistoryRing, ...local.economy.txHistoryRing]) {
-    if (!txMap.has(tx.idempotencyKey)) txMap.set(tx.idempotencyKey, {...tx})
-  }
-  const txHistoryRing = [...txMap.values()]
-    .sort((a, b) => a.at - b.at)
-    .slice(-TX_HISTORY_RING_LIMIT)
-
-  // Money conflict resolution: take newer side's balance + credit any distinct unsynced reward txs from older side.
-  const newerTxIds = new Set(newer.economy.txHistoryRing.map(tx => tx.txId))
-  let unsyncedRewardDelta = 0
-  for (const tx of older.economy.txHistoryRing) {
-    if (tx.kind === 'reward' && tx.delta > 0 && !tx.refId.startsWith('fishing:') && !newerTxIds.has(tx.txId)) {
-      unsyncedRewardDelta += tx.delta
-    }
-  }
-  const mergedMoney = clampMoney(newer.money + Math.min(unsyncedRewardDelta, 20_000), newer.money)
-
   const merged: LocalSaveV1 = {
-    fishing: readFishing(newer.fishing),
+    fishing: readFishing(cloud.fishing),
+    achievements: mergeAchievements(local.achievements, cloud.achievements),
+    cards: mergeCards(readCards(local.cards), readCards(cloud.cards)),
+    ...(mergeOnboarding(local.onboarding, cloud.onboarding) ? {onboarding: mergeOnboarding(local.onboarding, cloud.onboarding)} : {}),
     schemaVersion: SAVE_SCHEMA_VERSION,
     [AVATAR_KEY]: newer[AVATAR_KEY] ?? older[AVATAR_KEY],
-    packs: readPacks(newer.packs),
-    money: mergedMoney,
-    owned: mirrorOwnedModels(vehicles, [...cloud.owned, ...local.owned]),
+    packs: readPacks(cloud.packs),
+    money: cloud.money,
+    owned: mirrorOwnedModels(vehicles, cloud.owned),
     spotsFound,
     missionsDone,
     updatedAt: Math.max(nowMs, local.updatedAt, cloud.updatedAt),
     wardrobe: {
-      ownedItemIds,
-      ownedPresetIds,
-      equipped: {...newer.wardrobe.equipped},
+      ownedItemIds: [...cloud.wardrobe.ownedItemIds],
+      ownedPresetIds: [...cloud.wardrobe.ownedPresetIds],
+      equipped: {...cloud.wardrobe.equipped},
       autoHelmetOnRide: newer.wardrobe.autoHelmetOnRide,
     },
-    garage: {activeVehicleId, vehicles},
+    garage: {activeVehicleId, vehicles: Object.fromEntries(Object.entries(vehicles).map(([id, v]) => [id, {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}]))},
     economy: {
       helicopterTours: Math.max(local.economy.helicopterTours, cloud.economy.helicopterTours),
       claimedSpotBounties,
@@ -922,8 +1010,9 @@ export function mergeCloudAndLocalSave(localRaw: LocalSaveV1, cloudRaw: LocalSav
       sharedEbikeCompState,
       completedMissionCounts,
       missionHistory,
-      txHistoryRing,
+      txHistoryRing: cloud.economy.txHistoryRing.map(tx => ({...tx})),
     },
+    checkpoints: mergeCheckpoints(local.checkpoints, cloud.checkpoints),
     saveMeta: {
       cloudRevision: Math.max(cloud.saveMeta.cloudRevision, local.saveMeta.cloudRevision),
       lastSyncedAt: nowMs,

@@ -8,114 +8,78 @@
 //
 // The module is pure TypeScript with no three.js or DOM dependency, so node tests import it directly.
 
-export type SignalColor = 'green' | 'yellow' | 'red'
-export type SignalPhaseSpec = {lanes: number[], green: number, yellow: number}
-export type SignalSpec = {node: number, group: number, offset: number, phases: SignalPhaseSpec[]}
+import {
+  DEFAULT_ALL_RED_SEC,
+  createSignalPlan,
+  type SignalColor,
+  type SignalGroupPlan,
+  type SignalLegacyState,
+  type SignalPhaseSpec,
+  type SignalPlanSet,
+  type SignalSpec,
+  type SignalStateFull,
+} from '../../../lib/traffic-core/signals.mjs'
 
-/** Which phase a signal node is serving, and for how long. */
-export type SignalState = {
-  /** Index into `spec.phases` of the phase that currently has right of way. */
-  phase: number
-  /** Colour shown to the lanes of that phase; every other lane at the node is red. */
-  color: 'green' | 'yellow'
-  /** Seconds until `color` changes. */
-  remaining: number
-  /** Full cycle length in seconds. */
-  cycle: number
-}
+export {DEFAULT_ALL_RED_SEC}
+export type {SignalColor, SignalPhaseSpec, SignalSpec, SignalStateFull}
 
-type Compiled = {
-  spec: SignalSpec
-  cycle: number
-  /** Cumulative phase end times within one cycle, seconds. */
-  ends: number[]
-  /** laneId -> bitmask of phase indexes that serve it. */
-  lanes: Map<number, number>
-}
+/** Which phase a signal node is serving, and for how long (legacy summary; see `heads` for every head). */
+export type SignalState = SignalLegacyState
 
-function compile(spec: SignalSpec): Compiled {
-  const ends: number[] = []
-  const lanes = new Map<number, number>()
-  let cycle = 0
-  spec.phases.forEach((phase, index) => {
-    cycle += phase.green + phase.yellow
-    ends.push(cycle)
-    for (const lane of phase.lanes) lanes.set(lane, (lanes.get(lane) ?? 0) | (1 << index))
-  })
-  return {spec, cycle, ends, lanes}
-}
-
-/** Fixed-time signal programme for a set of nodes. Lookups allocate nothing. */
+/**
+ * Signal programmes for a set of nodes. The arithmetic lives in `lib/traffic-core/signals.mjs`
+ * (shared with rt, the API server and node tests); this class only keeps the browser-side API.
+ * Lookups allocate nothing.
+ */
 export class SignalPlan {
-  private readonly nodes = new Map<number, Compiled>()
-  private readonly scratch: SignalState = {phase: 0, color: 'green', remaining: 0, cycle: 0}
+  private readonly set: SignalPlanSet
 
-  constructor(specs?: Iterable<SignalSpec>) {
-    if (specs) this.add(specs)
+  constructor(specs?: Iterable<SignalSpec | SignalGroupPlan>) {
+    this.set = createSignalPlan(specs ?? [])
   }
 
   /** Registers signals; a node already present keeps its first programme. Returns how many were new. */
-  add(specs: Iterable<SignalSpec>): number {
-    let added = 0
-    for (const spec of specs) {
-      if (this.nodes.has(spec.node) || !spec.phases.length) continue
-      const compiled = compile(spec)
-      if (!(compiled.cycle > 0)) continue
-      this.nodes.set(spec.node, compiled)
-      added++
-    }
-    return added
+  add(specs: Iterable<SignalSpec | SignalGroupPlan>): number {
+    return this.set.add(specs)
   }
 
   get size(): number {
-    return this.nodes.size
+    return this.set.size
   }
 
   has(node: number): boolean {
-    return this.nodes.has(node)
+    return this.set.has(node)
   }
 
   spec(node: number): SignalSpec | undefined {
-    return this.nodes.get(node)?.spec
+    return this.set.spec(node) as SignalSpec | undefined
   }
 
   nodeIds(): IterableIterator<number> {
-    return this.nodes.keys()
+    return this.set.nodeIds()
   }
 
   /**
-   * Active phase at `time`. Returns a shared scratch object unless `out` is given:
+   * Active phase at `time` (seconds). Returns a shared scratch object unless `out` is given:
    * read it before the next call, or pass your own `out` to keep it.
    */
-  state(node: number, time: number, out: SignalState = this.scratch): SignalState | null {
-    const compiled = this.nodes.get(node)
-    if (!compiled) return null
-    const {spec, cycle, ends} = compiled
-    // Not `((t % c) + c) % c`: adding `c` rounds away the last ulp just before a boundary.
-    let local = (time + spec.offset) % cycle
-    if (local < 0) local += cycle
-    let index = 0
-    while (index < ends.length - 1 && local >= ends[index]) index++
-    const phase = spec.phases[index]
-    const into = local - (index ? ends[index - 1] : 0)
-    out.phase = index
-    out.cycle = cycle
-    if (into < phase.green) {
-      out.color = 'green'
-      out.remaining = phase.green - into
-    } else {
-      out.color = 'yellow'
-      out.remaining = phase.green + phase.yellow - into
-    }
-    return out
+  state(node: number, time: number, out?: SignalState): SignalState | null {
+    return this.set.state(node, time, out)
   }
 
   /** Colour a lane arriving at `node` sees at `time`; `null` when the node has no signal. */
   color(node: number, lane: number, time: number): SignalColor | null {
-    const compiled = this.nodes.get(node)
-    if (!compiled) return null
-    const state = this.state(node, time)!
-    return (compiled.lanes.get(lane) ?? 0) & (1 << state.phase) ? state.color : 'red'
+    return this.set.color(node, lane, time)
+  }
+
+  /** Pedestrian light walking along (dx, dz): green, flash (finish, do not start), red; `null` = no crosswalk that way. */
+  pedestrian(node: number, dx: number, dz: number, time: number): 'green' | 'flash' | 'red' | null {
+    return this.set.pedestrian(node, dx, dz, time)
+  }
+
+  /** Every head of the node's junction (round, arrows, pedestrian) with colour and seconds left. */
+  heads(node: number, time: number, out?: SignalStateFull): SignalStateFull | null {
+    return this.set.heads(node, time, out)
   }
 }
 
@@ -129,8 +93,23 @@ export class SignalPlan {
  * (no wall clock), so tests and headless fast-forward stay deterministic.
  */
 export class SignalClock {
+  private value = 0
+  /**
+   * World time in seconds (IDOK-1161). The client sets this to the server-synced world clock
+   * (`worldNow() / 1000`), so every mode — online, offline, tour, verify — reads the same lights.
+   * Without a source (node tests) the clock is driven by `SignalDriver`s as before.
+   */
+  source: (() => number) | null = null
+
   /** Seconds. Signal offsets from the world data are added on top of this. */
-  now = 0
+  get now(): number {
+    return this.source ? this.source() : this.value
+  }
+
+  set now(value: number) {
+    this.value = value
+  }
+
   /** Bumped on every accepted advance. */
   revision = 0
   /** Rank of the driver that last moved the clock. */

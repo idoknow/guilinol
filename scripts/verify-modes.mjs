@@ -15,9 +15,10 @@ try {
   const shops = [[-924.31,-104.93],[-780.05,-160.08]]
   const go = pos=>page.evaluate(([x,z])=>window.viewer.walkTo(x,z,0,'verify-modes'),pos)
   const switchTo = async mode=>{
+    // IDOK-1173：「菜单」打开左侧菜单，在「切换模式」页点模式卡（游戏内不再回封面切模式）。
     await page.click('.btn-menu')
-    await page.click(`[data-umami-event="home-${mode}"]`)
-    await page.waitForFunction(()=>!document.body.hasAttribute('data-home'))
+    await page.click(`.pm-mode[data-mode="${mode}"]`)
+    await page.waitForFunction(()=>!document.body.hasAttribute('data-home')&&!document.body.hasAttribute('data-pause-menu'))
   }
   const capture = async mode=>{
     if (!process.env.MODE_CAPTURES) return

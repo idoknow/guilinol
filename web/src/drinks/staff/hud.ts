@@ -1,3 +1,4 @@
+import { playModules, type PlayModule } from '../../play-module.ts'
 import type { CraftBenchSnapshot, CraftStage } from './craft.ts'
 import type { ShiftSummaryData } from './economy.ts'
 import { iceShortLabel, sugarShortLabel, type CraftDrinkRecipe, type CraftIconId, type PrepSlotSpec } from './recipes.ts'
@@ -21,6 +22,8 @@ export interface DrinksStaffHudOptions {
   readonly onResumeShift: () => void
   readonly onToggleBgmMute: () => void
   readonly isBgmMuted: () => boolean
+  /** 值班但尚在前厅时一键直达工位（未提供则不显示「进工位」键）。 */
+  readonly onEnterWorkstation?: () => void
 }
 
 export interface DrinksStaffHudController {
@@ -143,7 +146,9 @@ function paneFor(b: CraftBenchSnapshot): PaneId {
 }
 
 function stepLabels(r: CraftDrinkRecipe): readonly string[] {
-  return ['备料', r.pour.mode === 'soft_serve' ? '打旋' : '注液', r.finish.kind === 'skip' ? '留纹' : '调', '封口']
+  const finishLabel =
+    r.finish.kind === 'skip' ? '留纹' : r.finish.kind === 'shake' ? '摇匀' : '加顶'
+  return ['备料', r.pour.mode === 'soft_serve' ? '打旋' : '注液', finishLabel, '封口']
 }
 
 function taskLabel(b: CraftBenchSnapshot): string {
@@ -198,9 +203,11 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   rush.hidden = true
   const keys = h('span', 'dsb-keys')
   const muteBtn = h('button', 'dsb-key', { type: 'button', 'data-staff-action': 'bgm-mute', 'aria-pressed': 'false' }, '静音')
+  const enterBtn = h('button', 'dsb-key dsb-key--line', { type: 'button', 'data-staff-action': 'enter-station' }, '进工位')
+  enterBtn.hidden = true
   const openBtn = h('button', 'dsb-key dsb-key--paper', { type: 'button', 'data-staff-action': 'open-craft' }, '做茶')
   const outBtn = h('button', 'dsb-key', { type: 'button', 'data-staff-action': 'clock-out' }, '收工')
-  keys.append(muteBtn, openBtn, outBtn)
+  keys.append(muteBtn, enterBtn, openBtn, outBtn)
   bar.append(duty, money, cups, streak, rush, keys)
 
   /* ---------- B. 宣纸挂票条 ---------- */
@@ -420,7 +427,6 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   let dumpPointer: number | null = null
   let lastBeatsDone = 0
   let beatActive = false
-  let rafId = 0
 
   interface SlotRefs {
     readonly btn: HTMLButtonElement
@@ -474,6 +480,9 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     switch (actEl.getAttribute('data-staff-action')) {
       case 'bgm-mute':
         opts.onToggleBgmMute()
+        break
+      case 'enter-station':
+        opts.onEnterWorkstation?.()
         break
       case 'open-craft':
         opts.onOpenCraft()
@@ -576,9 +585,7 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
   dumpBtn.addEventListener('pointerleave', onDumpPointerEnd as EventListener)
   dumpBtn.addEventListener('contextmenu', preventDefault)
 
-  /* ---------- 116 BPM 节拍环（rAF 读 getBeatPhase） ---------- */
-  const hasRaf = (): boolean => typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
-
+  /* ---------- 116 BPM 节拍环（主循环经 playModules 每帧读 getBeatPhase，IDOK-930） ---------- */
   function paintBeat(): void {
     let phase = 0
     try {
@@ -591,29 +598,19 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
     setClass(beat, 'is-beat', Math.min(phase, 1 - phase) < 0.085)
   }
 
-  function beatFrame(): void {
-    rafId = 0
-    if (disposed || !beatActive) return
-    paintBeat()
-    rafId = window.requestAnimationFrame(beatFrame)
+  const beatModule: PlayModule = {
+    name: 'drinks-staff-beat',
+    resources: {owner: 'module', renderer: 'none'},
+    runsWhileCityPaused: true,
+    update() { if (!disposed && beatActive) paintBeat() },
   }
 
   function setBeatActive(on: boolean): void {
-    if (on === beatActive) {
-      if (on && !hasRaf()) paintBeat()
-      return
-    }
+    if (on) paintBeat()
+    if (on === beatActive) return
     beatActive = on
-    if (on) {
-      if (hasRaf()) {
-        if (!rafId) rafId = window.requestAnimationFrame(beatFrame)
-      } else {
-        paintBeat()
-      }
-    } else if (rafId) {
-      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId)
-      rafId = 0
-    }
+    if (on) playModules.enter(beatModule, undefined)
+    else playModules.exit(beatModule)
   }
 
   /* ---------- A. 值班匾 ---------- */
@@ -635,6 +632,10 @@ export function mountDrinksStaffHud(opts: DrinksStaffHudOptions): DrinksStaffHud
       muted = false
     }
     setAttr(muteBtn, 'aria-pressed', muted ? 'true' : 'false')
+    setHidden(
+      enterBtn,
+      !opts.onEnterWorkstation || !snap.onDuty || snap.inBackstage || snap.craftingOpen || snap.settlingOpen,
+    )
     setHidden(openBtn, snap.craftingOpen || snap.settlingOpen)
     setText(openBtn, snap.bench ? '续做' : '做茶')
     setAttr(openBtn, 'aria-disabled', !snap.bench && snap.tickets.length === 0 ? 'true' : null)

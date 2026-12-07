@@ -1,0 +1,33 @@
+/* 120 急救状态签（IDOK-950）：屏幕顶部居中的一枚小签，不挡画面中央和道路；墨青漆面 + 红蓝闪点。 */
+.amb-pill {
+  position: fixed;
+  z-index: 30;
+  top: calc(env(safe-area-inset-top) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 6px 14px 6px 10px;
+  border-radius: var(--ui-plaque-r, 4px);
+  background: var(--ui-plaque, rgba(20, 32, 29, .88));
+  border: 1px solid rgba(255, 92, 92, .45);
+  color: var(--ui-paper, #f4efe2);
+  font: 600 14px/1.3 "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .25);
+}
+.amb-pill[hidden] { display: none; }
+.amb-pill-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff3b3b;
+  box-shadow: 0 0 10px #ff3b3b;
+  animation: amb-dot 1s steps(1) infinite;
+}
+@keyframes amb-dot { 0% { background: #ff3b3b; box-shadow: 0 0 10px #ff3b3b } 50% { background: #3a6cff; box-shadow: 0 0 10px #3a6cff } }
+@media (max-width: 560px) { .amb-pill { font-size: 13px; top: calc(env(safe-area-inset-top) + 50px); } }

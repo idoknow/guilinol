@@ -15,7 +15,7 @@ registerHooks({
   },
 })
 
-const { APPEAL, BUG, kinds, photosOptional } = await import('../lib/feedback-contract.ts')
+const { APPEAL, BUG, hasPlace, kinds, photosOptional, validView } = await import('../lib/feedback-contract.ts')
 const { ll2xz, xz2ll } = await import('../lib/projection.ts')
 const {
   FEEDBACK_MAX_X,
@@ -43,6 +43,8 @@ test('核心不变量：任意状态下只要底部提示为可提交（countEmp
               ...base,
               supplement: false,
               bodyText: kind === APPEAL ? '当时正常骑行被误判，麻烦核实' : '复现步骤说明',
+              // 封禁申诉自 IDOK-664 起必填账号 UID
+              ...(kind === APPEAL ? { appealUid: '100002' } : {}),
             })
             if (!presentation.countEmpty) {
               assert.deepEqual(
@@ -134,12 +136,12 @@ test('非 bug 非申诉类型在缺少游戏视角时文案明确提示先截游
 test('坐标安全兜底：越界、NaN、Infinity 与缺失位置都钳制回合法反馈边界', () => {
   assert.deepEqual(clampFeedbackPosition(null), { x: 0, z: 0 })
   assert.deepEqual(clampFeedbackPosition({ x: Number.NaN, z: Number.POSITIVE_INFINITY }), { x: 0, z: 0 })
-  assert.deepEqual(clampFeedbackPosition({ x: 9999, z: -8888 }), { x: FEEDBACK_MAX_X, z: -FEEDBACK_MAX_Z })
+  assert.deepEqual(clampFeedbackPosition({ x: 99999, z: -88888 }), { x: FEEDBACK_MAX_X, z: -FEEDBACK_MAX_Z })
 
   for (const input of [
     null,
     { lat: Number.NaN, lon: 110.3 },
-    xz2ll(5000, -6000),
+    xz2ll(50000, -60000),
     xz2ll(-3072, 3328),
     xz2ll(-120, 340),
   ]) {
@@ -163,6 +165,21 @@ test('坐标安全兜底：越界、NaN、Infinity 与缺失位置都钳制回�
   const pt = ll2xz(payload.lat, payload.lon)
   assert.ok(Math.abs(pt.x) <= FEEDBACK_MAX_X + 1e-6)
   assert.ok(Math.abs(pt.z) <= FEEDBACK_MAX_Z + 1e-6)
+})
+
+test('IDOK-886：老城区方框以外（翠竹路、临桂西缘）的视角也能提交反馈', () => {
+  const view = (x, z) => ({
+    mode: 'walk', x, y: 160, z, ...xz2ll(x, z), alt: 160, yaw: 10, pitch: -5, heading: 350, fov: 60,
+    target: null, landmark_id: null, build: 'a'.repeat(40),
+  })
+  const cuizhu = ll2xz(25.264, 110.26948)
+  assert.ok(Math.abs(cuizhu.x) > 3072, '翠竹路在旧方框外')
+  for (const [x, z] of [[cuizhu.x, cuizhu.z], [-26000, 9000], [12500, -9800]]) {
+    assert.ok(validView(view(x, z)), `view at ${x},${z} rejected`)
+    const loc = xz2ll(x, z)
+    assert.deepEqual(safeFeedbackLocation(loc), loc, `location at ${x},${z} was clamped`)
+  }
+  assert.equal(validView(view(FEEDBACK_MAX_X + 10, 0)), false)
 })
 
 test('后端 POST /api/feedback 对游戏 bug 放行 view:null，仍拦截非可选类型 view:null 与非法 view', async () => {
@@ -265,7 +282,7 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
   )
   assert.deepEqual(
     validateFeedbackSubmit({
-      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42',
+      kind: APPEAL, hasItem: false, supplement: false, hasSelection: false, useDefaultShot: false, photoCount: 0, canCapture: true, bodyText: '网络波动误封请核实', banRecordId: 'legacy-42', appealUid: '100002',
     }),
     { ok: true, needsAutoCapture: false },
   )
@@ -282,4 +299,17 @@ test('Opus 终审回归项：申诉隐藏默认游戏画面、补充信息校验
     }),
     { ok: true, needsAutoCapture: true },
   )
+})
+
+test('IDOK-663 附带位置：只有 bug 可关，关掉后不带坐标、视角、朝向', () => {
+  const at = { lat: 25.29, lon: 110.29 }, view = { heading: 10, landmark_id: 'x' }
+  const bug = buildFeedbackDraftPayload({ kind: BUG, title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(bug.view, null)
+  assert.equal(bug.heading, null)
+  assert.equal(bug.landmark_id, null)
+  assert.equal(hasPlace(bug), false)
+  const other = buildFeedbackDraftPayload({ kind: '外观不像', title: 't', body: 'b', location: at, view, withoutPlace: true })
+  assert.equal(other.lat, at.lat)
+  assert.equal(other.view, view)
+  assert.equal(hasPlace({ ...at, view: null }), true)
 })

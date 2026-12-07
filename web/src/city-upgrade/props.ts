@@ -129,7 +129,7 @@ function loadSrgbTex(url: string, onLoad?: (tex: THREE.Texture) => void): THREE.
 
 interface SharedResources {
   eavesWallsMat: THREE.MeshStandardMaterial
-  acGeom: THREE.BoxGeometry
+  acGeom: THREE.BufferGeometry
   acTex: THREE.CanvasTexture
   acMat: THREE.MeshStandardMaterial
   fasciaMap: THREE.Texture
@@ -157,20 +157,65 @@ function createSharedResources(
   eavesWallsMat.customProgramCacheKey = () => 'city-upgrade-eaves-walls-v1'
 
   const acCanvas = document.createElement('canvas')
-  acCanvas.width = 128; acCanvas.height = 96
+  acCanvas.width = 256; acCanvas.height = 192
   const ctx = acCanvas.getContext('2d')!
-  ctx.fillStyle = '#dadcd8'; ctx.fillRect(0, 0, 128, 96)
-  ctx.strokeStyle = '#9aa0a4'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, 124, 92)
-  ctx.fillStyle = '#2d3135'; ctx.beginPath(); ctx.arc(44, 48, 30, 0, Math.PI * 2); ctx.fill()
-  ctx.strokeStyle = '#6c7278'; ctx.lineWidth = 2.5
-  for (let y = 20; y <= 76; y += 7) { ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(72, y); ctx.stroke() }
-  ctx.fillStyle = '#aeb4b8'; ctx.fillRect(88, 22, 28, 12); ctx.fillRect(88, 42, 28, 30)
+  // Weathered off-white enamel casing with top rain streak & rust tint
+  const bodyGrad = ctx.createLinearGradient(0, 0, 0, 192)
+  bodyGrad.addColorStop(0, '#c7cac4'); bodyGrad.addColorStop(0.18, '#dcded9'); bodyGrad.addColorStop(0.85, '#d1d4ce'); bodyGrad.addColorStop(1, '#b8bcb6')
+  ctx.fillStyle = bodyGrad; ctx.fillRect(0, 0, 256, 192)
+  // Top metal lid overhang seam & authentic Guilin humid rust streaks along lid, bottom edge & brackets
+  ctx.fillStyle = '#a3a8ac'; ctx.fillRect(0, 0, 256, 12)
+  ctx.fillStyle = 'rgba(132, 74, 40, 0.42)'; ctx.fillRect(0, 12, 256, 12)
+  ctx.fillStyle = 'rgba(116, 62, 34, 0.36)'; ctx.fillRect(6, 168, 244, 22)
+  for (const rx of [28, 64, 152, 204]) {
+    const g = ctx.createLinearGradient(0, 14, 0, 118)
+    g.addColorStop(0, 'rgba(122, 62, 30, 0.45)')
+    g.addColorStop(1, 'rgba(122, 62, 30, 0.0)')
+    ctx.fillStyle = g
+    ctx.fillRect(rx, 14, 10, 104)
+  }
+  ctx.strokeStyle = '#8b9196'; ctx.lineWidth = 4; ctx.strokeRect(2, 2, 252, 188)
+  // Circular dark fan cavity + 3 curved turbine blades + crisp concentric & horizontal wire guard
+  const fx = 92, fy = 102, fr = 62
+  ctx.fillStyle = '#1e2226'; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2); ctx.fill()
+  ctx.fillStyle = '#343a40'
+  for (let bi = 0; bi < 3; bi++) {
+    const a = bi * (Math.PI * 2 / 3) + 0.35
+    ctx.beginPath(); ctx.ellipse(fx + Math.cos(a) * 24, fy + Math.sin(a) * 24, 28, 12, a, 0, Math.PI * 2); ctx.fill()
+  }
+  ctx.fillStyle = '#484f56'; ctx.beginPath(); ctx.arc(fx, fy, 13, 0, Math.PI * 2); ctx.fill()
+  ctx.strokeStyle = '#737980'; ctx.lineWidth = 2.4
+  for (const r of [24, 42, 58]) { ctx.beginPath(); ctx.arc(fx, fy, r, 0, Math.PI * 2); ctx.stroke() }
+  for (let y = fy - 54; y <= fy + 54; y += 10) { ctx.beginPath(); ctx.moveTo(fx - 58, y); ctx.lineTo(fx + 58, y); ctx.stroke() }
+  // Right service panel, subtle brand plate, louvers & mounting bracket swatch band at very bottom-right
+  ctx.strokeStyle = '#9aa0a4'; ctx.lineWidth = 2; ctx.strokeRect(172, 26, 68, 146)
+  ctx.fillStyle = '#8f969c'; ctx.fillRect(184, 38, 44, 14)
+  ctx.fillStyle = '#60666c'
+  for (let y = 70; y <= 142; y += 9) ctx.fillRect(182, y, 48, 4)
+  ctx.fillStyle = '#33383e'; ctx.fillRect(236, 172, 20, 20) // dark iron swatch UV corner for brackets
   const acTex = new THREE.CanvasTexture(acCanvas)
   acTex.colorSpace = THREE.SRGBColorSpace
-  const acGeom = new THREE.BoxGeometry(0.78, 0.54, 0.30)
-  const acMat = new THREE.MeshStandardMaterial({ map: acTex, roughness: 0.62, metalness: 0.12 })
+  // Composite AC condenser + twin L-shaped dark steel brackets merged into ONE geometry (0 extra draw calls!)
+  const acPos: number[] = [], acNor: number[] = [], acUv: number[] = [], acIdx: number[] = []
+  const addUvBox = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, u0: number, v0: number, u1: number, v1: number) => {
+    const hx = sx * 0.5, hy = sy * 0.5, hz = sz * 0.5
+    const q = (a: V3, b: V3, c: V3, d: V3) => pushUvQuad(acPos, acNor, acUv, acIdx, a, b, c, d, u0, v0, u1, v1)
+    const p000: V3 = [cx - hx, cy - hy, cz - hz], p100: V3 = [cx + hx, cy - hy, cz - hz], p110: V3 = [cx + hx, cy + hy, cz - hz], p010: V3 = [cx - hx, cy + hy, cz - hz]
+    const p001: V3 = [cx - hx, cy - hy, cz + hz], p101: V3 = [cx + hx, cy - hy, cz + hz], p111: V3 = [cx + hx, cy + hy, cz + hz], p011: V3 = [cx - hx, cy + hy, cz + hz]
+    q(p001, p101, p111, p011); q(p100, p000, p010, p110)
+    q(p011, p111, p110, p010); q(p000, p100, p101, p001)
+    q(p101, p100, p110, p111); q(p000, p001, p011, p010)
+  }
+  addUvBox(0, 0, 0, 0.78, 0.54, 0.30, 0.01, 0.08, 0.99, 0.99)
+  // Twin L-shaped dark steel support brackets beneath AC condenser
+  for (const bx of [-0.28, 0.28]) {
+    addUvBox(bx, -0.29, 0.0, 0.04, 0.036, 0.34, 0.94, 0.01, 0.99, 0.06)
+    addUvBox(bx, -0.43, -0.15, 0.04, 0.28, 0.04, 0.94, 0.01, 0.99, 0.06)
+  }
+  const acGeom = makeUvGeom(acPos, acNor, acUv, acIdx)
+  const acMat = new THREE.MeshStandardMaterial({ map: acTex, roughness: 0.56, metalness: 0.20 })
   acMat.onBeforeCompile = shader => shareAtmosphere(shader)
-  acMat.customProgramCacheKey = () => 'city-upgrade-ac-v1'
+  acMat.customProgramCacheKey = () => 'city-upgrade-ac-v2'
 
   const res: SharedResources = {
     eavesWallsMat,
@@ -238,8 +283,9 @@ diffuseColor.rgb *= 1.0 + spW * 0.045;
         `#include <emissivemap_fragment>
 float signSunFacing = clamp(dot(normalize(vSignWorldNormal), normalize(uSun)), 0.0, 1.0);
 float signDayFill = mix(0.175, 0.075, smoothstep(0.05, 0.65, signSunFacing)) * (1.0 - uNight);
-totalEmissiveRadiance *= (uNight * 0.96);
-totalEmissiveRadiance += diffuseColor.rgb * signDayFill;`,
+float signLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+float boardGlow = mix(0.30, 0.10, smoothstep(0.30, 0.76, signLum));
+totalEmissiveRadiance = min(vec3(0.90), totalEmissiveRadiance * (uNight * 1.06) + diffuseColor.rgb * (uNight * boardGlow)) + diffuseColor.rgb * signDayFill;`,
       )
   }
   res.fasciaMat.customProgramCacheKey = () => 'city-upgrade-fascias-v2'
@@ -370,9 +416,9 @@ function resolveEaveClearance(eave: EaveTuple, fascias: FasciaTuple[], idx: numb
     return { idx, x1, z1, x2, z2, y: yAdj, nx: enx, nz: enz, kind, reach, drop, thick }
   }
 
-  reach = 0.50
-  drop = 0.14
-  thick = 0.04
+  reach = 0.66
+  drop = 0.19
+  thick = 0.045
   // Press alley awning cleanly below fascia bottom (0.10m physical gap + unobstructed eye-level ray)
   const yAdj = Math.min(ey, minFBot - 0.10)
   if (ey - yAdj > 1.35) return null
@@ -409,7 +455,17 @@ function buildEavesAndWalls(
   const awningColors = [hexRgb(0x535e69), hexRgb(0x525e57), hexRgb(0x6b5350), hexRgb(0x5c6063)]
 
   for (let i = 0; i < resolvedEaves.length; i++) {
-    const { idx: origIdx, x1, z1, x2, z2, y, nx, nz, kind, reach, drop, thick } = resolvedEaves[i]
+    const { idx: origIdx, x1: rawX1, z1: rawZ1, x2: rawX2, z2: rawZ2, y, nx, nz, kind, reach, drop, thick } = resolvedEaves[i]
+    // Inset kind===1 alley awnings >=0.16m from edge corners so they never poke past building walls
+    let x1 = rawX1, z1 = rawZ1, x2 = rawX2, z2 = rawZ2
+    const rawLen = Math.hypot(rawX2 - rawX1, rawZ2 - rawZ1)
+    if (kind !== 0 && rawLen > 1.2) {
+      const inset = Math.min(0.18, rawLen * 0.08) / rawLen
+      x1 = rawX1 + (rawX2 - rawX1) * inset
+      z1 = rawZ1 + (rawZ2 - rawZ1) * inset
+      x2 = rawX2 - (rawX2 - rawX1) * inset
+      z2 = rawZ2 - (rawZ2 - rawZ1) * inset
+    }
 
     const aTop: V3 = [x1, y, z1], bTop: V3 = [x2, y, z2]
     const cTop: V3 = [x2 + nx * reach, y - drop, z2 + nz * reach]
@@ -430,6 +486,24 @@ function buildEavesAndWalls(
       const rD: V3 = [x1 + nx * 0.14, y + 0.14, z1 + nz * 0.14]
       pushQuad(pos, nor, col, idx, rA, rD, rC, rB, ridgeWhite)
       pushQuad(pos, nor, col, idx, rD, [x1 + nx * 0.14, y, z1 + nz * 0.14], [x2 + nx * 0.14, y, z2 + nz * 0.14], rC, ridgeWhite)
+    } else {
+      // Alley/shop awning front valance drop lip + twin steel support struts (0 extra draw calls)
+      const valDrop = 0.16
+      const v0: V3 = [dBot[0], dBot[1] - valDrop, dBot[2]]
+      const v1: V3 = [cBot[0], cBot[1] - valDrop, cBot[2]]
+      const valCol: V3 = [topCol[0] * 0.88, topCol[1] * 0.88, topCol[2] * 0.88]
+      pushQuad(pos, nor, col, idx, dBot, v0, v1, cBot, valCol)
+      pushQuad(pos, nor, col, idx, cBot, v1, v0, dBot, underCol)
+      const dx = x2 - x1, dz = z2 - z1, elen = Math.hypot(dx, dz)
+      if (elen > 1.2) {
+        const yaw = Math.atan2(nx, nz)
+        const strutCol = hexRgb(0x30363c)
+        for (const t of [0.08, 0.92]) {
+          const sx = x1 + dx * t + nx * (reach * 0.45)
+          const sz = z1 + dz * t + nz * (reach * 0.45)
+          pushBox(pos, nor, col, idx, sx, y - drop - thick - 0.12, sz, 0.04, 0.04, reach * 0.82, strutCol, yaw)
+        }
+      }
     }
   }
 
@@ -888,23 +962,35 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
     lastCam.set(Infinity, Infinity, Infinity)
   }
 
-  function update(camera: THREE.PerspectiveCamera, activeKeys: Set<string>, streetRadius: number, force = false): void {
+  function update(camera: THREE.PerspectiveCamera, activeKeys: Set<string>, streetRadius: number, force = false): boolean {
     if (!isCityUpgradeEnabled()) {
       root.visible = false
       if (mounted.size) {
         for (const key of Array.from(mounted.keys())) unmountShard(key)
       }
-      return
+      return false
     }
     root.visible = true
 
     for (const key of mounted.keys()) {
       if (!activeKeys.has(key)) unmountShard(key)
     }
+    const maxMountsPerFrame = compactTextures && !force ? 1 : Infinity
+    let mountedThisFrame = 0
+    let deferredMounts = false
     for (const key of activeKeys) {
       if (!mounted.has(key)) {
         const shard = getLoadedShard(key)
-        if (shard) mountShard(key, shard)
+        if (!shard) {
+          deferredMounts = true
+          continue
+        }
+        if (mountedThisFrame >= maxMountsPerFrame) {
+          deferredMounts = true
+          continue
+        }
+        mountShard(key, shard)
+        mountedThisFrame++
       }
     }
 
@@ -913,7 +999,7 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
       lastRadius !== streetRadius ||
       camera.position.distanceToSquared(lastCam) >= 4 ||
       lastQuat.angleTo(camera.quaternion) >= 0.015
-    if (!moved) return
+    if (!moved) return deferredMounts
     lastCam.copy(camera.position)
     lastQuat.copy(camera.quaternion)
     lastRadius = streetRadius
@@ -966,6 +1052,7 @@ export function mountCityUpgradeProps(scene: THREE.Scene) {
       }
       entry.group.visible = anyVis
     }
+    return deferredMounts
   }
 
   const offToggle = onCityUpgradeToggle(on => {

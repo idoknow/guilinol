@@ -1,50 +1,77 @@
 # 红绿灯：唯一真源
 
-全城红绿灯只有一份相位算法和一只时钟，都在 `web/src/traffic/signals.ts`。车流、执勤区车流、灯头显示、玩法判定、验证探针都从这里读，任何模块不得再自己写周期取模或自己计时。
+> 状态：现行
+> 负责范围：红绿灯方案生成、求值与时钟唯一真源，路口交规数据，以及车流、灯头、路面设施的验证命令
+> 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 最后核对：2026-12-07
 
-## 数据
+规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 1、2 节为准（IDOK-1159）。全城红绿灯只有**一份方案、一个求值器、一只时钟**：
 
-路网每个 cell（`public/world/roads/<col>_<row>.json.gz`）的 `signals` 数组，一项一个信号节点：
+- 方案由管线 `pipeline/traffic_rules.py` 生成，写进世界包路网（浏览器读），再由 `scripts/export-signal-plans.mjs` 导出成 `lib/signal-plans.json`（rt 公交车队、API 服务的运营面板读）。两边带同一个版本号 `v` / `version`。
+- 求值器是纯 JS 的 `lib/traffic-core/signals.mjs`，浏览器、rt、API 服务、node 测试跑同一个文件。
+- 时钟是世界时间（服务端时钟，epoch）：相位 = f(世界时间, 方案)。所有玩家同一时刻看到同样的灯色，rt 或页面重启都不会跳相。
+
+任何模块不得再自己写周期取模或自己计时。
+
+## 路口交规数据（路网 `junctions`）
+
+世界步骤 `pipeline/world-steps/0003-traffic-rules.json` 就地改写 `roads/graph.json.gz` 和每个 cell，可重复运行（结果不变）。全量构建 `pipeline/world.py` 最后也会跑。每个 cell 带中心落在该 cell ±260 m 内的路口（与车道同一规则）。
+
+| 字段 | 含义 |
+|---|---|
+| `id` / `n` | 路口主节点；`n` 是路口全部节点（信号组扩展到 55 m 内的连接段，或相距 < 15 m 的无信号节点簇） |
+| `r` | 汇入道路最高等级：motorway 6、trunk 5、primary 4、secondary 3、tertiary 2、unclassified/residential 1、service/living_street 0。无信号路口低等级让高等级，同级让右方 |
+| `p` | 路口区域多边形（扁平 `[x,z,…]`，≤ 8 点）：停止线以内，车辆不得停在里面 |
+| `a` | 进口道 `[车道 id 从左到右, stopS, connectors]`。`stopS` 是停止线到车道起点的米数，负数表示停止线在上游车道上（进口车道太短）。`connectors` 两两一组 `[出口车道 id, 去向 + 4 × 车道序号]`，去向 0 左、1 掉头、2 直行、3 右 |
+| `i` | 路口内部连接车道（信号方案里是 `free`，一直放行） |
+| `signal` / `crosswalks` | 信号组 id；人行横道 `{a, b, approach?, inferred?}`，OSM 有画线的用画线位置，没有的按停止线外侧推断并标 `inferred` |
+
+- 车道去向：OSM 没有 `turn:lanes`，按规则表推断。1 条车道全部去向；2 条：左道左转+掉头+直行，右道直行+右转；≥ 3 条：最左车道左转+掉头（左转专用道），中间直行，最右直行+右转。
+- 停止线：信号进口 = 清空横向车道（按夹角折算）+ 1 m + 4 m 人行横道；无信号进口沿用原来的 1.5–4.8 m。街面车流（`sim-junctions.ts` 的 `compileJunctionRealism`）读这里的 `stopS`，旧世界包没有时照旧现算。
+- 车道 `limit`（km/h）：OSM `maxspeed` 优先（`pipeline/data/traffic-osm.json`，由 `python pipeline/traffic_rules.py extract-osm raw/osm-2026-11.json` 从原始 OSM 抽取）；没有时 service/living_street 与无中心线道路 30，单向单车道 50，其余 60。转弯、掉头限速由车辆核心处理。车辆行为改造前 `speedKmh` 不变。
+
+## 信号方案（路网 `signals`、`lib/signal-plans.json`）
+
+每个信号节点一项（同一路口的节点方案相同），`lib/signal-plans.json` 按路口合并为 `{version, plans: [{nodes, …}]}`：
 
 ```json
-{"node": 626322720, "group": 626322720, "offset": 22,
- "phases": [{"lanes": [9366, 9381], "green": 18, "yellow": 3},
-            {"lanes": [610, 9420],  "green": 18, "yellow": 3}]}
+{"node": 480331822, "group": 480331822, "offset": 0, "cycle": 100, "v": "b0f8074c6b",
+ "phases": [{"kind": "main", "lanes": [9870, 10791], "green": 50, "yellow": 3, "allRed": 2, "flash": 3, "ped": [4, 5], "pedClear": 5},
+            {"kind": "left", "lanes": [3949], "green": 15, "yellow": 3, "allRed": 2, "flash": 3}],
+ "heads": [{"type": "round", "approach": 0, "lanes": [9870]}, {"type": "left", "approach": 0, "lanes": [3949]}, {"type": "ped", "crosswalk": 4}],
+ "crosswalks": [{"a": [-1604.4, 898.5], "b": [-1607.9, 895.0], "inferred": true}],
+ "free": [53, 3663], "nightFlash": true, "streets": ["中山中路"], "wave": {"street": "中山中路", "after": 626322720, "metres": 412}}
 ```
 
-- 定时控制：相位依次放行，周期 = 各相位 `green + yellow` 之和。
-- `lanes` 是驶向该节点、在该相位有路权的车道 id；不在当前相位里的车道一律红灯。
-- 车道 id 每次重建路网都会重新编号。代码里不要写死车道 id；要按方向取灯就按相位序号读 `citySignalState(node).phase`。
-- `offset` 秒加在时钟上，用来错开相邻路口。
-- 同一节点出现在多个 cell 里时方案一致（全量 687 条 / 152 个节点已核对）。
+- 相位依次放行，周期 = 各相位 `green + yellow + allRed`，60–120 s（按进口数和左转相位数）。黄灯 3 s、全红 2 s、绿灯最后 3 s 绿闪、机动车最短绿 15 s。
+- `kind`：`main` 直行+右转（共用车道的左转按圆灯放行、让行）；`left` 左转箭头（只放左转专用道）；`ped` 行人专用相位（只有一个方向轴的路口，例如路段中的行人信号）。顺序：主路直行 → 主路左转 → 次路直行 → 次路左转。同一轴只放对向或平行的进口，Y 形汇入的两个进口不会同时放行。
+- 行人灯：横道在与它垂直的轴直行时放行。行人绿灯和该相位同时开始，`pedClear` 秒红闪（按 1.2 m/s 走完横道，5–20 s），在机动车黄灯开始时结束；左转箭头相位行人全红。
+- `offset`：同一主干道上相距 300–800 m 的路口按 40 km/h 设绿波（`wave`，共用最长周期，主相位补绿）；其余路口用确定性哈希。
+- `nightFlash`：最高等级低于 secondary 的路口在世界时间 00:00–06:00 黄闪，行人灯熄灭，车辆按无信号路口让行。
+- `free`：路口内部连接车道，一直是绿灯。
 
 ## 接口
 
 | 要做什么 | 用什么 |
 |---|---|
-| 某车道此刻的灯色 | `citySignalColor(node, lane)` → `'green' \| 'yellow' \| 'red' \| null` |
-| 路口当前相位、剩余秒数 | `citySignalState(node, out?)` → `{phase, color, remaining, cycle}` |
-| 任意时刻的灯色（预测、回放、测试） | `citySignals.color(node, lane, time)` |
-| 已加载的信号节点 | `citySignals.nodeIds()`、`citySignals.spec(node)` |
-| 当前信号时间 | `citySignalClock.now` |
+| 某车道此刻的灯色（车辆逻辑） | `citySignalColor(node, lane)` → `'green' \| 'yellow' \| 'red' \| null`；绿闪算绿，夜间黄闪算绿 |
+| 路口所有灯头此刻的状态 | `citySignals.heads(node, citySignalClock.now)` → `{version, phase, kind, stage, remaining, night, heads: [{type, approach, crosswalk, color, remaining}]}`；机动车灯 `green/greenFlash/yellow/red/yellowFlash`，行人灯 `green/redFlash/red/off` |
+| 任意世界时间（ms）的完整状态 | `signalState(plan, worldTimeMs)`（`lib/traffic-core/signals.mjs`） |
+| 行人朝某方向过街的灯 | `citySignals.pedestrian(node, dx, dz, time)` → `'green' \| 'flash' \| 'red' \| null` |
+| 路口当前相位摘要 | `citySignalState(node, out?)` → `{phase, color, remaining, cycle}` |
+| 已加载的信号节点 / 方案 | `citySignals.nodeIds()`、`citySignals.spec(node)` |
+| 当前信号时间 | `citySignalClock.now`（秒，世界时间） |
+| 路网交规数据 | `web/src/traffic/junction-data.ts`：`bakedStopLines`、`laneMoves` |
+| 场上所有灯头（圆灯/左箭头/行人灯）的位置、朝向、灯色、剩余秒 | `signalHeads(...).list()`（`signal-heads.ts`，探针 `viewer.trafficProbe.signalHeads()`） |
+| 运营面板 | `GET /api/admin/traffic/signals`（`server/traffic-admin.mjs`）→ 后台「交通 · 信号」页，每 2 秒刷新 |
 
-`null` 表示该节点没有信号或所在 cell 还没加载。查询不分配对象；`state()` 不传 `out` 时返回共享对象，读完即用，要留着就传自己的 `out`。
+`null` 表示该节点没有信号或所在 cell 还没加载。查询不分配对象；`state()` / `heads()` 不传 `out` 时返回共享对象，读完即用。
 
-车流 sim 内部仍用 `sim.phase(track)` / `sim.green(track)` / `sim.getSignalPhase(lane, node)`，它们只负责选时间，算法在 `SignalPlan`。
+## 时钟
 
-## 时钟由谁推
+`citySignalClock.now` 就是世界时间（秒）：街面车流 `traffic/index.ts` 加载时设 `citySignalClock.source = () => worldNow() / 1000`。`worldNow()`（`global-time.ts`）是用 `/api/health` 校过的服务端时钟，回放时固定到录像的世界时间，所以联机、单机、tour、verify、回放都读同一个钟。rt 公交车队用 `epochSec`（服务端时钟）读同一份方案；车队键 `k` 带方案版本（`…~s<version>`），客户端方案版本不同就不跟服务端的车、改跑本机车队，并在控制台警告一次。
 
-三个系统各有自己的帧节奏，但时钟只有 `citySignalClock` 一只。每个系统拿一个带优先级的 `SignalDriver`，每帧报一次自己的 `dt`；时钟只收当前还在跑的最高优先级那一个：
-
-| 优先级 | 谁 | 何时在推 |
-|---|---|---|
-| `street` | 街面车流 `traffic/index.ts` | 街面 sim 已加载并启用 |
-| `duty` | 执勤区车流 `traffic/duty-traffic.ts` | 街面 sim 没在跑 |
-| `visual` | 十字街灯头 `traffic-duty/traffic-signals-overlay.ts` | 没有任何 sim 在跑 |
-
-仲裁只看调用先后，不看系统时间，所以无头快进和单元测试结果确定。高优先级一停，下一帧就由次级接手，时钟不停也不会走快。
-
-每个 sim 保留自己的 `time`（执勤 sim 开场要自己预演 85 秒）。宿主在每帧步进前设 `sim.signalShift = citySignalClock.now - 未步进余量 - sim.time`，于是 `sim.time + sim.signalShift` 就是共享时钟。没人同步的裸 `new Traffic()`（测试、脚本）`signalShift` 为 0，行为和以前一样。
+没有 `source` 的时钟（node 测试、脚本）仍由 `SignalDriver` 推进：每个系统拿一个带优先级的 driver（`street` > `duty` > `visual`），每帧报一次 `dt`，时钟只收当前还在跑的最高优先级那一个。每个 sim 保留自己的 `time`，宿主在每帧步进前设 `sim.signalShift = citySignalClock.now - 未步进余量 - sim.time`；裸 `new Traffic()` 的 `signalShift` 为 0。
 
 ## 新增一个读灯的模块
 
@@ -54,11 +81,13 @@
 
 ## 验证
 
-- 单元测试：`npm run verify:signals`（纯 node，约 1 秒）。逐秒对拍旧公式、时钟仲裁、`signalShift`。
-- 十字街灯头：`node --test web/src/traffic-duty/traffic-duty.test.mjs`。灯头按相位序号读灯（东西 0、南北 1），测试用路网几何核对这个顺序；路网重建后顺序变了会在这里报错。
+- 方案验收：`npm run test:signal-plans -- <完整世界>`（默认 `public/world`）。每个信号路口都有方案；同一相位没有冲突的受保护放行（按车道连接在路口内的折线判定，对向/平行车流、让行的左转/右转/掉头除外）；黄 3 s、全红 2 s、绿闪 3 s、最短绿 15 s、周期 60–120 s；行人绿灯不和穿过该横道的直行或箭头左转同时亮；没有从不变绿的灯头；`lib/signal-plans.json` 与世界包版本一致；世界时钟常量与 `lib/world-time.ts` 一致。
+- 单元测试：`npm run verify:signals`（纯 node，约 2 秒）。逐秒对拍相位算法、绿闪/黄/全红/箭头/行人红闪/夜间黄闪、时钟仲裁与世界时间 source、`signalShift`、运营面板快照与「重启不跳相」。
+- 改了 `pipeline/traffic_rules.py`：在完整世界上跑 `uv run --locked python pipeline/traffic_rules.py <world>`，再 `node scripts/export-signal-plans.mjs <world>` 更新 `lib/signal-plans.json`，两者同一个 PR 提交。
+- 十字街灯头：`node --test web/src/traffic-duty/traffic-duty.test.mjs`。
 - 浏览器探针（`?verify`）：`viewer.trafficProbe.signals`
-  - `clock()` 当前信号时间；`count()` / `nodes()` 已加载节点
-  - `state(node)` 相位、颜色、剩余秒、各相位车道
+  - `clock()` 当前信号时间（世界时间，秒）；`count()` / `nodes()` 已加载节点
+  - `state(node)` 相位、颜色、剩余秒、各相位车道；`heads(node)` 全部灯头状态；`version(node)` 方案版本
   - `color(node, lane)` 真源读数；`sim(node, lane)` 街面 sim 读数（两者应始终相同）
 
 # 全城信号灯头
@@ -86,7 +115,7 @@
 
 ## 灯色
 
-灯头不推时钟，只读 `citySignals.color(节点, 车道, citySignalClock.now)`。每帧比对，灯色变了才写那一个灯头的颜色缓冲。街面交通关掉时灯头一起隐藏；`?verify` 的 `staticOnly` 模式下灯头照常更新。镜片颜色用 `signals.ts` 的 `SIGNAL_LENS_HEX`，和十字街龙门架同一组。
+灯头不推时钟，只读 `citySignals.heads(节点, citySignalClock.now)` 里对应的圆灯（没有方案灯头的旧世界包读 `citySignals.color`）；绿闪、黄闪按世界时间每秒亮暗一次。左转箭头（左转专用道的进口）和行人灯（每条人行横道两端各一个）暂用占位方块（一个 InstancedMesh，第三个 draw call），视觉设计另做。每帧比对，灯色变了才写那一个灯头的颜色缓冲。街面交通关掉时灯头一起隐藏；`?verify` 的 `staticOnly` 模式下灯头照常更新。镜片颜色用 `signals.ts` 的 `SIGNAL_LENS_HEX`，和十字街龙门架同一组。
 
 ## 验证
 
@@ -320,7 +349,22 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 
 # 车流仿真热点与秩序（IDOK-399 阶段 6）
 
-集中在 `web/src/traffic/sim.ts`、`web/src/traffic/narrow.ts` 与 `web/src/walk/physics.ts`，不改玩法数值与对外接口。
+集中在 `web/src/traffic/sim.ts`（及下表拆出的 `sim-*.ts`）、`web/src/traffic/narrow.ts` 与 `web/src/walk/physics.ts`，不改玩法数值与对外接口。
+
+`sim.ts` 仍是唯一入口（对外导出不变），`Traffic` 的状态字段、构造、`step()`、`advanceActors()` 留在这里；其余逻辑以 `function 名字(this:Traffic, …)` 放在同目录模块里，由同名的一行方法转调（IDOK-1128 拆分，纯搬移）：
+
+| 文件 | 内容 |
+|---|---|
+| `sim-types.ts` | 路网、车道、`Actor`、执勤配置与事件的类型，对外常量 |
+| `violations.ts` | 违章种类、掩码、`sampleNpcLaneCompliance`、`pickTwoWheelProfile` |
+| `sim-shared.ts` | 各模块共用的内部常量和小函数（转角参数、`trackHeight`、`ensureActorId`、`actorOwners`） |
+| `sim-walks.ts` | 机动车道网格、步行路面复核、步行网（`walks`）建轨与续接 |
+| `sim-junctions.ts` | 行人信号灯、安静区、路口编组、出口选路、路口排队与下游预看 |
+| `sim-lanes.ts` | 路边停车命中、圆角转弯、绕行、落位 `position()`、OBB 碰撞探测 |
+| `sim-spawn.ts` | 补车选点、隐藏刷消门控、生命周期事件、执勤区补车 |
+| `sim-duty.ts` | 违章车配额与冷却、靠边停车、开单、哨声/旗示拦停等执勤命令 |
+| `sim-advance-actor.ts` | 单个交通实体的每步推进 `advanceActor()` |
+| `sim-actor-duty.ts`、`sim-bus-yield.ts`、`sim-vehicle-move.ts` | `advanceActor()` 里按原位置调用的三组步骤：对辅警的反应与撞人、给公交让路、车辆落步复核与车道末端换轨 |
 
 ## 热点与分配清理
 - **每 tick 零冗余对象**：`latestTrafficRef` 仅在变更时重建 `WeakRef`；`lastCamera` / `prevOfficerPos` 原地覆写坐标（`inherit()` 同步 `hasLastCamera` 防重建图时误触发瞬移冷启动）；`this.actors` 两处裁剪改为双指针原地压缩；`spawnCounts`、`waitVisited`、`waitChain`、`exitChoices`、`exitStraight`、`defaultDutyZone` 及 `hiddenSpawn`/`dutyHidden` 方法全部复用。
@@ -337,7 +381,7 @@ npm run perf:city -- --hot                          # 附「谁最耗主线程 /
 
 # 行人等红绿灯、斑马线过街与校园安静区限流（IDOK-399 阶段 7）
 
-集中在 `web/src/traffic/sim.ts`、`web/src/game/quiet-zones.ts` 与 `web/src/traffic/index.ts`，衔接 `IDOK-277`（`#492`）斑马线/窄廊让行与阶段 1 统一信号真源（`SignalPlan` / `citySignals`）。
+集中在 `web/src/traffic/sim.ts`、`sim-junctions.ts`（行人信号、安静区判定）、`sim-spawn.ts`（补车复核）、`web/src/game/quiet-zones.ts` 与 `web/src/traffic/index.ts`，衔接 `IDOK-277`（`#492`）斑马线/窄廊让行与阶段 1 统一信号真源（`SignalPlan` / `citySignals`）。
 
 ## 行人等灯与斑马线过街
 - **统一信号真源**：构造期按 `graph.signals` 为每个多相位信号节点索引各相位车道方向向量，为每条路口斑马线（`lane.pedCrossings` 生成的 `painted === true` 轨道，距信号节点 ≤ 32 m，或在 32–48 m 内且距冲突车道 ≤ 16 m）绑定 `pedSignal = { signalNode, conflictMask }`。单相位或全向冲突节点不绑定，避免永久红灯死等；非路口路段斑马线保持无灯通行。

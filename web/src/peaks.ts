@@ -1,3 +1,4 @@
+import {worldUrl} from './world-url'
 import * as THREE from 'three'
 import {look} from './look/config'
 import {nightLit, nightPeaks} from './look/night'
@@ -5,6 +6,7 @@ import {sharedKtx2Loader} from './look/tiles'
 import {fetchAsset} from './world'
 import type {PeakWorkerInput, PeakWorkerOutput} from './peaks-worker'
 import {freezeStatic} from './static-freeze'
+import {carvePeak} from './peak-bores'
 
 interface Section {offset:number; vertices:number; indices:number; indexOffset:number}
 export interface Peaks {
@@ -241,11 +243,49 @@ function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGrou
   const pt = new THREE.Vector3()
   const stats = {calls:0, lod0Peaks:0, lod1Peaks:0}
 
-  const colliders:PeakColliderData[] = data.peaks.map(p=>({
+  // Road tunnels through peaks (peak-bores.ts): drop the triangles inside each bore from lod0 and the collider,
+  // and draw their carved remainders as one small mesh per peak, shown with that peak's lod0.
+  const boreMeshes = new Map<number,THREE.Mesh>()
+  const carvedColliders = new Map<number,{vertices:Float32Array,indices:Uint32Array}>()
+  data.peaks.forEach((peak,i)=>{
+    const row = (v:number)=>[
+      data.pos0[v*3],data.pos0[v*3+1],data.pos0[v*3+2],
+      data.norm0[v*3]/127,data.norm0[v*3+1]/127,data.norm0[v*3+2]/127,
+      data.col0[v*3],data.col0[v*3+1],data.col0[v*3+2],data.height0[v]/255,data.pick0[v]/65535,
+    ]
+    const carved = carvePeak(peak.name,peak.idx0,row)
+    if(!carved)return
+    peak.idx0 = carved.kept
+    const count = carved.pieces.length/carved.stride
+    const attribute = (offset:number,size:number)=>{
+      const out = new Float32Array(count*size)
+      for(let v=0;v<count;v++)for(let k=0;k<size;k++)out[v*size+k] = carved.pieces[v*carved.stride+offset+k]
+      return new THREE.BufferAttribute(out,size)
+    }
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position',attribute(0,3))
+    geometry.setAttribute('normal',attribute(3,3))
+    geometry.setAttribute('color',attribute(6,3))
+    geometry.setAttribute('aHeight',attribute(9,1))
+    geometry.setAttribute('aPick',attribute(10,1))
+    geometry.computeBoundingSphere()
+    const mesh = freezeStatic(new THREE.Mesh(geometry,material))
+    mesh.name = 'peaks-lod0-bore'; mesh.visible = false; mesh.raycast = ()=>{}
+    boreMeshes.set(i,mesh)
+    const base = data.pos0.subarray(peak.vStart0*3,(peak.vStart0+peak.vCount0)*3)
+    const vertices = new Float32Array(base.length+count*3)
+    vertices.set(base);vertices.set(geometry.getAttribute('position').array as Float32Array,base.length)
+    const indices = new Uint32Array(carved.kept.length+count)
+    for(let k=0;k<carved.kept.length;k++)indices[k] = carved.kept[k]-peak.vStart0
+    for(let k=0;k<count;k++)indices[carved.kept.length+k] = peak.vCount0+k
+    carvedColliders.set(i,{vertices,indices})
+  })
+
+  const colliders:PeakColliderData[] = data.peaks.map((p,i)=>({
     name:p.name,
     center:p.center,
-    vertices:data.pos0.subarray(p.vStart0*3,(p.vStart0+p.vCount0)*3),
-    indices:p.idx0.length===data.localIdx0.length ? data.localIdx0 : p.idx0.map(index=>index-p.vStart0),
+    vertices:carvedColliders.get(i)?.vertices ?? data.pos0.subarray(p.vStart0*3,(p.vStart0+p.vCount0)*3),
+    indices:carvedColliders.get(i)?.indices ?? (p.idx0.length===data.localIdx0.length ? data.localIdx0 : p.idx0.map(index=>index-p.vStart0)),
   }))
 
   const group = Object.assign(new THREE.Group(),{
@@ -319,6 +359,7 @@ function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGrou
         idxAttr0.needsUpdate = true
         geom0.setDrawRange(0,cursor)
         mesh0.visible = cursor>0
+        for(const [i,mesh] of boreMeshes)mesh.visible = vis0.includes(i)
       }
 
       if(mask1!==prevMask1) {
@@ -366,7 +407,7 @@ function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGrou
     }
   }
 
-  group.add(mesh0,mesh1,...models)
+  group.add(mesh0,mesh1,...boreMeshes.values(),...models)
   group.matrixAutoUpdate = false
   group.matrixWorldAutoUpdate = false
   group.loadModels = renderer => {
@@ -382,7 +423,7 @@ function assemblePeaks(data:PeakWorkerOutput, models:THREE.Object3D[]):PeaksGrou
       const loader = new GLTFLoader().setKTX2Loader(basis).setMeshoptDecoder(MeshoptDecoder)
       for(const entry of entries){
         if(!entry.model) continue
-        const url = entry.model.includes('/')?`./${entry.model}`:`./world/${entry.model}`
+        const url = entry.model.includes('/')?`./${entry.model}`:worldUrl(entry.model)
         try{
           const {scene} = await loader.loadAsync(url)
           const holder = new THREE.Group()

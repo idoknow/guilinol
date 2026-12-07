@@ -2,6 +2,8 @@ import * as T from 'three'
 import type {EbikeModConfig, EbikeModPreset, EbikeVehicleKind, EbikeVisualRig} from './vehicle-model'
 import type {TwoWheelHeadlightMode} from './ebike-state-coupling'
 import type {EbikeTurnSignal} from './config'
+import {EBIKE_SHARED_MAX_KMH} from './tuning'
+import {getUpAction} from './knockdown'
 
 export type EbikeCrashPhase = 'none' | 'crashed' | 'recovering'
 export type EbikeCrashReason = '' | 'impact' | 'lowside' | 'loopout' | 'slip'
@@ -24,7 +26,14 @@ export interface EbikeVehicleProfile {
 
 export const EBIKE_VEHICLE_PROFILES: Record<EbikeVehicleType, EbikeVehicleProfile> = {
   normal: {type: 'normal', label: '普通电动车', badge: '电摩', maxKmh: 50, gearCaps: [18, 25, 38, 50], drainBase: .24},
-  shared: {type: 'shared', label: '共享电动车', badge: '共享', maxKmh: 25, gearCaps: [25, 25, 25, 25], drainBase: .42},
+  shared: {
+    type: 'shared',
+    label: '共享电动车',
+    badge: '共享',
+    maxKmh: EBIKE_SHARED_MAX_KMH,
+    gearCaps: [EBIKE_SHARED_MAX_KMH, EBIKE_SHARED_MAX_KMH, EBIKE_SHARED_MAX_KMH, EBIKE_SHARED_MAX_KMH],
+    drainBase: .42,
+  },
 }
 
 export interface EbikeGearSpec {
@@ -294,12 +303,12 @@ export function createEbikeFxController() {
       window.dispatchEvent(new CustomEvent('walk:toast', {
         detail: {
           text: reason === 'lowside'
-            ? '压弯过低打滑摔车！连按空格或点击起身 5 次先站起，再去扶车'
+            ? `压弯过低打滑摔车！${getUpAction()}站起来，再去扶车`
             : reason === 'slip'
-              ? '急刹侧滑摔车！连按空格或点击起身 5 次先站起，再去扶车'
+              ? `急刹侧滑摔车！${getUpAction()}站起来，再去扶车`
               : reason === 'loopout'
-                ? '翘头翻车！连按空格或点击起身 5 次先站起，再去扶车'
-                : '猛烈撞击倒车！连按空格或点击起身 5 次先站起，再去扶车',
+                ? `翘头翻车！${getUpAction()}站起来，再去扶车`
+                : `猛烈撞击倒车！${getUpAction()}站起来，再去扶车`,
           ms: 2600,
         },
       }))
@@ -313,10 +322,15 @@ export function createEbikeFxController() {
     return true
   }
 
-  function cycleModPreset(): EbikeModPreset {
+  /** 切到下一个预设；`allowed` 限定可选范围（IDOK-1115：素车 + 这辆车已拥有的套装）。 */
+  function cycleModPreset(allowed: readonly EbikeModPreset[] = MOD_ORDER): EbikeModPreset {
     if (vehicleType === 'shared') return 'stock'
+    const order = MOD_ORDER.filter(p => allowed.includes(p))
+    if (!order.length) return modPreset
     const idx = MOD_ORDER.indexOf(modPreset)
-    modPreset = MOD_ORDER[(idx + 1) % MOD_ORDER.length]
+    const next = order.find(p => MOD_ORDER.indexOf(p) > idx) ?? order[0]
+    if (next === modPreset) return modPreset
+    modPreset = next
     customMods = null
     return modPreset
   }
@@ -637,7 +651,8 @@ export function applyEbikeVisualAndRider(params: {
 
   const bikeX = basePos.x + crash.bikeOffset.x
   const bikeZ = basePos.z + crash.bikeOffset.z
-  const bikeY = supportY ? supportY(bikeX, bikeZ, basePos.y) : basePos.y
+  // Upright, the caller has already rested both tyres on their own ground (two-wheel-ground.ts).
+  const bikeY = supportY && state.crashPhase !== 'none' ? supportY(bikeX, bikeZ, basePos.y) : basePos.y
 
   rig.update({
     pos: _gripL.set(bikeX, bikeY, bikeZ),

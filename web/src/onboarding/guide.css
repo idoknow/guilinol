@@ -1,0 +1,51 @@
+/* 新手引导（IDOK-903）：顶部步骤卡用导航卡同一套墨青匾；动作键同小香港室内提示；领卡卡片在 pass-card.css。
+  不挡屏幕中央：卡在顶部，动作键在底部。 */
+.nb-card{position:fixed;left:50%;top:calc(54px + env(safe-area-inset-top));transform:translateX(-50%);z-index:8;
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:12px;align-items:center;
+  width:max-content;min-width:260px;max-width:min(440px,calc(100vw - 320px));box-sizing:border-box;padding:7px 8px 7px 7px;
+  border-radius:var(--ui-plaque-r,4px);background:var(--ui-plaque,rgba(20,32,29,.86));color:var(--ui-text,#f4efe2);font-family:var(--ui-serif);
+  pointer-events:auto;user-select:none;-webkit-user-select:none}
+.nb-card::after{content:"";position:absolute;inset:var(--ui-plaque-inset,3px);border:1px solid var(--ui-plaque-frame,rgba(244,239,226,.3));border-radius:var(--ui-r-xs,2px);pointer-events:none}
+.nb-card[hidden]{display:none}
+.nb-card.nb-pop{animation:nb-in .32s var(--ui-ease,ease)}
+@keyframes nb-in{from{opacity:0;transform:translate(-50%,-8px)}to{opacity:1;transform:translate(-50%,0)}}
+.nb-step{display:grid;place-items:center;min-width:46px;height:46px;padding:0 4px;box-sizing:border-box;border-radius:var(--ui-r-xs,2px);
+  background:var(--ui-paper,#f4efe2);color:var(--ui-jade-700,#2f4a45);font:600 15px/1 var(--ui-num);font-style:normal;letter-spacing:.02em;
+  box-shadow:inset 0 -2px 0 var(--ui-paper-line-strong,rgba(42,48,44,.3))}
+.nb-main{display:grid;gap:3px;min-width:0}
+.nb-what{font-size:15.5px;font-weight:600;letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nb-sub{font-size:12.5px;color:var(--ui-text-2,rgba(244,239,226,.7));letter-spacing:.04em;line-height:1.35}
+.nb-skip{position:relative;align-self:center;height:30px;padding:0 10px;border:0;border-radius:var(--ui-r-sm,4px);background:none;cursor:pointer;
+  color:var(--ui-text-3,rgba(244,239,226,.46));font:400 12.5px/1 var(--ui-serif);letter-spacing:.1em;-webkit-tap-highlight-color:transparent}
+.nb-skip::before{content:"";position:absolute;left:50%;top:50%;width:max(100%,var(--ui-hit,42px));height:max(100%,var(--ui-hit,42px));transform:translate(-50%,-50%)}
+.nb-skip:hover{color:var(--ui-text,#f4efe2);background:var(--ui-wash-hover,rgba(244,239,226,.12))}
+.nb-skip:focus-visible{outline:var(--ui-focus-w,2px) solid var(--ui-focus,#8fc1b5);outline-offset:-2px}
+
+.nb-act{position:fixed;left:50%;bottom:calc(108px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:8;
+  display:inline-flex;align-items:center;gap:9px;height:var(--ui-h-lg,48px);padding:0 22px;border:0;border-radius:var(--ui-r-sm,4px);
+  background:var(--ui-seal,#a9503c);color:var(--ui-paper,#f4efe2);font:600 15px/1 var(--ui-serif);letter-spacing:.12em;white-space:nowrap;cursor:pointer;
+  box-shadow:0 6px 18px rgba(8,13,12,.35);animation:nb-act-in .28s var(--ui-ease,ease);-webkit-tap-highlight-color:transparent}
+.nb-act[hidden]{display:none}
+.nb-act:hover{background:var(--ui-seal-hi,#bd5e48)}
+.nb-act:active{transform:translateX(-50%) scale(var(--ui-press,.97))}
+.nb-act:focus-visible{outline:var(--ui-focus-w,2px) solid var(--ui-focus,#8fc1b5);outline-offset:3px}
+.nb-act kbd{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 4px;box-sizing:border-box;border-radius:var(--ui-r-xs,2px);
+  background:var(--ui-paper,#f4efe2);color:var(--ui-seal,#a9503c);font:700 12px/1 var(--ui-sans);letter-spacing:0}
+@keyframes nb-act-in{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+body[data-photo=on] .nb-card,body[data-home] .nb-card,body[data-photo=on] .nb-act,body[data-home] .nb-act,
+body[data-taxi-ride] .nb-act,body[data-intro] .nb-card,body[data-intro] .nb-act{display:none}
+
+/* 触屏：左上依次是菜单、视野条，卡片排在它们下面；动作键在物品栏和气血条上方 */
+@media (pointer:coarse) and (not (any-pointer:fine)),(max-width:560px){
+  .nb-card{left:calc(10px + env(safe-area-inset-left));top:calc(86px + env(safe-area-inset-top));transform:none;min-width:0;
+    max-width:min(380px,calc(100vw - 150px - env(safe-area-inset-left) - env(safe-area-inset-right)));column-gap:8px;padding:5px}
+  .nb-card.nb-pop{animation:none}
+  .nb-step{min-width:38px;height:38px;font-size:13px}
+  .nb-what{font-size:14px}
+  .nb-sub{font-size:11.5px}
+  .nb-act{bottom:calc(96px + env(safe-area-inset-bottom,0px));height:44px;padding:0 18px;font-size:14px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  .nb-card.nb-pop,.nb-act{animation:none}
+}

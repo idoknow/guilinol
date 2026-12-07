@@ -1,0 +1,153 @@
+/* GTA V 风格五大固定 UI 分区规范（以 html[data-input-mode="desktop" | "touch"] 动态驱动）。
+ *
+ * 桌面端五区（html[data-input-mode="desktop"]）：
+ *   区 1（左上）：M 键快捷互动菜单、极简顶部入口、操作提示/系统横幅
+ *   区 2（右上）：经济/状态/任务简卡（常驻工具栏已收归 M / Esc 菜单）
+ *   区 3（左下）：小地图雷达 + 路名牌 + 聊天/名册 + 调试读数
+ *   区 4（底中）：[F] 主交互键、任务字幕、按需浮现的滚轮物品栏、更新条
+ *   区 5（右下）：载具速度表、景点简卡、角落流式加载签
+ *
+ * 触屏端（html[data-input-mode="touch"]）：
+ *   保留左下摇杆、右下拇指区与右上小地图，顶部提供 ≥42px 触控入口呼出同款互动菜单与暂停菜单，
+ *   底部居中提供轻触物品切换钮。
+ */
+
+/* ── 桌面模式：严格执行五区归位（不受错误 pointer:coarse 媒体查询干扰） ── */
+html[data-input-mode="desktop"] .sky-ui {
+  display: none !important;
+}
+html[data-input-mode="desktop"] .dock-more,
+html[data-input-mode="desktop"] .dock-buttons,
+html[data-input-mode="desktop"] .dock-head {
+  display: none !important;
+}
+html[data-input-mode="desktop"] .walk-ui {
+  display: none !important;
+}
+html[data-input-mode="desktop"] body:not([data-hud="street"]) .dock {
+  right: auto !important;
+  top: auto !important;
+  left: calc(14px + env(safe-area-inset-left)) !important;
+  bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+  align-items: flex-start !important;
+}
+html[data-input-mode="desktop"] .keys-card {
+  display: none !important;
+}
+html[data-input-mode="desktop"] .chat-bubble,
+html[data-input-mode="desktop"] .chat-panel,
+html[data-input-mode="desktop"] .mp-roster {
+  left: calc(14px + env(safe-area-inset-left)) !important;
+  bottom: calc(176px + env(safe-area-inset-bottom)) !important;
+}
+html[data-input-mode="desktop"] .hud-stats {
+  left: calc(168px + env(safe-area-inset-left)) !important;
+  bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+}
+html[data-input-mode="desktop"] .spot-card {
+  top: auto !important;
+  bottom: calc(18px + env(safe-area-inset-bottom)) !important;
+  transform: none !important;
+}
+/* 覆盖 walk.css 旧的 @media(pointer:coarse) 规则，确保桌面模式下物品栏始终居中在底中区 4 */
+html[data-input-mode="desktop"] body .hotbar {
+  left: 50% !important;
+  right: auto !important;
+  bottom: calc(14px + env(safe-area-inset-bottom)) !important;
+  transform: translateX(-50%) !important;
+}
+
+/* ── 顶部极简触发按钮（桌面 + 触屏共用） ─────────────────────────────── */
+.hud-me .btn-interact-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: calc(var(--ui-h) - 4px);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-r-ctl);
+  background: transparent;
+  color: var(--ui-text);
+  font: 500 var(--ui-fs-sm)/1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  cursor: pointer;
+  transition: background var(--ui-fast), transform var(--ui-press-t) var(--ui-ease-press);
+}
+.hud-me .btn-interact-menu:hover {
+  background: var(--ui-wash-hover);
+}
+.hud-me .btn-interact-menu:active {
+  background: var(--ui-wash-press);
+  transform: scale(var(--ui-press));
+}
+.hud-me .btn-interact-menu::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='4' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='4' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3Crect x='13.5' y='13.5' width='6.5' height='6.5' rx='1.5'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+.hud-me .btn-interact-menu kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--ui-key);
+  height: var(--ui-key);
+  padding: 0 4px;
+  border-radius: var(--ui-r-xs);
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--ui-text);
+  font: 600 var(--ui-fs-key)/1 var(--ui-num);
+}
+
+/* ── 物品栏：默认自动隐藏，滚轮/切物品时短时淡入（用独立 translate 保持绝对居中） ── */
+.hotbar.hotbar--auto {
+  opacity: 0;
+  translate: 0 10px;
+  pointer-events: none;
+  transition: opacity 220ms var(--ui-ease), translate 220ms var(--ui-ease);
+}
+.hotbar.hotbar--auto.hotbar--peek {
+  opacity: 1;
+  translate: 0 0;
+  pointer-events: auto;
+}
+.hotbar-touch-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 4;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--ui-hit);
+  padding: 0 14px;
+  border: 1px solid var(--ui-line-strong);
+  border-radius: var(--ui-r-ctl);
+  background: var(--ui-surface-float);
+  color: var(--ui-text);
+  font: 500 var(--ui-fs-xs)/1 var(--ui-serif);
+  letter-spacing: var(--ui-track);
+  cursor: pointer;
+}
+.hotbar-touch-pill[hidden] {
+  display: none !important;
+}
+
+/* ── 触屏模式（由 input-mode.ts 实时驱动，不依赖静态媒体查询） ───────── */
+html[data-input-mode="touch"] .hud-me .btn-interact-menu kbd {
+  display: none;
+}
+html[data-input-mode="touch"] .hud-me .btn-interact-menu,
+html[data-input-mode="touch"] .hud-me .btn-menu {
+  min-height: var(--ui-hit);
+  min-width: var(--ui-hit);
+}
+html[data-input-mode="touch"] .hotbar-touch-pill:not([hidden]) {
+  display: inline-flex;
+}
+html[data-input-mode="touch"] .hotbar.hotbar--auto.hotbar--peek {
+  bottom: calc(62px + env(safe-area-inset-bottom));
+}

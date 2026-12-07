@@ -10,9 +10,10 @@ import {test} from 'node:test'
 import * as THREE from 'three'
 import {
   BACK_COLUMN_Z, BURIED, DRAWN_PER_FRAME, FASCIA_UNITS, FRONT_COLUMN_Z, LANDS_PER_FRAME, LOAD_ATTEMPTS, LOAD_RETRY,
-  MAX_FOOT_SPREAD, MAX_SHOWN, NAMES_PER_FRAME, NameAtlas, RECYCLE_RADIUS, SHELTER_BACK, SHELTER_FRONT, SHELTER_LENGTH,
-  SHELTER_OFFSET, SHOW_RADIUS, SIGN_THICK, FACE_LIFT, StopIndex, blockedAt, fitUnits, layoutFasciaName, layoutFlagName,
-  parseBusStops, selectStops, shelterBase, shelterFeet, shelterOutline, splitName, stopSolids, textUnits, toWorld,
+  MAX_FOOT_SPREAD, MAX_SHOWN, NAMES_PER_FRAME, NameAtlas, PANEL_THICK, RECYCLE_RADIUS, SHELTER_BACK, SHELTER_FRONT,
+  SHELTER_LENGTH, SHELTER_OFFSET, SHOW_RADIUS, SIGN_THICK, FACE_LIFT, StopIndex, blockedAt, fitUnits, layoutFasciaName,
+  layoutFlagName, parseBusStops, selectStops, shelterBase, shelterFeet, shelterOutline, splitName, stopSolids, textUnits,
+  toWorld,
 } from '../web/src/traffic/bus-stop-layout.ts'
 import {GROUND_REFERENCE, SETTLE_LOOKS, busStops} from '../web/src/traffic/bus-stops.ts'
 import {resolveContact} from '../web/src/traffic/contact.ts'
@@ -55,12 +56,13 @@ test('parse: rows to stops, frames from yaw, malformed rows skipped, Shizijie pr
   assert.ok(near(localX.x, b.tx) && near(localX.z, b.tz) && near(localZ.x, b.nx) && near(localZ.z, b.nz))
 })
 
-test('parse: the real file (219 rows, every excluded stop inside the Shizijie polygon, names lay out)', () => {
+test('parse: the real file (219 OSM rows + those the bus lines need, every excluded stop inside the Shizijie polygon, names lay out)', () => {
   const data = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-stops.json', import.meta.url), 'utf8'))
   const parsed = parseBusStops(data)
   assert.ok(parsed)
   assert.equal(parsed.stops.length + parsed.excluded.length, data.stops.length)
-  assert.equal(data.stops.length, 219)
+  assert.equal(data.osmRows, 219)
+  assert.equal(data.stops.length, data.osmRows + data.extraKeys.length)
   for (const key of parsed.excluded) {
     const [x, z] = key.split(',').map(Number), [rx, rz] = toShizijieRel(x, z)
     assert.ok(pointInRelPoly(rx, rz, SHIZIJIE_DECOR_EXCLUSION_POLY), key)
@@ -367,11 +369,13 @@ test('runtime: geometry faces outwards on both sides; name faces 2 mm proud, rea
   }
   assert.ok(checked > 900, `${checked} triangles of ${position.count / 3}, indexed ${!!stops.mesh.geometry.index}`)
   const faces = stops.faces.geometry
-  const fp = faces.getAttribute('position'), fn = faces.getAttribute('normal')
+  const fp = faces.getAttribute('position'), fn = faces.getAttribute('normal'), fuv = faces.getAttribute('uv')
+  const quads = stops.vertices.quads
+  assert.equal(quads, 10, '6 flag bands + 1 fascia + 3 shelter back lightboxes')
   for (const name of ['七星公园', '电子科大信息科技学院']) {
     const stop = byName(name), parsed = parseBusStops(file([name === '七星公园' ? A : B])).stops[0]
-    const base = stop.slot * 7 * 4
-    for (let quad = 0; quad < 7; quad++) {
+    const base = stop.slot * quads * 4
+    for (let quad = 0; quad < quads; quad++) {
       const v0 = new THREE.Vector3().fromBufferAttribute(fp, base + quad * 4), v1 = new THREE.Vector3().fromBufferAttribute(fp, base + quad * 4 + 1), v2 = new THREE.Vector3().fromBufferAttribute(fp, base + quad * 4 + 2)
       const facing = v1.clone().sub(v0).cross(v2.clone().sub(v0)).normalize()
       assert.ok(facing.dot(new THREE.Vector3().fromBufferAttribute(fn, base + quad * 4)) > 0.99, `${name} quad ${quad}`)
@@ -383,10 +387,23 @@ test('runtime: geometry faces outwards on both sides; name faces 2 mm proud, rea
       } else if (quad < 6) {
         assert.ok(near(along(v0.clone().sub(new THREE.Vector3(parsed.x, 0, parsed.z)), parsed.tx, parsed.tz), -(SIGN_THICK / 2 + FACE_LIFT), 1e-5))
         assert.ok(along(right, parsed.nx, parsed.nz) > 0.99, 'face −t reads towards the pole')
-      } else {
+      } else if (quad === 6) {
         assert.ok(along(facing, parsed.nx, parsed.nz) > 0.99, 'fascia faces the lane')
         assert.ok(along(right, parsed.tx, parsed.tz) > 0.99, 'and reads along +t')
+      } else {
+        // Quads 7, 8, 9: three shelter back lightboxes facing carriageway (+n), 2 mm proud of back panel
+        assert.ok(along(facing, parsed.nx, parsed.nz) > 0.99, `${name} lightbox quad ${quad} faces +n`)
+        assert.ok(along(right, parsed.tx, parsed.tz) > 0.99, `${name} lightbox quad ${quad} reads along +t`)
+        const outOffset = along(v0.clone().sub(new THREE.Vector3(parsed.x, 0, parsed.z)), parsed.nx, parsed.nz)
+        assert.ok(near(outOffset, BACK_COLUMN_Z + PANEL_THICK / 2 + FACE_LIFT, 1e-5), `${name} lightbox quad ${quad} 2 mm proud of back panel`)
       }
+      // Verify 1:1 UV aspect ratio (< 2% error) for every textured face
+      const physW = v1.distanceTo(v0), physH = v2.distanceTo(v1)
+      const uvW = Math.abs(fuv.getX(base + quad * 4 + 1) - fuv.getX(base + quad * 4))
+      const uvH = Math.abs(fuv.getY(base + quad * 4 + 2) - fuv.getY(base + quad * 4 + 1))
+      const physAspect = physW / physH, uvAspect = uvW / uvH
+      const relErr = Math.abs(physAspect - uvAspect) / physAspect
+      assert.ok(relErr < 0.02, `${name} quad ${quad} UV aspect error ${(relErr * 100).toFixed(2)}% >= 2%`)
     }
   }
 })
@@ -600,14 +617,14 @@ test('clearance index: shelter-only, matches brute force on 2000 deterministic p
   assert.ok(hits > 100 && misses > 100 && crossCellHits > 0, `expected mixed hits/misses across cells (hits=${hits}, misses=${misses}, crossCell=${crossCellHits})`)
 })
 
-test('clearance: the real bus-stops.json has 58 shelter zones and blocks every zone centre', () => {
+test('clearance: the real bus-stops.json gives every shelter a zone and blocks every zone centre', () => {
   const data = JSON.parse(readFileSync(new URL('../public/street-furniture/bus-stops.json', import.meta.url), 'utf8'))
   const parsed = parseBusStops(data)
   assert.ok(parsed)
   const expected = parsed.stops.filter(stop => stop.shelter).length
   const clearance = new ShelterClearance(parsed.stops)
   assert.equal(clearance.zones.length, expected)
-  assert.equal(clearance.zones.length, 58)
+  assert.ok(clearance.zones.length >= 58)
   for (const zone of clearance.zones) {
     assert.equal(clearance.blocks(zone.x, zone.z), true, zone.key)
   }

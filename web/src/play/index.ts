@@ -8,11 +8,11 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {soloOffline} from '../ui/mp-pref'
+import {mpJoining,soloOffline} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
-import {mountLandscapeEntry} from '../ui/orientation'
+import {mountFullscreenEntry,mountLandscapeEntry} from '../ui/orientation'
 import {mountSettingsEntry,mountViewEntry} from '../ui/settings'
 import {isAdminUser,isCurrentUserAdmin,onUser} from '../ui/account'
 import {bindKeyPShortcuts,getKeyPHotkeyHint} from '../ui/hotkeys'
@@ -24,6 +24,9 @@ import {navigation} from './nav'
 import {createMissionNav,MISSION_NAV_EVENT} from './mission-nav'
 import {namedChild} from '../scene-named'
 import {fogAreaKm2,fogBoot,fogCount,fogRevealAt,fogWalk} from '../walk/fog'
+import {bindAchievementsEntry,openAchievements} from '../achievements'
+import {isNight,isSunriseSet} from '../achievements/catalog'
+import {nearestFishingShore} from '../fishing/zones'
 
 const KEY = 'glol.stamps', ARRIVE = 12, REARM = 40, MARK_LAYER = 2
 const ease = (t:number)=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2
@@ -71,7 +74,7 @@ export function play(host:Host) {
     return down.intersectObject(host.peaks,true)[0]?.point.y ?? NaN
   }
 
-  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 反馈 / 视角 / 设置 / 相机 / 无人机
+  // --- HUD dock (top right): minimap, then one 工具 menu for 景册 / 拍照 / 视角 / 设置 / 相机 / 无人机
   // (IDOK-468: eight always-on pills became one entry). The mode button (起飞, tour only) stays on the bar.
   const dock = document.createElement('nav'); dock.className = 'dock'; dock.setAttribute('aria-label','地图与工具')
   const book = button('景册','打开景册（J）','dock-book','J'), shutter = button('拍照','拍照模式（P）','dock-photo','P')
@@ -93,7 +96,9 @@ export function play(host:Host) {
   buttons.addEventListener('click',event=>{if((event.target as Element).closest('button'))setMenu(false)})
   document.addEventListener('pointerdown',event=>{if(!buttons.hidden&&!dock.contains(event.target as Node))setMenu(false)})
   addEventListener('keydown',event=>{if(event.code==='Escape'&&!buttons.hidden){setMenu(false);event.preventDefault()}},true)
-  bar.append(more,buttons); buttons.append(book,shutter); dock.append(slot,bar); document.body.append(dock)
+  bar.append(more,buttons); const cab = button('龟龟打车','龟龟打车','dock-taxi','H'); cab.onclick = ()=>window.dispatchEvent(new CustomEvent('taxi:hail')); buttons.append(book,shutter,cab); dock.append(slot,bar); document.body.append(dock)
+  // IDOK-635: 全屏 / 退出全屏常驻在「工具」左边（手机横竖屏、桌面都有），工具仍是条上最右一块，册页照旧贴它右对齐弹出。
+  mountFullscreenEntry(bar)
   mountHotbar()
   const modeButton = document.querySelector<HTMLButtonElement>('.btn-mode')
   // 起飞 / 落地是 main.ts 的 V 键；册页条目的键帽由 play.css ::after 读 aria-keyshortcuts 画（IDOK-542），不加子节点
@@ -137,11 +142,13 @@ export function play(host:Host) {
     }
     return bounty
   }
-  function arrive(m:typeof marks[number]) {
+  // IDOK-1132: 走进圆圈只静默盖印（首次给一句提示），不再自动弹景点卡片；只有从景册点「前往」到达时才展开卡片。
+  function arrive(m:typeof marks[number], open=true) {
     m.armed = false; const fresh = !stamps.has(m.spot.id)
     if(fresh){stamps.add(m.spot.id); save(); soloServices()?.commerce.recordSpotFound(m.spot.id); restamp(m.spot.id); refreshCount()}
-    awardSpot(m.spot)
-    showCard(m.spot,fresh)
+    const bounty = awardSpot(m.spot)
+    if(open) showCard(m.spot,fresh)
+    else if(fresh&&!(bounty?.ok&&bounty.credited>0)) window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:`已盖印「${m.spot.name}」，可在景册查看`,ms:2400}}))
   }
 
   // Teleport to an arbitrary map point. Peaks, lakes and parks resolve to the nearest road vertex first,
@@ -169,15 +176,24 @@ export function play(host:Host) {
   const ensureMap = (background=false)=>{if(mapLoading)return mapLoading;const done=inlineBusy(slot,'载入地图',{quiet:background});return mapLoading = import('../map/atlas').then(m=>m.loadAtlas(host.manifest)).then(loaded=>{
     atlas = loaded; return map = mapView(host,loaded,{slot,buttons,stamps,goPoint:(x,z,n)=>void goPoint(x,z,n),goSpot:s=>void goTo(s),goDock:d=>void goDock(d),goShop:sh=>void goShop(sh),
       onNav:target=>{nav.set(target,{source:'map'}); missionNav.mapNav(target)},navPath:()=>nav.path(),
-      navTarget:()=>nav.target,navFog:()=>nav.fogExit&&nav.straightTo?{exit:nav.fogExit,to:nav.straightTo}:null,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
+      navTarget:()=>nav.target,navSource:()=>nav.source,droneWrecks:()=>drone.wrecks()})
   }).catch(error=>{console.warn('atlas',error); mapLoading = undefined
     // IDOK-204: a failed load used to leave the minimap gone for the rest of the session. Retry with backoff, and
     // ask whether the site was redeployed under us (old chunks 404 after a release) so the player can refresh.
     mapRetryAt = pulse+Math.min(60,10*2**mapFailures++); mapRequested = false; checkForUpdate(true); return undefined}).finally(done)}
   let mapFailures = 0, mapRetryAt = 2.5
+  window.addEventListener('walk:locate-bike',async event=>{
+    const target=(event as CustomEvent<{x:number;z:number;name:string}>).detail
+    const view=await ensureMap()
+    if(!view){window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'地图载入失败，请稍后重试'}}));return}
+    view.open(); view.focus(target.x,target.z); view.setNavTarget(target)
+    window.dispatchEvent(new CustomEvent('glol:bike-located'))
+  })
   const loadMap = ()=>void ensureMap(true)
   let mapRequested = !(host.manifest as {atlas?:unknown}).atlas
-  const feedbackEntry=button('反馈','反馈','dock-feedback');buttons.append(feedbackEntry)
+  // IDOK-656: 反馈常驻左上匾，接在「复位」右边（main.ts 先挂好复位），不再收在工具册页里。
+  const feedbackEntry=button('','反馈','btn-feedback');feedbackEntry.type='button';feedbackEntry.innerHTML='<span>反馈</span>'
+  ;(document.querySelector('.hud-me')??document.body).append(feedbackEntry);registerPageUI(feedbackEntry,true)
   let feedbackOpening = false
   const openFeedbackPanel = () => {
     if (feedbackOpening || document.querySelector('.fb-panel[open],.fb-aim-bar')) return
@@ -221,7 +237,46 @@ export function play(host:Host) {
   mountSettingsEntry(buttons)
   // IDOK-182: 相机包（换机身），打开时冻住移动，跟拍照模式一样。
   mountRackEntry(buttons)
-  bindRackGuard(on=>{const walker = host.walker(); if(!walker?.active) return; walker.hold(on); if(!on) walker.hold(false)})
+  // IDOK-643: 成就库入口（个人/联机都在工具栏里）。
+  const achEntry = button('成就','成就','dock-ach')
+  achEntry.onclick = () => openAchievements()
+  bindAchievementsEntry(achEntry)
+  buttons.append(achEntry)
+  // IDOK-635: 手机上不再挂顶边署名条，完整数据署名收进「关于」；游戏里从工具册页一点就到（直接展开「数据与署名」）。
+  const aboutEntry = button('关于','关于网上桂林 · 数据与署名','dock-about'); aboutEntry.type = 'button'
+  aboutEntry.onclick = ()=>{
+    document.exitPointerLock?.()
+    void import('../ui/about').then(module=>module.openAbout({focusCredits:true})).catch(error=>{
+      console.error('about open failed', error)
+      void checkForUpdate(true)
+      window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text:'「关于」加载失败，可能刚发布了新版本，请刷新页面后再试',ms:4200}}))
+    })
+  }
+  buttons.append(aboutEntry)
+  // 放开锁不看 active：面板可能在步行模式外关闭（IDOK-1149）。
+  bindRackGuard(on=>{const walker = host.walker(); if(on && !walker?.active) return; walker?.hold(on,'rack')})
+  // 桂林牌局：字牌 / 桂柳麻将 / 斗地主，点开时才加载规则引擎与牌桌。
+  const cardsEntry = button('牌局','桂林牌局：字牌 / 麻将 / 斗地主','dock-cards')
+  const loadCards = (then: (module: typeof import('../cards')) => void) => void import('../cards').then(module => {
+    const net = host.walker()?.net
+    module.configureCards({
+      hold: on => { const walker = host.walker(); if (!on || walker?.active) walker?.hold(on, 'cards') },
+      toast: text => window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2600}})),
+      net: net ? {
+        send: packet => net.send(packet),
+        self: () => net.me?.() ?? {uid: 0, id: '', name: '你'},
+        peers: () => (net.list?.() ?? []).filter(p => !!p.uid).map(p => ({uid: p.uid!, name: p.name})),
+      } : undefined,
+    })
+    then(module)
+  }).catch(error => console.error('cards open failed', error))
+  cardsEntry.onclick = () => loadCards(module => module.openCards())
+  // 聊天里点了牌局邀请卡片的「加入」。
+  window.addEventListener('glol:cards-join', event => {
+    const {roomId, game, stake} = (event as CustomEvent<{roomId: string; game: 'mahjong' | 'zipai' | 'doudizhu'; stake: number}>).detail
+    loadCards(module => module.joinCardsRoom(roomId, game, stake))
+  })
+  buttons.append(cardsEntry)
 
   // --- Card
   const card = document.createElement('aside'); card.className = 'spot-card'; card.hidden = true; card.setAttribute('role','dialog')
@@ -234,7 +289,7 @@ export function play(host:Host) {
       <h2>${spot.name}</h2><p class="card-sub">${spot.sub}</p><p class="card-intro">${spot.intro}</p>
       <p class="card-best"><span>最佳时段</span><b>${spot.best.label}</b><button data-act="hour">换到此时</button></p>
       <div class="card-actions"><button data-act="aim">取景</button>${getPlayMode()==='tour'&&spot.summit?'<button data-act="summit">登顶</button>':''}<button data-act="photo">拍照</button></div>`
-    card.hidden = false; requestAnimationFrame(()=>card.classList.add('show'))
+    card.hidden = false; void card.offsetWidth; card.classList.add('show')  // reflow so the transition starts from hidden
     registerPageUI(card)
     card.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeCard
     for(const b of Array.from(card.querySelectorAll<HTMLButtonElement>('[data-act]'))) b.onclick = ()=>act(spot,b.dataset.act!)
@@ -255,10 +310,11 @@ export function play(host:Host) {
     const camera = host.camera, from = camera.position.clone(), q0 = camera.quaternion.clone()
     const probe = camera.clone(); probe.position.copy(eye); probe.lookAt(target); const q1 = probe.quaternion.clone()
     host.cinema = true; const start = performance.now()
-    await new Promise<void>(resolve=>{const step = ()=>{if(getPlayMode()==='solo'){resolve();return}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
+    // Driven by the main loop's camera system, not a private rAF (docs/game-loop.md).
+    await new Promise<void>(resolve=>host.cameraShot(()=>{if(getPlayMode()==='solo'){resolve();return false}const t = Math.min(1,(performance.now()-start)/ms), k = ease(t)
       camera.position.lerpVectors(from,eye,k); camera.position.y += Math.sin(Math.PI*k)*Math.min(160,from.distanceTo(eye)*.25)
       camera.quaternion.slerpQuaternions(q0,q1,k)
-      if(t<1) requestAnimationFrame(step); else resolve()}; step()})
+      if(t<1) return true; resolve(); return false},resolve))
     camera.rotation.setFromQuaternion(camera.quaternion,'YXZ'); host.cinema = false
   }
   async function climb(spot:Spot) {
@@ -293,7 +349,7 @@ export function play(host:Host) {
         <div><h3>${s.name}</h3><p>${s.sub}${badge}</p></div>${claimBtn}${commerce?'':`<button data-id="${s.id}">前往</button>`}</li>`
       }).join('')}</ol>
       <div class="book-docks" role="group" aria-label="水边开船直达" ${commerce?'hidden':''}><div>${waterDocks.map(d=>`<button data-dock="${d.id}">${d.name} · ${d.badge}</button>`).join('')}</div></div>`
-    sheet.hidden = false; requestAnimationFrame(()=>sheet.classList.add('show'))
+    sheet.hidden = false; void sheet.offsetWidth; sheet.classList.add('show')
     sheet.querySelector<HTMLButtonElement>('.card-close')!.onclick = closeBook
     for(const b of Array.from(sheet.querySelectorAll<HTMLButtonElement>('[data-claim]'))) b.onclick = ()=>{
       const sp = spots.find(s=>s.id===b.dataset.claim)
@@ -312,7 +368,21 @@ export function play(host:Host) {
     if(changed){save(); refreshCount()}
   })
 
+  // IDOK-643: 快门落片时把时辰/天气/航拍/最近地标喂给成就引擎（地标集齐 10 个）。
+  function photoLandmarkId():string|null {
+    const p = host.walker()?.active?host.walker()!.position:host.camera.position
+    let best:{id:string;d:number}|null = null
+    for(const s of spots){const d = Math.hypot(s.x-p.x,s.z-p.z); if(d<90&&(!best||d<best.d))best = {id:s.id,d}}
+    for(const m of mapLandmarks){const d = Math.hypot(m.x-p.x,m.z-p.z); if(d<160&&(!best||d<best.d))best = {id:m.id,d}}
+    return best?.id ?? null
+  }
   const photo = photoMode(host,()=>nearestName(),()=>{
+    const hour = host.clock.hour
+    window.dispatchEvent(new CustomEvent('glol:photo-saved',{detail:{
+      aerial: document.body.dataset.drone === 'rc' || (!host.walker()?.active && host.camera.position.y > 30),
+      landmark: photoLandmarkId(),
+      night: isNight(hour), rain: host.clock.weather === 'rain', sunrise: isSunriseSet(hour),
+    }}))
     const w = host.walker()
     if(!w?.active) return
     const p = w.position
@@ -343,16 +413,47 @@ export function play(host:Host) {
     blockedAt:(x,y,z)=>host.walker()?.blockedAt?.(x,y,z) ?? false,
     // IDOK-529: 天空面板设的天气就是机上的天气。
     raining:()=>host.clock.weather === 'rain',
+    // IDOK-1090: 已加载分块原始地形高度（未加载返回 NaN，禁止吃玩家站立高度兜底）。
+    loadedGroundAt:(x,z)=>host.stream.groundAt(x,z) ?? NaN,
     // IDOK-529: 落到水面上也算落水（openWater 没有水时返回 null）。
     waterY:(x,z)=>host.walker()?.waterAt?.(x,z) ?? null,
+    // IDOK-1090: 真实湿水格高度（覆盖近岸过渡格与桥下河床，同时避免误判高架桥面）。
+    wetWaterAt:(x,z,refY)=>{
+      const walker = host.walker()
+      if(walker?.wetWaterAt) return walker.wetWaterAt(x,z,refY)
+      const tile = host.manifest.chunks.find(t=>x>=t.x&&x<t.x+256&&z>=t.z&&z<t.z+256)
+      const data = tile&&host.stream.loaded.get(tile)
+      if(!tile||!data) return null
+      const at = Math.round((z-tile.z)/4)*65+Math.round((x-tile.x)/4)
+      const rawWater = data.water[at]
+      if(rawWater===-32768||rawWater-data.terrain[at]<=5) return null
+      return rawWater/10
+    },
+    // IDOK-1090: 优先复用步行物理的可站立干地搜索（避开陡堤、空心壳体与封闭校园）。
+    findDryShore:(x,z,exclude)=>host.walker()?.findDryShore?.(x,z,exclude) ?? null,
     // IDOK-613: 机库损坏卡片 → 直接把步行导航设到残骸（和地图里点「导航过去」一致）。
     navigateTo:(x,z,name)=>nav.set({x,z,name}),
+    // IDOK-1090: 旧存档水中残骸迁回岸边后，同步刷新当前指向该残骸的步行导航终点。
+    updateNavTarget:(oldX,oldZ,newX,newZ,name)=>{
+      const cur = nav.target
+      if(!cur) return
+      if(Math.hypot(cur.x-oldX,cur.z-oldZ)<2||cur.name===name) nav.set({x:newX,z:newZ,name})
+    },
+    // 空中垂钓：飞机水平位置落在钓区水面上空才亮「空中垂钓」。
+    fishingAt:(x,z)=>nearestFishingShore(x,z).inZone,
+    // 导航盘改成真实地图底图：直接复用小地图那套水系/路网/地标绘制。地图是懒加载的，
+    // 还没就绪时静默触发一次加载，返回 false 让盘面先显示「地图载入中」。
+    paintMap:(g,w,h,dpr,cx,cz,scale)=>{
+      if(!map){void ensureMap(true);return false}
+      map.paint(g,w,h,dpr,cx,cz,scale,true)
+      return true
+    },
   })
   drone.mountEntry(buttons)
   // IDOK-350: 街景导航（路网寻路 + 场景路线 + 转向提示）；入口仍是地图面板的「标记导航」。
-  // IDOK-619: in 联机模式 the route only shows where the map fog is lifted (+10 m); 个人模式 (soloOffline) has no fog, so no clipping
+  // IDOK-652: the route is shown in full in every mode; map fog only hides places, never the way to the target
   const nav = navigation(host,{visible:()=>!photo.active&&!drone.active&&document.body.dataset.photo!=='on',
-    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)},clip:()=>getPlayMode()==='solo'&&!soloOffline()})
+    onEnd:source=>{map?.setNavTarget(null,false); missionNav.navEnded(source)}})
   // IDOK-619: noodle / taxi missions drive the navigation target (step switches re-target quietly)
   const missionNav = createMissionNav(nav,{solo:()=>getPlayMode()==='solo'})
   onState((s,changed)=>{if(changed.has('mission')) missionNav.update(s.mission)})
@@ -372,7 +473,7 @@ export function play(host:Host) {
   window.addEventListener('keydown',event=>{
     if(event.repeat) return
     if(drone.active) return
-    if(event.code==='Escape') {if(photo.active) photo.close(); else if(!map?.active) closeAll(); return}
+    if(event.code==='Escape') {if(photo.active) {if(!photo.dismissPose()) photo.close()} else if(!map?.active) closeAll(); return}
     if(isGlobalHotkeyBlocked(event.target,{allowPhoto:photo.active})) return
     if(event.code==='KeyJ'&&!photo.active) sheet.hidden?openBook():closeBook()
   })
@@ -430,8 +531,9 @@ export function play(host:Host) {
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
     // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
-    // 遥控无人机飞过的航线也算探索，按机身坐标开 20 m（步行 10 m）。
-    if(!soloOffline()) {
+    // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
+    // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
+    if(!soloOffline()&&!mpJoining()) {
       const sky = drone.active ? drone.position() : null
       if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
     }
@@ -470,12 +572,20 @@ export function play(host:Host) {
         ;(m.ring.material as THREE.MeshBasicMaterial).opacity = .35+.25*Math.sin(pulse*2.4)
         m.ring.position.y = .18
       }
-      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m)
+      if(walking&&d<ARRIVE&&m.armed&&!photo.active) arrive(m,false)
       if(d>REARM) {m.armed = true; if(shown===m.spot&&walking) closeCard()}
     }
     if(summit&&host.camera.position.distanceTo(summit.eye)>220) leaveSummit()
     photo.tick(); nav.tick(dt); map?.tick(dt); drone.tick(dt)
   }
-  return {tick, spots, goTo, goPoint, openBook, photo, stamps, nav, get map(){return map}}
+  return {tick, spots, goTo, goPoint, openBook, photo, stamps, nav, get map(){return map},
+    /** 龟龟打车（IDOK-840）用的路网和选点入口 */
+    taxiMap:{loadAtlas:async()=>{await ensureMap(); return atlas}, contains:(x:number,z:number)=>!!map?.contains(x,z),
+      pick:(options:import('./map').TaxiPick)=>map?.pickTaxi(options), cancelPick:()=>map?.cancelTaxi(),
+      // 上车点不在跟前时借用导航带路；玩家自己标了导航就不动它
+      guide:(to:{x:number,z:number,name:string})=>{if(nav.target) return; nav.set(to,{source:'map'}); map?.setNavTarget(to,false)},
+      unguide:(to:{x:number,z:number})=>{if(nav.target&&Math.hypot(nav.target.x-to.x,nav.target.z-to.z)<1){nav.set(null,{source:'map'}); map?.setNavTarget(null,false)}}},
+    // IDOK-643: 成就引擎读无人机飞行姿态（含高度），不直接依赖遥控模块。
+    get dronePose(){return drone.flightPose()}}
 }
 import {registerPageUI} from '../capture-page'

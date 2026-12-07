@@ -1,13 +1,17 @@
 import {record} from './telemetry'
 import * as THREE from 'three'
-import {isRendererContextLost,warmShaders} from './shader-warmup'
+import {createWarmBudget,isRendererContextLost,warmShaders} from './shader-warmup'
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js'
+import {batchRiverBridgePaving} from './river-bridge-paving'
 import {nightLit} from './look/night'
+import {MAIN_DETAIL_LAYER} from './look/mirror-layer'
 import {airportLook} from './look/airport'
+import {upgradeHeroLandmark} from './look/hero-materials'
 import {sharedKtx2Loader} from './look/tiles'
 import {bindStreetSurface,streetSurfaceMat} from './streets'
 import seamConfig from '../../pipeline/seam-surfaces.json'
+import {upgradeBluestoneLandmark} from './look/bluestone'
 import {atlasTriangles} from '../../lib/atlas-ground.mjs'
 import {deriveRangeMetrics, RENDER_RADIUS_DEFAULT, type RenderRangeMetrics} from './render-range'
 import {getLodNodes, landmarkCulling} from './landmark-culling'
@@ -23,6 +27,14 @@ export interface Landmark {
 }
 export type LoadedLandmarks = Map<Landmark,THREE.Group>
 
+declare const __LANDMARK_HASHES__:Record<string,string>|undefined
+const landmarkHashes=typeof __LANDMARK_HASHES__==='undefined'?{}:__LANDMARK_HASHES__??{}
+/** Request path of a landmark model: built pages ask for the exact content they were released with. */
+export function landmarkUrl(file:string,hashes:Record<string,string>=landmarkHashes){
+  const id=/^landmarks\/([^/]+)\.glb$/.exec(file)?.[1],hash=id&&hashes[id]
+  return './'+(hash?`landmarks/${id}.${hash}.glb`:file)
+}
+
 export interface LandmarkStreamOptions {
   collisionLandmarks?:LoadedLandmarks
   camera?: THREE.Camera
@@ -30,6 +42,9 @@ export interface LandmarkStreamOptions {
   onPendingChange?:()=>void
   getMetrics?: () => RenderRangeMetrics
   isInnerBusy?: () => boolean
+  /** IDOK-495: weak network before playable. While true only collision supports and the nearest core landmarks
+   *  (within min(landmarkLod0, 220) m) load, one request at a time; the rest wait until it turns false. */
+  deferFar?: () => boolean
 }
 
 interface MaterialBinding {
@@ -68,8 +83,20 @@ interface ReadyEntry {
 
 const fallbackMetrics = deriveRangeMetrics(RENDER_RADIUS_DEFAULT)
 
+function landmarkWorldCenter(entry:Landmark):[number,number,number]{
+  const [cx,cy,cz]=entry.sphere
+  const a=THREE.MathUtils.degToRad(entry.rotation)
+  const cos=Math.cos(a), sin=Math.sin(a)
+  return [
+    entry.position[0]+cx*cos+cz*sin,
+    entry.position[1]+cy,
+    entry.position[2]-cx*sin+cz*cos,
+  ]
+}
+
 function landmarkDistance(eye:THREE.Vector3, entry:Landmark){
-  return Math.hypot(eye.x-entry.position[0],eye.y-entry.position[1],eye.z-entry.position[2])-entry.sphere[3]
+  const [ex,ey,ez]=landmarkWorldCenter(entry)
+  return Math.hypot(eye.x-ex,eye.y-ey,eye.z-ez)-entry.sphere[3]
 }
 
 // Fast 128-bit content fingerprint for KTX2 ArrayBuffers so landmarks embedding
@@ -168,7 +195,17 @@ function batchRepeatedMeshes(root:THREE.Group){
     for(const meshes of batches.values()){
       if(meshes.length<2)continue
       const batch=new THREE.InstancedMesh(meshes[0].geometry,meshes[0].material,meshes.length)
-      meshes.forEach((mesh,index)=>{batch.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld));mesh.removeFromParent()})
+      meshes.forEach((mesh,index)=>{
+        batch.setMatrixAt(index,new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld))
+        let ancestor=mesh.parent
+        mesh.removeFromParent()
+        // IDOK-672: prune wrapper groups emptied by instancing so Three.js projectObject does not walk thousands of empty nodes.
+        while(ancestor&&ancestor!==layer&&ancestor.children.length===0){
+          const next=ancestor.parent
+          ancestor.removeFromParent()
+          ancestor=next
+        }
+      })
       layer.add(batch)
     }
   }
@@ -237,10 +274,21 @@ export function landmarkStream(
   loaded:LoadedLandmarks,
   options?:LandmarkStreamOptions,
 ){
-  const loaderReady=sharedKtx2Loader(renderer).then(basis=>new GLTFLoader().setKTX2Loader(createCachedKtx2Loader(basis)).setMeshoptDecoder(MeshoptDecoder))
+  let loaderPromise:Promise<GLTFLoader>|null=null
+  function getLoader():Promise<GLTFLoader>{
+    if(!loaderPromise){
+      loaderPromise=sharedKtx2Loader(renderer)
+        .then(basis=>new GLTFLoader().setKTX2Loader(createCachedKtx2Loader(basis)).setMeshoptDecoder(MeshoptDecoder))
+        .catch(error=>{loaderPromise=null;throw error})
+    }
+    return loaderPromise
+  }
   const query=new URLSearchParams(location.search),profileId=query.has('verify')&&query.get('collisionProfile')
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  let limitDistantLandmarks = false
   let requestedAt=0,fetchedAt=0,parsingAt=0
-  const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), retry=new Map<Landmark,number>()
+  const pending=new Set<Landmark>(), priorityPending=new Set<Landmark>(), priorityQueue=new Set<Landmark>(), retry=new Map<Landmark,number>(), retryCount=new Map<Landmark,number>()
   const states=new WeakMap<THREE.Group,LandmarkState>()
   const fetchedQueue:FetchedEntry[]=[]
   const decodedQueue:DecodedEntry[]=[]
@@ -248,6 +296,7 @@ export function landmarkStream(
   const lastEye=new THREE.Vector3(Infinity,0,0)
   let parsing=false
   let compiling=false
+  let networkInFlight=0
   let fadeCompileInFlight=false
   let pumpScheduled=false
   let lastDrainAt=-Infinity
@@ -286,45 +335,82 @@ export function landmarkStream(
     for(const asset of assets)asset.dispose()
   }
 
+  const currentInFlight=()=>networkInFlight
+
   function finishPending(entry:Landmark){
     pending.delete(entry)
     priorityPending.delete(entry)
+    priorityQueue.delete(entry)
     options?.onPendingChange?.()
   }
 
-  function loadEntry(entry:Landmark, isPriority:boolean){
-    if(loaded.has(entry)||pending.has(entry))return
+  function pumpPriorityQueue(){
+    if(!priorityQueue.size)return
+    const hold=options?.deferFar?.()??false
+    let inFlight=currentInFlight()
+    let changed=false
+    for(const entry of [...priorityQueue]){
+      if(loaded.has(entry)||pending.has(entry)){
+        priorityQueue.delete(entry)
+        changed=true
+        continue
+      }
+      if(performance.now()<(retry.get(entry)??0))continue
+      if(hold&&inFlight>=1)break
+      priorityQueue.delete(entry)
+      if(loadEntry(entry,true))inFlight++
+      else changed=true
+    }
+    if(changed)options?.onPendingChange?.()
+  }
+
+  function loadEntry(entry:Landmark, isPriority:boolean):boolean{
+    if(loaded.has(entry)||pending.has(entry))return false
+    priorityQueue.delete(entry)
     pending.add(entry)
+    networkInFlight++
     options?.onPendingChange?.()
     if(isPriority)priorityPending.add(entry)
     if(retry.has(entry))record('retry',{category:'landmark'})
     if(entry.id===profileId)requestedAt=performance.now()
-    fetch('./'+entry.file).then(response=>{
+    const controller=new AbortController()
+    const timeout=window.setTimeout(()=>controller.abort(new Error('landmark-fetch-timeout')),20000)
+    fetch(landmarkUrl(entry.file),{signal:controller.signal}).then(response=>{
       if(!response.ok)throw Error(`HTTP ${response.status}`)
       return response.arrayBuffer()
     }).then(buffer=>{
+      window.clearTimeout(timeout)
+      networkInFlight=Math.max(0,networkInFlight-1)
       if(entry.id===profileId)fetchedAt=performance.now()
       fetchedQueue.push({entry,buffer,isPriority})
+      pumpPriorityQueue()
       schedulePump()
     }).catch(error=>{
+      window.clearTimeout(timeout)
+      networkInFlight=Math.max(0,networkInFlight-1)
       record('failure',{category:'landmark'})
       console.warn(entry.id,error)
-      retry.set(entry,performance.now()+30000)
+      const count=(retryCount.get(entry)??0)+1
+      retryCount.set(entry,count)
+      const backoffMs=isPriority?(count<=1?3000:10000):30000
+      retry.set(entry,performance.now()+backoffMs)
       finishPending(entry)
+      pumpPriorityQueue()
     })
+    return true
   }
 
   function startParse(item:FetchedEntry, eye:THREE.Vector3, metrics:RenderRangeMetrics, guardDist:number){
     const {entry,buffer,isPriority}=item
     const distance=landmarkDistance(eye,entry)
     const nearCollision=entry.collision!=='none'&&distance<=guardDist
-    const {unload}=entryCutoffs(entry,metrics,guardDist)
-    if(!isPriority&&!nearCollision&&distance>unload){
+    const {pendingLimit}=entryCutoffs(entry,metrics,guardDist)
+    if(!isPriority&&!nearCollision&&distance>pendingLimit){
       finishPending(entry)
       return
     }
     parsing=true
-    void loaderReady.then(loader=>new Promise<THREE.Group>((resolve,reject)=>{
+    void getLoader().then(loader=>new Promise<THREE.Group>((resolve,reject)=>{
       if(entry.id===profileId)parsingAt=performance.now()
       loader.parse(buffer,'./',gltf=>resolve(gltf.scene),reject)
     })).then(group=>{
@@ -347,18 +433,24 @@ export function landmarkStream(
       parsing=false
       record('failure',{category:'landmark'})
       console.warn(entry.id,error)
-      retry.set(entry,performance.now()+30000)
+      const count=(retryCount.get(entry)??0)+1
+      retryCount.set(entry,count)
+      retry.set(entry,performance.now()+(isPriority&&count<=1?3000:15000))
       finishPending(entry)
       schedulePump()
     })
   }
 
   function entryCutoffs(entry:Landmark,metrics:RenderRangeMetrics,guardDist:number){
+    if(limitDistantLandmarks){
+      const load=Math.max(guardDist,Math.min(metrics.landmarkLoadRadius,220))
+      return {load,fadeCutoff:load,unload:load+80,pendingLimit:load}
+    }
     const far=entry.farRadius??0
     const load=Math.max(guardDist,metrics.landmarkLoadRadius,far)
     const fadeCutoff=Math.max(guardDist,entry.lods.includes('lod2')?load:metrics.landmarkLod1)
     const unload=Math.max(guardDist+80,metrics.landmarkUnloadRadius,far+80)
-    return {load,fadeCutoff,unload}
+    return {load,fadeCutoff,unload,pendingLimit:unload}
   }
 
   function precompileFade(state:LandmarkState){
@@ -429,8 +521,8 @@ export function landmarkStream(
     const {entry,group,isPriority}=item
     const distance=landmarkDistance(eye,entry)
     const nearCollision=entry.collision!=='none'&&distance<=guardDist
-    const {fadeCutoff,unload}=entryCutoffs(entry,metrics,guardDist)
-    if(!isPriority&&!nearCollision&&distance>unload){
+    const {fadeCutoff,pendingLimit}=entryCutoffs(entry,metrics,guardDist)
+    if(!isPriority&&!nearCollision&&distance>pendingLimit){
       disposeGroup(entry,group)
       finishPending(entry)
       return
@@ -446,6 +538,7 @@ export function landmarkStream(
       if(/^collision/i.test(node.name))node.visible=false
       if(!(node instanceof THREE.Mesh))return
       const original=node.material,kind=surfaces[original.name]
+      if(original.name==='culture_curtain_glass')node.layers.set(MAIN_DETAIL_LAYER)
       // These panes are single sheets seen from either side of the footbridge.
       if(original.name==='guilin_station_glass')original.forceSinglePass=true
       if(original===streetSurfaceMat)return
@@ -473,6 +566,9 @@ export function landmarkStream(
         if(!litApplied.has(material)){litApplied.add(material);if(!airportLook(material))nightLit(material)}
       }
     })
+    upgradeHeroLandmark(entry.id, group)
+    if(entry.id==='jingpingshan_bridge'||entry.id==='longmen_bridge'||entry.id==='lijiang_bridge')batchRiverBridgePaving(group,retired)
+    upgradeBluestoneLandmark(entry.id,group)
     // Release replaced paving/sidewalk textures & materials immediately instead of holding them until unload.
     const live=new Set<THREE.BufferGeometry|THREE.Material|THREE.Texture>()
     group.traverse(node=>{
@@ -512,11 +608,9 @@ export function landmarkStream(
     const camera=options?.camera
     if(camera&&typeof renderer.compileAsync==='function'){
       compiling=true
-      void warmShaders(renderer,group,camera,scene).then(()=>{
-        compiling=false
-        attachQueue.push({entry,group,state,isPriority})
-        schedulePump()
-      }).catch(()=>{
+      const budget=createWarmBudget(4000)
+      void warmShaders(renderer,group,camera,scene,budget).catch(()=>{}).finally(()=>{
+        budget.dispose()
         compiling=false
         attachQueue.push({entry,group,state,isPriority})
         schedulePump()
@@ -550,8 +644,8 @@ export function landmarkStream(
       const ready=popBest(attachQueue,eye)!
       const distance=landmarkDistance(eye,ready.entry)
       const nearCollision=ready.entry.collision!=='none'&&distance<=guardDist
-      const {fadeCutoff,unload}=entryCutoffs(ready.entry,metrics,guardDist)
-      if(!ready.isPriority&&!nearCollision&&distance>unload){
+      const {fadeCutoff,pendingLimit}=entryCutoffs(ready.entry,metrics,guardDist)
+      if(!ready.isPriority&&!nearCollision&&distance>pendingLimit){
         disposeGroup(ready.entry,ready.group,ready.state)
         finishPending(ready.entry)
         continue
@@ -559,6 +653,7 @@ export function landmarkStream(
       scene.add(ready.group)
       loaded.set(ready.entry,ready.group)
       retry.delete(ready.entry)
+      retryCount.delete(ready.entry)
       updateVisibility(ready.entry,ready.group,distance,fadeCutoff,metrics)
       options?.onMount?.(ready.group)
       finishPending(ready.entry)
@@ -568,7 +663,16 @@ export function landmarkStream(
     // Prepare & kick off async shader compile for at most 1 decoded landmark per frame.
     if(!didWork&&!compiling&&decodedQueue.length){
       const next=popBest(decodedQueue,eye)!
-      prepareDecoded(next,eye,metrics,guardDist)
+      try{
+        prepareDecoded(next,eye,metrics,guardDist)
+      }catch(error){
+        compiling=false
+        record('failure',{category:'landmark'})
+        console.warn(next.entry.id,error)
+        disposeGroup(next.entry,next.group)
+        retry.set(next.entry,performance.now()+10000)
+        finishPending(next.entry)
+      }
       didWork=true
     }
     // Gate GLB/Meshopt parse to at most 1 per frame, and give large GLBs (>1MB) their own clean frame.
@@ -584,18 +688,35 @@ export function landmarkStream(
     if(didWork)lastDrainAt=frameStart
   }
 
-  const tick = (eye:THREE.Vector3, priority?:Landmark,aerial=false)=>{
+  const tick = (eye:THREE.Vector3, priority?:Landmark,aerial=false,ahead?:THREE.Vector3)=>{
+    // Stay in the reduced range for this session to avoid reloading just-evicted assets.
+    if(ios && renderer.info.memory.textures>220)limitDistantLandmarks=true
     lastEye.copy(eye)
     const metrics=options?.getMetrics?.()??fallbackMetrics
     const guardDist=metrics.spawnRingEdge+48
+    const hold=options?.deferFar?.()??false
+    pumpPriorityQueue()
     if(priority){
       const distance=landmarkDistance(eye,priority)
       const root=loaded.get(priority)
       if(root){
+        priorityQueue.delete(priority)
         const {fadeCutoff}=entryCutoffs(priority,metrics,guardDist)
         updateVisibility(priority,root,distance,fadeCutoff,metrics)
-      }else if(!pending.has(priority)&&performance.now()>=(retry.get(priority)??0)){
-        loadEntry(priority,true)
+      }else if(!pending.has(priority)){
+        const now=performance.now()
+        const retryAt=retry.get(priority)??0
+        if(retryAt>now+3000&&(retryCount.get(priority)??0)<=2)retry.set(priority,now+3000)
+        if(now>=(retry.get(priority)??0)){
+          if(hold&&currentInFlight()>=1){
+            if(!priorityQueue.has(priority)){
+              priorityQueue.add(priority)
+              options?.onPendingChange?.()
+            }
+          }else{
+            loadEntry(priority,true)
+          }
+        }
       }
       schedulePump()
       return
@@ -606,14 +727,16 @@ export function landmarkStream(
     const now=performance.now()
     const candidates:{entry:Landmark; distance:number; nearCollision:boolean}[]=[]
     for(const entry of entries){
-      const distance=landmarkDistance(eye,entry)
+      const eyeDist=landmarkDistance(eye,entry)
+      const aheadDist=ahead?landmarkDistance(ahead,entry):Infinity
+      const distance=Math.min(eyeDist,aheadDist)
       const root=loaded.get(entry)
       const nearCollision=entry.collision!=='none'&&distance<=guardDist
       const {load,fadeCutoff,unload}=entryCutoffs(entry,metrics,guardDist)
       if(root){
-        if(distance>unload){loaded.delete(entry);disposeGroup(entry,root);continue}
-        updateVisibility(entry,root,distance,fadeCutoff,metrics,aerial)
-      }else if((distance<=load||nearCollision)&&!pending.has(entry)&&now>=(retry.get(entry)??0)){
+        if(eyeDist>unload&&aheadDist>unload){loaded.delete(entry);disposeGroup(entry,root);continue}
+        updateVisibility(entry,root,eyeDist,fadeCutoff,metrics,aerial)
+      }else if((distance<=load||nearCollision)&&!pending.has(entry)&&!priorityQueue.has(entry)&&now>=(retry.get(entry)??0)){
         candidates.push({entry,distance,nearCollision})
       }
     }
@@ -623,17 +746,20 @@ export function landmarkStream(
       return a.distance-b.distance
     })
     const innerBusy=options?.isInnerBusy?.()??false
-    const inFlight=pending.size-fetchedQueue.length-decodedQueue.length-attachQueue.length-(parsing?1:0)-(compiling?1:0)
+    const nearCore=Math.min(metrics.landmarkLod0,220)
+    let inFlight=currentInFlight()
     for(const candidate of candidates){
       if(innerBusy&&!candidate.nearCollision)break
-      const maxPending=candidate.nearCollision?4:candidate.distance<=metrics.landmarkLod0?Math.max(metrics.landmarkConcurrency,3):metrics.landmarkConcurrency
-      if(inFlight>=maxPending||pending.size>=maxPending+4)break
-      loadEntry(candidate.entry,candidate.nearCollision)
+      // Candidates are sorted collision-first, then by distance, so everything after the first far one is far too.
+      if(hold&&!candidate.nearCollision&&candidate.distance>nearCore)break
+      const maxPending=hold?1:candidate.nearCollision?4:candidate.distance<=metrics.landmarkLod0?Math.max(metrics.landmarkConcurrency,3):metrics.landmarkConcurrency
+      if(inFlight>=maxPending||(hold&&priorityQueue.size>0)||pending.size+priorityQueue.size>=maxPending+4)break
+      if(loadEntry(candidate.entry,candidate.nearCollision))inFlight++
     }
   }
   return Object.assign(tick,{
-    busyPriorityCount:()=>priorityPending.size,
-    pendingCount:()=>pending.size,
-    pendingFiles:()=>Array.from(pending,entry=>entry.file),
+    busyPriorityCount:()=>priorityPending.size+priorityQueue.size,
+    pendingCount:()=>pending.size+priorityQueue.size,
+    pendingFiles:()=>[...Array.from(pending,entry=>entry.file),...Array.from(priorityQueue,entry=>entry.file)],
   })
 }

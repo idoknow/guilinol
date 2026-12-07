@@ -84,8 +84,13 @@ try {
         body: await response.text(),
       })
     })
+    const clickSolo = async () => {
+      const more = page.locator('.home-more')
+      if (await more.isVisible() && (await more.getAttribute('aria-expanded')) !== 'true') await more.click()
+      await page.click('[data-umami-event=home-solo]')
+    }
     await page.goto(origin + '/?time=10&weather=clear&flow=0')
-    await page.click('[data-umami-event=home-solo]')
+    await clickSolo()
     await page.click('button[data-to=register]')
     // The dialog focuses its first field on the next animation frame.
     await page.waitForFunction(() => document.activeElement === document.querySelector('input[name=email]'))
@@ -127,6 +132,13 @@ try {
           }),
         )
       }
+      if (index === 1) {
+        // IDOK-712: one slider in 自定义捏脸 must reach the account save and survive the template tab.
+        await creator.getByRole('tab', {name: '自定义捏脸'}).click()
+        await creator.locator('[data-sculpt=jaw]').fill('9')
+        await page.screenshot({path: output + '/' + width + '-sculpt.png'})
+        await creator.getByRole('tab', {name: '系统模板'}).click()
+      }
       await page.screenshot({path: output + '/' + width + '-step-' + (index + 1) + '.png'})
       await click(index === 4 ? '进入桂林' : '下一步')
     }
@@ -141,6 +153,7 @@ try {
     assert.equal(saved.hair, 'f_pony')
     assert.equal(saved.skin, 3)
     assert.equal(saved.face, 0)
+    assert.equal(saved.sculpt, 'gggpgggggggggggggggggggggggg0000')
     assert.equal(saved.look, 'chinese')
     await page.waitForFunction(()=>!document.querySelector('.ld-veil,#boot:not([hidden])'))
     await page.screenshot({path: output + '/' + width + '-spawn.png'})
@@ -160,7 +173,7 @@ try {
     // Clear browser data to prove the second session restores from the cloud avatar.
     await page.evaluate(() => localStorage.clear())
     await page.reload()
-    await page.click('[data-umami-event=home-solo]')
+    await clickSolo()
     await page.waitForSelector('body[data-mode=walk]', {timeout: 300000})
     await page.waitForFunction(()=>!document.querySelector('.ld-veil,#boot:not([hidden])'))
     assert.equal(await creator.count(), 0)
@@ -198,7 +211,7 @@ try {
         .run(JSON.stringify({money: 784, updatedAt: Date.now(), wardrobe: {ownedItemIds: ['hat_karst_cap']}}), user.email)
       await page.emulateMedia({reducedMotion: 'reduce'})
       await page.reload()
-      await page.click('[data-umami-event=home-solo]')
+      await clickSolo()
       await creator.locator('[data-random]').click()
       await click('重置')
       await click('跳过')

@@ -362,30 +362,56 @@ export function layoutFasciaName(name: string): NameLine | null {
 
 // ——— the name atlas ———
 
-/** One 1024 × 1024 canvas: 32 flag cells (160 × 140), the shared header, the no-name panel, colour swatches, 32 fascia cells (256 × 23). */
-export const ATLAS_SIZE = 1024
+/**
+ * One 2048 × 2048 canvas:
+ * - 32 full Guilin bus-sign cells (240 × 340, 4 rows × 8 cols, y: 0..1360; aspect 0.7059 <-> 0.58×0.82 m = 0.7073, err 0.20%)
+ * - 32 shelter fascia cells (512 × 36, 8 rows × 4 cols, y: 1368..1656; aspect 14.222 <-> FASCIA_TEXT_WIDTH/HEIGHT, err 0.00%)
+ * - Shared shelter back lightboxes (y: 1664..2048): scenic Guilin ink-wash (470×384), smart live LCD (470×384), fallback card (240×340).
+ */
+export const ATLAS_SIZE = 2048
 export const ATLAS_CELLS = 32
-const FLAG_W = 160, FLAG_H = 140, FLAG_COLS = 6
-const FASCIA_W = 256, FASCIA_H = 23, FASCIA_COLS = 4, FASCIA_TOP = FLAG_H * 6
+const FLAG_W = 240, FLAG_H = 340, FLAG_COLS = 8
+const FASCIA_W = 512, FASCIA_H = 36, FASCIA_COLS = 4, FASCIA_TOP = 1368
 export type Rect = {x: number, y: number, w: number, h: number}
 export const flagCellRect = (cell: number): Rect => ({x: (cell % FLAG_COLS) * FLAG_W, y: Math.floor(cell / FLAG_COLS) * FLAG_H, w: FLAG_W, h: FLAG_H})
 export const fasciaCellRect = (cell: number): Rect => ({x: (cell % FASCIA_COLS) * FASCIA_W, y: FASCIA_TOP + Math.floor(cell / FASCIA_COLS) * FASCIA_H, w: FASCIA_W, h: FASCIA_H})
-/** Flag cells 32 + 33 side by side: the blue header with the pictogram and 公交站, the same on every sign. */
-export const HEADER_RECT: Rect = {x: flagCellRect(32).x, y: flagCellRect(32).y, w: FLAG_W * 2, h: FLAG_H}
-/** Flag cell 34: the name panel of a stop with no name (pictogram only), also shown until a name is painted. */
-export const ICON_RECT: Rect = flagCellRect(34)
-const SWATCH_X = FLAG_W * FLAG_COLS
-export const SWATCH_ORANGE: Rect = {x: SWATCH_X, y: 0, w: ATLAS_SIZE - SWATCH_X, h: FLAG_H}
-export const SWATCH_BLUE: Rect = {x: SWATCH_X, y: FLAG_H, w: ATLAS_SIZE - SWATCH_X, h: FLAG_H}
+/** Exact vertical slice (0: top header, 1: middle routes, 2: bottom direction bar) of a full flag cell. */
+export function flagBandRect(rect: Rect, band: 0 | 1 | 2): Rect {
+  const h0 = rect.h * SIGN_HEADER, h2 = rect.h * SIGN_FOOT, h1 = rect.h - h0 - h2
+  if (band === 0) return {x: rect.x, y: rect.y, w: rect.w, h: h0}
+  if (band === 1) return {x: rect.x, y: rect.y + h0, w: rect.w, h: h1}
+  return {x: rect.x, y: rect.y + h0 + h1, w: rect.w, h: h2}
+}
+/** Shared shelter back lightbox: Guilin ink-wash landscape public art (470×384, aspect 1.2240 <-> 1.42×1.16 m = 1.2241). */
+export const SHELTER_SCENIC_RECT: Rect = {x: 0, y: 1664, w: 470, h: 384}
+/** Shared shelter back lightbox: Guilin smart live arrival LCD & QR guide (470×384, aspect 1.2240 <-> 1.42×1.16 m = 1.2241). */
+export const SHELTER_SMART_RECT: Rect = {x: 476, y: 1664, w: 470, h: 384}
+/** Fallback Guilin bus-stop card (240×340, exact flag aspect) shown for unnamed stops or while painting. */
+export const ICON_RECT: Rect = {x: 960, y: 1664, w: FLAG_W, h: FLAG_H}
+export const HEADER_RECT: Rect = flagBandRect(ICON_RECT, 0)
+const SWATCH_X = FLAG_W * FLAG_COLS + 8
+export const SWATCH_BLUE: Rect = {x: SWATCH_X, y: 0, w: ATLAS_SIZE - SWATCH_X, h: 120}
+export const SWATCH_ORANGE: Rect = {x: SWATCH_X, y: 128, w: ATLAS_SIZE - SWATCH_X, h: 120}
 /** Physical size of each textured face, for drawing at the right aspect. */
 export const SIGN_FACE_WIDTH = SIGN_WIDTH - 2 * SIGN_FRAME
 export const SIGN_FACE_HEIGHT = SIGN_HEIGHT - 2 * SIGN_FRAME
 export const FASCIA_TEXT_HEIGHT = FASCIA_HEIGHT - 2 * .025
-export const FASCIA_TEXT_WIDTH = FASCIA_TEXT_HEIGHT * FASCIA_W / FASCIA_H
+// Match the 0.5 px UV inset of a 512×36 fascia cell so physical and UV aspects align at 0.00% error.
+export const FASCIA_TEXT_WIDTH = FASCIA_TEXT_HEIGHT * (FASCIA_W - 1) / (FASCIA_H - 1)
+/** Shelter 3-bay back lightbox windows (left scenic 1.42m, center dynamic station card 0.82m, right smart LCD 1.42m). */
+export const SHELTER_LIGHTBOX_Y0 = PANEL_BOTTOM + .12
+export const SHELTER_LIGHTBOX_H = 1.16
+export const SHELTER_SIDE_LB_W = 1.42
+export const SHELTER_MID_LB_W = .82
+export const SHELTER_SIDE_LB_OFF = 1.165
 
 /** `rect` in texture coordinates (`flipY`: v runs up), shrunk by `inset` pixels. */
 export function uvOf(rect: Rect, inset = 0): [number, number, number, number] {
   return [(rect.x + inset) / ATLAS_SIZE, 1 - (rect.y + rect.h - inset) / ATLAS_SIZE, (rect.x + rect.w - inset) / ATLAS_SIZE, 1 - (rect.y + inset) / ATLAS_SIZE]
+}
+/** `rect` in texture coordinates with independent per-edge pixel insets (0 on internal seams avoids hairline gaps). */
+export function uvOfEdges(rect: Rect, left: number, top: number, right: number, bottom: number): [number, number, number, number] {
+  return [(rect.x + left) / ATLAS_SIZE, 1 - (rect.y + rect.h - bottom) / ATLAS_SIZE, (rect.x + rect.w - right) / ATLAS_SIZE, 1 - (rect.y + top) / ATLAS_SIZE]
 }
 
 /**

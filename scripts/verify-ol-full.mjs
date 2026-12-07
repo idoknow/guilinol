@@ -774,7 +774,7 @@ async function run() {
       try {
         await page.waitForFunction(
           () => {
-            const btn = document.querySelector('.hotbar [data-shop=smoke]')
+            const btn = document.querySelector('.hotbar [data-slot=smoke]')
             if (!btn || document.body.hasAttribute('data-home')) return false
             const r = btn.getBoundingClientRect()
             return btn.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
@@ -797,10 +797,10 @@ async function run() {
             () => JSON.parse(localStorage.getItem('glol.prefs') || '{}')?.view === 'first',
           )
         }
-        await page.locator('.hotbar [data-shop=smoke]').click()
-        const shop = page.locator('.shop-overlay.show')
-        await shop.waitFor({timeout: 8000})
-        const newBrands = ['一点虹', '丹桂', '红玫', '二伍甲', '老八块', '乐涂']
+        const shop = page.locator('.shop-overlay.show') // 香烟只在十字街「桂香烟酒」（shop_shizijie_smoke）买：走到店门口按 F
+        assert.ok(await page.evaluate(() => window.viewer.walkTo(-888.26, -223.37, 1.2973, 'smoke-shop')))
+        for (let i = 0; i < 20 && !(await shop.isVisible()); i++) await page.keyboard.press('KeyF').then(() => page.waitForTimeout(400))
+        const newBrands = await shop.waitFor({timeout: 8000}).then(() => ['一点虹', '丹桂', '红玫', '二伍甲', '老八块', '乐涂'])
         let boughtBrand = null
         for (const label of newBrands) {
           const card = shop.locator('.shop-card').filter({hasText: label}).first()

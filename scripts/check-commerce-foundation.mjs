@@ -429,7 +429,7 @@ try {
     store.setQuotaFailCount(0)
   })
 
-  test('cloud/local save merge performs lossless set union + keeps higher vehicle upgrades + validates 64 KiB cap', () => {
+  test('cloud/local save merge unions progress but keeps money and items from the cloud (IDOK-1117) + validates 64 KiB cap', () => {
     const local = game.createDefaultSave(2000)
     local.money = 1200
     local.spotsFound = ['elephant', 'crossing']
@@ -471,11 +471,12 @@ try {
 
     const merged = game.mergeCloudAndLocalSave(local, cloud, 3000)
     assert.deepEqual(new Set(merged.spotsFound), new Set(['elephant', 'crossing', 'pagodas']))
-    assert(merged.wardrobe.ownedItemIds.includes('top_guilin_hoodie'))
+    // 没有游客账户：本地多出来的钱、衣服、车都不进账号，以云端（服务端钱包和购买流水）为准
+    assert(!merged.wardrobe.ownedItemIds.includes('top_guilin_hoodie'))
     assert(merged.wardrobe.ownedItemIds.includes('top_linen_shirt'))
-    assert.equal(Object.keys(merged.garage.vehicles).length, 1)
-    assert.equal(merged.garage.vehicles.v_local.upgrades.motorLevel, 1)
-    assert.equal(merged.money, 1380)
+    assert.deepEqual(Object.keys(merged.garage.vehicles), ['v_cloud'])
+    assert.equal(merged.money, 900)
+    assert.deepEqual(merged.economy.txHistoryRing.map(tx => tx.txId), cloud.economy.txHistoryRing.map(tx => tx.txId))
     assert.equal(game.validateCloudPayload(merged).ok, true)
   })
 
@@ -569,6 +570,54 @@ try {
     assert.equal(p4.action, 'open_shop')
     assert.equal(p4.shopId, 'shop_nikoniko_apparel')
     assert.equal(p4.label, '进店 · 漓尚服饰')
+
+    // Priority 4 exception: a vehicle the player is standing beside (closer than the shop door)
+    // must stay mountable — otherwise parking at the storefront traps the player (载具开到店门口无法上载具).
+    const p4MountAtDoor = arbiter.resolveInteraction({
+      ...base,
+      nearShop: {...base.nearShop, distance: 2.6},
+      nearVehicle: {kind: 'bike', downed: false, distance: 1.1, ownership: 'personal', ebikeTier: 'normal'},
+    })
+    assert.equal(p4MountAtDoor.priority, 5)
+    assert.equal(p4MountAtDoor.action, 'mount_vehicle')
+    assert.equal(p4MountAtDoor.label, '骑我的电摩')
+
+    // Same rule for a charging/repair bay: remount when the bike is closer than the bay; the bay
+    // still wins when the bike is farther away.
+    const bayBase = {
+      ...base,
+      nearShop: null,
+      nearVehicle: {kind: 'bike', downed: false, distance: 1.0, ownership: 'personal', ebikeTier: 'normal'},
+      nearServiceBay: {shopId: 'shop_shizijie_ebike', displayName: '漓行电驴行', distance: 2.4},
+    }
+    assert.equal(arbiter.resolveInteraction(bayBase).action, 'mount_vehicle')
+    assert.equal(
+      arbiter.resolveInteraction({...bayBase, nearVehicle: {...bayBase.nearVehicle, distance: 3.4}}).action,
+      'open_service',
+    )
+
+    // A damaged bike or another player's parked (foreign) e-bike must NEVER preempt the shop/bay,
+    // even when it is closer — otherwise F would only toast "别人的电动车"/skip and soft-lock the door.
+    const closerRideable = {kind: 'bike', downed: false, distance: 1.0, ownership: 'personal', ebikeTier: 'normal'}
+    for (const flag of ['damaged', 'foreign']) {
+      const shopCtx = {...base, nearShop: {...base.nearShop, distance: 2.6}, nearVehicle: {...closerRideable, [flag]: true}}
+      assert.equal(arbiter.resolveInteraction(shopCtx).action, 'open_shop', `${flag} bike must not preempt shop door`)
+      const bayCtx = {...bayBase, nearVehicle: {...closerRideable, [flag]: true}}
+      assert.equal(arbiter.resolveInteraction(bayCtx).action, 'open_service', `${flag} bike must not preempt service bay`)
+    }
+
+    // Exact tie in distance keeps the shop/bay (safer for entering) — mount only on strictly closer.
+    const tieShop = {...base, nearShop: {...base.nearShop, distance: 1.1}, nearVehicle: {...closerRideable, distance: 1.1}}
+    assert.equal(arbiter.resolveInteraction(tieShop).action, 'open_shop')
+    const tieBay = {...bayBase, nearServiceBay: {...bayBase.nearServiceBay, distance: 1.0}}
+    assert.equal(arbiter.resolveInteraction(tieBay).action, 'open_service')
+
+    // Non-solo (tour) mode: the wangcheng_drinks_shop special case must honour the same closer-rideable rule.
+    const drinksShop = {shopId: 'wangcheng_drinks_shop', brandName: '王城饮品店', displayName: '点单 · 王城饮品店', distance: 10.2}
+    const tourNear = {...base, soloEnabled: false, nearShop: drinksShop, nearVehicle: {...closerRideable, distance: 1.1}}
+    assert.equal(arbiter.resolveInteraction(tourNear).action, 'mount_vehicle')
+    assert.equal(arbiter.resolveInteraction({...tourNear, nearVehicle: {...closerRideable, distance: 12.0}}).action, 'open_shop')
+    assert.equal(arbiter.resolveInteraction({...tourNear, nearVehicle: null}).action, 'open_shop')
 
     // Quiet zone blocks shop trigger -> falls through to vehicle mount (Priority 5)
     const p4Quiet = arbiter.resolveInteraction({...base, inQuietZone: true})

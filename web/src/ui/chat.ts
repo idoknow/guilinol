@@ -4,6 +4,7 @@
 import './chat.css'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {chatStore, type Channel, type ChatAck, type ChatMessage} from '../chat-store'
+import {inviteCard} from '../cards/chat-invite'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import type {MpStatus} from './mp-pref'
 
@@ -93,7 +94,10 @@ function row(m: ChatMessage) {
   const name = document.createElement('b'); name.textContent = m.sys ? '网上桂林' : m.name
   const time = document.createElement('time'); time.dateTime = new Date(m.ts).toISOString(); time.textContent = clock(m.ts)
   head.append(tag, name, time)
-  const body = document.createElement('p'); body.textContent = m.text
+  const card = m.sys ? null : inviteCard(m.text, m.uid, myUid)
+  if (card) card.querySelector('.chat-cards-join')!.addEventListener('click', () => closeChat())
+  const body = card ?? document.createElement('p')
+  if (!card) body.textContent = m.text
   li.append(head, body)
   registerPageUI(li,true)
   return li
@@ -211,7 +215,7 @@ async function submit() {
   sending = true; paintInput()
   const ack: ChatAck = await chatStore.send(channel, text)
   sending = false
-  if (ack.ok) { input.value = ''; grow(); notice.hidden = true }
+  if (ack.ok) { input.value = ''; grow(); notice.hidden = true; dispatchEvent(new CustomEvent('glol:chat-sent', {detail: {text}})) }
   else if (ack.code === 'pending') { input.value = ''; grow(); say(ACK_TEXT.pending, 'ok') }
   else say(ack.code === 'blocked' && ack.msg ? ack.msg : ACK_TEXT[ack.code ?? 'error'] ?? ACK_TEXT.error)
   paintInput()

@@ -11,6 +11,7 @@ import {
   GUILIN_DIVIDER_CORRIDORS,
   matchDividerCorridor,
 } from '../web/src/road-divider-profiles.ts'
+import {buildRoadBarriers} from '../web/src/road-barriers.ts'
 import {sampleDividerSpanGrade} from '../web/src/roadbed-clearance.ts'
 
 function geometry(decor) {
@@ -92,6 +93,17 @@ test('extractCollectorSoftDelineators places bollards only on narrow collector v
   // Nearby existing arterial decor suppresses duplicate bollards
   const suppressed = extractCollectorSoftDelineators([narrowVerge], [[15, 20.1]])
   assert(suppressed.length < posts.length)
+})
+
+test('collector terminal keeps its whole base outside the strip without bunching or trimming under an overpass',()=>{
+  const paths=[[4,[[1000,2000],[3000,2000],[3000,2022],[1000,2022]]]]
+  const baseline=extractCollectorSoftDelineators(paths,[])
+  const replay=(east,level)=>extractCollectorSoftDelineators(paths,[],undefined,[[east,10,east,30,level,level]],undefined,()=>150)
+  const moved=replay(31,150)
+  assert.deepEqual(moved.slice(0,-1),baseline.slice(0,-1))
+  assert.ok(moved.at(-1).x+0.1<=31-4 && moved.at(-1).x-moved.at(-2).x>=(baseline[1].x-baseline[0].x)/2)
+  assert.deepEqual(replay(28,150),baseline.slice(0,-1))
+  assert.deepEqual(replay(31,160),baseline)
 })
 
 test('emitRoadDividers avoids streets.ts uSlogan & batch.ts isProceduralShopBox magic dimensions on all divider styles', () => {
@@ -465,5 +477,19 @@ test('every corridor in GUILIN_DIVIDER_CORRIDORS is reachable (no shadowed dead-
     const heading = Math.atan2(bz - az, bx - ax)
     const matched = matchDividerCorridor(mx, mz, heading)
     assert.equal(matched?.id, c.id, `corridor ${c.id} shadowed at midpoint (${mx},${mz}) by ${matched?.id}`)
+  }
+})
+
+test('IDOK-657: Zhongshan Middle Rd draws its central divider wherever the collider stands', () => {
+  const origin = [-1024, 0]
+  // Baked kind=1 medians around (-999, 212), headings along the carriageway pair.
+  const decor = [[1, 257, 2094, 187, 30], [1, 248, 2122, 187, 30], [1, 240, 2151, 187, 30]]
+  const boxes = []
+  const add = (x, y, z, w, h, d) => boxes.push({x, z, top: y + h / 2})
+  const palette = Object.fromEntries(['railing', 'stoneLight', 'stoneMid', 'bannerRed', 'hedge', 'iron'].map(k => [k, new THREE.Color()]))
+  emitRoadDividers(decor, [], () => false, () => 153.7, origin, add, palette)
+  assert.ok(buildRoadBarriers(decor, () => 153.7, origin).length > 0)
+  for (const [, x, z] of decor) {
+    assert.ok(boxes.some(b => Math.hypot(b.x - x / 10, b.z - z / 10) < 3 && b.top > 153.7 + 0.5), `no divider at ${x / 10},${z / 10}`)
   }
 })

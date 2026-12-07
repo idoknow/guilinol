@@ -2,6 +2,8 @@ import {record} from '../telemetry'
 import {safeShowModal} from '../lib/dom-guards'
 import {socialIcon} from './social-icon'
 import './account.css'
+import {setIdentity} from '../lib/identity'
+import {isDebugMode, onDebugMode} from '../lib/debug-mode'
 
 // 账号：登录 / 注册（填写 → 邮箱验证 → 完成）/ 忘记密码 / 我的账号。
 // Playing requires an account (IDOK-99): the title screen asks for a login before the city boots, see requireUser().
@@ -34,27 +36,10 @@ async function loadSocialOptions(){
   socialOptions=[...socialOptions].sort((a,b)=>socialRank(a.type)-socialRank(b.type))
   return socialOptions
 }
-type SocialTicket={url:string;at:number}
-const tickets=new Map<string,SocialTicket>()
-const TICKET_TTL=90_000
-const ticketKey=(type:string,intent:SocialIntentForUi)=>`${intent}:${type}`
-/** 面板一渲染就先把授权地址取回来，用户点按钮时可以直接跳，不必再等上游 1–3 秒。 */
-async function prefetchSocial(type:string,intent:SocialIntentForUi){
-  const existing=tickets.get(ticketKey(type,intent))
-  if(existing&&Date.now()-existing.at<TICKET_TTL)return
-  try{
-    const result=await api('auth/social/start','POST',{type,intent}) as {url?:string}
-    if(result?.url)tickets.set(ticketKey(type,intent),{url:result.url,at:Date.now()})
-  }catch{/* 预取失败就算了，点按钮时再走一次 */}
-}
-async function startSocial(type:string,intent:'login'|'bind'|'register'){
+/** 授权 state 只在用户点按钮时创建（不预取）：每次发起都会往 state cookie 追加一条，
+ *  打开面板就并发预取会让 cookie 里堆满别的流程的 state，回调时串到错误的登录/注册/绑定。 */
+async function startSocial(type:string,intent:SocialIntentForUi){
   if(intent!=='bind')store(PENDING_LOGIN_KEY,JSON.stringify({type,at:Date.now()}))
-  const key=ticketKey(type,intent),cached=tickets.get(key)
-  if(cached&&Date.now()-cached.at<TICKET_TTL){
-    tickets.delete(key)
-    location.assign(cached.url)
-    return
-  }
   const result=await api('auth/social/start','POST',{type,intent}) as {url?:string}
   const target=result?.url
   if(!target)throw new Error('没有拿到第三方跳转地址，请稍后再试')
@@ -105,6 +90,7 @@ const socialNotes:Record<string,{screen:Screen;text:string;ok?:boolean}>={
   expired:{screen:'login',text:'授权已过期，请重新发起'},
   invalid:{screen:'login',text:'授权参数不合法，请重新发起'},
   failed:{screen:'login',text:'第三方授权失败，请重新发起'},
+  banned:{screen:'login',text:'该账号已被封禁'},
   disabled:{screen:'login',text:'第三方登录暂未开放'},
 }
 
@@ -116,6 +102,8 @@ export function currentUser():User|null{return user}
 export function isCurrentUserAdmin():boolean{return isAdminUser(user)}
 const setUser=(value:User|null)=>{
   user=value
+  // 遥测/Sentry 共用身份（IDOK-835）：登出即清空，不留残余。
+  setIdentity(value?{uid:String(value.uid),nickname:value.nickname}:null)
   if(typeof document!=='undefined'&&document.body){
     if(isAdminUser(value))document.body.dataset.userRole='admin'
     else delete document.body.dataset.userRole
@@ -224,10 +212,11 @@ function build(){
     <div class="acc-tabs" role="tablist" aria-label="登录或注册"><button type="button" role="tab" data-to="login">登录</button><button type="button" role="tab" data-to="register">注册</button></div>
     <ol class="acc-steps" aria-label="注册进度"><li>填写信息</li><li>验证邮箱</li><li>完成</li></ol>
     <form class="acc-body" novalidate><p class="acc-lead"></p><div class="acc-who"></div><div class="acc-quick" hidden></div><div class="fields"></div><p class="acc-msg" role="status"></p>
-      <button class="ui-btn ui-btn--seal ui-btn--block acc-submit" type="submit"></button><nav class="acc-links"></nav></form>
+      <button class="ui-btn ui-btn--seal ui-btn--block acc-submit" type="submit"></button><button class="ui-btn ui-btn--ghost ui-btn--block acc-dev-login" type="button" hidden>Dev 登录（仅输入邮箱）</button><nav class="acc-links"></nav></form>
     <p class="acc-guest">还没有账号？ <button type="button" class="acc-join">注册一个</button>，一分钟就好</p>`
   const form=d.querySelector('form')!,fields=form.querySelector('.fields')!,nav=form.querySelector('nav')!,message=form.querySelector<HTMLElement>('.acc-msg')!,
     lead=form.querySelector('.acc-lead')!,quick=form.querySelector<HTMLElement>('.acc-quick')!,who=form.querySelector<HTMLElement>('.acc-who')!,submitButton=form.querySelector<HTMLButtonElement>('.acc-submit')!,
+    devLoginButton=form.querySelector<HTMLButtonElement>('.acc-dev-login'),
     tabs=Array.from(d.querySelectorAll<HTMLButtonElement>('[role=tab]')),steps=Array.from(d.querySelectorAll('.acc-steps li'))
   let screen:Screen='login',email='',busy=false,verificationPassword='',cooldown=0,cooldownTimer=0
   const note=(text:string,kind:'info'|'ok'|'error'='info')=>{message.textContent=text;message.dataset.kind=kind}
@@ -271,9 +260,6 @@ function build(){
     button.append(label)
     if(quickStyle)button.setAttribute('aria-label',`用${option.label}${intent==='register'?'注册':'登录'}`)
     button.onclick=()=>{if(!busy)void submit(async()=>{await startSocial(option.type,intent)})}
-    button.onpointerenter=()=>void prefetchSocial(option.type,intent)
-    button.onfocus=()=>void prefetchSocial(option.type,intent)
-    void prefetchSocial(option.type,intent)
     return button
   }
   /** 登录 / 注册：QQ、微信放在最上面，大按钮并排；下面才是邮箱表单。 */
@@ -318,7 +304,7 @@ function build(){
     const step=next==='register'?0:next==='verify'?1:-1
     steps.forEach((li,i)=>{li.classList.toggle('on',i===step);li.classList.toggle('done',i<step)})
     lead.textContent={login:socialOptions?.length?'登录即可进入游玩，QQ / 微信 首次登录会自动建号。':'',register:socialOptions?.length?'QQ / 微信 一键注册；也可以只用邮箱和一个昵称。':'只需要邮箱和一个昵称，一分钟就好。',
-      verify:`六位验证码已发到 ${email||'你的邮箱'}，10 分钟内有效。没收到可以看看垃圾邮件。`,forgot:'输入注册时用的邮箱，我们会发一个六位验证码给你。',
+      verify:`六位验证码已发到 ${email||'你的邮箱'}，10 分钟内有效。没收到可以看看垃圾邮件。`,forgot:'输入注册时用的邮箱，我们会发一个六位验证码给你。只有已注册并验证过的邮箱才会收到；用 QQ / 微信注册的账号没有邮箱密码，请直接用 QQ / 微信登录，再到「我的账号」绑定邮箱。',
       reset:'输入邮箱里的验证码，再设一个新密码。',profile:'',
       social:pendingSocial?.intent==='register'?(socialPhase==='code'?`验证码已发到 ${email}，10 分钟内有效。`:'邮箱和密码都可以留空：留空就直接用这个第三方账号注册；填了就要收验证码。'):'',
       bindmail:bindPhase==='code'?`验证码已发到 ${email}，10 分钟内有效。`:'给这个账号补一个邮箱，之后也能用邮箱密码登录。'}[next]
@@ -384,6 +370,7 @@ function build(){
     if(next==='profile'&&user?.email_placeholder)link('绑定邮箱',()=>{bindPhase='send';render!('bindmail')})
     if(next==='login'||next==='register'||next==='profile')void socialButtons(next)
     if(next==='login'&&lastLogin()==='email')lastBadge(submitButton)
+    if(devLoginButton)devLoginButton.hidden=!(next==='login'&&isDebugMode())
     if(next==='social')link('取消',()=>{pendingSocial=null;render!(user?'profile':'login')})
     if(next==='login')link('忘记密码？',()=>render!('forgot'))
     else if(next==='profile')link('退出登录',()=>submit(async()=>{await api('auth/logout','POST');setUser(null);render!('login','已退出登录')}))
@@ -396,6 +383,28 @@ function build(){
       :quick.querySelector<HTMLButtonElement>('.acc-sso')?.focus({focusVisible:false} as FocusOptions))
   }
   for(const tab of tabs)tab.onclick=()=>{if(!busy&&tab.dataset.to!==screen)render!(tab.dataset.to as Screen)}
+  onDebugMode(enabled=>{if(devLoginButton)devLoginButton.hidden=!(screen==='login'&&enabled)})
+  if(devLoginButton)devLoginButton.onclick=()=>{
+    if(busy||!isDebugMode())return
+    const emailInput=form.elements.namedItem('email')
+    if(!(emailInput instanceof HTMLInputElement))return
+    const targetEmail=emailInput.value.trim()
+    if(!targetEmail||!emailInput.checkValidity()){
+      note(targetEmail?'邮箱格式不对，请检查一下':'请先填写邮箱','error')
+      emailInput.focus()
+      return
+    }
+    email=targetEmail
+    void submit(async()=>{
+      let result=await api('auth/dev-login','POST',{email:targetEmail})
+      rememberLogin('email')
+      record('funnel',{step:'loginSuccess'})
+      try{result=await api('me')}catch{}
+      setUser(result)
+      if(gate){const resolve=gate;gate=undefined;d.close();resolve(result);return}
+      render?.('profile','已通过 Dev Login 登录')
+    })
+  }
   form.onsubmit=event=>{event.preventDefault()
     const invalid=Array.from(form.querySelectorAll<HTMLInputElement>('input')).find(input=>!input.checkValidity())
     if(invalid){const label=invalid.closest('label')?.firstChild?.textContent??'';note(invalid.value?`${label}格式不对，请检查一下`:`请填写${label.replace(/（.*）/,'')}`,'error');invalid.focus();return}
@@ -435,7 +444,7 @@ function build(){
       setUser(await api('me') as User);render!('profile','邮箱已绑定，之后也能用邮箱登录');return
     }
     if(screen==='profile'){setUser(await api('me','PATCH',{...data,notify_email:!!data.notify_email}));render!('profile','账号设置已保存');return}
-    if(screen==='forgot'){await api('auth/resend','POST',{email,purpose:'reset'});render!('reset','如邮箱已注册，请查收验证码');return}
+    if(screen==='forgot'){await api('auth/resend','POST',{email,purpose:'reset'});render!('reset','如邮箱已注册并验证过，请查收验证码（也看看垃圾邮件）。收不到多半是该邮箱没有注册过：QQ / 微信账号请直接用对应方式登录');return}
     const previous=screen
     if(previous==='verify') data.password=verificationPassword
     let result

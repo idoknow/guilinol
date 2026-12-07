@@ -17,6 +17,7 @@ modeled in nikoniko.py):
   plinths, dual-gun fast charger, and dedicated self-illuminated night signage
   (`shizijie_shop_signs`, zero dynamic Three.js lights, zero real-world trademarks).
 """
+import json
 import math
 from pathlib import Path
 import sys
@@ -29,6 +30,9 @@ import trimesh
 from c_kit import landmark_surface
 from nikoniko import Builder, _draw_centered, _font
 from shizijie_layout import KIOSK_CENTER, islands, street_masks
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trees import emit_landmark_tree  # noqa: E402
 from plaza_seam import civic_plaza
 from shapely import get_parts
 from shapely.affinity import scale
@@ -1015,45 +1019,37 @@ def _guardrail_polyline(m: ShizijieBuilder, pts, safe_zone=None, **kwargs):
 
 
 def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False):
-    """Camphor street tree inside a grounded granite tree pit + dark iron grate (branch clearance >= 2.65m)."""
+    """Camphor street tree inside a grounded granite tree pit + dark iron grate.
+
+    The tree itself is the shared multi-LOD camphor from `pipeline/trees.py` (`emit_landmark_tree`), the same model the
+    runtime forest draws, so 十字街 no longer shows icosphere "blob" crowns next to detailed street trees. `height` /
+    `spread` only pick the size: `scale` follows the old crown width, `y_scale` stays >= 1 so the first branch is at
+    >= 2.6 m (walkers pass under it, IDOK-227).
+    """
     m.pose = (x, 0.0, z, 0.0)
     m.box(0.0, -0.06, 0.0, 1.46, 0.20, 1.46, 'granite_curb', collide=True)
     m.box(0.0, 0.08, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
-    trunk_h = max(2.95, height * 0.38)
-    canopy_core_h = trunk_h + height * 0.28
+    scale = min(1.05, max(0.72, spread / 4.3))
+    y_scale = max(1.0, height / 10.6)
     if whitewash:
-        m.cylinder_y(0.0, -0.02, 1.18, 0.0, 0.23, 'bark_lime', sections=8 if m.detail else 5, collide=True)
-        m.cylinder_y(0.0, 1.12, canopy_core_h - 1.12, 0.0, 0.19, 'bark_camphor', sections=8 if m.detail else 5)
-    else:
-        m.cylinder_y(0.0, -0.02, canopy_core_h + 0.04, 0.0, 0.21, 'bark_camphor', sections=8 if m.detail else 5, collide=True)
-
-    lobes = [(0.0, trunk_h + height * 0.25, 0.0, spread * 0.54, height * 0.27, 'foliage_dark')]
-    if m.detail:
-        for i in range(5):
-            ang = i * (math.pi * 0.4) + 0.35 + (x * 0.07)
-            lobes.append((
-                math.cos(ang) * spread * 0.24,
-                trunk_h + height * (0.21 + 0.05 * (i % 2)),
-                math.sin(ang) * spread * 0.24,
-                spread * 0.37,
-                height * 0.21,
-                'foliage_mid' if i % 2 == 0 else 'foliage_dark',
-            ))
-    ico_hi = trimesh.creation.icosphere(subdivisions=3 if m.detail else 1)
-    ico_lo = trimesh.creation.icosphere(subdivisions=2 if m.detail else 1)
-    for li, (bx, by, bz, br, bh, mat) in enumerate(lobes):
-        ico = ico_hi if li == 0 else ico_lo
-        v = ico.vertices.copy()
-        if m.detail:
-            seed = x * 0.13 + z * 0.17 + li * 1.9
-            noise = 1.0 + 0.055 * np.sin(v[:, 0] * 2.4 + v[:, 2] * 2.1 + seed) + 0.035 * np.cos(v[:, 1] * 2.8 - v[:, 0] * 1.9)
-            v *= noise[:, None]
-        v[:, 1] = np.maximum(v[:, 1], -0.92)
-        v[:, 0] = v[:, 0] * br + bx
-        v[:, 1] = v[:, 1] * bh + by
-        v[:, 2] = v[:, 2] * br + bz
-        m.foliage_mesh(v, ico.faces, mat, smooth_center=(bx, by - bh * 0.12, bz))
+        # Lime-washed trunk foot (white band to 1.15 m) hugging the camphor trunk (r = 0.37 m x scale at the base)
+        m.cylinder_y(0.0, -0.02, 1.17, 0.0, 0.37 * scale + 0.035, 'bark_lime', sections=8 if m.detail else 5)
     m.pose = (0.0, 0.0, 0.0, 0.0)
+    seed = int(abs(x * 7.3 + z * 3.1))
+    emit_landmark_tree(
+        m,
+        'camphor',
+        x,
+        0.0,
+        z,
+        scale=scale,
+        y_scale=y_scale,
+        yaw=(seed % 17) * 0.37,
+        variant_idx=seed % 3,
+        wood_mat='bark_camphor',
+        leaf_mat='foliage_dark',
+        collide_trunk=True,
+    )
 
 
 def _shrub_mound(m: ShizijieBuilder, x: float, y_base: float, z: float, rx: float, ry: float, rz: float, mat: str):
@@ -1165,145 +1161,44 @@ def _build_median_planter_strip(m: ShizijieBuilder, zone_poly, rail_style: str, 
 
 def _deploy_sidewalk_and_median_guardrails(m: ShizijieBuilder, u_road0, u_sw, u_cycle):
     """Enclose outer approach sidewalks + central medians cleanly with zero road0/sw overlap budget violations."""
-    core_box = box(-76.0, -72.0, 112.0, 72.0)
     divider_box = box(-62.0, -58.0, 68.0, 54.0)
-    corner_r0_box = box(-44.0, -32.0, 44.0, 40.0)
-    ebike_open_box = box(88.5, -4.0, 108.0, 26.0)
-    culture_alley_box = box(85.5, 36.0, 103.5, 52.0)
-    nikoniko_zone = box(-140.0, 10.0, -61.5, 95.0)
-    roadside_excl = unary_union([ebike_open_box, culture_alley_box, nikoniko_zone])
-    # Strictly inside cycle lane and >=12cm away from sw & >=9cm away from road0 -> 0.00 m2 audit overlap
     safe_cycle = u_cycle.difference(u_sw.buffer(0.12)).difference(u_road0.buffer(0.09))
-    safe_curb_outer = core_box.difference(u_sw.buffer(0.02)).difference(u_road0.buffer(0.04))
-    street_union = unary_union([u_road0, u_cycle])
 
-    for sw_poly in get_parts(u_sw.intersection(core_box)):
-        if sw_poly.area < 36.0:
+    # Outer sidewalks: one continuous kerb rail per corner, on the same lines as the client colliders (IDOK-701).
+    kerb = json.loads((Path(__file__).resolve().parents[2] / 'web/src/shizijie-kerb.json').read_text())
+    for line in kerb['rails']:
+        is_sw = line[0][0] < -90 and line[0][1] > -10
+        for a, b in zip(line, line[1:]):
+            on_corner = is_sw and -48.0 < a[0] < -30.0 and 12.0 < a[1] < 34.0
+            _guardrail_run(m, a, b, style='ped_white', collide=True, coll_w=0.014, banner_spans=(1,) if on_corner else ())
+
+    # Refuge islands keep their own low rail along the cycle pockets.
+    core = Polygon(kerb['core'])
+    for sw_poly in get_parts(u_sw.intersection(divider_box)):
+        if sw_poly.area < 36.0 or not core.contains(sw_poly.centroid):
             continue
-        is_divider_island = sw_poly.area < 155.0 and sw_poly.boundary.intersection(u_road0.buffer(0.16)).length > 18.0
-        b_cy = sw_poly.boundary.intersection(u_cycle.buffer(0.16)).difference(roadside_excl)
-        if is_divider_island:
-            b_cy = b_cy.intersection(divider_box)
-        b_r0 = (
-            sw_poly.boundary.intersection(u_road0.buffer(0.16))
-            .difference(u_cycle.buffer(0.16))
-            .difference(roadside_excl)
-            .intersection(corner_r0_box)
-        )
-
-        sw_emitted = []
-        for is_cycle_side, geom in ((True, b_cy), (False, b_r0)):
-            if not is_cycle_side and is_divider_island:
+        edge = sw_poly.boundary.intersection(u_cycle.buffer(0.16))
+        raw_lines = [g for g in get_parts(edge) if g.geom_type in ('LineString', 'LinearRing') and g.length > 0.4]
+        for ls in get_parts(linemerge(raw_lines)) if raw_lines else ():
+            if ls.length < 3.0:
                 continue
-            raw_lines = [g for g in get_parts(geom) if g.geom_type in ('LineString', 'LinearRing') and g.length > 0.4]
-            if not raw_lines:
-                continue
-            merged = linemerge(raw_lines)
-            for ls in get_parts(merged):
-                if ls.length < 3.0:
-                    continue
-                simp = ls.simplify(0.20 if m.detail else 0.50, preserve_topology=False)
-                coords = list(simp.coords)
-                shifted = []
-                offset_dist = 0.16 if is_cycle_side else 0.0
-                for idx, (cx, cz) in enumerate(coords):
-                    p_prev = coords[max(0, idx - 1)]
-                    p_next = coords[min(len(coords) - 1, idx + 1)]
-                    tx, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
-                    tlen = math.hypot(tx, tz) or 1.0
-                    nx, nz = -tz / tlen, tx / tlen
-                    if offset_dist:
-                        c_pos = Point(cx + nx * offset_dist, cz + nz * offset_dist)
-                        c_neg = Point(cx - nx * offset_dist, cz - nz * offset_dist)
-                        if safe_cycle.contains(c_pos):
-                            shifted.append((c_pos.x, c_pos.y))
-                        elif safe_cycle.contains(c_neg):
-                            shifted.append((c_neg.x, c_neg.y))
-                        elif not u_sw.contains(c_pos):
-                            shifted.append((c_pos.x, c_pos.y))
-                        else:
-                            shifted.append((c_neg.x, c_neg.y))
-                    else:
-                        shifted.append((cx, cz))
-                is_sw_front = any(-48.0 < px < -32.0 and 16.0 < pz < 44.0 for px, pz in shifted)
-                banners = (1, 2) if (is_sw_front and not is_divider_island) else ()
-                _guardrail_polyline(
-                    m,
-                    shifted,
-                    safe_zone=safe_cycle if is_cycle_side else None,
-                    style='median_arch' if is_divider_island else 'ped_white',
-                    collide=True,
-                    coll_w=0.014 if is_cycle_side else 0.008,
-                    banner_spans=banners,
-                )
-                line_geom = LineString(shifted)
-                clipped_rec = line_geom.intersection(safe_cycle) if is_cycle_side else line_geom
-                for rec_part in get_parts(clipped_rec):
-                    if rec_part.geom_type in ('LineString', 'LinearRing') and rec_part.length >= 1.1:
-                        sw_emitted.append(rec_part)
-
-        # Seal remaining outer-sidewalk verge/transition curb gaps cleanly (0 road0/sw overlap, continuous enclosure)
-        if not is_divider_island and sw_poly.area >= 48.0:
-            curb_all = sw_poly.boundary.intersection(street_union.buffer(0.45)).difference(roadside_excl)
-            curb_gaps = curb_all.difference(unary_union(sw_emitted).buffer(0.18)) if sw_emitted else curb_all
-            raw_gaps = [g for g in get_parts(curb_gaps) if g.geom_type in ('LineString', 'LinearRing') and g.length > 0.35]
-            if raw_gaps:
-                for ls in get_parts(linemerge(raw_gaps)):
-                    if ls.length < 0.6:
-                        continue
-                    coords = list(ls.simplify(0.20 if m.detail else 0.50, preserve_topology=False).coords)
-                    shifted = []
-                    for idx, (cx, cz) in enumerate(coords):
-                        p_prev = coords[max(0, idx - 1)]
-                        p_next = coords[min(len(coords) - 1, idx + 1)]
-                        tx, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
-                        tlen = math.hypot(tx, tz) or 1.0
-                        nx, nz = -tz / tlen, tx / tlen
-                        chosen = None
-                        for off in (0.10, 0.06, 0.03):
-                            c_pos = Point(cx + nx * off, cz + nz * off)
-                            c_neg = Point(cx - nx * off, cz - nz * off)
-                            if safe_curb_outer.contains(c_pos):
-                                chosen = (c_pos.x, c_pos.y)
-                                break
-                            if safe_curb_outer.contains(c_neg):
-                                chosen = (c_neg.x, c_neg.y)
-                                break
-                        if chosen is None:
-                            c_pos = Point(cx + nx * 0.04, cz + nz * 0.04)
-                            c_neg = Point(cx - nx * 0.04, cz - nz * 0.04)
-                            chosen = (c_pos.x, c_pos.y) if not u_sw.contains(c_pos) else (c_neg.x, c_neg.y)
-                        shifted.append(chosen)
-                    if len(shifted) >= 2:
-                        a0, a1 = shifted[0], shifted[1]
-                        la = math.hypot(a1[0] - a0[0], a1[1] - a0[1]) or 1.0
-                        ext0 = (a0[0] - (a1[0] - a0[0]) / la * 0.16, a0[1] - (a1[1] - a0[1]) / la * 0.16)
-                        if safe_curb_outer.contains(Point(ext0)):
-                            shifted[0] = ext0
-                        b0, b1 = shifted[-2], shifted[-1]
-                        lb = math.hypot(b1[0] - b0[0], b1[1] - b0[1]) or 1.0
-                        ext1 = (b1[0] + (b1[0] - b0[0]) / lb * 0.16, b1[1] + (b1[1] - b0[1]) / lb * 0.16)
-                        if safe_curb_outer.contains(Point(ext1)):
-                            shifted[-1] = ext1
-                    sealed = LineString(shifted).intersection(safe_curb_outer)
-                    for part in get_parts(sealed):
-                        if part.geom_type in ('LineString', 'LinearRing') and part.length >= 0.45:
-                            _guardrail_polyline(
-                                m,
-                                list(part.coords),
-                                safe_zone=None,
-                                style='ped_white',
-                                collide=True,
-                                coll_w=0.014,
-                            )
+            coords = list(ls.simplify(0.20 if m.detail else 0.50, preserve_topology=False).coords)
+            shifted = []
+            for idx, (cx, cz) in enumerate(coords):
+                p_prev = coords[max(0, idx - 1)]
+                p_next = coords[min(len(coords) - 1, idx + 1)]
+                tx, tz = p_next[0] - p_prev[0], p_next[1] - p_prev[1]
+                tlen = math.hypot(tx, tz) or 1.0
+                nx, nz = -tz / tlen * 0.16, tx / tlen * 0.16
+                c_pos, c_neg = Point(cx + nx, cz + nz), Point(cx - nx, cz - nz)
+                use_pos = safe_cycle.contains(c_pos) or (not safe_cycle.contains(c_neg) and not u_sw.contains(c_pos))
+                shifted.append((c_pos.x, c_pos.y) if use_pos else (c_neg.x, c_neg.y))
+            _guardrail_polyline(m, shifted, safe_zone=safe_cycle, style='median_arch', collide=True, coll_w=0.014)
 
     forbidden = unary_union([u_road0, u_sw])
     north_med_zone = box(4.0, -56.0, 18.0, -17.0).difference(forbidden.buffer(0.18))
     north_med_zone = north_med_zone.intersection(LineString([(5.2, -17.6), (16.2, -53.5)]).buffer(0.55))
     _build_median_planter_strip(m, north_med_zone, 'median_arch', [(5.2, -18.0), (17.5, -57.5)])
-
-    west_med_zone = box(-68.5, -28.0, -37.0, -21.0).difference(forbidden.buffer(0.22))
-    _build_median_planter_strip(m, west_med_zone, 'median_arch', [(-46.5, -24.4), (-66.0, -27.2)])
 
 
 def build_shizijie(m: ShizijieBuilder):

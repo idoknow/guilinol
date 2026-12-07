@@ -42,6 +42,7 @@ import {
 } from './jiefang-escape.ts'
 import {playBrakeScreechSound, playFlagWaveSound, playWhistleSound} from './whistle.ts'
 import {resolveActorViolations} from './types.ts'
+import {simRandom} from '../sim/random.ts'
 
 /** Q 吹哨半径：12m 内违规车减速、逃逸车有概率停下，正常车不受影响。 */
 export const DUTY_WHISTLE_RADIUS_M = 12
@@ -192,7 +193,7 @@ export function shouldSuppressRideGearKey(code: string, dutyActive: boolean): bo
  */
 export function createDutyKeysController(host: DutyKeysHost): DutyKeysController {
   const ledger = host.ledger ?? sharedCitationLedger
-  const rng = host.random ?? Math.random
+  const rng = host.random ?? simRandom.stream('missions')
   const fleeProb = Math.max(0, Math.min(1, host.fleeHaltProbability ?? DEFAULT_FLEE_HALT_PROB))
   const soundOn = host.sound === true
 
@@ -801,7 +802,8 @@ function isDutyEditableOrModalTarget(target: EventTarget | null): boolean {
     ) {
       return true
     }
-    if (typeof doc.querySelector === 'function' && doc.querySelector('dialog[open], .td-story-dialog:not([hidden]), .shop-overlay:not([hidden]), .about-mask:not([hidden])')) {
+    // `.shop-overlay` is mounted for the whole solo session and opens with `.show`; it never gets `hidden` (IDOK-677).
+    if (typeof doc.querySelector === 'function' && doc.querySelector('dialog[open], .td-story-dialog:not([hidden]), .shop-overlay.show, .about-mask:not([hidden])')) {
       return true
     }
   }
@@ -812,10 +814,25 @@ export function bindDutyKeyboard(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
   controller: DutyKeysController,
   isDutyActive: () => boolean,
+  options?: {
+    /** 开单终端打开时只放行吹哨。 */
+    isWhistleActive?: () => boolean
+    /** 玩家把「开票」改绑到「交互」以外的键时，由它触发（默认 F 走交互仲裁器）。 */
+    onTicketKey?: () => void
+  },
 ): BoundDutyKeyboardHandle {
   const onKeyDown = (ev: Event) => {
     const kev = ev as KeyboardEvent
-    if (!isDutyActive() || isDutyEditableOrModalTarget(kev.target)) return
+    if (isDutyEditableOrModalTarget(kev.target)) return
+    if (!isDutyActive()) {
+      if (hits(kev.code, 'dutyWhistle') && options?.isWhistleActive?.()) {
+        kev.preventDefault?.()
+        kev.stopImmediatePropagation?.()
+        kev.stopPropagation?.()
+        controller.handleKeyDown(kev.code, Boolean(kev.repeat))
+      }
+      return
+    }
     if (shouldSuppressRideGearKey(kev.code, true)) {
       kev.preventDefault?.()
       kev.stopImmediatePropagation?.()
@@ -828,6 +845,13 @@ export function bindDutyKeyboard(
       kev.stopImmediatePropagation?.()
       kev.stopPropagation?.()
       controller.handleKeyDown(kev.code, Boolean(kev.repeat))
+      return
+    }
+    if (options?.onTicketKey && hits(kev.code, 'dutyTicket') && !hits(kev.code, 'interact')) {
+      kev.preventDefault?.()
+      kev.stopImmediatePropagation?.()
+      kev.stopPropagation?.()
+      if (!kev.repeat) options.onTicketKey()
     }
   }
 
@@ -837,7 +861,11 @@ export function bindDutyKeyboard(
       if (hits(kev.code, 'dutyFlag')) controller.handleKeyUp(kev.code)
       return
     }
-    if (!isDutyActive()) return
+    if (!isDutyActive()) {
+      // 按住 E 途中被撞倒 / 下岗：松手仍要清掉按住状态，否则恢复后会自己放行。
+      if (hits(kev.code, 'dutyFlag')) controller.handleKeyUp(kev.code)
+      return
+    }
     if (shouldSuppressRideGearKey(kev.code, true)) {
       kev.preventDefault?.()
       kev.stopImmediatePropagation?.()

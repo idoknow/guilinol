@@ -36,6 +36,10 @@ test('bounded stream rejects oversized body before SQL',async()=>{
   assert.equal((await receive(request,null,'http://localhost')).status,413)
 })
 test('collision timeout accepts bounded landmark IDs, including tile-only waits',()=>{
+  // IDOK-846 entry stall row: worst stall, total and the phase it happened in
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:2400,total:5100,phase:'landWarm',mode:'walk'}]}),true)
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:0,total:0,phase:'none'}]}),true)
+  assert.equal(validate({...batch(),rows:[{kind:'entryStall',ms:10,total:10,phase:'<script>'}]}),false)
   const valid=value=>validate({...batch(),rows:[{kind:'collisionTimeout',ms:60005,missingLandmarks:value}]})
   for(const ids of ['','jingjiang','jingjiang,wangcheng_teaching'])assert.equal(valid(ids),true)
   for(const ids of [['jingjiang'],'https://example.org',Array(13).fill('a').join(',')])assert.equal(valid(ids),false)
@@ -183,11 +187,55 @@ test('anonymous session context and event schemas',()=>{
   const context={vid:randomUUID(),firstDay:'2026-11-22',language:'zh',referrer:'search',maxTextureSize:8192,webgl2:1}
   const rows=[{kind:'vitals',cls:0},{kind:'session',total:42,walkMeters:10,walkSeconds:4},{kind:'error',count:1,errorKind:'error',signature:'deadbeef'},
     {kind:'error',count:1,errorKind:'script',signature:'feedface'},
-    {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'}]
+    {kind:'retry',category:'landmark'},{kind:'failure',category:'chunk'},{kind:'funnel',step:'feedbackSuccess'},
+    {kind:'funnel',step:'manifestReady',ms:640},{kind:'funnel',step:'landmarkReady',ms:1820},{kind:'funnel',step:'firstChunk',ms:2190},
+    ...['firstMove','firstBoard','firstJob','firstMissionDone','firstSpend'].map((step,i)=>({kind:'funnel',step,ms:5000+i*1000,mode:'walk',grid:'1,2'}))]
   assert.ok(validate({...batch(),context,rows}))
+  // 玩法循环（IDOK-938）
+  assert.ok(validate({...batch(),context,rows:[{kind:'mission',outcome:'start',line:'noodle',mission:'noodle-03',n:1,ms:5000,mode:'drive',grid:'1,2'},
+    {kind:'mission',outcome:'fail',line:'noodle',mission:'noodle-03',n:1,ms:9000,reason:'brake',soup:0,sec:4}]}))
+  for(const bad of [{outcome:'win'},{line:'fishing'},{reason:'admin@example.test'},{mission:'Noodle 3'},{soup:-1}])
+    assert.equal(validate({...batch(),context,rows:[{kind:'mission',outcome:'done',line:'noodle',mission:'noodle-03',n:1,ms:1,...bad}]}),false)
   for(const playMode of ['tour','solo']) assert.ok(validate({...batch(),context,rows:[{kind:'session',total:42,playMode}]}))
-  for(const row of [{kind:'session',total:42,playMode:'other'},{kind:'error',count:1,signature:'main.js:42'},{kind:'funnel',step:'admin@example.test'}])
+  const error={kind:'error',count:1,errorKind:'error',signature:'deadbeef'}
+  assert.ok(validate({...batch(),context,rows:[{...error,message:'TypeError: 无法读取 x',stack:'main-a1.js:1:2|stream-b.js:30:4'}]}))
+  for(const bad of [{message:'a\nb'},{message:'\ud800'},{message:'x'.repeat(161)},{stack:'at f (https://x/a.js:1:2)'},{stack:Array(6).fill('a.js:1:2').join('|')}])
+    assert.equal(validate({...batch(),context,rows:[{...error,...bad}]}),false)
+  for(const row of [{kind:'session',total:42,playMode:'other'},{kind:'error',count:1,signature:'main.js:42'},{kind:'funnel',step:'admin@example.test'},{kind:'funnel',ms:100},{kind:'funnel',step:'manifestReady',ms:-5}])
     assert.equal(validate({...batch(),context,rows:[row]}),false)
+})
+test('admin funnel returns four loading stages followed by playable and account/feedback steps',async()=>{
+  const {analytics}=await import('../server/admin-analytics.mjs')
+  const db={async query(){return {rows:[{step:'manifestReady',sessions:10},{step:'landmarkReady',sessions:9},{step:'firstChunk',sessions:8},{step:'playable',sessions:7},{step:'loginOpen',sessions:5}]}}}
+  const res=await analytics(db,'admin/funnel',new URLSearchParams({from:'2026-11-28T00:00:00Z',to:'2026-11-29T00:00:00Z'}))
+  assert.equal(res.status,200)
+  const items=await res.json()
+  assert.deepEqual(items.map(r=>r.step),['manifestReady','landmarkReady','firstChunk','playable','loginOpen','loginSuccess','feedbackOpen','feedbackSuccess'])
+  assert.deepEqual(items.slice(0,5).map(r=>r.sessions),[10,9,8,7,5])
+})
+test('admin play funnel: navigation base, per-group steps, retention only for elapsed windows',async()=>{
+  const {analytics,playSteps}=await import('../server/admin-analytics.mjs')
+  const calls=[]
+  const db={async query(sql,values){calls.push({sql,values});return {rows:calls.length===1?[
+    {label:'mobile',step:'open',sessions:10},{label:'desktop',step:'open',sessions:4},{label:'mobile',step:'playable',sessions:8},
+    {label:'mobile',step:'firstMove',sessions:6},{label:'desktop',step:'firstSpend',sessions:1},{label:'mobile',step:'loginOpen',sessions:9}]:
+    [{label:'mobile',visitors:9,d1_eligible:7,d1:2,d7_eligible:3,d7:1}]}}}
+  const res=await analytics(db,'admin/funnel',new URLSearchParams({view:'play',group:'device',from:'2026-11-28T00:00:00Z',to:'2026-12-05T00:00:00Z'}))
+  assert.equal(res.status,200)
+  const body=await res.json()
+  assert.deepEqual(body.steps,playSteps)
+  assert.deepEqual(body.total.steps.map(s=>s.sessions),[14,8,6,0,0,0,1])
+  assert.deepEqual(body.items.map(g=>g.label),['mobile','desktop'])
+  assert.deepEqual(body.items[0].retention,{visitors:9,d1:2,d1Eligible:7,d7:1,d7Eligible:3})
+  assert.deepEqual(body.items[1].retention,{visitors:0,d1:0,d1Eligible:0,d7:0,d7Eligible:0})
+  assert.match(calls[0].sql,/kind='navigation'.*returnVisit/s)
+  assert.deepEqual(calls[0].values[2],['firstMove','firstBoard','firstJob','firstMissionDone','firstSpend'])
+  for(const bad of [{group:'uid'},{cohort:'old'}]){
+    const r=await analytics(db,'admin/funnel',new URLSearchParams({view:'play',...bad}))
+    assert.equal(r.status,400)
+  }
+  const all=await analytics({async query(){return {rows:[]}}},'admin/funnel',new URLSearchParams({view:'play',cohort:'all'}))
+  assert.deepEqual((await all.json()).items,[])
 })
 test('postgres read-only queries skip BEGIN and global advisory lock while writes stay serialized',async()=>{
   assert.equal(isReadOnlySql('SELECT id FROM users WHERE id=?'),true)
@@ -263,4 +311,71 @@ test('admin/perf/server summary=1 downsamples series and aggregates routes while
   assert.equal(sum.series.cpuCores[0].v,0.6)
   assert.equal(sum.routes[0].route,'/api/admin/mp')
   assert.deepEqual(sum.routes[1],{route:'/api/me',count:15,errors:1,p95:18,p99:30})
+})
+test('loading deep-link whitelist, no-fake-verify guard, and SW .glc/.glb truncation checks',async()=>{
+  const {readFileSync}=await import('node:fs')
+  const {gzipSync}=await import('node:zlib')
+  const html=readFileSync(new URL('../web/index.html',import.meta.url),'utf8')
+  const deeplinkTs=readFileSync(new URL('../web/src/deeplink.ts',import.meta.url),'utf8')
+  const tsMatch=deeplinkTs.match(/DEEP_LINK_KEYS\s*=\s*\[([^\]]+)\]/)
+  const htmlMatch=html.match(/\/\*__DEEP_LINK_KEYS__\*\/(\[[^\]]+\])/)
+  assert.ok(tsMatch&&htmlMatch,'DEEP_LINK_KEYS must exist in both deeplink.ts and index.html')
+  const tsKeys=JSON.parse('['+tsMatch[1].replace(/'/g,'"')+']')
+  const htmlKeys=JSON.parse(htmlMatch[1])
+  assert.deepEqual(htmlKeys,tsKeys)
+  for(const nonDeep of ['?code=test','?mifen=1','?fly=1','?xxg=1','?szj=1','']){
+    const p=new URLSearchParams(nonDeep)
+    assert.equal(htmlKeys.some(k=>p.has(k)),false,nonDeep)
+  }
+  for(const deep of ['?verify','?solo=1','?cam=foot','?spawn=zhengyang','?mode=walk','?view=x','?feedback=1','?play=1','?slot=0']){
+    const p=new URLSearchParams(deep)
+    assert.equal(htmlKeys.some(k=>p.has(k)),true,deep)
+  }
+
+  const loadingTs=readFileSync(new URL('../web/src/ui/loading.ts',import.meta.url),'utf8')
+  assert.equal(/\bverify\b/.test(loadingTs),false,'loading.ts must not branch on ?verify')
+  const worldTs=readFileSync(new URL('../web/src/world.ts',import.meta.url),'utf8')
+  assert.equal(worldTs.includes('fetchAsset(tile.file,signal,undefined,0)'),false,'world.ts must keep fast retries on .glc')
+
+  const swSrc=readFileSync(new URL('../web/sw.js',import.meta.url),'utf8')
+  const fnMatch=swSrc.match(/async function validWorldBytes\(buf, pathname\) \{[\s\S]*?\n\}/)
+  assert.ok(fnMatch,'validWorldBytes must exist in sw.js')
+  const validWorldBytes=new Function('return ('+fnMatch[0]+')')()
+
+  // Construct minimal valid GL04 buffer (vertices=0, count=0, collision=2 "[]", imageBytes=0, triangles=0 => 24+8450+8450+2 = 16926 B)
+  const gl04=new ArrayBuffer(24+8450+8450+2)
+  const dv=new DataView(gl04)
+  dv.setUint32(0,0x474c3034,false)
+  dv.setUint32(12,2,true)
+  new Uint8Array(gl04,24+16900,2).set([0x5b,0x5d])
+  assert.equal(await validWorldBytes(gl04,'/world/t.glc'),true)
+  assert.equal(await validWorldBytes(gl04.slice(0,gl04.byteLength-4),'/world/t.glc'),false)
+
+  const gz=gzipSync(Buffer.from(gl04))
+  const gzBuf=gz.buffer.slice(gz.byteOffset,gz.byteOffset+gz.byteLength)
+  assert.equal(await validWorldBytes(gzBuf,'/world/t.glc'),true)
+  const truncatedGz=gzBuf.slice(0,gzBuf.byteLength-10)
+  assert.equal(new Uint8Array(truncatedGz)[0],0x1f)
+  assert.equal(await validWorldBytes(truncatedGz,'/world/t.glc'),false)
+
+  const glb=new ArrayBuffer(20)
+  const gdv=new DataView(glb)
+  gdv.setUint32(0,0x676c5446,false)
+  gdv.setUint32(4,2,true)
+  gdv.setUint32(8,20,true)
+  assert.equal(await validWorldBytes(glb,'/landmarks/a.glb'),true)
+  assert.equal(await validWorldBytes(glb.slice(0,16),'/landmarks/a.glb'),false)
+})
+test('systems rows carry the twelve per-system p95 fields and nothing else',async()=>{
+  const {systemKeys,metrics}=await import('../server/telemetry.mjs')
+  assert.equal(systemKeys.length,12)
+  const row={kind:'systems',mode:'walk',grid:'-3,2',...Object.fromEntries(systemKeys.map((k,i)=>[k,i/10]))}
+  const ok=batch();ok.rows=[row]
+  assert.equal(validate(ok),true)
+  for(const bad of [{...row,unknown:1},{...row,render:-0.1},{...row,fps:60},{kind:'systems',mode:'walk'}]){
+    const b=batch();b.rows=[bad];assert.equal(validate(b),false,JSON.stringify(bad))
+  }
+  const mixed=batch();mixed.rows=[{kind:'window',fps:60,render:3}]
+  assert.equal(validate(mixed),false)
+  assert.deepEqual(metrics['system.render'],['systems','render'])
 })

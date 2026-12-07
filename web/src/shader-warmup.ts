@@ -1,7 +1,8 @@
 import type {Camera,Object3D,Scene,WebGLRenderer} from 'three'
 
 type Program=NonNullable<WebGLRenderer['info']['programs']>[number]
-type Pending={resolve:()=>void,reject:(error:unknown)=>void,promise:Promise<void>}
+type Pending={resolve:()=>void,reject:(error:unknown)=>void,promise:Promise<void>,enqueuedAt:number}
+const MAX_PROGRAM_READY_WAIT_MS=3000
 type QueueState={
   enqueue:(program:Program)=>Promise<void>|undefined
   invalidate:()=>void
@@ -11,7 +12,10 @@ export function isRendererContextLost(renderer:WebGLRenderer|null|undefined):boo
   if(!renderer||typeof renderer.getContext!=='function')return false
   try{
     const gl=renderer.getContext()
-    return Boolean(gl&&typeof gl.isContextLost==='function'&&gl.isContextLost())
+    if(!gl)return true
+    if(typeof gl.isContextLost==='function'&&gl.isContextLost())return true
+    if(typeof gl.getContextAttributes==='function'&&gl.getContextAttributes()===null)return true
+    return false
   }catch{
     return true
   }
@@ -28,7 +32,7 @@ export interface WebGLContextGuard{
 
 export function createWebGLContextGuard(
   renderer:Pick<WebGLRenderer,'domElement'|'setAnimationLoop'|'getContext'>,
-  hooks:{onLost?:()=>void;onRestored?:()=>void}={},
+  hooks:{onLost?:()=>void;onRestored?:(hasLoop:boolean)=>void;onLoopStopped?:()=>void}={},
 ):WebGLContextGuard{
   let lost=isRendererContextLost(renderer as WebGLRenderer)
   let lostCount=0
@@ -46,7 +50,7 @@ export function createWebGLContextGuard(
     lost=false
     restoredCount++
     invalidateShaderWarmup(renderer as WebGLRenderer)
-    hooks.onRestored?.()
+    hooks.onRestored?.(activeLoop!==null)
     if(activeLoop&&!isRendererContextLost(renderer as WebGLRenderer)){
       renderer.setAnimationLoop(activeLoop)
     }
@@ -59,7 +63,9 @@ export function createWebGLContextGuard(
     get restoredCount(){return restoredCount},
     setLoop(callback){
       activeLoop=callback
-      renderer.setAnimationLoop(lost||isRendererContextLost(renderer as WebGLRenderer)?null:callback)
+      const unavailable=lost||isRendererContextLost(renderer as WebGLRenderer)
+      renderer.setAnimationLoop(unavailable?null:callback)
+      if(!callback&&!unavailable)hooks.onLoopStopped?.()
     },
     dispose(){
       renderer.domElement?.removeEventListener?.('webglcontextlost',handleLost)
@@ -89,10 +95,13 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
         const programs=renderer.info?.programs
         if(program&&Array.isArray(programs)&&programs.includes(program)){
           const readyFn=(program as Program&{isReady?:()=>boolean}).isReady
-          if(typeof readyFn==='function'&&!readyFn.call(program))continue
-          if(typeof program.getUniforms==='function')program.getUniforms()
-          if(typeof program.getAttributes==='function')program.getAttributes()
-          complete.add(program)
+          if(typeof readyFn==='function'&&!readyFn.call(program)){
+            if(performance.now()-job.enqueuedAt<MAX_PROGRAM_READY_WAIT_MS)continue
+          }else{
+            if(typeof program.getUniforms==='function')program.getUniforms()
+            if(typeof program.getAttributes==='function')program.getAttributes()
+            complete.add(program)
+          }
         }
         job.resolve()
       }catch(error){
@@ -110,7 +119,7 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
     if(!pending.has(program)){
       let resolve!:()=>void,reject!:(error:unknown)=>void
       const promise=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail})
-      pending.set(program,{promise,resolve,reject})
+      pending.set(program,{promise,resolve,reject,enqueuedAt:performance.now()})
       if(!scheduled){scheduled=true;rafId=requestAnimationFrame(slice)}
     }
     return pending.get(program)?.promise
@@ -119,6 +128,21 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
 }
 const queues=new WeakMap<WebGLRenderer,QueueState>()
 export type WarmBudget={signal:AbortSignal,progress:()=>void}
+
+/** Runs `compile` with the renderer in the state the scene is really drawn in. */
+export type CompileState=(compile:()=>void)=>void
+const compileStates=new WeakMap<WebGLRenderer,CompileState>()
+/**
+ * IDOK-781: three.js keys a program on the renderer state at compile time (tone mapping among others). The
+ * display pass draws the scene with a tone mapping the bare renderer does not carry, so a warm-up compiled in
+ * the bare state built programs the frame never used, and the first live frame linked every real one
+ * synchronously. The display pass
+ * registers its state here and every warm-up compiles inside it.
+ */
+export function setCompileState(renderer:WebGLRenderer,state:CompileState|null){
+  if(state)compileStates.set(renderer,state)
+  else compileStates.delete(renderer)
+}
 
 export function invalidateShaderWarmup(renderer:WebGLRenderer|null|undefined){
   if(!renderer)return
@@ -143,18 +167,38 @@ export function landingWarmBudget(start:number){
   return {signal:stop.signal,progress,dispose(){clearTimeout(timer);stop.abort()}}
 }
 
+export function createWarmBudget(maxMs:number){
+  const stop=new AbortController()
+  const timer=typeof setTimeout==='function'?setTimeout(()=>stop.abort(),maxMs):0
+  return {signal:stop.signal,progress(){},dispose(){if(timer&&typeof clearTimeout==='function')clearTimeout(timer);stop.abort()}}
+}
+
+function waitOrAbort(promise:Promise<void>|undefined,signal?:AbortSignal){
+  if(!promise||!signal)return promise
+  if(signal.aborted)return Promise.resolve()
+  return new Promise<void>((resolve,reject)=>{
+    const onAbort=()=>{cleanup();resolve()}
+    const cleanup=()=>signal.removeEventListener('abort',onAbort)
+    signal.addEventListener('abort',onAbort,{once:true})
+    promise.then(()=>{cleanup();resolve()},error=>{cleanup();reject(error)})
+  })
+}
+
 export async function warmShaders(renderer:WebGLRenderer,root:Object3D,camera:Camera,scene:Scene,budget?:WarmBudget){
   if(budget?.signal.aborted||isRendererContextLost(renderer))return
-  if(typeof renderer.compile==='function')renderer.compile(root,camera,scene)
+  if(typeof renderer.compile==='function'){
+    const compile=()=>{renderer.compile(root,camera,scene)},state=compileStates.get(renderer)
+    if(state)state(compile);else compile()
+  }
   if(budget?.signal.aborted||isRendererContextLost(renderer))return
   let state=queues.get(renderer)
   if(!state){state=reflectionQueue(renderer);queues.set(renderer,state)}
   const seen=new Set<Program>()
   do{
-    if(isRendererContextLost(renderer))break
+    if(budget?.signal.aborted||isRendererContextLost(renderer))break
     const batch=(renderer.info?.programs??[]).filter((program):program is Program=>Boolean(program)&&!seen.has(program))
     if(!batch.length)break
     for(const program of batch)seen.add(program)
-    await Promise.all(batch.map(async program=>{await state!.enqueue(program);budget?.progress()}))
+    await Promise.all(batch.map(async program=>{await waitOrAbort(state!.enqueue(program),budget?.signal);budget?.progress()}))
   }while(root===scene&&!budget?.signal.aborted&&!isRendererContextLost(renderer))
 }

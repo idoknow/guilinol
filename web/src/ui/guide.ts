@@ -16,11 +16,11 @@ import {
 } from '../input/keymap'
 import {onPrefs} from './prefs'
 import {getPlayMode} from '../game/play-mode'
-import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
+import {isAdminUserFromDom} from '../walk/input-guard'
 import {getKeyPHotkeyHint} from './hotkeys'
 import {touchUi} from './input-mode'
 
-type Ctx = 'walk' | 'duty' | 'fly' | 'bike' | 'bicycle' | 'car' | 'boat'
+type Ctx = 'walk' | 'swim' | 'duty' | 'fly' | 'bike' | 'bicycle' | 'car' | 'boat'
 type Row = {keys: string[]; label: string; solo?: boolean; free?: boolean; id?: string}
 
 const touch = touchUi
@@ -28,7 +28,7 @@ const solo = () => getPlayMode() === 'solo'
 const k = (action: Action) => bindingLabel(action).split(' / ')[0]
 const move = () => [k('forward'), k('left'), k('back'), k('right')]
 
-const CTX_NAME: Record<Ctx, string> = {walk: '步行', duty: '执勤', fly: '飞行', bike: '骑电驴', bicycle: '骑单车', car: '开车', boat: '划船'}
+const CTX_NAME: Record<Ctx, string> = {walk: '步行', swim: '游泳', duty: '执勤', fly: '飞行', bike: '骑电驴', bicycle: '骑单车', car: '开车', boat: '划船'}
 
 // 每个场景最多 10 格（两列五行），按「最常用」排序。free = 只在可以飞的模式（游览 / 联机）里出现。
 function rows(ctx: Ctx): Row[] {
@@ -37,12 +37,17 @@ function rows(ctx: Ctx): Row[] {
       {keys: move(), label: '走路'}, {keys: [k('run')], label: '跑'},
       {keys: [k('jump')], label: '跳'}, {keys: [k('crouch')], label: '蹲'},
       {keys: [k('interact')], label: '上车 / 交互'}, {keys: [k('emote')], label: '表情（长按）', id: 'emote'},
-      {keys: ['L'], label: '叫共享电驴', solo: true}, {keys: ['O'], label: '随身衣橱', solo: true},
+      {keys: ['L'], label: '互动菜单（寻车等）'}, {keys: ['O'], label: '随身衣橱', solo: true},
       {keys: [k('view')], label: '第一 / 第三人称'}, {keys: ['V'], label: '起飞', free: true},
       {keys: ['1', '2'], label: '空手 / 相机'}, {keys: ['M'], label: '地图'},
       ...(isAdminUserFromDom()
         ? [{keys: ['P'], label: '报错 / 反馈（管理员）'}, {keys: ['Shift', 'P'], label: '拍照'}]
         : [{keys: ['P'], label: '拍照'}]),
+    ]
+    case 'swim': return [
+      {keys: move(), label: '游动'}, {keys: [k('run')], label: '自由泳冲刺'},
+      {keys: [k('crouch'), 'Ctrl'], label: '下潜'}, {keys: [k('jump')], label: '上浮 / 上岸'},
+      {keys: [k('interact')], label: '靠岸上岸'},
     ]
     case 'duty': return getDutyCardRows()
     case 'fly': return [
@@ -89,6 +94,7 @@ function current(): Ctx {
     if (ride === 'bike' || ride === 'bicycle' || ride === 'car' || ride === 'boat') return ride
   }
   if (body.duty === 'active' || body.tdDutyActive === '1') return 'duty'
+  if (body.swim === 'surface' || body.swim === 'diving' || body.swim === 'climbing') return 'swim'
   return 'walk'
 }
 
@@ -131,7 +137,7 @@ function renderCard() {
   card.querySelector('.keys-list')!.innerHTML = rows(ctx).filter(visible).slice(0, CARD_ROWS)
     .map(row => `<li${row.id ? ` data-id="${row.id}"` : ''}><span class="keys-caps">${caps(row.keys)}</span><span>${row.label}</span></li>`).join('')
   // 第一次上某种车：卡片自动展开并闪一下，告诉玩家「这辆车的键在这儿」。
-  if (lastCtx && ctx !== lastCtx && ctx !== 'walk' && ctx !== 'fly' && ctx !== 'duty') {
+  if (lastCtx && ctx !== lastCtx && ctx !== 'walk' && ctx !== 'swim' && ctx !== 'fly' && ctx !== 'duty') {
     const seen = `glol.keys.seen.${ctx}`
     if (!localStorage.getItem(seen)) {
       localStorage.setItem(seen, '1')
@@ -171,8 +177,8 @@ const FEATURES = (): Feature[] => [
     pc: `长按 <kbd>${k('emote')}</kbd> 打开动作盘，移到动作上松手；短按重播上一个。`,
     phone: '点折扇键打开动作盘，再点一个动作；联机时别人也看得到。'},
   {seal: '骑', title: '骑车、开车、划船',
-    pc: `走到车或船旁按 <kbd>${k('interact')}</kbd> 上下；附近没车按 <kbd>L</kbd> 叫共享电驴。`,
-    phone: '走到车旁点「上车」；附近没车，点电驴键叫一辆到身边。'},
+    pc: `走到车或船旁按 <kbd>${k('interact')}</kbd> 上下；附近没车按 <kbd>L</kbd> 查看电动车位置。`,
+    phone: '走到车旁点「上车」；附近没车，点寻车键查看地图路线。'},
   {seal: '活', title: '接活赚钱', only: 'solo',
     pc: '点上方「¥ 接活」挑一单：送米粉、跑腿、拉客、夜赛，跟着路线走完就进账。',
     phone: '点上方「¥ 接活」挑一单：送米粉、跑腿、拉客、夜赛，跟着路线走完就进账。'},
@@ -183,7 +189,7 @@ const FEATURES = (): Feature[] => [
     pc: '按 <kbd>V</kbd> 起飞，再按一次落地；<kbd>Q</kbd> <kbd>E</kbd> 降 / 升，Shift 加速。',
     phone: '点右上「起飞」：单指看四周，双指平移，三指上下滑升降。'},
   {seal: '图', title: '地图与传送',
-    pc: `按 <kbd>M</kbd> 开大地图，搜地名或点一处直接过去；卡住了按 <kbd>${k('unstuck')}</kbd> 复位。`,
+    pc: `按 <kbd>M</kbd> 开大地图，搜地名或点一处直接过去；按 <kbd>${k('taxi')}</kbd> 叫龟龟打车；卡住了按 <kbd>${k('unstuck')}</kbd> 复位。`,
     phone: '点右上小圆图，搜地名或点一处直接过去；卡住了点左上复位。'},
   {seal: '印', title: '景册集印章',
     pc: '名胜旁地上的朱红圆圈，走进去就盖一枚印；<kbd>J</kbd> 翻景册看还差哪几处。',
@@ -201,8 +207,8 @@ const FEATURES = (): Feature[] => [
     phone: '左上时辰条切晨午昏夜、晴雾雨。'},
   dutyFeature(),
   {seal: '设', title: '设置与改键',
-    pc: `按 <kbd>${k('settings')}</kbd> 改键、开关表情；电脑卡了到「视野与画质」调低。`,
-    phone: '「设置」里开关表情；手机发烫到「视野与画质」调低。'},
+    pc: '按 <kbd>Esc</kbd> 打开菜单 → 设置：改键、开关表情；电脑卡了在「画质」里选「流畅」或「极速」。',
+    phone: '点左上「菜单」→ 设置：开关表情；手机发烫在「画质」里选「流畅」或「极速」。'},
 ]
 
 // 指南里的步行组去掉和「界面」组重复的地图 / 拍照，补上视距、物品、复位
@@ -233,12 +239,12 @@ const TOUCH_ROWS: {ico: string; what: string; how: string}[] = [
   {ico: 'jump', what: '跳', how: '点一下跳起'},
   {ico: 'crouch', what: '蹲', how: '开关：再点一下站起'},
   {ico: 'view', what: '视距', how: '按住上下拖调远近；轻点切近 / 远'},
-  {ico: 'hail', what: '叫车', how: '叫一辆共享电驴到身边'},
+  {ico: 'hail', what: '寻车', how: '在地图上定位电动车'},
   {ico: 'board', what: '上车 / 下车', how: '车旁边出现，点一下'},
   {ico: 'emote', what: '表情', how: '打开动作盘'},
   {ico: 'map', what: '右上小地图', how: '点开大地图，搜地名、传送'},
   {ico: 'tools', what: '右上一排', how: '起飞、景册、拍照、相机、设置'},
-  {ico: 'vista', what: '设置 → 视野与画质', how: '画面远近与流畅度'},
+  {ico: 'vista', what: '菜单 → 设置 → 画质', how: '画质预设、渲染比例与远近'},
 ]
 
 let sheet: HTMLDivElement | undefined
@@ -255,7 +261,7 @@ export function openGuide(tab: Tab = 'play') {
         <nav class="guide-tabs" role="tablist"><button type="button" role="tab" data-tab="play">${TAB_ICO}<span>玩法</span></button><button type="button" role="tab" data-tab="keys"></button></nav>
         <button type="button" class="about-close" aria-label="关闭">关闭</button></header>
       <div class="guide-body"></div>
-      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button></div>
+      <div class="guide-foot"><button type="button" class="ui-btn guide-replay">重看新手引导</button><button type="button" class="ui-btn guide-film">重看入场动画</button></div>
     </div>`
     const close = () => { sheet!.hidden = true }
     sheet.querySelector('.about-close')!.addEventListener('click', close)
@@ -263,6 +269,7 @@ export function openGuide(tab: Tab = 'play') {
     addEventListener('keydown', event => { if (event.code === 'Escape' && !sheet!.hidden) { event.stopImmediatePropagation(); close() } }, true)
     sheet.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => button.onclick = () => renderSheet(button.dataset.tab as Tab))
     sheet.querySelector<HTMLButtonElement>('.guide-replay')!.onclick = () => { close(); void startTour(true) }
+    const film = sheet.querySelector<HTMLButtonElement>('.guide-film'); if (film) film.onclick = () => { close(); void import('../intro').then(m => m.playIntro({replay: true})) }
     document.body.append(sheet)
   }
   // 首页（还没进城）打开时没有 HUD 可以点亮，不给「重看新手引导」。
@@ -318,7 +325,7 @@ function steps(): Step[] {
     {target: q('.gl-mission-entry'), title: '接活赚钱',
       pc: '点这里挑一单：送米粉、跑腿、拉客、跑夜赛。赚的钱能买衣服、买电驴、改装。'},
     {target: () => touch() ? shown(document.querySelector('.walk-ui .btn-hail')) : null, title: '骑上电驴',
-      pc: '', phone: '走到路边的车旁边点「上车」；附近没车就点这里，叫一辆共享电驴过来。'},
+      pc: '', phone: '走到路边的车旁边点「上车」；附近没车就点这里，查看电动车位置与路线。'},
     {target: () => touch() ? shown(document.querySelector('.emote-toggle')) : shown(document.querySelector('.keys-card:not(.folded) [data-id=emote]')) ?? shown(document.querySelector('.keys-card')), title: '做个表情',
       pc: `<b>长按</b> <kbd>${k('emote')}</kbd> 打开动作盘：点赞、奶蛙笑……移到想做的动作上松手。联机时别人也能看到。`,
       phone: '点这里打开动作盘：点赞、奶蛙笑……联机时别人也能看到。'},
@@ -420,13 +427,8 @@ export function mountGuide(opts: {autoTour: boolean}) {
   if (me) me.append(help); else document.body.append(help)
   registerPageUI(help,Boolean(me))
 
-  addEventListener('keydown', event => {
-    if (event.repeat || isGlobalHotkeyBlocked(event.target)) return
-    if (event.code === 'F1' || (event.code === 'Slash' && event.shiftKey)) { event.preventDefault(); openGuide(event.code === 'F1' ? 'play' : 'keys') }
-  })
-
   renderCard()
-  new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role']})
+  new MutationObserver(renderCard).observe(document.body, {attributes: true, attributeFilter: ['data-mode', 'data-aboard', 'data-ride', 'data-duty', 'data-td-duty-active', 'data-user-role', 'data-swim']})
   onPrefs(renderCard)
 
   if (!opts.autoTour || localStorage.getItem(TOUR_KEY)) return
@@ -435,7 +437,7 @@ export function mountGuide(opts: {autoTour: boolean}) {
   let calm = 0
   const since = performance.now()
   const timer = setInterval(() => {
-    const busy = document.querySelector('#boot,.ld-veil,.about-mask:not([hidden]),dialog[open]') || document.body.hasAttribute('data-home') || !document.body.dataset.mode
+    const busy = document.querySelector('#boot,.ld-veil,.intro,.about-mask:not([hidden]),dialog[open]') || document.body.hasAttribute('data-home') || !document.body.dataset.mode
       || (!document.querySelector('.minimap') && performance.now() - since < 20000)
     calm = busy ? 0 : calm + 1
     if (calm >= 3) { clearInterval(timer); void startTour() }

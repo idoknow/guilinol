@@ -1,10 +1,15 @@
 # 用户反馈 → AI 建模 + 邮箱账号（IDOK-52）
 
+> 状态：现行
+> 负责范围：邮箱账号、用户反馈（照片、视角、状态机、对话、邮件提醒）、反馈桥接口与出站推送
+> 代码入口：`lib/feedback.ts`、`lib/feedback-webhook.ts`、`lib/auth.ts`、`lib/feedback-contract.ts`、`web/src/ui/feedback.ts`、`web/src/ui/feedback-replay.ts`
+> 最后核对：2026-12-07
+
 Rock 2026-11-19 需求：用户提交反馈（带位置、多视角照片），收到后由 AI 直接精细建模，用户能跟踪进度；顺带做账号体系，先只开放邮箱注册。
 
 ## 总体架构
 
-沿用 kenshi 地图反馈的做法（Pages Functions + D1 + R2），不引入新服务器：
+最初沿用 kenshi 地图反馈的做法（Pages Functions + D1 + R2）。接口代码仍是 `functions/api/[[path]].ts` → `lib/*.ts`；生产已改由 Node `server/index.mjs` + PostgreSQL + 对象存储承载（下图 D1/R2 即对应的表和桶）。反馈桥不在本仓库，随私有部署仓库定时运行。下图为最初架构：
 
 ```
 浏览器（glol.rcpd.cc）
@@ -50,6 +55,7 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 ### 用户提交什么
 
 - **位置（必填）**：默认取当前视角/角色所在点；可在小地图（`web/src/map/atlas.ts`）上点选微调。存 WGS84 `lat,lon`（用 `pipeline/common.py` 同一套投影的 TS 版换算）+ 可选朝向 `heading`（度）+ 可选关联 `landmark_id`。必须在当前 bbox 内。
+- **附带位置**：实景类必带；「游戏 bug」有开关，关掉后不传坐标、朝向和视角（`lat/lon` 存投影原点，用 `hasPlace()` 判断）；封禁申诉从不带。
 - **类型**：缺失建筑 / 位置或朝向不对 / 外观不像 / 道路水系 / 其他。
 - **标题**（≤40 字）+ **描述**（≤2000 字）。
 - **照片**：1–20 张，单张 ≤12 MB，jpg/png/webp/heic；界面鼓励“正面、两侧、背面、远景、细节”多个视角，每张可选填“拍摄视角”标签。客户端先压到长边 ≤3072 px、去掉 EXIF，**但先读出 EXIF 的 GPS/方向/拍摄时间单独上传**（建模定位要用，存为字段，不随图片公开）。
@@ -78,6 +84,7 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 | PUT | /api/feedback/:id/photos/:n | 上传或替换单张（流式写 R2，每次写独立对象），带 EXIF 元数据头 |
 | DELETE | /api/feedback/:id/photos/:n | 在 draft / need_info 时移除单张（含未完成的上传） |
 | DELETE | /api/feedback/:id | 删除本人的草稿及照片 |
+| PUT / GET | /api/feedback/:id/replay | 「游戏 bug」附带的最近 60 秒输入录制（gzip，≤1 MiB，玩家打开「附带录制」才上传；见 [录制与回放](replay.md)） |
 | POST | /api/feedback/:id/submit | 校验后 submitted |
 | GET | /api/feedback?mine=1 | 我的反馈列表 |
 | GET | /api/feedback/:id | 详情 + 时间线（仅本人或 bridge） |
@@ -85,6 +92,23 @@ sg 主机 systemd timer：feedback-bridge（每 5 分钟）
 | POST | /api/feedback/:id/supplement | need_info 时补充 |
 | GET | /api/bridge/pending | bridge 用，`Authorization: Bearer $BRIDGE_TOKEN` |
 | POST | /api/bridge/feedback/:id/status | bridge 回写状态 + 时间线 |
+
+### 出站推送（LangBot Webhook）
+
+状态变更成功后，服务端**主动**把这条反馈推给 LangBot 插件，群聊里秒级收到，
+不再依赖插件每 120 秒拉一次 `/api/bridge/pending`。
+
+- 代码：`lib/feedback-webhook.ts`，调用点在 `lib/feedback.ts` 的 `DB.batch` 之后，
+  条件为 `changed.meta.changes`（真的改成功了才推）。
+- 配置（两个都填才启用，缺一个等于关闭）：
+  - `LANGBOT_WEBHOOK_URL`：插件详情页「Webhook 地址」卡片里的完整地址
+  - `LANGBOT_WEBHOOK_TOKEN`：插件配置里的 `webhook_token`，放在 `x-glol-token` 头里
+  - `LANGBOT_WEBHOOK_TIMEOUT_MS`：单次超时，默认 3000
+- 只接受 `https://`（以及 `http://127.0.0.1` 本机调试），防止令牌走明文。
+- 载荷是单条对象：`id,kind,title,body,status,updated_at,submitter_nickname,submitter_uid`。
+- **推送是 fire-and-forget**：不 await、不抛错，最多重试一次；推送失败不影响用户提交，
+  插件侧按 `id + status` 去重，重复推送安全。
+- 轮询保留为兜底：插件配置里 `feedback_poll_seconds` 默认 0（关），站点无法出站时才调回 30+。
 
 ### D1 表（草案）
 
@@ -98,7 +122,7 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 
 ## AI 建模链路（阶段 3）
 
-- 反馈桥（Node，无依赖或仅用仓库已有依赖），在 sg 主机由 systemd user timer 每 5 分钟跑一次，配置在 `~/.config/glol-feedback-bridge/env`（BRIDGE_TOKEN、MULTICA_CLI_PATH、建模 agent、父 issue、开关 `BRIDGE_ENABLED`）。
+- 反馈桥（Node，无依赖或仅用仓库已有依赖）不随本仓库分发，由私有部署仓库定时运行；配置项包括 BRIDGE_TOKEN、MULTICA_CLI_PATH、建模 agent、父 issue、开关 `BRIDGE_ENABLED`。
 - 新反馈 → 下载照片到临时目录 → `multica issue create`：项目 Guilin Online，父 issue = “用户反馈建模”汇总 issue，指派默认建模 agent（mac local codex），状态 todo，附全部照片，描述用建模任务模板填充（位置、OSM 附近要素、EXIF 位置、用户原文、验收要求）。
 - 建模 agent 的第一步是**判定**：信息不足 → 评论里写 ```feedback-status need_info``` 块和给用户的话；无效/重复 → `rejected`/`duplicate`。有效 → 按现有地标管线建模（证据先行、`npm run audit:landmarks --strict`、照片对比图、斜视总览图）。
 - bridge 读 issue 状态和这些结构化块回写反馈；建模 agent 交付时在评论里附一张对比截图，bridge 把它挂到时间线（复制到 R2 公共前缀）。
@@ -116,12 +140,12 @@ bridge 请求均用 Bearer token。回写字段 `status,message,multica_issue,pr
 
 ## 不做（这一期）
 
-- 第三方登录、手机号；公开反馈广场/点赞；管理后台（用 D1 控制台 + bridge 代替）；建模结果的自动合并（仍由 sg claude 验收）。
+- 第三方登录（后来已做，见 [aggregated-login.md](aggregated-login.md)）、手机号；公开反馈广场/点赞；管理后台（用 D1 控制台 + bridge 代替）；建模结果的自动合并（仍由 sg claude 验收）。
 ## 游戏视角（0004）
 新版审批和对话（迁移 `0005_feedback_chat.sql`）：提交即建协调 issue，但只能沟通。关联 issue 不等于批准。管理员从 `submitted` 或 `need_info` 发起 AI 制作后，bridge 发出开工通知并推进到 `queued`。旧 `queued` 不回填、不重新发通知。用户、管理员的回复按消息 ID 转发；协调人用 `feedback-reply` 回复。`feedback-status need_info` 同时写入对话。详情同步显示状态和消息。
 
-邮件提醒由同一个 bridge 定时任务调用 `POST /api/bridge/mail` 消费 D1 通知队列；停用 bridge 也会暂停发信。每条反馈合并十分钟内的提醒，个人可在账号面板关闭，或使用邮件中的签名链接退订。`EMAIL_DEV_LOG=1` 使用本地记录而不发真实邮件。
+邮件提醒由同一个 bridge 定时任务调用 `POST /api/bridge/mail` 消费 D1 通知队列；停用 bridge 也会暂停发信。只在两种情况发信（IDOK-663，迁移 `0023` / `036`）：需要补充（`need_info`、管理员回复、协调人带问号的提问）和上线致谢（`live`）；封禁申诉的处理结果照旧通知。提交确认、排队、制作中、审核中、普通反馈的驳回与重复都只在游戏内显示。同一个人两封信至少隔一小时，期间的多条反馈合并成一封；信里写明在游戏内补充、回信收不到。个人可在账号面板关闭，或使用邮件中的签名链接退订。`EMAIL_DEV_LOG=1` 使用本地记录而不发真实邮件。
 
 新草稿的 `view` 使用 `lib/feedback-contract.ts` 中的 `FeedbackView`。朝向、俯仰、FOV 都是角度；世界坐标为实际相机位置（米），不记录步行角色位置。`target` 是中心射线命中点，无命中为 `null`。
 
-提交前须同时上传用户照片、`PUT /api/feedback/:id/view-shot`（JPEG，≤2 MiB）。补充资料可不改视角；若重新取景，同时用 `X-Feedback-View` 传新的 JSON，上传量与照片合计。详情返回 `view` 和 `has_view_shot`；同路径 GET 需与原照片相同的权限。旧记录无视角时仍可查看。深链接 `/?view=<base64url(JSON)>` 复现镜头而不恢复角色，不包含私有照片或用户信息。
+提交前须同时上传用户照片、`PUT /api/feedback/:id/view-shot`（JPEG，≤2 MiB）。补充资料可不改视角；若重新取景，同时用 `X-Feedback-View` 传新的 JSON，上传量与照片合计。详情返回 `view` 和 `has_view_shot`；同路径 GET 需与原照片相同的权限。旧记录无视角时仍可查看。上传中草稿的 `shot_state` 为 2；上传者 5 分钟内没有任何上传记录时视为上传已中断，可以重传或删除草稿（`npm run test:backend-consistency`）。深链接 `/?view=<base64url(JSON)>` 复现镜头而不恢复角色，不包含私有照片或用户信息。

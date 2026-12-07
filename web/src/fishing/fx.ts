@@ -55,8 +55,8 @@ function splashTexture(){
 }
 
 /** 水面效果：飞饵弧线、落水 / 试探涟漪、鱼影靠近与逃走、咬钩水花。 */
-export function createWaterFx(scene:THREE.Scene){
-  const group=new THREE.Group();group.name='fishing-fx';scene.add(group)
+export function createWaterFx(parent:THREE.Object3D){
+  const group=new THREE.Group();group.name='fishing-fx';parent.add(group)
   // 飞饵（路亚饵 / 台钓铅坠）
   const lure=new THREE.Mesh(new THREE.SphereGeometry(.09,12,10),new THREE.MeshStandardMaterial({color:0xd8b04a,metalness:.6,roughness:.3,emissive:0x2a1c05}))
   lure.visible=false;group.add(lure)
@@ -78,8 +78,8 @@ export function createWaterFx(scene:THREE.Scene){
   const tmp=new THREE.Vector3()
   function ripple(at:THREE.Vector3,size=1,dur=1.1){const r=ripples.find(r=>r.t>=r.dur)??ripples[0];r.m.position.set(at.x,at.y+.06,at.z);r.t=0;r.dur=dur;r.size=size;r.m.visible=true}
   function splash(at:THREE.Vector3,power=1){
-    for(const d of drops){d.s.position.set(at.x,at.y+.05,at.z);const a=Math.random()*Math.PI*2,s=(.8+Math.random()*1.6)*power
-      d.v.set(Math.cos(a)*s*.6,(1.6+Math.random()*1.8)*power,Math.sin(a)*s*.6);d.t=0;d.s.visible=true;d.s.scale.setScalar(.3+.25*Math.random()*power)}
+    for(const d of drops){d.s.position.set(at.x,at.y+.05,at.z);const a=Math.random()*Math.PI*2,s=(.8+Math.random()*1.6)*power // rng:module
+      d.v.set(Math.cos(a)*s*.6,(1.6+Math.random()*1.8)*power,Math.sin(a)*s*.6);d.t=0;d.s.visible=true;d.s.scale.setScalar(.3+.25*Math.random()*power)} // rng:module
     ripple(at,1.4*power,1.2);ripple(at,.8*power,.8)
   }
   const sizeScale=(size:string)=>2.2*(({'微型':.35,'小型':.55,'中型':.85,'大型':1.25,'巨型':1.8} as Record<string,number>)[size]??.8)
@@ -90,7 +90,7 @@ export function createWaterFx(scene:THREE.Scene){
     /** 路亚饵落水后一直漂在线头上（p 为空则收起） */
     bait(p?:THREE.Vector3){if(fly)return;lure.visible=!!p;if(p)lure.position.set(p.x,p.y+.04+Math.sin(performance.now()/260)*.02,p.z)},
     approach(target:THREE.Vector3,side:number,size:string){
-      const s=sizeScale(size),dir=new THREE.Vector3(side||(Math.random()<.5?-1:1),0,Math.random()-.5).normalize()
+      const s=sizeScale(size),dir=new THREE.Vector3(side||(Math.random()<.5?-1:1),0,Math.random()-.5).normalize() // rng:module
       fish={pos:target.clone().addScaledVector(dir,4+2*s),goal:target.clone().addScaledVector(dir,.35*s),speed:1.4,size:s,fade:0,leaving:false}
       shadow.scale.setScalar(s);shadow.visible=true
     },

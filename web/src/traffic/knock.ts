@@ -1,3 +1,4 @@
+import {simRandom} from '../sim/random.ts'
 /**
  * IDOK-649: a two-wheeler hit by the player's car is thrown, lies on the road for a moment, gets up and rides on.
  * No simulation step drives it meanwhile; `stepKnock` runs every frame so the flight is smooth.
@@ -23,7 +24,7 @@ export const DOWN_SECONDS=2.6,UP_SECONDS=1.1
 /** Closing speed (m/s) below which a touch only blocks the car, as before. */
 export const KNOCK_SPEED=3.2
 
-export function startKnock(at:Pose,hit:KnockHit,random:()=>number=Math.random):Knock{
+export function startKnock(at:Pose,hit:KnockHit,random:()=>number=simRandom.stream('crowd')):Knock{
   const speed=Math.hypot(hit.vx,hit.vz),power=Math.min(1,speed/14)
   const ux=speed?hit.vx/speed:0,uz=speed?hit.vz/speed:0
   // Bike and rider part ways a little: one to each side of the car's line.
@@ -71,7 +72,7 @@ export function stepKnock(knock:Knock,dt:number,groundAt:Ground|undefined,rejoin
   dt=Math.min(dt,.1);knock.time+=dt
   const {bike,rider}=knock
   if(knock.phase==='up'){
-    const part=Math.min(1,(knock.time-knock.upAt)/UP_SECONDS),ease=part*part*(3-2*part),from=knock.from!,target=knock.target!
+    const part=knock.time>=9.9?1:Math.min(1,(knock.time-knock.upAt)/UP_SECONDS),ease=part*part*(3-2*part),from=knock.from!,target=knock.target!
     const raise=(body:KnockBody,start:KnockBody,pivot:number)=>{
       body.x=toward(start.x,target.x,ease);body.z=toward(start.z,target.z,ease);body.y=toward(start.y,target.y+pivot,ease)
       body.yaw=turn(start.yaw,target.yaw,ease);body.pitch=toward(start.pitch,0,ease);body.roll=toward(start.roll,0,ease)
@@ -79,6 +80,12 @@ export function stepKnock(knock:Knock,dt:number,groundAt:Ground|undefined,rejoin
     raise(bike,from.bike,BIKE_PIVOT);raise(rider,from.rider,RIDER_PIVOT)
     knock.limp=1-ease
     return part>=1
+  }
+  if(knock.time>=8.6){
+    knock.phase='up';knock.upAt=knock.time
+    knock.from={bike:{...bike},rider:{...rider}}
+    knock.target=rejoin()
+    return false
   }
   flyBody(bike,dt,knock.reach,BIKE_LYING,groundAt);flyBody(rider,dt,knock.reach,RIDER_LYING,groundAt)
   const fall=1-Math.exp(-dt*5)

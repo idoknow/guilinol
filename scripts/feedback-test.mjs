@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { view, uploadShot } from './feedback-view-fixture.mjs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createHash, createHmac } from 'node:crypto'
+import { gzipSync } from 'node:zlib'
 
 const bridge = { Authorization: 'Bearer local-test' },
   draft = { view, kind: '其他', title: '象鼻山入口', body: '请核对入口的朝向', lat: 25.28, lon: 110.3 }
@@ -53,10 +54,32 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
   await photo(discard, 1, 200)
   for (const unused of [discard, extra])
     await api('feedback/' + unused, null, 200, null, { method: 'DELETE' })
+  // IDOK-1133: a game-bug report can carry a gzipped input recording; the owner (and admins) read it back as JSON.
+  {
+    const bug = (await api('feedback', { ...draft, kind: '游戏 bug' })).id,
+      recording = gzipSync(JSON.stringify({ format: 'glol.replay', version: 1, frames: [[16.67]] }))
+    const put = async (target, body, status, headers = {}) =>
+      assert.equal((await fetch(`${origin}/api/feedback/${target}/replay`, { method: 'PUT', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/gzip', ...headers }, body })).status, status)
+    await put(bug, Buffer.from('this is not a gzip stream'), 400)
+    await put(bug, recording, 404, second)
+    await put(id, recording, 409)
+    assert.equal((await api(`feedback/${bug}`)).has_replay, false)
+    await put(bug, recording, 200)
+    const back = await fetch(`${origin}/api/feedback/${bug}/replay`, { headers: { Cookie: cookie } })
+    assert.equal(back.status, 200)
+    assert.equal((await back.json()).format, 'glol.replay')
+    assert.equal((await api(`feedback/${bug}`)).has_replay, true)
+    assert.equal((await fetch(`${origin}/api/feedback/${bug}/replay`, { headers: second })).status, 404)
+    await api(`feedback/${bug}`, null, 200, null, { method: 'DELETE' })
+  }
   await sql(
     `INSERT INTO feedback_photos(feedback_id,n,r2_key,bytes,mime) VALUES('${id}',1,'fb/interrupted.png',4096,'image/png')`,
   )
   for (const n of [1, 2, 3]) await photo(id, n, 200)
+  // IDOK-1146：声明类型与文件头不符、不支持的类型 → 415（超限 413 在 scripts/test-account-security.mjs 单测）
+  await photo(id, 5, 415, { 'Content-Type': 'image/png' })
+  await photo(id, 5, 415, { 'Content-Type': 'text/html' })
+  assert.equal((await api(path)).photos.some((item) => item.n === 5), false)
   await photo(id, 4, 200)
   await photo(id, 4, 404, second, 'DELETE')
   await photo(id, 4, 200, {}, 'DELETE')
@@ -135,6 +158,8 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
   assert.equal(detail.photos.length, 4)
   await (await import('./admin-test.mjs')).apiTest({ api, sql, id, second, photo, origin, cookie })
   cookie = getCookie()
+  // 普通账号 5 条/24h；已有上线反馈的账号放宽到 20 条（IDOK-830）。先把上线状态摘掉测普通额度
+  await sql(`UPDATE feedback SET status='queued' WHERE id='${id}'`)
   for (let count = 1; count <= 5; count++) {
     // IDOK-219 / IDOK-497: 游戏 bug supports submitting without screenshot/photo/view when user removes it or capture fails.
     const next =
@@ -158,7 +183,12 @@ export async function apiTest({ api, origin, cookie, sql, getCookie }) {
       await api(`feedback/${plain}/submit`, {}, 409)
       await api(`feedback/${plain}`, null, 200, null, { method: 'DELETE' })
     }
-    await api(`feedback/${next}/submit`, {}, count === 5 ? 429 : 200)
+    if (count === 5) {
+      const capped = await api(`feedback/${next}/submit`, {}, 429, 'submit_limit')
+      assert.match(capped.error.message, /24 小时内最多提交 5 条反馈.*北京时间 \d+\/\d+ \d{2}:\d{2} 后可以再提交/)
+      await sql(`UPDATE feedback SET status='live' WHERE id='${id}'`)
+      await api(`feedback/${next}/submit`, {}, 200)
+    } else await api(`feedback/${next}/submit`, {}, 200)
     if (count === 1) {
       const bugNoView = await api(`feedback/${next}`)
       assert.equal(bugNoView.view, null)
@@ -248,8 +278,7 @@ export async function uiTest(page, origin, sql) {
     { timeout: 120000 },
   )
 
-  await page.locator('.dock-more').click() // 反馈收在「工具」里（IDOK-468）
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.locator('.fb-view-shot').waitFor({ timeout: 60000 })
   await page.waitForTimeout(300)
   await fb.locator('.fb-loc').getByText(/翊武路/).waitFor().catch(async (error) => {
@@ -394,8 +423,7 @@ export async function uiTest(page, origin, sql) {
   console.log('Deep link camera replay errors:', replay)
   await shot('deep-link-replay')
 
-  await page.locator('.dock-more').click()
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.locator('.fb-view-shot').waitFor({ timeout: 60000 })
   await fb.locator('.fb-view-shot').evaluate((image) => image.decode())
   await fb.locator('.fb-loc').getByText(/翊武路/).waitFor()
@@ -429,7 +457,11 @@ export async function uiTest(page, origin, sql) {
   await page.screenshot({ path: '/tmp/idok497-mobile-photos.png', timeout: 120000 })
 
   // 移除图片后选择游戏 bug 仍可无图提交
-  await click('移除')
+  await click('移除截图')
+  assert.equal(await fb.locator('.fb-photo').count(), 4)
+  for (let remaining = 4; remaining > 0; remaining--) {
+    await fb.getByRole('button', { name: '移除这张照片' }).first().click()
+  }
   await fb.getByText('游戏 bug', { exact: true }).click()
   await fb.getByText('截图可选，可直接提交').waitFor()
   await fb.getByLabel('标题').fill('骑电动车过解放桥时卡住不动')
@@ -447,8 +479,7 @@ export async function uiTest(page, origin, sql) {
   await page.evaluate(() => {
     window.viewer.camera.position.set(4500, 180, 0)
   })
-  await page.locator('.dock-more').click()
-  await page.locator('.dock-feedback').click()
+  await page.locator('.btn-feedback').click()
   await fb.waitFor({ timeout: 60000 })
   await fb.locator('.fb-count', { hasText: '请先截取游戏画面' }).waitFor()
   await fb.getByText('游戏 bug', { exact: true }).click()

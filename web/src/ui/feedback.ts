@@ -1,13 +1,15 @@
 import { getPlayMode } from '../game/play-mode'
 import { record } from '../telemetry'
 import { safeShowModal } from '../lib/dom-guards'
+import { currentUser } from './account'
 import type { Host } from '../play/host'
 import type { mapView } from '../play/map'
 import { spots, waterDocks } from '../play/spots'
-import { APPEAL, TERMINAL_STATUSES, appealReasons, kinds, labels, photosOptional, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, TERMINAL_STATUSES, appealReasons, hasPlace, kinds, labels, photosOptional, placeOptional, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 import { readJson, jsonError } from '../lib/json'
 import { photoPicker } from './feedback-photo'
+import { replaySwitch, uploadReplay, uploadViewShot } from './feedback-replay'
 import { cameraSupported, shootFeedbackPhoto } from './feedback-camera'
 import {
   buildFeedbackDraftPayload,
@@ -48,6 +50,8 @@ interface Item {
   lon: number
   body: string
   ban_record_id?: string | null
+  appeal_uid?: number | null
+  appeal_nickname?: string | null
   submitted_at?: number | null
   updated_at?: number
   photos: { n: number }[]
@@ -150,7 +154,7 @@ function eventNode(event: StatusEvent) {
   const line = el('li', '', `fb-status--${event.status}`)
   line.append(el('b', labels[event.status] ?? event.status), el('time', when(event.created_at)))
   if (event.message && event.message !== labels[event.status]) line.append(el('p', event.message))
-  if (event.screenshot_url) {
+  if (event.screenshot_url && /^https:\/\//i.test(event.screenshot_url)) {
     const link = el('a', '查看建模截图')
     link.href = event.screenshot_url
     link.rel = 'noreferrer'
@@ -753,9 +757,10 @@ export async function openFeedback(
         if (value) pairs.push([key, value])
       }
       fact('类型', item.kind ?? '')
-      fact('记录编号', item.ban_record_id ?? '')
-      if (item.kind !== APPEAL || Math.abs(item.lat) > 1e-4 || Math.abs(item.lon) > 1e-4) {
-        fact('位置', `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}`)
+      fact('记录编号', item.ban_record_id ?? ''),
+      fact('申诉账号', item.appeal_uid ? `UID ${item.appeal_uid}${item.appeal_nickname ? ' · ' + item.appeal_nickname : ''}` : '')
+      if (item.kind !== APPEAL) {
+        fact('位置', hasPlace(item) ? `${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}` : '未附带')
       }
       fact('行走路径', route)
       fact('描述', text)
@@ -933,7 +938,7 @@ export async function openFeedback(
     const paintDock = (item: Item) => {
       const open = item.status !== 'draft' && !TERMINAL.has(item.status)
       const extra = item.status === 'need_info' ? '补充信息' : item.status === 'draft' ? '继续上传' : ''
-      const fly = getPlayMode() === 'tour' && (!!item.view || item.status === 'live')
+      const fly = getPlayMode() === 'tour' && (!!item.view || (item.status === 'live' && hasPlace(item)))
       const sig = `${open}|${extra}|${fly}|${item.status === 'draft'}`
       if (sig === dockSig) return
       dockSig = sig
@@ -1213,10 +1218,14 @@ export async function openFeedback(
     const kind = el('div', '', 'fb-chips'),
       name = el('input'),
       banRecordInput = el('input'),
+      appealUidInput = el('input'),
+      appealNicknameInput = el('input'),
       appealReasonWrap = el('div', '', 'fb-appeal-reasons'),
       description = el('textarea')
     let describeField: HTMLElement | undefined
     let banRecordField: HTMLElement | undefined
+    let appealUidField: HTMLElement | undefined
+    let appealNicknameField: HTMLElement | undefined
 
     const chosenKind = () =>
       item?.kind ?? (kind.querySelector('input:checked') as HTMLInputElement | null)?.value ?? kinds[0]
@@ -1237,13 +1246,12 @@ export async function openFeedback(
       mediaMeta = el('span', '默认附图，可直接提交', 'fb-media-meta'),
       mediaActions = el('div', '', 'fb-media-actions'),
       retakeBtn = el('button', '重拍', 'fb-mini-btn'),
-      replaceBtn = el('button', '更换', 'fb-mini-btn'),
-      removeBtn = el('button', '移除', 'fb-mini-btn fb-mini-btn--quiet'),
+      removeBtn = el('button', '移除截图', 'fb-mini-btn fb-mini-btn--quiet'),
       captureNowBtn = el('button', '截取当前画面', 'fb-mini-btn'),
-      pickBtn = el('button', '选择图片', 'fb-mini-btn')
-    retakeBtn.type = replaceBtn.type = removeBtn.type = captureNowBtn.type = pickBtn.type = 'button'
+      pickBtn = el('button', '添加照片', 'fb-mini-btn')
+    retakeBtn.type = removeBtn.type = captureNowBtn.type = pickBtn.type = 'button'
+    pickBtn.title = '从本地或相册选择，也可拖入或粘贴图片'
     mediaHead.append(mediaTitle, mediaMeta)
-    mediaActions.append(retakeBtn, replaceBtn, removeBtn)
 
     const pickerHost = el('div', '', 'fb-media-picker')
     mediaMain.append(mediaHead, mediaActions, pickerHost)
@@ -1256,8 +1264,19 @@ export async function openFeedback(
       locTag = el('span', '当前位置', 'fb-loc-tag'),
       locName = el('strong', '', 'fb-loc-name'),
       locCoords = el('span', '', 'fb-loc-coords ui-num')
+    // 「附带位置」开关：只有 bug 类可关；实景类必须带位置，开关不出现
+    const placeSwitch = el('label', '', 'fb-place'),
+      placeInput = el('input')
+    placeInput.type = 'checkbox'
+    placeInput.checked = true
+    placeInput.setAttribute('role', 'switch')
+    placeInput.onchange = () => syncSummary()
+    placeSwitch.append(placeInput, el('span', '附带位置'))
+    placeSwitch.hidden = true
+    const replay = replaySwitch()
+    const withoutPlace = () => !item && placeOptional(chosenKind()) && !placeInput.checked
     locLeft.append(locTag, locName)
-    locBar.append(locLeft, locCoords)
+    locBar.append(locLeft, locCoords, placeSwitch, replay.label)
     locBar.hidden = !!banId
     if (!item) formEl.append(locBar)
 
@@ -1265,8 +1284,15 @@ export async function openFeedback(
       if (item) return
       const view = selection?.view
       locSummary = describeLocation(host, activePos.x, activePos.z, view, mapApi)
-      locName.textContent = locSummary
-      locName.title = locSummary
+      const off = withoutPlace()
+      locBar.classList.toggle('fb-loc--off', off)
+      locTag.textContent = off ? '不带位置' : '当前位置'
+      locName.textContent = off ? '只提交文字和图片' : locSummary
+      locName.title = off ? '' : locSummary
+      if (off) {
+        locCoords.textContent = ''
+        return
+      }
       const headingText = view ? ` · 朝向 ${Math.round(view.heading)}°` : ''
       locCoords.textContent = `${location.lat.toFixed(5)}, ${location.lon.toFixed(5)}${headingText}`
     }
@@ -1317,6 +1343,27 @@ export async function openFeedback(
       if (recentBanId) banRecordInput.value = recentBanId
       banRecordField = field('记录编号（可选）', banRecordInput)
       banRecordField.hidden = !banId
+
+      // IDOK-664：封禁记录可能已被清理，申诉必须带账号标识才能反查
+      const viewer = currentUser()
+      appealUidInput.type = 'text'
+      appealUidInput.inputMode = 'numeric'
+      appealUidInput.autocomplete = 'off'
+      appealUidInput.maxLength = 10
+      appealUidInput.placeholder = '默认带入当前账号 UID，可改为被误封账号'
+      appealUidInput.setAttribute('data-field', 'appeal-uid')
+      if (viewer?.uid) appealUidInput.value = String(viewer.uid)
+      appealUidField = field('申诉账号 UID（必填）', appealUidInput)
+
+      appealNicknameInput.type = 'text'
+      appealNicknameInput.maxLength = 24
+      appealNicknameInput.autocomplete = 'off'
+      appealNicknameInput.placeholder = '可选，同设备多账号时填写被误封账号昵称'
+      appealNicknameInput.setAttribute('data-field', 'appeal-nickname')
+      if (viewer?.nickname) appealNicknameInput.value = viewer.nickname
+      appealNicknameField = field('申诉账号昵称（可选）', appealNicknameInput)
+      appealUidField.hidden = !banId
+      appealNicknameField.hidden = !banId
 
       appealReasonWrap.setAttribute('role', 'group')
       appealReasonWrap.setAttribute('aria-label', '常见情况快捷填写')
@@ -1438,13 +1485,13 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       mediaCard.hidden = false
       mediaCard.classList.toggle('fb-media--empty', presentation.mode === 'empty' || presentation.mode === 'appeal-empty')
       mediaCard.classList.toggle('fb-media--custom', presentation.mode === 'photos')
       mediaTitle.textContent = presentation.title
       mediaMeta.textContent = presentation.meta
-      replaceBtn.textContent = presentation.replaceLabel
 
       if (presentation.mode === 'default-shot' && selection) {
         shotUrl = URL.createObjectURL(selection.shot)
@@ -1453,8 +1500,8 @@ export async function openFeedback(
         previewCross.hidden = !selection.view.target
         mediaActions.replaceChildren(
           ...(presentation.showRetake ? [retakeBtn] : []),
-          replaceBtn,
           removeBtn,
+          pickBtn,
         )
         return
       }
@@ -1465,8 +1512,7 @@ export async function openFeedback(
         mediaActions.replaceChildren(
           ...(presentation.showCaptureNow ? [captureNowBtn] : []),
           ...(presentation.showRetake ? [retakeBtn] : []),
-          replaceBtn,
-          removeBtn,
+          pickBtn,
         )
         return
       }
@@ -1484,8 +1530,16 @@ export async function openFeedback(
       if (!item) {
         const isAppeal = current === APPEAL
         if (banRecordField) banRecordField.hidden = !isAppeal
+        if (appealUidField) appealUidField.hidden = !isAppeal
+        if (appealNicknameField) appealNicknameField.hidden = !isAppeal
         appealReasonWrap.hidden = !isAppeal
+        if (isAppeal && !appealUidInput.value.trim()) {
+          const uid = currentUser()?.uid
+          if (uid) appealUidInput.value = String(uid)
+        }
         locBar.hidden = isAppeal
+        placeSwitch.hidden = !placeOptional(current); replay.sync(current, !item)
+        updateLocationDisplay()
         if (isAppeal) {
           if (!name.value.trim()) name.value = APPEAL
           if (!banRecordInput.value.trim() && recentBanId) banRecordInput.value = recentBanId
@@ -1516,6 +1570,7 @@ export async function openFeedback(
         photoCount,
         canCapture,
         captureFailed,
+        withoutPlace: withoutPlace(),
       })
       count.textContent = presentation.countText
       count.classList.toggle('fb-count--empty', presentation.countEmpty)
@@ -1563,9 +1618,6 @@ export async function openFeedback(
     retakeBtn.onclick = () => {
       if (!busy && canCapture) startAim()
     }
-    replaceBtn.onclick = () => {
-      if (!busy) picker.open()
-    }
     pickBtn.onclick = () => {
       if (!busy) picker.open()
     }
@@ -1573,7 +1625,6 @@ export async function openFeedback(
       if (busy) return
       useDefaultShot = false
       mediaResetSeq += 1
-      picker.clear()
       syncSummary()
     }
     captureNowBtn.onclick = () =>
@@ -1630,6 +1681,8 @@ export async function openFeedback(
         const optional = photosOptional(current)
         const text = (item && !supplement ? item.body ?? '' : description.value).trim()
         const recordIdVal = appeal ? banRecordInput.value.trim() : ''
+        const appealUidVal = appeal ? appealUidInput.value.trim() : ''
+        const appealNicknameVal = appeal ? appealNicknameInput.value.trim() : ''
         const check = validateFeedbackSubmit({
           kind: current,
           hasItem: !!item,
@@ -1642,10 +1695,11 @@ export async function openFeedback(
           captureFailed,
           bodyText: text,
           banRecordId: recordIdVal,
+          appealUid: appealUidVal,
         })
         if (!check.ok) throw Error(check.error)
 
-        const fallbackName = truncateChars(`${current} · ${locSummary || '当前位置'}`, 40)
+        const fallbackName = truncateChars(withoutPlace() ? current : `${current} · ${locSummary || '当前位置'}`, 40)
         const resolvedTitle =
           name.value.trim() || (text ? truncateChars(text.replace(/\s+/g, ' '), 40) : fallbackName)
 
@@ -1668,7 +1722,8 @@ export async function openFeedback(
               throw Error('请先截取游戏画面')
             }
           }
-          const safeLoc = appeal ? xz2ll(0, 0) : safeFeedbackLocation(location)
+          const placeless = withoutPlace()
+          const safeLoc = appeal || placeless ? xz2ll(0, 0) : safeFeedbackLocation(location)
           const nextSignature = !item
             ? JSON.stringify({
                 current,
@@ -1679,7 +1734,7 @@ export async function openFeedback(
                 mediaResetSeq,
                 lat: safeLoc.lat,
                 lon: safeLoc.lon,
-                view: appeal ? null : selection?.view ?? null,
+                view: appeal || placeless ? null : selection?.view ?? null,
               })
             : ''
           if (!item && id && draftSignature && draftSignature !== nextSignature) {
@@ -1703,6 +1758,9 @@ export async function openFeedback(
                   location: safeLoc,
                   view: selection?.view ?? null,
                   banRecordId: recordIdVal,
+                  appealUid: appealUidVal,
+                  appealNickname: appealNicknameVal,
+                  withoutPlace: placeless,
                 }),
               )
             ).id
@@ -1716,21 +1774,11 @@ export async function openFeedback(
             useDefaultShot,
             photoCount: picker.count(),
             viewShotUploaded,
+            withoutPlace: placeless,
           })
           if (shouldUploadViewShot && selection) {
             try {
-              const response = await fetch(`/api/feedback/${id}/view-shot`, {
-                method: 'PUT',
-                headers: {
-                  'Content-Type': 'image/jpeg',
-                  'X-Feedback-View': JSON.stringify(selection.view).replace(
-                    /[^\x20-\x7e]/g,
-                    (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
-                  ),
-                },
-                body: selection.shot,
-              })
-              if (!response.ok) throw Error(await jsonError(response))
+              await uploadViewShot(id, selection.view, selection.shot)
               viewShotUploaded = true
             } catch (error) {
               if (!defaultShotOptionalFallback) throw error
@@ -1769,8 +1817,10 @@ export async function openFeedback(
             }
           }
 
+          if (!supplement && replay.wanted) await uploadReplay(id) // best effort: a failed recording never blocks the report
           await api(`feedback/${id}/${supplement ? 'supplement' : 'submit'}`, { body: text })
           if (!supplement) record('funnel', { step: 'feedbackSuccess' })
+          if (!supplement) window.dispatchEvent(new CustomEvent('glol:feedback-submitted'))
         } finally {
           send.textContent = supplement ? '提交补充' : '提交反馈'
         }
@@ -1869,7 +1919,7 @@ export async function openFeedback(
   // 事件绑定与骨架先行就位，再执行唯一一次 showModal + 纯透明度淡入
   const started = boot()
   try {
-    if (!dialog.open) dialog.showModal()
+    if (!safeShowModal(dialog)) throw Error('dialog unavailable')
   } catch (error) {
     // showModal 抛错（不支持 / 状态异常）时 onclose 不会触发：就地收尾，不留下未打开的空壳挡住下一次点击
     closed = true

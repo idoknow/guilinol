@@ -349,6 +349,25 @@ export function multiplayer(pool,env,{cache}={}){
       if(!env.RT_ADMIN_TOKEN)return json({error:'chat unavailable'},503)
       try{return await fetch(base+'/admin/chat',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{'X-Admin-Token':env.RT_ADMIN_TOKEN,'content-type':'application/json'},body:JSON.stringify({path:path.slice(11),actor,method:request.method,params:Object.fromEntries(params),body:request.method==='GET'?{}:await request.json()})})}catch{return json({error:'chat unavailable'},503)}
     }
+    // IDOK-853：公交实时运营（车队在 rt 服务端运算）
+    if(path==='admin/bus'&&request.method==='GET'){
+      if(!env.RT_ADMIN_TOKEN)return json({error:'disabled'},503)
+      try{
+        const response=await fetch(base+'/admin/bus',{headers:{'X-Admin-Token':env.RT_ADMIN_TOKEN},signal:AbortSignal.timeout(3500),redirect:'error'})
+        if(response.status===404)return json({error:'联机服务还没有公交车队（等待发版）'},503)
+        return json(await response.json().catch(()=>({error:'rt'})),response.status)
+      }catch{return json({error:'联机服务不可用'},503)}
+    }
+    // IDOK-1164：城市车流（rt worker 运算）运行数据；?id= 查单车状态机
+    if(path==='admin/traffic/live'&&request.method==='GET'){
+      if(!env.RT_ADMIN_TOKEN)return json({error:'disabled'},503)
+      const id=Number(params.get('id'))
+      try{
+        const response=await fetch(`${base}/admin/traffic${Number.isInteger(id)&&id>0?`?id=${id}`:''}`,{headers:{'X-Admin-Token':env.RT_ADMIN_TOKEN},signal:AbortSignal.timeout(3500),redirect:'error'})
+        if(response.status===404)return json({error:'联机服务还没有服务端车流（等待发版）'},503)
+        return json(await response.json().catch(()=>({error:'rt'})),response.status)
+      }catch{return json({error:'联机服务不可用'},503)}
+    }
     if(path==='admin/mp'&&request.method==='GET'){
       let snapshot
       try{snapshot=await state()}catch{return down()}

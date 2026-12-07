@@ -1,8 +1,10 @@
 import type {Camera, Scene} from 'three'
 import {createGameDebugProbe} from './index'
-import {createMissionBeacon, listMissionsForUi, MissionRunnerEngine} from './missions'
+import {createMissionBeacon} from './mission-beacon'
+import {listMissionsForUi, MissionRunnerEngine} from './missions'
 import {flushThrottledSave} from './save'
 import {mountMissionUi} from './mission-ui'
+import {mountMoneyHud} from '../ui/money-hud'
 import {getState, onState, type PlayerMode} from './state'
 export * as commerce from './commerce'
 export {mountShopOverlay} from '../ui/shop-overlay'
@@ -25,6 +27,7 @@ export async function mountSoloLayer(ctx: SoloContext) {
     return walker?.active ? walker.position : undefined
   }
   const missionUi = mountMissionUi(missionRunner, playerPos)
+  const moneyHud = mountMoneyHud()
   const hideBeacon = () => !!ctx.tour()?.photo?.active || ctx.paused()
   const off = onState((state, changed) => {
     if (changed.has('mission')) missionBeacon.sync(state.mission?.target, playerPos() ?? camera.position, hideBeacon(), 0)
@@ -64,6 +67,7 @@ export async function mountSoloLayer(ctx: SoloContext) {
     flushThrottledSave()
     off()
     missionUi.dispose()
+    moneyHud.dispose()
     missionBeacon.dispose()
   }}
 }

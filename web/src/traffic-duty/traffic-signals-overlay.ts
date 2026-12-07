@@ -27,15 +27,18 @@ export const SHIZIJIE_ORIGIN = Object.freeze({
 })
 
 export const SHIZIJIE_SIGNAL_NODE_ID = 626322720
-export const SHIZIJIE_SIGNAL_OFFSET_SEC = 22
-export const SHIZIJIE_SIGNAL_GREEN_SEC = 18
+// Fallback mirrors the IDOK-1161 programme (pipeline/traffic_rules.py): two 40 s through phases, 3 s yellow, 2 s all red.
+export const SHIZIJIE_SIGNAL_OFFSET_SEC = 0
+export const SHIZIJIE_SIGNAL_GREEN_SEC = 40
 export const SHIZIJIE_SIGNAL_YELLOW_SEC = 3
-export const SHIZIJIE_SIGNAL_CYCLE_SEC = (SHIZIJIE_SIGNAL_GREEN_SEC + SHIZIJIE_SIGNAL_YELLOW_SEC) * 2
+export const SHIZIJIE_SIGNAL_ALL_RED_SEC = 2
+export const SHIZIJIE_SIGNAL_CYCLE_SEC = (SHIZIJIE_SIGNAL_GREEN_SEC + SHIZIJIE_SIGNAL_YELLOW_SEC + SHIZIJIE_SIGNAL_ALL_RED_SEC) * 2
 /**
- * Phase order of the Shizijie programme in the world data: 解放路 (east–west) first, 中山路 (north–south) second.
+ * Phase order of the Shizijie programme in the world data (IDOK-1161 planner: higher-ranked axis first, then by heading):
+ * 中山路 (north–south) first, 解放路 (east–west) second. World packs before formatVersion 8 had the opposite order.
  * Lights are resolved by phase, never by lane id — lane ids are renumbered whenever the road network is rebuilt.
  */
-export const SHIZIJIE_AXIS_PHASE = Object.freeze({ew: 0, ns: 1} as const)
+export const SHIZIJIE_AXIS_PHASE = Object.freeze({ns: 0, ew: 1} as const)
 
 export interface ShizijieGantrySpec {
   readonly id: string
@@ -96,8 +99,8 @@ const SHIZIJIE_FALLBACK_PLAN = new SignalPlan([{
   group: SHIZIJIE_SIGNAL_NODE_ID,
   offset: SHIZIJIE_SIGNAL_OFFSET_SEC,
   phases: [
-    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC},
-    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC},
+    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC, allRed: SHIZIJIE_SIGNAL_ALL_RED_SEC},
+    {lanes: [], green: SHIZIJIE_SIGNAL_GREEN_SEC, yellow: SHIZIJIE_SIGNAL_YELLOW_SEC, allRed: SHIZIJIE_SIGNAL_ALL_RED_SEC},
   ],
 }])
 
@@ -155,64 +158,49 @@ export function mountShizijieSignalsOverlay(
   const group = new THREE.Group()
   group.name = 'shizijie_signals_overlay'
 
-  // Shared geometries & materials: 7 MeshBasicMaterial total, 0 PointLights.
-  const frontShroudGeom = new THREE.BoxGeometry(0.56, 1.4, 0.19)
-  const rearMaskGeom = new THREE.BoxGeometry(0.56, 1.4, 0.03)
-  const lensGeom = new THREE.CircleGeometry(0.145, 14)
-
-  const maskMat = new THREE.MeshBasicMaterial({color: 0x16191d})
-  const axisMats: Record<SignalAxis, Record<SignalColor, THREE.MeshBasicMaterial>> = {
-    ew: {
-      red: new THREE.MeshBasicMaterial({color: LENS_HEX.red.off}),
-      yellow: new THREE.MeshBasicMaterial({color: LENS_HEX.yellow.off}),
-      green: new THREE.MeshBasicMaterial({color: LENS_HEX.green.off}),
-    },
-    ns: {
-      red: new THREE.MeshBasicMaterial({color: LENS_HEX.red.off}),
-      yellow: new THREE.MeshBasicMaterial({color: LENS_HEX.yellow.off}),
-      green: new THREE.MeshBasicMaterial({color: LENS_HEX.green.off}),
-    },
-  }
-
-  const gantryGroups: THREE.Group[] = []
-  for (const spec of SHIZIJIE_GANTRIES) {
-    const gRoot = new THREE.Group()
-    gRoot.name = spec.id
-    const initY = opts?.groundAt?.(spec.wx, spec.wz, SHIZIJIE_ORIGIN.y, false) ?? SHIZIJIE_ORIGIN.y
-    gRoot.position.set(spec.wx, initY, spec.wz)
-    gRoot.rotation.set(0, spec.yaw, 0)
-
-    const mats = axisMats[spec.axis]
-    for (const ratio of HEAD_RATIOS) {
-      const lx = spec.span * ratio
-
-      // Front housing shroud covers static baked cylinder_y lenses (z <= 0.48) with zero bleed-through
-      const frontShroud = new THREE.Mesh(frontShroudGeom, maskMat)
-      frontShroud.position.set(lx, HOUSING_CENTER_Y, 0.415)
-      gRoot.add(frontShroud)
-
-      // Rear opaque backing mask covers rear face of housing (z = -0.01)
-      const rearMask = new THREE.Mesh(rearMaskGeom, maskMat)
-      rearMask.position.set(lx, HOUSING_CENTER_Y, -0.025)
-      gRoot.add(rearMask)
-
-      for (const color of ['red', 'yellow', 'green'] as const) {
-        const y = LENS_Y[color]
-        const frontDisc = new THREE.Mesh(lensGeom, mats[color])
-        frontDisc.position.set(lx, y, 0.522)
-        gRoot.add(frontDisc)
-
-        const rearDisc = new THREE.Mesh(lensGeom, mats[color])
-        rearDisc.position.set(lx, y, -0.048)
-        rearDisc.rotation.y = Math.PI
-        gRoot.add(rearDisc)
-      }
+  const headsPerGantry = HEAD_RATIOS.length
+  const count = SHIZIJIE_GANTRIES.length * headsPerGantry
+  const masks = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({color: 0x16191d}), count * 2)
+  const discs = new THREE.InstancedMesh(new THREE.CircleGeometry(0.145, 14), new THREE.MeshBasicMaterial(), count * 6)
+  const colors = ['red', 'yellow', 'green'] as const
+  const gantryGroups = SHIZIJIE_GANTRIES.map(spec => {
+    const root = new THREE.Group()
+    root.name = spec.id
+    root.position.set(spec.wx, opts?.groundAt?.(spec.wx, spec.wz, SHIZIJIE_ORIGIN.y, false) ?? SHIZIJIE_ORIGIN.y, spec.wz)
+    root.rotation.y = spec.yaw
+    return root
+  })
+  group.add(...gantryGroups, masks, discs)
+  const part = new THREE.Object3D()
+  const matrix = new THREE.Matrix4()
+  function updateMatrices() {
+    gantryGroups.forEach((root, index) => {
+      root.updateMatrix()
+      HEAD_RATIOS.forEach((ratio, slot) => {
+        const head = index * headsPerGantry + slot
+        const x = SHIZIJIE_GANTRIES[index].span * ratio
+        for (const side of [0, 1]) {
+          part.position.set(x, HOUSING_CENTER_Y, side ? -0.025 : 0.415)
+          part.rotation.y = 0
+          part.scale.set(0.56, 1.4, side ? 0.03 : 0.19)
+          part.updateMatrix()
+          masks.setMatrixAt(head * 2 + side, matrix.multiplyMatrices(root.matrix, part.matrix))
+          part.scale.setScalar(1)
+          part.rotation.y = side ? Math.PI : 0
+          colors.forEach((color, channel) => {
+            part.position.set(x, LENS_Y[color], side ? -0.048 : 0.522)
+            part.updateMatrix()
+            discs.setMatrixAt(head * 6 + side * 3 + channel, matrix.multiplyMatrices(root.matrix, part.matrix))
+          })
+        }
+      })
+    })
+    for (const batch of [masks, discs]) {
+      batch.instanceMatrix.needsUpdate = true
+      batch.computeBoundingSphere()
     }
-
-    group.add(gRoot)
-    gantryGroups.push(gRoot)
   }
-
+  updateMatrices()
   scene.add(group)
   mainDetail(group)
 
@@ -229,10 +217,15 @@ export function mountShizijieSignalsOverlay(
   }
 
   function applyAxisColor(axis: SignalAxis, activeColor: SignalColor): void {
-    const mats = axisMats[axis]
-    mats.red.color.setHex(activeColor === 'red' ? LENS_HEX.red.lit : LENS_HEX.red.off)
-    mats.yellow.color.setHex(activeColor === 'yellow' ? LENS_HEX.yellow.lit : LENS_HEX.yellow.off)
-    mats.green.color.setHex(activeColor === 'green' ? LENS_HEX.green.lit : LENS_HEX.green.off)
+    const tint = new THREE.Color()
+    SHIZIJIE_GANTRIES.forEach((spec, index) => {
+      if (spec.axis !== axis) return
+      for (let face = 0; face < headsPerGantry * 2; face++) {
+        colors.forEach((color, channel) => discs.setColorAt((index * headsPerGantry * 2 + face) * 3 + channel,
+          tint.setHex(LENS_HEX[color][color === activeColor ? 'lit' : 'off'])))
+      }
+    })
+    discs.instanceColor!.needsUpdate = true
   }
 
   function syncColors(snap: ShizijiePhaseSnapshot): void {
@@ -273,11 +266,16 @@ export function mountShizijieSignalsOverlay(
         groundTimer -= safeDt
         if (opts?.groundAt && groundTimer <= 0) {
           groundTimer = 1.0
+          let changed = false
           for (let i = 0; i < SHIZIJIE_GANTRIES.length; i++) {
             const spec = SHIZIJIE_GANTRIES[i]
             const gy = opts.groundAt(spec.wx, spec.wz, SHIZIJIE_ORIGIN.y, false)
-            if (gy !== undefined && Number.isFinite(gy)) gantryGroups[i].position.y = gy
+            if (gy !== undefined && Number.isFinite(gy) && gy !== gantryGroups[i].position.y) {
+              gantryGroups[i].position.y = gy
+              changed = true
+            }
           }
+          if (changed) updateMatrices()
         }
       } else {
         lastSnapshot = snap
@@ -298,14 +296,10 @@ export function mountShizijieSignalsOverlay(
       if (disposed) return
       disposed = true
       group.removeFromParent()
-      frontShroudGeom.dispose()
-      rearMaskGeom.dispose()
-      lensGeom.dispose()
-      maskMat.dispose()
-      for (const axis of ['ew', 'ns'] as const) {
-        axisMats[axis].red.dispose()
-        axisMats[axis].yellow.dispose()
-        axisMats[axis].green.dispose()
+      for (const batch of [masks, discs]) {
+        batch.dispose()
+        batch.geometry.dispose()
+        batch.material.dispose()
       }
     },
   }

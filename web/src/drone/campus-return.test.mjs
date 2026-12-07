@@ -16,6 +16,12 @@ test('a wreck on the Yixian sports ground is handed back on the street', () => {
   assert.deepEqual(back,{name:'桂林市逸仙中学',x:-1562,z:1876})
 })
 
+test('a wreck inside the north campus of Zhongshan Middle School is handed back on the street', () => {
+  const back = campusReturn(1230,-6330)
+  assert.deepEqual([back.x,back.z],[1412,-6302.5])
+  assert.equal(campusReturn(back.x,back.z),null)
+})
+
 test('wrecks outside a closed campus stay where they fell', () => {
   assert.equal(campusReturn(-1732.88,1728.56),null) // IDOK-618 player, outside the fence
   assert.equal(campusReturn(NaN,0),null)
@@ -39,4 +45,16 @@ test('raised and saved damage both end up reachable', async () => {
   health.clearDamage('fpv')
   const near = health.raiseDamage('fpv','撞击',{x:-1732.88,y:157,z:1728.56})
   assert.deepEqual([near.x,near.z],[-1732.88,1728.56])
+})
+
+test('a wreck inside No.17 Middle School is handed back on Tiexi Middle Road', () => {
+  const back = campusReturn(-2640,1420)
+  assert.deepEqual([back.x,back.z],[-2654,1531.5])
+  assert.equal(campusReturn(back.x,back.z),null)
+})
+
+test('a wreck inside No.18 High School is handed back on Hengtang Road', () => {
+  const back = campusReturn(5350,5020)
+  assert.deepEqual(back,{name:'桂林市第十八中学',x:5310,z:5190})
+  assert.equal(campusReturn(back.x,back.z),null)
 })

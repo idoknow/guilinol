@@ -1,8 +1,7 @@
-import { APPEAL, photosOptional, stripAppealTemplate, type FeedbackView } from '../../../lib/feedback-contract'
+import { APPEAL, FEEDBACK_MAX_X, FEEDBACK_MAX_Z, photosOptional, placeOptional, stripAppealTemplate, validAppealUid, type FeedbackView } from '../../../lib/feedback-contract'
 import { ll2xz, xz2ll } from '../../../lib/projection'
 
-export const FEEDBACK_MAX_X = 3072
-export const FEEDBACK_MAX_Z = 3328
+export { FEEDBACK_MAX_X, FEEDBACK_MAX_Z }
 export const SUPPLEMENT_MAX_CHARS = 1000
 const BAN_RECORD_ID_RE = /^[A-Za-z0-9_-]{6,64}$/
 
@@ -16,6 +15,7 @@ export interface FeedbackMediaState {
   photoCount: number
   canCapture: boolean
   captureFailed?: boolean
+  withoutPlace?: boolean
 }
 
 export interface FeedbackMediaPresentation {
@@ -24,7 +24,6 @@ export interface FeedbackMediaPresentation {
   meta: string
   countText: string
   countEmpty: boolean
-  replaceLabel: '更换' | '继续添加'
   showCaptureNow: boolean
   showRetake: boolean
 }
@@ -33,6 +32,8 @@ export interface FeedbackSubmitState extends FeedbackMediaState {
   supplement: boolean
   bodyText: string
   banRecordId?: string
+  /** 申诉账号 UID：封禁申诉必填，其余类型忽略 */
+  appealUid?: string
 }
 
 export type FeedbackSubmitCheck =
@@ -82,6 +83,7 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
     canCapture,
     captureFailed = false,
   } = state
+  const placeless = !!state.withoutPlace && placeOptional(kind)
   const isAppeal = kind === APPEAL
   const optional = photosOptional(kind)
   const hasDefault = !hasItem && !isAppeal && useDefaultShot && hasSelection
@@ -94,7 +96,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: photoCount > 0 ? '随补充说明一起上传' : '补充说明必填，照片可选',
       countText: photoCount > 0 ? `已附 ${photoCount} 张图片` : '填写补充说明后提交，照片可选',
       countEmpty: false,
-      replaceLabel: photoCount > 0 ? '继续添加' : '更换',
       showCaptureNow: false,
       showRetake: canCapture,
     }
@@ -107,20 +108,19 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: '可附上提示或异常截图',
       countText: '可直接提交申诉',
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: false,
       showRetake: false,
     }
   }
 
-  if (photoCount > 0) {
+  if (photoCount > 0 && !hasDefault) {
     const missingRequiredView = !optional && !hasView
     return {
       mode: 'photos',
       title: `已选图片（${photoCount} 张）`,
       meta: isAppeal
         ? '随申诉一起上传'
-        : hasView
+        : hasView && !placeless
           ? '已保留当前视角供定位'
           : missingRequiredView
             ? !canCapture
@@ -135,9 +135,8 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
           : captureFailed
             ? `已附 ${photoCount} 张图片，还需截取游戏画面（或改选「游戏 bug」）`
             : `已附 ${photoCount} 张图片，还需截取游戏画面`
-        : `已附 ${photoCount} 张图片${!hasItem && !isAppeal ? '与当前位置' : ''}`,
+        : `已附 ${photoCount} 张图片${!hasItem && !isAppeal && !placeless ? '与当前位置' : ''}`,
       countEmpty: missingRequiredView,
-      replaceLabel: '继续添加',
       showCaptureNow: !isAppeal && canCapture && !hasSelection,
       showRetake: !isAppeal && canCapture && hasSelection,
     }
@@ -148,9 +147,8 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       mode: 'default-shot',
       title: '当前游戏画面',
       meta: '默认附图 · 可直接提交',
-      countText: '已带当前画面与位置',
+      countText: (placeless ? '已带当前画面，不带位置' : '已带当前画面与位置') + (photoCount ? ` · ${photoCount} 张照片` : ''),
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: false,
       showRetake: canCapture,
     }
@@ -163,7 +161,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
       meta: canCapture ? '可直接提交，也可补截图' : '可直接提交，也可附本地图片',
       countText: isAppeal ? '可直接提交申诉' : '截图可选，可直接提交',
       countEmpty: false,
-      replaceLabel: '更换',
       showCaptureNow: !isAppeal && canCapture,
       showRetake: false,
     }
@@ -184,7 +181,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
           ? '请先截取游戏画面，或改选「游戏 bug」'
           : '请先截取游戏画面',
       countEmpty: true,
-      replaceLabel: '更换',
       showCaptureNow: canCapture,
       showRetake: false,
     }
@@ -196,7 +192,6 @@ export function describeFeedbackMedia(state: FeedbackMediaState): FeedbackMediaP
     meta: canCapture ? '可截取当前画面或从本地选择' : '请从本地选择图片',
     countText: canCapture ? '请截取画面或选择图片' : '请选择图片',
     countEmpty: true,
-    replaceLabel: '更换',
     showCaptureNow: canCapture,
     showRetake: false,
   }
@@ -251,6 +246,9 @@ export function validateFeedbackSubmit(state: FeedbackSubmitState): FeedbackSubm
     if (cleanRecordId && !BAN_RECORD_ID_RE.test(cleanRecordId)) {
       return { ok: false, error: '记录编号格式不正确，请核对后重试' }
     }
+    if (!validAppealUid(state.appealUid)) {
+      return { ok: false, error: '请填写申诉账号 UID（5–10 位数字，默认带入当前账号）' }
+    }
   }
   return { ok: true, needsAutoCapture: false }
 }
@@ -261,9 +259,11 @@ export function shouldUploadFeedbackViewShot(opts: {
   useDefaultShot: boolean
   photoCount: number
   viewShotUploaded: boolean
+  withoutPlace?: boolean
 }): boolean {
   return (
     opts.kind !== APPEAL &&
+    !(opts.withoutPlace && placeOptional(opts.kind)) &&
     opts.hasSelection &&
     (opts.useDefaultShot || opts.photoCount > 0) &&
     !opts.viewShotUploaded
@@ -295,10 +295,16 @@ export function buildFeedbackDraftPayload(opts: {
   location: { lat: number; lon: number }
   view?: FeedbackView | null
   banRecordId?: string
+  /** 申诉账号 UID（封禁申诉必填，落库用于记录被清理后的核对） */
+  appealUid?: string
+  appealNickname?: string
+  /** 提交人关掉「附带位置」：不传坐标、朝向、视角 */
+  withoutPlace?: boolean
 }) {
   const appeal = opts.kind === APPEAL
-  const safeLoc = appeal ? xz2ll(0, 0) : safeFeedbackLocation(opts.location)
-  const view = appeal ? null : (opts.view ?? null)
+  const placeless = appeal || (!!opts.withoutPlace && placeOptional(opts.kind))
+  const safeLoc = placeless ? xz2ll(0, 0) : safeFeedbackLocation(opts.location)
+  const view = placeless ? null : (opts.view ?? null)
   return {
     ...safeLoc,
     view,
@@ -308,5 +314,7 @@ export function buildFeedbackDraftPayload(opts: {
     title: opts.title,
     body: opts.body,
     ...(appeal && opts.banRecordId ? { ban_record_id: opts.banRecordId } : {}),
+    ...(appeal && validAppealUid(opts.appealUid) ? { appeal_uid: Number(String(opts.appealUid).trim()) } : {}),
+    ...(appeal && opts.appealNickname?.trim() ? { appeal_nickname: opts.appealNickname.trim() } : {}),
   }
 }

@@ -2,23 +2,32 @@ import type * as THREE from 'three'
 import type {Manifest} from '../world'
 import type {Stream} from '../stream'
 import type {Weather} from '../look/time'
+import type {HoldSource} from '../walk/hold-locks'
 
 // What the sightseeing layer (M4) needs from the viewer. main.ts builds it; play/* never reaches into main.
 export interface Walker {
   active:boolean; yaw:number; position:THREE.Vector3
-  hold(on:boolean):void; face(yaw:number,pitch?:number):void; showFigure(on:boolean):void
+  hold(on:boolean,source:HoldSource):void; face(yaw:number,pitch?:number):void; showFigure(on:boolean):void
   /** Right-hand attachment point for hand-held gear (IDOK-182). */
   handAnchor?():THREE.Object3D
   /** Ground/height probe under the player (IDOK-215 无人机 placement). */
   probe?():{surfaceY?:number; foot?:number; renderY?:number}
   /** Raise/relax the right arm while a camera is equipped (IDOK-188). */
   setCameraHold?(on:boolean,pose?:{aim?:{forward?:number;up?:number;side?:number}}):void
+  /** The walk-mode emote wheel, reused by the photo mode 「动作」 key (IDOK-226). */
+  emotes?:{open(focus?:boolean):void; close():void; readonly shown:boolean; readonly ready:boolean}
   /** Solid world at a point (drone avoidance + crash detection, IDOK-529). */
   blockedAt?(x:number,y:number,z:number):boolean
   /** Water surface height at x/z, or null on dry land (IDOK-529). */
   waterAt?(x:number,z:number):number|null
+  /** Real wet-cell water elevation (covers nearshore/under-bridge water, excludes dry bridge decks; IDOK-1090). */
+  wetWaterAt?(x:number,z:number,refY?:number):number|null
+  /** Walk-physics flat dry shore search for water-wreck rescue (IDOK-1090). */
+  findDryShore?(x:number,z:number,exclude?:(x:number,z:number)=>boolean):{x:number;y:number;z:number}|null
   /** 联机客户端（IDOK-613：无人机挂真人要先征得对方同意）。 */
-  net?:{send:(packet:object)=>void;status:()=>{state:string}}
+  net?:{send:(packet:object)=>void;status:()=>{state:string};me?:()=>{id:string;uid:number;name:string};list?:()=>{uid?:number;name:string}[]}
+  /** 运载无人机把「我自己」吊在机腹下：每帧把步行角色搬到指定脚底坐标；null = 结束运载。 */
+  carry?(at:{x:number;y:number;z:number}|null):void
 }
 export interface Clock {
   hour:number; weather:Weather; flowing:boolean; rate:number; goal:number|null
@@ -45,6 +54,11 @@ export interface Host {
   /** Leave walk mode; flight controls are suspended while `cinema` is on. */
   fly():void
   cinema:boolean
+  /**
+   * Hand a timed camera move to the main loop's `camera` system (docs/game-loop.md). `step` runs once per camera
+   * slot and returns false when done; a newer shot replaces this one and calls `cancel`.
+   */
+  cameraShot(step:(dt:number)=>boolean,cancel?:()=>void):void
   /** Render one frame (mirror + scene) right now, for the shutter. */
   draw():void
   refreshMode():void

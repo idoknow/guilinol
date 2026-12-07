@@ -1,4 +1,5 @@
 import './ui.css'
+import {safeShowModal} from '../lib/dom-guards.ts'
 import {formatEscapeAriaLabel} from './jiefang-escape.ts'
 import {
   ALL_ACTIVE_VIOLATIONS,
@@ -189,7 +190,9 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   boundsBanner.setAttribute('role', 'status')
   boundsBanner.hidden = true
 
-  topStack.append(bar, signalDock, boundsBanner)
+  const cooldown = document.createElement('output')
+  cooldown.hidden = true
+  topStack.append(bar, signalDock, boundsBanner, cooldown)
   root.append(topStack)
 
   // Standalone fallback interact button (only shown when walk/interact-arbiter is not wired)
@@ -502,10 +505,16 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   ): void {
     lastSnapshot = snapshot
     lastLeaderboard = leaderboard
+    const seconds = snapshot.cooldownSec ?? 0
+    const cooldownText = seconds ? `辅警上岗冷却 ${formatClock(seconds)}` : ''
+    if (cooldown.textContent !== cooldownText) {
+      cooldown.textContent = cooldownText
+      cooldown.hidden = !seconds
+    }
 
     if (entry && entryLabelEl && entryBestEl) {
       const showEntry =
-        snapshot.phase !== 'active' &&
+        !snapshot.officerGone && snapshot.phase !== 'active' &&
         !snapshot.storyActive &&
         (opts.alwaysShowEntry || snapshot.inDutyZone || (snapshot.officerDistanceM !== null && snapshot.officerDistanceM <= 260))
       if (showEntry !== renderedEntryShow) {
@@ -550,12 +559,14 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
       snapshot.officerDistanceM !== null &&
       snapshot.officerDistanceM > DEFAULT_OFFICER_TALK_RANGE_M &&
       snapshot.officerDistanceM <= 180
-    officerMarker.hidden = !showMarker
+    if (officerMarker.hidden !== !showMarker) officerMarker.hidden = !showMarker
     if (showMarker && snapshot.officerScreen && snapshot.officerDistanceM !== null) {
       const label = `解放桥交警 · ${Math.round(snapshot.officerDistanceM)}m`
       if (officerMarker.textContent !== label) officerMarker.textContent = label
-      officerMarker.style.left = `${snapshot.officerScreen.x.toFixed(1)}px`
-      officerMarker.style.top = `${snapshot.officerScreen.y.toFixed(1)}px`
+      const leftPx = `${snapshot.officerScreen.x.toFixed(1)}px`
+      const topPx = `${snapshot.officerScreen.y.toFixed(1)}px`
+      if (officerMarker.style.left !== leftPx) officerMarker.style.left = leftPx
+      if (officerMarker.style.top !== topPx) officerMarker.style.top = topPx
     }
 
     const barVisible = snapshot.phase === 'active' && !snapshot.storyActive
@@ -855,7 +866,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
         e.preventDefault()
         finish(false)
       }
-      if (!fallbackFineDialog.open) fallbackFineDialog.showModal()
+      safeShowModal(fallbackFineDialog)
     })
   }
 
@@ -863,7 +874,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
     entry.onclick = () => {
       activeTab = 'duty'
       renderPanel()
-      if (!dialog.open) dialog.showModal()
+      safeShowModal(dialog)
     }
   }
 
@@ -884,7 +895,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   rankBarBtn.onclick = () => {
     activeTab = 'rank'
     renderPanel()
-    if (!dialog.open) dialog.showModal()
+    safeShowModal(dialog)
   }
 
   abandonBarBtn.onclick = () => {
@@ -911,7 +922,7 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
     openPanel(tab = 'duty') {
       activeTab = tab
       renderPanel()
-      if (!dialog.open) dialog.showModal()
+      safeShowModal(dialog)
     },
     closePanel() {
       if (dialog.open) dialog.close()

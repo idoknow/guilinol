@@ -7,7 +7,9 @@
  *   1 (Locked)        : crash / standUp / pickup animation active -> block shop & mount (show pickup progress label)
  *   2 (Aboard)        : riding ebike/bike, driving car, or boating -> ONLY dismount / disembark (if in shop radius, soft hint only)
  *   3 (Foot·Pickup)   : on foot near downed two-wheeler (< 4.4m, |dy| <= 1.5m) -> pickup fallen bike
- *   4 (Foot·Shop/Bay) : on foot inside shop trigger (!quiet) or serviceBay -> open shop / service bay (suppresses 4.2m mount!)
+ *   4 (Foot·Shop/Bay) : on foot inside shop trigger (!quiet) or serviceBay -> open shop / service bay
+ *                        (suppresses the 4.2m mount, EXCEPT when a rideable vehicle — not damaged, not
+ *                        another player's parked/foreign e-bike — is closer than the door/bay)
  *   5 (Foot·Vehicle)  : on foot near vehicle (< 4.2m / car < 4.6m; personal bike +0.6m priority bias) -> mount
  *   6 (Foot·Water)    : on foot near free boat dock or tour pier -> board boat
  */
@@ -28,6 +30,8 @@ export type InteractionActionKind =
   | 'mount_vehicle'
   | 'damaged_vehicle'
   | 'board_boat'
+  | 'climb_shore'
+  | 'get_up'
 
 export interface VehicleCandidateSnapshot {
   kind: 'car' | 'bike' | 'bicycle'
@@ -37,6 +41,8 @@ export interface VehicleCandidateSnapshot {
   ownership?: 'shared' | 'personal' | 'test_ride'
   ebikeTier?: 'shared' | 'normal'
   alreadyUnlocked?: boolean
+  /** Another room player's parked personal e-bike: shown, never rideable. */
+  foreign?: boolean
 }
 
 export interface BoatCandidateSnapshot {
@@ -50,6 +56,8 @@ export interface ShopCandidateSnapshot {
   brandName: string
   displayName: string
   distance: number
+  /** The door works outside the solo layer too (tour mode), like the Wangcheng drinks shop and the cigarette shop. */
+  anyMode?: boolean
 }
 
 export interface ServiceBayCandidateSnapshot {
@@ -74,6 +82,8 @@ export interface InteractionContext {
   active: boolean
   modalOrOverlayBlocked: boolean
   crashed: boolean
+  /** 摔倒后躺在地上、可以起身（按 Space 或点主按钮）。 */
+  canGetUp?: boolean
   standingUp: boolean
   pickingUpKind: 'bike' | 'bicycle' | null
   aboardKind: 'car' | 'bike' | 'bicycle' | 'free_boat' | 'tour_boat' | null
@@ -88,6 +98,7 @@ export interface InteractionContext {
   nearVehicle: VehicleCandidateSnapshot | null
   nearDamagedVehicle?: VehicleCandidateSnapshot | null
   nearBoat: BoatCandidateSnapshot | null
+  nearSwimShore?: {label: string; distance: number} | null
 }
 
 export interface InteractionDecision {
@@ -99,6 +110,8 @@ export interface InteractionDecision {
   softHint?: string
   ebikeTier?: 'shared' | 'normal'
   ownership?: 'shared' | 'personal' | 'test_ride'
+  /** 主按钮上显示的键帽；不写就是 F。 */
+  key?: string
 }
 
 /** Pure deterministic 7-level `[F]` priority resolver (zero DOM/Three.js coupling; fully unit-testable). */
@@ -117,6 +130,10 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       disabled: true,
     }
   }
+  // 摔倒躺地：主按钮直接提示「Space 起身」，手机上点它也起身
+  if (ctx.canGetUp) {
+    return {priority: 1, action: 'get_up', label: '起身', key: 'Space', disabled: false}
+  }
   if (ctx.standingUp || ctx.crashed) {
     return {priority: 1, action: 'none', label: '', disabled: true}
   }
@@ -131,7 +148,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
           : '下车'
     const softHint =
       (ctx.aboardKind === 'bike' || ctx.aboardKind === 'bicycle' || ctx.aboardKind === 'car') &&
-      (ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
+      (ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
       (ctx.nearShop || ctx.nearServiceBay)
         ? '先按 F 下车再进店'
         : undefined
@@ -144,6 +161,16 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
+  // Priority 2.5: Swimming near a climbable embankment / dock -> climb onto dry shore
+  if (ctx.nearSwimShore) {
+    return {
+      priority: 2,
+      action: 'climb_shore',
+      label: ctx.nearSwimShore.label,
+      disabled: false,
+    }
+  }
+
   // Priority 3: On foot near downed two-wheeler -> pickup first so shop entrance never soft-locks
   if (ctx.nearDownedVehicle && !ctx.nearDownedVehicle.damaged) {
     return {
@@ -153,6 +180,18 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       disabled: false,
     }
   }
+
+  // A vehicle the player is standing closer to than the shop/bay door must stay mountable:
+  // driving up to a storefront parks the vehicle *inside* the shop's trigger radius, and if the
+  // shop wins unconditionally there, the player can dismount but never get back on (载具开到店门口无法上载具).
+  // Compare distances so whichever the player is closest to wins; a tie keeps the shop (safer for entering).
+  // Only a *rideable* vehicle counts: a damaged bike and another room player's parked e-bike
+  // (`foreign: true`, shown but never rideable) must NOT preempt the shop/bay — otherwise pressing F
+  // would only toast "别人的电动车" and soft-lock the shop door.
+  const healthyVehicle =
+    ctx.nearVehicle && !ctx.nearVehicle.damaged && !ctx.nearVehicle.foreign ? ctx.nearVehicle : null
+  const vehicleBeatsShop = Boolean(healthyVehicle && ctx.nearShop && healthyVehicle.distance < ctx.nearShop.distance)
+  const vehicleBeatsBay = Boolean(healthyVehicle && ctx.nearServiceBay && healthyVehicle.distance < ctx.nearServiceBay.distance)
 
   // Priority 4: Strict duty priority on foot: handover > fine ticket > talk officer > shop/service > vehicle/boat
   if (ctx.nearTicketHandover) {
@@ -198,7 +237,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
 
   // IDOK-644：乐满地旅游专线站台（漫游 / 单机都可乘车），标签直接用站台给的「上车 · …」/「时刻表 · …」。
   const merrylandStop = ctx.nearShop?.shopId === 'merryland_bus_stop'
-  if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop' || merrylandStop) && !ctx.inQuietZone && ctx.nearShop) {
+  if ((ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop' || merrylandStop) && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
     const dn = ctx.nearShop.displayName
     const label =
       merrylandStop ||
@@ -207,7 +246,8 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       dn.startsWith('应聘') ||
       dn.startsWith('休班') ||
       dn.startsWith('做茶') ||
-      dn.startsWith('继续做茶')
+      dn.startsWith('继续做茶') ||
+      dn.startsWith('买烟')
         ? dn
         : `进店 · ${ctx.nearShop.brandName}`
     return {
@@ -218,7 +258,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       shopId: ctx.nearShop.shopId,
     }
   }
-  if (ctx.soloEnabled && !ctx.inQuietZone && ctx.nearServiceBay) {
+  if (ctx.soloEnabled && !ctx.inQuietZone && ctx.nearServiceBay && !vehicleBeatsBay) {
     return {
       priority: 4,
       action: 'open_service',
@@ -238,7 +278,9 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
         ? '开车'
         : v.kind === 'bicycle'
           ? '骑单车'
-          : v.ownership === 'personal'
+          : v.foreign
+            ? '别人的电动车'
+            : v.ownership === 'personal'
             ? '骑我的电摩'
             : ctx.soloEnabled && v.ownership !== 'test_ride'
               ? v.alreadyUnlocked
@@ -291,8 +333,10 @@ export interface InteractArbiterCallbacks {
   onTalkOfficer?: () => void
   onWhistleCite?: () => void
   onVehicleOrBoatInteract: () => void
+  onSwimClimbShore?: () => void
   onDamagedVehicleInteract?: () => void
   onSoftHint?: (text: string) => void
+  onGetUp?: () => void
   onDecisionChange?: (decision: InteractionDecision) => void
 }
 
@@ -313,12 +357,21 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
 
   function applyButton(buttonEl: HTMLButtonElement | null, decision: InteractionDecision): void {
     if (!buttonEl) return
-    if (decision.ebikeTier) buttonEl.dataset.ebikeTier = decision.ebikeTier
-    else delete buttonEl.dataset.ebikeTier
-    if (decision.ownership) buttonEl.dataset.ownership = decision.ownership
-    else delete buttonEl.dataset.ownership
-    buttonEl.dataset.interactAction = decision.action
-    buttonEl.hidden = !decision.label
+    if (decision.ebikeTier) {
+      if (buttonEl.dataset.ebikeTier !== decision.ebikeTier) buttonEl.dataset.ebikeTier = decision.ebikeTier
+    } else if ('ebikeTier' in buttonEl.dataset) {
+      delete buttonEl.dataset.ebikeTier
+    }
+    if (decision.ownership) {
+      if (buttonEl.dataset.ownership !== decision.ownership) buttonEl.dataset.ownership = decision.ownership
+    } else if ('ownership' in buttonEl.dataset) {
+      delete buttonEl.dataset.ownership
+    }
+    if (buttonEl.dataset.interactAction !== decision.action) buttonEl.dataset.interactAction = decision.action
+    const key = decision.key ?? 'F'
+    if (buttonEl.getAttribute('aria-keyshortcuts') !== key) buttonEl.setAttribute('aria-keyshortcuts', key)
+    const nextHidden = !decision.label
+    if (buttonEl.hidden !== nextHidden) buttonEl.hidden = nextHidden
     if (buttonEl.textContent !== decision.label) buttonEl.textContent = decision.label
   }
 
@@ -354,6 +407,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     if (decision.disabled || decision.action === 'none' || decision.action === 'pickup_busy') {
       return decision
     }
+    if (decision.action === 'get_up') {
+      callbacks.onGetUp?.()
+      return decision
+    }
     if (decision.action === 'open_shop' && decision.shopId) {
       callbacks.onOpenShop(decision.shopId)
       return decision
@@ -376,6 +433,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
       callbacks.onWhistleCite?.()
       return decision
     }
+    if (decision.action === 'climb_shore') {
+      callbacks.onSwimClimbShore?.()
+      return decision
+    }
     if (decision.action === 'damaged_vehicle') {
       callbacks.onDamagedVehicleInteract?.()
       return decision
@@ -385,6 +446,7 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return
     const dutyBlocksRescueKey = isDutyScopeActive() && (hits(event.code, 'dutyFlag') || hits(event.code, 'dutyWhistle') || event.code === 'KeyE')
     if (hits(event.code, 'rescue') && !dutyBlocksRescueKey && !event.repeat && !isGlobalHotkeyBlocked(event.target)) {
       let closerThan = Infinity
@@ -400,9 +462,15 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     }
     if (!hits(event.code, 'interact') || event.repeat) return
     if (isGlobalHotkeyBlocked(event.target)) return
+    // 起身只认 Space（walk/index.ts 处理），F 不起身
+    if (resolveInteraction(callbacks.getContext()).action === 'get_up') return
     const decision = trigger()
     if (decision.action !== 'none') {
       event.preventDefault()
+    } else if (decision.priority === 7 && isDutyScopeActive()) {
+      // 执勤中按 F 但身边没有可拦的车：交给执勤模块提示原因，不能毫无反应。
+      event.preventDefault()
+      callbacks.onWhistleCite?.()
     }
   }
 

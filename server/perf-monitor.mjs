@@ -22,7 +22,7 @@ export function route(path){
   if(/^\/api\/admin\/chat\/(?:messages|reviews|mutes|words(?:\/delete)?|settings|audit|context|mute|unmute|delete|approve|block|notice)$/.test(path))return path
   if(/^\/api\/admin\/users\/[\w-]+\/(?:role|ban|unban|merge|password|email)$/.test(path))return '/api/admin/users/:id/'+path.split('/').at(-1)
   if(/^\/api\/admin\/users\/[\w-]+$/.test(path))return '/api/admin/users/:id'
-  const detail=/^(\/api\/(?:admin\/|bridge\/)?feedback)\/[\w-]+(?:\/(submit|supplement|status|messages|relayed|bind|view-shot|photos\/\d+))?$/.exec(path)
+  const detail=/^(\/api\/(?:admin\/|bridge\/)?feedback)\/[\w-]+(?:\/(submit|supplement|status|messages|relayed|bind|view-shot|replay|photos\/\d+))?$/.exec(path)
   if(detail)return detail[1]+'/:id'+(detail[2]?'/'+detail[2].replace(/\d+$/,':n'):'')
   if(/^\/api\/(bridge|feedback)\/comparisons\/[a-f0-9]{64}$/.test(path))return path.split('/').slice(0,-1).join('/')+'/:sha'
   return '/api/other'

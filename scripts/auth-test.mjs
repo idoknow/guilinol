@@ -26,7 +26,7 @@ try {
   for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>logs+=chunk)
   for(let attempt=0;attempt<200;attempt++) {
     if(await fetch(origin+'/api/me').then(response=>response.status===401).catch(()=>false))break
-    if(child.exitCode!==null||attempt===199)throw Error('Wrangler failed: '+logs)
+    if(child.exitCode!==null||attempt===199)throw Error('API server failed: '+logs)
     await delay(150)
   }
   async function code(purpose,index=0){for(let attempt=0;attempt<50;attempt++){
@@ -43,7 +43,7 @@ try {
       await page.request.post(origin+'/api/auth/register',{headers:{Origin:origin},data:{email,password,nickname}})
       await page.request.post(origin+'/api/auth/verify',{headers:{Origin:origin},data:{email,password,code:await code('verify')}})
       assert.equal((await page.request.get(origin+'/api/me')).status(),200)
-      await page.goto(origin+'/?verify');await page.locator('.dock-feedback').waitFor({state:'attached',timeout:120000})
+      await page.goto(origin+'/?verify');await page.locator('.btn-feedback').waitFor({state:'attached',timeout:120000})
       await (await import('./feedback-test.mjs')).uiTest(page,origin,sql)
     }else{
     await page.goto(origin+'/?verify');await page.locator('.account-entry').click();if(feedbackUI)await page.evaluate(()=>window.viewer.freeze())
@@ -73,6 +73,7 @@ try {
     const deniedTicket=await api('rt/ticket',{},403,'banned');assert.equal(deniedTicket.ticket,undefined)
     await sql(`UPDATE users SET banned_at=0,ban_reason='' WHERE id='${me.id}'`)
     await (await import('./citizen-test.mjs')).citizenTest({origin,me,cookie,sql,api})
+    await (await import('./cards-board-test.mjs')).cardsBoardTest({me,sql,api})
     // IDOK-588 地图迷雾：GET 空 → POST 并集只增不减 → 非法格子/超量/跨站拒绝。
     assert.deepEqual((await api('walk/fog')).cells,[])
     assert.deepEqual(await api('walk/fog',{add:[5,7,5]}).then(r=>[r.count,r.added]),[2,2])
@@ -118,6 +119,9 @@ try {
     assert.equal((await sql("select expires-now() between interval '119 minutes' and interval '120 minutes' valid from web_ip_bans where ip='192.0.2.242'"))[0].results[0]?.valid,true)
     for(let index=0;index<21;index++)await api('auth/login',{...badLogin,email:`guest-${index}@example.test`},401,'credentials',untrusted)
     assert.equal((await sql("select ip from web_ip_bans where ip='192.0.2.222'"))[0].results.length,0)
+    // IDOK-1146：未核验 IP 不再豁免，失败登录按目标邮箱计数（不进全局桶，锁不住别人）
+    assert.equal((await sql("SELECT key FROM rate_limits WHERE key='login-failed:shared'"))[0].results.length,0)
+    assert.ok((await sql("SELECT key FROM rate_limits WHERE key LIKE 'login-failed:t:%'"))[0].results.length>=21)
     assert.equal((await sql("select id from admin_audit where action='web.ip.ban' and target_id='192.0.2.241'"))[0].results.length,1)
     await api('auth/register',{...register,email:'weak@example.test',password:'password123'},400,'weak_password')
     await api('admin/bans/protection',null,403,'forbidden')
@@ -128,7 +132,7 @@ try {
     await api('admin/bans/ip/unban',{ip:'192.0.2.241'})
     assert.equal((await sql("select id from admin_audit where action='web.ip.unban' and target_id='192.0.2.241'"))[0].results.length,1)
     await sql(`UPDATE users SET role='user' WHERE id='${me.id}'`)
-    console.log('Verified 5/8/15/20 boundaries, unverified shared-IP exemption, expiry and audit passed')
+    console.log('Verified 5/8/15/20 boundaries, unverified IPs counted per target, expiry and audit passed')
     await Promise.all(['first','second'].map(label=>api('auth/register',{...register,email:`${label}@race.test`},200,null,{headers:{'CF-Connecting-IP':'192.0.2.83'}})))
     const race=(await sql("SELECT uid FROM users WHERE email LIKE '%@race.test' ORDER BY uid"))[0].results.map(row=>Number(row.uid));assert.equal(race.length,2);assert.equal(race[1],race[0]+1)
   }

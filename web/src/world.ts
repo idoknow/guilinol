@@ -1,29 +1,35 @@
+import {fetchWorld,worldUrl} from './world-url'
 import {cacheResponse,fault} from './telemetry'
 import {captureError,captureSignal} from './sentry'
+import {installAssetReporter} from './asset-reporter'
 import {allocateWithDowngrade} from './lib/memory-alloc'
-import {fetchValidatedAsset,setAssetFailureReporter} from './lib/rapier-wasm'
+import {fetchValidatedAsset} from './lib/rapier-wasm'
 import * as THREE from 'three'
 import {buildingGeometry,hangingFoundations,isLegacyKuiguangSliver,type Building} from './buildings'
+import {legacyHiddenParts} from './legacy-hidden'
 import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
+import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
 import {bridgeGeometry} from './look/bridge'
-import {approachDecor,openYangqiaoChannel,yangqiaoDeck} from './yangqiao-deck'
-import {dropRoadFootways,dropStairSlabs,isJiefangStairTile} from './jiefang-stairs'
+import {setBakedFixes} from './baked-fixes'
+import {openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
 import {look} from './look/config'
 import {nightGround} from './look/night'
 import {countryside,setupCountryside,touchesCountryside} from './look/countryside'
 import {urbanGround} from './look/urban-ground'
+import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
+import {buildTileWaterfrontGroundcover} from './look/groundcover'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
-import {cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
-import {gradeRenminShoulder,gradeWangchengShoulder,isRenminTile,isWangchengTerrainTile,repairBridgeDeck,setBridgeRepairKeepouts} from './ground-repair'
+import {peakBoreGeometry} from './peak-bores'
+import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {freezeStatic} from './static-freeze'
 
 interface Asset {file:string; bytes:number}
 import {refinePlatformTerrain,type RefinedTerrainFace} from './platform-access'
-export interface Tile extends Asset {buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]}
+export interface Tile extends Asset {grass?:string; railGallery?:{shell:[number,number,number][];terrain:RefinedTerrainFace[]}; buildingColliderRings?:Record<number,Building[2]>; platformAccess?:RefinedTerrainFace[]; x:number; z:number; stationPaving?:StationPavingStyle; roadbeds?:number[]; hiddenParts?:number[]}
 export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]{
   const rings=!tile.buildingColliderRings?rendered:rendered.map((building,i)=>{
     const loops=tile.buildingColliderRings?.[i]
@@ -32,11 +38,16 @@ export function physicalBuildingRings(tile:Tile, rendered:Building[]):Building[]
     physical[2]=loops
     return physical
   })
-  return tile.x===-1536 && tile.z===-256 ? rings.filter(part=>!isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
+  const hidden=legacyHiddenParts(tile.x,tile.z,index=>rendered[index]?.[5])
+  return tile.x===-1536 && tile.z===-256 || hidden.size
+    ? rings.filter((part,index)=>!hidden.has(index) && !isLegacyKuiguangSliver(tile.x,tile.z,part)) : rings
 }
 export interface Manifest {
+  bakedFixes?:string[]
   airportProps?:Asset
   airportMarkings?:Asset
+  hashes?:Record<string,string>
+  tileHashes?:string
   region?:import('../../lib/play-region').Region
   tunnels?:Tunnel[]
   groundCutouts?:GroundCutout[]
@@ -44,24 +55,18 @@ export interface Manifest {
   builtArea?:{type:'Polygon';coordinates:[number,number][][]}
   distantBuildings?:Asset
   landmarks?:import('./landmarks').Landmark[]
+  /** 世界包格式版本（IDOK-933）；旧包没有，按 1。见 world-format.ts。 */
+  formatVersion?:number
   version:number; bbox:[number,number,number,number]; extent:[number,number,number,number]; grid:number; chunkSize:number; chunks:Tile[];
   peaks:Peaks; atlas:Asset; vehicles?:Asset; overview:{step:number; heights:Asset; underlay:Asset; packedUnderlay?:Asset; texture:Asset; waterMask?:string}
 }
 export let bytes = 0
 type ByteProgress=(done:number,total:number)=>void
-setAssetFailureReporter((info, error) => {
-  const summary =
-    `${info.reason} url=${info.url}` +
-    (info.status !== undefined ? ` status=${info.status}` : '') +
-    (info.bytes !== undefined ? ` bytes=${info.bytes}` : '') +
-    (info.expectedBytes !== undefined ? ` expected=${info.expectedBytes}` : '') +
-    (info.contentType ? ` type=${info.contentType}` : '')
-  fault('error', info.url, info.status ?? 0, error)
-  captureError(error instanceof Error ? error : new Error(summary), { ...info })
-})
+installAssetReporter((info, error) => fault('error', info.url, info.status ?? 0, error))
 
 export async function fetchAsset(file:string, signal?:AbortSignal,progress?:ByteProgress) {
-  const data = await fetchValidatedAsset(`./world/${file}`, {
+  const data = await fetchValidatedAsset(worldUrl(file), {
+    fetchFn: (_url, init) => fetchWorld(file, init),
     retries: 2,
     retryDelayMs: 350,
     signal,
@@ -76,7 +81,10 @@ function bitmapMaterial(bitmap:ImageBitmap,bakedWater=false) {
   const map = new THREE.Texture(bitmap)
   map.colorSpace = THREE.SRGBColorSpace
   map.needsUpdate = true
-  const material = new THREE.MeshStandardMaterial({map, roughness:look.roughness, metalness:look.metalness})
+  const material = new THREE.MeshStandardMaterial({
+    map, roughness:look.roughness, metalness:look.metalness,
+    polygonOffset:true, polygonOffsetFactor:2, polygonOffsetUnits:4,
+  })
   nightGround(material,bakedWater)
   return material
 }
@@ -269,7 +277,7 @@ export function startOverview(manifest:Manifest) {
   const {underlay,packedUnderlay,texture,step,waterMask} = manifest.overview
   const [left,top,width,depth] = manifest.extent
   if(manifest.region)setupCountryside(manifest.region,manifest.extent,step,manifest.chunkSize)
-  setBridgeRepairKeepouts(manifest.landmarks)
+  setBakedFixes(manifest.bakedFixes)
   const elevations = packedUnderlay
     ? fetchAsset(packedUnderlay.file).then(data=>new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
     : fetchAsset(underlay.file)
@@ -326,18 +334,23 @@ export function startOverview(manifest:Manifest) {
       tiles[(tile.z-top)/size*tileCols+(tile.x-left)/size] = tile
     }
     const box = new THREE.Box3()
-    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastView=new THREE.Matrix4()
+    const frustum=new THREE.Frustum(), projection=new THREE.Matrix4(), lastProj=new THREE.Matrix4()
+    const lastPos=new THREE.Vector3(Infinity,0,0), lastQuat=new THREE.Quaternion()
     let dirty=true
-    let lastFineRadius=0
+    let lastFineRadius=0, lastFar=-1
     function update(camera:THREE.PerspectiveCamera,aerial=false){
       lake.update(camera)
       const {position,far}=camera
       const ax=Math.floor(position.x/size), az=Math.floor(position.z/size)
-      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
       const fineRadius=aerial?2:7
-      if(!dirty && lastView.equals(projection)&&lastFineRadius===fineRadius)return
-      lastFineRadius=fineRadius
-      lastView.copy(projection);dirty=false
+      const moved=dirty || lastFineRadius!==fineRadius || lastFar!==far ||
+        !lastProj.equals(camera.projectionMatrix) ||
+        position.distanceToSquared(lastPos)>=.0625 ||
+        lastQuat.angleTo(camera.quaternion)>=.002
+      if(!moved)return
+      projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+      lastFineRadius=fineRadius; lastFar=far
+      lastProj.copy(camera.projectionMatrix); lastPos.copy(position); lastQuat.copy(camera.quaternion); dirty=false
       frustum.setFromProjectionMatrix(projection)
       // The entire fine-detail streaming radius fits inside this square.
       const high=(x:number,z:number)=>Math.max(Math.abs(x-ax),Math.abs(z-az))<=fineRadius
@@ -417,12 +430,34 @@ function buildSurfaceLookup(tile:Tile,paths:Streets){
   }
 }
 
-async function readDetailBuffer(tile:Tile,signal:AbortSignal){
-  const compressed = await fetchAsset(tile.file,signal)
-  return new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+async function evictCorruptWorldAsset(file:string){
+  if(typeof caches==='undefined')return
+  try{
+    const cache=await caches.open('glol-world-v1')
+    const url=new URL(worldUrl(file),document.baseURI)
+    await cache.delete(url.origin+url.pathname)
+  }catch{/**/}
 }
 
-const shoulderGrades=new WeakMap<Tile,ReturnType<typeof gradeRenminShoulder>>()
+async function readDetailBuffer(tile:Tile,signal:AbortSignal){
+  const compressed = await fetchAsset(tile.file,signal)
+  try{
+    return await new Response(new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
+}
+
+/** The deck with the repair triangles the pack appends in collision element 8 (cm), or null without any. */
+function bakedDeckRepair(deck:Float32Array,thin:Set<number>,repair?:[number[],number[]]){
+  if(!repair?.[0].length)return null
+  const merged=new Float32Array(deck.length+repair[0].length),base=deck.length/9
+  merged.set(deck);repair[0].forEach((cm,at)=>{merged[deck.length+at]=cm/100})
+  const mergedThin=new Set(thin);for(const index of repair[1])mergedThin.add(base+index)
+  return {deck:merged,thin:mergedThin}
+}
+
 function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const view = new DataView(buffer)
   if(view.getUint32(0)!==0x474c3034) throw Error('Invalid GL04 tile')
@@ -433,32 +468,31 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[]]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,[number[],number[]]?,YangqiaoDeckBake?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
   const packedDeck = Float32Array.from(new Int16Array(buffer.slice(end,tail)),value=>value/100)
-  const stairTile=isJiefangStairTile(tile.x,tile.z)
-  if(stairTile)dropRoadFootways(paths[0],paths[11])
-  const {deck,thin,asphalt}=stairTile?dropStairSlabs(packedDeck,new Set(thinIndices),packedAsphalt):{deck:packedDeck,thin:new Set(thinIndices),asphalt:packedAsphalt}
+  // World data fixes (pipeline/fixes/, IDOK-931/1052/1056) are baked into the pack; the client reads the results.
+  const deck=packedDeck,thin=new Set(thinIndices),asphalt=packedAsphalt
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
-  if(isRenminTile(tile.x,tile.z))shoulderGrades.set(tile,gradeRenminShoulder(tile.x,tile.z,terrain,underlay,water,paths[5],solids))
-  if(isWangchengTerrainTile(tile.x,tile.z))shoulderGrades.set(tile,gradeWangchengShoulder(tile.x,tile.z,terrain,underlay,water))
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
-export async function treeGroundGrade(tile:Tile,signal:AbortSignal){
-  if(!isRenminTile(tile.x,tile.z)&&!isWangchengTerrainTile(tile.x,tile.z))return
-  if(!shoulderGrades.has(tile))unpackDetail(tile,await readDetailBuffer(tile,signal))
-  return shoulderGrades.get(tile)
-}
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
   const buffer=await readDetailBuffer(tile,signal)
   if(parseSlot) await parseSlot()
   signal.throwIfAborted()
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=unpackDetail(tile,buffer)
+  let parsed:ReturnType<typeof unpackDetail>
+  try{
+    parsed=unpackDetail(tile,buffer)
+  }catch(error){
+    await evictCorruptWorldAsset(tile.file)
+    throw error
+  }
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -479,15 +513,16 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  if(paths[9])paths[9]=approachDecor(tile,paths[9])
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z])
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck,signal)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
+  if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
   cutStairwellStreets(tile,streets)
   signal.throwIfAborted()
   const material = await surfaceMaterial(buffer.slice(offset,end))
   if(touchesCountryside(tile.x,tile.z))countryside(material)
   urbanGround(material)
+  bluestoneUrbanGround(material)
   if(parseSlot)await parseSlot()
   const group = new THREE.Group()
   group.position.set(tile.x,0,tile.z)
@@ -502,16 +537,41 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   for(const [index,cm] of railCuts)heights.setY(index,cm/100)
   if(railCuts.length){geometry.computeVertexNormals();geometry.computeBoundingSphere()}
   if(tile.platformAccess?.length)refinePlatformTerrain(geometry,tile.platformAccess)
+  let gallery:{geometry:THREE.BufferGeometry}|undefined
+  let galleryLining:THREE.BufferGeometry|undefined
+  if(tile.railGallery){
+    refinePlatformTerrain(geometry,tile.railGallery.terrain)
+    const shell=new THREE.BufferGeometry()
+    shell.setAttribute('position',new THREE.Float32BufferAttribute(tile.railGallery.shell.flat(),3))
+    gallery={geometry:shell}
+    // The collider stays tile-local while the lining batch stores world coordinates.
+    galleryLining=shell.clone()
+    galleryLining.computeVertexNormals()
+    const count=shell.getAttribute('position').count
+    const gray=new THREE.Color(0x989898)
+    const colors=new Float32Array(count*3)
+    for(let i=0;i<count;i++)gray.toArray(colors,i*3)
+    galleryLining.setAttribute('color',new THREE.BufferAttribute(colors,3))
+  }
   const groundMesh = new THREE.Mesh(geometry,material)
   group.add(groundMesh)
   const tunnel=(tunnels?.length||groundCutouts?.length||underpass||getRegisteredShizijieUnderground())
     ?tunnelGeometry(tile,geometry,tunnels??[],paths[18],groundCutouts,underpass)
     :null
+  const northLining=tunnel&&'band' in tunnel&&tunnel.band?.name==='north_station_tunnel_batch'?tunnel.band:null
+  if(northLining){
+    const count=northLining.geometry.getAttribute('position').count
+    northLining.geometry.setAttribute('aSurface',new THREE.Uint8BufferAttribute(new Uint8Array(count).fill(7),1))
+    northLining.geometry.setAttribute('aAlong',new THREE.Float32BufferAttribute(new Float32Array(count),1))
+  }
   if(tunnel){
     if(tunnel.fringe){tunnel.fringe.material.dispose();tunnel.fringe.material=material}
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
-    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)))
+    else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
+  const peakBore=tunnels?.length?peakBoreGeometry(tile,tunnels,geometry):null
+  if(peakBore)group.add(...peakBore.meshes)
+  if(peakBore?.fringe){peakBore.fringe.material=material;group.add(peakBore.fringe)}
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
     const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
@@ -530,28 +590,38 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     foundations,
   } : undefined
   const activeRings = hasUpgradeShard ? rings.map(b => [...b] as Building) : rings
+  // Build 3D facade details BEFORE buildingGeometry mutates part[0] to hangingY/foundationY for collisions.
+  const facadeDetails = vertices ? buildTileFacadeDetails(positions,normals,activeRings,tile.x,tile.z,foundations) : null
   const walls = vertices ? buildingGeometry(positions,normals,indices,activeRings,tile.x,tile.z,foundations) : null
   for(const [,topLevel] of activeRings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
-  const repairedDeck = deck.length ? repairBridgeDeck(deck,thin,tile.x,tile.z,water,terrainLevel,paths[0],paths[5]) : null
-  const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel)
+  // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
+  const repairedDeck = bakedDeckRepair(deck,thin,deckRepair)
+  const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel,yangqiaoBake)
   const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
-    walls, pond:pond?.positions ?? null, bridge,
+    walls, facadeDetails, pond:pond?.positions ?? null, pondDepth:pond?.depths ?? null, bridge,
     streetSurface:streets.surface,
+    streetLining:northLining?.geometry,
+    galleryLining,
     tunnelLining:tunnel && 'lining' in tunnel?tunnel.lining.geometry:undefined,
     tunnelLights:tunnel && 'lights' in tunnel?tunnel.lights.geometry:undefined,
     streetFence:streets.fence,
-    detailCount:streets.detailCount,
+    detailCount:streets.detailCount, sleeperStart:streets.sleeperStart,
     railLodCount:streets.railLodCount,
     furnitureMatrices:streets.furnitureMatrices,
     furnitureColors:streets.furnitureColors,
     parked:streets.parked,
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
+  const groundcover = buildTileWaterfrontGroundcover(tile.x, tile.z, segments, step, water, underlay, terrainLevel, surfaceAt)
+  if (groundcover) group.add(groundcover.group)
   return {
-    group,groundMesh,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
+    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,peakBore,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
+      groundcover?.dispose()
+      gallery?.geometry.dispose();galleryLining?.dispose()
+      peakBore?.dispose()
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()
@@ -559,7 +629,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
         }
         if(!tunnel.fringe)tunnel.floor.material.dispose()
       }
-      pond?.dispose(); streets.surface?.dispose(); streets.fence?.dispose(); bridge?.dispose(); geometry.dispose(); batch.walls?.dispose()
+      pond?.dispose(); streets.surface?.dispose(); streets.fence?.dispose(); bridge?.dispose(); geometry.dispose(); batch.walls?.dispose(); batch.facadeDetails?.dispose()
       material.map!.image.close(); material.map!.dispose(); material.dispose()
     },
   }

@@ -1,4 +1,5 @@
 import {gfxDefaults,validGfx,type GfxConfig} from './gfx-config'
+import {isStrictMobileDevice} from '../render-config'
 
 export type Tier='low'|'mid'|'high'
 export type Options=Omit<GfxConfig,'presets'>
@@ -9,8 +10,9 @@ export function gfxState(params:URLSearchParams){
   const pinned=params.get('gfx')
   let stored:string|null=null
   try{stored=localStorage.getItem('glol.gfx')}catch{}
-  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:matchMedia('(pointer: coarse)').matches?'low':'mid'
-  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=false
+  const mobileDefault=!tier(pinned)&&!tier(stored)&&isStrictMobileDevice()
+  let quality:Tier=tier(pinned)?pinned:tier(stored)?stored:isStrictMobileDevice()?'low':'mid'
+  let config=structuredClone(gfxDefaults), slow=0, notified=false, direct=mobileDefault
   const listeners=new Set<(q:Tier)=>void>()
   function select(next:Tier){if(!tier(next))return;const changed=quality!==next;quality=next;direct=false;slow=0;try{localStorage.setItem('glol.gfx',next)}catch{};if(changed)for(const fn of listeners)fn(next)}
   function subscribe(fn:(q:Tier)=>void){listeners.add(fn);return()=>{listeners.delete(fn)}}
@@ -29,7 +31,7 @@ export function gfxState(params:URLSearchParams){
       slow=ms>25?slow+ms:0
       if(slow<3000)return
       if(quality==='low'){direct=true;slow=0}else select(quality==='high'?'mid':'low')
-      if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 点「视野」可调`,ms:4200}}))}
+      if(!notified){notified=true;dispatchEvent(new CustomEvent('walk:toast',{detail:{text:quality==='low'&&direct?'画面有点卡，已关闭光影特效':`画面有点卡，光影已降到「${quality==='mid'?'中':'低'}」档 · 菜单 → 设置 → 画质可调`,ms:4200}}))}
     }}
 }
 export function sample(config:GfxConfig,hour:number):Options{

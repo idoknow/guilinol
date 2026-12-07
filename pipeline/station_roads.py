@@ -66,6 +66,11 @@ def tunnel_sections(profiles):
     cuizhu = ((265411001, 815082649, 815082646), (815082648, 265411005, 815082645))
     opposite = {way_id: [profiles[other][1] for other in cuizhu[1-side] if other in profiles]
                 for side, carriageway in enumerate(cuizhu) for way_id in carriageway}
+    # IDOK-723: clamp Cuizhu underpass trunk bores (tunnel=yes has no pairedWidth and would fall back
+    # to trunk halfWidth=9 m inside 5.8-6.5 m spacings) and cap ceiling under Guilin Station bridge
+    # soffits; single source of truth in pipeline/fixes/cuizhu-underpass.json.
+    import cuizhu_underpass
+    cuizhu_caps, cuizhu_ceiling_caps = cuizhu_underpass.load_rules()
     for way, line, heights in profiles.values():
         covered = way['tags'].get('tunnel') == 'yes'
         if way['tags']['highway'] in ('footway','pedestrian'):
@@ -84,12 +89,28 @@ def tunnel_sections(profiles):
                 segment = LineString(coords[i:i+2])
                 if segment.distance(Point(-2395, 1935)) < 160:
                     width = min(width, min(segment.distance(other) for other in opposite[way['id']])/2)
+            if (way['id'], chord) in cuizhu_caps:
+                width = min(width, cuizhu_caps[way['id'], chord])
+            ceiling_cap = None
+            if covered and way['id'] in cuizhu_ceiling_caps:
+                x0, x1, cap_y = cuizhu_ceiling_caps[way['id']]
+                ceiling_cap = cuizhu_underpass.compute_ceiling_cap(portals, float(end - start), x0, x1, cap_y)
             bores.append(dict(way=way['id'], nodes=way['nodes'][i:i+2], portals=portals,
                               length=end-start, halfWidth=width, clearance=4.5,
                               approach=0, openCut=not covered, openEnds=[0,0] if covered else [end-start,0], mouths=mouths,
+                              **({'ceilingCap': ceiling_cap} if ceiling_cap is not None else {}),
                               **({'fittedCarriageway': True} if chord in way.get('pavedChords', ()) else {}),
                               pairedWidth=way.get('stationWidth'),
                               stations=np.column_stack((distances-start, levels)).tolist()))
+            if plane := way.get("crossingPlane"):
+                tangent = (coords[i+1] - coords[i]) / (end-start)
+                crossfall = np.dot(plane["gradient"], [-tangent[1], tangent[0]])
+                lo, hi = plane["range"]
+                weight = np.clip(1 - np.maximum(0, np.maximum(lo-distances, distances-hi)) / plane["taperM"], 0, 1)
+                if np.any(weight):
+                    bores[-1]["crossfall"] = (weight * crossfall).tolist()
+            if way.get("plainConcrete"):
+                bores[-1]["plainConcrete"] = True
             if way.get("retainCutBanks"):
                 bores[-1]["retainCutBanks"] = True
             apron_nodes = set(chord).intersection(way.get("turningAprons", ()))
@@ -223,9 +244,18 @@ def bake(directory, manifest, paired_widths):
     mark_retained_cuts(manifest)
     for section in sections:
         if survey_path := section.get("landingSurvey"):
-            apply_landing_survey(manifest, json.loads(
-                (Path(__file__).with_name("rail-sections") / survey_path).read_bytes()
-            ))
+            survey = json.loads((Path(__file__).with_name("rail-sections") / survey_path).read_bytes())
+            apply_landing_survey(manifest, survey)
+            # Only resample motor lanes whose OSM edges meet the surveyed pavement.
+            for chain in survey.get("trafficNodeChains", []):
+                way = ways[chain["way"]]
+                nodes = chain["nodes"]
+                if len(nodes) < 2:
+                    raise ValueError(f"Missing surveyed road edge on {way['id']}")
+                start = way["nodes"].index(nodes[0])
+                if way["nodes"][start:start + len(nodes)] != nodes:
+                    raise ValueError(f"Road nodes changed at surveyed crossing on {way['id']}")
+                final_traffic_ways.append(dict(way, nodes=nodes))
     return final_traffic_ways
 
 
@@ -244,7 +274,7 @@ def apply_landing_survey(manifest, survey):
     tiles = {tile["file"]: tile for tile in manifest["chunks"]}
     for row in survey["paving"]:
         paving = tiles[row["file"]].setdefault("stationPaving", {})
-        for key in ("tracksideShoulders", "crossingGrades"):
+        for key in ("tracksideShoulders", "crossingGrades", "crossingProfiles", "ballastCuts"):
             if key in row:
                 paving.setdefault(key, []).extend(row[key])
 
@@ -703,13 +733,30 @@ def grade_traffic(directory, manifest, ways, *, ferry_contacts=False):
 
 def section_sampler(sections):
     """Read the road triangles' station and footprint bounds for strict auditing."""
-    from shapely import Polygon, union_all
+    from shapely import Polygon, STRtree, union_all
 
+    crossings = defaultdict(list)
+    indexed = {}
     joints=defaultdict(list)
     by_way=defaultdict(list)
     for section in sections:
         if 'openCut' not in section:
             continue
+        crossing = section.get('crossingFloor')
+        if crossing and crossing.get('faces'):
+            # Neighbouring chords can share a single drawn landing. The collision
+            # surface still applies to all of them, including draw=False chords.
+            key = section['way'], tuple(map(tuple, crossing['ring']))
+            shared = indexed.setdefault(key, [])
+            if not any(previous == crossing['faces'] for previous in shared):
+                shared.append(crossing['faces'])
+                faces = np.asarray(crossing['faces'])
+                edges = faces[:, 1:] - faces[:, :1]
+                normals = np.cross(edges[:, 0], edges[:, 1])
+                valid = np.abs(normals[:, 1]) >= 1e-9
+                faces, normals = faces[valid], normals[valid]
+                index = STRtree([Polygon(face[:, [0, 2]]) for face in faces])
+                crossings[section['way']].append((index, faces[:, 0], normals))
         for end,joint in enumerate(section.get('joints', [])):
             if not joint or not joint.get('faces'):
                 continue
@@ -727,6 +774,13 @@ def section_sampler(sections):
     def sample(way,x,z):
         if way in by_way:
             p=Point(x,z)
+            for index, anchors, normals in crossings[way]:
+                hits = index.query(p, predicate='intersects')
+                if len(hits):
+                    i = min(hits)
+                    ax, ay, az = anchors[i]
+                    nx, ny, nz = normals[i]
+                    return float(ay - ((x-ax)*nx + (z-az)*nz)/ny)
             for bounds,patches in joints[way]:
                 if bounds.covers(p):
                     for triangle,origin,level in patches:

@@ -144,6 +144,41 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
 .adm-funnel-label{font-family:var(--ui-serif);letter-spacing:.06em}
 .adm-funnel-num{font:600 14px var(--num);font-variant-numeric:tabular-nums}
 .adm-funnel-num small{color:var(--ui-ink-soft);font-weight:400}
+.adm-funnel--play li.is-worst{box-shadow:inset 3px 0 0 var(--ui-seal)}
+.adm-funnel--play li.is-worst .adm-funnel-step{color:var(--ui-seal);font-weight:600}
+.adm-retention{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:14px}
+.adm-retention-tile{display:grid;gap:2px;padding:10px 12px;border-radius:var(--ui-r-sm);background:var(--ui-paper-3)}
+.adm-retention-tile span{font-family:var(--ui-serif);letter-spacing:.06em;color:var(--ui-ink-soft)}
+.adm-retention-tile b{font:600 22px var(--num);font-variant-numeric:tabular-nums;color:var(--ui-jade-700)}
+.adm-retention-tile small,.adm-retention-note{color:var(--ui-ink-soft);font-size:12px}
+.adm-retention-note{grid-column:1/-1}
+/* IDOK-938 玩法循环：指标牌达标描青边、未达标描朱边；失败结构是一条按原因分段的条 */
+.adm-loop-kpis{margin-top:12px}
+.adm-loop-tile.is-ok{box-shadow:inset 3px 0 0 var(--ui-jade-700)}
+.adm-loop-tile.is-bad{box-shadow:inset 3px 0 0 var(--ui-seal)}
+.adm-loop-tile.is-bad b{color:var(--ui-seal)}
+.adm-loop-tile .adm-loop-target{font-family:var(--ui-serif);letter-spacing:.04em}
+.adm-loop-facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:12px;color:var(--ui-ink-soft);font-size:13px}
+.adm-loop-facts b{font:600 14px var(--num);font-variant-numeric:tabular-nums;color:var(--ui-ink)}
+.adm-loop-fails{margin-top:14px;display:grid;gap:6px}
+.adm-loop-fails-title{font-family:var(--ui-serif);letter-spacing:.06em;font-size:13px}
+.adm-loop-bar{display:flex;height:10px;border-radius:2px;overflow:hidden;background:var(--ui-paper-3)}
+.adm-loop-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ui-ink-soft)}
+.adm-loop-legend i{display:inline-block;width:9px;height:9px;margin-right:5px;border-radius:2px;vertical-align:-1px}
+.adm-loop-bar .r-timeout,.adm-loop-legend .r-timeout{background:#b8873a}
+.adm-loop-bar .r-spill,.adm-loop-legend .r-spill,.adm-loop-bar .r-brake,.adm-loop-legend .r-brake{background:#b5523f}
+.adm-loop-bar .r-crash,.adm-loop-legend .r-crash{background:#7f3b30}
+.adm-loop-bar .r-user,.adm-loop-legend .r-user{background:#4f7f7a}
+.adm-loop-bar .r-unfinished,.adm-loop-legend .r-unfinished{background:#9aa3a0}
+.adm-loop-bar .r-other,.adm-loop-legend .r-other{background:#c9c3b4}
+.adm-loop-cell b{font:600 13px var(--num);font-variant-numeric:tabular-nums}
+.adm-loop-cell small{display:block;color:var(--ui-ink-soft);font-size:11px}
+.adm-loop-cell.is-ok b{color:var(--ui-jade-700)}
+.adm-loop-cell.is-bad b{color:var(--ui-seal)}
+.adm-table tr.is-few td{opacity:.62}
+.adm-funnel-split td.adm-fcell{background:rgba(79,127,122,calc(var(--heat) * .38));white-space:nowrap}
+.adm-funnel-split td.adm-fcell b{font:600 13px var(--num);font-variant-numeric:tabular-nums}
+.adm-funnel-split td.adm-fcell small{display:block;color:var(--ui-ink-soft);font-size:11px}
 
 /* ── 图表 ── */
 .adm-chart{position:relative;min-width:0}
@@ -1053,4 +1088,96 @@ a.adm-kpi:hover{border-color:var(--ui-jade-500);box-shadow:var(--ui-shadow-1);tr
   .adm-sec-window .adm-select,.adm-sec-window [name=winreason]{flex:1 1 100%;max-width:none}
   .adm-sec-window .adm-btn{flex:1 1 100%;min-height:38px}
   .adm-rec-shots{gap:4px}
+}
+
+/* IDOK-853 公交实时运营 */
+.adm-bus-tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+@media (max-width:1280px){.adm-bus-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:560px){.adm-bus-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.adm-bus-tile{display:grid;gap:2px;padding:12px 14px;background:var(--ui-paper-hi);border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-md)}
+.adm-bus-tile-label{font-size:12px;color:var(--ui-ink-soft);letter-spacing:.08em}
+.adm-bus-tile b{font-family:var(--ui-serif);font-size:24px;font-weight:600;color:var(--ui-ink);font-variant-numeric:tabular-nums}
+.adm-bus-tile small{font-size:11.5px;color:var(--ui-ink-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-tile.is-good b{color:var(--ui-jade-700)}
+.adm-bus-tile.is-warn b{color:#a8741c}
+.adm-bus-tile.is-bad b{color:var(--ui-bad)}
+.adm-bus-legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--ui-ink-soft)}
+.adm-bus-legend span{display:inline-flex;align-items:center;gap:6px}
+.adm-bus-legend .adm-bus-dot{position:static;transform:none}
+.adm-bus-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px;align-items:start}
+@media (max-width:520px){.adm-bus-grid{grid-template-columns:1fr}}
+.adm-bus-line{padding:14px 16px 10px;display:grid;gap:10px;align-content:start;--bus-accent:var(--ui-jade-500)}
+.adm-bus-line--ochre{--bus-accent:#b5832e}
+.adm-bus-head{display:flex;align-items:center;gap:12px;min-width:0}
+.adm-bus-code{flex:none;display:inline-flex;align-items:baseline;justify-content:center;min-width:48px;height:34px;padding:0 8px;border-radius:7px;background:var(--bus-accent);color:#fffdf6;font-family:var(--ui-serif);font-weight:700;font-size:19px;line-height:34px}
+.adm-bus-code small{font-size:11px;font-weight:500;margin-left:1px;opacity:.9}
+.adm-bus-name{display:grid;min-width:0}
+.adm-bus-name b{font-weight:600;color:var(--ui-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-flag{margin-left:auto;flex:none;padding:2px 8px;border-radius:var(--ui-r-pill);background:var(--ui-seal-wash);color:var(--ui-seal);font-size:12px}
+.adm-bus-strip{position:relative;height:26px;margin:2px 6px 0}
+.adm-bus-rail{position:absolute;left:0;right:0;top:12px;height:3px;border-radius:2px;background:color-mix(in srgb,var(--bus-accent) 28%,var(--ui-paper-2))}
+.adm-bus-stop{position:absolute;top:9px;width:1px;height:9px;background:color-mix(in srgb,var(--bus-accent) 55%,transparent)}
+.adm-bus-dot{position:absolute;top:13.5px;width:11px;height:11px;border-radius:50%;transform:translate(-50%,-50%);background:var(--ui-jade-500);border:2px solid var(--ui-paper-hi);box-shadow:0 0 0 1px rgba(40,50,45,.18);display:inline-block}
+.adm-bus-dot--run{background:var(--ui-jade-500)}
+.adm-bus-dot--stop{background:#4f7fae}
+.adm-bus-dot--light{background:#d0a23c}
+.adm-bus-dot--queue{background:#9aa39c}
+.adm-bus-dot--hold{background:var(--ui-seal)}
+.adm-bus-dot.has-riders{box-shadow:0 0 0 1px rgba(40,50,45,.18),0 0 0 4px color-mix(in srgb,var(--ui-seal) 30%,transparent)}
+.adm-bus-ends{display:flex;justify-content:space-between;font-size:11px;color:var(--ui-ink-soft);margin:-4px 2px 0}
+.adm-bus-ends span{max-width:33%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-bus-more summary{cursor:pointer;font-size:12.5px;color:var(--ui-jade-700);padding:4px 0}
+.adm-bus-table{margin-top:6px;font-size:12.5px}
+.adm-bus-pill{display:inline-block;padding:1px 7px;border-radius:var(--ui-r-pill);font-size:12px;background:var(--ui-paper-2);color:var(--ui-ink)}
+.adm-bus-pill--run{background:color-mix(in srgb,var(--ui-jade-500) 16%,transparent);color:var(--ui-jade-700)}
+.adm-bus-pill--stop{background:rgba(79,127,174,.14);color:#35618c}
+.adm-bus-pill--light{background:rgba(208,162,60,.16);color:#8a6418}
+.adm-bus-pill--hold{background:var(--ui-seal-wash);color:var(--ui-seal)}
+.adm-bus-stuck{color:var(--ui-bad)}
+.adm-bus-late--ok{color:var(--ui-jade-700)}
+.adm-bus-late--warn{color:#a8741c}
+.adm-bus-late--bad{color:var(--ui-bad)}
+.adm-bus-note{line-height:1.6}
+/* IDOK-934 金额流水 */
+.adm-eco-summary .adm-now-big{margin-bottom:6px}
+.adm-eco-adjust{margin-top:14px;flex-wrap:wrap}
+.adm-eco-adjust .adm-eco-delta{max-width:170px}
+.adm-eco-table td{vertical-align:top}
+.adm-eco-time{white-space:nowrap;font:13px/1.4 var(--num);color:var(--ui-ink-soft)}
+.adm-eco-ref{display:block;margin-top:2px;font-size:11.5px;color:var(--ui-ink-soft);word-break:break-all}
+.adm-eco-amt{text-align:right;font-family:var(--num);font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-eco-amt.is-in{color:var(--ui-jade-700)}
+.adm-eco-amt.is-out{color:var(--ui-seal)}
+.adm-eco-note{max-width:260px;color:var(--ui-ink-soft);font-size:12.5px}
+.adm-eco-table tr.is-reversed td{opacity:.55}
+.adm-eco-table tr.is-reversed .adm-eco-amt{text-decoration:line-through}
+/* IDOK-1130 全服经济 */
+.adm-eco-live{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:12.5px;color:var(--ui-ink-soft)}
+.adm-eco-live.is-paused .adm-live-dot{background:var(--ui-ink-soft);animation:none}
+.adm-eco-good b{color:var(--ui-jade-700)}
+.adm-eco-bad b{color:var(--ui-seal)}
+.adm-eco-bar-in{fill:var(--ui-jade-700);opacity:.82}
+.adm-eco-bar-out{fill:var(--ui-seal);opacity:.78}
+.adm-eco-net{fill:none;stroke:var(--ui-ink);stroke-width:1.6;stroke-linejoin:round;opacity:.85}
+.adm-eco-zero{stroke:var(--ui-ink-soft);stroke-width:1}
+.adm-eco-cursor{fill:rgba(79,127,122,.1)}
+.adm-eco-who{all:unset;cursor:pointer;color:var(--ui-ink);border-bottom:1px dashed var(--ui-paper-line);white-space:nowrap}
+.adm-eco-who:hover,.adm-eco-who:focus-visible{color:var(--ui-jade-700);border-bottom-color:var(--ui-jade-500)}
+.adm-eco-who small{color:var(--ui-ink-soft);font:11.5px var(--num)}
+.adm-eco-feed{max-height:560px;overflow:auto}
+.adm-eco-feed thead th{position:sticky;top:0;background:var(--ui-paper-hi);z-index:1}
+.adm-eco-table tr.is-new td{animation:adm-eco-flash 2.4s ease-out}
+@keyframes adm-eco-flash{from{background:rgba(79,127,122,.22)}to{background:transparent}}
+.adm-eco-feedsum{margin:0 0 8px}
+.adm-eco-gap{margin-top:14px}
+@media (prefers-reduced-motion:reduce){.adm-eco-table tr.is-new td{animation:none;background:rgba(79,127,122,.12)}}
+@media (max-width:820px){
+  /* 手机上流水、排行、被拒列表一笔一两行，不展开成「列名 / 值」长卡片；列表超过 70% 屏高时在框内滚动 */
+  .adm-eco-compact{max-height:70vh;overflow:auto}
+  .adm-eco-compact .adm-table tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;padding:8px 4px}
+  .adm-eco-compact .adm-table td{display:block}
+  .adm-eco-compact .adm-table td::before{content:none}
+  .adm-eco-compact .adm-table td.adm-eco-time{font-size:12px;flex-basis:100%}
+  .adm-eco-compact .adm-table td.adm-eco-amt:first-of-type{margin-left:auto}
+  .adm-eco-compact .adm-eco-ref{display:inline;margin:0}
 }

@@ -321,6 +321,7 @@ async function verifySpot(browser, baseUrl, profileName, profile, spot, options)
         pending: snap?.pending ?? 0,
         none: snap?.none ?? 0,
         drawCalls: snap?.drawCalls,
+        placeholders: snap?.placeholders ?? 0,
         heads,
         undefinedSurface,
         carriagewaySurface,
@@ -329,8 +330,9 @@ async function verifySpot(browser, baseUrl, profileName, profile, spot, options)
     })
 
     // 3a: Draw call budget. The probe counts the visible meshes of the head group that are in the scene:
-    // two while any head is shown (poles + lenses), none otherwise.
-    const expectedCalls = inspected.heads.length ? 2 : 0
+    // two while any head is shown (poles + lenses), none otherwise; plus one for the IDOK-1161 placeholder
+    // blocks (left arrows, pedestrian lights) when the loaded junctions have any.
+    const expectedCalls = inspected.heads.length ? 2 + (inspected.placeholders ? 1 : 0) : 0
     if (inspected.drawCalls !== expectedCalls) {
       failures.push(`${tag}: signalHeads drawCalls is ${inspected.drawCalls} (expected ${expectedCalls} with ${inspected.heads.length} heads)`)
     }

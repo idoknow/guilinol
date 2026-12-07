@@ -179,6 +179,8 @@ export function combatController(h: Host) {
         stop()
       }
       if (!was && f.down) h.onDown()
+      // IDOK-950: the ambulance rescue listens for the player's own down / rise and the time left.
+      window.dispatchEvent(new CustomEvent('combat:self', {detail: {down: f.down, remaining: p.remaining, helper: p.helper, hp: p.hp}}))
     }
     if (p.helper && p.helper === self) {
       f.helping = p.id
@@ -218,6 +220,7 @@ export function combatController(h: Host) {
         canvas: h.canvas,
         silent: screen.z > 1 || ahead.z > 1,
       })
+    if (!own && p.by === self) window.dispatchEvent(new CustomEvent('glol:punch-landed'))
     if (own || p.by === self)
       window.dispatchEvent(
         new CustomEvent('combat:hit', { detail: { dmg: p.dmg, heavy: !!p.heavy, dir: p.dir } }),
@@ -338,10 +341,16 @@ export function combatController(h: Host) {
     preview = { spec, t0: performance.now() }
     return poseDebug
   }
+  function hasRescueTarget(closerThan = Infinity): boolean {
+    if (!free() || requested || performance.now() - last < config.punchCooldownMs[f.kind]) return false
+    const p = nearest(closerThan)
+    return Boolean(p && !p.helper)
+  }
   return {
     f,
     start,
     stop,
+    hasRescueTarget,
     receive,
     tick,
     hide,

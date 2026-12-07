@@ -1,0 +1,335 @@
+// Walker: [F] interaction context and arbiter wiring, travel state for the HUD, walker hotkeys (moved from walk/index.ts, IDOK-1128).
+import {walkConfig as cfg} from './config'
+import {getQuietZoneAt} from '../game/quiet-zones'
+import {getPlayMode} from '../game/play-mode'
+import {isModalOrOverlayOpen, isGlobalHotkeyBlocked} from './input-guard'
+import {findNearbyShopTrigger, findNearbyServiceBay, getShop, shopOpensInAnyMode} from '../game/shops'
+import {knockdown} from './knockdown'
+import {createInteractArbiter} from './interact-arbiter'
+import {
+  setPrompt,
+  type PlayerMode,
+  type ActiveVehicleState,
+  getState as getGameState,
+  updateTravel,
+} from '../game/state'
+import * as THREE from 'three'
+import {getCarFreeAt} from '../game/car-free'
+import {selectSlot} from '../ui/hotbar'
+import {env} from '../look/time'
+import type {WalkCtx} from './walker-ctx'
+
+export function buildInteractionContext(ctx: WalkCtx) {
+  const pos = ctx.rides?.boat?.position ?? ctx.sim.body.translation()
+  const footY = ctx.rides?.boat ? pos.y : pos.y - cfg.height / 2
+  const quietZone = getQuietZoneAt(pos.x, pos.z)
+  const vSnap = ctx.rides?.getInteractSnapshot() ?? {
+    aboardKind: null,
+    tourDisembarkQueued: false,
+    nearDownedVehicle: null,
+    nearVehicle: null,
+    nearDamagedVehicle: null,
+    nearBoat: null,
+  }
+  const soloEnabled = getPlayMode() === 'solo'
+  const handoverReady = Boolean(ctx.trafficDutyRef?.isHandoverReady?.())
+  const modalOrOverlayBlocked =
+    ctx.combat.f.down ||
+    !!ctx.combat.f.helping ||
+    isModalOrOverlayOpen() ||
+    document.body.dataset.photo === 'on' ||
+    !!ctx.shopOverlay?.isOpen() ||
+    !!ctx.trafficDutyRef?.isStoryOpen() ||
+    (!!ctx.trafficDutyRef?.isTerminalOpen() && !handoverReady)
+  // The cigarette shop is the only place to buy cigarettes, so its door opens in every play mode (docs/smoking.md).
+  // With a cigarette out, [F] belongs to it (tear / take / light / puff, and the gaps between puffs): no shop door.
+  const shopHit = ctx.cigarette.active
+    ? null
+    : findNearbyShopTrigger(pos.x, pos.z, footY, {
+        playerInQuietZone: !!quietZone,
+        filter: shop => soloEnabled || shopOpensInAnyMode(shop),
+      })
+  const drinksCand = !shopHit ? (ctx.drinksBridge?.getCandidate() ?? null) : null
+  const mldCand = !shopHit && !drinksCand ? (ctx.merrylandBridge?.getCandidate() ?? null) : null
+  const nearShop = shopHit
+    ? {
+        shopId: shopHit.shop.shopId,
+        brandName: shopHit.shop.brandName,
+        displayName: shopHit.shop.kind === 'smoke' ? `买烟 · ${shopHit.shop.brandName}` : shopHit.shop.displayName,
+        distance: shopHit.distance,
+        anyMode: shopOpensInAnyMode(shopHit.shop),
+      }
+    : drinksCand
+      ? {
+          shopId: drinksCand.shopId,
+          brandName: drinksCand.brandName,
+          displayName: drinksCand.actionLabel
+            ? drinksCand.actionLabel
+            : drinksCand.hasReadyOrder
+              ? `取杯 · ${drinksCand.brandName}`
+              : drinksCand.insideShop
+                ? `点单 · ${drinksCand.brandName}`
+                : drinksCand.brandName,
+          distance: drinksCand.distanceM,
+        }
+      : mldCand
+        ? {
+            shopId: mldCand.shopId,
+            brandName: mldCand.brandName,
+            displayName: mldCand.displayName,
+            distance: mldCand.distance,
+          }
+        : null
+  const serviceHit = soloEnabled && findNearbyServiceBay(pos.x, pos.z, footY, {playerInQuietZone: !!quietZone})
+  const nearServiceBay = serviceHit
+    ? {shopId: serviceHit.shop.shopId, displayName: serviceHit.shop.displayName, distance: serviceHit.distance}
+    : null
+  const crashed = !!ctx.crashSession || document.body.dataset.rideCrash === '1' || knockdown.isDown
+  const standingUp = !!ctx.standUpSession
+  const pickingUpKind = ctx.pickupSession ? ctx.pickupSession.rec.kind : null
+  const dutyCand =
+    ctx.trafficDutyRef?.getInteractCandidate({
+      active: ctx.active,
+      modalOrOverlayBlocked,
+      crashed,
+      standingUp,
+      pickingUpKind,
+      aboardKind: vSnap.aboardKind,
+      nearDownedVehicle: vSnap.nearDownedVehicle,
+      nearShop,
+      nearServiceBay,
+    }) ?? null
+  const nearTicketHandover =
+    dutyCand?.action === 'handover_ticket'
+      ? {label: dutyCand.label, distance: dutyCand.distance, canDeliverNow: dutyCand.canDeliverNow}
+      : null
+  const nearDutyOfficer =
+    dutyCand?.action === 'talk_officer' ? {label: dutyCand.label, distance: dutyCand.distance} : null
+  const nearTrafficViolator =
+    dutyCand?.action === 'whistle_cite'
+      ? {label: dutyCand.label, violation: dutyCand.violation, fineYuan: dutyCand.fineYuan, action: dutyCand.action}
+      : null
+  const deepSwim = ctx.inDeepSwim()
+  return {
+    active: ctx.active,
+    soloEnabled,
+    modalOrOverlayBlocked,
+    crashed,
+    canGetUp: knockdown.phase === 'mashing',
+    standingUp,
+    pickingUpKind,
+    aboardKind: vSnap.aboardKind,
+    tourDisembarkQueued: vSnap.tourDisembarkQueued,
+    inQuietZone: !!quietZone,
+    nearDownedVehicle: deepSwim ? null : vSnap.nearDownedVehicle,
+    nearShop: deepSwim ? null : nearShop,
+    nearServiceBay: deepSwim ? null : nearServiceBay,
+    nearTicketHandover: deepSwim ? null : nearTicketHandover,
+    nearTrafficViolator: deepSwim ? null : nearTrafficViolator,
+    nearDutyOfficer: deepSwim ? null : nearDutyOfficer,
+    nearVehicle: deepSwim ? null : vSnap.nearVehicle,
+    nearDamagedVehicle: deepSwim ? null : (vSnap.nearDamagedVehicle ?? null),
+    nearBoat: vSnap.nearBoat,
+    nearSwimShore:
+      !ctx.rides?.car && !ctx.rides?.bike && !ctx.rides?.boat ? (ctx.swim?.getShorePrompt() ?? null) : null,
+  }
+}
+
+export function makeInteractArbiter(ctx: WalkCtx) {
+  return createInteractArbiter({
+    getContext: ctx.buildInteractionContext,
+    startRescue: limit => ctx.combat.start(limit),
+    stopRescue: () => ctx.combat.stop(),
+    onOpenShop(shopId) {
+      if (shopId === 'wangcheng_drinks_shop') {
+        ctx.drinksBridge?.interact()
+        return
+      }
+      if (shopId === 'merryland_bus_stop') {
+        ctx.merrylandBridge?.interact()
+        return
+      }
+      const shop = getShop(shopId)
+      if (!shop) return
+      if (shop.kind === 'smoke') {
+        void ctx.openSmokeShop()
+        return
+      }
+      ctx.shopOverlay?.openShop(shop.shopId)
+    },
+    onOpenService(shopId) {
+      ctx.shopOverlay?.openServiceBay(shopId)
+    },
+    onHandoverTicket() {
+      void ctx.trafficDutyRef?.interact()
+    },
+    onTalkOfficer() {
+      void ctx.trafficDutyRef?.interact()
+    },
+    onWhistleCite() {
+      void ctx.trafficDutyRef?.interact()
+    },
+    onVehicleOrBoatInteract() {
+      // The tick has not finished getting off yet; boarding another vehicle now would charge and skip its mount (IDOK-449).
+      if ((ctx.wasBike && !ctx.rides?.bike) || (ctx.wasCar && !ctx.rides?.car)) return
+      if (ctx.rides?.car || ctx.rides?.bike) {
+        const pNow = ctx.sim.body.translation()
+        ctx.poseInterp.snap(pNow.x, pNow.y, pNow.z, ctx.rides.heading)
+        ctx.follow(0, true)
+      }
+      ctx.rides?.interact()
+      ctx.publishMountedEbike()
+    },
+    onSwimClimbShore() {
+      ctx.swim?.climbShore()
+    },
+    onDamagedVehicleInteract() {
+      const now = performance.now()
+      if (now - ctx.lastDamagedHintAt < 1800) return
+      ctx.lastDamagedHintAt = now
+      window.dispatchEvent(
+        new CustomEvent('walk:toast', {detail: {text: '该共享电动车已摔坏报废，无法再次解锁或骑行', ms: 2200}}),
+      )
+    },
+    onSoftHint(text) {
+      window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms: 2200}}))
+    },
+    onGetUp() {
+      window.dispatchEvent(new CustomEvent('walk:knockdown-mash'))
+    },
+    onDecisionChange(decision) {
+      if (decision.label && !decision.disabled) {
+        const kind =
+          decision.action === 'open_shop'
+            ? 'shop'
+            : decision.action === 'open_service'
+              ? 'service'
+              : decision.action === 'dismount'
+                ? 'dismount'
+                : decision.action === 'pickup_downed'
+                  ? 'pickup'
+                  : decision.action === 'board_boat' || decision.action === 'climb_shore'
+                    ? 'boat'
+                    : decision.action === 'get_up' ||
+                        decision.action === 'handover_ticket' ||
+                        decision.action === 'whistle_cite' ||
+                        decision.action === 'talk_officer'
+                      ? 'hint'
+                      : 'vehicle'
+        setPrompt({key: decision.key ?? 'F', text: decision.label, kind})
+      } else {
+        setPrompt(null)
+      }
+    },
+  })
+}
+
+export function syncGameTravelState(ctx: WalkCtx) {
+  const pos = ctx.rides?.boat?.position ?? ctx.sim.body.translation()
+  const quietZone = getQuietZoneAt(pos.x, pos.z)
+  let mode: PlayerMode = 'foot'
+  let vehicleState: ActiveVehicleState | null = null
+  if (ctx.rides?.car) {
+    mode = 'car'
+    const tel = ctx.rides.carTelemetry
+    vehicleState = {
+      kind: 'car',
+      id: `car_world:${ctx.rides.car.uuid}`,
+      speedKmh: tel?.kmh ?? Math.round(Math.abs(ctx.rides.speed) * 3.6),
+      gear: tel?.gearLabel === 'R' ? 'R' : tel?.gearLabel === 'N' ? 'N' : 'D',
+      damage: 0,
+    }
+  } else if (ctx.rides?.bike) {
+    const isBicycle = ctx.rides.rideKind === 'bicycle'
+    mode = isBicycle ? 'bike' : 'ebike'
+    const tel = ctx.rides.ebikeTelemetry
+    const ownership =
+      (ctx.rides.bike.userData.ownership as ActiveVehicleState['ownership'] | undefined) ??
+      (ctx.rides.isShared ? 'shared' : 'personal')
+    const gearLabel = (tel?.parkLocked ? 'P' : tel?.gearLabel) as ActiveVehicleState['gearLabel'] | undefined
+    const instanceId = ctx.rides.bikeInstanceId
+    const ownedDur = instanceId ? getGameState().garage.vehicles[instanceId]?.durabilityPct : undefined
+    const durabilityPct = ownedDur ?? ctx.rides.bikeDurabilityPct
+    vehicleState = {
+      kind: isBicycle ? 'bike' : 'ebike',
+      id: instanceId ?? `${ctx.rides.isShared ? 'shared_ebike' : 'world_ebike'}:${ctx.rides.bike.uuid}`,
+      speedKmh: tel?.kmh ?? Math.round(Math.abs(ctx.rides.speed) * 3.6),
+      gear: tel?.parkLocked ? 'N' : 'D',
+      damage: THREE.MathUtils.clamp(1 - durabilityPct / 100, 0, 1),
+      ownership,
+      modelId: ctx.rides.bikeModelId ?? undefined,
+      gearLabel,
+      batteryPct: tel?.batteryPct ?? ctx.rides.ebikeBattery,
+      durabilityPct,
+      parkLocked: tel?.parkLocked ?? false,
+    }
+  } else if (ctx.rides?.boat) {
+    mode = 'boat'
+    vehicleState = {
+      kind: 'boat',
+      id: ctx.rides.freeKind ?? 'tour_boat',
+      speedKmh: Math.round(Math.abs(ctx.rides.speed) * 3.6),
+      damage: 0,
+    }
+  }
+  ctx.outfitController.setRidingEbike(Boolean(ctx.rides?.bike && ctx.rides.rideKind !== 'bicycle'))
+  updateTravel(mode, vehicleState, {quiet: !!quietZone, name: quietZone?.name, carFree: !!getCarFreeAt(pos.x, pos.z)})
+}
+
+export function installWalkKeys(ctx: WalkCtx) {
+  window.addEventListener('keydown', event => {
+    if (
+      ctx.active &&
+      ctx.cigarette.active &&
+      !event.repeat &&
+      !isGlobalHotkeyBlocked(event.target) &&
+      !isModalOrOverlayOpen()
+    ) {
+      if (event.code === 'Escape') {
+        selectSlot('hand')
+      }
+    }
+    if (ctx.active) ctx.ebikeAudio.unlock()
+    if (ctx.active && ctx.rides?.car && !event.repeat && !isGlobalHotkeyBlocked(event.target)) {
+      if (event.code === 'KeyK') {
+        event.preventDefault()
+        ctx.handleCarGearboxResult(ctx.carGearbox.ignition(undefined, ctx.rides.speed))
+        return
+      }
+      if (event.code === 'Digit0') {
+        event.preventDefault()
+        ctx.handleCarGearboxResult(ctx.carGearbox.shift('P', {speedMs: ctx.rides.speed, brake: ctx.lastCarBraking}))
+        return
+      }
+      if (event.code === 'KeyB') {
+        event.preventDefault()
+        const on = ctx.carGearbox.toggleHazard()
+        if (!ctx.verify || ctx.stuntMode)
+          window.dispatchEvent(
+            new CustomEvent('walk:toast', {detail: {text: on ? '轿车双闪已开启' : '轿车双闪已关闭', ms: 1400}}),
+          )
+        return
+      }
+    }
+    if (
+      ctx.active &&
+      ctx.rides?.boat &&
+      !event.repeat &&
+      !isGlobalHotkeyBlocked(event.target) &&
+      event.code === 'KeyL'
+    ) {
+      event.preventDefault()
+      const lit = ctx.rides.toggleBoatLight(env.night)
+      ctx.boatLightCached = lit
+      ctx.boatLightDirty = false
+      ctx.boatLightNightPrev = env.night > 0.12
+      window.dispatchEvent(new CustomEvent('walk:boat-light', {detail: {lit, manual: true}}))
+      if (!ctx.verify || ctx.stuntMode)
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: lit ? '船灯已点亮' : '船灯已关闭', ms: 1400}}),
+        )
+      return
+    }
+    // 步行时 L 归快捷互动菜单（ui/interaction-menu.ts），寻车在菜单里
+  })
+}

@@ -323,6 +323,13 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                     best = y
         return best
 
+    # Include the same tile-local triangles emitted as carriageway by streetGeometry.
+    for tile in manifest['chunks']:
+        panel = tile.get('stationPaving', {}).get('crossingPanel', [])
+        for i in range(0, len(panel), 3):
+            roads0_polys.append(Polygon([(tile['x'] + x, tile['z'] + z)
+                                         for x, _, z in panel[i:i+3]]))
+
     u_road0 = unary_union(roads0_polys) if roads0_polys else Polygon()
     u_deck = unary_union(deck_polys) if deck_polys else Polygon()
     u_cycle = unary_union(cycle_polys) if cycle_polys else Polygon()
@@ -497,6 +504,16 @@ def run_audit(world_dir: Path, root: Path) -> dict:
     # 2. 路面不平 (unevenRoad) & road list for 路面缺口
     # =========================================================================
     landmarks_cfg = json.loads((root / 'pipeline/landmarks.json').read_text())
+    # Sample the shipped top faces of the specific replacement carriageway.
+    # An unrelated service road underneath keeps its terrain-based profile.
+    graded_roads = {}
+    for entry in landmarks_cfg:
+        ways = entry.get('regradedRoadWays', ())
+        if ways and entry['id'] in landmarks:
+            faces = landmarks[entry['id']]['road_tops']
+            index = STRtree([Polygon(tri[:, ::2]) for tri in faces])
+            for way, lane_width in ways.items():
+                graded_roads[int(way)] = (index, faces, lane_width)
     replaced_ways = set()
     landmark_polygons = []
     for entry in landmarks_cfg:
@@ -543,6 +560,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     uneven_issues = []
     gap_issues = []
+    diversion = manifest.get('guilinnanRoad', {})
     road_Elements = []
     for el in load_osm():
         tags = el.get('tags', {})
@@ -559,7 +577,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                     gap_issues.append(make_issue('roadGap', rp.x, rp.y, 1.0,
                                                  f'way/{el["id"]} pedestrian plaza missing surface', way=el['id']))
             continue
-        coords = points(el)
+        coords = ([row[1:] for row in diversion['chain']]
+                  if el['id'] == diversion.get('way') else points(el))
         if len(coords) < 2:
             continue
         full_line = LineString(coords)
@@ -636,6 +655,15 @@ def run_audit(world_dir: Path, root: Path) -> dict:
             approach_widths[section['way']].append((footprint, 2 * section['halfWidth']))
 
     def road_surface_y(x: float, z: float, is_bridge: bool, way_id: int) -> float:
+        if way_id in graded_roads:
+            index, faces, _ = graded_roads[way_id]
+            hits = index.query(Point(x, z), predicate='intersects')
+            if len(hits):
+                triangles = faces[hits]
+                anchor = triangles[:, 0]
+                normal = np.cross(triangles[:, 1] - anchor, triangles[:, 2] - anchor)
+                delta = (x - anchor[:, 0]) * normal[:, 0] + (z - anchor[:, 2]) * normal[:, 2]
+                return float(np.max(anchor[:, 1] - delta / normal[:, 1]))
         station_level = station_surface(way_id,x,z)
         if station_level is not None:
             return station_level
@@ -688,6 +716,10 @@ def run_audit(world_dir: Path, root: Path) -> dict:
             if t_len > 1e-4 and not is_bridge:
                 width = next((w for footprint, w in approach_widths.get(way_id, ())
                               if footprint.covers(pt)), default_width)
+                if way_id in graded_roads:
+                    index, _, carriageway_width = graded_roads[way_id]
+                    if len(index.query(pt, predicate='intersects')):
+                        width = carriageway_width
                 half_span = max(1.0, 0.45 * width)
                 nx_d, nz_d = -tz_d / t_len, tx_d / t_len
                 lx, lz = pt.x - nx_d * half_span, pt.y - nz_d * half_span
@@ -895,6 +927,8 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     # Landmarks vertical placement check
     peak_lm_map = {'fubo': '伏波山', 'diecai': '明月峰', 'duxiu': '独秀峰'}
+    from landmarks.world_surface import Surface
+    surface = Surface(world_dir)
     for lid, ldata in landmarks.items():
         lm = ldata['entry']
         px, py, pz = lm['position']
@@ -926,7 +960,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                 other_issues.append(make_issue('floatingOrBuried', px, pz, ymin - gm,
                                                f'Bridge landmark {lid} piers float at {ymin:.2f} above {gm:.2f}', landmark=lid))
         else:
-            gm = ground_mesh_y(px, pz)
+            gm = surface.sample(px, pz)[0] if lid == 'shoufo_pagoda' else ground_mesh_y(px, pz)
             # Check both that visual bottom isn't floating > 0.20m above anchor ground, and datum py isn't off >0.5m
             if not is_wet(px, pz):
                 if ymin - gm > 0.20:
@@ -965,7 +999,7 @@ def run_audit(world_dir: Path, root: Path) -> dict:
                 continue
             bp = bline.interpolate(into_bridge_dist)
             by = lm_walk_y_at(bp.x, bp.y) if f'way/{wid}' in replaced_ways else deck_y_at(bp.x, bp.y, tol=0.45)
-            if wid in SPAN_WAYS:
+            if wid in SPAN_WAYS or wid in graded_roads:
                 by = road_surface_y(bp.x, bp.y, True, wid)
             if by is None:
                 continue
@@ -1006,8 +1040,6 @@ def run_audit(world_dir: Path, root: Path) -> dict:
 
     # 4e. Landmark-Landmark and Landmark-ProceduralBuilding overlaps (> 0.5 m²)
     proc_index = STRtree(proc_bldg_polys)
-    from landmarks.world_surface import Surface
-    surface = Surface(root/'public/world')
     @lru_cache(maxsize=262144)
     def ground(east,south):
         return surface.sample(east,south)[0]

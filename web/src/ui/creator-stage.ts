@@ -1,10 +1,15 @@
 import * as T from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
-import {disposeCharacterParts, previewCharacter} from '../walk/character'
+import {disposeCharacterParts, previewCharacter, reshapeFace, resolveAvatarOutfit} from '../walk/character'
 import {resetCharacterLight, setCharacterLight, type CharacterLightSettings} from '../walk/character-light'
 import type {Avatar} from '../../../lib/avatar'
+import type {EquippedOutfit} from '../game/catalog'
 import {creatorEnv} from './creator-env'
+import {GpuTimer} from './cover/quality'
 import {isRendererContextLost} from '../shader-warmup'
+import {sessionMarkPass, type SessionMarkPass} from '../session-mark-pass'
+
+const STAGE_PASS_OPTIONS = {fast: 22, slow: 25} as const
 
 export type CreatorShot = 'body' | 'face' | 'hair' | 'outfit' | 'confirm'
 type Model = Awaited<ReturnType<typeof previewCharacter>>
@@ -43,7 +48,7 @@ const mixRig = (a: Rig, b: Rig, k: number): Rig => ({
 })
 
 /**
- * 捏人舞台。capture=true 是贡献者头像/市民卡截图用的极简模式：透明背景、无环境、构图与旧版一致。
+ * 捏人舞台。capture=true 是贡献者头像/Guilin Pass 卡面截图用的极简模式：透明背景、无环境、构图与旧版一致。
  * 非 capture：全屏「夜渡口 · 青石台」舞台，按步骤切机位，可拖拽/推拉，并能用同一个 renderer 拍预设缩略图。
  */
 export function creatorStage(host: HTMLElement, reduced: boolean, capture = false) {
@@ -79,8 +84,12 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     scene.add(disc)
   }
 
-  let model: Model | undefined, mixer: T.AnimationMixer | undefined
+  let model: Model | undefined,
+    mixer: T.AnimationMixer | undefined,
+    appliedBaseKey = '',
+    appliedSculpt: string | undefined
   let rotation = 0,
+    turnTo: number | undefined,
     velocity = 0,
     entrance = reduced ? 1 : 0,
     finishing = false,
@@ -139,20 +148,48 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
 
   function release() {
     if (!model) return
+    model.outfitController.dispose()
     mixer?.stopAllAction()
     mixer?.uncacheRoot(model.scene)
     scene.remove(model.scene)
     disposeCharacterParts(model.scene)
+    appliedBaseKey = ''
   }
+  const baseKeyOf = (a: Avatar) =>
+    `${a.body}|${a.skin}|${a.face}|${a.brows}|${a.eyes}|${a.hair}|${a.hairColor}`
+  const faceKeyOf = (a: Avatar) => baseKeyOf(a) + '|' + (a.sculpt ?? '')
+  const isOutfitChange = (change: string) =>
+    ['look', 'outfit', 'top', 'bottom', 'shoes', 'hat', 'bag', 'preset'].includes(change)
   const measure = (m: Model) => ({
     ps: m.scene.getObjectByName('CreatorProportions')!.scale.y,
     crown: new T.Box3().setFromObject(m.scene.getObjectByName('creator-hair')!, true).max.y,
   })
 
-  async function apply(a: Avatar, change = '') {
+  async function apply(a: Avatar, change = '', outfit?: EquippedOutfit) {
+    const resolvedOutfit = resolveAvatarOutfit(a, outfit)
+    const nextBaseKey = baseKeyOf(a)
+    // Fast-path hot swap when only clothing changed: zero mesh rebuild, zero animation hitch, full IDOK-674 3D details.
+    if (model && nextBaseKey === appliedBaseKey && change === 'sculpt' && reshapeFace(model.scene, a)) {
+      latest++
+      appliedSculpt = a.sculpt
+      return
+    }
+    if (model && faceKeyOf(a) === appliedBaseKey + '|' + (appliedSculpt ?? '') && isOutfitChange(change)) {
+      latest++
+      model.outfitController.applyEquipped(resolvedOutfit)
+      if (!reduced) {
+        popTarget = model.scene
+        pop = 0
+        if (change === 'look' || change === 'preset') glance = 0
+        if (change === 'preset') spin = 0
+      }
+      env?.pulse()
+      return
+    }
     const id = ++latest,
-      next = await previewCharacter(a)
+      next = await previewCharacter(a, resolvedOutfit)
     if (id !== latest || disposed) {
+      next.outfitController.dispose()
       disposeCharacterParts(next.scene)
       return
     }
@@ -161,7 +198,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     const newMesh = next.scene.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh
     const colors = newMesh.geometry.getAttribute('color')
     const from = oldColors?.geometry.getAttribute('color')
-    if (!reduced && from && colors.count === from.count && ['skin', 'look', 'preset'].includes(change)) {
+    if (!reduced && from && colors.count === from.count && (change === 'skin' || isOutfitChange(change))) {
       const end = colors.clone(),
         start = from.clone(),
         begin = performance.now()
@@ -187,7 +224,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
         end = newHair.material.color.clone(),
         begin = performance.now()
       const blend = (now: number) => {
-        if (disposed || id !== latest) return
+        if (disposed || model !== next) return
         const t = Math.min(1, (now - begin) / 220)
         newHair.material.color.lerpColors(start, end, t)
         if (t < 1) requestAnimationFrame(blend)
@@ -197,6 +234,8 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (!model && !reduced) entrance = 0
     release()
     model = next
+    appliedBaseKey = nextBaseKey
+    appliedSculpt = a.sculpt
     scene.add(next.scene)
     mixer = new T.AnimationMixer(next.scene)
     mixer.clipAction(next.animations.find((c) => c.name === 'idle')!).play()
@@ -205,7 +244,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     const size = measure(next)
     portraitScale = size.ps
     crownHeight = size.crown
-    if (!reduced && ['hair', 'look', 'preset', 'body'].includes(change)) {
+    if (!reduced && (['hair', 'body'].includes(change) || isOutfitChange(change))) {
       popTarget = change === 'hair' ? next.scene.getObjectByName('creator-hair') : next.scene
       pop = 0
     }
@@ -215,19 +254,32 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
 
   // --- 预设缩略图：同一个 renderer，在主画面之前把半身像画进左下角再立刻拷走（同一任务内，用户看不到） ----
-  type Job = {a: Avatar; resolve: (url: string) => void; reject: (e: unknown) => void}
+  type Job = {a: Avatar; outfit?: EquippedOutfit; resolve: (url: string) => void; reject: (e: unknown) => void}
   const jobs: Job[] = [],
     thumbCam = new T.PerspectiveCamera(24, 1, 0.05, 50)
   let jobRunning = false,
     staged: {m: Model; mixer: T.AnimationMixer; job: Job; ps: number; crown: number} | undefined
   let contextLost = isRendererContextLost(renderer)
+  let drawMark: SessionMarkPass | null = null
+  let firstFrame = false
+  let lastFrameMs = 0
+  const debugPerf = !capture && typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')
+  const gpuTimer = debugPerf ? new GpuTimer(renderer.getContext() as WebGL2RenderingContext) : null
+  if (gpuTimer) {
+    ;(window as Window & {__creatorStagePerf?: {gpuMs: () => number; gpuOk: boolean; frameMs: () => number}}).__creatorStagePerf = {
+      gpuMs: () => gpuTimer.last,
+      gpuOk: gpuTimer.ok,
+      frameMs: () => lastFrameMs,
+    }
+  }
   async function pump() {
     if (jobRunning || !drawn || disposed || contextLost || !jobs.length) return
     jobRunning = true
     const job = jobs.shift()!
     try {
-      const m = await previewCharacter(job.a)
+      const m = await previewCharacter(job.a, job.outfit)
       if (disposed || contextLost) {
+        m.outfitController.dispose()
         disposeCharacterParts(m.scene)
         throw Error(disposed ? '舞台已关闭' : 'WebGL context lost')
       }
@@ -369,7 +421,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       return
     }
     frame = requestAnimationFrame(draw)
-    const dt = Math.min(0.08, (now - last) / 1000)
+    const rawMs = now - last
+    lastFrameMs = rawMs
+    const dt = Math.min(0.08, rawMs / 1000)
     last = now
     clock += dt
     entrance = Math.min(1, entrance + dt / (capture ? 0.6 : 1.3))
@@ -380,6 +434,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     if (capture) captureCamera(dt)
     else shotCamera(dt)
     if (model) {
+      if (turnTo !== undefined) rotation += (turnTo - rotation) * (reduced ? 1 : Math.min(1, dt * 7))
       rotation += velocity * dt
       velocity *= Math.exp(-dt * 5)
       idle += dt
@@ -397,7 +452,17 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     env?.update(dt, camera)
     try {
       if (!contextLost && !isRendererContextLost(renderer)) {
+        gpuTimer?.begin()
         renderer.render(scene, camera)
+        if (!capture) {
+          if (!firstFrame) {
+            firstFrame = true
+          } else {
+            if (!drawMark) drawMark = sessionMarkPass(renderer, STAGE_PASS_OPTIONS)
+            drawMark?.()
+          }
+        }
+        gpuTimer?.end()
       }
     } catch (err) {
       if (!isRendererContextLost(renderer)) throw err
@@ -417,6 +482,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   const onContextRestored = () => {
     contextLost = false
+    drawMark?.dispose?.()
+    drawMark = null
+    firstFrame = false
     if (!disposed && !document.hidden && !frame) {
       last = performance.now()
       frame = requestAnimationFrame(draw)
@@ -447,6 +515,7 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
   }
   /** Fold the idle sway into the user's rotation so grabbing the character never snaps it. */
   const wake = () => {
+    turnTo = undefined
     rotation += idleW * 0.28 * Math.sin(idleClock * 0.45)
     idleW = idleClock = idle = 0
   }
@@ -557,15 +626,22 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
     inset(next: Partial<typeof insets>) {
       Object.assign(insets, {top: 0, right: 0, bottom: 0, left: 0}, next)
     },
+    /** Eases the character to a heading (nearest full turn); any drag takes over. */
+    turn(y: number) {
+      wake()
+      velocity = 0
+      turnTo = y + Math.round((rotation - y) / (Math.PI * 2)) * Math.PI * 2
+    },
     angle(y: number) {
+      turnTo = undefined
       rotation = y
       velocity = 0
     },
     /** 半身像缩略图（dataURL）。舞台首帧画完后逐个生成。 */
-    portrait(a: Avatar) {
+    portrait(a: Avatar, outfit?: EquippedOutfit) {
       return new Promise<string>((resolve, reject) => {
         if (disposed) return reject(Error('舞台已关闭'))
-        jobs.push({a, resolve, reject})
+        jobs.push({a, outfit, resolve, reject})
         void pump()
       })
     },
@@ -613,6 +689,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       disc?.geometry.dispose()
       disc?.material.dispose()
       env?.dispose()
+      drawMark?.dispose?.()
+      drawMark = null
+      gpuTimer?.dispose()
       if (!capture) resetCharacterLight()
       renderer.dispose()
       renderer.forceContextLoss()

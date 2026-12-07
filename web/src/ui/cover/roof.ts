@@ -16,7 +16,7 @@ export interface Strand {
 
 const BULB_GAP = 0.42
 
-function tint(geo: T.BufferGeometry, hex: string, emit = 0, jitter = 0, r = Math.random) {
+function tint(geo: T.BufferGeometry, hex: string, emit = 0, jitter = 0, r = Math.random) { // rng:ui
   const g = geo.index ? geo.toNonIndexed() : geo
   if (g !== geo) geo.dispose()
   const n = g.getAttribute('position').count

@@ -1,0 +1,122 @@
+name: Route performance
+# 每日一次，不再在每个 PR 上运行：每天北京时间 10:00 由维护方触发，
+# 比较 main 当前提交与 24 小时前（或指定的 base）的路线性能。
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 基线提交（留空 = 24 小时前 main 上的最后一个提交）
+        required: false
+        default: ''
+permissions:
+  contents: read
+concurrency:
+  group: route-perf-daily
+  cancel-in-progress: false
+jobs:
+  measure:
+    name: route-perf / measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Pin the application inputs
+        env:
+          BASE_INPUT: ${{ inputs.base }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [[ -n "$BASE_INPUT" ]]; then
+            base=$(git rev-parse --verify "$BASE_INPUT^{commit}")
+          else
+            base=$(git rev-list -1 --first-parent --before='24 hours ago' HEAD)
+          fi
+          test -n "$base"
+          echo "MEASURE_BASE=$base" >> "$GITHUB_ENV"
+          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
+          # 两侧都是 main 上的提交：各自用完整源码树构建（web/ 依赖的 lib/ 可能在这 24 小时里新增）
+          mkdir -p "$RUNNER_TEMP/base-src" "$RUNNER_TEMP/head-src"
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/base-src"
+          git archive "$HEAD_SHA" | tar -x -C "$RUNNER_TEMP/head-src"
+      - uses: actions/cache@v4
+        id: world
+        with:
+          path: public/world
+          key: dev-world-${{ hashFiles('world-dev.sha256') }}
+      - if: steps.world.outputs.cache-hit != 'true'
+        run: npm run world:dev
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install trusted tools
+        run: |
+          npm ci --no-audit --no-fund
+          npm run basis
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Build browser applications in isolated containers
+        run: |
+          for side in base head; do
+            sha="$MEASURE_BASE"
+            [[ "$side" == head ]] && sha="$HEAD_SHA"
+            src="$RUNNER_TEMP/$side-src"
+            web="$src/web"
+            dist="$RUNNER_TEMP/$side-dist"
+            mkdir -p "$dist"
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+              --user "$(id -u):$(id -g)" --workdir /tmp \
+              -v "$src:/base:ro" -v "$web:/browser:ro" \
+              -v "$GITHUB_WORKSPACE/node_modules:/deps:ro" -v "$GITHUB_WORKSPACE/scripts/perf-gate/qa-stubs:/stubs:ro" \
+              -v "$GITHUB_WORKSPACE/public/world:/world:ro" -v "$GITHUB_WORKSPACE/public/basis:/basis:ro" \
+              -v "$dist:/out" node:22-bookworm \
+              bash -euc '
+                mkdir app
+                cd app
+                cp -R /base/. .
+                rm -r web
+                cp -R /browser web
+                test -z "$(find web -type l -print -quit)"
+                cp /base/web/vite.config.ts web/
+                cp -R /stubs/web/. web/
+                mkdir -p rt
+                cp /stubs/rt/*.json rt/
+                cp -R /deps node_modules
+                cp -R /world public/world
+                cp -R /basis public/basis
+                git init -q
+                echo "$1" > .git/refs/heads/measured
+                git symbolic-ref HEAD refs/heads/measured
+                node_modules/.bin/vite build web --config web/vite.config.ts
+                cp -R dist/. /out/
+              ' bash "$sha"
+            python3 - "$dist" "$sha" <<'PYTHON'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1]).resolve()
+          for path in root.rglob('*'):
+              if not path.resolve(strict=True).is_relative_to(root) or not (path.is_file() or path.is_dir()):
+                  raise SystemExit('Invalid dist entry')
+          assert json.loads((root/'version.json').read_text())['sha'] == sys.argv[2]
+          PYTHON
+          done
+      - name: Sample alternating revisions
+        env:
+          PERF_RENDERER: swiftshader
+        run: |
+          mkdir -p reports
+          for round in 1 2 3; do
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/base-dist" "reports/base-$round.json"
+            node scripts/perf-gate/sample.mjs "$RUNNER_TEMP/head-dist" "reports/head-$round.json"
+          done
+          node scripts/perf-gate/ci-report.mjs reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: route-perf
+          path: reports/
+          retention-days: 7

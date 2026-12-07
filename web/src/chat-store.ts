@@ -8,7 +8,8 @@ let self=0
 const selfListeners=new Set<(uid:number)=>void>()
 /** 当前联机账号 uid（welcome 里带），聊天框用它标出「我」说的话 */
 export function setChatSelf(uid:number){self=uid;for(const fn of selfListeners)fn(uid)}
-let transport:((packet:object)=>void)|undefined
+/** 返回 false 表示这次没发出去（连接正在续上）；旧实现不返回值，按已发出处理。 */
+let transport:((packet:object)=>unknown)|undefined
 export function receiveChat(event:ChatEvent){
   if(event.t==='chat_ack')pending.get(event.cid)?.(event)
   for(const listener of listeners)listener(event)
@@ -24,6 +25,8 @@ export const chatStore={
     const error:ChatAck={t:'chat_ack',cid,ok:false,code:'error'}
     if(!transport){resolve(error);return}
     const timer=setTimeout(()=>{pending.delete(cid);resolve(error)},30000)
-    pending.set(cid,ack=>{clearTimeout(timer);pending.delete(cid);resolve(ack)});transport({t:'chat',ch,text,cid})
+    pending.set(cid,ack=>{clearTimeout(timer);pending.delete(cid);resolve(ack)})
+    // 静默续连期间连接不在：立即报失败，别让输入框干等 30 秒
+    if(transport({t:'chat',ch,text,cid})===false){clearTimeout(timer);pending.delete(cid);resolve(error)}
   })},
 }

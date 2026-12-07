@@ -13,6 +13,7 @@ import {
   worldToJiefangBridgeLocal,
 } from './jiefang-railings.ts'
 import type {DutyStoryBeatId, DutyStorySnapshot} from './story/index.ts'
+import {REWARD_RULES} from '../../../lib/economy.ts'
 
 export {
   evaluateJiefangDutyInteractionZone,
@@ -86,6 +87,33 @@ export function computeCommissionYuan(totalFineYuan: number, rate = PLAYER_COMMI
   if (!Number.isFinite(totalFineYuan) || totalFineYuan <= 0) return 0
   if (!Number.isFinite(rate) || rate <= 0) return 0
   return Math.round(totalFineYuan * rate)
+}
+
+/** 执勤分成入账规则（服务端 `REWARD_RULES`）：单笔封顶、两次交差的最短间隔（IDOK-1147）。 */
+const DUTY_RULE = REWARD_RULES['mission_errand:traffic_duty_jiefang']
+export const DUTY_PAYOUT_CAP_YUAN = DUTY_RULE.maxPerTx
+export const DUTY_SETTLE_GAP_MS = DUTY_RULE.minGapMs ?? 60_000
+const DUTY_SETTLED_AT_KEY = 'glol.trafficDuty.settledAt'
+
+/** 本班分成：取整并按服务端单笔上限封顶，客户端显示的入账与服务端裁定一致。 */
+export function dutyPayoutYuan(pendingYuan: number): number {
+  return Math.max(0, Math.min(DUTY_PAYOUT_CAP_YUAN, Math.round(pendingYuan)))
+}
+
+/** 记下这次交差入账的时间（有分成时），返回入账金额。 */
+export function noteDutySettled(creditedYuan: number, now = Date.now()): number {
+  if (creditedYuan > 0) try { localStorage.setItem(DUTY_SETTLED_AT_KEY, String(now)) } catch {}
+  return creditedYuan
+}
+
+/** 上次交差不到服务端要求的间隔时不接新班（提示一句），避免下一班的分成被服务端按间隔太短拒收。 */
+export function dutySettleTooSoon(toast?: (text: string, ms?: number) => void, now = Date.now()): boolean {
+  let last = 0
+  try { last = Number(localStorage.getItem(DUTY_SETTLED_AT_KEY)) || 0 } catch {}
+  const wait = last + DUTY_SETTLE_GAP_MS - now
+  if (wait <= 0 || wait > DUTY_SETTLE_GAP_MS) return false
+  toast?.(`刚交过差，${Math.ceil(wait / 1000)} 秒后再来领任务上岗`, 2200)
+  return true
 }
 
 export const VIOLATION_LABELS: Readonly<Record<ActiveViolation, string>> = Object.freeze({
@@ -323,6 +351,8 @@ export interface OffDutySettlementResult {
 }
 
 export interface TrafficDutySnapshot {
+  officerGone?: boolean
+  cooldownSec?: number
   phase: DutyPhase
   durationSec: number
   remainingSec: number
@@ -542,6 +572,9 @@ export interface DutyOfficerNpcRef {
 }
 
 export interface TrafficDutyHost {
+  requestSlot?: (lost: () => void) => Promise<string> | undefined
+  releaseSlot?: () => void
+  cooldownSec?: () => number
   getPlayerPos: () => Position | null
   getPlayerYaw?: () => number
   getPlayerForward?: () => {x: number; z: number}
@@ -599,7 +632,7 @@ export interface TrafficDutyHost {
    * 缺省时仅在解放桥剧情执勤（剧情覆盖已在真实桥面车流落地）时自动开启；显式 `false` 强制关闭。
    */
   enforceFrontalIntercept?: boolean
-  /** 可选随机数生成器（默认 `Math.random`；单测可注入确定性序列）。 */
+  /** 可选随机数生成器（默认会话种子的 `missions` 流，见 docs/replay.md；单测可注入确定性序列）。 */
   random?: () => number
   violationWeights?: DutyViolationWeights
   twoWheelShare?: number
@@ -636,6 +669,7 @@ export function shouldEnableDutyEntryShortcut(input: DutyEntryShortcutPolicyInpu
 }
 
 export interface TrafficDutyController {
+  sunset(): void
   /** Blocked unless the Jiefang officer briefing dialogue has been completed; returns current snapshot. */
   startDuty(): TrafficDutySnapshot
   abandonDuty(): TrafficDutySnapshot

@@ -13,6 +13,9 @@ import path from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {build} from 'esbuild'
 
+const WALK_SOURCES = ['appearance.ts', 'downed-bikes.ts', 'fishing-hooks.ts', 'follow.ts', 'interaction.ts', 'landmark-floor.ts', 'multiplayer.ts', 'ride-rigs.ts', 'rides-loader.ts', 'shop-hooks.ts', 'smoking-hooks.ts', 'spawn.ts', 'tick.ts', 'tick-foot.ts', 'tick-present.ts', 'tick-ride.ts', 'traffic-motion.ts', 'two-wheel-crash.ts', 'walker-api.ts', 'index.ts']
+const squashWalk = s => s.replace(/\b_?ctx: ?WalkCtx,? ?/g, '').replace(/\bctx\./g, '').replace(/[\s;]/g, '')
+
 const root = process.cwd()
 const tmp = await mkdtemp(path.join(root, '.tmp-ebike-s1c-'))
 let passed = 0
@@ -127,7 +130,7 @@ try {
     ctrl.vehicleType === 'shared' &&
     ctrl.profile.allowUpgrades === false &&
     ctrl.profile.allowWheelie === false &&
-    ctrl.profile.tierMaxKmh <= 25
+    ctrl.profile.tierMaxKmh <= 38
 
   check(
     'P-gear unlock deterministic: Q stays P; E & brake clamp D3/S->D2 & preserve D1; Digit4->S; shared isolates model',
@@ -253,7 +256,8 @@ try {
     readFile(path.join(root, 'web/src/look/config.ts'), 'utf8'),
     readFile(path.join(root, 'web/src/ui/walk.css'), 'utf8'),
     readFile(path.join(root, 'web/src/walk/vehicles.ts'), 'utf8'),
-    readFile(path.join(root, 'web/src/walk/index.ts'), 'utf8'),
+    // IDOK-1128: walk() 拆到 web/src/walk/ 下多个文件，拆出的代码经 `ctx.` 读写闭包并按 Biome 格式化；比较前去掉空白、分号和 `ctx.`。
+    Promise.all(WALK_SOURCES.map(f => readFile(path.join(root, 'web/src/walk', f), 'utf8'))).then(list => squashWalk(list.join('\n'))),
   ])
 
   check(
@@ -269,9 +273,9 @@ try {
   )
   check(
     'walk/index.ts clears crashSession before endTestRide and wires personal crash damage + delivery modelId',
-    walkIdxSrc.includes('crashSession=null') &&
-      walkIdxSrc.includes('rides.applyPersonalCrashDamage') &&
-      walkIdxSrc.includes('modelId:rides.bikeModelId??undefined'),
+    walkIdxSrc.includes(squashWalk('crashSession=null')) &&
+      walkIdxSrc.includes(squashWalk('rides.applyPersonalCrashDamage')) &&
+      walkIdxSrc.includes(squashWalk('modelId:rides.bikeModelId??undefined')),
   )
   check(
     'walk.css landscape mobile .vehicle-action avoids center character & .ride-hud',

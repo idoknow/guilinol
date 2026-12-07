@@ -22,10 +22,13 @@ from features import area, points
 from school_frontage import frontage
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'jiefang_bridge':693451306,'huaqiao':246520676}
+BRIDGES = {'guanyi_bridge':693754766,'lize_bridge':702246385,'ximen_bridge':129250764,'nanzhou_bridge':129337919,'jiefang_bridge':693451306,'huaqiao':246520676}
 # Cross-sections of the modeled span, not the decorative approach or stairs.
-SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5),
+SPAN_CORNERS={'guanyi_bridge':(-55,53,20), 'lize_bridge':(-61.5,61.5,11.5), 'ximen_bridge':(-43.24,43.24,9),'nanzhou_bridge':(-128,90,22.5),
               'jiefang_bridge':(-140.5,140.5,21.5),'huaqiao':(-35.2,35.2,3.6)}
+# Side decks that cannot run the whole mapped span (packed road or bank in the way): the second carriageway.
+# Their ends are measured across the midline of the pair; the distances to the mapped ends are still reported.
+PARTIAL_SPANS={'nanzhou_bridge':264929311}
 PHOTO_TARGETS = {'lize_bridge':[1354,1355,1356,1357], 'ronghu:library':[1337,1338,1339],
                  'gunanmen:gate':[1313,1314,1315,1316]}
 
@@ -50,7 +53,7 @@ def visible_triangles(model):
     return np.frombuffer(data,'<f4').reshape(-1,3,3)
 
 
-def footprint(model, entry, window=None, elevation=None, component_box=None, roof=None):
+def footprint(model, entry, window=None, elevation=None, component_box=None, roof=None, inside=None):
     triangles = visible_triangles(model)
     if roof is not None:
         triangles=triangles[(abs(triangles[:,:,1]-roof)<.06).all(axis=1)]
@@ -67,6 +70,10 @@ def footprint(model, entry, window=None, elevation=None, component_box=None, roo
     angle = math.radians(entry['rotation'])
     cosine,sine = math.cos(angle),math.sin(angle)
     flat[:] = flat @ np.array([[cosine,-sine],[sine,cosine]]) + np.array(entry['position'])[::2]
+    if inside is not None:
+        import shapely
+        centers=triangles[:,:,::2].mean(axis=1)
+        triangles=triangles[shapely.contains_xy(inside,centers[:,0],centers[:,1])]
     if elevation is not None:return floor_slice(triangles,elevation)
     faces = triangle_polygons(flat)
     import shapely
@@ -134,7 +141,7 @@ def bridge_axis(reference):
     return line.intersection(reference)
 
 
-def bridge_report(key,model,entry,reference):
+def bridge_report(key,model,entry,reference,twin=None):
     vertices=np.frombuffer(subprocess.check_output(['node',ROOT/'pipeline/glb-triangles.mjs',model,'--visible'],timeout=90),'<f4').reshape(-1,3)[:,::2]
     left,right,half_width=SPAN_CORNERS[key]; ends=[]
     for station in (left,right):
@@ -149,6 +156,13 @@ def bridge_report(key,model,entry,reference):
     errors=min(([Point(a).distance(Point(b)) for a,b in zip(actual.coords,order)] for order in
                 ((mapped.coords[0],mapped.coords[-1]),(mapped.coords[-1],mapped.coords[0]))),key=max)
     delta=abs((axis(actual)-axis(mapped)+90)%180-90)
+    if twin is not None:
+        (a,b),(c,d)=((np.array(line.coords[0]),np.array(line.coords[-1])) for line in (mapped,twin))
+        if np.linalg.norm(a-c)>np.linalg.norm(a-d):c,d=d,c
+        start,end=(a+c)/2,(b+d)/2; along=(end-start)/np.linalg.norm(end-start)
+        across=[abs(float(along[0]*(point[1]-start[1])-along[1]*(point[0]-start[0]))) for point in actual.coords]
+        return dict(angleDeg=round(delta,2),endpointM=[round(error,2) for error in errors],lateralM=[round(value,2) for value in across],
+                    partialSpan=True,status='pass' if max(across)<=1 and delta<=5 else 'fail')
     return dict(angleDeg=round(delta,2),endpointM=[round(error,2) for error in errors],
                 status='pass' if max(errors)<=5 and delta<=5 else 'fail')
 
@@ -230,6 +244,131 @@ def main():
             if peak:entry={'position':peak['center'],'rotation':0}
         if not entry:
             row['status']='missing-instance';continue
+        if 'sideDeckWays' in spec:
+            shape = footprint(ROOT/'public'/spec['model'], entry)
+            errors = []
+            for way, offset in spec['sideDeckWays']:
+                line = LineString(points(osm[f'way/{way}']))
+                # Compare each outside edge with the independently mapped carriageway.
+                for fraction in (.25, .5, .75):
+                    station = fraction*line.length
+                    center = np.array(line.interpolate(station).coords[0])
+                    tangent = np.array(line.interpolate(station+1).coords[0])-center
+                    normal = np.array([-tangent[1], tangent[0]]) / np.linalg.norm(tangent)
+                    errors.append(shape.boundary.distance(Point(center+offset*normal)))
+            row.update(reference=spec['sideDeckWays'], edgeErrorM=[round(e,2) for e in errors],
+                       status='pass' if not shape.is_empty and max(errors)<=1 else 'fail')
+            continue
+        if key=='xishan_park':
+            model=ROOT/'public'/spec['model']
+            shape=footprint(model,entry)
+            road=LineString(points(osm['way/675632925']))
+            bridge=LineString(points(osm['way/675632929']))
+            peak=osm['node/9994311681']
+            summit=Point((peak['lon']-LON0)*MLON,(LAT0-peak['lat'])*MLAT)
+            gate=footprint(model,entry,window=(0,0,10))
+            coverage=bridge.intersection(shape.buffer(.15)).length/bridge.length
+            near_peak=shape.intersection(summit.buffer(48)).area
+            passed=gate.distance(road)<.5 and 30<gate.area<75 and coverage>.98 and near_peak>40
+            row.update(bridgeCoverage=round(coverage,3),gateArea=round(gate.area,2),
+                       nearPeakArea=round(near_peak,2),status='pass' if passed else 'fail');continue
+        if key == 'guihai_gate':
+            gate = osm['node/13680845704']
+            center = Point((gate['lon']-LON0)*MLON, (LAT0-gate['lat'])*MLAT)
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            offset = posts.centroid.distance(center)
+            approach = LineString(points(osm['way/1492966281']))
+            clearance = posts.distance(approach)
+            passed = not posts.is_empty and offset < 1 and clearance >= .6
+            row.update(reference=['node/13680845704','way/1492966281'], centroidM=round(offset,2),
+                       pathClearanceM=round(clearance,2), status='pass' if passed else 'fail')
+            continue
+        if key == 'qixing_tuofeng_gate':
+            approach = LineString(points(osm['way/246520681']))
+            walk = LineString(points(osm['way/191185437']))
+            entrance = Point(approach.coords[0])
+            posts = footprint(ROOT/'public'/spec['model'], entry, elevation=1.5)
+            clearance = posts.distance(approach.union(walk))
+            offset = entrance.distance(Point(entry['position'][::2]))
+            row.update(reference=['way/246520681','way/191185437'], node=2017845057,
+                       anchorOffsetM=round(offset,2), pathClearanceM=round(clearance,2),
+                       status='pass' if not posts.is_empty and offset<.1 and clearance>=.8 else 'fail')
+            continue
+        if key == 'jingjiang_tomb':
+            model = ROOT/'public'/spec['model']
+            gate = footprint(model, entry, window=(0,0,9))
+            reference = area(osm['way/1486208146'])
+            iou, offset, angle = metrics(gate, reference)
+            figures = footprint(model, entry, component_box=((-8,-10,-58),(8,10,-16)))
+            axis_line = LineString(points(osm['way/1486208147']))
+            distances = [part.centroid.distance(axis_line) for part in figures.geoms]
+            passed = (iou >= .7 and offset <= 1 and angle <= 5 and len(distances) == 12
+                      and all(4 < d < 8 for d in distances))
+            row.update(reference=['way/1486208146','way/1486208147'], gateIoU=round(iou,3),
+                       centroidM=round(offset,2), angleDeg=round(angle,2), figures=len(distances),
+                       status='pass' if passed else 'fail')
+            continue
+        if key in ('yudi_temple','yushan_gate','yushan_bridge'):
+            model = ROOT/'public'/spec['model']
+            if key == 'yushan_bridge':
+                shape = footprint(model,entry)
+                axis_line = LineString([(72.2,-2454.9),(260.1,-2217.4)])
+                passed = axis_line.buffer(12).covers(shape) and shape.length>550 and not shape.is_empty
+                row.update(reference='ways 205756897 and 370743376', projectedAreaM2=round(shape.area,2))
+            else:
+                lon,lat,ref = ((110.2967991,25.3012843,'node/6337568218') if key=='yudi_temple'
+                               else (110.2956012,25.3025751,'node/6337568217'))
+                target = Point((lon-LON0)*MLON,(LAT0-lat)*MLAT)
+                shape = footprint(model,entry,elevation=1)
+                offset = shape.centroid.distance(target)
+                passed = not shape.is_empty and offset<4 and (shape.covers(target) if key=='yudi_temple'
+                         else shape.distance(target)>3 and len(shape.geoms)>=4)
+                row.update(reference=ref,centroidM=round(offset,2))
+            row['status']='pass' if passed else 'fail'
+            continue
+        if key in ('fanglian_pavilion','ludi_entrance'):
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            if key == 'fanglian_pavilion':
+                # Independent west-bank landing and aerial centre of the main hall.
+                ref = 'way/257923243 and west-bank orthophoto'
+                west = Point(-3577.3,-3033)
+                hall = Point(-3557.3,-3033)
+                passed = shape.distance(west)<1 and shape.covers(hall) and 150<shape.area<290
+            else:
+                ref = 'node/776085121'
+                mouth = Point((110.2647407-LON0)*MLON,(LAT0-25.3089517)*MLAT)
+                passed = shape.covers(mouth) and shape.centroid.distance(mouth)<3 and 80<shape.area<140
+            row.update(reference=ref,projectedAreaM2=round(shape.area,2),status='pass' if passed else 'fail')
+            continue
+        if key == 'beiji_square':
+            shape = footprint(ROOT/'public'/spec['model'],entry)
+            # The mapped square occupies the middle of a live intersection.
+            # Paint belongs on the approaches, outside this open central area.
+            centre = Point(-440,-2768)
+            perimeter = centre.buffer(40).difference(centre.buffer(6))
+            passed = perimeter.covers(shape) and 70<shape.area<230
+            row.update(reference='way/687025326 and orthophoto',paintAreaM2=round(shape.area,2),
+                       status='pass' if passed else 'fail')
+            continue
+        if key in ('shoufo_pagoda', 'chuanshan_gate', 'xiaodongjiang_bank'):
+            model = ROOT/'public'/spec['model']
+            if key == 'shoufo_pagoda':
+                tower = footprint(model,entry,elevation=1)
+                target = Point((110.2952882-LON0)*MLON,(LAT0-25.2548627)*MLAT)
+                delta = tower.centroid.distance(target)
+                row.update(reference='node/6374039310',centroidM=round(delta,2),
+                           status='pass' if delta<1 and 4<tower.area<20 else 'fail')
+            elif key == 'chuanshan_gate':
+                gate = footprint(model,entry,window=(0,0,15))
+                road = LineString(points(osm['way/675789218']))
+                row.update(reference='way/675789218', openLaneM=round(gate.distance(road),2),
+                           status='pass' if not gate.is_empty and 4<gate.distance(road)<6 else 'fail')
+            else:
+                bank = footprint(model,entry)
+                margin = LineString([(-182,2698),(-191,2727),(-196,2736),(-207,2752)])
+                passed = not bank.is_empty and margin.buffer(3).covers(bank) and bank.length>50
+                row.update(reference='way/675783661',bankAreaM2=round(bank.area,2),status='pass' if passed else 'fail')
+            continue
         if key == 'guilin_station':
             from station_site import footprints
             survey = footprints()
@@ -294,6 +433,22 @@ def main():
                 components.append(component_result(name,source,shape,reference))
             row.update(components=components,status='pass' if all(item['status']=='pass' for item in components) else 'fail')
             continue
+        if 'auditWithin' in spec:
+            # No usable building outline: hold the model inside its OSM land-use ring, as for school grounds.
+            shape=footprint(ROOT/'public'/spec['model'],entry);ring=area(osm[spec['auditWithin']])
+            inside=shape.intersection(ring).area/shape.area if shape.area else 0
+            row.update(reference=spec['auditWithin'],measurement='land-use containment',contained=round(inside,3),
+                       status='pass' if inside>=.98 else 'fail');continue
+        if 'auditOutlines' in spec:
+            # Neighbouring halls on a slope: slice each outline at its own height above the local ground and only
+            # count the triangles that stand inside it, so touching halls are not merged into one shape.
+            model=ROOT/'public'/spec['model'];components=[]
+            for source,elevation in spec['auditOutlines'].items():
+                reference=area(osm[source]) if source in osm else overture[source]
+                shape=footprint(model,entry,elevation=elevation,inside=reference.buffer(1))
+                parts=list(getattr(shape,'geoms',[shape]))
+                components.append(component_result('wall',source,union_all([p for p in parts if p.intersects(reference)]) if parts else shape,reference))
+            row.update(components=components,status='pass' if components and all(item['status']=='pass' for item in components) else 'fail');continue
         if 'auditBuildings' in spec:
             model=ROOT/'public'/spec['model'];components=[]
             for source,roof in spec['auditBuildings'].items():
@@ -477,6 +632,7 @@ def main():
         window=None
         if key=='gunanmen':ref='way/521248472';window=(-.8,-12,12);row['component']='gate'
         if key=='central_square':ref='way/675177179';row['component']='gymnasium'
+        ref=spec.get('auditFootprint',ref)
         element=osm.get(ref) if isinstance(ref,str) else None
         if not element:continue
         tags=element.get('tags',{})
@@ -498,12 +654,17 @@ def main():
             grade=Grade(name,area(element).centroid)
             elevation=float(grade.samples.max()-grade.datum)+(7.5 if name in ('t1','t2') else 2.5)
         component_box=((-22,3,-3),(22,7,3)) if key=='zhuangyuan_gallery' else None
+        if 'auditFootprint' in spec:
+            elevation=None
         shape=footprint(ROOT/'public'/spec['model'],entry,window,elevation,component_box)
         row['measurement']='visible deck projection' if elevation is None else f'wall section at local y={elevation} m'
+        if 'auditFootprint' in spec:
+            row['measurement']='visible exterior projection including open courtyards'
         reference=area(element)
         if reference.is_empty:reference=LineString(points(element))
         if key in BRIDGES:
-            row.update(reference=ref,measurement='water-span axis and endpoint distances',**bridge_report(key,ROOT/'public'/spec['model'],entry,reference))
+            row.update(reference=ref,measurement='water-span axis and endpoint distances',**bridge_report(
+                key,ROOT/'public'/spec['model'],entry,reference,LineString(points(osm[f'way/{PARTIAL_SPANS[key]}'])) if key in PARTIAL_SPANS else None))
             row['photos']={str(number):photo_hits(shape,photos[f'IMG_{number}.jpg']) for number in PHOTO_TARGETS.get(key,()) if photos is not None}
             if not photos_pass(row['photos']):row['status']='fail'
             continue

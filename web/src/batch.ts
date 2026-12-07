@@ -7,17 +7,20 @@ import {streetFenceMat, streetFurnitureGeo, streetFurnitureMat, streetSurfaceMat
 import type {Tile} from './world'
 import {vehicleModel} from './walk/vehicle-model'
 import {look} from './look/config'
+import {addLamps, removeLamps, updateLampPools} from './look/lamp-pools'
 import {flags} from './debug'
 import {tunnelLiningMaterial,tunnelLightMaterial} from './station-tunnels'
 import {freezeStatic} from './static-freeze'
 import {busShelterClearsParked, onBusShelterClearance} from './traffic/bus-shelter-clearance'
 import {
+  getCityUpgradeQuality,
   hasShardForTile,
   isCityUpgradeEnabled,
   isCoordInUpgradedTile,
   onCityUpgradeShard,
   onCityUpgradeToggle,
 } from './city-upgrade/state'
+import {facadeDetailMaterial} from './city-upgrade/facade-details'
 import {isAllocationError, readMemoryDiagnostics} from './lib/memory-alloc'
 
 function isProceduralShopBox(matrices:Float32Array, index:number):boolean {
@@ -46,15 +49,21 @@ export interface TileBatchInput {
   maxY:number
   midY:number
   walls:THREE.BufferGeometry|null
+  facadeDetails?:THREE.BufferGeometry|null
   pond:Float32Array|null
+  pondDepth?:Float32Array|null
   bridge:THREE.BufferGeometry|null
+  galleryLining?:THREE.BufferGeometry
   tunnelLining?:THREE.BufferGeometry
+  streetLining?:THREE.BufferGeometry
   tunnelLights?:THREE.BufferGeometry
   streetSurface:THREE.BufferGeometry|null
   streetFence?:THREE.BufferGeometry|null
   furnitureMatrices:Float32Array
   furnitureColors:Float32Array
   detailCount:number
+  /** Rail sleepers sit at [sleeperStart, detailCount) and draw out to 60 m. */
+  sleeperStart?:number
   railLodCount:number
   parked:Float32Array
 }
@@ -387,7 +396,7 @@ const BUILDING_ATTRS:AttrDef[] = [
   {name:'aKind',size:1,ctor:'u8'},
   {name:'aRoof',size:1,ctor:'u8'},
 ]
-const WATER_ATTRS:AttrDef[] = [{name:'position',size:3,ctor:'f32'}]
+const WATER_ATTRS:AttrDef[] = [{name:'position',size:3,ctor:'f32'},{name:'aDepth',size:1,ctor:'f32'}]
 const BRIDGE_ATTRS:AttrDef[] = [
   {name:'position',size:3,ctor:'f32'},
   {name:'normal',size:3,ctor:'f32'},
@@ -406,6 +415,12 @@ const FENCE_ATTRS:AttrDef[] = [
   {name:'position',size:3,ctor:'f32'},
   {name:'normal',size:3,ctor:'f32'},
   {name:'color',size:3,ctor:'f32'},
+]
+const FACADE_DETAIL_ATTRS:AttrDef[] = [
+  {name:'position',size:3,ctor:'f32'},
+  {name:'normal',size:3,ctor:'f32'},
+  {name:'color',size:3,ctor:'f32'},
+  {name:'aMatKind',size:1,ctor:'u8'},
 ]
 
 // A bucket owns the merged geometry of a small group of tiles. Adding or dropping one tile only
@@ -427,6 +442,7 @@ class Bucket {
   readonly bridges:StaticLayerBatch
   readonly streets:StaticLayerBatch
   fences:StaticLayerBatch|null = null
+  facadeDetails:StaticLayerBatch|null = null
   readonly items = new Map<Tile,TileBatchInput>()
   dirty = false
 
@@ -447,15 +463,21 @@ class Bucket {
     const bridgeList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     const streetList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     const fenceList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
+    const detailList:{tile:Tile; geom:THREE.BufferGeometry}[] = []
     for(const [tile, item] of this.items) {
       if(item.walls) wallList.push({tile, geom:item.walls})
+      if(item.facadeDetails) detailList.push({tile, geom:item.facadeDetails})
       if(item.pond?.length) {
         const geometry = new THREE.BufferGeometry()
         geometry.setAttribute('position',new THREE.BufferAttribute(item.pond,3))
+        const vCount = item.pond.length / 3
+        const depthArr = item.pondDepth && item.pondDepth.length === vCount ? item.pondDepth : new Float32Array(vCount).fill(4.5)
+        geometry.setAttribute('aDepth',new THREE.BufferAttribute(depthArr,1))
         waterList.push({tile, geom:geometry})
       }
       if(item.bridge) bridgeList.push({tile, geom:item.bridge})
       if(item.streetSurface) streetList.push({tile, geom:item.streetSurface})
+      if(item.streetLining) streetList.push({tile, geom:item.streetLining})
       if(item.streetFence) fenceList.push({tile, geom:item.streetFence})
     }
     this.buildings.rebuild(wallList, focus)
@@ -473,22 +495,36 @@ class Bucket {
       this.fences.mesh.geometry.dispose()
       this.fences = null
     }
+    if(detailList.length){
+      if(!this.facadeDetails){
+        this.facadeDetails = new StaticLayerBatch(facadeDetailMaterial,FACADE_DETAIL_ATTRS)
+        this.facadeDetails.mesh.userData.noShadowCast = true
+        this.scene.add(this.facadeDetails.mesh)
+      }
+      this.facadeDetails.rebuild(detailList, focus)
+    }else if(this.facadeDetails){
+      this.scene.remove(this.facadeDetails.mesh)
+      this.facadeDetails.mesh.geometry.dispose()
+      this.facadeDetails = null
+    }
   }
 
-  cull(visible:Set<Tile>, far:Set<Tile>, visibleStreets:Set<Tile>) {
+  cull(visible:Set<Tile>, far:Set<Tile>, visibleStreets:Set<Tile>, nearDetails?:Set<Tile>) {
     this.buildings.cull(visible,far)
     this.water.cull(visible)
     this.bridges.cull(visible)
     this.streets.cull(visibleStreets)
     this.fences?.cull(visibleStreets)
+    if(this.facadeDetails && nearDetails) this.facadeDetails.cull(nearDetails)
   }
 
   dispose() {
-    for(const mesh of [this.buildings.mesh,this.water.mesh,this.bridges.mesh,this.streets.mesh,...(this.fences?[this.fences.mesh]:[])]) {
+    for(const mesh of [this.buildings.mesh,this.water.mesh,this.bridges.mesh,this.streets.mesh,...(this.fences?[this.fences.mesh]:[]),...(this.facadeDetails?[this.facadeDetails.mesh]:[])]) {
       this.scene.remove(mesh)
       mesh.geometry.dispose()
     }
     this.fences = null
+    this.facadeDetails = null
   }
 }
 
@@ -502,6 +538,7 @@ export class ChunkBatcher {
   private lastHorizon = NaN
   private lastBuildingLod = NaN
   private lastStreetRadius = NaN
+  private lastDetailDist = -1
   private frustum = new THREE.Frustum()
   private projScreen = new THREE.Matrix4()
   private pt = new THREE.Vector3()
@@ -526,6 +563,22 @@ export class ChunkBatcher {
       }
     }
     return nearest
+  }
+
+  /** IDOK-653: every parked bike within `reach` of x/z, from source data (the rendered set stops 30 m from the camera). */
+  bikesWithin(x:number,z:number,reach:number):{id:string;x:number;y:number;z:number}[] {
+    const out:{id:string;x:number;y:number;z:number}[]=[]
+    for(const {tile,parked} of this.items.values()){
+      if(x<tile.x-reach||x>tile.x+256+reach||z<tile.z-reach||z>tile.z+256+reach)continue
+      for(let offset=0;offset<parked.length;offset+=16){
+        const east=parked[offset+12],south=parked[offset+14]
+        if((east-x)**2+(south-z)**2>reach*reach)continue
+        const id=`${tile.x}:${tile.z}:${offset/16}`
+        if(this.takenBikes.has(id)||vehicleForbiddenAt(east,south)||isTianyuanExcludedParkedBike(east,south)||isWangchengDrinksExcludedParkedBike(east,south)||busShelterClearsParked(parked,offset/16))continue
+        out.push({id,x:east,y:parked[offset+13],z:south})
+      }
+    }
+    return out
   }
 
   takeBike(id:string){
@@ -563,14 +616,17 @@ export class ChunkBatcher {
 
   add(input:TileBatchInput) {
     const {tile} = input
-    for(const geom of [input.tunnelLining,input.tunnelLights])if(geom){
+    for(const geom of [input.tunnelLining,input.galleryLining,input.tunnelLights])if(geom){
       shiftPositions(geom,tile.x,tile.z);this.tunnelDirty=true
     }
     if(input.walls) shiftPositions(input.walls,tile.x,tile.z)
+    if(input.facadeDetails) shiftPositions(input.facadeDetails,tile.x,tile.z)
     if(input.bridge) shiftPositions(input.bridge,tile.x,tile.z)
     if(input.streetSurface) shiftPositions(input.streetSurface,tile.x,tile.z)
+    if(input.streetLining) shiftPositions(input.streetLining,tile.x,tile.z)
     if(input.streetFence) shiftPositions(input.streetFence,tile.x,tile.z)
     for(const mats of [input.furnitureMatrices,input.parked])for(let i=0;i<mats.length;i+=16) { mats[i+12]+=tile.x; mats[i+14]+=tile.z }
+    addLamps(tile,input.furnitureMatrices)
     input.parked = filterExcludedParkedBikes(input.parked)
     this.items.set(tile,input)
     const key = bucketKey(tile)
@@ -580,14 +636,18 @@ export class ChunkBatcher {
     bucket.dirty = true
   }
 
-  replaceWalls(tile:Tile, nextWalls:THREE.BufferGeometry|null, nextMaxY?:number) {
+  replaceWalls(tile:Tile, nextWalls:THREE.BufferGeometry|null, nextMaxY?:number, nextFacadeDetails?:THREE.BufferGeometry|null) {
     const item = this.items.get(tile)
     if(!item) return
     const prev = item.walls
+    const prevDetails = item.facadeDetails
     if(nextWalls) shiftPositions(nextWalls, tile.x, tile.z)
+    if(nextFacadeDetails) shiftPositions(nextFacadeDetails, tile.x, tile.z)
     item.walls = nextWalls
+    if(nextFacadeDetails !== undefined) item.facadeDetails = nextFacadeDetails
     if(nextMaxY !== undefined) item.maxY = nextMaxY
     prev?.dispose()
+    if(nextFacadeDetails !== undefined) prevDetails?.dispose()
     const bucket = this.buckets.get(bucketKey(tile))
     if(bucket) bucket.dirty = true
     this.furnitureStale = true
@@ -607,8 +667,10 @@ export class ChunkBatcher {
   }
 
   remove(tile:Tile) {
-    if(this.items.get(tile)?.tunnelLining)this.tunnelDirty=true
+    const item=this.items.get(tile)
+    if(item?.tunnelLining||item?.galleryLining||item?.tunnelLights)this.tunnelDirty=true
     if(!this.items.delete(tile)) return
+    removeLamps(tile)
     const key = bucketKey(tile)
     const bucket = this.buckets.get(key)
     if(!bucket) return
@@ -630,7 +692,8 @@ export class ChunkBatcher {
   private rebuildDirty(focus?:{x:number; z:number}) {
     if(this.tunnelDirty){
       const items=[...this.items.values()]
-      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining:geom})=>geom?[{tile,geom}]:[]), focus)
+      this.tunnelLining.rebuild(items.flatMap(({tile,tunnelLining,galleryLining})=>
+        [tunnelLining,galleryLining].flatMap(geom=>geom?[{tile,geom}]:[])), focus)
       this.tunnelLights.rebuild(items.flatMap(({tile,tunnelLights:geom})=>geom?[{tile,geom}]:[]), focus)
       this.tunnelDirty=false
     }
@@ -643,9 +706,12 @@ export class ChunkBatcher {
   }
 
   update(focus:THREE.Vector3, camera:THREE.PerspectiveCamera, mirrorLevel=148, range?:{cullHorizon?:number; buildingFarLod?:number; streetRadius?:number}) {
+    updateLampPools(camera.position.x,camera.position.z)
     const cullHorizon = range?.cullHorizon ?? look.fogHorizonTo
     const buildingFarLod = range?.buildingFarLod ?? 280
     const streetRadius = range?.streetRadius ?? 300
+    const detailQ = getCityUpgradeQuality()
+    const detailDist = (!isCityUpgradeEnabled() || camera.position.y > 220) ? 0 : detailQ === 'low' ? 48 : detailQ === 'high' ? 105 : 78
     if(!this.items.size) {
       this.rebuildDirty(focus)
       if(this.furniture) this.furniture.visible = false
@@ -658,12 +724,13 @@ export class ChunkBatcher {
       cullHorizon!==this.lastHorizon ||
       buildingFarLod!==this.lastBuildingLod ||
       streetRadius!==this.lastStreetRadius ||
+      detailDist!==this.lastDetailDist ||
       !(mirrorLevel===this.lastMirror || (Number.isFinite(mirrorLevel) && Number.isFinite(this.lastMirror) && Math.abs(mirrorLevel-this.lastMirror)<.5))
     if(!moved && !this.anyDirty() && !this.furnitureStale) return
 
     this.rebuildDirty(focus)
     this.lastFocus.copy(focus); this.lastPos.copy(camera.position); this.lastQuat.copy(camera.quaternion); this.lastMirror = mirrorLevel
-    this.lastHorizon = cullHorizon; this.lastBuildingLod = buildingFarLod; this.lastStreetRadius = streetRadius
+    this.lastHorizon = cullHorizon; this.lastBuildingLod = buildingFarLod; this.lastStreetRadius = streetRadius; this.lastDetailDist = detailDist
     camera.updateMatrixWorld()
     this.frustum.setFromProjectionMatrix(this.projScreen.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     const mirrorOn = Number.isFinite(mirrorLevel) && camera.position.y>=mirrorLevel+.2 && camera.position.y<=4000
@@ -671,6 +738,7 @@ export class ChunkBatcher {
     const visibleChunks = new Set<Tile>()
     const farBuildings = new Set<Tile>()
     const visibleStreets = new Set<Tile>()
+    const nearDetails = new Set<Tile>()
     let furnMask = ''
 
     for(const [tile, item] of this.items) {
@@ -689,6 +757,10 @@ export class ChunkBatcher {
       if(vis) {
         visibleChunks.add(tile)
         if(this.pt.set(cx,cy,cz).distanceTo(camera.position)-radius>buildingFarLod)farBuildings.add(tile)
+        if(detailDist > 0 && item.facadeDetails) {
+          const edgeDist = Math.hypot(Math.max(0, Math.abs(camera.position.x - cx) - 128), Math.max(0, Math.abs(camera.position.z - cz) - 128))
+          if(edgeDist <= detailDist) nearDetails.add(tile)
+        }
         const nearStreet = Math.hypot(
           Math.max(0,Math.abs(focus.x-cx)-128),
           Math.max(0,Math.abs(focus.z-cz)-128),
@@ -703,7 +775,7 @@ export class ChunkBatcher {
       furnMask += '0'
     }
 
-    for(const bucket of this.buckets.values()) bucket.cull(visibleChunks,farBuildings,visibleStreets)
+    for(const bucket of this.buckets.values()) bucket.cull(visibleChunks,farBuildings,visibleStreets,nearDetails)
     this.tunnelLining.cull(visibleChunks)
     this.tunnelLights.cull(visibleStreets)
 
@@ -729,10 +801,13 @@ export class ChunkBatcher {
         }
         if(tileDistance<=32){
           for(let index=0;index<item.parked.length/16;index++)if(near(item.parked,index)&&(!this.takenBikes.size||!this.takenBikes.has(`${tile.x}:${tile.z}:${index}`))&&!busShelterClearsParked(item.parked,index))bikes.push(index)
-          for(let index=item.railLodCount;index<item.detailCount;index++){
+          for(let index=item.railLodCount;index<(item.sleeperStart??item.detailCount);index++){
             if(hideOldShops && isCityUpgradeExcludedShopBox(item.furnitureMatrices,index,tileUpgraded))continue
             if(near(item.furnitureMatrices,index))boxes.push(index)
           }
+        }
+        if(tileDistance<=62 && item.sleeperStart!==undefined){
+          for(let index=item.sleeperStart;index<item.detailCount;index++)if(near(item.furnitureMatrices,index,60))boxes.push(index)
         }
         return {item,bikes,boxes}
       })
@@ -741,6 +816,9 @@ export class ChunkBatcher {
         if(this.parked){this.scene.remove(this.parked);this.parked.dispose()}
         const bike=vehicleModel('bike',1)
         this.parked=new THREE.InstancedMesh(bike.geometry,bike.material,2**Math.ceil(Math.log2(count)))
+        // IDOK-653: 停放的共享单车/电动车是 InstancedMesh，没有逐车节点；给个名字让遥控画面
+        // 能从 instanceMatrix 里读出世界坐标，作为可挂载目标。
+        this.parked.name='G2 parked bikes'
         this.parked.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(this.parked.instanceMatrix.count*3),3)
         const shared=new THREE.Color(look.streets.sharedBike),privateBike=new THREE.Color(0xffffff)
         for(let index=0;index<this.parked.instanceMatrix.count;index++)this.parked.setColorAt(index,Math.floor(index/3)%3===0?shared:privateBike)

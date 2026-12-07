@@ -1,24 +1,47 @@
+import {getIdentity} from './lib/identity'
 import {getPlayMode} from './game/play-mode'
+import {compactFaultFrames, isUserScriptThrow} from './lib/error-normalize'
 import {sessionMetrics, visitor, vitals} from './session-metrics'
-import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
+import {describeRejectionReason, installExpectedAbortGuard, isCrossOriginScriptError, isInjectedBrowserScriptError, isInjectedBrowserScriptFile, isExpectedAbort, isThirdPartyWebViewError, sendTelemetryPayload} from './lib/error-normalize'
 import type {WebGLRenderer} from 'three'
 import {breadcrumb, captureSignal, setSentryState} from './sentry'
 import {isRendererContextLost} from './shader-warmup'
+import {createSystemWindow, type SystemFrame} from './system-times'
+import {replayMode} from './sim/replay-guard'
+import {supportsWebGL2} from './lib/gpu-probe'
 
 // Idempotent fallback if telemetry is loaded outside entry.ts/sentry-boot.ts.
 installExpectedAbortGuard()
 
-const enabled = typeof crypto.randomUUID==='function' && Math.random() < Number(import.meta.env.VITE_TELEMETRY_SAMPLE_RATE ?? 1)
+const sampleRate = (import.meta as {env?: Record<string, string | undefined>}).env?.VITE_TELEMETRY_SAMPLE_RATE
+const hasBrowserEnv = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof navigator !== 'undefined' && typeof screen !== 'undefined' && typeof location !== 'undefined'
+// IDOK-936: a replay must not report funnel, mission or perf events (docs/replay.md).
+const enabled = hasBrowserEnv && !replayMode && typeof crypto?.randomUUID === 'function' && Math.random() < Number(sampleRate ?? 1) // rng:net
 const sid = enabled ? crypto.randomUUID() : ''
 type Fields = Record<string, string | number>
 const context: Fields = {}
-const queue: Fields[] = []
+// 每行带上记录当时的身份快照：登录/切换账号/登出时不会把队列里旧账号的事件算到新账号头上（IDOK-835）。
+type IdentitySnapshot = {uid?: string; nick?: string; fp?: string}
+const queue: {event: Fields; id: IdentitySnapshot}[] = []
 const percentile = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] ?? 0
 type State = {mode:string;x:number;z:number;chunks:number}
 let currentState:(()=>State)|undefined
 const session=enabled?sessionMetrics(()=>currentState?.()):undefined
+/** Message and the first five frames as file:line:column (IDOK-627). Query strings and addresses are left out, and the
+ *  length keeps any single row well inside the 4 KB request limit. */
+function faultDetail(reason:unknown):Fields {
+  if(reason===undefined||reason===null)return {}
+  const text=reason instanceof Error?[reason.name,reason.message].filter(Boolean).join(': '):describeRejectionReason(reason).summary
+  const message=Array.from(text.replace(/\p{C}+/gu,' ').replace(/[?#][^\s"')]*/g,'').replace(/\S+@\S+/g,'…').trim()).slice(0,160).join('')
+  const frames=reason instanceof Error?compactFaultFrames(reason.stack??''):[]
+  return {...(message?{message}:{}),...(frames.length?{stack:frames.join('|')}:{})}
+}
 export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
-  if(!enabled)return
+  if(!enabled||isUserScriptThrow(reason)||isThirdPartyWebViewError(reason))return
+  // 壳浏览器注入脚本（如 UC 的 ucbrowser_script.js）冒泡上来的错误不记遥测（IDOK-792 C）
+  if(isInjectedBrowserScriptError(reason,typeof location!=='undefined'?location.origin:''))return
+  // 非 Error 的抛法拿不到栈，只能看文件名（IDOK-794 #7）
+  if(isInjectedBrowserScriptFile(filename))return
   let signatureSource=''
   if(!filename && reason!==undefined){
     const info=describeRejectionReason(reason)
@@ -29,13 +52,17 @@ export function fault(errorKind:string,filename='',line=0,reason?:unknown) {
   const key=file?file+':'+line:(signatureSource||':0')
   let hash=2166136261
   for(const c of key) hash=Math.imul(hash^c.charCodeAt(0),16777619)
-  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0')})
+  record('error',{count:1,errorKind,signature:(hash>>>0).toString(16).padStart(8,'0'),...faultDetail(reason)})
 }
 export function record(kind: string, fields: Fields) {
   if (!enabled || queue.length>=512)return
   const s=currentState?.()
   const grid=s?Math.floor(s.x/250)+','+Math.floor(s.z/250):''
-  queue.push({kind,mode:s?.mode??'menu',grid,...fields})
+  const identity = getIdentity()
+  queue.push({
+    event: {kind,mode:s?.mode??'menu',grid,...fields},
+    id: {uid:identity?.uid, nick:identity?.nickname, fp:identity?.fp},
+  })
   // 同一条遥测也留一份给 Sentry 当 breadcrumb：出错时能看到当时的动作序列
   breadcrumb(kind, s ? {...fields, mode:s.mode, grid} : fields)
 }
@@ -45,18 +72,50 @@ export function operation(kind: string, start: number, completed=true) {
   record(kind, {ms: Math.round(performance.now() - start)})
 }
 
+// 进城阶段（IDOK-495）和新手漏斗玩法步骤（IDOK-939）独立成批：旧后端不认识新 step 时只拒收这一批。
+const LOADING_FUNNEL_STEPS = new Set(['manifestReady', 'landmarkReady', 'firstChunk', 'firstMove', 'firstBoard', 'firstJob', 'firstMissionDone', 'firstSpend'])
+// 分系统耗时（kind=systems，perf-budget §4.2）和玩法循环（kind=mission，IDOK-938）也各自单独成批：后端未上线时只丢这一批。
+const batchGroup = (event: Fields) => isLoadingFunnel(event) ? 1 : event.kind === 'systems' ? 2 : event.kind === 'mission' ? 3 : 0
+const isLoadingFunnel = (event: Fields) =>
+  event.kind === 'funnel' && typeof event.step === 'string' && LOADING_FUNNEL_STEPS.has(event.step)
+
+// 身份会随登录/登出变化。只把该行记录时的身份写进它自己的请求，不再用「发送时」的身份
+// 覆盖整批（IDOK-835）。
+function identityContext(id: IdentitySnapshot): Fields {
+  const out: Fields = {}
+  if (id.uid) out.uid = id.uid
+  if (id.nick) out.nick = id.nick
+  if (id.fp) out.device_fp = id.fp
+  return out
+}
+const identityKey = (id: IdentitySnapshot) => `${id.uid ?? ''}\u0000${id.nick ?? ''}\u0000${id.fp ?? ''}`
+
 function flush() {
-  while (queue.length) {
-    const rows: Fields[] = []
-    let blob = new Blob()
-    for (const event of queue) {
-      const next = new Blob([JSON.stringify({sid, context, rows:[...rows,event]})], {type:'application/json'})
-      if (next.size > 3900) break
-      rows.push(event)
-      blob = next
+  // 灰度兼容：新增进城阶段 funnel（manifestReady/landmarkReady/firstChunk）独立分批上报，
+  // 避免前端先于旧版后端灰度时 rows.every(...) 拒收整批而丢失 playable / vitals / session。
+  // 身份不同的行也分开成批：同一批只能有一份 context，否则会跨账号串数据。
+  for (const group of [0, 1, 2, 3]) {
+    while (true) {
+      const indices: number[] = []
+      const rows: Fields[] = []
+      let blob: Blob | null = null
+      let batchIdentity: string | null = null
+      for (let i = 0; i < queue.length; i++) {
+        const line = queue[i]
+        if (batchGroup(line.event) !== group) continue
+        const key = identityKey(line.id)
+        if (batchIdentity === null) batchIdentity = key
+        else if (key !== batchIdentity) continue
+        const payload = {...context, ...identityContext(line.id)}
+        const next = new Blob([JSON.stringify({sid, context: payload, rows:[...rows, line.event]})], {type:'application/json'})
+        if (next.size > 3900) break
+        indices.push(i)
+        rows.push(line.event)
+        blob = next
+      }
+      if (!rows.length || !blob || !sendTelemetryPayload('/api/t', blob)) break
+      for (let k = indices.length - 1; k >= 0; k--) queue.splice(indices[k], 1)
     }
-    if (!rows.length || !sendTelemetryPayload('/api/t', blob)) break
-    queue.splice(0, rows.length)
   }
 }
 
@@ -102,7 +161,13 @@ if (enabled) {
   Object.assign(context,{device:/Mobile|Android/i.test(ua)?'mobile':'desktop',os:/Android|iPhone|iPad|Windows|Mac OS X|Linux/i.exec(ua)?.[0]??'other',
     browser:/Edg|Firefox|Chrome|Safari/.exec(ua.replace(/.*(Edg\/)/,'$1'))?.[0]??'other',
     cores:nav.hardwareConcurrency,memory:nav.deviceMemory,width:screen.width,height:screen.height,dpr:devicePixelRatio,
-    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default'})
+    effectiveType:nav.connection?.effectiveType,rtt:nav.connection?.rtt,downlink:Number.isFinite(nav.connection?.downlink)?nav.connection?.downlink:undefined,quality:'default',
+    ua:ua.slice(0,180)})
+  // IDOK-1182: 内核拿不到 WebGL 2 时根本进不了游戏，instrument() 也就永远不会跑；那时这条会话以前不带 webgl2。
+  // 探一次要建一个用完即弃的上下文（5～30 ms），放到首屏之后，别占标题页的关键路径；入口拦截和显卡引导共用这份缓存。
+  const probeWebgl2=()=>{context.webgl2=Number(supportsWebGL2())}
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(probeWebgl2,{timeout:1200})
+  else setTimeout(probeWebgl2,600)
   const compiledSha = typeof __BUILD_SHA__ === 'string' && __BUILD_SHA__ ? __BUILD_SHA__.slice(0, 64) : ''
   if (compiledSha) context.build = compiledSha
   else void fetch('/version.json').then(r=>r.json()).then(v=>{context.build=String(v.sha).slice(0,64)}).catch(()=>{})
@@ -147,7 +212,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   const onContextLost = (event: Event) => {
     // Always prevent default so the browser is allowed to restore the WebGL context even if called standalone.
     event.preventDefault()
-    captureSignal('WebGL context lost', {
+    // 上下文丢失多数会自动恢复：只留 breadcrumb，恢复失败时由 main.ts 的看门狗另报一条（IDOK-715 H/9/W）
+    breadcrumb('webglContextLost', {
       webgl2: Number(renderer.capabilities.isWebGL2),
       dpr: window.devicePixelRatio,
       drawingBufferWidth: renderer.domElement.width,
@@ -166,10 +232,8 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
   }
   renderer.domElement.addEventListener('webglcontextlost', onContextLost)
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored)
-  if (!enabled) return () => {
-    renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
-    renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
-  }
+  // 未采样的会话：返回的是每帧采样回调，必须是空操作，上面的上下文丢失监听要一直留着（IDOK-1149）。
+  if (!enabled) return (_elapsed: number, _systems?: SystemFrame) => {}
   currentState=state
   context.webgl2=Number(renderer.capabilities.isWebGL2)
   if (!isRendererContextLost(renderer)) {
@@ -178,6 +242,7 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
     if(ext) context.gpu=String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)).replace(/[^\p{L}\p{N} (),.:_+/@\[\]-]/gu,' ').slice(0,160)
   }
   let frames:number[]=[]
+  const systems=createSystemWindow()
   setInterval(()=>{
     const s=state()
     const sum=frames.reduce((a,b)=>a+b,0)
@@ -186,7 +251,11 @@ export function instrument(renderer: WebGLRenderer, state:()=>State) {
     record('window',{fps:sum?frames.length*1000/sum:0,frameP95:percentile(frames.sort((a,b)=>a-b),.95),
       longFrames:frames.filter(ms=>ms>50).length,calls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
       ...renderer.info.memory,chunks:s.chunks,...(heap===undefined?{}:{heap})})
+    const p95=systems.summary()
+    if(p95)record('systems',p95)
     frames=[]
   },10000)
-  return (ms:number)=>{if(ms>0&&!document.hidden&&frames.length<10000)frames.push(ms)}
+  return (ms:number,frame?:SystemFrame)=>{
+    if(ms>0&&!document.hidden&&frames.length<10000){frames.push(ms);if(frame)systems.push(frame)}
+  }
 }

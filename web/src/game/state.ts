@@ -20,6 +20,7 @@ import {
   type PersistedEbikeUpgrades,
   type PersistedEbikeVisual,
 } from './catalog'
+import {checkWrite} from '../state-owner'
 
 export type {
   OutfitSlot,
@@ -63,6 +64,8 @@ export interface ActiveMissionState {
   stepIndex?: number
   stepCount?: number
   rewardPreview?: number
+  /** 米粉外卖：骑电动车/步行送达的预览赏金（骑手补贴） */
+  riderRewardPreview?: number
   canAbandon?: boolean
   frozen?: boolean
 }
@@ -72,11 +75,15 @@ export interface OwnedPersonalEbike {
   modelId: PersonalEbikeModelId
   nickname?: string
   purchasedAt: number
+  parking?: {x:number; y:number; z:number; yaw:number}
+  lastRiddenAt?: number
   batteryPct: number // 0..100
   durabilityPct: number // 0..100
   odometerKm: number
   upgrades: PersistedEbikeUpgrades
   visual: PersistedEbikeVisual
+  /** IDOK-1115：这辆车买过的外观商品 id（EBIKE_VISUAL_CATALOG），换装不丢、再装不收费。 */
+  ownedVisualIds: string[]
 }
 
 export interface ActiveTestRideState {
@@ -107,7 +114,7 @@ export interface GarageState {
 
 export interface ActiveShopState {
   shopId: string
-  kind: 'clothing' | 'ebike'
+  kind: 'clothing' | 'ebike' | 'smoke'
   openedAt: number
 }
 
@@ -147,7 +154,7 @@ export type GameEvent =
   | {type: 'crash'; severity: number; vehicleId?: string}
   // ---- Stage 1 incremental events ----
   | {type: 'money:change'; delta: number; balance: number; reason: string; txId: string}
-  | {type: 'shop:open'; shopId: string; kind: 'clothing' | 'ebike'}
+  | {type: 'shop:open'; shopId: string; kind: 'clothing' | 'ebike' | 'smoke'}
   | {type: 'shop:close'; shopId: string; reason: 'user' | 'esc' | 'fly' | 'teleport' | 'testride'}
   | {type: 'shop:preview'; shopId: string; itemType: 'outfit' | 'outfit_preset' | 'ebike' | 'ebike_mod'; itemId: string}
   | {type: 'shop:buy'; shopId: string; itemType: string; itemId: string; price: number; txId: string}
@@ -356,6 +363,7 @@ export function _commitPersistedSlice(patch: {
   missionsDone?: string[]
   bumpWalletSeq?: boolean
 }): void {
+  checkWrite('wallet', 'wallet')
   const changed = new Set<keyof GameState>()
   let nextMoney = state.money
   if (patch.money !== undefined) {
@@ -380,7 +388,7 @@ export function _commitPersistedSlice(patch: {
     const vehiclesCopy: Record<string, OwnedPersonalEbike> = {}
     const src = patch.garage.vehicles ?? state.garage.vehicles
     for (const [id, v] of Object.entries(src)) {
-      vehiclesCopy[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}}
+      vehiclesCopy[id] = {...v, upgrades: {...v.upgrades}, visual: {...v.visual}, ownedVisualIds: [...(v.ownedVisualIds ?? [])]}
     }
     nextGarage = {
       ...state.garage,

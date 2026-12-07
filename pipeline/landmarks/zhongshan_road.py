@@ -180,85 +180,196 @@ def _street_facade(m: Builder, p0, p1, nx_sign, y0, ground_h, total_h, wall_mat,
 
 
 def _bus_shelter(m: Builder, x, y0, z, yaw, station_key='bus_shizijie', *, graded=False):
-    """Guilin Zhongshan Road modern transit bus shelter + CJK station totem."""
+    """Guilin Zhongshan Road authentic brushed-stainless transit shelter + 1:1 lightbox totem."""
     # Local +X of pose points toward carriageway; local +Z runs along sidewalk.
     m.pose = (x, y0, z, yaw)
     from plaza_seam import civic_plaza
-    outline = m._transform([[-1.25,0,-5.6],[1.25,0,-5.6],[1.25,0,5.6],[-1.25,0,5.6]])[:,::2]
-    m.pose = (0,0,0,0)
+    outline = m._transform([[-1.25, 0, -5.6], [1.25, 0, -5.6], [1.25, 0, 5.6], [-1.25, 0, 5.6]])[:, ::2]
+    m.pose = (0, 0, 0, 0)
     paving_start = len(m.tiled['pave'])
-    civic_plaza(m,outline,refine_outer=True)
+    civic_plaza(m, outline, refine_outer=True)
     paving = [triangle for batch, _ in m.tiled['pave'][paving_start:] for triangle in batch]
 
+    # Real Guilin outdoor transit PBR material palette (natural lower-saturation street realism)
+    ST_ARGS = ('bus_stainless', 'B_bus_stainless', [196, 200, 204, 255])
+    ST_PBR = dict(roughness=0.34, metallic=0.22)
+    FR_ARGS = ('bus_frame', 'B_bus_frame', [76, 82, 88, 255])
+    FR_PBR = dict(roughness=0.42, metallic=0.18)
+    BL_ARGS = ('bus_blue', 'B_bus_blue', [46, 88, 122, 255])
+    BL_PBR = dict(roughness=0.38, metallic=0.10, emissive=[0.03, 0.06, 0.09])
+    BL_LIT_ARGS = ('bus_blue_lit', 'B_bus_blue_lit', [46, 88, 122, 255])
+    LED_ARGS = ('bus_canopy_led_lit', 'B_bus_canopy_led_lit', [242, 230, 206, 255])
+    LED_PBR = dict(roughness=0.22, metallic=0.0, emissive=[0.92, 0.80, 0.58])
+    SOFFIT_ARGS = ('bus_soffit_lit', 'B_bus_soffit_lit', [206, 210, 214, 255])
+    SOFFIT_PBR = dict(roughness=0.50, metallic=0.10, emissive=[0.16, 0.13, 0.09])
+
     def pavement(sx, sz):
-        east, _, south = m._transform([[sx,0,sz]])[0]
-        height = m.surface.ground(east,south)
+        east, _, south = m._transform([[sx, 0, sz]])[0]
+        height = m.surface.ground(east, south)
         for triangle in paving:
             start, second, third = triangle
-            edges = np.array([second-start, third-start])
-            matrix = edges[:,[0,2]].T
+            edges = np.array([second - start, third - start])
+            matrix = edges[:, [0, 2]].T
             if abs(np.linalg.det(matrix)) < 1e-10:
                 continue
-            weights = np.linalg.solve(matrix, [east-start[0],south-start[2]])
-            if min(weights) >= -1e-8 and sum(weights) <= 1+1e-8:
-                height = max(height, start[1] + weights @ edges[:,1])
+            weights = np.linalg.solve(matrix, [east - start[0], south - start[2]])
+            if min(weights) >= -1e-8 and sum(weights) <= 1 + 1e-8:
+                height = max(height, start[1] + weights @ edges[:, 1])
         return height
 
     def place_roof_or_totem(samples):
-        m.pose = (x,y0,z,yaw)
+        m.pose = (x, y0, z, yaw)
         if graded:
             rise = max(m.feet_at_grade(samples)) + .195
-            m.pose = (x,y0+rise,z,yaw)
+            m.pose = (x, y0 + rise, z, yaw)
 
-    place_roof_or_totem([[sx,0,sz] for sx in (-1.25,1.25) for sz in (-5.6,0,5.6)])
-    for sz in (-4.6, -1.5, 1.5, 4.6):
-        base=m.feet_at_grade([[-.82,0,sz]])[0]-.035
-        m.beam([-0.82, base, sz], [-0.82, 2.95, sz], 0.08, 'bronze', sections=6, collide=True)
-    m.box(0.05, 2.95, 0, 2.65, 0.16, 11.2, 'alum')
-    m.box(0.12, 3.11, 0, 2.45, 0.08, 10.9, 'white')
+    # 1. Twin brushed-stainless tubular column pairs + charcoal flanges + cantilever brackets
+    place_roof_or_totem([[sx, 0, sz] for sx in (-1.25, 1.25) for sz in (-5.6, 0, 5.6)])
+    col_zs = (-4.60, -1.55, 1.55, 4.60)
+    for sz in col_zs:
+        base_back = m.feet_at_grade([[-0.94, 0, sz]])[0] - 0.04
+        base_front = m.feet_at_grade([[-0.70, 0, sz]])[0] - 0.04
+        # Base flange plate grounded cleanly onto paving
+        m.part_box(-0.82, 0.0, sz, 0.36, 0.075, 0.18, *FR_ARGS, **FR_PBR, collide=True, footing=True)
+        # Parallel twin brushed-stainless tubes (Guilin Route 10 shelter signature)
+        m.part_beam([-0.94, base_back, sz], [-0.94, 2.86, sz], 0.036, *ST_ARGS, sections=10, **ST_PBR, collide=True)
+        m.part_beam([-0.70, base_front, sz], [-0.70, 2.86, sz], 0.036, *ST_ARGS, sections=10, **ST_PBR, collide=True)
+        # Tie collars + slender cantilever diagonal arm supporting slim roof
+        m.part_box(-0.82, 0.66, sz, 0.24, 0.035, 0.06, *ST_ARGS, **ST_PBR)
+        m.part_box(-0.82, 2.34, sz, 0.24, 0.04, 0.065, *ST_ARGS, **ST_PBR)
+        m.part_beam([-0.70, 2.46, sz], [0.46, 2.84, sz], 0.024, *ST_ARGS, sections=8, **ST_PBR)
+        # Transverse cantilever roof rib tying columns to front beam
+        m.part_box(0.04, 2.81, sz, 2.26, 0.075, 0.07, *FR_ARGS, **FR_PBR)
 
-    # Back route-map & transit lightboxes facing +X toward waiting passengers
-    for sz, col in ((-3.1, 'blue'), (0.0, 'white'), (3.1, 'red')):
-        grade = max(pavement(-.78,sz+end) for end in (-1.19,0,1.19)) if graded else y0
-        m.pose = (x,grade,z,yaw)
-        for sign in (-1,1):
-            m.box(-.82,.08,sz+sign*.92,.14,2.34,.13,'bronze',footing=True)
-        if graded:
-            vertices, faces = [], [(0,2,1),(0,3,2)]
-            for along in np.linspace(sz-1.19,sz+1.19,13):
-                offset = len(vertices)
-                vertices.extend([[-.87,pavement(-.87,along)-grade+.10,along],
-                                 [-.69,pavement(-.69,along)-grade+.10,along],
-                                 [-.69,2.37,along],[-.87,2.37,along]])
-                if offset:
-                    for corner in range(4):
-                        first = offset-4+corner
-                        second = offset-4+(corner+1)%4
-                        faces.extend([(first,second,second+4),(first,second+4,first+4)])
-            faces.extend([(offset,offset+1,offset+2),(offset,offset+2,offset+3)])
-            m.mesh(vertices,faces,'dark',collide=True)
-        else:
-            m.box(-0.78, 0.52, sz, 0.18, 1.85, 2.38, 'dark', collide=True)
-        if m.detail:
-            m.box(-0.67, 0.65, sz, 0.04, 1.58, 2.16, col)
-    if graded:
-        for centre in (-.25,.85,1.95):
-            grade = max(pavement(sx,centre+end) for sx in (-.40,-.04) for end in (-.24,0,.24))
-            m.pose = (x,grade,z,yaw)
-            m.box(-.22,.34,centre,.36,.08,.48,'alum',collide=True)
-            for end in (-.18,.18):
-                m.box(-.22,0,centre+end,.32,.34,.10,'dark',footing=True)
-    else:
-        m.pose = (x,y0,z,yaw)
-        m.box(-0.22, 0.48, 0.0, 0.46, 0.08, 4.4, 'alum', collide=True)
-        for bz in (-1.8, 0.0, 1.8):
-            m.box(-0.22, 0.08, bz, 0.40, 0.40, 0.12, 'dark',footing=True)
+    # 2. Slim double-layer pitched aluminum-stainless canopy (~0.075 m thin, airy 2.80 m clearance)
+    m.part_box(-0.82, 2.78, 0.0, 0.28, 0.08, 10.9, *FR_ARGS, **FR_PBR)
+    m.part_box(0.86, 2.84, 0.0, 0.12, 0.06, 10.9, *FR_ARGS, **FR_PBR)
+    # Pitched slim stainless canopy roof deck (rear y=2.86 -> front y=2.93, thick=0.065 m)
+    rx0, rx1 = -1.12, 1.22
+    rz0, rz1 = -5.55, 5.55
+    rb0, rb1, rt = 2.86, 2.93, 0.065
+    roof_v = [
+        (rx0, rb0, rz0), (rx1, rb1, rz0), (rx1, rb1, rz1), (rx0, rb0, rz1),
+        (rx0, rb0 + rt, rz0), (rx1, rb1 + rt, rz0), (rx1, rb1 + rt, rz1), (rx0, rb0 + rt, rz1),
+    ]
+    roof_f = [
+        (4, 7, 6), (4, 6, 5), (0, 1, 2), (0, 2, 3),
+        (3, 2, 6), (3, 6, 7), (1, 0, 4), (1, 4, 5),
+        (2, 1, 5), (2, 5, 6), (0, 3, 7), (0, 7, 4),
+    ]
+    m.part_mesh(roof_v, roof_f, *ST_ARGS, **ST_PBR)
+    # Slim charcoal perimeter fascia trim + translucent skylight strip along upper roof center
+    m.part_box(-1.13, 2.85, 0.0, 0.04, 0.085, 11.12, *FR_ARGS, **FR_PBR)
+    m.part_box(1.22, 2.92, 0.0, 0.04, 0.085, 11.12, *FR_ARGS, **FR_PBR)
+    for ez in (-5.55, 5.55):
+        m.part_box(0.05, 2.885, ez, 2.38, 0.08, 0.04, *FR_ARGS, **FR_PBR)
+    if m.detail:
+        m.box(0.08, 2.96, 0.0, 0.96, 0.025, 10.2, 'white')
+    # Subtle under-eave warm-white linear LED strips + warm ceiling wash panel (zero extra dynamic lights)
+    m.part_box(0.05, 2.86, 0.0, 1.80, 0.014, 10.6, *SOFFIT_ARGS, **SOFFIT_PBR)
+    for lx_led in (-0.24, 0.56):
+        m.part_box(lx_led, 2.838, 0.0, 0.085, 0.022, 10.2, *LED_ARGS, **LED_PBR)
+    # Full-width Guilin cobalt-blue front eave fascia spanning entire 11.12 m shelter + crisp center 3.60 x 0.24 m name lightbox
+    m.part_box(1.20, 2.775, 0.0, 0.11, 0.25, 11.12, *BL_LIT_ARGS, **BL_PBR)
+    m.part_box(1.20, 2.75, 0.0, 0.125, 0.026, 11.14, *FR_ARGS, **FR_PBR)
+    m.part_box(1.20, 3.025, 0.0, 0.125, 0.026, 11.14, *ST_ARGS, **ST_PBR)
+    m.bus_sign_quad(1.264, 2.78, 0.0, 3.60, 0.24, 'fascia_szj', facing='+x')
 
-    # Tall double-sided bus-stop totem ('十字街' / '阳桥') facing along sidewalk (+Z / -Z)
-    place_roof_or_totem([[.76,0,5.25]])
-    m.box(0.76, 0.08, 5.25, 0.72, 2.82, 0.16, 'dark', collide=True,footing=True)
-    m.sign_quad(0.76, 1.15, 5.35, 0.66, 1.68, station_key, double_sided=True)
-    m.box(0.76, 0.18, 5.25, 0.66, 0.92, 0.18, 'blue')
+    # 3. Three level-aligned brushed-stainless & tempered-glass back lightboxes facing +X
+    #    Mounted at a single unified shelter datum (parallel to the canopy, zero stepped drop on slope)
+    #    while twin grounded pedestal legs telescope cleanly down into local sloped paving.
+    place_roof_or_totem([[sx, 0, sz] for sx in (-1.25, 1.25) for sz in (-5.6, 0, 5.6)])
+    lb_base_y = 0.22 if graded else 0.56
+    for sz, lb_key in ((-3.08, 'lb_scenic'), (0.0, 'lb_routes'), (3.08, 'lb_map')):
+        # Dual charcoal grounded pedestal legs reaching down to exact local paving - 0.04 m
+        for leg_s in (-1, 1):
+            leg_z = sz + leg_s * 0.90
+            leg_bot = m.feet_at_grade([[-0.78, 0, leg_z]])[0] - 0.04
+            m.part_box(-0.78, leg_bot, leg_z, 0.14, (lb_base_y + 0.06) - leg_bot, 0.14, *FR_ARGS, **FR_PBR, collide=True)
+        # Brushed-stainless lightbox cabinet + charcoal inner glazing bezel (all 3 flush & level)
+        m.part_box(-0.78, lb_base_y, sz, 0.14, 1.24, 2.16, *ST_ARGS, **ST_PBR, collide=True)
+        m.part_box(-0.715, lb_base_y + 0.04, sz, 0.025, 1.16, 2.08, *FR_ARGS, **FR_PBR)
+        # Clean brushed rear trim ribs so back view from sidewalk/shops stays architectural
+        for rib in (-0.98, 0.0, 0.98):
+            m.part_box(-0.855, lb_base_y + 0.02, sz + rib, 0.018, 1.20, 0.04, *FR_ARGS, **FR_PBR)
+        # 1:1 UV lightbox face (2.00 x 1.12 m <-> 456 x 256 px, err 0.25%)
+        m.bus_sign_quad(-0.696, lb_base_y + 0.06, sz, 2.00, 1.12, lb_key, facing='+x')
+
+    # 4. Modern folded brushed-stainless waiting benches (3 bays matching the 3 lightboxes)
+    #    Each bench is a single continuous welded inverted-U stainless shell with both legs
+    #    grounded cleanly to local paving (zero detached floating sub-parts in BEARING_BAND).
+    bench_len = 1.38 if graded else 1.50
+    half_b = bench_len / 2.0
+    for centre in (-3.08, 0.0, 3.08):
+        grade = max(
+            pavement(sx, centre + end)
+            for sx in (-0.42, -0.06)
+            for end in (-half_b, 0.0, half_b)
+        ) if graded else y0
+        m.pose = (x, grade, z, yaw)
+        # Continuous folded stainless steel arch bench along Z (ends grounded to local paving)
+        bx0, bx1 = -0.41, -0.07
+        z_out0, z_in0 = centre - half_b, centre - half_b + 0.075
+        z_in1, z_out1 = centre + half_b - 0.075, centre + half_b
+        y_top, y_und = 0.46, 0.39
+        # Sample exact local paving under each grounded leg foot
+        f_l0 = m.feet_at_grade([[bx0, 0, z_out0]])[0] - 0.04
+        f_l1 = m.feet_at_grade([[bx1, 0, z_out0]])[0] - 0.04
+        f_li0 = m.feet_at_grade([[bx0, 0, z_in0]])[0] - 0.04
+        f_li1 = m.feet_at_grade([[bx1, 0, z_in0]])[0] - 0.04
+        f_ri0 = m.feet_at_grade([[bx0, 0, z_in1]])[0] - 0.04
+        f_ri1 = m.feet_at_grade([[bx1, 0, z_in1]])[0] - 0.04
+        f_r0 = m.feet_at_grade([[bx0, 0, z_out1]])[0] - 0.04
+        f_r1 = m.feet_at_grade([[bx1, 0, z_out1]])[0] - 0.04
+        # 8-point inverted-U profile in YZ, extruded across X in [bx0, bx1] -> 16 shared vertices
+        # Profile CCW in (z, y):
+        # 0:(z_out0, f_l), 1:(z_in0, f_li), 2:(z_in0, y_und), 3:(z_in1, y_und),
+        # 4:(z_in1, f_ri), 5:(z_out1, f_r), 6:(z_out1, y_top), 7:(z_out0, y_top)
+        v_back = [
+            (bx0, f_l0, z_out0), (bx0, f_li0, z_in0), (bx0, y_und, z_in0), (bx0, y_und, z_in1),
+            (bx0, f_ri0, z_in1), (bx0, f_r0, z_out1), (bx0, y_top, z_out1), (bx0, y_top, z_out0),
+        ]
+        v_front = [
+            (bx1, f_l1, z_out0), (bx1, f_li1, z_in0), (bx1, y_und, z_in0), (bx1, y_und, z_in1),
+            (bx1, f_ri1, z_in1), (bx1, f_r1, z_out1), (bx1, y_top, z_out1), (bx1, y_top, z_out0),
+        ]
+        bv = v_back + v_front
+        bf = []
+        # Side caps (split concave U into 3 convex quads: left leg, top bar, right leg)
+        for quad in ((0, 1, 2, 7), (7, 2, 3, 6), (4, 5, 6, 3)):
+            a, b_, c_, d_ = quad
+            bf.extend([(a, b_, c_), (a, c_, d_)])
+            bf.extend([(a + 8, c_ + 8, b_ + 8), (a + 8, d_ + 8, c_ + 8)])
+        # Perimeter strip connecting back (0..7) to front (8..15)
+        for i in range(8):
+            j = (i + 1) % 8
+            bf.extend([(i, i + 8, j + 8), (i, j + 8, j)])
+        m.part_mesh(bv, bf, *ST_ARGS, **ST_PBR, collide=True)
+        # Charcoal anti-slip foot pads + continuous dark seat-edge inlay strips (grounded or high)
+        for z_pad in (z_out0 + 0.038, z_out1 - 0.038):
+            m.part_box(-0.24, 0.0, z_pad, 0.38, 0.045, 0.11, *FR_ARGS, **FR_PBR, footing=True)
+
+    # 5. Grounded brushed-stainless double-sided standing totem (front: Guilin 5-line sign, back: smart LCD)
+    #    Positioned with generous >= 0.40 m clearance from planter & kerb edges inside civic_plaza.
+    totem_x, totem_z = 0.38, 4.95
+    place_roof_or_totem([[totem_x, 0, totem_z]])
+    foot_y = min(m.feet_at_grade([[totem_x - 0.28, 0, totem_z], [totem_x + 0.28, 0, totem_z]])) - 0.04
+    # Twin cylindrical stainless legs + charcoal flanges (airy 0.56 m clearance > BEARING_BAND, no hollow blue block!)
+    for dx_leg in (-0.28, 0.28):
+        m.part_box(totem_x + dx_leg, 0.0, totem_z, 0.16, 0.06, 0.18, *FR_ARGS, **FR_PBR, collide=True, footing=True)
+        m.part_beam([totem_x + dx_leg, foot_y, totem_z], [totem_x + dx_leg, 0.64, totem_z], 0.042, *ST_ARGS, sections=12, **ST_PBR, collide=True)
+    # Brushed-stainless cabinet (0.94 x 1.72 x 0.14 m, y=0.56..2.28) + inner dark bezel + slim stepped stainless cap
+    m.part_box(totem_x, 0.56, totem_z, 0.94, 1.72, 0.14, *ST_ARGS, **ST_PBR, collide=True)
+    m.part_box(totem_x, 0.61, totem_z, 0.89, 1.62, 0.150, *FR_ARGS, **FR_PBR)
+    m.part_box(totem_x, 2.28, totem_z, 0.98, 0.045, 0.165, *ST_ARGS, **ST_PBR)
+    m.part_box(totem_x, 2.325, totem_z, 0.92, 0.025, 0.14, *FR_ARGS, **FR_PBR)
+    # Front (+Z): 1:1 Guilin modern standing bus sign ('totem_szj'); Back (-Z): Smart LCD ('smart_szj')
+    # Window: 0.84 x 1.54 m (0.5455) <-> 280 x 512 px (0.5469), aspect error 0.25%
+    front_key = 'totem_yq' if station_key == 'bus_yangqiao' else 'totem_szj'
+    m.bus_sign_quad(
+        totem_x, 0.65, totem_z + 0.081, 0.84, 1.54, front_key,
+        facing='+z', double_sided=True, back_key='smart_szj', back_offset=0.162,
+    )
     m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
@@ -333,6 +444,37 @@ def _planter_divider_curve(m: Builder, world_line: LineString):
         m.pose = (0.0, 0.0, 0.0, 0.0)
 
 
+def _rail_wall(m: Builder, start, end):
+    """Collision only: a wall from `.35 m` under to 1.05 m over the line between two foot points."""
+    p, q = np.asarray(start, dtype=float), np.asarray(end, dtype=float)
+    wall = m._transform([p - [0, .35, 0], q - [0, .35, 0], q + [0, 1.05, 0], p + [0, 1.05, 0]])
+    m.solid.append(wall[[[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]]])
+
+
+SANDUO_WEST = (25.2797577, 110.2904579)
+SANDUO_EAST = (25.2796609, 110.2907991)
+SANDUO_STAIRS = (
+    (SANDUO_WEST, [(25.2794586, 110.2903574), (25.2799372, 110.2905181)]),
+    (SANDUO_EAST, [(25.2794934, 110.2907425), (25.2798511, 110.2908635)]),
+)
+
+
+def _sanduo_footbridge_footprint():
+    """World-space footprint of Sanduo footbridge deck, landings, and four staircases."""
+    west_w = ll2xz(*SANDUO_WEST)
+    east_w = ll2xz(*SANDUO_EAST)
+    parts = [
+        LineString([west_w, east_w]).buffer(1.85, cap_style=2),
+        Point(west_w).buffer(2.2),
+        Point(east_w).buffer(2.2),
+    ]
+    for landing_ll, ends in SANDUO_STAIRS:
+        landing_w = ll2xz(*landing_ll)
+        for end_ll in ends:
+            parts.append(LineString([landing_w, ll2xz(*end_ll)]).buffer(1.45, cap_style=2))
+    return unary_union(parts)
+
+
 def sanduo_footbridge(m: Builder):
     """Approaches to the existing GL04 deck (OSM 1469989701, top 158.61 m).
 
@@ -342,8 +484,8 @@ def sanduo_footbridge(m: Builder):
     def local(lat, lon):
         return np.array(ll2xz(lat, lon)) - [AX, AZ]
 
-    west = local(25.2797577, 110.2904579)
-    east = local(25.2796609, 110.2907991)
+    west = local(*SANDUO_WEST)
+    east = local(*SANDUO_EAST)
     level = 158.61 - m.surface.y
     axis = (east - west) / np.linalg.norm(east - west)
     side = np.array([-axis[1], axis[0]])
@@ -356,9 +498,27 @@ def sanduo_footbridge(m: Builder):
         m.beam(rail_point(start, .51), rail_point(end, .51), .035, 'alum')
         for point in np.linspace(start, end, 16):
             m.cylinder_y(point[0], level, 1.03, point[1], .055, 'alum', sections=6)
+        _rail_wall(m, rail_point(start, 0), rail_point(end, 0))
 
-    for landing, ends in ((west, [(25.2794586, 110.2903574), (25.2799372, 110.2905181)]),
-                          (east, [(25.2794934, 110.2907425), (25.2798511, 110.2908635)])):
+    # The outer side of each landing, between the two flights, and the short
+    # returns from the deck rails to the inner rails of the flights.
+    for landing, outward in ((west, -axis), (east, axis)):
+        a, b = (landing + outward * 1.30 + side * sign * 1.85 for sign in (-1, 1))
+        rail = [[p[0], level, p[1]] for p in (a, b)]
+        for height, radius in ((1.03, .045), (.55, .045)):
+            m.beam([rail[0][0], level + height, rail[0][2]], [rail[1][0], level + height, rail[1][2]], radius, 'alum')
+        for point in np.linspace(a, b, 3)[1:-1]:
+            m.cylinder_y(point[0], level - .10, 1.13, point[1], .045, 'alum', sections=6)
+        _rail_wall(m, *rail)
+        for sign in (-1, 1):
+            p = landing - outward * 1.35 + side * sign * 1.68
+            q = landing - outward * 1.30 + side * sign * 1.85
+            for height in (.55, 1.03):
+                m.beam([p[0], level + height, p[1]], [q[0], level + height, q[1]], .045, 'alum')
+            _rail_wall(m, [p[0], level, p[1]], [q[0], level, q[1]])
+
+    for landing_ll, ends in SANDUO_STAIRS:
+        landing = local(*landing_ll)
         grade = m.surface.ground(*landing)
         m.cylinder_y(landing[0], grade - .2, level - grade, landing[1], .5, 'beige', collide=True)
         for endpoint in ends:
@@ -379,6 +539,7 @@ def sanduo_footbridge(m: Builder):
             for edge in (-1.30, 1.30):
                 for height in (.55, 1.03):
                     m.beam([edge, level + height, landing_run], [edge, low + height, length], .045, 'alum')
+                _rail_wall(m, [edge, level, landing_run], [edge, low, length])
                 for fraction in np.linspace(0, 1, math.ceil(length / 2.2)):
                     m.cylinder_y(edge, level - fraction * (level - low) - .10, 1.13,
                                  landing_run + fraction * (length - landing_run), .045, 'alum', sections=6)
@@ -505,6 +666,7 @@ def build_zhongshan_road(m: Builder):
                      graded=road is west_roads[0] and station_key == 'bus_shizijie')
 
     divider_mask = unary_union([junc_mask, *bus_pullin_zones])
+    footbridge_fp = _sanduo_footbridge_footprint()
     road_surface, sidewalk = surfaces('zhongshan_road', 260)
     paved = translate(road_surface.union(sidewalk), AX, AZ)
 
@@ -529,6 +691,9 @@ def build_zhongshan_road(m: Builder):
                 n_trees = max(1, int(seg.length // 26.0))
                 for k in range(n_trees):
                     pt = seg.interpolate(seg.length * (k + 0.5) / n_trees)
+                    if pt.distance(footbridge_fp) < 4.5:
+                        idx_counter += 1
+                        continue
                     tx, tz = pt.x - AX, pt.y - AZ
                     m.street_tree(
                         tx, m.surface.ground(tx,tz), tz,

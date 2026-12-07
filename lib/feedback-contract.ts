@@ -5,7 +5,20 @@ export const BUG = '游戏 bug'
 export const APPEAL = '封禁申诉'
 export const kinds = ['缺失建筑', '位置或朝向不对', '外观不像', '道路水系', BUG, APPEAL, '其他']
 export const photosOptional = (kind?: string | null) => kind === BUG || kind === APPEAL
+/** 位置由提交人决定是否附带的类型（IDOK-663）：实景类必须带位置，申诉从不带，bug 可关。 */
+export const placeOptional = (kind?: string | null) => kind === BUG
+/** Gzipped input recording attached to a game-bug report (docs/replay.md); ~60 s of walking is about 20 KiB. */
+export const REPLAY_MAX_BYTES = 1048576
+/** lat/lon 列不可空：没附位置的反馈存原点（ll2xz 的投影中心）。 */
+export const hasPlace = (item: { lat: number; lon: number; view?: unknown }) => {
+  if (item.view) return true
+  const { x, z } = ll2xz(item.lat, item.lon)
+  return Math.abs(x) > 0.5 || Math.abs(z) > 0.5
+}
 export const isAppealKind = (kind?: string | null) => kind === APPEAL
+/** 申诉账号 UID：与 users.uid 同域（5–10 位数字，不含前导 0）。前后端共用同一判定，避免两套规则。 */
+export const appealUidPattern = /^[1-9]\d{4,9}$/
+export const validAppealUid = (value: unknown) => appealUidPattern.test(String(value ?? '').trim())
 export const appealReasons = [
   '当时网络卡顿或断线重连',
   '正常骑行、乘船或乘直升机',
@@ -81,6 +94,13 @@ export type FeedbackView = Point & {
   build: string
   diagnostic?: PickDiagnostic
 }
+// IDOK-886: feedback used to be limited to the original downtown box (|x|≤3072, |z|≤3328). The playable
+// region has since grown to roughly x −26.8 km…+12.8 km, z ±10 km, so anything past 翠竹路 was rejected with
+// “视角不在反馈范围内”. This envelope covers the whole Guilin world with headroom; it is a sanity bound, not the
+// playable region (that one ships in the world manifest and the server does not load it).
+export const FEEDBACK_MAX_X = 32768
+export const FEEDBACK_MAX_Z = 16384
+
 export function validView(value: unknown, area: 'feedback' | 'saved' = 'feedback'): value is FeedbackView {
   const keys = (obj: unknown, list: string): obj is Record<string, unknown> =>
     !!obj &&
@@ -93,7 +113,7 @@ export function validView(value: unknown, area: 'feedback' | 'saved' = 'feedback
     if (
       typeof obj.x !== 'number' || !Number.isFinite(obj.x) ||
       typeof obj.z !== 'number' || !Number.isFinite(obj.z) ||
-      (area === 'feedback' && (Math.abs(obj.x)>3072 || Math.abs(obj.z)>3328)) ||
+      (area === 'feedback' && (Math.abs(obj.x)>FEEDBACK_MAX_X || Math.abs(obj.z)>FEEDBACK_MAX_Z)) ||
       !range(obj.y, -500, 6000) ||
       !range(obj.lat, -90, 90) ||
       !range(obj.lon, -180, 180)

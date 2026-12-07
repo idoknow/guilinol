@@ -4,6 +4,23 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import R from '@dimforge/rapier3d-compat'
+import {collisionProfile,readCollisionProfile,updateCollisionBudget} from '../web/src/walk/collision-memory.ts'
+
+// IDOK-1128: walk() 拆到 web/src/walk/ 下多个文件；拆出的代码经 `ctx.` 读写 walk() 的闭包，并按 Biome 格式化。
+// 结构断言读全部 walker 源码，比较前去掉空白、分号、`ctx.` 前缀和 `ctx: WalkCtx` 参数（squashWalk 同样作用于断言片段）。
+const WALK_SOURCES = ['appearance.ts', 'downed-bikes.ts', 'fishing-hooks.ts', 'follow.ts', 'interaction.ts', 'landmark-floor.ts', 'multiplayer.ts', 'ride-rigs.ts', 'rides-loader.ts', 'shop-hooks.ts', 'smoking-hooks.ts', 'spawn.ts', 'tick.ts', 'tick-foot.ts', 'tick-present.ts', 'tick-ride.ts', 'traffic-motion.ts', 'two-wheel-crash.ts', 'walker-api.ts', 'index.ts']
+const squashWalk = s => s.replace(/\b_?ctx: ?WalkCtx,? ?/g, '').replace(/\bctx\./g, '').replace(/[\s;]/g, '')
+const readWalkSources = () => squashWalk(WALK_SOURCES.map(f => readFileSync(new URL(`../web/src/walk/${f}`, import.meta.url), 'utf8')).join('\n'))
+
+test('face budget restores below 70%, and does not cap normal x64',()=>{
+  const {faceBudget}=collisionProfile('WOW64')
+  let tight=false
+  for(const [faces,expected] of [[89999,false],[90000,true],[63000,true],[62999,false],[89999,false]]){
+    tight=updateCollisionBudget(tight,faces,faceBudget)
+    assert.equal(tight,expected)
+  }
+  assert.equal(updateCollisionBudget(false,333677,collisionProfile('Win64').faceBudget),false)
+})
 import {
   createOomBurstTracker,
   createRapierReportBudget,
@@ -14,11 +31,27 @@ import {
   isFiniteVec3,
   isPositiveFinite,
   isRapierOomError,
+  isRapierTrapError,
   isRapierWorldLockedError,
   safeWorldStep,
   sanitizeTrimesh,
   tryRapierLockAutoReload,
 } from '../web/src/walk/rapier-guard.ts'
+
+test('compact memory policy uses runtime architecture and embedded browser signals',async()=>{
+  assert.equal(collisionProfile('WOW64').arch,'wow64')
+  assert.equal(collisionProfile('',{architecture:'arm',bitness:'32'}).arch,'arm32')
+  assert.equal(collisionProfile('Win64').compact,false)
+  for(const ua of ['MicroMessenger','MQQBrowser','QQ/8'])assert.equal(collisionProfile(ua).compact,true)
+  assert.equal((await readCollisionProfile({userAgent:'WOW64',userAgentData:{async getHighEntropyValues(){throw Error('denied')}}})).compact,true)
+})
+
+test('stopOnTrap reports once without retrying the allocation',()=>{
+  let calls=0,failures=0
+  const world={createCollider(){calls++;throw new WebAssembly.RuntimeError('unreachable')}}
+  assert.equal(createSafeTrimeshCollider(world,{ColliderDesc:{trimesh(){return {}}},TriMeshFlags:{FIX_INTERNAL_EDGES:1}},new Float32Array([0,0,0,1,0,0,0,0,1]),[0,1,2],{label:'fixture',flags:1,stopOnTrap:true,onFailure(){failures++}}),null)
+  assert.deepEqual([calls,failures],[1,1])
+})
 
 test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles and scrubs vertices', () => {
   const verts = new Float32Array([
@@ -42,6 +75,18 @@ test('sanitizeTrimesh filters NaN/Inf, out-of-bounds, and degenerate triangles a
   assert.equal(Number.isFinite(clean.vertices[9]), true)
 
   assert.equal(sanitizeTrimesh(new Float32Array([0, 0, 0, 1, 0, 0]), [0, 1, 0]), null)
+})
+
+test('area preflight drops collinear and sub-micron faces but retains a vertical face', () => {
+  const vertices = new Float32Array([0,0,0, 0,1,0, 0,2,0, 0,0,1, 0,0,1e-13])
+  const clean = sanitizeTrimesh(vertices, [0,1,2, 0,1,4, 0,1,3])
+  assert.equal(clean.droppedTris, 2)
+  assert.deepEqual([...clean.indices], [0,1,3])
+  const reports = []
+  assert.equal(createSafeTrimeshCollider({}, {}, vertices, [0,1,2], {
+    label: 'empty', onFiltered: (...counts) => reports.push(counts),
+  }), null)
+  assert.deepEqual(reports, [[1,0]])
 })
 
 test('createSafeTrimeshCollider builds valid Rapier trimesh and falls back without FIX_INTERNAL_EDGES on OOM', async () => {
@@ -390,16 +435,16 @@ test('real Rapier 0.21 OOM in isolated process: filling linear memory triggers u
   assert.equal(physicsSrc.includes("record('rapierFallbackNoFix'"), false)
   assert.ok(physicsSrc.includes("captureSignal('rapier_fallback_no_fix'"))
   assert.ok(physicsSrc.includes('colliderKind'))
-  const walkIdxSrc = readFileSync(new URL('../web/src/walk/index.ts', import.meta.url), 'utf8')
-  assert.equal(walkIdxSrc.includes("record('rapierLockFallback'"), false)
-  assert.equal(walkIdxSrc.includes("record('rapierOomBurst'"), false)
-  assert.ok(walkIdxSrc.includes("captureSignal('rapier_lock_fallback'"))
-  assert.ok(walkIdxSrc.includes("captureSignal('rapier_oom_burst'"))
-  assert.ok(walkIdxSrc.includes('if(sim.locked){vx=vz=velocity=accumulator=0;return}'))
-  assert.ok(walkIdxSrc.includes('function follow(dt=0,snap=false){if(sim.locked)return;'))
-  assert.ok(walkIdxSrc.includes('waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:'))
-  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)'))
-  assert.ok(walkIdxSrc.includes('sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)'))
+  const walkIdxSrc = readWalkSources()
+  assert.equal(walkIdxSrc.includes(squashWalk("record('rapierLockFallback'")), false)
+  assert.equal(walkIdxSrc.includes(squashWalk("record('rapierOomBurst'")), false)
+  assert.ok(walkIdxSrc.includes(squashWalk("captureSignal('rapier_lock_fallback'")))
+  assert.ok(walkIdxSrc.includes(squashWalk("captureSignal('rapier_oom_burst'")))
+  assert.ok(walkIdxSrc.includes(squashWalk('if(sim.locked){vx=vz=velocity=0;resetWalkClock();return}')))
+  assert.ok(walkIdxSrc.includes(squashWalk('function follow(dt=0,snap=false,presentCamera?:CameraPass){if(sim.locked)return;')))
+  assert.ok(walkIdxSrc.includes(squashWalk('waterSightBlocked:(eye:THREE.Vector3,water:THREE.Vector3)=>sim.locked?false:')))
+  assert.ok(walkIdxSrc.includes(squashWalk('sim.body.setTranslation(dest,true);sim.body.setNextKinematicTranslation(dest);sim.syncCachedBodyPose(dest)')))
+  assert.ok(walkIdxSrc.includes(squashWalk('sim.body.setTranslation(body,true);sim.body.setNextKinematicTranslation(body);sim.syncCachedBodyPose(body)')))
 })
 
 test('locked createPhysics world makes zero WASM world/body calls across all hot-path read queries', () => {
@@ -508,4 +553,176 @@ test('locked createPhysics world makes zero WASM world/body calls across all hot
     timeout: 30_000,
   })
   assert.ok(out.includes('LOCKED_ZERO_WASM_OK'), `unexpected subprocess output: ${out}`)
+})
+
+test('isRapierTrapError: real wasm traps and locked borrows only, never look-alike errors', () => {
+  assert.equal(isRapierTrapError(new WebAssembly.RuntimeError('unreachable')), true)
+  assert.equal(isRapierTrapError(new Error('recursive use of an object detected which would lead to unsafe aliasing in rust')), true)
+  assert.equal(isRapierTrapError(new TypeError("Cannot read properties of undefined (reading 'x')")), false)
+  // Matched by isRapierOomError, but may come from any code in the tick.
+  assert.equal(isRapierTrapError(new RangeError('Array buffer allocation failed: out of memory')), false)
+  assert.equal(isRapierTrapError(new Error('unreachable')), false)
+  assert.equal(isRapierTrapError('out of memory'), false)
+})
+
+test('FRONTEND-Y: a trap locks the World instead of escaping the frame, anything else is rethrown', () => {
+  const script = `
+    import assert from 'node:assert/strict'
+    import { unlinkSync } from 'node:fs'
+    import { pathToFileURL } from 'node:url'
+    import { build } from 'esbuild'
+
+    const outFile = 'node_modules/.idok716-rapier-' + process.pid + '.mjs'
+    try {
+      await build({
+        entryPoints: ['web/src/walk/physics.ts'], outfile: outFile, bundle: true, format: 'esm', platform: 'node',
+        external: ['@dimforge/rapier3d-compat', 'three'],
+        plugins: [{ name: 'stubs', setup(b) {
+          b.onResolve({ filter: new RegExp('^\\.\\./(world|telemetry|sentry)$') }, args => ({ path: args.path, namespace: 'stub' }))
+          b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: {
+            '../world': 'export async function fetchAsset() { return new Int16Array(64).buffer }',
+            '../telemetry': 'export function fault() {}',
+            '../sentry': 'export function captureError(e, c) { globalThis.reports.push([e, c]) } export function captureSignal(m) { globalThis.signals.push(m) } export function breadcrumb() {}',
+          }[args.path] }))
+        } }],
+      })
+      globalThis.reports = []
+      globalThis.signals = []
+      globalThis.location ??= { hostname: 'localhost', search: '', href: 'http://localhost/' }
+      const THREE = await import('three')
+      const { createPhysics } = await import(pathToFileURL(outFile).href)
+      const tile = (x, z) => ({ x, z, file: x + '_' + z })
+      const mk = async () => {
+        const tiles = [tile(0, 0), tile(256, 0)]
+        const stream = {
+          radius: 1024, tileRevision: 0, loaded: new Map(), collisionLandmarks: new Map(), forest: { loaded: new Map() },
+          grid: { near: () => tiles },
+        }
+        const manifest = { extent: [0, 0, 512, 256], overview: { step: 256, heights: { file: 'o.bin', size: [3, 2] } }, chunks: tiles, landmarks: [] }
+        const sim = await createPhysics(manifest, stream, { colliders: [], peaks: [], modelPeaks: [] })
+        return { sim, stream, tiles }
+      }
+      const trap = () => { throw new WebAssembly.RuntimeError('unreachable') }
+
+      // 1. computeColliderMovement traps inside the frame: the three.js-style loop (callback first, reschedule after) survives.
+      {
+        const { sim } = await mk()
+        let pill = 0, frames = 0
+        sim.onWorldLocked(() => { pill++ })
+        sim.controller.computeColliderMovement = trap
+        const tick = () => sim.guardTrap('walk:tick', () => { if (!sim.locked) sim.controller.computeColliderMovement(sim.capsule, { x: 0, y: 0, z: 0 }) }, undefined)
+        let scheduled = true
+        while (scheduled && frames < 5) { scheduled = false; tick(); frames++; scheduled = true }
+        assert.equal(frames, 5)
+        assert.equal(sim.locked, true)
+        assert.equal(pill, 1)
+        assert.equal(reports.length, 1)
+        assert.equal(reports[0][1].subsystem, 'rapier-world-locked')
+        assert.equal(reports[0][1].context, 'walk:tick')
+      }
+      // 2. Anything else is rethrown untouched and does not lock.
+      {
+        const { sim } = await mk()
+        const boom = new TypeError('boom')
+        assert.throws(() => sim.guardTrap('walk:tick', () => { throw boom }, undefined), e => e === boom)
+        assert.throws(() => sim.guardTrap('walk:tick', () => { throw new RangeError('out of memory') }, undefined), RangeError)
+        assert.equal(sim.locked, false)
+      }
+      // 3. Entry points outside tick() (duty boundary pull-back): first trap locks, later calls make no WASM call at all.
+      {
+        const { sim } = await mk()
+        const guarded = (context, run, fallback) => sim.locked ? fallback : sim.guardTrap(context, run, fallback)
+        let calls = 0, frames = 0
+        sim.body.translation = () => { calls++; trap() }
+        for (let i = 0; i < 5; i++) { guarded('walk:clampPosition', () => { sim.body.translation() }, undefined); frames++ }
+        assert.equal(frames, 5)
+        assert.equal(sim.locked, true)
+        assert.equal(calls, 1)
+      }
+      // 4. A step that locks the World mid-callback returns false: callers stop there (resumeAt lift/land, clampPosition, carry).
+      for (const failAt of ['settle:lift', 'settle:land']) {
+        const { sim } = await mk()
+        const step = sim.world.step.bind(sim.world)
+        let calls = 0, safe = 'unchanged'
+        sim.world.step = (...args) => { if (stepCtx === failAt) throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust'); return step(...args) }
+        let stepCtx = ''
+        const safeStep = ctx => { stepCtx = ctx; return sim.safeStep(ctx) }
+        const move = sim.controller.computeColliderMovement.bind(sim.controller)
+        sim.controller.computeColliderMovement = (...args) => { calls++; return move(...args) }
+        // Same order as walk.resumeAt.
+        const ok = (() => {
+          if (!safeStep('settle:lift') && sim.locked) return false
+          sim.controller.computeColliderMovement(sim.capsule, { x: 0, y: -0.35, z: 0 })
+          if (!safeStep('settle:land') && sim.locked) return false
+          safe = 'set'
+          return true
+        })()
+        assert.equal(ok, false, failAt)
+        assert.equal(sim.locked, true, failAt)
+        assert.equal(safe, 'unchanged', failAt)
+        assert.equal(calls, failAt === 'settle:lift' ? 0 : 1, failAt)
+      }
+      // 5. sync() locks the World through its own step: the caller checks before writing the body (clampPosition, resumeAt, heli exit).
+      {
+        const { sim } = await mk()
+        sim.world.step = () => { throw new Error('recursive use of an object detected which would lead to unsafe aliasing in rust') }
+        let writes = 0
+        const set = sim.body.setTranslation.bind(sim.body)
+        sim.body.setTranslation = (...args) => { writes++; return set(...args) }
+        const ok = (() => {
+          sim.sync(100, 100)
+          if (sim.locked) return false
+          sim.body.setTranslation({ x: 100, y: 10, z: 100 }, true)
+          return true
+        })()
+        assert.equal(sim.locked, true, 'sync must have locked the World through its step')
+        assert.equal(ok, false)
+        assert.equal(writes, 0)
+      }
+      console.log('IDOK716_OK')
+    } finally {
+      try { unlinkSync(outFile) } catch {}
+    }
+  `
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 60_000 })
+  assert.ok(out.includes('IDOK716_OK'), `unexpected subprocess output: ${out}`)
+
+  // The walk tick and every per-frame query outside it go through the guard.
+  const walkSrc = readWalkSources()
+  // #865 把 tick 改成「逐块产出 + 逐块 safeStep」，这条结构性断言没跟着改，main 上一直是红的；按当前形状重写，判据不变（tick 仍经 guardTrap 包住）。
+  assert.ok(walkSrc.includes(squashWalk("function tick(dt:number,steps?:number,alpha=0){sim.guardTrap('walk:tick',()=>{")))
+  assert.ok(walkSrc.includes(squashWalk("if(phase==='walk:tick'||phase==='vehicle:tick')sim.safeStep(phase)")))
+  for (const ctx of ['walk:supportAt', 'walk:carSupportAt', 'walk:blockedAt', 'walk:waterSight']) assert.ok(walkSrc.includes(squashWalk(`sim.guardTrap('${ctx}'`), ctx))
+  for (const ctx of ['walk:clampPosition', 'walk:resumeAt', 'walk:persistSpot', 'walk:knockdown', 'walk:face', 'walk:obstacle', 'walk:coveredWater', 'drone:carry', 'heli:pose', 'heli:end']) assert.ok(walkSrc.includes(squashWalk(`guarded('${ctx}'`), ctx))
+  for (const stop of ['      sim.sync(target.x,target.z)\n      // sync() may itself lock', '      sim.sync(x,z)\n      if(sim.locked)return false', "sim.sync(point.x,point.z);if(sim.locked)return;place(", "if(!sim.safeStep('settle:lift')&&sim.locked)return false", "if(!sim.safeStep('settle:land')&&sim.locked)return false", "if(!sim.safeStep('clampPosition')&&sim.locked)return", "if(!sim.safeStep('drone:carry')&&sim.locked)return"]) assert.ok(walkSrc.includes(squashWalk(stop)), stop)
+  assert.ok(walkSrc.includes(squashWalk('function guarded<T>(context:string,run:()=>T,fallback:T):T{return sim.locked?fallback:sim.guardTrap(context,run,fallback)}')))
+  // IDOK-848: 联机 setback 回调（帧循环之外的唯一刚体写入口）在锁死时必须整段早退，不能只挑几行加 if。
+  // 回调是 walk() 里的内联闭包（关掉 50+ 个局部状态），node 侧没法直接调用，所以这里按结构断言：
+  // 守卫必须在第一处刚体写入之前，且段内不能出现「逐行 if(!sim.locked)」这种只保护一半的写法。
+  {
+    const from = walkSrc.indexOf(squashWalk('IDOK-848: 联机 setback 也可能在物理 World 锁死期间到达'))
+    const to = walkSrc.indexOf(squashWalk('},captureContext'), from)
+    assert.ok(from > 0 && to > from, 'IDOK-848 setback callback block not found')
+    const setbackSrc = walkSrc.slice(from, to)
+    const guardAt = setbackSrc.indexOf('if(sim.locked)return')
+    assert.ok(guardAt > 0, 'setback callback must early-return while the World is locked')
+    for (const write of ['sim.body.setTranslation', 'sim.body.setNextKinematicTranslation', 'safe.set(', "sim.safeStep('mp:setback')"]) {
+      const at = setbackSrc.indexOf(write)
+      assert.ok(at === -1 || at > guardAt, `${write} must stay behind the lock guard`)
+    }
+    assert.equal(setbackSrc.includes('if(!sim.locked)'), false, 'one early return guards the whole callback, not per-line checks')
+    // sim.sync() 自己可能在这次调用里锁死（settle:* 各处同写法）：每个 sync 之后必须紧跟锁检查。
+    let syncs = 0
+    for (const m of setbackSrc.matchAll(/sim\.sync\([^)]*\)/g)) {
+      const after = setbackSrc.slice(m.index + m[0].length).replace(/^[\s;]+/, '')
+      assert.ok(after.startsWith('if(sim.locked)return'), `missing lock check right after ${m[0]}`)
+      syncs++
+    }
+    assert.equal(syncs, 3, 'setback callback keeps its three sim.sync() calls (boat / car-bike / foot)')
+    // safeStep 当场锁死时不能继续写 safe。
+    const footAt = setbackSrc.indexOf(squashWalk('const footY=y-combat.drop'))
+    const stepGuard = setbackSrc.indexOf("if(!sim.safeStep('mp:setback')&&sim.locked)return")
+    assert.ok(footAt > 0 && stepGuard > footAt, 'foot branch must check the lock right after sim.safeStep(mp:setback)')
+    assert.ok(setbackSrc.indexOf('safe.set(', stepGuard) > stepGuard, 'mp:setback lock check must precede the foot branch safe.set()')
+  }
 })

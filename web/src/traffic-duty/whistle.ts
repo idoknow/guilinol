@@ -112,7 +112,7 @@ export function playFlagWaveSound(mode: 'stop' | 'go' = 'stop'): boolean {
     const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate)
     const data = buffer.getChannelData(0)
     for (let i = 0; i < bufLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.sin((i / bufLen) * Math.PI)
+      data[i] = (Math.random() * 2 - 1) * Math.sin((i / bufLen) * Math.PI) // rng:audio
     }
 
     const src = ctx.createBufferSource()

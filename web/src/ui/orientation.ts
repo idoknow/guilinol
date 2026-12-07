@@ -60,24 +60,330 @@ export function mountLandscapeEntry(host:HTMLElement){
   host.append(entry)
 }
 
-export function fullscreenOnEntry() {
-  if (prefs().autoFullscreen && navigator.maxTouchPoints > 0 &&
-      matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) {
+export interface EntryFsEnv{
+  autoFullscreen:boolean
+  maxTouchPoints:number
+  pointerCoarse:boolean
+  anyPointerFine:boolean
+  anyHover:boolean
+  userAgent:string
+  uaMobile?:boolean
+  uaPlatform?:string
+  /** Event pointerType ('touch' | 'mouse' | 'pen' | '' for keyboard) when known. */
+  pointerType?:string
+}
+
+const DESKTOP_UA_PLATFORM=/^(windows|macos|linux|chrome os|chromium os|freebsd|openbsd|netbsd)$/i
+const MOBILE_UA_PLATFORM=/^(android|ios|harmonyos)$/i
+
+/** True for desktop / laptop PCs (including Windows touchscreen laptops / 2-in-1s in tablet mode and desktop browsers with touch). */
+export function isDesktopDevice(env:Pick<EntryFsEnv,'maxTouchPoints'|'pointerCoarse'|'anyPointerFine'|'anyHover'|'userAgent'|'uaPlatform'>):boolean{
+  if(env.uaPlatform&&DESKTOP_UA_PLATFORM.test(env.uaPlatform))return true
+  // Android browsers in "Desktop site" mode spoof X11/Linux in userAgent while uaPlatform still reports Android.
+  const mobilePlatform=!!(env.uaPlatform&&MOBILE_UA_PLATFORM.test(env.uaPlatform))
+  if(!mobilePlatform){
+    if(/Windows NT|Win64|WOW64|CrOS|X11/i.test(env.userAgent))return true
+    if(/Linux/i.test(env.userAgent)&&!/Android/i.test(env.userAgent))return true
+    if(/Macintosh|Mac OS X/i.test(env.userAgent)&&env.maxTouchPoints<=1)return true
+  }
+  if(env.anyPointerFine||env.anyHover)return true
+  if(!env.pointerCoarse||env.maxTouchPoints<=0)return true
+  return false
+}
+
+export function browserEntryFsEnv(pointerType?:string):EntryFsEnv{
+  const nav=navigator as Navigator&{userAgentData?:{mobile?:boolean,platform?:string}}
+  const mq=(q:string)=>typeof matchMedia==='function'&&matchMedia(q).matches
+  return {
+    autoFullscreen:prefs().autoFullscreen,
+    maxTouchPoints:nav.maxTouchPoints??0,
+    pointerCoarse:mq('(pointer: coarse)'),
+    anyPointerFine:mq('(any-pointer: fine)'),
+    anyHover:mq('(any-hover: hover)'),
+    userAgent:nav.userAgent??'',
+    uaMobile:nav.userAgentData?.mobile,
+    uaPlatform:nav.userAgentData?.platform,
+    pointerType,
+  }
+}
+
+/** Auto-fullscreen on game entry is strictly for non-desktop touch devices tapped by finger (IDOK-1129: never on desktop PCs). */
+export function shouldAutoFullscreenOnEntry(env:EntryFsEnv):boolean{
+  if(!env.autoFullscreen)return false
+  if(isDesktopDevice(env))return false
+  if(env.pointerType!=='touch')return false
+  return true
+}
+
+export function supportsAutoFullscreenOnEntry(env:Pick<EntryFsEnv,'maxTouchPoints'|'pointerCoarse'|'anyPointerFine'|'anyHover'|'userAgent'|'uaPlatform'>=browserEntryFsEnv()):boolean{
+  return !isDesktopDevice(env)
+}
+
+export function fullscreenOnEntry(pointerType?:string) {
+  if (shouldAutoFullscreenOnEntry(browserEntryFsEnv(pointerType))) {
     void lockLandscape(true)
   }
 }
 
 async function lockLandscape(keepFullscreen = false):Promise<boolean>{
-  const orientation=screen.orientation as ScreenOrientation&{lock?:(o:string)=>Promise<void>}|undefined
-  const root=document.documentElement
-  if((!keepFullscreen && !orientation?.lock)||!root.requestFullscreen)return false
+  const doc=document as unknown as FsDoc,scr=screen as unknown as FsScreen
+  if((!keepFullscreen && typeof scr.orientation?.lock!=='function')||!fsSupported(doc))return false
+  const was=fsActive(doc)
+  if(!await requestFs(doc))return false
+  if(await lockOrientation(scr))return true
+  // Only undo a fullscreen this call opened: a player who chose 全屏 on the dock keeps it even if the lock is refused.
+  if(!keepFullscreen && !was)await exitFs(doc)
+  return false
+}
+
+// --- IDOK-635：右上「工具」旁常驻的全屏键 --------------------------------------------------------------------------
+// Phones (both orientations) and desktop get the same square plaque left of 工具. Tap = fullscreen, and on touch screens
+// also lock landscape; tap again = leave fullscreen. Everything browser-facing goes through the small structural types
+// below, so the logic runs against a fake document / screen in unit tests (toggleFullscreen(env) returns an outcome).
+// No path throws: unsupported or refused requests (iPhone Safari) end in one quiet walk:toast.
+
+type MaybePromise=Promise<void>|void
+/** The part of `document` the fullscreen entry touches (standard + webkit-prefixed). */
+export interface FsDoc{
+  documentElement:{requestFullscreen?:(options?:FullscreenOptions)=>MaybePromise,webkitRequestFullscreen?:()=>MaybePromise}
+  fullscreenElement?:unknown
+  webkitFullscreenElement?:unknown
+  fullscreenEnabled?:boolean
+  webkitFullscreenEnabled?:boolean
+  exitFullscreen?:()=>MaybePromise
+  webkitExitFullscreen?:()=>MaybePromise
+  addEventListener(type:string,listener:()=>void):void
+  removeEventListener(type:string,listener:()=>void):void
+}
+/** The part of `screen` the entry touches. `lock` is missing on iOS and desktop Safari. */
+export interface FsScreen{orientation?:{lock?:(orientation:string)=>Promise<void>,unlock?:()=>void}}
+export interface FsEnv{
+  doc:FsDoc
+  scr:FsScreen
+  view:{innerWidth:number,innerHeight:number}
+  /** Touch-only device (coarse pointer, no fine pointer): lock landscape and word the hints for phones. */
+  touch:boolean
+  /** Installed to the home screen: the browser chrome is already gone. */
+  standalone:boolean
+  toast:(text:string,ms?:number)=>void
+  /** How long to wait for a webkit-style request (no promise) to report back. */
+  settleMs?:number
+}
+export type FsOutcome='fullscreen'|'fullscreen-landscape'|'fullscreen-portrait'|'landscape'|'exited'|'unsupported'|'refused'
+
+export const FS_TEXT={
+  turn:'已全屏，请横握手机获得更宽视野',
+  noApiPortrait:'当前浏览器不支持一键全屏，请横握手机游玩；添加到主屏幕可全屏',
+  noApiLandscape:'当前浏览器不支持一键全屏，添加到主屏幕可全屏体验',
+  noApiDesktop:'当前浏览器不支持一键全屏',
+  standalonePortrait:'已是全屏，请横握手机获得更宽视野',
+} as const
+
+const FS_EVENTS=['fullscreenchange','webkitfullscreenchange'] as const
+const FS_SETTLE=['fullscreenchange','webkitfullscreenchange','fullscreenerror','webkitfullscreenerror'] as const
+
+export const fsActive=(doc:FsDoc)=>!!(doc.fullscreenElement??doc.webkitFullscreenElement)
+export function fsSupported(doc:FsDoc){
+  const root=doc.documentElement
+  if(typeof root.requestFullscreen!=='function'&&typeof root.webkitRequestFullscreen!=='function')return false
+  return (doc.fullscreenEnabled??doc.webkitFullscreenEnabled)!==false
+}
+const portrait=(view:FsEnv['view'])=>view.innerHeight>view.innerWidth
+const thenable=(value:unknown):value is Promise<unknown>=>!!value&&typeof (value as Promise<unknown>).then==='function'
+
+/** Resolves on the next fullscreen change / error (or after `ms`) with whether the document is fullscreen then. */
+function watchFs(doc:FsDoc,ms:number){
+  let finish:(on:boolean)=>void=()=>{}
+  let timer:ReturnType<typeof setTimeout>|undefined
+  const stop=()=>{if(timer!==undefined)clearTimeout(timer);for(const type of FS_SETTLE)doc.removeEventListener(type,report)}
+  const report=()=>{stop();finish(fsActive(doc))}
+  const done=new Promise<boolean>(resolve=>{finish=resolve;for(const type of FS_SETTLE)doc.addEventListener(type,report);timer=setTimeout(report,ms)})
+  return {done,stop}
+}
+
+/** Enter fullscreen on the root element. Standard API first (hides Android's nav bar), webkit only where it is the sole API. */
+export async function requestFs(doc:FsDoc,settleMs=1200):Promise<boolean>{
+  if(fsActive(doc))return true
+  if(!fsSupported(doc))return false
+  const root=doc.documentElement
+  const watch=watchFs(doc,settleMs)
   try{
-    if(!document.fullscreenElement)await root.requestFullscreen({navigationUI:'hide'})
-    if(!orientation?.lock)return false
-    await orientation.lock('landscape')
-    return true
+    const result=typeof root.requestFullscreen==='function'?root.requestFullscreen({navigationUI:'hide'}):root.webkitRequestFullscreen!()
+    if(thenable(result)){await result;if(fsActive(doc)){watch.stop();return true}}
+    return await watch.done
   }catch{
-    if(!keepFullscreen && document.fullscreenElement)await document.exitFullscreen().catch(()=>{})
+    watch.stop()
     return false
   }
+}
+
+export async function exitFs(doc:FsDoc){
+  if(!fsActive(doc))return
+  try{
+    const result=typeof doc.exitFullscreen==='function'?doc.exitFullscreen():doc.webkitExitFullscreen?.()
+    if(thenable(result))await result
+  }catch{/* already leaving, or the browser left on its own */}
+}
+
+/** Lock landscape. Rejected when not fullscreen, on tablets / desktop, or with the system rotation lock on. */
+export async function lockOrientation(scr:FsScreen,timeoutMs=2500):Promise<boolean>{
+  const orientation=scr.orientation
+  if(typeof orientation?.lock!=='function')return false
+  let timer:ReturnType<typeof setTimeout>|undefined
+  try{
+    // A lock that never settles must not leave the button stuck in its busy state.
+    return await Promise.race([
+      orientation.lock('landscape').then(()=>true),
+      new Promise<boolean>(resolve=>{timer=setTimeout(()=>resolve(false),timeoutMs)}),
+    ])
+  }catch{
+    return false
+  }finally{
+    if(timer!==undefined)clearTimeout(timer)
+  }
+}
+
+export function unlockOrientation(scr:FsScreen){
+  try{scr.orientation?.unlock?.()}catch{/* unlock is best-effort; leaving fullscreen unlocks too */}
+}
+
+/** The one sentence shown when the browser cannot go fullscreen; empty when nothing useful can be said. */
+export function fsUnsupportedText(env:Pick<FsEnv,'touch'|'standalone'|'view'>){
+  if(!env.touch)return FS_TEXT.noApiDesktop
+  if(env.standalone)return portrait(env.view)?FS_TEXT.standalonePortrait:''
+  return portrait(env.view)?FS_TEXT.noApiPortrait:FS_TEXT.noApiLandscape
+}
+
+/** What the dock button does. Never throws; every branch reports an outcome for tests and telemetry. */
+export async function toggleFullscreen(env:FsEnv):Promise<FsOutcome>{
+  const {doc,scr}=env
+  const unsupported=(outcome:FsOutcome)=>{const text=fsUnsupportedText(env);if(text)env.toast(text,4200);return outcome}
+  if(fsActive(doc)){
+    // Rare: fullscreen but still portrait (the lock failed earlier, or the phone was turned back). Try landscape once
+    // more before treating the tap as "leave".
+    if(env.touch&&portrait(env.view)&&await lockOrientation(scr))return 'landscape'
+    unlockOrientation(scr)
+    await exitFs(doc)
+    return 'exited'
+  }
+  if(!fsSupported(doc))return unsupported('unsupported')
+  if(!await requestFs(doc,env.settleMs))return unsupported('refused')
+  if(!env.touch)return 'fullscreen'
+  if(await lockOrientation(scr))return 'fullscreen-landscape'
+  // Fullscreen stays on even without the lock: it is still a bigger view, and the player asked for it.
+  if(portrait(env.view)){env.toast(FS_TEXT.turn,3600);return 'fullscreen-portrait'}
+  return 'fullscreen'
+}
+
+function coarseOnly(){
+  return !isDesktopDevice(browserEntryFsEnv())
+}
+function standaloneApp(){
+  return matchMedia('(display-mode: standalone)').matches||matchMedia('(display-mode: fullscreen)').matches||
+    (navigator as Navigator&{standalone?:boolean}).standalone===true
+}
+export function browserFsEnv():FsEnv{
+  return {doc:document as unknown as FsDoc,scr:screen as unknown as FsScreen,view:window,touch:coarseOnly(),standalone:standaloneApp(),
+    toast:(text,ms=3600)=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms}}))}
+}
+
+/** Label, aria and data-* for the current state (separate so tests can read it without a DOM). */
+export function fsEntryState(on:boolean,touch:boolean){
+  const label=on?'退出全屏':touch?'全屏横屏':'全屏'
+  return {label,pressed:String(on),fullscreen:on?'on':'off'} as const
+}
+
+/** The dock's fullscreen plaque: square, left of 工具 (so 工具 stays the bar's right end and its menu keeps opening under it). */
+export function mountFullscreenEntry(bar:HTMLElement,env:FsEnv=browserFsEnv()):HTMLButtonElement{
+  const existing=bar.querySelector<HTMLButtonElement>(':scope>.dock-fs')
+  if(existing)return existing
+  const entry=document.createElement('button')
+  entry.type='button'; entry.className='dock-fs ui-hit'
+  // The glyph is a child so ::before stays free for the 42px touch target (.ui-hit) and ::after for the plaque's 印框.
+  const glyph=document.createElement('i'); glyph.setAttribute('aria-hidden','true'); entry.append(glyph)
+  const sync=()=>{
+    const state=fsEntryState(fsActive(env.doc),env.touch)
+    entry.dataset.fullscreen=state.fullscreen
+    entry.setAttribute('aria-pressed',state.pressed)
+    entry.setAttribute('aria-label',state.label)
+    entry.title=state.label
+  }
+  let busy=false
+  entry.addEventListener('click',async()=>{
+    if(busy)return
+    busy=true
+    try{await toggleFullscreen(env)}catch{/* toggleFullscreen already swallows browser errors */}finally{busy=false;sync()}
+  })
+  // Esc, the system back gesture and the browser's own UI also leave fullscreen: follow the document, not our clicks.
+  for(const type of FS_EVENTS)env.doc.addEventListener(type,sync)
+  // An installed iPhone app is already chrome-less and has no API to call — nothing to offer there.
+  entry.hidden=env.standalone&&!fsSupported(env.doc)
+  sync()
+  bar.insertBefore(entry,bar.querySelector(':scope>.dock-more'))
+  return entry
+}
+
+// --- IDOK-748：全屏时屏蔽浏览器自带的边缘滑动手势 ---------------------------------------------------------------------
+// Several Android browsers (vendor / UC / X5 kernels) treat a fullscreen page like a fullscreen video: a vertical swipe
+// on the left half changes volume or brightness, on the right half the other one. That fires right under the joystick.
+// The game only listens to pointer events, and cancelling a pointerdown does not cancel the underlying touch stream,
+// so the browser still sees an "unused" swipe. While fullscreen we cancel touchmove ourselves — except where the
+// touch began on something that needs native movement (scrollable panels, sliders, text fields), so lists still scroll.
+// Pointer events are dispatched before touch events and are not affected, so joystick / look-drag / pinch keep working.
+
+const NATIVE_MOVE='input,textarea,select,[contenteditable]:not([contenteditable=false])'
+const SCROLLS=/^(auto|scroll|overlay)$/
+
+interface GuardEl{
+  parentElement:GuardEl|null
+  closest?:(selector:string)=>unknown
+  scrollHeight:number
+  clientHeight:number
+  scrollWidth:number
+  clientWidth:number
+}
+type GuardStyle=(el:GuardEl)=>{overflowX:string,overflowY:string}
+
+/** True when a touch starting on `target` should keep its native move (scroll a panel, drag a slider, select text). */
+export function touchNeedsNativeMove(target:unknown,style:GuardStyle):boolean{
+  let el=(target&&typeof (target as GuardEl).scrollHeight==='number'?target:null) as GuardEl|null
+  if(!el)return false
+  if(typeof el.closest==='function'&&el.closest(NATIVE_MOVE))return true
+  for(;el;el=el.parentElement){
+    const s=style(el)
+    if(SCROLLS.test(s.overflowY)&&el.scrollHeight>el.clientHeight+1)return true
+    if(SCROLLS.test(s.overflowX)&&el.scrollWidth>el.clientWidth+1)return true
+  }
+  return false
+}
+
+interface GuardTouch{identifier:number,target:unknown}
+interface GuardTouchEvent{changedTouches:ArrayLike<GuardTouch>,touches:ArrayLike<GuardTouch>,cancelable:boolean,preventDefault():void}
+export interface GuardDoc{
+  addEventListener(type:string,listener:(event:GuardTouchEvent)=>void,options?:AddEventListenerOptions):void
+}
+
+/** Wire the guard onto `doc`. `active` decides when it applies (fullscreen by default). Idempotent per document. */
+export function installFsGestureGuard(doc:GuardDoc,active:()=>boolean,style:GuardStyle){
+  const marked=doc as GuardDoc&{__glolFsGuard?:true}
+  if(marked.__glolFsGuard)return
+  marked.__glolFsGuard=true
+  const native=new Map<number,boolean>()
+  doc.addEventListener('touchstart',event=>{
+    for(const t of Array.from(event.changedTouches))native.set(t.identifier,touchNeedsNativeMove(t.target,style))
+  },{passive:true,capture:true})
+  doc.addEventListener('touchmove',event=>{
+    if(!event.cancelable||!active())return
+    for(const t of Array.from(event.touches))if(native.get(t.identifier))return
+    event.preventDefault()
+  },{passive:false,capture:true})
+  const forget=(event:GuardTouchEvent)=>{for(const t of Array.from(event.changedTouches))native.delete(t.identifier)}
+  doc.addEventListener('touchend',forget,{passive:true,capture:true})
+  doc.addEventListener('touchcancel',forget,{passive:true,capture:true})
+}
+
+export function guardFullscreenGestures(){
+  if(typeof document==='undefined')return
+  installFsGestureGuard(document as unknown as GuardDoc,()=>fsActive(document as unknown as FsDoc),
+    el=>getComputedStyle(el as unknown as Element))
 }

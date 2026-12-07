@@ -1,14 +1,55 @@
 # 联机服务（glol-rt）
 
+> 状态：现行
+> 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
+> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
+> 最后核对：2026-12-04
+
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
 `/ws` 转给 `glol-rt:8790`，前端不需要任何构建期配置。
 
 登录后以 `?mp=1` 或 `localStorage['glol.mp']='1'` 进入步行模式。默认不加载联机客户端。
+场内已挂载至少 8 个远端角色时，镜头 80 m 外的角色累计动画时间后按约 10 Hz 推进骨骼动画；动作切换立即生效。位置插值和座位跟随仍逐帧更新。
+
+同房间其他玩家在停放的个人电动车旁按 F 会看到「这是别人的电动车」。车主仍可正常骑行；离房后车辆位置保存在车主存档，不占用共享车位。
+
 `walk.net?.status()` 返回 `{state, online}`，`state` 为 connecting / online / offline /
 replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被封禁（4003 banned）才停；
 被别的设备顶掉（4001 replaced）时不自动重连，状态栏给「已在其他设备联机 · 重连」。
 `?debug` 显示调试人数。
+
+## 联机辅警（IDOK-949）
+
+辅警岗位在同一联机服内唯一，按账号占用。`duty` 消息的 `op` 为 `claim`、`leave` 或 `status`；`duty_state.held` 表示当前账号是否在岗。异常断线后服务端保岗 20 秒；窗口内续连不下岗、不触发冷却。客户端在 `welcome` 后查询 `status` 对账。主动退出、被踢、顶号或续连超时会释放岗位，其他账号可接班。
+
+原账号从下岗起冷却 30 分钟；客户端用服务端毫秒时间 `now` 与冷却截止 `until` 的差值倒计时，不依赖本机日期。冷却仅保存在 RT 进程内，服务重启会清空。游戏时间首次进入夜间（19:00 至次日 06:00）后，警察本次会话不再出现；在岗玩家自动按交差规则结算，主动放弃和会话断开不发分成。
+
+## 共乘（IDOK-839）
+
+- 电动车 2 座、汽车 4 座，0 号位是驾驶位。座位由联机服务裁定，客户端只发请求：`{t:'ride', op:'join'|'seat'|'leave'|'lock'|'kick', to?, seat?, on?}`，服务端回 `ride_ack`，座位变化推 `ride`（整车座位表 + 自己的座位号）。
+- 乘客的位置就是车的位置，乘车期间客户端发的坐标不采用；下车后第一包落在车旁才接受。
+- 电动车驾驶员下车或摔车，后座一起下来；汽车驾驶员下车而车上还有人，车留在原地，乘客可以点方向盘接手（占座后 12 秒内要真正上车，否则让出）。
+- 驾驶员可以锁门、请乘客下车；行驶中（> 3 m/s）不能上车。
+- 旁人看到的载具：`pos` 里带 `vk`（外观：bike / sbike / bicycle / car / 船型）、`vp` 涂装、`vl` 倾角、`vo` 车身高度差，乘车的人带 `vh`（车）与 `vs`（座位号）。附近有人正在用的路边车（`vid`）本地隐藏，不能重复上。
+- 验收：`npm run verify:carpool`（加 `--mobile` 跑手机视口）。
+
+## 捞人（位置复原）
+
+玩家卡住、复位也救不回来时的救济通道。
+
+- **客户端 → 服务端**：`{t:'rescue_req', seq, minutes}`。`seq` 单调递增，用于把应答对上是哪一次请求；`minutes` 必须是 1-30 的整数。
+- **服务端 → 客户端**：`{t:'rescue_ack', seq, ok, error?, id?, minutes?, effectiveMinutes?, retryAfterMs?, min?, max?}`。`seq` 原样回显，客户端只认与在途请求序号一致的那条，迟到的旧应答直接丢弃。
+- `error` 取值：`bad_minutes`（越界或非整数，附 `min`/`max`）、`not_online`（玩家不在线）、`no_history`（刚进服不到一分钟，还没有可回退的位置）、`cooldown`（10 分钟内重复申请，附 `retryAfterMs`，单位毫秒）。
+- 申请成功后进入待审队列，5 分钟内有效，由运营管理群里的 `/捞人` 审批；批准才会真的传送，拒绝只回话不动人。
+- 传送复用 GM 的传送许可链路（`gmPermit` + `setback` + 反作弊重置），落点优先用采样时的地面高度，不会悬空、也不会被反作弊弹回去。
+- **触发方式**（客户端）：1 分钟内按 3 次复位，或一直按住复位 5 秒；触发后静默 60 秒。只在联机模式弹卡片。
+- 服务端实现在私有部署仓库（`/admin/rescue/*`），本仓库只含客户端与协议。
+- 验收：`node --import tsx --test web/src/ui/rescue-trigger.test.mjs`（触发器 8 项：窗口滑动、长按、冷却、dispose 后不再触发）。
+
+## 城市车流（IDOK-1164）
+
+街面小汽车由 rt 统一运算：客户端在 `join` 的 `caps` 里带 `traffic1`，rt 每 100 ms 推一帧首字节 `0x54` 的二进制车流（与 `0x51` 位置快照共用二进制通道）。协议、托管范围、离线回退和运营面板见 [服务端城市车流](traffic-rt.md)。
 
 ## 视野裁剪（AOI）
 
@@ -23,29 +64,24 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 - 实测（单进程、单核=100%）：300 人城区分布约 1 核、单客户端 16 KB/s；
   密集（±250m）会踩满事件循环，`loopP99` 应在 50ms 以下，超过即视为容量到顶。
 - 压测：`npm run bench:rt -- --bots 300 --seconds 20`（离线自起，不碰线上）；
-  行为用例：`npm run test:rt-aoi`。
+  行为用例：`npm run test:rt-aoi`。两者都要启动 `rt/server-realtime.mjs`，单独 clone 公开仓库时无法运行。
 
 上线前在 `glol-env` 配置同一个随机 `RT_JOIN_SECRET` 给 api 和 rt。登录会话经同源
-`POST /api/rt/ticket` 取得 60 秒 HMAC 票据，作为 `join.ticket` 发送；rt 无密钥时拒绝所有 join。
+`POST /api/rt/ticket` 取得 60 秒 HMAC 票据（该接口不在公开 `server/` 中实现，随私有模块叠加），作为 `join.ticket` 发送；rt 无密钥时拒绝所有 join。
 不要把密钥放进前端或版本库；只将 `guiling.ws` 指向受信的 rt 服务。
 
 ## 组成
+
+以下文件属于私有模块，公开仓库中不存在：
 
 | 文件 | 作用 |
 | --- | --- |
 | `rt/server-realtime.mjs` | 服务本体：`join` / `pos` / `hit` / `revive` / `avatar` / `who` / `chat` |
 | `rt/package.json` | 唯一依赖 `ws@8` |
 
-## 为什么固定 1 副本
+## 为什么只能单实例
 
-房间状态（在线玩家、血量、抽烟状态）在进程内存里。两个副本 = 两个互不相通的房间，
-玩家会「看不见对方」。因此：
-
-- `replicas: 1`
-- `strategy: Recreate`：宁可发版时断 1–2 秒，也不要新旧两个房间同时在线
-- 不做 HPA
-
-要扩容得先改成「按区域分房间 + 房间路由」，那是协议层改动，不是加副本能解决的。
+房间状态（在线玩家、血量、抽烟状态）在进程内存里。两个实例 = 两个互不相通的房间，玩家会「看不见对方」，所以联机服务固定单实例运行、不做自动扩容。要扩容得先改成「按区域分房间 + 房间路由」，那是协议层改动。部署方式见私有部署仓库。
 
 ## 容量
 
@@ -54,16 +90,7 @@ replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被
 
 ## 封禁
 
-```bash
-kubectl -n idoknow exec deployment/glol-rt -- \
-  wget -qO- --header='content-type: application/json' \
-  --header="x-kick-token: $KICK_TOKEN" \
-  --post-data='{"uid":100000,"reason":"违规"}' \
-  http://127.0.0.1:8790/kick
-```
-
-`KICK_TOKEN` 放在 secret `glol-rt` 里（`optional: true`，没配就禁用 `/kick`，
-此时 `/kick` 直接 403 且不碰任何连接）。8790 不对公网开放，只经 Ingress。
+服务端提供带令牌的内部 `/kick` 接口（只在集群内可达，未配置令牌时一律 403）。具体操作命令见私有部署仓库。
 
 - 踢人后 uid 会进内存封禁表，`KICK_BAN_SECONDS`（默认 600 秒）内重连会收到
   `{t:'banned'}` 并被断开；重启清空，多副本也不共享 —— 长期封禁得接账号系统。
@@ -96,9 +123,7 @@ FROM users ORDER BY proposed_uid;
 ## 验证
 
 ```bash
-# 健康检查（经 Ingress 不通，只能在集群内或 8080 之外直接打服务）
-kubectl -n idoknow exec deployment/glol-rt -- wget -qO- http://127.0.0.1:8790/health
-# {"ok":true,"online":0,"proto":4,"maxPlayers":200,"banned":0,"connections":0}
+# 健康检查走内部 /health，命令见私有部署仓库
 
 # WebSocket 握手（公网，期望 101 Switching Protocols）
 curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
@@ -125,6 +150,6 @@ curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
 
 ## 联机受限与申诉
 
-首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机系统传送通过 `travel` / `travel_result` 协议完成，官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。
+首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机系统传送通过 `travel` / `travel_result` 协议完成，官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。新角色第一次进城的 `join` 可以声明 `arrival:'creator'`（两江机场 T2 落点，只给还没有联机存位的账号放行一次），见 [新手引导](onboarding.md)「入场落点和回落」。
 
 当账号或设备触发联机保护时，服务端下发 `banned` 事件（含 `recordId`、`tier`、`reason`、`until` 等字段；`until` 为 Unix 毫秒，`null` 表示长期限制），客户端展示对应提示并允许继续单人游览、查看地图以及通过游戏内「反馈 → 封禁申诉」提交复核。具体的风控规则、复核队列与运维回归测试均维护在私有运维仓，不在公开文档展开。
