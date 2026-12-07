@@ -24,13 +24,13 @@ const FLARE_MAX = 0.8
 export const SWING_EYE: readonly [number, number, number] = [0, -SWING_RIG.chainL + 0.8, 0.06]
 
 export interface SwingLayout {
-  /** 外圈 / 内圈座数（移动档只画外圈 16 把）。 */
+  /** 外圈 / 内圈座数（双档同 48 座，与 spec capacity 对齐）。 */
   readonly nOut: number
   readonly nIn: number
 }
 
-export function swingLayout(desktop: boolean): SwingLayout {
-  return desktop ? { nOut: SWING_RIG.outer, nIn: SWING_RIG.inner } : { nOut: 16, nIn: 0 }
+export function swingLayout(_desktop: boolean): SwingLayout {
+  return { nOut: SWING_RIG.outer, nIn: SWING_RIG.inner }
 }
 
 /** 某一时刻伞冠整体状态（每帧求一次，各椅共用）。 */

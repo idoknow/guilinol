@@ -7,7 +7,7 @@ import { getPathQuery } from '../../core/paths.ts'
 import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dress/enclosure.ts'
 import { mazeObstacles, pathEdgeDist, planQueueMazes } from '../../dress/queue-maze.ts'
 import { legacyQueueId } from '../../dress/queue-signs.ts'
-import { SWING_CYCLE_S, SWING_RIG, swingState } from '../../lands/china/spec.ts'
+import { CHINA_SPEC, SWING_CYCLE_S, SWING_RIG, swingState } from '../../lands/china/spec.ts'
 import flow from './flow.ts'
 import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame, swingLayout } from './kin.ts'
 import { SLIPPER_TAU, SWING_C, planSwing, throwAt, throwFrom } from './layout.ts'
@@ -30,16 +30,27 @@ test('飞鞋时刻落在满速满倾段：出手判定窗 [SLIPPER_TAU, +0.5 s) 
   }
 })
 
-test('座表：48 人各占一把吊椅（先外圈就近左右交替，再内圈），超出回绕；移动档 16 把', () => {
+test('座表：48 人各占一把吊椅（先外圈就近左右交替，再内圈），超出回绕；移动档同 48 把', () => {
   const desk = Array.from({ length: 48 }, (_, s) => swingSeatFor(DESK, 7, 40, s).i)
   assert.deepEqual(desk.slice(0, 3), [7, 8, 6])
   assert.equal(new Set(desk).size, 48)
   for (const i of desk.slice(0, 32)) assert.ok(i < 32)
   for (const i of desk.slice(32)) assert.ok(i >= 32 && i < 48)
   assert.equal(swingSeatFor(DESK, 7, 40, 48).i, desk[0])
-  const mob = Array.from({ length: 16 }, (_, s) => swingSeatFor(MOB, 0, 0, s).i)
-  assert.equal(new Set(mob).size, 16)
-  assert.equal(swingSeatFor(MOB, 0, 0, 16).i, mob[0])
+  const mob = Array.from({ length: 48 }, (_, s) => swingSeatFor(MOB, 0, 0, s).i)
+  assert.equal(new Set(mob).size, 48)
+  for (const i of mob.slice(0, 32)) assert.ok(i < 32)
+  for (const i of mob.slice(32)) assert.ok(i >= 32 && i < 48)
+  assert.equal(swingSeatFor(MOB, 0, 0, 48).i, mob[0])
+})
+
+test('实座与 capacity 互锁：双档 nOut + nIn = spec 秋千 capacity', () => {
+  const spec = CHINA_SPEC.attractions.find(a => a.id === 'china.swing')
+  assert.ok(spec, 'CHINA_SPEC 缺少 china.swing')
+  const desk = swingLayout(true)
+  const mob = swingLayout(false)
+  assert.equal(desk.nOut + desk.nIn, spec.capacity)
+  assert.equal(mob.nOut + mob.nIn, spec.capacity)
 })
 
 test('上座走位：从上座点站姿出发走台面外环到本椅，逐帧连续；走完贴住吊椅眼位（不悬空不穿模）', () => {
