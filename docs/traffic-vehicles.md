@@ -80,6 +80,12 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 
 `sim.snapshot()` 返回纯对象数组，给 rt 下发和运营面板用。`sim.stats` 计数：`redRun` 闯红灯、`stopLine` 红灯时停过停止线、`crosswalk` 横道未让行、`deadlockL2` / `deadlockL3` / `deadlockWait`、`reroutes`、`laneChanges`、`uturns`。
 
+### 与行人核心联调后的规则（IDOK-1163）
+
+- 骑车人在路口内（连接曲线或两次左转的转向段上）或静止时，不论朝向都算正前方障碍物；只有行驶中、不同向、在路段上的骑车人才假定会自己让行。
+- 车头还没过停止线、被拦住停着（< 0.5 m/s）的车，灯变红或黄时取消「已进入路口」的承诺，按信号停车（以前会在等横道行人时越线闯红灯）。
+- 车尾落在零长度连接段上时，车身朝向退回车头所在边的方向，不会是 0。
+
 ### 死锁（规则表第 3.6 节）
 
 1. 预防：路口不堵塞规则。
@@ -99,7 +105,7 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 
 - 默认开启；`?vehicles=legacy`（node 里 `GLOL_VEHICLES=legacy`）退回旧驱动做对照。
 - 每个 cell 的 `Traffic` 在第一次街面步进时用本 cell 路网建核心网络；新生成或从上一个 cell 继承来的 `kind === 'car'` 每秒尝试接管一次（按车道 id 和位置落到截断后的车道上）。duty 车流、两轮车、行人、公交不接管。
-- 每步把行人（`peds`）、两轮车/非核心车/公交/玩家（`obstacles`）交给核心；两轮车只有和本车同向、并且在车道正前方（横向偏差小于半车宽 + 车把宽 − 0.3 m）时才算障碍，否则核心车和沿路边骑行的电动车会互相等。`trafficCommands.hold`（`holdUntil`）映射为核心 `hold`。
+- 每步把行人（`peds`）、两轮车/非核心车/公交/玩家（`obstacles`）交给核心，行人核心（[行人与非机动车核心](traffic-pedestrians.md)）驱动的行人和骑车人经 `CoreCars.step` 的 `peds` 参数并入；两轮车只有和本车同向、并且在车道正前方（横向偏差小于半车宽 + 车把宽 − 0.3 m）时才算障碍，否则核心车和沿路边骑行的电动车会互相等。`trafficCommands.hold`（`holdUntil`）映射为核心 `hold`。
 - 位姿写回 actor：`x/z`、`y`（`sampleGround` 贴地）、`yaw = atan2(hx, hz)`、`speed`、`track/dist`；车灯写到 `actor.indicator`（`none/left/right/hazard`）和 `actor.brake`，`actor.coreIntent` 是意图。渲染占位在 `car-lights.ts`：一个 InstancedMesh（多 1 个 draw call，最多 96 个灯块），只画 75 m 内的车，刹车灯是车尾红条，转向灯/双闪是车尾两角琥珀色方块、1.5 Hz 闪烁；外观归 IDOK-1160。
 - 核心第 3 级死锁移除的车改成 `leaving`（只会发生在所有视野外）。
 

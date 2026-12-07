@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：行人过街（行人灯三态、人行横道、急性子横穿）、行人之间避让不穿模、电动车/自行车骑行（遵守机动车信号、两次左转、少量逆行），以及与车辆核心的冲突判定
-> 代码入口：`lib/traffic-core/pedestrians.mjs`、`lib/traffic-core/ped-network.mjs`、`lib/traffic-core/conflicts.mjs`、`scripts/test-ped-rules.mjs`、`scripts/sim-ped-world.mjs`、`scripts/lib/crossroads-fixture.mjs`
+> 代码入口：`lib/traffic-core/pedestrians.mjs`、`lib/traffic-core/ped-network.mjs`、`lib/traffic-core/conflicts.mjs`、`web/src/traffic/core-peds.ts`、`scripts/test-ped-rules.mjs`、`scripts/sim-ped-world.mjs`、`scripts/verify-core-peds.mjs`、`scripts/lib/crossroads-fixture.mjs`
 > 最后核对：2026-12-07
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 4 节为准（IDOK-1159 / IDOK-1163；条例第 68、75 条）。和[车辆核心](traffic-vehicles.md)一样是纯 JS：不依赖 three.js、DOM，浏览器、rt 服务器、node 测试跑同一份文件。信号求值见 [红绿灯](traffic-signals.md)。
@@ -38,6 +38,7 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 | 命令 | 作用 |
 | --- | --- |
 | `npm run test:ped-rules` | 小路网场景测试（11 个场景，纯 node，约 1 s） |
+| `npm run verify:core-peds` | 浏览器街面接入回归（node，约 15 s，需要 `public/world`）：核心过街行人数、电动车接管比例、零闯红灯、观察者 60 m 内零穿模，打印每步耗时；`GLOL_PEDS=legacy` 跑旧逻辑作对照 |
 | `npm run sim:ped-world -- public/world --minutes 10` | 完整世界跑行人、电动车和车流，输出闯红灯、视野内穿模、横道未让行、每 tick 耗时（JSON）；有违规或穿模时退出码非 0 |
 
 `sim:ped-world` 需要含 `junctions` 和 `signals` 的世界包（世界步骤 0003 之后）。
@@ -88,11 +89,21 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 
 `stats`：`redWalk`（红灯、红闪下上横道，应为 0）、`crossings`、`hurried`、`jaywalks`、`kerbWaits`、`narrowWaits`、`refusedMoves`、`giveWay`、`stuckOut`、`bikeRedRun`、`bikeTwoStage`、`bikeRightOnRed`、`contraflow`。
 
+## 浏览器接入（街面离线模式）
+
+`web/src/traffic/core-peds.ts` 的 `CorePeds` 接在街面 `Traffic` 上，每步在 rt 车流之后、车辆核心之前运行（`sim.ts`），与车辆核心共用同一个路网（`CoreCars.sim.net`）、城市信号（`citySignals`，有行人灯头）和信号时钟。
+
+- 默认开启；`?peds=legacy`（node 里 `GLOL_PEDS=legacy`）关闭，只剩旧的行人和电动车逻辑。
+- **过街行人**：镜头 170 m 内的信号路口，每个路口最多 8 名、全部最多 30 名核心行人，按 `junctionRoute` 走（画线和推断横道都用）。起点离镜头 ≥ 40 m，0.4 s 渐入（与旧行人一致）；路线的人行道段既不能压到核心车道，也不能压到街面自己的机动车道判定（`hitsMotorLane`）、绘制的车行道/非机动车道面（`surfaceAt`），起点和终点不能在中央分隔带。行人包成 `Actor{kind:'person'}` 交给人群渲染，`actor.track` 是与当前路段同向的最近人行道轨道，`onCrossing` 表示正在横道上或站在横道路缘。走完后在视野外淡出。旧的人行道行人不接管，继续走原逻辑。
+- **电动车**：接管所在车道核心认识、没有动作类违章（逆行、闯红灯、骑人行道）也没有执勤状态的街面电动车；外观类违章（没戴头盔、超载、改装、带人）不影响接管，执勤交警照常能查。沿用原巡航速度（3.5 m/s 到 25 km/h）。被挡住超过 1.5 s 或这条路走到头时交还旧逻辑（旧逻辑会绕过停着的车、负责回收），之后不再接管。
+- **与车辆核心互通**：`CoreCars.step` 多收一个 `peds` 参数，把 `vehicleInputs()` 的行人和骑车人并入横道让行和障碍物；核心不驱动的其他 actor（旧行人、旧电动车、rt 下发的车、玩家的车）作为车身交给行人核心，行人和骑车人不会走进去。
+- **旧行人视野内不再互穿**：两名旧行人在窄处迎面卡住 1.5 s，视野外仍可「错身穿过」（`ghostPassUntil`）；视野内改成 id 大的一方转身走反向轨道。执勤死锁链设置的 `ghostPassUntil` 同样只在视野外生效。
+
 ## 约束
 
 - 只读 `signals.mjs` 求值的灯色（或宿主给的 `pedColor`），不自己计时。
 - 随机数来自 `rng(seed)`，同样的种子和输入得到同样的结果。
-- 浏览器接入（替换 `web/src/traffic/` 里旧的行人过街和电动车逻辑）、rt 托管不在本模块；rt 托管见 IDOK-1164。
+- 不依赖浏览器 API；rt 托管行人时（`lib/traffic-core/city.mjs` 将来跑本模块）直接 import 同一份文件。
 
 ## 验收
 
@@ -100,6 +111,7 @@ for (const p of peds.peds) render(p.x, p.z, p.hx, p.hz, p.state)  // done 为真
 npm run test:ped-rules
 npm run sim:ped-world -- public/world --minutes 10
 npm run test:traffic-rules
+npm run verify:core-peds
 ```
 
 `test:ped-rules` 覆盖：中央分隔两半合成一条过街；红灯、红闪不上横道，绿灯才走；红闪时横道上的人加快走完；转弯车让过街行人，来不及停的车先过、行人在路缘等；迎面 12 人互相避让不穿模；窄处排队通过；电动车左转两次过街；电动车红灯停线、绿灯通过；急性子只在支路无车时横穿，普通行人不横穿；逆行电动车只在路缘、不过路口并在车道起点掉头。
