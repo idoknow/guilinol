@@ -70,10 +70,10 @@ export async function loadTiles(renderer:THREE.WebGLRenderer){
   // 桌面端提升至 8×、移动端保持 4×，压住掠射角青石板与道路远处糊片，不碰 DPR / 渲染循环。
   const cap = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ? 4 : 8
   const aniso=Math.min(cap,Math.max(1,renderer.capabilities.getMaxAnisotropy()))
-  loadHdMaterials(renderer,loader)
   await Promise.all((Object.keys(textures) as Channel[]).map(async key=>{
     const map=await loader.loadAsync(`./textures/${key}.ktx2`);map.wrapS=map.wrapT=THREE.RepeatWrapping;map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=aniso;textures[key].value=map
   }));ready.value=true
+  loadHdMaterials(renderer,loader)
 }
 
 export function tileMaterial(material:THREE.Material,building:boolean){
