@@ -22,6 +22,8 @@ export function getLandmarkFloorGrid(ctx: WalkCtx, root: THREE.Group): FloorGrid
 }
 
 export function* buildLandmarkFloorGrid(ctx: WalkCtx, root: THREE.Group): Generator<void, FloorGrid> {
+  // Hot loop: read the shared scratch vectors once instead of through ctx accessors per triangle.
+  const {_va, _vb, _vc, _inst} = ctx
   const grid = new Map<string, number[]>(),
     large: number[] = []
   root.updateMatrixWorld(true)
@@ -38,26 +40,26 @@ export function* buildLandmarkFloorGrid(ctx: WalkCtx, root: THREE.Group): Genera
       const i0 = idx ? idx[t * 3] : t * 3,
         i1 = idx ? idx[t * 3 + 1] : t * 3 + 1,
         i2 = idx ? idx[t * 3 + 2] : t * 3 + 2
-      ctx._va.fromBufferAttribute(pos, i0).applyMatrix4(mat)
-      ctx._vb.fromBufferAttribute(pos, i1).applyMatrix4(mat)
-      ctx._vc.fromBufferAttribute(pos, i2).applyMatrix4(mat)
-      const e1x = ctx._vb.x - ctx._va.x,
-        e1y = ctx._vb.y - ctx._va.y,
-        e1z = ctx._vb.z - ctx._va.z
-      const e2x = ctx._vc.x - ctx._va.x,
-        e2y = ctx._vc.y - ctx._va.y,
-        e2z = ctx._vc.z - ctx._va.z
+      _va.fromBufferAttribute(pos, i0).applyMatrix4(mat)
+      _vb.fromBufferAttribute(pos, i1).applyMatrix4(mat)
+      _vc.fromBufferAttribute(pos, i2).applyMatrix4(mat)
+      const e1x = _vb.x - _va.x,
+        e1y = _vb.y - _va.y,
+        e1z = _vb.z - _va.z
+      const e2x = _vc.x - _va.x,
+        e2y = _vc.y - _va.y,
+        e2z = _vc.z - _va.z
       const nx = e1y * e2z - e1z * e2y,
         ny = e1z * e2x - e1x * e2z,
         nz = e1x * e2y - e1y * e2x
       const len = Math.hypot(nx, ny, nz)
       if (len < 1e-6 || Math.abs(ny) / len < 0.7) continue
-      const gx0 = Math.floor(Math.min(ctx._va.x, ctx._vb.x, ctx._vc.x) / 4),
-        gx1 = Math.floor(Math.max(ctx._va.x, ctx._vb.x, ctx._vc.x) / 4)
-      const gz0 = Math.floor(Math.min(ctx._va.z, ctx._vb.z, ctx._vc.z) / 4),
-        gz1 = Math.floor(Math.max(ctx._va.z, ctx._vb.z, ctx._vc.z) / 4)
+      const gx0 = Math.floor(Math.min(_va.x, _vb.x, _vc.x) / 4),
+        gx1 = Math.floor(Math.max(_va.x, _vb.x, _vc.x) / 4)
+      const gz0 = Math.floor(Math.min(_va.z, _vb.z, _vc.z) / 4),
+        gz1 = Math.floor(Math.max(_va.z, _vb.z, _vc.z) / 4)
       if ((gx1 - gx0 + 1) * (gz1 - gz0 + 1) > 16) {
-        large.push(ctx._va.x, ctx._va.y, ctx._va.z, ctx._vb.x, ctx._vb.y, ctx._vb.z, ctx._vc.x, ctx._vc.y, ctx._vc.z)
+        large.push(_va.x, _va.y, _va.z, _vb.x, _vb.y, _vb.z, _vc.x, _vc.y, _vc.z)
         continue
       }
       for (let gx = gx0; gx <= gx1; gx++)
@@ -68,7 +70,7 @@ export function* buildLandmarkFloorGrid(ctx: WalkCtx, root: THREE.Group): Genera
             bucket = []
             grid.set(k, bucket)
           }
-          bucket.push(ctx._va.x, ctx._va.y, ctx._va.z, ctx._vb.x, ctx._vb.y, ctx._vb.z, ctx._vc.x, ctx._vc.y, ctx._vc.z)
+          bucket.push(_va.x, _va.y, _va.z, _vb.x, _vb.y, _vb.z, _vc.x, _vc.y, _vc.z)
         }
     }
   }
@@ -89,8 +91,8 @@ export function* buildLandmarkFloorGrid(ctx: WalkCtx, root: THREE.Group): Genera
     const idx = (node.geometry.userData.fullIndex as THREE.TypedArray | undefined) ?? node.geometry.index?.array
     if (node instanceof THREE.InstancedMesh) {
       for (let i = 0; i < node.count; i++) {
-        node.getMatrixAt(i, ctx._inst)
-        instance.multiplyMatrices(node.matrixWorld, ctx._inst)
+        node.getMatrixAt(i, _inst)
+        instance.multiplyMatrices(node.matrixWorld, _inst)
         yield* addMeshTris(pos, idx, instance)
         yield
       }
