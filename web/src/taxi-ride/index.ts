@@ -95,7 +95,7 @@ export function createTaxiRide(options:TaxiOptions) {
   let transit:ReturnType<typeof taxiTransit>|undefined
   const blocker:Blocker = {x:0,y:0,z:0,yaw:0,halfWidth:.9*CAR_SCALE,halfLength:2.2*CAR_SCALE}
   /** IDOK-1165：街面车辆核心在开这辆车（跟车、等灯、让行、第 63 条停靠）；没有核心时走下面的路径驾驶。 */
-  let core:CoreTaxi|null = null
+  let core:CoreTaxi|null = null, coreMiss = ''
   const dropCore = ()=>{core?.release(); core = null}
 
   function set(next:Phase) {
@@ -293,6 +293,7 @@ export function createTaxiRide(options:TaxiOptions) {
     const laid = path as RoadPath
     onPath(laid,laid.stop,lane,a); onPath(laid,laid.stop+3,lane,b)
     core = summonCoreTaxi(a.x,a.z,b.x-a.x,b.z-a.z,APPROACH)
+    coreMiss = core?'':(getLatestTraffic() as {coreCars?:unknown}|undefined)?.coreCars?'no-stop':'no-core'
     if(core){a.x = core.stop.x; a.z = core.stop.z; coreDrive(0,true)}
     else onPath(laid,laid.stop,kerb,a)
     if(Math.hypot(a.x-foot.x,a.z-foot.z)>GUIDE_FROM) {
@@ -568,7 +569,7 @@ export function createTaxiRide(options:TaxiOptions) {
     get phase(){return phase},
     /** 停着 / 开着的车，给街上的车流避让 */
     get blocker(){return model?.root.visible&&phase!=='transit'?blocker:undefined},
-    get probe(){return {phase,plate,s,speed,stop:path?.stop??0,length:path?.length??0,kerb,lane,yaw,car:{x:pos.x,y:pos.y,z:pos.z},anchor:{x:anchor.x,y:anchor.y,z:anchor.z},door:model?.door??0,target}},
+    get probe(){return {phase,plate,core:!!core,coreMiss,s,speed,stop:path?.stop??0,length:path?.length??0,kerb,lane,yaw,car:{x:pos.x,y:pos.y,z:pos.z},anchor:{x:anchor.x,y:anchor.y,z:anchor.z},door:model?.door??0,target}},
   }
 }
 export type TaxiRide = ReturnType<typeof createTaxiRide>
