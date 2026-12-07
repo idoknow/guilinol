@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import {look} from './config'
-import {AAA_SKY_FRAGMENT_SHADER, AAA_SKY_VERTEX_SHADER, skyOverhaulUniforms} from './sky-overhaul'
+import {AAA_SKY_FRAGMENT_SHADER, AAA_SKY_VERTEX_SHADER, isSkyOverhaulEnabled, onSkyOverhaulToggle, skyOverhaulUniforms} from './sky-overhaul'
 import {atmo, env} from './time'
 
 // Layered aerial perspective (M1) driven by time-of-day uniforms (M3): exponential distance fog,
@@ -46,7 +46,10 @@ export function sky() {
     side:THREE.BackSide, depthWrite:false, depthFunc:THREE.LessEqualDepth, fog:false, toneMapped:false, uniforms,
     vertexShader:AAA_SKY_VERTEX_SHADER,
     fragmentShader:AAA_SKY_FRAGMENT_SHADER,
+    defines:isSkyOverhaulEnabled()?{SKY_OVERHAUL:''}:{},
   })
+  // IDOK-1198: overhaul on/off picks the compiled path (one starfield per program keeps fxc compile time down).
+  onSkyOverhaulToggle(on=>{material.defines=on?{SKY_OVERHAUL:''}:{};material.needsUpdate=true})
   const mesh = new THREE.Mesh(new THREE.SphereGeometry(9000,32,16),material)
   mesh.frustumCulled=false; mesh.renderOrder=1
   // Re-centre on whichever camera is rendering (main or water mirror) and refresh the matrix now —
