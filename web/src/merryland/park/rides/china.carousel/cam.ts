@@ -34,26 +34,29 @@ export function carouselSkew(R: number, h = CAROUSEL_ORBIT_M): number {
   return c >= 1 ? CAROUSEL_ORBIT_SKEW : Math.max(CAROUSEL_ORBIT_SKEW, Math.acos(Math.max(-1, c)))
 }
 
-/** 按档切座表（mount 时调；片区同档同式）。 */
+/** 按档切座表（mount 时调；片区同档同式）。未 mount 先读时惰性按桌面档建表（只建一次）。 */
 export function setCarouselCamTier(mobile: boolean): void {
   const spots = mobile ? carouselSeatSpots(CAROUSEL_RINGS.mobile, false) : carouselSeatSpots(CAROUSEL_RINGS.desk, true)
   spotA = new Float64Array(spots.length)
   spotC = new Float64Array(spots.length)
   spotS = new Float64Array(spots.length)
   spots.forEach((sp, k) => {
-    const s = carouselSkew(sp.r + (sp.horse ? 0.15 : 0))
-    spotA[k] = sp.a
+    // 眼位极坐标（座位回调同式）：马上外移 0.15、沿前进方向后退 0.28 → 半径 hypot(r, back)、方位角少 atan2(back, r)
+    const r = sp.r + (sp.horse ? 0.15 : 0)
+    const back = sp.horse ? 0.28 : 0
+    const s = carouselSkew(Math.hypot(r, back))
+    spotA[k] = sp.a - Math.atan2(back, r)
     spotC[k] = Math.cos(s)
     spotS[k] = Math.sin(s)
   })
 }
-setCarouselCamTier(false)
 
 /**
  * 环绕首选吊臂角（世界系 yaw，同 player.yaw：相机在眼位 (sin p, ·, cos p) 方向）。t = 园区时钟（与座位回调同一个 clock）。纯函数、零分配。
  * 骑手方位 A = 转盘角 + 座位角：径向外 (sin A, cos A)，前进方向 (cos A, −sin A)；吊臂 = 径向内 · cos s + 前进 · sin s。
  */
 export function carouselOrbitYaw(slot: number, t = 0): number | null {
+  if (!spotA.length) setCarouselCamTier(false)
   const n = spotA.length
   if (!Number.isFinite(t) || !n) return null
   const k = Math.max(0, Math.floor(Number.isFinite(slot) ? slot : 0)) % n

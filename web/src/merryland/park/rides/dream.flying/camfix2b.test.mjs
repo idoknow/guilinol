@@ -57,7 +57,6 @@ test('第一视角外侧座视线外偏：改前原 LOOK 与前椅弦夹角 < 0.
   )
 
   // 改后外侧座：向径向外转 FLY_CAM_OUT (0.6 rad)，水平视线与前椅弦夹角 = 0.6 + π/16 ≈ 0.796 ≥ 0.75
-  assert.equal(FLY_CAM_OUT, 0.6, `FLY_CAM_OUT 应为 0.6，实际=${FLY_CAM_OUT}`)
   const outerLook = flyCamLook({ i: 0, side: 1 })
   const outerAngle = horizAngle(outerLook[0], outerLook[2], prevChordX, prevChordZ)
   assert.ok(
@@ -83,6 +82,8 @@ test('第一视角外侧座视线外偏：改前原 LOOK 与前椅弦夹角 < 0.
     innerSeatLook,
     `内侧座 flyCamLook 应与 flySeatLocal.look 完全相同，实际 cam=${JSON.stringify(innerCamLook)}, seat=${JSON.stringify(innerSeatLook)}`,
   )
+  // 常量互锁放在行为断言之后（改前先在行为断言处失败）
+  assert.equal(FLY_CAM_OUT, 0.6, `FLY_CAM_OUT 应为 0.6，实际=${FLY_CAM_OUT}`)
 })
 
 test('flyOrbitYaw 环绕首选角：未登记与未读座 slot 返回 null，读座后指向前外侧且径向外/前进点积比等于 tan(FLY_ORBIT_OUT)', () => {
@@ -106,7 +107,6 @@ test('flyOrbitYaw 环绕首选角：未登记与未读座 slot 返回 null，读
   const unread99 = flyOrbitYaw(99)
   assert.equal(unread99, null, `对从未读过座的 slot 99 应返回 null，实际=${unread99}`)
 
-  assert.equal(FLY_ORBIT_OUT, 1.0, `FLY_ORBIT_OUT 应为 1.0，实际=${FLY_ORBIT_OUT}`)
   const p = flyOrbitYaw(0)
   assert.ok(typeof p === 'number' && Number.isFinite(p), `读座后 flyOrbitYaw(0) 应为有限数，实际=${p}`)
 
@@ -173,6 +173,7 @@ test('flyOrbitYaw 环绕首选角：未登记与未读座 slot 返回 null，读
     yawShiftErr < 1e-6,
     `place 绕 y 转 ${placeYaw} 后 flyOrbitYaw 差值 wrap 后应为 ${placeYaw}，实际 wrapPi(pRot-p)=${wrapPi(pRot - p)}`,
   )
+  assert.equal(FLY_ORBIT_OUT, 1.0, `FLY_ORBIT_OUT 应为 1.0，实际=${FLY_ORBIT_OUT}`)
 })
 
 test('flyingSeat 玩家与 NPC 分口径：玩家走 flyCamLook 外偏 0.6 rad，NPC 保持原 LOOK，两者眼位一致', () => {

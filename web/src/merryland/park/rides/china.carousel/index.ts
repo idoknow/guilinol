@@ -228,5 +228,5 @@ function mount(ctx: ModCtx): ModInstance {
   }
 }
 
-const carouselMod: ParkMod = { id: RIDE_ID, flow: { ...flow, camera: { mode: 'first', orbitM: CAROUSEL_ORBIT_M, orbitYaw: carouselOrbitYaw } }, mount }
+const carouselMod: ParkMod = { id: RIDE_ID, flow: { ...flow, camera: { ...flow.camera, orbitM: CAROUSEL_ORBIT_M, orbitYaw: carouselOrbitYaw } }, mount }
 export default carouselMod
