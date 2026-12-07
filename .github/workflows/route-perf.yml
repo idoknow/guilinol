@@ -40,9 +40,10 @@ jobs:
           test -n "$base"
           echo "MEASURE_BASE=$base" >> "$GITHUB_ENV"
           echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/app" "$RUNNER_TEMP/candidate"
-          git archive "$base" | tar -x -C "$RUNNER_TEMP/app"
-          git archive "$HEAD_SHA" web | tar -x -C "$RUNNER_TEMP/candidate"
+          # 两侧都是 main 上的提交：各自用完整源码树构建（web/ 依赖的 lib/ 可能在这 24 小时里新增）
+          mkdir -p "$RUNNER_TEMP/base-src" "$RUNNER_TEMP/head-src"
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/base-src"
+          git archive "$HEAD_SHA" | tar -x -C "$RUNNER_TEMP/head-src"
       - uses: actions/cache@v4
         id: world
         with:
@@ -63,16 +64,14 @@ jobs:
         run: |
           for side in base head; do
             sha="$MEASURE_BASE"
-            web="$RUNNER_TEMP/app/web"
-            if [[ "$side" == head ]]; then
-              sha="$HEAD_SHA"
-              web="$RUNNER_TEMP/candidate/web"
-            fi
+            [[ "$side" == head ]] && sha="$HEAD_SHA"
+            src="$RUNNER_TEMP/$side-src"
+            web="$src/web"
             dist="$RUNNER_TEMP/$side-dist"
             mkdir -p "$dist"
             docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
               --user "$(id -u):$(id -g)" --workdir /tmp \
-              -v "$RUNNER_TEMP/app:/base:ro" -v "$web:/browser:ro" \
+              -v "$src:/base:ro" -v "$web:/browser:ro" \
               -v "$GITHUB_WORKSPACE/node_modules:/deps:ro" -v "$GITHUB_WORKSPACE/scripts/perf-gate/qa-stubs:/stubs:ro" \
               -v "$GITHUB_WORKSPACE/public/world:/world:ro" -v "$GITHUB_WORKSPACE/public/basis:/basis:ro" \
               -v "$dist:/out" node:22-bookworm \
