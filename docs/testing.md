@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：测试分哪几层、各层命令、改什么跑什么；纯逻辑单测的范围和 CI 门槛
-> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`
-> 最后核对：2026-12-06
+> 代码入口：`scripts/unit.mjs`、`scripts/test-wallet.mjs`、`scripts/test-mission-runner.mjs`、`scripts/test-duty-violations.mjs`、`scripts/test-economy.mjs`、`.github/workflows/unit.yml`、`scripts/check-style.mjs`、`biome.json`、`.github/workflows/style.yml`
+> 最后核对：2026-12-07
 
 本文写给改代码前想知道"该跑哪些测试"的人。原则：**规则和数值用单测锁住，画面才用截图**。浏览器回归慢、依赖世界包和 GPU，只用来证明画面和端到端操作。
 
@@ -55,6 +55,23 @@
 渲染和逻辑分开放：任务路标的画面在 `web/src/game/mission-beacon.ts`，状态机 `missions.ts` 不引用 three.js。
 
 当前没有玩家通缉等级玩法（`setWanted` 未被调用），所以没有"通缉升降、甩掉、被拦下"的单测；做这个玩法时，判定写成纯函数并加进违章判定块。
+
+## 代码风格与 lint
+
+格式化和 lint 用 [Biome](https://biomejs.dev/)（配置 `biome.json`：2 空格、单引号、不加分号、行宽 120）。仓库没有做过全仓格式化，为了不和在途 PR 冲突，**只拦新问题**：
+
+| 检查 | 规则 | 不过时 |
+|---|---|---|
+| 格式 | 新文件、或 base 里本来已格式化的文件，改完必须仍符合格式；旧的未格式化文件只提示 | `npm run format -- <文件>` |
+| lint | 每个改动文件按规则计的 Biome 诊断数不比 base 多 | 修掉新增的问题 |
+| 大文件（AGENTS.md 规则 6） | 超过 1500 行的文件行数不能变多 | 先按"系统 + 它拥有的状态"拆；确需例外给 PR 加标签 `large-file-ok` 并写原因 |
+
+```sh
+npm run lint                      # 对比 origin/main，检查已提交和未提交的改动文件
+node scripts/check-style.mjs --base <ref> [文件...]   # 指定 base 或文件
+```
+
+CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。被拆分或整体改写的旧文件，拆完顺手 `npm run format -- <文件>`。
 
 ## 验收
 
