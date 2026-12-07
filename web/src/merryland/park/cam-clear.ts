@@ -856,6 +856,126 @@ export function crowdBoom(boom: number, near: number, cap: number, free: number)
   const w = span > 0 && Number.isFinite(cap) ? Math.min(1, Math.max(0, (free - cap) / span)) : 0
   return boom + (Math.min(boom, near) - boom) * w
 }
+/**
+ * V2-CAMFIX 第二段 A 上客让位转臂（ParkPlayer 跟拍：乘坐流程接管、未上座时）：臂被挡到 < SWING_BLOCK_M 持续 SWING_HOLD_S、
+ * 且玩家 SWING_IDLE_S 内没转过视角 → 每帧试一个候选偏航（SWING_OFFS，相对开始搜索时的 yaw，转角从小到大），
+ * 臂长比当前多 SWING_GAIN_M 才记为更好（转角小的优先）；试完有更好就缓转过去（SWING_K），没有就 SWING_RETRY_S 后再搜。
+ * 梦幻旅程上客点背后紧贴闸口顶，原臂当帧收到下限 0.3 m（镜头钉在后脑、角色被藏）。
+ */
+export const SWING_BLOCK_M = 1.2
+export const SWING_HOLD_S = 0.4
+export const SWING_IDLE_S = 1.2
+export const SWING_GAIN_M = 0.8
+export const SWING_K = 2.5
+export const SWING_RETRY_S = 2
+export const SWING_DONE_RAD = 0.02
+export const SWING_OFFS = [0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.6, -2.6, Math.PI] as const
+
+/** 让位转臂状态：state 0 空闲 / 1 逐帧试候选 / 2 缓转；blockT 连续被挡时长（负 = 重试冷却）；idleT 距上次转视角。 */
+export interface ArmSwing {
+  state: number
+  i: number
+  base: number
+  best: number
+  bestYaw: number
+  blockT: number
+  idleT: number
+}
+
+export const newArmSwing = (): ArmSwing => ({ state: 0, i: 0, base: 0, best: 0, bestYaw: 0, blockT: 0, idleT: SWING_IDLE_S })
+
+/** 玩家自己转视角：让位立刻交还，SWING_IDLE_S 内不再接管。 */
+export function armSwingRelease(sw: ArmSwing): void {
+  sw.state = 0
+  sw.blockT = 0
+  sw.idleT = 0
+}
+
+const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+
+/**
+ * 让位转臂一帧，返回本帧 yaw（不转 = 原值）。reach = 本帧主吊臂目标臂长；on = 乘坐流程接管且未上座；
+ * probe(yaw) = 该偏航下的臂长（同俯角 / 注视点 / 臂长；调用方预建、零分配），只在搜索态调、每帧至多 1 次。
+ * dt > 0 帧：搜索下标 +1、候选表定长；缓转态每帧收敛或被 armSwingRelease 打断。dt ≤ 0 帧原样返回、不查壳不改状态。
+ */
+export function armSwingStep(sw: ArmSwing, yaw: number, reach: number, dt: number, on: boolean, probe: (yaw: number) => number): number {
+  if (dt > 0) sw.idleT += dt
+  if (!on || sw.idleT < SWING_IDLE_S) {
+    sw.state = 0
+    // 离开接管（上座 / 离队）连负冷却一起清，不把冷却带进下一个项目；拖动静默期只清正向累计
+    if (!on || sw.blockT > 0) sw.blockT = 0
+    return yaw
+  }
+  // dt ≤ 0 帧（暂停 / 同帧补调 update(0)）不推进状态、不查壳
+  if (!(dt > 0)) return yaw
+  if (sw.state === 0) {
+    if (reach >= SWING_BLOCK_M) {
+      if (sw.blockT > 0) sw.blockT = 0
+      else if (sw.blockT < 0) sw.blockT = Math.min(0, sw.blockT + dt)
+      return yaw
+    }
+    sw.blockT += dt
+    if (sw.blockT < SWING_HOLD_S) return yaw
+    sw.state = 1
+    sw.i = 0
+    sw.base = yaw
+    sw.best = reach
+    sw.bestYaw = yaw
+    return yaw
+  }
+  if (sw.state === 1) {
+    if (reach >= SWING_BLOCK_M) {
+      sw.state = 0
+      sw.blockT = 0
+      return yaw
+    }
+    const cand = sw.base + SWING_OFFS[sw.i]
+    const r = probe(cand)
+    if (r > sw.best + SWING_GAIN_M) {
+      sw.best = r
+      sw.bestYaw = cand
+    }
+    sw.i++
+    if (sw.i >= SWING_OFFS.length) {
+      if (sw.bestYaw !== sw.base) sw.state = 2
+      else {
+        sw.state = 0
+        sw.blockT = -SWING_RETRY_S
+      }
+    }
+    return yaw
+  }
+  const d = wrapPi(sw.bestYaw - yaw)
+  if (Math.abs(d) < SWING_DONE_RAD) {
+    sw.state = 0
+    sw.blockT = 0
+    return yaw
+  }
+  return yaw + d * (1 - Math.exp(-dt * SWING_K))
+}
+
+/** 按偏航 / 俯角填候选吊臂查询（同 player.ts 约定：臂 = (sin·cp, −sin p, cos·cp)），注视点 / 臂长 / 脚高沿用 q；不带提前量。 */
+export function armSwingQuery(q: ArmQuery, yaw: number, pitch: number, out: ArmQuery): ArmQuery {
+  const cp = Math.cos(pitch)
+  const sp = Math.sin(pitch)
+  const sy = Math.sin(yaw)
+  const cy = Math.cos(yaw)
+  out.lx = q.lx
+  out.ly = q.ly
+  out.lz = q.lz
+  out.bx = sy * cp
+  out.by = -sp
+  out.bz = cy * cp
+  out.boom = q.boom
+  out.feetY = q.feetY
+  out.rx = cy
+  out.ry = 0
+  out.rz = -sy
+  out.ux = sy * sp
+  out.uy = cp
+  out.uz = cy * sp
+  return out
+}
 /** 相机中心离水面下限（米，同旧版）。 */
 export const CAM_WATER_M = 0.3
 /** 沿臂每米「被地形抬高」的增量上限：匀坡 ≤ 0.85 + 仰视 0.48 都在内；压顶矮墙（0.62 落在一步 0.35 m 里）、桥面边、陡坎超过。 */

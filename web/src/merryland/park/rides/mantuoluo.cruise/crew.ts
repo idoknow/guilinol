@@ -20,6 +20,17 @@ export const ROW_GAP = 2.2
 
 const wrapSlot = (slot: number) => ((Math.floor(slot) % SEATS) + SEATS) % SEATS
 
+/**
+ * 第一视角座位视线偏航（rad，船体局部，+ = 朝 +x）—— V2-CAMFIX 第二段 A：靠窗座（|x| = 1.78）眼位离舱角红柱不到 0.5 m，
+ * 平视船头时柱子（已被近景淡出抖成网点）仍占屏侧约 1/6；视线往船内偏 0.35 rad，柱子出画、同舱人和船头仍在画里。内侧座不偏。
+ * seat.ts 写进座位朝向，index.ts 第一视角合影瞄准扣回它（合影方位仍按船头口径）。
+ */
+export const WINDOW_LOOK_RAD = 0.35
+export function seatLookYaw(slot: number): number {
+  const x = SEAT_X[wrapSlot(slot) % 4]
+  return Math.abs(x) > 1.5 ? -Math.sign(x) * WINDOW_LOOK_RAD : 0
+}
+
 /** 座位在船体局部的 x / z（+z 船头）。 */
 export function seatXZ(slot: number): [number, number] {
   const i = wrapSlot(slot)

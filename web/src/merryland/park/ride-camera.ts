@@ -15,6 +15,11 @@
  * - 第一视角近裁面抬到 FIRST_NEAR_M（V2-CAMFIX 近体剔除）：贴脸的邻座手臂 / 前排头发 / 椅背顶不再糊满屏；环绕 / 离座恢复原值。
  * - 离座走线上（frame 给 feet）：环绕镜头中心另不低于脚下台面 + CAM_GROUND_M（甲板 / 出口坡；第一视角 = 人眼，本就高于台面，不套下限）；
  *   环绕臂收到 ≤ WALK_ORBIT_M（跟拍最近档），吊在人身后看他沿台沿 / 走道走，不伸进船体 / 飞椅这类不进镜头三角的活动件。
+ * - 环绕俯拍让位（V2-CAMFIX 第二段 A，只管 ORBIT_TRAIL）：首选方位上臂被挡到 < DIVE_BLOCK_K × orbitM、而俯角压到 DIVE_PITCH 时臂整段通畅
+ *   且相机点外还有 DIVE_HEAD_M 净空（螺旋坡下一层坡底 / 廊顶就在头上时不俯冲，免得相机贴着上层扶手），
+ *   未拖动时俯角缓压到 DIVE_PITCH（塔内横桥 / 廊内从头顶往下拍，不平视对面墙）；两档臂长每帧轮测一档（1 次额外查壳），不随当前俯角自激振荡。
+ * - 视线避墙（V2-CAMFIX 第二段 A，项目开关 viewClear 米）：第一视角 / 环绕首选方位在 VIEW_OFFS 几个偏航上轮测视线方向的空旷距离（每帧 1 个），
+ *   取「空旷 − 转角代价」最高的偏航缓转过去：走到拐角正对整面墙时提前看向开阔处 / 同行游客。未配的项目不测、不转。
  */
 import * as THREE from 'three'
 import { MLD_PARK_Y, MLD_PLAYER } from '../contract.ts'
@@ -46,6 +51,11 @@ export interface RideCameraOptions {
   readonly orbitM?: number
   /** 环绕首选吊臂角（rad，同 player.yaw；null = 无偏好 = 座位后方）。 */
   readonly orbitYaw?: () => number | null
+  /**
+   * 视线避墙（米，V2-CAMFIX 第二段 A）：> 0 = 开（第一视角与环绕首选方位都按视线空旷距离偏转，上限看这么远）；缺省 / ≤ 0 = 关。
+   * 项目 flow.camera 里写（mods/host 的 camera 类型未声明它：flow-session 原样透传 ...rest，项目用非字面量对象挂上）。
+   */
+  readonly viewClear?: number
 }
 
 export interface RideCamera {
@@ -85,6 +95,17 @@ const TRAIL_JUMP_M = 3
 const FIRST_NEAR_M = 0.3
 /** 离座走线上环绕臂上限（米）= 跟拍最近档（梦幻旅程馆内 orbitM 同值）。 */
 const WALK_ORBIT_M = MLD_PLAYER.followMin
+/** 环绕俯拍让位（ORBIT_TRAIL）：让位俯角、判挡比例（臂 < 它 × orbitM 算被挡）、俯拍须多伸的臂长（米）。 */
+const DIVE_PITCH = -0.75
+const DIVE_BLOCK_K = 0.6
+/** 俯拍臂整段通畅的判据：探 orbitM + DIVE_HEAD_M，臂长 ≥ orbitM + DIVE_HEAD_M − DIVE_SLACK_M 才算相机点外有净空。 */
+const DIVE_HEAD_M = 1
+const DIVE_SLACK_M = 0.1
+/** 视线避墙：候选偏航（rad，相对首选视线，按转角从小到大）、每 rad 转角代价（米）、换目标须多赢（米）、缓转速率（1/s）。 */
+const VIEW_OFFS = [0, -0.35, 0.35, -0.7, 0.7, -1.1, 1.1, -1.5, 1.5] as const
+const VIEW_TURN_COST_M = 1.2
+const VIEW_SWITCH_M = 0.3
+const VIEW_K = 1.5
 
 function wrap(a: number): number {
   let x = (a + Math.PI) % (2 * Math.PI)
@@ -93,6 +114,8 @@ function wrap(a: number): number {
 }
 /** 座位没给俯角时第一视角略下看（rad）。 */
 const FIRST_DIP = 0.08
+/** 第一视角视线仰角 ≥ 此值按平视处理压 FIRST_DIP，低于它按下坡不再加压（中间平台见 frame） */
+const FIRST_FLAT = -0.02
 /** 第一视角水平视角下限（度）与竖直视角上限（度）。 */
 const FIRST_MIN_HFOV = 74
 const FIRST_MAX_VFOV = 96
@@ -146,18 +169,103 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   const arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
   const armHit = newArmHit()
   const boom = new BoomSmoother(6)
-  /** 验收探针（?verify）：最近一帧的座位眼位（世界系）、臂长、模式（0 第一视角 / 1 环绕）；截图脚本读 globalThis.__mldRideEye。 */
-  const dbg = typeof location !== 'undefined' && /[?&]verify\b/.test(location.search) ? new Float64Array(5) : null
+  /** 验收探针（?verify）：最近一帧的座位眼位（世界系）、臂长、模式（0 第一视角 / 1 环绕）、视线避墙偏航；截图脚本读 globalThis.__mldRideEye。 */
+  const dbg = typeof location !== 'undefined' && /[?&]verify\b/.test(location.search) ? new Float64Array(6) : null
   if (dbg) (globalThis as Record<string, unknown>).__mldRideEye = dbg
   /** 进座 / 切到环绕后的第一帧：臂长直接落到查壳结果（不从 orbitM 慢收，免得头几帧在壳里）。 */
   let snapBoom = true
+  /** 额外查壳用的查询 / 结果（俯拍让位轮测、视线避墙轮测；不碰主吊臂的 arm / armHit）。 */
+  const probeQ: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
+  const probeHit = newArmHit()
+  /** 本帧首选角是不是 ORBIT_TRAIL（getPref 写）。 */
+  let prefTrail = false
+  /** 俯拍让位：两档俯角的臂长（NaN = 还没测）、下一帧测哪档。 */
+  let diveBase = Number.NaN
+  let diveLow = Number.NaN
+  let diveTurn = 0
+  /** 视线避墙：开关距离、各候选空旷距离（NaN = 还没测）、下一个测谁、当前目标下标、缓动后的偏航。 */
+  let viewM = 0
+  const viewR = new Float64Array(VIEW_OFFS.length).fill(Number.NaN)
+  let viewI = 0
+  let viewGoal = 0
+  let viewOff = 0
   const ease = (k: number) => k * k * (3 - 2 * k)
 
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
   const getPref = (): number | null => {
     const v = pref?.() ?? null
-    if (v !== null && Number.isNaN(v)) return headOk ? head : baseYaw()
+    prefTrail = v !== null && Number.isNaN(v)
+    if (prefTrail) return headOk ? head : baseYaw()
     return v !== null && Number.isFinite(v) ? v : null
+  }
+
+  /** 从眼位沿 (dx, dy, dz)（单位向量）查壳，返回能伸多远（同 rideArm 口径，≤ len）。只写 probeQ / probeHit。 */
+  function probeReach(ex: number, ey: number, ez: number, dx: number, dy: number, dz: number, len: number): number {
+    const q = probeQ
+    const h = Math.hypot(dx, dz)
+    // 右 = 水平面内垂直于方向；上 = 方向 × 右（方向竖直时退回世界 x / z）
+    const rx = h > 1e-6 ? dz / h : 1
+    const rz = h > 1e-6 ? -dx / h : 0
+    q.lx = ex
+    q.ly = ey
+    q.lz = ez
+    q.bx = dx
+    q.by = dy
+    q.bz = dz
+    q.boom = len
+    q.feetY = ey
+    q.rx = rx
+    q.ry = 0
+    q.rz = rz
+    q.ux = dy * rz
+    q.uy = dz * rx - dx * rz
+    q.uz = -dy * rx
+    return player.rideArm!(q, probeHit, false).reach
+  }
+
+  /** 吊臂方向（同 player.yaw / pitch 口径）上的查壳臂长。 */
+  function boomReach(ex: number, ey: number, ez: number, yaw: number, pitch: number, len: number): number {
+    const cp = Math.cos(pitch)
+    return probeReach(ex, ey, ez, Math.sin(yaw) * cp, -Math.sin(pitch), Math.cos(yaw) * cp, len)
+  }
+
+  /**
+   * 视线避墙一帧：轮测一个候选偏航（视线方位 look = 首选视线 yaw 口径：视线方向 (−sin, −cos)），更新目标并缓动 viewOff。
+   * 每帧固定测 1 个、下标循环推进；目标只在候选测齐后、且新候选多赢 VIEW_SWITCH_M 才换。
+   */
+  function viewStep(dt: number, ex: number, ey: number, ez: number, look: number): number {
+    if (!(viewM > 0) || !player.rideArm) return 0
+    // dt ≤ 0 帧（flow update(0)）不查壳、不推进轮测、不换目标
+    if (!(dt > 0)) return viewOff
+    const i = viewI
+    const a = look + VIEW_OFFS[i]
+    viewR[i] = probeReach(ex, ey, ez, -Math.sin(a), 0, -Math.cos(a), viewM)
+    viewI = (i + 1) % VIEW_OFFS.length
+    let best = -1
+    let bestS = -Infinity
+    for (let k = 0; k < VIEW_OFFS.length; k++) {
+      const r = viewR[k]
+      if (Number.isNaN(r)) return viewOff
+      const sc = r - VIEW_TURN_COST_M * Math.abs(VIEW_OFFS[k])
+      if (sc > bestS) {
+        bestS = sc
+        best = k
+      }
+    }
+    const cur = viewR[viewGoal] - VIEW_TURN_COST_M * Math.abs(VIEW_OFFS[viewGoal])
+    if (best >= 0 && bestS > cur + VIEW_SWITCH_M) viewGoal = best
+    viewOff += (VIEW_OFFS[viewGoal] - viewOff) * (1 - Math.exp(-dt * VIEW_K))
+    return viewOff
+  }
+
+  function resetView(): void {
+    viewR.fill(Number.NaN)
+    viewI = 0
+    viewGoal = 0
+    viewOff = 0
+    diveBase = Number.NaN
+    diveLow = Number.NaN
+    diveTurn = 0
   }
 
   function resetOrbit(): void {
@@ -211,6 +319,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       mode = o.mode ?? 'first'
       eyeY = o.eyeY ?? 0
       orbitM = o.orbitM ?? 6
+      viewM = o.viewClear ?? 0
+      resetView()
       snapBoom = true
       pref = o.orbitYaw ?? null
       if (!Number.isFinite(player.yaw)) player.yaw = 0
@@ -258,6 +368,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       if (!active) return
       snapshot()
       u = 0
+      resetView()
       mode = mode === 'first' ? 'orbit' : 'first'
       if (mode === 'first') {
         if (!Number.isFinite(player.yaw)) player.yaw = baseYaw()
@@ -307,11 +418,27 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       if (mode === 'first') {
         const horiz = Math.hypot(dir.x, dir.z)
         const tilt = Math.atan2(dir.y, horiz)
-        const pitch = Math.max(-1.2, Math.min(1.2, tilt - (tilt < -0.02 ? 0 : FIRST_DIP) + (player.pitch - pitch0)))
-        euler.set(pitch, baseYaw() + (player.yaw - yaw0), 0)
+        // 平视 / 上坡压 FIRST_DIP，下坡不再加压；两段之间 FIRST_DIP 宽的平台连续衔接（原 −0.02 处硬切，坡度缓变时单帧跳 FIRST_DIP）
+        const dip = tilt >= FIRST_FLAT ? tilt - FIRST_DIP : Math.min(tilt, FIRST_FLAT - FIRST_DIP)
+        const pitch = Math.max(-1.2, Math.min(1.2, dip + (player.pitch - pitch0)))
+        const off = viewStep(dt, ex, ey, ez, baseYaw())
+        euler.set(pitch, baseYaw() + off + (player.yaw - yaw0), 0)
         toP.set(ex, ey, ez)
       } else {
-        const p = getPref()
+        let p = getPref()
+        // 视线避墙：环绕视线方向 = 吊臂反向 = (−sin p, −cos p)，与 viewStep 的视线口径同一个角；偏航量同加到首选吊臂角上
+        if (p !== null) p += viewStep(dt, ex, ey, ez, p)
+        // 俯拍让位（只管 ORBIT_TRAIL）：轮测首选方位上常规俯角 / 让位俯角两档臂长，定目标俯角
+        let divePitch = ORBIT_PITCH
+        if (p !== null && prefTrail && player.rideArm && !walking) {
+          // dt ≤ 0 帧只读已测缓存，不查壳、不翻轮次
+          if (dt > 0) {
+            if (diveTurn === 0) diveBase = boomReach(ex, ey, ez, p, ORBIT_PITCH, orbitM)
+            else diveLow = boomReach(ex, ey, ez, p, DIVE_PITCH, orbitM + DIVE_HEAD_M)
+            diveTurn ^= 1
+          }
+          if (diveBase < DIVE_BLOCK_K * orbitM && diveLow >= orbitM + DIVE_HEAD_M - DIVE_SLACK_M) divePitch = DIVE_PITCH
+        }
         if (p !== null) {
           if (hasLast && (Math.abs(wrap(player.yaw - lastYaw)) > 1e-5 || Math.abs(player.pitch - lastPitch) > 1e-5)) {
             touched = true
@@ -323,6 +450,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
           const delta = wrap(p - player.yaw)
           if (!touched) {
             player.yaw += delta * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
+            if (prefTrail && !walking) player.pitch += (divePitch - player.pitch) * (1 - Math.exp(-dt * ORBIT_FOLLOW_K))
           } else {
             if (!returning && Math.abs(delta) > ORBIT_FREE_RAD && idle >= ORBIT_RETURN_IDLE_S - 1e-6) returning = true
             if (returning) {
@@ -386,6 +514,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         dbg[1] = ey
         dbg[2] = ez
         dbg[4] = mode === 'first' ? 0 : 1
+        dbg[5] = viewOff
       }
       // 下限只管环绕（第一视角 = 人眼，站着 / 坐着都高于台面）：地形口径；离座走线上再加脚下台面 + 余量（甲板高于地形时地形下限管不到）
       let floor = -Infinity

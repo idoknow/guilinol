@@ -44,6 +44,13 @@ const EYE_M = 1.6
 const SIT_EYE = 1.29
 /** 走道 x（侧墙内 8.64 与座排端 6.2 之间，偏墙走：离座排端 1.7 m，手机窄屏侧看座排端不压过 1/4 屏）、进排点 x、后横道 z（离正立面）。 */
 const AISLE_X = 7.9
+/**
+ * 侧走道镜头抬高（米，V2-CAMFIX 第二段 A；只抬眼位折线 = 镜头，人仍按走道地面走，同惊涛骇浪 eyeY 先例）：
+ * 座排后高前低（每排 +0.3 m），后横道拐进侧走道时后两排椅背高过平地眼位 0.5 m，手机第一视角座排端像一堵红墙占右半屏；抬到椅背顶以上看座排是斜面。
+ */
+const AISLE_LIFT = 0.45
+/** 进场走位视线上抬（rad 量级，加在折线坡度项上）：看向银幕方向的高处，近处座排压到画面下沿。散场不抬（看出口门）。 */
+const IN_LOOK_UP = 0.12
 const ROW_IN_X = 6.0
 const BACK_Z = 1.2
 const WALK_MPS = 3.0
@@ -96,8 +103,8 @@ export function walkInLocal(h: ShenmaHall, lx: number, lz: number, row: number, 
     [Math.max(-0.8, Math.min(0.8, lx)) * 0.5, h.Y0 + EYE_M, h.zP - 0.1],
     [0, h.Y0 + EYE_M, h.zF + 0.4],
     [0, h.Y0 + EYE_M, bz],
-    [side * AISLE_X, h.Y0 + EYE_M, bz],
-    [side * AISLE_X, h.Y0 + EYE_M, lane],
+    [side * AISLE_X, h.Y0 + EYE_M + AISLE_LIFT, bz],
+    [side * AISLE_X, h.Y0 + EYE_M + AISLE_LIFT, lane],
     [side * ROW_IN_X, s.fy + EYE_M, lane],
     [s.x, s.fy + EYE_M, lane],
     seatEye(h, row, col),
@@ -166,7 +173,7 @@ function pointAt(w: Walk, s: number, out: THREE.Vector3): THREE.Vector3 {
 }
 
 /** 沿走位取眼位与视线（视线看前方 LOOK_M、末段转向 endF）；返回走完没有。 */
-function walkPose(w: Walk, t: number, out: THREE.Vector3, fwd: THREE.Vector3, endF: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): boolean {
+function walkPose(w: Walk, t: number, out: THREE.Vector3, fwd: THREE.Vector3, endF: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, lookUp = 0): boolean {
   const tau = Math.min(1, Math.max(0, (t - w.t0) / w.dur))
   const u = 0.5 * tau + 0.5 * smooth(tau)
   const s = u * w.len
@@ -174,7 +181,7 @@ function walkPose(w: Walk, t: number, out: THREE.Vector3, fwd: THREE.Vector3, en
   pointAt(w, Math.min(w.len, s + LOOK_M), a)
   a.sub(pointAt(w, s, b))
   const h = Math.hypot(a.x, a.z)
-  const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.4) * 0.5 - 0.06, a.z / h).normalize() : b.copy(endF)
+  const dir = h > 1e-4 ? b.set(a.x / h, THREE.MathUtils.clamp(a.y / h, -0.3, 0.4) * 0.5 - 0.06 + lookUp, a.z / h).normalize() : b.copy(endF)
   const k = THREE.MathUtils.clamp((w.len - s) / LOOK_M, 0, 1)
   fwd.copy(endF).multiplyScalar(1 - k).addScaledVector(dir, k).normalize()
   return tau >= 1
@@ -246,7 +253,7 @@ export function shenmaSeat(h: ShenmaHall, plat: THREE.Matrix4, load: XZ | null):
         return true
       }
     }
-    if (s.inW && !walkPose(s.inW, t, seat, fwd, look, a, b)) {
+    if (s.inW && !walkPose(s.inW, t, seat, fwd, look, a, b, IN_LOOK_UP)) {
       if (ctx) ctx.pose = 'walk'
       return true
     }

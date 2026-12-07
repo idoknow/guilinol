@@ -16,6 +16,7 @@ import {
   ORBIT_SHOT_PITCH,
   ORBIT_SHOT_PITCH_HIGH,
   SEAT_X,
+  seatLookYaw,
   SHOT_S,
   shotHud,
   shotPick,
@@ -213,7 +214,8 @@ function mount(ctx: ModCtx): ModInstance {
     const pick = camMode ? shotPick(crew, slot, occupied, camMode) : null
     if (!pick) drive = false
     else if (camMode === 'first') {
-      y1 = yaw0 + pick.yaw
+      // 座位视线带靠窗偏航（seatLookYaw）：合影方位按船头口径，扣回偏航
+      y1 = yaw0 + pick.yaw - seatLookYaw(slot)
       p1 = 0
     } else {
       const m = mesh.matrix.elements
