@@ -1,6 +1,6 @@
 import './pass-card.css'
 import {currentAvatar} from '../walk/character'
-import {defaultAvatar,type Avatar} from '../../../lib/avatar'
+import {defaultAvatar, type Avatar} from '../../../lib/avatar'
 import {PASS_NAME} from './pass'
 
 /**
@@ -55,9 +55,13 @@ async function portraitUrl(uid: string, citizen: Promise<Citizen | null>): Promi
   const existing = (await citizen)?.photoUrl
   if (existing) return existing
   // 头像源（IDOK-1176）：本机外观 → 已上传卡面 → 默认外观，游客与未存本地外观也有真实 3D 头像
-  const avatar = currentAvatar()
-    ?? await fetch('/api/me/avatar', {cache: 'no-store'}).then(r => (r.ok ? r.json() as Promise<{avatar?: unknown}> : null)).then(j => j?.avatar).catch(() => null)
-    ?? defaultAvatar()
+  const avatar =
+    currentAvatar() ??
+    (await fetch('/api/me/avatar', {cache: 'no-store'})
+      .then(r => (r.ok ? (r.json() as Promise<{avatar?: unknown}>) : null))
+      .then(j => j?.avatar)
+      .catch(() => null)) ??
+    defaultAvatar()
   try {
     const {renderPortrait, uploadPortrait} = await import('../citizen/portrait')
     const photo = await renderPortrait(avatar as Avatar)

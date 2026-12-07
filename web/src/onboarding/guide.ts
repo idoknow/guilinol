@@ -1,10 +1,10 @@
 import './guide.css'
 import {hits} from '../input/keymap'
-import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked, isModalOrOverlayOpen} from '../walk/input-guard'
 import type {HallXZ} from '../airport-hall/frame'
-import {ROUTE_TO_COUNTER,ROUTE_TO_DOOR,TAXI_DOOR} from './routes'
+import {ROUTE_TO_COUNTER, ROUTE_TO_DOOR, TAXI_DOOR} from './routes'
 import {CITY_PRESET} from './routes'
-import {claimPass,finishGuide,freeRideAvailable,hasPass,PASS_NAME} from './pass'
+import {claimPass, finishGuide, freeRideAvailable, hasPass, PASS_NAME} from './pass'
 import type {LazyAirportHall} from '../airport-hall/entry'
 import {presentPassCard} from './pass-card'
 
@@ -18,216 +18,346 @@ import {presentPassCard} from './pass-card'
  * mode 'guide' = 新角色这一局的完整引导；'counter' = 以后再来机场时，卡还没领就只在柜台给一个领取提示。
  * 每帧由主循环调用 tick（不自开动画循环）；界面动画全用 CSS。
  */
-export type GuideStep = 'pass'|'door'|'taxi'|'riding'|'done'
+export type GuideStep = 'pass' | 'door' | 'taxi' | 'riding' | 'done'
 
 export interface NewcomerHost {
-  hall:LazyAirportHall
+  hall: LazyAirportHall
   /** 龟龟打车当前阶段 */
-  taxiPhase():string
+  taxiPhase(): string
   /** 叫车（与「工具 → 龟龟打车」同一入口） */
-  hail():void
+  hail(): void
   /** 人在街面上步行，能叫车 */
-  onFoot():boolean
+  onFoot(): boolean
   /** 落点已定：个人模式即刻为真；联机要等服务端把人放回联机存位（welcome 之后） */
-  settled():boolean
+  settled(): boolean
   /** 人在 T2 到达口门外（新角色落点）附近 */
-  atArrivals():boolean
+  atArrivals(): boolean
 }
 
-
-const LOOP = import.meta.env.BASE_URL+'audio/intro/loop.'
-const QUIET = .32
+const LOOP = import.meta.env.BASE_URL + 'audio/intro/loop.'
+const QUIET = 0.32
 const FADE_S = 2.2
-const touch = ()=>matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches||innerWidth<=560
+const touch = () => matchMedia('(pointer:coarse) and (not (any-pointer:fine))').matches || innerWidth <= 560
 
 function musicVolume() {
   try {
-    const ambient = JSON.parse(localStorage.getItem('glol.prefs')??'null')?.ambient
-    if(ambient&&ambient.enabled===false) return 0
-    if(typeof ambient?.volume==='number') return Math.max(0,Math.min(1,ambient.volume))*.8
-  } catch {/* defaults */}
-  return .8
+    const ambient = JSON.parse(localStorage.getItem('glol.prefs') ?? 'null')?.ambient
+    if (ambient && ambient.enabled === false) return 0
+    if (typeof ambient?.volume === 'number') return Math.max(0, Math.min(1, ambient.volume)) * 0.8
+  } catch {
+    /* defaults */
+  }
+  return 0.8
 }
 
-const toast = (text:string,ms = 2800)=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms}}))
+const toast = (text: string, ms = 2800) => window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text, ms}}))
 
-interface Me {uid?:number;nickname?:string}
-let me:Promise<Me>|undefined
+interface Me {
+  uid?: number
+  nickname?: string
+}
+let me: Promise<Me> | undefined
 // 瞬时失败（401、断网）不缓存整局：下次读重试
-const readMe = ()=>me ??= fetch('/api/me',{cache:'no-store'})
-  .then(r=>{if(!r.ok) throw new Error(`me ${r.status}`); return r.json() as Promise<Me>})
-  .catch(e=>{me = undefined; throw e})
+const readMe = () =>
+  (me ??= fetch('/api/me', {cache: 'no-store'})
+    .then(r => {
+      if (!r.ok) throw new Error(`me ${r.status}`)
+      return r.json() as Promise<Me>
+    })
+    .catch(e => {
+      me = undefined
+      throw e
+    }))
 
 /** 进到达厅就预热身份读（IDOK-1176）：领卡开卡时昵称/卡号通常已就绪；瞬时失败不缓存整局。 */
-function prewarmPassCard(){void readMe().catch(()=>{})}
-
-/** 领卡卡片（IDOK-1121）：滑动转卡看背面，玩家点「确认」才收进背包，见 ./pass-card。 */
-function presentCard():Promise<void> {
-  // 身份异步传给卡片：读到即回填昵称/卡号，不用竞速留白卡住开卡（IDOK-1176）
-  return presentPassCard({who:readMe().catch(()=>({} as Me))})
+function prewarmPassCard() {
+  void readMe().catch(() => {})
 }
 
-export interface NewcomerGuide {tick(dt:number):void;arrived():void;preset():typeof CITY_PRESET|undefined;readonly step:GuideStep;readonly active:boolean;dispose():void
-  /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
-  abort():void}
+/** 领卡卡片（IDOK-1121）：滑动转卡看背面，玩家点「确认」才收进背包，见 ./pass-card。 */
+function presentCard(): Promise<void> {
+  // 身份异步传给卡片：读到即回填昵称/卡号，不用竞速留白卡住开卡（IDOK-1176）
+  return presentPassCard({who: readMe().catch(() => ({}) as Me)})
+}
 
-export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):NewcomerGuide {
-  let step:GuideStep = hasPass()?'door':'pass'
-  let disposed = false, claiming = false, lastTaxi = 'idle', doneAt = 0, clock = 0, warmed = false
-  let shownGuide:readonly HallXZ[]|null|undefined
+export interface NewcomerGuide {
+  tick(dt: number): void
+  arrived(): void
+  preset(): typeof CITY_PRESET | undefined
+  readonly step: GuideStep
+  readonly active: boolean
+  dispose(): void
+  /** 回落（换模式、回标题、被放回别处）：BGM 立刻停，引导结束，不留柜台提示。存档不动。 */
+  abort(): void
+}
+
+export function createNewcomerGuide(host: NewcomerHost, mode: 'guide' | 'counter'): NewcomerGuide {
+  let step: GuideStep = hasPass() ? 'door' : 'pass'
+  let disposed = false,
+    claiming = false,
+    lastTaxi = 'idle',
+    doneAt = 0,
+    clock = 0,
+    warmed = false
+  let shownGuide: readonly HallXZ[] | null | undefined
   const welcome = freeRideAvailable()
 
   // --- 界面：顶部一张步骤卡 + 底部一枚动作键 ---------------------------------------------------------
-  const card = document.createElement('div'); card.className = 'nb-card'; card.setAttribute('role','status'); card.hidden = true
+  const card = document.createElement('div')
+  card.className = 'nb-card'
+  card.setAttribute('role', 'status')
+  card.hidden = true
   card.innerHTML = `<i class="nb-step ui-num"></i><div class="nb-main"><b class="nb-what"></b><span class="nb-sub"></span></div>
     <button type="button" class="nb-skip" title="跳过新手引导">跳过</button>`
-  const what = card.querySelector<HTMLElement>('.nb-what')!, sub = card.querySelector<HTMLElement>('.nb-sub')!, num = card.querySelector<HTMLElement>('.nb-step')!
-  const act = document.createElement('button'); act.type = 'button'; act.className = 'nb-act'; act.hidden = true
-  document.body.append(card,act)
-  card.querySelector<HTMLButtonElement>('.nb-skip')!.onclick = ()=>{finishGuide(); toast(welcome&&freeRideAvailable()?'已跳过新手引导 · 第一次打车仍然免费':'已跳过新手引导'); finish(false)}
-  let cardKey = '', actKey = ''
-  function show(n:string,title:string,note:string) {
-    const key = n+title+note; if(key===cardKey) return
-    cardKey = key; num.textContent = n; what.textContent = title; sub.textContent = note
-    card.hidden = mode!=='guide'||!title; card.classList.remove('nb-pop'); void card.offsetWidth; card.classList.add('nb-pop')
+  const what = card.querySelector<HTMLElement>('.nb-what')!,
+    sub = card.querySelector<HTMLElement>('.nb-sub')!,
+    num = card.querySelector<HTMLElement>('.nb-step')!
+  const act = document.createElement('button')
+  act.type = 'button'
+  act.className = 'nb-act'
+  act.hidden = true
+  document.body.append(card, act)
+  card.querySelector<HTMLButtonElement>('.nb-skip')!.onclick = () => {
+    finishGuide()
+    toast(welcome && freeRideAvailable() ? '已跳过新手引导 · 第一次打车仍然免费' : '已跳过新手引导')
+    finish(false)
   }
-  function action(label:string,kbd:string,run:(()=>void)|null) {
-    const key = run?label+kbd:''; if(key===actKey) return
-    actKey = key; act.hidden = !run; act.onclick = run?(e=>{e.stopPropagation(); run()}):null
-    act.innerHTML = run?`${kbd&&!touch()?`<kbd>${kbd}</kbd>`:''}<span>${label}</span>`:''
+  let cardKey = '',
+    actKey = ''
+  function show(n: string, title: string, note: string) {
+    const key = n + title + note
+    if (key === cardKey) return
+    cardKey = key
+    num.textContent = n
+    what.textContent = title
+    sub.textContent = note
+    card.hidden = mode !== 'guide' || !title
+    card.classList.remove('nb-pop')
+    void card.offsetWidth
+    card.classList.add('nb-pop')
+  }
+  function action(label: string, kbd: string, run: (() => void) | null) {
+    const key = run ? label + kbd : ''
+    if (key === actKey) return
+    actKey = key
+    act.hidden = !run
+    act.onclick = run
+      ? e => {
+          e.stopPropagation()
+          run()
+        }
+      : null
+    act.innerHTML = run ? `${kbd && !touch() ? `<kbd>${kbd}</kbd>` : ''}<span>${label}</span>` : ''
   }
 
   // --- BGM：小声循环，上车淡出 --------------------------------------------------------------------------
-  const music = mode==='guide'?new Audio():null
-  let target = 0, fading = false
-  if(music) {
-    music.loop = true; music.preload = 'auto'
-    music.src = LOOP+(music.canPlayType('audio/ogg; codecs="vorbis"')?'ogg':'mp3')
-    music.volume = 0; target = musicVolume()*QUIET
+  const music = mode === 'guide' ? new Audio() : null
+  let target = 0,
+    fading = false
+  if (music) {
+    music.loop = true
+    music.preload = 'auto'
+    music.src = LOOP + (music.canPlayType('audio/ogg; codecs="vorbis"') ? 'ogg' : 'mp3')
+    music.volume = 0
+    target = musicVolume() * QUIET
   }
-  const play = ()=>{if(music&&target>0&&music.paused&&!fading) void music.play().catch(()=>{})}
-  const unlock = ()=>play()
-  addEventListener('pointerdown',unlock,true); addEventListener('keydown',unlock,true)
-  const onHidden = ()=>{if(!music) return; if(document.hidden) music.pause(); else play()}
-  document.addEventListener('visibilitychange',onHidden)
+  const play = () => {
+    if (music && target > 0 && music.paused && !fading) void music.play().catch(() => {})
+  }
+  const unlock = () => play()
+  addEventListener('pointerdown', unlock, true)
+  addEventListener('keydown', unlock, true)
+  const onHidden = () => {
+    if (!music) return
+    if (document.hidden) music.pause()
+    else play()
+  }
+  document.addEventListener('visibilitychange', onHidden)
   play()
-  function fadeOut(){fading = true; target = 0}
+  function fadeOut() {
+    fading = true
+    target = 0
+  }
 
   // --- 柜台领卡 ----------------------------------------------------------------------------------------
   function nearCounter() {
-    if(!host.hall.isIndoor()) return false
+    if (!host.hall.isIndoor()) return false
     return !!host.hall.getProbe().player()?.nearCounter
   }
   function claim() {
-    if(claiming||!nearCounter()) return
-    if(hasPass()){toast(`你已经有 ${PASS_NAME} 了`); return}
-    if(!claimPass()){toast('存档写入失败，请再试一次'); return}
-    claiming = true; action('','',null)
-    void presentCard().finally(()=>{
+    if (claiming || !nearCounter()) return
+    if (hasPass()) {
+      toast(`你已经有 ${PASS_NAME} 了`)
+      return
+    }
+    if (!claimPass()) {
+      toast('存档写入失败，请再试一次')
+      return
+    }
+    claiming = true
+    action('', '', null)
+    void presentCard().finally(() => {
       claiming = false
       toast(`${PASS_NAME} 已放进背包`)
-      if(mode==='counter') dispose()
+      if (mode === 'counter') dispose()
       else step = 'door'
     })
   }
-  const onKey = (event:KeyboardEvent)=>{
+  const onKey = (event: KeyboardEvent) => {
     // 到达厅自己就是 indoor：只拦真正的弹层，不拦厅内交互（IDOK-1176 返修）
-    if(event.repeat||claiming||!hits(event.code,'interact')||isGlobalHotkeyBlocked(event.target,{ignoreIndoor:true})) return
-    if(hasPass()||!nearCounter()) return
-    event.preventDefault(); event.stopImmediatePropagation(); claim()
+    if (
+      event.repeat ||
+      claiming ||
+      !hits(event.code, 'interact') ||
+      isGlobalHotkeyBlocked(event.target, {ignoreIndoor: true})
+    )
+      return
+    if (hasPass() || !nearCounter()) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    claim()
   }
-  addEventListener('keydown',onKey,true)
+  addEventListener('keydown', onKey, true)
 
   // --- 每帧 -------------------------------------------------------------------------------------------
-  function setGuide(points:readonly HallXZ[]|null) {
-    if(points===shownGuide) return
-    shownGuide = points; host.hall.setGuide(points)
+  function setGuide(points: readonly HallXZ[] | null) {
+    if (points === shownGuide) return
+    shownGuide = points
+    host.hall.setGuide(points)
   }
-  function tick(dt:number) {
-    if(disposed) return
+  function tick(dt: number) {
+    if (disposed) return
     clock += dt
-    if(music) {
-      const k = 1-Math.exp(-dt*(fading?1/FADE_S*2.2:1.2))
-      music.volume = Math.max(0,Math.min(1,music.volume+(target-music.volume)*k))
-      if(fading&&music.volume<.01){music.pause(); if(step==='done'||!card.isConnected) releaseMusic()}
+    if (music) {
+      const k = 1 - Math.exp(-dt * (fading ? (1 / FADE_S) * 2.2 : 1.2))
+      music.volume = Math.max(0, Math.min(1, music.volume + (target - music.volume) * k))
+      if (fading && music.volume < 0.01) {
+        music.pause()
+        if (step === 'done' || !card.isConnected) releaseMusic()
+      }
     }
-    const indoor = host.hall.isIndoor(), phase = host.taxiPhase()
-    if(!warmed&&indoor){warmed = true; prewarmPassCard()}
-    if(mode==='counter') {
-      if(hasPass()){dispose(); return}
-      if(!claiming) action(`领取 ${PASS_NAME}`,'F',nearCounter()?claim:null)
+    const indoor = host.hall.isIndoor(),
+      phase = host.taxiPhase()
+    if (!warmed && indoor) {
+      warmed = true
+      prewarmPassCard()
+    }
+    if (mode === 'counter') {
+      if (hasPass()) {
+        dispose()
+        return
+      }
+      if (!claiming) action(`领取 ${PASS_NAME}`, 'F', nearCounter() ? claim : null)
       return
     }
-    if(phase!==lastTaxi) {
-      if(phase==='boarding') fadeOut()
-      if(phase!=='idle'&&phase!=='leaving'&&phase!=='calling'&&step!=='done') step = 'riding'
+    if (phase !== lastTaxi) {
+      if (phase === 'boarding') fadeOut()
+      if (phase !== 'idle' && phase !== 'leaving' && phase !== 'calling' && step !== 'done') step = 'riding'
       lastTaxi = phase
     }
-    if(step==='done') {
-      setGuide(null); action('','',null)
-      show('✓','欢迎来到桂林','新手引导完成 · 去逛逛吧')
+    if (step === 'done') {
+      setGuide(null)
+      action('', '', null)
+      show('✓', '欢迎来到桂林', '新手引导完成 · 去逛逛吧')
       // 5 秒从下车走开（车开走）算起，免得人还在车里卡片就没了
-      if(phase!=='leaving'&&phase!=='idle') doneAt = clock
-      else if(clock-doneAt>5) dispose()
+      if (phase !== 'leaving' && phase !== 'idle') doneAt = clock
+      else if (clock - doneAt > 5) dispose()
       return
     }
-    if(step==='pass'&&hasPass()) step = 'door'
-    if(step==='door'&&!indoor&&host.onFoot()) step = 'taxi'
-    if(step==='taxi'&&indoor) step = 'door'
-    if(step==='riding'&&(phase==='idle'||phase==='leaving')) step = indoor?'door':'taxi'
-    const ride = welcome&&freeRideAvailable()?'新手首单免费':''
-    if(step==='pass') {
-      setGuide(indoor?ROUTE_TO_COUNTER:null)
-      show('1/3',`领取 ${PASS_NAME}`,indoor?'沿地上的青色箭头，到「旅客服务」柜台':'进到达厅，到「旅客服务」柜台领取')
-      if(!claiming) action(`领取 ${PASS_NAME}`,'F',nearCounter()?claim:null)
-    } else if(step==='door') {
-      setGuide(indoor?ROUTE_TO_DOOR:null)
-      show('2/3','到门口上客区',indoor?`从 ${TAXI_DOOR.id} 号门出去，出租车就停在门外`:'门外就是上客区')
-      action('','',null)
-    } else if(step==='taxi') {
+    if (step === 'pass' && hasPass()) step = 'door'
+    if (step === 'door' && !indoor && host.onFoot()) step = 'taxi'
+    if (step === 'taxi' && indoor) step = 'door'
+    if (step === 'riding' && (phase === 'idle' || phase === 'leaving')) step = indoor ? 'door' : 'taxi'
+    const ride = welcome && freeRideAvailable() ? '新手首单免费' : ''
+    if (step === 'pass') {
+      setGuide(indoor ? ROUTE_TO_COUNTER : null)
+      show(
+        '1/3',
+        `领取 ${PASS_NAME}`,
+        indoor ? '沿地上的青色箭头，到「旅客服务」柜台' : '进到达厅，到「旅客服务」柜台领取',
+      )
+      if (!claiming) action(`领取 ${PASS_NAME}`, 'F', nearCounter() ? claim : null)
+    } else if (step === 'door') {
+      setGuide(indoor ? ROUTE_TO_DOOR : null)
+      show('2/3', '到门口上客区', indoor ? `从 ${TAXI_DOOR.id} 号门出去，出租车就停在门外` : '门外就是上客区')
+      action('', '', null)
+    } else if (step === 'taxi') {
       setGuide(null)
-      show('3/3','叫龟龟打车进城',`已为你选好目的地：十字街${ride?` · ${ride}`:''}`)
-      action('叫龟龟打车','H',host.onFoot()?()=>host.hail():null)
+      show('3/3', '叫龟龟打车进城', `已为你选好目的地：十字街${ride ? ` · ${ride}` : ''}`)
+      action('叫龟龟打车', 'H', host.onFoot() ? () => host.hail() : null)
     } else {
-      setGuide(null); action('','',null)
-      show('3/3',phase==='coming'||phase==='waiting'?'车来了，走到车门边上车':'坐车去十字街',ride||'坐好，马上到')
+      setGuide(null)
+      action('', '', null)
+      show(
+        '3/3',
+        phase === 'coming' || phase === 'waiting' ? '车来了，走到车门边上车' : '坐车去十字街',
+        ride || '坐好，马上到',
+      )
     }
   }
 
   /** 龟龟打车到站：引导结束 */
   function arrived() {
-    if(mode!=='guide'||disposed||step==='done') return
-    step = 'done'; doneAt = clock
+    if (mode !== 'guide' || disposed || step === 'done') return
+    step = 'done'
+    doneAt = clock
     finishGuide()
   }
 
   function releaseMusic() {
-    if(!music) return
-    music.pause(); music.removeAttribute('src'); music.load()
+    if (!music) return
+    music.pause()
+    music.removeAttribute('src')
+    music.load()
   }
-  function finish(fade:boolean, keepCounter = true) {
+  function finish(fade: boolean, keepCounter = true) {
     setGuide(null)
-    card.remove(); act.remove()
-    removeEventListener('pointerdown',unlock,true); removeEventListener('keydown',unlock,true)
-    document.removeEventListener('visibilitychange',onHidden)
-    if(fade&&music&&!music.paused){fadeOut(); setTimeout(releaseMusic,FADE_S*1000)}
-    else releaseMusic()
+    card.remove()
+    act.remove()
+    removeEventListener('pointerdown', unlock, true)
+    removeEventListener('keydown', unlock, true)
+    document.removeEventListener('visibilitychange', onHidden)
+    if (fade && music && !music.paused) {
+      fadeOut()
+      setTimeout(releaseMusic, FADE_S * 1000)
+    } else releaseMusic()
     // 卡还没领：留一个只在柜台出现的领取提示
-    if(keepCounter&&mode==='guide'&&!hasPass()&&!disposed){disposed = true; removeEventListener('keydown',onKey,true); successor = createNewcomerGuide(host,'counter'); return}
+    if (keepCounter && mode === 'guide' && !hasPass() && !disposed) {
+      disposed = true
+      removeEventListener('keydown', onKey, true)
+      successor = createNewcomerGuide(host, 'counter')
+      return
+    }
     disposed = true
-    removeEventListener('keydown',onKey,true)
+    removeEventListener('keydown', onKey, true)
   }
-  let successor:NewcomerGuide|undefined
-  function dispose(){if(!disposed) finish(true)}
+  let successor: NewcomerGuide | undefined
+  function dispose() {
+    if (!disposed) finish(true)
+  }
 
   return {
-    tick:(dt:number)=>{if(successor) successor.tick(dt); else tick(dt)},
+    tick: (dt: number) => {
+      if (successor) successor.tick(dt)
+      else tick(dt)
+    },
     arrived,
     /** 龟龟打车的新手预选：只在引导第 3 步 */
-    preset:()=>mode==='guide'&&!disposed&&(step==='taxi'||step==='riding')?CITY_PRESET:undefined,
-    get step():GuideStep{return successor?successor.step:mode==='guide'?step:'pass'},
-    get active():boolean{return successor?successor.active:!disposed},
-    dispose:()=>{successor?.dispose(); dispose()},
-    abort:()=>{successor?.abort(); successor = undefined; if(!disposed) finish(false,false)},
+    preset: () => (mode === 'guide' && !disposed && (step === 'taxi' || step === 'riding') ? CITY_PRESET : undefined),
+    get step(): GuideStep {
+      return successor ? successor.step : mode === 'guide' ? step : 'pass'
+    },
+    get active(): boolean {
+      return successor ? successor.active : !disposed
+    },
+    dispose: () => {
+      successor?.dispose()
+      dispose()
+    },
+    abort: () => {
+      successor?.abort()
+      successor = undefined
+      if (!disposed) finish(false, false)
+    },
   }
 }
