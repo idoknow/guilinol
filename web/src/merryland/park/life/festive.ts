@@ -4,7 +4,7 @@
  *
  * C：彩旗串（三角旗挂悬链）、气球拱门（闸机外）、气球束（小贩 / 系桩，顶点缓摆）、逃逸气球（缓升）、
  *    泡泡（门内泡泡机 + 门洞透出，升起即破）、彩纸（过闸处周期性 burst 飘落）。
- * E：小摊（推车 + 遮阳伞 + 货品色块 + 图标牌，不写字）：门前 6、精舍街 8，车后不站摊主；气球小贩 = GLOL 烘焙人形（模板到了才并入静态网格，未就绪不画）；摊位 / 立杆 / 小贩碰撞进 extra（玩家与人群都绕开）。
+ * E：小摊（推车 + 遮阳伞 + 货品色块 + 图标牌，不写字）：门前 6、精舍街 8，车里站 GLOL 上半身摊主（下半身藏进实心车体，模板到了才并入静态网格）；气球小贩 = GLOL 烘焙人形（模板到了才并入静态网格，未就绪不画）；摊位 / 立杆 / 小贩碰撞进 extra（玩家与人群都绕开）。
  *
  * 每簇 2 个网格：静态（toon cutout 槽，与全园共享材质）+ 动画（toon 专用变体，顶点段按 aFx 播放）；
  * 玩家离簇心 > NEAR_M 整簇隐藏（「只画 near 环」）。所有锚点先过 walkable()，不合格就近挪位，仍不行即丢弃（宁缺勿穿模）。
@@ -24,7 +24,7 @@ import { P, Pline } from '../plan.ts'
 import type { XZ } from '../survey.ts'
 import { groundHeight } from '../terrain.ts'
 import { createToonMaterial, type ToonSet } from '../style/toon.ts'
-import { figureGeometry, figureRest } from './glol-bake.ts'
+import { figureGeometry, figureRest, simplifySoup, type FigureRest, type TriSoup } from './glol-bake.ts'
 import { glolCrowdTemplates } from './glol-people.ts'
 
 /** 陈设种类（atmos.propKinds 用）。 */
@@ -89,6 +89,41 @@ const GATE_STALLS: readonly StallDef[] = [
 /** 精舍街 8 摊：沿街中线弧长 s 交替左右，侧偏 ±3.3 m（灯笼杆在 ±4.6 m）。 */
 const STREET_STALL_S = [5, 11.5, 18, 24.5, 31, 37.5, 44, 50.5] as const
 const STREET_STALL_GOODS: readonly StallGoods[] = ['snack', 'drinks', 'toys', 'icecream', 'popcorn', 'balloon', 'snack', 'toys']
+
+/** 推车摊主两处开关。R4 实测桌面峰值机位增量：正门 6 人 + 精舍街 8 人两处合计 +1,673△（同框机位）、峰值机位 s9 +1,178△，超过每单 +1,000△ → 只做精舍街，正门留下一单。 */
+export const STALL_VENDORS: Readonly<{ gate: boolean; street: boolean }> = { gate: false, street: true }
+/** 每位推车摊主上半身三角预算。 */
+const STALL_VENDOR_TRIS: Readonly<Record<MldTier, number>> = { desktop: 120, mobile: 120 }
+/** 推车局部系站位横向偏移（按单双号交替取 ±STALL_VENDOR_X）。 */
+const STALL_VENDOR_X = 0.55
+/** 推车局部系站位前后偏移（站在车内靠后侧）。 */
+const STALL_VENDOR_Z = -0.3
+/** 推车局部系站位抬高（脚底抬 0.1 m 站在车内踏板上）。 */
+const STALL_VENDOR_LIFT = 0.1
+/** 摊主平面裁切高度（推车局部 y，在柜台实心板 1.15–1.23 里、离板面 1 cm：切口藏在板内，近景镂空把柜台打透时也只露 1 cm，看不到柜台以下）。 */
+export const STALL_VENDOR_CLIP_Y = 1.22
+/** 摊主顶点横向与前后包络限幅（严格在实心车体 x±1 / z±0.55 之内）。 */
+const STALL_VENDOR_BOX = { x: 0.95, z: 0.5 } as const
+
+/** 验证开关：`?verify&mldVendorTris=<正整数>` 覆盖摊主三角预算（夹到 [40, 4000]），非 verify 或 Node 返回 null。 */
+function vendorTrisOverride(): number | null {
+  try {
+    const q = new URLSearchParams(globalThis.location?.search ?? '')
+    if (!q.has('verify')) return null
+    const raw = q.get('mldVendorTris')
+    if (!raw || !/^\d+$/.test(raw)) return null
+    const n = Number(raw)
+    if (!Number.isFinite(n) || n <= 0) return null
+    return Math.min(4000, Math.max(40, n))
+  } catch {
+    return null
+  }
+}
+
+/** 当前档位每位推车摊主的上半身三角预算。 */
+function vendorTrisFor(tier: MldTier): number {
+  return vendorTrisOverride() ?? STALL_VENDOR_TRIS[tier]
+}
 
 /**
  * R1b-6a：西部 / 梦幻 / 海盗三区 C / E 层（数据驱动，坐标全取片区卡锚点）。每区 1 簇（同样 2 网格、只画 near 环）；
@@ -275,7 +310,7 @@ function balloonArch(k: Kit, a: XZ, c: XZ, h: number, mobile: boolean): void {
 
 /**
  * 小摊（局部 +z = 朝客人）：推车 + 柜台 + 轮 + 遮阳伞 + 货品 + 无字图标牌。
- * 车后不站摊主（V2-BLOCKFIX R2）：旧桌面档摊主是积木人；换 GLOL 每位 ≈ +370 △，14 位整簇常驻会把桌面三角峰值抬 ≈ 3k，移动档本来就没有。
+ * 摊主在 buildFestive 里按 STALL_VENDORS 以 GLOL 上半身并入静态网格（V2-BLOCKFIX R4），不在 stall() 里画。
  */
 function stall(k: Kit, tone: number, goods: StallGoods, mobile: boolean): void {
   const C = STALL_TONES[tone % STALL_TONES.length]
@@ -563,13 +598,351 @@ export function mergeVendorFigures(
   return out
 }
 
+/**
+ * 从 GLOL 人形静止底稿裁出上半身并经 simplifySoup 减面，平移至推车局部系做 x/z 限幅后，
+ * 逐三角平面裁切到 y ≥ STALL_VENDOR_CLIP_Y（超预算自适应重减面）并重算平直法线。不改动入参。
+ */
+export function stallVendorGeometry(
+  rest: FigureRest,
+  side: 1 | -1,
+  target: number,
+): { geo: THREE.BufferGeometry; tris: number; clamped: number } | null {
+  const cutY = STALL_VENDOR_CLIP_Y - STALL_VENDOR_LIFT
+  const triCount = Math.floor(rest.n / 3)
+  let kept = 0
+  for (let t = 0; t < triCount; t++) {
+    const o = t * 9
+    if (Math.max(rest.pos[o + 1], rest.pos[o + 4], rest.pos[o + 7]) > cutY) kept++
+  }
+  if (kept === 0) return null
+
+  const corners = kept * 3
+  const soupPos = new Float32Array(corners * 3)
+  const soupCol = new Float32Array(corners * 3)
+  const soupLimb = new Uint8Array(corners)
+  const soupFine = new Uint8Array(corners)
+  let wt = 0
+  for (let t = 0; t < triCount; t++) {
+    const o = t * 9
+    if (Math.max(rest.pos[o + 1], rest.pos[o + 4], rest.pos[o + 7]) <= cutY) continue
+    const d = wt * 9
+    for (let j = 0; j < 9; j++) {
+      soupPos[d + j] = rest.pos[o + j]
+      soupCol[d + j] = rest.col[o + j]
+    }
+    const lo = t * 3
+    const ld = wt * 3
+    soupLimb[ld] = rest.limb[lo]
+    soupLimb[ld + 1] = rest.limb[lo + 1]
+    soupLimb[ld + 2] = rest.limb[lo + 2]
+    wt++
+  }
+
+  const soup: TriSoup = { pos: soupPos, col: soupCol, limb: soupLimb, fine: soupFine, corners }
+  const budget = Math.max(1, Math.floor(target))
+  const dx = side * STALL_VENDOR_X
+  const { x: maxX, z: maxZ } = STALL_VENDOR_BOX
+  const clipY = STALL_VENDOR_CLIP_Y
+  const iv0 = new Float64Array(6)
+  const iv1 = new Float64Array(6)
+
+  const intersectEdge = (
+    p: Float64Array,
+    c: Float32Array,
+    ia: number,
+    ib: number,
+    outV: Float64Array,
+  ): void => {
+    let a = ia * 3
+    let b = ib * 3
+    const ya0 = p[a + 1]
+    const yb0 = p[b + 1]
+    if (
+      ya0 > yb0 ||
+      (ya0 === yb0 && (p[a] > p[b] || (p[a] === p[b] && p[a + 2] > p[b + 2])))
+    ) {
+      const tmp = a
+      a = b
+      b = tmp
+    }
+    const ya = p[a + 1]
+    const yb = p[b + 1]
+    if (yb === clipY) {
+      outV[0] = p[b]
+      outV[1] = clipY
+      outV[2] = p[b + 2]
+      outV[3] = c[b]
+      outV[4] = c[b + 1]
+      outV[5] = c[b + 2]
+      return
+    }
+    const dy = yb - ya
+    const t = dy > 0 ? (clipY - ya) / dy : 0
+    outV[0] = p[a] + (p[b] - p[a]) * t
+    outV[1] = clipY
+    outV[2] = p[a + 2] + (p[b + 2] - p[a + 2]) * t
+    outV[3] = c[a] + (c[b] - c[a]) * t
+    outV[4] = c[a + 1] + (c[b + 1] - c[a + 1]) * t
+    outV[5] = c[a + 2] + (c[b + 2] - c[a + 2]) * t
+  }
+
+  let curTarget = budget
+  let finalPos: Float32Array | null = null
+  let finalCol: Float32Array | null = null
+  let finalTris = 0
+  let finalClamped = 0
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const out = simplifySoup(soup, curTarget)
+    if (out.tris <= 0) {
+      finalPos = null
+      finalCol = null
+      finalTris = 0
+      finalClamped = 0
+      break
+    }
+
+    const vertCount = out.tris * 3
+    const shifted = new Float64Array(vertCount * 3)
+    let clamped = 0
+    for (let i = 0; i < vertCount; i++) {
+      const o = i * 3
+      const rx = out.pos[o] + dx
+      const ry = out.pos[o + 1] + STALL_VENDOR_LIFT
+      const rz = out.pos[o + 2] + STALL_VENDOR_Z
+      const cx = rx < -maxX ? -maxX : rx > maxX ? maxX : rx
+      const cz = rz < -maxZ ? -maxZ : rz > maxZ ? maxZ : rz
+      if (cx !== rx || cz !== rz) clamped++
+      shifted[o] = cx
+      shifted[o + 1] = ry
+      shifted[o + 2] = cz
+    }
+
+    const maxVerts = out.tris * 6
+    const clipPos = new Float32Array(maxVerts * 3)
+    const clipCol = new Float32Array(maxVerts * 3)
+    let outTris = 0
+
+    const pushClippedTri = (
+      x0: number,
+      y0: number,
+      z0: number,
+      r0: number,
+      g0: number,
+      b0: number,
+      x1: number,
+      y1: number,
+      z1: number,
+      r1: number,
+      g1: number,
+      b1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      r2: number,
+      g2: number,
+      b2: number,
+      dropDegenerate: boolean,
+    ): void => {
+      if (dropDegenerate) {
+        const ax = x1 - x0
+        const ay = y1 - y0
+        const az = z1 - z0
+        const bx = x2 - x0
+        const by = y2 - y0
+        const bz = z2 - z0
+        const nx = ay * bz - az * by
+        const ny = az * bx - ax * bz
+        const nz = ax * by - ay * bx
+        if (0.5 * Math.hypot(nx, ny, nz) < 1e-10) return
+      }
+      const d = outTris * 9
+      clipPos[d] = x0
+      clipPos[d + 1] = y0
+      clipPos[d + 2] = z0
+      clipPos[d + 3] = x1
+      clipPos[d + 4] = y1
+      clipPos[d + 5] = z1
+      clipPos[d + 6] = x2
+      clipPos[d + 7] = y2
+      clipPos[d + 8] = z2
+      clipCol[d] = r0
+      clipCol[d + 1] = g0
+      clipCol[d + 2] = b0
+      clipCol[d + 3] = r1
+      clipCol[d + 4] = g1
+      clipCol[d + 5] = b1
+      clipCol[d + 6] = r2
+      clipCol[d + 7] = g2
+      clipCol[d + 8] = b2
+      outTris++
+    }
+
+    for (let t = 0; t < out.tris; t++) {
+      const i0 = t * 3
+      const i1 = i0 + 1
+      const i2 = i0 + 2
+      const a0 = shifted[i0 * 3 + 1] >= clipY
+      const a1 = shifted[i1 * 3 + 1] >= clipY
+      const a2 = shifted[i2 * 3 + 1] >= clipY
+      const above = (a0 ? 1 : 0) + (a1 ? 1 : 0) + (a2 ? 1 : 0)
+
+      if (above === 0) continue
+
+      if (above === 3) {
+        // 三点均在裁切面上方：原样保留（含 x/z 限幅压扁三角，维持封闭拓扑，法线走退化兜底）
+        const o0 = i0 * 3
+        const o1 = i1 * 3
+        const o2 = i2 * 3
+        pushClippedTri(
+          shifted[o0], shifted[o0 + 1], shifted[o0 + 2],
+          out.col[o0], out.col[o0 + 1], out.col[o0 + 2],
+          shifted[o1], shifted[o1 + 1], shifted[o1 + 2],
+          out.col[o1], out.col[o1 + 1], out.col[o1 + 2],
+          shifted[o2], shifted[o2 + 1], shifted[o2 + 2],
+          out.col[o2], out.col[o2 + 1], out.col[o2 + 2],
+          false,
+        )
+        continue
+      }
+
+      if (above === 1) {
+        let ia: number
+        let ib: number
+        let ic: number
+        if (a0) {
+          ia = i0
+          ib = i1
+          ic = i2
+        } else if (a1) {
+          ia = i1
+          ib = i2
+          ic = i0
+        } else {
+          ia = i2
+          ib = i0
+          ic = i1
+        }
+        intersectEdge(shifted, out.col, ia, ib, iv0)
+        intersectEdge(shifted, out.col, ia, ic, iv1)
+        const oa = ia * 3
+        pushClippedTri(
+          shifted[oa], shifted[oa + 1], shifted[oa + 2],
+          out.col[oa], out.col[oa + 1], out.col[oa + 2],
+          iv0[0], iv0[1], iv0[2], iv0[3], iv0[4], iv0[5],
+          iv1[0], iv1[1], iv1[2], iv1[3], iv1[4], iv1[5],
+          true,
+        )
+        continue
+      }
+
+      // above === 2：唯一在下点循环移至第 3 位，四边形 (a, b, iBC, iAC) 拆两三角并保持原绕序
+      let ia: number
+      let ib: number
+      let ic: number
+      if (!a2) {
+        ia = i0
+        ib = i1
+        ic = i2
+      } else if (!a0) {
+        ia = i1
+        ib = i2
+        ic = i0
+      } else {
+        ia = i2
+        ib = i0
+        ic = i1
+      }
+      intersectEdge(shifted, out.col, ib, ic, iv0)
+      intersectEdge(shifted, out.col, ia, ic, iv1)
+      const oa = ia * 3
+      const ob = ib * 3
+      pushClippedTri(
+        shifted[oa], shifted[oa + 1], shifted[oa + 2],
+        out.col[oa], out.col[oa + 1], out.col[oa + 2],
+        shifted[ob], shifted[ob + 1], shifted[ob + 2],
+        out.col[ob], out.col[ob + 1], out.col[ob + 2],
+        iv0[0], iv0[1], iv0[2], iv0[3], iv0[4], iv0[5],
+        true,
+      )
+      pushClippedTri(
+        shifted[oa], shifted[oa + 1], shifted[oa + 2],
+        out.col[oa], out.col[oa + 1], out.col[oa + 2],
+        iv0[0], iv0[1], iv0[2], iv0[3], iv0[4], iv0[5],
+        iv1[0], iv1[1], iv1[2], iv1[3], iv1[4], iv1[5],
+        true,
+      )
+    }
+
+    finalPos = clipPos
+    finalCol = clipCol
+    finalTris = outTris
+    finalClamped = clamped
+
+    if (outTris <= budget || curTarget <= 1) break
+    curTarget = Math.max(1, curTarget - Math.max(1, outTris - budget))
+  }
+
+  if (finalTris <= 0 || !finalPos || !finalCol) return null
+
+  const vertCount = finalTris * 3
+  const pos = finalPos.slice(0, vertCount * 3)
+  const col = finalCol.slice(0, vertCount * 3)
+  const nor = new Float32Array(vertCount * 3)
+
+  for (let t = 0; t < finalTris; t++) {
+    const o = t * 9
+    const ax = pos[o + 3] - pos[o]
+    const ay = pos[o + 4] - pos[o + 1]
+    const az = pos[o + 5] - pos[o + 2]
+    const bx = pos[o + 6] - pos[o]
+    const by = pos[o + 7] - pos[o + 1]
+    const bz = pos[o + 8] - pos[o + 2]
+    let nx = ay * bz - az * by
+    let ny = az * bx - ax * bz
+    let nz = ax * by - ay * bx
+    const len = Math.hypot(nx, ny, nz)
+    if (len > 1e-12) {
+      nx /= len
+      ny /= len
+      nz /= len
+    } else {
+      nx = 0
+      ny = 1
+      nz = 0
+    }
+    nor[o] = nx
+    nor[o + 1] = ny
+    nor[o + 2] = nz
+    nor[o + 3] = nx
+    nor[o + 4] = ny
+    nor[o + 5] = nz
+    nor[o + 6] = nx
+    nor[o + 7] = ny
+    nor[o + 8] = nz
+  }
+
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
+  geo.computeBoundingSphere()
+  return { geo, tris: finalTris, clamped: finalClamped }
+}
+
 // ── 簇 ─────────────────────────────────────────────────────────────────────────
+
+interface StallVendorSlot {
+  readonly m: THREE.Matrix4
+  readonly side: 1 | -1
+}
 
 interface Cluster {
   readonly group: THREE.Group
   readonly center: XZ
   readonly anchors: PropAnchor[]
   readonly vendors: readonly THREE.Matrix4[]
+  readonly stallVendors: readonly StallVendorSlot[]
   readonly stat: THREE.Mesh | null
   readonly fx: THREE.Mesh | null
 }
@@ -581,6 +954,7 @@ function finishCluster(
   floats: FloatItem[],
   anchors: PropAnchor[],
   vendors: readonly THREE.Matrix4[],
+  stallVendors: readonly StallVendorSlot[],
   toon: ToonSet,
   fxMat: THREE.MeshLambertMaterial,
   mobile: boolean,
@@ -595,6 +969,9 @@ function finishCluster(
     stat.castShadow = false
     stat.receiveShadow = !mobile
     stat.matrixAutoUpdate = false
+    stat.userData.stallSlots = stallVendors.length
+    // 验收脚本用：每个摊主站位 [x, y, z, ry, side]（簇局部 = 园区坐标）
+    stat.userData.stallSlotPose = stallVendors.map(s => [s.m.elements[12], s.m.elements[13], s.m.elements[14], Math.atan2(s.m.elements[8], s.m.elements[10]), s.side])
     group.add(stat)
   }
   let fx: THREE.Mesh | null = null
@@ -607,7 +984,7 @@ function finishCluster(
     fx.matrixAutoUpdate = false
     group.add(fx)
   }
-  return { group, center, anchors, vendors, stat, fx }
+  return { group, center, anchors, vendors, stallVendors, stat, fx }
 }
 
 /**
@@ -627,6 +1004,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const fl: FloatItem[] = []
     const an: PropAnchor[] = []
     const vn: THREE.Matrix4[] = []
+    const sv: StallVendorSlot[] = []
     const addPoles = (poles: readonly XZ[]): XZ[] => {
       const ok: XZ[] = []
       for (const p of poles) {
@@ -671,7 +1049,9 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       if (!q) return
       const ry = yawTo(q, d.face)
       const y = groundHeight(q[0], q[1])
-      stall(k.at(q[0], y, q[1], ry), i, d.goods, mobile)
+      const ks = k.at(q[0], y, q[1], ry)
+      stall(ks, i, d.goods, mobile)
+      if (STALL_VENDORS.gate) sv.push({ m: ks.m, side: i % 2 ? -1 : 1 })
       extra.push(circle(q[0], q[1], 1.2, 'festive-stall'))
       an.push({ kind: 'stall', x: q[0], z: q[1], y: 1.5 })
       if (d.goods === 'balloon') {
@@ -718,7 +1098,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       confetti(fl, new THREE.Vector3(x, groundHeight(x, z) + 0.5, z), mobile ? 40 : 80, 0.3)
       an.push({ kind: 'confetti', x, z, y: 4 })
     }
-    clusters.push(finishCluster('gate', [118, 252], st, fl, an, vn, toon, fxMat, mobile))
+    clusters.push(finishCluster('gate', [118, 252], st, fl, an, vn, sv, toon, fxMat, mobile))
   }
 
   // ── 中国城簇（城门西侧石板广场 + 精舍街） ──
@@ -728,6 +1108,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const fl: FloatItem[] = []
     const an: PropAnchor[] = []
     const vn: THREE.Matrix4[] = []
+    const sv: StallVendorSlot[] = []
     for (const line of [
       [P(117, 169.6), P(117, 182.6)],
       [P(109.5, 169.8), P(109.5, 182.4)],
@@ -789,7 +1170,9 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       const ry = yawTo(p, c)
       const y = groundHeight(p[0], p[1])
       const goods = STREET_STALL_GOODS[i % STREET_STALL_GOODS.length]
-      stall(k.at(p[0], y, p[1], ry), i + 1, goods, mobile)
+      const ks = k.at(p[0], y, p[1], ry)
+      stall(ks, i + 1, goods, mobile)
+      if (STALL_VENDORS.street) sv.push({ m: ks.m, side: i % 2 ? -1 : 1 })
       extra.push(circle(p[0], p[1], 1.2, 'festive-stall'))
       an.push({ kind: 'stall', x: p[0], z: p[1], y: 1.5 })
       if (goods === 'balloon') {
@@ -802,7 +1185,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       escapingBalloon(fl, new THREE.Vector3(x, groundHeight(x, z) + 2.2, z), 0.5 + i * 0.27)
     }
     const sc = P(150, 176)
-    clusters.push(finishCluster('china', sc, st, fl, an, vn, toon, fxMat, mobile))
+    clusters.push(finishCluster('china', sc, st, fl, an, vn, sv, toon, fxMat, mobile))
   }
 
   // ── R1b-6a：西部 / 梦幻 / 海盗三区簇（landFestiveDefs） ──
@@ -849,7 +1232,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
         an.push({ kind: 'bubbles', x: q[0], z: q[1], y: 2.5 })
       }
     }
-    clusters.push(finishCluster(d.name, d.center, st, fl, an, vn, toon, fxMat, mobile))
+    clusters.push(finishCluster(d.name, d.center, st, fl, an, vn, [], toon, fxMat, mobile))
   }
 
   pennantGeo?.dispose()
@@ -861,28 +1244,64 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const adults = list.filter(t => t.age === 1 || t.age === 2)
     const pool = adults.length > 0 ? adults : list
     const cache = new Map<number, THREE.BufferGeometry>()
+    const stallRestCache = new Map<number, FigureRest>()
+    const stallGeoCache = new Map<string, { geo: THREE.BufferGeometry; tris: number; clamped: number } | null>()
+    const stallTarget = vendorTrisFor(tier)
     let idx = 0
-    for (const c of clusters) {
-      if (c.vendors.length === 0 || !c.stat) continue
-      const figs: { readonly geo: THREE.BufferGeometry; readonly m: THREE.Matrix4 }[] = []
-      for (const m of c.vendors) {
-        const pi = idx % pool.length
-        idx++
-        let geo = cache.get(pi)
-        if (!geo) {
-          const tpl = pool[pi]
-          if (!tpl) continue
-          geo = figureGeometry(figureRest(tpl.geometry))
-          cache.set(pi, geo)
+    try {
+      for (const c of clusters) {
+        if (!c.stat || (c.vendors.length === 0 && c.stallVendors.length === 0)) continue
+        const figs: { readonly geo: THREE.BufferGeometry; readonly m: THREE.Matrix4 }[] = []
+        for (const m of c.vendors) {
+          const pi = idx % pool.length
+          idx++
+          let geo = cache.get(pi)
+          if (!geo) {
+            const tpl = pool[pi]
+            if (!tpl) continue
+            geo = figureGeometry(figureRest(tpl.geometry))
+            cache.set(pi, geo)
+          }
+          figs.push({ geo, m })
         }
-        figs.push({ geo, m })
+        let stallCount = 0
+        let stallTris = 0
+        let stallClamped = 0
+        for (const slot of c.stallVendors) {
+          const pi = idx % pool.length
+          idx++
+          const key = `${pi}:${slot.side}`
+          let item = stallGeoCache.get(key)
+          if (item === undefined) {
+            let rest = stallRestCache.get(pi)
+            if (!rest) {
+              const tpl = pool[pi]
+              if (!tpl) continue
+              const src = tpl.nearGeometry ?? tpl.geometry
+              rest = figureRest(src)
+              stallRestCache.set(pi, rest)
+            }
+            item = stallVendorGeometry(rest, slot.side, stallTarget)
+            stallGeoCache.set(key, item)
+          }
+          if (!item) continue
+          figs.push({ geo: item.geo, m: slot.m })
+          stallCount++
+          stallTris += item.tris
+          stallClamped += item.clamped
+        }
+        if (figs.length === 0) continue
+        const merged = mergeVendorFigures(c.stat.geometry, figs)
+        c.stat.geometry.dispose()
+        c.stat.geometry = merged
+        c.stat.userData.stallVendors = stallCount
+        c.stat.userData.stallVendorTris = stallTris
+        c.stat.userData.stallVendorClamped = stallClamped
       }
-      if (figs.length === 0) continue
-      const merged = mergeVendorFigures(c.stat.geometry, figs)
-      c.stat.geometry.dispose()
-      c.stat.geometry = merged
+    } finally {
+      for (const g of cache.values()) g.dispose()
+      for (const item of stallGeoCache.values()) item?.geo.dispose()
     }
-    for (const g of cache.values()) g.dispose()
   }).catch(err => {
     // 并网失败就不画小贩（各簇静态网格保持原样），不回退积木人
     console.warn('Merryland festive vendors merge failed, vendors hidden', err)
