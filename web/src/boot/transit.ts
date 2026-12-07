@@ -83,6 +83,8 @@ export function createTransit(ctx: {
       live.walker?.supportAt(x, z, hintY)?.y ??
       stream.groundAt(x, z) ??
       hintY,
+    terrain: (x, z) => stream.groundAt(x, z),
+    stand: (x, z, hintY) => live.walker?.supportAt(x, z, hintY)?.y ?? stream.groundAt(x, z) ?? hintY,
     surfaceAt: (x, z) => stream.surfaceAt(x, z),
     travel: (x, z, yaw, name, cover) => ctx.walkTo(x, z, yaw, 'taxi', name, undefined, undefined, cover),
     blocked: () =>
