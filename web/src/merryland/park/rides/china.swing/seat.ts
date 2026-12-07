@@ -1,7 +1,7 @@
 /**
  * 疯狂秋千分座座位（V1 乘坐流程 `ctx.slot` → 具体吊椅）：片区 lands/china/rides.ts 的 swing() 登记它，替换原「只坐 0 号椅」。
  *
- * - 座表：先外圈（桌面 32 / 移动 16 把），从此刻离上座点最近的那把起左右交替往两边排；再内圈 16 把（桌面）；超出座数回绕（V2 联机让座）。
+ * - 座表：先外圈再内圈，圈内按该窗停稳姿态真实上座走线从短到长排（等长按吊椅下标升序）；玩家与 NPC 同表；超出座数回绕（V2 联机让座）。
  * - 眼位 / 视线 = kin.ts 的 SWING_EYE 与吊椅矩阵（伞冠升降 + 倾斜 + 逐椅外张 + 后拖），相位时钟的解析函数，无数值抖动，
  *   第一人称偏航就是伞冠角速度本身（满速 8.1 rpm），不再额外平滑。
  * - 上座走位（seating 起 dur 秒，跨进 ride 阶段也走完）：上座点 → 栅栏闸口外 / 内 → 进口踏步 → 台面外环走道（r 6.8，在外圈吊椅外）
@@ -119,7 +119,6 @@ interface SwingBound {
   readonly pr: number
   readonly plat: number
   readonly load: XZ | null
-  readonly loadL: XZ | null
   readonly refs: Map<number, SwingSeatRef>
   readonly npcChair: (slot: number, t: number, stage: 'seating' | 'ride' | 'landed') => number
   readonly boardCache: (SwingPathCache | undefined)[]
@@ -146,21 +145,6 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
   const nChairs = lay.nOut + lay.nIn
 
   const chair = (t: number, i: number) => chairMatrix(swingFrame(t, fr), i, lay, m)
-  /** 此刻离上座点最近的外圈 / 内圈椅。 */
-  const nearest = (t: number, from: number, to: number): number => {
-    if (!loadL) return from
-    let best = from
-    let bd = Infinity
-    for (let i = from; i < to; i++) {
-      chair(t, i)
-      const d = Math.hypot(m.elements[12] - loadL.x, m.elements[14] - loadL.z)
-      if (d < bd) {
-        bd = d
-        best = i
-      }
-    }
-    return best
-  }
   /** 座位眼位 / 视线（设施局部系）与椅前点。 */
   const at = (i: number, t: number) => {
     chair(t, i)
@@ -211,49 +195,42 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
   }
   const toRoot = (v: THREE.Vector3) => v.set(v.x + origin.x, v.y + origin.y, v.z + origin.z)
 
-  // NPC 纯函数分座：独立 frame / matrix，不碰玩家 fr / m 与任何玩家状态
+  // NPC / 玩家共用纯函数分座：独立 frame / matrix，不碰玩家 fr / m 与任何玩家状态
   const npcBaseFr = newSwingFrame()
   const npcBaseM = new THREE.Matrix4()
-  const npcNearest = (from: number, to: number): number => {
-    if (!loadL) return from
-    let best = from
-    let bd = Infinity
-    for (let i = from; i < to; i++) {
-      chairMatrix(npcBaseFr, i, lay, npcBaseM)
-      const d = Math.hypot(npcBaseM.elements[12] - loadL.x, npcBaseM.elements[14] - loadL.z)
-      if (d < bd) {
-        bd = d
-        best = i
-      }
-    }
-    return best
-  }
-  // 2 槽窗缓存：停站期内可能同时有上座（n）与刚落站（n − 1）的 NPC，避免每帧来回重算
+  const cap = Math.max(0, nChairs)
+  const rankLens = new Float64Array(cap)
+  // 2 槽窗缓存：停站期内可能同时有上座（n）与刚落站（n − 1），避免每帧来回重算
+  const c0Rank = new Int16Array(cap)
+  const c1Rank = new Int16Array(cap)
   let c0N = Number.NaN
-  let c0Out = 0
-  let c0In = lay.nOut
   let c1N = Number.NaN
-  let c1Out = 0
-  let c1In = lay.nOut
   let cFlip = false
-  const npcChair = (slot: number, t: number, stage: 'seating' | 'ride' | 'landed'): number => {
-    const n = swingBoardWindow(t, stage)
-    if (n === c0N) return swingChairIndex(lay, c0Out, c0In, slot)
-    if (n === c1N) return swingChairIndex(lay, c1Out, c1In, slot)
-    swingFrame(n * SWING_CYCLE_S + SWING_NPC_REST_S, npcBaseFr)
-    const bo = npcNearest(0, lay.nOut)
-    const bi = lay.nIn > 0 ? npcNearest(lay.nOut, nChairs) : lay.nOut
-    if (cFlip) {
-      c1N = n
-      c1Out = bo
-      c1In = bi
-    } else {
-      c0N = n
-      c0Out = bo
-      c0In = bi
+  const fillRank = (n: number, out: Int16Array): void => {
+    if (!state.load) {
+      for (let i = 0; i < nChairs; i++) out[i] = i
+      return
     }
+    swingFrame(n * SWING_CYCLE_S + SWING_NPC_REST_S, npcBaseFr)
+    for (let i = 0; i < nChairs; i++) {
+      chairMatrix(npcBaseFr, i, lay, npcBaseM)
+      rankLens[i] = boardPathLen(state, state.load, npcBaseM)
+    }
+    sortRange(out, rankLens, 0, lay.nOut)
+    sortRange(out, rankLens, lay.nOut, nChairs)
+  }
+  const npcChair = (slot: number, t: number, stage: 'seating' | 'ride' | 'landed'): number => {
+    if (nChairs <= 0 || !Number.isFinite(slot) || !Number.isFinite(t)) return Number.NaN
+    const s = ((Math.floor(slot) % nChairs) + nChairs) % nChairs
+    const n = swingBoardWindow(t, stage)
+    if (n === c0N) return c0Rank[s]
+    if (n === c1N) return c1Rank[s]
+    const dst = cFlip ? c1Rank : c0Rank
+    fillRank(n, dst)
+    if (cFlip) c1N = n
+    else c0N = n
     cFlip = !cFlip
-    return swingChairIndex(lay, bo, bi, slot)
+    return dst[s]
   }
 
   const state: SwingBound = {
@@ -265,11 +242,10 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
     pr: o.pr,
     plat: o.plat,
     load: o.load ? [o.load[0], o.load[1]] : null,
-    loadL: loadL ? [loadL.x, loadL.z] : null,
     refs,
     npcChair,
-    boardCache: new Array<SwingPathCache | undefined>(Math.max(0, nChairs)),
-    unseatCache: new Array<SwingPathCache | undefined>(Math.max(0, nChairs)),
+    boardCache: new Array<SwingPathCache | undefined>(cap),
+    unseatCache: new Array<SwingPathCache | undefined>(cap),
     lastT: Number.NaN,
   }
   bound = state
@@ -289,11 +265,13 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
       return true
     }
     state.lastT = t
-    // 新一趟（进 seating，或这个 slot 久未出现）重新就近分座
+    // 新一趟（进 seating，或这个 slot 久未出现）按本窗座表重新分座，与 NPC 同一套映射防撞椅
     const fresh = (stage === 'seating' && lastStage.get(slot) !== 'seating') || t - (lastT.get(slot) ?? -Infinity) > 1.5
     let ref = refs.get(slot)
     if (!ref || fresh) {
-      ref = swingSeatFor(lay, nearest(t, 0, lay.nOut), nearest(t, lay.nOut, nChairs), slot)
+      const i = npcChair(slot, t, stage === 'seating' ? 'seating' : stage === 'landed' ? 'landed' : 'ride')
+      if (!Number.isFinite(i)) return false
+      ref = { i }
       refs.set(slot, ref)
     }
     lastT.set(slot, t)
@@ -329,26 +307,78 @@ export function swingSeat(o: SwingSeatOpts): SeatFn {
   }
 }
 
-function nearestChair(
-  fr: ReturnType<typeof newSwingFrame>,
-  lay: SwingLayout,
-  loadL: XZ | null,
-  from: number,
-  to: number,
-  mat: THREE.Matrix4,
-): number {
-  if (!loadL) return from
-  let best = from
-  let bd = Infinity
-  for (let i = from; i < to; i++) {
-    chairMatrix(fr, i, lay, mat)
-    const d = Math.hypot(mat.elements[12] - loadL[0], mat.elements[14] - loadL[1])
-    if (d < bd) {
-      bd = d
-      best = i
-    }
+const rankEye = new THREE.Vector3()
+const rankFront = new THREE.Vector3()
+// 模块级标量暂存，避免 boardPathLen 每次调用新建去重闭包
+let rlLen = 0
+let rlLast = 0
+let rlPx = 0
+let rlPz = 0
+let rlPpx = 0
+let rlPpz = 0
+let rlHas2 = false
+
+function rlAdd(x: number, z: number): void {
+  const d = Math.hypot(x - rlPx, z - rlPz)
+  if (d < 1e-3) return
+  rlPpx = rlPx
+  rlPpz = rlPz
+  rlHas2 = true
+  rlPx = x
+  rlPz = z
+  rlLen += d
+  rlLast = d
+}
+
+/** 与 buildBoardPath 逐点一致的上座走线水平长度（零分配，供每窗排座）。 */
+function boardPathLen(b: SwingBound, load: XZ, mat: THREE.Matrix4): number {
+  const { origin, aGate, aIn, fr, pr } = b
+  rankEye.set(SWING_EYE[0], SWING_EYE[1], SWING_EYE[2]).applyMatrix4(mat)
+  rankFront.set(0, -SWING_RIG.chainL, -FRONT_M).applyMatrix4(mat)
+  rlLen = 0
+  rlLast = 0
+  rlPx = load[0]
+  rlPz = load[1]
+  rlPpx = rlPx
+  rlPpz = rlPz
+  rlHas2 = false
+  rlAdd(Math.sin(aGate) * (fr + 0.6) + origin.x, Math.cos(aGate) * (fr + 0.6) + origin.z)
+  rlAdd(Math.sin(aGate) * (fr - 0.6) + origin.x, Math.cos(aGate) * (fr - 0.6) + origin.z)
+  rlAdd(Math.sin(aIn) * (pr + 0.5) + origin.x, Math.cos(aIn) * (pr + 0.5) + origin.z)
+  rlAdd(Math.sin(aIn) * (pr - 0.4) + origin.x, Math.cos(aIn) * (pr - 0.4) + origin.z)
+  const aF = Math.atan2(rankFront.x, rankFront.z)
+  const da = wrapPi(aF - aIn)
+  const n = Math.max(1, Math.ceil(Math.abs(da) / ARC_STEP))
+  for (let j = 0; j <= n; j++) {
+    const a = aIn + (da * j) / n
+    rlAdd(Math.sin(a) * SWING_AISLE_R + origin.x, Math.cos(a) * SWING_AISLE_R + origin.z)
   }
-  return best
+  rlAdd(rankFront.x + origin.x, rankFront.z + origin.z)
+  const ex = rankEye.x + origin.x
+  const ez = rankEye.z + origin.z
+  const de = Math.hypot(ex - rlPx, ez - rlPz)
+  if (de < 1e-3) {
+    if (rlHas2) rlLen = rlLen - rlLast + Math.hypot(ex - rlPpx, ez - rlPpz)
+  } else rlLen += de
+  return rlLen
+}
+
+/** 按 lens[chair] 升序插入排序 rank[from..to)，等长时吊椅下标小者在前（确定性、零分配）。 */
+function sortRange(rank: Int16Array, lens: Float64Array, from: number, to: number): void {
+  for (let p = from; p < to; p++) rank[p] = p
+  for (let p = from + 1; p < to; p++) {
+    const id = rank[p]
+    const len = lens[id]
+    let q = p - 1
+    while (q >= from) {
+      const prevId = rank[q]
+      const prevLen = lens[prevId]
+      if (prevLen < len || (prevLen === len && prevId < id)) break
+      rank[q + 1] = prevId
+      q--
+    }
+    rank[q + 1] = id
+  }
 }
 
 const pathFr = newSwingFrame()
@@ -439,13 +469,9 @@ export function swingUnseatPath(slot: number, t?: number): readonly UnseatPt[] |
   const { lay } = b
   const nChairs = lay.nOut + lay.nIn
   if (nChairs <= 0) return null
+  const ref = b.refs.get(slot) ?? { i: b.npcChair(slot, tt, 'landed') }
+  if (!Number.isFinite(ref.i)) return null
   swingFrame(tt, pathFr)
-  const ref = b.refs.get(slot) ?? swingSeatFor(
-    lay,
-    nearestChair(pathFr, lay, b.loadL, 0, lay.nOut, pathMat),
-    nearestChair(pathFr, lay, b.loadL, lay.nOut, nChairs, pathMat),
-    slot,
-  )
   chairMatrix(pathFr, ref.i, lay, pathMat)
   return buildUnseatPath(b, pathMat)
 }
