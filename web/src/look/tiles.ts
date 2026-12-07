@@ -343,6 +343,10 @@ if(uMaterialOverhaul > 0.5 && vSurface >= 2.5 && vSurface < 3.5){
   }
 }
 ${building?'':`{vec3 stDpx=dFdx(-vViewPosition),stDpy=dFdy(-vViewPosition);float stBumpFade=(1.-smoothstep(10.,36.,stDist))*(1.-stPuddle*.98)*mix(1.,.24,uRain);float stH=gDetail*${tileConfig.bump.toFixed(3)}*stBumpFade,stHx=dFdx(stH),stHy=dFdy(stH);if(gDetail<.999&&hdCoverage<0.5&&(abs(stHx)+abs(stHy)>1e-5)){vec3 stR1=cross(stDpy,normal),stR2=cross(normal,stDpx);float stDet=dot(stDpx,stR1);if(abs(stDet)>1e-7){vec3 stGrad=stHx*stR1+stHy*stR2;float stScale=max(abs(stDet),length(stGrad)*4.);normal=normalize(normal-sign(stDet)*stGrad/stScale);}}}`}`)
+      // IDOK-1175: vertical street faces (skirts and roadbed sides, surfaces[3]; kerb and footway side faces, surfaces[1])
+      // are lit like a 60 degree batter facing the viewer, not like a wall in its own shade, so the strip under a raised
+      // path never reads as a black band.
+      .replace('#include <normal_fragment_maps>',`${building?'':`#ifdef USE_FOG\nif(((vSurface>2.5&&vSurface<3.5)||(vSurface>.5&&vSurface<1.5))&&stIsVertical){vec3 stUp=normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz);normal=normalize(normal*.5+stUp*.87);}\n#endif\n`}#include <normal_fragment_maps>`)
       .replace('#include <opaque_fragment>',`${building?'':`#ifdef USE_FOG\n#if NUM_HEMI_LIGHTS > 0\nif(stIsVertical&&vSurface>=.5&&vSurface<1.5){outgoingLight=max(outgoingLight,diffuseColor.rgb*(hemisphereLights[0].skyColor*.45+hemisphereLights[0].groundColor*.35)*.72);}\n#endif\n#endif\n`}#include <opaque_fragment>`)
   }
 }
