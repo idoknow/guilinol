@@ -8,6 +8,11 @@ from common import GRID, load_osm
 from features import area, points
 
 
+def boundary_area():
+    """The Liangjiang aerodrome fence polygon (OSM relation 13846706), or None when absent."""
+    return next((area(e) for e in load_osm() if e['type']=='relation' and e['id']==13846706),None)
+
+
 def airfield():
     elements=load_osm()
     boundary=next((area(e) for e in elements if e['type']=='relation' and e['id']==13846706),None)
