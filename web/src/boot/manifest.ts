@@ -6,7 +6,8 @@ import {identifyWorld, record} from '../telemetry'
 import {fetchAsset, type Manifest} from '../world'
 import {applyWorldDraft} from '../world-draft'
 import {assertWorldFormat} from '../world-format'
-import {registerWorldHashes} from '../world-url'
+import {registerWorldHashes, worldUrl} from '../world-url'
+import {reportExpectedBytes} from '../lib/download-stats'
 
 export function createManifestReader(params: URLSearchParams, hasOpening: boolean) {
   // IDOK-495: 清单 stage, real bytes only. entry.ts reported the engine scripts (first ENGINE_SHARE); opening.bin and
@@ -44,6 +45,13 @@ export function createManifestReader(params: URLSearchParams, hasOpening: boolea
       throw error
     }
     registerWorldHashes(manifest)
+    for (const asset of [
+      manifest.overview?.texture,
+      manifest.overview?.heights,
+      manifest.overview?.packedUnderlay ?? manifest.overview?.underlay,
+    ]) {
+      if (asset?.file && asset.bytes > 0) reportExpectedBytes(worldUrl(asset.file), asset.bytes)
+    }
     if (manifest.version !== 4 || manifest.chunkSize !== 256 || manifest.grid !== 4)
       throw Error('Unsupported world format')
     if (params.has('worldDraft') && applyWorldDraft(manifest)) console.info('world draft: preview overlay on')

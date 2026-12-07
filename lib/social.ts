@@ -1,3 +1,4 @@
+import type { SqlDatabase } from './db-types'
 import { type Env, type BanState, checkBan, sessionAccount, Problem, cookie, deliver, equal, hash, invalid, isUniqueViolation, lifetime, limitIp, limitTarget, newCode, now, passwordHash, random, requestIp, reserveMail, sessionHash } from './auth'
 
 /**
@@ -102,11 +103,11 @@ export const placeholderEmail = (type: string, socialUid: string) =>
 
 export const isPlaceholderEmail = (email: string) => /@social\.invalid$/i.test(email)
 
-function socialSession(db:D1Database, digest:string, userId:string) {
+function socialSession(db:SqlDatabase, digest:string, userId:string) {
   return db.prepare('INSERT INTO sessions(digest,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND banned_at=0')
     .bind(digest,now()+lifetime,userId)
 }
-async function requireSession(db:D1Database, result:D1Result, userId:string) {
+async function requireSession(db:SqlDatabase, result:D1Result, userId:string) {
   if (result.meta.changes) return
   checkBan(await db.prepare('SELECT banned_at,ban_reason FROM users WHERE id=?').bind(userId).first<BanState>())
   throw new Problem(401,'unauthorized','请重新登录')
@@ -116,7 +117,7 @@ async function requireSession(db:D1Database, result:D1Result, userId:string) {
  * 调用方负责消费 social_pending。
  */
 async function createSocialOnlyUser(
-  db: D1Database,
+  db: SqlDatabase,
   type: SocialType,
   socialUid: string,
   nickname: string,
@@ -225,7 +226,7 @@ const pendingToken = (request: Request): string =>
  */
 export async function startSocial(
   env: Env,
-  db: D1Database,
+  db: SqlDatabase,
   type: SocialType,
   ip: string|null,
   intent: SocialIntent = 'login',
@@ -289,7 +290,7 @@ type Identity = { user_id: string; nickname: string; faceimg: string }
  * 注意这里**不直接登录或绑定**：上游回调不带 state，无法证明这个 code 属于本次流程，
  * 直接落库就等于允许攻击者把「自己的 code」塞进受害者的流程里完成登录/绑定。
  */
-export async function socialCallback(env: Env, db: D1Database, request: Request): Promise<Response> {
+export async function socialCallback(env: Env, db: SqlDatabase, request: Request): Promise<Response> {
   const url = new URL(request.url)
   const back = (reason: string, headers: Record<string, string> = {}) =>
     new Response(null, {
@@ -425,7 +426,7 @@ export async function socialCallback(env: Env, db: D1Database, request: Request)
 type PendingRow = { intent: string; type: string; social_uid?: string; nickname: string; faceimg: string; user_id: string }
 
 /** 供前端确认框展示：这次授权解析出的是谁（不消费）。 */
-export async function socialPending(env: Env, db: D1Database, request: Request): Promise<Response> {
+export async function socialPending(env: Env, db: SqlDatabase, request: Request): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' }
   if (!socialConfigured(env))
     return Response.json({ error: { code: 'social_unconfigured', message: '第三方登录尚未启用' } }, { status: 503, headers })
@@ -454,7 +455,7 @@ export async function socialPending(env: Env, db: D1Database, request: Request):
  * - 登录：不需要既有会话，但必须持有 pending cookie（跨站无法写入）
  * - 绑定：会话必须与 pending.user_id 一致，且写入瞬间会话仍然存在（防登出竞态）
  */
-export async function socialConfirm(env: Env, db: D1Database, request: Request): Promise<Response> {
+export async function socialConfirm(env: Env, db: SqlDatabase, request: Request): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' }
   if (!socialConfigured(env))
     return Response.json({ error: { code: 'social_unconfigured', message: '第三方登录尚未启用' } }, { status: 503, headers })
@@ -586,7 +587,7 @@ type PendingRegisterRow = { intent: string; type: string; social_uid: string; ni
  *
  * 这样第三方注册不会绕过邮箱验证，也不会出现没有密码的账号。
  */
-export async function socialRegister(env: Env, db: D1Database, request: Request, body: Record<string, unknown>): Promise<Response> {
+export async function socialRegister(env: Env, db: SqlDatabase, request: Request, body: Record<string, unknown>): Promise<Response> {
   const headers = { 'Cache-Control': 'no-store' }
   if (!socialConfigured(env))
     return Response.json({ error: { code: 'social_unconfigured', message: '第三方登录尚未启用' } }, { status: 503, headers })
@@ -731,7 +732,7 @@ export async function socialRegister(env: Env, db: D1Database, request: Request,
 }
 
 /** 后台用：某个账号绑定的第三方平台（平台名、平台用户名、头像）。 */
-export async function userSocialIdentities(db: D1Database, userId: string) {
+export async function userSocialIdentities(db: SqlDatabase, userId: string) {
   const { results } = await db
     .prepare('SELECT type,social_uid,nickname,faceimg,created_at,last_login_at FROM social_identities WHERE user_id=? ORDER BY created_at')
     .bind(userId)
@@ -757,7 +758,7 @@ export async function userSocialIdentities(db: D1Database, userId: string) {
  */
 export async function bindEmail(
   env: Env,
-  db: D1Database,
+  db: SqlDatabase,
   request: Request,
   body: Record<string, unknown>,
 ): Promise<Response> {

@@ -1,3 +1,4 @@
+import type {ApiHandler} from '../../lib/db-types'
 import {type SessionAccount,type Env,checkBan,sessionAccount,Problem,cookie,deliver,equal,hash,invalid,lifetime,newCode,now,passwordHash,random,requestIp,reserveMail,sessionHash,unauthorized} from '../../lib/auth'
 import {checkLoginIp,failedLoginIp,isUniqueViolation,limitTarget} from '../../lib/auth'
 
@@ -31,7 +32,8 @@ function newPassword(value:unknown) {
   if(weakPassword(pass)) throw new Problem(400,'weak_password','密码过于常见或容易猜测，请换一个更长的独特密码')
   return pass
 }
-const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],weather:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
+const isDebugMode=(env:Pick<Env,'GLOL_DEBUG'>)=>env.GLOL_DEBUG==='1'||env.GLOL_DEBUG==='true'
+const methods:Record<string,string[]>={'rt/ticket':['POST'],health:['GET'],weather:['GET'],'auth/me':['GET'],'me/avatar':['GET','PUT'],me:['GET','PATCH'],...Object.fromEntries(['register','resend','verify','reset','login','dev-login','logout','social/start'].map(name=>[`auth/${name}`,['POST']])),'auth/social/callback':['GET'],'auth/social/pending':['GET'],'auth/social/confirm':['POST'],'auth/social/config':['GET'],'auth/social/register':['POST'],'auth/email/bind':['POST']}
 /** 天气服务实例：CF Pages 兜底路由与 Node 服务共用 server/weather.mjs（含小米备用源）。 */
 const weatherService=createWeatherService()
 
@@ -101,7 +103,7 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
   if(!methods[path].includes(method)) throw new Problem(405,'method','不支持的请求方式')
   // IDOK-502: `now` is the全服 clock authority. Clients calibrate against it (RTT/2 compensated) so
   // every player sees the same hour and weather; it is public and read-only, like `ok`.
-  if(path==='health')return json({ok:true,now:Date.now()})
+  if(path==='health')return json(isDebugMode(env)?{ok:true,now:Date.now(),debug:true}:{ok:true,now:Date.now()})
   // IDOK-851: CF Pages 兜底也要给 /api/weather，否则这里 404、浏览器拿不到服务端的小米备用源。
   if(path==='weather')return json(await weatherService.get())
   if(method!=='GET'&&request.headers.get('Origin')!==url.origin) throw new Problem(403,'origin','请求来源不符')
@@ -184,6 +186,25 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
   if(email.length>254||!/^\S+@[^\s@]+\.[^\s@]+$/.test(email)||email.split('@').length!==2) invalid()
   const ip=requestIp(request,env)
   const getUser=()=>stmt('SELECT * FROM users WHERE email=?',email).first<User>()
+  if(path==='auth/dev-login') {
+    if(!isDebugMode(env)) throw new Problem(404,'not_found','接口不存在')
+    let account=await getUser()
+    if(!account) {
+      const fallbackName=email.split('@')[0].replace(/[<>]/g,'').trim().slice(0,32)||'测试玩家'
+      const salt=random(16)
+      await stmt(`INSERT INTO users(id,email,nickname,salt,digest,verified) VALUES(?,?,?,?,?,1) ON CONFLICT(email) DO UPDATE SET verified=1`,
+        crypto.randomUUID(),email,fallbackName,salt,await passwordHash(random(16),salt)).run()
+      account=await getUser()
+    } else if(!account.verified) {
+      await stmt('UPDATE users SET verified=1 WHERE id=?',account.id).run()
+      account={...account,verified:1}
+    }
+    if(!account) throw new Problem(500,'internal','无法创建调试账号')
+    checkBan(account)
+    const token=random(32), sessionDigest=await hash(token)
+    await stmt('INSERT INTO sessions(digest,user_id,expires) VALUES(?,?,?)',sessionDigest,account.id,now()+lifetime).run()
+    return json(profile(account),200,cookie(token))
+  }
   if(path==='auth/register'||path==='auth/resend') {
     const register=path==='auth/register', purpose=register?'verify':body.purpose
     // 占位域名 @social.invalid 是系统给无邮箱账号用的：不能被拿来注册；
@@ -258,8 +279,8 @@ async function handle(request:Request,env:Env,ctx?:{waitUntil(p:Promise<unknown>
   if(!used.meta.changes) throw bad()
   return reset?json({ok:true}):json(profile({...user,verified:1}),200,cookie(token))
 }
-export const onRequest:PagesFunction<Env>=async ({request,env,waitUntil})=>{
-  try { return await handle(request,env,{waitUntil}) } catch(error) {
+export const onRequest:ApiHandler<Env>=async ({request,env,waitUntil})=>{
+  try { return await handle(request,env,waitUntil?{waitUntil}:undefined) } catch(error) {
     // 并发写撞唯一约束（SQLite UNIQUE / Postgres 23505）是可重试的冲突，不是 500
     const conflict=!(error instanceof Problem)&&isUniqueViolation(error)
     if(!(error instanceof Problem)&&!conflict) console.error(error)

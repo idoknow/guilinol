@@ -1,3 +1,4 @@
+import type { SqlDatabase } from './db-types'
 import { invalid, passwordHash, Problem, random } from './auth'
 import {weakPassword} from './weak-password'
 import { labels } from './feedback-contract'
@@ -5,12 +6,12 @@ import { isSocialType, userSocialIdentities } from './social'
 import { ECONOMY_MAX_MONEY, openingBalance } from './economy'
 import { FOG_MAX_CELLS, FOG_VERSION, fogValidKey } from './fog'
 
-export function audit(db: D1Database, actor: string, action: string, type: string, id: string, detail: object) {
+export function audit(db: SqlDatabase, actor: string, action: string, type: string, id: string, detail: object) {
   return db.prepare('INSERT INTO admin_audit(actor_id,action,target_type,target_id,detail) SELECT ?,?,?,?,? WHERE changes()=1')
     .bind(actor,action,type,id,JSON.stringify(detail))
 }
 
-export async function setBan(db: D1Database, actor: string, id: string, ban: boolean, reason: unknown) {
+export async function setBan(db: SqlDatabase, actor: string, id: string, ban: boolean, reason: unknown) {
   const message = typeof reason === 'string' ? reason.trim() : ''
   if (ban && (!message || [...message].length > 200)) invalid()
   if (ban && actor === id) throw new Problem(409,'self_ban','不能封禁自己')
@@ -27,7 +28,7 @@ export async function setBan(db: D1Database, actor: string, id: string, ban: boo
   return Response.json({id,banned_at:row.banned_at,ban_reason:row.ban_reason},{headers:{'Cache-Control':'private, no-store'}})
 }
 
-export async function setRole(db: D1Database, actor: string, id: string, role: unknown) {
+export async function setRole(db: SqlDatabase, actor: string, id: string, role: unknown) {
   if (role !== 'admin' && role !== 'user') invalid()
   // PostgreSQL serializes these batches with its shared advisory lock. D1 batches are atomic.
   const [before, admins, changed] = await db.batch<{role:string; verified:number; n:number}>([
@@ -52,7 +53,7 @@ export async function setRole(db: D1Database, actor: string, id: string, role: u
 const pendingFilter = "(f.status='submitted' OR (f.status='need_info' AND EXISTS(SELECT 1 FROM feedback_messages m WHERE m.feedback_id=f.id AND m.author_kind='user' AND m.id>f.admin_read_id)))"
 
 /** 后台用户详情：账号信息 + 已绑定的第三方平台（不含 salt/digest，social_uid 只回后 6 位）。 */
-export async function adminUserDetail(db: D1Database, id: string) {
+export async function adminUserDetail(db: SqlDatabase, id: string) {
   const json = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) invalid()
@@ -68,7 +69,7 @@ export async function adminUserDetail(db: D1Database, id: string) {
   return json({ user: { ...user, verified: !!user.verified }, social: await userSocialIdentities(db, id) })
 }
 
-export async function adminList(db: D1Database, path: string, params: URLSearchParams) {
+export async function adminList(db: SqlDatabase, path: string, params: URLSearchParams) {
   const json = (value: unknown) => Response.json(value, { headers: { 'Cache-Control': 'private, no-store' } })
   if(path==='admin/audit'){
     const filters:string[]=[],args:(string|number)[]=[]
@@ -257,7 +258,7 @@ type MergeUserRow = {
  * - from 的会话、待确认授权直接清掉，最后删掉 from 这行（连带清掉冲突的绑定）
  * 以上全部在同一个批次（PostgreSQL 上是一个事务）里完成，任何一步失败整体回滚。
  */
-export async function adminMergeUsers(db: D1Database, actor: string, targetId: string, body: Record<string, unknown>) {
+export async function adminMergeUsers(db: SqlDatabase, actor: string, targetId: string, body: Record<string, unknown>) {
   const json = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
   const pattern = /^[A-Za-z0-9-]{8,64}$/
@@ -451,7 +452,7 @@ export async function adminMergeUsers(db: D1Database, actor: string, targetId: s
  * 后台重置密码：不传就生成一个随机密码，返回给管理员转交用户。
  * 占位邮箱账号（第三方专用）也能用这个办法拿到可用的密码登录方式。
  */
-export async function adminSetPassword(db: D1Database, actor: string, id: string, body: Record<string, unknown>) {
+export async function adminSetPassword(db: SqlDatabase, actor: string, id: string, body: Record<string, unknown>) {
   const json = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) invalid()
@@ -478,7 +479,7 @@ export async function adminSetPassword(db: D1Database, actor: string, id: string
 }
 
 /** 后台改邮箱：直接写，打掉占位标记；邮箱被占用时 409。 */
-export async function adminSetEmail(db: D1Database, actor: string, id: string, body: Record<string, unknown>) {
+export async function adminSetEmail(db: SqlDatabase, actor: string, id: string, body: Record<string, unknown>) {
   const json = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { 'Cache-Control': 'private, no-store' } })
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) invalid()

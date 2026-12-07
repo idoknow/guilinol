@@ -26,7 +26,7 @@ try {
   for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>logs+=chunk)
   for(let attempt=0;attempt<200;attempt++) {
     if(await fetch(origin+'/api/me').then(response=>response.status===401).catch(()=>false))break
-    if(child.exitCode!==null||attempt===199)throw Error('Wrangler failed: '+logs)
+    if(child.exitCode!==null||attempt===199)throw Error('API server failed: '+logs)
     await delay(150)
   }
   async function code(purpose,index=0){for(let attempt=0;attempt<50;attempt++){

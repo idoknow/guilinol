@@ -7,6 +7,4 @@ __pycache__/
 .venv/
 captures/
 out/
-.wrangler/
-.dev.vars*
 .world-cache/

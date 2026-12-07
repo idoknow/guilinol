@@ -28,6 +28,8 @@ import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {landingFailureMessage} from './lib/entry-failure'
 import {registerPrecache} from './precache'
 import {maybeShowGpuGuide} from './ui/gpu-guide'
+import {mountDebugBanner} from './lib/debug-mode'
+import {reportExpectedBytes} from './lib/download-stats'
 
 // Page entry. A plain visit lands on the title screen (ui/home.ts) and the 3D city (main.ts, three.js + world data)
 // only boots on 开始游览. Deep links — shares, feedback views, test harnesses — skip the title screen and boot directly.
@@ -37,6 +39,7 @@ const deepLink = isDeepLink(params)
 watchForUpdates()
 onUser(user => markSession(user?.uid ?? null))
 mountMarkOverlay()
+mountDebugBanner()
 // Playing requires a signed-in account (IDOK-99). Local test harnesses (Playwright on 127.0.0.1 with deep-link params) skip it.
 const harness = deepLink && ['127.0.0.1', 'localhost'].includes(location.hostname)
 // IDOK-962: desktop browsers drawing on the CPU (硬件加速 off) get a settings guide before the title screen.
@@ -101,6 +104,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
       unbind.push(onPhaseProgress(event=>card.stage(event.phase,event.done,event.total,event.detail)),onPhaseStep(event=>card.complete(event.phase)))
       // The engine scripts are the first ~35 % of the 清单 stage (main.ts carries opening.bin + manifest.json bytes on from there).
       const chunks=Object.entries<number>(JSON.parse(document.querySelector<HTMLMetaElement>('meta[name=engine-chunks]')?.content??'{}'))
+      for(const [path,size] of chunks)reportExpectedBytes(path,size)
       const total=chunks.reduce((sum,[,size])=>sum+size,0)
       timer=window.setInterval(()=>{let done=0
         for(const [path,size] of chunks){const url=new URL(path,document.baseURI);const resource=performance.getEntriesByName(url.href)[0] as PerformanceResourceTiming|undefined
