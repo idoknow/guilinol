@@ -905,16 +905,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 站在露天（校园、围合院子）看到的是墙的正面、头顶无顶；射线取 2.8 m 高，越过只有单面的围墙和栏杆，
   // 否则整个校园都会被围墙背面判成室内。
   const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
-  function insideLandmarkShell(x:number,floor:number,z:number){
-    if(worldLocked)return false
-    let maxReach=0
-    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
-      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
-      if(diag>maxReach)maxReach=diag
-    }
-    if(!maxReach)return false
-    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
-    const y=floor+2.8
+  function probeLandmarkShellAt(x:number,y:number,z:number,reach:number,room:number){
     segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z;segmentRay.dir.y=0
     let back=0,walls=0,left=SHELL_DIRS.length
     for(const dir of SHELL_DIRS){
@@ -929,6 +920,21 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(walls<SHELL_DIRS.length)return false
     upRay.origin.x=x;upRay.origin.y=y;upRay.origin.z=z
     return !!world.castRay(upRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+  }
+  function insideLandmarkShell(x:number,floor:number,z:number){
+    if(worldLocked)return false
+    let maxReach=0
+    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
+      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
+      if(diag>maxReach)maxReach=diag
+    }
+    if(!maxReach)return false
+    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
+    if(probeLandmarkShellAt(x,floor+2.8,z,reach,room))return true
+    // 低矮一层空心壳/夹层（顶板低于 floor+2.8m）：先确认头顶有近距地标顶板，再在胸口高度判定，避免误伤露天围墙。
+    upRay.origin.x=x;upRay.origin.y=floor+1.2;upRay.origin.z=z
+    const lowCeil=world.castRay(upRay,2.0,false,undefined,undefined,capsule,undefined,landmarkFilter)
+    return !!lowCeil&&probeLandmarkShellAt(x,floor+1.2,z,reach,room)
   }
   function withinBounds(x:number,z:number){
     return inRegion(manifest,x,z)
@@ -1262,7 +1268,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},
