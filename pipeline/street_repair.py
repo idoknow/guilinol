@@ -52,7 +52,7 @@ import tile_json
 RUNNER = Path(__file__).with_name('street_repair.mjs')
 ADDED, FLUSH, SKIP, PITS, MOUTHS, PINCHES, DECK_LINE, UNDERPASS = 21, 22, 23, 24, 25, 26, 27, 28
 # Empty value of each street section, as the client destructures them (defaults apply only to missing entries).
-EMPTY = {5: None, 11: None, 12: None, 14: None, 15: None}  # 14, 15: the worker tests them for truthiness
+EMPTY = {5: None, 11: None, 12: None, 14: None, 15: None, 27: None}  # 14, 15, 27: the worker tests them for truthiness
 
 
 def _origin(name):
