@@ -17,11 +17,22 @@ export function playerSupport(sim:Awaited<ReturnType<typeof createPhysics>>){
     const validLm=lm&&lm.y<=refY+.35&&lm.slope<=cfg.slope?lm:null
     const sw=sim.surface(x,z,'sidewalk',refY+.35,1.4)
     const validSw=sw&&sw.y<=refY+.35&&sw.slope<=cfg.slope?sw:null
+    // IDOK-1169: the carriageway competes too. A sidewalk's welded skirt runs 0.26–0.4 m under the road beside it, and a
+    // deck can lie a metre under a road drawn over it, so the road was passed over for either.
+    const road=sim.surface(x,z,'road',refY+.35,1.4)
+    const validRoad=road&&road.y<=refY+.35&&road.slope<=cfg.slope?road:null
     let elevated=validDeck
     if(validBridge&&(!elevated||validBridge.y>elevated.y))elevated=validBridge
     if(validLm&&(!elevated||validLm.y>elevated.y))elevated=validLm
     if(validSw&&(!elevated||validSw.y>elevated.y))elevated=validSw
-    return elevated??sim.surface(x,z,'sidewalk')??sim.surface(x,z,'road')??sim.surface(x,z,'ground')
+    if(validRoad&&(!elevated||validRoad.y>elevated.y))elevated=validRoad
+    if(elevated)return elevated
+    const fallback=sim.surface(x,z,'sidewalk')??sim.surface(x,z,'road')??sim.surface(x,z,'ground')
+    if(!fallback||fallback.y<=refY+.35)return fallback
+    // the highest pavement or road anywhere is an overpass above the ray: stand on the terrain in the ray instead
+    // (IDOK-1169, 65_54: 2.7 m)
+    const ground=sim.surface(x,z,'ground',refY+.35,1.4)
+    return ground&&ground.y<=refY+.35?ground:fallback
   }
   function carSupportAt(x:number,z:number,refY:number){
     const deck=sim.surface(x,z,'deck',refY+.55,1.8)

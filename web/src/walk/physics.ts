@@ -1,4 +1,4 @@
-import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces} from './collider-geometry'
+import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces,streetFloorCells,walkGroundHeights} from './collider-geometry'
 import {readCollisionProfile,updateCollisionBudget} from './collision-memory'
 import {inRegion} from '../../../lib/play-region'
 import {isUnsafeStairwellSpot} from '../safe-spot'
@@ -86,19 +86,20 @@ function field(cells:number,sample:(col:number,row:number)=>number){
 }
 function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
   const geometry=data.groundMesh.geometry, positions=geometry.getAttribute('position')
-  const stride=geometry.parameters.widthSegments+1
-  return field(64,(col,row)=>{
+  const stride=geometry.parameters.widthSegments+1, cuts=data.railCutVertices
+  const visibleAt=(col:number,row:number)=>{
     const at=row*65+col, coarse=(row>>1)*stride+(col>>1)
-    const visible=stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:
+    return stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:
       (positions.getY(coarse)+positions.getY(coarse+(col%2)+(row%2)*stride))/2
-    if(data.water[at]===-32768 && data.railCutVertices.size){
-      const cuts=data.railCutVertices
-      if(stride===65 ? cuts.has(at) : (col%2 && row%2)
-        ? cuts.has(coarse+1)||cuts.has(coarse+stride)
-        : cuts.has(coarse)||cuts.has(coarse+(col%2)+(row%2)*stride))return visible
-    }
-    return Math.max(visible,(data.water[at]===-32768?data.terrain[at]:data.water[at])/10)
-  })
+  }
+  const railCut=cuts.size?(col:number,row:number)=>{
+    const coarse=(row>>1)*stride+(col>>1)
+    return stride===65 ? cuts.has(row*65+col) : (col%2 && row%2)
+      ? cuts.has(coarse+1)||cuts.has(coarse+stride)
+      : cuts.has(coarse)||cuts.has(coarse+(col%2)+(row%2)*stride)
+  }:null
+  const {road,sidewalk}=data.streets
+  return {cells:64,heights:walkGroundHeights(visibleAt,data.water,data.terrain,railCut,road.length||sidewalk.length||data.deck.length?streetFloorCells(road,sidewalk,data.deck):null)}
 }
 function houses(rings:Outline[]):TrimeshData|null{
   const verts:number[]=[], indices:number[]=[]
