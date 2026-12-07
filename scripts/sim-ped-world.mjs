@@ -50,7 +50,7 @@ for (const c of crossings) {
   byJunction.get(c.junction).push(c)
 }
 const onRoad = roadTester(net)
-const peds = createPedSim({net, plans, signalColor, visible, seed: 1163})
+const peds = createPedSim({net, plans, signalColor, visible, onRoad, seed: 1163})
 const random = rng(4242)
 
 // Vehicles: near the players first, then town-wide (as sim-traffic-world).

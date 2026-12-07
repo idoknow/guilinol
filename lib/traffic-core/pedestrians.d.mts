@@ -111,5 +111,7 @@ export function createPedSim(options?: {
   pedColor?: (crossing: Crossing, half: Crossing['halves'][number], timeSec: number) => string | null
   signalColor?: (node: number, lane: number, timeSec: number) => 'green' | 'yellow' | 'red' | null
   visible?: (x: number, z: number) => boolean
+  /** Point on the carriageway: walkers on a sidewalk never step there. */
+  onRoad?: ((x: number, z: number) => boolean) | null
   seed?: number
 }): PedSim

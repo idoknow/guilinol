@@ -107,6 +107,7 @@ const result = {
   redWalk: stats?.redWalk ?? null,
   bikeRedRun: stats?.bikeRedRun ?? null,
   twoStageLefts: stats?.bikeTwoStage ?? null,
+  spawnRejects: sim.corePeds?.rejects ?? null,
   overlapsNearObserver: overlaps,
   carContactsNearObserver: carContacts,
 }

@@ -936,7 +936,7 @@ export class Traffic {
       const core=this.coreCars
       this.rtCars.step(dt,this.actors,camera,visible,actor=>core.drives(actor))
       // IDOK-1163: crossing walkers and riders first (they see the cars), then the cars (they see them).
-      if(CORE_PEDS_ENABLED){this.corePeds??=new CorePeds(core.sim.net,this.coreGraph,[...this.exits.values()].flat(),this.sampleGround);this.corePeds.step(dt,this.actors,camera,core.sim.vehicles,visible)}
+      if(CORE_PEDS_ENABLED){this.corePeds??=new CorePeds(core.sim.net,this.coreGraph,[...this.exits.values()].flat(),this.sampleGround,(x,z)=>{if(this.hitsMotorLane(x,z,.4))return true;const ks=this.surfaceAt?.(x,z);return Boolean(ks&&!isSafeWalkSurface(ks))},(x,z,dx,dz)=>this.sideClearances(x,z,dx,dz).betweenMotors);this.corePeds.step(dt,this.actors,camera,core.sim.vehicles,visible,vehicle)}
       this.coreCars.step(dt,this.actors,camera,vehicle,this.stepBuses,visible,this.corePeds)
     }
     this.advanceActors(dt,camera,visible)

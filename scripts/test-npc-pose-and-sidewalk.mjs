@@ -288,6 +288,8 @@ test('IDOK-376: real Guilin urban corridors keep 0 pedestrians in motor lanes, m
       for (const actor of sim.actors) {
         if (actor.kind !== 'person') continue
         siteSamples++
+        // Core crossing walkers on a crosswalk are on the carriageway by right (IDOK-1163).
+        if (actor.onCrossing) continue
         totalSamples++
         if (sim.hitsMotorLane(actor.x, actor.z, 0.35)) motorViolations++
         if (sim.sideClearances(actor.x, actor.z, actor.track.dx, actor.track.dz).betweenMotors) medianViolations++
