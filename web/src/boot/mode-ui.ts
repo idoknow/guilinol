@@ -100,7 +100,7 @@ export function mountModeUi({
   void touch
   hooks.notifyToast = showToast
   if (crash?.crashed && reducedRange && !weakRange)
-    showToast('上次页面意外中断，已切到「极速」视野 · 点「视野」可调', 4200)
+    showToast('上次页面意外中断，已切到「极速」视野 · 菜单 → 设置 → 画质可调', 4200)
   showMode()
   return {showMode, showToast, flushBootToasts}
 }

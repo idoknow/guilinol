@@ -2,8 +2,12 @@
 
 > 状态：现行
 > 负责范围：主相机的色调映射、AO/泛光/阴影/体积光等后处理、画质档位与自动降档、后台光影配置接口及验证脚本。
-> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`lib/gfx.ts`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/look/post.ts`、`web/src/look/gfx-state.ts`、`web/src/look/sun-shadows.ts`、`web/src/look/gfx-prefs.ts`、`lib/gfx.ts`
+> 最后核对：2026-12-07
+
+## 玩家画质设置（IDOK-1173）
+
+档位（low / mid / high）之上还有一层玩家设置 `look/gfx-prefs.ts`：阴影、泛光、暗角、颗粒、速度线、抗锯齿、阳光光束、亮度不再死绑档位，由设置决定；档位只管环境遮蔽、AO 分辨率和是否加载高画质特效包（开了阳光光束也会加载）。低档时只要开了任一后期项就走合成链，否则仍是直出。暗角 / 颗粒 / 速度线是 `StreetFilm` 里三个独立 uniform。预设、各项落点和老设置迁移见 [UI 体系 · 画质设置](ui.md)。默认预设与改版前各档的画面一致（流畅 = 旧 low，均衡 = 旧 mid，精细 = 旧 high）。
 
 ## Main-camera graphics
 

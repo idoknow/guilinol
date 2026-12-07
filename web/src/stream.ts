@@ -25,6 +25,7 @@ import {freezeStatic} from './static-freeze'
 import {breadcrumb,captureError,captureSignal} from './sentry'
 import {setBatchErrorReporter} from './batch'
 import {phaseStep} from './loading-phase'
+import {gfxPrefs} from './look/gfx-prefs'
 
 import {TileGrid, streamBudget, frameSlots, tileEdgeDistance} from './tile-grid'
 export function tileCenterDistance(tile:Tile, position:THREE.Vector3){
@@ -146,9 +147,17 @@ export class Stream {
     this.priorityUntil = 0
   }
 
+  /** 植被距离设置变了（IDOK-1173）：按当前视野重新下发一遍范围。 */
+  resyncMetrics(){
+    this.syncMetrics(this.rangeStore.getMetrics())
+  }
+
   private syncMetrics(metrics:RenderRangeMetrics){
-    this.forest.setRange(metrics)
-    setTreeFar(metrics.treeFar)
+    // IDOK-1173：植被渲染距离倍率只缩放树的加载/淡出半径，近处 LOD 不变。
+    const veg=gfxPrefs().vegetationDistance
+    const treeFar=Math.round(metrics.treeFar*veg)
+    this.forest.setRange({...metrics,treeFar,treeLoadRadius:Math.round(metrics.treeLoadRadius*veg),treeUnloadRadius:Math.round(metrics.treeUnloadRadius*veg)})
+    setTreeFar(treeFar)
     setFogMetrics(metrics)
     const nextFar = Math.max(metrics.fogHorizonTo+1200, 7500)
     if(Math.abs(this.camera.far-nextFar)>1){
