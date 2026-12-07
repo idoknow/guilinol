@@ -9,7 +9,7 @@
 // Toggleable via `?skyOverhaul=0` or `window.__glolSkyOverhaul.setEnabled(false)` for exact baseline comparison.
 import * as THREE from 'three'
 import {DAY_MS, EPOCH_MS} from '../../../lib/world-time'
-import {getCloudVolumeTexture} from './sky-noise'
+import {disposeCloudVolumeTexture, getCloudVolumeTexture} from './sky-noise'
 import {atmo, env} from './time'
 
 function readInitialSkyOverhaul(): boolean {
@@ -49,7 +49,9 @@ function modPos(n: number, m: number): number {
 let pinnedDay: number | null = readInitialSkyDay()
 let localDayOffset = 0
 let lastTrackedHour: number | null = null
+let lastServerDay: number | null = null
 let activeDayIndex = pinnedDay ?? 0
+let lastCameraY = 160
 
 const MORNING_NAMES = ['漓江青白晨雾', '玫瑰金朝霞云海', '冰蓝碎云晴晨', '重云破晓金裂'] as const
 const SUNSET_NAMES = ['黄金维纳斯火烧云', '绯红赤霞云海', '粉紫水彩暮光', '雨后重云琥珀边'] as const
@@ -59,6 +61,8 @@ const skyListeners = new Set<(on: boolean) => void>()
 
 export const skyOverhaulUniforms = {
   uSkyOverhaul: {value: readInitialSkyOverhaul() ? 1.0 : 0.0},
+  uCloudVol: {value: null as THREE.Data3DTexture | null},
+  uHasCloudVol: {value: 0.0},
   // x: twilight (0..1), y: dawn weight (0..1), z: blueHour (0..1), w: mist (0..1)
   uSkyMood: {value: new THREE.Vector4(0, 0, 0, 0)},
   // x: storm (0..1), y: cover (0..1), z: cirrusAmt (0..1), w: varietySeed
@@ -80,7 +84,23 @@ export const skyOverhaulUniforms = {
 }
 
 export function getSkyCloudVolumeUniform() {
-  return {value: getCloudVolumeTexture()}
+  return skyOverhaulUniforms.uCloudVol
+}
+
+function syncCloudVolumeLifecycle(): void {
+  const hasTex = skyOverhaulUniforms.uCloudVol.value !== null
+  if (!isSkyOverhaulEnabled() || lastCameraY > 720 || (!hasTex && lastCameraY > 680)) {
+    if (hasTex || skyOverhaulUniforms.uHasCloudVol.value > 0.5) {
+      skyOverhaulUniforms.uCloudVol.value = null
+      skyOverhaulUniforms.uHasCloudVol.value = 0.0
+      disposeCloudVolumeTexture()
+    }
+    return
+  }
+  if (!hasTex) {
+    skyOverhaulUniforms.uCloudVol.value = getCloudVolumeTexture()
+  }
+  skyOverhaulUniforms.uHasCloudVol.value = 1.0
 }
 
 export function isSkyOverhaulEnabled(): boolean {
@@ -91,6 +111,7 @@ export function setSkyOverhaulEnabled(on: boolean): void {
   const next = on ? 1.0 : 0.0
   if (skyOverhaulUniforms.uSkyOverhaul.value === next) return
   skyOverhaulUniforms.uSkyOverhaul.value = next
+  syncCloudVolumeLifecycle()
   for (const fn of skyListeners) fn(on)
 }
 
@@ -136,17 +157,22 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 function computeCurrentDayIndex(hour: number, worldMs?: number): number {
   if (pinnedDay !== null) return pinnedDay
-  if (lastTrackedHour !== null) {
+  const nowMs = worldMs !== undefined && Number.isFinite(worldMs) ? worldMs : Date.now()
+  const serverDay = Math.floor((nowMs - EPOCH_MS) / DAY_MS)
+  if (lastTrackedHour !== null && lastServerDay !== null && serverDay === lastServerDay) {
     if (lastTrackedHour > 20 && hour < 4) localDayOffset++
     else if (lastTrackedHour < 4 && hour > 20) localDayOffset--
   }
   lastTrackedHour = hour
-  const nowMs = worldMs !== undefined && Number.isFinite(worldMs) ? worldMs : Date.now()
-  const serverDay = Math.floor((nowMs - EPOCH_MS) / DAY_MS)
+  lastServerDay = serverDay
   return serverDay + localDayOffset
 }
 
-export function syncSkyOverhaulEnv(worldMs?: number): void {
+export function syncSkyOverhaulEnv(worldMs?: number, cameraY?: number): void {
+  if (cameraY !== undefined && Number.isFinite(cameraY)) {
+    lastCameraY = cameraY
+  }
+  syncCloudVolumeLifecycle()
   const hour = env.hour
   const sunY = env.sunDir.y
   const night = env.night
@@ -578,7 +604,7 @@ out vec4 pc_fragColor;
 #define gl_FragColor pc_fragColor
 uniform mediump sampler3D uCloudVol;
 uniform vec3 zenith, horizon, glow, cloudLit, cloudShade, uSun, uMoonDir;
-uniform float sunUp, cover, uNight, uTime, uSkyOverhaul;
+uniform float sunUp, cover, uNight, uTime, uSkyOverhaul, uHasCloudVol;
 uniform vec4 uSkyMood;     // x: twilight, y: dawn, z: blueHour, w: mist
 uniform vec4 uSkyCloud;    // x: storm, y: cover, z: cirrus, w: seed
 uniform vec4 uSkyFx;       // xy: drift, z: crepuscular, w: lightning
@@ -657,18 +683,31 @@ vec3 renderStarfield(vec3 dir, float towardMoon, float nightVis, float mwBoost, 
   float coreGlow = 0.0;
   float dustFissure = 0.0;
   if (band > 0.010 && mwBoost > 0.05 && deepNight > 0.05) {
-    vec3 gPos = vec3(along * 0.52, across * 0.52, 0.35);
-    vec4 nA = texture(uCloudVol, gPos * 1.35);
-    vec4 nB = texture(uCloudVol, gPos * 3.15 + vec3(nA.a * 0.24, -nA.r * 0.20, 0.41));
-    vec4 nC = texture(uCloudVol, gPos * 6.80 - vec3(nB.g * 0.16, nA.b * 0.14, 0.72));
-    float riftWave = (nA.a - 0.5) * 0.14 + (nB.a - 0.5) * 0.05;
-    float spineMask = exp(-pow((across + riftWave) / 0.052, 2.0));
-    float darkRidges = 1.0 - abs(nB.a * 2.0 - 1.0);
-    dustFissure = clamp(spineMask * (0.48 + 0.52 * smoothstep(0.25, 0.78, darkRidges)) + band * smoothstep(0.62, 0.90, nC.g) * 0.45, 0.0, 0.95);
-    float starCloud = smoothstep(0.18, 0.82, nA.a * 0.48 + nB.a * 0.32 + nC.a * 0.20);
-    mw = band * starCloud * (1.0 - dustFissure) * mwBoost * deepNight;
-    float coreElev = smoothstep(0.46, 0.06, dir.y) * smoothstep(0.02, 0.14, dir.y);
-    coreGlow = band * coreElev * smoothstep(0.22, 0.78, nB.r * 0.6 + nA.r * 0.4) * (1.0 - dustFissure * 0.85) * mwBoost * deepNight;
+    float coreElev = (1.0 - smoothstep(0.06, 0.46, dir.y)) * smoothstep(0.02, 0.14, dir.y);
+    if (uHasCloudVol > 0.5) {
+      vec3 gPos = vec3(along * 0.52, across * 0.52, 0.35);
+      vec4 nA = texture(uCloudVol, gPos * 1.35);
+      vec4 nB = texture(uCloudVol, gPos * 3.15 + vec3(nA.a * 0.24, -nA.r * 0.20, 0.41));
+      vec4 nC = texture(uCloudVol, gPos * 6.80 - vec3(nB.g * 0.16, nA.b * 0.14, 0.72));
+      float riftWave = (nA.a - 0.5) * 0.14 + (nB.a - 0.5) * 0.05;
+      float spineMask = exp(-pow((across + riftWave) / 0.052, 2.0));
+      float darkRidges = 1.0 - abs(nB.a * 2.0 - 1.0);
+      dustFissure = clamp(spineMask * (0.48 + 0.52 * smoothstep(0.25, 0.78, darkRidges)) + band * smoothstep(0.62, 0.90, nC.g) * 0.45, 0.0, 0.95);
+      float starCloud = smoothstep(0.18, 0.82, nA.a * 0.48 + nB.a * 0.32 + nC.a * 0.20);
+      mw = band * starCloud * (1.0 - dustFissure) * mwBoost * deepNight;
+      coreGlow = band * coreElev * smoothstep(0.22, 0.78, nB.r * 0.6 + nA.r * 0.4) * (1.0 - dustFissure * 0.85) * mwBoost * deepNight;
+    } else {
+      vec2 g2 = vec2(along * 0.85, across * 2.2);
+      float nA2 = fbm(g2 * 1.35);
+      float nB2 = fbm(g2 * 2.8 + vec2(nA2 * 0.4, -nA2 * 0.3));
+      float riftWave = (nA2 - 0.5) * 0.14 + (nB2 - 0.5) * 0.05;
+      float spineMask = exp(-pow((across + riftWave) / 0.052, 2.0));
+      float darkRidges = 1.0 - abs(nB2 * 2.0 - 1.0);
+      dustFissure = clamp(spineMask * (0.48 + 0.52 * smoothstep(0.25, 0.78, darkRidges)), 0.0, 0.92);
+      float starCloud = smoothstep(0.18, 0.82, nA2 * 0.6 + nB2 * 0.4);
+      mw = band * starCloud * (1.0 - dustFissure) * mwBoost * deepNight;
+      coreGlow = band * coreElev * smoothstep(0.22, 0.78, nB2 * 0.6 + nA2 * 0.4) * (1.0 - dustFissure * 0.85) * mwBoost * deepNight;
+    }
   }
 
   vec3 s = starLayer(dir, px, 15.0, mix(0.38, 0.10, blueHourAmt), mix(5.8, 8.5, blueHourAmt), low, nightVis, 1.0) * 2.4;
@@ -845,7 +884,9 @@ void main(){
 
   vec2 stormDir = normalize(vec2(-0.78, 0.62));
   float stormBreakAz = pow(0.5 + 0.5 * dot(normalize(dir.xz + vec2(1e-4)), stormDir), 1.25);
-  float breakNoise = (texture(uCloudVol, vec3(dir.xz * 0.65 + dayOff * 0.02, 0.25)).a - 0.5) * 0.048;
+  float breakNoise = uHasCloudVol > 0.5
+    ? (texture(uCloudVol, vec3(dir.xz * 0.65 + dayOff * 0.02, 0.25)).a - 0.5) * 0.048
+    : (noise(dir.xz * 2.6 + dayOff * 0.08) - 0.5) * 0.048;
   float stormBreakBand = smoothstep(0.002, 0.025, up) * (1.0 - smoothstep(0.11 + breakNoise, 0.25 + breakNoise, up));
   vec3 silverBreak = mix(vec3(0.76, 0.88, 0.96), vec3(0.05, 0.08, 0.14), nightFull);
   col = mix(col, silverBreak, stormBreakBand * (0.48 + 0.52 * stormBreakAz) * storm * 0.94);
@@ -875,49 +916,7 @@ void main(){
   if (dir.y > 0.004) {
     float horFade = smoothstep(0.010, 0.072, up);
     vec2 windOff = drift * uTime * 22.0;
-
-    float dCir = shellDist(up, 8.5);
-    vec2 pCir = (dir.xz * dCir + dayOff * 1.4) * 0.019 + windOff * 0.04;
-    vec2 cShear = vec2(pCir.x * 1.72 + pCir.y * 0.34, pCir.y * 0.62 - pCir.x * 0.22);
-    vec2 cWarp = (texture(uCloudVol, vec3(cShear * 0.82, 0.44)).rg - 0.5) * 0.46;
-    float cFib1 = texture(uCloudVol, vec3(cShear * 1.45 + cWarp, 0.72)).a;
-    float cFib2 = texture(uCloudVol, vec3(cShear * 3.40 - cWarp * 1.2, 0.21)).b;
-    cirrusFieldAtRay = cFib1 * 0.65 + cFib2 * 0.35;
-    float cMask = smoothstep(0.56 - cirrusAmt * 0.22, 0.82 - cirrusAmt * 0.08, cirrusFieldAtRay) * cirrusAmt * horFade * 0.64;
-    if (cMask > 0.004) {
-      vec3 cirDay = vec3(1.16, 1.18, 1.22);
-      vec3 cirDawn = mix(vec3(1.04, 0.88, 0.78), uDayCloudLit.rgb, uDayCloudLit.a * 0.65);
-      vec3 cirSunset = mix(vec3(0.88, 0.36, 0.40), vec3(1.42, 0.74, 0.24), pow(toward, 1.4));
-      cirSunset = mix(cirSunset, uDayCloudLit.rgb, uDayCloudLit.a * 0.65);
-      vec3 cirBlue = mix(vec3(0.08, 0.14, 0.34), vec3(0.88, 0.42, 0.30), pow(toward, 1.9) * (1.0 - up * 0.68));
-      cirBlue = mix(cirBlue, uDayCloudLit.rgb * 0.85, uDayCloudLit.a * 0.5);
-      vec3 cirNight = vec3(0.010, 0.022, 0.050) + vec3(0.16, 0.28, 0.46) * pow(max(towardMoon, 0.0), 6.0) * moonActive;
-      vec3 cirCol = cirDay;
-      cirCol = mix(cirCol, cirDawn, dawn * 0.88);
-      cirCol = mix(cirCol, cirSunset, sunset * 0.95);
-      cirCol = mix(cirCol, cirBlue, blueHour * 0.95);
-      cirCol = mix(cirCol, cirNight, nightFull * 0.95);
-      float cirAlpha = cMask * (1.0 - storm * 0.96);
-      col = mix(col, cirCol, cirAlpha);
-      totalCloudTrans *= 1.0 - cirAlpha * 0.45;
-    }
-
     float thinMood = clamp(dawn * 0.74 + blueHour * 0.88 + nightFull * 0.68, 0.0, 1.0) * (1.0 - storm);
-    float hBot = mix(mix(1.65, 1.05, storm), 2.25, thinMood);
-    float hThick = mix(mix(1.55, 2.15, storm), 0.62, thinMood) * heightMul;
-    float hTop = hBot + hThick;
-    float t0 = shellDist(up, hBot);
-    float t1 = shellDist(up, hTop);
-    float tMid = 0.5 * (t0 + t1);
-    vec2 pMid = dir.xz * tMid + windOff;
-    int stepCount = storm > 0.5 ? 16 : 22;
-    float fSteps = float(stepCount);
-    float stepLen = (t1 - t0) / fSteps;
-    float sliceDepth = min(stepLen, mix(0.32, 0.42, storm));
-
-    float cosTheta = dot(dir, uSun);
-    float phase = hgPhase(cosTheta, 0.82) * 0.70 + hgPhase(cosTheta, -0.28) * 0.30;
-    float silverRim = clamp(phase * 2.1, 0.25, 3.2);
 
     vec3 litDay = vec3(1.65, 1.64, 1.62);
     vec3 midDay = vec3(0.74, 0.84, 0.96);
@@ -967,118 +966,178 @@ void main(){
     cMid = mix(cMid, uDayCloudMid.rgb, uDayCloudMid.a * (1.0 - storm * 0.90));
     cShd = mix(cShd, uDayCloudShd.rgb, uDayCloudShd.a * (1.0 - storm * 0.90));
 
-    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    float shelfOpen = storm * (1.0 - smoothstep(0.115 + breakNoise * 1.6, 0.245 + breakNoise * 1.6, up)) * (0.45 + 0.55 * stormBreakAz);
-    float covLocal = clamp(cloudCov - shelfOpen * 0.85, 0.02, 0.94);
-
-    vec3 accumCol = vec3(0.0);
-    float trans = 1.0;
-
-    for (int i = 0; i < 22; i++) {
-      if (i >= stepCount) break;
-      float fi = (float(i) + dither) / fSteps;
-      float tRay = t0 + (t1 - t0) * fi;
-      vec2 pRay = dir.xz * tRay + windOff;
-      vec2 pSample = mix(pMid, pRay, mix(0.64, 0.80, storm));
-      float d = sampleCloud3D(pSample, fi, covLocal, storm, sunset, dawn, dayOff, seed, true);
-      if (d > 0.006) {
-        vec2 sunStep = uSun.xz * mix(0.42, 0.55, storm);
-        float dS1 = sampleCloud3D(pSample + sunStep * 0.45, clamp(fi + max(uSun.y, 0.10) * 0.18, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
-        float dS2 = sampleCloud3D(pSample + sunStep * 1.35, clamp(fi + max(uSun.y, 0.10) * 0.44, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
-        float dS3 = sampleCloud3D(pSample + sunStep * 2.65, clamp(fi + max(uSun.y, 0.10) * 0.76, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
-        float opticalSun = dS1 * 0.55 + dS2 * 0.80 + dS3 * 1.05;
-
-        float sigma = mix(2.2, 3.6, storm);
-        float beer1 = exp(-opticalSun * sigma);
-        float beer2 = exp(-opticalSun * sigma * 0.28) * 0.55;
-        float multiScatter = max(beer1, beer2);
-        float powder = mix(0.32, 1.0, 1.0 - exp(-d * mix(2.6, 4.4, storm)));
-        float heightAmb = mix(0.14, 1.0, smoothstep(0.04, 0.72, fi));
-
-        float dayLit = (1.0 - storm) * (1.0 - sunset * 0.80) * (multiScatter * powder * heightAmb * mix(1.08, silverRim, 0.36));
-        float sunUnder = pow(1.0 - fi, 1.75) * (0.24 + 0.76 * pow(toward, 1.45)) * (1.0 - d * 0.32);
-        float sunsetRim = exp(-dS1 * 3.4) * (1.0 - fi * 0.58) * (0.30 + 0.70 * pow(toward, 1.75));
-        float stormFoldContrast = smoothstep(0.18, 0.86, 1.0 - d * 0.72) * (0.35 + 0.65 * fi);
-        float shelfRimLit = storm * smoothstep(0.28, 0.09, up) * (1.0 - fi * 0.65) * (0.45 + 0.55 * stormBreakAz) * 0.82;
-        float stormLit = storm * (beer1 * heightAmb * 0.75 + stormFoldContrast * 0.58 + shelfRimLit);
-        float nightRim = nightFull * moonFwd * exp(-d * 2.2) * (0.45 + 0.55 * moonCloudGlow);
-
-        float midWeight = clamp(
-          dayLit * 1.18 + sunset * (sunUnder * 1.15 + beer2 * 0.42) + dawn * (sunUnder * 0.85 + multiScatter * 0.45) + stormLit * 1.05 + nightRim * 1.2,
-          0.0,
-          1.0
-        );
-        float hiWeight = clamp(
-          pow(clamp(dayLit * 0.98, 0.0, 1.35), 1.35) + sunset * (sunsetRim * 1.25 + pow(sunUnder, 1.5) * 0.92) + dawn * (sunUnder * 0.72) + pow(clamp(stormLit, 0.0, 1.0), 1.9) + pow(clamp(nightRim, 0.0, 1.0), 1.4),
-          0.0,
-          1.0
-        );
-
-        vec3 sampleCol = mix(cShd, cMid, midWeight);
-        sampleCol = mix(sampleCol, cLit, hiWeight);
-
-        vec3 rimBoost = mix(vec3(0.48, 0.52, 0.56), vec3(1.55, 0.78, 0.14), sunset) * (1.0 - nightFull * 0.95) * (1.0 - storm * 0.82);
-        sampleCol += rimBoost * beer1 * (1.0 - d * 0.58) * clamp(silverRim - 0.36, 0.0, 1.75) * 0.58;
-        if (lightning > 0.01) {
-          float boltCell = smoothstep(0.62, 0.90, texture(uCloudVol, vec3(pSample * 0.025 + vec2(0.31, 0.72), 0.5)).r);
-          sampleCol += vec3(0.55, 0.74, 1.05) * lightning * boltCell * (1.0 - fi * 0.55) * 1.25;
-        }
-
-        float stepAlpha = 1.0 - exp(-d * sliceDepth * mix(3.4, 4.2, storm));
-        accumCol += trans * sampleCol * stepAlpha;
-        trans *= 1.0 - stepAlpha;
-        if (trans < 0.025) break;
+    if (uHasCloudVol > 0.5) {
+      float dCir = shellDist(up, 8.5);
+      vec2 pCir = (dir.xz * dCir + dayOff * 1.4) * 0.019 + windOff * 0.04;
+      vec2 cShear = vec2(pCir.x * 1.72 + pCir.y * 0.34, pCir.y * 0.62 - pCir.x * 0.22);
+      vec2 cWarp = (texture(uCloudVol, vec3(cShear * 0.82, 0.44)).rg - 0.5) * 0.46;
+      float cFib1 = texture(uCloudVol, vec3(cShear * 1.45 + cWarp, 0.72)).a;
+      float cFib2 = texture(uCloudVol, vec3(cShear * 3.40 - cWarp * 1.2, 0.21)).b;
+      cirrusFieldAtRay = cFib1 * 0.65 + cFib2 * 0.35;
+      float cMask = smoothstep(0.56 - cirrusAmt * 0.22, 0.82 - cirrusAmt * 0.08, cirrusFieldAtRay) * cirrusAmt * horFade * 0.64;
+      if (cMask > 0.004) {
+        vec3 cirDay = vec3(1.16, 1.18, 1.22);
+        vec3 cirDawn = mix(vec3(1.04, 0.88, 0.78), uDayCloudLit.rgb, uDayCloudLit.a * 0.65);
+        vec3 cirSunset = mix(vec3(0.88, 0.36, 0.40), vec3(1.42, 0.74, 0.24), pow(toward, 1.4));
+        cirSunset = mix(cirSunset, uDayCloudLit.rgb, uDayCloudLit.a * 0.65);
+        vec3 cirBlue = mix(vec3(0.08, 0.14, 0.34), vec3(0.88, 0.42, 0.30), pow(toward, 1.9) * (1.0 - up * 0.68));
+        cirBlue = mix(cirBlue, uDayCloudLit.rgb * 0.85, uDayCloudLit.a * 0.5);
+        vec3 cirNight = vec3(0.010, 0.022, 0.050) + vec3(0.16, 0.28, 0.46) * pow(max(towardMoon, 0.0), 6.0) * moonActive;
+        vec3 cirCol = cirDay;
+        cirCol = mix(cirCol, cirDawn, dawn * 0.88);
+        cirCol = mix(cirCol, cirSunset, sunset * 0.95);
+        cirCol = mix(cirCol, cirBlue, blueHour * 0.95);
+        cirCol = mix(cirCol, cirNight, nightFull * 0.95);
+        float cirAlpha = cMask * (1.0 - storm * 0.96);
+        col = mix(col, cirCol, cirAlpha);
+        totalCloudTrans *= 1.0 - cirAlpha * 0.45;
       }
-    }
 
-    float cloudAlpha = (1.0 - trans) * horFade;
-    totalCloudTrans *= 1.0 - cloudAlpha * mix(0.88, 0.65, thinMood);
-    if (cloudAlpha > 0.002) {
-      vec3 cloudFinal = accumCol / max(1.0 - trans, 1e-4);
-      float distHaze = (1.0 - smoothstep(0.012, mix(0.11, 0.045, storm), up)) * mix(0.34, 0.10, storm);
-      cloudFinal = mix(cloudFinal, moodHorizon, distHaze);
-      col = mix(col, cloudFinal, cloudAlpha * mix(0.98, 0.88, thinMood));
-    }
+      float hBot = mix(mix(1.65, 1.05, storm), 2.25, thinMood);
+      float hThick = mix(mix(1.55, 2.15, storm), 0.62, thinMood) * heightMul;
+      float hTop = hBot + hThick;
+      float t0 = shellDist(up, hBot);
+      float t1 = shellDist(up, hTop);
+      float tMid = 0.5 * (t0 + t1);
+      vec2 pMid = dir.xz * tMid + windOff;
+      int stepCount = storm > 0.5 ? 16 : 22;
+      float fSteps = float(stepCount);
+      float stepLen = (t1 - t0) / fSteps;
+      float sliceDepth = min(stepLen, mix(0.32, 0.42, storm));
 
-    if (mist > 0.04 && up < 0.15) {
-      float mBand = smoothstep(0.003, 0.028, up) * (1.0 - smoothstep(0.062, 0.140, up));
-      vec2 mCoord = dir.xz * 0.85 + vec2(uTime * 0.0018, -uTime * 0.0012) + dayOff * 0.03;
-      float mWave = texture(uCloudVol, vec3(mCoord, up * 5.2 + 0.15)).a;
-      float mRibbons = smoothstep(0.34, 0.74, mWave * 0.70 + 0.30 * sin(up * 68.0 + mWave * 4.2));
-      vec3 mistCol = mix(vec3(0.68, 0.82, 0.84), vec3(0.96, 0.84, 0.68), pow(toward, 2.0) * dawn * 0.58);
-      col = mix(col, mistCol, mBand * mRibbons * mist * 0.48 * (1.0 - nightFull * 0.7));
-    }
+      float cosTheta = dot(dir, uSun);
+      float phase = hgPhase(cosTheta, 0.82) * 0.70 + hgPhase(cosTheta, -0.28) * 0.30;
+      float silverRim = clamp(phase * 2.1, 0.25, 3.2);
 
-    if (storm > 0.22 && up < 0.28) {
-      float vBand = smoothstep(0.0, 0.035, up) * (1.0 - smoothstep(0.175 + breakNoise, 0.265 + breakNoise, up));
-      vec2 stormSide = vec2(-stormDir.y, stormDir.x);
-      float lateral = dot(normalize(dir.xz + vec2(1e-4)), stormSide);
-      float slantA = lateral * 1.85 - up * 0.72;
-      float slantB = lateral * 4.10 - up * 1.60;
-      float sA = texture(uCloudVol, vec3(slantA + dayOff.x * 0.02, up * 0.35 - uTime * 0.010, 0.33)).a;
-      float sB = texture(uCloudVol, vec3(slantB - dayOff.y * 0.02, up * 0.65 - uTime * 0.016, 0.71)).a;
-      float curtainField = smoothstep(0.34, 0.80, sA * 0.64 + sB * 0.36);
-      float virgaMask = curtainField * vBand * storm * (0.35 + 0.65 * stormBreakAz) * smoothstep(0.05, 0.45, totalCloudTrans);
-      vec3 virgaShade = mix(vec3(0.14, 0.22, 0.31), vec3(0.01, 0.015, 0.025), nightFull);
-      col = mix(col, virgaShade, virgaMask * 0.52);
-    }
+      float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+      float shelfOpen = storm * (1.0 - smoothstep(0.115 + breakNoise * 1.6, 0.245 + breakNoise * 1.6, up)) * (0.45 + 0.55 * stormBreakAz);
+      float covLocal = clamp(cloudCov - shelfOpen * 0.85, 0.02, 0.94);
 
-    if (crepuscular > 0.06 && storm < 0.15 && up < max(uSun.y + 0.08, 0.32)) {
-      float belowSun = smoothstep(uSun.y + 0.06, max(uSun.y - 0.20, 0.0), up);
-      vec2 sunHor = normalize(uSun.xz + vec2(1e-4));
-      vec2 sunPerp = vec2(-sunHor.y, sunHor.x);
-      vec2 dirHor = normalize(dir.xz + vec2(1e-4));
-      float azForward = max(dot(dirHor, sunHor), 0.0);
-      float azOffset = dot(dirHor, sunPerp);
-      float azCone = pow(azForward, mix(5.0, 3.4, dawn)) * smoothstep(0.002, 0.032, up);
-      if (azCone * belowSun > 0.012) {
-        float beamCoord = azOffset * 2.6 + (uSun.y - up) * 1.65;
-        float b1 = texture(uCloudVol, vec3(beamCoord + dayOff.x * 0.03, 0.22, 0.54)).a;
-        float b2 = texture(uCloudVol, vec3(beamCoord * 2.4 - 0.17, 0.61, 0.28)).a;
-        float shaft = pow(smoothstep(0.38, 0.78, b1 * 0.62 + b2 * 0.38), 1.25);
-        vec3 beamCol = mix(vec3(1.18, 0.88, 0.48), vec3(1.24, 0.60, 0.20), sunset);
-        beamCol = mix(beamCol, uDayCloudLit.rgb * 0.92, uDayCloudLit.a * 0.40);
-        col += beamCol * azCone * belowSun * shaft * crepuscular * (0.42 + 0.58 * totalCloudTrans) * mix(0.18, 0.34, dawn);
+      vec3 accumCol = vec3(0.0);
+      float trans = 1.0;
+
+      for (int i = 0; i < 22; i++) {
+        if (i >= stepCount) break;
+        float fi = (float(i) + dither) / fSteps;
+        float tRay = t0 + (t1 - t0) * fi;
+        vec2 pRay = dir.xz * tRay + windOff;
+        vec2 pSample = mix(pMid, pRay, mix(0.64, 0.80, storm));
+        float d = sampleCloud3D(pSample, fi, covLocal, storm, sunset, dawn, dayOff, seed, true);
+        if (d > 0.006) {
+          vec2 sunStep = uSun.xz * mix(0.42, 0.55, storm);
+          float dS1 = sampleCloud3D(pSample + sunStep * 0.45, clamp(fi + max(uSun.y, 0.10) * 0.18, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
+          float dS2 = sampleCloud3D(pSample + sunStep * 1.35, clamp(fi + max(uSun.y, 0.10) * 0.44, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
+          float dS3 = sampleCloud3D(pSample + sunStep * 2.65, clamp(fi + max(uSun.y, 0.10) * 0.76, 0.0, 1.0), covLocal, storm, sunset, dawn, dayOff, seed, false);
+          float opticalSun = dS1 * 0.55 + dS2 * 0.80 + dS3 * 1.05;
+
+          float sigma = mix(2.2, 3.6, storm);
+          float beer1 = exp(-opticalSun * sigma);
+          float beer2 = exp(-opticalSun * sigma * 0.28) * 0.55;
+          float multiScatter = max(beer1, beer2);
+          float powder = mix(0.32, 1.0, 1.0 - exp(-d * mix(2.6, 4.4, storm)));
+          float heightAmb = mix(0.14, 1.0, smoothstep(0.04, 0.72, fi));
+
+          float dayLit = (1.0 - storm) * (1.0 - sunset * 0.80) * (multiScatter * powder * heightAmb * mix(1.08, silverRim, 0.36));
+          float sunUnder = pow(1.0 - fi, 1.75) * (0.24 + 0.76 * pow(toward, 1.45)) * (1.0 - d * 0.32);
+          float sunsetRim = exp(-dS1 * 3.4) * (1.0 - fi * 0.58) * (0.30 + 0.70 * pow(toward, 1.75));
+          float stormFoldContrast = smoothstep(0.18, 0.86, 1.0 - d * 0.72) * (0.35 + 0.65 * fi);
+          float shelfRimLit = storm * (1.0 - smoothstep(0.09, 0.28, up)) * (1.0 - fi * 0.65) * (0.45 + 0.55 * stormBreakAz) * 0.82;
+          float stormLit = storm * (beer1 * heightAmb * 0.75 + stormFoldContrast * 0.58 + shelfRimLit);
+          float nightRim = nightFull * moonFwd * exp(-d * 2.2) * (0.45 + 0.55 * moonCloudGlow);
+
+          float midWeight = clamp(
+            dayLit * 1.18 + sunset * (sunUnder * 1.15 + beer2 * 0.42) + dawn * (sunUnder * 0.85 + multiScatter * 0.45) + stormLit * 1.05 + nightRim * 1.2,
+            0.0,
+            1.0
+          );
+          float hiWeight = clamp(
+            pow(clamp(dayLit * 0.98, 0.0, 1.35), 1.35) + sunset * (sunsetRim * 1.25 + pow(sunUnder, 1.5) * 0.92) + dawn * (sunUnder * 0.72) + pow(clamp(stormLit, 0.0, 1.0), 1.9) + pow(clamp(nightRim, 0.0, 1.0), 1.4),
+            0.0,
+            1.0
+          );
+
+          vec3 sampleCol = mix(cShd, cMid, midWeight);
+          sampleCol = mix(sampleCol, cLit, hiWeight);
+
+          vec3 rimBoost = mix(vec3(0.48, 0.52, 0.56), vec3(1.55, 0.78, 0.14), sunset) * (1.0 - nightFull * 0.95) * (1.0 - storm * 0.82);
+          sampleCol += rimBoost * beer1 * (1.0 - d * 0.58) * clamp(silverRim - 0.36, 0.0, 1.75) * 0.58;
+          if (lightning > 0.01) {
+            float boltCell = smoothstep(0.62, 0.90, texture(uCloudVol, vec3(pSample * 0.025 + vec2(0.31, 0.72), 0.5)).r);
+            sampleCol += vec3(0.55, 0.74, 1.05) * lightning * boltCell * (1.0 - fi * 0.55) * 1.25;
+          }
+
+          float stepAlpha = 1.0 - exp(-d * sliceDepth * mix(3.4, 4.2, storm));
+          accumCol += trans * sampleCol * stepAlpha;
+          trans *= 1.0 - stepAlpha;
+          if (trans < 0.025) break;
+        }
+      }
+
+      float cloudAlpha = (1.0 - trans) * horFade;
+      totalCloudTrans *= 1.0 - cloudAlpha * mix(0.88, 0.65, thinMood);
+      if (cloudAlpha > 0.002) {
+        vec3 cloudFinal = accumCol / max(1.0 - trans, 1e-4);
+        float distHaze = (1.0 - smoothstep(0.012, mix(0.11, 0.045, storm), up)) * mix(0.34, 0.10, storm);
+        cloudFinal = mix(cloudFinal, moodHorizon, distHaze);
+        col = mix(col, cloudFinal, cloudAlpha * mix(0.98, 0.88, thinMood));
+      }
+
+      if (mist > 0.04 && up < 0.15) {
+        float mBand = smoothstep(0.003, 0.028, up) * (1.0 - smoothstep(0.062, 0.140, up));
+        vec2 mCoord = dir.xz * 0.85 + vec2(uTime * 0.0018, -uTime * 0.0012) + dayOff * 0.03;
+        float mWave = texture(uCloudVol, vec3(mCoord, up * 5.2 + 0.15)).a;
+        float mRibbons = smoothstep(0.34, 0.74, mWave * 0.70 + 0.30 * sin(up * 68.0 + mWave * 4.2));
+        vec3 mistCol = mix(vec3(0.68, 0.82, 0.84), vec3(0.96, 0.84, 0.68), pow(toward, 2.0) * dawn * 0.58);
+        col = mix(col, mistCol, mBand * mRibbons * mist * 0.48 * (1.0 - nightFull * 0.7));
+      }
+
+      if (storm > 0.22 && up < 0.28) {
+        float vBand = smoothstep(0.0, 0.035, up) * (1.0 - smoothstep(0.175 + breakNoise, 0.265 + breakNoise, up));
+        vec2 stormSide = vec2(-stormDir.y, stormDir.x);
+        float lateral = dot(normalize(dir.xz + vec2(1e-4)), stormSide);
+        float slantA = lateral * 1.85 - up * 0.72;
+        float slantB = lateral * 4.10 - up * 1.60;
+        float sA = texture(uCloudVol, vec3(slantA + dayOff.x * 0.02, up * 0.35 - uTime * 0.010, 0.33)).a;
+        float sB = texture(uCloudVol, vec3(slantB - dayOff.y * 0.02, up * 0.65 - uTime * 0.016, 0.71)).a;
+        float curtainField = smoothstep(0.34, 0.80, sA * 0.64 + sB * 0.36);
+        float virgaMask = curtainField * vBand * storm * (0.35 + 0.65 * stormBreakAz) * smoothstep(0.05, 0.45, totalCloudTrans);
+        vec3 virgaShade = mix(vec3(0.14, 0.22, 0.31), vec3(0.01, 0.015, 0.025), nightFull);
+        col = mix(col, virgaShade, virgaMask * 0.52);
+      }
+
+      if (crepuscular > 0.06 && storm < 0.15 && up < max(uSun.y + 0.08, 0.32)) {
+        float sunLo = max(uSun.y - 0.20, 0.0);
+        float sunHi = max(uSun.y + 0.06, sunLo + 0.01);
+        float belowSun = 1.0 - smoothstep(sunLo, sunHi, up);
+        vec2 sunHor = normalize(uSun.xz + vec2(1e-4));
+        vec2 sunPerp = vec2(-sunHor.y, sunHor.x);
+        vec2 dirHor = normalize(dir.xz + vec2(1e-4));
+        float azForward = max(dot(dirHor, sunHor), 0.0);
+        float azOffset = dot(dirHor, sunPerp);
+        float azCone = pow(azForward, mix(5.0, 3.4, dawn)) * smoothstep(0.002, 0.032, up);
+        if (azCone * belowSun > 0.012) {
+          float beamCoord = azOffset * 2.6 + (uSun.y - up) * 1.65;
+          float b1 = texture(uCloudVol, vec3(beamCoord + dayOff.x * 0.03, 0.22, 0.54)).a;
+          float b2 = texture(uCloudVol, vec3(beamCoord * 2.4 - 0.17, 0.61, 0.28)).a;
+          float shaft = pow(smoothstep(0.38, 0.78, b1 * 0.62 + b2 * 0.38), 1.25);
+          vec3 beamCol = mix(vec3(1.18, 0.88, 0.48), vec3(1.24, 0.60, 0.20), sunset);
+          beamCol = mix(beamCol, uDayCloudLit.rgb * 0.92, uDayCloudLit.a * 0.40);
+          col += beamCol * azCone * belowSun * shaft * crepuscular * (0.42 + 0.58 * totalCloudTrans) * mix(0.18, 0.34, dawn);
+        }
+      }
+    } else {
+      vec2 p2 = dir.xz / (dir.y + 0.14) * 1.45 + drift * uTime * 3.0 + dayOff * 0.08;
+      float shape2 = fbm(p2) * 0.72 + fbm(p2 * 2.4 - vec2(uTime * 0.005, -uTime * 0.003)) * 0.28;
+      float mask2 = smoothstep(0.74 - cloudCov * 0.36, 0.96 - cloudCov * 0.16, shape2) * horFade;
+      if (mask2 > 0.004) {
+        float litT = clamp(0.28 + 0.52 * pow(toward, 2.2) + (shape2 - 0.52) * 0.75, 0.0, 1.0);
+        vec3 cloud2 = mix(cShd, cMid, smoothstep(0.0, 0.55, litT));
+        cloud2 = mix(cloud2, cLit, smoothstep(0.45, 1.0, litT));
+        float distHaze2 = (1.0 - smoothstep(0.012, mix(0.11, 0.045, storm), up)) * mix(0.34, 0.10, storm);
+        cloud2 = mix(cloud2, moodHorizon, distHaze2);
+        float alpha2 = mask2 * mix(0.84, 0.68, thinMood);
+        col = mix(col, cloud2, alpha2);
+        totalCloudTrans *= 1.0 - alpha2 * 0.65;
       }
     }
   }
@@ -1104,8 +1163,11 @@ void main(){
       phaseLit = clamp(1.0 - innerCut * 1.05, 0.0, 1.0);
     }
 
-    vec4 mariaTap = texture(uCloudVol, vec3(mOff / mR * 0.36 + 0.5, 0.22));
-    float mareTex = mix(0.84, 1.04, smoothstep(0.25, 0.78, mariaTap.a * 0.7 + mariaTap.r * 0.3));
+    float mareTex = 0.94;
+    if (uHasCloudVol > 0.5) {
+      vec4 mariaTap = texture(uCloudVol, vec3(mOff / mR * 0.36 + 0.5, 0.22));
+      mareTex = mix(0.84, 1.04, smoothstep(0.25, 0.78, mariaTap.a * 0.7 + mariaTap.r * 0.3));
+    }
     float earthshine = 0.010 * nightFull * limbSoft;
 
     vec3 moonTint = mix(vec3(0.95, 0.97, 1.02), vec3(1.02, 0.98, 0.90), blueHour * 0.32);
@@ -1120,14 +1182,19 @@ void main(){
     float rDelta = mAng - haloR;
     float sigma = rDelta < 0.0 ? haloW * 0.62 : haloW * 1.65;
     float rawRing = exp(-(rDelta * rDelta) / (2.0 * sigma * sigma));
-    vec2 swirlUv = mOff * 2.8 + vec2(uTime * 0.002, -uTime * 0.001) + dayOff * 0.03;
-    float wispA = texture(uCloudVol, vec3(swirlUv, 0.76)).a;
-    float wispB = texture(uCloudVol, vec3(swirlUv * 2.3 + vec2(0.41, 0.19), 0.28)).a;
-    float cloudBreak = smoothstep(0.18, 0.84, cirrusFieldAtRay * 0.50 + wispA * 0.32 + wispB * 0.18);
+    float cloudBreak = 0.6;
+    float wispMix = 0.52;
+    if (uHasCloudVol > 0.5) {
+      vec2 swirlUv = mOff * 2.8 + vec2(uTime * 0.002, -uTime * 0.001) + dayOff * 0.03;
+      float wispA = texture(uCloudVol, vec3(swirlUv, 0.76)).a;
+      float wispB = texture(uCloudVol, vec3(swirlUv * 2.3 + vec2(0.41, 0.19), 0.28)).a;
+      cloudBreak = smoothstep(0.18, 0.84, cirrusFieldAtRay * 0.50 + wispA * 0.32 + wispB * 0.18);
+      wispMix = wispA * 0.6 + wispB * 0.4;
+    }
     float brokenRing = rawRing * mix(0.22, 1.25, cloudBreak) * moonHaloRingAmt * mix(0.26, 0.13, blueHour);
 
-    float lowerWisp = smoothstep(0.03, -0.095, mOff.y) * smoothstep(0.16, 0.025, mAng)
-      * smoothstep(0.34, 0.78, wispA * 0.6 + wispB * 0.4) * moonHaloRingAmt * (1.0 - blueHour * 0.75) * 0.26;
+    float lowerWisp = (1.0 - smoothstep(-0.095, 0.03, mOff.y)) * (1.0 - smoothstep(0.025, 0.16, mAng))
+      * smoothstep(0.34, 0.78, wispMix) * moonHaloRingAmt * (1.0 - blueHour * 0.75) * 0.26;
     float moonCloudScatter = pow(max(towardMoon, 0.0), 14.0) * (1.0 - totalCloudTrans) * 0.38 * moonCloudGlow;
 
     vec3 iceHaloTint = mix(vec3(0.46, 0.68, 0.96), vec3(0.55, 0.76, 1.0), blueHour);

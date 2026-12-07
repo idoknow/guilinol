@@ -237,3 +237,8 @@ export function getCloudVolumeTexture(): THREE.Data3DTexture {
   cachedTexture = tex
   return tex
 }
+
+export function disposeCloudVolumeTexture(): void {
+  cachedTexture?.dispose()
+  cachedTexture = null
+}

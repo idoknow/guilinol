@@ -111,7 +111,7 @@ export function setSwimWaterRipple(
 
 // IDOK-1156 月华水光：天空大修开启时月光在涟漪上的碎银光路与镜面高光，legacy 与物理水两条路径共用。
 const moonGlitter = `if (uSkyOverhaul > 0.5) {
-        float moonVisW = clamp(smoothstep(.25, .75, uNight) + uSkyMood.z * .78, 0.0, 1.0) * (1.0 - .88 * uRain);
+        float moonVisW = clamp(smoothstep(.25, .75, uNight) + uSkyMood.z * .78, 0.0, 1.0) * (1.0 - .88 * uRain) * smoothstep(0.04, 0.14, uLunarParams.x);
         if (moonVisW > 0.01) {
           vec3 mDir = normalize(uMoonDir);
           vec2 viewHor = normalize(vec2(-v.x, -v.z) + vec2(1e-4));
@@ -148,7 +148,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
   fragmentShader:`uniform sampler2D tMirror; uniform vec3 uBody; uniform vec3 uSunLight; uniform vec3 uSun;
     uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady;
     uniform float uMaterialOverhaul; uniform float uTwilight;
-    uniform float uSkyOverhaul; uniform vec3 uMoonDir; uniform vec4 uSkyMood;
+    uniform float uSkyOverhaul; uniform vec3 uMoonDir; uniform vec4 uSkyMood; uniform vec4 uLunarParams;
     uniform vec4 uSwimPos; uniform vec4 uSwimFlowPhase; uniform vec4 uSwimDir; uniform vec4 uSwimWake[4];
     varying vec4 vProj; varying float vMismatch; varying float vDepth;
     #include <fog_pars_fragment>
@@ -457,6 +457,7 @@ Object.assign(waterMaterial.uniforms,atmo,{
   uSkyOverhaul:skyOverhaulUniforms.uSkyOverhaul,
   uMoonDir:skyOverhaulUniforms.uMoonDir,
   uSkyMood:skyOverhaulUniforms.uSkyMood,
+  uLunarParams:skyOverhaulUniforms.uLunarParams,
   uSwimPos:swimPosUniform,
   uSwimFlowPhase:swimFlowPhaseUniform,
   uSwimDir:swimDirUniform,

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import {look} from './config'
-import {AAA_SKY_FRAGMENT_SHADER, AAA_SKY_VERTEX_SHADER, getSkyCloudVolumeUniform, skyOverhaulUniforms} from './sky-overhaul'
+import {AAA_SKY_FRAGMENT_SHADER, AAA_SKY_VERTEX_SHADER, skyOverhaulUniforms} from './sky-overhaul'
 import {atmo, env} from './time'
 
 // Layered aerial perspective (M1) driven by time-of-day uniforms (M3): exponential distance fog,
@@ -40,7 +40,7 @@ export function shareAtmosphere(shader:{uniforms:Record<string,THREE.IUniform>})
 export function sky() {
   const uniforms = {zenith:{value:env.zenith},horizon:{value:env.horizon},glow:{value:env.glow},
     cloudLit:{value:env.cloudLit},cloudShade:{value:env.cloudShade},sunUp:{value:0},cover:{value:0},
-    uSun:atmo.uSun,uNight:atmo.uNight,uTime:atmo.uTime,uCloudVol:getSkyCloudVolumeUniform(),...skyOverhaulUniforms}
+    uSun:atmo.uSun,uNight:atmo.uNight,uTime:atmo.uTime,...skyOverhaulUniforms}
   const material = new THREE.ShaderMaterial({
     glslVersion:THREE.GLSL3,
     side:THREE.BackSide, depthWrite:false, depthFunc:THREE.LessEqualDepth, fog:false, toneMapped:false, uniforms,
