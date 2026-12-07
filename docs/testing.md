@@ -15,7 +15,7 @@
 | 其他 Node 测试 | 存档迁移、下穿路轨段切分与净空、服务端经济、接口 | `npm run test:save`、`npm run test:underpass`、`npm run test:economy-server`（要 docker）、`npm test` | 1–30 s | 视脚本而定 | `test:save` 与下穿路纯逻辑用例（经 `test:unit`）每个 PR |
 | 浏览器回归 | 真实页面里的操作链路：步行、骑车、开车、飞行、交通 | `npm run verify:walk`、`verify:ride`、`verify:drive`、`verify:traffic` 等，全套 `npm run qa` | 分钟级 | 开发世界包（`npm run world:dev`）、Playwright | 否，本地跑 |
 | 截图 | 画面、UI、地标外观 | `npm run qa` 产出 `captures/qa/`；各 `verify:*` 的截图 | 分钟级 | 同上 | 否，验收时看 |
-| 性能 | 绘制量、内存、帧时间是否超预算 | `npm run perf:route`，PR 自动跑 | 约 20 min | 开发世界包 | 每个 PR，`route-perf / measure`，见 [性能门禁](perf-gate.md) |
+| 性能 | 绘制量、内存、帧时间是否超预算 | `npm run perf:route`，每天 10:00 对 main 自动跑 | 约 20 min | 开发世界包 | 每天一次（北京时间 10:00，比较过去 24 小时），`route-perf / measure`，结果推开发群，见 [性能门禁](perf-gate.md) |
 
 浏览器默认用 SwiftShader，能证明画面和逻辑，不能证明真机性能。
 
@@ -29,7 +29,7 @@
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
-| 新物体、特效、加载 | PR 的 `route-perf` 报告 |
+| 新物体、特效、加载 | 本地 `npm run perf:route` 对比；合并后看次日 10:00 的 `route-perf` 报告 |
 
 ## 纯逻辑单测
 
