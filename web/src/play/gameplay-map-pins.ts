@@ -540,7 +540,13 @@ export function buildGameplayFixedPins(): GameplayPin[] {
   )
   for (const shop of listShops()) {
     const category =
-      shop.kind === 'ebike' ? 'ebike_shop' : shop.kind === 'clothing' ? 'clothing_shop' : shop.kind === 'smoke' ? 'smoke_shop' : null
+      shop.kind === 'ebike'
+        ? 'ebike_shop'
+        : shop.kind === 'clothing'
+          ? 'clothing_shop'
+          : shop.kind === 'smoke'
+            ? 'smoke_shop'
+            : null
     if (!category) continue
     out.push(
       pin(category, {
