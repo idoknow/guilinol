@@ -350,7 +350,7 @@ export async function adminMergeUsers(db: D1Database, actor: string, targetId: s
           .bind(targetId, opening, seconds, fromId),
         db.prepare(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source,server_at,note)
           SELECT ?,?,'opening','opening',?,?,?,?,'opening',?,? WHERE changes()=1 ON CONFLICT DO NOTHING`)
-          .bind('opening:' + targetId, targetId, opening, opening, save ? 'opening:cloud_save' : 'opening:merge', seconds, stamp, save ? '由云存档余额导入（合并账号时）' : '合并账号时建立'),
+          .bind(`opening:${targetId}`, targetId, opening, opening, save ? 'opening:cloud_save' : 'opening:merge', seconds, stamp, save ? '由云存档余额导入（合并账号时）' : '合并账号时建立'),
       )
     }
     // 先按合并前的两个余额记流水，再改余额；最后删掉 from 的钱包，避免被重复计入。
@@ -358,7 +358,7 @@ export async function adminMergeUsers(db: D1Database, actor: string, targetId: s
       db.prepare(`INSERT INTO player_ledger_txns(tx_id,user_id,idempotency_key,kind,delta,balance_after,ref_id,created_at,source,server_at,actor_id,note)
         SELECT ?,?,?,'adjust',LEAST(s.balance,?-t.balance),LEAST(?,t.balance+s.balance),'adjust:merge',?,'adjust',?,?,?
         FROM player_wallets s JOIN player_wallets t ON t.user_id=? WHERE s.user_id=? AND s.balance>0 ON CONFLICT DO NOTHING`)
-        .bind('merge:' + fromId, targetId, 'merge:' + fromId, ECONOMY_MAX_MONEY, ECONOMY_MAX_MONEY, seconds, stamp, actor, `合并账号 ${fromId} 的余额`, targetId, fromId),
+        .bind(`merge:${fromId}`, targetId, `merge:${fromId}`, ECONOMY_MAX_MONEY, ECONOMY_MAX_MONEY, seconds, stamp, actor, `合并账号 ${fromId} 的余额`, targetId, fromId),
       db.prepare(`UPDATE player_wallets SET balance=LEAST(?,balance+(SELECT s.balance FROM player_wallets s WHERE s.user_id=?)),updated_at=?
         WHERE user_id=? AND EXISTS(SELECT 1 FROM player_wallets s WHERE s.user_id=?)`)
         .bind(ECONOMY_MAX_MONEY, fromId, seconds, targetId, fromId),
