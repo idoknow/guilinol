@@ -48,16 +48,25 @@ export const LIFE_DRAW: Readonly<Record<MldTier, { near: number; mid: number; ne
 }
 
 /**
- * 近景清色块（V2-BLOCKFIX 第二轮）：中圈色块离相机至少 m 米（竖向 FOV 62°，1.7 m 的人在 30 / 24 m 处约占画面高 1/21、1/17）；
- * 更近的人只画烘焙近模——近模名额（峰值档 16）满了每帧最多借 x 个，且不超实例容量 LIFE_DRAW.near；借不到 / 模板没到就不画。
- * 移动 x = 18：峰值档也能借满到 near 34（≤ 非峰值档满额，34 × 210 △ ≈ 7.1k）；桌面 x = 8（8 × 440 ≈ 3.5k △，守三角峰值）。
+ * 近景清色块（V2-BLOCKFIX）：中圈色块离相机至少 m 米（竖向 FOV 62°，1.7 m 的人在 30 / 24 m 处约占画面高 1/21、1/17）；
+ * 更近的人只画烘焙近模——近模名额（峰值档 16）满了每帧最多借 x 个，且不超烘焙近模实例容量 size；借不到 / 模板没到就不画。
+ * size ≥ LIFE_DRAW.near：多出的实例只给阈值内借位用，近圈 / 座位名额仍按 LIFE_DRAW.near 算。
+ * - 桌面 x = 8、size = 96（8 × 440 ≈ 3.5k △，守三角峰值；29 机位与飞翔台面实测 0 人不画）。
+ * - 移动（第三轮）size 34 → 60、x = 44 = size − 峰值档 16：秋千上座帧 24 m 内实测最多 53 人（34 画 + 19 不画），留 ≈ 13% 余量；
+ *   多画的人每人 210 △，最坏 +26 × 210 ≈ +5.5k △，DC 不变（同一组模板环）。
  */
-export const MID_CLEAR: Readonly<Record<MldTier, { m: number; x: number }>> = {
-  desktop: { m: 30, x: 8 },
-  mobile: { m: 24, x: 18 },
+export const MID_CLEAR: Readonly<Record<MldTier, { m: number; x: number; size: number }>> = {
+  desktop: { m: 30, x: 8, size: 96 },
+  mobile: { m: 24, x: 44, size: 60 },
 }
 
 /** 离相机 < MID_CLEAR.m 的人能否画近模：模板没到 0（不画）；常规近模名额有空 1；满了按 x 借位 2（调用方借数 + 1，不超实例容量）。 */
+/**
+ * 近景高模档本帧名额：峰值档（让位第 4 级）整档关、压力下按 k 收；nearPeak 是贴镜头小半径档的保底（移动 3 m 档 = 满额）。
+ */
+export function hdCap(peak: boolean, k: number, nearMax: number, nearPeak: number): number {
+  return peak ? nearPeak : Math.max(nearPeak, Math.round(nearMax * k))
+}
 export function clearAdmit(baked: boolean, used: number, cap: number, size: number, lent: number, x: number): 0 | 1 | 2 {
   return baked ? nearAdmit('seat', used, cap, size, lent, x) : 0
 }
@@ -65,6 +74,13 @@ export function clearAdmit(baked: boolean, used: number, cap: number, size: numb
 /** 视锥选取用的人体包围球（相对脚底 0.9 m 高、半径 1.2 m）。 */
 const BODY_Y = 0.9
 const BODY_R = 1.2
+/** 高模档判定点：头肩（脚底上 HD_Y × 体型）离相机下限（m）与「在画面里」判定球半径（m），见 hdAt。 */
+const HD_Y = 1.45
+const HD_MIN = 0.8
+const HD_HEAD_R = 0.3
+/** 上座点叠人：同一上座点 STACK_M 内只画编号最小的一位；离玩家脚底 STACK_M 内的不画（站在玩家身体里）。 */
+const STACK_M = 0.3
+const STACK_MAX = 64
 /** 显示位与模拟位偏差：超过 CHASE_M 改为「走过去」（限速追），超过 SNAP_M 才视为真瞬移（重生 / 换区）。 */
 const CHASE_M = 1.2
 const SNAP_M = 30
@@ -198,9 +214,10 @@ export interface CrowdHandle extends Crowd {
   /**
    * seated = 本帧画成坐姿的乘客（近 + 中圈）；crew = 其中玩家同班同舱 / 近旁、先发近模的人数（玩家不在座上 = 0）；
    * baked = 已接管近圈的烘焙模板数（0 = 未就绪 / 失败）；clear = 近景借用近模人数；cut = 近景借不到近模而隐去人数；
-   * midMin = 本帧画出的中圈色块离相机最近距离（m；−1 = 本帧未画中圈）。
+   * midMin = 本帧画出的中圈色块离相机最近距离（m；−1 = 本帧未画中圈）；hd = 本帧画成近景高模档的人数；
+   * stack = 本帧因叠在同一上座点 / 站进玩家身体里而不画的等上座者人数。
    */
-  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number; crew: number; baked: number; clear: number; cut: number; midMin: number }
+  stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number; crew: number; baked: number; clear: number; cut: number; midMin: number; hd: number; stack: number }
 }
 
 // ── 子图 ────────────────────────────────────────────────────────────────
@@ -379,6 +396,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const seatTaken = new Float32Array(SEAT_TAKEN_MAX * 3)
   let nTaken = 0
   let nSeated = 0
+  /**
+   * 本帧原地等上座（board 且没在走）的人：上一帧显示位 x / z 与编号（V2-BLOCKFIX R3）。
+   * sim 让 load 段的人都等在同一上座点（秋千上座帧实测 2 m 处厘米内叠 13 人），近处叠成头发 / 衣角互相穿插的碎面尖刺。
+   */
+  const stackPts = new Float32Array(STACK_MAX * 3)
+  let nStackPts = 0
+  let nStack = 0
   /** 本帧乘客借走的近模名额（LIFE_DRAW.seatX）。 */
   let nSeatX = 0
   // V2 seatx 同舱画全：玩家这一班的同舱 / 近旁乘客（pickCrew）本帧已先画（crewMark = frame），主循环跳过
@@ -426,7 +450,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   mid.visible = false
   const blob = blobTexture()
   opts.textures.push(blob)
-  const shadows = shadowMesh(cfg.near + opts.mascots.length, blob)
+  /** 烘焙近模实例容量（≥ cfg.near；多出的只给离相机 MID_CLEAR.m 内的借位用）。 */
+  const nearSize = Math.max(cfg.near, MID_CLEAR[tier].size)
+  const shadows = shadowMesh(nearSize + opts.mascots.length, blob)
   const shadowMat = shadows.material as THREE.MeshBasicMaterial
   const mascots: MascotWalker[] = opts.mascots.filter(r => r.length >= 2).map(r => createMascot(material, r))
   for (const w of mascots) w.mesh.receiveShadow = tier === 'desktop'
@@ -475,7 +501,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     for (const tpl of tpls) {
       const i = baked.length
       const hd = tpl.nearGeometry && glol.nearMax > 0 ? ring(tpl.nearGeometry, glol.nearMax, `mld-crowd-glol-baked-hd-${i}`, null) : null
-      baked.push(ring(tpl.geometry, cfg.near, `mld-crowd-glol-baked-${i}`, hd))
+      baked.push(ring(tpl.geometry, nearSize, `mld-crowd-glol-baked-${i}`, hd))
     }
     bakedOn = true
   }
@@ -536,8 +562,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     capMid = Math.round(cfg.mid * (0.75 + 0.25 * k))
     // 峰值档：带骨骼 NPC 每个约 1.3 万 △ / 7 DC，是主画面里最大的单项，先收
     capRigged = peak ? 0 : Math.min(capNear, Math.round(glol.maxRigged * k))
-    // 高模档同口径：峰值档整档关，压力下按比例收
-    capHd = peak ? 0 : Math.round(glol.nearMax * k)
+    // 高模档同口径：峰值档整档关，压力下按比例收（移动 3 m 档保满额，见 hdCap）
+    capHd = hdCap(peak, k, glol.nearMax, glol.nearPeak)
     // 压力下近圈半径一起收（满压 85%）：圈边的人降成中圈色块，人还在、只是更省
     const f = 0.7 + 0.3 * k
     const r = cfg.nearR * f
@@ -637,6 +663,24 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     offY = pe[13]
     offZ = pe[14]
   }
+  /**
+   * 高模档名额（V2-BLOCKFIX R3）：头肩离相机 nearDist 内、且头肩在画面里（判定球 HD_HEAD_R）——尖刺出在头上，只露腿脚的不占；
+   * 离相机 HD_MIN 内的人被材质让镜（≤ 1.2 m 片元抖动丢弃）挖得只剩边角，不占名额。x / y / z = 园区局部头肩点。
+   */
+  const hdAt = (x: number, y: number, z: number): boolean => {
+    if (nH >= capHd || !camOn) return false
+    const wx = x + offX
+    const wy = y + offY
+    const wz = z + offZ
+    const cdx = wx - camPos.x
+    const cdy = wy - camPos.y
+    const cdz = wz - camPos.z
+    const d2 = cdx * cdx + cdy * cdy + cdz * cdz
+    if (d2 > hdDistSq || d2 < HD_MIN * HD_MIN) return false
+    sphere.center.set(wx, wy, wz)
+    sphere.radius = HD_HEAD_R
+    return frustum.intersectsSphere(sphere)
+  }
   /** 只剔视锥外的（镜头背后的不占名额）。贴镜头 / 挡玩家的照常入名额，由材质逐片元渐隐。x / y / z = 园区局部脚底。 */
   const onCamera = (x: number, y: number, z: number, s: number): boolean => {
     if (!camOn) return true
@@ -670,12 +714,34 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   }
   /** 离相机太近、不进近圈的人借近模：常规名额有空先用，满了按 clear.x 借位（clearAdmit）。 */
   const borrowNear = (): boolean => {
-    const r = clearAdmit(bakedOn, nN + nClose, capNear, cfg.near, nClear, clear.x)
+    const r = clearAdmit(bakedOn, nN + nClose, capNear, nearSize, nClear, clear.x)
     if (r === 2) nClear++
     return r > 0
   }
+  /** 显示位向目标位 (tx, tz) 的本帧阻尼系数：近圈内 12 / s、外 4 / s（draw 与叠人预扫共用）。 */
+  const settleK = (tx: number, tz: number, view: StreamView, d: number): number => {
+    const dxv = tx - view.x
+    const dzv = tz - view.z
+    return 1 - Math.exp(-d * (dxv * dxv + dzv * dzv <= cfg.nearR * cfg.nearR ? 12 : 4))
+  }
+  /** 原地等上座的 i 号站在 (x, z)：离玩家脚底 STACK_M 内，或同一点有编号更小的等上座者（stackPts）→ 不画。 */
+  const stackedAt = (i: number, x: number, z: number, view: StreamView): boolean => {
+    const r2 = STACK_M * STACK_M
+    const px = x - view.x
+    const pz = z - view.z
+    if (px * px + pz * pz < r2) return true
+    for (let k = 0; k < nStackPts; k++) {
+      const o = k * 3
+      if (stackPts[o + 2] >= i) continue
+      const dx = stackPts[o] - x
+      const dz = stackPts[o + 1] - z
+      if (dx * dx + dz * dz < r2) return true
+    }
+    return false
+  }
   /** 近模 / 中圈名额都满后还有没有借位可用（主循环 / 场景乘客据此决定要不要提前收工）。 */
-  const canBorrow = (): boolean => bakedOn && nN + nClose < cfg.near && (nClear < clear.x || (seatFn !== null && nSeatX < cfg.seatX))
+  const canBorrow = (): boolean =>
+    bakedOn && ((nN + nClose < nearSize && nClear < clear.x) || (nN + nClose < cfg.near && seatFn !== null && nSeatX < cfg.seatX))
 
   const writeNearInstance = (agentId: number, look: number, x: number, y: number, z: number, yaw: number, rX: number, rZ: number): boolean => {
     if (!bakedOn) {
@@ -694,15 +760,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     writeMatrix(shadowArr, ns++, x, y + 0.025, z, 0, 0.95 * bodyScale(look), 1)
     nN++
     let r = baked[tplOfLook[look]]
-    // 离相机 nearDist 内、真身名额外的人按到达顺序（离相机由近到远）先占高模档
-    if (r.hd && nH < capHd && camOn) {
-      const cdx = x + offX - camPos.x
-      const cdy = y + offY - camPos.y
-      const cdz = z + offZ - camPos.z
-      if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
-        r = r.hd
-        nH++
-      }
+    // 离相机 nearDist 内、真身名额外、身体中段在画面里的人按到达顺序（离相机由近到远）先占高模档
+    if (r.hd && hdAt(x, y + HD_Y * tplScale[look], z)) {
+      r = r.hd
+      nH++
     }
     writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
     r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
@@ -787,14 +848,10 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const writeSitBaked = (look: number, s: number, prevYaw: number): number => {
     nN++
     let r = baked[tplOfLook[look]]
-    if (r.hd && nH < capHd && camOn) {
-      const cdx = seatEye.x + offX - camPos.x
-      const cdy = seatEye.y + offY - camPos.y
-      const cdz = seatEye.z + offZ - camPos.z
-      if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
-        r = r.hd
-        nH++
-      }
+    // 坐姿头肩 ≈ 眼位下 0.15 m
+    if (r.hd && hdAt(seatEye.x, seatEye.y - 0.15 * s, seatEye.z)) {
+      r = r.hd
+      nH++
     }
     const yaw = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], prevYaw)
     r.attrs.gait.setXYZW(r.n, 0, -1, 0, 0)
@@ -840,7 +897,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
 
   /** 4×4 列主序矩阵按列单位化后乘 k 写进 out[o..o+15]（场景乘客整块照搬，去掉设施矩阵里的缩放）。 */
   const putFull = (out: Float32Array, o: number, e: ArrayLike<number>, k: number) => {
-    for (const c of [0, 4, 8]) {
+    for (let c = 0; c <= 8; c += 4) {
       const l = Math.hypot(e[c], e[c + 1], e[c + 2]) || 1
       out[o + c] = (e[c] / l) * k
       out[o + c + 1] = (e[c + 1] / l) * k
@@ -858,16 +915,14 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (bakedOn) {
         nN++
         let r = baked[tplOfLook[look]]
-        if (r.hd && nH < capHd && camOn) {
-          const cdx = e[12] + offX - camPos.x
-          const cdy = e[13] + offY - camPos.y
-          const cdz = e[14] + offZ - camPos.z
-          if (cdx * cdx + cdy * cdy + cdz * cdz <= hdDistSq) {
-            r = r.hd
-            nH++
-          }
+        // 头肩 = 脚底沿身体上方 HD_Y × 体型（可倒挂；同 putFull 先把矩阵 Y 列单位化）
+        const ts = tplScale[look]
+        const h = (HD_Y * ts) / (Math.hypot(e[4], e[5], e[6]) || 1)
+        if (r.hd && hdAt(e[12] + e[4] * h, e[13] + e[5] * h, e[14] + e[6] * h)) {
+          r = r.hd
+          nH++
         }
-        putFull(r.arr, r.n * 16, e, tplScale[look])
+        putFull(r.arr, r.n * 16, e, ts)
         r.attrs.gait.setXYZW(r.n, 0, 0, 0, 0)
         r.n++
         return true
@@ -1063,9 +1118,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       // 已走进入口：隐去，但保留连续性，出来时从入口走出
       return
     } else {
-      const dxv = tx - view.x
-      const dzv = tz - view.z
-      const k = 1 - Math.exp(-d * (dxv * dxv + dzv * dzv <= cfg.nearR * cfg.nearR ? 12 : 4))
+      const k = settleK(tx, tz, view, d)
       dispX[i] += (tx - dispX[i]) * k
       dispZ[i] += (tz - dispZ[i]) * k
       let dy = tyaw - dispYaw[i]
@@ -1074,6 +1127,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     }
     const x = dispX[i]
     const z = dispZ[i]
+    if (act === 'board' && !walking && stackedAt(i, x, z, view)) {
+      gaitAmp[i] = 0
+      nStack++
+      return
+    }
     const info = act === 'board' || act === 'exit' ? sim.flowSeat(i, flowSeatOut) : null
     const y = footFloor(feet, i, x, z, floorAt) + (info?.h ?? 0)
     const look = a.look & 255
@@ -1249,6 +1307,29 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       drawFocus[0] = view.camX ?? view.x
       drawFocus[1] = view.camZ ?? view.z
       list = sim.nearAgents(drawFocus, cfg.midR, N, list)
+      // 先按 draw 同口径算出原地等上座的人本帧显示位（刚进视野 / 出车 / 瞬移 = 贴目标位；追位走动的跳过），draw 里同一点只留编号最小的
+      nStackPts = 0
+      nStack = 0
+      for (const a of list) {
+        if (nStackPts >= STACK_MAX) break
+        const id = a.id
+        if (a.activity !== 'board' || sim.flowMoving?.(id) === true) continue
+        let sx = a.x
+        let sz = a.z
+        if (seen[id] === frame - 1 && !hidRide[id]) {
+          const err = Math.hypot(sx - dispX[id], sz - dispZ[id])
+          if (err > CHASE_M && err <= SNAP_M) continue
+          if (err <= CHASE_M) {
+            const k = settleK(sx, sz, view, d)
+            sx = dispX[id] + (sx - dispX[id]) * k
+            sz = dispZ[id] + (sz - dispZ[id]) * k
+          }
+        }
+        const o = nStackPts++ * 3
+        stackPts[o] = sx
+        stackPts[o + 1] = sz
+        stackPts[o + 2] = id
+      }
       for (const a of list) {
         if (nN + nClose >= capNear && nM >= capMid && !canBorrow()) break
         draw(a, d, view)
@@ -1288,6 +1369,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       clear: nClear,
       cut: nCut,
       midMin: midMin2 === Infinity ? -1 : Math.round(Math.sqrt(midMin2) * 100) / 100,
+      hd: nH,
+      stack: nStack,
     }),
     dispose(): DisposeCounts {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
