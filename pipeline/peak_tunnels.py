@@ -69,6 +69,7 @@ class Surface:
     """Highest peak surface over a point (or -inf where no peak covers it)."""
 
     def __init__(self, meshes):
+        self.raw = meshes  # every triangle, vertical ones included, for crossing()
         self.meshes = []
         for name, a, b, c in meshes:
             e0, e1 = b[:, [0, 2]] - a[:, [0, 2]], c[:, [0, 2]] - a[:, [0, 2]]
@@ -77,6 +78,20 @@ class Surface:
             lo = np.minimum(np.minimum(a, b), c)[keep]
             hi = np.maximum(np.maximum(a, b), c)[keep]
             self.meshes.append((name, a[keep], b[keep], c[keep], det[keep], lo, hi))
+
+    def crossing(self, start, direction, length, half_width, low, high):
+        """Names of the peaks with a triangle whose bounds reach the bore box (every peak the client must cut)."""
+        normal = np.array([-direction[1], direction[0]])
+        names = []
+        for name, a, b, c in self.raw:
+            corners = np.stack([a, b, c], 1)
+            flat = corners[:, :, [0, 2]] - start
+            s, d, y = flat @ direction, flat @ normal, corners[:, :, 1]
+            hit = ((s.max(1) >= 0) & (s.min(1) <= length) & (d.max(1) >= -half_width) & (d.min(1) <= half_width)
+                   & (y.max(1) >= low) & (y.min(1) <= high))
+            if hit.any():
+                names.append(name)
+        return sorted(names)
 
     def at(self, x, z):
         best, owner = -math.inf, None
@@ -94,6 +109,10 @@ class Surface:
                 if y.max() > best:
                     best, owner = float(y.max()), name
         return best, owner
+
+
+# Must match web/src/peak-bores.ts: the client cuts each listed peak from CUT_BELOW under the floor to ROOF above the clearance.
+CUT_BELOW, ROOF = 2.5, .45
 
 
 class Way:
@@ -209,9 +228,8 @@ def section(way_id, way, surface, p, s0, s1, mouths, index):
     normal = np.array([-direction[1], direction[0]])
     hw = p['halfWidth']
     knots = sorted({0., length, *np.arange(p['step'], length, p['step'])})
-    owners = sorted({surface.at(*(start + direction*t + normal*o))[1] for t in np.arange(0, length, 2.)
-                     for o in (-hw, 0, hw)} - {None})
     y0, y1 = way.floor(s0), way.floor(s1)
+    owners = surface.crossing(start, direction, length, hw, min(y0, y1) - CUT_BELOW, max(y0, y1) + p['clearance'] + ROOF)
     return dict(way=way_id, segment=index, peakBore=True, profile_source='ground', peaks=owners, mouths=mouths,
                 portals=[[round(float(start[0]), 3), round(y0, 3), round(float(start[1]), 3)],
                          [round(float(end[0]), 3), round(y1, 3), round(float(end[1]), 3)]],
