@@ -41,8 +41,6 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation, maximum_filter, minimum_filter
 
-import tile_json  # noqa: F401  (same GL04 layout helpers as the other steps)
-
 CELLS, GRID, SIZE = 65, 4, 256
 FIELD = CELLS * CELLS * 2
 DRY = -32768
@@ -105,9 +103,8 @@ class Tile:
         self.plateau = None  # street pixels at grade (set by Grade)
         self.wet = self.water != DRY
         self.step = 4 if self.wet.any() else 8
-        edge = lambda line: bool(line.any())  # noqa: E731  (world.ts edgeWet)
         # left, right, top, bottom edges drawn per sample instead of interpolated between 32 m nodes
-        self.wet_edges = (edge(self.wet[:, 0]), edge(self.wet[:, 64]), edge(self.wet[0, :]), edge(self.wet[64, :]))
+        self.wet_edges = tuple(bool(line.any()) for line in (self.wet[:, 0], self.wet[:, 64], self.wet[0, :], self.wet[64, :]))  # world.ts edgeWet
 
     @staticmethod
     def _deck_floor(decks):
@@ -432,7 +429,7 @@ class Grade:
         raise SystemExit('z-road-terrain-grade: street ceiling not met after the iteration limit')
 
     def write(self):
-        stats = dict(tiles=0, samples=0, maxLiftDm=0, trees=0, grass=0)
+        stats = {'tiles': 0, 'samples': 0, 'maxLiftDm': 0, 'trees': 0, 'grass': 0}
         before = {c['file']: c['bytes'] for c in self.manifest['chunks']}
         graded = {}
         for key, tile in self.tiles.items():
