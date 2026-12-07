@@ -113,7 +113,8 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   // AOI 之后 peers 只有身边 ~150m 的人；整座城的人来自服务端每 5s 一次的 roster（只有位置，没有朝向）
   let myId='',myUid=0,myName='',far=new Map<string,RosterPlayer>()
   const badge=new URLSearchParams(location.search).has('debug')?document.createElement('output'):null
-  if(badge){badge.style.cssText='position:fixed;top:0;right:0;z-index:99;background:white;color:black';document.body.append(badge)}
+  // ui/hud.css 的 body>output 规则（给 ?debug 帧统计用）也会套到这个徽标上，补 left/bottom:auto，否则四边都被钉住、撑满全屏成一个白色大圆
+  if(badge){badge.style.cssText='position:fixed;top:0;right:0;left:auto;bottom:auto;z-index:99;background:white;color:black';document.body.append(badge)}
   let sequence=0, desired=0, sent=-1
   let sentTimes:number[]=[]
   function flushEmote(){
