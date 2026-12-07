@@ -11,7 +11,7 @@
 
 `tunnels` 里 `peakBore: true` 的条目是穿过 PK02 山体的道路隧道（`peak-tunnels` 修补，`pipeline/peak_tunnels.py`，IDOK-1143）：每条为一段直线洞身，`way` 为 OSM 路 id，`segment` 为该路按折点切开后的序号，`portals` 两端 `[x,底板 y,z]`（底板在两个洞口处的步行地形高度（GL04 段 1）之间直线变化；路网里被抬到山顶的中间节点同步降到这条线上），`halfWidth`、`clearance` 为洞身半宽和净高（米），`mouths` 标出哪一端是洞口（折点处相邻两段各伸 0.6 m 互相搭接），`peaks` 为洞身穿过的山体名。洞身总有顶，`approach` 为 0。山体下的“街道”是铺装地面，地形 DEM 在山里会升到 200 多米，所以客户端 `peakBoreGeometry` 自己铺沥青底板（路面碰撞）、砌衬砌和洞门（墙体碰撞），并把洞身投影范围内的地形三角形切掉（剩余部分作 fringe 并入地面碰撞）。客户端 `web/src/peak-bores.ts` 在加载山体时把这些名字的 lod0 三角形在洞身盒子（宽 2×`halfWidth`，底板下 2.5 m 到底板上 `clearance`＋0.45 m）里裁掉，渲染和碰撞都用裁后的结果：PK02 所有程序山体共用一套索引模板，包里没法给单座山开洞。
 
-块条目可选 `grade` 为同目录文件名 `<块>.grade`：`z-road-terrain-grade` 修补（`pipeline/road_terrain_grade.py`，IDOK-1170）把道路两侧地面抬到路面后写入，独立 gzip，解压后 65×65 uint8，按段 3 的网格顺序给出每个样点被抬高的分米数（0 = 未动），用来区分护坡面（外观另做）。段 3、段 11 本身已经是抬高后的地面，客户端不读该文件也画得对。
+块条目可选 `grade` 为同目录文件名 `<块>.grade`：`z-road-terrain-grade` 修补（`pipeline/road_terrain_grade.py`，IDOK-1170）把道路两侧地面抬到路面后写入，独立 gzip，解压后 65×65 uint8，按段 3 的网格顺序给出每个样点被抬高的分米数（0 = 未动），用来区分护坡面（外观另做）。随后的 `z-water-banks`（`pipeline/water_banks.py`，IDOK-1172）把临水路边和过陡岸坡的格点（含湿格点：河床抬出水面处水面在岸脚截断，水位网格不改）继续抬高，抬高量累加进同一个 `.grade`。段 3、段 11 本身已经是抬高后的地面，客户端不读该文件也画得对。
 
 块条目可选 `hiddenParts` 为升序整数数组：该块建筑段（段 1 的第 0 项）里不绘制、不建碰撞的部件序号，由 `legacy-hidden` 修补（`pipeline/legacy_hidden_parts.py`）写入，用于冻结旧城区块里落在晚建地标内的普通建筑。部件本身保留，序号不变（城建升级覆盖、`buildingColliderRings`、悬空基础都按序号对应）。清单含 `bakedFixes` 的 `legacy-hidden` 时客户端只读这个字段，否则仍用 `web/src/legacy-hidden.json`；旧客户端忽略该字段，结果相同。
 
