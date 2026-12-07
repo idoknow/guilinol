@@ -22,6 +22,7 @@ import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
+import {peakBoreGeometry} from './peak-bores'
 import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {freezeStatic} from './static-freeze'
 
@@ -567,6 +568,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
     else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
+  const peakBore=tunnels?.length?peakBoreGeometry(tile,tunnels,geometry):null
+  if(peakBore)group.add(...peakBore.meshes)
+  if(peakBore?.fringe){peakBore.fringe.material=material;group.add(peakBore.fringe)}
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
     const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
@@ -610,9 +614,10 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
   return {
-    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
+    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,peakBore,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
       gallery?.geometry.dispose();galleryLining?.dispose()
+      peakBore?.dispose()
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()
