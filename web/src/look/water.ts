@@ -3,6 +3,7 @@ import {atmo, env} from './time'
 import {look} from './config'
 import {GroundMirrorGate} from './mirror-gate'
 import {materialOverhaulUniforms, setOverhaulWaterLevel} from './material-overhaul'
+import {skyOverhaulUniforms} from './sky-overhaul'
 import {isRendererContextLost} from '../shader-warmup'
 import {isStrictMobileDevice} from '../render-config'
 import {stepSwimFlowPhase, type SwimFlowPhaseState} from '../swim/water-query'
@@ -108,6 +109,23 @@ export function setSwimWaterRipple(
   }
 }
 
+// IDOK-1156 月华水光：天空大修开启时月光在涟漪上的碎银光路与镜面高光，legacy 与物理水两条路径共用。
+const moonGlitter = `if (uSkyOverhaul > 0.5) {
+        float moonVisW = clamp(smoothstep(.25, .75, uNight) + uSkyMood.z * .78, 0.0, 1.0) * (1.0 - .88 * uRain);
+        if (moonVisW > 0.01) {
+          vec3 mDir = normalize(uMoonDir);
+          vec2 viewHor = normalize(vec2(-v.x, -v.z) + vec2(1e-4));
+          vec2 moonHor = normalize(mDir.xz + vec2(1e-4));
+          float azAlign = max(dot(normalize(viewHor + n.xz * .75), moonHor), 0.0);
+          float pathWide = pow(azAlign, 42.0) * .20;
+          float pathSparkle = pow(azAlign, 220.0) * .95 * smoothstep(.012, .085, length(n.xz));
+          float moonDistFade = smoothstep(8.0, 42.0, dist) * (1.0 - smoothstep(180.0, 520.0, dist));
+          float mDirect = pow(max(dot(reflect(-v, n), mDir), 0.0), 160.0) * .65;
+          vec3 moonSpecCol = mix(vec3(.72, .84, 1.0), vec3(.86, .90, 1.0), uSkyMood.z * .4);
+          col += moonSpecCol * ((pathWide + pathSparkle) * moonDistFade + mDirect) * moonVisW;
+        }
+      }`
+
 export const waterMaterial = new THREE.ShaderMaterial({
   fog:true, side:THREE.DoubleSide, polygonOffset:true, polygonOffsetFactor:0, polygonOffsetUnits:-4,
   uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{
@@ -130,6 +148,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
   fragmentShader:`uniform sampler2D tMirror; uniform vec3 uBody; uniform vec3 uSunLight; uniform vec3 uSun;
     uniform float uTime; uniform float uRain; uniform float uNight; uniform float uMirrorReady;
     uniform float uMaterialOverhaul; uniform float uTwilight;
+    uniform float uSkyOverhaul; uniform vec3 uMoonDir; uniform vec4 uSkyMood;
     uniform vec4 uSwimPos; uniform vec4 uSwimFlowPhase; uniform vec4 uSwimDir; uniform vec4 uSwimWake[4];
     varying vec4 vProj; varying float vMismatch; varying float vDepth;
     #include <fog_pars_fragment>
@@ -326,6 +345,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
         // Sun / moon glitter on the ripples.
         float spec = pow(max(dot(reflect(-v, n), uSun), 0.0), 220.0);
         col += uSunLight * spec * 1.4;
+        ${moonGlitter}
         gl_FragColor = vec4(col, 1.0);
         #include <fog_fragment>
         return;
@@ -424,7 +444,7 @@ export const waterMaterial = new THREE.ShaderMaterial({
       float specSharp = pow(rSun, 420.0) * 1.85 * (1.0 - .75 * uRain);
       float specBroad = pow(rSun, 44.0) * .18 * (1.0 - .55 * uRain);
       col += uSunLight * (specSharp + specBroad) * mix(.35, 1.0, shoreReflAtten);
-
+      ${moonGlitter}
       gl_FragColor = vec4(col, 1.0);
       #include <fog_fragment>
     }`,
@@ -434,6 +454,9 @@ Object.assign(waterMaterial.uniforms,atmo,{
   uSunLight:sunLight,
   uMaterialOverhaul:materialOverhaulUniforms.uMaterialOverhaul,
   uTwilight:materialOverhaulUniforms.uTwilight,
+  uSkyOverhaul:skyOverhaulUniforms.uSkyOverhaul,
+  uMoonDir:skyOverhaulUniforms.uMoonDir,
+  uSkyMood:skyOverhaulUniforms.uSkyMood,
   uSwimPos:swimPosUniform,
   uSwimFlowPhase:swimFlowPhaseUniform,
   uSwimDir:swimDirUniform,
