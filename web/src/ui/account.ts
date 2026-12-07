@@ -402,7 +402,7 @@ function build(){
       try{result=await api('me')}catch{}
       setUser(result)
       if(gate){const resolve=gate;gate=undefined;d.close();resolve(result);return}
-      render!('profile','已通过 Dev Login 登录')
+      render?.('profile','已通过 Dev Login 登录')
     })
   }
   form.onsubmit=event=>{event.preventDefault()
