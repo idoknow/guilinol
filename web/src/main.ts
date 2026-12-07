@@ -78,6 +78,8 @@ import {mountChat} from './ui/chat'
 import {mountGuide} from './ui/guide'
 
 export let spawnCreatedCharacter:()=>Promise<void>=async()=>{}
+/** 从标题回到世界（老角色）：没走完的新手引导落定后接着走（IDOK-903）。 */
+export let armNewcomer:()=>void=()=>{}
 /**
  * IDOK-1076: the arrival film is shot with the game's own camera in the live city. While a rig is set it places the
  * camera every frame, and the stream, traffic/crowd and shops work around `focus` instead of the player (who waits,
@@ -378,6 +380,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   }
   modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
   addEventListener('glol:title-open',()=>{newcomer.abort();cancelCreatorClaim()})
+  armNewcomer=()=>newcomer.arm()
   leaveLocation=(remember=true)=>{
     // IDOK-1075: switching mode ends the newcomer guide and its music.
     newcomer.abort();cancelCreatorClaim()
@@ -387,7 +390,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     exitIndoorForSurface()
     if(walker?.active)walker.leave()
   }
-  enterLocation=async()=>{if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
+  enterLocation=async()=>{newcomer.arm();if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
   onPlayMode(()=>{
     modeReady=(async()=>{
       await enterLocation()
