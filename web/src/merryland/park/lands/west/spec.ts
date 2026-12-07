@@ -70,9 +70,9 @@ const CASTLE_U = unitOf(CASTLE_IN, ST_S)
 export const HTL_BEND = P(248, -106)
 const HTL_FROM = P(260.4, -126.7)
 export const HTL_IN: XZ = [S.hongtianlei.x + 5, S.hongtianlei.z - 1.2]
-/** 轰天雷站台朝向（正面对入口）+ 出口（左前出站台阶外，局部 (−4.8, 5.2)）。 */
+/** 轰天雷站台朝向（正面对入口）+ 出口（V2 台阶互换：正前台阶下客，出口朝支路端，局部 (−3.2, 8.4)：flows 与缺省两种围合的出口闸都不压支路端旁的台阶带；左前台阶改上客，入口 E 在其外 (−4.0, 4.0)）。 */
 export const HTL_YAW = Math.atan2(HTL_IN[0] - S.hongtianlei.x, HTL_IN[1] - S.hongtianlei.z)
-const HTL_EXIT: XZ = (() => { const p = localToWorld(S.hongtianlei.x, S.hongtianlei.z, HTL_YAW, -4.8, 5.2); return [p.x, p.z] })()
+const HTL_EXIT: XZ = (() => { const p = localToWorld(S.hongtianlei.x, S.hongtianlei.z, HTL_YAW, -3.2, 8.4); return [p.x, p.z] })()
 const JOURNEY_IN: XZ = [S.magicalJourney.x + 8, S.magicalJourney.z]
 /** 梦幻旅程入口支路接 r12 坡道脚（= core/paths 支路；原接点在梦幻高地南缘台面上，翻 3 m 坡道南肩）。 */
 const JOURNEY_FROM = P(295.6, -54.5)
@@ -345,7 +345,7 @@ function attraction(id: WestQueueId, name: string, kind: AttractionSpec['kind'],
 }
 
 const ATTRACTIONS: readonly AttractionSpec[] = [
-  { ...attraction('htl', '轰天雷', 'ride', 'hongtianlei', HTL_BEND, HTL_EXIT, 16, 40, 3), entrance: [211, -32] },
+  { ...attraction('htl', '轰天雷', 'ride', 'hongtianlei', HTL_BEND, HTL_EXIT, 16, 40, 3), entrance: [213.1230, -24.9439] },
   { ...attraction('journey', '梦幻旅程', 'ride', 'magicalJourney', JOURNEY_IN, JOURNEY_EXIT, 24, 240, 1), entrance: [241, -13] },
   { ...attraction('castle', '魔术城堡', 'show', 'magicCastle', CASTLE_IN, CASTLE_IN, 40, 300, 0), entrance: [219, 67] },
 ]

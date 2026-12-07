@@ -21,8 +21,8 @@ type XZ = readonly [number, number]
 export const SWING_AISLE_R = 6.8
 /** 镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
 export const SWING_UNSEAT_EXIT: readonly [number, number] = [177.5135, 125.7441]
-/** 停站窗在周期内的起止相位（秒，与 ride-phase rideMoving('swing') 对齐，单测互锁）。 */
-export const SWING_LOAD_OPEN = 78
+/** 停站窗在周期内的起止相位（秒，与 ride-phase rideMoving('swing') 对齐，单测互锁）：降冠落地后 2 s 到周期末 + 下一周期头 10 s = 12 s。 */
+export const SWING_LOAD_OPEN = SWING_CYCLE_S - 2
 export const SWING_LOAD_CLOSE = 10
 /** 停稳 7 s 后的窗内采样相位：外张回摆已衰减到毫米级，用于 NPC 静态分座与走线。 */
 export const SWING_NPC_REST_S = 5
@@ -58,9 +58,9 @@ export function swingSeatFor(lay: SwingLayout, base: number, baseIn: number, slo
 }
 
 /**
- * t 时刻对应本趟的上座停站窗编号（W_n = [80n − 2, 80n + 10]）。
+ * t 时刻对应本趟的上座停站窗编号（W_n = [C·n − 2, C·n + 10]，C = SWING_CYCLE_S）。
  * seating 在窗内取当前窗；ride / landed 按「上一次关窗」回溯（t − 10 取整）：
- * 乘坐跨到下一窗开窗（tau ≥ 78）那一两帧、或落站后在新窗里，仍落回上座那一窗，不换椅。
+ * 乘坐跨到下一窗开窗（tau ≥ SWING_LOAD_OPEN）那一两帧、或落站后在新窗里，仍落回上座那一窗，不换椅。
  */
 export function swingBoardWindow(t: number, stage: 'seating' | 'ride' | 'landed'): number {
   if (stage === 'seating') return Math.floor((t + (SWING_CYCLE_S - SWING_LOAD_OPEN)) / SWING_CYCLE_S)

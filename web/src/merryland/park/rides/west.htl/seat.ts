@@ -4,7 +4,8 @@
  * - 座架 = U 形紫框：前 4 座朝 +z、左右各 6 座朝外（rides.ts hongtianlei 同名常量的镜像，改那边要同步这里）。
  *   V2-A 起不摆假人：两档 16 座全给（= capacity），座上是坐进来的人流游客。
  *   眼位 = 座面 + 0.82、靠背前 0.02 m（与原登记座同高），视线朝座位朝向略俯。
- * - 上座（stage = seating）：上座点在台面前沿；直线插值会穿座架角柱和前排护杠。自带走位：
+ * - V2 台阶互换（修旧版左前下台横穿上客引道）：左前台阶上客、正前台阶下客。
+ * - 上座（stage = seating）：上座点在左前台阶内侧台面；直线插值会穿座架角柱和前排护杠。自带走位：
  *   上座点 → 台面前沿（让开 U 框角柱）→ 侧座沿座架外侧 3.15 m 走到本座正前 → 坐下。每个 slot 各走各的。
  * - 乘坐 / 停稳：座位随座架升降（rideBone 同一 lift 矩阵 × 眼位），弹射 / 失重时贴座不悬空。
  */
@@ -27,12 +28,13 @@ const MAX_DUR_S = 4.5
 /** 侧座外侧走道（离塔心）与前沿走道 z。 */
 const AISLE = 3.15
 const FRONT_Z = 3.05
-/** 左前出站台阶离座节点（塔局部 xz）：台内 → 台沿 → 两级台阶下。 */
-const STAIR_TOP: readonly [number, number] = [-3.2, 3.2]
-const STAIR_EDGE: readonly [number, number] = [-3.39, 3.39]
-const STAIR_FOOT: readonly [number, number] = [-3.85, 3.85]
+/** 正前出站台阶左半离座节点（塔局部 xz）：台内 → 台沿 → 台阶脚地面（z 4.79→5.45 线性降高，z 4.8–5.1 段 ≥ 0.3 不陷踏步）。 */
+const FRONT_STAIR_X = -0.9
+const FRONT_STAIR_TOP: readonly [number, number] = [FRONT_STAIR_X, 4.5]
+const FRONT_STAIR_EDGE: readonly [number, number] = [FRONT_STAIR_X, 4.79]
+const FRONT_STAIR_FOOT: readonly [number, number] = [FRONT_STAIR_X, 5.45]
 /** 出口通道起点（世界 xz）：镜像 dress/enclosure 规划出的 exitPath[0]；单测 checkUnseat 互锁，围合改了单测会红。 */
-export const HTL_UNSEAT_EXIT: readonly [number, number] = [214.4766, -24.4461]
+export const HTL_UNSEAT_EXIT: readonly [number, number] = [214.2782, -26.5581]
 
 export interface HtlSeatRef {
   /** 0 = 前排（朝 +z），−1 = 左侧（朝 −x），1 = 右侧（朝 +x）。 */
@@ -193,7 +195,8 @@ export function htlSeat(
 }
 
 /**
- * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：停稳座位眼位 → 绕开 U 框角柱与右前栏 → 左前出站台阶下台 → 出口通道起点。
+ * 离座走线（V2 上下客框架，世界 xz + 脚离地高）：左前台阶上客、正前台阶下客（旧版左前下台横穿上客引道）。
+ * 停稳座位眼位 → 绕开 U 框角柱与左前上客点 → 正前台阶左半下台 → 出口通道起点。
  * 未绑定或停稳时刻无效时返回 null，交框架按旧行为直线过渡。
  * t = 宿主此刻乘坐时钟（停站时刻），座位按它现算；缺省 = 渲染侧最近一次读座时刻 lastT（兼容旧调用 / 单测）。
  */
@@ -230,18 +233,24 @@ export function htlUnseatPath(slot: number, t?: number): readonly UnseatPt[] | n
     const z = -ref.side * HTL_ZS[ref.i]
     pushLocal(-(SEAT_D + 0.45), z, HTL_DECK)
     pushLocal(-AISLE, z, HTL_DECK)
-    pushLocal(-AISLE, 2.6, HTL_DECK)
+    // 左前口现为上客点 (-2.9, 2.9)，与左前角柱间距仅 0.75 m；改经塔后走道绕到右侧再到正前台阶，离上客线 ≥ 1.35 m
+    pushLocal(-AISLE, -2.5, HTL_DECK)
+    pushLocal(-2.5, -AISLE, HTL_DECK)
+    pushLocal(2.5, -AISLE, HTL_DECK)
+    pushLocal(AISLE, -2.5, HTL_DECK)
+    pushLocal(AISLE, 2.2, HTL_DECK)
+    pushLocal(2.6, 2.85, HTL_DECK)
   } else {
     const z = -ref.side * HTL_ZS[ref.i]
     pushLocal(SEAT_D + 0.45, z, HTL_DECK)
     pushLocal(AISLE, z, HTL_DECK)
     pushLocal(AISLE, 2.2, HTL_DECK)
-    // 绕开 U 框角柱，并离站台右前上客走道栏 ≥ 0.35 m
+    // 绕开 U 框右前角柱
     pushLocal(2.6, 2.85, HTL_DECK)
   }
-  pushLocal(STAIR_TOP[0], STAIR_TOP[1], HTL_DECK)
-  pushLocal(STAIR_EDGE[0], STAIR_EDGE[1], HTL_DECK)
-  pushLocal(STAIR_FOOT[0], STAIR_FOOT[1], 0)
+  pushLocal(FRONT_STAIR_TOP[0], FRONT_STAIR_TOP[1], HTL_DECK)
+  pushLocal(FRONT_STAIR_EDGE[0], FRONT_STAIR_EDGE[1], HTL_DECK)
+  pushLocal(FRONT_STAIR_FOOT[0], FRONT_STAIR_FOOT[1], 0)
   push(HTL_UNSEAT_EXIT[0], HTL_UNSEAT_EXIT[1], 0)
   return out
 }

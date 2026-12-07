@@ -1,9 +1,9 @@
-// 轰天雷离座走线（rides/west.htl/seat.ts htlUnseatPath）：双档 16 座、真围合碰撞与状态机实跑、左前口下台与 loadY 互锁。
+// 轰天雷离座走线（rides/west.htl/seat.ts htlUnseatPath）：双档 16 座、真围合碰撞与状态机实跑、正前口下台与 loadY 互锁。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import { htlLift } from '../../life/ride-phase.ts'
-import { checkUnseat, samplePath } from '../../play/unseat-check.mjs'
+import { checkUnseat, flowWorld, samplePath } from '../../play/unseat-check.mjs'
 import flow from './flow.ts'
 import { HTL_DECK, HTL_UNSEAT_EXIT, htlSeat, htlUnseatPath } from './seat.ts'
 
@@ -12,7 +12,6 @@ const INV_REST = REST.clone().invert()
 const LIFT_STOP = (_t, m) => m.makeTranslation(0, 0, 0)
 const SLOTS = Array.from({ length: 16 }, (_, i) => i)
 const DECKS = [{ kind: 'circle', x: 208.3, z: -27.9, r: 4.8 }]
-const CROSS = [{ label: 'flow:west.htl', zone: { kind: 'circle', x: 213.5, z: -24.85, r: 1.1 } }]
 
 // 轰天雷真实升降周期为 30 s（life/ride-phase.ts 的 HTL_CYCLE 未导出，下文用 htlLift 周期断言锁住）
 const HTL_CYCLE_S = 30
@@ -21,6 +20,46 @@ const HTL_STOP_C = 25
 // LIFT_H 取正常数 40 只为让 t 真正进入 htlLift(t) 相位计算，而非用常值桩忽略 t
 const LIFT_H = 40
 const LIFT_REAL = (t, m) => m.makeTranslation(0, htlLift(t) * LIFT_H, 0)
+
+/** 严格线段相交判定：平行/共线与仅端点共点均不算相交，穿折线顶点的 T 型相交算相交。 */
+function segX(a, b, c, d) {
+  const rx = b[0] - a[0]
+  const ry = b[1] - a[1]
+  const sx = d[0] - c[0]
+  const sy = d[1] - c[1]
+  const den = rx * sy - ry * sx
+  if (Math.abs(den) <= 1e-12) return false
+  const qx = c[0] - a[0]
+  const qy = c[1] - a[1]
+  const t = (qx * sy - qy * sx) / den
+  const u = (qx * ry - qy * rx) / den
+  const eps = 1e-9
+  return (
+    (t > eps && t < 1 - eps && u >= -eps && u <= 1 + eps) ||
+    (u > eps && u < 1 - eps && t >= -eps && t <= 1 + eps)
+  )
+}
+
+function pointSegDist(px, pz, a, b) {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const len2 = dx * dx + dz * dz
+  if (len2 <= 1e-12) return Math.hypot(px - a[0], pz - a[1])
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / len2))
+  return Math.hypot(px - (a[0] + t * dx), pz - (a[1] + t * dz))
+}
+
+function pointPolylineDist(px, pz, poly) {
+  let best = Infinity
+  for (let i = 1; i < poly.length; i++) {
+    const d = pointSegDist(px, pz, poly[i - 1], poly[i])
+    if (d < best) best = d
+  }
+  return best
+}
+
+const fmtPt = p => `(${p[0].toFixed(3)}, ${p[1].toFixed(3)})`
+const fmtSeg = (a, b) => `[${fmtPt(a)}->${fmtPt(b)}]`
 
 test('未绑定前返回 null，且 flow.loadY 与 HTL_DECK 互锁', () => {
   assert.equal(htlUnseatPath(0), null)
@@ -43,7 +82,7 @@ test('两档 16 座离座走线：checkUnseat、不穿站台栏、高度与确�
       slots: SLOTS,
       seatAt: slot => seats[slot],
       decks: DECKS,
-      cross: CROSS,
+      cross: [],
     })
     for (const slot of SLOTS) {
       const p = htlUnseatPath(slot)
@@ -60,7 +99,7 @@ test('两档 16 座离座走线：checkUnseat、不穿站台栏、高度与确�
         assert.ok(Number.isFinite(h) && h >= 0)
         if (i > 0) assert.ok(Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]) >= 1e-3)
       }
-      // 不穿站台栏：半径 ∈ [4.65, 5.15] 的采样点只许落在左前出站口 −π/4 ± 0.3
+      // 不穿站台栏：半径 ∈ [4.65, 5.15] 的采样点只许落在正前出站口 0 ± 0.3
       let sawEdge = false
       for (const [x, z] of samplePath(p, 0.05)) {
         if (Math.hypot(x - p[0][0], z - p[0][1]) <= 0.7) continue
@@ -68,11 +107,75 @@ test('两档 16 座离座走线：checkUnseat、不穿站台栏、高度与确�
         const r = Math.hypot(loc.x, loc.z)
         if (r >= 4.65 && r <= 5.15) {
           sawEdge = true
-          const dAng = Math.atan2(Math.sin(Math.atan2(loc.x, loc.z) + Math.PI / 4), Math.cos(Math.atan2(loc.x, loc.z) + Math.PI / 4))
+          const dAng = Math.atan2(loc.x, loc.z)
           assert.ok(Math.abs(dAng) <= 0.3, `desk=${desk} slot ${slot} 穿栏方位偏角 ${dAng.toFixed(3)}`)
         }
       }
       assert.ok(sawEdge, `desk=${desk} slot ${slot} 未过站台沿`)
+    }
+  }
+})
+
+test('V2 台阶互换：离座走线 + 出口通道与上客线 / 引道栏 / 队列线零交叉（两档 16 座）', { timeout: 180000 }, async () => {
+  const w = await flowWorld()
+  const e = w.enc.get('west.htl')
+  assert.ok(e, 'west.htl 缺少围合')
+  assert.ok(Array.isArray(e.board) && e.board.length >= 2, 'west.htl 缺少上客线 e.board')
+  assert.ok(Array.isArray(e.queue) && e.queue.length >= 2, 'west.htl 缺少队列线 e.queue')
+  assert.ok(Array.isArray(e.corridor), 'west.htl 缺少引道栏 e.corridor')
+  assert.ok(Array.isArray(e.exitPath) && e.exitPath.length >= 2, 'west.htl 缺少出口通道 e.exitPath')
+
+  const v = new THREE.Vector3()
+  const f = new THREE.Vector3()
+  for (const desk of [true, false]) {
+    const fn = htlSeat(REST, LIFT_STOP, desk, flow.load)
+    for (const slot of SLOTS) {
+      assert.ok(fn(0, v, f, { stage: 'landed', rideT: 9, slot }))
+      const p = htlUnseatPath(slot)
+      assert.ok(Array.isArray(p) && p.length >= 2, `desk=${desk} slot=${slot} 无离座走线`)
+
+      const exitLine = p.map(([x, z]) => [x, z])
+      for (const pt of e.exitPath) {
+        const prev = exitLine[exitLine.length - 1]
+        if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 1e-6) exitLine.push([pt[0], pt[1]])
+      }
+
+      for (let i = 0; i + 1 < exitLine.length; i++) {
+        const a = exitLine[i]
+        const b = exitLine[i + 1]
+        for (let j = 0; j + 1 < e.board.length; j++) {
+          assert.ok(
+            !segX(a, b, e.board[j], e.board[j + 1]),
+            `desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与上客线 e.board 第 ${j} 段 ${fmtSeg(e.board[j], e.board[j + 1])} 相交`,
+          )
+        }
+        for (let j = 0; j + 1 < e.queue.length; j++) {
+          assert.ok(
+            !segX(a, b, e.queue[j], e.queue[j + 1]),
+            `desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与队列线 e.queue 第 ${j} 段 ${fmtSeg(e.queue[j], e.queue[j + 1])} 相交`,
+          )
+        }
+        for (let j = 0; j < e.corridor.length; j++) {
+          const seg = e.corridor[j]
+          assert.ok(
+            !segX(a, b, seg.a, seg.b),
+            `desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与引道栏 e.corridor 第 ${j} 段 ${fmtSeg(seg.a, seg.b)} 相交`,
+          )
+        }
+
+        const segLen = Math.hypot(b[0] - a[0], b[1] - a[1])
+        const steps = Math.max(1, Math.ceil(segLen / 0.1))
+        for (let k = 0; k <= steps; k++) {
+          const u = k / steps
+          const sx = a[0] + (b[0] - a[0]) * u
+          const sz = a[1] + (b[1] - a[1]) * u
+          const d = pointPolylineDist(sx, sz, e.board)
+          assert.ok(
+            d >= 0.9,
+            `desk=${desk} slot=${slot} 出口线第 ${i} 段采样点 (${sx.toFixed(3)}, ${sz.toFixed(3)}) 离上客线 e.board 仅 ${d.toFixed(3)} m < 0.9 m`,
+          )
+        }
+      }
     }
   }
 })
