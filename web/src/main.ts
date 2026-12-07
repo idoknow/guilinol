@@ -611,11 +611,24 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     stream:{update(){
       if(!frame||switching||!outdoorFrame)return
       const target=cinemaRig?.focus??heli.lookAhead??cityBus.lookAhead??walker?.destination??(walker?.active?walker.position:camera.position)
-      const ahead=cinemaRig?cinemaRig.ahead:target===camera.position?flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead):undefined
+      let ahead:THREE.Vector3|undefined
+      if(cinemaRig){
+        ahead=cinemaRig.ahead
+      }else if(target===camera.position){
+        ahead=flightFocus(camera,stream.groundAt(camera.position.x,camera.position.z),stream.radius,flightAhead)
+      }else if(walker?.active&&walker.vehicle!=='foot'){
+        const vel=walker.velocityXZ
+        const speed=Math.hypot(vel.x,vel.z)
+        if(speed>4){
+          const lead=Math.min(160,speed*4.5)
+          flightAhead.set(target.x+(vel.x/speed)*lead,target.y,target.z+(vel.z/speed)*lead)
+          ahead=flightAhead
+        }
+      }
       const aerial=cinemaRig?cinemaRig.aerial:heli.phase==='cruise'
       stream.tick(target,aerial,ahead)
       if(frame>=2) syncCityUpgradeProps()
-      stream.updateLandmarks?.(target,undefined,aerial)
+      stream.updateLandmarks?.(target,undefined,aerial,ahead)
       if(!walkModPromise && !stream.pending.size && camera.position.y<260) void prefetchWalk()
     }},
     env:{
@@ -653,7 +666,20 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const systemPerf=createSystemPerf({params,gameLoop,systemFrame})
 
   playModules.configure({memory:()=>({geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures,heapBytes:(performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize})})
+  let frameErrorReported=false
   function animate(now:number){
+    try{
+      animateFrame(now)
+    }catch(error){
+      if(params.has('verify'))throw error
+      if(!frameErrorReported){
+        frameErrorReported=true
+        captureError(error,{subsystem:'main-loop',frame,dpr:devicePixelRatio})
+        console.error('[main] uncaught frame error; loop kept alive',error)
+      }
+    }
+  }
+  function animateFrame(now:number){
     if(glGuard.lost)return
     const start=performance.now()
     countStatsFrame()

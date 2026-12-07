@@ -314,8 +314,12 @@ export function emitVergeCurbWalls(
         const botP = vectorAt(px, pz, bottomOffset)
         const botQ = vectorAt(qx, qz, bottomOffset)
         if (clamp) {
-          botP.y = Math.max(botP.y - 0.35, Math.min(botP.y, groundAt(px, pz) - 0.02))
-          botQ.y = Math.max(botQ.y - 0.35, Math.min(botQ.y, groundAt(qx, qz) - 0.02))
+          const gp = groundAt(px, pz) - 0.02
+          const gq = groundAt(qx, qz) - 0.02
+          const dropP = botP.y - gp <= 2.2 ? 2.2 : 0.35
+          const dropQ = botQ.y - gq <= 2.2 ? 2.2 : 0.35
+          botP.y = Math.max(botP.y - dropP, Math.min(botP.y, gp))
+          botQ.y = Math.max(botQ.y - dropQ, Math.min(botQ.y, gq))
         }
         emitTriangle(botP, topP, topQ, 1, true)
         emitTriangle(botP, topQ, botQ, 1, true)

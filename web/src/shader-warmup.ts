@@ -1,7 +1,8 @@
 import type {Camera,Object3D,Scene,WebGLRenderer} from 'three'
 
 type Program=NonNullable<WebGLRenderer['info']['programs']>[number]
-type Pending={resolve:()=>void,reject:(error:unknown)=>void,promise:Promise<void>}
+type Pending={resolve:()=>void,reject:(error:unknown)=>void,promise:Promise<void>,enqueuedAt:number}
+const MAX_PROGRAM_READY_WAIT_MS=3000
 type QueueState={
   enqueue:(program:Program)=>Promise<void>|undefined
   invalidate:()=>void
@@ -94,10 +95,13 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
         const programs=renderer.info?.programs
         if(program&&Array.isArray(programs)&&programs.includes(program)){
           const readyFn=(program as Program&{isReady?:()=>boolean}).isReady
-          if(typeof readyFn==='function'&&!readyFn.call(program))continue
-          if(typeof program.getUniforms==='function')program.getUniforms()
-          if(typeof program.getAttributes==='function')program.getAttributes()
-          complete.add(program)
+          if(typeof readyFn==='function'&&!readyFn.call(program)){
+            if(performance.now()-job.enqueuedAt<MAX_PROGRAM_READY_WAIT_MS)continue
+          }else{
+            if(typeof program.getUniforms==='function')program.getUniforms()
+            if(typeof program.getAttributes==='function')program.getAttributes()
+            complete.add(program)
+          }
         }
         job.resolve()
       }catch(error){
@@ -115,7 +119,7 @@ function reflectionQueue(renderer:WebGLRenderer):QueueState{
     if(!pending.has(program)){
       let resolve!:()=>void,reject!:(error:unknown)=>void
       const promise=new Promise<void>((ok,fail)=>{resolve=ok;reject=fail})
-      pending.set(program,{promise,resolve,reject})
+      pending.set(program,{promise,resolve,reject,enqueuedAt:performance.now()})
       if(!scheduled){scheduled=true;rafId=requestAnimationFrame(slice)}
     }
     return pending.get(program)?.promise
@@ -163,6 +167,23 @@ export function landingWarmBudget(start:number){
   return {signal:stop.signal,progress,dispose(){clearTimeout(timer);stop.abort()}}
 }
 
+export function createWarmBudget(maxMs:number){
+  const stop=new AbortController()
+  const timer=typeof setTimeout==='function'?setTimeout(()=>stop.abort(),maxMs):0
+  return {signal:stop.signal,progress(){},dispose(){if(timer&&typeof clearTimeout==='function')clearTimeout(timer);stop.abort()}}
+}
+
+function waitOrAbort(promise:Promise<void>|undefined,signal?:AbortSignal){
+  if(!promise||!signal)return promise
+  if(signal.aborted)return Promise.resolve()
+  return new Promise<void>((resolve,reject)=>{
+    const onAbort=()=>{cleanup();resolve()}
+    const cleanup=()=>signal.removeEventListener('abort',onAbort)
+    signal.addEventListener('abort',onAbort,{once:true})
+    promise.then(()=>{cleanup();resolve()},error=>{cleanup();reject(error)})
+  })
+}
+
 export async function warmShaders(renderer:WebGLRenderer,root:Object3D,camera:Camera,scene:Scene,budget?:WarmBudget){
   if(budget?.signal.aborted||isRendererContextLost(renderer))return
   if(typeof renderer.compile==='function'){
@@ -174,10 +195,10 @@ export async function warmShaders(renderer:WebGLRenderer,root:Object3D,camera:Ca
   if(!state){state=reflectionQueue(renderer);queues.set(renderer,state)}
   const seen=new Set<Program>()
   do{
-    if(isRendererContextLost(renderer))break
+    if(budget?.signal.aborted||isRendererContextLost(renderer))break
     const batch=(renderer.info?.programs??[]).filter((program):program is Program=>Boolean(program)&&!seen.has(program))
     if(!batch.length)break
     for(const program of batch)seen.add(program)
-    await Promise.all(batch.map(async program=>{await state!.enqueue(program);budget?.progress()}))
+    await Promise.all(batch.map(async program=>{await waitOrAbort(state!.enqueue(program),budget?.signal);budget?.progress()}))
   }while(root===scene&&!budget?.signal.aborted&&!isRendererContextLost(renderer))
 }

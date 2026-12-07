@@ -440,7 +440,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         let blocked=true
         if(s<slices){
           const offset=-hx+(s+.5)*stepLen
-          blocked=!!world.intersectionWithShape({x:wx+tx*offset,y:probeCy,z:wz+tz*offset},rot,probe,undefined,undefined,capsule,undefined,landmarkFilter)
+          try{
+            blocked=!!world.intersectionWithShape({x:wx+tx*offset,y:probeCy,z:wz+tz*offset},rot,probe,undefined,undefined,capsule,undefined,landmarkFilter)
+          }catch(error){
+            reportRapierError(error,{subsystem:'rapier-road-barriers'})
+            if(isRapierWorldLockedError(error))markWorldLocked('rapier-road-barriers',error)
+            blocked=false
+          }
         }
         if(!blocked&&runStart<0)runStart=s
         else if(blocked&&runStart>=0){
@@ -501,7 +507,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const collisionRadius=Math.min(radiusLimit(),Math.max(256,stream.radius))
     const nearLandmarks=new Set<THREE.Group>()
     for(const [entry,root] of stream.collisionLandmarks){
-      if(entry.collision==='none'||Math.hypot(east-root.position.x,south-root.position.z)>collisionRadius+entry.sphere[3])continue
+      const [scx,,scz,sr]=entry.sphere
+      const sa=THREE.MathUtils.degToRad(entry.rotation)
+      const lex=entry.position[0]+scx*Math.cos(sa)+scz*Math.sin(sa)
+      const lez=entry.position[2]-scx*Math.sin(sa)+scz*Math.cos(sa)
+      if(entry.collision==='none'||Math.hypot(east-lex,south-lez)>collisionRadius+sr)continue
       nearLandmarks.add(root);if(landmarks.has(root))continue
       const colliders:R.Collider[]=[]
       let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity
