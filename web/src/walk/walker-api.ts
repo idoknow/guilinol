@@ -261,6 +261,7 @@ export function createWalkerApi(ctx: WalkCtx) {
     busSupportAt: (x: number, z: number, refY: number) =>
       ctx.sim.guardTrap('walk:busSupportAt', () => ctx.busSupportAt(x, z, refY), null),
     // Ambient footsteps read the ground kind under the walker.
+    takeFootContact: () => ctx.locomotion.takeFootContact(),
     supportKindAt: (x: number, z: number, refY: number) =>
       ctx.guarded('walk:supportKindAt', () => ctx.sim.groundSurface(x, z, refY)?.kind, undefined),
     emote: ctx.emote,

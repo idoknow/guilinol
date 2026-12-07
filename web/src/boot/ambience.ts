@@ -38,6 +38,7 @@ export function mountAmbience(ctx: {
     getPosition: () => (live.walker?.active ? live.walker.position : camera.position),
     getFootY: () => (live.walker?.active ? live.walker.footPosition.y : camera.position.y),
     getGroundY: (x: number, z: number) => stream.groundAt(x, z),
+    getWaterLevel: (x: number, z: number) => stream.waterLevelAt(x, z),
     getSurfaceKinds: (x: number, z: number) => stream.surfaceAt(x, z),
     getSupportKind: (x: number, z: number, refY: number) =>
       live.walker?.active ? live.walker.supportKindAt(x, z, refY) : undefined,
@@ -45,6 +46,15 @@ export function mountAmbience(ctx: {
     getLoadedForest: () => stream.forest.loaded,
     getVehicle: () => (live.walker?.active ? live.walker.vehicle : ('fly' as const)),
     isWalkingOnFoot: () => Boolean(live.walker?.active && live.walker.vehicle === 'foot' && live.walker.grounded),
+    takeFootContact: () => live.walker?.takeFootContact(),
+    getIndoorPlayer: () =>
+      xxg.isIndoor()
+        ? xxg.getProbe().getState().player
+        : szj.isIndoor()
+          ? szj.getProbe().getState().player
+          : aptHall.isIndoor()
+            ? aptHall.getProbe().player()
+            : null,
     getWalkSpeed: () => (live.walker?.active && live.walker.vehicle === 'foot' ? live.walker.footSpeed : 0),
     isIndoor: () =>
       Boolean(
