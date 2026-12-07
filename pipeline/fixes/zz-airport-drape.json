@@ -1,0 +1,13 @@
+{
+  "fix": "zz-airport-drape",
+  "class": "A",
+  "step": "airport_frontage",
+  "summary": "两江机场地形终态标线与围栏贴地（IDOK-1177）：排在 z-road-terrain-grade 之后执行，将受机场整平与全城道路贴地影响的陆侧停车标线和机场围栏重贴到最终地面，避免后置地形抬升埋没围栏或导致标线错位。",
+  "params": {
+    "landsideMinX": -25605.0,
+    "landsideMinZ": 6600.0,
+    "landsideMaxZ": 8000.0,
+    "markingLift": 0.045
+  },
+  "places": []
+}
