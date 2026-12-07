@@ -155,6 +155,53 @@ class TriIndex {
     }
     return false
   }
+  /**
+   * Whether the vertical faces passing within r of (x, z) in plan together cover heights lo..hi with no gap over `gap`
+   * (a kerb face above a skirt counts). Each face contributes the heights of its edges at their closest plan point.
+   */
+  covers(x, z, r, lo, hi, gap = 0.06) {
+    const list = this.buckets.get((Math.floor(z / this.cell) + 1) * this.dim + Math.floor(x / this.cell) + 1)
+    if (!list) return false
+    const t = this.tris,
+      spans = []
+    for (const id of list) {
+      const o = id * 9
+      if (Math.max(t[o + 1], t[o + 4], t[o + 7]) < lo || Math.min(t[o + 1], t[o + 4], t[o + 7]) > hi) continue
+      let a = Infinity,
+        b = -Infinity
+      for (let k = 0; k < 3; k++) {
+        const p = o + k * 3,
+          q = o + ((k + 1) % 3) * 3
+        const ax = t[p],
+          az = t[p + 2],
+          dx = t[q] - ax,
+          dz = t[q + 2] - az,
+          l2 = dx * dx + dz * dz
+        if (l2 < 1e-6) {
+          // a vertical edge: its whole height stands at one plan point
+          if ((x - ax) ** 2 + (z - az) ** 2 <= r * r) {
+            a = Math.min(a, t[p + 1], t[q + 1])
+            b = Math.max(b, t[p + 1], t[q + 1])
+          }
+          continue
+        }
+        const u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2))
+        if ((x - ax - u * dx) ** 2 + (z - az - u * dz) ** 2 > r * r) continue
+        const y = t[p + 1] + (t[q + 1] - t[p + 1]) * u
+        a = Math.min(a, y)
+        b = Math.max(b, y)
+      }
+      if (b > a) spans.push([a, b])
+    }
+    spans.sort((m, n) => m[0] - n[0])
+    let reach = lo
+    for (const [a, b] of spans) {
+      if (a > reach + gap) break
+      reach = Math.max(reach, b)
+      if (reach >= hi) return true
+    }
+    return reach >= hi
+  }
   /** Highest surface within [lo, hi] at (x, z), or null. */
   within(x, z, lo, hi) {
     if (!this.scratch) this.scratch = []
@@ -796,9 +843,12 @@ export function analyzeTile(tile, buffer, ctx) {
           const drop = sy - gOut
           const skirt = walls.nearEdge(x, z, 0.12, gOut + 0.15, sy - 0.1, SKIRT)
           const sample = {x, z, y: sy, drop, kind, roadbed, skirt, nx, nz}
-          if (!roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt) {
-            if (drop > T.cGap) edgeSamples.C.push(sample)
-          } else if (drop > T.bDrop) edgeSamples.B.push(sample)
+          // closed: lit vertical street faces (skirt, kerb face, rail-cut side) stand from the ground to the edge, so
+          // the drop reads as a retaining face, not a hole. Elevated ways stay defects (they need a deck and piers).
+          const cat = !roadbed && (kind === 0 || kind === 5 || kind === 6) && !skirt ? 'C' : 'B'
+          if (drop <= (cat === 'C' ? T.cGap : T.bDrop)) continue
+          sample.closed = drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          edgeSamples[cat].push(sample)
         }
       }
     }
@@ -816,34 +866,29 @@ export function analyzeTile(tile, buffer, ctx) {
           reverse.push({x, z, y: hit.y, drop: gy - hit.y, kind: hit.tag})
       }
     }
-  const pushRuns = (cat, samples, link, metric, extra = () => ({})) => {
-    for (const run of cluster(samples, link)) {
-      const worst = run.reduce((a, b) => (b[metric] > a[metric] ? b : a))
-      const length = r1(run.length * T.edgeStep)
+  // closed samples are clustered together with the open ones, so closing part of a run never splits it into more
+  // findings; a run counts as closed only when every sample along it is closed, else its open part is reported.
+  for (const cat of ['B', 'C'])
+    for (const run of cluster(edgeSamples[cat], 1.6)) {
+      const open = run.filter(s => !s.closed),
+        list = open.length ? open : run
+      const w = list.reduce((a, b) => (b.drop > a.drop ? b : a))
       findings.push({
         cat,
         tile: tile.file.replace('.glc', ''),
-        x: world(worst.x, worst.z)[0],
-        z: world(worst.x, worst.z)[1],
-        y: r2(worst.y),
-        max: r2(worst[metric]),
-        length,
-        dir: worst.nx === undefined ? undefined : [r2(worst.nx), r2(worst.nz)],
-        ...extra(worst),
+        x: world(w.x, w.z)[0],
+        z: world(w.x, w.z)[1],
+        y: r2(w.y),
+        max: r2(w.drop),
+        length: r1(list.length * T.edgeStep),
+        dir: [r2(w.nx), r2(w.nz)],
+        sub: !open.length ? 'cliff-closed' : cat === 'C' ? 'edge-gap' : w.skirt ? 'cliff-skirt' : 'cliff-open',
+        kind: w.kind,
+        ...(cat === 'B' ? {roadbed: w.roadbed} : {}),
+        cause: open.length ? attributeLift(w.x, w.z, w.y, w.drop) : 'closed-by-face',
+        ...(open.length ? {} : {closed: true}),
       })
     }
-  }
-  pushRuns('B', edgeSamples.B, 1.6, 'drop', w => ({
-    sub: w.skirt ? 'cliff-skirt' : 'cliff-open',
-    kind: w.kind,
-    roadbed: w.roadbed,
-    cause: attributeLift(w.x, w.z, w.y, w.drop),
-  }))
-  pushRuns('C', edgeSamples.C, 1.6, 'drop', w => ({
-    sub: 'edge-gap',
-    kind: w.kind,
-    cause: attributeLift(w.x, w.z, w.y, w.drop),
-  }))
   for (const run of cluster(reverse, 1.5)) {
     const w = run.reduce((a, b) => (b.drop > a.drop ? b : a))
     if (run.length < T.reverseMinCells) continue
@@ -909,7 +954,8 @@ export function analyzeTile(tile, buffer, ctx) {
         if (px < 0 || pz < 0 || px > 256 || pz > 256) break
         const hit = top.at(px, pz, [])[0]
         if (hit && WALK_KINDS.has(hit.tag)) {
-          street = {y: hit.y, d, kind: hit.tag}
+          // the visible top: ground poking through the street is what stands above the water there
+          street = {y: Math.max(hit.y, ground(px, pz)), d, kind: hit.tag}
           break
         }
       }

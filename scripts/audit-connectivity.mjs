@@ -5,7 +5,7 @@
 //                                 [--box x0,z0,x1,z1] [--jobs N] [--build <40-hex sha>] [--landmarks public/landmarks]
 //
 // Writes <out>/report.json (every finding, deterministic: same pack → same bytes) and <out>/report.md.
-// With --baseline it exits 1 when any category has more findings than the baseline report.
+// With --baseline it exits 1 when any category or cause has more findings than the baseline report.
 import {readFileSync, writeFileSync, mkdirSync, existsSync} from 'node:fs'
 import {Worker} from 'node:worker_threads'
 import {availableParallelism} from 'node:os'
@@ -278,6 +278,13 @@ for (const f of findings) {
   f.view = viewLink(f)
 }
 const CATS = ['A', 'B', 'C', 'D', 'E', 'F']
+// closed edges (a lit vertical face stands from the ground to the street edge) are listed apart and not counted
+const closed = []
+for (let i = findings.length - 1; i >= 0; i--) if (findings[i].closed) closed.push(...findings.splice(i, 1))
+closed.sort((a, b) => b.severity - a.severity || a.tile.localeCompare(b.tile) || a.x - b.x || a.z - b.z)
+closed.forEach((f, i) => {
+  f.id = `K${String(i + 1).padStart(5, '0')}`
+})
 findings.sort(
   (a, b) =>
     a.cat.localeCompare(b.cat) || b.severity - a.severity || a.tile.localeCompare(b.tile) || a.x - b.x || a.z - b.z,
@@ -299,9 +306,11 @@ const report = {
   landmarks: landmarks.length,
   thresholds: THRESHOLDS,
   counts,
+  closedCount: closed.length,
   excluded,
   errors,
   findings,
+  closed,
 }
 mkdirSync(outDir, {recursive: true})
 writeFileSync(`${outDir}/report.json`, `${JSON.stringify(report, null, 1)}\n`)
@@ -318,5 +327,16 @@ if (baselinePath) {
   for (const c of CATS)
     console.error(`[baseline] ${c}: ${base[c] ?? 0} → ${counts[c]}${worse.includes(c) ? '  ✗ more than baseline' : ''}`)
   if (worse.length) exit = 1
+  // per cause as well: a fix that moves findings between causes must not grow any of them
+  const byCause = list => list.reduce((m, f) => ((m[f.cause] = (m[f.cause] ?? 0) + 1), m), {})
+  const baseFindings = JSON.parse(readFileSync(baselinePath, 'utf8')).findings ?? []
+  const was = byCause(baseFindings.filter(f => !f.closed)),
+    now = byCause(findings)
+  for (const k of [...new Set([...Object.keys(was), ...Object.keys(now)])].sort())
+    if ((now[k] ?? 0) > (was[k] ?? 0)) {
+      console.error(`[baseline] cause ${k}: ${was[k] ?? 0} → ${now[k]}  ✗ more than baseline`)
+      exit = 1
+    }
+  console.error(`[baseline] closed: ${baseFindings.filter(f => f.closed).length} → ${closed.length}`)
 }
 process.exit(exit)
