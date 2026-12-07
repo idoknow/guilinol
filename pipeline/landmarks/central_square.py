@@ -82,7 +82,7 @@ def _glass_pyramid(m: Builder, cx, cz, yaw, base_w=7.6, h=4.6):
     for i in range(4):
         c0 = corners[i]
         c1 = corners[(i + 1) % 4]
-        m.mesh([c0, c1, apex], [[0, 1, 2]], 'glass')
+        m.mesh([c0, c1, apex], [[0, 1, 2]], 'glass', collide=True)
         if m.detail:
             m.beam(c0, apex, 0.055, 'alum', sections=4)
             for frac in (0.35, 0.68):
