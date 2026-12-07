@@ -202,6 +202,9 @@ def apply(world, fix, only=None):
     raised = banks.raise_banks()
     steep = banks.steepen()
     banks._deck_clamp()
+    # road_terrain_grade's settle raises self.g toward self.desired under the street/deck ceilings
+    banks.desired = banks.g.copy()
+    banks.g[:] = banks.g0
     rounds = banks.settle()
     stats = banks.write()
     return (f'{raised} bank samples raised, {steep} bank feet raised, {rounds} settle rounds, {stats["tiles"]} tiles rewritten '
