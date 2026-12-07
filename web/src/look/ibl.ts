@@ -7,7 +7,7 @@ import {isMaterialOverhaulEnabled, materialOverhaulUniforms, onMaterialOverhaulT
 import {env} from './time'
 
 export interface GuilinIbl {
-  update(): void
+  update(cameraY?: number): void
   reset(): void
   dispose(): void
 }
@@ -122,7 +122,6 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     uRain: {value: 0.0},
     uTwilight: {value: 0.0},
   }
-  const domeGeo = new THREE.SphereGeometry(20, 32, 16)
   const domeMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -131,12 +130,12 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     vertexShader: IBL_VERTEX,
     fragmentShader: IBL_FRAGMENT,
   })
-  const domeMesh = new THREE.Mesh(domeGeo, domeMat)
-  envScene.add(domeMesh)
 
-  let pmrem: THREE.PMREMGenerator | null = null
+  // Dispose temporary PMREMGenerator & dome geometry right after each rare bake so steady-state
+  // resident GPU memory stays 0 geometries + 1 envRT texture (saves 12 geometries & 1 ping-pong RT).
   let envRT: THREE.WebGLRenderTarget | null = null
   let dirty = true
+  let lastCameraY = 160
   const lastSunDir = new THREE.Vector3(NaN, NaN, NaN)
   const lastZenith = new THREE.Color(-1, -1, -1)
   const lastHorizon = new THREE.Color(-1, -1, -1)
@@ -144,12 +143,11 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
   let lastRain = NaN
   let lastTwilight = NaN
 
-  function ensurePmrem(): THREE.PMREMGenerator {
-    if (!pmrem) {
-      pmrem = new THREE.PMREMGenerator(renderer)
-      pmrem.compileEquirectangularShader()
-    }
-    return pmrem
+  function releaseEnv(): void {
+    envRT?.dispose()
+    envRT = null
+    scene.environment = null
+    scene.environmentIntensity = 0
   }
 
   function applyIntensity(): void {
@@ -183,10 +181,14 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     const prevTarget = renderer.getRenderTarget()
     const prevToneMapping = renderer.toneMapping
     const prevExposure = renderer.toneMappingExposure
+    const domeGeo = new THREE.SphereGeometry(20, 32, 16)
+    const domeMesh = new THREE.Mesh(domeGeo, domeMat)
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    envScene.add(domeMesh)
     try {
       renderer.toneMapping = THREE.NoToneMapping
       renderer.toneMappingExposure = 1.0
-      const nextRT = ensurePmrem().fromScene(envScene, 0.018, 0.1, 60)
+      const nextRT = pmrem.fromScene(envScene, 0.018, 0.1, 60)
       envRT?.dispose()
       envRT = nextRT
       scene.environment = envRT.texture
@@ -199,6 +201,9 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       lastTwilight = materialOverhaulUniforms.uTwilight.value
       dirty = false
     } finally {
+      envScene.remove(domeMesh)
+      domeGeo.dispose()
+      pmrem.dispose()
       renderer.toneMapping = prevToneMapping
       renderer.toneMappingExposure = prevExposure
       try {
@@ -215,16 +220,26 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       scene.environmentIntensity = 0
     } else {
       dirty = true
-      bake()
+      if (lastCameraY <= 360) bake()
     }
   })
 
   return {
-    update() {
+    update(cameraY = 160) {
+      lastCameraY = cameraY
       if (!isMaterialOverhaulEnabled()) {
         if (scene.environment !== null) {
           scene.environment = null
           scene.environmentIntensity = 0
+        }
+        return
+      }
+      // High-altitude overview orbit (>360m) renders matte overview terrain/peaks only;
+      // defer PMREM cube-map allocation until descending into city detail range.
+      if (cameraY > 360) {
+        if (envRT) {
+          releaseEnv()
+          dirty = true
         }
         return
       }
@@ -244,22 +259,13 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
       else applyIntensity()
     },
     reset() {
-      envRT?.dispose()
-      envRT = null
-      pmrem?.dispose()
-      pmrem = null
-      scene.environment = null
+      releaseEnv()
       dirty = true
     },
     dispose() {
       unsub()
-      envRT?.dispose()
-      envRT = null
-      pmrem?.dispose()
-      pmrem = null
-      domeGeo.dispose()
+      releaseEnv()
       domeMat.dispose()
-      scene.environment = null
     },
   }
 }

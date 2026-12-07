@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import {shareAtmosphere} from './atmosphere'
 import {materialOverhaulUniforms} from './material-overhaul'
+import {hdMaterialSet} from './hd-materials'
 
 type Shader = THREE.WebGLProgramParametersWithUniforms
 
@@ -55,7 +56,7 @@ function ensureUniformDecl(src: string, name: string, type: string): string {
 function patchShanhuSurfaces(mat: THREE.MeshStandardMaterial): void {
   if (mat.userData.__idok1156Patched) return
   mat.userData.__idok1156Patched = true
-  mat.envMapIntensity = 1.25
+  mat.envMapIntensity = 0.92
 
   const previous = mat.onBeforeCompile
   const prevKey = mat.customProgramCacheKey()
@@ -138,15 +139,15 @@ if (uMaterialOverhaul > 0.5) {
     bool isGoldTrim = cellId > 2.5;
     float brushed = hmNoise2(vec2((wp.x + wp.z) * 3.8, wp.y * 1.4));
     float patina = hmFbm3(wp * 0.45);
-    vec3 bronzeBase = isGoldTrim ? vec3(0.84, 0.64, 0.26) : vec3(0.56, 0.38, 0.16);
-    vec3 bronzeLit = isGoldTrim ? vec3(0.96, 0.78, 0.36) : vec3(0.76, 0.54, 0.23);
+    vec3 bronzeBase = isGoldTrim ? vec3(0.92, 0.58, 0.16) : vec3(0.62, 0.36, 0.12);
+    vec3 bronzeLit = isGoldTrim ? vec3(1.00, 0.70, 0.22) : vec3(0.82, 0.50, 0.17);
     vec3 copperCol = mix(bronzeBase, bronzeLit, clamp(0.30 + 0.50 * patina + (brushed - 0.5) * 0.26, 0.0, 1.0));
     float texLum = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)) / 0.28, 0.86, 1.10);
     diffuseColor.rgb = copperCol * texLum * mix(1.0, tierCrease, 0.75);
-    shMetal = isGoldTrim ? 0.78 : 0.68;
+    shMetal = isGoldTrim ? mix(0.66, 0.56, roofUp) : 0.62;
     shRough = isGoldTrim
-      ? clamp(0.29 + (0.5 - brushed) * 0.06 + (1.0 - patina) * 0.06, 0.28, 0.38)
-      : clamp(0.35 + (0.5 - brushed) * 0.08 + (1.0 - patina) * 0.10, 0.34, 0.48);
+      ? clamp(mix(0.30, 0.42, roofUp) + (0.5 - brushed) * 0.05 + (1.0 - patina) * 0.05, 0.28, 0.46)
+      : clamp(mix(0.36, 0.44, roofUp) + (0.5 - brushed) * 0.07 + (1.0 - patina) * 0.08, 0.34, 0.50);
     float rib = sin((wp.x - wp.z) * 18.0) * upFace + sin((wp.x + wp.z) * 14.0) * (1.0 - upFace) * 0.5;
     shBumpH = (rib * 0.38 + (brushed - 0.5) * 0.55) * 0.14 * nearFade;
 
@@ -316,11 +317,19 @@ function patchArchitecturalHero(
 
   const previous = mat.onBeforeCompile
   const prevKey = mat.customProgramCacheKey()
-  mat.customProgramCacheKey = () => `${prevKey}-idok1156-hero-${kind}-v1`
+  mat.customProgramCacheKey = () => `${prevKey}-idok1156-hero-${kind}-v2`
   mat.onBeforeCompile = function (shader: Shader, renderer) {
     previous.call(this, shader, renderer)
     shareAtmosphere(shader)
     Object.assign(shader.uniforms, materialOverhaulUniforms)
+    if (kind === 'xiaoyao_joinery') {
+      const hdWood = hdMaterialSet('wood')
+      Object.assign(shader.uniforms, {
+        uHdWoodColor: hdWood.color,
+        uHdWoodArm: hdWood.arm,
+        uHdWoodReady: hdWood.ready,
+      })
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vHrWorldNorm;')
@@ -334,7 +343,8 @@ function patchArchitecturalHero(
       ensureUniformDecl(shader.fragmentShader, 'uWaterLevel', 'float') +
       ensureUniformDecl(shader.fragmentShader, 'uTwilight', 'float') +
       ensureUniformDecl(shader.fragmentShader, 'uNight', 'float') +
-      ensureUniformDecl(shader.fragmentShader, 'uRain', 'float')
+      ensureUniformDecl(shader.fragmentShader, 'uRain', 'float') +
+      (kind === 'xiaoyao_joinery' ? 'uniform sampler2D uHdWoodColor, uHdWoodArm;\nuniform bool uHdWoodReady;\n' : '')
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -369,11 +379,19 @@ if (uMaterialOverhaul > 0.5) {
   ${
     kind === 'xiaoyao_joinery'
       ? `
-  // Tang-style cinnabar vermilion timber lacquer + antique gilt cornice wash
+  // Tang-style cinnabar vermilion timber lacquer + antique gilt cornice wash + 1K Poly Haven wood grain PBR
   float woodGrain = hmNoise2(vec2((wp.x + wp.z) * 4.5, wp.y * 11.0));
   diffuseColor.rgb *= (0.88 + 0.22 * woodGrain) * (0.93 + 0.14 * coarseN);
   hrMetal = 0.08;
   hrRough = clamp(0.32 + (0.5 - woodGrain) * 0.12, 0.24, 0.50);
+  if (uHdWoodReady && nearFade > 0.02) {
+    vec2 wUv = vec2((wp.x + wp.z) * 0.42, wp.y * 0.65);
+    vec3 wAlb = texture2D(uHdWoodColor, wUv).rgb;
+    vec3 wArm = texture2D(uHdWoodArm, wUv).rgb;
+    float wLum = dot(wAlb, vec3(0.2126, 0.7152, 0.0722));
+    diffuseColor.rgb *= mix(1.0, clamp(0.76 + wLum * 0.85, 0.72, 1.32), 0.36 * nearFade) * mix(1.0, wArm.r, 0.30 * nearFade);
+    hrRough = mix(hrRough, clamp(wArm.g * 0.62, 0.22, 0.56), 0.45 * nearFade);
+  }
   hrBumpH = (woodGrain - 0.5) * 0.14 * nearFade;
   hrExtraEmit += vec3(1.0, 0.52, 0.14) * duskWash * (underEave * 0.46 + (1.0 - roofUp) * 0.12);
   `

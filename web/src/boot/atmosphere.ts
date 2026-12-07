@@ -46,7 +46,7 @@ export function createAtmosphere({
     renderer.toneMappingExposure = env.exposure
     windowLight.value = env.night
     syncMaterialOverhaulEnv()
-    ibl?.update()
+    ibl?.update(camera.position.y)
     if (clouds3d.visible) {
       clouds3d.update(elapsed / 1000)
       clouds3d.follow(camera)

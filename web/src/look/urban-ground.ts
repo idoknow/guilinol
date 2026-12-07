@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {look} from './config'
 import {materialOverhaulUniforms} from './material-overhaul'
+import {hdMaterialSet} from './hd-materials'
 import palette from '../../../pipeline/palette.json'
 
 // IDOK-432: World-space urban ground, riverbank & slope PBR detail system.
@@ -183,10 +184,19 @@ export function urbanGround(material:THREE.Material):void {
   }
   const previous = material.onBeforeCompile
   const cache = material.customProgramCacheKey()
-  material.customProgramCacheKey = ()=>cache + '-urban-ground-3'
+  material.customProgramCacheKey = ()=>cache + '-urban-ground-hd5'
   material.onBeforeCompile = function(shader:Shader, renderer) {
     previous.call(this, shader, renderer)
     Object.assign(shader.uniforms, getUrbanGroundUniforms(), materialOverhaulUniforms)
+    // Stay <= 12/16 fragment texture units (leaves 3+ slots free for IDOK-1039 bluestone & shadow maps):
+    // roads are drawn above terrain by streetSurfaceMat (with full 1K asphalt PBR), so terrain only needs Pave + Lawn!
+    for (const [slot, kind] of [['Pave', 'granite'], ['Lawn', 'foliage']] as const) {
+      const set = hdMaterialSet(kind)
+      shader.uniforms[`uHd${slot}Color`] = set.color
+      shader.uniforms[`uHd${slot}Normal`] = set.normal
+      shader.uniforms[`uHd${slot}Arm`] = set.arm
+      shader.uniforms[`uHd${slot}Ready`] = set.ready
+    }
     const hasCountryside = Boolean(shader.uniforms.uRegion)
     const needRainDecl = !shader.fragmentShader.includes('uniform float uRain')
 
@@ -209,8 +219,31 @@ ${needRainDecl ? 'uniform float uRain;' : ''}
 uniform vec3 uUgGround, uUgGreen, uUgTrack, uUgCourt, uUgYard;
 uniform vec3 uUgBareA, uUgBareB, uUgGrassA, uUgGrassB, uUgSoil, uUgRockA, uUgRockB;
 varying vec3 vUgNormal;
+uniform sampler2D uHdPaveColor, uHdPaveNormal, uHdPaveArm;
+uniform sampler2D uHdLawnColor, uHdLawnNormal, uHdLawnArm;
+uniform bool uHdPaveReady, uHdLawnReady;
+vec2 ugHdSlope;
+float ugHdRough;
+float ugHdCoverage;
 float ugBumpH;
 float ugRoughShift;
+void ugHdLayer(
+  sampler2D colorMap, sampler2D normalMap, sampler2D armMap,
+  vec2 uv, vec2 dx, vec2 dy, float mask, vec3 tint, bool grass,
+  inout vec3 rgb, inout vec2 gradient, inout float rough, inout float sum
+) {
+  if (mask < 0.009) return;
+  vec3 albedo = textureGrad(colorMap, uv, dx, dy).rgb;
+  vec3 arm = textureGrad(armMap, uv, dx, dy).rgb;
+  float lum = dot(albedo, vec3(0.2126, 0.7152, 0.0722));
+  float height = 0.65 * arm.r + 0.35 * clamp(lum * 2.0, 0.0, 1.0);
+  float w = mask * mix(0.60, 1.36, height);
+  vec3 toned = grass ? tint * clamp(0.62 + 2.7 * lum, 0.60, 1.55) : mix(tint, albedo, 0.62);
+  rgb += toned * (0.79 + 0.21 * arm.r) * w;
+  gradient += (textureGrad(normalMap, uv, dx, dy).xy * 2.0 - 1.0) * w;
+  rough += arm.g * w;
+  sum += w;
+}
 float ugHash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float ugMacro(vec2 p){
   float a = sin(p.x * 0.73 + p.y * 0.51) * cos(p.y * 0.67 - p.x * 0.43);
@@ -220,11 +253,15 @@ float ugMacro(vec2 p){
       .replace('#include <color_fragment>', `#include <color_fragment>
 ugBumpH = 0.0;
 ugRoughShift = 0.0;
+ugHdSlope = vec2(0.0);
+ugHdRough = 0.86;
+ugHdCoverage = 0.0;
 #ifdef USE_FOG
 if (uGroundUpgrade > 0.5) {
   vec2 ugW = vFogWorld.xz;
   // Compute world-space pixel footprint once unconditionally to avoid quad derivative divergence.
   vec2 ugFw = max(fwidth(ugW), vec2(0.002));
+  vec2 ugDx = dFdx(ugW), ugDy = dFdy(ugW);
   ${insideExpr}
   if (ugInside > 0.001) {
     float ugDist = length(vFogWorld - cameraPosition);
@@ -334,6 +371,28 @@ if (uGroundUpgrade > 0.5) {
       targetCol *= mix(1.0, 0.72, uRain * wetMask);
     }
 
+    // IDOK-1156 + CC0 1K PBR Pool: height-weighted granite pave / foliage lawn detail (0 DC, 12/16 sampler cap)
+    if (uMaterialOverhaul > 0.5) {
+      float hdNear = (1.0 - smoothstep(105.0, 340.0, ugDist)) * (1.0 - slopeSteep) * ugInside;
+      if (hdNear > 0.001) {
+        vec2 hdUv = ugW + 0.23 * sin(ugW.yx * 0.115);
+        float hdLawn = wGreen;
+        float hdPave = wBare * (1.0 - wRoadNear) * (1.0 - slopeMid * 0.68);
+        vec3 hdRgb = vec3(0.0);
+        vec2 hdGrad = vec2(0.0);
+        float hdRough = 0.0;
+        float hdSum = 0.0;
+        if (uHdPaveReady) ugHdLayer(uHdPaveColor, uHdPaveNormal, uHdPaveArm, hdUv * 0.33, ugDx * 0.33, ugDy * 0.33, hdPave, urbanCol, false, hdRgb, hdGrad, hdRough, hdSum);
+        if (uHdLawnReady) ugHdLayer(uHdLawnColor, uHdLawnNormal, uHdLawnArm, hdUv * 0.48, ugDx * 0.48, ugDy * 0.48, hdLawn, grassCol, true, hdRgb, hdGrad, hdRough, hdSum);
+        if (hdSum > 0.001) {
+          ugHdCoverage = hdNear * clamp(hdPave + hdLawn, 0.0, 1.0) * (1.0 - wSpecial);
+          targetCol = mix(targetCol, (hdRgb / hdSum) * (1.0 - 0.24 * uRain), ugHdCoverage * 0.62);
+          ugHdSlope = (hdGrad / hdSum) * (0.28 * ugHdCoverage * ugBumpFade);
+          ugHdRough = clamp((hdRough / hdSum) * (1.0 - 0.30 * uRain), 0.36, 0.98);
+        }
+      }
+    }
+
     // IDOK-1156 Module C: tide marks — 0..0.45 m air-exposed wet dark stone (x0.40, rough 0.14) layered over a
     // 0.30..1.05 m damp moss/stain band (x0.68, rough 0.42). Submerged riverbed (hWater < -0.55 m) smoothly reverts
     // to matte underwater stone with zero hard depth cutoff and zero specular noise when diving.
@@ -378,6 +437,9 @@ if (uGroundUpgrade > 0.5) {
     roughTarget = mix(roughTarget, 0.95 + (0.5 - gGrass) * 0.07, wGreen);
     roughTarget = mix(roughTarget, 0.88 + (0.5 - gRock) * 0.16, max(wBank, slopeSteep * (wBare + wGreen)));
     roughTarget = mix(roughTarget, 0.82 + (0.5 - gStone) * 0.10, wSpecial);
+    if (ugHdCoverage > 0.001) {
+      roughTarget = mix(roughTarget, ugHdRough, ugHdCoverage * 0.68);
+    }
     if (uRain > 0.01) {
       roughTarget *= mix(1.0, 0.56, uRain * clamp(flatBare + wBank * 0.5, 0.0, 1.0) * uwMatteFade);
     }
@@ -386,6 +448,7 @@ if (uGroundUpgrade > 0.5) {
       roughTarget = mix(roughTarget, 0.14, shoreWetSplash * 0.92);
     }
     roughTarget = mix(0.95, roughTarget, uwMatteFade);
+    ugHdSlope *= uwMatteFade;
     ugRoughShift = (roughTarget - 1.0) * ugInside;
 
     if (ugBumpFade > 0.001) {
@@ -414,6 +477,10 @@ if (uGroundUpgrade > 0.5) {
       float boundedScale = max(abs(ugDet), length(gradient) * 4.);
       normal = normalize(normal - sign(ugDet) * gradient / mix(abs(ugDet), boundedScale, uNight));
     }
+  }
+  if (dot(ugHdSlope, ugHdSlope) > 1e-6) {
+    vec3 hdSlopeV = mat3(viewMatrix) * vec3(ugHdSlope.x, 0.0, ugHdSlope.y);
+    normal = normalize(normal + hdSlopeV - normal * dot(normal, hdSlopeV));
   }
 }`)
   }

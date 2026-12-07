@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import {shareAtmosphere} from './atmosphere'
 import {materialOverhaulUniforms} from './material-overhaul'
+import {hdMaterialSet} from './hd-materials'
 
 const GROUNDCOVER_FULL_CITY = true
 const SHOWCASE_BOUNDS = {minX: -1160, maxX: -80, minZ: -320, maxZ: 1240}
@@ -31,9 +32,9 @@ function getReedAssets(): {geo: THREE.BufferGeometry; mat: THREE.MeshStandardMat
   const indices: number[] = []
   const bladeCount = 7
   const segs = 3
-  const baseCol = new THREE.Color(0x2b4722)
-  const midCol = new THREE.Color(0x527334)
-  const tipCol = new THREE.Color(0x889d49)
+  const baseCol = new THREE.Color(0x3e5c2c)
+  const midCol = new THREE.Color(0x64833e)
+  const tipCol = new THREE.Color(0x95aa56)
   const tmpCol = new THREE.Color()
 
   for (let b = 0; b < bladeCount; b++) {
@@ -83,9 +84,9 @@ function getReedAssets(): {geo: THREE.BufferGeometry; mat: THREE.MeshStandardMat
     roughness: 0.74,
     metalness: 0,
     side: THREE.DoubleSide,
-    envMapIntensity: 0.36,
+    envMapIntensity: 0.54,
   })
-  mat.customProgramCacheKey = () => 'idok1156-waterfront-reeds-v1'
+  mat.customProgramCacheKey = () => 'idok1156-waterfront-reeds-v2'
   mat.onBeforeCompile = shader => {
     shareAtmosphere(shader)
     Object.assign(shader.uniforms, materialOverhaulUniforms)
@@ -113,6 +114,13 @@ if (uMaterialOverhaul < 0.5) transformed *= 0.0001;`,
 if (uMaterialOverhaul < 0.5 || vReedDist > 78.0) discard;
 float rFade = smoothstep(52.0, 76.0, vReedDist);
 if (rFade > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `#if NUM_HEMI_LIGHTS > 0
+outgoingLight = max(outgoingLight, diffuseColor.rgb * (hemisphereLights[0].skyColor * 0.65 + hemisphereLights[0].groundColor * 0.35) * 0.24);
+#endif
+#include <opaque_fragment>`,
       )
   }
 
@@ -143,25 +151,57 @@ function getStoneAssets(): {geo: THREE.BufferGeometry; mat: THREE.MeshStandardMa
     metalness: 0.0,
     envMapIntensity: 0.42,
   })
-  mat.customProgramCacheKey = () => 'idok1156-waterfront-stones-v1'
+  mat.customProgramCacheKey = () => 'idok1156-waterfront-stones-v2'
   mat.onBeforeCompile = shader => {
     shareAtmosphere(shader)
-    Object.assign(shader.uniforms, materialOverhaulUniforms)
+    const hdLime = hdMaterialSet('limestone')
+    Object.assign(shader.uniforms, materialOverhaulUniforms, {
+      uHdLimeColor: hdLime.color,
+      uHdLimeArm: hdLime.arm,
+      uHdLimeReady: hdLime.ready,
+    })
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uMaterialOverhaul;\nvarying float vStoneDist;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uMaterialOverhaul;\nvarying float vStoneDist;\nvarying vec3 vStoneW;',
+      )
       .replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nif (uMaterialOverhaul < 0.5) transformed *= 0.0001;',
+        `#include <begin_vertex>
+vec4 stW = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+vStoneW = stW.xyz;
+if (uMaterialOverhaul < 0.5) transformed *= 0.0001;`,
       )
       .replace('#include <project_vertex>', '#include <project_vertex>\nvStoneDist = -mvPosition.z;')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uMaterialOverhaul;\nvarying float vStoneDist;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uMaterialOverhaul;\nuniform sampler2D uHdLimeColor, uHdLimeArm;\nuniform bool uHdLimeReady;\nvarying float vStoneDist;\nvarying vec3 vStoneW;\nfloat stHdRough;',
+      )
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
 if (uMaterialOverhaul < 0.5 || vStoneDist > 85.0) discard;
 float sFade = smoothstep(58.0, 84.0, vStoneDist);
 if (sFade > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+stHdRough = -1.0;
+if (uHdLimeReady && vStoneDist < 72.0) {
+  vec2 stUv = vec2(vStoneW.x + vStoneW.y * 0.45, vStoneW.z - vStoneW.y * 0.35) * 0.55;
+  vec3 lAlb = texture2D(uHdLimeColor, stUv).rgb;
+  vec3 lArm = texture2D(uHdLimeArm, stUv).rgb;
+  float lLum = dot(lAlb, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb *= clamp(0.70 + lAlb * 0.75 + lLum * 0.70, 0.65, 1.45) * mix(1.0, lArm.r, 0.42);
+  stHdRough = clamp(lArm.g * 0.68, 0.28, 0.66);
+}`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+if (stHdRough >= 0.0) roughnessFactor = mix(roughnessFactor, stHdRough, 0.65);`,
       )
   }
 
@@ -251,7 +291,7 @@ export function buildTileWaterfrontGroundcover(
       const slopeCheck =
         Math.abs(underlay[at + 1] - underlay[at - 1]) / (20 * step) +
         Math.abs(underlay[at + stride] - underlay[at - stride]) / (20 * step)
-      if (slopeCheck > 0.78) continue
+      if (slopeCheck > 0.92) continue
 
       // Skip paved streets, sidewalks, bluestone plazas, medians, railways
       if (surfaceAt(wx0, wz0).length > 0) continue
@@ -273,6 +313,12 @@ export function buildTileWaterfrontGroundcover(
           if (surfaceAt(tileX + lx, tileZ + lz).length > 0) continue
           const ly = terrainLevel(lx, lz)
           if (ly < waterY - 0.08 || ly > waterY + 1.15) continue
+          const locSlope =
+            Math.hypot(
+              terrainLevel(lx + 0.8, lz) - terrainLevel(lx - 0.8, lz),
+              terrainLevel(lx, lz + 0.8) - terrainLevel(lx, lz - 0.8),
+            ) / 1.6
+          if (locSlope > 0.98) continue
           reeds.push({
             lx,
             ly: ly - 0.05,
@@ -287,14 +333,19 @@ export function buildTileWaterfrontGroundcover(
 
       // Spawn smooth damp karst shore boulders gently spaced along the 0..0.55m water toe
       const hS = hashU32(wx0, wz0, 211)
-      if (stones.length < MAX_STONES && hS < 0.36) {
+      if (stones.length < MAX_STONES && hS < 0.52) {
         const j1 = hashU32(wx0, wz0, 241)
         const j2 = hashU32(wx0, wz0, 277)
         const lx = Math.max(1, Math.min(segments * step - 1, baseLx + toWaterX * (1.2 + j1 * 1.9) + (j2 - 0.5) * 2.2))
-        const lz = Math.max(1, Math.min(segments * step - 1, baseLz + toWaterZ * (1.2 + j1 * 1.9) + (hS - 0.18) * 4.5))
+        const lz = Math.max(1, Math.min(segments * step - 1, baseLz + toWaterZ * (1.2 + j1 * 1.9) + (hS - 0.26) * 4.5))
         if (surfaceAt(tileX + lx, tileZ + lz).length > 0) continue
         const ly = terrainLevel(lx, lz)
-        if (ly >= waterY - 0.08 && ly <= waterY + 0.55) {
+        const locSlopeS =
+          Math.hypot(
+            terrainLevel(lx + 0.8, lz) - terrainLevel(lx - 0.8, lz),
+            terrainLevel(lx, lz + 0.8) - terrainLevel(lx, lz - 0.8),
+          ) / 1.6
+        if (ly >= waterY - 0.08 && ly <= waterY + 0.55 && locSlopeS <= 1.05) {
           stones.push({
             lx,
             ly: ly - 0.04,
