@@ -42,8 +42,8 @@ const ROW_RISE = 0.3
 /** 站立 / 坐姿眼高（坐姿 = 座面 0.54 + 0.75）。 */
 const EYE_M = 1.6
 const SIT_EYE = 1.29
-/** 走道 x（侧墙内 8.64 与座排端 6.2 之间）、进排点 x、后横道 z（离正立面）。 */
-const AISLE_X = 7.4
+/** 走道 x（侧墙内 8.64 与座排端 6.2 之间，偏墙走：离座排端 1.7 m，手机窄屏侧看座排端不压过 1/4 屏）、进排点 x、后横道 z（离正立面）。 */
+const AISLE_X = 7.9
 const ROW_IN_X = 6.0
 const BACK_Z = 1.2
 const WALK_MPS = 3.0

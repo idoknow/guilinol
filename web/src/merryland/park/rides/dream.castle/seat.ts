@@ -20,6 +20,7 @@ const route = new LoopPath([
 
 // 一批经过窄门时依次发步。行走中的人同速，间隔恒定；抵达后在出口候离场。
 const HEADWAY_M = 1.65
+const LOOK_AHEAD_M = 2.4
 const WALK_MPS = (route.length + (CAPACITY - 1) * HEADWAY_M) / DURATION
 export function tourDistance(seconds: number, slot: number): number {
   return Math.min(route.length, Math.max(0, seconds * WALK_MPS - slot * HEADWAY_M))
@@ -33,8 +34,12 @@ export function castleSeat(model: Matrix4): SeatFn {
     const seconds = ctx?.stage === 'landed' ? DURATION : ctx?.rideT ?? t % DURATION
     const d = tourDistance(seconds, slot)
     route.at(d, eye)
-    route.at(d - 0.65, forward)
-    route.at(d + 0.65, ahead)
+    // 视线看前方 LOOK_AHEAD_M 的路线点（V2-CAMFIX）：拐角前提前转向下一段，不在离后墙 1 m 处正对整面墙；走到头退回身后弦
+    route.at(d + LOOK_AHEAD_M, ahead)
+    if (Math.hypot(ahead.x - eye.x, ahead.z - eye.z) < 0.3) {
+      route.at(d - 0.65, forward)
+      ahead.copy(eye)
+    } else forward.copy(eye)
     forward.subVectors(ahead, forward)
     forward.y *= 0.18
     forward.normalize()

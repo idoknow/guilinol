@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as THREE from 'three'
 import { createRideCamera, firstPersonFov } from './ride-camera.ts'
+const rc = await import('./ride-camera.ts')
 
 const hfov = (v, a) => (2 * Math.atan(Math.tan((v * Math.PI) / 360) * a) * 180) / Math.PI
 
@@ -102,4 +103,52 @@ test('orbitYaw 缺省或返回 null：保持改前逻辑（enter 留原 yaw，to
     assert.equal(cam.mode, 'orbit')
     assert.ok(Math.abs(player.yaw - expectBase) < 1e-3, `toggle yaw=${player.yaw}`)
   }
+})
+
+test('V2-CAMFIX orbitYaw = ORBIT_TRAIL（步行参观）：吊臂缓跟到行进方向后方，转弯跟转；视线偏开不影响', () => {
+  assert.ok(Number.isNaN(rc.ORBIT_TRAIL), 'ORBIT_TRAIL 导出为 NaN 特值')
+  const { player, cam, eye } = mkRig(0.75)
+  // 视线朝 +z（看窗外），人沿 +x 走：吊臂跟走向（-x 侧，yaw = -π/2），不跟视线
+  const dir = new THREE.Vector3(0, 0, 1)
+  cam.enter({ mode: 'orbit', orbitM: 2, orbitYaw: () => rc.ORBIT_TRAIL })
+  for (let i = 0; i < 120; i++) {
+    eye.x += 0.09
+    cam.frame(0.1, eye, dir)
+  }
+  assert.ok(Math.abs(player.yaw + Math.PI / 2) < 0.02, `trail yaw=${player.yaw}`)
+  // 转 90° 改朝 -z 走：吊臂跟到 +z 侧（yaw = 0）
+  for (let i = 0; i < 120; i++) {
+    eye.z -= 0.09
+    cam.frame(0.1, eye, dir)
+  }
+  assert.ok(Math.abs(player.yaw) < 0.02, `turn yaw=${player.yaw}`)
+  // 停步：保持最后走向，不回弹
+  for (let i = 0; i < 60; i++) cam.frame(0.1, eye, dir)
+  assert.ok(Math.abs(player.yaw) < 0.02, `still yaw=${player.yaw}`)
+  // 没走过就切环绕：落在座位后方（座位朝 +x → baseYaw = atan2(-1, 0) = -π/2）
+  const r2 = mkRig(0.75)
+  const side = new THREE.Vector3(1, 0, 0)
+  r2.cam.enter({ mode: 'orbit', orbitYaw: () => rc.ORBIT_TRAIL })
+  for (let i = 0; i < 60; i++) r2.cam.frame(0.1, r2.eye, side)
+  assert.ok(Math.abs(r2.player.yaw + Math.PI / 2) < 0.02, `rest yaw=${r2.player.yaw}`)
+})
+
+test('V2-CAMFIX ORBIT_TRAIL 牵绳锚点：螺旋 / 环形走线上吊臂落在弯内侧（走过的路上），不沿切线甩出弯外进墙', () => {
+  // 熊猫城堡式：半径 3.5 m 的环形坡道贴墙走，环绕臂 2 m；切线后方会落在半径 √(3.5² + 2²) ≈ 4.03 m 处（墙里）
+  const { player, cam, eye } = mkRig(0.75)
+  const R = 3.5, M = 2, dir = new THREE.Vector3()
+  eye.set(R, eye.y, 0)
+  cam.enter({ mode: 'orbit', orbitM: M, orbitYaw: () => rc.ORBIT_TRAIL })
+  let worst = 0
+  for (let i = 0; i <= 600; i++) {
+    const a = i * 0.012
+    eye.set(R * Math.cos(a), eye.y, R * Math.sin(a))
+    dir.set(-Math.sin(a), 0, Math.cos(a))
+    cam.frame(1 / 30, eye, dir)
+    if (i < 300) continue
+    const cx = eye.x + Math.sin(player.yaw) * M * Math.cos(player.pitch)
+    const cz = eye.z + Math.cos(player.yaw) * M * Math.cos(player.pitch)
+    worst = Math.max(worst, Math.hypot(cx, cz))
+  }
+  assert.ok(worst <= R + 0.1, `环绕吊臂甩出环外：离环心 ${worst.toFixed(3)} m > ${R} m`)
 })

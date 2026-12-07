@@ -22,7 +22,7 @@ export async function load(url, ctx, next) {
 
 import { Matrix4, Vector3, MeshBasicMaterial } from 'three'
 import flow from './flow.ts'
-import { stormChair, stormSeat } from './seat.ts'
+import { stormChair, stormOrbitYaw, stormSeat } from './seat.ts'
 
 const { stormPose, stormSpin } = await import('../../lands/pirate/rides.ts')
 const { MLD_SITES } = await import('../../../contract.ts')
@@ -31,7 +31,7 @@ const pose = stormPose(center)
 const seat = stormSeat(pose, center, stormSpin)
 const eye = new Vector3(), forward = new Vector3()
 
-test('全周期 24 个不同眼位与座舱矩阵一致，视线无翻转', () => {
+test('全周期 24 个不同眼位与座舱矩阵一致；视线随座舱前后翻从舱口朝外（V2-CAMFIX：不扎舱底），无翻转', () => {
   for (let t = 0; t <= 48; t += 0.25) {
     const seen = new Set()
     for (let slot = 0; slot < 24; slot++) {
@@ -40,10 +40,30 @@ test('全周期 24 个不同眼位与座舱矩阵一致，视线无翻转', () =
       const m = new Matrix4()
       pose(t, 7 + Math.floor(slot / 4), m)
       assert.ok(eye.distanceTo(new Vector3(c.x + 0.05, c.y + 0.69, c.z).applyMatrix4(m)) < 1e-6)
-      assert.ok(Math.abs(forward.y) < 0.09 && Math.abs(forward.length() - 1) < 1e-6)
+      const want = new Vector3(1, -0.08, 0).transformDirection(m)
+      assert.ok(forward.distanceTo(want) < 1e-6, `slot ${slot} t=${t} 视线没随座舱翻：${forward.toArray()} vs ${want.toArray()}`)
+      const yaw = stormSpin(t) + Math.floor(slot / 4) * Math.PI / 3
+      assert.ok(forward.x * Math.cos(yaw) - forward.z * Math.sin(yaw) > 0.35 && Math.abs(forward.length() - 1) < 1e-6)
       seen.add(eye.toArray().map(n => n.toFixed(3)).join(','))
     }
     assert.equal(seen.size, 24)
+  }
+})
+
+test('V2-CAMFIX 环绕首选角：吊臂在本舱舱口正前方（水平朝外），不吊进舱背 / 吊臂 / 中心铰柱', () => {
+  const orbitYaw = stormOrbitYaw(stormSpin)
+  for (let t = 0; t <= 48; t += 0.5) {
+    for (let slot = 0; slot < 24; slot++) {
+      const m = new Matrix4()
+      pose(t, 7 + Math.floor(slot / 4), m)
+      const yaw = orbitYaw(slot, t)
+      const boom = new Vector3(Math.sin(yaw), 0, Math.cos(yaw))
+      const out = new Vector3(1, 0, 0).transformDirection(m).setY(0).normalize()
+      assert.ok(boom.dot(out) > 0.99, `slot ${slot} t=${t} 吊臂不在舱口前方：${boom.dot(out)}`)
+      const cabin = new Vector3().setFromMatrixPosition(m)
+      const radial = new Vector3(cabin.x - center.x, 0, cabin.z - center.z).normalize()
+      assert.ok(boom.dot(radial) > 0.99, `slot ${slot} t=${t} 吊臂朝中心铰柱：${boom.dot(radial)}`)
+    }
   }
 })
 
@@ -92,4 +112,15 @@ test('两档浪箱可摇动和复位、陈设和照片点合批、离园清理',
     assert.equal(extra.length, 0)
     mat.dispose()
   }
+})
+
+test('V2-CAMFIX 后排第一视角越过前排头顶：eyeY 抬高后视线中心在前排头顶之上，不满屏后脑勺', () => {
+  const eyeY = flow.camera?.eyeY ?? 0
+  const back = stormChair.find(c => c.x < 0), front = stormChair.find(c => c.x > 0 && c.z === back.z)
+  const eyeOf = c => -0.2 + c.y + 0.14 + 0.75
+  const gap = front.x - back.x
+  // 舱平放时：视线 (1, -0.08) 走到前排头位，镜头只抬不抬人；前排头顶 ≈ 眼高 + 0.1 m
+  const lineY = eyeOf(back) + eyeY - 0.08 * gap
+  assert.ok(lineY >= eyeOf(front) + 0.1, `后排视线在前排头位高 ${lineY.toFixed(3)} m，低于前排头顶 ${(eyeOf(front) + 0.1).toFixed(3)} m`)
+  assert.ok(eyeY <= 0.45, `eyeY ${eyeY} 抬过头，镜头会顶进舱顶`)
 })

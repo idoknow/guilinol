@@ -29,6 +29,8 @@ import {
   TriSet,
   armMode,
   armReach,
+  crowdBoom,
+  crowdPitchCap,
   newArmHit,
   rigOccParts,
   type ArmHit,
@@ -130,6 +132,8 @@ interface OccEntry {
   readonly pos: ArrayLike<number>
   readonly total: number
   readonly far: boolean
+  /** 收三角的最短边下限（米；三条边都短于此的不收）：近圈 / 骨块 OCC_MIN_EDGE_M，远圈与 mldCamOcc 自报网格 0。 */
+  readonly edge: number
   /** 世界包围盒。 */
   readonly box: THREE.Box3
   /** 局部 → 世界（列主序；簇网格静止，登记时取一次）。 */
@@ -368,6 +372,8 @@ export class ParkPlayer {
   private groundY = MLD_PARK_Y
   private boom: number = MLD_PLAYER.follow
   private camDist: number = MLD_PLAYER.follow
+  /** V2-CAMFIX 排队 / 上下客俯角封顶（缓动值；不在流程里 = PITCH_MAX = 不封顶）。只改镜头用的俯角，不改 this.pitch（离队后回到玩家自己的角度）。 */
+  private crowdCap = PITCH_MAX
   /** 固定机位：直到玩家动 / 转视角之前不做障碍收短（机位是实测选点，长吊臂会擦过沿途占地）。 */
   private shotLock = false
   /** 开场镜头（R1b-5）：下车后先望天际线再缓转到正门；任何走动 / 转视角 / 推拉 / 传送即跳过。 */
@@ -442,6 +448,73 @@ export class ParkPlayer {
       const g = globalThis as { __mldCamClip?: () => CamClipStats; __mldCamFoot?: () => ReturnType<ParkPlayer['footProbe']> }
       g.__mldCamClip = () => this.camClipStats()
       g.__mldCamFoot = () => this.footProbe()
+      const v = globalThis as Record<string, unknown>
+      v.__mldCamClipReset = () => {
+        const c = this.clip
+        c.frames = c.ms = c.maxMs = c.occMs = c.occMaxMs = c.occSlow = c.buildMs = 0
+      }
+      v.__mldCamProbe = (ex?: number, ey?: number, ez?: number) => this.camProbe(ex, ey, ez)
+    }
+  }
+
+  /**
+   * 验收探针（?verify，截图时调，不进每帧路径）：从当前相机按 7 × 5 网格打射线（整场景可见网格，含人群实例），
+   * 统计「被近物挡住」的比例：给了眼位 e = 离相机不到 (|e − cam| − 0.45) 就被挡；没给 = 1.2 m 内被挡。
+   * 另报屏心射线前 4 个命中（网格名 / 距离 / 是否在镜头三角里）与相机 → 眼位线段上的命中。
+   */
+  camProbe(ex?: number, ey?: number, ez?: number): unknown {
+    const scene = this.avatar.parent
+    if (!scene) return null
+    const cam = this.camera
+    cam.updateMatrixWorld()
+    const rc = new THREE.Raycaster()
+    rc.camera = cam
+    const hasEye = ex !== undefined && ey !== undefined && ez !== undefined && Number.isFinite(ex + ey + ez)
+    const eyeD = hasEye ? Math.hypot(ex! - cam.position.x, ey! - cam.position.y, ez! - cam.position.z) : 0
+    // 第一视角（眼位 ≈ 相机）按无眼位口径：近裁面已抬到 0.3，再用 0.3 当上限就恒报 0
+    const lim = hasEye && eyeD > 0.75 ? eyeD - 0.45 : 1.2
+    const name = (o: THREE.Object3D) => o.name || o.parent?.name || o.type
+    const inOcc = (o: THREE.Object3D) => o instanceof THREE.Mesh && (this.occMeshes.has(o) || this.occRig.has(o))
+    const first = (hits: THREE.Intersection[], minD = cam.near) => hits.filter(h => h.distance >= minD && shown(h.object, scene))
+    let blocked = 0
+    let total = 0
+    const tally = new Map<string, number>()
+    const ndc = new THREE.Vector2()
+    for (let iy = 0; iy < 5; iy++) {
+      for (let ix = 0; ix < 7; ix++) {
+        ndc.set(-0.9 + ix * 0.3, -0.8 + iy * 0.4)
+        rc.setFromCamera(ndc, cam)
+        rc.far = lim + 0.01
+        const h = first(rc.intersectObject(scene, true))[0]
+        total++
+        if (h && h.distance < lim) {
+          blocked++
+          const k = name(h.object)
+          tally.set(k, (tally.get(k) ?? 0) + 1)
+        }
+      }
+    }
+    ndc.set(0, 0)
+    rc.setFromCamera(ndc, cam)
+    rc.far = 30
+    const hitInfo = (h: THREE.Intersection) => ({ n: name(h.object), d: +h.distance.toFixed(2), occ: inOcc(h.object), i: h.instanceId ?? null })
+    const center = first(rc.intersectObject(scene, true)).slice(0, 4).map(hitInfo)
+    let seg: unknown = null
+    if (hasEye && eyeD > 1e-3) {
+      const d = new THREE.Vector3(ex! - cam.position.x, ey! - cam.position.y, ez! - cam.position.z).normalize()
+      rc.set(cam.position, d)
+      rc.near = 0
+      rc.far = eyeD
+      seg = first(rc.intersectObject(scene, true), 0).slice(0, 4).map(hitInfo)
+    }
+    return {
+      cam: [+cam.position.x.toFixed(2), +cam.position.y.toFixed(2), +cam.position.z.toFixed(2)],
+      near: cam.near,
+      eyeD: +eyeD.toFixed(2),
+      blockFrac: +(blocked / total).toFixed(3),
+      by: [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4),
+      center,
+      seg,
     }
   }
 
@@ -1052,7 +1125,7 @@ export class ParkPlayer {
     while (e.done < e.total && performance.now() < deadline) {
       const to = Math.min(e.total, e.done + OCC_BUILD_CHUNK)
       const t0 = performance.now()
-      e.grid.add(e.pos, e.done, to, e.m, e.far ? 0 : OCC_MIN_EDGE_M)
+      e.grid.add(e.pos, e.done, to, e.m, e.edge)
       this.clip.buildMs += performance.now() - t0
       e.done = to
     }
@@ -1066,7 +1139,9 @@ export class ParkPlayer {
       return
     }
     const far = o.name === FAR_MESH
-    if (!far && !NEAR_MESH.test(o.name)) return
+    // 项目插件自报的挡镜网格（userData.mldCamOcc = true，如熊猫城堡螺旋坡道）：件细（坡段 < 1 m）也全收，否则过不了近圈最短边筛
+    const cam = o.userData.mldCamOcc === true
+    if (!far && !cam && !NEAR_MESH.test(o.name)) return
     const e = this.occMeshes.get(o)
     if (e && e.geo === o.geometry) {
       this.scanSeen.add(o)
@@ -1080,7 +1155,7 @@ export class ParkPlayer {
     o.updateWorldMatrix(true, false)
     const box = geo.boundingBox!.clone().applyMatrix4(o.matrixWorld)
     this.scanSeen.add(o)
-    this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0, live: null })
+    this.occMeshes.set(o, { geo, pos: pos.array, total: Math.floor(pos.count / 3), far, edge: far || cam ? 0 : OCC_MIN_EDGE_M, box, m: o.matrixWorld.elements.slice(), grid: null, done: 0, idle: 0, live: null })
   }
 
   /** 大设施骨骼网格登记：静态骨 + userData.mldRideOcc 停站骨按空间分块进 occRig（几何或 tag 变了重登）。 */
@@ -1132,6 +1207,7 @@ export class ParkPlayer {
         pos: part.pos,
         total: part.total,
         far: false,
+        edge: OCC_MIN_EDGE_M,
         box,
         m,
         grid: null,
@@ -1179,15 +1255,19 @@ export class ParkPlayer {
     const tx = this.x
     const ty = this.feetY + LOOK_Y
     const tz = this.z
-    const cp = Math.cos(this.pitch)
-    const sp = Math.sin(this.pitch)
+    const mode = armMode({ shotLock: this.shotLock, photo: this.photo !== null, intro: this.intro !== null })
+    // 乘坐流程接管中（排队 / 过闸 / 上下客走线）跟拍：俯角封顶，镜头抬到前后游客头顶以上（固定机位 / 合影 / 开场运镜不管）
+    this.crowdCap = crowdPitchCap(this.crowdCap, this.puppetTo !== null && mode === 'clear', PITCH_MAX, dt)
+    const pitch = mode === 'clear' ? Math.min(this.pitch, this.crowdCap) : this.pitch
+    const boom = mode === 'clear' ? crowdBoom(this.boom, MLD_PLAYER.followMin, this.crowdCap, PITCH_MAX) : this.boom
+    const cp = Math.cos(pitch)
+    const sp = Math.sin(pitch)
     const sy = Math.sin(this.yaw)
     const cy0 = Math.cos(this.yaw)
     // 吊臂方向 = 视线反向
     const bx = sy * cp
     const by = -sp
     const bz = cy0 * cp
-    const mode = armMode({ shotLock: this.shotLock, photo: this.photo !== null, intro: this.intro !== null })
     if (mode === 'clear') {
       const t0 = performance.now()
       this.occluders(dt)
@@ -1199,7 +1279,7 @@ export class ParkPlayer {
       q.bx = bx
       q.by = by
       q.bz = bz
-      q.boom = this.boom
+      q.boom = boom
       q.feetY = this.feetY
       // 相机右 = (cos yaw, 0, −sin yaw)；上 = 臂 × 右（单位、与两者都垂直）
       q.rx = cy0
@@ -1208,11 +1288,13 @@ export class ParkPlayer {
       q.ux = sy * sp
       q.uy = cp
       q.uz = cy0 * sp
-      this.lead.step(tx + bx * this.boom, ty + by * this.boom, tz + bz * this.boom, bx, by, bz, dt)
+      this.lead.step(tx + bx * boom, ty + by * boom, tz + bz * boom, bx, by, bz, dt)
       q.ax = this.lead.x
       q.ay = this.lead.y
       q.az = this.lead.z
-      const hit = armReach(q, this.foot, this.occ, this.armHit, cameraFloorAt)
+      // 乘坐流程接管中（排队 / 过闸 / 上客点，V2-CAMFIX）同 rideArm 不查平面占地：上客点就在项目占地里 / 贴边，
+      // 占地口径第一步就把臂收到 FOOT_MIN_REACH 0.45 m（镜头贴脸、钻进同点候客的人堆）；体块三角照查
+      const hit = armReach(q, this.puppetTo !== null ? null : this.foot, this.occ, this.armHit, cameraFloorAt)
       this.camDist = this.smooth.step(hit.reach, hit.zones, hit.nz, dt, hit.by !== 0)
       const ms = performance.now() - t1
       const occMs = t1 - t0
@@ -1249,7 +1331,7 @@ export class ParkPlayer {
       // 抬高后仍盯住注视点（仰视时贴地掠过草面 / 水面）。
       cam.lookAt(tx, ty, tz)
     } else {
-      cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ')
+      cam.rotation.set(pitch, this.yaw, 0, 'YXZ')
     }
     // 吊臂收到头部以内：藏起角色，免得镜头里只剩后脑勺。
     this.avatar.visible = !this.concealed && this.camDist > 0.9

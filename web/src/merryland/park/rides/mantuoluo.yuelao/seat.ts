@@ -23,6 +23,8 @@ for (let i = 1; i < path.length; i++) {
 }
 const end = distances[distances.length - 1]
 const ramp = (u: number) => u * (.85 + .15 * u * (3 - 2 * u))
+/** 岸上回望阁檐的抬头量（叠在 .55 上；离阁心 ≈ 5.3 m 时仰 ≈ 15°）。 */
+const LOOK_UP = .85
 
 function point(d: number, axis: 0 | 1 | 2) {
   let i = 1
@@ -55,8 +57,8 @@ export const tourSeat: SeatFn = (_t, eye, forward, ctx) => {
   const x = point(d, 0) - side * dz / norm
   const z = point(d, 2) + side * dx / norm
   eye.set(site.x + x, groundHeight(site.x, site.z) + 1.6 + point(d, 1), site.z + z)
-  // 殿内看金身，沿岸回望阁檐，连续改变视线目标。
+  // 殿内看金身，沿岸回望阁檐，连续改变视线目标。岸上仰角收到 ≈ 15°（V2-CAMFIX：原 +3 仰 35° 正对挑檐底梁），看全首层立面和下两重檐。
   const outside = Math.min(1, Math.max(0, (Math.hypot(x, z) - 3) / 2))
-  forward.set(-x, .55 + outside * 3, -2.25 * (1 - outside) - z).normalize()
+  forward.set(-x, .55 + outside * LOOK_UP, -2.25 * (1 - outside) - z).normalize()
   return true
 }
