@@ -4,7 +4,7 @@
  *
  * C：彩旗串（三角旗挂悬链）、气球拱门（闸机外）、气球束（小贩 / 系桩，顶点缓摆）、逃逸气球（缓升）、
  *    泡泡（门内泡泡机 + 门洞透出，升起即破）、彩纸（过闸处周期性 burst 飘落）。
- * E：小摊（推车 + 遮阳伞 + 货品色块 + 图标牌，不写字）：门前 6、精舍街 8；摊位 / 立杆 / 小贩碰撞进 extra（玩家与人群都绕开）。
+ * E：小摊（推车 + 遮阳伞 + 货品色块 + 图标牌，不写字）：门前 6、精舍街 8，车后不站摊主；气球小贩 = GLOL 烘焙人形（模板到了才并入静态网格，未就绪不画）；摊位 / 立杆 / 小贩碰撞进 extra（玩家与人群都绕开）。
  *
  * 每簇 2 个网格：静态（toon cutout 槽，与全园共享材质）+ 动画（toon 专用变体，顶点段按 aFx 播放）；
  * 玩家离簇心 > NEAR_M 整簇隐藏（「只画 near 环」）。所有锚点先过 walkable()，不合格就近挪位，仍不行即丢弃（宁缺勿穿模）。
@@ -24,6 +24,8 @@ import { P, Pline } from '../plan.ts'
 import type { XZ } from '../survey.ts'
 import { groundHeight } from '../terrain.ts'
 import { createToonMaterial, type ToonSet } from '../style/toon.ts'
+import { figureGeometry, figureRest } from './glol-bake.ts'
+import { glolCrowdTemplates } from './glol-people.ts'
 
 /** 陈设种类（atmos.propKinds 用）。 */
 export type FestiveKind = 'flags' | 'balloons' | 'bubbles' | 'confetti' | 'stall' | 'vendor'
@@ -106,7 +108,7 @@ interface LandFestive {
   readonly center: XZ
   readonly palette: readonly number[]
   readonly garlands: readonly LandGarland[]
-  readonly vendors: readonly { readonly at: XZ; readonly face: XZ; readonly shirt: number }[]
+  readonly vendors: readonly { readonly at: XZ; readonly face: XZ }[]
   readonly escapes: readonly XZ[]
   readonly bubbles?: XZ
 }
@@ -145,7 +147,7 @@ function landFestiveDefs(): readonly LandFestive[] {
         { c: gl(0, -9), u: streetU, r: 5.0 },
         { c: gl(0, -21), u: streetU, r: 5.0 },
       ],
-      vendors: [{ at: gl(4.0, 5.0), face: gl(0, 9), shirt: 0xa83a2a }],
+      vendors: [{ at: gl(4.0, 5.0), face: gl(0, 9) }],
       escapes: [gl(-3, 7), gl(2, -14)],
     },
     // u = 主路 → 景点：负 s 退回广场 / 支路一侧。城堡门面在入口后 2 m、惊声尖叫摆面 ±16 m、高空飞翔吊椅外甩 ≈ 10 m，
@@ -159,8 +161,8 @@ function landFestiveDefs(): readonly LandFestive[] {
         { c: off2(scream.entrance, su, -2), u: su, r: 6.8 },
       ],
       vendors: [
-        { at: off2(castle.entrance, cu, -1.2, -6.5), face: castle.entrance, shirt: 0xff6ac8 },
-        { at: off2(flying.entrance, fu, -3, 5.2), face: flying.entrance, shirt: 0x6ad8ff },
+        { at: off2(castle.entrance, cu, -1.2, -6.5), face: castle.entrance },
+        { at: off2(flying.entrance, fu, -3, 5.2), face: flying.entrance },
       ],
       escapes: [off2(castle.entrance, cu, -3, 3), off2(castle.entrance, cu, -5, -4)],
       bubbles: off2(castle.entrance, cu, -1.2, 6.6),
@@ -173,7 +175,7 @@ function landFestiveDefs(): readonly LandFestive[] {
         { c: loop[1], u: r1, r: 4.4 },
         { c: loop[3], u: r2, r: 4.4 },
       ],
-      vendors: [{ at: off2(BOARDWALK_FOOT, r2, -2.5, 4.2), face: BOARDWALK_FOOT, shirt: 0xd02a20 }],
+      vendors: [{ at: off2(BOARDWALK_FOOT, r2, -2.5, 4.2), face: BOARDWALK_FOOT }],
       escapes: [loop[2], BOARDWALK_FOOT],
     },
   ]
@@ -271,14 +273,10 @@ function balloonArch(k: Kit, a: XZ, c: XZ, h: number, mobile: boolean): void {
   }
 }
 
-function vendorFigure(k: Kit, shirt: number): void {
-  k.block(0x34343c, 0.4, 0.62, 0.24, 0, 0, 0)
-  k.block(shirt, 0.5, 0.62, 0.3, 0, 0.62, 0)
-  k.ball(0xf0c8a0, 0.2, 0, 1.46, 0, 6, 4)
-  k.block(0xffffff, 0.34, 0.14, 0.34, 0, 1.6, 0)
-}
-
-/** 小摊（局部 +z = 朝客人）：推车 + 柜台 + 轮 + 遮阳伞 + 货品 + 无字图标牌 + 车后小贩。 */
+/**
+ * 小摊（局部 +z = 朝客人）：推车 + 柜台 + 轮 + 遮阳伞 + 货品 + 无字图标牌。
+ * 车后不站摊主（V2-BLOCKFIX R2）：旧桌面档摊主是积木人；换 GLOL 每位 ≈ +370 △，14 位整簇常驻会把桌面三角峰值抬 ≈ 3k，移动档本来就没有。
+ */
 function stall(k: Kit, tone: number, goods: StallGoods, mobile: boolean): void {
   const C = STALL_TONES[tone % STALL_TONES.length]
   k.block(C.body, 2.0, 0.85, 1.1, 0, 0.3, 0)
@@ -321,7 +319,6 @@ function stall(k: Kit, tone: number, goods: StallGoods, mobile: boolean): void {
     case 'balloon':
       break
   }
-  if (!mobile) vendorFigure(k.at(0, 0, -0.95), C.canopy)
 }
 
 // ── 动画件 ─────────────────────────────────────────────────────────────────────
@@ -469,39 +466,148 @@ function mergeFloats(items: readonly FloatItem[]): THREE.BufferGeometry | null {
   return geo
 }
 
+/**
+ * 节庆小贩并进簇静态网格（不加 DC）：base = Bucket.build() 产物（position / normal / color / aPhase，可能还有 aPat / uv），
+ * figures = GLOL 人形几何（position / normal / color，非索引）+ 站位矩阵。返回新几何：base 原样在前，人形按矩阵变换后接在后面，
+ * 人形顶点 aPhase = 0、aPat = 0、uv = 0；color 直接用人形线性色。base 有的属性新几何都有、item size 不变；重算包围球 / 盒。不改动入参。
+ */
+export function mergeVendorFigures(
+  base: THREE.BufferGeometry,
+  figures: readonly { readonly geo: THREE.BufferGeometry; readonly m: THREE.Matrix4 }[],
+): THREE.BufferGeometry {
+  const baseIdx = base.index
+  const basePos = base.attributes.position
+  const baseCount = baseIdx ? baseIdx.count : (basePos ? basePos.count : 0)
+  let total = baseCount
+  for (const fig of figures) {
+    const gp = fig.geo.attributes.position
+    if (!gp) continue
+    total += fig.geo.index ? fig.geo.index.count : gp.count
+  }
+
+  const arrays = new Map<string, Float32Array>()
+  const out = new THREE.BufferGeometry()
+  for (const name of Object.keys(base.attributes)) {
+    const src = base.attributes[name]
+    if (!src) continue
+    const itemSize = src.itemSize
+    const dst = new Float32Array(total * itemSize)
+    if (!baseIdx && src instanceof THREE.BufferAttribute && src.array instanceof Float32Array && src.array.length >= baseCount * itemSize) {
+      dst.set(src.array.subarray(0, baseCount * itemSize), 0)
+    } else {
+      for (let i = 0; i < baseCount; i++) {
+        const k = baseIdx ? baseIdx.getX(i) : i
+        const off = i * itemSize
+        dst[off] = src.getX(k)
+        if (itemSize >= 2) dst[off + 1] = src.getY(k)
+        if (itemSize >= 3) dst[off + 2] = src.getZ(k)
+        if (itemSize >= 4) dst[off + 3] = src.getW(k)
+      }
+    }
+    arrays.set(name, dst)
+    out.setAttribute(name, new THREE.BufferAttribute(dst, itemSize, src.normalized))
+  }
+
+  const outPos = arrays.get('position')
+  const outNor = arrays.get('normal')
+  const outCol = arrays.get('color')
+  const colSize = base.attributes.color?.itemSize ?? 3
+  const nm = new THREE.Matrix3()
+  const v = new THREE.Vector3()
+  const n = new THREE.Vector3()
+  let o = baseCount
+  for (const fig of figures) {
+    const g = fig.geo
+    const gp = g.attributes.position
+    if (!gp) continue
+    const gn = g.attributes.normal
+    const gc = g.attributes.color
+    const gi = g.index
+    const len = gi ? gi.count : gp.count
+    nm.getNormalMatrix(fig.m)
+    for (let i = 0; i < len; i++) {
+      const k = gi ? gi.getX(i) : i
+      if (outPos) {
+        v.fromBufferAttribute(gp, k).applyMatrix4(fig.m)
+        outPos[o * 3] = v.x
+        outPos[o * 3 + 1] = v.y
+        outPos[o * 3 + 2] = v.z
+      }
+      if (outNor) {
+        if (gn) n.fromBufferAttribute(gn, k).applyMatrix3(nm).normalize()
+        else n.set(0, 1, 0)
+        outNor[o * 3] = n.x
+        outNor[o * 3 + 1] = n.y
+        outNor[o * 3 + 2] = n.z
+      }
+      if (outCol) {
+        const off = o * colSize
+        if (gc) {
+          outCol[off] = gc.getX(k)
+          if (colSize >= 2) outCol[off + 1] = gc.getY(k)
+          if (colSize >= 3) outCol[off + 2] = gc.getZ(k)
+          if (colSize >= 4) outCol[off + 3] = gc.itemSize >= 4 ? gc.getW(k) : 1
+        } else {
+          outCol[off] = 1
+          if (colSize >= 2) outCol[off + 1] = 1
+          if (colSize >= 3) outCol[off + 2] = 1
+          if (colSize >= 4) outCol[off + 3] = 1
+        }
+      }
+      o++
+    }
+  }
+
+  out.computeBoundingSphere()
+  out.computeBoundingBox()
+  return out
+}
+
 // ── 簇 ─────────────────────────────────────────────────────────────────────────
 
 interface Cluster {
   readonly group: THREE.Group
   readonly center: XZ
   readonly anchors: PropAnchor[]
+  readonly vendors: readonly THREE.Matrix4[]
+  readonly stat: THREE.Mesh | null
+  readonly fx: THREE.Mesh | null
 }
 
-function finishCluster(name: string, center: XZ, statics: Bucket, floats: FloatItem[], anchors: PropAnchor[], toon: ToonSet, fxMat: THREE.MeshLambertMaterial, mobile: boolean): Cluster & { tris: number } {
+function finishCluster(
+  name: string,
+  center: XZ,
+  statics: Bucket,
+  floats: FloatItem[],
+  anchors: PropAnchor[],
+  vendors: readonly THREE.Matrix4[],
+  toon: ToonSet,
+  fxMat: THREE.MeshLambertMaterial,
+  mobile: boolean,
+): Cluster {
   const group = new THREE.Group()
   group.name = `mld-festive-${name}`
-  let tris = 0
+  let stat: THREE.Mesh | null = null
   const sg = statics.build()
   if (sg) {
-    const m = new THREE.Mesh(sg, toon.slot('cutout', sg))
-    m.name = `mld-festive-${name}-static`
-    m.castShadow = false
-    m.receiveShadow = !mobile
-    m.matrixAutoUpdate = false
-    group.add(m)
-    tris += sg.attributes.position.count / 3
+    stat = new THREE.Mesh(sg, toon.slot('cutout', sg))
+    stat.name = `mld-festive-${name}-static`
+    stat.castShadow = false
+    stat.receiveShadow = !mobile
+    stat.matrixAutoUpdate = false
+    group.add(stat)
   }
+  let fx: THREE.Mesh | null = null
   const fg = mergeFloats(floats)
   if (fg) {
-    const m = new THREE.Mesh(fg, fxMat)
-    m.name = `mld-festive-${name}-fx`
-    m.castShadow = false
-    m.receiveShadow = false
-    m.matrixAutoUpdate = false
-    group.add(m)
-    tris += fg.attributes.position.count / 3
+    fx = new THREE.Mesh(fg, fxMat)
+    fx.name = `mld-festive-${name}-fx`
+    fx.castShadow = false
+    fx.receiveShadow = false
+    fx.matrixAutoUpdate = false
+    group.add(fx)
   }
-  return { group, center, anchors, tris }
+  return { group, center, anchors, vendors, stat, fx }
 }
 
 /**
@@ -512,7 +618,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
   const mobile = tier === 'mobile'
   const nearM = NEAR_M[tier]
   const fxMat = fxMaterial(toon)
-  const clusters: (Cluster & { tris: number })[] = []
+  const clusters: Cluster[] = []
 
   // ── 正门簇（门前广场 + 门内广场 + 湖滨路口） ──
   {
@@ -520,6 +626,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const k = new Kit(st)
     const fl: FloatItem[] = []
     const an: PropAnchor[] = []
+    const vn: THREE.Matrix4[] = []
     const addPoles = (poles: readonly XZ[]): XZ[] => {
       const ok: XZ[] = []
       for (const p of poles) {
@@ -578,7 +685,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       const q = settle(p as XZ, 0.45, extra)
       if (!q) continue
       const y = groundHeight(q[0], q[1])
-      if (figure) vendorFigure(k.at(q[0], y, q[1], yawTo(q, [92, 252])), 0x2a8ad8)
+      if (figure) vn.push(k.at(q[0], y, q[1], yawTo(q, [92, 252])).m)
       else k.block(0xf4efe4, 0.08, 1.2, 0.08, q[0], y, q[1])
       extra.push(circle(q[0], q[1], 0.35, 'festive-vendor'))
       balloonBunch(fl, new THREE.Vector3(q[0] + (figure ? 0.3 : 0), y + (figure ? 1.4 : 1.2), q[1]), mobile ? 5 : 8, seed)
@@ -611,7 +718,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       confetti(fl, new THREE.Vector3(x, groundHeight(x, z) + 0.5, z), mobile ? 40 : 80, 0.3)
       an.push({ kind: 'confetti', x, z, y: 4 })
     }
-    clusters.push(finishCluster('gate', [118, 252], st, fl, an, toon, fxMat, mobile))
+    clusters.push(finishCluster('gate', [118, 252], st, fl, an, vn, toon, fxMat, mobile))
   }
 
   // ── 中国城簇（城门西侧石板广场 + 精舍街） ──
@@ -620,6 +727,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const k = new Kit(st)
     const fl: FloatItem[] = []
     const an: PropAnchor[] = []
+    const vn: THREE.Matrix4[] = []
     for (const line of [
       [P(117, 169.6), P(117, 182.6)],
       [P(109.5, 169.8), P(109.5, 182.4)],
@@ -639,7 +747,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       const q = settle(P(121.5, 183.5), 0.45, extra)
       if (q) {
         const y = groundHeight(q[0], q[1])
-        vendorFigure(k.at(q[0], y, q[1], yawTo(q, P(116, 176))), 0xe8442e)
+        vn.push(k.at(q[0], y, q[1], yawTo(q, P(116, 176))).m)
         extra.push(circle(q[0], q[1], 0.35, 'festive-vendor'))
         balloonBunch(fl, new THREE.Vector3(q[0] + 0.3, y + 1.4, q[1]), mobile ? 5 : 8, 0.57)
         an.push({ kind: 'balloons', x: q[0], z: q[1], y: 3.5 }, { kind: 'vendor', x: q[0], z: q[1], y: 1.2 })
@@ -694,7 +802,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       escapingBalloon(fl, new THREE.Vector3(x, groundHeight(x, z) + 2.2, z), 0.5 + i * 0.27)
     }
     const sc = P(150, 176)
-    clusters.push(finishCluster('china', sc, st, fl, an, toon, fxMat, mobile))
+    clusters.push(finishCluster('china', sc, st, fl, an, vn, toon, fxMat, mobile))
   }
 
   // ── R1b-6a：西部 / 梦幻 / 海盗三区簇（landFestiveDefs） ──
@@ -703,6 +811,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
     const k = new Kit(st)
     const fl: FloatItem[] = []
     const an: PropAnchor[] = []
+    const vn: THREE.Matrix4[] = []
     const spot = (p: XZ, r: number): XZ | null => {
       const q = settle(p, r, extra)
       return q && !onShotAxis(q[0], q[1]) ? q : null
@@ -722,7 +831,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
       const q = spot(v.at, 0.45)
       if (!q) return
       const y = groundHeight(q[0], q[1])
-      vendorFigure(k.at(q[0], y, q[1], yawTo(q, v.face)), v.shirt)
+      vn.push(k.at(q[0], y, q[1], yawTo(q, v.face)).m)
       extra.push(circle(q[0], q[1], 0.35, 'festive-vendor'))
       balloonBunch(fl, new THREE.Vector3(q[0] + 0.3, y + 1.4, q[1]), mobile ? 5 : 8, 0.17 + 0.23 * i)
       an.push({ kind: 'balloons', x: q[0], z: q[1], y: 3.5 }, { kind: 'vendor', x: q[0], z: q[1], y: 1.2 })
@@ -740,11 +849,44 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
         an.push({ kind: 'bubbles', x: q[0], z: q[1], y: 2.5 })
       }
     }
-    clusters.push(finishCluster(d.name, d.center, st, fl, an, toon, fxMat, mobile))
+    clusters.push(finishCluster(d.name, d.center, st, fl, an, vn, toon, fxMat, mobile))
   }
 
   pennantGeo?.dispose()
   pennantGeo = null
+
+  // 小贩 = 园内游客同款 GLOL 人形（模板到了才并进各簇静态网格；Node / 烘焙失败 / 未就绪时一直不画人，绝不回退积木人）
+  glolCrowdTemplates().then(list => {
+    if (list.length === 0) return
+    const adults = list.filter(t => t.age === 1 || t.age === 2)
+    const pool = adults.length > 0 ? adults : list
+    const cache = new Map<number, THREE.BufferGeometry>()
+    let idx = 0
+    for (const c of clusters) {
+      if (c.vendors.length === 0 || !c.stat) continue
+      const figs: { readonly geo: THREE.BufferGeometry; readonly m: THREE.Matrix4 }[] = []
+      for (const m of c.vendors) {
+        const pi = idx % pool.length
+        idx++
+        let geo = cache.get(pi)
+        if (!geo) {
+          const tpl = pool[pi]
+          if (!tpl) continue
+          geo = figureGeometry(figureRest(tpl.geometry))
+          cache.set(pi, geo)
+        }
+        figs.push({ geo, m })
+      }
+      if (figs.length === 0) continue
+      const merged = mergeVendorFigures(c.stat.geometry, figs)
+      c.stat.geometry.dispose()
+      c.stat.geometry = merged
+    }
+    for (const g of cache.values()) g.dispose()
+  }).catch(err => {
+    // 并网失败就不画小贩（各簇静态网格保持原样），不回退积木人
+    console.warn('Merryland festive vendors merge failed, vendors hidden', err)
+  })
 
   const group = new THREE.Group()
   group.name = 'mld-festive'
@@ -752,7 +894,14 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
   const tmp = new THREE.Vector3()
   return {
     group,
-    triangles: clusters.reduce((s, c) => s + c.tris, 0),
+    get triangles() {
+      let n = 0
+      for (const c of clusters) {
+        if (c.stat) n += (c.stat.geometry.attributes.position?.count ?? 0) / 3
+        if (c.fx) n += (c.fx.geometry.attributes.position?.count ?? 0) / 3
+      }
+      return n
+    },
     step(px, pz) {
       for (const c of clusters) c.group.visible = Math.hypot(px - c.center[0], pz - c.center[1]) <= nearM
     },

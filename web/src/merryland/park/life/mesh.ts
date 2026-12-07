@@ -1,5 +1,5 @@
 /**
- * 生命层网格（L1 · THREE）：实例化游客 / 中圈色块 / 接地圆影 / 吉祥物几何，全部共用一份 MldToon 变体 `crowd`。
+ * 生命层网格（L1 · THREE）：中圈色块 / 接地圆影 / 吉祥物几何与人群共享材质，全部共用一份 MldToon 变体 `crowd`。
  *
  * - 部位码（顶点属性 aLimb.w = 色码 + 10 × 肢码）：色码 1 上衣 / 2 裤 / 3 肤 / 4 帽 由逐实例属性染色，0 = 顶点固定色；
  *   肢码 1/2 = 右 / 左腿，3/4 = 右 / 左臂，绕 aLimb.xyz 关节点在顶点着色器里摆动（法线同转）。
@@ -7,7 +7,7 @@
  * - 不用模板几何（kit 的 releaseTemplates 前后都能建），自有 THREE 几何合并后即释放。
  * - 局部系：脚底 y = 0、面朝 +z、右手在 −x。
  *
- * 三角形：游客 140 · 中圈色块 28 · 圆影 2 · 吉祥物 ≈ 610。
+ * 三角形：中圈色块 28 · 圆影 2 · 吉祥物 ≈ 610。
  */
 import * as THREE from 'three'
 import { canvasTexture } from '../../kit.ts'
@@ -26,8 +26,6 @@ export const HAIR_TONES: readonly number[] = [0x1b1a1a, 0x2e2219, 0x4a3022, 0x5a
 export const TONE_STRIDE = 8
 /** 帽色档（sRGB）：草帽白 / 明黄 / 正红 / 宝蓝 / 草编。 */
 export const HAT_TONES: readonly number[] = [0xf4f1ea, 0xf2d04a, 0xe8443a, 0x2f6fc0, 0xd8c08a]
-
-const SHOE = 0x34343a
 
 /** 游客几何尺寸（成人基准，按主城路人的写实身形收窄；实例缩放 0.88–1.04，儿童 ≈ 0.62）。 */
 export const GUEST = {
@@ -133,53 +131,6 @@ function merge(prims: readonly Prim[]): THREE.BufferGeometry {
   out.setAttribute('aLimb', new THREE.BufferAttribute(limb, 4))
   out.computeBoundingSphere()
   return out
-}
-
-// ── 游客（140 △；主城路人比例：窄肩、细四肢、小头） ───────────────────────────────────────────────────────
-
-export function guestGeometry(): THREE.BufferGeometry {
-  const prims: Prim[] = []
-  const legFace: FaceFn = (_x, y) => (y < 0.09 ? [TINT_FIXED, SHOE] : [TINT_PANTS, 0xffffff])
-  for (const side of [-1, 1] as const) {
-    // 腿 + 鞋（离底 0.09 m 分段）：髋关节摆动
-    prims.push({
-      geo: splitBox(0.13, 0.88, 0.16, 0.09),
-      m: mat(side * 0.09, 0.44, 0),
-      pivot: [side * 0.09, GUEST.hipY, 0],
-      limb: side < 0 ? LIMB_LEG_R : LIMB_LEG_L,
-      face: legFace,
-    })
-    // 臂（上 0.2 m 袖子 = 上衣色，余下肤色）：肩关节摆动
-    prims.push({
-      geo: splitBox(0.085, 0.6, 0.1, 0.4),
-      m: mat(side * 0.225, 1.13, 0),
-      pivot: [side * 0.225, GUEST.shoulderY, 0],
-      limb: side < 0 ? LIMB_ARM_R : LIMB_ARM_L,
-      face: (_x, y) => (y > 1.23 ? [TINT_SHIRT, 0xffffff] : [TINT_SKIN, 0xffffff]),
-    })
-  }
-  // 躯干
-  prims.push({ geo: new THREE.BoxGeometry(0.36, 0.6, 0.2), m: mat(0, 1.16, 0), pivot: [0, 0, 0], limb: LIMB_NONE, face: solid(TINT_SHIRT) })
-  // 头（6×4 球，顶盖与后脑逐面为发色）
-  prims.push({
-    geo: new THREE.SphereGeometry(GUEST.headR, 6, 4),
-    m: mat(0, GUEST.headY, 0, 1, 1.06, 1),
-    pivot: [0, GUEST.headY, 0],
-    limb: LIMB_NONE,
-    face: (_x, y, z) => {
-      const dy = y - GUEST.headY
-      return dy > 0.065 || (z < -0.03 && dy > -0.05) ? [TINT_HAIR, 0xffffff] : [TINT_SKIN, 0xffffff]
-    },
-  })
-  // 遮阳帽（6 棱锥，帽檐外伸 0.1 m；无帽实例塌到头心）
-  prims.push({
-    geo: new THREE.ConeGeometry(0.2, 0.12, 6, 1).translate(0, 0.06, 0),
-    m: mat(0, GUEST.hatY, 0, 1, 1, 1, 0, Math.PI / 6),
-    pivot: [0, GUEST.headY, 0],
-    limb: LIMB_NONE,
-    face: solid(TINT_HAT),
-  })
-  return merge(prims)
 }
 
 // ── 中圈色块（28 △）：裤 / 上衣两段身 + 八面体头 ─────────────────────────

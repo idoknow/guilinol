@@ -101,6 +101,16 @@ export function isBrowserRuntime(): boolean {
   return typeof window !== 'undefined' && typeof document !== 'undefined'
 }
 
+/** 验证开关：`?verify&mldBake=off` 不起烘焙，园区停在「烘焙未就绪」态（截图 / 验收用）。 */
+function bakeOffForVerify(): boolean {
+  try {
+    const q = new URLSearchParams(globalThis.location?.search ?? '')
+    return q.has('verify') && q.get('mldBake') === 'off'
+  } catch {
+    return false
+  }
+}
+
 /** 等待异步加载，在 timeoutMs 后超时返回 false（不取消底层加载，并及时清定时器）。 */
 export async function waitWithTimeout(
   pending: Promise<boolean> | null,
@@ -455,7 +465,7 @@ let crowdTemplatesDeferred: TemplatesDeferred = makeTemplatesDeferred(null)
 
 /** 园区游客烘焙模板共享出口（城堡助手 / 碰碰车司机 / 丢沙包小孩合并进自家网格用）。
  *  人群 createGlolCrowdPool 全部模板烘完（baked.push 之后）resolve 同一份 baked 数组；
- *  Node / 加载失败 / 本档不开 / 池先被 dispose 时一直 pending（调用方就不画人，不回退积木人）。
+ *  Node / 加载失败 / 本档不开 / `?verify&mldBake=off` / 池先被 dispose 时一直 pending（调用方就不画人，不回退积木人）。
  *  每建一个人群池换一个新期约；该池 dispose 时若期约还是它的，就换回一个新的 pending 期约。 */
 export function glolCrowdTemplates(): Promise<readonly GlolBakedTemplate[]> {
   return crowdTemplatesDeferred.promise
@@ -570,7 +580,7 @@ export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): Glol
     nearDist: budget.nearDist,
     baked,
     start(onTrack) {
-      if (disposed || loading || budget.templates <= 0 || !isBrowserRuntime()) return
+      if (disposed || loading || budget.templates <= 0 || !isBrowserRuntime() || bakeOffForVerify()) return
       trackFn = onTrack
       loading = (async () => {
         try {

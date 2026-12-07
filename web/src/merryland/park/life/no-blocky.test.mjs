@@ -8,6 +8,7 @@ const PARK_ROOT = new URL('../', import.meta.url)
 const SKIN_HEX = [
   '0xe0b48f', '0xe8b894', '0xf3d7bf', '0xe9c3a1', '0xdcb08a',
   '0xc99772', '0xa97b58', '0xe6c2a0', '0xf3d2b4', '0xe8b48a',
+  '0xf0c8a0',
 ]
 
 // 判据 1：肤色几何（第一个参数为含 skin 的标识或已知肤色十六进制字面量）
@@ -19,15 +20,20 @@ const SKIN_GEO_RE = new RegExp(
 // 判据 2：八面体头
 const OCTA_RE = /\bOctahedronGeometry\b/
 
-// 白名单：键 = 相对 park/ 路径，值 = 允许命中的中文理由
+// 白名单：键 = 相对 park/ 路径，值 = 允许命中的中文理由；kinds = 只放行这几类判据（缺省 = 两类都放行）
 const ALLOWLIST = {
   'player.ts': '玩家形象兜底（GLOL 玩家加载失败才画），不是游客',
   'rides/china.spin/index.ts': '不倒翁玩偶造型（设施本体），不是人',
   'play/games/freeze/view.ts': '一二三木头人的彩绘木牛仔雕像道具，不是游客',
   'extras/eggs/koi.ts': '锦鲤鱼皮参数名叫 skin，不是人',
-  'life/mesh.ts': '人群实例方块游客兜底（GLOL 烘焙失败时退回），本单不动',
+  'life/mesh.ts': '中圈 28△ 远景色块 figureGeometry 的八面体头（只画在离相机 MID_CLEAR.m 外）；近景方块游客 guestGeometry 已删',
   'life/festive.ts': '节庆泡泡用八面体',
   'extras/watergun/view.ts': '水枪水滴用八面体',
+}
+const ALLOW_KINDS = {
+  'life/mesh.ts': ['八面体头'],
+  'life/festive.ts': ['八面体头'],
+  'extras/watergun/view.ts': ['八面体头'],
 }
 
 // 三处本单改造点
@@ -190,8 +196,10 @@ test('扫描面覆盖全园 .ts 源码（>200 文件且含 extras / play / rides
 test('全园无白名单外的积木人几何（肤色几何 / OctahedronGeometry）', () => {
   const violations = []
   for (const { rel, hits } of scanned) {
-    if (Object.hasOwn(ALLOWLIST, rel)) continue
+    const kinds = Object.hasOwn(ALLOWLIST, rel) ? ALLOW_KINDS[rel] : []
+    if (kinds === undefined) continue
     for (const h of hits) {
+      if (kinds.includes(h.kind)) continue
       violations.push(`${rel}:${h.line} [${h.kind}] ${h.snippet}`)
     }
   }
@@ -234,4 +242,15 @@ test('三处改造点已接入 GLOL 人形且清零积木人残留', () => {
     }
   }
   assert.equal(issues.length, 0, `三处改造点未达标：\n${issues.join('\n')}`)
+})
+
+test('方块游客兜底已清零：全园无 guestGeometry 且 crowd.ts 无 mld-crowd-near', () => {
+  const hits = []
+  for (const { rel, clean } of scanned) {
+    if (/\bguestGeometry\b/.test(clean)) hits.push(`${rel} 仍残留 guestGeometry`)
+  }
+  const crowd = byRel.get('life/crowd.ts')
+  assert.ok(crowd, '未扫到 life/crowd.ts')
+  if (/'mld-crowd-near'/.test(crowd.clean)) hits.push('life/crowd.ts 仍残留 mld-crowd-near')
+  assert.equal(hits.length, 0, `方块游客兜底未清干净：\n${hits.join('\n')}`)
 })
