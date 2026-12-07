@@ -66,6 +66,21 @@ export interface FlowTouch {
 const sites = MLD_SITES as Record<string, MldSite>
 const footR = (s: MldSite) => s.r ?? Math.max(s.hw ?? 4, s.hd ?? 4)
 
+/** ③ 点 (x, z) 是否落在排队区（迷宫盒 / 进口窄道 / 牌坊盒 / 引道带）任一旋转矩形盒内（同 inZone 口径，零分配）。 */
+export function inQueueArea(geo: RiderGeo, x: number, z: number): boolean {
+  const zones = geo.queueZones
+  if (!zones) return false
+  for (let i = 0; i < zones.length; i++) {
+    const zn = zones[i]
+    const dx = x - zn.x
+    const dz = z - zn.z
+    const c = Math.cos(zn.yaw)
+    const s = Math.sin(zn.yaw)
+    if (Math.abs(dx * c - dz * s) < zn.hw && Math.abs(dx * s + dz * c) < zn.hd) return true
+  }
+  return false
+}
+
 export function createFlowSession(o: FlowSessionOptions): FlowSession {
   const list = o.projects.filter(p => p.spec.kind !== 'stall')
   // V2 上下客几何（下座走线 / 甲板高 / V2-A NPC 走线 npcWalk / NPC 真座位 npcSeat）：按项目配置登记，sim 的 NPC rider 与渲染端 seated.ts 读同一份
@@ -152,9 +167,12 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     for (const p of list) {
       const a = p.geo.arch
       const d = Math.hypot(a.x - x, a.z - z)
-      const onQ = projectOn(tracks.get(p.spec.id)!, x, z).d < 0.9
-      const score = onQ ? 0 : d
-      if ((onQ || d < NEAR_M) && score < bd) {
+      const proj = projectOn(tracks.get(p.spec.id)!, x, z)
+      // 有 queueZones 时严格按排队区盒判定，禁止隔栏杆靠 proj.d < 0.9 翻墙插队
+      const inArea = p.geo.queueZones ? inQueueArea(p.geo, x, z) : proj.d < 0.9
+      // 排队区内 / 轨道上优先于牌坊外；多个候选按投影距离最短选
+      const score = inArea ? proj.d : 1e3 + d
+      if ((inArea || d < NEAR_M) && score < bd) {
         bd = score
         best = p
       }
@@ -173,7 +191,13 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
   }
 
   function join(p: FlowProject): boolean {
-    const slot = o.sim.joinQueue?.(p.spec.id)
+    const x = o.player.x
+    const z = o.player.z
+    const track = tracks.get(p.spec.id)!
+    const proj = projectOn(track, x, z)
+    // ③ 排队区内（严格看 queueZones 防隔栏翻墙）：按物理剩余弧长就地插入；牌坊外：照旧排队尾
+    const inArea = p.geo.queueZones ? inQueueArea(p.geo, x, z) : proj.d < 0.9 && proj.s > 0.5
+    const slot = o.sim.joinQueue?.(p.spec.id, inArea ? Math.max(0, track.len - proj.s) : undefined)
     if (slot === undefined || slot < 0) return false
     cur = p
     const r = createRider(withFlowGeo(p.geo, p.spec.id), {
@@ -195,7 +219,10 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
     })
     rider = r
     const pose = { x: o.player.x, y: floorAt(o.player.x, o.player.z) + STAND_EYE_M, z: o.player.z, yaw: Math.atan2(-Math.sin(o.player.heading), -Math.cos(o.player.heading)) }
-    rider.join(pose, slot)
+    rider.join(pose, slot, inArea)
+    // 牌坊内外统一首帧同步真实 qArc 与队距下限（避免牌坊外首帧按迷宫内 slot × 0.7 误估）
+    const q = o.sim.playerQueue?.(rider.qArc)
+    if (q && q.id === p.spec.id && !q.boarded) rider.setCap(q.capLeft ?? -Infinity)
     info = { ahead: slot, eta: 0 }
     return true
   }
@@ -227,10 +254,11 @@ export function createFlowSession(o: FlowSessionOptions): FlowSession {
       }
       near = null
       if (rider.stage === 'queue') {
-        const q = o.sim.playerQueue?.() ?? null
+        const q = o.sim.playerQueue?.(rider.qArc) ?? null
         if (q && q.id === cur.spec.id && q.boarded) rider.admit(q.seat ?? 0)
         else if (q && q.id === cur.spec.id) {
           rider.setSlot(q.ahead)
+          rider.setCap(q.capLeft ?? -Infinity)
           info = { ahead: q.ahead, eta: Math.ceil(q.etaS) }
         } else rider.leave()
       }
