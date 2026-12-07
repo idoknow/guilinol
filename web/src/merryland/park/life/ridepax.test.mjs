@@ -27,9 +27,12 @@ const {
   riderSeats, readRiderSeat, tourFacing,
 } = await import('./seated.ts')
 const { castleSeat, CAPACITY, DURATION } = await import('../rides/dream.castle/seat.ts')
+const water = await import('../rides/dream.water/seat.ts')
 
+// standY：NPC 站姿眼位不低于局部地面 + 1.6（水世界落水后镜头蹲在水里，人照站在池岸面），只比 x / z、y 只许抬高
 const RIDEPAX = [
   { id: 'dream.castle', make: () => castleSeat(new THREE.Matrix4()), capacity: CAPACITY, duration: DURATION, walk: true },
+  { id: 'dream.water', make: () => water.waterSeat(new THREE.Matrix4(), false), capacity: water.WATER_CAPACITY, duration: water.RIDE_SECONDS, walk: true, standY: true },
 ]
 
 const near = (a, b, msg, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${msg}: ${a} ≠ ${b}`)
@@ -100,7 +103,11 @@ for (const r of RIDEPAX) {
         assert.equal(fn(rideT, pEye, pFwd, { stage: 'ride', rideT, slot }), true)
         const ctx = { stage: 'ride', rideT, slot, npc: true, pose: r.walk ? 'walk' : 'sit' }
         assert.equal(resolve(r.id, rideT, nEye, nFwd, ctx), true)
-        nearV3(nEye, pEye, `${r.id} s=${slot} t=${rideT}`, 1e-9)
+        if (r.standY) {
+          near(nEye.x, pEye.x, `${r.id} s=${slot} t=${rideT} x`)
+          near(nEye.z, pEye.z, `${r.id} s=${slot} t=${rideT} z`)
+          assert.ok(nEye.y >= pEye.y - 1e-9, `${r.id} s=${slot} t=${rideT} y`)
+        } else nearV3(nEye, pEye, `${r.id} s=${slot} t=${rideT}`, 1e-9)
       }
     }
   })
@@ -122,7 +129,7 @@ for (const r of RIDEPAX) {
       for (let rideT = 0; rideT <= r.duration; rideT += 0.5) {
         const ctx = { stage: 'ride', rideT, slot, npc: true, pose: r.walk ? 'walk' : 'sit' }
         assert.equal(resolve(r.id, rideT, eye, fwd, ctx), true)
-        if (!r.walk && ctx.pose === 'sit') continue
+        if (ctx.pose === 'sit') continue
         assert.equal(fn(rideT, p0, p0f, { stage: 'ride', rideT, slot }), true)
         assert.equal(fn(rideT + TOUR_FACE_DT, p1, p1f, { stage: 'ride', rideT: rideT + TOUR_FACE_DT, slot }), true)
         const dx = p1.x - p0.x
@@ -245,4 +252,32 @@ test('眼位不被 tourFacing 改动', () => {
       assert.equal(e1.z, e0.z)
     }
   }
+})
+
+test('dream.water NPC 滑槽里坐着滑、落水起身后站在池岸面走出', () => {
+  const fn = water.waterSeat(new THREE.Matrix4(), false)
+  const resolve = riderSeats(new Map(), new Map([['dream.water', fn]]))
+  const eye = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+  const pEye = new THREE.Vector3()
+  const pFwd = new THREE.Vector3()
+  let sitN = 0
+  for (let slot = 0; slot < water.WATER_CAPACITY; slot++) {
+    for (let rideT = 0; rideT <= water.RIDE_SECONDS; rideT += 0.25) {
+      const t = 6 * slot / (water.WATER_CAPACITY - 1) + rideT
+      const ctx = { stage: 'ride', rideT, slot, npc: true, pose: 'walk' }
+      assert.equal(resolve('dream.water', rideT, eye, fwd, ctx), true)
+      assert.equal(fn(rideT, pEye, pFwd, { stage: 'ride', rideT, slot }), true)
+      if (t > water.NPC_SIT_FROM && t < water.NPC_SIT_TO) {
+        sitN++
+        assert.equal(ctx.pose, 'sit', `s=${slot} t=${t}`)
+        // 坐姿段眼位与镜头同一条槽线
+        nearV3(eye, pEye, `s=${slot} t=${t}`)
+      } else {
+        assert.notEqual(ctx.pose, 'sit', `s=${slot} t=${t}`)
+        assert.ok(eye.y >= 1.6 - 1e-9, `s=${slot} t=${t} 站姿脚底不低于地面 y=${eye.y}`)
+      }
+    }
+  }
+  assert.ok(sitN > 0)
 })

@@ -66,19 +66,20 @@ export const SEATED_RIDES: ReadonlySet<string> = new Set([
   'mantuoluo.cruise',
   'europe.panda',
   // V2-RIDEPAX（按优先级逐项进表）
-  'dream.castle',
+  'dream.castle', 'dream.water',
 ])
 
 /** 乘坐全程是步行的项目：座位回调给站姿眼位（脚底 + SEAT_STAND_EYE_M），默认画走姿带步态。 */
-export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.castle'])
+export const WALK_RIDES: ReadonlySet<string> = new Set(['europe.panda', 'dream.castle', 'dream.water'])
 
 /**
  * V2-RIDEPAX 步行游览项目：座位回调是 (rideT, slot) 的纯函数（多读几次不改任何状态），NPC 读座后按 tourFacing 改朝向 / 身姿：
  * 座位回调的 fwd 是第一视角视线（看殿内金身 / 回望庭院 / 看台上），身体不能跟着它横着走；走位时朝前进方向画走姿，原地候走画站姿不踏步。
  * 熊猫不进表：它的回调按 slot 记放行相位（admissions），多读一次 rideT + Δ 会重置。
+ * 梦幻水世界滑槽里坐着滑（回调对 NPC 写 'sit'），坐姿段不改朝向。
  * 西部魔术城堡坐在椅子上看演出（回调写 pose：走进 / 走出 'walk'、入座 'sit'），坐姿段不改朝向。
  */
-export const TOUR_RIDES: ReadonlySet<string> = new Set(['dream.castle'])
+export const TOUR_RIDES: ReadonlySet<string> = new Set(['dream.castle', 'dream.water'])
 
 /** tourFacing：前进方向采样步长（秒）/ 低于这个速度算原地站（m/s）/ 原地站时朝多久后的去向（秒）。 */
 export const TOUR_FACE_DT = 0.25

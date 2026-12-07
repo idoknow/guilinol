@@ -17,6 +17,12 @@ export function blueSlide(mobile: boolean): Point[] {
   return points
 }
 
+/** V2-RIDEPAX NPC 坐姿段（游览秒）：入槽前半步坐下，落水起身（leg 33）站起。 */
+export const NPC_SIT_FROM = 23
+export const NPC_SIT_TO = 33
+/** NPC 站姿眼高（局部系，地面 = 0）。 */
+const NPC_STAND_EYE = 1.6
+
 /** 折线各腿按弧长分配时间；首尾沿西栏内侧排成两列，避开操作亭。 */
 export function waterSeat(site: THREE.Matrix4, mobile: boolean): SeatFn {
   const points: THREE.Vector3[] = []
@@ -48,8 +54,10 @@ export function waterSeat(site: THREE.Matrix4, mobile: boolean): SeatFn {
       const u = (t - 23.5) / 8
       t = 23.5 + 8 * u * (0.7 + 0.3 * u)
     }
-    const i = times.findIndex(time => time >= t)
-    if (i < 0) return out.copy(points[points.length - 1])
+    // 逐段找（不建闭包：NPC 每帧多读几次，零分配）
+    let i = 0
+    while (i < times.length && times[i] < t) i++
+    if (i >= times.length) return out.copy(points[points.length - 1])
     if (i === 0) return out.copy(points[0])
     return out.lerpVectors(points[i - 1], points[i], (t - times[i - 1]) / (times[i] - times[i - 1]))
   }
@@ -76,6 +84,11 @@ export function waterSeat(site: THREE.Matrix4, mobile: boolean): SeatFn {
     // 岸边两列错身，进楼梯和滑槽前收为单列。
     const bank = Math.min(1, Math.max(0, 7 - t, t - 39))
     eye.x += (slot % 2 ? 0.24 : -0.24) * bank
+    if (ctx?.npc) {
+      // V2-RIDEPAX NPC：滑槽里到落水起身前坐着滑（眼位 = 槽面 + 0.95，坐姿臀底贴槽面）；其余步行，站姿脚底不低于池岸地面（落水后眼位 0.9 m 是镜头蹲水里的高度，人照站在岸面走出）
+      if (t > NPC_SIT_FROM && t < NPC_SIT_TO) ctx.pose = 'sit'
+      else eye.y = Math.max(eye.y, NPC_STAND_EYE)
+    }
     eye.applyMatrix4(site)
     at(t + 0.4, fwd).sub(at(t - 0.4, behind))
     fwd.y *= 0.45
