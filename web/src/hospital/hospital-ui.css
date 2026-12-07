@@ -1,0 +1,84 @@
+/* 桂林市人民医院（IDOK-950）室内期间：和机场到达厅一样，只留摇杆、菜单和复位。 */
+body[data-hosp-active="1"] .mifen-hud-root,
+body[data-hosp-active="1"] .keys-card,
+body[data-hosp-active="1"] .hotbar,
+body[data-hosp-active="1"] .btn-mode,
+body[data-hosp-active="1"] .walk-ui > :not(.joystick),
+body[data-hosp-active="1"] .cb-ui,
+body[data-hosp-active="1"] .cb-controls,
+body[data-hosp-active="1"] .emote-toggle,
+body[data-hosp-active="1"] .emote-overlay,
+body[data-hosp-active="1"] .vehicle-action,
+body[data-hosp-active="1"] .ride-hud,
+body[data-hosp-active="1"] .smoke-meter,
+body[data-hosp-active="1"] .smoke-hint,
+body[data-hosp-active="1"] .hint {
+  display: none;
+}
+/* 醒来时连摇杆也先藏起来，站起来后再给。 */
+body[data-hosp-waking="1"] .walk-ui,
+body[data-hosp-waking="1"] .joystick {
+  display: none;
+}
+
+/* 抢救室醒来：上下眼睑张开 + 模糊褪去，结尾一行字放在下方，不挡画面中央。 */
+.hosp-wake {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  backdrop-filter: blur(14px) saturate(.6);
+  -webkit-backdrop-filter: blur(14px) saturate(.6);
+  animation: hosp-unblur 4.2s ease-out forwards;
+}
+.hosp-lid {
+  position: absolute;
+  left: -5%;
+  width: 110%;
+  height: 52%;
+  background: radial-gradient(120% 90% at 50% 100%, #1a0d0b 55%, #050303 100%);
+}
+.hosp-lid-top { top: 0; border-radius: 0 0 50% 50% / 0 0 30% 30%; animation: hosp-lid-top 3.4s cubic-bezier(.5, 0, .2, 1) forwards; }
+.hosp-lid-bottom { bottom: 0; transform: scaleY(-1); border-radius: 0 0 50% 50% / 0 0 30% 30%; animation: hosp-lid-bottom 3.4s cubic-bezier(.5, 0, .2, 1) forwards; }
+@keyframes hosp-lid-top { 0% { transform: translateY(0) } 25% { transform: translateY(-40%) } 38% { transform: translateY(-8%) } 100% { transform: translateY(-105%) } }
+@keyframes hosp-lid-bottom { 0% { transform: scaleY(-1) translateY(0) } 25% { transform: scaleY(-1) translateY(-40%) } 38% { transform: scaleY(-1) translateY(-8%) } 100% { transform: scaleY(-1) translateY(-105%) } }
+@keyframes hosp-unblur { 0% { backdrop-filter: blur(14px) saturate(.6); -webkit-backdrop-filter: blur(14px) saturate(.6) } 100% { backdrop-filter: blur(0) saturate(1); -webkit-backdrop-filter: blur(0) saturate(1) } }
+.hosp-wake-card {
+  position: absolute;
+  left: 50%;
+  bottom: max(9vh, calc(env(safe-area-inset-bottom) + 72px));
+  transform: translate(-50%, 12px);
+  display: grid;
+  gap: 4px;
+  padding: 12px 22px;
+  border-radius: 14px;
+  background: rgba(14, 44, 41, .78);
+  border: 1px solid rgba(143, 240, 221, .35);
+  color: #eafaf6;
+  text-align: center;
+  font: 600 15px/1.35 "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  opacity: 0;
+  animation: hosp-card 7.5s ease forwards 2.2s;
+  white-space: nowrap;
+}
+.hosp-wake-card b { font-size: 13px; color: #8ff0dd; letter-spacing: .06em; font-weight: 600 }
+.hosp-wake-card span { font-size: 18px }
+@keyframes hosp-card { 0% { opacity: 0; transform: translate(-50%, 12px) } 10% { opacity: 1; transform: translate(-50%, 0) } 80% { opacity: 1 } 100% { opacity: 0 } }
+.hosp-wake.is-done { animation: hosp-fade-out 2.4s ease forwards; }
+@keyframes hosp-fade-out { to { opacity: 0 } }
+@media (max-width: 560px) {
+  .hosp-wake-card { padding: 10px 16px; font-size: 14px; }
+  .hosp-wake-card span { font-size: 16px }
+}
+
+.hosp-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  background: var(--ui-glass-solid, #f4f1ea);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms var(--ui-ease, ease);
+}
+.hosp-veil.is-active { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .hosp-veil { transition: none; } }

@@ -10,7 +10,7 @@ import {prefs, onPrefs} from '../ui/prefs'
 import {recoverFromChunkError} from '../ui/update-check'
 import {masterVolume, rideSoundMuted} from '../walk/ride-sound-pref'
 import type {Manifest} from '../world'
-import type {AirportHall, BootLive, Szj, Xxg} from './live'
+import type {AirportHall, BootLive, Hospital, Szj, Xxg} from './live'
 import type {createTransit} from './transit'
 
 export function mountAmbience(ctx: {
@@ -24,11 +24,13 @@ export function mountAmbience(ctx: {
   xxg: Xxg
   szj: Szj
   aptHall: AirportHall
+  hospital: Hospital
   mifen: ReturnType<typeof mountLazyTianyuanMifen>
   gfx: ReturnType<typeof gfxState>
   mobilePerfProfile: boolean
 }) {
-  const {scene, camera, params, manifest, stream, live, xxg, szj, aptHall, mifen, gfx, mobilePerfProfile} = ctx
+  const {scene, camera, params, manifest, stream, live, xxg, szj, aptHall, hospital, mifen, gfx, mobilePerfProfile} =
+    ctx
   const {heli, cityBus, taxiRide, carpool} = ctx.transit
   // IDOK-447: 环境声音懒加载挂载（首屏零新增网络字节，首次交互前不发声）
   let ambient: import('../ambient').CityAmbientController | undefined
@@ -61,6 +63,7 @@ export function mountAmbience(ctx: {
         xxg.isIndoor() ||
           szj.isIndoor() ||
           aptHall.isIndoor() ||
+          hospital.isIndoor() ||
           mifen.getProbe()?.getState?.().insideShop ||
           live.drinks?.getProbe()?.getState?.().insideShop,
       ),
@@ -135,7 +138,8 @@ export function mountAmbience(ctx: {
       !carpool.active &&
       !xxg.isIndoor() &&
       !szj.isIndoor() &&
-      !aptHall.isIndoor()
+      !aptHall.isIndoor() &&
+      !hospital.isIndoor()
     squareFlag?.tick(dt, live.walker?.active ? live.walker.footPosition : undefined, camera.position, onFoot)
   }
   // IDOK-835: the gymnasium LED wall on 中心广场 loops our own video; loaded only when the camera comes near.
@@ -161,7 +165,7 @@ export function mountAmbience(ctx: {
     squareScreen?.tick(
       live.walker?.active ? live.walker.footPosition : undefined,
       camera,
-      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor(),
+      xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor(),
       !!live.walker?.active && live.walker.vehicle === 'foot' && !heli.active && !cityBus.active && !taxiRide.active,
     )
   }

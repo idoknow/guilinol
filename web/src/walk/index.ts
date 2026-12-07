@@ -520,7 +520,7 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
   function notifyDutyNoSmoking(){return smokingHooks.notifyDutyNoSmoking(ctx)}
   function cancelSmokeForDuty(notify:boolean,dt=0){return smokingHooks.cancelSmokeForDuty(ctx,notify,dt)}
   function openSmokeShop(message?:string){return smokingHooks.openSmokeShop(ctx,message)}
-  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool)
+  const isPassengerRiding=()=>Boolean(document.body.dataset.helicopter||document.body.dataset.bus||document.body.dataset.taxiRide||document.body.dataset.carpool||document.body.dataset.ambulance)
   function chooseSmoke(){return smokingHooks.chooseSmoke(ctx)}
   function smokeAction(){return smokingHooks.smokeAction(ctx)}
   smokeHint.onclick=smokeAction

@@ -13,7 +13,7 @@ import {mpEnabled} from '../ui/mp-pref'
 import {onPrefs} from '../ui/prefs'
 import {hideRescueAsk, showRescueAsk} from '../ui/rescue-ask'
 import {createRescueTrigger} from '../ui/rescue-trigger'
-import type {AirportHall, BootLive, ShowToast, Szj, WalkTo, Xxg} from './live'
+import type {AirportHall, Hospital, BootLive, ShowToast, Szj, WalkTo, Xxg} from './live'
 
 export function mountUnstuck(ctx: {
   live: BootLive
@@ -23,6 +23,7 @@ export function mountUnstuck(ctx: {
   xxg: () => Xxg
   szj: () => Szj
   aptHall: () => AirportHall
+  hospital: () => Hospital
 }) {
   const {live, walkTo, showToast} = ctx
   // IDOK-234 复位：卡进墙 / 掉进水里时，传送到最近的路面（附近没有路面时回最近的平地）。左上「复位」按钮 + 可改键（默认 R）。
@@ -48,7 +49,7 @@ export function mountUnstuck(ctx: {
   async function unstuck() {
     const player = live.walker
     if (!player?.active || live.switching) return
-    const indoor = ctx.xxg().isIndoor() || ctx.szj().isIndoor() || ctx.aptHall().isIndoor()
+    const indoor = ctx.xxg().isIndoor() || ctx.szj().isIndoor() || ctx.aptHall().isIndoor() || ctx.hospital().isIndoor()
     if (!indoor && document.body.hasAttribute('data-aboard') && performance.now() > unstuckArmedUntil) {
       const what = document.body.dataset.ride === 'boat' ? '船' : '车'
       unstuckArmedUntil = performance.now() + 3000

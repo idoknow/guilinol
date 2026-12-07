@@ -12,7 +12,7 @@ import type {skyClock} from '../ui/sky'
 import {isModalOrOverlayOpen} from '../walk/input-guard'
 import {enterIndoorFirstPerson, isFirstPerson, leaveIndoorFirstPerson, setViewMode} from '../walk/view-mode'
 import type {Manifest} from '../world'
-import type {AirportHall, BootLive, ShowToast, Szj, WalkTo, Xxg} from './live'
+import type {AirportHall, Hospital, BootLive, ShowToast, Szj, WalkTo, Xxg} from './live'
 import type {createTransit} from './transit'
 
 export function mountVenues(ctx: {
@@ -30,6 +30,7 @@ export function mountVenues(ctx: {
   xxg: () => Xxg
   szj: () => Szj
   aptHall: () => AirportHall
+  hospital: () => Hospital
 }) {
   const {scene, camera, clock, params, manifest, stream, live, walkTo, showToast, sampleMissionGroundY} = ctx
   const {heli, cityBus, taxiRide, carpool} = ctx.transit
@@ -67,7 +68,8 @@ export function mountVenues(ctx: {
         Boolean(ft) ||
         ctx.xxg().isIndoor() ||
         ctx.szj().isIndoor() ||
-        ctx.aptHall().isIndoor()
+        ctx.aptHall().isIndoor() ||
+        ctx.hospital().isIndoor()
       )
     },
     canRescue: () => Boolean(live.walker?.canRescue?.()),
