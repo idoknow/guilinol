@@ -84,9 +84,9 @@ test('破浪过山车 unseatPath：桌面 16 座与移动 10 座全走出口台�
       for (const idx of [1, 2, 3, 4]) {
         assert.ok(outsideDist(deck, p1[idx][0], p1[idx][1]) <= 0, `cars=${cars} slot ${slot} P${idx} 不在站台内`)
       }
-      // 台阶段 P4→P5 沿 x = 164；P5 与末点落地（h = 0）
-      assert.equal(p1[4][0], 164)
-      assert.equal(p1[5][0], 164)
+      // 台阶段 P4→P5 沿 x = 156.5（V2 互换后出口 = 西台阶）；P5 与末点落地（h = 0）
+      assert.equal(p1[4][0], 156.5)
+      assert.equal(p1[5][0], 156.5)
       assert.equal(p1[5][2] ?? 0, 0)
       const last = p1[p1.length - 1]
       assert.equal(last[2] ?? 0, 0)
@@ -248,6 +248,143 @@ test('破浪过山车 unseatPath 多周期停稳：双档连续三周期同相�
         if (COASTER_UNSEAT_EXIT) {
           const last = p1[p1.length - 1]
           assert.ok(Math.hypot(last[0] - COASTER_UNSEAT_EXIT[0], last[1] - COASTER_UNSEAT_EXIT[1]) <= 1e-3, `cars=${cars} t=${t} slot=${slot} 末点偏离出口`)
+        }
+      }
+    }
+  }
+})
+
+test('破浪过山车 V2 台阶互换：上客闸 / 上客点 / 上座走位在东台阶（x 164），下客点与出口在西台阶（x 156.5）', async () => {
+  const THREE = await import('three')
+  const flow = (await import('./flow.ts')).default
+  const { boardPath, COASTER_UNSEAT_EXIT } = await import('./seat.ts')
+  const { PACIFIC_SPEC, PACIFIC_EXITS } = await import('../../lands/pacific/spec.ts')
+  const a = PACIFIC_SPEC.attractions.find(x => x.id === 'pacific.coaster')
+  assert.equal(a.entrance[0], 164, `入口闸 x ${a.entrance[0]}（应在东台阶）`)
+  assert.equal(PACIFIC_EXITS.coaster[0], 156.5, `出口 x ${PACIFIC_EXITS.coaster[0]}（应在西台阶）`)
+  assert.deepEqual(flow.load, [164, 79.0])
+  assert.deepEqual(flow.unload, [156.5, 79.0])
+  assert.deepEqual(COASTER_UNSEAT_EXIT, [156.5, 79.0])
+  // 尾车（离东台阶最远）外侧座：折线从上客点起、沿东台阶上站台；站台段离北沿立柱（z 84）≥ 0.9 m
+  const seat = new THREE.Vector3(149.65 - 0.34, 3, 88)
+  const p = boardPath(seat, new THREE.Vector3(149.65 + 0.34, 3, 88), true)
+  assert.ok(Math.hypot(p[0].x - 164, p[0].z - 79) < 1e-6, `首点 ${p[0].x},${p[0].z}`)
+  for (const i of [1, 2, 3]) assert.equal(p[i].x, 164, `第 ${i} 点不在东台阶 x ${p[i].x}`)
+  for (let i = 3; i < p.length - 2; i++) assert.ok(p[i].z >= 84.9 - 1e-9, `站台段第 ${i} 点贴立柱 z ${p[i].z}`)
+})
+
+/** 严格线段相交判定：平行/共线与仅端点共点均不算相交，穿折线顶点的 T 型相交算相交。 */
+function segX(a, b, c, d) {
+  const rx = b[0] - a[0]
+  const ry = b[1] - a[1]
+  const sx = d[0] - c[0]
+  const sy = d[1] - c[1]
+  const den = rx * sy - ry * sx
+  if (Math.abs(den) <= 1e-12) return false
+  const qx = c[0] - a[0]
+  const qy = c[1] - a[1]
+  const t = (qx * sy - qy * sx) / den
+  const u = (qx * ry - qy * rx) / den
+  const eps = 1e-9
+  return (
+    (t > eps && t < 1 - eps && u >= -eps && u <= 1 + eps) ||
+    (u > eps && u < 1 - eps && t >= -eps && t <= 1 + eps)
+  )
+}
+
+function pointSegDist(px, pz, a, b) {
+  const dx = b[0] - a[0]
+  const dz = b[1] - a[1]
+  const len2 = dx * dx + dz * dz
+  if (len2 <= 1e-12) return Math.hypot(px - a[0], pz - a[1])
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / len2))
+  return Math.hypot(px - (a[0] + t * dx), pz - (a[1] + t * dz))
+}
+
+function pointPolylineDist(px, pz, poly) {
+  let best = Infinity
+  for (let i = 1; i < poly.length; i++) {
+    const d = pointSegDist(px, pz, poly[i - 1], poly[i])
+    if (d < best) best = d
+  }
+  return best
+}
+
+const fmtPt = p => `(${p[0].toFixed(3)}, ${p[1].toFixed(3)})`
+const fmtSeg = (a, b) => `[${fmtPt(a)}->${fmtPt(b)}]`
+
+test('破浪过山车 V2 台阶互换：离座走线 + 出口通道与上客线 / 引道栏 / 队列线零交叉，离上客线 ≥ 0.9 m（两档全座）', { timeout: 180000 }, async () => {
+  const THREE = await import('three')
+  const { COASTER_SEAT } = await import('../../lands/pacific/coaster.ts')
+  const { flowWorld } = await import('../../play/unseat-check.mjs')
+  const { coasterSeat, coasterUnseatPath } = await import('./seat.ts')
+
+  const w = await flowWorld()
+  const e = w.enc.get('pacific.coaster')
+  assert.ok(e, 'pacific.coaster 缺少围合')
+  assert.ok(Array.isArray(e.board) && e.board.length >= 2, 'pacific.coaster 缺少上客线 e.board')
+  assert.ok(Array.isArray(e.queue) && e.queue.length >= 2, 'pacific.coaster 缺少队列线 e.queue')
+  assert.ok(Array.isArray(e.corridor), 'pacific.coaster 缺少引道栏 e.corridor')
+  for (let j = 0; j < e.corridor.length; j++) {
+    const seg = e.corridor[j]
+    assert.ok(seg && Array.isArray(seg.a) && Array.isArray(seg.b), `pacific.coaster 引道栏 e.corridor[${j}] 格式异常`)
+  }
+  assert.ok(Array.isArray(e.exitPath) && e.exitPath.length >= 2, 'pacific.coaster 缺少出口通道 e.exitPath')
+
+  const pose = await fakePose()
+  const tStop = 1
+  const seat = new THREE.Vector3()
+  const fwd = new THREE.Vector3()
+
+  for (const [cars, desk] of [[8, true], [5, false]]) {
+    const fn = coasterSeat(pose, cars, desk, COASTER_SEAT.eye, COASTER_SEAT.look)
+    const total = cars * 2
+    for (let slot = 0; slot < total; slot++) {
+      assert.equal(fn(tStop, seat, fwd, { stage: 'landed', rideT: 9, slot }), true, `cars=${cars} desk=${desk} slot=${slot} 读座失败`)
+      const p = coasterUnseatPath(slot)
+      assert.ok(Array.isArray(p) && p.length >= 2, `cars=${cars} desk=${desk} slot=${slot} 无离座走线`)
+
+      const exitLine = p.map(([x, z]) => [x, z])
+      for (const pt of e.exitPath) {
+        const prev = exitLine[exitLine.length - 1]
+        if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) >= 1e-6) exitLine.push([pt[0], pt[1]])
+      }
+
+      for (let i = 0; i + 1 < exitLine.length; i++) {
+        const a = exitLine[i]
+        const b = exitLine[i + 1]
+        for (let j = 0; j + 1 < e.board.length; j++) {
+          assert.ok(
+            !segX(a, b, e.board[j], e.board[j + 1]),
+            `cars=${cars} desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与上客线 e.board 第 ${j} 段 ${fmtSeg(e.board[j], e.board[j + 1])} 相交`,
+          )
+        }
+        for (let j = 0; j + 1 < e.queue.length; j++) {
+          assert.ok(
+            !segX(a, b, e.queue[j], e.queue[j + 1]),
+            `cars=${cars} desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与队列线 e.queue 第 ${j} 段 ${fmtSeg(e.queue[j], e.queue[j + 1])} 相交`,
+          )
+        }
+        for (let j = 0; j < e.corridor.length; j++) {
+          const seg = e.corridor[j]
+          assert.ok(
+            !segX(a, b, seg.a, seg.b),
+            `cars=${cars} desk=${desk} slot=${slot} 出口线第 ${i} 段 ${fmtSeg(a, b)} 与引道栏 e.corridor 第 ${j} 段 ${fmtSeg(seg.a, seg.b)} 相交`,
+          )
+        }
+
+        const segLen = Math.hypot(b[0] - a[0], b[1] - a[1])
+        assert.ok(Number.isFinite(segLen), `cars=${cars} desk=${desk} slot=${slot} 出口线第 ${i} 段长度非法`)
+        const steps = Math.max(1, Math.ceil(segLen / 0.1))
+        for (let k = 0; k <= steps; k++) {
+          const u = k / steps
+          const sx = k === steps ? b[0] : a[0] + (b[0] - a[0]) * u
+          const sz = k === steps ? b[1] : a[1] + (b[1] - a[1]) * u
+          const d = pointPolylineDist(sx, sz, e.board)
+          assert.ok(
+            d >= 0.9,
+            `cars=${cars} desk=${desk} slot=${slot} 出口线第 ${i} 段采样点 (${sx.toFixed(3)}, ${sz.toFixed(3)}) 离上客线 e.board 仅 ${d.toFixed(3)} m < 0.9 m`,
+          )
         }
       }
     }

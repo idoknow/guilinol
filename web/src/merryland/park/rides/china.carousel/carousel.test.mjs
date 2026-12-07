@@ -279,3 +279,14 @@ test('旋转木马：座位表按 capacity 分座（先马、外圈优先），�
     }
   }
 })
+
+test('旋转木马 V2：上座点在汉白玉圆台面上（loadY = 台面 0.45、在台上围栏环内），站台上等马不「飞」上台', async () => {
+  const { MLD_SITES } = await import('../../../contract.ts')
+  const { default: flow } = await import('./flow.ts')
+  const s = MLD_SITES.carousel
+  assert.ok(flow.load, 'flow.load 未配置（缺省推导在台下 r 12.5）')
+  assert.equal(flow.loadY, 0.45, 'loadY 应等于 lands/china/rides.ts carousel DECK 0.45')
+  const r = Math.hypot(flow.load[0] - s.x, flow.load[1] - s.z)
+  // 台沿 RIM = r − 0.05，台上围栏环 RIM − 0.2；上座点要在环内（闸口内）、又不压马（马在 r ≤ 7.6）
+  assert.ok(r <= s.r - 0.25 && r >= 8.6, `上座点离圆心 ${r.toFixed(2)} m，应在台面围栏环内 [8.6, ${(s.r - 0.25).toFixed(2)}]`)
+})

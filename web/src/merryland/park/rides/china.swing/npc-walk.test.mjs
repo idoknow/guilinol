@@ -89,13 +89,13 @@ test('双档两窗全座 board 走线几何、贴座与同窗缓存复用', () =
         assert.equal(fn(tRest, seat, fwd, { stage: 'seating', rideT: 0, slot, npc: true }), true)
         assert.ok(
           Math.hypot(last[0] - seat.x, last[1] - seat.z) <= 1e-6,
-          `n=${n} slot=${slot} 末点未贴 t=80n+5 眼位`,
+          `n=${n} slot=${slot} 末点未贴 t=C·n+5 眼位`,
         )
 
         assert.equal(fn(t1, seat, fwd, { stage: 'seating', rideT: 0, slot, npc: true }), true)
         assert.ok(
           Math.hypot(last[0] - seat.x, last[1] - seat.z) <= 0.05,
-          `n=${n} slot=${slot} 末点与 t=80n+1 眼位偏差超 0.05 m`,
+          `n=${n} slot=${slot} 末点与 t=C·n+1 眼位偏差超 0.05 m`,
         )
 
         for (let i = 0; i < path.length; i++) {
@@ -154,11 +154,11 @@ test('NPC 乘坐全程不换椅且不污染玩家状态', () => {
         eyeOfChair(tRide, chairIdx, lay, fr, mat, exp)
         assert.ok(seat.distanceTo(exp) <= 1e-6, `n=${n} slot=${slot} ride 段换椅`)
 
-        assert.equal(fn(tLand, seat, fwd, { stage: 'landed', rideT: 78, slot, npc: true }), true)
+        assert.equal(fn(tLand, seat, fwd, { stage: 'landed', rideT: SWING_CYCLE_S - 2, slot, npc: true }), true)
         eyeOfChair(tLand, chairIdx, lay, fr, mat, exp)
         assert.ok(seat.distanceTo(exp) <= 1e-6, `n=${n} slot=${slot} landed 段换椅`)
 
-        // 窗边界：乘坐跨进下一窗开窗（tau 78.05 / 79.9）、落站后在新窗里（+5 s）都不换椅；开窗早段上座（tau 78.5）与窗内同椅
+        // 窗边界：乘坐跨进下一窗开窗（tau C−1.95 / C−0.1）、落站后在新窗里（+5 s）都不换椅；开窗早段上座（tau C−1.5）与窗内同椅（C = SWING_CYCLE_S）
         const edges = [
           ['ride', SWING_CYCLE_S * (n + 1) - 1.95],
           ['ride', SWING_CYCLE_S * (n + 1) - 0.1],
@@ -184,8 +184,8 @@ test('NPC 乘坐全程不换椅且不污染玩家状态', () => {
   assert.ok(unseatA)
 
   assert.equal(fn(tP + 3, seat, fwd, { stage: 'seating', rideT: 3, slot: 0, npc: true }), true)
-  assert.equal(fn(tP + 40, seat, fwd, { stage: 'ride', rideT: 40, slot: 0, npc: true }), true)
-  assert.equal(fn(tP + SWING_CYCLE_S, seat, fwd, { stage: 'landed', rideT: 78, slot: 0, npc: true }), true)
+  assert.equal(fn(tP + 28, seat, fwd, { stage: 'ride', rideT: 28, slot: 0, npc: true }), true)
+  assert.equal(fn(tP + SWING_CYCLE_S, seat, fwd, { stage: 'landed', rideT: SWING_CYCLE_S - 2, slot: 0, npc: true }), true)
   assert.ok(swingNpcWalk.board(0, tP + 2))
   assert.ok(swingNpcWalk.unseat(0, tP + SWING_CYCLE_S))
 
@@ -210,16 +210,16 @@ test('双档两窗全座 unseat 走线贴座、达出口与同窗缓存复用', 
         const path = swingNpcWalk.unseat(slot, tLand)
         assert.ok(Array.isArray(path) && path.length >= 6, `n=${n} total=${total} slot=${slot} 点数不足`)
 
-        assert.equal(fn(tRest, seat, fwd, { stage: 'landed', rideT: 84, slot, npc: true }), true)
+        assert.equal(fn(tRest, seat, fwd, { stage: 'landed', rideT: SWING_CYCLE_S + 4, slot, npc: true }), true)
         assert.ok(
           Math.hypot(path[0][0] - seat.x, path[0][1] - seat.z) <= 1e-6,
-          `n=${n} slot=${slot} 首点未贴 t=80(n+1)+5 眼位`,
+          `n=${n} slot=${slot} 首点未贴 t=C·(n+1)+5 眼位`,
         )
 
-        assert.equal(fn(tLand, seat, fwd, { stage: 'landed', rideT: 78, slot, npc: true }), true)
+        assert.equal(fn(tLand, seat, fwd, { stage: 'landed', rideT: SWING_CYCLE_S - 2, slot, npc: true }), true)
         assert.ok(
           Math.hypot(path[0][0] - seat.x, path[0][1] - seat.z) <= 0.35,
-          `n=${n} slot=${slot} 首点与 t=80(n+1)-1 眼位偏差超 0.35 m`,
+          `n=${n} slot=${slot} 首点与 t=C·(n+1)−1 眼位偏差超 0.35 m`,
         )
 
         assert.ok(Math.abs((path[0][2] ?? 0) - 0.6) < 1e-6, `n=${n} slot=${slot} 首点 h ≠ 0.6`)

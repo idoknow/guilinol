@@ -5,6 +5,7 @@ import { getPathQuery } from '../core/paths.ts'
 import { walkable } from '../../collision.ts'
 import { berthAngle, LASER_CAPACITY, LASER_RADIUS } from '../rides/pacific.laser/seat.ts'
 import { CROSSING_EXEMPTIONS, planEnclosures, RAIL_ROAD_M } from './enclosure.ts'
+import { DECK_RAMP_K } from '../play/ride-flow.ts'
 import { inSite, MAZE_PITCH_M, mazeSpecPool, pathEdgeDist, polyDist, planQueueMazes, polyLength } from './queue-maze.ts'
 
 // 78aaee8b；引道按 E 到第一道端盖开口的折线弧长计（含绕行拐点）。
@@ -143,6 +144,8 @@ for (const [id, flow] of flows) {
       const boundary = u <= 0 && v <= 0 ? -Math.max(u, v) : Math.hypot(Math.max(0, u), Math.max(0, v))
       gap = Math.min(gap, boundary)
     }
+    // V2 甲板站台（flow.loadY）：过闸末段 loadY × DECK_RAMP_K 米是上台引坡（站台的一部分）：闸离坡脚 ≤ 3 m
+    if (flow.loadY > 0) gap = Math.min(gap, Math.hypot(gate.x - e.load[0], gate.z - e.load[1]) - flow.loadY * DECK_RAMP_K)
     assert.ok(gap <= 3, `${id} 上客闸离站台 ${gap.toFixed(2)} m`)
   })
 }

@@ -7,7 +7,7 @@ import { getPathQuery } from '../../core/paths.ts'
 import { enclosureObstacles, planEnclosures, withEnclosureExits } from '../../dress/enclosure.ts'
 import { mazeObstacles, pathEdgeDist, planQueueMazes } from '../../dress/queue-maze.ts'
 import { legacyQueueId } from '../../dress/queue-signs.ts'
-import { SWING_RIG } from '../../lands/china/spec.ts'
+import { SWING_CYCLE_S, SWING_RIG, swingState } from '../../lands/china/spec.ts'
 import flow from './flow.ts'
 import { SWING_EYE, chairMatrix, newSwingFrame, swingFrame, swingLayout } from './kin.ts'
 import { SLIPPER_TAU, SWING_C, planSwing, throwAt, throwFrom } from './layout.ts'
@@ -17,6 +17,18 @@ const DESK = swingLayout(true)
 const MOB = swingLayout(false)
 const ORIGIN = { x: SWING_C[0], y: 0, z: SWING_C[1] }
 const bearing = (x, z) => Math.atan2(x - ORIGIN.x, z - ORIGIN.z)
+
+test('飞鞋时刻落在满速满倾段：出手判定窗 [SLIPPER_TAU, +0.5 s) 全程 8.1 rpm、倾角到位、伞冠在顶', () => {
+  for (let n = 0; n < 3; n++) {
+    for (let k = 0; k <= 50; k++) {
+      const t = n * SWING_CYCLE_S + SLIPPER_TAU + k / 100
+      const st = swingState(t)
+      assert.ok(Math.abs(st.speed - 1) < 1e-9, `t=${t.toFixed(2)} 转速 ${st.speed.toFixed(3)} 不在满速段`)
+      assert.ok(Math.abs(st.tilt - SWING_RIG.tilt) < 1e-9, `t=${t.toFixed(2)} 倾角 ${st.tilt.toFixed(3)} 未到位`)
+      assert.equal(st.lift, 1, `t=${t.toFixed(2)} 伞冠未在顶`)
+    }
+  }
+})
 
 test('座表：48 人各占一把吊椅（先外圈就近左右交替，再内圈），超出回绕；移动档 16 把', () => {
   const desk = Array.from({ length: 48 }, (_, s) => swingSeatFor(DESK, 7, 40, s).i)
@@ -119,7 +131,7 @@ test('陈设布局：迷宫上方凉棚（移动 ≤ 3 条）、牌坊两侧大�
   let hit = 0
   for (let n = 0; n < 6; n++) {
     for (const lay of [DESK, MOB]) {
-      const th = throwFrom(n * 80 + SLIPPER_TAU, lay, 0, () => 0, pc)
+      const th = throwFrom(n * SWING_CYCLE_S + SLIPPER_TAU, lay, 0, () => 0, pc)
       if (!th) continue
       hit++
       assert.ok(th.chair >= 0 && th.chair < lay.nOut)
