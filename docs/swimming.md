@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：角色入水/上岸状态切换、泳姿动作、水面交互与河流水流、氧气条与强制上浮边界、水体波纹水花表现
-> 代码入口：`web/src/swim/`、`web/src/look/water.ts`、`web/src/walk/index.ts`、`web/src/walk/camera.ts`、`web/src/walk/interact-arbiter.ts`、`web/src/ui/walk.ts`、`web/src/ui/guide.ts`、`scripts/verify-swim.mjs`
-> 最后核对：2026-12-06
+> 代码入口：`web/src/swim/`、`web/src/look/water.ts`、`web/src/walk/index.ts`、`web/src/walk/fishing-hooks.ts`、`web/src/walk/tick.ts`、`web/src/walk/tick-foot.ts`、`web/src/walk/follow.ts`、`web/src/walk/camera.ts`、`web/src/walk/interact-arbiter.ts`、`web/src/ui/walk.ts`、`web/src/ui/guide.ts`、`scripts/verify-swim.mjs`
+> 最后核对：2026-12-07
 
 步行角色涉水进入漓江、桃花江及两江四湖等水域时自动切换为涉水、水面游泳与水下潜泳；支持蛙泳、自由泳冲刺、潜泳屏息与氧气耗尽强制自动上浮，并提供上岸攀爬与实时水面波纹水花视觉。
 
