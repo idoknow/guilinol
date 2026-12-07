@@ -27,6 +27,19 @@ export interface IndoorLook {
   reset(): void
 }
 
+/**
+ * Desktop mouse-look indoors, as on the street (ui/walk, IDOK-150): a click on the scene locks the cursor. `down` stops
+ * the press in the capture phase, so ui/walk never sees it and cannot ask for the lock itself. ui/walk still hands the
+ * cursor back for menus and photo mode; drag-to-look stays as the fallback when the lock is refused.
+ */
+function lockCursor(e: PointerEvent) {
+  if (e.pointerType !== 'mouse' || typeof document === 'undefined' || document.pointerLockElement) return
+  if (document.body?.dataset.photo === 'on') return
+  const canvas = e.target as {tagName?: unknown; requestPointerLock?: () => unknown} | null
+  if (canvas?.tagName !== 'CANVAS' || typeof canvas.requestPointerLock !== 'function') return
+  ;(canvas.requestPointerLock() as Promise<void> | undefined)?.catch?.(() => {})
+}
+
 /** One finger or the mouse (held, or locked) turns the indoor view; `turn` gets mouse-equivalent pixels. */
 export function createIndoorLook(inside: () => boolean, turn: (dx: number, dy: number) => void): IndoorLook {
   let pointer: number | null = null
@@ -36,6 +49,7 @@ export function createIndoorLook(inside: () => boolean, turn: (dx: number, dy: n
     down(e) {
       if (!inside() || e.button !== 0 || !onScene(e.target)) return
       e.stopPropagation?.()
+      lockCursor(e)
       if (pointer !== null) return
       pointer = e.pointerId
       lastX = e.clientX

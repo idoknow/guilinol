@@ -9,6 +9,7 @@ import {renderWithLabels} from './nameplates'
 import {isRendererContextLost,setCompileState} from '../shader-warmup'
 import {breadcrumb} from '../sentry'
 import {createHighEffectsGuard} from './high-effects-guard'
+import {setPavingQuality} from './bluestone'
 
 export class DisplayScenePass extends RenderPass {
   mapping:THREE.ToneMapping=THREE.NeutralToneMapping
@@ -109,7 +110,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     },
   })
   renderer.domElement?.addEventListener?.('webglcontextrestored',()=>{highGuard.onContextRestored()})
-  let lastTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
+  let lastTier:Tier|undefined, lastPavingTier:Tier|undefined, width=0,height=0,config=state.config,hour=NaN,options=sample(config,env.hour),density=-1
   const direct=()=>state.quality==='low'&&(state.direct||(!options.ao.lowEnabled&&options.saturation===1&&options.contrast===1))
   // IDOK-781: warm-ups compile with the tone mapping the scene is drawn with below (the direct path and
   // DisplayScenePass both set it only for the scene draw), so their programs are the ones the frame uses.
@@ -124,6 +125,7 @@ export function mainPass(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:T
     if(canvas.width!==width||canvas.height!==height){width=canvas.width;height=canvas.height;const ratio=renderer.getPixelRatio();composer.setSize(width/ratio,height/ratio,false)}
     if(config!==state.config||Math.abs(hour-env.hour)>.01||!Number.isFinite(hour)){config=state.config;hour=env.hour;options=sample(config,hour)}
     const quality=state.quality
+    if(lastPavingTier!==quality){lastPavingTier=quality;setPavingQuality(quality)}
     speedMps.value=quality==='low'?-1:Math.abs(movementSpeed)
     if(direct()){
       shadows(quality,options.shadow,focus)

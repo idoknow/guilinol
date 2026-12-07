@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import {nightStreets} from './look/night'
 import {tileMaterial,wireFenceMaterial} from './look/tiles'
+import {bluestoneStreetSurface} from './look/bluestone'
 import {look} from './look/config'
 
 export function bindStreetSurface(geometry:THREE.BufferGeometry,role:string){
@@ -48,4 +49,5 @@ streetFurnitureMat.onBeforeCompile=function(shader,renderer){
 streetFurnitureMat.customProgramCacheKey=()=>'street-furniture-night-slogan'
 
 tileMaterial(streetSurfaceMat,false)
+bluestoneStreetSurface(streetSurfaceMat)
 wireFenceMaterial(streetFenceMat)

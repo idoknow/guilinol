@@ -9,6 +9,11 @@ export interface OnboardingSave {
   version: 1
   pass: 'pending' | 'held'
   ride: 'pending' | 'used'
+  /**
+   * 引导走完（到站）或点了「跳过」写 'done'。缺省 = 还在流程里：退出重进后接着走（IDOK-903 补）。
+   * 这个字段之前写入的块没有它；卡已领、免费单已用的按走完处理（见 guidePending）。
+   */
+  guide?: 'done'
   /** 写入时间（ms），只用于排查 */
   since: number
 }
@@ -25,6 +30,8 @@ export function readOnboarding(raw: unknown): OnboardingSave | undefined {
     version: 1,
     pass: data.pass === 'pending' ? 'pending' : 'held',
     ride: data.ride === 'pending' ? 'pending' : 'used',
+    // 坏值按走完处理，和上面一样宁可少引导一次
+    ...(data.guide === undefined ? {} : {guide: 'done' as const}),
     since: typeof data.since === 'number' && Number.isSafeInteger(data.since) && data.since > 0 ? data.since : 0,
   }
 }
@@ -36,6 +43,7 @@ export function mergeOnboarding(a: unknown, b: unknown): OnboardingSave | undefi
     version: 1,
     pass: x.pass === 'held' || y.pass === 'held' ? 'held' : 'pending',
     ride: x.ride === 'used' || y.ride === 'used' ? 'used' : 'pending',
+    ...(x.guide === 'done' || y.guide === 'done' ? {guide: 'done' as const} : {}),
     since: Math.min(x.since || y.since, y.since || x.since),
   }
 }
@@ -43,3 +51,6 @@ export function mergeOnboarding(a: unknown, b: unknown): OnboardingSave | undefi
 /** 没有块 = 老玩家，默认已持有。 */
 export const passHeld = (block: OnboardingSave | undefined) => !block || block.pass === 'held'
 export const freeRidePending = (block: OnboardingSave | undefined) => block?.ride === 'pending'
+/** 新手引导还没走完（没到站、也没跳过）：重进时接着走。卡已领且免费单已用的老块视为走完。 */
+export const guidePending = (block: OnboardingSave | undefined) =>
+  !!block && block.guide !== 'done' && !(block.pass === 'held' && block.ride === 'used')

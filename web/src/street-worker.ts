@@ -19,6 +19,7 @@ import {emitRoadDividers,jiefangBridgeheadBaseLevel} from './road-divider-profil
 import {isShizijieCrosswalkRing,isShizijieDecorSuppressed,isShizijieSignalSuppressed,touchesShizijieTile} from './shizijie-zone.ts'
 import {curbEdgeKeyCm,isWangchengTerrainTile} from './ground-repair'
 import {fitCollectorFoot} from './collector-foot'
+import {computeTactileAcrossU} from './tactile-uv'
 import * as THREE from 'three'
 import {look} from './look/config'
 import {setBakedFixes} from './baked-fixes'
@@ -68,6 +69,8 @@ function lowerHeight(x:number,z:number,base:number,terrain:number,[,corners,prof
 }
 
 const ROAD_LIFT=.03
+// Edge height (m) above the skirt foot (ground less 4 cm) below which a non-roadbed path gets no skirt.
+const SKIRT_MIN_DROP=.1
 export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,stoneRails=[],beds=[],shops=[],decor=[],curbCuts=[],lower,platform,,stationRoads,stationCuts,shoulderPlanes,layeredRoads,panels,collectorRails,patches,repairAdded,repairFlush,repairSkip,bakedPits,mouthAdded,pinchAdded,,bakedUnderpass]:Streets,ground:(x:number,z:number)=>number,rails:RailSection[]=[],signs:CrossingSign[]=[],railGround:(x:number,z:number)=>number=ground,paving?:StationPavingStyle,roadbeds=new Set<number>(),origin?:readonly [number,number], inspectSlope?:(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3)=>void, roadGraph?:RoadMarkingGraph|null, deckLine?:DeckLine, deckXyz?:Float32Array, inspectCollector?:import('./road-divider-profiles').CollectorChange){
   const xyz:number[]=[],rgb:number[]=[],sidewalk:number[]=[],road:number[]=[],mats:number[]=[],cols:number[]=[]
   const stationLevel=stationRoads?stationRoadSurface(stationRoads):null
@@ -317,19 +320,20 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
     }
     const height=[.045,.195,.072,0,.195,.06,.195][kind]+(lifted?ROAD_LIFT:0)
     const maxEdgeSq=kind===2?4:16
-    function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2){
+    const acrossU=kind===6?computeTactileAcrossU(loops):null
+    function tessellate(a:THREE.Vector2,b:THREE.Vector2,c:THREE.Vector2,ua=0,ub=0,uc=0){
       const ab=a.distanceToSquared(b),bc=b.distanceToSquared(c),ca=c.distanceToSquared(a)
       if(Math.max(ab,bc,ca)<=maxEdgeSq){
         const first=vector(a,height),second=vector(c,height),third=vector(b,height)
-        triangle(first,second,third,kind)
+        triangle(first,second,third,kind,ua,uc,ub)
         if(roadbed&&!clippedBed&&(protectedDeck||[first,second,third].some(point=>point.y-railGround(point.x,point.z)>.15))){
           for(const point of [first,second,third])point.y-=protectedDeck?.18:ROAD_LIFT
           triangle(first,third,second,3)
         }
         return
       }
-      if(bc>ab&&bc>=ca){tessellate(b,c,a);return}if(ca>ab){tessellate(c,a,b);return}
-      const mid=a.clone().lerp(b,.5);tessellate(a,mid,c);tessellate(mid,b,c)
+      if(bc>ab&&bc>=ca){tessellate(b,c,a,ub,uc,ua);return}if(ca>ab){tessellate(c,a,b,uc,ua,ub);return}
+      const mid=a.clone().lerp(b,.5),umid=(ua+ub)*.5;tessellate(a,mid,c,ua,umid,uc);tessellate(mid,b,c,umid,ub,uc)
     }
     for(const [a,b,c] of tris){
       if(clippedBed){
@@ -339,7 +343,7 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
           if(boundary.has(edgeKey(start,end)))boundaryEdges.push(new THREE.Line3(new THREE.Vector3(points[start].x,0,points[start].y),new THREE.Vector3(points[end].x,0,points[end].y)))
         }
       }
-      tessellate(points[a],points[b],points[c])
+      tessellate(points[a],points[b],points[c],acrossU?acrossU[a]:0,acrossU?acrossU[b]:0,acrossU?acrossU[c]:0)
     }
     bedDepth=0
     if(roadbed)for(const loop of loops)for(let index=0;index<loop.length;index++){
@@ -372,6 +376,26 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
         const low=first.clone(),next=second.clone();low.y=protectedDeck?first.y-.18:railGround(low.x,low.z)-.04;next.y=protectedDeck?second.y-.18:railGround(next.x,next.z)-.04
         triangle(first,second,next,3);triangle(first,next,low,3)
       }
+      }
+    }
+    // Lanes, cycle tracks and footways without a roadbed get a skirt down to the ground wherever their edge stands
+    // clear of it, so a small road over a dip reads as a slab on an embankment instead of a sheet floating in the air
+    // (IDOK-1170; the ground itself is graded up to the streets by the z-road-terrain-grade world fix).
+    if(!roadbed&&(kind===0||kind===5||kind===6))for(const loop of loops)for(let index=0;index<loop.length;index++){
+      const start=loop[index],end=loop[(index+1)%loop.length]
+      if((start.x===end.x&&(start.x===0||start.x===256))||(start.y===end.y&&(start.y===0||start.y===256)))continue
+      const length=start.distanceTo(end)
+      if(!length)continue
+      const segments=2**Math.ceil(Math.log2(Math.max(1,length/4)))
+      for(let segment=0;segment<segments;segment++){
+        const first=vector(start.clone().lerp(end,segment/segments),height),second=vector(start.clone().lerp(end,(segment+1)/segments),height)
+        // reach the lower of the ground at the edge and 1 m to either side, so the skirt also meets ground that falls away
+        const ex=(second.x-first.x)/(length/segments),ez=(second.z-first.z)/(length/segments)
+        const foot=(x:number,z:number)=>Math.min(railGround(x,z),railGround(x-ez,z+ex),railGround(x+ez,z-ex))-.04
+        const lowA=foot(first.x,first.z),lowB=foot(second.x,second.z)
+        if(Math.max(first.y-lowA,second.y-lowB)<SKIRT_MIN_DROP)continue
+        const low=first.clone(),next=second.clone();low.y=Math.min(lowA,first.y);next.y=Math.min(lowB,second.y)
+        triangle(first,second,next,3);triangle(first,next,low,3)
       }
     }
     if(kind===1)for(const loop of loops)for(let i=0;i<loop.length;i++){

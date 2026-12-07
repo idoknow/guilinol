@@ -906,16 +906,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   // 站在露天（校园、围合院子）看到的是墙的正面、头顶无顶；射线取 2.8 m 高，越过只有单面的围墙和栏杆，
   // 否则整个校园都会被围墙背面判成室内。
   const SHELL_REACH=90,SHELL_ROOM=40,SHELL_BACKS=6,SHELL_DIRS=Array.from({length:8},(_,i)=>({x:Math.cos(i*Math.PI/4+.2),z:Math.sin(i*Math.PI/4+.2)}))
-  function insideLandmarkShell(x:number,floor:number,z:number){
-    if(worldLocked)return false
-    let maxReach=0
-    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
-      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
-      if(diag>maxReach)maxReach=diag
-    }
-    if(!maxReach)return false
-    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
-    const y=floor+2.8
+  function probeLandmarkShellAt(x:number,y:number,z:number,reach:number,room:number){
     segmentRay.origin.x=x;segmentRay.origin.y=y;segmentRay.origin.z=z;segmentRay.dir.y=0
     let back=0,walls=0,left=SHELL_DIRS.length
     for(const dir of SHELL_DIRS){
@@ -930,6 +921,21 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(walls<SHELL_DIRS.length)return false
     upRay.origin.x=x;upRay.origin.y=y;upRay.origin.z=z
     return !!world.castRay(upRay,SHELL_REACH,false,undefined,undefined,capsule,undefined,landmarkFilter)
+  }
+  function insideLandmarkShell(x:number,floor:number,z:number){
+    if(worldLocked)return false
+    let maxReach=0
+    for(const b of landmarkBounds.values())if(x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ){
+      const diag=Math.hypot(b.maxX-b.minX,b.maxZ-b.minZ)
+      if(diag>maxReach)maxReach=diag
+    }
+    if(!maxReach)return false
+    const reach=Math.max(SHELL_REACH,maxReach),room=Math.max(SHELL_ROOM,maxReach)
+    if(probeLandmarkShellAt(x,floor+2.8,z,reach,room))return true
+    // 低矮一层空心壳/夹层（顶板低于 floor+2.8m）：先确认头顶有近距地标顶板，再在胸口高度判定，避免误伤露天围墙。
+    upRay.origin.x=x;upRay.origin.y=floor+1.2;upRay.origin.z=z
+    const lowCeil=world.castRay(upRay,2.0,false,undefined,undefined,capsule,undefined,landmarkFilter)
+    return !!lowCeil&&probeLandmarkShellAt(x,floor+1.2,z,reach,room)
   }
   function withinBounds(x:number,z:number){
     return inRegion(manifest,x,z)
@@ -1001,14 +1007,15 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const ground=surface(x,z,'ground')
     return !!ground&&Math.abs(ground.y-footY)<1.2&&(wet(x,z)||ground.slope>Math.PI/4)
   }
-  function findFlatGround(east:number,south:number){
+  function findFlatGround(east:number,south:number,opts?:{exclude?:(x:number,z:number)=>boolean,allowEnclosed?:boolean}){
     if(worldLocked)return null
-    type Spot={x:number,y:number,z:number,rule:string,score:number}
+    type Spot={x:number,y:number,floor:number,z:number,rule:string,score:number}
     let best:Spot|null=null,steep:Spot|null=null,enclosed:Spot|null=null
+    const allowEnclosed=opts?.allowEnclosed!==false
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||opts?.exclude?.(x,z)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
       const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
@@ -1016,13 +1023,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
-      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
+      const spot={x,y,floor,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
       // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
       if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
       if(!best||spot.score<best.score)best=spot
     }
-    return best??steep??enclosed
+    return best??steep??(allowEnclosed?enclosed:null)
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   let gateFooting:R.Collider|null=null
@@ -1263,7 +1270,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},

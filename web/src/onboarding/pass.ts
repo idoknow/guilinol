@@ -3,7 +3,7 @@
  * 写盘走 persistSaveSync，写盘后 cloud-session 会照常同步云档。
  */
 import {cloneSave,getActiveSaveSnapshot,persistSaveSync} from '../game/save.ts'
-import {freeRidePending,newcomerBlock,passHeld,type OnboardingSave} from './save-block.ts'
+import {freeRidePending,guidePending,newcomerBlock,passHeld,type OnboardingSave} from './save-block.ts'
 
 export const PASS_NAME = 'Guilin Pass'
 
@@ -33,6 +33,8 @@ export function beginNewcomer(now = Date.now()):boolean {
 
 export const hasPass = ()=>passHeld(block())
 export const freeRideAvailable = ()=>freeRidePending(block())
+/** 引导还没走完：退出重进要接着走 */
+export const guideUnfinished = ()=>guidePending(block())
 
 /** 柜台领卡。已经有卡返回 false（老玩家 / 领过了）。 */
 export function claimPass(now = Date.now()):boolean {
@@ -44,4 +46,10 @@ export function claimPass(now = Date.now()):boolean {
 export function spendFreeRide(now = Date.now()):boolean {
   if(!freeRideAvailable()) return false
   return write(next=>{next.ride = 'used'},now)
+}
+
+/** 引导到站或跳过：记为走完，之后重进不再接着引导（卡没领的话到达厅柜台仍有领取键）。 */
+export function finishGuide(now = Date.now()):boolean {
+  if(!guideUnfinished()) return false
+  return write(next=>{next.guide = 'done'},now)
 }
