@@ -3,6 +3,8 @@ import { Bucket, Kit } from '../../../kit.ts'
 import { groundHeight } from '../../terrain.ts'
 import type { ParkMod } from '../../mods/host.ts'
 import flow from './flow.ts'
+import { stormOrbitYaw } from './seat.ts'
+import { stormSpin } from '../../lands/pirate/rides.ts'
 
 const EGG = { x: 44.5, z: -19 }
 const PHOTO = { x: 40, z: -21 }
@@ -11,7 +13,7 @@ const BRASS = 0xd7a434
 
 const mod: ParkMod = {
   id: 'pirate.storm',
-  flow,
+  flow: { ...flow, camera: { ...flow.camera, orbitYaw: stormOrbitYaw(stormSpin) } },
   mount(ctx) {
     const bucket = new Bucket()
     const k = new Kit(bucket)

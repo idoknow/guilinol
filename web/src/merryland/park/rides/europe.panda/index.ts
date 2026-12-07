@@ -82,7 +82,10 @@ function mount(ctx: ModCtx): ModInstance {
   }
   const geo = bucket.build()!
   const group = new THREE.Group()
-  group.add(new THREE.Mesh(geo, ctx.toon.slot('cutout', geo)))
+  const mesh = new THREE.Mesh(geo, ctx.toon.slot('cutout', geo))
+  // 螺旋坡道段短（< 1 m），过不了近圈挡镜筛：自报进 player 挡镜网格，环绕吊臂在坡面 / 扶手前收臂（不加绘制）
+  mesh.userData.mldCamOcc = true
+  group.add(mesh)
   group.userData.exitHook = photo
   group.userData.easterEgg = { ...knocker, kind: 'panda-knocker' }
   const props = [knocker, photo, standard].map(({ x, z }) => ({

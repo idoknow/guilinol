@@ -10,6 +10,9 @@
  *   第一视角就是座位眼位（含隧道 / 下沉段），不抬。
  * - 环绕吊臂不穿壳（V2 上下客验收）：同跟拍一套体块三角（player.rideArm → cam-clear.armReach）求臂最多伸多长，
  *   BoomSmoother 平滑收放、相机进了挡区当帧退出 —— 站台棚 / 挑檐 / 立面挡在臂上就收到壳前，镜头到人的线段不穿壳。
+ * - 环绕首选角 = ORBIT_TRAIL（V2-CAMFIX，步行参观类项目在 flow.camera.orbitYaw 里返回它）：吊臂缓跟到眼位行进方向后方（牵绳锚点，弯内侧），
+ *   转弯跟着转、不吊在墙外 / 厅外；没走动过 = 座位后方。拖开 / 缓回规则同首选角。没配的项目照旧（世界系定向）。
+ * - 第一视角近裁面抬到 FIRST_NEAR_M（V2-CAMFIX 近体剔除）：贴脸的邻座手臂 / 前排头发 / 椅背顶不再糊满屏；环绕 / 离座恢复原值。
  * - 离座走线上（frame 给 feet）：环绕镜头中心另不低于脚下台面 + CAM_GROUND_M（甲板 / 出口坡；第一视角 = 人眼，本就高于台面，不套下限）；
  *   环绕臂收到 ≤ WALK_ORBIT_M（跟拍最近档），吊在人身后看他沿台沿 / 走道走，不伸进船体 / 飞椅这类不进镜头三角的活动件。
  */
@@ -28,6 +31,12 @@ export interface RideCamPlayer {
 }
 
 export type RideCamMode = 'first' | 'orbit'
+
+/**
+ * 环绕首选角特值（V2-CAMFIX）：orbitYaw 返回它 = 「吊在眼位行进方向后方」（步行参观 / 廊内走线类项目用）。
+ * 用 NaN 当特值：其余非有限值照旧当「无首选角」，旧项目不受影响。
+ */
+export const ORBIT_TRAIL = Number.NaN
 
 export interface RideCameraOptions {
   readonly mode?: RideCamMode
@@ -65,6 +74,15 @@ const ORBIT_RETURN_IDLE_S = 1.2
 const ORBIT_FOLLOW_K = 3
 const ORBIT_RETURN_K = 2
 const ORBIT_DONE_RAD = 0.02
+/**
+ * ORBIT_TRAIL 走向取样（米）：锚点用 orbitM 长的「牵绳」拖在眼位后面（超长才拖、沿绳向收），走向 = 锚点 → 眼位；
+ * 离锚点 ≥ STEP 才更新走向（停着保持）；超出绳长 JUMP 以上视为瞬移只换锚点。
+ * 牵绳而非切线：转弯 / 螺旋坡上锚点落在走过的路线弦上（弯内侧），吊臂沿弦伸 orbitM 正好回到走过的路上，不从切线甩出弯外进墙。
+ */
+const TRAIL_STEP_M = 0.05
+const TRAIL_JUMP_M = 3
+/** 第一视角近裁面（米）：只抬不降（原值更大就用原值）。 */
+const FIRST_NEAR_M = 0.3
 /** 离座走线上环绕臂上限（米）= 跟拍最近档（梦幻旅程馆内 orbitM 同值）。 */
 const WALK_ORBIT_M = MLD_PLAYER.followMin
 
@@ -108,6 +126,14 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   /** 进座前的 FOV（离座缓回它）与过渡起点 FOV。 */
   let fov0 = camera.fov
   let fromFov = camera.fov
+  /** 进座前的近裁面（离座 / 环绕恢复它）。 */
+  let near0 = camera.near
+  /** ORBIT_TRAIL：走向锚点（水平）与最近走向（同 player.yaw 口径的吊臂角 = 行进方向反向）。 */
+  let anchorX = 0
+  let anchorZ = 0
+  let anchorOk = false
+  let head = 0
+  let headOk = false
   const fromP = new THREE.Vector3()
   const fromQ = new THREE.Quaternion()
   const dir = new THREE.Vector3(0, 0, -1)
@@ -120,6 +146,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   const arm: ArmQuery = { lx: 0, ly: 0, lz: 0, bx: 0, by: 0, bz: 0, boom: 0, feetY: 0, rx: 0, ry: 0, rz: 0, ux: 0, uy: 0, uz: 0 }
   const armHit = newArmHit()
   const boom = new BoomSmoother(6)
+  /** 验收探针（?verify）：最近一帧的座位眼位（世界系）、臂长、模式（0 第一视角 / 1 环绕）；截图脚本读 globalThis.__mldRideEye。 */
+  const dbg = typeof location !== 'undefined' && /[?&]verify\b/.test(location.search) ? new Float64Array(5) : null
+  if (dbg) (globalThis as Record<string, unknown>).__mldRideEye = dbg
   /** 进座 / 切到环绕后的第一帧：臂长直接落到查壳结果（不从 orbitM 慢收，免得头几帧在壳里）。 */
   let snapBoom = true
   const ease = (k: number) => k * k * (3 - 2 * k)
@@ -127,6 +156,7 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
   const baseYaw = () => Math.atan2(-dir.x, -dir.z)
   const getPref = (): number | null => {
     const v = pref?.() ?? null
+    if (v !== null && Number.isNaN(v)) return headOk ? head : baseYaw()
     return v !== null && Number.isFinite(v) ? v : null
   }
 
@@ -143,6 +173,12 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
     fromP.copy(camera.position)
     fromQ.copy(camera.quaternion)
     fromFov = camera.fov
+  }
+
+  function setNear(v: number): void {
+    if (Math.abs(camera.near - v) < 1e-4) return
+    camera.near = v
+    camera.updateProjectionMatrix()
   }
 
   function setFov(v: number): void {
@@ -180,6 +216,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       if (!Number.isFinite(player.yaw)) player.yaw = 0
       yaw0 = player.yaw
       pitch0 = 0
+      // 先清牵绳锚点再取偏好航向：在座重入时 getPref 不读上一段残留的 head
+      anchorOk = false
+      headOk = false
       if (mode === 'first') {
         player.pitch = 0
         touched = false
@@ -192,6 +231,8 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         player.pitch = ORBIT_PITCH
         resetOrbit()
       }
+      // 已在座上直接重入（换座 / 切阶段）：near 已被第一视角抬过，不当基准
+      if (!active) near0 = camera.near
       active = true
       // 离座缓回途中又上座：沿用原 FOV，别把半途值当基准
       if (outU >= 1) fov0 = camera.fov
@@ -207,6 +248,9 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       returning = false
       idle = 0
       hasLast = false
+      anchorOk = false
+      headOk = false
+      setNear(near0)
       snapshot()
       outU = 0
     },
@@ -243,6 +287,23 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
       const ex = eye.x
       const ey = eye.y + eyeY + MLD_PARK_Y
       const ez = eye.z
+      const hx = ex - anchorX
+      const hz = ez - anchorZ
+      const hd = Math.hypot(hx, hz)
+      const leash = Math.max(TRAIL_STEP_M, orbitM)
+      if (!anchorOk || !(hd <= leash + TRAIL_JUMP_M)) {
+        anchorX = ex
+        anchorZ = ez
+        anchorOk = true
+      } else if (hd >= TRAIL_STEP_M) {
+        head = Math.atan2(-hx, -hz)
+        headOk = true
+        if (hd > leash) {
+          anchorX = ex - (hx * leash) / hd
+          anchorZ = ez - (hz * leash) / hd
+        }
+      }
+      setNear(mode === 'first' ? Math.max(near0, FIRST_NEAR_M) : near0)
       if (mode === 'first') {
         const horiz = Math.hypot(dir.x, dir.z)
         const tilt = Math.atan2(dir.y, horiz)
@@ -318,6 +379,13 @@ export function createRideCamera(camera: THREE.PerspectiveCamera, player: RideCa
         }
         toP.set(ex + bx * reach, ey + by * reach, ez + bz * reach)
         euler.set(player.pitch, player.yaw, 0)
+        if (dbg) dbg[3] = reach
+      }
+      if (dbg) {
+        dbg[0] = ex
+        dbg[1] = ey
+        dbg[2] = ez
+        dbg[4] = mode === 'first' ? 0 : 1
       }
       // 下限只管环绕（第一视角 = 人眼，站着 / 坐着都高于台面）：地形口径；离座走线上再加脚下台面 + 余量（甲板高于地形时地形下限管不到）
       let floor = -Infinity

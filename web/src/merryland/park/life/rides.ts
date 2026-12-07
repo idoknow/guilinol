@@ -15,6 +15,7 @@ import { Bucket, Kit } from '../../kit.ts'
 import { createToonMaterial, type ToonSet } from '../style/toon.ts'
 import { rideMoving, type BigRideId } from './ride-phase.ts'
 import { mergeRideGeos } from './ride-merge.ts'
+import { stationT } from '../cam-clear.ts'
 
 export * from './ride-phase.ts'
 
@@ -36,6 +37,8 @@ const statics = new WeakMap<object, Bucket>()
 /** 末位骨留给静态件。 */
 const STATIC_BONE = RIDE_MAX_BONES - 1
 
+/** V2-CAMFIX：按停站位姿登记进镜头三角的动骨（海盗船船身 / 高空飞翔太阳冠转盘；player.occRigRegister 消费 userData.mldRideOcc）。 */
+export const RIDE_OCC_TAGGED: readonly BigRideId[] = ['pirateShip', 'flyingTower']
 /**
  * IDOK-644：大设施的静态塔架画进这个桶（`p.k.on(rideStatic(b))`，坐标仍是园区规划系）。
  * 原因：会动的骨常画，塔架却在 solid 桶随簇流式（中环外换远景代理） → 远看只剩绳子 / 吊舱悬空（「设备隐身」）。
@@ -127,7 +130,10 @@ export function finishRideLayer(b: object, toon: ToonSet): RideLayer {
   const bones = Array.from({ length: RIDE_MAX_BONES }, () => new THREE.Matrix4())
   const local = new THREE.Matrix4()
   const sphere = new THREE.Sphere()
+  /** 最近一次 step 的时刻（镜头三角停站门控 live() 读它，与骨矩阵同一时钟）。 */
+  let now = 0
   const step = (t: number) => {
+    now = t
     for (let i = 0; i < list.length; i++) {
       local.identity()
       list[i].pose(t, local)
@@ -175,6 +181,21 @@ export function finishRideLayer(b: object, toon: ToonSet): RideLayer {
   mesh.receiveShadow = false
   mesh.matrixAutoUpdate = false
   mesh.updateMatrix()
+  // V2-CAMFIX：船身 / 飞翔转盘按停站位姿进镜头三角（m = 骨局部 → 网格局部 = rest × pose(首段停站窗中点)），开走时 live() = false 停用。
+  // 飞翔转盘每圈停站角差 −6°（FLY_TURN mod 2π），但箍 / 花瓣是 8 / 16 重对称、周向连续的环，三角面位置与停站角无关。
+  const occ: { bone: number; m: Float32Array; live: () => boolean }[] = []
+  const rest = new THREE.Matrix4()
+  list.forEach((e, i) => {
+    // 只收动骨槽（末位 STATIC_BONE 是静态件，骨矩阵不随 pose 走）
+    if (i >= STATIC_BONE || !RIDE_OCC_TAGGED.includes(e.ride) || !geos.some(g => g.bone === i)) return
+    const ride = e.ride
+    const ts = stationT(t => rideMoving(ride, t))
+    if (ts === null) return
+    local.identity()
+    e.pose(ts, local)
+    occ.push({ bone: i, m: Float32Array.from(rest.multiplyMatrices(e.rest, local).elements), live: () => !rideMoving(ride, now) })
+  })
+  if (occ.length) mesh.userData.mldRideOcc = occ
   step(0)
   return { mesh, triangles: count / 3, step, movingInView, seatOf }
 }

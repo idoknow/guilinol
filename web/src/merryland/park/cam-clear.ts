@@ -387,6 +387,27 @@ export const RIG_OCC_CELL_M = 24
 /** 骨骼网格每块最多三角（超了同格再分块）。 */
 export const RIG_OCC_MAX_TRIS = 2048
 
+/** 停站位姿扫描步长 / 时长（秒）：确定性步进，至多 STATION_SCAN_S / STATION_STEP_S 步，只在构建时跑一次。 */
+export const STATION_STEP_S = 0.05
+export const STATION_SCAN_S = 240
+
+/**
+ * 动骨的停站时刻（V2-CAMFIX：船身 / 飞翔转盘按这一刻的位姿进镜头三角）：[0, scan) 内第一段连续停站窗的中点；
+ * 扫描内一直在动 = null（不登记）；从 0 起一直停 = 0。
+ */
+export function stationT(moving: (t: number) => boolean, step = STATION_STEP_S, scan = STATION_SCAN_S): number | null {
+  if (!(step > 0) || !(scan > 0) || !Number.isFinite(step + scan)) return null
+  const n = Math.min(1e6, Math.round(scan / step))
+  let from = -1
+  for (let i = 0; i < n; i++) {
+    const t = i * step
+    if (!moving(t)) {
+      if (from < 0) from = t
+    } else if (from >= 0) return (from + t - step) / 2
+  }
+  return from >= 0 ? from : null
+}
+
 interface RigOccGroup {
   readonly bone: number
   readonly m: ArrayLike<number> | null
@@ -807,6 +828,34 @@ export function armReach(q: ArmQuery, foot: FootprintIndex | null, tris: TriCast
 
 /** 相机中心离地下限（米，地面 / 桥面 / 压顶矮墙顶；§7-4「镜头点 y ≥ 地面高 + 0.5」）。 */
 export const CAM_GROUND_M = 0.5
+
+/**
+ * V2-CAMFIX 排队 / 上下客跟拍（玩家被乘坐流程接管、人群贴身前后站）：吊臂俯角至少 CROWD_PITCH（rad，负 = 俯视），
+ * 镜头从人群头顶斜上方看人，不平着钻进身后游客的身体 / 头发；臂同时收到最短档（crowdBoom）。
+ * followMin 3.2 m × sin 0.45 → 镜头离脚 ≈ 1.45 + 1.39 = 2.84 m（高过游客头顶 1.9 m，廊下 / 屋檐下 ≤ 3.5 m 也放得下）；
+ * 臂上离注视点 1.5 m 处（身后第一位游客）高 ≈ 1.45 + 1.5·tan 0.45 = 2.17 m，臂线从后面人头顶上过。
+ */
+export const CROWD_PITCH = -0.45
+/** 俯角封顶缓动速率（1/s）：进队 / 出队时镜头缓抬 / 缓放，不跳。 */
+export const CROWD_PITCH_K = 4
+
+/** 俯角封顶逐帧缓动：cap 朝 on ? CROWD_PITCH : free 走（free = 不封顶时的上限，取玩家仰视上限）。dt ≤ 0 不推进。 */
+export function crowdPitchCap(cap: number, on: boolean, free: number, dt: number): number {
+  const goal = on ? CROWD_PITCH : free
+  if (!Number.isFinite(cap)) return goal
+  if (!(dt > 0)) return cap
+  return cap + (goal - cap) * (1 - Math.exp(-CROWD_PITCH_K * Math.min(dt, 0.25)))
+}
+
+/**
+ * 俯角封顶同步收臂：cap 从 free 走到 CROWD_PITCH 的进度 w ∈ [0, 1]，臂长从 boom 线性收到 min(boom, near)。
+ * 只压俯角不收臂时，6.5 m 臂 × 俯角把镜头顶进廊顶 / 屋檐，被顶棚让位拉回后反而贴到后脑勺。cap 非有限 = 不收。
+ */
+export function crowdBoom(boom: number, near: number, cap: number, free: number): number {
+  const span = free - CROWD_PITCH
+  const w = span > 0 && Number.isFinite(cap) ? Math.min(1, Math.max(0, (free - cap) / span)) : 0
+  return boom + (Math.min(boom, near) - boom) * w
+}
 /** 相机中心离水面下限（米，同旧版）。 */
 export const CAM_WATER_M = 0.3
 /** 沿臂每米「被地形抬高」的增量上限：匀坡 ≤ 0.85 + 仰视 0.48 都在内；压顶矮墙（0.62 落在一步 0.35 m 里）、桥面边、陡坎超过。 */

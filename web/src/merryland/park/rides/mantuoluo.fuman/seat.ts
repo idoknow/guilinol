@@ -23,6 +23,8 @@ export function floorY(x: number, z: number) {
 }
 export const CAPACITY = 20
 const spacing = 1.7
+/** 第一视角前视距离（米，沿走线）：折返排 1.72 m 排距内就看向下一排。 */
+const LOOK_AHEAD = 2.4
 const duration = rideDuration(60)
 type Point = readonly [number, number, number]
 
@@ -63,11 +65,20 @@ export const tourSeat: SeatFn = (_t, out, fwd, ctx) => {
   const train = (CAPACITY - 1) * spacing
   const distance = train - slot * spacing + u * (length - train)
   const p = sample(distance)
-  const behind = sample(distance - 0.65), ahead = sample(distance + 0.65)
+  // 视线看前方 LOOK_AHEAD 处的走线点（V2-CAMFIX）：折返排到头前就转向下一排 / 梯口，不再贴着端墙 0.6 m 看满屏墙。
+  const ahead = sample(distance + LOOK_AHEAD)
   out.set(p.x, p.y, p.z)
-  // 平座横行的一段转头朝湖，其余转角按前后各半步的弦方向平滑。
+  // 平座横行的一段转头朝湖，其余按前视点方向平滑。
   const view = Math.max(0, Math.min(1, (distance - ends[viewStart]) / 0.9, (ends[viewStart + 1] - distance) / 0.9))
-  fwd.set((ahead.x - behind.x) * (1 - view) + Math.sin(HALL_YAW) * view, 0,
-    (ahead.z - behind.z) * (1 - view) + Math.cos(HALL_YAW) * view)
+  // 走线末端前视点收拢到脚下：退回身后半步的弦方向
+  let ax = ahead.x - p.x, az = ahead.z - p.z
+  if (Math.hypot(ax, az) < 0.3) {
+    const behind = sample(distance - 0.65)
+    ax = p.x - behind.x
+    az = p.z - behind.z
+  }
+  const an = Math.hypot(ax, az) || 1
+  fwd.set(ax / an * (1 - view) + Math.sin(HALL_YAW) * view, 0,
+    az / an * (1 - view) + Math.cos(HALL_YAW) * view)
   return true
 }

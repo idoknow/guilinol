@@ -130,3 +130,18 @@ test('实际迷宫和单向出口分流，两件陈设落在无障碍路肩', as
   item.dispose()
   mat.dispose()
 })
+
+test('V2-CAMFIX 视线提前看路：底层走向后廊拐角时不正对后墙（拐前已转向下一段）', () => {
+  const local = castleSeat(new THREE.Matrix4())
+  const eye = new THREE.Vector3(), dir = new THREE.Vector3()
+  let near = 0
+  for (let i = 0; i <= DURATION * 20; i++) {
+    const t = i / 20
+    assert.ok(local(t, eye, dir, { slot: 0, stage: 'ride', rideT: t }))
+    // 底层两侧沿 x = ±2.2 / ±4.4 纵廊走到后廊 z = -0.55 拐角前 0.6 m 内
+    if (eye.y > 3 || eye.z > 0.05 || eye.z < -0.5) continue
+    near++
+    assert.ok(dir.z > -0.8, `t=${t} 眼位 (${eye.x.toFixed(2)}, ${eye.z.toFixed(2)}) 正对后墙：dir.z=${dir.z.toFixed(3)}`)
+  }
+  assert.ok(near >= 10, `拐角前采样过少：${near}`)
+})

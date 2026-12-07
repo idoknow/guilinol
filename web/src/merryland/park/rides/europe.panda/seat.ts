@@ -93,15 +93,17 @@ export function pandaSeat(frame: Frame): SeatFn {
     const end = midEnd + (exitDistance - start + ring.length) % ring.length
     const u = Math.min(1, Math.max(0, seconds / DURATION))
     let d: number
-    if (u < 1 / 3) d = -enter.length + (start + enter.length) * u * 3
+    // 闸口依次放行：同速前进、各自在 1/3 处到 start，已放行的前后恒隔整数个 headway（原线性散开头 5 s 间距 < 0.6 m，镜头钻进前一人头里）
+    if (u < 1 / 3) d = Math.max(-enter.length, start - (ring.length + enter.length) * (1 - u * 3))
     else if (u < 2 / 3) d = start + ring.length * (u * 3 - 1)
     else d = midEnd + (end + leave.length - midEnd) * (u * 3 - 2)
     sample(d, end, eye)
     sample(d + 0.85, end, ahead)
     sample(d - 0.85, end, behind)
     fwd.subVectors(ahead, behind).normalize()
-    // 门前可仰看钟楼；进门后视线沿弯道，环绕 / 自由看交给通用相机。
-    fwd.y = 0.55 * Math.max(0, 1 - (d + enter.length) / 2) + fwd.y * 0.4
+    // 门前略仰看钟楼（V2-CAMFIX：0.55 → 0.2，闸口候放行时仰 29° 会把螺旋坡底压满上半屏）；进门后视线沿弯道，环绕 / 自由看交给通用相机。
+    // 上坡视线放平（坡度抬头会把上一层坡底压进上半屏），下坡照旧随坡低头
+    fwd.y = 0.2 * Math.max(0, 1 - (d + enter.length) / 2) + Math.min(0, fwd.y) * 0.4
     eye.y += EYE
     // 横桥正中向魔镜偏转，保持向前分量；桥的两端自然回到行进方向。
     const fromCenter = Math.hypot(eye.x - frame.x, eye.z - frame.z)
