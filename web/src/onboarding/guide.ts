@@ -1,6 +1,6 @@
 import './guide.css'
 import {hits} from '../input/keymap'
-import {isGlobalHotkeyBlocked,isModalOrOverlayOpen} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {creatorStage} from '../ui/creator-stage'
 import {currentAvatar} from '../walk/character'
 import {defaultAvatar,type Avatar} from '../../../lib/avatar'
@@ -124,7 +124,8 @@ export function createNewcomerGuide(host:NewcomerHost, mode:'guide'|'counter'):N
     })
   }
   const onKey = (event:KeyboardEvent)=>{
-    if(event.repeat||claiming||!hits(event.code,'interact')||isGlobalHotkeyBlocked(event.target)) return
+    // 到达厅自己就是 indoor：只拦真正的弹层，不拦厅内交互（IDOK-1176 返修）
+    if(event.repeat||claiming||!hits(event.code,'interact')||isGlobalHotkeyBlocked(event.target,{ignoreIndoor:true})) return
     if(hasPass()||!nearCounter()) return
     event.preventDefault(); event.stopImmediatePropagation(); claim()
   }
