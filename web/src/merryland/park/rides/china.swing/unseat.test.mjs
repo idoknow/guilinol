@@ -75,7 +75,7 @@ test('桌面档 48 座双停角离座走线全检', { timeout: 180000 }, async (
   await verifyTier(DESK)
 })
 
-test('移动档 16 座双停角离座走线全检', { timeout: 180000 }, async () => {
+test('移动档 48 座双停角离座走线全检', { timeout: 180000 }, async () => {
   await verifyTier(MOB)
 })
 
