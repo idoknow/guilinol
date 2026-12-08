@@ -33,12 +33,12 @@ interface MascotPalette {
 /** Costume top id -> palette. Shapes are shared; a new costume colourway is one entry here + one catalog item. */
 export const MASCOT_SUITS: Readonly<Record<string, MascotPalette>> = {
   top_naiwa_suit: {
-    body: '#fdcd2e',
+    body: '#f6c22e',
     belly: '#f2e4c6',
-    limb: '#5e4d2b',
-    limbDark: '#43371f',
-    iris: '#8ccd58',
-    irisRim: '#2e4a1c',
+    limb: '#665234',
+    limbDark: '#4a3a22',
+    iris: '#8ba955',
+    irisRim: '#3f5226',
     pupil: '#101410',
     mouth: '#4a3618',
   },
@@ -76,18 +76,17 @@ const PROFILE: readonly (readonly [number, number, number, number, number])[] = 
   [1.072, 0.384, 0.298, 0.318, 0],
   [1.161, 0.372, 0.248, 0.315, 0],
   [1.25, 0.352, 0.212, 0.31, 0],
-  [1.33, 0.327, 0.212, 0.3, 0],
-  [1.4, 0.3, 0.222, 0.285, 0],
-  [1.465, 0.274, 0.25, 0.265, 0],
-  [1.525, 0.252, 0.285, 0.245, 0],
-  [1.575, 0.234, 0.288, 0.226, 0],
-  [1.625, 0.216, 0.262, 0.205, 0],
-  [1.675, 0.194, 0.214, 0.18, 0],
-  [1.72, 0.165, 0.162, 0.152, 0],
-  [1.755, 0.126, 0.108, 0.117, 0],
-  [1.78, 0.076, 0.056, 0.072, 0],
-  [1.792, 0.035, 0.022, 0.03, 0],
-  [1.796, 0, 0, 0, 0],
+  [1.322, 0.33, 0.18, 0.313, 0],
+  [1.393, 0.268, 0.168, 0.296, 0],
+  [1.465, 0.221, 0.174, 0.27, 0],
+  [1.518, 0.198, 0.197, 0.245, 0],
+  [1.572, 0.186, 0.209, 0.218, 0],
+  [1.607, 0.177, 0.2, 0.202, 0],
+  [1.65, 0.168, 0.185, 0.18, 0],
+  [1.697, 0.152, 0.163, 0.15, 0],
+  [1.75, 0.116, 0.118, 0.1, 0],
+  [1.772, 0.07, 0.07, 0.06, 0],
+  [1.786, 0, 0, 0, 0],
 ]
 
 function catmull(t: number, ch: number): number {
@@ -411,6 +410,15 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     limb = C(pal.limb),
     limbDark = C(pal.limbDark)
   const mix = (a: T.Color, c: T.Color, f: number) => a.clone().lerp(c, Math.min(1, Math.max(0, f)))
+  // lemon toward the crown, golden mid-body, warm amber toward the bottom (sampled from the reference four-view)
+  const crown = new T.Color('#fcd24a'),
+    amber = new T.Color('#e9a926')
+  const bodyAt = (y: number) => {
+    const c = body.clone()
+    if (y > 1.15) c.lerp(crown, smooth(1.15, 1.6, y))
+    else c.lerp(amber, smooth(0.95, 0.55, y))
+    return c
+  }
 
   // Body egg: 70 rings x 56 segments, poles single vertices (the seam wraps, so normals stay smooth).
   {
@@ -424,7 +432,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       const count = i === 0 || i === ringsN ? 1 : segs
       for (let j = 0; j < count; j++) {
         const p = bodyPoint(t, (j / segs) * Math.PI * 2)
-        ring.push(b.vert(p, body, bodyWeights(p), 0, 1, R_BODY))
+        ring.push(b.vert(p, bodyAt(p.y), bodyWeights(p), 0, 1, R_BODY))
       }
       rings.push(ring)
     }
@@ -463,7 +471,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       radii,
       segs: 24,
       up: new T.Vector3(0, 0, 1),
-      color: u => mix(body, limb, smooth(0.93, 1.0, u)),
+      color: (u, p) => mix(bodyAt(p.y), limb, smooth(0.93, 1.0, u)),
       weights: u => armW(u),
       region: R_ARM,
     })
@@ -552,7 +560,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       radii,
       segs: 24,
       caps: [true, true],
-      color: (_u, p) => mix(body, limb, smooth(0.15, 0.085, p.y)),
+      color: (_u, p) => mix(bodyAt(p.y), limb, smooth(0.15, 0.085, p.y)),
       weights: (_u, p) => legW(p.y),
       region: R_BODY,
     })
@@ -560,7 +568,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       const t = smooth(CANON.ball.z - 0.03, CANON.ball.z + 0.03, p.z)
       return {[`foot${sfx}`]: 1 - t, [`ball${sfx}`]: t}
     }
-    const footCol = (p: T.Vector3) => mix(limb, limbDark, smooth(0.04, 0.0, p.y) * 0.6)
+    const footCol = (p: T.Vector3) => mix(new T.Color('#8f6c38'), limbDark, smooth(0.05, 0.0, p.y) * 0.7)
     const turn = 0.2 // ~11 degrees, toes out
     const X = new T.Vector3(side * Math.sin(turn), 0, Math.cos(turn)),
       Y = new T.Vector3(0, 1, 0),
@@ -611,9 +619,9 @@ function buildSuit(b: Builder, pal: MascotPalette) {
   // Molded eyes: glossy bulging eyeballs conforming to the head, pupils set a touch up and inward (a lively, attentive
   // look), a bright iris ring and two wet catch-lights.
   for (const side of [1, -1]) {
-    const cx = 0.114 * side,
-      cy = 1.65,
-      R = 0.056
+    const cx = 0.109 * side,
+      cy = 1.663,
+      R = 0.048
     const {n: n0} = onBody(cx, cy)
     const tx = new T.Vector3(0, 1, 0).cross(n0).normalize(),
       ty = new T.Vector3().crossVectors(n0, tx).normalize()
@@ -622,8 +630,8 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     const RN = 22,
       SN = 44
     const lift = (rho: number) => 0.002 + 0.02 * Math.sqrt(Math.max(0, 1 - rho * rho)) // bulging eyeball
-    const pupil = {x: -0.07 * side * Math.sign(tx.x || 1), y: 0.06}
-    const irisHi = C(pal.iris).lerp(new T.Color('#e3f29a'), 0.45),
+    const pupil = {x: 0.05 * side * Math.sign(tx.x || 1), y: -0.17} // sits a touch low and outward, as in the reference
+    const irisHi = C(pal.iris).lerp(new T.Color('#c4d68a'), 0.35),
       irisLo = C(pal.iris),
       pupilC = C(pal.pupil),
       rimC = C(pal.irisRim)
@@ -645,9 +653,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         const col =
           rho > 0.93
             ? rimC.clone()
-            : dp < 0.58
-              ? pupilC.clone()
-              : mix(irisHi, irisLo, smooth(0.58, 0.86, dp)).lerp(rimC, smooth(0.84, 0.93, rho) * 0.6)
+            : mix(irisHi, irisLo, smooth(0.5, 0.86, dp)).lerp(rimC, smooth(0.84, 0.93, rho) * 0.6)
         ring.push(b.vert(p, col, {head: 1}, 1, 0, R_EYE))
       }
       rings.push(ring)
@@ -665,6 +671,48 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         }
       }
     }
+    // pupil: its own disc laid on the dome, so its edge stays round wherever it sits
+    {
+      const PR = 0.52,
+        PS = 36
+      const at = (u: number, v: number, extra: number) => {
+        const q = centre
+          .clone()
+          .addScaledVector(tx, u * R)
+          .addScaledVector(ty, v * R)
+        const hs = onBody(q.x, q.y)
+        return hs.p.addScaledVector(hs.n, lift(Math.hypot(u, v)) + extra)
+      }
+      const rings: number[][] = [[b.vert(at(pupil.x, pupil.y, 0.0007), pupilC, {head: 1}, 1, 0, R_EYE)]]
+      for (const k of [0.5, 1]) {
+        const ring: number[] = []
+        for (let j = 0; j < PS; j++) {
+          const a = (j / PS) * Math.PI * 2
+          ring.push(
+            b.vert(
+              at(pupil.x + Math.cos(a) * PR * k, pupil.y + Math.sin(a) * PR * k, 0.0007),
+              pupilC,
+              {head: 1},
+              1,
+              0,
+              R_EYE,
+            ),
+          )
+        }
+        rings.push(ring)
+      }
+      for (let i = 0; i + 1 < rings.length; i++)
+        for (let j = 0; j < PS; j++) {
+          const A = rings[i],
+            B = rings[i + 1],
+            j1 = (j + 1) % PS
+          if (A.length === 1) b.tri(A[0], B[j], B[j1])
+          else {
+            b.tri(A[j], B[j], B[j1])
+            b.tri(A[j], B[j1], A[j1])
+          }
+        }
+    }
     // catch-lights: a big soft one up toward the key light, a small one opposite
     const white = new T.Color('#fdfdf6')
     for (const [u, v, r, ry] of [
@@ -677,7 +725,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         .addScaledVector(tx, u * R)
         .addScaledVector(ty, v * R)
       const hs = onBody(hq.x, hq.y)
-      const hc = hs.p.addScaledVector(hs.n, lift(rho) + 0.0012)
+      const hc = hs.p.addScaledVector(hs.n, lift(rho) + 0.0016)
       const c0 = b.vert(hc, white, {head: 1}, 1, 0, R_EYE)
       const ring: number[] = []
       for (let j = 0; j < 14; j++) {
@@ -705,8 +753,8 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     const pts: T.Vector3[] = []
     for (let i = 0; i <= 28; i++) {
       const u = -1 + (2 * i) / 28
-      const x = u * 0.085,
-        y = 1.578 + 0.011 * u * u + 0.007 * u * u * u * u
+      const x = u * 0.07,
+        y = 1.574 + 0.009 * u * u + 0.006 * u * u * u * u
       const s = onBody(x, y)
       pts.push(s.p.addScaledVector(s.n, 0.0008))
     }
@@ -728,7 +776,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
 function suitMaterial(pal: MascotPalette) {
   const mat = new T.MeshStandardMaterial({vertexColors: true, roughness: 0.85, metalness: 0})
   const uniforms = {uBelly: {value: new T.Color(pal.belly)}}
-  mat.customProgramCacheKey = () => 'mascot-suit-v6'
+  mat.customProgramCacheKey = () => 'mascot-suit-v7'
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, characterLight, uniforms)
     shader.vertexShader =
@@ -762,7 +810,7 @@ function suitMaterial(pal: MascotPalette) {
         vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
         vec3 tone = mix(uShade, uLit, lit) * (1.02 - uContrast * (1.0 - lit));
         // soft vinyl: the shadow side warms toward amber instead of greying (light scatters into the yellow)
-        vec3 warm = mix(vec3(1.0), vec3(1.0, 0.8, 0.55), (1.0 - lit) * 0.55);
+        vec3 warm = mix(vec3(1.0), vec3(1.0, 0.82, 0.6), (1.0 - lit) * 0.35);
         outgoingLight = diffuseColor.rgb * tone * warm * uLevel * msAO;
         float edge = 1.0 - clamp(dot(shadeN, toEye), 0.0, 1.0);
         float rim = uRim * smoothstep(0.42, 0.95, edge) * smoothstep(-0.25, 0.55, dot(shadeN, normalize(mat3(viewMatrix) * uRimFrom)));
