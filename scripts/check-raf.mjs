@@ -8,12 +8,25 @@ import {fileURLToPath} from 'node:url'
 
 /** kind：main 主循环本身；screen 独立画布、主循环暂停或不渲染城市时运行；bounded 有时长或队列上限的短循环；once 只等一两帧（加 class、聚焦、量布局、合并重绘）。 */
 export const allowed = {
-  'shader-warmup.ts': {max: 5, kind: 'main', why: 'glGuard 持有主循环 setAnimationLoop；另有着色器按 8 ms 切片编译，队列空即停'},
+  'shader-warmup.ts': {
+    max: 5,
+    kind: 'main',
+    why: 'glGuard 持有主循环 setAnimationLoop；另有着色器按 8 ms 切片编译，队列空即停',
+  },
   'main.ts': {max: 2, kind: 'main', why: '主画布丢上下文时驱动 playModules 的兜底帧（自带画布的副玩法不能跟着停）'},
-  'boot/viewer.ts': {max: 1, kind: 'once', why: '?verify 的 viewer.freeze() 等一帧后停主循环（IDOK-1128 从 main.ts 拆出）'},
+  'boot/viewer.ts': {
+    max: 1,
+    kind: 'once',
+    why: '?verify 的 viewer.freeze() 等一帧后停主循环（IDOK-1128 从 main.ts 拆出）',
+  },
   'ui/cover/index.ts': {max: 2, kind: 'screen', why: '封面独立画布，进城前运行，隐藏页面时停'},
-  'intro/index.ts': {max: 1, kind: 'screen', why: '入场影片外壳加 class 触发淡入；影片本身由主循环的 camera 系统驱动（IDOK-1076）'},
+  'intro/index.ts': {
+    max: 1,
+    kind: 'screen',
+    why: '入场影片外壳加 class 触发淡入；影片本身由主循环的 camera 系统驱动（IDOK-1076）',
+  },
   'ui/creator-stage.ts': {max: 8, kind: 'screen', why: '捏人台独立画布，关闭即停；另有 220 ms 颜色过渡'},
+  'citizen/portrait.ts': {max: 2, kind: 'once', why: '卡面抓图前等舞台真画两帧，防单帧卡顿抓旧帧（IDOK-1176 三审）'},
   'ui/compensation-banner.ts': {max: 2, kind: 'bounded', why: '420 ms 金额滚动'},
   'cards/anim.ts': {max: 1, kind: 'once', why: '指针倾斜合并为每帧一次（数字滚动已改由 playModules 驱动）'},
   'traffic/parking-bay-audit.ts': {max: 2, kind: 'bounded', why: '验收脚本数 30 帧绘制'},
@@ -62,12 +75,17 @@ export function countCalls(root) {
 }
 
 export function checkCalls(counts, list = allowed) {
-  const errors = [], notes = []
+  const errors = [],
+    notes = []
   for (const [file, n] of Object.entries(counts)) {
     const entry = list[file]
-    if (!entry) errors.push(`${file}: ${n} 处 requestAnimationFrame/setAnimationLoop 未登记。每帧逻辑请注册到 main.ts 的 createGameLoop，纯 UI 动画用 CSS。`)
+    if (!entry)
+      errors.push(
+        `${file}: ${n} 处 requestAnimationFrame/setAnimationLoop 未登记。每帧逻辑请注册到 main.ts 的 createGameLoop，纯 UI 动画用 CSS。`,
+      )
     else if (n > entry.max) errors.push(`${file}: ${n} 处，超过白名单上限 ${entry.max}（${entry.why}）。`)
-    else if (n < entry.max) notes.push(`${file}: 只剩 ${n} 处，请把 scripts/check-raf.mjs 的上限从 ${entry.max} 收紧到 ${n}。`)
+    else if (n < entry.max)
+      notes.push(`${file}: 只剩 ${n} 处，请把 scripts/check-raf.mjs 的上限从 ${entry.max} 收紧到 ${n}。`)
   }
   for (const file of Object.keys(list)) if (!counts[file]) notes.push(`${file}: 已无调用，请从白名单删除。`)
   return {errors, notes}

@@ -137,3 +137,11 @@ test('no hall trip once the card is held, after a skip, after abort, or away fro
   assert.deepEqual(state.entered,[],'walked off into town: no teleport, the guide card points back to the hall')
   newcomer.abort()
 })
+
+test('guest pass card falls back to a complete default avatar (IDOK-1176 rework)', async () => {
+  const {defaultAvatar} = await import('../../../lib/avatar.ts')
+  const a = defaultAvatar(1)
+  assert.equal(a.v, 1)
+  for (const k of ['body','skin','face','brows','eyes','hair','hairColor']) assert.ok(a[k] !== undefined, k)
+  assert.ok(typeof a.look === 'string' && a.look.length > 0, 'look')
+})

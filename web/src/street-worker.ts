@@ -436,6 +436,11 @@ export function streetGeometry([paths,lamps,banks,signals=[],stops=[],roadCtrl,s
               const dropQ=botQ.y-gq<=2.2?2.2:baseDrop
               botP.y=Math.max(botP.y-dropP,Math.min(botP.y,gp))
               botQ.y=Math.max(botQ.y-dropQ,Math.min(botQ.y,gq))
+              // beside a rail cut the drawn ground is dug down to the track bed: an at-grade kerb face continues down
+              // to it, so the cut side reads as a lit retaining face instead of an open gap (IDOK-1200)
+              const rp=railGround(p.x,p.y)-.06,rq=railGround(q.x,q.y)-.06
+              if(dropP>baseDrop&&rp<gp)botP.y=Math.min(botP.y,rp)
+              if(dropQ>baseDrop&&rq<gq)botQ.y=Math.min(botQ.y,rq)
             }
             triangle(botP,topP,topQ,1,0,0,0,true)
             triangle(botP,topQ,botQ,1,0,0,0,true)

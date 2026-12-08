@@ -634,9 +634,10 @@ export async function walk(scene:THREE.Scene,camera:THREE.PerspectiveCamera,canv
 
   // IDOK-127: Front-of-shop 3-tier exhibition bikes reusing vehicleModel() on Shizijie raised plinths (0 dynamic lights).
   const SHOWROOM_SIGNATURES:Record<PersonalEbikeModelId,StaticBikeVisualOptions>={
-    lijiang_light:{paintColor:0x6e9eb5,windshield:'clear',topbox:'none',headlightTier:0},
-    city_range:{paintColor:0x266c7a,windshield:'clear',topbox:'delivery',angelEye:true,angelEyeColor:0x58f7ff,goldShock:true,headlightTier:1},
-    xiangshan_gt:{paintColor:0x5c2e8a,windshield:'tinted',topbox:'none',underglow:true,underglowColor:0x20d6c1,angelEye:true,angelEyeColor:0xffc53d,goldShock:true,tailWing:true,exhaust:true,headlightTier:2},
+    // IDOK-1042: 漓江轻骑是国标电动自行车，城市续航 / 象山疾风是宽体踏板电摩。
+    lijiang_light:{paintColor:0x6e9eb5,windshield:'clear',topbox:'none',headlightTier:0,bodyStyle:'ebike',modelId:'ebike_std'},
+    city_range:{paintColor:0x266c7a,windshield:'clear',topbox:'delivery',angelEye:true,angelEyeColor:0x58f7ff,goldShock:true,headlightTier:1,bodyStyle:'emoto',modelId:'emoto_commuter'},
+    xiangshan_gt:{paintColor:0x5c2e8a,windshield:'tinted',topbox:'none',underglow:true,underglowColor:0x20d6c1,angelEye:true,angelEyeColor:0xffc53d,goldShock:true,tailWing:true,exhaust:true,headlightTier:2,bodyStyle:'emoto',modelId:'emoto_mecha'},
   }
   const ebikeShowroomGroup=new THREE.Group()
   ebikeShowroomGroup.name='shizijie-ebike-showroom'

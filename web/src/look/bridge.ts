@@ -211,3 +211,29 @@ export function bridgeGeometry(deck:Float32Array,thin:Set<number>,asphalt:number
   geometry.computeVertexNormals()
   return geometry
 }
+
+/** 挡土墙与高架边梁（zz-edge-structures，碰撞第 10 项，IDOK-1201）的混凝土：比桥侧略暖、略深，竖面靠光照分出层次。 */
+const structureColor = new THREE.Color(0x8c8a82)
+/**
+ * Append the tile's edge structures (retaining walls, viaduct edge beams, soffits, piers: 9 floats per triangle,
+ * tile-local metres) to its bridge geometry, so they share the bridge material and draw call.
+ */
+export function withStructures(bridge:THREE.BufferGeometry|null, structures:Float32Array) {
+  if(!structures.length) return bridge
+  const count = structures.length/3, base = bridge ? bridge.getAttribute('position').count : 0
+  const positions = new Float32Array((base+count)*3), colors = new Float32Array(positions.length), edge = new Float32Array(base+count)
+  if(bridge){
+    positions.set(bridge.getAttribute('position').array as Float32Array)
+    colors.set(bridge.getAttribute('color').array as Float32Array)
+    edge.set(bridge.getAttribute('aEdge').array as Float32Array)
+    bridge.dispose()
+  }
+  positions.set(structures, base*3)
+  for(let at=base;at<base+count;at++) structureColor.toArray(colors, at*3)
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3))
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3))
+  geometry.setAttribute('aEdge',new THREE.BufferAttribute(edge,1))
+  geometry.computeVertexNormals()
+  return geometry
+}
