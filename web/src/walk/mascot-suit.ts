@@ -50,6 +50,8 @@ export function isMascotSuit(topId: string | undefined | null): boolean {
 
 /** The rig drops T-pose arms by 0.48 pi (avatar-rig ARMS_DROP_ANGLE); arms are authored hanging and rotated back. */
 const ARM_DROP = Math.PI * 0.48
+/** Share of the elbow bend the plush forearm and mitten follow (the rest stays rigid with the upper arm). */
+const ELBOW_FOLLOW = 0.3
 /** Leg mesh offset outward from the hip bones (m): wide stance at the thigh, wider at the feet, as in the four-view. */
 const LEG_OUT_TOP = 0.1
 const LEG_OUT_FOOT = 0.14
@@ -462,10 +464,11 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       const t = i / steps
       return 0.1 - 0.008 * smooth(0.1, 0.45, t) - 0.024 * smooth(0.45, 1, t) // sturdy upper arm, tapering to the wrist
     })
+    // A plush arm swings as one piece from the shoulder: the game's run/sprint bends the human elbow ~90 degrees,
+    // which made the long bowed forearm stick straight out. Only the tip follows the elbow a little.
     const armW = (t: number): Weights => {
-      const a = smooth(0.4, 0.55, t),
-        h = smooth(0.88, 0.99, t)
-      return {[`upperarm${sfx}`]: 1 - a, [`lowerarm${sfx}`]: a * (1 - h), [`hand${sfx}`]: h}
+      const a = ELBOW_FOLLOW * smooth(0.55, 1, t)
+      return {[`upperarm${sfx}`]: 1 - a, [`lowerarm${sfx}`]: a}
     }
     tube(b, {
       points: pts,
@@ -477,7 +480,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
       region: R_ARM,
     })
     // mitten hand: palm faces the hip, three short fingers pointing down, thumb forward
-    const handW: Weights = {[`hand${sfx}`]: 1}
+    const handW: Weights = {[`upperarm${sfx}`]: 1 - ELBOW_FOLLOW, [`lowerarm${sfx}`]: ELBOW_FOLLOW}
     const down = m(-0.2, -1, 0.05).normalize()
     const across = m(1, -0.2, 0).normalize()
     const wide = new T.Vector3().crossVectors(down, across).normalize()
