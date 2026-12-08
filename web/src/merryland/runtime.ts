@@ -273,6 +273,10 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       if (park.mood.getPreviewRemainingS() > 0) return
       const cv = park.mood.getClockView()
       if (cv.fireworksLive) {
+        if (park.inTransit || park.ride.busy || park.games.busy || park.mods.busy || park.play.photo) {
+          toast('请先结束当前项目或合影，再前往灵湖烟花位', 2400)
+          return
+        }
         park.mood.goWaterfront()
         park.mood.triggerFinale()
         return
@@ -300,6 +304,10 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     },
     goWaterfront: () => {
       if (!park || state !== 'park') return
+      if (park.inTransit || park.ride.busy || park.games.busy || park.mods.busy || park.play.photo) {
+        toast('请先结束当前项目或合影，再前往灵湖烟花位', 2400)
+        return
+      }
       const cv = park.mood.getClockView()
       if (!cv.fireworksLive && park.mood.getPreviewRemainingS() <= 0) park.mood.startPreview10s()
       park.mood.goWaterfront()
@@ -521,7 +529,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
   }
 
   function interactInPark(): boolean {
-    if (state !== 'park' || !park || ui.sheetOpen || ui.mapOpen) return false
+    if (state !== 'park' || !park || ui.sheetOpen || ui.mapOpen || ui.postcardOpen) return false
     if (park.inTransit) {
       park.skipTransit()
       return true

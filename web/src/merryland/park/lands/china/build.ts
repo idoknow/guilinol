@@ -414,18 +414,18 @@ function chinaGate(b: ParkBuild): void {
     drumStone(k, e * 6.85, 4.32, baseY)
     drumStone(k, e * 2.55, -4.32, 0)
   }
-  // M4：条石基座收脚（券洞之间墙墩下探至 baseY，不堵拱、不悬空）
+  // M4：条石基座收脚（券洞之间墙墩宽 1.94 内退 3 cm 防与 2.20/4.20 红拱壁共面闪烁，底面下探至 baseY 防悬空）
   const pl = k.at()
   pl.pat = PATTERN_INDEX.ashlar
-  for (const e of [-1, 1]) pl.block(0xb6b7b1, 2.0, 0.44 - baseY, 8.34, e * 3.2, baseY, 0)
+  for (const e of [-1, 1]) pl.block(0xb6b7b1, 1.94, 0.44 - baseY, 8.34, e * 3.2, baseY, 0)
 
-  // 两端米白条石敌台（内壁外退 0.08 m 离侧拱洞红壁 7.20 防 Z-fighting，底面下探至 baseY 防悬空）+ 拱形小窗 + 压顶 + 垛口
+  // 两端米白条石敌台（内壁外退 0.08 m 离侧拱洞红壁 7.20 防 Z-fighting；主体自 0.49 起接在基座收脚之上避免内侧共面）+ 拱形小窗 + 压顶 + 垛口
   const tw = P.chinaTowerHalf[1] - P.chinaTowerHalf[0]
   const ash = k.at()
   ash.pat = PATTERN_INDEX.ashlar
   for (const e of [-1, 1]) {
     const cx = e * (P.chinaTowerHalf[0] + 0.08 + (tw + 0.12) / 2)
-    ash.block(ASHLAR, tw + 0.12, 7.4 - baseY, 9.0, cx, baseY, 0)
+    ash.block(ASHLAR, tw + 0.12, 7.4 - 0.49, 9.0, cx, 0.49, 0)
     // M4 敌台基座收脚：内壁齐平 7.28 不侵入侧拱洞，底面下探至 baseY 防悬空
     ash.block(0xb6b7b1, tw + 0.24, 0.49 - baseY, 9.3, cx + e * 0.06, baseY, 0)
     k.box(0x3a3430, 0.7, 1.1, 0.06, cx, 4.4, 4.52)

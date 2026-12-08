@@ -706,7 +706,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   }
 
   function openAtlas(open: boolean): void {
-    if (open && (!painter || sheetOpen)) return
+    if (open && (!painter || sheetOpen || postcardOpen)) return
     if (open === atlasOpen) return
     atlasOpen = open
     root.dataset.map = open ? '1' : '0'
@@ -752,7 +752,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       openSheet(!sheetOpen)
       return
     }
-    if (e.code === 'KeyM' && !sheetOpen && !photoOn) {
+    if (e.code === 'KeyM' && !sheetOpen && !photoOn && !postcardOpen) {
       e.preventDefault()
       if (!e.repeat) openAtlas(!atlasOpen)
       return
@@ -999,6 +999,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         lastPill = lastCard = ''
         relayoutTouch()
       } else {
+        openPostcard(null)
         openSheet(false)
         openAtlas(false)
         onBlur()

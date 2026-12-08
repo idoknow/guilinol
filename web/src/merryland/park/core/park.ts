@@ -901,8 +901,8 @@ export function createPark(): ParkScene {
   }
   const _bc = new THREE.Vector3()
   const placeSun = (): boolean => {
-    // 移动档只按 env.sunDir 摆方向（style/sun.ts，口径同下），不做任何阴影工作。
-    if (!desktop) return aimSun(sun, env.sunDir, sunDir)
+    // 移动档只按园区/主城太阳方向摆平行光（style/sun.ts，口径同下），不做任何阴影工作。
+    if (!desktop) return aimSun(sun, festivalMood.sunDirOverride ?? env.sunDir, sunDir)
     if (sun.shadow.intensity <= 0) return false
     const now = performance.now()
     const cx = player.x - Math.sin(player.yaw) * SHADOW_LEAD
