@@ -106,6 +106,9 @@ export function createViewer(ctx: {
         get hospital() {
           return hospital
         },
+        get merryland() {
+          return live.merryland?.getProbe()
+        },
         ...(params.has('verify') ? {rescue} : {}),
         get newcomer() {
           return newcomer
