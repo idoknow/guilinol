@@ -3,13 +3,8 @@ import {safeShowModal} from '../lib/dom-guards'
 import {spots} from '../play/spots'
 import {listMissionsForUi, type MissionRunnerEngine} from './missions'
 import {getActiveSaveSnapshot as getSaveSnapshot} from './save'
-import {getState, onEvent, onState, type GameState} from './state'
+import {getState, onState, type GameState} from './state'
 import {MISSION_NAV_EVENT, MISSION_NAV_LINES, missionLine, missionNavEnabled} from '../play/mission-nav'
-
-/** 共享电车理赔入账（= walk/shared-ebike-logic.ts SHARED_EBIKE_COMPENSATION_REASON）；钱包只对这一笔做跳动反馈 */
-const COMPENSATION_REASON = 'shared_ebike_compensation'
-const WALLET_BOUNCE_MS = 680
-const WALLET_DELTA_MS = 900
 
 export interface MissionUiController {
   openBoard(): void
@@ -22,13 +17,6 @@ export function mountMissionUi(
   runner: MissionRunnerEngine,
   getPlayerPos: () => {x: number; z: number} | undefined,
 ): MissionUiController {
-  const entry = document.createElement('button')
-  entry.type = 'button'
-  entry.className = 'gl-mission-entry'
-  entry.setAttribute('aria-label', '打开接单与钱包面板')
-  entry.innerHTML = '<b>¥200</b><i>接活</i>'
-  document.body.append(entry)
-
   const hud = document.createElement('div')
   hud.className = 'gl-mission-hud'
   hud.hidden = true
@@ -53,14 +41,12 @@ export function mountMissionUi(
   dialog.innerHTML = `
     <div class="mb-head">
       <h2>桂林通 · 接单大厅</h2>
-      <div class="mb-wallet"><span></span><button type="button" class="mb-wardrobe-btn">衣橱</button><button type="button" class="mb-close" aria-label="关闭">×</button></div>
+      <div class="mb-wallet"><span></span><button type="button" class="mb-close" aria-label="关闭">×</button></div>
     </div>
     <div class="mb-body"></div>
   `
   document.body.append(dialog)
 
-  const entryMoney = entry.querySelector('b')!
-  const entryBadge = entry.querySelector('i')!
   const lineEl = hud.querySelector<HTMLElement>('.st-line')!
   const stepEl = hud.querySelector<HTMLElement>('.st-step')!
   const timerEl = hud.querySelector<HTMLElement>('.st-timer')!
@@ -80,14 +66,8 @@ export function mountMissionUi(
   const meterFillEl = meterEl.querySelector<HTMLElement>('em')!
   const subEl = hud.querySelector<HTMLElement>('.st-sub')!
   const walletSpan = dialog.querySelector<HTMLElement>('.mb-wallet span')!
-  const wardrobeBtn = dialog.querySelector<HTMLButtonElement>('.mb-wardrobe-btn')!
   const bodyEl = dialog.querySelector<HTMLElement>('.mb-body')!
   const closeBtn = dialog.querySelector<HTMLButtonElement>('.mb-close')!
-
-  wardrobeBtn.onclick = () => {
-    dialog.close()
-    window.dispatchEvent(new CustomEvent('game:open-wardrobe'))
-  }
 
   abandonBtn.onclick = () => {
     runner.abandon()
@@ -154,10 +134,6 @@ export function mountMissionUi(
   }
 
   function renderHud(s: Readonly<GameState>): void {
-    entryMoney.textContent = `¥${s.money.toLocaleString('zh-CN')}`
-    entry.classList.toggle('quiet', s.zone.quiet)
-    entryBadge.textContent = s.zone.quiet ? '安静区' : s.mission ? '进行中' : '接活'
-
     const m = s.mission
     hud.hidden = !m
     if (m) {
@@ -200,7 +176,6 @@ export function mountMissionUi(
     if (dialog.open) dialog.close()
   }
 
-  entry.onclick = () => openBoard()
   closeBtn.onclick = () => closeBoard()
   dialog.addEventListener('click', event => {
     if (event.target === dialog) closeBoard()
@@ -208,37 +183,6 @@ export function mountMissionUi(
 
   const off = onState(renderHud)
   renderHud(getState())
-
-  // IDOK-545：理赔到账时方孔钱与金额跳一下，牌侧飘出一枚金色 +¥ 浮标（900ms 后自毁）
-  let bounceTimer = 0
-  let deltaTimer = 0
-  let deltaTag: HTMLElement | null = null
-  function pulseWallet(delta: number): void {
-    entry.classList.remove('is-comp-bounce')
-    void entry.offsetWidth // 连续两笔时从头再跳
-    entry.classList.add('is-comp-bounce')
-    clearTimeout(bounceTimer)
-    bounceTimer = window.setTimeout(() => {
-      entry.classList.remove('is-comp-bounce')
-      bounceTimer = 0
-    }, WALLET_BOUNCE_MS)
-    clearTimeout(deltaTimer)
-    deltaTag?.remove()
-    const tag = document.createElement('span')
-    tag.className = 'gl-wallet-delta'
-    tag.setAttribute('aria-hidden', 'true')
-    tag.textContent = `+¥${Math.round(delta).toLocaleString('zh-CN')}`
-    entry.append(tag)
-    deltaTag = tag
-    deltaTimer = window.setTimeout(() => {
-      tag.remove()
-      if (deltaTag === tag) deltaTag = null
-      deltaTimer = 0
-    }, WALLET_DELTA_MS)
-  }
-  const offWallet = onEvent(ev => {
-    if (ev.type === 'money:change' && ev.delta > 0 && ev.reason === COMPENSATION_REASON) pulseWallet(ev.delta)
-  })
 
   return {
     openBoard,
@@ -248,13 +192,7 @@ export function mountMissionUi(
     },
     dispose() {
       off()
-      offWallet()
       window.removeEventListener(MISSION_NAV_EVENT, syncNavBtn)
-      clearTimeout(bounceTimer)
-      clearTimeout(deltaTimer)
-      deltaTag?.remove()
-      deltaTag = null
-      entry.remove()
       hud.remove()
       dialog.remove()
     },

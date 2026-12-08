@@ -70,8 +70,8 @@ export const EBIKE_DEFAULT_GEAR = 2
 export const BICYCLE_DEFAULT_GEAR = 2
 export const EBIKE_STANDARD_MAX_KMH = 50
 export const EBIKE_SHARED_MAX_KMH = 38
-/** Hard anti-tunneling top-speed ceiling for personal upgraded e-bikes (IDOK-91 gate <= 70 km/h). */
-export const EBIKE_UPGRADE_MAX_KMH = 70
+/** Top-speed ceiling for personal upgraded e-bikes (120 km/h flagship max). */
+export const EBIKE_UPGRADE_MAX_KMH = 120
 
 export const bicycleGearConfigs: readonly EbikeGearProfile[] = [
   {id: 1, label: '1挡', hint: '爬坡', maxKmh: 14, accelScale: 1.42, launchTorque: 1.55, throttleExp: 1.05, leanScale: .76, wheelieGain: 1.15, uphillMul: .52, drainScale: 0},
@@ -94,10 +94,10 @@ export const ebikeTierConfigs: Record<EbikeVehicleType, {
     allowUpgrades: true,
     capacityScale: 1,
     gears: [
-      {id: 1, label: 'D1', hint: '经济', maxKmh: 16, accelScale: .56, launchTorque: .60, throttleExp: 1.40, leanScale: .72, wheelieGain: .26, uphillMul: 1.15, drainScale: .52},
-      {id: 2, label: 'D2', hint: '合规', maxKmh: EBIKE_COMPLIANT_CAP_KMH, accelScale: .96, launchTorque: .94, throttleExp: 1.12, leanScale: .92, wheelieGain: .64, uphillMul: 1.00, drainScale: .90},
-      {id: 3, label: 'D3', hint: '提速', maxKmh: 38, accelScale: 1.42, launchTorque: 1.38, throttleExp: .94,  leanScale: 1.14, wheelieGain: 1.06, uphillMul: .86, drainScale: 1.65},
-      {id: 4, label: 'S',  hint: '运动', maxKmh: EBIKE_STANDARD_MAX_KMH, accelScale: 1.86, launchTorque: 1.82, throttleExp: .78, leanScale: 1.32, wheelieGain: 1.46, uphillMul: .72, drainScale: 3.10},
+      {id: 1, label: 'D1', hint: '经济', maxKmh: 16, accelScale: .56, launchTorque: .60, throttleExp: 1.40, leanScale: .72, wheelieGain: .55, uphillMul: 1.15, drainScale: .52},
+      {id: 2, label: 'D2', hint: '合规', maxKmh: EBIKE_COMPLIANT_CAP_KMH, accelScale: .96, launchTorque: .94, throttleExp: 1.12, leanScale: .92, wheelieGain: .92, uphillMul: 1.00, drainScale: .90},
+      {id: 3, label: 'D3', hint: '提速', maxKmh: 38, accelScale: 1.42, launchTorque: 1.38, throttleExp: .94,  leanScale: 1.14, wheelieGain: 1.22, uphillMul: .86, drainScale: 1.65},
+      {id: 4, label: 'S',  hint: '运动', maxKmh: EBIKE_STANDARD_MAX_KMH, accelScale: 1.86, launchTorque: 1.82, throttleExp: .78, leanScale: 1.32, wheelieGain: 1.55, uphillMul: .72, drainScale: 3.10},
     ],
   },
   shared: {
@@ -181,7 +181,7 @@ export function resolveEbikeProfile(vehicleType: EbikeVehicleType, mods?: EbikeU
   const ceiling = Number.isFinite(mods?.maxCapKmh)
     ? Math.max(base.stockMaxKmh, Math.min(EBIKE_UPGRADE_MAX_KMH, mods!.maxCapKmh!))
     : EBIKE_UPGRADE_MAX_KMH
-  const extraKmh = motorLevel * 4 + controllerLevel * 5 + topKmhBonus
+  const extraKmh = motorLevel * 6 + controllerLevel * 7 + topKmhBonus
   const tierMaxKmh = Math.min(ceiling, base.stockMaxKmh + extraKmh)
   const d3Extra = Math.max(0, tierMaxKmh - base.stockMaxKmh) * .45
   const gears: EbikeGearProfile[] = base.gears.map(g =>
@@ -251,10 +251,10 @@ export const personalEbikeTuningConfigs: Record<PersonalEbikeTierId, PersonalEbi
     id: 'city_range',
     tierLabel: '城心续航摩',
     badge: '续航',
-    stockGearsKmh: [16, 25, 38, 50],
-    hardCapKmh: 60,
-    baseCapacityScale: 1.45,
-    baseAccelMul: 1.1,
+    stockGearsKmh: [18, 25, 44, 60],
+    hardCapKmh: 85,
+    baseCapacityScale: 1.55,
+    baseAccelMul: 1.25,
     baseDrainMul: 0.85,
     maxMotorLevel: 2,
     maxControllerLevel: 2,
@@ -264,11 +264,11 @@ export const personalEbikeTuningConfigs: Record<PersonalEbikeTierId, PersonalEbi
     id: 'xiangshan_gt',
     tierLabel: '象山疾风电摩',
     badge: '旗舰',
-    stockGearsKmh: [18, 25, 42, 55],
+    stockGearsKmh: [20, 25, 58, 90],
     hardCapKmh: EBIKE_UPGRADE_MAX_KMH,
-    baseCapacityScale: 1.65,
-    baseAccelMul: 1.22,
-    baseDrainMul: 0.95,
+    baseCapacityScale: 1.85,
+    baseAccelMul: 1.55,
+    baseDrainMul: 0.92,
     maxMotorLevel: 3,
     maxControllerLevel: 3,
     maxBatteryLevel: 3,
@@ -278,7 +278,7 @@ export const personalEbikeTuningConfigs: Record<PersonalEbikeTierId, PersonalEbi
 /**
  * Resolves a personal 3-tier e-bike profile (`lijiang_light` / `city_range` / `xiangshan_gt`)
  * into the standard `ResolvedEbikeProfile` consumed by `ride.ts`, clamping every upgrade axis
- * to the model's ceiling and strictly enforcing `<= EBIKE_UPGRADE_MAX_KMH (70 km/h)`.
+ * to the model's ceiling and strictly enforcing `<= EBIKE_UPGRADE_MAX_KMH (120 km/h)`.
  */
 export function resolvePersonalEbikeProfile(
   modelId: PersonalEbikeTierId,
@@ -297,7 +297,7 @@ export function resolvePersonalEbikeProfile(
   const drainMul = Math.max(0.55, spec.baseDrainMul * posFactor(mods?.drainMul) * (1 + motorLevel * 0.08 - batteryLevel * 0.05))
   const hardCeiling = Math.min(EBIKE_UPGRADE_MAX_KMH, spec.hardCapKmh)
   const stockS = spec.stockGearsKmh[3]
-  const extraKmh = motorLevel * 4 + controllerLevel * 5 + topKmhBonus
+  const extraKmh = motorLevel * 6 + controllerLevel * 7 + topKmhBonus
   const tierMaxKmh = Math.min(hardCeiling, stockS + extraKmh)
   const d3Extra = Math.max(0, tierMaxKmh - stockS) * 0.45
   const gears: EbikeGearProfile[] = baseNormal.gears.map((g, idx) => {
@@ -321,7 +321,7 @@ export function resolvePersonalEbikeProfile(
     capacityScale,
     accelMul,
     drainMul,
-    wheelieTorqueMul: (1 + motorLevel * 0.1 + controllerLevel * 0.08) * lowConditionMul,
+    wheelieTorqueMul: (0.9 + spec.baseAccelMul * 0.2 + motorLevel * 0.1 + controllerLevel * 0.08) * lowConditionMul,
     gears,
     upgrades: {
       motorLevel,

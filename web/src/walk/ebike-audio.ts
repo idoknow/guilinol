@@ -9,8 +9,8 @@
  * Pure WebAudio with zero external audio files and fail-safe autoplay gating.
  */
 
-import {rideSoundMuted,masterVolume,VOLUME_EVENT} from './ride-sound-pref'
-import {audioCtor,existingCityAudio,resumeCityAudio} from '../city-audio'
+import {rideSoundMuted, masterVolume, VOLUME_EVENT} from './ride-sound-pref'
+import {audioCtor, existingCityAudio, resumeCityAudio} from '../city-audio'
 
 export type RideSoundKind = 'bike' | 'bicycle'
 export type HeadlightSoundMode = 'off' | 'low' | 'high'
@@ -67,6 +67,7 @@ export interface EbikeAudioEngine {
   playCarRollawayBeep: () => void
   playPickupComplete: () => void
   playShopBuySuccess: () => void
+  playVehicleUnlockFanfare: () => void
   updateContinuous: (params: {
     active: boolean
     rideKind: RideSoundKind
@@ -95,12 +96,14 @@ function createNoiseBuffer(ctx: AudioContext, seconds = 1.2): AudioBuffer {
   const buf = ctx.createBuffer(1, len, ctx.sampleRate)
   const data = buf.getChannelData(0)
   // Slightly warm pink-ish noise instead of harsh digital white hiss
-  let b0 = 0, b1 = 0, b2 = 0
+  let b0 = 0,
+    b1 = 0,
+    b2 = 0
   for (let i = 0; i < len; i++) {
     const white = Math.random() * 2 - 1 // rng:audio
     b0 = 0.997 * b0 + white * 0.029
     b1 = 0.985 * b1 + white * 0.032
-    b2 = 0.950 * b2 + white * 0.048
+    b2 = 0.95 * b2 + white * 0.048
     data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.16) * 1.4))
   }
   return buf
@@ -157,11 +160,11 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     carRollawayBeep: 0,
   }
 
-  function ensureContext(resume=true): AudioContext | null {
+  function ensureContext(resume = true): AudioContext | null {
     if (isDisposed || muted) return null
     if (!ctx) {
-      ctx=existingCityAudio()
-      if(!ctx)return null
+      ctx = existingCityAudio()
+      if (!ctx) return null
       try {
         compressor = ctx.createDynamicsCompressor()
         compressor.threshold.value = -16
@@ -177,7 +180,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
         bus.connect(compressor)
 
         master = ctx.createGain()
-        master.gain.value = MASTER_LEVEL*masterVolume()
+        master.gain.value = MASTER_LEVEL * masterVolume()
         compressor.connect(master)
         master.connect(ctx.destination)
         noiseBuf = createNoiseBuffer(ctx, 1.4)
@@ -395,7 +398,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
       stopContinuous()
     }
     if (master && ctx) {
-      master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL*masterVolume(), ctx.currentTime, 0.02)
+      master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL * masterVolume(), ctx.currentTime, 0.02)
     }
     // Unmuting from the HUD is a user gesture: open the context now so sound resumes mid-ride.
     if (!muted) unlock()
@@ -421,15 +424,18 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
 
   function playPowerOn(kind: RideSoundKind = 'bike') {
     counts.powerOn++
-    if(muted||isDisposed)return
-    if(!ensureContext()){
-      if(ctx)void resumeCityAudio(ctx).then(running=>{if(running&&!muted&&!isDisposed)powerOnChime(kind)})
+    if (muted || isDisposed) return
+    if (!ensureContext()) {
+      if (ctx)
+        void resumeCityAudio(ctx).then(running => {
+          if (running && !muted && !isDisposed) powerOnChime(kind)
+        })
       return
     }
     powerOnChime(kind)
   }
 
-  function powerOnChime(kind:RideSoundKind){
+  function powerOnChime(kind: RideSoundKind) {
     if (kind === 'bicycle') {
       // Soft metallic frame creak + saddle tap
       noiseBurst(900, 2.0, 0.03, 0.05)
@@ -555,7 +561,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
 
   function playPickupComplete() {
     counts.pickup++
-    toneBurst(140, 210, 0.065, 0.10, 'triangle')
+    toneBurst(140, 210, 0.065, 0.1, 'triangle')
     noiseBurst(1600, 2.4, 0.025, 0.07, 0.01)
     toneBurst(587.33, 880, 0.09, 0.07, 'sine', 0.04)
   }
@@ -563,9 +569,23 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   function playShopBuySuccess() {
     counts.shopBuy++
     // Boutique checkout chime: crisp major triad arpeggio + warm register sparkle
-    toneBurst(523.25, 523.25, 0.08, 0.10, 'triangle', 0, 2800)
-    toneBurst(659.25, 659.25, 0.09, 0.10, 'triangle', 0.065, 3200)
+    toneBurst(523.25, 523.25, 0.08, 0.1, 'triangle', 0, 2800)
+    toneBurst(659.25, 659.25, 0.09, 0.1, 'triangle', 0.065, 3200)
     toneBurst(783.99, 1046.5, 0.16, 0.11, 'sine', 0.13, 4200)
+  }
+
+  function playVehicleUnlockFanfare() {
+    counts.shopBuy++
+    // Celebratory vehicle delivery fanfare: warm bass swell + ascending Cmaj9 chime + crisp headlight relay click
+    toneBurst(130.81, 196.0, 0.42, 0.09, 'triangle', 0, 520)
+    toneBurst(523.25, 523.25, 0.11, 0.1, 'triangle', 0.03, 3000)
+    toneBurst(659.25, 659.25, 0.12, 0.1, 'triangle', 0.11, 3400)
+    toneBurst(783.99, 783.99, 0.14, 0.11, 'triangle', 0.19, 3800)
+    toneBurst(987.77, 1046.5, 0.28, 0.12, 'sine', 0.28, 4800)
+    toneBurst(1318.5, 1318.5, 0.24, 0.075, 'sine', 0.34, 5200)
+    // Crisp headlight illumination click timed near reveal peak (~0.45s)
+    noiseBurst(3400, 4.0, 0.016, 0.065, 0.44)
+    toneBurst(1174.66, 1567.98, 0.18, 0.065, 'sine', 0.46, 5200)
   }
 
   function updateContinuous(params: {
@@ -611,18 +631,21 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     }
 
     // Continuous hub motor pitch & tire scrub noise telemetry
-    const targetMotorHz = params.active && !params.parked && params.rideKind === 'bike' && absSpd > 0.2
-      ? 68 + Math.min(220, absSpd * 13.5 + Math.max(0, params.throttle) * 28)
-      : 0
-    const targetMotorGain = targetMotorHz > 0
-      ? Math.min(0.014, 0.004 + Math.min(1, absSpd / 14) * 0.0065 + Math.max(0, params.throttle) * 0.0045)
-      : 0
-
-    const scrubLevel = params.active && !params.parked && absSpd > 2.4 && params.leanRisk > 0.68
-      ? Math.min(0.06, ((params.leanRisk - 0.68) / 0.32) * 0.05 * Math.min(1.2, absSpd / 8))
-      : params.active && params.braking && absSpd > 5.0
-        ? Math.min(0.035, ((absSpd - 5) / 10) * 0.028)
+    const targetMotorHz =
+      params.active && !params.parked && params.rideKind === 'bike' && absSpd > 0.2
+        ? 68 + Math.min(220, absSpd * 13.5 + Math.max(0, params.throttle) * 28)
         : 0
+    const targetMotorGain =
+      targetMotorHz > 0
+        ? Math.min(0.014, 0.004 + Math.min(1, absSpd / 14) * 0.0065 + Math.max(0, params.throttle) * 0.0045)
+        : 0
+
+    const scrubLevel =
+      params.active && !params.parked && absSpd > 2.4 && params.leanRisk > 0.68
+        ? Math.min(0.06, ((params.leanRisk - 0.68) / 0.32) * 0.05 * Math.min(1.2, absSpd / 8))
+        : params.active && params.braking && absSpd > 5.0
+          ? Math.min(0.035, ((absSpd - 5) / 10) * 0.028)
+          : 0
 
     currentMotorHz = targetMotorHz
     currentMotorGain = targetMotorGain
@@ -685,14 +708,22 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     }
   }
 
-  const syncVolume=()=>{if(master&&ctx)master.gain.setTargetAtTime(muted?0:MASTER_LEVEL*masterVolume(),ctx.currentTime,.02)}
-  window.addEventListener(VOLUME_EVENT,syncVolume)
+  const syncVolume = () => {
+    if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL * masterVolume(), ctx.currentTime, 0.02)
+  }
+  window.addEventListener(VOLUME_EVENT, syncVolume)
   function dispose() {
-    window.removeEventListener(VOLUME_EVENT,syncVolume)
+    window.removeEventListener(VOLUME_EVENT, syncVolume)
     isDisposed = true
     stopContinuous()
-    try { motorOscMain?.stop(); motorOscHarm?.stop(); scrubSrc?.stop() } catch {}
-    master?.disconnect();bus?.disconnect();compressor?.disconnect()
+    try {
+      motorOscMain?.stop()
+      motorOscHarm?.stop()
+      scrubSrc?.stop()
+    } catch {}
+    master?.disconnect()
+    bus?.disconnect()
+    compressor?.disconnect()
     ctx = null
     compressor = null
     bus = null
@@ -704,9 +735,17 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
   }
 
   return {
-    get unlocked() { return ctx?.state === 'running' },
-    get muted() { return muted },
-    prepare:async()=>{if(!muted&&!isDisposed){ensureContext(false)}},
+    get unlocked() {
+      return ctx?.state === 'running'
+    },
+    get muted() {
+      return muted
+    },
+    prepare: async () => {
+      if (!muted && !isDisposed) {
+        ensureContext(false)
+      }
+    },
     unlock,
     setMuted,
     setHorn,
@@ -725,6 +764,7 @@ export function createEbikeAudioEngine(): EbikeAudioEngine {
     playCarRollawayBeep,
     playPickupComplete,
     playShopBuySuccess,
+    playVehicleUnlockFanfare,
     updateContinuous,
     stopContinuous,
     probe,

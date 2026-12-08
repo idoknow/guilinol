@@ -15,7 +15,39 @@ import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import type {ShopCloseReason} from '../ui/shop-overlay'
 import {isModalOrOverlayOpen} from './input-guard'
 import {setGarageMenuProvider} from '../ui/interaction-menu'
+import {createAssetsView, type AssetsViewController, type OpenAssetsOptions} from '../ui/assets-view'
 import type {WalkCtx} from './walker-ctx'
+
+const assetsViews = new WeakMap<WalkCtx, AssetsViewController>()
+const assetsListeners = new WeakMap<WalkCtx, {assets: EventListener; garage: EventListener; wardrobe: EventListener}>()
+
+function ensureAssetsView(ctx: WalkCtx): AssetsViewController {
+  let ctrl = assetsViews.get(ctx)
+  if (!ctrl) {
+    ctrl = createAssetsView(ctx)
+    assetsViews.set(ctx, ctrl)
+  }
+  return ctrl
+}
+
+export function openAssetsView(ctx: WalkCtx, opts?: OpenAssetsOptions | null): boolean {
+  return ensureAssetsView(ctx).open(opts ?? undefined)
+}
+export function closeAssetsView(ctx: WalkCtx): void {
+  assetsViews.get(ctx)?.close()
+}
+export function isAssetsViewOpen(ctx: WalkCtx): boolean {
+  return Boolean(assetsViews.get(ctx)?.isOpen())
+}
+export function refreshAssetsViewClothing(ctx: WalkCtx): void {
+  assetsViews.get(ctx)?.refreshClothing()
+}
+export function updateAssetsView(ctx: WalkCtx, dt: number): void {
+  assetsViews.get(ctx)?.update(dt)
+}
+export function renderAssetsView(ctx: WalkCtx, renderer: THREE.WebGLRenderer): boolean {
+  return Boolean(assetsViews.get(ctx)?.render(renderer))
+}
 
 export function makeShopRings(ctx: WalkCtx) {
   return listShops().map(shop => {
@@ -131,18 +163,30 @@ export function installShopEvents(ctx: WalkCtx) {
     if (!soloServices()) return
     if (ev.type === 'shop:buy') {
       ctx.ebikeAudio.unlock()
-      ctx.ebikeAudio.playShopBuySuccess()
-      if (!ctx.verify || ctx.stuntMode) {
-        window.dispatchEvent(
-          new CustomEvent('walk:toast', {
-            detail: {text: `成交通知：已购入，当前余额 ¥${getGameState().money}`, ms: 2600},
-          }),
-        )
-      }
       if (ev.itemType === 'ebike_model') {
+        ctx.ebikeAudio.playVehicleUnlockFanfare()
         if (getGameState().garage.activeTestRide) ctx.finishActiveTestRide('purchase')
         const activeId = getGameState().garage.activeVehicleId
         if (activeId) ctx.rides?.spawnPersonalBikeAtBay(ev.shopId, activeId)
+        if (!ctx.verify && ctx.active) {
+          // 购入电动车后直接切入专属 3D「我的资产」提车庆祝动画
+          openAssetsView(ctx, {category: 'vehicle', vehicleId: activeId ?? undefined, celebrate: true})
+        } else if (!ctx.verify || ctx.stuntMode) {
+          window.dispatchEvent(
+            new CustomEvent('walk:toast', {
+              detail: {text: `成交通知：已购入，当前余额 ¥${getGameState().money}`, ms: 2600},
+            }),
+          )
+        }
+      } else {
+        ctx.ebikeAudio.playShopBuySuccess()
+        if (!ctx.verify || ctx.stuntMode) {
+          window.dispatchEvent(
+            new CustomEvent('walk:toast', {
+              detail: {text: `成交通知：已购入，当前余额 ¥${getGameState().money}`, ms: 2600},
+            }),
+          )
+        }
       }
     } else if (ev.type === 'garage:mod' || ev.type === 'garage:service') {
       ctx.rides?.refreshPersonalBikeVisual(ev.vehicleId)
@@ -238,6 +282,7 @@ export function updateShopShowcaseCamera(ctx: WalkCtx) {
 export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../ui/shop-overlay').mountShopOverlay) {
   return mountShopOverlay({
     onBeforeOpen(shop, overlayMode, stageEl) {
+      closeAssetsView(ctx)
       ctx.fishing?.suspend()
       ctx.input.clearTransientInput(true)
       ctx.holds.set('shop', true)
@@ -452,15 +497,38 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
 export function syncShopOverlay(ctx: WalkCtx) {
   ctx.shopOverlay?.dispose()
   const services = soloServices()
+  const prevListeners = assetsListeners.get(ctx)
+  if (prevListeners) {
+    window.removeEventListener('game:open-assets', prevListeners.assets)
+    window.removeEventListener('game:open-garage', prevListeners.garage)
+    window.removeEventListener('game:open-wardrobe', prevListeners.wardrobe)
+    assetsListeners.delete(ctx)
+  }
   if (services) {
     ctx.shopOverlay = ctx.mountOverlay(services.mountShopOverlay)
     ctx.scene.add(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
-    window.addEventListener('game:open-garage', ctx.openGarage)
-    window.addEventListener('game:open-wardrobe', ctx.openSafeWardrobe)
+    const onOpenAssets: EventListener = event => {
+      const detail = (event as CustomEvent<OpenAssetsOptions | null | undefined>).detail
+      openAssetsView(ctx, detail ?? undefined)
+    }
+    const onOpenGarage: EventListener = () => {
+      if (ctx.verify) ctx.openGarage()
+      else openAssetsView(ctx, {category: 'vehicle'})
+    }
+    const onOpenWardrobe: EventListener = () => {
+      if (ctx.verify) ctx.openSafeWardrobe()
+      else openAssetsView(ctx, {category: 'clothing'})
+    }
+    assetsListeners.set(ctx, {assets: onOpenAssets, garage: onOpenGarage, wardrobe: onOpenWardrobe})
+    window.addEventListener('game:open-assets', onOpenAssets)
+    window.addEventListener('game:open-garage', onOpenGarage)
+    window.addEventListener('game:open-wardrobe', onOpenWardrobe)
     setGarageMenuProvider(garageMenuProvider(ctx))
   } else {
     setGarageMenuProvider(null)
     ctx.shopOverlay = undefined
+    assetsViews.get(ctx)?.dispose()
+    assetsViews.delete(ctx)
     if (ctx.fittingStage) {
       ctx.fittingStage.close(ctx.scene)
       ctx.fittingStage.dispose()
@@ -468,12 +536,10 @@ export function syncShopOverlay(ctx: WalkCtx) {
     }
     delete document.body.dataset.shopFitting
     ctx.scene.remove(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
-    window.removeEventListener('game:open-garage', ctx.openGarage)
-    window.removeEventListener('game:open-wardrobe', ctx.openSafeWardrobe)
   }
 }
 
-/** 「L」互动菜单首页的「我的电动车」：列出车库里的车，一键召唤到身边（与车库里的「召唤提车」同一条路径）。 */
+/** 「L」互动菜单首页的「我的电动车」：列出车库里的车，一键召唤到身边；「打开车库」直达专属 3D 资产展厅车辆页。 */
 function garageMenuProvider(ctx: WalkCtx) {
   const garage = () => getGameState().garage
   return {
@@ -495,13 +561,17 @@ function garageMenuProvider(ctx: WalkCtx) {
     summon: (vehicleId?: string) => {
       ctx.summonPersonalWithToast(vehicleId)
     },
-    openGarage: () => ctx.openGarage(),
+    openGarage: () => {
+      if (ctx.verify) ctx.openGarage()
+      else openAssetsView(ctx, {category: 'vehicle'})
+    },
   }
 }
 
 export function installPlayModeSwitch(ctx: WalkCtx) {
   onPlayMode(mode => {
     if (mode === 'tour') {
+      closeAssetsView(ctx)
       ctx.shopHintGroup.visible = false
       if (getGameState().garage.activeTestRide) ctx.finishActiveTestRide('mode_switch')
     } else if (
@@ -548,7 +618,8 @@ export function updateShopHintRings(ctx: WalkCtx, x: number, z: number, footY: n
     !ctx.rides?.car &&
     !ctx.rides?.bike &&
     !ctx.rides?.boat &&
-    !ctx.shopOverlay?.isOpen()
+    !ctx.shopOverlay?.isOpen() &&
+    !isAssetsViewOpen(ctx)
   ctx.shopHintGroup.visible = onFoot
   if (!onFoot) return
   const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.0045)
@@ -572,6 +643,7 @@ export function locateParkedBike(ctx: WalkCtx) {
     !ctx.active ||
     isModalOrOverlayOpen() ||
     ctx.shopOverlay?.isOpen() ||
+    isAssetsViewOpen(ctx) ||
     !ctx.rides ||
     ctx.rides.bike ||
     ctx.rides.car ||

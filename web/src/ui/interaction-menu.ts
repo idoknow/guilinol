@@ -88,9 +88,9 @@ function vehicleEntries(): MenuEntry[] {
     return [
       {label: '我的电动车', section: true},
       {
-        label: '还没有个人电动车',
-        desc: '个人电动车要先去十字街「漓行电驴行」买。买了以后，在这里选一下就能把车叫到身边，不用再满街找车。',
-        run: () => toast('前往十字街「漓行电驴行」选购个人电动车，买了就能在这里一键召唤', 3200),
+        label: '打开车库',
+        desc: '进入专属 3D 资产展厅查看个人车辆；还没有个人电动车时，可先去十字街「漓行电驴行」选购。',
+        run: () => provider.openGarage(),
       },
     ]
   }
@@ -124,7 +124,7 @@ function vehicleEntries(): MenuEntry[] {
   }
   entries.push({
     label: '打开车库',
-    desc: '查看每辆车的电量和车况，做改装、保养，或者换一辆当常用车。',
+    desc: '进入专属 3D 资产展厅，360° 旋转查看爱车详情、车况与已拥有配件，也可切换主力车。',
     run: () => provider.openGarage(),
   })
   return entries
@@ -133,6 +133,13 @@ function vehicleEntries(): MenuEntry[] {
 function rootEntries(): MenuEntry[] {
   return [
     ...vehicleEntries(),
+    {label: '任务', section: true},
+    {
+      label: '接取任务',
+      desc: '打开接单大厅挑一单：送米粉、商圈跑腿、拉客、夜赛，跟着路线走完就进账。',
+      show: isSolo,
+      run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
+    },
     {label: '出行', section: true},
     {
       label: '起飞 / 落地',
@@ -158,10 +165,10 @@ function rootEntries(): MenuEntry[] {
       desc: '换衣服、改角色外形，打开背包、相机包和无人机机库。',
       children: () => [
         {
-          label: '随身衣橱',
-          desc: '随时换上你已经拥有的衣服和整套搭配。',
+          label: '更换衣服',
+          desc: '进入专属 3D 资产展厅，即时换装试穿已拥有的整套与单品，也可切换查看车辆。',
           show: isSolo,
-          run: () => window.dispatchEvent(new CustomEvent('game:open-wardrobe')),
+          run: () => window.dispatchEvent(new CustomEvent('game:open-assets', {detail: {category: 'clothing'}})),
         },
         {
           label: '修改角色外形',
@@ -199,18 +206,12 @@ function rootEntries(): MenuEntry[] {
     },
     {
       label: '玩法与社交',
-      desc: '大地图、接活、名胜景册、表情动作和同城玩家。',
+      desc: '大地图、名胜景册、表情动作和同城玩家。',
       children: () => [
         {
           label: '大地图与传送',
           desc: '打开城市大地图，可以搜地名、看各处玩法，并传送过去。',
           run: () => clickSelector('.minimap', '地图加载中'),
-        },
-        {
-          label: '接活大厅',
-          desc: '看看现在能接哪些活，接单赚钱。',
-          show: isSolo,
-          run: () => window.dispatchEvent(new CustomEvent('game:open-missions')),
         },
         {
           label: '名胜景册',
