@@ -468,6 +468,7 @@ export function createWalkerApi(ctx: WalkCtx) {
         return ctx.passengerHolder
       },
       board(source: PassengerSource) {
+        ctx.rides?.clearSharedOccupancy()
         ctx.swim?.reset()
         ctx.wasDeepSwim = false
         ctx.passengerHolder = source

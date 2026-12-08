@@ -90,7 +90,7 @@ export function* tickWalk(
   ctx.syncSceneObstacleVolumes()
   ctx.sim.sync(start.x, start.z, true)
   const footYNow = ctx.rides?.boat ? start.y : start.y - cfg.height / 2
-  ctx.rides?.nearby(start.x, start.z, footYNow)
+  ctx.rides?.nearby(start.x, start.z, footYNow, Math.min(0.12, Math.max(0, dt)))
   ctx.rides?.syncBoatLanterns(env.night, start.x, start.z)
   ctx.interactArbiter.sync(ctx.actionButton)
   ctx.syncGameTravelState()
