@@ -630,7 +630,8 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     const RN = 22,
       SN = 44
     const lift = (rho: number) => 0.002 + 0.02 * Math.sqrt(Math.max(0, 1 - rho * rho)) // bulging eyeball
-    const pupil = {x: 0.05 * side * Math.sign(tx.x || 1), y: -0.17} // sits a touch low and outward, as in the reference
+    // seen from the front, the left eye's pupil sits low-right and the right eye's low-left: both low and toward the nose
+    const pupil = {x: -0.27 * side * Math.sign(tx.x || 1), y: -0.22}
     const irisHi = C(pal.iris).lerp(new T.Color('#c4d68a'), 0.35),
       irisLo = C(pal.iris),
       pupilC = C(pal.pupil),
