@@ -60,3 +60,36 @@ export function probeParkedPickupCarGround(
   mesh.userData.nextGroundProbe = now + PICKUP_RETRY_MS
   return false
 }
+
+/** Structural subset of the physics sim needed to validate a spawn spot (keeps this module DOM/WebGL-free). */
+export type SpawnSim = {
+  sync(x: number, z: number, load: boolean): void
+  insideHouse(x: number, z: number): boolean
+  wet(x: number, z: number): boolean
+  freeCapsule(x: number, y: number, z: number): boolean
+  findWalkableSpawn(x: number, z: number, load: boolean): {x: number; y: number; z: number} | null
+}
+
+/**
+ * IDOK-1016: a delivery bay or persisted parking spot can sit inside a wall/geometry. Snap to ground, and if the
+ * spot is blocked (inside house, wet, or occupied capsule) find the nearest walkable free spot within 1.2 m height.
+ */
+export function safeBaySpawn(
+  sim: SpawnSim | undefined,
+  supportYAt: ((x: number, z: number, refY: number) => number) | undefined,
+  bay: {x: number; y: number; z: number},
+): {x: number; y: number; z: number} {
+  let bx = bay.x, bz = bay.z
+  let y = supportYAt?.(bx, bz, bay.y) ?? bay.y
+  if (sim) {
+    sim.sync(bx, bz, true)
+    if (sim.insideHouse(bx, bz) || sim.wet(bx, bz) || !sim.freeCapsule(bx, y + 0.9, bz)) {
+      const spawn = sim.findWalkableSpawn(bx, bz, true)
+      if (spawn) {
+        const gy = supportYAt?.(spawn.x, spawn.z, bay.y) ?? (spawn.y - 0.85)
+        if (Math.abs(gy - bay.y) <= 1.2 && sim.freeCapsule(spawn.x, gy + 0.9, spawn.z)) { bx = spawn.x; bz = spawn.z; y = gy }
+      }
+    }
+  }
+  return {x: bx, y, z: bz}
+}

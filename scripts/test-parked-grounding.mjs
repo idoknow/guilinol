@@ -388,3 +388,43 @@ test('P1-3: drivable pickup car re-parking resets stale bakedY and increments pi
   assert.ok(near(reparkedSolid.y, 158.22))
   assert.equal(grid.revision, revBeforeReparkProbe + 1, 'pickups.revision must increment on re-parked car lift')
 })
+
+// IDOK-1016 — delivery bay / persisted parking spawn must not land inside a wall.
+import {safeBaySpawn} from '../web/src/walk/parked-car-ground.ts'
+
+function fakeSim({blocked, spawn}) {
+  return {
+    sync() {},
+    insideHouse: () => blocked,
+    wet: () => false,
+    freeCapsule: (x, _y, z) => !blocked || (spawn && x === spawn.x && z === spawn.z),
+    findWalkableSpawn: () => spawn ?? null,
+  }
+}
+
+test('safeBaySpawn: free bay keeps its x/z and snaps to ground', () => {
+  const out = safeBaySpawn(fakeSim({blocked: false}), () => 10.5, {x: 3, y: 10, z: 4})
+  assert.deepEqual(out, {x: 3, y: 10.5, z: 4})
+})
+
+test('safeBaySpawn: bay inside a wall moves to the nearest walkable free spot', () => {
+  const sim = fakeSim({blocked: true, spawn: {x: 8, y: 10.85, z: 9}})
+  const out = safeBaySpawn(sim, () => 10.5, {x: 3, y: 10, z: 4})
+  assert.deepEqual(out, {x: 8, y: 10.5, z: 9})
+})
+
+test('safeBaySpawn: blocked bay with no walkable spawn keeps original (best effort)', () => {
+  const out = safeBaySpawn(fakeSim({blocked: true, spawn: null}), () => 10.5, {x: 3, y: 10, z: 4})
+  assert.deepEqual(out, {x: 3, y: 10.5, z: 4})
+})
+
+test('safeBaySpawn: candidate taller than 1.2 m above bay is rejected', () => {
+  const sim = fakeSim({blocked: true, spawn: {x: 8, y: 20, z: 9}})
+  const out = safeBaySpawn(sim, (x) => (x === 8 ? 20 : 10.5), {x: 3, y: 10, z: 4})
+  assert.deepEqual(out, {x: 3, y: 10.5, z: 4})
+})
+
+test('safeBaySpawn: without sim only snaps to ground', () => {
+  const out = safeBaySpawn(undefined, () => 11, {x: 3, y: 10, z: 4})
+  assert.deepEqual(out, {x: 3, y: 11, z: 4})
+})
