@@ -21,11 +21,11 @@ import { busStops } from '../traffic/bus-stops.ts'
 import { isGlobalHotkeyBlocked } from '../walk/input-guard.ts'
 import { createBusAnnouncer } from './announcer.ts'
 import { placeBusCabinCamera } from './cabin-camera.ts'
+import { getLatestTraffic } from '../traffic/sim.ts'
 import { createBusAuthority } from './authority.ts'
 import {
   clearBusSolids,
   dropBusSolid,
-  probeAheadTrafficDistance,
   setExemptBusCollision,
   syncBusSolid,
 } from './collision.ts'
@@ -700,7 +700,17 @@ export function createCityBusSystem(options: CityBusOptions) {
     }
     lastFleetMs = worldMs
   })
-  const _probeAhead = (agent: BusAgentState) => probeAheadTrafficDistance(agent.id, agent.pose, agent)
+  /** 离线本机车队（车辆核心）用：焦点附近 200 m 的街面车辆作为障碍物（联机时车队在服务端，不用）。 */
+  const _obstacles: { x: number; z: number; r: number; half: number; hx: number; hz: number }[] = []
+  function collectStreetObstacles(focusX: number, focusZ: number) {
+    _obstacles.length = 0
+    for (const actor of getLatestTraffic()?.actors ?? []) {
+      if (actor.leaving || Math.abs(actor.x - focusX) > 200 || Math.abs(actor.z - focusZ) > 200) continue
+      const car = actor.kind === 'car'
+      _obstacles.push({ x: actor.x, z: actor.z, r: car ? 0.95 : 0.45, half: car ? 2.3 : 0.9, hx: Math.sin(actor.yaw), hz: Math.cos(actor.yaw) })
+    }
+    return _obstacles
+  }
   function stepFleet(epochSec: number, focusX: number, focusZ: number, player: Walker | undefined) {
     // 车队按真实时间走，不用封顶 0.1 s 的帧时长：低帧率时画出来的车也要赶得上停站
     // During a replay the world clock advances with the simulation clock, so the fleet steps by the same dt every run.
@@ -716,12 +726,12 @@ export function createCityBusSystem(options: CityBusOptions) {
       // IDOK-1161：红绿灯时钟就是全服世界时间（所有模式），和服务端车队、街面车流、灯头同一个钟
       signalTime: epochSec,
       players: _localPlayers,
+      obstacles: online ? undefined : collectStreetObstacles(focusX, focusZ),
       // 正在上下车 / 站在开着的前门旁：车多等一会儿（服务端同样按乘客位置包里的阶段等人）
       hold: bus => (bus.index === activeIndex && (phase === 'boarding' || phase === 'alighting')) || boardCandidate?.unit.index === bus.index,
       riders: bus => (bus.index === activeIndex ? 1 : 0),
       watched: bus => Math.abs(bus.x - focusX) < 700 && Math.abs(bus.z - focusZ) < 700,
     })
-    const ahead = getPlayMode() === 'tour' ? undefined : _probeAhead
     for (let i = 0; i < units.length; i++) {
       const u = units[i]
       const agent = u.agent
@@ -734,7 +744,7 @@ export function createCityBusSystem(options: CityBusOptions) {
         coastTo(agent, sNow, a?.next ?? agent.polyline.nextStopIndex(sNow, 0.5))
         continue
       }
-      followAuthority(agent, a, dt, nowMs, u.follow, ahead)
+      followAuthority(agent, a, dt, nowMs, u.follow)
     }
   }
 

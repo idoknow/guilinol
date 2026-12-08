@@ -1,5 +1,5 @@
-// M 键快捷互动菜单（GTA V Interaction Menu，固定在区 1 左上角）。
-// 电脑端按 M 呼出，支持 ↑↓ / Enter / Backspace 与鼠标点选；手机端通过顶部「互动」按钮打开，大热区点选。
+// L 键快捷互动菜单（GTA V Interaction Menu，固定在区 1 左上角）。
+// 电脑端按 L 呼出，支持 ↑↓ / Enter / Backspace 与鼠标点选；手机端通过顶部「互动」按钮打开，大热区点选。
 import './interaction-menu.css'
 import {getPlayMode} from '../game/play-mode'
 import {isGlobalHotkeyBlocked} from '../walk/input-guard'
@@ -269,6 +269,9 @@ export function openInteractionMenu() {
   stack.push({title: '快捷互动菜单', getEntries: rootEntries, index: 0})
   root.hidden = false
   document.body.dataset.interactionMenu = '1'
+  // IDOK-1134: the menu keeps movement free (interaction-menu.css) but needs a visible cursor to click its
+  // rows, so hand the lock back here instead of registering .im-menu as a movement-blocking modal.
+  document.exitPointerLock?.()
   render()
 }
 

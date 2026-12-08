@@ -111,6 +111,10 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 
 `npm run verify:core-cars`（需要 `public/world`）：与 verify-traffic 同一场景跑 300 s，检查接管率 > 80%、位姿有限、核心统计零违规，并打印每步耗时、核心耗时、行驶中占比；`GLOL_VEHICLES=legacy` 跑旧驱动作对照。
 
+## 服务车辆
+
+公交固定线路（`spawn({loop})`）、站点停靠（`dock` / `depart`）、让出空间、公交专用道见 [服务车辆](traffic-services.md)。
+
 ## 约束
 
 - 只读 `signals.mjs` 求值的灯色，不自己计时。

@@ -109,6 +109,9 @@ body:not([data-hud=street]) .road-name{font:var(--ui-fs-xs)/1 var(--ui-serif);le
   background:var(--ui-paper-3);border-radius:6px;overflow:hidden;opacity:0;transform:scale(.97);transition:opacity .22s,transform .26s var(--ui-ease-out,cubic-bezier(.2,.8,.2,1));
   box-shadow:0 0 0 1px #c9a96a,0 0 0 7px var(--ui-jade-700),0 0 0 8px rgba(14,22,20,.9),0 18px 48px rgba(8,14,12,.45),0 0 0 100vmax rgba(10,16,14,.16)}
 .atlas.show{opacity:1;transform:none}
+/* IDOK-1134: close() drops .show now but only sets hidden ~240ms later; without this the fading sheet still
+   intercepts the click that should re-lock the mouse, so the player stays stuck until a second click. */
+.atlas:not(.show){pointer-events:none}
 .atlas::after{content:"";position:absolute;inset:6px;border:1px solid rgba(42,48,44,.28);border-radius:3px;pointer-events:none}
 .atlas canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 /* 题签：顶边正中一条朱红签条，「桂林」小字 + 「地图」大字 */
@@ -294,6 +297,7 @@ html[data-input-mode="touch"] .atlas-poi-item{min-height:42px;padding:6px 10px}
   outline:1px solid var(--ui-paper-line-strong);outline-offset:calc(-1px - var(--ui-frame));box-shadow:var(--ui-shadow-2);
   transform:translate(-50%,-46%);opacity:0;transition:transform .3s var(--ui-ease),opacity .25s;scrollbar-width:thin;scrollbar-color:var(--ui-paper-line-strong) transparent}
 .book.show{transform:translate(-50%,-50%);opacity:1}
+.book:not(.show){pointer-events:none} /* IDOK-1134: same fade-out click-swallow as .atlas (closeBook delays hidden ~260ms). */
 .book header{position:relative;margin-bottom:10px}.book h2{margin:0;font-size:24px;letter-spacing:.3em}
 .book header p{margin:4px 0 0;font-size:13px;color:var(--ui-ink-soft)}.book header b{font-family:var(--ui-num);font-variant-numeric:tabular-nums;color:var(--ui-ink)}
 .book ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:0 20px;border-top:1px solid var(--ui-paper-line-strong)}

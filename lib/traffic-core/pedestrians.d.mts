@@ -82,6 +82,8 @@ export interface PedSim {
     speed?: number | null
     turn?: 'S' | 'R' | 'L' | null
   }): Rider | null
+  /** Host command for a rider (traffic duty, IDOK-1165): pull over, hold still, ride off slowly, or null to ride on. */
+  command(rider: Rider, cmd: 'pull' | 'hold' | 'slow' | null): void
   remove(agent: PedWalker | Rider): void
   step(dt: number, input?: {time?: number; vehicles?: readonly PedVehicle[] | null}): void
   vehicleInputs(): {

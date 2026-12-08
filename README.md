@@ -22,6 +22,18 @@ npm run preview
 
 测试邮箱账号时，准备好 world 和本地 PostgreSQL 后运行 `npm run dev:full`（`DATABASE_URL` 默认连接 `postgres://glol:glol@127.0.0.1:5432/glol`）。该命令构建主站，并启动 `server/index.mjs`（PostgreSQL）与 Vite 预览服务，仅在本地日志显示验证码；设置 `GLOL_DEBUG=1` 可开启 DEBUG 环境横幅与登录页 Dev Login 邮箱直登。`npm run test:api` 使用一次性本地 PostgreSQL；`npm run verify:auth` 测试已构建的 `dist/` 并在 `captures/auth/` 保存三张截图。
 
+带后端的本地预览反复改代码时，不必每次都跑完整的 `npm run dev:full`（约 3–4 分钟，大头是类型检查和截分享图）：
+
+| 命令 | 用途 | 耗时（参考） |
+|---|---|---|
+| `npm run dev:full:hmr` | **日常改前端用这个。** API、联机服务照常启动，前端换成 Vite 开发服务器 http://127.0.0.1:5173 ：改 CSS 即时生效，改 TS 页面自动刷新，不用构建 | 启动约 5 s |
+| `npm run dev:full:fast` | 和 `dev:full` 一样跑构建版（端口 8788），但跳过 `tsc` 和 `og.jpg` 截图；要验构建产物、service worker 时用 | 约 20–45 s |
+| `npm run build:fast` | 只做上面那次快速构建，不启动服务 | 约 15–40 s |
+
+- 热更新模式的 `/world` 读 `dist/world`（水坝、manifest 拆分、文件名哈希都是构建后处理），所以先 `npm run build:fast` 一次；没有 `dist/world` 时退回 `public/world` 并在终端提示。世界数据更新后再跑一次 `build:fast`，热更新服务不用重启。
+- 热更新默认用 5173 而不是 8788：构建版在 localhost 上注册了 service worker，同一个地址会被旧 SW 接管。端口可用 `PORT` 改。
+- 改了 `server/`、`rt/` 要重启命令；只改前端不用。两种快速构建都不做类型检查，提交前照常跑 `npm run lint`、`npx tsc -p web` 和相关测试。
+
 生产环境通过 `deploy/postgres/` 迁移 PostgreSQL、配置对象存储与 `RESEND_API_KEY`，不要设置 `EMAIL_DEV_LOG=1` 或 `GLOL_DEBUG=1`。
 
 `npm run world` 同时生成 `manifest.atlas` 指向的 gzip JSON 地图数据。按需调用 `loadAtlas(manifest)` 后可使用 `roadAt(x,z,max=18)` 查询路名、`search(query,limit?)` 搜索地标；坐标为场景 x/z 米。`npm run verify:atlas` 在 Node 中验证生成物与查询结果，无需浏览器。

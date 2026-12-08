@@ -19,6 +19,7 @@ import {createTaxiModel,type TaxiModel} from './model'
 import {chargeTaxi,taxiBalance} from './payment'
 import {createTaxiSound} from './sound'
 import {createTaxiUi,taxiTransit} from './ui'
+import {parkCoreTaxi,summonCoreTaxi,type CoreTaxi} from './core-drive'
 
 type Phase = 'idle'|'calling'|'coming'|'waiting'|'boarding'|'picking'|'depart'|'transit'|'arriving'|'alighting'|'leaving'
 /** 这些阶段人归打车流程管，步行输入停掉 */
@@ -93,6 +94,9 @@ export function createTaxiRide(options:TaxiOptions) {
   const grip = new THREE.Vector3()
   let transit:ReturnType<typeof taxiTransit>|undefined
   const blocker:Blocker = {x:0,y:0,z:0,yaw:0,halfWidth:.9*CAR_SCALE,halfLength:2.2*CAR_SCALE}
+  /** IDOK-1165：街面车辆核心在开这辆车（跟车、等灯、让行、第 63 条停靠）；没有核心时走下面的路径驾驶。 */
+  let core:CoreTaxi|null = null, coreMiss = ''
+  const dropCore = ()=>{core?.release(); core = null}
 
   function set(next:Phase) {
     phase = next; clock = 0
@@ -131,10 +135,13 @@ export function createTaxiRide(options:TaxiOptions) {
   }
   function draw(dt:number,braking:boolean) {
     const signal = Math.sin(performance.now()*.0115)>0, pulling = phase==='coming'||phase==='arriving', parked = speed<.05
+    const lit = core?.vehicle.indicator
     const night = THREE.MathUtils.clamp(options.night(),0,1)
     model!.setNight(night)
     model!.rig.update({pos,heading:yaw,groundPitch:pitch,speed,steerInput:steer,braking,reversing:false,dt,
-      headlight:'low',night,rightSignalLit:signal&&(parked||(pulling&&path!.stop-s<30)),leftSignalLit:signal&&(parked||((phase==='depart'||phase==='leaving')&&s-path!.stop<16))})
+      headlight:'low',night,
+      rightSignalLit:signal&&(lit?lit==='right'||lit==='hazard'||(parked&&!core?.vehicle.pullOver):parked||(pulling&&path!.stop-s<30)),
+      leftSignalLit:signal&&(lit?lit==='left'||lit==='hazard':parked||((phase==='depart'||phase==='leaving')&&s-path!.stop<16))})
     blocker.x = pos.x; blocker.y = pos.y; blocker.z = pos.z; blocker.yaw = yaw
   }
   /** 前方 9 米内有车或行人就停；堵了 4 秒还不走，就当对方让了，免得一直等不来车。 */
@@ -150,6 +157,12 @@ export function createTaxiRide(options:TaxiOptions) {
   }
   /** 开向 `end`（到那里正好停住）；返回是否到了 */
   function drive(dt:number,end:number,top:number,stop = true) {
+    if(core&&!core.alive()) {
+      // 核心放手了（换分块 / 被核心移除）：从车现在的位置接着沿路径开，不跳回路径起点
+      coreMiss = core.vehicle.removed?'removed':'cell'
+      dropCore(); s = nearestOnPath(pos.x,pos.z)
+    }
+    if(core) return coreDrive(dt,stop)
     // 叫车时停车点那一块路面可能还没载入；快靠边时按实际路沿再量一次
     if(measure&&(phase==='coming'||phase==='arriving')&&path!.stop-s<24){kerb = measure(); measure = undefined}
     const left = end-s, want = roadBusy(dt)?0:stop?Math.min(top,Math.sqrt(Math.max(0,2*2.6*left))+.15):top
@@ -162,6 +175,28 @@ export function createTaxiRide(options:TaxiOptions) {
     return there
   }
 
+  /** 位姿取自核心车辆；`stop` = 开到停靠点停住，否则出站开走（开出 80 m 算走完）。 */
+  function coreDrive(dt:number,stop:boolean) {
+    const taxi = core; if(!taxi) return false
+    const v = taxi.vehicle
+    if(!stop) taxi.depart()
+    const next = Math.atan2(-v.hx,-v.hz), turn = Math.atan2(Math.sin(next-yaw),Math.cos(next-yaw))
+    steer = dt>0&&v.v>.5?THREE.MathUtils.clamp(-turn/dt*.9,-1,1):0
+    yaw = next
+    const half = 1.35*CAR_SCALE
+    const front = options.ground(v.x+v.hx*half,v.z+v.hz*half,pos.y), rear = options.ground(v.x-v.hx*half,v.z-v.hz*half,pos.y)
+    const k = dt>0?1-Math.exp(-dt*12):1
+    pos.set(v.x,pos.y+((front+rear)/2-pos.y)*k,v.z); pitch += (THREE.MathUtils.clamp(Math.atan2(front-rear,half*2),-.3,.3)-pitch)*k
+    speed = v.v
+    draw(dt,v.brake)
+    return stop?taxi.parked():taxi.away()>80
+  }
+  /** 路径上离 (x, z) 最近的位置（m）。 */
+  function nearestOnPath(x:number,z:number) {
+    let best = s, bestD = Infinity
+    for(let at = 0; at<=path!.length; at += 1) {onPath(path!,at,lane,a); const d = Math.hypot(a.x-x,a.z-z); if(d<bestD){bestD = d; best = at}}
+    return best
+  }
   /** 停车点：路边不压人行道、不挤路边停着的车 */
   function layOut(next:RoadPath) {
     path = next; lane = Math.min(next.width/4,2.7)
@@ -220,6 +255,7 @@ export function createTaxiRide(options:TaxiOptions) {
     model.root.visible = true; model.setDoor(0); place(0); draw(0,false)
   }
   function dismiss() {
+    dropCore()
     if(model) model.root.visible = false
     ui.hide(); stopGuide(); preset = target = undefined; set('idle')
   }
@@ -264,7 +300,12 @@ export function createTaxiRide(options:TaxiOptions) {
     plate = `桂C·D${String(1000+Math.floor(Math.random()*9000))}` // rng:visual
     summon(index.path(hit,foot.x,foot.z,APPROACH,70),APPROACH,options.terrain(hit.x,hit.z)??foot.y,8)
     set('coming')
-    onPath(path!,path!.stop,kerb,a)
+    const laid = path as RoadPath
+    onPath(laid,laid.stop,lane,a); onPath(laid,laid.stop+3,lane,b)
+    core = summonCoreTaxi(a.x,a.z,b.x-a.x,b.z-a.z,APPROACH)
+    coreMiss = core?'':(getLatestTraffic() as {coreCars?:unknown}|undefined)?.coreCars?'no-stop':'no-core'
+    if(core){a.x = core.stop.x; a.z = core.stop.z; coreDrive(0,true)}
+    else onPath(laid,laid.stop,kerb,a)
     if(Math.hypot(a.x-foot.x,a.z-foot.z)>GUIDE_FROM) {
       pickup = {x:a.x,z:a.z,name:'龟龟打车上车点'}; options.map()?.guide(pickup)
       toast(`车进不来这里，到${hit.name||'路边'}上车`)
@@ -381,7 +422,11 @@ export function createTaxiRide(options:TaxiOptions) {
     }
   }
   let cancelTravel:(()=>void)|undefined
-  function summonBack(){s = path!.stop; speed = 0; place(0); model!.root.visible = true; draw(0,true)}
+  function summonBack(){
+    s = path!.stop; speed = 0; place(0); model!.root.visible = true
+    dropCore(); core = parkCoreTaxi(pos.x,pos.z,-Math.sin(yaw),-Math.cos(yaw))
+    if(core) coreDrive(0,true); else draw(0,true)
+  }
 
   // --- 镜头 -------------------------------------------------------------------------------------
   function aim(x:number,y:number,z:number,lx:number,ly:number,lz:number){point(x/CAR_SCALE,z/CAR_SCALE,y,eyeTo); point(lx/CAR_SCALE,lz/CAR_SCALE,ly,lookTo)}
@@ -412,7 +457,7 @@ export function createTaxiRide(options:TaxiOptions) {
     const passengerSeat = player.passenger
     if(phase==='coming') {
       const there = drive(dt,path!.stop,11)
-      ui.coming(plate,path!.stop-s)
+      ui.coming(plate,core?Math.hypot(core.stop.x-pos.x,core.stop.z-pos.z):path!.stop-s)
       if(there){if(!honked){honked = true; sound.honk()} set('waiting')}
     } else if(phase==='waiting') {
       draw(dt,true); const gap = pos.distanceTo(player.footPosition)
@@ -534,7 +579,7 @@ export function createTaxiRide(options:TaxiOptions) {
     get phase(){return phase},
     /** 停着 / 开着的车，给街上的车流避让 */
     get blocker(){return model?.root.visible&&phase!=='transit'?blocker:undefined},
-    get probe(){return {phase,plate,s,speed,stop:path?.stop??0,length:path?.length??0,kerb,lane,yaw,car:{x:pos.x,y:pos.y,z:pos.z},anchor:{x:anchor.x,y:anchor.y,z:anchor.z},door:model?.door??0,target}},
+    get probe(){return {phase,plate,core:!!core,coreMiss,s,speed,stop:path?.stop??0,length:path?.length??0,kerb,lane,yaw,car:{x:pos.x,y:pos.y,z:pos.z},anchor:{x:anchor.x,y:anchor.y,z:anchor.z},door:model?.door??0,target}},
   }
 }
 export type TaxiRide = ReturnType<typeof createTaxiRide>

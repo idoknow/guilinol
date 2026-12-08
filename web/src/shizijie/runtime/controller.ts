@@ -25,6 +25,7 @@ import { SHIZIJIE_B1_LAYOUT } from '../layout/index.ts'
 import { buildSzjWayfinding, type SzjHangingSign } from '../wayfinding/index.ts'
 import { createStairEyeSmoother, projectWorldToStair, type StairPlacement } from '../../locomotion/stairs/index.ts'
 import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../../lib/indoor-touch.ts'
+import { isModalOrOverlayOpen } from '../../walk/input-guard.ts'
 import { isRendererContextLost, warmShaders } from '../../shader-warmup.ts'
 import {
   buildSzjCollisionWorld,
@@ -81,7 +82,8 @@ function isOverlayBlockingHud(): boolean {
   return (
     document.body.hasAttribute('data-home') ||
     document.body.dataset?.photo === 'on' ||
-    document.body.hasAttribute('data-photo')
+    document.body.hasAttribute('data-photo') ||
+    isModalOrOverlayOpen(document, {ignoreIndoor: true})
   )
 }
 

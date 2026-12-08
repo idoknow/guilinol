@@ -44,6 +44,8 @@ npm ci                       # 安装依赖
 npm run world:dev            # 下载并校验开发用世界包（旧市中心）
 npm run dev                  # 开发服务器
 npm run build                # 类型检查（tsc）+ 生产构建
+npm run build:fast           # 本地快速构建：跳过 tsc 和 og.jpg 截图
+npm run dev:full:hmr         # 本地带后端热更新（API + 联机 + Vite dev，5173），见 README「本地开发」
 npm test                     # 基础测试
 npm run test:unit            # 经济、任务、违章判定纯逻辑单测（约 3 s，CI 必跑），分层见 docs/testing.md
 npm run docs:check           # 文档索引、链接、头部检查

@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：红绿灯方案生成、求值与时钟唯一真源，路口交规数据，以及车流、灯头、路面设施的验证命令
-> 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`web/src/traffic/signal-glyphs.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
 > 最后核对：2026-12-07
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 1、2 节为准（IDOK-1159）。全城红绿灯只有**一份方案、一个求值器、一只时钟**：
@@ -97,7 +97,8 @@
 | 文件 | 管什么 |
 |---|---|
 | `web/src/traffic/signal-approach.ts` | 纯计算，不依赖 three.js：从路网算出进口，再从街面数据找灯杆位置 |
-| `web/src/traffic/signal-heads.ts` | 把全部灯头画成两个网格（杆与灯箱一个、灯片一个），全城共 2 个 draw call |
+| `web/src/traffic/signal-heads.ts` | 把全部灯头画成四个网格：杆与圆灯灯箱、圆灯灯片（各一个合并网格），箭头灯/倒计时屏/行人灯的灯箱和立杆（一个实例化方块网格），以及它们的灯面（一个实例化贴图四边形网格）。全城共 4 个 draw call；路口没有箭头和行人灯时后两个隐藏，仍是 2 个 |
+| `web/src/traffic/signal-glyphs.ts` | 灯面贴图：画布上画一张 4×4 图集（0–9 七段数码、左/直/右箭头、红色站立小人、绿色行走小人两帧），按实例选格子、按实例色上色 |
 | `web/src/traffic/index.ts` | 换路网 cell 时交进口表，每帧调一次 `update` |
 
 ## 摆位规则
@@ -113,15 +114,23 @@
 
 改规则只动 `signal-approach.ts` 顶部的常量。
 
+## 箭头灯、倒计时、行人灯
+
+外观按 `docs/style.md`：低多边形方盒灯箱、深灰绿杆，灯面不受光照（自发光），灭灯时仍能隐约看到箭头和小人。尺寸都在 `signal-heads.ts` 顶部的常量。
+
+- **箭头灯**：进口有 `left` / `straight` / `right` 方案灯头时，在圆灯外侧（朝路中）每 0.62 m 挂一个同尺寸三灯灯箱，左转最靠路中；三片灯面都是对应方向的箭头，按红、黄、绿顺序只亮一片。悬臂杆接长到最外一个灯箱。立杆式灯头用一根短横撑把箭头灯箱挂在旁边。
+- **倒计时屏**：每个悬臂式灯头（干道路口）都有。悬臂够长（≥ 1.25 m）时挂在圆灯和灯杆之间，否则挂在圆灯下方。两位七段数码，颜色跟圆灯一致：显示到圆灯变色的秒数，绿灯计到绿闪结束；不足 10 秒时十位留一个暗的「8」。夜间黄闪和熄灯时两位都暗。
+- **行人灯**：每条人行横道两端各一根 2.95 m 立杆，在横道外侧 2.5 m、往人行道退 0.9 m（先试一侧，那里是车行道就换另一侧），面朝对岸等候的人。上灯红色站立小人，下灯绿色行走小人（两帧，每 0.5 秒换一步）；红闪时站立小人按世界时间闪。立杆也是玩家的障碍物。
+
 ## 灯色
 
-灯头不推时钟，只读 `citySignals.heads(节点, citySignalClock.now)` 里对应的圆灯（没有方案灯头的旧世界包读 `citySignals.color`）；绿闪、黄闪按世界时间每秒亮暗一次。左转箭头（左转专用道的进口）和行人灯（每条人行横道两端各一个）暂用占位方块（一个 InstancedMesh，第三个 draw call），视觉设计另做。每帧比对，灯色变了才写那一个灯头的颜色缓冲。街面交通关掉时灯头一起隐藏；`?verify` 的 `staticOnly` 模式下灯头照常更新。镜片颜色用 `signals.ts` 的 `SIGNAL_LENS_HEX`，和十字街龙门架同一组。
+灯头不推时钟，只读 `citySignals.heads(节点, citySignalClock.now)` 里对应的圆灯（没有方案灯头的旧世界包读 `citySignals.color`）；绿闪、黄闪按世界时间每秒亮暗一次。左转（以及方案里有的直行、右转）箭头灯、倒计时屏和行人灯见下节「箭头灯、倒计时、行人灯」。每帧比对，灯色变了才写那一个灯头的颜色缓冲。街面交通关掉时灯头一起隐藏；`?verify` 的 `staticOnly` 模式下灯头照常更新。镜片颜色用 `signals.ts` 的 `SIGNAL_LENS_HEX`，和十字街龙门架同一组。
 
 ## 验证
 
 - `npm run verify:signal-heads`：单测，约 1 秒。合成路口上的进口筛选、路缘与转角、朝向、悬臂、地块未加载、隔离带不算路缘；短进口沿上游折线找、分叉/急弯/上游信号/高架处停；分帧续扫与退避；网格里亮灯镜片的实际位置；一整个周期里颜色缓冲与真源逐帧一致；灯色不变时不上传缓冲。
 - `npm run verify:signal-heads:city`：无头真浏览器（先 `npm run build`）。5 个机位上核对：只多 2 个 draw call、灯杆不在机动车路面上、十字街没有重复灯头、灯色与真源一致。`-- --shots <目录>` 另存每个灯头的司机视角截图和 `cameras.json`；`-- --shots <目录> --cameras <cameras.json>` 用同一批机位给另一份构建拍对照图（不做断言）。
-- 浏览器探针（`?verify`）：`viewer.trafficProbe.signalHeads()` → `{total, pending, none, unplaced, visible, drawCalls, heads: [{key, node, group, lane, x, y, z, yaw, arm, back, kerb, shown, truth}]}`。`shown` 是从颜色缓冲读回来的亮灯，`truth` 是真源此刻的读数；`drawCalls` 是灯头组里渲染器会画的网格数（有灯头时 2，否则 0）；`unplaced` 列出还没立起来的进口和原因（`pending` / `none`）。
+- 浏览器探针（`?verify`）：`viewer.trafficProbe.signalHeads()` → `{total, pending, none, unplaced, visible, drawCalls, placeholders, extras, heads: [{key, node, group, lane, x, y, z, yaw, arm, back, kerb, shown, truth}]}`。`placeholders` 是箭头灯、倒计时屏和行人灯的个数；`extras` 逐个列出它们每片灯面当前的图集格子（`cell`：0–9 数字，10 左、11 直、12 右箭头，13 站立、14/15 行走）和是否点亮（`lit`），从实例缓冲读回。`shown` 是从颜色缓冲读回来的亮灯，`truth` 是真源此刻的读数；`drawCalls` 是灯头组里渲染器会画的网格数（有灯头时 2，否则 0）；`unplaced` 列出还没立起来的进口和原因（`pending` / `none`）。
 
 # 路边泊位线
 
