@@ -88,19 +88,21 @@ class VergeNotchTest(unittest.TestCase):
 class RonghuMouthPlazaTest(unittest.TestCase):
     def test_pave_once(self):
         import ronghu_mouth_plaza as step
-        ring = [[8400, 13700], [14940, 13300], [14540, 14100], [8400, 13700]]
-        geometry = {'type': 'Polygon', 'coordinates': [[[-1196, 393], [-1130.6, 389], [-1134.6, 397], [-1196, 393]]]}
-        local = step.ring_cm(geometry, step._origin('100_40'))
-        self.assertEqual(local, [[8400, 13700], [14940, 13300], [14540, 14100]])
-        ring = local
-        streets, changed = step.pave([[0, [[0, 0], [1, 0], [1, 1]]]], ring)
+        geometry = {'type': 'Polygon', 'coordinates': [
+            [[-1196, 393], [-1130.6, 389], [-1134.6, 397], [-1196, 393]],
+            [[-1180.6, 403.68], [-1180.6, 404.88], [-1179.4, 404.88], [-1179.4, 403.68]]]}
+        rings = step.ring_cm(geometry, step._origin('100_40'))
+        self.assertEqual(rings[0], [[8400, 13700], [14940, 13300], [14540, 14100]])
+        self.assertEqual(len(rings), 2)
+        skip = [[[14164, 14800], [13917, 15099]]]
+        streets, changed = step.pave([[0, [[0, 0], [1, 0], [1, 1]]]], rings, skip)
         self.assertTrue(changed)
-        self.assertEqual(len(streets), 30)
-        for i in step.EMPTY_NULL:
+        self.assertEqual(len(streets), 24)
+        for i in step.EMPTY_NULL - {27}:
             self.assertIsNone(streets[i])
-        self.assertEqual(streets[28], [])
-        self.assertEqual(streets[29], [[1, ring]])
-        self.assertEqual(step.pave(streets, ring), (streets, False))
+        self.assertEqual(streets[21], [[1, *rings]])
+        self.assertEqual(streets[23], skip)
+        self.assertEqual(step.pave(streets, rings, skip), (streets, False))
 
 
 if __name__ == '__main__':
