@@ -35,6 +35,8 @@ export interface BusFleetBus {
   /** Core fleet only (IDOK-1165). */
   indicator?: 'none' | 'left' | 'right' | 'hazard'
   brake?: boolean
+  /** Core fleet only: sideways offset off the lane (m, + right) while going round a blocker. */
+  side?: number
   /** Index into BUS_MOTION. */
   motion: number
   door: number
@@ -88,6 +90,8 @@ export interface DecodedBus {
   /** 核心车队才有（IDOK-1165）：转向灯、刹车灯。 */
   indicator?: 'none' | 'left' | 'right' | 'hazard'
   brake?: boolean
+  /** Core fleet only: sideways offset off the lane (m, + right) while going round a blocker. */
+  side?: number
 }
 
 export declare const BUS_FLEET: Readonly<Record<string, number>>
