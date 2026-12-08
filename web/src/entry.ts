@@ -64,13 +64,13 @@ let started = false
 // IDOK-782：切换失败后连恢复落地也没成功，人还没站到街上；下次进入即使模式没变也要重新落地。
 let stranded = false
 
-import {mpEnabled,setMpEnabled,waitForOnline} from './ui/mp-pref'
+import {waitForOnline} from './ui/mp-pref'
 import {finishEntry,traceEntry,traceMark} from './entry-trace'
 import {holdBackground,releaseBackground} from './after-entry'
 import {playIntro,stopIntro} from './intro'
-const title = home((mode,online,pointerType) => {
+const title = home((mode,pointerType) => {
   if (!started && !entering) fullscreenOnEntry(pointerType)
-  void enter(mode,true,online)
+  void enter(mode)
 })
 const openTitle = (resumed: boolean) => {
   // IDOK-1075: back on the title screen the newcomer guide (and its music) ends.
@@ -80,7 +80,8 @@ const openTitle = (resumed: boolean) => {
 }
 window.addEventListener('glol:registered',()=>void enter(lastPlayMode()))
 let entering = false
-async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEnabled()) {
+// 单人模式已删除：solo 玩法层一律联机（ui/mp-pref.ts），游览不连。
+async function enter(mode: PlayMode, remember = true) {
   if (entering) return
   // IDOK-1182: 内核拿不到 WebGL 2（Chrome < 105 一类国产壳、老系统 WebView）时，首页正常但永远画不出第一帧，
   // 以前是静默失败、只能来群里问。进场前就拦下并说清楚要换浏览器。?verify 验收页跳过，免得起不来。
@@ -96,7 +97,7 @@ async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEn
   traceEntry(mode)
   if(!started)holdBackground()
   const previous=getPlayMode(),initial=!started,controller=new AbortController()
-  const wasOnline=mpEnabled(),changed=previous!==mode||wasOnline!==online
+  const online=mode==='solo',changed=previous!==mode
   let loader:FullLoader|undefined,cover:Veil|undefined,timer=0,cancelTimer=0
   const unbind:(()=>void)[]=[]
   let main:typeof import('./main')|undefined,left=false
@@ -138,7 +139,6 @@ clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     const blocked=started&&changed?main.modeSwitchBlocked():''
     if(blocked)throw Error(blocked)
     if(started&&changed){left=true;main.leaveLocation()}
-    if(changed||remember)setMpEnabled(online,!online&&mode==='solo')
     await setPlayMode(mode,false,controller.signal)
     if(started)await main.waitForMode()
     if(started&&(changed||stranded)&&previous===mode)await main.enterLocation()
@@ -152,7 +152,6 @@ clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
       try{await waitForOnline(controller.signal)}catch{
         main.setTitleTransition(undefined)
         main.leaveLocation(false)
-        setMpEnabled(wasOnline,previous==='solo'&&!wasOnline)
         await setPlayMode(previous,false)
         await main.waitForMode()
         if(previous===mode)await main.enterLocation()
@@ -174,7 +173,7 @@ clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     main?.setTitleTransition(undefined)
     if(left){
       // 恢复落地再失败也要走到下面的 openTitle，否则玩家卡在没有角色的画面里。
-      try{main?.leaveLocation(false);setMpEnabled(wasOnline);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation();stranded=false}
+      try{main?.leaveLocation(false);await setPlayMode(previous,false);await main?.waitForMode();if(previous===mode)await main?.enterLocation();stranded=false}
       catch(failure){stranded=true;captureError(failure,{stage:'mode-switch-recovery',mode,previous})}
     }
     main?.setPaused(true)
@@ -207,7 +206,7 @@ function hud(main: typeof import('./main')) {
     onPause: () => main.setPaused(true),
     onResume: () => main.setPaused(false),
     onReturnTitle: () => { main.setPaused(true); openTitle(true) },
-    onSwitchMode: (mode, online) => { void enter(mode, true, online) },
+    onSwitchMode: mode => { void enter(mode) },
   })
   const openPause = () => openPauseMenu()
   const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'btn-menu'

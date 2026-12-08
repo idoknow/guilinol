@@ -24,7 +24,7 @@
 - `kind` 决定颜色（`map.ts` 的 `landmarkColor`）：`hub` 交通枢纽、`scenic` 公园景区、`civic` 城市地标、`campus` 高校院区。**颜色不表示片区**，片区看弹窗副标题里带的地名。
 - 片区：`中区`（老城核心）、`临桂`、`城西`、`城北`、`城南`、`城东`、`东拓`。
 - 显示前先过开放区：`map.ts` 的 `activeLandmarks = mapLandmarks.filter(m => built.contains(m.x, m.z))`，越界的徽标不会画出来。所有徽标必须落在生产 `region.local` 内。
-- 迷雾联动：未走过的地方不画徽标与名字（`unlocked(x,z)`），个人模式全图已开。
+- 迷雾联动：未走过的地方不画徽标与名字（`unlocked(x,z)`）。
 - 学校是安静区：`campus` 徽标的弹窗不出「打车去」按钮（`map.ts` 按 `pin.landmark?.kind === 'campus'` 隐藏），坐标落在校区门口公共街道侧而不是校园内部。
 
 ## 坐标口径

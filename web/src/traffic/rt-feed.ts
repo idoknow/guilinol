@@ -8,7 +8,7 @@ import {TRAFFIC_MAGIC, decodeFrame} from '../../../lib/traffic-core/wire.mjs'
 
 /** Render this far behind the newest server tick (one tick at 10 Hz + jitter). */
 export const RT_TRAFFIC_DELAY_MS = 110
-/** No frame for this long (rt sends at least one a second) = rt traffic is gone: fall back to local. */
+/** No frame for this long (rt sends at least one a second) = rt traffic is gone (the street shows no cars until it is back; only the local test harness runs its own). */
 export const RT_TRAFFIC_STALE_MS = 1600
 
 export interface RtSample {
@@ -35,9 +35,6 @@ export interface RtEntity {
 
 const HISTORY = 8
 
-/** `?traffic=local` keeps the browser's own street cars even when online (debugging / A-B). */
-const LOCAL_ONLY = typeof location !== 'undefined' && new URLSearchParams(location.search).get('traffic') === 'local'
-
 class RtTrafficFeed {
   readonly entities = new Map<number, RtEntity>()
   /** Ids removed by rt since the street sim last looked. */
@@ -54,12 +51,12 @@ class RtTrafficFeed {
 
   /** Capability string the client announces in `join` (rt only sends traffic to clients that ask). */
   get capability() {
-    return LOCAL_ONLY ? undefined : 'traffic1'
+    return 'traffic1'
   }
 
-  /** True while rt traffic is flowing: the street sim shows rt cars instead of spawning its own. */
+  /** True while rt traffic is flowing. Street cars only ever come from rt (ui/mp-pref.ts `localSimAllowed`). */
   get active() {
-    return !LOCAL_ONLY && this.connected && performance.now() - this.lastFrameAt < RT_TRAFFIC_STALE_MS
+    return this.connected && performance.now() - this.lastFrameAt < RT_TRAFFIC_STALE_MS
   }
 
   /** Server time to render now (ms). */

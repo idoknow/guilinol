@@ -146,7 +146,7 @@ test('ban 档：白文「封」印、默认标题，主动作是朱印「申诉�
   for (const b of findAll(dialog, n => n.tagName === 'BUTTON')) assert.equal(b.type, 'button')
 })
 
-test('cooldown 档：赭石「歇」印、默认标题，主动作是「继续单人游览」，倒计时在恢复行', () => {
+test('cooldown 档：赭石「歇」印、默认标题，主动作是「继续游览」，倒计时在恢复行', () => {
   const dialog = showMpBan({ tier: 'cooldown', until: NOW + 12 * MIN + 5000, recordId: 'cd_9' }, noop)
   assert.equal(dialog.getAttribute('data-tier'), 'cooldown')
   assert.equal(byClass(dialog, 'mp-ban-seal').textContent, '歇')
@@ -166,7 +166,7 @@ test('cooldown 档：赭石「歇」印、默认标题，主动作是「继续�
 test('对话框无障碍：标题与正文由 aria 关联，关闭键保留可读文字', () => {
   const dialog = showMpBan({ tier: 'cooldown' }, noop)
   assert.equal(doc.getElementById(dialog.getAttribute('aria-labelledby'))?.tagName, 'H2')
-  assert.equal(doc.getElementById(dialog.getAttribute('aria-describedby'))?.textContent, '单人游览不受影响。')
+  assert.equal(doc.getElementById(dialog.getAttribute('aria-describedby'))?.textContent, '游览模式不受影响。')
   assert.equal(action(dialog, 'close').textContent, '关闭')
 })
 
@@ -188,7 +188,7 @@ test('下发文本过长会截断，空白字段回落到兜底', () => {
   const dialog = showMpBan({ tier: 'ban', title: '题'.repeat(80), reason: '   ', lede: '', seal: ' ' }, noop)
   assert.equal(doc.getElementById('mp-ban-title').textContent, '题'.repeat(24))
   assert.equal(fieldValue(dialog, 'reason'), '违反联机规则')
-  assert.equal(byClass(dialog, 'mp-ban-lede').textContent, '单人游览、地图和反馈照常可用。')
+  assert.equal(byClass(dialog, 'mp-ban-lede').textContent, '游览模式、地图和反馈照常可用。')
   assert.equal(byClass(dialog, 'mp-ban-seal').textContent, '封')
 })
 
@@ -312,7 +312,7 @@ test('冷却档的次键「申诉」同样带记录号；没有记录号时传 u
   assert.deepEqual(calls, ['cd_2', undefined])
 })
 
-test('「继续单人游览」和 × 只关弹层，不触发申诉', () => {
+test('「继续游览」和 × 只关弹层，不触发申诉', () => {
   let called = 0
   let dialog = showMpBan({ recordId: 'r' }, () => called++)
   action(dialog, 'continue').click()

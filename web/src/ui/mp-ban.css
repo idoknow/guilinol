@@ -1,5 +1,5 @@
 /* 联机受限提示（IDOK-503）：墨青纸对话框 + 一枚残边印 + 宣纸信息签 + 两枚特制键。档位挂在 dialog[data-tier]：
-   cooldown 冷却 = 赭石朱文「歇」、主键是赭线匾「继续单人游览」，整屏不着朱砂；
+   cooldown 冷却 = 赭石朱文「歇」、主键是赭线匾「继续游览」，整屏不着朱砂；
    ban 封禁 = 白文朱砂「封」、主键是残边朱印「申诉」。次键是墨线匾，与主键等大。 */
 dialog.mp-ban{width:min(25rem,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain;
   opacity:0;transform:translateY(var(--ui-rise));

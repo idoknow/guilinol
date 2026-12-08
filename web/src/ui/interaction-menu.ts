@@ -9,7 +9,7 @@ import {isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {editCharacter} from './account'
 import {prefs, setPrefs} from './prefs'
 
-/** 互动菜单里「我的电动车」一栏的数据来源：单人模式下由步行系统（walk/shop-hooks.ts）登记，离开单人模式时撤销。 */
+/** 互动菜单里「我的电动车」一栏的数据来源：步行时由步行系统（walk/shop-hooks.ts）登记，离开步行时撤销。 */
 export interface GarageMenuVehicle {
   id: string
   name: string

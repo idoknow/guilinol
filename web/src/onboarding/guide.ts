@@ -28,7 +28,7 @@ export interface NewcomerHost {
   hail(): void
   /** 人在街面上步行，能叫车 */
   onFoot(): boolean
-  /** 落点已定：个人模式即刻为真；联机要等服务端把人放回联机存位（welcome 之后） */
+  /** 落点已定：联机要等服务端把人放回联机存位（welcome 之后）；本机验收不连联机时即刻为真 */
   settled(): boolean
   /** 人在 T2 到达口门外（新角色落点）附近 */
   atArrivals(): boolean
