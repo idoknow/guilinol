@@ -1,8 +1,8 @@
 # 全城衔接审计
 
 > 状态：现行
-> 负责范围：地形、街道、水岸、桥面、碰撞面之间衔接问题的全城量化与回归门
-> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
+> 负责范围：地形、街道、水岸、桥面、建筑、碰撞面之间衔接问题的全城量化与回归门
+> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`pipeline/audit_buildings.py`、`pipeline/test_audit_buildings.py`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
 > 最后核对：2026-12-08
 
 把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致、地标铺装边缘接不上世界路面、驾驶相机钻到地面/桥面下面。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
@@ -66,6 +66,28 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 不计入的区域：隧道口（portal 两侧引道和 6 m 洞内，`tunnels.ts` 会替换这里的地面和路面）、地标覆盖处（地标有自己的 `audit:landmarks`）。报告头部写了两者跳过的采样点数。
 
 归因（`cause`）：`elevated-road-without-structure`（B/C 落差 ≥ 3 m：立交/高架道路画成悬空的平路面，没有桥面和桥墩）、`roadctrl-over-terrain`（路面样条高于地形，street-worker `baseLevel = max(roadCtrl, ground)`）、`terrain-step`、`tile-seam*`、`street-below-terrain`、`water-level-vs-street`、`registered-embankment`、`street-edge-wall-at-water`、`deck-vs-approach-grading`、`deck-not-refit-frozen`、`<碰撞种类>-collider-below/above-drawn`、`street-without-collider`、`filterBridgeOverRoad-drops-road-above-deck`（`walk/collider-geometry.ts` 把画出来的路面当成桥面的重复面删掉了碰撞）、`supportAt-takes-sidewalk-apron-under-road`（落点探针取到路面下方人行道碰撞的斜裙）、`ground-heightfield-above-street`（行走高度场高出路面）、`street-worker-throws`、`tile-not-in-pack`。`frozen` 按 `pipeline/legacy_core.py`（块中心在 EXTENT 内 ≥ 1.5 块）判定：冻结块只能用 `pipeline/fixes/` 修。
+
+## 建筑审计 G
+
+`pipeline/audit_buildings.py` 按外墙每 0.5 m 取画出的地面，跳过块边裁切边。同栋建筑的相邻块部件按 seed、底面、屋顶、类型、层数合并。门前街面在轮廓外 1–3 m 采样，跨块读取邻接街面，车站道路使用站台道路高程。重叠面积按 1 m 栅格计。
+
+| 子类 | 默认判定 |
+|---|---|
+| `sunk` | 墙脚 ≥ 25% 埋深 > 0.3 m，或 ≥ 4 m 长墙脚埋深 > 1 m |
+| `street-above-base` | 至少 2 m² 门前街面，街面中位数比底面高 > 0.3 m |
+| `floating` | 至少 2 m² 门前街面，底面比街面中位数高 > 0.6 m |
+| `on-road` | 与车行道重叠 ≥ 2 m² |
+| `on-sidewalk` | 与人行道重叠 ≥ 4 m² |
+
+`hiddenParts`、`raised`、`walkPlane` 按客户端可见规则排除。地标使用衔接审计的同一 GLB LOD0 变换，按投影覆盖完整部件时排除。投影以 1 mm 精度合并，留 1 cm 接缝容差。包围盒只筛选候选，模型庭院和空隙中的建筑、只有部分被覆盖的建筑仍参加审计，`excluded.landmarkParts` 记录排除部件数。
+
+```sh
+npm run audit:buildings -- ../world-full --out out/foundation/full-buildings --jobs 2
+npm run audit:buildings -- ../world-p0 --out out/foundation/replay-buildings --jobs 2 --baseline out/foundation/full-buildings/report.json
+uv run --locked python -m unittest discover -s pipeline -p test_audit_buildings.py
+```
+
+输出 `buildings.jsonl`（每栋测量数据）、`report.json`（五个子类与 findings）、`report.md`。每条 finding 包含 `view` 和 `frozen`，跨块部件中任一在冻结区时标记为冻结。可用 `--tiles`、`--landmarks`、`--build`。当前报告版本为 2，基线版本和阈值必须相同，逐子类任一增加退出 1。固定输入路径、模型和 build 参数时重复审计字节一致。
 
 ## 碰撞与路面对齐的规则（IDOK-1169）
 
