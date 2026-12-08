@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：地形、街道、水岸、桥面、碰撞面之间衔接问题的全城量化与回归门
-> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`web/src/boot/indoor.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
+> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`web/src/walk/camera-roof.ts`、`pipeline/ground_nodata.py`、`scripts/verify-street-crossing.mjs`
 > 最后核对：2026-12-08
 
 把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致、地标铺装边缘接不上世界路面、驾驶相机钻到地面/桥面下面。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
