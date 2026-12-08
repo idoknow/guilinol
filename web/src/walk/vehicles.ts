@@ -44,6 +44,7 @@ import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCo
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
 import {hasEbikeParkGear} from './shared-ebike-logic'
 import {createSharedEbikeOccupancy, requestSharedEbikeUnlock, type SharedEbikeReleaseReason} from './shared-ebike-unlock'
+import {createCarRental} from './car-rental'
 
 const SUMMON_COOLDOWN_MS = 10_000
 const TEST_RIDE_DURATION_MS = 90_000
@@ -551,6 +552,7 @@ export async function vehicles(
   let externalArbiter = !!env?.externalArbiter
 
   const bikeCtrl = createBikeControl()
+  const carRental = createCarRental(group) // street cars cost ¥8 to drive off in solo mode (car-rental.ts)
   const carCtrl = createCarControl()
   let bike: T.Mesh | null = null
   let lastBike: T.Mesh | null = null
@@ -596,7 +598,7 @@ export async function vehicles(
     const targetUnlocked = activeTarget ? isTargetSharedUnlocked(activeTarget) : false
     const ridePrompt = activeTarget
       ? activeTarget.name === 'car'
-        ? '开车'
+        ? carRental.prompt(activeTarget, isSoloActive())
         : activeTarget.userData.downed
           ? activeTarget.name === 'bicycle'
             ? '扶起单车'
@@ -1214,14 +1216,13 @@ export async function vehicles(
       const safePos = board
         ? board(nearBike.position.x, nearBike.position.y, nearBike.position.z, 'car')
         : {x: nearBike.position.x, y: nearBike.position.y, z: nearBike.position.z, bikeY: nearBike.position.y}
-      if (!safePos) return
+      if (!safePos || !carRental.rent(nearBike, isSoloActive())) return
       clearUnlockedSharedSession('switch_vehicle')
       car = lastCar = takeRecord(nearBike)
       nearBike = null
       car.position.set(safePos.x, safePos.bikeY, safePos.z)
       group.add(car)
-      // A parked marker is restored from a quaternion. Extract yaw before
-      // pitch so entering the car preserves headings past a quarter turn.
+      // A parked marker is restored from a quaternion: yaw before pitch keeps headings past a quarter turn.
       car.rotation.reorder('YXZ')
       carCtrl.mount(car.rotation.y, car.rotation.x)
       syncHud()
@@ -1268,7 +1269,7 @@ export async function vehicles(
               mesh.userData.ebikeTier,
             )
           : undefined
-      const alreadyUnlocked = kind === 'bike' && ownership === 'shared' ? isTargetSharedUnlocked(mesh) : undefined
+      const alreadyUnlocked = kind === 'bike' && ownership === 'shared' ? isTargetSharedUnlocked(mesh) : kind === 'car' ? carRental.paid(mesh) : undefined
       return {
         kind,
         downed: !!mesh.userData.downed,
@@ -1336,12 +1337,9 @@ export async function vehicles(
     const now = performance.now()
     nearBike = null
     nearBikeDist = Infinity
-    nearDownedBike = null
-    nearDownedDist = Infinity
-    nearDamagedBike = null
-    nearDamagedDist = Infinity
-    nearRoute = -1
-    nearRouteDist = Infinity
+    nearDownedBike = null; nearDownedDist = Infinity
+    nearDamagedBike = null; nearDamagedDist = Infinity
+    nearRoute = -1; nearRouteDist = Infinity
     let bestScore = 4.6
     let bestHint: {x: number; y: number; z: number; dist: number; reach: number; radius: number; car: boolean} | null = null
     const nextCells = new Set<T.Group>()
@@ -1407,6 +1405,7 @@ export async function vehicles(
               bestScore = score
             }
           }
+          if (isCar && visible) carRental.note(mesh, distance)
           const hintCap = isCar ? 28 : 24
           if (!damaged && distance < hintCap && vertOk && (!bestHint || distance < bestHint.dist)) {
             bestHint = {x: mesh.position.x, y: mesh.position.y, z: mesh.position.z, dist: distance, reach, radius: isCar ? 2.35 : 1.15, car: isCar}
@@ -1449,6 +1448,7 @@ export async function vehicles(
       }
     }
     const onFoot = active && !car && !bike && route < 0 && !freeBoats?.active
+    carRental.tags(onFoot && isSoloActive())
     if (onFoot && bestHint) {
       const inReach = bestHint.dist < bestHint.reach
       const wave = 0.5 + 0.5 * Math.sin(performance.now() * 0.005)
