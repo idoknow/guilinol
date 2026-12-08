@@ -181,13 +181,14 @@ export function createBuild(root: THREE.Group): Internal {
   // 铺装贴片默认砖缝纹样（aPat）；地图外 S202 沥青条带临时置 0。
   const pave = new Kit(buckets.pave)
   pave.pat = PATTERN_INDEX.brick
-  // 移动档图集半分辨率（≤ 8 MB 贴图预算；招牌字在手机屏上仍清晰）
+  // 移动档图集半分辨率（≤ 8 MB 贴图预算）；桌面档 1×（2048×1024 + anisotropy=8 + 五层浮雕重绘，稳守 28 MB 显存红线）
   const atlas = createParkAtlas(toon.tier === 'mobile' ? 0.5 : 1)
   // 夜间灯光图：同版式半分辨率，黑底只画灯泡 / 灯管（移动 0.25 → 0.7 MB，仍在 8 MB 内）
   const glow = createParkGlow(toon.tier === 'mobile' ? 0.25 : 0.5)
   // R1b-5b：招牌 / 灯笼字牌也同道具一起近镜头让镜（不糊脸）
+  // M2 去色差：高粗糙度哑光珐琅 + 零金属度 + 低环境反射，强斜阳 / 天空半球光不再把白底打出橙黄 / 紫蓝偏色。
   const signMat = withCamClear(lightboxSign(new THREE.MeshStandardMaterial({
-    map: atlas, emissiveMap: glow, emissive: 0xffffff, emissiveIntensity: SIGN_DAY, roughness: 0.6, alphaTest: 0.5, side: THREE.DoubleSide,
+    map: atlas, emissiveMap: glow, emissive: 0xffffff, emissiveIntensity: SIGN_DAY, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.25, alphaTest: 0.5, side: THREE.DoubleSide,
   })))
   const build: ParkBuild = {
     root,

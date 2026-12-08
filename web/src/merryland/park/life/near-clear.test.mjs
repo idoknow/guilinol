@@ -217,6 +217,8 @@ test('移动档密集上座帧：24 m 内 53 人全部借到近模，常规名�
 })
 
 test('移动档近模实例缓冲按借位容量分配（圆影缓冲与烘焙环同口径，满借不越界）', async () => {
+  const prevLoc = globalThis.location
+  Object.defineProperty(globalThis, 'location', { value: { search: '?mldNpcMode=baseline' }, configurable: true })
   const specs = await loadSpecs()
   const parent = new THREE.Group()
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.15, 5000)
@@ -239,6 +241,8 @@ test('移动档近模实例缓冲按借位容量分配（圆影缓冲与烘焙�
     assert.ok(shadow.instanceMatrix.count >= DENSE_MOBILE, `圆影实例容量 ${shadow.instanceMatrix.count} < 密集帧 ${DENSE_MOBILE} 人`)
   } finally {
     crowd.dispose()
+    if (prevLoc === undefined) delete globalThis.location
+    else Object.defineProperty(globalThis, 'location', { value: prevLoc, configurable: true })
   }
 })
 
@@ -262,6 +266,8 @@ test('移动档贴镜头高模：3 m 内最近 N 人在峰值 / 压力档仍画�
 })
 
 test('移动档贴镜头高模（烘焙就绪）：头肩在画面里、离相机 3 m 内的人先拿 1100 △ 档，画面外 / 3 m 外 / 0.8 m 内不占名额', async () => {
+  const prevLoc = globalThis.location
+  Object.defineProperty(globalThis, 'location', { value: { search: '?mldNpcMode=baseline' }, configurable: true })
   const specs = await loadSpecs()
   const { GLOL_PEOPLE_BUDGET } = await import('./glol-people.ts')
   const m = GLOL_PEOPLE_BUDGET.mobile
@@ -360,11 +366,15 @@ test('移动档贴镜头高模（烘焙就绪）：头肩在画面里、离相�
     assert.equal(bad.length, 0, `高模名额给了画面外 / 3 m 外 / 贴镜头被挖掉的人：\n${bad.slice(0, 6).join('\n')}`)
   } finally {
     crowd.dispose()
+    if (prevLoc === undefined) delete globalThis.location
+    else Object.defineProperty(globalThis, 'location', { value: prevLoc, configurable: true })
   }
   assert.ok(hdTotal > 0)
 })
 
 test('上座点叠人：原地等上座的人同一点只画编号最小的一位，站进玩家身体里的不画（秋千上座帧 2 m 处厘米内叠 13 人）', async () => {
+  const prevLoc = globalThis.location
+  Object.defineProperty(globalThis, 'location', { value: { search: '?mldNpcMode=baseline' }, configurable: true })
   const specs = await loadSpecs()
   const { GLOL_PEOPLE_BUDGET } = await import('./glol-people.ts')
   const m = GLOL_PEOPLE_BUDGET.mobile
@@ -464,5 +474,7 @@ test('上座点叠人：原地等上座的人同一点只画编号最小的一�
     assert.equal(at(sx, pz), 0, '玩家站在上座点上时不应再画叠在玩家身体里的人')
   } finally {
     crowd.dispose()
+    if (prevLoc === undefined) delete globalThis.location
+    else Object.defineProperty(globalThis, 'location', { value: prevLoc, configurable: true })
   }
 })

@@ -14,8 +14,11 @@ import { MLD_BUDGET, MLD_INTERACT_ID, MLD_LINE, MLD_PLAYER, MLD_STOP, MLD_ZONE_L
 import { MLD_SCHEDULE, departHour, formatCountdown, rehearsalOffsetMs, scheduleAt, statusLine, type MldBusPhase, type MldScheduleSnapshot } from './schedule.ts'
 import { createStation, dockedBusBox, stationStaticBoxes } from './station.ts'
 import { ARRIVE, DEPART, DOCKED_OPEN, LINGER_S, arriveBusPose, cityCamera, departBusPose, prefersCalm, type CityCutKind } from './transit.ts'
-import { createMerrylandUi, type CardView, type TimelineItem } from './ui.ts'
+import { createMerrylandUi, type CardView, type ClockBarView, type TimelineItem } from './ui.ts'
+import { renderTicketPostcard } from './park/play/ticket-postcard.ts'
+import { WATERFRONT_VANTAGE } from './park/style/festival-mood.ts'
 import { createSteerInput } from './park/mods/steer.ts'
+import { createNpcDiag, mountNpcDiag } from './park/life/npc-diag.ts'
 import { createToastGate } from './park/mods/host.ts'
 import type { ParkScene } from './park/index.ts'
 import type {
@@ -81,6 +84,10 @@ function timeline(snap: MldScheduleSnapshot): TimelineItem[] {
 
 export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOptions = {}): MldRuntime {
   const debug = Boolean(opts.debug)
+  /** ?verify / ?mldDiag 自动化：不弹闭园强制返程，免得打断验收流程。 */
+  const automated =
+    typeof location !== 'undefined' &&
+    (new URLSearchParams(location.search).has('verify') || new URLSearchParams(location.search).get('mldDiag') === '1')
   /** 本地 dev 试玩允许不限时段随时在站台上车（生产构建自动关闭，严格走每日 16:00 定点一班）。 */
   const localAnytime = Boolean(import.meta.env.DEV)
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches
@@ -261,12 +268,53 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       steerIn.release()
       park?.player.release()
     },
+    nightAction: () => {
+      if (!park || state !== 'park') return
+      if (park.mood.getPreviewRemainingS() > 0) return
+      const cv = park.mood.getClockView()
+      if (cv.fireworksLive) {
+        park.mood.goWaterfront()
+        park.mood.triggerFinale()
+        return
+      }
+      if (cv.phase === 'day' || cv.phase === 'dusk' || cv.phase === 'evening') park.mood.startPreview10s()
+    },
+    captureTicket: () => {
+      if (!park || state !== 'park') return
+      // 同步渲染一帧干净 WebGL 画布后立刻取像素合成 9:16 票根（preserveDrawingBuffer=false 同样 100% 出图）
+      park.render(ctx.renderer)
+      const z = park.zone()
+      const p = park.pose()
+      const st = park.play.count()
+      const nearWaterfront = Math.hypot(p.x - WATERFRONT_VANTAGE.x, p.z - WATERFRONT_VANTAGE.z) < 10
+      const nearEmeraldBridge = Math.hypot(p.x - 105.5, p.z - 174) < 15
+      const zoneName = nearWaterfront ? '灵湖亲水观景台' : nearEmeraldBridge ? '翡翠湾廊桥' : MLD_ZONE_LABEL[z].name
+      const res = renderTicketPostcard(ctx.renderer.domElement, {
+        mood: park.mood.mode,
+        zoneName,
+        zoneEn: MLD_ZONE_LABEL[z].en,
+        stampsGot: st?.got,
+        stampsTotal: st?.total,
+      })
+      ui.openPostcard?.(res)
+    },
+    goWaterfront: () => {
+      if (!park || state !== 'park') return
+      const cv = park.mood.getClockView()
+      if (!cv.fireworksLive && park.mood.getPreviewRemainingS() <= 0) park.mood.startPreview10s()
+      park.mood.goWaterfront()
+      park.mood.triggerFinale()
+    },
   })
 
   const toast = (text: string, ms = 2600) => ctx.toast?.(text, ms)
   /** 园内提示优先级门控：玩家反馈立即显示，NPC / 环境播报让路。 */
   const toastGate = createToastGate()
   let toastPark: ParkScene | null = null
+  /** 22:30 闭园：控制器回调置位，等换场空闲再真正返程。 */
+  let forceExitPending = false
+  /** 清场广播已播到第几级（0..3；-1 = 未在清场）。 */
+  let lastClearingStage = -1
 
   const setBodyFlag = (on: boolean) => {
     if (on) document.body.dataset[ctx.bodyFlag] = '1'
@@ -365,6 +413,7 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     if (park !== toastPark) {
       toastGate.reset()
       toastPark = park
+      lastClearingStage = -1
     }
     snap = scheduleAt(worldNow(), offsetMs)
     // 乘坐中操控：轴在 step 之前交给要轴的插件（没人要就不给，乘坐照旧）
@@ -391,6 +440,19 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       const t = park.mods.takeToast()
       if (!t) break
       toastGate.push(t, now)
+    }
+    // 北京时间营业闭环：清场广播分级播报 + 22:30 闭园自动返程
+    const cv = park.mood.getClockView()
+    if (cv.phase === 'clearing') {
+      if (cv.clearingStage > lastClearingStage) {
+        lastClearingStage = cv.clearingStage
+        if (cv.clearingBroadcast) toastGate.push(cv.clearingBroadcast, now)
+      }
+    } else lastClearingStage = -1
+    if (forceExitPending && state === 'park' && !busy) {
+      forceExitPending = false
+      toast('乐满地已于 22:30 闭园，专车送您返回桂林市区', 4200)
+      void exitPark(false)
     }
     const show = toastGate.pull(now)
     if (show) toast(show.text, show.ms)
@@ -428,8 +490,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     ui.setHud({
       zone: MLD_ZONE_LABEL[zone].name,
       zoneEn: MLD_ZONE_LABEL[zone].en,
-      clock: `${clockText(env.hour)}${env.night > 0.35 ? ' · 夜场' : ''}`,
-      night: env.night > 0.35,
+      clock: cv.clockLabel,
+      night: cv.night,
       prompt,
       stamps: play.count(),
       photo: play.photo,
@@ -439,6 +501,17 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       // 插件占用中（如水枪上炮台）可换底栏按键提示；乘坐流程 / 合影 / 别的小游戏照旧
       keys: state === 'park' && !park.inTransit && park.mods.busy && !park.games.busy && !play.photo && !flow ? park.mods.keys() : null,
     })
+    const remaining = park.mood.getPreviewRemainingS()
+    let action: ClockBarView['action']
+    if (remaining > 0) action = { label: `预览中 ${remaining}s…`, kind: 'preview', disabled: true }
+    else if (cv.fireworksLive) action = { label: '灵湖烟花位', kind: 'live', disabled: false }
+    else if (cv.phase === 'clearing') {
+      const mins = Math.max(1, Math.ceil((cv.secondsToClose ?? 60) / 60))
+      action = { label: `清场 · ${mins}分后返城`, kind: 'info', disabled: true }
+    } else if (cv.phase === 'closed') action = { label: '22:30 已闭园', kind: 'info', disabled: true }
+    else action = { label: '夜场预览 10s', kind: 'preview', disabled: false }
+    const shortStatus = cv.phase === 'clearing' || cv.phase === 'closed' ? '' : cv.statusLabel
+    ui.setClockBar({ clock: cv.clockLabel, status: shortStatus, night: cv.night, action })
     const p = park.pose()
     mapPose.x = p.x
     mapPose.z = p.z
@@ -527,6 +600,16 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
       lastBuildMs = built.buildMs
       if (o.at) built.teleport(o.at.x, o.at.z, o.at.yaw)
       park = built
+      forceExitPending = false
+      lastClearingStage = -1
+      built.mood.onPreviewEnd(() => {
+        toast('烟花预览结束 · 每晚 20:00–22:00（北京时间）灵湖准点上演，欢迎今晚 8 点再来玩！', 5200)
+      })
+      built.mood.onForceExit(() => {
+        if (!automated) forceExitPending = true
+      })
+      // IDOK-644 阶段1 只读诊断：仅 ?mldDiag=1 / ?verify 挂 window.__mldDiag（阶段1 验收后还原本挂载）。
+      mountNpcDiag(createNpcDiag({ scene: built.scene, renderer: ctx.renderer, crowdStats: () => built.crowdStats(), frameStats: () => built.frameStats(), crowdPositions: () => built.crowdPositions() }))
       await built.warm(ctx.renderer)
       if (disposed) return false
       if (!instant) {
@@ -584,6 +667,8 @@ export function createMerrylandRuntime(ctx: MldHostContext, opts: MldRuntimeOpti
     busy = true
     state = 'exiting'
     toastGate.reset()
+    forceExitPending = false
+    lastClearingStage = -1
     if (!instant && !prefersCalm() && park) {
       try {
         await park.depart()

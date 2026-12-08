@@ -1901,3 +1901,199 @@ body[data-merryland-active="1"] > .toast::after {
     left: calc(100% - 32px);
   }
 }
+
+/* ── 光学暗角层（零 WebGL 开销，胶片/蓝调增强电影感）──────────────────────── */
+.mld-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s var(--mld-ease);
+}
+
+body[data-mld-mood="vintage"] .mld-vignette {
+  opacity: 1;
+  background: radial-gradient(ellipse 72% 68% at 50% 48%, rgba(26, 16, 8, 0) 50%, rgba(26, 16, 8, 0.44) 100%);
+}
+
+body[data-mld-mood="bluehour"] .mld-vignette {
+  opacity: 1;
+  background: radial-gradient(ellipse 78% 72% at 50% 48%, rgba(8, 14, 34, 0) 62%, rgba(8, 14, 34, 0.28) 100%);
+}
+
+/* ── 顶部中央珐琅滤镜 & 一键拍票根条（V2-C 珐琅蓝板 + 黄铜铆钉 + 马戏红主动作） ── */
+.mld-moodbar {
+  position: absolute;
+  left: 50%;
+  top: calc(14px + env(safe-area-inset-top));
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: var(--mld-r);
+  background: var(--mld-navy);
+  box-shadow: inset 0 0 0 1.5px var(--mld-cream-line-strong), var(--mld-drop);
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.mld-park[data-photo="1"] .mld-moodbar {
+  top: auto;
+  bottom: calc(20px + env(safe-area-inset-bottom));
+}
+
+.mld-moodbar__btn {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 6px 11px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mld-on-plate-2);
+  font: 600 13px / 1 var(--mld-font);
+  letter-spacing: var(--mld-track-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--mld-fast) var(--mld-ease), color var(--mld-fast) var(--mld-ease), transform var(--mld-press-t) var(--mld-ease-press);
+}
+
+.mld-moodbar__btn:hover {
+  color: var(--mld-cream-hi);
+  background: var(--mld-fill-2);
+}
+
+.mld-moodbar__btn:active {
+  transform: scale(var(--mld-press));
+}
+
+/* 北京时间芯片：瓷白时刻 + 营业状态（夜场状态点亮灯泡金） */
+.mld-moodbar__clock {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 8px 0 6px;
+  white-space: nowrap;
+}
+
+.mld-moodbar__time {
+  font: 700 13px / 1 var(--mld-font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--mld-track-body);
+  color: var(--mld-cream-hi);
+}
+
+.mld-moodbar__status {
+  font: 600 11px / 1 var(--mld-font);
+  font-style: normal;
+  letter-spacing: var(--mld-track-body);
+  color: var(--mld-on-plate-2);
+}
+
+.mld-moodbar__clock[data-night="1"] .mld-moodbar__status {
+  color: var(--mld-bulb);
+}
+
+/* 情境主按钮：预览 = 黄铜描边；烟花位 = 灯泡金高亮；倒计时 / 闭园 = 只读信息签 */
+.mld-moodbar__night[data-kind="preview"]:not(:disabled) {
+  color: var(--mld-cream-hi);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-moodbar__night[data-kind="preview"]:not(:disabled):hover {
+  background: var(--mld-navy-d);
+  color: var(--mld-bulb);
+}
+
+.mld-moodbar__night[data-kind="live"] {
+  color: var(--mld-bulb);
+  background: var(--mld-navy-d);
+  box-shadow: inset 0 0 0 1.5px var(--mld-brass);
+}
+
+.mld-moodbar__night[data-kind="info"] {
+  color: var(--mld-bulb);
+  font-variant-numeric: tabular-nums;
+}
+
+.mld-moodbar__night:disabled {
+  cursor: default;
+}
+
+.mld-moodbar__night:disabled:active {
+  transform: none;
+}
+
+.mld-moodbar__sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--mld-line-strong);
+}
+
+.mld-moodbar__snap {
+  padding: 6px 13px;
+  color: var(--mld-cream-hi);
+  background: var(--mld-red);
+  box-shadow: inset 0 1px 0 rgba(255, 248, 232, 0.25);
+}
+
+.mld-moodbar__snap:hover {
+  background: var(--mld-red-hi);
+  color: var(--mld-cream-hi);
+}
+
+/* ── 9:16 复古电子纪念票根预览弹层（固定视口 100dvh，零滚条，打开时净屏隐藏底栏/顶栏零重叠） ── */
+.mld-park[data-postcard="1"] > :not(.mld-vignette):not(.mld-park__layer):not(.mld-postcard) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mld-postcard {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(10, 14, 28, 0.78);
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.mld-postcard__frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-height: calc(100dvh - 36px);
+}
+
+.mld-postcard__img {
+  display: block;
+  width: auto;
+  max-width: min(90vw, 440px);
+  max-height: calc(100dvh - 108px);
+  border-radius: 8px;
+  box-shadow: var(--mld-shadow-lift);
+  object-fit: contain;
+}
+
+.mld-postcard__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (max-width: 820px) {
+  .mld-moodbar {
+    top: calc(74px + env(safe-area-inset-top));
+    left: calc(14px + env(safe-area-inset-left));
+    transform: none;
+    padding: 4px 5px;
+  }
+  .mld-moodbar__btn {
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+}

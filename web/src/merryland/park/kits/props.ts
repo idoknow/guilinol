@@ -4,7 +4,7 @@
  * 尺寸已含片区卡「道具 ×1.1」量级（调用方可再传 s）。招牌位一律纯色 / 纯图标，不写字（红线 1）。
  */
 import * as THREE from 'three'
-import { GOLD, MARBLE, WARM, glow, shade, world, type Place } from './legacy.ts'
+import { GOLD, MARBLE, WARM, glow, shade, world, type Kit, type Place } from './legacy.ts'
 import { WINDOW_GLASS } from '../style/night.ts'
 
 export const PROP_COLORS = {
@@ -20,27 +20,56 @@ export const PROP_COLORS = {
 
 // ── 灯柱 ────────────────────────────────────────────────────────────────
 
-/** 灯柱：palace = 中国城朱红宫灯柱；candy = 正门墨绿铸铁双头灯；banner 变体附竖幅（纯色无字）。 */
+/** 灯柱：palace = 中国城朱红宫灯柱；candy = 正门欧式仿古铸铁双头灯（花纹底座 / 收腰柱身 / 卷草灯臂 / 六角宫灯）；banner 变体附竖幅。 */
 export function lampPost(p: Place, variant: 'palace' | 'candy', bannerColor?: number): void {
   const k = p.k
   if (variant === 'palace') {
+    k.block(0x8a8274, 0.5, 0.12, 0.5, 0, 0, 0)
+    k.block(0x6a5a4a, 0.42, 0.3, 0.42, 0, 0.12, 0)
+    k.cyl(0x5a4a3c, 0.26, 0.2, 0.1, 8, 0, 0.42, 0)
     k.block(0x9a2a20, 0.2, 3.1, 0.2, 0, 0, 0)
-    k.block(0x6a5a4a, 0.42, 0.3, 0.42, 0, 0, 0)
+    k.cyl(0x7a1e18, 0.13, 0.13, 0.1, 6, 0, 1.5, 0, 0, 0, 0, true)
     k.box(0x9a2a20, 0.9, 0.08, 0.08, 0.3, 3.0, 0)
+    k.box(0x7a1e18, 0.05, 0.2, 0.05, 0.62, 2.9, 0)
     k.cone(0x2a2e30, 0.36, 0.22, 4, 0.62, 2.98, 0, Math.PI / 4)
     p.neon.box(PROP_COLORS.lanternRed, 0.34, 0.44, 0.34, 0.62, 2.62, 0)
+    // 宫灯金骨架 + 上下金帽
+    for (const e of [-1, 1]) k.box(GOLD, 0.02, 0.44, 0.36, 0.62 + e * 0.17, 2.62, 0)
+    k.box(GOLD, 0.36, 0.04, 0.36, 0.62, 2.84, 0)
     k.box(GOLD, 0.38, 0.05, 0.38, 0.62, 2.38, 0)
     glow(p, 0.62, 2.6, 0, 0xff8a50, 1.1)
   } else {
-    k.cyl(PROP_COLORS.poleTeal, 0.17, 0.17, 0.4, 8, 0, 0, 0)
-    k.cyl(PROP_COLORS.poleTeal, 0.075, 0.06, 3.7, 6, 0, 0.4, 0)
-    k.box(PROP_COLORS.poleTeal, 1.1, 0.07, 0.07, 0, 3.92, 0)
-    for (const sx of [-0.52, 0.52]) {
-      p.neon.box(WARM, 0.26, 0.34, 0.26, sx, 3.66, 0)
-      k.cone(PROP_COLORS.poleTeal, 0.22, 0.18, 6, sx, 3.83, 0)
-      glow(p, sx, 3.62, 0, WARM, 1.0)
+    const iron = PROP_COLORS.poleTeal
+    const ironD = 0x223a3c
+    // 仿古铸铁花纹底座：石垫 + 两级收分 + 四只卷草足
+    k.block(0x9a948a, 0.46, 0.1, 0.46, 0, 0, 0)
+    k.cyl(iron, 0.2, 0.15, 0.3, 8, 0, 0.1, 0)
+    k.cyl(ironD, 0.13, 0.17, 0.12, 8, 0, 0.4, 0)
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4
+      k.ball(iron, 0.055, Math.cos(a) * 0.17, 0.16, Math.sin(a) * 0.17, 4, 3)
     }
-    k.ball(GOLD, 0.09, 0, 4.12, 0, 6, 4)
+    // 收腰柱身（下粗上细 + 腰箍 + 顶箍）
+    k.cyl(iron, 0.085, 0.06, 1.5, 6, 0, 0.52, 0)
+    k.cyl(ironD, 0.1, 0.1, 0.09, 6, 0, 2.02, 0)
+    k.cyl(iron, 0.06, 0.048, 1.75, 6, 0, 2.11, 0)
+    k.cyl(ironD, 0.09, 0.07, 0.1, 6, 0, 3.86, 0)
+    // 双侧雕花卷草灯臂 + 六角玻璃宫灯罩
+    for (const sx of [-0.52, 0.52]) {
+      k.beam(iron, new THREE.Vector3(0, 3.72, 0), new THREE.Vector3(sx * 0.6, 3.94, 0), 0.045)
+      k.beam(iron, new THREE.Vector3(sx * 0.6, 3.94, 0), new THREE.Vector3(sx, 3.88, 0), 0.04)
+      k.ball(iron, 0.05, sx * 0.62, 3.8, 0, 4, 3)
+      k.cyl(ironD, 0.02, 0.02, 0.14, 4, sx, 3.74, 0)
+      p.neon.cyl(WARM, 0.15, 0.12, 0.32, 6, sx, 3.44, 0)
+      k.cyl(iron, 0.18, 0.18, 0.035, 6, sx, 3.76, 0)
+      k.cyl(iron, 0.14, 0.14, 0.035, 6, sx, 3.42, 0)
+      for (let m = 0; m < 3; m++) k.box(ironD, 0.015, 0.32, 0.31, sx, 3.6, 0, (m / 3) * Math.PI)
+      k.cone(iron, 0.2, 0.16, 6, sx, 3.79, 0)
+      k.ball(GOLD, 0.045, sx, 3.97, 0, 4, 3)
+      k.ball(ironD, 0.04, sx, 3.38, 0, 4, 3)
+      glow(p, sx, 3.6, 0, WARM, 1.0)
+    }
+    k.ball(GOLD, 0.09, 0, 4.08, 0, 6, 4)
   }
   if (bannerColor !== undefined) {
     // 竖幅：双横担 + 布面（白边），纯色块；整组绕杆斜 −45°（沿路 / 隔路看都不侧切，且让开 +x 灯臂）
@@ -78,45 +107,68 @@ export function flagPole(p: Place, variant: 'banner' | 'pennant', color: number,
 
 // ── 花坛 ────────────────────────────────────────────────────────────────
 
+/** 立体四瓣花簇（花瓣压扁球 + 黄蕊），供花坛 / 花池复用。 */
+function flowerCluster(k: Kit, x: number, y: number, z: number, c: number, r = 1): void {
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2
+    k.ball(c, 0.1 * r, x + Math.cos(a) * 0.09 * r, y, z + Math.sin(a) * 0.09 * r, 4, 2, 0.5)
+  }
+  k.ball(0xf2c94a, 0.06 * r, x, y + 0.03 * r, z, 4, 2)
+}
+
 export function flowerbed(p: Place, variant: 'planter' | 'round' | 'long', rnd: () => number, len = 6): void {
   const k = p.k
   if (variant === 'planter') {
-    k.block(0xb9b2a4, 2.0, 0.5, 2.0, 0, 0, 0)
-    k.block(0x4e3a2a, 1.8, 0.05, 1.8, 0, 0.5, 0)
-    k.ball(PROP_COLORS.leaf, 0.85, 0, 0.55, 0, 6, 4, 0.32)
+    // 多层倒角石沿：基座 / 收分池身 / 出檐压顶 + 分层绿植 + 立体花簇
+    k.block(0xb9b2a4, 2.0, 0.12, 2.0, 0, 0, 0)
+    k.block(0xa89f8e, 1.86, 0.3, 1.86, 0, 0.12, 0)
+    k.block(0xcfc7b6, 2.02, 0.1, 2.02, 0, 0.42, 0)
+    k.block(0x4e3a2a, 1.7, 0.06, 1.7, 0, 0.46, 0)
+    k.ball(PROP_COLORS.leaf, 0.8, 0, 0.58, 0, 6, 4, 0.34)
+    k.ball(0x5d8a42, 0.5, 0.3, 0.62, 0.2, 5, 3, 0.4)
+    k.ball(0x86ac58, 0.42, -0.32, 0.64, -0.18, 5, 3, 0.42)
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + rnd()
-      k.ball(i % 2 ? 0xd8452f : 0xf2c94a, 0.2, Math.cos(a) * 0.55, 0.72, Math.sin(a) * 0.55, 5, 3)
+      flowerCluster(k, Math.cos(a) * 0.55, 0.78, Math.sin(a) * 0.55, i % 2 ? 0xd8452f : 0xf2c94a, 1.1)
     }
     shade(p, 2.4, 2.4)
     return
   }
   if (variant === 'long') {
-    // 条石镶边长花池（沿局部 x），粉 / 红 / 黄花团
-    k.block(0xc9c1b0, len, 0.42, 1.5, 0, 0, 0)
-    k.block(0x5a4232, len - 0.2, 0.46, 1.25, 0, 0, 0)
+    // 条石镶边长花池（沿局部 x）：三层石沿 + 绿植垫层 + 粉 / 红 / 黄花簇
+    k.block(0xc9c1b0, len, 0.12, 1.5, 0, 0, 0)
+    k.block(0xb5ac9a, len - 0.14, 0.24, 1.38, 0, 0.12, 0)
+    k.block(0xd6cdba, len + 0.06, 0.09, 1.56, 0, 0.36, 0)
+    k.block(0x5a4232, len - 0.24, 0.06, 1.2, 0, 0.42, 0)
     const n = Math.max(3, Math.round(len / 0.7))
     for (let i = 0; i < n; i++) {
       const x = -len / 2 + 0.4 + ((len - 0.8) * i) / Math.max(1, n - 1)
-      k.ball(PROP_COLORS.flowers[(i + Math.floor(rnd() * 3)) % PROP_COLORS.flowers.length], 0.3, x, 0.62, (rnd() - 0.5) * 0.5, 6, 4, 0.75)
+      const zr = (rnd() - 0.5) * 0.5
+      k.ball(i % 2 ? PROP_COLORS.leaf : 0x5d8a42, 0.3, x, 0.52, zr, 5, 3, 0.55)
+      flowerCluster(k, x, 0.7, zr, PROP_COLORS.flowers[(i + Math.floor(rnd() * 3)) % PROP_COLORS.flowers.length], 1.2)
     }
     shade(p, len + 0.4, 1.9)
     return
   }
-  k.cyl(0xc2baa8, 1.15, 1.15, 0.42, 12, 0, 0, 0)
-  k.cyl(0x4e3a2a, 1.02, 1.02, 0.44, 12, 0, 0, 0)
-  k.ball(PROP_COLORS.leaf, 0.98, 0, 0.44, 0, 7, 4, 0.34)
+  // 圆花坛：三层倒角石圈 + 分层绿植 + 立体花簇
+  k.cyl(0xb5ac9a, 1.15, 1.1, 0.14, 12, 0, 0, 0)
+  k.cyl(0xc2baa8, 1.08, 1.04, 0.26, 12, 0, 0.14, 0)
+  k.cyl(0xd6cdba, 1.18, 1.18, 0.09, 12, 0, 0.4, 0)
+  k.cyl(0x4e3a2a, 0.98, 0.98, 0.06, 12, 0, 0.44, 0)
+  k.ball(PROP_COLORS.leaf, 0.92, 0, 0.5, 0, 7, 4, 0.34)
+  k.ball(0x5d8a42, 0.55, 0.34, 0.55, 0.2, 5, 3, 0.4)
+  k.ball(0x86ac58, 0.45, -0.3, 0.58, -0.24, 5, 3, 0.42)
   for (let i = 0; i < 7; i++) {
     const a = (i / 7) * Math.PI * 2 + rnd() * 0.6
     const r = 0.45 + rnd() * 0.35
-    k.ball(PROP_COLORS.flowers[(i + Math.floor(rnd() * 5)) % PROP_COLORS.flowers.length], 0.19, Math.cos(a) * r, 0.68, Math.sin(a) * r, 5, 3)
+    flowerCluster(k, Math.cos(a) * r, 0.74, Math.sin(a) * r, PROP_COLORS.flowers[(i + Math.floor(rnd() * 5)) % PROP_COLORS.flowers.length], 1)
   }
   shade(p, 2.6, 2.6)
 }
 
 // ── 长椅 / 垃圾桶 ───────────────────────────────────────────────────────
 
-/** 长椅：wood = 铸铁腿木条椅（正门）；stone = 石凳（中国城）。座面沿局部 x，背朝 −z。 */
+/** 长椅：wood = 铸铁弯腿卷花扶手 + 弧面木条椅（正门）；stone = 石凳（中国城）。座面沿局部 x，背朝 −z。 */
 export function bench(p: Place, variant: 'wood' | 'stone'): void {
   const k = p.k
   if (variant === 'stone') {
@@ -126,9 +178,24 @@ export function bench(p: Place, variant: 'wood' | 'stone'): void {
     shade(p, 2.1, 0.9)
     return
   }
-  for (const sx of [-0.7, 0.7]) k.block(0x2b3a33, 0.08, 0.44, 0.5, sx, 0, 0)
-  for (let i = 0; i < 3; i++) k.box(0xa8683a, 1.7, 0.05, 0.14, 0, 0.46, -0.16 + i * 0.16)
-  for (let i = 0; i < 2; i++) k.box(0xa8683a, 1.7, 0.12, 0.04, 0, 0.66 + i * 0.18, -0.27, 0, -0.12)
+  const iron = 0x2b3a33
+  for (const sx of [-0.72, 0.72]) {
+    // 铸铁弯腿框架：前腿 / 后仰背柱 / 座托 / 扶手 + 卷草头 + 脚垫
+    k.block(iron, 0.07, 0.44, 0.07, sx, 0, 0.18)
+    k.box(iron, 0.07, 0.95, 0.07, sx, 0.475, -0.29, 0, -0.1)
+    k.box(iron, 0.07, 0.06, 0.52, sx, 0.44, -0.03)
+    k.box(iron, 0.06, 0.05, 0.46, sx, 0.66, -0.06, 0, -0.06)
+    k.ball(iron, 0.045, sx, 0.65, 0.16, 4, 3)
+    k.ball(iron, 0.035, sx, 0.6, 0.19, 4, 3)
+    k.block(iron, 0.13, 0.04, 0.13, sx, 0, 0.18)
+    k.block(iron, 0.13, 0.04, 0.13, sx, 0, -0.27)
+  }
+  // 座面 4 根木条（微凹弧）+ 背板 3 根（渐次后仰）
+  for (let i = 0; i < 4; i++) {
+    const dip = i === 1 || i === 2 ? -0.015 : 0
+    k.box(i % 2 ? 0xa8683a : 0x9c5e34, 1.7, 0.045, 0.115, 0, 0.475 + dip, -0.2 + i * 0.13, 0, (i - 1.5) * 0.05)
+  }
+  for (let i = 0; i < 3; i++) k.box(i % 2 ? 0xa8683a : 0x9c5e34, 1.7, 0.11, 0.04, 0, 0.62 + i * 0.16, -0.27 - i * 0.03, 0, -0.14 - i * 0.05)
   shade(p, 2.0, 0.9)
 }
 
@@ -187,14 +254,27 @@ export function balloonStall(p: Place, rnd: () => number): void {
   shade(p, 2.4, 1.6)
 }
 
-/** 太阳伞（八角伞面 + 白圆桌 + 2 张凳）：局部 (x, z)。 */
+/** 太阳伞（八角伞面 + 波浪垂帘 + 伞骨 + 白圆桌 / 凳）：局部 (x, z)。 */
 export function parasol(p: Place, x: number, z: number, color: number, s = 1): void {
   const k = p.k
-  k.cyl(0x8a8a86, 0.05 * s, 0.05 * s, 2.5 * s, 6, x, 0, z)
+  k.cyl(0x6a6a66, 0.16 * s, 0.16 * s, 0.05, 8, x, 0, z)
+  k.cyl(0x8a8a86, 0.06 * s, 0.05 * s, 2.5 * s, 6, x, 0, z)
   k.cyl(0xf2eee6, 0.55 * s, 0.55 * s, 0.75, 8, x, 0, z)
-  for (const e of [-1, 1]) k.cyl(0xf2eee6, 0.22, 0.24, 0.45, 6, x + e * 0.95, 0, z)
-  p.cloth.cone(color, 1.8 * s, 0.65 * s, 8, x, 2.15 * s, z)
-  k.cone(0xf4eee4, 1.82 * s, 0.08, 8, x, 2.12 * s, z)
+  k.cyl(0xe0dcd2, 0.58 * s, 0.58 * s, 0.06, 8, x, 0.72, z)
+  for (const e of [-1, 1]) {
+    k.cyl(0xf2eee6, 0.22, 0.24, 0.45, 6, x + e * 0.95, 0, z)
+    k.cyl(0xe0dcd2, 0.25, 0.25, 0.05, 6, x + e * 0.95, 0.42, z)
+  }
+  const cloth = p.cloth
+  cloth.cone(color, 1.8 * s, 0.65 * s, 8, x, 2.15 * s, z)
+  // 八片交替色波浪垂帘（沿伞缘切向挂布）+ 白色伞骨 + 顶珠
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8
+    cloth.plane(i % 2 ? 0xf4eee4 : color, 1.32 * s, 0.2 * s, x + Math.cos(a) * 1.74 * s, 2.08 * s, z + Math.sin(a) * 1.74 * s, Math.PI / 2 - a)
+    const j = (i / 8) * Math.PI * 2
+    k.beam(0xf4eee4, new THREE.Vector3(x, 2.84 * s, z), new THREE.Vector3(x + Math.cos(j) * 1.84 * s, 2.17 * s, z + Math.sin(j) * 1.84 * s), 0.025)
+  }
+  k.ball(0xf4eee4, 0.07 * s, x, 2.86 * s, z, 5, 3)
 }
 
 // ── 主题排队栏 ──────────────────────────────────────────────────────────
@@ -294,19 +374,28 @@ export function queueLanes(p: Place, theme: QueueTheme, x0: number, dirX: 1 | -1
 
 // ── 指路牌 / 导览图牌 ───────────────────────────────────────────────────
 
-/** 指路牌：木柱 + 三块彩色箭头板（纯色图标，不写字）。 */
+/** 指路牌：铸铁底座 / 箍环 / 卷草托架 + 木柱多向彩色箭头板（纯色图标，不写字）。 */
 export function signpost(p: Place, yaws: readonly number[] = [0.4, 2.2, -1.3]): void {
   const k = p.k
-  k.cyl(0x6b4226, 0.09, 0.08, 3.0, 6, 0, 0, 0)
-  k.cone(0x3e4a4c, 0.18, 0.3, 6, 0, 3.0, 0)
+  const iron = 0x3e4a4c
+  k.block(0x9a948a, 0.34, 0.08, 0.34, 0, 0, 0)
+  k.cyl(iron, 0.14, 0.1, 0.22, 8, 0, 0.08, 0)
+  k.cyl(0x6b4226, 0.085, 0.075, 2.9, 6, 0, 0.3, 0)
   yaws.forEach((a, i) => {
     const y = 2.55 - i * 0.48
     const c = PROP_COLORS.flags[i % PROP_COLORS.flags.length]
+    k.cyl(iron, 0.11, 0.11, 0.07, 6, 0, y - 0.035, 0)
     const b = k.at(0, y, 0, a)
-    b.box(c, 0.08, 0.32, 1.2, 0, 0, 0.62)
-    // 箭头尖：两片斜板
-    for (const e of [-1, 1]) b.box(c, 0.08, 0.2, 0.34, 0, e * 0.07, 1.3, e * 0.0, e * 0.75)
+    // 木板身 + 彩色箭头段 + 斜托架卷草头
+    b.box(0x8a5a30, 0.07, 0.3, 1.05, 0, 0, 0.56)
+    b.box(c, 0.08, 0.32, 0.5, 0, 0, 1.02)
+    for (const e of [-1, 1]) b.box(c, 0.08, 0.2, 0.34, 0, e * 0.07, 1.3, 0, e * 0.75)
+    b.box(iron, 0.04, 0.04, 0.32, 0, -0.2, 0.18, 0, 0.5)
+    b.ball(iron, 0.035, 0, -0.28, 0.3, 4, 3)
   })
+  k.cyl(iron, 0.1, 0.08, 0.08, 6, 0, 3.2, 0)
+  k.cone(iron, 0.14, 0.22, 6, 0, 3.28, 0)
+  k.ball(GOLD, 0.07, 0, 3.54, 0, 5, 3)
 }
 
 /**

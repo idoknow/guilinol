@@ -44,6 +44,7 @@ import { ParkPlayer, type ParkPose } from '../player.ts'
 import { createParkTransit } from '../transit.ts'
 import { detectTier } from '../style/toon.ts'
 import { aimSun } from '../style/sun.ts'
+import { createFestivalMood, type FestivalMoodController } from '../style/festival-mood.ts'
 import { bakeStaticCaster, createTreeCaster } from '../base/casters.ts'
 import { createTreeCull } from '../base/treecull.ts'
 import { buildDressing } from '../dress/build.ts'
@@ -63,6 +64,7 @@ import { collectMods, createModHost, flowConfigs, type ModHost } from '../mods/h
 import { GRID_CELL_M, ROUTE_MARGIN_M, buildReturnStop, extraSounds, landCues, landPropAnchors, landSpecs, legacyAdapters, listClusters, mascotRoutes, type EntranceHandle } from './registry.ts'
 import { getPathQuery } from './paths.ts'
 import { createCrowd } from '../life/crowd.ts'
+import { createNpcDiag, mountNpcDiag, npcDiagEnabled, unmountNpcDiag } from '../life/npc-diag.ts'
 import { createAmbience } from '../audio/ambience.ts'
 import { existingCityAudio, resumeCityAudio } from '../../../city-audio.ts'
 import type { AmbienceListener, BgmSpec, LandId, LandSpec, SoundSourceSpec } from './types.ts'
@@ -126,8 +128,12 @@ export interface ParkScene {
    * 同步收敛后返回（下一帧即收敛画面）。
    */
   shot(n: MldShotNo): boolean
+  /** 氛围滤镜与场地奇观控制器（golden / bluehour / vintage / off）。 */
+  readonly mood: FestivalMoodController
   /** 生命层统计（模拟总数 / 近圈 / 中圈）。 */
   crowdStats(): { simulated: number; near: number; mid: number }
+  /** IDOK-644：本帧画出的全部活跃 NPC 位置只读快照（npc-diag 找密集排队 / 贴脸帧用）。 */
+  crowdPositions(): { x: number; y: number; z: number; yaw: number; activity: string }[]
   /** 氛围层验收快照（R1b-5：动着的大设施 / 可闻声种 / 道具种类 / 画面人数）；读的是上一帧相机。 */
   atmosStats(): MldAtmos
   /** 建完当前位置近 + 中 + 远三圈、清零淡入（验收截图前 await）。 */
@@ -599,7 +605,15 @@ export function createPark(): ParkScene {
     ledger.trackObject(owner, obj, { geometries: true, materials: true, textures: true, label })
   }
   player.startGlol(trackGlol('base:player'), tier)
+  festive.setOnSwap?.(mesh => ledger.trackObject('base', mesh, { geometries: true, label: 'festive-vendors' }))
   crowd.startGlol(trackGlol('base:crowd-glol'))
+  // 营销氛围滤镜与 1000× 场地奇观（?mldMood=golden|bluehour|vintage|off；玩家默认 golden，?verify 默认 off 零回归）
+  let teleportFn: ((x: number, z: number, yaw?: number) => void) | null = null
+  const festivalMood = createFestivalMood({
+    tier, root, dome, sun, hemi, water, toon,
+    onTrack: trackGlol('base'),
+    onTeleport: (x, z, yaw) => teleportFn?.(x, z, yaw),
+  })
 
   // ── 流式 ──
   const streamer = createStreamer({
@@ -898,7 +912,7 @@ export function createPark(): ParkScene {
     shadowX = cx
     shadowZ = cz
     shadowAt = now
-    sunDir.copy(env.sunDir)
+    sunDir.copy(festivalMood.sunDirOverride ?? env.sunDir)
     if (!(sunDir.lengthSq() > 1e-8)) sunDir.set(0.3, 1, 0.2)
     sunDir.normalize()
     if (sunDir.y < SUN_MIN_Y) {
@@ -993,6 +1007,7 @@ export function createPark(): ParkScene {
   }
 
   const prepare = (renderer: THREE.WebGLRenderer) => {
+    mountDiag(renderer)
     renderer.getSize(SIZE)
     const aspect = SIZE.y > 0 ? SIZE.x / SIZE.y : camera.aspect
     if (Math.abs(aspect - camera.aspect) > 1e-4) {
@@ -1001,6 +1016,7 @@ export function createPark(): ParkScene {
     }
     syncLights()
     dome.update()
+    festivalMood.applyFrame(atmo.uTime.value as number, renderer, camera)
     camera.updateMatrixWorld()
     treeCull?.update(camera, root)
     cullSplit()
@@ -1136,9 +1152,42 @@ export function createPark(): ParkScene {
     }
   }
 
-  return {
+  const frameStatsNow = (): MldFrameDiag => {
+    const m = new Map<string, number>()
+    if (!disposed) {
+      camera.updateMatrixWorld()
+      atmosFrustum.setFromProjectionMatrix(atmosPV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+      liveTriangles(scene, m, atmosFrustum)
+    }
+    const top = [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => [k, Math.round(v)] as [string, number])
+    return {
+      ...diag,
+      farTris: farDrawn,
+      farTotal: farBatch.totalTris,
+      treeMaxM: treeMaxNow,
+      pressure: Math.round(pressure * 100) / 100,
+      yieldStage: yieldState.stage,
+      top,
+      // R4 C 组：同一张视锥内「网格名 → △」表分内容 / 基建，倒影与阴影 △ 记在基建一侧
+      content: contentShare(m, diag),
+    }
+  }
+
+  // IDOK-644 阶段1 只读诊断（?mldDiag=1 / ?verify）：window.__mldDiag，首次拿到真实 renderer 时挂载，离园卸载。
+  let diagMounted = false
+  const mountDiag = (renderer: THREE.WebGLRenderer) => {
+    if (diagMounted || disposed || !npcDiagEnabled()) return
+    diagMounted = true
+    mountNpcDiag(createNpcDiag({ scene, renderer, crowdStats: () => crowd.stats(), frameStats: frameStatsNow, crowdPositions: () => crowd.debugPositions() }))
+  }
+
+  const parkObj: ParkScene = {
+    mood: festivalMood,
     scene,
-    arrive: start => transit.arrive(start),
+    arrive: async start => {
+      await transit.arrive(start)
+      festivalMood.triggerArrival()
+    },
     depart: () => transit.depart(),
     get inTransit() {
       return transit.active
@@ -1158,26 +1207,7 @@ export function createPark(): ParkScene {
       liveTriangles(root, m)
       return [...m.entries()].map(([k, v]) => [k, Math.round(v)] as const).sort((a, b) => b[1] - a[1])
     },
-    frameStats() {
-      const m = new Map<string, number>()
-      if (!disposed) {
-        camera.updateMatrixWorld()
-        atmosFrustum.setFromProjectionMatrix(atmosPV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-        liveTriangles(scene, m, atmosFrustum)
-      }
-      const top = [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => [k, Math.round(v)] as [string, number])
-      return {
-        ...diag,
-        farTris: farDrawn,
-        farTotal: farBatch.totalTris,
-        treeMaxM: treeMaxNow,
-        pressure: Math.round(pressure * 100) / 100,
-        yieldStage: yieldState.stage,
-        top,
-        // R4 C 组：同一张视锥内「网格名 → △」表分内容 / 基建，倒影与阴影 △ 记在基建一侧
-        content: contentShare(m, diag),
-      }
-    },
+    frameStats: frameStatsNow,
     textureBytes: texBytes,
     tier,
     zone: () => currentZone,
@@ -1199,6 +1229,7 @@ export function createPark(): ParkScene {
       return p
     },
     crowdStats: () => crowd.stats(),
+    crowdPositions: () => crowd.debugPositions(),
     atmosStats() {
       if (disposed) return { ridesMovingInView: [], soundCues: [], propKinds: [], peopleInView: 0 }
       camera.updateMatrixWorld()
@@ -1273,10 +1304,11 @@ export function createPark(): ParkScene {
       streamer.pump(streamer.defaultBudgetMs)
       fixCasters()
       refreshFar(false)
-      const night = Math.min(1, Math.max(0, env.night))
+      const night = festivalMood.nightOverride ?? Math.min(1, Math.max(0, env.night))
       syncNight(night)
       water.update(night)
       const t = atmo.uTime.value as number
+      festivalMood.step(t)
       rideClock -= dt
       if (rideClock <= 0) {
         rideClock = 0.25
@@ -1377,7 +1409,7 @@ export function createPark(): ParkScene {
       shadowDirty = true
       placeSun()
       shadowDirty = true
-      syncNight(Math.min(1, Math.max(0, env.night)))
+      syncNight(festivalMood.nightOverride ?? Math.min(1, Math.max(0, env.night)))
       // compileAsync 先同步走一遍 compile()（按当下 shadowMap 状态定 program 参数）再异步等链接，
       // 所以借用阴影状态只包住这次同步调用，await 期间宿主状态已恢复。
       crowd.setGlolWarmVisible(true)
@@ -1407,6 +1439,8 @@ export function createPark(): ParkScene {
     dispose() {
       if (disposed) return { geometries: 0, materials: 0, textures: 0 }
       disposed = true
+      festivalMood.dispose()
+      unmountNpcDiag()
       play.reset()
       games.dispose()
       mods.dispose()
@@ -1458,6 +1492,8 @@ export function createPark(): ParkScene {
     },
     leakReport: () => lastLeak,
   }
+  teleportFn = (x, z, yaw) => parkObj.teleport(x, z, yaw)
+  return parkObj
 }
 
 function costOf(g: PartGroup | undefined, ring: LodRing): BudgetCell {

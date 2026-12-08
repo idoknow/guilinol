@@ -15,7 +15,9 @@ import type { MldTier } from '../core/types.ts'
 import type { AvatarRig } from '../../../walk/avatar-rig.ts'
 import { bakeGlolFigureTiers, glolFacing } from './glol-bake.ts'
 import { CITY_RUN, cityClipKey, cityClipScale } from './gait-rules.ts'
-import { HAIR_TONES, TONE_STRIDE } from './mesh.ts'
+import { HAIR_TONES, SKIN_TONES, TONE_STRIDE } from './mesh.ts'
+import { TINT_SHIRT, TINT_PANTS, TINT_SKIN, TINT_HAIR } from './guest-codes.ts'
+import type { ParkTemplate } from './glol-merge.ts'
 import type { PasserbyGait, PasserbyTemplate } from '../../../traffic/crowd.ts'
 
 /** 异步挂载 GLOL 对象后的资源账本登记回调（由 park.ts 注入）。 */
@@ -386,6 +388,25 @@ export interface RiggedCandidate {
   rZ: number
   camDistSq: number
   claimed: boolean
+  /** IDOK-644 方案 B：坐姿候选（眼位 + 视线 + 身高系数）；sit = true 时槽位摆坐姿、根矩阵走 seatedSkinMatrix。 */
+  sit?: boolean
+  eyeX?: number
+  eyeY?: number
+  eyeZ?: number
+  fwdX?: number
+  fwdY?: number
+  fwdZ?: number
+  seatS?: number
+  /** 上一帧坐姿偏航（池写回本帧值；fwd 为零时沿用）。 */
+  prevYaw?: number
+  /** IDOK-644 方案 B：按人换色（线性 rgb + 肤发档），缺省白。 */
+  shirtR?: number
+  shirtG?: number
+  shirtB?: number
+  pantsR?: number
+  pantsG?: number
+  pantsB?: number
+  tone?: number
 }
 
 /** 一个主城路人模板烘成的园区实例游客几何（全园同款外形共用一次绘制）。 */
@@ -470,12 +491,129 @@ function makeTemplatesDeferred(owner: object | null): TemplatesDeferred {
 
 let crowdTemplatesDeferred: TemplatesDeferred = makeTemplatesDeferred(null)
 
-/** 园区游客烘焙模板共享出口（城堡助手 / 碰碰车司机 / 丢沙包小孩合并进自家网格用）。
- *  人群 createGlolCrowdPool 全部模板烘完（baked.push 之后）resolve 同一份 baked 数组；
+/** 园区游客烘焙模板共享出口（城堡助手 / 碰碰车司机 / 丢沙包小孩 / 节庆小贩合并进自家网格用）。
+ *  基线人群 createGlolCrowdPool 全部模板烘完（baked.push 之后）resolve 同一份 baked 数组；
+ *  方案 A1 由 createProtoALoader 认领同一期约，模板就绪后公布合并模板转出的高模烘焙体（bakedTemplatesOfPark）。
  *  Node / 加载失败 / 本档不开 / `?verify&mldBake=off` / 池先被 dispose 时一直 pending（调用方就不画人，不回退积木人）。
  *  每建一个人群池换一个新期约；该池 dispose 时若期约还是它的，就换回一个新的 pending 期约。 */
 export function glolCrowdTemplates(): Promise<readonly GlolBakedTemplate[]> {
   return crowdTemplatesDeferred.promise
+}
+
+export interface CrowdTemplatesClaim {
+  /** 模板就绪后一次性公布（空数组不公布，保持 pending）。 */
+  publish(list: readonly GlolBakedTemplate[]): void
+  /** 释放认领：期约还是自己的就换回新 pending 期约（同池 dispose 语义）。 */
+  release(): void
+}
+
+/** 方案 A1 认领共享期约（与 createGlolCrowdPool 同一套 owner 语义）：未认领直接认领，已有池占着则换新期约。 */
+export function claimCrowdTemplates(): CrowdTemplatesClaim {
+  const owner = {}
+  const deferred =
+    crowdTemplatesDeferred.owner === null
+      ? ((crowdTemplatesDeferred.owner = owner), crowdTemplatesDeferred)
+      : (crowdTemplatesDeferred = makeTemplatesDeferred(owner))
+  let released = false
+  return {
+    publish: list => {
+      if (!released && list.length > 0) deferred.resolve(list)
+    },
+    release: () => {
+      if (released) return
+      released = true
+      if (crowdTemplatesDeferred.owner === owner) crowdTemplatesDeferred = makeTemplatesDeferred(null)
+    },
+  }
+}
+
+/**
+ * 方案 A1 合并模板 → 共享烘焙模板（设施 NPC 用）：全量合并几何转非索引，按 aPart 落最终线性色
+ * （固定色原样 / 上衣裤裙 × 默认衣裤色 / 肤发 × 主城色档），并用 anim 待机第 0 帧骨骼矩阵把 T-Pose 皮肤烘焙成自然站姿（同时对齐 +Z 朝向），
+ * 只留 position / normal / color / aLimb，直接 figureRest / swingLimbs。不做 QEM 减面（440△ 锯齿档不要）。
+ */
+export function bakedTemplatesOfPark(
+  templates: readonly ParkTemplate[],
+  anim?: { readonly data: Float32Array; readonly width: number; readonly framesPerBody: number },
+): GlolBakedTemplate[] {
+  const out: GlolBakedTemplate[] = []
+  for (let i = 0; i < templates.length; i++) {
+    const t = templates[i]!
+    const m = t.merged
+    const g = m.geometry.toNonIndexed()
+    const P = g.getAttribute('position') as THREE.BufferAttribute
+    const N = g.getAttribute('normal') as THREE.BufferAttribute
+    const C = g.getAttribute('color') as THREE.BufferAttribute
+    const L = g.getAttribute('aLimb') as THREE.BufferAttribute
+    const A = g.getAttribute('aPart') as THREE.BufferAttribute
+    const SI = g.getAttribute('aSkinIdx') as THREE.BufferAttribute | undefined
+    const SW = g.getAttribute('skinWeight') as THREE.BufferAttribute | undefined
+    const useSkin = Boolean(anim && SI && SW)
+    const row = anim ? (t.spec.body === 'f' ? anim.framesPerBody : 0) : 0
+    const shirt = new THREE.Color(m.defaultShirt[0], m.defaultShirt[1], m.defaultShirt[2])
+    const pants = new THREE.Color(m.defaultPants[0], m.defaultPants[1], m.defaultPants[2])
+    const skin = new THREE.Color(SKIN_TONES[Math.max(0, Math.min(4, t.spec.skin))]!)
+    const hair = new THREE.Color(HAIR_TONES[Math.max(0, Math.min(6, t.spec.hairColor))]!)
+    let top = 0
+    for (let v = 0; v < P.count; v++) {
+      const part = Math.round(A.getX(v))
+      const tint = part === TINT_SHIRT ? shirt : part === TINT_PANTS ? pants : part === TINT_SKIN ? skin : part === TINT_HAIR ? hair : null
+      if (tint) C.setXYZ(v, C.getX(v) * tint.r, C.getY(v) * tint.g, C.getZ(v) * tint.b)
+      if (useSkin && anim && SI && SW) {
+        const px = P.getX(v), py = P.getY(v), pz = P.getZ(v)
+        const nx = N.getX(v), ny = N.getY(v), nz = N.getZ(v)
+        let sx = 0, sy = 0, sz = 0, snx = 0, sny = 0, snz = 0, wSum = 0
+        for (let k = 0; k < 4; k++) {
+          const w = k === 0 ? SW.getX(v) : k === 1 ? SW.getY(v) : k === 2 ? SW.getZ(v) : SW.getW(v)
+          if (w <= 1e-4) continue
+          const bi = Math.round(k === 0 ? SI.getX(v) : k === 1 ? SI.getY(v) : k === 2 ? SI.getZ(v) : SI.getW(v))
+          const o = (row * anim.width + bi * 3) * 4
+          const d = anim.data
+          sx += w * (d[o]! * px + d[o + 1]! * py + d[o + 2]! * pz + d[o + 3]!)
+          sy += w * (d[o + 4]! * px + d[o + 5]! * py + d[o + 6]! * pz + d[o + 7]!)
+          sz += w * (d[o + 8]! * px + d[o + 9]! * py + d[o + 10]! * pz + d[o + 11]!)
+          snx += w * (d[o]! * nx + d[o + 1]! * ny + d[o + 2]! * nz)
+          sny += w * (d[o + 4]! * nx + d[o + 5]! * ny + d[o + 6]! * nz)
+          snz += w * (d[o + 8]! * nx + d[o + 9]! * ny + d[o + 10]! * nz)
+          wSum += w
+        }
+        if (wSum > 1e-4) {
+          P.setXYZ(v, sx, sy, sz)
+          const nl = Math.hypot(snx, sny, snz) || 1
+          N.setXYZ(v, snx / nl, sny / nl, snz / nl)
+        }
+        if (t.facing < 0) {
+          L.setX(v, -L.getX(v))
+          L.setZ(v, -L.getZ(v))
+        }
+      } else if (t.facing < 0) {
+        P.setX(v, -P.getX(v))
+        P.setZ(v, -P.getZ(v))
+        N.setX(v, -N.getX(v))
+        N.setZ(v, -N.getZ(v))
+        L.setX(v, -L.getX(v))
+        L.setZ(v, -L.getZ(v))
+      }
+      if (P.getY(v) > top) top = P.getY(v)
+    }
+    g.deleteAttribute('skinIndex')
+    g.deleteAttribute('aSkinIdx')
+    g.deleteAttribute('skinWeight')
+    g.deleteAttribute('aPart')
+    g.computeBoundingSphere()
+    out.push({
+      geometry: g,
+      nearGeometry: null,
+      tpl: i,
+      age: AGE_INDEX[t.spec.age] ?? 1,
+      height: top,
+      shirt: m.defaultShirt,
+      pants: m.defaultPants,
+      tone: m.defaultTone,
+      tris: m.tris,
+    })
+  }
+  return out
 }
 
 export function createGlolCrowdPool(tier: MldTier, parent: THREE.Object3D): GlolCrowdPool {

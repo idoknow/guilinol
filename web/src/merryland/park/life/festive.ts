@@ -45,6 +45,8 @@ export interface FestiveLayer {
   step(px: number, pz: number): void
   /** 视锥内、离相机 ≤ PROP_VIEW_M 的陈设种类（只看可见簇）。offset = root 世界平移。 */
   kindsInView(frustum: THREE.Frustum, cam: THREE.Vector3, offset: THREE.Vector3, out: Set<string>): void
+  /** 异步并入小贩后新换上的静态几何入账本用（离园 untracked = 0）。 */
+  setOnSwap?(fn: (mesh: THREE.Mesh) => void): void
 }
 
 /**
@@ -1238,6 +1240,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
   pennantGeo?.dispose()
   pennantGeo = null
 
+  let onSwap: ((mesh: THREE.Mesh) => void) | null = null
   // 小贩 = 园内游客同款 GLOL 人形（模板到了才并进各簇静态网格；Node / 烘焙失败 / 未就绪时一直不画人，绝不回退积木人）
   glolCrowdTemplates().then(list => {
     if (list.length === 0) return
@@ -1294,6 +1297,7 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
         const merged = mergeVendorFigures(c.stat.geometry, figs)
         c.stat.geometry.dispose()
         c.stat.geometry = merged
+        onSwap?.(c.stat)
         c.stat.userData.stallVendors = stallCount
         c.stat.userData.stallVendorTris = stallTris
         c.stat.userData.stallVendorClamped = stallClamped
@@ -1313,6 +1317,9 @@ export function buildFestive(toon: ToonSet, extra: MldObstacle[], tier: MldTier 
   const tmp = new THREE.Vector3()
   return {
     group,
+    setOnSwap(fn) {
+      onSwap = fn
+    },
     get triangles() {
       let n = 0
       for (const c of clusters) {

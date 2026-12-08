@@ -27,6 +27,16 @@ const CREAM = 0xf0e6cf
 const BEIGE = 0xd8c49a
 const FAUX_WOOD = 0x4a2c1a
 const LANTERN = 0xff4a30
+// M4 精雕：翡翠湾石雕 / 彩虹桥鎏金
+const BRONZE = 0x6a5a34
+const BRONZE_D = 0x4e4226
+const GILD = 0xc9a64a
+const GILD_BRIGHT = 0xe0b84e
+const MOSS_STONE = 0x49543f
+const MOSS_DARK = 0x3c4736
+const CLOUD_STONE = 0xbfb9aa
+const BLUESTONE = 0x5d6b6e
+const BLUESTONE_L = 0x77858a
 
 interface Frame {
   x: number
@@ -114,6 +124,44 @@ function gableRoof(k: Kit, d: MldLineDeck, from: number, to: number, off: number
       k.box(c, width, thick, len + overhang, m.x + m.nx * side * off, d.deckY + y, m.z + m.nz * side * off, m.ry, 0, side * tilt)
     }
   }
+}
+
+/** 青铜玻璃宫灯（望柱顶）：青铜座 + 暖金玻璃灯身（neon 夜亮）+ 四角攒尖铜顶 + 柔晕。 */
+function palaceLantern(b: ParkBuild, x: number, y: number, z: number, ry: number, s = 1): void {
+  const k = b.solid.bridges
+  k.cyl(0x6a5a34, 0.1 * s, 0.13 * s, 0.1 * s, 6, x, y, z)
+  b.neon.box(0xffc668, 0.2 * s, 0.26 * s, 0.2 * s, x, y + 0.23 * s, z, ry)
+  k.cone(0x6a5a34, 0.19 * s, 0.15 * s, 4, x, y + 0.36 * s, z, ry + Math.PI / 4)
+  b.glows.add(x, y + 0.23 * s, z, 0xffb858, 0.9 * s, (x + z) * 0.05)
+}
+
+/**
+ * M4 翡翠湾六角宫灯（桌面精雕）：须弥铜座 + 六柱镂空灯框 + 暖金透光玻璃芯（neon）
+ * + 六角翘檐攒尖小亭顶（下檐六角 + 六翘角 + 上檐 + 宝珠）+ 柔晕。灵湖夜景水影由调用方补光池。
+ */
+function hexPalaceLantern(b: ParkBuild, x: number, y: number, z: number, ry: number): void {
+  const k = b.solid.bridges
+  k.cyl(BRONZE, 0.12, 0.15, 0.12, 6, x, y, z, ry)
+  for (let i = 0; i < 6; i++) {
+    const a = ry + (i * Math.PI) / 3
+    k.box(BRONZE_D, 0.028, 0.28, 0.028, x + Math.sin(a) * 0.13, y + 0.26, z + Math.cos(a) * 0.13, a)
+  }
+  b.neon.cyl(0xffc668, 0.105, 0.105, 0.26, 6, x, y + 0.13, z, ry)
+  k.cyl(BRONZE, 0.16, 0.16, 0.045, 6, x, y + 0.4, z, ry)
+  k.cone(BRONZE, 0.27, 0.1, 6, x, y + 0.445, z, ry)
+  for (let i = 0; i < 6; i++) {
+    const a = ry + (i * Math.PI) / 3
+    k.cone(BRONZE_D, 0.04, 0.08, 4, x + Math.sin(a) * 0.245, y + 0.47, z + Math.cos(a) * 0.245, a)
+  }
+  k.cone(BRONZE, 0.16, 0.17, 6, x, y + 0.52, z, ry)
+  k.ball(GILD, 0.05, x, y + 0.72, z, 6, 4)
+  b.glows.add(x, y + 0.26, z, 0xffb858, 1.0, (x + z) * 0.05)
+}
+
+/** 汉白玉莲瓣宝珠柱头：四瓣覆莲座 + 压扁宝珠。 */
+function lotusFinial(k: Kit, x: number, y: number, z: number, ry: number, r: number): void {
+  k.cone(WHITE_STONE, r * 1.45, r * 1.1, 4, x, y, z, ry + Math.PI / 4)
+  k.ball(0xf6f2e8, r, x, y + r * 1.9, z, 6, 4, 0.85)
 }
 
 /**
@@ -349,9 +397,20 @@ function nineArchBridge(b: ParkBuild, d: MldLineDeck): void {
     const top = Math.min(deckFloor(d, a), deckFloor(d, z)) - 0.35
     if (top > BED_Y) k.block(WHITE_STONE, o * 2, top - BED_Y, z - a, f.x, BED_Y, f.z, f.ry)
   }
-  // 白石栏板
+  // 白石栏板 + 望柱：每 5 档柱顶青铜宫灯、每 4 档莲瓣宝珠、其余四瓣莲蕾，呼应全湖夜游
   for (const side of [-1, 1]) runAll(k, d, side * (o - 0.12), WHITE_STONE, 0.22, 0.75, 0.38)
-  posts(k, d, o - 0.12, 2.2, WHITE_STONE, 0.3, 1.0)
+  const jn = Math.max(1, Math.round(L / 2.2))
+  for (let i = 0; i <= jn; i++) {
+    const f = frame(d, (L * i) / jn)
+    for (const side of [-1, 1]) {
+      const x = f.x + f.nx * (o - 0.12) * side
+      const z = f.z + f.nz * (o - 0.12) * side
+      k.block(WHITE_STONE, 0.3, 1.0, 0.3, x, f.y, z, f.ry)
+      if (i % 5 === 0) palaceLantern(b, x, f.y + 1.0, z, f.ry, 0.8)
+      else if (i % 4 === 0) lotusFinial(k, x, f.y + 1.0, z, f.ry, 0.11)
+      else k.cone(WHITE_STONE, 0.14, 0.12, 4, x, f.y + 1.0, z, f.ry + Math.PI / 4)
+    }
+  }
   // 深棕木构廊 + 双坡深色瓦顶
   posts(k, d, o - 0.35, 3.0, DARK_BROWN, 0.22, 2.9, r0, r1, true)
   for (const side of [-1, 1]) {
@@ -372,6 +431,7 @@ function nineArchBridge(b: ParkBuild, d: MldLineDeck): void {
 
 function rainbowBridge(b: ParkBuild, d: MldLineDeck): void {
   const k = b.solid.bridges
+  const mob = b.toon.tier !== 'desktop'
   const L = d.length
   const r0 = d.rampStart
   const r1 = L - d.rampEnd
@@ -379,13 +439,71 @@ function rainbowBridge(b: ParkBuild, d: MldLineDeck): void {
   runAll(k, d, 0, SLAB_RED, o * 2, 0.45, -0.22)
   // 石板接缝
   for (let s = 1; s < L; s += 1.5) run(k, d, s, s + 0.06, 0, 0x6a3626, o * 2 - 0.3, 0.02, 0.005)
-  // 米白护栏（实心栏板 + 望柱）
+  // M4 青石压边线脚（桥面两侧边石，上下两道）+ 暖金地脚导引微灯
+  for (const side of [-1, 1]) {
+    runAll(k, d, side * (o - 0.02), BLUESTONE, 0.14, 0.1, 0.02)
+    runAll(k, d, side * (o + 0.01), BLUESTONE_L, 0.18, 0.06, -0.3)
+  }
+  for (let s = 1.5; s < L; s += mob ? 6 : 3) {
+    const f = frame(d, s)
+    for (const side of [-1, 1]) {
+      const gx = f.x + f.nx * side * (o - 0.3)
+      const gz = f.z + f.nz * side * (o - 0.3)
+      b.neon.box(0xffd27a, 0.1, 0.05, 0.18, gx, f.y + 0.03, gz, f.ry)
+      if (!mob) b.glows.add(gx, f.y + 0.06, gz, 0xffc060, 0.35, s * 0.13 + side)
+    }
+  }
+  // 米白护栏（实心栏板 + 雕花腰线 + 压顶）
   for (const side of [-1, 1]) {
     runAll(k, d, side * (o - 0.12), CREAM, 0.24, 0.85, 0.42)
+    runAll(k, d, side * (o - 0.12), 0xd9c9a8, 0.26, 0.3, 0.5)
     runAll(k, d, side * (o - 0.12), 0xfaf3e2, 0.32, 0.08, 0.9)
   }
-  posts(k, d, o - 0.12, 2.5, CREAM, 0.32, 1.05)
+  // 雕花栏柱：每 4 档柱顶青铜托 + 暖金灯球（neon + 柔晕），夜里与拱肋倒影合成发光彩虹圈
+  const pn = Math.max(1, Math.round(L / 2.5))
+  for (let i = 0; i <= pn; i++) {
+    const f = frame(d, (L * i) / pn)
+    const lamp = i % 4 === 0 || i === pn
+    for (const side of [-1, 1]) {
+      const x = f.x + f.nx * (o - 0.12) * side
+      const z = f.z + f.nz * (o - 0.12) * side
+      k.block(CREAM, 0.3, 0.82, 0.3, x, f.y, z, f.ry)
+      k.block(0xfaf3e2, 0.38, 0.1, 0.38, x, f.y + 0.82, z, f.ry)
+      if (lamp) {
+        k.cyl(0x8a6a3a, 0.07, 0.09, 0.08, 6, x, f.y + 0.92, z)
+        b.neon.ball(0xffd27a, 0.11, x, f.y + 1.1, z, 6, 4)
+        b.glows.add(x, f.y + 1.1, z, 0xffc060, 0.8, i * 0.31 + side)
+      }
+    }
+  }
+  // 桥头雕花迎宾拱门石柱 + 复古球灯（桌面精雕）；移动档保留抱鼓石墩座
+  for (const s of [0.6, L - 0.6]) {
+    const f = frame(d, s)
+    for (const side of [-1, 1]) {
+      const x = f.x + f.nx * side * (o - 0.12)
+      const z = f.z + f.nz * side * (o - 0.12)
+      if (mob) {
+        k.block(CREAM, 0.42, 0.45, 0.42, x, f.y, z, f.ry)
+        k.ball(0xfaf3e2, 0.24, x, f.y + 0.62, z, 6, 4, 0.9, 0.55, 1)
+      } else {
+        k.block(CREAM, 0.5, 0.16, 0.5, x, f.y, z, f.ry)
+        k.block(CREAM, 0.34, 1.7, 0.34, x, f.y + 0.16, z, f.ry)
+        k.block(0xfaf3e2, 0.42, 0.1, 0.42, x, f.y + 1.0, z, f.ry)
+        k.block(0xfaf3e2, 0.46, 0.1, 0.46, x, f.y + 1.86, z, f.ry)
+        k.cone(CREAM, 0.24, 0.14, 4, x, f.y + 1.96, z, f.ry + Math.PI / 4)
+        k.cyl(0x8a6a3a, 0.09, 0.12, 0.1, 6, x, f.y + 2.1, z)
+        b.neon.ball(0xffd27a, 0.15, x, f.y + 2.32, z, 6, 4)
+        b.glows.add(x, f.y + 2.32, z, 0xffc060, 1.0, s * 0.07 + side)
+      }
+    }
+    // 迎宾拱门横枋（跨步道，净空 > 1.8 m）+ 鎏金压脊
+    if (!mob) {
+      k.box(CREAM, (o - 0.12) * 2, 0.14, 0.16, f.x, f.y + 1.9, f.z, f.ry)
+      k.box(GILD, (o - 0.12) * 2 + 0.1, 0.05, 0.2, f.x, f.y + 1.99, f.z, f.ry)
+    }
+  }
   // 两侧各 3 道七彩拱肋（外红 → 内紫 6 条同心色带，每条 0.15 m）+ 米白墩
+  // M4：多色平滑光带（neon 弧）+ 拱顶鎏金横撑桁架 + 吊杆底端金属法兰座（桌面精雕）
   const span = (r1 - r0) / 3
   const BANDS = [0xe8262a, 0xf28a1e, 0xf6d21e, 0x3cb44a, 0x2a78e0, 0x8a3ab8] as const
   for (let i = 0; i < 3; i++) {
@@ -395,14 +513,47 @@ function rainbowBridge(b: ParkBuild, d: MldLineDeck): void {
     const cy = d.deckY - 0.45 - rad
     for (const side of [-1, 1]) {
       BANDS.forEach((c, j) => {
-        const g = new THREE.TorusGeometry(rad - 0.075 - j * 0.15, 0.085, 4, 16, Math.PI * 0.7).rotateZ(Math.PI * 0.15)
+        // 外两环（红 / 橙）轮廓最显眼，加密弧段求顺滑；内环保持 16 段省面。
+        const g = new THREE.TorusGeometry(rad - 0.075 - j * 0.15, 0.085, 4, j < 2 ? 22 : 16, Math.PI * 0.7).rotateZ(Math.PI * 0.15)
         k.geo(c, g, f.x + f.nx * side * (o - 0.05), cy, f.z + f.nz * side * (o - 0.05), f.ry - Math.PI / 2)
       })
+      if (!mob) {
+        const lg = new THREE.TorusGeometry(rad - 0.45, 0.035, 3, 18, Math.PI * 0.7).rotateZ(Math.PI * 0.15)
+        b.neon.geo(0xffe9b0, lg, f.x + f.nx * side * (o - 0.05), cy, f.z + f.nz * side * (o - 0.05), f.ry - Math.PI / 2)
+      }
+      // 垂直吊杆：拱肋 → 桥面板底，拱脚侧长、拱顶侧短，底端金属节点
+      for (const t of [0.2, 0.32, 0.68, 0.8]) {
+        const th = Math.PI * t
+        const hf = frame(d, r0 + span * (i + 0.5) + rad * Math.cos(th))
+        const yb = cy + rad * Math.sin(th)
+        const hx = hf.x + hf.nx * side * (o - 0.05)
+        const hz = hf.z + hf.nz * side * (o - 0.05)
+        k.block(0x7a6a4a, 0.055, d.deckY - 0.45 - yb, 0.055, hx, yb, hz, hf.ry)
+        k.box(0x8a7a54, 0.13, 0.13, 0.13, hx, yb + 0.06, hz, hf.ry)
+        if (!mob) {
+          k.box(0x8a7a54, 0.2, 0.05, 0.2, hx, d.deckY - 0.47, hz, hf.ry)
+          k.cone(BRONZE_D, 0.06, 0.09, 4, hx, d.deckY - 0.59, hz, hf.ry)
+        }
+      }
+    }
+    // 拱顶鎏金连接横撑桁架：上下弦 + 腹杆，横跨两舷拱肋
+    if (!mob) {
+      const tl = (o - 0.05) * 2
+      k.box(GILD, tl, 0.07, 0.07, f.x, d.deckY - 0.52, f.z, f.ry)
+      k.box(GILD, tl, 0.07, 0.07, f.x, d.deckY - 0.78, f.z, f.ry)
+      for (const [t, rz] of [[-0.6, 0.7], [-0.3, -0.7], [0, 0.7], [0.3, -0.7], [0.6, 0.7]] as const) {
+        k.box(GILD_BRIGHT, 0.34, 0.06, 0.06, f.x + f.nx * t * o, d.deckY - 0.65, f.z + f.nz * t * o, f.ry, 0, rz)
+      }
     }
   }
   for (let i = 0; i <= 3; i++) {
     const p = frame(d, r0 + span * i)
     k.block(CREAM, o * 2 - 0.2, d.deckY - 0.45 - BED_Y, 1.0, p.x, BED_Y, p.z, p.ry)
+    // 墩顶线脚 + 入水分水尖
+    k.block(0xfaf3e2, o * 2, 0.18, 1.3, p.x, d.deckY - 0.63, p.z, p.ry)
+    for (const side of [-1, 1]) {
+      k.cone(0xe2d7bd, 0.4, WATER_Y + 0.3 - BED_Y, 4, p.x + p.nx * side * (o - 0.1), BED_Y, p.z + p.nz * side * (o - 0.1), p.ry + Math.PI / 4)
+    }
   }
   for (const [a, z] of [[0, r0], [r1, L]] as const) {
     const f = frame(d, (a + z) / 2)
@@ -416,18 +567,164 @@ function rainbowBridge(b: ParkBuild, d: MldLineDeck): void {
 
 function emeraldBridge(b: ParkBuild, d: MldLineDeck): void {
   const k = b.solid.bridges
+  const mob = b.toon.tier !== 'desktop'
   const o = d.outerHalf
+  const L = d.length
+  const r0 = d.rampStart
+  const r1 = L - d.rampEnd
   runAll(k, d, 0, 0xd9d4c8, o * 2, 0.4, -0.2)
-  for (const side of [-1, 1]) runAll(k, d, side * (o - 0.1), WHITE_STONE, 0.2, 0.7, 0.35)
-  posts(k, d, o - 0.1, 2.4, WHITE_STONE, 0.28, 0.95)
-  for (let s = d.rampStart; s <= d.length - d.rampEnd + 0.01; s += (d.length - d.rampStart - d.rampEnd) / 4) {
+  // 雕花石栏：收腰望柱（下枋 + 收腰 + 枋帽）+ 莲瓣宝珠柱头；桥头 / 中段柱顶青铜宫灯
+  const lat = o - 0.1
+  const n = Math.max(1, Math.round(L / 2.4))
+  const lampI = new Set([0, Math.round(n / 2), n])
+  const ss: number[] = []
+  const lampXZ: Array<readonly [number, number]> = []
+  for (let i = 0; i <= n; i++) {
+    const s = (L * i) / n
+    ss.push(s)
     const f = frame(d, s)
-    k.block(0xc9c4b8, o * 2 - 0.3, d.deckY - 0.4 - BED_Y, 0.8, f.x, BED_Y, f.z, f.ry)
+    for (const side of [-1, 1]) {
+      const x = f.x + f.nx * lat * side
+      const z = f.z + f.nz * lat * side
+      k.block(WHITE_STONE, 0.26, 0.5, 0.26, x, f.y, z, f.ry)
+      k.block(WHITE_STONE, 0.19, 0.28, 0.19, x, f.y + 0.5, z, f.ry)
+      k.block(STONE_CAP, 0.32, 0.08, 0.32, x, f.y + 0.78, z, f.ry)
+      // M4 双层莲瓣须弥基座：下枋 + 仰莲 + 覆莲（桌面精雕）
+      if (!mob) {
+        k.block(WHITE_STONE, 0.36, 0.1, 0.36, x, f.y, z, f.ry)
+        k.cone(WHITE_STONE, 0.2, 0.1, 4, x, f.y + 0.42, z, f.ry + Math.PI / 4)
+        k.cyl(WHITE_STONE, 0.13, 0.2, 0.09, 4, x, f.y + 0.7, z, f.ry + Math.PI / 4)
+      }
+      if (lampI.has(i)) {
+        if (mob) palaceLantern(b, x, f.y + 0.86, z, f.ry)
+        else {
+          hexPalaceLantern(b, x, f.y + 0.86, z, f.ry)
+          lampXZ.push([x, z])
+        }
+      } else lotusFinial(k, x, f.y + 0.86, z, f.ry, 0.09)
+    }
   }
-  for (const [a, z] of [[0, d.rampStart], [d.length - d.rampEnd, d.length]] as const) {
+  // 望柱间镂空花窗栏板：底枋 + 上枋 + 双竖棂，平跨段中心嵌海棠雕件 + 回纹钩头
+  for (let i = 0; i < n; i++) {
+    const a = ss[i] + 0.18
+    const z2 = ss[i + 1] - 0.18
+    const fm = frame(d, (ss[i] + ss[i + 1]) / 2)
+    const flat = fm.y >= d.deckY - 0.01
+    for (const side of [-1, 1]) {
+      run(k, d, a, z2, lat * side, WHITE_STONE, 0.14, 0.12, 0.14)
+      run(k, d, a, z2, lat * side, WHITE_STONE, 0.14, 0.08, 0.68)
+      for (const t of [0.3, 0.7]) {
+        const f = frame(d, ss[i] + (ss[i + 1] - ss[i]) * t)
+        k.block(WHITE_STONE, 0.07, 0.44, 0.07, f.x + f.nx * lat * side, f.y + 0.2, f.z + f.nz * lat * side, f.ry)
+      }
+      if (flat) {
+        k.box(STONE_CAP, 0.05, 0.2, 0.2, fm.x + fm.nx * lat * side, fm.y + 0.42, fm.z + fm.nz * lat * side, fm.ry, Math.PI / 4)
+      }
+      // M4 回纹钩头（两端交圈）+ 平跨海棠四瓣栏心
+      if (!mob) {
+        for (const [t, yy] of [[0.1, 0.58], [0.9, 0.24]] as const) {
+          const f = frame(d, ss[i] + (ss[i + 1] - ss[i]) * t)
+          k.box(WHITE_STONE, 0.05, 0.07, 0.2, f.x + f.nx * lat * side, f.y + yy, f.z + f.nz * lat * side, f.ry)
+        }
+        if (flat) {
+          const cx = fm.x + fm.nx * lat * side
+          const cz = fm.z + fm.nz * lat * side
+          for (const [du, dv] of [[0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]] as const) {
+            k.box(STONE_CAP, 0.045, 0.1, 0.1, cx + fm.dx * du, fm.y + 0.42 + dv, cz + fm.dz * du, fm.ry, Math.PI / 4)
+          }
+        }
+      }
+    }
+  }
+  // 扶手压顶线脚（通长）
+  for (const side of [-1, 1]) runAll(k, d, lat * side, STONE_CAP, 0.34, 0.09, 0.82)
+  // 入水石砌桥墩：墩顶线脚 + 分水尖；墩间弧形拱券肋（椭圆券，券脚入水、券顶贴桥底板）
+  // M4：放射状券石（voussoirs）+ 拱心雕花挂石 + 水线青苔分水台（桌面精雕）
+  const pierN = 4
+  const step = (r1 - r0) / pierN
+  const spring = WATER_Y - 0.1
+  const rise = d.deckY - 0.4 - spring
+  for (let i = 0; i <= pierN; i++) {
+    const f = frame(d, r0 + step * i)
+    k.block(0xc9c4b8, o * 2 - 0.3, d.deckY - 0.4 - BED_Y, 0.8, f.x, BED_Y, f.z, f.ry)
+    k.block(STONE_CAP, o * 2 - 0.1, 0.18, 1.1, f.x, d.deckY - 0.58, f.z, f.ry)
+    for (const side of [-1, 1]) {
+      k.cone(0xb8b3a6, 0.42, WATER_Y + 0.35 - BED_Y, 4, f.x + f.nx * side * (o - 0.15), BED_Y, f.z + f.nz * side * (o - 0.15), f.ry + Math.PI / 4)
+    }
+    if (!mob) {
+      k.block(MOSS_STONE, o * 2 + 0.2, 0.22, 1.25, f.x, WATER_Y - 0.12, f.z, f.ry)
+      k.block(MOSS_DARK, o * 2 + 0.4, 0.12, 1.45, f.x, WATER_Y - 0.24, f.z, f.ry)
+    }
+    if (i < pierN) {
+      const m = frame(d, r0 + step * (i + 0.5))
+      const rad = (step - 0.8) / 2
+      for (const side of [-1, 1]) {
+        const g = new THREE.TorusGeometry(rad, 0.07, 3, 7, Math.PI)
+        g.scale(1, rise / rad, 1)
+        k.geo(STONE_CAP, g, m.x + m.nx * side * (o - 0.04), spring, m.z + m.nz * side * (o - 0.04), m.ry - Math.PI / 2)
+        if (!mob) {
+          const ox = m.x + m.nx * side * (o - 0.04)
+          const oz = m.z + m.nz * side * (o - 0.04)
+          const ryA = m.ry - Math.PI / 2
+          const dth = 0.06 * Math.PI
+          for (let j = 0; j < 7; j++) {
+            const th = Math.PI * (0.14 + 0.12 * j)
+            const u = (rad + 0.09) * Math.cos(th)
+            const v = (rise + 0.09) * Math.sin(th)
+            const al = Math.atan2(rise * Math.cos(th), -rad * Math.sin(th))
+            const chord = Math.hypot(rad * (Math.cos(th - dth) - Math.cos(th + dth)), rise * (Math.sin(th + dth) - Math.sin(th - dth)))
+            const key = j === 3
+            k.box(key ? STONE_CAP : 0xd6d1c4, chord * (key ? 1.04 : 0.9), key ? 0.27 : 0.2, 0.12, ox + m.dx * u, spring + v, oz + m.dz * u, ryA, 0, al)
+          }
+          k.box(STONE_CAP, 0.13, 0.13, 0.1, ox, spring + rise - 0.17, oz, ryA, 0, Math.PI / 4)
+          for (const e of [-1, 1]) {
+            k.box(MOSS_DARK, 0.46, 0.18, 0.14, ox + m.dx * e * rad * 0.92, WATER_Y - 0.03, oz + m.dz * e * rad * 0.92, m.ry)
+          }
+        }
+      }
+    }
+  }
+  // 桥身腰线石雕（平跨两侧通长）+ M4 雕刻云纹腰线团（桌面精雕）
+  for (const side of [-1, 1]) run(k, d, r0, r1, side * o, 0xa8a396, 0.12, 0.14, -0.52)
+  if (!mob) {
+    for (let s = r0 + 1.2; s < r1 - 0.5; s += 2.4) {
+      const f = frame(d, s)
+      for (const side of [-1, 1]) {
+        const cx = f.x + f.nx * side * (o + 0.02)
+        const cz = f.z + f.nz * side * (o + 0.02)
+        k.box(CLOUD_STONE, 0.06, 0.16, 0.16, cx, f.y - 0.52, cz, f.ry, Math.PI / 4)
+        k.box(CLOUD_STONE, 0.06, 0.12, 0.12, cx + f.dx * 0.14, f.y - 0.5, cz + f.dz * 0.14, f.ry, Math.PI / 4)
+        k.box(CLOUD_STONE, 0.05, 0.06, 0.3, cx - f.dx * 0.18, f.y - 0.55, cz - f.dz * 0.18, f.ry)
+      }
+    }
+  }
+  for (const [a, z] of [[0, r0], [r1, L]] as const) {
     const f = frame(d, (a + z) / 2)
     const top = Math.min(deckFloor(d, a), deckFloor(d, z)) - 0.35
     if (top > BED_Y) k.block(0xc9c4b8, o * 2 - 0.3, top - BED_Y, z - a, f.x, BED_Y, f.z, f.ry)
+  }
+  // M4 桥头四座汉白玉抱鼓石 + 宫灯灵湖水影（桌面精雕）
+  if (!mob) {
+    for (const s of [0.5, L - 0.5]) {
+      const f = frame(d, s)
+      for (const side of [-1, 1]) {
+        const x = f.x + f.nx * side * (o + 0.45)
+        const z = f.z + f.nz * side * (o + 0.45)
+        const gy = groundHeight(x, z)
+        k.block(WHITE_STONE, 0.55, 0.18, 0.8, x, gy, z, f.ry)
+        k.block(WHITE_STONE, 0.4, 0.22, 0.62, x, gy + 0.18, z, f.ry)
+        k.cyl(WHITE_STONE, 0.3, 0.3, 0.16, 10, x, gy + 0.62, z, f.ry + Math.PI / 2, Math.PI / 2)
+        k.ball(0xf6f2e8, 0.09, x + f.nx * side * 0.1, gy + 0.62, z + f.nz * side * 0.1, 6, 4)
+        b.extra.push({ kind: 'circle', x, z, r: 0.4, label: 'bridge-drum' })
+      }
+    }
+    for (const [lx, lz] of lampXZ) {
+      const water = isWater(lx, lz)
+      const py = water ? WATER_Y + 0.04 : groundHeight(lx, lz) + 0.06
+      const sz = water ? 2.6 : 1.6
+      b.pools.plane(0xffb858, sz, sz, lx, py, lz, 0, -Math.PI / 2)
+      if (water) b.glows.add(lx, WATER_Y + 0.12, lz, 0xffb060, 1.4, (lx + lz) * 0.03)
+    }
   }
 }
 

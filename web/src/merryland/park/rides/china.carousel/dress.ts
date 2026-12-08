@@ -28,6 +28,172 @@ const CREAM = 0xf2ead8
 
 export const MOD_LABEL = 'mod:china.carousel'
 
+// ── M4 旋转木马精雕构件（伞檐蕾丝 / 攒尖金冠 / 镜柱线脚 / 木马彩绘） ─────────────
+// 纯几何语法：只画进调用方给的 Kit，不 new 材质、不挂场景；由 lands/china/rides.ts carousel() 调用。
+const TAU = Math.PI * 2
+const LACE_GOLD = 0xd9a53f
+const LACE_CREAM = 0xf6ead0
+const SHIELD_PURPLE = 0x8a2452
+const SHIELD_TEAL = 0x1f7a68
+const BLANKET_RED = 0xd8452f
+const BLANKET_TEAL = 0x2a8a7a
+
+/** 波浪蕾丝扇片（尖朝下，1 △，法线 +z）。 */
+const SCALLOP = (() => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-0.26, 0, 0, 0.26, 0, 0, 0, -0.34, 0], 3))
+  g.computeVertexNormals()
+  return g
+})()
+/** 饰盾牌（4 △ 扇形轮廓，尖朝下）。 */
+const SHIELD = (() => {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, 0, 0, -0.25, 0, 0, -0.22, -0.35, 0,
+    0, 0, 0, -0.22, -0.35, 0, 0, -0.6, 0,
+    0, 0, 0, 0, -0.6, 0, 0.22, -0.35, 0,
+    0, 0, 0, 0.22, -0.35, 0, 0.25, 0, 0,
+  ], 3))
+  g.computeVertexNormals()
+  return g
+})()
+const DROP = new THREE.TetrahedronGeometry(1)
+
+/**
+ * 伞檐外圈巴洛克波浪蕾丝鎏金花边 + 八角弧形饰盾牌。r = 檐口外接半径，y = 檐口高。
+ * 扇片双层（金外 / 米内）+ 尖下垂珠；八角挂盾（紫 / 青相间 + 金 Boss）。
+ */
+export function drawCanopyLace(k: Kit, r: number, y: number, mobile: boolean): void {
+  const corner = (j: number): [number, number] => {
+    const a = ((j + 0.5) / 8) * TAU
+    return [Math.sin(a) * r, Math.cos(a) * r]
+  }
+  const per = mobile ? 4 : 7
+  for (let j = 0; j < 8; j++) {
+    const [ax, az] = corner(j)
+    const [bx, bz] = corner(j + 1)
+    const na = ((j + 1) / 8) * TAU
+    const len = Math.hypot(bx - ax, bz - az)
+    k.box(LACE_GOLD, len, 0.07, 0.06, (ax + bx) / 2, y + 0.02, (az + bz) / 2, na)
+    for (let i = 0; i < per; i++) {
+      const f = (i + 0.5) / per
+      const x = ax + (bx - ax) * f
+      const z = az + (bz - az) * f
+      k.geo(LACE_GOLD, SCALLOP, x, y, z, na, 0, 0, 1, false)
+      k.geo(LACE_CREAM, SCALLOP, x, y - 0.03, z, na, 0, 0, 0.6, false)
+      k.geo(LACE_GOLD, DROP, x, y - 0.37, z, 0, 0, 0, 0.05, false)
+    }
+    // 角上饰盾牌
+    const ca = ((j + 0.5) / 8) * TAU
+    const cx = Math.sin(ca) * r
+    const cz = Math.cos(ca) * r
+    k.geo(LACE_GOLD, SHIELD, cx, y - 0.08, cz, ca, 0, 0, 1, false)
+    k.geo(j % 2 ? SHIELD_PURPLE : SHIELD_TEAL, SHIELD, cx, y - 0.13, cz, ca, 0, 0, 0.68, false)
+    k.geo(LACE_GOLD, DROP, cx, y - 0.3, cz, 0, 0, 0, 0.07, false)
+  }
+}
+
+/** 多层收分攒尖金冠顶 + 鎏金宝珠 + 冠座霓虹环（topY = octRoof 返回顶高）。 */
+export function drawCrown(k: Kit, lit: Kit, topY: number, mobile: boolean): void {
+  k.cyl(LACE_GOLD, 0.6, 0.48, 0.26, 8, 0, topY - 0.34, 0)
+  k.cyl(LACE_GOLD, 0.42, 0.3, 0.28, 8, 0, topY - 0.08, 0)
+  k.cone(LACE_GOLD, 0.26, 0.4, 8, 0, topY + 0.2, 0)
+  k.ball(LACE_GOLD, 0.22, 0, topY + 0.74, 0, 8, 5)
+  lit.cyl(0xffe0a0, 0.64, 0.64, 0.08, 8, 0, topY - 0.38, 0, 0, 0, 0, true)
+  if (!mobile) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU
+      lit.ball(0xffd070, 0.07, Math.sin(a) * 0.66, topY - 0.2, Math.cos(a) * 0.66, 5, 3)
+    }
+  }
+}
+
+/** 中心八角镜柱精雕：八根鎏金壁柱 + 上下古典柱头线脚（deck = 台面高）。 */
+export function drawPillarDress(k: Kit, deck: number, mobile: boolean): void {
+  for (let i = 0; i < 8; i++) {
+    const a = Math.PI / 8 + (i * Math.PI) / 4
+    k.box(LACE_GOLD, 0.12, 4.7, 0.12, Math.sin(a) * 1.8, deck + 0.35, Math.cos(a) * 1.8, a)
+  }
+  k.cyl(LACE_GOLD, 1.9, 1.9, 0.14, 8, 0, deck + 0.32, 0, Math.PI / 8, 0, 0, true)
+  k.cyl(LACE_GOLD, 1.78, 1.78, 0.14, 8, 0, deck + 4.86, 0, Math.PI / 8, 0, 0, true)
+  if (!mobile) {
+    k.cyl(LACE_GOLD, 1.72, 1.86, 0.18, 8, 0, deck + 0.05, 0, Math.PI / 8, 0, 0, true)
+    k.cyl(LACE_GOLD, 1.84, 1.72, 0.18, 8, 0, deck + 5.05, 0, Math.PI / 8, 0, 0, true)
+  }
+}
+
+/** 木马精雕：鎏金圆盘底座 +（桌面档）彩绘马鞍 / 双面鞍毯金边 / 鎏金马镫皮带 / 胸鞦。马体由 rides.ts 桌面档雕出。 */
+export function drawHorseDress(h: Kit, desktop: boolean): void {
+  h.cyl(LACE_GOLD, 0.44, 0.44, 0.05, 8, 0, -0.62, 0)
+  if (!desktop) {
+    h.plane(BLANKET_TEAL, 0.5, 0.34, -0.1, 0.05, 0.19)
+    h.plane(BLANKET_RED, 0.5, 0.34, -0.1, 0.05, -0.19, Math.PI)
+    return
+  }
+  // 马鞍：座面 / 鞍桥 / 金边 / 前桥 / 后桥
+  h.box(0x6e1e30, 0.44, 0.1, 0.4, -0.06, 0.3, 0)
+  h.box(0x6e1e30, 0.5, 0.22, 0.36, -0.06, 0.16, 0)
+  h.box(LACE_GOLD, 0.52, 0.035, 0.37, -0.06, 0.045, 0)
+  h.box(LACE_GOLD, 0.08, 0.1, 0.16, 0.16, 0.36, 0)
+  h.box(0x4a1420, 0.1, 0.12, 0.3, -0.3, 0.34, 0)
+  // 双面彩绘鞍毯 + 金压边
+  h.plane(BLANKET_TEAL, 0.56, 0.38, -0.06, 0.02, 0.19)
+  h.plane(BLANKET_RED, 0.56, 0.38, -0.06, 0.02, -0.19, Math.PI)
+  h.plane(LACE_GOLD, 0.58, 0.05, -0.06, -0.16, 0.195)
+  h.plane(LACE_GOLD, 0.58, 0.05, -0.06, -0.16, -0.195, Math.PI)
+  // 鎏金马镫 + 皮带
+  for (const e of [-1, 1]) {
+    h.box(0x5a3020, 0.03, 0.2, 0.02, -0.02, 0.14, e * 0.2)
+    h.box(LACE_GOLD, 0.05, 0.14, 0.03, -0.02, 0.0, e * 0.21)
+  }
+  // 胸鞦金带
+  h.box(LACE_GOLD, 0.05, 0.3, 0.3, 0.5, 0.06, 0, 0, 0, -0.3)
+}
+
+// ── M4 100× 檐口镜板带（16 面拱形鎏金框彩绘镜板 + 水晶垂珠） ─────────────────────
+const MIRROR_BLUE = 0x1e3a6e
+const MIRROR_WINE = 0x6e1e30
+const MIRROR_EMERALD = 0x1e5e40
+const MIRROR_VELVET = [MIRROR_BLUE, MIRROR_WINE, MIRROR_EMERALD] as const
+const MIRROR_ARCH = new THREE.RingGeometry(0.43, 0.5, 6, 1, 0, Math.PI)
+const MIRROR_HALF = new THREE.CircleGeometry(0.43, 6, 0, Math.PI)
+
+/**
+ * 檐口下双层拱形鎏金框彩绘镜板带：八边每边 2 面（共 16），深蓝 / 酒红 / 翡翠绒底轮换，
+ * 金拱框 + 顶珠 + 卷草 + 三串水晶垂珠；夜里镜面微亮（lit）。r = 边平面半径，y = 拱券起拱线高。
+ * 移动档不画（守预算）。
+ */
+export function drawMirrorBand(k: Kit, lit: Kit, r: number, y: number, mobile: boolean): void {
+  if (mobile) return
+  const corner = (j: number): [number, number] => {
+    const a = ((j + 0.5) / 8) * TAU
+    return [Math.sin(a) * r, Math.cos(a) * r]
+  }
+  let idx = 0
+  for (let j = 0; j < 8; j++) {
+    const [ax, az] = corner(j)
+    const [bx, bz] = corner(j + 1)
+    const na = ((j + 1) / 8) * TAU
+    for (const f of [0.27, 0.73]) {
+      const t = k.at(ax + (bx - ax) * f, y, az + (bz - az) * f, na)
+      const l = lit.at(ax + (bx - ax) * f, y, az + (bz - az) * f, na)
+      const velvet = MIRROR_VELVET[idx % 3]
+      t.plane(LACE_GOLD, 0.98, 0.4, 0, -0.2, 0)
+      t.plane(velvet, 0.86, 0.32, 0, -0.2, 0.012)
+      t.geo(LACE_GOLD, MIRROR_ARCH, 0, 0, 0.006, 0, 0, 0, 1, false)
+      t.geo(velvet, MIRROR_HALF, 0, 0, 0.012, 0, 0, 0, 1, false)
+      t.geo(LACE_GOLD, DROP, 0, 0.54, 0.02, 0, 0, 0, 0.05, false)
+      for (const e of [-1, 1]) t.geo(LACE_GOLD, DROP, e * 0.5, 0.02, 0.02, 0, 0, 0, 0.04, false)
+      for (const cx of [-0.32, 0, 0.32]) {
+        t.plane(LACE_GOLD, 0.016, 0.12, cx, -0.46, 0.01)
+        t.geo(LACE_CREAM, DROP, cx, -0.56, 0.01, 0, 0, 0, 0.045, false)
+      }
+      l.plane(0xffe8b0, 0.8, 0.26, 0, -0.2, 0.02)
+      idx++
+    }
+  }
+}
+
 /** 遮阳廊尺寸。 */
 export const PERGOLA = {
   /** 立柱离迷宫外栏外移。 */

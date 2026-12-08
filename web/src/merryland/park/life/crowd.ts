@@ -25,7 +25,9 @@ import { QUEUE_ROUNDS, type Crowd, type GuestAgent, type LandSpec, type MldTier,
 import type { ToonSet } from '../style/toon.ts'
 import type { XZ } from '../survey.ts'
 import { templateOfLook } from './glol-bake.ts'
-import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type GlolTrackFn, type RiggedCandidate } from './glol-people.ts'
+import { GLOL_WARM_TIMEOUT_MS, createGlolCrowdPool, type GlolBakedTemplate, type GlolCrowdPool, type GlolTrackFn, type RiggedCandidate } from './glol-people.ts'
+import { FRAMES_PER_BODY, createGpuSkinMaterial, createProtoALoader, seatedSkinMatrix, writeAnimRow, type ProtoALoader } from './glol-gpu-skin.ts'
+import { PROTO_B_MAX_DIST, createProtoBPool, matchProtoTemplate, type ProtoBPool } from './glol-proto-b.ts'
 import { createMascot, type MascotWalker } from './mascot.ts'
 import { HAT_TONES, TONE_STRIDE, addGuestAttributes, blobTexture, crowdMaterial, figureGeometry, shadowMesh, writeMatrix } from './mesh.ts'
 import { createCrowdSim, type CrowdDestination, type CrowdFlow } from './sim.ts'
@@ -61,6 +63,49 @@ export const MID_CLEAR: Readonly<Record<MldTier, { m: number; x: number; size: n
 }
 
 /** 离相机 < MID_CLEAR.m 的人能否画近模：模板没到 0（不画）；常规近模名额有空 1；满了按 x 借位 2（调用方借数 + 1，不超实例容量）。 */
+/**
+ * IDOK-644 阶段 2：NPC 原型 URL 参数（缺省 a = 方案 A1 全量默认，老板已验收）。
+ * - 缺省 / mldNpcMode=a：GPU 实例化蒙皮（12/8 模板环，近景上限 16/8，45/32 m 外走远景）；
+ * - mldNpcMode=baseline：基线零变化对照；mldNpcMode=b：单材质真 SkinnedMesh 池（20/14 槽，35 m 内由近到远）；
+ * - mldClearFix：缺省在 a/b 下开启（npc 让镜），显式 0|1 可切换对比；
+ * - mldNpcCap：可选正整数，覆盖 a/b 近景人数上限。
+ */
+export interface NpcProtoParams {
+  readonly mode: 'base' | 'a' | 'b'
+  readonly clearFix: boolean
+  readonly cap: number | null
+}
+export function readNpcProtoParams(): NpcProtoParams {
+  try {
+    const q = new URLSearchParams(globalThis.location?.search ?? '')
+    const raw = q.get('mldNpcMode')
+    const mode = raw === 'baseline' || raw === 'base' ? 'base' : raw === 'b' ? 'b' : 'a'
+    const cf = q.get('mldClearFix')
+    const clearFix = cf === null ? mode !== 'base' : cf === '1'
+    const capRaw = Number(q.get('mldNpcCap'))
+    const cap = Number.isInteger(capRaw) && capRaw > 0 ? capRaw : null
+    return { mode, clearFix, cap }
+  } catch {
+    return { mode: 'a', clearFix: true, cap: null }
+  }
+}
+/** 方案 A 下近景全走 GPU 实例环，不需要基线带骨骼池：零值桩。 */
+const PROTO_A_GLOL_STUB: GlolCrowdPool = {
+  ready: false,
+  maxRigged: 0,
+  maxCamDist: 0,
+  nearMax: 0,
+  nearDist: 0,
+  nearPeak: 0,
+  baked: [],
+  start() {},
+  wait: async () => false,
+  setWarmVisible() {},
+  sync: () => 0,
+  instanceOf: () => null,
+  hideAll() {},
+  dispose: () => ({ geometries: 0, materials: 0, textures: 0 }),
+}
 /**
  * 近景高模档本帧名额：峰值档（让位第 4 级）整档关、压力下按 k 收；nearPeak 是贴镜头小半径档的保底（移动 3 m 档 = 满额）。
  */
@@ -218,6 +263,8 @@ export interface CrowdHandle extends Crowd {
    * stack = 本帧因叠在同一上座点 / 站进玩家身体里而不画的等上座者人数。
    */
   stats(): { simulated: number; near: number; mid: number; rigged: number; seated: number; crew: number; baked: number; clear: number; cut: number; midMin: number; hd: number; stack: number }
+  /** IDOK-644 诊断：本帧画出的全部活跃 NPC 世界位置（园区局部系）+ 活动标签；只读快照。 */
+  debugPositions(): { x: number; y: number; z: number; yaw: number; activity: string }[]
 }
 
 // ── 子图 ────────────────────────────────────────────────────────────────
@@ -287,6 +334,10 @@ interface Looks {
   readonly scale: Float32Array
   /** AGES 下标：0 学生 / 1 青年 / 2 中年 / 3 老人 / 4 儿童。 */
   readonly age: Uint8Array
+  /** 性别（0 男 / 1 女）：原型模板按性别 + 年龄匹配用。 */
+  readonly sex: Uint8Array
+  /** 体型横向系数（实例矩阵 xz 缩放；学生 / 儿童 0.96、中年 1.07、老人 1.05）。 */
+  readonly girth: Float32Array
 }
 
 /** 烘焙游客：模板 → 一个实例化网格。 */
@@ -297,14 +348,39 @@ interface BakedRing {
   n: number
   /** 同模板的近景高模档（桌面；没烘时为 null）。 */
   readonly hd: BakedRing | null
+  /** IDOK-644 方案 A：GPU 蒙皮环（aAnim 逐实例行号 + 性别行偏移 + 烘焙坐姿髋高；flip = 烘焙转正 π 翻转记号，供握铲肢旋）。 */
+  readonly proto?: { anim: THREE.InstancedBufferAttribute; bodyOffset: number; tpl: number; sitHipY: number; flip: number }
 }
 
+/**
+ * ④ 原型配色库（mldNpcMode=a|b）：按年龄段细分的自然游乐园穿搭（上衣 32 色 × 下装 14 色），
+ * 告别基线 12 套 OUTFITS 撞衫。基线（rich=false）输出逐位不变。
+ */
+const PROTO_PANTS: readonly number[] = [
+  0x2a2c30, 0x3d434c, 0x50545a, 0x26282c, 0x4d6a8c, 0x536e90, 0x6b5d4f,
+  0x8a7a63, 0xa89a7d, 0xb8aa8a, 0x3a4a3f, 0x5a4b44, 0x71604f, 0x2f3a55,
+]
+const PROTO_SHIRTS: readonly (readonly number[])[] = [
+  // 学生：校服运动 + 鲜亮短袖
+  [0xf2d04a, 0xe8443a, 0x2f6fc0, 0x57b86a, 0xf4f1ea, 0xe6e6df, 0x9b59b6, 0xf39c3d],
+  // 青年：街头休闲 + 牛仔 / 卫衣 / 格子
+  [0xe9e7e1, 0x9b9d99, 0x6f8fae, 0x9a3f35, 0x3f5a4c, 0xd8cab0, 0x28344a, 0x728795, 0xc96f8e, 0x4a7a8c],
+  // 中年：办公 / 户外低饱和
+  [0xacb8a7, 0xa5bfce, 0xeeeae0, 0x8f918d, 0x62809d, 0x8a382f, 0x4d5a44, 0xb0a08a],
+  // 老人：中式 / 针织素色
+  [0xa5bfce, 0xd8cab0, 0x8d8a84, 0x6b6f5a, 0x9a8f7a, 0x5a6a72],
+  // 儿童：同学生鲜亮档
+  [0xf2d04a, 0xe8443a, 0x2f6fc0, 0x57b86a, 0xf4f1ea, 0xe6e6df, 0x9b59b6, 0xf39c3d],
+]
+const GIRTH_BY_AGE = [0.96, 1, 1.07, 1.05, 0.96] as const
 
-function buildLooks(): Looks {
+function buildLooks(rich = false): Looks {
   const shirt = new Float32Array(256 * 4)
   const pants = new Float32Array(256 * 4)
   const scale = new Float32Array(256)
   const ageOf = new Uint8Array(256)
+  const sexOf = new Uint8Array(256)
+  const girthOf = new Float32Array(256)
   const c = new THREE.Color()
   for (let look = 0; look < 256; look++) {
     let h = Math.imul(look + 0x51, 0x9e3779b1) >>> 0
@@ -315,21 +391,25 @@ function buildLooks(): Looks {
     const ai = pickWeighted(AGES.map((a, i) => [i, a.w] as const), u(0, 997))
     ageOf[look] = ai
     const age = AGES[ai]
-    const [top, bottom] = OUTFITS[pickWeighted(age.looks, u(3, 991))]
+    const [top, bottom] = rich
+      ? [PROTO_SHIRTS[ai][(h >>> 3) % PROTO_SHIRTS[ai].length], PROTO_PANTS[(h >>> 6) % PROTO_PANTS.length]]
+      : OUTFITS[pickWeighted(age.looks, u(3, 991))]
     // 同款也略有深浅（±6%），一群人站一起不像复制粘贴。
     const shade = 0.94 + u(7, 13) * 0.12
     const skin = SKIN_PICK[(h >>> 10) % SKIN_PICK.length]
     const hair = age.grey ? 4 + ((h >>> 13) % 3) : HAIR_PICK[(h >>> 13) % HAIR_PICK.length]
     c.setHex(top).multiplyScalar(shade)
     shirt.set([c.r, c.g, c.b, skin + TONE_STRIDE * hair], look * 4)
-    // 园区游客三成戴遮阳帽。
-    const hat = (h >>> 16) % 10 < 3 ? (h >>> 19) % HAT_TONES.length : -1
+    // 园区游客三成戴遮阳帽（原型合并几何无帽顶点，rich 档不戴）。
+    const hat = !rich && (h >>> 16) % 10 < 3 ? (h >>> 19) % HAT_TONES.length : -1
     c.setHex(bottom).multiplyScalar(shade)
     pants.set([c.r, c.g, c.b, hat], look * 4)
     const female = (h >>> 22) & 1
+    sexOf[look] = female
+    girthOf[look] = GIRTH_BY_AGE[ai]
     scale[look] = (age.height[0] + u(23, 7) * (age.height[1] - age.height[0])) * (female ? 0.96 : 1)
   }
-  return { shirt, pants, scale, age: ageOf }
+  return { shirt, pants, scale, age: ageOf, sex: sexOf, girth: girthOf }
 }
 
 // ── 散点 ────────────────────────────────────────────────────────────────
@@ -377,7 +457,12 @@ function shootDir(at: XZ, paths: PathQuery, obstacles: MldExtraObstacles): { dir
 
 export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const { tier, specs, obstacles } = opts
-  const cfg = LIFE_DRAW[tier]
+  const proto = readNpcProtoParams()
+  const protoOn = proto.mode !== 'base'
+  const nearCap = proto.cap ?? (proto.mode === 'a' ? (tier === 'desktop' ? 16 : 8) : tier === 'desktop' ? 20 : 14)
+  const cfg = protoOn
+    ? { ...LIFE_DRAW[tier], near: nearCap, nearR: proto.mode === 'a' ? (tier === 'desktop' ? 45 : 32) : PROTO_B_MAX_DIST, seatR: proto.mode === 'a' ? (tier === 'desktop' ? 45 : 32) : PROTO_B_MAX_DIST }
+    : LIFE_DRAW[tier]
   const lands = new Set<string>(specs.map(s => s.id))
   const paths = createPathQuery(subGraph(opts.paths.graph, lands))
   const dests = destinationsOf(specs, opts.exits, opts.flows)
@@ -421,7 +506,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let scene: readonly SceneRider[] = []
   let sceneYaw = new Float32Array(0)
   const sceneM = new THREE.Matrix4()
-  const looks = buildLooks()
+  const looks = buildLooks(protoOn)
   const N = sim.agents.length
   const crewMark = new Int32Array(N).fill(-1)
   /** pickCrew 读过的座（眼位 xyz + 视线 xyz + 身姿），drawCrew 直接用，不再读第二遍。 */
@@ -451,15 +536,23 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const blob = blobTexture()
   opts.textures.push(blob)
   /** 烘焙近模实例容量（≥ cfg.near；多出的只给离相机 MID_CLEAR.m 内的借位用）。 */
-  const nearSize = Math.max(cfg.near, MID_CLEAR[tier].size)
+  const nearSize = Math.max(cfg.near, protoOn ? cfg.near : MID_CLEAR[tier].size)
   const shadows = shadowMesh(nearSize + opts.mascots.length, blob)
   const shadowMat = shadows.material as THREE.MeshBasicMaterial
   const mascots: MascotWalker[] = opts.mascots.filter(r => r.length >= 2).map(r => createMascot(material, r))
   for (const w of mascots) w.mesh.receiveShadow = tier === 'desktop'
   opts.parent.add(mid, shadows, ...mascots.map(w => w.mesh))
 
-  // ── 近景主城带骨骼 NPC 池（桌面 ≤ 6，移动 0） ──
-  const glol = createGlolCrowdPool(tier, opts.parent)
+  // ── 近景主城带骨骼 NPC 池（基线桌面 ≤ 2 / 移动 0；方案 A 零值桩 + GPU 环；方案 B 真 SkinnedMesh 池） ──
+  const protoA: ProtoALoader | null = proto.mode === 'a' ? createProtoALoader(tier) : null
+  const glol: GlolCrowdPool = proto.mode === 'b'
+    ? createProtoBPool(tier, opts.parent, opts.toon, proto.clearFix, proto.cap, lift)
+    : proto.mode === 'a'
+      ? PROTO_A_GLOL_STUB
+      : createGlolCrowdPool(tier, opts.parent)
+  const protoB: ProtoBPool | null = proto.mode === 'b' ? (glol as ProtoBPool) : null
+  let protoBMatched = false
+  let gpuMat: THREE.MeshLambertMaterial | null = null
   const maxRigDistSq = glol.maxCamDist * glol.maxCamDist
   const closePool: RiggedCandidate[] = []
 
@@ -470,6 +563,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   let trackGlol: GlolTrackFn | undefined
   const tplOfLook = new Int16Array(256).fill(-1)
   const tplScale = new Float32Array(256).fill(1)
+  const tplHeight = new Float32Array(256).fill(1)
   const tplShirt = new Float32Array(256 * 4)
   const tplPants = new Float32Array(256 * 4)
   const setupBaked = (tpls: readonly GlolBakedTemplate[]) => {
@@ -481,6 +575,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       // 模板几何已含主城身高：成人只留 ±5% 个体差，儿童按园区身高缩学生模板。
       const k = looks.scale[l] / tpl.height
       tplScale[l] = looks.age[l] === 4 ? k : Math.min(1.05, Math.max(0.95, k))
+      tplHeight[l] = tpl.height
       tplShirt.set([tpl.shirt[0], tpl.shirt[1], tpl.shirt[2], tpl.tone], l * 4)
       tplPants.set([tpl.pants[0], tpl.pants[1], tpl.pants[2], -1], l * 4)
     }
@@ -506,10 +601,59 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     bakedOn = true
   }
   /** 模板就绪后的有效身高系数（中圈 / 圆影同口径）。 */
-  const bodyScale = (look: number) => (bakedOn ? tplScale[look] * looksHeight(look) : looks.scale[look])
-  const looksHeight = (look: number) => {
-    const t = tplOfLook[look]
-    return t >= 0 ? glol.baked[t].height : 1
+  const bodyScale = (look: number) => (bakedOn ? tplScale[look] * tplHeight[look] : looks.scale[look])
+  /** IDOK-644 方案 A：GPU 蒙皮环接管近圈（合并几何未缩放，身高 / 体型全在实例矩阵）。 */
+  const setupProtoA = (loader: ProtoALoader) => {
+    const anim = loader.anim
+    if (!anim) return
+    const tpls = loader.templates
+    for (let l = 0; l < 256; l++) {
+      const t = matchProtoTemplate(tpls, looks.sex[l], looks.age[l], l)
+      tplOfLook[l] = t
+      tplScale[l] = looks.scale[l]
+      tplHeight[l] = 1
+      const l4 = l * 4
+      tplShirt.set([looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3]], l4)
+      tplPants.set([looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], -1], l4)
+    }
+    const mat = createGpuSkinMaterial(opts.toon, anim.texture, proto.clearFix, lift)
+    gpuMat = mat
+    tpls.forEach((tpl, i) => {
+      const geo = tpl.merged.geometry
+      const attrs = addGuestAttributes(geo, nearSize)
+      const animAttr = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, nearSize) * 4), 4)
+      animAttr.setUsage(THREE.DynamicDrawUsage)
+      geo.setAttribute('aAnim', animAttr)
+      const mesh = new THREE.InstancedMesh(geo, mat, nearSize)
+      mesh.name = `mld-crowd-gpu-skin-${i}`
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      mesh.frustumCulled = false
+      mesh.castShadow = false
+      mesh.receiveShadow = tier === 'desktop'
+      mesh.count = 0
+      mesh.visible = false
+      opts.parent.add(mesh)
+      trackGlol?.(mesh, 'crowd-gpu-skin')
+      const female = tpl.spec.body === 'f'
+      baked.push({
+        mesh, arr: mesh.instanceMatrix.array as Float32Array, attrs, n: 0, hd: null,
+        proto: { anim: animAttr, bodyOffset: female ? FRAMES_PER_BODY : 0, tpl: i, sitHipY: female ? anim.sitHipY.f : anim.sitHipY.m, flip: tpl.facing < 0 ? -1 : 1 },
+      })
+    })
+    bakedOn = true
+  }
+  /** IDOK-644 方案 B：真身池就绪后按性别 + 年龄匹配模板（近圈全走槽位，bakedOn 保持 false）。 */
+  const setupProtoBMatch = (pool: ProtoBPool) => {
+    for (let l = 0; l < 256; l++) {
+      const t = matchProtoTemplate(pool.templates, looks.sex[l], looks.age[l], l)
+      tplOfLook[l] = t
+      tplScale[l] = looks.scale[l]
+      tplHeight[l] = 1
+      const l4 = l * 4
+      tplShirt.set([looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3]], l4)
+      tplPants.set([looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], -1], l4)
+    }
+    protoBMatched = true
   }
 
   // ── 逐游客显示态（按 agent.id） ──
@@ -538,6 +682,8 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
 
   let frame = 0
   let clock = 0
+  /** IDOK-644 诊断：本帧画出的全部活跃 NPC 位置（debugPositions 只读导出，npc-diag 找密集排队用）。 */
+  const dbgPos: { x: number; y: number; z: number; yaw: number; activity: string }[] = []
   let nN = 0
   let nM = 0
   let nR = 0
@@ -689,7 +835,12 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     return frustum.intersectsSphere(sphere)
   }
 
-  const clear = MID_CLEAR[tier]
+  // 原型档：A 的中圈门槛 = 近圈半径（45/32 m）；B 提到 35 m 且不借位——35 m 内绝不出八面体色块。
+  const clear = proto.mode === 'a'
+    ? { m: cfg.nearR, x: MID_CLEAR[tier].x, size: nearSize }
+    : proto.mode === 'b'
+      ? { m: PROTO_B_MAX_DIST, x: 0, size: nearSize }
+      : MID_CLEAR[tier]
   const clearR2 = clear.m * clear.m
   /** 本帧近景借位数 / 因离相机太近又借不到近模而不画的人数 / 本帧画出的中圈色块离相机最近距离²。 */
   let nClear = 0
@@ -743,6 +894,13 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const canBorrow = (): boolean =>
     bakedOn && ((nN + nClose < nearSize && nClear < clear.x) || (nN + nClose < cfg.near && seatFn !== null && nSeatX < cfg.seatX))
 
+  /** 方案 A 环：逐实例衣裤色 + 肤发档（aPart 分区染色用）。 */
+  const writeProtoTint = (r: BakedRing, look: number) => {
+    const l4 = look * 4
+    r.attrs.shirt.setXYZW(r.n, looks.shirt[l4], looks.shirt[l4 + 1], looks.shirt[l4 + 2], looks.shirt[l4 + 3])
+    r.attrs.pants.setXYZW(r.n, looks.pants[l4], looks.pants[l4 + 1], looks.pants[l4 + 2], -1)
+  }
+
   const writeNearInstance = (agentId: number, look: number, x: number, y: number, z: number, yaw: number, rX: number, rZ: number): boolean => {
     if (!bakedOn) {
       if (midFar(x, y, z) && nM < capMid) {
@@ -760,12 +918,18 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     writeMatrix(shadowArr, ns++, x, y + 0.025, z, 0, 0.95 * bodyScale(look), 1)
     nN++
     let r = baked[tplOfLook[look]]
-    // 离相机 nearDist 内、真身名额外、身体中段在画面里的人按到达顺序（离相机由近到远）先占高模档
-    if (r.hd && hdAt(x, y + HD_Y * tplScale[look], z)) {
-      r = r.hd
-      nH++
+    if (r.proto) {
+      // GPU 蒙皮环：身高 × 体型（xz 横向 girth），衣裤色逐实例。
+      writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look], tplScale[look] * looks.girth[look])
+      writeProtoTint(r, look)
+    } else {
+      // 离相机 nearDist 内、真身名额外、身体中段在画面里的人按到达顺序（离相机由近到远）先占高模档
+      if (r.hd && hdAt(x, y + HD_Y * tplScale[look], z)) {
+        r = r.hd
+        nH++
+      }
+      writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
     }
-    writeMatrix(r.arr, r.n, x, y, z, yaw, tplScale[look])
     r.attrs.gait.setXYZW(r.n, gaitPh[agentId], gaitAmp[agentId], rX, rZ)
     nearMeshOf[agentId] = r.mesh
     nearGaitOf[agentId] = r.attrs.gait
@@ -840,7 +1004,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       }
       return
     }
-    const y = drawSit(look, view, seatYaw[i], crew)
+    const y = drawSit(look, view, seatYaw[i], crew, i)
     if (y === y) seatYaw[i] = y
   }
 
@@ -848,12 +1012,19 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
   const writeSitBaked = (look: number, s: number, prevYaw: number): number => {
     nN++
     let r = baked[tplOfLook[look]]
-    // 坐姿头肩 ≈ 眼位下 0.15 m
-    if (r.hd && hdAt(seatEye.x, seatEye.y - 0.15 * s, seatEye.z)) {
-      r = r.hd
-      nH++
+    let yaw: number
+    if (r.proto) {
+      // GPU 蒙皮环：坐姿行由 flush 的 writeAnimRow 按 aGait.y = −1 选；贴座用烘焙量出的髋高。
+      yaw = seatedSkinMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], r.proto.sitHipY, prevYaw)
+      writeProtoTint(r, look)
+    } else {
+      // 坐姿头肩 ≈ 眼位下 0.15 m
+      if (r.hd && hdAt(seatEye.x, seatEye.y - 0.15 * s, seatEye.z)) {
+        r = r.hd
+        nH++
+      }
+      yaw = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], prevYaw)
     }
-    const yaw = seatedMatrix(r.arr, r.n * 16, seatEye, seatFwd, s, tplScale[look], prevYaw)
     r.attrs.gait.setXYZW(r.n, 0, -1, 0, 0)
     r.n++
     nSeated++
@@ -873,13 +1044,67 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     return yaw
   }
   /** 坐姿一人（眼位 / 视线 = seatEye / seatFwd）：近模 / 中圈色块；返回本帧偏航，没画 = NaN。 */
-  const drawSit = (look: number, view: StreamView, prevYaw: number, crew = false): number => {
+  const drawSit = (look: number, view: StreamView, prevYaw: number, crew = false, agentId = -1): number => {
     // 包围球心 = 眼位下约 0.5 m（onCamera 以脚底 + BODY_Y 为心）
     const s = bodyScale(look)
     const fy = seatEye.y - (0.5 + BODY_Y) * s
     if (!onCamera(seatEye.x, fy, seatEye.z, s)) return NaN
+    dbgPos.push({ x: seatEye.x, y: fy, z: seatEye.z, yaw: prevYaw, activity: 'sit' })
     const ex = seatEye.x - view.x
     const ez = seatEye.z - view.z
+    // 方案 B：座上乘客也进真身候选（35 m 内由近到远抢槽位；抢不到 > 35 m 才落中圈）。
+    if (protoB && glolActive) {
+      let camDistSq = ex * ex + ez * ez
+      if (camOn) {
+        const cdx = seatEye.x + offX - camPos.x
+        const cdy = seatEye.y + offY - camPos.y
+        const cdz = seatEye.z + offZ - camPos.z
+        camDistSq = cdx * cdx + cdy * cdy + cdz * cdz
+      }
+      if (camDistSq <= maxRigDistSq && (crew || ex * ex + ez * ez <= seatR2) && seatNear(crew)) {
+        let c = closePool[nClose]
+        if (!c) {
+          c = { agentId: 0, look: 0, tpl: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 1, speed: 0, rX: 0, rZ: 0, camDistSq: 0, claimed: false }
+          closePool.push(c)
+        }
+        c.agentId = agentId
+        c.look = look
+        c.tpl = tplOfLook[look]
+        c.x = seatEye.x
+        c.y = seatEye.y
+        c.z = seatEye.z
+        c.yaw = prevYaw
+        c.scale = tplScale[look]
+        c.speed = 0
+        c.rX = 0
+        c.rZ = 0
+        c.camDistSq = camDistSq
+        c.claimed = false
+        c.sit = true
+        c.eyeX = seatEye.x
+        c.eyeY = seatEye.y
+        c.eyeZ = seatEye.z
+        c.fwdX = seatFwd.x
+        c.fwdY = seatFwd.y
+        c.fwdZ = seatFwd.z
+        c.seatS = s
+        c.prevYaw = prevYaw
+        const l4 = look * 4
+        c.shirtR = looks.shirt[l4]
+        c.shirtG = looks.shirt[l4 + 1]
+        c.shirtB = looks.shirt[l4 + 2]
+        c.pantsR = looks.pants[l4]
+        c.pantsG = looks.pants[l4 + 1]
+        c.pantsB = looks.pants[l4 + 2]
+        c.tone = looks.shirt[l4 + 3]
+        nClose++
+        return prevYaw
+      }
+      // 抢不到槽位：35 m 内不画（绝不出八面体），> 35 m 落中圈。
+      if (midFar(seatEye.x, fy, seatEye.z) && nM < capMid) return writeSitMid(look, s, fy, prevYaw)
+      nCut++
+      return NaN
+    }
     if ((crew || ex * ex + ez * ez <= seatR2) && seatNear(crew)) {
       if (bakedOn) return writeSitBaked(look, s, prevYaw)
       if (midFar(seatEye.x, fy, seatEye.z) && nM < capMid) return writeSitMid(look, s, fy, prevYaw)
@@ -915,14 +1140,19 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       if (bakedOn) {
         nN++
         let r = baked[tplOfLook[look]]
-        // 头肩 = 脚底沿身体上方 HD_Y × 体型（可倒挂；同 putFull 先把矩阵 Y 列单位化）
-        const ts = tplScale[look]
-        const h = (HD_Y * ts) / (Math.hypot(e[4], e[5], e[6]) || 1)
-        if (r.hd && hdAt(e[12] + e[4] * h, e[13] + e[5] * h, e[14] + e[6] * h)) {
-          r = r.hd
-          nH++
+        if (r.proto) {
+          putFull(r.arr, r.n * 16, e, tplScale[look])
+          writeProtoTint(r, look)
+        } else {
+          // 头肩 = 脚底沿身体上方 HD_Y × 体型（可倒挂；同 putFull 先把矩阵 Y 列单位化）
+          const ts = tplScale[look]
+          const h = (HD_Y * ts) / (Math.hypot(e[4], e[5], e[6]) || 1)
+          if (r.hd && hdAt(e[12] + e[4] * h, e[13] + e[5] * h, e[14] + e[6] * h)) {
+            r = r.hd
+            nH++
+          }
+          putFull(r.arr, r.n * 16, e, ts)
         }
-        putFull(r.arr, r.n * 16, e, ts)
         r.attrs.gait.setXYZW(r.n, 0, 0, 0, 0)
         r.n++
         return true
@@ -960,7 +1190,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         if (r.sit) {
           seatEye.set(e[12], e[13], e[14])
           seatFwd.set(e[8], e[9], e[10])
-          const y = drawSit(look, view, sceneYaw[j])
+          const y = drawSit(look, view, sceneYaw[j], false, -(j + 1))
           if (y === y) sceneYaw[j] = y
           continue
         }
@@ -1137,6 +1367,7 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     const look = a.look & 255
     const sc = bodyScale(look)
     if (!onCamera(x, y, z, sc)) return
+    dbgPos.push({ x, y, z, yaw: dispYaw[i], activity: act })
     const ex = x - view.x
     const ez = z - view.z
     if (ex * ex + ez * ez <= nearR2 && nN + nClose < capNear) {
@@ -1158,17 +1389,28 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
           }
           c.agentId = i
           c.look = look
-          c.tpl = bakedOn ? glol.baked[tplOfLook[look]].tpl : look
+          c.tpl = protoB ? tplOfLook[look] : bakedOn ? glol.baked[tplOfLook[look]].tpl : look
           c.x = x
           c.y = y
           c.z = z
           c.yaw = dispYaw[i]
-          c.scale = bakedOn ? tplScale[look] : 1
+          c.scale = bakedOn || protoB ? tplScale[look] : 1
           c.speed = walking ? Math.max(0.6, walkSpeed) : 0
           c.rX = rX
           c.rZ = rZ
           c.camDistSq = camDistSq
           c.claimed = false
+          c.sit = false
+          if (protoB) {
+            const l4 = look * 4
+            c.shirtR = looks.shirt[l4]
+            c.shirtG = looks.shirt[l4 + 1]
+            c.shirtB = looks.shirt[l4 + 2]
+            c.pantsR = looks.pants[l4]
+            c.pantsG = looks.pants[l4 + 1]
+            c.pantsB = looks.pants[l4 + 2]
+            c.tone = looks.shirt[l4 + 3]
+          }
           nClose++
           return
         }
@@ -1200,6 +1442,20 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     if (r.n > 0) {
       r.mesh.instanceMatrix.needsUpdate = true
       r.attrs.gait.needsUpdate = true
+      if (r.proto) {
+        // 步态 / 坐姿摆幅 → 动画纹理行号（两帧插值），衣裤色逐实例上传。
+        const g = r.attrs.gait
+        for (let i = 0; i < r.n; i++) {
+          const gx = g.getX(i)
+          // 寻宝握铲把步相锁 π/2（gripBaked）：强制待机行，握铲时不播走路；aAnim.w 带烘焙 π 翻转记号。
+          const grip = Math.abs(gx - Math.PI / 2) < 1e-6
+          writeAnimRow(r.proto.anim, i, grip ? 0 : gx, grip ? 0 : g.getY(i), clock, r.proto.bodyOffset)
+          r.proto.anim.setW(i, r.proto.flip)
+        }
+        r.proto.anim.needsUpdate = true
+        r.attrs.shirt.needsUpdate = true
+        r.attrs.pants.needsUpdate = true
+      }
     }
   }
 
@@ -1244,13 +1500,23 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
     },
     startGlol(onTrack) {
       trackGlol = onTrack
-      if (!disposed) glol.start(onTrack)
+      if (disposed) return
+      if (protoA) protoA.start()
+      else glol.start(onTrack)
     },
     waitGlol(timeoutMs = GLOL_WARM_TIMEOUT_MS) {
-      return glol.wait(timeoutMs)
+      return protoA ? protoA.wait(timeoutMs) : glol.wait(timeoutMs)
     },
     setGlolWarmVisible(on) {
+      if (protoA) {
+        if (protoA.ready && !bakedOn) setupProtoA(protoA)
+        for (const r of baked) r.mesh.visible = on ? true : r.n > 0
+        return
+      }
       glol.setWarmVisible(on)
+    },
+    debugPositions() {
+      return dbgPos.map(p => ({ ...p }))
     },
     setSeats(fn) {
       seatFn = fn
@@ -1283,6 +1549,9 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       shadowMat.opacity = 0.38 * (1 - 0.55 * night)
 
       if (!bakedOn && glol.baked.length > 0) setupBaked(glol.baked)
+      if (!bakedOn && protoA?.ready) setupProtoA(protoA)
+      if (protoB && protoB.ready && !protoBMatched) setupProtoBMatch(protoB)
+      dbgPos.length = 0
       nN = 0
       for (const r of baked) {
         r.n = 0
@@ -1340,7 +1609,23 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
         for (let k = 0; k < nClose; k++) {
           const c = closePool[k]
           if (c.claimed) {
-            writeMatrix(shadowArr, ns++, c.x, c.y + 0.025, c.z, 0, 0.95 * bodyScale(c.look), 1)
+            if (c.sit) {
+              // 方案 B 真身坐姿：不投圆影；偏航由池写回。
+              nSeated++
+              if (c.agentId >= 0 && c.prevYaw !== undefined) seatYaw[c.agentId] = c.prevYaw
+            } else {
+              writeMatrix(shadowArr, ns++, c.x, c.y + 0.025, c.z, 0, 0.95 * bodyScale(c.look), 1)
+            }
+          } else if (c.sit) {
+            const fy = (c.eyeY ?? c.y) - (0.5 + BODY_Y) * (c.seatS ?? bodyScale(c.look))
+            if (midFar(c.x, fy, c.z) && nM < capMid) {
+              seatEye.set(c.eyeX ?? c.x, c.eyeY ?? c.y, c.eyeZ ?? c.z)
+              seatFwd.set(c.fwdX ?? 0, c.fwdY ?? 0, c.fwdZ ?? 1)
+              const yaw = writeSitMid(c.look, c.seatS ?? bodyScale(c.look), fy, c.prevYaw ?? c.yaw)
+              if (c.agentId >= 0) seatYaw[c.agentId] = yaw
+            } else {
+              nCut++
+            }
           } else {
             writeNearInstance(c.agentId, c.look, c.x, c.y, c.z, c.yaw, c.rX, c.rZ)
           }
@@ -1379,10 +1664,12 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       nearMeshOf.fill(null)
       nearGaitOf.fill(null)
       const glolCounts = glol.dispose()
+      const protoACounts = protoA ? protoA.dispose() : { geometries: 0, materials: 0, textures: 0 }
       const bakedMeshes = baked.flatMap(r => (r.hd ? [r.mesh, r.hd.mesh] : [r.mesh]))
       opts.parent.remove(mid, shadows, ...mascots.map(w => w.mesh), ...bakedMeshes)
       for (const m of bakedMeshes) m.dispose()
       baked.length = 0
+      gpuMat?.dispose()
       const geos = [figGeo, shadows.geometry, ...mascots.map(w => w.mesh.geometry)]
       for (const g of geos) g.dispose()
       for (const m of [mid, shadows, ...mascots.map(w => w.mesh)]) m.dispose()
@@ -1390,10 +1677,11 @@ export function createCrowd(opts: CrowdOptions): CrowdHandle {
       blob.dispose()
       list = []
       closePool.length = 0
+      dbgPos.length = 0
       return {
-        geometries: geos.length + glolCounts.geometries,
-        materials: 1 + glolCounts.materials,
-        textures: 1 + glolCounts.textures,
+        geometries: geos.length + glolCounts.geometries + protoACounts.geometries,
+        materials: 1 + glolCounts.materials + protoACounts.materials + (gpuMat ? 1 : 0),
+        textures: 1 + glolCounts.textures + protoACounts.textures,
       }
     },
   }
