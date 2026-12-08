@@ -56,6 +56,7 @@
     "audit:grounding": "uv run --locked python pipeline/audit_grounding.py",
     "audit:seams": "uv run --locked python pipeline/audit_seams.py",
     "audit:connectivity": "node scripts/audit-connectivity.mjs",
+    "audit:buildings": "uv run --locked python pipeline/audit_buildings.py",
     "audit:storefronts": "node --import tsx scripts/city-upgrade/ground-storefronts.ts --check",
     "test:underpass": "node --import tsx --test scripts/test-minzu-underpass.mjs scripts/test-guilin-station-underpass.mjs",
     "test:world-edits": "node --import tsx --test scripts/test-world-edits.mjs",
