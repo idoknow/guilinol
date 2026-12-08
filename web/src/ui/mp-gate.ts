@@ -10,8 +10,9 @@ const SLOW_MS = 8000, RETRY_MS = 20000
 const BLOCKED = ['keydown','pointerdown','mousedown','wheel','touchstart','click','dblclick']
 
 /**
- * 有引擎时（`sky` 加载好、角色在场）等待改成「云上等待」（../mp-arrival.ts）：镜头升到城市上空，这一层只剩底部一条字幕；
- * 落定后镜头俯冲回角色身后，俯冲期间照样停住操作，点一下 / 按任意键直接落地。拿不到时退回原来的整屏雾幕。
+ * 有引擎时（`sky` 加载好、角色在场）等待改成「云上等待」（../mp-arrival.ts）：进城加载幕还盖着时镜头就摆到云上，
+ * 撤幕后第一眼是云海，这一层只剩底部一条字幕；落定后（连得比加载还快也一样）在云上停一会儿再俯冲回角色身后，
+ * 俯冲期间照样停住操作，点一下 / 按任意键直接落地。拿不到时退回原来的整屏雾幕。
  */
 export function mountMpGate(onMenu:()=>void, loadSky?:()=>Promise<SkyArrival>) {
   const root = document.createElement('div')
@@ -29,10 +30,13 @@ export function mountMpGate(onMenu:()=>void, loadSky?:()=>Promise<SkyArrival>) {
   root.querySelector<HTMLButtonElement>('[data-act="menu"]')!.onclick = ()=>{onMenu(); sync()}
 
   // 进城卡、传送雾幕、主菜单、弹窗（登录、联机受限）都在自己管输入，别叠上去
-  const covered = ()=>'home' in document.body.dataset||[1,2].includes(window.__loading?.level ?? 0)||!!document.querySelector('dialog[open]')
+  const loadingCover = ()=>[1,2].includes(window.__loading?.level ?? 0)
+  const blocked = ()=>'home' in document.body.dataset||!!document.querySelector('dialog[open]')
+  const covered = ()=>blocked()||loadingCover()
   const buttons = ()=>actions.hidden?[]:Array.from(actions.querySelectorAll('button')).filter(button=>!button.hidden)
   const block = (event:Event)=>{
     if(landing&&!shown) {
+      if(loadingCover()) return
       if(event.type==='keydown'||event.type==='pointerdown'||event.type==='touchstart') sky?.skip()
       event.stopImmediatePropagation()
       return
@@ -55,7 +59,7 @@ export function mountMpGate(onMenu:()=>void, loadSky?:()=>Promise<SkyArrival>) {
     shown = on; root.hidden = !on
     document.body.toggleAttribute('data-mp-joining',on)
     if(on){
-      root.classList.toggle('sky',!!sky?.hold())
+      root.classList.toggle('sky',!!sky?.active)
       since = performance.now()
       if(document.pointerLockElement) document.exitPointerLock?.()
       ;(document.activeElement as HTMLElement|null)?.blur?.()
@@ -66,16 +70,16 @@ export function mountMpGate(onMenu:()=>void, loadSky?:()=>Promise<SkyArrival>) {
     const joining = !!status?.joining
     if(joining&&!timer) timer = window.setInterval(sync,150)
     if(!joining&&timer){clearInterval(timer); timer = 0}
-    const want = joining&&!covered()
-    // 云上等待收尾：被主菜单、弹窗、加载幕盖住就直接收回；联机落定就俯冲落地（期间继续停住操作）
-    if(!want&&sky?.active&&!landing) {
-      if(joining||covered()) sky.release()
-      else {
+    // 云上等待：一开始连（加载幕还盖着也算）就上云；主菜单、弹窗盖上来就收回；联机落定就俯冲落地（期间继续停住操作）
+    if(sky) {
+      if(blocked()) {if(sky.active) sky.release()}
+      else if(joining) sky.hold()
+      else if(sky.active&&!landing) {
         landing = true
         void sky.land().finally(()=>{landing = false})
       }
     }
-    show(want)
+    show(joining&&!covered())
     if(joining) {
       const halted = !!status?.halted, replaced = status?.state==='replaced', waited = shown?performance.now()-since:0, slow = waited>SLOW_MS
       root.classList.toggle('halted',halted)

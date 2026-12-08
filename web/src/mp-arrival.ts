@@ -3,14 +3,20 @@ import {createCloudSea, type CloudSea} from './mp-cloud-sea'
 import {setNameplatesHidden} from './look/nameplates'
 import type {CinemaRig} from './main'
 import type {DirectorHost} from './intro/director'
+import {readMpSpot, saveMpSpot} from './mp-spot'
 
-// 联机进场「云上等待」：连上之前不再停在中心广场干等，镜头一层白雾升到城市上空，
-// 云海压到山腰（峰林从云里露出来），绕着慢慢转；服务端把人放回上次的位置后，镜头穿云一路俯冲，
-// 正好落回角色身后的跟随视角，交还操作。
+// 联机进场「云上等待」：进城加载幕还没撤，镜头就已经在城市上空的云海里了（加载幕一撤，第一眼就是云上），
+// 云海压到山腰（峰林从云里露出来），绕着上次联机的位置慢慢转；服务端把人放回上次的位置后，镜头穿云一路俯冲，
+// 正好落回角色身后的跟随视角，交还操作。连得比加载还快时也照样在云上停一会儿再下去。
 //
-// 相机经 main.setCinemaRig 接管（主循环 camera 槽每帧调 frame，不另起动画循环）；分块和人车流跟着 focus 走：
-// 等待时是原地（广场），俯冲时是落点。整个过程不碰步行状态：角色在原地被 mpJoining 冻住，
-// 落点由 net.ts 的 welcome → onSetback 照旧摆好，这里只拍。
+// 相机经 main.setCinemaRig 接管（主循环 camera 槽每帧调 frame，不另起动画循环）。等待时分块和人车流仍围着角色
+// （连上前角色被 mpJoining 冻在出生点，那里的地面不能卸掉），云上画面中心的分块经 `ahead` 预取；俯冲时围着落点。
+// 整个过程不碰步行状态：落点由 net.ts 的 welcome → onSetback 照旧摆好，这里只拍。
+
+/** 上次联机时角色站的位置（本机记，云上等待的画面中心；落点仍以服务端为准）。 */
+export const SKY_SPOT_KEY = 'glol.mpSkySpot'
+/** 联机在线时每隔多久记一次位置（ms）。 */
+const REMEMBER_MS = 4000
 
 /** 相机离地多高等（m）。 */
 const HOLD_ALT = 760
@@ -34,6 +40,11 @@ const HOLD_FOV = 50,
 
 type Phase = 'idle' | 'rise' | 'hold' | 'dive'
 export type SkyWorld = {readonly cinemaHost?: DirectorHost; setCinemaRig(rig?: CinemaRig): void}
+/** 步行者对外接口里这里用到的部分（walk/walker-api.ts）：`face` 会立刻把跟随相机摆好。 */
+type FollowWalker = {yaw: number; pitch: number; face(heading: number, tilt?: number): void}
+
+/** 进城加载幕（一级、二级）还盖着：云上画面先摆好，但不计等待时间、不俯冲。 */
+const loadingCovered = () => [1, 2].includes(window.__loading?.level ?? 0)
 
 const smooth = (a: number, b: number, x: number) => {
   const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1)
@@ -63,6 +74,7 @@ export function createSkyArrival(world: SkyWorld) {
 
   const focus = new THREE.Vector3(),
     center = new THREE.Vector3(),
+    ahead = new THREE.Vector3(),
     offset = new THREE.Vector3()
   const endQuat = new THREE.Quaternion(),
     lookQuat = new THREE.Quaternion(),
@@ -83,12 +95,29 @@ export function createSkyArrival(world: SkyWorld) {
     seaY = 0,
     fov = 55,
     dive = DIVE_S,
-    mistOn = 0
+    mistOn = 0,
+    mistFrom = 1
   let host: DirectorHost | undefined,
     sea: CloudSea | undefined,
     seaOpacity = 0,
+    spotted = false,
+    online = false,
     landing: {resolve: () => void; promise: Promise<void>} | undefined
   const rig: CinemaRig = {frame, focus, npc: focus, aerial: true}
+
+  // 在线且已落定时记下角色位置，下次进联机云上等待就绕着这里转
+  function remember() {
+    if (!online || phase !== 'idle') return
+    const w = world.cinemaHost?.walker()
+    if (!w?.active) return
+    saveMpSpot({x: w.position.x, z: w.position.z, yaw: 0}, localStorage, Date.now(), SKY_SPOT_KEY)
+  }
+  window.addEventListener('glol:mp-status', event => {
+    const detail = (event as CustomEvent<{state?: string; joining?: boolean}>).detail
+    online = detail?.state === 'online' && !detail.joining
+  })
+  window.setInterval(remember, REMEMBER_MS)
+  window.addEventListener('pagehide', remember)
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
   function setMist(value: number) {
@@ -115,6 +144,31 @@ export function createSkyArrival(world: SkyWorld) {
     camera.updateProjectionMatrix()
   }
 
+  /** 跟随相机此刻该在的机位（相对角色的偏移、朝向、视野）：让步行者摆一次，读完再把云上机位放回去。 */
+  function captureFollow(camera: THREE.PerspectiveCamera, w: {position: THREE.Vector3}) {
+    const pos = camera.position.clone(),
+      quat = camera.quaternion.clone(),
+      fovNow = camera.fov
+    const follow = w as unknown as Partial<FollowWalker>
+    if (typeof follow.face === 'function' && typeof follow.yaw === 'number') {
+      follow.face(follow.yaw, follow.pitch)
+      offset.subVectors(camera.position, w.position)
+      endQuat.copy(camera.quaternion)
+      // 视野不取此刻的（还是云上的 50°）：跟随相机不改视野，用 hold() 时记下的
+    }
+    camera.position.copy(pos)
+    camera.quaternion.copy(quat)
+    setFov(camera, fovNow)
+  }
+
+  /** 画面中心跟着中心点的地面高度走（分块载入后才知道准确高度）。 */
+  function settleGround(w: {position: THREE.Vector3}) {
+    if (!spotted) center.set(w.position.x, w.position.y, w.position.z)
+    const g = host?.stream.groundAt(center.x, center.z)
+    if (g !== undefined && Math.abs(g - ground) > 0.5) ground = g
+    if (phase !== 'dive') seaY = ground + SEA_ABOVE
+  }
+
   /** 等待机位：中心正上方偏后 HOLD_BACK，绕中心慢转，看向中心地面以上一点。 */
   function placeHold(camera: THREE.PerspectiveCamera) {
     camera.position.set(
@@ -137,6 +191,7 @@ export function createSkyArrival(world: SkyWorld) {
       return
     }
     sea?.update(camera, seaY, seaOpacity)
+    const covered = loadingCovered()
     if (phase === 'rise') {
       // 原地起雾：相机还在角色身后，雾满了再换到云上
       camera.position.copy(w.position).add(offset)
@@ -146,18 +201,20 @@ export function createSkyArrival(world: SkyWorld) {
         phase = 'hold'
         clock = 0
         held = 0
+        seaOpacity = 1
         setFov(camera, HOLD_FOV)
         placeHold(camera)
       }
       return
     }
     if (phase === 'hold') {
-      held += step
+      focus.copy(w.position)
+      settleGround(w)
       angle += ORBIT * step
-      seaOpacity = smooth(0, 0.4, held)
+      if (!covered) held += step
       placeHold(camera)
-      setMist(1 - smooth(0, CLEAR_S, held))
-      if (landing && held >= MIN_HOLD_S) startDive(camera, w.position)
+      setMist(mistFrom - mistFrom * smooth(0, CLEAR_S, held))
+      if (landing && held >= MIN_HOLD_S && !covered) startDive(camera, w)
       return
     }
     if (phase === 'dive') {
@@ -186,9 +243,12 @@ export function createSkyArrival(world: SkyWorld) {
     }
   }
 
-  function startDive(camera: THREE.PerspectiveCamera, target: THREE.Vector3) {
+  function startDive(camera: THREE.PerspectiveCamera, w: {position: THREE.Vector3}) {
+    const target = w.position
+    captureFollow(camera, w)
     phase = 'dive'
     clock = 0
+    rig.ahead = undefined
     p0.copy(camera.position)
     lookFrom.copy(look)
     end.copy(target).add(offset)
@@ -227,6 +287,7 @@ export function createSkyArrival(world: SkyWorld) {
     setMist(0)
     setNameplatesHidden(false)
     world.setCinemaRig(undefined)
+    rig.ahead = undefined
     delete document.body.dataset.mpSky
     if (host) delete host.renderer.domElement.dataset.mpSkyStage
     const done = landing
@@ -238,29 +299,47 @@ export function createSkyArrival(world: SkyWorld) {
     get active() {
       return phase !== 'idle'
     },
-    /** 升到云上等。已经在云上时什么都不做（返回 true）。 */
+    /**
+     * 到云上等。已经在云上时什么都不做（返回 true）。加载幕还盖着时直接摆到云上（撤幕后第一眼就是云海）；
+     * 已经在城里（换账号重连等）时先原地起雾再上去。
+     */
     hold(): boolean {
-      if (phase === 'hold' || phase === 'rise') return true
-      if (phase === 'dive') return true
+      if (phase !== 'idle') return true
       host = world.cinemaHost
       const w = walker()
       if (!host || !w || 'intro' in document.body.dataset) return false
       const camera = host.camera
-      // 记下跟随相机相对角色的位置和朝向：落地时回到同一个机位，交接看不出跳变
+      // 先按此刻的相机记一份落地机位（起雾那段要用），俯冲前再让跟随相机摆一次、取准确值
       offset.subVectors(camera.position, w.position)
       endQuat.copy(camera.quaternion)
       fov = camera.fov
-      center.copy(w.position)
+      const spot = readMpSpot(localStorage, Date.now(), SKY_SPOT_KEY)
+      spotted = !!spot
+      center.set(spot?.x ?? w.position.x, w.position.y, spot?.z ?? w.position.z)
+      ahead.copy(center)
+      rig.ahead = spotted ? ahead : undefined
       focus.copy(w.position)
-      ground = host.stream.groundAt(center.x, center.z) ?? center.y
+      ground = host.stream.groundAt(center.x, center.z) ?? w.position.y
       seaY = ground + SEA_ABOVE
       sea = createCloudSea(host.scene)
-      seaOpacity = 0
-      angle = Math.atan2(offset.x, offset.z)
+      angle = Math.atan2(offset.x, offset.z) || 0.6
       rig.aerial = true
-      phase = 'rise'
       clock = 0
+      held = 0
+      if (loadingCovered()) {
+        // 撤幕前就摆好：不起雾、云海直接满
+        phase = 'hold'
+        mistFrom = 0
+        seaOpacity = 1
+        setFov(camera, HOLD_FOV)
+        placeHold(camera)
+      } else {
+        phase = 'rise'
+        mistFrom = 1
+        seaOpacity = 0
+      }
       setNameplatesHidden(true)
+      // HUD 全程藏起（加载幕淡出时 HUD 会透出来）；加载幕本身在 loading.css 里排除
       document.body.dataset.mpSky = ''
       host.renderer.domElement.dataset.mpSkyStage = ''
       world.setCinemaRig(rig)
