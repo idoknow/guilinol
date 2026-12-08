@@ -50,14 +50,15 @@ function rig(scale = 1) {
   return {root, base, skeleton}
 }
 
-test('the costume is a priced top + preset, flagged out of random mixes', () => {
+test('the costume is a free default-owned top + preset, flagged out of random mixes', () => {
   assert.ok(isMascotSuit('top_naiwa_suit') && !isMascotSuit('top_default_tee') && !isMascotSuit(undefined))
   for (const id of Object.keys(MASCOT_SUITS)) {
     const item = OUTFIT_ITEMS_BY_ID[id]
     assert.equal(item?.slot, 'top')
     assert.equal(item?.costume, true)
-    assert.ok(item.price > 0)
-    assert.ok(OUTFIT_PRESETS.some(p => p.items.top === id && p.price > 0))
+    // free and owned from the start so it shows up in the character editor (IDOK-1216)
+    assert.equal(item.defaultOwned, true)
+    assert.ok(OUTFIT_PRESETS.some(p => p.items.top === id && p.defaultOwned === true))
   }
 })
 

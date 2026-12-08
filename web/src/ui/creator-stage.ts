@@ -1,3 +1,4 @@
+import {isMascotSuit} from '../walk/mascot-suit'
 import * as T from 'three'
 import {safeSetPointerCapture} from '../lib/dom-guards'
 import {disposeCharacterParts, previewCharacter, reshapeFace, resolveAvatarOutfit} from '../walk/character'
@@ -653,7 +654,9 @@ export function creatorStage(host: HTMLElement, reduced: boolean, capture = fals
       })
     },
     async finish() {
-      if (!reduced && model && mixer) {
+      // A full-body mascot suit has plush arms bowed round its belly: raised overhead they pass through the head, so
+      // the farewell wave is skipped while one is worn.
+      if (!reduced && model && mixer && !isMascotSuit(model.scene.userData.appliedOutfit?.top)) {
         const wave = model.animations.find(c => c.name === 'wave')!,
           idleClip = model.animations.find(c => c.name === 'idle')!
         const tracked = new Set(wave.tracks.map(t => t.name))
