@@ -4,6 +4,7 @@ import {clone} from 'three/addons/utils/SkeletonUtils.js'
 import {AVATAR_KEY, AVATAR_OUTFIT_SLOTS, hairColors, sanitizeAvatar, skinTones, type Avatar} from '../../../lib/avatar'
 import {ensureAvatarRig, type AvatarRig} from './avatar-rig'
 import {createAvatarOutfitController, type VisualOutfitOptions} from './outfits'
+import {withMascotSuit} from './mascot-suit'
 import {sculptWeights} from '../../../lib/face-sculpt'
 import {facialFeatures} from './creator-face'
 import {addOutline, streetShading} from './creator-ink'
@@ -278,7 +279,7 @@ export function styleCharacter(scene: T.Group, rig: AvatarRig, a: Avatar) {
     base.parent!.add(skirt)
     skirt.bind(skeleton, base.bindMatrix)
   }
-  return createAvatarOutfitController(scene, rig)
+  return withMascotSuit(createAvatarOutfitController(scene, rig), scene, rig.skinnedMesh)
 }
 /**
  * IDOK-674 R3 skirt cloth: plain A-line / knife pleats / pleated check, drawn in the skirt's own rest frame
