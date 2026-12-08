@@ -13,7 +13,9 @@ import {
   buildNetwork,
   createVehicleSim,
 } from '../../../lib/traffic-core/vehicles.mjs'
+import {createTaxiLayer} from '../../../lib/traffic-core/taxi.mjs'
 import {simNowMs} from '../sim/clock.ts'
+import {simRandom} from '../sim/random.ts'
 import type {Blocker} from './overtake.ts'
 import {trackHeight} from './sim-shared.ts'
 import type {Actor, Graph, Position, Track} from './sim-types.ts'
@@ -27,6 +29,8 @@ export const CORE_CARS_ENABLED =
 
 export class CoreCars {
   readonly sim: VehicleSim
+  /** NPC taxis (IDOK-1165): a share of adopted cars cruise empty, pull over for fares, drive occupied. */
+  readonly taxis: ReturnType<typeof createTaxiLayer>
   private readonly bound = new Map<Actor, Vehicle>()
   private readonly tracks = new Map<number, Track>()
   /** Next time (sim s) a car that could not be adopted is tried again. */
@@ -62,6 +66,7 @@ export class CoreCars {
       },
       visible: (x, z) => this.seen(x, z),
     })
+    this.taxis = createTaxiLayer(this.sim, simRandom.stream('traffic:taxi'))
   }
 
   /** Does the core drive this actor? */
@@ -91,13 +96,28 @@ export class CoreCars {
     })
     if (!vehicle) return false
     this.bound.set(actor, vehicle)
+    this.taxis.consider(vehicle)
     return true
+  }
+
+  /**
+   * A vehicle the core drives that no street actor owns (IDOK-1165: the hailed taxi). The host reads
+   * its pose and steers it with core commands (`sim.plan`, `sim.dock`, `sim.depart`); `removeGuest` ends it.
+   */
+  addGuest(options: {lane: number; s: number; v?: number; kind?: string; length?: number; width?: number}) {
+    return this.sim.spawn({...options, style: 1})
+  }
+
+  removeGuest(vehicle: Vehicle) {
+    if (!vehicle.removed) this.sim.remove(vehicle)
   }
 
   release(actor: Actor) {
     const vehicle = this.bound.get(actor)
     if (!vehicle) return
     this.bound.delete(actor)
+    this.taxis.forget(vehicle)
+    actor.taxi = undefined
     if (!vehicle.removed) this.sim.remove(vehicle)
   }
 
@@ -173,6 +193,7 @@ export class CoreCars {
       }
       this.sim.hold(core, Boolean(actor.holdUntil && actor.holdUntil > now))
     }
+    this.taxis.step()
     this.sim.step(dt, {time: citySignalClock.now, peds: this.peds, obstacles: this.obstacles})
     for (const [actor, core] of this.bound) this.sync(actor, core)
     this.sim.drainEvents()
@@ -199,5 +220,7 @@ export class CoreCars {
     actor.indicator = core.indicator
     actor.brake = core.brake
     actor.coreIntent = core.intent
+    // NPC taxi state for the roof sign / admin (look belongs to IDOK-1160).
+    actor.taxi = (core.taxi as {state: Actor['taxi']} | undefined)?.state
   }
 }

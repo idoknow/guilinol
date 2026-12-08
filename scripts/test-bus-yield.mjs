@@ -9,6 +9,10 @@ import {BusRoutePolyline,createPolylineSample} from '../web/src/bus/polyline.ts'
 import {clampBusStepAgainstTraffic,clearBusSolids,isBusJunctionExitBlocked,probeAheadTrafficDistance,syncBusSolid} from '../web/src/bus/collision.ts'
 import {BUS_FOLLOW_SAFE_GAP_M,BUS_FOLLOW_STOP_GAP_M,createRouteFleet,stepRouteFleet} from '../web/src/bus/schedule.ts'
 import {BUS_HALF_LENGTH_M,BUS_HALF_WIDTH_M} from '../web/src/bus/types.ts'
+import {createBusFleet} from '../lib/bus-fleet.mjs'
+
+const T0=1_764_800_000
+const createCoreFleet=(dataset,network)=>createBusFleet(dataset,[],T0,{network})
 
 const DT=.05
 // Bus route: east along z=0, then a right-angle turn (radius 8 m) north along x=30 — the bend in the report.
@@ -65,21 +69,30 @@ function scene({variant,lx,kind,sz,bs},seconds=30){
 }
 test.after(()=>{useTrafficSolids(undefined);clearBusSolids()})
 
-test('a bus turning into a street never stands for ever behind a vehicle that waits for it',()=>{
-  const stuck=[],faded=[]
-  let worst=0,longest=0
-  for(const variant of ['queue','narrow'])for(const lx of [27,31.5])for(const kind of ['scooter','car'])for(const sz of [18,24])for(const bs of [68,76]){
-    const r=scene({variant,lx,kind,sz,bs})
-    const name=`${variant} ${kind} x=${lx} z=${sz} bus s=${bs}`
-    if(r.travelled<60)stuck.push(`${name}: bus moved ${r.travelled.toFixed(1)} m`)
-    if(r.faded)faded.push(name)
-    worst=Math.max(worst,r.worst);longest=Math.max(longest,r.longestStand)
+// IDOK-1165: the bus is driven by the vehicle core (lib/bus-fleet.mjs core mode). Offline, the local street
+// cars are handed to it as obstacles: it stops behind one that waits in its lane and goes on once it has left.
+test('a core-driven bus stops behind a street car waiting in its lane and never overlaps it',()=>{
+  const nodes=[{id:1,x:-300,z:0},{id:2,x:300,z:0}]
+  const lanes=[{id:10,from:1,to:2,offset:1.5,width:3.2,kind:'motor',limit:40},{id:11,from:2,to:1,offset:1.5,width:3.2,kind:'motor',limit:40}]
+  const route={id:'t',code:'T',name:'T',headwaySec:600,busCount:1,cruiseSpeedMs:10,totalLength:1200,signals:[],
+    points:[-290,0,1.5, 290,0,1.5, 290,0,-1.5, -290,0,-1.5],stops:[]}
+  const fleet=createCoreFleet({routes:[route]},{nodes,lanes})
+  const bus=fleet.buses[0]
+  assert.ok(bus.vehicle,'bus on the core')
+  const v=bus.vehicle
+  // A car standing in the lane 60 m ahead of the bus.
+  const car={x:v.x+v.hx*60,z:v.z+v.hz*60,r:.95,half:2.3,hx:v.hx,hz:v.hz}
+  let worst=-Infinity,t=0
+  for(;t<30;t+=.1){
+    fleet.step(.1,T0+t,{obstacles:[car]})
+    const along=(car.x-v.x)*v.hx+(car.z-v.z)*v.hz
+    worst=Math.max(worst,v.length/2+car.half-along)
   }
-  assert.deepEqual(stuck,[])
-  assert.ok(longest<=12,`bus stood ${longest.toFixed(1)} s`)
-  assert.ok(worst<=.05,`vehicle overlapped the bus by ${worst.toFixed(2)} m`)
-  // Fading out is the last resort for a vehicle with no room at all, never the usual way out.
-  assert.ok(faded.length<=4,`faded instead of moving: ${faded.join('; ')}`)
+  assert.ok(v.v<.1,'bus waits behind the car')
+  assert.ok(worst<=0,`bus overlapped the car by ${worst.toFixed(2)} m`)
+  const s0=bus.s
+  for(;t<45;t+=.1)fleet.step(.1,T0+t,{obstacles:[]})
+  assert.ok(bus.s-s0>30||bus.s<s0,'bus drives on once the car has gone')
 })
 
 test('the reported case: a scooter in front of the turning bus moves out of its way instead of fading',()=>{

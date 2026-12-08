@@ -11,6 +11,7 @@ import {type Crossing, buildCrossings, junctionRoute, roadTester} from '../../..
 import {type PedSim, type PedWalker, type Rider, createPedSim} from '../../../lib/traffic-core/pedestrians.mjs'
 import type {CoreLane, Network, Vehicle} from '../../../lib/traffic-core/vehicles.mjs'
 import {simRandom} from '../sim/random.ts'
+import {simNowMs} from '../sim/clock.ts'
 import {takeActorUid, trackHeight} from './sim-shared.ts'
 import type {Blocker} from './overtake.ts'
 import type {Actor, Graph, Position, Track} from './sim-types.ts'
@@ -243,16 +244,30 @@ export class CorePeds {
         this.walkers.delete(actor)
         this.sim.remove(walker)
       }
-    for (const [actor, rider] of this.riders)
-      if (
-        !live.has(actor) ||
-        actor.leaving ||
-        actor.remote !== undefined ||
-        (actor.dutyState && actor.dutyState !== 'normal')
-      ) {
+    const nowMs = simNowMs()
+    for (const [actor, rider] of this.riders) {
+      // Traffic duty (IDOK-1165): the duty state becomes a core command — the core brakes for a pull-over
+      // (still yielding to traffic), stops a halted rider and rides a ticketed one off slowly. Once a pulling-over
+      // rider stands, the legacy driver finishes the kerb sidestep and the pulled-over notification; fleeing /
+      // evading riders go back to it straight away.
+      const duty = actor.dutyState
+      const cmd =
+        duty === 'pulling_over'
+          ? 'pull'
+          : duty === 'halted' || (actor.holdUntil && actor.holdUntil > nowMs)
+            ? 'hold'
+            : duty === 'leaving_with_ticket'
+              ? 'slow'
+              : null
+      const handBack = duty === 'pulling_over' ? rider.v < 0.08 : Boolean(duty && duty !== 'normal' && !cmd)
+      if (!live.has(actor) || actor.leaving || actor.remote !== undefined || handBack) {
         this.riders.delete(actor)
         this.sim.remove(rider)
+        if (handBack && duty !== 'pulling_over') this.retryAt.set(actor, this.clock + 2)
+        continue
       }
+      this.sim.command(rider, cmd)
+    }
     for (const actor of actors) {
       if (actor.kind !== 'scooter' || this.riders.has(actor) || (this.retryAt.get(actor) ?? 0) > this.clock) continue
       if (!this.adopt(actor)) this.retryAt.set(actor, this.clock + 1)
