@@ -1,5 +1,6 @@
 import './loading.css'
 import type {MpStatus} from './mp-pref'
+import type {SkyArrival} from '../mp-arrival'
 
 // 联机进场的「正在连接」（IDOK-652）：每次连上时服务端会把人放回上次退出的位置，连上之前走动都会作废，
 // 所以先停住操作。进入流程不等它（弱网握手要几十秒，IDOK-575）：场景照常载入，这一层自己等、自己收，
@@ -8,7 +9,11 @@ import type {MpStatus} from './mp-pref'
 const SLOW_MS = 8000, RETRY_MS = 20000
 const BLOCKED = ['keydown','pointerdown','mousedown','wheel','touchstart','click','dblclick']
 
-export function mountMpGate(onMenu:()=>void) {
+/**
+ * 有引擎时（`sky` 加载好、角色在场）等待改成「云上等待」（../mp-arrival.ts）：镜头升到城市上空，这一层只剩底部一条字幕；
+ * 落定后镜头俯冲回角色身后，俯冲期间照样停住操作，点一下 / 按任意键直接落地。拿不到时退回原来的整屏雾幕。
+ */
+export function mountMpGate(onMenu:()=>void, loadSky?:()=>Promise<SkyArrival>) {
   const root = document.createElement('div')
   root.className = 'ld-veil mp-gate'; root.hidden = true
   root.setAttribute('role','status'); root.setAttribute('aria-live','polite')
@@ -17,7 +22,9 @@ export function mountMpGate(onMenu:()=>void) {
   document.body.append(root)
   const title = root.querySelector('p')!, note = root.querySelector('small')!, actions = root.querySelector<HTMLElement>('.mp-gate-actions')!
   const retry = root.querySelector<HTMLButtonElement>('[data-act="retry"]')!
-  let status:MpStatus|null = null, since = 0, timer = 0, shown = false
+  let status:MpStatus|null = null, since = 0, timer = 0, shown = false, landing = false
+  let sky:SkyArrival|undefined
+  loadSky?.().then(value=>{sky = value; sync()}, error=>console.warn('[mp-gate] sky arrival unavailable', error))
   retry.onclick = ()=>{since = performance.now(); window.dispatchEvent(new Event('glol:mp-reconnect')); sync()}
   root.querySelector<HTMLButtonElement>('[data-act="menu"]')!.onclick = ()=>{onMenu(); sync()}
 
@@ -25,6 +32,11 @@ export function mountMpGate(onMenu:()=>void) {
   const covered = ()=>'home' in document.body.dataset||[1,2].includes(window.__loading?.level ?? 0)||!!document.querySelector('dialog[open]')
   const buttons = ()=>actions.hidden?[]:Array.from(actions.querySelectorAll('button')).filter(button=>!button.hidden)
   const block = (event:Event)=>{
+    if(landing&&!shown) {
+      if(event.type==='keydown'||event.type==='pointerdown'||event.type==='touchstart') sky?.skip()
+      event.stopImmediatePropagation()
+      return
+    }
     if(!shown) return
     const own = event.target instanceof Element?event.target.closest('.mp-gate button'):null
     if(event instanceof KeyboardEvent) {
@@ -43,6 +55,7 @@ export function mountMpGate(onMenu:()=>void) {
     shown = on; root.hidden = !on
     document.body.toggleAttribute('data-mp-joining',on)
     if(on){
+      root.classList.toggle('sky',!!sky?.hold())
       since = performance.now()
       if(document.pointerLockElement) document.exitPointerLock?.()
       ;(document.activeElement as HTMLElement|null)?.blur?.()
@@ -53,7 +66,16 @@ export function mountMpGate(onMenu:()=>void) {
     const joining = !!status?.joining
     if(joining&&!timer) timer = window.setInterval(sync,150)
     if(!joining&&timer){clearInterval(timer); timer = 0}
-    show(joining&&!covered())
+    const want = joining&&!covered()
+    // 云上等待收尾：被主菜单、弹窗、加载幕盖住就直接收回；联机落定就俯冲落地（期间继续停住操作）
+    if(!want&&sky?.active&&!landing) {
+      if(joining||covered()) sky.release()
+      else {
+        landing = true
+        void sky.land().finally(()=>{landing = false})
+      }
+    }
+    show(want)
     if(joining) {
       const halted = !!status?.halted, replaced = status?.state==='replaced', waited = shown?performance.now()-since:0, slow = waited>SLOW_MS
       root.classList.toggle('halted',halted)

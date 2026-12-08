@@ -120,6 +120,22 @@
 .mp-gate-actions[hidden]{display:none}
 .ld-veil .mp-gate-actions .ld-btn{margin:0;padding:0 16px;white-space:nowrap}
 
+/* 云上等待（../mp-arrival.ts）：画面就是城市上空，不再整屏遮罩；底部中间一条字幕，转圈缩到字前面 */
+.ld-veil.mp-gate.sky{place-items:end center;padding-bottom:max(56px,calc(env(safe-area-inset-bottom) + 32px));
+  background:none;-webkit-backdrop-filter:none;backdrop-filter:none;pointer-events:none;transition-duration:.5s}
+.mp-gate.sky section{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:12px;width:auto;min-width:0;max-width:min(420px,88vw);
+  padding:12px 20px 12px 16px;text-align:left;background:var(--ui-glass);outline:0;box-shadow:var(--ui-shadow-float,0 6px 24px rgba(0,0,0,.25));pointer-events:auto}
+.mp-gate.sky svg{grid-row:span 2;width:22px;height:22px}
+.mp-gate.sky p{margin:0;font-size:var(--ui-fs-sm)}
+.mp-gate.sky small{min-height:0;margin-top:2px}
+.mp-gate.sky .mp-gate-actions{grid-column:1/-1;justify-content:flex-start;margin-top:12px}
+.mp-gate.sky.halted section{grid-template-columns:1fr}
+/* 云上等待和俯冲时只留画面和这条字幕（弹窗照常能弹） */
+body[data-mp-sky]>:not(.mp-gate):not(.mp-mist):not([data-mp-sky-stage]):not(dialog){visibility:hidden !important}
+/* 起雾 / 穿云：不透明度由 mp-arrival 每帧写 */
+.mp-mist{position:fixed;inset:0;z-index:108;pointer-events:none;opacity:0;
+  background:radial-gradient(120% 90% at 50% 55%,rgba(246,248,250,.96),rgba(226,232,238,.92) 60%,rgba(206,214,222,.9))}
+
 /* 去某处：宣纸雾立刻起，地名居中；300 ms 后还没到才出现进度环 */
 .ld-veil.travel{background:color-mix(in srgb,var(--ui-paper) 97%,transparent);color:var(--ui-ink);
   -webkit-backdrop-filter:none;backdrop-filter:none;transition-duration:.45s}

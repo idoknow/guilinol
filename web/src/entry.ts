@@ -146,7 +146,7 @@ clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     controller.signal.throwIfAborted()
     title.close()
     if(started){if(creator)await main.spawnCreatedCharacter();else main.armNewcomer();main.setPaused(false);finishEntry();if(film)void playFilm(main)}
-    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true;if(film)void playFilm(main)}
+    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)},()=>import('./mp-arrival').then(sky=>sky.createSkyArrival(world)));hud(main);await main.boot(loader!,creator);started=true;if(film)void playFilm(main)}
     if(!initial&&online&&remember&&changed){
       cover?.progress(.95,'正在连接联机服务…')
       try{await waitForOnline(controller.signal)}catch{

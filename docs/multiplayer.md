@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
-> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
+> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/ui/mp-gate.ts`、`web/src/mp-arrival.ts`、`web/src/mp-cloud-sea.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
 > 最后核对：2026-12-08
 
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
@@ -18,6 +18,19 @@
 replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被封禁（4003 banned）才停；
 被别的设备顶掉（4001 replaced）时不自动重连，状态栏给「已在其他设备联机 · 重连」。
 `?debug` 显示调试人数。
+
+## 进场：云上等待
+
+每次连上时服务端会把人放回上次退出的位置（`welcome.relocated`），连上之前的走动都作废，所以进场时 `glol:mp-status` 带 `joining:true`，期间停住操作（IDOK-652）。等待画面不再停在中心广场：
+
+1. **起雾升空**（0.38 s）：`ui/mp-gate.ts` 露出时调 `mp-arrival.ts` 的 `hold()`，原地起一层白雾，雾满后镜头换到城市上空：离地 760 m、水平退后 1400 m，俯角约 26°，以 0.028 rad/s 绕原地慢转。`mp-cloud-sea.ts` 在离地 300 m 铺两层噪声云面，峰林从云里露出来；配色跟 `env.cloudLit / cloudShade / horizon`，夜里按月光提亮成冷灰蓝。
+2. **云上等待**：除画面、底部中间一条字幕（正在连接 / 网络较慢 / 重新连接 / 返回主菜单）和弹窗外，HUD 全部隐藏（`body[data-mp-sky]`）。8 s 后给「返回主菜单」、20 s 后给「重新连接」的规则不变。
+3. **穿云俯冲**：`joining` 变 false（服务端已把人摆到落点）后调 `land()`：至少在云上待满 1.4 s，然后沿三次贝塞尔从等待机位俯冲到落点身后，用时 3.1 s + 每公里 0.3 s（最多再加 1.2 s），穿过云层时起雾，视野 50° → 64° → 原值；最后 30% 对齐跟随相机的朝向，落地后交还跟随相机，没有跳变。俯冲期间照样停住操作，点一下或按任意键直接落地。
+4. `prefers-reduced-motion` 时俯冲缩到 0.9 s。
+
+相机经 `main.setCinemaRig` 接管（主循环 `camera` 槽每帧调它，不另起动画循环）；等待时分块和人车流围着原地，俯冲时围着落点（前 55% 按空中视野加载）。云面只在等待和俯冲时挂在场景里，收回时 dispose。被主菜单、弹窗或加载幕盖住时 `release()` 立即收回；拿不到引擎（还没进城、片头在放、角色不在场）时退回原来的整屏雾幕。
+
+验收：本地预览进联机前先暂停联机服务进程（`kill -STOP <rt pid>`），确认镜头升到云上、字幕在底部；再 `kill -CONT`，确认连上后穿云俯冲并落回上次的位置，最后一帧与跟随相机一致。
 
 ## 联机辅警（IDOK-949）
 
