@@ -4,13 +4,14 @@
  * 只有三件：
  *  ① `.bus-platform` 底部正中站台签：候车墨牌（线路印 + 「站名 · 约 N 秒进站」）/ 全屏唯一朱印主键「上车 ¥2」/ 余额不足墨牌；
  *  ② `.bus-banner`  顶部正中报站签：单行墨牌 + 线路印，「下一站 / 即将到站 / 已到站 · 站名」，刷卡回执淡显在右；
- *  ③ `.bus-dock`    右下乘车工具牌：换座（A/D）· 窗景/车外（T）· 按铃 → 已按铃 → 下车（F，开门时唯一朱印）。
+ *  ③ `.bus-dock`    右下乘车工具牌：换座（A/D）· 窗景/车外（V）· 按铃 → 已按铃 → 下车（F，开门时唯一朱印）。
  *
  * - 只用 theme.css 令牌与原语（.ui-seal-btn / .ui-key / .ui-num），浮在画布上不开 backdrop-filter（IDOK-297）。
  * - 逐字段脏检查：每帧只做数值 / 引用比较，状态不变零 DOM 写入、零字符串拼接；倒计时归一到整秒 / 整分才重写。
  * - 读屏：类别变化（进站、可上车、余额不足、报站、换座、刷卡）经 aria-live="polite" 播报，倒计时秒数不播报。
  */
 import './bus.css'
+import {bindingLabel} from '../input/keymap.ts'
 import type {
   BusAccent,
   BusPlatformUiState,
@@ -227,9 +228,10 @@ export function createBusUi(callbacks: BusUiCallbacks): BusUiHandle {
   next.append(icon('next'), keycap('D'))
   seatGroup.append(prev, seatName, next)
 
-  const view = dockButton('bus-dock__view', 'T', () => callbacks.onToggleView())
+  const viewKey = bindingLabel('view').split(' / ')[0]
+  const view = dockButton('bus-dock__view', viewKey, () => callbacks.onToggleView())
   const viewLabel = el('span', 'bus-dock__label')
-  view.append(icon('window'), icon('outside'), viewLabel, keycap('T'))
+  view.append(icon('window'), icon('outside'), viewLabel, keycap(viewKey))
 
   const main = dockButton('bus-dock__main', 'F', () => callbacks.onBellOrAlight())
   const mainLabel = el('span', 'bus-dock__label')

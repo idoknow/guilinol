@@ -1,9 +1,9 @@
 // 左侧菜单（IDOK-1173，取代 #1025 的居中暂停菜单）：按 Esc 或点左上「菜单」从左边滑出一块上宽下窄的斜切半透明深色面板，
-// 三页：切换模式（联机 / 单人 / 游览 + 大地图等入口）、我的角色（外形、衣橱、背包、账号）、设置（settings.ts 八大类）。
+// 三页：切换模式（联机 / 游览 + 大地图等入口；单人模式不再列出）、我的角色（外形、衣橱、背包、账号）、设置（settings.ts 八大类）。
 // 菜单打开时游戏暂停，右侧仍露出 3D 画面；点画面空白处、Esc、「继续游戏」都会关闭并恢复。
 import './pause-menu.css'
 import {getPlayMode, type PlayMode} from '../game/play-mode'
-import {currentUser, editCharacter, initial, onUser, openAccount} from './account'
+import {currentUser, editCharacter, initial, isAdminUser, onUser, openAccount} from './account'
 import {openGuide} from './guide'
 import {closeInteractionMenu} from './interaction-menu'
 import {mpEnabled} from './mp-pref'
@@ -25,6 +25,8 @@ const MODES: {id: MenuMode; name: string; hint: string; icon: string}[] = [
   {id: 'solo', name: '单人模式', hint: '一个人慢慢逛，不连联机服', icon: 'solo'},
   {id: 'tour', name: '游览模式', hint: '飞遍名胜、集印章，没有车流', icon: 'tour'},
 ]
+// 菜单里只给联机 / 游览两张卡；单人模式不再作为入口，但旧存档或链接进来时仍按「单人模式」显示标题。
+const MODE_CARDS = MODES.filter(mode => mode.id !== 'solo')
 
 let mask: HTMLDivElement | null = null
 let activeHooks: PauseMenuHooks | null = null
@@ -140,6 +142,7 @@ function paintRole() {
   for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-guest]'))) el.hidden = Boolean(user)
   for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-solo]')))
     el.hidden = !user || getPlayMode() !== 'solo'
+  for (const el of Array.from(mask.querySelectorAll<HTMLElement>('[data-need-admin]'))) el.hidden = !isAdminUser(user)
 }
 
 const ico = (name: string) => `<i class="pm-ico" data-ico="${name}" aria-hidden="true"></i>`
@@ -161,7 +164,7 @@ function ensureMounted() {
     </nav>
     <div class="pm-body">
       <section class="pm-page" data-page="mode" role="tabpanel" aria-label="切换模式">
-        <div class="pm-modes">${MODES.map(
+        <div class="pm-modes">${MODE_CARDS.map(
           mode => `<button type="button" class="pm-mode" data-mode="${mode.id}">
           ${ico(mode.icon)}<span class="pm-mode-text"><b>${mode.name}</b><small>${mode.hint}</small></span><span class="pm-mode-tag"></span></button>`,
         ).join('')}</div>
@@ -171,6 +174,7 @@ function ensureMounted() {
           <button type="button" class="pm-link" data-act="book">${ico('book')}<span>名胜景册</span></button>
           <button type="button" class="pm-link" data-act="guide">${ico('guide')}<span>玩法与按键</span></button>
           <button type="button" class="pm-link" data-act="title">${ico('home')}<span>返回主界面</span></button>
+          <button type="button" class="pm-link" data-act="admin" data-need-admin hidden>${ico('admin')}<span>管理后台</span></button>
         </div>
       </section>
       <section class="pm-page" data-page="role" role="tabpanel" aria-label="我的角色" hidden>
@@ -201,6 +205,8 @@ function ensureMounted() {
     if (act === 'map') clickDom('.minimap')
     else if (act === 'book') clickDom('.dock-buttons .btn-book, [data-act="book"]:not(.pm-link)')
     else if (act === 'guide') openGuide('keys')
+    // 管理后台另开标签页，游戏这边的连接和进度不断
+    else if (act === 'admin') window.open('/admin/', '_blank', 'noopener')
     else if (act === 'account') void openAccount()
     else if (act === 'look') void editCharacter()
     else if (act === 'wardrobe') window.dispatchEvent(new CustomEvent('game:open-wardrobe'))

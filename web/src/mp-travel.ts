@@ -10,14 +10,15 @@ export async function enterLanding(reason:string,x:number,z:number,enter:()=>Pro
   if(!permission)return false
   try{return await enter()}finally{if(typeof permission==='function')permission()}
 }
+// 联机能用的站点许可只剩两种：救护车送医（hospital:*）和新角色第一次进城（creator:*，IDOK-1075）。
+// 地图点选、名胜 / 码头 / 店铺 / 岗位直达都已撤掉：联机去哪都坐龟龟打车（taxi 不走站点，见 net.ts）。
+const LANDING_SITES=new Set(['hospital','creator'])
+/** 联机复位最远挪多远（服务端按它已知的位置核对，超出回 code:'range'）。 */
+export const UNSTUCK_RANGE_M=60
 export function travelTarget(reason:string,x:number,z:number){
   const group=reason.split(':')[0]
-  // creator:* 站点只给新角色第一次进城用（IDOK-1075），地图 / 航班传送不能借它落地。
-  return Object.entries(sites).find(([id,[tx,tz]])=>{
-    const site=id.split(':')[0]
-    if(site==='creator'&&group!=='creator')return false
-    return (reason===id||group==='map'||group==='flight'||group===site)&&Math.hypot(tx-x,tz-z)<3
-  })?.[0]
+  if(!LANDING_SITES.has(group))return undefined
+  return Object.entries(sites).find(([id,[tx,tz]])=>id.split(':')[0]===group&&Math.hypot(tx-x,tz-z)<3)?.[0]
 }
 
 /**
@@ -53,7 +54,7 @@ export async function creatorVerdict(claim:{promise:Promise<boolean>;resolve:(ok
   try{return await Promise.race([claim.promise,late])}finally{clearTimeout(timer)}
 }
 export function rejectTravel(code?:string){
-  const messages:Record<string,string>={combat:'战斗中无法传送',cooldown:'传送冷却中，请稍后',site:'此位置不支持联机传送',reason:'此位置不支持联机传送',timeout:'传送请求超时，请重试',busy:'传送请求处理中，请稍后'}
+  const messages:Record<string,string>={combat:'战斗中无法传送',cooldown:'传送冷却中，请稍后',site:'联机不能传送，叫龟龟打车过去吧',reason:'联机不能传送，叫龟龟打车过去吧',travel:'联机不能传送，叫龟龟打车过去吧',timeout:'传送请求超时，请重试',range:'附近 60 m 内没找到能站稳的地方，叫龟龟打车离开吧',busy:'传送请求处理中，请稍后'}
   window.dispatchEvent(new CustomEvent('walk:toast',{detail:messages[code??'']??'联机传送未完成，请重试'}))
   return false as const
 }

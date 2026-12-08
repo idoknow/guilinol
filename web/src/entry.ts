@@ -211,10 +211,10 @@ function hud(main: typeof import('./main')) {
   })
   const openPause = () => openPauseMenu()
   const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'btn-menu'
-  menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
+  menu.innerHTML = '<span>菜单</span><kbd class="hud-key" aria-hidden="true">Esc</kbd>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
   menu.onclick = openPause
   const interactBtn = document.createElement('button'); interactBtn.type = 'button'; interactBtn.className = 'btn-interact-menu'
-  interactBtn.innerHTML = '<span>互动</span><kbd>L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
+  interactBtn.innerHTML = '<span>互动</span><kbd class="hud-key" aria-hidden="true">L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
   interactBtn.onclick = () => toggleInteractionMenu()
   box.append(menu, interactBtn); accountEntry(box); document.body.append(box)
   bindInteractionMenu()

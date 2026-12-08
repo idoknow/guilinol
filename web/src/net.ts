@@ -8,7 +8,7 @@ import {onUser} from './ui/account'
 import type {MpStatus} from './ui/mp-pref'
 import {setRoster,clearRoster,type RosterPlayer} from './mp-roster'
 import {fingerprint,deviceSummary} from './fingerprint'
-import {bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorClaim,travelTarget,type TravelReply} from './mp-travel'
+import {UNSTUCK_RANGE_M,bindTravel,pendingCreatorClaim,prepareTravel,rejectTravel,settleCreatorClaim,travelTarget,type TravelReply} from './mp-travel'
 import {fault} from './telemetry'
 import {WS_MALFORMED_CLOSE_CODE,parseWsFrame} from './lib/ws-frame'
 import {poseChannel} from './pose-channel'
@@ -89,15 +89,19 @@ export function attachNet(scene:Scene,clips:AnimationClip[],getPose:()=>Pose,get
   bindTravel(async(reason,x,z)=>{
     const cur=getPose(),dist=Math.hypot(cur.x-x,cur.z-z)
     if(landingPaused && dist>24)return rejectTravel('cooldown')
-    const taxi=reason==='taxi',target=taxi?null:travelTarget(reason,x,z)??null
     if(state!=='online'||dist<=24)return true
+    // 联机不能传送，去哪都坐龟龟打车：服务端只批打车下车、60 m 内复位（unstuck，按服务端位置核对）、
+    // 救护车送医（hospital）和新角色机场落点（creator）；地图点选、站点直达都不再发请求
+    const taxi=reason==='taxi',hop=reason==='unstuck'&&dist<=UNSTUCK_RANGE_M
+    const target=taxi||hop?null:travelTarget(reason,x,z)??null
+    if(reason==='unstuck'&&!hop)return rejectTravel('range')
+    if(!taxi&&!hop&&!target)return rejectTravel('travel')
     if(travelReply)return rejectTravel('busy')
-    if(!target&&!taxi&&dist>200)return rejectTravel('site')
-    const precheck=taxi||dist<=200
+    const precheck=taxi||hop||dist<=200
     const granted=await prepareTravel(reason,x,z,()=>new Promise(resolve=>{
       const timeout=setTimeout(()=>travelReply?.({ok:false,code:'timeout'}),4000)
       travelReply=result=>{clearTimeout(timeout);travelReply=undefined;resolve(result)}
-      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target:taxi?'taxi':target,...(taxi?{x,z}:{}),...(precheck?{precheck:true}:{})})
+      send({t:'travel',seq:++travelSequence,reason:reason.split(':')[0],target:taxi?'taxi':hop?'unstuck':target,...(taxi||hop?{x,z}:{}),...(precheck?{precheck:true}:{})})
     }),delay=>{
       const earliest=performance.now()+delay
       landingPaused=true;stop();arrival='travel'
