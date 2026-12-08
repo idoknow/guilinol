@@ -132,11 +132,13 @@ export function evaluate(hour:number, weather:Weather, blend=1) {
   const m = env.mix
   fogLength *= m.fog*fogRangeScale; fogBoost += m.boost
   const dark = env.night
-  // Overcast grey follows the hour's brightness: pale pearl by day, slate at night.
+  // Overcast & storm tint follows the hour's brightness: crisp cool slate-blue in rain (never dull flat soup), pearlescent jade-mist in fog.
   grey.copy(env.horizon).lerp(env.zenith,.5); const level = (grey.r+grey.g+grey.b)/3
-  grey.setRGB(level*1.02,level*1.05,level*1.07)
-  for(const c of [env.zenith,env.horizon,env.glow,env.hazeNear,env.hazeFar,env.cloudLit]) c.lerp(grey,m.grey)
-  env.cloudShade.lerp(grey.clone().multiplyScalar(.82),m.grey)
+  const coolRain = m.rain * 0.12
+  grey.setRGB(level*(1.00-coolRain*0.8), level*(1.04-coolRain*0.1), level*(1.09+coolRain*0.9))
+  const skyGrey = m.grey * (1.0 - m.rain * 0.24)
+  for(const c of [env.zenith,env.horizon,env.glow,env.hazeNear,env.hazeFar,env.cloudLit]) c.lerp(grey,skyGrey)
+  env.cloudShade.lerp(grey.clone().multiplyScalar(.76),m.grey)
   env.sunPower *= m.dim; env.hemiPower *= .75+.25*m.dim
   env.water.lerp(grey.clone().multiplyScalar(.7),m.grey*.5)
   env.clouds = Math.min(1,env.clouds+m.clouds); env.rain = m.rain

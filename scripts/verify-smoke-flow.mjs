@@ -34,6 +34,8 @@ try{
         const r=slot.getBoundingClientRect()
         return slot.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))
       },null,{timeout:90000})
+      // 香烟只在十字街南方大厦楼下的「桂香烟酒」买：站到店门口，没烟时按 3 / 点第 3 格直接弹出烟铺。
+      assert.ok(await page.evaluate(()=>window.viewer.walkTo(-888.26,-223.37,1.2973,'smoke-shop')))
       if(view==='third'){
         await page.evaluate(()=>window.viewer.walk.face(window.viewer.walk.yaw+Math.PI-Math.PI/4,.08))
         await page.mouse.move(width/2,height*.6)

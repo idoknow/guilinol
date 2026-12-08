@@ -179,6 +179,8 @@ export function combatController(h: Host) {
         stop()
       }
       if (!was && f.down) h.onDown()
+      // IDOK-950: the ambulance rescue listens for the player's own down / rise and the time left.
+      window.dispatchEvent(new CustomEvent('combat:self', {detail: {down: f.down, remaining: p.remaining, helper: p.helper, hp: p.hp}}))
     }
     if (p.helper && p.helper === self) {
       f.helping = p.id

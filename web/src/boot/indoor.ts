@@ -3,6 +3,7 @@
 // IDOK-1128 从 main.ts 拆出，挂载顺序不变。室内每帧推进在 main.ts 的 `gameplay` 槽，`leaveIndoorIfMoved` 由帧胶水在派发前调用。
 import type * as THREE from 'three'
 import {mountLazyAirportHall} from '../airport-hall/entry'
+import {mountLazyHospital} from '../hospital/entry'
 import {mountLazyShizijie} from '../shizijie/entry'
 import {walkConfig} from '../walk/config'
 import {mountLazyXiaoxianggang} from '../xiaoxianggang/entry'
@@ -23,7 +24,7 @@ export function mountIndoor({
 }) {
   // 小香港、十字街共用一份宿主桥：楼梯井里按深度渐入第一人称，换场同帧 resumeAt 原姿态，不跳。
   let indoorPose: {x: number; z: number} | null = null
-  const indoorHost = (tag: 'xxg' | 'szj' | 'apt', onWalk?: () => void) => {
+  const indoorHost = (tag: 'xxg' | 'szj' | 'apt' | 'hosp', onWalk?: () => void) => {
     let prev: {x: number; z: number} | null = null
     return {
       renderer,
@@ -96,6 +97,8 @@ export function mountIndoor({
     {...indoorHost('apt'), bodyFlag: 'aptActive'},
     {eager: params.has('apt'), worldScene: scene},
   )
+  // IDOK-950: 桂林市人民医院 门急诊楼 (walk in through the forecourt doors); the 120 ambulance wakes a downed player here.
+  const hospital = mountLazyHospital({...indoorHost('hosp'), bodyFlag: 'hospActive'}, {eager: params.has('hosp')})
   const exitIndoorForSurface = () => {
     if (xxg.isIndoor()) {
       const pt = xxg.abortToSurface()
@@ -117,11 +120,21 @@ export function mountIndoor({
       live.walker?.showFigure(true)
       return pt
     }
+    if (hospital.isIndoor()) {
+      const pt = hospital.abortToSurface()
+      live.walker?.hold(false, 'indoor')
+      live.walker?.showFigure(true)
+      return pt
+    }
     return null
   }
   // 人在地下街时被地图传送、上车或起飞带走：室内画面必须让位并放开行人，否则困在室内画面里动不了（IDOK-610）。
   const leaveIndoorIfMoved = () => {
-    if (live.switching || live.surfaceTransitCount > 0 || !(xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()))
+    if (
+      live.switching ||
+      live.surfaceTransitCount > 0 ||
+      !(xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor())
+    )
       return
     if (
       live.walker?.active &&
@@ -133,9 +146,10 @@ export function mountIndoor({
     xxg.abandon()
     szj.abandon()
     aptHall.abandon()
-    if (xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor()) return
+    hospital.abandon()
+    if (xxg.isIndoor() || szj.isIndoor() || aptHall.isIndoor() || hospital.isIndoor()) return
     live.walker?.hold(false, 'indoor')
     live.walker?.showFigure(true)
   }
-  return {xxg, szj, aptHall, exitIndoorForSurface, leaveIndoorIfMoved}
+  return {xxg, szj, aptHall, hospital, exitIndoorForSurface, leaveIndoorIfMoved}
 }

@@ -44,6 +44,26 @@ const ROUTE = {
     'fixes：路下压低 terrain',
   ],
   'deck-collider-missed': ['客户端：桥面碰撞', '同左'],
+  'deck-drawn-under-ground': [
+    'pipeline：桥面低于画出来的地面（地面盖住桥面，碰撞随看到的地面），抬桥面或压地面',
+    'fixes：同左',
+  ],
+  'deck-skirt-above-drawn': [
+    'pipeline：桥面端头比引道高（E 类没贴合），桥面焊接斜裙当坡道盖在引道上；桥头贴合后消失',
+    'fixes：同左',
+  ],
+  'road-skirt-above-drawn': [
+    'pipeline：路面边比旁边桥面/路面高，路面焊接斜裙盖在上面；按 B/E 类贴合后消失',
+    'fixes：同左',
+  ],
+  'sidewalk-skirt-above-drawn': [
+    'pipeline：人行道边比旁边桥面/路面高，焊接斜裙盖在上面；按 B/E 类贴合后消失',
+    'fixes：同左',
+  ],
+  'street-drawn-under-ground': [
+    'pipeline：路面低于画出来的地面（地面穿出路面，碰撞随看到的地面），路下挖地',
+    'fixes：同左',
+  ],
   'tile-not-in-pack': ['pipeline：补出该块', '—'],
 }
 const fmt = v => (typeof v === 'number' ? (Math.round(v * 100) / 100).toString() : String(v))
@@ -58,7 +78,7 @@ export function renderMarkdown(report) {
     '',
   )
   out.push(
-    `跳过（不计入）：隧道口 ${report.excluded.tunnel} 个采样点，地标覆盖 ${report.excluded.landmark} 个采样点；分析失败的块：${report.errors.length ? report.errors.join(', ') : '无'}`,
+    `跳过（不计入）：隧道口 ${report.excluded.tunnel} 个采样点，地标覆盖 ${report.excluded.landmark} 个采样点，F 类被上层路面/桥面压住（净空不足一人高）的层 ${report.excluded.covered ?? 0} 个采样点；分析失败的块：${report.errors.length ? report.errors.join(', ') : '无'}`,
     '',
   )
   out.push(
@@ -107,6 +127,23 @@ export function renderMarkdown(report) {
     out.push(
       `| \`${cause}\` | ${cats} | ${list.length} | ${list.filter(f => f.frozen).length} | ${list.filter(f => !f.frozen).length} | ${route[0]} | ${route[1]} |`,
     )
+  }
+  const closed = report.closed ?? []
+  if (closed.length) {
+    const len = closed.reduce((s, f) => s + (f.length ?? 0), 0)
+    out.push(
+      '',
+      '## 已收口（不计入）',
+      '',
+      `路缘外有落差，但路面竖直侧面（skirt、路缘立面、路堑旁侧面，都按坡面受光）从地面一直立到路面边：${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条，其中落差 ≥ 1 m ${closed.filter(f => f.max >= 1).length} 条。高架（落差 ≥ ${report.thresholds.elevated} m）不算收口。`,
+      '',
+      '| id | 块 | x, z | 高 y | 落差 m | 长度 m | 种类 | 视角 |',
+      '|---|---|---|---:|---:|---:|---:|---|',
+    )
+    for (const f of closed.slice(0, 10))
+      out.push(
+        `| ${f.id} | ${f.tile} | ${fmt(f.x)}, ${fmt(f.z)} | ${fmt(f.y)} | ${fmt(f.max)} | ${fmt(f.length)} | ${f.kind} | [打开](${f.view}) |`,
+      )
   }
   out.push('', '## 每类最严重的 20 条', '')
   for (const c of Object.keys(NAMES)) {

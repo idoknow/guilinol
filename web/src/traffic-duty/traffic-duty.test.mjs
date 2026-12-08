@@ -114,7 +114,7 @@ await build({
         SHIZIJIE_GANTRIES,
         SHIZIJIE_ORIGIN,
         SHIZIJIE_SIGNAL_NODE_ID,
-        SHIZIJIE_AXIS_PHASE,
+        SHIZIJIE_AXIS_PHASE, SHIZIJIE_SIGNAL_CYCLE_SEC, SHIZIJIE_SIGNAL_GREEN_SEC,
       } from './web/src/traffic-duty/traffic-signals-overlay.ts'
     `,
     resolveDir: process.cwd(),
@@ -213,7 +213,7 @@ const {
   SHIZIJIE_GANTRIES,
   SHIZIJIE_ORIGIN,
   SHIZIJIE_SIGNAL_NODE_ID,
-  SHIZIJIE_AXIS_PHASE,
+  SHIZIJIE_AXIS_PHASE, SHIZIJIE_SIGNAL_CYCLE_SEC, SHIZIJIE_SIGNAL_GREEN_SEC,
 } = await import(pathToFileURL(bundleFile).href)
 
 const cachedGraph = JSON.parse(gunzipSync(readFileSync('public/world/roads/graph.json.gz')).toString('utf8'))
@@ -468,7 +468,7 @@ test('Shizijie 4-gantry dynamic signal overlay & dual NPC officers: synced with 
   const sim = new Traffic(cachedGraph, makeSeededRng(2027))
   assert.equal(sim.hasSignal(SHIZIJIE_SIGNAL_NODE_ID), true, 'graph.json.gz contains Shizijie signal node 626322720')
 
-  // Verify fallback phase matches live sim phase at multiple cycle timestamps (offset=22, 18g+3y / 18g+3y)
+  // Verify fallback phase matches live sim phase at multiple cycle timestamps (IDOK-1161 programme: offset 0, 40g+3y+2r ×2)
   for (const t of [0, 5, 19, 21, 30, 39, 41, 60]) {
     sim.time = t
     const live = resolveShizijieSignalPhase(sim, t)
@@ -480,8 +480,8 @@ test('Shizijie 4-gantry dynamic signal overlay & dual NPC officers: synced with 
     assert.notEqual(live.ew === 'green' && live.ns === 'green', true, 'EW and NS must never both be green')
   }
 
-  // The overlay reads lights by phase index, so the world data must keep 解放路 (east–west) as phase 0
-  // and 中山路 (north–south) as phase 1. Lane ids are not stable across road-network rebuilds; geometry is.
+  // The overlay reads lights by phase index (SHIZIJIE_AXIS_PHASE), so the world data must keep 中山路 (north–south)
+  // as phase 0 and 解放路 (east–west) as phase 1 (IDOK-1161 planner order). Lane ids are not stable across road-network rebuilds; geometry is.
   const nodeById = new Map(cachedGraph.nodes.map(node => [node.id, node]))
   const laneById = new Map(cachedGraph.lanes.map(lane => [lane.id, lane]))
   const shizijie = cachedGraph.signals.find(signal => signal.node === SHIZIJIE_SIGNAL_NODE_ID)
@@ -494,14 +494,14 @@ test('Shizijie 4-gantry dynamic signal overlay & dual NPC officers: synced with 
   assert.ok(ewRun.x > ewRun.z * 2, `phase ${SHIZIJIE_AXIS_PHASE.ew} must be the east–west approaches: ${JSON.stringify(ewRun)}`)
   assert.ok(nsRun.z > nsRun.x * 2, `phase ${SHIZIJIE_AXIS_PHASE.ns} must be the north–south approaches: ${JSON.stringify(nsRun)}`)
   let ewGreen = 0, nsGreen = 0
-  for (let t = 0; t < 42; t++) {
+  for (let t = 0; t < SHIZIJIE_SIGNAL_CYCLE_SEC; t++) {
     sim.time = t
     const live = resolveShizijieSignalPhase(sim, t)
     if (live.ew === 'green') ewGreen++
     if (live.ns === 'green') nsGreen++
   }
-  assert.equal(ewGreen, 18, 'east–west heads show 18s of green per 42s cycle')
-  assert.equal(nsGreen, 18, 'north–south heads show 18s of green per 42s cycle')
+  assert.equal(ewGreen, SHIZIJIE_SIGNAL_GREEN_SEC, 'east–west heads show one green per cycle (IDOK-1161: 40 s of a 90 s cycle)')
+  assert.equal(nsGreen, SHIZIJIE_SIGNAL_GREEN_SEC, 'north–south heads show one green per cycle')
 
   const scene = new THREE.Scene()
   const overlay = mountShizijieSignalsOverlay(scene, {getTraffic: () => sim})
@@ -528,19 +528,19 @@ test('Shizijie 4-gantry dynamic signal overlay & dual NPC officers: synced with 
     assert.ok(detailMeshes > 0, 'overlay and dual officers must mount detail meshes')
 
     // Near Shizijie -> visible; far (> 220 m) -> culled
-    sim.time = 20 // local = (20 + 22) % 42 = 0 -> EW green, NS red
+    sim.time = 50 // IDOK-1161 programme: NS 0–40 green, EW 45–85 green -> EW green, NS red
     const nearRes = overlay.update({x: SHIZIJIE_ORIGIN.x + 15, z: SHIZIJIE_ORIGIN.z - 10}, 0.05)
     assert.equal(nearRes.visible, true)
     assert.equal(nearRes.ew, 'green')
     assert.equal(nearRes.ns, 'red')
     assert.equal(overlay.group.visible, true)
 
-    sim.time = 39 // local = (39 + 22) % 42 = 19 -> EW yellow, NS red
+    sim.time = 86 // EW yellow 85–88, NS red
     const yellowRes = overlay.update({x: SHIZIJIE_ORIGIN.x, z: SHIZIJIE_ORIGIN.z}, 0.05)
     assert.equal(yellowRes.ew, 'yellow')
     assert.equal(yellowRes.ns, 'red')
 
-    sim.time = 45 // local = (45 + 22) % 42 = 25 -> EW red, NS green
+    sim.time = 10 // NS green, EW red
     const nsGreen = overlay.update({x: SHIZIJIE_ORIGIN.x, z: SHIZIJIE_ORIGIN.z}, 0.05)
     assert.equal(nsGreen.ew, 'red')
     assert.equal(nsGreen.ns, 'green')
@@ -2076,6 +2076,18 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(abandonSnap.pendingEarningsYuan, 0)
     assert.equal(abandonSnap.settledEarningsYuan, 0)
     assert.equal(getState().money, 222, 'abandonDuty without officer check-in must not credit wallet')
+    actors = [mkScooter(2.9, {violation:'illegal_mod'})]
+    assert.equal(duty.startOfficerBriefing('briefing_repeat'), true)
+    assert.equal(duty.skipStory(), true)
+    assert.equal((await duty.interceptViolator()).ok, true)
+    assert.equal(duty.getSnapshot().pendingEarningsYuan, 10)
+    duty.sunset()
+    duty.abandonDuty()
+    duty.sunset()
+    assert.equal(getState().money, 232)
+    assert.equal(duty.getSnapshot().settledEarningsYuan, 10)
+    assert.equal(duty.startOfficerBriefing(), false)
+    assert.equal(duty.getInteractCandidate(), null)
   } finally {
     duty.dispose()
     setLeaderboardStorageForTest(null)
@@ -2106,7 +2118,7 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(issued.ok, true)
     assert.equal(issued.fineYuan, 70)
     assert.equal(realDuty.getSnapshot().pendingEarningsYuan, 7)
-    assert.equal(getState().money, 222, 'wallet stays 222 before real off_duty story settles')
+    assert.equal(getState().money, 232, 'wallet unchanged before real off_duty story settles')
 
     // [F] near officer opens real Hy1 off_duty story beat
     const offRes = await realDuty.interact()
@@ -2114,17 +2126,17 @@ test('k64 (r8-2): fine rules (50/100/20 + stacked 70), 10% pending commission un
     assert.equal(offRes.action, 'talk_officer')
     assert.equal(realDuty.isStoryOpen(), true)
     assert.equal(realDuty.getStorySnapshot().beatId, 'off_duty')
-    assert.equal(getState().money, 222, 'wallet stays 222 while real off_duty story is open')
+    assert.equal(getState().money, 232, 'wallet unchanged while real off_duty story is open')
 
-    // Completing real off_duty story triggers onSettled ONCE -> wallet 222 -> 229, pending -> 0
+    // Completing real off_duty story triggers onSettled ONCE.
     assert.equal(realDuty.skipStory(), true)
     assert.equal(realDuty.isStoryOpen(), false)
     assert.equal(realDuty.getSnapshot().phase, 'summary')
     assert.equal(realDuty.getSnapshot().pendingEarningsYuan, 0)
     assert.equal(realDuty.getSnapshot().settledEarningsYuan, 7)
-    assert.equal(getState().money, 229, 'real story.openOffDuty onSettled credits 10% commission (7) exactly once')
+    assert.equal(getState().money, 239, 'real story.openOffDuty onSettled credits 10% commission (7) exactly once')
     assert.equal(realDuty.completeOffDutySettlement().alreadySettled, true)
-    assert.equal(getState().money, 229)
+    assert.equal(getState().money, 239)
   } finally {
     realDuty.dispose()
     setLeaderboardStorageForTest(null)

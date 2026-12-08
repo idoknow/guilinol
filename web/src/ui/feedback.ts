@@ -9,6 +9,7 @@ import { APPEAL, TERMINAL_STATUSES, appealReasons, hasPlace, kinds, labels, phot
 import { ll2xz, xz2ll } from '../../../lib/projection'
 import { readJson, jsonError } from '../lib/json'
 import { photoPicker } from './feedback-photo'
+import { replaySwitch, uploadReplay, uploadViewShot } from './feedback-replay'
 import { cameraSupported, shootFeedbackPhoto } from './feedback-camera'
 import {
   buildFeedbackDraftPayload,
@@ -1272,9 +1273,10 @@ export async function openFeedback(
     placeInput.onchange = () => syncSummary()
     placeSwitch.append(placeInput, el('span', '附带位置'))
     placeSwitch.hidden = true
+    const replay = replaySwitch()
     const withoutPlace = () => !item && placeOptional(chosenKind()) && !placeInput.checked
     locLeft.append(locTag, locName)
-    locBar.append(locLeft, locCoords, placeSwitch)
+    locBar.append(locLeft, locCoords, placeSwitch, replay.label)
     locBar.hidden = !!banId
     if (!item) formEl.append(locBar)
 
@@ -1536,7 +1538,7 @@ export async function openFeedback(
           if (uid) appealUidInput.value = String(uid)
         }
         locBar.hidden = isAppeal
-        placeSwitch.hidden = !placeOptional(current)
+        placeSwitch.hidden = !placeOptional(current); replay.sync(current, !item)
         updateLocationDisplay()
         if (isAppeal) {
           if (!name.value.trim()) name.value = APPEAL
@@ -1776,18 +1778,7 @@ export async function openFeedback(
           })
           if (shouldUploadViewShot && selection) {
             try {
-              const response = await fetch(`/api/feedback/${id}/view-shot`, {
-                method: 'PUT',
-                headers: {
-                  'Content-Type': 'image/jpeg',
-                  'X-Feedback-View': JSON.stringify(selection.view).replace(
-                    /[^\x20-\x7e]/g,
-                    (char) => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0'),
-                  ),
-                },
-                body: selection.shot,
-              })
-              if (!response.ok) throw Error(await jsonError(response))
+              await uploadViewShot(id, selection.view, selection.shot)
               viewShotUploaded = true
             } catch (error) {
               if (!defaultShotOptionalFallback) throw error
@@ -1826,6 +1817,7 @@ export async function openFeedback(
             }
           }
 
+          if (!supplement && replay.wanted) await uploadReplay(id) // best effort: a failed recording never blocks the report
           await api(`feedback/${id}/${supplement ? 'supplement' : 'submit'}`, { body: text })
           if (!supplement) record('funnel', { step: 'feedbackSuccess' })
           if (!supplement) window.dispatchEvent(new CustomEvent('glol:feedback-submitted'))

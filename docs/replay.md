@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：模拟用的带种子随机数、每帧输入录制、`?replay=` 确定性回放
-> 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`web/src/sim/replay-guard.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
-> 最后核对：2026-12-06
+> 代码入口：`web/src/sim/random.ts`、`web/src/sim/clock.ts`、`web/src/sim/replay.ts`、`web/src/sim/replay-host.ts`、`web/src/sim/replay-guard.ts`、`web/src/sim/physics-order.ts`、`web/src/ui/feedback-replay.ts`、`scripts/check-random.mjs`、`scripts/verify-replay.mjs`
+> 最后核对：2026-12-07
 
 线上反馈里涉及交通、角色物理的问题，靠 `?view=` 跳到坐标往往复现不了。本模块让模拟可重复：模拟里的随机数都来自一个会话种子，客户端始终在内存里录着最近约 60 秒的输入；把录制文件交给 `?replay=`，同一构建、同一世界包上会按同样的输入走出同样的结果。
 
@@ -11,7 +11,7 @@
 
 ### 导出录制
 
-录制默认开着，只存在内存里，不上传。控制台执行：
+录制默认开着，只存在内存里；只有玩家在「游戏 bug」反馈里打开「附带录制」时才会上传（见下文「反馈单附带录制」）。控制台执行：
 
 ```js
 __glolReplay.download()   // 下载最近约 60 秒，文件名 glol-replay-<时间>.json
@@ -120,8 +120,18 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 1. 下载文件，`simRandom.restore(start.rng)`。
 2. 等角色就绪，`walkTo` 到起点；设时刻与天气；等起点周围分块和碰撞就绪。
 3. 等交通模块载入，再次 restore 随机流，交通系统 `replay.reset()`：丢掉当前格（作废还在下载的旧格）并暂停，从恢复后的流重新加载交通格；暂停期间新格既不步进也不做展示（展示会回写 actor）。加载完后再 `walkTo` 一次，等分块和地标全部下载完。
-4. 恢复相机朝向，钉住世界时钟（公交按时刻表重置），`replay.release(signals)` 重置红绿灯时钟，第三次 restore 随机流，`gameLoop.reset(alpha)`，开始逐帧喂入。准备阶段角色收到的输入恒为零。
+4. 按固定顺序重建物理世界（见下节），在新世界上同步把角色重新放到起点（`walker.resumeAt`：从录制的起点高度把胶囊落到地面，清掉准备阶段按墙钟时间残留的速度、落地和贴地状态），恢复相机朝向，钉住世界时钟（公交按时刻表重置），`replay.release(signals)` 重置红绿灯时钟，第三次 restore 随机流，`gameLoop.reset(alpha)`，开始逐帧喂入。准备阶段角色收到的输入恒为零。
 5. `?verify` 下每帧记一行 trace（随机流抽取次数、交通哈希、相机位置），`__glolReplay.trace` 可读；`verify:replay` 用它报告两次回放第一次分开的帧。
+
+### 物理世界按固定顺序重建（`web/src/sim/physics-order.ts`）
+
+Rapier 只有在碰撞体创建顺序相同时才逐位一致。正常游戏里碰撞体随分块、地标异步下载的先后加入，中途还有移除留下的句柄空位，所以同一份录制回放时角色物理偶尔在开头几帧差几毫米并累积。回放就绪时 `physicsOrder.rebuild(x, z)` 调用步行物理（`walk/physics.ts` 的 `rebuildOrdered`）：
+
+- 丢掉旧的 Rapier 世界，新建世界、角色控制器（沿用当前的爬坡、台阶、贴地设置）、角色刚体和胶囊；
+- 从当前已加载的数据重新建碰撞体：障碍体积按 id、地标按 `entry.id`、山体按中心坐标、模型山按名字排序，分块按网格顺序，路面/人行道/桥面不再分帧延后，一次建完；
+- 之后本页的 `sync()` 一直保持这个固定顺序（正常游戏不受影响，只有回放页会进入这个模式）。
+
+`?verify` 的 trace 第 0、1 帧记录分块/地标列表和碰撞体顺序（句柄、类型、位置到 1 mm）的哈希，两次回放如果在这里就不同，说明起点的加载结果不一样。
 
 交通系统对外的回放接口（`traffic()` 返回值的 `replay`）：`signalNow()`、`reset()`、`loaded`、`release(signalNow)`、`hash()`（交通模拟 actor 数、模拟时间和每个 actor 位置按 1 cm 取整的哈希）。
 
@@ -130,10 +140,25 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 - 同一构建、同一世界包才保证一致；版本不同时控制台警告，仍会尝试回放。
 - 回放从锚点开始，锚点时如果在载具上，回放从同一位置步行开始（控制台警告），后面的载具输入会分叉。上下车、交互键（F 等）通过录下的按键事件重放；屏幕上的触摸按钮（非摇杆）目前没录。
 - 交通是从种子重新生成的，和原会话锚点时刻的车流不是同一批车；要复现"某辆车"的问题，录制要从会话开头开始（锚点前没有交通历史）。
-- **已知缺口（还不是 100% 一致）**：同一份录制回放 5 次，多数逐位一致且与原会话终点误差 0.000 m，但仍有约 1/5 的回放在开头几帧出现毫米级差异并累积（实测终点差 0.32 m）。关掉交通、关掉公交都会出现，所以根源在角色物理一侧；最可能是 Rapier 世界里碰撞体的插入顺序随分块异步加载的先后变化（Rapier 只在相同构建顺序下逐位确定）。下一步：回放就绪时按固定顺序重建起点周围的碰撞体，或在释放前比对 `__glolReplay.trace` 与碰撞体列表定位。交通格首帧 actor 位置的两种结果（随机抽取次数一致）可能是同一根源。续作在 IDOK-1133。
+- 回放途中走进新区域时，分块、地标、交通格是异步下载的。为了让它们每次都在同一个模拟帧加入，回放期间只要还有分块在下载、还有地标在排队，或当前交通格没载完（`settled`、`physicsOrder.pending` 加上交通的 `loaded`；交通会读所有已加载分块的地面，所以不只看碰撞范围），模拟就原地等待：画面照画，帧不前进。单帧最多等 30 s，超时就继续，并在控制台警告一次（这一次回放可能和别的不一致，多见于负载很高的机器）。准备阶段同样要等流式加载全部结束（`settled`），300 s 内没加载完时也会警告。
 - 仍有读墙钟的模拟逻辑（如格斗硬直的 `performance.now()`、部分玩法计时的 `Date.now()`、坐公交时换座的计时），回放到这类状态时可能分叉；遇到就改成读 `simNowMs()`。
 - 联机多人不回放：回放时其他玩家的位置不在录制里。
-- 反馈单自动附带录制（需求第 4 条）还没接；目前由开发者在控制台导出。
+
+## 反馈单附带录制
+
+「游戏 bug」类反馈的位置条上有「附带录制」开关（`web/src/ui/feedback-replay.ts`）：
+
+- 默认关闭，由玩家自己打开；选择记在本机（`localStorage['glol.feedback.replay']`），下次沿用。只对新反馈出现，补充资料时不出现。
+- 提交时把最近约 60 秒的录制（`__glolReplay.export()` 同样的内容）gzip 后 `PUT /api/feedback/:id/replay`，`Content-Type: application/gzip`，上限 1 MiB（`lib/feedback-contract.ts` 的 `REPLAY_MAX_BYTES`；60 秒步行约 20 KiB），计入每人 24 小时 300 MiB 的反馈上传额度。上传失败或超限只在控制台警告，不影响提交。
+- 录制里没有输入框打的字、没有其他玩家，只有本人的按键、视角和移动输入，以及起点位置、天色和随机种子。
+- 服务端存在反馈桶 `fb/<反馈 id>/replay.json.gz`，删除草稿时一并删除。只有「游戏 bug」类、草稿或需要补充状态下能上传。
+- 读取：`GET /api/feedback/:id/replay`（本人、管理员、bridge 令牌），以 `Content-Encoding: gzip` 返回 JSON，所以可以直接回放：
+
+```
+/?mode=walk&replay=/api/feedback/<反馈 id>/replay
+```
+
+  管理后台反馈详情的「游戏视角」卡片在 `has_replay` 为真时给出「回放最近 60 秒操作」和「下载录制」两个入口；下载的文件可以拖进 `/?mode=walk&replay=local` 打开。
 
 ## 验收
 
@@ -141,6 +166,7 @@ const random = simRandom.stream('traffic')   // 模块级拿一次，之后 rand
 npm run check:random                     # 没有未标记的 Math.random()（CI unit 工作流也跑）
 npm run test:replay                      # 随机流、模拟时钟、录制往返的单测（约 1 s，CI 也跑）
 CHROMIUM=/usr/bin/chromium npm run verify:replay   # 开着交通和公交录一段步行，再回放 5 次
+npm run test:api                         # 含反馈录制上传/下载、权限和类型检查（scripts/feedback-test.mjs）
 ```
 
 通过标准：跨域 `?replay=` 被拒绝；每次回放期间浏览器没有发出任何指向 `/api/t`、`/api/economy/*`、`/api/save*`、`/api/me/save`、`/api/rt/ticket` 的请求，也没有建立 WebSocket（脚本还会在回放页里主动调这些写接口，确认返回 503 / 被拒）；5 次回放的终点（位置、朝向、载具、帧数、交通哈希、模拟随机流的抽取次数）完全一致，且没有 divergence。脚本同时打印每次回放终点与原会话的距离（保真度，仅报告）。可用 `REPLAY_FILE=<文件>` 回放已有录制，`REPLAY_RUNS`、`REPLAY_RECORD_S` 调整次数与录制时长，`REPLAY_TRAFFIC=0` 关掉街道交通，`REPLAY_QUERY=&busFleet=empty` 追加参数。

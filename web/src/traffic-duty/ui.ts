@@ -190,7 +190,9 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   boundsBanner.setAttribute('role', 'status')
   boundsBanner.hidden = true
 
-  topStack.append(bar, signalDock, boundsBanner)
+  const cooldown = document.createElement('output')
+  cooldown.hidden = true
+  topStack.append(bar, signalDock, boundsBanner, cooldown)
   root.append(topStack)
 
   // Standalone fallback interact button (only shown when walk/interact-arbiter is not wired)
@@ -503,10 +505,16 @@ export function mountTrafficDutyUi(opts: TrafficDutyUiOptions): TrafficDutyUiHan
   ): void {
     lastSnapshot = snapshot
     lastLeaderboard = leaderboard
+    const seconds = snapshot.cooldownSec ?? 0
+    const cooldownText = seconds ? `辅警上岗冷却 ${formatClock(seconds)}` : ''
+    if (cooldown.textContent !== cooldownText) {
+      cooldown.textContent = cooldownText
+      cooldown.hidden = !seconds
+    }
 
     if (entry && entryLabelEl && entryBestEl) {
       const showEntry =
-        snapshot.phase !== 'active' &&
+        !snapshot.officerGone && snapshot.phase !== 'active' &&
         !snapshot.storyActive &&
         (opts.alwaysShowEntry || snapshot.inDutyZone || (snapshot.officerDistanceM !== null && snapshot.officerDistanceM <= 260))
       if (showEntry !== renderedEntryShow) {

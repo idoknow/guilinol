@@ -24,7 +24,7 @@ try{
   await page.waitForFunction(()=>window.viewer.heli.active,null,{timeout:120000,polling:200})
   await page.evaluate(()=>document.querySelector('.btn-menu').click())
   await page.waitForTimeout(1500)
-  await page.evaluate(()=>document.querySelector('.home-mode--mp').click())
+  await page.evaluate(()=>document.querySelector('.pm-mode[data-mode="mp"]').click())
   await page.waitForTimeout(40000)
   const state=await page.evaluate(()=>({walking:window.viewer.walk.active,phase:window.viewer.heli.phase,menu:!!document.querySelector('.home.show')}))
   console.log(JSON.stringify({state,alerts,errors}))

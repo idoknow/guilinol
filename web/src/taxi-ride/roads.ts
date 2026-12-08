@@ -24,10 +24,19 @@ export function taxiFare(metres:number) {
 /** 路程估算：直线距离 × 1.3，不为一个车费跑全城寻路。 */
 export const taxiDistance = (x0:number,z0:number,x1:number,z1:number)=>Math.hypot(x1-x0,z1-z0)*1.3
 
+/** 桥面投影外再留的余量（米）：桥下这一圈不停车，免得车和人分在上下两层。 */
+const UNDER_BRIDGE_MARGIN = 2.5
+
 export function taxiRoads(roads:readonly TaxiRoad[], allowed:(x:number,z:number)=>boolean = ()=>true) {
-  const grid = new Map<string,number[]>(), joints = new Map<string,number[]>()
+  const grid = new Map<string,number[]>(), joints = new Map<string,number[]>(), decks = new Map<string,number[]>()
   const push = (map:Map<string,number[]>,key:string,...v:number[])=>{const list = map.get(key); if(list) list.push(...v); else map.set(key,v)}
   roads.forEach((road,r)=>{
+    if(road.b) {
+      const p = road.p, pad = road.w/2+UNDER_BRIDGE_MARGIN
+      for(let i=0;i+3<p.length;i+=2)
+        for(let gx=Math.floor((Math.min(p[i],p[i+2])-pad)/CELL);gx<=Math.floor((Math.max(p[i],p[i+2])+pad)/CELL);gx++)
+          for(let gz=Math.floor((Math.min(p[i+1],p[i+3])-pad)/CELL);gz<=Math.floor((Math.max(p[i+1],p[i+3])+pad)/CELL);gz++) push(decks,`${gx},${gz}`,r,i)
+    }
     if(road.c>2) return
     const p = road.p
     for(let i=0;i<p.length;i+=2) push(joints,p[i]+','+p[i+1],r,i)
@@ -44,15 +53,45 @@ export function taxiRoads(roads:readonly TaxiRoad[], allowed:(x:number,z:number)
       }
   }
 
-  function nearest(x:number,z:number,max:number):RoadHit|null {
+  /** 头顶有桥（含人行天桥）：桥面投影加 2.5 米余量。 */
+  function underBridge(x:number,z:number) {
+    const list = decks.get(`${Math.floor(x/CELL)},${Math.floor(z/CELL)}`); if(!list) return false
+    for(let k=0;k<list.length;k+=2) {
+      const road = roads[list[k]], p = road.p, i = list[k+1], dx = p[i+2]-p[i], dz = p[i+3]-p[i+1], n = dx*dx+dz*dz
+      const t = n?Math.min(1,Math.max(0,((x-p[i])*dx+(z-p[i+1])*dz)/n)):0
+      if(Math.hypot(p[i]+dx*t-x,p[i+1]+dz*t-z)<road.w/2+UNDER_BRIDGE_MARGIN) return true
+    }
+    return false
+  }
+
+  /**
+   * 最近的可停车点。桥下不算；`accept` 可再加一道（叫车时用它要求和人同一层）。
+   * 线段上被排除的点不会让整段作废：沿线段每 4 米试一次，取最近的可用点。
+   */
+  function nearest(x:number,z:number,max:number,accept?:(x:number,z:number)=>boolean):RoadHit|null {
     let best = max, hit:RoadHit|null = null
+    const ok = (px:number,pz:number)=>allowed(px,pz)&&!underBridge(px,pz)&&(!accept||accept(px,pz))
     each(x,z,max,(r,i)=>{
       const road = roads[r], p = road.p, dx = p[i+2]-p[i], dz = p[i+3]-p[i+1], n = dx*dx+dz*dz
       if(!n) return
-      const t = Math.min(1,Math.max(0,((x-p[i])*dx+(z-p[i+1])*dz)/n)), px = p[i]+dx*t, pz = p[i+1]+dz*t, d = Math.hypot(px-x,pz-z)
-      if(d<best&&allowed(px,pz)){best = d; hit = {road:r,seg:i,x:px,z:pz,dist:d,name:road.n,width:road.w}}
+      const t = Math.min(1,Math.max(0,((x-p[i])*dx+(z-p[i+1])*dz)/n)), len = Math.sqrt(n)
+      // 从垂足往两头按 4 米一步找，第一个可用的点就是这一段上最近的
+      for(let k=0;k<=len/4+1;k++) for(const side of k?[-1,1]:[1]) {
+        const u = t+side*k*4/len; if(u<0||u>1) continue
+        const px = p[i]+dx*u, pz = p[i+1]+dz*u, d = Math.hypot(px-x,pz-z)
+        if(d>=best) continue
+        if(ok(px,pz)){best = d; hit = {road:r,seg:i,x:px,z:pz,dist:d,name:road.n,width:road.w}}
+      }
     })
     return hit
+  }
+
+  /** 吸附点往 (towardX,towardZ) 那一侧挪到路沿内 `inset` 米：目的地落在最近的那一侧路边，而不是路中间。 */
+  function kerbSide(hit:RoadHit,towardX:number,towardZ:number,inset = .8) {
+    const p = roads[hit.road].p, i = hit.seg, len = Math.hypot(p[i+2]-p[i],p[i+3]-p[i+1])||1
+    const nx = -(p[i+3]-p[i+1])/len, nz = (p[i+2]-p[i])/len, side = (towardX-hit.x)*nx+(towardZ-hit.z)*nz>=0?1:-1
+    const off = Math.max(0,hit.width/2-inset)*side
+    return {x:hit.x+nx*off,z:hit.z+nz*off}
   }
 
   /** 分幅道路（同名、平行、相距 5–45 m）：靠右行驶，对向一幅必在左手边。返回 +1 / −1 = 沿折线正 / 反向，0 = 不分幅。 */
@@ -113,7 +152,7 @@ export function taxiRoads(roads:readonly TaxiRoad[], allowed:(x:number,z:number)
     for(let k=2;k<points.length;k+=2) dist.push(dist[dist.length-1]+Math.hypot(points[k]-points[k-2],points[k+1]-points[k-1]))
     return {p:points,dist,length:dist[dist.length-1],stop:dist[rear.length/2],width:hit.width}
   }
-  return {nearest,path,oneWaySign}
+  return {nearest,path,oneWaySign,underBridge,kerbSide}
 }
 export type TaxiRoads = ReturnType<typeof taxiRoads>
 

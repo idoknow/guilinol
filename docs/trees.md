@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：桂林行道树与滨水/山坡/院落树种考证、实拍参考档案、程序化植物图集与三维分枝冠层建模、全城生态分布与加载时疏减规则
-> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`pipeline/scatter.py`、`pipeline/tree_thinning.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`、`web/src/look/tree-distribution.ts`、`web/src/forest.ts`、`web/src/tree-thinning.ts`
+> 代码入口：`pipeline/trees.py`、`pipeline/vegetation.json`、`pipeline/scatter.py`、`pipeline/tree_thinning.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`、`web/src/look/tree-distribution.ts`、`web/src/forest.ts`、`web/src/tree-thinning.ts`、`web/src/look/tree-near-slots.ts`
 > 最后核对：2026-12-06
 
 用途：支撑 M2.6-26（IDOK-71）及 **IDOK-1038（桂林四类标志性/原生树种写实重构）** 的树种考证、多级 LOD 程序化树模与植物图集生成（`pipeline/trees.py`、`web/src/look/tree-atlas.ts`、`web/src/look/trees.ts`）以及桂林生境分区布树（`pipeline/vegetation.json`、`pipeline/scatter.py`、`web/src/look/tree-distribution.ts`）。实拍考证图库归档于 `docs/refs/trees/`（共 30 张精选无水印参考图及 Wikimedia Commons 溯源表），仅作形态、色板、树皮纹理与分枝结构考证参考，运行时使用零外链 Canvas2D 程序化植物图集（`1024×1024` 反照率+透明通道与配套法线贴图），严禁引入外部贴图依赖。
@@ -197,3 +197,4 @@
    - **LOD1（中景，`64–340 m`）**：低多边形三维中景原型（单株 `70–270` 三角面），按“宽穹阔叶 / 直立卵柱阔叶 / 窄锥杉树 / 高干棕榈”4 套原型复用合批。
    - **LOD2（远景，`340–1500 m`）**：从对应中景实色模型投影生成三张带透明剪影与模型法线的远景卡，每株 6 个三角面，至 1500 m 随雾消隐。
 3. **合批上限**：`web/src/forest.ts` 最多使用 `4` 个近景树种批次（严格移动端 `3` 个）+ `4` 个 `LOD1` 形态批次 + `4` 个 `LOD2` 形态批次（峰值 `≤ 12` 次 Draw Call），且 `InstancedMesh.raycast` 置空不干扰漫游地标拾取。
+   - **近景名额按画面大小分配**（`web/src/look/tree-near-slots.ts`）：每次重排时，近景距离内每棵树给它的树种加 `scale² / max(d², 16 m²)`（≈ 投影面积），按树种求和取前 4 个（严格移动端 3 个）用细模；没拿到名额的树种即使在近景距离内也降为 `LOD1` 中景原型。上一轮已有名额的树种权重 ×`1.35`（滞回），权重相近时不随镜头微动来回换模型。这样跟前的一棵少数树种（如路口的银杏、桂花）不会被远处成排的香樟、榕树挤成低模团块；旧规则按 140 m 内棵数排序，会出现这种情况。单测：`node --import tsx --test web/src/look/tree-near-slots.test.mjs`（已加入 `npm run test:unit`）。

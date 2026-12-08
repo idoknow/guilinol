@@ -77,7 +77,22 @@ brSkyFill = 0.0;
       gRock = mix(0.5, sideGrain * 0.72 + tc.b * 0.28, bMicroFade);
     }
 
-    if (brIsAsphalt && brUp > 0.5) {
+    if (brUp > 0.5 && !gl_FrontFacing) {
+      // Bridge soffit (underside slab seen from below): clean cool-neutral cast-concrete tone with daytime sky bounce
+      // so downward-facing normals never crush into dark warm brown under hemiGround (IDOK-1177).
+      vec3 col = vec3(0.50, 0.51, 0.50);
+      float soffitGrain = (gRock - 0.5) * 0.16 + bMacro * 0.03;
+      vec2 jCell = bw / 8.0;
+      vec2 jEdge = min(fract(jCell), 1.0 - fract(jCell));
+      vec2 jFw = bwFw / 8.0;
+      vec2 jLn = 1.0 - smoothstep(vec2(0.008), vec2(0.008) + jFw * 1.45, jEdge);
+      float seam = max(jLn.x, jLn.y) * bJointFade;
+      col *= 1.0 + soffitGrain - seam * 0.14;
+      diffuseColor.rgb = col;
+      brRoughTarget = clamp(0.88 + (0.5 - gRock) * 0.10, 0.68, 0.98);
+      brBumpH = ((gRock - 0.5) * 0.30 - seam * 0.4) * 0.14 * bBumpFade;
+      brSkyFill = 0.34;
+    } else if (brIsAsphalt && brUp > 0.5) {
       // Bridge carriageway: refined dark-slate urban asphalt + periodic transverse expansion seams
       vec3 col = uBrAsphalt;
       float agg = (gStone - 0.5) * 0.30 + bMacro * 0.065;
@@ -122,14 +137,14 @@ brSkyFill = 0.0;
       // Top coping reveal band near vEdge ~ 0.84 + subtle damp darkening toward bottom (vEdge -> 0)
       float copingReveal = (1.0 - smoothstep(0.018, 0.048, abs(vEdge - 0.84))) * bJointFade;
       float copingLight = smoothstep(0.84, 0.98, vEdge) * 0.07;
-      float dampBottom = mix(0.84, 1.0, smoothstep(0.0, 0.55, vEdge));
-      float runnel = (gRock - 0.5) * 0.30 + (gStone - 0.5) * 0.14;
-      col *= (1.0 + copingLight + runnel + bMacro * 0.04 - formSeam * 0.20 - copingReveal * 0.18) * dampBottom;
+      float dampBottom = mix(0.90, 1.0, smoothstep(0.0, 0.55, vEdge));
+      float runnel = (gRock - 0.5) * 0.12 + (gStone - 0.5) * 0.08;
+      col *= (1.0 + copingLight + runnel + bMacro * 0.03 - formSeam * 0.12 - copingReveal * 0.10) * dampBottom;
       diffuseColor.rgb = col;
-      brRoughTarget = clamp(0.88 + (0.5 - gRock) * 0.14 + formSeam * 0.08, 0.60, 0.98);
-      brBumpH = ((gRock - 0.5) * 0.72 - formSeam * 0.75 - copingReveal * 0.65) * 0.22 * bBumpFade;
-      // Subtle daytime sky-bounce indirect lift so shaded vertical concrete girders never crush to pure black
-      brSkyFill = 0.032;
+      brRoughTarget = clamp(0.88 + (0.5 - gRock) * 0.10 + formSeam * 0.06, 0.65, 0.98);
+      brBumpH = ((gRock - 0.5) * 0.35 - formSeam * 0.45 - copingReveal * 0.35) * 0.12 * bBumpFade;
+      // Daytime sky-bounce lift so shaded girder fascias under viaducts harmonize with the concrete soffit (IDOK-1177)
+      brSkyFill = 0.16;
     }
   }
 }
@@ -165,7 +180,12 @@ export function bridgeGeometry(deck:Float32Array,thin:Set<number>,asphalt:number
     const id = ka<kb?`${ka}|${kb}`:`${kb}|${ka}`, seen = edges.get(id)
     if(seen) seen[2]++; else edges.set(id,[a,b,1])
   }
-  const open = [...edges.values()].filter(([start,,count])=>count===1&&!flushEnds?.has(start))
+  const onTileBorder = (a:number, b:number)=>{
+    const ax=deck[a], az=deck[a+2], bx=deck[b], bz=deck[b+2]
+    return (Math.abs(ax)<.05&&Math.abs(bx)<.05)||(Math.abs(ax-256)<.05&&Math.abs(bx-256)<.05)
+      ||(Math.abs(az)<.05&&Math.abs(bz)<.05)||(Math.abs(az-256)<.05&&Math.abs(bz-256)<.05)
+  }
+  const open = [...edges.values()].filter(([start,end,count])=>count===1&&!flushEnds?.has(start)&&!onTileBorder(start,end))
   const positions = new Float32Array(deck.length-(pavedTops?.size??0)*9+open.length*18), colors = new Float32Array(positions.length), edge = new Float32Array(positions.length/3)
   const road=new Set(asphalt)
   let out=0
@@ -184,6 +204,32 @@ export function bridgeGeometry(deck:Float32Array,thin:Set<number>,asphalt:number
       positions[out]=x;positions[out+1]=y;positions[out+2]=z;side.toArray(colors,out);edge[out/3]=y===ay||y===by?1:0;out+=3
     }
   }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3))
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3))
+  geometry.setAttribute('aEdge',new THREE.BufferAttribute(edge,1))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
+/** 挡土墙与高架边梁（zz-edge-structures，碰撞第 10 项，IDOK-1201）的混凝土：比桥侧略暖、略深，竖面靠光照分出层次。 */
+const structureColor = new THREE.Color(0x8c8a82)
+/**
+ * Append the tile's edge structures (retaining walls, viaduct edge beams, soffits, piers: 9 floats per triangle,
+ * tile-local metres) to its bridge geometry, so they share the bridge material and draw call.
+ */
+export function withStructures(bridge:THREE.BufferGeometry|null, structures:Float32Array) {
+  if(!structures.length) return bridge
+  const count = structures.length/3, base = bridge ? bridge.getAttribute('position').count : 0
+  const positions = new Float32Array((base+count)*3), colors = new Float32Array(positions.length), edge = new Float32Array(base+count)
+  if(bridge){
+    positions.set(bridge.getAttribute('position').array as Float32Array)
+    colors.set(bridge.getAttribute('color').array as Float32Array)
+    edge.set(bridge.getAttribute('aEdge').array as Float32Array)
+    bridge.dispose()
+  }
+  positions.set(structures, base*3)
+  for(let at=base;at<base+count;at++) structureColor.toArray(colors, at*3)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position',new THREE.BufferAttribute(positions,3))
   geometry.setAttribute('color',new THREE.BufferAttribute(colors,3))

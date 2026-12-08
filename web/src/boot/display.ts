@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import {AdaptiveDprController, initialAdaptiveDpr} from '../lib/adaptive-dpr'
 import {readWebGLDprPenalty} from '../lib/webgl-recovery'
 import type {gfxState} from '../look/gfx-state'
+import {gfxPrefs, onGfxPrefs} from '../look/gfx-prefs'
 import {isStrictMobileDevice} from '../render-range'
 import {touchUi} from '../ui/input-mode'
 import {createViewportSync} from '../viewport'
@@ -27,7 +28,8 @@ export function createDisplay(
   function dprBounds() {
     const native = Math.max(0.5, devicePixelRatio || 1)
     if (forcedDpr !== null) return {min: forcedDpr, max: forcedDpr}
-    const baseMax = Math.min(native, mobilePerfProfile ? 1.1 : touchUi() ? 1.25 : 1.5)
+    // IDOK-1173：渲染比例（50–100%）按设备上限等比缩，100% 与改版前一致。
+    const baseMax = Math.min(native, mobilePerfProfile ? 1.1 : touchUi() ? 1.25 : 1.5) * gfxPrefs().renderScale
     const max = Math.max(0.5, baseMax - webglDprPenalty)
     return {min: Math.min(0.75, max), max}
   }
@@ -93,6 +95,15 @@ export function createDisplay(
   })
   resize()
   window.addEventListener('resize', resize)
+  let lastScale = gfxPrefs().renderScale
+  onGfxPrefs(next => {
+    if (next.renderScale === lastScale) return
+    lastScale = next.renderScale
+    // 调高比例时直接升到新上限，免得自适应 DPR 慢慢爬；调低由 resize 夹到新上限。
+    if (forcedDpr === null) currentDpr = dprBounds().max
+    resize()
+    dprController.noteExternalChange(performance.now())
+  })
   return {
     adaptiveDprEnabled,
     mobilePerfProfile,

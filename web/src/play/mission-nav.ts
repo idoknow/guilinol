@@ -1,4 +1,4 @@
-// IDOK-619 任务一键导航（联机模式）：米粉外卖 / 出租车任务进行中时，导航目标自动跟着当前 step 走。
+// IDOK-619 任务一键导航（联机模式）：商圈跑腿 / 米粉外卖 / 出租车任务进行中时，导航目标自动跟着当前 step 走。
 //
 //  - 开关存在 localStorage `glol.missionNav`（默认开），任务 HUD 的「导航」按钮切换它；
 //  - 接单 / step 切换（取餐→送达、接客→送客）安静地改目标（不弹「路线已规划」，任务自己会提示 step 文案）；
@@ -11,8 +11,8 @@ import type {NavSetOptions,NavSource,NavTarget} from './nav'
 
 export const MISSION_NAV_KEY = 'glol.missionNav'
 export const MISSION_NAV_EVENT = 'glol:mission-nav'
-/** 只有这两条任务线有「地点到地点」的导航意义（竞速有自己的赛道，跑腿另说）。 */
-export const MISSION_NAV_LINES = ['noodle','taxi'] as const
+/** 这三条任务线有「地点到地点」的导航意义（竞速有自己的赛道）。 */
+export const MISSION_NAV_LINES = ['errand','noodle','taxi'] as const
 
 export function missionNavEnabled():boolean {
   try { return localStorage.getItem(MISSION_NAV_KEY) !== '0' } catch { return true }

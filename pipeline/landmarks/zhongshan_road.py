@@ -451,6 +451,30 @@ def _rail_wall(m: Builder, start, end):
     m.solid.append(wall[[[0, 1, 2], [0, 2, 3], [2, 1, 0], [3, 2, 0]]])
 
 
+SANDUO_WEST = (25.2797577, 110.2904579)
+SANDUO_EAST = (25.2796609, 110.2907991)
+SANDUO_STAIRS = (
+    (SANDUO_WEST, [(25.2794586, 110.2903574), (25.2799372, 110.2905181)]),
+    (SANDUO_EAST, [(25.2794934, 110.2907425), (25.2798511, 110.2908635)]),
+)
+
+
+def _sanduo_footbridge_footprint():
+    """World-space footprint of Sanduo footbridge deck, landings, and four staircases."""
+    west_w = ll2xz(*SANDUO_WEST)
+    east_w = ll2xz(*SANDUO_EAST)
+    parts = [
+        LineString([west_w, east_w]).buffer(1.85, cap_style=2),
+        Point(west_w).buffer(2.2),
+        Point(east_w).buffer(2.2),
+    ]
+    for landing_ll, ends in SANDUO_STAIRS:
+        landing_w = ll2xz(*landing_ll)
+        for end_ll in ends:
+            parts.append(LineString([landing_w, ll2xz(*end_ll)]).buffer(1.45, cap_style=2))
+    return unary_union(parts)
+
+
 def sanduo_footbridge(m: Builder):
     """Approaches to the existing GL04 deck (OSM 1469989701, top 158.61 m).
 
@@ -460,8 +484,8 @@ def sanduo_footbridge(m: Builder):
     def local(lat, lon):
         return np.array(ll2xz(lat, lon)) - [AX, AZ]
 
-    west = local(25.2797577, 110.2904579)
-    east = local(25.2796609, 110.2907991)
+    west = local(*SANDUO_WEST)
+    east = local(*SANDUO_EAST)
     level = 158.61 - m.surface.y
     axis = (east - west) / np.linalg.norm(east - west)
     side = np.array([-axis[1], axis[0]])
@@ -493,8 +517,8 @@ def sanduo_footbridge(m: Builder):
                 m.beam([p[0], level + height, p[1]], [q[0], level + height, q[1]], .045, 'alum')
             _rail_wall(m, [p[0], level, p[1]], [q[0], level, q[1]])
 
-    for landing, ends in ((west, [(25.2794586, 110.2903574), (25.2799372, 110.2905181)]),
-                          (east, [(25.2794934, 110.2907425), (25.2798511, 110.2908635)])):
+    for landing_ll, ends in SANDUO_STAIRS:
+        landing = local(*landing_ll)
         grade = m.surface.ground(*landing)
         m.cylinder_y(landing[0], grade - .2, level - grade, landing[1], .5, 'beige', collide=True)
         for endpoint in ends:
@@ -642,6 +666,7 @@ def build_zhongshan_road(m: Builder):
                      graded=road is west_roads[0] and station_key == 'bus_shizijie')
 
     divider_mask = unary_union([junc_mask, *bus_pullin_zones])
+    footbridge_fp = _sanduo_footbridge_footprint()
     road_surface, sidewalk = surfaces('zhongshan_road', 260)
     paved = translate(road_surface.union(sidewalk), AX, AZ)
 
@@ -666,6 +691,9 @@ def build_zhongshan_road(m: Builder):
                 n_trees = max(1, int(seg.length // 26.0))
                 for k in range(n_trees):
                     pt = seg.interpolate(seg.length * (k + 0.5) / n_trees)
+                    if pt.distance(footbridge_fp) < 4.5:
+                        idx_counter += 1
+                        continue
                     tx, tz = pt.x - AX, pt.y - AZ
                     m.street_tree(
                         tx, m.surface.ground(tx,tz), tz,

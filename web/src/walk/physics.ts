@@ -1,4 +1,4 @@
-import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces} from './collider-geometry'
+import {weldedIndexed,weldedSurface,filterBridgeOverRoad,roadSettings,landmarkFaces,streetFloorCells,walkGroundHeights} from './collider-geometry'
 import {readCollisionProfile,updateCollisionBudget} from './collision-memory'
 import {inRegion} from '../../../lib/play-region'
 import {isUnsafeStairwellSpot} from '../safe-spot'
@@ -17,6 +17,7 @@ import {probeLocalDismount, probeLocalMount} from './ride'
 import {CAR_SCALE} from '../drive/scale'
 import {ROAD_BARRIER_STRIDE} from '../road-barriers'
 import {fault} from '../telemetry'
+import {registerPhysicsOrder} from '../sim/physics-order'
 import {breadcrumb,captureError,captureSignal} from '../sentry'
 import {
   createOomBurstTracker,
@@ -86,19 +87,20 @@ function field(cells:number,sample:(col:number,row:number)=>number){
 }
 function fineField(data:Awaited<ReturnType<typeof import('../world').detail>>){
   const geometry=data.groundMesh.geometry, positions=geometry.getAttribute('position')
-  const stride=geometry.parameters.widthSegments+1
-  return field(64,(col,row)=>{
+  const stride=geometry.parameters.widthSegments+1, cuts=data.railCutVertices
+  const visibleAt=(col:number,row:number)=>{
     const at=row*65+col, coarse=(row>>1)*stride+(col>>1)
-    const visible=stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:
+    return stride===65?positions.getY(at):(col%2&&row%2)?(positions.getY(coarse+1)+positions.getY(coarse+stride))/2:
       (positions.getY(coarse)+positions.getY(coarse+(col%2)+(row%2)*stride))/2
-    if(data.water[at]===-32768 && data.railCutVertices.size){
-      const cuts=data.railCutVertices
-      if(stride===65 ? cuts.has(at) : (col%2 && row%2)
-        ? cuts.has(coarse+1)||cuts.has(coarse+stride)
-        : cuts.has(coarse)||cuts.has(coarse+(col%2)+(row%2)*stride))return visible
-    }
-    return Math.max(visible,(data.water[at]===-32768?data.terrain[at]:data.water[at])/10)
-  })
+  }
+  const railCut=cuts.size?(col:number,row:number)=>{
+    const coarse=(row>>1)*stride+(col>>1)
+    return stride===65 ? cuts.has(row*65+col) : (col%2 && row%2)
+      ? cuts.has(coarse+1)||cuts.has(coarse+stride)
+      : cuts.has(coarse)||cuts.has(coarse+(col%2)+(row%2)*stride)
+  }:null
+  const {road,sidewalk}=data.streets
+  return {cells:64,heights:walkGroundHeights(visibleAt,data.water,data.terrain,railCut,road.length||sidewalk.length||data.deck.length?streetFloorCells(road,sidewalk,data.deck):null)}
 }
 function houses(rings:Outline[]):TrimeshData|null{
   const verts:number[]=[], indices:number[]=[]
@@ -121,12 +123,16 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const [,buffer,profile]=await Promise.all([rapierInit??initRapierWithMemoryProbe(()=>R.init()),fetchAsset(manifest.overview.heights.file),readCollisionProfile(globalThis.navigator)])
   const sessionStartedAt=performance.now()
   const overview=new Int16Array(buffer), [left,top,width]=manifest.extent
-  const world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
+  let world=new R.World({x:0,y:cfg.gravity,z:0}), controller=world.createCharacterController(cfg.skin)
   controller.setMaxSlopeClimbAngle(cfg.slope);controller.setMinSlopeSlideAngle(cfg.slope)
   controller.enableAutostep(cfg.step,cfg.stepWidth,false);controller.enableSnapToGround(cfg.snap)
   const shape=new R.Capsule(cfg.height/2-cfg.radius,cfg.radius)
-  const body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0,-500,0))
-  const capsule=world.createCollider(new R.ColliderDesc(shape),body)
+  let body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(0,-500,0))
+  let capsule=world.createCollider(new R.ColliderDesc(shape),body)
+  // Replay (IDOK-1133): colliders are added in a fixed order and every surface is built at once, so the Rapier world
+  // (handles, BVH) is the same on every run. Off in normal play.
+  let ordered=false
+  const byId=<T,>(list:Iterable<T>,key:(item:T)=>string)=>[...list].sort((a,b)=>{const ka=key(a),kb=key(b);return ka<kb?-1:ka>kb?1:0})
   const regions=new Map<Tile,Region>(), mountains=new Map<PeakColliderData,R.Collider>(), failedPeaks=new Set<PeakColliderData>(), modelMountains=new Map<THREE.Object3D,R.Collider[]>(), kinds=new Map<number,Kind>()
   const colliderTris=new Map<number,number>()
   let totalTriangles=0
@@ -324,8 +330,10 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     if(coll)kinds.set(coll.handle,kind)
     return coll
   }
+  let worldSteps=0,stepLog:string[]=[]
   function safeStep(context='step'){
     if(worldLocked)return false
+    worldSteps++;if(ordered&&stepLog.length<400)stepLog.push(context)
     return safeWorldStep(world,body,lastValidBodyPose,context,(ctx,error)=>{
       if(isRapierWorldLockedError(error)){
         markWorldLocked(ctx,error)
@@ -439,7 +447,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         let blocked=true
         if(s<slices){
           const offset=-hx+(s+.5)*stepLen
-          blocked=!!world.intersectionWithShape({x:wx+tx*offset,y:probeCy,z:wz+tz*offset},rot,probe,undefined,undefined,capsule,undefined,landmarkFilter)
+          try{
+            blocked=!!world.intersectionWithShape({x:wx+tx*offset,y:probeCy,z:wz+tz*offset},rot,probe,undefined,undefined,capsule,undefined,landmarkFilter)
+          }catch(error){
+            reportRapierError(error,{subsystem:'rapier-road-barriers'})
+            if(isRapierWorldLockedError(error))markWorldLocked('rapier-road-barriers',error)
+            blocked=false
+          }
         }
         if(!blocked&&runStart<0)runStart=s
         else if(blocked&&runStart>=0){
@@ -494,13 +508,17 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     let changed=false
     let landmarksChanged=false
     const dirtyLandmarkBoxes:{minX:number,maxX:number,minZ:number,maxZ:number}[]=[]
-    for(const [id,spec] of obstacleVolumeSpecs){
+    for(const [id,spec] of ordered?byId(obstacleVolumeSpecs,([id])=>id):obstacleVolumeSpecs){
       if(!obstacleColliders.has(id)){materializeObstacleVolume(spec);changed=true}
     }
     const collisionRadius=Math.min(radiusLimit(),Math.max(256,stream.radius))
     const nearLandmarks=new Set<THREE.Group>()
-    for(const [entry,root] of stream.collisionLandmarks){
-      if(entry.collision==='none'||Math.hypot(east-root.position.x,south-root.position.z)>collisionRadius+entry.sphere[3])continue
+    for(const [entry,root] of ordered?byId(stream.collisionLandmarks,([entry])=>entry.id):stream.collisionLandmarks){
+      const [scx,,scz,sr]=entry.sphere
+      const sa=THREE.MathUtils.degToRad(entry.rotation)
+      const lex=entry.position[0]+scx*Math.cos(sa)+scz*Math.sin(sa)
+      const lez=entry.position[2]-scx*Math.sin(sa)+scz*Math.cos(sa)
+      if(entry.collision==='none'||Math.hypot(east-lex,south-lez)>collisionRadius+sr)continue
       nearLandmarks.add(root);if(landmarks.has(root))continue
       const colliders:R.Collider[]=[]
       let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity
@@ -586,7 +604,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       region.colliders.forEach(remove);region.barrierColliders.forEach(remove);regions.delete(tile);clearScopedFailures(tile);changed=true
     }
     for(const tile of stream.grid.near(east,south,collisionRadius+128)){
-      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=range<=(frame?12:cfg.search)
+      const range=distance(tile),near=range<=Math.min(collisionRadius,radiusLimit()),urgent=ordered||range<=(frame?12:cfg.search)
       let data=stream.loaded.get(tile)
       const region=regions.get(tile)
       if(rescanTrees){
@@ -608,8 +626,8 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const spacing=manifest.overview.step,stride=width/spacing+1,start=(tile.z-top)/spacing*stride+(tile.x-left)/spacing
       const colliders:R.Collider[]=[]
       let barrierColliders:R.Collider[]=[]
-      if(data && (data.gallery || data.tunnel || tile.platformAccess?.length)){
-        for(const [mesh,kind] of [[data.groundMesh,'ground'],[data.gallery,'rail'],[data.tunnel?.fringe,'ground'],[data.tunnel?.floor,'road'],[data.tunnel&&'ghost' in data.tunnel?data.tunnel.ghost:undefined,'road'],[data.tunnel?.portal,'rail'],[data.tunnel?.interior,'rail']] as const){
+      if(data && (data.gallery || data.tunnel || data.peakBore?.fringe || tile.platformAccess?.length)){
+        for(const [mesh,kind] of [[data.groundMesh,'ground'],[data.peakBore?.fringe,'ground'],[data.gallery,'rail'],[data.tunnel?.fringe,'ground'],[data.tunnel?.floor,'road'],[data.tunnel&&'ghost' in data.tunnel?data.tunnel.ghost:undefined,'road'],[data.tunnel?.portal,'rail'],[data.tunnel?.interior,'rail']] as const){
           if(!mesh)continue
           const geometry=mesh.geometry,positions=geometry.getAttribute('position');if(!positions.count)continue
           const indices=geometry.index?Array.from(geometry.index.array):Array.from({length:positions.count},(_,index)=>index)
@@ -624,6 +642,12 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       }else{
         const ground=data?fineField(data):field(256/spacing,(col,row)=>overview[start+row*stride+col]/10)
         const coll=addHeightfield(ground,data?'ground':'overview',`ground:${tile.file}`,[tile.x+128,0,tile.z+128],tile)
+        if(coll)colliders.push(coll)
+      }
+      // Road bores through peaks (peak-bores.ts): their asphalt drives as road, lining and stone portal block.
+      if(data?.peakBore)for(const [mesh,kind] of [[data.peakBore.floor,'road'],[data.peakBore.walls,'rail'],[data.peakBore.stone,'rail']] as const){
+        const positions=mesh.geometry.getAttribute('position');if(!positions.count)continue
+        const coll=addTrimesh(weldedIndexed(Float32Array.from(positions.array),Array.from({length:positions.count},(_,index)=>index)),kind,`peakBore:${kind}:${tile.file}`,[tile.x,0,tile.z],tile)
         if(coll)colliders.push(coll)
       }
       const rings=data?.rings??[]
@@ -658,6 +682,11 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
           if(coll)colliders.push(coll)
         }
       }
+      // zz-edge-structures (IDOK-1201): retaining walls, viaduct edge beams and piers stop walkers and cars like walls
+      if(data?.structures.length){
+        const coll=addTrimesh(weldedIndexed(data.structures,Array.from({length:data.structures.length/3},(_,i)=>i)),'building',`structures:${tile.file}`,[tile.x,0,tile.z],tile)
+        if(coll)colliders.push(coll)
+      }
       const pending=data?surfaces(tile,data,colliders):undefined
       if(urgent&&pending)while(!pending.next().done){}
       regions.set(tile,{colliders,barrierColliders,rings,data,surfaces:urgent?undefined:pending});changed=true
@@ -673,7 +702,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     for(const [peak,collider] of mountains)if(!peaks.colliders.includes(peak)){remove(collider);mountains.delete(peak);changed=true}
     for(const peak of failedPeaks)if(!peaks.colliders.includes(peak))failedPeaks.delete(peak)
-    for(const peak of peaks.colliders){
+    for(const peak of ordered?byId(peaks.colliders,peak=>peak.center.join()):peaks.colliders){
       const near=Math.hypot(east-peak.center[0],south-peak.center[2])<=cfg.peakRadius
       const peakLabel=`peak:${Math.round(peak.center[0])},${Math.round(peak.center[2])}`
       if(!near){
@@ -688,7 +717,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
         else failedPeaks.add(peak)
       }
     }
-    for(const model of peaks.modelPeaks){
+    for(const model of ordered?byId(peaks.modelPeaks,model=>`${model.name}@${model.position.toArray().join()}`):peaks.modelPeaks){
       const near=Math.hypot(east-model.position.x,south-model.position.z)<=cfg.peakRadius
       if(!near){
         clearScopedFailures(model)
@@ -737,7 +766,7 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
   const carWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='building'||k==='rail'||k==='peak'||k==='tree'}
   const bikeWallFilter=(coll:R.Collider)=>{const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
   const bikeRayWallFilter=(coll:R.Collider)=>{if(bridgeSurfaces.has(coll.handle))return false;const k=kinds.get(coll.handle);return k==='landmark'||k==='peak'||k==='rail'||k==='building'||k==='tree'}
-  const canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+  let canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
   const canTrafficPush:typeof canTrafficPushRaw=(...args)=>worldLocked?false:canTrafficPushRaw(...args)
   const landmarkFilter=(coll:R.Collider)=>kinds.get(coll.handle)==='landmark'
   const bridgeSurfaceFilter=(coll:R.Collider)=>bridgeSurfaces.has(coll.handle)
@@ -1006,14 +1035,15 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     const ground=surface(x,z,'ground')
     return !!ground&&Math.abs(ground.y-footY)<1.2&&(wet(x,z)||ground.slope>Math.PI/4)
   }
-  function findFlatGround(east:number,south:number){
+  function findFlatGround(east:number,south:number,opts?:{exclude?:(x:number,z:number)=>boolean,allowEnclosed?:boolean}){
     if(worldLocked)return null
-    type Spot={x:number,y:number,z:number,rule:string,score:number}
+    type Spot={x:number,y:number,floor:number,z:number,rule:string,score:number}
     let best:Spot|null=null,steep:Spot|null=null,enclosed:Spot|null=null
+    const allowEnclosed=opts?.allowEnclosed!==false
     for(const {dx,dz} of unstuckCandidates){const d=Math.hypot(dx,dz);if(d<2)continue
       if(best&&d>=best.score)break
       const x=east+dx,z=south+dz,tile=tileAt(x,z)
-      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
+      if(!withinBounds(x,z)||!tile||!stream.loaded.has(tile)||opts?.exclude?.(x,z)||insideHouse(x,z)||isUnsafeStairwellSpot(x,z,.85))continue
       const deck=surface(x,z,'deck'),walk=deck??surface(x,z,'sidewalk'),paved=walk??surface(x,z,'road'),support=paved??surface(x,z,'ground')
       if(!support||support.slope>cfg.slope||(!deck&&wet(x,z)))continue
       const peak=surface(x,z,'peak');if(peak&&peak.y>support.y+.05)continue
@@ -1021,13 +1051,13 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
       const floor=tread&&tread.slope<=cfg.slope?Math.max(tread.y,support.y):support.y
       const y=floor+cfg.height/2+.055
       if(world.intersectionWithShape({x,y,z},identity,shape,undefined,undefined,capsule))continue
-      const spot={x,y,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
+      const spot={x,y,floor,z,rule:'unstuck-'+(deck?'bridge':walk?'sidewalk':paved?'road':'ground'),score:d+(walk?0:paved?CARRIAGEWAY_PENALTY:UNPAVED_PENALTY)+(!deck&&nearWater(x,z)?SHORE_PENALTY:0)}
       // 复位不落在楼里（IDOK-623）；只有 200 m 内全是室内才退回。
       if((!best||spot.score<best.score)&&insideLandmarkShell(x,floor,z)){if(!enclosed||spot.score<enclosed.score)enclosed=spot;continue}
       if(support.slope>FLAT){if(!steep||spot.score<steep.score)steep=spot;continue}
       if(!best||spot.score<best.score)best=spot
     }
-    return best??steep??enclosed
+    return best??steep??(allowEnclosed?enclosed:null)
   }
   function hasDeck(east:number,south:number){const tile=tileAt(east,south);return !!(tile&&stream.loaded.get(tile)?.deck.length)}
   let gateFooting:R.Collider|null=null
@@ -1267,8 +1297,56 @@ export async function createPhysics(manifest:Manifest,stream:Stream,peaks:PeaksG
     }
     return {blocked:true,reason,normalX:bestNx,normalZ:bestNz,wasOverlapping}
   }
+  /**
+   * Replay (IDOK-1133, docs/replay.md): throw the Rapier world away and rebuild the colliders around (east, south) in a
+   * fixed order. Rapier is only bit-for-bit deterministic for the same build order; streaming adds colliders in network
+   * order, and removals leave handle holes, so two replays of one recording could part by millimetres in the first
+   * frames. From here on sync() keeps the fixed order (sorted landmarks/peaks/volumes, every surface built at once).
+   */
+  function rebuildOrdered(east:number,south:number){
+    if(worldLocked)return false
+    ordered=true
+    const pose=body.translation(),old={world,controller}
+    const autostep=controller.autostepEnabled()?[controller.autostepMaxHeight()??cfg.step,controller.autostepMinWidth()??cfg.stepWidth,controller.autostepIncludesDynamicBodies()??false] as const:undefined
+    const snap=controller.snapToGroundEnabled()?controller.snapToGroundDistance()??cfg.snap:undefined
+    const climb=controller.maxSlopeClimbAngle(),slide=controller.minSlopeSlideAngle(),offset=controller.offset()
+    const slideOn=controller.slideEnabled(),nudge=controller.normalNudgeFactor(),up=controller.up()
+    kinds.clear();sources.clear();thinDecks.clear();bridgeSurfaces.clear();colliderTris.clear();totalTriangles=0;tightBudget=false
+    failedLabels.clear();scopedFailedLabels.clear();failedPeaks.clear()
+    regions.clear();mountains.clear();modelMountains.clear();trunks.clear();landmarks.clear();landmarkBounds.clear();obstacleColliders.clear()
+    lastTreeScanX=Infinity;lastTreeScanZ=Infinity;lastForestLoaded=-1;lastSyncX=Infinity;lastSyncZ=Infinity;lastSyncTileRev=-1;lastSyncLmCount=-1;lastSyncRadius=-1;lastSyncPeaks=-1;lastSyncModels=-1;hasDeferredSurfaces=false;hasPendingRegionUpgrade=false
+    world=new R.World({x:0,y:cfg.gravity,z:0});controller=world.createCharacterController(offset)
+    controller.setUp(up);controller.setMaxSlopeClimbAngle(climb);controller.setMinSlopeSlideAngle(slide);controller.setSlideEnabled(slideOn);controller.setNormalNudgeFactor(nudge)
+    if(autostep)controller.enableAutostep(...autostep);else controller.disableAutostep()
+    if(snap!==undefined)controller.enableSnapToGround(snap);else controller.disableSnapToGround()
+    body=world.createRigidBody(R.RigidBodyDesc.kinematicPositionBased().setTranslation(pose.x,pose.y,pose.z))
+    capsule=world.createCollider(new R.ColliderDesc(shape),body)
+    canTrafficPushRaw=trafficPushGuard(world,capsule,bikeWallFilter,insideHouse)
+    try{old.world.removeCharacterController(old.controller);old.world.free()}catch(error){console.warn('[physics] free old world failed',error)}
+    worldSteps=0;stepLog=[]
+    sync(east,south)
+    safeStep('rebuild')
+    return true
+  }
+  /** Colliders in Rapier's own order (handle, kind, position to 1 mm): the ?verify replay trace compares it between runs. */
+  function orderKey(){
+    const parts:string[]=[]
+    world.colliders.forEach(coll=>{const t=coll.translation();parts.push(`${coll.handle}:${kinds.get(coll.handle)??'-'}:${Math.round(t.x*1000)},${Math.round(t.y*1000)},${Math.round(t.z*1000)}`)})
+    return `${worldSteps}:${stepLog.join(',')}#${parts.join(';')}`
+  }
+  /** Replay: something that will add colliders near (east, south) is still downloading (tile in collision range, landmark). */
+  function collisionPending(east:number,south:number){
+    if((stream.updateLandmarks?.pendingCount()??0)>0)return true
+    const radius=Math.min(radiusLimit(),Math.max(256,stream.radius))
+    for(const tile of stream.grid.near(east,south,radius+128)){
+      if(Math.hypot(Math.max(0,Math.abs(east-tile.x-128)-128),Math.max(0,Math.abs(south-tile.z-128)-128))>radius)continue
+      if(stream.pending.has(tile))return true
+    }
+    return false
+  }
+  registerPhysicsOrder({rebuild:rebuildOrdered,key:orderKey,pending:collisionPending})
   return {
-    world,body,capsule,controller,kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
+    get world(){return world},get body(){return body},get capsule(){return capsule},get controller(){return controller},kinds,sources,sync,safeStep,clear,overlaps,tileAt,hasDeck,surface,groundSurface,sampleKnockdownGround,onBankFoot,coveredWater,waterCeiling,waterOverlap,carOverlap,raycastObstacle,bikePathBlocked,pathBlocked,freeCapsule,wet,insideHouse,insideLandmarkShell,withinBounds,findWalkableSpawn,findFlatGround,findLocalDismount,findLocalMount,findCarDismount,findCarMount,isBlockedAt,isPavedAt,isWetSurfaceAt,probeBikeHull,canTrafficPush,syncObstacleVolume,removeObstacleVolume,getObstacleVolumeIds,resolveObstacleStep,clampCamera,
     fixedSoloLanding,get locked(){return worldLocked},
     guardTrap,
     getCachedBodyPose(){return {x:lastValidBodyPose.x,y:lastValidBodyPose.y,z:lastValidBodyPose.z}},

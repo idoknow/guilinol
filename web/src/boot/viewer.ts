@@ -28,7 +28,8 @@ import type {mountAmbience} from './ambience'
 import type {mountCityUpgrade} from './city-upgrade'
 import type {createDisplay} from './display'
 import type {mountDutyWiring} from './duty-wiring'
-import type {AirportHall, BootLive, Szj, WalkTo, Walker, Xxg} from './live'
+import type {AmbulanceRescue} from '../hospital/rescue'
+import type {AirportHall, BootLive, Hospital, Szj, WalkTo, Walker, Xxg} from './live'
 import type {createTransit} from './transit'
 import type {createContextLoss} from './webgl-context'
 
@@ -55,6 +56,8 @@ export function createViewer(ctx: {
   xxg: Xxg
   szj: Szj
   aptHall: AirportHall
+  hospital: Hospital
+  rescue: AmbulanceRescue
   walkTo: WalkTo
   loadWalker: () => Promise<Walker>
   takeFlight: () => unknown
@@ -67,7 +70,7 @@ export function createViewer(ctx: {
   ambience: () => ReturnType<typeof mountAmbience>
 }) {
   const {scene, camera, renderer, params, manifest, stream, peaks, clock, gfx, rangeStore, stats, live} = ctx
-  const {mifen, qixingPark, xxg, szj, aptHall, walkTo, loadWalker, takeFlight, restoreOpening} = ctx
+  const {mifen, qixingPark, xxg, szj, aptHall, hospital, rescue, walkTo, loadWalker, takeFlight, restoreOpening} = ctx
   const {heli, cityBus, taxiRide, newcomer} = ctx.transit
   const {glGuard, webglWatchdog} = ctx.contextLoss
   const {dutyTraffic, jiefangRailings, dutyOfficers, shizijieSignals} = ctx.duty
@@ -100,6 +103,10 @@ export function createViewer(ctx: {
         get airportHall() {
           return aptHall
         },
+        get hospital() {
+          return hospital
+        },
+        ...(params.has('verify') ? {rescue} : {}),
         get newcomer() {
           return newcomer
         },

@@ -28,6 +28,10 @@ export interface TaxiMap {loadAtlas():Promise<Atlas|undefined>;contains(x:number
 export interface TaxiOptions {
   scene:THREE.Scene; camera:THREE.PerspectiveCamera; walker():Walker|undefined; map():TaxiMap|undefined
   ground(x:number,z:number,hintY?:number):number
+  /** 人脚下的高度（步行用的支撑面：人行道、台阶、桥面），给上下车走位用 */
+  stand(x:number,z:number,hintY:number):number
+  /** 地形（不含桥面、地标）高度，没载入为 undefined：判断路和人是不是同一层 */
+  terrain(x:number,z:number):number|undefined
   surfaceAt(x:number,z:number):readonly number[]|undefined
   /** 传送期间由过场画代替加载雾幕 */
   travel(x:number,z:number,yaw:number,name:string,cover:{view:Veil;signal:AbortSignal}):Promise<boolean>
@@ -47,10 +51,25 @@ export interface TaxiNewcomer {
 }
 
 /** 步行街、校园里车进不来，最远到 400 米外的路边等 */
-const PICKUP_RANGE = 400, GUIDE_FROM = 45, APPROACH = 95, REACH = 7, WAIT_S = 60
-/** 门外站位、座位（车身坐标，车头 −Z，已乘 CAR_SCALE） */
-const OUT = {x:1.5,z:.5}, SEAT = {x:.34,z:.46}
+const PICKUP_RANGE = 400, SNAP_RANGE = 200, GUIDE_FROM = 45, APPROACH = 95, REACH = 7, WAIT_S = 60
+/** 人和路面高差超过这么多就算不同层（桥上 / 桥下） */
+const LAYER = 2.5
+/**
+ * 上下车走位（车身坐标、未乘 CAR_SCALE；车头 −Z，右侧 +X，右后门铰链在 z=.16、后沿 z=.93，向外开）：
+ * HANDLE 门后沿外侧拉门的站位，PULLED 门拉开时退半步，GAP 门和车身之间，SILL 坐在门槛上，SEAT 座位，KERB 下车后站的路边。
+ */
+const HANDLE = {x:1.55,z:1.2}, PULLED = {x:1.62,z:1.38}, GAP = {x:1.38,z:.72}, SILL = {x:.95,z:.6}, SEAT = {x:.34,z:.46}, KERB = {x:2.4,z:.4}
+/** 绕车走的四个角 */
+const SIDE = 1.55, NOSE = -2.75, TAIL = 2.95
+/** 走位速度（米/秒），日常步行 */
+const PACE = 1.5
+/** 上车：转身、拉门、侧身进门、转身坐下、收腿、关门（秒，从走到门边算起） */
+const BOARD = {turn:.35,pull:1.05,step:1.55,sit:2.25,swing:2.85,close:3.45,done:3.65}
+/** 下车：开门、出腿、起身、绕到门后、转身、关门、走到路边 */
+const ALIGHT = {open:.6,swing:1.2,stand:1.9,back:2.5,turn:2.85,close:3.45,walk:4.35}
 const smooth = (t:number)=>{const k = Math.min(1,Math.max(0,t)); return k*k*(3-2*k)}
+const span = (t:number,from:number,to:number)=>smooth((t-from)/(to-from))
+const turnTo = (from:number,to:number,k:number)=>from+Math.atan2(Math.sin(to-from),Math.cos(to-from))*k
 const toast = (text:string)=>window.dispatchEvent(new CustomEvent('walk:toast',{detail:{text,ms:2600}}))
 
 export function createTaxiRide(options:TaxiOptions) {
@@ -68,7 +87,10 @@ export function createTaxiRide(options:TaxiOptions) {
   const a = {x:0,z:0}, b = {x:0,z:0}
   let measure:(()=>number)|undefined
   let yaw = 0, pitch = 0, steer = 0
-  let route:THREE.Vector3[] = [], routeLength = 0, honked = false, cut = true
+  let route:THREE.Vector3[] = [], routeLength = 0, honked = false, cut = true, walkAngle = 0
+  /** 下车后从 KERB 再往外走多少米才到人行道（穿过绿化带、非机动车道） */
+  let walkOut = 0, footY = 0
+  const grip = new THREE.Vector3()
   let transit:ReturnType<typeof taxiTransit>|undefined
   const blocker:Blocker = {x:0,y:0,z:0,yaw:0,halfWidth:.9*CAR_SCALE,halfLength:2.2*CAR_SCALE}
 
@@ -80,6 +102,12 @@ export function createTaxiRide(options:TaxiOptions) {
     const c = Math.cos(yaw), n = Math.sin(yaw)
     return out.set(pos.x+(x*c+z*n)*CAR_SCALE,pos.y+y,pos.z+(-x*n+z*c)*CAR_SCALE)
   }
+
+  /** 车身坐标上的站位，贴地 */
+  const standAt = (spot:{x:number,z:number},out:THREE.Vector3)=>{point(spot.x,spot.z,0,out); out.y = options.stand(out.x,out.z,pos.y); return out}
+  const seatAt = (spot:{x:number,z:number},out:THREE.Vector3)=>point(spot.x,spot.z,.08,out)
+  /** 人在车身坐标里的位置（未乘 CAR_SCALE） */
+  const local = (x:number,z:number)=>{const dx = x-pos.x, dz = z-pos.z, c = Math.cos(yaw), n = Math.sin(yaw); return {x:(dx*c-dz*n)/CAR_SCALE,z:(dx*n+dz*c)/CAR_SCALE}}
 
   // --- 车 ---------------------------------------------------------------------------------------
   function offsetAt(at:number) {
@@ -150,15 +178,40 @@ export function createTaxiRide(options:TaxiOptions) {
       let off = 0; while(off<next.width/2+4&&open(off+.25)) off += .25
       return Math.max(0,off-1)
     }
-    measure = ()=>kerbAt(next.stop)
-    const parked = walker()?.parked('car')??[], base = next.stop
-    let best = base
-    for(const shift of [0,-6,6,-12,12,-18,18]) {
-      const at = base+shift; if(at<8||at>next.length-8) continue
-      onPath(next,at,kerbAt(at),b)
-      if(!parked.some(p=>Math.hypot(p[0]-b.x,p[2]-b.z)<4.6)){best = at; break}
+    // 下车后往外走到哪：路面分类 1 人行道、4 绿化带、5 非机动车道、6 盲道。车停在机动车道边，人穿过绿化带 / 非机动车道走到人行道才算到。
+    // 返回 [分数, 还要往外走的米数]：2 = 7 米内走得到人行道，1 = 门外不在车道上、不掉下去（没有人行道的路），0 = 车道中间、水边或高差太大
+    const kerbScore = (at:number,edge:number):[number,number]=>{
+      const from = edge+KERB.x*CAR_SCALE
+      onPath(next,at,edge,a); let last = options.ground(a.x,a.z,pos.y)
+      for(let more=0;more<=7;more+=.25) {
+        const kinds = kindsAt(at,from+more); onPath(next,at,from+more,b)
+        const foot = options.ground(b.x,b.z,last+.3); if(Math.abs(foot-last)>.45) return [0,0]
+        last = foot
+        if(!kinds) return [1,0]
+        if(kinds.includes(1)||kinds.includes(6)) return [2,more]
+        if(more===0&&!kinds.includes(0)&&!kinds.includes(5)&&!kinds.length) return [1,0]
+        if(!kinds.length||kinds.includes(0)&&!kinds.includes(4)&&!kinds.includes(5)) return [more===0?0:1,0]
+      }
+      return [1,0]
     }
-    next.stop = Math.min(Math.max(best,.5),Math.max(.5,next.length-.5)); kerb = kerbAt(next.stop)
+    const base = next.stop
+    const choose = ()=>{
+      const parked = walker()?.parked('car')??[]
+      let best = base, score = -1, cross = 0
+      for(const shift of [0,-6,6,-12,12,-18,18]) {
+        const at = base+shift; if(at<8||at>next.length-8) continue
+        const edge = kerbAt(at); onPath(next,at,edge,b)
+        if(parked.some(p=>Math.hypot(p[0]-b.x,p[2]-b.z)<4.6)) continue
+        const [rank,more] = kerbScore(at,edge); if(rank>score){score = rank; best = at; cross = more}
+        if(rank===2) break
+      }
+      next.stop = Math.min(Math.max(best,.5),Math.max(.5,next.length-.5)); kerb = kerbAt(next.stop); walkOut = cross
+      return score
+    }
+    // 远处路面还没载入时先按图上路宽停，快到时再量一次
+    const loaded = !!kindsAt(base,lane)
+    choose()
+    measure = loaded?()=>kerbAt(next.stop):()=>{choose(); return kerb}
   }
   function summon(next:RoadPath,from:number,height:number,startSpeed:number) {
     if(!model){model = createTaxiModel(); scene.add(model.root,model.rig.smokeGroup)}
@@ -200,11 +253,16 @@ export function createTaxiRide(options:TaxiOptions) {
     if((phase as Phase)!=='calling') return false
     const again = refusal(player)
     if(!index||again||!player){set('idle'); toast(again||'路网没有载入，请再叫一次'); return false}
-    const foot = player.footPosition, hit = index.nearest(foot.x,foot.z,PICKUP_RANGE)
-    if(!hit){set('idle'); toast('附近没有车能到的路'); return false}
+    // 接驾点必须和人同一层：人在桥上，车不能停到桥下那条路（反过来也一样，桥下本来就不停车）
+    const foot = player.footPosition, level = (x:number,z:number)=>{const y = options.terrain(x,z); return y===undefined||Math.abs(y-foot.y)<LAYER}
+    const hit = index.nearest(foot.x,foot.z,PICKUP_RANGE,level)
+    if(!hit){
+      const below = options.terrain(foot.x,foot.z)
+      set('idle'); toast(below!==undefined&&foot.y-below>LAYER?'桥上不停车，下桥到路边再叫':'附近没有车能到的路'); return false
+    }
     preset = to??options.newcomer?.preset(); ride++; honked = false
     plate = `桂C·D${String(1000+Math.floor(Math.random()*9000))}` // rng:visual
-    summon(index.path(hit,foot.x,foot.z,APPROACH,70),APPROACH,foot.y,8)
+    summon(index.path(hit,foot.x,foot.z,APPROACH,70),APPROACH,options.terrain(hit.x,hit.z)??foot.y,8)
     set('coming')
     onPath(path!,path!.stop,kerb,a)
     if(Math.hypot(a.x-foot.x,a.z-foot.z)>GUIDE_FROM) {
@@ -221,33 +279,37 @@ export function createTaxiRide(options:TaxiOptions) {
   // --- 上车、选点 -------------------------------------------------------------------------------
   function canBoard() {
     const player = walker(); if(phase!=='waiting'||!player||refusal(player)) return false
-    point(OUT.x,OUT.z,0,step)
-    return Math.hypot(player.footPosition.x-step.x,player.footPosition.z-step.z)<REACH
+    point(HANDLE.x,HANDLE.z,0,step)
+    const foot = player.footPosition
+    return Math.hypot(foot.x-step.x,foot.z-step.z)<REACH&&Math.abs(foot.y-pos.y)<1.6
   }
   function board() {
     const player = walker(); if(!canBoard()||!player) return false
-    const from = player.heli.figure.position.clone()
-    point(OUT.x,OUT.z,0,step); step.y = options.ground(step.x,step.z,pos.y)
-    // 人在车左侧就从车尾绕过去，不穿车
-    const local = (from.x-pos.x)*Math.cos(yaw)-(from.z-pos.z)*Math.sin(yaw)
-    route = [from]
-    if(local<.9) route.push(point(-1.5,2.95,0,new THREE.Vector3()),point(1.5,2.95,0,new THREE.Vector3()))
-    route.push(step.clone())
-    for(const p of route.slice(1)) p.y = options.ground(p.x,p.z,pos.y)
-    routeLength = 0; for(let i=1;i<route.length;i++) routeLength += route[i].distanceTo(route[i-1])
+    const from = player.heli.figure.position.clone(), me = local(from.x,from.z)
+    // 走到右后门后沿外侧：在车左边就绕车头或车尾（哪头近走哪头），在右边就贴着车身顺车头方向走过去
+    const corners:{x:number,z:number}[] = []
+    if(me.x<SIDE-.35) {
+      const end = me.z<(NOSE+TAIL)/2?NOSE:TAIL, beyond = end===NOSE?me.z<NOSE:me.z>TAIL
+      if(!beyond) corners.push({x:-SIDE,z:end})
+      corners.push({x:SIDE,z:end})
+    } else if(Math.abs(me.z-HANDLE.z)>1.5) corners.push({x:Math.min(Math.max(me.x,SIDE),SIDE+1.2),z:Math.min(Math.max(me.z,NOSE),TAIL)})
+    route = [from,...corners.map(c=>standAt(c,new THREE.Vector3())),standAt(HANDLE,new THREE.Vector3())]
+    routeLength = 0; for(let i=1;i<route.length;i++) routeLength += Math.hypot(route[i].x-route[i-1].x,route[i].z-route[i-1].z)
+    walkAngle = player.heli.figure.rotation.y
     ui.hide(); stopGuide(); player.passenger.board('taxi'); cut = true; set('boarding')
     return true
   }
   function along(points:THREE.Vector3[],metres:number,out:THREE.Vector3) {
     for(let i=1;i<points.length;i++) {
       const l = points[i].distanceTo(points[i-1])
+      if(l<1e-3&&i<points.length-1) continue
       if(metres<=l||i===points.length-1){
         out.lerpVectors(points[i-1],points[i],l?Math.min(1,metres/l):1)
         return Math.atan2(points[i].x-points[i-1].x,points[i].z-points[i-1].z)
       }
       metres -= l
     }
-    return yaw
+    return walkAngle
   }
   function openMap() {
     set('picking')
@@ -258,22 +320,23 @@ export function createTaxiRide(options:TaxiOptions) {
     const waived = !tour&&!!options.newcomer?.freeRide(), free = tour||waived
     map.pick({origin:here,preset,
       snap(x,z,reach) {
-        const hit = index.nearest(x,z,Math.max(60,reach)); if(!hit) return null
-        const metres = taxiDistance(here.x,here.z,hit.x,hit.z), fare = free?0:taxiFare(metres)
-        const short = !free&&taxiBalance()<fare, near = metres<150
-        return {x:hit.x,z:hit.z,name:hit.name||'无名路',ok:!short&&!near,
-          meta:near?'就在附近':`${(metres/1000).toFixed(1)} 公里${waived?` · 新手首单免费`:free?'':` · ¥${fare}`}${short?' · 余额不足':''}`}
+        // 只停车行路路边：点在步行区、非机动车道、水面上，就落到最近车行路靠这一侧的路沿；再远就算到不了
+        const hit = index.nearest(x,z,Math.max(SNAP_RANGE,reach)); if(!hit) return null
+        const edge = index.kerbSide(hit,x,z), metres = taxiDistance(here.x,here.z,edge.x,edge.z), fare = free?0:taxiFare(metres)
+        const short = !free&&taxiBalance()<fare, near = metres<150, off = Math.round(Math.hypot(edge.x-x,edge.z-z))
+        return {x:edge.x,z:edge.z,name:hit.name||'无名路',ok:!short&&!near,
+          meta:near?'就在附近':`${(metres/1000).toFixed(1)} 公里${waived?` · 新手首单免费`:free?'':` · ¥${fare}`}${off>30?` · 离所选处 ${off} 米`:''}${short?' · 余额不足':''}`}
       },
       go(choice) {
         if(phase!=='picking') return
         const metres = taxiDistance(here.x,here.z,choice.x,choice.z)
         target = {x:choice.x,z:choice.z,name:choice.name,fare:free?0:taxiFare(metres),meta:choice.meta,waived}
-        set('depart'); sound.door(false)
+        set('depart')
       },
       cancel(){if(phase==='picking') stepOut()},
     })
   }
-  function stepOut(){set('alighting'); sound.door(true)}
+  function stepOut(){set('alighting')}
 
   // --- 开走、过场、到站 -------------------------------------------------------------------------
   async function go() {
@@ -286,8 +349,9 @@ export function createTaxiRide(options:TaxiOptions) {
     try {
       await view.covered
       if(stale()) return
-      const hit = index.nearest(to.x,to.z,40), from = {x:anchor.x,z:anchor.z}
-      const line = hit&&index.path(hit,from.x,from.z,40,70)
+      const hit = index.nearest(to.x,to.z,40)
+      // 乘客落在所选那一侧（分幅路按靠右行驶定）
+      const line = hit&&index.path(hit,to.x,to.z,40,70)
       let landed = false
       if(hit&&line) {
         // 落在行车方向右侧的路边
@@ -306,7 +370,7 @@ export function createTaxiRide(options:TaxiOptions) {
       anchor.copy(now.footPosition)
       // 落点可能被挪了几米，车按人的实际位置重新找路边
       const real = index.nearest(anchor.x,anchor.z,60)
-      summon(real?index.path(real,anchor.x,anchor.z,40,70):line!,26,anchor.y,9)
+      summon(real?index.path(real,anchor.x,anchor.z,40,70):line!,26,(real&&options.terrain(real.x,real.z))??anchor.y,9)
       now.passenger.board('taxi'); cut = true; set('arriving'); draw(0,false); frame(0,now)
       if(to.fare) {if(chargeTaxi(to.fare,`${session}-${id}`)) sound.paid(); else toast('扣费没有成功，这趟免单')}
       options.newcomer?.arrived(!!to.waived)
@@ -356,16 +420,34 @@ export function createTaxiRide(options:TaxiOptions) {
       if(gap>25) clock = Math.max(0,clock-dt*.75)
       if(clock>WAIT_S||gap>PICKUP_RANGE+120){toast('等太久，车先走了'); cancel()}
     } else if(phase==='boarding') {
-      const walking = routeLength/3.2, t = clock-walking
-      model!.setDoor(smooth((clock-walking+.45)/.45)*(1-smooth((t-.95)/.4)))
-      if(clock-dt<walking-.45&&clock>=walking-.45||clock-dt<=0&&walking<.45) sound.door(true)
-      if(t<0) {const angle = along(route,clock*3.2,step); passengerSeat.pose('taxi',step,angle,'walk',dt,false)}
-      else {
-        const k = smooth(t/.75); point(SEAT.x,SEAT.z,.08,seat); point(OUT.x,OUT.z,0,step); step.y = route[route.length-1].y
-        anchor.copy(step); step.lerp(seat,k); passengerSeat.pose('taxi',step,yaw+Math.PI,k>.35?'sit':'walk',dt,k>=1)
+      // 走到门后 → 转身面向车 → 拉门（手在把手上，人随门退半步）→ 侧身进门 → 背对座位坐下 → 收腿转正 → 关门
+      const walking = routeLength/PACE, t = clock-walking, faceIn = yaw-Math.PI/2, faceOut = yaw+Math.PI/2, faceFwd = yaw+Math.PI
+      let door = 0, reach = false
+      if(t<0) {walkAngle = along(route,clock*PACE,step); passengerSeat.pose('taxi',step,walkAngle,'walk',dt,false)}
+      else if(t<BOARD.pull) {
+        const k = span(t,BOARD.turn,BOARD.pull); door = k; reach = t>BOARD.turn*.6
+        standAt(HANDLE,step); standAt(PULLED,seat); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,turnTo(walkAngle,faceIn,span(t,0,BOARD.turn)),'idle',dt,false)
+      } else if(t<BOARD.step) {
+        door = 1; standAt(PULLED,step); standAt(GAP,seat); step.lerp(seat,span(t,BOARD.pull,BOARD.step))
+        passengerSeat.pose('taxi',step,faceIn,'walk',dt,false)
+      } else if(t<BOARD.sit) {
+        door = 1; const k = span(t,BOARD.step,BOARD.sit); standAt(GAP,step); seatAt(SILL,seat); step.lerp(seat,k)
+        // 背对座位：经车尾方向转半圈
+        passengerSeat.pose('taxi',step,faceIn+Math.PI*k,k>.45?'sit':'idle',dt,false)
+      } else if(t<BOARD.swing) {
+        door = 1; const k = span(t,BOARD.sit,BOARD.swing); seatAt(SILL,step); seatAt(SEAT,seat); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,turnTo(faceOut,faceFwd,k),'sit',dt,false)
+      } else {
+        door = 1-span(t,BOARD.swing,BOARD.close); reach = t<BOARD.close
+        seatAt(SEAT,step); passengerSeat.pose('taxi',step,faceFwd,'sit',dt,t>=BOARD.close)
       }
+      if(t>=BOARD.swing) anchor.copy(standAt(KERB,seat))
+      if(model) {model.setDoor(door); if(reach) player.heli.arms.right(model.handle(grip))}
+      if(clock-dt<walking+BOARD.turn&&clock>=walking+BOARD.turn) sound.door(true)
+      if(clock-dt<walking+BOARD.close&&clock>=walking+BOARD.close) sound.door(false)
       draw(dt,true); frame(dt,player)
-      if(t>1.5){sound.door(false); openMap()}
+      if(t>BOARD.done) openMap()
     } else if(phase==='picking') {
       draw(dt,true); passengerSeat.pose('taxi',anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
     } else if(phase==='depart') {
@@ -376,16 +458,44 @@ export function createTaxiRide(options:TaxiOptions) {
       passengerSeat.pose('taxi',anchor,yaw+Math.PI,'sit',dt,true); frame(dt,player)
       if(there&&!transit) stepOut()
     } else if(phase==='alighting') {
-      model!.setDoor(smooth(clock/.45)*(1-smooth((clock-1.7)/.4)))
-      point(SEAT.x,SEAT.z,.08,seat); point(OUT.x,OUT.z,0,step); step.y = options.ground(step.x,step.z,pos.y)
-      const out = smooth((clock-.4)/.7), away = smooth((clock-1.1)/.6)
-      // 下车后往路边再走两步，给车让出来
-      if(away>0) {point(OUT.x+1.1,OUT.z+.2,0,seat); seat.y = options.ground(seat.x,seat.z,pos.y); if(Math.abs(seat.y-step.y)<.5) step.lerp(seat,away)}
-      else step.lerpVectors(seat,step,out)
-      passengerSeat.pose('taxi',step,yaw+Math.PI/2,out<.4?'sit':'walk',dt,clock<.4)
+      // 开门 → 出腿转向门外 → 起身站到门和车身之间 → 绕到门后 → 转身关门 → 顺车头方向走到路边
+      const t = clock, faceIn = yaw-Math.PI/2, faceOut = yaw+Math.PI/2, faceFwd = yaw+Math.PI
+      let door = 1, reach = false, done = false
+      if(t<ALIGHT.open) {
+        door = span(t,0,ALIGHT.open); reach = true
+        seatAt(SEAT,step); passengerSeat.pose('taxi',step,faceFwd,'sit',dt,t<.15)
+      } else if(t<ALIGHT.swing) {
+        const k = span(t,ALIGHT.open,ALIGHT.swing); seatAt(SEAT,step); seatAt(SILL,seat); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,turnTo(faceFwd,faceOut,k),'sit',dt,false)
+      } else if(t<ALIGHT.stand) {
+        const k = span(t,ALIGHT.swing,ALIGHT.stand); seatAt(SILL,step); standAt(GAP,seat); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,faceOut,k>.55?'idle':'sit',dt,false)
+      } else if(t<ALIGHT.back) {
+        const k = span(t,ALIGHT.stand,ALIGHT.back); standAt(GAP,step); standAt(PULLED,seat)
+        const angle = Math.atan2(seat.x-step.x,seat.z-step.z); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,turnTo(faceOut,angle,Math.min(1,k*3)),'walk',dt,false); walkAngle = angle
+      } else if(t<ALIGHT.close) {
+        // 转身面向车，推门关上，人跟着门往前半步
+        const k = span(t,ALIGHT.turn,ALIGHT.close); door = 1-k; reach = t>ALIGHT.back+.2
+        standAt(PULLED,step); standAt(HANDLE,seat); step.lerp(seat,k)
+        passengerSeat.pose('taxi',step,turnTo(walkAngle,faceIn,span(t,ALIGHT.back,ALIGHT.turn)),'idle',dt,false)
+      } else {
+        door = 0; standAt(HANDLE,step); standAt({x:KERB.x+walkOut/CAR_SCALE,z:KERB.z},seat)
+        const walkEnd = ALIGHT.close+Math.max(ALIGHT.walk-ALIGHT.close,step.distanceTo(seat)/PACE)
+        const k = (t-ALIGHT.close)/(walkEnd-ALIGHT.close), angle = Math.atan2(seat.x-step.x,seat.z-step.z)
+        // 跨路沿、上绿化带按台阶走上去：高度跟着地面变，但每秒最多 2.5 米，不一帧跳上去
+        step.lerp(seat,Math.min(1,k)); if(t-dt<ALIGHT.close) footY = step.y
+        const y = options.stand(step.x,step.z,footY); if(Math.abs(y-footY)<.5) footY += THREE.MathUtils.clamp(y-footY,-dt*2.5,dt*2.5)
+        step.y = footY
+        passengerSeat.pose('taxi',step,t<ALIGHT.close+.25?turnTo(faceIn,angle,span(t,ALIGHT.close,ALIGHT.close+.25)):turnTo(angle,faceFwd,span(t,walkEnd-.35,walkEnd+.15)),k<1?'walk':'idle',dt,false)
+        done = t>walkEnd+.15
+      }
+      if(model) {model.setDoor(door); if(reach) player.heli.arms.right(model.handle(grip))}
+      if(clock-dt<=0&&clock>0) sound.door(true)
+      if(clock-dt<ALIGHT.close&&clock>=ALIGHT.close) sound.door(false)
       draw(dt,true); frame(dt,player)
-      if(clock>2.1) {
-        sound.door(false); const at = step.clone()
+      if(done) {
+        const at = step.clone()
         preset = target = undefined; set('leaving'); passengerSeat.alight('taxi',at); player.face(yaw,.2)
       }
     } else if(phase==='leaving') {

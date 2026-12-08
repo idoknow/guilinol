@@ -143,6 +143,8 @@ def bridge_tiles(bounds, sample, routes=(), raised=(), plans=None, west_portal=N
         tags = way.get('tags', {})
         if way['type'] != 'way' or 'highway' not in tags:
             continue
+        if tags['highway'] in ('proposed', 'abandoned', 'razed'):
+            continue   # not built (群力大桥, IDOK-1201); fixes/zz-deck-removals drops it from published packs
         if tags.get('bridge', 'no') == 'no' and way['id'] not in station_footbridge.STAIRS:
             continue
         if f"way/{way['id']}" in replaced or way['id'] in STAIRS:

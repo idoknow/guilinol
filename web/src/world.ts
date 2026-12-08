@@ -11,7 +11,8 @@ import {ensureShardForTile,hasShardForTile} from './city-upgrade/state'
 import {buildTileFacadeDetails} from './city-upgrade/facade-details'
 import {loadStreetGeometry} from './street-loader'
 import type {StationPavingStyle,Streets} from './street-worker'
-import {bridgeGeometry} from './look/bridge'
+import {hydrateTileGeometry} from './world-parts'
+import {bridgeGeometry,withStructures} from './look/bridge'
 import {setBakedFixes} from './baked-fixes'
 import {openYangqiaoChannel,yangqiaoDeck,type YangqiaoDeckBake} from './yangqiao-deck'
 import {look} from './look/config'
@@ -20,8 +21,10 @@ import {countryside,setupCountryside,touchesCountryside} from './look/countrysid
 import {urbanGround} from './look/urban-ground'
 import {bluestoneUrbanGround} from './look/bluestone'
 import {chunkWater, farWater} from './look/water'
+import {buildTileWaterfrontGroundcover} from './look/groundcover'
 import type {TileBatchInput} from './batch'
 import type {Peaks} from './peaks'
+import {peakBoreGeometry} from './peak-bores'
 import {cutPortalStreets,cutStairwellStreets,getRegisteredShizijieUnderground,groundStairwellsReady,joinPortalRoads,tunnelGeometry,type GroundCutout,type ShizijieUnderpass,type Tunnel} from './tunnels'
 import {freezeStatic} from './static-freeze'
 
@@ -466,7 +469,7 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   const positions = new Int16Array(buffer,offset,vertices*3); offset+=vertices*6
   const normals = new Int8Array(buffer,offset,vertices*3); offset+=vertices*3
   const indices = new Uint32Array(buffer.slice(offset,offset+count*4)); offset+=count*4
-  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,[number[],number[]]?,YangqiaoDeckBake?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
+  const [solids,paths,thinIndices=[],packedAsphalt=[],rails=[],signs=[],railCuts=[],walkFloors=[],deckRepair,yangqiaoBake,structureCm]:[Building[],Streets,number[]?,number[]?,import('./railways').RailSection[]?,import('./railways').CrossingSign[]?,[number,number][]?,Building[]?,([number[],number[]]|null)?,(YangqiaoDeckBake|null)?,(number[]|null)?]=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,offset,collision))); offset+=collision
   const rings=Array.isArray(walkFloors) && walkFloors.length ? solids.concat(walkFloors) : solids
   const end = offset+imageBytes, tail = end+triangles*18, extra = buffer.byteLength-tail
   if(extra!==0 && extra!==8450) throw Error('Invalid GL04 sections')
@@ -474,13 +477,15 @@ function unpackDetail(tile:Tile,buffer:ArrayBuffer){
   // World data fixes (pipeline/fixes/, IDOK-931/1052/1056) are baked into the pack; the client reads the results.
   const deck=packedDeck,thin=new Set(thinIndices),asphalt=packedAsphalt
   const underlay = extra ? new Int16Array(buffer.slice(tail)) : terrain
-  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
+  // zz-edge-structures (collision element 10, cm): walls, edge beams and piers under high street edges (IDOK-1201)
+  const structures = structureCm?.length ? Float32Array.from(structureCm,value=>value/100) : new Float32Array(0)
+  return {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair:deckRepair??undefined,yangqiaoBake:yangqiaoBake??undefined,structures,deckLine:paths[27],rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}
 }
 
 
 export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promise<void>, tunnels?:Tunnel[], groundCutouts?:GroundCutout[], underpass?:ShizijieUnderpass) {
   const shardReady = ensureShardForTile(tile.x,tile.z)
-  const buffer=await readDetailBuffer(tile,signal)
+  const [buffer]=await Promise.all([readDetailBuffer(tile,signal),hydrateTileGeometry(tile)])
   if(parseSlot) await parseSlot()
   signal.throwIfAborted()
   let parsed:ReturnType<typeof unpackDetail>
@@ -490,7 +495,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     await evictCorruptWorldAsset(tile.file)
     throw error
   }
-  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
+  const {vertices,terrain,underlay,water,paths,rings,thin,deck,deckRepair,yangqiaoBake,structures,deckLine,rails,signs,railCuts,offset,end,indices,positions,normals,asphalt}=parsed
   const sample = (col:number,row:number)=>{
     const index = row*65+col
     return underlay[index]/10
@@ -511,7 +516,7 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   })
   for(const [,topLevel] of rings) if(topLevel/10+8>maxY) maxY = topLevel/10+8
   const heights = geometry.getAttribute('position')
-  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck)
+  const streets = await loadStreetGeometry(paths,step,heights,rails,signs,railCuts,tile.stationPaving,tile.roadbeds,[tile.x,tile.z],deckLine,deck,signal)
   if(tunnels)joinPortalRoads(tile,tunnels,[streets.road,streets.sidewalk,...(streets.surface?[streets.surface.getAttribute('position').array as Float32Array]:[])])
   if(tunnels)cutPortalStreets(tile,tunnels,streets)
   await groundStairwellsReady
@@ -567,6 +572,9 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     if('lining' in tunnel)group.add(tunnel.floor,tunnel.portal,tunnel.interior)
     else group.add(...Object.values(tunnel).filter((m):m is THREE.Mesh<THREE.BufferGeometry,THREE.Material>=>Boolean(m)&&m!==northLining))
   }
+  const peakBore=tunnels?.length?peakBoreGeometry(tile,tunnels,geometry):null
+  if(peakBore)group.add(...peakBore.meshes)
+  if(peakBore?.fringe){peakBore.fringe.material=material;group.add(peakBore.fringe)}
   const terrainLevel=(lx:number,lz:number)=>{
     const col=Math.min(segments-1,Math.max(0,Math.floor(lx/step))),row=Math.min(segments-1,Math.max(0,Math.floor(lz/step))),at=row*stride+col
     const u=lx/step-col,v=lz/step-row,a=heights.getY(at),b=heights.getY(at+1),c=heights.getY(at+stride),d=heights.getY(at+stride+1)
@@ -592,10 +600,10 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
   // worker-7-bridge-decks: the deck repair triangles come with the tile (collision element 8).
   const repairedDeck = bakedDeckRepair(deck,thin,deckRepair)
   const {deck:activeDeck,thin:activeThin,asphalt:activeAsphalt,pavedTops,flushEnds}=yangqiaoDeck(tile,repairedDeck?.deck??deck,repairedDeck?.thin??thin,asphalt,streets,terrainLevel,yangqiaoBake)
-  const bridge = activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null
+  const bridge = withStructures(activeDeck.length ? bridgeGeometry(activeDeck,activeThin,activeAsphalt,pavedTops,flushEnds) : null,structures)
   const batch:TileBatchInput = {
     tile, minY, maxY, midY:heights.getY(segments/2*(stride+1)),
-    walls, facadeDetails, pond:pond?.positions ?? null, bridge,
+    walls, facadeDetails, pond:pond?.positions ?? null, pondDepth:pond?.depths ?? null, bridge,
     streetSurface:streets.surface,
     streetLining:northLining?.geometry,
     galleryLining,
@@ -609,10 +617,14 @@ export async function detail(tile:Tile, signal:AbortSignal, parseSlot?:()=>Promi
     parked:streets.parked,
   }
   const surfaceAt = buildSurfaceLookup(tile, paths)
+  const groundcover = buildTileWaterfrontGroundcover(tile.x, tile.z, segments, step, water, underlay, terrainLevel, surfaceAt)
+  if (groundcover) group.add(groundcover.group)
   return {
-    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,streets,batch,tunnel,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
+    group,groundMesh,gallery,terrain,underlay,water,rings:physicalBuildingRings(tile,activeRings),deck:activeDeck,thin:activeThin,structures,streets,batch,tunnel,peakBore,surfaceAt,cityUpgradeRaw,railCutVertices:new Set(railCuts.map(([index])=>index)),
     dispose(){
+      groundcover?.dispose()
       gallery?.geometry.dispose();galleryLining?.dispose()
+      peakBore?.dispose()
       if(tunnel){
         for(const mesh of Object.values(tunnel))if(mesh){
           mesh.geometry.dispose()

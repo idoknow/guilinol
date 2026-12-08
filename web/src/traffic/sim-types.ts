@@ -1,3 +1,4 @@
+import type {BakedJunction} from './junction-data.ts'
 import type {QuietZonePolygon} from '../game/quiet-zones.ts'
 import type {CityWeather} from './city-flow-profile.ts'
 import type {Solid} from './contact.ts'
@@ -42,6 +43,8 @@ export type Graph = {
   lanes: Lane[]
   walks: [number, number, number, number?, number[]?][]
   signals: Signal[]
+  /** IDOK-1161: junction records baked by pipeline/traffic_rules.py (stop lines, connectors). */
+  junctions?: BakedJunction[]
   quiet?: readonly QuietZonePolygon[]
 }
 export type SurfaceLookup = (x: number, z: number) => readonly number[] | undefined
@@ -299,6 +302,16 @@ export type Actor = {
   hornCount?: number
   officerWarningSince?: number
   blinker?: BlinkerMode
+  /** IDOK-1162: turn indicator of core-driven cars (renderer placeholder; look = IDOK-1160). */
+  indicator?: 'none' | 'left' | 'right' | 'hazard'
+  /** IDOK-1162: brake light (core-driven cars; renderer placeholder). */
+  brake?: boolean
+  /** IDOK-1162: core intent (cruise/follow/signal/yield/laneChange/uturn/stop/crosswalk/turn). */
+  coreIntent?: string
+  /** IDOK-1164: id of the rt (server) vehicle this actor shows; unset = driven locally. */
+  remote?: number
+  /** IDOK-1164: fixed appearance draw for rt vehicles (same model and paint on every client). */
+  variantSeed?: readonly [number, number]
   lookAtOfficer?: boolean
   pullOverTargetDodge?: number
   pullOverTargetLocalZ?: number
@@ -316,6 +329,8 @@ export type Actor = {
   ticketReceiveAnimElapsed?: number
   postTicketSlowUntil?: number
   ghostPassUntil?: number
+  /** Core crossing walker on a crosswalk or mid-block crossing (on the carriageway by right), IDOK-1163. */
+  onCrossing?: boolean
   headOnPass?: {other: Actor; dir: 1 | -1}
   /** IDOK-676: lane side a fleeing rider keeps to; whether it stands for the officer; whether `dodge` carries `encroachOffset` (pulled over). */
   fleeSide?: -1 | 1

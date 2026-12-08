@@ -1,14 +1,12 @@
 // Types for lib/bus-fleet.mjs (IDOK-853 authoritative bus fleet, shared by rt and the offline client).
 
+import {createSignalPlan, type SignalGroupPlan, type SignalSpec} from './traffic-core/signals.mjs'
+
 export type BusFleetMotion = 'cruising' | 'approaching' | 'dwelling' | 'signal_wait' | 'traffic_wait' | 'player_wait'
 export type BusFleetDoorPhase = 'closed' | 'opening' | 'open' | 'closing'
 
-export interface BusSignalSpec {
-  node: number
-  group?: number
-  offset: number
-  phases: {lanes: number[]; green: number; yellow: number; allRed?: number}[]
-}
+export type BusSignalSpec = SignalSpec | SignalGroupPlan
+export type BusSignalPlans = readonly BusSignalSpec[] | {version?: string; plans: readonly SignalGroupPlan[]}
 
 export interface BusFleetLine {
   readonly index: number
@@ -61,6 +59,8 @@ export interface BusFleetContext {
 
 export interface BusFleet {
   readonly key: string
+  /** Signal programme version the fleet stops for (lib/signal-plans.json); part of `key`. */
+  readonly signalVersion: string | null
   readonly lines: readonly BusFleetLine[]
   readonly buses: readonly BusFleetBus[]
   readonly byId: ReadonlyMap<string, BusFleetBus>
@@ -87,9 +87,10 @@ export declare const BUS_MOTION: readonly BusFleetMotion[]
 export declare const DOOR_PHASES: readonly BusFleetDoorPhase[]
 export declare function loopSec(route: {headwaySec: number; busCount: number}): number
 export declare function scheduledS(line: BusFleetLine, slot: number, epochSec: number): number
-export declare function createSignalPlan(specs?: readonly BusSignalSpec[]): {size: number; color(node: number, lane: number, time: number): 'green' | 'yellow' | 'red' | null}
+export {createSignalPlan}
+export declare function signalPlanList(data: BusSignalPlans): readonly BusSignalSpec[]
 export declare function fleetKey(dataset: {routes?: readonly unknown[]}): string
-export declare function createBusFleet(dataset: unknown, signalSpecs: readonly BusSignalSpec[], epochSec: number): BusFleet
+export declare function createBusFleet(dataset: unknown, signalSpecs: BusSignalPlans, epochSec: number): BusFleet
 export declare function encodeBus(bus: BusFleetBus): number[]
 export declare function decodeBus(row: unknown): DecodedBus | null
 export declare function fleetAdminState(fleet: BusFleet, epochSec: number): unknown

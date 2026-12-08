@@ -30,7 +30,7 @@ SPAN = 23.0              # m between piers
 FASCIA = 1.2             # the client draws the deck edge this deep (pipeline/vessel-bounds.json bridgeDepth)
 CAP = 1.2                # pier cap depth below the fascia
 PARAPET = (1.1, .35)     # height, thickness (m)
-OUTSET = .1              # outer face beyond the packed deck edge (in front of the client's 1.2 m fascia)
+OUTSET = .18             # outer face beyond the packed deck edge (cleanly wraps the client's 1.2 m fascia on curves)
 GIRDER = 1.45            # edge beam depth below the deck top (box girder 1.4 m)
 MIN_CLEAR = 2.6          # no pier where the deck soffit is lower than this above the ground
 COLORS = dict(parapet=(188, 186, 178), pier=(168, 166, 158), cap=(176, 174, 166))
@@ -119,24 +119,35 @@ def deck_edges(tiles, decks):
 
 
 def chains(edges):
-    """Join open edges that share end points into polylines (lists of (x, y, z)), each with its inward normal side."""
+    """Join open edges that share end points (undirected, regardless of triangle winding) into continuous polylines."""
     key = lambda p: (round(p[0]*20), round(p[2]*20))
-    nxt = {}
-    for deck, a, c, inward in edges:
-        nxt.setdefault(key(a), []).append((deck, a, c, inward))
+    adj = {}
+    for idx, (deck, a, c, inward) in enumerate(edges):
+        adj.setdefault((deck.id, key(a)), []).append((idx, a, c, inward))
+        adj.setdefault((deck.id, key(c)), []).append((idx, c, a, inward))
     used, out = set(), []
-    for deck, a, c, inward in edges:
-        if id(a) in used:
+    for idx, (deck, a, c, inward) in enumerate(edges):
+        if idx in used:
             continue
-        line, side = [a, c], inward
-        used.add(id(a))
+        used.add(idx)
+        line = [a, c]
+        # Extend forward from line[-1]
         while True:
-            options = [e for e in nxt.get(key(line[-1]), []) if id(e[1]) not in used and e[0] is deck]
+            options = [e for e in adj.get((deck.id, key(line[-1])), []) if e[0] not in used]
             if not options:
                 break
-            used.add(id(options[0][1]))
-            line.append(options[0][2])
-        out.append((deck, np.array(line), side))
+            e_idx, _, nxt_pt, _ = options[0]
+            used.add(e_idx)
+            line.append(nxt_pt)
+        # Extend backward from line[0]
+        while True:
+            options = [e for e in adj.get((deck.id, key(line[0])), []) if e[0] not in used]
+            if not options:
+                break
+            e_idx, _, prev_pt, _ = options[0]
+            used.add(e_idx)
+            line.insert(0, prev_pt)
+        out.append((deck, np.array(line), inward))
     return out
 
 
@@ -151,11 +162,64 @@ def deck_cover(tiles):
     return STRtree(shapes), shapes
 
 
+def simplify_3d(line, deck, xy_tol=.05, y_tol=.02, max_seg=12.0):
+    """Simplify a 3D polyline preserving both horizontal and vertical deck curve accuracy, then cap segment length."""
+    line = np.asarray(line, dtype=np.float64)
+    n = len(line)
+    if n < 2:
+        return line[:, ::2], line[:, 1]
+    keep = {0, n - 1}
+    stack = [(0, n - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        p0, p1 = line[i], line[j]
+        seg_xz = p1[::2] - p0[::2]
+        seg_len2 = float(seg_xz[0]**2 + seg_xz[1]**2)
+        mid = line[i + 1:j]
+        if seg_len2 < 1e-9:
+            t = np.zeros(len(mid))
+        else:
+            t = np.clip(((mid[:, 0] - p0[0])*seg_xz[0] + (mid[:, 2] - p0[1])*seg_xz[1])/seg_len2, 0.0, 1.0)
+        proj_x = p0[0] + t*seg_xz[0]
+        proj_z = p0[2] + t*seg_xz[1]
+        proj_y = p0[1] + t*(p1[1] - p0[1])
+        xy_err = np.hypot(mid[:, 0] - proj_x, mid[:, 2] - proj_z)
+        y_err = np.abs(mid[:, 1] - proj_y)
+        score = np.maximum(xy_err/xy_tol, y_err/y_tol)
+        k = int(np.argmax(score))
+        if score[k] > 1.0:
+            idx = i + 1 + k
+            keep.add(idx)
+            stack.append((i, idx))
+            stack.append((idx, j))
+    kept = line[sorted(keep)]
+    # Subdivide any segment longer than max_seg so vertical curves and ground sampling stay tight.
+    out_xz = [kept[0, ::2]]
+    out_y = [float(kept[0, 1])]
+    for k in range(len(kept) - 1):
+        a, c = kept[k], kept[k + 1]
+        dist = float(np.hypot(c[0] - a[0], c[2] - a[2]))
+        steps = max(1, int(np.ceil(dist/max_seg)))
+        for s_idx in range(1, steps + 1):
+            frac = s_idx/steps
+            px = a[0] + (c[0] - a[0])*frac
+            pz = a[2] + (c[2] - a[2])*frac
+            if s_idx == steps:
+                py = float(c[1])
+            else:
+                py = float(deck.height(deck.line.project(Point(px, pz))))
+            out_xz.append(np.array([px, pz]))
+            out_y.append(py)
+    return np.asarray(out_xz, dtype=np.float64), np.asarray(out_y, dtype=np.float64)
+
+
 def parapets(b, decks, tiles):
-    """A 1.1 m wall along every open side of the packed decks; none across the deck ends, where they meet a road, and
+    """A 1.1 m continuous wall along every open side of the packed decks; none across any deck end/merge, and
     none where another deck carries on beyond the edge (overlapping decks at a branch)."""
-    from shapely.geometry import LineString as Line
     tree, shapes = deck_cover(tiles)
+    deck_ends = [Point(*end) for d in decks for end in (d.line.coords[0], d.line.coords[-1])]
 
     def on_deck(x, z):
         here = Point(x, z)
@@ -164,45 +228,74 @@ def parapets(b, decks, tiles):
     for deck, line, _ in chains(deck_edges(tiles, decks)):
         if len(line) < 2:
             continue
-        flat = Line(line[:, ::2]).simplify(.1)
-        pts = np.array(flat.coords)
-        # Heights at the kept points, from the nearest original vertex.
-        ys = np.array([line[np.argmin(np.hypot(line[:, 0] - x, line[:, 2] - z)), 1] for x, z in pts])
-        previous = False
+        pts, ys = simplify_3d(line, deck)
+        # First filter out invalid/branch/end segments into contiguous kept runs so curved parapets mitre seamlessly.
+        runs = []
+        current = []
         for k in range(len(pts) - 1):
             a, c = pts[k], pts[k+1]
             length = np.hypot(*(c - a))
             if length < .05:
-                previous = False
+                if current:
+                    runs.append(current); current = []
                 continue
             along = (c - a)/length
-            mid = Point(*(a + c)/2)
+            mid_xy = (a + c)/2
+            mid = Point(*mid_xy)
             s = deck.line.project(mid)
-            _, tangent, normal = frame(deck.line, s)
-            if abs(float(np.dot(along, tangent))) < .5 and min(s, deck.line.length - s) < 25:
-                previous = False
-                continue   # the deck end, or the joint with the next deck
-            inward = np.array([-along[1], along[0]])
-            # Inward points back towards the deck's centre line.
-            centre = np.array(deck.line.interpolate(s).coords[0])
-            if np.dot(inward, centre - (a + c)/2) < 0:
-                inward = -inward
-            outside = (a + c)/2 - inward*.3
-            if on_deck(*outside):
-                previous = False
+            _, tangent, _ = frame(deck.line, s)
+            # Skip deck ends and branch/merge transverse seams near ANY deck endpoint.
+            if abs(float(np.dot(along, tangent))) < .5 and any(mid.distance(e) < 25 for e in deck_ends):
+                if current:
+                    runs.append(current); current = []
                 continue
-            thick = PARAPET[1]
-            oa, oc = a - inward*OUTSET, c - inward*OUTSET
-            corners = [tuple(oa), tuple(oc), tuple(c + inward*thick), tuple(a + inward*thick)]
-            # The inner face stands on the deck; the outer face carries on down as the girder's edge beam (in front of
-            # the client's fascia) to the pier caps, clear of the ground on the ramps.
-            drop = [max(y - GIRDER, ground(tiles, *q) + .05) for y, q in ((ys[k], oa), (ys[k+1], oc))]
-            lows = [drop[0], drop[1], ys[k+1] - .02, ys[k] - .02]
-            highs = [ys[k] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k+1] + PARAPET[0], ys[k] + PARAPET[0]]
-            # Outer face, top and inner face; end caps only where a run starts or stops.
-            last = k == len(pts) - 2
-            b.box('parapet', corners, lows, highs, faces='tns' + ('' if previous else 'w') + ('e' if last else ''))
-            previous = True
+            inward = np.array([-along[1], along[0]])
+            centre = np.array(deck.line.interpolate(s).coords[0])
+            if np.dot(inward, centre - mid_xy) < 0:
+                inward = -inward
+            # Check just outside and slightly farther outside so overlapping decks at merges never get interior walls.
+            if on_deck(*(mid_xy - inward*.3)) or on_deck(*(mid_xy - inward*1.1)):
+                if current:
+                    runs.append(current); current = []
+                continue
+            current.append((a, c, ys[k], ys[k+1], inward))
+        if current:
+            runs.append(current)
+
+        thick = PARAPET[1]
+        for run in runs:
+            # Compute smooth mitered inward normal at each vertex of the contiguous run (zero wedge gaps on curves).
+            n_seg = len(run)
+            r_pts = [run[0][0]] + [seg[1] for seg in run]
+            r_ys = [run[0][2]] + [seg[3] for seg in run]
+            v_inw = []
+            for i in range(n_seg + 1):
+                if i == 0:
+                    nvec = run[0][4]
+                elif i == n_seg:
+                    nvec = run[-1][4]
+                else:
+                    n0, n1 = run[i - 1][4], run[i][4]
+                    bis = n0 + n1
+                    bl = np.hypot(*bis)
+                    if bl < 1e-4:
+                        nvec = n1
+                    else:
+                        bis = bis / bl
+                        scale = min(1.6, 1.0 / max(float(np.dot(bis, n0)), 0.5))
+                        nvec = bis * scale
+                v_inw.append(nvec)
+            for k in range(n_seg):
+                a, c = r_pts[k], r_pts[k + 1]
+                ya, yc = r_ys[k], r_ys[k + 1]
+                oa, oc = a - v_inw[k]*OUTSET, c - v_inw[k + 1]*OUTSET
+                ia, ic = a + v_inw[k]*thick, c + v_inw[k + 1]*thick
+                corners = [tuple(oa), tuple(oc), tuple(ic), tuple(ia)]
+                drop = [max(y - GIRDER, ground(tiles, *q) + .05) for y, q in ((ya, oa), (yc, oc))]
+                lows = [drop[0], drop[1], yc - .02, ya - .02]
+                highs = [ya + PARAPET[0], yc + PARAPET[0], yc + PARAPET[0], ya + PARAPET[0]]
+                faces = 'tns' + ('w' if k == 0 else '') + ('e' if k == n_seg - 1 else '')
+                b.box('parapet', corners, lows, highs, faces=faces)
 
 
 def piers(b, decks, tiles, roads, report):

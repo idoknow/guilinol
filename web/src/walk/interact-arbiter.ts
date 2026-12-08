@@ -31,6 +31,7 @@ export type InteractionActionKind =
   | 'damaged_vehicle'
   | 'board_boat'
   | 'climb_shore'
+  | 'get_up'
 
 export interface VehicleCandidateSnapshot {
   kind: 'car' | 'bike' | 'bicycle'
@@ -55,6 +56,8 @@ export interface ShopCandidateSnapshot {
   brandName: string
   displayName: string
   distance: number
+  /** The door works outside the solo layer too (tour mode), like the Wangcheng drinks shop and the cigarette shop. */
+  anyMode?: boolean
 }
 
 export interface ServiceBayCandidateSnapshot {
@@ -79,6 +82,8 @@ export interface InteractionContext {
   active: boolean
   modalOrOverlayBlocked: boolean
   crashed: boolean
+  /** 摔倒后躺在地上、可以起身（按 Space 或点主按钮）。 */
+  canGetUp?: boolean
   standingUp: boolean
   pickingUpKind: 'bike' | 'bicycle' | null
   aboardKind: 'car' | 'bike' | 'bicycle' | 'free_boat' | 'tour_boat' | null
@@ -105,6 +110,8 @@ export interface InteractionDecision {
   softHint?: string
   ebikeTier?: 'shared' | 'normal'
   ownership?: 'shared' | 'personal' | 'test_ride'
+  /** 主按钮上显示的键帽；不写就是 F。 */
+  key?: string
 }
 
 /** Pure deterministic 7-level `[F]` priority resolver (zero DOM/Three.js coupling; fully unit-testable). */
@@ -123,6 +130,10 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       disabled: true,
     }
   }
+  // 摔倒躺地：主按钮直接提示「Space 起身」，手机上点它也起身
+  if (ctx.canGetUp) {
+    return {priority: 1, action: 'get_up', label: '起身', key: 'Space', disabled: false}
+  }
   if (ctx.standingUp || ctx.crashed) {
     return {priority: 1, action: 'none', label: '', disabled: true}
   }
@@ -137,7 +148,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
           : '下车'
     const softHint =
       (ctx.aboardKind === 'bike' || ctx.aboardKind === 'bicycle' || ctx.aboardKind === 'car') &&
-      (ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
+      (ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone &&
       (ctx.nearShop || ctx.nearServiceBay)
         ? '先按 F 下车再进店'
         : undefined
@@ -224,7 +235,7 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
     }
   }
 
-  if ((ctx.soloEnabled || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
+  if ((ctx.soloEnabled || ctx.nearShop?.anyMode || ctx.nearShop?.shopId === 'wangcheng_drinks_shop') && !ctx.inQuietZone && ctx.nearShop && !vehicleBeatsShop) {
     const dn = ctx.nearShop.displayName
     const label =
       dn.startsWith('取杯') ||
@@ -232,7 +243,8 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
       dn.startsWith('应聘') ||
       dn.startsWith('休班') ||
       dn.startsWith('做茶') ||
-      dn.startsWith('继续做茶')
+      dn.startsWith('继续做茶') ||
+      dn.startsWith('买烟')
         ? dn
         : `进店 · ${ctx.nearShop.brandName}`
     return {
@@ -321,6 +333,7 @@ export interface InteractArbiterCallbacks {
   onSwimClimbShore?: () => void
   onDamagedVehicleInteract?: () => void
   onSoftHint?: (text: string) => void
+  onGetUp?: () => void
   onDecisionChange?: (decision: InteractionDecision) => void
 }
 
@@ -352,6 +365,8 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
       delete buttonEl.dataset.ownership
     }
     if (buttonEl.dataset.interactAction !== decision.action) buttonEl.dataset.interactAction = decision.action
+    const key = decision.key ?? 'F'
+    if (buttonEl.getAttribute('aria-keyshortcuts') !== key) buttonEl.setAttribute('aria-keyshortcuts', key)
     const nextHidden = !decision.label
     if (buttonEl.hidden !== nextHidden) buttonEl.hidden = nextHidden
     if (buttonEl.textContent !== decision.label) buttonEl.textContent = decision.label
@@ -387,6 +402,10 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     const decision = resolveInteraction(callbacks.getContext())
     lastDecision = decision
     if (decision.disabled || decision.action === 'none' || decision.action === 'pickup_busy') {
+      return decision
+    }
+    if (decision.action === 'get_up') {
+      callbacks.onGetUp?.()
       return decision
     }
     if (decision.action === 'open_shop' && decision.shopId) {
@@ -440,6 +459,8 @@ export function createInteractArbiter(callbacks: InteractArbiterCallbacks): Inte
     }
     if (!hits(event.code, 'interact') || event.repeat) return
     if (isGlobalHotkeyBlocked(event.target)) return
+    // 起身只认 Space（walk/index.ts 处理），F 不起身
+    if (resolveInteraction(callbacks.getContext()).action === 'get_up') return
     const decision = trigger()
     if (decision.action !== 'none') {
       event.preventDefault()

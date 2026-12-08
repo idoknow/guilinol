@@ -111,6 +111,14 @@ def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexe
                 road = dict(n=name, c=CLASSES[highway], w=width if math.isfinite(width) and width > 0 else default, p=path)
                 if tags.get('bridge','no') != 'no': road['b'] = 1
                 if tags.get('tunnel') == 'yes': road['tunnel'] = True
+                # IDOK-828: one-way streets. `o:1` = traffic runs along the stored point order; oneway=-1 ways are
+                # stored reversed so the flag stays a single bit. Car navigation must not route against it.
+                oneway = tags.get('oneway')
+                if oneway in ('-1', 'reverse'):
+                    road['p'] = [v for pair in reversed(list(zip(path[0::2], path[1::2]))) for v in pair]
+                    road['o'] = 1
+                elif oneway in ('yes', '1', 'true') or tags.get('junction') in ('roundabout', 'circular'):
+                    road['o'] = 1
                 roads.append(road)
                 if name and highway in ('residential','living_street','tertiary','secondary','pedestrian','primary','trunk','unclassified') and tags.get('access') not in ('private','no'):
                     public_streets.append((name,highway,line))
@@ -144,7 +152,13 @@ def write_atlas(output, extent, bounds, layers, footprints, peaks, campus_indexe
         place(g4[key], 'school', nearest_points(reference, closest)[1])
     school_centers.setdefault('way/1531318258', Point(ll2xz(25.28352138, 110.29722322)))
     for key,center in school_centers.items():
-        street = schools.get(key, {}).get('street', '漓滨路' if key == 'way/675588260' else '')
+        entry = schools.get(key, {})
+        # IDOK-844: `at` pins the search/map landing point directly (world x,z); street snapping
+        # can pick the wrong end of a long street, far from the actual gate.
+        if 'at' in entry:
+            place(entry['name'],'school',Point(entry['at'][0],entry['at'][1]))
+            continue
+        street = entry.get('street', '漓滨路' if key == 'way/675588260' else '')
         segments = [line for name,hw,line in public_streets if (name == street if street else (hw != 'trunk' if key in school_names else hw not in ('primary','trunk')))]
         if segments:
             place(school_names[key] if key in school_names else schools[key]['name'],'school',nearest_points(center, min(segments,key=center.distance))[1])

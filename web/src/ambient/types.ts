@@ -7,7 +7,7 @@ export type AmbientLayerId =
   | 'rain'
   | 'footsteps'
 
-export type FootstepSurface = 'asphalt' | 'stone' | 'grass' | 'wood'
+export type FootstepSurface = 'asphalt' | 'stone' | 'grass' | 'wood' | 'bridge' | 'shore' | 'indoor'
 
 export type EnclosureKind =
   | 'outdoor'
@@ -58,6 +58,7 @@ export interface AmbientSample {
   walkSpeed: number
   /** Footstep ground material */
   surface: FootstepSurface
+  footContact?: 'left' | 'right' | 'land' | null
 }
 
 export type LayerGainMap = Record<AmbientLayerId, number>

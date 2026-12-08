@@ -1,12 +1,13 @@
 import {fetchValidatedAsset} from './lib/rapier-wasm'
 import type {Tunnel} from './station-tunnels'
 import type {StationPavingStyle} from './street-worker'
+import type {Tile} from './world'
 
 // IDOK-627: scripts/split-manifest.mjs moves the bulky per-tile records out of manifest.json. A tile that has some carries
 // {part} in its stationPaving slot; a manifest that was never split (development, older deployments) has no marker.
 export interface PartMarker {part?:string; tunnels?:1}
 type TunnelPart=Pick<Tunnel,'joints'|'footprint'|'wallTop'|'stations'|'crossingFloor'>
-interface TilePart {stationPaving?:StationPavingStyle; roadbeds?:number[]; tunnels?:Record<string,TunnelPart>}
+interface TilePart extends Pick<Tile,'railGallery'|'platformAccess'> {stationPaving?:StationPavingStyle; roadbeds?:number[]; tunnels?:Record<string,TunnelPart>}
 
 let tunnels:Tunnel[]=[]
 export function registerPartTunnels(list:Tunnel[]){tunnels=list}
@@ -52,4 +53,10 @@ export function tilePart(marker:PartMarker|undefined){
     job.catch(()=>loads.delete(name))
   }
   return job
+}
+/** IDOK-1198: puts the tile's split-off geometry (rail gallery, platform access) back on the manifest tile before detail(). */
+export async function hydrateTileGeometry(tile:Tile){
+  const part=await tilePart(tile.stationPaving as PartMarker|undefined)
+  if(part?.railGallery)tile.railGallery=part.railGallery
+  if(part?.platformAccess)tile.platformAccess=part.platformAccess
 }

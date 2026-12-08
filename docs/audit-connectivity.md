@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：地形、街道、水岸、桥面、碰撞面之间衔接问题的全城量化与回归门
-> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`
-> 最后核对：2026-12-07
+> 代码入口：`scripts/audit-connectivity.mjs`、`scripts/audit-connectivity/`、`web/src/walk/collider-geometry.ts`、`web/src/walk/support.ts`、`scripts/verify-street-crossing.mjs`
+> 最后核对：2026-12-08
 
 把一个世界包里"模型接不上"的地方全部找出来：地面缺块、路面比旁边地形高一截、小路悬空、水岸高差和竖墙、桥头台阶或缝、碰撞面和画出来的路面不一致。每条问题带坐标、块、冻结与否、归因和游戏内视角链接；可以拿报告当回归门。
 
@@ -38,22 +38,43 @@ npm run audit:connectivity -- <world 目录> --baseline audit-out/report.json --
 | 桥面 | 打包桥面 + 碰撞元素 8 的修补三角形 + 元素 9 的阳桥桥面 |
 | 水面 | `look/water.ts` `chunkWater()` 的三角形（照抄） |
 | 地标 | `public/landmarks/*.glb` 的 LOD0 三角形，按 manifest 位置/朝向摆放 |
-| 碰撞 | Rapier（node 版）：`fineField` 高度场 + `weldedSurface`/`filterBridgeOverRoad` 生成的人行道、车行道、桥面三角网，查询用 `walk/support.ts` 的 `playerSupport().supportAt` |
+| 碰撞 | Rapier（node 版）：`walk/collider-geometry.ts` 的 `walkGroundHeights` 高度场（与 `physics.ts` `fineField` 同一函数）+ `weldedSurface`/`filterBridgeOverRoad` 生成的人行道、车行道、桥面三角网，查询用 `walk/support.ts` 的 `playerSupport().supportAt` |
 
 六类检测（阈值在 `THRESHOLDS`，可调）：
 
 | 类 | 怎么测 | 默认阈值 |
 |---|---|---|
 | A 地面缺块/接缝 | 相邻块边界上地面高差（裂缝）、同种路面高差；可玩区内缺块；整块街道生成抛错（该块在浏览器里加载不出来） | 地面 0.05 m，路面 0.1 m，连续 ≥ 2 m |
-| B 路面高于地形 | 沿每条路面/人行道外缘每 0.5 m，向外 0.5、1 m 取渲染地面，外侧 2 m 内没有别的路面、桥面、地标、房子；`cliff-skirt` 有竖直 skirt，`cliff-open` 下面是空的 | 0.4 m |
+| B 路面高于地形 | 沿每条路面/人行道外缘每 0.5 m，向外 0.5、1 m 取渲染地面，外侧 2 m 内没有别的路面、桥面、地标、房子；`cliff-skirt` 有竖直 skirt 但没盖满，`cliff-open` 下面是空的，`cliff-closed` 已收口（见下） | 0.4 m |
 | C 小路悬空 | 非 roadbed 的车行道/非机动车道/步行道边缘下方空隙（无 skirt）；1 m 网格上地形高出路面 | 0.15 m；地形穿出 0.1 m |
 | D 水岸 | 岸线向陆 12 m 内最近路面比水面高；向陆 8 m 内可见表面 0.5 m 内突升（竖墙），已登记堤岸（街道 section 2）除外 | 3 m；竖墙 1 m |
-| E 桥头 | 桥面连通块按主轴找两端，端头外 0.3 m 的路面/桥面/地面与桥面高差、到下一处同高表面的平面缝、端头下方悬空；水上的端头不算 | 0.1 m / 0.2 m / 0.3 m |
-| F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）：先看行走胶囊站的面——从路面上方 0.35 m 往下第一个可走碰撞体（`walk-sinks` / `walk-floats` / `walk-no-collider`）；对得上再看落点探针 `supportAt(x, z, 路面高)`（`support-below/above`，只影响起身、对齐、撞后偏移、商店站位这类落点） | ±0.25 m |
+| E 桥头 | 本块桥面连同周围 8 块的桥面焊成整桥，取边附近 25 m 内桥面的主轴判断是桥端还是侧边（跨块桥不再按每块碎片各算主轴）；同一平面点上高差 ≤ 0.35 m 的顶点也焊在一起（只有踏面没有踢面的楼梯算一整段，不再把每级踏面的两侧当桥端）；主轴判成桥端的边，再从边中点向桥内量桥面有多深、沿边方向有多长，深 ≤ 6 m 且长 ≥ 深的 2 倍的仍算侧边（窄桥的支线、拐弯内侧、T 形接到宽桥面、两条步道交叉时主轴会判错；真正的桥端身后是桥长，侧边身后只有桥宽）；只在本块的开口边上找桥端，端头外 0.3 m 的路面/桥面/地面与桥面高差、到下一处同高表面的平面缝、端头下方悬空；水上的端头不算 | 0.1 m / 0.2 m / 0.3 m |
+| F 掉进地里 | 每 2 m 在每一层画出来的路面/桥面上（四周 0.5 m 同一层）：先看行走胶囊站的面——从路面上方 0.35 m 往下第一个可走碰撞体（`walk-sinks` / `walk-floats` / `walk-no-collider`）；对得上再看落点探针 `supportAt(x, z, 路面高)`（`support-below/above`，只影响起身、对齐、撞后偏移、商店站位这类落点）。上方 1.7 m（一人高）内还有别的画出来的路面/桥面的层站不上去，不计（报告头部记为「被上层压住」） | ±0.25 m |
+
+**已收口（不计入，IDOK-1200）**：B/C 的路缘采样点，如果 0.12 m 内的路面竖直侧面（roadbed/小路 skirt、人行道路缘立面、路堑旁延长的路缘立面，任何种类都算）合起来从外侧地面 +0.15 m 一直覆盖到路面 −0.1 m（中间断开不超过 6 cm），就算「已收口」：落差由受光侧面收住（#1058 起竖直面按坡面受光），看起来是挡墙而不是悬空。收口点和未收口点一起聚类，一段里只要还有一个点没收口，这段就照常按未收口的点报 B/C（长度只算未收口部分），所以收口不会把一段拆成多条；整段都收口才记入报告的 `closed` 列表（id 以 `K` 开头，`cause` 为 `closed-by-face`），不进 `counts`，`report.md` 单列一节。落差 ≥ 3 m（`elevated`）的高架只有路边结构（碰撞第 10 项，`zz-edge-structures` 的挡土墙或高架边梁，IDOK-1201）才算收口：0.2 m 内的结构竖面从 max(外侧地面 +0.15 m, 路面 −1 m) 覆盖到路面 −0.1 m，`cause` 为 `closed-by-structure`；没有结构的仍是 `elevated-road-without-structure`。
+
+`--edges <文件> [--edges-min 0.4]` 只跑 B/C 路缘采样，把落差 ≥ edges-min 的采样点按块写成 JSON（`[环号, 沿环距离, x, z, nx, nz, 路面高, 外侧地面高, 种类, x0, z0, x1, z1]`，块局部米，最后四个是该点负责的那段路缘），不出报告；`pipeline/edge_structures.py` 用它生成路边结构。
+
+`--ends <文件>` 只跑 E 类桥端采样，把每个桥端采样点按块写成 JSON（`[ax, ay, az, bx, by, bz, f, nx, nz, 水面, 落点高程列表]`：所在开口边的两端点，块局部厘米；采样点在边上的比例；向外法向；端头外 0.3 m 的水面高或 null；同一点所有可走表面——路面、人行道、站台、别的桥面、地面——的高程，米，地面排最后；E 类按侧边跳过的边记 1，否则 0），不出报告；`pipeline/deck_end_refit.py` 用它给桥端找落点（IDOK-1202），侧边只用来把略高于路面的桥面放下（IDOK-1204）。楼梯踏面（同一平面点、高差 0.05–0.35 m 焊在一起的三角形）的侧边不输出。
+
+`--baseline` 除了逐类，也逐归因比较（基线里带 `closed` 的不算），任何归因上升都退出 1，并打印收口数前后对比。比较不同版本的修复时，基线包要用同一份审计代码重跑。
 
 不计入的区域：隧道口（portal 两侧引道和 6 m 洞内，`tunnels.ts` 会替换这里的地面和路面）、地标覆盖处（地标有自己的 `audit:landmarks`）。报告头部写了两者跳过的采样点数。
 
-归因（`cause`）：`elevated-road-without-structure`（B/C 落差 ≥ 3 m：立交/高架道路画成悬空的平路面，没有桥面和桥墩）、`roadctrl-over-terrain`（路面样条高于地形，street-worker `baseLevel = max(roadCtrl, ground)`）、`terrain-step`、`tile-seam*`、`street-below-terrain`、`water-level-vs-street`、`registered-embankment`、`street-edge-wall-at-water`、`deck-vs-approach-grading`、`deck-not-refit-frozen`、`<碰撞种类>-collider-below/above-drawn`、`street-without-collider`、`filterBridgeOverRoad-drops-road-above-deck`（桥面在路面下方 2.5 m 内时 `walk/collider-geometry.ts` 把路面碰撞删掉）、`supportAt-takes-sidewalk-apron-under-road`（落点探针取到路面下方人行道碰撞的斜裙）、`ground-heightfield-above-street`（`fineField` 取 max(可见地面, terrain) 后高出路面）、`street-worker-throws`、`tile-not-in-pack`。`frozen` 按 `pipeline/legacy_core.py`（块中心在 EXTENT 内 ≥ 1.5 块）判定：冻结块只能用 `pipeline/fixes/` 修。
+归因（`cause`）：`elevated-road-without-structure`（B/C 落差 ≥ 3 m：立交/高架道路画成悬空的平路面，没有桥面和桥墩）、`roadctrl-over-terrain`（路面样条高于地形，street-worker `baseLevel = max(roadCtrl, ground)`）、`terrain-step`、`tile-seam*`、`street-below-terrain`、`water-level-vs-street`、`registered-embankment`、`street-edge-wall-at-water`、`deck-vs-approach-grading`、`deck-not-refit-frozen`、`<碰撞种类>-collider-below/above-drawn`、`street-without-collider`、`filterBridgeOverRoad-drops-road-above-deck`（`walk/collider-geometry.ts` 把画出来的路面当成桥面的重复面删掉了碰撞）、`supportAt-takes-sidewalk-apron-under-road`（落点探针取到路面下方人行道碰撞的斜裙）、`ground-heightfield-above-street`（行走高度场高出路面）、`street-worker-throws`、`tile-not-in-pack`。`frozen` 按 `pipeline/legacy_core.py`（块中心在 EXTENT 内 ≥ 1.5 块）判定：冻结块只能用 `pipeline/fixes/` 修。
+
+## 碰撞与路面对齐的规则（IDOK-1169）
+
+F 类对应的客户端规则，改这几处时重跑 F 类（`--tiles` 抽块即可）：
+
+- `filterBridgeOverRoad`：只删**整个落在某块桥面三角形上方**（平面距离 ≤ 胶囊半径 + 0.06 m）、且比桥面高 0.08–0.2 m 的路面三角形（`BRIDGE_DUPLICATE_ROAD`），它们只是桥面上的一道小坎。以前按包围盒比较、删掉桥面上方 0.08–2.5 m 的路面，长三角形的包围盒碰到低处桥面就整片没了碰撞（55_57/56_57 约 1 km 掉 1.27 m）。画在桥面上方更高处的路面就是玩家看到的表面，保留碰撞。
+- `walkGroundHeights`（`physics.ts` `fineField` 调用）：高度场仍取 max(可见地面, terrain 或水位)，但旁边 4 个 4 m 格里有路面/人行道时，terrain 项不高于其中最低路面 − 0.05 m（`GROUND_UNDER_STREET`），也不低于可见地面；铁路切口和水位不变；块边缘顶点与相邻块共用，只按正好落在这条边上的路面三角形边压低（路面在块边裁开，两块看到同一批边，两边高度场不会错开；没伸到块边的路不压）。
+- `supportAt`：射线范围内的车行道也参加“取最高”比较，人行道焊接斜裙（路面下方 0.26–0.4 m）和埋在路面下方的桥面不再胜出；射线里什么都没有时，原来的兜底（全高度最高的人行道/路面/地面）比落点高出 1.2 m 以上（`OVERPASS_ABOVE`，头顶的立交）时改取射线里的地面，上岸台阶等较小的高差照旧。
+- 高度场的 terrain 项同样不高于旁边最低的桥面（低处旱地桥面）。
+
+审计里与此相关的归因：`deck-skirt-above-drawn` / `road-skirt-above-drawn` / `sidewalk-skirt-above-drawn`——行走射线打到的是焊接斜裙（`weldedSurface` 从桥面或路面边缘斜向地面的坡道，不画出来），盖在更低的引道或相邻桥面上，属于 E/B 类没贴合，桥头和路面贴合后消失；`deck-drawn-under-ground` / `street-drawn-under-ground`——画出来的地面比这一层还高（地面盖住桥面或穿出路面），碰撞随看得见的地面，属于渲染问题。上方 0.25 m 到一人高（1.7 m，`AUDIT_FHEADROOM`）之间还有别的画出来的路面/桥面的层不计入 F 类。
+
+真实客户端穿越：`node scripts/verify-street-crossing.mjs [--route 56_57|t2|all]`，先把正式包放进 `public/world`（这两段路不在开发世界里），再 `vite build`（构建时把 `public/world` 拷进 `dist/`，顺序反了测的是旧包）。沿路线步行，每 0.1 s 比较脚底和下方画出来的最高水平面，下沉或悬空超过 0.25 m、腾空或找不到画出来的表面的采样超过 5%、触发复位、卡住或任一路点没走到（3 m 内）就退出码 1。
 
 ## 约束
 

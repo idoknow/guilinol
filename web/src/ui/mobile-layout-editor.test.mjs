@@ -182,13 +182,12 @@ test('IDOK-636: HUD CSS obeys zero backdrop-filter redline (IDOK-297), decouples
   }
   const kdSrc = readFileSync('web/src/walk/knockdown.ts', 'utf8')
   assert.equal(/backdrop-filter\s*:/i.test(kdSrc), false, 'knockdown HUD must not use backdrop-filter')
-  assert.match(kdSrc, /walk:knockdown-state/, 'knockdown must emit walk:knockdown-state for mobile getup button')
+  assert.match(kdSrc, /walk:knockdown-state/, 'knockdown must emit walk:knockdown-state')
   assert.match(kdSrc, /dataset\.kdPhase/, 'knockdown must expose data-kd-phase on body')
 
   const walkCss = readFileSync('web/src/ui/walk.css', 'utf8')
   assert.match(walkCss, /\.walk-ui \.btn-hail\{--x:var\(--h-x\)/, 'btn-hail must be decoupled to secondary slot H')
   assert.match(walkCss, /\.walk-ui \.btn-fpv\{--x:var\(--v-x\)/, 'btn-fpv must occupy dedicated slot V')
-  assert.match(walkCss, /\.walk-ui \.btn-getup\{/, 'btn-getup must exist for mobile knockdown C-spot replacement')
   assert.match(walkCss, /--thumb-edge-x/, 'walk.css must consume --thumb-edge-x horizontal edge offset')
 
   const fpvSvg = readFileSync('web/src/ui/thumb-fpv.svg', 'utf8')

@@ -3,7 +3,7 @@
 > 状态：记录
 > 负责范围：商圈 Stage 1 定稿契约：经济定价、存档 schema、通用商店仲裁与原子扣款、商店 UI 门禁
 > 代码入口：`web/src/game/commerce.ts`、`web/src/game/save.ts`、`web/src/game/catalog.ts`、`web/src/ui/shop-overlay.ts`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-08
 
 > **文档状态**：Stage 1 正式定稿契约（按母单 `IDOK-121` 2026-11-21 统一拍板口径锁定，供 Stage 1A/1B/1C 与 Stage 2/3 并行开发）
 > **对应 Multica 任务**：总 Epic `IDOK-121` · Stage 1A `IDOK-122` · Stage 1B `IDOK-123` · Stage 1C `IDOK-124` · Stage 2 `IDOK-125 / IDOK-126 / IDOK-127` · Stage 3 `IDOK-128`
@@ -39,7 +39,7 @@
 
 ## 1. 状态机、存档与云同步迁移（`web/src/game/*` & `migrations/0006_player_saves.sql`）
 
-个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 或点「寻车」打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。
+个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 打开互动菜单选「查看电动车位置」，或点「寻车」，打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。
 
 - **`web/src/game/state.ts`**：100% 兼容 `docs/plan-2.md` 顶层 6 字段（`mode` / `vehicle` / `money` / `wanted` / `mission` / `zone`）与 `getState()` / `onState()` / `emit()` / `updateTravel()`，增量提供 `onEvent()`、`wardrobe`、`garage`、`activeShop`、`spotsFound`、`missionsDone`、`walletSeq`、`prompt`，以及只读探针 `window.viewer.game`。
 - **`web/src/game/save.ts`**：沿用 `localStorage['glol.save.v1']`（`schemaVersion: 2`），保留顶层 `{ money, owned, spotsFound, missionsDone, updatedAt }`，增量增加 `wardrobe`、`garage`、`economy`（`claimedSpotBounties`、`claimedMissionFirstClear`、`completedMissionCounts`、`missionHistory`、`txHistoryRing` 最近 64 条）与 `saveMeta`。

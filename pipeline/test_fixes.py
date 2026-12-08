@@ -4,6 +4,7 @@ import json
 import unittest
 
 import fixes
+from test_airport_frontage import AirportFrontageTest  # noqa: F401 (discovered by unittest)
 from test_cuizhu_underpass import CuizhuUnderpassTest  # noqa: F401 (discovered by unittest)
 from test_peak_setbacks import PeakSetbacksTest  # noqa: F401 (discovered by unittest)
 from test_qixing_fixes import QixingBridgeLandingsTest  # noqa: F401 (discovered by unittest)

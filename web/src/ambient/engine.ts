@@ -66,7 +66,7 @@ export interface TransientVoiceSpawner {
     noiseBuf: AudioBuffer,
     now: number,
     surface: FootstepSurface,
-    running: boolean,
+    effort: 'walk' | 'run' | 'land',
     leftFoot: boolean,
     rng: () => number,
     onEnded: () => void,
@@ -373,6 +373,7 @@ export function createAmbientEngine(
   const activeTransients: ActiveTransient[] = []
 
   let strideAccum = 0
+  let contactHold = 0
   let leftFootNext = true
   let birdCooldown = 0.6
   let cricketCooldown = 0.45
@@ -455,6 +456,7 @@ export function createAmbientEngine(
     // Hard silence guarantee: when bus is 0, also clamp active layer gains cleanly to 0 in offline/muted state.
     lastMasterApplied = nextBus
     if (nextBus <= 0 && graph) {
+      contactHold = 0
       for (const id of AMBIENT_LAYER_IDS) {
         setParamRamp(graph.layerGains[id].gain, 0, now, instant || isOffline ? 0 : MUTE_RAMP_SEC)
         lastLayerApplied[id] = 0
@@ -605,7 +607,8 @@ export function createAmbientEngine(
     if (disposed) return
     const tickStart = typeof performance !== 'undefined' ? performance.now() : 0
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
-    const targets = computeAmbientTargets(sample)
+    contactHold = sample.walkingOnFoot && sample.footContact ? 0.35 : Math.max(0, contactHold - safeDt)
+    const targets = computeAmbientTargets(sample, contactHold > 0)
     lastSample = sample
 
     currentEnclosure = sample.enclosure
@@ -685,7 +688,8 @@ export function createAmbientEngine(
 
     // In realtime playback, AudioParam de-zippering runs at 20 Hz with change epsilon to keep mobile frame delta < 0.05 ms.
     paramWriteAccum += safeDt
-    if (isOffline || paramWriteAccum >= 0.05) {
+    const openingFootsteps = targets.layers.footsteps > 0 && !(lastLayerApplied.footsteps > 0)
+    if (isOffline || paramWriteAccum >= 0.05 || openingFootsteps) {
       paramWriteAccum = 0
       if (isOffline || !(Math.abs(busGain - lastMasterApplied) < 0.0015)) {
         setParamSmooth(masterGain.gain, busGain, now, DEZIPPER_TAU_SEC, isOffline)
@@ -706,7 +710,8 @@ export function createAmbientEngine(
       for (const id of AMBIENT_LAYER_IDS) {
         const val = currentGains[id]
         if (isOffline || !(Math.abs(val - lastLayerApplied[id]) < 0.0015)) {
-          setParamSmooth(graph.layerGains[id].gain, val, now, DEZIPPER_TAU_SEC, isOffline)
+          if (id === 'footsteps' && openingFootsteps) graph.layerGains[id].gain.setValueAtTime(val, now)
+          else setParamSmooth(graph.layerGains[id].gain, val, now, DEZIPPER_TAU_SEC, isOffline)
           lastLayerApplied[id] = val
         }
       }
@@ -715,15 +720,14 @@ export function createAmbientEngine(
     const spawner = hooks.spawner
     if (!spawner) return
 
-    // 1) Footsteps: stride-distance driven when walking/running on foot
-    if (sample.walkingOnFoot && sample.walkSpeed > 0.25) {
+    if (sample.walkingOnFoot && (sample.footContact === 'land' || sample.walkSpeed > 0.25)) {
       const running = sample.walkSpeed > 2.8
       const strideLen = running ? 1.28 + Math.min(0.28, (sample.walkSpeed - 2.8) * 0.08) : 0.84
-      strideAccum += sample.walkSpeed * safeDt
-      if (strideAccum >= strideLen) {
+      strideAccum = sample.footContact === undefined ? strideAccum + sample.walkSpeed * safeDt : 0
+      if (sample.footContact || strideAccum >= strideLen) {
         strideAccum %= strideLen
         if (tryReserveTransient(2)) {
-          const left = leftFootNext
+          const left = sample.footContact ? sample.footContact === 'left' : leftFootNext
           leftFootNext = !leftFootNext
           const ok = registerTransient(simClock, release =>
             spawner.spawnFootstep(
@@ -732,7 +736,7 @@ export function createAmbientEngine(
               graph!.noiseBuffer,
               now,
               sample.surface,
-              running,
+              sample.footContact === 'land' ? 'land' : running ? 'run' : 'walk',
               left,
               rng,
               release,

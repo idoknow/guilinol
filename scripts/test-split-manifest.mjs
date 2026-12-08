@@ -11,7 +11,7 @@ const small=()=>({
     {way:7,nodes:[1,2],portals:[[10,150,10],[300,149,10]],length:290,halfWidth:6,clearance:5,approach:0,stations:[[0,150],[100,148],[290,149]],joints:[joint,null],footprint:[[[0,0],[1,0],[1,1]]]},
     {way:7,nodes:[1,2],portals:[[600,150,600],[650,150,600]],length:50,halfWidth:4,clearance:5,approach:0,stations:[[0,150],[50,150]]},
   ],
-  chunks:[{x:0,z:0,file:'a.glc',bytes:1,stationPaving:{plaza:[[1,2]]},roadbeds:[3]},{x:256,z:0,file:'b.glc',bytes:1},
+  chunks:[{x:0,z:0,file:'a.glc',bytes:1,stationPaving:{plaza:[[1,2]]},roadbeds:[3]},{x:256,z:0,file:'b.glc',bytes:1,railGallery:{shell:[[0,1,0]],terrain:[]},platformAccess:[]},
     {x:512,z:512,file:'c.glc',bytes:1},{x:2560,z:0,file:'d.glc',bytes:1}],
 })
 const worlds=[['synthetic',small()]]
@@ -36,6 +36,8 @@ for(const [name,full] of worlds)test(`every tile and tunnel is restored exactly 
     const part=await tilePart(tile.stationPaving)
     assert.deepEqual(part?.stationPaving,full.chunks[i].stationPaving)
     assert.deepEqual(part?.roadbeds,full.chunks[i].roadbeds)
+    assert.deepEqual(part?.railGallery,full.chunks[i].railGallery)
+    assert.deepEqual(part?.platformAccess,full.chunks[i].platformAccess)
   }
   const tiles=new Set(full.chunks.map(tile=>tile.x+','+tile.z))
   const {tunnelTiles}=await import('./split-manifest.mjs')
