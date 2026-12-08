@@ -39,6 +39,7 @@ export const UNIT_TESTS = [
   'web/src/play/map-pois.test.mjs',
   'web/src/play/venue-pois.test.mjs',
   'web/src/map/atlas.test.mjs',
+  'web/src/bus/axle-pose.test.mjs',
 ]
 
 /** 覆盖率按块统计，每块行覆盖率不得低于 MIN_LINES。 */
