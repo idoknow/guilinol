@@ -14,6 +14,7 @@ import {env} from '../look/time'
 import {PERSONAL_EBIKE_MODELS} from '../game/catalog'
 import type {ShopCloseReason} from '../ui/shop-overlay'
 import {isModalOrOverlayOpen} from './input-guard'
+import {setGarageMenuProvider} from '../ui/interaction-menu'
 import type {WalkCtx} from './walker-ctx'
 
 export function makeShopRings(ctx: WalkCtx) {
@@ -456,7 +457,9 @@ export function syncShopOverlay(ctx: WalkCtx) {
     ctx.scene.add(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
     window.addEventListener('game:open-garage', ctx.openGarage)
     window.addEventListener('game:open-wardrobe', ctx.openSafeWardrobe)
+    setGarageMenuProvider(garageMenuProvider(ctx))
   } else {
+    setGarageMenuProvider(null)
     ctx.shopOverlay = undefined
     if (ctx.fittingStage) {
       ctx.fittingStage.close(ctx.scene)
@@ -467,6 +470,32 @@ export function syncShopOverlay(ctx: WalkCtx) {
     ctx.scene.remove(ctx.shopHintGroup, ctx.shopEbikeShowcaseRig.root)
     window.removeEventListener('game:open-garage', ctx.openGarage)
     window.removeEventListener('game:open-wardrobe', ctx.openSafeWardrobe)
+  }
+}
+
+/** 「L」互动菜单首页的「我的电动车」：列出车库里的车，一键召唤到身边（与车库里的「召唤提车」同一条路径）。 */
+function garageMenuProvider(ctx: WalkCtx) {
+  const garage = () => getGameState().garage
+  return {
+    vehicles: () =>
+      Object.values(garage().vehicles)
+        .sort((a, b) => a.purchasedAt - b.purchasedAt)
+        .map(v => ({
+          id: v.id,
+          name: v.nickname?.trim() || PERSONAL_EBIKE_MODELS[v.modelId]?.name || '个人电动车',
+          batteryPct: v.batteryPct,
+        })),
+    defaultId: () => {
+      const g = garage()
+      return g.activeVehicleId && g.vehicles[g.activeVehicleId]
+        ? g.activeVehicleId
+        : (Object.keys(g.vehicles)[0] ?? null)
+    },
+    cooldownMs: () => Math.max(0, garage().summonCooldownUntil - Date.now()),
+    summon: (vehicleId?: string) => {
+      ctx.summonPersonalWithToast(vehicleId)
+    },
+    openGarage: () => ctx.openGarage(),
   }
 }
 
