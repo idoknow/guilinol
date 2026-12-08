@@ -126,7 +126,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
     tip.classList.add('dim')
     fade=window.setTimeout(()=>{tip.textContent=loadingTips[++index%loadingTips.length];tip.classList.remove('dim')},400)
   },6000)
-  const showSlow=()=>{if(!closed&&slow){slow.textContent=SLOW_HINT;slow.hidden=false}}
+  const showSlow=()=>{if(!closed&&slow&&!detail.textContent?.startsWith(SHADER_NOTE)){slow.textContent=SLOW_HINT;slow.hidden=false}}
   const elapsedBoot=fromHomeTitle?0:performance.now()
   const slowTimers=[
     window.setTimeout(()=>{if(isWeakNetwork())showSlow()},Math.max(0,SLOW_WEAK_MS-elapsedBoot)),
@@ -171,6 +171,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
     const fraction=maxFraction
     msg.textContent=stage.label
     detail.textContent=texts.get(active)??''
+    if(slow&&detail.textContent.startsWith(SHADER_NOTE))slow.hidden=true
     number.textContent=String(Math.round(fraction*100))
     bar.style.setProperty('--fraction',fraction.toFixed(4))
     meter(bar,stage.label,fraction)
