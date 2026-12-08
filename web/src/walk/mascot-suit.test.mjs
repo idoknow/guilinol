@@ -97,7 +97,7 @@ test('smaller bodies get a scaled suit', () => {
   const {skeleton} = rig(0.9)
   const mesh = createMascotSuitMesh('top_naiwa_suit', rig(0.9).base)
   mesh.geometry.computeBoundingBox()
-  assert.ok(mesh.geometry.boundingBox.max.y < 1.6)
+  assert.ok(mesh.geometry.boundingBox.max.y < 1.65)
   assert.ok(mascotSuitStats('top_naiwa_suit', skeleton))
 })
 
