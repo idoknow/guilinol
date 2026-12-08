@@ -75,18 +75,19 @@ const PROFILE: readonly (readonly [number, number, number, number, number])[] = 
   [0.982, 0.393, 0.325, 0.321, 0],
   [1.072, 0.384, 0.298, 0.318, 0],
   [1.161, 0.372, 0.248, 0.315, 0],
-  [1.25, 0.352, 0.208, 0.31, 0],
-  [1.322, 0.318, 0.186, 0.3, 0],
-  [1.393, 0.282, 0.176, 0.285, 0],
-  [1.465, 0.246, 0.18, 0.262, 0],
-  [1.53, 0.215, 0.19, 0.236, 0],
-  [1.59, 0.189, 0.192, 0.208, 0],
-  [1.645, 0.166, 0.18, 0.18, 0],
-  [1.7, 0.14, 0.153, 0.147, 0],
-  [1.745, 0.108, 0.117, 0.108, 0],
-  [1.775, 0.068, 0.072, 0.066, 0],
-  [1.79, 0.03, 0.032, 0.03, 0],
-  [1.794, 0, 0, 0, 0],
+  [1.25, 0.352, 0.212, 0.31, 0],
+  [1.33, 0.327, 0.212, 0.3, 0],
+  [1.4, 0.3, 0.222, 0.285, 0],
+  [1.465, 0.274, 0.25, 0.265, 0],
+  [1.525, 0.252, 0.285, 0.245, 0],
+  [1.575, 0.234, 0.288, 0.226, 0],
+  [1.625, 0.216, 0.262, 0.205, 0],
+  [1.675, 0.194, 0.214, 0.18, 0],
+  [1.72, 0.165, 0.162, 0.152, 0],
+  [1.755, 0.126, 0.108, 0.117, 0],
+  [1.78, 0.076, 0.056, 0.072, 0],
+  [1.792, 0.035, 0.022, 0.03, 0],
+  [1.796, 0, 0, 0, 0],
 ]
 
 function catmull(t: number, ch: number): number {
@@ -147,6 +148,8 @@ type Weights = Readonly<Record<string, number>>
 class Builder {
   pos: number[] = []
   canon: number[] = []
+  /** Bind-space positions before the head rest compensation: normals are computed on the shape as rendered. */
+  shape: number[] = []
   col: number[] = []
   suit: number[] = []
   si: number[] = []
@@ -154,6 +157,8 @@ class Builder {
   idx: number[] = []
   /** Optional rigid map from authoring space to bind space (arms are authored hanging, see `hangToBind`). */
   xf: ((p: T.Vector3) => T.Vector3) | null = null
+  /** Rest-pose skinning matrix of the head bone in bind space (identity when the rig's head sits at its bind pose). */
+  headRest: T.Matrix4 | null = null
   constructor(
     readonly scale: number,
     readonly bone: (name: string) => number,
@@ -161,7 +166,19 @@ class Builder {
   vert(p: T.Vector3, color: T.Color, w: Weights, gloss: number, outline: number, region: number) {
     const s = this.scale
     const q = this.xf ? this.xf(p) : p
-    this.pos.push(q.x * s, q.y * s, q.z * s)
+    // The figure's head bone is not at its bind scale at rest (glb rest scale 1.14 x refineProportions 1.06, plus a
+    // shifted pivot): undo that rest transform on head-weighted vertices so the rendered head keeps the authored shape
+    // instead of ballooning into an egg above the neck.
+    const total = Object.values(w).reduce((acc, v) => acc + v, 0) || 1
+    const h = (w.head ?? 0) / total
+    let out = new T.Vector3(q.x * s, q.y * s, q.z * s)
+    if (h > 0 && this.headRest) {
+      const e = this.headRest.elements
+      const blend = new T.Matrix4().fromArray(e.map((v, i) => v * h + (i % 5 === 0 ? 1 - h : 0)))
+      out = out.applyMatrix4(blend.invert())
+    }
+    this.pos.push(out.x, out.y, out.z)
+    this.shape.push(q.x * s, q.y * s, q.z * s)
     this.canon.push(p.x, p.y, p.z)
     this.col.push(color.r, color.g, color.b)
     this.suit.push(gloss, outline, region)
@@ -209,7 +226,11 @@ class Builder {
     g.setAttribute('skinIndex', new T.Uint16BufferAttribute(this.si, 4))
     g.setAttribute('skinWeight', new T.Float32BufferAttribute(this.sw, 4))
     g.setIndex(this.idx)
-    g.computeVertexNormals()
+    const shaped = new T.BufferGeometry()
+    shaped.setAttribute('position', new T.Float32BufferAttribute(this.shape, 3))
+    shaped.setIndex(this.idx)
+    shaped.computeVertexNormals()
+    g.setAttribute('normal', shaped.getAttribute('normal'))
     return g
   }
 }
@@ -590,17 +611,17 @@ function buildSuit(b: Builder, pal: MascotPalette) {
   // Molded eyes: glossy bulging eyeballs conforming to the head, pupils set a touch up and inward (a lively, attentive
   // look), a bright iris ring and two wet catch-lights.
   for (const side of [1, -1]) {
-    const cx = 0.104 * side,
-      cy = 1.662,
-      R = 0.046
+    const cx = 0.114 * side,
+      cy = 1.65,
+      R = 0.056
     const {n: n0} = onBody(cx, cy)
     const tx = new T.Vector3(0, 1, 0).cross(n0).normalize(),
       ty = new T.Vector3().crossVectors(n0, tx).normalize()
     const centre = onBody(cx, cy).p
     const rings: number[][] = []
-    const RN = 18,
-      SN = 40
-    const lift = (rho: number) => 0.002 + 0.015 * Math.sqrt(Math.max(0, 1 - rho * rho)) // bulging eyeball
+    const RN = 22,
+      SN = 44
+    const lift = (rho: number) => 0.002 + 0.02 * Math.sqrt(Math.max(0, 1 - rho * rho)) // bulging eyeball
     const pupil = {x: -0.07 * side * Math.sign(tx.x || 1), y: 0.06}
     const irisHi = C(pal.iris).lerp(new T.Color('#e3f29a'), 0.45),
       irisLo = C(pal.iris),
@@ -624,9 +645,9 @@ function buildSuit(b: Builder, pal: MascotPalette) {
         const col =
           rho > 0.93
             ? rimC.clone()
-            : dp < 0.5
+            : dp < 0.58
               ? pupilC.clone()
-              : mix(irisHi, irisLo, smooth(0.5, 0.82, dp)).lerp(rimC, smooth(0.84, 0.93, rho) * 0.6)
+              : mix(irisHi, irisLo, smooth(0.58, 0.86, dp)).lerp(rimC, smooth(0.84, 0.93, rho) * 0.6)
         ring.push(b.vert(p, col, {head: 1}, 1, 0, R_EYE))
       }
       rings.push(ring)
@@ -684,8 +705,8 @@ function buildSuit(b: Builder, pal: MascotPalette) {
     const pts: T.Vector3[] = []
     for (let i = 0; i <= 28; i++) {
       const u = -1 + (2 * i) / 28
-      const x = u * 0.07,
-        y = 1.572 + 0.006 * u * u + 0.005 * u * u * u * u
+      const x = u * 0.085,
+        y = 1.578 + 0.011 * u * u + 0.007 * u * u * u * u
       const s = onBody(x, y)
       pts.push(s.p.addScaledVector(s.n, 0.0008))
     }
@@ -707,7 +728,7 @@ function buildSuit(b: Builder, pal: MascotPalette) {
 function suitMaterial(pal: MascotPalette) {
   const mat = new T.MeshStandardMaterial({vertexColors: true, roughness: 0.85, metalness: 0})
   const uniforms = {uBelly: {value: new T.Color(pal.belly)}}
-  mat.customProgramCacheKey = () => 'mascot-suit-v5'
+  mat.customProgramCacheKey = () => 'mascot-suit-v6'
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, characterLight, uniforms)
     shader.vertexShader =
@@ -760,6 +781,25 @@ function suitMaterial(pal: MascotPalette) {
   return mat
 }
 
+/**
+ * Head skinning matrix at rest: neck at its bind pose, head at its current rest position / scale (glb rest scale and
+ * character.ts refineProportions) with its bind rotation. Head rotation from poses is applied on top at runtime.
+ */
+function headRestMatrix(skeleton: T.Skeleton, names: string[]): T.Matrix4 {
+  const iH = names.indexOf('head'),
+    iN = names.indexOf('neck_01')
+  const bindH = new T.Matrix4().copy(skeleton.boneInverses[iH]).invert()
+  const bindN = new T.Matrix4().copy(skeleton.boneInverses[iN]).invert()
+  const localBind = new T.Matrix4().copy(bindN).invert().multiply(bindH)
+  const pb = new T.Vector3(),
+    qb = new T.Quaternion(),
+    sb = new T.Vector3()
+  localBind.decompose(pb, qb, sb)
+  const bone = skeleton.bones[iH]
+  const localRest = new T.Matrix4().compose(bone.position, qb, bone.scale)
+  return new T.Matrix4().copy(bindN).multiply(localRest).multiply(new T.Matrix4().copy(bindH).invert())
+}
+
 interface SuitAsset {
   geometry: T.BufferGeometry
   material: T.Material
@@ -788,10 +828,12 @@ function suitAsset(topId: string, skeleton: T.Skeleton): SuitAsset | null {
   const headIdx = names.indexOf('head')
   const headY = new T.Matrix4().copy(skeleton.boneInverses[headIdx]).invert().elements[13]
   const scale = headY > 0.5 ? headY / CANON.head : 1
-  const key = `${topId}|${names.length}|${scale.toFixed(3)}`
+  const headS = skeleton.bones[headIdx].scale.x
+  const key = `${topId}|${names.length}|${scale.toFixed(3)}|${headS.toFixed(3)}`
   let asset = assets.get(key)
   if (!asset) {
     const b = new Builder(scale, n => names.indexOf(n))
+    b.headRest = headRestMatrix(skeleton, names)
     buildSuit(b, pal)
     asset = {geometry: b.geometry(), material: suitMaterial(pal)}
     assets.set(key, asset)
