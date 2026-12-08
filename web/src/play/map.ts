@@ -25,7 +25,6 @@ import {roster, bearing, type RosterPlayer} from '../mp-roster'
 const esc = (v: unknown): string => String(v ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch] ?? ch))
 import {requestRoster} from '../net'
 import {touchUi} from '../ui/input-mode'
-import {soloOffline} from '../ui/mp-pref'
 import type {DroneWreck} from '../drone'
 import {TURTLE_SVG} from '../taxi-ride/ui'
 import {busMapStops, busRoutePath, busRoutes, drawBusMark, type BusMapStop} from './bus-map'
@@ -206,11 +205,9 @@ export function mapView(host:Host, atlas:Atlas, ui:{slot:HTMLElement; buttons:HT
   // 离屏画布比屏幕大一圈（FOG_PAD），这样高斯模糊的边缘落在屏幕外，不会在四边漏出透明缝。
   const FOG_PAD = 16
   const fogLayer = document.createElement('canvas')
-  /** IDOK-620：地标、景册、地名只在点亮范围里显示；个人模式全图已开。商铺、米粉店、奶茶店、观光直升机、码头和钓点是兴趣点，不受迷雾影响，一直显示。 */
-  const unlocked = (x:number, z:number)=>soloOffline()||fogLit(x,z)
+  /** IDOK-620：地标、景册、地名只在点亮范围里显示。商铺、米粉店、奶茶店、观光直升机、码头和钓点是兴趣点，不受迷雾影响，一直显示。 */
+  const unlocked = (x:number, z:number)=>fogLit(x,z)
   function paintFog(g:CanvasRenderingContext2D, w:number, h:number, dpr:number, cx:number, cz:number, scale:number) {
-    // IDOK-629: 个人模式整张图默认全开；联机虽然也跑在 solo 玩法层上，迷雾照画。
-    if(soloOffline()) return
     const pw = Math.max(1,Math.round(w*dpr)), ph = Math.max(1,Math.round(h*dpr)), pad = Math.round(FOG_PAD*dpr)
     if(fogLayer.width!==pw+pad*2||fogLayer.height!==ph+pad*2){fogLayer.width = pw+pad*2; fogLayer.height = ph+pad*2}
     const mg = fogLayer.getContext('2d'); if(!mg) return

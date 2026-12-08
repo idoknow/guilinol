@@ -6,15 +6,15 @@ type Host={ready:()=>boolean,inside:(p:Point)=>boolean,land:(p:Point,yaw:number|
   position:()=>Point,drive:(x:number,z:number)=>void,release:()=>void,face:(yaw:number)=>void}
 export const geoUI=new EventTarget()
 export let geoStatus='尚未请求定位权限', geoActive=false
-// 实时定位只在个人 / 预览可用；联机时角色位置由服务端权威管理，不能拿真实坐标改写。
+// 实时定位只在不连联机服时可用（单人模式已删除，步行一律联机，所以目前用不上）；联机时角色位置由服务端权威管理，不能拿真实坐标改写。
 let mpLive=mpEnabled()
 function syncMp(detail?:{state?:string}){
   mpLive=mpEnabled()||detail?.state==='online'||detail?.state==='connecting'
 }
-window.addEventListener('glol:mp-pref',()=>syncMp())
+window.addEventListener('glol:play-mode',()=>syncMp())
 window.addEventListener('glol:mp-status',event=>syncMp((event as CustomEvent<{state?:string}>).detail))
 export const geoAvailable=()=>!mpLive
-export const geoBlockedReason='联机模式不能使用实时定位，请切换到个人模式或预览模式'
+export const geoBlockedReason='联机模式不能使用实时定位'
 export let requestGeo:(follow:boolean)=>void=()=>report('请先进入步行模式')
 function report(message:string){geoStatus=message;geoUI.dispatchEvent(new Event('change'))}
 
@@ -82,7 +82,7 @@ export function installGeolocation(host:Host){
     }
   }
   const onMp=()=>{if(session&&!geoAvailable())stop('联机模式已开启，实时定位已停止')}
-  window.addEventListener('glol:mp-pref',onMp)
+  window.addEventListener('glol:play-mode',onMp)
   window.addEventListener('glol:mp-status',onMp)
   return ()=>{
     if(!session||landing)return

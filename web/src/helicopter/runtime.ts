@@ -34,7 +34,7 @@ export function helicopter(scene:THREE.Scene,camera:THREE.PerspectiveCamera,walk
   const wash=padDownwash(),sound=rotorSound();wash.root.position.copy(craft.position);wash.root.visible=false;scene.add(wash.root)
   const point=(name:string,out:THREE.Vector3)=>model.anchor(name).getWorldPosition(out)
   const hint=document.createElement('button'),notice=document.createElement('span'),panel=document.createElement('dialog')
-  hint.className='heli-prompt';notice.className='heli-mode-notice';notice.textContent='进入单人或联机模式后可乘坐观光直升机';panel.className='heli-panel'
+  hint.className='heli-prompt';notice.className='heli-mode-notice';notice.textContent='进入联机模式后可乘坐观光直升机';panel.className='heli-panel'
   for(const element of [notice,hint])element.hidden=true
   const altitude:Record<TourMode,string>={low:'楼顶上方 40–70 m',high:'离地 250 m 以上',dynamic:'55–260 m 起伏'}
   panel.innerHTML=`<header class="heli-head"><div><small>榕城路 · 中心广场停机坪</small><h2>直升机观光</h2></div><form method="dialog"><button class="heli-close" aria-label="关闭">×</button></form></header>`+

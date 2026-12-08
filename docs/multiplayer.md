@@ -3,13 +3,13 @@
 > 状态：现行
 > 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
 > 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/ui/mp-gate.ts`、`web/src/mp-arrival.ts`、`web/src/mp-cloud-sea.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
-> 最后核对：2026-12-08
+> 最后核对：2026-12-09
 
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
 `/ws` 转给 `glol-rt:8790`，前端不需要任何构建期配置。
 
-登录后以 `?mp=1` 或 `localStorage['glol.mp']='1'` 进入步行模式。默认不加载联机客户端。
+没有单人模式：登录后进入联机模式（玩法层 `solo`）就连联机服，游览模式不连（`web/src/ui/mp-pref.ts` 的 `mpEnabled()`）。唯一例外是本机验收：127.0.0.1 / localhost 上的深链（`?verify&play=solo` 等）不连，加 `?mp=1` 才连；这时 `localSimAllowed()` 为真，浏览器自己跑车流和公交，免得验收页街上是空的。旧的 `localStorage['glol.mp']` 不再读取。
 场内已挂载至少 8 个远端角色时，镜头 80 m 外的角色累计动画时间后按约 10 Hz 推进骨骼动画；动作切换立即生效。位置插值和座位跟随仍逐帧更新。
 
 同房间其他玩家在停放的个人电动车旁按 F 会看到「这是别人的电动车」。车主仍可正常骑行；离房后车辆位置保存在车主存档，不占用共享车位。

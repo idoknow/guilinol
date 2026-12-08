@@ -129,7 +129,6 @@ export interface GameplayCategory {
   placement: GameplayPlacement
   /** 玩法代码所在目录或文件（相对仓库根） */ modulePath: string
   /** 浮卡元数据里的一句状态，2–4 字 */ actionHint: string
-  /** 只有单人模式能接（任务线） */ soloOnly?: boolean
   /** 搜索关键字 */ keywords: string
 }
 
@@ -409,7 +408,6 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     placement: 'fixed',
     modulePath: 'web/src/missions',
     actionHint: '送外卖',
-    soloOnly: true,
     keywords: '外卖 送粉 送餐 米粉外卖 任务',
   }),
   cat({
@@ -422,7 +420,6 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     placement: 'fixed',
     modulePath: 'web/src/missions',
     actionHint: '跑腿',
-    soloOnly: true,
     keywords: '跑腿 快递 送货 取件 任务',
   }),
   cat({
@@ -435,7 +432,6 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     placement: 'fixed',
     modulePath: 'web/src/missions',
     actionHint: '竞速',
-    soloOnly: true,
     keywords: '竞速 赛车 比赛 计时 任务',
   }),
   cat({
@@ -448,7 +444,6 @@ export const GAMEPLAY_CATEGORIES: readonly GameplayCategory[] = [
     placement: 'fixed',
     modulePath: 'web/src/missions',
     actionHint: '专车接单',
-    soloOnly: true,
     keywords: '专车 出租 接单 载客 网约车 任务',
   }),
 ]
@@ -469,7 +464,6 @@ export interface GameplayPin {
   z: number
   tier: GameplayTier
   keywords: string
-  soloOnly?: boolean
   // 原生对象引用：点开后直接走 goSpot / goShop / goDock / goPoint
   spotId?: string
   shopId?: string
@@ -504,7 +498,6 @@ function pin(
     iconId: c.iconId,
     tier: p.tier ?? c.tier,
     keywords: `${p.name} ${p.keywords ?? ''} ${c.keywords}`.trim(),
-    ...(c.soloOnly ? {soloOnly: true} : {}),
   }
 }
 const round = (v: number) => Math.round(v * 10) / 10

@@ -1,15 +1,14 @@
 // 左侧菜单（IDOK-1173，取代 #1025 的居中暂停菜单）：按 Esc 或点左上「菜单」从左边滑出一块上宽下窄的斜切半透明深色面板，
-// 三页：切换模式（联机 / 游览 + 大地图等入口；单人模式不再列出）、我的角色（外形、衣橱、背包、账号）、设置（settings.ts 八大类）。
+// 三页：切换模式（联机 / 游览 + 大地图等入口）、我的角色（外形、衣橱、背包、账号）、设置（settings.ts 八大类）。
 // 菜单打开时游戏暂停，右侧仍露出 3D 画面；点画面空白处、Esc、「继续游戏」都会关闭并恢复。
 import './pause-menu.css'
 import {getPlayMode, type PlayMode} from '../game/play-mode'
 import {currentUser, editCharacter, initial, isAdminUser, onUser, openAccount} from './account'
 import {openGuide} from './guide'
 import {closeInteractionMenu} from './interaction-menu'
-import {mpEnabled} from './mp-pref'
 import {mountSettings, isCapturingKey, type SettingsCategory} from './settings'
 
-export type MenuMode = 'mp' | 'solo' | 'tour'
+export type MenuMode = 'mp' | 'tour'
 export type MenuTab = 'mode' | 'role' | 'settings'
 
 export interface PauseMenuHooks {
@@ -17,24 +16,20 @@ export interface PauseMenuHooks {
   onResume: () => void
   onReturnTitle: () => void
   /** 切换玩法模式；菜单已先关闭，进入流程自带加载遮罩。 */
-  onSwitchMode?: (mode: PlayMode, online: boolean) => void
+  onSwitchMode?: (mode: PlayMode) => void
 }
 
 const MODES: {id: MenuMode; name: string; hint: string; icon: string}[] = [
   {id: 'mp', name: '联机模式', hint: '同城玩家一起逛街、接单、聊天', icon: 'mp'},
-  {id: 'solo', name: '单人模式', hint: '一个人慢慢逛，不连联机服', icon: 'solo'},
   {id: 'tour', name: '游览模式', hint: '飞遍名胜、集印章，没有车流', icon: 'tour'},
 ]
-// 菜单里只给联机 / 游览两张卡；单人模式不再作为入口，但旧存档或链接进来时仍按「单人模式」显示标题。
-const MODE_CARDS = MODES.filter(mode => mode.id !== 'solo')
 
 let mask: HTMLDivElement | null = null
 let activeHooks: PauseMenuHooks | null = null
 let tab: MenuTab = 'mode'
 
 function currentMode(): MenuMode {
-  if (getPlayMode() === 'tour') return 'tour'
-  return mpEnabled() ? 'mp' : 'solo'
+  return getPlayMode() === 'tour' ? 'tour' : 'mp'
 }
 
 function clickDom(selector: string) {
@@ -164,7 +159,7 @@ function ensureMounted() {
     </nav>
     <div class="pm-body">
       <section class="pm-page" data-page="mode" role="tabpanel" aria-label="切换模式">
-        <div class="pm-modes">${MODE_CARDS.map(
+        <div class="pm-modes">${MODES.map(
           mode => `<button type="button" class="pm-mode" data-mode="${mode.id}">
           ${ico(mode.icon)}<span class="pm-mode-text"><b>${mode.name}</b><small>${mode.hint}</small></span><span class="pm-mode-tag"></span></button>`,
         ).join('')}</div>
@@ -226,7 +221,7 @@ function ensureMounted() {
       if (mode === currentMode() || !activeHooks?.onSwitchMode) return closePauseMenu(true)
       const switchMode = activeHooks.onSwitchMode
       closePauseMenu(false)
-      switchMode(mode === 'tour' ? 'tour' : 'solo', mode === 'mp')
+      switchMode(mode === 'tour' ? 'tour' : 'solo')
     }
   }
   // 点面板外（右侧露出的画面）关闭。
@@ -246,7 +241,6 @@ function ensureMounted() {
     true,
   )
   window.addEventListener('glol:play-mode', paintMode)
-  window.addEventListener('glol:mp-pref', paintMode)
   onUser(() => {
     paintRole()
     paintMode()

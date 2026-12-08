@@ -8,7 +8,7 @@ import {photoMode} from './photo'
 import {mapView} from './map'
 import {isAdminUserFromDom, isGlobalHotkeyBlocked} from '../walk/input-guard'
 import {getPlayMode,soloServices,onPlayMode} from '../game/play-mode'
-import {mpJoining,soloOffline} from '../ui/mp-pref'
+import {mpJoining} from '../ui/mp-pref'
 import {checkForUpdate} from '../ui/update-check'
 import {type ShopTriggerDef} from '../game/shops'
 import {getState, onState} from '../game/state'
@@ -538,10 +538,10 @@ export function play(host:Host) {
     pulse += dt
     if(!mapRequested&&pulse>mapRetryAt){mapRequested = true; loadMap()}
     const walker = host.walker(), walking = !!walker?.active, p = walking?walker!.position:host.camera.position
-    // IDOK-588/629：个人模式全图直接开，不跑迷雾；其余走到哪儿开到哪儿，
+    // IDOK-588/629：走到哪儿开到哪儿，
     // 遥控无人机飞过的航线也算探索，按机身坐标记 20 m（步行 10 m）；地图上再向外亮 FOG_LIT 米（IDOK-652）。
     // 联机还没落到上次位置时不记，免得每次登录都把出生广场点亮。
-    if(!soloOffline()&&!mpJoining()) {
+    if(!mpJoining()) {
       const sky = drone.active ? drone.position() : null
       if(sky) fogWalk(sky.x,sky.z,20); else fogWalk(p.x,p.z)
     }

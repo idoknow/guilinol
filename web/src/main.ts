@@ -24,11 +24,7 @@ import {setPreset,pickSpawn,spawnPool} from './presets'
 import {cancelCreatorClaim} from './mp-travel'
 import {isDeepLink} from './deeplink'
 import {readLastView, consumeRestore, applyLastView} from './lastview'
-import {saveMpSpot} from './mp-spot'
-import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
-import {shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
-import {mpEnabled} from './ui/mp-pref'
 import {isNight as isOfficerNight} from './achievements/catalog'
 import {prepareMirror, renderMirror} from './look/water'
 import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
@@ -374,28 +370,19 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }
   }
   const tourCamera=camera.clone()
-  function saveSolo(exit=false){
-    if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active||carpool.active)return
-    const indoor=szj.isIndoor()||xxg.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()
-    const pos=walker.position
-    if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
-    if(walker.isSafeToPersistSpot&&!walker.isSafeToPersistSpot())return
-    saveMpSpot({x:pos.x,z:pos.z,yaw:walker.yaw},safeStore,Date.now(),SOLO_SPOT_KEY)
-    pushSpot('solo',exit)
-  }
   modeSwitchBlocked=()=>heli.active?'直升机飞行中无法切换模式，请先下机':''
   addEventListener('glol:title-open',()=>{newcomer.abort();cancelCreatorClaim()})
   armNewcomer=()=>newcomer.arm()
   leaveLocation=(remember=true)=>{
     // IDOK-1075: switching mode ends the newcomer guide and its music.
     newcomer.abort();cancelCreatorClaim()
-    if(remember){if(getPlayMode()==='tour')tourCamera.copy(camera);else saveSolo(true)}
+    if(remember&&getPlayMode()==='tour')tourCamera.copy(camera)
     cityBus.abort()
     taxiRide.abort()
     exitIndoorForSurface()
     if(walker?.active)walker.leave()
   }
-  enterLocation=async()=>{newcomer.arm();if(getPlayMode()==='solo')await landSolo(false);else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
+  enterLocation=async()=>{newcomer.arm();if(getPlayMode()==='solo')await landSolo();else {camera.position.copy(tourCamera.position);camera.quaternion.copy(tourCamera.quaternion);camera.fov=tourCamera.fov;camera.updateProjectionMatrix()}}
   onPlayMode(()=>{
     modeReady=(async()=>{
       await enterLocation()
@@ -506,7 +493,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     ready:(x,z)=>stream.isInnerReady(new THREE.Vector3(x,stream.groundAt(x,z)??0,z)),
     traffic:(sample?:number)=>trafficTick?.stats(sample),
     paused:()=>paused||glGuard.lost}
-  const persistView=installPersistence({openParams,host,saveSolo,hooks:contextLoss.hooks})
+  const persistView=installPersistence({openParams,host,hooks:contextLoss.hooks})
   const telemetryState=()=>{
     const mode=tour?.map?.active?'map':paused?'menu':walker?.active?(walker.vehicle==='foot'?'walk':'drive'):'fly'
     const position=walker && (mode==='walk'||mode==='drive')?walker.position:camera.position
@@ -794,7 +781,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   spawnCreatedCharacter=createAirportArrival({openParams,live,walkTo,showMode,showToast,newcomer,aptHall,arrivalDeferred:()=>arrivalDeferred,setPendingArrival:run=>{pendingArrival=run}})
   try{
     if(creatorSpawn)await spawnCreatedCharacter()
-    else if(soloStart){await landSolo(true);showMode()}
+    else if(soloStart){await landSolo();showMode()}
     if(params.has('verify')){
       const {makeStaticVerifier}=await import('./verify-static')
       staticAudit=await makeStaticVerifier(host);publishViewer()
