@@ -68,7 +68,7 @@ function bezier(out: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3, c: THREE
  */
 export function createSkyArrival(world: SkyWorld) {
   const mist = document.createElement('div')
-  mist.className = 'mp-mist'
+  mist.className = 'sky-mist'
   mist.setAttribute('aria-hidden', 'true')
   document.body.append(mist)
 
@@ -288,8 +288,10 @@ export function createSkyArrival(world: SkyWorld) {
     setNameplatesHidden(false)
     world.setCinemaRig(undefined)
     rig.ahead = undefined
-    delete document.body.dataset.mpSky
-    if (host) delete host.renderer.domElement.dataset.mpSkyStage
+    if (document.body.dataset.sky === 'mp') {
+      delete document.body.dataset.sky
+      if (host) delete host.renderer.domElement.dataset.skyStage
+    }
     const done = landing
     landing = undefined
     done?.resolve()
@@ -340,8 +342,8 @@ export function createSkyArrival(world: SkyWorld) {
       }
       setNameplatesHidden(true)
       // HUD 全程藏起（加载幕淡出时 HUD 会透出来）；加载幕本身在 loading.css 里排除
-      document.body.dataset.mpSky = ''
-      host.renderer.domElement.dataset.mpSkyStage = ''
+      document.body.dataset.sky = 'mp'
+      host.renderer.domElement.dataset.skyStage = ''
       world.setCinemaRig(rig)
       return true
     },

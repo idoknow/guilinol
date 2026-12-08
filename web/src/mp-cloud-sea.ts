@@ -1,14 +1,14 @@
 import * as THREE from 'three'
 import {atmo, env} from './look/time'
 
-// 联机进场「云上等待」的云海（mp-arrival.ts 用）：两层水平噪声云面压在山腰，峰林从云里露出来（深度测试自然遮住）。
+// 「上云」镜头的云海（联机进场 mp-arrival.ts、打车过场 taxi-ride/sky.ts 用）：两层水平噪声云面压在山腰，峰林从云里露出来（深度测试自然遮住）。
 // 噪声按世界坐标取，云面每帧水平跟着相机走，飞过时云有视差、不会跟着镜头滑。只在等待和俯冲期间挂在场景里，
 // 收回时 dispose，平时的 3D 云场（look/clouds.ts）不受影响。配色跟 env.cloudLit / cloudShade / horizon，夜里留一点月光底色。
 
 const SIZE = 16000
 const LAYERS = [
-  {lift: 0, scale: 1 / 900, cover: 0.6, seed: 0, alpha: 1},
-  {lift: 80, scale: 1 / 520, cover: 0.34, seed: 17.3, alpha: 0.85},
+  {lift: 0, scale: 1 / 900, cover: 0.6, thickCover: 0.92, seed: 0, alpha: 1},
+  {lift: 80, scale: 1 / 520, cover: 0.34, thickCover: 0.58, seed: 17.3, alpha: 0.85},
 ]
 
 const vertexShader = `
@@ -96,12 +96,14 @@ export function createCloudSea(scene: THREE.Scene) {
   scene.updateMatrixWorld()
 
   return {
-    /** 每帧：云面高度、跟随相机、淡入淡出（0..1）。 */
-    update(camera: THREE.Camera, seaY: number, opacity: number) {
+    /** 每帧：云面高度、跟随相机、淡入淡出（0..1）；thick（0..1）把云缝补满，穿城赶路时地面整个遮住。 */
+    update(camera: THREE.Camera, seaY: number, opacity: number, thick = 0) {
       group.position.set(camera.position.x, seaY, camera.position.z)
       group.updateMatrixWorld(true)
       group.visible = opacity > 0.002
       shared.uOpacity.value = opacity
+      for (const [index, material] of materials.entries())
+        material.uniforms.uCover.value = THREE.MathUtils.lerp(LAYERS[index].cover, LAYERS[index].thickCover, thick)
       shared.uLit.value.copy(env.cloudLit)
       shared.uShade.value.copy(env.cloudShade)
       shared.uHorizon.value.copy(env.horizon)

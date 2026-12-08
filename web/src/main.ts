@@ -333,7 +333,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stream=new Stream(scene,manifest,terrain??(await scenery).base,rangeStore,camera)
   openingStream=stream
   stream.holdBackground=weakHold
-  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
+  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,cinema:setCinemaRig,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const {heli,carpool,cityBus,newcomer,taxiRide}=transit
   if(!terrain){await guarded(presentOpening());checkpoint()}
   const output = document.querySelector('output')!
