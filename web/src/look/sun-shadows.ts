@@ -3,7 +3,7 @@ import {env} from './time'
 import type {Options,Tier} from './gfx-state'
 
 const blockerFilter=`
-  if(uGfxPCSS){
+  if(uGfxShadow.x>0.5){
     float blockers=0.0,count=0.0;
     for(int i=0;i<8;i++){
       float angle=float(i)*2.399963;
@@ -19,8 +19,19 @@ const blockerFilter=`
       vec2 delta=vec2(cos(angle),sin(angle))*sqrt((float(i)+0.5)/12.0)*radius/shadowMapSize;
       coverage+=texture2DCompare(shadowMap,shadowCoord.xy+delta,shadowCoord.z);
     }
-    return mix(1.0,coverage/12.0,uShadowStrength);
+    return mix(1.0,coverage/12.0,uGfxShadow.y);
   }`
+/*
+ * IDOK-1218: the contact-hardening filter used to be patched into each material when the shadow pass first saw it,
+ * i.e. after the material had already been drawn once, so every shadow receiver (streets, buildings: the 3-6 s
+ * programs on Windows/fxc) was linked twice on the way into the game. The chunk is now patched once, before anything
+ * compiles, and every lit material shares one uniform: x = PCSS on (high tier / fine shadows), y = shadow strength.
+ * The value is a plain object on purpose: UniformsUtils.cloneUniforms copies it by reference, so the per-material
+ * uniform clones all follow it. Materials without the uniform (custom ShaderMaterials) read 0 = three's own filter.
+ */
+const gfxShadow={x:0,y:.5}
+THREE.ShaderChunk.shadowmap_pars_fragment=`uniform vec2 uGfxShadow;\n${THREE.ShaderChunk.shadowmap_pars_fragment.replace('if ( frustumTest ) {',`if ( frustumTest ) {${blockerFilter}`)}`
+for(const lib of ['standard','physical','phong','lambert','toon','shadow'] as const)THREE.ShaderLib[lib].uniforms.uGfxShadow={value:gfxShadow}
 let shadowRestoreEpoch=0
 
 /** Force shadow map redraw on the very next frame (e.g. after WebGL context restoration). */
@@ -33,7 +44,6 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
   scene.add(anchor);renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.shadowMap.autoUpdate=false
   Object.assign(shadow.camera,{left:-100,right:100,top:100,bottom:-100,near:1,far:480});shadow.camera.updateProjectionMatrix()
   shadow.normalBias=.18;shadow.bias=-.00035
-  const high={value:false},strength={value:0.5},patched=new WeakSet<THREE.Material>()
   let frames=Infinity,extent=0,casters=0,lastEpoch=shadowRestoreEpoch
   // fine（IDOK-1173 阴影精度·精细）= 高档的柔和阴影 + 每帧更新，可在中档单独打开。
   return (tier:Tier,settings:Options['shadow'],focus:THREE.Vector3,cabin=false,fine=false)=>{
@@ -41,7 +51,7 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
     const active=settings.enabled&&env.sunDir.y>0&&env.night<.99
     light.castShadow=renderer.shadowMap.enabled=active
     if(!active){frames=Infinity;return 0}
-    high.value=tier==='high'||fine;strength.value=shadow.intensity=settings.strength;shadow.radius=settings.softness
+    gfxShadow.x=tier==='high'||fine?1:0;gfxShadow.y=shadow.intensity=settings.strength;shadow.radius=settings.softness
     if(shadow.mapSize.x!==settings.mapSize){shadow.map?.dispose();shadow.map=null;shadow.mapSize.setScalar(settings.mapSize)}
     const interval=cabin?Math.max(4,settings.updateEvery):tier==='high'||fine?1:settings.updateEvery
     const threshold=cabin?Math.max(settings.moveThreshold,settings.distance*.15):settings.moveThreshold
@@ -61,14 +71,6 @@ export function sunShadows(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera
       mesh.receiveShadow=true
       mesh.castShadow=mesh.userData.noShadowCast!==true&&camera.layers.test(mesh.layers)&&frustum.intersectsObject(mesh)&&mesh.geometry.drawRange.count>0
       if(mesh.castShadow)casters++
-      for(const material of materials){
-        if(patched.has(material))continue
-        patched.add(material);const previous=material.onBeforeCompile,key=material.customProgramCacheKey()
-        material.customProgramCacheKey=()=>`${key}-gfx-shadow`
-        material.onBeforeCompile=function(shader,context){previous.call(this,shader,context);shader.uniforms.uGfxPCSS=high;shader.uniforms.uShadowStrength=strength
-          shader.fragmentShader=shader.fragmentShader.replace('#include <shadowmap_pars_fragment>',()=>`uniform bool uGfxPCSS; uniform float uShadowStrength;\n${THREE.ShaderChunk.shadowmap_pars_fragment.replace('if ( frustumTest ) {',`if ( frustumTest ) {${blockerFilter}`)}`)}
-        material.needsUpdate=true
-      }
     })
     return casters
   }
