@@ -79,21 +79,32 @@ def apply(world, fix):
             _, _, added = widen([], kerb, p['origin'], p['tile'])
             if len(paths) >= len(added) and paths[-len(added):] == added:
                 continue
+            base = len(paths)
             collision[1][0], stubs, _ = widen(paths, kerb, p['origin'], p['tile'])
             tile_json.write(path, data, start, size, collision)
-            if stubs:
-                drop_roadbeds(world, f'{name}.glc', stubs)
+            # Mark appended carriageway mouths as roadbeds so they sit flush (+0.075 m) with path[0]
+            # with zero 3 cm concrete roadbed skirt step or underside Z-fighting (IDOK-1082).
+            mouth_start = base + len(kerb['pave'])
+            road_mouths = list(range(mouth_start, mouth_start + len(kerb['road'])))
+            if stubs or road_mouths:
+                drop_roadbeds(world, f'{name}.glc', stubs, road_mouths)
             done += 1
     return f'{done} tiles paved'
 
 
-def drop_roadbeds(world, file, stubs):
-    """Remove `stubs` from the chunk's roadbeds, leaving the rest of the manifest byte-identical."""
+def drop_roadbeds(world, file, stubs, add=()):
+    """Remove `stubs` and append `add` mouth indices in the chunk's roadbeds, leaving the rest byte-identical."""
     manifest_path = world/'manifest.json'
     text = manifest_path.read_text()
     chunk = next(c for c in json.loads(text)['chunks'] if c['file'] == file)
     old = '"roadbeds":' + json.dumps(chunk['roadbeds'], separators=(',', ':'))
-    new = '"roadbeds":' + json.dumps([i for i in chunk['roadbeds'] if i not in stubs], separators=(',', ':'))
+    updated = [i for i in chunk['roadbeds'] if i not in stubs]
+    seen = set(updated)
+    for i in add:
+        if i not in seen:
+            updated.append(i)
+            seen.add(i)
+    new = '"roadbeds":' + json.dumps(updated, separators=(',', ':'))
     head = text.index(f'"file":"{file}"')
     at = text.find(old, head)
     if at < 0 or at > text.find('}', head):
