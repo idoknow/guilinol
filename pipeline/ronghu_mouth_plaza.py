@@ -64,7 +64,8 @@ def apply(world, fix):
     for place in fix['places']:
         for tile in place['tiles']:
             origin = _origin(tile)
-            skip = [[[round((x - origin[0])*100), round((z - origin[1])*100)] for x, z in edge]
+            skip = [[round((edge[0] - origin[0])*100), round((edge[1] - origin[1])*100),
+                     round((edge[2] - origin[0])*100), round((edge[3] - origin[1])*100)]
                     for edge in place['params']['skipCurbEdges']]
             path = world/f'{tile}.glc'
             data, start, size, collision = tile_json.read(path)

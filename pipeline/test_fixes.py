@@ -94,7 +94,7 @@ class RonghuMouthPlazaTest(unittest.TestCase):
         rings = step.ring_cm(geometry, step._origin('100_40'))
         self.assertEqual(rings[0], [[8400, 13700], [14940, 13300], [14540, 14100]])
         self.assertEqual(len(rings), 2)
-        skip = [[[14164, 14800], [13917, 15099]]]
+        skip = [[14164, 14800, 13917, 15099]]
         streets, changed = step.pave([[0, [[0, 0], [1, 0], [1, 1]]]], rings, skip)
         self.assertTrue(changed)
         self.assertEqual(len(streets), 24)
@@ -102,6 +102,9 @@ class RonghuMouthPlazaTest(unittest.TestCase):
             self.assertIsNone(streets[i])
         self.assertEqual(streets[21], [[1, *rings]])
         self.assertEqual(streets[23], skip)
+        for edge in streets[23]:
+            self.assertEqual(len(edge), 4)
+            self.assertTrue(all(isinstance(v, int) for v in edge))
         self.assertEqual(step.pave(streets, rings, skip), (streets, False))
 
 
