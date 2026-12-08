@@ -495,7 +495,7 @@ export function mountShopOverlay(hooks: ShopOverlayHooks = {}): ShopOverlayHandl
     const base = OUTFIT_ITEMS.filter(
       item =>
         item.slot === slot &&
-        !item.id.endsWith('_none') &&
+        !item.id.endsWith('_none') && !item.costume &&
         (mode !== 'wardrobe' || owned.has(item.id)) &&
         // 劝导反光背心这类志愿装只在「通勤」筛选下参与随机
         (styleFilter === 'commute' || !item.id.includes('_traffic_')),

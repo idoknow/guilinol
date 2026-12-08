@@ -13,7 +13,9 @@ import {VEHICLE_MAT} from '../look/vehicle-material'
 
 const JADE = 0x5f9c8a, JADE_DARK = 0x417163, CREAM = 0xf1ead8, SKIN = 0x9cc27a, INK = 0x1c2420
 const CABIN = 0x2e3236, SEAT = 0x35373b, GLASS = 0x20343f, JAMB = 0x2a2d31, HIGH_STOP = 0xd8342c
-/** 右后门在车身坐标里的范围（车头朝 −Z，未乘 CAR_SCALE）：门底 y0（贴门槛）、腰线 y1，B 柱 z0 到 C 柱 z1。 */
+/** 龟龟打车按 1:1 真实紧凑轿车比例绘制（长 4.46 m、宽 1.82 m、顶高 1.445 m），与 1.7 m 角色上下车及坐姿比例自然、不顶棚穿模。 */
+export const TAXI_SCALE = 1
+/** 右后门在车身坐标里的范围（车头朝 −Z，未乘 TAXI_SCALE）：门底 y0（贴门槛）、腰线 y1，B 柱 z0 到 C 柱 z1。 */
 const DOOR = {y0:.226,y1:.92,z0:.165,z1:.915}
 /** 车身上被收起的右后门区：B / C 柱站位（车身 z = 0.16 / 0.92）之间、门槛（y ≈ 0.22）到窗框上沿。 */
 const HOLE = {z0:.16,z1:.92,ySill:.215}
@@ -62,12 +64,19 @@ function turtle() {
   return merged(parts)
 }
 
-function lettering() {
-  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 128
+/** 前门朱印「龟」：与观景点立牌 / 相机落款同款的圆角朱砂方印 + 宣纸细内框 + 宋体白文单字「龟」。 */
+function sealMark() {
+  const size = 256, canvas = document.createElement('canvas')
+  canvas.width = size; canvas.height = size
   const g = canvas.getContext('2d')!
-  g.fillStyle = '#f1ead8'; g.textAlign = 'center'; g.textBaseline = 'middle'
-  g.font = '700 104px "Noto Serif SC","Source Han Serif SC","Songti SC",serif'
-  g.fillText('龟龟打车',256,68,500)
+  const seal = '#b24538', paper = '#f4efe2'
+  g.fillStyle = seal
+  g.beginPath(); g.roundRect(14,14,size-28,size-28,22); g.fill()
+  g.strokeStyle = paper; g.lineWidth = 8
+  g.beginPath(); g.roundRect(30,30,size-60,size-60,12); g.stroke()
+  g.fillStyle = paper; g.textAlign = 'center'; g.textBaseline = 'middle'
+  g.font = '700 144px "Noto Serif SC","Source Han Serif SC","Songti SC",serif'
+  g.fillText('龟',size/2,size/2+6)
   const map = new T.CanvasTexture(canvas); map.colorSpace = T.SRGBColorSpace; map.anisotropy = 4
   return map
 }
@@ -231,6 +240,7 @@ function hideShellDoor(geometry:T.BufferGeometry) {
 
 export function createTaxiModel() {
   const rig = createDynamicCar(0), own:{dispose():void}[] = []
+  rig.root.scale.setScalar(TAXI_SCALE)
   const keep = <V extends {dispose():void}>(v:V)=>{own.push(v); return v}
   const body = rig.suspensionPivot.children[0] as T.Mesh
   const colors = body.geometry.attributes.color, at = body.geometry.attributes.position
@@ -284,12 +294,12 @@ export function createTaxiModel() {
   door.add(grip)
   cabin.add(interior,door)
 
-  // 恢复原版前门大号「龟龟打车」宋体字样（0.96 × 0.24，位于前门中部 y = 0.67, z = -0.36，上方与门把手留白充裕）。
-  const map = keep(lettering())
-  const ink = keep(new T.MeshStandardMaterial({map,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.42,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}))
-  const plate = keep(new T.PlaneGeometry(.96,.24))
+  // 前门朱印单字「龟」（0.34 × 0.34，位于前门中部 y = 0.61, z = -0.34，距门把手留白充裕）。
+  const map = keep(sealMark())
+  const ink = keep(new T.MeshStandardMaterial({map,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.24,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}))
+  const plate = keep(new T.PlaneGeometry(.34,.34))
   for(const s of [-1,1]) {
-    const text = new T.Mesh(plate,ink); text.position.set(s*(sideX(-.36,.67)+.012),.67,-.36); text.rotation.y = s*Math.PI/2; cabin.add(text)
+    const text = new T.Mesh(plate,ink); text.position.set(s*(sideX(-.34,.61)+.012),.61,-.34); text.rotation.y = s*Math.PI/2; cabin.add(text)
   }
 
   let opened = 0

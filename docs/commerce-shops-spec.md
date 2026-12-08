@@ -39,7 +39,7 @@
 
 ## 1. 状态机、存档与云同步迁移（`web/src/game/*` & `migrations/0006_player_saves.sql`）
 
-个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 打开互动菜单选「查看电动车位置」，或点「寻车」，打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。
+个人电动车分车保存 `parking: {x,y,z,yaw}` 与 `lastRiddenAt`。无停车记录的旧车回到十字街交付区；新购车辆使用购买点，下车立即记下停车点。步行按 L 打开互动菜单选「查看电动车位置」，或点「寻车」，打开地图导航：优先上次骑过的个人车，没有个人车才定位最近的共享车。这个操作不挪车、不换电、不扣款。想把个人车直接叫到身边，在同一菜单「我的电动车」里选「召唤」（冷却 10 秒，安静区内不可用），与车库里的「召唤提车」相同。
 
 - **`web/src/game/state.ts`**：100% 兼容 `docs/plan-2.md` 顶层 6 字段（`mode` / `vehicle` / `money` / `wanted` / `mission` / `zone`）与 `getState()` / `onState()` / `emit()` / `updateTravel()`，增量提供 `onEvent()`、`wardrobe`、`garage`、`activeShop`、`spotsFound`、`missionsDone`、`walletSeq`、`prompt`，以及只读探针 `window.viewer.game`。
 - **`web/src/game/save.ts`**：沿用 `localStorage['glol.save.v1']`（`schemaVersion: 2`），保留顶层 `{ money, owned, spotsFound, missionsDone, updatedAt }`，增量增加 `wardrobe`、`garage`、`economy`（`claimedSpotBounties`、`claimedMissionFirstClear`、`completedMissionCounts`、`missionHistory`、`txHistoryRing` 最近 64 条）与 `saveMeta`。

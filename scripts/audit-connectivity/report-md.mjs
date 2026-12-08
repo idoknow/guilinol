@@ -7,6 +7,8 @@ const NAMES = {
   D: '水岸（高差、竖墙）',
   E: '桥头衔接',
   F: '碰撞面与路面不符（掉进地里）',
+  G: '地标铺装边缘与世界路面/地面不齐',
+  H: '驾驶追尾相机进到可见地面/桥面以下',
 }
 const ROUTE = {
   'roadctrl-over-terrain': [
@@ -65,6 +67,13 @@ const ROUTE = {
     'fixes：同左',
   ],
   'tile-not-in-pack': ['pipeline：补出该块', '—'],
+  'ground-nodata': ['pipeline：DEM 无数据格点回填', 'fixes：zzz-ground-nodata 调和插值回填'],
+  'faced-drop-over-closed-max': [
+    'pipeline：落差超过 closedMax 的路边竖直侧面不算收口，按 B 类贴地或改挡墙结构（zz-edge-structures）',
+    'fixes：同左',
+  ],
+  'landmark-seam': ['地标生成器：铺装边缘贴到世界路面/地面（端头坡道、补铺）', '同左（地标与冻结无关）'],
+  'camera-below-drawn': ['客户端：相机下限取可见的桥面/路面支撑面', '同左'],
 }
 const fmt = v => (typeof v === 'number' ? (Math.round(v * 100) / 100).toString() : String(v))
 
@@ -135,7 +144,7 @@ export function renderMarkdown(report) {
       '',
       '## 已收口（不计入）',
       '',
-      `路缘外有落差，但路面竖直侧面（skirt、路缘立面、路堑旁侧面，都按坡面受光）从地面一直立到路面边：${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条，其中落差 ≥ 1 m ${closed.filter(f => f.max >= 1).length} 条。高架（落差 ≥ ${report.thresholds.elevated} m）不算收口。`,
+      `路缘外有落差，但路面竖直侧面（skirt、路缘立面、路堑旁侧面，都按坡面受光）从地面一直立到路面边：${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条，其中落差 ≥ 1 m ${closed.filter(f => f.max >= 1).length} 条。高架（落差 ≥ ${report.thresholds.elevated} m）不算收口；竖直侧面只收口落差 < ${report.thresholds.closedMax} m 的，更高的计入 B/C（\`faced-drop-over-closed-max\`）。落差 ≥ ${report.thresholds.closedMax} m 仍算收口的只有挡墙/高架边梁结构：${closed.filter(f => f.max >= report.thresholds.closedMax).length} 条，见下表前几行。`,
       '',
       '| id | 块 | x, z | 高 y | 落差 m | 长度 m | 种类 | 视角 |',
       '|---|---|---|---:|---:|---:|---:|---|',
@@ -164,18 +173,18 @@ export function renderMarkdown(report) {
   out.push(
     '## 按块热力（问题条数前 30 块）',
     '',
-    '| 块 | 冻结 | A | B | C | D | E | F | 合计 |',
-    '|---|---|---:|---:|---:|---:|---:|---:|---:|',
+    '| 块 | 冻结 | A | B | C | D | E | F | G | H | 合计 |',
+    '|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|',
   )
   const tiles = new Map()
   for (const f of findings) {
-    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0})
+    if (!tiles.has(f.tile)) tiles.set(f.tile, {frozen: f.frozen, A: 0, B: 0, C: 0, D: 0, E: 0, F: 0, G: 0, H: 0})
     tiles.get(f.tile)[f.cat]++
   }
-  const total = t => t.A + t.B + t.C + t.D + t.E + t.F
+  const total = t => t.A + t.B + t.C + t.D + t.E + t.F + t.G + t.H
   for (const [tile, t] of [...tiles].sort((a, b) => total(b[1]) - total(a[1]) || a[0].localeCompare(b[0])).slice(0, 30))
     out.push(
-      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${total(t)} |`,
+      `| ${tile} | ${t.frozen ? '是' : ''} | ${t.A} | ${t.B} | ${t.C} | ${t.D} | ${t.E} | ${t.F} | ${t.G} | ${t.H} | ${total(t)} |`,
     )
   out.push('', `阈值：\`${JSON.stringify(report.thresholds)}\``, '')
   return out.join('\n')

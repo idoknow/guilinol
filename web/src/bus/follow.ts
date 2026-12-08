@@ -1,47 +1,36 @@
 /**
- * IDOK-853：客户端画出来的公交车跟着权威车队走（authority.ts）。
+ * IDOK-853 / IDOK-1165：客户端画出来的公交车跟着权威车队走（authority.ts）。
  *
- * 权威车队不知道本机的路人车流。前面有本机的车挡着时，画出来的车可以落后权威位置一点（最多 33 m、5 s），
- * 再久就直接穿过去追上，所以本机的任何东西都不能把车卡住（以前蹭到绿化带、路边停的车就停在原地）。
- * 停站、开关门、红灯都以权威状态为准；车追上权威位置以后才开门。
+ * 权威车队跑在车辆核心上（lib/bus-fleet.mjs + lib/traffic-core/），公交和社会车辆在同一个模拟里互相可见，
+ * 跟车、等灯、让行、进出站都已经在权威状态里，所以这里只做插值：追上权威位置、停站对齐站点、开关门、
+ * 车灯（转向灯 / 刹车灯来自核心）。不再有「被本机车流挡住就落后、挡太久就穿过去」的兜底。
  */
 import type {AuthorityBus} from './authority.ts'
 import type {BusAgentState} from './schedule.ts'
 
-/** 落后权威位置超过这么多就不再给本机车流让路。 */
-export const FOLLOW_MAX_LAG_M = 33
-/** 被本机车流挡住超过这么久就不再让路。 */
-export const FOLLOW_MAX_BLOCK_SEC = 5
 /** 和权威位置差这么多直接跳过去（刚出现、服务器重启、断线重连）。 */
 const SNAP_M = 54
 /** 一帧超过这么久（低帧率、切回标签页）：直接对齐权威位置，否则会越落越远、错过停站开门。 */
 const SLOW_FRAME_SEC = 0.25
-const GHOST_SEC = 8
 const ACCEL = 2.7
 const DECEL = 3.6
 
-export interface FollowState {
-  lagBlockSec: number
-  ghostSec: number
-  /** 上一帧是否被本机车流限速（调试 / 测试用）。 */
-  yielding: boolean
-}
+/** 每辆车的插值状态（目前没有字段，接口保留）。 */
+export type FollowState = Record<string, never>
 
 export function createFollowState(): FollowState {
-  return {lagBlockSec: 0, ghostSec: 0, yielding: false}
+  return {}
 }
 
-/**
- * 推进一辆车的显示状态。`ahead` 返回车头前本机障碍物的距离（m，无障碍为 Infinity）。
- * 返回车实际走了多少米。
- */
+const TURN_SIGNAL = {none: 0, left: -1, right: 1, hazard: 1} as const
+
+/** 推进一辆车的显示状态，返回车实际走了多少米。 */
 export function followAuthority(
   agent: BusAgentState,
   a: AuthorityBus,
   dt: number,
   nowMs: number,
-  state: FollowState,
-  ahead?: (agent: BusAgentState) => number,
+  _state: FollowState,
 ): number {
   const poly = agent.polyline
   const stops = poly.route.stops
@@ -58,8 +47,6 @@ export function followAuthority(
     agent.s = target
     agent.speed = a.v
     agent.coasting = false
-    state.lagBlockSec = 0
-    state.ghostSec = 0
     err = 0
   }
 
@@ -67,27 +54,6 @@ export function followAuthority(
   let desired = err < -0.5 ? 0 : Math.max(0, a.v + Math.max(-3, Math.min(5, err * 0.9)))
   // 追近停着（或很慢）的权威位置时按舒适减速度收住，不在最后一帧急停
   if (desired > 0) desired = Math.min(desired, a.v + Math.sqrt(2 * 2.4 * Math.max(0, err)))
-  state.yielding = false
-  state.ghostSec = Math.max(0, state.ghostSec - dt)
-  if (ahead && state.ghostSec <= 0 && desired > 0) {
-    const obs = ahead(agent)
-    if (obs < 40) {
-      const net = obs - 3.2
-      const cap = net <= 0.05 ? 0 : Math.sqrt(2 * 2.5 * net)
-      if (cap < desired) {
-        if (err < FOLLOW_MAX_LAG_M && state.lagBlockSec < FOLLOW_MAX_BLOCK_SEC) {
-          desired = cap
-          state.yielding = true
-          if (agent.speed < 0.3) state.lagBlockSec += dt
-        } else {
-          state.ghostSec = GHOST_SEC
-          state.lagBlockSec = 0
-        }
-      }
-    }
-  }
-  if (!state.yielding) state.lagBlockSec = Math.max(0, state.lagBlockSec - dt * 0.5)
-
   const prevSpeed = agent.speed
   agent.speed = agent.speed < desired ? Math.min(desired, agent.speed + ACCEL * dt) : Math.max(desired, agent.speed - DECEL * dt)
   let step = agent.speed * dt
@@ -107,7 +73,7 @@ export function followAuthority(
     agent.frontDoorOpen = a.door
     agent.rearDoorOpen = a.door
     agent.motion = 'dwelling'
-    agent.turnSignal = a.doorPhase === 'closing' ? -1 : 1
+    agent.turnSignal = a.indicator ? TURN_SIGNAL[a.indicator] : a.doorPhase === 'closing' ? -1 : 1
     agent.brakeLight = true
   } else {
     agent.atStopIndex = -1
@@ -116,12 +82,12 @@ export function followAuthority(
     agent.doorPhase = 'closed'
     agent.frontDoorOpen = 0
     agent.rearDoorOpen = 0
-    agent.motion = state.yielding ? 'traffic_wait' : caught ? (a.motion === 'dwelling' ? 'approaching' : a.motion === 'player_wait' ? 'traffic_wait' : a.motion) : 'cruising'
-    const toStop = poly.forwardDist(agent.s, stops[agent.nextStopIndex].s)
-    agent.turnSignal = toStop < 36 ? 1 : 0
-    agent.brakeLight = agent.speed < prevSpeed - 0.01 || agent.speed < 0.25
+    agent.motion = caught ? (a.motion === 'dwelling' ? 'approaching' : a.motion === 'player_wait' ? 'traffic_wait' : a.motion) : 'cruising'
+    if (a.indicator) agent.turnSignal = TURN_SIGNAL[a.indicator]
+    else agent.turnSignal = poly.forwardDist(agent.s, stops[agent.nextStopIndex].s) < 36 ? 1 : 0
+    agent.brakeLight = a.brake || agent.speed < prevSpeed - 0.01 || agent.speed < 0.25
   }
-  agent.trafficStuckSec = state.lagBlockSec
+  agent.trafficStuckSec = 0
 
   const moved = poly.forwardDist(prevS, agent.s)
   const travelled = moved > poly.totalLength / 2 ? 0 : moved

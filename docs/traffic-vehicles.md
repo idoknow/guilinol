@@ -106,10 +106,14 @@ for (const e of sim.drainEvents()) log(e)                     // deadlock / viol
 - 默认开启；`?vehicles=legacy`（node 里 `GLOL_VEHICLES=legacy`）退回旧驱动做对照。
 - 每个 cell 的 `Traffic` 在第一次街面步进时用本 cell 路网建核心网络；新生成或从上一个 cell 继承来的 `kind === 'car'` 每秒尝试接管一次（按车道 id 和位置落到截断后的车道上）。duty 车流、两轮车、行人、公交不接管。
 - 每步把行人（`peds`）、两轮车/非核心车/公交/玩家（`obstacles`）交给核心，行人核心（[行人与非机动车核心](traffic-pedestrians.md)）驱动的行人和骑车人经 `CoreCars.step` 的 `peds` 参数并入；两轮车只有和本车同向、并且在车道正前方（横向偏差小于半车宽 + 车把宽 − 0.3 m）时才算障碍，否则核心车和沿路边骑行的电动车会互相等。`trafficCommands.hold`（`holdUntil`）映射为核心 `hold`。
-- 位姿写回 actor：`x/z`、`y`（`sampleGround` 贴地）、`yaw = atan2(hx, hz)`、`speed`、`track/dist`；车灯写到 `actor.indicator`（`none/left/right/hazard`）和 `actor.brake`，`actor.coreIntent` 是意图。渲染占位在 `car-lights.ts`：一个 InstancedMesh（多 1 个 draw call，最多 96 个灯块），只画 75 m 内的车，刹车灯是车尾红条，转向灯/双闪是车尾两角琥珀色方块、1.5 Hz 闪烁；外观归 IDOK-1160。
+- 位姿写回 actor：`x/z`、`y`（`sampleGround` 贴地）、`yaw = atan2(hx, hz)`、`speed`、`track/dist`；车灯写到 `actor.indicator`（`none/left/right/hazard`）和 `actor.brake`，`actor.coreIntent` 是意图。车灯外观在 `car-lights.ts`（IDOK-1160），两个 InstancedMesh，共多 2 个 draw call：60 m 内画灯面（车尾两角各一块刹车灯、后窗下一条高位刹车灯，四角琥珀色转向灯），180 m 内画朝向镜头的加法光晕（刹车每角一个，转向灯每侧一个；只对车后的人显示尾灯光晕，对车前的人显示前转向灯）。光晕直径约为距离的 1.3%（不小于 0.55 m），所以远处刹车的车仍是两个红点；夜里（`uNight`）光晕放大 1.6 倍、亮度从白天的 45% 升到 100%。转向灯 1.5 Hz（每分钟 90 次）、亮 55%，每辆车相位随机，排队转弯的车不会同步闪。常亮的前大灯和尾灯是车模本身的 LAMP 部件，随 `uNight` 发光，不在这里画。
 - 核心第 3 级死锁移除的车改成 `leaving`（只会发生在所有视野外）。
 
 `npm run verify:core-cars`（需要 `public/world`）：与 verify-traffic 同一场景跑 300 s，检查接管率 > 80%、位姿有限、核心统计零违规，并打印每步耗时、核心耗时、行驶中占比；`GLOL_VEHICLES=legacy` 跑旧驱动作对照。
+
+## 服务车辆
+
+公交固定线路（`spawn({loop})`）、站点停靠（`dock` / `depart`）、让出空间、公交专用道见 [服务车辆](traffic-services.md)。
 
 ## 约束
 

@@ -8,6 +8,7 @@ import {airportArrival} from '../intro/arrival'
 import {env} from '../look/time'
 import {mountNewcomer} from '../onboarding/entry'
 import type {Host} from '../play/host'
+import type {CinemaRig} from '../main'
 import type {Stream} from '../stream'
 import {createTaxiRide} from '../taxi-ride'
 import {mpEnabled} from '../ui/mp-pref'
@@ -21,6 +22,8 @@ export function createTransit(ctx: {
   live: BootLive
   walkTo: WalkTo
   host: () => Host
+  /** main.setCinemaRig：打车过场上云时接管镜头 */
+  cinema: (rig?: CinemaRig) => void
   xxg: () => Xxg
   szj: () => Szj
   aptHall: () => AirportHall
@@ -88,6 +91,8 @@ export function createTransit(ctx: {
     stand: (x, z, hintY) => live.walker?.supportAt(x, z, hintY)?.y ?? stream.groundAt(x, z) ?? hintY,
     surfaceAt: (x, z) => stream.surfaceAt(x, z),
     travel: (x, z, yaw, name, cover) => ctx.walkTo(x, z, yaw, 'taxi', name, undefined, undefined, cover),
+    cinema: ctx.cinema,
+    stage: () => ctx.host().renderer.domElement,
     blocked: () =>
       live.switching ||
       live.paused ||

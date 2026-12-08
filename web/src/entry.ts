@@ -146,7 +146,7 @@ clearInterval(timer);if(loader)phaseProgress('manifest',ENGINE_SHARE,1,'')
     controller.signal.throwIfAborted()
     title.close()
     if(started){if(creator)await main.spawnCreatedCharacter();else main.armNewcomer();main.setPaused(false);finishEntry();if(film)void playFilm(main)}
-    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)});hud(main);await main.boot(loader!,creator);started=true;if(film)void playFilm(main)}
+    else {const world=main;mountMpGate(()=>{world.setPaused(true);openTitle(true)},()=>import('./mp-arrival').then(sky=>sky.createSkyArrival(world)));hud(main);await main.boot(loader!,creator);started=true;if(film)void playFilm(main)}
     if(!initial&&online&&remember&&changed){
       cover?.progress(.95,'正在连接联机服务…')
       try{await waitForOnline(controller.signal)}catch{
@@ -211,10 +211,10 @@ function hud(main: typeof import('./main')) {
   })
   const openPause = () => openPauseMenu()
   const menu = document.createElement('button'); menu.type = 'button'; menu.className = 'btn-menu'
-  menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
+  menu.innerHTML = '<span>菜单</span><kbd class="hud-key" aria-hidden="true">Esc</kbd>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
   menu.onclick = openPause
   const interactBtn = document.createElement('button'); interactBtn.type = 'button'; interactBtn.className = 'btn-interact-menu'
-  interactBtn.innerHTML = '<span>互动</span><kbd>L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
+  interactBtn.innerHTML = '<span>互动</span><kbd class="hud-key" aria-hidden="true">L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
   interactBtn.onclick = () => toggleInteractionMenu()
   box.append(menu, interactBtn); accountEntry(box); document.body.append(box)
   bindInteractionMenu()

@@ -270,6 +270,34 @@ scenario('电动车遵守机动车信号：红灯停线、绿灯通过', () => {
   assert.equal(S.peds.stats.bikeRedRun, 0)
 })
 
+scenario('执勤命令：拦停平稳刹停并等候，放行后继续；喊停立即停；领罚单后慢行（IDOK-1165）', () => {
+  const S = setup()
+  const b = S.peds.spawnBike({lane: S.world.in('W'), s: 20, contra: false, turn: 'S'})
+  S.run(4)
+  assert.ok(b.v > 2, 'riding')
+  S.peds.command(b, 'pull')
+  let maxDecel = 0
+  let prev = b.v
+  S.run(8, () => {
+    maxDecel = Math.max(maxDecel, (prev - b.v) / DT)
+    prev = b.v
+  })
+  assert.ok(b.v < 0.05 && b.state === 'wait', `stood (v ${b.v.toFixed(2)}, ${b.state})`)
+  assert.ok(maxDecel <= PED_RULES.bikeBrake * 1.6, `gentle braking ${maxDecel.toFixed(1)} m/s²`)
+  const s0 = b.s
+  S.run(10)
+  assert.ok(Math.abs(b.s - s0) < 0.05, 'waits while pulled over')
+  S.peds.command(b, null)
+  S.run(4)
+  assert.ok(b.v > 1, 'rides on after release')
+  S.peds.command(b, 'hold')
+  S.run(2)
+  assert.ok(b.v < 0.05, 'hold stops it')
+  S.peds.command(b, 'slow')
+  S.run(6)
+  assert.ok(b.v > 1 && b.v <= PED_RULES.bikeSlowMs + 1e-6, `rides off slowly (${b.v.toFixed(2)} m/s)`)
+})
+
 scenario('急性子只在支路无车时横穿', () => {
   const S = setup({cls: {ew: 'residential', ns: 'residential'}})
   // Mid-block on the W arm (x = -100), north kerb → south kerb.

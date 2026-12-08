@@ -272,12 +272,9 @@ body[data-aboard] .cb-st, body[data-drone="rc"] .cb-st, body[data-helicopter] .c
   .cb-st { --st-cell-w: 12px; --st-cell-h: 6.5px; }
 }
 
-/* 新手「按键」卡片展开时（268px 宽），气血挪到卡片右侧聊天气泡正上方；聊屉/名册展开时再避让到面板右侧。
+/* 聊屉/名册展开时气血避让到面板右侧（快捷键列表在右侧中部，不再占左下）。
    桌面体力匣叠在气血匣上方（+24px），横向不比气血匣宽，所以这几处避让只挪定位盒、不用再算宽度 */
 @media (pointer: fine) {
-  body:has(.keys-card:not(.folded)) .cb-vitals { left: calc(12px + 268px + 10px + env(safe-area-inset-left)); bottom: calc(44px + env(safe-area-inset-bottom)); }
-  body:has(.keys-card:not(.folded)):has(.chat-dock:not([hidden])) .cb-vitals { bottom: calc(86px + env(safe-area-inset-bottom)); }
-  body:has(.keys-card.folded):has(.chat-dock:not([hidden])) .cb-vitals { bottom: calc(126px + env(safe-area-inset-bottom)); }
   body:has(.chat-dock[data-open="1"]) .cb-vitals { left: calc(12px + 340px + 10px + env(safe-area-inset-left)); bottom: calc(48px + env(safe-area-inset-bottom)); }
   body:has(.mp-roster:not([hidden])) .cb-vitals { left: calc(12px + 300px + 10px + env(safe-area-inset-left)); bottom: calc(46px + env(safe-area-inset-bottom)); }
 }

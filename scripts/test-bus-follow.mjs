@@ -1,4 +1,5 @@
-// IDOK-853：客户端画出来的公交车跟着权威车队走，本机的障碍物（路人车流、路边停的车、蹭到的护栏）不能把车卡住。
+// IDOK-853 / IDOK-1165：客户端画出来的公交车只跟着权威车队插值（权威车队在车辆核心上已经跟车、等灯、让行），
+// 不再给本机车流让路、也不会穿过去；车灯来自权威状态。
 //   node --import tsx --test scripts/test-bus-follow.mjs
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -6,7 +7,7 @@ import {test} from 'node:test'
 import {createBusFleet, BUS_MOTION} from '../lib/bus-fleet.mjs'
 import {BusRoutePolyline} from '../web/src/bus/polyline.ts'
 import {createRouteFleet} from '../web/src/bus/schedule.ts'
-import {createFollowState, followAuthority, FOLLOW_MAX_BLOCK_SEC, FOLLOW_MAX_LAG_M} from '../web/src/bus/follow.ts'
+import {createFollowState, followAuthority} from '../web/src/bus/follow.ts'
 
 const dataset = JSON.parse(readFileSync(new URL('../web/src/bus/routes-data.json', import.meta.url)))
 const signals = JSON.parse(readFileSync(new URL('../lib/signal-plans.json', import.meta.url)))
@@ -23,23 +24,29 @@ function setup(routeId) {
 
 const view = bus => ({index: bus.index, s: bus.s, v: bus.v, motion: BUS_MOTION[bus.motion], doorPhase: bus.doorPhase, door: bus.door, stop: bus.stop, next: bus.next, lateSec: bus.lateSec, at: 0})
 
-test('a local obstacle that never moves only delays the drawn bus a few seconds', () => {
+test('the drawn bus stays on the authority position (no local lag, no pass-through)', () => {
   const {fleet, agents, first} = setup('11')
   const agent = agents[0], bus = fleet.buses[first], state = createFollowState()
   agent.coasting = true
-  // 一个永远停在车头前 8 m 的本机障碍物（最坏情况：每帧都跟着车走）
-  let maxLag = 0, blockedFor = 0, maxBlocked = 0, t = 0
-  for (; t < 180; t += DT) {
+  let worst = 0
+  for (let t = 0; t < 180; t += DT) {
     fleet.step(DT, T0 + t)
-    followAuthority(agent, view(bus), DT, 0, state, () => 8)
-    const lag = agent.polyline.signedDist(agent.s, bus.s)
-    maxLag = Math.max(maxLag, lag)
-    blockedFor = agent.speed < 0.1 && bus.v > 1 ? blockedFor + DT : 0
-    maxBlocked = Math.max(maxBlocked, blockedFor)
+    followAuthority(agent, view(bus), DT, 0, state)
+    if (t > 3) worst = Math.max(worst, Math.abs(agent.polyline.signedDist(agent.s, bus.s)))
   }
-  assert.ok(maxLag <= FOLLOW_MAX_LAG_M + 12, `lag ${maxLag.toFixed(1)} m`)
-  assert.ok(maxBlocked <= FOLLOW_MAX_BLOCK_SEC + 1.5, `blocked ${maxBlocked.toFixed(1)} s`)
-  assert.ok(Math.abs(agent.polyline.signedDist(agent.s, bus.s)) < FOLLOW_MAX_LAG_M + 12)
+  assert.ok(worst < 3, `max distance to authority ${worst.toFixed(2)} m`)
+})
+
+test('indicator and brake light come from the authority (vehicle core)', () => {
+  const {fleet, agents, first} = setup('2')
+  const agent = agents[0], bus = fleet.buses[first], state = createFollowState()
+  agent.coasting = true
+  fleet.step(DT, T0)
+  for (const [indicator, signal] of [['left', -1], ['right', 1], ['none', 0]]) {
+    followAuthority(agent, {...view(bus), stop: -1, doorPhase: 'closed', indicator, brake: true}, DT, 0, state)
+    if (indicator !== 'none') assert.equal(agent.turnSignal, signal, indicator)
+    assert.equal(agent.brakeLight, true)
+  }
 })
 
 test('doors open only once the drawn bus has reached the stop, and it stops exactly there', () => {
@@ -87,7 +94,7 @@ test('at 2 FPS the drawn bus still reaches the stop while the doors are open', (
   let opened = 0, dwells = 0, was = false
   for (let t = 0; t < 900; t += 0.5) {
     fleet.step(0.25, T0 + t); fleet.step(0.25, T0 + t + 0.25)
-    followAuthority(agent, {...view(bus), at: (T0 + t) * 1000}, 0.5, (T0 + t) * 1000, state, () => 8)
+    followAuthority(agent, {...view(bus), at: (T0 + t) * 1000}, 0.5, (T0 + t) * 1000, state)
     const dwelling = bus.mode === 'dwell' && bus.doorPhase === 'open'
     if (dwelling && !was) dwells++
     if (dwelling && agent.frontDoorOpen > 0.45) opened++

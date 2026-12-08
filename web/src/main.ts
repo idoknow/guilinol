@@ -144,7 +144,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   renderer.debug.checkShaderErrors = import.meta.env.DEV || params.has('debug')
   // Declare lifecycle state BEFORE binding WebGL context listeners so an early context loss
   // during presentOpening() / the opening ring never hits TDZ or deadlocks the active opening loop.
-  let previous=0, first=0, frame=0, sum=0, samples=0
+  let previous=0, first=0, frame=0, sum=0
   // IDOK-495: `playable` is read by the weak-network holds long before animate() exists, so it lives up here.
   let playable=false, bootClosed=false, bootClosedAt=0
   // While #boot is up, landings report into its 可操作 stage instead of opening a second (.ld-veil) cover.
@@ -337,7 +337,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stream=new Stream(scene,manifest,terrain??(await scenery).base,rangeStore,camera)
   openingStream=stream
   stream.holdBackground=weakHold
-  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
+  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,cinema:setCinemaRig,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const {heli,carpool,cityBus,newcomer,taxiRide}=transit
   if(!terrain){await guarded(presentOpening());checkpoint()}
   const output = document.querySelector('output')!
@@ -730,11 +730,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     },
     render:{update(){replayHost.render(draw)}},
     ui:{update(dt){
-      sum+=dt*1000;samples++
+      sum+=dt*1000
       if(sum>=400||frame===0){
-        output.value=`${Math.round(samples*1000/(sum||16.7))} FPS · ${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
+        // 帧率由底部读数条 .hud-stat--fps（ui/stats.ts）显示，这里只写渲染调用 / 分块 / 字节，免得两处 FPS 重复
+        output.value=`${renderer.info.render.calls} calls · ${stream.loaded.size} 块 · ${bytes.toLocaleString()} B`
         renderUi.refreshStats()
-        sum=0;samples=0
+        sum=0
       }
     }},
   })

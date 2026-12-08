@@ -31,7 +31,10 @@ export interface BusFleetBus {
   z: number
   ux: number
   uz: number
-  mode: 'run' | 'dwell'
+  mode: 'run' | 'dwell' | 'leaving'
+  /** Core fleet only (IDOK-1165). */
+  indicator?: 'none' | 'left' | 'right' | 'hazard'
+  brake?: boolean
   /** Index into BUS_MOTION. */
   motion: number
   door: number
@@ -52,6 +55,8 @@ export interface BusFleetBus {
 export interface BusFleetContext {
   signalTime?: number
   players?: readonly {x: number; z: number}[]
+  /** Core fleet: other obstacles (local street cars when offline). */
+  obstacles?: readonly {x: number; z: number; r: number; half?: number; hx?: number; hz?: number}[]
   hold?(bus: BusFleetBus): boolean
   riders?(bus: BusFleetBus): number
   watched?(bus: BusFleetBus): boolean
@@ -80,6 +85,9 @@ export interface DecodedBus {
   stop: number
   next: number
   lateSec: number
+  /** 核心车队才有（IDOK-1165）：转向灯、刹车灯。 */
+  indicator?: 'none' | 'left' | 'right' | 'hazard'
+  brake?: boolean
 }
 
 export declare const BUS_FLEET: Readonly<Record<string, number>>
@@ -90,7 +98,20 @@ export declare function scheduledS(line: BusFleetLine, slot: number, epochSec: n
 export {createSignalPlan}
 export declare function signalPlanList(data: BusSignalPlans): readonly BusSignalSpec[]
 export declare function fleetKey(dataset: {routes?: readonly unknown[]}): string
-export declare function createBusFleet(dataset: unknown, signalSpecs: BusSignalPlans, epochSec: number): BusFleet
+export interface BusFleetOptions {
+  /** Road network for buses on the vehicle core (roads/bus-net.json.gz or the full graph). */
+  network?: {nodes: unknown; lanes: unknown; junctions?: unknown}
+  /** Host vehicle-core simulation shared with street traffic (the host steps it). */
+  sim?: unknown
+  visible?(x: number, z: number): boolean
+  seed?: number
+}
+export declare function createBusFleet(
+  dataset: unknown,
+  signalSpecs: BusSignalPlans,
+  epochSec: number,
+  options?: BusFleetOptions,
+): BusFleet & {readonly core: unknown}
 export declare function encodeBus(bus: BusFleetBus): number[]
 export declare function decodeBus(row: unknown): DecodedBus | null
 export declare function fleetAdminState(fleet: BusFleet, epochSec: number): unknown

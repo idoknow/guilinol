@@ -156,3 +156,13 @@ test('settleEconomy submits ledger keys that carry coordinates (shared e-bike un
   assert.equal(posted[0].txs[0].delta, -2)
   assert.deepEqual(JSON.parse(store.get('glol.economy.acked.u1')), [ringKey], 'acked under the original ledger key, so it is not resubmitted')
 })
+
+test('parseSettleBatch: world witnesses (联机时辰/天气见证) are parsed strictly', () => {
+  const ok = parseSettleBatch({txs: [tx({refId: 'achievement:photo_rain', evidence: {ids: ['photo_rain'], world: [{id: 'photo_rain', ms: NOW, r: '101300517', w: 'rain'}, {id: 'photo_rain', ms: NOW - 1}]}})]})
+  assert.ok(ok.ok)
+  assert.deepEqual(ok.txs[0].evidence.world, [{id: 'photo_rain', ms: NOW, r: '101300517', w: 'rain'}, {id: 'photo_rain', ms: NOW - 1}])
+  for (const world of [[], [{id: 'x', ms: 1.5}], [{id: 'x', ms: NOW, r: 'qixing'}], [{id: 'x', ms: NOW, w: 'snow'}], 'nope',
+    Array.from({length: 65}, () => ({id: 'x', ms: NOW}))]) {
+    assert.equal(parseSettleBatch({txs: [tx({evidence: {world}})]}).ok, false, JSON.stringify(world).slice(0, 40))
+  }
+})

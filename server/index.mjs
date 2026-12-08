@@ -28,6 +28,8 @@ import {loadEconomyCatalog} from './economy-catalog.mjs'
 import {traceRoutes} from './trace-routes.mjs'
 import {createWeatherService, createZoneService, zonesPayload} from './weather.mjs'
 import {trafficAdmin} from './traffic-admin.mjs'
+import {createWorldWeather, loadWeatherRegions} from './world-weather.mjs'
+import {worldAdmin} from './world-admin.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -178,10 +180,20 @@ env.helicopter=helicopterStore(connections)
 // IDOK-934 服务端权威经济：表和任务表就绪才启用；没就绪每分钟重试，期间按旧逻辑运行。
 // 私有仓库可提供 server/economy-rules.mjs 导出更严格的 rules（不进公开仓库）。
 const economyRules=(await import('./economy-rules.mjs').catch(()=>null))?.rules
+// 联机分区天气（服务端权威）：区县真实天气，客户端经 /api/world/weather 拉取；入账核对也按它裁定。
+const zoneService=createZoneService()
+const worldWeather=createWorldWeather({regions:loadWeatherRegions(),zones:zoneService})
+if(process.env.WORLD_WEATHER_POLL!=='0')worldWeather.start()
+env.worldAdmin=worldAdmin(connections,worldWeather)
+// 私有仓库可提供 server/economy-guards.mjs 的 createGuards({worldWeather, pool})：额外的入账核对（规则不进公开仓库）。
+const economyGuards=await (await import('./economy-guards.mjs').catch(error=>{
+  if(error?.code!=='ERR_MODULE_NOT_FOUND')console.error('economy guards failed to load',error)
+  return null
+}))?.createGuards?.({worldWeather,pool:connections})??[]
 async function enableEconomy(){
   // IDOK-1147：商品目录价、成就奖励、观景点表，结算和物品所有权都按它核对；读不到的目录只关掉对应核对。
   const {game,catalog:economyChecks}=await loadEconomyCatalog()
-  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1',catalog:economyChecks})
+  const store=await createEconomy(connections,{rules:economyRules,allowDebug:process.env.GLOL_ECONOMY_DEBUG==='1',catalog:economyChecks,guards:economyGuards})
   if(!store)return false
   env.economy=store
   env.economyAdmin=economyAdmin(store,economyStats(connections))
@@ -195,7 +207,6 @@ const mpOnline = mpPresence()
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
 const weatherService=createWeatherService()
-const zoneService=createZoneService()
 
 const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
@@ -206,6 +217,8 @@ const apiFetch=async (request,serverEnv) => {
   if(url.pathname==='/api/weather')return request.method==='GET'?json(await weatherService.get()):json({error:'method'},405)
   // 区县聚合（IDOK-850）：17 个区县一次给全，前端按玩家坐标选最近的一个。
   if(url.pathname==='/api/weather/zones')return request.method==='GET'?json(await zonesPayload(zoneService)):json({error:'method'},405)
+  // 联机分区天气：每个区县此刻的真实天气 + 全服时辰（公开、只读，不需要登录）。
+  if(url.pathname==='/api/world/weather')return request.method==='GET'?json(await worldWeather.snapshot()):json({error:'method'},405)
   if(url.pathname==='/api/npc'){
     if(request.method!=='GET')return json({error:'method'},405)
     const body=JSON.stringify(await readNpc()),etag='"'+Buffer.from(await crypto.subtle.digest('SHA-256',Buffer.from(body))).toString('hex')+'"'

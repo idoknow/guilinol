@@ -3,9 +3,11 @@
 > 状态：现行
 > 负责范围：游戏内附近 / 世界聊天的 WS 消息、本地词库与外审、持久化、管理 API 和验收
 > 代码入口：`web/src/chat-store.ts`、`web/src/ui/chat.ts`、`server/mp-admin.mjs`、`deploy/postgres/015-chat.sql`
-> 最后核对：2026-12-04
+> 最后核对：2026-12-08
 
 **默认以本地词库为主审核，不需要微信凭据。** 新库的 `unmoderated_policy=local_only`：无外审时，本地检查通过即可分发；后台显示 provider「未配置」。可显式切为 `pending`，将无外审的消息全部送人工复核。调用已启用 provider 失败或超时，两种策略都不放行。
+
+客户端入口：电脑按 `T` 打开聊天并聚焦输入框（`web/src/ui/chat.ts`，带 Cmd / Ctrl / Alt 的组合和遥控无人机时不响应），输入框里回车发送、Shift+回车换行、`Esc` 收起；触屏点左下聊天气泡。
 
 服务端聊天逻辑在 rt（`rt/` 不随本仓库分发，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)）；本仓库含客户端、后台代理和表结构。
 

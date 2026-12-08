@@ -102,3 +102,19 @@ test('IDOK-1110 keeps IDOK-883: a deck the car really drives on still beats the 
   assert.equal(s.carSupportAt(0, 0, 157.8).y, 158.0)
   assert.equal(s.trafficSupportAt(0, 0, 157.8).y, 158.0)
 })
+
+test('IDOK-1110 review: an elevated road above the ray must not lift traffic off the deck it drives on', () => {
+  const far = column({deck: [158.0], road: [165.0], ground: [150.0]})
+  assert.equal(far.carSupportAt(0, 0, 158.0).y, 158.0)
+  assert.equal(far.trafficSupportAt(0, 0, 158.0).y, 158.0)
+  const near = column({deck: [158.0], road: [159.8], ground: [150.0]})
+  assert.equal(near.carSupportAt(0, 0, 158.0).y, 158.0)
+  assert.equal(near.trafficSupportAt(0, 0, 158.0).y, 158.0)
+})
+
+test('IDOK-1110 review: a cross-river deck with no carriageway costs three bounded rays', () => {
+  const s = column({deck: [158.0], ground: [150.0]})
+  rays = 0
+  assert.equal(s.trafficSupportAt(0, 0, 158.0).y, 158.0)
+  assert.equal(rays, 3)
+})

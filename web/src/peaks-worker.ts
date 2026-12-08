@@ -1,3 +1,5 @@
+import {isRingPeak, refineRingPeak, refinedVertexCount, type PeakLevel} from './peak-refine'
+
 
 export interface PeakWorkerInput {
   packed: ArrayBuffer
@@ -68,11 +70,27 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
   const [foot, green, dark, light, rock, rockDark, ochre] = palette
   const procedural = entries.filter(e => !e.model && e.lods.length >= 2)
 
-  let total0 = 0, total1 = 0
-  for (const e of procedural) {
-    total0 += e.lods[0].vertices
-    total1 += e.lods[1].vertices
+  const sharedIdx = new Map<number, Uint16Array>()
+  const getShared = (indexOffset: number, indices: number) => {
+    let arr = sharedIdx.get(indexOffset)
+    if (!arr) {
+      arr = new Uint16Array(buffer.slice(indexOffset, indexOffset + indices * 2))
+      sharedIdx.set(indexOffset, arr)
+    }
+    return arr
   }
+  // IDOK-1215: the near LOD of plain ring peaks is resampled and carved at load (peak-refine.ts).
+  const refine = procedural.map(e => {
+    const lod0 = e.lods[0], lod1 = e.lods[1]
+    const distinct = lod0.offset !== lod1.offset || lod0.vertices !== lod1.vertices
+    return distinct && isRingPeak(lod0.vertices, getShared(lod0.indexOffset, lod0.indices))
+  })
+
+  let total0 = 0, total1 = 0
+  procedural.forEach((e, i) => {
+    total0 += refine[i] ? refinedVertexCount() : e.lods[0].vertices
+    total1 += e.lods[1].vertices
+  })
 
   const pos0 = new Float32Array(total0 * 3)
   const norm0 = new Int8Array(total0 * 3)
@@ -89,32 +107,30 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
   const height1 = sharedLevel ? height0 : new Uint8Array(total1)
   const pick1 = sharedLevel ? pick0 : new Uint16Array(total1)
 
-  const sharedIdx = new Map<number, Uint16Array>()
-  const getShared = (indexOffset: number, indices: number) => {
-    let arr = sharedIdx.get(indexOffset)
-    if (!arr) {
-      arr = new Uint16Array(buffer.slice(indexOffset, indexOffset + indices * 2))
-      sharedIdx.set(indexOffset, arr)
+  function decode(lod: {offset: number; vertices: number}) {
+    const {offset, vertices} = lod
+    const pos = new Float32Array(vertices * 3)
+    for (let i = 0; i < vertices * 3; i++) pos[i] = view.getInt16(offset + i * 2, true) / 100
+    return {
+      pos,
+      norm: new Int8Array(buffer, offset + vertices * 6, vertices * 3),
+      weights: new Uint8Array(buffer, offset + vertices * 9, vertices * 2),
     }
-    return arr
   }
 
   function fillLevel(
-    lod: {offset: number; vertices: number},
+    level: {pos: Float32Array; norm: Int8Array; weights: Uint8Array; groove?: Float32Array},
     cx: number, cy: number, cz: number, pickVal: number,
     outPos: Float32Array, outNorm: Int8Array, outCol: Float32Array, outHeight: Uint8Array, outPick: Uint16Array,
     vStart: number, calcRadius: boolean, riverCliff: boolean,
   ) {
-    const {offset, vertices} = lod
-    outNorm.set(new Int8Array(buffer, offset + vertices * 6, vertices * 3), vStart * 3)
-    const weights = new Uint8Array(buffer, offset + vertices * 9, vertices * 2)
+    const {pos, weights, groove} = level
+    const vertices = pos.length / 3
+    outNorm.set(level.norm, vStart * 3)
     outPick.fill(pickVal, vStart, vStart + vertices)
     let maxR2 = 0
     for (let i = 0; i < vertices; i++) {
-      const base = offset + i * 6
-      const lx = view.getInt16(base, true) / 100
-      const ly = view.getInt16(base + 2, true) / 100
-      const lz = view.getInt16(base + 4, true) / 100
+      const lx = pos[i * 3], ly = pos[i * 3 + 1], lz = pos[i * 3 + 2]
       if (calcRadius) {
         const r2 = lx * lx + ly * ly + lz * lz
         if (r2 > maxR2) maxR2 = r2
@@ -174,6 +190,11 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
         const stone=.81-.25*streak+.055*Math.sin(ly*.89+noise(lx,lz,8)*2)
         r+=(stone-r)*exposure; g+=(stone-.012-g)*exposure; b+=(stone-.024-b)*exposure
       }
+      if (groove && groove[i] > 0) {
+        // Carved grooves and ledge undersides hold shadow and water stains.
+        const k = 1 - 0.32 * groove[i]
+        r *= k; g *= k; b *= k * 0.98
+      }
       const scale = 1 + (hash(lx, lz) - 0.5) * 2 * jitter
       outCol[pAt] = r * scale
       outCol[pAt + 1] = g * scale
@@ -186,7 +207,7 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
   let cursor0 = 0, cursor1 = 0
   let localIdx0 = new Uint32Array(0)
 
-  for (const entry of procedural) {
+  for (const [entryIndex, entry] of procedural.entries()) {
     const [cx, cy, cz] = entry.center
     const rawPick = Math.sin(cx * 12.9898 + cz * 78.233) * 43758.5453
     const hash = rawPick - Math.floor(rawPick)
@@ -197,10 +218,14 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
 
     const lod0 = entry.lods[0], lod1 = entry.lods[1]
     const riverCliff=entry.name==='伏波山'
-    const radius = fillLevel(lod0, cx, cy, cz, pickVal, pos0, norm0, col0, height0, pick0, cursor0, true,riverCliff)
-    if(!sharedLevel)fillLevel(lod1, cx, cy, cz, pickVal, pos1, norm1, col1, height1, pick1, cursor1, false,riverCliff)
+    const source0 = decode(lod0)
+    const refined: PeakLevel | null = refine[entryIndex] ? refineRingPeak(source0.pos, source0.weights, pickFrac * 1000) : null
+    const level0 = refined ?? source0
+    const vCount0 = level0.pos.length / 3
+    const radius = fillLevel(level0, cx, cy, cz, pickVal, pos0, norm0, col0, height0, pick0, cursor0, true,riverCliff)
+    if(!sharedLevel)fillLevel(decode(lod1), cx, cy, cz, pickVal, pos1, norm1, col1, height1, pick1, cursor1, false,riverCliff)
 
-    const template0 = getShared(lod0.indexOffset, lod0.indices)
+    const template0 = refined ? refined.index : getShared(lod0.indexOffset, lod0.indices)
     if (!localIdx0.length) localIdx0 = Uint32Array.from(template0)
     const idx0 = new Uint32Array(template0.length)
     for (let i = 0; i < template0.length; i++) idx0[i] = template0[i] + cursor0
@@ -214,12 +239,12 @@ self.onmessage = async (event: MessageEvent<PeakWorkerInput>) => {
       center: entry.center,
       radius,
       vStart0: cursor0,
-      vCount0: lod0.vertices,
+      vCount0,
       idx0,
       idx1,
     })
 
-    cursor0 += lod0.vertices
+    cursor0 += vCount0
     cursor1 += lod1.vertices
   }
 

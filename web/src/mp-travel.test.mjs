@@ -14,9 +14,15 @@ test('creator:airport is the T2 arrivals landing and only the creator reason rea
   assert.equal(travelTarget('creator',x,z),'creator:airport')
   assert.equal(travelTarget('creator',x+5,z),undefined)
   for(const reason of ['map','flight','geolocation','spot'])assert.equal(travelTarget(reason,x,z),undefined,reason)
-  // 其他站点照旧
-  assert.equal(travelTarget('map',-185,35),'spot:bridge')
   assert.equal(travelTarget('creator',-185,35),undefined)
+})
+
+test('online travel only targets hospital and creator sites: no map / spot / dock / shop / duty jumps',()=>{
+  // 联机不能传送，去哪都坐龟龟打车：名胜、码头、店铺、岗位直达都没有站点许可了
+  for(const [reason,sx,sz] of [['map',-185,35],['spot:bridge',-185,35],['dock:dock-jiefang',-164,162],['shop:shop_nikoniko_apparel',-924.31,-104.93],['traffic-duty:crossing',-855.47,-171.47],['unstuck',-185,35]])
+    assert.equal(travelTarget(reason,sx,sz),undefined,reason)
+  assert.equal(travelTarget('hospital',-1040.3,868.22),'hospital:er')
+  assert.equal(travelTarget('hospital',-1030,868.22),undefined)
 })
 
 test('solo: the claim is accepted at once and cleared',async()=>{

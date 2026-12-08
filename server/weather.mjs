@@ -15,10 +15,11 @@ const CMA_DAILY = `https://weather.cma.cn/api/weather/${STATION}`
 const WCN_NOW = `http://d1.weather.com.cn/sk_2d/${CITY_CODE}.html`
 const WCN_DAILY = `http://d1.weather.com.cn/dingzhi/${CITY_CODE}.html`
 /** 小米天气：locationKey 用中国天气网的城市码。 */
-const xiaomiUrl = (ts) => 'https://weatherapi.market.xiaomi.com/wtr-v3/weather/all'
-  + '?latitude=25.27&longitude=110.29&locationKey=weathercn%3A' + CITY_CODE + '&days=2'
+export const xiaomiUrlFor = ({lat, lon, code}, ts) => 'https://weatherapi.market.xiaomi.com/wtr-v3/weather/all'
+  + `?latitude=${lat}&longitude=${lon}&locationKey=weathercn%3A${code}&days=2`
   + '&appKey=weather20151024&sign=zUFJoAR2ZVrDy1vF3D07&isGlobal=false&locale=zh_cn'
   + `&ts=${ts}`
+const xiaomiUrl = (ts) => xiaomiUrlFor({lat: 25.27, lon: 110.29, code: CITY_CODE}, ts)
 
 const CACHE_MS = 10 * 60_000
 /** 单个上游源的超时：5 秒 < 客户端 6 秒，三源并行时整体不会越过浏览器截止时间。 */

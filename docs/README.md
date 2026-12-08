@@ -44,6 +44,7 @@
 |---|---|---|
 | [world-pack.md](world-pack.md) | 世界包怎么构建、步骤登记、版本号、改动对比与回退 | 现行 |
 | [landmark-pipeline.md](landmark-pipeline.md) | 地标和街道生成约定 | 现行 |
+| [peak-shapes.md](peak-shapes.md) | 具名峰实景参考、真实高度、平面尺度与分方位轮廓剖面 | 现行 |
 | [world-editor.md](world-editor.md) | 世界编辑器：地标微调、地图点位、问题区域（管理后台） | 现行 |
 | [audit-connectivity.md](audit-connectivity.md) | 全城地形/道路/水岸/桥头/碰撞衔接审计（六类问题、回归门） | 现行 |
 | [map-landmarks.md](map-landmarks.md) | 地图徽标：地标点位清单、坐标口径、密度约束与验收 | 现行 |
@@ -57,6 +58,7 @@
 | [traffic-vehicles.md](traffic-vehicles.md) | 通用车辆核心（交规驾驶、IDM、换道、让行、死锁） | 现行 |
 | [traffic-rt.md](traffic-rt.md) | 服务端城市车流（rt 托管、兴趣管理、二进制帧、离线回退、运营面板） | 现行 |
 | [traffic-pedestrians.md](traffic-pedestrians.md) | 行人与非机动车核心（行人灯三态、横道、避让不穿模、电动车两次过街） | 现行 |
+| [traffic-services.md](traffic-services.md) | 服务车辆：公交固定线路、进出站、线路匹配、出租车/执勤接入 | 现行 |
 | [bus-routes.md](bus-routes.md) | 公交线路 | 现行 |
 | [trees.md](trees.md) | 行道树与滨水树种调研及建模规范 | 现行 |
 | [schools.md](schools.md) | 学校地标 | 现行 |

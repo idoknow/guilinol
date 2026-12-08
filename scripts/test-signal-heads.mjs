@@ -219,8 +219,9 @@ test('signal heads mesh: two draw calls, lenses follow the signal source, buffer
   const scene = new THREE.Scene()
   const heads = signalHeads(scene, crossroads)
   assert.equal(scene.children.length, 1)
-  assert.equal(heads.group.children.length, 3, 'poles + lenses (+ IDOK-1161 placeholder blocks, hidden without arrows or pedestrian lights)')
+  assert.equal(heads.group.children.length, 4, 'poles + lenses (+ IDOK-1160 housings and glyphs, hidden without arrows, countdowns or pedestrian lights)')
   assert.equal(heads.group.children[2].visible, false, 'no arrows or pedestrian lights here: still two draw calls')
+  assert.equal(heads.group.children[3].visible, false)
   assert.ok(heads.group.children.every(mesh => mesh.layers.mask === 1 << 3), 'main-detail layer')
   const [poles, lenses] = heads.group.children
   heads.setApproaches(signalApproaches(graph))
@@ -334,4 +335,74 @@ test('world road network: every approach has one phase, keys are unique, landmar
     }
   }
   console.log({approaches: approaches.length, junctions: new Set(approaches.map(approach => approach.group)).size, landmark: all.length - approaches.length})
+})
+
+test('IDOK-1160 arrow, countdown and pedestrian heads: lit lens follows the programme head', () => {
+  // Same crossroads, own node ids: west arm has a through lane (20) and a left-turn lane (21) with a
+  // protected arrow phase; one crosswalk over the west arm walks with the through phase.
+  const programme = {
+    nodes: [{id: 200, x: 0, y: 150, z: 0}, {id: 201, x: -60, y: 152, z: 0}, {id: 202, x: 0, y: 150, z: -40}],
+    lanes: [
+      {id: 20, from: 201, to: 200, offset: -1.5, kind: 'motor', cls: 'primary'},
+      {id: 21, from: 201, to: 200, offset: 1.5, kind: 'motor', cls: 'primary'},
+      {id: 22, from: 202, to: 200, offset: 0, kind: 'motor', cls: 'residential'},
+    ],
+    signals: [{node: 200, group: 9, offset: 0, phases: [
+      {kind: 'main', lanes: [20], green: 20, yellow: 3, allRed: 2, flash: 3, ped: [0], pedClear: 5},
+      {kind: 'left', lanes: [21], green: 15, yellow: 3, allRed: 2, flash: 3},
+      {kind: 'main', lanes: [22], green: 20, yellow: 3, allRed: 2, flash: 3},
+    ], heads: [
+      {type: 'round', approach: 0, lanes: [20]}, {type: 'left', approach: 0, lanes: [21]},
+      {type: 'round', approach: 1, lanes: [22]}, {type: 'ped', crosswalk: 0},
+    ], crosswalks: [{a: [-9, -6], b: [-9, 6]}]}],
+  }
+  citySignals.add(programme.signals)
+  citySignalClock.reset(0)
+  const driver = citySignalClock.driver(SIGNAL_DRIVER_RANK.street)
+  const heads = signalHeads(new THREE.Scene(), crossroads)
+  heads.setApproaches(signalApproaches(programme))
+  for (let frame = 0; frame < 40; frame++) { driver.advance(.05); heads.update(.05, {x: 0, z: 0}) }
+  const [, , boxes, glyphs] = heads.group.children
+  const check = () => {
+    const probe = heads.probe()
+    const listed = new Map(heads.list().map(head => [head.key, head]))
+    const arrow = probe.extras.find(extra => extra.type === 'left')
+    assert.ok(arrow, 'left arrow head placed')
+    assert.equal(arrow.glyphs.length, 3)
+    assert.ok(arrow.glyphs.every(glyph => glyph.cell === 10), 'arrow cells')
+    const arrowColor = listed.get(arrow.key).color
+    const lit = arrow.glyphs.map(glyph => glyph.lit)
+    const expect = {red: [true, false, false], yellow: [false, true, false], green: [false, false, true]}[arrowColor]
+    if (expect) assert.deepEqual(lit, expect, `arrow lit lens for ${arrowColor}`)
+    const peds = probe.extras.filter(extra => extra.type === 'ped')
+    assert.equal(peds.length, 2, 'a pedestrian head at both ends of the crosswalk')
+    for (const ped of peds) {
+      const color = listed.get(ped.key).color
+      assert.equal(ped.glyphs[0].cell, 13)
+      // Whole seconds fall in the bright half of a flash, so red flash shows lit here.
+      assert.equal(ped.glyphs[0].lit, color === 'red' || color === 'redFlash', `standing figure lit on red (${color})`)
+      assert.equal(ped.glyphs[1].lit, color === 'green', `walking figure lit on green (${color})`)
+      if (color === 'green') assert.ok([14, 15].includes(ped.glyphs[1].cell))
+    }
+    for (const countdown of probe.extras.filter(extra => extra.type === 'countdown')) {
+      assert.ok(countdown.glyphs.every(glyph => glyph.cell >= 0 && glyph.cell <= 9))
+      assert.ok(countdown.glyphs[1].lit, 'units digit lit while the head shows a colour')
+    }
+    return {arrowColor, ped: listed.get(peds[0].key).color}
+  }
+  assert.equal(boxes.visible, true)
+  assert.equal(glyphs.visible, true)
+  assert.equal(heads.probe().drawCalls, 4)
+  const seen = new Set()
+  for (let second = 0; second < 75; second++) {
+    driver.advance(1)
+    heads.update(1 / 60, {x: 0, z: 0})
+    const state = check()
+    seen.add(`arrow:${state.arrowColor}`).add(`ped:${state.ped}`)
+  }
+  for (const want of ['arrow:green', 'arrow:red', 'ped:green', 'ped:red']) assert.ok(seen.has(want), `saw ${want} over a cycle (${[...seen]})`)
+  // Posts are obstacles too.
+  const posts = []
+  heads.near(-9, -8.5, solid => posts.push(solid))
+  assert.ok(posts.some(solid => solid.halfWidth === .07), 'pedestrian post is a solid')
 })

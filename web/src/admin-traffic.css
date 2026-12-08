@@ -1,0 +1,28 @@
+/* 管理后台交通地图（admin-traffic-map.ts）：canvas 底图 + 路网，SVG 叠加点，角上按钮、比例尺、坐标 */
+.adm-trm{display:grid;gap:8px;min-width:0}
+.adm-trm-stage{position:relative;height:clamp(360px,62vh,720px);overflow:hidden;border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-md);
+  background:var(--ui-paper-2);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.adm-trm-stage.is-dragging{cursor:grabbing}
+.adm-trm-canvas,.adm-trm-overlay{position:absolute;inset:0;width:100%;height:100%;display:block}
+.adm-trm-overlay .adm-tr-dot,.adm-trm-overlay .adm-tr-x,.adm-trm-overlay .adm-tr-cell{pointer-events:auto}
+.adm-trm-overlay{pointer-events:none}
+.adm-trm-overlay .adm-tr-cell{pointer-events:none}
+.adm-trm-label{fill:var(--ui-ink);stroke:rgba(250,247,238,.9);paint-order:stroke;text-anchor:middle;font-family:var(--sans);font-weight:500;pointer-events:none}
+.adm-trm-status{position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:4px 12px;border-radius:var(--ui-r-pill);
+  background:rgba(250,247,238,.92);border:1px solid var(--ui-paper-line);font-size:12px;color:var(--ui-ink-soft);pointer-events:none;white-space:nowrap}
+.adm-trm-status.is-error{color:var(--ui-bad)}
+.adm-trm-tools{position:absolute;left:10px;top:10px;display:flex;flex-direction:column;gap:4px}
+.adm-trm-btn{min-width:34px;height:30px;padding:0 8px;border:1px solid var(--ui-paper-line);border-radius:var(--ui-r-sm);background:rgba(250,247,238,.94);
+  color:var(--ui-ink);font:500 14px/1 var(--sans);cursor:pointer}
+.adm-trm-btn:hover{border-color:var(--ui-jade-500);color:var(--ui-jade-700)}
+.adm-trm-north{position:absolute;right:12px;top:10px;font:600 12px/1 var(--sans);color:var(--ui-ink-soft);pointer-events:none}
+.adm-trm-scale{position:absolute;left:12px;bottom:10px;padding-bottom:4px;min-width:var(--w);border-bottom:2px solid var(--ui-ink-soft);
+  font:500 11px/1 var(--num);color:var(--ui-ink-soft);pointer-events:none}
+.adm-trm-coord{position:absolute;right:10px;bottom:8px;font:11px/1 var(--num);color:var(--ui-ink-soft);pointer-events:none}
+.adm-trm-tip{z-index:2}
+.adm-trm-road::before{content:"";display:inline-block;width:16px;height:3px;margin-right:6px;border-radius:2px;vertical-align:3px;background:var(--road)}
+.adm-trm-hint{margin-left:auto;color:var(--ui-ink-soft);opacity:.8}
+@media (max-width:860px){
+  .adm-trm-stage{height:52vh}
+  .adm-trm-hint{display:none}
+}

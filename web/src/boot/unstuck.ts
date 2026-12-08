@@ -6,6 +6,7 @@ import {plazaSpawn} from '../helicopter/site'
 import {bindingLabel} from '../input/keymap'
 import {safeStore} from '../lib/compat'
 import {saveMpSpot} from '../mp-spot'
+import {UNSTUCK_RANGE_M} from '../mp-travel'
 import {requestRescueNow} from '../net'
 import {findStairwellHazard} from '../safe-spot'
 import {pushSpot, SOLO_SPOT_KEY} from '../spot-sync'
@@ -32,11 +33,13 @@ export function mountUnstuck(ctx: {
   unstuckButton.type = 'button'
   unstuckButton.className = 'btn-unstuck'
   unstuckButton.innerHTML =
-    '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 8.2A6 6 0 1 1 4 11.4"/><path d="M3.2 4.6l1.4 3.6 3.6-1.3"/><circle cx="10" cy="10.2" r="1.6"/></svg><span>复位</span>'
+    '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.6 8.2A6 6 0 1 1 4 11.4"/><path d="M3.2 4.6l1.4 3.6 3.6-1.3"/><circle cx="10" cy="10.2" r="1.6"/></svg><span>复位</span><kbd class="hud-key" aria-hidden="true"></kbd>'
   const unstuckText = unstuckButton.querySelector('span')!
+  const unstuckKey = unstuckButton.querySelector('kbd')!
   let unstuckArmedUntil = 0,
     unstuckTimer = 0
   const unstuckTitle = () => {
+    unstuckKey.textContent = bindingLabel('unstuck').split(' / ')[0]
     unstuckButton.title = `复位：卡住或掉进水里时回到最近的路面（${bindingLabel('unstuck')}）`
     unstuckButton.setAttribute('aria-label', unstuckButton.title)
   }
@@ -65,24 +68,35 @@ export function mountUnstuck(ctx: {
     try {
       const indoorLanding = ctx.exitIndoorForSurface()
       const p = player.position
+      // 联机不能传送（只能坐龟龟打车）：复位只就近挪 ≤60 m（24 m 内本机直接挪，更远由服务端按它记的位置核对，
+      // 见 net.ts），再远就不试
+      const online = mpEnabled() && player.net?.status().state === 'online'
+      const reachable = (x: number, z: number) => !online || Math.hypot(x - p.x, z - p.z) <= UNSTUCK_RANGE_M
       const stairwellHazard = !indoorLanding ? findStairwellHazard(p.x, p.z, 0.85) : null
-      const preferred = indoorLanding ?? stairwellHazard?.safeLanding ?? null
+      const preferred =
+        [indoorLanding, stairwellHazard?.safeLanding].find(spot => spot && reachable(spot.x, spot.z)) ?? null
       let landed = false
       if (preferred) {
         landed = await walkTo(preferred.x, preferred.z, preferred.yaw, 'unstuck', '地面安全位置')
       }
       // IDOK-1036：复位先回最近的路面（路 / 人行道 / 桥面），再退回最近平地。
-      const spot = !landed ? player.findUnstuck() : null
+      const found = !landed ? player.findUnstuck() : null
+      const spot = found && reachable(found.x, found.z) ? found : null
       const paved = !!spot && spot.rule !== 'unstuck-ground'
       if (!landed && spot && paved) landed = await walkTo(spot.x, spot.z, player.yaw, 'unstuck', '最近的路面')
       if (!landed) {
         if (spot && !paved) landed = await walkTo(spot.x, spot.z, player.yaw, 'unstuck', '最近的平地')
       }
-      if (!landed) {
+      if (!landed && !online) {
         landed = await walkTo(plazaSpawn.x, plazaSpawn.z, plazaSpawn.yaw, 'unstuck', '中心广场')
       }
       if (!landed) {
-        showToast('附近没找到能站稳的地方，打开地图（M）换个地方')
+        showToast(
+          online
+            ? `附近没找到能站稳的地方：长按「复位」向管理员求助，或按 ${bindingLabel('taxi')} 叫龟龟打车离开`
+            : '附近没找到能站稳的地方，打开地图（M）换个地方',
+          4200,
+        )
         return
       }
       if (getPlayMode() === 'solo' && !mpEnabled() && live.walker?.active) {

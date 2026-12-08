@@ -182,12 +182,14 @@ export const DEFAULT_OWNED_OUTFIT_ITEM_IDS: readonly string[] = [
     ...DAILY_FREE_TOP_IDS,
     ...DAILY_FREE_BOTTOM_IDS,
     ...TRAFFIC_VOLUNTEER_OUTFIT_IDS,
+    'top_naiwa_suit', // IDOK-1216 free 奶蛙 mascot suit
   ]),
 ]
 
 export const DEFAULT_OWNED_OUTFIT_PRESET_IDS: readonly string[] = [
   ...looks.map((l) => (l === 'basic' ? 'outfit_default' : 'starter_' + l)),
   'outfit_traffic_volunteer',
+  'outfit_naiwa_suit',
 ]
 
 function isAllowedServerOutfitPiece(slot: AvatarOutfitSlot, id: unknown, ownedSet: ReadonlySet<string>): id is string {

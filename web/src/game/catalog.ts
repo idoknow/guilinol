@@ -68,6 +68,8 @@ export interface OutfitItemDef {
   readonly style?: OutfitStyleTag
   /** Marks NPC-exclusive uniform pieces that must never appear in shops, player default wardrobe, or save migration. */
   readonly npcOnly?: boolean
+  /** Full-body mascot costume (a `top` that hides the whole figure, see walk/mascot-suit.ts); never in random mixes. */
+  readonly costume?: boolean
 }
 
 export interface OutfitPresetDef {
@@ -210,6 +212,9 @@ export const OUTFIT_ITEMS: readonly OutfitItemDef[] = [
   {id: 'bottom_night_moto', slot: 'bottom', name: '夜巡护具骑行长裤', tier: 3, price: 540, colorHex: '#22262c', accentHex: '#20d6c1', description: '石墨黑高弹骑行裤，绗缝护膝与侧缝反光条'},
   {id: 'shoes_night_moto', slot: 'shoes', name: '碳纹疾风骑行靴', tier: 3, price: 480, colorHex: '#171a1f', accentHex: '#ffc53d', description: '加硬脚踝保护疾风骑行靴'},
   {id: 'hat_night_visor', slot: 'hat', name: '夜航全覆光镜盔', tier: 3, price: 320, colorHex: '#151920', accentHex: '#20d6c1', description: '流线型防风全盔配青色镜片'},
+
+  // IDOK-1216 full-body mascot costume (walk/mascot-suit.ts): worn as the top, it covers the whole figure.
+  {id: 'top_naiwa_suit', slot: 'top', name: '奶蛙玩偶服', tier: 0, price: 0, colorHex: '#fdcd2e', accentHex: '#f2e4c6', description: '一穿就变成奶蛙：明黄圆滚滚的胖身体、奶白大肚子、鼓鼓的绿眼睛和小微笑，褐色小手和三趾大脚', costume: true, defaultOwned: true, style: 'street'},
 
   // Traffic volunteer / persuasion duty kit (compliant public-web civic guidance design)
   {id: 'top_traffic_volunteer', slot: 'top', name: '文明劝导反光背心', tier: 0, price: 0, colorHex: '#e2f524', accentHex: '#eef4f8', description: '荧光黄高反光交通劝导背心，含双银反光条与志愿袖标（原创合规志愿样式）', defaultOwned: true},
@@ -571,6 +576,22 @@ export const OUTFIT_PRESETS: readonly OutfitPresetDef[] = [
       hat: 'hat_night_visor',
       bag: 'bag_none',
     },
+  },
+  {
+    id: 'outfit_naiwa_suit',
+    name: '奶蛙玩偶服',
+    tier: 0,
+    price: 0,
+    summary: '穿上就是圆滚滚的奶蛙，走、跑、骑车动作照常。',
+    tag: '玩偶 · 免费',
+    items: {
+      top: 'top_naiwa_suit',
+      bottom: 'bottom_default_pants',
+      shoes: 'shoes_default_sneaker',
+      hat: 'hat_none',
+      bag: 'bag_none',
+    },
+    defaultOwned: true,
   },
   {
     id: 'outfit_traffic_volunteer',

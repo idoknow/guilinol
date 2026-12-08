@@ -1,5 +1,5 @@
 /* =============================================================================
- * 龟龟打车（IDOK-840）：车牌签 · 上车朱印 · 地图选点单 · 转场画
+ * 龟龟打车（IDOK-840）：车牌签 · 上车朱印 · 地图选点单 · 过场字幕
  * 只用 theme.css 令牌。浮在 3D 画布上的件不开 backdrop-filter。
  * ========================================================================== */
 [data-taxi-ui],.tx-transit,.tx-order{box-sizing:border-box;font-family:var(--ui-serif);-webkit-tap-highlight-color:transparent}
@@ -48,36 +48,21 @@ body[data-taxi-ride] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,
 .atlas[data-taxi] .atlas-here{right:calc(14px + env(safe-area-inset-right));bottom:calc(110px + env(safe-area-inset-bottom))}
 
 /* ---------------------------------------------------------------------------
- * 转场画：墨青圆从车的位置展开 → 峰林后退、龟龟车沿路前行 → 淡出
+ * 过场（上云，taxi-ride/sky.ts）：画面是 3D 云海，这里只有底部中间一条深色字幕：龟龟打车 · 目的地 · 里程车费 · 进度线
  * ------------------------------------------------------------------------ */
-.tx-transit{--p:0;position:fixed;inset:0;z-index:112;overflow:hidden;background:var(--ui-paper-3);color:var(--ui-ink);clip-path:circle(0 at 50% 62%);transition:clip-path .7s var(--ui-ease),opacity .5s}
-.tx-transit.in{clip-path:circle(120vmax at 50% 62%)}
-.tx-transit.out{opacity:0}
-.tx-sky{position:absolute;inset:0}
-.tx-sun{position:absolute;right:18%;top:15%;width:clamp(44px,8vmin,76px);aspect-ratio:1;border-radius:50%;background:var(--ui-seal);opacity:.82}
-.tx-hill{position:absolute;left:0;bottom:24%;width:200vmax;height:46vh;transform:translate3d(0,0,0);transition:transform 9s cubic-bezier(.2,.5,.4,1)}
-.tx-hill[data-layer="0"]{height:52vh;fill:var(--ui-jade-300);opacity:.42}
-.tx-hill[data-layer="1"]{height:41vh;fill:var(--ui-jade-500);opacity:.6}
-.tx-hill[data-layer="2"]{height:26vh;fill:var(--ui-jade-700)}
-.in .tx-hill[data-layer="0"]{transform:translate3d(-22vmax,0,0)}
-.in .tx-hill[data-layer="1"]{transform:translate3d(-52vmax,0,0)}
-.in .tx-hill[data-layer="2"]{transform:translate3d(-98vmax,0,0)}
-.tx-river{position:absolute;left:0;right:0;bottom:0;height:24.2%;background:var(--ui-paper-2)}
-.tx-road{position:absolute;left:0;right:0;bottom:13%;height:3px;background:var(--ui-ink-soft)}
-.tx-road i{position:absolute;inset:0;background:var(--ui-seal);transform-origin:0 50%;transform:scaleX(calc(.16 + var(--p)*.62));transition:transform 1.1s var(--ui-ease)}
-.tx-car{position:absolute;left:0;bottom:1px;width:clamp(132px,21vmin,210px);overflow:visible;transform:translate3d(calc(16vw + var(--p)*62vw - 60%),0,0);transition:transform 1.1s var(--ui-ease)}
-.tx-car-turtle{fill:var(--ui-jade-700)}.tx-car-turtle circle{fill:var(--ui-ink)}
-.tx-line{fill:none;stroke:var(--ui-jade-300);stroke-width:1.4}.tx-skin{fill:var(--ui-jade-300)}
-.tx-cream{fill:var(--ui-paper-hi)}.tx-glass{fill:var(--ui-ink-800)}.tx-jade{fill:var(--ui-jade-500)}.tx-lamp{fill:var(--ui-ochre)}
-.tx-car text{fill:var(--ui-paper-hi);font:700 13px var(--ui-serif);text-anchor:middle;letter-spacing:.12em}
-.tx-wheel circle{fill:var(--ui-ink);stroke:var(--ui-paper-2);stroke-width:3}.tx-wheel path{stroke:var(--ui-paper-2);stroke-width:2}
-.tx-wheel{transition:transform 9s cubic-bezier(.2,.5,.4,1)}.in .tx-wheel{transform:rotate(3600deg)}
-.tx-title{position:absolute;left:clamp(24px,8vw,120px);top:clamp(28px,14vh,150px);max-width:min(64vw,720px);display:grid;gap:8px}
-.tx-title small{font-size:var(--ui-fs-sm);letter-spacing:var(--ui-track-title);color:var(--ui-ink-soft)}
-.tx-title b{font-size:var(--ui-fs-2xl);font-weight:700;line-height:var(--ui-lh-tight);letter-spacing:var(--ui-track)}
-.tx-title span{font-size:var(--ui-fs-md);color:var(--ui-ink-soft)}
-.in .tx-title>*{animation:ui-rise var(--ui-slow) var(--ui-ease) .35s both}
-.tx-note{position:absolute;left:0;right:0;bottom:calc(5% + env(safe-area-inset-bottom));margin:0;text-align:center;color:var(--ui-ink-soft);font-size:var(--ui-fs-sm)}
-.tx-transit>button{position:absolute;right:calc(16px + env(safe-area-inset-right));top:calc(16px + env(safe-area-inset-top));color:var(--ui-ink);border-color:var(--ui-paper-line-strong)}
-@media (max-width:699px){.tx-title b{font-size:var(--ui-fs-xl)}.tx-title{max-width:calc(100vw - 48px)}}
-@media (prefers-reduced-motion:reduce){.tx-transit{clip-path:none;opacity:0;transition:opacity .05s}.tx-transit.in{clip-path:none;opacity:1}.tx-transit.out{opacity:0}.tx-hill,.tx-wheel,.tx-car,.tx-road i{transition:none}}
+.tx-transit{--p:0;position:fixed;left:0;right:0;bottom:max(52px,calc(env(safe-area-inset-bottom) + 28px));z-index:112;display:grid;justify-items:center;gap:10px;
+  padding:0 16px;color:var(--ui-text);pointer-events:none;opacity:0;transform:translateY(8px);transition:opacity .5s var(--ui-ease),transform .5s var(--ui-ease)}
+.tx-transit.in{opacity:1;transform:none}
+.tx-transit.out{opacity:0;transform:translateY(6px)}
+.tx-cap{display:grid;grid-template-columns:auto auto 1fr;align-items:center;column-gap:10px;row-gap:4px;min-width:min(280px,86vw);max-width:min(440px,90vw);
+  padding:12px 20px 14px 16px;border-radius:var(--ui-r-lg,14px);background:var(--ui-glass);box-shadow:var(--ui-shadow-float,0 6px 24px rgba(0,0,0,.25))}
+.tx-cap .tx-mark{grid-row:span 2;width:32px;height:32px}
+.tx-cap small{font-size:var(--ui-fs-xs,12px);letter-spacing:var(--ui-track-title);opacity:.72}
+.tx-cap b{grid-column:2/-1;grid-row:2;font-size:var(--ui-fs-lg);font-weight:700;line-height:var(--ui-lh-tight);letter-spacing:var(--ui-track);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tx-cap span{grid-column:3;grid-row:1;justify-self:end;font-size:var(--ui-fs-sm);opacity:.8}
+/* 进度：一根细线 */
+.tx-line{grid-column:1/-1;display:block;height:2px;margin-top:6px;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden}
+.tx-line i{display:block;height:100%;background:var(--ui-text);transform-origin:0 50%;transform:scaleX(calc(.08 + var(--p)*.92));transition:transform 1.1s var(--ui-ease)}
+.tx-note{margin:0;font-size:var(--ui-fs-sm);color:var(--ui-text);text-shadow:0 1px 3px rgba(0,0,0,.5)}
+.tx-transit>button{pointer-events:auto;color:var(--ui-text);border-color:rgba(255,255,255,.55);background:var(--ui-glass)}
+@media (prefers-reduced-motion:reduce){.tx-transit,.tx-line i{transition-duration:.05s}}

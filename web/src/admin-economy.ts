@@ -55,6 +55,7 @@ const REJECT: Record<string, string> = {
   UNKNOWN_SOURCE: '未登记的来源', KIND_MISMATCH: '种类与金额方向不符', OVER_TX_CAP: '超过单笔上限', OVER_DAY_CAP: '超过每天上限',
   TOO_SOON: '间隔太短', ALREADY_CLAIMED: '已经领过', TOO_FAST: '用时不可能这么短', BAD_TIME: '时间不合理或缺证据',
   NO_PURCHASE: '没有对应的扣款', INSUFFICIENT_FUNDS: '余额不足', PRICE_MISMATCH: '低于目录价', UNKNOWN_ITEM: '目录里没有这个商品',
+  WORLD_HOUR: '时辰与服务端不符', WORLD_WEATHER: '天气与服务端不符', WORLD_SESSION: '见证不在联机会话内', WORLD_TIME: '见证时刻不合理',
 }
 const yuan = (v: number) => `¥${v.toLocaleString('zh-CN')}`
 const when = (ms: number | null) => ms == null ? '—' : new Date(ms).toLocaleString('zh-CN', {hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'})

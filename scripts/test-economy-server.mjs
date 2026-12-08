@@ -350,3 +350,38 @@ test('server-authoritative economy: catalog checks, zero-delta idempotency, heli
   assert.equal(up.status, 200)
   assert.equal(up.body.save.money, stored)
 }))
+
+test('server-authoritative economy: guards hook rejects with a code, keeps the detail, and fails open', async () => withDatabase(async pool => {
+  const {worldRejects} = await import('../server/world-admin.mjs')
+  await pool.query('INSERT INTO users(id,uid,nickname) VALUES($1,$2,$1)', ['G', 100021])
+  await pool.query(await readFile('deploy/postgres/040-economy.sql', 'utf8'))
+  let now = Date.now() - 60_000
+  const seen = []
+  const guards = [
+    async ({tx, user, client}) => {
+      seen.push({user, refId: tx.refId, hasClient: typeof client?.query === 'function', world: tx.evidence?.world ?? null})
+      return tx.refId === 'fishing:night' ? {code: 'WORLD_HOUR', detail: {id: 'fish_night', hour: 13.5}} : null
+    },
+    async ({tx}) => { if (tx.refId === 'fishing:boom') throw new Error('guard bug'); return null },
+  ]
+  // 042 迁移前：没有 detail 列，照常拒绝
+  const before = economyStore(pool, {clock: () => now, guards})
+  await before.wallet('G')
+  now = Date.now()
+  const settle = async (store, txs) => (await store.settle('G', txs.map(t => ({at: now - 1000, kind: 'reward', delta: 10, ...t})))).results.map(r => r.status === 'rejected' ? r.code : r.status)
+  assert.deepEqual(await settle(before, [{key: 'g1', refId: 'fishing:night'}, {key: 'g2', refId: 'fishing:boom'}, {key: 'g3', refId: 'fishing:sale'}]), ['WORLD_HOUR', 'ok', 'ok'])
+  assert.ok(seen.every(s => s.user === 'G' && s.hasClient))
+  // 042 迁移后：拒绝记录带 detail，后台「时间与天气」页能查到
+  for (let i = 0; i < 2; i++) await pool.query(await readFile('deploy/postgres/042-ledger-reject-detail.sql', 'utf8'))
+  const {createEconomy} = await import('../server/economy.mjs')
+  const after = await createEconomy(pool, {clock: () => now, guards})
+  assert.deepEqual(await settle(after, [{key: 'g4', refId: 'fishing:night', evidence: {world: [{id: 'fish_night', ms: now}]}}]), ['WORLD_HOUR'])
+  assert.deepEqual(seen.at(-1).world, [{id: 'fish_night', ms: now}])
+  const rows = (await pool.query("SELECT idempotency_key, code, detail FROM player_ledger_rejects WHERE user_id='G' ORDER BY id")).rows
+  assert.deepEqual(rows.map(r => [r.idempotency_key, r.code, r.detail]), [['g1', 'WORLD_HOUR', null], ['g4', 'WORLD_HOUR', {id: 'fish_night', hour: 13.5}]])
+  const rejects = await worldRejects(pool)
+  assert.equal(rejects.day, 2)
+  assert.equal(rejects.users, 1)
+  assert.equal(rejects.recent[0].uid, 100021)
+  assert.deepEqual(rejects.recent[0].detail, {id: 'fish_night', hour: 13.5})
+}))

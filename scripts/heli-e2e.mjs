@@ -97,7 +97,7 @@ try{
   for(const mode of modes){
     await page.locator(`.heli-panel input[value=${mode}]`).check({force:true});await page.getByRole('button',{name:'加入队列'}).click();await page.getByRole('button',{name:'确认登机'}).click();await phase('board');if(mode==='low')await shot('04-board');await phase('ascend');if(mode==='low')await shot('05-ascent');await phase('cruise')
     await page.keyboard.press('KeyF');assert.equal(await page.evaluate(()=>window.viewer.heli.phase),'cruise');if(mode==='low')await shot('06-third')
-    const flightFps=await fps(mode);await page.keyboard.press('KeyT');assert.ok(await page.evaluate(()=>window.viewer.heli.first));if(mode==='low')await shot('07-first');await page.keyboard.press('KeyT');
+    const flightFps=await fps(mode);await page.keyboard.press('KeyV');assert.ok(await page.evaluate(()=>window.viewer.heli.first));if(mode==='low')await shot('07-first');await page.keyboard.press('KeyV');
     const flight=await page.evaluate(()=>window.viewer.heli.queue().flight)
     const left=await page.evaluate(()=>window.viewer.heli.queue().now);api.advance(Math.max(0,flight.t0+(services[mode].total-15)*1000-left))
     await phase('landed');if(mode==='low')await shot('08-landed');await page.locator('.heli-prompt').filter({hasText:'按 F 键下机'}).waitFor();await page.keyboard.press('KeyF');await phase('idle');if(mode==='low')await shot('09-exit');console.log({mode,baseline,flightFps,ratio:flightFps/baseline})

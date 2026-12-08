@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：同城联机的客户端连接、共乘、AOI 同步协议，以及后台联机接口；服务端本体 `rt/` 为私有模块，见 [PRIVATE_MODULES.md](../PRIVATE_MODULES.md)。
-> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
-> 最后核对：2026-12-04
+> 代码入口：`web/src/net.ts`、`web/src/ui/mp-pref.ts`、`web/src/ui/mp-gate.ts`、`web/src/mp-arrival.ts`、`web/src/mp-cloud-sea.ts`、`web/src/carpool/`、`server/mp-admin.mjs`
+> 最后核对：2026-12-08
 
 全服一个大房间的实时同步服务：JSON over WebSocket，路径 `/ws`。客户端固定连
 `wss://<当前域名>/ws`（可用 `localStorage['guiling.ws']` 覆盖），所以只要 Ingress 把
@@ -18,6 +18,19 @@
 replaced；断线**无限重试**，指数退避封顶 16s 加抖动，只有被封禁（4003 banned）才停；
 被别的设备顶掉（4001 replaced）时不自动重连，状态栏给「已在其他设备联机 · 重连」。
 `?debug` 显示调试人数。
+
+## 进场：云上等待
+
+每次连上时服务端会把人放回上次退出的位置（`welcome.relocated`），连上之前的走动都作废，所以进场时 `glol:mp-status` 带 `joining:true`，期间停住操作（IDOK-652）。连上前角色被冻在出生点（中心广场），但画面不在那里：
+
+1. **一进城就在云上**：`joining` 一开始（进城加载幕还盖着也算）`ui/mp-gate.ts` 就调 `mp-arrival.ts` 的 `hold()`，镜头直接摆到城市上空，加载幕一撤，第一眼就是云海。画面中心是本机记下的上次联机位置（`localStorage['glol.mpSkySpot']`，在线且已落定时每 4 s 和 `pagehide` 记一次，30 天过期；没有时用出生点）。机位离地 760 m、水平退后 1400 m，俯角约 26°，以 0.028 rad/s 绕中心慢转。`mp-cloud-sea.ts` 在离地 300 m 铺两层噪声云面，峰林从云里露出来；配色跟 `env.cloudLit / cloudShade / horizon`，夜里按月光提亮成冷灰蓝。
+2. **云上等待**：云上期间 HUD 全部隐藏（`body[data-sky]`，进城加载幕和弹窗除外）；加载幕撤了以后底部中间出一条字幕（正在连接 / 网络较慢 / 重新连接 / 返回主菜单），8 s 后给「返回主菜单」、20 s 后给「重新连接」的规则不变。已经在城里再进联机（返回主菜单后「继续联机」、换账号）时先原地起一层白雾（0.38 s）再上去。
+3. **穿云俯冲**：`joining` 变 false（服务端已把人摆到落点）后调 `land()`：加载幕撤了以后至少在云上待满 1.4 s（连得比加载还快也一样），俯冲前让跟随相机摆一次、取它的机位作为终点，然后沿三次贝塞尔俯冲到落点身后，用时 3.1 s + 每公里 0.3 s（最多再加 1.2 s），穿过云层时起雾，视野 50° → 64° → 原值；最后 30% 对齐跟随相机的朝向，落地后交还跟随相机，没有跳变。俯冲期间照样停住操作，点一下或按任意键直接落地。
+4. `prefers-reduced-motion` 时俯冲缩到 0.9 s。
+
+相机经 `main.setCinemaRig` 接管（主循环 `camera` 槽每帧调它，不另起动画循环）。等待时分块和人车流仍围着角色（出生点的地面不能卸掉），云上画面中心的分块经 `ahead` 预取；俯冲时围着落点（前 55% 按空中视野加载）。云面只在云上和俯冲时挂在场景里，收回时 dispose。被主菜单或弹窗盖住时 `release()` 立即收回；拿不到引擎（片头在放、角色不在场）时退回原来的整屏雾幕。
+
+验收：本地预览进联机，确认加载幕撤下时镜头已在离地约 760 m 的云上、HUD 隐藏，连上后穿云俯冲落回服务端记的位置，最后一帧与跟随相机一致（偏移、视野）；进联机前先暂停联机服务进程（`kill -STOP <rt pid>`）可看慢连接下的字幕和「返回主菜单」，再 `kill -CONT` 看俯冲。
 
 ## 联机辅警（IDOK-949）
 
@@ -150,6 +163,6 @@ curl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
 
 ## 联机受限与申诉
 
-首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机系统传送通过 `travel` / `travel_result` 协议完成，官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。新角色第一次进城的 `join` 可以声明 `arrival:'creator'`（两江机场 T2 落点，只给还没有联机存位的账号放行一次），见 [新手引导](onboarding.md)「入场落点和回落」。
+首次进房使用客户端当前身体坐标，票据由服务端签发并核验 `uid`、`name` 与有效期；宽限期内续连保留原位置。联机不能传送：去哪都坐龟龟打车。`travel` / `travel_result` 协议只批四种许可——龟龟打车下车点（`target:'taxi'`）、复位就近挪（`target:'unstuck'`，带 `x` / `z`）、救护车送医（`reason:'hospital'`，`hospital:*` 站点）和新角色机场落点（`reason:'creator'`）；地图点选、名胜 / 码头 / 店铺 / 岗位直达和不带目标的就近换位都已撤掉（客户端 `web/src/net.ts` 不再申请，`web/src/mp-travel.ts` 的 `travelTarget` 只认 `hospital` / `creator`）。联机「复位」：24 m 内本机直接挪；24–60 m 向服务端申请 `unstuck` 许可，服务端按它记录的玩家位置核对距离 ≤ 60 m（`web/src/mp-travel.ts` 的 `UNSTUCK_RANGE_M`，超出回 `code:'range'`），并有冷却；批准后同打车一样下线换位，重连只能落在申请点。再远复位不试，提示长按求助或打车。官方名册为低频网格快照，3D 玩家状态在视野裁剪（AOI）范围内同步。新角色第一次进城的 `join` 可以声明 `arrival:'creator'`（两江机场 T2 落点，只给还没有联机存位的账号放行一次），见 [新手引导](onboarding.md)「入场落点和回落」。
 
 当账号或设备触发联机保护时，服务端下发 `banned` 事件（含 `recordId`、`tier`、`reason`、`until` 等字段；`until` 为 Unix 毫秒，`null` 表示长期限制），客户端展示对应提示并允许继续单人游览、查看地图以及通过游戏内「反馈 → 封禁申诉」提交复核。具体的风控规则、复核队列与运维回归测试均维护在私有运维仓，不在公开文档展开。
