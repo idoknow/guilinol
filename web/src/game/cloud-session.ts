@@ -48,8 +48,11 @@ export function setCloudAccount(owner:string|null) {
     try{
       flushThrottledSave()
       // 先把本地账本里没结算的交易交给服务端裁定，随后拉到的存档余额就是服务端钱包余额。
-      await settleEconomy(account,headers,AbortSignal.any([events.signal,AbortSignal.timeout(8000)])).catch(()=>'failed')
+      const settled=await settleEconomy(account,headers,AbortSignal.any([events.signal,AbortSignal.timeout(8000)])).catch(()=>'failed')
       if(!valid())return
+      // IDOK-1221: 结算失败就别继续上传对账——服务端会把未入账的新购电摩当违规删掉再写回本地，车库被抹空、召唤刷不出。
+      // 本地账本保留待结算交易，留待下一轮成功结算后再同步（成功交换前本地存档始终权威）。
+      if(settled==='failed'){pending=true;return}
       const signal=AbortSignal.any([events.signal,AbortSignal.timeout(5000)])
       const response=await fetch('/api/me/save',{headers,signal})
       if(!response.ok)return
