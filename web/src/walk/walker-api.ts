@@ -267,7 +267,21 @@ export function createWalkerApi(ctx: WalkCtx) {
     emote: ctx.emote,
     blockedAt: (x: number, y: number, z: number) =>
       ctx.sim.guardTrap('walk:blockedAt', () => ctx.sim.isBlockedAt(x, y, z), false),
-    ...(ctx.verify ? {collisionStats: ctx.sim.getDiagStats, sim: ctx.sim, place: ctx.place} : {}),
+    ...(ctx.verify
+      ? {
+          collisionStats: ctx.sim.getDiagStats,
+          // IDOK-865 回归专用：只允许把当前身体垂直下压最多 4 m，构造浅层埋地等效状态；不暴露 sim / 传送。
+          qaPushDown(dy: number) {
+            if (!Number.isFinite(dy) || ctx.sim.locked || ctx.net) return
+            const drop = Math.min(4, Math.max(0, dy))
+            const p = ctx.sim.body.translation(),
+              dest = {x: p.x, y: p.y - drop, z: p.z}
+            ctx.sim.body.setTranslation(dest, true)
+            ctx.sim.body.setNextKinematicTranslation(dest)
+            ctx.sim.safeStep('qa:push-down')
+          },
+        }
+      : {}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt: (x: number, z: number) =>
       openWater(
