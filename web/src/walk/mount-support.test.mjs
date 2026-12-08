@@ -13,13 +13,15 @@ import {build} from 'esbuild'
 let dir
 let probeLocalMount
 let probeLocalDismount
+let probeCarMount
+let probeCarDismount
+let rideSupport
 
 before(async () => {
   dir = await mkdtemp(join(tmpdir(), 'glol-mount-support-'))
-  const outfile = join(dir, 'ride-bundle.mjs')
   await build({
-    entryPoints: ['web/src/walk/ride.ts'],
-    outfile,
+    entryPoints: ['web/src/walk/ride.ts', 'web/src/walk/car.ts', 'web/src/walk/support.ts'],
+    outdir: dir,
     bundle: true,
     format: 'esm',
     platform: 'node',
@@ -38,7 +40,9 @@ before(async () => {
     ],
     logLevel: 'silent',
   })
-  ;({probeLocalMount, probeLocalDismount} = await import(pathToFileURL(outfile).href))
+  ;({probeLocalMount, probeLocalDismount} = await import(pathToFileURL(join(dir, 'ride.js')).href))
+  ;({probeCarMount, probeCarDismount} = await import(pathToFileURL(join(dir, 'car.js')).href))
+  ;({rideSupport} = await import(pathToFileURL(join(dir, 'support.js')).href))
 })
 
 after(async () => {
@@ -111,4 +115,45 @@ test('a bike more than 1.5 m below the player is still refused by height', () =>
   const ctx = context({road: [ROAD], landmark: [TREAD]})
   const res = probeLocalMount(ctx, -21.7, ROAD, 83.4, -20.35, ROAD - 2, 80.5)
   assert.deepEqual(res, {ok: false, reason: 'height'})
+})
+
+// IDOK-1110 P0: the same tread under the carriageway sank cars too, and refused their door and bumper spots.
+test('a car at the bridge head is entered on the carriageway, not on the tread under it', () => {
+  const ctx = context({road: [ROAD], landmark: [TREAD], ground: [151.1]})
+  const res = probeCarMount(ctx, -21.7, ROAD, 83.4, -20.35, ROAD, 80.5)
+  assert.equal(res.ok, true, JSON.stringify(res))
+  assert.ok(Math.abs(res.bikeY - ROAD) < 1e-6, `stands on the road, got ${res.bikeY}`)
+})
+
+test('the same spot lets the driver step out beside the car', () => {
+  const ctx = context({road: [ROAD], landmark: [TREAD], ground: [151.1]})
+  const spot = probeCarDismount(ctx, -20.35, 80.5, 0, ROAD)
+  assert.ok(spot, 'car dismount must find a spot')
+  assert.ok(Math.abs(spot.y - (ROAD + 1.7 / 2 + 0.055)) < 1e-6)
+})
+
+test('the worst bridge-head spot (-17.7, 79.4), 0.744 m of tread under the road, is still enterable', () => {
+  const ctx = context({road: [151.379], landmark: [150.634], ground: [151.2]})
+  const res = probeCarMount(ctx, -17.7, 151.379, 79.4, -17.7, 151.379, 79.4)
+  assert.equal(res.ok, true, JSON.stringify(res))
+  assert.ok(Math.abs(res.bikeY - 151.379) < 1e-6)
+})
+
+test('rideSupport takes a cross-river bridgeSurface although the water test says wet', () => {
+  const ctx = {...context({bridgeSurface: [152.4], ground: [148]}), wet: () => true}
+  const support = rideSupport(ctx, 0, 0, 152.4)
+  assert.ok(support, 'a bridge deck carries the rider over the river')
+  assert.equal(support.y, 152.4)
+})
+
+test('rideSupport still exempts a landmark tread that is itself the highest layer over water', () => {
+  const ctx = {...context({landmark: [151.26], ground: [148]}), wet: () => true}
+  const support = rideSupport(ctx, 0, 0, 151.26)
+  assert.ok(support)
+  assert.equal(support.y, 151.26)
+})
+
+test('rideSupport refuses a submerged road even when a lower landmark tread is present', () => {
+  const ctx = {...context({road: [ROAD], landmark: [TREAD], ground: [151.1]}), wet: () => true}
+  assert.equal(rideSupport(ctx, 0, 0, ROAD), null)
 })

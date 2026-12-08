@@ -108,12 +108,18 @@ function segmentBlocked(ctx: DismountContext, x0: number, z0: number, x1: number
 
 function localSupport(ctx: DismountContext, x: number, z: number, refY: number) {
   const deck = ctx.surface(x, z, 'deck', refY + .55, 1.8)
-  const validDeck = deck && deck.y <= refY + .55 ? deck : null
+  let support = deck && deck.y <= refY + .55 ? deck : null
+  let overWater = !!support
   const lm = ctx.surface(x, z, 'landmark', refY + .55, 1.8)
-  const validLm = lm && lm.y <= refY + .55 && lm.slope <= wcfg.slope ? lm : null
-  const bridgeHit = validDeck && validLm ? (validLm.y > validDeck.y ? validLm : validDeck) : (validDeck ?? validLm)
-  const support = bridgeHit ?? ctx.surface(x, z, 'road', refY + .85, 1.7) ?? ctx.surface(x, z, 'sidewalk', refY + .85, 1.7) ?? ctx.surface(x, z, 'ground', refY + .85, 1.7)
-  if (!support || support.slope > wcfg.slope || (!bridgeHit && ctx.wet(x, z))) return null
+  if (lm && lm.y <= refY + .55 && lm.slope <= wcfg.slope && (!support || lm.y > support.y)) { support = lm; overWater = true }
+  // IDOK-1110: the carriageway competes by height. 解放桥头's bridge model lays a landmark tread 0.55 m under the
+  // road, and taking it put every door and bumper spot below the road surface, so the car could not be entered or left.
+  const road = ctx.surface(x, z, 'road', refY + .85, 1.7)
+  const walk = road ? null : ctx.surface(x, z, 'sidewalk', refY + .85, 1.7)
+  const ground = road || walk ? null : ctx.surface(x, z, 'ground', refY + .85, 1.7)
+  const flat = road ?? walk ?? ground
+  if (flat && (!support || flat.y > support.y)) { support = flat; overWater = false }
+  if (!support || support.slope > wcfg.slope || (!overWater && ctx.wet(x, z))) return null
   const peak = ctx.surface(x, z, 'peak')
   if (peak && peak.y > support.y + .05) return null
   return support

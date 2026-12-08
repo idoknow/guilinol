@@ -27,6 +27,7 @@ export const UNIT_TESTS = [
   'scripts/test-overlay-guard.mjs',
   'web/src/walk/car-handbrake.test.mjs',
   'web/src/walk/collision-align.test.mjs',
+  'web/src/walk/traffic-support.test.mjs',
   'web/src/walk/mount-support.test.mjs',
   'web/src/walk/resume-height.test.mjs',
   'web/src/drone/water-return.test.mjs',
