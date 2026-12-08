@@ -3,7 +3,7 @@
 > 状态：现行
 > 负责范围：公交、出租车、执勤车流在通用车辆核心上的扩展：固定线路、站点停靠与出站、公交专用道、线路匹配
 > 代码入口：`lib/bus-fleet.mjs`、`lib/traffic-core/taxi.mjs`、`web/src/taxi-ride/core-drive.ts`、`web/src/traffic/core-cars.ts`、`scripts/test-taxi-core.mjs`、`lib/traffic-core/transit.mjs`、`lib/traffic-core/service.mjs`、`lib/traffic-core/vehicles.mjs`、`web/src/bus/authority.ts`、`web/src/bus/follow.ts`、`scripts/build-bus-network.mjs`、`scripts/test-traffic-services.mjs`、`scripts/sim-bus-fleet.mjs`
-> 最后核对：2026-12-07
+> 最后核对：2026-12-08
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 5 节为准（IDOK-1159 / IDOK-1165）。服务车辆不再各写一套行驶逻辑：跟车、信号、让行、换道都用[通用车辆核心](traffic-vehicles.md)，这里只记录服务车辆在核心上加的部分。
 
@@ -23,7 +23,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 - 核心车队看门狗：前面没有路（小路网的断头、数据缺口）停了 45 s 以上、车上没人、附近没人看着时回到时刻表位置（`stats.watchdog`）。
 - 都不传：旧的折线车队（只看时刻表、信号、前方公交、玩家）。只为 rt 还没加载路网时保留，rt 接入核心后删除（IDOK-1164 / IDOK-1165）。
 
-广播格式不变（线路弧长 `s`，客户端沿线路折线画车），末尾多两个字段：转向灯（0 无、1 左、2 右、3 双闪）和刹车灯（0/1），见 `encodeBus` / `decodeBus`。
+广播格式不变（线路弧长 `s`，客户端沿线路折线画车），末尾多三个字段：转向灯（0 无、1 左、2 右、3 双闪）、刹车灯（0/1）、绕行时的横向偏移（dm，向右为正，`side`），见 `encodeBus` / `decodeBus`。`follow.ts` 把 `side` 缓动后沿线路法向平移车身；旧客户端忽略多出的字段。
 
 ## 设计与接口
 
@@ -35,6 +35,7 @@ sim.step(dt, {time: epochSec}) // 宿主推进核心
 | `dock(v, {lane, s, curb})`                 | 站点停靠：距站 160 m 内换到站点所在车道，进站全程打右灯，最后 20 m 向右靠边 `curb` 米，停在 `s`（误差 < 0.6 m），一直停到 `depart`                                                                                     |
 | `depart(v)`                                | 出站：先打左灯 ≥ 1.5 s；后方同车道（含汇入的连接）有车速 > 2 m/s、来不及按舒适减速度停住的车时继续等（让后车）；之后回到车道中心（15 m 内），这段继续打左灯                                                              |
 | 让出空间                                   | 前车正在出站（打左灯或回正中）且间距 < 30 m：停着的车原地不动，行驶的车停在它后面 4 m，2 s 内不换道超车                                                                                                                |
+| 绕开停站的车                               | 公交停稳在站里、出租车靠边接客时，后车等 4 s 后换道或借道绕过（[绕行](traffic-vehicles.md)）；公交被停着不走的车、挡路的玩家挡住时同样绕开。要进同一个站的后车照样排队 |
 | `pullOver(v, 秒)`                          | 临时停车（第 63 条），停靠点距路口、人行横道、公交站都 ≥ 30 m，停车时双闪；`depart(v)` 可以提前结束                                                                                                                    |
 | 公交专用道                                 | 路网车道 `busOnly: true` 时，非公交车只有在别的车道都走不通时才用它，MOBIL 也不换进去。世界包目前没有这个字段（管线待补）                                                                                               |
 
@@ -89,6 +90,6 @@ npm run sim:bus-fleet -- public/world --minutes 20 --vehicles 600
 npm run sim:bus-fleet -- public/world --minutes 20 --legacy
 ```
 
-`test:traffic-services` 覆盖：公交等红灯；公交进站换到最右车道、打右灯 ≥ 1.5 s、靠边停在站点；出站先打左灯 ≥ 1.5 s、后车来不及停时等它；停在公交后面的社会车不超车、保持距离、公交先走；公交只按固定线路走；出租车接客不在路口和人行横道 30 m 内停靠。
+`test:traffic-services` 覆盖：公交等红灯；公交进站换到最右车道、打右灯 ≥ 1.5 s、靠边停在站点；出站先打左灯 ≥ 1.5 s、后车来不及停时等它；停在公交后面的社会车不超车、保持距离、公交先走；单车道公交停站时后车借道绕过（并排净距 > 0.3 m）；进同一个站的后一辆公交排队不绕；公交只按固定线路走；出租车接客不在路口和人行横道 30 m 内停靠。
 
 `sim:bus-fleet` 输出各线路匹配覆盖率、准点率（|晚点| ≤ 60 s / 120 s 的占比）、停站数、漏站数、非等灯原因的最长停滞、公交与社会车辆重叠次数、违规计数（JSON 加 `--json`）。

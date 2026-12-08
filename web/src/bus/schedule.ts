@@ -103,6 +103,8 @@ export interface BusAgentState {
   committedSignalNode: number
   /** IDOK-753: seconds this bus has stood still in `traffic_wait` (0 while moving or waiting for anything else). */
   trafficStuckSec?: number
+  /** Drawn sideways offset (m, + right) easing toward the authority's `side` (going round a blocker). */
+  side?: number
   /** IDOK-802: another bus goes first but cannot get past this one: roll back a little. */
   makeRoom?: boolean
   /** IDOK-780: the vehicle without a driver the probe ahead found in the lane, the way round it, and the replan timer. */

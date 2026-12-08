@@ -78,7 +78,7 @@ export function createBusAuthority(dataset: BakedBusDataset, epochSec: number): 
   let wasOnline = false
   let localDebt = 0
   let localAt = epochSec * 1000
-  const scratch: AuthorityBus[] = local.buses.map(() => ({index: 0, s: 0, v: 0, motion: 'cruising', doorPhase: 'closed', door: 0, stop: -1, next: 0, lateSec: 0, at: 0, indicator: 'none', brake: false}))
+  const scratch: AuthorityBus[] = local.buses.map(() => ({index: 0, s: 0, v: 0, motion: 'cruising', doorPhase: 'closed', door: 0, stop: -1, next: 0, lateSec: 0, at: 0, indicator: 'none', brake: false, side: 0}))
 
   const onFeed = (event: Event) => {
     const msg = (event as CustomEvent).detail as {k?: string; at?: number; b?: unknown[]; all?: number[]} | undefined
@@ -170,6 +170,7 @@ export function createBusAuthority(dataset: BakedBusDataset, epochSec: number): 
       out.lateSec = bus.lateSec
       out.indicator = bus.indicator ?? 'none'
       out.brake = bus.brake ?? false
+      out.side = bus.side ?? 0
       out.at = localAt
       return out
     },

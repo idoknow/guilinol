@@ -390,15 +390,89 @@ scenario('起步波：头车 0.8–1.5 s，后车依次 0.5–1 s', {}, ({world,
   assert.ok(b > a && c > b, 'followers start in order')
 })
 
-scenario('车道上有障碍（玩家）就停在后面', {}, ({world, sim}) => {
+scenario('车道上有障碍（玩家）：先停在后面，等几秒后绕过去再回到本车道', {}, ({world, sim}) => {
   const v = sim.spawn({lane: world.in('W'), s: 60, v: 12, goal: world.out('E')})
-  for (let t = 0; t < 20; t += DT) sim.step(DT, {time: sim.time + DT, obstacles: [{x: -100, z: 1.5, r: 0.5}]})
-  assert.ok(v.v < 0.05, 'stopped')
+  const obstacles = [{x: -100, z: 1.5, r: 0.5}]
+  const tick = () => sim.step(DT, {time: sim.time + DT, obstacles})
+  let stoppedAt = null
+  for (let t = 0; t < 12 && stoppedAt == null; t += DT) {
+    tick()
+    if (v.v < 0.05) stoppedAt = sim.time
+  }
+  assert.ok(stoppedAt != null, 'stopped')
   const front = v.x + (v.hx * v.length) / 2
   assert.ok(front < -100 - 0.5 && front > -100 - 4, `front ${(-100 - front).toFixed(2)} m before the obstacle`)
-  sim.step(DT, {time: sim.time + DT, obstacles: []})
-  for (let t = 0; t < 5; t += DT) sim.step(DT, {time: sim.time + DT})
-  assert.ok(v.v > 1, 'drives on once clear')
+  let movedAt = null,
+    minSide = Infinity,
+    leftOn = false
+  for (let t = 0; t < 25; t += DT) {
+    tick()
+    if (movedAt == null && v.v > 0.3) movedAt = sim.time
+    if (v.indicator === 'left') leftOn = true
+    const along = Math.abs(v.x + 100)
+    if (along < v.length / 2 + 0.5) minSide = Math.min(minSide, Math.abs(v.z - 1.5) - v.width / 2 - 0.5)
+  }
+  assert.ok(movedAt - stoppedAt >= 2.5, `waits ${(movedAt - stoppedAt).toFixed(1)} s before going round`)
+  assert.ok(leftOn, 'left indicator while pulling out')
+  assert.ok(minSide > 0.2, `clearance beside the obstacle ${minSide.toFixed(2)} m`)
+  assert.ok(v.x > -60 || v.edge.id !== world.in('W'), 'got past')
+  assert.ok(Math.abs(v.lateral) < 0.01 && !v.bp?.stage, 'back in its lane')
+})
+
+scenario('绕行前先看对向：对向有来车就等它过去', {}, ({world, sim}) => {
+  const v = sim.spawn({lane: world.in('W'), s: 60, v: 12, goal: world.out('E')})
+  const obstacles = [{x: -100, z: 1.5, r: 0.5}]
+  const tick = () => sim.step(DT, {time: sim.time + DT, obstacles})
+  for (let t = 0; t < 12 && v.v > 0.05; t += DT) tick()
+  assert.ok(v.v < 0.05, 'stopped behind the obstacle')
+  // Oncoming car on the other half of the road, about 70 m away, while it is still waiting.
+  const o = sim.spawn({lane: world.out('W').lanes[0].id, s: 20, v: 12})
+  assert.ok(o)
+  let outWhileNear = false,
+    minGap = Infinity
+  for (let t = 0; t < 30; t += DT) {
+    tick()
+    const dx = o.x - v.x
+    if (!o.removed && dx < 30 && dx > -v.length && Math.abs(v.lateral) > 0.3) outWhileNear = true
+    if (!o.removed) minGap = Math.min(minGap, Math.hypot(o.x - v.x, o.z - v.z))
+  }
+  assert.equal(outWhileNear, false, 'stays in its lane while the oncoming car passes')
+  assert.ok(minGap > 2.4, `closest approach ${minGap.toFixed(2)} m`)
+  assert.ok(v.x > -60 || v.edge.id !== world.in('W'), 'goes round afterwards')
+})
+
+scenario('两车道：前车停住不走（临时停车、被拦停），后车从静止换道绕过', {lanes: 2}, ({world, sim, run}) => {
+  const kerb = world.in('W', 1)
+  const a = sim.spawn({lane: kerb, s: 100, v: 0})
+  sim.hold(a)
+  // Turning right at the junction: the kerb lane is its lane, only the blocker makes it leave it.
+  const b = sim.spawn({lane: kerb, s: 88, v: 0, goal: world.out('S')})
+  let changed = false,
+    stillAt = null
+  for (let t = 0; t < 25; t += 0.5) {
+    run(0.5)
+    if (b.v < 0.5 && b.s > 90 && stillAt == null) stillAt = sim.time
+    if (b.lc && !changed) {
+      changed = true
+      assert.ok(sim.time - stillAt >= 3, `waited ${(sim.time - stillAt).toFixed(1)} s first`)
+    }
+  }
+  assert.ok(changed, 'changed lane')
+  assert.ok(b.edge.id !== kerb || b.s > a.s, 'drove past')
+  assert.ok(a.v < 0.05, 'held car still there')
+})
+
+scenario('正常排队（红灯）不绕行', {}, ({world, sim, colors, run}) => {
+  colors.ew = 'red'
+  const a = sim.spawn({lane: world.in('W'), s: 120, goal: world.out('E')})
+  const b = sim.spawn({lane: world.in('W'), s: 100, goal: world.out('E')})
+  let out = false
+  for (let t = 0; t < 40; t += 1) {
+    run(1)
+    if (a.bp?.stage || b.bp?.stage || Math.abs(b.lateral) > 0.1) out = true
+  }
+  assert.equal(out, false)
+  assert.ok(b.v < 0.05 && a.v < 0.05, 'both wait')
 })
 
 console.log('all traffic-rule scenarios passed')
