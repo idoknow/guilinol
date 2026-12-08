@@ -1,0 +1,58 @@
+#!/usr/bin/env node
+// 校验 pipeline/peak-profiles.json：座数、参考数、方位剖面数与归一化单调性。
+// 用法：node scripts/check-peak-profiles.mjs
+import {readFileSync, existsSync} from 'node:fs'
+
+const file = new URL('../pipeline/peak-profiles.json', import.meta.url)
+const errors = []
+
+if (!existsSync(file)) {
+  console.error('缺少 pipeline/peak-profiles.json')
+  process.exit(1)
+}
+
+const peaks = JSON.parse(readFileSync(file, 'utf8'))
+const names = new Set()
+if (peaks.length < 26) errors.push(`座数 ${peaks.length} < 26`)
+
+for (const peak of peaks) {
+  const tag = peak.name || '(未命名)'
+  if (!peak.name) errors.push(`${tag}：缺 name`)
+  if (names.has(peak.name)) errors.push(`${tag}：重名`)
+  names.add(peak.name)
+  if (!Number.isFinite(peak.heightM)) errors.push(`${tag}：heightM 不是数字`)
+  if (!peak.heightSource) errors.push(`${tag}：缺 heightSource`)
+  if (!peak.plan || !Number.isFinite(peak.plan.aspect)) errors.push(`${tag}：缺 plan.aspect`)
+
+  const refs = peak.refs || []
+  if (refs.length < 3) errors.push(`${tag}：参考 ${refs.length} < 3`)
+  for (const ref of refs) {
+    if (!ref.url || !ref.license) errors.push(`${tag}：参考缺 url 或 license（${ref.title || '?'}）`)
+  }
+
+  const profiles = peak.profiles || []
+  if (profiles.length < 2) errors.push(`${tag}：剖面 ${profiles.length} < 2`)
+  const azimuths = new Set()
+  for (const profile of profiles) {
+    if (!Number.isFinite(profile.azimuth) || profile.azimuth < 0 || profile.azimuth >= 360) errors.push(`${tag}：方位角无效 ${profile.azimuth}`)
+    if (azimuths.has(profile.azimuth)) errors.push(`${tag}：方位角重复 ${profile.azimuth}`)
+    azimuths.add(profile.azimuth)
+    const points = profile.points || []
+    if (points.length < 10 || points.length > 20) errors.push(`${tag}@${profile.azimuth}°：点数 ${points.length} 不在 10–20`)
+    if (points[0]?.[0] !== 0) errors.push(`${tag}@${profile.azimuth}°：首点相对高度不是 0`)
+    if (points.at(-1)?.[0] !== 1) errors.push(`${tag}@${profile.azimuth}°：末点相对高度不是 1`)
+    for (let i = 0; i < points.length; i++) {
+      const [h, r] = points[i]
+      if (!(r > 0)) errors.push(`${tag}@${profile.azimuth}°：第 ${i} 点半径 ${r} ≤ 0`)
+      if (i && !(h > points[i - 1][0])) errors.push(`${tag}@${profile.azimuth}°：相对高度在 ${h} 处没有单调升`)
+      if (i && r > points[i - 1][1]) errors.push(`${tag}@${profile.azimuth}°：半径在 ${h} 处回升`)
+    }
+  }
+}
+
+if (errors.length) {
+  console.error(errors.slice(0, 40).join('\n'))
+  console.error(`共 ${errors.length} 个问题`)
+  process.exit(1)
+}
+console.log(`peak-profiles.json 通过：${peaks.length} 座，剖面 ${peaks.reduce((n, p) => n + p.profiles.length, 0)} 条，参考 ${peaks.reduce((n, p) => n + p.refs.length, 0)} 条`)
