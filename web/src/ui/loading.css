@@ -130,8 +130,8 @@
 .mp-gate.sky small{min-height:0;margin-top:2px}
 .mp-gate.sky .mp-gate-actions{grid-column:1/-1;justify-content:flex-start;margin-top:12px}
 .mp-gate.sky.halted section{grid-template-columns:1fr}
-/* 云上等待和俯冲时只留画面和这条字幕（弹窗照常能弹） */
-body[data-mp-sky]>:not(.mp-gate):not(.mp-mist):not([data-mp-sky-stage]):not(dialog){visibility:hidden !important}
+/* 云上等待和俯冲时只留画面和这条字幕（弹窗照常能弹；进城加载幕淡出时还在 body 上，也要留着） */
+body[data-mp-sky]>:not(.mp-gate):not(.mp-mist):not([data-mp-sky-stage]):not(dialog):not(.ld-full):not(.ld-veil){visibility:hidden !important}
 /* 起雾 / 穿云：不透明度由 mp-arrival 每帧写 */
 .mp-mist{position:fixed;inset:0;z-index:108;pointer-events:none;opacity:0;
   background:radial-gradient(120% 90% at 50% 55%,rgba(246,248,250,.96),rgba(226,232,238,.92) 60%,rgba(206,214,222,.9))}
