@@ -7,7 +7,7 @@
 
 联机时，所有玩家看到的是同一批车：rt 跑一份全城车辆核心（[通用车辆核心](traffic-vehicles.md)，与浏览器离线时同一份代码），按玩家位置下发附近的车。没连上 rt（单机、rt 重启、断线）时，浏览器照旧自己跑车辆核心。灯色本来就由世界时间算出（[红绿灯](traffic-signals.md)），所以联机和离线的灯色一致。
 
-范围：街面小汽车。行人、电动车仍在客户端（行人核心接入后同样迁到 rt）；公交见 `lib/bus-fleet.mjs`，出租车与执勤车流的迁移在 IDOK-1165。
+范围：街面小汽车。行人、电动车仍在客户端：离线和联机时浏览器都跑[行人与非机动车核心](traffic-pedestrians.md)（`web/src/traffic/core-peds.ts`），迁到 rt 时由 `city.mjs` 运行同一份 `pedestrians.mjs`；公交见 `lib/bus-fleet.mjs`，出租车与执勤车流的迁移在 IDOK-1165。
 
 ## 怎么用
 

@@ -85,6 +85,24 @@ class VergeNotchTest(unittest.TestCase):
         self.assertEqual(verge_notches.close([verge], rows, notch), ([verge], rows, False))
 
 
+class RonghuMouthPlazaTest(unittest.TestCase):
+    def test_pave_once(self):
+        import ronghu_mouth_plaza as step
+        ring = [[8400, 13700], [14940, 13300], [14540, 14100], [8400, 13700]]
+        geometry = {'type': 'Polygon', 'coordinates': [[[-1196, 393], [-1130.6, 389], [-1134.6, 397], [-1196, 393]]]}
+        local = step.ring_cm(geometry, step._origin('100_40'))
+        self.assertEqual(local, [[8400, 13700], [14940, 13300], [14540, 14100]])
+        ring = local
+        streets, changed = step.pave([[0, [[0, 0], [1, 0], [1, 1]]]], ring)
+        self.assertTrue(changed)
+        self.assertEqual(len(streets), 30)
+        for i in step.EMPTY_NULL:
+            self.assertIsNone(streets[i])
+        self.assertEqual(streets[28], [])
+        self.assertEqual(streets[29], [[1, ring]])
+        self.assertEqual(step.pave(streets, ring), (streets, False))
+
+
 if __name__ == '__main__':
     unittest.main()
 

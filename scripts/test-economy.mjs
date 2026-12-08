@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {readFileSync, readdirSync} from 'node:fs'
 import {
   ECONOMY_MAX_MONEY, ECONOMY_START_MONEY, SETTLE_BATCH_MAX,
-  judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, shanghaiDay,
+  judgeTx, missionMinDurationMs, missionPayoutCap, openingBalance, parseSettleBatch, rewardRuleFor, settleSafeId, shanghaiDay,
 } from '../lib/economy.ts'
 import {computeMissionPayout} from '../web/src/game/commerce.ts'
 
@@ -128,4 +128,31 @@ test('opening balance clamps existing cloud saves', () => {
 test('daily buckets follow Beijing time', () => {
   const midnightCst = Date.UTC(2026, 11, 5, 16, 0, 0)
   assert.equal(shanghaiDay(midnightCst - 1) + 1, shanghaiDay(midnightCst))
+})
+
+test('settleEconomy submits ledger keys that carry coordinates (shared e-bike unlock) instead of dropping them', async () => {
+  assert.equal(settleSafeId('shared_ride:shared_unlock_mx1_ab12_1_1234,-567', 160), 'shared_ride:shared_unlock_mx1_ab12_1_1234_-567')
+  assert.equal(settleSafeId('taxi:ride', 120), 'taxi:ride')
+  const store = new Map()
+  globalThis.localStorage = {getItem: k => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k)}
+  const {settleEconomy} = await import('../web/src/game/economy-sync.ts')
+  const {SAVE_STORAGE_KEY} = await import('../web/src/game/save.ts')
+  const ringKey = 'shared_ride:shared_unlock_mx1_ab12_1_1234,-567'
+  store.set(SAVE_STORAGE_KEY, JSON.stringify({economy: {txHistoryRing: [{idempotencyKey: ringKey, kind: 'fine', delta: -2, refId: 'shared_ebike_ride', at: Date.now()}]}}))
+  store.set('glol.economy.acked.u1', '[]')
+  const posted = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (_path, init) => {
+    posted.push(JSON.parse(init.body))
+    return new Response(JSON.stringify({results: []}), {status: 200})
+  }
+  try {
+    assert.equal(await settleEconomy('u1', {}, new AbortController().signal), 'settled')
+  } finally {
+    globalThis.fetch = realFetch
+  }
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].txs[0].key, 'shared_ride:shared_unlock_mx1_ab12_1_1234_-567')
+  assert.equal(posted[0].txs[0].delta, -2)
+  assert.deepEqual(JSON.parse(store.get('glol.economy.acked.u1')), [ringKey], 'acked under the original ledger key, so it is not resubmitted')
 })

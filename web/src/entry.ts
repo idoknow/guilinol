@@ -28,6 +28,8 @@ import {mountMpGate} from './ui/mp-gate'
 import {ENGINE_SHARE,LOAD_PHASES,onPhaseProgress,onPhaseStep,phaseProgress} from './loading-phase'
 import {recoverFromChunkError,watchForUpdates} from './ui/update-check'
 import {landingFailureMessage} from './lib/entry-failure'
+import {supportsWebGL2} from './lib/gpu-probe'
+import {showBrowserTooOld} from './ui/gl-lost'
 import {registerPrecache} from './precache'
 import {maybeShowGpuGuide} from './ui/gpu-guide'
 import {bindInteractionMenu, toggleInteractionMenu} from './ui/interaction-menu'
@@ -80,6 +82,16 @@ window.addEventListener('glol:registered',()=>void enter(lastPlayMode()))
 let entering = false
 async function enter(mode: PlayMode, remember = true, online=mode==='solo'&&mpEnabled()) {
   if (entering) return
+  // IDOK-1182: 内核拿不到 WebGL 2（Chrome < 105 一类国产壳、老系统 WebView）时，首页正常但永远画不出第一帧，
+  // 以前是静默失败、只能来群里问。进场前就拦下并说清楚要换浏览器。?verify 验收页跳过，免得起不来。
+  if (!harness && !supportsWebGL2()) {
+    // 深链接那条路没有标题页，遮罩会一直挂着；先把遮罩收掉并露出标题页，弹窗才是玩家唯一要看的东西。
+    dismissBoot()
+    if (!started && !title.shown) openTitle(false)
+    showBrowserTooOld()
+    title.idle()
+    return
+  }
   entering = true
   traceEntry(mode)
   if(!started)holdBackground()
@@ -202,7 +214,7 @@ function hud(main: typeof import('./main')) {
   menu.innerHTML = '<span>菜单</span>'; menu.setAttribute('aria-label', '菜单'); menu.title = '菜单（Esc）'
   menu.onclick = openPause
   const interactBtn = document.createElement('button'); interactBtn.type = 'button'; interactBtn.className = 'btn-interact-menu'
-  interactBtn.innerHTML = '<span>互动</span><kbd>M</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（M）'
+  interactBtn.innerHTML = '<span>互动</span><kbd>L</kbd>'; interactBtn.setAttribute('aria-label', '快捷互动菜单'); interactBtn.title = '快捷互动菜单（L）'
   interactBtn.onclick = () => toggleInteractionMenu()
   box.append(menu, interactBtn); accountEntry(box); document.body.append(box)
   bindInteractionMenu()

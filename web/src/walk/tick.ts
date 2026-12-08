@@ -90,7 +90,7 @@ export function* tickWalk(
   ctx.syncSceneObstacleVolumes()
   ctx.sim.sync(start.x, start.z, true)
   const footYNow = ctx.rides?.boat ? start.y : start.y - cfg.height / 2
-  ctx.rides?.nearby(start.x, start.z, footYNow)
+  ctx.rides?.nearby(start.x, start.z, footYNow, Math.min(0.12, Math.max(0, dt)))
   ctx.rides?.syncBoatLanterns(env.night, start.x, start.z)
   ctx.interactArbiter.sync(ctx.actionButton)
   ctx.syncGameTravelState()
@@ -805,6 +805,27 @@ export function* tickWalk(
           JSON.stringify({x: next.x, z: next.z, foot: nextFoot, boreFloor, ground: ground?.y, hits: ctx.lastHits}),
         )
       if (ctx.place(ctx.safe.x, ctx.safe.z, 'rescue')) ctx.resets++
+      break
+    }
+    // IDOK-865: 浅层埋地（精细地形替换 overview 高度场、联机校正或 resume 落点偏低）够不着上面 3 m 的兜底，
+    // 行走物理也不会把人托出来。脚底低于地表 0.5 m、脚下没有任何可走表面、且不在隧道 / 地道 / 楼体里时，
+    // 直接原地托回地表；托不上去再退回安全点。
+    if (
+      ground &&
+      !inBore &&
+      nextFoot < ground.y - 0.5 &&
+      !ctx.sim.groundSurface(next.x, next.z, nextFoot) &&
+      !ctx.sim.insideHouse(next.x, next.z, nextFoot + 0.4) &&
+      !ctx.sim.insideLandmarkShell(next.x, nextFoot, next.z)
+    ) {
+      if (ctx.place(next.x, next.z, 'buried-recovery', true)) {
+        ctx.resets++
+        const lifted = ctx.sim.body.translation()
+        ctx.poseInterp.snap(lifted.x, lifted.y, lifted.z)
+        window.dispatchEvent(
+          new CustomEvent('walk:toast', {detail: {text: '检测到陷入地面，已把你托回地面', ms: 2400}}),
+        )
+      } else if (ctx.place(ctx.safe.x, ctx.safe.z, 'rescue')) ctx.resets++
       break
     }
     bikeSpeed = tickFoot.enterSwimFromFoot(

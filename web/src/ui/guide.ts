@@ -37,7 +37,7 @@ function rows(ctx: Ctx): Row[] {
       {keys: move(), label: '走路'}, {keys: [k('run')], label: '跑'},
       {keys: [k('jump')], label: '跳'}, {keys: [k('crouch')], label: '蹲'},
       {keys: [k('interact')], label: '上车 / 交互'}, {keys: [k('emote')], label: '表情（长按）', id: 'emote'},
-      {keys: ['L'], label: '查看电动车位置', solo: true}, {keys: ['O'], label: '随身衣橱', solo: true},
+      {keys: ['L'], label: '互动菜单（寻车等）'}, {keys: ['O'], label: '随身衣橱', solo: true},
       {keys: [k('view')], label: '第一 / 第三人称'}, {keys: ['V'], label: '起飞', free: true},
       {keys: ['1', '2'], label: '空手 / 相机'}, {keys: ['M'], label: '地图'},
       ...(isAdminUserFromDom()

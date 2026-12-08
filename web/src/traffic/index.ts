@@ -4,7 +4,8 @@ import {FLOW_DESKTOP_ACTORS,FLOW_MOBILE_ACTORS,MAX_ACTORS,MOBILE_ACTORS,Traffic,
 import {env} from '../look/time'
 import {carLights} from './car-lights'
 import {curbside,staticSolids,useTrafficPedestrians,useTrafficSolids,useKnockableRiders,type Solid,contactSamples,sampleContacts} from './contact'
-import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,loadCarMeshes,resolveTwoWheelSpec,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
+import {releaseSourceGeometry,trafficModelsSliced,trafficMaterial,resolveTwoWheelSpec,type CarMesh,type TrafficViolation,type TwoWheelSubtype,type Variant} from './models'
+import {trafficLightPools} from './light-pools'
 import {crowd,getCrowdThinningZones} from './crowd'
 import {getActiveDutyTraffic, getDutyTrafficExclusionZone} from './duty-traffic'
 import {riderPool} from './rider-pool'
@@ -86,7 +87,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const index=await fetchWorld('roads/cells.json')
   if(!index.ok)throw Error(`traffic cells: ${index.status}`)
   const cells=new Set<string>(await index.json())
-  const carMeshes=loadCarMeshes().catch(error=>{console.warn('Traffic car meshes unavailable, using procedural cars',error);return []})
+  // IDOK-1042: street cars are the procedural Guilin models (walk/car-models); the baked car pack is no longer fetched.
+  const carMeshes=Promise.resolve<CarMesh[]>([])
   const settings=await fetch('/api/npc',{signal:AbortSignal.timeout(2500)}).then(response=>response.ok?response.json():null).catch(()=>null)
   const rules=validNpc(settings)?settings:npcDefaults
   const effects=interactions(scene,camera,rules)
@@ -144,6 +146,8 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
   const models=await trafficModelsSliced(await carMeshes),SLOTS=STATIC+9*Math.max(0,...Object.values(parkingIndex))
   const batch=new THREE.BatchedMesh(SLOTS,models.geometries.reduce((sum,g)=>sum+g.attributes.position.count,0),0,trafficMaterial())
   batch.name='G2 traffic visuals';batch.frustumCulled=false;batch.perObjectFrustumCulled=true;scene.add(batch)
+  // IDOK-1042: night ground light pools under traffic (one InstancedMesh, zero dynamic lights).
+  const pools=trafficLightPools(scene)
   const geometryIds=models.geometries.map(g=>batch.addGeometry(g))
   releaseSourceGeometry(models.geometries)
   const slotGeometry=new Int16Array(SLOTS).fill(-1),slotPaint:(THREE.Color|undefined)[]=[],slotShown=new Uint8Array(SLOTS)
@@ -364,7 +368,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     useKnockableRiders(enabled&&sim?nearKnockable:undefined)
     if(enabled){useTrafficSolids(near);useTrafficPedestrians(nearPeds)}
     else if(!dutyActive){useTrafficSolids(undefined);useTrafficPedestrians(undefined)}
-    if(!enabled){effects.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
+    if(!enabled){effects.clear();pools.clear();people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,SLOTS);parkKey='';parkCount=0;parked.clear();curbside.clear();heads?.hide();bays?.hide();covers?.hide();posts?.hide();stops?.hide();return}
     updateParking(camera.position.x,camera.position.z)
     parked.update(dt,player??camera.position)
     parkLodAt-=dt;if(parkLodAt<=0){parkLodAt=.5;parked.refreshLod()}
@@ -391,7 +395,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       }).catch(error=>console.warn('Traffic cell unavailable',error))
       else {sim=undefined;laneHeights=undefined;heads?.setApproaches([]);people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();mesh.count=0;hide(0,STATIC)}
     }
-    if(!sim){effects.clear();lights.begin(0);lights.end();heads?.update(dt,center);return}
+    if(!sim){effects.clear();pools.clear();lights.begin(0);lights.end();heads?.update(dt,center);return}
     // Replay start-up: the fresh sim stays untouched (presentation writes back into actors) until release.
     if(replayHeld)return
     // Cold-start frames must not allocate a varying set of actor meshes before the seeded reset.
@@ -405,6 +409,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
     // Lights follow the one city clock: this sim's signal time is `citySignalClock.now` minus the unstepped remainder.
     signalDriver.advance(Math.min(dt,.2));sim.signalShift=mesh.userData.prepareRoute ? 0 : citySignalClock.now-accumulator-sim.time
     heads?.update(dt,center)
+    pools.update(sim.actors,camera.position,Math.min(.05,Math.max(0,accumulator)),i=>Number.isFinite(slotAlignedY[i])?slotAlignedY[i]:undefined)
     if(!advanced){
       const lag=Math.min(.05,Math.max(0,accumulator))
       if(lag>1e-4){
@@ -538,7 +543,7 @@ export async function traffic(scene:THREE.Scene,camera:THREE.Camera,verify:boole
       // them before release (the perf route does the same in prepareRoute).
       templatesReady=false
       void Promise.all([people.prepareTemplates(),riders.prepareTemplates()]).then(()=>{templatesReady=true},()=>{templatesReady=true})
-      replayHeld=true;loadGeneration++;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear()
+      replayHeld=true;loadGeneration++;sim=undefined;laneHeights=undefined;key='';people.clear();riders.clear();walking.clear();ridden.clear();riddenSlots.clear();thrown.clear();effects.clear();pools.clear()
       mesh.count=0;hide(0,STATIC);cadence.reset();stepped=0;npcLag=undefined
     },
     /** True once the cell graph has loaded after `reset`. */

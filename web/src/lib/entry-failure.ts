@@ -24,6 +24,8 @@ export const NETWORK_FAILURE_MESSAGE = '网络或场景资源不可用，请重�
 export const TIMEOUT_FAILURE_MESSAGE = '进场等得有点久，请再试一次（设备较忙或网络较慢时容易这样）'
 /** 兜底：既不是网络也不是已知类别的内部错误。 */
 export const GENERIC_FAILURE_MESSAGE = '进入桂林时出了点问题，请重试'
+/** 内核拿不到 WebGL 2：这个浏览器永远画不出第一帧，只能换浏览器（IDOK-1182）。 */
+export const OLD_BROWSER_MESSAGE = '请更换浏览器后访问，推荐使用 Chrome / Edge / Firefox 浏览器访问'
 
 /** 场景资源不可用：传输层失败（复用 rapier-wasm 的那一份判据）+ 取回错误码 / HTML / 截断 / 空负载。 */
 export function isSceneResourceFailure(error: unknown): boolean {

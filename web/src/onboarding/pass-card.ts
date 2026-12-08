@@ -1,5 +1,6 @@
 import './pass-card.css'
 import {currentAvatar} from '../walk/character'
+import {defaultAvatar, type Avatar} from '../../../lib/avatar'
 import {PASS_NAME} from './pass'
 
 /**
@@ -10,6 +11,8 @@ import {PASS_NAME} from './pass'
 export interface PassCardInfo {
   uid?: number
   nickname?: string
+  /** 异步身份（IDOK-1176）：开卡不等它，读到即回填昵称/卡号并拉 citizen 与头像 */
+  who?: Promise<PassCardInfo>
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -51,11 +54,17 @@ const BACK_ART = `<svg class="gp-art" viewBox="0 0 856 540" preserveAspectRatio=
 async function portraitUrl(uid: string, citizen: Promise<Citizen | null>): Promise<string | null> {
   const existing = (await citizen)?.photoUrl
   if (existing) return existing
-  const avatar = currentAvatar()
-  if (!avatar) return null
+  // 头像源（IDOK-1176）：本机外观 → 已上传卡面 → 默认外观，游客与未存本地外观也有真实 3D 头像
+  const avatar =
+    currentAvatar() ??
+    (await fetch('/api/me/avatar', {cache: 'no-store'})
+      .then(r => (r.ok ? (r.json() as Promise<{avatar?: unknown}>) : null))
+      .then(j => j?.avatar)
+      .catch(() => null)) ??
+    defaultAvatar()
   try {
     const {renderPortrait, uploadPortrait} = await import('../citizen/portrait')
-    const photo = await renderPortrait(avatar)
+    const photo = await renderPortrait(avatar as Avatar)
     if (uid) void uploadPortrait(photo).catch(error => console.warn('Guilin Pass photo upload failed', error))
     return URL.createObjectURL(photo)
   } catch (error) {
@@ -94,26 +103,38 @@ export function presentPassCard(info: PassCardInfo): Promise<void> {
   photoBox.classList.add('gp-shooting')
   let objectUrl = ''
   // 注册时间：先按今天占位（新号就是今天），读到账号的注册时间再换上
-  const citizen = readCitizen(uid)
-  void citizen.then(c => {
-    if (typeof c?.registeredAt === 'number')
-      need<HTMLElement>(root, '.gp-since em').textContent = ymd(c.registeredAt * 1000)
-  })
-  void portraitUrl(uid, citizen).then(url => {
-    photoBox.classList.remove('gp-shooting')
-    if (!url || !root.isConnected) {
-      if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
-      return
-    }
-    if (url.startsWith('blob:')) objectUrl = url
-    const img = new Image()
-    img.alt = '角色头像'
-    img.src = url
-    img.onload = () => {
-      photoBox.replaceChildren(img)
-      photoBox.classList.add('gp-shot')
-    }
-  })
+  const startIdentity = (id: string) => {
+    const citizen = readCitizen(id)
+    void citizen.then(c => {
+      if (typeof c?.registeredAt === 'number')
+        need<HTMLElement>(root, '.gp-since em').textContent = ymd(c.registeredAt * 1000)
+    })
+    void portraitUrl(id, citizen).then(url => {
+      photoBox.classList.remove('gp-shooting')
+      if (!url || !root.isConnected) {
+        if (url?.startsWith('blob:')) URL.revokeObjectURL(url)
+        return
+      }
+      if (url.startsWith('blob:')) objectUrl = url
+      const img = new Image()
+      img.alt = '角色头像'
+      img.src = url
+      img.onload = () => {
+        photoBox.replaceChildren(img)
+        photoBox.classList.add('gp-shot')
+      }
+    })
+  }
+  // 异步身份（IDOK-1176）：读到即回填昵称/卡号再拉 citizen；同步 info 走原路
+  if (info.who)
+    void info.who.then(w => {
+      if (!root.isConnected) return
+      const id = typeof w.uid === 'number' ? String(w.uid) : ''
+      need<HTMLElement>(root, '.gp-who b').textContent = w.nickname?.trim() || '新市民'
+      need<HTMLElement>(root, '.gp-no').textContent = id || '——'
+      startIdentity(id)
+    })
+  else startIdentity(uid)
 
   // --- 翻面：手指 / 鼠标横向拖动时卡跟着转，松手吸到最近的一面；←/→ 和点一下也能翻 ---------------------
   const hand = need<HTMLElement>(root, '.gp-hand'),

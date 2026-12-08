@@ -70,9 +70,10 @@ function editable(target: EventTarget | null): boolean {
 
 function overlayOpen(): boolean {
   const b = typeof document !== 'undefined' ? document.body : null
-  // IDOK-1134: an open menu / map / dialog indoors must keep the cursor free and the hall HUD unblocked,
-  // exactly as on the street; ignoreIndoor so the hall's own active flag never blocks itself.
-  return !!b && (b.hasAttribute('data-home') || b.dataset?.photo === 'on' || b.hasAttribute('data-photo') || isModalOrOverlayOpen(document, {ignoreIndoor: true}))
+  if (!b) return false
+  // IDOK-1176 返修：大地图 / 暂停菜单 / 领卡弹窗等弹层开着时，室内不抢锁、不走动、不转视角
+  return b.hasAttribute('data-home') || b.dataset?.photo === 'on' || b.hasAttribute('data-photo')
+    || isModalOrOverlayOpen(document, { ignoreIndoor: true })
 }
 
 /** The crowd module reads an xiaoxianggang-shaped layout: lanes as corridors, our columns, no shops or exits. */
@@ -224,14 +225,18 @@ export async function createHallRuntime(host: HallHost): Promise<HallRuntime> {
       return
     }
     if (state !== 'inside') return
-    if (keys.has('KeyQ')) yaw = wrap(yaw + KEY_TURN_RAD_PER_SEC * dt)
-    let fwd = 0, right = 0
-    if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1
-    if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 1
-    if (keys.has('KeyD') || keys.has('ArrowRight')) right += 1
-    if (keys.has('KeyA') || keys.has('ArrowLeft')) right -= 1
     const hud = overlayOpen()
-    if (!hud) { fwd -= thumbStick.y; right += thumbStick.x }
+    // 弹层开着的瞬间可能还按着 W：清掉 held keys，弹窗期间人物停住（IDOK-1176 返修）
+    if (hud) { keys.clear(); look.reset() }
+    if (!hud && keys.has('KeyQ')) yaw = wrap(yaw + KEY_TURN_RAD_PER_SEC * dt)
+    let fwd = 0, right = 0
+    if (!hud) {
+      if (keys.has('KeyW') || keys.has('ArrowUp')) fwd += 1
+      if (keys.has('KeyS') || keys.has('ArrowDown')) fwd -= 1
+      if (keys.has('KeyD') || keys.has('ArrowRight')) right += 1
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) right -= 1
+      fwd -= thumbStick.y; right += thumbStick.x
+    }
     if ((Math.abs(fwd) > 1e-4 || Math.abs(right) > 1e-4) && dt > 0) {
       let wx = right * Math.cos(yaw) - fwd * Math.sin(yaw)
       let wz = -fwd * Math.cos(yaw) - right * Math.sin(yaw)

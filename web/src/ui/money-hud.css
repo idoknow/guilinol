@@ -1,0 +1,96 @@
+/* 右上角常驻余额（docs/ui.md 区 2 · 右上）：不垫底牌，一行粗体白字「¥1,234」直接压在画面上，¥ 和数字同一个字体、
+   同一个颜色；靠 1.5px 黑描边 + 一层软投影保证亮天空下可读。增减签在余额正下方右对齐，和余额同字体，
+   入账绿、扣款红，停留 3.2s 后淡出。整块 pointer-events:none，不挡右上小地图和其它可点控件，所以不进 input-guard 的
+   TOUCH_UI_SELECTOR。字体用 --ui-num（系统无衬线，各平台都有「¥」字形，不会出现 ¥ 回落成别的字体）。 */
+.gl-money-hud {
+  --mh-delta-ms: 3200ms;
+  /* 八方向 1.5px 硬描边 + 一层软影：同一套给余额和增减签 */
+  --mh-stroke: 1.5px 0 0 #000, -1.5px 0 0 #000, 0 1.5px 0 #000, 0 -1.5px 0 #000, 1px 1px 0 #000, -1px 1px 0 #000,
+    1px -1px 0 #000, -1px -1px 0 #000, 0 2px 6px rgba(0, 0, 0, 0.55);
+  position: fixed;
+  top: calc(14px + env(safe-area-inset-top));
+  /* --mh-right 由 money-hud.ts 在与右上小地图 dock 相叠时写入（触屏布局），否则贴右边 */
+  right: var(--mh-right, calc(18px + env(safe-area-inset-right)));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  color-scheme: only light;
+  forced-color-adjust: none;
+  font-family: var(--ui-num);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  text-shadow: var(--mh-stroke);
+}
+.gl-money-hud__bal {
+  font-size: 26px;
+  line-height: 1;
+  color: var(--ui-text);
+}
+
+.gl-money-hud__deltas {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gl-money-hud__delta {
+  font-size: 20px;
+  line-height: 1.15;
+}
+.gl-money-hud__delta.is-gain {
+  color: var(--ui-money-gain);
+}
+.gl-money-hud__delta.is-loss {
+  color: var(--ui-money-loss);
+}
+.gl-money-hud__delta.is-live {
+  animation: gl-money-delta var(--mh-delta-ms) var(--ui-ease) both;
+}
+@keyframes gl-money-delta {
+  0% { opacity: 0; transform: translateY(-6px); }
+  8% { opacity: 1; transform: none; }
+  82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(3px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gl-money-hud__delta.is-live {
+    animation: gl-money-delta-fade var(--mh-delta-ms) linear both !important;
+  }
+}
+@keyframes gl-money-delta-fade {
+  0% { opacity: 0; }
+  6%, 82% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* 与接活牌同一批场景收起：主界面、拍照、商店、街头皮肤（它有自己的 .st-cash）、室内 / 全屏副玩法、乘车 */
+body:is(
+    [data-home],
+    [data-photo="on"],
+    [data-shop-open],
+    [data-hud="street"],
+    [data-layout-editor="1"],
+    [data-szj-active="1"],
+    [data-szj-indoor="1"],
+    [data-apt-active="1"],
+    [data-mifen-indoor="1"],
+    [data-mifen-cooking="1"],
+    [data-mifen-drawer="1"],
+    [data-drinks-staff="1"],
+    [data-drinks-ui-open="1"],
+    [data-carpool="passenger"],
+    [data-bus]
+  )
+  .gl-money-hud {
+  display: none !important;
+}

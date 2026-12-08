@@ -3,6 +3,7 @@ import {EBIKE_SHARED_MAX_KMH, resolveEbikeProfile, resolvePersonalEbikeProfile} 
 import {createBikeControl} from '../web/src/walk/ride.ts'
 import {resolveInteraction} from '../web/src/walk/interact-arbiter.ts'
 import {
+  createSharedEbikeOccupancy,
   registerSharedEbikeUnlockHooks,
   requestSharedEbikeReturn,
   requestSharedEbikeUnlock,
@@ -233,31 +234,55 @@ check(
   `money=${stateMod.getState().money}`,
 )
 
-// Already-unlocked same ride & dismount re-borrow lifecycle
+// Already-unlocked same ride (crash/pickup & dismount/remount) vs switch-bike / away-timeout release
 saveMod.resetSaveForTesting(10, mem)
+const occ = createSharedEbikeOccupancy()
+const bikeA = {userData: {}}
+const bikeB = {userData: {}}
 const ride1 = requestSharedEbikeUnlock(
   {bikeId: 'bike_a', sessionKey: 'sess_life_1', soloEnabled: true, alreadyUnlocked: false},
   commerce.unlockSharedEbike,
 )
-const crashRemount = requestSharedEbikeUnlock(
-  {bikeId: 'bike_a', sessionKey: 'sess_life_1', soloEnabled: true, alreadyUnlocked: true},
+occ.claim({sessionKey: 'sess_life_1', bikeId: 'bike_a', target: bikeA, soloEnabled: true})
+occ.markDismounted(bikeA)
+const dismountRemount = requestSharedEbikeUnlock(
+  {bikeId: 'bike_a', sessionKey: 'sess_life_1', soloEnabled: true, alreadyUnlocked: occ.matches(bikeA)},
   commerce.unlockSharedEbike,
 )
-const returnDec = requestSharedEbikeReturn({bikeId: 'bike_a', sessionKey: 'sess_life_1', soloEnabled: true})
+occ.markDismounted(bikeA)
+// Brief departure (< 30s) keeps occupancy; >= 30s beyond 15m clears occupancy
+for (let i = 0; i < 100; i++) occ.step({dt: 0.1, mounted: false, distanceM: 20, soloEnabled: true})
+const briefReturn = occ.matches(bikeA)
+for (let i = 0; i < 200; i++) occ.step({dt: 0.1, mounted: false, distanceM: 20, soloEnabled: true})
+const expiredAfterLeave = !occ.matches(bikeA)
 const ride2AfterLeave = requestSharedEbikeUnlock(
-  {bikeId: 'bike_a', sessionKey: 'sess_life_2', soloEnabled: true, alreadyUnlocked: false},
+  {bikeId: 'bike_a', sessionKey: 'sess_life_2', soloEnabled: true, alreadyUnlocked: occ.matches(bikeA)},
   commerce.unlockSharedEbike,
 )
+occ.claim({sessionKey: 'sess_life_2', bikeId: 'bike_a', target: bikeA, soloEnabled: true})
+occ.markDismounted(bikeA)
+const switchBike = requestSharedEbikeUnlock(
+  {bikeId: 'bike_b', sessionKey: 'sess_life_3', soloEnabled: true, alreadyUnlocked: occ.matches(bikeB)},
+  commerce.unlockSharedEbike,
+)
+occ.claim({sessionKey: 'sess_life_3', bikeId: 'bike_b', target: bikeB, soloEnabled: true})
+const bikeAClearedOnSwitch = !occ.matches(bikeA) && occ.matches(bikeB)
+const returnDec = requestSharedEbikeReturn({bikeId: 'bike_b', sessionKey: 'sess_life_3', soloEnabled: true})
 check(
-  'crash remount during active session costs ¥0; re-borrowing after leaving/dismounting charges ¥2 again',
+  'dismount/crash remount & brief leave cost ¥0; >=30s leave or switching bike clears occupancy and charges ¥2',
   ride1.ok &&
     ride1.charged === 2 &&
-    crashRemount.ok &&
-    crashRemount.charged === 0 &&
-    returnDec.ok &&
+    dismountRemount.ok &&
+    dismountRemount.charged === 0 &&
+    briefReturn &&
+    expiredAfterLeave &&
     ride2AfterLeave.ok &&
     ride2AfterLeave.charged === 2 &&
-    stateMod.getState().money === 6,
+    switchBike.ok &&
+    switchBike.charged === 2 &&
+    bikeAClearedOnSwitch &&
+    returnDec.ok &&
+    stateMod.getState().money === 4,
   `money=${stateMod.getState().money}`,
 )
 
@@ -266,7 +291,7 @@ const tourFallback = requestSharedEbikeUnlock(
   {bikeId: 'bike_a', sessionKey: 'sess_tour', soloEnabled: false, alreadyUnlocked: false},
   commerce.unlockSharedEbike,
 )
-check('tour mode falls back cleanly without charging wallet', tourFallback.ok && tourFallback.code === 'TOUR_FREE_FALLBACK' && stateMod.getState().money === 6)
+check('tour mode falls back cleanly without charging wallet', tourFallback.ok && tourFallback.code === 'TOUR_FREE_FALLBACK' && stateMod.getState().money === 4)
 
 let v2HookCalled = false
 registerSharedEbikeUnlockHooks({

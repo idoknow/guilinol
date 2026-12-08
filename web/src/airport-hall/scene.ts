@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { HALL_DEPTH, HALL_DOORS, HALL_DOOR_HALF_WIDTH, HALL_HALF_WIDTH, HALL_TAXI_DOORS } from './frame.ts'
 import {
   CAROUSEL, CAROUSEL_ZS, CEILING_Y, COLUMNS, COLUMN_HALF, GATE_HALF, PARTITION_HALF, PARTITION_HEIGHT, PARTITION_X,
-  SEAT_BLOCKS, SERVICE_COUNTER, SHOPS, type Rect,
+  SEAT_BLOCKS, SERVICE_COUNTER, SERVICE_RAILS, SHOPS, type Rect,
 } from './layout.ts'
 
 /**
@@ -386,10 +386,11 @@ export function createHallScene(): HallScene {
   box(0xd9d3c6, desk.minX - .05, desk.maxX + .25, 1.05, 1.1, desk.minZ - .05, desk.maxZ + .05)
   boxR(WHITE, SERVICE_COUNTER.back, 0, 3.4)
   box(TEAL, SERVICE_COUNTER.back.minX - .02, SERVICE_COUNTER.back.maxX + .02, 3.4, 3.55, SERVICE_COUNTER.back.minZ, SERVICE_COUNTER.back.maxZ)
-  // A slim queue stanchion line in front of the desk.
-  for (const z of [desk.minZ - .4, desk.maxZ + .4]) {
-    for (const x of [-12.4, -14.2]) box(STEEL, x - .04, x + .04, 0, .95, z - .04, z + .04)
-    box(0x1e5e66, -14.2, -12.4, .86, .92, z - .02, z + .02)
+  // A slim queue stanchion line in front of the desk (collision rects in layout.ts SERVICE_RAILS).
+  for (const r of SERVICE_RAILS) {
+    const z = (r.minZ + r.maxZ) / 2
+    for (const x of [r.minX + .04, r.maxX - .04]) box(STEEL, x - .04, x + .04, 0, .95, z - .04, z + .04)
+    box(0x1e5e66, r.minX + .04, r.maxX - .04, .86, .92, z - .02, z + .02)
   }
 
   // Seat rows: back-to-back beam seating, a chair every 0.62 m.

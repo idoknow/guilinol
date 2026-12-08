@@ -18,6 +18,7 @@
 - `probeGpu()` 返回 `{verdict: 'hardware' | 'software' | 'none', renderer}`：先用 `failIfMajorPerformanceCaveat:true` 建一个一次性上下文并读 `UNMASKED_RENDERER_WEBGL`；被拒绝时再不带该选项建一次，能建出来算 `software`，建不出来算 `none`（新版 Chrome/Edge 没有显卡时直接禁用 WebGL）。上下文用完立刻 `loseContext()`，耗时约 5～30 ms。
 - 只靠渲染器名字判断也必要：无头 Chrome 的 SwiftShader 不会被 `failIfMajorPerformanceCaveat` 拒绝。
 - `detectBrowser()` 按 UA 与 `userAgentData.brands` 区分 Edge / Chrome / Opera / Firefox / Safari / QQ / 360 / 搜狗；`browserGuide()` 给出步骤和设置页地址。
+- `supportsWebGL2()`（IDOK-1182）只判「能不能拿到 WebGL 2 上下文」，不带 `failIfMajorPerformanceCaveat`，结果缓存一次：进场拦截（`docs/entry.md`）、页面打开时的 `webgl2` 遥测与这里的引导共用同一个结论，不再重复建上下文。
 - 网页不能打开 `chrome://`、`edge://`、`about:` 页面，也不能修改浏览器设置，所以卡片只提供「复制地址」，由玩家粘贴到新标签页。
 - 卡片是 top layer 的 `<dialog>`，盖在 `#boot` 载入页之上；样式只用 `theme.css` 令牌。
 
@@ -31,5 +32,7 @@
 ```sh
 npm run test:gpu-probe
 ```
+
+`supportsWebGL2()` 的判据与缓存也在 `npm run test:gpu-probe` 里（桩掉 canvas 的 `getContext`）。
 
 浏览器里打开 `/?gpucheck=force` 看卡片；桌面 1280×720 与 800×600 两档都不应出现滚动条。

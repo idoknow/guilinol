@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import shapely
-from shapely import LineString, Point, Polygon
+from shapely import LineString, Point, Polygon, box
 from shapely.ops import linemerge, unary_union
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +32,11 @@ CORNERS = {
         'envelope': [(-71.5, -33.2), (-73.2, -31.2), (-72.6, -27), (-69.5, -24.5), (-66.5, -23), (-62, -20), (-28, -17), (-12, -22), (-1, -34), (-2.5, -42),
                      (-7.1, -46.4), (-10, -46.4), (-16, -27), (-44, -32.5), (-56, -35), (-69, -37)],
         'mouths': [[(-7.1, -46.4), (-2.5, -42), (2, -40), (2, -54), (-4, -54), (-7, -49)]],
+        # IDOK-1082: west arm (Jiefang West Rd) cycle-lane mouth bridging cycle path[269] to carriageway path[0].
+        # Kept outside `mouths` (kerb-rail mask) because ARMS['nw'] already owns the (-71.9,-33.8)->(-72.3,-31) corner rail.
+        'extra_mouths': [[(-84.5, -35.2), (-84.5, -30.5), (-72.0, -26.8), (-70.5, -31.5), (-71.0, -34.2), (-75.0, -35.5)]],
+        # Two landmark camphor tree pits in shizijie.py (1.46 m granite collars; 0.72 m cutout tucks 1 cm under each collar).
+        'tree_pits': [(-79.21, -30.99), (-75.07, -29.78)],
     },
     'se': {
         'envelope': [(-.2, 62.6), (-2.2, 60), (-5, 60.4), (-6, 52), (4, 38), (18, 30), (30, 25), (40, 24.8), (43, 29.8),
@@ -106,8 +111,24 @@ def build(file):
         gap = gap.buffer(.06, join_style=2).difference(road).difference(stairs).difference(layers[6])
         mouths = unary_union([Polygon(m) for m in corner['mouths']]).difference(road).difference(walk).difference(
             layers[4].union(layers[5]).difference(envelope)).difference(envelope).buffer(-.02).buffer(.02)
+        extra_mouths = unary_union([Polygon(m) for m in corner.get('extra_mouths', [])])
+        if not extra_mouths.is_empty:
+            pits = unary_union([box(tx - .72, tz - .72, tx + .72, tz + .72) for tx, tz in corner.get('tree_pits', [])])
+            arm_guard = LineString(ARMS[key][0]).buffer(.22, join_style=2) if len(ARMS[key][0]) >= 2 else Polygon()
+            # Lap 8 cm across the carriageway edge and 4 cm across the cycle-lane edge (same world-XZ asphalt shader,
+            # roadbed-matched elevation) so independent 4 m triangulation leaves zero T-junction hairline dots,
+            # while keeping >= 0.20 m clearance from the arm guardrail collider (verify-shizijie-order.mjs).
+            extra_mouths = (extra_mouths
+                            .difference(road.buffer(-.08, join_style=2))
+                            .difference(walk)
+                            .difference(layers[4].difference(envelope))
+                            .difference(layers[5].difference(envelope).buffer(-.04, join_style=2))
+                            .difference(envelope)
+                            .difference(pits)
+                            .difference(arm_guard)
+                            .buffer(-.02, join_style=2).buffer(.02, join_style=2))
         out['pave'] += [ring(p) for p in parts(gap)]
-        out['road'] += [ring(p) for p in parts(mouths)]
+        out['road'] += [ring(p) for p in parts(mouths)] + [ring(p) for p in parts(extra_mouths)]
         outside = road.union(mouths).buffer(.06)
         kerb = linemerge(shapely.get_parts(pave.exterior.intersection(outside)).tolist() if pave.geom_type == 'Polygon'
                          else shapely.get_parts(unary_union([p.exterior for p in pave.geoms]).intersection(outside)).tolist())

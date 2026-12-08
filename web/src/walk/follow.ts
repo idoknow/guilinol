@@ -261,7 +261,8 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         ctx.input.syncRideHud(ctx.ebikeState, 'bicycle')
       }
       ctx.actionButtonEl ??= document.querySelector<HTMLButtonElement>('.vehicle-action')
-      if (ctx.actionButtonEl) ctx.actionButtonEl.hidden = true
+      // 躺地等起身时主按钮归仲裁器显示「起身」（电脑 Space / 手机点按），其余倒地阶段收起
+      if (ctx.actionButtonEl && knockdown.phase !== 'mashing') ctx.actionButtonEl.hidden = true
     } else if (ctx.rides.rideKind === 'bike') {
       ctx.bicycleRig.root.visible = false
       ctx.ebikeRig.root.visible = true
@@ -462,7 +463,7 @@ export function follow(ctx: WalkCtx, dt = 0, snap = false, presentCamera?: Camer
         ctx.launch?.air ? undefined : (wx, wz) => ctx.sampleKnockdownY(wx, wz, gy),
       )
       ctx.actionButtonEl ??= document.querySelector<HTMLButtonElement>('.vehicle-action')
-      if (ctx.actionButtonEl) ctx.actionButtonEl.hidden = true
+      if (ctx.actionButtonEl && knockdown.phase !== 'mashing') ctx.actionButtonEl.hidden = true
     } else if (ctx.standUpSession) {
       const sup =
         ctx.sim.groundSurface(ctx.standUpSession.x, ctx.standUpSession.z, ctx.standUpSession.y) ??

@@ -19,6 +19,7 @@ import {inVergePinch} from './verge-pinches'
 import {bakedFix} from './baked-fixes'
 import {freezeStatic} from './static-freeze'
 import {isStrictMobileDevice} from './render-config'
+import {nearWeight, pickNearSpecies} from './look/tree-near-slots'
 import treeSpecs from '../../pipeline/tree-specs.json'
 
 const crowns=treeSpecs.species.map(spec=>{
@@ -153,9 +154,9 @@ export async function readTrees(tile:Tile,signal:AbortSignal){
 // Max active batches <= 4 + 4 + 4 = 12 (<= baseline 12).
 const TOTAL_SLOTS=TREE_SPECIES_COUNT+8
 const MAX_NEAR_BATCHES=isStrictMobileDevice()?3:4
-// Keep the approved street view's species priority even though the detailed
-// mesh now stops sooner. Otherwise a rare foreground tree can lose its slot.
-const SPECIES_PRIORITY_RADIUS=140
+// Near slots go to the species that are biggest on screen (sum of scale²/d² over
+// near trees, see look/tree-near-slots.ts), so a rare tree right in front of the
+// camera keeps its detailed mesh instead of losing it to a common species further away.
 
 export class Forest{
   loaded=new Map<Tile,Tree[]>()
@@ -165,8 +166,9 @@ export class Forest{
   private sharedLoaded=false
   private batches:(THREE.InstancedMesh|undefined)[]=Array.from({length:TOTAL_SLOTS},()=>undefined)
   private groups:Tree[][]=Array.from({length:TOTAL_SLOTS},()=>[])
-  private speciesFrequency=new Uint32Array(TREE_SPECIES_COUNT)
-  private nearOrder:number[]=Array.from({length:TREE_SPECIES_COUNT},(_,i)=>i)
+  private speciesWeight=new Float64Array(TREE_SPECIES_COUNT)
+  private nearHeld:boolean[]=Array.from({length:TREE_SPECIES_COUNT},()=>false)
+  private nearOrder:number[]=[]
   private dirty=true
   private nearbyCrowns=new Map<Tree,boolean>()
   private anchor=new THREE.Vector3(Infinity,0,0)
@@ -248,7 +250,7 @@ export class Forest{
     const [p0,p1,p2,p3,p4,p5]=this.frustum.planes
     const groups=this.groups
     for(let i=0;i<TOTAL_SLOTS;i++)groups[i].length=0
-    this.speciesFrequency.fill(0)
+    this.speciesWeight.fill(0)
     const lodScale=nearBase/defaultRange.treeNearLod
     const nearSq=(look.trees.lodNear*lodScale)**2, midSq=(look.trees.lodMid*lodScale)**2
     const pt=this.point
@@ -275,16 +277,15 @@ export class Forest{
         }
         pt.set(tree.x,tree.y+4,tree.z)
         if(p0.distanceToPoint(pt)<=-40||p1.distanceToPoint(pt)<=-40||p2.distanceToPoint(pt)<=-40||p3.distanceToPoint(pt)<=-40||p4.distanceToPoint(pt)<=-40||p5.distanceToPoint(pt)<=-40)continue
-        if(d < SPECIES_PRIORITY_RADIUS**2) this.speciesFrequency[tree.kind]++
+        if(d<nearSq)this.speciesWeight[tree.kind]+=nearWeight(tree.scale,d)
         const slot=d<nearSq?tree.kind:d<midSq?TREE_SPECIES_COUNT+tree.proxyGroup:TREE_SPECIES_COUNT+4+tree.proxyGroup
         groups[slot].push(tree)
       }
     }
-    this.nearOrder.sort((a,b)=>this.speciesFrequency[b]-this.speciesFrequency[a])
-    let activeNear=0
-    for(const k of this.nearOrder){
+    const held=pickNearSpecies(this.speciesWeight,this.nearHeld,MAX_NEAR_BATCHES,this.nearOrder)
+    for(let k=0;k<TREE_SPECIES_COUNT;k++){
       const overflow=groups[k]
-      if(!overflow.length || ++activeNear<=MAX_NEAR_BATCHES)continue
+      if(!overflow.length || held[k])continue
       for(let j=0;j<overflow.length;j++)groups[TREE_SPECIES_COUNT+overflow[j].proxyGroup].push(overflow[j])
       overflow.length=0
     }

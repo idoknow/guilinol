@@ -33,7 +33,8 @@ for(const kind of ['car','scooter'])test(`a ${kind} goes around the player's sta
   assert.ok(actor.x>block.x+20,`still behind at ${actor.x.toFixed(1)}`)
   assert.ok(!touched,'drove through the car')
   assert.ok(widest+actor.halfWidth<=3.7,'left the carriageway')
-  assert.ok(Math.abs(actor.z)<.3,'did not return to its lane')
+  // Scooters keep to the kerb side (rules table §4, IDOK-1163): back on their own track's line, not the lane centre.
+  assert.ok(Math.abs(actor.z-(kind==='scooter'?actor.track.offset:0))<.3,'did not return to its lane')
 })
 
 test('also when it was already waiting right behind, and around a car standing across',()=>{

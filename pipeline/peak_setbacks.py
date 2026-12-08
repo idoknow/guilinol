@@ -4,7 +4,9 @@ Fix step for pipeline/fixes/peak-setbacks.json:
 
     uv run --locked python pipeline/fixes.py apply WORLD_DIR --only peak-setbacks
 
-Each place names a procedural PK02 peak (`params.peak`), a keepout clearance
+Each place names a procedural PK02 peak (`params.peak`): either a catalog peak
+from `pipeline/peaks.json` or a DEM auto peak (`auto-NNN` / `auto-ext-NNN`,
+cataloged in the world's `auto-peaks.json`), a keepout clearance
 in metres (`params.clearance`, default 8.0), a neighbour-column feather width
 (`params.feather`, default 4), and an optional crown ring index (`params.crown`,
 default 9). The place `geometry` (LineString, MultiLineString, Polygon or
@@ -34,6 +36,7 @@ Idempotent: once a peak clears its corridor (`ratios == 1`), a second run moves
 import gzip
 import json
 import math
+import re
 import struct
 from pathlib import Path
 
@@ -48,6 +51,7 @@ from peak_sectors import write_opening
 
 LEVELS = {False: 12, True: 6}
 TREE = struct.Struct('<HHhBBBBbb')
+AUTO_NAME = re.compile(r'^auto-(?:ext-)?\d+$')
 DEFAULT_CLEARANCE = 8.0
 DEFAULT_FEATHER = 4
 DEFAULT_CROWN = 9
@@ -69,8 +73,8 @@ def check(fix):
             raise FixError(f'{where}: params.peak must be a non-empty peak name')
         if peak in models:
             raise FixError(f'{where}: params.peak {peak!r} is a model peak, not a procedural PK02 peak')
-        if peak not in procedural:
-            raise FixError(f'{where}: params.peak {peak!r} is not a procedural peak in pipeline/peaks.json')
+        if peak not in procedural and not AUTO_NAME.match(peak):
+            raise FixError(f'{where}: params.peak {peak!r} is not a procedural peak in pipeline/peaks.json or a DEM auto peak')
         clearance = params.get('clearance', DEFAULT_CLEARANCE)
         if not isinstance(clearance, (int, float)) or isinstance(clearance, bool) or clearance <= 0:
             raise FixError(f'{where}: params.clearance must be a positive number (metres)')
@@ -336,6 +340,11 @@ def apply(world, fix):
     base_params = fix.get('params', {})
 
     catalog = {p['name']: p for p in json.loads(Path(__file__).with_name('peaks.json').read_text())}
+    # DEM auto peaks carry their seed in the world's auto catalog, not in peaks.json.
+    auto_catalog = peaks_meta.get('autoCatalog')
+    if auto_catalog and (world/auto_catalog).exists():
+        for row in json.loads((world/auto_catalog).read_text()):
+            catalog.setdefault(row['name'], row)
     veg_cfg = json.loads(Path(__file__).with_name('vegetation.json').read_text())
     entries_by_name = {e['name']: e for e in peaks_meta['entries'] if not e.get('model')}
 

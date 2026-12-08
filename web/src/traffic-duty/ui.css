@@ -65,7 +65,7 @@
   body[data-td-knockdown="1"],
   body[data-kd-down]
 ) .td-hud-root,
-body:has(.knockdown-hud:not([hidden]), .td-story-dialog:not([hidden]), .td-fine-terminal:not([hidden])) .td-hud-root {
+body:has(.td-story-dialog:not([hidden]), .td-fine-terminal:not([hidden])) .td-hud-root {
   display: none !important;
 }
 

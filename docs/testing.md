@@ -15,7 +15,7 @@
 | 其他 Node 测试 | 存档迁移、下穿路轨段切分与净空、服务端经济、接口 | `npm run test:save`、`npm run test:underpass`、`npm run test:economy-server`（要 docker）、`npm test` | 1–30 s | 视脚本而定 | `test:save` 与下穿路纯逻辑用例（经 `test:unit`）每个 PR |
 | 浏览器回归 | 真实页面里的操作链路：步行、骑车、开车、飞行、交通 | `npm run verify:walk`、`verify:ride`、`verify:drive`、`verify:traffic` 等，全套 `npm run qa` | 分钟级 | 开发世界包（`npm run world:dev`）、Playwright | 否，本地跑 |
 | 截图 | 画面、UI、地标外观 | `npm run qa` 产出 `captures/qa/`；各 `verify:*` 的截图 | 分钟级 | 同上 | 否，验收时看 |
-| 性能 | 绘制量、内存、帧时间是否超预算 | `npm run perf:route`，PR 自动跑 | 约 20 min | 开发世界包 | 每个 PR，`route-perf / measure`，见 [性能门禁](perf-gate.md) |
+| 性能 | 绘制量、内存、帧时间是否超预算 | `npm run perf:route`，每天 10:00 对 main 自动跑 | 约 20 min | 开发世界包 | 每天一次（北京时间 10:00，比较过去 24 小时），`route-perf / measure`，结果推开发群，见 [性能门禁](perf-gate.md) |
 
 浏览器默认用 SwiftShader，能证明画面和逻辑，不能证明真机性能。
 
@@ -29,7 +29,7 @@
 | 存档字段 | `npm run test:save` |
 | 角色、载具手感、物理 | 对应 `verify:walk` / `verify:ride` / `verify:drive` |
 | 画面、UI、地标 | 截图（宽 ≤ 1024 px，最多 3 张），桌面和手机各一 |
-| 新物体、特效、加载 | PR 的 `route-perf` 报告 |
+| 新物体、特效、加载 | 本地 `npm run perf:route` 对比；合并后看次日 10:00 的 `route-perf` 报告 |
 
 ## 纯逻辑单测
 
@@ -41,6 +41,8 @@
 | 任务 | `web/src/game/missions.ts`（`MissionRunnerEngine`：接单、计时、洒汤、超时、完成、失败、放弃） | `scripts/test-mission-runner.mjs`、`scripts/test-missions-economy.ts` |
 | 违章判定 | `web/src/traffic-duty/types.ts`、`arbiter.ts`、`fine-terminal/engine.ts`、`handover/ledger.ts`（违章解析、数罪并罚、可开单判定、[F] 优先级、执勤区、重复开单），以及 `web/src/traffic/violations.ts` 的 `pickTwoWheelProfile` 在固定种子下可复现 | `scripts/test-duty-violations.mjs`、`web/src/traffic-duty/fine-terminal/fine-terminal.test.mjs` |
 | 下穿路净空（附加单测） | `web/src/street-worker.ts` 覆顶下穿轨段切分与路堤裁剪、`pipeline/data/landmarks/guilin_station.json` 净空元数据（无世界包时跳过真瓦片子项；本地含世界包可另跑 `npm run test:underpass`） | `scripts/test-guilin-station-underpass.mjs` |
+| 地图玩法 | `web/src/play/gameplay-map-pins.ts`（全城玩法与定制 24×24 SVG 图标守卫、坐标零漂移、屏幕空间聚散与同点防遮挡、搜索与距离格式化） | `web/src/play/gameplay-map-pins.test.mjs` |
+| 行走与车辆支撑（附加单测） | `web/src/walk/support.ts` 的取层竞争（人行道斜裙、立交、隧道、公交桥面、射线预算、桥头车行道高于桥模型踏步、水面按胜出层豁免），以及 `walk/ride.ts`、`walk/car.ts` 的上下车落点探针 | `web/src/walk/traffic-support.test.mjs`、`web/src/walk/mount-support.test.mjs`、`web/src/walk/collision-align.test.mjs` |
 
 门槛（任一不满足则失败）：所有测试通过；每块行覆盖率 ≥ 80 %；整套耗时 < 30 s。输出末尾按块列出覆盖率。
 
@@ -79,4 +81,4 @@ CI：每个 PR 跑 `style / changed-files`（`.github/workflows/style.yml`）。
 npm run test:unit
 ```
 
-通过标准：退出码 0，三块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-06：经济 88 %、任务 98 %、违章判定 94 %，约 3 s）。
+通过标准：退出码 0，四块行覆盖率均 ≥ 80 %，耗时 < 30 s（2026-12-07：经济 88 %、任务 98 %、违章判定 94 %、地图玩法 99.6 %，约 10 s）。

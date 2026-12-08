@@ -29,6 +29,7 @@ import {pushSpot, SOLO_SPOT_KEY} from './spot-sync'
 import {shouldPersistSpot} from './safe-spot'
 import {safeStore} from './lib/compat'
 import {mpEnabled} from './ui/mp-pref'
+import {isNight as isOfficerNight} from './achievements/catalog'
 import {prepareMirror, renderMirror} from './look/water'
 import {isRapierOomError, isRapierWorldLockedError, readWorldStepMs} from './walk/rapier-guard'
 import {skyClock} from './ui/sky'
@@ -332,7 +333,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const stream=new Stream(scene,manifest,terrain??(await scenery).base,rangeStore,camera)
   openingStream=stream
   stream.holdBackground=weakHold
-  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall})
+  const transit=createTransit({scene,camera,params,stream,live,walkTo:(...args)=>walkTo(...args),host:()=>host,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const {heli,carpool,cityBus,newcomer,taxiRide}=transit
   if(!terrain){await guarded(presentOpening());checkpoint()}
   const output = document.querySelector('output')!
@@ -356,7 +357,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const {showMode,showToast,flushBootToasts}=mountModeUi({live,hooks:contextLoss.hooks,prefetchWalk,toggle,crash,reducedRange,weakRange})
   // IDOK-221: 按键卡 + 玩法指南 + 首次进城的新手引导（测试和分享/反馈链接不自动弹引导，?tour 强制）。
   mountGuide({autoTour:params.has('tour')||!(params.has('verify')||params.has('view')||params.has('debug'))})
-  mountUnstuck({live,walkTo,showToast,exitIndoorForSurface:()=>exitIndoorForSurface(),xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall})
+  mountUnstuck({live,walkTo,showToast,exitIndoorForSurface:()=>exitIndoorForSurface(),xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const sampleMissionGroundY=missionGroundSampler(manifest,stream)
   let tour:Awaited<ReturnType<typeof import('./play').play>>|undefined
   let solo: Awaited<ReturnType<typeof import('./game/solo-layer').mountSoloLayer>> | undefined
@@ -375,7 +376,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   const tourCamera=camera.clone()
   function saveSolo(exit=false){
     if(mpEnabled()||!walker?.active||switching||heli.active||cityBus.active||taxiRide.active||carpool.active)return
-    const indoor=szj.isIndoor()||xxg.isIndoor()||aptHall.isIndoor()
+    const indoor=szj.isIndoor()||xxg.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()
     const pos=walker.position
     if(!shouldPersistSpot({x:pos.x,z:pos.z,isIndoor:indoor}))return
     if(walker.isSafeToPersistSpot&&!walker.isSafeToPersistSpot())return
@@ -423,11 +424,23 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   // IDOK-178：帧率/网速/在线人数读数与设置热键（都靠 localStorage 记住上次选择）。
   mountStats()
   mountHotkeys()
-  const {mifen,qixingPark}=mountVenues({scene,camera,clock,params,manifest,stream,live,transit,walkTo,showToast,sampleMissionGroundY,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall})
+  const {mifen,qixingPark}=mountVenues({scene,camera,clock,params,manifest,stream,live,transit,walkTo,showToast,sampleMissionGroundY,xxg:()=>xxg,szj:()=>szj,aptHall:()=>aptHall,hospital:()=>hospital})
   const duty=mountDutyWiring({scene,camera,renderer,live,sampleMissionGroundY,view:display,walkTo,showToast})
   const {dutyOfficers,dutyTraffic,shizijieSignals,walkerFootPos}=duty
+  let officersOffDuty=false
   const indoor=mountIndoor({renderer,camera,scene,params,live})
-  const {xxg,szj,aptHall,leaveIndoorIfMoved}=indoor
+  const {xxg,szj,aptHall,hospital,leaveIndoorIfMoved}=indoor
+  // IDOK-950: the 120 ambulance brings a player whose 气血 hit 0 to the hospital and wakes them in the resus room.
+  const rescue=createAmbulanceRescue({
+    scene,camera,
+    walkerPosition:()=>(walker?.active&&walker.vehicle==='foot'?walker.position:null),
+    ground:(x,z,hintY)=>walker?.supportAt(x,z,hintY)?.y??stream.groundAt(x,z)??hintY,
+    surfaceAt:(x,z)=>stream.surfaceAt(x,z),
+    travel:(x,z,yaw,name)=>walkTo(x,z,yaw,'hospital',name),
+    enterHospital:()=>hospital.enter('revive'),
+    preloadHospital:()=>hospital.preload(),
+    blocked:()=>switching||paused||heli.active||cityBus.active||taxiRide.active||carpool.active||xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor(),
+  })
   exitIndoorForSurface=indoor.exitIndoorForSurface
   prepareLandingContent=async()=>{
     mifen.step(0)
@@ -439,7 +452,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
   mountChat()
   const cityUpgrade=mountCityUpgrade({scene,camera,renderer,stream,gfx,whenBandwidth,mobilePerfProfile,isMobileLowNoMirror})
   const {syncCityUpgradeProps}=cityUpgrade
-  const publishViewer=createViewer({scene,camera,renderer,params,manifest,stream,peaks,clock,gfx,rangeStore,stats,live,transit,contextLoss,display,duty,cityUpgrade,mifen,qixingPark,xxg,szj,aptHall,
+  const publishViewer=createViewer({scene,camera,renderer,params,manifest,stream,peaks,clock,gfx,rangeStore,stats,live,transit,contextLoss,display,duty,cityUpgrade,mifen,qixingPark,xxg,szj,aptHall,hospital,rescue,
     walkTo,loadWalker,takeFlight,restoreOpening,draw,animate,staticAudit:()=>staticAudit,post:()=>post,host:()=>host,ambience:()=>ambience})
   let staticAudit:ReturnType<typeof import('./verify-static').staticVerifier>|undefined
   const faultParam = contextLoss.faultAllowed ? params.get('fault') : null
@@ -455,7 +468,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(glGuard.lost||isRendererContextLost(renderer))return
     if(pendingDpr!==null){const next=pendingDpr;pendingDpr=null;applyDpr(next)}
     try{
-      if(xxg.render()||szj.render()||aptHall.render()){confirmRestoredFrame();return}
+      if(xxg.render()||szj.render()||aptHall.render()||hospital.render()){confirmRestoredFrame();return}
       if(walker?.renderFittingStage?.(renderer)){drawMark();tapFrame(renderer.domElement);confirmRestoredFrame();return}
       renderer.info.reset()
       base.update(camera,heli.phase==='cruise')
@@ -520,7 +533,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     }})
   }
   const trafficOverride=params.get('traffic')
-  const ambience=mountAmbience({scene,camera,params,manifest,stream,live,transit,xxg,szj,aptHall,mifen,gfx,mobilePerfProfile})
+  const ambience=mountAmbience({scene,camera,params,manifest,stream,live,transit,xxg,szj,aptHall,hospital,mifen,gfx,mobilePerfProfile})
   const {flagTick,screenTick}=ambience
   // IDOK-715 F-Y：物理 trap 从 walker.tick() 抛出后，three 的 rAF 循环是「先回调、再订阅下一帧」，
   // 异常逃出去就再也不会订阅 → 画面永久停住、没有提示。这里只拦 Rapier 两类错误，其它照旧抛出。
@@ -585,6 +598,13 @@ async function start(loader:FullLoader,creatorSpawn=false) {
       playModules.system.update!(dt,alpha,steps)
       const stepDt=Math.min(.1,dt)
       newcomer.tick(dt)
+      // IDOK-949: 天黑交警下班，本次会话不再出现；在岗的按交差规则自动结算一次。
+      // 组的显隐归 far-props 按距离管，所以只藏警员本身（officerRoot）。
+      if(!officersOffDuty&&isOfficerNight(clock.hour)){
+        officersOffDuty=true
+        for(const officer of Object.values(dutyOfficers.officers))officer.officerRoot.visible=false
+        trafficDuty?.sunset()
+      }
       // IDOK-643: 成就引擎每帧喂一次 —— 步行/飞行坐标、时辰天气、摔倒状态、无人机/直升机身姿。
       const achWalker=walker,achPos=achWalker?.active?achWalker.position:camera.position
       achievements.tick({
@@ -607,10 +627,12 @@ async function start(loader:FullLoader,creatorSpawn=false) {
         trafficDuty?.step(stepDt)
       }
       if(!switching&&surfaceTransitCount===0){
-        if(!szj.isIndoor()&&!aptHall.isIndoor())xxg.step(stepDt)
-        if(!xxg.isIndoor()&&!aptHall.isIndoor())szj.step(stepDt)
-        if(!xxg.isIndoor()&&!szj.isIndoor())aptHall.step(stepDt)
+        if(!szj.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor())xxg.step(stepDt)
+        if(!xxg.isIndoor()&&!aptHall.isIndoor()&&!hospital.isIndoor())szj.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor()&&!hospital.isIndoor())aptHall.step(stepDt)
+        if(!xxg.isIndoor()&&!szj.isIndoor()&&!aptHall.isIndoor())hospital.step(stepDt)
       }
+      rescue.tick(stepDt)
       persistView?.()
     }},
     npc:{update(dt){
@@ -712,7 +734,7 @@ async function start(loader:FullLoader,creatorSpawn=false) {
     if(frameDt===null){replayHost.render(draw);return}
     frameNow=now
     leaveIndoorIfMoved()
-    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()
+    const anyIndoor=xxg.isIndoor()||szj.isIndoor()||aptHall.isIndoor()||hospital.isIndoor()
     outdoorFrame=!anyIndoor
     walkerEnabled=Boolean(!switching&&!anyIndoor&&walker?.active&&!heli.active&&!cityBus.active&&!taxiRide.active)
     trafficFrame=frame>0&&!switching&&!anyIndoor
@@ -818,6 +840,7 @@ import {missionGroundSampler} from './boot/ground'
 import {mountVenues} from './boot/venues'
 import {mountDutyWiring} from './boot/duty-wiring'
 import {mountIndoor} from './boot/indoor'
+import {createAmbulanceRescue} from './hospital/rescue'
 import {mountCityUpgrade} from './boot/city-upgrade'
 import {mountAmbience} from './boot/ambience'
 import {createAirportArrival} from './boot/airport-arrival'

@@ -21,7 +21,7 @@
 | 雨声 `rain` | 直读 `web/src/look/time.ts` 的 `env.rain` | 雨幕带通（1750 Hz）+ 细雨高通（3800–8400 Hz）；下雨压低鸟鸣 88% | 2（常驻） |
 | 夜间虫鸣 `crickets` | 直读 `web/src/look/time.ts` 的 `env.night`，近公园/水边略加强 | 无持续底音；每隔 5–14 秒随机短鸣 2–3 声。远鸣更轻（580–760 Hz），偶有较近的回应（850–1100 Hz） | 0（常驻）+ ≤1 瞬态 |
 | 山林鸟鸣 `birds` | `manifest.peaks.entries` 峰林距离 + `stream.forest.loaded` 树冠密度 + `surfaceAt` 草地 + `inSevenStarPark` 公园多边形保底 | 4 种随机间隔短鸣（上升双音/滑音哨声/林间三连音/远鸣），绝不循环整段；入夜与雨天压低 | 0（常驻）+ ≤2 瞬态 |
-| 脚步声 `footsteps` | `walker.grounded` / `walker.footSpeed` 按步幅距离触发；`stream.surfaceAt` + `supportAt` 判 4 类地面 | `asphalt`（路面）/ `stone`（石板）/ `grass`（草地）/ `wood`（木桥）四套音色，左右脚微偏音高 | 0（常驻）+ ≤2 瞬态 |
+| 脚步声 `footsteps` | 角色动画左右脚触地相位（0 / 0.5）和跳落接地事件；无步态数据时按步幅距离触发 | 结合支撑面、地表、水距和室内状态选择路面、石板、草地、木板、桥面、水边或室内音色。走、跑和落地力度不同，原地跳落也发声 | 0（常驻）+ 每次 2 瞬态 |
 
 - **七星公园自然声景区**：`world-sampler.ts` 经 `inSevenStarPark(x, z)` 复用 `web/src/qixing/sites.ts` 的 OSM `way/243874128` 多边形（排除园外城市干道及龙隐小学静默区），园内开阔广场/步道的自然度保底 `>= 0.58`，且附近车流较弱（`trafficIntensity < 0.25`）时城噪上限压至 `<= 0.35`，避免将公园石板步道误判为繁忙马路。
 

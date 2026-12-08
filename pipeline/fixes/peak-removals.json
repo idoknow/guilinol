@@ -1,0 +1,17 @@
+{
+  "fix": "peak-removals",
+  "class": "B",
+  "step": "peak_removals",
+  "summary": "整峰删除误入机场围界的 DEM 自动补峰（auto_peaks 把航站楼屋顶/停机坪凸起当成山）。",
+  "crs": "world",
+  "places": [
+    {
+      "id": "airport-auto-ext-2512",
+      "issue": "IDOK-978",
+      "osm": "relation/13846706",
+      "note": "auto-ext-2512（中心约 -25632,6976，顶 187.4m）落在两江机场围界内，玩家看到机场里有山。整峰删除并还原其压印的地形/坡地树/overview。",
+      "geometry": {"type": "Point", "coordinates": [-25632, 6976]},
+      "params": {"peak": "auto-ext-2512"}
+    }
+  ]
+}

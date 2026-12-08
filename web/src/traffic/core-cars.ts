@@ -122,6 +122,7 @@ export class CoreCars {
     vehicle: Blocker | undefined,
     buses: readonly {x: number; z: number; halfWidth: number; halfLength: number}[],
     visible?: (point: Position) => boolean,
+    peds?: {drives(actor: Actor): boolean; vehicleInputs(): {peds: object[]; obstacles: object[]}},
   ) {
     const start = performance.now()
     this.lastDt = dt
@@ -132,7 +133,7 @@ export class CoreCars {
     this.obstacles.length = 0
     for (const actor of actors) {
       live.add(actor)
-      if (this.bound.has(actor)) continue
+      if (this.bound.has(actor) || peds?.drives(actor)) continue
       if (actor.kind === 'person') {
         const speed = actor.speed ?? 0
         this.peds.push({x: actor.x, z: actor.z, vx: Math.sin(actor.yaw) * speed, vz: Math.cos(actor.yaw) * speed})
@@ -150,6 +151,12 @@ export class CoreCars {
       this.obstacles.push({x: vehicle.x, z: vehicle.z, r: vehicle.halfWidth ?? 1, half: vehicle.halfLength ?? 2.3})
     else this.obstacles.push({x: player.x, z: player.z, r: 0.5})
     for (const bus of buses) this.obstacles.push({x: bus.x, z: bus.z, r: bus.halfWidth, half: bus.halfLength})
+    // Core walkers (crosswalk yielding + plain obstacles) and riders (IDOK-1163).
+    if (peds) {
+      const input = peds.vehicleInputs()
+      for (const p of input.peds) this.peds.push(p as (typeof this.peds)[number])
+      for (const o of input.obstacles) this.obstacles.push(o as (typeof this.obstacles)[number])
+    }
     // Adopt street cars spawned (or inherited from the previous cell) since the last step.
     this.clock += dt
     for (const actor of actors) {

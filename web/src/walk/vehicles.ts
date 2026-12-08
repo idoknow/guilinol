@@ -43,7 +43,7 @@ import {isPointInQuietZone} from '../game/quiet-zones'
 import {emit, getState, setActiveTestRide, setActiveWorldInstanceId, setSummonCooldownUntil,
   type PersistedEbikeVisual, type PersonalEbikeModelId, type VehicleOwnership} from '../game/state'
 import {hasEbikeParkGear} from './shared-ebike-logic'
-import {requestSharedEbikeReturn, requestSharedEbikeUnlock} from './shared-ebike-unlock'
+import {createSharedEbikeOccupancy, requestSharedEbikeUnlock, type SharedEbikeReleaseReason} from './shared-ebike-unlock'
 
 const SUMMON_COOLDOWN_MS = 10_000
 const TEST_RIDE_DURATION_MS = 90_000
@@ -283,13 +283,7 @@ export async function vehicles(
   let activeTestRideMesh: T.Mesh | null = null
   let sharedRideSessionId = 0
   const sharedUnlockBootNonce = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}` // rng:id
-  type UnlockedSharedSession = {
-    sessionKey: string
-    bikeId: string
-    mesh: T.Object3D | null
-    decorId?: string
-  }
-  let activeUnlockedShared: UnlockedSharedSession | null = null
+  const sharedOccupancy = createSharedEbikeOccupancy<T.Object3D>()
 
   const isSoloActive = () => Boolean(soloServices())
   function resolveEffectiveRoadsideType(
@@ -302,24 +296,9 @@ export async function vehicles(
     if (isSoloActive()) return 'shared'
     return savedType ?? resolveEbikeKind(paint, explicitType as EbikeVehicleType | 'normal' | 'shared' | undefined)
   }
-  function isTargetSharedUnlocked(target: T.Object3D | null): boolean {
-    if (!target || !activeUnlockedShared) return false
-    return (
-      activeUnlockedShared.mesh === target ||
-      (typeof target.userData.sharedUnlockSession === 'string' &&
-        target.userData.sharedUnlockSession === activeUnlockedShared.sessionKey)
-    )
-  }
-  function clearUnlockedSharedSession(): void {
-    if (!activeUnlockedShared) return
-    const prev = activeUnlockedShared
-    activeUnlockedShared = null
-    if (prev.mesh?.userData) delete prev.mesh.userData.sharedUnlockSession
-    requestSharedEbikeReturn({
-      bikeId: prev.bikeId,
-      sessionKey: prev.sessionKey,
-      soloEnabled: isSoloActive(),
-    })
+  const isTargetSharedUnlocked = (target: T.Object3D | null): boolean => sharedOccupancy.matches(target)
+  const clearUnlockedSharedSession = (reason: SharedEbikeReleaseReason = 'forced_reset'): void => {
+    sharedOccupancy.release(isSoloActive(), reason)
   }
 
   /** Battery a roadside shared e-bike would be mounted with (same order as mountBikeMesh). */
@@ -722,17 +701,17 @@ export async function vehicles(
     let record: T.Object3D = mesh
     if (mesh.userData.parkedModel && !mesh.userData.downed && !mesh.userData.rolling && !mesh.userData.damaged) {
       record = marker(mesh.name, mesh.userData.paint, mesh.userData.shared)
+      const parkedModel = record.userData.parkedModel
       record.position.copy(mesh.position)
       record.quaternion.copy(mesh.quaternion)
       Object.assign(record.userData, mesh.userData)
+      record.userData.parkedModel = parkedModel
       const saved = bikeStates.get(mesh)
       if (saved) bikeStates.set(record, saved)
       mesh.removeFromParent()
     }
     resetReparkedCarGroundState(record)
-    if (activeUnlockedShared && record.userData.sharedUnlockSession === activeUnlockedShared.sessionKey) {
-      activeUnlockedShared.mesh = record
-    }
+    sharedOccupancy.rebindTarget(record)
     store(record)
     const cell = record.parent as T.Group
     if (active && !visibleCells.has(cell)) {
@@ -842,6 +821,7 @@ export async function vehicles(
     mesh.userData.parkedModel = `car:${spot.p}:false`
     mesh.userData.bakedY = spot.y
     if (mount) {
+      clearUnlockedSharedSession('switch_vehicle')
       car = lastCar = mesh
       nearBike = null
       group.add(mesh)
@@ -869,7 +849,7 @@ export async function vehicles(
     refreshBatch(cell)
   }
 
-  function reset(opts?: {unsupportedBike?: boolean; rollingCar?: boolean}) {
+  function reset(opts?: {unsupportedBike?: boolean; rollingCar?: boolean; keepSharedOccupancy?: boolean}) {
     if (route >= 0) vessels[route].position.fromArray(routes[route].path[0])
     freeBoats?.reset()
     if (car) {
@@ -883,8 +863,9 @@ export async function vehicles(
       attachMeshToCell(car)
     }
     let unsupportedInfo: UnsupportedDismountInfo | null = null
+    const keepShared = Boolean(opts?.keepSharedOccupancy && bike && !bike.userData.damaged && sharedOccupancy.matches(bike))
     if (bike) {
-      delete bike.userData.sharedUnlockSession
+      if (!keepShared) delete bike.userData.sharedUnlockSession
       if (bike.userData.ownership==='personal') {
         const {x,y,z}=bike.position
         soloServices()?.commerce.updatePersonalVehicleTelemetry(bike.userData.instanceId,{parking:{x,y,z,yaw:bikeCtrl.heading}},true)
@@ -937,7 +918,8 @@ export async function vehicles(
     nearFree = {slot: null, distance: Infinity, atBank: false}
     disembark = false
     segment = 1
-    clearUnlockedSharedSession()
+    if (keepShared) sharedOccupancy.markDismounted()
+    else clearUnlockedSharedSession('forced_reset')
     delete document.body.dataset.ebikeTier
     delete document.body.dataset.rideType
     delete document.body.dataset.vehicleOwnership
@@ -968,7 +950,9 @@ export async function vehicles(
     if (damaged) {
       mesh.userData.damaged = true
       delete mesh.userData.sharedUnlockSession
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('damaged')
+    } else if (sharedOccupancy.matches(mesh)) {
+      sharedOccupancy.markDismounted(mesh)
     }
     saveBikeInstanceState(mesh, {parkLocked: false, kickstandDown: false})
     attachMeshToCell(mesh)
@@ -1036,7 +1020,11 @@ export async function vehicles(
       mesh.userData.parkLocked = parkState.parkLocked
       mesh.userData.kickstandDown = parkState.kickstandDown
     }
+    if (nearDownedBike === mesh) { nearDownedBike = null; nearDownedDist = Infinity }
+    if (mesh.userData.decorId && !mesh.userData.parkedModel) mesh.userData.parkedModel = 'bike:1:true'
+    const wasOwned = sharedOccupancy.matches(mesh)
     attachMeshToCell(mesh)
+    if (wasOwned) sharedOccupancy.touchTarget()
     syncHud()
   }
 
@@ -1065,8 +1053,9 @@ export async function vehicles(
     let wasAlreadyUnlocked = false
     if (preRideKind === 'bike' && preOwnership === 'shared') {
       wasAlreadyUnlocked = isTargetSharedUnlocked(target)
+      const targetBat = sharedBatteryOf(target)
       // IDOK-717: never take ¥2 for a drained shared e-bike; point the player to another bike or the hail instead.
-      if (!wasAlreadyUnlocked && sharedBatteryOf(target) < SHARED_UNLOCK_MIN_BATTERY) {
+      if (targetBat <= 0 || (!wasAlreadyUnlocked && targetBat < SHARED_UNLOCK_MIN_BATTERY)) {
         const text = isSoloActive()
           ? '这辆共享电动车没电了，未扣费。请查看其他共享车的位置'
           : '这辆共享电动车没电了，请查看其他共享车的位置'
@@ -1074,8 +1063,9 @@ export async function vehicles(
         return false
       }
       unlockBikeId = (target.userData.spawnCoordKey as string | undefined) ?? prevKey
-      if (wasAlreadyUnlocked && activeUnlockedShared) {
-        unlockSessionKey = activeUnlockedShared.sessionKey
+      const activeSession = sharedOccupancy.getSession()
+      if (wasAlreadyUnlocked && activeSession) {
+        unlockSessionKey = activeSession.sessionKey
       } else {
         nextSessionSeq = sharedRideSessionId + 1
         unlockSessionKey = `shared_unlock_${sharedUnlockBootNonce}_${nextSessionSeq}_${unlockBikeId}`
@@ -1097,7 +1087,7 @@ export async function vehicles(
         return false
       }
     } else {
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('switch_vehicle')
     }
 
     const targetMesh = takeRecord(target)
@@ -1142,16 +1132,17 @@ export async function vehicles(
       envNight: skyEnv.night,
     })
     if (rideKind === 'bike' && ownership === 'shared') {
-      if (!wasAlreadyUnlocked) {
-        clearUnlockedSharedSession()
-        sharedRideSessionId = nextSessionSeq
-      }
-      bike.userData.sharedUnlockSession = unlockSessionKey
-      activeUnlockedShared = {
-        sessionKey: unlockSessionKey,
-        bikeId: unlockBikeId,
-        mesh: bike,
-        decorId: bike.userData.decorId as string | undefined,
+      if (unlockDecision && unlockDecision.code !== 'TOUR_FREE_FALLBACK') {
+        if (!wasAlreadyUnlocked) sharedRideSessionId = nextSessionSeq
+        sharedOccupancy.claim({
+          sessionKey: unlockSessionKey,
+          bikeId: unlockBikeId,
+          target: bike,
+          decorId: bike.userData.decorId as string | undefined,
+          soloEnabled: isSoloActive(),
+        })
+      } else {
+        clearUnlockedSharedSession('switch_vehicle')
       }
       if (unlockDecision?.charged && unlockDecision.charged > 0 && unlockDecision.message) {
         window.dispatchEvent(new CustomEvent('walk:toast', {detail: {text: unlockDecision.message, ms: 2400}}))
@@ -1181,7 +1172,7 @@ export async function vehicles(
         strict,
       })
       if (land(bike.position.x, bike.position.z, bikeCtrl.heading, bike.position.y)) {
-        reset({unsupportedBike: support === 'tip_over'})
+        reset({unsupportedBike: support === 'tip_over', keepSharedOccupancy: true})
       }
     } else if (freeBoats?.active) {
       const spot = freeBoats.dismount(docks, s => !!env?.landFree(s))
@@ -1224,7 +1215,7 @@ export async function vehicles(
         ? board(nearBike.position.x, nearBike.position.y, nearBike.position.z, 'car')
         : {x: nearBike.position.x, y: nearBike.position.y, z: nearBike.position.z, bikeY: nearBike.position.y}
       if (!safePos) return
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('switch_vehicle')
       car = lastCar = takeRecord(nearBike)
       nearBike = null
       car.position.set(safePos.x, safePos.bikeY, safePos.z)
@@ -1237,11 +1228,11 @@ export async function vehicles(
     } else if (nearBike) {
       mountBikeMesh(nearBike)
     } else if (nearFree.slot && (nearRoute < 0 || nearFree.distance + 1 < nearRouteDist)) {
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('switch_vehicle')
       freeBoats!.mount(nearFree.slot, nearFree.atBank)
       syncHud()
     } else if (nearRoute >= 0) {
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('switch_vehicle')
       route = nearRoute
       segment = 1
       disembark = false
@@ -1311,7 +1302,7 @@ export async function vehicles(
   let syncedGarage: ReturnType<typeof getState>['garage']['vehicles'] | undefined
   let lastRoomParking:typeof nearbyParking|undefined
   const roomMeshes=new Map<string,T.Mesh>()
-  function nearby(x: number, z: number, footY?: number) {
+  function nearby(x: number, z: number, footY?: number, dt = 0) {
     if(lastRoomParking!==nearbyParking){
       lastRoomParking=nearbyParking
       for(const mesh of roomMeshes.values())mesh.removeFromParent()
@@ -1329,11 +1320,18 @@ export async function vehicles(
       for (const id of personalMeshes.keys()) if (!vehicles?.[id]) despawnPersonalMesh(id)
       for (const id of Object.keys(vehicles??{})) if (!personalMeshes.has(id)) spawnPersonalBikeAtBay('shop_shizijie_ebike',id,true)
     }
-    if (!bike && activeUnlockedShared?.mesh) {
-      const distToUnlocked = Math.hypot(activeUnlockedShared.mesh.position.x - x, activeUnlockedShared.mesh.position.z - z)
-      if (!Number.isFinite(distToUnlocked) || distToUnlocked > 14) {
-        clearUnlockedSharedSession()
-      }
+    const activeSession = sharedOccupancy.getSession()
+    if (activeSession) {
+      const targetMesh = activeSession.target
+      const mountedOwn = Boolean(bike && sharedOccupancy.matches(bike))
+      const distToUnlocked = targetMesh ? Math.hypot(targetMesh.position.x - x, targetMesh.position.z - z) : Number.NaN
+      sharedOccupancy.step({
+        dt,
+        mounted: mountedOwn,
+        distanceM: distToUnlocked,
+        takenByPeer: Boolean(!mountedOwn && targetMesh && takenByPeer(targetMesh)),
+        soloEnabled: isSoloActive(),
+      })
     }
     const now = performance.now()
     nearBike = null
@@ -1401,8 +1399,8 @@ export async function vehicles(
             nearDownedBike = mesh
             nearDownedDist = distance
           } else if (!downed && !damaged && distance < reach && vertOk) {
-            // Personal owned e-bikes receive a 0.6 m priority bias when parked beside shared bikes (spec §2.2).
-            const score = mesh.userData.ownership === 'personal' ? Math.max(0, distance - 0.6) : distance
+            // Personal owned e-bikes receive a 0.6 m priority bias; the player's currently unlocked shared bike receives 0.35 m so dense racks don't steal focus right after dismount/pickup.
+            const score = mesh.userData.ownership === 'personal' ? Math.max(0, distance - 0.6) : isTargetSharedUnlocked(mesh) ? Math.max(0, distance - 0.35) : distance
             if (score < bestScore) {
               nearBike = mesh
               nearBikeDist = distance
@@ -1767,6 +1765,7 @@ export async function vehicles(
       reset()
       syncHud()
     },
+    clearSharedOccupancy() { clearUnlockedSharedSession('switch_vehicle') },
     getInteractSnapshot,
     actionButton: button,
     setExternalArbiter(on: boolean) {
@@ -1860,7 +1859,7 @@ export async function vehicles(
       if (!bike) return false
       bike.userData.damaged = true
       delete bike.userData.sharedUnlockSession
-      clearUnlockedSharedSession()
+      clearUnlockedSharedSession('damaged')
       saveBikeInstanceState(bike, {parkLocked: false, kickstandDown: false})
       return true
     },

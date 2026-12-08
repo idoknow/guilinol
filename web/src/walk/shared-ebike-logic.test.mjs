@@ -21,6 +21,11 @@ import {createInitialTwoWheelOpState, resolveTwoWheelTransition} from './ebike-s
 import {EBIKE_SHARED_MAX_KMH, resolveEbikeProfile} from './tuning.ts'
 import {createBikeControl} from './ride.ts'
 import {
+  DEFAULT_SHARED_EBIKE_OCCUPANCY_CONFIG,
+  SHARED_EBIKE_OCCUPANCY_AWAY_GRACE_SEC,
+  SHARED_EBIKE_OCCUPANCY_AWAY_RADIUS_M,
+  SHARED_EBIKE_OCCUPANCY_IDLE_TIMEOUT_SEC,
+  createSharedEbikeOccupancy,
   registerSharedEbikeUnlockHooks,
   requestSharedEbikeUnlock,
   resetSharedEbikeUnlockHooks,
@@ -465,4 +470,180 @@ test('compensation ledger credits +¥200 persistently, enforces permanent bay cl
   assert.equal(sanitizedBloated.economy.claimedSharedEbikeComp[511], 'bay_599')
 
   off()
+})
+
+test('knocked down: the shared [F] prompt turns into "Space 起身" and outranks everything nearby', () => {
+  const ctx = {
+    soloEnabled: true,
+    active: true,
+    modalOrOverlayBlocked: false,
+    crashed: true,
+    canGetUp: true,
+    standingUp: false,
+    pickingUpKind: null,
+    aboardKind: null,
+    inQuietZone: false,
+    nearDownedVehicle: null,
+    nearShop: null,
+    nearServiceBay: null,
+    nearVehicle: {kind: 'bike', downed: false, distance: 1.2, ownership: 'shared', ebikeTier: 'shared'},
+    nearBoat: null,
+  }
+  const lying = resolveInteraction(ctx)
+  assert.equal(lying.action, 'get_up')
+  assert.equal(lying.label, '起身')
+  assert.equal(lying.key, 'Space')
+  assert.equal(lying.disabled, false)
+  // falling / rising: no prompt at all
+  const busy = resolveInteraction({...ctx, canGetUp: false})
+  assert.equal(busy.action, 'none')
+  assert.equal(busy.label, '')
+  // ordinary prompts keep the F key cap
+  const upright = resolveInteraction({...ctx, crashed: false, canGetUp: false})
+  assert.equal(upright.action, 'mount_vehicle')
+  assert.equal(upright.key, undefined)
+})
+
+test('shared e-bike occupancy survives dismount, tip-over/crash pickup, and brief departures; clears on switch or prolonged leave', () => {
+  assert.equal(SHARED_EBIKE_OCCUPANCY_AWAY_RADIUS_M, 15)
+  assert.equal(SHARED_EBIKE_OCCUPANCY_AWAY_GRACE_SEC, 30)
+  assert.equal(SHARED_EBIKE_OCCUPANCY_IDLE_TIMEOUT_SEC, 180)
+  assert.equal(DEFAULT_SHARED_EBIKE_OCCUPANCY_CONFIG.awayRadiusM, 15)
+
+  const mem = new MemoryStorage()
+  globalThis.localStorage = mem
+  saveMod.resetSaveForTesting(20, mem)
+
+  const returnedSessions = []
+  registerSharedEbikeUnlockHooks({
+    onReturn: req => {
+      returnedSessions.push(req.sessionKey)
+      return {ok: true, phase: 'idle'}
+    },
+  })
+
+  try {
+    const occ = createSharedEbikeOccupancy()
+    const bikeAMesh = {userData: {ownership: 'shared'}}
+
+    // 1. Initial unlock charges ¥2 and claims occupancy
+    const u1 = requestSharedEbikeUnlock(
+      {bikeId: 'bay_a', sessionKey: 'sess_a1', soloEnabled: true, alreadyUnlocked: false},
+      commerce.unlockSharedEbike,
+    )
+    assert.equal(u1.ok, true)
+    assert.equal(u1.charged, 2)
+    assert.equal(stateMod.getState().money, 18)
+    occ.claim({sessionKey: 'sess_a1', bikeId: 'bay_a', target: bikeAMesh, soloEnabled: true})
+    assert.equal(occ.matches(bikeAMesh), true)
+    assert.equal(bikeAMesh.userData.sharedUnlockSession, 'sess_a1')
+
+    // 2. Normal dismount converts mesh -> marker: occupancy persists and remount costs ¥0
+    const bikeAMarker = {userData: {...bikeAMesh.userData}}
+    occ.rebindTarget(bikeAMarker)
+    occ.markDismounted()
+    assert.equal(occ.matches(bikeAMarker), true)
+    for (let i = 0; i < 60; i++) {
+      const r = occ.step({dt: 0.1, mounted: false, distanceM: 2, soloEnabled: true})
+      assert.equal(r.released, false)
+    }
+    const remountAfterDismount = requestSharedEbikeUnlock(
+      {bikeId: 'bay_a', sessionKey: 'sess_a1', soloEnabled: true, alreadyUnlocked: occ.matches(bikeAMarker)},
+      commerce.unlockSharedEbike,
+    )
+    assert.equal(remountAfterDismount.ok, true)
+    assert.equal(remountAfterDismount.charged, 0)
+    assert.equal(stateMod.getState().money, 18)
+
+    // 3. Crash / kickstand tip-over -> downed mesh -> pickup converts back to marker -> remount costs ¥0
+    const bikeADowned = {userData: {...bikeAMarker.userData}}
+    occ.claim({sessionKey: 'sess_a1', bikeId: 'bay_a', target: bikeADowned, soloEnabled: true})
+    assert.equal(returnedSessions.length, 0, 'reclaiming own active session must not trigger return')
+    occ.markDismounted(bikeADowned)
+    // Even if player briefly slides/walks 18m away (< 30s) before coming back to pick it up
+    for (let i = 0; i < 100; i++) {
+      const r = occ.step({dt: 0.1, mounted: false, distanceM: 18, soloEnabled: true})
+      assert.equal(r.released, false)
+    }
+    // Player returns within 15m -> away timer resets
+    const backNear = occ.step({dt: 0.1, mounted: false, distanceM: 3, soloEnabled: true})
+    assert.equal(backNear.released, false)
+    assert.equal(occ.getSession()?.awayElapsedSec, 0)
+
+    // Pickup relocates downed mesh -> upright marker & touches interaction timer
+    const bikeAUpright = {userData: {...bikeADowned.userData}}
+    occ.rebindTarget(bikeAUpright)
+    occ.touchTarget()
+    assert.equal(occ.matches(bikeAUpright), true)
+    assert.equal(occ.getSession()?.dismountedElapsedSec, 0)
+    const remountAfterCrash = requestSharedEbikeUnlock(
+      {bikeId: 'bay_a', sessionKey: 'sess_a1', soloEnabled: true, alreadyUnlocked: occ.matches(bikeAUpright)},
+      commerce.unlockSharedEbike,
+    )
+    assert.equal(remountAfterCrash.ok, true)
+    assert.equal(remountAfterCrash.charged, 0)
+    assert.equal(stateMod.getState().money, 18)
+
+    // 4. Leaving > 15m away continuously for >= 30s releases occupancy -> returning charges ¥2
+    occ.markDismounted(bikeAUpright)
+    let expired = null
+    for (let i = 0; i < 299; i++) {
+      const r = occ.step({dt: 0.1, mounted: false, distanceM: 20, soloEnabled: true})
+      assert.equal(r.released, false, `must not expire before 30s (step ${i})`)
+    }
+    expired = occ.step({dt: 0.1, mounted: false, distanceM: 20, soloEnabled: true})
+    assert.equal(expired.released, true)
+    assert.equal(expired.reason, 'away_timeout')
+    assert.equal(occ.matches(bikeAUpright), false)
+    assert.equal(bikeAUpright.userData.sharedUnlockSession, undefined)
+    assert.deepEqual(returnedSessions, ['sess_a1'])
+
+    const reborrowAfterAway = requestSharedEbikeUnlock(
+      {bikeId: 'bay_a', sessionKey: 'sess_a2', soloEnabled: true, alreadyUnlocked: occ.matches(bikeAUpright)},
+      commerce.unlockSharedEbike,
+    )
+    assert.equal(reborrowAfterAway.ok, true)
+    assert.equal(reborrowAfterAway.charged, 2)
+    assert.equal(stateMod.getState().money, 16)
+    occ.claim({sessionKey: 'sess_a2', bikeId: 'bay_a', target: bikeAUpright, soloEnabled: true})
+
+    // 5. Switching to another shared bike clears bike A and claims bike B (¥2)
+    occ.markDismounted(bikeAUpright)
+    const bikeBMesh = {userData: {ownership: 'shared'}}
+    assert.equal(occ.matches(bikeBMesh), false)
+    const uBikeB = requestSharedEbikeUnlock(
+      {bikeId: 'bay_b', sessionKey: 'sess_b1', soloEnabled: true, alreadyUnlocked: occ.matches(bikeBMesh)},
+      commerce.unlockSharedEbike,
+    )
+    assert.equal(uBikeB.ok, true)
+    assert.equal(uBikeB.charged, 2)
+    assert.equal(stateMod.getState().money, 14)
+    occ.claim({sessionKey: 'sess_b1', bikeId: 'bay_b', target: bikeBMesh, soloEnabled: true})
+    assert.equal(occ.matches(bikeAUpright), false)
+    assert.equal(bikeAUpright.userData.sharedUnlockSession, undefined)
+    assert.equal(occ.matches(bikeBMesh), true)
+    assert.deepEqual(returnedSessions, ['sess_a1', 'sess_a2'])
+
+    // 6. Prolonged off-bike idle (even within 15m) releases after 180s
+    occ.markDismounted(bikeBMesh)
+    for (let i = 0; i < 1799; i++) {
+      const r = occ.step({dt: 0.1, mounted: false, distanceM: 4, soloEnabled: true})
+      assert.equal(r.released, false)
+    }
+    const idleExp = occ.step({dt: 0.1, mounted: false, distanceM: 4, soloEnabled: true})
+    assert.equal(idleExp.released, true)
+    assert.equal(idleExp.reason, 'idle_timeout')
+    assert.equal(occ.matches(bikeBMesh), false)
+
+    // 7. Multiplayer peer takeover releases immediately
+    const bikeCMesh = {userData: {ownership: 'shared'}}
+    occ.claim({sessionKey: 'sess_c1', bikeId: 'bay_c', target: bikeCMesh, soloEnabled: true})
+    occ.markDismounted(bikeCMesh)
+    const peerRes = occ.step({dt: 0.016, mounted: false, distanceM: 2, takenByPeer: true, soloEnabled: true})
+    assert.equal(peerRes.released, true)
+    assert.equal(peerRes.reason, 'taken_by_peer')
+    assert.equal(occ.matches(bikeCMesh), false)
+  } finally {
+    resetSharedEbikeUnlockHooks()
+  }
 })

@@ -23,7 +23,7 @@ export const CAMPUS_RETURN:Readonly<Record<string,readonly [x:number,z:number]>>
   minzhu_primary:[-1205,1194],
   ningyuan_primary:[-1045,1643],
   peizhi_special:[-1488,1647],
-  yixian_high:[-1562,1876],
+  yixian_high:[-1811,1628],
   minzu_middle:[-1269,1375],
   nanxishan_primary:[-2076,2327],
   glut_primary:[933,-399],

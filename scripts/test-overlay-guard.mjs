@@ -41,9 +41,9 @@ test('IDOK-1134: a hidden cards-root leaves its inner panel non-blocking', () =>
   assert.equal(isPointerLockBlocked(fakeDoc('.cards-root:not([hidden])')), true)
 })
 
-// IDOK-1134：M 互动菜单承诺不暂停 / 不锁移动（interaction-menu.css），故不算弹层；开菜单时显式释放锁定，
+// IDOK-1134：L 互动菜单承诺不暂停 / 不锁移动（interaction-menu.css），故不算弹层；开菜单时显式释放锁定，
 // 菜单开着点画面仍可重新锁定。移动守卫与锁定守卫都必须放行 .im-menu。
-test('IDOK-1134: the M interaction menu keeps movement and re-lock free', () => {
+test('IDOK-1134: the L interaction menu keeps movement and re-lock free', () => {
   assert.equal(isModalOrOverlayOpen(fakeDoc('.im-menu:not([hidden])')), false, 'movement not locked')
   assert.equal(isPointerLockBlocked(fakeDoc('.im-menu:not([hidden])')), false, 'canvas click may re-lock')
 })

@@ -128,6 +128,23 @@ export function renderMarkdown(report) {
       `| \`${cause}\` | ${cats} | ${list.length} | ${list.filter(f => f.frozen).length} | ${list.filter(f => !f.frozen).length} | ${route[0]} | ${route[1]} |`,
     )
   }
+  const closed = report.closed ?? []
+  if (closed.length) {
+    const len = closed.reduce((s, f) => s + (f.length ?? 0), 0)
+    out.push(
+      '',
+      '## 已收口（不计入）',
+      '',
+      `路缘外有落差，但路面竖直侧面（skirt、路缘立面、路堑旁侧面，都按坡面受光）从地面一直立到路面边：${closed.length} 条，总长 ${Math.round(len)} m，冻结区 ${closed.filter(f => f.frozen).length} 条，其中落差 ≥ 1 m ${closed.filter(f => f.max >= 1).length} 条。高架（落差 ≥ ${report.thresholds.elevated} m）不算收口。`,
+      '',
+      '| id | 块 | x, z | 高 y | 落差 m | 长度 m | 种类 | 视角 |',
+      '|---|---|---|---:|---:|---:|---:|---|',
+    )
+    for (const f of closed.slice(0, 10))
+      out.push(
+        `| ${f.id} | ${f.tile} | ${fmt(f.x)}, ${fmt(f.z)} | ${fmt(f.y)} | ${fmt(f.max)} | ${fmt(f.length)} | ${f.kind} | [打开](${f.view}) |`,
+      )
+  }
   out.push('', '## 每类最严重的 20 条', '')
   for (const c of Object.keys(NAMES)) {
     const list = findings.filter(f => f.cat === c).slice(0, 20)

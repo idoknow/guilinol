@@ -13,7 +13,7 @@ test('every return point is a known campus, outside every campus', () => {
 
 test('a wreck on the Yixian sports ground is handed back on the street', () => {
   const back = campusReturn(-1770,1800)
-  assert.deepEqual(back,{name:'桂林市逸仙中学',x:-1562,z:1876})
+  assert.deepEqual(back,{name:'桂林市逸仙中学',x:-1811,z:1628})
 })
 
 test('a wreck inside the north campus of Zhongshan Middle School is handed back on the street', () => {
@@ -38,10 +38,10 @@ test('raised and saved damage both end up reachable', async () => {
   globalThis.localStorage = {getItem:key => store.get(key) ?? null,setItem:(key,value) => store.set(key,value)}
   const health = await import('./health.ts')
   const saved = health.damageOf('fpv')
-  assert.deepEqual([saved.x,saved.z,saved.since],[-1562,1876,1])
+  assert.deepEqual([saved.x,saved.z,saved.since],[-1811,1628,1])
   health.clearDamage('fpv')
   const fresh = health.raiseDamage('fpv','撞击',{x:-1770,y:157,z:1800})
-  assert.deepEqual([fresh.x,fresh.z],[-1562,1876])
+  assert.deepEqual([fresh.x,fresh.z],[-1811,1628])
   health.clearDamage('fpv')
   const near = health.raiseDamage('fpv','撞击',{x:-1732.88,y:157,z:1728.56})
   assert.deepEqual([near.x,near.z],[-1732.88,1728.56])

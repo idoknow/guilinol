@@ -43,8 +43,9 @@ body[data-taxi-ride] :is(.joystick,.btn-jump,.btn-view,.walk-ui,.vehicle-action,
 .tx-order[data-state=short] .tx-order__meta{color:var(--ui-seal)}
 .tx-order .ui-seal-btn{grid-column:3;grid-row:1/3;min-height:46px;padding:0 24px;font-size:var(--ui-fs-md)}
 .tx-order .ui-seal-btn:disabled{background:var(--ui-ink-3);cursor:default;transform:none}
-.atlas[data-taxi] :is(.atlas-pop,.atlas-legend,.atlas-docks){display:none}
-.atlas[data-taxi] .atlas-here{bottom:calc(110px + env(safe-area-inset-bottom))}
+.atlas[data-taxi] :is(.atlas-pop,.atlas-docks,.atlas-pois){display:none}
+.atlas[data-taxi] .atlas-compass{right:calc(14px + 2px);top:calc(14px + 42px + 26px)}
+.atlas[data-taxi] .atlas-here{right:calc(14px + env(safe-area-inset-right));bottom:calc(110px + env(safe-area-inset-bottom))}
 
 /* ---------------------------------------------------------------------------
  * 转场画：墨青圆从车的位置展开 → 峰林后退、龟龟车沿路前行 → 淡出

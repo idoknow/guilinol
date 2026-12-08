@@ -13,12 +13,16 @@ import {hashNumbers, inputTape, type ReplayEnd, type ReplayFile, type ReplayStar
 import {isTextInputTarget} from '../walk/input-guard'
 import {worldNow} from '../global-time'
 import {pinWorldClock} from './clock'
+import {physicsOrder} from './physics-order'
+import {walkConfig} from '../walk/config'
 
 interface WalkerLike {
   active: boolean
   position: THREE.Vector3
   vehicle: string
   heli: {resetView(yaw?: number, pitch?: number): void; view(): {yaw: number; pitch: number}}
+  /** Continue walking from an exact pose: settles the capsule onto the ground, resets motion and the view. */
+  resumeAt?(x: number, footY: number, z: number, heading: number, tilt?: number): boolean
 }
 interface TrafficReplay {signalNow(): number; reset(): void; readonly loaded: boolean; release(signalNow: number): void; hash(): string}
 
@@ -44,6 +48,10 @@ export interface ReplayHostDeps {
 
 type Phase = 'record' | 'loading' | 'prep' | 'playing' | 'paused' | 'done' | 'error'
 
+let recentRecording: (() => ReplayFile | undefined) | undefined
+/** The last ~60 s of this session's input (for a feedback report), or undefined while replaying / before the first anchor. */
+export function exportRecentRecording() { return recentRecording?.() }
+
 export function createReplayHost(deps: ReplayHostDeps) {
   const {params, camera} = deps
   const source = params.get('replay')
@@ -60,7 +68,8 @@ export function createReplayHost(deps: ReplayHostDeps) {
   let frameInBatch = 0, batch = 1
   // ?verify: per-frame trace (sim draws, traffic hash, camera) to find where two replays part (scripts/verify-replay.mjs).
   const trace: unknown[][] | undefined = params.has('verify') ? [] : undefined
-  const traceFrame = () => trace?.push([inputTape.frame, inputTape.frame < 2 ? hashNumbers([...(deps.streamKey?.() ?? '')].map(c => c.charCodeAt(0))) + ':' + (deps.streamKey?.().length ?? 0) : '', JSON.stringify(simRandom.draws()), deps.traffic()?.hash() ?? '',
+  const keyHash = (key: string) => `${hashNumbers([...key].map(c => c.charCodeAt(0)))}:${key.length}`
+  const traceFrame = () => trace?.push([inputTape.frame, inputTape.frame < 2 ? `${keyHash(deps.streamKey?.() ?? '')}|${keyHash(physicsOrder.key())}` : '', JSON.stringify(simRandom.draws()), deps.traffic()?.hash() ?? '',
     +camera.position.x.toFixed(3), +camera.position.y.toFixed(3), +camera.position.z.toFixed(3), +camera.rotation.y.toFixed(4)])
 
   inputTape.configure(() => {
@@ -128,7 +137,7 @@ export function createReplayHost(deps: ReplayHostDeps) {
   function start(file: ReplayFile) {
     inputTape.load(file)
     simRandom.restore(file.start.rng)
-    result = undefined; phase = 'prep'
+    result = undefined; phase = 'prep'; waitSince = 0; waitWarned = false
     if (file.build && file.build !== deps.build()) console.warn(`[replay] recorded on build ${file.build.slice(0, 8)}, running ${deps.build().slice(0, 8) || 'dev'}`)
     if (file.world && file.world !== deps.world()) console.warn(`[replay] recorded on world ${file.world}, running ${deps.world()}`)
     panel ??= mountPanel()
@@ -151,11 +160,17 @@ export function createReplayHost(deps: ReplayHostDeps) {
     deps.traffic()?.reset()
     while (deps.trafficExpected() && !deps.traffic()?.loaded && performance.now() < deadline) { await nextFrame(); if (token !== prepToken) return }
     if (!await deps.walkTo(s.x, s.z, 0, 'replay')) { fail(Error('无法走到录制起点')); return }
-    const settleBy = performance.now() + 90000
+    // Traffic reads ground from every loaded tile, so the whole stream must have settled, not only the start area.
+    const settleBy = performance.now() + 300000
     while (!deps.settled() && performance.now() < settleBy) { await nextFrame(); if (token !== prepToken) return }
-    if (!deps.settled()) console.warn('[replay] streaming did not settle within 90 s; traffic may differ between runs')
+    if (!deps.settled()) console.warn('[replay] streaming did not settle within 300 s; traffic may differ between runs')
     for (let i = 0; i < 3; i++) await nextFrame()
     if (token !== prepToken) return
+    // Rapier only repeats bit for bit when colliders were added in the same order; streaming adds them in network order.
+    if (!physicsOrder.rebuild(s.x, s.z)) console.warn('[replay] physics world could not be rebuilt in a fixed order; replays may part')
+    // The prep frames ran on wall-clock time, so the character may still be settling (velocity, landing, snap state).
+    // Put it down again on the rebuilt world, synchronously, so every run starts from the same pose and a still body.
+    if (!deps.walker()?.resumeAt?.(s.x, s.y - walkConfig.height / 2, s.z, s.yaw, s.pitch)) console.warn('[replay] could not put the character back at the start')
     deps.walker()?.heli.resetView(s.yaw, s.pitch)
     // Buses follow the world clock: pin it to the recording and put the fleet back on its timetable.
     if (Number.isFinite(s.worldMs)) pinWorldClock(s.worldMs)
@@ -213,6 +228,18 @@ export function createReplayHost(deps: ReplayHostDeps) {
     freeCam.pos.y += u * fast * dt
   }
 
+  let waitSince = 0, waitWarned = false
+  function waitForStreaming() {
+    const p = deps.walker()?.position
+    const busy = !!p && (!deps.settled() || physicsOrder.pending(p.x, p.z) || (deps.trafficExpected() && deps.traffic()?.loaded === false))
+    if (!busy) { waitSince = 0; return false }
+    const now = performance.now()
+    waitSince ||= now
+    if (now - waitSince < 30000) return true
+    if (!waitWarned) { waitWarned = true; console.warn('[replay] streaming near the player took over 30 s; continuing, replays may part') }
+    waitSince = 0
+    return false
+  }
   let lastWall = 0
   const host = {
     get replaying() { return phase !== 'record' },
@@ -228,6 +255,9 @@ export function createReplayHost(deps: ReplayHostDeps) {
       if (phase === 'loading' || phase === 'prep' || phase === 'error') { inputTape.hold(); return elapsedMs / 1000 }
       if (phase === 'done') return null
       if (phase === 'paused' && !stepOnce) { inputTape.hold(); return null }
+      // Colliders and the traffic cell must arrive on the same simulation frame every run: while a download near the
+      // player is in flight the simulation waits (drawing continues), up to 30 s per frame on very slow machines.
+      if (waitForStreaming()) { inputTape.hold(); return null }
       stepOnce = false
       traceFrame()
       const dt = inputTape.replayFrame()
@@ -267,6 +297,7 @@ export function createReplayHost(deps: ReplayHostDeps) {
     return file.frames.length
   }
 
+  recentRecording = () => phase === 'record' ? exportFile() : undefined
   Object.assign(window, {__glolReplay: {
     get phase() { return phase }, get error() { return error }, get result() { return result },
     get trace() { return trace }, get divergence() { return inputTape.divergence }, get frame() { return inputTape.frame }, get length() { return inputTape.length },

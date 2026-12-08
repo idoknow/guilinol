@@ -30,6 +30,9 @@ import trimesh
 from c_kit import landmark_surface
 from nikoniko import Builder, _draw_centered, _font
 from shizijie_layout import KIOSK_CENTER, islands, street_masks
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trees import emit_landmark_tree  # noqa: E402
 from plaza_seam import civic_plaza
 from shapely import get_parts
 from shapely.affinity import scale
@@ -1015,46 +1018,39 @@ def _guardrail_polyline(m: ShizijieBuilder, pts, safe_zone=None, **kwargs):
             _guardrail_run(m, a, b, **kwargs)
 
 
-def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False):
-    """Camphor street tree inside a grounded granite tree pit + dark iron grate (branch clearance >= 2.65m)."""
-    m.pose = (x, 0.0, z, 0.0)
-    m.box(0.0, -0.06, 0.0, 1.46, 0.20, 1.46, 'granite_curb', collide=True)
-    m.box(0.0, 0.08, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
-    trunk_h = max(2.95, height * 0.38)
-    canopy_core_h = trunk_h + height * 0.28
-    if whitewash:
-        m.cylinder_y(0.0, -0.02, 1.18, 0.0, 0.23, 'bark_lime', sections=8 if m.detail else 5, collide=True)
-        m.cylinder_y(0.0, 1.12, canopy_core_h - 1.12, 0.0, 0.19, 'bark_camphor', sections=8 if m.detail else 5)
-    else:
-        m.cylinder_y(0.0, -0.02, canopy_core_h + 0.04, 0.0, 0.21, 'bark_camphor', sections=8 if m.detail else 5, collide=True)
+def _planted_street_tree(m: ShizijieBuilder, x: float, z: float, height: float = 8.4, spread: float = 3.4, whitewash: bool = False, base_lift: float = 0.0):
+    """Camphor street tree inside a grounded granite tree pit + dark iron grate.
 
-    lobes = [(0.0, trunk_h + height * 0.25, 0.0, spread * 0.54, height * 0.27, 'foliage_dark')]
-    if m.detail:
-        for i in range(5):
-            ang = i * (math.pi * 0.4) + 0.35 + (x * 0.07)
-            lobes.append((
-                math.cos(ang) * spread * 0.24,
-                trunk_h + height * (0.21 + 0.05 * (i % 2)),
-                math.sin(ang) * spread * 0.24,
-                spread * 0.37,
-                height * 0.21,
-                'foliage_mid' if i % 2 == 0 else 'foliage_dark',
-            ))
-    ico_hi = trimesh.creation.icosphere(subdivisions=3 if m.detail else 1)
-    ico_lo = trimesh.creation.icosphere(subdivisions=2 if m.detail else 1)
-    for li, (bx, by, bz, br, bh, mat) in enumerate(lobes):
-        ico = ico_hi if li == 0 else ico_lo
-        v = ico.vertices.copy()
-        if m.detail:
-            seed = x * 0.13 + z * 0.17 + li * 1.9
-            noise = 1.0 + 0.055 * np.sin(v[:, 0] * 2.4 + v[:, 2] * 2.1 + seed) + 0.035 * np.cos(v[:, 1] * 2.8 - v[:, 0] * 1.9)
-            v *= noise[:, None]
-        v[:, 1] = np.maximum(v[:, 1], -0.92)
-        v[:, 0] = v[:, 0] * br + bx
-        v[:, 1] = v[:, 1] * bh + by
-        v[:, 2] = v[:, 2] * br + bz
-        m.foliage_mesh(v, ico.faces, mat, smooth_center=(bx, by - bh * 0.12, bz))
+    The tree itself is the shared multi-LOD camphor from `pipeline/trees.py` (`emit_landmark_tree`), the same model the
+    runtime forest draws, so 十字街 no longer shows icosphere "blob" crowns next to detailed street trees. `height` /
+    `spread` only pick the size: `scale` follows the old crown width, `y_scale` stays >= 1 so the first branch is at
+    >= 2.6 m (walkers pass under it, IDOK-227). `base_lift` raises the collar/grate/trunk above roadbed asphalt while
+    keeping the granite footing anchored at -0.06 m below terrain (0 float in audit_grounding).
+    """
+    m.pose = (x, 0.0, z, 0.0)
+    m.box(0.0, -0.06, 0.0, 1.46, 0.20 + base_lift, 1.46, 'granite_curb', collide=True)
+    m.box(0.0, 0.08 + base_lift, 0.0, 1.18, 0.075, 1.18, 'tree_grate')
+    scale = min(1.05, max(0.72, spread / 4.3))
+    y_scale = max(1.0, height / 10.6)
+    if whitewash:
+        # Lime-washed trunk foot (white band to 1.15 m) hugging the camphor trunk (r = 0.37 m x scale at the base)
+        m.cylinder_y(0.0, -0.02 + base_lift, 1.17, 0.0, 0.37 * scale + 0.035, 'bark_lime', sections=8 if m.detail else 5)
     m.pose = (0.0, 0.0, 0.0, 0.0)
+    seed = int(abs(x * 7.3 + z * 3.1))
+    emit_landmark_tree(
+        m,
+        'camphor',
+        x,
+        base_lift,
+        z,
+        scale=scale,
+        y_scale=y_scale,
+        yaw=(seed % 17) * 0.37,
+        variant_idx=seed % 3,
+        wood_mat='bark_camphor',
+        leaf_mat='foliage_dark',
+        collide_trunk=True,
+    )
 
 
 def _shrub_mound(m: ShizijieBuilder, x: float, y_base: float, z: float, rx: float, ry: float, rz: float, mat: str):
@@ -1326,22 +1322,22 @@ def build_shizijie(m: ShizijieBuilder):
 
     # Sidewalk & island camphor street trees with tree grates + magnolia cluster lamps (follow_grade=True)
     m.follow_grade = True
-    for tx, tz, th, tsp, lime in (
-        (-91.29, -33.17, 10.5, 4.4, True),
-        (-79.21, -30.99, 11.4, 4.5, True),
-        (-75.07, -29.78, 11.6, 4.5, True),
-        (-66.5, -31.8, 10.2, 4.2, True),
-        (-59.5, -32.8, 9.8, 4.0, True),
-        (-48.5, -30.8, 8.8, 3.6, False),
-        (50.5, -18.0, 8.2, 3.3, False),
-        (88.0, 6.5, 8.2, 3.3, True),
-        (108.0, 11.2, 8.2, 3.3, True),
-        (24.0, 56.5, 8.2, 3.3, False),
-        (4.5, 74.0, 8.2, 3.3, False),
-        (11.8, 26.2, 7.6, 3.1, False),
-        (20.2, -10.5, 7.4, 3.0, False),
+    for tx, tz, th, tsp, lime, lift in (
+        (-91.29, -33.17, 10.5, 4.4, True, 0.0),
+        (-79.21, -30.99, 11.4, 4.5, True, 0.16),
+        (-75.07, -29.78, 11.6, 4.5, True, 0.14),
+        (-66.5, -31.8, 10.2, 4.2, True, 0.0),
+        (-59.5, -32.8, 9.8, 4.0, True, 0.0),
+        (-48.5, -30.8, 8.8, 3.6, False, 0.0),
+        (50.5, -18.0, 8.2, 3.3, False, 0.0),
+        (88.0, 6.5, 8.2, 3.3, True, 0.0),
+        (108.0, 11.2, 8.2, 3.3, True, 0.0),
+        (24.0, 56.5, 8.2, 3.3, False, 0.0),
+        (4.5, 74.0, 8.2, 3.3, False, 0.0),
+        (11.8, 26.2, 7.6, 3.1, False, 0.0),
+        (20.2, -10.5, 7.4, 3.0, False, 0.0),
     ):
-        _planted_street_tree(m, tx, tz, height=th, spread=tsp, whitewash=lime)
+        _planted_street_tree(m, tx, tz, height=th, spread=tsp, whitewash=lime, base_lift=lift)
     if m.detail:
         for lx, lz in ((-38.0, -29.0), (45.0, -32.0), (68.0, 2.5), (19.5, 53.0)):
             m.cluster_lamp(lx, 0.0, lz, height=7.0, globes=5, collide=True)

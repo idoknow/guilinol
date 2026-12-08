@@ -261,12 +261,13 @@ export function createWalkerApi(ctx: WalkCtx) {
     busSupportAt: (x: number, z: number, refY: number) =>
       ctx.sim.guardTrap('walk:busSupportAt', () => ctx.busSupportAt(x, z, refY), null),
     // Ambient footsteps read the ground kind under the walker.
+    takeFootContact: () => ctx.locomotion.takeFootContact(),
     supportKindAt: (x: number, z: number, refY: number) =>
       ctx.guarded('walk:supportKindAt', () => ctx.sim.groundSurface(x, z, refY)?.kind, undefined),
     emote: ctx.emote,
     blockedAt: (x: number, y: number, z: number) =>
       ctx.sim.guardTrap('walk:blockedAt', () => ctx.sim.isBlockedAt(x, y, z), false),
-    ...(ctx.verify ? {collisionStats: ctx.sim.getDiagStats} : {}),
+    ...(ctx.verify ? {collisionStats: ctx.sim.getDiagStats, sim: ctx.sim, place: ctx.place} : {}),
     // IDOK-528: water surface under a point, so drones can ditch in a river/lake.
     waterAt: (x: number, z: number) =>
       openWater(
@@ -467,6 +468,7 @@ export function createWalkerApi(ctx: WalkCtx) {
         return ctx.passengerHolder
       },
       board(source: PassengerSource) {
+        ctx.rides?.clearSharedOccupancy()
         ctx.swim?.reset()
         ctx.wasDeepSwim = false
         ctx.passengerHolder = source

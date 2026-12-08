@@ -22,6 +22,8 @@ export interface FullLoader {
 }
 /** 慢网提示：命中弱网 6 s、或任何网络 12 s 还没进城就出现——远在 30 s 硬线之内。15 s 的「取消」由 entry.ts 负责。 */
 export const SLOW_HINT='网络较慢，正在加载…'
+/** Veil note while shader programs compile (IDOK-1198). The wait is local GPU work, so the slow-network hint stays off. */
+export const SHADER_NOTE='正在准备画面效果'
 const LABEL_DWELL_MS=200, STAGE_TICK_MS=110
 const SLOW_WEAK_MS=6000, SLOW_ANY_MS=12000
 
@@ -124,7 +126,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
     tip.classList.add('dim')
     fade=window.setTimeout(()=>{tip.textContent=loadingTips[++index%loadingTips.length];tip.classList.remove('dim')},400)
   },6000)
-  const showSlow=()=>{if(!closed&&slow){slow.textContent=SLOW_HINT;slow.hidden=false}}
+  const showSlow=()=>{if(!closed&&slow&&!detail.textContent?.startsWith(SHADER_NOTE)){slow.textContent=SLOW_HINT;slow.hidden=false}}
   const elapsedBoot=fromHomeTitle?0:performance.now()
   const slowTimers=[
     window.setTimeout(()=>{if(isWeakNetwork())showSlow()},Math.max(0,SLOW_WEAK_MS-elapsedBoot)),
@@ -169,6 +171,7 @@ export function fullLoader(stages:Stage[]):FullLoader {
     const fraction=maxFraction
     msg.textContent=stage.label
     detail.textContent=texts.get(active)??''
+    if(slow&&detail.textContent.startsWith(SHADER_NOTE))slow.hidden=true
     number.textContent=String(Math.round(fraction*100))
     bar.style.setProperty('--fraction',fraction.toFixed(4))
     meter(bar,stage.label,fraction)
@@ -264,7 +267,7 @@ export function veil(label:string,opts:{delayMs?:number;onCancel?:()=>void;desti
   if(opts.destination)mount()
   const timer=setTimeout(()=>{shown=performance.now();mount();root.classList.add('busy');update()},delay)
   // Slow hint (IDOK-495): weak network at 6 s, any network at 12 s; the real detail stays readable after it.
-  const writeNote=()=>{notes.textContent=slow?(note?`${SLOW_HINT} · ${note}`:SLOW_HINT):note}
+  const writeNote=()=>{notes.textContent=slow&&!note.startsWith(SHADER_NOTE)?(note?`${SLOW_HINT} · ${note}`:SLOW_HINT):note}
   const markSlow=()=>{if(closed||slow)return;slow=true;writeNote()}
   const slowTimers=[window.setTimeout(()=>{if(isWeakNetwork())markSlow()},SLOW_WEAK_MS),window.setTimeout(markSlow,SLOW_ANY_MS)]
   const timeout=setTimeout(()=>{markSlow();button.hidden=!opts.onCancel},15000)

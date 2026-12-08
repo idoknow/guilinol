@@ -28,6 +28,7 @@
 | [graphics.md](graphics.md) | 主相机渲染管线、色调映射、后处理 | 现行 |
 | [gpu-guide.md](gpu-guide.md) | 电脑浏览器硬件加速未开（软件渲染）的检测与设置引导 | 现行 |
 | [multiplayer.md](multiplayer.md) | 联机服务、共乘、视野裁剪 | 现行 |
+| [vehicle-models.md](vehicle-models.md) | 汽车 / 国标电动自行车 / 宽体电摩程序化车模、车辆分层材质、车流夜间地面光池 | 现行 |
 | [world-time.md](world-time.md) | 全服统一时间 | 现行 |
 | [checkpoints.md](checkpoints.md) | 存档点：玩法已撤除（IDOK-1100），只保留存档字段兼容 | 已撤除 |
 | [telemetry.md](telemetry.md) | 性能遥测上报字段 | 现行 |
@@ -55,6 +56,7 @@
 | [traffic-signals.md](traffic-signals.md) | 红绿灯数据唯一真源 | 现行 |
 | [traffic-vehicles.md](traffic-vehicles.md) | 通用车辆核心（交规驾驶、IDM、换道、让行、死锁） | 现行 |
 | [traffic-rt.md](traffic-rt.md) | 服务端城市车流（rt 托管、兴趣管理、二进制帧、离线回退、运营面板） | 现行 |
+| [traffic-pedestrians.md](traffic-pedestrians.md) | 行人与非机动车核心（行人灯三态、横道、避让不穿模、电动车两次过街） | 现行 |
 | [bus-routes.md](bus-routes.md) | 公交线路 | 现行 |
 | [trees.md](trees.md) | 行道树与滨水树种调研及建模规范 | 现行 |
 | [schools.md](schools.md) | 学校地标 | 现行 |
@@ -85,9 +87,11 @@
 | [swimming.md](swimming.md) | 游泳系统：入水切换、泳姿动作、氧气条、上岸边界与水体波纹水花 | 现行 |
 | [smoking.md](smoking.md) | 抽烟玩法 | 现行 |
 | [taxi.md](taxi.md) | 龟龟打车 | 现行 |
+| [hospital.md](hospital.md) | 桂林市人民医院室内与 120 急救送医 | 现行 |
 | [helicopter.md](helicopter.md) | 观光直升机资产接口 | 现行 |
 | [ambient-audio.md](ambient-audio.md) | 环境声音 | 现行 |
 | [qixing-park.md](qixing-park.md) | 七星公园游览取景与休闲挂钩 | 现行 |
+| [gameplay-map-pins.md](gameplay-map-pins.md) | 全城玩法地图图标与新玩法强制登记规范 | 现行 |
 | [update-cards.md](update-cards.md) | 玩家更新介绍卡 | 现行 |
 
 ## 账号与服务端接口
