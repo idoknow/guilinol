@@ -1,5 +1,6 @@
-// IDOK-1015 — 大地图搜索框打字不能触发 M 热键：搜地名打拼音首字母 m 时，地图不许被开关、
-//   互动菜单不许被呼出，字母必须落进搜索框。地图开着（无论焦点在不在搜索框）按 M 也不关地图。
+// IDOK-1015 — 大地图搜索框打字不能触发快捷键：搜地名打拼音首字母 m 时，地图不许被开关、
+//   互动菜单不许被呼出，字母必须落进搜索框（l 同理，互动菜单热键已是 L）。
+//   38a1e060 起 M 归还大地图：失焦按 M 正常开关图，聚焦/组字时 M 只是字母；Esc 始终关图。
 //   Headless. Run: node scripts/verify-map-search-keys.mjs
 import assert from 'node:assert/strict'
 import {mkdir} from 'node:fs/promises'
@@ -78,9 +79,8 @@ try {
       const p = window.viewer.walk.position
       return {x: p.x, y: p.y, z: p.z}
     })
-  const openMap = async () => {
-    await page.click('.minimap')
-    await page.waitForFunction(
+  const waitMapShown = () =>
+    page.waitForFunction(
       () => {
         const sheet = document.querySelector('.atlas')
         return !!sheet && !sheet.hidden && sheet.classList.contains('show')
@@ -88,19 +88,28 @@ try {
       null,
       {timeout: 30000, polling: 100},
     )
-  }
+  // close() 先摘 .show、240ms 后才 hidden=true；重开按 M 前必须等全关，否则 M 落在关图分支。
   const waitMapClosed = () =>
     page.waitForFunction(
       () => {
         const sheet = document.querySelector('.atlas')
-        return !sheet || sheet.hidden || !sheet.classList.contains('show')
+        return !sheet || sheet.hidden
       },
       null,
       {timeout: 30000, polling: 100},
     )
+  const openMapByKeyM = async () => {
+    await page.keyboard.press('KeyM')
+    await waitMapShown()
+  }
 
-  // 打开大地图，点进搜索框打拼音「mam」（马/妈/码…的首字母都是 m）。
-  await openMap()
+  // 地图关着按 M：打开大地图，这一下的 m 不许漏进搜索框（open 已不再自动聚焦）。
+  await openMapByKeyM()
+  assert.equal(await atlasOpen(), true, 'M with the map closed must open it')
+  assert.equal(await menuOpen(), false, 'opening the map with M must not summon the interaction menu')
+  assert.equal(await searchValue(), '', 'the m that opened the map must not leak into the search box')
+
+  // 点进搜索框打拼音「maml」（马/妈/码…首字母 m；l 是互动菜单热键，也必须是字母）。
   await page.click('.atlas-search input')
   await page.keyboard.type('m', {delay: 60})
   assert.equal(await atlasOpen(), true, 'typing "m" in map search must not close the map')
@@ -109,6 +118,10 @@ try {
   await page.keyboard.type('am', {delay: 60})
   assert.equal(await atlasOpen(), true, 'repeated m keystrokes must keep the map open')
   assert.equal(await searchValue(), 'mam')
+  await page.keyboard.type('l', {delay: 60})
+  assert.equal(await atlasOpen(), true, 'typing "l" in map search must keep the map open')
+  assert.equal(await menuOpen(), false, 'typing "l" in map search must not open the interaction menu')
+  assert.equal(await searchValue(), 'maml', 'the letter l must land in the search box')
   await capture('search-typing')
 
   // 搜索框里按住前进键 w：字母必须进搜索框，角色一步也不许走。
@@ -121,27 +134,30 @@ try {
     Math.hypot(after.x - before.x, after.z - before.z) < 0.05,
     'holding "w" in map search must not move the walker',
   )
-  assert.equal(await searchValue(), 'mamw', 'the letter w must land in the search box')
+  assert.equal(await searchValue(), 'mamlw', 'the letter w must land in the search box')
 
   // 焦点还在搜索框时 Esc 关图。
   await page.keyboard.press('Escape')
   await waitMapClosed()
   assert.equal(await atlasOpen(), false, 'Escape with search focused must close the map')
 
-  // 焦点离开搜索框后按 M：地图也不许被关掉（旧 bug 是不分焦点直接 close）。
-  await openMap()
+  // 重开大地图，焦点离开搜索框后按 M：正常关图（38a1e060 起 M 归还大地图）。
+  await openMapByKeyM()
   await page.evaluate(() => document.querySelector('.atlas-search input')?.blur())
   await page.keyboard.press('KeyM')
-  assert.equal(await atlasOpen(), true, 'M with the map open must not close it, even without search focus')
-  assert.equal(await menuOpen(), false, 'M with the map open must not summon the interaction menu')
+  await waitMapClosed()
+  assert.equal(await atlasOpen(), false, 'M without search focus must close the map')
+  assert.equal(await menuOpen(), false, 'closing the map with M must not summon the interaction menu')
 
-  // Esc 仍是关图的正路。
+  // 未聚焦搜索框时 Esc 也关图。
+  await openMapByKeyM()
+  await page.evaluate(() => document.querySelector('.atlas-search input')?.blur())
   await page.keyboard.press('Escape')
   await waitMapClosed()
-  assert.equal(await atlasOpen(), false)
+  assert.equal(await atlasOpen(), false, 'Escape without search focus must close the map')
 
-  // 地图关着时 M 热键本身还活着：呼出/收起互动菜单。
-  await page.keyboard.press('KeyM')
+  // 地图关着（步行态）L 热键呼出/收起互动菜单。
+  await page.keyboard.press('KeyL')
   await page.waitForFunction(
     () => {
       const menu = document.querySelector('.im-menu')
@@ -150,7 +166,7 @@ try {
     null,
     {timeout: 30000, polling: 100},
   )
-  await page.keyboard.press('KeyM')
+  await page.keyboard.press('KeyL')
   await page.waitForFunction(
     () => {
       const menu = document.querySelector('.im-menu')
