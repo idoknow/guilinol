@@ -2,11 +2,12 @@
  * 管理后台「交通 › 车流」页（IDOK-1164）：服务端（rt）城市车流的实时运行数据，每 2 秒刷新。
  * 接口：GET admin/traffic/live（server/mp-admin.mjs 转发 rt 的 /admin/traffic），
  * 单车状态机快照：GET admin/traffic/live?id=<车辆 id>。
- * IDOK-1160：指标卡（超预算标红），车流地图（512 m 格热力 + 路口排队圈 + 死锁叉 + 违规点，点地图上的叉查车），
+ * IDOK-1160：指标卡（超预算标红），车流地图（真实底图 + 路网，512 m 格热力 + 路口排队圈 + 死锁叉 + 违规点，点地图上的叉查车），
  * 下面各区域 / 路口排队 / 死锁三张表，单车状态卡按字段排开。部件在 admin-traffic-view.ts。
  */
 import type {TrafficPageDeps} from './admin-traffic'
-import {entityCard, type MapPoint, trafficKpis, trafficMap} from './admin-traffic-view'
+import {createTrafficMap, type MapPoint} from './admin-traffic-map'
+import {entityCard, trafficKpis} from './admin-traffic-view'
 
 /** rt 预算（IDOK-1164）：50 人时交通 tick p95 ≤ 15 ms，单人下行 ≤ 12 KB/s。 */
 const TICK_BUDGET_MS = 15
@@ -86,6 +87,22 @@ export function trafficFlowPage(d: TrafficPageDeps): void {
   const lookup = h('div', {class: 'adm-stack'})
   const tables = h('div', {class: 'adm-stack'})
   d.main.append(slot, lookup, tables)
+  // 地图只建一次：刷新时只换叠加层，缩放和平移保持
+  const map = createTrafficMap({
+    label: '车流地图（北在上）',
+    onPick: key => {
+      if (typeof key === 'number') {
+        input.value = String(key)
+        query()
+      }
+    },
+    legend: [
+      ['车辆密度（512 m 格）', 'off'],
+      ['路口排队', 'queue'],
+      ['死锁', 'deadlock'],
+      ['违规', 'violation'],
+    ],
+  })
   const table = (head: string[], rows: (string | number)[][]) =>
     h(
       'table',
@@ -211,22 +228,7 @@ export function trafficFlowPage(d: TrafficPageDeps): void {
         title: `${time(e.at)} 死锁 L${e.level ?? '?'} · 车 ${e.vehicle}（点击查看）`,
       })),
     ]
-    const map = trafficMap({
-      cells,
-      points,
-      onPick: key => {
-        if (typeof key === 'number') {
-          input.value = String(key)
-          query()
-        }
-      },
-      legend: [
-        ['车辆密度（512 m 格）', 'off'],
-        ['路口排队', 'queue'],
-        ['死锁', 'deadlock'],
-        ['违规', 'violation'],
-      ],
-    })
+    map.update({cells, points})
     const regions = table(
       ['区域（512 m 格）', '车辆', '行驶', '停着', '行人'],
       (data.regions ?? []).slice(0, 20).map(r => [r.cell, r.vehicles, r.moving, r.waiting, r.peds]),
@@ -250,7 +252,7 @@ export function trafficFlowPage(d: TrafficPageDeps): void {
     )
     const wrap = (node: HTMLElement) => h('div', {class: 'adm-table-wrap'}, node)
     slot.replaceChildren(
-      card('交通 › 车流', [kpis, map], {
+      card('交通 › 车流', [kpis, map.el], {
         sub: `${STATE[state]} · 路网 ${data.network} · 世界时间 ${data.worldHour} 时 · 每 2 秒刷新 · ${time(data.now ?? Date.now())}`,
       }),
     )

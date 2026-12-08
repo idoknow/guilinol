@@ -1,11 +1,12 @@
 /**
  * 管理后台「交通 › 信号」页（IDOK-1161）：全城信号路口的方案版本、周期、相位差、当前相位和下一次变灯时间，
  * 每 2 秒刷新。接口：GET admin/traffic/signals（server/traffic-admin.mjs，求值用 lib/traffic-core/signals.mjs）。
- * IDOK-1160：上方指标卡，左边路口地图（按当前灯色上色，点选路口），右边选中路口的状态卡（相位时间条、
+ * IDOK-1160：上方指标卡，左边路口地图（真实底图 + 路网，按当前灯色上色，点选路口），右边选中路口的状态卡（相位时间条、
  * 灯头和人行横道），下面全表（点一行同样选中）。部件在 admin-traffic-view.ts。
  */
 import type {FunnelPageDeps} from './admin-funnel'
-import {phaseBar, stagePill, trafficKpis, trafficMap, STAGE_TONE} from './admin-traffic-view'
+import {createTrafficMap} from './admin-traffic-map'
+import {phaseBar, stagePill, trafficKpis, STAGE_TONE} from './admin-traffic-view'
 
 export interface TrafficPageDeps {
   main: HTMLElement
@@ -79,6 +80,19 @@ export function trafficPage(d: TrafficPageDeps): void {
   d.main.append(slot)
   let selected: number | null = null
   let last: Snapshot | null = null
+  // 地图只建一次：刷新时只换叠加点，缩放和平移保持
+  const map = createTrafficMap({
+    label: '信号路口地图（北在上）',
+    onPick: key => {
+      selected = Number(key)
+      if (last) paint(last)
+    },
+    legend: [
+      ['绿 / 绿闪', 'green'],
+      ['黄 / 夜间黄闪', 'yellow'],
+      ['全红', 'red'],
+    ],
+  })
   const detail = (j: Junction) =>
     h(
       'div',
@@ -135,7 +149,7 @@ export function trafficPage(d: TrafficPageDeps): void {
       {label: '夜间黄闪', value: data.junctions.filter(j => j.stage === 'night').length, sub: hour(data.worldHour)},
       {label: '左转箭头路口', value: data.junctions.filter(j => (j.heads.left ?? 0) > 0).length},
     ])
-    const map = trafficMap({
+    map.update({
       points: data.junctions.map(j => ({
         key: j.group,
         x: j.x,
@@ -145,12 +159,6 @@ export function trafficPage(d: TrafficPageDeps): void {
         title: `${j.streets.join(' / ') || j.group} · ${STAGE[j.stage] ?? j.stage}`,
       })),
       selected,
-      onPick: key => pick(Number(key)),
-      legend: [
-        ['绿 / 绿闪', 'green'],
-        ['黄 / 夜间黄闪', 'yellow'],
-        ['全红', 'red'],
-      ],
     })
     const chosen = data.junctions.find(j => j.group === selected) ?? data.junctions[0]
     const rows = data.junctions.map(j => {
@@ -196,7 +204,7 @@ export function trafficPage(d: TrafficPageDeps): void {
       return row
     })
     slot.replaceChildren(
-      card('交通 › 信号', [kpis, h('div', {class: 'adm-tr-split'}, map, detail(chosen))], {
+      card('交通 › 信号', [kpis, h('div', {class: 'adm-tr-split'}, map.el, detail(chosen))], {
         sub: `方案版本 ${data.version ?? '—'} · 世界时间 ${hour(data.worldHour)} · 每 2 秒刷新 · ${time(data.now)}`,
       }),
       card(
