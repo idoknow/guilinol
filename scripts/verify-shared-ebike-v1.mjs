@@ -256,20 +256,20 @@ try {
   assert.equal(crashRemount.vehicleAfterRemount, 'bike')
   assert.equal(crashRemount.moneyAfterRemount, 16, 'Remounting own crashed shared bike must NOT double-charge')
 
-  // Dismount cleanly -> prompt resets to '解锁共享电动车（¥2）' -> re-borrow charges ¥2 (¥16 -> ¥14)
+  // Dismount cleanly -> occupancy persists -> prompt shows '继续骑共享电车' -> remount costs ¥0 (still ¥16)
   await page.keyboard.press('KeyF')
   await page.waitForFunction(() => window.viewer.walk.vehicle === 'foot', null, {timeout: 5000})
   const beforeReborrow = await page.evaluate(() => {
     for (let i = 0; i < 6; i++) window.viewer.walk.tick(1 / 60)
     return window.viewer.walk.shop.getInteractDecision()
   })
-  assert.equal(beforeReborrow?.label, '解锁共享电动车（¥2）')
+  assert.equal(beforeReborrow?.label, '继续骑共享电车')
   await page.keyboard.press('KeyF')
   await page.waitForFunction(() => window.viewer.walk.vehicle === 'bike', null, {timeout: 5000})
   const reborrowMoney = await page.evaluate(() => window.viewer.game.getState().money)
-  assert.equal(reborrowMoney, 14, `Re-borrowing after dismount must charge ¥2 (¥16 -> ¥14), got ¥${reborrowMoney}`)
+  assert.equal(reborrowMoney, 16, `Remounting own shared bike right after dismount must cost ¥0 (still ¥16), got ¥${reborrowMoney}`)
 
-  // Abandonment > 14m after crash invalidates the active unlock session -> returning charges ¥2 (¥14 -> ¥12)
+  // Leaving > 15m away for >= 30s after crash invalidates the active unlock session -> returning charges ¥2 (¥16 -> ¥14)
   const abandonState = await page.evaluate(async () => {
     const {walk, game} = window.viewer
     walk.ebike.triggerCrash('lowside', 1)
@@ -280,9 +280,9 @@ try {
     const crashZ = walk.position.z
     walk.ebike.pickupNearest()
     for (let i = 0; i < 50; i++) walk.tick(1 / 60)
-    // Walk > 18m away from the upright unlocked bike, then walk back
+    // Walk > 15m away and wait >= 30s (310 * 0.1s = 31s), then return
     await window.viewer.walkTo(crashX + 20, crashZ, 0, 'e2e-abandon-far')
-    for (let i = 0; i < 6; i++) walk.tick(1 / 60)
+    for (let i = 0; i < 310; i++) walk.tick(0.1)
     await window.viewer.walkTo(crashX, crashZ, 0, 'e2e-abandon-return')
     for (let i = 0; i < 8; i++) walk.tick(1 / 60)
     const beforeReturnMount = walk.shop.getInteractDecision()
@@ -294,9 +294,9 @@ try {
       moneyAfterAbandonReborrow: game.getState().money,
     }
   })
-  assert.equal(abandonState.beforeReturnLabel, '解锁共享电动车（¥2）', `Walking >14m must clear active session: ${JSON.stringify(abandonState)}`)
+  assert.equal(abandonState.beforeReturnLabel, '解锁共享电动车（¥2）', `Leaving >15m for >=30s must clear active session: ${JSON.stringify(abandonState)}`)
   assert.equal(abandonState.vehicleAfterReturn, 'bike')
-  assert.equal(abandonState.moneyAfterAbandonReborrow, 12, `Abandoning >14m and re-borrowing must charge ¥2 (¥14 -> ¥12), got ¥${abandonState.moneyAfterAbandonReborrow}`)
+  assert.equal(abandonState.moneyAfterAbandonReborrow, 14, `Abandoning >15m for >=30s and re-borrowing must charge ¥2 (¥16 -> ¥14), got ¥${abandonState.moneyAfterAbandonReborrow}`)
   await page.keyboard.press('KeyF')
   await page.waitForFunction(() => window.viewer.walk.vehicle === 'foot', null, {timeout: 5000})
 
@@ -336,7 +336,7 @@ try {
   assert.equal(reloadBlocked.vehicle, 'foot', `Reload must NOT replay old ledger key for free ride: ${JSON.stringify(reloadBlocked)}`)
   assert.equal(reloadBlocked.money, 1)
   assert.ok(reloadBlocked.toast.includes('余额不足'), `Expected low-balance toast after reload: ${JSON.stringify(reloadBlocked)}`)
-  console.log('[3/5] Crash-pickup remount (¥0), dismount re-borrow (¥16->¥14), >14m abandon (¥14->¥12), and reload anti-replay verified')
+  console.log('[3/5] Crash-pickup remount (¥0), dismount remount (¥0), >15m 30s leave (¥16->¥14), and reload anti-replay verified')
 
   // -------------------------------------------------------------------------
   // 4. Personal owned e-bike regression check: ¥0 unlock fee, > 42 km/h, wheelie > 0.15
