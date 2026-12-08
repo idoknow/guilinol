@@ -50,7 +50,8 @@
 - 雾色随距离从暖白到石青灰蓝，最后融进地平线色。框外铺一块地面，世界边缘隐进雾里。
 - three.js 在色彩空间转换之后才叠雾，所以雾色按 sRGB 写死在着色器里（`web/src/look/atmosphere.ts`）。M3 做昼夜时改成 uniform。
 - 共享大气 uniform（`atmo`，`web/src/look/time.ts`）由 `installAtmosphere()` 装在 `Material.prototype.onBeforeCompile` 上，编译时并入**每一个**材质，自定义 `ShaderMaterial` 也不例外。自己的 uniform 不要和 `atmo` 的键同名（`uWind`、`uHorizon`、`uFog`…）：同名的会被换成共享对象，再往里写就改了全城的值。云层因此用 `uDrift` / `uCloudHorizon`，`npm run test:clouds` 检查。
-- 山体颜色在加载时按 `aRock`/`aHeight` 逐顶点计算，平直着色，每个顶点带 ±6% 明度抖动，避免看起来像塑料。
+- 山体颜色在加载时按 `aRock`/`aHeight` 逐顶点计算，每个顶点带 ±6% 明度抖动，避免看起来像塑料。
+- **山体不再是平直着色的低多边形**（IDOK-1215，2026-12-08）：近景山在加载时细分成 256 点 × 32 环并刻出溶蚀槽、层理台阶和岩块（`web/src/peak-refine.ts`），平滑着色；片元里再叠逐像素细节（`web/src/look/peak-detail.ts`）——植被面是树冠团块和暗隙，陡壁石灰岩是竖向水痕、层理裂隙和颗粒，并带同源凹凸。细节 180 m 起减弱、700 m 外完全消失，远山仍靠大气透视出层次。槽内和台阶下顶点色压暗至多 32%。
 
 ## 步行（M2 定稿，2026-11-18）
 
