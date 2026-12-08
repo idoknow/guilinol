@@ -8,6 +8,8 @@
 // the ground grid (`detail`), the pond triangles (`chunkWater`) and the physics height field (`fineField`).
 import {readFileSync} from 'node:fs'
 import {TriIndex} from './tri-index.mjs'
+import {cluster, r1, r2} from './runs.mjs'
+import {chaseCamera, groundPits, landmarkSeams} from './surface-checks.mjs'
 
 const DRY = -32768
 const R = (await import('@dimforge/rapier3d-compat')).default
@@ -350,8 +352,6 @@ function buildPhysics(g, streets, deck, thin) {
 }
 
 // ---------------------------------------------------------------------------------------------- helpers
-const r2 = v => Math.round(v * 100) / 100
-const r1 = v => Math.round(v * 10) / 10
 
 function evalRoadCtrl(ctrl, lx, lz) {
   if (!ctrl) return null
@@ -374,44 +374,6 @@ function evalRoadCtrl(ctrl, lx, lz) {
   for (let dr = 0; dr < 4; dr++)
     for (let dc = 0; dc < 4; dc++) sum += wv[dr] * wu[dc] * deltas[(ir - 1 + dr) * 35 + ic - 1 + dc]
   return (baseMm + sum) / 1000
-}
-
-/** Group sample points into runs: points closer than `link` m join. Deterministic (input order). */
-function cluster(points, link) {
-  const parent = points.map((_, i) => i)
-  const find = a => {
-    while (parent[a] !== a) {
-      parent[a] = parent[parent[a]]
-      a = parent[a]
-    }
-    return a
-  }
-  const cell = new Map(),
-    key = (x, z) => `${Math.floor(x / link)},${Math.floor(z / link)}`
-  points.forEach((p, i) => {
-    const cx = Math.floor(p.x / link),
-      cz = Math.floor(p.z / link)
-    for (let dz = -1; dz <= 1; dz++)
-      for (let dx = -1; dx <= 1; dx++)
-        for (const j of cell.get(`${cx + dx},${cz + dz}`) ?? []) {
-          const q = points[j]
-          if ((p.x - q.x) ** 2 + (p.z - q.z) ** 2 <= link * link) {
-            const a = find(i),
-              b = find(j)
-            if (a !== b) parent[Math.max(a, b)] = Math.min(a, b)
-          }
-        }
-    const k = key(p.x, p.z)
-    if (!cell.has(k)) cell.set(k, [])
-    cell.get(k).push(i)
-  })
-  const groups = new Map()
-  points.forEach((p, i) => {
-    const r = find(i)
-    if (!groups.has(r)) groups.set(r, [])
-    groups.get(r).push(p)
-  })
-  return [...groups.values()]
 }
 
 // ---------------------------------------------------------------------------------------------- analysis
@@ -605,6 +567,7 @@ export function analyzeTile(tile, buffer, ctx) {
   const ctrl = paths[5] ?? null
   const world = (x, z) => [r2(tile.x + x), r2(tile.z + z)]
   const findings = []
+  const env = {tile, T, lm, top, deckIdx, walls, ground, inBuilding, inTunnel, waterAt, world}
   if (streetFailure.length)
     findings.push({
       cat: 'A',
@@ -619,6 +582,7 @@ export function analyzeTile(tile, buffer, ctx) {
       cause: 'street-worker-throws',
       error: streetFailure[0],
     })
+  findings.push(...groundPits(tile, data, T, world))
   const excluded = {tunnel: 0, landmark: 0, covered: 0}
   const near = (x, z, m) => x < m || z < m || x > 256 - m || z > 256 - m
   const attributeLift = (x, z, surfaceY, drop = 0) => {
@@ -727,6 +691,7 @@ export function analyzeTile(tile, buffer, ctx) {
             if (blocked === 'landmark') excluded.landmark++
             continue
           }
+          if (gOut < T.groundFloor) continue // a no-data pit: reported once as A ground-pit
           const wOut = waterAt(x + nx, z + nz)
           if (wOut !== null && wOut > gOut) continue // over water: D handles banks
           const drop = sy - gOut
@@ -746,7 +711,9 @@ export function analyzeTile(tile, buffer, ctx) {
           // a structure (retaining wall or viaduct edge beam, zz-edge-structures) closes any drop: its face covers the
           // edge from the ground, or from at least a metre below the street when it is a viaduct's beam
           sample.structure = structIdx.covers(x, z, 0.2, Math.max(gOut + 0.15, sy - 1), sy - 0.1)
-          sample.closed = (drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)) || sample.structure
+          // a lit face only closes a low drop; a face taller than closedMax is still a cliff beside the street
+          sample.faced = drop < T.elevated && walls.covers(x, z, 0.12, gOut + 0.15, sy - 0.1)
+          sample.closed = (sample.faced && drop < T.closedMax) || sample.structure
           edgeSamples[cat].push(sample)
         }
       }
@@ -800,11 +767,21 @@ export function analyzeTile(tile, buffer, ctx) {
         max: r2(w.drop),
         length: r1(list.length * T.edgeStep),
         dir: [r2(w.nx), r2(w.nz)],
-        sub: !open.length ? 'cliff-closed' : cat === 'C' ? 'edge-gap' : w.skirt ? 'cliff-skirt' : 'cliff-open',
+        sub: !open.length
+          ? 'cliff-closed'
+          : open.every(s => s.faced)
+            ? 'cliff-faced'
+            : cat === 'C'
+              ? 'edge-gap'
+              : w.skirt
+                ? 'cliff-skirt'
+                : 'cliff-open',
         kind: w.kind,
         ...(cat === 'B' ? {roadbed: w.roadbed} : {}),
         cause: open.length
-          ? attributeLift(w.x, w.z, w.y, w.drop)
+          ? open.every(s => s.faced)
+            ? 'faced-drop-over-closed-max'
+            : attributeLift(w.x, w.z, w.y, w.drop)
           : run.some(s => s.structure)
             ? 'closed-by-structure'
             : 'closed-by-face',
@@ -827,6 +804,9 @@ export function analyzeTile(tile, buffer, ctx) {
       cause: near(w.x, w.z, 2) ? 'tile-seam' : 'street-below-terrain',
     })
   }
+
+  // ---- G: landmark paving edges vs the world surface next to them (surface-checks.mjs)
+  if (L.length) findings.push(...landmarkSeams(env))
 
   // ---- D: water banks ---------------------------------------------------------------------------------------
   const W = g.water
@@ -1260,6 +1240,9 @@ export function analyzeTile(tile, buffer, ctx) {
   }
 
   if (ctx.endsOnly) return {deckEnds: []}
+
+  // ---- H: chase camera on bridge decks (surface-checks.mjs)
+  if (deck.length) findings.push(...chaseCamera(env))
 
   // ---- F: collision support vs drawn surface (2 m grid over every walkable layer) ------------------------------
   const phys = buildPhysics(g, streets, deck, thin)

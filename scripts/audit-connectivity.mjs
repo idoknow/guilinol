@@ -60,6 +60,11 @@ export const THRESHOLDS = {
   fHeadroom: Number(process.env.AUDIT_FHEADROOM ?? 1.7), // F: a layer with another drawn surface less than this above it is not standable (walk config height)
   aSeam: 0.05, // A: ground crack across a tile border
   aStreetSeam: 0.1, // A: street step across a tile border
+  groundFloor: 50, // A: ground below this height (m) is a no-data cell drawn as a pit
+  closedMax: 1.5, // B/C: a lit vertical face closes a drop only up to this height
+  gSeam: 0.3, // G: landmark paving edge vs the world surface next to it
+  gGround: 0.6, // G: a landmark surface within this height of the world surface under it is paving laid over the world
+  hFloor: 0.05, // H: chase camera this far below the drawn surface over it
 }
 
 const manifest = JSON.parse(readFileSync(`${worldDir}/manifest.json`, 'utf8'))
@@ -320,7 +325,7 @@ for (const f of findings) {
   f.severity = Math.round((f.cat === 'A' ? (f.area ?? 0) : m * Math.sqrt(Math.max(1, f.length))) * 100) / 100
   f.view = viewLink(f)
 }
-const CATS = ['A', 'B', 'C', 'D', 'E', 'F']
+const CATS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 // closed edges (a lit vertical face stands from the ground to the street edge) are listed apart and not counted
 const closed = []
 for (let i = findings.length - 1; i >= 0; i--) if (findings[i].closed) closed.push(...findings.splice(i, 1))
