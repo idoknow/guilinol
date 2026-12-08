@@ -59,7 +59,7 @@ EDGE_TTS="uvx edge-tts" node --import tsx scripts/gen-bus-audio.mjs   # 新站�
 - 座位：车上 14 个座位，上车在空座里随机挑；位置包带 `bu = 车序号.座位号.阶段`，旁人据此把乘客画在座位上，两人撞座时后坐下的换座。
 - 运营后台「公交运营」（`?view=bus`）：每条线的车辆分布、状态、准点、乘客，3 秒刷新。
 - 加线、改线或世界重烘焙后重跑 `node scripts/export-signal-plans.mjs <world>` 更新 `lib/signal-plans.json`（必须是完整世界）；漏跑时 `test-bus-fleet.mjs` 会报缺配时的路口，`npm run test:signal-plans` 会报版本不一致。
-- 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`。
+- 测试：`node --test scripts/test-bus-fleet.mjs`（全线跑 3 小时，`BUS_FLEET_HOURS` 可调）、`node --import tsx --test scripts/test-bus-follow.mjs`；`test-bus-fleet.mjs` 里「core bus: broadcast s advances smoothly…」检查核心车队进站时广播的 `s` 不跳、车身中点停在站点上。
 - 地图：`web/src/play/bus-map.ts`。公交站不受迷雾限制；点站牌显示停靠线路，点线路号只看那一条。
 
 骑行回归 `npm run verify:ride` 使用 `?verify&busFleet=empty` 建立空公交车队。脚本会快进骑手，固定车队可避免按真实时刻运行的公交占住必经路点。公交相撞、停站和让行使用常规车队验收。
