@@ -970,7 +970,8 @@ export function analyzeTile(tile, buffer, ctx) {
       }
     // stair flights (pipeline/deck_stairs.py) are packed as treads without their vertical risers: weld vertices on the
     // same plan point one riser apart, so a flight is one piece whose sides are sides, not every tread's ends
-    const planKey = new Map()
+    const planKey = new Map(),
+      stairTri = new Set()
     for (let t = 0; t < tris; t++)
       for (let k = 0; k < 3; k++) {
         const o = t * 9 + k * 3,
@@ -982,6 +983,7 @@ export function analyzeTile(tile, buffer, ctx) {
       for (let i = 2; i < list.length; i += 2)
         for (let j = 0; j < i; j += 2) {
           if (Math.abs(list[i + 1] - list[j + 1]) > 0.35) continue
+          if (Math.abs(list[i + 1] - list[j + 1]) > 0.05) stairTri.add(list[i]).add(list[j])
           const ra = find(list[i]),
             rb = find(list[j])
           if (ra !== rb) parent[rb] = ra
@@ -1122,15 +1124,22 @@ export function analyzeTile(tile, buffer, ctx) {
         nz = -nz
       }
       const axis = localAxis(find(t), mx, mz)
-      if (Math.abs(nx * axis[0] + nz * axis[1]) < 0.7) continue // a side edge, not an end
+      // deck_end_refit also gets the sides (flagged), so a deck lying a little above the street beside it can sit on it
+      // (IDOK-1204); stair treads are never landed
+      let side = Math.abs(nx * axis[0] + nz * axis[1]) < 0.7 // a side edge, not an end
+      if (side && (!ctx.endsOnly || stairTri.has(t))) continue
       const root = find(t),
-        depth = reach(root, mx - nx * 0.05, mz - nz * 0.05, -nx, -nz, 40),
-        span =
-          reach(root, mx - nx * 0.3, mz - nz * 0.3, nz, -nx, 40) +
-          reach(root, mx - nx * 0.3, mz - nz * 0.3, -nz, nx, 40)
+        depth = side ? 0 : reach(root, mx - nx * 0.05, mz - nz * 0.05, -nx, -nz, 40),
+        span = side
+          ? 0
+          : reach(root, mx - nx * 0.3, mz - nz * 0.3, nz, -nx, 40) +
+            reach(root, mx - nx * 0.3, mz - nz * 0.3, -nz, nx, 40)
       // the side of a narrow strip the local axis got wrong (a spur, a bend, a T onto a wider deck, two footways
       // crossing): no more than SIDE_DEPTH m of deck behind the edge and at least twice that along it
-      if (depth <= SIDE_DEPTH && span >= 2 * depth) continue
+      if (!side && depth <= SIDE_DEPTH && span >= 2 * depth) {
+        if (!ctx.endsOnly || stairTri.has(t)) continue
+        side = true
+      }
       const n = Math.max(1, Math.round(len / 0.5))
       for (let s = 0; s < n; s++) {
         const f = (s + 0.5) / n,
@@ -1180,6 +1189,7 @@ export function analyzeTile(tile, buffer, ctx) {
             r3(nz),
             waterAt(ox, oz) === null ? null : r3(waterAt(ox, oz)),
             lands.map(r3),
+            side ? 1 : 0,
           ])
           continue
         }
