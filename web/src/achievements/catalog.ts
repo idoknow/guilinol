@@ -282,3 +282,21 @@ export const NIGHT_START = 19 // 19:00 – 06:00 都算夜间
 export const NIGHT_END = 6
 export const isNight = (hour: number): boolean => hour >= NIGHT_START || hour < NIGHT_END
 export const isSunriseSet = (hour: number): boolean => (hour >= 5 && hour <= 7.5) || (hour >= 17.5 && hour <= 19.5)
+export const isNightOwl = (hour: number): boolean => hour >= 2 && hour < 4
+
+/**
+ * 依赖全服时辰 / 区县天气的成就。联机时达成的进度会记下「见证」（世界时刻 + 所在区县 + 天气，
+ * 见 achievements/world-witness.ts），领奖时随结算证据交给服务端，按服务端时钟和区县天气历史核对。
+ */
+export type WorldCondition = 'night' | 'sunrise' | 'owl' | 'rain'
+export const WORLD_CONDITIONS: Readonly<Record<string, WorldCondition>> = {
+  car_night: 'night', flight_night: 'night', fish_night: 'night', explore_night: 'night', photo_night: 'night',
+  photo_sunrise: 'sunrise', night_owl: 'owl', photo_rain: 'rain',
+}
+/** 时辰类条件在这个小时是否成立（rain 与时辰无关，恒为 true，天气另行核对）。 */
+export function worldHourHolds(condition: WorldCondition, hour: number): boolean {
+  if (condition === 'night') return isNight(hour)
+  if (condition === 'sunrise') return isSunriseSet(hour)
+  if (condition === 'owl') return isNightOwl(hour)
+  return true
+}

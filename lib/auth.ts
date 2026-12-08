@@ -22,6 +22,8 @@ export interface Env {
   screenAdmin?:(request:Request,user:string)=>Promise<Response>
   npcAdmin?:(request:Request)=>Promise<Response>
   trafficAdmin?:(request:Request)=>Promise<Response>
+  /** 运营面板「世界 › 时间与天气」：全服时辰、各区县天气、天气核对拒绝记录（server/world-admin.mjs）。 */
+  worldAdmin?:(request:Request)=>Promise<Response>
   RT_JOIN_SECRET?: string
   perfQuery?:(path:string,params:URLSearchParams,runner?:(path:string,params:URLSearchParams)=>Promise<Response>)=>Promise<Response>
   clientIp?: string

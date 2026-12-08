@@ -1,6 +1,7 @@
 import {label, realWorld as realWorldState, setWind, type Weather} from '../look/time'
 import {getPlayMode, onPlayMode} from '../game/play-mode'
 import {onWorldClock, worldSnapshot} from '../global-time'
+import {locateRegion, regionWeather, startWorldWeather} from '../world-weather'
 import {onPrefs, prefs, setPrefs} from './prefs'
 import {guilinHour, createGuilinWeather, precipAt, windLabel, pickDistrict, fetchZones,
   type RealWeather, type ZoneWeather} from '../look/real-world'
@@ -65,6 +66,7 @@ export function skyClock(params:URLSearchParams, getPlayer?: () => {x:number; z:
   const capturePinned = explicitTime !== null || params.get('flow') === '0' || harness || (weatherPinValid && !worldtime)
   const requested = Number(explicitTime ?? 10), start = Number.isFinite(requested) ? requested : 10
   const initial = worldSnapshot()
+  startWorldWeather()
 
   // Internal state; `clock.hour` is an accessor so a bare `clock.hour = h` (many harnesses do this)
   // stays pinned instead of being yanked back to the world hour on the next frame.
@@ -424,14 +426,18 @@ export function skyClock(params:URLSearchParams, getPlayer?: () => {x:number; z:
         // because its frames are long — IDOK-502 review), then pull toward the 全服 hour with a gain
         // based on a cap, so a stall can sweep fast but never apply the whole gap in one frame.
         const next = worldSnapshot()
+        // 联机：天气以服务端下发的所在区县真实天气为准（world-weather.ts）；没拉到就用全服确定性天气。
+        const player = locked() ? getPlayer?.() ?? null : null
+        if (player) locateRegion(player.x, player.z)
+        const nextWeather = (locked() ? regionWeather()?.category : null) ?? next.weather
         hour = (hour + dt*clock.rate) % 24
         let delta = ((next.hour - hour) % 24 + 24) % 24
         if(delta > 12) delta -= 24
         const gain = Math.min(MAX_GAIN, dt/CATCH_UP_S)
         hour = (hour + delta*gain + 24) % 24
         if(!weatherPinned) {
-          if(weather !== next.weather) blendMs = WORLD_BLEND_MS
-          weather = next.weather
+          if(weather !== nextWeather) blendMs = WORLD_BLEND_MS
+          weather = nextWeather
         } else blendMs = MANUAL_BLEND_MS
         flowing = true
         // IDOK-502 review: only touch the DOM when the visible text actually changed — `tick` runs per

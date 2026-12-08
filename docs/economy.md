@@ -2,7 +2,7 @@
 
 > 状态：现行
 > 负责范围：钱、物品所有权、任务奖励、成就奖励由谁裁定，结算规则、结算接口和金额流水
-> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`server/economy-catalog.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`、`scripts/test-economy-authority.mjs`
+> 代码入口：`lib/economy.ts`、`server/economy.mjs`、`lib/cloud-save.ts`、`server/helicopter.mjs`、`server/ownership.mjs`、`server/economy-catalog.mjs`、`web/src/game/economy-sync.ts`、`web/src/game/cloud-session.ts`、`server/economy-stats.mjs`、`web/src/admin-economy.ts`、`deploy/postgres/040-economy.sql`、`deploy/postgres/042-ledger-reject-detail.sql`、`scripts/test-economy.mjs`、`scripts/test-wallet.mjs`、`scripts/test-economy-server.mjs`、`scripts/test-economy-authority.mjs`
 > 最后核对：2026-12-07
 
 网上桂林的钱由服务端说了算：客户端照常本地记账保证手感，但只"报告行为"，服务端按规则裁定后入账，云存档里的余额以服务端钱包为准。本文档给改动经济、商店、任务奖励、成就的开发者用。
@@ -52,7 +52,7 @@ sequenceDiagram
 | `delta` | 整数，元 | 正数入账、负数扣款，不能为 0 |
 | `refId` | string | `来源:引用`，如 `mission_delivery:noodle-01`、`fishing:sale`、`outfit_item:hat-01` |
 | `at` | 整数，毫秒 | 客户端记账时间，允许比服务端早 7 天、晚 5 分钟 |
-| `evidence` | `{startedAt, finishedAt}`，毫秒；`ids`：成就 id 列表 | 任务奖励必填；成就奖励带这一笔领的成就 id（1–200 个） |
+| `evidence` | `{startedAt, finishedAt}`，毫秒；`ids`：成就 id 列表；`world`：联机时辰/天气见证 `[{id, ms, r?, w?}]` | 任务奖励必填；成就奖励带这一笔领的成就 id（1–200 个）；依赖时辰/天气的成就在联机达成时带见证（≤64 条，见 [全服统一时间](world-time.md)「联机反作弊」） |
 
 服务端专用种类：`opening`（期初余额）、`adjust`（管理员调整）、`reversal`（冲正）。历史流水里还有 `guest_merge`（游客合并，IDOK-1117 已删除，已有记录保留不回滚，后台照常显示），新流水不再产生。
 
@@ -82,6 +82,7 @@ sequenceDiagram
   "每天"按北京时间自然日（`shanghaiDay`）。不在表里的正数来源一律拒绝（`UNKNOWN_SOURCE`）。新玩法要发钱，先在这张表或任务表里登记。
 
   - `cards` 是封顶规则（`clamp`）：超过单笔或当天剩余额度时按上限入账，不整笔拒收；客户端一局输赢也按 ±5000 封顶（`web/src/cards/save-block.ts` `capCardsDelta`），赢输对称。
+  - 额外核对（`guards`）：`server/economy.mjs` 的 `economyStore({guards})` 在规则判定通过后再逐个调用；返回 `{code, detail}` 就拒绝并记进 `player_ledger_rejects`（`042-ledger-reject-detail.sql` 加的 `detail` 列，没跑迁移时只记拒绝码）；guard 抛错按放行处理。线上由私有仓库的 `server/economy-guards.mjs` 提供（时辰/天气见证核对，拒绝码 `WORLD_*`）。
   - `achievement`：服务端有成就目录时，按 `evidence.ids`（或单领时 refId 里的 id）核对：id 必须在目录里且不重复（否则 `UNKNOWN_SOURCE`），金额不超过这些成就奖励之和（`OVER_TX_CAP`），任何一个已领过（单领 refId 或一键领取流水 `note` 里的 `ids:`）就拒绝（`ALREADY_CLAIMED`）。旧版一键领取（`achievement:batch:<n>` 不带 id）只按上表封顶。客户端一键领取按 20000 元一批分笔提交；服务端拒绝（除 `ALREADY_CLAIMED`）后客户端收到 `glol:economy-rejected` 事件，撤回这些成就的「已领取」，可以重领。
   - `spot_bounty`：服务端有景点表（`web/src/play/spots.ts`）时，打卡点 id 不在表里拒绝（`UNKNOWN_SOURCE`）。
   - 奶茶打工、交通执勤的客户端单笔封顶与上表一致，结一次后至少隔 1 分钟才能再上岗（奶茶「休班中」，执勤提示「刚交过差」），避免下一笔被 `TOO_SOON` 拒收。
