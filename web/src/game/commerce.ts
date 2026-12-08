@@ -1095,6 +1095,47 @@ export function unlockSharedEbike(req: {sessionKey: string; feeYuan?: number}): 
   }
 }
 
+export const CAR_RENTAL_FEE_YUAN = 8
+const carRentalInFlight = new Set<string>()
+
+/**
+ * Charges the roadside car rental (default ¥8) before the player drives a parked street car away. One payment per
+ * rental session (`sessionKey`): getting out and back into the same car is free. Never free, never negative.
+ */
+export function rentRoadsideCar(req: {sessionKey: string; feeYuan?: number}): SharedEbikeUnlockResult {
+  const rawFee = typeof req.feeYuan === 'number' && Number.isFinite(req.feeYuan) ? req.feeYuan : CAR_RENTAL_FEE_YUAN
+  const feeYuan = Math.max(1, Math.round(rawFee))
+  const key = `car_rental:${req.sessionKey}`
+  const snap = getActiveSaveSnapshot()
+  const fail = (code: SharedEbikeUnlockResult['code'], balanceAfter: number, message: string): SharedEbikeUnlockResult => ({
+    ok: false,
+    code,
+    charged: 0,
+    balanceAfter,
+    feeYuan,
+    deficitYuan: code === 'INSUFFICIENT_FUNDS' ? Math.max(0, feeYuan - balanceAfter) : 0,
+    message,
+  })
+  const broke = `余额不足（租车需 ¥${feeYuan}），去送米粉/跑腿赚钱，或者坐公交、骑共享电动车吧`
+  if (findIdempotentTx(snap, key)) {
+    return {ok: true, code: 'IDEMPOTENT_REPLAY', charged: 0, balanceAfter: snap.money, feeYuan, deficitYuan: 0, message: ''}
+  }
+  if (carRentalInFlight.has(key)) return fail('FAILED', snap.money, '正在办理租车，请稍候')
+  if (snap.money < feeYuan) return fail('INSUFFICIENT_FUNDS', snap.money, broke)
+  carRentalInFlight.add(key)
+  try {
+    const res = applyFine({amount: feeYuan, reason: 'car_rental', idempotencyKey: key})
+    if (!res.ok || res.charged < feeYuan) {
+      return res.balanceAfter < feeYuan
+        ? fail('INSUFFICIENT_FUNDS', res.balanceAfter, broke)
+        : fail('FAILED', res.balanceAfter, '租车失败，请稍后重试')
+    }
+    return {ok: true, code: 'OK', charged: res.charged, balanceAfter: res.balanceAfter, feeYuan, deficitYuan: 0, message: ''}
+  } finally {
+    carRentalInFlight.delete(key)
+  }
+}
+
 export interface SharedEbikeCompensationResult {
   ok: boolean
   code: 'OK' | 'ALREADY_CLAIMED' | 'COOLDOWN' | 'DAILY_CAP' | 'INVALID_KEY' | 'INVALID_AMOUNT' | 'IN_FLIGHT' | 'PERSIST_FAILED'

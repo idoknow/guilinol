@@ -59,6 +59,7 @@ export function createGameDebugProbe(extra?: {missions?: Record<string, unknown>
       computeMissionPayout: commerce.computeMissionPayout,
       settleMissionReward: commerce.settleMissionReward,
       unlockSharedEbike: commerce.unlockSharedEbike,
+      rentRoadsideCar: commerce.rentRoadsideCar,
       canCreditSharedEbikeCompensation: commerce.canCreditSharedEbikeCompensation,
       creditSharedEbikeCompensation: commerce.creditSharedEbikeCompensation,
       chargeSharedRideFee: commerce.chargeSharedRideFee,

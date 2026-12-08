@@ -16,6 +16,7 @@
 
 import {hits, isDutyScopeActive} from '../input/keymap'
 import {isGlobalHotkeyBlocked} from './input-guard'
+import {CAR_RENTAL_FEE_YUAN} from './car-rental'
 
 export type InteractionActionKind =
   | 'none'
@@ -268,11 +269,13 @@ export function resolveInteraction(ctx: InteractionContext): InteractionDecision
   // Priority 5: On foot near mountable vehicle (healthy vehicle always takes precedence over damaged)
   if (ctx.nearVehicle && !ctx.nearVehicle.damaged) {
     const v = ctx.nearVehicle
-    // In Solo economy mode, rentable shared e-bikes clearly display the ¥2 unlock fee;
-    // Tour mode (no wallet) and personal/bicycle/car keep their original concise prompts.
+    // In Solo economy mode, rentable shared e-bikes clearly display the ¥2 unlock fee and street cars the ¥8 rental
+    // (`alreadyUnlocked` = rented by us / not a rental car); Tour mode (no wallet) keeps the concise prompts.
     const label =
       v.kind === 'car'
-        ? '开车'
+        ? ctx.soloEnabled && !v.alreadyUnlocked
+          ? `租车开走（¥${CAR_RENTAL_FEE_YUAN}）`
+          : '开车'
         : v.kind === 'bicycle'
           ? '骑单车'
           : v.foreign
