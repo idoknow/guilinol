@@ -30,6 +30,7 @@ import {createWeatherService, createZoneService, zonesPayload} from './weather.m
 import {trafficAdmin} from './traffic-admin.mjs'
 import {createWorldWeather, loadWeatherRegions} from './world-weather.mjs'
 import {worldAdmin} from './world-admin.mjs'
+import {createMcpRoute} from './mcp.mjs'
 
 crypto.subtle.timingSafeEqual = (left,right) => left.byteLength===right.byteLength && timingSafeEqual(left,right)
 // 连接/查询都有上限：卡住的查询不能长期占着 5 连接的池子
@@ -204,12 +205,27 @@ async function enableEconomy(){
 if(!await enableEconomy()){const retry=setInterval(()=>void enableEconomy().then(ok=>{if(ok)clearInterval(retry)}),60000);retry.unref()}
 const online = presence(pool)
 const mpOnline = mpPresence()
+// MCP 的 site_stats 要复用同一份在线口径，别在工具里另算一套。
+const mcpRoute = createMcpRoute({
+  pool,
+  live: async () => {
+    const [n, mp] = await Promise.all([online(), mpOnline()])
+    return {online: n, mp}
+  },
+  // 大屏有 5 秒进程内缓存，MCP 改完必须立刻失效，否则广场上要等一轮才变。
+  invalidateScreen: () => {
+    screenCache = {at: 0, value: null}
+  },
+})
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json','cache-control':'no-store'}})
 const weatherService=createWeatherService()
 
 const apiFetch=async (request,serverEnv) => {
   const url = new URL(request.url)
+  // MCP 服务（IDOK 反馈/数据/设置）：挂在站点根路径 /mcp，不走 /api 前缀，
+  // 因此必须放在下面的 /api/ 判定之前，否则会被当成静态文件 404。
+  if (url.pathname === '/mcp') return mcpRoute(request)
   if (!url.pathname.startsWith('/api/')) return new Response(null,{status:404})
   if(url.pathname==='/api/smoke')return request.method==='GET'?json(await readSmoke()):json({error:'method'},405)
   if(url.pathname==='/api/square-screen')return request.method==='GET'?json(await readScreen()):json({error:'method'},405)
