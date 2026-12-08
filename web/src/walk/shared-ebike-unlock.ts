@@ -80,6 +80,215 @@ export interface SharedEbikeUnlockHooks {
 }
 
 export const SHARED_EBIKE_V1_DEFAULT_FEE_YUAN = 2
+/** Horizontal distance (m) beyond which the player counts as away from their unlocked shared e-bike. */
+export const SHARED_EBIKE_OCCUPANCY_AWAY_RADIUS_M = 15
+/** Continuous seconds spent beyond `SHARED_EBIKE_OCCUPANCY_AWAY_RADIUS_M` before occupancy is released. */
+export const SHARED_EBIKE_OCCUPANCY_AWAY_GRACE_SEC = 30
+/** Continuous seconds spent off-bike (even nearby) before occupancy is automatically released. */
+export const SHARED_EBIKE_OCCUPANCY_IDLE_TIMEOUT_SEC = 180
+
+export interface SharedEbikeOccupancyConfig {
+  awayRadiusM: number
+  awayGraceSec: number
+  idleTimeoutSec: number
+}
+
+export const DEFAULT_SHARED_EBIKE_OCCUPANCY_CONFIG: Readonly<SharedEbikeOccupancyConfig> = {
+  awayRadiusM: SHARED_EBIKE_OCCUPANCY_AWAY_RADIUS_M,
+  awayGraceSec: SHARED_EBIKE_OCCUPANCY_AWAY_GRACE_SEC,
+  idleTimeoutSec: SHARED_EBIKE_OCCUPANCY_IDLE_TIMEOUT_SEC,
+}
+
+export interface SharedEbikeOccupancyTarget {
+  userData: Record<string, unknown>
+}
+
+export interface SharedEbikeOccupancySession<T extends SharedEbikeOccupancyTarget = SharedEbikeOccupancyTarget> {
+  sessionKey: string
+  bikeId: string
+  target: T | null
+  decorId?: string
+  mounted: boolean
+  awayElapsedSec: number
+  dismountedElapsedSec: number
+}
+
+export type SharedEbikeReleaseReason =
+  | 'switch_vehicle'
+  | 'away_timeout'
+  | 'idle_timeout'
+  | 'damaged'
+  | 'taken_by_peer'
+  | 'forced_reset'
+  | 'invalid_target'
+
+export interface SharedEbikeOccupancyStepInput {
+  dt: number
+  mounted: boolean
+  distanceM: number
+  takenByPeer?: boolean
+  soloEnabled: boolean
+}
+
+export interface SharedEbikeOccupancyStepResult {
+  released: boolean
+  reason: SharedEbikeReleaseReason | null
+}
+
+export interface SharedEbikeOccupancyController<T extends SharedEbikeOccupancyTarget = SharedEbikeOccupancyTarget> {
+  getSession(): Readonly<SharedEbikeOccupancySession<T>> | null
+  matches(target: T | null | undefined): boolean
+  claim(params: {sessionKey: string; bikeId: string; target: T; decorId?: string; soloEnabled: boolean}): void
+  rebindTarget(target: T): void
+  markMounted(target?: T): void
+  markDismounted(target?: T): void
+  touchTarget(target?: T): void
+  release(soloEnabled: boolean, reason: SharedEbikeReleaseReason): boolean
+  step(input: SharedEbikeOccupancyStepInput): SharedEbikeOccupancyStepResult
+}
+
+/**
+ * Tracks single-bike occupancy for a paid shared e-bike session.
+ *
+ * Occupancy survives dismounting, kickstand tip-overs, non-fatal crashes, and pickup
+ * mesh<->marker conversions, and is only released when:
+ *  - the player switches to another vehicle (`claim` with a new sessionKey or explicit `release`),
+ *  - the player stays beyond `awayRadiusM` continuously for `awayGraceSec`,
+ *  - the player remains off-bike continuously for `idleTimeoutSec`,
+ *  - the bike is damaged, taken by a multiplayer peer, or force-reset (leaving walk mode).
+ */
+export function createSharedEbikeOccupancy<T extends SharedEbikeOccupancyTarget = SharedEbikeOccupancyTarget>(
+  options?: Partial<SharedEbikeOccupancyConfig>,
+): SharedEbikeOccupancyController<T> {
+  const cfg: SharedEbikeOccupancyConfig = {
+    ...DEFAULT_SHARED_EBIKE_OCCUPANCY_CONFIG,
+    ...options,
+  }
+  let session: SharedEbikeOccupancySession<T> | null = null
+
+  function matches(target: T | null | undefined): boolean {
+    if (!target || !session) return false
+    return (
+      session.target === target ||
+      (typeof target.userData.sharedUnlockSession === 'string' &&
+        target.userData.sharedUnlockSession === session.sessionKey)
+    )
+  }
+
+  function release(soloEnabled: boolean, _reason: SharedEbikeReleaseReason): boolean {
+    if (!session) return false
+    const prev = session
+    session = null
+    if (prev.target?.userData) delete prev.target.userData.sharedUnlockSession
+    requestSharedEbikeReturn({
+      bikeId: prev.bikeId,
+      sessionKey: prev.sessionKey,
+      soloEnabled,
+    })
+    return true
+  }
+
+  function claim(params: {sessionKey: string; bikeId: string; target: T; decorId?: string; soloEnabled: boolean}): void {
+    if (session && session.sessionKey !== params.sessionKey) {
+      release(params.soloEnabled, 'switch_vehicle')
+    }
+    params.target.userData.sharedUnlockSession = params.sessionKey
+    session = {
+      sessionKey: params.sessionKey,
+      bikeId: params.bikeId,
+      target: params.target,
+      decorId: params.decorId,
+      mounted: true,
+      awayElapsedSec: 0,
+      dismountedElapsedSec: 0,
+    }
+  }
+
+  function rebindTarget(target: T): void {
+    if (!session) return
+    if (session.target === target || target.userData.sharedUnlockSession === session.sessionKey) {
+      session.target = target
+      target.userData.sharedUnlockSession = session.sessionKey
+    }
+  }
+
+  function markMounted(target?: T): void {
+    if (!session) return
+    if (target) {
+      session.target = target
+      target.userData.sharedUnlockSession = session.sessionKey
+    }
+    session.mounted = true
+    session.awayElapsedSec = 0
+    session.dismountedElapsedSec = 0
+  }
+
+  function markDismounted(target?: T): void {
+    if (!session) return
+    if (target && !matches(target)) return
+    if (target) {
+      session.target = target
+      target.userData.sharedUnlockSession = session.sessionKey
+    }
+    session.mounted = false
+    session.awayElapsedSec = 0
+    session.dismountedElapsedSec = 0
+  }
+
+  function touchTarget(target?: T): void {
+    if (!session) return
+    if (target && !matches(target)) return
+    session.awayElapsedSec = 0
+    session.dismountedElapsedSec = 0
+  }
+
+  function step(input: SharedEbikeOccupancyStepInput): SharedEbikeOccupancyStepResult {
+    if (!session) return {released: false, reason: null}
+    if (input.mounted) {
+      session.mounted = true
+      session.awayElapsedSec = 0
+      session.dismountedElapsedSec = 0
+      return {released: false, reason: null}
+    }
+    session.mounted = false
+    if (input.takenByPeer) {
+      release(input.soloEnabled, 'taken_by_peer')
+      return {released: true, reason: 'taken_by_peer'}
+    }
+    if (!Number.isFinite(input.distanceM)) {
+      release(input.soloEnabled, 'invalid_target')
+      return {released: true, reason: 'invalid_target'}
+    }
+    const cdt = Number.isFinite(input.dt) ? Math.min(0.12, Math.max(0, input.dt)) : 0
+    session.dismountedElapsedSec += cdt
+    if (input.distanceM > cfg.awayRadiusM) {
+      session.awayElapsedSec += cdt
+    } else {
+      session.awayElapsedSec = 0
+    }
+    if (session.awayElapsedSec + 1e-6 >= cfg.awayGraceSec) {
+      release(input.soloEnabled, 'away_timeout')
+      return {released: true, reason: 'away_timeout'}
+    }
+    if (session.dismountedElapsedSec + 1e-6 >= cfg.idleTimeoutSec) {
+      release(input.soloEnabled, 'idle_timeout')
+      return {released: true, reason: 'idle_timeout'}
+    }
+    return {released: false, reason: null}
+  }
+
+  return {
+    getSession: () => session,
+    matches,
+    claim,
+    rebindTarget,
+    markMounted,
+    markDismounted,
+    touchTarget,
+    release,
+    step,
+  }
+}
 
 let customHooks: SharedEbikeUnlockHooks = {}
 

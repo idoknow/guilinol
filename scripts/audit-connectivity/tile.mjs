@@ -700,7 +700,9 @@ export function analyzeTile(tile, buffer, ctx) {
             }
           }
           if (!inside || (!WALK_KINDS.has(inside.tag) && inside.tag !== 2 && inside.tag !== 7)) continue
-          const sy = inside.y
+          // the surface height at the edge itself (a surface rising inwards must not count as a drop at the edge)
+          const atEdge = top.at(x - nx * 0.02, z - nz * 0.02, []).find(h => h.tag === inside.tag)
+          const sy = atEdge ? Math.min(atEdge.y, inside.y) : inside.y
           if (inTunnel(x, z)) {
             excluded.tunnel++
             continue

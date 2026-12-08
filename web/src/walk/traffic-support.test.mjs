@@ -71,3 +71,34 @@ test('busSupportAt takes a bridge deck within BUS_DECK_REACH and keeps surface r
   const inUnderpass = column({deck: [161.15], road: [148.05], ground: [153.5]})
   assert.equal(inUnderpass.busSupportAt(0, 0, 148.05).y, 148.05)
 })
+
+// IDOK-1110: measured at 解放桥头 (-21.7, 83.4) on a 40x40 m grid. The bridge model's riverside landmark tread lies
+// 0.55 m under the carriageway; every vehicle sampler used to take it and sank the car into the road.
+test('IDOK-1110 bridge head: all four vehicle samplers take the carriageway over the landmark tread under it', () => {
+  const s = column({road: [151.26], landmark: [150.71], ground: [151.1]})
+  assert.equal(s.supportAt(0, 0, 151.26).y, 151.26)
+  assert.equal(s.carSupportAt(0, 0, 151.26).y, 151.26)
+  assert.equal(s.trafficSupportAt(0, 0, 151.26).y, 151.26)
+  assert.equal(s.busSupportAt(0, 0, 151.26).y, 151.26)
+  assert.equal(s.carTreadAt(0, 0, 151.26).y, 151.26)
+})
+
+test('IDOK-1110 worst bridge-head spot (-17.7, 79.4): a 0.744 m tread under the road is still not taken', () => {
+  const s = column({road: [151.379], landmark: [150.634], ground: [151.2]})
+  assert.equal(s.carSupportAt(0, 0, 151.379).y, 151.379)
+  assert.equal(s.trafficSupportAt(0, 0, 151.379).y, 151.379)
+  assert.equal(s.busSupportAt(0, 0, 151.379).y, 151.379)
+  assert.equal(s.carTreadAt(0, 0, 151.379).y, 151.379)
+})
+
+test('IDOK-1110: a deck below the carriageway does not drag a car down either', () => {
+  const s = column({road: [151.26], deck: [150.9], ground: [151.1]})
+  assert.equal(s.carSupportAt(0, 0, 151.26).y, 151.26)
+  assert.equal(s.trafficSupportAt(0, 0, 151.26).y, 151.26)
+})
+
+test('IDOK-1110 keeps IDOK-883: a deck the car really drives on still beats the road far below it', () => {
+  const s = column({deck: [158.0], road: [153.5], ground: [153.5]})
+  assert.equal(s.carSupportAt(0, 0, 157.8).y, 158.0)
+  assert.equal(s.trafficSupportAt(0, 0, 157.8).y, 158.0)
+})

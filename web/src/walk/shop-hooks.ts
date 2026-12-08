@@ -1,7 +1,8 @@
 // Walker: shop hint rings, showroom bikes, shop/garage/wardrobe overlay and its camera, free test rides (moved from walk/index.ts, IDOK-1128).
 import {listShops} from '../game/shops'
 import * as THREE from 'three'
-import {vehicleModel} from './vehicle-model'
+import {ebikeBodyStyleFor, vehicleModel} from './vehicle-model'
+import {twoWheelModelFor} from './two-wheel-models'
 import {KICKSTAND_REST_ROLL_RAD, createInitialTwoWheelOpState} from './ebike-state-coupling'
 import {getState as getGameState, onEvent as onGameEvent} from '../game/state'
 import {knockdown} from './knockdown'
@@ -332,6 +333,11 @@ export function mountOverlay(ctx: WalkCtx, mountShopOverlay: typeof import('../u
       const paintIdx = preview.modelId === 'lijiang_light' ? 0 : preview.modelId === 'city_range' ? 2 : 3
       ctx.shopEbikeShowcaseRig.setVehicleType('normal', paintIdx)
       ctx.shopEbikeShowcaseRig.applyMods(preview.visual, paintIdx)
+      const style = ebikeBodyStyleFor(paintIdx, false, preview.modelId)
+      ctx.shopEbikeShowcaseRig.setBodyStyle(
+        style,
+        twoWheelModelFor(style, false, ctx.SHOWROOM_SIGNATURES[preview.modelId]?.modelId),
+      )
       ctx.syncShopShowcaseBike()
     },
     onStageTabChange(tab) {

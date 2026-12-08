@@ -19,6 +19,7 @@ import type {ActiveTestRideState} from '../game/state'
 import type R from '@dimforge/rapier3d-compat'
 import type {CameraPass} from './walker-types'
 import type {VehicleRideControlInput} from '../ui/vehicle-controls'
+import {ebikeBodyStyleFor, type TwoWheelStyle} from './vehicle-model'
 import type {WalkCtx} from './walker-ctx'
 
 export function watchTestRide(ctx: WalkCtx, activeTr: ActiveTestRideState | null, start: R.Vector, dt: number) {
@@ -248,6 +249,16 @@ export function mountBike(ctx: WalkCtx, bikeSpeed: number): number {
       ctx.ebikeRig.root.visible = true
       ctx.ebikeRig.setVehicleType(vType, paint)
       ctx.ebikeRig.applyMods(visualMods ?? ctx.ebikeFx.customMods ?? ctx.ebikeFx.modPreset, paint)
+      // IDOK-1042: ridden body matches the parked one (shared → national-standard e-bike, personal → by model, street → by paint).
+      const parkedStyle = ctx.mountedStaticBike?.userData.bodyStyle as TwoWheelStyle | undefined
+      const riddenStyle =
+        vType === 'shared'
+          ? 'ebike'
+          : ctx.rides.bikeModelId
+            ? ebikeBodyStyleFor(paint, false, ctx.rides.bikeModelId)
+            : (parkedStyle ?? ebikeBodyStyleFor(paint))
+      const personalModel = ctx.rides.bikeModelId ? ctx.SHOWROOM_SIGNATURES[ctx.rides.bikeModelId]?.modelId : undefined
+      ctx.ebikeRig.setBodyStyle(riddenStyle, vType === 'shared' ? undefined : personalModel)
     } else {
       ctx.ebikeRig.root.visible = false
       ctx.bicycleRig.root.visible = true
