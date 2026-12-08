@@ -15,6 +15,18 @@ function setup() {
   return { look, turns, leave: () => { inside = false } }
 }
 
+// IDOK-1134: lockCursor now consults the shared pointer-lock guard, so the fake document must answer the
+// overlay scan. `open` simulates a modal (pause mask) being up; the guard matches it by selector string.
+function lockDoc(open) {
+  const sel = '.pause-mask:not([hidden])'
+  return {
+    pointerLockElement: null,
+    body: { dataset: {}, hasAttribute: () => false },
+    querySelector: s => (open && s.split(',').includes(sel) ? {} : null),
+    querySelectorAll: s => (open && s.split(',').includes(sel) ? [{}] : []),
+  }
+}
+
 test('IDOK-610: presses on the stick and HUD buttons reach them and never turn the view', () => {
   const { look, turns } = setup()
   for (const tagName of ['DIV', 'BUTTON', 'SPAN']) {
@@ -63,7 +75,7 @@ test('mouse drags at 1:1, and nothing happens on the street', () => {
 })
 
 test('desktop: a click on the scene locks the cursor, and locked moves turn the view', () => {
-  const doc = { pointerLockElement: null, body: { dataset: {} } }
+  const doc = lockDoc(false)
   const prev = globalThis.document
   globalThis.document = doc
   try {
@@ -86,6 +98,30 @@ test('desktop: a click on the scene locks the cursor, and locked moves turn the 
     assert.deepEqual(turns, [[5, 2]], 'locked: no button held, movementX/Y')
     look.down(ev({ pointerType: 'mouse', target: canvas }))
     assert.equal(asked, 1, 'already locked')
+  } finally {
+    globalThis.document = prev
+  }
+})
+
+// IDOK-1134：室内（机场到达厅 / 小香港 / 十字街）与街头共用锁定守卫 —— 弹层开着时鼠标点击不抢锁，
+// 关掉弹层后同一次点击流程恢复锁定。玩家反馈正是在机场到达厅室内开地图 / 确认框后无法再进视角。
+test('IDOK-1134: indoors an open overlay keeps the cursor free, closing it restores the lock', () => {
+  const doc = lockDoc(true)
+  const prev = globalThis.document
+  globalThis.document = doc
+  try {
+    const { look } = setup()
+    let asked = 0
+    const canvas = { tagName: 'CANVAS', requestPointerLock: () => { asked++; doc.pointerLockElement = canvas; return Promise.resolve() } }
+    look.down(ev({ pointerType: 'mouse', target: canvas }))
+    look.up(ev({}))
+    assert.equal(asked, 0, 'open pause mask: no lock grab indoors')
+    // 关掉弹层（选择器不再命中）后，下一次点击恢复锁定。
+    doc.querySelector = () => null
+    doc.querySelectorAll = () => []
+    look.down(ev({ pointerType: 'mouse', target: canvas }))
+    look.up(ev({}))
+    assert.equal(asked, 1, 'overlay closed: lock returns')
   } finally {
     globalThis.document = prev
   }

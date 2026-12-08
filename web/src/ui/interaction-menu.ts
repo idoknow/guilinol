@@ -269,6 +269,9 @@ export function openInteractionMenu() {
   stack.push({title: '快捷互动菜单', getEntries: rootEntries, index: 0})
   root.hidden = false
   document.body.dataset.interactionMenu = '1'
+  // IDOK-1134: the menu keeps movement free (interaction-menu.css) but needs a visible cursor to click its
+  // rows, so hand the lock back here instead of registering .im-menu as a movement-blocking modal.
+  document.exitPointerLock?.()
   render()
 }
 

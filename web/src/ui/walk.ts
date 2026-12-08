@@ -4,7 +4,7 @@ import './vehicle-controls.css'
 import {walkConfig as cfg} from '../walk/config'
 import type {CarDynamicTelemetry} from '../walk/car'
 import type {EbikeTelemetrySnapshot} from '../walk/ebike-fx'
-import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isOnlyMapOpen, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
+import {isGlobalHotkeyBlocked, isIndoorSceneActive, isModalOrOverlayOpen, isMouseClickRetry, isOnlyMapOpen, isPointerLockBlocked, isTextInputTarget, isTouchInControlZone, shouldAdminFeedbackClaimKeyPFromDom} from '../walk/input-guard'
 import {hits, type Action} from '../input/keymap'
 import {shouldSuppressRideGearKey} from '../traffic-duty/duty-keys'
 import {rideSoundMuted, setRideSoundMuted} from '../walk/ride-sound-pref'
@@ -111,7 +111,7 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   let parkTogglePulse=false, kickstandTogglePulse=false, headlightCyclePulse=false
   let turnLeftPulse=false, turnRightPulse=false, hazardPulse=false, cruisePulse=false
   const touches=new Map<number,{x:number,y:number}>()
-  let mouseDown=false, lastMouse={x:0,y:0}, pinchDist=0
+  let mouseDown=false, lastMouse={x:0,y:0}, pinchDist=0, lastDownMouse=false
 
   function resetRideTouchControls(preserveRecover=false){
     wheelieTouch=false;wheeliePointer=-1;btnWheelie.classList.remove('on')
@@ -438,12 +438,12 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
     if((event.code!=='AltLeft'&&event.code!=='AltRight')||event.repeat||!active())return
     event.preventDefault()
     if(document.pointerLockElement===canvas)document.exitPointerLock?.()
-    else if(document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen(document,{ignoreIndoor:true}))(canvas.requestPointerLock() as unknown as Promise<void>|undefined)?.catch?.(()=>{})
+    else if(document.body.dataset.photo!=='on'&&!isPointerLockBlocked(document))(canvas.requestPointerLock() as unknown as Promise<void>|undefined)?.catch?.(()=>{})
   })
   window.addEventListener('keyup',event=>{if(event.code==='AltLeft'||event.code==='AltRight')event.preventDefault()})
   /** Hand the cursor back whenever a menu, dialog or photo mode needs it. */
   function releaseLockIfBlocked(){
-    if(document.pointerLockElement===canvas&&(isModalOrOverlayOpen(document,{ignoreIndoor:true})||document.body.dataset.photo==='on'))document.exitPointerLock?.()
+    if(document.pointerLockElement===canvas&&(isPointerLockBlocked(document)||document.body.dataset.photo==='on'))document.exitPointerLock?.()
   }
   // Watch on a timer while locked (rAF can stall when the walker is held, e.g. photo mode).
   let lockWatch=0
@@ -471,10 +471,11 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
       // IDOK-150: desktop mouse-look. Solo mode starts straight in walk, so the lock that the tour
       // flight controls used to grab never happens — request it here. Photo mode keeps drag-to-look
       // (its shutter/filters need a free cursor); drag stays as the fallback if the lock is refused.
-      if(event.button===0&&document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen(document,{ignoreIndoor:true})&&document.pointerLockElement!==canvas)
+      if(event.button===0&&document.body.dataset.photo!=='on'&&!isPointerLockBlocked(document)&&document.pointerLockElement!==canvas)
         (canvas.requestPointerLock() as unknown as Promise<void>|undefined)?.catch?.(()=>{})
-      mouseDown=true;lastMouse={x:event.clientX,y:event.clientY};safeCapture(canvas,event.pointerId)
+      mouseDown=true;lastDownMouse=true;lastMouse={x:event.clientX,y:event.clientY};safeCapture(canvas,event.pointerId)
     }else{
+      lastDownMouse=false
       if(isTouchInControlZone({
         clientX:event.clientX,clientY:event.clientY,innerWidth,innerHeight,
         panelVisible:!panel.hidden,photoOn:document.body.dataset.photo==='on',
@@ -487,10 +488,11 @@ const held=(action:Action)=>{let on=false;keys.forEach(code=>{if(!on&&hits(code,
   })
   // IDOK-1134: right after a menu / Esc exits the lock, the browser can refuse the pointerdown request
   // (activation / cooldown check) and the rejection is swallowed. Retry on the same gesture's click so the
-  // player re-enters mouse-look with one click instead of staying stuck until a later click.
+  // player re-enters mouse-look with one click instead of staying stuck until a later click. Mouse only:
+  // touch / stylus taps also report button 0 and must never grab the lock.
   canvas.addEventListener('click',event=>{
-    if(!active()||event.button!==0)return
-    if(document.body.dataset.photo!=='on'&&!isModalOrOverlayOpen(document,{ignoreIndoor:true})&&document.pointerLockElement!==canvas)
+    if(!active()||!isMouseClickRetry(event,lastDownMouse,touchUi()))return
+    if(document.body.dataset.photo!=='on'&&!isPointerLockBlocked(document)&&document.pointerLockElement!==canvas)
       (canvas.requestPointerLock() as unknown as Promise<void>|undefined)?.catch?.(()=>{})
   })
   canvas.addEventListener('pointermove',event=>{

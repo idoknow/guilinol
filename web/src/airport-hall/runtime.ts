@@ -6,6 +6,7 @@ import { createHallGuidePath } from './guide-path.ts'
 import type { HallXZ } from './frame.ts'
 import { createHallScene, type HallScene } from './scene.ts'
 import { STICK_RUN_MAG, createIndoorLook, thumbStick } from '../lib/indoor-touch.ts'
+import { isModalOrOverlayOpen } from '../walk/input-guard.ts'
 import { isRendererContextLost, warmShaders } from '../shader-warmup.ts'
 import { XXG_CROWD_MAX, XXG_CROWD_MAX_TOUCH, createXxgCrowd, type XxgCrowd, type XxgCrowdAgent } from '../xiaoxianggang/runtime/crowd.ts'
 import { createXxgCrowdFigures, type XxgCrowdFigures } from '../xiaoxianggang/runtime/crowd-figures.ts'
@@ -69,7 +70,9 @@ function editable(target: EventTarget | null): boolean {
 
 function overlayOpen(): boolean {
   const b = typeof document !== 'undefined' ? document.body : null
-  return !!b && (b.hasAttribute('data-home') || b.dataset?.photo === 'on' || b.hasAttribute('data-photo'))
+  // IDOK-1134: an open menu / map / dialog indoors must keep the cursor free and the hall HUD unblocked,
+  // exactly as on the street; ignoreIndoor so the hall's own active flag never blocks itself.
+  return !!b && (b.hasAttribute('data-home') || b.dataset?.photo === 'on' || b.hasAttribute('data-photo') || isModalOrOverlayOpen(document, {ignoreIndoor: true}))
 }
 
 /** The crowd module reads an xiaoxianggang-shaped layout: lanes as corridors, our columns, no shops or exits. */

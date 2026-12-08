@@ -14,7 +14,11 @@
  */
 
 const TEXT_INPUT_SELECTOR = 'input,textarea,select,[contenteditable]'
-const BASE_MODAL_OVERLAY_SELECTOR = 'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.im-menu:not([hidden]),.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-panel:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.gp-claim'
+// IDOK-1134: the M interaction menu (.im-menu) is deliberately NOT a modal here — interaction-menu.css promises it
+// neither pauses the scene nor locks movement, so it must stay out of this selector (it releases the pointer lock
+// explicitly on open instead). .cards-root carries the hidden toggle (cards/index.ts), not the inner .cards-panel;
+// .coach.in is the new-player tour, a real modal that also releases the lock on open.
+const BASE_MODAL_OVERLAY_SELECTOR = 'dialog[open],.about-mask:not([hidden]),.pause-mask:not([hidden]),.coach.in,.atlas.show,.book.show,.shop-overlay.show,.wardrobe-overlay.show,.garage-overlay.show,.fx-drawer:not([hidden]),.mifen-story-dialog:not([hidden]),[data-story-dialog="1"]:not([hidden]),.td-story-dialog:not([hidden]),.drinks-order-panel:not([hidden]),.cards-root:not([hidden]),.ach-panel:not([hidden]),.gear-mask:not([hidden]),.mp-roster:not([hidden]),.st-phone:not([hidden]),.gp-claim'
 const MODAL_OVERLAY_SELECTOR = `${BASE_MODAL_OVERLAY_SELECTOR},.td-fine-terminal:not([hidden])`
 const TOUCH_UI_SELECTOR = '.im-menu,.pause-mask,.hotbar-touch-pill,.tx-tag,.tx-board,.tx-transit,.hotbar,.smoke-hint,.walk-ui,.ride-hud,.vehicle-action,.ceremony-dock,.dock,.sky-ui,.render-entry,.hud-me,.shop-overlay,.wardrobe-overlay,.garage-overlay,.fishing-ui,.fx-drawer,.nav-card,.mission-hud,.gl-mission-entry,.gl-mission-hud,.mission-board,.st-phone,.st-phone-btn,.mp-roster,.hud-stats,.mifen-story-dialog,.mifen-story-skip,.chat-dock,.drinks-panel,.drinks-hold-hud,.drinks-pickup-hud,.drinks-staff-hud,.drinks-staff-bar,.drinks-ticket-rail,.drinks-craft-bench,.drinks-shift-card,.td-entry,.td-bar,.td-officer-marker,.td-signal-dock,.td-bounds-banner,.td-story-dialog,.td-story-letterbox,.td-fine-terminal,.td-fine-fallback,.td-duty-keys-dock,.td-duty-key-btn,.td-whistle-btn,.td-panel,.knockdown-hud,.ml-editor,.cards-panel,.ach-root,.nb-card,.gp-claim'
 
@@ -95,6 +99,26 @@ function hasOtherModalOrOverlayOpen(doc: Document, exclude: Element): boolean {
 export function isOnlyMapOpen(doc: Document = document): boolean {
   const atlas = doc.querySelector('.atlas.show')
   return !!atlas && !hasOtherModalOrOverlayOpen(doc, atlas)
+}
+
+/**
+ * IDOK-1134: the single pointer-lock guard shared by the street walker (ui/walk) and the indoor scenes
+ * (lib/indoor-touch, airport-hall). Everything that blocks movement also blocks grabbing / keeping the lock,
+ * but the M interaction menu is excluded on purpose: it keeps movement free and releases the lock explicitly
+ * when it opens, so a canvas click while it is open may re-lock. Photo mode is checked by the callers.
+ */
+export function isPointerLockBlocked(doc: Document = document): boolean {
+  return isModalOrOverlayOpen(doc, {ignoreIndoor: true})
+}
+
+/**
+ * IDOK-1134: the click that retries a refused pointer-lock request must be a real mouse click. Touch and stylus
+ * taps also report button 0, so they are rejected here via the pointerdown-recorded type, the click's own
+ * pointerType, and the touch-UI flag — a finger tap never asks for the lock.
+ */
+export function isMouseClickRetry(event: {button?: number; pointerType?: string}, lastPointerWasMouse: boolean, touchUi: boolean): boolean {
+  if (touchUi || event.button !== 0) return false
+  return event.pointerType ? event.pointerType === 'mouse' : lastPointerWasMouse
 }
 
 // The selector scan walks the whole document, and walking, riding, HUD and interaction code ask
