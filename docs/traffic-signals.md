@@ -2,8 +2,8 @@
 
 > 状态：现行
 > 负责范围：红绿灯方案生成、求值与时钟唯一真源，路口交规数据，以及车流、灯头、路面设施的验证命令
-> 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`web/src/traffic/signal-glyphs.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/admin-traffic-view.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
-> 最后核对：2026-12-07
+> 代码入口：`pipeline/traffic_rules.py`、`lib/traffic-core/signals.mjs`、`lib/signal-plans.json`、`web/src/traffic/signals.ts`、`web/src/traffic/junction-data.ts`、`web/src/traffic/sim.ts`、`web/src/traffic/sim-junctions.ts`、`web/src/traffic/signal-heads.ts`、`web/src/traffic/signal-glyphs.ts`、`server/traffic-admin.mjs`、`web/src/admin-traffic.ts`、`web/src/admin-traffic-view.ts`、`web/src/admin-traffic-map.ts`、`web/src/traffic-duty/traffic-signals-overlay.ts`
+> 最后核对：2026-12-08
 
 规则以 Multica 文档「网上桂林 · 通用交通 AI 规则表」第 1、2 节为准（IDOK-1159）。全城红绿灯只有**一份方案、一个求值器、一只时钟**：
 
@@ -63,7 +63,7 @@
 | 当前信号时间 | `citySignalClock.now`（秒，世界时间） |
 | 路网交规数据 | `web/src/traffic/junction-data.ts`：`bakedStopLines`、`laneMoves` |
 | 场上所有灯头（圆灯/左箭头/行人灯）的位置、朝向、灯色、剩余秒 | `signalHeads(...).list()`（`signal-heads.ts`，探针 `viewer.trafficProbe.signalHeads()`） |
-| 运营面板 | `GET /api/admin/traffic/signals`（`server/traffic-admin.mjs`）→ 后台「交通 · 信号」页，每 2 秒刷新：指标卡、全城路口地图（按此刻灯色上色，北在上，点选路口）、选中路口的状态卡（一个周期的相位时间条，绿/绿闪/黄/全红分段，竖线是现在）和全表（`admin-traffic.ts`，部件 `admin-traffic-view.ts`） |
+| 运营面板 | `GET /api/admin/traffic/signals`（`server/traffic-admin.mjs`）→ 后台「交通 · 信号」页，每 2 秒刷新：指标卡、全城路口地图（真实底图 + 路网，可缩放平移、悬停看路名，按此刻灯色上色，北在上，点选路口；地图部件 `admin-traffic-map.ts`，说明见 [服务端车流](traffic-rt.md)）、选中路口的状态卡（一个周期的相位时间条，绿/绿闪/黄/全红分段，竖线是现在）和全表（`admin-traffic.ts`，部件 `admin-traffic-view.ts`） |
 
 `null` 表示该节点没有信号或所在 cell 还没加载。查询不分配对象；`state()` / `heads()` 不传 `out` 时返回共享对象，读完即用。
 
