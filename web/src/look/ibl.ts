@@ -131,8 +131,16 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     fragmentShader: IBL_FRAGMENT,
   })
 
-  // Dispose temporary PMREMGenerator & dome geometry right after each rare bake so steady-state
-  // resident GPU memory stays 0 geometries + 1 envRT texture (saves 12 geometries & 1 ping-pong RT).
+  // IDOK-1218: one PMREMGenerator for the life of the IBL. A fresh generator per bake compiled its blur shader again on
+  // every re-bake (time of day, weather), and PMREM's own solid-colour background box is a new material each call, so
+  // every bake linked 2 programs (13 bakes = 26 programs on the way into the game; each link stalls Windows/fxc).
+  // The dome hides the background completely, so a 1x1 texture background makes PMREM skip its box and lets the
+  // renderer's persistent background quad (compiled once) clear each face. Cost: the generator's ping-pong target
+  // (~6 MB at size 256) stays resident.
+  let pmrem: THREE.PMREMGenerator | null = null
+  const bakeBackground = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+  bakeBackground.needsUpdate = true
+  envScene.background = bakeBackground
   let envRT: THREE.WebGLRenderTarget | null = null
   let dirty = true
   let lastCameraY = 160
@@ -183,7 +191,7 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     const prevExposure = renderer.toneMappingExposure
     const domeGeo = new THREE.SphereGeometry(20, 32, 16)
     const domeMesh = new THREE.Mesh(domeGeo, domeMat)
-    const pmrem = new THREE.PMREMGenerator(renderer)
+    pmrem ??= new THREE.PMREMGenerator(renderer)
     envScene.add(domeMesh)
     try {
       renderer.toneMapping = THREE.NoToneMapping
@@ -203,7 +211,6 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     } finally {
       envScene.remove(domeMesh)
       domeGeo.dispose()
-      pmrem.dispose()
       renderer.toneMapping = prevToneMapping
       renderer.toneMappingExposure = prevExposure
       try {
@@ -260,11 +267,16 @@ export function createGuilinIbl(renderer: THREE.WebGLRenderer, scene: THREE.Scen
     },
     reset() {
       releaseEnv()
+      pmrem?.dispose()
+      pmrem = null
       dirty = true
     },
     dispose() {
       unsub()
       releaseEnv()
+      pmrem?.dispose()
+      pmrem = null
+      bakeBackground.dispose()
       domeMat.dispose()
     },
   }

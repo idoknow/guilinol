@@ -83,10 +83,11 @@ type RiderView = {
   lookSide: number
 }
 
-const RIDER_LOOKS: readonly (typeof looks)[number][] = [
-  'basic', 'hoodie', 'shell', 'denim', 'plaid', 'knit', 'track', 'outdoor', 'sport',
-]
-const KID_LOOKS: readonly (typeof looks)[number][] = ['campus', 'track', 'sport', 'hoodie']
+// IDOK-1218: every distinct look is its own cloth program (the garment construction is compiled in, IDOK-846), about
+// 2-2.5 s of fxc on Windows each. 12 templates over 9 looks linked up to 9 of them while entering the game; 4 looks
+// (kids reuse two of them) cap riders at 4 programs. Riders still differ by body, hair, skin, helmet and face.
+const RIDER_LOOKS: readonly (typeof looks)[number][] = ['basic', 'hoodie', 'denim', 'track']
+const KID_LOOKS: readonly (typeof looks)[number][] = ['track', 'hoodie']
 const LIMBS = ['ArmL', 'ArmR', 'ForearmL', 'ForearmR', 'ThighL', 'ThighR', 'ShinL', 'ShinR', 'Torso', 'Head'] as const
 const MAX_RIDER_DIST = 60
 /** Rider poses (IDOK-676): below STAND_SPEED for STAND_DELAY it stands, above RIDE_SPEED it rides. */
