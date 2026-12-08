@@ -530,12 +530,20 @@ vec3 mldPave( int sid, vec2 wp, float fwm ) {
     if ( m4 > 0.5 && m4 < 1.5 ) { bl = vec2( fp.x + 1.0, fp.y ); bid = ip - vec2( 1.0, 0.0 ); }
     else if ( m4 > 1.5 && m4 < 2.5 ) { bl = vec2( fp.y + 1.0, fp.x ); bid = ip + vec2( 0.5, -0.5 ); }
     else if ( m4 > 2.5 ) { bl = vec2( fp.y, fp.x ); bid = ip + vec2( 0.5, 0.5 ); }
-    float j = min( min( bl.x, 2.0 - bl.x ), min( bl.y, 1.0 - bl.y ) ) * s;
+    float jx = min( bl.x, 2.0 - bl.x ) * s;
+    float jy = min( bl.y, 1.0 - bl.y ) * s;
+    float j = min( jx, jy );
     float joint = 1.0 - smoothstep( 0.012, 0.012 + fwm, j );
     float h = mldH2( bid );
     vec3 bc = h < 0.55 ? A.rgb : ( h < 0.88 ? B.rgb : C.rgb );
     bc *= 0.93 + 0.14 * mldH2( bid + 7.31 );
-    col = mix( avg, mix( bc, avg * 0.72, joint ), detail );
+    // M2：砖面细颗粒 + 受光侧亮倒角 / 背光侧暗倒角 + 缝口 AO，砖缝有真实深度
+    bc *= 1.0 + ( mldNoise( wp * 5.1 + bid * 0.37 ) - 0.5 ) * 0.10;
+    float bev = 1.0 - smoothstep( 0.015, 0.09, j );
+    float bevDir = jx < jy ? ( bl.x < 1.0 ? 1.0 : -1.0 ) : ( bl.y < 0.5 ? 1.0 : -1.0 );
+    bc *= 1.0 + bev * 0.09 * bevDir;
+    bc *= 0.90 + 0.10 * smoothstep( 0.0, 0.07, j );
+    col = mix( avg, mix( bc, avg * 0.60, joint ), detail );
   } else if ( pat == 3 ) {
     // 乱形石板：Voronoi F2 − F1 勾缝
     vec2 p = wp / s;
@@ -558,7 +566,11 @@ vec3 mldPave( int sid, vec2 wp, float fwm ) {
     float h = mldH2( id + 3.17 );
     vec3 sc = h < 0.5 ? A.rgb : ( h < 0.85 ? B.rgb : C.rgb );
     sc *= 0.92 + 0.16 * mldH2( id + 9.73 );
-    col = mix( avg, mix( sc, avg * 0.7, joint ), detail );
+    // M2：石材天然色差（板内云斑）+ 细颗粒肌理 + 板缘 AO（缝沿微陷）
+    sc *= 0.94 + 0.12 * mldNoise( wp * 2.3 + id * 1.7 );
+    sc *= 1.0 + ( mldNoise( wp * 7.7 + id ) - 0.5 ) * 0.08;
+    sc *= 0.88 + 0.12 * smoothstep( 0.0, 0.10 * s, e );
+    col = mix( avg, mix( sc, avg * 0.58, joint ), detail );
   } else if ( pat == 4 ) {
     // 条石 / 木栈道：长 s × aspect、宽 s，逐行随机错缝
     vec2 sz = vec2( s * max( P.z, 1.0 ), s );
@@ -571,21 +583,31 @@ vec3 mldPave( int sid, vec2 wp, float fwm ) {
     float h = mldH2( bid );
     vec3 sc = h < 0.55 ? A.rgb : ( h < 0.88 ? B.rgb : C.rgb );
     sc *= 0.94 + 0.12 * mldH2( bid + 5.1 );
-    col = mix( avg, mix( sc, avg * 0.72, joint ), detail );
+    // M2：顺纹细木纹 / 石纹 + 细颗粒 + 缝口 AO
+    sc *= 0.96 + 0.09 * mldNoise( vec2( wp.x * 1.3, wp.y * 22.0 + h * 23.0 ) );
+    sc *= 1.0 + ( mldNoise( wp * 6.1 + bid * 0.53 ) - 0.5 ) * 0.07;
+    sc *= 0.90 + 0.10 * smoothstep( 0.0, 0.06, min( e2.x, e2.y ) );
+    col = mix( avg, mix( sc, avg * 0.62, joint ), detail );
   } else if ( pat == 5 ) {
-    // 沥青：大块深浅 + 细碎石点
+    // 沥青：大块深浅 + 细碎石点（两级骨料）
     float gn = mldNoise( wp * 3.1 ) * 0.5 + mldNoise( wp * 0.37 ) * 0.5;
     col = mix( A.rgb, B.rgb, smoothstep( 0.35, 0.65, gn ) );
     float sp = step( 0.9, mldH2( floor( wp * 7.0 ) ) ) * ( 1.0 - smoothstep( 0.04, 0.12, fwm ) );
     col = mix( col, C.rgb, sp * 0.5 );
+    float sp2 = step( 0.86, mldH2( floor( wp * 13.0 ) + 4.7 ) ) * ( 1.0 - smoothstep( 0.02, 0.07, fwm ) );
+    col = mix( col, C.rgb * 1.15, sp2 * 0.35 );
   } else {
-    // 均色 + 细噪声（夯土 / 沙 / 鹅卵石 / 弹石先用；点缀色撒点）
+    // 均色 + 细噪声（夯土 / 沙 / 鹅卵石 / 弹石先用；点缀色撒点，两级颗粒）
     float gn = mldNoise( wp * 0.45 ) * 0.65 + mldNoise( wp * 1.7 + 3.0 ) * 0.35;
     col = mix( A.rgb, B.rgb, smoothstep( 0.32, 0.68, gn ) );
     float sp = step( 0.92, mldH2( floor( wp * 6.0 ) + 0.5 ) ) * ( 1.0 - smoothstep( 0.05, 0.14, fwm ) );
     col = mix( col, C.rgb, sp * 0.55 );
+    float sp2 = step( 0.88, mldH2( floor( wp * 11.0 ) + 9.2 ) ) * ( 1.0 - smoothstep( 0.03, 0.09, fwm ) );
+    col = mix( col, C.rgb * 0.8, sp2 * 0.4 );
   }
   col *= 0.95 + 0.1 * mldNoise( wp * 0.13 + 11.0 );
+  // M2：铺装统一细颗粒肌理（近处才显，随像素足迹淡出）
+  col *= 1.0 + ( mldNoise( wp * 4.7 + 5.0 ) - 0.5 ) * 0.06 * detail;
   if ( A.w > 0.0 ) {
     // 跨路色带（正门广场红砖分隔带）：带中心 = P.w + k × 周期
     float hp = 0.5 * A.w;
@@ -636,6 +658,10 @@ a = mix( a, vec3( nightL ), green * uMldNight * MLD_LAWN_NIGHT_DESAT );
 a *= 1.0 - uMldNight * MLD_LAWN_NIGHT_DIM * green;
 float grain = mldNoise( wp * 1.9 ) * 0.6 + mldNoise( wp * 5.3 + 2.0 ) * 0.4;
 a *= 1.0 + ( grain - 0.5 ) * 0.16 * green * ( 1.0 - smoothstep( 0.05, 0.25, fwm ) );
+// M2：细密草丝微噪（竖向拉丝，近处才显）+ 大尺度柔和明暗斑块，草坪不再是纯色塑料块
+float blade = mldNoise( vec2( wp.x * 9.0, wp.y * 2.1 ) ) * 0.6 + mldNoise( vec2( wp.x * 21.0 + 4.0, wp.y * 5.0 ) ) * 0.4;
+a *= 1.0 + ( blade - 0.5 ) * 0.13 * green * ( 1.0 - smoothstep( 0.02, 0.09, fwm ) );
+a *= 1.0 + ( mldNoise( wp * 0.23 + 8.0 ) - 0.5 ) * 0.10 * green * farK;
 // 铺装：样式按最近纹素 + 0.6 m 级抖动取（片区交界成马赛克过渡）
 ivec2 gsz = textureSize( uMldGround, 0 );
 vec2 tc = clamp( guv, vec2( 0.0 ), vec2( 1.0 ) ) * vec2( gsz ) + ( mldH22( floor( wp * 1.7 ) ) - 0.5 ) * 0.9;

@@ -140,7 +140,10 @@ export function releaseTemplates(): void {
 
 /** 近裁让镜深度上限（米）：相机 near 0.15 m，再近的片元会被近裁面切开，抖动淡掉。 */
 export const CAM_NEAR_CLEAR_M = 1.2
-/** 挡人视锥在玩家处的截面半宽 / 半高（米）：玩家肩宽约 0.45 m、身高约 1.75 m，各留余量。 */
+/** 挡人视锥在玩家处的截面半宽 / 半高（米）：玩家肩宽约 0.45 m、身高约 1.75 m，各留余量。
+ * 收紧评估（IDOK-644 阶段 1，默认建筑 / 树让镜未启用）：若要减少锥对玩家身边景物的误挖，
+ * 可试 CLEAR_CONE_W 0.55 → 0.34、CLEAR_CONE_H 1.10 → 0.88（截面更贴玩家屏幕轮廓）；
+ * NPC 人群材质已走 CAM_CLEAR_NPC_GLSL（?mldClearFix=1）彻底去锥，只留 0.55 m 近裁让镜。 */
 export const CLEAR_CONE_W = 0.55
 export const CLEAR_CONE_H = 1.1
 /** 玩家胸口离脚底高度（米）：视锥轴线终点。 */
@@ -163,11 +166,13 @@ export const CAM_CLEAR: { readonly uMldClearP: { value: THREE.Vector4 }; readonl
 
 /**
  * 给 three 内建材质（招牌 MeshStandard 等）挂近镜头让镜：链式调用宿主 onBeforeCompile 后注入世界坐标 varying + 丢弃。
- * 程序缓存键加 '|mldclr'，不与未挂的同类材质共用程序。
+ * 程序缓存键加 '|mldclr'（npc 模式 '|mldclrnpc'），不与未挂的同类材质共用程序。
+ * opts.npc = true：改用 CAM_CLEAR_NPC_GLSL（去相机→玩家视锥，近裁让镜收窄到 0.55 m，IDOK-644 阶段 1）。
  */
-export function withCamClear<M extends THREE.Material>(mat: M): M {
+export function withCamClear<M extends THREE.Material>(mat: M, opts?: { npc?: boolean }): M {
   if (mat.userData.mldCamClear) return mat
   mat.userData.mldCamClear = true
+  const npc = opts?.npc === true
   const prev = mat.customProgramCacheKey.bind(mat)
   // 宿主自带的 onBeforeCompile（主城角色 creator-ink 衣服 / 描边 / 五官着色器）先跑，再接让镜
   const host = mat.onBeforeCompile
@@ -179,10 +184,10 @@ export function withCamClear<M extends THREE.Material>(mat: M): M {
       .replace('#include <project_vertex>', () =>
         '#include <project_vertex>\n{ vec4 mldCw = vec4( transformed, 1.0 );\n#ifdef USE_INSTANCING\nmldCw = instanceMatrix * mldCw;\n#endif\nvMldCW = ( modelMatrix * mldCw ).xyz; }')
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', () => `#include <common>\nvarying vec3 vMldCW;\n${CAM_CLEAR_GLSL}`)
+      .replace('#include <common>', () => `#include <common>\nvarying vec3 vMldCW;\n${npc ? CAM_CLEAR_NPC_GLSL : CAM_CLEAR_GLSL}`)
       .replace('#include <clipping_planes_fragment>', () => '#include <clipping_planes_fragment>\nif ( mldClearCut( vMldCW ) ) discard;')
   }
-  mat.customProgramCacheKey = () => `${prev()}|mldclr`
+  mat.customProgramCacheKey = () => `${prev()}${npc ? '|mldclrnpc' : '|mldclr'}`
   return mat
 }
 
@@ -219,6 +224,27 @@ bool mldClearCut( vec3 w ) {
     }
   }
   return max( a, c ) > mldBayer4( gl_FragCoord.xy );
+}
+`
+
+/**
+ * NPC 专用让镜（IDOK-644 阶段 1，?mldClearFix=1 / mldNpcMode=a|b）：
+ * 彻底移除相机→玩家大视锥 c（玩家身边 NPC 不再变网点幽灵），只留贴镜头近裁让镜，
+ * 深度从 1.2 m 收窄到 0.55 m（smoothstep(0.20, 0.55, depth)，仅防 0.15 m 近裁面切穿头部；1–3 m 贴脸帧 100% 实心）。
+ * 与 CAM_CLEAR_GLSL 同名函数（mldClearCut / mldBayer*），同一材质只注入其一。
+ */
+export const CAM_CLEAR_NPC_GLSL = /* glsl */ `
+uniform vec4 uMldClearP;
+uniform vec4 uMldClearF;
+float mldBayer2( vec2 a ) { a = floor( a ); return fract( dot( a, vec2( 0.5, a.y * 0.75 ) ) ); }
+float mldBayer4( vec2 a ) { return mldBayer2( 0.5 * a ) * 0.25 + mldBayer2( a ) + 0.03125; }
+bool mldClearCut( vec3 w ) {
+  if ( uMldClearP.w < 0.5 ) return false;
+  float h = w.y - uMldClearP.y;
+  vec3 rel = w - cameraPosition;
+  float depth = dot( rel, uMldClearF.xyz );
+  float a = h < 0.1 ? 0.0 : 1.0 - smoothstep( 0.20, 0.55, depth );
+  return a > mldBayer4( gl_FragCoord.xy );
 }
 `
 

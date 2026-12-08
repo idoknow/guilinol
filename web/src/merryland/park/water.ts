@@ -28,6 +28,8 @@ export interface ParkWater {
    */
   renderMirror(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, enabled?: boolean, level?: 0 | 1 | 2): number
   update(night: number): void
+  /** 可选氛围滤镜水面色偏与烟花全彩波光倒影增益（festival-mood.ts 用，默认未启用时零影响）。 */
+  setMoodTint?(sky: THREE.Color, glint: number, lampGlow: number, shallow?: THREE.Color, deep?: THREE.Color, fireworkRefl?: number): void
   /** 释放 RT 与岸距纹理（网格 / 材质随 disposeTree）。返回释放的贴图数。 */
   dispose(): number
 }
@@ -85,6 +87,8 @@ export function createWater(root: THREE.Group): ParkWater {
     uGlint: { value: 1 },
     /** 黄昏 / 夜间暖光倒影增益（只放大倒影里亮且偏暖的像素，色相取 uMirror 原色）。 */
     uLampGlow: { value: 0 },
+    /** 氛围模式全彩烟花/气球/追光灯拉丝倒影增益（默认 0，基线零变化）。 */
+    uFireworkRefl: { value: 0 },
   }
   const mat = new THREE.ShaderMaterial({
     name: 'mld-water',
@@ -109,11 +113,18 @@ export function createWater(root: THREE.Group): ParkWater {
       uniform sampler2D uMirror;
       uniform sampler2D uDepth;
       uniform vec4 uDepthRect;
-      uniform float uHasMirror, uTime, uGlint, uLampGlow;
+      uniform float uHasMirror, uTime, uGlint, uLampGlow, uFireworkRefl;
       uniform vec3 uDeep, uShallow, uSky, uSun, uSunColor;
       varying vec4 vMirror;
       varying vec3 vWorld;
       #include <fog_pars_fragment>
+      float wH2( vec2 p ) { vec3 p3 = fract( vec3( p.xyx ) * 0.1031 ); p3 += dot( p3, p3.yzx + 33.33 ); return fract( ( p3.x + p3.y ) * p3.z ); }
+      float wNoise( vec2 p ) {
+        vec2 i = floor( p );
+        vec2 f = fract( p );
+        vec2 u = f * f * ( 3.0 - 2.0 * f );
+        return mix( mix( wH2( i ), wH2( i + vec2( 1.0, 0.0 ) ), u.x ), mix( wH2( i + vec2( 0.0, 1.0 ) ), wH2( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+      }
       void main() {
         vec2 p = vWorld.xz;
         float t = uTime;
@@ -127,20 +138,44 @@ export function createWater(root: THREE.Group): ParkWater {
         float dist = length(toCam);
         vec3 V = toCam / dist;
         float cosT = clamp(dot(n, V), 0.0, 1.0);
-        float fres = 0.04 + 0.96 * pow(1.0 - cosT, 5.0);
+        // M5 菲涅尔 2.0：远看掠射 → 近全反射平滑如镜；近看垂直 → 低反射透翡翠水色清澈见底
+        float fres = 0.02 + 0.98 * pow(1.0 - cosT, 5.0);
         float depth = texture2D(uDepth, (p - uDepthRect.xy) * uDepthRect.zw).r;
-        vec3 body = mix(uShallow, uDeep, depth);
+        vec3 body = mix(uShallow, uDeep, smoothstep(0.0, 0.9, depth));
         vec2 muv = vMirror.xy / vMirror.w + n.xz * (0.03 / (1.0 + dist * 0.01));
-        vec3 refl = mix(uSky, texture2D(uMirror, clamp(muv, 0.001, 0.999)).rgb, uHasMirror);
-        float rw = clamp(fres * 0.92 + 0.16, 0.0, 0.97);
+        vec3 reflRaw = mix(uSky, texture2D(uMirror, clamp(muv, 0.001, 0.999)).rgb, uHasMirror);
+        // 软压缩高亮度倒影（避免近岸喷泉叠加粒子把湖面洗成死白团，同时保住粉金烟花饱和度）
+        vec3 refl = reflRaw / (vec3(1.0) + max(vec3(0.0), reflRaw - vec3(0.55)) * 0.85);
+        float rw = clamp(fres * 0.96 + 0.05, 0.0, 0.985);
         vec3 col = mix(body, refl, rw);
         // 暖光倒影：亮度高 + 偏暖（R > B）的倒影像素按原色加亮，补足近垂直视角下 Fresnel 过低的灯笼 / 窗光倒影。
         float lum = dot(refl, vec3(0.299, 0.587, 0.114));
         float warm = clamp((refl.r - refl.b) * 2.5 + 0.25, 0.0, 1.0);
         col += refl * smoothstep(0.28, 0.85, lum) * warm * uLampGlow * (1.0 - rw) * uHasMirror;
+        // 1000× 液态黄金/全彩波光倒影（仅氛围模式激活）：纵向波纹拉丝采样 + 柔和限幅，浓烈粉金但湖心绝不炸白。
+        if (uFireworkRefl > 0.001 && uHasMirror > 0.01) {
+          vec2 rip = vec2(n.x * 0.018, 0.015);
+          vec3 rA = texture2D(uMirror, clamp(muv + rip, 0.001, 0.999)).rgb;
+          vec3 rB = texture2D(uMirror, clamp(muv - rip, 0.001, 0.999)).rgb;
+          vec3 streakRaw = max(reflRaw, max(rA, rB) * 0.85);
+          vec3 streak = streakRaw / (vec3(1.0) + streakRaw * 0.65);
+          float peakC = max(streak.r, max(streak.g, streak.b));
+          float vivid = smoothstep(0.16, 0.58, peakC);
+          float sh = 0.78 + 0.22 * sin(p.x * 2.2 + p.y * 1.8 + t * 3.6);
+          vec3 reflGlow = streak * vivid * uFireworkRefl * (0.24 + 0.36 * (1.0 - rw)) * sh * uHasMirror;
+          col += reflGlow / (vec3(1.0) + col * 1.6 + reflGlow * 1.1);
+        }
         vec3 H = normalize(normalize(uSun + vec3(0.0, 1e-4, 0.0)) + V);
         col += uSunColor * pow(max(dot(n, H), 0.0), 260.0) * 2.4 * uGlint * step(0.0, uSun.y);
         col = mix(col, uShallow * 1.15, smoothstep(0.1, 0.0, depth) * 0.22);
+        // M5 岸浪 2.0：uDepth 浅水近岸白色泡沫边（噪声碎边）+ 周期推进的水波拍岸线，夜里随天光收暗。
+        float fn1 = wNoise(p * 1.9 + vec2(t * 0.22, t * 0.13));
+        float fn2 = wNoise(p * 4.7 - vec2(t * 0.31, t * 0.17));
+        float foamEdge = smoothstep(0.10, 0.015, depth + (fn1 - 0.5) * 0.045);
+        float lap = sin(t * 0.9 - depth * 46.0 + fn1 * 5.0);
+        float lapLine = smoothstep(0.45, 0.95, lap) * smoothstep(0.24, 0.03, depth);
+        float foam = clamp(foamEdge * (0.45 + 0.55 * fn2) + lapLine * 0.45 * fn2, 0.0, 1.0);
+        col = mix(col, vec3(0.93, 0.98, 0.97), foam * 0.6 * (0.35 + 0.65 * uGlint));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -319,6 +354,15 @@ export function createWater(root: THREE.Group): ParkWater {
       uniforms.uSky.value.copy(env.horizon)
       uniforms.uGlint.value = 1 - Math.min(1, night * 1.4)
       uniforms.uLampGlow.value = Math.min(1, Math.max(0, (night - 0.15) / 0.6)) * 1.3
+      uniforms.uFireworkRefl.value = 0
+    },
+    setMoodTint(sky, glint, lampGlow, shallow, deep, fireworkRefl = 0) {
+      uniforms.uSky.value.copy(sky)
+      uniforms.uGlint.value = glint
+      uniforms.uLampGlow.value = lampGlow
+      uniforms.uFireworkRefl.value = fireworkRefl
+      if (shallow) uniforms.uShallow.value.copy(shallow)
+      if (deep) uniforms.uDeep.value.copy(deep)
     },
     dispose() {
       if (disposed) return 0

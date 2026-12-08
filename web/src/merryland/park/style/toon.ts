@@ -27,7 +27,7 @@ import {
   MLD_UNDER_LIFT,
   type MldZone,
 } from './palette.ts'
-import { CAM_CLEAR, CAM_CLEAR_GLSL } from '../../kit.ts'
+import { CAM_CLEAR, CAM_CLEAR_GLSL, CAM_CLEAR_NPC_GLSL } from '../../kit.ts'
 
 /** aPat 顶点属性取值（Kit.pat）：唯一定义在 core/types.ts，这里转出。 */
 export { PATTERN_INDEX }
@@ -277,6 +277,19 @@ varying float vMldAO;
 #ifdef MLD_NIGHT_SHARED
 uniform float uMldNight;
 #endif
+uniform vec4 uMldMoodWash;
+uniform vec4 uMldFilm;
+// M1 半 PBR 工艺（x = 高光/软过渡, y = 微法线凹凸, z = 夜窗格, w = 路灯暖光池；默认全 0 = 基线零变化）
+uniform vec4 uMldCraft;
+float mldCraftSoft = 0.0;
+float mldSunVis = 1.0;
+// 立面世界 uv（u = 水平切向, v = 世界 y）：夜窗格用，不依赖纹样变体。
+vec2 mldCraftUv( vec3 p, vec3 n ) {
+  vec2 h = n.xz;
+  float hl = length( h );
+  h = hl > 1e-4 ? h / hl : vec2( 1.0, 0.0 );
+  return vec2( dot( p.xz, vec2( - h.y, h.x ) ), p.y );
+}
 #define MLD_LUMA vec3( 0.2126, 0.7152, 0.0722 )
 ${MLD_GLSL_NOISE}
 ${FRAG_PATTERNS}
@@ -321,7 +334,10 @@ void RE_Direct_MldToon( const in IncidentLight directLight, const in vec3 geomet
   sh *= 1.0 - mldInZone( vMldW, MLD_IN_C, MLD_IN_U, MLD_IN_H, MLD_IN_Y );
 #endif
   float band = mldRamp( dotNL * sh );
+  // M1：漆面 / 设备（pid 0）向连续光照软混合，软化 3 阶硬断层（uMldCraft.x = 0 时逐位不变）。
+  band = mix( band, dotNL * sh * MLD_R_LIT, 0.5 * mldCraftSoft * uMldCraft.x );
   mldLit = clamp( band / MLD_R_LIT, 0.0, 1.0 );
+  mldSunVis = sh;
   reflectedLight.directDiffuse += band * sunColor * BRDF_Lambert( material.diffuseColor );
 }
 #undef RE_Direct
@@ -340,15 +356,46 @@ ${hook ? `{\n${hook}\n}` : ''}
   diffuseColor.rgb = mldA * min( 1.0, MLD_ALBEDO_MAX / max( mldL, 1e-4 ) );
 }
 #if defined( MLD_PAT ) || defined( MLD_PAT_FIXED )
-{
-  vec2 mldUv = mldPlaneUv( vMldW, mldN );
-  vec2 mldFw = fwidth( mldUv );
-  #ifdef MLD_PAT_FIXED
-  int mldPid = MLD_PAT_FIXED;
-  #else
-  int mldPid = int( vMldPat + 0.5 );
-  #endif
-  diffuseColor.rgb *= mldPattern( mldPid, mldUv, mldFw, length( vMldW - cameraPosition ) );
+vec2 mldUv = mldPlaneUv( vMldW, mldN );
+vec2 mldFw = fwidth( mldUv );
+#ifdef MLD_PAT_FIXED
+int mldPid = MLD_PAT_FIXED;
+#else
+int mldPid = int( vMldPat + 0.5 );
+#endif
+float mldDist = length( vMldW - cameraPosition );
+float mldPatV = mldPattern( mldPid, mldUv, mldFw, mldDist );
+#else
+vec2 mldUv = vec2( 0.0 );
+vec2 mldFw = vec2( 1.0 );
+int mldPid = 0;
+float mldDist = length( vMldW - cameraPosition );
+float mldPatV = 1.0;
+#endif
+diffuseColor.rgb *= mldPatV;
+#ifndef MLD_NO_WASH
+if ( uMldCraft.x > 0.001 ) {
+  mldCraftSoft = mldPid == 0 ? 1.0 : 0.0;
+  float mldCraNear = ( 1.0 - smoothstep( MLD_FADE * 0.55, MLD_FADE, mldDist ) ) * uMldCraft.x;
+  // 砖石 / 条石 / 木头：细颗粒肌理 + 缝隙微对比（近处才显，远处随像素足迹淡出）
+  if ( mldPid == 2 || mldPid == 3 || mldPid == 6 ) {
+    float mldGrain = mldNoise( mldUv * 38.0 ) - 0.5;
+    diffuseColor.rgb *= 1.0 + mldGrain * 0.14 * mldCraNear * ( 1.0 - smoothstep( 0.06, 0.22, max( mldFw.x, mldFw.y ) ) );
+  }
+  // 程序微法线：纹样明暗当高度场，屏幕空间偏导求坡向扰动法线（瓦垄 / 砖缝 / 木纹立刻有 3D 凹凸转折）
+  if ( uMldCraft.y > 0.001 && mldPid > 0 ) {
+    float mldHx = dFdx( mldPatV );
+    float mldHy = dFdy( mldPatV );
+    vec3 mldSx = dFdx( - vViewPosition );
+    vec3 mldSy = dFdy( - vViewPosition );
+    vec3 mldR1 = cross( mldSy, normal );
+    vec3 mldR2 = cross( normal, mldSx );
+    float mldDet = dot( mldSx, mldR1 );
+    vec3 mldSlope = sign( mldDet ) * ( mldHx * mldR1 + mldHy * mldR2 ) / max( abs( mldDet ), 1e-10 );
+    float mldSl = length( mldSlope );
+    mldSlope *= min( mldSl, 2.4 ) / max( mldSl, 1e-6 );
+    normal = normalize( normal - mldSlope * ( 0.16 * uMldCraft.y * mldCraNear ) );
+  }
 }
 #endif
 #if defined( MLD_NIGHT_SHARED )
@@ -393,8 +440,87 @@ const FRAG_INK = /* glsl */ `
   float mldNdv = clamp( dot( normal, geometryViewDir ), 0.0, 1.0 );
   float mldRim = ( 1.0 - smoothstep( 0.0, 0.34, mldNdv ) ) * ( 1.0 - smoothstep( 0.6, 0.92, abs( mldN.y ) ) );
   outgoingLight = mix( outgoingLight, MLD_INK_COLOR, mldRim * MLD_INK );
+  #ifndef MLD_NO_WASH
+  // 建筑夜景洗墙暖光 + 飞檐暖金轮廓边（uMldMoodWash.w > 0 才生效，基线零变化）；
+  // 高亮度保护：浅色墙面 / 招牌底色不再被洗白（人物材质走 MLD_NO_WASH 完全免疫）。
+  if ( uMldMoodWash.w > 0.001 ) {
+    float mldWashGuard = 1.0 - smoothstep( 0.55, 0.85, dot( diffuseColor.rgb, MLD_LUMA ) );
+    float mldWall = 1.0 - smoothstep( 0.36, 0.78, abs( mldN.y ) );
+    float mldH = max( 0.0, vMldW.y - 151.5 );
+    float mldUplight = ( exp( - mldH * 0.068 ) + 0.30 * smoothstep( 2.8, 13.5, mldH ) * exp( - mldH * 0.045 ) ) * mldWall;
+    float mldRimGlow = pow( 1.0 - mldNdv, 2.3 ) * ( 0.38 + 0.62 * mldWall );
+    outgoingLight += diffuseColor.rgb * uMldMoodWash.rgb * ( mldUplight * 1.05 + mldRimGlow * 0.56 ) * uMldMoodWash.w * mldWashGuard;
+  }
+  #endif
 }
 #endif
+#ifndef MLD_NO_WASH
+// M1 材质物理分级高光 + 天光菲涅尔：琉璃瓦 / 鱼鳞瓦（1, 5）Blinn-Phong 太阳镜面 + 天空光泽；
+// 漆面 / 设备（0）柔和缎面菲涅尔；砖石 / 条石 / 木头（2, 3, 6）压低高光只留颗粒肌理。
+if ( uMldCraft.x > 0.001 ) {
+  float mldNdvC = clamp( dot( normal, geometryViewDir ), 0.0, 1.0 );
+  float mldFresC = pow( 1.0 - mldNdvC, 3.0 );
+  float mldGlaze = ( mldPid == 1 || mldPid == 5 ) ? 1.0 : 0.0;
+  float mldRoughM = ( mldPid == 2 || mldPid == 3 || mldPid == 6 ) ? 1.0 : 0.0;
+  float mldSpecP = mix( mix( 16.0, 80.0, mldGlaze ), 9.0, mldRoughM );
+  float mldSpecK = mix( mix( 0.06, 0.40, mldGlaze ), 0.03, mldRoughM );
+  float mldSheenK = mix( mix( 0.10, 0.26, mldGlaze ), 0.045, mldRoughM );
+  #if NUM_DIR_LIGHTS > 0
+  vec3 mldHv = normalize( directionalLights[ 0 ].direction + geometryViewDir );
+  vec3 mldSpecC = directionalLights[ 0 ].color * ( pow( max( dot( normal, mldHv ), 0.0 ), mldSpecP ) * mldSpecK * mldSunVis );
+  #else
+  vec3 mldSpecC = vec3( 0.0 );
+  #endif
+  #if NUM_HEMI_LIGHTS > 0
+  vec3 mldSkyC = hemisphereLights[ 0 ].skyColor;
+  #else
+  vec3 mldSkyC = vec3( 0.45, 0.58, 0.72 );
+  #endif
+  outgoingLight += ( mldSpecC + mldSkyC * ( mldFresC * mldSheenK ) * ( 0.45 + 0.55 * mldSunVis ) ) * uMldCraft.x;
+}
+// M1 夜间建筑透光小窗格：垂直外立面错落暖黄窗（部分亮部分暗 + 十字窗棂），过亮白墙与人物不加。
+if ( uMldCraft.z > 0.01 ) {
+  float mldWallC = 1.0 - smoothstep( 0.36, 0.78, abs( mldN.y ) );
+  float mldWinK = mldWallC * ( 1.0 - smoothstep( 0.42, 0.72, dot( diffuseColor.rgb, MLD_LUMA ) ) ) * uMldCraft.z;
+  if ( mldWinK > 0.003 ) {
+    vec2 mldWuv = mldCraftUv( vMldW, mldN );
+    float mldHb = mldWuv.y - 151.5;
+    float mldHGate = smoothstep( 0.9, 1.8, mldHb ) * ( 1.0 - smoothstep( 12.0, 16.0, mldHb ) );
+    vec2 mldWg = vec2( mldWuv.x / 1.7, mldHb / 2.9 );
+    float mldWnear = 1.0 - smoothstep( 0.22, 0.5, fwidth( mldWg.x ) );
+    vec2 mldWc = floor( mldWg );
+    vec2 mldWf = fract( mldWg );
+    float mldOn = step( 0.55, mldH2( mldWc + 17.3 ) );
+    vec2 mldWm = smoothstep( vec2( 0.24, 0.26 ), vec2( 0.30, 0.32 ), mldWf ) * ( vec2( 1.0 ) - smoothstep( vec2( 0.70, 0.72 ), vec2( 0.76, 0.78 ), mldWf ) );
+    vec2 mldBar = abs( mldWf - 0.5 );
+    float mldPane = 1.0 - 0.8 * ( 1.0 - smoothstep( 0.015, 0.035, min( mldBar.x, mldBar.y ) ) );
+    float mldWarmV = 0.55 + 0.45 * mldH2( mldWc + 3.1 );
+    float mldWinM = mldWm.x * mldWm.y * mldPane * mldOn * mldWarmV * mldHGate * mldWnear;
+    outgoingLight += vec3( 1.0, 0.62, 0.27 ) * ( mldWinM * mldWinK * 0.85 );
+  }
+}
+// M1 夜间路灯暖光池：水平路面 / 广场大半径柔琥珀光晕（克制不泛白，告别地面白漆感）。
+if ( uMldCraft.w > 0.01 ) {
+  float mldFlatC = smoothstep( 0.68, 0.9, mldN.y );
+  if ( mldFlatC > 0.003 ) {
+    vec2 mldLp = vMldW.xz / 13.0;
+    vec2 mldLc = floor( mldLp );
+    vec2 mldLj = ( mldH22( mldLc + 5.7 ) - 0.5 ) * 0.56;
+    vec2 mldLd = ( fract( mldLp ) - 0.5 - mldLj ) * 13.0;
+    float mldPool = exp( - dot( mldLd, mldLd ) * 0.042 );
+    float mldPoolGuard = 1.0 - smoothstep( 0.45, 0.85, dot( diffuseColor.rgb, MLD_LUMA ) ) * 0.58;
+    outgoingLight += vec3( 1.0, 0.62, 0.22 ) * ( mldPool * mldFlatC * uMldCraft.w * 0.26 * mldPoolGuard ) * diffuseColor.rgb;
+  }
+}
+#endif
+if ( uMldFilm.w > 0.001 ) {
+  // 2005 富士复古胶片分色：暖琥珀高光、清透胶片青暗部、克制抬黑位拉开老照片年代反差
+  float mldFL = dot( outgoingLight, vec3( 0.2126, 0.7152, 0.0722 ) );
+  vec3 mldWarmHi = vec3( 1.0 + uMldFilm.x, 1.0 + uMldFilm.x * 0.42, 1.0 - uMldFilm.x * 0.58 );
+  vec3 mldCoolLo = vec3( 1.0 - uMldFilm.y * 0.48, 1.0 + uMldFilm.y * 0.22, 1.0 + uMldFilm.y * 0.62 );
+  vec3 mldGraded = outgoingLight * mix( mldCoolLo, mldWarmHi, smoothstep( 0.14, 0.68, mldFL ) ) + vec3( uMldFilm.z );
+  outgoingLight = mix( outgoingLight, mldGraded, uMldFilm.w );
+}
 `
 
 // ── 材质工厂 ────────────────────────────────────────────────────────────
@@ -426,6 +552,10 @@ export interface ToonOptions {
   readonly uniforms?: Readonly<Record<string, THREE.IUniform>>
   /** 近镜头让镜：贴镜头（≤ 1.2 m）/ 落在相机→玩家视锥里（只挖和玩家屏幕轮廓重叠的部分）的片元抖动丢弃（kit.mldClearCut）。 */
   readonly clear?: boolean
+  /** 让镜变体（IDOK-644 阶段 1）：'npc' = 去相机→玩家视锥、近裁让镜收窄 0.55 m（kit.CAM_CLEAR_NPC_GLSL）；缺省 'default'。 */
+  readonly clearMode?: 'default' | 'npc'
+  /** M1：免疫建筑洗墙 / 夜窗格 / 路灯光池与半 PBR 工艺（人物 NPC / 角色材质用，注入 #define MLD_NO_WASH）。 */
+  readonly noMoodWash?: boolean
 }
 
 export interface ToonUniforms {
@@ -434,6 +564,10 @@ export interface ToonUniforms {
   readonly uMldHeightRange: THREE.IUniform<THREE.Vector2>
   /** night 槽共享自发光强度（白天 0 → 全夜 NIGHT_SLOT_GLOW.night）。 */
   readonly uMldNight: THREE.IUniform<number>
+  readonly uMldMoodWash: THREE.IUniform<THREE.Vector4>
+  readonly uMldFilm: THREE.IUniform<THREE.Vector4>
+  /** M1 半 PBR 工艺（x = 高光/软过渡, y = 微法线凹凸, z = 夜窗格, w = 路灯光池；默认全 0 = 基线零变化）。 */
+  readonly uMldCraft: THREE.IUniform<THREE.Vector4>
 }
 
 /** night 槽入夜自发光：白天 0、全夜 0.9 × 顶点色（core/park.ts syncNight → ToonSet.setNight 驱动；移动档夜灯 kits/night-lamp.ts 同式同 uniform）。 */
@@ -473,6 +607,7 @@ function defineBlock(sh: ToonShading, o: ToonOptions): string {
   }
   if (o.night) L.push('#define MLD_NIGHT')
   if (o.night && o.sharedNight) L.push('#define MLD_NIGHT_SHARED')
+  if (o.noMoodWash) L.push('#define MLD_NO_WASH')
   return L.join('\n') + '\n'
 }
 
@@ -526,7 +661,8 @@ export function createToonMaterial(tier: MldTier, opts: ToonOptions, shared: Too
     v = inject(v, '#include <worldpos_vertex>', '', `\n${VERT_MAIN}`)
     shader.vertexShader = defs + v
     let f = shader.fragmentShader
-    f = inject(f, '#include <common>', '', `\n${FRAG_PARS}\n${opts.fragmentPars ?? ''}\n${opts.clear ? CAM_CLEAR_GLSL : ''}\n`)
+    const clearGlsl = opts.clearMode === 'npc' ? CAM_CLEAR_NPC_GLSL : CAM_CLEAR_GLSL
+    f = inject(f, '#include <common>', '', `\n${FRAG_PARS}\n${opts.fragmentPars ?? ''}\n${opts.clear ? clearGlsl : ''}\n`)
     if (opts.clear) f = inject(f, '#include <clipping_planes_fragment>', '', '\nif ( mldClearCut( vMldW ) ) discard;\n')
     f = inject(f, '#include <lights_lambert_pars_fragment>', '', `\n${FRAG_RAMP}`)
     f = inject(f, '#include <emissivemap_fragment>', '', `\n${albedoStage(opts.albedo)}`)
@@ -534,7 +670,7 @@ export function createToonMaterial(tier: MldTier, opts: ToonOptions, shared: Too
     f = inject(f, '#include <opaque_fragment>', `${FRAG_INK}\n`, '')
     shader.fragmentShader = defs + f
   }
-  const key = `mld-toon-v1|${tier}|${opts.key}${opts.clear ? '|clr' : ''}`
+  const key = `mld-toon-v1|${tier}|${opts.key}${opts.clear ? (opts.clearMode === 'npc' ? '|clrnpc' : '|clr') : ''}${opts.noMoodWash ? '|nowash' : ''}`
   mat.customProgramCacheKey = () => key
   return mat
 }
@@ -557,6 +693,10 @@ export interface ToonSet {
   setNight(night: number): void
   /** 墙脚 AO 用地面高度场（世界坐标矩形 + 世界 y = lo + r × span）。 */
   setHeightField(tex: THREE.Texture, x0: number, z0: number, width: number, depth: number, lo: number, span: number): void
+  /** 氛围滤镜建筑洗墙光 + 2005 胶片分色（默认全 0，基线零变化）。 */
+  setMoodGrade(washR: number, washG: number, washB: number, washStrength: number, filmAmber: number, filmTeal: number, filmLift: number, filmStrength: number): void
+  /** M1 半 PBR 工艺：pbrMix 高光/软过渡、microNormal 微法线凹凸、nightWindow 夜窗格、lampPool 路灯光池（各 0–1，默认全 0 = 基线零变化）。 */
+  setCraft(pbrMix: number, microNormal: number, nightWindow: number, lampPool: number): void
   readonly materials: () => readonly THREE.MeshLambertMaterial[]
 }
 
@@ -572,6 +712,9 @@ export function createToonSet(tier: MldTier = detectTier()): ToonSet {
     uMldHeightXf: { value: new THREE.Vector4(0, 0, 1, 1) },
     uMldHeightRange: { value: new THREE.Vector2(0, 0) },
     uMldNight: { value: NIGHT_SLOT_GLOW.day },
+    uMldMoodWash: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uMldFilm: { value: new THREE.Vector4(0, 0, 0, 0) },
+    uMldCraft: { value: new THREE.Vector4(0, 0, 0, 0) },
   }
   const cache = new Map<string, THREE.MeshLambertMaterial>()
   const make = (opts: ToonOptions): THREE.MeshLambertMaterial => {
@@ -604,6 +747,14 @@ export function createToonSet(tier: MldTier = detectTier()): ToonSet {
       uniforms.uMldHeight.value = tex
       uniforms.uMldHeightXf.value.set(x0, z0, 1 / Math.max(1e-3, width), 1 / Math.max(1e-3, depth))
       uniforms.uMldHeightRange.value.set(lo, span)
+    },
+    setMoodGrade(washR, washG, washB, washStrength, filmAmber, filmTeal, filmLift, filmStrength) {
+      uniforms.uMldMoodWash.value.set(washR, washG, washB, washStrength)
+      uniforms.uMldFilm.value.set(filmAmber, filmTeal, filmLift, filmStrength)
+    },
+    setCraft(pbrMix, microNormal, nightWindow, lampPool) {
+      const c = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)
+      uniforms.uMldCraft.value.set(c(pbrMix), c(microNormal), c(nightWindow), c(lampPool))
     },
     materials: () => [...cache.values()],
   }

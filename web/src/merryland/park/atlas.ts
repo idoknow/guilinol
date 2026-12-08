@@ -510,9 +510,45 @@ function drawGate(ctx: CanvasRenderingContext2D, r: Rect, lines: readonly string
   ctx.fillStyle = 'rgba(0,0,0,0.06)'
   ctx.fillRect(x, y + h - 10, w, 10)
   drawSunLogo(ctx, [x + 6, y + 10, x + 6 + 236, y + 246], logo)
-  solidText(ctx, title, tx, y + h * 0.4, tw, px => `900 ${px}px ${HEI_TC}`, 112, '#1d3f9a', '#0c1f55')
-  ctx.fillStyle = '#1d3f9a'
+  // M2 主匾多层浮雕：柔投影 → 深蓝侧面挤出 → 清爽金属描边 → 深蓝渐变面 → 顶部受光高光（2× 超采样下斜看锐利）
+  const gFont = (px: number) => `900 ${px}px ${HEI_TC}`
   ctx.textBaseline = 'middle'
+  ctx.font = gFont(112)
+  let gpx = 112
+  const gw0 = ctx.measureText(title).width
+  if (gw0 > tw) {
+    gpx = Math.max(8, Math.floor((112 * tw) / gw0))
+    ctx.font = gFont(gpx)
+  }
+  ctx.textAlign = 'center'
+  ctx.lineJoin = 'round'
+  const gcy = y + h * 0.4
+  ctx.save()
+  ctx.shadowColor = 'rgba(12,31,85,0.32)'
+  ctx.shadowBlur = 5
+  ctx.shadowOffsetX = 3
+  ctx.shadowOffsetY = 4
+  ctx.fillStyle = '#0c1f55'
+  ctx.fillText(title, tx, gcy)
+  ctx.restore()
+  ctx.fillStyle = '#0c1f55'
+  const gd = Math.max(2, gpx * 0.045)
+  for (let i = 1; i <= 5; i++) ctx.fillText(title, tx + (gd * i) / 5, gcy + (gd * i) / 5)
+  ctx.lineWidth = Math.max(2, gpx * 0.026)
+  ctx.strokeStyle = B.brass
+  ctx.strokeText(title, tx, gcy)
+  const gFace = ctx.createLinearGradient(0, gcy - gpx * 0.55, 0, gcy + gpx * 0.55)
+  gFace.addColorStop(0, '#2a55c4')
+  gFace.addColorStop(0.5, '#1d3f9a')
+  gFace.addColorStop(1, '#16307c')
+  ctx.fillStyle = gFace
+  ctx.fillText(title, tx, gcy)
+  const gHi = ctx.createLinearGradient(0, gcy - gpx * 0.55, 0, gcy - gpx * 0.08)
+  gHi.addColorStop(0, 'rgba(255,255,255,0.30)')
+  gHi.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = gHi
+  ctx.fillText(title, tx, gcy)
+  ctx.fillStyle = '#1d3f9a'
   ctx.font = `800 34px ${SANS}`
   spacedText(ctx, en, tx, y + h * 0.8, 6, 'center')
 }
@@ -999,14 +1035,17 @@ function drawAll(ctx: CanvasRenderingContext2D, T: AtlasSignLines, lit = false):
 /**
  * scale < 1：画布按比例缩小、绘制坐标系同比缩放（UV 按 PARK_ATLAS_W/H 归一化，不变）。
  * R1b-5 宿主问题 6：移动档 0.5 → 1024×512（含 mip 2.8 MB，原 2048×1024 = 11.2 MB 单张就超 8 MB 预算）。
+ * M2：桌面档 2× 超采样 → 4096×2048（ctx.scale(2,2) 保持全部版式坐标不变），斜看招牌字不再锯齿发糊；anisotropy 8。
  */
 export function createParkAtlas(scale = 1): THREE.CanvasTexture {
-  const s = Math.min(1, Math.max(0.25, scale))
+  const s = Math.min(2, Math.max(0.25, scale))
   const T = resolveAtlasSigns(PARK_SIGNS)
-  return canvasTexture(Math.round(PARK_ATLAS_W * s), Math.round(PARK_ATLAS_H * s), ctx => {
+  const tex = canvasTexture(Math.round(PARK_ATLAS_W * s), Math.round(PARK_ATLAS_H * s), ctx => {
     if (s !== 1) ctx.scale(s, s)
     drawAll(ctx, T)
   })
+  tex.anisotropy = 8
+  return tex
 }
 
 /**

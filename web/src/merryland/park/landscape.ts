@@ -1001,23 +1001,100 @@ function buildLamps(b: ParkBuild): void {
 // ── 树 ──────────────────────────────────────────────────────────────────
 
 /**
- * 两段式下垂羽状棕榈叶（沿局部 +x 伸出 3.3 m）：中肋 R0→R1 上扬、R1→R3 下垂，两侧叶片略低于中肋成 V 折；
- * 正反两面各一份三角（双面可见，flat 法线）。
+ * M3 精细植被：每类模板 ≈ 150–360△（全园 InstancedMesh，DC 不变）。
+ * 球化树冠用 Foliage Normal Transfer（foliageNormals）：低模球簇的法线朝冠心外方向混合，
+ * 受光如一整颗蓬松大球（旷野之息 / 宫崎骏树冠），轮廓靠多团错落 + 顶亮底暗色差撑起来。
+ */
+
+/** 树冠法线球化：把顶点法线朝「冠心 → 顶点」外向混合 strength；minY 以下的顶点（垂柳柳条等）保持原法线。 */
+function foliageNormals(g: THREE.BufferGeometry, cx: number, cy: number, cz: number, strength: number, minY = -Infinity): void {
+  const P = g.attributes.position
+  const N = g.attributes.normal
+  for (let i = 0; i < P.count; i++) {
+    if (P.getY(i) < minY) continue
+    let rx = P.getX(i) - cx
+    let ry = P.getY(i) - cy
+    let rz = P.getZ(i) - cz
+    const rl = Math.hypot(rx, ry, rz) || 1
+    rx /= rl
+    ry /= rl
+    rz /= rl
+    let nx = N.getX(i) + (rx - N.getX(i)) * strength
+    let ny = N.getY(i) + (ry - N.getY(i)) * strength
+    let nz = N.getZ(i) + (rz - N.getZ(i)) * strength
+    const nl = Math.hypot(nx, ny, nz) || 1
+    N.setXYZ(i, nx / nl, ny / nl, nz / nl)
+  }
+  N.needsUpdate = true
+}
+
+/**
+ * 5 段弧弯羽状棕榈叶（沿局部 +x 伸出 3.4 m）：中肋先上扬后自然下垂；
+ * 每段两侧各一枚锯齿小叶（长短交错 = 羽裂轮廓），叶尖随段序下垂；双面各一份三角。20△ / 片。
  */
 function palmFrond(): THREE.BufferGeometry {
-  const R0 = [0, 0, 0]
-  const R1 = [1.5, 0.42, 0]
-  const R2 = [2.55, -0.1, 0]
-  const R3 = [3.3, -1.05, 0]
-  const L1 = [1.38, 0.16, 0.62]
-  const L2 = [2.45, -0.38, 0.5]
-  const m = (p: number[]) => [p[0], p[1], -p[2]]
-  const tris: number[][][] = [
-    [R0, L1, R1], [R1, L1, L2], [R1, L2, R2], [R2, L2, R3],
-    [R0, R1, m(L1)], [R1, m(L2), m(L1)], [R1, R2, m(L2)], [R2, R3, m(L2)],
+  const rib = [
+    [0, 0, 0], [0.72, 0.36, 0], [1.5, 0.44, 0], [2.25, 0.2, 0], [2.92, -0.34, 0], [3.38, -1.08, 0],
   ]
   const pos: number[] = []
-  for (const [a, b, c] of tris) pos.push(...a, ...b, ...c, ...a, ...c, ...b)
+  for (let i = 0; i < 5; i++) {
+    const a = rib[i]
+    const b = rib[i + 1]
+    const mx = (a[0] + b[0]) / 2
+    const my = (a[1] + b[1]) / 2
+    const len = (0.66 - i * 0.085) * (i % 2 ? 0.76 : 1)
+    const droop = 0.1 + i * 0.07
+    for (const s of [-1, 1]) {
+      const tip = [mx + 0.16, my - droop, s * len]
+      pos.push(...a, ...b, ...tip, ...a, ...tip, ...b)
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.computeVertexNormals()
+  return g
+}
+
+/** 松针裙摆：顶心扇面 + 交错锯齿外缘（针尖下垂 / 缺口上收）+ 底面暗色扇（树下仰视不穿帮）。40△ / 层。 */
+function needleSkirt(r: number, h: number, tips = 10): THREE.BufferGeometry {
+  const n = tips * 2
+  const ring: number[][] = []
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2
+    const tip = i % 2 === 0
+    const rr = tip ? r : r * 0.78
+    ring.push([Math.cos(a) * rr, tip ? -0.16 : 0.1, Math.sin(a) * rr])
+  }
+  const apex = [0, h, 0]
+  const under = [0, h * 0.5, 0]
+  const pos: number[] = []
+  const col: number[] = []
+  for (let i = 0; i < n; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    pos.push(...apex, ...b, ...a)
+    col.push(1, 1, 1, 1, 1, 1, 1, 1, 1)
+    pos.push(...under, ...a, ...b)
+    col.push(0.42, 0.42, 0.42, 0.42, 0.42, 0.42, 0.42, 0.42, 0.42)
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
+  g.computeVertexNormals()
+  return g
+}
+
+/** 垂柳柳条：2 段微弯外展薄条（双面），8△ / 条；shadeCrown 再把条梢压暗。 */
+function willowStrand(len: number): THREE.BufferGeometry {
+  const w = 0.09
+  const A = [[0, 0, -w], [0.14, -len * 0.55, -w * 0.8], [0.34, -len, -w * 0.5]]
+  const B = [[0, 0, w], [0.14, -len * 0.55, w * 0.8], [0.34, -len, w * 0.5]]
+  const pos: number[] = []
+  for (let i = 0; i < 2; i++) {
+    const a0 = A[i], b0 = B[i], a1 = A[i + 1], b1 = B[i + 1]
+    pos.push(...a0, ...b0, ...a1, ...b0, ...b1, ...a1)
+    pos.push(...a0, ...a1, ...b0, ...b0, ...a1, ...b1)
+  }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   g.computeVertexNormals()
@@ -1042,57 +1119,132 @@ function shadeCrown(g: THREE.BufferGeometry): void {
 }
 
 function treeGeometry(kind: TreeKind): THREE.BufferGeometry {
-  // 树干一桶、树冠一桶：只给冠做顶亮底暗渐变，再并回单几何（实例化 DC 不变）。
+  // 树干一桶、树冠一桶：冠先做球化法线再做顶亮底暗渐变，并回单几何（实例化 DC 不变）。
   const trunkB = new Bucket()
   const crownB = new Bucket()
   const t = new Kit(trunkB)
   const k = new Kit(crownB)
-  const trunk = 0x6b4a32
+  // 冠心 / 球化强度 / 球化下限（垂柳柳条不参与）
+  let cc: [number, number, number] = [0, 3.6, 0]
+  let cs = 0.85
+  let cMinY = -Infinity
   switch (kind) {
     case 'round':
-      t.cyl(trunk, 0.2, 0.14, 2.4, 5, 0, 0, 0, 0, 0, 0, true)
-      k.geo(0x4f8a3a, new THREE.IcosahedronGeometry(1.9, 0), 0, 3.5, 0)
-      k.geo(0x5c9a44, new THREE.IcosahedronGeometry(1.35, 0), 0.7, 4.5, 0.35)
-      break
-    case 'maple':
-      t.cyl(0x5a3a28, 0.18, 0.12, 2.2, 5, 0, 0, 0, 0, 0, 0, true)
-      k.geo(0xc4462a, new THREE.IcosahedronGeometry(1.7, 0), 0, 3.2, 0)
-      k.geo(0xdc6a2e, new THREE.IcosahedronGeometry(1.2, 0), -0.5, 4.1, 0.3)
-      break
-    case 'conifer':
-      t.cyl(0x5a3e2a, 0.16, 0.1, 1.6, 5, 0, 0, 0, 0, 0, 0, true)
-      k.cone(0x2f5a35, 2.0, 3.2, 7, 0, 1.1, 0)
-      k.cone(0x37663b, 1.55, 2.8, 7, 0, 2.7, 0)
-      k.cone(0x417244, 1.05, 2.4, 7, 0, 4.2, 0)
-      break
-    case 'palm': {
-      let y = 0
-      let x = 0
-      for (let i = 0; i < 3; i++) {
-        t.cyl(0x8a6a48, 0.2 - i * 0.03, 0.17 - i * 0.03, 2.2, 6, x, y, 0, 0, 0, -0.08 * (i + 1), true)
-        y += 2.18
-        x += 0.18 * (i + 1)
+    case 'maple': {
+      const maple = kind === 'maple'
+      const bark = maple ? 0x5a3a28 : 0x6b4a32
+      // 根基外扩 + 主干 + 三根分叉枝
+      t.cyl(bark, 0.5, 0.26, 0.55, 7, 0, 0, 0, 0, 0, 0, true)
+      t.cyl(bark, 0.26, 0.15, 2.5, 6, 0, 0.4, 0, 0, 0, 0, true)
+      for (const [ry, y, rz] of [[0.4, 2.2, -0.6], [2.5, 2.45, -0.52], [4.5, 2.3, -0.66]] as const) {
+        t.at(0, y, 0, ry, 0, rz).cyl(bark, 0.1, 0.045, 1.4, 5, 0, 0, 0, 0, 0, 0, true)
       }
-      // 冠：8 片两段式下垂羽状叶（内段上扬 → 外段下垂）+ 2 片上举嫩叶 + 冠心
-      k.ball(0x6a5a3a, 0.32, x, y + 0.05, 0, 6, 4, 0.8)
-      for (let f = 0; f < 8; f++) {
-        const a = (f / 8) * Math.PI * 2 + (f % 2) * 0.18
-        k.at(x, y + 0.08, 0, a, 0, f % 3 === 0 ? 0.12 : -0.04, f % 2 ? 0.9 : 1.06).geo(f % 2 ? 0x3d8636 : 0x4f9a42, palmFrond())
-      }
-      for (let f = 0; f < 2; f++) k.at(x, y + 0.15, 0, f * Math.PI + 0.7, 0, 0.75, 0.62).geo(0x6aae4c, palmFrond())
+      // 7 团高低错落球化冠簇：内腔深色 / 顶梢亮色（maple 红橙同构）
+      const blobs: readonly (readonly [number, number, number, number, number])[] = maple
+        ? [
+            [0, 3.3, 0, 1.5, 0xa83a22], [1.05, 3.6, 0.35, 1.0, 0xc4462a], [-1.0, 3.5, -0.3, 1.05, 0xb03a24],
+            [0.3, 3.7, -1.0, 0.95, 0xc4462a], [-0.35, 3.65, 0.95, 0.9, 0xd05a2c],
+            [0.55, 4.55, 0.2, 0.9, 0xdc6a2e], [-0.45, 4.6, -0.25, 0.8, 0xe07a34],
+          ]
+        : [
+            [0, 3.3, 0, 1.5, 0x3f7a30], [1.05, 3.6, 0.35, 1.0, 0x4f8a3a], [-1.0, 3.5, -0.3, 1.05, 0x46803a],
+            [0.3, 3.7, -1.0, 0.95, 0x4f8a3a], [-0.35, 3.65, 0.95, 0.9, 0x5c9a44],
+            [0.55, 4.55, 0.2, 0.9, 0x6fae4e], [-0.45, 4.6, -0.25, 0.8, 0x7fbc58],
+          ]
+      for (const [x, y, z, r, c] of blobs) k.ball(c, r, x, y, z, 10, 7)
       break
     }
-    case 'willow':
-      t.cyl(0x5e4632, 0.22, 0.15, 2.6, 5, 0, 0, 0, 0, 0, 0, true)
-      k.geo(0x7aa24e, new THREE.IcosahedronGeometry(1.9, 0), 0, 3.9, 0)
-      k.cyl(0x86ac58, 2.5, 1.5, 3.0, 8, 0, 1.2, 0, 0, 0, 0, true)
+    case 'conifer': {
+      t.cyl(0x5a3e2a, 0.34, 0.16, 0.5, 7, 0, 0, 0, 0, 0, 0, true)
+      t.cyl(0x5a3e2a, 0.16, 0.09, 2.2, 6, 0, 0.3, 0, 0, 0, 0, true)
+      // 5 层柔和下垂松针裙摆（交错锯齿外缘 + 暗底扇），层间错位半齿
+      const layers: readonly (readonly [number, number, number, number])[] = [
+        [0.9, 2.2, 1.9, 0x24482c], [1.9, 1.85, 1.8, 0x2f5a35], [2.9, 1.5, 1.7, 0x37663b],
+        [3.9, 1.15, 1.6, 0x417244], [4.8, 0.8, 1.5, 0x4c7e4a],
+      ]
+      layers.forEach(([y, r, h, c], i) => k.at(0, y, 0, i * 0.31).geo(c, needleSkirt(r, h)))
+      k.cone(0x558a50, 0.34, 0.9, 6, 0, 5.9, 0)
+      cc = [0, 3.4, 0]
+      cs = 0.5
       break
-    case 'bush':
-      k.geo(0xffffff, new THREE.IcosahedronGeometry(1, 0).scale(1, 0.72, 1), 0, 0.55, 0)
+    }
+    case 'palm': {
+      // 6 段环纹弯干：每段底扩顶收，邻段叠出环脊；干身随高度自然倾斜
+      const pts: [number, number][] = [[0, 0]]
+      let lean = 0.05
+      for (let i = 1; i <= 6; i++) {
+        lean += 0.028
+        const [px, py] = pts[i - 1]
+        pts.push([px + Math.sin(lean) * 1.12, py + Math.cos(lean) * 1.12])
+      }
+      for (let i = 0; i < 6; i++) {
+        const [x0, y0] = pts[i]
+        const [x1, y1] = pts[i + 1]
+        const ri = 0.24 - i * 0.016
+        t.cyl(i % 2 ? 0x7d5f40 : 0x8a6a48, ri * 1.1, ri * 0.9, Math.hypot(x1 - x0, y1 - y0) + 0.03, 6, x0, y0, 0, 0, 0, -Math.atan2(x1 - x0, y1 - y0), true)
+      }
+      const [cx, cy] = pts[6]
+      // 纤维状冠座 + 3 颗椰果
+      k.cone(0x6a5238, 0.4, 0.55, 7, cx, cy - 0.42, 0)
+      for (const [dx, dz] of [[0.2, 0.12], [-0.16, 0.18], [0.02, -0.22]] as const) k.ball(0x5a4028, 0.15, cx + dx, cy - 0.28, dz, 4, 3)
+      // 11 片羽状复叶双层错落：6 外垂 + 4 内举 + 1 中心嫩枪；向阳嫩绿 / 背阴深绿
+      const greens = [0x2f6e2c, 0x3d8636, 0x4f9a42, 0x63ac4a]
+      for (let f = 0; f < 6; f++) {
+        const a = (f / 6) * Math.PI * 2 + 0.26
+        const sun = 0.5 + 0.5 * Math.sin(a)
+        k.at(cx, cy + 0.05, 0, a, 0, -0.06 - (f % 2) * 0.14).geo(greens[Math.min(3, Math.floor(sun * 4))], palmFrond())
+      }
+      for (let f = 0; f < 4; f++) {
+        const a = (f / 4) * Math.PI * 2 + 0.9
+        k.at(cx, cy + 0.12, 0, a, 0, 0.3 + (f % 2) * 0.12, 0.78).geo(f % 2 ? 0x5aa64a : 0x6ab454, palmFrond())
+      }
+      k.at(cx, cy + 0.16, 0, 0.7, 0, 0.85, 0.5).geo(0x7cc25c, palmFrond())
+      cs = 0
       break
+    }
+    case 'willow': {
+      // 自然倾干（两段折线）+ 根基
+      t.cyl(0x5e4632, 0.46, 0.24, 0.5, 7, 0, 0, 0, 0, 0, 0, true)
+      t.cyl(0x5e4632, 0.24, 0.17, 2.3, 6, 0, 0.35, 0, 0, 0, -0.1, true)
+      t.cyl(0x5e4632, 0.17, 0.11, 1.8, 6, 0.23, 2.6, 0, 0, 0, -0.22, true)
+      // 柔和顶冠 3 团（平滑细分去棱角）
+      k.ball(0x7aa24e, 1.5, 0.55, 4.3, 0, 10, 7)
+      k.ball(0x86ac58, 1.0, -0.35, 4.05, 0.5, 9, 6)
+      k.ball(0x93b866, 1.05, 1.25, 4.15, -0.45, 9, 6)
+      // 双层柳条幕：外圈 8 条长垂 + 内圈 6 条短垂，微弯外展
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2
+        k.at(0.55 + Math.cos(a) * 1.75, 3.95, Math.sin(a) * 1.75, -a).geo(i % 2 ? 0x86ac58 : 0x7aa24e, willowStrand(3.1 + (i % 3) * 0.25))
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.7
+        k.at(0.55 + Math.cos(a) * 1.15, 4.15, Math.sin(a) * 1.15, -a).geo(i % 2 ? 0x93b866 : 0x9ac06a, willowStrand(2.3 + (i % 2) * 0.3))
+      }
+      cc = [0.55, 4.3, 0]
+      cs = 0.8
+      cMinY = 3.6
+      break
+    }
+    case 'bush': {
+      // 饱满不规则绿丛（实例色 = 花丛色调，几何留白让 tint 上色）+ 2 组四瓣立体花簇
+      k.ball(0xffffff, 0.85, 0, 0.52, 0, 9, 6, 0.72)
+      k.ball(0xf0f0f0, 0.55, 0.48, 0.42, 0.26, 8, 5, 0.7)
+      k.ball(0xe6e6e6, 0.5, -0.44, 0.44, -0.2, 8, 5, 0.72)
+      for (const [fx, fy, fz] of [[0.3, 0.98, 0.18], [-0.34, 0.92, -0.12]] as const) {
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.4
+          k.ball(0xffffff, 0.1, fx + Math.cos(a) * 0.1, fy, fz + Math.sin(a) * 0.1, 4, 2, 0.5)
+        }
+        k.ball(0xf2c94a, 0.06, fx, fy + 0.03, fz, 4, 2)
+      }
+      cc = [0, 0.55, 0]
+      cs = 0.8
+      break
+    }
   }
   const crown = crownB.build()
   if (crown) {
+    if (cs > 0) foliageNormals(crown, cc[0], cc[1], cc[2], cs, cMinY)
     shadeCrown(crown)
     trunkB.add(crown, new THREE.Matrix4(), 0xffffff, 0, true)
   }

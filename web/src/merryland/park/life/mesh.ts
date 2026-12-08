@@ -226,12 +226,12 @@ function inject(src: string, anchor: string, after: string): string {
   return src.replace(anchor, () => `${anchor}${after}`)
 }
 
-function glslLinear(hex: number): string {
+export function glslLinear(hex: number): string {
   const c = new THREE.Color(hex)
   return `vec3( ${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)} )`
 }
 
-function paletteFn(name: string, tones: readonly number[]): string {
+export function paletteFn(name: string, tones: readonly number[]): string {
   const body = tones.map((t, i) => (i < tones.length - 1 ? `  if ( i == ${i} ) return ${glslLinear(t)};` : `  return ${glslLinear(t)};`))
   return `vec3 ${name}( int i ) {\n${body.join('\n')}\n}`
 }

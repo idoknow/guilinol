@@ -9,6 +9,7 @@
 import { mldIcon } from './brand/icons.ts'
 import { MLD_LINE } from './contract.ts'
 import type { MapPose, ParkMapPainter } from './park/minimap.ts'
+import type { TicketCaptureResult } from './park/play/ticket-postcard.ts'
 import { departHour } from './schedule.ts'
 
 export interface MldUiHandlers {
@@ -21,6 +22,25 @@ export interface MldUiHandlers {
   stick(x: number, y: number): void
   run(on: boolean): void
   release(): void
+  /** 珐琅条主按钮：非烟花时段 = 夜场预览 10s；烟花盛典中 = 传送灵湖烟花位。 */
+  nightAction?(): void
+  captureTicket?(): void
+  goWaterfront?(): void
+}
+
+/** 顶部珐琅条：北京时间 + 营业状态 + 一枚情境主按钮。 */
+export interface ClockBarView {
+  /** 如「北京 14:25」。 */
+  readonly clock: string
+  /** 如「日游 / 黄金晚霞 / 灵湖烟花盛典 / 清场中」。 */
+  readonly status: string
+  readonly night: boolean
+  /** null = 藏起主按钮。 */
+  readonly action: {
+    readonly label: string
+    readonly kind: 'preview' | 'live' | 'info'
+    readonly disabled: boolean
+  } | null
 }
 
 export interface PillView {
@@ -99,6 +119,11 @@ export interface MldUi {
   setMap(painter: ParkMapPainter | null): void
   /** 每帧喂位置；小地图内部限频重绘。 */
   setMapPose(pose: MapPose): void
+  /** 同步顶部珐琅条：北京时间 + 状态 + 夜场预览 / 烟花位 / 清场倒计时。 */
+  setClockBar(view: ClockBarView): void
+  /** 展示 / 关闭 9:16 复古纪念票根预览弹层。 */
+  openPostcard?(result: TicketCaptureResult | null): void
+  readonly postcardOpen?: boolean
   readonly sheetOpen: boolean
   /** 全园导览图展开中（期间不走路、不互动）。 */
   readonly mapOpen: boolean
@@ -461,7 +486,80 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
   sheet.addEventListener('pointerdown', e => {
     if (e.target === sheet) openSheet(false)
   })
-  park.append(layer, zone, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet)
+
+  // ── 顶部珐琅条：北京时间 + 夜场预览 / 灵湖烟花位 + 一键拍票根（V2-C 珐琅蓝板 + 黄铜铆钉 + 马戏红主动作） ──
+  const vignette = el('div', 'mld-vignette')
+  vignette.setAttribute('aria-hidden', 'true')
+
+  const moodBar = el('div', 'mld-moodbar')
+  moodBar.setAttribute('role', 'toolbar')
+  moodBar.setAttribute('aria-label', '北京时间与留念')
+  const clockChip = el('span', 'mld-moodbar__clock')
+  const clockTime = el('b', 'mld-moodbar__time')
+  const clockStatus = el('em', 'mld-moodbar__status')
+  clockChip.append(clockTime, clockStatus)
+  const nightBtn = el('button', 'mld-moodbar__btn mld-moodbar__night', '夜场预览 10s')
+  nightBtn.type = 'button'
+  nightBtn.addEventListener('click', () => h.nightAction?.())
+  const moodSep = el('span', 'mld-moodbar__sep')
+  moodSep.setAttribute('aria-hidden', 'true')
+  const snapBtn = el('button', 'mld-moodbar__btn mld-moodbar__snap', '拍票根')
+  snapBtn.type = 'button'
+  snapBtn.addEventListener('click', () => h.captureTicket?.())
+  moodBar.append(clockChip, nightBtn, moodSep, snapBtn)
+  let lastClockBar = ''
+
+  // ── 9:16 复古电子纪念票根预览（固定视口 100dvh，零滚动，一键保存 / 切灵湖烟花位） ──
+  const postcard = el('div', 'mld-postcard')
+  postcard.hidden = true
+  postcard.setAttribute('role', 'dialog')
+  postcard.setAttribute('aria-modal', 'true')
+  postcard.setAttribute('aria-label', '乐满地纪念票根')
+  const postcardFrame = el('div', 'mld-postcard__frame')
+  const postcardImg = document.createElement('img')
+  postcardImg.className = 'mld-postcard__img'
+  postcardImg.alt = '兴安乐满地 9:16 纪念票根'
+  const postcardBar = el('div', 'mld-postcard__bar')
+  const postcardSave = el('button', 'mld-btn mld-btn--seal', '保存票根')
+  postcardSave.type = 'button'
+  const postcardSpot = el('button', 'mld-btn mld-btn--ghost', '灵湖烟花位')
+  postcardSpot.type = 'button'
+  const postcardClose = el('button', 'mld-btn mld-btn--ghost', '关闭')
+  postcardClose.type = 'button'
+  postcardBar.append(postcardSave, postcardSpot, postcardClose)
+  postcardFrame.append(postcardImg, postcardBar)
+  postcard.append(postcardFrame)
+
+  let postcardOpen = false
+  let curTicket: TicketCaptureResult | null = null
+  const openPostcard = (result: TicketCaptureResult | null) => {
+    curTicket = result
+    postcardOpen = !!result
+    setHidden(postcard, !postcardOpen)
+    if (postcardOpen) park.dataset.postcard = '1'
+    else delete park.dataset.postcard
+    if (result) {
+      openAtlas(false)
+      openSheet(false)
+      h.release()
+      if (document.pointerLockElement) document.exitPointerLock()
+      postcardImg.src = result.dataUrl
+      postcardSave.focus({ preventScroll: true })
+    } else {
+      postcardImg.removeAttribute('src')
+    }
+  }
+  postcardSave.addEventListener('click', () => curTicket?.download())
+  postcardSpot.addEventListener('click', () => {
+    openPostcard(null)
+    h.goWaterfront?.()
+  })
+  postcardClose.addEventListener('click', () => openPostcard(null))
+  postcard.addEventListener('pointerdown', e => {
+    if (e.target === postcard) openPostcard(null)
+  })
+
+  park.append(vignette, layer, zone, moodBar, mapBtn, back, prompt, keys, stick, runBtn, actBtn, camPlaque, atlas, sheet, postcard)
 
   cityRoot.append(pill, card)
   root.append(park, veil)
@@ -637,6 +735,10 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     e.stopPropagation()
     if (e.code === 'Escape') {
       e.preventDefault()
+      if (postcardOpen) {
+        openPostcard(null)
+        return
+      }
       if (atlasOpen) {
         openAtlas(false)
         return
@@ -655,7 +757,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
       if (!e.repeat) openAtlas(!atlasOpen)
       return
     }
-    if (atlasOpen) return
+    if (atlasOpen || postcardOpen) return
     if (sheetOpen) {
       if (e.code === 'Enter' || e.code === 'NumpadEnter') {
         e.preventDefault()
@@ -692,12 +794,12 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
     root.dataset.locked = locked ? '1' : '0'
   }
   const onMouseMove = (e: MouseEvent) => {
-    if (!parkOn || !locked || sheetOpen || atlasOpen) return
+    if (!parkOn || !locked || sheetOpen || atlasOpen || postcardOpen) return
     h.look(e.movementX, e.movementY, false)
   }
 
   layer.addEventListener('pointerdown', e => {
-    if (!parkOn || sheetOpen || atlasOpen) return
+    if (!parkOn || sheetOpen || atlasOpen || postcardOpen) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     markTouch(e.pointerType === 'touch' || e.pointerType === 'pen')
     if (locked || lookId !== null) return
@@ -905,6 +1007,7 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         h.run(false)
         if (document.pointerLockElement === layer) document.exitPointerLock()
         lastHud = ''
+        lastClockBar = ''
         setKeys(null)
         photoOn = false
         delete park.dataset.photo
@@ -977,6 +1080,26 @@ export function createMerrylandUi(h: MldUiHandlers): MldUi {
         atlasAt = now
         drawAtlas()
       }
+    },
+    setClockBar(view) {
+      const a = view.action
+      const key = `${view.clock}|${view.status}|${view.night ? 1 : 0}|${a ? `${a.kind}:${a.label}:${a.disabled ? 1 : 0}` : ''}`
+      if (key === lastClockBar) return
+      lastClockBar = key
+      setText(clockTime, view.clock)
+      setText(clockStatus, view.status)
+      clockChip.dataset.night = view.night ? '1' : '0'
+      setHidden(nightBtn, !a)
+      if (a) {
+        setText(nightBtn, a.label)
+        nightBtn.dataset.kind = a.kind
+        nightBtn.disabled = a.disabled
+        nightBtn.setAttribute('aria-label', a.label)
+      }
+    },
+    openPostcard,
+    get postcardOpen() {
+      return postcardOpen
     },
     get sheetOpen() {
       return sheetOpen

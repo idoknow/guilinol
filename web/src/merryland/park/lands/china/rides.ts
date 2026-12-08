@@ -26,6 +26,7 @@ import { spinRestPsi, spinSeat } from '../../rides/china.spin/seat.ts'
 import shenmaFlow from '../../rides/china.shenma/flow.ts'
 import { shenmaSeat } from '../../rides/china.shenma/seat.ts'
 import { HALL_BASE } from '../../rides/china.shenma/layout.ts'
+import { drawCanopyLace, drawCrown, drawHorseDress, drawMirrorBand, drawPillarDress } from '../../rides/china.carousel/dress.ts'
 import { WINDOW_GLASS } from '../../style/night.ts'
 
 const PI = Math.PI
@@ -277,6 +278,47 @@ export function carousel(b: ParkBuild): void {
     [Math.sin(aIn) * (RIM - 0.2), Math.cos(aIn) * (RIM - 0.2), 1.3],
     [Math.sin(aOut) * (RIM - 0.2), Math.cos(aOut) * (RIM - 0.2), 1.15],
   ], D)
+  if (D) {
+    // M4 100×：进 / 出口踏步红毯 + 金压鼻 + 台面红毯跑道 + 围栏柱鎏金铜帽 + 台基裙脚灯带
+    for (const a of [aIn, aOut]) {
+      for (let i = 0; i < 2; i++) {
+        const h = (DECK * (2 - i)) / 3
+        const r = RIM + 0.05 + 0.34 * (i + 0.5)
+        const t = k.at(Math.sin(a) * r, 0, Math.cos(a) * r, a)
+        t.box(0x9e1f24, 2.3, 0.03, 0.3, 0, h + 0.015, 0)
+        t.box(GOLD, 2.3, 0.035, 0.05, 0, h + 0.02, 0.15)
+      }
+      const rm = (RIM - 0.2 + 7.0) / 2
+      const t = k.at(Math.sin(a) * rm, 0, Math.cos(a) * rm, a)
+      t.plane(0x9e1f24, 2.2, RIM - 7.2, 0, DECK + 0.012, 0, 0, -PI / 2)
+      for (const e of [-1, 1]) t.plane(GOLD, 0.06, RIM - 7.2, e * 1.13, DECK + 0.014, 0, 0, -PI / 2)
+    }
+    // 鎏金铜帽 + 宝珠（与 fencePath 立柱同位；闸口高柱已有红顶，跳过）
+    const gp = ringPts(RIM - 0.2, 3.0)
+    const gates: readonly (readonly [number, number, number])[] = [
+      [Math.sin(aIn) * (RIM - 0.2), Math.cos(aIn) * (RIM - 0.2), 1.3],
+      [Math.sin(aOut) * (RIM - 0.2), Math.cos(aOut) * (RIM - 0.2), 1.15],
+    ]
+    const inG = (x: number, z: number) => gates.some(([gx, gz, hw]) => Math.hypot(x - gx, z - gz) < hw)
+    for (let e = 0; e < gp.length; e++) {
+      const [ax, az] = gp[e]
+      const [bx, bz] = gp[(e + 1) % gp.length]
+      const len = Math.hypot(bx - ax, bz - az)
+      const m = Math.max(1, Math.round(len / 3.0))
+      const ry = Math.atan2(-(bz - az), bx - ax)
+      for (let i = 0; i < m; i++) {
+        const x0 = ax + ((bx - ax) * i) / m
+        const z0 = az + ((bz - az) * i) / m
+        const mx = ax + ((bx - ax) * (i + 0.5)) / m
+        const mz = az + ((bz - az) * (i + 0.5)) / m
+        if (inG(mx, mz) || inG(ax + ((bx - ax) * (i - 0.5)) / m, az + ((bz - az) * (i - 0.5)) / m)) continue
+        const t = k.at(x0, DECK, z0, ry)
+        t.cyl(GOLD, 0.11, 0.09, 0.1, 6, 0, 1.15, 0, 0, 0, 0, true)
+        t.geo(GOLD, TETRA, 0, 1.3, 0, 0, 0, 0, 0.07, false)
+      }
+    }
+    p.neon.cyl(0xffd9a0, RIM + 0.06, RIM + 0.06, 0.07, 32, 0, -0.08, 0, 0, 0, 0, true)
+  }
 
   // 中心八角雕花镜柱芯（外接 Ø3.4 × 5.2）：8 面金框镜板（neon = 夜亮、白天微亮）
   k.cyl(0xb52a24, 1.8, 1.7, 5.4, 8, 0, DECK, 0, q, 0, 0, true)
@@ -288,6 +330,7 @@ export function carousel(b: ParkBuild): void {
     if (D) k.plane(GOLD, 0.98, 2.1, Math.sin(a) * (r + 0.04), DECK + 2.9, Math.cos(a) * (r + 0.04), a)
     p.neon.plane(i % 2 ? 0xfff0c8 : 0xffe0a0, 0.78, 1.8, Math.sin(a) * (r + 0.06), DECK + 2.9, Math.cos(a) * (r + 0.06), a)
   }
+  drawPillarDress(k, DECK, !D)
 
   // 8 根朱红承重柱（r 7.8）：石础 + 金柱头 + 柱外挂六角宫灯
   const COLR = 7.8
@@ -325,6 +368,15 @@ export function carousel(b: ParkBuild): void {
 
   // 下檐孔雀绿 → 紫红鼓（两面「旋转木马」）→ 上檐攒尖 + 金葫芦
   paintRoof(k, { ...polyShape(9.7, 8), h: 1.9, curl: 0.62, flare: 0.4, thick: 0.24, tMax: 0.42, rows: 2, cols: 4 }, CAROUSEL_ROOF, 0, COL_TOP, 0)
+  drawCanopyLace(k, 9.7, COL_TOP, !D)
+  if (D) {
+    // M4 100×：檐口 16 面拱形鎏金框彩绘镜板带 + 16 根放射金边伞骨
+    drawMirrorBand(k, p.neon, 9.7, COL_TOP - 0.82, false)
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU
+      k.beam(GOLD, new THREE.Vector3(Math.sin(a) * 8.1, COL_TOP - 0.1, Math.cos(a) * 8.1), new THREE.Vector3(Math.sin(a) * 9.55, COL_TOP - 0.26, Math.cos(a) * 9.55), 0.07, 0.09)
+    }
+  }
   const DRUM_Y = COL_TOP + 0.45
   k.cyl(PURPLE, 5.35, 5.35, 2.1, 8, 0, DRUM_Y, 0, q, 0, 0, true)
   k.cyl(GOLD, 5.42, 5.42, 0.12, 8, 0, DRUM_Y + 2.04, 0, q, 0, 0, true)
@@ -337,14 +389,12 @@ export function carousel(b: ParkBuild): void {
     p.neon.plane(i % 2 ? 0x7fd0c0 : 0xffc890, 2.3, 1.05, Math.sin(a) * (fr + 0.05), DRUM_Y + 1.05, Math.cos(a) * (fr + 0.05), a)
   }
   const topY = octRoof(k, 7.1, 3.5, 0.8, CAROUSEL_TOP, 0, DRUM_Y + 2.1, 0, 8, GOLD)
-  k.ball(GOLD, 0.5, 0, topY - 0.1, 0, 8, 6)
-  k.ball(GOLD, 0.32, 0, topY + 0.62, 0, 6, 4)
-  k.cyl(GOLD, 0.05, 0.02, 0.6, 5, 0, topY + 0.9, 0)
+  drawCrown(k, p.neon, topY, !D)
   sign(p, 'carousel', 3.0, 0, DRUM_Y + 1.05, fr + 0.06)
   sign(p, 'carousel', 3.0, 0, DRUM_Y + 1.05, -fr - 0.06, PI)
 
   // 夜：檐口 / 鼓顶跑马灯 + 棚内暖光
-  octChase(p, 9.6, COL_TOP - 0.05, D ? 4 : 3, 0, 0xffe49e)
+  octChase(p, 9.6, COL_TOP - 0.05, 3, 0, 0xffe49e)
   if (D) octChase(p, 5.35, DRUM_Y + 2.0, 2, 0.08, 0xffd070)
   else p.neon.cyl(0xffd070, 5.45, 5.45, 0.1, 8, 0, DRUM_Y + 1.98, 0, q, 0, 0, true)
   glow(p, 0, 3.4, 0, WARM, 3.2)
@@ -377,35 +427,64 @@ export function carousel(b: ParkBuild): void {
     for (const h of horses) {
       const fx = Math.cos(h.a)
       const fz = -Math.sin(h.a)
-      r.cyl(GOLD, 0.032, 0.032, SWEEP_Y - DECK - 0.16, 4, Math.sin(h.a) * h.r + fx * 0.14, DECK + 0.16, Math.cos(h.a) * h.r + fz * 0.14, PI / 4, 0, 0, true)
+      const px = Math.sin(h.a) * h.r + fx * 0.14
+      const pz = Math.cos(h.a) * h.r + fz * 0.14
+      r.cyl(GOLD, 0.032, 0.032, SWEEP_Y - DECK - 0.16, 4, px, DECK + 0.16, pz, PI / 4, 0, 0, true)
+      // 金杆螺旋节环（桌面 3 / 移动 2，交错 45° 成螺旋节点）
+      const nodes = D ? [0.7, 1.7, 2.7] : [0.9, 2.1]
+      nodes.forEach((dy, j) => r.cyl(GOLD, 0.055, 0.055, 0.07, 4, px, DECK + dy, pz, j % 2 ? 0 : PI / 4, 0, 0, true))
     }
   })
-  // 木马（局部 +x = 前进方向）：腾跃姿，金鬃金尾、朱红鞍鞯金边；桌面加胸臀、双耳、四腿分开，移动保留六块 + 鬃尾
+  // 木马（局部 +x = 前进方向）：桌面档 100× 精雕骏马（圆胸桶腹 / 拱颈 / 耳吻 / 鬃尾 / 四蹄腾跃金蹄铁），
+  // 移动档保留六块 + 鬃尾轻量体；鞍鞯马镫由 drawHorseDress 分档绘制。
   const horseGeo = dynamicGeo(h => {
     const W = 0xf6f2ea
     const MANE = 0xe0b04a
     const SADDLE = 0xd8452f
-    h.box(W, 1.12, 0.44, 0.34, 0, 0, 0)
-    h.box(W, 0.3, 0.64, 0.26, 0.52, 0.34, 0, 0, 0, -0.5)
-    h.box(W, 0.5, 0.24, 0.22, 0.82, 0.66, 0, 0, 0, -0.32)
-    h.box(MANE, 0.09, 0.66, 0.07, 0.42, 0.43, 0, 0, 0, -0.5)
-    h.box(MANE, 0.08, 0.5, 0.08, -0.66, -0.07, 0, 0, 0, -0.46)
-    h.box(SADDLE, 0.46, 0.1, 0.42, -0.1, 0.27, 0)
     if (D) {
-      h.box(W, 0.34, 0.4, 0.32, 0.5, 0.05, 0, 0, 0, -0.25)
-      h.box(W, 0.34, 0.4, 0.33, -0.48, 0.03, 0, 0, 0, 0.2)
-      for (const z of [-0.06, 0.06]) h.box(W, 0.06, 0.14, 0.05, 0.72, 0.84, z, 0, 0, -0.2)
-      // 前腿：一前伸、一回勾；后腿：一后蹬、一收
-      h.box(W, 0.1, 0.53, 0.11, 0.62, -0.28, 0.09, 0, 0, 0.85)
-      h.box(W, 0.1, 0.48, 0.11, 0.55, -0.32, -0.09, 0, 0, 0.57)
-      h.box(W, 0.11, 0.57, 0.12, -0.59, -0.33, 0.09, 0, 0, -0.72)
-      h.box(W, 0.11, 0.54, 0.12, -0.52, -0.37, -0.09, 0, 0, -0.38)
-      h.box(SADDLE, 0.4, 0.26, 0.36, -0.1, 0.11, 0)
-      h.box(GOLD, 0.42, 0.04, 0.37, -0.1, -0.03, 0)
+      // 桶腹 / 胸 / 臀（椭球曲面）
+      h.ball(W, 0.3, -0.02, 0, 0, 8, 5, 1.0, 1.75, 0.62)
+      h.ball(W, 0.24, 0.4, 0.06, 0, 6, 4, 1.15, 1.0, 0.8)
+      h.ball(W, 0.27, -0.42, 0.05, 0, 6, 4, 1.05, 1.1, 0.78)
+      // 拱颈两段（下粗上细，前倾上扬）
+      h.cyl(W, 0.16, 0.11, 0.46, 6, 0.44, 0.1, 0, 0, 0, -0.62, true)
+      h.cyl(W, 0.115, 0.085, 0.34, 6, 0.6, 0.4, 0, 0, 0, -0.28, true)
+      // 头 / 吻 / 双耳 / 眼
+      h.box(W, 0.36, 0.2, 0.17, 0.8, 0.74, 0, 0, 0, -0.42)
+      h.box(W, 0.2, 0.13, 0.13, 0.97, 0.62, 0, 0, 0, -0.5)
+      for (const z of [-0.055, 0.055]) h.cone(W, 0.045, 0.14, 4, 0.7, 0.84, z)
+      h.plane(0x2a2622, 0.05, 0.05, 0.8, 0.78, 0.088)
+      h.plane(0x2a2622, 0.05, 0.05, 0.8, 0.78, -0.088, PI)
+      // 波浪鬃毛（沿颈脊四绺）+ 额发 + 长尾两绺
+      h.box(MANE, 0.1, 0.22, 0.06, 0.52, 0.34, 0, 0, 0, -0.75)
+      h.box(MANE, 0.09, 0.2, 0.06, 0.62, 0.52, 0, 0, 0, -0.45)
+      h.box(MANE, 0.09, 0.18, 0.06, 0.68, 0.68, 0, 0, 0, -0.15)
+      h.box(MANE, 0.08, 0.14, 0.05, 0.72, 0.82, 0, 0, 0, 0.25)
+      h.box(MANE, 0.09, 0.34, 0.08, -0.68, -0.02, 0, 0, 0, -0.55)
+      h.box(MANE, 0.08, 0.3, 0.07, -0.78, -0.26, 0, 0, 0, -0.95)
+      // 四肢腾跃（大腿 + 小腿折线）+ 深色蹄 + 鎏金蹄铁
+      const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+      const leg = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, hx: number, hy: number, z: number) => {
+        h.beam(W, a, b, 0.12, 0.13)
+        h.beam(W, b, c, 0.09, 0.1)
+        h.box(0x3a3230, 0.11, 0.09, 0.11, hx, hy, z)
+        h.box(GOLD, 0.12, 0.03, 0.12, hx, hy - 0.055, z)
+      }
+      leg(V(0.38, -0.08, 0.09), V(0.58, -0.36, 0.09), V(0.86, -0.5, 0.09), 0.88, -0.53, 0.09)
+      leg(V(0.36, -0.08, -0.09), V(0.46, -0.38, -0.09), V(0.28, -0.52, -0.09), 0.26, -0.55, -0.09)
+      leg(V(-0.4, -0.06, 0.09), V(-0.6, -0.32, 0.09), V(-0.88, -0.44, 0.09), -0.9, -0.47, 0.09)
+      leg(V(-0.38, -0.06, -0.09), V(-0.46, -0.36, -0.09), V(-0.3, -0.5, -0.09), -0.28, -0.53, -0.09)
     } else {
+      h.box(W, 1.12, 0.44, 0.34, 0, 0, 0)
+      h.box(W, 0.3, 0.64, 0.26, 0.52, 0.34, 0, 0, 0, -0.5)
+      h.box(W, 0.5, 0.24, 0.22, 0.82, 0.66, 0, 0, 0, -0.32)
+      h.box(MANE, 0.09, 0.66, 0.07, 0.42, 0.43, 0, 0, 0, -0.5)
+      h.box(MANE, 0.08, 0.5, 0.08, -0.66, -0.07, 0, 0, 0, -0.46)
+      h.box(SADDLE, 0.46, 0.1, 0.42, -0.1, 0.27, 0)
       h.box(W, 0.1, 0.66, 0.28, 0.44, -0.42, 0, 0, 0, 0.55)
       h.box(W, 0.1, 0.66, 0.28, -0.44, -0.42, 0, 0, 0, -0.5)
     }
+    drawHorseDress(h, D)
   })
   const rig = rigAt(b, p, 'mld-china-carousel')
   const turn = new THREE.Group()
